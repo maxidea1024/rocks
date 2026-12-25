@@ -6,6 +6,7 @@
 
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
+#include "GraphTools/MaterialNodeActions.h"
 #include "MaterialEditorCreate.h"
 #include "MaterialEditorIcons.h"
 #include "MaterialEditorVisuals.h"
@@ -226,6 +227,10 @@ constexpr MaterialEditorCommandRow MaterialEditorCommandRows[] = {
     {MaterialEditorSelectFocusedNodesCommand, MaterialEditorSelectFocusedNodesText,
      MaterialEditorSelectFocusedNodesToolTip},
 };
+
+// 노드 명령 가운데 하나만 단축키가 있다(UE CreateComponentMaskNode — Shift+C).
+constexpr ui::CommandChords MaterialEditorComponentMaskChords{
+    .primary = {.key = input::Key::C, .shift = true}, .secondary = {}};
 
 // 메뉴 소유자 이름은 모듈 이름이다(다른 편집기 모듈과 같은 관례 — AssetBrowser·Inspector).
 constexpr StringView MaterialEditorMenuOwnerName = "EditorMaterial";
@@ -607,18 +612,38 @@ Result<void> MaterialEditorRegistration::RegisterCommands(const Shell& shell,
     }
 
     ui::CommandSet& set = *commandSet_;
-    for (const MaterialEditorCommandRow& row : MaterialEditorCommandRows) {
+    const auto define = [&set](const MaterialEditorCommandRow& row) noexcept {
         if (set.Find(row.id) != nullptr) {
-            continue;
+            return Result<void>::Success();
         }
 
-        if (auto added =
-                set.Add(row.id, row.label, row.toolTip, row.chords, MaterialEditorCommandCategory);
-            !added) {
+        auto added =
+            set.Add(row.id, row.label, row.toolTip, row.chords, MaterialEditorCommandCategory);
+        if (!added) {
             Log::Error(LogEditorMaterial,
                        "The material editor commands could not be defined ({Error})",
                        ErrorCodeName(added.Error()));
-            return added;
+        }
+
+        return added;
+    };
+    for (const MaterialEditorCommandRow& row : MaterialEditorCommandRows) {
+        if (auto defined = define(row); !defined) {
+            return defined;
+        }
+    }
+
+    for (usize index = 0; index < static_cast<usize>(MaterialNodeAction::Count); ++index) {
+        const auto action = static_cast<MaterialNodeAction>(index);
+        const MaterialNodeActionInfo& info = MaterialNodeActionInfoOf(action);
+        if (auto defined = define({.id = info.command,
+                                   .label = info.label,
+                                   .toolTip = info.toolTip,
+                                   .chords = action == MaterialNodeAction::CreateComponentMask
+                                                 ? MaterialEditorComponentMaskChords
+                                                 : ui::CommandChords{}});
+            !defined) {
+            return defined;
         }
     }
 

@@ -7,6 +7,7 @@
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
 #include "GraphTools/MaterialGraphTools.h"
+#include "GraphTools/MaterialNodeActions.h"
 #include "NodePreviews/MaterialNodePreviews.h"
 #include "NodePreviews/MaterialNodeViewing.h"
 
@@ -24,24 +25,14 @@ namespace rocks::editor {
 
 namespace {
 
-// Search 명령이다. 탭이 닫혔거나 다른 탭 뒤에 있으면 앞으로 가져온다.
+// Search 명령이다.
 ui::CommandAction MaterialSearchAction(const MaterialEditorCommandTargets& targets) noexcept {
     return {.execute = Delegate<void()>::CreateLambda(
                 [docks = targets.docks, find = targets.find]() noexcept {
-                    const SharedPtr<ui::DockManager> area = docks.Lock();
-                    const SharedPtr<GraphFindResults> results = find.Lock();
-                    if (!area || !results) {
-                        return;
+                    if (const SharedPtr<GraphFindResults> results =
+                            OpenMaterialFindResults(docks, find)) {
+                        results->FocusSearch();
                     }
-
-                    if (auto opened = area->OpenTab(MaterialEditorFindResultsTab); !opened) {
-                        Log::Error(LogEditorMaterial,
-                                   "The Find Results tab could not be opened ({Error})",
-                                   ErrorCodeName(opened.Error()));
-                        return;
-                    }
-
-                    results->FocusSearch();
                 }),
             .canExecute = Delegate<bool()>::CreateLambda(
                 [canvas = targets.canvas, docks = targets.docks, find = targets.find]() noexcept {
@@ -290,7 +281,49 @@ Result<void> MapGraphToolCommands(ui::CommandList& list,
     return mapped;
 }
 
+// 고른 노드에 하는 명령을 매핑한다.
+Result<void> MapNodeActionCommands(ui::CommandList& list,
+                                   const WeakPtr<MaterialNodeActions>& weak) noexcept {
+    for (usize index = 0; index < static_cast<usize>(MaterialNodeAction::Count); ++index) {
+        const MaterialNodeAction action = static_cast<MaterialNodeAction>(index);
+        if (auto mapped =
+                list.Map(MaterialNodeActionInfoOf(action).command,
+                         {.execute = Delegate<void()>::CreateLambda([weak, action]() noexcept {
+                              if (const SharedPtr<MaterialNodeActions> actions = weak.Lock()) {
+                                  actions->Run(action);
+                              }
+                          }),
+                          .canExecute = Delegate<bool()>::CreateLambda([weak, action]() noexcept {
+                              const SharedPtr<MaterialNodeActions> actions = weak.Lock();
+                              return actions && actions->CanRun(action);
+                          })});
+            !mapped) {
+            return mapped;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
+
+SharedPtr<GraphFindResults>
+OpenMaterialFindResults(const WeakPtr<ui::DockManager>& docks,
+                        const WeakPtr<GraphFindResults>& find) noexcept {
+    const SharedPtr<ui::DockManager> area = docks.Lock();
+    SharedPtr<GraphFindResults> results = find.Lock();
+    if (!area || !results) {
+        return {};
+    }
+
+    if (auto opened = area->OpenTab(MaterialEditorFindResultsTab); !opened) {
+        Log::Error(LogEditorMaterial, "The Find Results tab could not be opened ({Error})",
+                   ErrorCodeName(opened.Error()));
+        return {};
+    }
+
+    return results;
+}
 
 Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
     Allocator& allocator, SharedPtr<ui::CommandSet> set, const ui::BindingManager& bindings,
@@ -367,6 +400,10 @@ Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
 
     if (mapped) {
         mapped = MapGraphToolCommands(list, targets.tools);
+    }
+
+    if (mapped) {
+        mapped = MapNodeActionCommands(list, targets.actions);
     }
 
     if (!mapped) {

@@ -61,7 +61,7 @@ constexpr TextLiteral ContextStraightenEntry = Loc(
 constexpr TextLiteral ContextStraightenNodeEntry =
     Loc("GraphView.ContextMenu.StraightenNodeEntry", "Straighten Connection to {NodeTitle}");
 constexpr TextLiteral ContextResetPin =
-    Loc("GraphView.ContextMenu.ResetPinValue", "Reset to Default Value");
+    Loc("GraphView.ContextMenu.ResetPinValue", "Reset Pin to Default Value");
 constexpr TextLiteral ContextDeleteOrphan =
     Loc("GraphView.ContextMenu.DeleteOrphanedPin", "Delete Orphaned Pin");
 // 노드 항목이다(UE MaterialGraphNode·FGraphEditorCommands 원문).
@@ -705,6 +705,7 @@ Result<void> GraphCanvas::BuildPinContextMenu(ui::MenuBuilder& menu) noexcept {
     }
 
     AddStraightenPinEntries(menu);
+    ExtendContextMenu(menu, GraphContextMenuSections::PinValues);
     if (editable && stored && !orphan) {
         menu.AddEntry(Text(ContextResetPin),
                       {.execute = Delegate<void()>::CreateLambda(

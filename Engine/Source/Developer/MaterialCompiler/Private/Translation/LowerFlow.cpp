@@ -1,5 +1,6 @@
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <CoreTypeBindings/CoreValueTypes.h>
+#include <MaterialCompiler/MaterialOperatorInputs.h>
 #include <MaterialSchema/Nodes/Math/ConvertInput.generated.h>
 #include <MaterialSchema/Nodes/Math/ConvertMapping.generated.h>
 #include <MaterialSchema/Nodes/Math/ConvertOutput.generated.h>
@@ -937,3 +938,18 @@ Span<const LoweringEntry> FlowLowerings() noexcept {
 }
 
 } // namespace rocks::material::detail
+
+namespace rocks::material {
+
+MaterialOperatorInputs MaterialOperatorInputsOf(OperatorKind kind) noexcept {
+    using namespace detail;
+    const usize index = static_cast<usize>(kind);
+    if (index >= sizeof(OperatorRules) / sizeof(OperatorRules[0])) {
+        return {};
+    }
+
+    const OperatorRule& rule = OperatorRules[index];
+    return {.minimum = OperatorArity(rule), .isVariable = rule.shape == OperatorShape::Variadic};
+}
+
+} // namespace rocks::material

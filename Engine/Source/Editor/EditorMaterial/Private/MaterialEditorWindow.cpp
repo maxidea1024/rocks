@@ -13,6 +13,7 @@
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
 #include "GraphTools/MaterialGraphTools.h"
+#include "GraphTools/MaterialNodeActions.h"
 #include "MaterialDiagnosis.h"
 #include "MaterialEditorCommands.h"
 #include "MaterialFindWords.h"
@@ -596,7 +597,8 @@ Result<void> MaterialEditorWindow::BuildCommands(const MaterialEditorWindowArgs&
                                        .apply = WeakPtr<MaterialApplyFlow>(apply_),
                                        .previews = WeakPtr<MaterialNodePreviews>(nodePreviews_),
                                        .viewing = WeakPtr<MaterialNodeViewing>(viewing_),
-                                       .tools = WeakPtr<MaterialGraphTools>(tools_)},
+                                       .tools = WeakPtr<MaterialGraphTools>(tools_),
+                                       .actions = WeakPtr<MaterialNodeActions>(actions_)},
                                       outputType_);
     if (!commands) {
         return Result<void>::Failure(commands.Error());

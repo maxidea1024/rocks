@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../GraphView/Tests/GraphCanvasTestBench.h"
+#include "../Private/GraphTools/MaterialNodeActions.h"
 #include "../Private/MaterialEditorCommands.h"
 
 #include <EditorMaterial/MaterialEditorIds.h>
@@ -52,6 +53,15 @@ bool DefineMaterialTestCommands(ui::CommandSet& set) noexcept {
 
     for (const Guid id : GraphToolCommandIds) {
         if (!set.Add(id, Text(Invariant("Graph tool")), {})) {
+            return false;
+        }
+    }
+
+    for (usize index = 0; index < static_cast<usize>(editor::MaterialNodeAction::Count); ++index) {
+        const Guid id =
+            editor::MaterialNodeActionInfoOf(static_cast<editor::MaterialNodeAction>(index))
+                .command;
+        if (!set.Add(id, Text(Invariant("Node action")), {})) {
             return false;
         }
     }

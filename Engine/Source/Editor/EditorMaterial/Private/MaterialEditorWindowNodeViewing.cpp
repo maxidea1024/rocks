@@ -6,6 +6,7 @@
 
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
+#include "GraphTools/MaterialNodeActions.h"
 #include "MaterialDiagnosis.h"
 #include "NodePreviews/MaterialNodeViewing.h"
 #include "Preview/MaterialPreview.h"
@@ -70,26 +71,32 @@ Result<void> MaterialEditorWindow::BuildNodeViewing(const MaterialEditorWindowAr
 
     viewing_ = Move(made.Value());
     canvas_->SetOnExtendContextMenu(GraphCanvas::ExtendContextMenuHandler::CreateLambda(
-        [canvas = WeakPtr<GraphCanvas>(canvas_), viewing = WeakPtr<MaterialNodeViewing>(viewing_)](
-            const GraphContextMenuContext& context, ui::MenuBuilder& menu) noexcept {
-            ExtendNodeMenu(canvas, viewing, context, menu);
+        [this](const GraphContextMenuContext& context, ui::MenuBuilder& menu) noexcept {
+            ExtendGraphMenu(context, menu);
         }));
     UpdateNodeViewing();
     return Result<void>::Success();
 }
 
-void MaterialEditorWindow::ExtendNodeMenu(const WeakPtr<GraphCanvas>& canvas,
-                                          const WeakPtr<MaterialNodeViewing>& weak,
-                                          const GraphContextMenuContext& context,
-                                          ui::MenuBuilder& menu) noexcept {
+void MaterialEditorWindow::ExtendGraphMenu(const GraphContextMenuContext& context,
+                                           ui::MenuBuilder& menu) const noexcept {
+    if (context.kind == GraphContextMenuKind::Pin) {
+        MaterialNodeActions::AddPinEntries(actions_, context, menu);
+        return;
+    }
+
     if (context.kind != GraphContextMenuKind::Node ||
         !(context.section == GraphContextMenuSections::NodeActionsStart)) {
         return;
     }
 
-    const SharedPtr<MaterialNodeViewing> viewing = weak.Lock();
-    if (viewing && viewing->HasMenuEntry(context.node)) {
-        const bool isViewing = viewing->IsViewing(context.node);
+    if (actions_ && commands_) {
+        actions_->AddNodeEntries(context, *commands_, menu);
+    }
+
+    if (viewing_->HasMenuEntry(context.node)) {
+        const WeakPtr<MaterialNodeViewing> weak(viewing_);
+        const bool isViewing = viewing_->IsViewing(context.node);
         const Guid node = context.node;
         // 여러 노드를 골랐으면 하지 않는다(UE OnPreviewNode).
         const bool isSingle = context.selection.Size() == 1;
@@ -107,7 +114,7 @@ void MaterialEditorWindow::ExtendNodeMenu(const WeakPtr<GraphCanvas>& canvas,
         menu.AddEntry(Text(isViewing ? NodeViewingStopText : NodeViewingStartText), Move(action));
     }
 
-    AddRealtimePreviewEntry(canvas, context, menu);
+    AddRealtimePreviewEntry(canvas_, context, menu);
 }
 
 bool MaterialEditorWindow::ShowNode(Guid node, const Text& banner) noexcept {

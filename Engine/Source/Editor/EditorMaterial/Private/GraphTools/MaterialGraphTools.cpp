@@ -7,6 +7,7 @@
 #include "../EditorMaterialLog.h"
 #include "../MaterialNodeAssets.h"
 #include "../Preview/MaterialEditorPreferences.h"
+#include "MaterialGraphEdit.h"
 #include "MaterialUnusedNodes.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -94,12 +95,7 @@ void MaterialGraphTools::Update() noexcept {
 }
 
 SharedPtr<GraphViewModel> MaterialGraphTools::EditableModel() const noexcept {
-    const SharedPtr<GraphCanvas> canvas = canvas_.Lock();
-    if (!started_ || !canvas || !canvas->Model() || canvas->Model()->IsReadOnly()) {
-        return {};
-    }
-
-    return canvas->Model();
+    return started_ ? EditableMaterialGraph(canvas_) : SharedPtr<GraphViewModel>{};
 }
 
 bool MaterialGraphTools::CanCleanUp() const noexcept {
@@ -132,7 +128,7 @@ void MaterialGraphTools::CleanUp() noexcept {
     }
 
     if (removed.Value() > 0 &&
-        Execute(*model, list, Text(MaterialCleanUpTitle), "remove the unused nodes")) {
+        RunMaterialGraphEdit(*model, list, Text(MaterialCleanUpTitle), "remove the unused nodes")) {
         canvas->ClearSelection();
     }
 }
@@ -251,23 +247,9 @@ void MaterialGraphTools::ApplySamplerFixes() noexcept {
     }
 
     if (count.Value() > 0) {
-        (void)Execute(*model, list, Text(MaterialFixSamplersTitle), "fix the texture samplers");
+        (void)RunMaterialGraphEdit(*model, list, Text(MaterialFixSamplersTitle),
+                                   "fix the texture samplers");
     }
-}
-
-bool MaterialGraphTools::Execute(GraphViewModel& model, const nodegraph::GraphCommandList& list,
-                                 const Text& title, StringView what) noexcept {
-    const GraphEditResult done = model.Execute(list, title);
-    if (!done.IsSuccess()) {
-        Log::Error(LogEditorMaterial,
-                   "The material editor could not {Action} ({Error}, issue {Issue}, {Reason} in "
-                   "command {Command})",
-                   what, ErrorCodeName(done.error), static_cast<uint32>(done.issue),
-                   StringView(nodegraph::GraphCommandReasonName(done.failure.reason)),
-                   done.failure.command);
-    }
-
-    return done.IsSuccess();
 }
 
 void MaterialGraphTools::SetHidesUnconnectedPins(bool isHiding) noexcept {

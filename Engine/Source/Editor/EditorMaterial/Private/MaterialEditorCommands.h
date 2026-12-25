@@ -17,6 +17,7 @@ class GraphCanvas;
 class GraphFindResults;
 class MaterialApplyFlow;
 class MaterialGraphTools;
+class MaterialNodeActions;
 class MaterialNodePreviews;
 class MaterialNodeViewing;
 
@@ -34,7 +35,13 @@ struct MaterialEditorCommandTargets {
     WeakPtr<MaterialNodeViewing> viewing{};
     // 그래프 정리 도구다(없으면 Clean Graph와 Hide Unrelated의 명령이 꺼진다).
     WeakPtr<MaterialGraphTools> tools{};
+    // 고른 노드에 하는 명령이다(없으면 그 명령이 꺼진다).
+    WeakPtr<MaterialNodeActions> actions{};
 };
+
+// Find Results 탭을 앞에 열고 그 화면을 준다. 없거나 열지 못하면 null이다(까닭은 Error 로그).
+SharedPtr<GraphFindResults> OpenMaterialFindResults(const WeakPtr<ui::DockManager>& docks,
+                                                    const WeakPtr<GraphFindResults>& find) noexcept;
 
 // 머티리얼 편집기 창 명령 목록을 만든다(Docs/Design/MaterialEditor 5.8절 ME1c2 세부 3): Home·연결선
 // Curve·Line은 캔버스에, Search와 Stats는 자기 탭에 잇는다(10.2절 MEF2, 11.2절 MES9). Stats는 독

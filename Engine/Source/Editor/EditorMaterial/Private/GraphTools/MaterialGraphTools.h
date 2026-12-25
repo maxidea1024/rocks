@@ -5,9 +5,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
-#include <Core/Text/StringView.h>
 #include <GraphView/GraphHideUnrelated.h>
-#include <Localization/Text.h>
 #include <ToolElements/Dialogs/AppReturnType.h>
 
 namespace rocks::material {
@@ -122,9 +120,6 @@ private:
     void AskFixSamplers(usize count) noexcept;
     void AnswerFixSamplers(ui::AppReturnType answer) noexcept;
     void ApplySamplerFixes() noexcept;
-    // 명령을 undo 하나로 실행한다. 실패는 Error 로그와 거짓이다.
-    bool Execute(GraphViewModel& model, const nodegraph::GraphCommandList& list, const Text& title,
-                 StringView what) noexcept;
 
     Allocator& allocator_;
     GraphHideUnrelated unrelated_;

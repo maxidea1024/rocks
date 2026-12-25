@@ -63,6 +63,24 @@ inline constexpr Guid MaterialEditorHideUnrelatedCommand{MaterialEditorCommandDo
 inline constexpr Guid MaterialEditorLockNodeStateCommand{MaterialEditorCommandDomain, 16};
 inline constexpr Guid MaterialEditorFocusWholeChainCommand{MaterialEditorCommandDomain, 17};
 inline constexpr Guid MaterialEditorSelectFocusedNodesCommand{MaterialEditorCommandDomain, 18};
+// 고른 노드에 하는 명령이다(13.4절). 노드 메뉴에는 누른 노드의 종류에 맞는 것만 선다.
+// Asset Browser에서 고른 텍스처를 넣는다(UE UseCurrentTexture).
+inline constexpr Guid MaterialEditorUseCurrentTextureCommand{MaterialEditorCommandDomain, 19};
+inline constexpr Guid MaterialEditorConvertToTextureObjectsCommand{MaterialEditorCommandDomain, 20};
+inline constexpr Guid MaterialEditorConvertToTextureSamplesCommand{MaterialEditorCommandDomain, 21};
+// 이름 있는 재경유다. 넷은 노드 하나를 골랐을 때만 할 수 있다.
+inline constexpr Guid MaterialEditorConvertToNamedRerouteCommand{MaterialEditorCommandDomain, 22};
+inline constexpr Guid MaterialEditorSelectRerouteUsagesCommand{MaterialEditorCommandDomain, 23};
+inline constexpr Guid MaterialEditorCreateRerouteUsageCommand{MaterialEditorCommandDomain, 24};
+inline constexpr Guid MaterialEditorSelectRerouteDeclarationCommand{MaterialEditorCommandDomain,
+                                                                    25};
+inline constexpr Guid MaterialEditorConvertToRerouteCommand{MaterialEditorCommandDomain, 26};
+inline constexpr Guid MaterialEditorConvertToParameterCommand{MaterialEditorCommandDomain, 27};
+inline constexpr Guid MaterialEditorConvertToConstantCommand{MaterialEditorCommandDomain, 28};
+inline constexpr Guid MaterialEditorPromoteToDoubleCommand{MaterialEditorCommandDomain, 29};
+inline constexpr Guid MaterialEditorPromoteToFloatCommand{MaterialEditorCommandDomain, 30};
+// 마우스 자리에 ComponentMask 노드를 만든다(UE CreateComponentMaskNode).
+inline constexpr Guid MaterialEditorCreateComponentMaskCommand{MaterialEditorCommandDomain, 31};
 
 // 키로 노드를 만드는 명령 셋이다(9.2절 MEN4 — UE FMaterialEditorSpawnNodeCommands, 부모 없음). 키를
 // 누른 채 그래프를 클릭하면 노드가 생긴다. 명령은 어느 목록에도 매핑하지 않는다. 단축키 표에서

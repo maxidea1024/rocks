@@ -6,6 +6,7 @@
 
 #include "EditorMaterialLog.h"
 #include "GraphTools/MaterialGraphTools.h"
+#include "GraphTools/MaterialNodeActions.h"
 #include "MaterialEditorIcons.h"
 #include "MaterialNodeAssets.h"
 #include "MaterialSelfCheckMenus.h"
@@ -52,17 +53,38 @@ Result<void> MaterialEditorWindow::BuildGraphTools(const MaterialEditorWindowArg
     }
 
     tools_ = Move(tools.Value());
-    return tools_->Start({.canvas = canvas_,
-                          .assets = nodeAssets_.Get(),
-                          .catalog = args.nodes,
-                          .preferences = args.preferences,
-                          .shaper = args.editor->details.shaper,
-                          .outputType = outputType_});
+    if (auto started = tools_->Start({.canvas = canvas_,
+                                      .assets = nodeAssets_.Get(),
+                                      .catalog = args.nodes,
+                                      .preferences = args.preferences,
+                                      .shaper = args.editor->details.shaper,
+                                      .outputType = outputType_});
+        !started) {
+        return started;
+    }
+
+    auto actions = SharedPtr<MaterialNodeActions>::TryMake(allocator_, allocator_);
+    if (!actions) {
+        return Result<void>::Failure(actions.Error());
+    }
+
+    actions_ = Move(actions.Value());
+    return actions_->Start({.canvas = canvas_,
+                            .docks = docks_,
+                            .find = find_,
+                            .viewing = viewing_,
+                            .pins = pins_,
+                            .assets = nodeAssets_.Get(),
+                            .catalog = args.nodes});
 }
 
 void MaterialEditorWindow::ReleaseGraphTools() noexcept {
     if (tools_) {
         tools_->Stop();
+    }
+
+    if (actions_) {
+        actions_->Stop();
     }
 }
 

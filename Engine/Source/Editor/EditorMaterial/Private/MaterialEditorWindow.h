@@ -64,6 +64,7 @@ class MaterialDiagnosis;
 class MaterialEditorPreferences;
 class MaterialFindWords;
 class MaterialGraphTools;
+class MaterialNodeActions;
 class MaterialNodeAssets;
 class MaterialNodePreviewBundles;
 class MaterialNodePreviews;
@@ -289,12 +290,11 @@ private:
     // 뷰포트로 보는 노드와 노드 메뉴의 항목을 잇는다(MaterialEditorWindowNodeViewing.cpp).
     Result<void> BuildNodeViewing(const MaterialEditorWindowArgs& args) noexcept;
     void ReleaseNodeViewing() noexcept;
-    // 노드 메뉴에 머티리얼 편집기의 항목을 더한다.
-    static void ExtendNodeMenu(const WeakPtr<GraphCanvas>& canvas,
-                               const WeakPtr<MaterialNodeViewing>& weak,
-                               const GraphContextMenuContext& context,
-                               ui::MenuBuilder& menu) noexcept;
-    // 그래프 정리 도구를 시작한다(MaterialEditorWindowGraphTools.cpp — outputType_을 정한 뒤).
+    // 노드 메뉴와 핀 메뉴에 머티리얼 편집기의 항목을 더한다(ReleaseNodeViewing이 캔버스에서 뗀다).
+    void ExtendGraphMenu(const GraphContextMenuContext& context,
+                         ui::MenuBuilder& menu) const noexcept;
+    // 그래프 정리 도구와 노드 명령을 시작한다(MaterialEditorWindowGraphTools.cpp — outputType_을
+    // 정한 뒤).
     Result<void> BuildGraphTools(const MaterialEditorWindowArgs& args) noexcept;
     // 캔버스와 모델에서 도구를 뗀다. 명령이 약하게 잡으므로 객체는 남긴다.
     void ReleaseGraphTools() noexcept;
@@ -461,6 +461,8 @@ private:
     SharedPtr<MaterialNodeViewing> viewing_;
     // 그래프 정리 도구다(nodeAssets_를 쓴다 — Release가 모델을 놓기 전에 멈춘다).
     SharedPtr<MaterialGraphTools> tools_;
+    // 고른 노드와 핀에 하는 명령이다(nodeAssets_를 쓴다 — tools_와 함께 멈춘다).
+    SharedPtr<MaterialNodeActions> actions_;
     // 노드 제목에 눈 단추를 두었는지다.
     bool offersNodeViewing_ = false;
     // 미리보기가 빌린다(Release가 미리보기를 놓은 뒤 멈춘다).

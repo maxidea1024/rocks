@@ -45,7 +45,7 @@ namespace {
 // 키로 만드는 노드의 수다(9.2절 MEN4의 표).
 constexpr usize RegisteredNodeKeyCount = 21;
 // 편집기 창 명령의 수다(Home·Curve·Line·Search·Stats·Apply·Preview Material).
-constexpr usize MaterialEditorCommandCount = 18;
+constexpr usize MaterialEditorCommandCount = 31;
 
 } // namespace
 
@@ -176,6 +176,11 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
     const ui::CommandInfo* hovered = set->Find(editor::MaterialEditorPreviewHoveredNodeCommand);
     REQUIRE(hovered != nullptr);
     CHECK((hovered->defaults.primary == ui::KeyChord{.key = input::Key::Space, .shift = true}));
+    const ui::CommandInfo* mask = set->Find(editor::MaterialEditorCreateComponentMaskCommand);
+    REQUIRE(mask != nullptr);
+    CHECK((mask->defaults.primary == ui::KeyChord{.key = input::Key::C, .shift = true}));
+    CHECK(set->Find(editor::MaterialEditorConvertToParameterCommand)->label.SourcePattern() ==
+          "Convert to Parameter");
     CHECK(set->Commands().Size() == MaterialEditorCommandCount);
 
     Array<MenuOutlineItem> outline(allocator);
