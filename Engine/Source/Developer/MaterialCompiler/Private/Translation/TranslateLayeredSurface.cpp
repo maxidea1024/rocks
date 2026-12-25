@@ -49,8 +49,22 @@ bool HasFeature(uint16 features, SurfaceFeature feature) noexcept {
     return (features & SurfaceFeatureBit(feature)) != 0;
 }
 
-bool IsOpaque(BlendMode mode) noexcept {
-    return mode == BlendMode::Opaque || mode == BlendMode::Masked;
+// closure를 내는 블렌드 모드와 저장인가다(10.1절). 불투명은 저장이 closure를 담을 때, 반투명은
+// 저장과 상관없이(투명 pass가 바로 조명한다 — LSD25) 낸다. AlphaHoldout과 얇은 표면은 표면 하나다.
+bool ExportsClosures(const MaterialTraitsDesc& traits, MaterialSurfaceStorage storage) noexcept {
+    switch (traits.blendMode) {
+    case BlendMode::Opaque:
+    case BlendMode::Masked:
+        return storage == MaterialSurfaceStorage::Adaptive;
+    case BlendMode::AlphaHoldout:
+        return false;
+    default:
+        return !traits.thinSurface;
+    }
+}
+
+bool IsTranslucentBlend(BlendMode mode) noexcept {
+    return mode != BlendMode::Opaque && mode != BlendMode::Masked;
 }
 
 } // namespace
@@ -59,9 +73,9 @@ Result<void> Translator::TranslateLayeredSurface(LoweringContext& context, IrVal
                                                  const MaterialTranslationTarget& target,
                                                  const SurfaceClosurePlan& plan) noexcept {
     const SurfaceRecord* record = FindSurface(surface);
-    // slab만 흐르는 불투명 표면이다. 그 밖은 base pass가 표면 하나를 바꾼다(8.6절 표).
-    if (record == nullptr || target.surfaceStorage != MaterialSurfaceStorage::Adaptive ||
-        input_.traits.domain != MaterialDomain::Surface || !IsOpaque(input_.traits.blendMode) ||
+    // slab만 흐르는 표면이다. 그 밖은 pass가 표면 하나를 바꾼다(8.6절 표).
+    if (record == nullptr || input_.traits.domain != MaterialDomain::Surface ||
+        !ExportsClosures(input_.traits, target.surfaceStorage) ||
         (record->kind != SurfaceKind::Slab && record->kind != SurfaceKind::Operator) ||
         record->flow != SurfaceFlowBit(SurfaceFlow::Slab)) {
         return Result<void>::Success();
@@ -81,9 +95,12 @@ Result<void> Translator::TranslateLayeredSurface(LoweringContext& context, IrVal
 
     IrLayeredSurface layered;
     layered.closureCount = static_cast<uint8>(tree.closureCount);
+    layered.shadingModels = models.Value();
     layered.words = out_.surfaceLayout.uintPerPixel;
     // 무게가 1이 아닐 수 있거나 접선이 있으면 복합 배치가 필요하다. 예산도 같은 조건으로 센다.
-    layered.complex = out_.surfaceLayout.materialType == SurfaceMaterialType::MultipleSlabs ||
+    // 반투명은 늘 coverage와 뿌리 투과를 쓴다(10.1절).
+    layered.complex = IsTranslucentBlend(input_.traits.blendMode) ||
+                      out_.surfaceLayout.materialType == SurfaceMaterialType::MultipleSlabs ||
                       out_.surfaceLayout.complexity > SurfaceComplexity::Single;
     IrValueId normals[LayeredBasisSlotCount] = {};
     IrValueId tangents[LayeredBasisSlotCount] = {};

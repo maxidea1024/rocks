@@ -338,6 +338,11 @@ enum class TestMaterial : uint8 {
     LayerB,
     LayerMix,
     LayerCoat,
+    // 장면 LS의 반투명 판 넷(10.5절 LS3)이다: 색 투과와 회색 투과 부피, Unlit 투과, 절반 덮은 slab.
+    LayerGlass,
+    LayerGlassGrey,
+    UnlitTransmittance,
+    LayerHalfLit,
     // Toon 재질 둘(ToonShading TO5 — TestContentLayered, 장면 TN만 쓴다): 비금속과 금속이다.
     ToonLit,
     ToonMetal,
@@ -505,6 +510,10 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_LayerB",
     "/Game/Materials/M_LayerMix",
     "/Game/Materials/M_LayerCoat",
+    "/Game/Materials/M_LayerGlass",
+    "/Game/Materials/M_LayerGlassGrey",
+    "/Game/Materials/M_UnlitTransmittance",
+    "/Game/Materials/M_LayerHalfLit",
     "/Game/Materials/M_ToonLit",
     "/Game/Materials/M_ToonMetal",
     "/Game/Materials/M_SkyDome",
@@ -560,6 +569,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},   {0.9f, 0.2f, 0.1f},    {0.002f, 0.0f, 0.0f},
     {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.1f, 0.4f, 0.9f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
@@ -1713,9 +1723,13 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 130, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 134, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -11541,17 +11555,18 @@ void RunCustomDepthScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
-// 장면 LS(다층 표면 저장 — LayeredSurface 8.1절 LS2g4)를 저장 방식 하나로 그려 벽 머티리얼마다 장면
-// 색을 읽는다. 장치가 다층 저장을 쓰지 못하면(요청과 다른 저장이 나오면) 거짓이다.
+// 장면 LS(다층 표면 — LayeredSurface 8.1절 LS2g4, 10.5절 LS3)를 한 방식으로 그려 벽 머티리얼과
+// 반투명 판마다 장면 색을 읽는다. 장치가 다층 저장을 쓰지 못하면(요청과 다른 저장이 나오면)
+// 거짓이다.
 constexpr render::RenderSceneId LayeredSceneId{55, 1, 0};
 
 bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                      render::ShaderSet& projectShaders,
                      const render::SharedConstantSlotTable& slots, LoadedContent& content,
-                     const MaterialMesh& cube, bool layeredStorage,
-                     Array<render::RenderHandle>& removals,
-                     Array<uint8> (&images)[LayeredSceneWallCount]) noexcept {
+                     const MaterialMesh& cube, LayeredSceneRun run,
+                     Array<render::RenderHandle>& removals, LayeredSceneImages& images) noexcept {
+    const bool layeredStorage = run == LayeredSceneRun::Layered;
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -11598,6 +11613,10 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
     const TestMaterial wallMaterials[LayeredSceneWallCount] = {
         TestMaterial::LitConstant, TestMaterial::LayerA,    TestMaterial::LayerB,
         TestMaterial::LayerMix,    TestMaterial::LayerCoat, TestMaterial::LayerA};
+    // 판이 없는 프레임(Background)의 값은 쓰지 않는다.
+    const TestMaterial panelMaterials[LayeredScenePanelCount] = {
+        TestMaterial::LayerGlass, TestMaterial::LayerGlass, TestMaterial::LayerGlassGrey,
+        TestMaterial::UnlitTransmittance, TestMaterial::LayerHalfLit};
     const TestMaterial decalMaterials[LayeredSceneDecalCount] = {TestMaterial::DecalBaseColor,
                                                                  TestMaterial::DecalNormalRoughness,
                                                                  TestMaterial::DecalEmissive};
@@ -11620,6 +11639,16 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&materials[index], 1);
     }
 
+    // 판은 첫 판 프레임에 더하고 마지막 벽 프레임에 뺀다.
+    const render::RenderInstanceId panelId{SlotHandle{InstanceCount, 1}};
+    const render::RenderMaterialId firstPanelMaterial =
+        MaterialIdOf(panelMaterials[static_cast<uint32>(LayeredScenePanel::ColoredGlass)]);
+    render::RenderInstanceAdd panelAdd = instances[LayeredSceneBoxCount];
+    panelAdd.id = panelId;
+    panelAdd.desc.localToWorld = LayeredScenePanelTransform();
+    panelAdd.desc.actorWorldPosition = panelAdd.desc.localToWorld.GetTranslation();
+    panelAdd.desc.sectionMaterials = Span<const render::RenderMaterialId>(&firstPanelMaterial, 1);
+
     render::RenderDecalAdd decals[LayeredSceneDecalCount];
     for (uint32 index = 0; index < LayeredSceneDecalCount; ++index) {
         decals[index].id = render::RenderDecalId{SlotHandle{index, 1}};
@@ -11637,10 +11666,12 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
     }
 
     const render::RenderSkyLightDesc sky = SceneESkyLight();
-    const render::ViewDesc view = MakeLayeredSceneView();
+    const render::ViewDesc view = MakeLayeredSceneView(run);
     const render::DeferredStorage expectedStorage =
-        render::SelectDeferredStorage(projectShaders.Library().Facts().renderPaths,
-                                      device.Caps().features.pixelStores, layeredStorage);
+        run == LayeredSceneRun::ForwardPlus
+            ? render::DeferredStorage::None
+            : render::SelectDeferredStorage(projectShaders.Library().Facts().renderPaths,
+                                            device.Caps().features.pixelStores, layeredStorage);
     if (layeredStorage && expectedStorage != render::DeferredStorage::LayeredSurface) {
         close();
         return false;
@@ -11650,9 +11681,14 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
     for (uint32 step = 0; complete && step < LayeredSceneFrames; ++step) {
         const uint64 frame = FirstFrame + step;
         const bool read = step >= LayeredSceneWarmFrames;
-        const uint32 wall = read ? step - LayeredSceneWarmFrames : 0u;
-        const render::RenderMaterialAssignment assignment{wallId, 0,
-                                                          MaterialIdOf(wallMaterials[wall])};
+        const LayeredSceneFrame scene =
+            read ? LayeredSceneFrameAt(step - LayeredSceneWarmFrames) : LayeredSceneFrame{};
+        const LayeredScenePanel panel = static_cast<LayeredScenePanel>(scene.index);
+        const bool drawsPanel = scene.panel && panel != LayeredScenePanel::Background;
+        const render::RenderMaterialAssignment assignments[] = {
+            {wallId, 0,
+             MaterialIdOf(scene.panel ? TestMaterial::UnlitConstant : wallMaterials[scene.index])},
+            {panelId, 0, MaterialIdOf(panelMaterials[scene.panel ? scene.index : 0u])}};
         render::RendererFramePacket packet;
         packet.scene = LayeredSceneId;
         packet.views = Span<const render::ViewDesc>(&view, 1);
@@ -11670,9 +11706,14 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
             packet.changes.skyLight = sky;
         } else {
             packet.changes.materialAssignments =
-                Span<const render::RenderMaterialAssignment>(&assignment, 1);
-            if (read && wall == static_cast<uint32>(LayeredSceneWall::SlabASky)) {
+                Span<const render::RenderMaterialAssignment>(assignments, drawsPanel ? 2 : 1);
+            if (scene.panel && panel == LayeredScenePanel::ColoredGlass) {
+                packet.changes.adds = Span<const render::RenderInstanceAdd>(&panelAdd, 1);
+            }
+
+            if (!scene.panel && scene.index == static_cast<uint32>(LayeredSceneWall::SlabASky)) {
                 packet.changes.lightRemoves = lightIds;
+                packet.changes.removes = Span<const render::RenderInstanceId>(&panelId, 1);
             }
         }
 
@@ -11699,8 +11740,8 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
                 Check(outputs[0].deferredStorage == expectedStorage,
                       "scene LS draws with the requested surface storage");
                 // 벽이 층을 가질 때만 closure 조명을 돌린다.
-                const bool layers =
-                    layeredStorage && wall >= static_cast<uint32>(LayeredSceneWall::SlabA);
+                const bool layers = layeredStorage && !scene.panel &&
+                                    scene.index >= static_cast<uint32>(LayeredSceneWall::SlabA);
                 Check(outputs[0].layeredClosures == layers,
                       "scene LS lights closures only when the wall exports them");
             }
@@ -11727,7 +11768,7 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         if (ok && read) {
             const usize bytes =
                 static_cast<usize>(LayeredSceneSize.x) * static_cast<usize>(LayeredSceneSize.y) * 8;
-            Check(ReadExported(device, handles, exported, bytes, images[wall]),
+            Check(ReadExported(device, handles, exported, bytes, images.At(scene)),
                   "scene LS scene color reads back");
         }
 
@@ -11743,35 +11784,34 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
     return complete;
 }
 
-// 두 저장으로 그려 대조한다.
+// Deferred 두 저장과 Forward+로 그려 대조한다.
 void CheckLayeredStorages(graphics::Device& device, Allocator& allocator,
                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                           render::ShaderSet& projectShaders,
                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
                           const MaterialMesh& cube,
                           Array<render::RenderHandle>& removals) noexcept {
-    static_assert(LayeredSceneWallCount == 6,
-                  "CheckLayeredStorages initializes one image per wall material");
-    Array<uint8> gbuffer[LayeredSceneWallCount] = {
-        Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
-        Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)};
-    Array<uint8> layered[LayeredSceneWallCount] = {
-        Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
-        Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)};
-    const bool layeredSupported =
-        render::SelectDeferredStorage(projectShaders.Library().Facts().renderPaths,
-                                      device.Caps().features.pixelStores,
-                                      true) == render::DeferredStorage::LayeredSurface;
-    const bool gbufferDrawn =
-        RunLayeredScene(device, allocator, handles, engineShaders, projectShaders, slots, content,
-                        cube, false, removals, gbuffer);
-    if (!layeredSupported) {
+    LayeredSceneImages gbuffer(allocator);
+    LayeredSceneImages forward(allocator);
+    LayeredSceneImages layered(allocator);
+    const auto run = [&](LayeredSceneRun kind, LayeredSceneImages& images) noexcept {
+        return RunLayeredScene(device, allocator, handles, engineShaders, projectShaders, slots,
+                               content, cube, kind, removals, images);
+    };
+    const shader::ShaderFormatFacts& facts = projectShaders.Library().Facts();
+    const bool gbufferDrawn = run(LayeredSceneRun::GBuffer, gbuffer);
+    if (gbufferDrawn && run(LayeredSceneRun::ForwardPlus, forward)) {
+        const bool closures = (facts.renderPaths & shader::ShaderRenderPathDeferredLayered) != 0;
+        CheckForwardLayeredScene(gbuffer, forward, closures, facts.dualSourceBlending, &Check);
+    }
+
+    if (render::SelectDeferredStorage(facts.renderPaths, device.Caps().features.pixelStores,
+                                      true) != render::DeferredStorage::LayeredSurface) {
         printf("    scene LS: this device has no layered surface storage\n");
         return;
     }
 
-    if (gbufferDrawn && RunLayeredScene(device, allocator, handles, engineShaders, projectShaders,
-                                        slots, content, cube, true, removals, layered)) {
+    if (gbufferDrawn && run(LayeredSceneRun::Layered, layered)) {
         CheckLayeredScene(gbuffer, layered, &Check);
     }
 }

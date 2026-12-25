@@ -2640,7 +2640,7 @@ Result<void> SourceWriter::LayeredSurface() noexcept {
         return Result<void>::Success();
     }
 
-    // 다층 저장 base pass만 컴파일한다.
+    // closure를 읽는 pass(다층 base pass, Forward+ 불투명, 투명)만 컴파일한다.
     if (auto head = Raw("\n#if defined(MATERIAL_PASS_LAYERED_SURFACE)\n"
                         "#include \"/Engine/Private/Layered/LayeredMaterialClosures.rsh\"\n\n"
                         "void EvaluateMaterialLayeredClosures(in MaterialInputs c, inout "
@@ -3253,6 +3253,20 @@ Result<void> SourceWriter::Run() noexcept {
                                       IrEntry::Opacity, "Opacity", "1.0");
         !opacity) {
         return opacity;
+    }
+
+    // 투과 색은 있는 머티리얼만 낸다(LayeredSurface 10.3절 — 없으면 뒤를 가린다).
+    if (FindResult(IrEntry::Transmittance, "Transmittance") != nullptr) {
+        if (auto define = Raw("\n#define MATERIAL_HAS_TRANSMITTANCE 1\n"); !define) {
+            return define;
+        }
+
+        if (auto transmittance =
+                ScalarFunction("float3 EvaluateMaterialTransmittance(in MaterialInputs c)",
+                               IrEntry::Transmittance, "Transmittance", "float3(0.0, 0.0, 0.0)");
+            !transmittance) {
+            return transmittance;
+        }
     }
 
     if (auto mask = ScalarFunction("float EvaluateMaterialOpacityMask(in MaterialInputs c)",

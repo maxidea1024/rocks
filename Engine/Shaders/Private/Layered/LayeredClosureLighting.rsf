@@ -11,6 +11,7 @@ uint LoadLayeredWord(uint2 pixel, uint index) {
 }
 
 #include "/Engine/Private/Layered/LayeredClosureSurface.rsh"
+#include "/Engine/Private/Layered/LayeredSlabParameters.rsh"
 #include "/Engine/Private/Layered/LayeredSlabSky.rsh"
 #include "/Engine/Private/Layered/LayeredSurfaceUnpack.rsh"
 
@@ -34,20 +35,9 @@ LayeredClosureInput MakeLayeredClosureInput(DeferredPixel decoded, LayeredPixel 
         LoadLayeredBasis(pixel, layered, LayeredBasisIndex(slab.state), normal, tangent);
     }
 
-    SurfaceAttributes surface = LayeredClosureModel(slab);
-    LayeredMetallicFromSlab(slab.diffuseAlbedo, slab.f0, surface);
-#if CLEAR_COAT_BOTTOM_NORMAL
-    surface.clearCoatBottomNormal = DecodeClearCoatBottomNormal(slab.clearCoatBottomNormal, normal);
-#endif
     closure.lit.normal = normal;
-    closure.lit.shading = MakeShadingParameters(surface);
+    closure.lit.shading = LayeredSlabShadingParameters(slab, normal, tangent);
     closure.lit.shading.objectShadowReceiver = decoded.lit.shading.objectShadowReceiver;
-    closure.lit.shading.diffuseColor = slab.diffuseAlbedo;
-    closure.lit.shading.f0 = slab.f0;
-    ApplyViewModeShadingOverride(closure.lit.shading);
-    closure.lit.shading.slab = slab;
-    closure.lit.shading.slab.f0 = closure.lit.shading.f0;
-    closure.lit.shading.tangent = tangent;
     closure.diffuseWeight = slab.weight;
     closure.specularWeight = slab.weight;
     closure.scatters = decoded.scattering && LayeredScatterKind(slab.state) == LayeredScatterProfile;
@@ -113,7 +103,8 @@ float4 LayeredClosureReflectionPixel(float4 svPosition : SV_Position) : SV_Targe
         const LayeredClosureInput closure = MakeLayeredClosureInput(decoded, layered, slab, pixel);
         sky.normal = closure.lit.normal;
         const LightingSplit indirect = LayeredSkyLighting(closure.lit.shading, sky);
-        const LightingSplit screen = LayeredScreenIndirect(closure.lit.shading, sky);
+        const LightingSplit screen = LayeredScreenIndirect(closure.lit.shading, sky.normal, sky.cameraVector,
+                                                           sky.gbufferAo, svPosition);
         const float3 diffuse = closure.diffuseWeight * (indirect.diffuse + screen.diffuse);
         color += diffuse + closure.specularWeight * (indirect.specular + screen.specular);
         scatter += closure.scatters ? Luminance(diffuse) : 0.0;

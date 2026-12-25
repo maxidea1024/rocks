@@ -1153,17 +1153,61 @@ TEST(MaterialSurface_ClassicSubsurfaceProfile) {
     CHECK(HasText(source.text.View(), "s.subsurfaceProfile = "));
 }
 
-// 선행 없는 것: Unlit 색 투과는 그 노드의 늦은 진단이다.
-TEST(MaterialSurface_PrerequisiteMissing) {
+// Unlit 노드의 투과 색이다(LayeredSurface 10.3절). 반투명만 Transmittance 진입점을 내고, 잇지
+// 않으면 1이며, AlphaComposite는 Opacity 핀으로 가리므로 내지 않는다.
+TEST(MaterialSurface_UnlitTransmittance) {
     TranslatorEnv env;
     REQUIRE(env.ready);
-    GraphFixture colored(env);
-    const Guid unlit = colored.Add("Material.SurfaceUnlit");
-    colored.Connect(AddVarying(colored, 0.5f), "Result", unlit, "TransmittanceColor");
-    colored.Connect(unlit, "Result", OutputNodeId, "Surface");
-    MaterialTranslation transmitted(env.allocator);
-    REQUIRE(Translate(colored, Traits(), transmitted));
-    CHECK(HasOnlyErrorAt(transmitted, MaterialDiagnosticCode::PrerequisiteMissing, unlit));
+    const struct {
+        BlendMode blend;
+        bool connected;
+        bool composes;
+        bool exported;
+    } cases[] = {{BlendMode::Opaque, true, false, false},
+                 {BlendMode::Masked, true, false, false},
+                 {BlendMode::Translucent, true, true, true},
+                 {BlendMode::Translucent, false, true, true},
+                 {BlendMode::Additive, true, true, true},
+                 {BlendMode::Modulate, true, true, true},
+                 {BlendMode::TranslucentColoredTransmittance, true, true, true},
+                 {BlendMode::AlphaComposite, true, true, false},
+                 {BlendMode::AlphaHoldout, true, false, false}};
+    for (const auto& item : cases) {
+        GraphFixture fixture(env);
+        const Guid unlit = fixture.Add("Material.SurfaceUnlit");
+        if (item.connected) {
+            fixture.Connect(AddConstant(fixture, 0.25f), "Result", unlit, "TransmittanceColor");
+        }
+
+        fixture.Connect(unlit, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        MaterialGeneratedSource source(env.allocator);
+        // AlphaHoldout은 피사계 심도 앞에서만 그린다.
+        MaterialTraitsDesc traits = Traits(item.blend);
+        traits.translucency.pass = TranslucencyPass::BeforeDepthOfField;
+        REQUIRE(Generate(fixture, traits, out, source));
+        REQUIRE(out.succeeded);
+        CHECK(out.composesTransmittance == item.composes);
+        CHECK(HasText(source.text.View(), "#define MATERIAL_COMPOSES_TRANSMITTANCE 1\n") ==
+              item.composes);
+        CHECK(HasText(source.text.View(), "float3 EvaluateMaterialTransmittance(") ==
+              item.exported);
+        CHECK(HasText(source.text.View(), "#define DUAL_SOURCE_COLOR_BLENDING_ENABLED ") ==
+              (item.blend == BlendMode::TranslucentColoredTransmittance));
+        bool found = false;
+        for (const IrResult& result : out.module.Results()) {
+            if (result.entry != IrEntry::Transmittance) {
+                continue;
+            }
+
+            found = true;
+            const IrValue& value = ValueOf(out, result.value);
+            REQUIRE(value.op == IrOp::Constant);
+            CHECK(FloatOf(value, 0) == (item.connected ? 0.25f : 1.0f));
+        }
+
+        CHECK(found == item.exported);
+    }
 }
 
 } // namespace material_surface_lowering_tests_file

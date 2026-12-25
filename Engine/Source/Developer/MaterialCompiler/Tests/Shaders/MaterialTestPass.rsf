@@ -113,7 +113,8 @@ float3 MaterialTestLayeredClosures(MaterialInputs inputs) {
     }
 
 #if MATERIAL_LAYERED_COMPLEX
-    CombineMaterialLayeredClosures(closures, leaves, placements);
+    const LayeredNode root = CombineMaterialLayeredClosures(closures, leaves, placements);
+    total += root.throughput + root.transmittance + root.coverage + root.variance;
 #endif
     [unroll]
     for (uint placed = 0u; placed < MATERIAL_LAYERED_CLOSURES; ++placed) {
@@ -183,6 +184,9 @@ float4 MaterialTestPixel(float4 position : SV_Position) : SV_Target0 {
     result.z += EvaluateMaterialOpacity(inputs) + EvaluateMaterialOpacityMask(inputs) +
                 EvaluateMaterialPixelDepthOffset(inputs);
     result += EvaluateMaterialPreview(inputs);
+#if defined(MATERIAL_HAS_TRANSMITTANCE)
+    result.xyz += EvaluateMaterialTransmittance(inputs);
+#endif
 #if defined(MATERIAL_LAYERED_CLOSURES)
     result.xyz += MaterialTestLayeredClosures(inputs);
 #endif

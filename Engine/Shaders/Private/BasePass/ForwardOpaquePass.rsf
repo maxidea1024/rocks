@@ -13,6 +13,9 @@
 #define RENDER_PATH_FORWARD_PLUS 1
 #define MATERIAL_SUPPLY_SCENE 1
 #define MATERIAL_SUPPLY_DBUFFER 1
+// closure 여럿을 낸 머티리얼은 closure마다 조명한다(Docs/Design/LayeredSurface 10절 LS3).
+#define MATERIAL_PASS_LAYERED_SURFACE 1
+#define MATERIAL_PASS_LAYERED_LIGHTING 1
 // 물체별 반투명 그림자 받기(52.12절 TLV6c4)다. D3D11(SRV 16장 결정 RN13 — 조명 11·DBuffer 3·SSR 2에 더할 자리가
 // 없다)과 OpenGL ES(UE ES3.1 — 반투명 그림자 없음) 형식은 받지 않는다.
 #if defined(ROCKS_BACKEND_D3D11) || defined(ROCKS_BACKEND_GLES)
@@ -49,6 +52,38 @@
 #include "/Engine/Private/BasePass/ForwardScreenSpaceReflections.rsh"
 #endif
 
+#if defined(MATERIAL_LAYERED_CLOSURES)
+#define LAYERED_FORWARD_SCREEN_INDIRECT 1
+#include "/Engine/Private/Layered/LayeredForwardLighting.rsh"
+#if BASE_PASS_READS_DBUFFER
+#include "/Engine/Private/Layered/LayeredDecals.rsh"
+#endif
+
+// closure마다 조명한 노출 전 색이다(LayeredSurface 10.2절).
+float3 ForwardOpaqueLayeredColor(MaterialInputs inputs) {
+    LayeredMaterialClosures closures = EvaluateForwardClosures(inputs);
+    LayeredForwardInput input = MakeLayeredForwardInput(inputs);
+#if BASE_PASS_READS_DBUFFER
+    if (BasePassReceivesDecals()) {
+        ApplyDBufferToClosures(LoadBasePassDBuffer(inputs.svPosition.xy), input.normalSign, closures);
+    }
+#endif
+    input.screenAo = ForwardIndirectOcclusion(inputs.svPosition);
+    const PlacedLayeredClosures placed = PlaceForwardClosures(closures, input);
+#if FORWARD_SCREEN_SPACE_REFLECTIONS
+    if (reflectionCaptureParameters.x == 0u) {
+        input.ssr = ForwardScreenSpaceReflection(inputs.translatedWorldPosition, inputs.pixelNormal,
+                                                 inputs.cameraVector, LayeredForwardTopRoughness(placed),
+                                                 inputs.svPosition, ShadingModelDefaultLit);
+    }
+#endif
+    const LayeredForwardResult result = ShadeForwardClosures(closures, placed, input);
+    // Lighting Only 보기 모드는 발광이 없다.
+    const float3 emissive = viewMode == ViewModeLightingOnly ? float3(0.0, 0.0, 0.0) : result.emissive;
+    return emissive + (ViewModeUnlit() ? LayeredForwardUnlitColor(result) : result.light);
+}
+#endif
+
 VertexInputVaryings ForwardOpaqueVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
     return MeshPassMaterialVertex(input, instanceId);
 }
@@ -73,6 +108,12 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
 #else
     MeshPassClipMask(inputs);
 #endif
+#if defined(MATERIAL_LAYERED_CLOSURES)
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+    depth = MeshPassApplyPixelDepthOffset(inputs);
+#endif
+    sceneColor = float4(ForwardOpaqueLayeredColor(inputs) * preExposure, 0.0);
+#else
     SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
     depth = MeshPassApplyPixelDepthOffset(inputs);
@@ -109,6 +150,7 @@ void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     if (ViewModeUnlit()) {
         sceneColor = float4((surface.emissive + ViewModeUnlitColor(giShading)) * preExposure, 0.0);
     }
+#endif
     // holdout(46.5절 HO2 — UE BasePassPixelShader.usf:2598–2630)은 장면 색 (0, 0, 0, 1)이다.
     if (MeshPassPrimitiveAlphaHoldout()) {
         sceneColor = float4(0.0, 0.0, 0.0, 1.0);

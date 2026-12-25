@@ -48,13 +48,15 @@ ROCKS_RENDERER_API TranslucencyBucket TranslucencyBucketOf(material::Translucenc
                                                            bool separateAllowed, float viewDistance,
                                                            float boundary) noexcept;
 
-// ThinTranslucent 블렌드 방식이다(Renderer 32.12절 RS9d2 — UE IsDualBlendingEnabled).
-enum class ThinTranslucentBlend : uint8 {
-    // ThinTranslucent가 아니다(머티리얼 블렌드 모드의 블렌드).
+// 셰이더가 배경 투과를 직접 내는 머티리얼의 블렌드 방식이다(얇은 투명 — Renderer 32.12절 RS9d2, 색
+// 투과 합성 — LayeredSurface 10.3절, UE IsDualBlendingEnabled).
+enum class TransmittanceBlend : uint8 {
+    // 셰이더가 투과를 내지 않는다(머티리얼 블렌드 모드의 블렌드).
     None = 0,
     // dual-source 블렌드: 원본 0이 더하는 색, 원본 1이 배경에 곱하는 투과다.
     DualSource = 1,
-    // dual-source가 아닌 형식(GLES31_ANDROID): premultiplied, 투과는 회색 α다.
+    // premultiplied, 투과는 회색 α다. dual-source가 없는 형식(GLES31_ANDROID)과, 색 투과를 고르지
+    // 않은 Translucent 합성이다.
     GreyTransmittance = 2
 };
 
@@ -73,23 +75,30 @@ enum class TranslucentBlendPass : uint8 {
     Holdout = 3
 };
 
-// 머티리얼 shading model 집합(1u << ShadingModel)과 셰이더 형식 사실 dualSourceBlending으로
-// ThinTranslucent 블렌드 방식을 정한다(UE IsDualBlendingEnabled — 머티리얼 규칙이 ThinTranslucent를
-// 단일 모델로 막는다).
-ROCKS_RENDERER_API ThinTranslucentBlend
-ThinTranslucentBlendOf(uint32 shadingModels, bool formatDualSourceBlending) noexcept;
+// 머티리얼의 블렌드 모드, shading model 집합(1u << ShadingModel), traits composesTransmittance와
+// 셰이더 형식 사실 dualSourceBlending으로 투과 블렌드 방식을 정한다(UE IsDualBlendingEnabled —
+// 머티리얼 규칙이 ThinTranslucent를 단일 모델로 막는다).
+//
+//   ThinTranslucent 모델                         형식이 지원하면 DualSource, 아니면
+//   GreyTransmittance 합성 ∧ TranslucentColoredTransmittance       위와 같다 합성 ∧ Translucent
+//   GreyTransmittance 그 밖                                        None
+ROCKS_RENDERER_API TransmittanceBlend TransmittanceBlendOf(BlendMode mode, uint32 shadingModels,
+                                                           bool composesTransmittance,
+                                                           bool formatDualSourceBlending) noexcept;
 
 // 투명 batch의 블렌드다(28.3절 — UE GetTranslucentBlendState). pass가 Holdout이면 늘 누적
-// 블렌드다(46.7절 HO4). 그 밖에 thin이 None이면 블렌드 모드의 블렌드(pass와 무관 — Modulate는 RGB만
-// 쓰는 DestColor 곱, AlphaHoldout은 색 (Zero, InvSrcAlpha)·α (One, InvSrcAlpha)), DualSource면
-// pass별 dual 블렌드, GreyTransmittance면 premultiplied (One, InvSrcAlpha)·α (Zero, InvSrcAlpha)다.
+// 블렌드다(46.7절 HO4). 그 밖에 transmittance가 None이면 블렌드 모드의 블렌드(pass와 무관 —
+// Modulate는 RGB만 쓰는 DestColor 곱, AlphaHoldout은 색 (Zero, InvSrcAlpha)·α (One, InvSrcAlpha)),
+// DualSource면 pass별 dual 블렌드, GreyTransmittance면 premultiplied (One, InvSrcAlpha)·α (Zero,
+// InvSrcAlpha)다.
 ROCKS_RENDERER_API graphics::ColorTargetBlend
-TranslucentBlendFor(BlendMode mode, ThinTranslucentBlend thin, TranslucentBlendPass pass) noexcept;
+TranslucentBlendFor(BlendMode mode, TransmittanceBlend transmittance,
+                    TranslucentBlendPass pass) noexcept;
 
 // batch가 Modulate 투과 pass(StandardModulate·AfterDOFModulate)에도 그려지는지다(UE: Modulate
 // 블렌드 또는 dual 블렌드 머티리얼).
 ROCKS_RENDERER_API bool DrawsInTranslucentModulatePass(BlendMode mode,
-                                                       ThinTranslucentBlend thin) noexcept;
+                                                       TransmittanceBlend transmittance) noexcept;
 
 // AfterMotionBlur 분리 색을 후처리 사슬의 TAA·motion blur 바로 뒤에서 합성하는지다(1표본이고 둘
 // 가운데 하나라도 있는 view만 — 그 밖은 AfterDOF 합성 바로 뒤, 28.4.2·51.6.7절). sampleCount는 view

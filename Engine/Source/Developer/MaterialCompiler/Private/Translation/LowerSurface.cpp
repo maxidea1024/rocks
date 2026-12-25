@@ -937,8 +937,10 @@ Result<void> ApplyUserInterfaceAdditive(LoweringContext& context, SurfaceRecord&
 // Unlit 표면이다(UE Unlit BSDF·영역 표면 — MES 1.6–1.10). colorKey는 emissive, opacityKey는
 // opacity다.
 Result<void> LowerUnlitSurface(LoweringContext& context, SurfaceUsage usage, StringView colorKey,
-                               StringView opacityKey, StringView normalKey) noexcept {
+                               StringView opacityKey, StringView normalKey,
+                               IrValueId transmittance = NoIrValue) noexcept {
     SurfaceRecord record;
+    record.transmittance = transmittance;
     record.kind = SurfaceKind::Unlit;
     record.usage = usage;
     record.flow = UsageFlow(usage);
@@ -989,28 +991,17 @@ Result<void> LowerUnlitSurface(LoweringContext& context, SurfaceUsage usage, Str
     return EmitSurface(context, record);
 }
 
-// UE SubstrateUnlitBSDF(MES:2039–2116). 색 투과(TransmittanceColor)는 dual-source 블렌드가 필요해
-// TODO다.
+// UE SubstrateUnlitBSDF(MES:2039–2116)다. TransmittanceColor는 잇지 않으면 1이다(반투명에서 발광을
+// 더하기만 한다). 불투명은 읽지 않는다(LayeredSurface 10.3절).
 Result<void> LowerSurfaceUnlit(LoweringContext& context) noexcept {
-    auto connected = context.IsConnected("TransmittanceColor");
-    if (!connected) {
-        return Result<void>::Failure(connected.Error());
-    }
-
-    if (connected.Value()) {
-        // TODO(MPQ-ColoredTransmittance): 색 투과 반투명 경로가 생기면 transmittance 칸을 낸다.
-        auto pending = context.Builder().Pending(
-            IrSurfaceType(), IrPendingKind::PrerequisiteMissing,
-            static_cast<uint8>(MaterialPrerequisite::ColoredTransmittance), context.Node().id);
-        if (!pending) {
-            return Result<void>::Failure(pending.Error());
-        }
-
-        return context.Output("Result", pending.Value());
+    auto transmittance = FloatOr(context, "TransmittanceColor", 3, 1.0f);
+    if (!transmittance || transmittance.Value() == NoIrValue) {
+        return transmittance ? Result<void>::Success()
+                             : Result<void>::Failure(transmittance.Error());
     }
 
     return LowerUnlitSurface(context, SurfaceUsage::Surface, "EmissiveColor", StringView(),
-                             "Normal");
+                             "Normal", transmittance.Value());
 }
 
 Result<void> LowerSurfaceLightFunction(LoweringContext& context) noexcept {

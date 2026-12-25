@@ -207,6 +207,7 @@ Result<bool> SurfaceExporter::ExportSurface(IrValueId surface, bool underOperato
         out.coverage = opacity;
         return Result<bool>::Success(true);
     }
+
     case SurfaceKind::Slab:
         fold = true;
         break;
@@ -219,6 +220,8 @@ Result<bool> SurfaceExporter::ExportSurface(IrValueId surface, bool underOperato
             (record.flow == SurfaceFlowBit(SurfaceFlow::Unlit) ||
              record.flow == SurfaceFlowBit(SurfaceFlow::Toon))) {
             // Unlit·Toon 위의 Weight: emissive × w, coverage × w(UE 내보내기 EmissiveLuminance).
+            // 반투명 pass는 표면 색에 coverage를 곱하므로 emissive에 또 곱하지 않는다.
+            // AlphaComposite의 coverage는 Opacity 핀이고 색에 곱하지 않는다(LayeredSurface 10.3절).
             SurfaceRecord inner;
             auto exported = ExportSurface(record.children[0], true, inner);
             if (!exported || !exported.Value()) {
@@ -235,7 +238,11 @@ Result<bool> SurfaceExporter::ExportSurface(IrValueId surface, bool underOperato
 
             out = inner;
             out.node = record.node;
-            if (inner.Field(SurfaceField::Emissive) != NoIrValue) {
+            const MaterialTraitsDesc& traits = context_.Traits();
+            const bool passWeights = traits.domain == MaterialDomain::Surface &&
+                                     ExportTranslucent(traits.blendMode) &&
+                                     traits.blendMode != BlendMode::AlphaComposite;
+            if (!passWeights && inner.Field(SurfaceField::Emissive) != NoIrValue) {
                 out.Field(SurfaceField::Emissive) =
                     m.Mul(inner.Field(SurfaceField::Emissive), weight);
             }
@@ -325,6 +332,7 @@ IrValueId SurfaceExporter::FieldDefault(SurfaceField field) noexcept {
                                                       : SurfaceBasisVector::Tangent);
         return vertex ? vertex.Value() : NoIrValue;
     }
+
     case SurfaceField::SubsurfaceProfile:
         return DefaultProfile();
     }
@@ -370,6 +378,18 @@ Result<bool> SurfaceExporter::ExportSelect(const SurfaceRecord& record,
     }
 
     out.coverage = m.Select(condition, coverages[1], coverages[0]);
+    // 투과 색이 없는 쪽은 뒤를 가린다(0).
+    if (sides[0].transmittance != NoIrValue || sides[1].transmittance != NoIrValue) {
+        IrValueId transmittances[2] = {NoIrValue, NoIrValue};
+        for (usize index = 0; index < 2; ++index) {
+            transmittances[index] = sides[index].transmittance != NoIrValue
+                                        ? sides[index].transmittance
+                                        : m.Vector3(0.0f);
+        }
+
+        out.transmittance = m.Select(condition, transmittances[1], transmittances[0]);
+    }
+
     if (auto status = m.Status(); !status) {
         return Result<bool>::Failure(status.Error());
     }
@@ -406,6 +426,7 @@ Result<void> SurfaceExporter::Fold(IrValueId surface, IrValueId thickness, bool 
 
         break;
     }
+
     case SurfaceKind::Classic:
         if (auto built = LegacySlab(record, out); !built) {
             return built;
@@ -461,6 +482,7 @@ Result<void> SurfaceExporter::Fold(IrValueId surface, IrValueId thickness, bool 
 
         break;
     }
+
     default:
         // 허용 표가 막는다(연산 lowering — 6.11절 MS2d2).
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -698,6 +720,7 @@ Result<void> SurfaceExporter::LegacyModelSlab(const SurfaceRecord& record, Shadi
         coverage = m.Saturate(record.thinCoverage);
         break;
     }
+
     default:
         // DefaultLit(그리고 연산 lowering이 막는 Hair·Eye·SingleLayerWater)은 금속도 slab이다.
         break;

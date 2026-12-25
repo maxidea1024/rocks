@@ -16,6 +16,8 @@
 //   적용되므로 decal 자리에서도 그렇다.
 // - 일부만 덮은 불투명 겉층은 아래층을 시선 쪽과 광원 쪽에서 한 번씩 가린다. 하늘빛과 발광은 시선
 //   쪽만 가리므로, 아래층에서 광원 둘을 뺀 색을 따로 그려 나눈다.
+// Forward+ view(10.5절 LS3)도 같은 장면을 그린다. 벽의 무게 합이 같은 식을 따르고, slab 하나인 벽은
+// GBuffer 저장과 같다. 이어서 Unlit 벽 앞에 반투명 판을 세워 배경에 한 일을 손 계산과 대조한다.
 namespace sandbox {
 
 inline constexpr rocks::IntVec2 LayeredSceneSize(256, 256);
@@ -46,6 +48,27 @@ enum class LayeredSceneWall : rocks::uint8 {
     Count
 };
 
+// 벽 앞에 세우는 반투명 판이다. 벽은 Unlit이고, Background는 판이 없는 프레임이다.
+// - ColoredGlass: 확산도 정반사도 없는 부피다. 배경에 색 투과를 곱하기만 한다.
+// - GreyGlass: 같은 부피를 절반만 덮고 회색 투과로 합성한다.
+// - UnlitTransmittance: 발광을 더하고 배경에 투과 색을 곱한다.
+// - HalfLit: SlabA를 절반만 덮는다. 벽 SlabA와 배경의 평균이다.
+enum class LayeredScenePanel : rocks::uint8 {
+    Background,
+    ColoredGlass,
+    GreyGlass,
+    UnlitTransmittance,
+    HalfLit,
+    Count
+};
+
+// 장면을 그리는 방식이다.
+enum class LayeredSceneRun : rocks::uint8 {
+    GBuffer,
+    Layered,
+    ForwardPlus
+};
+
 enum class LayeredSceneDecal : rocks::uint8 {
     BaseColor,
     NormalRoughness,
@@ -57,26 +80,64 @@ inline constexpr rocks::uint32 LayeredSceneBoxCount =
     static_cast<rocks::uint32>(LayeredSceneBox::Count);
 inline constexpr rocks::uint32 LayeredSceneWallCount =
     static_cast<rocks::uint32>(LayeredSceneWall::Count);
+inline constexpr rocks::uint32 LayeredScenePanelCount =
+    static_cast<rocks::uint32>(LayeredScenePanel::Count);
 inline constexpr rocks::uint32 LayeredSceneDecalCount =
     static_cast<rocks::uint32>(LayeredSceneDecal::Count);
-// 하늘 capture가 끝난 뒤의 프레임만 비교한다. 이 수만큼 먼저 그린 뒤 벽 머티리얼마다 한 프레임이다.
+// 하늘 capture가 끝난 뒤의 프레임만 비교한다. 이 수만큼 먼저 그린 뒤 벽 머티리얼과 판마다
+// 한 프레임이다.
 inline constexpr rocks::uint32 LayeredSceneWarmFrames = 2;
-inline constexpr rocks::uint32 LayeredSceneFrames = LayeredSceneWarmFrames + LayeredSceneWallCount;
+inline constexpr rocks::uint32 LayeredSceneFrames =
+    LayeredSceneWarmFrames + LayeredSceneWallCount + LayeredScenePanelCount;
 inline constexpr rocks::uint32 LayeredSceneLightCount = 2;
 
-rocks::render::ViewDesc MakeLayeredSceneView() noexcept;
+// 읽는 프레임 하나가 그리는 것이다. 광원을 빼는 벽 SlabASky가 마지막이고 판은 그 앞이다.
+struct LayeredSceneFrame {
+    bool panel = false;
+    // LayeredScenePanel 또는 LayeredSceneWall의 값이다.
+    rocks::uint32 index = 0;
+};
+
+// 읽는 프레임마다의 장면 색(RGBA16F, LayeredSceneSize)이다.
+struct LayeredSceneImages {
+    explicit LayeredSceneImages(rocks::Allocator& allocator) noexcept;
+
+    rocks::Array<rocks::uint8>& At(LayeredSceneFrame frame) noexcept {
+        return frame.panel ? panels[frame.index] : walls[frame.index];
+    }
+
+    const rocks::Array<rocks::uint8>& At(LayeredSceneWall wall) const noexcept {
+        return walls[static_cast<rocks::uint32>(wall)];
+    }
+
+    const rocks::Array<rocks::uint8>& At(LayeredScenePanel panel) const noexcept {
+        return panels[static_cast<rocks::uint32>(panel)];
+    }
+
+    rocks::Array<rocks::uint8> walls[LayeredSceneWallCount];
+    rocks::Array<rocks::uint8> panels[LayeredScenePanelCount];
+};
+
+// read는 처음 읽는 프레임부터의 번호다.
+LayeredSceneFrame LayeredSceneFrameAt(rocks::uint32 read) noexcept;
+rocks::render::ViewDesc MakeLayeredSceneView(LayeredSceneRun run) noexcept;
 // 그림자 없는 directional과 point다.
 rocks::render::RenderLightDesc LayeredSceneLight(rocks::uint32 index) noexcept;
 // cube mesh(한 변 100 cm)의 local → world다.
 rocks::Mat4d LayeredSceneBoxTransform(LayeredSceneBox box) noexcept;
 rocks::Mat4d LayeredSceneWallTransform() noexcept;
+// 벽 바로 앞에 세운 판이다. 벽 앞면을 모두 덮는다.
+rocks::Mat4d LayeredScenePanelTransform() noexcept;
 rocks::Mat4d LayeredSceneDecalTransform(LayeredSceneDecal decal) noexcept;
 
 using LayeredSceneCheck = void (*)(bool, const char*) noexcept;
 
-// 두 배열은 LayeredSceneWall 순서의 장면 색(RGBA16F, LayeredSceneSize)이다.
-void CheckLayeredScene(const rocks::Array<rocks::uint8> (&gbuffer)[LayeredSceneWallCount],
-                       const rocks::Array<rocks::uint8> (&layered)[LayeredSceneWallCount],
+void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImages& layered,
                        LayeredSceneCheck check) noexcept;
+
+// Forward+ 실행을 대조한다. closures는 쿠킹한 셰이더가 불투명 closure 여럿을 담는가(LSD29)이고,
+// dualSource는 형식이 색 투과 블렌드를 지원하는가다.
+void CheckForwardLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImages& forward,
+                              bool closures, bool dualSource, LayeredSceneCheck check) noexcept;
 
 } // namespace sandbox

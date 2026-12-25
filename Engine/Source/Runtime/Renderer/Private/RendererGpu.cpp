@@ -84,6 +84,13 @@ static_assert(MeshDrawFlagVelocityFromDepth == MESH_DRAW_FLAG_VELOCITY_FROM_DEPT
 
 namespace {
 
+// 투명 pass에서 이 머티리얼이 쓰는 투과 블렌드다.
+TransmittanceBlend MaterialTransmittanceBlend(const material::MaterialShaderTraitsFixed& traits,
+                                              bool formatDualSource) noexcept {
+    return TransmittanceBlendOf(traits.blendMode, traits.shadingModels,
+                                traits.composesTransmittance, formatDualSource);
+}
+
 // 편집 pass(49.4·49.5절 SP-RN2 — hit proxy 둘·선택 깊이)인가다.
 bool IsEditorMeshPass(MeshPass pass) noexcept {
     return pass == MeshPass::HitProxy || pass == MeshPass::HitProxyTranslucent ||
@@ -7865,9 +7872,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 request.state.colorFormats[0] = RendererSceneColorFormat;
                 request.state.blend[0] = TranslucentBlendFor(
                     table != nullptr ? table->traits.blendMode : BlendMode::Translucent,
-                    table != nullptr
-                        ? ThinTranslucentBlendOf(table->traits.shadingModels, formatDualSource)
-                        : ThinTranslucentBlend::None,
+                    table != nullptr ? MaterialTransmittanceBlend(table->traits, formatDualSource)
+                                     : TransmittanceBlend::None,
                     translucentBlend);
                 request.state.depthStencil =
                     withoutDepth        ? graphics::DepthStencilState{}
@@ -15577,7 +15583,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 if (bucket == TranslucencyBucket::AfterDepthOfField &&
                     DrawsInTranslucentModulatePass(
                         table->traits.blendMode,
-                        ThinTranslucentBlendOf(table->traits.shadingModels, formatDualSource))) {
+                        MaterialTransmittanceBlend(table->traits, formatDualSource))) {
                     if (auto pushed = afterDofModulateBatches.TryPushBack(batch); !pushed) {
                         return Result<void>::Failure(pushed.Error());
                     }
@@ -15616,7 +15622,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 if (table != nullptr &&
                     DrawsInTranslucentModulatePass(
                         table->traits.blendMode,
-                        ThinTranslucentBlendOf(table->traits.shadingModels, formatDualSource))) {
+                        MaterialTransmittanceBlend(table->traits, formatDualSource))) {
                     if (auto pushed = modulateBatches.TryPushBack(batch); !pushed) {
                         return Result<void>::Failure(pushed.Error());
                     }

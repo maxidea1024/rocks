@@ -79,8 +79,8 @@ bool Contains(StringView source, StringView text) noexcept {
 
 } // namespace
 
-// slab만 있는 불투명 표면을 Adaptive 저장으로 번역할 때만 낸다.
-TEST(MaterialLayeredSurface_OnlyAdaptiveSlabs) {
+// slab만 있는 표면만 낸다. 불투명은 Adaptive 저장일 때, 반투명은 저장과 상관없이 낸다(10.1절).
+TEST(MaterialLayeredSurface_ExportedSlabs) {
     TranslatorEnv env;
     REQUIRE(env.ready);
     const struct {
@@ -88,21 +88,32 @@ TEST(MaterialLayeredSurface_OnlyAdaptiveSlabs) {
         BlendMode blend;
         bool adaptive;
         bool exported;
+        bool thinSurface = false;
     } cases[] = {
         {"Material.SurfaceSlab", BlendMode::Opaque, true, true},
         {"Material.SurfaceSlab", BlendMode::Masked, true, true},
         {"Material.SurfaceSimpleClearCoat", BlendMode::Opaque, true, true},
         {"Material.SurfaceSlab", BlendMode::Opaque, false, false},
-        {"Material.SurfaceSlab", BlendMode::Translucent, true, false},
+        {"Material.SurfaceSlab", BlendMode::Translucent, true, true},
+        {"Material.SurfaceSlab", BlendMode::Translucent, false, true},
+        {"Material.SurfaceSlab", BlendMode::TranslucentColoredTransmittance, false, true},
+        {"Material.SurfaceSlab", BlendMode::Additive, false, true},
+        {"Material.SurfaceSlab", BlendMode::Modulate, false, true},
+        {"Material.SurfaceSlab", BlendMode::AlphaComposite, false, true},
+        {"Material.SurfaceSlab", BlendMode::Translucent, true, false, true},
         {"Material.SurfaceHair", BlendMode::Opaque, true, false},
         {"Material.SurfaceUnlit", BlendMode::Opaque, true, false},
+        {"Material.SurfaceUnlit", BlendMode::Translucent, true, false},
         {"Material.SurfaceFromShadingModel", BlendMode::Opaque, true, false},
+        {"Material.SurfaceFromShadingModel", BlendMode::Translucent, true, false},
     };
     for (const auto& item : cases) {
         GraphFixture fixture(env);
         ConnectSurface(fixture, fixture.Add(item.node));
         MaterialTranslation out(env.allocator);
-        REQUIRE(Translate(fixture, Traits(item.blend), out,
+        MaterialTraitsDesc traits = Traits(item.blend);
+        traits.thinSurface = item.thinSurface;
+        REQUIRE(Translate(fixture, traits, out,
                           item.adaptive ? LayeredTarget() : MaterialTranslationTarget{}));
         REQUIRE(out.succeeded);
         const IrLayeredSurface& layered = out.module.LayeredSurface();
@@ -110,9 +121,14 @@ TEST(MaterialLayeredSurface_OnlyAdaptiveSlabs) {
         CHECK((out.surfaceLayout.layeredShadingModels != 0) == item.exported);
         CHECK((FindResult(out, "items[0].roughness") != nullptr) == item.exported);
         if (item.exported) {
-            // closure 하나이고 무게가 늘 1이라 복합 배치가 필요 없다.
+            // closure 하나다. 불투명은 무게가 늘 1이라 복합 배치가 필요 없고, 반투명은 coverage를
+            // 쓴다.
+            const bool translucent =
+                item.blend != BlendMode::Opaque && item.blend != BlendMode::Masked;
             CHECK(layered.closureCount == 1);
-            CHECK(!layered.complex);
+            CHECK(layered.complex == translucent);
+            CHECK(out.composesTransmittance == translucent);
+            CHECK(layered.shadingModels == out.surfaceLayout.layeredShadingModels);
             CHECK(layered.operatorCount == 0);
             CHECK(layered.basisCount == 1);
             CHECK(layered.topClosures == 1);
@@ -311,13 +327,16 @@ TEST(MaterialLayeredSurface_GeneratedSource) {
         "#define MATERIAL_LAYERED_COMPLEX 1\n",
         "#define MATERIAL_LAYERED_TOP_MASK 5u\n",
         "#define MATERIAL_LAYERED_BOTTOM_MASK 6u\n",
+        "#define MATERIAL_LAYERED_SHADING_MODELS 2\n",
         "void EvaluateMaterialLayeredClosures(in MaterialInputs c",
+        "LayeredNode CombineMaterialLayeredClosures(LayeredMaterialClosures closures,\n",
         "closures.items[2].roughness = ",
         "const LayeredNode node0 = VerticalNode(leaves[0], leaves[1]);\n",
         "PlaceBelow(placements[1], leaves[0], true);\n",
         "const LayeredNode node1 = HorizontalNode(node0, leaves[2], closures.operands[1]);\n",
         "PlaceWeight(placements[1], 1.0 - saturate(closures.operands[1]));\n",
         "PlaceWeight(placements[2], closures.operands[1]);\n",
+        "    return node1;\n",
     };
     for (StringView item : expected) {
         CHECK(Contains(text, item));

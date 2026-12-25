@@ -26,6 +26,8 @@ struct IrLayeredSurface {
     uint8 basisTangents = 0;
     // closure마다의 기저 번호다.
     uint8 basisOf[IrMaxLayeredClosures] = {};
+    // closure 조명이 쓰는 shading model 비트다(셰이더가 닿지 않는 갈래를 컴파일하지 않는다).
+    uint32 shadingModels = 0;
     uint8 operatorCount = 0;
     IrLayeredOperator operators[IrMaxLayeredOperators] = {};
 };

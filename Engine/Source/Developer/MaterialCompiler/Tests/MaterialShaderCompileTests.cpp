@@ -1063,6 +1063,17 @@ bool BuildLayeredSlab(GraphFixture& fixture, StringView, Guid&, bool&, const voi
     return true;
 }
 
+// 투과 색을 내는 Unlit 표면이다(LayeredSurface 10.3절).
+bool BuildUnlitTransmittance(GraphFixture& fixture, StringView, Guid&, bool&,
+                             const void*) noexcept {
+    ProbeSource probes(fixture, true);
+    const Guid unlit = fixture.Add("Material.SurfaceUnlit");
+    fixture.Connect(probes.Add(3), "Result", unlit, "EmissiveColor");
+    fixture.Connect(probes.Add(3), "Result", unlit, "TransmittanceColor");
+    fixture.Connect(unlit, "Result", OutputNodeId, "Surface");
+    return true;
+}
+
 // 출력 핀 하나뿐인 입자 노드다(핀 이름은 비었거나 Result다).
 constexpr StringView ParticleResultNodes[] = {
     "Material.ParticleDirection", "Material.ParticleMotionBlurFade", "Material.ParticleRadius",
@@ -1462,7 +1473,11 @@ TEST(MaterialShaders_CompileCorpus) {
         {"CurveAtlasRow", HandRecipe(&BuildCurveAtlasRow), Traits()},
         {"BentNormal", HandRecipe(&BuildBentNormal), Traits()},
         {"LayeredClosures", HandRecipe(&BuildLayeredClosures), Traits(), true},
-        {"LayeredSlab", HandRecipe(&BuildLayeredSlab), Traits(), true}};
+        {"LayeredSlab", HandRecipe(&BuildLayeredSlab), Traits(), true},
+        {"LayeredTranslucent", HandRecipe(&BuildLayeredClosures), Traits(BlendMode::Translucent),
+         true},
+        {"UnlitTransmittance", HandRecipe(&BuildUnlitTransmittance),
+         Traits(BlendMode::TranslucentColoredTransmittance)}};
     for (const HandItem& item : hand) {
         corpus.target = MaterialTranslationTarget{};
         if (item.layered) {

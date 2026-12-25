@@ -91,9 +91,7 @@ LayeredPixelData EvaluateLayeredPixel(MaterialInputs inputs, uint2 pixel, bool h
     }
 #endif
     frame.mirror = viewMode == ViewModeReflections;
-    frame.flags = flags;
-    frame.noise = noise;
-    LayeredClosurePixel layered = LayeredPixelFromClosures(closures, frame);
+    LayeredClosurePixel layered = LayeredPixelFromClosures(closures, frame, flags, noise);
     color = viewMode == ViewModeLightingOnly ? float3(0.0, 0.0, 0.0) : layered.emissive;
     color += ViewModeUnlit() ? layered.diffuse + ViewModeUnlitSpecularScale * layered.f0 : float3(0.0, 0.0, 0.0);
     // holdout은 화소 데이터가 없는 화소다.

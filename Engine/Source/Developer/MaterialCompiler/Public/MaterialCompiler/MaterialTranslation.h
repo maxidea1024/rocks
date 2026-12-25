@@ -62,6 +62,9 @@ struct MaterialTranslation {
     bool manipulatesTexCoords = false;
     // Forward+ screen-space 반사 설정을 읽었는가와 그 값이다(Renderer 34.2절 RS10d — 읽으면 생성
     // 원문 FORWARD_SCREEN_SPACE_REFLECTIONS·traits와 같은 값).
+    // 표면 뒤의 빛을 색으로 통과시키는 합성(정의 MATERIAL_COMPOSES_TRANSMITTANCE — LayeredSurface
+    // 10.3절)을 쓰는가다.
+    bool composesTransmittance = false;
     // 반투명 contact shadow 정의(MATERIAL_CONTACT_SHADOWS — Renderer 34.2절 RS10f)를 냈는가다.
     bool contactShadows = false;
     // 반투명 위 구름 정의(MATERIAL_CLOUD_FOGGING — Renderer 44.5f절 VC6h2)를 냈는가다. 렌더러는 늘

@@ -1368,10 +1368,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
     };
 
     const MaterialCase materialCases[] = {
-        {[](Material& m) noexcept {
-             m.traits.blendMode = BlendMode::TranslucentColoredTransmittance;
-         },
-         MaterialPrerequisite::ColoredTransmittance, "traits.blendMode"},
         {[](Material& m) noexcept { m.traits.displacement.enableFade = true; },
          MaterialPrerequisite::VirtualizedGeometry, "traits.displacement"},
         {[](Material& m) noexcept { m.traits.relaxVirtualTextureRestrictions = true; },

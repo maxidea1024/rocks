@@ -532,6 +532,7 @@ void IrModule::SetLayeredSurface(const IrLayeredSurface& layered) noexcept {
         WriteU32(hasher, basis);
     }
 
+    WriteU32(hasher, layered.shadingModels);
     WriteU32(hasher, layered.operatorCount);
     for (uint32 index = 0; index < layered.operatorCount; ++index) {
         const IrLayeredOperator& item = layered.operators[index];

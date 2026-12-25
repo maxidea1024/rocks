@@ -3,6 +3,7 @@
 #include "MaterialSceneMsaa.h"
 
 #include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
 #include <stdio.h>
 
 namespace sandbox {
@@ -25,6 +26,14 @@ constexpr double DecalSpacingY = 180.0;
 constexpr double DecalHalf = 50.0;
 constexpr double DecalHalfDepth = 30.0;
 constexpr double CubeMeshHalf = 50.0;
+// 판의 앞면은 벽 앞 이 거리이고 두께는 그 절반이다.
+constexpr double PanelGap = 2.0;
+
+// M_LayerGlass가 수직으로 통과시키는 비율과 M_LayerGlassGrey·M_LayerHalfLit의 coverage다.
+constexpr double GlassTransmittance[3] = {0.3, 0.6, 0.9};
+constexpr double PanelCoverage = 0.5;
+// M_UnlitTransmittance의 투과 색이다. 발광은 벽 M_UnlitConstant와 같다.
+constexpr double UnlitTransmittance[3] = {0.8, 0.4, 0.2};
 
 // M_LayerMix의 가로 비율(B)과 M_LayerCoat의 겉층 coverage(B)다.
 constexpr double MixForeground = 0.25;
@@ -178,14 +187,128 @@ void Expect(const char* what, const Region& region, const Difference& difference
     check(ok, text);
 }
 
+using ChannelValues = double[3];
+
+// 배경에 multiply를 곱하고 add를 더한 색이다. dual-source가 없으면 곱하는 값이 회색(평균)이다.
+LinearColor Composite(const LinearColor& background, const ChannelValues& multiply,
+                      const LinearColor& add, bool colored) noexcept {
+    const double grey = (multiply[0] + multiply[1] + multiply[2]) / 3.0;
+    const auto channel = [colored, grey](float behind, double through, float light) noexcept {
+        return static_cast<float>(behind * (colored ? through : grey) + light);
+    };
+    return LinearColor(channel(background.r, multiply[0], add.r),
+                       channel(background.g, multiply[1], add.g),
+                       channel(background.b, multiply[2], add.b), 1.0f);
+}
+
+// 판 앞면 법선과 이 화소의 시선이 이루는 각의 코사인이다(시야각 90도, 판은 시선 축에 수직).
+double PanelNoV(usize texel) noexcept {
+    const double half = LayeredSceneSize.x * 0.5;
+    const usize width = static_cast<usize>(LayeredSceneSize.x);
+    const double x = (static_cast<double>(texel % width) + 0.5 - half) / half;
+    const double y = (static_cast<double>(texel / width) + 0.5 - half) / half;
+    return 1.0 / math::Sqrt(1.0 + x * x + y * y);
+}
+
+// slab 둘 사이의 무게 합이다.
+auto WeightedSlabs(const LayeredSceneImages& images, double weightB) noexcept {
+    return [&images, weightB](usize texel) noexcept {
+        const LinearColor a = MsaaSceneColor(images.At(LayeredSceneWall::SlabA), texel);
+        const LinearColor b = MsaaSceneColor(images.At(LayeredSceneWall::SlabB), texel);
+        const float share = static_cast<float>(weightB);
+        return LinearColor(a.r + (b.r - a.r) * share, a.g + (b.g - a.g) * share,
+                           a.b + (b.b - a.b) * share, 1.0f);
+    };
+}
+
+// 겉층 c가 불투명하면 아래층의 직접광은 (1 − c)², 하늘빛과 발광은 1 − c가 남는다.
+auto CoatedSlab(const LayeredSceneImages& images) noexcept {
+    return [&images](usize texel) noexcept {
+        const LinearColor a = MsaaSceneColor(images.At(LayeredSceneWall::SlabA), texel);
+        const LinearColor b = MsaaSceneColor(images.At(LayeredSceneWall::SlabB), texel);
+        const LinearColor sky = MsaaSceneColor(images.At(LayeredSceneWall::SlabASky), texel);
+        const float coat = static_cast<float>(CoatCoverage);
+        const auto channel = [coat](float base, float top, float indirect) noexcept {
+            const float open = 1.0f - coat;
+            return top * coat + (indirect + (base - indirect) * open) * open;
+        };
+        return LinearColor(channel(a.r, b.r, sky.r), channel(a.g, b.g, sky.g),
+                           channel(a.b, b.b, sky.b), 1.0f);
+    };
+}
+
+auto ColorsOf(const Array<uint8>& image) noexcept {
+    return [&image](usize texel) noexcept { return MsaaSceneColor(image, texel); };
+}
+
+// 층을 가진 벽 둘을 같은 실행의 slab 벽 둘과 대조한다.
+void CheckLayeredWalls(const LayeredSceneImages& images, uint32 region,
+                       LayeredSceneCheck check) noexcept {
+    const Region wall = WallRegion(region);
+    // 두 slab이 비슷해 보이면 아래 무게 합 비교가 아무것도 말하지 않는다(decal이 없는 자리).
+    if (region == LayeredSceneDecalCount) {
+        const Difference contrast = CompareRegion(wall, images.At(LayeredSceneWall::SlabA),
+                                                  ColorsOf(images.At(LayeredSceneWall::SlabB)));
+        check(contrast.mean >= MinimumContrast, "scene LS slabs look different from each other");
+    }
+
+    Expect(
+        "horizontal mix of two slabs", wall,
+        CompareRegion(wall, images.At(LayeredSceneWall::Mix), WeightedSlabs(images, MixForeground)),
+        MeanTolerance, PixelTolerance, check);
+    Expect("coat that covers part of the base", wall,
+           CompareRegion(wall, images.At(LayeredSceneWall::Coat), CoatedSlab(images)),
+           MeanTolerance, PixelTolerance, check);
+}
+
+bool ImagesReady(const LayeredSceneImages& images) noexcept {
+    const usize bytes =
+        static_cast<usize>(LayeredSceneSize.x) * static_cast<usize>(LayeredSceneSize.y) * 8;
+    bool ready = true;
+    for (const Array<uint8>& wall : images.walls) {
+        ready = ready && wall.Size() == bytes;
+    }
+
+    for (const Array<uint8>& panel : images.panels) {
+        ready = ready && panel.Size() == bytes;
+    }
+
+    return ready;
+}
+
 } // namespace
 
-render::ViewDesc MakeLayeredSceneView() noexcept {
+LayeredSceneImages::LayeredSceneImages(Allocator& allocator) noexcept
+    : walls{Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+            Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)},
+      panels{Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+             Array<uint8>(allocator), Array<uint8>(allocator)} {
+    static_assert(LayeredSceneWallCount == 6 && LayeredScenePanelCount == 5,
+                  "LayeredSceneImages initializes one image per wall material and panel");
+}
+
+LayeredSceneFrame LayeredSceneFrameAt(uint32 read) noexcept {
+    constexpr uint32 LitWalls = LayeredSceneWallCount - 1;
+    static_assert(static_cast<uint32>(LayeredSceneWall::SlabASky) == LitWalls,
+                  "the wall that removes the lights must be drawn last");
+    if (read < LitWalls) {
+        return LayeredSceneFrame{false, read};
+    }
+
+    if (read < LitWalls + LayeredScenePanelCount) {
+        return LayeredSceneFrame{true, read - LitWalls};
+    }
+
+    return LayeredSceneFrame{false, LitWalls};
+}
+
+render::ViewDesc MakeLayeredSceneView(LayeredSceneRun run) noexcept {
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
     view.renderSize = LayeredSceneSize;
     view.bufferSize = LayeredSceneSize;
-    view.renderPath = render::RenderPath::Deferred;
+    view.renderPath = run == LayeredSceneRun::ForwardPlus ? render::RenderPath::ForwardPlus
+                                                          : render::RenderPath::Deferred;
     view.realtimeUpdate = true;
     view.motionBlur = false;
     view.post.antiAliasing = render::AntiAliasingMethod::None;
@@ -227,29 +350,24 @@ Mat4d LayeredSceneWallTransform() noexcept {
            Mat4d::Translation(Vec3d(WallDistance + WallHalf.x, 0.0, WallCenterZ));
 }
 
+Mat4d LayeredScenePanelTransform() noexcept {
+    constexpr double HalfDepth = PanelGap * 0.25;
+    return Mat4d::Scale(Vec3d(HalfDepth, WallHalf.y, WallHalf.z) * (1.0 / CubeMeshHalf)) *
+           Mat4d::Translation(Vec3d(WallDistance - PanelGap + HalfDepth, 0.0, WallCenterZ));
+}
+
 Mat4d LayeredSceneDecalTransform(LayeredSceneDecal decal) noexcept {
     return Mat4d::Scale(Vec3d(DecalHalfDepth, DecalHalf, DecalHalf)) *
            Mat4d::Translation(Vec3d(WallDistance, DecalY(decal), WallCenterZ));
 }
 
-void CheckLayeredScene(const Array<uint8> (&gbuffer)[LayeredSceneWallCount],
-                       const Array<uint8> (&layered)[LayeredSceneWallCount],
+void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImages& layered,
                        LayeredSceneCheck check) noexcept {
-    const usize bytes =
-        static_cast<usize>(LayeredSceneSize.x) * static_cast<usize>(LayeredSceneSize.y) * 8;
-    bool ready = true;
-    for (uint32 wall = 0; wall < LayeredSceneWallCount; ++wall) {
-        ready = ready && gbuffer[wall].Size() == bytes && layered[wall].Size() == bytes;
-    }
-
+    const bool ready = ImagesReady(gbuffer) && ImagesReady(layered);
     check(ready, "scene LS frames of both storages read back");
     if (!ready) {
         return;
     }
-
-    const auto colorOf = [](const Array<uint8>& image) noexcept {
-        return [&image](usize texel) noexcept { return MsaaSceneColor(image, texel); };
-    };
 
     // 셰이딩 모델 상자는 모든 프레임이 같은 장면이라 첫 프레임만 본다.
     for (uint32 index = 0; index < LayeredSceneBoxCount; ++index) {
@@ -257,40 +375,11 @@ void CheckLayeredScene(const Array<uint8> (&gbuffer)[LayeredSceneWallCount],
         const Region region = BoxRegion(box);
         const bool eye = box == LayeredSceneBox::Eye;
         Expect("layered storage of a shading model", region,
-               CompareRegion(region, layered[0], colorOf(gbuffer[0])),
+               CompareRegion(region, layered.walls[0], ColorsOf(gbuffer.walls[0])),
                eye ? EyeMeanTolerance : MeanTolerance, eye ? EyePixelTolerance : PixelTolerance,
                check);
     }
 
-    const auto imageOf = [](const Array<uint8>(&images)[LayeredSceneWallCount],
-                            LayeredSceneWall wall) noexcept -> const Array<uint8>& {
-        return images[static_cast<uint32>(wall)];
-    };
-    const Array<uint8>& slabA = imageOf(layered, LayeredSceneWall::SlabA);
-    const Array<uint8>& slabB = imageOf(layered, LayeredSceneWall::SlabB);
-    const auto weighted = [&slabA, &slabB](double weightB) noexcept {
-        return [&slabA, &slabB, weightB](usize texel) noexcept {
-            const LinearColor a = MsaaSceneColor(slabA, texel);
-            const LinearColor b = MsaaSceneColor(slabB, texel);
-            const float share = static_cast<float>(weightB);
-            return LinearColor(a.r + (b.r - a.r) * share, a.g + (b.g - a.g) * share,
-                               a.b + (b.b - a.b) * share, 1.0f);
-        };
-    };
-    // 겉층 c가 불투명하면 아래층의 직접광은 (1 − c)², 하늘빛과 발광은 1 − c가 남는다.
-    const Array<uint8>& skyA = imageOf(layered, LayeredSceneWall::SlabASky);
-    const auto coated = [&slabA, &slabB, &skyA](usize texel) noexcept {
-        const LinearColor a = MsaaSceneColor(slabA, texel);
-        const LinearColor b = MsaaSceneColor(slabB, texel);
-        const LinearColor sky = MsaaSceneColor(skyA, texel);
-        const float coat = static_cast<float>(CoatCoverage);
-        const auto channel = [coat](float base, float top, float indirect) noexcept {
-            const float open = 1.0f - coat;
-            return top * coat + (indirect + (base - indirect) * open) * open;
-        };
-        return LinearColor(channel(a.r, b.r, sky.r), channel(a.g, b.g, sky.g),
-                           channel(a.b, b.b, sky.b), 1.0f);
-    };
     for (uint32 index = 0; index < WallRegionCount; ++index) {
         const Region region = WallRegion(index);
         const struct {
@@ -300,27 +389,85 @@ void CheckLayeredScene(const Array<uint8> (&gbuffer)[LayeredSceneWallCount],
                        {LayeredSceneWall::SlabA, "layered storage of a dielectric slab"},
                        {LayeredSceneWall::SlabB, "layered storage of a metal slab"}};
         for (const auto& single : singles) {
-            Expect(single.name, region,
-                   CompareRegion(region, imageOf(layered, single.wall),
-                                 colorOf(imageOf(gbuffer, single.wall))),
-                   MeanTolerance, PixelTolerance, check);
+            Expect(
+                single.name, region,
+                CompareRegion(region, layered.At(single.wall), ColorsOf(gbuffer.At(single.wall))),
+                MeanTolerance, PixelTolerance, check);
         }
 
-        // 두 slab이 비슷해 보이면 아래 무게 합 비교가 아무것도 말하지 않는다(decal이 없는 자리).
-        if (index == LayeredSceneDecalCount) {
-            const Difference contrast = CompareRegion(region, slabA, colorOf(slabB));
-            check(contrast.mean >= MinimumContrast,
-                  "scene LS slabs look different from each other");
-        }
+        CheckLayeredWalls(layered, index, check);
+    }
+}
 
-        Expect(
-            "horizontal mix of two slabs", region,
-            CompareRegion(region, imageOf(layered, LayeredSceneWall::Mix), weighted(MixForeground)),
-            MeanTolerance, PixelTolerance, check);
-        Expect("coat that covers part of the base", region,
-               CompareRegion(region, imageOf(layered, LayeredSceneWall::Coat), coated),
+void CheckForwardLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImages& forward,
+                              bool closures, bool dualSource, LayeredSceneCheck check) noexcept {
+    const bool ready = ImagesReady(gbuffer) && ImagesReady(forward);
+    check(ready, "scene LS Forward+ frames read back");
+    if (!ready) {
+        return;
+    }
+
+    // decal은 두 경로의 섞는 식이 달라 decal이 없는 자리만 GBuffer 저장과 견준다.
+    const Region bare = WallRegion(LayeredSceneDecalCount);
+    const struct {
+        LayeredSceneWall wall;
+        const char* name;
+    } singles[] = {{LayeredSceneWall::SlabA, "Forward+ dielectric slab"},
+                   {LayeredSceneWall::SlabB, "Forward+ metal slab"}};
+    for (const auto& single : singles) {
+        Expect(single.name, bare,
+               CompareRegion(bare, forward.At(single.wall), ColorsOf(gbuffer.At(single.wall))),
                MeanTolerance, PixelTolerance, check);
     }
+
+    if (closures) {
+        for (uint32 index = 0; index < WallRegionCount; ++index) {
+            CheckLayeredWalls(forward, index, check);
+        }
+    }
+
+    const Array<uint8>& background = forward.At(LayeredScenePanel::Background);
+    const auto glass = [&background](double coverage, bool colored) noexcept {
+        return [&background, coverage, colored](usize texel) noexcept {
+            const double path = 1.0 / PanelNoV(texel);
+            ChannelValues multiply;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                multiply[channel] =
+                    1.0 - coverage +
+                    coverage * platform::PlatformMath::Pow(GlassTransmittance[channel], path);
+            }
+
+            return Composite(MsaaSceneColor(background, texel), multiply,
+                             LinearColor(0.0f, 0.0f, 0.0f, 0.0f), colored);
+        };
+    };
+    Expect("volume slab that colors the wall behind it", bare,
+           CompareRegion(bare, forward.At(LayeredScenePanel::ColoredGlass), glass(1.0, dualSource)),
+           MeanTolerance, PixelTolerance, check);
+    Expect(
+        "half covering volume slab with grey transmittance", bare,
+        CompareRegion(bare, forward.At(LayeredScenePanel::GreyGlass), glass(PanelCoverage, false)),
+        MeanTolerance, PixelTolerance, check);
+    // 판의 발광은 벽의 발광과 같으므로 배경 화소가 곧 더하는 빛이다.
+    Expect("unlit transmittance over the wall behind it", bare,
+           CompareRegion(bare, forward.At(LayeredScenePanel::UnlitTransmittance),
+                         [&background, dualSource](usize texel) noexcept {
+                             const LinearColor behind = MsaaSceneColor(background, texel);
+                             return Composite(behind, UnlitTransmittance, behind, dualSource);
+                         }),
+           MeanTolerance, PixelTolerance, check);
+    const Array<uint8>& slab = forward.At(LayeredSceneWall::SlabA);
+    Expect("half covering lit slab", bare,
+           CompareRegion(bare, forward.At(LayeredScenePanel::HalfLit),
+                         [&background, &slab](usize texel) noexcept {
+                             const LinearColor behind = MsaaSceneColor(background, texel);
+                             const LinearColor lit = MsaaSceneColor(slab, texel);
+                             const float share = static_cast<float>(PanelCoverage);
+                             return LinearColor(behind.r + (lit.r - behind.r) * share,
+                                                behind.g + (lit.g - behind.g) * share,
+                                                behind.b + (lit.b - behind.b) * share, 1.0f);
+                         }),
+           MeanTolerance, PixelTolerance, check);
 }
 
 } // namespace sandbox
