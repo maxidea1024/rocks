@@ -1,19 +1,24 @@
 #pragma once
 
 #include <Animation/AnimationClip.h>
+#include <Animation/Composition/AnimationCompositionHandle.h>
+#include <Animation/RootMotionMode.h>
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/ClipBindingReport.h>
 #include <AnimationRuntime/ClipEventDispatch.h>
 #include <AnimationRuntime/ClipEventHit.h>
 #include <AnimationRuntime/ClipEventStateTracker.h>
+#include <AnimationRuntime/Composition/AnimationCompositionLink.h>
 #include <AnimationRuntime/CurveSet.h>
 #include <AnimationRuntime/QueuedClipEvent.h>
+#include <Base/NumericLimits.h>
 #include <Cloth/ClothCollisionData.h>
 #include <Cloth/ClothSimResult.h>
 #include <Cloth/ClothTeleportMode.h>
 #include <Core/Delegate.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/RandomStream.h>
+#include <Core/Optional.h>
 #include <Object/Event.h>
 #include <Object/ObjectRefs.h>
 #include <PhysicsAssets/PhysicsAsset/ConstraintProfileValues.h>
@@ -25,11 +30,22 @@
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <WorldIntegration/Components/AnimationClipShared.h>
+#include <WorldIntegration/Components/AnimationCompositionBlendOverride.h>
+#include <WorldIntegration/Components/AnimationCompositionChange.h>
+#include <WorldIntegration/Components/AnimationCompositionPlayOptions.h>
+#include <WorldIntegration/Components/AnimationCompositionScriptStatus.h>
+#include <WorldIntegration/Components/AnimationCompositionShared.h>
+#include <WorldIntegration/Components/AnimationCompositionStatus.h>
+#include <WorldIntegration/Components/AnimationSlotClipShared.h>
 #include <WorldIntegration/Components/AnimationMode.h>
+#include <WorldIntegration/Components/AnimationSlotLayer.h>
 #include <WorldIntegration/Components/ClipEventPhase.h>
+#include <WorldIntegration/Components/ClipInSlotOptions.h>
+#include <WorldIntegration/Components/SkeletalMeshAnimationAdvance.h>
 #include <WorldIntegration/Components/SkeletalMeshClipEvent.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.h>
+#include <World/Movement/IRootMotionProvider.h>
 #include <World/Physics/BodyForce.h>
 #include <World/Physics/BodyKinematics.h>
 #include <World/Physics/PhysicsBodyHandle.h>
@@ -39,9 +55,12 @@
 
 namespace rocks {
 
+class AnimationComposition;
 class ClothSimulationInteractor;
+class SkeletalMeshAnimationCompositions;
 class SkeletalMeshClothInstance;
 struct ClothEnvironmentBody;
+struct SkeletalMeshBoneQuery;
 struct ClothSimulationUpdate;
 struct SkeletalMeshClothSources;
 
@@ -58,7 +77,8 @@ struct SkeletalMeshClothSources;
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_CLASS(DisplayName = "Skeletal Mesh", Category = "Rendering")
-class ROCKS_WORLDINTEGRATION_API SkeletalMeshComponent : public SkinnedMeshComponent {
+class ROCKS_WORLDINTEGRATION_API SkeletalMeshComponent : public SkinnedMeshComponent,
+                                                         public IRootMotionProvider {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -765,6 +785,186 @@ public:
     Result<void> ApplyLoadedClip(AssetId requested,
                                  SharedPtr<const AnimationClipShared> shared) noexcept;
 
+    // --- 애니메이션 컴포지션(Docs/Design/AnimationComposition 6.1·6.9절 — UE Montage_*) ---
+    // 단일 클립과 상관없이 재생한다. 시간은 단일 클립과 같은 조건에서 흐른다(pauseAnims·
+    // noSkeletonUpdate·enableAnimation, globalAnimRateScale). 처리기 안에서도 부를 수 있다.
+    //
+    // 조작 함수의 오류: 끝났거나 다른 컴포넌트의 핸들이면 StaleHandle, 끊긴 재생에 할 수 없는
+    // 일이면 Unsupported, 로드를 기다리는 재생의 섹션·위치면 NotReady, 값이 잘못되면
+    // InvalidArgument, 없는 섹션이면 NotFound, 할당 실패는 그 오류다. 실패하면 상태는 그대로다.
+
+    // composition을 재생한다. 이미 로드됐으면 이 호출 안에서 시작하고, 아니면 로드한 뒤 시작한다.
+    // 어느 쪽이든 핸들을 돌려주고, 핸들마다 마지막 통지로 Ended나 NotStarted를 정확히 한 번 낸다.
+    //
+    // 사용 예:
+    //   auto attack = mesh.PlayAnimationComposition(attackAsset);
+    //   if (!attack) { return attack.Error(); }
+    //   (void)mesh.SetNextAnimationCompositionSection(attack.Value(), swing1, swing2);
+    //
+    // 오류: 등록되지 않았거나 enableAnimation이 꺼졌거나 다른 pose를 따르는 중이거나 World에 에셋
+    // loader가 없으면 Unsupported, 메시나 Custom 커브가 없으면 NotReady, 스켈레톤이 다르거나
+    // customCurve가 FloatCurveAsset이 아니거나 같은 id를 PlayClipInSlot의 클립으로 쓰고 있으면
+    // TypeMismatch, 로드를 기다리는 컴포지션이 너무 많으면
+    // CapacityExceeded, 잘못된 참조·설정이면 InvalidArgument, 없는 섹션이면 NotFound, 로드
+    // 요청·읽기·할당의 오류.
+    Result<AnimationCompositionHandle>
+    PlayAnimationComposition(const SoftObjectRef<AnimationComposition>& composition,
+                             const AnimationCompositionPlayOptions& options = {}) noexcept;
+
+    // 재생하지 않고 로드만 해 둔다. 등록을 해제할 때까지 쥔다(재생에 쓴 것과 함께 32개까지 —
+    // 넘으면 오래전에 쓴 것부터 놓는다). 오류: PlayAnimationComposition의 참조·로드 오류, 등록되지
+    // 않았으면 Unsupported.
+    ROCKS_FUNCTION(ScriptCallable)
+    Result<void>
+    PreloadAnimationComposition(const SoftObjectRef<AnimationComposition>& composition) noexcept;
+
+    // 재생 자료를 넣고 그것을 기다리던 재생을 시작한다(시험과 AssetManager 없는 호스트가 부른다).
+    // 오류: null이면 InvalidArgument, 등록되지 않았으면 Unsupported, 같은 id를 클립으로 쓰고 있으면
+    // TypeMismatch, 자리가 없으면 CapacityExceeded, 할당 실패.
+    Result<void>
+    ApplyLoadedAnimationComposition(AssetId composition,
+                                    SharedPtr<const AnimationCompositionShared> shared) noexcept;
+
+    // 에셋을 만들지 않고 클립 하나를 slot에 재생한다(6.10절 — UE Play Slot Animation as Dynamic
+    // Montage). Default 섹션 하나짜리 컴포지션과 같으므로 돌려준 핸들로 위의 함수를 모두 쓴다.
+    // 통지와 상태의 에셋은 clip이다. 같은 그룹의 앞 재생을 끊는다.
+    //
+    // 사용 예:
+    //   ClipInSlotOptions options;
+    //   options.loopCount = 3.0f;
+    //   auto wave = mesh.PlayClipInSlot(waveClip, upperBodySlot, options);
+    //
+    // 오류: PlayAnimationComposition과 같다. 스켈레톤에 없는 슬롯이면 NotFound, slot이 비었거나
+    // 설정이 잘못됐으면 InvalidArgument, 같은 id를 컴포지션으로 쓰고 있으면 TypeMismatch다. 로드한
+    // 뒤에야 알게 되면 NotStarted(InvalidOptions)다.
+    Result<AnimationCompositionHandle>
+    PlayClipInSlot(const SoftObjectRef<AnimationClip>& clip, Name slot,
+                   const ClipInSlotOptions& options = {}) noexcept;
+    // PreloadAnimationComposition처럼 PlayClipInSlot에 쓸 클립을 미리 로드한다. 32개 한도를
+    // 컴포지션과 함께 센다. 같은 id를 컴포지션으로 쓰고 있으면 TypeMismatch다.
+    ROCKS_FUNCTION(ScriptCallable)
+    Result<void> PreloadSlotClip(const SoftObjectRef<AnimationClip>& clip) noexcept;
+    // ApplyLoadedAnimationComposition처럼 클립의 자료를 넣는다. 오류도 같고, 자료에 재생할 클립이
+    // 없으면 InvalidArgument, 같은 id를 컴포지션으로 쓰고 있으면 TypeMismatch다.
+    Result<void> ApplyLoadedSlotClip(AssetId clip,
+                                     SharedPtr<const AnimationSlotClipShared> shared) noexcept;
+
+    // 재생을 블렌드 아웃해 끝낸다. blendOut이 없으면 에셋의 블렌드 아웃이다. 로드를 기다리던
+    // 재생이면 시작하지 않는다. 오류는 위 공통 오류와, Custom 커브가 로드돼 있지 않으면 NotReady,
+    // 스켈레톤에 없는 본별 블렌드 프로필이면 InvalidArgument다.
+    Result<void> StopAnimationComposition(
+        AnimationCompositionHandle handle,
+        const Optional<AnimationCompositionBlendOverride>& blendOut = {}) noexcept;
+    Result<void> StopAnimationCompositionsInGroup(
+        Name slotGroup, const Optional<AnimationCompositionBlendOverride>& blendOut = {}) noexcept;
+    Result<void> StopAllAnimationCompositions(
+        const Optional<AnimationCompositionBlendOverride>& blendOut = {}) noexcept;
+
+    // 섹션의 시작(역재생이면 끝)으로 간다.
+    Result<void> JumpToAnimationCompositionSection(AnimationCompositionHandle handle,
+                                                   Name section) noexcept;
+    // section 다음에 갈 섹션을 이 재생에서만 바꾼다. next가 비어 있으면 연결을 끊는다.
+    Result<void> SetNextAnimationCompositionSection(AnimationCompositionHandle handle, Name section,
+                                                    Name next) noexcept;
+    // 타임라인 위치(초)로 간다. fireEvents면 두 위치 사이의 일반 이벤트를 다음 Tick에 낸다.
+    ROCKS_FUNCTION(ScriptCallable)
+    Result<void> SetAnimationCompositionPosition(AnimationCompositionHandle handle, float seconds,
+                                                 bool fireEvents) noexcept;
+    ROCKS_FUNCTION(ScriptCallable)
+    Result<void> SetAnimationCompositionPlayRate(AnimationCompositionHandle handle,
+                                                 float rate) noexcept;
+    ROCKS_FUNCTION(ScriptCallable)
+    Result<void> SetAnimationCompositionPaused(AnimationCompositionHandle handle,
+                                               bool paused) noexcept;
+
+    // 재생의 지금 상태다. 끝난 재생이면 비어 있다.
+    Optional<AnimationCompositionStatus>
+    FindAnimationComposition(AnimationCompositionHandle handle) const noexcept;
+    // 재생 중에 바꾼 섹션 연결을 섹션 순서로 out에 담는다.
+    Result<void>
+    CopyAnimationCompositionLinkOverrides(AnimationCompositionHandle handle,
+                                          Array<AnimationCompositionLink>& out) const noexcept;
+    // slotGroup에서 활성인 재생 가운데 가장 나중에 시작한 것이다. 없으면 null이다.
+    AnimationCompositionHandle ActiveAnimationComposition(Name slotGroup) const noexcept;
+
+    // 컴포지션의 슬롯을 pose에 덮는 순서와 본이다(Docs/Design/AnimationComposition 7.2절). 비어
+    // 있으면 온몸을 덮는 DefaultSlot 하나로 본다.
+    Span<const AnimationSlotLayer> SlotLayers() const noexcept {
+        return slotLayers_.View();
+    }
+
+    // 레이어를 모두 바꾼다(깊은 복사). 다음 pose 평가부터 쓴다. 레이어가 없는 슬롯의 재생은
+    // 이벤트와 통지만 내고 pose를 바꾸지 않는다.
+    //
+    // 사용 예(온몸 위에 상체):
+    //   Array<AnimationSlotLayer> layers(allocator);
+    //   ... // DefaultSlot 레이어와, branches에 척추 본을 넣은 UpperBody 레이어
+    //   if (auto set = component.SetSlotLayers(layers.View()); !set) { return set; }
+    //
+    // 오류: 슬롯이나 본 이름이 비어 있으면 InvalidArgument, 할당 실패. 실패하면 그대로다.
+    Result<void> SetSlotLayers(Span<const AnimationSlotLayer> layers) noexcept;
+
+    // --- root motion(Docs/Design/AnimationComposition 8.3절) ---
+
+    // 애니메이션이 움직인 root를 어떻게 쓸지다. 기본은 컴포지션의 움직임만 쓴다.
+    rocks::RootMotionMode RootMotionMode() const noexcept {
+        return rootMotionMode_;
+    }
+
+    // 다음 시간 진행과 pose 평가부터 쓴다.
+    void SetRootMotionMode(rocks::RootMotionMode mode) noexcept {
+        Change(rootMotionMode_, mode);
+    }
+
+    // 지금 Actor를 움직이는 root motion을 재생하는지다(UE IsPlayingRootMotion).
+    // AnimationCompositionsOnly면 root motion이 있는 활성 재생이 있을 때, Everything이면 늘 참이다.
+    // 다른 pose를 따르거나 애니메이션 시간을 진행하지 않는 컴포넌트(enableAnimation이 꺼짐,
+    // pauseAnims, noSkeletonUpdate)는 거짓이다.
+    bool IsPlayingRootMotion() const noexcept override;
+
+    // 애니메이션 시간을 진행하고 움직임을 준다. Actor를 직접 옮기는 쪽만 부른다(Character의 이동이
+    // 부른다). 그 밖의 Actor는 컴포넌트의 Tick이 옮긴다. deltaSeconds에는 globalAnimRateScale이
+    // 곱해진다. 컴포넌트가 앞서 스스로 진행한 움직임이 남아 있으면 그 앞에 이어 붙인다. 이
+    // 프레임에 컴포넌트가 먼저 Tick했으면 시간을 다시 진행하지 않고 그 Tick의 움직임을 준다.
+    Optional<Transform3f> AdvanceRootMotion(double deltaSeconds) noexcept override;
+
+    // 지금 시간의 애니메이션 pose에서 bones(BoneIndex의 번호)의 component 공간 변환을 out에
+    // 계산한다(8.4절). 단일 클립 위에 컴포지션을 덮은 값이고 물리로 섞은 결과는 넣지 않는다. 그
+    // 본과 조상만 계산하므로, pose를 계산하지 않는 전용 서버에서 무기 판정 등에 쓴다. 컴포넌트의
+    // pose, 시간, 이벤트는 그대로다. 숨긴 본도 계산한다. 같은 bones로 다시 부르면 할당하지 않는다.
+    //
+    // 사용 예:
+    //   const uint16 hand[] = {static_cast<uint16>(mesh.BoneIndex(handName))};
+    //   Transform3f transform[1];
+    //   if (auto done = mesh.EvaluateAnimationBones(hand, transform); !done) { return done; }
+    //
+    // 오류: 두 길이가 다르거나 본 번호가 범위 밖이면 InvalidArgument, enableAnimation이 꺼졌거나
+    // 다른 pose를 따르는 중이면 Unsupported(따르는 pose는 leader에 묻는다), 메시를 로드하지
+    // 않았으면 NotReady, 할당 실패. 실패하면 out은 그대로다.
+    Result<void> EvaluateAnimationBones(Span<const uint16> bones, Span<Transform3f> out) noexcept;
+
+    // 컴포지션 재생의 상태가 바뀌었다(UE OnMontageStarted·OnMontageEnded 등). 이벤트는 clipEvent로
+    // 온다.
+    //
+    // 사용 예: AnimationCompositionChange.h.
+    ROCKS_PROPERTY(Category = "Animation", Params = "mesh,change")
+    Event<WeakObjectRef<SkeletalMeshComponent>, const AnimationCompositionChange&>
+        animationCompositionChanged;
+    // 마지막 재생의 Ended를 낸 뒤 진행 중인 재생이 하나도 없다(UE OnAllMontageInstancesEnded).
+    // 로드를 기다리는 재생은 세지 않는다.
+    ROCKS_PROPERTY(ScriptAssignable, Category = "Animation", Params = "mesh")
+    Event<WeakObjectRef<SkeletalMeshComponent>> allAnimationCompositionsEnded;
+
+    // Sparks의 ClipEvent와 AnimationCompositionChanged다(6.11절). clipEvent와
+    // animationCompositionChanged를 낸 바로 뒤에 이름을 문자열로 바꿔 낸다. Sparks 처리기는 다음
+    // 스크립트 단계에 돈다. Sparks에 Name 타입이 없어 따로 둔다. C++ 코드는 원래 이벤트를 쓴다.
+    ROCKS_PROPERTY(ScriptAssignable, ScriptName = "ClipEvent", Category = "Animation",
+                   Params = "name,type,clipEvent")
+    Event<const String&, const String&, const SkeletalMeshClipEvent&> scriptClipEvent;
+    ROCKS_PROPERTY(ScriptAssignable, ScriptName = "AnimationCompositionChanged",
+                   Category = "Animation", Params = "change,section")
+    Event<const AnimationCompositionChange&, const String&> scriptAnimationCompositionChanged;
+
     // --- 래그돌 물리 상태(Docs/Design/PhysicsModule 9.5절 — UE InitArticulated·Bodies) ---
     // GetPhysicsAsset() 사본의 body마다 장면 body를, constraint마다 장면 constraint를 만든다.
     // 상태가 생기고 지워질 때 componentPhysicsStateChanged가 나간다.
@@ -1221,8 +1421,12 @@ protected:
     Result<void> OnRegister() noexcept override;
     // 단일 노드를 끝내고(클립 요청·사본을 놓는다) 기반 해제를 한다.
     void OnUnregister() noexcept override;
-    // 메시 사본이 바뀌면 binding을 다시 만든다.
+    // 메시 사본이 바뀌면 binding을 다시 만들고 진행 중인 컴포지션 재생을 끝낸다.
     void OnSkinnedMeshChanged() noexcept override;
+    // 끝난 컴포지션 재생을 알리고 메시를 기다리던 재생을 시작한다.
+    void OnSkinnedMeshSettled() noexcept override;
+    // 메시를 기다리던 컴포지션 재생을 끝낸다.
+    void OnSkinnedMeshLoadFailed() noexcept override;
     // 천 시작 항목(ClothStartTickFunction)이다(UE TickClothing — 13.3.7절): 진행·되돌림.
     void OnTickFunction(uint8 function, const TickContext& context) noexcept override;
     // 시작 처리의 주 Tick 등록 뒤 천 항목 등록을 판정한다(UE RegisterComponentTickFunctions).
@@ -1234,6 +1438,10 @@ protected:
     void OnPhysicsAssetChanged() noexcept override;
     // 단일 노드면 시간을 진행하고 pose·커브를 평가한다(38.10절 CM7e2).
     void OnPoseTick(const TickContext& context) noexcept override;
+    // 이동이 시간을 진행한 뒤에 leader를 따르게 됐으면 그때 남은 이벤트와 통지를 낸다.
+    void OnFollowerTick() noexcept override;
+    // 걸거나 떼면 앞서 계산한 자기 pose는 보이는 pose가 아니다.
+    void OnLeaderPoseChanged() noexcept override;
     // 메시 참조가 바뀌면 morph override를 비우고, enableAnimation이면 단일 노드를 저장 값으로 다시
     // 시작한다.
     void OnSkinnedAssetReferenceChanged() noexcept override;
@@ -1310,6 +1518,9 @@ protected:
     bool CouplesTransformWithBody() const noexcept override;
 
 private:
+    // 이벤트를 내고 로드 통지를 받는다(Docs/Design/AnimationComposition 6.9절).
+    friend class SkeletalMeshAnimationCompositions;
+
     // ForEachBodyBelow의 판정 값이다.
     struct BodiesBelow {
         bool active = false;
@@ -1483,8 +1694,75 @@ private:
     void OnPoseWritten() noexcept;
     // 미룬 마무리를 한다(UE FinalizeAnimationUpdate — skinning·소켓 자식·overlap·bounds·follower).
     void FinalizeDeferredPose() noexcept;
-    // 단일 노드 시간 진행·평가·이벤트다(OnPoseTick 본문 — SkeletalMeshClipPlayback.cpp).
-    void TickSingleNodePose(const TickContext& context) noexcept;
+    // 애니메이션 시간을 진행할 수 있는 컴포넌트인지다(AnimationComposition 6.9절). leader의 pose를
+    // 따르거나 애니메이션을 껐으면 거짓이다.
+    bool CanAnimate() const noexcept;
+    // 이번 프레임의 시간 진행(이동이 이미 했으면 건너뛴다), Actor 이동, pose 평가, 이벤트를 차례로
+    // 한다. pose를 계산하는 Tick이었는지 돌려준다.
+    bool TickAnimation(const TickContext& context) noexcept;
+    // 시간을 deltaSeconds(배율 적용 전)만큼 진행하고 즉시 이벤트를 부른다. 결과는
+    // animationAdvance_에 남는다. pose와 그 밖의 이벤트는 그대로다(SkeletalMeshRootMotion.cpp).
+    void AdvanceAnimation(double deltaSeconds) noexcept;
+    // AdvanceAnimation이 남긴 이벤트와 통지를 낸다.
+    void SendAnimationEvents() noexcept;
+    // 방금 진행한 시간의 움직임이다. compositionsAdvanced는 컴포지션의 시간도 흘렀는지다. 없으면
+    // 비어 있다.
+    Optional<Transform3f> CollectRootMotion(bool compositionsAdvanced) noexcept;
+    // 단일 클립이 방금 진행한 시간에 낸 움직임이다. 없으면 비어 있다.
+    Optional<Transform3f> ClipRootMotion() const noexcept;
+    // 스스로 진행한 Tick의 움직임을 Actor에 쓰거나, 직접 움직이는 Actor를 위해 갖고 있는다.
+    void ApplyOwnRootMotion() noexcept;
+    // Actor의 root를 motion만큼 옮긴다(UE에는 없다 — 8.3.3절).
+    void MoveOwner(const Transform3f& motion) noexcept;
+    void MoveOwnerRoot(SceneComponent& root, const Transform3f& motion) noexcept;
+    // 컴포지션 재생 상태를 처음 쓸 때 만든다. 오류: 할당 실패.
+    Result<void> EnsureAnimationCompositions() noexcept;
+
+    // --- Sparks가 부르는 컴포지션 함수(Docs/Design/AnimationComposition 6.11절) ---
+    // 같은 이름의 C++ 함수를 부른다. 이름은 문자열로, 옵션은 풀어서 받는다. 빈 문자열은 빈
+    // 이름이다. 오류는 C++ 함수와 같고, World에 없으면 Unsupported, 이름을 만들지 못하면 그 오류다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "PlayAnimationComposition")
+    Result<AnimationCompositionHandle>
+    ScriptPlayAnimationComposition(const SoftObjectRef<AnimationComposition>& composition,
+                                   float playRate, StringView startSection) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "PlayAnimationCompositionFrom")
+    Result<AnimationCompositionHandle>
+    ScriptPlayAnimationCompositionFrom(const SoftObjectRef<AnimationComposition>& composition,
+                                       float playRate, float startPosition, bool stopOthersInGroup,
+                                       Optional<float> blendInTime) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "PlayClipInSlot")
+    Result<AnimationCompositionHandle>
+    ScriptPlayClipInSlot(const SoftObjectRef<AnimationClip>& clip, StringView slot,
+                         float blendInTime, float blendOutTime, float playRate, float loopCount,
+                         float blendOutTriggerTime, float startPosition) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "StopAnimationComposition")
+    Result<void> ScriptStopAnimationComposition(AnimationCompositionHandle handle,
+                                                Optional<float> blendOutTime) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "StopAnimationCompositionsInGroup")
+    Result<void> ScriptStopAnimationCompositionsInGroup(StringView slotGroup,
+                                                        Optional<float> blendOutTime) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "StopAllAnimationCompositions")
+    Result<void> ScriptStopAllAnimationCompositions(Optional<float> blendOutTime) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "JumpToAnimationCompositionSection")
+    Result<void> ScriptJumpToAnimationCompositionSection(AnimationCompositionHandle handle,
+                                                         StringView section) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetNextAnimationCompositionSection")
+    Result<void> ScriptSetNextAnimationCompositionSection(AnimationCompositionHandle handle,
+                                                          StringView section,
+                                                          StringView next) noexcept;
+    // 끝난 재생이면 값이 없다. 섹션 이름을 할당하지 못하면 Warning을 내고 값이 없다.
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "FindAnimationComposition")
+    Optional<AnimationCompositionScriptStatus>
+    ScriptFindAnimationComposition(AnimationCompositionHandle handle) const noexcept;
+    // 그룹에 활성인 재생이 없으면 값이 없다.
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "ActiveAnimationComposition")
+    Optional<AnimationCompositionHandle>
+    ScriptActiveAnimationComposition(StringView slotGroup) const noexcept;
+
+    // 연결된 스크립트 처리기가 있으면 스크립트용 이벤트를 낸다. 문자열을 할당하지 못하면 Warning을
+    // 내고 내지 않는다. 처리기를 불러도 되는지는 부르는 쪽이 본다.
+    void BroadcastScriptClipEvent(const SkeletalMeshClipEvent& event) noexcept;
+    void BroadcastScriptCompositionChange(const AnimationCompositionChange& change) noexcept;
     // 루트 body 번호를 찾는다(메시 뼈 순서로 처음 body가 있는 뼈).
     int32 FindRootBodyIndex(const PhysicsAssetShared& asset) const noexcept;
     // 래그돌 body·constraint·쌍을 만든다(실패하면 만든 것을 지운다).
@@ -1506,8 +1784,9 @@ private:
     // currentClip = animationToPlay로 잡고 클립을 요청한다.
     void StartSingleNode() noexcept;
     // 클립 요청·사본·binding을 놓고 currentClip을 비운다.
-    // broadcastEnded면 활성 구간 이벤트의 Ended를 낸다(해제는 내지 않는다).
-    void StopSingleNode(bool broadcastEnded) noexcept;
+    // broadcastEnded면 활성 구간 이벤트의 Ended를 낸다(해제는 내지 않는다). keepsCompositions면
+    // 진행 중인 컴포지션을 참조 pose 위에 바로 다시 평가한다. 아니면 참조 pose만 남긴다.
+    void StopSingleNode(bool broadcastEnded, bool keepsCompositions = true) noexcept;
     void RequestClipLoad() noexcept;
     void ReleaseClipLoad() noexcept;
     // 메시·클립 사본으로 binding을 다시 만든다(실패는 Warning 뒤 binding 없음).
@@ -1532,9 +1811,22 @@ private:
     // events를 phase로 clipEvent에 낸다(파괴 대기면 Ended만 낸다 — 정리 기회).
     void BroadcastClipEvents(ClipEventPhase phase, Span<const DispatchedClipEvent> events,
                              const AnimationClipShared& clip) noexcept;
-    // 지금 시간의 pose(binding 없으면 참조 pose)와 커브를 평가한다.
-    void EvaluateSingleNodePose() noexcept;
-    // 예측 LOD의 필요 본을 맞춘다. 오류: 할당 실패.
+    // 지금 시간의 pose와 커브를 평가한다. 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮는다.
+    void EvaluateAnimationPose() noexcept;
+    // 단일 클립(없으면 참조 pose) 위에 컴포지션을 덮은 local pose를 required의 평가 목록 칸에 쓴다.
+    // component는 작업 버퍼로 쓴다. curves에는 컴포지션까지 합친 커브를 쓴다. usesBaseCurves가
+    // 거짓이면 단일 클립의 커브는 넣지 않는다. 오류: 할당 실패. 그래도 pose는 정해져 있다
+    // (AnimationComposition 7.2절).
+    Result<void> EvaluateLocalPose(const SkinnedMeshShared& mesh, const RequiredBones& required,
+                                   Span<Transform3f> local, Span<Transform3f> component,
+                                   CurveSet& curves, bool usesBaseCurves) noexcept;
+    // 단일 클립의 local pose를 required의 평가 목록 칸에 쓴다. 클립이 없으면 참조 pose다.
+    // component는 작업 버퍼로 쓴다.
+    void EvaluateBasePose(const SkinnedMeshShared& mesh, const RequiredBones& required,
+                          Span<Transform3f> local, Span<Transform3f> component) const noexcept;
+    // 단일 클립의 커브를 curves에 쓴다. 클립이 없으면 비운다.
+    void EvaluateBaseCurves(CurveSet& curves) noexcept;
+    // 예측 LOD의 필요 본과 local pose 버퍼를 맞춘다. 오류: 할당 실패.
     Result<void> EnsureClipRequiredBones() noexcept;
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
     void RestoreReferencePose() noexcept;
@@ -1560,6 +1852,15 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "globalAnimRateScale", Edit, Advanced, Category = "Animation",
                    Min = 0, Help = "Speed scale of every animation on this mesh.")
     float globalAnimRateScale_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "slotLayers", Edit, Category = "Animation",
+                   Help =
+                       "Animation slots applied over the pose, in order. Leave it empty to apply "
+                       "DefaultSlot to the whole body.")
+    Array<AnimationSlotLayer> slotLayers_;
+    ROCKS_PROPERTY(ReadOnly, Name = "rootMotionMode", Edit, Category = "Animation",
+                   Help = "What to do with movement of the root bone. By default only animation "
+                          "compositions move the actor.")
+    rocks::RootMotionMode rootMotionMode_ = rocks::RootMotionMode::AnimationCompositionsOnly;
     ROCKS_PROPERTY(ReadOnly, Name = "pauseAnims", Edit, Advanced, Category = "Animation")
     bool pauseAnims_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "enableAnimation", Edit, Advanced, Category = "Animation",
@@ -1696,10 +1997,29 @@ private:
     // 렌더 몫 없는 메시의 필요 본(모든 본)이다.
     ROCKS_NATIVE() Array<uint16> clipAllBones_;
     ROCKS_NATIVE() Array<float> clipCurveValues_;
-    // morph 갈래가 읽는 지금 클립 커브다(없으면 비었다).
+    // morph 갈래가 읽는 지금 커브다. 단일 클립과 컴포지션을 합친 값이다(없으면 비었다).
     ROCKS_NATIVE() CurveSet clipCurves_;
     // component 공간에 애니메이션 pose를 썼는지다(참조 pose로 되돌릴 때 본다).
     ROCKS_NATIVE() bool clipPoseApplied_ = false;
+    // component 공간의 pose가 clipLocal_과 clipRequired_로 만든 것인지다. 거짓이면 참조 pose에서
+    // 관성 블렌드를 시작한다(Docs/Design/AnimationComposition 7.4절).
+    ROCKS_NATIVE() bool clipLocalShown_ = false;
+
+    // 컴포지션 재생 상태다(처음 재생할 때 만든다 — Docs/Design/AnimationComposition 6.9절).
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshAnimationCompositions> animationCompositions_;
+    // 마지막 시간 진행의 결과와, 스스로 진행한 Tick의 움직임이다. 뒤의 것은 다음
+    // AdvanceRootMotion이 가져가거나 다음에 스스로 진행할 때 버린다.
+    ROCKS_NATIVE() SkeletalMeshAnimationAdvance animationAdvance_;
+    ROCKS_NATIVE() Optional<Transform3f> keptRootMotion_;
+    // 마지막으로 스스로 시간을 진행한 Tick의 World 프레임이다.
+    static constexpr uint64 NoTickFrame = NumericLimits<uint64>::Max();
+    ROCKS_NATIVE() uint64 tickAdvancedFrame_ = NoTickFrame;
+    // 시간을 진행하거나 그 이벤트를 내는 중이다. 처리기가 시간을 다시 진행하지 못하게 한다.
+    ROCKS_NATIVE() bool isAnimationBusy_ = false;
+    // root motion으로 옮길 수 없는 Actor라는 Warning을 이미 남겼는지다(컴포넌트마다 한 번).
+    ROCKS_NATIVE() bool rootMotionBlockedReported_ = false;
+    // EvaluateAnimationBones의 작업 버퍼다(처음 부를 때 만든다).
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshBoneQuery> boneQuery_;
 
     // morph override(UE transient MorphTargetCurves — 저장하지 않는다)다. 같은 순서의 이름·값이다.
     ROCKS_NATIVE() Array<Name> morphOverrideNames_;

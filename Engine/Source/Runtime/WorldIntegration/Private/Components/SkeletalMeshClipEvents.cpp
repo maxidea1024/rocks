@@ -80,9 +80,10 @@ void SkeletalMeshComponent::RunClipEventRounds(const AnimationClipShared& clip) 
             break;
         }
 
-        // 단일 노드는 동기 그룹 leader이고 weight 1이다. 전용 서버 구분은 네트워크 단계 전이다.
+        // 단일 노드는 동기 그룹 leader이고 weight 1이다.
         ClipEventFilterContext filter;
         filter.predictedLod = PredictedLod();
+        filter.dedicatedServer = IsOnDedicatedServer();
         clipEventQueue_.Clear();
         auto queued = QueueClipEvents(clip.events.View(), &clip, clipEventHits_.View(), filter,
                                       clipEventRandom_, clipEventQueue_);
@@ -198,12 +199,15 @@ void SkeletalMeshComponent::BroadcastClipEvents(ClipEventPhase phase,
 
     World& world = GetWorld();
     const EventContext context{world.Objects(), world.Access(), Handle()};
-    for (const DispatchedClipEvent& dispatched : events) {
-        // 처리기가 컴포넌트를 파괴할 수 있어 이벤트마다 본다. 파괴 대기면 Ended만 낸다(Began에서
-        // 잡은 것을 정리할 기회 — UE OnComponentDestroyed → EndNotifyStates).
+    // 처리기가 컴포넌트를 파괴할 수 있어 처리기를 부를 때마다 본다. 파괴 대기면 Ended만
+    // 낸다(Began에서 잡은 것을 정리할 기회 — UE OnComponentDestroyed → EndNotifyStates).
+    const auto canCall = [&]() noexcept {
         auto state = world.GetComponentState(Handle());
-        if (!state ||
-            (state.Value() == ComponentState::PendingDestroy && phase != ClipEventPhase::Ended)) {
+        return state &&
+               (state.Value() != ComponentState::PendingDestroy || phase == ClipEventPhase::Ended);
+    };
+    for (const DispatchedClipEvent& dispatched : events) {
+        if (!canCall()) {
             return;
         }
 
@@ -227,6 +231,9 @@ void SkeletalMeshComponent::BroadcastClipEvents(ClipEventPhase phase,
         value.instanceId = dispatched.instanceId;
         value.reachedEnd = queued.reachedEnd;
         clipEvent.Broadcast(context, WeakObjectRef<SkeletalMeshComponent>(Handle()), value);
+        if (canCall()) {
+            BroadcastScriptClipEvent(value);
+        }
     }
 }
 

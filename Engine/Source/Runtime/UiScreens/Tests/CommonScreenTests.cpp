@@ -132,7 +132,10 @@ TEST(UiScreens_ReflectedStackRoutesOnlyActiveActionsAndUpdatesDeviceVisibility) 
     CHECK(hintView.Value()->GetVisibility() == Visibility::Collapsed);
     REQUIRE(stack->ClearScreens());
     CHECK(stack->ActiveScreen().IsNull());
-    app.SetRoot({});
+    // 앱이 살아 있을 때 놓아야 해체 통지가 전달된다.
+    hintView.Value().Reset();
+    entry.Value().Reset();
+    app.Shutdown();
 }
 
 TEST(UiScreens_NamedTabChangesSwitcherPageAndSkipsDisabledTab) {
@@ -233,7 +236,9 @@ TEST(UiScreens_SwitcherRestoresExistingScreensByIndex) {
     REQUIRE(pages->RemoveScreen(first.Value()));
     CHECK(pages->ActiveScreen() == second.Value() && pages->ScreenCount() == 1);
     REQUIRE(pages->ClearScreens());
-    app.SetRoot({});
+    // 앱이 살아 있을 때 놓아야 해체 통지가 전달된다.
+    view.Value().Reset();
+    app.Shutdown();
 }
 
 // 장치 직접 지정(UE SetCurrentInputType — 39.7절): 다른 장치면 알리고, 같은 장치면 알리지 않는다.
@@ -435,7 +440,9 @@ TEST(UiScreens_ScreenActionFollowsRebindingAndKeylessActionsMatchNothing) {
     CHECK(confirms == 3);
     router.SetActionKeys(nullptr);
     REQUIRE(stack->ClearScreens());
-    app.SetRoot({});
+    // 앱이 살아 있을 때 놓아야 해체 통지가 전달된다.
+    entry.Value().Reset();
+    app.Shutdown();
 }
 
 // 액션 표시 자료(51.7절 UG3b 2·3항): 평가기 표의 액션 설명, PlayerMappingSettings::metadata의
@@ -671,7 +678,9 @@ TEST(UiScreens_NonGenericActionGoesToInputHost) {
     router.SetInputHost(nullptr);
     router.SetActionKeys(nullptr);
     REQUIRE(stack->ClearScreens());
-    app.SetRoot({});
+    // 앱이 살아 있을 때 놓아야 해체 통지가 전달된다.
+    entry.Value().Reset();
+    app.Shutdown();
 }
 
 } // namespace rocks::ui

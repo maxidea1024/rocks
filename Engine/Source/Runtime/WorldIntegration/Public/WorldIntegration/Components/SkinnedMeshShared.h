@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AnimationRuntime/PoseSkeleton.h>
+#include <AnimationRuntime/SkeletonBoneTable.h>
 #include <Collision/BodyMaterial.h>
 #include <Object/AssetId.h>
 #include <Core/Containers/Array.h>
@@ -8,6 +9,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshPerPolySource.h>
 #include <Mesh/SkeletalMesh/SkinnedMorphTarget.h>
 #include <World/SceneComponent.h>
+#include <WorldIntegration/Components/SkinnedMeshLinkedCurve.h>
 #include <WorldIntegration/Components/SkinnedMeshCloth.h>
 #include <WorldIntegration/Components/TriangleMeshDeferral.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
@@ -54,7 +56,8 @@ struct SkinnedMeshLodInfo {
 // 수명: 할당기는 이 객체보다 오래 살아야 한다. 스레드: 만든 뒤에는 여러 스레드가 읽어도 된다.
 struct SkinnedMeshShared final : ComponentAssetShared {
     explicit SkinnedMeshShared(Allocator& allocator) noexcept
-        : bones(allocator), renderSlotMaterials(allocator), morphCurves(allocator), lods(allocator),
+        : bones(allocator), skeletonBones(allocator), linkedCurves(allocator),
+          renderSlotMaterials(allocator), morphCurves(allocator), lods(allocator),
           inverseBindMatrices(allocator), slotBodyMaterials(allocator), cloth(allocator) {
     }
 
@@ -65,6 +68,10 @@ struct SkinnedMeshShared final : ComponentAssetShared {
 
     // 메시 본·가상 본·소켓·참조 pose다(AR1).
     PoseSkeleton bones;
+    // 메시 스켈레톤의 본 표다(가지 마스크를 만든다 — Docs/Design/AnimationRuntime 7.9.2절).
+    SkeletonBoneTable skeletonBones;
+    // 본에 연결한 스켈레톤 커브다. 메시에 없는 본은 뺀다.
+    Array<SkinnedMeshLinkedCurve> linkedCurves;
     // 메시 지역 공간의 확장 bounds다(UE USkinnedAsset::GetBounds, cm).
     ComponentBounds bounds;
     // 메시 최소 LOD(플랫폼 기본값 — UE GetMinLodIdx)다.

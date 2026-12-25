@@ -182,20 +182,20 @@ bool CopySchemas(Allocator& allocator, TempFolder& temp, Span<const StringView> 
     return true;
 }
 
-// 이벤트 fixture(ReflectionTestFixtures EventBeacon)를 쓰는 Sparks 원본 하나를 검사하고 종료 코드와
-// 출력(요약·진단)을 돌려준다.
+// Sparks 원본 하나를 검사한 종료 코드와 출력(요약·진단)이다.
 struct EventCheck {
     int32 exit = 0;
     String output;
 };
 
-EventCheck CheckWithEvents(Allocator& allocator, StringView source) noexcept {
+// modules의 schema로 Sparks 원본 하나를 검사한다.
+EventCheck CheckWithSchemas(Allocator& allocator, Span<const StringView> modules,
+                            StringView source) noexcept {
     EventCheck checked{ExitFailure, String(allocator)};
     TempFolder temp(allocator);
-    constexpr StringView Modules[] = {"CoreTypeBindings", "World", "ReflectionTestFixtures"};
-    if (!CopySchemas(allocator, temp, Modules) ||
+    if (!CopySchemas(allocator, temp, modules) ||
         !temp.Write("Pkg/SparksPackage.json5", Manifest) ||
-        !temp.Write("Pkg/Watch.spark", source)) {
+        !temp.Write("Pkg/Probe.spark", source)) {
         return checked;
     }
 
@@ -208,25 +208,23 @@ EventCheck CheckWithEvents(Allocator& allocator, StringView source) noexcept {
     return checked;
 }
 
-// UI 위젯 schema(UiWidget·UiScreens)로 Sparks 원본 하나를 검사한다(UiToolkit 21.5b절 — 네 모듈을
-// 함께 읽어 패키지 안 타입 이름 겹침도 reader가 본다).
-EventCheck CheckWithWidgets(Allocator& allocator, StringView source) noexcept {
-    EventCheck checked{ExitFailure, String(allocator)};
-    TempFolder temp(allocator);
-    constexpr StringView Modules[] = {"CoreTypeBindings", "World", "UiWidget", "UiScreens"};
-    if (!CopySchemas(allocator, temp, Modules) ||
-        !temp.Write("Pkg/SparksPackage.json5", Manifest) ||
-        !temp.Write("Pkg/Screen.spark", source)) {
-        return checked;
-    }
+// 이벤트 fixture(ReflectionTestFixtures EventBeacon)를 쓰는 원본을 검사한다.
+EventCheck CheckWithEvents(Allocator& allocator, StringView source) noexcept {
+    constexpr StringView Modules[] = {"CoreTypeBindings", "World", "ReflectionTestFixtures"};
+    return CheckWithSchemas(allocator, Modules, source);
+}
 
-    const String schemas = temp.PathOf("Schemas");
-    const String package = temp.PathOf("Pkg");
-    BufferOutput result(allocator);
-    const StringView arguments[] = {"check", "--schema", schemas.View(), package.View()};
-    checked.exit = RunCommand(allocator, platform::PhysicalFileSystem(), arguments, result);
-    (void)checked.output.TryAssign(result.output.View());
-    return checked;
+// UI 위젯 schema(UiWidget·UiScreens)로 검사한다(UiToolkit 21.5b절 — 네 모듈을 함께 읽어 패키지 안
+// 타입 이름 겹침도 reader가 본다).
+EventCheck CheckWithWidgets(Allocator& allocator, StringView source) noexcept {
+    constexpr StringView Modules[] = {"CoreTypeBindings", "World", "UiWidget", "UiScreens"};
+    return CheckWithSchemas(allocator, Modules, source);
+}
+
+// 애니메이션 컴포지션을 쓰는 원본을 검사한다(Docs/Design/AnimationComposition 6.11절).
+EventCheck CheckWithAnimation(Allocator& allocator, StringView source) noexcept {
+    constexpr StringView Modules[] = {"CoreTypeBindings", "World", "Animation", "WorldIntegration"};
+    return CheckWithSchemas(allocator, Modules, source);
 }
 
 } // namespace
@@ -524,6 +522,98 @@ TEST(SparksBinding_ObjectListEntryCompiles) {
         CHECK(mismatched.output.View().Contains("S0324", StringComparison::CaseSensitive));
         CHECK(mismatched.output.View().Contains("OnListItemObjectSet",
                                                 StringComparison::CaseSensitive));
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 애니메이션 컴포지션의 함수와 이벤트는 스크립트에 보인다(Docs/Design/AnimationComposition 6.11절).
+// 재생, 조작, 조회와 세 이벤트를 쓰는 원본이 진단 없이 컴파일되고, 인자 타입이 다른 handler는
+// S0810이다.
+TEST(SparksBinding_AnimationCompositionCompiles) {
+    SystemAllocator allocator;
+    {
+        const EventCheck accepted = CheckWithAnimation(
+            allocator,
+            "class Fighter : Actor {\n"
+            "    @edit var Body: SkeletalMeshComponent?;\n"
+            "    @edit var Attack: Soft<AnimationComposition>?;\n"
+            "    @edit var Nod: Soft<AnimationClip>?;\n"
+            "    var Current: AnimationCompositionHandle?;\n"
+            "    var Hits: int32 = 0;\n"
+            "\n"
+            "    fn Swing(mesh: SkeletalMeshComponent): Result<void> {\n"
+            "        try mesh.PreloadAnimationComposition(Attack);\n"
+            "        try mesh.PreloadSlotClip(Nod);\n"
+            "        let handle = try mesh.PlayAnimationComposition(Attack, 1.0, \"\");\n"
+            "        Current = handle;\n"
+            "        _ = try mesh.PlayAnimationCompositionFrom(Attack, 1.0, 0.5, false, null);\n"
+            "        _ = try mesh.PlayClipInSlot(Nod, \"Face\", 0.25, 0.25, 1.0, 1.0, -1.0, "
+            "0.0);\n"
+            "        try mesh.SetNextAnimationCompositionSection(handle, \"Loop\", \"\");\n"
+            "        try mesh.SetAnimationCompositionPosition(handle, 0.5, true);\n"
+            "        try mesh.SetAnimationCompositionPlayRate(handle, 2.0);\n"
+            "        try mesh.SetAnimationCompositionPaused(handle, false);\n"
+            "        try mesh.StopAnimationComposition(handle, 0.2);\n"
+            "        try mesh.StopAnimationCompositionsInGroup(\"DefaultGroup\", null);\n"
+            "        try mesh.StopAllAnimationCompositions(null);\n"
+            "        return;\n"
+            "    }\n"
+            "\n"
+            "    fn IsLooping(mesh: SkeletalMeshComponent): bool {\n"
+            "        if (let active = mesh.ActiveAnimationComposition(\"DefaultGroup\")) {\n"
+            "            if (let status = mesh.FindAnimationComposition(active)) {\n"
+            "                return status.Section == \"Loop\" && !status.Loading && "
+            "!status.Paused && !status.BlendingOut && !status.ReachedEnd && status.Weight > 0.5 "
+            "&& status.Position >= 0.0 && status.PlayRate > 0.0;\n"
+            "            }\n"
+            "        }\n"
+            "        return false;\n"
+            "    }\n"
+            "\n"
+            "    on Start() {\n"
+            "        if (let mesh = Body) {\n"
+            "            _ = Swing(mesh);\n"
+            "            if (IsLooping(mesh)) { Hits = 0; }\n"
+            "        }\n"
+            "    }\n"
+            "\n"
+            "    on Body.ClipEvent(name: string, type: string, clipEvent: "
+            "SkeletalMeshClipEvent) {\n"
+            "        if (name == \"ComboWindow\" && type != \"Effect\" && clipEvent.Immediate && "
+            "clipEvent.EventTime >= 0.0 && "
+            "clipEvent.Phase == ClipEventPhase.Triggered) {\n"
+            "            if (let mesh = Body) {\n"
+            "                _ = mesh.JumpToAnimationCompositionSection(clipEvent.Composition, "
+            "\"Swing2\");\n"
+            "            }\n"
+            "        }\n"
+            "    }\n"
+            "\n"
+            "    on Body.AnimationCompositionChanged(change: AnimationCompositionChange, section: "
+            "string) {\n"
+            "        if (let playing = Current) {\n"
+            "            if (change.Handle.Id == playing.Id && change.Kind == "
+            "AnimationCompositionChangeKind.Ended && !change.Interrupted) {\n"
+            "                Hits = Hits + 1;\n"
+            "            }\n"
+            "        }\n"
+            "        if (section == \"Loop\" && change.Reason == "
+            "AnimationCompositionNotStartedReason.None) { Hits = 0; }\n"
+            "    }\n"
+            "\n"
+            "    on Body.AllAnimationCompositionsEnded() { Current = null; }\n"
+            "}\n");
+        CHECK(accepted.exit == ExitSuccess);
+        CHECK(accepted.output.View() == "0 errors in 1 modules\n");
+
+        const EventCheck mismatched =
+            CheckWithAnimation(allocator, "class Fighter : Actor {\n"
+                                          "    @edit var Body: SkeletalMeshComponent?;\n"
+                                          "\n"
+                                          "    on Body.ClipEvent(name: int32) { _ = name; }\n"
+                                          "}\n");
+        CHECK(mismatched.exit == ExitFailure);
+        CHECK(mismatched.output.View().Contains("S0810", StringComparison::CaseSensitive));
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }

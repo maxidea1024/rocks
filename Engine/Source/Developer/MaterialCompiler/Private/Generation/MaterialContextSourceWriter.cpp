@@ -164,6 +164,26 @@ Result<void> AppendAccessor(StringBuilder<>& out, const MaterialContextValue& va
     return out.Status();
 }
 
+// 공급하지 않은 값의 접근자다. 대체 함수가 있으면 표시를 켠 pass는 그 함수를, 아니면 기본값을 쓴다.
+Result<void> AppendUnsuppliedAccessor(StringBuilder<>& out, const MaterialContextValue& value,
+                                      bool previous) noexcept {
+    if (value.substituteDefine.IsEmpty()) {
+        return AppendAccessor(out, value, previous, false);
+    }
+
+    out << "#if " << value.substituteDefine << "\n#define MaterialContext" << value.name;
+    AppendParameters(out, value.argumentCount);
+    out << " MaterialPass" << value.substituteName;
+    AppendParameters(out, value.argumentCount);
+    out << "\n#else\n";
+    if (auto fallback = AppendAccessor(out, value, previous, false); !fallback) {
+        return fallback;
+    }
+
+    out << "#endif\n";
+    return out.Status();
+}
+
 // stage 단계 구조체의 칸들이다.
 Result<void> AppendStruct(StringBuilder<>& out, StringView name, MaterialStageMask stage,
                           Span<const MaterialContextValue> table) noexcept {
@@ -212,6 +232,14 @@ Result<void> WriteMaterialContextSource(Allocator& allocator, String& out) noexc
              << " 0\n#endif\n";
     }
 
+    text << "\n// Substitute function flags (0 unless the pass defines them).\n";
+    for (const MaterialContextValue& value : table) {
+        if (!value.substituteDefine.IsEmpty()) {
+            text << "#ifndef " << value.substituteDefine << "\n#define " << value.substituteDefine
+                 << " 0\n#endif\n";
+        }
+    }
+
     if (auto vertex = AppendStruct(text, "MaterialVertexInputs", MaterialVertexStage, table);
         !vertex) {
         return vertex;
@@ -248,9 +276,10 @@ Result<void> WriteMaterialContextSource(Allocator& allocator, String& out) noexc
 
                 for (uint32 variant = 0; variant < (value.hasPrevious ? 2u : 1u); ++variant) {
                     // 고정 칸은 공급 표지와 상관없이 칸을 읽는다(7.3절).
-                    if (auto accessor = AppendAccessor(text, value, variant == 1,
-                                                       supplied == 2 || value.alwaysSupplied);
-                        !accessor) {
+                    const bool reads = supplied == 2 || value.alwaysSupplied;
+                    auto accessor = reads ? AppendAccessor(text, value, variant == 1, true)
+                                          : AppendUnsuppliedAccessor(text, value, variant == 1);
+                    if (!accessor) {
                         return accessor;
                     }
                 }

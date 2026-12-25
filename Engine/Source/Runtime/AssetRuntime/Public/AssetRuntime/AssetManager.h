@@ -401,6 +401,12 @@ public:
     // 저장하지 않은 파생 에셋 레시피의 창구다(AS 24.7절). 매니페스트 모드(게임)와 초기화 전,
     // Shutdown 뒤에는 null이다. 준 값은 준비자가 사는 동안 유효하다. 소유 스레드에서만 부른다.
     DerivedAssetRecipes* DerivedRecipes() noexcept;
+    // 로더 표에 있는 에셋의 논리 경로다(진단과 화면 표시용 — 영속 참조는 AssetId다). 준비자가
+    // 있으면 로드한 적이 있는 에셋만 답하고, 그 뒤 옮긴 에셋은 다시 로드할 때까지 옛 경로다. 글은
+    // 다음 항목 바꾸기(AddEntries·Pump)까지 유효하다. 예:
+    //   auto path = manager.PathOf(clip);   // "/Game/Audio/Footstep"
+    // 오류: 초기화 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 없으면 NotFound.
+    Result<StringView> PathOf(AssetId asset) const noexcept;
 
     // 수명 범위를 만든다. 오류: WrongThread, Shutdown 뒤 ShuttingDown, 할당 실패.
     Result<AssetScope> CreateScope() noexcept;

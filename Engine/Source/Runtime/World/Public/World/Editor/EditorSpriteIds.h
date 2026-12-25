@@ -53,6 +53,8 @@ inline constexpr AssetId TriggerSphere{Guid{0x8321b976f8e547b2ull, 0x8d90d3dd4c2
 inline constexpr AssetId TriggerCapsule{Guid{0x64f1072f22ce4b76ull, 0x836e2fd7e2b668d9ull}};
 // 지형 spline의 점(지형 8.12.5절 — Actor 아이콘이 아니라 Splines 도구의 표시다)
 inline constexpr AssetId TerrainSplinePoint{Guid{0xc95a1d5f94c7429bull, 0xac5710a9eccb1d07ull}};
+// 소리(EngineAudio의 AudioComponent)
+inline constexpr AssetId AudioComponent{Guid{0x9f2b6d0e4c8147a5ull, 0xb3e17a95d2c0684full}};
 
 // 아이콘 하나의 에셋 이름과 id다.
 struct NamedSprite {
@@ -81,6 +83,7 @@ inline constexpr NamedSprite All[] = {
     {"S_TriggerSphere", TriggerSphere},
     {"S_TriggerCapsule", TriggerCapsule},
     {"S_TerrainSplinePoint", TerrainSplinePoint},
+    {"S_AudioComponent", AudioComponent},
 };
 
 } // namespace rocks::editor_sprites

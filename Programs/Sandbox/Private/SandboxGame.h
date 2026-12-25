@@ -40,6 +40,8 @@ struct SandboxGame {
     const char* showcaseFocus = nullptr;
     // 그 전시물의 구체를 런타임 머티리얼로 다시 칠한다(`--showcase-focus-recolor` — 지형 14.4.2절).
     bool showcaseRecolor = false;
+    // 기본 맵의 정육면체에 디버그 글자를 띄운다(`--debug-text` — EngineRuntime 45.10절).
+    bool debugText = false;
     // 쇼케이스가 스폰한 머티리얼 목록을 받을 곳이다(선택 — MaterialSystem 11.6절 MDS-4 공급 판정).
     // 호스트가 소유하고 게임보다 오래 산다.
     rocks::Array<rocks::AssetId>* showcaseMaterials = nullptr;

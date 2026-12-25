@@ -80,6 +80,50 @@ inline Result<void> ClipInvalid(ClipDiagnostic* failure, ClipIssue issue,
                     issue, index, related);
 }
 
+// 이벤트 규칙이다(클립과 컴포지션이 같은 검사를 쓴다).
+struct ClipEventRules {
+    // 이벤트가 놓이는 길이(초)와, 그 끝을 넘어도 받는 초과(초)다.
+    double length = 0.0;
+    double tolerance = 0.0;
+    // 이벤트 트랙 수다. 0이면 track이 0 이상인지만 본다.
+    usize tracks = 0;
+    // 즉시 이벤트를 받는지다(컴포지션만).
+    bool allowImmediate = false;
+};
+
+// events가 rules를 지키는지 본다(시간, 길이, 확률, 거르기 값, 트랙, 즉시 이벤트, 순서). 위반은
+// ClipInvalid 진단(index = 이벤트)이다.
+Result<void> CheckClipEvents(Span<const ClipEvent> events, const ClipEventRules& rules,
+                             ClipDiagnostic* failure) noexcept;
+
+// 커브 이름(None·중복)을 본다(진단 번호는 그 배열의 번호다). 커브 키(시간 순·유한)는 TangentCurve
+// API와 리플렉션 검증 hook이 이미 지킨다. 오류: 위반은 ClipInvalid, 이름 표 할당 실패는 그 오류.
+template <class Curve>
+Result<void> CheckCurveNames(Span<const Curve> curves, Allocator& scratch,
+                             ClipDiagnostic* failure) noexcept {
+    Array<NamedItem> names(scratch);
+    if (auto reserved = names.TryReserve(curves.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (uint32 index = 0; index < curves.Size(); ++index) {
+        if (!IsUsableName(curves[index].name)) {
+            return ClipInvalid(failure, ClipIssue::InvalidCurveName, index);
+        }
+
+        ROCKS_ASSERT(names.TryPushBack(MakeNamedItem(curves[index].name, index)).IsOk());
+    }
+
+    SortNamedItems(names.View());
+    uint32 later = 0;
+    uint32 earlier = 0;
+    if (FindFirstDuplicate(names.View(), later, earlier)) {
+        return ClipInvalid(failure, ClipIssue::DuplicateCurve, later, earlier);
+    }
+
+    return Result<void>::Success();
+}
+
 // 원문 a와 b를 ASCII 소문자로 접은 byte로 비교한다(음수·0·양수 — 7.5절 6의 트랙 순서).
 int32 CompareFoldedText(StringView a, StringView b) noexcept;
 

@@ -157,16 +157,18 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
     // CM16a2a·NV2a canEverAffectNavigation·PhysicsModule 9.9.10절 alwaysCreatePhysicsState·5.4.1절
     // 접촉 쌍 시작·끝 포함). SkinnedMeshComponent가 32(physicsAssetOverride 포함 —
     // PhysicsModule 9.5절, 에디터 데이터 빌드는 displayBones 하나 더), SkeletalMeshComponent가
-    // 41(38.9절, constraintBroken 이벤트 포함 — PhysicsModule 9.5절, 천 칸 11 — ClothSimulation
-    // 4.1절)을 더한다. Primitive 굽기 필드(Docs/Design/Ignis 14.8.1절 IG3a)는 lightmapType
-    // 하나와 에디터 데이터 빌드의 EditorOnly lightBakeSettings다(StaticMeshComponentTests와 같다).
+    // 47(38.9절, constraintBroken 이벤트 포함 — PhysicsModule 9.5절, 천 칸 11 — ClothSimulation
+    // 4.1절, 컴포지션 이벤트 2·slotLayers·스크립트 이벤트 2·rootMotionMode —
+    // AnimationComposition 6.9절·7.2절)을 더한다.
+    // Primitive 굽기 필드(Docs/Design/Ignis 14.8.1절 IG3a)는 lightmapType 하나와 에디터 데이터
+    // 빌드의 EditorOnly lightBakeSettings다(StaticMeshComponentTests와 같다).
     constexpr usize SkinnedEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
     // Component의 편집 전용 이름(componentLabel — Docs/Design/RocksStrata 47장 CT3)이다.
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize SkinnedFields =
         76 + PrimitiveBakeFields + ComponentEditorFields + 32 + SkinnedEditorFields;
-    constexpr usize SkeletalFields = SkinnedFields + 41;
+    constexpr usize SkeletalFields = SkinnedFields + 47;
     const Expected expected[] = {
         {rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(),
          rocks::ObjectTypeIdOf<rocks::MeshComponent>(), SkinnedFields, true},

@@ -1,5 +1,6 @@
 #include "DemoCapture.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Localization/TextContext.h>
 #include <UiCore/DrawBatch.h>
 #include <UiCore/GlyphResolver.h>
@@ -9,31 +10,49 @@
 #include <UiWindowHost/Text/FontText.h>
 
 namespace rocks::ui {
+namespace {
+
+constexpr LogCategory LogDemoCapture{"UiDemo.Capture"};
+
+// 실패한 캡처 단계와 그 오류를 남긴다. 부르는 self-test는 종료 코드만 돌려주므로 여기서 남기지
+// 않으면 원인을 알 수 없다. 예: "UI capture failed at WaitCapture: DeviceLost".
+Result<void> FailCapture(StringView step, ErrorCode error) noexcept {
+    Log::Error(LogDemoCapture, "UI capture failed at {Step}: {Error}", step, ErrorCodeName(error));
+    return Result<void>::Failure(error);
+}
+
+} // namespace
 
 Result<void> CaptureTarget(UiRenderer& renderer, UiTextureId target, Array<uint8>& rgba) noexcept {
     auto capture = renderer.RequestCapture(target);
     if (!capture) {
-        return Result<void>::Failure(capture.Error());
+        return FailCapture("RequestCapture", capture.Error());
     }
 
     if (auto waited = renderer.WaitCapture(capture.Value()); !waited) {
-        return waited;
+        return FailCapture("WaitCapture", waited.Error());
     }
 
-    return renderer.TakeCapture(capture.Value(), rgba);
+    auto taken = renderer.TakeCapture(capture.Value(), rgba);
+    if (!taken) {
+        return FailCapture("TakeCapture", taken.Error());
+    }
+
+    return taken;
 }
 
 Result<void> DrawAndCapture(UiRenderer& renderer, UiDrawBuffer& buffer, UiTextureId target,
                             uint32 width, uint32 height, LinearColor clear, const DrawBatch& batch,
                             Array<uint8>& rgba) noexcept {
-    auto added = buffer.AddOffscreen(target, width, height, clear, batch);
-    if (added) {
-        added = renderer.DrawWindows(buffer);
+    if (auto added = buffer.AddOffscreen(target, width, height, clear, batch); !added) {
+        buffer.Clear();
+        return FailCapture("AddOffscreen", added.Error());
     }
 
+    auto drawn = renderer.DrawWindows(buffer);
     buffer.Clear();
-    if (!added) {
-        return added;
+    if (!drawn) {
+        return FailCapture("DrawWindows", drawn.Error());
     }
 
     return CaptureTarget(renderer, target, rgba);

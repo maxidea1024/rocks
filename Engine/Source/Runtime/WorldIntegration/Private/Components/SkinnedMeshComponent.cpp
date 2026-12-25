@@ -217,6 +217,24 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
         return built;
     }
 
+    if (auto built = BuildSkeletonBoneTable(skeleton, out.skeletonBones); !built) {
+        return built;
+    }
+
+    for (const SkeletonCurveInfo& curve : skeleton.curves) {
+        for (const Name boneName : curve.linkedBones) {
+            const int32 bone = out.bones.FindBone(boneName);
+            if (bone < 0) {
+                continue;
+            }
+
+            const SkinnedMeshLinkedCurve linked{curve.name, static_cast<uint16>(bone)};
+            if (auto added = out.linkedCurves.TryPushBack(linked); !added) {
+                return added;
+            }
+        }
+    }
+
     for (const PoseSkeletonWarning& warning : report.warnings) {
         Log::Warning(LogSkinnedMeshLoad,
                      "Skinned mesh {Mesh} skeleton binding: {Kind} ({Index}, {Related})", mesh.Id(),
@@ -404,7 +422,7 @@ SkinnedMeshComponent::SetSkinnedAsset(const SoftObjectRef<SkinnedAsset>& asset) 
 
     // 옛 요청을 놓고 사본을 지운 뒤 새 메시를 요청한다(33.3절 3 — 등록된 동안만).
     ReleaseMeshLoad();
-    ClearLoadedSkinnedMesh();
+    (void)DropLoadedSkinnedMesh();
     MarkRenderStateDirtyIfPresent();
     if (IsRegistered()) {
         RequestMeshLoad();
@@ -424,17 +442,26 @@ SkinnedMeshComponent::ApplyLoadedSkinnedMesh(AssetId requested,
     }
 
     loaded_ = Move(shared);
-    return OnLoadedMeshChanged();
+    Result<void> changed = OnLoadedMeshChanged();
+    OnSkinnedMeshSettled();
+    return changed;
 }
 
 void SkinnedMeshComponent::ClearLoadedSkinnedMesh() noexcept {
+    if (DropLoadedSkinnedMesh()) {
+        OnSkinnedMeshSettled();
+    }
+}
+
+bool SkinnedMeshComponent::DropLoadedSkinnedMesh() noexcept {
     if (!loaded_) {
-        return;
+        return false;
     }
 
     loaded_.Reset();
     // 사본이 없으면 비우기만 해 실패하지 않는다.
     (void)OnLoadedMeshChanged();
+    return true;
 }
 
 Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
@@ -755,6 +782,10 @@ Result<void> SkinnedMeshComponent::RefreshSkinning(uint64 frame) noexcept {
     return Result<void>::Success();
 }
 
+bool SkinnedMeshComponent::IsOnDedicatedServer() const noexcept {
+    return HasWorld() && GetWorld().IsDedicatedServer();
+}
+
 void SkinnedMeshComponent::OnTick(const TickContext& context) noexcept {
     MeshComponent::OnTick(context);
     // follower는 leader Tick 뒤라(Tick 간선) 이번 프레임 leader pose를 옮긴다(38.8절).
@@ -767,14 +798,17 @@ void SkinnedMeshComponent::OnTick(const TickContext& context) noexcept {
     if (!leader_.IsNull()) {
         // leader pose는 매 프레임 바뀔 수 있어 follower는 Tick마다 skinning을 다시 쓰고, leader
         // bounds 갈래를 따라가게 bounds를 무효로 한다.
-        skinningRefreshes_ = 0;
         InvalidateBounds();
-        if (auto refreshed = RefreshSkinning(context.frameIndex); !refreshed) {
-            Log::Warning(LogSkinnedMeshLoad,
-                         "Skinned mesh {Asset} skinning was not refreshed: {Error}",
-                         skinnedAsset_.asset, ErrorCodeName(refreshed.Error()));
+        if (RefreshesFollowerSkinning()) {
+            skinningRefreshes_ = 0;
+            if (auto refreshed = RefreshSkinning(context.frameIndex); !refreshed) {
+                Log::Warning(LogSkinnedMeshLoad,
+                             "Skinned mesh {Asset} skinning was not refreshed: {Error}",
+                             skinnedAsset_.asset, ErrorCodeName(refreshed.Error()));
+            }
         }
 
+        OnFollowerTick();
         return;
     }
 
@@ -810,8 +844,12 @@ void SkinnedMeshComponent::RefreshFollowersFromLeader(uint64 frame) noexcept {
         (void)GetWorld().With<SkinnedMeshComponent>(
             follower, [&](SkinnedMeshComponent& component) noexcept {
                 component.CopyLeaderPose(*this);
-                component.skinningRefreshes_ = 0;
                 component.InvalidateBounds();
+                if (!component.RefreshesFollowerSkinning()) {
+                    return;
+                }
+
+                component.skinningRefreshes_ = 0;
                 if (auto refreshed = component.RefreshSkinning(frame); !refreshed) {
                     Log::Warning(LogSkinnedMeshLoad,
                                  "Skinned mesh {Asset} skinning was not refreshed: {Error}",
@@ -1130,7 +1168,7 @@ void SkinnedMeshComponent::OnUnregister() noexcept {
     ReleaseMeshLoad();
     ReleasePhysicsAssetLoad();
     loadedPhysicsAsset_.Reset();
-    ClearLoadedSkinnedMesh();
+    (void)DropLoadedSkinnedMesh();
     MeshComponent::OnUnregister();
 }
 
@@ -1203,6 +1241,7 @@ void SkinnedMeshComponent::OnMeshReady(const ComponentAssetReady& ready) noexcep
                 // 파생은 TypeMismatch로 온다(38.1절).
                 Log::Warning(LogSkinnedMeshLoad, "Skinned mesh {Asset} failed to load: {Error}",
                              ready.asset, ErrorCodeName(error));
+                component.OnSkinnedMeshLoadFailed();
                 return;
             }
 
@@ -1215,6 +1254,10 @@ void SkinnedMeshComponent::OnMeshReady(const ComponentAssetReady& ready) noexcep
                 Log::Error(LogSkinnedMeshLoad,
                            "Skinned mesh {Asset} load copy was rejected: {Error}", ready.asset,
                            ErrorCodeName(applied.Error()));
+            }
+
+            if (!applied) {
+                component.OnSkinnedMeshLoadFailed();
             }
         });
 }

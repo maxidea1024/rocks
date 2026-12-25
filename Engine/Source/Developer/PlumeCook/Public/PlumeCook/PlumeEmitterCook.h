@@ -6,6 +6,8 @@
 // UE UNiagaraSpriteRendererProperties::CacheDerivedData·Serialize의 쿠킹 직렬화). 이미터의 모든
 // 버전에서 cutoutTexture가 있는 Sprite 렌더러마다 cutout을 구워(BakePlumeCutout) 쿠킹 패키지의
 // cutoutVertices에 싣는다(쿠킹 값은 지역에 만든 뒤 교환·쓰기·교환 — 편집 객체는 빈 채로 돌아간다).
+// Mesh 렌더러 원소의 lodLevel·lodBias는 binding 기본값으로 바꿔 쓰고 되돌린다(10.17-Pu7dMeshPrep
+// 10.17.2절 — 시스템 밖이라 static 변수 기록이 없다).
 // 결과는 너겟 bucket plume에 둔다(context.nuggets가 있을 때).
 //
 // 진단: 대표 에셋이 이미터가 아님 TypeMismatch, 텍스처 패키지를 열 수 없음·텍스처가 아님
@@ -34,7 +36,7 @@ public:
         return PlumeEmitterCookProcessorId;
     }
 
-    // 굽기 버전(PlumeCutoutBakeVersion)을 쓴다.
+    // 굽기 버전(PlumeCutoutBakeVersion)과 LOD 값 채우기 버전(PlumeMeshLodCacheVersion)을 쓴다.
     void WriteSettingsKey(NuggetKeyWriter& writer,
                           const AssetIndexEntry& entry) const noexcept override;
 

@@ -1461,6 +1461,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement, options.showcase,
                      options.showcaseTour, options.sky, options.showcaseFocus);
     game.showcaseRecolor = options.showcaseRecolor;
+    game.debugText = options.debugText;
     if (!options.levelPath.IsEmpty()) {
         game.config.defaultMap = LevelPackageMap(options.levelPath, options.levelOptions);
     }

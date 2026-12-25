@@ -264,6 +264,7 @@ enum class PerBoneBlendFlags : uint32 { None = 0, MeshSpaceRotation = 1, MeshSpa
 enum class CurveBlendOption : uint8 { Override, DoNotOverride, NormalizeByWeight, BlendByWeight, UseBasePose, UseMaxValue, UseMinValue };
 ```
 
+- `BranchFilter`는 컴포넌트와 그래프가 저장하는 값이라 `Animation` 모듈의 리플렉션 타입이다(`<Animation/BranchFilter.h>` — AnimationComposition 7.2절).
 - `sourceIndex`는 섞을 pose 번호(`blendPoses` 번호)다. 가중 0인 본도 번호는 0이다(UE `AddZeroed`).
 
 ### 7.9.2 스켈레톤 본 표·마스크 가중
@@ -325,7 +326,7 @@ Result<void> BlendCurvesPerBoneFilter(const CurveSet& base, Span<const CurveSet*
 
 ### 7.9.6 그래프 단계 몫(노드 `LayeredBoneBlend` 때)
 
-- 뼈에 붙은 커브(`CurvePoseSourceIndices`).
+- 뼈에 붙은 커브(`CurvePoseSourceIndices`). 그래프가 없는 컴포넌트의 슬롯 레이어는 AnimationComposition 7.2절이 처리한다.
 - `RootSpaceRotation`은 노드에서 mesh 공간 회전이 켜졌을 때만 넘긴다(UE `AnimNode_LayeredBoneBlend.cpp:300–311` — 함수 수준에서는 단독도 유효하다).
 - 가중이 의미 없는 자식은 평가하지 않고 기준 pose·빈 커브를 쓴다. 의미 있는 자식이 없으면(`bHasRelevantPoses` 거짓) base만 쓴다.
 

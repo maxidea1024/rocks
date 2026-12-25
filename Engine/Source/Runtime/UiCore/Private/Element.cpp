@@ -117,6 +117,12 @@ void Element::NotifyUiHostAttached() noexcept {
     styleHost_ = nullptr;
     styleRevision_ = 0;
     textRevision_ = NotAppliedTextRevision;
+    if (watchesHostAttachment_) {
+        if (const UiHostServices* host = FindUiHostServices()) {
+            host->NotifyAttached(*this);
+        }
+    }
+
     OnUiHostServicesChanged();
     for (usize i = 0; i < children_.Size(); ++i) {
         children_[i]->NotifyUiHostAttached();
@@ -470,6 +476,10 @@ Result<void> Element::ResolveDisplayText(const Text& text, String& out) const no
 }
 
 void Element::OnUiHostServicesChanged() noexcept {
+}
+
+void Element::WatchHostAttachment() noexcept {
+    watchesHostAttachment_ = true;
 }
 
 NavigationBoundary Element::OnNavigation(uint32, FocusDirection direction) noexcept {
