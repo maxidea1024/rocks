@@ -100,7 +100,8 @@ void CheckView(const ShadowViewSetup& setup) {
 
 // 장면 하나의 시전 물체를 나눈다.
 struct CasterBench {
-    CasterBench() : shadows(scene.allocator), chunks(scene.allocator) {
+    CasterBench()
+        : shadows(scene.allocator), chunks(scene.allocator), movingChunks(scene.allocator) {
     }
 
     // rows를 차례로 넣는다.
@@ -123,7 +124,7 @@ struct CasterBench {
 
         return meshes[0].TryAppend(lists.Meshes(false)).IsOk() &&
                meshes[1].TryAppend(lists.Meshes(true)).IsOk() &&
-               lists.AppendPolyte(chunks, chunks, shadows, range).IsOk();
+               lists.AppendPolyte(chunks, movingChunks, shadows, range).IsOk();
     }
 
     uint32 Caster(uint32 index) const noexcept {
@@ -137,8 +138,9 @@ struct CasterBench {
     PolyteSceneBench scene;
     ShadowFrame shadows;
     ShadowViewBatches range;
-    // 묶음에서 그리는 chunk다. 비었으면 모두다.
+    // 정적 몫(나누지 않으면 모두)과 움직임 몫의 묶음에서 그리는 chunk다. 비었으면 모두다.
     VisibleInstances chunks;
+    VisibleInstances movingChunks;
     // 정적 몫과 움직임 몫이다.
     Array<uint32> meshes[2] = {Array<uint32>(scene.allocator), Array<uint32>(scene.allocator)};
 };
@@ -292,6 +294,13 @@ TEST(ShadowCasterLists_GroupsGiveACandidatePerInstance) {
     REQUIRE(bench.chunks.SetOnly(1, 64).IsOk() && bench.Split(rows, false));
     REQUIRE(bench.range.polyteCount == 6 && bench.range.polyteStaticCount == 0);
     CHECK(bench.Caster(5) == (scene.SlotRow(1, 64) | polyte_layout::PolyteDrawsTwoSided));
+
+    // 두 몫은 저마다의 chunk 목록을 쓴다. 다른 몫의 목록에 있는 묶음은 상관없다.
+    REQUIRE(bench.chunks.SetOnly(1, 3).IsOk() && bench.movingChunks.SetOnly(0, 2).IsOk());
+    REQUIRE(bench.Split(rows, true));
+    REQUIRE(bench.range.polyteCount == 2 && bench.range.polyteStaticCount == 1);
+    CHECK(bench.Caster(0) == (scene.SlotRow(1, 3) | polyte_layout::PolyteDrawsTwoSided));
+    CHECK(bench.Caster(1) == scene.SlotRow(0, 2));
 }
 
 // page가 더 올라오면 서명이 달라져 정적 그림자 캐시를 다시 그린다.

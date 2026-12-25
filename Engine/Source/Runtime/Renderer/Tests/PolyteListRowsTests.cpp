@@ -146,6 +146,23 @@ TEST(PolyteListRows_GroupsGiveACandidatePerInstance) {
           (bench.scene.SlotRow(1, 65) | polyte_layout::PolyteDrawsTwoSided));
 }
 
+// 그릴 인스턴스가 없는 묶음은 view를 만들지 않고 보통 메시로도 가지 않는다.
+TEST(PolyteListRows_GroupsOutOfViewMakeNoView) {
+    ListBench bench;
+    REQUIRE(bench.scene.ready && bench.scene.Add(0, DrawMaterialId));
+    REQUIRE(bench.scene.AddGroup(1, PolyteSceneBench::MaskedId, 3, 100.0) && bench.scene.Apply());
+    VisibleInstances none(bench.scene.allocator);
+    REQUIRE(none.groups.TryPushBack(VisibleInstanceGroup{1, 0, 0, 0}).IsOk());
+    const uint32 sceneRows[] = {0, 1};
+    REQUIRE(bench.Append(DrawRows(Span<const uint32>(&sceneRows[1], 1), &none),
+                         PolyteListUse::EditorSelection));
+    CHECK(bench.meshRows.IsEmpty() && bench.rows.views.IsEmpty() && bench.rows.bins.IsEmpty());
+    REQUIRE(bench.Append(DrawRows(Span<const uint32>(sceneRows), &none), PolyteListUse::HitProxy));
+    CHECK(bench.meshRows.IsEmpty() && bench.rows.bins.Size() == 1);
+    REQUIRE(bench.rows.views.Size() == 1 && bench.rows.candidates.Size() == 1);
+    CHECK(bench.Is(0, 0, 0));
+}
+
 // 그릴 Polyte 물체가 없으면 view도 없다.
 TEST(PolyteListRows_OrdinaryMeshesMakeNoView) {
     ListBench bench;

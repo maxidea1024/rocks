@@ -41,6 +41,12 @@ shader::ShaderFloat4 InstanceGroupDistances(const RenderInstanceGroupValues& val
         static_cast<float>(math::Max(math::Square(end), MinEndDistanceSquared))};
 }
 
+bool IsInstanceInDrawDistance(const shader::ShaderFloat4& distances,
+                              double distanceSquared) noexcept {
+    return (distances.z <= 0.0f || distanceSquared >= distances.z) &&
+           (distances.w <= 0.0f || distanceSquared <= distances.w);
+}
+
 GpuInstanceGroups::GpuInstanceGroups(Allocator& allocator, uint32 elementLimit,
                                      uint32 frameSlots) noexcept
     : numberOf_(allocator), groups_(allocator),

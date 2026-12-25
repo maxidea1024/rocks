@@ -12763,7 +12763,7 @@ bool PolyteSceneEditorFollows(const render::RenderViewResult& drawn, bool polyte
 
 // 이번 프레임에 찍는 카드를 모두 polyte 쪽(또는 모두 보통 메시 쪽)에서 그리는가다.
 bool PolyteSceneCardsFollow(const render::Renderer& renderer, Allocator& allocator,
-                            bool polyte) noexcept {
+                            uint32 instanceCount, bool polyte) noexcept {
     const render::RadiaScene* const radia = renderer.Radia().FindScene(PolyteSceneId);
     const render::RenderScene* const scene = renderer.FindScene(PolyteSceneId);
     const render::GpuScene* const gpuScene = renderer.FindGpuScene(PolyteSceneId);
@@ -12778,7 +12778,7 @@ bool PolyteSceneCardsFollow(const render::Renderer& renderer, Allocator& allocat
             *radia, *scene, *gpuScene,
             render::AnyViewDrawsPolyte(renderer.Views()) ? &source : nullptr, allocator, draws)
             .IsOk() &&
-        draws.rows.Size() == PolyteSceneObjects;
+        draws.rows.Size() == instanceCount;
     for (const render::RadiaCaptureRow& row : draws.rows) {
         follows = follows && row.polyte == polyte && !row.pending;
     }
@@ -12831,7 +12831,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     render::RendererDesc desc;
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
-    desc.gpuSceneCapacity = 64;
+    // 묶음은 자리 64개씩 행을 갖는다.
+    desc.gpuSceneCapacity = 1024;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
@@ -12886,6 +12887,13 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     render::RenderMaterialId sectionMaterials[PolyteSceneMaxInstances]
                                              [PolyteTestShape::SectionCount];
     const uint32 instanceCount = PolyteSceneInstanceCount(run.scene);
+    const PolyteSceneGroups groups(run.scene);
+    // 묶음의 자리는 저마다 인스턴스다. 거리 밖의 자리도 후보와 Radia 카드에는 든다.
+    const uint32 drawnCount = instanceCount * (run.groups ? PolyteSceneGroupSlots : 1u);
+    const auto transformOf = [&run](uint32 object, uint32 phase) noexcept {
+        return run.groups ? PolyteSceneGroupTransform(run.scene, object, phase)
+                          : PolyteSceneTransform(run.scene, object, phase);
+    };
     const bool lit = run.scene == PolyteSceneCase::Shadowed;
     const bool editor = run.scene == PolyteSceneCase::Editor;
     render::RenderLightAdd lightAdds[PolyteSceneLights];
@@ -12914,7 +12922,11 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         instance.desc.flags |= PolyteSceneEditorFlags(run.scene, index);
         instance.desc.customDepth = PolyteSceneCustomDepth(run.scene, index);
 
-        instance.desc.localToWorld = PolyteSceneTransform(run.scene, index, 0);
+        if (run.groups) {
+            instance.desc.kind = render::RenderInstanceKind::InstancedStaticMesh;
+        }
+
+        instance.desc.localToWorld = transformOf(index, 0);
         instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
         for (uint32 section = 0; section < PolyteTestShape::SectionCount; ++section) {
             sectionMaterials[index][section] = PolyteSceneMaterial(run.scene, index, section);
@@ -12955,13 +12967,15 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             packet.changes.meshAdds =
                 Span<const render::RenderMeshAdd>(meshAdds, PolyteSceneObjects);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, instanceCount);
+            packet.changes.instanceGroupUpdates = Span<const render::RenderInstanceGroupUpdate>(
+                groups.updates, run.groups ? instanceCount : 0u);
             packet.changes.lightAdds =
                 Span<const render::RenderLightAdd>(lightAdds, lit ? PolyteSceneLights : 0u);
         } else if (run.scene == PolyteSceneCase::Moving) {
             for (uint32 index = 0; index < PolyteSceneObjects; ++index) {
                 render::RenderInstanceTransform& transform = transforms[index];
                 transform.id = instances[index].id;
-                transform.localToWorld = PolyteSceneTransform(run.scene, index, phase);
+                transform.localToWorld = transformOf(index, phase);
                 transform.actorWorldPosition = transform.localToWorld.GetTranslation();
             }
 
@@ -13001,7 +13015,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 skipped = layered && outputs[0].layeredSurface.IsNull();
                 const render::RenderViewResult& drawn = renderer.Views()[0];
                 const uint32 materialCount = run.scene == PolyteSceneCase::Still ? 2 : 4;
-                Check(drawn.polyte.candidates.Size() == (polyte ? instanceCount : 0u) &&
+                Check(drawn.polyte.candidates.Size() == (polyte ? drawnCount : 0u) &&
                           drawn.polyte.bins.Size() == (polyte ? materialCount : 0u),
                       "scene PY draws the objects the requested way");
                 Check(!lit || !castShadows || PolyteSceneShadowsFollow(renderer.Shadows(), polyte),
@@ -13009,7 +13023,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 Check(!editor || PolyteSceneEditorFollows(drawn, polyte),
                       "scene PY draws custom depth, hit proxies and the selection the requested "
                       "way");
-                Check(!cardScene || PolyteSceneCardsFollow(renderer, allocator, polyte),
+                Check(!cardScene || PolyteSceneCardsFollow(renderer, allocator, drawnCount, polyte),
                       "scene PY captures the cards the requested way");
                 const render::GraphTexture textures[ExportCount] = {
                     outputs[0].gbufferA,       outputs[0].gbufferB,       outputs[0].gbufferC,

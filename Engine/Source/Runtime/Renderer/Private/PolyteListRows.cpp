@@ -15,6 +15,8 @@ namespace polyte_list_rows_file {
 // Polyte로 그리는 장면 행과, 그 후보의 플래그, 후보가 들어갈 view의 스텐실이다.
 struct ListRow {
     uint32 sceneRow = 0;
+    // 그리는 인스턴스 수다.
+    uint32 count = 0;
     uint32 flags = 0;
     uint8 stencilValue = 0;
     RenderStencilMask stencilMask = RenderStencilMask::Default;
@@ -52,8 +54,15 @@ Result<void> AppendPolyteListRows(const PolyteRowSource& source, const RenderSce
             continue;
         }
 
+        const RowInstances drawn(scene, source.GetGpuScene(), rows.instances, row, 0, false);
         ListRow entry;
         entry.sceneRow = row;
+        entry.count = drawn.Count(InstanceFacing::Any);
+        if (entry.count == 0) {
+            // 묶음의 인스턴스가 모두 화면이나 거리 밖이다. 그릴 것이 없으면 view도 없다.
+            continue;
+        }
+
         if (scene.HasUnboundedWorldOffset(row)) {
             entry.flags |= polyte_layout::PolyteAlwaysVisible;
         }
@@ -96,8 +105,8 @@ Result<void> AppendPolyteListRows(const PolyteRowSource& source, const RenderSce
             usedBins.Add(source.BinsOf(entry.sceneRow));
             const RowInstances drawn(scene, source.GetGpuScene(), rows.instances, entry.sceneRow, 0,
                                      false);
-            if (auto reserved = out.candidates.TryEnsureCapacity(out.candidates.Size() +
-                                                                 drawn.Count(InstanceFacing::Any));
+            if (auto reserved =
+                    out.candidates.TryEnsureCapacity(out.candidates.Size() + entry.count);
                 !reserved) {
                 return reserved;
             }

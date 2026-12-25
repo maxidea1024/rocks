@@ -21,6 +21,11 @@ struct RenderInstanceGroupValues;
 ROCKS_RENDERER_API shader::ShaderFloat4
 InstanceGroupDistances(const RenderInstanceGroupValues& values, double scale) noexcept;
 
+// 카메라에서 bounds 중심까지의 거리 제곱(cm²)이 distances(InstanceGroupDistances의 값) 안인가다.
+// 셰이더의 InstanceInDrawDistance와 같은 판정이다.
+ROCKS_RENDERER_API bool IsInstanceInDrawDistance(const shader::ShaderFloat4& distances,
+                                                 double distanceSquared) noexcept;
+
 // 묶음 하나가 GPU Scene에서 차지한 자리다.
 struct GpuInstanceGroupRows {
     // GPU Scene 행이다. 행 = rows.first + 자리다.

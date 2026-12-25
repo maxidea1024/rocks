@@ -3,6 +3,7 @@
 #include "PolyteSceneBench.h"
 
 #include <Renderer/PolyteRowSource.h>
+#include <Renderer/SceneInstance.h>
 #include <TestSupport/Test.h>
 
 // 보통 메시로 그린 까닭의 시험이다(Docs/Design/Polyte 6.5.2절).
@@ -122,6 +123,48 @@ TEST(PolyteFallback_GroupsHaveABoxPerInstance) {
     REQUIRE(CollectPolyteFallbacks(InputsOf(bench, chosen), out).IsOk());
     REQUIRE(out.boxes.Size() == 1 && CountOf(out, Reason::Material) == 1);
     CHECK(out.boxes[0].gpuRow == bench.SlotRow(1, 66));
+}
+
+// chunk가 거리의 경계에 걸쳐도 상자와 수는 그리는 인스턴스만이다. 직교 화면은 모두 그린다.
+TEST(PolyteFallback_GroupsFollowTheDrawDistance) {
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.AddGroup(0, PolyteSceneBench::TranslucentId, 10, 100.0));
+    renderer_test::GroupUpdate limits(bench.allocator, InstanceId(0),
+                                      renderer_test::GroupValues(10));
+    limits.values.minDrawDistance = 150.0f;
+    limits.values.fadeEndDistance = 550.0f;
+    REQUIRE(bench.Apply(renderer_test::GroupChanges(limits.View())) && bench.Apply());
+    const Vec3d camera = SceneInstanceWorldBounds(bench.scene, SceneInstance{0, 0}).origin;
+    const uint32 rows[] = {0};
+    PolyteFallbackInputs inputs = InputsOf(bench, Span<const uint32>(rows));
+    inputs.distanceCamera = &camera;
+    PolyteFallbackRows out(bench.allocator);
+    REQUIRE(CollectPolyteFallbacks(inputs, out).IsOk());
+    // 200, 300, 400, 500 cm다.
+    REQUIRE(out.boxes.Size() == 4 && CountOf(out, Reason::Material) == 4);
+    for (uint32 index = 0; index < 4; ++index) {
+        CHECK(out.boxes[index].gpuRow == bench.SlotRow(0, 2 + index));
+    }
+
+    inputs.distanceCamera = nullptr;
+    REQUIRE(CollectPolyteFallbacks(inputs, out).IsOk());
+    CHECK(out.boxes.Size() == 10 && CountOf(out, Reason::Material) == 10);
+}
+
+// GPU 행을 아직 받지 못한 묶음도 낱개처럼 수에 든다.
+TEST(PolyteFallback_CountsGroupsWithoutRows) {
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.Add(0, DrawMaterialId, PlainInstanceFlags, 1));
+    REQUIRE(bench.AddGroup(1, PolyteSceneBench::TranslucentId, 70, 100.0));
+    GpuScene empty(bench.allocator, GpuSceneDesc{64, PolyteSceneBench::FrameSlots});
+    PolyteFallbackInputs inputs = InputsOf(bench, DrawRows());
+    const uint32 rows[] = {0, 1};
+    inputs.rows = Span<const uint32>(rows);
+    inputs.gpuScene = &empty;
+    PolyteFallbackRows out(bench.allocator);
+    REQUIRE(CollectPolyteFallbacks(inputs, out).IsOk());
+    CHECK(out.boxes.IsEmpty());
+    CHECK(CountOf(out, Reason::NoData) == 1 && CountOf(out, Reason::Material) == 70);
 }
 
 // 이유마다 색이 다르고, 그리지 못한 이유에는 이름이 있다.

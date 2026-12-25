@@ -46,6 +46,33 @@ bool Split(PolyteSceneBench& bench, const DrawRows& rows, PolyteViewRows& out, b
     return SplitPolyteRows(inputs, out).IsOk();
 }
 
+// 묶음 index의 자리 slotCount개가 이 프레임에 모두 polyteRow1과 Masked 표시를 달고 올라갔는가다.
+bool UploadedSlots(const PolyteSceneBench& bench, uint32 index, uint32 slotCount, uint32 polyteRow1,
+                   bool isMasked) {
+    const uint32 first = bench.SlotRow(index, 0);
+    uint32 matching = 0;
+    for (const GpuSceneUploadRange& range : bench.gpu.UploadRanges()) {
+        for (uint32 at = 0; at < range.rowCount; ++at) {
+            const uint32 gpuRow = range.firstRow + at;
+            if (gpuRow < first || gpuRow >= first + slotCount) {
+                continue;
+            }
+
+            const shader::ShaderFloat4* entry =
+                &bench.gpu
+                     .UploadData()[range.firstFloat4 + usize{at} * GpuSceneInstanceFloat4Count];
+            const uint32 flags = static_cast<uint32>(entry[GpuSceneCurrentPositionFloat4].w);
+            const bool hasMask = (flags & GpuSceneInstanceFlagPolyteMasked) != 0;
+            matching += entry[GpuSceneWorldOffsetFloat4].z == static_cast<float>(polyteRow1) &&
+                                hasMask == isMasked
+                            ? 1u
+                            : 0u;
+        }
+    }
+
+    return matching == slotCount;
+}
+
 // 머티리얼마다 줄의 값과, 고정 기능으로 그릴 수 있는가가 정해진다.
 TEST(PolyteSectionTable_StatesFollowTheMaterials) {
     struct Case {
@@ -367,6 +394,47 @@ TEST(PolyteSectionTable_GroupsShareTheSections) {
     }
 
     CHECK(checked == 70);
+}
+
+// 놓인 묶음의 머티리얼이나 표시가 바뀌면 모든 자리를 다시 올린다.
+TEST(PolyteSectionTable_GroupChangesReachEverySlot) {
+    constexpr uint32 Slots = 70;
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.AddGroup(0, DrawMaterialId, Slots, 100.0));
+    const uint32 polyteRow1 = bench.PolyteRow() + 1;
+    CHECK(UploadedSlots(bench, 0, Slots, polyteRow1, false));
+    REQUIRE(bench.Apply() && bench.Apply());
+    REQUIRE(bench.Assign(0, PolyteSceneBench::MaskedId));
+    CHECK(UploadedSlots(bench, 0, Slots, polyteRow1, true));
+    // Polyte가 지원하지 않는 머티리얼과, 다시 지원하는 머티리얼이다.
+    REQUIRE(bench.Assign(0, PolyteSceneBench::TranslucentId));
+    CHECK(UploadedSlots(bench, 0, Slots, 0, false));
+    REQUIRE(bench.Assign(0, DrawMaterialId));
+    CHECK(UploadedSlots(bench, 0, Slots, polyteRow1, false));
+    REQUIRE(SetFlags(bench, 0, PlainInstanceFlags | RenderInstanceNoPolyte));
+    CHECK(UploadedSlots(bench, 0, Slots, 0, false));
+}
+
+// 묶음이 커져 GPU 행의 구간이 옮겨지면 후보도 새 구간을 가리킨다.
+TEST(PolyteViewRows_GrownGroupsUseTheirNewRows) {
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.AddGroup(0, DrawMaterialId, 3, 100.0));
+    // 뒤를 막아 제자리에서 늘지 못하게 한다.
+    REQUIRE(bench.AddGroup(1, DrawMaterialId, 3, 100.0));
+    const uint32 before = bench.SlotRow(0, 0);
+    constexpr uint32 Slots = 200;
+    const RenderInstanceGroupUpdate grown =
+        renderer_test::AllSlots(InstanceId(0), renderer_test::GroupValues(Slots),
+                                renderer_test::MakeLinePayload(bench.allocator, Slots, 100.0));
+    REQUIRE(bench.Apply(renderer_test::GroupChanges(grown)));
+    REQUIRE(bench.SlotRow(0, 0) != before);
+    CHECK(UploadedSlots(bench, 0, Slots, bench.PolyteRow() + 1, false));
+    const uint32 rows[] = {0};
+    PolyteViewRows out(bench.allocator);
+    REQUIRE(Split(bench, Span<const uint32>(rows), out) && out.candidates.Size() == Slots);
+    for (uint32 slot = 0; slot < Slots; ++slot) {
+        CHECK(out.candidates[slot].row == bench.SlotRow(0, slot));
+    }
 }
 
 // 묶음은 움직인 인스턴스만 velocity를 쓴다. 묶음 전체가 움직이면 모두다.

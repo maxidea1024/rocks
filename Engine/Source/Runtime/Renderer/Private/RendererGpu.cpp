@@ -17372,7 +17372,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                             view.view.renderPath == RenderPath::Deferred && !view.view.wireframe;
                         if (auto collected = CollectPolyteFallbacks(
                                 {renderScene, gpuScene, &renderer_->Meshes(), &renderer_->Polyte(),
-                                 view.MeshRows(), drawsPolyte},
+                                 view.MeshRows(), drawsPolyte,
+                                 view.view.projection == ViewProjection::Perspective
+                                     ? &view.view.cameraLocation
+                                     : nullptr},
                                 polyteFallbacks);
                             !collected) {
                             return collected;

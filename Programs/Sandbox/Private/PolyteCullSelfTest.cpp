@@ -159,6 +159,8 @@ bool PolyteCullRun::AddInstances() noexcept {
         uint32 flags = 0;
         // 묶음 번호 + 1이고 0이면 낱개다.
         uint32 group = 0;
+        // 인스턴스의 자리에서 bounds 중심까지다(world, cm).
+        Vec3d boundsOffset{};
     };
 
     const Instance instances[] = {
@@ -183,7 +185,12 @@ bool PolyteCullRun::AddInstances() noexcept {
         {turn, PolytePlace(800.0, -250.0), small, 0.0f, 0, FarGroup},
         {turn, PolytePlace(1300.0, 500.0), small, 0.0f, 0, FarGroup},
         // 늘 보이는 물체도 거리로는 뺀다.
-        {turn, PolytePlace(2500.0, 400.0), small, 0.0f, layout::PolyteAlwaysVisible, NearGroup}};
+        {turn, PolytePlace(2500.0, 400.0), small, 0.0f, layout::PolyteAlwaysVisible, NearGroup},
+        // 거리는 원점이 아니라 bounds 중심에서 잰다: 원점만 밖인 것과 중심만 밖인 것이다.
+        {Mat4d::Scale(Vec3d(0.5, 0.5, 0.5)) * other, PolytePlace(980.0, 60.0), small, 0.0f, 0,
+         NearGroup, PolyteTestForward * -180.0},
+        {Mat4d::Scale(Vec3d(0.5, 0.5, 0.5)) * turn, PolytePlace(820.0, -60.0), small, 0.0f, 0,
+         NearGroup, PolyteTestForward * 180.0}};
     if (!groups_.TryResize(usize{CullGroupCount} * render::InstanceGroupFloat4Count)) {
         return false;
     }
@@ -206,6 +213,12 @@ bool PolyteCullRun::AddInstances() noexcept {
         scene_[usize{row} * render::GpuSceneInstanceFloat4Count +
                render::GpuSceneBoundsExtentFloat4]
             .w = static_cast<float>(instance.group);
+        const Vec3d center =
+            instance.linear.TryInverse().Value().TransformVector(instance.boundsOffset);
+        scene_[usize{row} * render::GpuSceneInstanceFloat4Count +
+               render::GpuSceneBoundsCenterFloat4] =
+            ShaderFloat4{static_cast<float>(center.x), static_cast<float>(center.y),
+                         static_cast<float>(center.z), 0.0f};
         for (uint32 view = 0; view < 2; ++view) {
             if (!candidates_.TryPushBack(render::PolyteCullCandidate{row | instance.flags, view})) {
                 return false;
