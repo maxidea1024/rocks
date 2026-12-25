@@ -3,6 +3,7 @@
 #include <Animation/Blend/AnimationBlend.h>
 #include <AnimationRuntime/Blend/AnimationBlendMarkerTrack.h>
 #include <AnimationRuntime/SharedAnimationClip.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
@@ -10,7 +11,7 @@
 namespace rocks {
 
 // 맞지 않는 표본이 없다는 번호다(AnimationBlendMarkers::mismatchedSample).
-inline constexpr uint32 NoAnimationBlendSample = ~uint32{0};
+inline constexpr uint32 NoAnimationBlendSample = NumericLimits<uint32>::Max();
 
 // 애니메이션 블렌드의 클립을 동기 마커로 맞추는 자료다(Docs/Design/AnimationBlend 6.2절). 마커가
 // 있는 클립의 이름 순서가 모두 한 공통 순서의 반복일 때만 만들어진다. [L, R], [R, L], [L, R, L,

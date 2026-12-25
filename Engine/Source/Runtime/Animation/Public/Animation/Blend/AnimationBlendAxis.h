@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Animation/Blend/AnimationBlendSmoothing.h>
+#include <Base/Compiler.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 

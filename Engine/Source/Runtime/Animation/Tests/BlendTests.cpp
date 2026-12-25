@@ -1,5 +1,6 @@
 #include "BlendTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 애니메이션 블렌드 에셋 시험이다(Docs/Design/AnimationBlend 3장, 8.2절): 기본값, 클립 목록, 검증
