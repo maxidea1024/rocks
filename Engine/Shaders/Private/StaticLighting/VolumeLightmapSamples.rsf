@@ -54,7 +54,9 @@ VolumeLightmapSampleVaryings VolumeLightmapSamplesVertex(uint vertexId : SV_Vert
     const uint3 cell = firstCell + local * entry.w / brickSize;
 
     // 화면이 이 표본을 쓰는가다. 다른 Level의 조각이 이 칸을 덮으면 색인이 그 조각을 가리킨다.
-    const uint4 current = uint4(round(VOLUME_LIGHTMAP_STACK.Load(VolumeLightmapIndirectionTexel(cell)) * 255.0));
+    const uint3 loadedCell = min(cell, dimensions - 1u);
+    const uint4 current =
+        uint4(round(VOLUME_LIGHTMAP_STACK.Load(VolumeLightmapIndirectionTexel(loadedCell)) * 255.0));
     const bool shown = all(cell < dimensions) && all(current == entry);
 
     const float cells = float(entry.w);

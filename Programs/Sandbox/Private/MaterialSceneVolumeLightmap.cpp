@@ -118,6 +118,8 @@ constexpr double SampleEdgeOutside = 1.03;
 // 거의 같은 거리에서 겹친 두 구는 어느 것이 앞인지 견주지 않는다(cm).
 constexpr double SampleDepthMargin = 1.0;
 constexpr double SampleTolerance = 0.02;
+// 어두운 채널은 이 값에 견준다. 구의 가장자리에서 법선이 조금만 달라도 상대 오차가 커진다.
+constexpr double SampleMinimumColor = 0.05;
 constexpr double SampleKeptTolerance = 0.002;
 
 usize CellIndex(const IntVec3& cell) noexcept {
@@ -179,6 +181,15 @@ double RelativeError(const Vec3d& value, const Vec3d& expected) noexcept {
     return math::Max(
         math::Abs(value.x / expected.x - 1.0),
         math::Max(math::Abs(value.y / expected.y - 1.0), math::Abs(value.z / expected.z - 1.0)));
+}
+
+// 표본 구의 색 오차다. 어두운 채널의 분모에 하한이 있다.
+double SampleColorError(const Vec3d& value, const Vec3d& expected, double exposure) noexcept {
+    const double least = SampleMinimumColor * exposure;
+    const Vec3d difference = value - expected;
+    return math::Max(math::Abs(difference.x) / math::Max(expected.x, least),
+                     math::Max(math::Abs(difference.y) / math::Max(expected.y, least),
+                               math::Abs(difference.z) / math::Max(expected.z, least)));
 }
 
 // 세 채널에서 value ÷ base가 expected와 다른 최댓값이다.
@@ -332,8 +343,13 @@ struct SamplePixel {
     double depth = 1.0e9;
     Vec3d color;
     bool isPart = false;
-    // 가장자리거나 두 구가 거의 같은 거리에 있어 견주지 않는다.
-    bool isUncertain = false;
+    // 가장자리거나 다른 구와 거의 같은 거리라 보이는지 알 수 없는 구 가운데 가장 가까운 것이다.
+    double uncertainDepth = 2.0e9;
+
+    // 모두 넣은 뒤에, 보이는 것을 확실히 아는지다. 알 수 없는 구가 뒤에 있으면 상관없다.
+    bool IsCertain() const noexcept {
+        return uncertainDepth > depth + SampleDepthMargin;
+    }
 
     void Add(const Vec3d& center, double cellCount, bool part, const VolumeLightmapView& baked,
              const Vec3d& origin, const render::VolumeLightmapSampleSettings& settings) noexcept {
@@ -360,7 +376,7 @@ struct SamplePixel {
         }
 
         if (reach > SampleEdgeInside || math::Abs(center.x - depth) <= SampleDepthMargin) {
-            isUncertain = true;
+            uncertainDepth = math::Min(uncertainDepth, center.x);
             return;
         }
 
@@ -376,7 +392,6 @@ struct SamplePixel {
         color = (flat + (full - flat) * directional) * (SampleDiffuse / math::Pi<double>);
         depth = center.x;
         isPart = part;
-        isUncertain = false;
     }
 };
 
@@ -979,7 +994,7 @@ void CheckVolumeLightmapSceneSamples(const Array<Array<uint8>>& frames,
                 }
 
                 trace(pixel, entry.frame != Frame::Samples);
-                if (pixel.isUncertain) {
+                if (!pixel.IsCertain()) {
                     continue;
                 }
 
@@ -992,7 +1007,8 @@ void CheckVolumeLightmapSceneSamples(const Array<Array<uint8>>& frames,
                     partSpheres += pixel.isPart ? 1u : 0u;
                     onPlates += pixel.opaqueDepth < 1.0e9 ? 1u : 0u;
                     colorError =
-                        math::Max(colorError, RelativeError(value, pixel.color * entry.exposure));
+                        math::Max(colorError, SampleColorError(value, pixel.color * entry.exposure,
+                                                               entry.exposure));
                 } else {
                     ++kept;
                     const Vec3d plain = PixelAt(frames[static_cast<usize>(entry.reference)], index);

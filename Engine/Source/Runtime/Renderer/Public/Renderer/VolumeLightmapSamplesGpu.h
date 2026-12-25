@@ -54,6 +54,8 @@ struct VolumeLightmapSamplesInputs {
     // 벽돌 목록(RenderVolumeLightmapTable::SampleBricks)과 벽돌 한 변의 표본 수다.
     Span<const VolumeLightmapSampleBrick> bricks;
     uint32 brickSize = 0;
+    // 장치의 typed 버퍼 원소 한도다(DeviceLimits::texelBufferElements). 목록이 넘으면 나눠 그린다.
+    uint32 texelBufferElements = 0;
     VolumeLightmapSampleSettings settings;
 };
 
@@ -64,7 +66,8 @@ OpenVolumeLightmapSamples(Allocator& allocator, ShaderSet& shaders,
                           const SharedConstantSlotTable& slots,
                           VolumeLightmapSamplesShaders& out) noexcept;
 
-// view 하나의 pass를 넣는다. bricks는 부른 동안만 읽는다. 벽돌이 없으면 넣지 않는다. 실패: 열지
+// view 하나의 pass를 넣는다(목록이 버퍼 한도를 넘으면 여럿). bricks는 부른 동안만 읽는다. 벽돌이
+// 없으면 넣지 않는다. 실패: 열지
 // 않은 셰이더·공유 상수나 텍스처 없음 InvalidArgument, 그래프·파이프라인 오류.
 ROCKS_RENDERER_API Result<void>
 AddVolumeLightmapSamplesPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,

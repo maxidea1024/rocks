@@ -1,6 +1,7 @@
 #include <Renderer/VolumeLightmapSamplesGpu.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
 #include <Renderer/InstanceCullingGpu.h>
@@ -133,11 +134,28 @@ Result<void> AddVolumeLightmapSamplesPass(RenderGraph& graph, PipelineCache& cac
                                           const VolumeLightmapSamplesShaders& opened,
                                           const VolumeLightmapSamplesInputs& inputs) noexcept {
     if (!opened.IsOpen() || inputs.bindings == nullptr || inputs.volumeConstants.IsNull() ||
-        inputs.stack.IsNull() || inputs.ambient.IsNull() || inputs.brickSize == 0) {
+        inputs.stack.IsNull() || inputs.ambient.IsNull() || inputs.brickSize == 0 ||
+        inputs.texelBufferElements < VolumeLightmapSampleBrickWords) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     if (inputs.bricks.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // OpenGL ES와 Vulkan은 65,536원소만 보장한다.
+    const usize maxBricks = inputs.texelBufferElements / VolumeLightmapSampleBrickWords;
+    if (inputs.bricks.Size() > maxBricks) {
+        for (usize first = 0; first < inputs.bricks.Size(); first += maxBricks) {
+            VolumeLightmapSamplesInputs part = inputs;
+            part.bricks =
+                inputs.bricks.Slice(first, math::Min(maxBricks, inputs.bricks.Size() - first));
+            if (auto added = AddVolumeLightmapSamplesPass(graph, cache, shaders, opened, part);
+                !added) {
+                return added;
+            }
+        }
+
         return Result<void>::Success();
     }
 

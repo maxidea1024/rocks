@@ -13106,6 +13106,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 samples.ambient = volumeLightmapAmbient;
                 samples.bricks = bricks.Value();
                 samples.brickSize = volumeLightmaps->Layout().brickSize;
+                samples.texelBufferElements = device.Caps().limits.texelBufferElements;
                 samples.settings = desc_.volumeLightmapSamples;
                 if (auto added = AddVolumeLightmapSamplesPass(graph, cache, *shaders_,
                                                               volumeLightmapSamples_, samples);

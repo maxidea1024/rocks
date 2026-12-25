@@ -13577,12 +13577,16 @@ void RunLightOverlapScene(graphics::Device& device, Allocator& allocator,
                 render::RendererFramePacket packet;
                 packet.scene = SceneIds[index];
                 packet.views = Span<const render::ViewDesc>(&view, 1);
-                if (step == 0) {
+                // 메시와 머티리얼 테이블은 렌더러에 하나씩이라 첫 장면에서만 넣는다.
+                if (step == 0 && index == 0) {
                     packet.changes.materialAdds =
                         Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
                     packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
                     packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
                     packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+                }
+
+                if (step == 0) {
                     packet.changes.adds = walls;
                 }
 

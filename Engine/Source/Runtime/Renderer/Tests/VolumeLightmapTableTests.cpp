@@ -603,6 +603,58 @@ TEST(Renderer_VolumeLightmapSampleBricksFollowTheUsedVolumes) {
     }
 }
 
+// 구운 바탕은 고운 벽돌이 거친 벽돌의 칸을 덮는다. 첫 칸이 덮인 거친 벽돌도 목록에 있고, 남은 칸의
+// 표본이 보인다.
+TEST(Renderer_VolumeLightmapSampleBricksKeepPartlyCoveredCoarseBricks) {
+    SystemAllocator allocator;
+    // 한 변이 네 칸인 벽돌 하나를 칸 0, 21, 63에서 고운 벽돌이 덮는다.
+    constexpr uint32 FineCells[] = {0, 21, 63};
+    constexpr uint32 FineCount = 3;
+    constexpr uint32 FineSamples = 64;
+    Volume base(allocator);
+    base.cells = Cells;
+    REQUIRE((base.indirection.TryResize(CellCount * 4) && FillBricks(base, 1, 4, FineCount + 1)));
+    for (uint32 cell = 0; cell < CellCount; ++cell) {
+        SetEntry(base,
+                 IntVec3(static_cast<int32>(cell % 4), static_cast<int32>(cell / 4 % 4),
+                         static_cast<int32>(cell / 16)),
+                 0, 4);
+    }
+
+    for (uint32 fine = 0; fine < FineCount; ++fine) {
+        const uint32 cell = FineCells[fine];
+        SetEntry(base,
+                 IntVec3(static_cast<int32>(cell % 4), static_cast<int32>(cell / 4 % 4),
+                         static_cast<int32>(cell / 16)),
+                 fine + 1, 1);
+    }
+
+    Fixture fixture(allocator);
+    fixture.AddUsed(Id(0), base);
+    const auto bricks = fixture.table.SampleBricks();
+    REQUIRE((bricks && bricks.Value().Size() == FineCount + 1));
+    uint32 coarseCount = 0;
+    uint32 shown = 0;
+    for (const render::VolumeLightmapSampleBrick& brick : bricks.Value()) {
+        if (brick.Cells() == 4) {
+            ++coarseCount;
+            CHECK((brick == render::VolumeLightmapSampleBrick{0, fixture.table.Indirection()[1]}));
+        }
+
+        for (int32 sample = 0; sample < 64; ++sample) {
+            const IntVec3 local(sample % 4, sample / 4 % 4, sample / 16);
+            shown += render::ShowsVolumeLightmapSample(fixture.table.Indirection(),
+                                                       fixture.table.Layout(), brick, local)
+                         ? 1u
+                         : 0u;
+        }
+    }
+
+    // 거친 벽돌의 표본은 칸마다 하나다.
+    CHECK(coarseCount == 1);
+    CHECK(shown == FineCount * FineSamples + (CellCount - FineCount));
+}
+
 // 표본 구의 자리와 크기다. 멀어지면 화면의 최소 크기를 지키고 방향 없는 값으로 옮긴다.
 TEST(Renderer_VolumeLightmapSampleSpheresKeepAMinimumScreenSize) {
     VolumeLightmapLayout layout;

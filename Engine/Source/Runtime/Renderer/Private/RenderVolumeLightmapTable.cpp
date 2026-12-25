@@ -636,21 +636,32 @@ Result<Span<const VolumeLightmapSampleBrick>> RenderVolumeLightmapTable::SampleB
             return Bricks::Failure(reserved.Error());
         }
 
-        // 벽돌은 자기 크기의 배수 자리에 놓인다. 그 자리의 칸이 벽돌의 첫 칸이다. 합친 색인에서
-        // 찾지 않는다. 조각이 첫 칸을 덮은 벽돌도 나머지 칸은 화면에 쓰인다.
+        Array<bool> isListed(sampleBricks_.GetAllocator());
+        if (auto sized = isListed.TryResize(base.brickCount); !sized) {
+            return Bricks::Failure(sized.Error());
+        }
+
+        // 고운 벽돌이나 조각이 거친 벽돌의 칸을 덮는다. 첫 칸이 덮인 벽돌도 나머지 칸은 화면에
+        // 쓰이므로 모든 칸을 본다. 벽돌은 자기 크기의 배수 자리에 놓인다.
         const uint32 countX = static_cast<uint32>(layout_.indirectionDimensions.x);
         const uint32 countY = static_cast<uint32>(layout_.indirectionDimensions.y);
         for (usize index = 0; index < base.indirection.Size(); ++index) {
-            const uint32 cell = static_cast<uint32>(index);
             const uint32 word = base.indirection[index];
-            const uint32 cells = word >> BrickCellsShift;
-            if (cell % countX % cells != 0 || cell / countX % countY % cells != 0 ||
-                cell / countX / countY % cells != 0) {
+            const uint32 number = word & BrickNumberMask;
+            if (isListed[number]) {
                 continue;
             }
 
+            isListed[number] = true;
+            const uint32 cell = static_cast<uint32>(index);
+            const uint32 cells = word >> BrickCellsShift;
+            const uint32 x = cell % countX;
+            const uint32 y = cell / countX % countY;
+            const uint32 z = cell / countX / countY;
+            const uint32 firstCell =
+                ((z - z % cells) * countY + y - y % cells) * countX + x - x % cells;
             const VolumeLightmapSampleBrick brick{
-                cell, PackEntry(layout_.BrickOf(base.slots[word & BrickNumberMask]), cells)};
+                firstCell, PackEntry(layout_.BrickOf(base.slots[number]), cells)};
             if (auto pushed = sampleBricks_.TryPushBack(brick); !pushed) {
                 return Bricks::Failure(pushed.Error());
             }
