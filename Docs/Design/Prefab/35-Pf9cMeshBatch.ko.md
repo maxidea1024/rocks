@@ -190,6 +190,8 @@ prefab이 아니라 레벨에 직접 있는 `LevelMeshBatchActor`를 원본에�
 | MR6 | Actor가 있는 레벨을 원본의 바깥 레벨로 본다. 원본이 그 레벨을 담으면 고리로 실패한다. | 레벨을 저장한 뒤에야 고리가 드러나면 그때는 어느 쪽도 다시 묶을 수 없다. |
 | MR7 | `World::AddComponent`에 이름과 공개 전 채우기를 받는 함수를 더한다. 이름이 이미 쓰이면 `AlreadyExists`다. | 묶음 컴포넌트의 이름(`MeshBatch_`)은 도구가 만든 것을 알아보는 표시이고 prefab 경로의 열쇠다. record는 공개 전 객체에만 쓸 수 있다(`ApplyPartialRecord`). |
 | MR8 | root가 Static이 아니면 거부한다(`InvalidTarget`). | 묶음은 Static이라 움직이는 부모에 붙일 수 없다(MB14). prefab 경로는 root를 되돌리지만, 놓인 Actor의 값은 사람이 정한 것이라 바꾸지 않는다. |
+| MR9 | 만들다 실패하면 취소하기 전에 World를 정리하고 바로 회수한다(`CollectNow`). | 만들다 만 컴포넌트는 회수될 때까지 `MeshBatch_` 이름을 쥔다. 그대로 취소하면 같은 이름의 옛 컴포넌트를 되살리지 못한다. |
+| MR10 | 읽기 전용 문서는 원본을 읽기 전에 거부한다(`ReadOnly`). 구운 컴포넌트가 없어도 같다. | Transaction을 여는 것만으로는 읽기 전용을 보지 않는다. |
 
 ```cpp
 // LevelMeshBatching: 원본을 읽어 나눈 내용이다. 컴포넌트마다 이름과 record, 인스턴스를 쥔다.
