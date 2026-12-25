@@ -8,6 +8,7 @@
 #include <Inspector/FieldHandle.h>
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorClassLayout.h>
+#include <EditorBackend/Documents/FieldSuggestions.h>
 #include <EditorBackend/InspectorDefaultsProvider.h>
 #include <Inspector/InspectorEditGate.h>
 #include <Inspector/InspectorTargets.h>
@@ -161,6 +162,8 @@ public:
     Result<void> ClassChoices(uint64 key, Array<InspectorTypeChoice>& out) const noexcept;
     Result<Text> ClassName(uint64 key, TypeId type) const noexcept;
     Result<void> ValueOptions(uint64 key, Array<String>& out) const noexcept;
+    // 글 값 행의 필드에 문서가 제안하는 목록이다(없으면 null).
+    const FieldSuggestions* SuggestionsOf(uint64 key) const noexcept;
     // 마디가 후보 콤보 행인지다(String·Name 값 마디이고 필드에 후보 함수가 있음 — LZ5e3).
     static bool HasValueOptions(const InspectorNode& node) noexcept;
     // 원소 수·모양이 바뀌었으면 표를 다시 짓는다(실패는 Warning).

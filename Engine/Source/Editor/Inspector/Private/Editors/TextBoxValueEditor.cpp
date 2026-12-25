@@ -1,9 +1,11 @@
 #include "DefaultValueEditors.h"
+#include "SuggestedValueButton.h"
 #include "ValueEditorSupport.h"
 
 #include "../InspectorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
@@ -59,20 +61,9 @@ struct TextBoxEdit {
         }
 
         FieldValue value(*allocator);
-        value.kind = kind;
-        if (kind == ValueKind::Name) {
-            auto name = handle.MakeName(text);
-            if (!name) {
-                Log::Warning(LogInspector,
-                             "The Inspector could not make the name \"{Text}\" ({Error})", text,
-                             ErrorCodeName(name.Error()));
-                return;
-            }
-
-            value.name = name.Value();
-        } else if (auto assigned = value.string.TryAssign(text); !assigned) {
-            Log::Warning(LogInspector, "The Inspector could not keep the text ({Error})",
-                         ErrorCodeName(assigned.Error()));
+        if (auto made = TextToField(handle, text, value); !made) {
+            Log::Warning(LogInspector, "The Inspector could not use the text \"{Text}\" ({Error})",
+                         text, ErrorCodeName(made.Error()));
             return;
         }
 
@@ -139,8 +130,9 @@ Result<InspectorValueCell> MakeTextBoxValue(const InspectorValueArgs& args) noex
 
         return state->Show(*shownBox, next.item.undetermined);
     };
-    return Result<InspectorValueCell>::Success(
-        InspectorValueCell{.element = box.Value(), .sync = InspectorValueSync::CreateLambda(sync)});
+    InspectorValueCell cell{.element = box.Value(), .sync = InspectorValueSync::CreateLambda(sync)};
+    return args.handle.OffersSuggestions() ? MakeSuggestedValue(args, Move(cell))
+                                           : Result<InspectorValueCell>::Success(Move(cell));
 }
 
 } // namespace rocks::editor

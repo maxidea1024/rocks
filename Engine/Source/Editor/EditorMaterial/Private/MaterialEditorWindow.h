@@ -45,11 +45,13 @@ class CommandSet;
 class DockManager;
 class Element;
 class MenuBuilder;
+class TextShaper;
 class UiTimer;
 } // namespace rocks::ui
 
 namespace rocks::editor {
 
+class AssetEditorWindow;
 class EditCommands;
 class EditDocument;
 class EditorAssetSession;
@@ -75,6 +77,8 @@ class MaterialNodePreviews;
 class MaterialNodeViewing;
 class MaterialPalette;
 class MaterialPaletteFeed;
+class MaterialParameterGroups;
+class MaterialParametersTab;
 class MaterialPinPresenter;
 class MaterialPreview;
 class MaterialStatsListing;
@@ -133,12 +137,12 @@ struct MaterialEditorWindowArgs {
 // 머티리얼 편집기 창 내용이다(Docs/Design/MaterialEditor 5.8절 ME1c1 — UE FMaterialEditor의 탭
 // 탭). 독 영역 하나에 Viewport(미리보기 — 6장)·Details(Inspector 세부 공장 — 머티리얼 객체)·
 // Graph(그래프 세션 캔버스)·Palette(9장)·Find Results(10장)·Stats(11장)·
-// Preview Scene Settings(12.5a절) 탭을 등록하고 기본
+// Preview Scene Settings(12.5a절)·Parameters(13.5절) 탭을 등록하고 기본
 // 배치(왼쪽 기둥 0.25 — 위 Viewport·아래 Details 1:1, 가운데 Graph, 오른쪽 옆줄에 접은 Palette,
 // Viewport·Graph 탭 줄 숨김, Graph 아래 Stats)로 연다. Find Results는 닫혀 있고, 열면 Stats와 같은
-// 자리다. Preview Scene Settings도 닫혀 있고, 열면 Details와 같은 자리다. Release는 캔버스
-// 모델·세부 내용을 놓는다(그 뒤 문서·명령·객체를 쓰지 않는다 — AssetEditorContent 계약). 소유
-// 스레드 전용이다.
+// 자리다. Preview Scene Settings도 닫혀 있고, 열면 Details와 같은 자리다. Parameters는 Details 뒤에
+// 열려 있다. Release는 캔버스 모델·세부 내용을 놓는다(그 뒤 문서·명령·객체를 쓰지 않는다 —
+// AssetEditorContent 계약). 소유 스레드 전용이다.
 //
 // 클립보드(5.8절 ME1c2b 세부 6): 창이 조각 JSON 문맥(에셋 Registry의 Name pool·Registry·접근
 // 문맥)을 쥐고 캔버스에 OS 클립보드로 단다(출처는 그래프 세션의 에셋 id). 결과 노드는 정의에
@@ -232,6 +236,11 @@ public:
         return previewScene_.Get();
     }
 
+    // Parameters 탭이다(세부 공장이 대상을 바꾸지 못하면 null — 시험·self-test).
+    MaterialParametersTab* Parameters() const noexcept {
+        return parameters_.Get();
+    }
+
     // Palette 탭의 내용이다(시험·self-test).
     MaterialPalette* Palette() const noexcept;
 
@@ -255,7 +264,7 @@ public:
     // 다음 Update가 진단할지다. 끄는 동안에는 거짓이고, 그 끝이 프레임을 부른다.
     bool NeedsDiagnosis() const noexcept;
 
-    // 다음 Update가 할 일이 있는가다(진단과 노드 그림).
+    // 다음 Update가 할 일이 있는가다(진단, 노드 그림, Parameters 탭).
     bool NeedsFrames() const noexcept;
 
     // 창 명령 목록이다(편집기 셋 — Home·연결선 Curve·Line·Search, 5.8절 ME1c2 세부 3).
@@ -326,7 +335,9 @@ private:
     Result<void> BuildApply(const MaterialEditorWindowArgs& args) noexcept;
     // 바뀐 그래프를 지금 진단하고 앞의 오류 몇 개를 준다. 오류: 진단하지 못함.
     Result<void> ReadApplyErrors(MaterialApplyErrors& out) noexcept;
-    // 물음에 쓰는 에셋 이름이다. 오류: 할당 실패.
+    // 에셋의 논리 경로다. 오류: 색인과 패키지에 없음 NotFound, 할당 실패.
+    Result<void> ReadAssetPath(String& out) const noexcept;
+    // 물음에 쓰는 에셋 이름이다. 오류: ReadAssetPath와 같다.
     Result<void> ReadAssetName(String& out) const noexcept;
     // Update의 진단 부분이다.
     void RefreshDiagnosis() noexcept;
@@ -343,6 +354,16 @@ private:
     // 노드 속성을 문서에 쓰기 전에 이름이 같은 파라미터 노드와 에셋이 정하는 속성을
     // 맞춘다(Details와 Parameters 탭의 처리기 — MED71). 오류: 맞추기의 오류(그 편집은 쓰지 않는다).
     Result<void> AdjustNodeEdit(GraphNodePropertyChange& change) noexcept;
+    // 거절된 노드 편집을 window(에셋 창 — 없으면 null)에 알린다.
+    void NotifyNodeEditRejected(AssetEditorWindow* window,
+                                const CommandResult& result) const noexcept;
+    // Parameters 탭의 내용을 짓는다(MaterialEditorWindowParameters.cpp). 세부 공장이 대상을 바꾸지
+    // 못하면 Warning을 남기고 탭 없이 연다.
+    Result<void> BuildParameters(const MaterialEditorWindowArgs& args) noexcept;
+    Result<void> RegisterParameters(const SharedPtr<ui::TextShaper>& shaper,
+                                    ui::DockManager& area) noexcept;
+    void ReleaseParameters() noexcept;
+    bool IsShowingParameters() const noexcept;
     // 다음 프레임에 FlushDetails를 부른다.
     void ScheduleDetails() noexcept;
     // 지금 선택을 Details에 보인다. 오류: 대리 값을 끄는 중이거나 문서를 다른 쪽이 잡음 Busy, 그
@@ -490,6 +511,10 @@ private:
     // 고른 노드의 대리 편집이다(Details가 놓은 뒤 부순다).
     UniquePtr<GraphNodeEditing> nodes_;
     SharedPtr<ui::UiTimer> detailsTimer_;
+    // 파라미터 노드의 묶음 이름 제안이다(두 대리 편집이 빌린다 — 뒤에 부순다).
+    UniquePtr<MaterialParameterGroups> parameterGroups_;
+    // Parameters 탭이다(nodeAssets_를 쓴다 — Release가 모델을 놓기 전에 멈춘다).
+    SharedPtr<MaterialParametersTab> parameters_;
     // 선택이 바뀌었는데 Details가 아직 따라가지 않았다.
     bool selectionPending_ = false;
     // Details의 대상이 노드다.

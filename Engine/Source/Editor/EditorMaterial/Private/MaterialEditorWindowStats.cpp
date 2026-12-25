@@ -13,6 +13,7 @@
 #include "MaterialPinPresenter.h"
 #include "MaterialStatsListing.h"
 #include "NodePreviews/MaterialNodePreviews.h"
+#include "Parameters/MaterialParametersTab.h"
 #include "Preview/MaterialPreview.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -139,6 +140,10 @@ void MaterialEditorWindow::Update() noexcept {
         nodePreviews_->Update(CanReadGraph());
     }
 
+    if (parameters_) {
+        parameters_->Update(CanReadGraph(), IsShowingParameters());
+    }
+
     if (!CanDiagnose()) {
         return;
     }
@@ -184,7 +189,9 @@ bool MaterialEditorWindow::NeedsDiagnosis() const noexcept {
 
 bool MaterialEditorWindow::NeedsFrames() const noexcept {
     return NeedsDiagnosis() || (preview_ && !released_ && preview_->NeedsFrames()) ||
-           (nodePreviews_ && !released_ && nodePreviews_->NeedsFrames(CanReadGraph()));
+           (nodePreviews_ && !released_ && nodePreviews_->NeedsFrames(CanReadGraph())) ||
+           (parameters_ && !released_ &&
+            parameters_->NeedsFrames(CanReadGraph(), IsShowingParameters()));
 }
 
 void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& changed) noexcept {

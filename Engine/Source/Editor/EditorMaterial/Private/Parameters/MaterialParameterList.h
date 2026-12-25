@@ -6,12 +6,15 @@
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
 #include <EditorBackend/GraphEditing/GraphNodePlace.h>
 #include <MaterialSchema/MaterialParameterMetadata.h>
 #include <MaterialSchema/MaterialParameterType.h>
+#include <Meta/TypeSchema.h>
 
 namespace rocks::material {
 
@@ -57,6 +60,16 @@ struct MaterialParameterEntry {
 Result<void> CollectMaterialParameters(Allocator& allocator, const nodegraph::GraphReadView& view,
                                        const material::MaterialNodeCatalog& catalog,
                                        Array<MaterialParameterEntry>& out) noexcept;
+
+// 파라미터 종류마다 값을 담는 필드의 이름이다(정의에 없는 이름도 있다). 대표하는 필드가 앞이다.
+Span<const StringView> MaterialParameterValueFields() noexcept;
+
+// schema에 이름이 field인 필드가 있는지다.
+bool HasMaterialNodeField(const TypeSchema& schema, StringView field) noexcept;
+
+// definition의 값을 대표하는 필드다(값 칸 하나로 보일 수 없는 종류면 빈 글 — Static Component
+// Mask).
+StringView MaterialParameterValueField(const material::MaterialNodeDefinition& definition) noexcept;
 
 // 이름이 같은지다(대소문자를 가리지 않는다). 빈 이름은 무엇과도 같지 않다.
 bool SameMaterialParameterName(StringView left, StringView right) noexcept;

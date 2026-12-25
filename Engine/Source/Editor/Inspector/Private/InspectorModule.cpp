@@ -435,7 +435,7 @@ private:
     // 구독을 푼다.
     Result<AssetDetailsContent> MakeDetails(const AssetDetailsArgs& args) noexcept {
         if (args.allocator == nullptr || args.document == nullptr || args.commands == nullptr ||
-            args.object.IsNull() || !args.shaper) {
+            (args.object.IsNull() && !args.emptyText) || !args.shaper) {
             Log::Error(LogInspector,
                        "The asset details need an allocator, document, commands, object and text "
                        "shaper ({Document}, {Object})",
@@ -488,6 +488,10 @@ private:
             }
 
             if (targets.document == nullptr) {
+                if (asset->object.IsNull()) {
+                    return made->SetTargets({});
+                }
+
                 const ObjectHandle objects[] = {asset->object};
                 return made->SetTargets(
                     {.document = asset->document, .commands = asset->commands, .objects = objects});

@@ -1,15 +1,17 @@
 #pragma once
 
 #include <Base/Guid.h>
+#include <Core/Math/Color.h>
+#include <Core/Optional.h>
 #include <GraphView/GraphPinPresentation.h>
 #include <NodeGraph/GraphReadView.h>
 
 namespace rocks::editor {
 
-// 그래프 밖의 상태(에셋 설정 등)로 핀의 보임·흐림·이름·툴팁을 정하는 편집기의 처리기다(Docs/Design/
-// NodeGraph 11.4.2절 개정 44 — UE SGraphNodeMaterialResult::CreatePinWidgets·UMaterialGraph::
-// IsInputActive). GraphCanvas::SetPinPresenter가 건다. 소유 스레드에서 불리고, 부르는 동안 문서를
-// 고치지 않는다.
+// 그래프 밖의 상태(에셋 설정 등)로 핀의 보임·흐림·이름·툴팁과 노드의 제목색을 정하는 편집기의
+// 처리기다(Docs/Design/ NodeGraph 11.4.2절 개정 44 — UE
+// SGraphNodeMaterialResult::CreatePinWidgets·UMaterialGraph:: IsInputActive).
+// GraphCanvas::SetPinPresenter가 건다. 소유 스레드에서 불리고, 부르는 동안 문서를 고치지 않는다.
 //
 // 사용 예:
 //   class ResultPins final : public GraphPinPresenter {
@@ -38,6 +40,14 @@ public:
     // 있는 핀만 묻는다(고아 핀·자리 노드 핀은 늘 보인다).
     virtual void Present(const GraphPinPresentationQuery& query,
                          GraphPinPresentation& out) const noexcept = 0;
+
+    // 노드 제목의 색이다(빈 값이면 등록부 — GraphVisualRegistry의 색, UE
+    // UEdGraphNode::GetNodeTitleColor). 그래프의 내용으로 정하는 색에 쓴다. 마지막 Update의 상태로
+    // 답하고, 색이 바뀌면 Update가 참을 돌려준다. 자리 노드는 묻지 않는다.
+    virtual Optional<LinearColor> TitleColor(const nodegraph::GraphNode& node) const noexcept {
+        (void)node;
+        return {};
+    }
 };
 
 } // namespace rocks::editor

@@ -4,6 +4,8 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "Parameters/MaterialNodeTitleColors.h"
+
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <GraphView/GraphPinPresenter.h>
 #include <MaterialSchema/MaterialOutputPins.h>
@@ -16,6 +18,12 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringView.h>
 #include <Object/ObjectHandle.h>
+
+namespace rocks::material {
+
+class MaterialNodeCatalog;
+
+} // namespace rocks::material
 
 namespace rocks::editor {
 
@@ -53,6 +61,12 @@ public:
     // 노드·속성 노드·핀 키 이름이 pool에 없음 NotFound.
     Result<void> Initialize(NamePool& names) noexcept;
 
+    // 겹친 파라미터 노드의 제목색(13.5절 MED74)을 정할 노드 정의다. 이 객체보다 오래 산다. 부르지
+    // 않으면 제목색은 종류의 색이다.
+    void SetNodeCatalog(const material::MaterialNodeCatalog& catalog) noexcept {
+        catalog_ = &catalog;
+    }
+
     // 문서를 구독한다(Initialize 뒤). asset은 문서의 머티리얼이고 문서는 Stop까지 산다. 오류: 구독
     // 오류.
     Result<void> Start(EditDocument& document, ObjectHandle asset,
@@ -68,6 +82,7 @@ public:
                 Guid graph) noexcept;
     void Present(const GraphPinPresentationQuery& query,
                  GraphPinPresentation& out) const noexcept override;
+    Optional<LinearColor> TitleColor(const nodegraph::GraphNode& node) const noexcept override;
 
     const MaterialPinLook& Look(material::MaterialOutputPin pin) const noexcept {
         return looks_[static_cast<usize>(pin)];
@@ -85,6 +100,8 @@ private:
     Result<void> Compute(const material::MaterialTraitsDesc& traits,
                          const nodegraph::GraphReadView& view, Guid graph,
                          MaterialPinLook (&looks)[material::MaterialOutputPinCount]) const noexcept;
+    // 제목색을 다시 정하고 앞과 다르면 참이다.
+    bool UpdateTitleColors(const nodegraph::GraphReadView& view) noexcept;
     // 읽지 못했다: 모든 핀이 보통 모양이다(문서마다 Warning 한 번).
     void ShowAll(MaterialPinLook (&looks)[material::MaterialOutputPinCount],
                  ErrorCode error) noexcept;
@@ -109,6 +126,8 @@ private:
     Name breakKeys_[material::MaterialOutputPinCount]{};
     MaterialPinLook looks_[material::MaterialOutputPinCount]{};
     bool failureLogged_ = false;
+    const material::MaterialNodeCatalog* catalog_ = nullptr;
+    MaterialNodeTitleColors titleColors_;
 };
 
 // 결과 노드·함수 호출이 아닌 노드의 핀 이름을 정한다(MEP10 — UE UMaterialGraphNode): 서술 이름이

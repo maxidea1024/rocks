@@ -356,7 +356,10 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
             return added;
         }
     } else {
-        out.titleColor = input.visuals.NodeTitleColor(domain, node.type);
+        const Optional<LinearColor> ownColor = input.presenter != nullptr
+                                                   ? input.presenter->TitleColor(node)
+                                                   : Optional<LinearColor>();
+        out.titleColor = ownColor ? *ownColor : input.visuals.NodeTitleColor(domain, node.type);
         const nodegraph::GraphSchema* schema = registry.FindSchema(domain);
         bool hasAdvanced = false;
         for (const nodegraph::PinDescriptor& pin : pins.View()) {

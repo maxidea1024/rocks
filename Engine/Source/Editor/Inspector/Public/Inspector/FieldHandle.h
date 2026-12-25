@@ -258,6 +258,13 @@ public:
     // 할당 실패.
     Result<void> ValueOptions(Array<String>& out) const noexcept;
 
+    // 이 String·Name 값 행에 문서가 제안할 값이 있을 수 있는지다(EditDocument::Suggestions). 참이면
+    // 기본 글 칸이 목록 단추를 붙인다. 적는 값은 제한하지 않는다.
+    bool OffersSuggestions() const noexcept;
+    // 제안할 값을 out에 담는다(먼저 비운다). 오류: 없는 행 NotFound, OffersSuggestions가 거짓
+    // Unsupported, 목록의 오류.
+    Result<void> Suggestions(Array<String>& out) const noexcept;
+
     // 객체 참조 행(ObjectReference·WeakObjectReference — 필드·원소·Map 값)에 고를 수 있는 객체를
     // 표시 이름 byte 순(같으면 handle 순)으로 out에 둔다(29장 ST6b3d 세부 4 — World 문서의 파괴
     // 대기 아닌 Actor·Component 가운데 행 기대 형식을 만족하고 AllowedTypes·ExcludedTypes·

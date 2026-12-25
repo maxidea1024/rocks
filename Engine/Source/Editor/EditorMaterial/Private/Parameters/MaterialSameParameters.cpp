@@ -36,22 +36,6 @@ constexpr StringView SameParameterIdField = "parameterId";
 constexpr StringView SameParameterCommonFields[] = {SameParameterIdField, "group", "sortPriority",
                                                     "shared"};
 
-// 파라미터 종류마다 값을 담는 필드다. 종류에 없는 이름은 건너뛴다.
-constexpr StringView SameParameterValueFields[] = {
-    "defaultValue",   "defaultR", "defaultG",       "defaultB",          "defaultA",
-    "curve",          "atlas",    "texture",        "textureCollection", "sparseVolumeTexture",
-    "virtualTexture", "font",     "fontTexturePage"};
-
-bool HasParameterField(const TypeSchema& schema, StringView field) noexcept {
-    for (const FieldSchema& entry : schema.fields) {
-        if (StringView(entry.name.Data(), entry.name.Size()) == field) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 // 값을 서로 옮길 수 있는지다. 종류가 같아도 값의 필드가 다르면 옮기지 않는다(Scalar와 Curve Atlas
 // Row — UE와 같다).
 bool SameParameterValues(const MaterialNodeDefinition& left,
@@ -60,9 +44,9 @@ bool SameParameterValues(const MaterialNodeDefinition& left,
         return true;
     }
 
-    for (const StringView field : SameParameterValueFields) {
-        if (HasParameterField(left.propertiesSchema(), field) !=
-            HasParameterField(right.propertiesSchema(), field)) {
+    for (const StringView field : MaterialParameterValueFields()) {
+        if (HasMaterialNodeField(left.propertiesSchema(), field) !=
+            HasMaterialNodeField(right.propertiesSchema(), field)) {
             return false;
         }
     }
@@ -90,7 +74,7 @@ Result<void> CopyParameterFields(Allocator& allocator, const MaterialNodeDefinit
     Array<StringView> copied(allocator);
     const auto collect = [&](Span<const StringView> fields) noexcept {
         for (const StringView field : fields) {
-            if (HasParameterField(schema, field) && HasParameterField(fromSchema, field)) {
+            if (HasMaterialNodeField(schema, field) && HasMaterialNodeField(fromSchema, field)) {
                 if (auto added = copied.TryPushBack(field); !added) {
                     return added;
                 }
@@ -103,7 +87,7 @@ Result<void> CopyParameterFields(Allocator& allocator, const MaterialNodeDefinit
         return listed;
     }
 
-    if (auto listed = collect(SameParameterValueFields); !listed) {
+    if (auto listed = collect(MaterialParameterValueFields()); !listed) {
         return listed;
     }
 

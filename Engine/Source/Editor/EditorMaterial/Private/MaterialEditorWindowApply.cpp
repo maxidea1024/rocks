@@ -57,19 +57,25 @@ Result<void> MaterialEditorWindow::BuildApply(const MaterialEditorWindowArgs& ar
              [this](String& out) noexcept { return ReadAssetName(out); })});
 }
 
-Result<void> MaterialEditorWindow::ReadAssetName(String& out) const noexcept {
+Result<void> MaterialEditorWindow::ReadAssetPath(String& out) const noexcept {
     // 색인 경로가 먼저다(이름 바꾸기를 따라간다). 저장하지 않은 새 에셋은 패키지가 만든 경로를
     // 쥔다.
-    StringView text;
     if (auto entry = assets_->Service().Index().FindById(asset_); entry) {
-        text = entry.Value()->path.View();
-    } else if (const EditorPackageInfo* package = assets_->Packages().Find(asset_)) {
-        text = package->logicalPath.View();
-    } else {
-        return Result<void>::Failure(ErrorCode::NotFound);
+        return out.TryAssign(entry.Value()->path.View());
     }
 
-    const auto path = ParseLogicalPath(allocator_, text);
+    const EditorPackageInfo* package = assets_->Packages().Find(asset_);
+    return package != nullptr ? out.TryAssign(package->logicalPath.View())
+                              : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> MaterialEditorWindow::ReadAssetName(String& out) const noexcept {
+    String text(allocator_);
+    if (auto read = ReadAssetPath(text); !read) {
+        return read;
+    }
+
+    const auto path = ParseLogicalPath(allocator_, text.View());
     return path ? out.TryAssign(path.Value().Name()) : Result<void>::Failure(path.Error());
 }
 

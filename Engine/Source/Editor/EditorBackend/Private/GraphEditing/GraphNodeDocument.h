@@ -85,6 +85,14 @@ public:
         return EditScope::Archetype;
     }
 
+    const FieldSuggestions* Suggestions() const noexcept override {
+        return suggestions_;
+    }
+
+    void SetSuggestions(const FieldSuggestions* suggestions) noexcept {
+        suggestions_ = suggestions;
+    }
+
     // owner 문서가 읽기 전용이거나 닫혔다.
     bool IsReadOnly() const noexcept override;
 
@@ -159,6 +167,7 @@ private:
     RegistryEditing editing_;
     Array<Entry> entries_;
     Array<ObjectHandle> handles_;
+    const FieldSuggestions* suggestions_ = nullptr;
 };
 
 // 바이트가 같은지다.

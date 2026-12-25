@@ -146,7 +146,8 @@ StringView MaterialAttributePinKey(MaterialOutputPin pin, bool isBreak) noexcept
     return material::MaterialOutputPinInfoOf(pin).key;
 }
 
-MaterialPinPresenter::MaterialPinPresenter(Allocator& allocator) noexcept : allocator_(allocator) {
+MaterialPinPresenter::MaterialPinPresenter(Allocator& allocator) noexcept
+    : allocator_(allocator), titleColors_(allocator) {
 }
 
 MaterialPinPresenter::~MaterialPinPresenter() noexcept {
@@ -309,6 +310,7 @@ bool MaterialPinPresenter::Update(const nodegraph::GraphReadView& view, Guid gra
         return false;
     }
 
+    const bool isRecolored = UpdateTitleColors(view);
     const TransactionHistory& history = document_->History();
     auto resolved = history.Registry().Resolve<Material>(history.Access(), material_);
     auto pointer = resolved ? resolved.Value().Get()
@@ -316,10 +318,30 @@ bool MaterialPinPresenter::Update(const nodegraph::GraphReadView& view, Guid gra
     if (!pointer) {
         MaterialPinLook next[MaterialOutputPinCount]{};
         ShowAll(next, pointer.Error());
-        return Replace(next);
+        return Replace(next) || isRecolored;
     }
 
-    return Follow(pointer.Value()->traits, view, graph);
+    return Follow(pointer.Value()->traits, view, graph) || isRecolored;
+}
+
+bool MaterialPinPresenter::UpdateTitleColors(const nodegraph::GraphReadView& view) noexcept {
+    if (catalog_ == nullptr) {
+        return false;
+    }
+
+    const Result<bool> updated = titleColors_.Update(view, *catalog_);
+    if (!updated) {
+        Log::Warning(LogEditorMaterial, "The material node colors could not be updated ({Error})",
+                     ErrorCodeName(updated.Error()));
+        return false;
+    }
+
+    return updated.Value();
+}
+
+Optional<LinearColor>
+MaterialPinPresenter::TitleColor(const nodegraph::GraphNode& node) const noexcept {
+    return titleColors_.Find(node.id);
 }
 
 void PresentMaterialPinName(const nodegraph::PinDescriptor& pin,

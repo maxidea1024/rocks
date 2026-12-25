@@ -8,6 +8,7 @@
 
 #include "EditorMaterialLog.h"
 #include "MaterialNodeAssets.h"
+#include "Parameters/MaterialParameterGroups.h"
 #include "Parameters/MaterialSameParameters.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -54,13 +55,15 @@ constexpr StringView MaterialDetailsSelfCheckCommentCapture = "MaterialCommentDe
 constexpr TextLiteral MaterialNodeEditRejectedText =
     Loc("MaterialEditor.Details.EditRejected", "The node could not be changed");
 
-void NotifyNodeEditRejected(Allocator& allocator, AssetEditorWindow* window,
-                            const CommandResult& result) noexcept {
+} // namespace
+
+void MaterialEditorWindow::NotifyNodeEditRejected(AssetEditorWindow* window,
+                                                  const CommandResult& result) const noexcept {
     if (window == nullptr) {
         return;
     }
 
-    ui::NotificationInfo notice(allocator);
+    ui::NotificationInfo notice(allocator_);
     notice.text = Text(MaterialNodeEditRejectedText);
     notice.subText =
         Text::FromValue(result.issue != CommandIssue::None ? CommandIssueName(result.issue)
@@ -68,8 +71,6 @@ void NotifyNodeEditRejected(Allocator& allocator, AssetEditorWindow* window,
     notice.defaultState = ui::NotificationCompletionState::Fail;
     window->Notify(Move(notice), true);
 }
-
-} // namespace
 
 Result<void> MaterialEditorWindow::BuildNodeDetails(const MaterialEditorWindowArgs& args) noexcept {
     if (!details_.retarget.IsBound()) {
@@ -97,10 +98,11 @@ Result<void> MaterialEditorWindow::BuildNodeDetails(const MaterialEditorWindowAr
         GraphNodeEditing::PendingHandler::CreateLambda([this]() noexcept { ScheduleDetails(); }));
     nodes_->SetOnPropertyChange(GraphNodeEditing::PropertyChangeHandler::CreateLambda(
         [this](GraphNodePropertyChange& change) noexcept { return AdjustNodeEdit(change); }));
+    nodes_->SetSuggestions(parameterGroups_.Get());
     // 거절된 편집은 값만 되돌아가 보이므로 알린다(MED25).
     nodes_->SetOnRejected(GraphNodeEditing::RejectedHandler::CreateLambda(
         [this, window = editor.window](StringView, const CommandResult& result) noexcept {
-            NotifyNodeEditRejected(allocator_, window, result);
+            NotifyNodeEditRejected(window, result);
         }));
     canvas_->SetOnSelectionChanged(
         GraphCanvas::SelectionChangedHandler::CreateLambda([this]() noexcept {

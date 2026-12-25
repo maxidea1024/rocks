@@ -195,6 +195,7 @@ Result<void> GraphNodeEditing::Start(DocumentId document, ObjectHandle object) n
         }
 
         document_ = Move(made.Value());
+        document_->SetSuggestions(suggestions_);
         if (auto begun = document_->Start(); !begun) {
             return begun;
         }
@@ -463,6 +464,13 @@ Result<void> GraphNodeEditing::ShowIn(Guid graph, Span<const Guid> items, bool c
     }
 
     return ShowItems(places.View(), comments);
+}
+
+void GraphNodeEditing::SetSuggestions(const FieldSuggestions* suggestions) noexcept {
+    suggestions_ = suggestions;
+    if (document_ != nullptr) {
+        document_->SetSuggestions(suggestions);
+    }
 }
 
 Result<void> GraphNodeEditing::ShowItems(Span<const GraphNodePlace> nodes, bool comments) noexcept {

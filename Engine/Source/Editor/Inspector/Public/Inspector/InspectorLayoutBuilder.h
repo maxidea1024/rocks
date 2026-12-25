@@ -348,8 +348,7 @@ public:
     // name(필드 경로 행은 빈 name 허용), category의 '|'·tag의 '/', makeValue와 makeWholeRow가 모두
     // 없음, 필드 경로 행에 칸 공장·동작·메뉴 항목을 함께 줌, 경로 행이 아닌데 objects를 줌, 메뉴
     // 항목의 빈 label·execute InvalidArgument, 같은 범주 같은 tag AlreadyExists, 행·메뉴 항목·객체
-    // 상한
-    // CapacityExceeded, 할당 실패(실패하면 row는 그대로다).
+    // 상한 CapacityExceeded, 할당 실패(실패하면 row는 그대로다).
     Result<void> AddCustomRow(StringView category, InspectorCustomRow&& row) noexcept;
     // category에 사용자 정의 묶음을 더한다(group.rows 원소를 옮긴다). 자식 tag는 묶음 안에서
     // 유일하다. 오류: AddCustomRow 규칙(묶음 머리·자식 모두 — 머리는 칸 공장이 없어도 된다), 같은

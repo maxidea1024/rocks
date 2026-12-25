@@ -387,6 +387,25 @@ Optional<double> ReadMemberNumber(const FieldHandle& parent, StringView member,
     return FieldNumber(value);
 }
 
+Result<void> TextToField(const FieldHandle& handle, StringView text, FieldValue& out) noexcept {
+    out.kind = handle.Type().kind;
+    if (out.kind == ValueKind::Utf8String) {
+        return out.string.TryAssign(text);
+    }
+
+    if (out.kind != ValueKind::Name) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    auto name = handle.MakeName(text);
+    if (!name) {
+        return Result<void>::Failure(name.Error());
+    }
+
+    out.name = name.Value();
+    return Result<void>::Success();
+}
+
 void SubmitValue(const FieldHandle& handle, const FieldValue& value) noexcept {
     if (auto set = handle.Set(value); !set) {
         WarnHandleError(handle, "edit", set.Error());

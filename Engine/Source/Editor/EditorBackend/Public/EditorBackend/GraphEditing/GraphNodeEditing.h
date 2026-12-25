@@ -7,6 +7,7 @@
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocuments.h>
+#include <EditorBackend/Documents/FieldSuggestions.h>
 #include <EditorBackend/GraphEditing/GraphCommands.h>
 #include <EditorBackend/GraphEditing/GraphEditListener.h>
 #include <EditorBackend/GraphEditing/GraphEditSession.h>
@@ -147,6 +148,13 @@ public:
         onPropertyChange_ = Move(handler);
     }
 
+    // 노드의 글 필드에 제안할 값을 정한다(null이면 없음 — 이 객체보다 오래 산다). Start 앞뒤 아무
+    // 때나 부른다. 이미 지은 칸은 다음에 지을 때 바뀐다.
+    //
+    // 사용 예(그래프에 이미 있는 묶음 이름):
+    //   nodes.SetSuggestions(&groupNames);
+    void SetSuggestions(const FieldSuggestions* suggestions) noexcept;
+
     // target의 path 값이 새 노드의 값과 다른지다. 설명은 비어 있지 않으면 다르다. 보이지 않는
     // 객체거나 기준이 없거나 노드마다 따로 정하는 필드(GraphSchema::NodeIdentityFields)면 거짓이다.
     bool Differs(ObjectHandle target, const PropertyPath& path) noexcept override;
@@ -248,6 +256,7 @@ private:
     PendingHandler onPending_{};
     RejectedHandler onRejected_{};
     PropertyChangeHandler onPropertyChange_{};
+    const FieldSuggestions* suggestions_ = nullptr;
 };
 
 } // namespace rocks::editor
