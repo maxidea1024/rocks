@@ -4,6 +4,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <UiScreens/ScreenInputRouter.h>
+#include <UiWorld/DebugTextLayer.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 
 namespace rocks {
@@ -24,6 +25,8 @@ constexpr LinearColor GameViewportTextureClear{0.0f, 0.0f, 0.0f, 0.0f};
 constexpr int32 PlayerLayersZOrder = 0;
 // 월드 위젯은 플레이어가 화면에 붙인 위젯보다 아래다(UE LayerZOrder -100).
 constexpr int32 WorldWidgetLayersZOrder = -100;
+// 디버그 글자는 그 아래, 장면 바로 위다(Docs/Design/EngineRuntime 45.3절).
+constexpr int32 DebugTextLayersZOrder = -200;
 
 // viewport 가운데의 비율이다(포인터 위치를 모를 때의 상대 이동 기준점).
 constexpr float GameViewportCenterFraction = 0.5f;
@@ -211,7 +214,7 @@ Result<SharedPtr<ui::AnchorCanvas>> GameViewportUi::AddPlayerLayer(ObjectHandle 
     }
 
     const uint32 user = FreeUser();
-    (void)entries_.TryPushBack(PlayerEntry{player, layer.Value(), {}, user});
+    (void)entries_.TryPushBack(PlayerEntry{player, layer.Value(), {}, {}, user});
     return Result<SharedPtr<ui::AnchorCanvas>>::Success(layer.Value());
 }
 
@@ -242,6 +245,10 @@ Result<void> GameViewportUi::RemovePlayerLayer(ObjectHandle player) noexcept {
         (void)players_->RemoveChild(*removed.layer);
         if (removed.worldWidgets) {
             (void)players_->RemoveChild(*removed.worldWidgets);
+        }
+
+        if (removed.debugTexts) {
+            (void)players_->RemoveChild(*removed.debugTexts);
         }
 
         // 처리기가 같은 번호로 새 플레이어를 더했으면 그 플레이어의 상태를 건드리지 않는다.
@@ -290,6 +297,32 @@ Result<SharedPtr<ui::AnchorCanvas>> GameViewportUi::EnsureWorldWidgetLayer(uint3
     }
 
     return Result<SharedPtr<ui::AnchorCanvas>>::Success(widgets);
+}
+
+Result<SharedPtr<ui::DebugTextLayer>> GameViewportUi::EnsureDebugTextLayer(uint32 index) noexcept {
+    if (index >= entries_.Size()) {
+        return Result<SharedPtr<ui::DebugTextLayer>>::Failure(ErrorCode::NotFound);
+    }
+
+    auto& texts = entries_[index].debugTexts;
+    if (!texts) {
+        auto made = SharedPtr<ui::DebugTextLayer>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return made;
+        }
+
+        if (auto added = players_->TryAddSlot(made.Value(), DebugTextLayersZOrder); !added) {
+            return Result<SharedPtr<ui::DebugTextLayer>>::Failure(added.Error());
+        }
+
+        texts = Move(made.Value());
+    }
+
+    return Result<SharedPtr<ui::DebugTextLayer>>::Success(texts);
+}
+
+SharedPtr<ui::DebugTextLayer> GameViewportUi::DebugTextLayerAt(uint32 index) const noexcept {
+    return index < entries_.Size() ? entries_[index].debugTexts : SharedPtr<ui::DebugTextLayer>{};
 }
 
 float GameViewportUi::Scale() const noexcept {
