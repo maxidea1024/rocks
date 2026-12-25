@@ -207,7 +207,7 @@
 | ERD207 | 서버에서 받은 Actor의 수명(`SetLifeSpan`)은 서버가 놓을 때까지(`World::ReleaseReceivedActor`) 세지 않는다. 언리얼의 권한 검사와 같다. 놓을 때 값이 있으면 그때부터 센다 |
 | ERD208 | 시작에 실패한 것을 게임이 없앤 것과 가르는 `World::DidActorFail`·`DidComponentFail`. 복제가 받은 Actor의 실패를 알리는 데 쓴다 |
 | ERD209 | 서버가 살려 두는 Actor(`World::IsActorHeldByServer`)는 엔진이 스스로 없애지 않는다(killZ, 월드 경계, 데칼 fade, 끝난 효과). 언리얼의 `CheckStillInWorld`와 같다 |
-| ERD210 | 없어지는 부모의 자식은 월드 위치를 지키며 살아남을 바깥 조상에 붙거나 루트가 된다. 다른 Actor의 자식은 파괴를 요청한 자리에서 옮긴다 | 상대 값을 그대로 두면 원점 근처로 튄다. 언리얼과 같다(게임 네트워킹 6.34절) |
+| ERD210 | 없어지는 부모의 자식은 월드 위치를 지키며 살아남을 바깥 조상에 붙거나 루트가 된다. 다른 Actor의 자식은 없어지는 Actor의 `OnDestroy` 뒤, component를 정리하기 앞에서 옮긴다 | 상대 값을 그대로 두면 원점 근처로 튄다. 언리얼과 같다(게임 네트워킹 6.34절) |
 | ERD211 | 위치를 서버에서 받는 Actor(`World::IsActorMovedByServer`)의 루트는 물리 body가 `Kinematic`이고 이동 component가 옮기지 않는다 | 게임 네트워킹 NWD76 |
 
 ### 44.11 시험(완료 조건)
@@ -328,12 +328,14 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 
 | 함수 | 뜻 |
 | --- | --- |
-| `World::TrackActorTransform(actor, bool)` | 이 Actor의 루트가 움직이면 목록에 넣는다. 루트를 바꾸면 따라간다 |
-| `World::TakeMovedActors(out)` | 지난번 뒤로 움직인 Actor를 꺼내고 비운다. 각 항목은 명시한 순간이동이 있었는지를 함께 준다. 목록에 넣지 못한 것이 있었으면 "전부 본다"를 알린다 |
+| `World::TrackActorTransform(actor, ActorTransformTracking)` | `None`·`Own`·`WithParent`. 루트의 배치가 바뀌면 표시한다. `WithParent`는 부모에서 전해진 것도 표시한다. 루트를 바꾸면 따라간다 |
+| `World::TakeMovedActors(out)` | 지난번 뒤로 움직인 Actor를 꺼내고 비운다. 각 항목은 명시한 순간이동이 있었는지를 함께 준다. 표시는 Actor 레코드의 bit이고, 목록에 넣지 못한 것이 있었으면 레코드를 훑어 꺼낸다 |
 | `World::SetSpawnTransform(actor, transform)` | `FinishSpawning` 전에 루트의 월드 위치를 정한다. 끝낸 Actor면 `InvalidArgument` |
+| `World::PlacementTransformOf(component)` | 월드 transform이다. 행렬을 나눌 수 없으면 성분별 근사다. 실패하지 않는다 |
 | `World::SetActorMovedByServer(actor, bool)`·`IsActorMovedByServer(actor)` | 위치를 서버에서 받는다. 끄면 body의 운동 종류를 다시 정한다 |
 | `SceneComponent::ApplyReceivedPlacement(parent, socket, relative, teleport)` | 떼기·붙이기·상대 값을 한 번에 쓴다. Mobility를 검사하지 않고 통지와 겹침 갱신은 한 번이다. 실패하면 아무것도 바뀌지 않는다 |
 | `World::NewNetObject`·`DropNetObject`·`HoldsNetObject` | 44.14절의 `NewReceivedObject` 등을 고친 이름. 서버도 `NetTransform`에 쓴다 |
 
 - 추적 표시와 목록은 복제를 켠 World에서만 쓴다. 단독 실행에서는 이동마다 bool 하나를 읽는 비용이다.
-- ERD210은 네트워크와 무관하게 모든 World에 적용된다. World를 닫거나 Level을 내리는 정리에는 적용하지 않는다.
+- ERD210은 네트워크와 무관하게 모든 World에 적용된다. Level을 내릴 때도 다른 Level에 남는 자식에 적용한다. World를 닫는 정리에만 적용하지 않는다.
+- `Actor::Velocity()`는 루트가 시뮬레이션하면 body의 선속도다(언리얼 `GetVelocity`와 같다).

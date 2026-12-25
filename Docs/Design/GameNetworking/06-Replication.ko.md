@@ -45,7 +45,8 @@ struct ActorReplication {                  // Actor::replication. 편집 가능�
 | `NetGroup = "이름"` | 그 그룹에 든 연결에만 보낸다(6.10절) | 없음(UE `COND_NetGroup`은 subobject 전용이고 필드에는 쓸 수 없다 — `CoreNetTypes.h:34`) |
 | `NetRange = "min..max"` | 정수·실수의 범위. bit 수와 수신 검증에 쓴다 | 없음(손으로 쓴 NetSerialize) |
 | `NetPrecision = 값` | 실수·벡터의 양자화 단위 | `FVector_NetQuantize*` |
-| `NetQuantize = "Full" \| "Direction"` | 타입별 방식 선택(6.3절) | 타입별 NetSerializer |
+| `NetQuantize = "Full" \| "Direction" \| "Scale"` | 타입별 방식 선택(6.3절) | 타입별 NetSerializer |
+| `NetBundle = "이름"` | 이름이 같은 필드는 하나가 바뀌면 모두 바뀐 것으로 친다(6.35절, NW6d5d) | 없음 |
 | `NetBits = N` | 회전 성분(4–20)과 방향 성분(4–20)의 bit 수 | 없음 |
 | `Predicted` | 예측 대상 필드(9.4절). 예측 정밀도로 저장한다(6.3절) | NetworkPrediction sync state |
 | `NetMaxCount = N` | 컨테이너의 원소 수, 문자열의 byte 수 상한 | 없음 |
@@ -90,7 +91,7 @@ schema 내용:
 | 정수 | 타입 폭의 가변 길이(8 bit 타입은 8 bit 그대로) | `NetRange`가 있으면 `ceil(log2(max − min + 1))` bit |
 | enum | 최대 값의 bit 수(음수 열거자가 있으면 가장 작은 값부터의 폭). 선언하지 않은 값은 받지 않는다 | |
 | `float`·`double` | 그대로(32·64 bit) | `NetRange` + `NetPrecision`이면 고정 소수, `NetPrecision`만 있으면 그 단위 정수의 가변 길이 |
-| `Vec3`·`Vec3d` | 그대로(성분마다 32·64 bit) | `NetPrecision = 1`(위치·속도의 권장값 — 1 cm, 1 cm/s)이면 성분마다 그 단위 정수의 가변 길이. `NetQuantize = Direction`이면 octahedral 2 × 12 bit(`NetBits`로 바꾼다) |
+| `Vec3`·`Vec3d` | 그대로(성분마다 32·64 bit) | `NetPrecision = 1`(위치·속도의 권장값 — 1 cm, 1 cm/s)이면 성분마다 그 단위 정수의 가변 길이. `NetQuantize = Direction`이면 octahedral 2 × 12 bit(`NetBits`로 바꾼다). `NetQuantize = Scale`이면 모두 1일 때 1 bit(6.28절) |
 | `Quat`·`Quatd` | smallest-three, 성분 10 bit(32 bit) | `NetBits`(4–20), `NetQuantize = Full` |
 | `Rotator` | 축마다 16 bit(0인 축은 1 bit) | `NetQuantize = Full` |
 | `Transform` | 멤버마다 위 규칙(회전 32 bit, 위치·크기 그대로). 필드의 `NetPrecision`은 위치에, `NetBits`는 회전에 적용한다 | |
@@ -160,7 +161,7 @@ schema 내용:
 
 연결마다 객체의 상태는 `없음 → 생성 전송 중 → 있음 → 파괴 전송 중 → 없음`이다. `keepWhenOutOfScope` 객체는 `있음 ⇄ 멈춤`을 오간다.
 
-- **생성 레코드**: `NetObjectId`(index + generation), schema 번호, 만들 것(타입 토큰 또는 prefab 에셋 토큰), 부모·붙은 대상(있으면), 소유 연결 여부, 역할(6.14절), 전체 초기 상태(`InitialOnly` 필드 포함), 기본 subobject의 초기 상태.
+- **생성 레코드**: `NetObjectId`(index + generation), schema 번호, 만들 것(타입 토큰 또는 prefab 에셋 토큰), 소유 연결 여부, 역할(6.14절), 전체 초기 상태(`InitialOnly` 필드 포함), 기본 subobject의 초기 상태.
 - 생성은 상태처럼 다룬다: 레코드가 실린 패킷이 손실되면 다시 싣고, 확정되면 "있음"이 된다. 확정 전에는 그 객체의 갱신 레코드를 보내지 않는다(생성 레코드가 늘 최신 전체 상태를 싣는다).
 - 받는 쪽은 생성을 멱등으로 처리한다: 같은 index·generation의 생성 레코드가 다시 오면 spawn하지 않고 전체 상태 갱신으로 적용한다(손실로 판정된 패킷과 다시 보낸 패킷이 둘 다 도착한 경우). generation이 다르면 옛 객체를 파괴하고 새로 만든다(`net.repl.create_replaced` — 정상 흐름에서는 나지 않는다).
 - **생성 전송 중에 권한 측에서 파괴되면**: 생성 레코드가 한 번이라도 나갔으면 "파괴 전송 중"으로 넘어가 파괴 레코드를 확정될 때까지 보낸다(나간 생성이 도착했을 수 있다). 한 번도 나가지 않았으면 바로 "없음"이다.
@@ -181,7 +182,7 @@ schema 내용:
 - 실행 중에 더하고 빼는 것은 **구성**으로 싣는다: 남은 기본 subobject의 mask와, 더한 것의 목록(16 bit 직렬 번호, schema)이다. 받는 쪽은 자기 목록과 견주어 없는 것을 만들고 남는 것을 없앤다. 더함과 뺌을 따로 보내지 않으므로 레코드를 잃거나 겹쳐 받아도 마지막 구성과 같아진다(NWD66).
 - 뺀 기본 subobject의 자리는 비워 두고 다시 쓰지 않는다. 다시 붙이면 더한 것으로 간다. 한 타입의 부분이 모두 빠지면 그 타입에만 있던 필드 그룹 설정(6.10절)도 지운다. 부분(루트 포함)은 256개까지다.
 - 상태 저장소에서는 subobject도 자기 schema의 chunk에 칸을 갖고 루트가 목록을 든다. dirty는 루트로 전파된다(루트가 "바뀐 객체" 목록에 든다).
-- 붙은 Actor(attachment)는 subobject가 아니라 별도 루트다. 부모 참조와 상대 transform을 복제하고(6.28절), 부모가 보이는 연결에만 간다(6.30절). 관심 격자에서도 부모를 따라간다(7.2절).
+- 붙은 Actor(attachment)는 subobject가 아니라 별도 루트다. 부모 참조와 상대 transform을 복제한다(6.28절). 부모를 받지 않는 연결이 있으면 월드 위치로 보낸다(6.30절). 관심 격자에서는 부모를 따라간다(7.2절).
 
 ## 6.8 소유
 
@@ -240,7 +241,7 @@ schema 내용:
 | `NetMap<K, V>`·`NetSet<T>` | 키가 곧 ID다 | FishNet SyncDictionary·SyncHashSet |
 | `NetTimer` | 시작 tick·길이·멈춤 여부만 복제한다. 남은 시간은 양쪽이 tick 시계로 계산한다 | FishNet SyncTimer |
 | `NetStopwatch` | 시작 tick·멈춘 시점 | FishNet SyncStopwatch |
-| `NetTransform` | 위치·회전·크기·속도와 붙은 부모. `replicateTransform`이 켜진 Actor에 엔진이 붙인다(6.28절) | UE `ReplicatedMovement`·`AttachmentReplication` |
+| `NetTransform` | 위치·회전·크기·속도와 붙은 부모. 복제하는 Actor마다 엔진이 붙인다. `replicateTransform`을 끄면 처음 자리만 보낸다(6.28절) | UE `ReplicatedMovement`·`AttachmentReplication` |
 
 - 컨테이너의 변경 bit는 필드 하나지만 상태 저장소가 원소마다 변경 순번을 두어 연결마다 `sentRev` 뒤에 바뀐 원소만 보낸다. 원소 상한은 `NetMaxCount`(기본 1,024)다. 구조와 규칙은 6.16절에 있다.
 - **보통 컨테이너 필드**(`Array<T>`·`Map<K, V>`·`Set<T>`에 `Replicated`를 단 것)는 필드 전체 직렬화기를 쓴다: 원소 수 + 원소들. 원소 하나만 바뀌어도 필드 전체를 다시 보낸다. `Map`·`Set`은 키의 양자화 값 순서로 정렬해서 쓴다(양쪽의 양자화 상태가 같은 byte가 되어 비교와 `checksum` 검사가 성립한다). 받는 쪽 컨테이너의 순회 순서는 그 컨테이너의 규칙을 따른다. 원소 상한의 기본은 64다(`NetMaxCount`로 바꾼다). 원소에는 필드의 `NetRange`·`NetPrecision`·`NetQuantize`·`NetBits`가 적용되고, 원소가 문자열이면 그 상한은 문자열의 기본값이다(다르게 하려면 struct 멤버로 감싼다). 필드의 최대 직렬화 크기(`NetMaxCount` × 원소 최대 bit. 토큰은 번호 크기로 센다)가 16,384 bit(2 KiB, 고정)를 넘으면 schema 생성이 오류를 낸다(상한을 줄이거나 위 표의 타입을 쓴다). 여러 필드가 함께 바뀌어 레코드가 패킷을 넘으면 3.7절의 길로 간다. 제자리에서 고친 뒤에는 `ROCKS_NET_DIRTY`가 필요하다(6.4절). 작은 목록에 쓰고, 크거나 자주 바뀌는 목록은 위 표의 타입을 쓴다.
