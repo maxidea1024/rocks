@@ -238,12 +238,21 @@ Result<void> InitializeEditorAssetSource(EditorAssetSource::Impl& impl) noexcept
         }
 
         impl.snapshot = Move(snapshot.Value());
+        // 편집본이 있는 파일만 사본으로 돌린다. 그 밖은 설정의 파일 시스템 그대로다(22.10절).
+        auto files = UniquePtr<EditedCopyFileSystem>::TryMake(allocator, allocator, *config.files);
+        if (!files) {
+            return Result<void>::Failure(files.Error());
+        }
+
+        impl.editedFiles = Move(files.Value());
+        impl.config.files = impl.editedFiles.Get();
         const uint64 copying = detail::EditorSourceNow(impl);
         // 스냅숏은 같은 layout으로 만들었으므로 복사 실패는 할당 실패뿐이다.
         if (auto copied = config.index->CopyTo(*impl.snapshot); !copied) {
             return copied;
         }
 
+        impl.snapshotSource = config.index->Revision();
         impl.totals.snapshotCopies = 1;
         impl.totals.lastSnapshotNanoseconds = detail::EditorSourceNow(impl) - copying;
         impl.cookIndex = impl.snapshot.Get();

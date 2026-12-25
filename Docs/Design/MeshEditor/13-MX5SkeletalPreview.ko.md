@@ -94,7 +94,7 @@ UE 근거는 `ED/AdvancedPreviewScene/Private/SAdvancedPreviewDetailsTab.cpp`다
 1. **자리.** 두 메시 창에 탭 "Preview Scene Settings"를 둔다.
    - 스킨 메시는 기본 배치에서 Asset Details와 같은 묶음의 뒤쪽 탭이다(1.2절). 배치 번호를 올린다.
    - 정적 메시는 기본 배치에 없고 Window 메뉴로 연다. 자리는 Details와 같은 묶음이다(1.1절, MXD3).
-2. **위쪽 줄.** 프로필 콤보와 단추 "Add Profile"·"Clone Profile"·"Remove Profile"이다. 글과 도움말은 UE 그대로다.
+2. **위쪽 줄.** 프로필 콤보와 아이콘 단추 셋(더하기·복사·지우기)이다. 접근성 이름("Add Profile"·"Clone Profile"·"Remove Profile")과 도움말은 UE 그대로다. UE는 글 단추라 좁은 탭에서 콤보가 사라지고 끝 단추가 잘린다.
    - 새 프로필과 복제한 프로필의 이름은 "Profile_{번호}"다. 번호는 지금 프로필 수에서 시작하고 겹치면 하나씩 올린다. 만든 프로필을 고른다.
    - Remove는 프로필이 둘 이상일 때만 켜진다. 예·아니요를 묻고, 지운 뒤 앞 프로필을 고른다. 묻는 사이 프로필 목록이 바뀌었으면 지우지 않고 Warning이다.
    - 이름이 빈 프로필은 콤보에 "Profile {번호}"로 보인다.

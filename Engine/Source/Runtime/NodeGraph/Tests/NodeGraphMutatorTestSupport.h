@@ -95,7 +95,9 @@ inline Array<uint8> DocumentBytes(TestEnv& env, const GraphDocument& document,
         for (const CommentBox& comment : graph.comments) {
             ok = ok && writer.WriteGuid(comment.id) && writer.WriteF32(comment.position.x) &&
                  writer.WriteF32(comment.size.x) && writer.WriteString(comment.text.View()) &&
-                 writer.WriteF32(comment.color.r) && writer.WriteU32(comment.fontSize);
+                 writer.WriteF32(comment.color.r) && writer.WriteU32(comment.fontSize) &&
+                 writer.WriteBool(comment.moveContents) && writer.WriteBool(comment.showBubble) &&
+                 writer.WriteBool(comment.colorBubble);
         }
 
         ok = ok && writer.WriteU32(static_cast<uint32>(graph.bookmarks.Size()));

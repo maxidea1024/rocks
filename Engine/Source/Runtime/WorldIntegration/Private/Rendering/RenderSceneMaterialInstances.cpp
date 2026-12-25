@@ -103,13 +103,57 @@ void RenderSceneConnection::RetireUnusedMaterialInstances() noexcept {
         });
 }
 
+render::RenderMaterialId
+RenderSceneConnection::MaterialInstanceIdOf(const SceneMaterialInstance& instance) const noexcept {
+    const SharedPtr<SceneMaterialRecord>* record = materialInstances_.Find(&instance);
+    return record != nullptr ? render::RenderMaterialId{(*record)->Slot()}
+                             : render::RenderMaterialId{};
+}
+
 bool RenderSceneConnection::IsMaterialInstanceSendable(
     const SceneMaterialInstance& instance) const noexcept {
     const SharedPtr<SceneMaterialRecord>* record = materialInstances_.Find(&instance);
     return record != nullptr && ((*record)->added || (*record)->addInFlight);
 }
 
-void RenderSceneConnection::PrepareMaterialInstances(usize& adds, usize& updates) noexcept {
+void RenderSceneConnection::NoteMaterialInstancesRefreshed(
+    const RenderResourceSwap& swap) noexcept {
+    for (const AssetId parent : swap.materials) {
+        NoteParentChanged(parent);
+    }
+
+    for (const AssetId parent : swap.refilledMaterials) {
+        NoteParentChanged(parent);
+    }
+
+    if (!swap.textures.IsEmpty()) {
+        materialInstances_.ForEach([&](const SceneMaterialInstance* const&,
+                                       SharedPtr<SceneMaterialRecord>& record) noexcept {
+            record->NoteTexturesChanged(*this, swap.textures.View());
+        });
+    }
+}
+
+void RenderSceneConnection::NoteParentChanged(AssetId parent) noexcept {
+    materialInstances_.ForEach([parent](const SceneMaterialInstance* const&,
+                                        SharedPtr<SceneMaterialRecord>& record) noexcept {
+        if (record->Instance().Parent() == parent) {
+            record->NoteParentChanged();
+        }
+    });
+}
+
+bool RenderSceneConnection::HasPendingInstanceReplaces() const noexcept {
+    bool pending = false;
+    materialInstances_.ForEach([&pending](const SceneMaterialInstance* const&,
+                                          const SharedPtr<SceneMaterialRecord>& record) noexcept {
+        pending = pending || (record->replaceNeeded && !record->replaceInFlight);
+    });
+    return pending;
+}
+
+void RenderSceneConnection::PrepareMaterialInstances(usize& adds, usize& replaces,
+                                                     usize& updates) noexcept {
     materialInstances_.ForEach(
         [&](const SceneMaterialInstance* const&, SharedPtr<SceneMaterialRecord>& entry) noexcept {
             SceneMaterialRecord& record = *entry;
@@ -117,6 +161,13 @@ void RenderSceneConnection::PrepareMaterialInstances(usize& adds, usize& updates
             MaterialRenderInfo info;
             if (!IsMaterialSendable(parent) || !resources_.FindMaterial(parent, info) ||
                 info.desc == nullptr) {
+                return;
+            }
+
+            // 새 판 부모가 이번에 실리지 않으면 인스턴스도 옛 판에 둔다(부모의 새 profile·SVT id가
+            // 아직 정해지지 않았다).
+            const Shared& shared = *materials_.Find(parent);
+            if (shared.replaceNeeded && !shared.replaceInFlight) {
                 return;
             }
 
@@ -141,16 +192,20 @@ void RenderSceneConnection::PrepareMaterialInstances(usize& adds, usize& updates
 
             record.failureReported = false;
             record.addInFlight = send && !record.added;
-            record.updateInFlight = send && record.added;
+            record.replaceInFlight = send && record.replaceNeeded;
+            record.updateInFlight = send && record.added && !record.replaceNeeded;
             adds += record.addInFlight ? 1u : 0u;
+            replaces += record.replaceInFlight ? 1u : 0u;
             updates += record.updateInFlight ? 1u : 0u;
         });
 }
 
 Result<void> RenderSceneConnection::FillMaterialInstances(
     FrameArena& arena, Span<render::RenderMaterialAdd> adds,
+    Span<render::RenderMaterialAdd> replaces,
     Span<render::RenderMaterialUpdate> updates) const noexcept {
     usize add = 0;
+    usize replace = 0;
     usize update = 0;
     Result<void> filled = Result<void>::Success();
     materialInstances_.ForEach([&](const SceneMaterialInstance* const&,
@@ -158,7 +213,7 @@ Result<void> RenderSceneConnection::FillMaterialInstances(
         const SceneMaterialRecord& record = *entry;
         const AssetId parent = record.Instance().Parent();
         MaterialRenderInfo info;
-        if (!filled || !(record.addInFlight || record.updateInFlight) ||
+        if (!filled || !(record.addInFlight || record.replaceInFlight || record.updateInFlight) ||
             !resources_.FindMaterial(parent, info)) {
             return;
         }
@@ -180,6 +235,11 @@ Result<void> RenderSceneConnection::FillMaterialInstances(
         const render::RenderMaterialId id{record.Slot()};
         if (record.addInFlight) {
             adds[add++] = render::RenderMaterialAdd{id, desc};
+            return;
+        }
+
+        if (record.replaceInFlight) {
+            replaces[replace++] = render::RenderMaterialAdd{id, desc};
             return;
         }
 

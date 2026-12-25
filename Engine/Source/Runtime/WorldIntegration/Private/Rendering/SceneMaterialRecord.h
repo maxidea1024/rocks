@@ -50,13 +50,23 @@ public:
     uint32 users = 0;
     // 렌더러에 추가가 갔다(받아들여짐).
     bool added = false;
-    // 이번 BuildFrame에 추가·갱신을 실었다.
+    // 렌더러가 부모나 텍스처의 옛 판을 쓴다 — 기술 전체를 다시 보낸다. 보낼 때까지 연결은 옛 판을
+    // 놓지 않는다(HasPendingReplaces).
+    bool replaceNeeded = false;
+    // 이번 BuildFrame에 추가·교체·갱신을 실었다.
     bool addInFlight = false;
+    bool replaceInFlight = false;
     bool updateInFlight = false;
 
     // 바뀐 값의 자리를 찾고, 기다리던 텍스처를 보고, 쓰지 않는 텍스처를 놓는다. parent는 Ready인
     // 부모다. 오류: 부모 표가 손상됐으면 CorruptData, 할당 실패(다음 프레임에 다시 한다).
     Result<void> Sync(RenderSceneConnection& connection, const MaterialRenderInfo& parent) noexcept;
+    // 부모의 새 판이 보이는 판이 됐다(다시 저장한 에셋 — Docs/Design/RocksStrata 49.4절). 다음
+    // Sync가 새 파라미터 표에서 값의 자리를 다시 찾는다. 값은 그대로 둔다.
+    void NoteParentChanged() noexcept;
+    // 텍스처들의 새 판이 보이는 판이 됐다. 이 인스턴스가 그리는 것이면 새 handle로 바꾼다.
+    void NoteTexturesChanged(const RenderSceneConnection& connection,
+                             Span<const AssetId> changed) noexcept;
     // 마지막으로 보낸 뒤 보일 값이 바뀌었는가다.
     bool IsDirty() const noexcept {
         return dirty_;
@@ -101,6 +111,8 @@ private:
         }
 
         material::DynamicMaterialInstance values;
+        // 이 표를 만든 부모 판이다(parentVersion_). 다른 판의 표는 다시 쓰지 않는다.
+        uint32 parentVersion = 0;
         TableState state = TableState::Free;
         render::LaneMarker marker;
         bool markerSet = false;
@@ -130,17 +142,26 @@ private:
         render::RenderTextureExtent extent;
     };
 
-    // 처음 준비할 때 부모 표로 첫 표를 만들고 런타임 칸을 정한다.
+    // 부모 표로 지금 판의 첫 표를 만들고 런타임 칸을 정한다(처음과 부모가 바뀐 뒤).
     Result<void> Resolve(const MaterialRenderInfo& parent) noexcept;
     // 부모 표로 빈 표를 하나 더한다.
     Result<void> AddTable(const MaterialRenderInfo& parent) noexcept;
     void ResolveValue(const MaterialRenderInfo& parent, usize index) noexcept;
+    // 값마다 새 부모 표에서 자리를 다시 찾는다.
+    void ResolveAgain(const MaterialRenderInfo& parent) noexcept;
+    // 렌더러가 더 읽지 않는 옛 판의 표를 지운다.
+    void TrimTables(const render::RenderLane& lane) noexcept;
+    // 지금 부모 판의 표 하나다(자리를 찾는 데 쓴다 — 자리와 종류는 어느 표나 같다).
+    const material::DynamicMaterialInstance& Layout() const noexcept;
     // 새 텍스처 값을 반영한다. 거짓이면 에셋을 요청하지 못했다(다음 프레임에 다시 한다).
     bool BindTexture(RenderSceneConnection& connection, usize index) noexcept;
     // 새 값으로 바뀐 렌더 텍스처를 그리지 않게 한다. 주인이 이 프레임에 놓을 수 있으므로 새 에셋이
     // 준비될 때까지 기다리지 않는다.
     void DropReplacedRenderTextures() noexcept;
     void PollTexture(RenderSceneConnection& connection, Value& value) noexcept;
+    // 텍스처 에셋의 지금 handle과 크기를 value에 읽는다(Ready가 아니면 null).
+    static void ReadTexture(const RenderSceneConnection& connection, AssetId texture,
+                            Value& value) noexcept;
     // 값이 쓰는 텍스처의 사용자를 잡는다(이미 잡았으면 무동작). 오류: 자원 요청 오류, 할당 실패.
     Result<void> HoldTexture(RenderSceneConnection& connection, AssetId texture) noexcept;
     void TrimTextures(RenderSceneConnection& connection) noexcept;
@@ -162,8 +183,10 @@ private:
     // 사용자를 잡은 텍스처 에셋이다(에셋마다 하나).
     Array<AssetId> held_;
     uint32 textureCount_ = 0;
+    uint32 parentVersion_ = 0;
     uint64 seenRevision_ = 0;
     usize inFlightTable_ = NoTable;
+    // 지금 부모 판의 표를 만들었다.
     bool prepared_ = false;
     bool dirty_ = true;
 };

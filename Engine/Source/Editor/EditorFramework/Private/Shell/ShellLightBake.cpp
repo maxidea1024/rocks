@@ -121,7 +121,7 @@ Result<void> ShellLightBake::StartSession() noexcept {
 
     inputs_ = Move(inputs.Value());
     EditorAssetSession& assets = *desc_.assets;
-    if (auto opened = inputs_->Open(*desc_.modules, *desc_.types, assets); !opened) {
+    if (auto opened = inputs_->Open(*desc_.hostProfile); !opened) {
         return opened;
     }
 

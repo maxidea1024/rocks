@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
+#include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/SelectionCause.h>
@@ -38,6 +39,8 @@ public:
         // 펼치기 직전에 부른다(목록을 짓기 전 — 여기서 SetOptions로 항목을 다시 둘 수 있다, UE
         // 메뉴가 펼칠 때 목록을 짓는 것과 같다). 캡처한 대상은 콤보보다 오래 산다.
         Delegate<void()> onOpening{};
+        // 고름이 없을 때(-1) 머리에 보일 문구다(예: "Multiple Values"). 빈 Text면 빈칸이다.
+        Text emptyText{};
     };
 
     SearchableComboBox(Allocator& allocator, SharedPtr<TextShaper> shaper,
@@ -55,6 +58,13 @@ public:
     //   const StringView names[] = {"None", "Door", "Lamp"};
     //   auto set = combo->SetOptions(names, 1);
     Result<void> SetOptions(Span<const StringView> options, int32 selected) noexcept;
+    // 고름이 없을 때 머리에 보일 문구를 바꾼다(빈 Text면 빈칸, 같은 Text면 아무것도 하지 않는다 —
+    // TextComboBox::SetEmptyText와 같다). 오류: Construct 전 NotReady, 글자 만들기 실패(이전
+    // 문구가 남는다).
+    //
+    // 사용 예:
+    //   (void)combo->SetEmptyText(Text(MultipleValuesText));
+    Result<void> SetEmptyText(const Text& text) noexcept;
     ComboBox* Combo() const noexcept;
     usize OptionCount() const noexcept;
     StringView OptionAt(usize index) const noexcept;
@@ -67,6 +77,10 @@ public:
 
 private:
     Result<SharedPtr<Element>> MakeOption(usize index) noexcept;
+    // 끝을 줄이는 한 줄 글자다(항목·머리·고름 없음 문구가 함께 쓴다).
+    Result<SharedPtr<Element>> MakeLabel(const Text& text) noexcept;
+    // 고름이 없을 때의 머리다(문구가 없으면 빈 참조).
+    Result<SharedPtr<Element>> MakeEmpty() noexcept;
     Result<SharedPtr<Element>> MakeHeader() noexcept;
     void ApplyFilter(StringView text) noexcept;
     // options를 복사한 새 목록이다.
@@ -77,6 +91,7 @@ private:
     Platform platform_;
     Array<String> options_;
     String filter_;
+    Text emptyText_;
     float fontSize_ = 0;
     Delegate<void()> opening_;
     SharedPtr<ComboBox> combo_;

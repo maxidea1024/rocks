@@ -7,6 +7,7 @@
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <UiCore/Element.h>
+#include <UiCore/VectorImageKey.h>
 #include <UiFramework/Application/Platform.h>
 
 namespace rocks::config {
@@ -130,9 +131,11 @@ private:
     Result<void> BuildMessage() noexcept;
     Result<void> BuildParts(const PreviewSceneSettingsSetup& setup) noexcept;
     Result<void> BuildToolRow(ui::HorizontalStack& row) noexcept;
-    // 글과 도움말이 있는 단추를 row에 더한다. run은 누를 때 부르는 동작이다.
+    // 아이콘 단추를 row에 더한다. name은 접근성 이름, toolTip은 도움말, run은 누를 때 부르는
+    // 동작이다.
     Result<SharedPtr<ui::Button>>
-    AddToolButton(ui::HorizontalStack& row, const Text& text, const Text& toolTip,
+    AddToolButton(ui::HorizontalStack& row, ui::VectorImageKey icon, const Text& name,
+                  const Text& toolTip,
                   Result<void> (PreviewSceneSettings::*run)() noexcept) noexcept;
     // 트리에 붙은 뒤 프레임 타이머를 건다(실패는 다음 배치에 다시 한다).
     void StartFrameWork() noexcept;

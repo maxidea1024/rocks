@@ -167,6 +167,9 @@ TEST(GraphText_FragmentRoundTripAndUnresolved) {
     CommentBox comment(tools.env.allocator);
     comment.id = Id(80);
     REQUIRE(comment.text.TryAssign("note"));
+    comment.moveContents = false;
+    comment.showBubble = true;
+    comment.colorBubble = true;
     REQUIRE(fragment.comments.TryPushBack(Move(comment)));
 
     StringBuilder<> text(tools.env.allocator);
@@ -182,6 +185,8 @@ TEST(GraphText_FragmentRoundTripAndUnresolved) {
     CHECK(SameBytes(back.nodes[0].node.properties.bytes, point));
     CHECK(back.nodes[0].layout.position.x == 10.0f);
     CHECK(back.comments[0].text.View() == "note");
+    CHECK(!back.comments[0].moveContents && back.comments[0].showBubble &&
+          back.comments[0].colorBubble);
     StringBuilder<> again(tools.env.allocator);
     REQUIRE(WriteGraphFragmentJson(tools.context, back, {}, again));
     CHECK(again.View() == text.View());
@@ -199,6 +204,34 @@ TEST(GraphText_FragmentRoundTripAndUnresolved) {
     StringBuilder<> rejected(tools.env.allocator);
     auto written = WriteGraphFragmentJson(tools.context, back, {}, rejected);
     CHECK(!written && written.Error() == ErrorCode::InvalidArgument);
+}
+
+// 주석의 선택 필드(GD-V88)는 기본값이면 쓰지 않고, 없으면 기본값으로 읽는다(옛 문서).
+TEST(GraphText_CommentOptionalFields) {
+    ToolsEnv tools;
+    REQUIRE(tools.ready);
+    Sample sample(tools.env);
+    REQUIRE(sample.ok);
+    auto text = tools.WriteDocument(sample.document, &sample.layout);
+    CHECK(!Contains(TextOf(text), "moveContents"));
+    CHECK(!Contains(TextOf(text), "showBubble"));
+    CHECK(!Contains(TextOf(text), "colorBubble"));
+    GraphDocument document(tools.env.allocator);
+    GraphDocumentLayout layout(tools.env.allocator);
+    GraphTextDiagnostics diagnostics(tools.env.allocator);
+    REQUIRE(ReadGraphDocumentJson(tools.context, TextOf(text), document, layout, diagnostics));
+    REQUIRE(layout.graphs[0].comments.Size() == 1);
+    const CommentBox& plain = layout.graphs[0].comments[0];
+    CHECK(plain.moveContents && !plain.showBubble && !plain.colorBubble);
+
+    sample.layout.graphs[0].comments[0].moveContents = false;
+    sample.layout.graphs[0].comments[0].showBubble = true;
+    auto changed = tools.WriteDocument(sample.document, &sample.layout);
+    CHECK(Contains(TextOf(changed), "\"moveContents\": false"));
+    CHECK(Contains(TextOf(changed), "\"showBubble\": true"));
+    REQUIRE(ReadGraphDocumentJson(tools.context, TextOf(changed), document, layout, diagnostics));
+    CHECK(SameBytes(DocumentBytes(tools.env, document, layout),
+                    DocumentBytes(tools.env, sample.document, sample.layout)));
 }
 
 struct ReadCase {

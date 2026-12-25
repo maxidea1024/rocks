@@ -4,6 +4,7 @@
 #include "ProjectRebuildToolGate.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Memory/SharedPtr.h>
 #include <EditorBackend/ProjectBuild/PlatformProjectBuildProcess.h>
 #include <EditorBackend/ProjectBuild/ProjectRebuild.h>
@@ -51,6 +52,8 @@ class ProjectRebuildWindow final : private ProjectRebuildListener {
 public:
     // 내용 글의 줄바꿈 폭이다(UE 대화상자 본문 폭과 비슷하게).
     static constexpr float WrapWidth = 560.0f;
+    // 글이 창 가장자리에 붙지 않게 두는 둘레 여백이다.
+    static constexpr Vec4 ContentPadding{8.0f, 4.0f, 8.0f, 0.0f};
 
     // executablePath(이 실행 파일)로 SDK 빌드 도구를 찾는다(없으면 Rebuild가 꺼지고 Info 한 줄).
     // 빌드가 성공하면 같은 실행 파일을 launchArguments로 다시 띄운다.

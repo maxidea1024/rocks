@@ -20,9 +20,6 @@
 // (TypeLease) → Registry → 등록 → pool → 형식.
 namespace rocks::settings_editor_test {
 
-// 시험 형식과 설정 화면 형식을 fixtures·editor에 등록한다.
-Result<void> RegisterTestTypes(ModuleRegistration& fixtures, ModuleRegistration& editor) noexcept;
-
 inline RegistryOptions MakeRegistryOptions(NamePool& pool) noexcept {
     RegistryOptions options;
     options.names = &pool;
@@ -30,31 +27,8 @@ inline RegistryOptions MakeRegistryOptions(NamePool& pool) noexcept {
 }
 
 struct SettingsFixture {
-    explicit SettingsFixture(const config::ConfigContextOptions& options = {}) noexcept
-        : types(allocator), registration(types, allocator), editorRegistration(types, allocator),
-          names(allocator), objects(allocator, types, {0x53455454, 1}, MakeRegistryOptions(names)) {
-        REQUIRE(names.Initialize());
-        REQUIRE(RegisterTestTypes(registration, editorRegistration));
-        auto made =
-            UniquePtr<config::ConfigContext>::TryMake(allocator, allocator, objects, options);
-        REQUIRE(made);
-        config = Move(made.Value());
-        REQUIRE(config->Initialize());
-        REQUIRE(config->RegisterSettings<world_fixture::SettingsProbeEditor>());
-        REQUIRE(config->RegisterSettings<world_fixture::SettingsProbeRules>());
-        REQUIRE(config->RegisterSettings<world_fixture::SettingsProbeRender>());
-        REQUIRE(config->RegisterSettings<world_fixture::SettingsProbeHidden>());
-        REQUIRE(config->Sync());
-    }
-
-    ~SettingsFixture() noexcept {
-        config = nullptr;
-        REQUIRE(objects.Shutdown(objects.OwnerAccess()));
-        CHECK(editorRegistration.Unregister());
-        CHECK(registration.Unregister());
-        CHECK(names.Shutdown());
-        CHECK(types.Shutdown());
-    }
+    explicit SettingsFixture(const config::ConfigContextOptions& options = {}) noexcept;
+    ~SettingsFixture() noexcept;
 
     SystemAllocator allocator;
     TypeRegistry types;

@@ -1260,6 +1260,33 @@ Result<void> ConfigContext::CompleteConsoleName(StringView prefix,
     return Result<void>::Success();
 }
 
+Result<void> ConfigContext::FindConsoleNames(StringView text,
+                                             Array<StringView>& out) const noexcept {
+    if (auto all = CompleteConsoleName({}, out); !all) {
+        return all;
+    }
+
+    usize kept = 0;
+    for (usize index = 0; index < out.Size(); ++index) {
+        if (out[index].Contains(text, StringComparison::IgnoreAsciiCase)) {
+            out[kept++] = out[index];
+        }
+    }
+
+    if (auto trimmed = out.TryResize(kept); !trimmed) {
+        return trimmed;
+    }
+
+    const auto starts = [text](StringView name) noexcept {
+        return name.StartsWith(text, StringComparison::IgnoreAsciiCase);
+    };
+    out.Sort([&starts](StringView left, StringView right) noexcept {
+        const bool leftStarts = starts(left);
+        return leftStarts != starts(right) ? leftStarts : detail::LessBytes(left, right);
+    });
+    return Result<void>::Success();
+}
+
 Result<void> ConfigContext::BindCommandTarget(const cvar::detail::VarDefinition& command,
                                               void* target, const void* targetType,
                                               const void* expected) noexcept {

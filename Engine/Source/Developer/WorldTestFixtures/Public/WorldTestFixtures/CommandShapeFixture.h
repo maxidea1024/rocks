@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Optional.h>
+#include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
 #include <Object/ClassRef.h>
@@ -20,6 +21,15 @@ struct CommandShapeSettings {
     ROCKS_GENERATED_BODY()
 
     ROCKS_PROPERTY(Edit) int32 width = 7;
+};
+
+// 에셋 id와 형식 이름을 함께 담은 struct다(33.13절 11 — 값 칸 하나가 struct를 대신한다).
+ROCKS_STRUCT()
+struct CommandShapeAssetLink {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY(Edit) AssetId asset;
+    ROCKS_PROPERTY(Edit) Name typeName;
 };
 
 // 값 0 열거자가 없는 enum이다(Optional set은 첫 열거자 — EditContainer 새 원소 규칙과 같다).
@@ -113,6 +123,7 @@ public:
     // FlattenStruct InstancedStruct(RocksStrata 31장 ST5g2): 차 있으면 담긴 멤버가 범주 자리에
     // 선다.
     ROCKS_PROPERTY(Edit, Category = "Flat", FlattenStruct) InstancedStruct<CommandShapeBase> flat;
+    ROCKS_PROPERTY(Edit, Category = "Asset Link") CommandShapeAssetLink link;
 };
 
 } // namespace rocks::world_fixture

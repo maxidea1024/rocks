@@ -10,9 +10,9 @@
 | E2 | 편집 명령 API(노드 추가·삭제·연결·속성 변경)와 expected revision transaction, undo/redo 단위 | NodeGraph `GraphMutator`·patch(노드 그래프 8절) + EditorMaterial(EditorBackend transaction 연결, 도메인 명령) | 14.8 |
 | E3 | 연결 가능성 질의(핀 타입·단계·암묵 변환 결과) | MaterialSchema `GraphSchema::CanConnect`(타입 표·단계, 노드 그래프 7절) + MaterialCompiler(V1 부분 검사, 동기·빠름) | 14.5 "typed pin 연결" |
 | E4 | 진단 목록(노드·핀 위치, 심각도) | MaterialCompiler(형식은 NodeGraph `GraphDiagnostic`, 노드 그래프 GD19) | MT02 |
-| E5 | 컴파일 상태 이벤트(대기·번역·job 진행·성공·실패·마지막 성공과 다름) | CompileCoordinator | 14.8 |
-| E6 | 미리보기 세션(메시·조명·환경·카메라·렌더 경로 전환) offscreen 렌더 | PreviewSession + Renderer | 14.5 "실시간 확인" |
-| E7 | 노드 미리보기 요청·해상도·동시 수 상한 | CompileCoordinator | 14.5, 14.8 |
+| E5 | 컴파일 상태 이벤트(대기·번역·job 진행·성공·실패·마지막 성공과 다름) | 렌더 캐시(`MaterialRenderInfo`)·개발 셰이더 공급자(MaterialEditor 11장) | 14.8 |
+| E6 | 미리보기 세션(메시·조명·환경·카메라·렌더 경로 전환) offscreen 렌더 | 에디터 미리보기 사본(AssetSystem 22.10절) + Strata 미리보기 장면(MaterialEditor 6·12장) | 14.5 "실시간 확인" |
+| E7 | 노드 미리보기 요청·해상도·동시 수 상한 | EditorMaterial(MaterialEditor 12장 ME6d) | 14.5, 14.8 |
 | E8 | 생성 원문 보기와 원문 위치 지도 | MaterialCompiler | 14.5 "generated HLSL" |
 | E9 | 통계: IR 기준(텍스처·샘플러·보간·상수 크기·값 수), (pass, 퍼뮤테이션, 형식)별 머티리얼 텍스처 상한과 사용 수(Renderer 7.4절·RQ18), 형식별 컴파일 결과(명령 수 등, 도구가 주는 값). 정적 지표와 GPU 측정을 구분 | MaterialCompiler·ShaderCompiler | 14.5 "진단·비용" |
 | E10 | 퍼뮤테이션 수(프로필별)·static 변형 추가 비용 표시 | MaterialCook(조회 API) | 14.1, 14.5 |

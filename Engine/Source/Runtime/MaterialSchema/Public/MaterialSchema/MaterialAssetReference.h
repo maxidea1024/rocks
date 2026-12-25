@@ -20,8 +20,9 @@ struct MaterialAssetReference {
 
     // null이면 참조 없음이다.
     ROCKS_PROPERTY(Edit, Category = "Reference", DisplayName = "Asset") AssetId assetId;
-    // 기대 클래스의 도구 이름이다(TypeSchema::toolName, 예: "Texture2D").
-    ROCKS_PROPERTY(DisplayOnly, Category = "Reference") Name expectedClass;
+    // 기대 클래스의 도구 이름이다(TypeSchema::toolName, 예: "Texture2D"). 편집기 에셋 칸이 에셋을
+    // 고를 때 함께 쓴다(Docs/Design/MaterialEditor MED24 — 따로 보이는 행이 없다).
+    ROCKS_PROPERTY(Edit, Category = "Reference") Name expectedClass;
 
     bool IsNull() const noexcept {
         return assetId.IsNull();

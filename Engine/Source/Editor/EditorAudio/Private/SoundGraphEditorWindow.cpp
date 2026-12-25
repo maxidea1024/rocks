@@ -25,6 +25,7 @@
 #include <EditorBackend/GraphEditing/GraphBinding.h>
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <GraphView/GraphCanvas.h>
@@ -59,7 +60,7 @@ namespace {
 constexpr StringView DocumentField = "document";
 constexpr StringView LayoutField = "layout";
 // 왼쪽 기둥의 폭 비율이다(UE MetaSound 편집기 기본 배치).
-constexpr float LeftColumnShare = 0.15f;
+constexpr float LeftColumnShare = 0.25f;
 // 왼쪽 기둥에서 Members가 차지하는 높이 비율이다.
 constexpr float MembersShare = 0.5f;
 // 오른쪽 기둥의 폭 비율이다. UE(0.08)는 Spectrum의 눈금 글자가 들어가기에 좁다.
@@ -467,11 +468,31 @@ Result<void> SoundGraphEditorWindow::BuildDocks(const SoundGraphEditorWindowArgs
     }
 
     if (ready) {
+        ready = area.SetTabIcon(SoundGraphEditorDetailsTab, panel_icons::Details);
+    }
+
+    if (ready) {
+        ready = area.SetTabIcon(SoundGraphEditorMembersTab, panel_icons::Members);
+    }
+
+    if (ready) {
+        ready = area.SetTabIcon(SoundGraphEditorGraphTab, panel_icons::Graph);
+    }
+
+    if (ready && analyzersPanel_.Root()) {
+        ready = area.SetTabIcon(SoundGraphEditorAnalyzersTab, panel_icons::Analyzers);
+    }
+
+    if (ready) {
         ready = area.OpenTab(SoundGraphEditorGraphTab);
     }
 
     if (ready) {
-        ready = area.DockAtEdge(SoundGraphEditorMembersTab, ui::DockSide::Left, LeftColumnShare);
+        // 오른쪽 기둥은 나중에 전체 폭에서 떼므로, 왼쪽 기둥이 전체의 LeftColumnShare가 되게 그만큼
+        // 크게 잡는다.
+        const float left =
+            analyzersPanel_.Root() ? LeftColumnShare / (1.0f - AnalyzersShare) : LeftColumnShare;
+        ready = area.DockAtEdge(SoundGraphEditorMembersTab, ui::DockSide::Left, left);
     }
 
     if (ready) {

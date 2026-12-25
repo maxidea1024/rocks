@@ -4,6 +4,7 @@
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorBackend/RegistryEditing.h>
+#include <EditorBackend/Transactions/ObjectCapture.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <Object/EditObjects.h>
 #include <Object/ModuleRegistration.h>
@@ -256,6 +257,156 @@ TEST(RecordObject_EntryChecksAndCancel) {
     CHECK(fixture.NestCount() == 0);
     CHECK(!fixture.Dirty());
     CHECK(history.UndoCount() == 0);
+}
+
+// 뜬 뒤 여러 번 고쳐도 한 번에 되쓰고, 되쓰기가 실행 취소 단계 하나다. 깨끗할 때 떴으면 되쓴 뒤
+// 깨끗하다. undo하면 고친 내용과 dirty가 돌아오고 그 앞의 단계도 이어서 되돌린다.
+TEST(ObjectCapture_RestoreIsOneUndoStep) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    REQUIRE(fixture.AddNest(1));
+    ObjectCapture capture;
+    CHECK(capture.IsEmpty() && capture.Object().IsNull());
+    REQUIRE(history.CaptureObject(fixture.holder, capture));
+    CHECK(capture.Object() == fixture.holder);
+    CHECK(history.UndoCount() == 0 && !fixture.Dirty());
+    for (int32 edit = 0; edit < 2; ++edit) {
+        TransactionScope scope(history, "Edit");
+        REQUIRE(history.RecordObject(fixture.holder));
+        REQUIRE(fixture.AddNest(edit + 2));
+    }
+
+    CHECK(fixture.NestCount() == 3 && fixture.Dirty());
+    // 떠 둔 참조 대상은 기록과 객체가 놓아도 남는다.
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    auto restored = history.RestoreObject(capture, "Discard");
+    REQUIRE(restored);
+    CHECK(capture.IsEmpty());
+    CHECK(fixture.NestCount() == 1 && !fixture.Dirty());
+    REQUIRE(history.UndoCount() == 3);
+    CHECK(history.NextUndoTitle() == StringView("Discard"));
+    CHECK(history.RedoCount() == 0);
+    REQUIRE(fixture.registry.Collect(fixture.access));
+
+    REQUIRE(history.Undo());
+    CHECK(fixture.NestCount() == 3 && fixture.Dirty());
+    REQUIRE(history.Undo());
+    CHECK(fixture.NestCount() == 2);
+    REQUIRE(history.Redo());
+    REQUIRE(history.Redo());
+    CHECK(fixture.NestCount() == 1 && !fixture.Dirty());
+}
+
+// 고친 채로 뜨면 되쓴 뒤에도 dirty다. 뜬 뒤 저장했으면 되쓴 내용이 디스크와 다르므로 dirty다.
+TEST(ObjectCapture_PackageState) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    ObjectCapture clean;
+    REQUIRE(history.CaptureObject(fixture.holder, clean));
+    {
+        TransactionScope scope(history, "Edit");
+        REQUIRE(history.RecordObject(fixture.holder));
+        REQUIRE(fixture.AddNest(1));
+    }
+
+    ObjectCapture edited;
+    REQUIRE(history.CaptureObject(fixture.holder, edited));
+    {
+        TransactionScope scope(history, "Edit");
+        REQUIRE(history.RecordObject(fixture.holder));
+        REQUIRE(fixture.AddNest(2));
+    }
+
+    REQUIRE(history.RestoreObject(edited, "Discard"));
+    CHECK(fixture.NestCount() == 1 && fixture.Dirty());
+    fixture.tracker.Save(TestPackageId(PackageLow));
+    CHECK(!fixture.Dirty());
+    REQUIRE(history.RestoreObject(clean, "Discard"));
+    CHECK(fixture.NestCount() == 0 && fixture.Dirty());
+    REQUIRE(history.Undo());
+    CHECK(fixture.NestCount() == 1 && !fixture.Dirty());
+}
+
+// 빈 사본·열린 Transaction·기록할 수 없는 필드·죽은 객체는 거부하고 아무것도 바꾸지 않는다. 거부한
+// 되쓰기는 redo 목록도 지우지 않는다.
+TEST(ObjectCapture_Refusals) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    ObjectCapture capture;
+    CHECK(ErrorOf(history.RestoreObject(capture, "Discard")) == ErrorCode::InvalidArgument);
+    CHECK(ErrorOf(history.CaptureObject(ObjectHandle{}, capture)) != ErrorCode::None);
+    CHECK(ErrorOf(history.CaptureObject(fixture.refused, capture)) == ErrorCode::Unsupported);
+    CHECK(capture.IsEmpty());
+
+    REQUIRE(history.CaptureObject(fixture.holder, capture));
+    {
+        TransactionScope scope(history, "Open");
+        CHECK(ErrorOf(history.RestoreObject(capture, "Discard")) == ErrorCode::Busy);
+        REQUIRE(history.RecordObject(fixture.holder));
+        REQUIRE(fixture.AddNest(1));
+    }
+
+    CHECK(!capture.IsEmpty());
+    REQUIRE(history.Undo());
+    CHECK(history.RedoCount() == 1);
+    // 다른 기록이 남아 있도록 다른 객체의 편집을 되돌린 채 뜬 객체를 끝낸다.
+    fixture.nestRoot = RootRef<AssignNestHolder>{};
+    REQUIRE(fixture.registry.RequestDestroy(fixture.access, fixture.holder));
+    CHECK(ErrorOf(history.RestoreObject(capture, "Discard")) != ErrorCode::None);
+    CHECK(!capture.IsEmpty());
+    CHECK(history.RedoCount() == 1 && history.UndoCount() == 0);
+}
+
+// 뜨기와 되쓰기의 할당 실패마다 객체·기록부·dirty가 그대로이고 사본을 다시 쓸 수 있다.
+TEST(ObjectCapture_AllocationFailures) {
+    SystemAllocator allocator;
+    test::NFailAllocator failing(allocator);
+    Fixture fixture(failing);
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    REQUIRE(fixture.AddNest(1));
+    ObjectCapture capture;
+    uint64 attempt = 1;
+    for (; attempt <= MaxAttempts; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        auto captured = history.CaptureObject(fixture.holder, capture);
+        failing.DisableFailure();
+        if (captured) {
+            break;
+        }
+
+        REQUIRE(captured.Error() == ErrorCode::OutOfMemory);
+        REQUIRE(capture.IsEmpty() && history.UndoCount() == 0);
+    }
+
+    REQUIRE(attempt > 1 && attempt <= MaxAttempts);
+    {
+        TransactionScope scope(history, "Edit");
+        REQUIRE(history.RecordObject(fixture.holder));
+        REQUIRE(fixture.AddNest(2));
+    }
+
+    for (attempt = 1; attempt <= MaxAttempts; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        auto restored = history.RestoreObject(capture, "Discard");
+        failing.DisableFailure();
+        if (restored) {
+            break;
+        }
+
+        REQUIRE(restored.Error() == ErrorCode::OutOfMemory);
+        REQUIRE(!capture.IsEmpty() && history.UndoCount() == 1);
+        REQUIRE(fixture.NestCount() == 2 && fixture.Dirty());
+    }
+
+    REQUIRE(attempt > 1 && attempt <= MaxAttempts);
+    CHECK(fixture.NestCount() == 1 && !fixture.Dirty());
 }
 
 // 할당 실패마다 Transaction·dirty·객체가 그대로이고, 실패가 없어지는 회차의 기록은 온전하다.

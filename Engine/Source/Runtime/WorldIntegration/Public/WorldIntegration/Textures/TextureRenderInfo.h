@@ -6,6 +6,7 @@
 #include <GraphicsTypes/TextureDimension.h>
 #include <RenderBase/CookedTexture.h>
 #include <RenderBase/RenderHandle.h>
+#include <Texture/TextureEnums.h>
 #include <Texture/TextureSource.h>
 
 // 텍스처 렌더 캐시(TextureRenderCache)가 쓰는 쪽에 주는 값이다(Docs/Design/RenderBase 18.5절 8항).
@@ -40,6 +41,8 @@ struct TextureRenderInfo {
     render::CookedTextureIssue issue = render::CookedTextureIssue::None;
     graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D;
     graphics::PixelFormat format = graphics::PixelFormat::Unknown;
+    // 에셋의 텍스처 묶음이다(UE LODGroup). 도구 화면이 알파를 투명도로 보일지 정하는 데 쓴다.
+    TextureGroup group = TextureGroup::World;
     // 쿠킹 swizzle(sampler type 계약 — 셰이더가 적용한다, RenderBase 6.5절)이다.
     graphics::ChannelSwizzle swizzle;
     // 논리 크기(쿠킹 mip 0)와 쿠킹 mip 수다(선택 mip 유무와 상관없다 — TextureStreaming 4.3절).
@@ -60,6 +63,9 @@ struct TextureRenderInfo {
     bool lightProfile = false;
     float lightProfileBrightness = 0.0f;
     float lightProfileTextureMultiplier = 0.0f;
+    // 에셋이 다시 저장되어 새 판을 준비하고 있다(이 값은 아직 옛 판이다 — Docs/Design/RocksStrata
+    // 49.3절). 도구 창이 "준비 중"을 보이는 데 쓴다.
+    bool refreshing = false;
 };
 
 } // namespace rocks

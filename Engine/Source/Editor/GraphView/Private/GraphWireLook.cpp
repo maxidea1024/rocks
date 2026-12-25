@@ -14,9 +14,9 @@ LinearColor LerpColor(LinearColor from, LinearColor to, float alpha) noexcept {
 } // namespace
 
 GraphWireLook ComputeWireLook(LinearColor baseColor, nodegraph::PinKind kind, bool orphan,
-                              bool disabledEnd) noexcept {
+                              bool disabledEnd, bool inactiveEnd) noexcept {
     GraphWireLook look;
-    look.color = orphan ? GraphErrorColor : baseColor;
+    look.color = orphan ? GraphErrorColor : inactiveEnd ? GraphInactiveWireColor : baseColor;
     look.thickness =
         kind == nodegraph::PinKind::Flow ? GraphFlowWireThickness : GraphDataWireThickness;
     if (disabledEnd) {

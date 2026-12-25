@@ -44,8 +44,41 @@ Result<void> SceneMaterialRecord::AddTable(const MaterialRenderInfo& parent) noe
         return counted;
     }
 
-    auto added = tables_.TryEmplaceBack(Move(made.Value()));
-    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    if (auto added = tables_.TryEmplaceBack(Move(made.Value())); !added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    tables_[tables_.Size() - 1].parentVersion = parentVersion_;
+    return Result<void>::Success();
+}
+
+const DynamicMaterialInstance& SceneMaterialRecord::Layout() const noexcept {
+    // 옛 판의 표는 앞에 있고, 지금 판의 표는 prepared_인 동안 하나 이상 있다.
+    return tables_[tables_.Size() - 1].values;
+}
+
+void SceneMaterialRecord::TrimTables(const render::RenderLane& lane) noexcept {
+    for (usize index = tables_.Size(); index-- > 0;) {
+        const Table& table = tables_[index];
+        const bool unread =
+            table.state == TableState::Free || (table.state == TableState::Retiring &&
+                                                table.markerSet && lane.IsReached(table.marker));
+        if (table.parentVersion != parentVersion_ && unread) {
+            (void)tables_.TryRemoveAt(index);
+        }
+    }
+}
+
+void SceneMaterialRecord::NoteParentChanged() noexcept {
+    // 아직 준비하지 않았으면 첫 Sync가 새 판을 읽는다.
+    if (!prepared_) {
+        return;
+    }
+
+    prepared_ = false;
+    ++parentVersion_;
+    replaceNeeded = added;
+    dirty_ = true;
 }
 
 Result<void> SceneMaterialRecord::Resolve(const MaterialRenderInfo& parent) noexcept {
@@ -75,7 +108,7 @@ Result<void> SceneMaterialRecord::Resolve(const MaterialRenderInfo& parent) noex
 }
 
 uint32 SceneMaterialRecord::RuntimeTexture(uint32 slot) const noexcept {
-    const DynamicMaterialInstance& table = tables_[0].values;
+    const DynamicMaterialInstance& table = Layout();
     uint32 reference = table.BaseTextureCount();
     for (uint32 index = 0; index < slot; ++index) {
         reference += table.Parameters()[index].type == MaterialParameterType::Texture ? 1u : 0u;
@@ -88,7 +121,7 @@ void SceneMaterialRecord::ResolveValue(const MaterialRenderInfo& parent, usize i
     const SceneMaterialInstance::Parameter& parameter = instance_->Parameters()[index];
     Value& value = values_[index];
     value.resolved = true;
-    const DynamicMaterialInstance& table = tables_[0].values;
+    const DynamicMaterialInstance& table = Layout();
     auto slot = Result<uint32>::Failure(ErrorCode::NotFound);
     if (parameter.name.IsEmpty()) {
         slot = table.FindSlot(parameter.key);
@@ -116,6 +149,31 @@ void SceneMaterialRecord::ResolveValue(const MaterialRenderInfo& parent, usize i
     }
 
     value.slot = slot.Value();
+}
+
+void SceneMaterialRecord::ResolveAgain(const MaterialRenderInfo& parent) noexcept {
+    for (usize index = 0; index < values_.Size(); ++index) {
+        Value& value = values_[index];
+        if (!value.resolved) {
+            continue;
+        }
+
+        const bool had = value.slot != NoSlot;
+        value.slot = NoSlot;
+        ResolveValue(parent, index);
+        if (value.slot == NoSlot) {
+            // 새 판에 없는 파라미터다. 뒤에 다시 생기면 처음 넣은 값처럼 반영한다.
+            value.drawn = 0;
+            value.waiting = AssetId{};
+            value.drawing = AssetId{};
+            value.usesRenderTexture = false;
+            value.texture = render::RenderTextureRef{};
+            value.extent = render::RenderTextureExtent{};
+        } else if (!had) {
+            value.seen = 0;
+            seenRevision_ = 0;
+        }
+    }
 }
 
 Result<void> SceneMaterialRecord::HoldTexture(RenderSceneConnection& connection,
@@ -223,6 +281,38 @@ void SceneMaterialRecord::DropReplacedRenderTextures() noexcept {
     }
 }
 
+void SceneMaterialRecord::NoteTexturesChanged(const RenderSceneConnection& connection,
+                                              Span<const AssetId> changed) noexcept {
+    for (const AssetId texture : changed) {
+        for (Value& value : values_) {
+            if (value.drawing == texture) {
+                ReadTexture(connection, texture, value);
+            }
+
+            // 새 값을 아직 보내지 않았으면 렌더러는 앞 값의 텍스처를 쓴다.
+            if (value.drawing == texture || value.sent == texture) {
+                replaceNeeded = added;
+                dirty_ = true;
+            }
+        }
+    }
+}
+
+void SceneMaterialRecord::ReadTexture(const RenderSceneConnection& connection, AssetId texture,
+                                      Value& value) noexcept {
+    // 실패한 텍스처는 null이고 까닭은 텍스처 캐시가 남긴다. 장치 생성에 실패한 handle을 묶으면
+    // 머티리얼 전체가 기본 머티리얼로 바뀌므로 Ready인 것만 묶는다.
+    value.texture = render::RenderTextureRef{};
+    value.extent = render::RenderTextureExtent{};
+    TextureRenderInfo info;
+    if (connection.FindTexture(texture, info) && info.state == TextureRenderState::Ready) {
+        const bool volume = info.dimension == graphics::TextureDimension::Texture3D;
+        const bool array = info.dimension == graphics::TextureDimension::Texture2DArray;
+        value.texture = render::RenderTextureRef{info.handle.slot};
+        value.extent = {info.width, info.height, volume ? info.depth : array ? info.slices : 1u};
+    }
+}
+
 void SceneMaterialRecord::PollTexture(RenderSceneConnection& connection, Value& value) noexcept {
     TextureRenderInfo info;
     const bool known = connection.FindTexture(value.waiting, info);
@@ -231,21 +321,11 @@ void SceneMaterialRecord::PollTexture(RenderSceneConnection& connection, Value& 
         return;
     }
 
-    // 실패한 텍스처는 null이고 까닭은 텍스처 캐시가 남긴다. 장치 생성에 실패한 handle을 묶으면
-    // 머티리얼 전체가 기본 머티리얼로 바뀌므로 Ready인 것만 묶는다.
     value.drawn = value.seen;
     value.drawing = value.waiting;
     value.usesRenderTexture = false;
     value.waiting = AssetId{};
-    value.texture = render::RenderTextureRef{};
-    value.extent = render::RenderTextureExtent{};
-    if (known && info.state == TextureRenderState::Ready) {
-        const bool volume = info.dimension == graphics::TextureDimension::Texture3D;
-        const bool array = info.dimension == graphics::TextureDimension::Texture2DArray;
-        value.texture = render::RenderTextureRef{info.handle.slot};
-        value.extent = {info.width, info.height, volume ? info.depth : array ? info.slices : 1u};
-    }
-
+    ReadTexture(connection, value.drawing, value);
     dirty_ = true;
 }
 
@@ -255,6 +335,8 @@ Result<void> SceneMaterialRecord::Sync(RenderSceneConnection& connection,
         if (auto resolved = Resolve(parent); !resolved) {
             return resolved;
         }
+
+        ResolveAgain(parent);
     }
 
     const Span<const SceneMaterialInstance::Parameter> parameters = instance_->Parameters();
@@ -364,12 +446,14 @@ void SceneMaterialRecord::Apply(DynamicMaterialInstance& table) const noexcept {
 
 Result<void> SceneMaterialRecord::WriteTable(const render::RenderLane& lane,
                                              const MaterialRenderInfo& parent) noexcept {
+    TrimTables(lane);
     usize free = NoTable;
     for (usize index = 0; index < tables_.Size() && free == NoTable; ++index) {
         const Table& table = tables_[index];
         const bool reached =
             table.state == TableState::Retiring && table.markerSet && lane.IsReached(table.marker);
-        free = table.state == TableState::Free || reached ? index : NoTable;
+        const bool current = table.parentVersion == parentVersion_;
+        free = current && (table.state == TableState::Free || reached) ? index : NoTable;
     }
 
     if (free == NoTable) {
@@ -426,7 +510,9 @@ Result<void> SceneMaterialRecord::FillDesc(FrameArena& arena,
 bool SceneMaterialRecord::Commit(RenderSceneConnection& connection, bool accepted) noexcept {
     const usize written = inFlightTable_;
     inFlightTable_ = NoTable;
+    const bool replaced = accepted && replaceInFlight;
     addInFlight = false;
+    replaceInFlight = false;
     updateInFlight = false;
     if (written != NoTable && !accepted) {
         // 렌더러가 받지 않은 표는 아무도 읽지 않는다. dirty_가 남아 다음 packet에 다시 싣는다.
@@ -441,6 +527,7 @@ bool SceneMaterialRecord::Commit(RenderSceneConnection& connection, bool accepte
 
         tables_[written].state = TableState::Current;
         added = true;
+        replaceNeeded = replaceNeeded && !replaced;
         dirty_ = false;
         for (Value& value : values_) {
             value.sent = value.drawing;

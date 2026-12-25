@@ -25,12 +25,14 @@ constexpr float DefaultRoughness = 0.5f;
 // UV는 기본값이 없다: 연결이 없으면 정점 입력의 같은 UV 채널을 그대로 쓴다(UE와 같음 — 값 상자는
 // Rocks 편차로 감춘다).
 constexpr MaterialPinFlags NoValue = MaterialPinFlags::HideValue;
+// UE UMaterialGraphNode_Root::CreateInputPins가 PSC_RGBA로 만드는 핀이다(색 견본).
+constexpr MaterialPinFlags ColorValue = MaterialPinFlags::ColorValue;
 
 // 핀 타입은 UE 속성 타입과 같다(MaterialAttributeDefinitionMap.cpp:395–430). 수 군끼리는 연결 때
 // 막지 않고 번역의 V1이 폭을 맞춘다(5.3절). 키가 UE 이름과 다른 핀은 그 옆에 적는다(19.5절).
 constexpr MaterialPinDefinition OutputPins[] = {
     MaterialInput("BaseColor", MaterialPinType::Float3, "Base Color",
-                  MaterialPinDefault::Vector3(0.0f, 0.0f, 0.0f)),
+                  MaterialPinDefault::Vector3(0.0f, 0.0f, 0.0f), ColorValue),
     MaterialInput("Metallic", MaterialPinType::Float1, "Metallic",
                   MaterialPinDefault::Scalar(0.0f)),
     MaterialInput("Specular", MaterialPinType::Float1, "Specular",
@@ -40,7 +42,7 @@ constexpr MaterialPinDefinition OutputPins[] = {
     MaterialInput("Anisotropy", MaterialPinType::Float1, "Anisotropy",
                   MaterialPinDefault::Scalar(0.0f), NoValue),
     MaterialInput("EmissiveColor", MaterialPinType::Float3, "Emissive Color",
-                  MaterialPinDefault::Vector3(0.0f, 0.0f, 0.0f)),
+                  MaterialPinDefault::Vector3(0.0f, 0.0f, 0.0f), ColorValue),
     MaterialInput("Opacity", MaterialPinType::Float1, "Opacity", MaterialPinDefault::Scalar(1.0f)),
     MaterialInput("OpacityMask", MaterialPinType::Float1, "Opacity Mask",
                   MaterialPinDefault::Scalar(1.0f)),
@@ -51,7 +53,7 @@ constexpr MaterialPinDefinition OutputPins[] = {
     MaterialInput("WorldPositionOffset", MaterialPinType::Float3, "World Position Offset",
                   MaterialPinDefault::Vector3(0.0f, 0.0f, 0.0f), NoValue),
     MaterialInput("SubsurfaceColor", MaterialPinType::Float3, "Subsurface Color",
-                  MaterialPinDefault::Vector3(1.0f, 1.0f, 1.0f)),
+                  MaterialPinDefault::Vector3(1.0f, 1.0f, 1.0f), ColorValue),
     MaterialInput("CustomData0", MaterialPinType::Float1, "Custom Data 0",
                   MaterialPinDefault::Scalar(1.0f)),
     MaterialInput("CustomData1", MaterialPinType::Float1, "Custom Data 1",

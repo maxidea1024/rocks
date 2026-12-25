@@ -1,6 +1,6 @@
 # Rocks Strata — 50. 저장하지 않은 변경을 화면에 보이기(AP3b 상세 설계)
 
-개정 3(2026-12-23 — 구현 리뷰 반영). [48장](48-AssetPreview.ko.md) 48.5절 2항의 상세 설계다. 원천이 편집본을 쿠킹하는 계약은 [AssetSystem 22.10절](../AssetSystem/22-EditorPackageSource/22.10-EditedCopies.ko.md), 새 판으로 옮기는 규칙은 [49장](49-AssetRefresh.ko.md)이다. 이 장은 편집본을 언제 쓰고 지우는지를 정한다.
+개정 4(2026-12-25 — 머티리얼의 Apply, 구현 전). [48장](48-AssetPreview.ko.md) 48.5절 2항의 상세 설계다. 원천이 편집본을 쿠킹하는 계약은 [AssetSystem 22.10절](../AssetSystem/22-EditorPackageSource/22.10-EditedCopies.ko.md), 새 판으로 옮기는 규칙은 [49장](49-AssetRefresh.ko.md)이다. 이 장은 편집본을 언제 쓰고 지우는지를 정한다.
 
 ## 50. 저장하지 않은 변경을 화면에 보이기
 
@@ -16,7 +16,7 @@
 ### 50.2 결정
 
 - **STD317 편집본은 에셋마다 파일 하나다.** 자동 저장과 같은 쓰기(`EditorPackageSet::WriteCopy`)로 `<Saved>/EditorPreview/<에셋 id>.<번호>.rasset`에 쓴다. 열린 문서가 아니라 dirty인 패키지를 본다. 편집기·재임포트·여러 에셋을 한 번에 고치는 기능이 모두 같은 길이다.
-- **STD318 머티리얼도 레벨에 바로 보인다.** UE의 Apply 단계를 두지 않는다. 다른 에셋과 규칙이 같아지고, 미리보기와 레벨이 다른 모습인 순간이 없다. 버리고 닫으면 저장된 모습으로 돌아간다. 셰이더를 컴파일하는 동안은 옛 모습이므로 레벨 작업이 끊기지 않는다.
+- **STD318 머티리얼은 적용해야 레벨에 보인다**(개정 4 — 처음에는 바로 보였다). 머티리얼 창이 열려 있는 동안 편집은 그 창의 미리보기에만 보이고, Apply나 Save가 레벨에 보인다. UE와 같다. 규칙은 [MaterialEditor 12.4절](../MaterialEditor/12-ApplyAndLiveUpdate.ko.md)이다. 창이 잡지 않은 머티리얼(인스턴스, 재임포트로 고친 것)과 다른 에셋은 바로 보인다.
 - **STD319 하나가 끝난 다음 마지막 상태를 보낸다.** 앞서 보낸 편집본이 화면에 나오거나 실패할 때까지 그 에셋의 다음 편집본을 쓰지 않는다. 그동안의 변경은 마지막 상태 하나로 합쳐진다. 빠르게 고쳐도 셰이더 컴파일이 쌓이지 않고, 고치는 중간 모습도 차례로 보인다.
 - **STD320 끄는 도중에는 쓰지 않는다.** 거래나 끌기가 끝나지 않았으면 기다린다(자동 저장이 미루는 조건과 같다 — `AssetEditing::Autosave().AutosaveBlocked()`). 손을 떼면 쓴다.
 
@@ -26,6 +26,7 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 
 | 패키지 상태 | 하는 일 |
 |---|---|
+| 머티리얼 창이 잡은 에셋이다 | 적용한 상태만 위 줄과 같은 차례로 쓴다. 편집은 미리보기 에셋의 사본으로 쓴다(`SetPreviewCopy`) |
 | dirty이고, 세대가 마지막으로 쓴 것과 다르고, 거래가 닫혔고, 앞의 것이 끝났다 | 저장할 때처럼 맞춘다(`AssetEditing::PrepareWrite`) → 새 번호로 사본을 쓴다 → `SetEditedCopy` → `RefreshAssets` |
 | 편집본이 있는데 닫혔거나 dirty가 아니다(버림, undo로 되돌림) | `ClearEditedCopy` → `RefreshAssets` |
 | 저장했다 | `ShellAssetRefresh`가 바뀐 id를 알릴 때 그 편집본을 먼저 지운다. 알림은 한 번이다 |
@@ -56,7 +57,7 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 - **EditorTests** `AssetEditing_PreSaveHookRunsBeforeSave`: `PrepareWrite`가 같은 hook을 부르고 dirty·저장 수·undo 목록을 바꾸지 않는다.
 - **WorldIntegration**: `refreshFailed`가 실패마다 서고, 다음 판이 보일 때 지워짐.
 - **EditorAssetSource**: 실제 `AssetManager`로 편집본의 값을 읽고 되돌림(22.10절).
-- **self-test** `RunUnsavedEditsSelfTest`: 빨간 시험 머티리얼을 복사해 머티리얼 창으로 열고, 방출 색의 연결을 파란 노드로 옮긴다. 저장하지 않아도 구가 파래지고 undo하면 다시 빨개진다. 창 그림의 빨강·파랑 픽셀 수로 본다. 그동안 파일의 지문은 그대로다.
+- **self-test** `RunUnsavedEditsSelfTest`: 빨간 시험 머티리얼을 복사해 머티리얼 창으로 열고, 방출 색의 연결을 파란 노드로 옮긴다. 저장하지 않아도 구가 파래지고 undo하면 다시 빨개진다. 그 머티리얼을 쓰는 큐브의 메시 창은 Apply를 누르기 전까지 빨갛고, 누른 뒤에는 undo해도 파랗다. 창 그림의 빨강·파랑 픽셀 수로 본다. 그동안 파일의 지문은 그대로다.
 
 ### 50.7 단계
 
@@ -71,4 +72,5 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 |---|---|---|
 | 1 | 2026-12-23 | 설계: UE 사실, STD317–STD320, 상태마다 하는 일, 비용, 시험, AP3b1·AP3b2 |
 | 2 | 2026-12-23 | 구현: 에셋마다 묻는 `IsRefreshing`은 두지 않고 49장의 남은 일 판정을 쓴다. 끌기 판정은 자동 저장과 같다. 실패 글은 왼쪽 아래 글 상자. self-test는 연결 옮기기 |
+| 4 | 2026-12-25 | STD318을 뒤집음: 머티리얼 창의 편집은 적용할 때 레벨에 보인다(MaterialEditor ME6a) |
 | 3 | 2026-12-23 | 리뷰 반영: 사본을 쓰기 전에 저장 전 hook으로 맞춘다. 되돌릴 편집본이 남으면 유휴 대기를 줄인다. self-test는 그래프 명령으로 연결을 옮긴다 |

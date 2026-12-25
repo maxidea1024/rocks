@@ -1067,6 +1067,9 @@
     "SoundGraphEditor.Members.LongName": {
       "source": "The name is too long"
     },
+    "SoundGraphEditor.Members.NamedToolTip": {
+      "source": "{Name}\n{Details}"
+    },
     "SoundGraphEditor.Members.Outputs": {
       "source": "Outputs"
     },

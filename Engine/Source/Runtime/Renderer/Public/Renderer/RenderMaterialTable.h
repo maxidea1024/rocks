@@ -223,6 +223,17 @@ public:
     // Failed(판정 Skip, Log Error 한 번)다.
     Result<void> Add(RenderMaterialId id, const RenderMaterialDesc& desc) noexcept;
 
+    // 살아 있는 머티리얼의 기술 전체를 바꾸고 다시 판정한다(다시 쿠킹한 머티리얼 — artifact·칸 수가
+    // 달라도 된다). id와 사용자 수는 그대로이고, 판정이 같아도 revision을 올리고 바뀐 목록에
+    // 넣는다(장면이 section 판정을, 렌더러가 GPU 자원을 다시 만든다). 오류: StaleHandle(살아 있지
+    // 않은 id), InvalidArgument·NotFound(Add와 같다), 할당 실패 — 모두 머티리얼은 그대로다.
+    Result<void> Replace(RenderMaterialId id, const RenderMaterialDesc& desc) noexcept;
+
+    // 빌린 쿠킹 데이터(artifact·파라미터)와 텍스처를 놓고 Failed로 판정한다(section은 엔진 기본
+    // 머티리얼로 그린다). id와 사용자 수는 그대로다. Replace가 실패했는데 보낸 쪽이 옛 데이터를
+    // 놓을 때 부른다. 없는 id는 무동작이다.
+    void DropContent(RenderMaterialId id) noexcept;
+
     // 파라미터·텍스처·profile·SVT를 바꾸고 다시 판정한다. 오류: StaleHandle(살아 있지 않은 id),
     // InvalidArgument(textures 수가 referencedTextureCount와,
     // profile·sparseVolumeTextures 수가 추가 때의 수와 다름), NotFound(살아 있지 않은
@@ -300,9 +311,9 @@ public:
 private:
     bool IsLive(RenderMaterialId id) const noexcept;
     // 머티리얼 하나를 다시 판정한다(판정·렌더 상태·상수가 바뀌면 Changed에 넣는다).
-    // texturesChanged면 판정·상수가 같아도 revision을 올린다(텍스처 교체 — GPU 자원이 새 텍스처를
-    // 묶어야 한다).
-    void Evaluate(uint32 row, bool texturesChanged = false) noexcept;
+    // resourcesChanged면 판정·상수가 같아도 revision을 올린다(텍스처·artifact 교체 — GPU 자원이 새
+    // 것을 묶어야 한다).
+    void Evaluate(uint32 row, bool resourcesChanged = false) noexcept;
     // slot의 텍스처 크기다(대상이 없으면 0).
     material::MaterialTextureExtent TextureExtentOf(const RenderMaterial& material,
                                                     const material::MaterialArtifact& artifact,
@@ -314,6 +325,12 @@ private:
                     RenderMaterialReason reason) noexcept;
     Result<void> CopyTextures(RenderMaterial& material, Span<const RenderTextureRef> textures,
                               Span<const RenderTextureExtent> extents) noexcept;
+    // desc의 칸 수가 맞고 가리키는 profile·SVT가 살아 있는가다(Add·Replace가 같이 쓴다). 오류:
+    // InvalidArgument, NotFound.
+    Result<void> CheckDesc(const RenderMaterialDesc& desc) const noexcept;
+    // desc를 material에 담는다(profile 사용자를 옮긴다 — CheckDesc 전제). 판정·revision은 건드리지
+    // 않는다. 오류: 할당 실패(그대로).
+    Result<void> StoreDesc(RenderMaterial& material, const RenderMaterialDesc& desc) noexcept;
     // null이 아닌 SVT가 모두 살아 있는가다(SVT 표가 없으면 모두 null일 때만 참).
     bool SparseVolumeTexturesLive(Span<const RenderSparseVolumeTextureId> ids) const noexcept;
     // material의 후처리 속성과 이름 바꾸기를 바꾼다. changed는 값이 달라졌는가다. 오류: 할당

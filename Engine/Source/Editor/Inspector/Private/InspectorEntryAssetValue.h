@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Editors/InspectorAssetLine.h"
 #include "Editors/InspectorAssetMenu.h"
 #include "InspectorAssetLookup.h"
 
@@ -30,7 +31,7 @@ public:
     Result<void> BrowseTo() const noexcept override;
     bool CanEditAsset() const noexcept override;
     Result<void> EditAsset() const noexcept override;
-    ShellAssetBrowsing* Browsing() const noexcept override;
+    InspectorAssetContext Context() const noexcept override;
     void Warn(StringView action, ErrorCode error) const noexcept override;
 
 protected:
@@ -52,7 +53,7 @@ protected:
 // 칸 하나의 메뉴와 줄이다.
 struct InspectorEntryParts {
     SharedPtr<InspectorAssetMenu> menu;
-    SharedPtr<ui::Element> line;
+    SharedPtr<InspectorAssetLine> line;
 };
 
 // value를 보이는 메뉴와 줄을 만든다. 오류: 세션이 열려 있는데 allowedType이 등록되지 않은 타입이면
@@ -60,8 +61,5 @@ struct InspectorEntryParts {
 Result<InspectorEntryParts> MakeInspectorEntryParts(Allocator& allocator, const InspectorRowUi& ui,
                                                     TypeId allowedType,
                                                     SharedPtr<InspectorAssetValue> value) noexcept;
-
-// line의 글과 켜짐을 지금 값으로 다시 맞춘다. 오류: 짓지 않은 줄 NotReady, 글 셰이핑 오류.
-Result<void> RefreshInspectorEntryLine(const SharedPtr<ui::Element>& line) noexcept;
 
 } // namespace rocks::editor

@@ -275,7 +275,8 @@ struct RuntimeMeshScene {
 };
 
 // 메시를 넣으면 메시와 인스턴스가 한 packet에 추가되고, 바꾸면 앞 것의 제거와 새 것의 추가가 한
-// packet에 실린다. 거절된 packet은 다시 실리고, 앞 메시는 lane 표지 뒤에 놓는다.
+// packet에 실린다. 거절된 packet은 다시 실린다. 앞 메시는 바꾼 packet이 받아들여진 뒤에 제거하고
+// lane 표지 뒤에 놓는다.
 TEST(WorldIntegration_RenderSceneRuntimeMeshReplacedInOnePacket) {
     RuntimeMeshScene scene;
     REQUIRE(scene.Begin());
@@ -303,13 +304,19 @@ TEST(WorldIntegration_RenderSceneRuntimeMeshReplacedInOnePacket) {
         changes = scene.Build();
         REQUIRE(changes != nullptr);
         REQUIRE(changes->meshAdds.Size() == 1 && changes->adds.Size() == 1 &&
-                changes->removes.Size() == 1 && changes->meshRemoves.Size() == 1);
-        CHECK(changes->removes[0] == firstInstance && changes->meshRemoves[0] == firstId);
+                changes->removes.Size() == 1);
+        CHECK(changes->removes[0] == firstInstance && changes->meshRemoves.IsEmpty());
         CHECK(changes->adds[0].desc.mesh == changes->meshAdds[0].id);
         CHECK(!(changes->meshAdds[0].id == firstId));
         scene.rig.connection->Commit(accepted);
     }
 
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->adds.IsEmpty() && changes->removes.IsEmpty() && changes->meshAdds.IsEmpty());
+    REQUIRE(changes->meshRemoves.Size() == 1);
+    CHECK(changes->meshRemoves[0] == firstId);
+    scene.rig.connection->Commit(true);
     CHECK(scene.rig.connection->LiveSceneMeshes() == 1 &&
           scene.rig.connection->PendingReleases() == 1);
     CHECK(first.UseCount() == 2);

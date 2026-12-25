@@ -21,9 +21,9 @@ constexpr StringView LanguageCellsNativeOpen = " [";
 constexpr StringView LanguageCellsNativeClose = "]";
 
 // 에디터 언어 칸이다. 빈 값(OS UI 언어, 그다음 원문 언어)은 고르는 항목이 아니다(UE도 이 콤보에
-// CanSelectNone이 없다).
+// CanSelectNone이 없다). 빈 값이면 머리에 지금 쓰는 언어를 보인다(UE도 지금 언어를 보인다).
 Result<InspectorValueCell> LanguageCellsMakeEditor(const InspectorValueArgs& args) noexcept {
-    return MakeLabeledOptionsCell(args, InspectorOptionLabeler::CreateStatic(&LanguageOptionLabel),
+    return MakeLabeledOptionsCell(args, InspectorOptionLabeler::CreateStatic(&EditorLanguageLabel),
                                   InspectorEmptyOption::Hidden);
 }
 
@@ -118,6 +118,28 @@ Result<void> LanguageOptionLabel(StringView value, String& out) noexcept {
 
     const TextContextSnapshot context = provider->Acquire();
     return LanguageOptionLabelIn(value, context.Culture(), out);
+}
+
+Result<void> EditorLanguageLabel(StringView value, String& out) noexcept {
+    if (!value.IsEmpty()) {
+        return LanguageOptionLabel(value, out);
+    }
+
+    const TextContextProvider* provider = DefaultTextContextProvider();
+    if (provider == nullptr) {
+        return LanguageOptionLabelIn(SourceTextCulture, SourceTextCulture, out);
+    }
+
+    const TextContextSnapshot context = provider->Acquire();
+    auto culture = CultureTag::Parse(context.Culture());
+    if (!culture) {
+        return Result<void>::Failure(culture.Error());
+    }
+
+    // pseudo 언어는 CLDR 이름이 없어 태그 그대로다(8.5절).
+    return IsPseudoCulture(culture.Value())
+               ? out.TryAssign(context.Culture())
+               : LanguageOptionLabelIn(context.Culture(), context.Culture(), out);
 }
 
 Result<void> RegisterLanguageCells(InspectorValueEditors& editors) noexcept {

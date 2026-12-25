@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LevelSelection.h"
+#include "LevelVisibility.h"
 
 #include <Base/Guid.h>
 #include <Core/Containers/Span.h>
@@ -63,6 +64,64 @@ inline constexpr LevelEditorSelectionCommand LevelEditorSelectionCommands[] = {
      LevelSelectionKind::SameClass},
 };
 
+// 보이기 명령 한 줄이다(정의와 종류).
+struct LevelEditorVisibilityCommand {
+    Guid id;
+    TextLiteral label;
+    TextLiteral description;
+    ui::KeyChord chord;
+    LevelVisibilityKind kind;
+};
+
+// 보이기 명령 전부다(44.4.2절 5 — UE와 같은 글·설명·기본 단축키, 문맥 메뉴 Visibility 차례).
+inline constexpr LevelEditorVisibilityCommand LevelEditorVisibilityCommands[] = {
+    {LevelEditorToggleSelectedVisibilityCommand,
+     Loc("LevelEditor.Commands.ToggleSelectedVisibility", "Toggle Selected Visibility"),
+     Loc("LevelEditor.Commands.ToggleSelectedVisibilityToolTip",
+         "Hides or shows the selected items"),
+     {},
+     LevelVisibilityKind::ToggleSelected},
+    {LevelEditorHideSelectedCommand,
+     Loc("LevelEditor.Commands.HideSelected", "Hide Selected"),
+     Loc("LevelEditor.Commands.HideSelectedToolTip", "Hides the selected items"),
+     {},
+     LevelVisibilityKind::HideSelected},
+    {LevelEditorShowSelectedCommand,
+     Loc("LevelEditor.Commands.ShowSelected", "Show Selected"),
+     Loc("LevelEditor.Commands.ShowSelectedToolTip", "Shows the selected items"),
+     {},
+     LevelVisibilityKind::ShowSelected},
+    {LevelEditorToggleSelectedHierarchyVisibilityCommand,
+     Loc("LevelEditor.Commands.ToggleSelectedHierarchyVisibility",
+         "Toggle Selected Hierarchy Visibility"),
+     Loc("LevelEditor.Commands.ToggleSelectedHierarchyVisibilityToolTip",
+         "Hides or shows the selected items and their children"),
+     {.key = input::Key::H},
+     LevelVisibilityKind::ToggleSelectedHierarchy},
+    {LevelEditorHideSelectedHierarchyCommand,
+     Loc("LevelEditor.Commands.HideSelectedHierarchy", "Hide Selected Hierarchy"),
+     Loc("LevelEditor.Commands.HideSelectedHierarchyToolTip",
+         "Hides the selected items and their children"),
+     {},
+     LevelVisibilityKind::HideSelectedHierarchy},
+    {LevelEditorShowSelectedHierarchyCommand,
+     Loc("LevelEditor.Commands.ShowSelectedHierarchy", "Show Selected Hierarchy"),
+     Loc("LevelEditor.Commands.ShowSelectedHierarchyToolTip",
+         "Shows the selected items and their children"),
+     {.key = input::Key::H, .shift = true},
+     LevelVisibilityKind::ShowSelectedHierarchy},
+    {LevelEditorShowOnlySelectedCommand,
+     Loc("LevelEditor.Commands.ShowOnlySelected", "Show Only Selected"),
+     Loc("LevelEditor.Commands.ShowOnlySelectedToolTip", "Shows only the selected items"),
+     {},
+     LevelVisibilityKind::ShowOnlySelected},
+    {LevelEditorShowAllCommand,
+     Loc("LevelEditor.Commands.ShowAll", "Show All"),
+     Loc("LevelEditor.Commands.ShowAllToolTip", "Shows all items"),
+     {.key = input::Key::H, .control = true},
+     LevelVisibilityKind::ShowAll},
+};
+
 // Actor 메뉴 명령 한 줄이다(정의만 — 실행은 Outliner 레벨 명령 목록이 매핑한다).
 struct LevelEditorActorCommand {
     Guid id;
@@ -101,8 +160,8 @@ inline constexpr LevelEditorActorCommand LevelEditorActorCommands[] = {
      {.key = input::Key::E, .shift = true, .control = true}},
 };
 
-// set에 선택 명령과 Actor 메뉴 명령을 정의한다(이미 정의돼 있으면 그대로 — 모듈을 다시 시작해도
-// 같은 정의). 오류는 ui::CommandSet::Add의 것이다.
+// set에 선택 명령·보이기 명령·Actor 메뉴 명령을 정의한다(이미 정의돼 있으면 그대로 — 모듈을 다시
+// 시작해도 같은 정의). 오류는 ui::CommandSet::Add의 것이다.
 Result<void> DefineLevelEditorCommands(ui::CommandSet& set) noexcept;
 
 } // namespace rocks::editor

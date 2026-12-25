@@ -26,6 +26,10 @@ using rocks::asset_fixture::SimpleAsset;
 constexpr uint64 NamedId = 2960;
 constexpr StringView NamedPath = "Content/Named.rasset";
 constexpr StringView SharedTag = "Dual.SharedTag";
+// 저장하지 않은 편집본의 값과 파일이다(22.10절).
+constexpr StringView EditedTag = "Dual.EditedTag";
+constexpr StringView NamedCopyDirectory = "Saved/EditorPreview";
+constexpr StringView NamedCopyPath = "Saved/EditorPreview/Named.1.rasset";
 // Villain 폐포(Villain·Hero·Base)의 항목 수다.
 constexpr usize VillainClosure = 3;
 // listener가 남기는 호출·id 수의 상한이다.
@@ -340,13 +344,12 @@ struct DualRig {
     DualSide second;
 };
 
-// SimpleAsset(NamedId, tag = SharedTag)을 Named 경로에 쓴다(쓰기 Registry의 이름 pool).
-bool AddNamedAsset(SourceScene& scene) noexcept {
+// asset(SimpleAsset)의 tag를 text로 바꿔 relative에 쓴다(쓰기 Registry의 이름 pool).
+bool WriteNamed(SourceScene& scene, const RootRef<Package>& package, ObjectHandle asset,
+                StringView relative, StringView text) noexcept {
     ObjectRegistry& registry = *scene.env.source;
-    RootRef<Package> package;
-    const ObjectHandle asset = MakeAsset<SimpleAsset>(registry, NamedId, package);
     SimpleAsset* value = Pointer<SimpleAsset>(registry, asset);
-    auto tag = scene.env.names.TryIntern(SharedTag);
+    auto tag = scene.env.names.TryIntern(text);
     if (value == nullptr || !tag) {
         return false;
     }
@@ -354,20 +357,26 @@ bool AddNamedAsset(SourceScene& scene) noexcept {
     value->tag = tag.Value();
     const Array<uint8> bytes =
         Write(scene.env.allocator, registry, package.Handle(), EditorOptions());
-    return !bytes.IsEmpty() && scene.project.files.AddFile(NamedPath, bytes.View()) &&
-           scene.Reindex();
+    return !bytes.IsEmpty() && scene.project.files.AddFile(relative, bytes.View());
 }
 
-// 그 쪽 Registry에서 lease 객체의 tag 문자열이 SharedTag이고 그 쪽 이름 pool에 있는지다.
-bool TagMatches(DualSide& side, const AssetLease& lease) noexcept {
+// SimpleAsset(NamedId, tag = SharedTag)을 Named 경로에 쓴다.
+bool AddNamedAsset(SourceScene& scene) noexcept {
+    RootRef<Package> package;
+    const ObjectHandle asset = MakeAsset<SimpleAsset>(*scene.env.source, NamedId, package);
+    return WriteNamed(scene, package, asset, NamedPath, SharedTag) && scene.Reindex();
+}
+
+// 그 쪽 Registry에서 lease 객체의 tag 문자열이 expected이고 그 쪽 이름 pool에 있는지다.
+bool TagMatches(DualSide& side, const AssetLease& lease, StringView expected = SharedTag) noexcept {
     SimpleAsset* value = Pointer<SimpleAsset>(side.manager->Registry(), lease.Object());
     if (value == nullptr) {
         return false;
     }
 
-    auto found = side.env.names.TryFind(SharedTag);
+    auto found = side.env.names.TryFind(expected);
     auto text = side.env.names.Acquire(value->tag);
-    return found && found.Value() == value->tag && text && text.Value().View() == SharedTag;
+    return found && found.Value() == value->tag && text && text.Value().View() == expected;
 }
 
 // 원천 단독 Name 칸(AS5d 결함 회귀): AssetManager 없이 손 sink로 Name 칸이 있는 에디터 패키지를
@@ -442,6 +451,62 @@ void DualManagersLoadOnce(EditorPrepareMode mode) noexcept {
     CHECK(TagMatches(rig.first, firstNamed.leases[0]));
     CHECK(TagMatches(rig.second, secondNamed.leases[0]));
     CHECK(rig.Stats().preparations == 2);
+}
+
+// 두 쪽이 Named의 새 판을 읽게 하고 그 tag가 expected인지 본다.
+bool RefreshNamed(DualRig& rig, StringView expected) noexcept {
+    const AssetId named[] = {FixedId(NamedId)};
+    bool matches = true;
+    for (DualSide* side : {&rig.first, &rig.second}) {
+        ManagerReady ready(rig.scene.env.allocator);
+        if (!side->manager->RefreshAssets(named) || !side->manager->Pump()) {
+            return false;
+        }
+
+        LoadTicket ticket = side->Request(NamedId, ready);
+        matches = matches && ticket.IsValid() && side->Drive(*rig.source, ready) &&
+                  ready.leases.Size() == 1 && TagMatches(*side, ready.leases[0], expected);
+    }
+
+    return matches;
+}
+
+// 저장하지 않은 편집본(22.10절): 상주한 에셋도 RefreshAssets 뒤 두 쪽이 편집본의 값을 읽고,
+// 편집본을 지우면 저장된 값으로 돌아간다. 저장된 파일은 그대로다.
+TEST(EditorAssetSource_DualEditedCopy) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    AssetEnv otherEnv;
+    REQUIRE(otherEnv.Ready());
+    ThreadScene thread(env, "source-dual-edited");
+    SourceScene& scene = thread.scene;
+    REQUIRE(scene.ready && scene.EnsureDirectory("Saved") &&
+            scene.EnsureDirectory(NamedCopyDirectory));
+    RootRef<Package> package;
+    const ObjectHandle asset = MakeAsset<SimpleAsset>(*env.source, NamedId, package);
+    REQUIRE(WriteNamed(scene, package, asset, NamedPath, SharedTag) && scene.Reindex());
+    REQUIRE(WriteNamed(scene, package, asset, NamedCopyPath, EditedTag));
+    DualRig rig(thread, otherEnv, EditorPrepareMode::Thread);
+    REQUIRE(rig.Open(nullptr));
+    ManagerReady firstReady(env.allocator);
+    ManagerReady secondReady(env.allocator);
+    LoadTicket firstTicket = rig.first.Request(NamedId, firstReady);
+    LoadTicket secondTicket = rig.second.Request(NamedId, secondReady);
+    REQUIRE(rig.first.Drive(*rig.source, firstReady) && rig.second.Drive(*rig.source, secondReady));
+    REQUIRE(firstReady.leases.Size() == 1 && secondReady.leases.Size() == 1);
+    CHECK(TagMatches(rig.first, firstReady.leases[0]));
+
+    StringBuilder path(env.allocator);
+    const StringView pieces[] = {scene.project.layout.Root(), "/", NamedCopyPath};
+    REQUIRE(path.TryAppendJoin(pieces, ""));
+    REQUIRE(rig.source->SetEditedCopy(FixedId(NamedId), path.View()));
+    CHECK(RefreshNamed(rig, EditedTag));
+    // 앞서 받은 lease는 놓을 때까지 옛 값이다.
+    CHECK(TagMatches(rig.first, firstReady.leases[0]));
+
+    REQUIRE(rig.source->ClearEditedCopy(FixedId(NamedId)));
+    CHECK(RefreshNamed(rig, SharedTag));
+    CHECK(!rig.source->IsReadingEditedCopy(path.View()));
 }
 
 TEST(EditorAssetSource_DualManagersLoadOnce) {

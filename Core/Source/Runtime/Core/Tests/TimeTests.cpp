@@ -263,14 +263,13 @@ TEST(DateTime_UnixTimeArithmeticAndUtcNow) {
     CHECK(now.Year() >= 2024);
 }
 
-// 지역 시각: 오프셋은 15분 단위·±14시간 안이고, 여름·겨울 모두 C runtime의 지역 시각과
-// 같다: 지역 달력 칸을 mktime으로 되돌리면 원래 시각이다(그 날짜의 일광 절약 시간은 C runtime이
-// 정한다 — 기계 시간대와 무관하게 결정적).
+// 지역 시각: 오프셋은 15분 단위·±14시간 안이고, 여름·겨울·지금 모두 C runtime mktime이 같은
+// 시각으로 되돌린다(그 날짜의 일광 절약 시간 — 기계 시간대와 무관하게 결정적).
 TEST(DateTime_ToLocalMatchesCRuntime) {
     constexpr int64 QuarterHourTicks = 15ll * 60ll * TimeSpan::TicksPerSecond;
     constexpr int64 MaxOffsetTicks = 14ll * 3600ll * TimeSpan::TicksPerSecond;
     const DateTime samples[] = {Date(2026, 1, 15, 12), Date(2026, 7, 1, 12),
-                                Date(2026, 3, 29, 1, 30), Date(2026, 9, 10, 6, 45)};
+                                Date(2026, 3, 29, 1, 30), DateTime::UtcNow()};
     for (const DateTime utc : samples) {
         auto local = utc.TryToLocal();
         REQUIRE(local);
@@ -278,18 +277,29 @@ TEST(DateTime_ToLocalMatchesCRuntime) {
         CHECK(offset % QuarterHourTicks == 0);
         CHECK(offset <= MaxOffsetTicks && offset >= -MaxOffsetTicks);
 
+        const time_t when = static_cast<time_t>(utc.ToUnixSeconds());
         int32 year = 0;
         int32 month = 0;
         int32 day = 0;
         local.Value().GetDate(year, month, day);
-        tm parts{};
-        parts.tm_year = year - 1900;
-        parts.tm_mon = month - 1;
-        parts.tm_mday = day;
-        parts.tm_hour = local.Value().Hour();
-        parts.tm_min = local.Value().Minute();
-        parts.tm_isdst = -1;
-        CHECK(static_cast<int64>(mktime(&parts)) == utc.ToUnixSeconds());
+        // 시계를 되돌리는 시간대에는 같은 달력 칸이 두 번 있다. 여름 시간 여부를 둘 다 넣어 보고,
+        // mktime이 칸을 고치지 않은 쪽(실제로 있는 시각)만 센다.
+        bool matched = false;
+        for (int summer = 0; summer < 2; ++summer) {
+            tm fields{};
+            fields.tm_year = year - 1900;
+            fields.tm_mon = month - 1;
+            fields.tm_mday = day;
+            fields.tm_hour = local.Value().Hour();
+            fields.tm_min = local.Value().Minute();
+            fields.tm_sec = local.Value().Second();
+            fields.tm_isdst = summer;
+            const time_t back = mktime(&fields);
+            matched = matched || (back == when && fields.tm_isdst == summer &&
+                                  fields.tm_hour == local.Value().Hour());
+        }
+
+        CHECK(matched);
     }
 }
 

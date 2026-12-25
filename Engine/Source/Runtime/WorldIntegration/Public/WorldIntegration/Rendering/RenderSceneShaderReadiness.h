@@ -4,14 +4,16 @@
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderData/RenderMaterialDesc.h>
 
-// 장면 연결이 엔진 기본 머티리얼의 셰이더 묶음을 기다리는 판정이다(Docs/Design/MaterialSystem
-// 11.6절 MDS-3 세부 장면 연결, MRD19 3, MDS6). 원천 실행(공급자 Project 집합)에서는 기본 머티리얼
-// 자원이 Ready여도 그 셰이더 묶음이 아직 컴파일 중일 수 있다 — 렌더 lane이 채택해 게시한 묶음
-// 목록(EngineShaderHost::ProjectBundles)에 기본 묶음이 들어올 때까지 장면 packet을 만들지 않는다.
+// 머티리얼 하나의 셰이더 묶음이 렌더 lane에 왔는지 보는 판정이다. 장면 연결이 엔진 기본 머티리얼과
+// 다시 저장한 머티리얼의 새 판(Docs/Design/RocksStrata 49.4절)을 기다리는 데
+// 쓴다(Docs/Design/MaterialSystem 11.6절 MDS-3 세부 장면 연결, MRD19 3, MDS6). 원천 실행(공급자
+// Project 집합)에서는 기본 머티리얼 자원이 Ready여도 그 셰이더 묶음이 아직 컴파일 중일 수 있다 —
+// 렌더 lane이 채택해 게시한 묶음 목록(EngineShaderHost::ProjectBundles)에 기본 묶음이 들어올 때까지
+// 장면 packet을 만들지 않는다.
 //
 // 사용 예(RenderSceneConnection::IsReady·Update):
 //   const RenderSceneShaderReadiness readiness =
-//       JudgeRenderSceneShaderReadiness(shaderHost, info.desc);
+//       JudgeMaterialShaderReadiness(shaderHost, info.desc);
 //   if (readiness == RenderSceneShaderReadiness::Waiting) { return false; }
 //
 // 스레드: 어느 스레드에서나 부른다(게시는 자기 잠금을 잡는다).
@@ -44,10 +46,10 @@ constexpr bool IsRenderSceneShaderFatal(RenderSceneShaderReadiness readiness) no
            readiness == RenderSceneShaderReadiness::NoArtifact;
 }
 
-// 판정한다. host가 null이면 NotSource다. defaultDesc는 엔진 기본 머티리얼 자원이 Ready일 때의
-// desc이고 아니면 null이다(Waiting 또는 NotSource만 나온다). artifact는 게시 형식·품질 None으로
+// 판정한다. host가 null이면 NotSource다. desc는 그 머티리얼 자원이 Ready일 때의 값이고 아니면
+// null이다(Waiting 또는 NotSource만 나온다). artifact는 게시 형식·품질 None으로
 // 고른다(SelectMaterialArtifact — 렌더러와 같은 규칙).
-ROCKS_WORLDINTEGRATION_API RenderSceneShaderReadiness JudgeRenderSceneShaderReadiness(
-    const render::EngineShaderHost* host, const render::RenderMaterialDesc* defaultDesc) noexcept;
+ROCKS_WORLDINTEGRATION_API RenderSceneShaderReadiness JudgeMaterialShaderReadiness(
+    const render::EngineShaderHost* host, const render::RenderMaterialDesc* desc) noexcept;
 
 } // namespace rocks
