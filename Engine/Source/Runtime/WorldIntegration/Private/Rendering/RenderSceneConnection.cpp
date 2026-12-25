@@ -1066,10 +1066,9 @@ RenderSceneShaderReadiness RenderSceneConnection::ShaderReadiness() const noexce
 }
 
 RenderSceneShaderReadiness
-RenderSceneConnection::ShaderReadinessOf(const AssetId& material) const noexcept {
+RenderSceneConnection::ShaderReadinessOf(const SceneMaterialRef& material) const noexcept {
     MaterialRenderInfo info;
-    const bool ready =
-        resources_.FindMaterial(material, info) && info.state == MaterialRenderState::Ready;
+    const bool ready = FindMaterial(material, info) && info.state == MaterialRenderState::Ready;
     return JudgeMaterialShaderReadiness(shaderHost_, ready ? info.desc : nullptr);
 }
 

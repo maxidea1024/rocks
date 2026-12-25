@@ -129,9 +129,10 @@ public:
     // NotSource).
     RenderSceneShaderReadiness ShaderReadiness() const noexcept;
 
-    // material의 셰이더 묶음 판정이다(같은 규칙). 자원이 아직 준비되지 않은 머티리얼은 기본
-    // 묶음처럼 Waiting이다. 그림에 기본 머티리얼이 대신 그려졌는지 가리는 도구(에셋 썸네일)가 쓴다.
-    RenderSceneShaderReadiness ShaderReadinessOf(const AssetId& material) const noexcept;
+    // material(에셋이나 런타임 머티리얼)의 셰이더 묶음 판정이다(같은 규칙). 자원이 아직 준비되지
+    // 않은 머티리얼은 기본 묶음처럼 Waiting이다. 그림에 기본 머티리얼이 대신 그려졌는지 가리는
+    // 도구(에셋 썸네일)와, 머티리얼을 바꾸는 컴포넌트가 새 셰이더를 기다릴 때 쓴다.
+    RenderSceneShaderReadiness ShaderReadinessOf(const SceneMaterialRef& material) const noexcept;
 
     // 쓰이는 머티리얼 가운데 자원은 준비됐지만 셰이더 묶음을 아직 기다리는 것이 있는가다. 그동안
     // 렌더러는 그 머티리얼을 엔진 기본 머티리얼로 그린다(MaterialSystem 11.6절 MDS7). 거짓이 된 뒤
