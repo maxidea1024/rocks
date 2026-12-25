@@ -535,6 +535,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AbilityRestore::finished",
+      "id": "0219f2286d8443edacf2e9ed82c174ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AbilityRestoreReport::clampedAttributes",
       "id": "6542fbfeae394a3fac999cf58bcd2a6f",
       "aliases": [],
@@ -1181,6 +1188,13 @@
       "kind": "field",
       "name": "rocks::AbilityScriptGrant::sourceObject",
       "id": "6a83f1c3b76e48c881df7eab2d75af06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AbilityStateData::data",
+      "id": "2896510a9dda46258c6ecf300fa2a457",
       "aliases": [],
       "retired": false
     },
@@ -3356,6 +3370,34 @@
     },
     {
       "kind": "function",
+      "name": "rocks::AbilityRestore::HasSucceeded",
+      "id": "59488c14ed2f4996b689047d1acfe394",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityRestore::IsClean",
+      "id": "eadc0b23af304f649516d249e23cd139",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityRestore::IsFinished",
+      "id": "dbc79ae6da8744c8a2b74d43f8620cdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilityRestore::Report",
+      "id": "965e934f390b442ea217c3c41b660691",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::AbilityScriptObject::IsUsable",
       "id": "429dab680f5746759ab768545b49bbae",
       "aliases": [],
@@ -3876,6 +3918,20 @@
       "kind": "function",
       "name": "rocks::AbilitySystemComponent::ScriptRemoveLooseTag",
       "id": "a0872640f74342508b1b272ed2b842dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilitySystemComponent::ScriptRestoreState",
+      "id": "0af51a1d75634bb9a94841c7e6da1d29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::AbilitySystemComponent::ScriptSaveState",
+      "id": "6d47db022cad489fb308a1d8a5ebf61a",
       "aliases": [],
       "retired": false
     },
@@ -4952,6 +5008,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AbilityRestore",
+      "id": "62d99b74a20d46059f9ed5dc790dff75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AbilityRestoreReport",
       "id": "746b0ee8f3ad4659adbb40df2a09331a",
       "aliases": [],
@@ -5059,6 +5122,13 @@
       "kind": "type",
       "name": "rocks::AbilityScriptObject",
       "id": "b9d81f876dd94bc4ac17715def76a01a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AbilityStateData",
+      "id": "eec95695e94a4bbfbe8980d908b509df",
       "aliases": [],
       "retired": false
     },

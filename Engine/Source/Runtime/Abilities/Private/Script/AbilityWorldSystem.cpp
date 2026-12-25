@@ -1,4 +1,5 @@
 #include "AbilityObjectKeeper.h"
+#include "AbilityRestoreBoard.h"
 #include "AbilityScriptLog.h"
 #include "AbilityScriptValues.h"
 #include "AbilitySystemScript.h"
@@ -33,12 +34,23 @@ Result<void> AbilityWorldSystem::OnBound() noexcept {
         return Result<void>::Failure(waits.Error());
     }
 
+    auto restores = SharedPtr<detail::AbilityRestoreBoard>::TryMake(*allocator_, *allocator_);
+    if (!restores) {
+        return Result<void>::Failure(restores.Error());
+    }
+
     keeper_ = Move(keeper.Value());
     waits_ = Move(waits.Value());
+    restores_ = Move(restores.Value());
     return Result<void>::Success();
 }
 
 void AbilityWorldSystem::OnReleased() noexcept {
+    if (restores_) {
+        restores_->Close();
+        restores_.Reset();
+    }
+
     // 끝나지 않은 기다리기도 쥐고 있다.
     if (waits_) {
         waits_->Close();
@@ -56,8 +68,11 @@ void AbilityWorldSystem::OnFrame() const noexcept {
     }
 
     keeper_->Step(world);
-    // 듣는 C++가 World를 끝낼 수 있다.
+    // 듣는 C++와 복구가 부른 게임 코드가 World를 끝낼 수 있다.
     const SharedPtr<detail::AbilityWaitBoard> waits = waits_;
+    const SharedPtr<detail::AbilityRestoreBoard> restores = restores_;
+    // 복구가 취소한 능력의 기다리기도 이번에 알린다.
+    restores->Step(world);
     waits->Send();
 }
 

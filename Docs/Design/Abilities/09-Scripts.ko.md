@@ -176,6 +176,7 @@ class DashButton : ScriptableComponent {
 | 능력을 막고 취소하기 | `CancelAbility(ability): int32`, `CancelAbilities(with, without): int32`, `BlockAbilities(tags)`, `UnblockAbilities(tags)`, `AreAbilitiesBlocked(tags)`, `SetActivationInhibited(inhibited)`, `IsActivationInhibited()`: `bool` |
 | 입력과 확인 | `PressInput(tag)`, `ReleaseInput(tag)`, `BlockInput(tag)`, `UnblockInput(tag)`, `IsInputBlocked(tag)`, `SetAbilityInputTag(ability, tag)`, `BindPlayerInput(pawn)`, `UnbindInput()`: `bool`, `AbilityInputTag(ability): Tag?`, `Confirm(): int32`, `CancelTargeting(): int32` |
 | 연출 | `MakeCue(): AbilityScriptCue`, `ExecuteCue(tag): bool`, `ExecuteCueWith(tag, cue): bool`, `AddCue(tag): AbilityCueHandle?`, `AddCueWith(tag, cue): AbilityCueHandle?`, `RemoveCue(cue): bool` |
+| 저장(10.3절) | `SaveState(): AbilityStateData`, `RestoreState(state): AbilityRestore?`, `SavesWithWorld` |
 
 - `AttributeWithTags`는 태그 조건이 있는 변경까지 넣어 센 값이다(UE `EvaluateAttributeValueWithTags`). 예: 언데드를 때릴 때의 공격력. `EffectDuration`은 처음부터 끝까지의 시간, `EffectMagnitude`는 효과가 그 수치를 바꾸는 크기다(UE `GetActiveGameplayEffectTotalDuration`, `GetGameplayEffectMagnitude`). 셋은 C++ 컴포넌트에도 더한다.
 - 스크립트 안에서 시작시킨 능력이 그 진입이 끝난 뒤로 미뤄지면 `Deferred`다(9.1절). 그래서 `ActivateAbility`는 참과 거짓이 아니라 `AbilityActivationOutcome`을 준다. 거절된 까닭은 `AbilityFailed`로 오고, 묻기만 하려면 `CanActivate`다. 막는 것이 없으면 `None`이다. 물어보지 못한 오류면 Warning 뒤 `Rejected`다.

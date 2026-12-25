@@ -1,3 +1,4 @@
+#include "../Private/Script/AbilityStateText.h"
 #include "AbilitySaveTestSupport.h"
 
 #include <Abilities/AbilityEffectEvent.h>
@@ -9,6 +10,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Core/Text/String.h>
 #include <Gameplay/GameplayTypes.h>
 #include <Platform/PlatformMath.h>
 #include <Tags/Tests/TagsTestSupport.h>
@@ -130,6 +132,17 @@ TEST(AbilitySave_WritesEveryPart) {
     // 저장은 게임을 바꾸지 않는다.
     CHECK(scene.LooksSaved(scene.owner) && Same(saved, scene.Save(scene.owner)));
     CHECK(logs.Took(0));
+}
+
+// 스크립트가 갖고 다니는 글에도 모든 것이 든다.
+TEST(AbilitySave_TextKeepsEveryPart) {
+    RichScene scene;
+    const AbilitySaveState saved = scene.Save(scene.owner);
+    String text(scene.world.system);
+    REQUIRE(detail::AbilityStateText::Write(*scene.world.world, saved, text));
+    const auto read = detail::AbilityStateText::Read(*scene.world.world, text.View());
+    REQUIRE(read);
+    CHECK(Same(saved, read.Value()));
 }
 
 TEST(AbilitySave_RestoresWhatItSaved) {

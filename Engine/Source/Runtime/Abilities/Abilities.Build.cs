@@ -21,7 +21,8 @@ public sealed class Abilities : EngineModuleRules
     protected override string[] PublicDependencies => ["ObjectRuntime", "AssetRuntime", "Curves", "CurveAssets", "Tags", "World", "Gameplay", "GameplayTasks", "InputActions", "ScriptWorld"];
 
     // EngineAssets: the asset manager the effects are read with (section 3.4).
+    // ObjectSerialization: turns the saved state into the text that scripts keep (section 10.3).
     // PropertyBinding: writes the parameters of an ability definition into the ability object (section 6.1).
     // WorldIntegration: the mesh components a placement preview copies (section 7.4).
-    protected override string[] PrivateDependencies => ["EngineAssets", "PropertyBinding", "WorldIntegration"];
+    protected override string[] PrivateDependencies => ["EngineAssets", "ObjectSerialization", "PropertyBinding", "WorldIntegration"];
 }

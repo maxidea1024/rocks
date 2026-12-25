@@ -26,6 +26,7 @@ class AttributeSet;
 
 namespace detail {
 class AbilityObjectKeeper;
+class AbilityRestoreBoard;
 class AbilityWaitBoard;
 struct AbilityObjectRecord;
 } // namespace detail
@@ -116,6 +117,11 @@ public:
         return waits_;
     }
 
+    // 이 World의 스크립트가 부른 복구다(10.3절). World를 놓았으면 null이다.
+    const SharedPtr<detail::AbilityRestoreBoard>& RestoreBoard() const noexcept {
+        return restores_;
+    }
+
 protected:
     Result<void> OnBound() noexcept override;
     void OnReleased() noexcept override;
@@ -128,6 +134,7 @@ private:
     // World에 묶인 동안만 있다.
     ROCKS_NATIVE() UniquePtr<detail::AbilityObjectKeeper> keeper_;
     ROCKS_NATIVE() SharedPtr<detail::AbilityWaitBoard> waits_;
+    ROCKS_NATIVE() SharedPtr<detail::AbilityRestoreBoard> restores_;
 };
 
 } // namespace rocks

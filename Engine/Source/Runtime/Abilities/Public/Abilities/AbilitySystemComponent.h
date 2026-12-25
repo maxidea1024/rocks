@@ -38,10 +38,12 @@
 #include <Abilities/Script/AbilityEffectSpecObject.h>
 #include <Abilities/Script/AbilityEventWatch.h>
 #include <Abilities/Script/AbilityPreload.h>
+#include <Abilities/Script/AbilityRestore.h>
 #include <Abilities/Script/AbilityScriptCue.h>
 #include <Abilities/Script/AbilityScriptEffectQuery.h>
 #include <Abilities/Script/AbilityScriptEvent.h>
 #include <Abilities/Script/AbilityScriptGrant.h>
+#include <Abilities/Script/AbilityStateData.h>
 #include <Abilities/Script/AttributeWatch.h>
 #include <Abilities/Script/TagWatch.h>
 #include <Abilities/StartingAbility.h>
@@ -831,6 +833,11 @@ public:
     ROCKS_FUNCTION(ScriptCallable, ScriptName = "Preload")
     WeakObjectRef<AbilityPreload>
     ScriptPreload(const SoftObjectRef<AbilityEffect>& effect) noexcept;
+
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SaveState")
+    AbilityStateData ScriptSaveState() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "RestoreState")
+    WeakObjectRef<AbilityRestore> ScriptRestoreState(const AbilityStateData& state) noexcept;
 
     ROCKS_FUNCTION(ScriptCallable, ScriptName = "MakeEffectSpec")
     WeakObjectRef<AbilityEffectSpecObject>

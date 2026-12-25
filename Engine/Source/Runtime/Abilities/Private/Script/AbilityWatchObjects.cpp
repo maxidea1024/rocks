@@ -1,8 +1,10 @@
-// Sparks가 듣는 객체들이다(Docs/Design/Abilities 9.4절). AbilityScriptWatches가 만들고 붙잡는다.
+// Sparks가 듣는 객체들이다(Docs/Design/Abilities 9.4절). AbilityScriptWatches와
+// AbilityRestoreBoard가 만들고 붙잡는다.
 #include "../AbilitySystemState.h"
 
 #include <Abilities/Script/AbilityEventWatch.h>
 #include <Abilities/Script/AbilityPreload.h>
+#include <Abilities/Script/AbilityRestore.h>
 #include <Abilities/Script/AttributeWatch.h>
 #include <Abilities/Script/TagWatch.h>
 
@@ -68,5 +70,12 @@ void AbilityPreload::Release() noexcept {
 
     state_.Reset();
 }
+
+// --- AbilityRestore ---
+
+AbilityRestore::AbilityRestore(Allocator& allocator) noexcept : finished(allocator) {
+}
+
+AbilityRestore::~AbilityRestore() noexcept = default;
 
 } // namespace rocks

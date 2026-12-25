@@ -128,7 +128,32 @@ const auto report = abilities.RestoreState(save.abilities, lease);
 
 ### Sparks(AB8c)
 
-`Restored`는 `EffectUpdated`로 온다(9.4절). `AbilitySaveState`를 Sparks의 `@save` 필드에 담을 수 있다. 안은 보이지 않는다. `AbilitySystemComponent`의 `SaveState()`와 `RestoreState(state)`를 부른다. `RestoreState`는 에셋을 읽어야 하므로 기다리는 함수다.
+```
+class HeroSave : SaveData {
+    @save var Powers: AbilityStateData;
+}
+
+// 저장한다.
+save.Powers = system.SaveState();
+
+// 불러온 뒤 복구한다.
+let restore = system.RestoreState(save.Powers) ?? return;
+await restore.Finished;
+if (!(restore?.IsClean() ?? false)) { ... }
+```
+
+| `AbilitySystemComponent`의 함수 | 내용 |
+|---|---|
+| `SaveState(): AbilityStateData` | 지금 상태다. 저장하지 못하면 Warning을 남기고 비었다 |
+| `RestoreState(state): AbilityRestore?` | 에셋을 읽고 복구한다. 결과를 듣는 객체를 준다. 메모리가 모자라거나 컴포넌트가 등록되기 전이면 Warning을 남기고 null이다 |
+
+- `AbilityStateData`는 `Data: string` 하나가 든 struct다. `@save` 필드, Actor의 필드, 함수 인자로 쓴다. 글은 `AbilitySaveState`를 필드 ID와 함께 적은 Record의 Base64다. 스크립트가 고치거나 읽을 것이 아니다. `AbilitySaveState`를 그대로 넘기지 않는 까닭은, struct가 스크립트를 지날 때 보이는 멤버만 옮겨지고 배열과 Guid는 사라지기 때문이다. 형식이 늘어난 뒤에도 옛 글을 읽는다. 없던 필드는 기본값이다.
+- `AbilityRestore`는 `Finished()` event와 `IsFinished()`, `HasSucceeded()`, `IsClean()`(저장한 그대로 복구했는지), `Report(): AbilityRestoreReport`다.
+- 복구는 부른 자리에서 하지 않는다. 에셋이 이미 있어도 다음 스크립트 단계에 한다. 능력 안에서 불러도 되고, 부른 다음 줄에서 `await`를 걸어도 `Finished`를 놓치지 않는다. 게임이 멈춘 동안에는 기다린다.
+- `Finished`는 한 번 온다. 다음은 성공하지 못하고 끝난 것이다: 빈 글(저장이 아직 없는 새 게임이다. Warning이 없다), 깨진 글이나 복구의 오류(Warning), 기다리는 동안 같은 컴포넌트에 `RestoreState`를 또 불렀거나 컴포넌트가 사라짐. 나중에 부른 것이 이긴다.
+- 객체는 `Finished`를 보낸 다음 프레임까지 산다. `await`에서 돌아온 스크립트가 그 단계에서 결과를 읽는다. World가 끝나면 `Finished`는 오지 않는다.
+- C++의 `RestoreState`는 스크립트가 기다리는 복구를 취소하지 않는다. 둘을 섞어 쓰면 나중에 끝나는 쪽이 남는다.
+- 효과마다의 `Restored`는 `EffectUpdated`로 온다(9.4절).
 
 ### 단계
 
@@ -136,7 +161,7 @@ const auto report = abilities.RestoreState(save.abilities, lease);
 |---|---|
 | AB8a | 저장 형식, `SaveState`, `PreloadState`, `RestoreState`, 에셋의 `savable`, 알림 `Restored` |
 | AB8b | `savesWithWorld`와 World 상태 저장의 접점 |
-| AB8c | Sparks |
+| AB8c | Sparks의 `SaveState`, `RestoreState`, `AbilityStateData`, `AbilityRestore` |
 
 ## 10.4 네트워크(AB9) — 권한과 방식
 
