@@ -211,6 +211,51 @@ TEST(TerrainTools_PatchRowsOfUnloadedLevels) {
     CHECK(CompareRows(patches).owner == TerrainMergeKind::None);
 }
 
+// 병합이 적은 행에 빠졌다는 마커만 더하면, 땅이 맞아도 한 번 병합해 마커를 지운다. 안 지우면
+// 쿠킹이 계속 거절된다.
+TEST(TerrainTools_PatchRowsClearTheMissingMarker) {
+    PatchScene patches;
+    REQUIRE(patches.ready);
+    REQUIRE(!patches.Add(PatchPlan{}).IsNull());
+    patches.Process(RowBoth);
+    Array<TerrainAppliedPatch> rows = RowsOf(patches, patches.scene.component);
+    REQUIRE(rows.Size() == 1 && !rows[0].missing);
+    const TerrainAppliedPatch wanted = rows[0];
+    rows[0].missing = true;
+    SetRows(patches, patches.scene.component, rows.View());
+    const RowDifference difference = CompareRows(patches);
+    CHECK(difference.owner == TerrainMergeKind::Heightmap);
+    CHECK(difference.region == TerrainMergeKind::None);
+    patches.Process(difference.owner);
+    rows = RowsOf(patches, patches.scene.component);
+    REQUIRE(rows.Size() == 1);
+    CHECK(!rows[0].missing && rows[0].IsSamePatch(wanted));
+    CHECK(rows[0].heightState == wanted.heightState);
+    CHECK(CompareRows(patches).owner == TerrainMergeKind::None);
+}
+
+// 로드되지 않은 레벨의 패치가 있는 지형의 Collapse All은 그 레벨을 알린다.
+TEST(TerrainTools_CollapseAllWarnsOfUnloadedPatches) {
+    PatchScene patches;
+    REQUIRE(patches.ready);
+    patches.Process(RowBoth);
+    TerrainAppliedPatch away;
+    away.key = Guid{72, 1};
+    away.layer = patches.layer;
+    away.level = RowUnloadedLevel;
+    away.heightState.bytes[0] = 1;
+    for (const ObjectHandle component : {patches.scene.component, patches.scene.regionComponent}) {
+        SetRows(patches, component, Span<const TerrainAppliedPatch>(&away, 1));
+    }
+
+    const usize warnings = patches.scene.logs.ToolWarnings();
+    OpsPaintTable paintLayers;
+    TerrainDiscardChangeSink sink;
+    REQUIRE(
+        CollapseAllTerrainEditLayers(patches.GetWorld(), patches.scene.owner, paintLayers, sink));
+    CHECK(patches.scene.logs.ToolWarnings() == warnings + 1);
+}
+
 // 패치 layer를 지우면 그 layer가 바꾼 component만 다시 병합하고 앞 모양으로 돌아간다.
 TEST(TerrainTools_PatchLayerDeleteMergesTouched) {
     PatchScene patches;

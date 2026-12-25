@@ -33,11 +33,12 @@ public:
     PatchChangeItems(const PatchChangeItems&) = delete;
     PatchChangeItems& operator=(const PatchChangeItems&) = delete;
 
-    // T가 스스로 선언한 필드 name을 더한다. 생성 스키마에 없으면 거짓이다.
+    // T의 필드를 도구 이름 name으로 찾아 더한다. 생성 스키마에 없으면 거짓이다.
     template <class T>
     bool Add(StringView name) noexcept {
         for (const FieldSchema& field : GeneratedType<T>::Schema().fields) {
-            if (StringView(field.name.Data(), field.name.Size()) == name) {
+            const Span<const char> known = EffectiveToolName(field);
+            if (StringView(known.Data(), known.Size()) == name) {
                 steps_[count_] = PathStep{field.id};
                 items_[count_] = EditItem{PropertyPath{Span<const PathStep>(&steps_[count_], 1)},
                                           EditChangeKind::Committed};

@@ -36,6 +36,24 @@ void TerrainEditorPatchWatch::Clear() noexcept {
     hasFailed_ = false;
 }
 
+template <class Visit>
+void TerrainEditorPatchWatch::ForEachLoadedLevel(Visit&& visit) const noexcept {
+    world_.ForEachLevel([&](ObjectHandle object) noexcept {
+        auto pending = world_.IsLevelPendingDestroy(object);
+        if (pending && pending.Value()) {
+            return;
+        }
+
+        Level level;
+        level.object = object;
+        if (auto asset = world_.GetLevelAsset(object)) {
+            level.asset = asset.Value();
+        }
+
+        visit(level);
+    });
+}
+
 TerrainEditorPatchWatch::Member
 TerrainEditorPatchWatch::ReadMember(TerrainWorldSubsystem& subsystem,
                                     const TerrainInfo& info) noexcept {
@@ -67,12 +85,9 @@ bool TerrainEditorPatchWatch::IsSettled(TerrainWorldSubsystem& subsystem) const 
 
     usize count = 0;
     bool isSame = true;
-    world_.ForEachLevel([&](ObjectHandle level) noexcept {
-        auto pending = world_.IsLevelPendingDestroy(level);
-        if (!pending || !pending.Value()) {
-            isSame = isSame && count < levels_.Size() && levels_[count] == level;
-            ++count;
-        }
+    ForEachLoadedLevel([&](const Level& level) noexcept {
+        isSame = isSame && count < levels_.Size() && levels_[count] == level;
+        ++count;
     });
     return isSame && count == levels_.Size();
 }
@@ -88,12 +103,7 @@ Result<void> TerrainEditorPatchWatch::Remember(TerrainWorldSubsystem& subsystem)
     }
 
     ErrorCode failure = ErrorCode::None;
-    world_.ForEachLevel([&](ObjectHandle level) noexcept {
-        auto pending = world_.IsLevelPendingDestroy(level);
-        if (pending && pending.Value()) {
-            return;
-        }
-
+    ForEachLoadedLevel([&](const Level& level) noexcept {
         if (auto added = levels_.TryPushBack(level); !added) {
             failure = added.Error();
         }

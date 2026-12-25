@@ -216,6 +216,33 @@ TEST(TerrainTools_CirclePatchIgnored) {
     CHECK(isIgnored());
 }
 
+// 크기가 유한하지 않은 패치는 알리고 뺀다. 다른 패치는 그대로 병합된다.
+TEST(TerrainTools_CirclePatchNotFinite) {
+    PatchScene patches;
+    REQUIRE(patches.ready);
+    REQUIRE(!patches.Add(PatchPlan{}).IsNull());
+    Array<uint16> wanted(TerrainAllocator());
+    Array<uint16> merged(TerrainAllocator());
+    Array<uint8> holes(TerrainAllocator());
+    patches.Merge(wanted, holes);
+    const ObjectHandle broken = patches.Add(PatchPlan{.center = Vec2d(40.0, 40.0)});
+    REQUIRE(!broken.IsNull());
+    CHECK(patches.GetWorld().With<TerrainCircleHeightPatch>(
+        broken, [](TerrainCircleHeightPatch& patch) noexcept {
+            Transform placed = patch.RelativeTransform();
+            // 반지름과 곱하면 double의 범위를 넘는다.
+            placed.scale = Vec3d(1.0e300, 1.0, 1.0);
+            CHECK(patch.SetRadius(1.0e30f));
+            CHECK(patch.SetRelativeTransform(placed));
+        }));
+    const usize warnings = patches.scene.logs.ToolWarnings();
+    CHECK(patches.Collected() == 1);
+    CHECK(patches.scene.logs.ToolWarnings() == warnings + 1);
+    patches.Merge(merged, holes);
+    CHECK(OpsSameHeights(wanted, merged));
+    CHECK(patches.scene.logs.ToolErrors() == 0);
+}
+
 // editVisibility면 원 안에만 구멍을 내고 높이와 다른 칠 layer는 그대로다. 구멍의 세기는 layer의
 // weight alpha를 따른다.
 TEST(TerrainTools_CirclePatchVisibility) {

@@ -297,6 +297,35 @@ TEST(TerrainTools_PatchPlacementPriorities) {
     CHECK(bindings.scene.logs.ToolWarnings() == 0 && bindings.scene.logs.ToolErrors() == 0);
 }
 
+// 복사본도 붙을 곳이 없으면 새로 붙인다. 크기와 자리는 원본 그대로다.
+TEST(TerrainTools_PatchPlacementBindsCopies) {
+    BindingScene bindings;
+    REQUIRE(bindings.scene.ready);
+    const Vec3d location(10.0, 20.0, 30.0);
+    const ObjectHandle copies[] = {bindings.Add(location), bindings.Add(location)};
+    bindings.Assign(copies[1], bindings.scene.owner, Guid{73, 1});
+    for (const ObjectHandle copy : copies) {
+        bindings.Change(copy, [](TerrainCircleHeightPatch& value) noexcept {
+            CHECK(value.SetRadius(123.0f));
+            CHECK(value.MarkPlaced());
+        });
+    }
+
+    CHECK(bindings.Problem(copies[0]) == TerrainPatchProblem::Unbound);
+    CHECK(bindings.Problem(copies[1]) == TerrainPatchProblem::LayerMissing);
+    CHECK(bindings.Place(copies) == 2);
+    for (const ObjectHandle copy : copies) {
+        CHECK(bindings.Problem(copy) == TerrainPatchProblem::None);
+        CHECK(bindings.TerrainOf(copy) == bindings.scene.owner);
+        bindings.Change(copy, [&](TerrainCircleHeightPatch& value) noexcept {
+            CHECK(value.Radius() == 123.0f);
+            CHECK(value.WorldLocation() == location);
+        });
+    }
+
+    CHECK(bindings.scene.logs.ToolWarnings() == 0 && bindings.scene.logs.ToolErrors() == 0);
+}
+
 // 원 패치는 소유 Actor의 바닥 가운데로 가고 그 경계를 덮는다. 경계가 없으면 기본값 그대로다.
 TEST(TerrainTools_PatchPlacementFitsTheActor) {
     BindingScene bindings;

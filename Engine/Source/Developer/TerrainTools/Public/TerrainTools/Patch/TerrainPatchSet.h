@@ -48,9 +48,10 @@ public:
     TerrainPatchSet& operator=(const TerrainPatchSet&) = delete;
 
     // info의 지형에 붙은 유효한 패치를 (우선순위, 키) 순서로 모은다: 켜져 있고, terrain이 그 지형의
-    // 주인이고, editLayer가 그 지형의 TerrainPatchLayer인 것이다. 게임 스레드에서 부른다. 실패:
+    // 주인이고, editLayer가 그 지형의 TerrainPatchLayer인 것이다. 값이 유한하지 않은 패치는
+    // Warning을 남기고 뺀다(하나가 지형 전체의 병합을 막지 않는다). 게임 스레드에서 부른다. 실패:
     // - 지형 색인, 지형의 주인이나 자리가 없으면 NotFound
-    // - 지형의 scale이 0이거나 패치의 값이 유한하지 않으면 InvalidArgument(Error 로그)
+    // - 지형의 scale이 0이면 InvalidArgument(Error 로그)
     // - 객체를 빌리지 못하면 그 오류, 할당 실패는 OutOfMemory
     static Result<TerrainPatchSet> Collect(World& world, const TerrainInfo& info) noexcept;
 
@@ -98,6 +99,12 @@ public:
     Result<void> UpdateRows(IntVec2 component, ObjectHandle componentLevel, TerrainMergeKind merged,
                             Array<TerrainAppliedPatch>& rows,
                             Array<AssetId>& missingLevels) const noexcept;
+
+    // rows에 적힌 패치 가운데 로드되지 않은 레벨의 것이 있으면 그 레벨을 levels에 더한다(이미
+    // 있으면 더하지 않는다). edit layer나 지형을 새로 만드는 조작이, 옮기지 못한 패치를 알리는 데
+    // 쓴다. 실패는 할당 오류다.
+    Result<void> AppendUnloadedLevels(Span<const TerrainAppliedPatch> rows,
+                                      Array<AssetId>& levels) const noexcept;
 
 private:
     // 로드된 레벨 하나다.

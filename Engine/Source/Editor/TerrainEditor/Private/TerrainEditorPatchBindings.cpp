@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainEditorLog.h"
+#include "TerrainEditorModifiedProxies.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
@@ -233,6 +234,8 @@ Result<usize> TerrainEditorPatchBindings::ForgetMissing() noexcept {
         first = first == ErrorCode::None ? forgotten.Error() : first;
     }
 
+    // undo가 없으므로 표시하지 않으면 저장할 것이 없는 레벨로 보여 지운 것이 사라진다.
+    MarkModifiedTerrainProxies(world_, history_);
     Log::Info(LogTerrainEditor,
               "Removed {Count} record(s) of terrain patches in levels that are not loaded", total);
     return first == ErrorCode::None ? ForgetResult::Success(total) : ForgetResult::Failure(first);

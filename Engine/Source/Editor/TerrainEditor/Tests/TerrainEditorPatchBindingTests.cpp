@@ -83,7 +83,7 @@ struct PatchBindingScene {
     }
 
     EditorScene editor;
-    OpsNoPaintLayers paint;
+    OpsPaintTable paint;
     TerrainEditorMerge merge;
     Array<uint16> base{TerrainAllocator()};
     bool ready = false;

@@ -55,6 +55,12 @@ bool TakePatchStates(TerrainMergeKind merged, const TerrainAppliedPatch& source,
     return cleared;
 }
 
+// 행에 상태가 있는 종류다. 비었으면 높이다: 행을 지우려면 병합이 한 번 돌아야 한다.
+TerrainMergeKind PatchRowKinds(const TerrainAppliedPatch& row) noexcept {
+    const TerrainMergeKind kinds = DifferentPatchKinds(row, TerrainAppliedPatch{});
+    return kinds != TerrainMergeKind::None ? kinds : TerrainMergeKind::Heightmap;
+}
+
 } // namespace
 
 TerrainAppliedPatch TerrainPatchSet::MakeRow(const TerrainPatch& patch,
@@ -63,7 +69,8 @@ TerrainAppliedPatch TerrainPatchSet::MakeRow(const TerrainPatch& patch,
     row.key = patch.key;
     row.layer = patch.layer;
     // 같은 레벨이면 비워 둔다: 레벨을 처음 저장하거나 다른 이름으로 저장하거나 레벨 인스턴스로
-    // 넣어도 행이 그대로 맞는다.
+    // 넣어도 행이 그대로 맞는다. 저장한 적 없는 다른 레벨의 패치도 0으로 적힌다: 저장하지 않고
+    // 닫으면 다음에 열 때 없어진 패치가 되는 것이 맞다. 저장하면 id가 생겨 행이 달라진다.
     if (patch.levelObject != componentLevel) {
         row.level = patch.level;
         row.levelInstance = patch.levelInstance;
@@ -120,7 +127,11 @@ TerrainMergeKind TerrainPatchSet::CompareRows(IntVec2 component, ObjectHandle co
 
         const TerrainAppliedPatch wanted = MakeRow(patch, componentLevel);
         const TerrainAppliedPatch* const row = FindAppliedPatch(rows, wanted);
-        kinds = kinds | DifferentPatchKinds(wanted, row != nullptr ? *row : TerrainAppliedPatch{});
+        const TerrainMergeKind different =
+            DifferentPatchKinds(wanted, row != nullptr ? *row : TerrainAppliedPatch{});
+        // 빠졌던 패치가 돌아왔다. 상태가 같아도 병합해야 빠졌다는 마커가 지워진다.
+        const bool isBack = row != nullptr && row->missing && different == TerrainMergeKind::None;
+        kinds = kinds | (isBack ? PatchRowKinds(wanted) : different);
     }
 
     for (const TerrainAppliedPatch& row : rows) {
@@ -128,9 +139,7 @@ TerrainMergeKind TerrainPatchSet::CompareRows(IntVec2 component, ObjectHandle co
             continue;
         }
 
-        const TerrainMergeKind applied = DifferentPatchKinds(row, TerrainAppliedPatch{});
-        // 빠진 채 병합한 패치가 정말 없어졌다. 땅은 맞지만 행을 지우려면 병합이 한 번 돌아야 한다.
-        kinds = kinds | (applied != TerrainMergeKind::None ? applied : TerrainMergeKind::Heightmap);
+        kinds = kinds | PatchRowKinds(row);
     }
 
     return kinds;
@@ -189,6 +198,21 @@ Result<void> TerrainPatchSet::UpdateRows(IntVec2 component, ObjectHandle compone
 
     updated.Sort(&TerrainAppliedPatch::Less);
     rows = Move(updated);
+    return Result<void>::Success();
+}
+
+Result<void> TerrainPatchSet::AppendUnloadedLevels(Span<const TerrainAppliedPatch> rows,
+                                                   Array<AssetId>& levels) const noexcept {
+    for (const TerrainAppliedPatch& row : rows) {
+        if (IsRemoved(row) || levels.Contains(row.level)) {
+            continue;
+        }
+
+        if (auto added = levels.TryPushBack(row.level); !added) {
+            return added;
+        }
+    }
+
     return Result<void>::Success();
 }
 

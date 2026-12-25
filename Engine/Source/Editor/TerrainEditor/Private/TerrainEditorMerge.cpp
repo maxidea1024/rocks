@@ -4,6 +4,7 @@
 
 #include "TerrainEditorLayerUse.h"
 #include "TerrainEditorLog.h"
+#include "TerrainEditorModifiedProxies.h"
 
 #include <Base/Guid.h>
 #include <Collision/BodyMaterial.h>
@@ -1963,38 +1964,8 @@ Result<ObjectHandle> TerrainEditorMerge::AddOpenedCollisionPair(const TerrainInf
 }
 
 void TerrainEditorMerge::MarkModifiedProxies() noexcept {
-    if (observers_ == nullptr || !history_.HasPackageTracker()) {
-        return;
-    }
-
-    auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
-    if (subsystem == nullptr) {
-        return;
-    }
-
-    bool cleared = false;
-    for (usize index = 0; index < subsystem->InfoCount(); ++index) {
-        const TerrainInfo& info = subsystem->InfoAt(index);
-        if (info.ModifiedProxyCount() == 0) {
-            continue;
-        }
-
-        // 열린 Transaction 안의 MarkPackages는 그 Transaction에 기록 밖 변경 마커를 켠다.
-        if (history_.IsOpen()) {
-            Log::Debug(LogTerrainEditor,
-                       "Terrain proxies adjusted at registration are marked modified after the "
-                       "open transaction ends");
-            return;
-        }
-
-        history_.MarkPackages(info.ModifiedProxies());
-        // 방금 읽은 색인이라 지형이 있다.
-        (void)subsystem->ClearModifiedProxies(info.TerrainGuid());
-        cleared = true;
-    }
-
-    if (cleared) {
-        history_.NoteUnrecorded();
+    if (observers_ != nullptr) {
+        MarkModifiedTerrainProxies(world_, history_);
     }
 }
 

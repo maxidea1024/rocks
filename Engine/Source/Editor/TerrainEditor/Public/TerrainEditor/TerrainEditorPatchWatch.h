@@ -10,6 +10,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
 #include <Core/Result.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/TerrainAllocator.h>
 
@@ -62,6 +63,18 @@ private:
         Transform frame;
     };
 
+    // 로드된 레벨 하나다. 다른 이름으로 저장하면 asset만 바뀐다.
+    struct Level {
+        bool operator==(const Level& other) const noexcept = default;
+
+        ObjectHandle object{};
+        AssetId asset;
+    };
+
+    // 로드된 레벨을 차례로 준다. 없애는 중인 레벨은 뺀다.
+    template <class Visit>
+    void ForEachLoadedLevel(Visit&& visit) const noexcept;
+
     static Member ReadMember(TerrainWorldSubsystem& subsystem, const TerrainInfo& info) noexcept;
 
     // 마지막 Check 뒤로 바뀐 것이 없는지다.
@@ -77,7 +90,7 @@ private:
 
     World& world_;
     Array<Member> members_{TerrainAllocator()};
-    Array<ObjectHandle> levels_{TerrainAllocator()};
+    Array<Level> levels_{TerrainAllocator()};
     uint64 patchSerial_ = 0;
     bool hasChecked_ = false;
     // 앞의 견주기에서 실패한 지형이 있다.

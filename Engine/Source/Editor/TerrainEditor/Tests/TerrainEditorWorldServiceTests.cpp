@@ -40,6 +40,7 @@
 #include <Terrain/Components/TerrainCollisionData.h>
 #include <Terrain/Components/TerrainCollisionDataFormat.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Edit/TerrainAppliedPatch.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Edit/TerrainEditDataFormat.h>
 #include <Terrain/Layers/TerrainLayerBlendMethod.generated.h>
@@ -56,6 +57,7 @@
 #include <TerrainEditor/TerrainEditorLayerColors.h>
 #include <TerrainEditor/TerrainEditorLayerHardness.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
+#include <TerrainEditor/TerrainEditorPatchBindings.h>
 #include <TerrainEditor/TerrainEditorPaintLayers.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainTools/Display/TerrainDisplayMaterials.h>
@@ -868,6 +870,42 @@ TEST(TerrainEditor_ModifiedProxiesAfterRedo) {
     CHECK(setup.ModifiedProxies() == 0u && setup.LevelDirty());
     CHECK(setup.BackendWarnings() == warningsBefore);
     CHECK(setup.EditorWarnings() == 0);
+    CHECK(setup.EditorErrors() == 0);
+}
+
+// 빠진 패치의 기록을 지우면 undo가 없으므로 레벨이 저장할 것으로 표시된다.
+TEST(TerrainEditor_ForgettingPatchesMarksTheLevel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, false));
+    REQUIRE(setup.Register());
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(false));
+    World& world = setup.GetWorld();
+    setup.services.Tick();
+    CHECK(world.With<TerrainComponent>(
+        setup.spawned.component, [](TerrainComponent& component) noexcept {
+            TerrainAppliedPatch missing;
+            missing.key = Guid{91, 1};
+            missing.layer = Guid{92, 1};
+            missing.level = AssetId{Guid{93, 1}};
+            missing.missing = true;
+            CHECK(component.EditData()->merged.patches.TryPushBack(missing));
+        }));
+    REQUIRE(setup.level.SaveSettled());
+    CHECK(!setup.LevelDirty());
+    TerrainEditorMerge* const merge = setup.service.Find(world);
+    REQUIRE(merge != nullptr);
+    auto forgotten = merge->PatchBindings().ForgetMissing();
+    REQUIRE(forgotten);
+    CHECK(forgotten.Value() == 1);
+    CHECK(setup.ModifiedProxies() == 0u && setup.LevelDirty());
+    CHECK(setup.History().UndoCount() == 0u);
+    REQUIRE(setup.level.SaveSettled());
+    forgotten = merge->PatchBindings().ForgetMissing();
+    CHECK(forgotten && forgotten.Value() == 0);
+    CHECK(!setup.LevelDirty());
     CHECK(setup.EditorErrors() == 0);
 }
 

@@ -5,6 +5,7 @@
 
 #include "../Edit/TerrainEditDataInternal.h"
 #include "../Patch/TerrainPatchInputs.h"
+#include "../Patch/TerrainUnloadedPatches.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainEditLayerOpsShared.h"
 #include "TerrainWorldMergeInputs.h"
@@ -865,6 +866,8 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
         (void)objects.TryPushBack(stack.layers[layerIndex]);
     }
 
+    // 이 레벨들의 패치는 남는 layer에 굽지 못한다.
+    Array<AssetId> unloadedLevels(TerrainAllocator());
     {
         auto opened = TerrainLayerOpsOpenEdit(world, stack, operation, sink);
         if (!opened) {
@@ -909,6 +912,11 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
         if (!patches) {
             return Result<void>::Failure(TerrainLayerOpsFailed(
                 stack.terrainGuid, operation, "read the terrain patches", patches.Error()));
+        }
+
+        if (auto listed = ListUnloadedPatchLevels(edit, unloadedLevels); !listed) {
+            return Result<void>::Failure(TerrainLayerOpsFailed(
+                stack.terrainGuid, operation, "read the terrain patches", listed.Error()));
         }
 
         TerrainLayerOpsCollapseScratch scratch(patches.Value());
@@ -1024,6 +1032,7 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
         return destroyed;
     }
 
+    WarnUnloadedPatchLevels(stack.terrainGuid, "collapsed", unloadedLevels.View());
     return TerrainLayerOpsRequestMerge(world, stack, operation,
                                        TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap);
 }

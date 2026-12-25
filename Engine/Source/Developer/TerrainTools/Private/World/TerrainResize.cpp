@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Edit/TerrainObjectFields.h"
+#include "../Patch/TerrainUnloadedPatches.h"
 #include "../Spline/TerrainSplineCopy.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainComponentPlacer.h"
@@ -393,6 +394,8 @@ Result<ObjectHandle> ResizeTerrain(World& world, const Guid& terrainGuid,
         }
     }
 
+    // 이 레벨들의 패치는 새 지형으로 옮길 수 없다.
+    Array<AssetId> unloadedLevels(TerrainAllocator());
     {
         // component를 빌린 동안에는 World를 바꿀 수 없어, 읽기를 끝내고 놓는다.
         auto edit = TerrainWorldEdit::Open(world, terrainGuid, sink);
@@ -411,6 +414,11 @@ Result<ObjectHandle> ResizeTerrain(World& world, const Guid& terrainGuid,
         if (auto collected = ResizeCollect(edit.Value(), source.Value(), stack, resized);
             !collected) {
             return ResizeResult::Failure(collected.Error());
+        }
+
+        if (auto listed = ListUnloadedPatchLevels(edit.Value(), unloadedLevels); !listed) {
+            return ResizeResult::Failure(
+                ResizeFailed(terrainGuid, "read its terrain patches", listed.Error()));
         }
     }
 
@@ -442,6 +450,13 @@ Result<ObjectHandle> ResizeTerrain(World& world, const Guid& terrainGuid,
 
     const auto undo = [&](StringView what, ErrorCode cause) noexcept {
         const ErrorCode error = ResizeFailed(terrainGuid, what, cause);
+        // 이미 옮긴 패치를 돌려놓는다. 새 지형이 있는 동안에만 참조가 풀린다.
+        if (auto rebound = TerrainPatchBinding::Rebind(
+                world, spawned.Value(), resized.layerGuids.View(), oldOwner, stack.guids.View());
+            !rebound) {
+            (void)ResizeFailed(terrainGuid, "move its patches back", rebound.Error());
+        }
+
         const TerrainInfo* made = subsystem->FindInfo(resized.terrainGuid);
         auto undone =
             made != nullptr ? TerrainDestroyActors(world, *made, sink) : Result<void>::Success();
@@ -481,6 +496,7 @@ Result<ObjectHandle> ResizeTerrain(World& world, const Guid& terrainGuid,
             ResizeFailed(resized.terrainGuid, "request its merge", requested.Error()));
     }
 
+    WarnUnloadedPatchLevels(resized.terrainGuid, "resized", unloadedLevels.View());
     return spawned;
 }
 

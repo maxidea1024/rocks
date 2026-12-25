@@ -77,10 +77,12 @@
 World를 읽어 순수한 값으로 굳힌 패치 목록이다. 만들고 나면 World를 보지 않아 작업 스레드에서 읽을 수 있다.
 
 ```cpp
-// World의 지형 하나에 붙은 유효한 패치를 모은다. images는 텍스처 패치의 값을 준다(TN15b에서 더하는
-// 인자다). 텍스처를 읽는 패치가 있는데 null이면 NotReady, 읽지 못하면 그 오류다.
-static Result<TerrainPatchSet> Collect(World& world, const TerrainInfo& info,
-                                       TerrainPatchImageSource* images) noexcept;
+// World의 지형 하나에 붙은 유효한 패치를 모은다. 텍스처는 풀지 않고 크기와 소스 해시만 묻는다.
+static Result<TerrainPatchSet> Collect(World& world, const TerrainInfo& info) noexcept;
+
+// layers의 패치 가운데 components에 닿는 것의 텍스처를 푼다. 읽지 못한 것은 Warning을 남기고, 그
+// 텍스처를 쓰는 FillHeights와 FillWeights가 그 오류를 돌려준다.
+Result<void> LoadImages(Span<const Guid> layers, Span<const IntVec2> components) noexcept;
 
 // layer의 패치 가운데 component에 닿는 것이다(순서대로).
 Result<void> Touching(const Guid& layer, IntVec2 component, Array<uint32>& out) const noexcept;
@@ -96,8 +98,8 @@ Result<bool> FillWeights(uint32 patch, const AssetId& paintLayer, float layerAlp
                          Span<uint16> alpha) const noexcept;
 ```
 
-- **텍스처 값.** `TerrainPatchImageSource::Find(id)`는 풀어 둔 `TerrainPatchImage`를 `SharedPtr<const>`로 준다: 크기, `float` channel 넷(sRGB 텍스처는 선형으로 푼 값, 없는 색 channel은 0, 없는 alpha는 1), native 높이를 위한 8 bit 원본 여부. set이 함께 쥐므로 병합하는 동안 에셋이 바뀌어도 값이 그대로다. 지형 편집 World 서비스가 구현해 `TerrainWorldSubsystem`에 등록하고, 에셋이 바뀌면 풀어 둔 것을 버린다.
-- **만드는 때.** 병합(`TerrainWorldMerge::Process`)이 처리할 지형에 보이는 패치 layer가 있을 때 만든다. 합성 읽기는 고른 layer 아래에 보이는 패치 layer가 있을 때만 만들고(`TerrainWorldEdit`가 첫 읽기에 만들어 끝까지 쓴다), `TerrainEditData::ReadCombinedHeights`는 인자로 받는다. 보이는 패치 layer가 있는데 인자가 null이면 `InvalidArgument`다. 도구는 `TerrainWorldEdit::ReadCombinedHeights`를 쓴다. 그래서 텍스처를 읽지 못해도 조각, 칠, layer 지우기 같은 다른 조작은 된다.
+- **텍스처 값.** `TerrainPatchImageSource`의 `Describe(id)`는 텍스처를 풀지 않고 크기와 상태 해시(소스 byte의 해시, 형식, 감마)를 준다. `Find(id, channel)`은 channel 하나를 푼 `TerrainPatchImage`를 `SharedPtr<const>`로 준다: 4096 × 4096 텍스처가 64 MB이고 RGBA를 다 풀면 256 MB다. sRGB 텍스처는 선형으로 푼 값이고, 회색 텍스처는 세 색 channel이 같고, 없는 alpha는 1이고, 유한하지 않은 값은 0이다. set이 함께 쥐므로 병합하는 동안 에셋이 바뀌어도 값이 그대로다. 지형 편집 World 서비스의 `TerrainEditorPatchImages`가 구현해 `TerrainWorldSubsystem::SetPatchImages`로 등록한다. 상태 해시가 바뀐 것은 다시 풀고, 쥔 것이 256 MB를 넘으면 오래 쓰지 않은 것부터 버린다. 등록한 것이 없으면 텍스처를 읽는 패치는 `NotReady`로 실패한다.
+- **만드는 때.** 병합(`TerrainWorldMerge::Process`)이 처리할 지형에 보이는 패치 layer가 있을 때 만들고, 예약된 component에 닿는 패치의 텍스처만 푼다. 합성 읽기는 고른 layer 아래에 보이는 패치 layer가 있을 때만 만들고(`TerrainWorldEdit`가 첫 읽기에 만들어 끝까지 쓴다), `TerrainEditData::ReadCombinedHeights`는 인자로 받는다. 보이는 패치 layer가 있는데 인자가 null이면 `InvalidArgument`다. 도구는 `TerrainWorldEdit::ReadCombinedHeights`를 쓴다. 그래서 텍스처를 읽지 못해도 조각, 칠, layer 지우기 같은 다른 조작은 된다.
 - **닿음.** 패치의 정점 사각형(감쇠 포함, 바깥쪽으로 올림)과 component의 정점 사각형이 겹치는지다.
 - 정점 (x, y)의 지형 좌표는 정수 그대로다. UE heightmap 화소 중심의 반 화소 옮김은 정점 좌표와 같은 자리다.
 
@@ -111,15 +113,17 @@ Result<bool> FillWeights(uint32 patch, const AssetId& paintLayer, float layerAlp
 
 **텍스처 패치.**
 
-- 패치 → world는 컴포넌트 변환에서 기울기를 지형의 것으로 바꾼 것이다(도는 것은 자기 yaw만). 사각형은 `unscaledCoverage`이고, 해상도 r인 텍스처의 끝 texel 중심이 사각형의 변에 놓인다(전체 폭 = coverage / (r − 1) · r).
+- 패치 → world는 컴포넌트 변환에서 기울기를 지형의 것으로 바꾼 것이다(도는 것은 자기 yaw만). 사각형은 `unscaledCoverage`이고, 해상도 r인 텍스처의 끝 texel 중심이 사각형의 변에 놓인다(전체 폭 = coverage / max(r − 1, 1) · r). 그래서 높이와 weight마다 자기 텍스처의 해상도로 사각형과 감쇠를 따로 구한다.
+- 정점은 지형 로컬 z가 0인 점으로 본다(UE는 heightmap 값 0의 자리다. 기울지 않은 지형에서는 같다). scale X나 Y가 0이면 지형을 바꾸지 않는다.
 - 값은 bilinear, 되풀이(wrap), 가장 큰 mip에서 읽는다. 텍스처 변환(`scale`, `rotation`, `offset`, `useWorldUnitTiling`, `useWorldPosition`)은 `PA/Private/LandscapeTexturePatch.cpp`의 식을 그대로 쓴다.
-- 감쇠(`PS/LandscapeTexturePatchPS.usf`의 `GetFalloffAlpha`): alpha = cos²(t · π / 2) · (m / m₀). t는 안쪽에서 0, 가장자리에서 1이다. m₀ = `falloff` / min(scale.X, scale.Y)이고 m은 m₀를 L의 반으로 자른 값이다. L은 반 texel 테두리까지 든 전체 크기의 짧은 변이다. m₀가 0이면 비율은 1이고 안쪽은 t = 0, 바깥은 t = 1이다.
+- 감쇠(`PS/LandscapeTexturePatchPS.usf`의 `GetFalloffAlpha`): alpha = cos²(t · π / 2) · (m / m₀). t는 안쪽에서 0, 가장자리에서 1이다. m₀ = `falloff` / min(|scale.X|, |scale.Y|)이고(UE는 음수 scale에서 감쇠가 없어진다) m은 m₀를 L의 반으로 자른 값이다. L은 반 texel 테두리까지 든 전체 크기의 짧은 변이다. m₀가 0이면 비율은 1이고 안쪽은 t = 0, 바깥은 t = 1이다.
   - 둥근 사각형: d는 coverage의 두 변에서 안쪽으로 잰 거리(축마다)를 m으로 나눈 값이다. 두 축 모두 0과 1 사이면 t = min(1, |(1, 1) − d|), 아니면 t = 1 − min(1, min(d.x, d.y))다. 어느 축이든 −0.0001보다 작으면 바깥이다.
   - 원: 반지름 L / 2에서 안쪽으로 잰 거리 d로 t = max(0, 1 − d / m)이다. d ≤ 0이면 바깥이다.
-- 높이: 저장 값 v에서 h = k · (v − z₀) + b. k = 128 · `worldSpaceScale` / 지형 scale.Z(NativePackedHeight는 1), `applyComponentZScale`면 컴포넌트 scale.Z를 곱한다. b는 `zeroHeightMeaning`을 따른다: PatchZ는 패치 원점의 높이, TerrainZ는 0, WorldZero는 world z 0의 높이(모두 지형 로컬 상대값). 결과는 32768 + h다. z₀는 NativePackedHeight와 Internal이면 32768, 나머지는 `zeroInEncoding`이다. NativePackedHeight 에셋의 v는 8 bit 원본의 R · 256 + G이고, 나머지는 고른 channel의 값이다.
+- 높이: 저장 값 v에서 h = k · (v − z₀) + b. k = 128 · `worldSpaceScale` / 지형 scale.Z(NativePackedHeight는 1), `applyComponentZScale`면 컴포넌트 scale.Z를 곱한다. b는 `zeroHeightMeaning`을 따른다: PatchZ는 패치 원점의 높이, TerrainZ는 0, WorldZero는 world z 0의 높이(모두 지형 로컬 상대값). 결과는 32768 + h다. z₀는 NativePackedHeight와 Internal이면 32768, 나머지는 `zeroInEncoding`이다. NativePackedHeight 에셋의 v는 감마를 풀지 않은 RGBA8 원본의 R · 256 + G이고(다른 형식은 `Unsupported`), 나머지는 고른 channel의 값이다.
+- `heightEncoding`을 사람이 Inspector에서 바꾸거나 `SetHeightEncoding`으로 바꾸면 `zeroInEncoding`과 `worldSpaceScale`도 그 부호화의 기본값이 된다: ZeroToOne은 0.5와 400, WorldUnits는 0과 1, NativePackedHeight는 그대로다(UE `ResetHeightEncodingMode`). 동반 필드로 알려 undo 한 번이 셋을 되돌린다.
 - alpha = 감쇠 · alpha 소스의 값. 마커는 섞기 방식이다.
-- weight 하나(`TerrainWeightPatch`): 칠 layer 이름, 구멍 여부, 소스와 channel, 텍스처 변환, 선택으로 자기 alpha와 섞기 방식. 같은 칠 layer가 둘이면 앞의 것을 쓴다.
-- 소스 종류는 None, Internal(15.9절), TextureAsset이다. TextureAsset인데 에셋을 고르지 않았으면 높이와 weight는 영향이 없고, alpha 소스면 1이다(UE와 같다). 고른 에셋을 읽지 못하면 오류다.
+- weight 하나(`TerrainWeightPatch`): 칠 layer 이름, 구멍 여부, 소스와 channel, 텍스처 변환, 선택으로 자기 alpha와 섞기 방식. 같은 칠 layer가 둘이면 앞의 것을 쓴다(앞의 것이 영향 없는 소스여도 뒤의 것은 쓰지 않는다).
+- 소스 종류는 None, Internal(15.9절), TextureAsset이다. TextureAsset인데 에셋을 고르지 않았으면 높이와 weight는 영향이 없고, alpha 소스면 1이다(UE와 같다). 고른 에셋을 읽지 못하면 오류다. Internal은 TN15c가 더한다.
 - alpha 소스는 None(1), Internal, TextureAsset, SourceTextureChannel(값 텍스처의 channel)이다. channel은 Red, Green, Blue, Alpha, Luminance다.
 - 필드와 기본값:
 
@@ -130,7 +134,7 @@ Result<bool> FillWeights(uint32 patch, const AssetId& paintLayer, float layerAlp
 | Weight Patches | `weightPatches`, `weightAlpha`(소스 None, channel Alpha), `weightBlendMode`(AlphaBlend) |
 | `TerrainWeightPatch` | `layerName`, `editVisibility`(거짓), `source`(None), `texture`, `transform`, `channel`(Red), `overrideAlpha`(거짓)와 `alpha`, `overrideBlendMode`(거짓)와 `blendMode`(AlphaBlend) |
 | 텍스처 변환 | `useWorldUnitTiling`(거짓), `useWorldPosition`(거짓), `scale`(1, 1), `rotation`(0), `offset`(0, 0) |
-| Initialization | `baseResolutionOffTerrain`(참), `resolutionMultiplier`(1), `initSizeX`(33), `initSizeY`(33) |
+| Initialization(TN15c) | `baseResolutionOffTerrain`(참), `resolutionMultiplier`(1), `initSizeX`(33), `initSizeY`(33) |
 
 ### 15.6 병합
 
@@ -157,14 +161,17 @@ component마다 **적용한 패치 행**을 저장한다(`TerrainMergedData::pat
 - **`state`의 입력**은 우선순위, layer의 GUID와 `FillHeights`, `FillWeights`가 읽는 굳힌 값 전부다: 지형 기준의 변환과 크기, 섞기, 감쇠, 부호화, 푼 칠 layer의 `AssetId`(없으면 0), 텍스처의 저장된 소스 해시, 계산 식의 버전 `TerrainPatchSet::Version`. 지형을 옮기거나 칠 layer의 정보 에셋을 바꾸면 값이 달라진다. 텍스처는 풀지 않고 해시만 읽으므로 레벨을 열 때 텍스처를 풀지 않는다.
 - **쓰기.** 병합이 component 하나의 높이나 weight를 실제로 쓴 뒤 그 종류의 `state`만 바꾼다. 높이만 병합했으면 weight의 `state`는 옛 값이라 weight가 낡은 것으로 남는다. 두 `state`가 모두 0이고 `missing`이 아닌 행은 지운다.
 - **보임과 alpha**는 행에 넣지 않는다. 숨긴 layer의 패치도 행은 있다. 보임, alpha, layer 순서를 바꾸면 지금처럼 그 조작이 병합을 예약한다. 패치 layer를 지우면 그 GUID의 행이 있는 component만 예약한다.
-- **판정.** `TerrainEditorPatchWatch::Check()`가 지금의 `TerrainPatchSet`에서 component마다 있어야 할 행을 만들고 저장된 행과 견준다. 다르면 다른 종류의 병합을 그 component에 예약한다. 에셋의 해시를 얻지 못한 패치는 저장된 행 그대로로 보고 한 번 알린다.
+- **판정.** `TerrainEditorPatchWatch::Check()`가 지금의 `TerrainPatchSet`에서 component마다 있어야 할 행을 만들고 저장된 행과 견준다. 다르면 다른 종류의 병합을 그 component에 예약한다. 에셋의 해시를 얻지 못한 패치는 그 종류의 저장된 행 그대로로 보고, 패치마다 한 번 알리고, 에셋이 바뀌거나 저장할 때 다시 묻는다.
 - 옮기기, 값 바꾸기, 끄기, 지우기, undo, 지형 옮기기, 텍스처 다시 가져오기, 레벨 다시 열기가 모두 이 판정 하나로 처리된다. UE는 바뀔 때마다 지형 전체를 다시 병합한다.
-- **비용.** `PatchSerial()`, 지형 색인의 번호, 지형의 위치, 텍스처 값의 번호가 앞과 같으면 바로 돌아온다. 다르면 모든 지형의 행을 견준다. 로드된 레벨의 목록과 component 목록의 번호도 함께 본다. edit layer 목록은 보지 않는다: 그 조작과 undo가 병합을 예약한다.
+- **비용.** `PatchSerial()`, 지형 색인의 번호, 지형의 위치, 텍스처 값의 번호가 앞과 같으면 바로 돌아온다. 다르면 모든 지형의 행을 견준다. 로드된 레벨의 목록(레벨 에셋의 id까지: 다른 이름으로 저장하면 바뀐다)과 component 목록의 번호도 함께 본다. edit layer 목록은 보지 않는다: 그 조작과 undo가 병합을 예약한다.
 - **끄는 동안**(gizmo): 놓을 때 한 번 병합한다. `updateEditLayersDuringInteractiveChanges`가 켜졌으면 끄는 동안에도 한다. 5.4절의 다른 값과 같은 규칙이고, UE는 프레임마다 한다.
-- **로드되지 않은 레벨의 패치.** 행의 레벨(인스턴스)이 World에 없으면 그 행의 빠짐은 차이로 보지 않는다. 다른 까닭으로 그 component를 병합하면 패치 없이 병합되고, 행은 `missing`으로 남고, 레벨 이름을 든 Warning을 한 번 남긴다. 레벨이 다시 올라오면 다시 병합한다(패치가 없어졌으면 행을 지운다). 행의 layer가 지형에 없으면 레벨과 관계없이 없어진 패치다. Warning은 부르는 쪽이 `TerrainWorldMergeOptions::missingPatchLevels`로 받아 레벨 경로로 남기고, 받지 않으면 병합이 id로 남긴다. `missing` 행이 있는 component의 쿠킹은 레벨 이름을 들고 거절한다: 도로가 사라진 땅을 조용히 내보내지 않는다. UE는 지형 proxy를 로드할 때 겹친 패치 Actor를 함께 로드한다(`AffectsLandscapeActorDescProperty`).
+- **로드되지 않은 레벨의 패치.** 행의 레벨(인스턴스)이 World에 없으면 그 행의 빠짐은 차이로 보지 않는다. 다른 까닭으로 그 component를 병합하면 패치 없이 병합되고, 행은 `missing`으로 남고, 레벨 이름을 든 Warning을 한 번 남긴다. 레벨이 다시 올라오면 다시 병합한다(패치가 없어졌으면 행을 지운다). 돌아온 패치의 `state`가 행과 같아도 병합한다: 그래야 `missing`이 지워진다. 행의 layer가 지형에 없으면 레벨과 관계없이 없어진 패치다. Warning은 부르는 쪽이 `TerrainWorldMergeOptions::missingPatchLevels`로 받아 레벨 경로로 남기고, 받지 않으면 병합이 id로 남긴다. `missing` 행이 있는 component의 쿠킹은 레벨 이름을 들고 거절한다: 도로가 사라진 땅을 조용히 내보내지 않는다. UE는 지형 proxy를 로드할 때 겹친 패치 Actor를 함께 로드한다(`AffectsLandscapeActorDescProperty`).
+- **크기 바꾸기와 Collapse All.** 로드되지 않은 레벨의 패치는 새 지형으로 옮기지도, 남는 layer에 굽지도 못한다. 조작은 하고 레벨마다 Warning을 남긴다: 레벨을 로드하고 `terrain.fix_patch_bindings`를 부르면 다시 붙는다. 크기 바꾸기가 도중에 실패하면 이미 옮긴 패치를 옛 지형으로 돌려놓는다.
+- **유한하지 않은 값.** 우선순위, 크기나 자리가 유한하지 않은 패치는 알리고 뺀다. 패치 하나가 지형 전체의 병합을 막지 않는다.
+- **영영 없어진 레벨.** 지금의 에디터는 레벨을 하나만 연다. 그래서 다른 레벨의 행은 명령줄과 시험에서만 생기고, 남으면 `terrain.forget_missing_patches`로 지운다. 여러 레벨을 함께 여는 편집을 들일 때 정할 것: 어떤 레벨 인스턴스 Actor도 만들지 않는 `levelInstance`의 행은 없어진 패치로 본다. 지형이 든 레벨을 인스턴스로 넣으면 행의 인스턴스 GUID가 달라지는 것도 그때 다룬다.
 - **지형이 내려간 채 옮긴 패치.** 저장된 땅은 그 지형을 다시 열 때까지 옛 모양이고, 그 상태의 쿠킹은 옛 땅을 내보낸다. UE와 같다.
 - **시점.** 병합 처리기가 5.4절의 모든 처리 지점(도구 적용, Transaction을 닫기 전, undo 뒤, 저장 전, 프레임)에서 병합보다 먼저 부른다. 예약이 없어 일찍 나가는 검사보다도 앞이다. 저장 전에는 앞서 실패한 것도 다시 한다. 닫을 때의 차례는 처음 붙이기, component와 그룹과 spline의 감시, 패치 판정, 병합이다.
-- **텍스처를 읽지 못함.** 그 지형의 병합은 실패하고 예약이 남는다. 저장하면 남은 병합이 적히고(5.4절) 쿠킹이 거절한다. 같은 실패는 한 번만 알린다.
+- **텍스처를 읽지 못함.** 그 패치에 닿는 component의 병합만 실패하고 예약이 남는다. 다른 component는 병합된다. 저장하면 남은 병합이 적히고(5.4절) 쿠킹이 거절한다. 같은 실패는 한 번만 알린다.
 
 **처음 붙이기.** 에디터가 컴포넌트를 만들면 그 Transaction이 닫히기 전에(`TransactionClosingListener`) `isPlaced`가 거짓인 패치를 15.1절 2의 차례로 붙이고 우선순위와 처음 크기를 정한 뒤 `isPlaced`를 참으로 쓴다. 이 자리에서만 한다. undo 뒤와 저장 전과 프레임에서는 하지 않는다.
 
@@ -172,9 +179,9 @@ component마다 **적용한 패치 행**을 저장한다(`TerrainMergedData::pat
 - "Patches" layer를 만들면 같은 Transaction에 기록된다. undo 한 번이 패치, 붙이기, layer를 모두 되돌린다. 늘 맨 위에 만들고 자리를 묻지 않는다. UE는 창으로 묻지만 닫는 중에는 창을 열 수 없다. layer 수가 상한이면 붙이지 않고 까닭을 알린다.
 - 지형이 둘 이상이면 패치 원점이 놓인 지형을 먼저 고르고, 없으면 색인 순서의 첫 지형이다. UE는 순서가 정해지지 않은 첫 지형이다.
 - 붙일 지형이 없어도 `isPlaced`는 참이 된다. 나중에 지형을 만들었을 때 저절로 붙지 않는다(UE와 같다). 15.8절의 고치기가 붙인다.
-- 복사와 붙여넣기는 `isPlaced`가 참인 채로 온다. 새로 생긴 것 가운데 참인 패치는 우선순위만 `priorityInitialization`대로 정한다. 여럿이면 원래 `priority`가 낮은 것부터, 같으면 만든 차례로 준다(복사본의 키는 새 값이라 원본의 차례를 나타내지 않는다).
+- 복사와 붙여넣기는 `isPlaced`가 참인 채로 온다. 새로 생긴 것 가운데 참인 패치도 붙이고(이미 맞으면 아무것도 쓰지 않는다) 우선순위를 `priorityInitialization`대로 정한다. 크기와 자리는 그대로 둔다. UE도 복사본을 붙인다: 원본의 지형이 없는 레벨에 붙여 넣었을 수 있다. 여럿이면 원래 `priority`가 낮은 것부터, 같으면 만든 차례로 준다(복사본의 키는 새 값이라 원본의 차례를 나타내지 않는다).
 - AcquireHighest는 같은 layer의 다른 패치 가운데 가장 높은 값과 1000 중 큰 쪽에 1을 더한다. 지형에 붙지 못했으면 값을 그대로 둔다. SmallIncrement는 늘 0.01을 더한다.
-- 원 패치의 처음 크기: 소유 Actor의 등록된 primitive component의 경계를 모두 합친 상자에서, 자리는 바닥 가운데, `radius`는 √(ex² + ey²), `falloff`는 그 절반이다. 상자가 없거나 넓이가 0이면 자리와 기본값을 그대로 둔다(UE는 이때 월드 원점으로 옮긴다).
+- 원 패치의 처음 크기: 소유 Actor의 등록된 primitive component의 경계를 모두 합친 상자에서, 자리는 바닥 가운데, `radius`는 √(ex² + ey²), `falloff`는 그 절반이다. 상자가 없거나 넓이가 0이면 자리와 기본값을 그대로 둔다(UE는 이때 월드 원점으로 옮긴다). 부모의 scale이 0이라 옮길 수 없어도 그대로 두고 알린다.
 - 새로 생긴 객체는 `TransactionHistory::AppendCreated`가 준다. 저장하지 않는 Actor의 패치는 등록되지 않아 대상이 아니다. 실패한 패치는 `isPlaced`가 거짓으로 남고 Error를 남긴다.
 - Transaction 밖에서 만든 패치(명령줄, 스크립트)는 저절로 붙지 않는다. `TerrainPatchBinding::Bind`를 부른다.
 
@@ -209,7 +216,7 @@ static Result<void> Rebind(World& world, ObjectHandle oldTerrain, Span<const Gui
 - 패치 layer를 지워도 패치의 `editLayer`는 그대로 둔다. UE는 비운다. 그대로 두면 지우기의 undo가 패치를 다시 붙이고, 그동안은 위 검사가 알린다.
 - 콘솔 명령 `terrain.fix_patch_bindings`가 World의 모든 패치를 Transaction 하나로 고치고 고친 수를 로그에 남긴다. 지형 모드의 알림 자리에 문제 수와 "Fix Patch Bindings" 단추를 둔다.
 - 레벨을 열 때와 저장할 때 문제가 있으면 Warning을 패치마다 한 번 남긴다. 고쳤다가 다시 생긴 문제는 다시 알린다.
-- **빠진 패치 잊기.** 콘솔 명령 `terrain.forget_missing_patches`가 열린 레벨의 모든 지형에서 `missing` 행을 지운다(`ForgetMissingTerrainPatches`). 패치가 든 레벨을 지웠으면 다시 로드할 수 없어, 이 명령이 없으면 그 지형을 쿠킹할 길이 없다. 땅은 그대로고 undo가 없다. 패키지는 저장할 것으로 표시된다. 그 레벨을 다시 로드하면 패치가 다시 적용된다.
+- **빠진 패치 잊기.** 콘솔 명령 `terrain.forget_missing_patches`가 열린 레벨의 모든 지형에서 `missing` 행을 지운다(`ForgetMissingTerrainPatches`). 패치가 든 레벨을 지웠으면 다시 로드할 수 없어, 이 명령이 없으면 그 지형을 쿠킹할 길이 없다. 땅은 그대로고 undo가 없다. 그 자리에서 패키지를 저장할 것으로 표시한다(표시하지 않으면 지운 것이 저장되지 않는다). 그 레벨을 다시 로드하면 패치가 다시 적용된다.
 - 편집 World마다 `TerrainEditorPatchBindings`가 이 일을 하고 `TerrainEditorMerge`가 쥔다. 콘솔 명령은 횟수만 올리고 편집 World 서비스가 다음 프레임에 한다.
 
 ### 15.9 텍스처 패치의 내부 데이터(TN15c)

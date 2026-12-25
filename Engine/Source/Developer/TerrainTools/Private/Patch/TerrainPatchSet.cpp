@@ -239,6 +239,16 @@ Result<TerrainPatchSet> TerrainPatchSet::Collect(World& world, const TerrainInfo
             handle, [&](TerrainPatchComponent& component) noexcept -> Result<bool> {
                 return PatchRead(world, info, *frame, set.layers_.View(), component, patch);
             });
+        // 유한하지 않은 값이다. 이 패치만 빼고 나머지는 병합한다.
+        if (!read && read.Error() == ErrorCode::InvalidArgument) {
+            Log::Warning(
+                LogTerrainTools,
+                "Terrain {Terrain} ignores patch '{Patch}': its priority, size or location "
+                "is not a finite number",
+                info.TerrainGuid(), TerrainWorldObjectName(world, handle).View());
+            continue;
+        }
+
         if (!read) {
             Log::Error(LogTerrainTools,
                        "Terrain {Terrain} patch '{Patch}' could not be read: {Error}",

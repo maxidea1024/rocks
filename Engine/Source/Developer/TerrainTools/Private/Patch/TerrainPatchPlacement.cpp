@@ -219,6 +219,15 @@ Result<void> PatchFitToActor(World& world, ObjectHandle patch,
         world.With<TerrainPatchComponent>(patch, [&](TerrainPatchComponent& component) noexcept {
             return component.TryRelativeTransformForWorld(bottom, component.WorldQuaternion());
         });
+    // 부모의 scale이 0이면 자리를 옮길 수 없다. 놓은 것은 놓은 것이라 값은 그대로 둔다.
+    if (!placed && placed.Error() == ErrorCode::InvalidArgument) {
+        Log::Warning(LogTerrainTools,
+                     "The new terrain patch of actor '{Actor}' keeps its location and size: its "
+                     "parent has a zero scale",
+                     TerrainWorldObjectName(world, world.GetOwningActor(patch)).View());
+        return Result<void>::Success();
+    }
+
     if (!placed) {
         return Result<void>::Failure(placed.Error());
     }
@@ -257,12 +266,14 @@ Result<void> PatchBindCreated(World& world, ObjectHandle patch, const TerrainSet
 Result<void> PatchPlaceOne(World& world, const TerrainWorldSubsystem& subsystem,
                            const CreatedPatch& created, const TerrainSettings& settings,
                            TerrainChangeSink& sink) noexcept {
+    // 복사본도 붙인다(UE와 같다): 원본의 지형이 없는 레벨에 붙여 넣었을 수 있다. 이미 붙었으면
+    // 아무것도 쓰지 않는다.
+    if (auto bound = PatchBindCreated(world, created.patch, settings, sink); !bound) {
+        return bound;
+    }
+
     TerrainPatchChange change;
     if (!created.isCopy) {
-        if (auto bound = PatchBindCreated(world, created.patch, settings, sink); !bound) {
-            return bound;
-        }
-
         if (auto fitted = PatchFitToActor(world, created.patch, change); !fitted) {
             return fitted;
         }

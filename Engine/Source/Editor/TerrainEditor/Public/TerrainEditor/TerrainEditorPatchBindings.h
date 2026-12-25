@@ -62,7 +62,7 @@ public:
     Result<FixSummary> FixAll() noexcept;
 
     // 로드되지 않은 레벨의 패치 기록을 모든 지형에서 지운다(ForgetMissingTerrainPatches). undo로
-    // 되돌리지 않고 바뀐 패키지를 재저장 목록에 넣는다. 지운 수를 로그에 남긴다. 오류: 기록 없는
+    // 되돌리지 않고 바뀐 패키지를 저장할 것으로 표시한다. 지운 수를 로그에 남긴다. 오류: 기록 없는
     // 구간을 열지 못하면 그 오류, 지형 하나의 실패는 나머지를 한 뒤 첫 오류다.
     Result<usize> ForgetMissing() noexcept;
 

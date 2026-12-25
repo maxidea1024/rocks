@@ -10,6 +10,7 @@
 #include <Terrain/EditLayers/TerrainPatchLayer.generated.h>
 #include <Terrain/Patches/TerrainCircleHeightPatch.generated.h>
 #include <TerrainTools/Patch/TerrainPatchBinding.h>
+#include <TerrainTools/Patch/TerrainPatchSet.h>
 #include <TerrainTools/World/TerrainResize.h>
 #include <TerrainTools/World/TerrainResizeOps.h>
 #include <TestSupport/Test.h>
@@ -500,6 +501,14 @@ TEST(Terrain_ResizeFailsWhole) {
 
     ResizeScene scene(2, 2, true);
     REQUIRE(scene.ready);
+    TerrainSettings settings(TerrainAllocator());
+    TerrainDiscardChangeSink discard;
+    World& world = scene.GetWorld();
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto patch = world.AddComponent<TerrainCircleHeightPatch>(actor.Value());
+    REQUIRE(patch);
+    REQUIRE(TerrainPatchBinding::Bind(world, patch.Value(), settings, discard));
     KeepingSink sink(scene.owner);
     const auto resized = ResizeTerrain(scene.GetWorld(), scene.guid,
                                        ResizeTo(15, 1, TerrainResizeMode::Expand), sink);
@@ -508,6 +517,13 @@ TEST(Terrain_ResizeFailsWhole) {
     CHECK(scene.Subsystem().InfoCount() == 1);
     CHECK(PartsInfo(scene.GetWorld(), scene.guid)->ComponentCount() == 4);
     CHECK(scene.logs.ToolErrors() == 1);
+    // 옮겼던 패치도 돌아온다.
+    auto problem = TerrainPatchBinding::Check(world, patch.Value());
+    CHECK(problem && problem.Value() == TerrainPatchProblem::None);
+    const TerrainInfo* const info = PartsInfo(world, scene.guid);
+    REQUIRE(info != nullptr);
+    auto patches = TerrainPatchSet::Collect(world, *info);
+    CHECK(patches && patches.Value().PatchCount() == 1);
 }
 
 } // namespace rocks::test::terrain_sculpt_world::resize_tests_file

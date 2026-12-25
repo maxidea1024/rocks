@@ -104,7 +104,7 @@ struct PatchWatchScene {
     }
 
     EditorScene editor;
-    OpsNoPaintLayers paint;
+    OpsPaintTable paint;
     TerrainEditorMerge merge;
     PatchPlacer patches;
     PatchShape base;

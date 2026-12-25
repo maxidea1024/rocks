@@ -384,3 +384,11 @@
   - TN15a3c: `TerrainPatchBinding`(`Check`, `Bind`, `Rebind`), `TerrainPatchPlacement`, `TerrainEditorPatchBindings`, 콘솔 명령 `terrain.fix_patch_bindings`. 새로 만든 객체는 새 API `TransactionHistory::AppendCreated`로 안다(RocksStrata 17.6절). 크기 바꾸기가 패치를 새 지형으로 옮긴다.
   - 설계에 더한 것: 콘솔 명령 `terrain.forget_missing_patches`(패치가 든 레벨을 지우면 쿠킹할 길이 없었다), 가리키는 지형이 없는 문제 `TerrainMissing`, 여러 복사본의 우선순위가 같을 때 만든 차례.
   - 시험: `TerrainPatchRowTests.cpp`, `TerrainEditorPatchWatchTests.cpp`, `TerrainPatchBindingTests.cpp`, `TerrainEditorPatchBindingTests.cpp`, `Terrain_ResizeMovesPatches`, `SpawnPrepare`와 `ComponentPrepare`의 새 객체 목록.
+- 개정 250(2026-12-25): 15.7절과 15.8절, TN15a 리뷰 반영(미빌드).
+  - `WriteTerrainPatch`가 필드를 도구 이름으로 찾는다. C++ 이름(`priority_`)과 견주어 모든 쓰기가 실패할 것이었다.
+  - 복사본도 붙인다(UE `OnComponentCreated`와 같다).
+  - 돌아온 패치의 행이 `missing`이면 상태가 같아도 병합한다. 남겨 두면 쿠킹이 계속 거절된다.
+  - 크기 바꾸기와 Collapse All은 로드되지 않은 레벨의 패치를 알린다. 크기 바꾸기가 실패하면 옮긴 패치를 돌려놓는다.
+  - 유한하지 않은 패치는 그것만 뺀다. 부모의 scale이 0이어도 처음 붙이기를 마친다.
+  - `terrain.forget_missing_patches`가 레벨을 저장할 것으로 표시한다(`MarkModifiedTerrainProxies`). 패치 감시는 레벨 에셋의 id도 본다.
+  - 여러 레벨 편집을 들일 때 정할 것을 15.7절에 적었다.
