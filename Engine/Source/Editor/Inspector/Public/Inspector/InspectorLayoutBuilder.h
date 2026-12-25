@@ -110,15 +110,26 @@ struct InspectorRowMenuItem {
 // 배열 번호만 지난다(Set·Map 키, Optional 안은 안 된다). 없는 필드·번호나 노출되지 않은 필드면 행이
 // 없고 Warning이다. InstancedStruct 필드는 지금 담긴 struct의 멤버로 풀고, 비었거나 대상마다 형이
 // 다르면 조용히 행이 없다(29장 ST6d9). 지나는 배열의 원소 수나 담긴 형이 바뀌면 다시 짓는다.
+// objects를 주면 보기 대상 대신 그 객체들의 필드다(같은 문서의 객체 — 경로는 objects의 공통
+// 타입에서 푼다, 읽기·쓰기·되돌리기도 objects다). 문서에 없는 객체는 빼고, 남은 것이 없으면 행이
+// 없다. 둘 다 Warning이다.
+//
+// onDoubleClicked는 그 행이나 그 아래 행을 두 번 누를 때 부른다(값 칸이 처리한 누름은 빼고).
 //
 // 사용 예(LOD 1의 화면 크기 행):
 //   InspectorCustomRow row;
 //   row.tag = "ScreenSize";
 //   row.field = "sourceLods[1].screenSize";
 //   if (auto added = layout.AddCustomRow("LOD1", Move(row)); !added) { return added; }
+//
+// 사용 예(다른 객체의 값 하나):
+//   const ObjectHandle node[] = {parameterNode};
+//   row.field = "properties.defaultValue";
+//   row.objects = node;   // 기록이 복사한다
 struct InspectorCustomRow {
     StringView tag{};
     StringView field{};
+    Span<const ObjectHandle> objects{};
     Text name{};
     Text filterText{};
     Text toolTip{};
@@ -135,6 +146,7 @@ struct InspectorCustomRow {
     Delegate<bool()> canCopy{};
     Delegate<void()> reset{};
     Delegate<bool()> resetVisible{};
+    Delegate<void()> onDoubleClicked{};
     Span<InspectorRowMenuItem> menuItems{};
 };
 
@@ -334,8 +346,9 @@ public:
     // category(맨 위 범주 이름 — '|' 없음)에 사용자 정의 행을 더한다(row의 delegate를 옮긴다). 범주
     // 안 순서는 객체 구획 → 사용자 정의 행·묶음(기록 순서) → 필드 행이다. 오류: 빈 category·tag·
     // name(필드 경로 행은 빈 name 허용), category의 '|'·tag의 '/', makeValue와 makeWholeRow가 모두
-    // 없음, 필드 경로 행에 칸 공장·동작·메뉴 항목을 함께 줌, 메뉴 항목의 빈 label·execute
-    // InvalidArgument, 같은 범주 같은 tag AlreadyExists, 행·메뉴 항목 상한
+    // 없음, 필드 경로 행에 칸 공장·동작·메뉴 항목을 함께 줌, 경로 행이 아닌데 objects를 줌, 메뉴
+    // 항목의 빈 label·execute InvalidArgument, 같은 범주 같은 tag AlreadyExists, 행·메뉴 항목·객체
+    // 상한
     // CapacityExceeded, 할당 실패(실패하면 row는 그대로다).
     Result<void> AddCustomRow(StringView category, InspectorCustomRow&& row) noexcept;
     // category에 사용자 정의 묶음을 더한다(group.rows 원소를 옮긴다). 자식 tag는 묶음 안에서
@@ -447,6 +460,8 @@ public:
         InspectorCustomRow row{};
         // 행 메뉴 항목이다(row.menuItems에서 옮겼다 — 기록의 row.menuItems는 빈 Span).
         Array<InspectorRowMenuItem> menuItems;
+        // 필드 경로 행의 제 대상이다(비면 보기 대상 — 기록의 row.objects는 빈 Span).
+        Array<ObjectHandle> objects;
     };
 
     // 기록한 범주 머리 내용이다(원본이 TakeCategoryHeaders로 자기 저장소로 옮긴다).

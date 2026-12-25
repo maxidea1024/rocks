@@ -97,7 +97,8 @@ struct InspectorBuildSection {
 
 // 짓는 쪽이 보는 사용자 정의 행·묶음이다(29장 ST6d4 — 원본 저장소 기록의 뷰, 기록 순서). parent는
 // 묶음 자식이면 묶음 기록 번호(아니면 InspectorNoCustom), shown은 보임 delegate 결과다(숨긴 행은
-// 마디가 없다). field는 필드 경로 행의 경로 글이다(아니면 빈 글자).
+// 마디가 없다). field는 필드 경로 행의 경로 글이다(아니면 빈 글자). type은 제 대상을 가진 경로 행의
+// 공통 타입이고 targets는 그 대상 묶음 번호다(없으면 기록한 작성기의 것 — type은 짓는 동안 산다).
 struct InspectorBuildCustom {
     StringView category{};
     // 기록한 작성기다(InspectorBuildSection::source와 같다).
@@ -109,6 +110,8 @@ struct InspectorBuildCustom {
     bool initiallyCollapsed = false;
     bool shown = true;
     const InspectorCustomRow* row = nullptr;
+    uint32 targets = 0;
+    const TypeLease* type = nullptr;
 };
 
 // 원본이 확인한 객체 필드 묶음이다(47장 CT2 — Actor 속성에 넣는 컴포넌트 하나): group은 대상 묶음

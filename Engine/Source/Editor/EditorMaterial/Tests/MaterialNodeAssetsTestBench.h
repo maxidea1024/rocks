@@ -405,7 +405,7 @@ struct NodeAssetsBench {
         for (const Guid id : nodes) {
             const GraphNode* node = view.FindNode(*graph, id);
             GraphNodePropertyEdit edit(env.allocator);
-            edit.node = id;
+            edit.place = {.graph = NodeAssetsGraph, .node = id};
             if (node == nullptr ||
                 !WithReference(node->type, node->properties.bytes.View(), field, asset,
                                edit.properties) ||
@@ -416,9 +416,10 @@ struct NodeAssetsBench {
 
         GraphCommandList list(env.allocator);
         GraphCommandList after(env.allocator);
+        Array<editor::GraphNodeDescriptionEdit> descriptions(env.allocator);
         GraphNodePropertyChange change{.view = view,
-                                       .graph = NodeAssetsGraph,
-                                       .nodes = edits.View(),
+                                       .nodes = edits,
+                                       .descriptions = descriptions,
                                        .before = list,
                                        .after = after};
         if (auto adjusted = assets->Adjust(change); !adjusted) {
@@ -426,8 +427,8 @@ struct NodeAssetsBench {
         }
 
         for (const GraphNodePropertyEdit& edit : edits) {
-            if (auto written =
-                    list.SetNodeProperties(NodeAssetsGraph, edit.node, edit.properties.View());
+            if (auto written = list.SetNodeProperties(edit.place.graph, edit.place.node,
+                                                      edit.properties.View());
                 !written) {
                 return written;
             }

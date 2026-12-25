@@ -93,6 +93,7 @@ UE 경로 접두 `PE` = `Engine/Source/Editor/PropertyEditor/Private`, `SS` = `E
 - 마우스 단축: Shift+오른쪽 누름 = Copy, Shift+왼쪽 누름 = Paste(맥박 효과 — UE 917–944행).
 - 저장(호출자 콜백, 키에 보기 식별자 `viewId`를 붙인다 — UE `DetailCategories`·`DetailCategoriesAdvanced`·`DetailPropertyExpansion`·`DetailsView.ValueColumnWidth`, `SDetailsViewBase.cpp` 29–35·1317–1319행): 범주 펼침, 범주별 고급 펼침, 속성 펼침(`persistId`), 값 열 비율.
 - 접근성: 격자는 Tree, 행 이름은 표시 이름, 값 칸은 값 부품 그대로, 범주·고급 행은 펼침 상태(AccessibleState).
+- **행 두 번 누르기.** `SetOnItemDoubleClicked(Delegate<void(uint64)>)`가 그 항목 키로 알린다(고급 펼침 행 제외). 묶여 있으면 모든 행에 접근성 동작 `Invoke`가 생기므로 쓰는 화면만 묶는다(RocksStrata 29장 ST6d11).
 
 ### 35.6 TransformInputBox와 격자(34.3과 함께)
 

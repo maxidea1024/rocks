@@ -58,6 +58,7 @@ class EditorViewportModuleApi;
 class GraphCanvas;
 class GraphFindResults;
 class GraphNodeEditing;
+struct GraphNodePropertyChange;
 class GraphSessionModel;
 class GraphVisualRegistry;
 class MaterialApplyFlow;
@@ -339,6 +340,9 @@ private:
     Result<void> BuildCommands(const MaterialEditorWindowArgs& args) noexcept;
     // 고른 노드를 Details에 잇는다(MaterialEditorWindowDetails.cpp — 결과 노드 종류를 정한 뒤).
     Result<void> BuildNodeDetails(const MaterialEditorWindowArgs& args) noexcept;
+    // 노드 속성을 문서에 쓰기 전에 이름이 같은 파라미터 노드와 에셋이 정하는 속성을
+    // 맞춘다(Details와 Parameters 탭의 처리기 — MED71). 오류: 맞추기의 오류(그 편집은 쓰지 않는다).
+    Result<void> AdjustNodeEdit(GraphNodePropertyChange& change) noexcept;
     // 다음 프레임에 FlushDetails를 부른다.
     void ScheduleDetails() noexcept;
     // 지금 선택을 Details에 보인다. 오류: 대리 값을 끄는 중이거나 문서를 다른 쪽이 잡음 Busy, 그
@@ -443,6 +447,8 @@ private:
     bool LayoutPositions(Array<Vec2>& positions) const noexcept;
 
     Allocator& allocator_;
+    // 노드 정의다(Build 뒤 — 모듈의 것이라 이 창보다 오래 산다).
+    const material::MaterialNodeCatalog* nodeCatalog_ = nullptr;
     AssetDetailsContent details_{};
     SharedPtr<GraphSessionModel> model_;
     SharedPtr<GraphCanvas> canvas_;

@@ -8,12 +8,14 @@
 
 #include "EditorMaterialLog.h"
 #include "MaterialNodeAssets.h"
+#include "Parameters/MaterialSameParameters.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/GraphEditing/GraphNodeEditing.h>
+#include <EditorBackend/GraphEditing/GraphNodePropertyEdit.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Shell/AssetEditorWindow.h>
 #include <GraphView/GraphActionMenu.h>
@@ -93,9 +95,8 @@ Result<void> MaterialEditorWindow::BuildNodeDetails(const MaterialEditorWindowAr
     nodes_ = Move(nodes.Value());
     nodes_->SetOnPending(
         GraphNodeEditing::PendingHandler::CreateLambda([this]() noexcept { ScheduleDetails(); }));
-    // 에셋을 바꾸면 샘플러 종류나 함수 핀도 같은 undo에서 맞춘다.
     nodes_->SetOnPropertyChange(GraphNodeEditing::PropertyChangeHandler::CreateLambda(
-        [this](GraphNodePropertyChange& change) noexcept { return nodeAssets_->Adjust(change); }));
+        [this](GraphNodePropertyChange& change) noexcept { return AdjustNodeEdit(change); }));
     // 거절된 편집은 값만 되돌아가 보이므로 알린다(MED25).
     nodes_->SetOnRejected(GraphNodeEditing::RejectedHandler::CreateLambda(
         [this, window = editor.window](StringView, const CommandResult& result) noexcept {
@@ -107,6 +108,22 @@ Result<void> MaterialEditorWindow::BuildNodeDetails(const MaterialEditorWindowAr
             ScheduleDetails();
         }));
     return Result<void>::Success();
+}
+
+Result<void> MaterialEditorWindow::AdjustNodeEdit(GraphNodePropertyChange& change) noexcept {
+    // 이름이 같은 파라미터 노드를 먼저 맞춘다(MED71). 그 노드의 에셋에도 샘플러 종류나 함수 핀이
+    // 따라온다.
+    nodegraph::GraphIdSource* ids = model_ ? model_->Ids() : nullptr;
+    if (ids == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto matched = MatchSameMaterialParameters(allocator_, *nodeCatalog_, *ids, change);
+        !matched) {
+        return matched;
+    }
+
+    return nodeAssets_->Adjust(change);
 }
 
 void MaterialEditorWindow::ScheduleDetails() noexcept {

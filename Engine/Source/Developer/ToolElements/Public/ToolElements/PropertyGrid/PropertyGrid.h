@@ -109,6 +109,15 @@ public:
     Result<void> OpenRowMenu(uint64 key, uint32 user = 0,
                              Optional<Vec2> windowPosition = {}) noexcept;
 
+    // 행을 두 번 누를 때 그 항목의 키로 부른다(고급 펼침 행은 부르지 않는다). 콜백이 있으면 모든
+    // 행에 접근성 동작 Invoke가 생기므로 쓰는 행이 있을 때만 준다(빈 콜백이면 떼어진다). Initialize
+    // 뒤에 부른다.
+    //
+    // 사용 예:
+    //   grid.SetOnItemDoubleClicked(Delegate<void(uint64)>::CreateLambda(
+    //       [this](uint64 key) noexcept { JumpTo(key); }));
+    void SetOnItemDoubleClicked(Delegate<void(uint64)>&& callback) noexcept;
+
     PropertyGridColumns& Columns() noexcept;
     // 펼침 저장 키다: "{viewId}/{persistId}"(고급 펼침은 끝에 "/Advanced" — UE DetailCategories·
     // DetailCategoriesAdvanced). 원본은 OnExpansionChanged·InitialExpansion에서 이 키로 저장·
@@ -238,6 +247,7 @@ private:
     PropertyGridViewOptions options_{};
     Delegate<void(const PropertyGridViewOptions&)> optionsChanged_;
     Delegate<void(float)> ratioChanged_;
+    Delegate<void(uint64)> itemDoubleClicked_;
     PropertyGridColumns columns_;
     SharedPtr<RowSource> rows_;
     SharedPtr<VerticalStack> stack_;

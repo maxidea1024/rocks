@@ -971,6 +971,42 @@ TEST(ToolElements_PropertyGridCategoryClickTogglesExpansion) {
     bench.app.Shutdown();
 }
 
+// 두 번 누른 행의 키로 알린다(한 번은 아님, 고급 펼침 행은 아님). 빈 콜백으로 떼면 알리지 않는다.
+TEST(ToolElements_PropertyGridItemDoubleClick) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    uint64 last = 0;
+    uint32 count = 0;
+    grid.SetOnItemDoubleClicked(Delegate<void(uint64)>::CreateLambda([&](uint64 key) noexcept {
+        last = key;
+        ++count;
+    }));
+    const auto doubleClick = [&](uint64 key) noexcept {
+        const Vec2 at = bench.RowCenter(key);
+        for (uint8 clicks = 1; clicks <= 2; ++clicks) {
+            (void)bench.app.RoutePointer({.type = PointerEventType::Down,
+                                          .position = at,
+                                          .button = input::MouseButton::Left,
+                                          .clickCount = clicks});
+            bench.Route(PointerEventType::Up, at, input::MouseButton::Left);
+        }
+    };
+    bench.Click(bench.RowCenter(VisibleKey));
+    CHECK(count == 0);
+    doubleClick(VisibleKey);
+    CHECK(count == 1 && last == VisibleKey);
+
+    doubleClick(TransformKey | PropertyGridAdvancedKeyBit);
+    CHECK(count == 1);
+
+    grid.SetOnItemDoubleClicked({});
+    doubleClick(VisibleKey);
+    CHECK(count == 1);
+    bench.app.Shutdown();
+}
+
 // 범주 머리 내용은 화살표 뒤 폭을 이름과 반씩 나누고(UE FillWidth(1) 둘), 내용이 없는 범주는 이름이
 // 전체를 쓴다. 내용 위를 눌러도 펼침이 바뀐다.
 TEST(ToolElements_PropertyGridCategoryHeaderContent) {

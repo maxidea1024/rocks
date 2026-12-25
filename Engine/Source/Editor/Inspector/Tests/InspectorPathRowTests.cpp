@@ -61,6 +61,8 @@ struct RowSpec {
     StringView name{};
     StringView filter{};
     bool advanced = false;
+    Span<const ObjectHandle> objects{};
+    uint32* doubleClicks = nullptr;
 };
 
 // 표대로 행을 만드는 배치다: rows는 범주 LOD의 맨 위 행, children은 그 범주 묶음 Group의 자식이다.
@@ -86,6 +88,12 @@ struct PathLayout {
         row.tag = spec.tag;
         row.field = spec.field;
         row.advanced = spec.advanced;
+        row.objects = spec.objects;
+        if (uint32* const clicks = spec.doubleClicks; clicks != nullptr) {
+            row.onDoubleClicked =
+                Delegate<void()>::CreateLambda([clicks]() noexcept { ++*clicks; });
+        }
+
         row.enabled = Delegate<bool()>::CreateRaw(this, &PathLayout::Enabled);
         row.visible = Delegate<bool()>::CreateRaw(this, &PathLayout::Shown);
         if (!spec.name.IsEmpty()) {
@@ -722,6 +730,107 @@ TEST(InspectorPathRow_InvalidPaths) {
     const ObjectHandle targets[] = {probe};
     REQUIRE(setup.source.SetTargets(fixture.Targets(targets)).IsOk());
     CHECK(setup.source.ChildCount(RowKey(setup.source, "LOD/Group")) == 1u);
+}
+
+// objects를 준 행은 보기 대상이 아니라 그 객체들의 필드다: 읽기·쓰기·되돌리기·실행 취소가 그
+// 객체에만 가고, 같은 필드의 보기 대상 행과 키가 다르다. 문서에 없는 객체뿐이면 그 행만 없다.
+TEST(InspectorPathRow_OwnObjects) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle shown = fixture.MakeProbe<InspectorPathProbeComponent>();
+    const ObjectHandle first = fixture.MakeProbe<InspectorPathProbeComponent>();
+    const ObjectHandle second = fixture.MakeProbe<InspectorPathProbeComponent>();
+    REQUIRE(!shown.IsNull() && !first.IsNull() && !second.IsNull());
+    AddEntries(fixture, second, 1);
+    const auto plain = [&](ObjectHandle probe) noexcept {
+        int32 value = 0;
+        WithPaths(fixture, probe,
+                  [&](InspectorPathProbeComponent& probed) noexcept { value = probed.plain; });
+        return value;
+    };
+    const ObjectHandle one[] = {first};
+    const ObjectHandle both[] = {first, second};
+    const ObjectHandle entry[] = {second};
+    const ObjectHandle missing[] = {ObjectHandle{}};
+    const RowSpec rows[] = {{.tag = "Shown", .field = "plain"},
+                            {.tag = "One", .field = "plain", .objects = one},
+                            {.tag = "Both", .field = "plain", .objects = both},
+                            {.tag = "Entry", .field = "entries[0].size", .objects = entry},
+                            {.tag = "Missing", .field = "plain", .objects = missing}};
+    PathLayout layout{.rows = rows, .children = Span<const RowSpec>(rows, 2)};
+    SourceSetup setup(fixture, layout);
+    InspectorSource& source = setup.source;
+    const ObjectHandle targets[] = {shown};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const uint64 own = RowKey(source, "LOD/One");
+    const uint64 all = RowKey(source, "LOD/Both");
+    const uint64 child = RowKey(source, "LOD/Group/One");
+    REQUIRE(own != 0u && all != 0u && child != 0u);
+    CHECK(own != RowKey(source, "LOD/Shown"));
+    CHECK(RowKey(source, "LOD/Missing") == 0u);
+
+    REQUIRE(source.Handle(own).Set(Int32Value(fixture.allocator, 31)).IsOk());
+    CHECK(plain(first) == 31 && plain(second) == 5 && plain(shown) == 5);
+    source.ReadValues();
+    CHECK(Describe(source, own).differsFromDefault);
+    CHECK(!Describe(source, RowKey(source, "LOD/Shown")).differsFromDefault);
+    FieldValue read(fixture.allocator);
+    REQUIRE(source.ReadField(child, read).IsOk());
+    CHECK(read.signedInteger == 31);
+    auto mixed = source.ReadField(all, read);
+    CHECK(mixed.IsOk() && mixed.Value() == editor::InspectorValueState::Multiple);
+
+    REQUIRE(source.Handle(all).Set(Int32Value(fixture.allocator, 32)).IsOk());
+    CHECK(plain(first) == 32 && plain(second) == 32 && plain(shown) == 5);
+    REQUIRE(fixture.commands.Undo(UndoHeader(fixture)).IsSuccess());
+    CHECK(plain(first) == 31 && plain(second) == 5);
+    source.ReadValues();
+    source.OnResetToDefault(own);
+    CHECK(plain(first) == 5);
+
+    // 배열을 지나는 경로도 제 대상의 원소 수를 본다.
+    REQUIRE(RowKey(source, "LOD/Entry") != 0u);
+    REQUIRE(
+        source.Handle(RowKey(source, "LOD/Entry")).Set(FloatValue(fixture.allocator, 3.0f)).IsOk());
+    CHECK(EntrySize(fixture, second, 0) == 3.0f);
+    DeleteElsewhere(fixture, second, 0);
+    source.ReadValues();
+    CHECK(source.StructureChanged());
+    REQUIRE(source.Rebuild().IsOk());
+    CHECK(RowKey(source, "LOD/Entry") == 0u);
+    CHECK(RowKey(source, "LOD/One") == own);
+}
+
+// 두 번 누르기는 그 행과 자식 행에서 그 행의 콜백을 부른다. 받는 행이 없는 배치는 받지 않는다.
+TEST(InspectorPathRow_DoubleClick) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorPathProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    uint32 plain = 0;
+    uint32 limits = 0;
+    const RowSpec rows[] = {{.tag = "Plain", .field = "plain", .doubleClicks = &plain},
+                            {.tag = "Limits", .field = "single.limits", .doubleClicks = &limits},
+                            {.tag = "Other", .field = "rare"}};
+    PathLayout layout{.rows = rows};
+    SourceSetup setup(fixture, layout);
+    InspectorSource& source = setup.source;
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    CHECK(source.TakesDoubleClicks());
+    source.DoubleClick(RowKey(source, "LOD/Plain"));
+    CHECK(plain == 1 && limits == 0);
+    source.DoubleClick(RowKey(source, "LOD/Limits/low"));
+    CHECK(plain == 1 && limits == 1);
+    source.DoubleClick(RowKey(source, "LOD/Other"));
+    source.DoubleClick(RowKey(source, "Paths/plain"));
+    source.DoubleClick(RowKey(source, "LOD"));
+    source.DoubleClick(0);
+    CHECK(plain == 1 && limits == 1);
+
+    layout.rows = Span<const RowSpec>(&rows[2], 1);
+    REQUIRE(source.Rebuild().IsOk());
+    CHECK(!source.TakesDoubleClicks());
 }
 
 // ST6d9: InstancedStruct 필드를 지나는 경로는 지금 담긴 struct의 멤버로 풀린다. 그 안의 struct

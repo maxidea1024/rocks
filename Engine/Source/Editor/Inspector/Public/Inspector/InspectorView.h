@@ -2,6 +2,7 @@
 
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <Inspector/FieldHandle.h>
 #include <Inspector/InspectorAssetContext.h>
@@ -12,6 +13,7 @@
 #include <Inspector/InspectorPreferences.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorViewState.h>
+#include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <ToolElements/PropertyGrid/PropertyGridConstants.h>
 #include <UiCore/Element.h>
@@ -49,7 +51,8 @@ struct InspectorInstanceLayout;
 // 산다). editGate는 행 편집 상태 hook이다(31장 세부 14 c1 — null이면 필드 메타·편집 명령만, 있으면
 // 보기보다 오래 산다). valueColumnRatio는 값 열의 처음 비율이다(UE FDetailsViewArgs::ColumnWidth —
 // World Settings 패널은 0.5, 41.3절 2). 0 초과 1 미만이 아니거나 NaN이면 Initialize가
-// InvalidArgument다.
+// InvalidArgument다. emptyText는 대상이 없을 때의 안내 글이다(비면 "Select an object to view
+// details.").
 struct InspectorViewArgs {
     const InspectorValueEditors* editors = nullptr;
     StringView viewId = InspectorDefaultViewId;
@@ -65,6 +68,7 @@ struct InspectorViewArgs {
     // customize가 잡은 상태는 보기를 놓을 때까지 산다. 같은 타입이 둘이면 Initialize가
     // InvalidArgument, InspectorMaxInstanceLayouts를 넘으면 CapacityExceeded다.
     Span<const InspectorInstanceLayout> instanceLayouts{};
+    Optional<TextLiteral> emptyText{};
 };
 
 // Inspector 보기다(Docs/Design/RocksStrata 29장 STD108·STD113 — UE SDetailsView).
@@ -192,6 +196,8 @@ private:
     InspectorAssetContext assets_{};
     // 마지막으로 본 호스트 UI 언어다(빈 값 = 아직 측정 전).
     String textCulture_;
+    // 대상이 없을 때의 안내 글이다(Initialize가 정한다).
+    Optional<TextLiteral> emptyText_;
     bool rereadPending_ = false;
     bool initialized_ = false;
     bool locked_ = false;

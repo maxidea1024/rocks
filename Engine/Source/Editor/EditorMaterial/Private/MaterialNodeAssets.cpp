@@ -711,15 +711,12 @@ Result<void> MaterialNodeAssets::AdjustFunction(const MaterialNodeDefinition& de
 }
 
 Result<void> MaterialNodeAssets::Adjust(GraphNodePropertyChange& change) noexcept {
-    const nodegraph::Graph* graph = change.view.FindGraph(change.graph);
-    if (graph == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
     Array<usize> calls(allocator_);
     for (usize index = 0; index < change.nodes.Size(); ++index) {
         GraphNodePropertyEdit& edit = change.nodes[index];
-        const nodegraph::GraphNode* node = change.view.FindNode(*graph, edit.node);
+        const nodegraph::Graph* graph = change.view.FindGraph(edit.place.graph);
+        const nodegraph::GraphNode* node =
+            graph != nullptr ? change.view.FindNode(*graph, edit.place.node) : nullptr;
         const MaterialNodeDefinition* definition =
             node != nullptr ? sources_.catalog.Find(node->type) : nullptr;
         const MaterialAssetReferenceField* reference = FilledReference(definition);

@@ -4,8 +4,10 @@
 #include <Core/Delegate.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <EditorFramework/Shell/AssetDetailsLayout.h>
+#include <Localization/Loc.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -36,7 +38,8 @@ class ShellAssetBrowsing;
 // 객체다. assets·browsing·kinds는 에셋 참조 칸(후보·Use Selected·메뉴 Edit)이 쓴다(없으면 null).
 // 모두 내용의 release까지 산다. shaper는 창 글자 셰이퍼다. instanceLayouts는 이 내용의 보기에만
 // 거는 배치다(29장 ST6d4 — 같은 타입의 등록부 배치 대신, 비면 없음). 공장이 빌리므로 배열과
-// customize가 잡은 상태는 내용의 release까지 살아야 한다.
+// customize가 잡은 상태는 내용의 release까지 살아야 한다. emptyText는 보일 대상이 없을 때의 안내
+// 글이다(비면 기본 글).
 struct AssetDetailsArgs {
     Allocator* allocator = nullptr;
     EditDocument* document = nullptr;
@@ -49,6 +52,7 @@ struct AssetDetailsArgs {
     AssetThumbnailService* thumbnails = nullptr;
     SharedPtr<ui::TextShaper> shaper{};
     Span<const InspectorInstanceLayout> instanceLayouts{};
+    Optional<TextLiteral> emptyText{};
 };
 
 // 창 내용이 보일 대상이다(AssetDetailsContent::retarget). objects는 document가 담은 객체이고 부르는

@@ -318,6 +318,11 @@ public:
     // 배치가 준 범주 머리 내용이다(29장 ST6d6 — SetCategoryHeader, 없으면 빈 값).
     Result<SharedPtr<ui::Element>> MakeCategoryHeader(const ui::PropertyGridItem& item,
                                                       Allocator& allocator) noexcept override;
+    // 두 번 누르기를 받는 사용자 정의 행(InspectorCustomRow::onDoubleClicked)이 있는지다.
+    bool TakesDoubleClicks() const noexcept;
+    // key 행이 두 번 눌렸다: 그 행이나 가장 가까운 조상의 기록이 받으면 부른다(없으면 아무 일도
+    // 없다).
+    void DoubleClick(uint64 key) noexcept;
     // 사용자 정의 행의 메뉴 항목을 더한다(29장 ST6d6 — 다른 행은 없음).
     void CustomMenuItems(uint64 key, ui::MenuBuilder& menu) noexcept override;
 
@@ -388,6 +393,9 @@ private:
     bool CanRunMenuItem(uint64 key, usize index) const noexcept;
     // 그 항목을 실행한다(실행할 수 없으면 Warning).
     void RunMenuItem(uint64 key, usize index) noexcept;
+    // 제 대상을 가진 경로 행마다 대상 묶음을 만들어 customs에 잇는다. 남은 대상이 없는 행은
+    // 숨긴다(Warning은 FillGroup이 남긴다). 오류는 할당·타입 조회 오류다.
+    Result<void> ResolveRowTargets(Array<InspectorBuildCustom>& customs) noexcept;
     // 사용자 정의 행 항목 서술이다(Describe 뒤 — 이름·검색 글자·활성·값 폭).
     void DescribeCustom(const InspectorNode& node, ui::PropertyGridItem& out) const noexcept;
     // 공장을 불러 요소를 만든다(required면 빈 결과가 InvalidArgument).
@@ -399,6 +407,7 @@ private:
     class CustomCall;
     // 기록을 놓는다(호출 구간이 쥔 묶음은 그 구간이 끝날 때 사라진다).
     void ReleaseCustoms() noexcept;
+
     // 마지막 짓기의 기록이다(없으면 빈 목록).
     Span<const InspectorLayoutBuilder::Custom> Customs() const noexcept {
         if (!customs_) {

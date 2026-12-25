@@ -1420,6 +1420,24 @@ bool PropertyGrid::MoveRowFocus(uint32 user, bool intoValue) noexcept {
     return moved && moved.Value();
 }
 
+void PropertyGrid::SetOnItemDoubleClicked(Delegate<void(uint64)>&& callback) noexcept {
+    itemDoubleClicked_ = Move(callback);
+    if (!tree_) {
+        return;
+    }
+
+    if (!itemDoubleClicked_.IsBound()) {
+        tree_->SetOnItemDoubleClicked({});
+        return;
+    }
+
+    tree_->SetOnItemDoubleClicked(Delegate<void(uint64)>::CreateLambda([this](uint64 key) noexcept {
+        if ((key & PropertyGridAdvancedKeyBit) == 0) {
+            itemDoubleClicked_.ExecuteIfBound(key);
+        }
+    }));
+}
+
 PropertyGridColumns& PropertyGrid::Columns() noexcept {
     return columns_;
 }

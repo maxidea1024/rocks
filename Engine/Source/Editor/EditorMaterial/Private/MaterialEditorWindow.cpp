@@ -315,6 +315,7 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
         return started;
     }
 
+    nodeCatalog_ = args.nodes;
     auto nodeAssets = UniquePtr<MaterialNodeAssets>::TryMake(
         allocator_, allocator_,
         MaterialNodeAssets::Sources{.packages = packages,

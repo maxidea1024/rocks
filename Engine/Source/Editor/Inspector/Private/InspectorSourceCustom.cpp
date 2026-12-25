@@ -127,7 +127,68 @@ Result<void> InspectorSource::TakeCustoms(Span<InspectorLayoutBuilder* const> la
                                                    .row = &custom.row});
     }
 
+    return ResolveRowTargets(out);
+}
+
+Result<void> InspectorSource::ResolveRowTargets(Array<InspectorBuildCustom>& customs) noexcept {
+    const Span<const InspectorLayoutBuilder::Custom> records = Customs();
+    for (usize index = 0; index < customs.Size() && index < records.Size(); ++index) {
+        const InspectorLayoutBuilder::Custom& record = records[index];
+        if (record.objects.IsEmpty() || !customs[index].shown) {
+            continue;
+        }
+
+        TargetGroup group{.objects = Array<ObjectHandle>(allocator_), .type = TypeLease{}};
+        auto filled = FillGroup(record.objects.View(), record.tag.View(), group);
+        if (!filled) {
+            return Result<void>::Failure(filled.Error());
+        }
+
+        if (!filled.Value()) {
+            customs[index].shown = false;
+            continue;
+        }
+
+        if (auto kept = groups_.TryPushBack(Move(group)); !kept) {
+            return kept;
+        }
+
+        customs[index].targets = static_cast<uint32>(groups_.Size());
+    }
+
+    // 묶음이 다 모인 뒤에 가리킨다(배열이 자라면 옮겨진다).
+    for (InspectorBuildCustom& custom : customs) {
+        custom.type = custom.targets != 0 ? &groups_[custom.targets - 1].type : nullptr;
+    }
+
     return Result<void>::Success();
+}
+
+bool InspectorSource::TakesDoubleClicks() const noexcept {
+    for (const InspectorLayoutBuilder::Custom& custom : Customs()) {
+        if (custom.row.onDoubleClicked.IsBound()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void InspectorSource::DoubleClick(uint64 key) noexcept {
+    const CustomCall call(*this);
+    const InspectorNode* node = table_.Find(key);
+    while (node != nullptr) {
+        // 경로 행은 필드 마디라 pathCustom이 기록을 가리킨다.
+        const uint32 custom =
+            node->pathCustom != InspectorNoCustom ? node->pathCustom : node->custom;
+        if (custom != InspectorNoCustom && custom < Customs().Size() &&
+            Customs()[custom].row.onDoubleClicked.IsBound()) {
+            Customs()[custom].row.onDoubleClicked.Execute();
+            return;
+        }
+
+        node = node->parent != InspectorNoNode ? &table_.nodes[node->parent] : nullptr;
+    }
 }
 
 bool InspectorSource::CustomShown(uint32 custom) const noexcept {

@@ -1500,11 +1500,14 @@ private:
 };
 
 Result<void> InspectorBuilder::ResolvePathRow(uint32 custom) noexcept {
-    // 경로는 행을 기록한 작성기의 타입에서 푼다(컴포넌트 배치의 행이면 그 컴포넌트).
+    // 경로는 제 대상의 타입에서, 없으면 행을 기록한 작성기의 타입에서 푼다(컴포넌트 배치의 행이면
+    // 그 컴포넌트).
     const Source& source = sources_[customs_[custom].source];
-    const TypeLease& base = *source.type;
+    const bool ownTargets = customs_[custom].type != nullptr;
+    const TypeLease& base = ownTargets ? *customs_[custom].type : *source.type;
+    const uint32 group = ownTargets ? customs_[custom].targets : source.group;
     PropertyPathBuffer path;
-    PathContents contents(*this, source.group);
+    PathContents contents(*this, group);
     if (auto parsed =
             ParsePropertyPath(base, customs_[custom].field, path, nullptr, nullptr, &contents);
         !parsed) {
@@ -1523,7 +1526,7 @@ Result<void> InspectorBuilder::ResolvePathRow(uint32 custom) noexcept {
 
     PathRow row;
     Frame& frame = row.frame;
-    frame.group = source.group;
+    frame.group = group;
     StructView view;
     for (uint32 step = 0; step < path.count; ++step) {
         const PathStep& at = path.steps[step];
@@ -1545,8 +1548,9 @@ Result<void> InspectorBuilder::ResolvePathRow(uint32 custom) noexcept {
         if (step == 0) {
             const RuntimeFieldOps* ops = base.FieldOps(index);
             frame.topSetter = ops != nullptr && ops->setter != nullptr;
-            frame.fieldClass =
-                source.layout != nullptr ? source.layout->FieldClassOf(tool) : TypeId{};
+            frame.fieldClass = !ownTargets && source.layout != nullptr
+                                   ? source.layout->FieldClassOf(tool)
+                                   : TypeId{};
         }
 
         StructView inner = step == 0 ? base.FieldStruct(index) : view.FieldStruct(index);

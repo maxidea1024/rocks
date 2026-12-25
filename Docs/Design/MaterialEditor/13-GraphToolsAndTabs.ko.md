@@ -13,7 +13,7 @@
 | ME7c | Parameters·Overview 탭, 파라미터 묶음 이름 후보, 같은 이름의 파라미터 노드 색 | 13.7절 ME7c 시험, 캡처 |
 | ME7d | Custom Primitive Data·Named Reroutes 탭, 재경유 노드의 색 | 13.7절 ME7d 시험, 캡처 |
 
-ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 지금은 화면과 동작만 정한다.
+ME7d의 세부(13.6절)는 착수할 때 이 문서에 더한다. 지금은 화면과 동작만 정한다.
 
 모든 편집은 그래프 명령 하나로 실행한다. 그래서 undo도 하나다. 읽기 전용 문서에서는 편집 명령이 꺼진다.
 
@@ -166,17 +166,51 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
 
 ### 13.5 ME7c Parameters·Overview 탭
 
-화면과 동작만 정한다. 세부는 착수할 때 더한다.
+#### 이름이 같은 파라미터
 
-- **Parameters.** 왼쪽 아래에서 Details 옆에 열린 채 시작한다.
-  - 묶음(굵은 머리글) 아래 파라미터 줄이고, 줄에서 기본값을 고친다. 고치면 그 노드의 속성이 바뀐다(undo 하나).
-  - 이름 위에 머물면 노드 설명이 보인다. 두 번 누르면 그 노드로 간다.
-  - 파라미터가 없으면 "Connect a parameter to see it here."를 보인다.
-  - 접은 묶음은 그 머티리얼에 기억한다.
-  - Save Child 단추는 머티리얼 인스턴스 편집(ME9)과 함께 만든다.
-- **Overview**(탭 이름 "Nodes Overview"). 그래프와 부르는 함수가 쓰는 텍스처마다 이름과 쓰는 노드 수를 적은 표다. 적은 순서로 서고, 누르면 그 노드를 Details에 보인다.
-- 파라미터 노드의 묶음(`group`) 칸에 이미 있는 묶음 이름을 후보로 보인다.
-- 이름과 종류가 같은 파라미터 노드가 둘 이상이면 제목 색을 UE처럼 (0, 255, 255)로 바꾼다.
+- **MED71 같은 이름과 종류의 파라미터 노드는 하나로 고친다.** UE `PropagateExpressionParameterChanges`와 같다. Details에서 고쳐도, Parameters 탭에서 고쳐도 같은 규칙이다.
+  - 까닭: 복사한 파라미터 노드는 원본과 같은 `parameterId`를 갖는다. 한쪽 값만 고치면 "has duplicates with different default values" 오류가 난다.
+  - 종류는 노드 정의의 `MaterialParameterType`이다. 이름은 대소문자를 가리지 않고, 문서의 모든 그래프에서 찾는다. 빈 이름은 묶지 않는다.
+  - 옮기는 값: 기본값(에셋 포함), `group`, `sortPriority`, `shared`. 노드 설명은 설명을 고칠 때 함께 바뀐다. 슬라이더 범위, 채널 이름, custom primitive data 번호는 노드마다 다르다(UE와 같다).
+  - Scalar와 Curve Atlas Row는 종류가 같지만 기본값의 필드가 다르다. 그래서 서로 옮기지 않는다(UE와 같다).
+  - 텍스처를 옮긴 노드도 샘플러 종류를 맞춘다.
+  - 이름을 바꾸면 `parameterId`도 맞춘다. 이미 있는 파라미터의 이름이면 그 id와 위의 값을 따르고, 새 이름인데 옛 id를 쓰는 노드가 남아 있으면 새 id를 받는다. 이름만 다르고 id가 같으면 번역 오류이기 때문이다.
+  - 모두 편집 하나이고 undo도 하나다. 끄는 동안에도 함께 바뀐다.
+- `GraphNodeEditing`의 속성 변경 처리기가 한다. `GraphNodePropertyChange`를 이렇게 넓힌다.
+  - `nodes`는 처리기가 더할 수 있는 배열이고, 항목마다 `graph`가 있다. 더한 노드도 같은 명령으로 쓴다.
+  - `descriptions`도 처리기가 더할 수 있는 배열이다(`graph`·`node`·글).
+  - 창은 이름 맞추기 → `MaterialNodeAssets::Adjust` 순서로 부른다.
+
+#### Parameters 탭
+
+- **MED72 Parameters 탭.** 왼쪽 아래에서 Details 옆에 열린 채 시작한다. 보이는 것은 Details와 같은 Inspector다(값 칸·검색·복사·되돌리기 화살표가 같다).
+  - 묶음(`group`)마다 분류 하나, 파라미터마다 줄 하나다. 이름과 종류가 같은 노드는 한 줄이다. 줄의 값을 고치면 MED71대로 함께 바뀐다.
+  - 이어지지 않은 파라미터와 접은 그래프 안의 파라미터도 보인다(UE와 같다).
+  - 묶음 순서: 이름 없는 묶음("Global")이 먼저, 나머지는 이름 순이다. 묶음 안은 `sortPriority`, 같으면 이름 순이다. 모두 대소문자를 가리지 않는다.
+  - 줄 이름의 툴팁은 노드 설명과 "Found in: {에셋 경로}"다.
+  - 줄을 두 번 누르면 그 노드로 간다.
+  - 파라미터가 없으면 "Add a parameter to the graph to see it here."를 보인다.
+  - 묶음의 접힘은 머티리얼마다 편집기를 닫을 때까지 기억한다.
+  - Static Component Mask는 한 줄에 R·G·B·A 체크 넷이다.
+  - 보이지 않는 것: custom primitive data를 쓰는 파라미터(ME7d 탭의 몫), 파라미터 컬렉션.
+- 이 탭이 쓰는 공용 기능:
+  - **Inspector.** 필드 경로 줄(`InspectorCustomRow::field`)이 제 대상을 가진다(`objects`). 비우면 지금처럼 보이는 대상이다. `onDoubleClicked`는 그 줄과 자식 줄을 두 번 눌렀을 때 부른다.
+  - **PropertyGrid.** `SetOnItemDoubleClicked`를 더한다. 두 번 누르기를 쓰는 줄이 있을 때만 묶는다(묶으면 모든 줄에 접근성 동작 Invoke가 생긴다).
+  - **Inspector 창.** `InspectorViewArgs`와 `AssetDetailsArgs`의 `emptyText`가 대상이 없을 때의 글이다.
+  - **`GraphNodeEditing::ShowNodes`.** 여러 그래프의 노드를 함께 보인다.
+
+#### 묶음 이름과 노드 색
+
+- **MED73 묶음 이름 후보.** 파라미터 노드의 `group` 칸은 글 칸과 펼침 단추다. 펼치면 그 머티리얼에 있는 묶음 이름이 이름 순으로 나온다(최대 높이 400). 없는 이름은 적어서 만든다.
+- **MED74 겹친 파라미터의 색.** 이름과 종류가 같은 파라미터 노드가 둘 이상이면 제목이 (0, 255, 255)다. 아니면 지금처럼 (0, 128, 128)이다. 이름을 바꾸거나 노드를 지우면 바로 바뀐다.
+
+#### Nodes Overview 탭
+
+- **MED75 Nodes Overview.** Window 메뉴 이름은 "Overview"다. 왼쪽 아래, 닫힌 채 시작한다. 제목 "Textures" 아래 "Name"과 "Reference Count" 두 칸의 표다.
+  - Texture Sample 계열 노드를 텍스처마다 센다. 부르는 함수 안의 노드도 부를 때마다 센다. 텍스처가 없는 노드는 노드 이름으로 한 줄이다.
+  - 적은 수부터 서고, 같으면 이름 순이다.
+  - 하나만 고른다. 누르면 이 머티리얼 안에서 그 텍스처를 쓰는 마지막 노드를 Details에 보인다. 캔버스의 선택은 그대로다. 함수 안에만 있으면 아무것도 바꾸지 않는다.
+  - 그래프가 바뀌면 다시 센다. 읽지 못한 함수는 Warning을 남기고 건너뛴다.
 
 ### 13.6 ME7d Custom Primitive Data·Named Reroutes 탭
 
@@ -196,7 +230,14 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
   - Favorites가 메뉴·Palette·다른 창에 보이고 저장됨
   - 두 번 누르기: 색 하나가 undo 하나, 바꾸지 않은 취소, 지워진 노드, 텍스처와 함수, 없는 에셋, 재경유, 접은 그래프 드나들기
   - self-check: 노드 메뉴, 핀 메뉴, 색 선택기 캡처
-- ME7c·ME7d는 세부와 함께 더한다.
+- **ME7c**
+  - 이름 맞추기: 값·에셋·묶음·순서·설명이 옮겨짐, 접은 그래프 안의 노드, 다른 종류와 빈 이름은 그대로, 이름 바꾸기의 새 id와 있는 id, undo 하나, 끌기와 취소, 텍스처의 샘플러 종류
+  - EditorBackend: 여러 그래프의 노드 보이기, 처리기가 더한 노드와 설명
+  - Inspector: 제 대상을 가진 경로 줄(고치기·되돌리기·자식 줄·지운 대상), 두 번 누르기, 빈 화면의 글
+  - Parameters 탭: 줄과 묶음의 순서, 겹친 이름은 한 줄, 보이지 않는 종류, 값 고치기, 다시 모으기
+  - Overview: 함수 안과 두 번 부른 함수의 수, 텍스처 없는 노드, 순서
+  - self-check: Parameters 탭, 묶음 후보, Overview 탭 캡처
+- ME7d는 세부와 함께 더한다.
 
 ### 13.8 UE와 다른 점
 
@@ -216,8 +257,14 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
 - 색 선택기는 캔버스 위의 팝업이라 바깥을 누르면 닫힌다. UE는 따로 뜬 창이다. 16진 칸에 적고 OK를 누르지 않은 색은 버린다.
 - 두 번 누르면 Texture Object와 SVT 노드의 텍스처도 Asset Browser에서 보인다. UE는 Texture Sample 계열만이다.
 
+- 이름을 이미 있는 파라미터의 이름으로 바꾸면 그 값을 따른다. UE는 값을 그대로 두어 번역 오류가 난다.
+- Parameters 탭의 묶음 이름은 Details의 분류와 같은 모양이다. UE는 대문자로 바꾸고 앞에 "Global "을 붙인다.
+- Parameters 탭에 검색 칸이 있고, Runtime·Sparse Volume Texture 파라미터도 나온다. UE는 둘 다 없다.
+- 묶음의 접힘은 편집기를 닫을 때까지만 기억한다. UE는 에셋에 담는다.
+
 아직 없는 것:
 
+- Parameters 탭의 Save Child 단추, 부르는 함수 안의 파라미터, 묶음의 순서 정하기(UE Group Sorting — 모두 ME9)
 - Operator 노드의 "Add Pin" 단추와, 연산을 바꿀 때 입력 수를 맞추는 일(ME9)
 
 ### 13.9 개정 이력
@@ -229,3 +276,4 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
 | 3 | 2026-12-25 | ME7a 리뷰 반영: Clean Up의 결과에 Layer Output과 머티리얼 캐시 출력을 더함, 잠근 채 켤 때의 계산 |
 | 4 | 2026-12-25 | ME7b 구현: 노드 두 번 누르기(MED70), 즐겨 찾는 노드의 설정, 새 노드의 거리, UE와 다른 점 |
 | 5 | 2026-12-25 | ME7b 리뷰 반영: 사라진 핀에 이은 연결 옮기기, Particle SubUV의 Texture Object 변환, UE와 다른 점 |
+| 6 | 2026-12-25 | ME7c 세부: 이름이 같은 파라미터 맞추기(MED71), Parameters·Nodes Overview 탭, 묶음 이름 후보, 겹친 파라미터의 색(MED72–MED75) |
