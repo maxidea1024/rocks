@@ -69,7 +69,8 @@ class AssetPackagePreparer {
 public:
     // asset을 준비한다. 오류(동기): 색인에 없으면 NotFound, EditorOnly 클래스면 InvalidArgument,
     // 할당 실패. 아직 쿠킹하지 않은(Pending) 기록 중 그 폐포(Hard·bundle 구성원)에 asset이 든
-    // 것이 있으면 함께 쓰고, 끝난 기록에는 붙지 않는다.
+    // 것이 있으면 함께 쓰고, 끝난 기록에는 붙지 않는다. 내용을 이미 읽기 시작한 기록에도 붙지
+    // 않는다 — AssetManager::RefreshAssets 뒤의 Begin이 바뀌기 전 내용을 받지 않게 한다(22.9절).
     virtual Result<AssetPrepareHandle> Begin(AssetId asset, LoadPriority priority) noexcept = 0;
 
     // handle의 우선순위를 바꾼다. 아직 시작하지 않은 준비의 순서에만 듣고, 시작했거나 끝난 준비에는
@@ -100,6 +101,23 @@ public:
     // PrimaryAsset 판정과 bundle을 out에 채운다(out은 호출자 allocator — 실패하면 비운다). 오류:
     // 색인에 없으면 NotFound, 할당 실패.
     virtual Result<void> PrimaryInfo(AssetId asset, AssetPrimaryInfo& out) const noexcept = 0;
+
+    // 상주한 entries가 곧 지난 판이 된다(22.9절 — RefreshAssets 적용 직전, 포인터는 호출 동안만
+    // 유효하다). 지난 판은 새 항목을 넘긴 뒤에도 lease가 남아 있는 동안 쓰이므로, 항목에 딸린 것
+    // (개발 셰이더 묶음 등)을 붙드는 준비자는 여기서 한 번 더 붙든다. 실패하면 AssetManager는
+    // 아무것도 바꾸지 않고 다음 Pump에 다시 부른다. 딸린 것이 없는 준비자는 그대로 둔다. 이 함수와
+    // ReleaseSuperseded 안에서 AssetManager 공개 상태 변경 API는 WrongContext다.
+    virtual Result<void> HoldSuperseded(Span<const CookedManifestEntry* const> entries) noexcept {
+        (void)entries;
+        return Result<void>::Success();
+    }
+
+    // HoldSuperseded로 붙든 지난 판 하나가 내려갔다(패키지마다 한 번). AssetManager Shutdown으로
+    // 사라진 지난 판에는 부르지 않을 수 있다.
+    virtual void ReleaseSuperseded(AssetId asset, const ContentHash& cookKey) noexcept {
+        (void)asset;
+        (void)cookKey;
+    }
 
 protected:
     ~AssetPackagePreparer() = default;

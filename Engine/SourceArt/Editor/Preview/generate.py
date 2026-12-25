@@ -31,10 +31,12 @@ STUDIO_HORIZON = 0.30
 STUDIO_TOP = 0.55
 # Area lights: azimuth and elevation of the center in degrees, half width and half height as tangents, corner radius,
 # edge softness, luminance. The key light sits where the preview directional light comes from (pitch -40, yaw -67.5).
+# The rim light stays at least 50 degrees off the views behind the asset: the mesh cameras look along azimuth 247.5 and
+# the material camera along 270, and a light straight behind the asset would wash its color out.
 STUDIO_LIGHTS = (
     ('key', 112.5, 40.0, 0.45, 0.35, 0.10, 0.06, 14.0),
     ('fill', 2.5, 15.0, 0.70, 0.50, 0.15, 0.20, 3.0),
-    ('rim', 252.5, 30.0, 0.14, 0.60, 0.06, 0.05, 7.0),
+    ('rim', 320.0, 30.0, 0.14, 0.60, 0.06, 0.05, 7.0),
 )
 # The center of an area light is brighter than its edge by this ratio.
 STUDIO_LIGHT_FALLOFF = 0.25

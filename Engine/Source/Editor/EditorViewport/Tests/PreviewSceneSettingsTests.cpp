@@ -620,6 +620,27 @@ TEST(PreviewSceneSettings_UndoKeys) {
     CHECK(!bench.Key(input::Key::A));
 }
 
+// 좁은 탭에서도 프로필 콤보와 단추 셋이 모두 탭 안에 보인다(UE는 글 단추라 콤보가 사라지고 끝
+// 단추가 잘린다).
+TEST(PreviewSceneSettings_ToolRowFitsNarrowTab) {
+    UserFolder folder("preview-narrow");
+    TabBench bench(folder.Options());
+    REQUIRE(bench.ready);
+    constexpr Vec2 NarrowTab{220, 400};
+    // 콤보가 이름을 읽을 만한 최소 폭이다.
+    constexpr float ReadableCombo = 80.0f;
+    REQUIRE(bench.tab->ArrangeIfNeeded(ui::Geometry::Root(NarrowTab, {})));
+    CHECK(bench.tab->ProfileCombo()->GetGeometry().size.x >= ReadableCombo);
+    const ui::Button* buttons[] = {bench.tab->AddButton(), bench.tab->CloneButton(),
+                                   bench.tab->RemoveButton()};
+    for (const ui::Button* button : buttons) {
+        const auto bounds = button->GetGeometry().WindowBounds();
+        REQUIRE(bounds);
+        CHECK(bounds.Value().max.x <= NarrowTab.x && bounds.Value().min.x >= 0);
+        CHECK(button->HasToolTip());
+    }
+}
+
 // 편집 창구가 없으면 안내 글만 있고 아무것도 고치지 않는다.
 TEST(PreviewSceneSettings_UnavailableMessage) {
     SystemAllocator allocator;

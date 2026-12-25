@@ -6,6 +6,7 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/FileError.h>
+#include <Core/FileRead.h>
 #include <Base/InitializerList.h>
 #include <Platform/File.h>
 
@@ -23,10 +24,12 @@ namespace {
 constexpr uint64 FreshId = 2861;
 constexpr uint64 OtherId = 2862;
 constexpr uint64 ThirdId = 2863;
+constexpr uint64 AliasId = 2864;
 constexpr int32 EditedValue = 41;
 constexpr int32 FieldValue = 93;
 constexpr int32 FreshValue = 17;
 constexpr StringView HeroFile = "Hero.rasset";
+constexpr uint64 MaxCopyBytes = 1024 * 1024;
 
 // 자동 저장 자리의 사본 경로다("<Saved>/Autosaves/Game/<name>.rasset").
 // 만들지 못하면 빈 경로다(쓰기가 InvalidPath로 실패한다).
@@ -176,6 +179,66 @@ TEST(EditorPackageSet_WriteCopy) {
     auto failed = set.WriteCopy(FixedId(HeroId), failedCopy.View(), &failing);
     CHECK(!failed && failed.Error() == ErrorCode::InvalidArgument);
     CHECK(failing.restores == 1 && hero->value == EditedValue && !Exists(files, failedCopy));
+}
+
+// 다른 id로 쓴 사본: 그 id의 패키지로 읽히고 내용은 메모리 상태다. 집합·원래 파일은 그대로고, 같은
+// 내용은 같은 byte다. null id와 자기 id는 거부하고 아무것도 쓰지 않는다.
+TEST(EditorPackageSet_WriteAliasCopy) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SaveScene scene(env, sources);
+    REQUIRE(scene.ready);
+    MemoryFileSystem& files = scene.project.files;
+    EditorPackageSet& set = scene.set;
+    REQUIRE(set.Open(FixedId(HeroId)));
+    const EditorPackageInfo* info = set.Find(FixedId(HeroId));
+    REQUIRE(info != nullptr);
+    TestAsset* hero = AssetOf(set, info->package);
+    REQUIRE(hero != nullptr);
+    hero->value = EditedValue;
+    REQUIRE(set.MarkDirty(FixedId(HeroId)));
+    const uint64 generation = info->generation;
+    const String copy = CopyPath(env, scene, "Alias");
+    REQUIRE(set.WriteAliasCopy(FixedId(HeroId), FixedId(AliasId), copy.View()));
+    CHECK(info->id == FixedId(HeroId) && info->generation == generation && info->dirty);
+    CHECK(SameBytes(files.Bytes(HeroFile), sources.hero.View()));
+    CHECK(set.Find(FixedId(AliasId)) == nullptr);
+    const String again = CopyPath(env, scene, "AliasAgain");
+    REQUIRE(set.WriteAliasCopy(FixedId(HeroId), FixedId(AliasId), again.View()));
+    Array<uint8> first(env.allocator);
+    Array<uint8> second(env.allocator);
+    bool existed = false;
+    REQUIRE(ReadWholeFile(files, copy.View(), MaxCopyBytes, first, existed) && existed);
+    REQUIRE(ReadWholeFile(files, again.View(), MaxCopyBytes, second, existed) && existed);
+    CHECK(!first.IsEmpty() && SameBytes(first.View(), second.View()));
+
+    {
+        EditorPackageSet other(env.allocator, scene.Config(env));
+        REQUIRE(other.Initialize());
+        auto aliasPath = ParseLogicalPath(env.allocator, "/Game/Alias");
+        REQUIRE(aliasPath);
+        REQUIRE(other.OpenFromCopy(FixedId(AliasId), copy.View(), aliasPath.Value(), nullptr));
+        TestAsset* opened = AssetOfId(other, AliasId);
+        REQUIRE(opened != nullptr);
+        CHECK(opened->value == EditedValue);
+        // 원래 id로는 열리지 않는다(헤더의 id가 다르다).
+        auto heroPath = ParseLogicalPath(env.allocator, "/Game/Hero");
+        REQUIRE(heroPath);
+        const PackageFingerprint fingerprint = info->fingerprint;
+        CHECK(other.OpenFromCopy(FixedId(HeroId), copy.View(), heroPath.Value(), &fingerprint)
+                  .Error() == ErrorCode::StaleHandle);
+    }
+
+    const String refused = CopyPath(env, scene, "AliasRefused");
+    CHECK(set.WriteAliasCopy(FixedId(HeroId), AssetId{}, refused.View()).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(set.WriteAliasCopy(FixedId(HeroId), FixedId(HeroId), refused.View()).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(set.WriteAliasCopy(FixedId(AliasId), FixedId(HeroId), refused.View()).Error() ==
+          ErrorCode::NotFound);
+    CHECK(!Exists(files, refused) && !HasTemporary(files));
 }
 
 // 사본 쓰기 거부: 열리지 않음, Content 아래·부모 없는 경로, 읽기 전용, 원래 파일이 사라졌는데

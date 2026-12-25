@@ -133,6 +133,11 @@ TEST(GraphView_NodePaintFlat) {
     for (usize index = 0; index < canvas.NodeElementCount(); ++index) {
         const GraphNodeElement* element = canvas.NodeElementAt(index);
         REQUIRE(element != nullptr);
+        if (element->Content().reroute) {
+            // 재경유 점은 본문이 없다(GraphCanvasRerouteTests가 본다).
+            continue;
+        }
+
         REQUIRE(Paint(*element, list));
         // 비활성 노드 테두리는 본문처럼 알파 ×disabledBodyAlpha다.
         LinearColor border = style.bodyBorderColor;
@@ -245,6 +250,11 @@ TEST(GraphView_NodePaintPinIcons) {
     for (usize node = 0; node < canvas.NodeElementCount(); ++node) {
         const GraphNodeElement* element = canvas.NodeElementAt(node);
         REQUIRE(element != nullptr);
+        if (element->Content().reroute) {
+            // 재경유 점은 두 핀이 한 그림이다(GraphCanvasRerouteTests가 본다).
+            continue;
+        }
+
         REQUIRE(Paint(*element, list));
         const editor::GraphNodeContent& content = element->Content();
         sawDisabled = sawDisabled || content.disabled;
@@ -443,6 +453,26 @@ TEST(GraphView_NodePaintTitleStripe) {
                HasRegion(*add, list, divider, style.titleDividerColor, radius);
     };
 
+    // 띠는 테두리보다 나중에 그린다(테두리가 띠의 첫 픽셀을 덮지 않게).
+    REQUIRE(Paint(*add, list));
+    usize borderIndex = list.Boxes().Size();
+    usize stripeIndex = 0;
+    for (usize index = 0; index < list.Boxes().Size(); ++index) {
+        const ui::PaintBox& box = list.Boxes()[index];
+        if (box.roundedBox && Near(box.outlineWidth, style.bodyBorderWidth) &&
+            Near(box.geometry.size.x, add->Layout().size.x) &&
+            Near(box.geometry.size.y, add->Layout().size.y)) {
+            borderIndex = index;
+        }
+
+        if (SameColor(box.color, add->Content().titleColor) &&
+            Near(box.geometry.size.y, style.titleStripeHeight)) {
+            stripeIndex = index;
+        }
+    }
+
+    CHECK(borderIndex < stripeIndex);
+
     // 1:1에서는 스타일 두께 그대로다.
     CHECK(add->Detail() != editor::GraphDetail::Lowest);
     REQUIRE(style.titleStripeHeight >= onePixel());
@@ -451,6 +481,20 @@ TEST(GraphView_NodePaintTitleStripe) {
     const ui::Element* label = titleLabel();
     REQUIRE(label != nullptr);
     CHECK(label->GetVisibility() != ui::Visibility::Hidden);
+
+    // 축소하면 두께는 장치 픽셀의 정수배다(노드마다 1픽셀과 2픽셀로 갈리지 않는다).
+    editor::GraphViewTransform smaller = canvas.View();
+    REQUIRE(smaller.zoomLevel >= 2);
+    smaller.zoomLevel -= 2;
+    canvas.SetView(smaller);
+    REQUIRE(bench.Paint());
+    REQUIRE(add->Detail() != editor::GraphDetail::Lowest);
+    const float smallPixel = onePixel();
+    const auto wholePixels = [smallPixel](float thickness) noexcept {
+        return math::Max(1.0f, math::Round(thickness / smallPixel)) * smallPixel;
+    };
+    CHECK(!Near(wholePixels(style.titleStripeHeight), style.titleStripeHeight));
+    CHECK(paintsTitle(wholePixels(style.titleStripeHeight), wholePixels(style.titleDividerWidth)));
 
     // 가장 작은 확대 단계는 LowestDetail이다.
     editor::GraphViewTransform lowest = canvas.View();
@@ -514,7 +558,7 @@ TEST(GraphView_NodePaintIssueRowsAndBubble) {
 
     const GraphNodeElement* bubbled = canvas.FindNodeElement(SampleParamB);
     REQUIRE(bubbled != nullptr);
-    REQUIRE(bubbled->TopOverhang() > 0.0f);
+    REQUIRE(bubbled->PaintOverhang().top > 0.0f);
     REQUIRE(Paint(*bubbled, list));
     bool bubble = false;
     for (const ui::PaintBox& box : list.Boxes()) {

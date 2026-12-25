@@ -2,6 +2,7 @@
 
 #include <MaterialSchema/MaterialParameterMetadata.h>
 
+#include <Core/Containers/HashSet.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
@@ -418,6 +419,28 @@ Result<void> Translator::Report(nodegraph::GraphDiagnosticSeverity severity,
 Result<void> Translator::ReportInFunction(nodegraph::GraphDiagnosticSeverity severity,
                                           MaterialDiagnosticCode code, Guid node, Name pin,
                                           StringView message, uint32 innerSnapshot) noexcept {
+    SystemAllocator scratch;
+    String text(scratch);
+    Guid outer = node;
+    auto moved = DescribeOrigin(node, innerSnapshot, outer, text);
+    if (!moved) {
+        return Result<void>::Failure(moved.Error());
+    }
+
+    if (text.IsEmpty()) {
+        return ReportAt(severity, code, outer, moved.Value() ? Name() : pin, message);
+    }
+
+    if (auto built = text.TryAppend(message); !built) {
+        return built;
+    }
+
+    return ReportAt(severity, code, outer, Name(), text.View());
+}
+
+Result<bool> Translator::DescribeOrigin(Guid node, uint32 innerSnapshot, Guid& outer,
+                                        String& path) const noexcept {
+    using OriginResult = Result<bool>;
     // 펼친 사본의 진단은 주 그래프의 가장 바깥 호출 노드 위치에 내고 호출 경로와 노드 종류를 문구
     // 앞에 붙인다(6.12절 MS2e2 — UE HLSLMaterialTranslator.cpp:4392–4437). 함수 사본 → 호출 노드,
     // 레이어 합성 호출 → 레이어 노드를 번갈아 끝까지 올라간다(합성 호출은 경로 이름에 넣지 않는다).
@@ -425,16 +448,16 @@ Result<void> Translator::ReportInFunction(nodegraph::GraphDiagnosticSeverity sev
     Array<uint32> chain(scratch);
     if (innerSnapshot != NoInnerFunction) {
         if (auto added = chain.TryPushBack(innerSnapshot); !added) {
-            return added;
+            return OriginResult::Failure(added.Error());
         }
     }
 
-    Guid outer = node;
+    outer = node;
     bool moved = false;
     for (usize step = 0; step <= origins_.Count() + syntheticOwners_.Count(); ++step) {
         if (const ExpandedOrigin* origin = origins_.Find(outer)) {
             if (auto added = chain.TryPushBack(origin->snapshot); !added) {
-                return added;
+                return OriginResult::Failure(added.Error());
             }
 
             outer = origin->call;
@@ -452,20 +475,19 @@ Result<void> Translator::ReportInFunction(nodegraph::GraphDiagnosticSeverity sev
     }
 
     if (chain.IsEmpty()) {
-        return ReportAt(severity, code, outer, moved ? Name() : pin, message);
+        return OriginResult::Success(moved);
     }
 
-    String text(scratch);
-    Result<void> built = text.TryAssign("(Function ");
+    Result<void> built = path.TryAssign("(Function ");
     for (usize at = chain.Size(); built && at > 0; --at) {
-        built = text.TryAppend(snapshots_[chain[at - 1]]->name);
+        built = path.TryAppend(snapshots_[chain[at - 1]]->name);
         if (built && at > 1) {
-            built = text.TryAppend("|");
+            built = path.TryAppend("|");
         }
     }
 
     if (built) {
-        built = text.TryAppend(") ");
+        built = path.TryAppend(") ");
     }
 
     const nodegraph::GraphNode* located = origins_.Contains(node) ? FindNode(node) : nullptr;
@@ -473,7 +495,7 @@ Result<void> Translator::ReportInFunction(nodegraph::GraphDiagnosticSeverity sev
         !(located->type == functionInputType_) && !(located->type == functionOutputType_)) {
         auto type = input_.names.Acquire(located->type);
         if (!type) {
-            return Result<void>::Failure(type.Error());
+            return OriginResult::Failure(type.Error());
         }
 
         // 종류 짧은 이름이다(UE 클래스 이름에서 "MaterialExpression"을 뗀 것 — Rocks는
@@ -488,20 +510,45 @@ Result<void> Translator::ReportInFunction(nodegraph::GraphDiagnosticSeverity sev
         const StringView parts[] = {"(Node ", shortName, ") "};
         for (StringView part : parts) {
             if (built) {
-                built = text.TryAppend(part);
+                built = path.TryAppend(part);
             }
         }
     }
 
-    if (built) {
-        built = text.TryAppend(message);
+    return built ? OriginResult::Success(moved) : OriginResult::Failure(built.Error());
+}
+
+Result<void> Translator::CollectExpandedSites() noexcept {
+    if (origins_.Count() == 0 && syntheticOwners_.Count() == 0) {
+        return Result<void>::Success();
     }
 
-    if (!built) {
-        return built;
+    SystemAllocator scratch;
+    HashSet<Guid> seen(scratch);
+    for (const IrValue& value : out_.module.Values()) {
+        const Guid site = value.site.node;
+        if (seen.Contains(site) ||
+            (origins_.Find(site) == nullptr && syntheticOwners_.Find(site) == nullptr)) {
+            continue;
+        }
+
+        if (auto added = seen.Add(Guid(site)); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        MaterialExpandedSite expanded(out_.expandedSites.GetAllocator());
+        expanded.site = site;
+        if (auto described = DescribeOrigin(site, NoInnerFunction, expanded.node, expanded.path);
+            !described) {
+            return Result<void>::Failure(described.Error());
+        }
+
+        if (auto added = out_.expandedSites.TryPushBack(Move(expanded)); !added) {
+            return added;
+        }
     }
 
-    return ReportAt(severity, code, outer, Name(), text.View());
+    return Result<void>::Success();
 }
 
 Result<void> Translator::ReportAt(nodegraph::GraphDiagnosticSeverity severity,
@@ -1847,12 +1894,6 @@ Result<void> Translator::TranslateCustomizedUvs(const nodegraph::GraphNode& outp
 }
 
 Result<void> Translator::CheckInterpolantBudget() noexcept {
-    // UE는 사용자 보간이 있을 때만 UV(채널마다 2 scalar)와 합쳐 본다.
-    const uint32 custom = out_.module.InterpolantComponents();
-    if (custom == 0) {
-        return Result<void>::Success();
-    }
-
     uint32 texCoords = 0;
     for (const IrResult& result : results_) {
         texCoords +=
@@ -1861,8 +1902,11 @@ Result<void> Translator::CheckInterpolantBudget() noexcept {
                 : 0u;
     }
 
+    const uint32 custom = out_.module.InterpolantComponents();
     const uint32 used = texCoords + custom;
-    if (used <= MaxInterpolantScalars) {
+    out_.interpolants = used;
+    // UE는 사용자 보간이 있을 때만 UV와 합쳐 상한을 본다.
+    if (custom == 0 || used <= MaxInterpolantScalars) {
         return Result<void>::Success();
     }
 
@@ -2127,6 +2171,9 @@ Result<void> Translator::Run() noexcept {
     out_.cloudFogging = false;
     out_.translucencyLightingMode = TranslucencyLightingMode::SurfacePerPixelLighting;
     out_.dependencies.Clear();
+    out_.expandedSites.Clear();
+    out_.samplers = 0;
+    out_.interpolants = 0;
     out_.succeeded = false;
     out_.consultedTarget = NoMaterialTargetFields;
     auto domain = input_.names.TryFind(MaterialDomainName);
@@ -2261,6 +2308,10 @@ Result<void> Translator::Run() noexcept {
 
     if (auto built = BuildIrModule(builder_, results_.View(), out_.module); !built) {
         return built;
+    }
+
+    if (auto collected = CollectExpandedSites(); !collected) {
+        return collected;
     }
 
     out_.shadingModels = shadingModels_;
@@ -2475,6 +2526,7 @@ Result<void> Translator::Run() noexcept {
         return Result<void>::Success();
     }
 
+    out_.samplers = samplerCount_;
     out_.succeeded = true;
     return Result<void>::Success();
 }

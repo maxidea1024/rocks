@@ -347,7 +347,7 @@ bool ShellSceneRendering::HasConnectionWork() const noexcept {
     }
 
     return connection_->WorldCount() != 0 || connection_->PendingReleases() != 0 ||
-           committedWorlds_ != 0;
+           committedWorlds_ != 0 || connection_->HasReadyRefresh();
 }
 
 Result<void> ShellSceneRendering::SubmitPending(bool connectionWork) noexcept {
@@ -748,8 +748,14 @@ void ShellSceneRendering::NotifyAccepted(Span<const render::RendererFramePacket>
     // 바뀜을 먼저 알린다 — 등록부가 이번 프레임에 그 장면을 그린 공급자는 건너뛴다(렌더러는
     // 바뀜을 적용한 뒤 view를 그린다 — 37.13절 4). 그려짐은 채운 때의 값을 옮기므로 순서와
     // 상관없이 맞다.
+    // 머티리얼 내용의 바뀜은 packet 하나에만 실리지만 그것을 쓰는 모든 장면이 달라진다.
+    bool shared = false;
     for (const render::RendererFramePacket& packet : packets) {
-        if (render::HasSceneChanges(packet.changes)) {
+        shared = shared || render::HasSharedContentChanges(packet.changes);
+    }
+
+    for (const render::RendererFramePacket& packet : packets) {
+        if (shared || render::HasSceneChanges(packet.changes)) {
             views_.NotifySceneChanged(packet.scene);
         }
     }
@@ -761,9 +767,13 @@ bool ShellSceneRendering::ContentLoading(void* user) noexcept {
     return static_cast<const ShellSceneRendering*>(user)->IsContentLoading();
 }
 
+const MaterialRenderCache* ShellSceneRendering::Materials() const noexcept {
+    return caches_ != nullptr ? &caches_->Materials() : nullptr;
+}
+
 bool ShellSceneRendering::IsContentLoading() const noexcept {
-    return connection_ != nullptr &&
-           (SceneLoadsInFlight(*caches_, *textures_) || connection_->IsWaitingForMaterialShaders());
+    return connection_ != nullptr && (SceneLoadsInFlight(*connection_, *caches_, *textures_) ||
+                                      connection_->IsWaitingForMaterialShaders());
 }
 
 void ShellSceneRendering::ReportConnectionError(ErrorCode error) noexcept {

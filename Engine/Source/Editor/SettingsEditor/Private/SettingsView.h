@@ -3,6 +3,7 @@
 #include "SettingsContainer.h"
 #include "StartupProjectLayout.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
@@ -42,7 +43,7 @@ class StartupProject;
 inline constexpr uint64 SettingsTreeCategoryBit = uint64{1} << 63;
 
 // 보이는 절이 없다는 카탈로그 번호다.
-inline constexpr uint32 SettingsViewNoSection = ~uint32{0};
+inline constexpr uint32 SettingsViewNoSection = NumericLimits<uint32>::Max();
 
 // 설정 보기 인자다. 참조·포인터는 보기보다 오래 산다(세션은 SettingsSessionHost, 등록부는
 // Inspector 모듈). viewId는 Inspector 보기 식별자(패널 ID 상수)다.

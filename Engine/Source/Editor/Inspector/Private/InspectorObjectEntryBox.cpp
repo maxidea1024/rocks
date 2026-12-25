@@ -1,3 +1,4 @@
+#include "Editors/InspectorAssetLine.h"
 #include "InspectorAssetLookup.h"
 #include "InspectorEntryAssetValue.h"
 
@@ -122,6 +123,7 @@ InspectorObjectEntryBox::Make(Allocator& allocator, const InspectorRowUi& ui,
     self.menu_ = Move(parts.Value().menu);
     self.line_ = Move(parts.Value().line);
     auto built = self.TryAddChild(self.line_);
+    // 썸네일이 있어도 칸 폭을 다 쓴다. 썸네일 오른쪽에 두면(UE) 기본 창 폭에서 이름 칸이 잘린다.
     if (built && content) {
         built = self.TryAddChild(content);
         if (built) {
@@ -137,7 +139,7 @@ InspectorObjectEntryBox::Make(Allocator& allocator, const InspectorRowUi& ui,
 }
 
 Result<void> InspectorObjectEntryBox::Refresh() noexcept {
-    return RefreshInspectorEntryLine(line_);
+    return line_ ? line_->Refresh() : Result<void>::Failure(ErrorCode::NotReady);
 }
 
 } // namespace rocks::editor

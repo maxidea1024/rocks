@@ -111,6 +111,33 @@ TEST(LanguageOptionCells_FollowsDefaultProvider) {
     }
 }
 
+// 빈 값은 지금 쓰는 언어의 이름이고 값이 있으면 LanguageOptionLabel과 같다. pseudo 언어는 태그다.
+TEST(LanguageOptionCells_EditorLanguageNamesTheCurrentCulture) {
+    SystemAllocator allocator;
+    String label(allocator);
+    FixedCultureProvider korean(allocator, "ko");
+    {
+        const TextContextProviderScope installed(&korean);
+        REQUIRE(editor::EditorLanguageLabel("", label).IsOk());
+        CHECK(label.View() == StringView("한국어"));
+        REQUIRE(editor::EditorLanguageLabel("en", label).IsOk());
+        CHECK(label.View() == StringView("영어 [English]"));
+    }
+
+    FixedCultureProvider pseudo(allocator, "en-XA");
+    {
+        const TextContextProviderScope installed(&pseudo);
+        REQUIRE(editor::EditorLanguageLabel("", label).IsOk());
+        CHECK(label.View() == StringView("en-XA"));
+    }
+
+    {
+        const TextContextProviderScope none(nullptr);
+        REQUIRE(editor::EditorLanguageLabel("", label).IsOk());
+        CHECK(label.View() == StringView("English"));
+    }
+}
+
 // 두 언어 필드에 필드 공장을 등록하고, 두 번째는 AlreadyRegistered, 주인으로 둘을 지운다.
 TEST(LanguageOptionCells_Registers) {
     SystemAllocator allocator;

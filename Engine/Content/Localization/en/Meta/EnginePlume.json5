@@ -50,7 +50,7 @@
     },
     "28edb5a2-c4ac-9439-e4ac-7dde4ecc1c0b": {
       "source": "Parameter Overrides",
-      "context": "rocks::EffectComponent::parameterOverrides DisplayName"
+      "context": "rocks::EffectComponent::parameterOverrides_ DisplayName"
     },
     "29053318-63de-3f99-2a0e-a4d6c5330098": {
       "source": "Auto Destroy",
@@ -190,7 +190,7 @@
     },
     "8d8a090a-7869-514a-7dc6-9bbbb66b3071": {
       "source": "User parameter values used instead of the system defaults.",
-      "context": "rocks::EffectComponent::parameterOverrides Help"
+      "context": "rocks::EffectComponent::parameterOverrides_ Help"
     },
     "8fc0ef9d-896b-8e8f-550e-d8b57e12c8b4": {
       "source": "Most time before the transform of a still component is refreshed.",
@@ -232,10 +232,6 @@
       "source": "Lock Desired Age to Seek Delta",
       "context": "rocks::EffectComponent::lockDesiredAgeToSeekDelta DisplayName"
     },
-    "b9128378-0171-a801-e9e2-707a9ff14f2f": {
-      "source": "Parameters",
-      "context": "Category Parameters"
-    },
     "b9959246-770c-c005-93f2-8743e65c01ef": {
       "source": "Effect Attach Location",
       "context": "rocks::EffectAttachLocation DisplayName"
@@ -260,6 +256,10 @@
       "source": "Effect Pool Method",
       "context": "rocks::EffectPoolMethod DisplayName"
     },
+    "ca401e9b-6c69-766f-ee38-ba6676cb4ba1": {
+      "source": "Assets of object user parameter overrides, in override order.",
+      "context": "rocks::EffectComponent::parameterOverrideObjects_ Help"
+    },
     "ca5abc41-1864-a800-1cea-4ebcb9487bbd": {
       "source": "Warmup used instead of the system warmup.",
       "context": "rocks::EffectComponent::warmupOverride Help"
@@ -267,6 +267,10 @@
     "cbd7f31b-cab4-af01-29d7-ce9b23d52e23": {
       "source": "Force Last",
       "context": "rocks::EffectTickBehavior::ForceLast DisplayName"
+    },
+    "cd30fd69-0436-7180-d5d1-2009ca4060da": {
+      "source": "Parameter Override Objects",
+      "context": "rocks::EffectComponent::parameterOverrideObjects_ DisplayName"
     },
     "d0d35df9-eec8-b2cf-a1d3-88725a834102": {
       "source": "Seek Delta",

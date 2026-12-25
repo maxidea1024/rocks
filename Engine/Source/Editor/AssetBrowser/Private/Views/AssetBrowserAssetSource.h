@@ -20,6 +20,8 @@ public:
     Result<SharedPtr<ui::Element>> CreateRow(Allocator& allocator) noexcept override;
     Result<void> BindRow(ui::Element& row, ui::TableItem item) noexcept override;
     void SetRowSelected(ui::Element& row, ui::TableItem item, bool selected) noexcept override;
+    // 보이지 않게 된 항목의 썸네일 요청을 놓는다.
+    void ReleaseRow(ui::Element& row, ui::TableItem item) noexcept override;
 
 private:
     AssetBrowserRowHost& view_;

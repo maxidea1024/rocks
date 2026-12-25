@@ -54,6 +54,8 @@ ActionButtonStyle MakeActionButtonStyle(const StyleMetrics& metrics, ActionButto
                                         bool combo) noexcept;
 ToolBarStyle MakeToolBarStyle(const StyleMetrics& metrics) noexcept;
 ToolBarStyle MakeSlimToolBarStyle(const StyleMetrics& metrics) noexcept;
+// "StatusBarToolBar"(StarshipCoreStyle.cpp 1982–1989행).
+ToolBarStyle MakeStatusBarToolBarStyle(const StyleMetrics& metrics) noexcept;
 
 // backplate 칸 종류다(UE BackplateLeft·LeftPlay·Center·CenterStop·Right·RightCombo).
 enum class BackplateToolBarKind : uint8 {

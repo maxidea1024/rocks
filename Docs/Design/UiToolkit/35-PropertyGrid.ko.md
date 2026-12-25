@@ -260,4 +260,4 @@ UW4d3 리뷰어 한 명의 지적 23건을 모두 반영했다.
 8. **시험.**
    - `ToolElements_PropertyGridValueWidth`: 원소 메뉴가 제한 안에 들고 값 부품이 그만큼 줄어든다(글자 125·600 원소 행), 최소 > 최대(250·125 — 최대 무시), 좁은 열에서 375 벡터 행이 열 폭으로 준다, 배열 머리에 원본이 0·0을 주면 170 아래로 준다.
    - `ToolElements_PropertyGridValueWidthRejects`: 음수 최소·NaN 최대는 행 짓기 실패와 Error다.
-   - Inspector: Set 원소 키, Optional(빈·찬), InstancedStruct, 클래스·객체 참조, struct 배열 원소, 사용자 struct 공장이 있으면 비움, Guid.
+   - Inspector: Set 원소 키, Optional(빈·찬), InstancedStruct, 클래스·객체 참조, struct 배열 원소, 사용자 struct 공장이 있으면 비움(공장을 등록할 때 폭을 줄 수 있다 — RocksStrata 33.13절 11), Guid.

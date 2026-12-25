@@ -22,7 +22,7 @@ UE는 번역기·에셋·실행 상태를 한 모듈에 두어 쿠커와 게임�
 | **MaterialRuntime** | Engine Runtime | `MaterialRenderState`, `DynamicMaterialInstance`(값 표 — UI·월드가 함께 쓴다, 개정 86), 상수 식 실행, 상수 블록 채움, 텍스처 handle 해석, 셰이더 집합 열기, 기본 머티리얼 대체 | MaterialSchema·RenderBase·ShaderCore·GraphicsTypes | ObjectRuntime·AssetRuntime(렌더 층 "Object 없음", 계획 3.1절)·그래프·컴파일러 |
 | **Material**(계획의 MaterialAssetBridge) | Engine Runtime | 에셋 클래스(`MaterialBase`·`Material`·`MaterialInstance`·`MaterialFunction`·`MaterialFunctionInstance`·`ParameterCollection`·`MaterialAggregate`), 쿠킹 데이터 → `MaterialRenderState` 생성 | AssetRuntime·ObjectRuntime·MaterialSchema·MaterialRuntime | 컴파일러·셰이더 도구 |
 | **MaterialCook** | Engine Developer | 번역 너겟·셰이더 job 목록·쿠킹 처리기·퍼뮤테이션 보고 | Material·MaterialCompiler·ShaderCore 셰이더 타입 등록부(pass 셰이더 타입 — `RendererShaders`가 등록, 링크하지 않음 — 12.8절)·AssetCooker·AssetNugget·ShaderCompiler | Release 링크 금지 |
-| **EditorMaterial** | Engine Editor | `CompileCoordinator`·`PreviewSession`·그래프 편집 명령(계획 14.6절) | 위 모듈·EditorBackend·Renderer·GraphView | 화면 코드에서 shader 의미·검증 재구현 금지(계획 14.6절) |
+| **EditorMaterial** | Engine Editor | 머티리얼 편집기 창·미리보기·진단·그래프 편집 명령(계획 14.6절, MaterialEditor 문서) | 위 모듈·EditorBackend·Renderer·GraphView | 화면 코드에서 shader 의미·검증 재구현 금지(계획 14.6절) |
 
 계획과 다른 점:
 - **에셋 모듈 이름.** 계획의 MaterialAssetBridge는 에셋 클래스가 사는 곳이다. 텍스처 에셋 모듈이 `Texture`(AssetSystem 3절)이므로 `Material`로 맞춘다(결정 MD8).

@@ -22,6 +22,9 @@ inline constexpr float ToolBarSeparatorThickness = 2.0f;
 // 등록 이름이다(UE "ToolBar"·"SlimToolBar" — StarshipCoreStyle.cpp 2362·2460행, CoreStyle 집합).
 inline constexpr StringView ToolBarStyleName = "ToolBar";
 inline constexpr StringView SlimToolBarStyleName = "SlimToolBar";
+// 상태 표시줄 툴바 이름이다(UE "StatusBarToolBar" — 1982–1989행). ToolBarBuilder::SetStyleName으로
+// 쓴다.
+inline constexpr StringView StatusBarToolBarStyleName = "StatusBarToolBar";
 // 플레이 묶음 backplate 칸 스타일 이름이다(UE StarshipStyle.cpp 6173–6282행 — 에디터 스타일 집합,
 // Docs/Design/RocksStrata 44.4.1 3). 툴바 칸 스타일(ToolBarBuilder::SetNextBlockStyle)로 쓴다.
 inline constexpr StringView BackplateLeftToolBarStyleName = "Toolbar.BackplateLeft";
@@ -37,8 +40,9 @@ inline constexpr StringView BackplateRightComboToolBarStyleName = "Toolbar.Backp
 inline constexpr float ToolBarIndentedBlockLeft = 18.0f;
 inline constexpr float SlimToolBarBackgroundPaddingY = 6.0f;
 inline constexpr float SlimToolBarSeparatorPaddingY = -5.0f;
-inline constexpr Vec4 SlimToolBarWrapPadding{0.0f, -6.0f, -4.0f, -6.0f};
-inline constexpr float SlimToolBarWrapButtonPaddingX = 6.0f;
+// 상태 표시줄 툴바 값이다(UE 1985–1986행 — 라벨 여백 (5, 5, 0, 5), 아이콘 16).
+inline constexpr Vec4 StatusBarToolBarLabelPadding{5.0f, 5.0f, 0.0f, 5.0f};
+inline constexpr float StatusBarToolBarIconSize = 16.0f;
 
 // 툴바 스타일이다(UE FToolBarStyle — SlateCore ToolBarStyle.h 71–290행, Docs/Design/UiToolkit
 // 32.2절). 칸 여백: 버튼·토글은 buttonPadding 좌우(UE SToolBarButtonBlock 508행), 콤보는
@@ -47,7 +51,7 @@ inline constexpr float SlimToolBarWrapButtonPaddingX = 6.0f;
 // 않는다(값만 같게 둔다).
 // 위젯 칸 라벨 여백 기본값이다(UE SWidgetBlock 라벨 칸 Padding (2, 0, 6, 0) + 글자 오른쪽
 // IconRightPadding 4 — SWidgetBlock.cpp 172·214–222행).
-inline constexpr Vec4 ToolBarWidgetLabelPadding{2.0f, 0.0f, 10.0f, 0.0f};
+inline constexpr Vec4 ToolBarWidgetLabelPadding{6.0f, 0.0f, 10.0f, 0.0f};
 
 struct ToolBarStyle {
     StyleBrush background{};
@@ -89,5 +93,8 @@ ROCKS_UICORE_API const ToolBarStyle& DefaultToolBarStyle() noexcept;
 // 얇은 툴바다(UE "SlimToolBar" — 2364–2440행: 바탕 Panel·여백 (4, 6), SimpleButton 기반 버튼,
 // SimpleComboButton 콤보, ToggleButtonCheckbox 토글, 아이콘 20, 넘침 버튼은 단색 콤보).
 ROCKS_UICORE_API const ToolBarStyle& DefaultSlimToolBarStyle() noexcept;
+// 상태 표시줄 툴바다(UE "StatusBarToolBar" — 1982–1989행: SlimToolBar에서 바탕을 빼고 바탕 여백
+// (4, 4), 아이콘 16). 기본 단추를 넣은 높이가 상태 표시줄 32와 같다(16 + 단추 8 + 바탕 8).
+ROCKS_UICORE_API const ToolBarStyle& DefaultStatusBarToolBarStyle() noexcept;
 
 } // namespace rocks::ui

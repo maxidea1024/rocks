@@ -21,9 +21,9 @@ namespace rocks::editor {
 inline constexpr float MessageLogMessageRowHeight = 22.0f;
 
 // Message Log 메시지 목록의 행이다(Docs/Design/ScriptRuntime/37-EI6f4d.ko.md 32.126절 d3-D5 — UE
-// SMessageLogMessageListRow). 한 줄에 심각도 아이콘(16), 코드(흐림), 메시지(남는 폭, 넘치면 자름),
-// 위치 글(`파일 이름:줄:열`, 링크 색 — 누르면 원천을 연다, 툴팁은 전체 경로) 순서다. 목록이 행을
-// 다시 쓰므로 Bind가 글을 바꾼다. UI 스레드에서만 쓴다.
+// SMessageLogMessageListRow). 한 줄에 심각도 아이콘(16), 코드(흐림), 메시지(남는 폭, 넘치면 줄이고
+// 툴팁에 전체), 위치 글(`파일 이름:줄:열`이나 이름, 링크 색 — 누르면 원천을 연다, 툴팁은 전체 경로)
+// 순서다. 목록이 행을 다시 쓰므로 Bind가 글을 바꾼다. UI 스레드에서만 쓴다.
 class MessageLogMessageRow final : public ui::Element {
     ROCKS_UI_ELEMENT(MessageLogMessageRow, ui::Element)
 

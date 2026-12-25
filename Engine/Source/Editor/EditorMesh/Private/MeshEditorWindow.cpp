@@ -4,6 +4,7 @@
 
 #include "MeshEditorWindow.h"
 
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
@@ -54,9 +55,9 @@ namespace rocks::editor {
 namespace {
 
 // 기본 배치다(6.1절·6.7절 4). 정적 메시는 UE v6 계수(viewport 0.7, 오른쪽 기둥 0.25)를 합으로 나눈
-// 몫, 스킨 메시는 UE v5의 오른쪽 0.2다(Toolbox·위 묶음 전 — MXD4).
+// 몫이다. 스킨 메시도 같은 몫이다(UE v5는 0.2 — 기본 창 폭에서는 슬롯·LOD 줄이 잘린다, MXD4).
 constexpr float StaticMeshEditorDetailsShare = 0.25f / (0.7f + 0.25f);
-constexpr float SkeletalMeshEditorDetailsShare = 0.2f;
+constexpr float SkeletalMeshEditorDetailsShare = StaticMeshEditorDetailsShare;
 // 펼친 빌드 묶음의 self-test 캡처다.
 constexpr StringView BuildSettingsCaptureName = "StaticMeshBuildSettings.ppm";
 // 펼친 LOD Import 콤보와 LOD를 임포트한 뒤의 self-test 캡처다.
@@ -365,6 +366,14 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
                                      true, true, Move(detailsSpawner.Value()));
     }
 
+    if (ready) {
+        ready = area.SetTabIcon(tabs.viewport, panel_icons::Viewport);
+    }
+
+    if (ready) {
+        ready = area.SetTabIcon(tabs.details, panel_icons::Details);
+    }
+
     if (ready && args.kind == MeshEditorKind::Skeletal) {
         ready = RegisterClothing(args, area);
     }
@@ -433,8 +442,8 @@ Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args
         allocator_,
         [clothing = made.Value(), shaper = editor.details.shaper](
             Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
-            auto header = ui::MakeStyledLabel(
-                allocator, shaper, Text(SkeletalMeshEditorClothingText), ui::FontStyle{});
+            auto header =
+                ui::MakeDockTabLabel(allocator, shaper, Text(SkeletalMeshEditorClothingText));
             auto content = clothing->Content();
             if (!header || !content) {
                 return Result<ui::DockTabViews>::Failure(!header ? header.Error()
@@ -449,8 +458,14 @@ Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args
     }
 
     clothing_ = Move(made.Value());
-    return area.RegisterSpawner(SkeletalMeshEditorClothingTab, Text(SkeletalMeshEditorClothingText),
-                                {}, ui::DockRole::Panel, true, true, Move(spawner.Value()));
+    if (auto added = area.RegisterSpawner(SkeletalMeshEditorClothingTab,
+                                          Text(SkeletalMeshEditorClothingText), {},
+                                          ui::DockRole::Panel, true, true, Move(spawner.Value()));
+        !added) {
+        return added;
+    }
+
+    return area.SetTabIcon(SkeletalMeshEditorClothingTab, panel_icons::Clothing);
 }
 
 Result<void> MeshEditorWindow::RegisterPreviewScene(const MeshEditorWindowArgs& args,
@@ -474,8 +489,7 @@ Result<void> MeshEditorWindow::RegisterPreviewScene(const MeshEditorWindowArgs& 
         allocator_,
         [tab = made.Value(), shaper = editor.details.shaper](
             Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
-            auto header = ui::MakeStyledLabel(allocator, shaper, Text(MeshEditorPreviewSceneText),
-                                              ui::FontStyle{});
+            auto header = ui::MakeDockTabLabel(allocator, shaper, Text(MeshEditorPreviewSceneText));
             auto content = tab->Content();
             if (!header || !content) {
                 return Result<ui::DockTabViews>::Failure(!header ? header.Error()
@@ -490,9 +504,14 @@ Result<void> MeshEditorWindow::RegisterPreviewScene(const MeshEditorWindowArgs& 
     }
 
     previewScene_ = Move(made.Value());
-    return area.RegisterSpawner(MeshEditorTabsOf(args.kind).previewScene,
-                                Text(MeshEditorPreviewSceneText), {}, ui::DockRole::Panel, true,
-                                true, Move(spawner.Value()));
+    const auto tab = MeshEditorTabsOf(args.kind).previewScene;
+    if (auto added = area.RegisterSpawner(tab, Text(MeshEditorPreviewSceneText), {},
+                                          ui::DockRole::Panel, true, true, Move(spawner.Value()));
+        !added) {
+        return added;
+    }
+
+    return area.SetTabIcon(tab, panel_icons::PreviewScene);
 }
 
 bool MeshEditorWindow::IsClothPaintActive() const noexcept {

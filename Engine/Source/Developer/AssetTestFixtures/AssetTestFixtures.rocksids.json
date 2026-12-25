@@ -2614,6 +2614,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::EditableNodeProperties::label",
+      "id": "66db2d5a4d18434bae6fc66158670cb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::EditableNodeProperties::level",
+      "id": "ed6b8e8940b24ea4a8770ccf7de926ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::EditableNodeProperties::tag",
+      "id": "10e8875b141b41e983c029d1f750efbd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::EditableNodeWeight::weight",
+      "id": "792e87a770f9439d9f452d95f9e7b451",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::EditorNote::value",
       "id": "f3bc1d0a47ef43b3a1d7dd83afc43268",
       "aliases": [],
@@ -3918,6 +3946,20 @@
       "kind": "type",
       "name": "rocks::asset_fixture::EditableLinkAsset",
       "id": "7d0caa6e93ff490a9296361bfeb82653",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::EditableNodeProperties",
+      "id": "461c2273fff74878adf760077a9dc41e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::asset_fixture::EditableNodeWeight",
+      "id": "c21d69abc749495c83f79e26a73bb21c",
       "aliases": [],
       "retired": false
     },

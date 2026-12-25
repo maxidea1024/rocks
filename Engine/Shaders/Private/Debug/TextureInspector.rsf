@@ -10,24 +10,66 @@
 // 표시 방식(selection.w): 0 그대로(LDR — 선형 값이 그대로 표시 색), 1 HDR(노출 × filmic 곡선 —
 // Color/FilmicToneCurve.rsh), 2 깊이(빨강 채널을 회색으로 — reversed-Z라 가까울수록 밝다), 3 노멀
 // 맵(swizzle 뒤 법선을 복원해 n × 0.5 + 0.5를 색으로 — UE 텍스처 편집기 미리보기와 같은 표시).
+//
+// 텍스처 편집기(Docs/Design/TextureEditor.ko.md 7.1절)는 채널·최근접·회색·cube 면·자리를 더 준다.
+// 상수 기본값이면 텍스처가 대상을 모두 채우고 RGB만 불투명하게 보인다. 출력은 직선 알파다.
 #include "/Engine/Private/Color/FilmicToneCurve.rsh"
 #include "/Engine/Private/Material/MaterialTextureSampling.rsh"
 
 // 그리기별 상수 Inspector는 C++ RenderBase/EngineShaderTypes.h TextureInspectorConstants의 생성 원문이다
-// (96 byte, ShaderSystem 16.2절). exposure·film·filmWhite는 tone map 상수와 같은 배치이고, selection(x mip,
+// (112 byte, ShaderSystem 16.2절). exposure·film·filmWhite는 tone map 상수와 같은 배치이고, selection(x mip,
 // y 층 — 배열 층·cube 배열 원소·volume z texel, z 고른 mip의 volume 깊이(texel 수), w 표시 방식),
 // swizzle(쿠킹 swizzle 출처 번호 넷 — MaterialTextureSampling.rsh SwizzleSource*), integer(x 정수 값 →
-// 표시 값 배율, y·z 고른 mip의 폭·높이(texel 수), w 0)다.
+// 표시 값 배율, y·z 고른 mip의 폭·높이(texel 수), w cube 면 — 0 십자 펼침, 1–6 면 하나)다.
+// filmWhite의 yzw는 채널 비트(R 1, G 2, B 4, A 8)·최근접 읽기·회색 표시이고, mapping은 대상 uv →
+// 텍스처 uv의 배율(xy)과 더하는 값(zw)이다.
 #include "/Engine/Generated/RenderBase/TextureInspectorConstants.rsh"
 
 static const float InspectorLdr = 0.0;
 static const float InspectorHdr = 1.0;
 static const float InspectorNormal = 3.0;
+static const uint InspectorAlphaChannel = 8u;
+static const float4 InspectorOutside = float4(0.0, 0.0, 0.0, 0.0);
+
+// 대상 uv의 텍스처 uv다. [0, 1] 밖이면 inside = false다(그 픽셀은 투명).
+float2 InspectorUv(float2 uv, out bool inside) {
+    const float2 mapped = uv * Inspector.mapping.xy + Inspector.mapping.zw;
+    inside = all(mapped >= 0.0) && all(mapped <= 1.0);
+    return mapped;
+}
+
+// 최근접 읽기면 uv를 그 texel의 가운데로 옮긴다(size는 고른 mip의 texel 수). 필터 표본이 texel 하나의
+// 값이 된다.
+float2 InspectorSampleUv(float2 uv) {
+    const float2 size = max(Inspector.integer.yz, 1.0);
+    const float2 center = (min(floor(uv * size), size - 1.0) + 0.5) / size;
+    return Inspector.filmWhite.z == 0.0 ? uv : center;
+}
+
+// 켠 채널만 보인다: 색 채널이 하나이거나 회색 표시면 켠 색 채널의 평균을 회색으로, 색 채널이 없고
+// 알파만 있으면 알파를 회색으로 보인다. 알파가 색과 함께 켜졌을 때만 배경과 섞는다.
+float4 InspectorChannels(float3 color, float alpha) {
+    const uint channels = uint(Inspector.filmWhite.y);
+    const float3 mask = float3(float(channels & 1u), float((channels >> 1u) & 1u),
+                               float((channels >> 2u) & 1u));
+    const float count = mask.x + mask.y + mask.z;
+    const bool alphaOn = (channels & InspectorAlphaChannel) != 0u;
+    if (count == 0.0) {
+        return alphaOn ? float4(alpha.xxx, 1.0) : float4(0.0, 0.0, 0.0, 1.0);
+    }
+
+    float3 shown = color * mask;
+    if (count == 1.0 || Inspector.filmWhite.w != 0.0) {
+        shown = (dot(color, mask) / count).xxx;
+    }
+
+    return float4(shown, alphaOn ? saturate(alpha) : 1.0);
+}
 
 float4 InspectorDisplay(float4 sampled) {
     const float4 value = ApplyCookedChannelSwizzle(sampled, Inspector.swizzle);
     if (Inspector.selection.w == InspectorLdr) {
-        return float4(value.rgb, 1.0);
+        return InspectorChannels(value.rgb, value.a);
     }
 
     if (Inspector.selection.w == InspectorHdr) {
@@ -40,50 +82,71 @@ float4 InspectorDisplay(float4 sampled) {
         film.blueCorrection = Inspector.exposure.y;
         film.expandGamut = Inspector.exposure.z;
         film.toneCurveAmount = Inspector.exposure.w;
-        return float4(RocksFilmicDisplayColor(max(value.rgb * Inspector.exposure.x, 0.0), film),
-                      1.0);
+        return InspectorChannels(
+            RocksFilmicDisplayColor(max(value.rgb * Inspector.exposure.x, 0.0), film), value.a);
     }
 
     if (Inspector.selection.w == InspectorNormal) {
-        return float4(DecodeTangentNormal(value).xyz * 0.5 + 0.5, 1.0);
+        return InspectorChannels(DecodeTangentNormal(value).xyz * 0.5 + 0.5, value.a);
     }
 
-    return float4(value.rrr, 1.0);
+    return InspectorChannels(value.rrr, value.a);
 }
 
-// 가로 십자(4 × 3 칸) 펼침의 방향이다. 칸: 위 줄 둘째 +Y, 가운데 줄 -X·+Z·+X·-Z, 아래 줄 둘째 -Y
-// (D3D cube 면 규약 — 면 안 s 오른쪽·t 아래). 칸 밖이면 valid = false다.
-float3 InspectorCrossDirection(float2 uv, out bool valid) {
-    const float2 cell = uv * float2(4.0, 3.0);
-    const float2 index = floor(cell);
-    const float2 st = (cell - index) * 2.0 - 1.0;
-    valid = true;
+// 면 하나(1–6 — graphics::CubeFace + 1)의 방향이다(D3D cube 면 규약 — uv는 면 안, 오른쪽·아래).
+// 출구를 하나로 둔다(FXC는 중간 return이 많은 함수를 초기화되지 않은 값으로 잘못 본다).
+float3 InspectorFaceDirection(float face, float2 uv) {
+    const float2 st = uv * 2.0 - 1.0;
+    float3 direction = float3(-st.x, -st.y, -1.0);
+    if (face == 1.0) {
+        direction = float3(1.0, -st.y, -st.x);
+    } else if (face == 2.0) {
+        direction = float3(-1.0, -st.y, st.x);
+    } else if (face == 3.0) {
+        direction = float3(st.x, 1.0, st.y);
+    } else if (face == 4.0) {
+        direction = float3(st.x, -1.0, -st.y);
+    } else if (face == 5.0) {
+        direction = float3(st.x, -st.y, 1.0);
+    }
+
+    return direction;
+}
+
+// 가로 십자(4 × 3 칸) 펼침에서 칸이 보이는 면(1–6)이다. 칸: 위 줄 둘째 +Y, 가운데 줄 -X·+Z·+X·-Z,
+// 아래 줄 둘째 -Y. 빈 칸은 0이다.
+float InspectorCrossFace(float2 index) {
+    float face = 0.0;
     if (index.y == 1.0) {
-        if (index.x == 0.0) {
-            return float3(-1.0, -st.y, st.x);
-        }
-
-        if (index.x == 1.0) {
-            return float3(st.x, -st.y, 1.0);
-        }
-
-        if (index.x == 2.0) {
-            return float3(1.0, -st.y, -st.x);
-        }
-
-        return float3(-st.x, -st.y, -1.0);
+        face = index.x == 0.0 ? 2.0 : (index.x == 1.0 ? 5.0 : (index.x == 2.0 ? 1.0 : 6.0));
+    } else if (index.x == 1.0) {
+        face = index.y == 0.0 ? 3.0 : 4.0;
     }
 
-    if (index.x == 1.0 && index.y == 0.0) {
-        return float3(st.x, 1.0, st.y);
+    return face;
+}
+
+// 표시할 방향이다. 면을 골랐으면(integer.w) 그 면이 uv를 채우고, 아니면 가로 십자로 펼친다. 십자의
+// 빈 칸이면 valid = false다.
+float3 InspectorCrossDirection(float2 uv, out bool valid) {
+    float face = Inspector.integer.w;
+    float2 faceUv = uv;
+    if (face == 0.0) {
+        // uv 1은 마지막 칸이다(다음 칸으로 넘어가지 않게).
+        const float2 cell = uv * float2(4.0, 3.0);
+        const float2 index = min(floor(cell), float2(3.0, 2.0));
+        face = InspectorCrossFace(index);
+        faceUv = cell - index;
     }
 
-    if (index.x == 1.0 && index.y == 2.0) {
-        return float3(st.x, -1.0, -st.y);
-    }
+    valid = face != 0.0;
+    return InspectorFaceDirection(face, InspectorSampleUv(faceUv));
+}
 
-    valid = false;
-    return float3(0.0, 0.0, 1.0);
+// 십자의 빈 칸이다: 알파를 섞는 표시면 투명(배경이 비친다), 아니면 검정이다.
+float4 InspectorEmptyCell() {
+    const bool alphaOn = (uint(Inspector.filmWhite.y) & InspectorAlphaChannel) != 0u;
+    return float4(0.0, 0.0, 0.0, alphaOn ? 0.0 : 1.0);
 }
 
 Texture2D Source2D;
@@ -91,7 +154,14 @@ SamplerState Source2DSampler;
 
 float4 TextureInspector2DPixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
     : SV_Target0 {
-    return InspectorDisplay(Source2D.SampleLevel(Source2DSampler, uv, Inspector.selection.x));
+    bool inside;
+    const float2 mapped = InspectorUv(uv, inside);
+    if (!inside) {
+        return InspectorOutside;
+    }
+
+    return InspectorDisplay(Source2D.SampleLevel(Source2DSampler, InspectorSampleUv(mapped),
+                                                 Inspector.selection.x));
 }
 
 Texture2DArray Source2DArray;
@@ -99,8 +169,15 @@ SamplerState Source2DArraySampler;
 
 float4 TextureInspector2DArrayPixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
     : SV_Target0 {
+    bool inside;
+    const float2 mapped = InspectorUv(uv, inside);
+    if (!inside) {
+        return InspectorOutside;
+    }
+
     return InspectorDisplay(Source2DArray.SampleLevel(
-        Source2DArraySampler, float3(uv, Inspector.selection.y), Inspector.selection.x));
+        Source2DArraySampler, float3(InspectorSampleUv(mapped), Inspector.selection.y),
+        Inspector.selection.x));
 }
 
 TextureCube SourceCube;
@@ -108,10 +185,16 @@ SamplerState SourceCubeSampler;
 
 float4 TextureInspectorCubePixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
     : SV_Target0 {
+    bool inside;
+    const float2 mapped = InspectorUv(uv, inside);
+    if (!inside) {
+        return InspectorOutside;
+    }
+
     bool valid;
-    const float3 direction = InspectorCrossDirection(uv, valid);
+    const float3 direction = InspectorCrossDirection(mapped, valid);
     if (!valid) {
-        return float4(0.0, 0.0, 0.0, 1.0);
+        return InspectorEmptyCell();
     }
 
     return InspectorDisplay(SourceCube.SampleLevel(SourceCubeSampler, direction,
@@ -123,10 +206,16 @@ SamplerState SourceCubeArraySampler;
 
 float4 TextureInspectorCubeArrayPixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
     : SV_Target0 {
+    bool inside;
+    const float2 mapped = InspectorUv(uv, inside);
+    if (!inside) {
+        return InspectorOutside;
+    }
+
     bool valid;
-    const float3 direction = InspectorCrossDirection(uv, valid);
+    const float3 direction = InspectorCrossDirection(mapped, valid);
     if (!valid) {
-        return float4(0.0, 0.0, 0.0, 1.0);
+        return InspectorEmptyCell();
     }
 
     return InspectorDisplay(SourceCubeArray.SampleLevel(
@@ -138,9 +227,15 @@ SamplerState SourceVolumeSampler;
 
 float4 TextureInspectorVolumePixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
     : SV_Target0 {
+    bool inside;
+    const float2 mapped = InspectorUv(uv, inside);
+    if (!inside) {
+        return InspectorOutside;
+    }
+
     const float w = (Inspector.selection.y + 0.5) / max(Inspector.selection.z, 1.0);
-    return InspectorDisplay(
-        SourceVolume.SampleLevel(SourceVolumeSampler, float3(uv, w), Inspector.selection.x));
+    return InspectorDisplay(SourceVolume.SampleLevel(
+        SourceVolumeSampler, float3(InspectorSampleUv(mapped), w), Inspector.selection.x));
 }
 
 // 정수 형식 표시다. uv가 덮는 texel(고른 mip 크기 기준, 가장자리에서 자름)을 Load로 읽는다.
@@ -157,54 +252,90 @@ Texture2D<uint4> Source2DUint;
 
 float4 TextureInspector2DUintPixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
     : SV_Target0 {
+    bool inside;
+    const float2 mapped = InspectorUv(uv, inside);
+    if (!inside) {
+        return InspectorOutside;
+    }
+
     const int mip = int(Inspector.selection.x);
-    return InspectorIntegerDisplay(float4(Source2DUint.Load(int3(InspectorTexel(uv), mip))));
+    return InspectorIntegerDisplay(float4(Source2DUint.Load(int3(InspectorTexel(mapped), mip))));
 }
 
 Texture2DArray<uint4> Source2DArrayUint;
 
 float4 TextureInspector2DArrayUintPixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
     : SV_Target0 {
+    bool inside;
+    const float2 mapped = InspectorUv(uv, inside);
+    if (!inside) {
+        return InspectorOutside;
+    }
+
     const int mip = int(Inspector.selection.x);
     const int layer = int(Inspector.selection.y);
     return InspectorIntegerDisplay(
-        float4(Source2DArrayUint.Load(int4(InspectorTexel(uv), layer, mip))));
+        float4(Source2DArrayUint.Load(int4(InspectorTexel(mapped), layer, mip))));
 }
 
 Texture3D<uint4> SourceVolumeUint;
 
 float4 TextureInspectorVolumeUintPixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
     : SV_Target0 {
+    bool inside;
+    const float2 mapped = InspectorUv(uv, inside);
+    if (!inside) {
+        return InspectorOutside;
+    }
+
     const int mip = int(Inspector.selection.x);
     const int z = int(Inspector.selection.y);
     return InspectorIntegerDisplay(
-        float4(SourceVolumeUint.Load(int4(InspectorTexel(uv), z, mip))));
+        float4(SourceVolumeUint.Load(int4(InspectorTexel(mapped), z, mip))));
 }
 
 Texture2D<int4> Source2DInt;
 
 float4 TextureInspector2DIntPixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
     : SV_Target0 {
+    bool inside;
+    const float2 mapped = InspectorUv(uv, inside);
+    if (!inside) {
+        return InspectorOutside;
+    }
+
     const int mip = int(Inspector.selection.x);
-    return InspectorIntegerDisplay(float4(Source2DInt.Load(int3(InspectorTexel(uv), mip))));
+    return InspectorIntegerDisplay(float4(Source2DInt.Load(int3(InspectorTexel(mapped), mip))));
 }
 
 Texture2DArray<int4> Source2DArrayInt;
 
 float4 TextureInspector2DArrayIntPixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
     : SV_Target0 {
+    bool inside;
+    const float2 mapped = InspectorUv(uv, inside);
+    if (!inside) {
+        return InspectorOutside;
+    }
+
     const int mip = int(Inspector.selection.x);
     const int layer = int(Inspector.selection.y);
     return InspectorIntegerDisplay(
-        float4(Source2DArrayInt.Load(int4(InspectorTexel(uv), layer, mip))));
+        float4(Source2DArrayInt.Load(int4(InspectorTexel(mapped), layer, mip))));
 }
 
 Texture3D<int4> SourceVolumeInt;
 
 float4 TextureInspectorVolumeIntPixel(float4 position : SV_Position, float2 uv : TEXCOORD0)
     : SV_Target0 {
+    bool inside;
+    const float2 mapped = InspectorUv(uv, inside);
+    if (!inside) {
+        return InspectorOutside;
+    }
+
     const int mip = int(Inspector.selection.x);
     const int z = int(Inspector.selection.y);
     return InspectorIntegerDisplay(
-        float4(SourceVolumeInt.Load(int4(InspectorTexel(uv), z, mip))));
+        float4(SourceVolumeInt.Load(int4(InspectorTexel(mapped), z, mip))));
 }

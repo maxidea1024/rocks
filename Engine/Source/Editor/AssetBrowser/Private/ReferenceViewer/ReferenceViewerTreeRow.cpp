@@ -69,7 +69,7 @@ Result<void> ReferenceViewerTreeRow::Initialize() noexcept {
     icon_->SetVisibility(ui::Visibility::HitTestInvisible);
     name_->SetVisibility(ui::Visibility::HitTestInvisible);
     kinds_->SetVisibility(ui::Visibility::HitTestInvisible);
-    kinds_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    kinds_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     initialized_ = true;
     return Result<void>::Success();
 }

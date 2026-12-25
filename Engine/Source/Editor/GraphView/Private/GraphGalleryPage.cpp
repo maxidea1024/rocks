@@ -262,6 +262,8 @@ bool GraphGalleryPage::SelfCheck(const PanelSelfCheckContext& context) noexcept 
            "the node graph gallery shows every sample node");
     expect(canvas_->WireCount() == sample_.EdgeCount(),
            "the node graph gallery shows every sample wire");
+    expect(canvas_->CommentElementCount() == sample_.CommentCount(),
+           "the node graph gallery shows every sample comment");
     const GraphNodeElement* selected = canvas_->FindNodeElement(sample_.SelectedNode());
     expect(canvas_->Selection().Count() == 1 && selected != nullptr && selected->Selected(),
            "the node graph gallery shows its selected sample node");

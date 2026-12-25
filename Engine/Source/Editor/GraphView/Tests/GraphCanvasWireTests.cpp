@@ -83,6 +83,8 @@ bool SpreadSample(CanvasBench& bench) noexcept {
         return false;
     }
 
+    // 표본의 주석 상자는 연결선 바로 아래에 걸친다. 연결선 시험에서는 뺀다.
+    bench.sample.layout.graphs[0].comments.Clear();
     float far = FarAway;
     for (NodeLayout& node : bench.sample.layout.graphs[0].nodes) {
         if (node.node == SampleParamA) {

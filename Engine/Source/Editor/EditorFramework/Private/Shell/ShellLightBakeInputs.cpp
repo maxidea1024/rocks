@@ -3,15 +3,12 @@
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetNugget/NuggetCacheSettings.h>
 #include <Core/Diagnostics/Log.h>
-#include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Shell/ShellHostProfile.h>
 #include <Ignis/LightBakeRequest.h>
-#include <MaterialCook/MaterialCookFormats.h>
-#include <ModuleLoader/ModuleLoader.h>
 #include <Platform/File.h>
 #include <Platform/Thread.h>
-#include <ReflectionText/TextDiagnostics.h>
 
 namespace rocks::editor {
 
@@ -19,9 +16,6 @@ namespace ShellLightBakeInputs_cpp {
 
 namespace {
 
-// 프로필의 타입을 가진 모듈이다.
-constexpr StringView CookerModule = "AssetCooker";
-constexpr usize PathBytes = 260;
 constexpr uint32 NuggetDrainMilliseconds = 10000;
 // UI와 렌더 스레드의 몫으로 남기는 논리 프로세서 수다.
 constexpr uint32 ReservedProcessors = 2;
@@ -46,29 +40,13 @@ ShellLightBakeInputs::~ShellLightBakeInputs() {
     }
 }
 
-Result<void> ShellLightBakeInputs::Open(ModuleLoader& modules, TypeRegistry& types,
-                                        EditorAssetSession& session) noexcept {
+Result<void> ShellLightBakeInputs::Open(ShellHostProfile& host) noexcept {
     using namespace ShellLightBakeInputs_cpp;
-    if (const ModuleLoadReport loaded = modules.Load(CookerModule); !loaded.IsOk()) {
-        const ErrorCode error =
-            loaded.error != ErrorCode::None ? loaded.error : ErrorCode::Unsupported;
-        Log::Error(LogEditorFramework, "Lighting cannot be built without module {Module} ({Error})",
-                   CookerModule, ErrorCodeName(error));
-        return Result<void>::Failure(error);
-    }
-
-    if (auto read = ReadProfile(types, session); !read) {
+    if (auto read = host.Read(profile_, formats_); !read) {
         return read;
     }
 
-    if (auto loaded = LoadMaterialCookFormats(allocator_, formats_); !loaded) {
-        Log::Error(LogEditorFramework,
-                   "The shader formats for building lighting could not be read ({Error})",
-                   ErrorCodeName(loaded.Error()));
-        return loaded;
-    }
-
-    if (auto opened = OpenNuggets(session.Layout().Root()); !opened) {
+    if (auto opened = OpenNuggets(host.Assets().Layout().Root()); !opened) {
         return opened;
     }
 
@@ -92,41 +70,6 @@ void ShellLightBakeInputs::Fill(LightBakeRequest& request) noexcept {
     request.formats = formats_.View();
     request.scheduler = hasWorkers_ ? &scheduler_ : nullptr;
     request.nuggets = &nuggets_;
-}
-
-Result<void> ShellLightBakeInputs::ReadProfile(TypeRegistry& types,
-                                               EditorAssetSession& session) noexcept {
-    using namespace ShellLightBakeInputs_cpp;
-    StringBuilder<PathBytes> engineConfig(allocator_);
-    if (auto made = engineConfig.TryAppendFormat("{}/Config", session.Layout().EngineDirectory());
-        !made) {
-        return made;
-    }
-
-    EditorPackageSet& packages = session.Packages();
-    reflection_text::TextDiagnostics diagnostics(allocator_);
-    const TargetProfileContext context{&allocator_,
-                                       &platform::PhysicalFileSystem(),
-                                       &packages.Registry(),
-                                       packages.Access(),
-                                       &types,
-                                       engineConfig.View(),
-                                       session.Layout().ConfigDirectory()};
-    auto read = ReadHostTargetProfile(context, {}, profile_, diagnostics, nullptr);
-    if (read) {
-        return read;
-    }
-
-    for (usize index = 0; index < diagnostics.Count(); ++index) {
-        const reflection_text::TextDiagnostic item = diagnostics.Get(index);
-        Log::Error(LogEditorFramework, "Host target profile: {Path}: {Message}", item.path,
-                   item.message);
-    }
-
-    Log::Error(LogEditorFramework,
-               "The host target profile for building lighting could not be read ({Error})",
-               ErrorCodeName(read.Error()));
-    return read;
 }
 
 Result<void> ShellLightBakeInputs::OpenNuggets(StringView projectRoot) noexcept {

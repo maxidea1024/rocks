@@ -160,6 +160,11 @@ void LevelSelectionOutline::OnRevisionChanged(const EditDocument&, uint64) noexc
     Sync();
 }
 
+void LevelSelectionOutline::OnVisibilityChanged(const EditDocument&) noexcept {
+    // 표시는 그대로다. 숨긴 Actor가 화면에서 사라지게 다시 그리기만 청한다(UE RedrawAllViewports).
+    changed_.ExecuteIfBound();
+}
+
 void LevelSelectionOutline::Mark(ObjectHandle component, EditorSelectionMark mark) noexcept {
     if (sink_.IsBound()) {
         sink_.Execute(component, mark);

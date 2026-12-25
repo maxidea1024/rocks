@@ -64,6 +64,10 @@
       "source": "Component Tags",
       "context": "rocks::Component::componentTags_ DisplayName"
     },
+    "016af407-09f6-7b76-6f43-1276d146bbf4": {
+      "source": "Folders",
+      "context": "rocks::Level::folders_ DisplayName"
+    },
     "018faef5-aa1d-96e2-f90b-4e67f54e9933": {
       "source": "Mip Blend",
       "context": "rocks::PostProcessSettings::ambientOcclusionMipBlend DisplayName"
@@ -536,6 +540,14 @@
       "source": "Extra rotation of the parent frame.",
       "context": "rocks::PhysicsConstraintComponent::angularRotationOffset_ Help"
     },
+    "124f2654-4893-46d6-e155-c5603ed510ea": {
+      "source": "Display name of the folder.",
+      "context": "rocks::LevelFolder::label Help"
+    },
+    "12786336-752b-1b1c-f4b2-9f3256fdfa9c": {
+      "source": "Identity of the parent folder. Zero is the top of the level.",
+      "context": "rocks::LevelFolder::parent Help"
+    },
     "129477e3-eae0-a31a-f280-b9d8e89d89e4": {
       "source": "Use Emissive for Static Lighting",
       "context": "rocks::LightBakePrimitiveSettings::useEmissiveForStaticLighting DisplayName"
@@ -583,6 +595,10 @@
     "141fd005-f79d-cd73-38fe-7424bf056961": {
       "source": "Override Auto Exposure Speed Up",
       "context": "rocks::PostProcessSettings::overrideAutoExposureSpeedUp DisplayName"
+    },
+    "1437a8f7-3a9a-4fd0-7e45-6a3baa610da4": {
+      "source": "Folder Id",
+      "context": "rocks::Actor::folderId_ DisplayName"
     },
     "14748545-bf97-6406-b0ac-da96257f867f": {
       "source": "Renderer Stencil Mask",
@@ -1177,7 +1193,7 @@
       "context": "rocks::WorldStreamingSettings DisplayName"
     },
     "25cbe6e8-6a31-fa45-1d0c-5948ec4fe823": {
-      "source": "Enabled",
+      "source": "Actor Enabled",
       "context": "rocks::Actor::enabled_ DisplayName"
     },
     "26250dab-9dc7-6e06-943e-9c5f7d3c474d": {
@@ -1331,6 +1347,10 @@
     "2b07d142-22ce-daff-2c94-198fdc275dbf": {
       "source": "Chromatic Aberration",
       "context": "Category Lens|Chromatic Aberration"
+    },
+    "2b43118e-bad8-7c27-aca0-a871fa1c3b21": {
+      "source": "Id",
+      "context": "rocks::LevelFolder::id DisplayName"
     },
     "2b74ce92-bf46-6d04-c36e-e2caef85bbc4": {
       "source": "Captured Scene",
@@ -1560,6 +1580,10 @@
       "source": "Distance beyond which the light is not drawn. Zero means no limit.",
       "context": "rocks::LightComponent::maxDrawDistance_ Help"
     },
+    "33927959-5144-527b-9522-71a68617e1bd": {
+      "source": "Mix snapshot asset active while the map is played. Empty uses the engine default mix.",
+      "context": "rocks::WorldSettings::defaultBaseSoundMix Help"
+    },
     "33b101d6-9619-b993-f6ab-a75ded739b65": {
       "source": "Dynamic Global Illumination Method",
       "context": "rocks::DynamicGlobalIlluminationMethod DisplayName"
@@ -1787,6 +1811,10 @@
     "3b41d538-715c-b3d5-57e2-26a105620f21": {
       "source": "Pitch",
       "context": "rocks::PostProcessMatteBoxFlag::pitch DisplayName"
+    },
+    "3b486fa7-2891-aae6-0529-61c90db8c689": {
+      "source": "Default Base Sound Mix",
+      "context": "rocks::WorldSettings::defaultBaseSoundMix DisplayName"
     },
     "3b4e1ac0-89eb-aecb-d6ad-920b64130062": {
       "source": "Distance from the camera where the volume starts to appear.",
@@ -2596,6 +2624,10 @@
       "source": "Fraction of each cascade used to blend into the next one.",
       "context": "rocks::DirectionalLightComponent::cascadeTransitionFraction_ Help"
     },
+    "54fb0e9f-46e1-cdc9-f31f-0b9a31e0bc5b": {
+      "source": "Level Folder",
+      "context": "rocks::LevelFolder DisplayName"
+    },
     "557067b5-bf07-34f3-4a53-e650560cb09e": {
       "source": "Sky Atmosphere Settings",
       "context": "rocks::SkyAtmosphereSettings DisplayName"
@@ -2943,6 +2975,10 @@
     "610bcd24-dc93-7c9b-0189-925f373a7c90": {
       "source": "Weighted Blendable",
       "context": "Category Weighted Blendable"
+    },
+    "610fbd2d-12fb-f30a-919f-c30fa3fb8ff7": {
+      "source": "Radius of the capsule. Never more than the half height.",
+      "context": "rocks::CapsuleComponent::capsuleRadius_ Help"
     },
     "6118b2d9-f993-701b-11ec-c741476923fa": {
       "source": "Streaming Grid",
@@ -4068,6 +4104,10 @@
       "source": "Where the tracing max distance is measured from.",
       "context": "rocks::VolumetricCloudComponent::tracingMaxDistanceMode_ Help"
     },
+    "8659cb8f-7302-98be-5d63-1aef23062ade": {
+      "source": "Folders that organize the actors of the level in the editor.",
+      "context": "rocks::Level::folders_ Help"
+    },
     "8660960e-5f58-0278-1082-3a19e15b96e6": {
       "source": "Dirt Mask",
       "context": "Category Lens|Dirt Mask"
@@ -4187,6 +4227,10 @@
     "8a093501-9602-348e-1470-fe270c7a7a89": {
       "source": "Histogram share up to which pixels count when metering.",
       "context": "rocks::PostProcessSettings::autoExposureHighPercent Help"
+    },
+    "8a19e4c2-d151-dca3-d08b-bc448de55a8f": {
+      "source": "Default Ambient Zone",
+      "context": "rocks::WorldSettings::defaultAmbientZone DisplayName"
     },
     "8a484e7f-6271-47bd-0e50-df9c5a7861d2": {
       "source": "Intensity",
@@ -4492,6 +4536,10 @@
       "source": "Use a single shadow sample per primitive for stationary lights.",
       "context": "rocks::PrimitiveComponent::singleSampleShadowFromStationaryLights_ Help"
     },
+    "9316bdd6-12a7-36f2-74c9-2cff6a5b09bc": {
+      "source": "Reverb used while the listener is outside every reverb zone.",
+      "context": "rocks::WorldSettings::defaultReverb Help"
+    },
     "93641925-de76-40f1-c30e-7025eabf3f96": {
       "source": "Speed at spawn. Zero uses the velocity length.",
       "context": "rocks::ProjectileMovementComponent::initialSpeed_ Help"
@@ -4507,6 +4555,10 @@
     "9385efb3-ed8d-439d-8806-8878cdb4d99d": {
       "source": "Max",
       "context": "rocks::PostProcessSettings::motionBlurMax DisplayName"
+    },
+    "939145ea-064f-c9a5-511c-0f9a20a5e5f7": {
+      "source": "Label",
+      "context": "rocks::LevelFolder::label DisplayName"
     },
     "93b582d3-89ea-170b-5ca5-3b1cb91f29cc": {
       "source": "Override Light Colors with Fog Inscattering Colors",
@@ -4751,6 +4803,10 @@
     "9c35d91b-15e1-a73c-f329-8cd4c299fdb3": {
       "source": "Shadow Indirect Only",
       "context": "rocks::LightBakePrimitiveSettings::shadowIndirectOnly DisplayName"
+    },
+    "9c36f9d7-129c-7b8c-d0ea-cecca8b3a819": {
+      "source": "Parent",
+      "context": "rocks::LevelFolder::parent DisplayName"
     },
     "9c5514a4-7189-24bc-e68c-ebd3d2147d53": {
       "source": "Component Hit",
@@ -5120,6 +5176,10 @@
       "source": "Current Velocity Weight",
       "context": "rocks::NavCrowdAvoidanceConfig::currentVelocityWeight DisplayName"
     },
+    "a869e862-feed-5924-49ea-adef6925f988": {
+      "source": "Radius of the sphere.",
+      "context": "rocks::SphereComponent::sphereRadius_ Help"
+    },
     "a873952e-b2ec-4bb9-6b7d-cdedc2d0a4a4": {
       "source": "Inscattering Texture",
       "context": "Category Inscattering Texture"
@@ -5223,6 +5283,10 @@
     "ab2f89bc-650f-6cd4-784c-7c8d2e1109d0": {
       "source": "Dedicated servers do not load cells of this grid.",
       "context": "rocks::StreamingGrid::clientOnlyVisible Help"
+    },
+    "ab3b49ed-376f-dc36-acb1-2df10f215366": {
+      "source": "Default Reverb",
+      "context": "rocks::WorldSettings::defaultReverb DisplayName"
     },
     "ab56c26d-10c1-0e4c-cd46-7878953e2955": {
       "source": "Plane Constraint Axis",
@@ -6516,6 +6580,10 @@
       "source": "Light Function Cone Angle",
       "context": "rocks::RectLightComponent::lightFunctionConeAngle_ DisplayName"
     },
+    "d45474d3-2726-96d8-17e1-9e5d4f7973f7": {
+      "source": "Interior settings used outside every reverb zone, for sounds whose category applies ambient volumes.",
+      "context": "rocks::WorldSettings::defaultAmbientZone Help"
+    },
     "d48a2df7-2dc0-8a7d-ab8e-a4ba0eaf0fe2": {
       "source": "Scales the luminance the volumetric cloud scatters from this light.",
       "context": "rocks::DirectionalLightComponent::cloudScatteredLuminanceScale_ Help"
@@ -6539,6 +6607,10 @@
     "d5603445-6135-7072-7e3b-1ddf151412fc": {
       "source": "Render in Main Pass",
       "context": "rocks::VolumetricCloudComponent::renderInMainPass_ DisplayName"
+    },
+    "d582f1df-b45e-43af-015d-3855132d3c2e": {
+      "source": "Folder",
+      "context": "Category Folder"
     },
     "d586b835-9f87-1aed-fbe6-a9aa847bf62c": {
       "source": "Index of the parent layer, which must come earlier in the list. -1 for none.",
@@ -6780,6 +6852,10 @@
       "source": "Reflection View Sample Count Scale",
       "context": "rocks::VolumetricCloudComponent::reflectionViewSampleCountScale_ DisplayName"
     },
+    "ddf25c5d-0797-b979-961f-7e5ea24e77bf": {
+      "source": "Identity of the level folder that contains the actor.",
+      "context": "rocks::Actor::folderId_ Help"
+    },
     "ddf9da26-c73a-8ae7-b1b4-0468a8d25610": {
       "source": "Generate Overlap Events",
       "context": "rocks::PrimitiveComponent::generateOverlapEvents_ DisplayName"
@@ -6943,6 +7019,10 @@
     "e3493eae-df22-9517-982f-35c71d1796c7": {
       "source": "Override Depth Of Field Depth Blur Radius",
       "context": "rocks::PostProcessSettings::overrideDepthOfFieldDepthBlurRadius DisplayName"
+    },
+    "e34ac65f-b150-3d8e-c851-357786e7be24": {
+      "source": "Identity of the folder.",
+      "context": "rocks::LevelFolder::id Help"
     },
     "e36b7f7e-37b7-b40c-4377-cb40bd30ca7b": {
       "source": "Replace the lower hemisphere with a solid color.",

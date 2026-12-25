@@ -124,11 +124,10 @@ TEST(UiCore_ToolBarStylesMatchUnrealValues) {
     CHECK((slim.button.normalPadding == Vec4{8.0f, 4.0f, 8.0f, 4.0f}));
     CHECK((slim.toggleButton.padding == Vec4{8.0f, 4.0f, 8.0f, 4.0f}));
     CHECK((slim.comboButton.downArrowPadding == Vec4{1.0f, 0.0f, 2.0f, 0.0f}));
-    CHECK(slim.wrapButton.includeSeparator);
-    CHECK((slim.wrapButton.padding == Vec4{0.0f, -6.0f, -4.0f, -6.0f}));
-    REQUIRE(slim.wrapButton.comboButton);
-    CHECK((slim.wrapButton.comboButton->button.normalPadding == Vec4{6.0f, 4.0f, 6.0f, 4.0f}));
-    CHECK((slim.wrapButton.separatorPadding && *slim.wrapButton.separatorPadding == Vec4{}));
+    // 넘침 버튼은 옆 단추와 같은 모양이다(구분선·전용 콤보 없음 — RocksStrata 44.4.5절).
+    CHECK(!slim.wrapButton.includeSeparator);
+    CHECK(slim.wrapButton.padding == slim.buttonPadding);
+    CHECK(!slim.wrapButton.comboButton);
 }
 
 } // namespace enabled_binding_tests_file
