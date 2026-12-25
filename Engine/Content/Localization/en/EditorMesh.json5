@@ -5,6 +5,141 @@
   "domain": "EditorMesh",
   "use": "tools",
   "texts": {
+    "AnimCurves.Add": {
+      "source": "Add Curve"
+    },
+    "AnimCurves.AddToolTip": {
+      "source": "Add a new curve metadata entry"
+    },
+    "AnimCurves.BonesToolTip": {
+      "source": "The number of bones linked to this curve."
+    },
+    "AnimCurves.Column.Bones": {
+      "source": "Bones"
+    },
+    "AnimCurves.Column.BonesToolTip": {
+      "source": "The number of bones linked to this curve."
+    },
+    "AnimCurves.Column.MaxLod": {
+      "source": "Max LOD"
+    },
+    "AnimCurves.Column.MaxLodToolTip": {
+      "source": "The max LOD this curve is used with."
+    },
+    "AnimCurves.Column.Name": {
+      "source": "Curve Name"
+    },
+    "AnimCurves.Column.Type": {
+      "source": "Type"
+    },
+    "AnimCurves.Column.TypeToolTip": {
+      "source": "The type of the curve (e.g. morph target, material)."
+    },
+    "AnimCurves.Commands.FindUses": {
+      "source": "Find Curve Uses"
+    },
+    "AnimCurves.Commands.FindUsesToolTip": {
+      "source": "Open the find/replace tab to find all uses of this curve"
+    },
+    "AnimCurves.CopyFailed": {
+      "source": "The curves could not be copied."
+    },
+    "AnimCurves.Details.BoneToolTip": {
+      "source": "Bone: {Bone}\n\nClick to choose a different bone"
+    },
+    "AnimCurves.Details.Bones": {
+      "source": "Connected Bones"
+    },
+    "AnimCurves.Details.BonesToolTip": {
+      "source": "The bones linked to this curve."
+    },
+    "AnimCurves.Details.Category": {
+      "source": "Curve"
+    },
+    "AnimCurves.Details.MaxLod": {
+      "source": "Max LOD"
+    },
+    "AnimCurves.Details.MaxLodToolTip": {
+      "source": "Max (Lowest) LOD to evaluate the curve.\nSince LOD goes from 0 to a high number, we call it Max.\nFor example, if you have 3 LODs (0, 1, 2), and if you want this to work until LOD 1, type 1.\nThen the curve will be evaluated until LOD 1, but not for LOD 2.\nThe default value is 255."
+    },
+    "AnimCurves.Details.MultipleValues": {
+      "source": "Multiple Values"
+    },
+    "AnimCurves.Details.Name": {
+      "source": "Curve Name"
+    },
+    "AnimCurves.Details.NameToolTip": {
+      "source": "The name of the curve."
+    },
+    "AnimCurves.Details.PickBone": {
+      "source": "Select..."
+    },
+    "AnimCurves.EditFailed": {
+      "source": "The curves could not be changed."
+    },
+    "AnimCurves.Filter.Heading": {
+      "source": "Curve Filters"
+    },
+    "AnimCurves.Filter.Material": {
+      "source": "Material"
+    },
+    "AnimCurves.Filter.MaterialToolTip": {
+      "source": "Show material curves"
+    },
+    "AnimCurves.Filter.MorphTarget": {
+      "source": "Morph Target"
+    },
+    "AnimCurves.Filter.MorphTargetToolTip": {
+      "source": "Show morph target curves"
+    },
+    "AnimCurves.Filter.ToolTip": {
+      "source": "Filter what kind of curves can be displayed."
+    },
+    "AnimCurves.FindReplace": {
+      "source": "Find/Replace Curves..."
+    },
+    "AnimCurves.FindReplaceToolTip": {
+      "source": "Find and replace curves across multiple assets"
+    },
+    "AnimCurves.InvalidName": {
+      "source": "The name \"{InvalidName}\" is invalid or already used."
+    },
+    "AnimCurves.MaxLodToolTip": {
+      "source": "The max LOD this curve is used with."
+    },
+    "AnimCurves.Menu.Actions": {
+      "source": "Curve Actions"
+    },
+    "AnimCurves.Menu.Copy": {
+      "source": "Copy"
+    },
+    "AnimCurves.Menu.Delete": {
+      "source": "Delete Curve"
+    },
+    "AnimCurves.Menu.DeleteToolTip": {
+      "source": "Delete the selected curve"
+    },
+    "AnimCurves.Menu.Paste": {
+      "source": "Paste"
+    },
+    "AnimCurves.Menu.Rename": {
+      "source": "Rename Curve"
+    },
+    "AnimCurves.Menu.RenameToolTip": {
+      "source": "Rename the selected curve"
+    },
+    "AnimCurves.NewName": {
+      "source": "New Name"
+    },
+    "AnimCurves.SearchHint": {
+      "source": "Search..."
+    },
+    "AnimCurves.Type.Material": {
+      "source": "Material"
+    },
+    "AnimCurves.Type.MorphTarget": {
+      "source": "MorphTarget"
+    },
     "AssetKind.SkeletalMesh": {
       "source": "Skeletal Mesh"
     },
@@ -1028,6 +1163,39 @@
     "MorphTargets.EditFailed": {
       "source": "The morph targets could not be changed."
     },
+    "MorphTargets.Import.ChooseFile": {
+      "source": "Choose a file to import a morph target for LOD{Lod}"
+    },
+    "MorphTargets.Import.Failed": {
+      "source": "Failed to import the morph target ''{Name}'' for LOD{Lod}: {Reason}."
+    },
+    "MorphTargets.Import.FailedTitle": {
+      "source": "Import Morph Target"
+    },
+    "MorphTargets.Import.FileName": {
+      "source": "the file name cannot be used as a morph target name"
+    },
+    "MorphTargets.Import.NextLine": {
+      "source": "{Lines}\n{Line}"
+    },
+    "MorphTargets.Import.NoSource": {
+      "source": "LOD {Lod} of the mesh has no source geometry"
+    },
+    "MorphTargets.Import.Succeeded": {
+      "source": "Morph target imported successfully!"
+    },
+    "MorphTargets.Import.Topology": {
+      "source": "the file must have the same topology as LOD {Lod}"
+    },
+    "MorphTargets.Import.UnnamedFailed": {
+      "source": "Failed to import a morph target for LOD{Lod}: {Reason}."
+    },
+    "MorphTargets.ImportNew": {
+      "source": "Import Morph Target"
+    },
+    "MorphTargets.ImportNewToolTip": {
+      "source": "Import a new morph target from a file."
+    },
     "MorphTargets.Menu.Actions": {
       "source": "Selected Item Actions"
     },
@@ -1036,6 +1204,27 @@
     },
     "MorphTargets.Menu.DeleteToolTip": {
       "source": "Deletes the selected morph targets."
+    },
+    "MorphTargets.Menu.Import": {
+      "source": "Import"
+    },
+    "MorphTargets.Menu.ImportToolTip": {
+      "source": "Import all selected custom imported morph target"
+    },
+    "MorphTargets.Menu.Lod": {
+      "source": "LOD {Lod}"
+    },
+    "MorphTargets.Menu.Reimport": {
+      "source": "Reimport"
+    },
+    "MorphTargets.Menu.ReimportNewFile": {
+      "source": "Reimport With New File"
+    },
+    "MorphTargets.Menu.ReimportNewFileToolTip": {
+      "source": "Ask a file and re-import every selected morph target."
+    },
+    "MorphTargets.Menu.ReimportToolTip": {
+      "source": "Reimport all selected custom imported morph target"
     },
     "MorphTargets.Menu.Rename": {
       "source": "Rename"
@@ -1067,11 +1256,20 @@
     "MorphTargets.Suffix.Empty": {
       "source": "(Empty or invalid Morph Data)"
     },
+    "MorphTargets.Suffix.File": {
+      "source": "(Imported by File)"
+    },
     "MorphTargets.Suffix.Imported": {
       "source": "(Imported with LOD geometry)"
     },
+    "MorphTargets.ToolTip.File": {
+      "source": "This morph target was imported from source filename: {File}"
+    },
     "MorphTargets.ToolTip.Imported": {
       "source": "This morph target was imported with the LOD geometry."
+    },
+    "MorphTargets.ToolTip.LodFile": {
+      "source": "LOD {Lod} was imported from source filename: {File}"
     },
     "MorphTargets.ToolTip.LodImported": {
       "source": "LOD {Lod} was imported with the LOD geometry"
@@ -1081,6 +1279,152 @@
     },
     "MorphTargets.ToolTip.NotDrawn": {
       "source": "Save the mesh to preview this morph target."
+    },
+    "NameFind.Column.Name": {
+      "source": "Name"
+    },
+    "NameFind.Column.Path": {
+      "source": "Path"
+    },
+    "NameFind.Column.Results": {
+      "source": "Results"
+    },
+    "NameFind.Column.ResultsToolTip": {
+      "source": "The matching results that are in each asset"
+    },
+    "NameFind.Column.Type": {
+      "source": "Type"
+    },
+    "NameFind.Count": {
+      "source": "{Count, plural, one {# item} other {# items}}",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "NameFind.EditFailed": {
+      "source": "The names could not be changed."
+    },
+    "NameFind.Find": {
+      "source": "Find"
+    },
+    "NameFind.Kind": {
+      "source": "Find:"
+    },
+    "NameFind.Kind.Curves": {
+      "source": "Curves"
+    },
+    "NameFind.Kind.Notifies": {
+      "source": "Notifies"
+    },
+    "NameFind.Kind.SyncMarkers": {
+      "source": "Sync Markers"
+    },
+    "NameFind.MatchCase": {
+      "source": "Match Case"
+    },
+    "NameFind.MatchCaseToolTip": {
+      "source": "Whether to match case when searching."
+    },
+    "NameFind.Materials": {
+      "source": "Materials"
+    },
+    "NameFind.MaterialsToolTip": {
+      "source": "Whether to search material parameters in skeletal meshes while searching for curves."
+    },
+    "NameFind.MorphTargets": {
+      "source": "Morph Targets"
+    },
+    "NameFind.MorphTargetsToolTip": {
+      "source": "Whether to search morph targets in skeletal meshes while searching for curves."
+    },
+    "NameFind.Refresh": {
+      "source": "Refresh"
+    },
+    "NameFind.RefreshToolTip": {
+      "source": "Refresh search results."
+    },
+    "NameFind.Remove": {
+      "source": "Remove"
+    },
+    "NameFind.RemoveAll": {
+      "source": "Remove All"
+    },
+    "NameFind.RemoveAllToolTip": {
+      "source": "Remove all matching items"
+    },
+    "NameFind.RemoveFailed": {
+      "source": "{Names, plural, one {# name} other {# names}} in {Assets, plural, one {# asset} other {# assets}} could not be removed.",
+      "args": {
+        "Assets": "number",
+        "Names": "number"
+      }
+    },
+    "NameFind.RemoveToolTip": {
+      "source": "Remove selected items"
+    },
+    "NameFind.Removing.Curves": {
+      "source": "Removing Curves in {Count} Assets..."
+    },
+    "NameFind.Removing.Notifies": {
+      "source": "Removing Notifies in {Count} Assets..."
+    },
+    "NameFind.Removing.SyncMarkers": {
+      "source": "Removing Sync Markers in {Count} Assets..."
+    },
+    "NameFind.Replace": {
+      "source": "Replace With"
+    },
+    "NameFind.ReplaceAll": {
+      "source": "Replace All"
+    },
+    "NameFind.ReplaceAllToolTip": {
+      "source": "Replace all matching items"
+    },
+    "NameFind.ReplaceFailed": {
+      "source": "{Names, plural, one {# name} other {# names}} in {Assets, plural, one {# asset} other {# assets}} could not be replaced.",
+      "args": {
+        "Assets": "number",
+        "Names": "number"
+      }
+    },
+    "NameFind.ReplaceSelected": {
+      "source": "Replace"
+    },
+    "NameFind.ReplaceSelectedToolTip": {
+      "source": "Replace selected items"
+    },
+    "NameFind.Replacing.Curves": {
+      "source": "Replacing Curves in {Count} Assets..."
+    },
+    "NameFind.Replacing.Notifies": {
+      "source": "Replacing Notifies in {Count} Assets..."
+    },
+    "NameFind.Replacing.SyncMarkers": {
+      "source": "Replacing Sync Markers in {Count} Assets..."
+    },
+    "NameFind.Result.MaterialParameters": {
+      "source": "Material parameters: {Names}"
+    },
+    "NameFind.Result.MorphTargets": {
+      "source": "Morph targets: {Names}"
+    },
+    "NameFind.SelectedCount": {
+      "source": "{Count, plural, one {# item} other {# items}} ({Selected} selected)",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "NameFind.Skeleton": {
+      "source": "Skeleton"
+    },
+    "NameFind.SkeletonToolTip": {
+      "source": "Choose a Skeleton asset to filter results by."
+    },
+    "NameFind.WholeWord": {
+      "source": "Match Whole Word"
+    },
+    "NameFind.WholeWordToolTip": {
+      "source": "Whether to match the whole word or just part of the word when searching."
     },
     "SkeletalMeshEditor.ClothPaint.Activate": {
       "source": "Activate Cloth Paint"
@@ -1250,6 +1594,9 @@
     "SkeletalMeshEditor.SocketDetails.NameHint": {
       "source": "Socket Name..."
     },
+    "SkeletalMeshEditor.Tab.AnimCurves": {
+      "source": "Anim Curves"
+    },
     "SkeletalMeshEditor.Tab.AssetDetails": {
       "source": "Asset Details"
     },
@@ -1258,6 +1605,9 @@
     },
     "SkeletalMeshEditor.Tab.Details": {
       "source": "Details"
+    },
+    "SkeletalMeshEditor.Tab.FindReplace": {
+      "source": "Find/Replace"
     },
     "SkeletalMeshEditor.Tab.MorphTargets": {
       "source": "Morph Target Previewer"
@@ -1282,6 +1632,75 @@
     },
     "SkeletonTree.AddVirtualBoneToolTip": {
       "source": "Adds a virtual bone to the skeleton."
+    },
+    "SkeletonTree.BlendProfile.AddTime": {
+      "source": "Add Time Blend Profile"
+    },
+    "SkeletonTree.BlendProfile.AddTimeToolTip": {
+      "source": "Add a new time blend profile for this skeleton"
+    },
+    "SkeletonTree.BlendProfile.AddWeight": {
+      "source": "Add Weight Blend Profile"
+    },
+    "SkeletonTree.BlendProfile.AddWeightToolTip": {
+      "source": "Add a new weight blend profile for this skeleton"
+    },
+    "SkeletonTree.BlendProfile.Clear": {
+      "source": "Clear Selected"
+    },
+    "SkeletonTree.BlendProfile.ClearToolTip": {
+      "source": "Clear the selected blend profile/mask."
+    },
+    "SkeletonTree.BlendProfile.Delete": {
+      "source": "Delete {Profile}"
+    },
+    "SkeletonTree.BlendProfile.DeleteToolTip": {
+      "source": "Delete the active blend profile for this skeleton"
+    },
+    "SkeletonTree.BlendProfile.EditFailed": {
+      "source": "The blend profiles could not be changed."
+    },
+    "SkeletonTree.BlendProfile.EditHeading": {
+      "source": "Edit"
+    },
+    "SkeletonTree.BlendProfile.NameEmpty": {
+      "source": "Blend profiles must have a name!"
+    },
+    "SkeletonTree.BlendProfile.NameHint": {
+      "source": "Profile Name"
+    },
+    "SkeletonTree.BlendProfile.NameUsed": {
+      "source": "Name in use!"
+    },
+    "SkeletonTree.BlendProfile.NewHeading": {
+      "source": "New"
+    },
+    "SkeletonTree.BlendProfile.None": {
+      "source": "NoBlend"
+    },
+    "SkeletonTree.BlendProfile.Recursive": {
+      "source": "Recursively Set Blend Scales To {Scale}"
+    },
+    "SkeletonTree.BlendProfile.RecursiveHeading": {
+      "source": "Blend Profile"
+    },
+    "SkeletonTree.BlendProfile.RecursiveToolTip": {
+      "source": "Sets all child bones to use the same blend profile scale as the selected bone"
+    },
+    "SkeletonTree.BlendProfile.Rename": {
+      "source": "Rename {Profile}"
+    },
+    "SkeletonTree.BlendProfile.RenameToolTip": {
+      "source": "Rename the active blend profile for this skeleton"
+    },
+    "SkeletonTree.BlendProfile.SelectToolTip": {
+      "source": "Select this blend profile for editing."
+    },
+    "SkeletonTree.BlendProfile.TimeHeading": {
+      "source": "Blend Profiles - Time"
+    },
+    "SkeletonTree.BlendProfile.WeightHeading": {
+      "source": "Blend Profiles - Weight"
     },
     "SkeletonTree.Bone.NotInMeshToolTip": {
       "source": "This bone exists only on the skeleton, but not on the current mesh"
@@ -1340,6 +1759,9 @@
     "SkeletonTree.Bones.WeightedToolTip": {
       "source": "Show bones that have vertices weighted to them"
     },
+    "SkeletonTree.Column.BlendProfile": {
+      "source": "Blend Profile"
+    },
     "SkeletonTree.Column.Name": {
       "source": "Name"
     },
@@ -1385,6 +1807,12 @@
     "SkeletonTree.CopySockets": {
       "source": "Copy Selected Sockets"
     },
+    "SkeletonTree.Filter.BlendProfiles": {
+      "source": "Blend Profiles"
+    },
+    "SkeletonTree.Filter.BlendProfilesToolTip": {
+      "source": "Edit Blend Profiles in this Skeleton"
+    },
     "SkeletonTree.Filter.Bones": {
       "source": "Bones"
     },
@@ -1405,6 +1833,9 @@
     },
     "SkeletonTree.ItemActionsHeading": {
       "source": "Selected Item Actions"
+    },
+    "SkeletonTree.New.Blend": {
+      "source": "Blend"
     },
     "SkeletonTree.New.Create": {
       "source": "Create"
