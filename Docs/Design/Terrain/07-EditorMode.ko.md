@@ -236,7 +236,7 @@ TN2a 세부(UE 목록과 다 맞춤 — `LandscapeSettings.h:97–167`):
 - 카메라를 움직이는 동안 붓을 숨기는 것(붓 크기를 조절할 때는 예외 — `LandscapeEdModeBrushes.cpp:187–193`): 붓을 넘기는 모드의 몫이다(TN6b).
 - viewport 보기 메뉴의 "Terrain Visualizers"와 모드, 패널, Select 도구, 선택 undo: TN6b.
 - Mask 도구, 영역 undo, region gizmo의 표시: TN7(gizmo가 거기서 생긴다). Alpha와 Pattern 붓은 TN7c2가 더했다.
-- `landscape.ShowDirty`(편집한 정점 표시, 개발용): TN8에서 정한다. 편집 기록이 정점마다 남는 곳이 붓 도구이기 때문이다.
+- `landscape.ShowDirty`·`landscape.TrackDirty`(병합에서 값이 바뀐 정점 표시, 개발용): 만들지 않는다([TND40](11-Decisions.ko.md)).
 - 충돌 보기(`CollisionPawn`·`CollisionVisibility`): 레벨 viewport의 보기 모드 단계(Strata) 몫이다.
 
 #### 7.8.8 단계
