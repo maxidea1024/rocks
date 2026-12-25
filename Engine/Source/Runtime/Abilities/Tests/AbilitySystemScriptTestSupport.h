@@ -11,7 +11,7 @@
 // Sparks의 Actor가 능력 컴포넌트를 쓰는 시험의 환경이다(Docs/Design/Abilities 9.4절, 11.4절).
 namespace rocks::ability_test {
 
-// 에셋 다섯 개와, 그것을 쓰는 스크립트와 능력 컴포넌트가 있는 World다. 능력 클래스는
+// 에셋 여섯 개와, 그것을 쓰는 스크립트와 능력 컴포넌트가 있는 World다. 능력 클래스는
 // TestAbility(C++)이고 끝내 줄 때까지 돈다.
 struct ScriptSystemScene : AbilityScripts, GrantPreloadScene {
     // 에셋의 순서다.
@@ -24,6 +24,8 @@ struct ScriptSystemScene : AbilityScripts, GrantPreloadScene {
     // 태그가 Ability.Dash인 능력과 Ability.Attack.Heavy인 능력이다.
     static constexpr uint64 Dash = 4;
     static constexpr uint64 Slash = 5;
+    // Boost를 걸고 Dash를 준다.
+    static constexpr uint64 Kit = 6;
     static constexpr float BurnSeconds = 5.0f;
 
     explicit ScriptSystemScene(const NamedProgram& used) noexcept
@@ -42,6 +44,9 @@ struct ScriptSystemScene : AbilityScripts, GrantPreloadScene {
         assets.AddTag(assets.EditDefinition(dash).abilityTags, "Ability.Dash");
         const ObjectHandle slash = assets.Definition();
         assets.AddTag(assets.EditDefinition(slash).abilityTags, "Ability.Attack.Heavy");
+        const ObjectHandle kit = assets.Kit();
+        assets.AddKitEffect(kit, boost);
+        assets.AddKitAbility(kit, dash);
         Publish();
         component = world.MakeWith<TestVitalsSet>();
         ready = AttachTo(world) && world.Frame();
@@ -61,6 +66,12 @@ struct ScriptSystemScene : AbilityScripts, GrantPreloadScene {
             Hold(Subsystem().Preload(Ability(Id(definition))));
         }
 
+        SoftObjectRef<AbilityKit> kit(world.system);
+        if (!kit.TryAssign(Id(Kit), StringView())) {
+            platform::Fatal("Test asset reference could not be made");
+        }
+
+        Hold(Subsystem().Preload(kit));
         Settle();
     }
 
@@ -90,7 +101,7 @@ private:
         leases_[held_++] = Move(lease.Value());
     }
 
-    static constexpr usize AssetCount = 5;
+    static constexpr usize AssetCount = 6;
 
     AbilityTemplateLease leases_[AssetCount];
     usize held_ = 0;

@@ -14,6 +14,11 @@
 #include <Abilities/AbilityInputIssue.h>
 #include <Abilities/AbilityInputMap.generated.h>
 #include <Abilities/AbilityInputMap.h>
+#include <Abilities/AbilityKit.generated.h>
+#include <Abilities/AbilityKit.h>
+#include <Abilities/AbilityKitAbility.generated.h>
+#include <Abilities/AbilityKitEffect.generated.h>
+#include <Abilities/AbilityKitIssue.h>
 #include <Abilities/AbilityTemplateSet.h>
 #include <Abilities/AttributeMagnitude.generated.h>
 #include <Abilities/AttributeMagnitude.h>
@@ -103,6 +108,19 @@ struct EffectScene {
         Link<AbilityInputMap>(map, data.confirmAction, confirm);
         Link<AbilityInputMap>(map, data.cancelAction, cancel);
     }
+
+    // 새 패키지의 대표 에셋인 빈 AbilityKit이다.
+    ObjectHandle Kit() noexcept {
+        return Representative(TypeIdOf<AbilityKit>());
+    }
+
+    // kit의 목록 끝에 항목을 더한다. 빈 에셋과 빈 태그는 채우지 않는다. 묶음을 또 더하면 앞의
+    // 참조는 쓰지 못한다.
+    AttributeSetEntry& AddKitSet(ObjectHandle kit, TypeId set) noexcept;
+    void AddInitial(AttributeSetEntry& entry, StringView attribute, float value) noexcept;
+    void AddKitEffect(ObjectHandle kit, ObjectHandle effect, float level = 1.0f) noexcept;
+    void AddKitAbility(ObjectHandle kit, ObjectHandle ability, float level = 1.0f,
+                       StringView inputTag = {}) noexcept;
 
     // 새 패키지의 대표 에셋인 능력 정의다. 클래스는 TestAbility다.
     ObjectHandle Definition() noexcept;
@@ -252,6 +270,12 @@ struct EffectScene {
 
     Result<SharedPtr<const AbilityTemplateSet>> BuildInputMap(ObjectHandle map) noexcept {
         return BuildAbilityInputMapTemplateSet(assets, access, map, dictionary, memory);
+    }
+
+    Array<AbilityKitIssue> KitIssues(ObjectHandle kit) noexcept;
+
+    Result<SharedPtr<const AbilityTemplateSet>> BuildKit(ObjectHandle kit) noexcept {
+        return BuildAbilityKitTemplateSet(assets, access, kit, dictionary, memory);
     }
 
     // 잘못이 없어야 하는 효과의 사본이다. 만들지 못하면 Fatal이다.

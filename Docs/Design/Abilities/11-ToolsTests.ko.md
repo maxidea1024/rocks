@@ -11,8 +11,8 @@
 | AB10a | 상태를 글로 적는 `DescribeAbilities`, 시작 조건을 하나씩 적는 `ExplainActivation` |
 | AB10b | 콘솔 명령과 치트, 치트 CVar 둘 |
 | AB10c | `Trace` 채널 `abilities` |
-| AB10d | `AbilityKit`(11.2절) |
-| AB10e | 모듈 `AbilityFeatures`와 Game Feature action 둘(11.2절) |
+| AB10d | `AbilityKit`(11.2.1절). AB10d1은 에셋과 주고 빼기, AB10d2는 저장과 복구다 |
+| AB10e | 모듈 `AbilityFeatures`와 Game Feature action 둘(11.2.2절) |
 
 ### 11.1.1 상태를 글로 적기(AB10a)
 
@@ -118,7 +118,74 @@ Fireball (ability 3) can't start: Cooldown
 - 서로를 끝없이 시작시켜 거절한 능력(`Rejected`)은 알리지 않지만 기록은 남긴다. 메모리가 모자란 것처럼 오류로 끝난 적용과 시작은 거절이 아니므로 남지 않는다. 그 까닭은 부른 쪽이 받는 오류와 로그에 있다.
 - `CanActivate`와 `ExplainActivation`이 물은 것은 남기지 않는다. 시작하려다 실패한 것만 남긴다.
 
-## 11.2 Game Feature action
+## 11.2 한꺼번에 주기
+
+### 11.2.1 `AbilityKit`(AB10d)
+
+무기나 직업은 수치 묶음, 효과, 능력을 함께 준다. `AbilityKit` 에셋이 그 목록이고, 컴포넌트는 `GiveKit`으로 모두 받고 `RemoveKit`으로 모두 뺀다. Lyra의 `ULyraAbilitySet`이다. Lyra는 뺄 것의 목록을 게임이 들고 다니지만, Rocks는 컴포넌트가 기억하고 handle 하나만 준다.
+
+예: 도끼를 들면 `AxeSet`(도끼 공격력), 공격력 +10 효과, 휘두르기 능력(입력 `Input.Ability.Primary`)을 받는다. 도끼를 놓으면 셋 다 사라진다.
+
+```cpp
+auto kit = abilities.GiveKit(axe.kit, {.sourceObject = axe});   // Result<AbilityKitHandle>
+...
+(void)abilities.RemoveKit(kit.Value());
+```
+
+**에셋의 칸.**
+
+| 칸 | 원소 |
+|---|---|
+| `attributeSets` | `AttributeSetEntry`(묶음 클래스와 처음 값). 컴포넌트의 `attributeSets`와 같은 것이다 |
+| `effects` | `AbilityKitEffect` {`effect`, `level`} |
+| `abilities` | `AbilityKitAbility` {`ability`, `level`, `inputTag`} |
+
+효과와 능력은 강한 참조다. 묶음 하나를 읽으면 그 안의 것이 모두 읽히고, 실행 사본(3.4절)도 하나다. 미리 읽으려면 `AbilityWorldSubsystem::Preload(kit)`을 부른다.
+
+**주기.** 수치 묶음, 효과, 능력의 순서이고 각각 적힌 순서다. 스스로 시작하는 능력이 돌 때는 수치가 다 정해져 있다.
+
+- 에셋을 아직 읽지 않았으면 읽기 시작하고, 다 읽은 프레임에 한꺼번에 준다. handle은 바로 준다. 그동안 `HasKit`은 참이고 `IsKitReady`는 거짓이다. 읽지 못하면 Error를 남기고 묶음은 사라진다.
+- 같은 묶음을 여러 번 받아도 된다. 받은 것마다 handle이 다르다.
+- 하나가 실패해도 나머지는 준다. 실패한 것은 Error로 남긴다. 효과를 대상이 받지 않은 것(면역, 확률)은 오류가 아니라 Warning이다.
+- 효과와 능력의 원본 물건은 `AbilityKitOptions::sourceObject`다.
+- 즉시 효과는 한 번 실행되고 끝이다. 묶음을 빼도 되돌리지 않는다.
+- 게임 규칙을 정하는 쪽만 준다. `GiveAbility`와 같다.
+
+**빼기.** 능력, 효과, 수치 묶음의 순서다. 끝나는 능력이 아직 수치를 볼 수 있다.
+
+- 능력을 빼는 법은 `RemoveAbility`처럼 `AbilityRemoval`로 고른다. 기본은 취소다. `WhenEnded`면 도는 능력은 끝날 때까지 남지만 효과와 묶음은 바로 떨어진다.
+- 능력 안에서 부르면 능력은 그 함수가 끝난 뒤에 빠진다. 효과와 묶음은 바로 떨어진다. 무기를 바꾸는 능력이 앞의 묶음을 빼고 새 묶음을 줄 때 차례가 섞이지 않는다.
+- 효과는 이 묶음이 늘린 만큼만 쌓인 수를 뺀다. 이미 사라진 것은 넘어간다.
+- 게임이 따로 뺀 능력이나 묶음은 넘어간다.
+- 주는 가운데(묶음의 능력이나 감시자) 빼면 남은 것은 주지 않고, 준 것은 주던 일이 멈춘 자리에서 거둔다.
+
+**수치 묶음이 겹칠 때.** 컴포넌트는 한 클래스의 수치 묶음을 하나만 갖는다(2.2절).
+
+- 다른 `AbilityKit`이 준 묶음이면 함께 갖는다. 마지막 것을 뺄 때 떨어진다. 나중 것의 처음 값은 쓰지 않는다.
+- 컴포넌트가 스스로 가진 묶음이면 그대로 쓴다. `AbilityKit`을 빼도 남는다.
+- 파생 클래스를 가진 컴포넌트에 기반 클래스를 주는 것도 위의 둘과 같다. 거꾸로는 붙일 수 없어 Error다.
+
+**API.** `GiveKit`(에셋이나 이미 만든 사본), `RemoveKit`, `HasKit`, `IsKitReady`, `KitAsset`, `KitSourceObject`, `GivenKits(out)`, `FindKit(asset)`. Sparks에는 `GiveKit(kit)`, `GiveKitFrom(kit, sourceObject)`, `RemoveKit`, `RemoveKitWhenEnded`, `HasKit`, `IsKitReady`, `KitAsset`, `GivenKits`, `FindKit`이 있다. 오류는 `GiveAbility`와 같다. 묶음의 hook이나 크기 계산 안에서는 수치 묶음을 붙일 수 없으므로 `Busy`다.
+
+`DescribeAbilities`(11.1.1절)는 받은 묶음이 있으면 `kits` 문단에 번호, 이름, 가진 수치 묶음, 준 효과와 능력의 번호, 원본 물건을 적는다. 이미 사라진 것은 적지 않는다.
+
+```
+kits
+  1 AxeKit: sets AxeSet, effects 4, abilities 7 8, from Axe#31
+  2 FireKit: loading
+```
+
+**쿠킹 검사.** 진단 코드는 `InvalidAbilityKit`이다. 잘못마다 Error 한 줄이다. 게임도 같은 검사로 읽는다.
+
+- 묶음 클래스가 비었거나, 없거나, `AttributeSet`이 아니거나, 추상 클래스다. 앞의 것과 같거나 상속으로 이어진 클래스다. 처음 값의 이름이 그 클래스에 없거나 값이 유한하지 않다.
+- 효과나 능력이 비었거나 읽히지 않거나, 다른 패키지에서 가리킬 수 없는 안쪽 객체다. 레벨이 유한하지 않다.
+- 입력 태그가 사전에 없다.
+
+쿠킹 키에는 태그 사전과 수치 묶음들의 이름이 든다. 태그나 수치의 이름을 바꾸면 에셋을 고치지 않아도 다시 검사한다. 효과(3.6절)와 같다.
+
+**하지 않는 것.** 컴포넌트가 처음부터 갖는 `AbilityKit` 목록은 두지 않는다. 처음 묶음, 효과, 능력의 칸이 이미 있다. 에셋을 고치면 다음에 줄 때부터 바뀐다.
+
+### 11.2.2 Game Feature action(AB10e)
 
 Game Feature 모듈이 `Abilities`를 알 필요가 없게 `Abilities` 쪽에 두 action을 둔다. 의존 방향은 `Abilities → GameFeatures`가 아니라 작은 모듈 `AbilityFeatures`다. 능력만 쓰는 게임이 Game Feature를 끌어오지 않는다.
 
@@ -127,7 +194,7 @@ Game Feature 모듈이 `Abilities`를 알 필요가 없게 `Abilities` 쪽에 �
 | `GameFeatureActionAddAbilities` | Actor 클래스마다 능력·효과·수치 묶음을 준다. 확장 컴포넌트가 준비된 뒤다. 끄면 준 것만 뺀다 |
 | `GameFeatureActionAddAttributeDefaults` | 묶음 클래스에 처음 값(즉시 효과)을 더한다 |
 
-능력 묶음은 `AbilityKit` 에셋(`abilities`, `effects`, `attributeSets`)으로도 줄 수 있다. 무기나 직업이 한 번에 주고 `RemoveKit(handle)`로 한 번에 뺀다. Lyra의 AbilitySet이다.
+`AbilityKit`(11.2.1절)도 준다. 여러 기능이 같은 목록을 쓸 때 낫다.
 
 ## 11.3 성능
 
@@ -153,4 +220,5 @@ Game Feature 모듈이 `Abilities`를 알 필요가 없게 `Abilities` 쪽에 �
 - **콘솔(AB10b)**: 이름을 읽는 방법마다와 여럿에 맞을 때, 능력이 없는 Actor, 없는 에셋과 다른 타입, 읽은 다음에 거는 효과, 읽는 동안 떠난 Actor와 World, 시작하지 못한 까닭, 자른 수치, 명령마다 인자가 닿음, 다른 콘솔이 묶인 명령, 건 효과를 들은 게임이 맵을 바꿈(여는 데 실패할 때도), 시작하는 사이에 끝난 능력, 비용과 대기를 따로 무시함, 엔진의 게임에서 첫 로컬 플레이어, 클라이언트는 보기만 함.
 - **추적(AB10c)**: 효과와 능력의 한살이가 일어난 순서로 남음, 까닭의 이름, 원본과 대상이 다른 효과가 한 번만 남음, 거절의 이유와 면역, 꺼진 채널, 형을 올리고 내리기.
 - **진단(AB10a)**: `ExplainActivation`의 답이 `CanActivate`와 늘 같음, 여러 까닭이 함께 나옴, 수치의 변경과 그것을 준 효과의 번호, 억제된 효과, 읽는 중인 능력, 태그의 준 쪽, 비었을 때, 떠난 컴포넌트, 계산 안, 할당 실패.
+- **`AbilityKit`(AB10d1)**: 잘못의 종류마다, 주는 순서와 거두는 순서, 능력이 끝날 때 아직 보이는 수치, 함께 가진 묶음과 스스로 가진 묶음과 파생 클래스, 쌓인 수의 몫, 이미 사라진 것, 받지 않은 효과, 도는 능력이 끝난 뒤 빼기, 능력 안에서 바꿔 끼우기, 주는 가운데 빼기와 떠나기, 묶음의 hook 안, 읽는 동안 빼기와 World 끝, 권한, 할당 실패마다 거둔 뒤 남은 것이 없음.
 - 보기 게임: 1장의 화염구를 에셋과 Sparks로 만들어 처음부터 끝까지 돌린다.

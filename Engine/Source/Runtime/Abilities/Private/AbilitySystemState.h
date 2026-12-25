@@ -2,6 +2,7 @@
 
 #include "AbilityCueList.h"
 #include "AbilityInputBinder.h"
+#include "AbilityKitList.h"
 #include "AbilityList.h"
 #include "AbilityWatchList.h"
 #include "ActiveEffectList.h"
@@ -106,6 +107,15 @@ public:
 
     const AbilityList& Abilities() const noexcept {
         return abilities_;
+    }
+
+    // 받은 AbilityKit이다(11.2.1절).
+    AbilityKitList& Kits() noexcept {
+        return kits_;
+    }
+
+    const AbilityKitList& Kits() const noexcept {
+        return kits_;
     }
 
     // 효과를 쓰지 못하는 World거나 World를 떠났으면 null이다.
@@ -291,6 +301,7 @@ private:
     TagEffectResponder tagEffects_;
     AbilityList abilities_;
     AbilityInputBinder input_;
+    AbilityKitList kits_;
     SharedPtr<AbilityWorldState> world_;
     Optional<RandomStream> random_;
     // 태그 조건을 마지막으로 본 때의 TagCountMap::Revision이다.

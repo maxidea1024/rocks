@@ -1,3 +1,4 @@
+#include "AbilityKitList.h"
 #include "AbilityList.h"
 #include "AbilitySystemAccess.h"
 #include "AbilitySystemState.h"
@@ -9,6 +10,8 @@
 #include <Abilities/AbilitySystemComponent.h>
 #include <Abilities/DescribeAbilities.h>
 #include <Core/Math/MathUtility.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -23,6 +26,7 @@ using detail::ActiveEffect;
 using detail::ActiveEffectList;
 using detail::AttributeAggregate;
 using detail::AttributeNode;
+using detail::GivenKit;
 using detail::InputTagCounts;
 using detail::TagCountMap;
 using detail::TagGrant;
@@ -209,6 +213,58 @@ void DescribeAbility(const World& world, const AbilityList& abilities, const Abi
     out.Append(grant.IsLeaving() ? ", being removed\n" : "\n");
 }
 
+// kit이 준 것을 적는다. 이미 사라진 것은 적지 않는다.
+void DescribeKit(World& world, const AbilitySystemState& state, const GivenKit& kit,
+                 StringBuilderBase& out) noexcept {
+    out.AppendFormat("  {} ", kit.serial);
+    if (!kit.templates) {
+        detail::AppendAssetPath(world, kit.asset, out);
+        out.Append(": loading\n");
+        return;
+    }
+
+    out.Append(kit.Data().name.View());
+    StringView lead = ": ";
+    // 앞의 문단이 비었으면 그 이름도 적지 않는다.
+    const auto begin = [&](StringView title, bool& isFirst) noexcept {
+        if (isFirst) {
+            out.Append(lead).Append(title);
+            lead = ", ";
+            isFirst = false;
+        }
+    };
+    bool isFirst = true;
+    for (const GivenKit::Set& set : kit.sets) {
+        if (const auto type = world.Objects().Types().Acquire(set.type)) {
+            begin("sets", isFirst);
+            out.Append(" ").Append(detail::ShortTypeName(type.Value().Name()));
+        }
+    }
+
+    isFirst = true;
+    for (const GivenKit::Effect& effect : kit.effects) {
+        if (effect.stacks != 0 && state.Effects().Find(effect.serial) != nullptr) {
+            begin("effects", isFirst);
+            out.AppendFormat(" {}", effect.serial);
+        }
+    }
+
+    isFirst = true;
+    for (const uint64 ability : kit.abilities) {
+        if (ability != 0 && state.Abilities().Find(ability) != nullptr) {
+            begin("abilities", isFirst);
+            out.AppendFormat(" {}", ability);
+        }
+    }
+
+    if (!kit.sourceObject.IsNull()) {
+        out.Append(lead).Append("from ");
+        detail::AppendObjectName(world, kit.sourceObject, out);
+    }
+
+    out.Append("\n");
+}
+
 // 태그마다 준 쪽과 수를 적는다.
 void DescribeTags(const TagCountMap& counts, StringBuilderBase& out) noexcept {
     for (const tags::TagId tag : counts.Owned().Tags()) {
@@ -247,6 +303,13 @@ void Describe(World& world, const AbilitySystemState& state, StringBuilderBase& 
     for (const SharedPtr<AbilityGrant>& grant : abilities.Grants()) {
         if (!grant->gone) {
             DescribeAbility(world, abilities, *grant, owned->Dictionary(), out);
+        }
+    }
+
+    if (const auto kits = state.Kits().Kits(); kits.Size() != 0) {
+        out.Append("kits\n");
+        for (const SharedPtr<GivenKit>& kit : kits) {
+            DescribeKit(world, state, *kit, out);
         }
     }
 

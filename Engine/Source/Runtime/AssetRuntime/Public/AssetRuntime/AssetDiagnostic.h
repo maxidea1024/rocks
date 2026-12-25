@@ -444,6 +444,9 @@ enum class AssetDiagnosticCode : uint16 {
     // AbilityInputMap 쿠킹 검증(Docs/Design/Abilities 6.7절 — 오류): 없는 액션이나 태그처럼 쓸 수
     // 없는 능력 입력 표다(이유는 로그). 게임도 그 표를 읽지 않는다.
     InvalidAbilityInputMap,
+    // AbilityKit 쿠킹 검증(Docs/Design/Abilities 11.2.1절 — 오류): 없는 능력이나 겹친 수치
+    // 묶음처럼 줄 수 없는 목록이다(이유는 로그). 게임도 그 에셋을 읽지 않는다.
+    InvalidAbilityKit,
     // AbilityCue 쿠킹 검증(Docs/Design/Abilities 8.5절 — 오류): 빈 태그, 없는 태그, 틀린 항목처럼
     // 낼 수 없는 연출이다(이유는 로그). 게임도 그 연출을 읽지 않는다.
     InvalidAbilityCue,

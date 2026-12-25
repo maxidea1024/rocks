@@ -20,7 +20,8 @@
 #include <World/World.h>
 
 // 능력의 부여, 회수, 객체의 수명이다. 시작과 끝은 AbilityListRun.cpp에, 비용과 재사용 대기는
-// AbilityListCosts.cpp에, 효과가 주는 능력은 AbilityListEffects.cpp에 있다.
+// AbilityListCosts.cpp에, 효과가 주는 능력은 AbilityListEffects.cpp에, AbilityKit이 주는 능력은
+// AbilityListKits.cpp에 있다.
 namespace rocks::detail {
 
 AbilityList::AbilityList(AbilitySystemState& owner, const SharedPtr<AbilityWorldState>& world,
@@ -259,7 +260,7 @@ void AbilityList::RunChange(const Change& change) noexcept {
     switch (change.kind) {
     case Change::Kind::Give:
         if (grant->IsLeaving()) {
-            // 준 효과가 그 사이에 거두었다.
+            // 준 효과나 AbilityKit이 그 사이에 거두었다.
             grant->gone = true;
             Notify({.kind = AbilityEventKind::Removed}, *grant);
             return;

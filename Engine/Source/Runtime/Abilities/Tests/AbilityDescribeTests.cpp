@@ -1,4 +1,5 @@
 #include "AbilityGrantPreloadTestSupport.h"
+#include "AbilityKitTestSupport.h"
 #include "AbilityListTestSupport.h"
 
 #include <AbilitiesTestFixtures/TestPowerSet.generated.h>
@@ -214,6 +215,62 @@ TEST(AbilityDescribe_EmptyComponentHasOnlyTheHeadings) {
     expected.AppendFormat("owner Actor#{}, avatar Actor#{}\nattributes\neffects\nabilities\ntags\n",
                           slot, slot);
     CHECK(scene.text.View() == expected.View());
+}
+
+// 받은 AbilityKit이 있을 때만 문단이 있고, 이미 사라진 것은 적지 않는다.
+TEST(AbilityDescribe_TellsTheKits) {
+    DescribeScene scene;
+    AbilitySystemComponent& abilities = scene.Abilities();
+    const ObjectHandle weapon = scene.world.Spawn();
+    const ObjectHandle kit = scene.assets.Kit();
+    (void)scene.assets.AddKitSet(kit, TypeIdOf<TestPowerSet>());
+    scene.assets.AddKitEffect(kit, scene.Endless(scene.Change("health", AttributeOp::Add, -5.0f)));
+    scene.assets.AddKitAbility(kit, scene.Definition());
+    scene.assets.AddKitAbility(kit, scene.Definition());
+    scene.Describe();
+    CHECK(scene.Lacks("kits"));
+    const auto built = scene.assets.BuildKit(kit);
+    REQUIRE(built);
+    const auto given = abilities.GiveKit(built.Value(), {.sourceObject = weapon});
+    REQUIRE(given);
+    Array<AbilityEffectHandle> effects(scene.world.system);
+    Array<AbilityHandle> granted(scene.world.system);
+    REQUIRE(abilities.ActiveEffects(effects) && effects.Size() == 1);
+    REQUIRE(abilities.GivenAbilities(granted) && granted.Size() == 2);
+    const StringView name = built.Value()->Kit()->name.View();
+    scene.Describe();
+    CHECK(scene.Says("kits"));
+    CHECK(scene.SaysFormat("  {} {}: sets TestPowerSet, effects {}, abilities {} {}, from Actor#{}",
+                           given.Value().serial, name, effects[0].serial, granted[0].serial,
+                           granted[1].serial, weapon.slot));
+
+    REQUIRE(abilities.RemoveEffect(effects[0]) && abilities.RemoveAbility(granted[0]));
+    scene.Describe();
+    CHECK(scene.SaysFormat("  {} {}: sets TestPowerSet, abilities {}, from Actor#{}",
+                           given.Value().serial, name, granted[1].serial, weapon.slot));
+
+    // 아무것도 주지 않는 것이다.
+    REQUIRE(abilities.RemoveKit(given.Value()));
+    const auto nothing = scene.assets.BuildKit(scene.assets.Kit());
+    REQUIRE(nothing);
+    const auto empty = abilities.GiveKit(nothing.Value());
+    REQUIRE(empty);
+    scene.Describe();
+    CHECK(scene.SaysFormat("  {} {}", empty.Value().serial, nothing.Value()->Kit()->name.View()));
+}
+
+TEST(AbilityDescribe_TellsAKitThatIsLoading) {
+    GrantPreloadScene scene;
+    (void)scene.assets.Kit();
+    scene.Publish();
+    const ObjectHandle component = scene.world.MakeWith<TestVitalsSet>();
+    SoftObjectRef<AbilityKit> ref(scene.world.system);
+    REQUIRE(ref.TryAssign(PreloadScene::Id(1), StringView()));
+    REQUIRE(scene.world.Abilities(component).GiveKit(ref));
+    StringBuilder<TextBytes> text(scene.world.system);
+    REQUIRE(DescribeAbilities(*scene.world.world, component, text));
+    CHECK(text.View().Find("kits\n  1 ") != IndexNone &&
+          text.View().Find(": loading\n") != IndexNone);
 }
 
 // 수치의 변경은 붙은 순서이고, 듣지 않는 것과 단계도 적는다.

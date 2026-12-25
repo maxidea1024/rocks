@@ -4,6 +4,7 @@
 #include "AbilitySystemScript.h"
 
 #include <Abilities/AbilityDefinition.generated.h>
+#include <Abilities/AbilityKit.generated.h>
 #include <Abilities/AbilitySystemComponent.h>
 #include <Gameplay/Components/InputComponent.generated.h>
 #include <Gameplay/Components/InputComponent.h>
@@ -153,6 +154,46 @@ AbilitySystemComponent::ScriptAbilityTags(const AbilityHandle& ability) const no
 WeakObjectRef<Ability>
 AbilitySystemComponent::ScriptAbilityObject(const AbilityHandle& ability) const noexcept {
     return WeakObjectRef<Ability>(AbilityObject(ability));
+}
+
+// --- AbilityKit ---
+
+Optional<AbilityKitHandle>
+AbilitySystemComponent::ScriptGiveKit(const SoftObjectRef<AbilityKit>& kit) noexcept {
+    return SystemCall("GiveKit").Value(GiveKit(kit));
+}
+
+Optional<AbilityKitHandle>
+AbilitySystemComponent::ScriptGiveKitFrom(const SoftObjectRef<AbilityKit>& kit,
+                                          WeakObjectRef<Object> sourceObject) noexcept {
+    return SystemCall("GiveKitFrom").Value(GiveKit(kit, {.sourceObject = sourceObject.Handle()}));
+}
+
+bool AbilitySystemComponent::ScriptRemoveKit(const AbilityKitHandle& kit) noexcept {
+    return SystemCall("RemoveKit").Check(RemoveKit(kit));
+}
+
+bool AbilitySystemComponent::ScriptRemoveKitWhenEnded(const AbilityKitHandle& kit) noexcept {
+    return SystemCall("RemoveKitWhenEnded").Check(RemoveKit(kit, AbilityRemoval::WhenEnded));
+}
+
+Array<AbilityKitHandle> AbilitySystemComponent::ScriptGivenKits() const noexcept {
+    Array<AbilityKitHandle> found(*allocator_);
+    (void)SystemCall("GivenKits").Check(GivenKits(found));
+    return found;
+}
+
+Optional<AbilityKitHandle>
+AbilitySystemComponent::ScriptFindKit(const SoftObjectRef<AbilityKit>& kit) const noexcept {
+    const AbilityKitHandle found = FindKit(kit);
+    return found.IsNull() ? Optional<AbilityKitHandle>{} : Optional<AbilityKitHandle>(found);
+}
+
+SoftObjectRef<AbilityKit>
+AbilitySystemComponent::ScriptKitAsset(const AbilityKitHandle& kit) const noexcept {
+    SoftObjectRef<AbilityKit> made(*allocator_);
+    made.asset = KitAsset(kit);
+    return made;
 }
 
 // --- 시작하기 ---

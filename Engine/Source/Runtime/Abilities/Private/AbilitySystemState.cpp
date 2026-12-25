@@ -19,7 +19,7 @@ AbilitySystemState::AbilitySystemState(AbilitySystemComponent& component,
       eventWatches_(allocator), confirmWatches_(allocator), scriptWatches_(*this, allocator),
       cues_(*this, world, allocator), effects_(*this, world, allocator), startingAssets_(allocator),
       tagEffects_(*this, allocator), abilities_(*this, world, dictionary, allocator),
-      input_(*this, allocator), world_(world) {
+      input_(*this, allocator), kits_(*this, allocator), world_(world) {
     if (dictionary != nullptr) {
         tags_.Emplace(*dictionary, allocator);
     }

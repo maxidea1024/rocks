@@ -120,6 +120,72 @@ void EffectScene::AddInput(ObjectHandle map, ObjectHandle action, StringView tag
     }
 }
 
+AttributeSetEntry& EffectScene::AddKitSet(ObjectHandle kit, TypeId set) noexcept {
+    auto entry = Get<AbilityKit>(kit).attributeSets.TryEmplaceBack(env.allocator);
+    if (!entry) {
+        platform::Fatal("Test attribute set could not be added");
+    }
+
+    entry.Value()->set = ClassRef<AttributeSet>(set);
+    return *entry.Value();
+}
+
+void EffectScene::AddInitial(AttributeSetEntry& entry, StringView attribute, float value) noexcept {
+    if (!entry.initial.TryPushBack(AttributeInitial{Text(attribute), value})) {
+        platform::Fatal("Test attribute value could not be added");
+    }
+}
+
+void EffectScene::AddKitEffect(ObjectHandle kit, ObjectHandle effect, float level) noexcept {
+    const bool added =
+        asset_test::WithBorrow<AbilityKit>(assets, kit, [&](AbilityKit& data) noexcept {
+            const auto index = assets.AddElement(access, kit, data.effects);
+            if (!index) {
+                return false;
+            }
+
+            AbilityKitEffect& entry = data.effects[index.Value()];
+            entry.level = level;
+            return assets
+                .SetElementReference(access, kit, data.effects, index.Value(), entry.effect, effect)
+                .IsOk();
+        });
+    if (!added) {
+        platform::Fatal("Test kit effect could not be added");
+    }
+}
+
+void EffectScene::AddKitAbility(ObjectHandle kit, ObjectHandle ability, float level,
+                                StringView inputTag) noexcept {
+    const bool added =
+        asset_test::WithBorrow<AbilityKit>(assets, kit, [&](AbilityKit& data) noexcept {
+            const auto index = assets.AddElement(access, kit, data.abilities);
+            if (!index) {
+                return false;
+            }
+
+            AbilityKitAbility& entry = data.abilities[index.Value()];
+            entry.level = level;
+            entry.inputTag = Tag(inputTag);
+            return assets
+                .SetElementReference(access, kit, data.abilities, index.Value(), entry.ability,
+                                     ability)
+                .IsOk();
+        });
+    if (!added) {
+        platform::Fatal("Test kit ability could not be added");
+    }
+}
+
+Array<AbilityKitIssue> EffectScene::KitIssues(ObjectHandle kit) noexcept {
+    Array<AbilityKitIssue> issues(env.allocator);
+    if (!ValidateAbilityKit(assets, access, kit, dictionary, issues)) {
+        platform::Fatal("Test ability kit could not be checked");
+    }
+
+    return issues;
+}
+
 Array<AbilityInputIssue> EffectScene::InputIssues(ObjectHandle map) noexcept {
     Array<AbilityInputIssue> issues(env.allocator);
     if (!ValidateAbilityInputMap(assets, access, map, dictionary, issues)) {

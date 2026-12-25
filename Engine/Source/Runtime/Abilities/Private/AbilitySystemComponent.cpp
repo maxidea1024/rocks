@@ -172,6 +172,7 @@ void AbilitySystemComponent::OnUnregister() noexcept {
     if (state_) {
         const SharedPtr<detail::AbilitySystemState> state = state_;
         state->Input().Close();
+        state->Kits().Close();
         state->Abilities().Close();
     }
 
@@ -192,7 +193,8 @@ uint32 AbilitySystemComponent::RemapRegenerationHandles(ActorRegenerationRemap r
                            (state_ ? state_->Effects().RemapHandles(remap, user) +
                                          state_->Cues().RemapHandles(remap, user) +
                                          state_->Abilities().RemapHandles(remap, user) +
-                                         state_->Input().RemapHandles(remap, user)
+                                         state_->Input().RemapHandles(remap, user) +
+                                         state_->Kits().RemapHandles(remap, user)
                                    : 0);
     return changed + GameplayTasksComponent::RemapRegenerationHandles(remap, user);
 }

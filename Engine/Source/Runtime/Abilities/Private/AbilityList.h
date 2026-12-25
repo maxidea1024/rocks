@@ -148,6 +148,16 @@ public:
     // 준 것을 항목의 removal대로 거둔다. 실패하지 않는다. 거둔 것이 없으면 아무 일도 하지 않는다.
     void TakeFrom(AttachedAbilities& abilities) noexcept;
 
+    // --- AbilityKit이 주는 능력(11.2.1절) ---
+
+    // templates의 AbilityKit에 적힌 능력을 준다. serials는 그 목록과 짝이 맞고, 준 것의 번호를
+    // 적는다. 주지 못한 것은 Error를 남기고 그대로 둔다. 게임 코드를 부른다.
+    void GiveKit(const SharedPtr<const AbilityTemplateSet>& templates, ObjectHandle sourceObject,
+                 Array<uint64>& serials) noexcept;
+
+    // serials의 능력을 뺀다. 0과 이미 빠진 것은 넘어간다. 실패하지 않는다. 게임 코드를 부른다.
+    void TakeKit(const Array<uint64>& serials, AbilityRemoval how) noexcept;
+
     // 컴포넌트가 시작했다. 이때부터 스스로 시작하는 능력과 태그를 듣는 능력을 시작시킨다.
     void Begin() noexcept;
 

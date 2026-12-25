@@ -16,6 +16,7 @@ namespace rocks {
 
 class AbilityDefinition;
 class AbilityInputMap;
+class AbilityKit;
 class AbilityTemplateSet;
 class AssetManager;
 class IAbilityCueSink;
@@ -85,6 +86,10 @@ public:
     // 능력 입력 표의 사본을 만들기 시작한다(6.7절). 나머지는 위와 같다. 미리 읽어 두면
     // AbilitySystemComponent::BindInput이 기다리지 않고 바로 잇는다.
     Result<AbilityTemplateLease> Preload(const SoftObjectRef<AbilityInputMap>& map) noexcept;
+
+    // AbilityKit과 그것이 주는 효과와 능력의 사본을 만들기 시작한다(11.2.1절). 나머지는 위와 같다.
+    // 미리 읽어 두면 AbilitySystemComponent::GiveKit이 그 자리에서 모두 준다.
+    Result<AbilityTemplateLease> Preload(const SoftObjectRef<AbilityKit>& kit) noexcept;
 
     // 효과 에셋 effect의 살아 있는 사본이다. lease, 적용 값, 붙은 효과 가운데 하나라도 쥐고 있어야
     // 있다. 없으면 null이다.

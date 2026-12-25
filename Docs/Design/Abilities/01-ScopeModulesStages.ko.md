@@ -70,6 +70,7 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 | `UAbilityTask`·`FGameplayAbilityTargetData`·`AGameplayAbilityTargetActor` | `AbilityTask`·`AbilityTargetData`·`AbilityTargetActor` |
 | `UGameplayCueManager`·`UGameplayCueNotify_*` | `AbilityCueSubsystem`·`AbilityCue` 에셋과 `AbilityCueActor` |
 | `UAbilitySystemGlobals`·`UGameplayAbilitiesDeveloperSettings` | `AbilitySettings`(설정 `game.abilities`) |
+| Lyra 예제의 `ULyraAbilitySet`·`FLyraAbilitySet_GrantedHandles` | `AbilityKit` 에셋·`AbilityKitHandle`(11.2.1절) |
 
 ### 1.5 단계
 
@@ -228,3 +229,4 @@ UE Gameplay Ability System의 게임 쪽 기능을 모두 만든다. 빼거나 �
 - 개정 74(2026-12-25): AB10b 리뷰를 반영했다(11.1.2절). 능력과 효과를 에셋 id 대신 경로로 부르고, 콘솔이 읽은 효과는 World의 Tick에서 건다.
 - 개정 75(2026-12-25): AB10c를 구현하며 trace 채널 `abilities`의 형 둘을 정했다(11.1.3절).
 - 개정 76(2026-12-25): AB10c 리뷰를 반영했다(11.1.2·11.1.3절). 기록 하나가 알림 하나임과 효과가 일으킨 일이 먼저 남는 것을 적고, 깊어서 거절한 시작도 남긴다. `--trace=abilities`는 채널이 올라올 때 켜진다.
+- 개정 77(2026-12-25): AB10d의 세부를 정하고 둘로 나눴다(11.2.1절). `AbilityKit`은 수치 묶음, 효과, 능력을 한 번에 주고, 무엇을 줬는지는 컴포넌트가 기억한다. 두 묶음이 같은 수치 묶음을 주면 마지막 것을 뺄 때 떨어진다.

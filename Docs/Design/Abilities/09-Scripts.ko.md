@@ -93,7 +93,7 @@ class Fireball : Ability {
 - `AbilitySystem()`, `OwnerActor()`, `AvatarActor()`, `SourceObject()`는 없으면 null이다.
 - 스크립트는 World의 객체만 받는다. C++이 에셋처럼 World 밖의 객체를 원본 객체(`SourceObject`)나 이벤트의 `OptionalObject`로 주면 스크립트에는 null로 보인다. 나머지 값은 그대로 받는다. 능력, 효과 문맥, 수치 hook, 연출 신호가 모두 같다.
 
-**handle.** `AbilityHandle`과 `AbilityEffectHandle`은 스크립트에 보이는 struct가 된다. 멤버는 보이지 않는다. 같은지는 `AbilityWorldSystem`의 `IsSameAbility(a, b)`와 `IsSameEffect(a, b)`로 본다(Sparks에 엔진 struct의 `==`가 없다). 컴포넌트를 가리키는 멤버는 `ObjectHandle`이 아니라 `WeakObjectRef<Object>`다. 리플렉션이 옮길 수 있는 형식이어야 스크립트를 지나도 값이 남는다.
+**handle.** `AbilityHandle`, `AbilityEffectHandle`, `AbilityKitHandle`은 스크립트에 보이는 struct가 된다. 멤버는 보이지 않는다. 같은지는 `AbilityWorldSystem`의 `IsSameAbility(a, b)`, `IsSameEffect(a, b)`, `IsSameKit(a, b)`로 본다(Sparks에 엔진 struct의 `==`가 없다). 컴포넌트를 가리키는 멤버는 `ObjectHandle`이 아니라 `WeakObjectRef<Object>`다. 리플렉션이 옮길 수 있는 형식이어야 스크립트를 지나도 값이 남는다.
 
 ## 9.2 객체로 주는 값
 
@@ -126,8 +126,8 @@ class Fireball : Ability {
 | `Find(object: Object?): AbilitySystemComponent?` | Actor나 컴포넌트에서 능력 컴포넌트를 찾는다(2.7절) |
 | `SendEvent(target: Object?, eventData: AbilityScriptEvent): int32` | `SendAbilityEvent`. 시작한 능력의 수 |
 | `MakeTargets(): AbilityTargets?` | 빈 대상 목록 |
-| `IsSameAbility(a, b)`·`IsSameEffect(a, b)` | handle 비교 |
-| `IsAbilitySet(ability)`·`IsEffectSet(effect)` | 정해진 handle인지 |
+| `IsSameAbility(a, b)`·`IsSameEffect(a, b)`·`IsSameKit(a, b)` | handle 비교 |
+| `IsAbilitySet(ability)`·`IsEffectSet(effect)`·`IsKitSet(kit)` | 정해진 handle인지 |
 
 `Abilities` 모듈은 `ScriptWorld`에 기댄다. `ModularGameplay`와 같다.
 
@@ -171,6 +171,8 @@ class DashButton : ScriptableComponent {
 | 효과를 보기 | `ActiveEffects()`, `ActiveEffectsMatching(query)`: `Array<AbilityEffectHandle>`, `HasEffect(effect)`, `EffectAsset(effect)`, `EffectStackCount(effect)`, `EffectLevel(effect)`, `EffectRemaining(effect)`, `EffectDuration(effect)`, `EffectStart(effect)`, `IsEffectInhibited(effect)`, `EffectMagnitude(effect, attribute)`, `EffectInstigator(effect)`, `EffectCauser(effect)`, `EffectSourceObject(effect)` |
 | 효과를 고치기 | `SetEffectDuration(effect, seconds)`, `AddEffectDuration(effect, seconds)`, `SetEffectLevel(effect, level)`, `SetEffectCallerValue(effect, tag, value)`, `SetEffectCallerValueByName(effect, name, value)`: `bool` |
 | 능력을 주고 빼기 | `GiveAbility(definition, level): AbilityHandle?`, `GiveAbilityWith(definition, level, grant): AbilityHandle?`, `RemoveAbility(ability): bool`, `RemoveAbilityWhenEnded(ability): bool` |
+| 한꺼번에 주고 빼기(11.2.1절) | `GiveKit(kit): AbilityKitHandle?`, `GiveKitFrom(kit, sourceObject): AbilityKitHandle?`, `RemoveKit(kit): bool`, `RemoveKitWhenEnded(kit): bool` |
+| 받은 `AbilityKit` | `HasKit(kit): bool`, `IsKitReady(kit): bool`, `GivenKits(): Array<AbilityKitHandle>`, `FindKit(asset): AbilityKitHandle?`, `KitAsset(kit): Soft<AbilityKit>?` |
 | 능력을 보기 | `GivenAbilities()`, `AbilitiesWithTags(tags)`: `Array<AbilityHandle>`, `FindAbility(definition): AbilityHandle?`, `HasAbility(ability)`, `IsAbilityActive(ability)`, `AbilityLevel(ability)`, `AbilityAsset(ability)`, `AbilityTags(ability)`, `AbilityObject(ability): Ability?`, `CooldownRemaining(ability): AbilityCooldownTime?` |
 | 능력을 시작하기 | `ActivateAbility(ability)`, `ActivateAbilityFromEvent(ability, eventData)`, `ActivateAbilityByDefinition(definition)`: `AbilityActivationOutcome`, `ActivateAbilitiesByTags(tags): int32`, `SendEvent(eventData): int32`, `CanActivate(ability): AbilityFailure` |
 | 능력을 막고 취소하기 | `CancelAbility(ability): int32`, `CancelAbilities(with, without): int32`, `BlockAbilities(tags)`, `UnblockAbilities(tags)`, `AreAbilitiesBlocked(tags)`, `SetActivationInhibited(inhibited)`, `IsActivationInhibited()`: `bool` |

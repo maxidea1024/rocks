@@ -2,6 +2,7 @@
 
 #include <Abilities/AbilityEffectHandle.h>
 #include <Abilities/AbilityHandle.h>
+#include <Abilities/AbilityKitHandle.h>
 #include <Abilities/AttributeRef.h>
 #include <Abilities/Script/AbilityScriptEvent.h>
 #include <Abilities/Script/AbilityTargets.h>
@@ -94,6 +95,11 @@ public:
         return left == right;
     }
 
+    ROCKS_FUNCTION(ScriptCallable, Pure)
+    bool IsSameKit(const AbilityKitHandle& left, const AbilityKitHandle& right) const noexcept {
+        return left == right;
+    }
+
     // 정해진 handle인지다. 아직 있는지는 모른다.
     ROCKS_FUNCTION(ScriptCallable, Pure)
     bool IsAbilitySet(const AbilityHandle& ability) const noexcept {
@@ -103,6 +109,11 @@ public:
     ROCKS_FUNCTION(ScriptCallable, Pure)
     bool IsEffectSet(const AbilityEffectHandle& effect) const noexcept {
         return !effect.IsNull();
+    }
+
+    ROCKS_FUNCTION(ScriptCallable, Pure)
+    bool IsKitSet(const AbilityKitHandle& kit) const noexcept {
+        return !kit.IsNull();
     }
 
     // --- 이 모듈의 안쪽 ---

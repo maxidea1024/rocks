@@ -6,12 +6,15 @@
 #include <Abilities/AbilityEffectTemplate.h>
 #include <Abilities/AbilityInputIssue.h>
 #include <Abilities/AbilityInputTemplate.h>
+#include <Abilities/AbilityKitIssue.h>
+#include <Abilities/AbilityKitTemplate.h>
 #include <Abilities/TagEffectIssue.h>
 #include <Abilities/TagEffectTemplate.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
@@ -28,9 +31,9 @@ class TagDictionary;
 } // namespace tags
 
 // 에셋 하나와 거기서 닿는 효과와 능력 모두의 실행 사본이다(Docs/Design/Abilities 3.4절). 에셋은
-// 효과나 태그 효과 테이블(5.7절), 능력 정의(6.1절), 능력 입력 표(6.7절)다. 이 안의 번호로
-// 가리키므로 서로를 가리켜도 된다. 에셋을 가리키지 않아 만든 뒤에는 에셋을 놓아도 된다. 태그는 만들
-// 때 준 사전의 번호라 그 사전보다 오래 살지 못한다.
+// 효과나 태그 효과 테이블(5.7절), 능력 정의(6.1절), 능력 입력 표(6.7절), AbilityKit(11.2.1절)이다.
+// 이 안의 번호로 가리키므로 서로를 가리켜도 된다. 에셋을 가리키지 않아 만든 뒤에는 에셋을 놓아도
+// 된다. 태그는 만들 때 준 사전의 번호라 그 사전보다 오래 살지 못한다.
 //
 // 스레드: 불변이라 어느 스레드에서도 읽는다.
 class ROCKS_ABILITIES_API AbilityTemplateSet {
@@ -70,6 +73,11 @@ public:
         return rootsAbility_ ? &abilities_[Root] : nullptr;
     }
 
+    // 뿌리의 AbilityKit이다. 다른 에셋으로 만든 사본이면 null이다. 이 사본만큼 산다.
+    const AbilityKitTemplate* Kit() const noexcept {
+        return kit_.HasValue() ? &kit_.Value() : nullptr;
+    }
+
     // 뿌리에서 닿는 능력 모두다. 효과가 주는 능력도 든다(5.9절).
     Span<const AbilityDefinitionTemplate> Abilities() const noexcept {
         return abilities_.View();
@@ -99,6 +107,7 @@ private:
     Array<AbilityDefinitionTemplate> abilities_;
     Array<TagEffectTemplate> tagEffects_;
     Array<AbilityInputTemplate> inputs_;
+    Optional<AbilityKitTemplate> kit_;
     tags::TagIdSet cueTags_;
     bool rootsAbility_ = false;
 };
@@ -176,5 +185,17 @@ ROCKS_ABILITIES_API Result<void> ValidateAbilityInputMap(ObjectRegistry& assets,
                                                          ObjectHandle map,
                                                          const tags::TagDictionary& dictionary,
                                                          Array<AbilityInputIssue>& out) noexcept;
+
+// AbilityKit 에셋 kit과 그것이 주는 효과와 능력 모두의 실행 사본을 만든다(11.2.1절). 계약과 오류는
+// BuildAbilityTemplateSet과 같다. 효과와 능력의 잘못도 Error로 알린다.
+ROCKS_ABILITIES_API Result<SharedPtr<const AbilityTemplateSet>>
+BuildAbilityKitTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& access,
+                           ObjectHandle kit, const tags::TagDictionary& dictionary,
+                           Allocator& allocator, const AssetManager* manager = nullptr) noexcept;
+
+// AbilityKit 에셋의 잘못을 모두 out 끝에 더한다. 계약과 오류는 ValidateAbilityEffect와 같다.
+ROCKS_ABILITIES_API Result<void>
+ValidateAbilityKit(ObjectRegistry& assets, const ObjectAccessContext& access, ObjectHandle kit,
+                   const tags::TagDictionary& dictionary, Array<AbilityKitIssue>& out) noexcept;
 
 } // namespace rocks

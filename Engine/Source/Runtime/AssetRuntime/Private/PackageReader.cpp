@@ -1235,6 +1235,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "InvalidAbilityDefinition";
     case AssetDiagnosticCode::InvalidAbilityInputMap:
         return "InvalidAbilityInputMap";
+    case AssetDiagnosticCode::InvalidAbilityKit:
+        return "InvalidAbilityKit";
     case AssetDiagnosticCode::InvalidAbilityCue:
         return "InvalidAbilityCue";
     case AssetDiagnosticCode::DuplicateAbilityCueTag:

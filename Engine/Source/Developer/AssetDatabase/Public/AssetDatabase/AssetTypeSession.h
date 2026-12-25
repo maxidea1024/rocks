@@ -38,7 +38,8 @@ class ModuleLoader;
 // (LevelLightingData — Docs/Design/Ignis 14.6.9절, 빠지면 그 패키지 열기·asset-cook이 모르는
 // 타입으로 실패한다. 목록 호스트는 ProductAssetHooks → StaticLightingCook으로 링크한다)다.
 // Abilities는 능력 정의와 능력 효과, 태그 효과 테이블, 능력 입력 표(AbilityDefinition·
-// AbilityEffect·TagEffectTable·AbilityInputMap — Docs/Design/Abilities 6.1·3.1·5.7·6.7절),
+// AbilityEffect·TagEffectTable·AbilityInputMap — Docs/Design/Abilities 6.1·3.1·5.7·6.7절)과
+// 그 목록(AbilityKit — 같은 문서 11.2.1절),
 // AbilityCues는 연출 에셋(AbilityCue — 같은 문서 8.4절),
 // GameFeatures는 게임 기능 데이터(GameFeatureData — Docs/Design/ModularGameplay 6.1절),
 // GameplayInteractions는 그 의존까지 더해 StateTree·행동 트리·Blackboard·EQS·Smart Object 정의

@@ -1,6 +1,7 @@
 #include "AbilityDefinitionReader.h"
 #include "AbilityEffectReader.h"
 #include "AbilityInputMapReader.h"
+#include "AbilityKitReader.h"
 #include "TagEffectTableReader.h"
 
 #include <Abilities/AbilitiesLog.h>
@@ -138,6 +139,18 @@ public:
         return read ? ReadAll(Move(made.Value())) : Built::Failure(read.Error());
     }
 
+    // AbilityKit 에셋 kit의 사본이다.
+    Built RunKit(ObjectHandle kit) noexcept {
+        auto made = SharedPtr<AbilityTemplateSet>::TryMake(allocator_, dictionary_, allocator_);
+        if (!made) {
+            return Built::Failure(made.Error());
+        }
+
+        made.Value()->kit_.Emplace(allocator_);
+        auto read = ReadKit(kit, made.Value()->kit_.Value());
+        return read ? ReadAll(Move(made.Value())) : Built::Failure(read.Error());
+    }
+
 private:
     // 번호를 준 것과 거기서 닿는 것을 모두 읽는다.
     Built ReadAll(SharedPtr<AbilityTemplateSet> made) noexcept {
@@ -261,6 +274,46 @@ private:
             Log::Error(LogAbilities, "Ability Input Map ({Asset}): {Problem} ({Field} {Entry})",
                        name, DescribeAbilityInputIssue(issue.kind),
                        DescribeAbilityInputUse(issue.use), issue.entry);
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> ReadKit(ObjectHandle kit, AbilityKitTemplate& out) noexcept {
+        Array<AbilityKitIssue> issues(allocator_);
+        AbilityKitReader reader(assets_, access_, dictionary_, allocator_, issues);
+        if (auto read = reader.Read(kit, out); !read) {
+            return read;
+        }
+
+        if (auto named = ReadName(kit, out.asset, out.name); !named) {
+            return named;
+        }
+
+        for (const AbilityKitIssue& issue : issues) {
+            broken_ = true;
+            Log::Error(LogAbilities, "Ability Kit ({Asset}): {Problem} ({Part} {Item})", out.name,
+                       DescribeAbilityKitIssue(issue.kind), AbilityKitPartName(issue.part),
+                       issue.item);
+        }
+
+        // 읽는 쪽이 적은 자리를 이 묶음의 번호로 바꾼다.
+        Array<uint32> effects(allocator_);
+        if (auto numbered = effects_.NumberAll(reader.LinkedEffects(), effects); !numbered) {
+            return numbered;
+        }
+
+        Array<uint32> abilities(allocator_);
+        if (auto numbered = abilities_.NumberAll(reader.LinkedAbilities(), abilities); !numbered) {
+            return numbered;
+        }
+
+        for (AbilityKitTemplate::Effect& entry : out.effects) {
+            entry.effect = effects[entry.effect];
+        }
+
+        for (AbilityKitTemplate::Ability& entry : out.abilities) {
+            entry.ability = abilities[entry.ability];
         }
 
         return Result<void>::Success();
@@ -426,6 +479,12 @@ Built BuildAbilityInputMapTemplateSet(ObjectRegistry& assets, const ObjectAccess
     return AbilityTemplateBuilder(assets, access, dictionary, allocator, manager).RunInputMap(map);
 }
 
+Built BuildAbilityKitTemplateSet(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                 ObjectHandle kit, const tags::TagDictionary& dictionary,
+                                 Allocator& allocator, const AssetManager* manager) noexcept {
+    return AbilityTemplateBuilder(assets, access, dictionary, allocator, manager).RunKit(kit);
+}
+
 Result<void> ValidateAbilityEffect(ObjectRegistry& assets, const ObjectAccessContext& access,
                                    ObjectHandle effect, const tags::TagDictionary& dictionary,
                                    Array<AbilityEffectIssue>& out) noexcept {
@@ -457,6 +516,14 @@ Result<void> ValidateAbilityInputMap(ObjectRegistry& assets, const ObjectAccessC
                                      Array<AbilityInputIssue>& out) noexcept {
     Array<AbilityInputTemplate> discarded(out.GetAllocator());
     return AbilityInputMapReader(assets, access, dictionary, out).Read(map, discarded);
+}
+
+Result<void> ValidateAbilityKit(ObjectRegistry& assets, const ObjectAccessContext& access,
+                                ObjectHandle kit, const tags::TagDictionary& dictionary,
+                                Array<AbilityKitIssue>& out) noexcept {
+    Allocator& allocator = out.GetAllocator();
+    AbilityKitTemplate discarded(allocator);
+    return AbilityKitReader(assets, access, dictionary, allocator, out).Read(kit, discarded);
 }
 
 } // namespace rocks

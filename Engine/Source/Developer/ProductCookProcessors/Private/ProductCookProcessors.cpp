@@ -142,6 +142,7 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         processors.tagEffectTable.SetTags(dictionary);
         processors.abilityDefinition.SetTags(dictionary);
         processors.abilityInputMap.SetTags(dictionary);
+        processors.abilityKit.SetTags(dictionary);
         processors.abilityCue.SetTags(dictionary);
     }
 
@@ -162,6 +163,11 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
     }
 
     if (auto registered = RegisterAbilityInputMapCookProcessor(&processors.abilityInputMap, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterAbilityKitCookProcessor(&processors.abilityKit, table);
         !registered) {
         return registered;
     }

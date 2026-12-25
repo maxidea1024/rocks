@@ -4,6 +4,7 @@
 #include <AbilitiesCook/AbilityDefinitionCook.h>
 #include <AbilitiesCook/AbilityEffectCook.h>
 #include <AbilitiesCook/AbilityInputMapCook.h>
+#include <AbilitiesCook/AbilityKitCook.h>
 #include <AbilitiesCook/TagEffectTableCook.h>
 #include <AnimationTools/AnimationClipCook.h>
 #include <AnimationTools/AnimationCompositionCook.h>
@@ -59,8 +60,9 @@ struct ProductCookProcessors {
     // project는 layout이다. 아직 모르면 null을 주고 등록하기 전에 넣는다.
     ProductCookProcessors(Allocator& allocator, const ProjectLayout* project) noexcept
         : layout(project), soundGraph(allocator), plumeSystem(allocator), level(allocator),
-          prefab(allocator), tags(allocator), abilityEffect(allocator), abilityCue(allocator),
-          material(allocator, {}, nullptr), formats(allocator), bundles(allocator) {
+          prefab(allocator), tags(allocator), abilityEffect(allocator), abilityKit(allocator),
+          abilityCue(allocator), material(allocator, {}, nullptr), formats(allocator),
+          bundles(allocator) {
     }
 
     // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook은 쿠킹 프로젝트 층을 넣은
@@ -103,8 +105,8 @@ struct ProductCookProcessors {
     LevelLightingDataCookProcessor levelLightingData;
     // 게임 기능 데이터(Docs/Design/ModularGameplay 6.3절 — 켤 수 없는 기능이면 쿠킹 오류).
     GameFeatureDataCookProcessor gameFeatureData;
-    // 능력과 능력 효과, 태그 효과 테이블, 능력 입력 표가 쓰는 태그의 사전이다. 등록할 때 만들고 그
-    // 뒤에는 바꾸지 않는다.
+    // 능력과 능력 효과, 태그 효과 테이블, 능력 입력 표, AbilityKit이 쓰는 태그의 사전이다. 등록할
+    // 때 만들고 그 뒤에는 바꾸지 않는다.
     tags::TagDictionary tags;
     // 능력 효과(Docs/Design/Abilities 3.6절 — 적용할 수 없는 효과면 쿠킹 오류).
     AbilityEffectCookProcessor abilityEffect;
@@ -114,6 +116,8 @@ struct ProductCookProcessors {
     AbilityDefinitionCookProcessor abilityDefinition;
     // 능력 입력 표(Docs/Design/Abilities 6.7절 — 쓸 수 없는 표면 쿠킹 오류).
     AbilityInputMapCookProcessor abilityInputMap;
+    // 능력, 효과, 수치 묶음의 목록(Docs/Design/Abilities 11.2.1절 — 줄 수 없는 목록이면 쿠킹 오류).
+    AbilityKitCookProcessor abilityKit;
     // 연출 에셋(Docs/Design/Abilities 8.5절 — 낼 수 없거나 태그가 겹치면 쿠킹 오류).
     AbilityCueCookProcessor abilityCue;
     MaterialCookProcessor material;

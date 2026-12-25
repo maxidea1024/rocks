@@ -469,6 +469,7 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidTagEffectTable));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityDefinition));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityInputMap));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityKit));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityCue));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::DuplicateAbilityCueTag));
 }

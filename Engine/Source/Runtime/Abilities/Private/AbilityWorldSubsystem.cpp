@@ -10,6 +10,8 @@
 #include <Abilities/AbilityEffect.generated.h>
 #include <Abilities/AbilityInputMap.generated.h>
 #include <Abilities/AbilityInputMap.h>
+#include <Abilities/AbilityKit.generated.h>
+#include <Abilities/AbilityKit.h>
 #include <Abilities/AbilityTask.h>
 #include <Abilities/AbilityWorldSubsystem.h>
 #include <Abilities/TagEffectTable.generated.h>
@@ -141,6 +143,13 @@ Result<AbilityTemplateLease>
 AbilityWorldSubsystem::Preload(const SoftObjectRef<AbilityInputMap>& map) noexcept {
     return map.objectPath.IsEmpty()
                ? templates_->Load(map.asset, TypeIdOf<AbilityInputMap>())
+               : Result<AbilityTemplateLease>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<AbilityTemplateLease>
+AbilityWorldSubsystem::Preload(const SoftObjectRef<AbilityKit>& kit) noexcept {
+    return kit.objectPath.IsEmpty()
+               ? templates_->Load(kit.asset, TypeIdOf<AbilityKit>())
                : Result<AbilityTemplateLease>::Failure(ErrorCode::InvalidArgument);
 }
 

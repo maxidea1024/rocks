@@ -48,21 +48,24 @@ void AppendAttributeName(const AttributeNode& node, StringBuilderBase& out) noex
     out.AppendFormat("{}.{}", ShortTypeName(node.set->type.Name()), node.name);
 }
 
-void AppendAbilityName(const World& world, const AbilityGrant& grant,
-                       StringBuilderBase& out) noexcept {
-    if (grant.templates) {
-        out.Append(grant.Definition().name.View());
-        return;
-    }
-
+void AppendAssetPath(const World& world, AssetId asset, StringBuilderBase& out) noexcept {
     const auto* const subsystem = world.GetSubsystem<AbilityWorldSubsystem>();
     const AssetManager* const manager = subsystem != nullptr ? subsystem->Manager() : nullptr;
-    const auto path = manager != nullptr ? manager->PathOf(grant.asset)
+    const auto path = manager != nullptr ? manager->PathOf(asset)
                                          : Result<StringView>::Failure(ErrorCode::NotFound);
     if (path) {
         out.Append(path.Value());
     } else {
-        out.AppendFormat("{}", grant.asset);
+        out.AppendFormat("{}", asset);
+    }
+}
+
+void AppendAbilityName(const World& world, const AbilityGrant& grant,
+                       StringBuilderBase& out) noexcept {
+    if (grant.templates) {
+        out.Append(grant.Definition().name.View());
+    } else {
+        AppendAssetPath(world, grant.asset, out);
     }
 }
 

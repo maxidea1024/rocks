@@ -1,0 +1,81 @@
+#pragma once
+
+#include <Abilities/AbilityRemoval.h>
+#include <Abilities/AbilityTemplateLease.h>
+#include <Abilities/AbilityTemplateSet.h>
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <Meta/TypeSchema.h>
+#include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
+
+namespace rocks::detail {
+
+// 컴포넌트가 받은 AbilityKit 하나다(Docs/Design/Abilities 11.2.1절).
+struct GivenKit {
+    enum class State : uint8 {
+        // 에셋을 읽고 있다.
+        Reading,
+        // 주는 가운데다.
+        Giving,
+        Given,
+        // 빼기로 했다. 주는 가운데였으면 주던 쪽이 거둔다.
+        Removed,
+    };
+
+    // 이것이 가진 수치 묶음이다.
+    struct Set {
+        // 에셋에 적힌 클래스다. 다른 AbilityKit이 준 파생 클래스를 함께 가진 것일 수 있다.
+        TypeId type{};
+        ObjectHandle object{};
+    };
+
+    // 건 효과 하나다. 붙지 않았으면 모두 0이다.
+    struct Effect {
+        uint64 serial = 0;
+        // 이것이 늘린 쌓인 수다.
+        uint32 stacks = 0;
+    };
+
+    explicit GivenKit(Allocator& allocator) noexcept
+        : sets(allocator), effects(allocator), abilities(allocator) {
+    }
+
+    // 사본이 준비된 뒤에만 부른다.
+    const AbilityKitTemplate& Data() const noexcept {
+        return *templates->Kit();
+    }
+
+    // 사본의 목록만큼 자리를 잡는다. 그 뒤로 적는 일은 할당하지 않는다. 오류: 할당 실패.
+    Result<void> Reserve() noexcept {
+        if (auto reserved = sets.TryReserve(Data().sets.Size()); !reserved) {
+            return reserved;
+        }
+
+        if (auto sized = effects.TryResize(Data().effects.Size()); !sized) {
+            return sized;
+        }
+
+        return abilities.TryResize(Data().abilities.Size());
+    }
+
+    uint64 serial = 0;
+    AssetId asset{};
+    ObjectHandle sourceObject{};
+    AbilityTemplateLease lease{};
+    SharedPtr<const AbilityTemplateSet> templates{};
+    State state = State::Reading;
+    // 뺄 때 능력을 거두는 법이다.
+    AbilityRemoval removal = AbilityRemoval::Cancel;
+
+    Array<Set> sets;
+    // Data().effects와 짝이 맞는다.
+    Array<Effect> effects;
+    // Data().abilities와 짝이 맞는 능력의 번호다. 주지 못했으면 0이다.
+    Array<uint64> abilities;
+};
+
+} // namespace rocks::detail

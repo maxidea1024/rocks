@@ -9,6 +9,8 @@
 #include <Abilities/AbilityEffect.h>
 #include <Abilities/AbilityInputMap.generated.h>
 #include <Abilities/AbilityInputMap.h>
+#include <Abilities/AbilityKit.generated.h>
+#include <Abilities/AbilityKit.h>
 #include <Abilities/IAbilityCueSink.h>
 #include <Abilities/TagEffectTable.generated.h>
 #include <Abilities/TagEffectTable.h>
@@ -36,6 +38,10 @@ TemplateAssetKind TemplateAssetKindOf(TypeId type) noexcept {
 
     if (type == TypeIdOf<AbilityInputMap>()) {
         return {&BuildAbilityInputMapTemplateSet, "Ability Input Map"};
+    }
+
+    if (type == TypeIdOf<AbilityKit>()) {
+        return {&BuildAbilityKitTemplateSet, "Ability Kit"};
     }
 
     if (type == TypeIdOf<TagEffectTable>()) {

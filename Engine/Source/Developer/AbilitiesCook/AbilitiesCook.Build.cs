@@ -1,8 +1,8 @@
 using Rocks.Build;
 using Rocks.Build.Rules;
 
-// AbilitiesCook module (Docs/Design/Abilities sections 3.6 and 8.5, stages AB2d3, AB3d, AB4a, AB4d and AB6a): the cook processors of AbilityEffect,
-// TagEffectTable, AbilityDefinition, AbilityInputMap and AbilityCue. They check the asset with the same function
+// AbilitiesCook module (Docs/Design/Abilities sections 3.6, 8.5 and 11.2.1, stages AB2d3, AB3d, AB4a, AB4d, AB6a and AB10d): the cook processors of AbilityEffect,
+// TagEffectTable, AbilityDefinition, AbilityInputMap, AbilityKit and AbilityCue. They check the asset with the same function
 // that builds the runtime template, so an asset the game cannot use stops the cook instead of the game. ProductCookProcessors registers the processors
 // and gives them the tag dictionary of the project. The type hook of AbilityCue writes its tag into the package tags, ProductAssetHooks registers it.
 // Developer module: the cooker and the editor link it, shipping runtime targets do not.

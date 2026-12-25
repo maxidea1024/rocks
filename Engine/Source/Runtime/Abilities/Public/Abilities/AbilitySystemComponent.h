@@ -17,6 +17,9 @@
 #include <Abilities/AbilityGrantOptions.h>
 #include <Abilities/AbilityHandle.h>
 #include <Abilities/AbilityInputMap.h>
+#include <Abilities/AbilityKit.h>
+#include <Abilities/AbilityKitHandle.h>
+#include <Abilities/AbilityKitOptions.h>
 #include <Abilities/AbilityRemoval.h>
 #include <Abilities/AbilityTargetData.h>
 #include <Abilities/AbilityTemplateLease.h>
@@ -81,6 +84,7 @@ class AbilitySystemState;
 struct AbilityGrant;
 struct AbilitySystemAccess;
 struct ActiveEffect;
+struct GivenKit;
 } // namespace detail
 
 // Actor의 능력 체계다(UE UAbilitySystemComponent — Docs/Design/Abilities 2장). 수치 묶음과 태그의
@@ -623,6 +627,55 @@ public:
     Result<AbilityWatchHandle> WatchEvents(tags::TagId tag, EventWatcher&& function,
                                            bool exact = false) noexcept;
 
+    // --- 한꺼번에 주기(Docs/Design/Abilities 11.2.1절) ---
+
+    // kit의 수치 묶음, 효과, 능력을 그 순서로 모두 받는다(Lyra ULyraAbilitySet의
+    // GiveToAbilitySystem). 다 읽은 에셋이면 이 안에서 모두 주고, 아니면 다 읽은 프레임에 준다.
+    // 읽지 못하면 Error를 남기고 뺀다. 하나를 주지 못해도 나머지는 주고, 주지 못한 것은 Error나
+    // Warning으로 남긴다. 같은 kit을 여러 번 받아도 된다. 이미 가진 수치 묶음은 그대로 쓴다.
+    // 오류: GiveAbility의 것과, 묶음의 hook 안이면 Busy.
+    //
+    // 사용 예(무기를 들고 놓을 때):
+    //   auto given = abilities.GiveKit(axe.kit, {.sourceObject = axe});
+    //   if (given) { kit_ = given.Value(); }
+    //   ...
+    //   (void)abilities.RemoveKit(kit_);
+    Result<AbilityKitHandle> GiveKit(const SoftObjectRef<AbilityKit>& kit,
+                                     const AbilityKitOptions& options = {}) noexcept;
+
+    // 이미 만든 사본으로 받는다. kit은 BuildAbilityKitTemplateSet으로 만든 것이어야 한다. 아니거나
+    // World와 다른 태그 사전이면 InvalidArgument다. 연출은 저절로 미리 읽지 않는다(MakeEffectSpec과
+    // 같다). 나머지는 위와 같다.
+    Result<AbilityKitHandle> GiveKit(const SharedPtr<const AbilityTemplateSet>& kit,
+                                     const AbilityKitOptions& options = {}) noexcept;
+
+    // kit이 준 능력, 효과, 수치 묶음을 그 순서로 거둔다. 능력은 how대로 뺀다. 효과는 kit이 늘린
+    // 만큼만 쌓인 수를 뺀다. 다른 kit도 준 수치 묶음은 마지막 kit을 뺄 때 뗀다. 즉시 효과가 바꾼
+    // 것은 되돌리지 않는다. 오류: NotReady, 없는 kit이면 NotFound, 태그 사전이 없는 World면
+    // Unsupported, 계산이나 묶음의 hook 안이면 Busy.
+    Result<void> RemoveKit(const AbilityKitHandle& kit,
+                           AbilityRemoval how = AbilityRemoval::Cancel) noexcept;
+
+    // 받은 kit인지다. 아직 읽고 있는 것도 참이다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
+    bool HasKit(const AbilityKitHandle& kit) const noexcept;
+
+    // 다 읽어 모두 주었는지다. 없는 kit이면 거짓이다.
+    ROCKS_FUNCTION(ScriptCallable, Pure)
+    bool IsKitReady(const AbilityKitHandle& kit) const noexcept;
+
+    // 받은 kit의 에셋이다. 없는 kit이거나 에셋 없이 만든 사본이면 비었다.
+    AssetId KitAsset(const AbilityKitHandle& kit) const noexcept;
+
+    // 받을 때 준 AbilityKitOptions::sourceObject다. 없는 kit이면 null이다.
+    ObjectHandle KitSourceObject(const AbilityKitHandle& kit) const noexcept;
+
+    // 받은 kit을 받은 순서로 out 뒤에 더한다. 오류: NotReady, 할당 실패.
+    Result<void> GivenKits(Array<AbilityKitHandle>& out) const noexcept;
+
+    // kit으로 받은 것 가운데 첫째다. 없으면 비었다.
+    AbilityKitHandle FindKit(const SoftObjectRef<AbilityKit>& kit) const noexcept;
+
     // --- 저장(Docs/Design/Abilities 10장) ---
 
     // 지금의 수치, 능력, 효과, 코드가 건 태그를 저장할 값으로 옮긴다. 게임을 바꾸지 않는다. 도는
@@ -928,6 +981,25 @@ public:
     ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "AbilityObject")
     WeakObjectRef<Ability> ScriptAbilityObject(const AbilityHandle& ability) const noexcept;
 
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "GiveKit")
+    Optional<AbilityKitHandle> ScriptGiveKit(const SoftObjectRef<AbilityKit>& kit) noexcept;
+    // sourceObject는 kit을 준 물건이다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "GiveKitFrom")
+    Optional<AbilityKitHandle> ScriptGiveKitFrom(const SoftObjectRef<AbilityKit>& kit,
+                                                 WeakObjectRef<Object> sourceObject) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "RemoveKit")
+    bool ScriptRemoveKit(const AbilityKitHandle& kit) noexcept;
+    // 도는 능력은 끝난 뒤에 뺀다. 효과와 수치 묶음은 바로 거둔다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "RemoveKitWhenEnded")
+    bool ScriptRemoveKitWhenEnded(const AbilityKitHandle& kit) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "GivenKits")
+    Array<AbilityKitHandle> ScriptGivenKits() const noexcept;
+    // kit으로 받은 것 가운데 첫째다. 없으면 로그 없이 비었다.
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "FindKit")
+    Optional<AbilityKitHandle> ScriptFindKit(const SoftObjectRef<AbilityKit>& kit) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "KitAsset")
+    SoftObjectRef<AbilityKit> ScriptKitAsset(const AbilityKitHandle& kit) const noexcept;
+
     // 오류면 Refused다.
     ROCKS_FUNCTION(ScriptCallable, ScriptName = "ActivateAbility")
     AbilityActivationOutcome ScriptActivateAbility(const AbilityHandle& ability) noexcept;
@@ -1032,10 +1104,12 @@ private:
     const detail::ActiveEffect* FindEffect(const AbilityEffectHandle& effect) const noexcept;
     // 받은 능력이다. 없으면 null이다.
     const detail::AbilityGrant* FindGrant(const AbilityHandle& ability) const noexcept;
+    // 받은 kit이다. 없으면 null이다.
+    const detail::GivenKit* FindGivenKit(const AbilityKitHandle& kit) const noexcept;
     // 이 컴포넌트의 태그와 사전이 같은지다. 오류: NotReady, Unsupported, InvalidArgument.
     Result<void> CheckDictionary(const tags::TagIdSet& tags) const noexcept;
     // 능력을 줄 수 있는지다.
-    Result<void> CheckGive(float level) const noexcept;
+    Result<void> CheckGive(float level = 1.0f) const noexcept;
     // 붙어 있는 효과의 번호다. 오류: NotReady, NotFound.
     Result<uint64> EffectSerial(const AbilityEffectHandle& effect) const noexcept;
 
