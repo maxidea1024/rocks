@@ -20,12 +20,18 @@
 // 모양으로 바꿈, (5) 한 조각의 컴포넌트와 카메라를 이동. 프레임 3의 평행 이동은 정적 메시의
 // 변환으로도 나타낼 수 있어 휘는 움직임의 velocity까지 대조한다. 프레임 4는 구운 메시를 새로
 // 추가하므로 velocity는 대조하지 않는다.
+//
+// Deferred는 휘지 않은 메시에 Polyte를 붙인 run도 그린다. 가장 자세한 cluster가 원래 삼각형이라
+// 구운 그림과 같아야 한다.
 namespace sandbox {
 
 inline constexpr rocks::uint32 SplineMeshSceneFrames = 5;
 inline constexpr rocks::uint32 SplineMeshScenePieces = 7;
-// 휘지 않은 메시 셋(진행 축마다)과, 조각마다 구운 메시 둘(처음 모양과 프레임 4의 모양)이다.
-inline constexpr rocks::uint32 SplineMeshSceneMeshCount = 3 + SplineMeshScenePieces * 2;
+// 휘지 않은 메시(진행 축마다 하나)다. 메시 번호의 앞이다.
+inline constexpr rocks::uint32 SplineMeshSceneSourceMeshes = 3;
+// 휘지 않은 메시와, 조각마다 구운 메시 둘(처음 모양과 프레임 4의 모양)이다.
+inline constexpr rocks::uint32 SplineMeshSceneMeshCount =
+    SplineMeshSceneSourceMeshes + SplineMeshScenePieces * 2;
 inline constexpr rocks::render::RenderSceneId SplineMeshSceneId{77, 1, 0};
 
 // 장면을 그리는 방법이다.
@@ -33,7 +39,9 @@ enum class SplineMeshSceneMode : rocks::uint8 {
     // 휘어 구운 정적 메시다(기준 그림).
     Baked,
     // 정점 셰이더가 휜다.
-    Bent
+    Bent,
+    // Polyte의 래스터와 셰이딩이 휜다.
+    BentPolyte
 };
 
 struct SplineMeshSceneMaterials {
@@ -97,9 +105,10 @@ private:
     rocks::Array<rocks::render::RenderSplineMeshUpdate> updates_;
 };
 
-// 휜 run을 구운 run과 대조하고, 조각이 보이는지와 곡선이 바뀐 프레임이 velocity를 썼는지 본다.
+// 휜 run(mode는 Bent나 BentPolyte)을 구운 run과 대조하고, 조각이 보이는지와 곡선이 바뀐 프레임이
+// velocity를 썼는지 본다.
 void CheckSplineMeshScene(const InstanceGroupSceneReadback& baked,
-                          const InstanceGroupSceneReadback& bent,
+                          const InstanceGroupSceneReadback& bent, SplineMeshSceneMode mode,
                           InstanceGroupSceneCheck check) noexcept;
 
 } // namespace sandbox

@@ -45,6 +45,7 @@ Result<void> RendererGpu::AddPolyteCards(const SceneGpuFrame& frame,
     inputs.meshes = polyte_.Binding();
     inputs.scene = scene.instances;
     inputs.instanceGroups = scene.instanceGroups;
+    inputs.instanceCustomData = scene.instanceCustomData;
     inputs.sections = scene.sections;
     inputs.candidates = candidates.View();
     inputs.views = views.View();

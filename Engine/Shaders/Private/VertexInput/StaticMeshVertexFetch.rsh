@@ -16,7 +16,8 @@
 //   STATIC_MESH_CLOTH          1이면(SKINNED와 함께, MORPH 없이) 정점 번호를 더하고 skin 결과를 천 결과와 섞는다
 //                              (SkinnedMeshCloth — 38.5e절 RS12e).
 //   STATIC_MESH_POLYTE         1이면 픽셀 셰이더가 page에서 푼 정점을 넣는다(Polyte — Docs/Design/Polyte 6.2.3절).
-//                              instance 번호는 GPU Scene 행 그대로다.
+//                              instance 번호는 GPU Scene 행 그대로다. 스플라인 메시의 행이면 곡선을 따라
+//                              휜다(56.10.4절).
 //   STATIC_MESH_SPLINE         1이면 위치와 기저를 곡선을 따라 휜다(SplineMesh — 56.5절).
 #pragma once
 
@@ -117,8 +118,20 @@ struct VertexInputAttributes {
 #if STATIC_MESH_SKINNED
 #include "/Engine/Private/VertexInput/SkinnedMeshSkinning.rsh"
 #endif
-#if STATIC_MESH_SPLINE
+#if STATIC_MESH_SPLINE || STATIC_MESH_POLYTE
+#define STATIC_MESH_CAN_BEND 1
 #include "/Engine/Private/VertexInput/SplineMeshDeform.rsh"
+
+// 이 행을 곡선을 따라 휘는가다. SplineMesh 정점 입력으로 그리는 행은 모두 값이 있다.
+bool StaticMeshBends(GpuSceneInstance instance) {
+#if STATIC_MESH_SPLINE
+    return true;
+#else
+    return instance.spline != 0u;
+#endif
+}
+#else
+#define STATIC_MESH_CAN_BEND 0
 #endif
 
 // 그리기 instance의 GPU Scene 행이다(Renderer 45.2.9절 — 정점 입력 계약: 메시는 instance 번호 목록,
@@ -149,10 +162,14 @@ float3 GetVertexInputLocalPosition(VertexInputAttributes input, GpuSceneInstance
     return lerp(SkinApplyPosition(SkinBlendOf(input, false), input.position), cloth.xyz, cloth.w);
 #elif STATIC_MESH_SKINNED
     return SkinApplyPosition(SkinBlendOf(input, false), input.position);
-#elif STATIC_MESH_SPLINE
-    return SplineMeshDeformPoint(LoadSplineMesh(instance, false), input.position);
 #else
-    return input.position;
+    float3 local = input.position;
+#if STATIC_MESH_CAN_BEND
+    if (StaticMeshBends(instance)) {
+        local = SplineMeshDeformPoint(LoadSplineMesh(instance, false), local);
+    }
+#endif
+    return local;
 #endif
 }
 
@@ -166,10 +183,14 @@ float3 GetVertexInputPreviousLocalPosition(VertexInputAttributes input, GpuScene
     return lerp(SkinApplyPosition(SkinBlendOf(input, true), input.position), cloth.xyz, cloth.w);
 #elif STATIC_MESH_SKINNED
     return SkinApplyPosition(SkinBlendOf(input, true), input.position);
-#elif STATIC_MESH_SPLINE
-    return SplineMeshDeformPoint(LoadSplineMesh(instance, true), input.position);
 #else
-    return input.position;
+    float3 local = input.position;
+#if STATIC_MESH_CAN_BEND
+    if (StaticMeshBends(instance)) {
+        local = SplineMeshDeformPoint(LoadSplineMesh(instance, true), local);
+    }
+#endif
+    return local;
 #endif
 }
 
@@ -254,14 +275,16 @@ StaticMeshTangentBasis GetVertexInputTangentBasis(VertexInputAttributes input, G
     float3 localNormal = input.normal.xyz;
     float3 localTangent = input.tangent.xyz;
     float mirrorSign = 1.0;
-#if STATIC_MESH_SPLINE
-    // 휜 자리가 거울상이면 쌍법선도 뒤집힌다(EngineRuntime ERD242).
-    const SplineMeshValues spline = LoadSplineMesh(instance, false);
-    const float ratio = SplineMeshRatio(spline, SplineMeshAxisValue(input.position, spline.axis));
-    const SplineMeshSlice slice = SplineMeshSliceAt(spline, ratio);
-    localNormal = SplineMeshDeformDirection(spline, slice, localNormal);
-    localTangent = SplineMeshDeformDirection(spline, slice, localTangent);
-    mirrorSign = SplineMeshMirrorSign(spline, ratio);
+#if STATIC_MESH_CAN_BEND
+    if (StaticMeshBends(instance)) {
+        // 휜 자리가 거울상이면 쌍법선도 뒤집힌다(EngineRuntime ERD242).
+        const SplineMeshValues spline = LoadSplineMesh(instance, false);
+        const float ratio = SplineMeshRatio(spline, SplineMeshAxisValue(input.position, spline.axis));
+        const SplineMeshSlice slice = SplineMeshSliceAt(spline, ratio);
+        localNormal = SplineMeshDeformDirection(spline, slice, localNormal);
+        localTangent = SplineMeshDeformDirection(spline, slice, localTangent);
+        mirrorSign = SplineMeshMirrorSign(spline, ratio);
+    }
 #endif
     const float3 bitangent = cross(localNormal, localTangent) * tangentSign;
     const float3 tangent = cross(bitangent, localNormal) * tangentSign;

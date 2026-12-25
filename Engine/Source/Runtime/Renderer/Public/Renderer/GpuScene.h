@@ -339,7 +339,7 @@ private:
     bool uploaded_ = true;
 };
 
-// Polyte로 그릴 수 있는 종류인가다: 낱개 정적 메시와 그 묶음이다.
+// Polyte로 그릴 수 있는 종류인가다: 낱개 정적 메시, 그 묶음, 스플라인 메시다.
 ROCKS_RENDERER_API bool IsPolyteKind(RenderInstanceKind kind) noexcept;
 
 // 행을 Polyte로 그릴 수 있으면 그 메시의 PolytePageStreaming 행이고, 아니면 NoPolyteMesh다. 메시,

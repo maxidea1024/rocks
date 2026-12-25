@@ -13694,6 +13694,8 @@ struct InstanceSceneRun {
     bool isVoxel = false;
     // 원근 view만 그리고 장면 색만 읽는다.
     bool isValues = false;
+    // Polyte가 있는 메시를 가장 자세한 cluster로 그린다. 장치가 지원해야 한다.
+    bool isPolyte = false;
 };
 
 // run을 그리고 프레임마다 읽는다. view와 조명은 장면 IG의 것이다. 프레임마다 Changes 하나를 만들어
@@ -13756,6 +13758,14 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
     settings.shadows = desc.shadows;
     settings.shadows.csmMaxCascades = 1;
     settings.voxelConeTracing = gpuDesc.voxelConeTracing;
+    if (run.isPolyte) {
+        render::PolyteCaps polyteCaps = render::PolyteCapsOf(device);
+        polyteCaps.deferredShaders = gpu.HasDeferredShaders();
+        renderer.SetPolyteCaps(polyteCaps);
+        settings.polyte.maxPixelsPerEdge = 0.01f;
+        settings.polyte.loadAllPages = true;
+    }
+
     renderer.SetSystemSettings(settings);
     renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
@@ -13875,6 +13885,12 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
                 for (const render::ShadowCacheMode cacheMode : gpu.LastFrameShadowCacheModes()) {
                     record.shadowRefreshes += cacheMode == render::ShadowCacheMode::Refresh ? 1 : 0;
                     record.shadowReuses += cacheMode == render::ShadowCacheMode::Reuse ? 1 : 0;
+                }
+
+                record.polyteInstances =
+                    static_cast<uint32>(renderer.Views()[0].polyte.candidates.Size());
+                for (const render::ShadowViewBatches& range : renderer.Shadows().ranges) {
+                    record.polyteCasters += range.polyteCount;
                 }
             }
 
@@ -14062,6 +14078,64 @@ bool UploadSplineSceneMesh(graphics::Device& device, render::RenderHandleTable& 
     return true;
 }
 
+#if SANDBOX_POLYTE_BUILD
+// 장면 SM의 휘지 않은 메시 index를 Polyte로 빌드한다. 구운 메시와 견주므로 기저를 정밀하게 담는다.
+bool BuildSplineScenePolyte(Allocator& allocator, uint32 index, PolyteTestMesh& out) noexcept {
+    SplineMeshSceneGeometry geometry(allocator);
+    if (!MakeSplineMeshSceneMesh(index, FrontSign(), geometry)) {
+        return false;
+    }
+
+    const usize count = geometry.vertices.Size();
+    Array<Vec3> positions(allocator);
+    Array<Vec3> normals(allocator);
+    Array<Vec3> tangents(allocator);
+    Array<float> binormalSigns(allocator);
+    Array<Vec2> texCoords(allocator);
+    Array<uint32> indices(allocator);
+    Array<uint16> sections(allocator);
+    if (!positions.TryResize(count) || !normals.TryResize(count) || !tangents.TryResize(count) ||
+        !binormalSigns.TryResize(count) || !texCoords.TryResize(count) ||
+        !indices.TryResize(geometry.indices.Size()) ||
+        !sections.TryResize(geometry.indices.Size() / 3)) {
+        return false;
+    }
+
+    // 메시의 기저는 축과 나란해 정규화한 값이 -1, 0, 1이다.
+    constexpr float Snorm16Max = 32767.0f;
+    const auto axisOf = [](const int16(&packed)[4]) noexcept {
+        return Vec3(packed[0] / Snorm16Max, packed[1] / Snorm16Max, packed[2] / Snorm16Max);
+    };
+    for (usize vertex = 0; vertex < count; ++vertex) {
+        const SplineMeshSceneVertex& from = geometry.vertices[vertex];
+        positions[vertex] = Vec3(from.position[0], from.position[1], from.position[2]);
+        normals[vertex] = axisOf(from.normal);
+        tangents[vertex] = axisOf(from.tangent);
+        binormalSigns[vertex] = from.normal[3] < 0 ? -1.0f : 1.0f;
+        texCoords[vertex] = Vec2(from.uv[0], from.uv[1]);
+    }
+
+    for (usize corner = 0; corner < indices.Size(); ++corner) {
+        indices[corner] = geometry.indices[corner];
+    }
+
+    PolyteDagInput input;
+    input.vertices.positions = positions.View();
+    input.vertices.normals = normals.View();
+    input.vertices.tangents = tangents.View();
+    input.vertices.binormalSigns = binormalSigns.View();
+    input.vertices.texCoordChannels = 1;
+    input.vertices.texCoords = texCoords.View();
+    input.indices = indices.View();
+    input.triangleSections = sections.View();
+    input.explicitTangents = true;
+    PolyteEncodeSettings settings;
+    settings.normalPrecision = 15;
+    settings.tangentPrecision = 12;
+    return out.Build(input, 1, settings);
+}
+#endif
+
 // 장면 SM(스플라인 메시 — 56.11절, MaterialSceneSplineMesh.h)을 구운 메시와 휜 메시로 그리고
 // 대조한다.
 void RunSplineMeshScene(render::RenderPath path, graphics::Device& device, Allocator& allocator,
@@ -14112,7 +14186,36 @@ void RunSplineMeshScene(render::RenderPath path, graphics::Device& device, Alloc
         };
         draw(SplineMeshSceneMode::Baked, baked);
         draw(SplineMeshSceneMode::Bent, bent);
-        CheckSplineMeshScene(baked, bent, &Check);
+        CheckSplineMeshScene(baked, bent, SplineMeshSceneMode::Bent, &Check);
+#if SANDBOX_POLYTE_BUILD
+        if (path == render::RenderPath::Deferred && render::PolyteCapsOf(device).supported) {
+            PolyteTestMesh polyte[SplineMeshSceneSourceMeshes] = {
+                PolyteTestMesh(allocator), PolyteTestMesh(allocator), PolyteTestMesh(allocator)};
+            render::RenderMeshPolyteDesc polyteDescs[SplineMeshSceneSourceMeshes];
+            bool built = true;
+            for (uint32 index = 0; built && index < SplineMeshSceneSourceMeshes; ++index) {
+                built = BuildSplineScenePolyte(allocator, index, polyte[index]);
+                polyteDescs[index] = polyte[index].Desc();
+                meshAdds[index].desc.polyte = &polyteDescs[index];
+            }
+
+            Check(built, "scene SM Polyte meshes are built");
+            if (built) {
+                InstanceGroupSceneReadback bentPolyte(allocator);
+                run.isPolyte = true;
+                draw(SplineMeshSceneMode::BentPolyte, bentPolyte);
+                CheckSplineMeshScene(baked, bentPolyte, SplineMeshSceneMode::BentPolyte, &Check);
+            }
+
+            for (uint32 index = 0; index < SplineMeshSceneSourceMeshes; ++index) {
+                Check(polyte[index].IsReleased(), "the renderer released the scene SM meshes");
+            }
+        } else {
+            printf(
+                "    scene SM Polyte run skipped: only the deferred path on a device with 64 bit "
+                "atomics draws Polyte\n");
+        }
+#endif
     }
 
     for (const SplineSceneMesh& mesh : meshes) {

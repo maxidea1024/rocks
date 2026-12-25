@@ -6908,7 +6908,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     parameters->sceneResources.instanceGroups.view = groupViews.groups;
     parameters->sceneResources.instanceCustomData.view = groupViews.custom;
     const PolyteSceneBuffers polyteScene{instanceDataView.Value(), groupViews.groups,
-                                         polyteSections};
+                                         groupViews.custom, polyteSections};
     parameters->sceneResources.instanceIndices.view = instanceIndicesView.Value();
     // InstanceIndices와 나란한 후보 목록(27.4절 — 간추리기 입력)이다.
     auto entryCandidates =
@@ -10426,6 +10426,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             polyteInputs.candidates = view.polyte.candidates.View();
             polyteInputs.scene = polyteScene.instances;
             polyteInputs.instanceGroups = polyteScene.instanceGroups;
+            polyteInputs.instanceCustomData = polyteScene.instanceCustomData;
             polyteInputs.sections = polyteScene.sections;
             polyteInputs.depth =
                 PolyteExportDepth{depthAttachment, sceneDepthFormat_, view.view.viewRectMin};

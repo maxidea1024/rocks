@@ -1,5 +1,5 @@
 // 스플라인 메시 값의 배치다(Docs/Design/Renderer 56.3절). InstanceCustomData 안에 float4로 놓인다.
-// HLSL(SplineMeshDeform.rsh)과 C++ 업로드(Renderer SplineMeshValues)가 같은 번호를 쓴다. 배치를
+// HLSL(SplineMeshFormula.rsh)과 C++ 업로드(Renderer SplineMeshValues)가 같은 번호를 쓴다. 배치를
 // 바꾸면 56.3절 테이블·셰이더·업로드를 함께 바꾼다.
 #pragma once
 
@@ -29,9 +29,12 @@ ROCKS_SPLINE_MESH_CONSTANT SplineMeshOffsetFloat4 = 5;
 ROCKS_SPLINE_MESH_CONSTANT SplineMeshUpFloat4 = 6;
 // 휘는 자리의 범위(x 최소, y 최대), Polyte cluster 경계 배율(z), 예약.
 ROCKS_SPLINE_MESH_CONSTANT SplineMeshRatioFloat4 = 7;
+// Polyte culling의 값(56.10.1절): 거리 배율의 상한(x), 오차 배율(y), 비율에 대한 2차 미분의
+// 상한(z, cm), 예약.
+ROCKS_SPLINE_MESH_CONSTANT SplineMeshPolyteFloat4 = 8;
 // 값 하나의 float4 수다. 같은 배치의 이전 프레임 값이 바로 뒤에 온다.
-ROCKS_SPLINE_MESH_CONSTANT SplineMeshFloat4Count = 8;
-ROCKS_SPLINE_MESH_CONSTANT SplineMeshElementCount = 16;
+ROCKS_SPLINE_MESH_CONSTANT SplineMeshFloat4Count = 9;
+ROCKS_SPLINE_MESH_CONSTANT SplineMeshElementCount = 18;
 // roll, 배율, offset을 smoothstep으로 잇는다.
 ROCKS_SPLINE_MESH_CONSTANT SplineMeshSmoothMode = 4;
 

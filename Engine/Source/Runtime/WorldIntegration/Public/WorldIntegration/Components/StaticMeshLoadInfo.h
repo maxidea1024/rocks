@@ -54,6 +54,7 @@ struct StaticMeshLoadInfo {
         renderSlotMaterials.Clear();
         distanceFieldSelfShadowBias = 0.0f;
         renderLodCount = 0;
+        hasPolyte = false;
         clothEnvironment.Reset();
     }
 
@@ -103,6 +104,8 @@ struct StaticMeshLoadInfo {
     // 렌더 LOD 수다(StaticMeshComponent::RenderLod가 고정 LOD를 이 수로 자른다 — MeshEditor 13.3절
     // MXR17).
     uint32 renderLodCount = 0;
+    // Polyte 데이터가 있는가다(Docs/Design/Renderer 56.10.1절 — 휘는 메시가 culling 값을 계산한다).
+    bool hasPolyte = false;
 
     // ---- 천 몫(Docs/Design/ClothSimulation 13.4.7절 CXD43) ----
     // 천 환경 충돌 입력이다(단순 충돌 사본·convex 캐시). 컴포넌트는 포인터를 나눈다(할당기가

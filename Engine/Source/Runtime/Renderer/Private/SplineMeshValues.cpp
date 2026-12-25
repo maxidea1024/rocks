@@ -21,7 +21,9 @@ bool IsFiniteSplineMesh(const RenderSplineMeshDesc& spline) noexcept {
            spline.endOffset.IsFinite() && math::IsFinite(spline.startRoll) &&
            math::IsFinite(spline.endRoll) && math::IsFinite(spline.meshLow) &&
            math::IsFinite(spline.meshRange) && math::IsFinite(spline.minRatio) &&
-           math::IsFinite(spline.maxRatio) && math::IsFinite(spline.polyteClusterBoundsScale);
+           math::IsFinite(spline.maxRatio) && math::IsFinite(spline.polyteClusterBoundsScale) &&
+           math::IsFinite(spline.polyteMaxStretch) && math::IsFinite(spline.polyteErrorScale) &&
+           math::IsFinite(spline.polyteBulge);
 }
 
 bool IsSplineMeshStartMirrored(const RenderSplineMeshDesc& spline) noexcept {
@@ -45,6 +47,8 @@ void PackSplineMesh(const RenderSplineMeshDesc& spline, shader::ShaderFloat4* ou
     out[SplineMeshUpFloat4] = SplineFloat4(spline.upDirection, static_cast<float>(modes));
     out[SplineMeshRatioFloat4] = {spline.minRatio, spline.maxRatio, spline.polyteClusterBoundsScale,
                                   0.0f};
+    out[SplineMeshPolyteFloat4] = {spline.polyteMaxStretch, spline.polyteErrorScale,
+                                   spline.polyteBulge, 0.0f};
 }
 
 } // namespace rocks::render

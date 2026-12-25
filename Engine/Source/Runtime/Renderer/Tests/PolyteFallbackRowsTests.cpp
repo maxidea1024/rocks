@@ -39,14 +39,17 @@ TEST(PolyteFallback_ReasonsFollowTheConditions) {
     REQUIRE(bench.Add(4, PolyteSceneBench::MaskedId));
     REQUIRE(bench.Add(5, PolyteSceneBench::MaskedId,
                       PlainInstanceFlags | RenderInstancePolyteForceMasked));
+    REQUIRE(bench.AddSpline(6, DrawMaterialId));
+    REQUIRE(bench.AddSpline(7, DrawMaterialId, PlainInstanceFlags | RenderInstanceNoPolyte));
     PolyteSettings settings = bench.polyte.Settings();
     settings.allowMasked = false;
     bench.polyte.SetSettings(settings);
     REQUIRE(bench.Apply());
-    const Reason expected[] = {Reason::None,     Reason::NoData, Reason::Component,
-                               Reason::Material, Reason::Masked, Reason::None};
+    const Reason expected[] = {Reason::None,     Reason::NoData,   Reason::Component,
+                               Reason::Material, Reason::Masked,   Reason::None,
+                               Reason::None,     Reason::Component};
     const PolyteRowSource source(bench.scene, bench.gpu, bench.meshes, bench.polyte);
-    for (uint32 row = 0; row < 6; ++row) {
+    for (uint32 row = 0; row < 8; ++row) {
         CHECK(source.FallbackReasonOf(row) == expected[row]);
         CHECK(source.Draws(row) == (expected[row] == Reason::None));
     }

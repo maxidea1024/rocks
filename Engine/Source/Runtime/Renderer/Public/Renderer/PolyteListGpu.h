@@ -19,9 +19,11 @@ namespace rocks::render {
 struct PolyteListInputs {
     // null이면 그릴 수 없다(InvalidArgument).
     const PolyteBinding* meshes = nullptr;
-    // GPU Scene 항목(RGBA32Float), 인스턴스 묶음의 값(RGBA32Float), 섹션 상태 표(R32Uint)다.
+    // GPU Scene 항목, 인스턴스 묶음의 값, InstanceCustomData(모두 RGBA32Float), 섹션 상태
+    // 표(R32Uint)다.
     GraphBufferView scene;
     GraphBufferView instanceGroups;
+    GraphBufferView instanceCustomData;
     GraphBufferView sections;
     Span<const PolyteCullCandidate> candidates;
     Span<const PolyteCullView> views;

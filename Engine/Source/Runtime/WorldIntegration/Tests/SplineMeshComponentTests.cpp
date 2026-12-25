@@ -128,6 +128,9 @@ TEST(SplineMesh_SettersValidate) {
         CHECK(CodeOf(mesh.SetEndRoll(Infinite)) == ErrorCode::InvalidArgument);
         CHECK(CodeOf(mesh.SetStartOffset(badPair)) == ErrorCode::InvalidArgument);
         CHECK(CodeOf(mesh.SetEndOffset(badPair)) == ErrorCode::InvalidArgument);
+        // float로 옮기면 무한대가 되는 값도 받지 않는다.
+        CHECK(CodeOf(mesh.SetEndPosition(Vec3d(0.0, 0.0, -1.0e39))) == ErrorCode::InvalidArgument);
+        CHECK(CodeOf(mesh.SetEndRoll(1.0e39)) == ErrorCode::InvalidArgument);
         SplineMeshParams shrunk = expected;
         shrunk.polyteClusterBoundsScale = 0.5f;
         CHECK(CodeOf(mesh.SetSpline(shrunk)) == ErrorCode::InvalidArgument);

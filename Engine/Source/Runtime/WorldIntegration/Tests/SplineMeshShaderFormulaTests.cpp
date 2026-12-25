@@ -3,6 +3,9 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/VectorUtility.h>
+#include <Renderer/SplineMeshReference.h>
+#include <Renderer/SplineMeshValues.h>
+#include <Shared/SplineMeshLayout.h>
 #include <TestSupport/Test.h>
 #include <WorldIntegration/Components/SplineMeshCurve.h>
 #include <WorldIntegration/Components/SplineMeshRenderDesc.h>
@@ -10,7 +13,7 @@
 #include <stdio.h>
 
 // 정점 셰이더의 휘는 식과 SplineMeshCurve의 대조다(Docs/Design/Renderer 56.11절 시험 6). 아래의
-// Shader* 함수는 Engine/Shaders/Private/VertexInput/SplineMeshDeform.rsh를 줄마다 옮긴 것이다. 그
+// Shader* 함수는 Engine/Shaders/Private/VertexInput/SplineMeshFormula.rsh를 줄마다 옮긴 것이다. 그
 // 파일을 고치면 여기도 고친다. 실제 셰이더는 Sandbox 장면 SM이 본다.
 using namespace rocks;
 
@@ -216,11 +219,18 @@ TEST(SplineMesh_ShaderFormulaMatchesTheCurve) {
         const ComponentBounds bounds = CubeAlong(axis);
         const SplineMeshCurve curve(params, up, axis, smooth, low, high, bounds, bounds);
         const render::RenderSplineMeshDesc spline = SplineMeshRenderDesc(curve);
+        shader::ShaderFloat4 rows[render::SplineMeshFloat4Count];
+        render::PackSplineMesh(spline, rows);
+        // Polyte 시험이 쓰는 기준도 같은 식이다.
+        const render::SplineMeshReference reference(rows);
+        CHECK(reference.IsMirrored() == render::IsSplineMeshStartMirrored(spline));
         for (int32 sample = 0; sample < PointsPerCurve; ++sample) {
             const Vec3d point(Between(random, -50.0, 150.0), Between(random, -50.0, 150.0),
                               Between(random, -50.0, 150.0));
             REQUIRE(SameVector(ShaderDeformPoint(spline, ToFloat(point)), curve.DeformPoint(point),
                                PositionTolerance));
+            REQUIRE((reference.DeformPoint(point) - curve.DeformPoint(point)).MaxAbsComponent() <=
+                    PositionTolerance);
 
             const double distance = point[static_cast<usize>(axis)];
             const float ratio = ShaderRatio(spline, static_cast<float>(distance));

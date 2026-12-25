@@ -6,6 +6,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
+#include <RenderData/RenderSplineMeshDesc.h>
 #include <WorldIntegration/Components/SplineMeshAxis.h>
 #include <WorldIntegration/Components/SplineMeshCurve.h>
 #include <WorldIntegration/Components/SplineMeshParams.h>
@@ -22,7 +23,8 @@ struct SplineMeshCookedCollision;
 // 구간마다 하나씩 놓는다. 충돌, bounds, 내비게이션과 천 환경이 모두 휜 모양을 쓴다.
 //
 // 규약:
-// - setter는 잘못된 값(비유한 등)이면 InvalidArgument이고 바꾸지 않는다. 같은 값이면 아무것도 하지
+// - setter는 잘못된 값(비유한, 절댓값이 10³⁰을 넘는 값 등)이면 InvalidArgument이고 바꾸지 않는다.
+// 같은 값이면 아무것도 하지
 //   않는다.
 // - 마지막 인자가 Later면 값만 바뀌고 UpdateMesh()가 한 번에 반영한다. 그 사이에 다른 이유로 다시
 //   만든 상태에는 새 값이 일부 들 수 있으므로 같은 틱 안에 부른다. 여러 값을 바꿀 때는 SetSpline
@@ -153,6 +155,10 @@ public:
     // 지금 값의 변형 계산이다. 메시가 아직 읽히지 않았으면 메시 상자가 0이라 모든 점이 시작 단면에
     // 놓인다.
     SplineMeshCurve Curve() const noexcept;
+
+    // 렌더러에 보내는 지금 곡선이다. Polyte 데이터가 있는 메시는 culling이 쓰는 값도
+    // 담는다(Docs/Design/Renderer 56.10.1절).
+    render::RenderSplineMeshDesc RenderDesc() const noexcept;
 
     // 메시 상자를 받아 만든 변형 계산이다. 등록하지 않은 컴포넌트의 저장 값도 등록할 때와 같은
     // 규칙으로 고쳐 쓴다(컴포넌트는 바꾸지 않는다). 메시를 따로 읽는 쿠커와 도구가 쓴다. 상자는

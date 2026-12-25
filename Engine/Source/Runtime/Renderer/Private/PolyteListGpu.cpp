@@ -61,6 +61,7 @@ Result<PolyteListOutput> PolyteListGpu::AddLists(const SceneGpuFrame& frame,
     PolyteCullInputs cull;
     cull.scene = inputs.scene;
     cull.instanceGroups = inputs.instanceGroups;
+    cull.instanceCustomData = inputs.instanceCustomData;
     cull.meshes = inputs.meshes;
     cull.candidates = inputs.candidates;
     cull.views = inputs.views;

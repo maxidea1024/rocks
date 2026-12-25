@@ -5,6 +5,7 @@
 #if SANDBOX_POLYTE_BUILD
 #include "PolyteTestMesh.h"
 #include "PolyteTestRenderer.h"
+#include "PolyteTestSpline.h"
 #include "PolyteVisualizeCompare.h"
 #include "SandboxShaders.h"
 #include <Core/Containers/Array.h>
@@ -18,11 +19,14 @@
 #include <Renderer/PolyteViewGpu.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererGpu.h>
+#include <Renderer/SplineMeshReference.h>
+#include <Renderer/SplineMeshValues.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <Shared/GpuSceneLayout.h>
 #include <Shared/PolyteCullLayout.h>
 #include <Shared/PolyteShadingLayout.h>
 #include <Shared/PolyteVisibilityLayout.h>
+#include <Shared/SplineMeshLayout.h>
 #include <Shared/VelocityLayout.h>
 #endif
 
@@ -72,7 +76,20 @@ struct ExportInstance {
     uint32 mesh = 0;
     uint32 section = 0;
     bool writesVelocity = true;
+    // 곡선을 따라 놓는다: 지금은 구 그대로이고 이전 프레임은 PreviousExportSpline이다.
+    bool bent = false;
 };
+
+// 구를 줄이고 기울인 채 옮긴 곡선이다. 접선이 두 끝을 이은 벡터라 점마다의 변환이 1차식이고,
+// 삼각형 안에서 보간한 자리와 정확히 같다.
+render::RenderSplineMeshDesc PreviousExportSpline() noexcept {
+    render::RenderSplineMeshDesc spline = StraightPolyteTestSphere();
+    spline.startPosition = Vec3(-85.0f, -15.0f, 5.0f);
+    spline.endPosition = Vec3(105.0f, 20.0f, -10.0f);
+    spline.startTangent = spline.endTangent = spline.endPosition - spline.startPosition;
+    spline.startScale = spline.endScale = Vec2(0.9f, 1.05f);
+    return spline;
+}
 
 struct ExportCase {
     const char* name = "";
@@ -102,8 +119,8 @@ public:
     PolyteExportRun(PolyteTestLog& test, graphics::Device& device, Allocator& allocator,
                     render::ShaderSet& shaders) noexcept
         : test_(test), renderer_(test, device, allocator, shaders), views_(allocator),
-          scene_(allocator), candidates_(allocator), instances_(allocator), fallbacks_(allocator),
-          allocator_(allocator) {
+          scene_(allocator), custom_(allocator), candidates_(allocator), instances_(allocator),
+          fallbacks_(allocator), allocator_(allocator) {
     }
 
     bool Open(render::ShaderSet& shaders, PolyteTestMesh& large, PolyteTestMesh& small) noexcept;
@@ -148,6 +165,8 @@ private:
     render::PolyteCullCamera hzbCamera_;
     Vec3d previousCamera_;
     Array<ShaderFloat4> scene_;
+    // 휘는 구의 값이다.
+    Array<ShaderFloat4> custom_;
     Array<render::PolyteCullCandidate> candidates_;
     // 차례가 행이다.
     Array<ExportInstance> instances_;
@@ -179,8 +198,11 @@ bool PolyteExportRun::AddScene() noexcept {
         {mirror * turn, PolytePlace(900.0, -350.0), Mat4d::Scale(Vec3d(0.9, 1.1, 1.0)) * turn,
          PolytePlace(900.0, -330.0), large, ExportAnimatedSection},
         // 카메라만 움직인다. 두 번째 경우에는 앞쪽 일부만 보인다.
-        {turn, PolytePlace(720.0, 330.0), turn, PolytePlace(720.0, 330.0), large}};
+        {turn, PolytePlace(720.0, 330.0), turn, PolytePlace(720.0, 330.0), large},
+        // 곡선만 바뀐다. 이전 위치는 이전 곡선으로 휜 자리다.
+        {turn, PolytePlace(640.0, -460.0), turn, PolytePlace(640.0, -460.0), large, 0, true, true}};
     scene_.Clear();
+    custom_.Clear();
     candidates_.Clear();
     instances_.Clear();
     Array<ShaderFloat4> previous(allocator_);
@@ -191,6 +213,8 @@ bool PolyteExportRun::AddScene() noexcept {
         if (!AppendPolyteInstance(scene_, instance.linear, instance.position, instance.mesh) ||
             !AppendPolyteInstance(previous, instance.previousLinear, instance.previousPosition,
                                   instance.mesh) ||
+            (instance.bent && !AppendPolyteSpline(scene_, custom_, StraightPolyteTestSphere(),
+                                                  PreviousExportSpline())) ||
             !candidates_.TryPushBack(render::PolyteCullCandidate{row | flags, 0}) ||
             !instances_.TryPushBack(instance)) {
             return false;
@@ -336,7 +360,8 @@ bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const Export
     constexpr uint32 Sections[] = {layout::PolyteSectionPixelAnimation |
                                    ExportAnimatedBin << layout::PolyteSectionBinShift};
     auto scene = render::UploadFloat4Buffer(graph, scene_.View(), "PolyteTestScene");
-    auto groups = UploadNoInstanceGroups(graph);
+    auto groups = UploadNoInstanceValues(graph);
+    auto custom = render::UploadFloat4Buffer(graph, custom_.View(), "PolyteTestCurves");
     auto sections =
         render::UploadUintBuffer(graph, Span<const uint32>(Sections), "PolyteTestSections");
     graphics::TextureDesc desc;
@@ -351,7 +376,7 @@ bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const Export
     auto velocity = graph.CreateTexture(desc, "PolyteTestVelocity");
     auto closed = MakePolyteTestHzb(graph, hzbCamera_, 1.0f);
     auto open = MakePolyteTestHzb(graph, hzbCamera_, 0.0f);
-    if (!test_.Check(scene && groups && sections && depth && velocity && closed && open,
+    if (!test_.Check(scene && groups && custom && sections && depth && velocity && closed && open,
                      "the test inputs are made")) {
         return false;
     }
@@ -365,6 +390,7 @@ bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const Export
     inputs.candidates = candidates_.View();
     inputs.scene = scene.Value();
     inputs.instanceGroups = groups.Value();
+    inputs.instanceCustomData = custom.Value();
     inputs.sections = sections.Value();
     inputs.depth = render::PolyteExportDepth{depth.Value(), depthFormat, ExportOrigin};
     inputs.previousHzb = drawn.second ? closed.Value() : render::GraphTextureView{};
@@ -469,8 +495,14 @@ Vec3d PolyteExportRun::VelocityAt(const ExportInstance& instance, int32 x, int32
     const double distance = PolyteTestNear / depth;
     const Vec3d world = WorldAt(x, y, depth);
     auto inverse = instance.linear.TryInverse();
-    const Vec3d local =
+    Vec3d local =
         inverse ? inverse.Value().TransformVector(world - instance.position) : Vec3d(0.0, 0.0, 0.0);
+    if (instance.bent) {
+        ShaderFloat4 rows[render::SplineMeshFloat4Count];
+        render::PackSplineMesh(PreviousExportSpline(), rows);
+        local = render::SplineMeshReference(rows).DeformPoint(local);
+    }
+
     const Vec3d before = instance.previousLinear.TransformVector(local) +
                          instance.previousPosition - previousCamera_;
     const double beforeDistance = Dot(before, PolyteTestForward);
@@ -563,7 +595,7 @@ void PolyteExportRun::CompareVisualizations(const ExportCase& drawn, const Expor
     painted.wall = drawn.second ? static_cast<float>(PolyteTestNear / ExportWallDistance) : 0.0f;
     painted.sphereCenter =
         Vec3d(Dot(center, PolyteTestForward), Dot(center, PolyteTestRight), center.z);
-    const uint32 bins[] = {0, 0, ExportAnimatedBin, 0};
+    const uint32 bins[] = {0, 0, ExportAnimatedBin, 0, 0};
     painted.pages = renderer_.Pages();
     painted.bins = Span<const uint32>(bins);
     painted.fallback = image.fallback.View();

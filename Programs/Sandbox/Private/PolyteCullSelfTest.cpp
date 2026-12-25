@@ -5,6 +5,7 @@
 #if SANDBOX_POLYTE_BUILD
 #include "PolyteTestMesh.h"
 #include "PolyteTestRenderer.h"
+#include "PolyteTestSpline.h"
 #include "SandboxShaders.h"
 #include <Base/InitializerList.h>
 #include <Core/Algorithms.h>
@@ -25,6 +26,7 @@
 #include <Shared/InstanceGroupLayout.h>
 #include <Shared/PolyteCullLayout.h>
 #include <Shared/PolyteLayout.h>
+#include <Shared/SplineMeshLayout.h>
 #endif
 
 namespace sandbox {
@@ -87,7 +89,8 @@ public:
     PolyteCullRun(PolyteTestLog& test, graphics::Device& device, Allocator& allocator,
                   render::ShaderSet& shaders) noexcept
         : test_(test), renderer_(test, device, allocator, shaders), culling_(allocator),
-          scene_(allocator), groups_(allocator), candidates_(allocator), allocator_(allocator) {
+          scene_(allocator), groups_(allocator), custom_(allocator), candidates_(allocator),
+          allocator_(allocator) {
     }
 
     bool Open(render::ShaderSet& shaders, PolyteTestMesh& large, PolyteTestMesh& small) noexcept;
@@ -96,6 +99,8 @@ public:
     // 읽은 것을 CPU 기준과 견준다. 고른 수를 돌려준다.
     usize Compare(const PolyteCullCase& drawn, const PolyteCullResult& result,
                   float occluder) noexcept;
+    // 휘는 구들의 이전 곡선을 지금과 같게 하거나, 앞쪽으로 ahead cm 옮긴 자리에 둔다.
+    void SetPreviousCurves(float ahead) noexcept;
     // 두 view가 요청하는 page가 CPU 기준과 같고 모두 올라왔는지 본다. 그 page 수를 돌려준다.
     uint32 CompareRequests() noexcept;
     void Close() noexcept;
@@ -127,6 +132,8 @@ private:
     Array<ShaderFloat4> scene_;
     // 묶음 값이다(묶음마다 InstanceGroupFloat4Count개).
     Array<ShaderFloat4> groups_;
+    // 휘는 구들의 값이다(구마다 SplineMeshElementCount개).
+    Array<ShaderFloat4> custom_;
     Array<render::PolyteCullCandidate> candidates_;
     Allocator& allocator_;
 };
@@ -191,6 +198,16 @@ bool PolyteCullRun::AddInstances() noexcept {
          NearGroup, PolyteTestForward * -180.0},
         {Mat4d::Scale(Vec3d(0.5, 0.5, 0.5)) * turn, PolytePlace(820.0, -60.0), small, 0.0f, 0,
          NearGroup, PolyteTestForward * 180.0}};
+    // 휘는 구다. 기울이지 않아 local 방향이 world 방향이다.
+    struct Bent {
+        Vec3d position;
+        uint32 mesh = 0;
+        bool mirrored = false;
+    };
+
+    const Bent bent[] = {{PolytePlace(480.0, 260.0), large, false},
+                         {PolytePlace(580.0, -330.0), small, true},
+                         {PolytePlace(1500.0, 250.0), large, true}};
     if (!groups_.TryResize(usize{CullGroupCount} * render::InstanceGroupFloat4Count)) {
         return false;
     }
@@ -228,7 +245,40 @@ bool PolyteCullRun::AddInstances() noexcept {
         ++row;
     }
 
+    for (const Bent& instance : bent) {
+        const render::RenderSplineMeshDesc spline = BendPolyteTestSphere(instance.mirrored);
+        if (!AppendPolyteInstance(scene_, Mat4d::Identity(), instance.position, instance.mesh) ||
+            !AppendPolyteSpline(scene_, custom_, spline, spline)) {
+            return false;
+        }
+
+        for (uint32 view = 0; view < 2; ++view) {
+            if (!candidates_.TryPushBack(render::PolyteCullCandidate{row, view})) {
+                return false;
+            }
+        }
+
+        ++row;
+    }
+
     return true;
+}
+
+void PolyteCullRun::SetPreviousCurves(float ahead) noexcept {
+    const Vec3 moved(PolyteTestForward * static_cast<double>(ahead));
+    for (usize first = 0; first < custom_.Size(); first += render::SplineMeshElementCount) {
+        ShaderFloat4* const previous = &custom_[first + render::SplineMeshFloat4Count];
+        for (uint32 part = 0; part < render::SplineMeshFloat4Count; ++part) {
+            previous[part] = custom_[first + part];
+        }
+
+        for (const uint32 place :
+             {render::SplineMeshStartPositionFloat4, render::SplineMeshEndPositionFloat4}) {
+            previous[place].x += moved.x;
+            previous[place].y += moved.y;
+            previous[place].z += moved.z;
+        }
+    }
 }
 
 bool PolyteCullRun::AddPasses(const render::SceneGpuFrame& frame, const PolyteCullCase& drawn,
@@ -236,8 +286,9 @@ bool PolyteCullRun::AddPasses(const render::SceneGpuFrame& frame, const PolyteCu
                               render::PolyteCullCapacity& capacity) noexcept {
     auto scene = render::UploadFloat4Buffer(frame.graph, scene_.View(), "PolyteTestScene");
     auto groups = render::UploadFloat4Buffer(frame.graph, groups_.View(), "PolyteTestGroups");
+    auto custom = render::UploadFloat4Buffer(frame.graph, custom_.View(), "PolyteTestCurves");
     Array<render::PolyteCullCandidate> candidates(allocator_);
-    bool ok = scene.IsOk() && groups.IsOk();
+    bool ok = scene.IsOk() && groups.IsOk() && custom.IsOk();
     for (const render::PolyteCullCandidate& candidate : candidates_) {
         if (candidate.view >= drawn.firstView &&
             candidate.view < drawn.firstView + drawn.viewCount) {
@@ -270,6 +321,7 @@ bool PolyteCullRun::AddPasses(const render::SceneGpuFrame& frame, const PolyteCu
 
     inputs.scene = scene.Value();
     inputs.instanceGroups = groups.Value();
+    inputs.instanceCustomData = custom.Value();
     inputs.meshes = renderer_.Binding();
     inputs.candidates = candidates.View();
     inputs.views = Span<const render::PolyteCullView>(views, drawn.viewCount);
@@ -359,6 +411,7 @@ render::PolyteCullReferenceInputs PolyteCullRun::ReferenceInputs() const noexcep
     inputs.tables.leaves = streaming.Leaves();
     inputs.scene = scene_.View();
     inputs.instanceGroups = groups_.View();
+    inputs.instanceCustomData = custom_.View();
     inputs.candidates = candidates_.View();
     inputs.views = views_;
     inputs.settings = renderer_.Polyte().Settings();
@@ -526,6 +579,19 @@ void RunPolyteCullCases(PolyteTestLog& test, PolyteCullRun& run, Allocator& allo
             (void)test.Check(index != 0 || count < all, "the occluder hides clusters");
         }
     }
+
+    // 가림 앞의 휜 구들이 지난 프레임에는 가림 뒤에 있었다. 이전 곡선으로 가려 Post가 되살린다.
+    view.firstView = 0;
+    view.previousDepth = view.currentDepth = PerspectiveOccluder;
+    run.SetPreviousCurves(1500.0f);
+    ok = ok && run.Step(view, result);
+    if (ok) {
+        const usize count = run.Compare(view, result, view.currentDepth);
+        (void)test.Check(result.mainCount + 2 < count,
+                         "the first pass looks at the previous curve");
+    }
+
+    run.SetPreviousCurves(0.0f);
 
     // 넘친 목록은 자라서 다시 모두 담는다.
     run.Culling().SetCapacity(render::PolyteCullCapacity{8, 8, 8, 8});

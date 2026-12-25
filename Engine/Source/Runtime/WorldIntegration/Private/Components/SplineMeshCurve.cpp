@@ -179,6 +179,12 @@ Vec2d SplineMeshCurve::ScaleAt(double ratio) const noexcept {
     return params_.startScale + (params_.endScale - params_.startScale) * BlendAt(ratio);
 }
 
+Vec3d SplineMeshCurve::PositionAtRatio(double ratio) const noexcept {
+    const double inside = math::Clamp(ratio, minRatio_, maxRatio_);
+    return SplinePositionAt(params_, inside) +
+           SplineTangentTerms(params_).At(inside) * (ratio - inside);
+}
+
 SplineMeshSlice SplineMeshCurve::SliceAtRatio(double ratio) const noexcept {
     const SplineTangentTerms terms(params_);
     const double inside = math::Clamp(ratio, minRatio_, maxRatio_);

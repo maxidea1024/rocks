@@ -198,6 +198,9 @@ struct InstanceGroupSceneReadback {
         // 캐시를 새로 그린 그림자 view와, 담긴 것을 그대로 쓴 그림자 view의 수다.
         rocks::uint32 shadowRefreshes = 0;
         rocks::uint32 shadowReuses = 0;
+        // 원근 view와 그림자 view가 Polyte로 그린 물체 수다. 그림자는 view마다 센다.
+        rocks::uint32 polyteInstances = 0;
+        rocks::uint32 polyteCasters = 0;
     };
 
     explicit InstanceGroupSceneReadback(rocks::Allocator& allocator) noexcept : frames(allocator) {

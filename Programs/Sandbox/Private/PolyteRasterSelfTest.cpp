@@ -5,6 +5,7 @@
 #if SANDBOX_POLYTE_BUILD
 #include "PolyteTestMesh.h"
 #include "PolyteTestRenderer.h"
+#include "PolyteTestSpline.h"
 #include "SandboxShaders.h"
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
@@ -50,6 +51,9 @@ struct RasterInstance {
     uint32 section = 0;
     // 가까운 평면이 자른다. 소프트웨어만으로는 다 그릴 수 없다.
     bool cut = false;
+    // 구를 휘는가와, 거울상으로 시작하는 곡선인가다.
+    bool bent = false;
+    bool mirroredCurve = false;
 
     bool IsSkipped() const noexcept {
         return section != 0 && (RasterSections[section - 1] & RasterSkippedStates) != 0;
@@ -79,8 +83,8 @@ public:
     PolyteRasterRun(PolyteTestLog& test, graphics::Device& device, Allocator& allocator,
                     render::ShaderSet& shaders) noexcept
         : test_(test), renderer_(test, device, allocator, shaders), culling_(allocator),
-          raster_(allocator), scene_(allocator), candidates_(allocator), instances_(allocator),
-          allocator_(allocator) {
+          raster_(allocator), scene_(allocator), custom_(allocator), candidates_(allocator),
+          instances_(allocator), allocator_(allocator) {
     }
 
     bool Open(render::ShaderSet& shaders, PolyteTestMesh& large, PolyteTestMesh& small) noexcept;
@@ -96,6 +100,8 @@ private:
     };
 
     bool AddScene(const RasterCase& drawn) noexcept;
+    // 마지막 항목을 휜다.
+    bool Bend(bool mirrored) noexcept;
     bool AddPasses(const render::SceneGpuFrame& frame, const RasterCase& drawn,
                    Exported& out) noexcept;
     bool Read(const Exported& from, RasterImage& out) noexcept;
@@ -108,6 +114,8 @@ private:
     render::PolyteRasterGpu raster_;
     render::PolyteCullView view_;
     Array<ShaderFloat4> scene_;
+    // 휘는 구들의 값이다.
+    Array<ShaderFloat4> custom_;
     Array<render::PolyteCullCandidate> candidates_;
     // 지금 장면에 있는 것이다. 차례가 행이다.
     Array<RasterInstance> instances_;
@@ -121,6 +129,11 @@ bool PolyteRasterRun::Open(render::ShaderSet& shaders, PolyteTestMesh& large,
     return test_.Check(culling_.Open(shaders).IsOk() && raster_.Open(shaders).IsOk(),
                        "the culling and raster shaders open") &&
            renderer_.Track(0, large) && renderer_.Track(1, small) && renderer_.LoadEveryPage();
+}
+
+bool PolyteRasterRun::Bend(bool mirrored) noexcept {
+    const render::RenderSplineMeshDesc spline = BendPolyteTestSphere(mirrored);
+    return AppendPolyteSpline(scene_, custom_, spline, spline);
 }
 
 bool PolyteRasterRun::AddScene(const RasterCase& drawn) noexcept {
@@ -144,8 +157,14 @@ bool PolyteRasterRun::AddScene(const RasterCase& drawn) noexcept {
         {turn, PolytePlace(4000.0, 100.0), large},
         // 앞쪽이 가까운 평면에 잘려 양면의 안쪽이 보인다.
         {Mat4d::Scale(Vec3d(0.06, 0.06, 0.06)), PolytePlace(13.0, 10.0) - Vec3d(0.0, 0.0, 6.0),
-         small, 2, true}};
+         small, 2, true},
+        // 곡선을 따라 휜다. 하나는 곡선이 거울상이고, 하나는 배율도 거울상이다.
+        {turn, PolytePlace(620.0, 430.0), large, 0, false, true},
+        {other, PolytePlace(700.0, -20.0), large, 0, false, true, true},
+        {Mat4d::Scale(Vec3d(1.0, 1.0, -1.0)) * turn, PolytePlace(1500.0, 700.0), small, 0, false,
+         true, true}};
     scene_.Clear();
+    custom_.Clear();
     candidates_.Clear();
     instances_.Clear();
     uint32 row = 0;
@@ -155,6 +174,7 @@ bool PolyteRasterRun::AddScene(const RasterCase& drawn) noexcept {
         }
 
         if (!AppendPolyteInstance(scene_, instance.linear, instance.position, instance.mesh) ||
+            (instance.bent && !Bend(instance.mirroredCurve)) ||
             !candidates_.TryPushBack(render::PolyteCullCandidate{row, 0}) ||
             !instances_.TryPushBack(instance)) {
             return false;
@@ -175,7 +195,8 @@ bool PolyteRasterRun::AddPasses(const render::SceneGpuFrame& frame, const Raster
                                 Exported& out) noexcept {
     render::RenderGraph& graph = frame.graph;
     auto scene = render::UploadFloat4Buffer(graph, scene_.View(), "PolyteTestScene");
-    auto groups = UploadNoInstanceGroups(graph);
+    auto groups = UploadNoInstanceValues(graph);
+    auto custom = render::UploadFloat4Buffer(graph, custom_.View(), "PolyteTestCurves");
     auto sections =
         render::UploadUintBuffer(graph, Span<const uint32>(RasterSections), "PolyteTestSections");
     graphics::TextureDesc depthDesc;
@@ -187,7 +208,7 @@ bool PolyteRasterRun::AddPasses(const render::SceneGpuFrame& frame, const Raster
     auto target = raster_.CreateTarget(frame, PolyteTestScreen);
     auto closed = MakePolyteTestHzb(graph, view_.current, 1.0f);
     auto open = MakePolyteTestHzb(graph, view_.current, 0.0f);
-    if (!test_.Check(scene && groups && sections && depth && target && closed && open,
+    if (!test_.Check(scene && groups && custom && sections && depth && target && closed && open,
                      "the test inputs are made")) {
         return false;
     }
@@ -195,6 +216,7 @@ bool PolyteRasterRun::AddPasses(const render::SceneGpuFrame& frame, const Raster
     render::PolyteCullInputs inputs;
     inputs.scene = scene.Value();
     inputs.instanceGroups = groups.Value();
+    inputs.instanceCustomData = custom.Value();
     inputs.meshes = renderer_.Binding();
     inputs.candidates = candidates_.View();
     inputs.views = Span<const render::PolyteCullView>(&view_, 1);
@@ -249,7 +271,7 @@ uint32 PolyteRasterRun::CountHoles(const RasterCase& drawn,
     uint32 holes = 0;
     for (const RasterInstance& instance : instances_) {
         auto inverse = instance.linear.TryInverse();
-        if (instance.cut || instance.IsSkipped() || !inverse) {
+        if (instance.cut || instance.bent || instance.IsSkipped() || !inverse) {
             continue;
         }
 
@@ -295,6 +317,7 @@ void PolyteRasterRun::Compare(const RasterCase& drawn, const RasterImage& image)
     render::PolyteRasterReferenceInputs inputs;
     inputs.pages = renderer_.Pages();
     inputs.scene = scene_.View();
+    inputs.instanceCustomData = custom_.View();
     inputs.sections = Span<const uint32>(RasterSections);
     inputs.view = &view_;
     inputs.visible = image.visible.View();

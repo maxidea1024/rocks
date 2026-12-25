@@ -522,6 +522,7 @@ Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, const Package* packa
     out.sourceBounds = StaticMeshComponentBounds(mesh.renderData.box, mesh.renderData.sphereRadius);
     out.materialSlotCount = mesh.materialSlots.Size();
     out.renderLodCount = static_cast<uint32>(mesh.renderData.lods.Size());
+    out.hasPolyte = mesh.polyte.IsPresent();
     out.complexity = mesh.complexity;
     out.doubleSidedGeometry = mesh.doubleSidedGeometry;
     // 음수와 유한하지 않은 값은 0으로 본다(UE는 proxy가 0 이상으로 자른다).
@@ -630,6 +631,7 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
     loadedMesh_.materialSlotCount = info.materialSlotCount;
     loadedMesh_.distanceFieldSelfShadowBias = info.distanceFieldSelfShadowBias;
     loadedMesh_.renderLodCount = info.renderLodCount;
+    loadedMesh_.hasPolyte = info.hasPolyte;
     loadedMesh_.complexity = info.complexity;
     loadedMesh_.deferredConvexes = info.deferredConvexes;
     loadedMesh_.deferredTriangles = info.deferredTriangles;

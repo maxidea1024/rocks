@@ -1412,9 +1412,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             if (primitive.kind == render::RenderInstanceKind::SplineMesh) {
                 (void)world_->With<SplineMeshComponent>(
                     primitive.component, [&entry](SplineMeshComponent& component) noexcept {
-                        const SplineMeshCurve curve = component.Curve();
-                        entry.desc.splineMesh = SplineMeshRenderDesc(curve);
-                        entry.desc.localBounds = SplineMeshRenderBounds(curve);
+                        entry.desc.splineMesh = component.RenderDesc();
+                        entry.desc.localBounds = SplineMeshRenderBounds(component.Curve());
                     });
                 primitive.splineDirty = false;
             }
@@ -1584,11 +1583,13 @@ Result<void> RenderSceneSubsystem::BuildGroupUpdates(FrameArena& arena,
 
 Result<void> RenderSceneSubsystem::BuildSplineMeshUpdates(FrameArena& arena,
                                                           render::SceneChangeList& out) noexcept {
-    // 이번 packet에 추가하거나 빼는 인스턴스는 갱신이 필요 없다.
-    const auto isUpdated = [](const Primitive& primitive) noexcept {
+    // 이번 packet에 추가하거나 빼는 인스턴스는 갱신이 필요 없다. 메시의 새 판을 기다리며 그리는 옛
+    // 인스턴스도 받지 않는다: 컴포넌트의 곡선은 이미 새 판의 길이에 맞춘 것이다.
+    const auto isUpdated = [this](const Primitive& primitive) noexcept {
         return primitive.state == PrimitiveState::Live && primitive.addSent &&
                primitive.splineDirty && !primitive.removeInFlight &&
-               primitive.kind == render::RenderInstanceKind::SplineMesh;
+               primitive.kind == render::RenderInstanceKind::SplineMesh &&
+               DrawsComponentMesh(primitive);
     };
     usize capacity = 0;
     for (const Primitive& primitive : primitives_) {
@@ -1610,15 +1611,20 @@ Result<void> RenderSceneSubsystem::BuildSplineMeshUpdates(FrameArena& arena,
             continue;
         }
 
-        const Result<void> read = world_->With<SplineMeshComponent>(
+        // 메시 사본이 없으면 곡선을 맞출 길이가 없다. 사본이 오면 상태를 다시 만든다.
+        const Result<bool> read = world_->With<SplineMeshComponent>(
             primitive.component, [&](SplineMeshComponent& component) noexcept {
-                const SplineMeshCurve curve = component.Curve();
+                if (!component.HasLoadedMeshInfo()) {
+                    return false;
+                }
+
                 render::RenderSplineMeshUpdate& update = updates.Value()[count];
                 update.id = primitive.instance;
-                update.splineMesh = SplineMeshRenderDesc(curve);
-                update.localBounds = SplineMeshRenderBounds(curve);
+                update.splineMesh = component.RenderDesc();
+                update.localBounds = SplineMeshRenderBounds(component.Curve());
+                return true;
             });
-        if (read) {
+        if (read && read.Value()) {
             primitive.splineDirty = false;
             primitive.splineInFlight = true;
             ++count;

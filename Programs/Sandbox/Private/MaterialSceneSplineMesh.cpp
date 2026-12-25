@@ -10,6 +10,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Math/VectorUtility.h>
 #include <WorldIntegration/Components/SplineMeshCurve.h>
+#include <WorldIntegration/Components/SplineMeshPolyteValues.h>
 #include <WorldIntegration/Components/SplineMeshRenderDesc.h>
 #include <stdio.h>
 
@@ -23,7 +24,7 @@ using namespace rocks;
 constexpr uint32 ShiftStep = 2;
 constexpr uint32 BendStep = 3;
 constexpr uint32 MoveStep = 4;
-constexpr uint32 SourceMeshCount = 3;
+constexpr uint32 SourceMeshCount = SplineMeshSceneSourceMeshes;
 
 // 메시는 진행 축을 따라 나눈 상자 관이다. 단면이 치우쳐 있어 뒤집히거나 돌면 그림이 달라진다.
 constexpr uint32 MeshSegments = 16;
@@ -179,6 +180,13 @@ SplineMeshCurve CurveOf(const Piece& piece, const SplineMeshParams& params) noex
     const ComponentBounds bounds = SourceBounds(piece.axis);
     return SplineMeshCurve(params, piece.upDirection, piece.axis, piece.isSmooth, piece.boundaryMin,
                            piece.boundaryMax, bounds, bounds);
+}
+
+render::RenderSplineMeshDesc SplineDescOf(const Piece& piece,
+                                          const SplineMeshCurve& curve) noexcept {
+    render::RenderSplineMeshDesc spline = SplineMeshRenderDesc(curve);
+    SetSplineMeshPolyteValues(curve, SourceBounds(piece.axis), spline);
+    return spline;
 }
 
 Vec3d ComponentLocation(uint32 index, uint32 step) noexcept {
@@ -447,7 +455,7 @@ bool SplineMeshSceneChanges::AddPiece(SplineMeshSceneMode mode, uint32 index, ui
         desc.mesh = meshes[static_cast<uint32>(piece.axis)];
         desc.localToWorld = ComponentAt(index, piece, step);
         desc.localBounds = SplineMeshRenderBounds(curve);
-        desc.splineMesh = SplineMeshRenderDesc(curve);
+        desc.splineMesh = SplineDescOf(piece, curve);
     }
 
     return adds_.TryPushBack(render::RenderInstanceAdd{PieceId(index, isBent ? 2 : 1), desc})
@@ -480,7 +488,7 @@ bool SplineMeshSceneChanges::ChangePiece(SplineMeshSceneMode mode, uint32 index,
         const SplineMeshCurve curve = CurveOf(piece, BentParamsAt(piece, step));
         return updates_
             .TryPushBack(render::RenderSplineMeshUpdate{
-                PieceId(index, 1), SplineMeshRenderDesc(curve), SplineMeshRenderBounds(curve)})
+                PieceId(index, 1), SplineDescOf(piece, curve), SplineMeshRenderBounds(curve)})
             .IsOk();
     }
 
@@ -498,7 +506,7 @@ void SplineMeshSceneChanges::AppendTo(render::SceneChangeList& changes) const no
 }
 
 void CheckSplineMeshScene(const InstanceGroupSceneReadback& baked,
-                          const InstanceGroupSceneReadback& bent,
+                          const InstanceGroupSceneReadback& bent, SplineMeshSceneMode mode,
                           InstanceGroupSceneCheck check) noexcept {
     const bool isPresent = baked.present && bent.present &&
                            baked.frames.Size() == SplineMeshSceneFrames &&
@@ -507,6 +515,9 @@ void CheckSplineMeshScene(const InstanceGroupSceneReadback& baked,
     if (!isPresent) {
         return;
     }
+
+    const bool isPolyte = mode == SplineMeshSceneMode::BentPolyte;
+    printf("    scene SM %s against baked meshes\n", isPolyte ? "Polyte" : "vertex shader");
 
     for (uint32 step = 0; step < SplineMeshSceneFrames; ++step) {
         const InstanceGroupSceneReadback::Frame& left = baked.frames[step];
@@ -523,6 +534,11 @@ void CheckSplineMeshScene(const InstanceGroupSceneReadback& baked,
             return;
         }
 
+        // 캐시한 그림자를 그대로 쓰는 프레임에는 시전 물체가 없을 수 있다.
+        const bool castsAsAsked =
+            isPolyte ? step != 0 || right.polyteCasters != 0 : right.polyteCasters == 0;
+        check(right.polyteInstances == (isPolyte ? SplineMeshScenePieces : 0u) && castsAsAsked,
+              "scene SM draws the spline meshes the requested way");
         const SceneImageDifference display = CompareSceneDisplay(left.display, right.display);
         const SceneImageDifference side = CompareSceneDisplay(left.side, right.side);
         const SceneImageDifference depth = CompareSceneDepth(left.depth, right.depth);

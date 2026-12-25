@@ -102,7 +102,8 @@ void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
 
 bool IsPolyteKind(RenderInstanceKind kind) noexcept {
     return kind == RenderInstanceKind::StaticMesh ||
-           kind == RenderInstanceKind::InstancedStaticMesh;
+           kind == RenderInstanceKind::InstancedStaticMesh ||
+           kind == RenderInstanceKind::SplineMesh;
 }
 
 uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,

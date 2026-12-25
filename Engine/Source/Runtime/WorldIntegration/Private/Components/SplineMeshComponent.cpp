@@ -8,6 +8,8 @@
 #include <World/World.h>
 #include <WorldIntegration/Components/SplineMeshCollision.h>
 #include <WorldIntegration/Components/SplineMeshCookedCollision.h>
+#include <WorldIntegration/Components/SplineMeshPolyteValues.h>
+#include <WorldIntegration/Components/SplineMeshRenderDesc.h>
 
 #include "../Physics/SimpleCollisionElements.h"
 
@@ -23,8 +25,20 @@ constexpr float MinPolyteClusterBoundsScale = 1.0f;
 // 저장한 up 방향을 단위 벡터로 보는 허용치다. 그 안이면 고치지 않아 값이 되풀이해 바뀌지 않는다.
 constexpr double SplineUpUnitTolerance = 1.0e-6;
 
-bool FiniteVector2(const Vec2d& value) noexcept {
-    return math::IsFinite(value.x) && math::IsFinite(value.y);
+// 곡선 값의 한도다. 렌더러는 이 값들을 float로 계산하므로 더 큰 값은 무한대가 된다.
+constexpr double MaxSplineValue = 1.0e30;
+
+// 유한하고 한도 안인가다(NaN은 거짓).
+bool ValidSplineValue(double value) noexcept {
+    return math::Abs(value) <= MaxSplineValue;
+}
+
+bool ValidSplineVector(const Vec2d& value) noexcept {
+    return ValidSplineValue(value.x) && ValidSplineValue(value.y);
+}
+
+bool ValidSplineVector(const Vec3d& value) noexcept {
+    return ValidSplineValue(value.x) && ValidSplineValue(value.y) && ValidSplineValue(value.z);
 }
 
 // 잘못된 필드마다 report(이름)를 부르고, 그 필드만 기본값으로 바꾼 값을 돌려준다.
@@ -39,19 +53,20 @@ SplineMeshParams RepairedSplineParams(const SplineMeshParams& params,
             report(name);
         }
     };
-    using component_checks::FiniteVector;
-    check(FiniteVector(params.startPos), "startPos", repaired.startPos, defaults.startPos);
-    check(FiniteVector(params.startTangent), "startTangent", repaired.startTangent,
+    check(ValidSplineVector(params.startPos), "startPos", repaired.startPos, defaults.startPos);
+    check(ValidSplineVector(params.startTangent), "startTangent", repaired.startTangent,
           defaults.startTangent);
-    check(FiniteVector2(params.startScale), "startScale", repaired.startScale, defaults.startScale);
-    check(math::IsFinite(params.startRoll), "startRoll", repaired.startRoll, defaults.startRoll);
-    check(FiniteVector2(params.startOffset), "startOffset", repaired.startOffset,
+    check(ValidSplineVector(params.startScale), "startScale", repaired.startScale,
+          defaults.startScale);
+    check(ValidSplineValue(params.startRoll), "startRoll", repaired.startRoll, defaults.startRoll);
+    check(ValidSplineVector(params.startOffset), "startOffset", repaired.startOffset,
           defaults.startOffset);
-    check(FiniteVector(params.endPos), "endPos", repaired.endPos, defaults.endPos);
-    check(FiniteVector(params.endTangent), "endTangent", repaired.endTangent, defaults.endTangent);
-    check(FiniteVector2(params.endScale), "endScale", repaired.endScale, defaults.endScale);
-    check(math::IsFinite(params.endRoll), "endRoll", repaired.endRoll, defaults.endRoll);
-    check(FiniteVector2(params.endOffset), "endOffset", repaired.endOffset, defaults.endOffset);
+    check(ValidSplineVector(params.endPos), "endPos", repaired.endPos, defaults.endPos);
+    check(ValidSplineVector(params.endTangent), "endTangent", repaired.endTangent,
+          defaults.endTangent);
+    check(ValidSplineVector(params.endScale), "endScale", repaired.endScale, defaults.endScale);
+    check(ValidSplineValue(params.endRoll), "endRoll", repaired.endRoll, defaults.endRoll);
+    check(ValidSplineVector(params.endOffset), "endOffset", repaired.endOffset, defaults.endOffset);
     check(component_checks::AtLeast(params.polyteClusterBoundsScale, MinPolyteClusterBoundsScale),
           "polyteClusterBoundsScale", repaired.polyteClusterBoundsScale,
           defaults.polyteClusterBoundsScale);
@@ -84,7 +99,7 @@ SplineMeshFields RepairedSplineFields(const SplineMeshFields& fields,
         repaired.upDir = unit;
     }
 
-    if (!math::IsFinite(fields.boundaryMin) || !math::IsFinite(fields.boundaryMax)) {
+    if (!ValidSplineValue(fields.boundaryMin) || !ValidSplineValue(fields.boundaryMax)) {
         report("splineBoundary");
         repaired.boundaryMin = 0.0f;
         repaired.boundaryMax = 0.0f;
@@ -232,7 +247,7 @@ void SplineMeshComponent::SetForwardAxis(SplineMeshAxis axis, SplineMeshUpdate u
 
 Result<void> SplineMeshComponent::SetSplineBoundaries(float minimum, float maximum,
                                                       SplineMeshUpdate update) noexcept {
-    if (!math::IsFinite(minimum) || !math::IsFinite(maximum)) {
+    if (!ValidSplineValue(minimum) || !ValidSplineValue(maximum)) {
         return component_checks::Invalid();
     }
 
@@ -289,6 +304,16 @@ SplineMeshCurve SplineMeshComponent::Curve() const noexcept {
     const ComponentBounds none;
     return CurveFor(loaded ? LoadedMeshInfo().bounds : none,
                     loaded ? LoadedMeshInfo().sourceBounds : none);
+}
+
+render::RenderSplineMeshDesc SplineMeshComponent::RenderDesc() const noexcept {
+    const SplineMeshCurve curve = Curve();
+    render::RenderSplineMeshDesc desc = SplineMeshRenderDesc(curve);
+    if (HasLoadedMeshInfo() && LoadedMeshInfo().hasPolyte) {
+        SetSplineMeshPolyteValues(curve, LoadedMeshInfo().sourceBounds, desc);
+    }
+
+    return desc;
 }
 
 SplineMeshCurve SplineMeshComponent::CurveFor(const ComponentBounds& meshBounds,

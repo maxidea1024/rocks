@@ -137,7 +137,9 @@ private:
     Result<void> VisitCluster(uint32 place, PolyteCullAnswer answer) noexcept;
     Result<void> RequestPages(uint32 range, PolyteCullAnswer answer) noexcept;
     Projected ProjectSphere(const Vec3d& center, double radius) const noexcept;
-    BoxAnswer TestBox(const Box& box) const noexcept;
+    // 메시 local 상자를 휘어 본다. TestBentBox는 이미 휜 상자를 본다.
+    BoxAnswer TestBox(Box box) const noexcept;
+    BoxAnswer TestBentBox(const Box& box) const noexcept;
     PolyteCullAnswer InRange(const shader::ShaderFloat4& limits,
                              const Vec3d& boundsCenter) const noexcept;
     PolyteCullAnswer CoversPixel(const Vec3d& low, const Vec3d& high) const noexcept;
@@ -150,6 +152,7 @@ private:
     PolyteCullCandidate candidate_;
     const PolyteCullView* view_ = nullptr;
     Object object_;
+    SplineMeshReference bend_;
     bool always_ = false;
     bool ortho_ = false;
     double lodScale_ = 0.0;
@@ -172,7 +175,14 @@ Result<void> Selector::Run(const PolyteCullCandidate& candidate) noexcept {
         pixels * double{inputs_.settings.streamingQuality} / inputs_.settings.maxPixelsPerEdge;
     hardwareScale_ = pixels / inputs_.settings.minPixelsPerEdgeHardware;
     const shader::ShaderFloat4* row = &inputs_.scene[entry];
+    auto bend = LoadBend(row, inputs_.instanceCustomData);
+    if (!bend) {
+        return Result<void>::Failure(bend.Error());
+    }
+
+    bend_ = bend.Value();
     object_ = LoadObject(row);
+    object_.smallestAxis = math::Max(object_.smallestAxis * bend_.ErrorScale(), MinAxisScale);
     const uint32 mesh = static_cast<uint32>(row[GpuSceneWorldOffsetFloat4].z);
     if (mesh == 0) {
         return Result<void>::Success();
@@ -185,7 +195,7 @@ Result<void> Selector::Run(const PolyteCullCandidate& candidate) noexcept {
     const shader::ShaderUint4& meshRow = inputs_.tables.meshes[mesh - 1];
     const Vec3d boundsCenter = Load(row[GpuSceneBoundsCenterFloat4]);
     PolyteCullAnswer rootAnswer =
-        TestBox(Box{boundsCenter, Load(row[GpuSceneBoundsExtentFloat4])}).visible;
+        TestBentBox(Box{boundsCenter, Load(row[GpuSceneBoundsExtentFloat4])}).visible;
     // 음수는 스플라인 메시의 값 자리다(Docs/Design/Renderer 56.3절). 묶음이 아니다.
     const uint32 group = static_cast<uint32>(math::Max(row[GpuSceneBoundsExtentFloat4].w, 0.0f));
     if (group != 0) {
@@ -310,7 +320,8 @@ Result<void> Selector::VisitCluster(uint32 place, PolyteCullAnswer answer) noexc
     choice.view = candidate_.view;
     choice.cluster = place;
     choice.chosen = Both(answer, Both(fine, box.visible));
-    const double edge = object_.largestAxis * HalfOf(center[3] >> 16) * hardwareScale_;
+    const double edge =
+        object_.largestAxis * bend_.MaxStretch() * HalfOf(center[3] >> 16) * hardwareScale_;
     PolyteCullAnswer large = GreaterScaled(edge, projected.scale, inputs_.relativeTolerance);
     large = projected.uncertain ? PolyteCullAnswer::Maybe : large;
     choice.hardware = Either(box.crossesNear, large);
@@ -347,14 +358,14 @@ PolyteCullAnswer Selector::InRange(const shader::ShaderFloat4& limits,
     return answer;
 }
 
-// PolyteCull.rsh PolyteProjectedScale이다.
+// PolyteCull.rsh PolyteProjectedScale이다. 받는 것은 휘기 전의 구다.
 Projected Selector::ProjectSphere(const Vec3d& local, double localRadius) const noexcept {
     if (ortho_) {
         return Projected{1.0, false};
     }
 
-    const Vec3d center = Translate(object_.transform, view_->current, local);
-    const double radius = localRadius * object_.largestAxis;
+    const Vec3d center = Translate(object_.transform, view_->current, bend_.DeformPoint(local));
+    const double radius = localRadius * bend_.MaxStretch() * object_.largestAxis;
     const double nearest = view_->nearPlane;
     const double distanceSquared = Dot(center, center);
     const double z = Dot(Load(view_->forward), center);
@@ -394,8 +405,13 @@ PolyteCullAnswer Selector::CoversPixel(const Vec3d& low, const Vec3d& high) cons
     return AnswerOf(both(inputs_.pixelTolerance), both(-inputs_.pixelTolerance));
 }
 
+BoxAnswer Selector::TestBox(Box box) const noexcept {
+    bend_.BendBox(box.center, box.extent);
+    return TestBentBox(box);
+}
+
 // PolyteCull.rsh TestPolyteBox다. 가림은 화면 전체가 같은 깊이다.
-BoxAnswer Selector::TestBox(const Box& box) const noexcept {
+BoxAnswer Selector::TestBentBox(const Box& box) const noexcept {
     if (always_) {
         return BoxAnswer{PolyteCullAnswer::Yes, PolyteCullAnswer::Yes};
     }

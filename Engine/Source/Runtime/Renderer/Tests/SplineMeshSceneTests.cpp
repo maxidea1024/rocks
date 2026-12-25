@@ -241,26 +241,33 @@ TEST(SplineMesh_PacksEveryValue) {
     spline.minRatio = 29.0f;
     spline.maxRatio = 30.0f;
     spline.polyteClusterBoundsScale = 31.0f;
+    spline.polyteMaxStretch = 33.0f;
+    spline.polyteErrorScale = 34.0f;
+    spline.polyteBulge = 35.0f;
     shader::ShaderFloat4 packed[render::SplineMeshFloat4Count];
     render::PackSplineMesh(spline, packed);
     for (uint32 row = 0; row < render::SplineMeshFloat4Count; ++row) {
         const float first = static_cast<float>(row * 4 + 1);
-        // 위 방향의 네째 칸은 축 2와 smoothstep 4이고, 마지막 칸은 비었다.
-        const bool isRatio = row == render::SplineMeshRatioFloat4;
-        const float last = row == render::SplineMeshUpFloat4 ? 6.0f : isRatio ? 0.0f : first + 3.0f;
+        // 위 방향의 네째 칸은 축 2와 smoothstep 4이고, 마지막 두 행의 네째 칸은 비었다.
+        const bool isUnused = row >= render::SplineMeshRatioFloat4;
+        const float last = row == render::SplineMeshUpFloat4 ? 6.0f
+                           : isUnused                        ? 0.0f
+                                                             : first + 3.0f;
         CHECK(packed[row].x == first && packed[row].y == first + 1.0f &&
               packed[row].z == first + 2.0f && packed[row].w == last);
     }
 
     CHECK(render::IsFiniteSplineMesh(spline));
-    float* const values[] = {&spline.startPosition.x, &spline.endPosition.y,
-                             &spline.startTangent.z,  &spline.endTangent.x,
-                             &spline.startScale.y,    &spline.endScale.x,
-                             &spline.startOffset.y,   &spline.endOffset.x,
-                             &spline.startRoll,       &spline.endRoll,
-                             &spline.upDirection.z,   &spline.meshLow,
-                             &spline.meshRange,       &spline.minRatio,
-                             &spline.maxRatio,        &spline.polyteClusterBoundsScale};
+    float* const values[] = {&spline.startPosition.x,  &spline.endPosition.y,
+                             &spline.startTangent.z,   &spline.endTangent.x,
+                             &spline.startScale.y,     &spline.endScale.x,
+                             &spline.startOffset.y,    &spline.endOffset.x,
+                             &spline.startRoll,        &spline.endRoll,
+                             &spline.upDirection.z,    &spline.meshLow,
+                             &spline.meshRange,        &spline.minRatio,
+                             &spline.maxRatio,         &spline.polyteClusterBoundsScale,
+                             &spline.polyteMaxStretch, &spline.polyteErrorScale,
+                             &spline.polyteBulge};
     for (float* const value : values) {
         const float kept = *value;
         *value = __builtin_inff();

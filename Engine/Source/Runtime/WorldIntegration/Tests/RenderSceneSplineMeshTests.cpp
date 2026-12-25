@@ -38,11 +38,12 @@ struct SplineRig : SceneRig {
     }
 
     // 100 cm 메시의 사본을 다시 넣는다(머티리얼이 바뀌면 새 프리미티브를 기다린다).
-    bool Reload(AssetId material) noexcept {
+    bool Reload(AssetId material, bool hasPolyte = false) noexcept {
         return Edit([&](SplineMeshComponent& mesh) noexcept {
             StaticMeshLoadInfo info(allocator);
             info.materialSlotCount = 1;
             info.renderLodCount = MeshLodCount;
+            info.hasPolyte = hasPolyte;
             info.bounds.origin = Vec3d(50.0, 0.0, 0.0);
             info.bounds.boxExtent = Vec3d(50.0, 20.0, 5.0);
             info.bounds.sphereRadius = info.bounds.boxExtent.Length();
@@ -245,6 +246,34 @@ TEST(WorldIntegration_RenderSceneSplineMeshBendsWhileWaiting) {
     REQUIRE(rig.Changes().adds.Size() == 1 && rig.Changes().removes.Size() == 1);
     CHECK(rig.Changes().splineMeshUpdates.IsEmpty());
     CHECK(!(rig.instance == first) && rig.Matches());
+}
+
+// 메시 사본이 없으면 곡선을 맞출 길이가 없다. 틀린 곡선을 보내지 않고, 사본이 오면 지금 곡선이다.
+TEST(WorldIntegration_RenderSceneSplineMeshWaitsForTheMeshInfo) {
+    SplineRig rig;
+    REQUIRE(rig.Show());
+    REQUIRE(rig.Edit([](SplineMeshComponent& mesh) noexcept {
+        mesh.ClearLoadedMeshInfo();
+        return true;
+    }));
+    REQUIRE(rig.Bend(720.0) && rig.Step());
+    CHECK(rig.Changes().splineMeshUpdates.IsEmpty());
+    REQUIRE(rig.Reload(MaterialAsset) && rig.Step() && rig.Step());
+    CHECK(rig.shown.endPosition.x == 720.0f && rig.Matches());
+}
+
+// Polyte 데이터가 있는 메시만 culling 값을 재고, 곡선을 바꾸면 다시 잰다.
+TEST(WorldIntegration_RenderSceneSplineMeshPolyteValues) {
+    SplineRig rig;
+    REQUIRE(rig.Show());
+    CHECK(rig.shown.polyteMaxStretch == 1.0f && rig.shown.polyteBulge == 0.0f);
+    REQUIRE(rig.Reload(MaterialAsset, true) && rig.Step() && rig.Step());
+    const float stretch = rig.shown.polyteMaxStretch;
+    // 100 cm 메시를 400 cm로 늘인 곡선이다.
+    CHECK(stretch >= 4.0f && rig.shown.polyteBulge > 0.0f);
+    REQUIRE(rig.Bend(800.0) && rig.Step());
+    REQUIRE(rig.Changes().splineMeshUpdates.Size() == 1);
+    CHECK(rig.shown.polyteMaxStretch > stretch * 1.5f);
 }
 
 // 그리던 컴포넌트를 없애면 보내던 곡선도 나가지 않는다.

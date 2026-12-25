@@ -68,7 +68,7 @@ UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8), `SMC.cpp` = `E
 ### 46.4 API
 
 - `SetSpline(params)`가 모든 값을 한 번에 바꾼다. `SetStartAndEnd`, `SetStartPosition` 같은 UE setter마다의 함수도 둔다. 경계 값 둘은 함께 뜻이 있어 `SetSplineBoundaries(min, max)` 하나다. 각각 마지막 인자가 `SplineMeshUpdate {Now, Later}`(기본 `Now`)다. `Later`는 값만 바꾸고 `UpdateMesh()`가 한 번에 반영한다(UE `bUpdateMesh`, `UpdateMesh()`).
-- 값이 같으면 아무것도 하지 않는다(UE는 setter마다 다르다). 비유한 값, 길이가 0인 up 방향, 1보다 작은 `polyteClusterBoundsScale`은 `InvalidArgument`이고 바뀌지 않는다.
+- 값이 같으면 아무것도 하지 않는다(UE는 setter마다 다르다). 비유한 값, 크기가 10³⁰을 넘는 값(렌더러가 float로 받는다), 길이가 0인 up 방향, 1보다 작은 `polyteClusterBoundsScale`은 `InvalidArgument`이고 바뀌지 않는다.
 - Mobility는 보지 않는다(UE와 같다).
 - `Curve()`는 지금 값의 `SplineMeshCurve`다. 메시가 읽히지 않았으면 메시 상자가 0이다. 단면은 `Curve().SliceAt(d)`이고, 회전·배율·위치가 필요하면 `.ToTransform()`이 UE `CalcSliceTransform`의 값이다.
 - **반영**(`UpdateMesh`): bounds 무효화, 휜 충돌 다시 만들기(46.5절), 렌더 상태 갱신, 물리 상태 다시 만들기, 내비게이션 알림. 메시를 읽었을 때(`OnLoadedMeshChanged`)와 같은 길이다. `Later`로 남은 변경은 등록할 때도 반영된다.

@@ -82,7 +82,7 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `VertexInput/VertexInputCommon.rsh` | `VertexFactoryCommon.ush` |
 | `VertexInput/BuiltinVertexInput.rsh` | — (Rocks 엔진 기본 정점 입력, RB 10.2절) |
 | `VertexInput/LocalMeshVertexInput.rsh` | `LocalVertexFactory.ush`, `LocalVertexFactoryCommon.ush` |
-| `VertexInput/SplineMeshDeform.rsh` | `SplineMeshCommon.ush` |
+| `VertexInput/SplineMeshFormula.rsh` | `SplineMeshCommon.ush` |
 | `VertexInput/SkinnedMeshVertexInput.rsh` | `GpuSkinVertexFactory.ush`, `GpuSkinCommon.ush` |
 | `Scene/ViewConstants.rsh` | `CommonViewUniformBuffer.ush`, `ViewData.ush` |
 | `Scene/DepthConversion.rsh` | `PositionReconstructionCommon.ush`, `Common.ush`(깊이 변환 부분) |

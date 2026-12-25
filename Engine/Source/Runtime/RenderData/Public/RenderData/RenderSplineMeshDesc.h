@@ -39,6 +39,12 @@ struct RenderSplineMeshDesc {
     float maxRatio = 1.0f;
     // Polyte cluster 경계에 곱하는 값이다(UE NaniteClusterBoundsScale).
     float polyteClusterBoundsScale = 1.0f;
+    // Polyte 메시의 culling이 쓰는 값이다(56.10.1절 — WorldIntegration SetSplineMeshPolyteValues가
+    // 채운다). 메시 안의 두 점 사이 거리가 늘어나는 배율의 상한, 메시 오차의 배율, 자리를 곡선
+    // 비율로 두 번 미분한 값의 상한(cm)이다. 기본값은 휘지 않은 메시의 것이다.
+    float polyteMaxStretch = 1.0f;
+    float polyteErrorScale = 1.0f;
+    float polyteBulge = 0.0f;
     RenderSplineMeshAxis forwardAxis = RenderSplineMeshAxis::X;
     // roll, 배율, offset을 smoothstep으로 잇는다.
     bool smoothInterpolation = false;

@@ -24,10 +24,11 @@ struct SceneGpuFrame;
 
 // culling 한 번의 입력이다. 모두 이 그래프의 것이다.
 struct PolyteCullInputs {
-    // GPU Scene 항목(RGBA32Float)과 인스턴스 묶음의 값(RGBA32Float — 묶음이 없는 장면도 0 하나를
-    // 준다)이다. 둘 다 있어야 한다.
+    // GPU Scene 항목, 인스턴스 묶음의 값, InstanceCustomData(스플라인 메시의 값)다. 모두
+    // RGBA32Float이고 있어야 한다. 묶음이나 스플라인 메시가 없는 장면도 0 하나를 준다.
     GraphBufferView scene;
     GraphBufferView instanceGroups;
+    GraphBufferView instanceCustomData;
     const PolyteBinding* meshes = nullptr;
     // CPU 가시성이 고른 것 가운데 Polyte로 그리는 인스턴스다. view는 views의 번호다.
     Span<const PolyteCullCandidate> candidates;
@@ -41,8 +42,9 @@ struct PolyteCullOutput {
     // 카운터와 보이는 cluster 목록(raw)이다. 볼 인스턴스가 없으면 null이다.
     GraphBuffer state;
     GraphBuffer visible;
-    // culling이 읽은 GPU Scene 항목과 view 표다. 래스터가 같은 것을 읽는다.
+    // culling이 읽은 GPU Scene 항목, InstanceCustomData, view 표다. 래스터가 같은 것을 읽는다.
     GraphBufferView scene;
+    GraphBufferView instanceCustomData;
     GraphBufferView views;
     PolyteCullCapacity capacity;
     // Post를 불러야 한다(가림을 보았다).
@@ -137,6 +139,7 @@ private:
         GraphBuffer arguments;
         GraphBufferView scene;
         GraphBufferView instanceGroups;
+        GraphBufferView instanceCustomData;
         GraphBufferView candidates;
         GraphBufferView views;
         const PolyteBinding* meshes = nullptr;

@@ -3148,9 +3148,10 @@ private:
 
     // Polyte cluster 목록을 만드는 쪽이 읽는 장면 버퍼다.
     struct PolyteSceneBuffers {
-        // GPU Scene 항목과 인스턴스 묶음의 값이다.
+        // GPU Scene 항목, 인스턴스 묶음의 값, InstanceCustomData다.
         GraphBufferView instances;
         GraphBufferView instanceGroups;
+        GraphBufferView instanceCustomData;
         // 섹션 상태 표다.
         GraphBufferView sections;
     };

@@ -446,10 +446,12 @@ float3 VertexInputGetVertexLightingPosition(VertexInputVaryings varyings) {
 // reflectionVector는 pass가 EvaluateMaterialNormal 뒤에 채운다(21.9절 호출 계약).
 MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool isFrontFace) {
     MaterialPassInstance = LoadGpuSceneInstance(VertexInputGetInstanceIndex(varyings));
-#if STATIC_MESH_SPLINE
+#if STATIC_MESH_CAN_BEND
     // 거울상으로 시작하는 조각은 앞뒤를 뒤집어 그린다. 양면 머티리얼의 법선 부호가 읽는 표시도 맞춘다(56.5절).
-    if (SplineMeshFacingSign(LoadSplineMesh(MaterialPassInstance, false)) < 0.0) {
-        MaterialPassInstance.flags ^= GpuSceneInstanceFlagNegativeDeterminant;
+    if (StaticMeshBends(MaterialPassInstance)) {
+        if (SplineMeshFacingSign(LoadSplineMesh(MaterialPassInstance, false)) < 0.0) {
+            MaterialPassInstance.flags ^= GpuSceneInstanceFlagNegativeDeterminant;
+        }
     }
 #endif
 #if STATIC_MESH_PARTICLE

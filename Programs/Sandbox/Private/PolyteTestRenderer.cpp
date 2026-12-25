@@ -118,10 +118,10 @@ bool AppendPolyteInstance(Array<ShaderFloat4>& scene, const Mat4d& linear, const
     return true;
 }
 
-Result<render::GraphBufferView> UploadNoInstanceGroups(render::RenderGraph& graph) noexcept {
+Result<render::GraphBufferView> UploadNoInstanceValues(render::RenderGraph& graph) noexcept {
     const ShaderFloat4 zero{0.0f, 0.0f, 0.0f, 0.0f};
     return render::UploadFloat4Buffer(graph, Span<const ShaderFloat4>(&zero, 1),
-                                      "PolyteTestGroups");
+                                      "PolyteTestNoValues");
 }
 
 Result<render::GraphTextureView> MakePolyteTestHzb(render::RenderGraph& graph,

@@ -74,6 +74,9 @@ public:
         return maxRatio_;
     }
 
+    // 곡선 자리의 위치다(단면 offset은 들지 않는다). 범위 밖은 그 끝의 접선으로 곧게 잇는다.
+    Vec3d PositionAtRatio(double ratio) const noexcept;
+
     // 곡선 자리의 단면이다. 범위 밖은 그 끝의 접선으로 곧게 잇는다.
     SplineMeshSlice SliceAtRatio(double ratio) const noexcept;
 

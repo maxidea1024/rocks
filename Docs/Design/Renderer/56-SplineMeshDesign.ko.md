@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 56. 스플라인 메시 설계(2026-12-26, 개정 751)
+## 56. 스플라인 메시 설계(2026-12-26, 개정 752)
 
 `SplineMeshComponent`([엔진 런타임 46장](../EngineRuntime/46-SplineMesh.ko.md))를 그린다. 지형 세션이 설계하고 구현한다. 휘는 식은 46.3절이 정하고 이 장은 옮긴다. CM6b4는 정점 셰이더로 그리는 길 전부, CM6b5는 Polyte 메시다.
 
@@ -31,7 +31,7 @@
 
 ### 56.3 GPU 배치
 
-값 하나는 float4 8개다(`Engine/Shaders/Shared/SplineMeshLayout.h`):
+값 하나는 float4 9개다(`Engine/Shaders/Shared/SplineMeshLayout.h`):
 
 | 행 | xyz | w |
 |---|---|---|
@@ -43,8 +43,9 @@
 | 5 | 시작 offset xy, 끝 offset x | 끝 offset y |
 | 6 | 위 방향 | 축(0–2) + smoothstep이면 4 |
 | 7 | `minRatio`, `maxRatio`, cluster 경계 배율 | 0 |
+| 8 | Polyte culling 값 셋(56.10.1절) | 0 |
 
-- 행마다 지금 값 8개와 이전 프레임 값 8개, 모두 16개를 잇달아 둔다. 자리는 인스턴스 묶음의 custom data 버퍼(55.3절)에서 같은 구간 할당기로 얻는다. 정점 셰이더가 이미 읽는 버퍼라 새 묶음 자리가 없다.
+- 행마다 지금 값 9개와 이전 프레임 값 9개, 모두 18개를 잇달아 둔다. 자리는 인스턴스 묶음의 custom data 버퍼(55.3절)에서 같은 구간 할당기로 얻는다. 정점 셰이더가 이미 읽는 버퍼라 새 묶음 자리가 없다.
 - GPU Scene 행의 `BoundsExtent.w`는 묶음이면 `묶음 번호 + 1`, 스플라인이면 `−(첫 원소 + 1)`, 그 밖에는 0이다. 읽는 곳은 모두 `Scene/GpuSceneRowLink.rsh`의 함수를 쓴다. 원소 번호는 float가 정확히 담는 2^24 아래다(55.3절의 상한과 같다).
 - 버퍼가 가득 차면 그 행은 GPU 행이 없는 것처럼 기다린다. 곧은 메시로 그리지 않는다.
 
@@ -54,7 +55,7 @@
 
 ### 56.5 정점 입력
 
-정점 입력 타입 `SplineMesh`(`VertexInput/SplineMeshVertexInput.rsh`)는 정적 메시 입력에 `STATIC_MESH_SPLINE`을 켠 것이다. 식은 `VertexInput/SplineMeshDeform.rsh`에 있다.
+정점 입력 타입 `SplineMesh`(`VertexInput/SplineMeshVertexInput.rsh`)는 정적 메시 입력에 `STATIC_MESH_SPLINE`을 켠 것이다. 식은 `VertexInput/SplineMeshFormula.rsh`에 있고, 메시 pass는 자기 버퍼를 읽는 `SplineMeshDeform.rsh`로 쓴다.
 
 - **계약.** `GetVertexInputLocalPosition`, `GetVertexInputPreviousLocalPosition`, `GetVertexInputTangentBasis`가 GPU Scene 인스턴스를 받는다. 모든 정점 입력이 같은 모양이고 스플라인만 쓴다. 위치를 내는 pass가 모두 같은 함수를 부르므로 깊이가 base pass와 같다.
 - **법선과 tangent.** `DeformDirection`(46.3절 7)과 같은 식으로 휜 뒤 월드로 옮긴다. 자리마다의 거울상(배율 둘과 `range`의 부호)은 쌍법선 부호에 곱한다.
@@ -76,7 +77,7 @@
 | 거리장, Radia 카드, VCT | 넣지 않는다. 곧은 메시의 거리장과 카드는 틀린 자리에 있다. UE도 갖지 않는다 |
 | HZB, picking, 외곽선 | 휜 상자와 휜 정점 |
 | decal, 라이트 채널, 사용자 깊이 | 정적 메시와 같다 |
-| Polyte | CM6b4는 fallback 메시로 그린다. CM6b5가 cluster를 휜다 |
+| Polyte | cluster를 휜다(56.10절). Polyte로 그리지 못하는 화면은 fallback 메시를 정점 셰이더가 휜다 |
 
 ### 56.8 머티리얼 사용 대상
 
@@ -98,17 +99,17 @@ cluster와 page를 바꾸지 않는다. 정점을 읽은 뒤 휘고, culling이 
 
 #### 56.10.1 값
 
-GPU 배치(56.3절)에 행 하나를 더해 값 하나가 float4 9개, 이전 값까지 18개다.
+GPU 배치(56.3절)의 행 8이다.
 
 | 행 | x | y | z | w |
 |---|---|---|---|---|
 | 8 | `polyteMaxStretch` | `polyteErrorScale` | `polyteBulge` | 0 |
 
-- **`polyteMaxStretch`(L).** 메시 안의 두 점 사이 거리가 휜 뒤 늘어나는 배율의 상한이다. 메시 상자를 진행 축으로 64구간으로 나누고, 구간마다 단면 상자의 네 귀퉁이에서 미분의 크기를 잰다. 미분은 단면 안의 자리에 대해 1차식이고 크기는 볼록하므로 귀퉁이의 값이 그 단면의 최댓값이다. 구간 사이의 몫으로 1/16을 더한다. 미분의 크기는 JᵀJ의 행 합(Gershgorin)으로 위에서 막는다. 단면의 방향이 튀는 곡선(접선이 위 방향과 나란한 자리)은 값이 아주 커지고 10⁶에서 멈춘다.
+- **`polyteMaxStretch`(L).** 메시 안의 두 점 사이 거리가 휜 뒤 늘어나는 배율의 상한이다. 메시 상자를 진행 축으로 64구간으로 나누고, 구간마다 단면 상자의 네 귀퉁이에서 미분의 크기를 잰다. 미분은 단면 안의 자리에 대해 1차식이고 크기는 볼록하므로 귀퉁이의 값이 그 단면의 최댓값이다. 한 구간의 두 반쪽에서 잰 미분이 지금까지의 최댓값의 1/8보다 크게 다르면 그 구간을 반으로 나눠 다시 잰다(여덟 번까지). 고른 64구간만으로는 접선이 급히 도는 곡선의 봉우리를 놓친다. 구간 사이의 몫으로 1/16을 더한다. 미분의 크기는 JᵀJ의 행 합(Gershgorin)으로 위에서 막는다. 단면의 방향이 튀는 곡선(접선이 위 방향과 나란한 자리)은 값이 아주 커지고 10⁶에서 멈춘다.
 - **`polyteErrorScale`.** 메시 오차(cm)를 화면에 옮기는 배율이다. UE와 같다: 진행 축은 (곡선 길이 + 비틀림 × 단면 반지름) ÷ 메시 길이, 단면 두 축은 양 끝 배율의 평균이고, 셋 가운데 가장 작은 것이다.
-- **`polyteBulge`(cm).** 상자 표본 사이로 곡선이 부푸는 양을 정하는 2차 미분(비율에 대한)의 상한이다. 같은 64구간의 귀퉁이에서 2차 차분으로 재고 1/16을 더한다.
+- **`polyteBulge`(cm).** 상자 표본 사이로 곡선이 부푸는 양을 정하는 2차 미분(비율에 대한)의 상한이다. 같은 구간들의 귀퉁이에서 2차 차분으로 재고 1/16을 더한다.
 
-`WorldIntegration`의 `SplineMeshPolyteValues(curve, desc)`가 추가와 곡선 갱신 때 계산한다. 메시에 Polyte 데이터가 없으면 부르지 않고 기본값(1, 1, 0)을 둔다. 곡선을 매 프레임 바꾸는 보통 메시가 이 값을 치르지 않게 하는 것이다(UE `r.SplineMesh.SkipUpdatingMeshDeformScaleForNonNaniteMeshes`와 같은 까닭).
+`WorldIntegration`의 `SetSplineMeshPolyteValues(curve, meshBox, desc)`가 추가와 곡선 갱신 때 계산한다. 메시에 Polyte 데이터가 없으면(`StaticMeshLoadInfo::hasPolyte`) 부르지 않고 기본값(1, 1, 0)을 둔다. 곡선을 매 프레임 바꾸는 보통 메시가 이 값을 치르지 않게 하는 것이다(UE `r.SplineMesh.SkipUpdatingMeshDeformScaleForNonNaniteMeshes`와 같은 까닭).
 
 #### 56.10.2 LOD 구
 
@@ -120,13 +121,13 @@ GPU 배치(56.3절)에 행 하나를 더해 값 하나가 float4 9개, 이전 �
 
 #### 56.10.3 상자
 
-노드와 cluster의 상자는 진행 축으로 고르게 나눈 단면 여덟 개를 휘어 감싼다(UE와 같은 수). 그 뒤 축마다 `polyteBulge × 간격² ÷ 8`을 더한다. 간격은 이웃한 두 단면의 곡선 비율 차이다. 표본 사이의 점은 두 표본을 이은 선분에서 이 값보다 멀지 않으므로 상자가 메시를 감싼다. 작은 cluster에서는 0에 가깝다. 마지막으로 반 크기에 `polyteClusterBoundsScale`을 곱한다.
+노드와 cluster의 상자는 진행 축으로 고르게 나눈 단면 여덟 개를 휘어 감싼다(UE와 같은 수). 그 뒤 축마다 `min(polyteBulge × 비율 간격² ÷ 8, L × 거리 간격 ÷ 2)`를 더한다. 간격은 이웃한 두 단면 사이의 곡선 비율과 메시 거리(cm)다. 표본 사이의 점은 두 표본을 이은 선분에서 앞의 값보다, 가까운 표본에서 뒤의 값보다 멀지 않으므로 상자가 메시를 감싼다. 단면의 방향이 튀는 곡선은 2차 미분이 아주 커져 뒤의 값이 쓰인다. 작은 cluster에서는 0에 가깝다. 마지막으로 반 크기에 `polyteClusterBoundsScale`을 곱한다.
 
 Main의 가림 시험은 이전 값으로 휜 상자를 이전 화면에 놓는다. 인스턴스 단계는 GPU Scene 행의 휜 상자를 그대로 쓴다.
 
 #### 56.10.4 정점
 
-page에서 위치를 읽는 곳은 모두 `Polyte/PolyteDeform.rsh`의 `DeformPolytePosition(row, local, previous)`를 거친다. 스플라인이 아닌 행은 값을 그대로 돌려준다.
+page에서 위치를 읽는 곳은 모두 `Polyte/PolyteDeform.rsh`를 거친다. `LoadPolyteDeform(row, previous)`가 값을 한 번 읽고 `DeformPolytePosition(deform, local)`이 옮긴다. 스플라인이 아닌 행은 위치를 그대로 돌려준다.
 
 | 곳 | 값 |
 |---|---|
@@ -146,7 +147,7 @@ Polyte의 파라미터 묶음 가운데 위 셰이더의 것에 `polyteInstanceC
 - `IsPolyteKind`가 `SplineMesh`를 받는다. `PolyteFallbackReason::NotStaticMesh`는 skinned 메시에만 남는다. 머티리얼 셰이더는 `Polyte` 입력의 것이라 `SplineMesh` 입력이 없어도 그린다.
 - Radia 카드에는 넣지 않는다(MRD51).
 - 그림자 캐시는 `ShapeFrame`으로 다시 그린다. page 서명은 정적 메시와 같다.
-- CPU 기준 구현(`PolyteCullReference`, `PolyteRasterReference`)이 같은 식을 double로 계산한다. 휘는 식은 Renderer의 `SplineMeshReference.h`에 두고 셰이더, `SplineMeshCurve`와 대조한다.
+- CPU 기준 구현(`PolyteCullReference`, `PolyteRasterReference`)이 같은 식을 double로 계산한다. 휘는 식은 Renderer의 `SplineMeshReference`에 두고 셰이더, `SplineMeshCurve`와 대조한다. 식의 셰이더 파일은 `VertexInput/SplineMeshFormula.rsh` 하나이고, 메시 pass와 Polyte가 자기 버퍼 이름을 매크로로 준다.
 
 ### 56.11 단계, 결정, 시험
 
