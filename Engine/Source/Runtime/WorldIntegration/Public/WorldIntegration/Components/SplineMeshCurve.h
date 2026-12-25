@@ -76,7 +76,8 @@ public:
 
     // 메시 진행 축 값(cm)의 자리에서 메시가 거울상이 되는지다. 단면 배율 하나만 음수이거나, 경계
     // 값이 뒤집혀 메시가 곡선을 거꾸로 따라가면 그렇다(둘 다면 아니다). 그 자리의 삼각형은 순서를
-    // 바꿔야 바깥이 앞면으로 남는다. 배율이 바뀌는 메시는 자리마다 다를 수 있다.
+    // 바꿔야 바깥이 앞면으로 남는다. 배율이 바뀌는 메시는 자리마다 다를 수 있다. 배율 0은
+    // DeformDirection처럼 양수로 본다.
     bool IsMirroredAt(double distance) const noexcept;
 
     // 점을 옮기는 결과를 정하는 값을 모두 hasher에 더한다. 값이 같으면 DeformPoint와 IsMirroredAt의

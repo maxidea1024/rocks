@@ -2,6 +2,7 @@
 // 비율, 빛을 받는 벽, 대상 고르기, 하늘 전용 물체 떼어 내기, 대기·안개 너머의 표면, 레벨 지문,
 // 취소, 스케줄러와 무관함.
 #include "IgnisSkyDomeFixture.h"
+#include "IgnisSplineMeshFixture.h"
 
 #include <Base/InitializerList.h>
 #include <Core/CancelToken.h>
@@ -306,6 +307,44 @@ TEST(BakeSkyGeometry_SkyOnlyRemoved) {
         CHECK(!HasFlag(instance, BakeInstanceFlags::SkyCapture));
     }
 
+    const ContentHash expected = RevisionOf(results[0]);
+    results[1].scene.sky = Move(results[0].scene.sky);
+    CHECK(RevisionOf(results[1]) == expected);
+}
+
+// 하늘 전용으로만 쓰는 휜 모양은 굽는 모양의 번호를 바꾸지 않는다.
+TEST(BakeSkyGeometry_SkyOnlyShapesLeaveNoGap) {
+    constexpr uint32 MovableShapes = 6;
+    BakeExtractResult results[2];
+    for (uint32 round = 0; round < 2; ++round) {
+        SkyFixture fixture(ComponentMobility::Stationary);
+        REQUIRE((fixture.ready && MakeGlow(fixture)));
+        SoftObjectRef<MaterialBase> material(fixture.env.allocator);
+        REQUIRE(material.TryAssign(GlowId, "").IsOk());
+        const auto spawn = [&](uint64 id, double roll, ComponentMobility mobility) noexcept {
+            SplineMeshParams params = RampSpline();
+            params.endRoll = roll;
+            const ObjectHandle spline = SpawnSplineMesh(fixture, fixture.scene, params, id);
+            return !spline.IsNull() && fixture.Edit<SplineMeshComponent>(
+                                           spline, [&](SplineMeshComponent& value) noexcept {
+                                               value.SetMobility(mobility);
+                                               return value.SetMaterial(0, material);
+                                           });
+        };
+        REQUIRE(
+            (spawn(1, 0.1, ComponentMobility::Static) && spawn(2, 0.2, ComponentMobility::Static)));
+        for (uint32 shape = 0; round == 1 && shape < MovableShapes; ++shape) {
+            REQUIRE(spawn(10 + shape, 0.3 + 0.1 * shape, ComponentMobility::Movable));
+        }
+
+        REQUIRE(fixture.Extract(results[round]).IsOk());
+        REQUIRE(CapturedSky(results[round]) != nullptr);
+        REQUIRE(results[round].scene.meshes.Size() == 2);
+        CHECK(results[round].scene.meshes[0].variant == 1);
+        CHECK(results[round].scene.meshes[1].variant == 2);
+    }
+
+    CHECK(!SameFaces(*CapturedSky(results[0]), *CapturedSky(results[1])));
     const ContentHash expected = RevisionOf(results[0]);
     results[1].scene.sky = Move(results[0].scene.sky);
     CHECK(RevisionOf(results[1]) == expected);

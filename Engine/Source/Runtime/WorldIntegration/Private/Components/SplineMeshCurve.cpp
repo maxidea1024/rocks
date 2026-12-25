@@ -280,8 +280,7 @@ ComponentBounds SplineMeshCurve::DeformBounds() const noexcept {
 
 bool SplineMeshCurve::IsMirroredAt(double distance) const noexcept {
     const Vec2d scale = ScaleAt(RatioAlong(distance));
-    const double sign = scale.x * scale.y;
-    return range_ < 0.0 ? sign > 0.0 : sign < 0.0;
+    return SplineAxisSign(scale.x) * SplineAxisSign(scale.y) * SplineAxisSign(range_) < 0.0;
 }
 
 void SplineMeshCurve::HashDeform(ContentHasher& hasher) const noexcept {

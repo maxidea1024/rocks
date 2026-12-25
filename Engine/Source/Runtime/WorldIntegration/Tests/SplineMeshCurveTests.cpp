@@ -418,6 +418,22 @@ TEST(SplineMesh_DeformsDirections) {
     SplineMeshParams flat;
     flat.startScale = flat.endScale = Vec2d(0.0, 1.0);
     CHECK(NearVector(CurveOf(flat).DeformDirection(10.0, Vec3d::UnitY()), Vec3d::UnitY()));
+    const Vec2d flatScales[] = {Vec2d(0.0, 1.0), Vec2d(0.0, -1.0), Vec2d(1.0, 0.0),
+                                Vec2d(-1.0, 0.0), Vec2d(0.0, 0.0)};
+    for (const Vec2d& scale : flatScales) {
+        flat.startScale = flat.endScale = scale;
+        for (int32 round = 0; round < 2; ++round) {
+            const bool isReversed = round == 1;
+            const SplineMeshCurve curve(flat, Vec3d::UnitZ(), SplineMeshAxis::X, false,
+                                        isReversed ? MeshLength : 0.0,
+                                        isReversed ? 0.0 : MeshLength, SlabBounds(), SlabBounds());
+            const Vec3d forward = curve.DeformDirection(10.0, Vec3d::UnitX());
+            const Vec3d side = curve.DeformDirection(10.0, Vec3d::UnitY());
+            const Vec3d up = curve.DeformDirection(10.0, Vec3d::UnitZ());
+            CHECK(Near(Dot(Cross(forward, side), up), curve.IsMirroredAt(10.0) ? -1.0 : 1.0));
+        }
+    }
+
     SplineMeshParams upright;
     upright.startTangent = upright.endTangent = upright.endPos = Vec3d(0.0, 0.0, MeshLength);
     CHECK(NearVector(CurveOf(upright).DeformDirection(10.0, Vec3d::UnitX()), Vec3d::UnitZ()));
