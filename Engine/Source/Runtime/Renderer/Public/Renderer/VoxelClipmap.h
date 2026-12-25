@@ -66,6 +66,8 @@ public:
     // 페이지 하나를 dirty로 둔다(그 프레임에 메시가 준비되지 않아 다시 만들 페이지 — 창 밖·비점유면
     // 아무것도 하지 않는다).
     void MarkPageDirty(const VoxelPageUpdate& page) noexcept;
+    // 상자가 모든 단계의 창에서 걸치는 페이지 수다(마지막 Update의 창).
+    uint32 PageCount(const VoxelBounds& bounds) const noexcept;
 
     // 만들 페이지를 고른다. 아직 만들지 않은 페이지가 예산의 절반까지 먼저(먼 단계부터, 같은 단계는
     // 카메라와 가까운 순), 다음은 만든 dirty 페이지가 기다린 시간 × 2^(단계 수 − 단계) ÷ (1 +

@@ -1,27 +1,10 @@
 #include <Renderer/VoxelRowTracker.h>
 
-#include <Core/Math/MathUtility.h>
+#include <Renderer/VoxelRowMotion.h>
 
 namespace rocks::render {
 
 namespace {
-
-// 두 자세 사이에서 local 상자의 점이 움직인 거리의 축별 최댓값이다(상자 전체의 위쪽 한계).
-double MaxMovement(const Mat4d& from, const Mat4d& to, const RenderLocalBounds& local) noexcept {
-    const Vec3d center = to.TransformPoint(local.center) - from.TransformPoint(local.center);
-    const Vec3d x =
-        to.TransformVector(Vec3d(1.0, 0.0, 0.0)) - from.TransformVector(Vec3d(1.0, 0.0, 0.0));
-    const Vec3d y =
-        to.TransformVector(Vec3d(0.0, 1.0, 0.0)) - from.TransformVector(Vec3d(0.0, 1.0, 0.0));
-    const Vec3d z =
-        to.TransformVector(Vec3d(0.0, 0.0, 1.0)) - from.TransformVector(Vec3d(0.0, 0.0, 1.0));
-    const auto along = [&local](double c, double ax, double ay, double az) noexcept {
-        return math::Abs(c) + math::Abs(ax) * local.extent.x + math::Abs(ay) * local.extent.y +
-               math::Abs(az) * local.extent.z;
-    };
-    return math::Max(math::Max(along(center.x, x.x, y.x, z.x), along(center.y, x.y, y.y, z.y)),
-                     along(center.z, x.z, y.z, z.z));
-}
 
 void MarkLevels(const VoxelBounds& bounds, VoxelLayer layer, VoxelClipmap& clipmap) noexcept {
     for (uint32 level = 0; level < clipmap.Settings().levels; ++level) {
@@ -142,7 +125,7 @@ Result<void> VoxelRowTracker::Track(uint32 row, const VoxelRowPose* pose,
     for (uint32 level = 0; level < clipmap.Settings().levels; ++level) {
         Anchor& anchor = anchors.levels[level];
         const double limit = VoxelSizeOfLevel(clipmap.Settings(), level) * VoxelRowMoveThreshold;
-        if (MaxMovement(anchor.localToWorld, pose->localToWorld, pose->local) <= limit) {
+        if (VoxelRowMovement(anchor.localToWorld, pose->localToWorld, pose->local) <= limit) {
             continue;
         }
 

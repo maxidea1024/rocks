@@ -420,6 +420,7 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
         }
 
         state.rows.Reset();
+        state.motion.Reset();
     }
 
     // 주입 결과를 이어 쓸 수 있는가(43.5a절 BW1 — 주입 셰이더가 읽는 설정이 같을 때)다. 전파 수가
@@ -448,14 +449,40 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
 
     // 행 경계를 모아 점유와 페이지마다의 행 목록을 정한다.
     const uint32 rowCount = scene.RowCount();
+    const RenderMeshTable& meshes = renderer_->Meshes();
+    const uint32 pagesPerFrame = materialVoxels
+                                     ? math::Min(settings.brickUpdatesPerFrame, materialUpdateLimit)
+                                     : settings.brickUpdatesPerFrame;
     state.occupants.Clear();
     for (uint32 row = 0; row < rowCount; ++row) {
-        if (IsVoxelizedRow(scene, row)) {
-            if (auto pushed = state.occupants.TryPushBack(
-                    VoxelOccupant{VoxelRowBounds(scene, row), row, VoxelRowLayer(scene, row)});
-                !pushed) {
-                return pushed;
+        if (!IsVoxelizedRow(scene, row)) {
+            state.motion.Forget(row);
+            continue;
+        }
+
+        const VoxelBounds bounds = VoxelRowBounds(scene, row);
+        // 처음 보는 행은 재지 않는다: 장면을 처음 볼 때는 모든 행이 dirty다.
+        if (state.motion.IsFollowed(row) ||
+            (state.rows.IsTracked(row) && scene.DirtyFrame(row) > state.seenSceneFrame)) {
+            const RenderMesh* const mesh = meshes.Find(scene.Mesh(row));
+            auto slow = state.motion.Follow(
+                row, scene.Generation(row), scene.LocalToWorld(row),
+                mesh != nullptr ? mesh->bounds : RenderLocalBounds{},
+                VoxelRowRefreshFrames(state.clipmap.PageCount(bounds), pagesPerFrame),
+                settings.minVoxelSize);
+            if (!slow) {
+                return Result<void>::Failure(slow.Error());
             }
+
+            if (!slow.Value()) {
+                continue;
+            }
+        }
+
+        if (auto pushed =
+                state.occupants.TryPushBack(VoxelOccupant{bounds, row, VoxelRowLayer(scene, row)});
+            !pushed) {
+            return pushed;
         }
     }
 
@@ -472,7 +499,6 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
     state.seenMaterialRevision = renderer_->Materials().Revision();
     const uint32 trackedCount = math::Max(rowCount, state.rows.RowCount());
     usize occupant = 0;
-    const RenderMeshTable& meshes = renderer_->Meshes();
     for (uint32 row = 0; row < trackedCount; ++row) {
         const bool now = occupant < state.occupants.Size() && state.occupants[occupant].row == row;
         if (!now) {
@@ -507,8 +533,7 @@ Result<void> RendererGpu::AddVoxelViewPasses(const RenderHandleTable& handles, R
 
     state.seenSceneFrame = scene.LastFrame();
     VoxelUpdateBudget budget;
-    budget.pages = materialVoxels ? math::Min(settings.brickUpdatesPerFrame, materialUpdateLimit)
-                                  : settings.brickUpdatesPerFrame;
+    budget.pages = pagesPerFrame;
     VoxelMeasureContext measure{scene, meshes, settings, state.clipmap, state.clusterHits};
     if (auto taken = state.clipmap.TakeUpdates(budget, &MeasureVoxelPage, &measure, state.updates);
         !taken) {

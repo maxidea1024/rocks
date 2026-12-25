@@ -225,45 +225,64 @@ float VolumetricCloudLightPhase(float cosTheta) {
     return phase;
 }
 
-// 광원 쪽 그림자 표본 수다(44.5g절 14항). 앞의 구름이 가린 표본은 화면에 남는 몫(투과율)이 작아 그만큼 덜 걷는다.
-// 줄이는 몫이 0이면 UE처럼 늘 같은 수다.
-static const float VolumetricCloudMinShadowSampleCount = 2.0;
-float VolumetricCloudShadowSamplesOf(float3 transmittance) {
-    const float reduction = cloudGroundAlbedo.w;
-    if (!(reduction > 0.0)) {
-        return cloudShadow.y;
-    }
-
+// 가려진 표본의 그림자 표본 합치기다(44.5g절 14항). 앞의 구름이 가린 표본은 화면에 남는 몫(투과율)이 작아 그만큼 덜
+// 걷는다. x는 둘씩, y는 넷씩 합친 정도(0–1)다. 줄이는 몫이 0이면 둘 다 0이라 UE와 같다.
+static const float VolumetricCloudShadowPairShare = 0.3;
+static const float VolumetricCloudShadowQuadShare = 0.6;
+float2 VolumetricCloudShadowMerge(float3 transmittance) {
     const float visible = max(transmittance.x, max(transmittance.y, transmittance.z));
-    return max(ceil(cloudShadow.y * (1.0 - reduction * (1.0 - visible))), VolumetricCloudMinShadowSampleCount);
+    const float share = cloudGroundAlbedo.w * (1.0 - visible);
+    return float2(smoothstep(0.0, VolumetricCloudShadowPairShare, share),
+                  smoothstep(VolumetricCloudShadowPairShare, VolumetricCloudShadowQuadShare, share));
 }
 
 // 광원 쪽 volume 그림자의 항별 광학 깊이 합(× Δ, 아직 거리 m를 곱하지 않음)이다(UE :1066–1148 — x² 분포, 보수 밀도 0이면
-// 건너뛰고 층을 나가면 멈춘다). sampleCount는 VolumetricCloudShadowSamplesOf 값이다. 머티리얼 공급 값을 덮어쓴다.
-float3 VolumetricCloudShadowExtinction(float3 translated, float3 toLight, float sampleCount, float extinctionFactor,
+// 건너뛰고 층을 나가면 멈춘다). merge는 VolumetricCloudShadowMerge 값이다. 머티리얼 공급 값을 덮어쓴다.
+//
+// 표본 자리는 늘 같고, 합친 표본의 길이를 남은 표본이 맡는다: 넷 가운데 둘째는 늘 읽고, 넷째는 넷씩 합치기 전까지, 첫째와
+// 셋째는 둘씩 합치기 전까지 읽는다. 표본 수를 바꾸면 자리가 모두 옮겨져, 투과율이 조금 다른 이웃 픽셀끼리 그림자가 크게
+// 달라지고 구름에 알갱이가 보인다.
+float3 VolumetricCloudShadowExtinction(float3 translated, float3 toLight, float2 merge, float extinctionFactor,
                                        out float3 octave1, out float3 octave2) {
     float3 octave0 = float3(0.0, 0.0, 0.0);
     octave1 = float3(0.0, 0.0, 0.0);
     octave2 = float3(0.0, 0.0, 0.0);
     const float lengthCm = cloudShadow.x;
-    const float invCount = 1.0 / sampleCount;
-    float previous = 0.0;
+    const float invCount = 1.0 / cloudShadow.y;
+    // UE처럼 끝에 못 미치는 조각은 걷지 않는다.
+    const float count = floor(cloudShadow.y * VolumetricCloudShadowEnd);
     bool inside = true;
-    for (float shadowT = invCount; shadowT <= VolumetricCloudShadowEnd && inside; shadowT += invCount) {
-        const float current = shadowT * shadowT;
-        const float delta = current - previous;
-        const float distanceCm = lengthCm * (previous + delta * VolumetricCloudShadowJitter);
-        previous = current;
-        const float density = VolumetricCloudUpdate(translated + toLight * distanceCm, distanceCm, 0.0);
-        if (density > 0.0) {
-            if (VolumetricCloudPassNormAltitude <= 0.0 || VolumetricCloudPassNormAltitude >= 1.0) {
-                inside = false;
-            } else {
-                const SurfaceAttributes shadowSurface = EvaluateMaterialSurface(VolumetricCloudInputs);
-                const float3 extinction = clamp(shadowSurface.subsurfaceColor, 0.0, VolumetricCloudMaxCoefficient);
-                octave0 += extinction * delta;
-                octave1 += extinction * extinctionFactor * delta;
-                octave2 += extinction * extinctionFactor * extinctionFactor * extinctionFactor * delta;
+    for (float first = 0.0; first < count && inside; first += 4.0) {
+        const float4 starts = min(first + float4(0.0, 1.0, 2.0, 3.0), count) * invCount;
+        const float4 ends = min(first + float4(1.0, 2.0, 3.0, 4.0), count) * invCount;
+        const float4 delta = ends * ends - starts * starts;
+        float4 middle = starts * starts + delta * VolumetricCloudShadowJitter;
+        // 끝 묶음에 둘째나 넷째가 없으면 그 앞 표본의 자리에서 읽는다.
+        middle.y = delta.y > 0.0 ? middle.y : middle.x;
+        middle.w = delta.w > 0.0 ? middle.w : middle.z;
+        float4 weight;
+        weight.x = delta.x * (1.0 - merge.x);
+        weight.y = lerp(delta.y + delta.x * merge.x, delta.x + delta.y + delta.z + delta.w, merge.y);
+        weight.z = delta.z * (1.0 - merge.x);
+        weight.w = (delta.w + delta.z * merge.x) * (1.0 - merge.y);
+        for (uint index = 0u; index < 4u && inside; ++index) {
+            if (!(weight[index] > 0.0)) {
+                continue;
+            }
+
+            const float distanceCm = lengthCm * middle[index];
+            const float density = VolumetricCloudUpdate(translated + toLight * distanceCm, distanceCm, 0.0);
+            if (density > 0.0) {
+                if (VolumetricCloudPassNormAltitude <= 0.0 || VolumetricCloudPassNormAltitude >= 1.0) {
+                    inside = false;
+                } else {
+                    const SurfaceAttributes shadowSurface = EvaluateMaterialSurface(VolumetricCloudInputs);
+                    const float3 extinction =
+                        clamp(shadowSurface.subsurfaceColor, 0.0, VolumetricCloudMaxCoefficient) * weight[index];
+                    octave0 += extinction;
+                    octave1 += extinction * extinctionFactor;
+                    octave2 += extinction * extinctionFactor * extinctionFactor * extinctionFactor;
+                }
             }
         }
     }
@@ -731,18 +750,18 @@ void VolumetricCloudTraceEvaluate(float4 svPosition, bool minMax, out float4 out
 #endif
 #if VOLUMETRIC_CLOUD_RAYMARCH_SHADOW
                     const float shadowMeters = cloudShadow.x * VolumetricCloudCentimetersToMeters;
-                    const float shadowSamples = VolumetricCloudShadowSamplesOf(transmittance);
+                    const float2 shadowMerge = VolumetricCloudShadowMerge(transmittance);
                     float3 depth1;
                     float3 depth2;
                     if (cloudLight0Direction.w > 0.0) {
-                        const float3 depth0 = VolumetricCloudShadowExtinction(translated, toLight0, shadowSamples, factors.y, depth1, depth2);
+                        const float3 depth0 = VolumetricCloudShadowExtinction(translated, toLight0, shadowMerge, factors.y, depth1, depth2);
                         shadow0Light0 = exp(-depth0 * shadowMeters);
                         shadow1Light0 = exp(-depth1 * shadowMeters);
                         shadow2Light0 = exp(-depth2 * shadowMeters);
                     }
 
                     if (cloudLight1Direction.w > 0.0) {
-                        const float3 depth0 = VolumetricCloudShadowExtinction(translated, toLight1, shadowSamples, factors.y, depth1, depth2);
+                        const float3 depth0 = VolumetricCloudShadowExtinction(translated, toLight1, shadowMerge, factors.y, depth1, depth2);
                         shadow0Light1 = exp(-depth0 * shadowMeters);
                         shadow1Light1 = exp(-depth1 * shadowMeters);
                         shadow2Light1 = exp(-depth2 * shadowMeters);

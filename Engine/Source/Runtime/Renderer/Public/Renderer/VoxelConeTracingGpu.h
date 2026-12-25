@@ -23,6 +23,7 @@
 #include <Renderer/VoxelClusters.h>
 #include <Renderer/VoxelConeTracing.h>
 #include <Renderer/VoxelRelightQueue.h>
+#include <Renderer/VoxelRowMotion.h>
 #include <Renderer/VoxelRowTracker.h>
 
 namespace rocks::graphics {
@@ -88,9 +89,10 @@ struct VoxelizeSection {
 // atlas·페이지 표는 export handle이다(다음 프레임에 import해 이어 쓴다).
 struct VoxelConeTracingViewState {
     explicit VoxelConeTracingViewState(Allocator& allocator) noexcept
-        : clipmap(allocator), rows(allocator), updates(allocator), occupants(allocator),
-          pageRows(allocator), clusterHits(allocator), sections(allocator), origins(allocator),
-          injectedLights(allocator), injectedLightRows(allocator), relight(allocator) {
+        : clipmap(allocator), rows(allocator), motion(allocator), updates(allocator),
+          occupants(allocator), pageRows(allocator), clusterHits(allocator), sections(allocator),
+          origins(allocator), injectedLights(allocator), injectedLightRows(allocator),
+          relight(allocator) {
     }
 
     ViewId view;
@@ -125,6 +127,8 @@ struct VoxelConeTracingViewState {
     uint64 historyFrame = 0;
     // 행의 지난 자세다(움직임 문턱 — 36.7.3절 VC8c).
     VoxelRowTracker rows;
+    // 너무 빨라 voxel로 만들지 않는 행을 가른다(36.8절).
+    VoxelRowMotion motion;
     // 마지막으로 본 장면 적용 프레임(RenderScene::LastFrame)이다.
     uint64 seenSceneFrame = 0;
     // 마지막으로 본 머티리얼 표 revision(RenderMaterialTable::Revision)이다.

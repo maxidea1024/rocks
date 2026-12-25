@@ -250,6 +250,17 @@ void VoxelClipmap::MarkDirty(VoxelLayer layer, uint32 level, const Vec3d& min,
              [&](const IntVec3& page) noexcept { MarkPage(pages_[base + SlotOf(level, page)]); });
 }
 
+uint32 VoxelClipmap::PageCount(const VoxelBounds& bounds) const noexcept {
+    uint32 count = 0;
+    for (uint32 level = 0; configured_ && level < settings_.levels; ++level) {
+        EachPage(RangeOf(bounds.min, bounds.max, VoxelPageSizeOfLevel(settings_, level),
+                         origins_[level], static_cast<int32>(settings_.pagesPerAxis)),
+                 [&count](const IntVec3&) noexcept { ++count; });
+    }
+
+    return count;
+}
+
 void VoxelClipmap::MarkPageDirty(const VoxelPageUpdate& page) noexcept {
     if (Find(page.layer, page.level, page.page) != nullptr) {
         MarkPage(pages_[static_cast<usize>(page.layer) * PageTableTexelCount() +
