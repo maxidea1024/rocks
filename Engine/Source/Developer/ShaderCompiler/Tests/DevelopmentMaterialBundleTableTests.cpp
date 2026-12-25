@@ -274,6 +274,13 @@ TEST(DevelopmentMaterialBundles_ResultsFollowTheirOwnRevision) {
     CHECK(published.Value() == 1 && table.ResultsRevision() == 1);
     CHECK(table.Results().results.Get() == results.Value().Get());
     CHECK(table.Results().generation == RebuiltGeneration && table.Generation() == 0);
+    CHECK(table.Results().finishedGeneration == RebuiltGeneration);
+    // 취소한 다시 만들기는 앞 결과를 남긴다.
+    table.NoteStopped(RebuiltGeneration + 1);
+    CHECK(table.Results().generation == RebuiltGeneration && table.ResultsRevision() == 1);
+    CHECK(table.Results().finishedGeneration == RebuiltGeneration + 1);
+    table.NoteStopped(RebuiltGeneration);
+    CHECK(table.Results().finishedGeneration == RebuiltGeneration + 1);
     table.ResetResults();
     CHECK(!table.Results().results && table.Results().generation == 0 &&
           table.ResultsRevision() == 2);

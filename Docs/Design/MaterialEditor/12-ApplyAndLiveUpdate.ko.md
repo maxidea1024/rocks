@@ -211,14 +211,19 @@ UE 5.8의 viewport 툴바 오른쪽은 Camera, View Modes, Performance and Scala
   - UI 도메인에 없는 값(장면 깊이, 장면 색 등)에 닿는 노드는 그림 대신 이유를 보인다. UE도 이런 노드의 그림에는 뜻이 없다.
   - 감마는 UI 출력이 넣으므로 번역에 `pow`를 넣지 않는다. 보이는 색은 UE와 같다.
 - **MED44 묶음 표의 칸.** `DevelopmentMaterialBundleTable`에 칸 둘을 둔다(머티리얼, 노드 미리보기). 칸마다 올리는 쪽이 하나다. 읽는 쪽은 두 칸을 이은 snapshot 하나를 본다. 머티리얼 쪽이 다시 올려도 노드 미리보기가 사라지지 않고, 반대도 같다. 같은 묶음이 두 칸에 있으면 하나로 센다.
+  - 노드 그림의 형식은 지금 그리는 렌더러의 것이다(`EngineShaderHost::ProjectBundles`가 알린다). 공급자는 그 형식만 컴파일한다. 호스트 프로필의 첫 형식을 쓰면 D3D11이나 Vulkan으로 켠 에디터에는 그림이 없다.
+  - 취소했거나 끝내지 못한 다시 만들기는 결과를 바꾸지 않고 끝난 세대만 올린다(`NoteStopped`). 그 묶음의 노드는 까닭을 보이고, 다음 편집이나 Force Refresh Previews가 다시 올린다.
+  - 놓아서 빠졌다가 다시 쓴 묶음은 렌더러가 옛 셰이더를 가지고 있어도 다시 올린 뒤의 결과를 기다린다. 지금 컴파일 중인 라이브러리에 그 묶음이 없을 수 있다.
+  - 노드 그림만 쓰는 묶음의 컴파일 오류는 Error 로그로 남기지 않는다. 까닭은 노드가 보인다.
   - 컴파일 결과는 그 묶음을 가진 칸을 다시 올릴 때까지 맞다. 노드 그림을 올려도 실패한 머티리얼이 다시 "컴파일 중"으로 바뀌지 않는다.
   - 올린 snapshot의 allocator는 프로세스가 끝날 때까지 산다. 공급자의 다시 만들기 스레드가 `Reset` 뒤에도 snapshot을 쥐고 있을 수 있다.
 - **MED45 머티리얼이 먼저다.** 새 노드 미리보기는 머티리얼 칸의 다시 만들기가 끝난 뒤에 올린다. 다시 만들기는 묶음을 모두 컴파일한 뒤 교체하므로, 함께 올리면 뷰포트의 머티리얼이 노드 그림을 기다린다.
 - **MED46 다시 만드는 규칙.** 편집이 끝나면(끄는 동안은 아니다) 펼친 노드를 번역하고, 원문이 바뀐 노드만 새로 올린다. 원문이 같으면 셰이더도 같으므로 컴파일하지 않는다. All Node Previews는 UE와 달리 기본으로 켠다. Rocks는 바뀐 노드만 컴파일하므로 비용이 작고, 하류에 옛 그림이 남으면 틀린 값을 보여 준다. 끄면 UE와 같이 고친 노드와 실시간 표시를 한 노드만 다시 만든다.
-  - 한 번에 번역하는 노드 수를 제한한다(프레임마다 4개, 화면에 보이는 것부터). 노드가 많은 그래프를 열어도 창이 멈추지 않는다.
+  - 화면에 보이는 노드만 번역한다. 나머지는 낡은 채로 두었다가 보일 때 번역한다.
+  - 한 프레임에 번역하는 양을 제한한다. 적어도 4개를 하고, 8ms(그래프 준비가 더 걸렸으면 그 시간)가 남아 있으면 더 한다. 노드가 많은 그래프를 열어도 창이 멈추지 않고, 큰 그래프에서 준비를 되풀이하는 시간이 절반을 넘지 않는다.
   - 새 그림이 준비될 때까지 앞 그림을 둔다. 첫 그림이나 실패한 노드에는 어두운 바탕을 보인다. 실패하면 경고 아이콘을 얹고 툴팁에 이유를 적는다.
 - **MED47 접힘은 `NodeLayout::collapsed`다.** 기본값을 `true`로 바꾼다. 미리보기가 없는 도메인에는 효과가 없다(GD-V18). 새 노드의 첫 값과 미리보기를 숨기는 종류는 노드 정의가 갖는다(`.Preview(MaterialNodePreviewMode)` — 접힘·펼침·숨김). 값은 UE 생성자를 따른다. 직렬화는 기본값과 같은 필드를 적지 않으므로 옛 에셋의 노드는 접힌 채 열린다.
-- **MED48 뷰포트로 보는 노드도 색인 표시다.** ME6b2의 `shownOn`과 같은 길이다. 미리보기 사본 P의 색인 항목에 `previewNode`를 적으면 쿠커가 번역 입력에 넘기고 쿠킹 키에도 넣는다. 사본의 파일은 그대로다. P의 traits는 Unlit·Opaque이고, UI와 Post Process는 도메인을 지킨다. 뷰포트 왼쪽 위에 "Previewing: <노드 이름>"을 보인다.
+- **MED48 뷰포트로 보는 노드도 색인 표시다.** ME6b2의 `shownOn`과 같은 길이다. 미리보기 사본 P의 색인 항목에 `previewNode`를 적으면 쿠커가 번역 입력에 넘기고 쿠킹 키에도 넣는다. 사본의 파일은 그대로다. P의 traits는 Unlit·Opaque이고(속성 집합과 표면은 Default Lit — MED49), UI와 Post Process는 도메인을 지킨다. 뷰포트 위쪽에 "Previewing: <노드 이름>"을 보인다(MED52).
   - 보던 노드를 지우면 멈춘다. undo로 돌아와도 다시 켜지 않는다.
   - 창을 닫으면 잊는다. 저장하지 않는다(UE도 같다).
   - Apply는 미리보기 중이어도 머티리얼 전체를 적용한다. Stats와 오류 목록도 머티리얼 전체의 것이다.
@@ -229,17 +234,49 @@ UE 5.8의 viewport 툴바 오른쪽은 Camera, View Modes, Performance and Scala
 2. **만들기.** `MaterialCook`의 `BuildMaterialNodePreview(prepared, …, out)`가 번역, 원문 쓰기, 상수, 연결(`MaterialTranslationLinker`), artifact까지 쿠킹과 같은 함수로 만든다. 결과는 파라미터 표, artifact, 형식 표, 셰이더 묶음, 값의 채널 수, 실패 이유다. 패키지와 너겟은 쓰지 않는다.
 3. **그림.** `MaterialNodePreviews`(EditorMaterial)가 창마다 하나 있고, 펼친 노드마다 결과와 브러시를 쥔다. 일을 넷으로 나눈다.
    - `MaterialNodeChanges`: 앞에 본 그래프와 견주어 바뀐 노드를 고른다. 속성이 바뀌면 그 노드와 하류, 연결이 바뀌면 그 입력을 가진 노드다. 노드 자리와 주석은 보지 않는다.
-   - `MaterialNodePreviewBundles`: 여러 창의 셰이더 묶음을 모아 노드 미리보기 칸에 한 번에 올린다. 모듈에 하나다. 앞에 올린 것과 머티리얼 칸의 컴파일이 끝날 때까지 새로 올리지 않는다(MED45). 놓은 묶음은 다음에 올릴 때 빠진다.
+   - `MaterialNodePreviewBundles`: 여러 창의 셰이더 묶음을 모아 노드 미리보기 칸에 한 번에 올린다. 모듈에 하나다. 앞에 올린 것과 머티리얼 칸의 컴파일이 끝날 때까지 새로 올리지 않는다(MED45). 놓은 묶음은 다음에 올릴 때 빠진다. 머티리얼 창이 모두 닫히면 칸을 비운다.
    - `MaterialNodeTextures`: 노드들이 함께 쓰는 텍스처를 UI 텍스처로 잇는다(TextureEditor 7.2절 `ShareTexture`). 새 판이 올라오면 브러시를 새 텍스처로 다시 만든 뒤 앞 것을 놓는다.
    - `MaterialNodePicture`: 노드 안의 Element다. 그림, 어두운 바탕, 경고 아이콘 가운데 하나를 보인다.
-   - 순서: 화면에 한 번이라도 그린 노드만 번역한다. 렌더러가 새 셰이더로 바꾼 뒤에 브러시를 만든다. 먼저 만들면 준비되지 않은 머티리얼이 단색으로 보인다.
-   - 창은 할 일이 있을 때만 프레임을 부른다. 셰이더나 텍스처를 기다리기만 하는 동안에는 부르지 않는다. 컴파일이 끝나면 렌더러가 새 셰이더로 바꾸도록 600프레임까지 이어 그린다.
+   - 순서: 한 번이라도 그렸고 지금 화면에 있는 노드만 번역한다(`GraphCanvas::IsNodeInView`). 렌더러가 새 셰이더로 바꾼 뒤에 브러시를 만든다. 먼저 만들면 준비되지 않은 머티리얼이 단색으로 보인다.
+   - 창은 할 일이 있을 때만 프레임을 부른다. 셰이더나 텍스처를 기다리기만 하는 동안에는 부르지 않는다. 컴파일이 끝나면 렌더러가 새 셰이더로 바꾸도록 600프레임까지 이어 그린다. 그래도 바꾸지 않으면 까닭을 보인다.
+   - 셰이더가 실패한 노드는 묶음을 계속 쥔다. 셰이더 파일을 고쳐 다시 컴파일되면 번역하지 않고 그림이 나온다. 반대로 셰이더 파일이 틀리면 보이던 그림도 까닭으로 바뀐다.
    - 함수나 텍스처 같은 다른 에셋이 바뀌면 모두 다시 만든다. 문제가 있던 노드는 그래프가 바뀔 때마다 다시 해 본다.
    - 실행 환경에 셰이더 공급자나 렌더러가 없으면 본문을 두지 않고 그 까닭을 로그에 남긴다.
 4. **노드 본문.** GraphView는 도메인이 준 본문을 핀 열 아래에 놓는 자리만 안다(NodeGraph 11.4.17절 `GraphNodeBodySource`). 재경유 점과 주석에는 본문이 없다. 멀리 줄인 배율에서도 본문을 그린다(UE도 같다).
 5. **시간.** UI 머티리얼 기술에 `freezeTime`을 더한다. 켜면 시간 셋이 0이다. Realtime Nodes가 꺼져 있으면 켠다. Realtime Nodes를 켜면 화면에 보이는 그림이 있는 동안만 이어 그린다. UI 렌더러는 편집 중에 바뀐 Project 셰이더 집합을 따라간다(UiToolkit 41.11절 12항).
-6. **명령.** Live Update 콤보에 Realtime Nodes와 All Node Previews를 두고, 고른 값은 사용자 설정에 저장한다(`realtimeNodes`, `allNodePreviews`). Force Refresh Previews(Space)는 노드 그림을 모두 다시 만든다. 툴바에는 없다(UE와 같다). Enable·Disable Realtime Preview는 노드 메뉴의 Node Actions 묶음에 있고, 노드 하나만 골랐을 때 켜진다. 값은 `NodeLayout::bodyLive`에 저장하고 undo할 수 있다(GD-V142).
+6. **명령.** Live Update 콤보에 Realtime Nodes와 All Node Previews를 두고, 고른 값은 사용자 설정에 저장한다(`realtimeNodes`, `allNodePreviews`). Force Refresh Previews(Space)는 노드 그림을 모두 다시 만들고 실패했던 셰이더도 다시 컴파일한다. 툴바에는 없다(UE와 같다). Enable·Disable Realtime Preview는 노드 메뉴의 Node Actions 묶음 맨 앞, Break Node Link(s) 앞에 있고(UE와 같다), 노드 하나만 골랐을 때 켜진다. 값은 `NodeLayout::bodyLive`에 저장하고 undo할 수 있다(GD-V142).
 7. **값 툴팁(ME6d4).** UI 렌더러가 머티리얼 하나를 16×16 RGBA16F 대상에 감마 없이 그려 읽는 요청을 받는다. 마우스가 그림 위에 있는 동안만 요청하고, 앞 요청이 끝나기 전에는 새로 보내지 않는다.
+
+#### ME6d3 세부
+
+UE 5.8에서 더 확인한 것은 다음과 같다.
+
+| 사실 | 자리 |
+|---|---|
+| 제목의 눈 단추, 노드 메뉴의 Start·Stop Previewing Node, Shift+Space(Preview Hovered Node)가 같은 일을 한다. 메뉴는 노드 하나를 골랐을 때만 듣는다. 마우스 아래에 노드가 없을 때 Shift+Space를 누르면 멈춘다 | `OnPreviewNode`·`OnPreviewHoveredNode`·`ToggleNodePreview` |
+| 메뉴 항목은 Static Bool과 Static Bool Parameter에 없다. 단추와 단축키는 된다 | `UMaterialGraphNode::GetNodeContextMenuActions` |
+| 속성 집합을 내는 노드는 Default Lit 머티리얼의 Material Attributes에, 표면(Substrate)을 내는 노드는 Front Material에 잇는다. 그래서 조명을 받은 모습으로 보인다. 나머지는 Unlit의 Emissive Color다 | `ConnectToPreviewMaterial` |
+| 보이는 노드는 제목이 다른 색이고 제목 아래에 "Previewing"이 붙는다 | `GetNodeTitleColor`·`GetNodeTitle` |
+| 뷰포트 맨 위에 가로로 긴 띠를 두고 "Previewing: 이름"을 가운데에 쓴다. 자리가 모자라면 "Previewing"만 쓴다 | `FMaterialEditor::DrawMessages` |
+| Stats와 코드 보기는 노드를 보는 중에도 머티리얼 전체의 것이다 | `UpdatePreviewMaterial` |
+
+- **MED49 무엇에 잇는가.** `MaterialTranslationInput::previewRoot`(`MaterialPreviewRoot` — Color, Attributes, Surface)가 자리를 정한다. Color는 노드 그림처럼 색으로 바꿔 Emissive Color에 잇는다. Attributes는 속성 집합을 결과 노드의 Material Attributes에, Surface는 표면을 Surface에 그대로 잇는다. 번역기는 그 값이 본디 어느 종류인지를 `MaterialTranslation::previewRoot`에 적는다.
+  - 값의 종류는 번역해 봐야 안다(Static Switch처럼 입력을 그대로 내는 노드가 있다). 쿠커는 먼저 Color로 번역하고, 적힌 종류가 속성 집합이나 표면이면 Default Lit traits로 그 자리에 이어 한 번 더 번역한다. 두 번 번역하는 것은 그런 노드뿐이다.
+  - UI와 Post Process 도메인은 조명이 없으므로 늘 색으로 바꾼다.
+  - traits는 도메인 말고는 기본값이다(Opaque, 한쪽 면). UE와 같다. 렌더러는 artifact의 traits를 읽으므로 반투명 머티리얼의 노드도 불투명하게 그려진다.
+- **MED50 색인 표시의 묶음.** ME6b2의 `shownOn`과 `previewNode`를 `AssetCopyUse` 하나로 묶어 `MarkCopy`, `SetPreviewCopy`, `AppliedEditsHold::SetUse`가 넘긴다. 뜻은 "사본을 어떻게 보이는가"다. `previewNode`는 쿠킹 키(`WriteDerivedKey`)와 번역 키에 들어간다.
+  - 셰이더 집합을 다시 만들 때도 같은 항목을 읽으므로 같은 노드가 나온다.
+  - 사본에 그 노드가 없으면 머티리얼 전체를 쿠킹한다. 노드를 지운 편집이 창보다 먼저 사본에 닿을 수 있고, 그때 보일 모습이 머티리얼 전체이기 때문이다.
+  - 노드를 고르는 순간 사본이 문서보다 낡았으면 먼저 새로 쓴다. Live Update를 꺼 두었어도 한 번 맞춘다. 고른 노드가 낡은 사본에 없을 수 있다.
+- **MED51 노드 고르기.** `MaterialNodeViewing`(EditorMaterial)이 지금 보는 노드를 쥔다. 창마다 하나다.
+  - 같은 노드를 다시 고르면 멈춘다. Break Material Attributes를 고르면 그 입력에 이어진 노드를 본다. 그 상태에서 Break를 다시 고르면 멈춘다(UE는 다시 켠다).
+  - 문서가 바뀔 때마다 노드가 남아 있는지 본다. 없으면 멈춘다. 외부 변경으로 다시 읽은 문서도 같다.
+  - 읽기 전용 에셋에는 미리보기 사본이 없으므로 할 수 없다. 단추를 두지 않고 메뉴 항목과 명령은 흐리다.
+  - 결과 노드, 접힌 그래프, 주석은 볼 수 없다. 재경유 점은 메뉴와 단축키로 볼 수 있다.
+- **MED52 화면.** 눈 단추는 제목 줄의 화살표 왼쪽에 있다. 크기, 마우스가 올라온 때와 누른 때의 바탕은 화살표와 같다. 보이는 노드의 제목은 강조색이고 단추는 켜진 모습이다. "Previewing" 줄은 두지 않는다. 제목 높이가 바뀌면 핀과 연결선이 움직이기 때문이다(노드 툴팁에는 적는다).
+  - 뷰포트의 띠는 툴바 아래에 두고 강조색 바탕에 흰 글자다. 글이 넘치면 줄임표로 줄인다.
+  - 뷰포트가 기다리거나 실패한 까닭은 지금 있는 안내 글을 그대로 쓴다.
+- **명령.** Preview Hovered Node(Shift+Space)는 편집기 명령이다. Start·Stop Previewing Node는 Node Actions 묶음의 Enable Realtime Preview 앞에 둔다. 셋 다 문서를 바꾸지 않으므로 undo에 들지 않는다.
 
 ### 12.6 시험
 
@@ -252,7 +289,7 @@ UE 5.8의 viewport 툴바 오른쪽은 Camera, View Modes, Performance and Scala
 - **ME6b2**: 종류를 바꾸면 앞 액터가 사라지고 슬롯의 머티리얼이 옮겨 감, 같은 종류는 액터를 다시 씀, 끌어 놓기(메시, 여럿 가운데 첫 메시, 메시 아님, 놓은 뒤), `shownOn`이 용도에 더해지고 비우면 M과 같음, 같은 값이면 다시 읽히지 않음, 사본을 쓰기 전에 정한 값, 바꾸기 실패 뒤 다음 쓰기, Live Update를 끈 채 바꾸기. 창 둘이 저장한 슬롯이 서로를 지우지 않음. self-test는 슬롯을 끄고 켜 그림이 바뀌는지 보고, 빛을 돌리는 화면 `MaterialLightArrow.ppm`과 스킨 메시를 고른 `MaterialSkeletalMesh.ppm`을 남긴다.
 - **ME6c**: 창의 탭은 self-test가 본다. 처음에 닫혀 있고, 툴바 메뉴의 길로 Details 묶음 앞에 열리고, 닫으면 Details가 앞에 남는다. `MaterialPreviewScene.ppm`(탭), `MaterialPreviewSceneMenu.ppm`(펼친 프로필 메뉴), `MaterialPreviewNoPost.ppm`(후처리를 끈 그림 — 켠 그림과 달라야 한다)을 남긴다. 내용을 한 번만 만들고 창과 함께 놓는 것은 메시 창 시험이 같은 클래스로 본다(MeshEditor 13.9절). 나머지는 Strata 48.10절이다.
 - **ME6d**: 번역기 — 출력 타입마다의 색, 텍스처 객체·속성 집합·표면·shading model, 하위 그래프와 함수 호출, 다른 가지의 오류가 섞이지 않음, 없는 노드. 만들기 — 같은 그래프는 같은 묶음, 파라미터와 텍스처 연결, UI에 없는 값의 이유. 묶음 표 — 칸 둘의 합침, 한 칸만 바꾸기, 같은 묶음, 비우기. 편집기 — 바뀐 노드만 올림, 머티리얼을 기다림, 접기의 undo, 핀 수에 따른 자리, 새 노드의 첫 값. 뷰포트 — 켜고 끄기, 지운 노드, 도메인마다의 traits. self-test는 `MaterialNodePreviews.ppm`·`MaterialPreviewingNode.ppm`을 남긴다.
-- **ME6d2**: 바뀐 노드 고르기(속성, 연결, 자리, 지운 노드), 묶음을 나눠 올리는 순서와 여러 창의 같은 묶음, 텍스처의 새 판과 놓는 순서, 그려지지 않은 노드는 번역하지 않음, 앞 그림이 남는 동안, 문제가 풀린 노드, All Node Previews를 끈 때의 번역 수, 실시간일 때만 이어 그리기, 창을 닫은 뒤 렌더러에 남는 것이 없음, 파라미터 컬렉션과 큐브 텍스처의 까닭.
+- **ME6d2**: 바뀐 노드 고르기(속성, 연결, 자리, 지운 노드), 묶음을 나눠 올리는 순서와 여러 창의 같은 묶음, 텍스처의 새 판과 놓는 순서, 그려지지 않은 노드는 번역하지 않음, 앞 그림이 남는 동안, 문제가 풀린 노드, All Node Previews를 끈 때의 번역 수, 실시간일 때만 이어 그리기, 창을 닫은 뒤 렌더러에 남는 것이 없음, 파라미터 컬렉션과 큐브 텍스처의 까닭, 취소한 컴파일과 다시 하기, 실패한 셰이더가 고쳐짐, 보이던 그림의 셰이더가 틀려짐, 화면 밖의 노드.
 - **self-test**: 머티리얼을 쓰는 메시 창을 레벨 대신 연다(둘 다 적용한 머티리얼을 본다). 구는 바뀌고 큐브는 그대로인지, Apply 뒤 큐브가 바뀌는지, undo 뒤에도 적용한 모습이 남는지를 픽셀 수로 본다(Strata 50.6절). 창 검사는 Apply와 Live Update가 켜지고 꺼지는 때를 본다. `MaterialApply*.ppm`을 남기고 눈으로 본다.
 
 ### 12.7 알려진 차이
@@ -280,3 +317,4 @@ UE 5.8의 viewport 툴바 오른쪽은 Camera, View Modes, Performance and Scala
 | 7 | 2026-12-25 | ME6d 세부(12.5b절): MED32를 바꿔 노드 미리보기는 메모리에서 번역해 UI 머티리얼로 그림, MED42–MED48, 단계 ME6d1–ME6d4 |
 | 8 | 2026-12-25 | ME6d1 리뷰 반영과 ME6d2 착수: 볼 수 없는 노드의 진단, 묶음 칸별 판정, 노드 본문은 NodeGraph 11.4.17절, UI 렌더러의 셰이더 집합 교체 |
 | 9 | 2026-12-25 | ME6d2 구현: 노드 그림의 일 나눔과 순서, 프레임을 부르는 때, 명령 자리, 그릴 수 없는 노드의 까닭과 알려진 차이 |
+| 10 | 2026-12-25 | ME6d2 리뷰 반영: 렌더러의 형식, 취소·실패한 셰이더를 다시 컴파일하는 길, 화면에 보이는 노드만 번역, 메뉴 자리. ME6d3 세부: MED49–MED52 |

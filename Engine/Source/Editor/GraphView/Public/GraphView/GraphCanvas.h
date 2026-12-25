@@ -882,6 +882,8 @@ public:
     // 노드 Element 수와 찾기다(시험·진단).
     usize NodeElementCount() const noexcept;
     const GraphNodeElement* FindNodeElement(Guid node) const noexcept;
+    // 마지막 배치에서 node가 화면에 걸쳤는지다. 보이지 않는 노드의 일을 미룰 때 쓴다.
+    bool IsNodeInView(Guid node) const noexcept;
     // 그리기 순서 index번째 노드 Element다(그래프 노드 순서 — 범위 밖이면 null).
     const GraphNodeElement* NodeElementAt(usize index) const noexcept;
 

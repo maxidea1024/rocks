@@ -73,6 +73,9 @@ public:
         Delegate<uint64()> readRevision;
         // Material 객체다.
         ObjectHandle material{};
+        // 노드가 지금 캔버스에 보이는가다. 보이지 않는 노드는 보일 때 만든다. 없으면 한 번이라도
+        // 그린 노드를 모두 만든다.
+        Delegate<bool(Guid)> isInView;
         material::MaterialTranslationTarget target{};
         // 셰이더를 만들 형식이다(부르는 동안만 빌린다).
         StringView formatId;
@@ -151,10 +154,13 @@ private:
         bool isStale = true;
         // 그래프가 바뀔 때마다 다시 만드는 노드다.
         bool isLive = false;
+        // 다음 번역에서 실패했던 셰이더도 다시 컴파일한다.
+        bool retriesShaders = false;
         bool hasProblem = false;
         Text problem{};
         UniquePtr<Drawing> shown;
-        // 셰이더나 텍스처를 기다린다. 준비되면 shown을 바꾼다.
+        // 셰이더나 텍스처를 기다린다. 준비되면 shown을 바꾼다. 셰이더가 실패해도 쥐고 있어서,
+        // 셰이더 파일을 고쳐 다시 컴파일되면 그림이 나온다.
         UniquePtr<Drawing> pending;
     };
 
@@ -167,9 +173,10 @@ private:
     void NoteChanges() noexcept;
     Result<void> ReadChanges(bool dependenciesChanged) noexcept;
     void MarkAllStale() noexcept;
-    // 화면에 나온 낡은 노드를 몇 개 번역한다.
+    // 화면에 보이는 낡은 노드를 몇 개 번역한다.
     void TranslateStale() noexcept;
-    // 오류: 번역 입력을 모으지 못함.
+    // nodes를 앞에서부터 한 프레임의 몫만큼 번역한다. 남은 노드는 낡은 채로 둔다. 오류: 번역 입력을
+    // 모으지 못함.
     Result<void> Translate(Span<NodeState* const> nodes) noexcept;
     Result<void> TranslateNode(const MaterialTranslationPrepared& prepared,
                                const MaterialReferenceTables& references,
@@ -182,12 +189,19 @@ private:
     void Advance(NodeState& state) noexcept;
     // 텍스처나 시간 설정이 바뀐 그림의 브러시를 새로 만든다.
     void RemakeBrush(NodeState& state) noexcept;
+    // 셰이더를 다시 만들어 실패한 그림을 거둔다(pending으로 돌린다).
+    void NoteShaderResults() noexcept;
     // 그림을 거두고 까닭을 보인다.
     void Refuse(NodeState& state, Text&& problem) noexcept;
+    // Refuse와 같지만 pending은 남긴다.
+    void RefuseShaders(NodeState& state, Text&& problem) noexcept;
     Text ReadShaderProblem(const Drawing& drawing) const noexcept;
     MaterialNodeTextureState TextureStateOf(const Drawing& drawing) const noexcept;
     void DropDrawing(UniquePtr<Drawing>& drawing) noexcept;
-    static bool WasPainted(const NodeState& state) noexcept;
+    // 이은 텍스처를 잃었는가다.
+    bool LostTexture(const Drawing& drawing) const noexcept;
+    // 한 번이라도 그렸고 지금 화면에 있는가다.
+    bool IsShown(const NodeState& state) const noexcept;
 
     Allocator& allocator_;
     Args args_;
@@ -198,6 +212,8 @@ private:
     Array<NodeState> states_;
     // 마지막으로 본 문서 revision이다(0은 아직 보지 않았다).
     uint64 notedRevision_ = 0;
+    // 마지막으로 본 셰이더 결과의 순번이다.
+    uint64 notedResults_ = 0;
     uint64 translations_ = 0;
     bool isRealtime_ = false;
     bool showsAllChanges_ = true;

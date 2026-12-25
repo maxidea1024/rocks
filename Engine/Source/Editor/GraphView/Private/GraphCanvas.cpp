@@ -1347,6 +1347,21 @@ const GraphNodeElement* GraphCanvas::FindNodeElement(Guid node) const noexcept {
     return entry != nullptr ? entry->element.Get() : nullptr;
 }
 
+bool GraphCanvas::IsNodeInView(Guid node) const noexcept {
+    const GraphNodeElement* element = FindNodeElement(node);
+    if (element == nullptr || nodeLayer_.Get() == nullptr) {
+        return false;
+    }
+
+    for (const SharedPtr<ui::Element>& shown : nodeLayer_->VisibleNodes()) {
+        if (shown.Get() == element) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 const GraphVisualRegistry& GraphCanvas::Visuals() const noexcept {
     return visuals_.Get() != nullptr ? *visuals_ : defaultVisuals_;
 }

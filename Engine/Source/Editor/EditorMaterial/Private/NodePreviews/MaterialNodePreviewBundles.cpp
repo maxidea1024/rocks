@@ -37,6 +37,12 @@ Result<void> MaterialNodePreviewBundles::Add(const Bundle& bundle) noexcept {
 
     if (Entry* entry = Find(*bundle)) {
         ++entry->users;
+        if (StateOf(*bundle) == MaterialNodeShaderState::Stopped) {
+            entry->since = 0;
+        }
+
+        // 앞서 올리지 못한 묶음도 여기서 다시 올린다.
+        changed_ = changed_ || entry->since == 0;
         return Result<void>::Success();
     }
 
@@ -55,30 +61,48 @@ void MaterialNodePreviewBundles::Remove(const shader::DevelopmentMaterialBundle&
     }
 }
 
-MaterialNodeShaderState MaterialNodePreviewBundles::StateOf(
-    const shader::DevelopmentMaterialBundle& bundle) const noexcept {
-    const uint64 id = shader::MaterialShaderBundleId(bundle.shaderSetId);
-    if (isAdopted_.IsBound() && isAdopted_.Execute(id)) {
-        return MaterialNodeShaderState::Ready;
+void MaterialNodePreviewBundles::Retry(const shader::DevelopmentMaterialBundle& bundle) noexcept {
+    Entry* entry = Find(bundle);
+    if (entry == nullptr || StateOf(bundle) != MaterialNodeShaderState::Failed) {
+        return;
     }
 
-    // 결과를 먼저 읽는다. 그 사이 새 묶음이 올라오면 세대가 모자라 기다림으로 남는다.
-    const shader::DevelopmentMaterialResultsCurrent judged = table_.Results();
-    if (!judged.results ||
-        !table_.Current().IsJudged(bundle.formatId.View(), id, judged.generation)) {
+    entry->since = 0;
+    changed_ = true;
+}
+
+MaterialNodeShaderState MaterialNodePreviewBundles::StateOf(
+    const shader::DevelopmentMaterialBundle& bundle) const noexcept {
+    const Entry* entry = Find(bundle);
+    if (entry == nullptr || entry->since == 0) {
         return MaterialNodeShaderState::Waiting;
     }
 
-    return judged.results->FindFailure(bundle.formatId.View(), id) != nullptr
-               ? MaterialNodeShaderState::Failed
-               : MaterialNodeShaderState::Compiled;
+    // 렌더러가 가진 셰이더라도 다시 올린 뒤의 결과를 기다린다. 놓았다가 다시 쓴 묶음은 지금 컴파일
+    // 중인 라이브러리에 없을 수 있다.
+    const shader::DevelopmentMaterialResultsCurrent judged = table_.Results();
+    if (!judged.results || judged.generation < entry->since) {
+        return judged.finishedGeneration >= entry->since ? MaterialNodeShaderState::Stopped
+                                                         : MaterialNodeShaderState::Waiting;
+    }
+
+    const uint64 id = shader::MaterialShaderBundleId(bundle.shaderSetId);
+    if (judged.results->FindFailure(bundle.formatId.View(), id) != nullptr) {
+        return MaterialNodeShaderState::Failed;
+    }
+
+    return isAdopted_.IsBound() && isAdopted_.Execute(id) ? MaterialNodeShaderState::Ready
+                                                          : MaterialNodeShaderState::Compiled;
 }
 
 bool MaterialNodePreviewBundles::CanPublish() const noexcept {
-    return changed_ && table_.Results().generation >= table_.Generation();
+    // 취소한 다시 만들기도 끝난 것이다.
+    return changed_ && table_.Results().finishedGeneration >= table_.Generation();
 }
 
 void MaterialNodePreviewBundles::Publish() noexcept {
+    // 실패해도 프레임마다 다시 하지 않는다.
+    changed_ = false;
     if (auto published = PublishUsed(); !published) {
         if (!reported_) {
             reported_ = true;
@@ -92,7 +116,21 @@ void MaterialNodePreviewBundles::Publish() noexcept {
 
     reported_ = false;
     published_ = true;
+}
+
+void MaterialNodePreviewBundles::ReleaseUnused() noexcept {
+    for (const Entry& entry : entries_) {
+        if (entry.users != 0) {
+            return;
+        }
+    }
+
+    entries_.Clear();
     changed_ = false;
+    if (published_) {
+        published_ = false;
+        table_.Reset(shader::DevelopmentMaterialChannel::NodePreviews);
+    }
 }
 
 Result<void> MaterialNodePreviewBundles::PublishUsed() noexcept {
@@ -114,15 +152,18 @@ Result<void> MaterialNodePreviewBundles::PublishUsed() noexcept {
         }
     }
 
-    if (auto published = table_.Publish(Move(snapshot.Value()),
-                                        shader::DevelopmentMaterialChannel::NodePreviews);
-        !published) {
+    const auto published =
+        table_.Publish(Move(snapshot.Value()), shader::DevelopmentMaterialChannel::NodePreviews);
+    if (!published) {
         return Result<void>::Failure(published.Error());
     }
 
     for (usize index = entries_.Size(); index > 0; --index) {
-        if (entries_[index - 1].users == 0) {
+        Entry& entry = entries_[index - 1];
+        if (entry.users == 0) {
             (void)entries_.TryRemoveAtSwap(index - 1);
+        } else if (entry.since == 0) {
+            entry.since = published.Value();
         }
     }
 
@@ -131,7 +172,12 @@ Result<void> MaterialNodePreviewBundles::PublishUsed() noexcept {
 
 MaterialNodePreviewBundles::Entry*
 MaterialNodePreviewBundles::Find(const shader::DevelopmentMaterialBundle& bundle) noexcept {
-    for (Entry& entry : entries_) {
+    return const_cast<Entry*>(static_cast<const MaterialNodePreviewBundles*>(this)->Find(bundle));
+}
+
+const MaterialNodePreviewBundles::Entry*
+MaterialNodePreviewBundles::Find(const shader::DevelopmentMaterialBundle& bundle) const noexcept {
+    for (const Entry& entry : entries_) {
         if (IsSameNodeShader(*entry.bundle, bundle)) {
             return &entry;
         }

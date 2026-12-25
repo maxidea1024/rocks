@@ -17,7 +17,9 @@ enum class MaterialNodeShaderState : uint8 {
     Compiled,
     // 렌더러가 그릴 수 있다.
     Ready,
-    Failed
+    Failed,
+    // 컴파일을 취소했거나 끝내지 못했다. 같은 묶음을 다시 Add하면 다시 컴파일한다.
+    Stopped
 };
 
 // 열린 머티리얼 창들의 노드 그림 셰이더를 개발 묶음 표의 노드 미리보기 칸에 모아 올린다
@@ -47,6 +49,9 @@ public:
 
     // bundle을 쓴다. 같은 셰이더를 이미 쓰면 수만 는다. 오류: null InvalidArgument, 할당 실패.
     Result<void> Add(const Bundle& bundle) noexcept;
+    // 실패한 묶음을 다음에 다시 올려 컴파일하게 한다(UE Force Refresh). 그때까지는 Waiting이다.
+    // 실패하지 않았거나 Add하지 않은 묶음이면 무동작이다.
+    void Retry(const shader::DevelopmentMaterialBundle& bundle) noexcept;
     // Add 한 번을 되돌린다. 아무도 쓰지 않는 묶음은 다음에 올릴 때 빠진다(그때까지는 다시 쓰면 바로
     // 그릴 수 있다). Add하지 않은 묶음이면 무동작이다.
     void Remove(const shader::DevelopmentMaterialBundle& bundle) noexcept;
@@ -55,8 +60,10 @@ public:
 
     // 올릴 새 묶음이 있고, 앞에 올린 것(머티리얼 포함)의 컴파일이 모두 끝났는가다.
     bool CanPublish() const noexcept;
-    // 쓰는 묶음을 모두 올린다. 실패하면 Error를 한 번 남기고 다음에 다시 한다.
+    // 쓰는 묶음을 모두 올린다. 실패하면 Error를 한 번 남기고, 다음 Add가 다시 올리게 한다.
     void Publish() noexcept;
+    // 쓰는 묶음이 없으면 표에서 모두 뺀다(머티리얼 창이 모두 닫혔을 때).
+    void ReleaseUnused() noexcept;
 
     const shader::DevelopmentMaterialBundleTable& Table() const noexcept {
         return table_;
@@ -66,15 +73,19 @@ private:
     struct Entry {
         Bundle bundle;
         uint32 users = 0;
+        // 표에 올린 세대다. 0이면 아직 올리지 않았거나 다시 올려야 한다. 계속 올라 있으면 처음 올린
+        // 세대 그대로다.
+        uint64 since = 0;
     };
 
     Entry* Find(const shader::DevelopmentMaterialBundle& bundle) noexcept;
+    const Entry* Find(const shader::DevelopmentMaterialBundle& bundle) const noexcept;
     Result<void> PublishUsed() noexcept;
 
     shader::DevelopmentMaterialBundleTable& table_;
     IsAdopted isAdopted_;
     Array<Entry> entries_;
-    // 마지막으로 올린 뒤 새 묶음이 늘었다.
+    // 마지막으로 올린 뒤 새로 컴파일할 묶음이 생겼다.
     bool changed_ = false;
     bool published_ = false;
     bool reported_ = false;

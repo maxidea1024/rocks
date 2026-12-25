@@ -27,6 +27,7 @@
 #include <MaterialCook/MaterialTranslationPrepared.h>
 #include <MaterialRuntime/MaterialRuntime.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Clock.h>
 #include <UiCore/Rendering/UiMaterial.h>
 #include <UiFramework/Materials/MaterialBrush.h>
 
@@ -34,8 +35,11 @@ namespace rocks::editor {
 
 namespace {
 
-// 한 프레임에 번역하는 노드 수다. 큰 그래프를 열거나 고칠 때 편집기가 멈추지 않게 나눈다.
-constexpr usize NodeTranslationsPerFrame = 4;
+// 한 프레임에 적어도 이만큼은 번역하고, 시간이 남으면 더 한다. 큰 그래프를 열거나 고칠 때 편집기가
+// 멈추지 않게 나눈다.
+constexpr usize MinNodeTranslationsPerFrame = 4;
+constexpr uint64 NodeTranslationMilliseconds = 8;
+constexpr uint64 NodeTranslationMillisecondsPerSecond = 1000;
 // 컴파일한 셰이더로 바꾸게 하려고 이어 그리는 프레임 수의 상한이다. 렌더러가 새 셰이더를 받지
 // 못해도 끝없이 그리지 않는다.
 constexpr uint32 NodeShaderAdoptionFrames = 600;
@@ -47,6 +51,11 @@ constexpr TextLiteral NodePreviewNoOutputText =
     Loc("MaterialEditor.NodePreview.NoOutput", "The material has no Material Output node");
 constexpr TextLiteral NodePreviewTextureText =
     Loc("MaterialEditor.NodePreview.Texture", "A texture that this node uses could not be loaded");
+constexpr TextLiteral NodePreviewStoppedText =
+    Loc("MaterialEditor.NodePreview.Stopped",
+        "The shaders of this node were not compiled. Use Force Refresh Previews to try again.");
+constexpr TextLiteral NodePreviewNotAdoptedText = Loc(
+    "MaterialEditor.NodePreview.NotAdopted", "The renderer did not take the shaders of this node");
 
 } // namespace
 
@@ -65,6 +74,8 @@ struct MaterialNodePreviews::Drawing {
     uint32 adoptionFrames = 0;
     // 묶음 표에 올렸다.
     bool holdsBundle = false;
+    // 셰이더가 없어 까닭을 보이고 있다.
+    bool refused = false;
 };
 
 MaterialNodePreviews::MaterialNodePreviews(Allocator& allocator, Args&& args) noexcept
@@ -186,6 +197,7 @@ void MaterialNodePreviews::Update(bool canTranslate) noexcept {
         TranslateStale();
     }
 
+    NoteShaderResults();
     for (NodeState& state : states_) {
         if (brushesStale_) {
             RemakeBrush(state);
@@ -212,7 +224,8 @@ bool MaterialNodePreviews::NeedsFrames(bool canTranslate) const noexcept {
         return false;
     }
 
-    if (brushesStale_ || textures_.NeedsUpdate() || (canTranslate && IsGraphStale())) {
+    if (brushesStale_ || textures_.NeedsUpdate() || (canTranslate && IsGraphStale()) ||
+        args_.bundles.Table().ResultsRevision() != notedResults_) {
         return true;
     }
 
@@ -222,7 +235,7 @@ bool MaterialNodePreviews::NeedsFrames(bool canTranslate) const noexcept {
             continue;
         }
 
-        if ((canTranslate && state.isStale && picture->WasPainted()) ||
+        if ((canTranslate && state.isStale && IsShown(state)) ||
             (isRealtime_ && state.shown && picture->IsPainted())) {
             return true;
         }
@@ -231,14 +244,23 @@ bool MaterialNodePreviews::NeedsFrames(bool canTranslate) const noexcept {
             continue;
         }
 
-        const MaterialNodeShaderState shaders =
-            args_.bundles.StateOf(*state.pending->preview.bundle);
-        if (shaders == MaterialNodeShaderState::Failed ||
-            (shaders == MaterialNodeShaderState::Compiled &&
-             state.pending->adoptionFrames < NodeShaderAdoptionFrames) ||
-            (shaders == MaterialNodeShaderState::Ready &&
-             TextureStateOf(*state.pending) != MaterialNodeTextureState::Waiting)) {
-            return true;
+        switch (args_.bundles.StateOf(*state.pending->preview.bundle)) {
+        case MaterialNodeShaderState::Waiting:
+            break;
+        case MaterialNodeShaderState::Failed:
+        case MaterialNodeShaderState::Stopped:
+        case MaterialNodeShaderState::Compiled:
+            if (!state.pending->refused) {
+                return true;
+            }
+
+            break;
+        case MaterialNodeShaderState::Ready:
+            if (TextureStateOf(*state.pending) != MaterialNodeTextureState::Waiting) {
+                return true;
+            }
+
+            break;
         }
     }
 
@@ -247,6 +269,9 @@ bool MaterialNodePreviews::NeedsFrames(bool canTranslate) const noexcept {
 
 void MaterialNodePreviews::RefreshAll() noexcept {
     MarkAllStale();
+    for (NodeState& state : states_) {
+        state.retriesShaders = true;
+    }
 }
 
 void MaterialNodePreviews::SetRealtime(bool isRealtime) noexcept {
@@ -291,7 +316,7 @@ bool MaterialNodePreviews::IsSettled() const noexcept {
     }
 
     for (const NodeState& state : states_) {
-        if (WasPainted(state) && (state.isStale || state.pending)) {
+        if (IsShown(state) && (state.isStale || (state.pending && !state.pending->refused))) {
             return false;
         }
     }
@@ -313,9 +338,10 @@ MaterialNodePreviews::NodeState* MaterialNodePreviews::FindState(Guid node) noex
     return const_cast<NodeState*>(static_cast<const MaterialNodePreviews*>(this)->FindState(node));
 }
 
-bool MaterialNodePreviews::WasPainted(const NodeState& state) noexcept {
+bool MaterialNodePreviews::IsShown(const NodeState& state) const noexcept {
     const SharedPtr<MaterialNodePicture> picture = state.picture.Lock();
-    return picture && picture->WasPainted();
+    return picture && picture->WasPainted() &&
+           (!args_.isInView.IsBound() || args_.isInView.Execute(state.node));
 }
 
 void MaterialNodePreviews::DropGone() noexcept {
@@ -409,29 +435,24 @@ void MaterialNodePreviews::MarkAllStale() noexcept {
 }
 
 void MaterialNodePreviews::TranslateStale() noexcept {
-    NodeState* nodes[NodeTranslationsPerFrame] = {};
-    usize count = 0;
+    Array<NodeState*> nodes(allocator_);
     for (NodeState& state : states_) {
-        if (count == NodeTranslationsPerFrame) {
+        // 자리가 모자라면 모은 것만 한다.
+        if (state.isStale && IsShown(state) && !nodes.TryPushBack(&state)) {
             break;
-        }
-
-        if (state.isStale && WasPainted(state)) {
-            nodes[count++] = &state;
-            // 실패해도 같은 그래프를 프레임마다 다시 번역하지 않는다.
-            state.isStale = false;
         }
     }
 
-    if (count == 0) {
+    if (nodes.IsEmpty()) {
         return;
     }
 
-    const Span<NodeState* const> chosen(nodes, count);
-    if (auto translated = Translate(chosen); !translated) {
+    if (auto translated = Translate(nodes.View()); !translated) {
         Log::Warning(LogEditorMaterial, "The node previews could not be made ({Error})",
                      ErrorCodeName(translated.Error()));
-        for (NodeState* state : chosen) {
+        for (NodeState* state : nodes) {
+            // 실패해도 같은 그래프를 프레임마다 다시 번역하지 않는다.
+            state->isStale = false;
             Refuse(*state, Text(NodePreviewFailedText));
         }
     }
@@ -449,6 +470,7 @@ Result<void> MaterialNodePreviews::Translate(Span<NodeState* const> nodes) noexc
     EditorDependencyOpener opener(args_.packages, opens);
     const MaterialCookGatherContext gather{
         .registry = &registry, .access = args_.packages.Access(), .opener = &opener};
+    const uint64 started = platform::MonotonicTicks();
     // 머티리얼 읽기 borrow를 쥐므로 이 함수 안에서 끝낸다.
     MaterialTranslationPrepared prepared(allocator_);
     if (auto ready = prepared.Prepare(gather, args_.catalog, args_.material); !ready) {
@@ -461,6 +483,7 @@ Result<void> MaterialNodePreviews::Translate(Span<NodeState* const> nodes) noexc
 
     if (!HasMaterialOutput(prepared.Root()->graph, *names)) {
         for (NodeState* state : nodes) {
+            state->isStale = false;
             Refuse(*state, Text(NodePreviewNoOutputText));
         }
 
@@ -473,12 +496,24 @@ Result<void> MaterialNodePreviews::Translate(Span<NodeState* const> nodes) noexc
         return collected;
     }
 
-    for (NodeState* state : nodes) {
-        if (auto translated = TranslateNode(prepared, references, *state); !translated) {
+    // 준비가 오래 걸리는 그래프에서는 그만큼 더 번역한다. 준비를 되풀이하는 시간이 절반을 넘지
+    // 않는다.
+    const uint64 begun = platform::MonotonicTicks();
+    const uint64 share = platform::MonotonicTickFrequency() * NodeTranslationMilliseconds /
+                         NodeTranslationMillisecondsPerSecond;
+    const uint64 budget = begun - started > share ? begun - started : share;
+    for (usize index = 0; index < nodes.Size(); ++index) {
+        if (index >= MinNodeTranslationsPerFrame && platform::MonotonicTicks() - begun > budget) {
+            break;
+        }
+
+        NodeState& state = *nodes[index];
+        state.isStale = false;
+        if (auto translated = TranslateNode(prepared, references, state); !translated) {
             Log::Warning(LogEditorMaterial,
                          "The preview of the material node {Node} could not be made ({Error})",
-                         state->node, ErrorCodeName(translated.Error()));
-            Refuse(*state, Text(NodePreviewFailedText));
+                         state.node, ErrorCodeName(translated.Error()));
+            Refuse(state, Text(NodePreviewFailedText));
         }
     }
 
@@ -489,6 +524,8 @@ Result<void> MaterialNodePreviews::TranslateNode(const MaterialTranslationPrepar
                                                  const MaterialReferenceTables& references,
                                                  NodeState& state) noexcept {
     ++translations_;
+    const bool retriesShaders = state.retriesShaders;
+    state.retriesShaders = false;
     // 셰이더 묶음은 다른 스레드가 이 창보다 오래 쥘 수 있다.
     Allocator& lasting = MaterialNodePreviewAllocator();
     MaterialNodePreview preview(lasting);
@@ -512,6 +549,10 @@ Result<void> MaterialNodePreviews::TranslateNode(const MaterialTranslationPrepar
     auto drawing = MakeDrawing(Move(preview), references, prepared);
     if (!drawing) {
         return Result<void>::Failure(drawing.Error());
+    }
+
+    if (retriesShaders) {
+        args_.bundles.Retry(*drawing.Value()->preview.bundle);
     }
 
     DropDrawing(state.pending);
@@ -620,15 +661,29 @@ void MaterialNodePreviews::Advance(NodeState& state) noexcept {
     Drawing& pending = *state.pending;
     switch (args_.bundles.StateOf(*pending.preview.bundle)) {
     case MaterialNodeShaderState::Waiting:
+        // 다시 컴파일하면 까닭도 다시 읽는다.
+        pending.refused = false;
         return;
     case MaterialNodeShaderState::Failed:
-        Refuse(state, ReadShaderProblem(pending));
+        if (!pending.refused) {
+            RefuseShaders(state, ReadShaderProblem(pending));
+        }
+
+        return;
+    case MaterialNodeShaderState::Stopped:
+        if (!pending.refused) {
+            RefuseShaders(state, Text(NodePreviewStoppedText));
+        }
+
         return;
     case MaterialNodeShaderState::Compiled:
         // 렌더러는 프레임을 그릴 때 새 셰이더로 바꾼다.
         if (pending.adoptionFrames < NodeShaderAdoptionFrames) {
             ++pending.adoptionFrames;
+            pending.refused = false;
             picture->InvalidatePaint();
+        } else if (!pending.refused) {
+            RefuseShaders(state, Text(NodePreviewNotAdoptedText));
         }
 
         return;
@@ -664,9 +719,58 @@ void MaterialNodePreviews::Advance(NodeState& state) noexcept {
     DropDrawing(before);
 }
 
+void MaterialNodePreviews::NoteShaderResults() noexcept {
+    const uint64 revision = args_.bundles.Table().ResultsRevision();
+    if (revision == notedResults_) {
+        return;
+    }
+
+    notedResults_ = revision;
+    for (NodeState& state : states_) {
+        const SharedPtr<MaterialNodePicture> picture = state.picture.Lock();
+        if (!state.shown || !picture ||
+            args_.bundles.StateOf(*state.shown->preview.bundle) !=
+                MaterialNodeShaderState::Failed) {
+            continue;
+        }
+
+        // 고친 셰이더 파일이 틀렸다. 라이브러리에서 빠진 셰이더의 그림은 단색으로 보인다.
+        picture->Clear();
+        if (state.pending) {
+            DropDrawing(state.shown);
+            continue;
+        }
+
+        state.shown->brush.Reset();
+        state.shown->adoptionFrames = 0;
+        state.pending = Move(state.shown);
+    }
+}
+
+bool MaterialNodePreviews::LostTexture(const Drawing& drawing) const noexcept {
+    for (const AssetId& asset : drawing.textures) {
+        if (!asset.IsNull() && textures_.Find(asset) == ui::NoUiTexture) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void MaterialNodePreviews::RemakeBrush(NodeState& state) noexcept {
     const SharedPtr<MaterialNodePicture> picture = state.picture.Lock();
     if (!state.shown || !picture) {
+        return;
+    }
+
+    if (LostTexture(*state.shown)) {
+        if (state.pending) {
+            picture->Clear();
+            DropDrawing(state.shown);
+        } else {
+            Refuse(state, Text(NodePreviewTextureText));
+        }
+
         return;
     }
 
@@ -694,13 +798,21 @@ Text MaterialNodePreviews::ReadShaderProblem(const Drawing& drawing) const noexc
 }
 
 void MaterialNodePreviews::Refuse(NodeState& state, Text&& problem) noexcept {
+    RefuseShaders(state, Move(problem));
+    DropDrawing(state.pending);
+}
+
+void MaterialNodePreviews::RefuseShaders(NodeState& state, Text&& problem) noexcept {
     state.hasProblem = true;
     state.problem = Move(problem);
     if (const SharedPtr<MaterialNodePicture> picture = state.picture.Lock()) {
         picture->ShowProblem(state.problem);
     }
 
-    DropDrawing(state.pending);
+    if (state.pending) {
+        state.pending->refused = true;
+    }
+
     DropDrawing(state.shown);
 }
 

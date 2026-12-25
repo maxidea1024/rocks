@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-25, 개정 54. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-25, 개정 55. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -102,3 +102,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 52 | 2026-12-25 | ME6c 세부(12장 개정 6): Preview Scene Settings 탭과 프로필 메뉴(공용 부분은 Strata 48.10절) |
 | 53 | 2026-12-25 | ME6d 세부(12장 개정 7): 노드 미리보기는 메모리에서 번역해 노드 안에 UI 머티리얼로 그림(MED32를 바꿈). 뷰포트로 노드 보기, 값 툴팁 |
 | 54 | 2026-12-25 | ME6d2 구현(12장 개정 9): 노드 안 그림, Realtime Nodes·All Node Previews·Force Refresh Previews, 노드 메뉴의 실시간 표시 |
+| 55 | 2026-12-25 | ME6d3 세부(12장 개정 10): 뷰포트로 노드 보기의 단추·메뉴·띠와 쿠킹, ME6d2 리뷰 반영 |

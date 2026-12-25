@@ -346,19 +346,28 @@ void MaterialEditorRegistration::Tick() noexcept {
 }
 
 void MaterialEditorRegistration::PublishPreviewBundles() noexcept {
-    if (!previewBundles_ || !previewBundles_->CanPublish()) {
+    if (!previewBundles_) {
+        return;
+    }
+
+    bool isOpen = false;
+    bool isUpdating = false;
+    for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
+        const SharedPtr<MaterialEditorWindow> window = weak.Lock();
+        isOpen = isOpen || window;
+        isUpdating =
+            isUpdating || (window && window->Applying() && window->Applying()->IsUpdating());
+    }
+
+    if (!isOpen) {
+        previewBundles_->ReleaseUnused();
         return;
     }
 
     // 편집한 머티리얼이 먼저다. 그 셰이더가 표에 오른 뒤 함께 컴파일한다.
-    for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
-        const SharedPtr<MaterialEditorWindow> window = weak.Lock();
-        if (window && window->Applying() && window->Applying()->IsUpdating()) {
-            return;
-        }
+    if (!isUpdating && previewBundles_->CanPublish()) {
+        previewBundles_->Publish();
     }
-
-    previewBundles_->Publish();
 }
 
 MaterialNodePreviewBundles* MaterialEditorRegistration::EnsurePreviewBundles() noexcept {
@@ -716,12 +725,11 @@ Result<void> MaterialEditorRegistration::SyncReferences(const AssetPreSaveArgs& 
     return SyncMaterialReferences(gather, args.object, changed);
 }
 
-Optional<material::MaterialTranslationTarget>
-MaterialEditorRegistration::ReadTarget(ShellHostProfile* host, String& formatId) noexcept {
+void MaterialEditorRegistration::ReadTargets(ShellHostProfile* host, Targets& out) noexcept {
     if (host == nullptr) {
         Log::Info(LogEditorMaterial,
                   "The material editor has no host profile; materials are not checked");
-        return {};
+        return;
     }
 
     TargetProfile profile(allocator_);
@@ -729,24 +737,43 @@ MaterialEditorRegistration::ReadTarget(ShellHostProfile* host, String& formatId)
     uint32 renderPaths = 0;
     // 실패의 까닭은 읽는 쪽이 남긴다.
     if (!host->Read(profile, formats) || !host->ReadRenderPaths(renderPaths)) {
-        return {};
+        return;
     }
 
     const shader::ShaderFormatFacts* format = FindHostMaterialFormat(profile, formats.View());
     if (format == nullptr) {
         Log::Error(LogEditorMaterial, "The target profile has no known shader format; materials "
                                       "are not checked");
-        return {};
+    } else {
+        out.material = MakeMaterialCookTarget(material::MaterialQualityLevel::None, *format,
+                                              profile.shaderSettings, renderPaths);
     }
 
-    // 이름이 없으면 노드 그림만 없다.
-    if (auto named = formatId.TryAssign(format->FormatId()); !named) {
+    if (shaders_ == nullptr) {
+        return;
+    }
+
+    // 개발 셰이더 공급자는 렌더러가 쓰는 형식만 컴파일한다. 프로필의 첫 형식과 다를 수
+    // 있다(D3D11이나 Vulkan으로 켠 에디터).
+    char used[shader::MaxShaderFormatIdBytes] = {};
+    shaders_->ProjectBundles().CopyFormatId(used);
+    const shader::ShaderFormatFacts* drawn = FindMaterialCookFormat(formats.View(), used);
+    if (drawn == nullptr) {
+        Log::Warning(LogEditorMaterial,
+                     "The renderer's shader format '{Format}' is not known; the material nodes "
+                     "show no previews",
+                     StringView(used));
+        return;
+    }
+
+    if (auto named = out.nodeFormatId.TryAssign(drawn->FormatId()); !named) {
         Log::Error(LogEditorMaterial, "The shader format could not be named ({Error})",
                    ErrorCodeName(named.Error()));
+        return;
     }
 
-    return MakeMaterialCookTarget(material::MaterialQualityLevel::None, *format,
-                                  profile.shaderSettings, renderPaths);
+    out.nodes = MakeMaterialCookTarget(material::MaterialQualityLevel::None, *drawn,
+                                       profile.shaderSettings, renderPaths);
 }
 
 Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
@@ -769,9 +796,8 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         return Result<AssetEditorContent>::Failure(window.Error());
     }
 
-    String formatId(allocator_);
-    const Optional<material::MaterialTranslationTarget> target =
-        ReadTarget(args.hostProfile, formatId);
+    Targets targets{.nodeFormatId = String(allocator_)};
+    ReadTargets(args.hostProfile, targets);
     const MaterialEditorWindowArgs windowArgs{
         .editor = &args,
         .commandSet = commandSet_,
@@ -779,8 +805,9 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         .registry = &catalog_->MutableRegistry(),
         .nodes = &catalog_->Catalog(),
         .catalog = catalog_.Get(),
-        .target = target,
-        .formatId = formatId.View(),
+        .target = targets.material,
+        .nodeTarget = targets.nodes,
+        .nodeFormatId = targets.nodeFormatId.View(),
         .previewBundles = EnsurePreviewBundles(),
         .visuals = visuals_,
         .generic = commands_ != nullptr ? commands_->FindSet(GenericCommandSetName) : nullptr,

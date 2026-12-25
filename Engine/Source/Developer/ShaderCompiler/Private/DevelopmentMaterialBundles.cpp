@@ -230,12 +230,21 @@ DevelopmentMaterialBundleTable::PublishResults(SharedPtr<const DevelopmentMateri
     released = Move(results_);
     results_ = Move(results);
     resultsGeneration_ = generation;
+    finishedGeneration_ = generation > finishedGeneration_ ? generation : finishedGeneration_;
     return Result<uint64>::Success(++resultsRevision_);
+}
+
+void DevelopmentMaterialBundleTable::NoteStopped(uint64 generation) noexcept {
+    platform::LockGuard lock(gate_);
+    finishedGeneration_ = generation > finishedGeneration_ ? generation : finishedGeneration_;
 }
 
 DevelopmentMaterialResultsCurrent DevelopmentMaterialBundleTable::Results() const noexcept {
     platform::LockGuard lock(gate_);
-    return {.results = results_, .revision = resultsRevision_, .generation = resultsGeneration_};
+    return {.results = results_,
+            .revision = resultsRevision_,
+            .generation = resultsGeneration_,
+            .finishedGeneration = finishedGeneration_};
 }
 
 uint64 DevelopmentMaterialBundleTable::ResultsRevision() const noexcept {
@@ -249,6 +258,7 @@ void DevelopmentMaterialBundleTable::ResetResults() noexcept {
     released = Move(results_);
     results_ = nullptr;
     resultsGeneration_ = 0;
+    finishedGeneration_ = 0;
     ++resultsRevision_;
 }
 

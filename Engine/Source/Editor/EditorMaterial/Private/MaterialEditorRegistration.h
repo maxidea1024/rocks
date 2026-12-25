@@ -126,9 +126,17 @@ private:
     // 셸 프레임마다 열린 창을 갱신한다(Docs/Design/MaterialEditor 11.2절 MES2).
     void Tick() noexcept;
     bool NeedsFrames() const noexcept;
-    // 진단이 쓸 번역 대상과 그 셰이더 형식을 읽는다(11.2절 MES1). 읽지 못하면 비었다(Error 로그).
-    Optional<material::MaterialTranslationTarget> ReadTarget(ShellHostProfile* host,
-                                                             String& formatId) noexcept;
+    // 창의 번역 대상이다.
+    struct Targets {
+        // 진단이 쓴다(호스트 프로필의 첫 형식 — 11.2절 MES1).
+        Optional<material::MaterialTranslationTarget> material{};
+        // 노드 그림이 쓴다. 지금 그리는 렌더러의 형식이다(12.5b절 MED44).
+        Optional<material::MaterialTranslationTarget> nodes{};
+        String nodeFormatId;
+    };
+
+    // 읽지 못한 대상은 비었다(까닭은 로그).
+    void ReadTargets(ShellHostProfile* host, Targets& out) noexcept;
     // 노드 그림의 셰이더를 맡길 곳이다. 첫 창에서 만든다. 실행 중 컴파일할 수 없으면 null이다.
     MaterialNodePreviewBundles* EnsurePreviewBundles() noexcept;
     // 새로 필요한 노드 그림의 셰이더를 컴파일하게 한다.

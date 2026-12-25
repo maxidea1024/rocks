@@ -546,6 +546,44 @@ struct DevelopmentShaderProvider::State {
                    : nullptr;
     }
 
+    // 노드 그림만 쓰는 묶음의 진단을 list에서 뺀다. 그 까닭은 노드가 보인다(MED44). dropped의
+    // 진단은 모두 list에 있고, 엔진 셰이더가 실패하지 않았으면 list에는 dropped의 것만 있다.
+    static void KeepMaterialDiagnostics(const DevelopmentMaterialBundleCurrent& current,
+                                        StringView formatId,
+                                        const Array<ShaderDroppedBundle>& dropped,
+                                        Array<ShaderDiagnostic>& list) noexcept {
+        const auto isMaterial = [&](const ShaderDiagnostic& diagnostic) noexcept {
+            for (const ShaderDroppedBundle& drop : dropped) {
+                if (!IsMaterialBundle(current, formatId, drop.bundleId)) {
+                    continue;
+                }
+
+                for (const ShaderDiagnostic& own : drop.diagnostics) {
+                    if (own.line == diagnostic.line && own.column == diagnostic.column &&
+                        own.virtualPath.View() == diagnostic.virtualPath.View() &&
+                        own.message.View() == diagnostic.message.View()) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        };
+        for (usize index = list.Size(); index > 0; --index) {
+            if (!isMaterial(list[index - 1])) {
+                (void)list.TryRemoveAt(index - 1);
+            }
+        }
+    }
+
+    // 준비한 머티리얼의 묶음인가다(아니면 노드 그림만 쓴다).
+    static bool IsMaterialBundle(const DevelopmentMaterialBundleCurrent& current,
+                                 StringView formatId, uint64 bundleId) noexcept {
+        const auto& materials =
+            current.channels[static_cast<usize>(DevelopmentMaterialChannel::Materials)];
+        return materials && materials->Contains(formatId, bundleId);
+    }
+
     // 진단을 편집기에서 눌러 이동하는 꼴로 남긴다(SSD72 — 디스크 경로가 없으면 가상 경로).
     void LogDiagnostics(const Array<ShaderDiagnostic>& list) noexcept {
         String disk(allocator);
@@ -787,6 +825,7 @@ struct DevelopmentShaderProvider::State {
                 if (!added || !added.Value()->TryAssign(format.View())) {
                     Log::Error(LogDevelopmentShaderProvider,
                                "Material shaders were not rebuilt (out of memory)");
+                    bundleTable->NoteStopped(current.generation);
                     return;
                 }
             }
@@ -851,6 +890,10 @@ struct DevelopmentShaderProvider::State {
                 ++notice.changedFormats;
             }
 
+            if (report.outcome != ShaderReloadOutcome::Failed) {
+                KeepMaterialDiagnostics(current, format.View(), report.dropped, report.diagnostics);
+            }
+
             if (!report.diagnostics.IsEmpty()) {
                 LogDiagnostics(report.diagnostics);
                 if (notice.path[0] == '\0' && notice.message[0] == '\0') {
@@ -876,9 +919,7 @@ struct DevelopmentShaderProvider::State {
 
             for (ShaderDroppedBundle& drop : report.dropped) {
                 ++dropped;
-                const auto& materials =
-                    current.channels[static_cast<usize>(DevelopmentMaterialChannel::Materials)];
-                if (!materials || !materials->Contains(format.View(), drop.bundleId)) {
+                if (!IsMaterialBundle(current, format.View(), drop.bundleId)) {
                     // 노드 그림만 쓰는 묶음이다. 레벨의 머티리얼은 그대로이고, 까닭은 그 노드가
                     // 보인다.
                     Log::Info(LogDevelopmentShaderProvider,
@@ -938,6 +979,8 @@ struct DevelopmentShaderProvider::State {
             (void)bundleTable->PublishResults(
                 SharedPtr<const DevelopmentMaterialResults>(results.Value()), current.generation);
             resultsPublished = true;
+        } else {
+            bundleTable->NoteStopped(current.generation);
         }
 
         notice.elapsedMilliseconds =

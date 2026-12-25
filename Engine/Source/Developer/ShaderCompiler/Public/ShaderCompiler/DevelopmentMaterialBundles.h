@@ -155,6 +155,10 @@ struct DevelopmentMaterialResultsCurrent {
     uint64 revision = 0;
     // 다시 만든 묶음 snapshot의 세대다. 그 snapshot에 있고 실패에 없는 묶음은 컴파일됐다.
     uint64 generation = 0;
+    // 다시 만들기를 마지막으로 끝낸 세대다(generation보다 작지 않다). 취소했거나 다 알지 못해
+    // results를 바꾸지 않은 것도 센다: generation과 이 값 사이에 올린 묶음은 다음에 다시 올릴
+    // 때까지 컴파일되지 않는다.
+    uint64 finishedGeneration = 0;
 };
 
 class ROCKS_SHADERCOMPILER_API DevelopmentMaterialBundleTable final {
@@ -183,7 +187,11 @@ public:
     Result<uint64> PublishResults(SharedPtr<const DevelopmentMaterialResults> results,
                                   uint64 generation) noexcept;
 
-    // 마지막 다시 만들기의 결과다. 취소한 다시 만들기는 바꾸지 않는다.
+    // generation 세대의 다시 만들기가 결과 없이 끝났다(취소, 실패). 결과와 순번은 그대로다.
+    // 공급자가 부른다.
+    void NoteStopped(uint64 generation) noexcept;
+
+    // 마지막 다시 만들기의 결과다. 취소한 다시 만들기는 finishedGeneration만 바꾼다.
     DevelopmentMaterialResultsCurrent Results() const noexcept;
 
     // Results의 순번만 읽는다(프레임마다 바뀜을 볼 때).
@@ -208,6 +216,7 @@ private:
     SharedPtr<const DevelopmentMaterialResults> results_;
     uint64 resultsRevision_ = 0;
     uint64 resultsGeneration_ = 0;
+    uint64 finishedGeneration_ = 0;
 };
 
 // 프로세스 표 하나다(ShaderCompiler 모듈 소유 — 머티리얼 쪽이 올리고 공급자가 읽는다).

@@ -57,7 +57,7 @@ void AddRealtimePreviewEntry(const WeakPtr<GraphCanvas>& weak,
                              ui::MenuBuilder& menu) noexcept {
     const SharedPtr<GraphCanvas> canvas = weak.Lock();
     if (!canvas || context.kind != GraphContextMenuKind::Node ||
-        !(context.section == GraphContextMenuSections::NodeActions)) {
+        !(context.section == GraphContextMenuSections::NodeActionsStart)) {
         return;
     }
 
@@ -90,7 +90,7 @@ Result<void>
 MaterialEditorWindow::BuildNodePreviews(const MaterialEditorWindowArgs& args) noexcept {
     const AssetEditorPreviewArgs& preview = args.editor->preview;
     if (preview.renderer == nullptr || preview.textures == nullptr || args.catalog == nullptr ||
-        !args.target || args.previewBundles == nullptr || args.formatId.IsEmpty()) {
+        !args.nodeTarget || args.previewBundles == nullptr || args.nodeFormatId.IsEmpty()) {
         Log::Info(LogEditorMaterial,
                   "The nodes of the material {Asset} show no previews: this run cannot compile or "
                   "draw them",
@@ -111,8 +111,13 @@ MaterialEditorWindow::BuildNodePreviews(const MaterialEditorWindowArgs& args) no
             .readRevision = Delegate<uint64()>::CreateLambda(
                 [document = document_]() noexcept { return document->Revision(); }),
             .material = material_,
-            .target = *args.target,
-            .formatId = args.formatId,
+            .isInView = Delegate<bool(Guid)>::CreateLambda(
+                [weak = WeakPtr<GraphCanvas>(canvas_)](Guid node) noexcept {
+                    const SharedPtr<GraphCanvas> canvas = weak.Lock();
+                    return canvas && canvas->IsNodeInView(node);
+                }),
+            .target = *args.nodeTarget,
+            .formatId = args.nodeFormatId,
             .renderer = *preview.renderer,
             .shaper = args.editor->details.shaper,
             .bundles = *args.previewBundles,

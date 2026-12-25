@@ -171,6 +171,8 @@ struct PictureBench {
                 .readRevision =
                     Delegate<uint64()>::CreateLambda([this]() noexcept { return revision; }),
                 .material = material,
+                .isInView = Delegate<bool(Guid)>::CreateLambda(
+                    [this](Guid node) noexcept { return !(node == outside); }),
                 .formatId = PictureFormat,
                 .renderer = renderer,
                 .shaper = SharedPtr<ui::TextShaper>(shaper.Value()),
@@ -293,6 +295,8 @@ struct PictureBench {
     Array<SharedPtr<ui::Element>> shown{nodes.env.allocator};
     ObjectHandle material{};
     uint64 revision = 1;
+    // 화면 밖에 있는 노드다.
+    Guid outside{};
     // 렌더러가 새 셰이더로 바꾸었는가다.
     bool adopted = false;
     bool ok = false;
@@ -417,6 +421,58 @@ TEST(MaterialNodePreviewBundles_PublishesInBatches) {
     }
 
     CHECK(count() == 0);
+}
+
+// 취소한 컴파일은 기다림을 끝낸다. 멈춘 묶음은 다시 쓰면, 실패한 묶음은 Retry하면 다시 오른다.
+// 놓아서 빠졌다가 다시 쓴 묶음은 렌더러가 옛 셰이더를 가지고 있어도 새 결과를 기다린다.
+TEST(MaterialNodePreviewBundles_TriesAgain) {
+    SystemAllocator allocator;
+    shader::DevelopmentMaterialBundleTable table;
+    MaterialNodePreviewBundles bundles(
+        allocator, table,
+        MaterialNodePreviewBundles::IsAdopted::CreateLambda([](uint64) noexcept { return true; }));
+    const auto first = MakeBundle(allocator, 1);
+    const auto second = MakeBundle(allocator, 2);
+    REQUIRE(first && second && bundles.Add(first));
+    bundles.Publish();
+    CHECK(bundles.StateOf(*first) == MaterialNodeShaderState::Waiting);
+    table.NoteStopped(table.Generation());
+    CHECK(bundles.StateOf(*first) == MaterialNodeShaderState::Stopped && !bundles.CanPublish());
+    REQUIRE(bundles.Add(first));
+    CHECK(bundles.StateOf(*first) == MaterialNodeShaderState::Waiting && bundles.CanPublish());
+    bundles.Publish();
+    REQUIRE(FinishShaders(allocator, table, BundleId(first)));
+    CHECK(bundles.StateOf(*first) == MaterialNodeShaderState::Failed);
+
+    // 다시 쓰기만 하면 실패는 그대로다.
+    REQUIRE(bundles.Add(first));
+    CHECK(!bundles.CanPublish());
+    bundles.Retry(*first);
+    CHECK(bundles.StateOf(*first) == MaterialNodeShaderState::Waiting && bundles.CanPublish());
+    bundles.Publish();
+    REQUIRE(FinishShaders(allocator, table));
+    CHECK(bundles.StateOf(*first) == MaterialNodeShaderState::Ready);
+    bundles.Retry(*first);
+    CHECK(!bundles.CanPublish());
+
+    for (int32 index = 0; index < 3; ++index) {
+        bundles.Remove(*first);
+    }
+
+    REQUIRE(bundles.Add(second));
+    bundles.Publish();
+    REQUIRE(FinishShaders(allocator, table) && bundles.Add(first));
+    CHECK(bundles.StateOf(*first) == MaterialNodeShaderState::Waiting && bundles.CanPublish());
+    bundles.Publish();
+    REQUIRE(FinishShaders(allocator, table));
+    CHECK(bundles.StateOf(*first) == MaterialNodeShaderState::Ready);
+
+    bundles.ReleaseUnused();
+    CHECK(table.Current().snapshot);
+    bundles.Remove(*first);
+    bundles.Remove(*second);
+    bundles.ReleaseUnused();
+    CHECK(!table.Current().snapshot);
 }
 
 // 텍스처 하나를 둘이 나눠 쓰고, 새 판이 오면 새 id로 바뀐 뒤 앞 id를 놓는다.
@@ -548,11 +604,63 @@ TEST(MaterialNodePreviews_ShowsProblems) {
     previews.Update(true);
     CHECK(broken->HasProblem() && previews.IsSettled());
 
+    CHECK(!previews.NeedsFrames(true));
+
     previews.RefreshAll();
     CHECK(previews.NeedsFrames(true));
     REQUIRE(bench.Finish());
     CHECK(broken->HasBrush() && !broken->HasProblem());
     CHECK(!broken->HasToolTip());
+
+    // 셰이더 파일이 틀리면 보이던 그림도 까닭으로 바뀌고, 고치면 번역하지 않고 돌아온다.
+    const uint64 translations = previews.TranslationCount();
+    REQUIRE(FinishShaders(bench.nodes.env.allocator, bench.table, id));
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(broken->HasProblem() && !broken->HasBrush() && bench.renderer.LiveMaterials() == 0);
+    REQUIRE(FinishShaders(bench.nodes.env.allocator, bench.table));
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(broken->HasBrush() && previews.TranslationCount() == translations);
+}
+
+// 컴파일을 취소하면 까닭을 보이고, Force Refresh가 다시 컴파일한다.
+TEST(MaterialNodePreviews_RecoversFromCancel) {
+    PictureBench bench;
+    REQUIRE(bench.ok);
+    MaterialNodePreviews& previews = *bench.previews;
+    REQUIRE(bench.Add(PictureConstant, "Material.Constant"));
+    const SharedPtr<MaterialNodePicture> picture = bench.Show(PictureConstant);
+    REQUIRE(picture);
+    previews.Update(true);
+    previews.PublishShaders();
+    bench.table.NoteStopped(bench.table.Generation());
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(picture->HasProblem() && previews.IsSettled() && !previews.NeedsFrames(true));
+
+    previews.RefreshAll();
+    REQUIRE(bench.Finish());
+    CHECK(picture->HasBrush() && !picture->HasProblem());
+}
+
+// 화면 밖의 노드는 다시 보일 때 만든다.
+TEST(MaterialNodePreviews_WaitsUntilInView) {
+    PictureBench bench;
+    REQUIRE(bench.ok);
+    MaterialNodePreviews& previews = *bench.previews;
+    REQUIRE(bench.Add(PictureConstant, "Material.Constant") &&
+            bench.Add(PictureOther, "Material.Constant"));
+    REQUIRE(bench.Show(PictureConstant) && bench.Show(PictureOther));
+    bench.outside = PictureOther;
+    REQUIRE(bench.Finish());
+    CHECK(previews.TranslationCount() == 1 && previews.IsSettled());
+    CHECK(!previews.NeedsFrames(true) && !previews.FindPicture(PictureOther)->HasBrush());
+
+    bench.outside = {};
+    CHECK(previews.NeedsFrames(true));
+    REQUIRE(bench.Finish());
+    CHECK(previews.TranslationCount() == 2 && previews.FindPicture(PictureOther)->HasBrush());
 }
 
 // All Node Previews를 끄면 바뀐 노드와 실시간으로 정한 노드만 다시 만들고, 켜면 모두 만든다.
@@ -666,8 +774,9 @@ TEST(MaterialNodePreviews_PicksNodes) {
         node.type = bench.nodes.Intern(type);
         return bench.previews->HasBody(node);
     };
-    CHECK(has("Material.Constant") && has("Material.TextureSample") &&
-          has("Material.FunctionCall"));
+    CHECK(has("Material.Constant") && has("Material.TextureSample") && has("Material.CustomHlsl"));
+    // UE처럼 함수 호출에는 그림이 없다.
+    CHECK(!has("Material.FunctionCall"));
     CHECK(!has(rocks::material::MaterialOutputNodeTypeName) && !has("Material.Unknown"));
 }
 

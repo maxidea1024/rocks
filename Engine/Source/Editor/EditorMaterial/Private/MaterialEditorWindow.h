@@ -90,9 +90,10 @@ struct MaterialEditorWindowArgs {
     // 진단하지 못한다고 알린다.
     const MaterialCookCatalog* catalog = nullptr;
     Optional<material::MaterialTranslationTarget> target{};
-    // 노드 그림의 셰이더를 만들 형식(부르는 동안만 빌린다)과 컴파일을 맡길 곳이다. 하나라도 없으면
-    // 노드에 그림이 없다(12.5b절).
-    StringView formatId{};
+    // 노드 그림의 번역 대상, 셰이더를 만들 형식(렌더러의 것 — 부르는 동안만 빌린다)과 컴파일을 맡길
+    // 곳이다. 하나라도 없으면 노드에 그림이 없다(12.5b절).
+    Optional<material::MaterialTranslationTarget> nodeTarget{};
+    StringView nodeFormatId{};
     MaterialNodePreviewBundles* previewBundles = nullptr;
     // 캔버스 그래프 색 테이블이다(ME1c2b 세부 5 — 없으면 Build InvalidArgument).
     SharedPtr<const GraphVisualRegistry> visuals;

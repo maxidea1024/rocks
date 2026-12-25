@@ -445,6 +445,7 @@ Result<void> GraphCanvas::BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept {
 
     const bool editable = model_.Get() != nullptr && !model_->IsReadOnly();
     menu.BeginSection(Text(ContextNodeActionsHeading));
+    ExtendContextMenu(menu, GraphContextMenuSections::NodeActionsStart);
     if (editable) {
         menu.AddEntry(Text(ContextBreakNodeLinks),
                       {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
