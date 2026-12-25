@@ -198,6 +198,24 @@ Result<void> BendClothRoundShapes(const SplineMeshCurve& curve, const SimpleColl
     return out.cylinders.TryAppend(source.cylinders.View());
 }
 
+// 휜 원소의 값이 모두 유한한지다. 아주 큰 스플라인 값은 휘면서 넘칠 수 있고, 그런 형상 하나가 body
+// 전체를 못 만들게 한다.
+bool IsFiniteBentElement(const BodyShapeElement& element) noexcept {
+    if (element.convex) {
+        for (const Vec3d& point : element.convex->points) {
+            if (!component_checks::FiniteVector(point)) {
+                return false;
+            }
+        }
+    }
+
+    const Quatd& rotation = element.rotation;
+    return component_checks::FiniteVector(element.center) && math::IsFinite(rotation.x) &&
+           math::IsFinite(rotation.y) && math::IsFinite(rotation.z) && math::IsFinite(rotation.w) &&
+           math::IsFinite(element.radius) && math::IsFinite(element.radius1) &&
+           math::IsFinite(element.halfHeight);
+}
+
 } // namespace
 
 Result<void> BendCollisionElements(const SplineMeshCurve& curve,
@@ -256,6 +274,11 @@ Result<void> BendCollisionElements(const SplineMeshCurve& curve,
             bent.contributeToMass = element.contributeToMass;
             break;
         }
+        }
+
+        if (!IsFiniteBentElement(bent)) {
+            ++skipped;
+            continue;
         }
 
         // 용량을 앞에서 잡았으므로 실패하지 않는다.

@@ -486,3 +486,6 @@
   - `terrain-grass`는 레벨을 저장하는 동안 만든 map도 만든 수에 넣고, 일부만 만들었으면 만든 수를 함께 쓴다.
   - 시험: `TerrainEditor_GrassBuildCountsOnlyOutdatedAfterCancel`, `_GrassBuildRebuildsAll`, `_GrassBuildSuspends`, `_GrassServiceMarksClearedMaps`, `_GrassServiceSuspendsProgress`, `TerrainBuildMenu_*` 둘과 툴팁 문구, `TerrainGrassCommand_*` 셋, `EditorWorldServices_SuspendsOnce`, `Terrain_GrassWaitsForTheTypeAsset`에 닫힌 종류와 지운 종류.
   - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.
+- 개정 238(2026-12-25): 쿠킹한 충돌 행의 판 2(9.7.4절).
+  - 물리 형상의 byte(형식, 해시, 슬롯, 내용)를 휘는 메시의 충돌 행과 같은 함수 `CookedShapeBytes`로 쓰고 읽는다(엔진 런타임 46.6절). 앞의 배치에는 슬롯 테이블이 없었다. 판이 행 너겟 키에 들어 있어 앞서 구운 행을 다시 쓰지 않는다.
+  - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.

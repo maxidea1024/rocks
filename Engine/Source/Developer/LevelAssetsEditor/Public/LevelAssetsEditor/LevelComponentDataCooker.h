@@ -3,6 +3,7 @@
 #include <AssetCooker/CookProcessor.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <LevelAssetsEditor/LevelComponentCookInput.h>
 #include <Meta/TypeSchema.h>
 
@@ -84,6 +85,18 @@ public:
     // 뒤에 진단을 비운다(성공 경로의 진단은 남지 않는다).
     virtual Result<void> CookComponent(CookContext& context, const LevelComponentCookInput& input,
                                        Array<uint8>& out) const noexcept = 0;
+
+    // 행 하나의 쿠킹 byte를 정한 뒤 한 번 불린다. 새로 구웠든 행 너겟에 있던 것이든 같다. byte가
+    // 비면 부르지 않는다. 쿠킹은 됐지만 사용자가 알아야 할 것(빠진 형상 등)을 bytes에서 읽어
+    // context.warnings에 둔다. CookComponent에서 알리면 너겟이 적중한 쿠킹은 조용하다. 기본은 하는
+    // 것이 없다. 오류는 그 행 쿠킹 실패다.
+    virtual Result<void> ReportCooked(CookContext& context, const LevelComponentCookInput& input,
+                                      Span<const uint8> bytes) const noexcept {
+        (void)context;
+        (void)input;
+        (void)bytes;
+        return Result<void>::Success();
+    }
 };
 
 // 노드 형 하나와 그 쿠커다(LevelCookProcessor가 TypeId 순으로 든다). cooker는 처리기보다 오래

@@ -104,6 +104,22 @@ TEST(SplineMesh_BendsRoundElements) {
     CHECK(fabs(bent[2].halfHeight - 16.0) < 1.0e-9);
 }
 
+// 휜 값이 유한하지 않은 원소는 빼고 센다. 유한한 원소는 남는다.
+TEST(SplineMesh_SkipsOverflowingElements) {
+    SystemAllocator allocator;
+    Array<BodyShapeElement> source(allocator);
+    REQUIRE(source.TryPushBack(BodyShapeElement::Sphere(100.0)) &&
+            source.TryPushBack(BodyShapeElement::Sphere(0.5)) &&
+            source.TryPushBack(BodyShapeElement::Box(Vec3d(10.0, 100.0, 10.0))));
+    SplineMeshParams params;
+    params.startScale = params.endScale = Vec2d(1.0e307, 1.0);
+    Array<BodyShapeElement> bent(allocator);
+    usize skipped = 0;
+    REQUIRE(BendCollisionElements(SlabCurve(params), source.View(), true, bent, skipped));
+    REQUIRE(bent.Size() == 1u && skipped == 2u);
+    CHECK(bent[0].kind == BodyGeometryKind::Sphere && math::IsFinite(bent[0].radius));
+}
+
 // 상자와 원기둥은 꼭짓점의 convex가 되고 convex는 점마다 휜다. 차례와 원소 값은 그대로다. 껍질을
 // 만들지 않는 구성에서는 빼고 센다.
 TEST(SplineMesh_BendsHullElements) {

@@ -175,6 +175,7 @@ TEST(SplineMesh_CookedRowBytes) {
     BodyShapeElement refused;
     refused.kind = BodyGeometryKind::Convex;
     REQUIRE(row.elements.TryPushBack(refused));
+    row.skippedElements = 3;
     Array<uint8> bytes(allocator);
     REQUIRE(row.TryWrite(bytes));
 
@@ -195,6 +196,7 @@ TEST(SplineMesh_CookedRowBytes) {
     CHECK(copy.elements[2].kind == BodyGeometryKind::Convex && !copy.elements[2].cooked);
     REQUIRE(copy.triangles);
     CHECK(copy.triangles->hash == row.triangles->hash);
+    CHECK(!copy.hasRefusedTriangles && copy.skippedElements == 3u);
 
     const usize sizes[] = {0, 3, 8, 40, bytes.Size() / 2, bytes.Size() - 1};
     for (const usize size : sizes) {
@@ -215,6 +217,55 @@ TEST(SplineMesh_CookedRowBytes) {
     REQUIRE(wrong.elements.TryPushBack(BodyShapeElement::Box(Vec3d(1.0, 1.0, 1.0))));
     Array<uint8> unused(allocator);
     CHECK(wrong.TryWrite(unused).Error() == ErrorCode::InvalidArgument);
+
+    // 거부된 삼각형은 형상이 없다. 메시에 삼각형이 없는 것과 구별된다.
+    row.hasRefusedTriangles = true;
+    unused.Clear();
+    CHECK(row.TryWrite(unused).Error() == ErrorCode::InvalidArgument);
+    row.triangles.Reset();
+    unused.Clear();
+    REQUIRE(row.TryWrite(unused));
+    auto refusedRow = SplineMeshCookedCollision::TryRead(unused.View(), allocator);
+    REQUIRE(refusedRow);
+    CHECK(refusedRow.Value()->hasRefusedTriangles && !refusedRow.Value()->triangles);
+}
+
+// 쿠킹이 거부한 껍질은 메시에 소스 점이 있어도 다시 만들지 않는다. 다시 만들면 body 전체가
+// 실패한다.
+TEST(SplineMesh_RefusedRowElementStaysOut) {
+    SplineMeshWorld scene;
+    REQUIRE(scene.started);
+    const ObjectHandle handle = scene.Add();
+    REQUIRE(!handle.IsNull());
+    StaticMeshLoadInfo info(scene.allocator);
+    REQUIRE(MakeSlabInfo(scene.allocator, true, false, info));
+    SplineMeshCookedCollision row(scene.allocator);
+    REQUIRE(MakeRow(scene.allocator, RowCurve(ArchParams()), info, SlabAsset, row));
+    BodyShapeElement refused;
+    refused.kind = BodyGeometryKind::Convex;
+    REQUIRE(row.elements.TryPushBack(refused));
+    Array<uint8> bytes(scene.allocator);
+    REQUIRE(row.TryWrite(bytes));
+    // 네 점이 같은 껍질이다. 물리가 거부한다.
+    auto points = SharedPtr<ConvexHullPoints>::TryMake(scene.allocator, scene.allocator);
+    REQUIRE(points && points.Value()->points.TryResize(4));
+    REQUIRE(info.collisionElements.TryPushBack(BodyShapeElement::Convex(Move(points.Value()))));
+    REQUIRE(scene.world->With<SplineMeshComponent>(handle, [&](SplineMeshComponent& mesh) noexcept {
+        SoftObjectRef<StaticMesh> reference(scene.allocator);
+        REQUIRE(reference.TryAssign(SlabAsset, {}));
+        REQUIRE(mesh.SetStaticMesh(reference));
+        REQUIRE(ReadRow(mesh, bytes.View()));
+        REQUIRE(mesh.ApplyLoadedMeshInfo(SlabAsset, info));
+        CHECK(mesh.SetSpline(ArchParams()));
+        const PrimitiveComponent& primitive = mesh;
+        BodyGeometry geometry(scene.allocator);
+        CHECK(primitive.BuildBodyGeometry(geometry));
+        REQUIRE(geometry.View().Size() == 1u);
+        CHECK(geometry.View()[0].cooked);
+    }));
+    REQUIRE(scene.world->Tick(1.0 / 60.0));
+    HitResult hit;
+    CHECK(RowTrace(*scene.world, 450.0, false, hit) && hit.component == handle);
 }
 
 // 행은 구운 때의 곡선과 메시일 때만 쓰고, 값을 되돌리면 다시 쓴다. 손상된 행은 없는 것과 같다.

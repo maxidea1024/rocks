@@ -30,6 +30,11 @@ namespace {
 constexpr LogCategory LogSplineMeshCook{"SplineMeshCook"};
 constexpr StringView SplineNoCollisionProfile = "NoCollision";
 
+// 진단이 가리키는 쿠킹하는 레벨이다.
+AssetId CookedSplineLevel(const CookContext& context) noexcept {
+    return context.entry != nullptr ? context.entry->id : AssetId{};
+}
+
 // 컴포넌트에서 읽는, 행을 낼지 정하는 값이다.
 struct SplineComponentValues {
     explicit SplineComponentValues(Allocator& allocator) noexcept : profile(allocator) {
@@ -127,13 +132,10 @@ void WriteSplineMeshKey(NuggetKeyWriter& writer, const AssetIndex& index,
     writer.WriteNone();
 }
 
-// 물리가 거부한 형상을 알린다. setting은 원소 번호나 StaticMeshCookedTriangleWarningSetting이다.
-Result<void> WarnSplineShape(CookContext& context, const AssetId& mesh, uint32 setting) noexcept {
-    const AssetId level = context.entry != nullptr ? context.entry->id : AssetId{};
-    Log::Warning(LogSplineMeshCook,
-                 "Level {Level} has a spline mesh of mesh {Mesh} whose bent collision shape "
-                 "{Shape} physics refused; that shape will not collide in a cooked game",
-                 level, mesh, setting);
+// 빠진 형상을 쿠킹 경고로 둔다. setting은 원소 번호, StaticMeshCookedTriangleWarningSetting,
+// SplineMeshSkippedWarningSetting이다.
+Result<void> PushSplineWarning(CookContext& context, const AssetId& mesh, uint32 setting) noexcept {
+    const AssetId level = CookedSplineLevel(context);
     if (context.warnings == nullptr) {
         return Result<void>::Success();
     }
@@ -147,11 +149,20 @@ Result<void> WarnSplineShape(CookContext& context, const AssetId& mesh, uint32 s
     return context.warnings->TryPushBack(warning);
 }
 
-// 형상 하나를 굽는다. 물리가 거부하면(InvalidArgument) 알리고 빈 포인터다. 그 밖의 오류는
-// 실패다. cook은 CookedShape&를 받아 Result<void>를 준다.
+// 물리가 거부한 형상을 알린다.
+Result<void> WarnRefusedSplineShape(CookContext& context, const AssetId& mesh,
+                                    uint32 setting) noexcept {
+    Log::Warning(LogSplineMeshCook,
+                 "Level {Level} has a spline mesh of mesh {Mesh} whose bent collision shape "
+                 "{Shape} physics refused; that shape will not collide in a cooked game",
+                 CookedSplineLevel(context), mesh, setting);
+    return PushSplineWarning(context, mesh, setting);
+}
+
+// 형상 하나를 굽는다. 물리가 거부하면(InvalidArgument) 빈 포인터다. 알리는 것은 ReportCooked다. 그
+// 밖의 오류는 실패다. cook은 CookedShape&를 받아 Result<void>를 준다.
 template <class Cook>
-Result<SharedPtr<CookedShape>> CookSplineShape(CookContext& context, const AssetId& mesh,
-                                               uint32 setting, const Cook& cook) noexcept {
+Result<SharedPtr<CookedShape>> CookSplineShape(CookContext& context, const Cook& cook) noexcept {
     using ShapeResult = Result<SharedPtr<CookedShape>>;
     auto shape = SharedPtr<CookedShape>::TryMake(*context.allocator, *context.allocator);
     if (!shape) {
@@ -167,25 +178,20 @@ Result<SharedPtr<CookedShape>> CookSplineShape(CookContext& context, const Asset
         return ShapeResult::Failure(cooked.Error());
     }
 
-    auto warned = WarnSplineShape(context, mesh, setting);
-    return warned ? ShapeResult::Success(SharedPtr<CookedShape>())
-                  : ShapeResult::Failure(warned.Error());
+    return ShapeResult::Success(SharedPtr<CookedShape>());
 }
 
 // 휜 convex 원소를 굽고 점을 놓는다.
-Result<void> CookSplineHulls(CookContext& context, const AssetId& mesh,
-                             const PhysicsSettings& physics,
+Result<void> CookSplineHulls(CookContext& context, const PhysicsSettings& physics,
                              Array<BodyShapeElement>& elements) noexcept {
-    for (usize index = 0; index < elements.Size(); ++index) {
-        BodyShapeElement& element = elements[index];
+    for (BodyShapeElement& element : elements) {
         if (element.kind != BodyGeometryKind::Convex) {
             continue;
         }
 
-        auto cooked = CookSplineShape(
-            context, mesh, static_cast<uint32>(index), [&](CookedShape& shape) noexcept {
-                return CookConvexShape(element.convex->points.View(), physics, shape);
-            });
+        auto cooked = CookSplineShape(context, [&](CookedShape& shape) noexcept {
+            return CookConvexShape(element.convex->points.View(), physics, shape);
+        });
         if (!cooked) {
             return Result<void>::Failure(cooked.Error());
         }
@@ -197,26 +203,25 @@ Result<void> CookSplineHulls(CookContext& context, const AssetId& mesh,
     return Result<void>::Success();
 }
 
-Result<void> CookSplineTriangles(CookContext& context, const AssetId& mesh,
-                                 const PhysicsSettings& physics, const SplineMeshCurve& curve,
-                                 const TriangleMeshData& triangles,
-                                 SharedPtr<CookedShape>& out) noexcept {
+Result<void> CookSplineTriangles(CookContext& context, const PhysicsSettings& physics,
+                                 const SplineMeshCurve& curve, const TriangleMeshData& triangles,
+                                 SplineMeshCookedCollision& out) noexcept {
     auto bent = BendTriangleMesh(curve, triangles, *context.allocator);
     if (!bent) {
         return Result<void>::Failure(bent.Error());
     }
 
     const TriangleMeshData& data = *bent.Value();
-    auto cooked = CookSplineShape(
-        context, mesh, StaticMeshCookedTriangleWarningSetting, [&](CookedShape& shape) noexcept {
-            return CookTriangleMeshShape(data.vertices.View(), data.indices.View(), physics, shape,
-                                         data.materialSlots.View());
-        });
+    auto cooked = CookSplineShape(context, [&](CookedShape& shape) noexcept {
+        return CookTriangleMeshShape(data.vertices.View(), data.indices.View(), physics, shape,
+                                     data.materialSlots.View());
+    });
     if (!cooked) {
         return Result<void>::Failure(cooked.Error());
     }
 
-    out = Move(cooked.Value());
+    out.triangles = Move(cooked.Value());
+    out.hasRefusedTriangles = !out.triangles;
     return Result<void>::Success();
 }
 
@@ -385,18 +390,19 @@ Result<void> SplineMeshCollisionCooker::CookComponent(CookContext& context,
         return bent;
     }
 
-    // 구와 캡슐은 실행 중에 휜다.
-    if (!HasSplineHull(cooked.elements.View()) && !source.build.triangles) {
+    // 구와 캡슐은 실행 중에 휜다. 빠진 원소가 있으면 알리려고 행을 남긴다.
+    cooked.skippedElements = static_cast<uint32>(skipped);
+    if (skipped == 0 && !HasSplineHull(cooked.elements.View()) && !source.build.triangles) {
         return Result<void>::Success();
     }
 
-    if (auto hulls = CookSplineHulls(context, values.mesh, physics_, cooked.elements); !hulls) {
+    if (auto hulls = CookSplineHulls(context, physics_, cooked.elements); !hulls) {
         return hulls;
     }
 
     if (source.build.triangles) {
-        if (auto triangles = CookSplineTriangles(context, values.mesh, physics_, curve.Value(),
-                                                 *source.build.triangles, cooked.triangles);
+        if (auto triangles = CookSplineTriangles(context, physics_, curve.Value(),
+                                                 *source.build.triangles, cooked);
             !triangles) {
             return triangles;
         }
@@ -404,6 +410,52 @@ Result<void> SplineMeshCollisionCooker::CookComponent(CookContext& context,
 
     cooked.key = SplineMeshCookedCollision::KeyOf(curve.Value(), values.mesh);
     return cooked.TryWrite(out);
+}
+
+Result<void> SplineMeshCollisionCooker::ReportCooked(CookContext& context,
+                                                     const LevelComponentCookInput& input,
+                                                     Span<const uint8> bytes) const noexcept {
+    auto read = SplineMeshCookedCollision::TryRead(bytes, *context.allocator);
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    auto values = ReadSplineComponent(input, *context.allocator);
+    if (!values) {
+        return Result<void>::Failure(values.Error());
+    }
+
+    const SplineMeshCookedCollision& cooked = *read.Value();
+    const AssetId& mesh = values.Value().mesh;
+    for (usize index = 0; index < cooked.elements.Size(); ++index) {
+        const BodyShapeElement& element = cooked.elements[index];
+        if (element.kind != BodyGeometryKind::Convex || element.cooked) {
+            continue;
+        }
+
+        if (auto warned = WarnRefusedSplineShape(context, mesh, static_cast<uint32>(index));
+            !warned) {
+            return warned;
+        }
+    }
+
+    if (cooked.hasRefusedTriangles) {
+        if (auto warned =
+                WarnRefusedSplineShape(context, mesh, StaticMeshCookedTriangleWarningSetting);
+            !warned) {
+            return warned;
+        }
+    }
+
+    if (cooked.skippedElements == 0) {
+        return Result<void>::Success();
+    }
+
+    Log::Warning(LogSplineMeshCook,
+                 "Level {Level} has a spline mesh of mesh {Mesh} whose spline values are too large "
+                 "for {Count} collision shapes; they will not collide",
+                 CookedSplineLevel(context), mesh, cooked.skippedElements);
+    return PushSplineWarning(context, mesh, SplineMeshSkippedWarningSetting);
 }
 
 } // namespace rocks

@@ -410,13 +410,14 @@ Result<bool> SplineMeshComponent::UseCookedShapes(const SplineMeshCurve& curve) 
     for (usize index = 0; index < cooked.Size(); ++index) {
         BodyShapeElement element = cooked[index];
         if (element.kind == BodyGeometryKind::Convex) {
-            if (hasSources) {
-                element.convex = sources[index].convex;
+            // 물리가 거부한 껍질이다. 쿠킹이 이미 알렸다. 점을 붙여 다시 만들게 하면 body 전체가
+            // 실패한다.
+            if (!element.cooked) {
+                continue;
             }
 
-            // 물리가 거부한 껍질이다. 쿠킹이 이미 알렸다.
-            if (!element.cooked && !element.convex) {
-                continue;
+            if (hasSources) {
+                element.convex = sources[index].convex;
             }
         }
 

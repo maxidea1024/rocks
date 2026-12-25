@@ -23,7 +23,7 @@ namespace rocks {
 struct ROCKS_TERRAIN_API TerrainCookedCollisionData {
     // 이 코드가 쓰고 읽는 판이다. 형식, 높이 압축, 만드는 규칙을 바꾸면 올린다(쿠킹
     // 키에 든다).
-    static constexpr uint16 Version = 1;
+    static constexpr uint16 Version = 2;
 
     // 우세 layer(componentLayerInfos, dominantLayers, simpleDominantLayers)는 비어 있다. 칸 재질을
     // 정한 뒤에는 게임이 읽지 않는다.

@@ -18,6 +18,8 @@ constexpr usize SplineCookedMagicSize = 4;
 constexpr uint8 SplineCookedMagic[SplineCookedMagicSize] = {'S', 'M', 'C', 'C'};
 constexpr uint8 SplineCookedNoShape = 0;
 constexpr uint8 SplineCookedHasShape = 1;
+// 물리가 거부한 삼각형 형상이다(삼각형 자리에만 온다).
+constexpr uint8 SplineCookedRefusedShape = 2;
 
 void WriteSplineVector(ByteWriter& writer, const Vec3d& value) noexcept {
     writer.WriteF64LE(value.x);
@@ -76,9 +78,15 @@ Result<void> WriteOptionalSplineShape(ByteWriter& writer,
     return shape ? WriteCookedShape(writer, *shape) : writer.Status();
 }
 
+// refused가 있으면 거부한 형상도 받아 참으로 둔다.
 Result<void> ReadOptionalSplineShape(ByteReader& reader, Allocator& allocator,
-                                     SharedPtr<CookedShape>& out) noexcept {
+                                     SharedPtr<CookedShape>& out, bool* refused) noexcept {
     const uint8 marker = reader.ReadU8();
+    if (!reader.Failed() && marker == SplineCookedRefusedShape && refused != nullptr) {
+        *refused = true;
+        return Result<void>::Success();
+    }
+
     if (reader.Failed() || marker > SplineCookedHasShape) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
@@ -119,7 +127,7 @@ Result<void> ReadSplineElement(ByteReader& reader, Allocator& allocator,
     }
 
     return element.kind == BodyGeometryKind::Convex
-               ? ReadOptionalSplineShape(reader, allocator, element.cooked)
+               ? ReadOptionalSplineShape(reader, allocator, element.cooked, nullptr)
                : Result<void>::Success();
 }
 
@@ -141,7 +149,7 @@ ContentHash SplineMeshCookedCollision::KeyOf(const SplineMeshCurve& curve,
 }
 
 Result<void> SplineMeshCookedCollision::TryWrite(Array<uint8>& out) const noexcept {
-    if (elements.Size() > BodyGeometryMaxElements) {
+    if (elements.Size() > BodyGeometryMaxElements || (hasRefusedTriangles && triangles)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -156,6 +164,7 @@ Result<void> SplineMeshCookedCollision::TryWrite(Array<uint8>& out) const noexce
     writer.WriteU16LE(Version);
     writer.WriteU16LE(0);
     writer.WriteBytes(Span<const uint8>(key.bytes, ContentHash::Bytes));
+    writer.WriteU32LE(skippedElements);
     writer.WriteU32LE(static_cast<uint32>(elements.Size()));
     for (const BodyShapeElement& element : elements) {
         WriteSplineElement(writer, element);
@@ -166,6 +175,11 @@ Result<void> SplineMeshCookedCollision::TryWrite(Array<uint8>& out) const noexce
         if (auto written = WriteOptionalSplineShape(writer, element.cooked); !written) {
             return written;
         }
+    }
+
+    if (hasRefusedTriangles) {
+        writer.WriteU8(SplineCookedRefusedShape);
+        return writer.Status();
     }
 
     return WriteOptionalSplineShape(writer, triangles);
@@ -194,6 +208,7 @@ SplineMeshCookedCollision::TryRead(Span<const uint8> bytes, Allocator& allocator
 
     SplineMeshCookedCollision& cooked = *made.Value();
     (void)reader.ReadInto(Span<uint8>(cooked.key.bytes, ContentHash::Bytes));
+    cooked.skippedElements = reader.ReadU32LE();
     const uint32 count = reader.ReadU32LE();
     if (reader.Failed() || version != Version || reserved != 0 || count > BodyGeometryMaxElements) {
         return ReadResult::Failure(ErrorCode::CorruptData);
@@ -210,7 +225,9 @@ SplineMeshCookedCollision::TryRead(Span<const uint8> bytes, Allocator& allocator
         }
     }
 
-    if (auto read = ReadOptionalSplineShape(reader, allocator, cooked.triangles); !read) {
+    if (auto read = ReadOptionalSplineShape(reader, allocator, cooked.triangles,
+                                            &cooked.hasRefusedTriangles);
+        !read) {
         return ReadResult::Failure(read.Error());
     }
 

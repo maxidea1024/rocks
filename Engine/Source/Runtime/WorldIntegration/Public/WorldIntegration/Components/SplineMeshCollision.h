@@ -16,8 +16,8 @@ namespace rocks {
 
 // elements를 휘어 out 끝에 같은 차례로 더한다. 구와 캡슐은 종류를 지키고 중심·축·크기만 바뀐다.
 // 상자와 원기둥은 꼭짓점의 convex가 되고 convex는 점마다 휜다. allowHulls가 거짓이면(실행 중 껍질을
-// 만들지 않는 구성) convex가 될 원소를, 점이 없는 convex는 언제나 빼고 skipped에 센다. 오류: 할당
-// 실패(out에 일부가 남을 수 있다).
+// 만들지 않는 구성) convex가 될 원소를, 점이 없는 convex와 휜 값이 유한하지 않은 원소는 언제나 빼고
+// skipped에 센다. 오류: 할당 실패(out에 일부가 남을 수 있다).
 ROCKS_WORLDINTEGRATION_API Result<void>
 BendCollisionElements(const SplineMeshCurve& curve, Span<const BodyShapeElement> elements,
                       bool allowHulls, Array<BodyShapeElement>& out, usize& skipped) noexcept;

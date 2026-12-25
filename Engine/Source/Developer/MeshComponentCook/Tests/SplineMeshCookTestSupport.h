@@ -279,7 +279,19 @@ struct SplineCookScene {
         CookContext context = Context(&opener);
         const LevelComponentCookInput input = Input(node);
         ObjectAccessScope scope(input.access);
-        return cooker.CookComponent(context, input, out);
+        if (auto cooked = cooker.CookComponent(context, input, out); !cooked || out.IsEmpty()) {
+            return cooked;
+        }
+
+        return cooker.ReportCooked(context, input, out.View());
+    }
+
+    // 행 너겟이 적중한 쿠킹처럼 알리기만 한다.
+    Result<void> Report(ObjectHandle node, Span<const uint8> bytes) noexcept {
+        CookContext context = Context(nullptr);
+        const LevelComponentCookInput input = Input(node);
+        ObjectAccessScope scope(input.access);
+        return cooker.ReportCooked(context, input, bytes);
     }
 
     // node의 행 너겟 키 입력의 해시다.

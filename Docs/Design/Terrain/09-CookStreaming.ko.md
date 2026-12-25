@@ -182,7 +182,7 @@ HLOD(CR36)에서 지형은 낮은 LOD 메시로 구워 `TerrainMeshProxyComponen
 
 #### 9.7.4 `TerrainCollisionComponent` 쿠킹(TN12a3)
 
-쿠킹 byte("TNCC", 판 1)에 적는 것은 4.6절의 `TerrainCollisionData`에서 우세 layer와 layer info 목록을 뺀 값, 그리고 복잡 형상과 단순 형상(있으면)의 쿠킹한 물리 형상(`CookHeightfieldShape`)이다. Release는 실행 중에 heightfield를 만들 수 없으므로 쿠킹한 형상만으로 body를 만든다(`BodyShapeElement::CookedHeightfield`).
+쿠킹 byte("TNCC", 판 2 — 물리 형상을 공용 `CookedShapeBytes`의 배치로 적는다)에 적는 것은 4.6절의 `TerrainCollisionData`에서 우세 layer와 layer info 목록을 뺀 값, 그리고 복잡 형상과 단순 형상(있으면)의 쿠킹한 물리 형상(`CookHeightfieldShape`)이다. Release는 실행 중에 heightfield를 만들 수 없으므로 쿠킹한 형상만으로 body를 만든다(`BodyShapeElement::CookedHeightfield`).
 
 - 높이를 형상과 따로 한 번 더 적는다. 게임의 높이 질의(`CollisionHeightAtLocation`)와 내비게이션(TN13)이 물리 형상을 풀지 않고 읽는다. 63 quad component 하나에 8 KB다. 높이 배열은 9.7.2절의 예측과 압축을 함께 쓴다.
 - **물리 재질은 쿠킹할 때 에셋에서 다시 읽는다.** 저장된 `materials`는 저장한 순간의 마찰 값이라 물리 재질 에셋을 고친 뒤 레벨을 다시 저장하지 않으면 낡는다. 칸과 재질의 짝(`cellMaterials`)도 저장한 순간의 layer info를 따른 값이라, layer info의 물리 재질을 바꾸면 낡는다. 그래서 쿠커는 저장된 `componentLayerInfos`와 `dominantLayers`에서 짝과 테이블을 다시 만든다. 에디터가 쓰는 `TerrainCollisionBuild`의 같은 함수에 지금의 layer info와 proxy의 기본 물리 재질을 준다. 물리 재질 에셋이 없거나 물리 재질이 아니면 에디터와 같은 규칙(엔진 기본 재질과 Warning)이다. 그 밖의 읽기 실패(손상, 파일 오류, 할당 실패)는 그 행의 실패다. 기본 재질로 덮으면 너겟에 남아, 다시 읽을 수 있게 된 뒤에도 틀린 마찰 값이 나온다. 칠 layer의 layer info가 없으면 `NotFound`다.

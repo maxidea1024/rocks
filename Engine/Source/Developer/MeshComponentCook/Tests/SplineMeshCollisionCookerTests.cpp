@@ -232,6 +232,42 @@ TEST(SplineMeshCook_RefusedHullIsWarned) {
     REQUIRE(row.Value()->elements.Size() == 2u);
     CHECK(row.Value()->elements[0].cooked && !row.Value()->elements[1].cooked);
     CHECK(row.Value()->triangles);
+
+    // 다시 굽지 않는 쿠킹도 같은 경고를 낸다.
+    REQUIRE(scene.Report(node, bytes.View()));
+    REQUIRE(scene.warnings.Size() == 1u);
+    CHECK(scene.warnings[0].related == FixedId(RoadId) && scene.warnings[0].setting == 1u);
+    // 거부된 껍질 하나가 남은 충돌을 없애지 않는다.
+    REQUIRE(UseRow(scene, node, RoadId, bytes.View()));
+    for (const bool complex : {true, false}) {
+        double height = 0.0;
+        REQUIRE(scene.HeightAt(500.0, QuadSide * 0.5, complex, height));
+        CHECK(fabs(height - SlopeAt(500.0)) < 7.0);
+    }
+}
+
+// 스플라인 값이 너무 커서 넘친 형상은 빼고 알린다. 레벨 쿠킹은 실패하지 않는다.
+TEST(SplineMeshCook_OverflowingShapesAreWarned) {
+    SplineCookScene scene("spline-mesh-cook-overflow");
+    const SplineCookMesh meshes[] = {RoadMesh()};
+    REQUIRE(scene.Start(meshes));
+    const ObjectHandle node = scene.AddSpline(RoadId);
+    REQUIRE(!node.IsNull());
+    REQUIRE(scene.WithSpline(node, [](SplineMeshComponent& component) noexcept {
+        SplineMeshParams params = SlopeParams();
+        // 상자의 y(100)를 곱하면 유한하지 않다.
+        params.startScale = params.endScale = Vec2d(1.0e307, 1.0);
+        CHECK(component.SetSpline(params));
+    }));
+    Array<uint8> bytes(scene.env.allocator);
+    REQUIRE(scene.Cook(node, bytes));
+    auto row = SplineMeshCookedCollision::TryRead(bytes.View(), scene.env.allocator);
+    REQUIRE(row);
+    CHECK(row.Value()->elements.IsEmpty() && row.Value()->skippedElements == 1u);
+    CHECK(!row.Value()->triangles && row.Value()->hasRefusedTriangles);
+    REQUIRE(scene.warnings.Size() == 2u);
+    CHECK(scene.warnings[0].setting == StaticMeshCookedTriangleWarningSetting);
+    CHECK(scene.warnings[1].setting == SplineMeshSkippedWarningSetting);
 }
 
 // 키는 결과를 바꾸는 값마다 바뀌고 되돌리면 돌아온다. 메시를 고치면 메시와 복잡 충돌 메시 어느

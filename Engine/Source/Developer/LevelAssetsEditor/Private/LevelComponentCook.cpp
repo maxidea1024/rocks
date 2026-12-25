@@ -319,6 +319,19 @@ Result<void> CookComponentRow(LevelComponentCookState& state, ObjectRegistry& re
                                 index);
     }
 
+    if (!cooked.bytes.IsEmpty()) {
+        if (auto reported = cooker.ReportCooked(context, input, cooked.bytes.View()); !reported) {
+            Log::Error(LogLevelComponentCook,
+                       "Level {Level} component data of {Type} at entity {High}:{Low} path "
+                       "'{Path}' (row {Row}) could not report its cooked bytes: {Error}",
+                       label.level.value, typeName, row.entity.high, row.entity.low, row.subPath,
+                       index, ErrorCodeName(reported.Error()));
+            return CookerFailed(context, reported.Error(), index);
+        }
+
+        ClearFailure(context);
+    }
+
     // 미적중이면 쿠킹 패키지를 다 쓴 뒤 넣는다(StoreLevelComponentNuggets — byte를 옮긴다).
     const bool store = context.nuggets != nullptr && !hit;
     LevelComponentNuggetPut put{key, LevelComponentNoCooked, owner};
