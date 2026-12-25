@@ -1,5 +1,6 @@
 #include "StateTreeTaskTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/Color.h>
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
@@ -10,7 +11,10 @@
 #include <World/Debug/DebugDraw.h>
 #include <World/Debug/DebugTextSubsystem.h>
 
-// 디버그 글자 task의 시험이다(Docs/Design/StateTree 12.12절).
+// 디버그 글자 task의 시험이다(Docs/Design/StateTree 12.12절). Release에서는 DrawDebugString이
+// 아무것도 하지 않으므로 시험도 없다.
+#if ROCKS_DEBUG_DRAWING
+
 namespace rocks::test {
 
 namespace state_tree_debug_text_task_tests_file {
@@ -199,11 +203,14 @@ TEST(StateTreeDebugTextTask_NeedsNoActor) {
         CHECK(scene.Texts().IsEmpty());
     }
 
+    // DrawDebugString에 빈 글을 주면 그 묶음이 지워진다. 빈 칸은 부르지 않아야 한다.
     TextTree empty;
     REQUIRE(empty.ready);
     TextScene scene;
+    REQUIRE(scene.Open());
+    DrawDebugString(scene.game.Current(), Place, "Other");
     REQUIRE(scene.Run(empty));
-    CHECK(scene.Texts().IsEmpty());
+    CHECK(scene.Shows("Other"));
 }
 
 // 들어갈 때의 값을 나갈 때까지 쓴다.
@@ -330,3 +337,5 @@ TEST(StateTreeDebugTextTask_WarnsAboutHiddenText) {
 } // namespace state_tree_debug_text_task_tests_file
 
 } // namespace rocks::test
+
+#endif

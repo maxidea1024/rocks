@@ -437,7 +437,9 @@ binding 소스 경로가 객체 안으로 들어간다. 예: 문맥 Actor의 `ro
 
 - 들어갈 때 `text`와 `bindableText`를 차례로 띄운다. 빈 글은 띄우지 않는다. 지울 때까지 남고 그림자가 있다. 늘 Running이고 Tick하지 않는다.
 - `referenceActor`가 있으면 `offset`은 그 Actor의 자리에서 잰 거리이고, 없으면 월드 자리다. 띄운 뒤 Actor가 움직여도 글자는 제자리다(45장).
-- 나갈 때 같은 `referenceActor`의 디버그 글자를 모두 지운다. UE와 같다. 그 Actor에 다른 곳에서 띄운 글자와 부모 상태의 DebugText도 함께 지워진다. `referenceActor`가 없으면 Actor 없이 띄운 글자가 모두 지워진다.
+- 묶은 값이 null이어도 `offset`을 월드 자리로 쓴다. 묶은 경로의 중간 객체가 없으면 입력을 받지 못하고 앞의 값이 남는다. 처음 들어갈 때는 null이다. MoveTo와 같다(12.10절).
+- 나갈 때 같은 `referenceActor`의 디버그 글자를 모두 지운다. UE와 같다. 그 Actor에 다른 곳에서 띄운 글자와 부모 상태의 DebugText도 함께 지워진다. `referenceActor`가 없으면 Actor 없이 띄운 글자가 모두 지워진다. 떠 있는 동안 `referenceActor`가 사라졌으면 다른 글자를 지우지 않는다. UE는 그 참조가 null이 되어 Actor 없는 글자를 지운다.
+- 컴포넌트가 상태의 `ExitState`를 부르지 못하고 멈추면(12.6절) Actor 없이 띄운 글자는 남는다. `FlushDebugStrings`로 지운다.
 - `enabled`와 `referenceActor`는 들어갈 때의 값을 나갈 때까지 쓴다. 켜진 채 들어갔으면 그 사이에 꺼져도 나갈 때 지운다.
 - 새 노드의 `consideredForCompletion`은 거짓이다. 이 task는 끝나지 않으므로, 모든 task를 기다리는 상태가 멈추지 않게 한다. UE는 편집기에서 이 값을 고치지 못하게 막는다. 그 표시는 Strata 편집 메타의 몫이다(3.6절).
 - `fontScale`이 0 이하이거나 값이 유한하지 않으면 글자가 보일 수 없다. 컴파일이 Warning을 남기고 tree는 그대로 돈다.
@@ -445,13 +447,13 @@ binding 소스 경로가 객체 안으로 들어간다. 예: 문맥 Actor의 `ro
 
 | 번호 | 결정 | 까닭 |
 |---|---|---|
-| SRD150 | 없어진 `referenceActor`면 Warning을 남기고 글자를 띄우지 않는다 | UE는 약한 참조가 비면 `offset`을 월드 자리로 쓴다. 죽은 적의 글자가 원점 근처에 나타난다(SRD122와 같은 까닭) |
+| SRD150 | 없어진 `referenceActor`면 Warning을 남기고 글자를 띄우지 않는다 | UE는 확인하지 않는다. 파괴된 Actor를 그대로 넘기고, 가비지 수집이 참조를 null로 바꾼 뒤에는 `offset`을 월드 자리로 쓴다. 죽은 적의 글자가 원점 근처에 나타난다(SRD122와 같은 까닭) |
 
 시험:
 
 | 시험 | 보는 것 |
 |---|---|
-| `StateTreeDebugTextTask_ShowsWhileTheStateIsActive`·`_NeedsNoActor` | 글 둘의 자리·색·크기, 나갈 때 지우는 묶음, Actor 없는 글자, 빈 글 |
+| `StateTreeDebugTextTask_ShowsWhileTheStateIsActive`·`_NeedsNoActor` | 글 둘의 자리·색·크기, 나갈 때 지우는 묶음, Actor 없는 글자, 빈 글이 다른 글자를 지우지 않음 |
 | `StateTreeDebugTextTask_KeepsTheValuesItEnteredWith`·`_DisabledLeavesOtherTextAlone` | 도는 동안 바뀐 값, 다시 들어가기, 꺼진 task |
 | `StateTreeDebugTextTask_ReferenceActorIsGone`·`_ReferenceActorLeaves` | 들어가기 전과 뒤에 사라진 Actor |
 | `StateTreeDebugTextTask_DoesNotHoldTheState`·`_WarnsAboutHiddenText` | 완료에 들지 않음과 Tick 끄기, 보일 수 없는 값의 Warning |
