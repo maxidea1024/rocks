@@ -366,19 +366,19 @@ STD248을 푼다. Asset Browser의 에셋을 레벨 viewport에 놓으면 그 �
 - `SpawnParams::editorPreview`(편집 데이터 빌드만)를 더한다. 편집 World가 아니면 Spawn이 InvalidArgument다. 표시는 Actor가 갖고(`Actor::IsEditorPreview` — UE `bIsEditorPreviewActor`), World는 레코드 사본으로 답한다(`World::IsEditorPreviewActor`). 만든 뒤에는 바꿀 수 없다.
 - 미리보기는 Level의 `SpawnedActors`(Transient)에 든다. 그래서 저장과 Tryout 복제의 Actor 목록에 없다. 같은 목록에는 prefab이 펼친 Actor도 있으므로 목록만으로는 구별하지 않는다. 레벨 본문 저장은 미리보기의 Entity ID를 자기 것으로 세지 않고, 편입한 레벨의 "펼친 Actor가 있으면 참조 행이 있어야 한다"는 검사에서도 뺀다. 끄는 동안 자동 저장이 돌아도 결과가 같다.
 - `World::ForEachActor`는 미리보기를 건너뛴다. Outliner, 모두 고르기, 숨기기, 폴더, label 정하기, Inspector의 객체 후보, 정적 조명, navigation이 모두 이 순회를 쓴다. 모두 넘기는 `ForEachActorWithPreviews`는 렌더 장면이 늦게 연결됐을 때의 다시 훑기만 쓴다.
-- hot reload가 Actor를 다시 만들면 표시를 잇는다.
+- hot reload가 Actor를 다시 만들면 표시를 잇는다. handle은 바뀌므로 끌기는 Actor를 Entity ID로 기억한다.
 
 (2) 렌더 장면.
 - 인스턴스 flag `RenderInstanceEditorUnpickable = 1u << 15`를 더한다(UE `bSelectable` 거짓). 켜진 행은 hit proxy 묶음(불투명·반투명)에서 빠진다. 장면 깊이와 다른 pass에는 그대로 그린다. picking의 깊이는 hit proxy 깊이라, 이 행 뒤의 물체에 닿는다. 선택 외곽선은 이 flag를 보지 않는다.
 - `RenderSceneSubsystem`은 주인 Actor가 미리보기면 이 flag를 켠다. 미리보기의 아이콘과 모양 선은 hit proxy 0으로 낸다.
 
 (3) 끌기(LevelEditor `LevelViewportDropPreview`).
-- 판정(3)이 Accept면 따라다닌다. 처음 받아들인 자리의 picking을 싣고, 결과가 오면 그 자리에 항목마다 Actor 하나를 만든다. 자리를 알기 전에는 만들지 않는다(원점에서 튀지 않는다). 충돌을 끄고(`SetActorEnableCollision(false)`), 루트 필드에 에셋을 쓴 뒤 등록을 마친다. 기록·선택·label·폴더는 건드리지 않아 문서 개정이 오르지 않는다.
+- 판정(3)이 Accept면 따라다닌다. 처음 받아들인 자리의 picking을 싣고, 결과가 오면 그 자리에 항목마다 Actor 하나를 만든다. 자리를 알기 전에는 만들지 않는다(원점에서 튀지 않는다). 충돌을 끈 뒤(`SetActorEnableCollision(false)`) 등록을 마치고 루트 필드에 에셋을 쓴다. 기록·선택·label·폴더는 건드리지 않아 문서 개정이 오르지 않는다.
 - 그 뒤로는 픽셀, 카메라, view 크기 중 하나가 바뀐 때만 새로 묻는다. 물음은 한 번에 하나다. 답이 오기 전에 또 바뀌면 마지막 값만 기억했다가 답이 온 뒤 묻는다. 결과로는 위치만 옮긴다.
 - 닿은 것이 없거나 거부됐으면 4의 "닿은 것이 없음" 자리다. 결과를 잃으면 다시 묻는다.
 - 요청 번호는 `1ull << 62`부터라 클릭과 놓기의 번호와 겹치지 않는다.
 - 놓으면 미리보기를 그 자리에 세워 두고, 놓기가 끝나는 때(만들었거나 실패했거나 버렸거나) 지운다. 놓은 Actor가 나타나기 전에 비는 프레임이 없다. 놓지 않고 나가거나 취소하거나 판정이 거부로 바뀌면 바로 지운다.
-- 만들기가 실패하면 Warning 한 줄을 남기고 그 끌기 동안 다시 만들지 않는다. 놓기는 그대로 된다.
+- 하나라도 만들지 못하면 만든 것을 모두 지우고 Warning 한 줄을 남긴다. 끌기가 viewport를 나갔다 들어올 때까지 다시 만들지 않는다. 놓기는 그대로 된다.
 - 레벨이 바뀌면 앞 World가 이미 닫혔으므로 handle만 잊는다. viewport 패널이 닫히면 지운다. 장면을 그리지 않는 viewport에서는 미리보기를 만들지 않는다.
 - 소리는 내지 않는다(편집 World에서는 원래 재생하지 않는다).
 
