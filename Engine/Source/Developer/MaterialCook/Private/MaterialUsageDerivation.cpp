@@ -77,7 +77,8 @@ Result<void> DeriveMaterialVertexInputs(const AssetIndex& index, AssetId materia
         return pushed;
     }
 
-    // 사본을 보이는 메시도 이 머티리얼을 쓴다(색인에 없으면 더할 것이 없다).
+    // 사본을 보이는 메시도 이 머티리얼을 쓴다(색인에 없거나 id가 겹친 메시는 화면에도 보이지
+    // 않으므로 더할 것이 없다).
     if (entry && !entry.Value()->shownOn.IsNull()) {
         if (auto shown = index.FindById(entry.Value()->shownOn)) {
             if (auto added = UsageDerivationAddInputTags(*shown.Value(), out); !added) {

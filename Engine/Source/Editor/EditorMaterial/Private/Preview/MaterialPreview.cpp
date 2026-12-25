@@ -377,12 +377,17 @@ void MaterialPreview::Show(const MaterialPreviewChoice& choice) noexcept {
 
     const AssetId mesh = MeshOf(choice);
     const EditorPreviewMeshKind kind = KindOf(mesh);
+    shownKind_ = kind;
     meshMissing_ = mesh.IsNull();
     meshUpdateFailed_ = false;
     filledSlots_ = 1;
     if (applying_ != nullptr) {
         // 머티리얼에 없는 스킨 메시 용도는 미리보기 에셋에만 더한다(12.5절 MED38).
-        applying_->SetShownOn(kind == EditorPreviewMeshKind::Skeletal ? mesh : AssetId{});
+        const AssetId shownOn = kind == EditorPreviewMeshKind::Skeletal ? mesh : AssetId{};
+        // 정적 메시로 돌아갈 때는 지금 셰이더로도 그려진다.
+        isAdapting_ = !shownOn.IsNull() && (isAdapting_ || !(shownOn == shownOn_));
+        shownOn_ = shownOn;
+        applying_->SetShownOn(shownOn);
     }
 
     Result<void> shown = mesh_.Show(scene_->GetWorld(), kind, mesh);
@@ -442,6 +447,7 @@ Result<void> MaterialPreview::SetSlots(usize first, usize count) noexcept {
 
 void MaterialPreview::UpdateFrame(double) noexcept {
     ReadDocument();
+    UpdateKind();
     UpdateAsset();
     const Result<void> updated = mesh_.Update(0);
     if (!updated && !meshUpdateFailed_) {
@@ -472,6 +478,12 @@ void MaterialPreview::ReadDocument() noexcept {
     edited_ = edited.Value();
     if (isMeshChanged) {
         Show(InitialMaterialPreviewChoice(edited_.mesh, preferences_->Values()));
+    }
+}
+
+void MaterialPreview::UpdateKind() noexcept {
+    if (choice_.shape == MaterialPreviewShape::Mesh && KindOf(choice_.mesh) != shownKind_) {
+        Show(choice_);
     }
 }
 
@@ -509,6 +521,11 @@ void MaterialPreview::UpdateSlots() noexcept {
 }
 
 void MaterialPreview::UpdateProblem() noexcept {
+    if (isAdapting_ && !applying_->IsUpdating() &&
+        (scenes_ == nullptr || !scenes_->IsContentLoading())) {
+        isAdapting_ = false;
+    }
+
     MaterialPreviewProblem problem = MaterialPreviewProblem::None;
     bool isOld = false;
     bool isPreparing = false;
@@ -536,9 +553,10 @@ void MaterialPreview::UpdateProblem() noexcept {
             problem = MaterialPreviewProblem::Material;
         } else {
             isOld = isWanted && isKnown && info.refreshFailed;
-            // 셰이더가 서기 전에는 장면이 검거나 비어 보인다 — 준비 중임을 알린다.
+            // 셰이더가 서기 전에는 장면이 검거나 비어 보이고, 스킨 메시의 셰이더가 서기 전에는 기본
+            // 머티리얼이 보인다 — 준비 중임을 알린다.
             isPreparing = isWanted && materials != nullptr &&
-                          (!isKnown || info.state != MaterialRenderState::Ready);
+                          (!isKnown || info.state != MaterialRenderState::Ready || isAdapting_);
         }
     }
 

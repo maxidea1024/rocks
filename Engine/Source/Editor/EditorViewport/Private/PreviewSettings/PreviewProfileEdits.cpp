@@ -132,17 +132,21 @@ Result<void> PreviewProfileEdits::SetRig(const PreviewRigState& rig) noexcept {
 
     const usize index = static_cast<usize>(profile - settings.Value()->profiles.Data());
     // 쓰는 동안 profile이 바뀌므로 먼저 견준다.
-    const float pitch = static_cast<float>(rig.lightPitch);
-    const float yaw = static_cast<float>(rig.lightYaw);
-    const float sky = static_cast<float>(rig.skyRotation);
-    const bool setsPitch = profile->directionalLightPitch != pitch;
-    const bool setsYaw = profile->directionalLightYaw != yaw;
-    const bool setsSky = profile->skyRotation != sky;
-    const bool setsEnvironment = profile->showEnvironment != rig.showEnvironment;
-    const bool setsFloor = profile->showFloor != rig.showFloor;
-    if (!setsPitch && !setsYaw && !setsSky && !setsEnvironment && !setsFloor) {
+    // 범위 밖의 각을 적은 프로필도 장면에서는 맞춘 값이다. 사용자가 돌리지 않은 각은 쓰지 않는다.
+    const PreviewRigState now = NormalizePreviewRig(rig);
+    const PreviewRigState old = PreviewRigOf(*profile);
+    if (IsSamePreviewRig(now, old)) {
         return Result<void>::Success();
     }
+
+    const float pitch = static_cast<float>(now.lightPitch);
+    const float yaw = static_cast<float>(now.lightYaw);
+    const float sky = static_cast<float>(now.skyRotation);
+    const bool setsPitch = static_cast<float>(old.lightPitch) != pitch;
+    const bool setsYaw = static_cast<float>(old.lightYaw) != yaw;
+    const bool setsSky = static_cast<float>(old.skyRotation) != sky;
+    const bool setsEnvironment = old.showEnvironment != now.showEnvironment;
+    const bool setsFloor = old.showFloor != now.showFloor;
 
     return Transact(ChangeRigTitle, [&](uint64 transaction) noexcept {
         Result<void> set = Result<void>::Success();
@@ -159,11 +163,11 @@ Result<void> PreviewProfileEdits::SetRig(const PreviewRigState& rig) noexcept {
         }
 
         if (set && setsEnvironment) {
-            set = SetFlag(transaction, index, PreviewShowEnvironmentField, rig.showEnvironment);
+            set = SetFlag(transaction, index, PreviewShowEnvironmentField, now.showEnvironment);
         }
 
         if (set && setsFloor) {
-            set = SetFlag(transaction, index, PreviewShowFloorField, rig.showFloor);
+            set = SetFlag(transaction, index, PreviewShowFloorField, now.showFloor);
         }
 
         return set;

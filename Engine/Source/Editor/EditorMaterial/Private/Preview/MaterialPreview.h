@@ -162,6 +162,8 @@ private:
     Result<void> BuildScene(const AssetEditorArgs& editor) noexcept;
     // choice를 장면에 놓는다. 실패는 로그와 Mesh 문제로 남는다.
     void Show(const MaterialPreviewChoice& choice) noexcept;
+    // 고른 메시의 종류가 색인에서 바뀌었으면(늦게 색인된 스킨 메시) 다시 놓는다.
+    void UpdateKind() noexcept;
     AssetId MeshOf(const MaterialPreviewChoice& choice) const noexcept;
     EditorPreviewMeshKind KindOf(AssetId mesh) const noexcept;
     // 메시 컴포넌트를 돌리고 보이거나 숨긴다.
@@ -212,6 +214,12 @@ private:
     bool meshMissing_ = false;
     // 메시를 갱신하지 못한 까닭을 한 번만 남긴다.
     bool meshUpdateFailed_ = false;
+    // 놓으려고 한 메시의 종류다(놓지 못해도 적는다 — 프레임마다 다시 하지 않는다).
+    EditorPreviewMeshKind shownKind_ = EditorPreviewMeshKind::Static;
+    // 미리보기 에셋에 넘긴 스킨 메시다(정적 메시면 null).
+    AssetId shownOn_{};
+    // 그 메시의 셰이더를 더한 미리보기 에셋이 아직 화면에 오지 않았다.
+    bool isAdapting_ = false;
     // 메시가 보이고 로드가 끝났는데 머티리얼이 렌더 캐시에 없는 프레임 수다.
     uint32 unknownFrames_ = 0;
     MaterialPreviewProblem problem_ = MaterialPreviewProblem::None;

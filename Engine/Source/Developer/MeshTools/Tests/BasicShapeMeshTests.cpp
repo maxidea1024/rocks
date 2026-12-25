@@ -1,4 +1,5 @@
 #include <Core/Math/IntVector.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <MeshSource/MeshSourceValidation.h>
@@ -174,20 +175,25 @@ TEST(BasicShape_ShaderBallIsClosedAndSmooth) {
     // 모든 변을 삼각형 둘이 나누고(닫힌 면), 두 삼각형은 변을 반대로 지난다(감김이 같다).
     Array<IntVec2> uses(allocator);
     REQUIRE(uses.TryResize(ball.Count(MeshElement::Edge)));
+    // 두 꼭짓점(작은 번호 먼저)으로 변 번호를 찾는다.
+    const auto edgeKey = [](uint32 first, uint32 second) noexcept {
+        return (static_cast<uint64>(math::Min(first, second)) << 32) | math::Max(first, second);
+    };
+    HashMap<uint64, usize> edges(allocator);
+    REQUIRE(edges.Reserve(uses.Size()));
+    for (usize edge = 0; edge < uses.Size(); ++edge) {
+        REQUIRE(edges.Insert(edgeKey(ball.Edges()[edge].first, ball.Edges()[edge].second),
+                             usize{edge}));
+    }
+
     for (uint32 polygon = 0; polygon < ball.Count(MeshElement::Polygon); ++polygon) {
         const Span<const uint32> corners = ball.PolygonCorners(polygon);
         for (usize index = 0; index < corners.Size(); ++index) {
             const uint32 from = ball.CornerVertices()[corners[index]];
             const uint32 to = ball.CornerVertices()[corners[(index + 1) % corners.Size()]];
-            usize edge = 0;
-            while (edge < ball.Edges().Size() &&
-                   !(ball.Edges()[edge].first == from && ball.Edges()[edge].second == to) &&
-                   !(ball.Edges()[edge].first == to && ball.Edges()[edge].second == from)) {
-                ++edge;
-            }
-
-            REQUIRE(edge < uses.Size());
-            ++(ball.Edges()[edge].first == from ? uses[edge].x : uses[edge].y);
+            const usize* edge = edges.Find(edgeKey(from, to));
+            REQUIRE(edge != nullptr);
+            ++(ball.Edges()[*edge].first == from ? uses[*edge].x : uses[*edge].y);
         }
     }
 
