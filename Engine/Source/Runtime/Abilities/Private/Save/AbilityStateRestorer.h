@@ -58,7 +58,11 @@ private:
                                Item& item) noexcept;
     // 기간과 주기를 적는다. 오류: 셈하지 못하면 InvalidArgument(까닭은 로그에 있다).
     Result<void> PrepareTimes(const AbilitySavedEffect& saved, ActiveEffect& effect) const noexcept;
+    // 돌아오지 않는 효과가 떨어질 때 함께 떨어질 몫을 뺀다. 오류: 할당 실패.
+    Result<void> LeaveOutLinked() noexcept;
     Result<void> PrepareLinks() noexcept;
+    // 저장한 효과 owner의 position번째 짝이 쓸 수 있는 것인지다.
+    bool IsUsableLink(usize owner, usize position) const noexcept;
 
     // --- 바꾸기. 되돌리지 않는다 ---
 
@@ -71,13 +75,21 @@ private:
     void Give(Item& item) noexcept;
     // 앞에서 셈하지 못한 효과를 다시 셈해 준다. 끝까지 셈하지 못하면 뺀다.
     void GiveRemaining() noexcept;
-    // 알리지 않고 뺀다. 붙은 적이 없는 것이다.
+    // 알리지 않고 뺀다. 붙은 적이 없는 것이다. 준 것은 없거나 부르는 쪽이 거두었다. 함께 떨어질
+    // 효과의 몫도 뺀다.
     void Drop(Item& item) noexcept;
+    // 함께 떨어질 효과가 빠져 쌓인 수를 stacks만큼 줄인다. 남는 것이 없으면 뺀다.
+    void LoseStacks(Item& item, uint32 stacks) noexcept;
     void SettleAttributes() noexcept;
+    // 살아 있는 수치를 듣지 않는 효과의 크기를 돌아온 수치로 다시 셈한다.
+    void RefreshMagnitudes() noexcept;
     void AttachRules() noexcept;
+    // 억제가 정해진 효과의 연출 신호를 켠다.
+    void RestoreCues() noexcept;
     void TellRestored() noexcept;
     void GiveAbilities() noexcept;
-    Result<void> GiveAbility(const AbilitySavedAbility& saved) noexcept;
+    // 반환: 받았는지다. 거짓이면 까닭은 로그에 있다.
+    Result<bool> GiveAbility(const AbilitySavedAbility& saved) noexcept;
 
     AbilitySystemState& state_;
     ActiveEffectList& list_;

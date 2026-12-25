@@ -124,6 +124,9 @@ struct ActiveEffect {
     bool removed = false;
     // 지운 까닭이다. removed일 때만 쓴다.
     AbilityEffectRemoval removal = AbilityEffectRemoval::None;
+    // 저장한 상태에서 돌아와 아직 연출 신호를 보내지 않았다. 규칙이 다시 억제를 정한 뒤에 Started
+    // 없이 보낸다(10.3절).
+    bool awaitsCues = false;
     // 지웠음을 알렸다. 지우는 가운데 컴포넌트가 떠나면 떠나는 쪽이 먼저 알린다.
     bool removalTold = false;
 };

@@ -403,8 +403,8 @@ Result<void> AttributeTable::EvaluateSet(const AttributeSetRecord* set) noexcept
     return Result<void>::Success();
 }
 
-uint32 AttributeTable::ClampInitial(const AttributeSetRecord* set) noexcept {
-    uint32 changed = 0;
+bool AttributeTable::ClampOnce(const AttributeSetRecord* set) noexcept {
+    bool changed = false;
     for (const SharedPtr<AttributeNode>& node : nodes_) {
         if (!IsIn(*node, set)) {
             continue;
@@ -415,7 +415,9 @@ uint32 AttributeTable::ClampInitial(const AttributeSetRecord* set) noexcept {
             clamped = object.ClampBase(node->key, node->base);
         });
         if (platform::PlatformMath::IsFinite(clamped)) {
-            changed += clamped != node->base ? 1u : 0u;
+            const bool cut = clamped != node->base;
+            node->baseClamped = node->baseClamped || cut;
+            changed = changed || cut;
             node->base = clamped;
         } else {
             ReportClampBase(*node);
@@ -423,6 +425,39 @@ uint32 AttributeTable::ClampInitial(const AttributeSetRecord* set) noexcept {
     }
 
     return changed;
+}
+
+Result<uint32> AttributeTable::ClampSettled(const AttributeSetRecord* set) noexcept {
+    using Clamped = Result<uint32>;
+    usize count = 0;
+    for (const SharedPtr<AttributeNode>& node : nodes_) {
+        node->baseClamped = false;
+        count += IsIn(*node, set) ? 1u : 0u;
+    }
+
+    // 수치마다 앞의 하나에 잘리는 사슬이면 수치의 수만큼 돌아야 끝난다.
+    bool changed = true;
+    for (usize pass = 0; changed && pass <= count; ++pass) {
+        changed = ClampOnce(set);
+        if (changed) {
+            if (auto evaluated = EvaluateSet(set); !evaluated) {
+                return Clamped::Failure(evaluated.Error());
+            }
+        }
+    }
+
+    if (changed) {
+        Log::Error(LogAbilities,
+                   "The ClampBase functions of actor {Owner} keep changing each other's attributes",
+                   component_.GetWorld().GetEntityId(component_.GetOwner()));
+    }
+
+    uint32 clamped = 0;
+    for (const SharedPtr<AttributeNode>& node : nodes_) {
+        clamped += node->baseClamped ? 1u : 0u;
+    }
+
+    return Clamped::Success(clamped);
 }
 
 Result<void> AttributeTable::SettleInitial(const AttributeSetRecord& set) noexcept {
@@ -439,10 +474,8 @@ Result<void> AttributeTable::SettleInitial(const AttributeSetRecord& set) noexce
         }
     }
 
-    if (ClampInitial(&set) != 0) {
-        if (auto evaluated = EvaluateSet(&set); !evaluated) {
-            return evaluated;
-        }
+    if (auto clamped = ClampSettled(&set); !clamped) {
+        return Result<void>::Failure(clamped.Error());
     }
 
     // 묶음이 생긴 것은 값이 바뀐 것이 아니다.
@@ -855,19 +888,11 @@ bool AttributeTable::RestoreBase(const AttributeKey& key, float value) noexcept 
 }
 
 Result<uint32> AttributeTable::SettleRestored() noexcept {
-    using Settled = Result<uint32>;
     if (auto evaluated = EvaluateSet(nullptr); !evaluated) {
-        return Settled::Failure(evaluated.Error());
+        return Result<uint32>::Failure(evaluated.Error());
     }
 
-    const uint32 clamped = ClampInitial(nullptr);
-    if (clamped != 0) {
-        if (auto evaluated = EvaluateSet(nullptr); !evaluated) {
-            return Settled::Failure(evaluated.Error());
-        }
-    }
-
-    return Settled::Success(clamped);
+    return ClampSettled(nullptr);
 }
 
 void AttributeTable::MarkRestored() noexcept {
@@ -929,10 +954,12 @@ AttributeNode* AttributeTable::PopChanged(AttributeChange& change) noexcept {
         node.nextPending = nullptr;
         const Optional<AttributeCause> cause = node.cause;
         node.cause.Reset();
-        // 알리기 전에 원래 값으로 돌아왔거나 묶음이 떨어졌다.
-        if (node.HasValue() && node.value.currentValue != node.reported) {
-            change = AttributeChange{node.key, node.reported, node.value.currentValue, cause};
-            node.reported = node.value.currentValue;
+        // 알리기 전에 원래 값으로 돌아왔거나 묶음이 떨어졌다. 복구한 값에서 바뀌어 원래 값이
+        // 되었으면 묶음은 알아야 한다.
+        const float now = node.value.currentValue;
+        if (node.HasValue() && (now != node.reported || node.restored.ValueOr(now) != now)) {
+            change = AttributeChange{node.key, node.reported, now, cause};
+            node.reported = now;
             return &node;
         }
 

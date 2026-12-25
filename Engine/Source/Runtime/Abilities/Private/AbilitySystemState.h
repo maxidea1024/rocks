@@ -218,6 +218,11 @@ public:
     // 같다.
     Result<void> Settle() noexcept;
 
+    // 복구한 효과의 태그 조건을 다시 보고 모든 수치를 다시 센다. Settle과 달리 게임 코드를 부르지
+    // 않는다. 다른 컴포넌트의 알림은 복구가 끝난 뒤에 간다. 오류:
+    // AttributeTable::EvaluateRestored와 같다.
+    Result<void> EvaluateRestored() noexcept;
+
     // 모인 알림을 차례로 보낸다. 태그가 바뀌었으면 태그 조건이 있는 효과를 먼저 다시 보고
     // (ActiveEffectList::ReviewConditions), 태그가 거는 효과를 맞추고(TagEffectResponder::Review),
     // 태그 조건이 있는 변경을 다시 센다. 태그의 알림은 그 태그로 스스로 시작하는 능력이 먼저

@@ -1,5 +1,6 @@
 #include "AbilitySaveTestSupport.h"
 
+#include <Abilities/AbilityEffectEvent.h>
 #include <Abilities/AbilityEffectQuery.h>
 #include <Abilities/EffectAbilityGrant.generated.h>
 #include <Abilities/EffectAbilityGrant.h>
@@ -7,6 +8,7 @@
 #include <Abilities/EffectGrantAbilities.h>
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Move.h>
 #include <Gameplay/GameplayTypes.h>
 #include <Platform/PlatformMath.h>
 #include <Tags/Tests/TagsTestSupport.h>
@@ -217,6 +219,24 @@ TEST(AbilitySave_KeepsHealthAboveTheBaseMaximum) {
     CHECK(vitals.currentChanges == currentChanges + 1);
 }
 
+// 체력은 이미 잘린 최대 체력까지 잘린다. 옛 최대에 맞추면 그 뒤의 피해가 보이지 않는 체력에서
+// 깎인다.
+TEST(AbilitySave_ClampsReadEachOther) {
+    SaveScene scene;
+    AbilityLogs logs;
+    scene.Start();
+    AbilitySystemComponent& abilities = scene.world.Abilities(scene.owner);
+    REQUIRE(abilities.SetAttributeBase(scene.keys.maxHealth, 500.0f));
+    REQUIRE(abilities.SetAttributeBase(scene.keys.health, 450.0f));
+    const AbilitySaveState saved = scene.Save(scene.owner);
+    const ObjectHandle second = scene.Fresh();
+    scene.world.Attached<TestVitalsSet>(second).maxHealthLimit = 200.0f;
+    CHECK(scene.Restore(second, saved).clampedAttributes == 2);
+    CHECK(logs.Took(0, 1, "2 attributes were"));
+    CHECK(scene.MaxHealth(second) == 200.0f && scene.Health(second) == 200.0f);
+    CHECK(scene.world.Base(second, scene.keys.health) == 200.0f);
+}
+
 TEST(AbilitySave_CapturedValuesStay) {
     SaveScene scene;
     const auto fromMana = [&scene](bool snapshot) noexcept {
@@ -409,7 +429,115 @@ TEST(AbilitySave_BrokenTimesStartOver) {
     CHECK(scene.Effects(second).IsEmpty());
 }
 
+// 오래 지난 기간이어도 지금부터 한 번만 다시 센다. 그 사이의 끝남을 모두 세면 프레임이 끝나지
+// 않는다.
+TEST(AbilitySave_LongPastTimesRestartOnce) {
+    SaveScene scene;
+    const ObjectHandle rage = scene.Buff("mana", 10.0f);
+    scene.assets.SetDuration(rage, 1.0f);
+    AbilityEffect& edit = scene.assets.Edit(rage);
+    edit.stacking = EffectStacking::ByTarget;
+    edit.stackExpiration = EffectStackExpiration::Refresh;
+    scene.Start();
+    (void)scene.Attach(scene.owner, rage);
+    const ObjectHandle second = scene.Fresh();
+    AbilitySystemComponent& abilities = scene.world.Abilities(second);
+    for (const double elapsed : {60.0, 1.0e9, 1.0e18, 1.0e300}) {
+        AbilitySaveState saved = scene.Save(scene.owner);
+        REQUIRE(saved.effects.Size() == 1);
+        saved.effects[0].elapsed = elapsed;
+        CHECK(scene.Restore(second, saved).IsClean());
+        uint32 ended = 0;
+        auto made = AbilitySystemComponent::EffectWatcher::TryCreate(
+            scene.world.system, [&ended](const AbilityEffectEvent& event) noexcept {
+                ended += event.kind == AbilityEffectEventKind::DurationEnded ? 1u : 0u;
+            });
+        REQUIRE(made);
+        const auto watch = abilities.WatchEffects(Move(made.Value()));
+        REQUIRE(watch);
+        scene.Advance(ability_test::AbilityScene::FrameSeconds);
+        const Array<AbilityEffectHandle> effects = scene.Effects(second);
+        REQUIRE(effects.Size() == 1);
+        CHECK(ended == 1 && abilities.EffectRemaining(effects[0]).ValueOr(0.0f) > 0.9f);
+    }
+}
+
 // --- 저장하지 않는 것 ---
+
+// 저장하지 않는 효과와 함께 떨어질 효과가 남으면 떼어 줄 것이 없다.
+TEST(AbilitySave_LinkedEffectsLeaveWithTheirOwner) {
+    SaveScene scene;
+    AbilityLogs logs;
+    const ObjectHandle rage = scene.Buff("mana", 10.0f);
+    scene.assets.Edit(rage).stacking = EffectStacking::ByTarget;
+    const ObjectHandle slow = scene.Buff("maxHealth", 5.0f);
+    const ObjectHandle aura = scene.Buff("maxHealth", 50.0f);
+    scene.assets.Edit(aura).savable = false;
+    EffectAdditional& links = scene.assets.AddRule<EffectAdditional>(aura);
+    scene.assets.AddLink(links, slow).endWithOwner = true;
+    EffectLink& oneStack = scene.assets.AddLink(links, rage);
+    oneStack.endWithOwner = true;
+    oneStack.stacksToRemove = 1;
+    // 저장하는 효과에 딸린 것이다. 이쪽은 남는다.
+    const ObjectHandle curse = scene.Buff("mana", 1.0f);
+    scene.assets.AddLink(scene.assets.AddRule<EffectAdditional>(curse), rage).endWithOwner = true;
+    scene.Start();
+    (void)scene.Attach(scene.owner, aura);
+    CHECK(scene.Effects(scene.owner).Size() == 3 && scene.Mana(scene.owner) == 60.0f);
+    CHECK(scene.Save(scene.owner).effects.IsEmpty());
+    (void)scene.Attach(scene.owner, curse);
+    CHECK(scene.Effects(scene.owner).Size() == 4 && scene.Mana(scene.owner) == 71.0f);
+
+    // 오라의 몫인 하나만 빠진다.
+    const AbilitySaveState saved = scene.Save(scene.owner);
+    REQUIRE(saved.effects.Size() == 2);
+    const usize child = saved.effects[0].effect.asset == scene.assets.Edit(rage).Id() ? 0 : 1;
+    CHECK(saved.effects[child].stacks == 1 && saved.effects[1 - child].linked.Size() == 1);
+    const ObjectHandle second = scene.Fresh();
+    CHECK(scene.Restore(second, saved).IsClean() && scene.Mana(second) == 61.0f);
+    CHECK(scene.MaxHealth(second) == 100.0f && logs.Took(0));
+
+    // 복구할 때 돌아오지 못한 효과의 것도 같다.
+    AbilitySaveState stacked = scene.Save(scene.owner);
+    stacked.effects[1 - child].effect.asset = SaveScene::Id(MissingPackage);
+    stacked.effects[child].stacks = 3;
+    stacked.effects[1 - child].linked[0].stacksToRemove = 2;
+    const AbilityRestoreReport fewer = scene.Restore(second, stacked);
+    CHECK(fewer.skippedEffects == 1 && fewer.reducedStacks == 1);
+    CHECK(scene.Mana(second) == 60.0f && scene.Effects(second).Size() == 1);
+    stacked.effects[1 - child].linked[0].stacksToRemove = 3;
+    CHECK(scene.Restore(second, stacked).skippedEffects == 2);
+    CHECK(scene.Mana(second) == 50.0f && scene.Effects(second).IsEmpty());
+}
+
+// 크기를 끝내 셈하지 못한 효과도 자기에게 딸린 것과 함께 빠진다.
+TEST(AbilitySave_LinkedEffectsLeaveWithTheUncalculated) {
+    SaveScene scene;
+    AbilityLogs logs;
+    const ObjectHandle slow = scene.Buff("mana", -10.0f);
+    const ObjectHandle curse = scene.assets.Effect();
+    const ObjectHandle amount = scene.assets.Sub<CallerMagnitude>(curse);
+    scene.assets.Get<CallerMagnitude>(amount).name = scene.assets.Text(SaveScene::AmountName);
+    (void)scene.assets.Modifier(curse, "maxHealth", AttributeOp::Add, amount);
+    scene.assets.Edit(curse).durationPolicy = EffectDurationPolicy::Infinite;
+    scene.assets.AddLink(scene.assets.AddRule<EffectAdditional>(curse), slow).endWithOwner = true;
+    scene.Start();
+    AbilityEffectSpec spec = scene.SpecFrom(scene.owner, curse);
+    REQUIRE(spec.SetCallerValue(scene.assets.Text(SaveScene::AmountName), 7.0f));
+    (void)scene.Attach(scene.owner, spec);
+    AbilitySaveState saved = scene.Save(scene.owner);
+    REQUIRE(saved.effects.Size() == 2);
+    for (AbilitySavedEffect& effect : saved.effects) {
+        effect.callerValues.Clear();
+    }
+
+    const ObjectHandle second = scene.Fresh();
+    CHECK(scene.Restore(second, saved).skippedEffects == 2);
+    CHECK(scene.Effects(second).IsEmpty() && scene.Mana(second) == 50.0f);
+    CHECK(scene.MaxHealth(second) == 100.0f);
+    (void)logs.logs.Pump();
+    CHECK(logs.sink.errors >= 1 && logs.sink.warnings == 1);
+}
 
 TEST(AbilitySave_LeavesOutWhatOthersGiveBack) {
     SaveScene scene;

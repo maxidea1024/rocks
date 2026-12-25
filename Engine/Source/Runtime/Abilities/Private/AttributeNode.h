@@ -70,6 +70,8 @@ struct AttributeNode {
     bool dirty = false;
     // 0으로 나누는 변경을 이미 알렸다.
     bool dividedByZero = false;
+    // 되풀이해 자르는 동안 ClampBase가 바탕값을 바꿨다.
+    bool baseClamped = false;
     // 알림을 기다린다.
     bool pending = false;
     // 바탕값을 마지막에 바꾼 효과다. 알림을 기다리는 동안만 있다.

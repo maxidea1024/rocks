@@ -118,6 +118,11 @@ Result<void> AbilitySystemState::Settle() noexcept {
     return attributes_.Settle();
 }
 
+Result<void> AbilitySystemState::EvaluateRestored() noexcept {
+    (void)RefreshConditions();
+    return attributes_.EvaluateRestored();
+}
+
 template <class Review>
 bool AbilitySystemState::NotifyTag(const Review& review) noexcept {
     if (!tags_.HasValue()) {
@@ -153,8 +158,12 @@ bool AbilitySystemState::NotifyAttribute() noexcept {
     }
 
     attributes_.NotifyCurrentChanged(*node, change.old, change.now);
-    attributeWatches_.Notify(
-        [&](const AttributeKey& key) noexcept { return key == change.attribute; }, change);
+    // 같으면 복구하는 동안만 달랐다. 감시자가 아는 값은 그대로다.
+    if (change.old != change.now) {
+        attributeWatches_.Notify(
+            [&](const AttributeKey& key) noexcept { return key == change.attribute; }, change);
+    }
+
     return true;
 }
 

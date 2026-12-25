@@ -219,7 +219,142 @@ TEST(AbilityRestore_CuesComeBackWithoutTheStart) {
     scene.Subsystem().ClearCueSink(cues);
 }
 
+// 규칙이 억제를 바꾼 효과의 신호는 바뀐 뒤의 것만 간다. 처음 켜는 신호는 오지 않는다.
+TEST(AbilityRestore_CuesFollowTheRules) {
+    RestoreScene scene;
+    CueKinds cues;
+    const ObjectHandle burn = scene.Buff("maxHealth", 50.0f);
+    (void)scene.assets.AddRule<TestEffectRule>(burn);
+    const ObjectHandle cue = scene.assets.Sub<EffectCue>(burn);
+    scene.assets.AddTag(scene.assets.Get<EffectCue>(cue).tags, Rooted);
+    scene.assets.Append<AbilityEffect>(burn, scene.assets.Edit(burn).cues, cue);
+    scene.Start();
+    REQUIRE(scene.Subsystem().SetCueSink(cues));
+    (void)scene.Attach(scene.owner, burn);
+    const AbilitySaveState works = scene.Save(scene.owner);
+    cues.count = 0;
+    scene.rules.attaches = false;
+    const ObjectHandle second = scene.Fresh();
+    CHECK(scene.Restore(second, works).IsClean() && cues.Took({}));
+    const AbilitySaveState waits = scene.Save(second);
+    REQUIRE(waits.effects.Size() == 1 && waits.effects[0].inhibitedByRule);
+    scene.rules.attaches = true;
+    const ObjectHandle third = scene.Fresh();
+    CHECK(scene.Restore(third, waits).IsClean() && cues.Took({AbilityCueEvent::Active}));
+    // 그 뒤에 떨어지면 보통 때와 같다.
+    REQUIRE(scene.world.Abilities(third).RemoveEffect(scene.Effects(third)[0]));
+    CHECK(cues.Took({AbilityCueEvent::Removed}));
+    scene.Subsystem().ClearCueSink(cues);
+}
+
+// --- 다른 컴포넌트 ---
+
+// 이 컴포넌트의 수치를 읽는 다른 컴포넌트의 감시자는 복구가 끝난 뒤에 듣는다. 가운데서 들으면 반만
+// 돌아온 상태를 바꿀 수 있다.
+TEST(AbilityRestore_OthersHearAfterwards) {
+    RestoreScene scene;
+    AbilityLogs logs;
+    const ObjectHandle buff = scene.Buff("maxHealth", 50.0f);
+    const ObjectHandle follow = scene.assets.Effect();
+    (void)scene.assets.Modifier(
+        follow, "mana", AttributeOp::Add,
+        scene.assets.FromAttribute(follow, "maxHealth", AttributeCaptureSide::Source));
+    scene.assets.Edit(follow).durationPolicy = EffectDurationPolicy::Infinite;
+    scene.Start();
+    (void)scene.Attach(scene.owner, buff);
+    const AbilitySaveState saved = scene.Save(scene.owner);
+    const ObjectHandle second = scene.Fresh();
+    const ObjectHandle other = scene.Fresh();
+    (void)scene.Attach(other, scene.SpecFrom(second, follow));
+    CHECK(scene.Mana(other) == 150.0f);
+
+    AbilitySystemComponent& abilities = scene.world.Abilities(second);
+    uint32 told = 0;
+    auto made = AbilitySystemComponent::AttributeWatcher::TryCreate(
+        scene.world.system, [&](const AttributeChange& change) noexcept {
+            ++told;
+            if (told == 1) {
+                CHECK(change.now == 200.0f && abilities.SaveState());
+                CHECK(abilities.RemoveEffect(scene.Effects(second)[0]));
+            }
+        });
+    REQUIRE(made);
+    const auto watch =
+        scene.world.Abilities(other).WatchAttribute(scene.keys.mana, Move(made.Value()));
+    REQUIRE(watch);
+    CHECK(scene.Restore(second, saved).IsClean());
+    CHECK(told == 2 && scene.Effects(second).IsEmpty());
+    CHECK(scene.MaxHealth(second) == 100.0f && scene.Mana(other) == 150.0f && logs.Took(0));
+}
+
 // --- 게임 규칙 ---
+
+// 주기 효과는 읽는 수치를 듣지 않는다. 그래도 돌아왔다고 알릴 때는 돌아온 수치로 셈한 크기다.
+TEST(AbilityRestore_PeriodicMagnitudesReadRestoredValues) {
+    RestoreScene scene;
+    const ObjectHandle drain = scene.assets.Effect();
+    (void)scene.assets.Modifier(
+        drain, "mana", AttributeOp::Add,
+        scene.assets.FromAttribute(drain, "maxHealth", AttributeCaptureSide::Target));
+    scene.assets.SetDuration(drain, 10.0f);
+    scene.assets.Edit(drain).period.value = 2.0f;
+    scene.assets.Edit(drain).executeOnApply = false;
+    const ObjectHandle buff = scene.Buff("maxHealth", 50.0f);
+    scene.Start();
+    (void)scene.Attach(scene.owner, drain);
+    (void)scene.Attach(scene.owner, buff);
+    const AbilitySaveState saved = scene.Save(scene.owner);
+    const ObjectHandle second = scene.Fresh();
+    float magnitude = 0.0f;
+    const AbilityWatchHandle watch =
+        scene.WatchEffects(second, [&](const AbilityEffectEvent& event) noexcept {
+            if (event.kind == Kind::Restored && magnitude == 0.0f) {
+                (void)scene.world.State(second).Effects().ForEach(
+                    [&](const detail::ActiveEffect& effect) noexcept {
+                        if (effect.HasPeriod()) {
+                            magnitude = effect.Spec().Modifiers()[0].stacked;
+                        }
+
+                        return Result<void>::Success();
+                    });
+            }
+        });
+    CHECK(scene.Restore(second, saved).IsClean() && magnitude == 150.0f);
+}
+
+// 규칙이 돌아온 수치를 복구하기 전의 값으로 되돌려도 묶음은 그 변화를 듣는다. 화면이 아는 값은
+// 그대로다.
+TEST(AbilityRestore_SetsHearWhatRulesChange) {
+    RestoreScene scene;
+    const ObjectHandle buff = scene.Buff("maxHealth", 50.0f);
+    (void)scene.assets.AddRule<TestEffectRule>(buff);
+    scene.Start();
+    (void)scene.Attach(scene.owner, buff);
+    REQUIRE(scene.world.Abilities(scene.owner).SetAttributeBase(scene.keys.mana, 80.0f));
+    const AbilitySaveState saved = scene.Save(scene.owner);
+    const ObjectHandle second = scene.Fresh();
+    AbilitySystemComponent& abilities = scene.world.Abilities(second);
+    uint32 told = 0;
+    auto made = AbilitySystemComponent::AttributeWatcher::TryCreate(
+        scene.world.system, [&told](const AttributeChange&) noexcept { ++told; });
+    REQUIRE(made);
+    const auto watch = abilities.WatchAttribute(scene.keys.mana, Move(made.Value()));
+    REQUIRE(watch);
+    TestVitalsSet& vitals = scene.world.Attached<TestVitalsSet>(second);
+    const uint32 changes = vitals.currentChanges;
+    vitals.currentHook = [](TestVitalsSet&, const AttributeKey&, float old, float now) {
+        CHECK(old == 80.0f && now == 50.0f);
+    };
+    scene.OnRule([&](TestRuleCall call, EffectRuleContext& context) noexcept {
+        if (call == TestRuleCall::Attached && context.IsRestored()) {
+            CHECK(abilities.SetAttributeBase(scene.keys.mana, 50.0f));
+        }
+    });
+    CHECK(scene.Restore(second, saved).IsClean());
+    scene.rules.hook.Reset();
+    vitals.currentHook = nullptr;
+    CHECK(vitals.currentChanges == changes + 1 && told == 0 && scene.Mana(second) == 50.0f);
+}
 
 TEST(AbilityRestore_RulesAttachAfterTheValues) {
     RestoreScene scene;
@@ -680,6 +815,8 @@ TEST(AbilityRestore_SurvivesAllocationFailure) {
             CHECK(restored.Value().IsClean() && logs.Took(0));
             CHECK(Same(saved, scene.Save(second)));
         } else {
+            // 빠진 것이 있으면 말한다.
+            CHECK(!restored.Value().IsClean() || Same(saved, scene.Save(second)));
             ++partial;
         }
 

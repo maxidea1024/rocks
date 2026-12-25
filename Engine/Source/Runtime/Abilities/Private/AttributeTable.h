@@ -96,7 +96,13 @@ public:
     // 있는지다.
     bool RestoreBase(const AttributeKey& key, float value) noexcept;
 
-    // 모든 수치를 다시 세고, 바탕값을 ClampBase로 자르고, 잘린 것이 있으면 다시 센다. 반환: 자른
+    // 모든 수치를 다시 센다. 알림은 보내지 않는다. 다른 컴포넌트의 알림도 부르는 쪽의 일이 끝난
+    // 뒤로 미룬다. 오류: SettleRestored와 같다.
+    Result<void> EvaluateRestored() noexcept {
+        return EvaluateSet(nullptr);
+    }
+
+    // 모든 수치를 다시 세고, 더 잘리는 것이 없을 때까지 바탕값을 ClampBase로 자른다. 반환: 자른
     // 수치의 수다. 오류: 할당 실패, 묶음의 필드에 적지 못하면 DependencyFailed(까닭은 로그에 있다).
     Result<uint32> SettleRestored() noexcept;
 
@@ -174,8 +180,12 @@ private:
     // 묶음의 지금 값이 더 바뀌지 않을 때까지 센다. ClampCurrent가 다른 수치를 읽으므로 한 번으로는
     // 모자랄 수 있다. set이 null이면 모든 묶음이다.
     Result<void> EvaluateSet(const AttributeSetRecord* set) noexcept;
-    // 바탕값을 ClampBase로 자른다. set이 null이면 모든 묶음이다. 반환: 자른 수치의 수다.
-    uint32 ClampInitial(const AttributeSetRecord* set) noexcept;
+    // 바탕값을 ClampBase로 한 번씩 자른다. set이 null이면 모든 묶음이다. 반환: 바뀐 것이 있는지다.
+    bool ClampOnce(const AttributeSetRecord* set) noexcept;
+    // 더 잘리는 것이 없을 때까지 자르고 다시 센다. 최대 체력이 잘리면 그것을 읽는 체력도 다시
+    // 잘라야 한다. EvaluateSet을 부른 뒤에 부른다. 반환: 자른 수치의 수다. 오류: EvaluateSet과
+    // 같다.
+    Result<uint32> ClampSettled(const AttributeSetRecord* set) noexcept;
     // ClampBase가 유한하지 않은 값을 돌려줬다고 알린다.
     void ReportClampBase(const AttributeNode& node) const noexcept;
     // cause는 바꾸는 효과다. 코드가 바꾸면 null이다.

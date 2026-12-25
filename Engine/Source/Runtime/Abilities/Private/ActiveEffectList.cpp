@@ -605,7 +605,9 @@ Applied ActiveEffectList::AttachStacks(const SharedPtr<EffectSpecState>& spec,
             owner_.Cues().Finish(*before);
         }
 
-        owner_.Cues().Start(*spec, isNew || !data.suppressStackCues);
+        if (!effect.awaitsCues) {
+            owner_.Cues().Start(*spec, isNew || !data.suppressStackCues);
+        }
     }
 
     // 아래에서 부르는 게임 코드가 이 효과를 지우거나 또 쌓을 수 있다. Lock이 있어 자리는 남는다.

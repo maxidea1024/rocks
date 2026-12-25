@@ -39,6 +39,8 @@ public:
     // mana의 바탕값이 이것이면 ClampBase가 NaN을 돌려준다. 묶음을 붙일 때의 시험에 쓴다.
     static constexpr float BrokenMana = -1234.0f;
 
+    // 0보다 크면 ClampBase가 maxHealth를 이 값까지 자른다. 상한을 낮춘 게임을 흉내 낸다.
+    ROCKS_NATIVE() float maxHealthLimit = 0.0f;
     // 참이면 그 자르기가 mana에 NaN을 돌려준다.
     ROCKS_NATIVE() bool breaksBase = false;
     ROCKS_NATIVE() bool breaksCurrent = false;

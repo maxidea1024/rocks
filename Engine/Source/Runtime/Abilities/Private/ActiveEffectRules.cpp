@@ -158,7 +158,9 @@ Result<void> ActiveEffectList::ChangeInhibition(ActiveEffect& effect, Inhibition
         }
 
         effect.released = true;
-        owner_.Cues().Start(effect.Spec(), true);
+        if (!effect.awaitsCues) {
+            owner_.Cues().Start(effect.Spec(), true);
+        }
     }
 
     Settle();

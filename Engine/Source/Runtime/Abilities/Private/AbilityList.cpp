@@ -108,21 +108,28 @@ Result<uint64> AbilityList::Give(AssetId asset, AbilityTemplateLease&& lease,
     return QueueGrant(Move(made.Value()));
 }
 
-Result<uint64>
-AbilityList::Restore(AssetId asset, const SharedPtr<const AbilityTemplateSet>& templates,
-                     float level, const AbilityGrantOptions& options,
-                     Span<const EffectSpecState::CallerValue> callerValues) noexcept {
+Result<bool> AbilityList::Restore(AssetId asset,
+                                  const SharedPtr<const AbilityTemplateSet>& templates, float level,
+                                  const AbilityGrantOptions& options,
+                                  Span<const EffectSpecState::CallerValue> callerValues) noexcept {
+    using Restored = Result<bool>;
     auto made = MakeGrant(asset, level, options);
     if (!made) {
-        return Result<uint64>::Failure(made.Error());
+        return Restored::Failure(made.Error());
     }
 
-    made.Value()->templates = templates;
-    if (auto copied = made.Value()->callerValues.TryAppend(callerValues); !copied) {
-        return Result<uint64>::Failure(copied.Error());
+    const SharedPtr<AbilityGrant> grant = Move(made.Value());
+    grant->templates = templates;
+    if (auto copied = grant->callerValues.TryAppend(callerValues); !copied) {
+        return Restored::Failure(copied.Error());
     }
 
-    return QueueGrant(Move(made.Value()));
+    if (auto queued = QueueGrant(SharedPtr<AbilityGrant>(grant)); !queued) {
+        return Restored::Failure(queued.Error());
+    }
+
+    // 받은 뒤 게임 코드가 뺀 것은 받은 것이다. 태그를 아는 것은 객체까지 만들었다는 뜻이다.
+    return Restored::Success(grant->knowsTags || !grant->gone);
 }
 
 bool AbilityList::IsKept(const AbilityGrant& grant) const noexcept {

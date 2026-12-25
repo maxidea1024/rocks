@@ -16,6 +16,10 @@ float TestVitalsSet::ClampBase(const AttributeKey& attribute, float value) const
         return platform::PlatformMath::QuietNaN<float>();
     }
 
+    if (maxHealthLimit > 0.0f && Is(attribute, maxHealth)) {
+        return math::Min(value, maxHealthLimit);
+    }
+
     return Is(attribute, health) ? math::Clamp(value, 0.0f, maxHealth.currentValue) : value;
 }
 

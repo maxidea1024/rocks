@@ -6,7 +6,6 @@
 
 #include <Abilities/AbilitiesLog.h>
 #include <Abilities/AbilitySystemComponent.h>
-#include <Core/Containers/HashMap.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -18,7 +17,8 @@ namespace rocks::detail {
 AbilityStateSaver::AbilityStateSaver(const AbilitySystemComponent& component,
                                      AbilitySystemState& state, const AbilitySaveOptions& options,
                                      Allocator& allocator) noexcept
-    : component_(component), state_(state), options_(options), allocator_(&allocator) {
+    : component_(component), state_(state), options_(options), allocator_(&allocator),
+      entries_(allocator), places_(allocator) {
 }
 
 Result<void> AbilityStateSaver::Check() const noexcept {
@@ -122,9 +122,10 @@ Result<bool> AbilityStateSaver::Wants(const ActiveEffect& effect) noexcept {
     return Result<bool>::Success(!data.asset.IsNull());
 }
 
-Result<void> AbilityStateSaver::SaveEffect(const ActiveEffect& effect,
+Result<void> AbilityStateSaver::SaveEffect(const Entry& entry,
                                            AbilitySavedEffect& out) const noexcept {
     using Inhibition = ActiveEffect::Inhibition;
+    const ActiveEffect& effect = *entry.effect;
     const double now = state_.Effects().Now();
     out.effect.asset = effect.Spec().Effect().asset;
     out.elapsed = now - effect.start;
@@ -141,57 +142,109 @@ Result<void> AbilityStateSaver::SaveEffect(const ActiveEffect& effect,
     out.inhibitedByRule = effect.IsInhibitedBy(Inhibition::Rule);
     out.released = effect.released;
     out.executesWhenReleased = effect.executesWhenReleased;
-    return effect.Spec().SaveTo(component_, out);
-}
-
-Result<void> AbilityStateSaver::SaveEffects(AbilitySaveState& out) noexcept {
-    // 효과의 번호에서 저장한 자리를 찾는다.
-    HashMap<uint64, uint32> places(*allocator_);
-    if (auto saved = state_.Effects().ForEach([&](const ActiveEffect& effect) noexcept {
-            const auto wants = Wants(effect);
-            if (!wants || !wants.Value()) {
-                return wants ? Result<void>::Success() : Result<void>::Failure(wants.Error());
-            }
-
-            if (auto placed = places.Insert(effect.serial, static_cast<uint32>(out.effects.Size()));
-                !placed) {
-                return Result<void>::Failure(placed.Error());
-            }
-
-            AbilitySavedEffect made(*allocator_);
-            if (auto filled = SaveEffect(effect, made); !filled) {
-                return filled;
-            }
-
-            return out.effects.TryPushBack(Move(made));
-        });
-        !saved) {
-        return saved;
+    if (auto written = effect.Spec().SaveTo(component_, out); !written) {
+        return written;
     }
 
+    out.stacks = entry.stacks;
+    return Result<void>::Success();
+}
+
+Result<void> AbilityStateSaver::ChooseEffects() noexcept {
     return state_.Effects().ForEach([&](const ActiveEffect& effect) noexcept {
-        const uint32* const owner = places.Find(effect.serial);
-        if (owner == nullptr) {
-            return Result<void>::Success();
+        const auto wants = Wants(effect);
+        if (!wants) {
+            return Result<void>::Failure(wants.Error());
         }
 
-        for (const ActiveEffect::LinkedEffect& linked : effect.linked) {
-            const uint32* const child = places.Find(linked.serial);
-            if (child == nullptr) {
+        if (auto placed = places_.Insert(effect.serial, static_cast<uint32>(entries_.Size()));
+            !placed) {
+            return Result<void>::Failure(placed.Error());
+        }
+
+        return entries_.TryPushBack(Entry{&effect, effect.Spec().stackCount, wants.Value()});
+    });
+}
+
+Result<void> AbilityStateSaver::LeaveOutLinked() noexcept {
+    Array<uint32> leaving(*allocator_);
+    if (auto reserved = leaving.TryReserve(entries_.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < entries_.Size(); ++index) {
+        if (!entries_[index].saved) {
+            (void)leaving.TryPushBack(static_cast<uint32>(index));
+        }
+    }
+
+    // 효과마다 한 번만 들어가므로 자리는 모자라지 않는다.
+    for (usize next = 0; next < leaving.Size(); ++next) {
+        for (const ActiveEffect::LinkedEffect& linked : entries_[leaving[next]].effect->linked) {
+            const uint32* const place = places_.Find(linked.serial);
+            if (place == nullptr || !entries_[*place].saved) {
                 continue;
             }
 
-            if (auto added = out.effects[*owner].linked.TryPushBack(
-                    AbilitySavedLink{.effect = *child,
+            Entry& child = entries_[*place];
+            child.stacks -= math::Min(child.stacks, linked.stacksToRemove);
+            if (child.stacks == 0) {
+                child.saved = false;
+                (void)leaving.TryPushBack(*place);
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AbilityStateSaver::SaveEffects(AbilitySaveState& out) noexcept {
+    if (auto chosen = ChooseEffects(); !chosen) {
+        return chosen;
+    }
+
+    if (auto left = LeaveOutLinked(); !left) {
+        return left;
+    }
+
+    for (Entry& entry : entries_) {
+        if (!entry.saved) {
+            continue;
+        }
+
+        entry.place = static_cast<uint32>(out.effects.Size());
+        AbilitySavedEffect made(*allocator_);
+        if (auto filled = SaveEffect(entry, made); !filled) {
+            return filled;
+        }
+
+        if (auto added = out.effects.TryPushBack(Move(made)); !added) {
+            return added;
+        }
+    }
+
+    for (const Entry& entry : entries_) {
+        if (!entry.saved) {
+            continue;
+        }
+
+        for (const ActiveEffect::LinkedEffect& linked : entry.effect->linked) {
+            const uint32* const child = places_.Find(linked.serial);
+            if (child == nullptr || !entries_[*child].saved) {
+                continue;
+            }
+
+            if (auto added = out.effects[entry.place].linked.TryPushBack(
+                    AbilitySavedLink{.effect = entries_[*child].place,
                                      .link = linked.link,
                                      .stacksToRemove = linked.stacksToRemove});
                 !added) {
                 return added;
             }
         }
+    }
 
-        return Result<void>::Success();
-    });
+    return Result<void>::Success();
 }
 
 // --- 능력 ---

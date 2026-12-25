@@ -46,7 +46,7 @@ NaN이나 무한대를 돌려주면 Error 뒤 앞의 값을 지킨다. 묶음을
 ## 2.2 컴포넌트에 붙이기
 
 - `AbilitySystemComponent`는 `GameplayTasksComponent`의 파생이다. UE와 같다.
-- `attributeSets`(Edit): `Array<AttributeSetEntry>`. 항목은 `{ClassRef<AttributeSet> set, Array<AttributeInitial> initial}`이고 `AttributeInitial`은 `{Name attribute, float value}`다. 컴포넌트가 깨어날 때(`OnAwake`) 묶음을 만들고 처음 값을 쓴다. 편집 World에서는 만들지 않는다. 값을 모두 적은 뒤에 `ClampBase`로 자른다. 그래서 체력 150을 최대 체력 200보다 먼저 적어도 150이다. 없는 이름이나 유한하지 않은 값은 Error 뒤 건너뛴다. 묶음 하나를 만들지 못하면 Error를 남기고 나머지는 만든다.
+- `attributeSets`(Edit): `Array<AttributeSetEntry>`. 항목은 `{ClassRef<AttributeSet> set, Array<AttributeInitial> initial}`이고 `AttributeInitial`은 `{Name attribute, float value}`다. 컴포넌트가 깨어날 때(`OnAwake`) 묶음을 만들고 처음 값을 쓴다. 편집 World에서는 만들지 않는다. 값을 모두 적은 뒤에 `ClampBase`로 더 잘리는 것이 없을 때까지 자른다. 그래서 체력 150을 최대 체력 200보다 먼저 적어도 150이다. 없는 이름이나 유한하지 않은 값은 Error 뒤 건너뛴다. 묶음 하나를 만들지 못하면 Error를 남기고 나머지는 만든다.
 - 실행 중에는 `AddAttributeSet(type) → Result<ObjectHandle>`과 `RemoveAttributeSet(type)`이다.
 - 묶음을 떼면 그 수치의 값이 없어진다. 살아 있는 효과의 변경은 합산에 그대로 남고, 묶음이 없는 동안에도 붙고 떨어진다. 다시 붙이면 바로 듣는다. 이때 지금 값을 먼저 세고 나서 바탕값을 자른다. 효과가 최대 체력을 올리고 있으면 체력은 오른 최대에서 잘린다. `ClampCurrent`가 다른 수치를 읽을 수 있으므로 지금 값은 더 바뀌지 않을 때까지 센다. 그래서 필드의 순서와 상관없다. 하나라도 실패하면 묶음은 붙지 않는다. UE는 다시 붙인 묶음에 옛 효과가 걸리지 않는다. Game Feature가 묶음을 껐다 켤 때 버프가 사라지는 일을 막는다.
 - 커브 테이블에서 처음 값을 읽는 길(UE `FAttributeMetaData`·`InitStats`)은 즉시 효과로 한다. 레벨에 따른 값은 `LeveledValue`가 이미 읽는다(3.2절). 길을 둘 두지 않는다.
