@@ -1,6 +1,6 @@
 # 터치 입력 — 멀티터치·제스처·터치 조작·모바일 backend
 
-개정 3 (2026-12-25, 5.2절 제스처 키 세부, 5.4절 구현 상태와 fallback 정리, TD17–TD19). 이전: 개정 2(2026-11-24, 개정 1에 UE 5.8 교차 검증 반영). 구현은 아래 6절 순서를 따른다.
+개정 4 (2026-12-25, 5.3절 가상 조이스틱 세부와 TI6 단계 나누기, TD20·TD21). 이전: 개정 3(2026-12-25, 5.2절 제스처 키 세부, 5.4절 구현 상태와 fallback 정리, TD17–TD19), 개정 2(2026-11-24, 개정 1에 UE 5.8 교차 검증 반영). 구현은 아래 6절 순서를 따른다.
 
 ## 1. 목적과 범위
 
@@ -174,13 +174,54 @@ UE 5.8 소스(`C:\github\UnrealEngine`, 경로는 `Engine/Source` 기준)에서 
 
 ### 5.3 터치 조작 (가상 조이스틱)
 
-- `TouchControlsAsset`(UE `UTouchInterface`)은 컨트롤 목록과 공통 값으로 이루어진다.
-  - 컨트롤 하나: 버튼인지 스틱인지, 중심, 크기, 엄지 크기, 상호작용 크기, 입력 배율, 엄지·배경 이미지, 보낼 원천 둘(스틱은 가로·세로).
-  - 공통 값: 활성·비활성 불투명도, 비활성까지 시간, 재중심 시간, 활성 지연, 시작 지연, 재중심 금지.
-  - 위치·크기 값의 규칙은 UE `SVirtualJoystick`과 같다. 음수면 오른쪽·아래 가장자리 기준, 절댓값 1 이하면 화면 비율, 1 초과면 DPI 배율을 곱한 픽셀이다.
-- 컨트롤은 게임패드 원천(왼쪽 스틱 축, South 버튼 등)을 만든다. 게임 코드는 패드와 같은 매핑으로 받는다. UE `SVirtualJoystick`이 게임패드 키를 보내는 것과 같다.
-- 그리기와 터치 판정은 UI Element(`VirtualJoystickElement`)가 맡는다. 표시는 설정 `input.default_touch_controls`와 `input.always_show_touch_controls`(UE `DefaultTouchInterface`·`bAlwaysShowTouchInterface`)로 정한다. 기본은 터치 플랫폼에서만 보인다.
-- UI 시스템(UiToolkit UiFramework·UiScreens)과 UI 터치 라우팅(TI7), 화면 출력이 선행이다.
+화면에 그린 스틱과 버튼을 손가락으로 눌러 게임패드처럼 쓰는 기능이다. UE `UTouchInterface`(에셋)와 `SVirtualJoystick`(위젯)에 해당한다.
+
+**에셋 `TouchControlsAsset`**(UiScreens 모듈). `InputIconSet`과 같은 자리이고, 그림은 강한 참조라 에셋과 함께 상주한다.
+
+| 필드 | UE | 뜻 |
+|---|---|---|
+| `controls` | `Controls` | 컨트롤 목록(`TouchControl`) |
+| `activeOpacity`·`inactiveOpacity` | 같은 이름 | 조작 중과 쉬는 중의 불투명도(기본 1.0·0.1) |
+| `timeUntilDeactiveMs` | `TimeUntilDeactive` | 손을 뗀 뒤 불투명도를 내리기까지(기본 500) |
+| `timeUntilResetMs` | `TimeUntilReset` | 그 뒤 제자리로 돌아가기까지(기본 2000, 0이면 돌아가지 않는다) |
+| `activationDelayMs` | `ActivationDelay` | 닿고 나서 조작이 시작되기까지(기본 0) |
+| `startupDelayMs` | `StartupDelay` | 처음 보이기까지(기본 0) |
+| `preventRecenter` | `bPreventRecenter` | 누른 자리로 중심을 옮기지 않는다. UE처럼 늘 조작 중으로 보고 불투명도를 내리지 않는다 |
+
+`TouchControl` 하나의 필드는 `treatAsButton`, `thumbImage`(UE `Image1`)·`backgroundImage`(`Image2`), `center`·`visualSize`·`thumbSize`·`interactionSize`, `inputScale`(기본 1·1), `mainKey`·`altKey`다. 키는 `InputKeyIcon`처럼 저장 이름 문자열이다.
+
+- **위치와 크기 값**: 음수면 오른쪽·아래 가장자리 기준이다. 절댓값 1 이하면 화면에 대한 비율이고, 1을 넘으면 길이다. 길이에는 배율 `max(너비, 높이) / 1024`를 곱한다(너비·높이는 UI 단위). UE `ResolveRelativePosition`·`GetScaleFactor`와 같다.
+- **키**: 게임패드 버튼, 게임패드 1D 축, 키보드 키를 받는다. 비었으면 UE처럼 첫 컨트롤은 왼쪽 스틱, 나머지는 오른쪽 스틱이다. 마우스·터치·제스처·2D 스틱 키와 모르는 이름은 `Diagnose`가 알리고, 실행 때는 Warning 뒤 그 키를 보내지 않는다.
+
+**동작 `VirtualJoystickState`**(UiScreens). 그리기와 입력 장치 없이 시험하는 순수 계산이다. 입력은 화면 크기, 손가락 사건(번호·위치), 흐른 시간이고, 출력은 컨트롤마다 그릴 자리와 불투명도, 보낼 키 값이다. UE `SVirtualJoystick`과 같은 규칙이다.
+
+1. 손가락이 쓰이지 않는 컨트롤의 상호작용 상자에 닿으면 그 컨트롤이 손가락을 잡는다. 목록 앞이 먼저다. 누른 자리를 화면 안으로 밀어 넣은 곳이 새 중심이다(`preventRecenter`면 그대로).
+2. 엄지는 중심에서 손가락까지의 벡터를 배경 크기의 타원 안으로 자른 자리다. 엄지 상자도 화면 안으로 밀어 넣는다.
+3. 스틱 값은 엄지 자리를 반지름으로 나누고 원을 정사각형으로 편 것에 `inputScale`을 곱한 값이다. 세로는 위가 양수다.
+4. 축이 아닌 키는 버튼이다. `treatAsButton`이면 잡은 동안 눌림이고, 스틱의 키면 값이 0이 아닌 동안 눌림이다. `treatAsButton`이면 `altKey`를 보내지 않는다.
+5. 손을 떼면 엄지가 중심으로 돌아오고 값 0과 버튼 놓음이 한 번 나간다.
+6. `activationDelayMs`가 있으면 그 시간이 지나야 1–4를 시작한다. 그 전에 떼면 아무것도 보내지 않는다.
+7. 불투명도는 목표값에 초당 3의 비율로 다가간다. 시간이 길어도 목표를 넘지 않는다(UE는 비율이 1을 넘으면 지나친다 — TD21).
+
+UE와 다르게 하는 점은 셋이다. 화면 크기가 바뀌면 배율이 같아도 다시 배치한다(UE는 배율이 바뀔 때만). 손가락 취소와 capture 상실, 숨기기는 손을 뗀 것으로 친다. 지연 중에 게임으로 간 손가락은 그 끝까지 게임에도 간다(5.4절 누름의 주인 — UE는 시작만 게임에 가고 끝은 가지 않는다).
+
+**그리기와 손가락 받기 `VirtualJoystickElement`**(UiScreens). 플레이어 layer를 채우는 Element다. 터치만 받고 마우스는 지나간다. 쉬고 있는 컨트롤의 상호작용 상자나 잡은 손가락만 처리하고, 나머지는 아래 UI와 게임으로 간다. 키보드 focus를 받지 않는다. 컨트롤마다 배경, 엄지 순서로 그린다.
+
+**플레이어 연결 `PlayerTouchControls`**(UiWorld의 LocalPlayer Subsystem — UE `APlayerController`의 `CreateTouchInterface`·`ActivateTouchInterface`·`SetVirtualJoystickVisibility`).
+
+- 보이는 조건은 UE `ShouldDisplayTouchInterface`와 같다: 터치 플랫폼(Android·iOS)이거나 `input.always_show_touch_controls`가 참이다. 처음 보일 때 `input.default_touch_controls`의 에셋을 비동기로 읽어 붙인다. 비었거나 읽지 못하면 붙이지 않는다(읽기 실패는 Error 한 번).
+- `Activate(에셋)`는 다른 에셋으로 바꾸고, 빈 값은 끈다. 바꾸거나 끄면 잡고 있던 컨트롤을 모두 놓는다(UE는 끌 때 `FlushPressedKeys`).
+- `SetVisible(보임)`은 바로 숨기거나 보인다. 숨긴 동안에는 손가락을 받지 않는다.
+- 다른 UI 위젯보다 아래, 월드 위젯과 디버그 글자보다 위에 둔다. UE는 붙인 순서라 메뉴를 나중에 붙이면 메뉴가 위인데, 그 결과와 같다.
+
+**게임으로 보내기**(TD20). UE는 게임패드 사건을 Slate로 보내되 먼저 focus를 게임 viewport로 옮기므로, 사건이 늘 게임으로 간다. Rocks는 focus를 건드리지 않고 게임 입력 목록에 직접 더한다.
+
+- `GameInputFilter::Filter`가 사건 라우팅과 `Sync` 뒤에 플레이어마다 `PlayerTouchControls`의 값을 toGame 끝에 더한다. 그래서 같은 프레임에 게임이 받는다.
+- 패드 키는 새 사건 `InputEventType::VirtualGamepadState` 하나다: 패드 번호(그 플레이어의 ControllerId), 버튼, 축, 덮을 축 묶음. 값이 있거나 방금 놓은 프레임에만 보낸다.
+- `InputState`는 패드마다 실제 상태와 가상 상태를 따로 들고 합친다. 버튼은 합집합이고, 덮을 축은 가상 값이 이긴다. 실제 패드가 없어도 가상 상태가 살아 있는 동안 연결된 것으로 본다. 실제 패드 사건이 가상 버튼을 놓게 하지 않는다. `FocusLost`는 둘 다 지운다. dead zone은 합친 값에 건다(UE도 `PlayerInput`에서 건다).
+- 키보드 키는 눌림이 바뀔 때 `KeyDown`·`KeyUp`이다.
+
+시간은 게임 창 UI의 프레임 시간(`Application::BeginFrame`)이다. 게임이 멈춰도 흐른다(UE Slate Tick과 같다).
 
 ### 5.4 UI 터치 라우팅
 
@@ -204,7 +245,9 @@ UE 5.8 소스(`C:\github\UnrealEngine`, 경로는 `Engine/Source` 기준)에서 
 | TI3 | `TouchGestureRecognizer`(Pinch·Rotate·Flick)·설정·PlayerController 질의 | TI1, ER S12(완료) | 프레임 기반 golden 시험(UE 판정 수치와 같은 경계) |
 | TI4 | 액션 매핑의 제스처 키(손가락 키는 CR21에서 끝남)와 UI 소비 | TI1–TI3, TI7, CR21 | 키 이름·번호·표본·종류 단위 시험, 평가기의 제스처 생애(시작·진행·끝·한 프레임 Flick·0도 Flick·Boolean·인식 꺼짐·컨텍스트 교체), PlayerController에서 합성 터치 → 액션, UI가 가진 손가락은 제스처에 들지 않음 |
 | TI5 | Android NativeActivity 창·입력 backend(터치·마우스·키·패드·뒤로 가기), PlatformLayer 창 신호 기록 | TI1, Android APK 패키징, Android 그래픽 backend | 이벤트 변환 단위 시험(NDK), 에뮬레이터·기기 사람 확인 |
-| TI6 | `TouchControlsAsset`·`VirtualJoystickElement`·표시 설정 | TI4, TI7, UiToolkit UiFramework·UiScreens, 화면 마일스톤 | UI CPU 시험(판정과 불투명도 시간은 프레임 수로), 기기 사람 확인 |
+| TI6a | `VirtualGamepadState` 사건과 `InputState` 합치기, `TouchControlsAsset`·`TouchControl`·진단, `VirtualJoystickState` | TI4, TI7 | 합치기(버튼 합집합·축 덮기·실제 패드 연결과 해제·FocusLost·edge), 배치 값 다섯 구간, 타원 자르기, 정사각형 펴기, 상태 전이와 불투명도(고정 시간), 지연, 취소, 크기 변경, 두 손가락 |
+| TI6b | `VirtualJoystickElement`, `PlayerTouchControls`, 설정 둘, `GameInputFilter` 연결 | TI6a | UI CPU 시험(그린 상자, 터치만 받음, 아래로 지나감), 터치 → 액션 끝에서 끝, 에셋 교체·숨김·플레이어 제거 때 놓음, 메뉴가 위 |
+| TI6c | 엔진 기본 에셋 `/Engine/Input/DefaultTouchControls`(스틱 둘)와 그림, Strata에서 만들기, Sandbox 화면 확인 | TI6b | 쿠킹 시험, 별도 데스크톱 캡처, 기기 사람 확인 |
 | TI7 | UI 터치 라우팅과 게임 원천에서 빼기(5.4절) | TI1, UiToolkit PW5·3.8절 | UiFramework·UiWorld 시험의 터치 열 |
 | TI8 | Actor·Component 터치 이벤트 | TI1, RS0 ViewDesc, 물리 trace | World 시험(판정은 가짜 trace 주입) |
 | — | I08 replay schema에 터치 열 | TI1, I08 | IT21에 터치 열 |
@@ -229,7 +272,8 @@ TI7(2026-12-25 확인): 라우팅과 소비는 UiToolkit UW·UG2 단계에서 �
 | `UE::FTouchState` | `InputState`의 손가락별 상태 |
 | `FGestureRecognizer`·`EKeys::Gesture_*`·`bEnableGestureRecognizer` | `TouchGestureRecognizer`·`InputKey::FromGesture`(저장 이름 `Gesture_Pinch` 등)·`input.enable_gesture_recognizer` |
 | `EKeys::Android_Back` | `input::Key::Back` |
-| `UTouchInterface`·`SVirtualJoystick` | `TouchControlsAsset`·`VirtualJoystickElement` |
+| `UTouchInterface`·`FTouchInputControl`·`SVirtualJoystick` | `TouchControlsAsset`·`TouchControl`·`VirtualJoystickElement`(계산은 `VirtualJoystickState`) |
+| `ActivateTouchInterface`·`SetVirtualJoystickVisibility` | `PlayerTouchControls::Activate`·`SetVisible` |
 | `bUseMouseForTouch`·`bTouchFallbackToMouse` | `input.use_mouse_for_touch`·대응 없음(TD19) |
 | `DefaultTouchInterface`·`bAlwaysShowTouchInterface` | `input.default_touch_controls`·`input.always_show_touch_controls` |
 | `bEnableTouchEvents`·`bEnableTouchOverEvents` | `enableTouchEvents`·`enableTouchOverEvents` |
@@ -257,6 +301,8 @@ TI7(2026-12-25 확인): 라우팅과 소비는 UiToolkit UW·UG2 단계에서 �
 | TD17 | 끝난 제스처 키의 값은 0이다 | UE는 `RawValue`에 마지막 값이 남아 Pinch 액션이 손을 뗀 뒤에도 계속 작동한다. UE도 손가락 키에서는 같은 문제를 고쳤다(`bCorrectTouchBoolActionKeys`) |
 | TD18 | 정확히 0도인 Flick의 키 값은 360이다 | 같은 방향이면서 0이 아니어서 축 액션이 작동한다. 수평 스와이프에서 실제로 나오는 값이다(TI3 에뮬레이터 확인) |
 | TD19 | 마우스 fallback 설정을 두지 않는다 | Rocks Element는 처리기 하나가 마우스와 터치를 모두 받아 UE 기본값과 결과가 같다. 다시 보내면 같은 처리기가 두 번 불린다 |
+| TD20 | 터치 조작의 패드 값은 별도 사건으로 게임에 직접 보내고 `InputState`가 실제 패드와 합친다 | Rocks 패드 사건은 상태 전체라, 가상 값을 같은 사건으로 보내면 실제 패드의 폴링이 매 프레임 덮어쓴다. UI를 거치지 않으므로 메뉴 focus를 빼앗지 않는다(UE는 매 프레임 focus를 viewport로 옮긴다) |
+| TD21 | 불투명도 보간 비율은 1에서 자른다 | UE는 프레임이 0.33초를 넘으면 목표를 지나쳐 범위 밖 값이 된다 |
 
 ## 9. 남는 한계
 
