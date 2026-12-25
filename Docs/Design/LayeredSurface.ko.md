@@ -1,6 +1,6 @@
 # 다층 표면(UE Substrate 전체 대응) 후속 계획
 
-상태: LS0·LS1 끝, LS2는 타일 분류(LS2d)만 남기고 구현(개정 16, 2026-12-25 — 단계는 8.1절). 나머지 LS3–LS7은 계획이다. 담당은 렌더 세션(셰이더·렌더러)과 머티리얼 세션(그래프·번역기)이다.
+상태: LS0·LS1 끝, LS2는 타일 분류(LS2d)만 남기고 구현(개정 17, 2026-12-25 — 단계는 8.1절). 나머지 LS3–LS7은 계획이다. 담당은 렌더 세션(셰이더·렌더러)과 머티리얼 세션(그래프·번역기)이다.
 
 ## 1. 목적과 지금 범위
 
@@ -189,7 +189,7 @@ glint(2 bit 경로와 4 uint)는 LS-F1, specular profile(1 uint)은 LS-F2, Toon�
 - 기능 단어 순서: F90(YCoCg의 Co·Cg 8+8 · 흐린 광택 하위16) 또는 흐린 광택32 → 산란(profile: 번호8 · 반경8 · 두께 10 bit float, 그 밖: MFP RG11B10) → fuzz(색20 · 양6 · 거칠기6) → 위층 투과(색24 · coverage8) → glint 4 → specular profile 1.
 - 흐린 광택 단어: 거칠기8 · 무게7 · 단순 clear coat 1 · clear coat 아래 법선 8+8.
 - 공유 기저: 법선만이면 octahedral 16+16, 접선이 있으면 법선 11+11 · 접선 각 8 · 부호 2.
-- 전용 단어: clear coat = 흐린 광택 단어(거칠기 자리에 아래층 거칠기), cloth = fuzz 색24 · 양8, wrap·양면 wrap = MFP 10 bit float 셋 · 불투명도 상위2(하위5는 머리), profile = 번호8 · 반경8 · 흐린 광택16. cloth와 wrap은 흐린 광택과 F90을, clear coat와 profile은 F90을 담지 않는다(UE와 같다).
+- 전용 단어: clear coat = 흐린 광택 단어(거칠기 자리에 아래층 거칠기), cloth = fuzz 색24 · 양8, wrap·양면 wrap = MFP 10 bit float 셋 · 불투명도 상위2(하위5는 머리), profile = 번호8 · 반경8 · 흐린 광택16. cloth와 wrap은 흐린 광택과 F90을, clear coat와 profile은 F90을 담지 않는다(UE와 같다). clear coat 배치로 가는 화소는 묶기 전에 산란, fuzz, F90, 얇은 면을 뺀다. base pass의 구운 조명이 저장한 것과 같은 표면을 보게 하려는 것이다.
 
 **최상층 데이터(1 uint).** 종류 2 bit(없음 0, 있음 1, 물 2) · 거칠기8(2) · 법선 octahedral 11+11(10). 법선 품질을 높이면 2 uint(법선 16+16)이다.
 
@@ -303,7 +303,7 @@ UE는 GBuffer를 읽는 pass마다 Substrate 갈래를 두고(`SUBSTRATE_ENABLED
 
 **여러 겹 화소(LS2f).** closure가 둘 이상이거나 한 겹이어도 위 표에 없는 특성(F90, 이방성, fuzz와 산란을 함께 가짐)이 있으면 GBuffer로 옮길 수 없다. 해독 pass는 그런 화소의 GBuffer B shading model 칸 위 bit(`GBufferLayeredPixelBit`, 0x10)를 켜고, closure를 시선 무게로 합친 DefaultLit 근사를 쓴다. AO·SSR·장면 텍스처는 그 근사를 읽는다. 조명 pass는 표지 화소를 건너뛰고, 따로 도는 pass가 단어에서 closure마다 평가해 더한다.
 
-한 겹이어도 표지를 켜는 특성은 F90, 이방성, clear coat가 아닌 흐린 광택, 얇은 부피, fuzz와 산란·clear coat의 겹침, Cloth 식(0.5 + 0.5 × 거칠기)과 다른 fuzz 거칠기다. 바닥 closure가 산란 profile이면 근사는 SubsurfaceProfile이고 base color에 closure 무게를 곱한 확산색을 둔다. 화면 공간 산란의 재합성이 이 색을 곱하므로 조명 pass는 그 closure의 확산광을 색 없이 내고 알파에 휘도를 쓴다.
+한 겹이어도 표지를 켜는 특성은 F90, 이방성, clear coat가 아닌 흐린 광택, 얇은 부피, fuzz와 산란·clear coat의 겹침, Cloth 식(0.5 + 0.5 × 거칠기)과 다른 fuzz 거칠기다. 산란 profile closure가 있으면 근사는 SubsurfaceProfile이고, base color에 산란 profile closure 전부의 "무게 × 확산색"을 더한 값을 둔다(profile 번호와 반경은 마지막 것이다). 화면 공간 산란의 재합성이 이 색을 곱하므로 조명 pass는 그 closure의 확산광을 이 색으로 나눠 내고 알파에 휘도를 쓴다. 그래서 가로로 섞은 산란 slab 둘도 합이 맞다.
 
 **조명 pass.** `Layered/LayeredClosureLighting.rsf`의 PS 둘이 GBuffer 조명 바로 뒤에서 같은 자원·퍼뮤테이션으로 돈다. `LayeredClosureLightingPixel`은 직접광, `LayeredClosureReflectionPixel`은 sky light·반사 capture·SSR·voxel 확산이다. closure를 순서대로 읽어 GBuffer 조명과 같은 광원 반복(그림자·접촉 그림자·구름·이종 볼륨 포함)에 넣고 closure 무게로 더한다. D3D11 SRV 16장에 맞추려고 GBuffer D 자리에 단어 배열을 둔다. 정적 그림자 mask도 이 배열의 마지막 장에서 읽는다. 구운 확산은 base pass가 closure마다 더하므로(`Layered/LayeredStaticLighting.rsh`), 구운 표지가 있는 화소에서는 하늘 확산을 더하지 않는다(Renderer 30.7.6절).
 
@@ -416,9 +416,10 @@ closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 
 
 | 비교 | 기대 |
 |---|---|
-| 셰이딩 모델 상자 아홉, DefaultLit 벽, slab 하나인 벽 다섯(기운 법선 둘과 산란 profile 포함) | 두 저장의 장면 색이 같다. 구운 조명이면 GBuffer C 알파의 간접 조도도 같다 |
+| 셰이딩 모델 상자 아홉, DefaultLit 벽, slab 하나인 벽 여섯(기운 법선 둘과 산란 profile 둘 포함) | 두 저장의 장면 색이 같다. 구운 조명이면 GBuffer C 알파의 간접 조도도 같다 |
 | slab A와 B를 가로로 섞은 벽(B 0.25) | 다층 저장으로 따로 그린 A와 B의 색을 0.75와 0.25로 더한 값 |
 | 법선이 반대로 기운 slab 둘을 반씩 섞은 벽 | 따로 그린 둘의 평균. 구운 조명이면 간접 조도도 평균이다 |
+| 색이 다른 산란 profile slab 둘을 가로로 섞은 벽(B 0.25) | 따로 그린 둘의 색을 0.75와 0.25로 더한 값 |
 | B가 A를 일부 덮은 벽(coverage c = 0.4) | c·B + (1 − c)·(하늘빛과 발광 + (1 − c)·직접광). 불투명한 위층은 아래층을 시선 쪽과 광원 쪽에서 한 번씩 가린다(8.7절 표의 위층 투과). 직접광은 A에서 광원 둘을 뺀 프레임으로 나눈다 |
 | decal 자리 | 위 비교가 모두 그대로 성립한다. decal이 closure마다 같게 적용되기 때문이다. 다만 산란 profile 벽은 산란이 decal 경계를 번지게 하므로 보지 않는다. 구운 조명에서는 두 저장끼리의 비교도 보지 않는다. GBuffer 저장의 decal은 base pass 뒤에 적용돼 구운 확산에 들어가지 않는다 |
 
@@ -442,3 +443,4 @@ closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 
 - 개정 14(2026-12-23): LS-F4 Toon의 설계를 [ToonShading](ToonShading.ko.md)으로 옮겼다. LS2d는 화면이 그대로이고 비용만 주는 일이라 사용자 지시(최적화는 나중에 따로)에 따라 최적화 단계로 미뤘다.
 - 개정 15(2026-12-24): 첫 실행에서 나온 결과를 반영했다. 최상층 무게가 coverage에서 시작하고(LSD24), 전용 배치가 담지 않는 값을 적었다.
 - 개정 16(2026-12-25): 구운 조명(Renderer RS7e5c)을 반영했다. 머리 bit 3–4를 정적 조명 상태로, bit 8–15를 GBuffer C 알파와 같은 부호로 바꾸고(LSD9), 정적 그림자 mask 장과 해독 pass의 GBuffer E 출력, 장면 LS의 구운 조명 비교를 더했다.
+- 개정 17(2026-12-25): 개정 16의 리뷰를 반영했다. 산란 근사의 base color를 산란 closure 전부의 합으로 바꾸고, clear coat 배치가 담지 않는 기능을 묶기 전에 빼며, 장면 LS에 산란 slab 섞기와 라이트맵 없는 상자를 더했다.

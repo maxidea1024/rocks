@@ -57,9 +57,9 @@ constexpr Vec3d BakedSunColor(4.0, 0.0, 0.0);
 constexpr Vec3d BakedPointColor(0.0, 0.0, 140000.0);
 constexpr int32 BakedSunChannel = 2;
 constexpr int32 BakedPointChannel = 1;
-// 가려진 point가 더하는 색의 한도와, 태양이 적어도 더해야 하는 색의 비율이다.
+// 가려진 point가 더하는 색의 한도와, 가려지지 않은 광원이 적어도 더해야 하는 색의 비율이다.
 constexpr double OccludedTolerance = 0.01;
-constexpr double MinimumSunShare = 0.1;
+constexpr double MinimumLightShare = 0.1;
 
 struct Region {
     const char* name;
@@ -97,12 +97,19 @@ const char* BoxName(LayeredSceneBox box) noexcept {
         return "Hair";
     case LayeredSceneBox::SubsurfaceProfile:
         return "SubsurfaceProfile";
+    case LayeredSceneBox::ClothUnbaked:
+        return "Cloth without a lightmap";
     default:
         return "";
     }
 }
 
 Vec3d BoxFront(LayeredSceneBox box) noexcept {
+    // 격자 밖, 맨 윗줄의 오른쪽이다.
+    if (box == LayeredSceneBox::ClothUnbaked) {
+        return Vec3d(BoxDistance, 2.0 * BoxSpacingY, BoxTopZ);
+    }
+
     const uint32 index = static_cast<uint32>(box);
     const double column = static_cast<double>(index % BoxColumns) - 1.0;
     const double row = static_cast<double>(index / BoxColumns);
@@ -242,6 +249,15 @@ render::RenderLightDesc LayeredSceneLight(uint32 index, LayeredSceneLighting lig
     return desc;
 }
 
+render::RenderLightDesc LayeredSceneVisiblePoint(LayeredSceneLighting lighting) noexcept {
+    render::RenderLightDesc desc = LayeredSceneLight(LayeredScenePointLight, lighting);
+    if (lighting == LayeredSceneLighting::Baked) {
+        desc.shadowMapChannel = BakedSunChannel;
+    }
+
+    return desc;
+}
+
 Mat4d LayeredSceneBoxTransform(LayeredSceneBox box) noexcept {
     return Mat4d::Scale(Vec3d(BoxHalf, BoxHalf, BoxHalf) * (1.0 / CubeMeshHalf)) *
            Mat4d::Translation(BoxFront(box) + Vec3d(BoxHalf, 0.0, 0.0));
@@ -301,8 +317,10 @@ void CheckBakedLayeredScene(const LayeredSceneImages& gbuffer, const LayeredScen
     if (layered.readsStaticShadows) {
         double sun = 1.0;
         double point = 0.0;
+        double visiblePoint = 1.0;
         const Array<uint8>& lit = ImageOf(layered.sceneColor, LayeredSceneWall::SlabA);
         const Array<uint8>& unlit = ImageOf(layered.sceneColor, LayeredSceneWall::SlabASky);
+        const Array<uint8>& pointLit = ImageOf(layered.sceneColor, LayeredSceneWall::SlabAPoint);
         const Difference difference = CompareRegion(
             bare,
             [&](usize texel) noexcept {
@@ -310,16 +328,23 @@ void CheckBakedLayeredScene(const LayeredSceneImages& gbuffer, const LayeredScen
                 const LinearColor without = MsaaSceneColor(unlit, texel);
                 sun = math::Min(sun, static_cast<double>((with.r - without.r) / with.r));
                 point = math::Max(point, static_cast<double>((with.b - without.b) / with.b));
+                const LinearColor visible = MsaaSceneColor(pointLit, texel);
+                visiblePoint = math::Min(visiblePoint,
+                                         static_cast<double>((visible.b - without.b) / visible.b));
                 return with;
             },
             [&unlit](usize texel) noexcept { return MsaaSceneColor(unlit, texel); });
         printf("    scene LS baked lights: the sun adds at least %.4f of the red channel, the "
-               "occluded point light at most %.4f of the blue channel, %u pixels\n",
-               sun, point, difference.pixels);
-        check(difference.pixels != 0 && sun >= MinimumSunShare,
+               "occluded point light at most %.4f of the blue channel and the visible one at least "
+               "%.4f, %u pixels\n",
+               sun, point, visiblePoint, difference.pixels);
+        check(difference.pixels != 0 && sun >= MinimumLightShare,
               "scene LS stationary sun lights the layered wall through its shadow channel");
         check(point <= OccludedTolerance,
               "scene LS stationary point light is occluded by its shadow channel");
+        // 광원이 비추지 않아서 0인 것과 구별한다.
+        check(difference.pixels != 0 && visiblePoint >= MinimumLightShare,
+              "scene LS stationary point light reaches the wall through a visible channel");
     }
 
     const auto irradianceOf = [](const LayeredSceneImages& images, LayeredSceneWall wall) noexcept {
@@ -327,9 +352,9 @@ void CheckBakedLayeredScene(const LayeredSceneImages& gbuffer, const LayeredScen
                    usize texel) noexcept { return SceneIrradiance(image, texel, preExposure); };
     };
     for (uint32 index = 0; index < LayeredSceneBoxCount; ++index) {
-        // Unlit은 간접 조도를 받지 않는다.
+        // Unlit과 라이트맵이 없는 물체는 간접 조도가 없다.
         const LayeredSceneBox box = static_cast<LayeredSceneBox>(index);
-        if (box != LayeredSceneBox::Unlit) {
+        if (box != LayeredSceneBox::Unlit && box != LayeredSceneBox::ClothUnbaked) {
             ExpectIrradiance("baked irradiance of a shading model", BoxRegion(box),
                              ImageOf(layered.gbufferC, LayeredSceneWall::DefaultLit),
                              layered.preExposure,
@@ -338,7 +363,8 @@ void CheckBakedLayeredScene(const LayeredSceneImages& gbuffer, const LayeredScen
     }
 
     const LayeredSceneWall singles[] = {LayeredSceneWall::SlabA, LayeredSceneWall::TiltA,
-                                        LayeredSceneWall::TiltB, LayeredSceneWall::Profile};
+                                        LayeredSceneWall::TiltB, LayeredSceneWall::Profile,
+                                        LayeredSceneWall::ProfileB};
     for (const LayeredSceneWall wall : singles) {
         ExpectIrradiance("baked irradiance of a slab", bare, ImageOf(layered.gbufferC, wall),
                          layered.preExposure, irradianceOf(gbuffer, wall), check);
@@ -401,6 +427,8 @@ void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImag
     const auto slabB = colorOf(layered, LayeredSceneWall::SlabB);
     const auto tiltA = colorOf(layered, LayeredSceneWall::TiltA);
     const auto tiltB = colorOf(layered, LayeredSceneWall::TiltB);
+    const auto profileA = colorOf(layered, LayeredSceneWall::Profile);
+    const auto profileB = colorOf(layered, LayeredSceneWall::ProfileB);
     // 겉층 c가 불투명하면 아래층의 직접광은 (1 − c)², 하늘빛과 발광, 구운 확산은 1 − c가 남는다.
     const auto skyA = colorOf(layered, LayeredSceneWall::SlabASky);
     const auto coated = [&](usize texel) noexcept {
@@ -420,7 +448,8 @@ void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImag
             {LayeredSceneWall::TiltA, "layered storage of a tilted slab", true},
             {LayeredSceneWall::TiltB, "layered storage of an oppositely tilted slab", true},
             // 산란이 decal 경계를 번지게 한다.
-            {LayeredSceneWall::Profile, "layered storage of a scattering slab", false}};
+            {LayeredSceneWall::Profile, "layered storage of a scattering slab", false},
+            {LayeredSceneWall::ProfileB, "layered storage of another scattering slab", false}};
         for (const auto& single : singles) {
             // GBuffer 저장의 decal은 base pass 뒤에 GBuffer를 바꾸므로 구운 확산에는 들어가지
             // 않는다. 다층 저장의 DBuffer decal은 들어간다.
@@ -435,8 +464,15 @@ void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImag
         // 두 slab이 비슷해 보이면 아래 무게 합 비교가 아무것도 말하지 않는다(decal이 없는 자리).
         if (bare) {
             check(CompareRegion(region, slabA, slabB).mean >= MinimumContrast &&
-                      CompareRegion(region, tiltA, tiltB).mean >= MinimumContrast,
+                      CompareRegion(region, tiltA, tiltB).mean >= MinimumContrast &&
+                      CompareRegion(region, profileA, profileB).mean >= MinimumContrast,
                   "scene LS slabs look different from each other");
+            Expect("horizontal mix of two scattering slabs", region,
+                   CompareRegion(region, colorOf(layered, LayeredSceneWall::ProfileMix),
+                                 [&](usize texel) noexcept {
+                                     return Mix(profileA(texel), profileB(texel), MixForeground);
+                                 }),
+                   MeanTolerance, PixelTolerance, check);
         }
 
         Expect("horizontal mix of two slabs", region,

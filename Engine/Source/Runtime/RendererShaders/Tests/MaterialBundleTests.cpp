@@ -44,13 +44,15 @@ enum class BundleLighting : uint8 {
 };
 
 // 머티리얼 묶음 하나의 Project 라이브러리를 types 항목으로 만들어 연다(라이브러리 렌더 경로
-// renderPaths, 형식의 MRT 수 renderTargets, 형식 기능 features, 정적 조명 lighting).
+// renderPaths, 형식의 MRT 수 renderTargets, 형식 기능 features, 정적 조명 lighting, 정점 입력
+// vertexInput).
 struct BundleSet {
-    explicit BundleSet(Span<const shader::ShaderTypeName> types,
-                       uint32 renderPaths = shader::ShaderRenderPathForwardPlus,
-                       uint32 renderTargets = 0, uint32 features = 0,
-                       BundleLighting lighting = BundleLighting::None,
-                       uint32 sampledTextures = 0) noexcept
+    explicit BundleSet(
+        Span<const shader::ShaderTypeName> types,
+        uint32 renderPaths = shader::ShaderRenderPathForwardPlus, uint32 renderTargets = 0,
+        uint32 features = 0, BundleLighting lighting = BundleLighting::None,
+        uint32 sampledTextures = 0,
+        shader::VertexInputTypeId vertexInput = render::StaticMeshVertexInputName.hash) noexcept
         : registry(Allocator_()), device(Allocator_()) {
         if (!registry.Freeze()) {
             return;
@@ -92,8 +94,7 @@ struct BundleSet {
             // 영역 전용 타입(후처리)은 정점 입력 축이 없다.
             const bool meshPass = type.hash != render::PostMaterialPixelType.hash;
             entry.key = shader::ShaderLibraryKey{
-                Bundle, type.hash,
-                meshPass ? render::StaticMeshVertexInputName.hash : shader::NoVertexInputType, 0};
+                Bundle, type.hash, meshPass ? vertexInput : shader::NoVertexInputType, 0};
             entry.typeName = type.name;
             entry.stage = stage;
             entry.layoutSignature =
@@ -179,10 +180,10 @@ material::MaterialShaderTraitsFixed UnlitTraits() noexcept {
     return traits;
 }
 
-render::MaterialBundleState Judge(const BundleSet& bundle,
-                                  const material::MaterialShaderTraitsFixed& traits) noexcept {
-    return render::MaterialBundlePasses(*bundle.set, Bundle, render::StaticMeshVertexInputName.hash,
-                                        traits);
+render::MaterialBundleState
+Judge(const BundleSet& bundle, const material::MaterialShaderTraitsFixed& traits,
+      shader::VertexInputTypeId vertexInput = render::StaticMeshVertexInputName.hash) noexcept {
+    return render::MaterialBundlePasses(*bundle.set, Bundle, vertexInput, traits);
 }
 
 // base pass 둘이면 마스크·WPO 없는 머티리얼은 완결이고, 마스크 머티리얼은 depth pass 둘이 빠져
@@ -357,6 +358,40 @@ TEST(RendererShaders_MaterialBundleStaticLighting) {
     BundleSet complete(basePasses, shader::AllShaderRenderPaths, 0, 0, BundleLighting::All);
     REQUIRE(complete.ready);
     CHECK(Judge(complete, lit) == render::MaterialBundleState::Complete);
+}
+
+// 지형은 볼륨 퍼뮤테이션만 요구한다(30.7.7절 RS7e5d). 텍스처가 16장인 형식의 Forward+는 그것도
+// 요구하지 않는다(RL18).
+TEST(RendererShaders_MaterialBundleTerrainStaticLighting) {
+    constexpr uint32 LimitedTextures = 16;
+    constexpr uint32 ManyTextures = 128;
+    const uint64 terrain = render::TerrainVertexInputName.hash;
+    material::MaterialShaderTraitsFixed lit = UnlitTraits();
+    lit.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    const shader::ShaderTypeName basePasses[] = {
+        render::ForwardOpaqueVertexType, render::ForwardOpaquePixelType, render::GBufferVertexType,
+        render::GBufferPixelType};
+    const Span<const shader::ShaderTypeName> forward(basePasses, 2);
+    for (const BundleLighting lighting :
+         {BundleLighting::None, BundleLighting::MissingPolicies, BundleLighting::LightmapOnly,
+          BundleLighting::VolumeOnly, BundleLighting::All}) {
+        const bool complete = lighting == BundleLighting::None ||
+                              lighting == BundleLighting::VolumeOnly ||
+                              lighting == BundleLighting::All;
+        BundleSet many(basePasses, shader::AllShaderRenderPaths, 0, 0, lighting, ManyTextures,
+                       terrain);
+        REQUIRE(many.ready);
+        CHECK((Judge(many, lit, terrain) == render::MaterialBundleState::Complete) == complete);
+        CHECK(Judge(many, UnlitTraits(), terrain) == render::MaterialBundleState::Complete);
+        BundleSet limited(basePasses, shader::AllShaderRenderPaths, 0, 0, lighting, LimitedTextures,
+                          terrain);
+        REQUIRE(limited.ready);
+        CHECK((Judge(limited, lit, terrain) == render::MaterialBundleState::Complete) == complete);
+        BundleSet limitedForward(forward, shader::ShaderRenderPathForwardPlus, 0, 0, lighting,
+                                 LimitedTextures, terrain);
+        REQUIRE(limitedForward.ready);
+        CHECK(Judge(limitedForward, lit, terrain) == render::MaterialBundleState::Complete);
+    }
 }
 
 // 투명·물 머티리얼도 정책 퍼뮤테이션을 모두 요구한다(30.7절 RS7e5b). 텍스처가 16장인 형식은

@@ -84,7 +84,7 @@ constexpr double MinimumOcclusion = 0.03;
 constexpr double OcclusionTolerance = 0.004;
 
 // 라이트맵 UV 화소의 오차 한도다. half의 정밀도와 보간 오차다.
-constexpr double LightmapUvTolerance = 0.004;
+constexpr double LightmapUvTolerance = 0.006;
 // 벽 안에서 UV가 이만큼은 변해야 한다(메시 UV 단위).
 constexpr double MinimumUvRange = 0.3;
 

@@ -197,11 +197,20 @@ LayeredPlacedClosures PlaceLayeredClosures(LayeredMaterialClosures closures, Lay
     }
 
     const float3 meanF0 = result.f0 / max(weightSum, LayeredEpsilon);
+    result.kind = visibleCount == 0u ? LayeredKindNone : ChooseLayeredSlabKind(only, visibleCount);
+    if (result.kind == LayeredKindSingle && ChooseLayeredDedicated(only) == LayeredDedicatedClearCoat) {
+        only.state = LayeredClearCoatStoredState(only.state);
+        scatters = false;
+        [unroll]
+        for (uint storedIndex = 0u; storedIndex < MATERIAL_LAYERED_CLOSURES; ++storedIndex) {
+            slabs[storedIndex].state = LayeredClearCoatStoredState(slabs[storedIndex].state);
+        }
+    }
+
     result.slabs = slabs;
     result.bases = bases;
     result.only = only;
     result.visibleCount = visibleCount;
-    result.kind = visibleCount == 0u ? LayeredKindNone : ChooseLayeredSlabKind(only, visibleCount);
     result.scatters = scatters;
     // 서로 반대인 법선을 섞으면 0이 된다. 그때는 첫 기저를 쓴다.
     const float lengthSquared = dot(topNormal, topNormal);

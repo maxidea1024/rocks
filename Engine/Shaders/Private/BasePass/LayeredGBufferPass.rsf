@@ -84,6 +84,16 @@ void WriteLayeredStorage(uint2 pixel, LayeredPixelData data) {
 }
 #endif
 
+// 정적 그림자 mask 장(색 대상 5)을 선언하는가다. D3D11은 PS 저장 이미지를 색 대상 다음 번호에 묶으므로, 저장
+// 이미지를 쓰는 셰이더는 정책이 "없음"이어도 선언해서 mask 장을 붙인 pass와 번호가 겹치지 않게 한다. 그때의 값은
+// 버려진다(정책 "없음"의 파이프라인은 이 대상에 쓰지 않는다).
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE ||                                                           \
+    (LAYERED_PASS_WRITES_STORAGE && defined(ROCKS_BACKEND_D3D11))
+#define LAYERED_PASS_STATIC_SHADOW_TARGET 1
+#else
+#define LAYERED_PASS_STATIC_SHADOW_TARGET 0
+#endif
+
 // 머티리얼 표면의 화소 데이터를 만든다. sceneColor는 장면 색에 쓸 값이다(rgb = 발광·구운 확산·보기 모드 색 ×
 // pre-exposure, a = 화면 공간 산란으로 가는 구운 확산의 휘도).
 LayeredPixelData EvaluateLayeredPixel(MaterialInputs inputs, uint2 pixel, bool holdout,
@@ -185,7 +195,7 @@ VertexInputVaryings LayeredGBufferVertex(VertexInputAttributes input, uint insta
 void LayeredGBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
                          out float4 sceneColor : SV_Target0, out uint word0 : SV_Target1, out uint word1 : SV_Target2,
                          out uint word2 : SV_Target3, out uint topLayer : SV_Target4
-#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+#if LAYERED_PASS_STATIC_SHADOW_TARGET
                          ,
                          out uint staticShadows : SV_Target5
 #endif
@@ -204,6 +214,9 @@ void LayeredGBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsF
     staticShadows = PackRGBA8Unorm(SampleStaticShadows(staticLightingSource));
 #else
     const LayeredPixelData data = EvaluateLayeredPixel(inputs, pixel, holdout, sceneColor);
+#if LAYERED_PASS_STATIC_SHADOW_TARGET
+    staticShadows = 0xFFFFFFFFu;
+#endif
 #endif
     if (holdout) {
         sceneColor = float4(0.0, 0.0, 0.0, 1.0);

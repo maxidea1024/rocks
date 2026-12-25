@@ -1,7 +1,9 @@
 #include <Base/InitializerList.h>
+#include <Renderer/LayeredSurfaceTargets.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightShadowRule.h>
 #include <Renderer/StaticShadowCaps.h>
+#include <RendererShaders/RendererShaderTypes.h>
 #include <TestSupport/Test.h>
 
 // 정적 광원의 그림자 규칙 시험이다(Docs/Design/Renderer 30.6.6절 표).
@@ -218,6 +220,37 @@ TEST(LightShadowRule_CapsFollowRenderPath) {
     CHECK(ReadsStaticShadows(RenderPath::ForwardPlus, forwardOnly));
     CHECK(!ReadsStaticShadows(RenderPath::Deferred, forwardOnly));
     CHECK(ReadsStaticShadows(RenderPath::Deferred, StaticShadowCaps{true, true}));
+}
+
+// 두 저장 모두 색 대상이 여섯이고 대상마다의 쓰기 mask가 있어야 Deferred가 mask를 읽는다.
+TEST(LightShadowRule_CapsFollowStorageAndDevice) {
+    using render::DeferredStorage;
+    using render::ResolveStaticShadowCaps;
+    using render::StaticShadowSupport;
+    constexpr uint32 EnoughTargets = render::GBufferPassTargetsWithStaticShadow;
+    const StaticShadowSupport full{true, EnoughTargets, EnoughTargets, true};
+    StaticShadowSupport smallFormat = full;
+    smallFormat.formatColorTargets = EnoughTargets - 1;
+    StaticShadowSupport smallDevice = full;
+    smallDevice.deviceColorTargets = EnoughTargets - 1;
+    StaticShadowSupport sharedMask = full;
+    sharedMask.independentBlend = false;
+    StaticShadowSupport noShaders = full;
+    noShaders.staticLighting = false;
+    for (const DeferredStorage storage :
+         {DeferredStorage::GBuffer, DeferredStorage::LayeredSurface}) {
+        CHECK(ResolveStaticShadowCaps(storage, full).deferred);
+        for (const StaticShadowSupport& support : {smallFormat, smallDevice, sharedMask}) {
+            CHECK(!ResolveStaticShadowCaps(storage, support).deferred);
+            CHECK(ResolveStaticShadowCaps(storage, support).forward);
+        }
+
+        CHECK(!ResolveStaticShadowCaps(storage, noShaders).deferred);
+        CHECK(!ResolveStaticShadowCaps(storage, noShaders).forward);
+    }
+
+    CHECK(!ResolveStaticShadowCaps(DeferredStorage::None, full).deferred);
+    CHECK(ResolveStaticShadowCaps(DeferredStorage::None, full).forward);
 }
 
 } // namespace light_shadow_rule_tests_file

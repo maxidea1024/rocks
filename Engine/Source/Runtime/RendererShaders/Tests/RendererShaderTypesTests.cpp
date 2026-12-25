@@ -1071,10 +1071,18 @@ TEST(RendererShaders_StaticLightingPolicyFilter) {
     MaterialShaderTraits translucent(manager_test::TestAllocator());
     translucent.shadingModels = Bit(ShadingModel::DefaultLit);
     translucent.blendMode = BlendMode::Translucent;
+    MaterialShaderTraits sky(manager_test::TestAllocator());
+    sky.shadingModels = Bit(ShadingModel::DefaultLit);
+    sky.isSky = true;
+    MaterialShaderTraits engineDefault(manager_test::TestAllocator());
+    engineDefault.shadingModels = Bit(ShadingModel::DefaultLit);
+    engineDefault.engineDefaultMaterial = true;
     const Array<uint8> litBytes = TraitsBytes(lit);
     const Array<uint8> maskedBytes = TraitsBytes(masked);
     const Array<uint8> unlitBytes = TraitsBytes(unlit);
     const Array<uint8> translucentBytes = TraitsBytes(translucent);
+    const Array<uint8> skyBytes = TraitsBytes(sky);
+    const Array<uint8> engineDefaultBytes = TraitsBytes(engineDefault);
     for (const char* name : {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex",
                              "GBufferPixel", "LayeredGBufferVertex", "LayeredGBufferPixel"}) {
         const shader::ShaderTypeDesc* type = FindType(name);
@@ -1094,6 +1102,7 @@ TEST(RendererShaders_StaticLightingPolicyFilter) {
             CHECK(compiles(maskedBytes, staticMesh, policy, format));
             CHECK(!compiles(unlitBytes, staticMesh, policy, format));
             CHECK(!compiles(translucentBytes, staticMesh, policy, format));
+            CHECK(!compiles(skyBytes, staticMesh, policy, format));
             CHECK(!compiles(litBytes, staticMesh, policy, disallowed));
         }
 
@@ -1102,6 +1111,11 @@ TEST(RendererShaders_StaticLightingPolicyFilter) {
         CHECK(compiles(litBytes, terrain, None, format));
         CHECK(!compiles(litBytes, terrain, Lightmap, format));
         CHECK(compiles(litBytes, terrain, Volume, format));
+        CHECK(compiles(maskedBytes, terrain, Volume, format));
+        CHECK(!compiles(maskedBytes, terrain, Lightmap, format));
+        CHECK(compiles(engineDefaultBytes, terrain, Volume, format));
+        CHECK(!compiles(engineDefaultBytes, terrain, Lightmap, format));
+        CHECK(!compiles(skyBytes, terrain, Volume, format));
         CHECK(!compiles(unlitBytes, terrain, Volume, format));
         CHECK(!compiles(litBytes, terrain, Volume, disallowed));
         for (const char* limited : {"D3D11_SM5", "GLES31_PC"}) {
@@ -1182,6 +1196,13 @@ TEST(RendererShaders_StaticLightingPolicyFilterForTranslucentAndWater) {
         const bool isLimited = id == StringView("D3D11_SM5") || id == StringView("GLES31_PC");
         CHECK(render::StaticLightingPassFitsFormat(render::StaticLightingPass::Translucent,
                                                    staticMesh, format) == !isLimited);
+        const uint64 terrain = render::TerrainVertexInputName.hash;
+        CHECK(render::StaticLightingPassFitsFormat(render::StaticLightingPass::ForwardOpaque,
+                                                   terrain, format) == !isLimited);
+        CHECK(render::StaticLightingPassFitsFormat(render::StaticLightingPass::ForwardOpaque,
+                                                   staticMesh, format));
+        CHECK(render::StaticLightingPassFitsFormat(render::StaticLightingPass::GBuffer, terrain,
+                                                   format));
         for (const Row& row : rows) {
             const shader::ShaderTypeDesc* type = FindType(row.type);
             REQUIRE(type != nullptr);

@@ -114,21 +114,20 @@ bool RendererGpu::WritesGBufferE(const MaterialPassShaders& shaders) noexcept {
 }
 
 StaticShadowCaps RendererGpu::StaticShadowCapsFor(const graphics::Device& device) const noexcept {
-    StaticShadowCaps caps;
     if (project_ == nullptr) {
-        return caps;
+        return {};
     }
 
     const shader::ShaderFormatFacts& facts = project_->Library().Facts();
     const graphics::DeviceCaps& deviceCaps = device.Caps();
     const DeferredStorage storage = SelectDeferredStorage(
         facts.renderPaths, deviceCaps.features.pixelStores, desc_.layeredSurfaceStorage);
-    caps.forward = facts.staticLighting;
-    caps.deferred = facts.staticLighting && storage != DeferredStorage::None &&
-                    facts.limits.renderTargets >= GBufferPassTargetsWithStaticShadow &&
-                    deviceCaps.limits.colorAttachments >= GBufferPassTargetsWithStaticShadow &&
-                    deviceCaps.features.independentBlend;
-    return caps;
+    StaticShadowSupport support;
+    support.staticLighting = facts.staticLighting;
+    support.formatColorTargets = facts.limits.renderTargets;
+    support.deviceColorTargets = deviceCaps.limits.colorAttachments;
+    support.independentBlend = deviceCaps.features.independentBlend;
+    return ResolveStaticShadowCaps(storage, support);
 }
 
 uint8 RendererGpu::GBufferDrawFailure(const MaterialGpu& material, bool passHasD,

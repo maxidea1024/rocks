@@ -15,8 +15,9 @@
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 
 // closure 여럿을 시선 무게로 합친 근사 표면이다. AO·SSR·장면 텍스처·decal이 읽고, 조명은 closure마다 따로 한다.
-// 산란 profile closure가 있으면(바닥층 하나뿐이다) 화면 공간 산란이 이 화소를 찾도록 SubsurfaceProfile로 두고 base
-// color에 그 closure의 무게를 곱한 확산색을 둔다. 산란한 확산광에 나중에 곱하는 색이다.
+// 산란 profile closure가 있으면 화면 공간 산란이 이 화소를 찾도록 SubsurfaceProfile로 두고 base color에 그 closure들의
+// 무게를 곱한 확산색의 합을 둔다. 산란한 확산광에 나중에 곱하는 색이다. closure는 자기 색 ÷ 이 색을 확산색으로 쓰므로
+// (LayeredScatterDiffuseColor) 여럿이어도 합이 맞다. profile과 반경은 마지막 것을 쓴다.
 SurfaceAttributes LayeredApproximateSurface(inout LayeredReader reader, LayeredPixel layered, float topRoughness) {
     float3 diffuse = float3(0.0, 0.0, 0.0);
     float3 f0 = float3(0.0, 0.0, 0.0);
@@ -31,7 +32,7 @@ SurfaceAttributes LayeredApproximateSurface(inout LayeredReader reader, LayeredP
         f0 += slab.weight * slab.f0;
         total += slab.weight;
         if (LayeredScatterKind(slab.state) == LayeredScatterProfile) {
-            scatterColor = slab.weight * slab.diffuseAlbedo;
+            scatterColor += slab.weight * slab.diffuseAlbedo;
             profile = float(slab.scatterProfile) / 255.0;
             radius = slab.scatterRadius;
         }

@@ -35,7 +35,7 @@ struct LayeredClosureStaticLighting {
 };
 
 LayeredClosureStaticLighting EvaluateLayeredClosure(LayeredSlab slab, float3 normal, bool complexPixel,
-                                                    float3 cameraVector, float materialAo,
+                                                    float3 complexScatterColor, float3 cameraVector, float materialAo,
                                                     StaticLightingSample fetched) {
     ShadingParameters shading = LayeredClosureShading(slab, normal);
 #if !CLEAR_COAT_BOTTOM_NORMAL
@@ -47,10 +47,8 @@ LayeredClosureStaticLighting EvaluateLayeredClosure(LayeredSlab slab, float3 nor
         LayeredScatterKind(slab.state) == LayeredScatterProfile && (viewFlags & SubsurfaceViewScattering) != 0u;
     float3 weight = slab.weight;
     if (result.scatters) {
-        // 재합성 pass가 해독 pass의 base color를 곱하므로 그 색을 뺀다(조명 pass와 같은 식 — 여러 겹 화소의 base color는
-        // 무게를 곱한 확산색이다).
-        const float3 baseColor = complexPixel ? saturate(slab.weight * slab.diffuseAlbedo) : shading.baseColor;
-        shading.diffuseColor = LayeredScatterDiffuseColor(slab, baseColor);
+        // 재합성 pass가 해독 pass의 base color를 곱하므로 그 색을 뺀다(조명 pass와 같은 식).
+        shading.diffuseColor = LayeredScatterDiffuseColor(slab, complexPixel ? complexScatterColor : shading.baseColor);
         weight = float3(1.0, 1.0, 1.0);
     }
 
@@ -75,6 +73,20 @@ LayeredClosureStaticLighting EvaluateLayeredClosure(LayeredSlab slab, float3 nor
     return result;
 }
 
+// 해독 pass가 여러 겹 화소의 GBuffer base color로 두는 산란 색이다(LayeredGBufferFromPixel.rsh의
+// LayeredApproximateSurface). 산란 profile closure가 없으면 쓰지 않는다.
+float3 LayeredComplexScatterColor(LayeredPlacedClosures placed) {
+    float3 color = float3(0.0, 0.0, 0.0);
+    [unroll]
+    for (uint index = 0u; index < MATERIAL_LAYERED_CLOSURES; ++index) {
+        const LayeredSlab slab = placed.slabs[index];
+        const bool scatters = LayeredScatterKind(slab.state) == LayeredScatterProfile;
+        color += scatters ? slab.weight * slab.diffuseAlbedo : float3(0.0, 0.0, 0.0);
+    }
+
+    return saturate(color);
+}
+
 // materialAo는 머티리얼 AO(0–1)다. 텍스처는 여기서 한 번만 읽으므로 분기 밖에서 부른다.
 LayeredStaticLightingResult LayeredStaticLighting(LayeredPlacedClosures placed, float3 cameraVector, float materialAo,
                                                   StaticLightingSource source) {
@@ -83,6 +95,8 @@ LayeredStaticLightingResult LayeredStaticLighting(LayeredPlacedClosures placed, 
     float scatter = 0.0;
     float irradiance = 0.0;
     float weightSum = 0.0;
+    const bool complexPixel = placed.kind == LayeredKindComplex;
+    const float3 complexScatterColor = LayeredComplexScatterColor(placed);
 #if MATERIAL_LAYERED_CLOSURES > 1
     [loop]
 #else
@@ -93,7 +107,7 @@ LayeredStaticLightingResult LayeredStaticLighting(LayeredPlacedClosures placed, 
         if (any(slab.weight > 0.0)) {
             const LayeredClosureStaticLighting closure =
                 EvaluateLayeredClosure(slab, placed.bases.normals[LayeredBasisIndex(slab.state)],
-                                       placed.kind == LayeredKindComplex, cameraVector, materialAo, fetched);
+                                       complexPixel, complexScatterColor, cameraVector, materialAo, fetched);
             const float weight = Luminance(slab.weight);
             color += closure.diffuse + closure.fuzz;
             scatter += closure.scatters ? Luminance(closure.diffuse) : 0.0;

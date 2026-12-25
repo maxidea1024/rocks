@@ -20,8 +20,9 @@
 //
 // Baked는 같은 장면의 모든 물체에 라이트맵(장면 LM의 고품질 atlas — MaterialSceneLightmap.h)을 주고
 // 광원 둘을 Stationary로 바꾼다(Renderer 30.7.6절 RS7e5c). 태양의 정적 그림자는 중간 값이고 point는
-// 완전히 가려졌다. 위의 관계가 구운 확산과 정적 그림자를 넣어도 그대로 성립하고, GBuffer C 알파의
-// 간접 조도도 두 저장이 같아야 한다.
+// 완전히 가려졌다. 하늘 확산은 라이트맵 표본이 더하고 하늘 반사는 구운 간접 조도와 섞인다. 위의
+// 관계가 구운 확산과 정적 그림자를 넣어도 그대로 성립하고, GBuffer C 알파의 간접 조도도 두 저장이
+// 같아야 한다.
 namespace sandbox {
 
 inline constexpr rocks::IntVec2 LayeredSceneSize(256, 256);
@@ -37,13 +38,17 @@ enum class LayeredSceneBox : rocks::uint8 {
     Eye,
     Hair,
     SubsurfaceProfile,
+    // 구운 장면에서도 라이트맵이 없는 Cloth다. 라이트맵 물체와 같은 view에서 정적 조명 정책 없이
+    // 저장 이미지에 쓴다.
+    ClothUnbaked,
     Count
 };
 
 // 벽의 머티리얼이다. A와 B는 slab 하나씩이고, Mix는 A와 B를 가로로 섞은 것, Coat는 A를 일부 덮은
-// B다. SlabASky는 광원을 모두 뺀 A이고, 광원을 되돌리지 않으므로 마지막이다.
-// TiltA와 TiltB는 법선이 반대로 기운 slab이고 TiltMix는 둘을 반씩 섞은 것이다. Profile은 subsurface
-// profile이 있는 slab이다.
+// B다. SlabAPoint는 구운 장면에서 point의 정적 그림자 채널을 덜 가려진 것으로 바꾼 A다. SlabASky는
+// 광원을 모두 뺀 A다. 둘 다 광원을 되돌리지 않으므로 마지막이다.
+// TiltA와 TiltB는 법선이 반대로 기운 slab이고 TiltMix는 둘을 반씩 섞은 것이다. Profile과 ProfileB는
+// subsurface profile이 있는 slab이고 ProfileMix는 둘을 섞은 것이다.
 enum class LayeredSceneWall : rocks::uint8 {
     DefaultLit,
     SlabA,
@@ -54,6 +59,9 @@ enum class LayeredSceneWall : rocks::uint8 {
     TiltB,
     TiltMix,
     Profile,
+    ProfileB,
+    ProfileMix,
+    SlabAPoint,
     SlabASky,
     Count
 };
@@ -80,11 +88,14 @@ inline constexpr rocks::uint32 LayeredSceneDecalCount =
 inline constexpr rocks::uint32 LayeredSceneWarmFrames = 2;
 inline constexpr rocks::uint32 LayeredSceneFrames = LayeredSceneWarmFrames + LayeredSceneWallCount;
 inline constexpr rocks::uint32 LayeredSceneLightCount = 2;
+inline constexpr rocks::uint32 LayeredScenePointLight = 1;
 
 rocks::render::ViewDesc MakeLayeredSceneView() noexcept;
 // directional과 point다. Dynamic이면 그림자가 없고, Baked면 정적 그림자 채널을 받은 Stationary다.
 rocks::render::RenderLightDesc LayeredSceneLight(rocks::uint32 index,
                                                  LayeredSceneLighting lighting) noexcept;
+// SlabAPoint 프레임의 point다. Baked면 태양과 같은 채널을 읽어 일부만 가려진다.
+rocks::render::RenderLightDesc LayeredSceneVisiblePoint(LayeredSceneLighting lighting) noexcept;
 // cube mesh(한 변 100 cm)의 local → world다.
 rocks::Mat4d LayeredSceneBoxTransform(LayeredSceneBox box) noexcept;
 rocks::Mat4d LayeredSceneWallTransform() noexcept;

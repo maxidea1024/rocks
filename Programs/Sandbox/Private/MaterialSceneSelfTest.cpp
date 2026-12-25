@@ -311,10 +311,10 @@ enum class TestMaterial : uint8 {
     PostVelocity,
     PostUserRead,
     PostGreen,
-    // 다층 표면 재질 여덟(LayeredSurface 8.1절 LS2g4 — TestContentLayered, 장면 LS만 쓴다): slab
+    // 다층 표면 재질 열(LayeredSurface 8.1절 LS2g4 — TestContentLayered, 장면 LS만 쓴다): slab
     // 하나씩 둘, 둘을 가로로 섞은 것, 하나가 다른 하나를 일부 덮은 것이다. 뒤의
-    // 넷(Renderer 30.7.6절 RS7e5c)은 법선이 반대로 기운 slab 둘과 둘을 섞은 것, 산란 profile이 있는
-    // slab이다.
+    // 여섯(Renderer 30.7.6절 RS7e5c)은 법선이 반대로 기운 slab 둘과 둘을 섞은 것, 산란 profile이
+    // 있는 slab 둘과 둘을 섞은 것이다.
     LayerA,
     LayerB,
     LayerMix,
@@ -323,6 +323,8 @@ enum class TestMaterial : uint8 {
     LayerTiltB,
     LayerTiltMix,
     LayerProfile,
+    LayerProfileB,
+    LayerProfileMix,
     // Toon 재질 둘(ToonShading TO5 — TestContentLayered, 장면 TN만 쓴다): 비금속과 금속이다.
     ToonLit,
     ToonMetal,
@@ -474,6 +476,8 @@ constexpr const char* MaterialPaths[] = {
     "/Game/Materials/M_LayerTiltB",
     "/Game/Materials/M_LayerTiltMix",
     "/Game/Materials/M_LayerProfile",
+    "/Game/Materials/M_LayerProfileB",
+    "/Game/Materials/M_LayerProfileMix",
     "/Game/Materials/M_ToonLit",
     "/Game/Materials/M_ToonMetal",
     "/Game/Materials/M_SkyDome",
@@ -495,37 +499,37 @@ static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCo
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
 constexpr float ConstantEmissive[][3] = {
-    {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f},   {0.9f, 0.3f, 0.1f},    {0.2f, 0.8f, 0.2f},
-    {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f},   {0.1f, 0.3f, 0.6f},    {0.5f, 0.8f, 0.3f},
-    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.01f, 0.01f, 0.01f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {1.6f, 0.4f, 1.2f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f},    {0.1f, 0.3f, 0.6f},
-    {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f},   {0.1f, 0.6f, 0.3f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f},
-    {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},   {0.9f, 0.2f, 0.1f},    {0.002f, 0.0f, 0.0f},
-    {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.1f, 0.4f, 0.9f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.5f, 0.25f, 0.125f},
-    {0.2f, 0.6f, 0.4f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f},    {0.9f, 0.2f, 0.1f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.01f, 0.01f, 0.01f}, {0.01f, 0.01f, 0.01f},
-    {0.0f, 0.0f, 0.0f}};
+    {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f},    {0.9f, 0.3f, 0.1f}, {0.2f, 0.8f, 0.2f},
+    {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f},    {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
+    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {1.6f, 0.4f, 1.2f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f},
+    {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f},    {0.1f, 0.6f, 0.3f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.002f, 0.0f, 0.0f},
+    {0.002f, 0.0f, 0.0f},  {0.2f, 0.3f, 0.4f},    {0.9f, 0.2f, 0.1f}, {0.002f, 0.0f, 0.0f},
+    {0.002f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.1f, 0.4f, 0.9f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.5f, 0.25f, 0.125f}, {0.2f, 0.6f, 0.4f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.9f, 0.2f, 0.1f},    {0.9f, 0.2f, 0.1f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.01f, 0.01f, 0.01f}, {0.01f, 0.01f, 0.01f}, {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1657,9 +1661,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator), toonProfileAdds(allocator) {
-        static_assert(TestMaterialCount == 121, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 123, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -11328,8 +11334,8 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene LS renderer opens with its material context");
-    // 구운 장면의 라이트맵 텍스처(계수와 정적 그림자)다.
-    constexpr usize LightmapTextureCount = 2;
+    // 구운 장면의 라이트맵 텍스처(계수, 정적 그림자, 하늘 가림)다.
+    constexpr usize LightmapTextureCount = 3;
     render::RenderHandle textures[LightmapTextureCount];
     const auto close = [&]() noexcept {
         for (const render::RenderHandle handle : textures) {
@@ -11354,23 +11360,26 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
     const TestMaterial boxMaterials[LayeredSceneBoxCount] = {
         TestMaterial::LitConstant, TestMaterial::UnlitConstant, TestMaterial::Subsurface,
         TestMaterial::ClearCoat,   TestMaterial::Cloth,         TestMaterial::TwoSidedFoliage,
-        TestMaterial::Eye,         TestMaterial::Hair,          TestMaterial::ProfileSkinDefault};
+        TestMaterial::Eye,         TestMaterial::Hair,          TestMaterial::ProfileSkinDefault,
+        TestMaterial::Cloth};
     const TestMaterial wallMaterials[LayeredSceneWallCount] = {
-        TestMaterial::LitConstant, TestMaterial::LayerA,       TestMaterial::LayerB,
-        TestMaterial::LayerMix,    TestMaterial::LayerCoat,    TestMaterial::LayerTiltA,
-        TestMaterial::LayerTiltB,  TestMaterial::LayerTiltMix, TestMaterial::LayerProfile,
+        TestMaterial::LitConstant,   TestMaterial::LayerA,          TestMaterial::LayerB,
+        TestMaterial::LayerMix,      TestMaterial::LayerCoat,       TestMaterial::LayerTiltA,
+        TestMaterial::LayerTiltB,    TestMaterial::LayerTiltMix,    TestMaterial::LayerProfile,
+        TestMaterial::LayerProfileB, TestMaterial::LayerProfileMix, TestMaterial::LayerA,
         TestMaterial::LayerA};
     const TestMaterial decalMaterials[LayeredSceneDecalCount] = {TestMaterial::DecalBaseColor,
                                                                  TestMaterial::DecalNormalRoughness,
                                                                  TestMaterial::DecalEmissive};
-    // 구운 장면의 라이트맵 atlas(계수와 정적 그림자)다. 모든 물체가 같은 자리를 읽는다.
+    // 구운 장면의 라이트맵 atlas다. ClothUnbaked를 뺀 모든 물체가 같은 자리를 읽는다.
     const bool baked = lighting == LayeredSceneLighting::Baked;
     render::RenderLightmapAtlasAdd atlas;
     bool complete = true;
     if (baked) {
-        Array<Color> texels[LightmapTextureCount] = {Array<Color>(allocator),
-                                                     Array<Color>(allocator)};
-        complete = FillLightmapSceneTexels(texels[0]) && FillLightmapSceneShadowTexels(texels[1]);
+        Array<Color> texels[LightmapTextureCount] = {
+            Array<Color>(allocator), Array<Color>(allocator), Array<Color>(allocator)};
+        complete = FillLightmapSceneTexels(texels[0]) && FillLightmapSceneShadowTexels(texels[1]) &&
+                   FillLightmapSceneSkyTexels(texels[2]);
         for (usize index = 0; complete && index < LightmapTextureCount; ++index) {
             auto reserved = handles.Reserve(render::RenderResourceKind::Texture);
             textures[index] = reserved ? reserved.Value() : render::RenderHandle{};
@@ -11383,6 +11392,7 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         atlas.id = render::RenderLightmapAtlasId{SlotHandle{0, 1}};
         atlas.desc.coefficients = render::RenderTextureRef{textures[0].slot};
         atlas.desc.staticShadow = render::RenderTextureRef{textures[1].slot};
+        atlas.desc.skyOcclusion = render::RenderTextureRef{textures[2].slot};
         atlas.desc.highQuality = true;
         renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
     }
@@ -11404,7 +11414,7 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
         instance.desc.flags = render::RenderInstanceVisible;
         instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&materials[index], 1);
-        if (baked) {
+        if (baked && index != static_cast<uint32>(LayeredSceneBox::ClothUnbaked)) {
             instance.desc.staticLighting = LightmapSceneLighting(0);
             instance.desc.staticLighting.atlas = atlas.id;
         }
@@ -11426,7 +11436,15 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         lights[index] = {lightIds[index], LayeredSceneLight(index, lighting)};
     }
 
-    const render::RenderSkyLightDesc sky = SceneESkyLight();
+    const render::RenderLightUpdate visiblePoint{lightIds[LayeredScenePointLight],
+                                                 LayeredSceneVisiblePoint(lighting)};
+
+    render::RenderSkyLightDesc sky = SceneESkyLight();
+    if (baked) {
+        // 하늘 확산은 라이트맵 표본이 더하고, 하늘 반사는 구운 간접 조도와 섞인다.
+        sky.diffuse = render::RenderSkyLightDiffuse::OccludedInLightmap;
+    }
+
     const render::ViewDesc view = MakeLayeredSceneView();
     const render::DeferredStorage expectedStorage =
         render::SelectDeferredStorage(projectShaders.Library().Facts().renderPaths,
@@ -11462,7 +11480,10 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
         } else {
             packet.changes.materialAssignments =
                 Span<const render::RenderMaterialAssignment>(&assignment, 1);
-            if (read && wall == static_cast<uint32>(LayeredSceneWall::SlabASky)) {
+            if (read && wall == static_cast<uint32>(LayeredSceneWall::SlabAPoint)) {
+                packet.changes.lightUpdates =
+                    Span<const render::RenderLightUpdate>(&visiblePoint, 1);
+            } else if (read && wall == static_cast<uint32>(LayeredSceneWall::SlabASky)) {
                 packet.changes.lightRemoves = lightIds;
             }
         }
@@ -11507,6 +11528,9 @@ bool RunLayeredScene(graphics::Device& device, Allocator& allocator,
                 images.preExposure = renderer.Views()[0].constants.preExposure;
                 if (wall == 0) {
                     images.readsStaticShadows = renderer.Views()[0].readsStaticShadows;
+                    Check(!baked ||
+                              images.readsStaticShadows == gpu.StaticShadowCapsFor(device).deferred,
+                          "scene LS reads static shadows when the device can carry them");
                 }
             }
 
@@ -26203,6 +26227,7 @@ constexpr bool ContentHasMaterial(SceneContent kind, uint32 index) noexcept {
         case TestMaterial::DecalBaseColor:
         case TestMaterial::DecalNormalRoughness:
         case TestMaterial::DecalEmissive:
+        case TestMaterial::LightmapUvs:
             return true;
         default:
             return IsLayeredMaterial(index);

@@ -1986,6 +1986,11 @@ Result<void> RendererGpu::ReplaceProjectShaders(PipelineCache& cache,
     materials_.Clear();
     project_ = projectShaders;
     projectEpoch_ = epoch;
+    // 정적 조명을 못 쓰는 까닭은 새 집합의 형식에 달려 있어 다시 알린다.
+    lightmapUnavailableReported_ = false;
+    volumeLightmapUnavailableReported_ = false;
+    translucentBakedUnavailableReported_ = false;
+    terrainBakedUnavailableReported_ = false;
     Log::Info(LogRenderer,
               "Renderer project shader set replaced (epoch {Epoch}, {Entries} entries)", epoch,
               static_cast<uint64>(project_ != nullptr ? project_->EntryCount() : 0));
