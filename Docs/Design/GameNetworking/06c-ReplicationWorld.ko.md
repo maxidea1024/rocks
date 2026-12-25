@@ -9,8 +9,8 @@ NW6d의 구현 규칙이다. 6.17절에 이어지고, 7.11절(수신 쪽 적용)
 | 단계 | 내용 | 모듈 |
 | --- | --- | --- |
 | NW6d1 | 받는 쪽의 필드 통지: 적용 순서, 바뀐 필드 가리기, 이전 값, 원소별 변경, `NetApplyContext` | ObjectRuntime·메타 컴파일러·`NetReplication` |
-| NW6d2 | World의 자리: Actor 관찰자 여럿과 새 알림, World가 끝나기 전의 hook, 배치 표시, 복제 클래스 표시, 객체 단위 `HasAuthority`, `ActorReplication` | ObjectRuntime·World·Gameplay·AiPerception |
-| NW6d3 | 서버: 실행 중에 생긴 Actor의 등록·해제, subobject, 소유 사슬, 세션 연결. 레벨에 배치된 Actor는 등록하지 않는다(NW6e) | `NetGame` |
+| NW6d2 | World의 자리: Actor 관찰자 여럿과 새 알림, World가 끝나기 전의 hook, 배치 표시, 복제 클래스 표시, 객체 단위 `HasAuthority` | ObjectRuntime·World·Gameplay·AiPerception |
+| NW6d3 | 서버: `ActorReplication`과 Actor의 함수(d3a), 기본 부분의 빈 자리(d3b), 실행 중에 생긴 Actor의 등록·해제, subobject, 소유 사슬, 세션 연결(d3c). 레벨에 배치된 Actor는 등록하지 않는다(NW6e) | World(d3a)·`NetReplication`(d3b)·`NetGame`(d3c) |
 | NW6d4 | 클라이언트: 지연 spawn, 시작, 떼어 낸 객체, 거절된 frame. 서버와 이은 끝에서 끝까지의 시험 | `NetGame` |
 | NW6d5 | `NetTransform`: 위치·회전·붙은 부모. 보간은 NW11. 시작 전에 규칙을 이 장에 따로 적고 리뷰한다 | World·`NetGame` |
 | NW6d6 | `net.object`, `net.top`, `net.schemas`, CVar `net.debug.verify_dirty`·`net.debug.checksum`·`net.debug.record_guards`, 상한 CVar | `NetGame` |
@@ -208,38 +208,74 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 
 ## 6.23 서버(NW6d3)
 
-**등록.** `Starting`에서 `replication.enabled`인 Actor를 등록한다. 이미 등록됐으면 그대로 둔다(NW6e부터 레벨에 배치된 Actor는 편입 때 등록된다). NW6e 전에는 레벨에 배치된 Actor를 등록하지 않고, 복제가 켜져 있으면 개발 빌드가 한 번 알린다. 시작 전에 `replication.enabled`를 바꾸면 그때의 값을 본다. 시작한 뒤에 켜고 끄는 것은 `ActorReplication::SetReplicated`이고, 켜면 등록, 끄면 `Unregister`다.
+**게임이 부르는 자리.** `ActorReplication`(6.1절)은 편집하는 설정 struct라 자기 Actor를 모른다. 함수는 `Actor`에 둔다. World 모듈은 `NetReplication`에 의존하지 않으므로 함수는 관찰자 알림을 보내고, 등록은 `NetGame`이 한다.
 
-- **prefab으로 만든 Actor**는 NW6d에서 등록하지 않는다. 클라이언트가 같은 prefab으로 만들려면 생성 레코드에 prefab 에셋이 있어야 하고, 그 에셋을 기다리는 길(6.6절)이 있어야 한다. 클래스만 보내면 부분의 목록이 달라 연결이 닫힌다. 복제가 켜져 있으면 개발 빌드가 prefab마다 한 번 알린다. 배치된 prefab과 함께 NW6e에서 더한다.
+| 함수 | UE | 알림 |
+| --- | --- | --- |
+| `Actor::SetReplicated(bool)` | `SetReplicates` | `ReplicationChanged` |
+| `Actor::StopReplication(keepOnClients)` | `TearOff` | `ReplicationStopped` |
+| `Actor::AddReplicatedSubobject(object)` | `AddReplicatedSubObject` | `SubobjectAdded` |
+| `Actor::RemoveReplicatedSubobject(object)` | `RemoveReplicatedSubObject` | `SubobjectRemoved` |
+
+- 알림은 시작을 알린 Actor의 것만 간다(엔진 런타임 44.13절). 시작 전에 부른 것은 `Starting`에서 값으로 읽는다.
+- 더한 객체의 목록은 `ActorRecord`가 포인터 하나로 갖고, 처음 더할 때 만든다(`World::ReplicatedSubobjects`). 레코드와 함께 없어지므로 정리하는 길을 따로 두지 않는다. handle만 들고 수명은 게임 몫이다. 넣을 메모리가 없으면 함수가 `OutOfMemory`를 돌려준다.
+- 더할 수 있는 것은 Outer 사슬에 그 Actor가 있고 복제 필드가 있는 객체다. component는 저절로 복제하므로 `InvalidArgument`다.
+- 게임이 끝낸 것(`netStopped`)과 등록을 포기한 것(`netRefused`)은 `ActorRecord`의 bit다. 적는 데 메모리가 들지 않는다. `SetReplicated(true)`가 둘 다 지운다. 등록할지는 `World::WantsActorReplication` 하나로 묻는다(켜짐, 끝내지 않음, 포기하지 않음). 끝낸 뒤 다시 켜면 새로 등록한 객체다. 클라이언트에 남겨 둔 옛 Actor는 그대로 남는다. 핫 리로드로 Actor를 다시 만들면 두 bit와 목록을 옮긴다. 목록의 handle이 다시 만든 객체면 새 handle로 바꾸고, 옛 Actor와 함께 끝난 객체면 뺀다. 시작을 알린 Actor면 그때마다 `SubobjectRemoved`와 `SubobjectAdded`를 알린다. 옮기는 때는 옛 Actor의 정리 hook이 모두 끝난 뒤다. 그 안에서 끄거나 뺀 것까지 새 Actor가 이어받는다. 편집 데이터가 없는 빌드는 엔진 필드를 옮기지 않으므로 설정(`Actor::Replication`)도 따로 옮긴다.
+- 게임이 빼지 않고 버린 객체는 다음에 더할 때 목록에서 빠지고, 그때도 `SubobjectRemoved`를 알린다.
+- 끝냈거나 포기한 Actor의 설정을 편집 화면에서 켜도 복제하지 않는다. 다시 켜는 것은 `SetReplicated(true)`뿐이다. 까닭은 `net.object`가 보여 준다(NW6d6).
+- 받은 Actor(6.22절)에 부르면 `InvalidArgument`이고 Actor마다 한 번 경고한다. 레벨에 배치된 Actor까지 막는 것은 NW6e다.
+- `cullDistance`·`priority`·`minInterval`은 NW8부터 쓴다. 그 전에는 `Spatial`과 `Custom`도 모든 연결에 간다. `Custom`은 World마다 한 번 경고한다. Pawn·PlayerController 같은 프레임워크 클래스의 기본값은 NW6f에서 정한다.
+
+**타입 표.** World를 열 때 등록된 클래스를 TypeId 순으로 훑어 만들 수 있고 복제 필드가 있는 것의 schema를 모은다. component는 `Component` 자신의 복제 필드(`enabled`)보다 많이 가진 것만 넣는다. 모든 component가 `enabled`를 물려받으므로 그것까지 세면 모든 component가 복제 부분이 된다. 양쪽이 같은 순서로 만들므로 번호가 같다. 목록이 다른 상대는 NW6f의 해시가 거절한다. schema를 만들 수 없는 타입은 까닭을 한 번 남기고 뺀다. 메모리가 없어 만들지 못한 것은 표 전체의 실패다. 그 타입만 빼면 양쪽의 번호가 어긋난다. 그 타입의 객체는 등록을 포기한다. World를 닫을 때 비운다. 쥐고 있으면 모듈을 내릴 수 없다. 연 뒤에 등록된 타입은 표에 없다. 만드는 시간은 World를 열 때 한 번이고 로그로 남긴다. SandboxServer(Debug, 클래스 39개, 다른 빌드로 CPU가 100%인 기계)에서 다섯 번 잰 값은 0.71·0.71·0.73·1.38·7.66 ms다.
+
+**등록.** `Starting`에서 `replication.enabled`인 Actor를 등록한다. 이미 등록됐으면 그대로 둔다(NW6e부터 레벨에 배치된 Actor는 편입 때 등록된다). NW6e 전에는 레벨에 배치된 Actor를 등록하지 않고, 복제가 켜져 있으면 World마다 한 번 경고한다. 시작 전에 `replication.enabled`를 바꾸면 그때의 값을 본다. 시작한 뒤에 켜고 끄는 것은 `Actor::SetReplicated`이고, 켜면 등록, 끄면 `Unregister`다. 한 tick 안에서 켜고 끄기를 되풀이해도 마지막 값대로 된다.
+
+알림을 받는 규칙은 넷이다. 관찰자가 여럿이고 알림이 겹칠 수 있어, 알림의 순서를 믿지 않고 지금 상태를 다시 묻는다.
+
+- `ReplicationChanged`는 언제나 `WantsActorReplication`을 다시 묻는다. 참이면 등록하고 거짓이면 푼다. 이미 등록한 것이면 거르기만 바꾼다(`NetServerReplication::SetFilter`). 다시 등록하면 클라이언트의 객체가 새로 생긴다.
+- 등록하지 않은 Actor의 `SubobjectAdded`·`SubobjectRemoved`·`ReplicationStopped`는 버린다. 등록할 때 목록을 읽는다.
+- 이미 더한 객체의 `SubobjectAdded`는 건너뛴다.
+- World를 `GameInstance`를 거치지 않고 직접 파괴하면 `OnWorldEnding`이 오지 않는다. 그때는 복제가 살아 있는 채로 모든 Actor의 `Ending`을 받아 푼다.
+- `ReplicationStopped`는 `keepOnClients`면 떼어 내고, 아니면 `Unregister`다.
+
+`OwnerOnly`만 소유 연결에 가고 나머지는 모든 연결에 간다(NW8 전). `keepWhenOutOfScope`는 `OwnerOnly`의 소유자가 바뀔 때 이미 쓴다. 배치된 Actor를 편입 때 등록하는 NW6e부터는, `OnAwake`가 등록 뒤에 바꾼 설정과 목록을 `Starting`에서 다시 맞춘다.
+
+- **prefab으로 만든 Actor**는 NW6d에서 등록하지 않는다. 클라이언트가 같은 prefab으로 만들려면 생성 레코드에 prefab 에셋이 있어야 하고, 그 에셋을 기다리는 길(6.6절)이 있어야 한다. 클래스만 보내면 부분의 목록이 달라 연결이 닫힌다. 복제가 켜져 있으면 prefab마다 한 번 경고한다. 배치된 prefab과 함께 NW6e에서 더한다.
 - **기본 부분**은 클래스 기본 객체가 가진 복제 component다. 양쪽이 같은 목록을 갖는다. 순서는 기본 객체의 순서이고, 이 Actor의 component와는 `SubobjectGuid`로 맞춘다. 이름은 실행 중에 바뀔 수 있다.
-- 시작 전에 없어진 기본 부분은 빈 자리로 등록한다. 그러려면 `NetObjectDesc`가 부분마다 객체와 타입을 받아야 한다(`NetBasePart{object, type}` — `object`가 null이면 빈 자리). 받는 쪽은 첫 레코드의 구성으로 그 부분을 없앤다.
+- 시작 전에 없어진 기본 부분은 빈 자리로 등록한다. 그러려면 `NetObjectDesc`가 부분마다 객체와 타입을 받아야 한다(`NetBasePart{object, type}` — `object`가 null이면 빈 자리). 받는 쪽은 첫 레코드의 구성으로 그 부분을 없앤다. 부분의 타입은 살아 있는 객체가 아니라 클래스의 펼친 subobject 표(`Schema().subobjects[i].type` — `SubobjectClass`로 바꾼 타입이 들어 있다)에서 읽는다. 받는 쪽이 표의 타입으로 만들기 때문이다. 게임이 필드를 갈아 끼워 실제 타입이 표와 다르면 그 자리는 빈 자리로 등록하고, 실제 객체는 더한 것으로 보낸다.
 - 기본 목록에 없는 복제 component는 `AddSubobject`로 더한다. 시작 전에 더한 것도 같다.
-- **component가 아닌 소유 객체**(06의 6.7절, 엔진 런타임 44.9절)는 저절로 등록하지 않는다. 언리얼처럼 게임이 이름을 대어 더한다(`ActorReplication::AddSubobject(object)`, `RemoveSubobject`). 언제나 "더한 것"으로 간다. 기본 부분으로 치지 않으므로 양쪽의 순서를 맞출 일이 없다. 받는 쪽 host는 Registry에 객체를 만들고 그것이 부분인 동안 스스로 잡아 둔다(`RootRef`). 빠지면 놓는다. 떼어 낼 때도 놓으므로, 그 뒤에는 Actor의 복제된 강한 참조가 살려 둔다. 복제 필드가 있는 타입의 객체를 복제된 강한 참조가 가리키는데 부분으로 더하지 않았으면 개발 빌드가 타입마다 한 번 경고한다.
+- **component가 아닌 소유 객체**(06의 6.7절, 엔진 런타임 44.9절)는 저절로 등록하지 않는다. 언리얼처럼 게임이 이름을 대어 더한다(`Actor::AddReplicatedSubobject`, `RemoveReplicatedSubobject`). 언제나 "더한 것"으로 간다. 기본 부분으로 치지 않으므로 양쪽의 순서를 맞출 일이 없다. 받는 쪽 host는 Registry에 객체를 만들고 그것이 부분인 동안 스스로 잡아 둔다(`RootRef`). 빠지면 놓는다. 떼어 낼 때도 놓으므로, 그 뒤에는 Actor의 복제된 강한 참조가 살려 둔다. 복제 필드가 있는 타입의 객체를 복제된 강한 참조가 가리키는데 부분으로 더하지 않았으면 개발 빌드가 타입마다 한 번 경고한다.
 - 복제 component는 권한 쪽에서만 더한다. 클라이언트에서 더하면 로컬 것이고 개발 빌드가 경고한다.
-- 타입마다 기본 목록을 한 번 만들어 둔다. 핫 리로드로 타입이 바뀌면 다시 만든다.
+- 기본 부분으로 치는 객체는 살아 있고, 이 Actor의 것이고, 타입이 표와 같고, 앞 자리에서 쓰지 않은 것이다. 하나라도 아니면 빈 자리다. 두 필드가 한 객체를 가리켜도 번호는 하나다.
+- 기본 목록은 등록할 때마다 클래스의 표에서 읽는다. 타입마다 만들어 두지 않는다. 핫 리로드 때 비울 것이 없다.
 
-**등록 실패.** 메모리가 없으면 다음 `NetSend`에서 다시 한다. 다시 할 목록에 넣을 메모리도 없으면 "모두 다시 살핀다"는 표시 하나를 세우고, 다음 `NetSend`에서 World의 Actor를 훑는다. 훑을 때 건너뛰는 것: 시작 전, 끝나는 중, 배치된 것, prefab의 것, 게임이 `StopReplication`한 것, 등록을 포기한 것. 뒤의 둘은 Actor마다 bit로 적는다. `AddSubobject`의 실패도 같은 길로 다시 한다. 그 밖의 실패(상한, 복제할 수 없는 타입)는 다시 하지 않는다. 오류를 남기고 그 Actor는 복제하지 않는다. `net.object`가 까닭을 보여 준다. 게임은 멈추지 않는다. GameState·PlayerController·PlayerState처럼 없으면 접속이 성립하지 않는 객체는 그 연결을 닫는다(NW6f).
+**등록 실패.** 메모리가 없으면 "모두 다시 살핀다"는 표시 하나를 세우고, 다음 `NetSend`에서 World의 Actor를 훑어 등록하지 못한 것과 더하지 못한 부분을 다시 한다. 다시 할 목록은 두지 않는다. 목록에 넣을 메모리도 없을 수 있어 훑는 길은 어차피 있어야 하고, 길이 둘이면 드문 쪽을 시험하기 어렵다. 메모리가 모자란 frame에만 도는 일이라 비용은 문제가 아니다. 훑는 도중에 또 실패하면 표시가 남는다.
+
+- 훑을 때 건너뛰는 것: 시작 전, 끝나는 중, 배치된 것, prefab의 것, 게임이 `StopReplication`한 것, 등록을 포기한 것. 뒤의 둘은 Actor마다 bit로 적는다.
+- 송신 패스가 스스로 푼 등록(6.17절)은 다시 하지 않는다. 처음 상태를 읽기 전에 파괴 요청된 객체라 `Ending`이 뒤따른다. 한 tick에 생기고 없어지는 객체는 흔하므로 그때마다 World를 훑으면 비싸다. 예외는 핫 리로드다. 타입이 바뀐 객체의 상태를 다시 만들 메모리가 없으면 `Ending` 없이 등록이 풀리고 오류가 남는다. 이때 다시 등록하는 것은 핫 리로드를 잇는 NW15가 맡는다.
+- 그 밖의 실패(상한, 복제할 수 없는 타입)는 다시 하지 않는다. 오류를 남기고 그 Actor는 복제하지 않는다. `net.object`가 까닭을 보여 준다. 그사이 없어진 Actor(`StaleHandle`, `Destroyed`)는 실패가 아니다.
+- 더한 부분 하나가 그렇게 실패하면 그 부분만 뺀다. Actor와 다른 부분은 그대로 간다. 오류는 객체마다 한 번 남긴다.
+- 게임은 멈추지 않는다. GameState·PlayerController·PlayerState처럼 없으면 접속이 성립하지 않는 객체는 그 연결을 닫는다(NW6f).
 
 **해제.** `Ending`에서 `Unregister`한다. `StopReplication`으로 끝낸 것은 이미 풀렸다. 알림 없이 회수된 객체는 다음 패스가 정리한다(6.17절). component는 `ComponentRemoving`에서 `RemoveSubobject`한다.
 
 **소유 연결.** Owner 사슬을 따라 PlayerController까지 올라가 찾는다. PlayerController 자신도 자기 연결의 소유다.
 
-- 다시 계산하는 때: 등록할 때, `OwnerChanged`, PlayerController에 연결이 붙거나 떨어질 때, 사슬 가운데의 Actor가 없어질 때. 그 Actor를 사슬에 가진 등록 객체를 모두 다시 본다. World에는 아래로 찾는 색인(Owner → 소유물)이 없다. 등록한 객체의 것만 `NetGame`의 서버가 갖는다. 사슬 가운데에는 등록하지 않은 Actor도 있으므로 색인의 열쇠는 사슬에 든 모든 Actor다.
+- 다시 계산하는 때: 등록할 때, `OwnerChanged`, PlayerController에 연결이 붙거나 떨어질 때, 사슬 가운데의 Actor가 없어질 때. 그 Actor를 사슬에 가진 등록 객체를 모두 다시 본다. World에는 아래로 찾는 색인(Owner → 소유물)이 없다. `NetGame`의 서버가 **소유 트리**를 갖는다. 마디는 등록한 객체와 그 사슬에 든 모든 Actor다(가운데에는 등록하지 않은 Actor도 있다). 소유자가 바뀌면 마디를 옮기고 그 아래만 다시 본다. 등록한 객체도 자식도 연결도 없는 마디는 지운다. 마디를 만들 메모리가 없으면 소유 연결이 없는 것으로 두고 다음 `NetSend`에서 다시 한다. `OwnerOnly`가 남에게 새지 않는 쪽이다.
+- 시작하지 않은 Actor는 `OwnerChanged`도 `Ending`도 알리지 않는다. 사슬에 그런 Actor가 있으면 소유자가 바뀌어도 모르고 옛 연결로 계속 보내게 된다. 그래서 `IsActorStartAnnounced`가 거짓인 Actor의 마디에 표시를 하고 `NetSend`마다 그 소유자를 다시 읽는다. 고리에 든 마디와 소유자의 마디를 만들지 못한 것도 같다. 보통은 비어 있다.
+- `Ending`에서 다시 걸을 때는 끝나는 Actor를 없는 것으로 친다. 그때는 약한 참조가 아직 풀린다.
 - 사슬은 64단까지 본다. 넘으면 소유 연결이 없는 것으로 치고 오류를 남긴다.
-- 조종 연결(`SetController`)은 PlayerController가 Pawn을 맡거나 놓을 때 정한다. 소유와 따로다.
+- 조종 연결(`SetController`)은 소유와 따로다. `NetSend`에서 `BeginPass` 앞에 접속자마다 PlayerController의 Pawn을 지난 값과 견주어 다르면 정한다. 맡고 놓는 길이 여럿이라 알림에 기대면 빠뜨릴 수 있고, 견주는 비용은 접속자 수에 비례한다. 실패하면 지난 값을 그대로 두어 다음에 다시 한다.
 
-**세션.** 접속자가 `Ready`가 되면 `AddConnection` → `Login` → 시작의 순서다. `Login`이 만드는 PlayerController의 소유 연결 번호가 먼저 있어야 한다. 중간에 실패하면 거꾸로 되돌리고 연결을 닫는다. 나가면 `Logout` → `RemoveConnection`이다. 세션 ID와 복제의 연결 번호는 같지 않으므로 대응표를 `NetGame`이 갖는다. 떠난 연결의 결말은 세션이 넘기지 않는다.
+**세션.** 접속자가 `Ready`가 되면 `AddConnection` → `Login` → PlayerController의 연결 정하기 → 시작의 순서다. `Login`이 만드는 PlayerController의 소유 연결 번호가 먼저 있어야 한다. 중간에 실패하면 거꾸로 되돌리고 연결을 닫는다. 나가면 `Logout` → `RemoveConnection`이다. 세션 ID와 복제의 연결 번호는 같지 않으므로 대응표를 `NetGame`이 갖는다. 떠난 연결의 결말은 세션이 넘기지 않는다.
 
 **송신.** `NetSend`에서 다시 할 등록 → `BeginPass` 한 번 → 연결마다 `SendLargeRecords` → 세션의 송신이 `WriteState`를 부른다. `BeginPass`가 실패해도 뒤를 계속한다. 담긴 것까지 보내고 나머지는 다음 패스가 한다.
 
-**World가 끝날 때.** 두 걸음이다. World를 닫는 순서는 `OnWorldEnding` → Player를 정리 대기에 넣기 → EndPlay(그 안에서 `Logout`) → `OnWorldClosing`이다.
+**World가 끝날 때.** 6.22절의 `OnWorldEnding`에서 관찰자를 풀고 복제를 바로 없앤다. 그래서 객체의 `Ending`이 하나씩 파괴 레코드를 만들지 않는다. World를 닫는 순서는 `OnWorldEnding` → Player를 정리 대기에 넣기 → EndPlay(그 안에서 `Logout`) → `OnWorldClosing`이다.
 
-World를 닫는 앞쪽 자리는 6.22절의 `OnWorldEnding`이다. 부르지 않는 길에서는 2가 1도 한다.
-
-1. `OnWorldEnding`에서 관찰자를 풀고 복제를 **닫힌 상태**로 둔다. 객체의 `Ending`이 하나씩 파괴 레코드를 만들지 않는다. 닫힌 뒤에 오는 `Logout`·`SetController`·`RemoveConnection`·`WriteState`·`Ending`은 아무 일도 하지 않고 성공이다. EndPlay에서 스스로 등록을 푸는 게임 코드도 그대로 돈다.
-2. `OnWorldClosing`에서 복제를 없앤다.
-
-World EndPlay·Shutdown에는 `LevelChange::Removing`이 오지 않는다.
+- 없앤 뒤에 오는 `Logout`, 연결의 결말, 메시지의 결말, 송신은 복제가 없는 것으로 보고 넘어간다. EndPlay에서 스스로 `SetReplicated(false)`를 부르는 게임 코드도 그대로 돈다. 듣는 쪽이 없을 뿐이다. 객체를 남겨 두고 "닫힌 상태"를 갖게 하지 않는 까닭은 함수마다 닫혔는지 묻는 자리를 빠뜨릴 수 있기 때문이다.
+- `OnWorldEnding`이 오지 않는 길에서는 `OnWorldClosing`이 같은 일을 한다. 이미 했으면 하지 않는다.
+- World EndPlay·Shutdown에는 `LevelChange::Removing`이 오지 않는다.
 
 ## 6.24 클라이언트(NW6d4)
 
@@ -257,7 +293,8 @@ World EndPlay·Shutdown에는 `LevelChange::Removing`이 오지 않는다.
   - 접속을 닫은 뒤 World가 남아 있는 동안 객체는 마지막 상태로 남는다. 실패 상태가 아니면 `ApplyPending`은 계속 돈다. 에셋을 기다리던 객체가 그제서야 나타날 수 있다. 이미 받은 상태의 일부다.
   - 실패 상태면 끝내지 않은 Actor는 끝내지 않은 채 남는다. 시작하지도 보이지도 않는다. World가 닫히거나 `Clear`할 때 없어진다.
   - 재접속은 새 접속의 첫 상태를 읽기 전에 `NetHost::Tick`에서 `Clear`한다. 받는 단계 밖이다.
-- **World가 끝날 때.** 서버와 같은 두 걸음이다. 닫힌 뒤에 온 frame은 읽지 않고 받은 것으로 한다. 객체는 World가 없앤다. host를 부르지 않는다.
+- **World가 끝날 때.** 서버처럼 `OnWorldEnding`에서 없앤다. 객체는 World가 없애므로 host를 부르지 않는다. 그 뒤에 온 frame은 아래의 World가 없는 동안과 같이 다룬다.
+- NW6d4 전의 클라이언트는 언제나 이렇게 다룬다. 접속마다 한 번 경고한다.
 - **World가 없는 동안**(전환 중) 온 `State` frame과 복제 메시지는 읽지 않고 받은 것으로 한다. 서버는 `WorldReady`를 받은 뒤에 `AddConnection`을 하므로 새 World의 것은 아직 오지 않는다. 앞 World의 것은 버려도 된다.
 
 ## 6.25 진단
@@ -280,6 +317,7 @@ World EndPlay·Shutdown에는 `LevelChange::Removing`이 오지 않는다.
 - 5차 리뷰가 찾은 장면: 억지로 놓기에서 끝내지 않은 새 부분, 실패한 `FinishSpawn`·`FinishSubobject`, 되돌리지 못한 필드, 서로를 가리키는 여러 객체(통지가 끝나지 않은 객체를 보지 않음); 끊은 뒤 `Retry`와 그사이 이쪽 코드가 고친 필드; 통지가 없앤 객체를 다음 통지가 봄; 숨긴 채 받은 새 Actor가 보이지 않음; 효과 목록의 메모리 실패 뒤 다음 flush; 접속을 닫은 뒤 늦게 온 에셋, 송신 중에 닫힌 연결, 재접속 전의 `Clear`; 끝없이 남는 소유 고리; `OwnerChanged`가 한 번만 옴; 꺼진 Actor를 켜며 보낸 RPC, 나중에 더한 component의 RPC와 루트의 순서(NW7).
 - 3차 리뷰가 찾은 장면: 거절된 frame 뒤의 `ApplyPending`·`ReadState`·`ReadMessage`·`Clear`(앞 레코드가 객체에 가지 않음); 떼어 내기를 기다리는 객체와 끝내지 못한 새 객체가 있을 때의 `Clear`; 묶음을 끊는 생성; 통지를 받은 코드의 `Disconnect`와 `OpenWorld`; BeginPlay 전에 닫는 World; `EndPlay`·`DestroyWorld`를 직접 부르는 길; `OwnerOnly` 값과 소유가 한 frame에 옴(통지가 새 역할을 봄); 꺼진 채 만든 복제 Actor와 뒤에 켜기; 성공한 `FinishSpawning` 안에서 실패한 기본 component; `OnAwake`가 자기를 없앰; 통지가 부분만 없앤 뒤 그 부분의 남은 통지; 통지가 목록에 남은 필드를 고침; 셀에 생긴 Actor; component 아닌 부분의 더하기·빼기·떼어 내기; 받은 Owner가 늦게 옴; 한 프로세스의 서버와 클라이언트 World(문맥과 이름 표가 섞이지 않음).
 - 2차 리뷰가 찾은 장면: 한 `NetReceive`에 생성과 갱신이 다른 패킷으로 온 뒤 Sparks의 `Changed`; BeginPlay를 기다리는 동안의 갱신; 파괴가 다른 레코드 뒤에 온 frame; `OnAwake`의 setter가 덮은 필드의 `Apply` 파생 상태; 0 → 5 → 0과 0 → 5 → 5로 덮고 되돌림, 되돌리기 실패; 떼어 내기를 기다리는 객체가 참조의 주인·대상일 때와 그 번호의 생성·갱신·파괴; `FinishSpawn`이 실패한 객체를 가리키던 필드; 이쪽 값이 범위 밖; 영구 오류로 반만 쓴 컨테이너; `Apply`가 경로·codec·통째 대입으로 바꾼 뒤의 자리; 원소 생성자·소멸자의 쓰기; 통지 안에서 부른 setter의 `Apply`가 읽는 문맥; `StopReplication` 뒤의 훑기; `AddSubobject` 실패의 재시도; prefab·배치 Actor의 알림; World가 끝나는 중의 `Logout`과 `Ending`.
+- 서버 등록(NW6d3): 등록하고 부분을 더하는 모든 할당 자리에서 한 번씩 실패한 뒤 다음 `NetSend`에서 회복함; 포기한 부분 하나가 Actor를 막지 않음; 거르기를 실행 중에 바꿈; 사슬이 고리·65단·시작 전 가운데 Actor를 지남; 접속이 끊긴 뒤 새 접속이 같은 연결 번호를 받음; `OnWorldEnding` 뒤의 `Logout`과 결말.
 - World: 시작 전·`OnAwake`·`OnStart`에서 더한 component, 시작 전에 없앤 기본 component, 사슬 가운데의 소유 변경, 시작 실패, 우회 파괴, 관찰자 목록이 알림 중에 바뀜.
 - 끝에서 끝까지: 손실·지연을 넣은 메모리 소켓으로 서버와 클라이언트 World를 잇는다. 접속·나감·World 전환을 섞는다.
 

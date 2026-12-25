@@ -94,6 +94,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Actor::replication_",
+      "id": "9ccf61611c364fb5a91dd2da66e5dcd4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Actor::rootComponent_",
       "id": "06236ce14a9d469c8b716839fa781447",
       "aliases": [],
@@ -138,6 +145,55 @@
       "kind": "field",
       "name": "rocks::Actor::worldLayers_",
       "id": "7e7b70c097ed49a582d6e3d9d1e7be48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ActorReplication::cullDistance",
+      "id": "96c9213249994c208eeb360579339ae2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ActorReplication::enabled",
+      "id": "ca3d71d0a71c413b98b30ee524476088",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ActorReplication::filter",
+      "id": "8b56758322e04b32ac47f4d7f41174de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ActorReplication::keepWhenOutOfScope",
+      "id": "c817a774886b46e889fa71f98dc5ab46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ActorReplication::minInterval",
+      "id": "8d8e78b1a71143e39afa4800de34aba5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ActorReplication::priority",
+      "id": "700aaa205f4a45e29322e48b9a171980",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ActorReplication::replicateTransform",
+      "id": "1de10978d2e744fcacfd1863b86ec6d6",
       "aliases": [],
       "retired": false
     },
@@ -7444,6 +7500,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ActorReplication",
+      "id": "ca8225e0d0734c5196c78f14ec9d7976",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AutoExposureMethod",
       "id": "f576c029bd73421fb64d4f7c81e0ef12",
       "aliases": [],
@@ -7950,6 +8013,13 @@
       "kind": "type",
       "name": "rocks::NavQueryFilter",
       "id": "53c120fcb420473a8639b54e61d548ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NetFilterKind",
+      "id": "30d6410f1aaf4c0ea8676d5afeeb5c8b",
       "aliases": [],
       "retired": false
     },
