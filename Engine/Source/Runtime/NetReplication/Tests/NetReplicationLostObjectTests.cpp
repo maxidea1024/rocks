@@ -36,11 +36,11 @@ TEST(NetReplication_LostPartsDoNotEndTheRest) {
         const uint32 connection = Connect(server);
         auto root = server.Make<ReplicatedWriter>();
         auto part = server.Make<ReplicatedWriter>();
-        const ObjectHandle subobjects[] = {part.Handle()};
+        const NetBasePart subobjects[] = {{.object = part.Handle()}};
         const NetObjectId id =
             Register(server, {.root = root.Handle(),
-                              .subobjects = base ? Span<const ObjectHandle>(subobjects)
-                                                 : Span<const ObjectHandle>()});
+                              .subobjects = base ? Span<const NetBasePart>(subobjects)
+                                                 : Span<const NetBasePart>()});
         if (!base) {
             REQUIRE(server.replication.AddSubobject(id, part.Handle(), server.context));
         }
@@ -94,11 +94,11 @@ TEST(NetReplication_PartsDestroyedBeforeTheFirstPassDoNotBlock) {
         auto root = server.Make<ReplicatedModel>();
         auto part = server.Make<ReplicatedWriter>();
         auto next = server.Make<ReplicatedWriter>();
-        const ObjectHandle subobjects[] = {part.Handle()};
+        const NetBasePart subobjects[] = {{.object = part.Handle()}};
         const NetObjectId id =
             Register(server, {.root = root.Handle(),
-                              .subobjects = base ? Span<const ObjectHandle>(subobjects)
-                                                 : Span<const ObjectHandle>()});
+                              .subobjects = base ? Span<const NetBasePart>(subobjects)
+                                                 : Span<const NetBasePart>()});
         if (!base) {
             server.Pass();
             (void)Deliver(server, client, connection);
@@ -194,7 +194,7 @@ TEST(NetReplication_ObjectsNeverReadAreNotSentWhenStopped) {
         const uint32 connection = Connect(server);
         auto root = server.Make<ReplicatedWriter>();
         auto part = server.Make<ReplicatedWriter>();
-        const ObjectHandle subobjects[] = {part.Handle()};
+        const NetBasePart subobjects[] = {{.object = part.Handle()}};
         const NetObjectId id = Register(server, {.root = root.Handle(), .subobjects = subobjects});
         LogCounter logs(types.allocator);
         REQUIRE(server.registry.RequestDestroy(server.access,
@@ -326,7 +326,7 @@ TEST(NetReplication_PartsDestroyedLaterKeepTheirState) {
     const uint32 connection = Connect(server);
     auto root = server.Make<ReplicatedWriter>();
     auto part = server.Make<ReplicatedWriter>();
-    const ObjectHandle subobjects[] = {part.Handle()};
+    const NetBasePart subobjects[] = {{.object = part.Handle()}};
     const NetObjectId id = Register(server, {.root = root.Handle(), .subobjects = subobjects});
     server.Pass();
     (void)Deliver(server, client, connection);

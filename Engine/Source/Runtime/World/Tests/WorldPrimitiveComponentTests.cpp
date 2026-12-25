@@ -563,12 +563,12 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
          79 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(),
          80 + PrimitiveBakeFields + ComponentEditorFields, false},
-        {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields, true},
-        {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 16 + ActorEditorFields,
+        {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields, true},
+        {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 17 + ActorEditorFields,
          false},
-        {ObjectTypeIdOf<TriggerSphere>(), ObjectTypeIdOf<TriggerBase>(), 16 + ActorEditorFields,
+        {ObjectTypeIdOf<TriggerSphere>(), ObjectTypeIdOf<TriggerBase>(), 17 + ActorEditorFields,
          false},
-        {ObjectTypeIdOf<TriggerCapsule>(), ObjectTypeIdOf<TriggerBase>(), 16 + ActorEditorFields,
+        {ObjectTypeIdOf<TriggerCapsule>(), ObjectTypeIdOf<TriggerBase>(), 17 + ActorEditorFields,
          false},
     };
     for (const Expected& entry : expected) {
