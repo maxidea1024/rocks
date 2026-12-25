@@ -404,3 +404,7 @@
   - 돌아온 패치의 텍스처를 읽지 못하면 `missing`을 지우지 않는다.
   - 병합할 종류가 쓰지 않는 텍스처와 alpha가 0인 layer의 텍스처는 풀지 않는다.
   - 텍스처의 자리를 덮는 정점의 uv로 적는다. 아주 작게 되풀이되는 텍스처의 작은 회전을 놓쳤다.
+- 개정 253(2026-12-25): TN15c — 텍스처 패치의 내부 데이터(15.9절, TND38).
+  - c1: `TerrainPatchData`(바뀌지 않는 묶음, 내용에서 나온 id)와 `TerrainPatchDataSet`(마커 "TNPD", 버전 1). 소스를 Internal로 고르면 에셋의 해상도 그대로 담고, 저장과 복제는 쓰는 것만 싣는다.
+  - c2: 병합이 내부 높이, weight, alpha를 읽는다. 없는 데이터는 읽지 못한 텍스처와 같다. 패치가 놓인 자리의 계산을 `TerrainTexturePatchPlacement`로 나눴다.
+  - c3: `TerrainTexturePatchOps`의 Reinitialize Height, Reinitialize Weights, Snap To Terrain. 앞선 땅은 `ReadTerrainPatchBase`가 읽는다. Collapse의 병합을 `TerrainEditLayerMerge`로 빼서 함께 쓴다.

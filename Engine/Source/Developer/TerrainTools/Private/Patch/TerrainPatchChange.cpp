@@ -4,14 +4,13 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainPatchChange.h"
+#include "TerrainPatchEditItems.h"
 
 #include <Core/Containers/Span.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
-#include <Core/Text/StringView.h>
 #include <Object/EditObjects.h>
 #include <Object/ObjectRegistry.h>
-#include <Object/PropertyPath.h>
 #include <Terrain/Patches/TerrainCircleHeightPatch.generated.h>
 #include <Terrain/Patches/TerrainPatchComponent.generated.h>
 #include <Terrain/TerrainAllocator.h>
@@ -22,43 +21,6 @@
 namespace rocks {
 
 namespace {
-
-// 한 번에 쓰는 필드의 최대 수다(TerrainPatchChange의 값마다 하나).
-constexpr usize PatchChangeMaxFields = 7;
-
-// 달라진 필드의 편집 항목이다.
-class PatchChangeItems {
-public:
-    PatchChangeItems() = default;
-    PatchChangeItems(const PatchChangeItems&) = delete;
-    PatchChangeItems& operator=(const PatchChangeItems&) = delete;
-
-    // T의 필드를 도구 이름 name으로 찾아 더한다. 생성 스키마에 없으면 거짓이다.
-    template <class T>
-    bool Add(StringView name) noexcept {
-        for (const FieldSchema& field : GeneratedType<T>::Schema().fields) {
-            const Span<const char> known = EffectiveToolName(field);
-            if (StringView(known.Data(), known.Size()) == name) {
-                steps_[count_] = PathStep{field.id};
-                items_[count_] = EditItem{PropertyPath{Span<const PathStep>(&steps_[count_], 1)},
-                                          EditChangeKind::Committed};
-                ++count_;
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    Span<const EditItem> View() const noexcept {
-        return Span<const EditItem>(items_, count_);
-    }
-
-private:
-    PathStep steps_[PatchChangeMaxFields];
-    EditItem items_[PatchChangeMaxFields];
-    usize count_ = 0;
-};
 
 // 쓰기 콜백이 받는 것이다.
 struct PatchChangeWrite {
@@ -129,7 +91,7 @@ EditWrite PatchWriteOne(void* user, ObjectHandle object, uint32 objectIndex) noe
 
 // 지금 값과 다른 필드를 items에 더한다. 스키마에 없는 이름은 InvalidArgument다.
 Result<void> PatchListChanges(const TerrainPatchComponent& patch, const TerrainPatchChange& change,
-                              const EntityRef* terrain, PatchChangeItems& items) noexcept {
+                              const EntityRef* terrain, TerrainPatchEditItems& items) noexcept {
     bool isKnown = true;
     if (terrain != nullptr && (patch.TerrainRef().entity != terrain->entity ||
                                patch.TerrainRef().subPath.View() != terrain->subPath.View())) {
@@ -192,7 +154,7 @@ Result<void> WriteTerrainPatch(World& world, ObjectHandle patch,
         terrain = Move(made.Value());
     }
 
-    PatchChangeItems items;
+    TerrainPatchEditItems items;
     auto listed =
         world.With<TerrainPatchComponent>(patch, [&](TerrainPatchComponent& component) noexcept {
             return PatchListChanges(component, change, hasTerrain ? &terrain : nullptr, items);

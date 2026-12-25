@@ -164,7 +164,8 @@ public:
     // SetHeightSource는 Internal로 바꾸면 텍스처 에셋의 내용을 내부 데이터로 옮기고(에셋이
     // 없었으면 평평한 데이터를 만든다) 에셋 참조를 비운다. Internal에서 다른 것으로 바꾸면 내부
     // 데이터를 놓는다. 에셋을 읽지 못하면 그 오류다. alpha나 weight 패치가 Internal이면 그 data가
-    // FindData로 찾아져야 한다(아니면 InvalidArgument): 먼저 AddData로 넣는다.
+    // FindData로 찾아져야 한다(아니면 InvalidArgument): 먼저 AddData로 넣는다. SetWeightPatches는
+    // 같은 자리에서 이미 가리키던 data는 찾아지지 않아도 받는다.
     Result<void> SetUnscaledCoverage(const Vec2d& coverage) noexcept;
     Result<void> SetBlendMode(TerrainPatchBlendMode mode) noexcept;
     Result<void> SetFalloffMode(TerrainPatchFalloffMode mode) noexcept;

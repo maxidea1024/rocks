@@ -9,12 +9,29 @@
 #include <Core/Error.h>
 #include <Core/Guid.h>
 #include <Core/Hash/ContentHash.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
+#include <Object/AssetId.h>
+#include <Terrain/Patches/TerrainPatchData.h>
+#include <Terrain/Patches/TerrainPatchImage.h>
+#include <Terrain/Patches/TerrainPatchImageChannel.h>
 #include <Terrain/Patches/TerrainPatchImageSource.h>
 #include <TerrainTools/Patch/TerrainPatchSet.h>
+#include <TerrainTools/Patch/TerrainPatchTexture.h>
 #include <TerrainTools/Patch/TerrainTexturePatchValue.h>
 
 namespace rocks {
+
+namespace {
+
+// 크기를 아는 내부 데이터의 값이나 alpha를 푼다.
+Result<SharedPtr<const TerrainPatchImage>>
+InternalImage(const TerrainPatchTexture& texture) noexcept {
+    return texture.channel == TerrainPatchImageChannel::Alpha ? texture.data->MakeAlphaImage()
+                                                              : texture.data->MakeImage();
+}
+
+} // namespace
 
 Result<void> TerrainPatchSet::MergedLayers(TerrainMergeKind kind, Array<Guid>& out) const noexcept {
     out.Clear();
@@ -99,11 +116,13 @@ Result<void> TerrainPatchSet::LoadLayer(const TerrainPatch& patch, TerrainPatchT
 
 void TerrainPatchSet::LoadTexture(TerrainPatchTexture& texture) noexcept {
     // 크기를 모르면 자리도 정하지 못했으므로 다시 읽지 않는다.
-    if (texture.failure == ErrorCode::None || !texture.IsDescribed() || images_ == nullptr) {
+    if (texture.failure == ErrorCode::None || !texture.IsDescribed() ||
+        (!texture.isInternal && images_ == nullptr)) {
         return;
     }
 
-    auto found = images_->Find(texture.asset, texture.channel);
+    auto found = texture.isInternal ? InternalImage(texture)
+                                    : images_->Find(AssetId{texture.id}, texture.channel);
     if (!found) {
         texture.failure = found.Error();
         return;
@@ -121,18 +140,24 @@ void TerrainPatchSet::LoadTexture(TerrainPatchTexture& texture) noexcept {
 
 Result<void> TerrainPatchSet::ReportTexture(const TerrainPatch& patch,
                                             const TerrainPatchTexture& texture) noexcept {
-    if (texture.failure == ErrorCode::None || reportedTextures_.Contains(texture.asset)) {
+    if (texture.failure == ErrorCode::None || reportedTextures_.Contains(texture.id)) {
         return Result<void>::Success();
     }
 
-    if (images_ == nullptr || images_->ShouldReport(texture.asset)) {
+    const bool reports = images_ == nullptr || images_->ShouldReport(AssetId{texture.id});
+    if (reports && texture.isInternal) {
+        Log::Warning(LogTerrainTools,
+                     "Terrain {Terrain} is not updated where patch {Patch} touches it: its "
+                     "internal data {Data} could not be read: {Error}",
+                     terrainGuid_, patch.key, texture.id, ErrorCodeName(texture.failure));
+    } else if (reports) {
         Log::Warning(LogTerrainTools,
                      "Terrain {Terrain} is not updated where patch {Patch} touches it: texture "
                      "{Texture} could not be read: {Error}",
-                     terrainGuid_, patch.key, texture.asset, ErrorCodeName(texture.failure));
+                     terrainGuid_, patch.key, texture.id, ErrorCodeName(texture.failure));
     }
 
-    return reportedTextures_.TryPushBack(texture.asset);
+    return reportedTextures_.TryPushBack(texture.id);
 }
 
 } // namespace rocks

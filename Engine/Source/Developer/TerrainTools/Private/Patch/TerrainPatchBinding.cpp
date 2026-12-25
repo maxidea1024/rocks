@@ -86,7 +86,8 @@ Result<void> PatchReadPaintLayers(const TerrainPatchComponent& patch, Array<Name
 
     for (const TerrainWeightPatch& weight : texture->WeightPatches()) {
         if (weight.editVisibility || weight.source == TerrainPatchSourceKind::None ||
-            weight.texture.asset.IsNull()) {
+            (weight.source == TerrainPatchSourceKind::TextureAsset &&
+             weight.texture.asset.IsNull())) {
             continue;
         }
 

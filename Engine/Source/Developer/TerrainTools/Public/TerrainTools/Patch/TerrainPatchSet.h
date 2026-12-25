@@ -80,6 +80,12 @@ public:
     // 담는다(먼저 비운다): 보이고 그 종류의 alpha가 0이 아닌 것이다. 실패는 할당 오류다.
     Result<void> MergedLayers(TerrainMergeKind kind, Array<Guid>& out) const noexcept;
 
+    // place(layer, priority, key, levelInstance만 읽는다)보다 앞서 섞는 패치만 남긴다: place의
+    // layer보다 아래의 layer에 붙은 것과, 같은 layer에서 순서가 앞선 것이다. place 자신은 묶음에
+    // 없어도 되고, 있으면 빠진다. 그 패치가 놓일 땅을 읽는 데 쓴다(Docs/Design/Terrain 15.9절).
+    // 남은 묶음의 행을 component에 적으면 안 된다.
+    void KeepBefore(const TerrainPatch& place) noexcept;
+
     // layers에 붙고 components의 칸에 닿는 텍스처 패치가 kind(Heightmap이나 Weightmap 하나)에 쓰는
     // 텍스처를 푼다. 이미 푼 것은 그대로 둔다. 풀지 못한 텍스처는 하나에 한 번 Warning을 남긴다
     // (TerrainPatchImageSource::ShouldReport). 그 패치는 상태를 모르는 것이 되고(TerrainPatch의
@@ -181,8 +187,8 @@ private:
     Array<TerrainPatch> patches_{TerrainAllocator()};
     Array<PatchLayer> layers_{TerrainAllocator()};
     Array<LoadedLevel> levels_{TerrainAllocator()};
-    // 읽지 못했다고 알린 텍스처다.
-    Array<AssetId> reportedTextures_{TerrainAllocator()};
+    // 읽지 못했다고 알린 텍스처와 내부 데이터다.
+    Array<Guid> reportedTextures_{TerrainAllocator()};
     TerrainPatchImageSource* images_ = nullptr;
     Guid terrainGuid_;
     int32 componentSizeQuads_ = 0;

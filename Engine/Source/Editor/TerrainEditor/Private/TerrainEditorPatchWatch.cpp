@@ -147,7 +147,7 @@ Result<void> TerrainEditorPatchWatch::NoteUnknown(const Guid& terrainGuid,
 
         Log::Warning(LogTerrainEditor,
                      "Terrain {Terrain} keeps the last result of terrain patch {Patch}: one of its "
-                     "textures could not be opened: {Error}",
+                     "textures or its internal data could not be opened: {Error}",
                      terrainGuid, patch.key, ErrorCodeName(failure));
     }
 

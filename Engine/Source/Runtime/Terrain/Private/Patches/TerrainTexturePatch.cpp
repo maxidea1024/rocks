@@ -121,8 +121,13 @@ Result<void> TerrainTexturePatch::SetAppliesComponentZScale(bool applies) noexce
 
 Result<void>
 TerrainTexturePatch::SetWeightPatches(const Array<TerrainWeightPatch>& patches) noexcept {
-    for (const TerrainWeightPatch& patch : patches) {
-        if (!IsUsableWeightPatch(patch) || !IsUsableData(patch)) {
+    for (usize index = 0; index < patches.Size(); ++index) {
+        const TerrainWeightPatch& patch = patches[index];
+        // 데이터를 잃은 원소(프리팹)는 그대로 두고 다른 원소를 고칠 수 있다.
+        const bool isKept = index < weightPatches_.Size() &&
+                            weightPatches_[index].data == patch.data &&
+                            weightPatches_[index].alpha.data == patch.alpha.data;
+        if (!IsUsableWeightPatch(patch) || (!isKept && !IsUsableData(patch))) {
             return component_checks::Invalid();
         }
     }

@@ -6,6 +6,9 @@
 #include <Terrain/Patches/TerrainPatchImageSource.h>
 #include <Terrain/Patches/TerrainTexturePatch.generated.h>
 #include <Terrain/Patches/TerrainTexturePatch.h>
+#include <TerrainTools/Merge/TerrainMerge.h>
+#include <TerrainTools/Patch/TerrainPatchSet.h>
+#include <TerrainTools/World/TerrainWorldEdit.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 
@@ -147,6 +150,101 @@ inline void UsePatchHeights(TerrainTexturePatch& patch,
     CHECK(patch.SetHeightSource(TerrainPatchSourceKind::TextureAsset));
     CHECK(patch.SetHeightTexture(PatchTextureRef(texture)));
 }
+
+inline constexpr Vec2d TextureCenter{20.0, 20.0};
+inline constexpr IntVec2 TextureTwo{2, 2};
+
+// 양자화한 값이 한 칸 안에서 같은지다.
+inline bool TextureNearStep(int32 left, int32 right) noexcept {
+    return math::Abs(left - right) <= 1;
+}
+
+// 텍스처를 쓰는 장면이다. 칠 layer 이름 Grass와 Rock이 있다.
+struct TextureScene {
+    // ground가 있으면 지형을 그 자리와 크기로 놓는다.
+    explicit TextureScene(const Transform* ground = nullptr) noexcept
+        : ops(OpsLayerCount, false, true, true, nullptr, Targets), patches(ops),
+          ready(Place(ground) && patches.Prepare()) {
+        if (ready) {
+            ops.Subsystem().SetPatchImages(&images);
+            patches.Merge(base, holes);
+        }
+    }
+
+    ~TextureScene() {
+        if (ready) {
+            ops.Subsystem().SetPatchImages(nullptr);
+        }
+    }
+
+    bool Place(const Transform* ground) noexcept {
+        if (!ops.ready || ground == nullptr) {
+            return ops.ready;
+        }
+
+        auto root = ops.GetWorld().With<Actor>(
+            ops.owner, [](Actor& actor) noexcept { return actor.RootComponent(); });
+        return root && ops.GetWorld()
+                           .With<SceneComponent>(root.Value(),
+                                                 [&](SceneComponent& scene) noexcept {
+                                                     return scene.SetRelativeTransform(*ground);
+                                                 })
+                           .IsOk();
+    }
+
+    World& GetWorld() noexcept {
+        return patches.GetWorld();
+    }
+
+    Name Paint(const char* name) noexcept {
+        auto made = ops.fixture.names.TryIntern(name);
+        CHECK(made);
+        return made ? made.Value() : Name{};
+    }
+
+    // 다시 병합한 정점 (x, y)의 높이다.
+    int32 HeightAt(int32 x, int32 y) const noexcept {
+        return merged[static_cast<usize>(y) * PatchWidth + static_cast<usize>(x)];
+    }
+
+    int32 BaseAt(int32 x, int32 y) const noexcept {
+        return base[static_cast<usize>(y) * PatchWidth + static_cast<usize>(x)];
+    }
+
+    void Merge() noexcept {
+        patches.Merge(merged, holes);
+    }
+
+    // layer의 병합 weight를 out에 읽는다(두 칸).
+    void ReadWeights(const AssetId& layer, Array<uint8>& out) noexcept {
+        REQUIRE(out.TryResize(PatchBothCount));
+        TerrainDiscardChangeSink sink;
+        auto edit = TerrainWorldEdit::Open(GetWorld(), OpsTerrainGuid(), sink);
+        REQUIRE(edit);
+        REQUIRE(edit.Value().Data().ReadMergedWeights(layer, PatchBoth, out.View()));
+    }
+
+    // 지금의 패치를 모아 use(TerrainPatchSet&)에 넘긴다.
+    template <class Use>
+    void Collect(Use&& use) noexcept {
+        const TerrainInfo* const info = ops.Subsystem().FindInfo(OpsTerrainGuid());
+        REQUIRE(info != nullptr);
+        auto set = TerrainPatchSet::Collect(GetWorld(), *info);
+        REQUIRE(set);
+        use(set.Value());
+    }
+
+    static constexpr OpsTargetLayer Targets[] = {{.name = "Grass", .layerInfo = OpsGrass},
+                                                 {.name = "Rock", .layerInfo = OpsRock}};
+
+    PatchTestImages images;
+    OpsScene ops;
+    PatchPlacer patches;
+    Array<uint16> base{TerrainAllocator()};
+    Array<uint16> merged{TerrainAllocator()};
+    Array<uint8> holes{TerrainAllocator()};
+    bool ready = false;
+};
 
 } // namespace rocks::test::terrain_edit_layer_ops
 #endif // ROCKS_WITH_EDITOR_DATA

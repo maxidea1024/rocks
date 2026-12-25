@@ -249,6 +249,26 @@ Result<TerrainPatchSet> TerrainPatchSet::Collect(World& world, const TerrainInfo
     return CollectResult::Success(Move(set));
 }
 
+void TerrainPatchSet::KeepBefore(const TerrainPatch& place) noexcept {
+    // layers_는 아래부터다.
+    const auto rank = [&](const Guid& layer) noexcept {
+        usize index = 0;
+        while (index < layers_.Size() && layers_[index].guid != layer) {
+            ++index;
+        }
+
+        return index;
+    };
+    const usize own = rank(place.layer);
+    for (usize index = patches_.Size(); index > 0; --index) {
+        const TerrainPatch& patch = patches_[index - 1];
+        const usize at = rank(patch.layer);
+        if (at > own || (at == own && !PatchLess(patch, place))) {
+            (void)patches_.TryRemoveAt(index - 1);
+        }
+    }
+}
+
 Result<void> TerrainPatchSet::Touching(const Guid& layer, IntVec2 component,
                                        Array<uint32>& out) const noexcept {
     out.Clear();
