@@ -6,7 +6,7 @@
 
 머티리얼 인스턴스, 머티리얼 함수(레이어·레이어 혼합 포함), 함수 인스턴스를 편집하는 창을 더한다. Hierarchy 콤보와 Layer Parameters 탭도 여기서 넣는다. 데이터와 쿠킹은 [MaterialSystem](../MaterialSystem/README.ko.md) MS6(인스턴스)·MS7(레이어)이 끝냈다. 이 장은 화면과 편집이다.
 
-상태: 개정 3(2026-12-26 — ME9a 구현과 코드 리뷰 반영).
+상태: 개정 4(2026-12-26 — ME9b1 구현 반영, 세부 패널의 줄).
 
 ### 15.1 확인한 UE 5.8 사실
 
@@ -92,13 +92,15 @@
 - **MED118 다른 창이 붙든 에셋은 적용된 판을 읽는다.** 머티리얼과 함수 창의 편집은 Apply할 때까지 붙들려 있고, 화면은 적용된 판을 보인다. 그런데 열린 패키지에는 적용하지 않은 판이 있다. 인스턴스 창이 이것을 읽으면 미리보기에 없는 파라미터가 줄로 보인다. 그래서 남의 그래프를 읽는 곳(파라미터 목록, 부모의 값, 호출 노드의 핀, 진단, Overview와 Find의 함수 안)은 모두 적용된 판을 읽는다. 자기 창이 붙든 에셋만 편집 중인 판이다.
   - `EditorFramework`에 `AppliedDependencyOpener`를 둔다. `CookDependencyOpener`를 구현하고, 붙들린 에셋이면 붙들 때 적어 둔 상태(`ObjectCapture`)를 임시 패키지에 되살려 준다. 되살린 것은 적용할 때까지 다시 쓴다. 나머지는 `EditorDependencyOpener`에 넘긴다. 함께 쓰는 `EditorDependencyOpener`는 고치지 않는다. 쿠킹, Ignis, 저장 때의 참조 맞춤도 쓰기 때문이다.
   - 도는 호출의 판정(MED111)만 적용하지 않은 판을 본다.
+  - 이 도구는 ME9d2에서 만든다. 그때까지 인스턴스 창은 부모나 함수에 적용하지 않은 편집이 있는 동안 목록을 다시 만들지 않고, 적용한 뒤 한 번 만든다. 적용하지 않은 편집이 있는 채로 창을 열면 처음 목록은 편집 중인 판이다.
+- **MED119 부모를 바꾸면 override를 이름으로 옮긴다.** 키는 노드의 id라서 다른 머티리얼로 부모를 바꾸면 이름이 같은 파라미터도 키가 다르다. 그대로 두면 덮은 값을 모두 잃는다. 새 부모에 없는 키의 override는 이름, 종류, 부른 함수의 이름이 같은 파라미터로 옮긴다. 그 파라미터를 이미 덮었으면 옮기지 않는다. 부모 바꾸기와 undo 하나다. UE는 이름이 키이므로 저절로 이어진다.
 
 ### 15.3 단계
 
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
 | ME9a | 파라미터 목록(15.4절) — 구현 | 함수·레이어·static switch가 있는 머티리얼에서 목록과 보임이 기대와 같다 |
-| ME9b | 인스턴스 창: 파라미터, General, 부모 바꾸기, 거르기, 묶음 메뉴, Save Sibling·Save Child, 미리보기, 새로 만들기, 저장 전 참조 맞춤, 적용된 판 읽기(15.5절) | 값을 덮고 되돌리고 저장한다. 레벨에 바로 보인다 |
+| ME9b | 인스턴스 창: 파라미터, General, 부모 바꾸기, 거르기, 묶음 메뉴, Save Sibling·Save Child, 미리보기, 새로 만들기, 저장 전 참조 맞춤(15.5절). 넷으로 나눈다: b1 줄과 대리 문서와 쓰기(구현), b2 세부 패널, b3 창과 미리보기와 새로 만들기, b4 끌기의 실시간 반영과 복사·붙여넣기와 거르기 | 값을 덮고 되돌리고 저장한다. 레벨에 바로 보인다 |
 | ME9c | Hierarchy 콤보, Platform Stats 탭(인스턴스 자기와 파생 인스턴스의 열), viewport 글(15.5절) | 부모와 자식을 콤보로 연다 |
 | ME9d1 | 함수 창의 바탕: 부르는 쪽의 핀과 참조 표, 타입이 다른 미리보기 사본, 임시 머티리얼의 번역(15.6절) | 텍스처를 더하고 입력을 지운 함수를 적용해도 부르는 머티리얼이 쿠킹된다 |
 | ME9d2 | 함수 창: 진단, 출력 고르기, 물음, 도는 호출, 핀 맞추기, 새로 만들기(15.6절) | 함수를 고치고 Apply하면 부르는 머티리얼이 바뀐다 |
@@ -147,18 +149,25 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 
 ### 15.5 ME9b·ME9c 세부 — 인스턴스 창
 
-1. **대리 객체.** 파라미터마다 `MaterialParameterObject`를 자기 문서에 만든다. UE `UDEditor*ParameterValue`와 같은 구실이다. 담는 것은 `isOverridden`과 값의 칸(수, 색, 벡터, 켜고 끔, 정수, 마스크, 종류마다의 에셋 참조)이다. 줄은 종류에 맞는 칸 하나를 보인다. 노드의 속성 사본에서 슬라이더 범위, 채널 이름, 텍스처의 종류 제한을 읽어 그 칸에 준다. 노드 속성을 그대로 고치게 하지 않는 까닭은 줄마다 다른 타입의 객체가 되어 묶음 단위 일과 복사가 갈라지기 때문이다.
-   - 대리 편집이 확정되면 인스턴스의 override 배열을 `EditCommands`로 고친다. UE처럼 꺼진 줄의 칸은 회색이고, 이름 앞의 체크로 켠다.
+1. **대리 객체.** 창은 자기 문서 하나에 객체를 둘 종류 만든다. 속성 객체 `MaterialInstanceObject` 하나와, 줄마다 `MaterialParameterObject` 하나다. UE `UMaterialEditorInstanceConstant`와 `UDEditor*ParameterValue`의 구실이다. 값 객체가 담는 것은 `isOverridden`과 값의 칸(수, 색, 벡터, 켜고 끔, 정수, 마스크, 채널, 종류마다의 에셋 참조)이다. 줄은 종류에 맞는 칸 하나를 보인다. 노드의 속성 사본에서 슬라이더 범위, 채널 이름, 텍스처의 종류 제한을 읽어 그 칸에 준다. 노드 속성을 그대로 고치게 하지 않는 까닭은 줄마다 다른 타입의 객체가 되어 묶음 단위 일과 복사가 갈라지기 때문이다.
+   - 대리 편집이 확정되면 바뀐 줄과 속성을 인스턴스에 `EditCommands::EditFields` 하나로 쓴다. UE처럼 꺼진 줄의 칸은 회색이고, 이름 앞의 체크로 켠다.
+   - 켜고 끈 사용 대상과 사용자 scene texture의 이름도 배열이므로 줄이다. 파라미터의 줄과 같은 객체를 쓴다. 머티리얼이 쓰는 출력 이름의 override는 키 None에 담는다(UE와 같다). 렌더도 그 키를 읽는다.
+   - 줄을 두지 않는 종류: 에셋 클래스가 아직 없거나(글꼴, RVT, 텍스처 컬렉션, Specular Profile) 값이 렌더에 닿지 않는 것(파라미터 컬렉션), custom primitive data에서 값을 얻는 것이다. 저장된 override는 그대로 둔다.
    - override 배열은 키 순서로 둔다. 같은 키가 둘이면 처음 것만 쓰고 편집할 때 나머지를 지운다.
-   - 끄는 동안은 값만 바로 쓴다. 놓으면 undo 하나다.
+   - 끄는 동안은 프레임마다 지금 값을 열린 Transaction에 쓴다. 놓으면 undo 하나가 남고 취소하면 끌기 전 값이다. Transaction은 필드마다 처음 값만 담으므로 여러 번 써도 자라지 않는다.
    - 묶음 단위 일(Enable All, Disable All, Paste)도 undo 하나다.
-2. **세부의 순서.** 파라미터 묶음, Save Sibling·Save Child 단추, General(Parent, Phys Material), Light Bake Settings, Material Property Overrides, Usage Flag Overrides, Previewing, Post Process Overrides다. 파라미터가 없어도 단추는 보인다. 덮은 속성만 있는 인스턴스도 복사할 수 있어야 한다. Post Process Overrides는 바탕이 후처리 도메인일 때만 보이고 접힌 채다. Blendable Location, Blendable Priority, User Scene Texture의 입력마다 한 줄(새 이름), Output 순이다.
+2. **세부의 순서.** 분류는 Parameter Groups, General, Previewing, Post Process Overrides 넷이다. UE와 같다.
+   - **Parameter Groups.** 묶음마다 접는 머리가 있고 처음에는 펼쳐 있다. 이름의 "\|"는 묶음 안 묶음이다. 보일 줄이 없는 묶음은 없다. 그 뒤에 쓰이지 않는 override의 줄(MED107), 맨 끝에 Save to Sibling Instance·Save to Child Instance 단추다. 파라미터가 없어도 단추는 보인다. 덮은 속성만 있는 인스턴스도 복사할 수 있어야 한다.
+   - **General.** Parent, Phys Material, Light Bake Settings 묶음, Refraction Depth Bias, Material Property Overrides 묶음, Usage Flag Overrides 묶음이다. 묶음은 처음에 접혀 있다.
+   - **Previewing.** Preview Mesh다.
+   - **Post Process Overrides.** 바탕이 후처리 도메인일 때만 보이고 처음에는 접힌 채다. Blendable Location, Blendable Priority, User Scene Texture Inputs 묶음(이름마다 새 이름 한 줄), User Scene Texture Output 순이다.
    - Material Property Overrides의 줄은 Optional이다. 끈 줄에는 부모의 값이 보인다. 지금 Inspector는 빈 Optional에 값을 보이지 않으므로, 이 분류는 대리 객체로 짓는다.
    - Subsurface Profile, Specular Profile, Toon Profile은 바탕이 그 표면을 쓸 때만 보인다.
    - 끝에 Polyte Override Material이다(`virtualizedGeometryOverride`, UE Nanite Override Material).
-   - 파라미터 묶음 다음에 Parameter Collection Overrides 분류가 온다. 덮을 컬렉션이 있을 때만이다.
-   - 새 필드가 필요한 것: Refraction Depth Bias(`MaterialTraitOverrides::refractionDepthBias`), Enumeration Objects. 앞의 것은 바탕이 굴절을 쓰는 반투명일 때만 보인다. 뒤의 것은 Rocks의 열거 파라미터가 노드에 열거를 갖고 있어 두지 않는다.
-3. **부모.** Parent 줄은 에셋 칸이다. 자기 자신과 자기를 조상으로 둔 인스턴스를 고르면 거절하고 알린다. 판정은 열린 패키지의 저장하지 않은 부모도 본다. 부모를 바꾸면 목록과 미리보기를 다시 한다. 화면에 보이던 줄의 접힘은 묶음 이름으로 남는다. 커브 atlas를 쓰는 스칼라의 override는 새 부모의 atlas가 다르면 끈다(UE `ClearInvalidParameterOverrides`). 이것도 부모를 바꾼 undo에 든다.
+   - **줄의 모양.** 이름은 파라미터의 이름이다(겹치면 MED104). 툴팁은 "설명, 빈 줄 없이 다음 줄에 Found in: 경로"다. 슬라이더는 노드의 최댓값이 최솟값보다 클 때만 범위를 갖는다. 벡터와 마스크의 성분은 노드가 준 채널 이름으로 보인다. 텍스처의 채널 이름은 이름 아래에 적는다. 커브 atlas의 행은 그 atlas의 커브만 고를 수 있다. 사용 대상의 이름은 정점 입력의 표시 이름이다.
+   - Inspector에 더하는 것: 필드 행 뒤에 오는 맞춤 줄, 처음에 접힌 분류, 흐린 이름, 이름 아래 글(RocksStrata 29장 ST6d13).
+   - 새 필드가 필요한 것: Refraction Depth Bias(`MaterialTraitOverrides::refractionDepthBias`), Enumeration Objects. 앞의 것은 바탕이 굴절을 쓰는 반투명일 때만 보인다. 셰이더에 상수로 들어가므로 static 변형을 만든다. 뒤의 것은 Rocks의 열거 파라미터가 노드에 열거를 갖고 있어 두지 않는다.
+3. **부모.** Parent 줄은 에셋 칸이다. 자기 자신과 자기를 조상으로 둔 인스턴스를 고르면 거절하고 알린다. 판정은 열린 패키지의 저장하지 않은 부모도 본다. 부모를 바꾸면 목록과 미리보기를 다시 한다. 화면에 보이던 줄의 접힘은 묶음 이름으로 남는다. override는 이름으로 옮긴다(MED119). 갈 곳이 없는 것은 남아 MED107의 줄에 보인다. UE는 커브 atlas가 다른 스칼라의 override를 끄지만, 우리는 이름이 같으면 행 번호를 옮기고 칸이 새 atlas의 커브를 보인다. 끄면 값을 잃고, 그대로 두면 보고 고칠 수 있다.
    - 부모가 비었으면 파라미터가 사라지고, 미리보기는 기본 머티리얼과 "This material instance has no parent."를 보인다.
    - 부모를 찾지 못하면(지운 에셋) "The parent material is missing."이고 Parent 칸에 없는 에셋으로 보인다. 창이 열린 동안 부모가 지워져도 같다. override는 그대로 둔다.
 4. **바뀜 따라가기.** 부모 사슬, 루트 그래프, 부르는 함수 가운데 하나의 적용된 판(MED118)이 바뀌면 목록을 다시 만든다. `MaterialDependencies`(11장)는 모은 참조와 함수 인스턴스의 바탕만 따른다. 머티리얼 인스턴스의 부모 사슬을 더한다. 값을 끄는 중이면 놓은 뒤에 한다.
@@ -279,3 +288,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 1 | 2026-12-26 | 설계: MED101–MED117, ME9a–ME9g |
 | 2 | 2026-12-26 | 설계 리뷰 반영: UE 사실 정정(함수 인스턴스의 편집, 이름 없는 묶음, 사라지는 override, 레이어 끊기), 부르는 쪽의 핀·참조 표(ME9d1), 적용된 판 읽기(MED118), 없는 부모. ME9a 구현에 맞춰 15.4절 고침 |
 | 3 | 2026-12-26 | ME9a 리뷰 반영: 숨긴 레이어, 끈 호출, 틀린 구성에서 목록이 빠지지 않음, 닿는 노드 우선, `usesPrimitiveData`. 15.5절의 대리 객체를 값의 칸으로 바꿈 |
+| 4 | 2026-12-26 | ME9b1 구현 반영: 문서 하나, 줄로 두는 것과 두지 않는 것, 끌기 Transaction, 부모를 바꿀 때 이름으로 옮김(MED119), 적용된 판 읽기는 ME9d2. 세부 패널의 줄 구성을 UE와 맞춤. Parameter Collection Overrides 분류를 뺌 |

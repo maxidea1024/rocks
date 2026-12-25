@@ -336,12 +336,31 @@ Optional<InspectorSliderRange> InspectorSource::RowSliderRange(uint64 key) const
     return Customs()[node->pathCustom].row.slider;
 }
 
+bool InspectorSource::RowAcceptsAsset(uint64 key, AssetId asset) const noexcept {
+    const CustomCall call(*this);
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr || node->pathCustom == InspectorNoCustom ||
+        node->pathCustom >= Customs().Size()) {
+        return true;
+    }
+
+    const Delegate<bool(AssetId)>& accepts = Customs()[node->pathCustom].row.acceptsAsset;
+    return !accepts.IsBound() || accepts.Execute(asset);
+}
+
+Delegate<bool(AssetId)> InspectorSource::RowAssetGate(uint64 key) const noexcept {
+    return Delegate<bool(AssetId)>::CreateLambda(
+        [this, key](AssetId asset) noexcept { return RowAcceptsAsset(key, asset); });
+}
+
 void InspectorSource::DescribeCustom(const InspectorNode& node,
                                      ui::PropertyGridItem& out) const noexcept {
     if (node.pathCustom != InspectorNoCustom && node.pathCustom < Customs().Size()) {
         // 필드 경로 행은 필드 행 그대로고 검색 글·값 칸 폭만 배치를 따른다(29장 ST6d7). 이름을 바꾼
         // 행은 필드 표시 이름으로도 찾는다.
         const InspectorCustomRow& field = Customs()[node.pathCustom].row;
+        out.subduedName = field.subdued;
+        out.nameNote = field.nameNote.Clone();
         out.filterText = field.filterText.SourcePattern();
         if (out.filterText.IsEmpty() && field.name.IsValid()) {
             out.filterText = node.displayName.View();
@@ -376,6 +395,8 @@ void InspectorSource::DescribeCustom(const InspectorNode& node,
 
     out.valueWidth = row.valueWidth;
     out.toolTip = row.toolTip.Clone();
+    out.subduedName = row.subdued;
+    out.nameNote = row.nameNote.Clone();
     // 되돌리기 화살표는 reset이 있고 resetVisible(비면 참)일 때다(29장 ST6d5 — UE
     // OverrideResetToDefault).
     out.customResetVisible = false;

@@ -144,6 +144,9 @@ public:
     // 배치가 이 행에 준 끌기 범위다(InspectorCustomRow::slider — 없으면 빈 값, 필드 메타의 것은
     // PathMetas로 본다).
     Optional<InspectorSliderRange> RowSliderRange() const noexcept;
+    // 배치가 이 행에 준 조건이 asset을 받는지다(InspectorCustomRow::acceptsAsset — 없으면 참).
+    // 형식은 보지 않는다.
+    bool RowAcceptsAsset(AssetId asset) const noexcept;
     // 행 값 형식이다(필드 행은 필드 값 형식, 배열 원소 행은 원소 형식 — 29장 ST6b3b 세부 3. 값 칸
     // 공장은 이것으로 고르고 읽는다). 없는 행·범주 행은 Opaque다. Field()는 원소 행에서도 컨테이너
     // 필드다(메타 — 범위·단위·노출).

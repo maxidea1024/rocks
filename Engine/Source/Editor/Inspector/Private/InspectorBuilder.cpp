@@ -716,6 +716,16 @@ Optional<bool> InspectorBuilder::ShowAdvancedOf(StringView top) const noexcept {
     return {};
 }
 
+bool InspectorBuilder::IsInitiallyCollapsed(StringView top) const noexcept {
+    for (const Source& source : sources_) {
+        if (source.layout != nullptr && source.layout->IsInitiallyCollapsed(top)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<const TypeSchema*> InspectorBuilder::CategoryOf(const FieldSchema& field,
                                                        String& out) noexcept {
     const StringView text = FieldCategorySource(field);
@@ -1113,6 +1123,7 @@ Result<void> InspectorBuilder::FillCategory(uint32 category, StringView top,
     InspectorNode& node = table_.nodes[category];
     node.nameText = Move(headingText);
     node.showAdvanced = ShowAdvancedOf(top);
+    node.initiallyCollapsed = IsInitiallyCollapsed(top);
     if (auto named = node.displayName.TryAssign(top); !named) {
         return named;
     }
@@ -1229,7 +1240,7 @@ Result<void> InspectorBuilder::AddSourceRows(StringView top, uint32 category, bo
 
     const usize firstCustom = table_.nodes[parent].children.Size();
     if (layoutRows) {
-        if (auto added = AddCustoms(top, parent); !added) {
+        if (auto added = AddCustoms(top, parent, false); !added) {
             return added;
         }
     }
@@ -1268,12 +1279,23 @@ Result<void> InspectorBuilder::AddSourceRows(StringView top, uint32 category, bo
         }
     }
 
+    const usize fieldEnd = table_.nodes[parent].children.Size();
+    if (layoutRows) {
+        if (auto added = AddCustoms(top, parent, true); !added) {
+            return added;
+        }
+    }
+
     // 사용자 정의 tag가 같은 범주 필드 행 persistId와 겹치면 알린다(29장 ST6d4 — FindKey·펼침
-    // 기억이 앞의 사용자 정의 행으로 간다).
+    // 기억이 앞의 행으로 간다).
     const InspectorNode& heading = table_.nodes[parent];
-    for (usize custom = firstCustom; custom < customEnd; ++custom) {
+    for (usize custom = firstCustom; custom < heading.children.Size(); ++custom) {
+        if (custom >= customEnd && custom < fieldEnd) {
+            continue;
+        }
+
         const InspectorNode& row = table_.nodes[heading.children[custom]];
-        for (usize field = customEnd; field < heading.children.Size(); ++field) {
+        for (usize field = customEnd; field < fieldEnd; ++field) {
             if (table_.nodes[heading.children[field]].persistId.View() == row.persistId.View()) {
                 Log::Warning(LogInspector,
                              "The Inspector custom row {Row} has the persist id of a field row",
@@ -1286,11 +1308,13 @@ Result<void> InspectorBuilder::AddSourceRows(StringView top, uint32 category, bo
     return Result<void>::Success();
 }
 
-Result<void> InspectorBuilder::AddCustoms(StringView top, uint32 parent) noexcept {
+Result<void> InspectorBuilder::AddCustoms(StringView top, uint32 parent,
+                                          bool afterFields) noexcept {
     for (uint32 index = 0; index < customs_.Size(); ++index) {
         const InspectorBuildCustom& custom = customs_[index];
         if (custom.source != currentSource_ || custom.parent != InspectorNoCustom ||
-            !CustomVisible(index) || custom.category != top) {
+            !CustomVisible(index) || custom.category != top ||
+            custom.row->afterFields != afterFields) {
             continue;
         }
 

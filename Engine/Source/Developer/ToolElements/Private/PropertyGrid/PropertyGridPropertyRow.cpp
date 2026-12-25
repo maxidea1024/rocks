@@ -19,6 +19,7 @@
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/Splitter.h>
+#include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Lists/ExpanderArrow.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
@@ -239,8 +240,10 @@ PropertyGridPropertyRow::MakeName(PropertyGrid& grid, const PropertyGridItem& it
 
     // 속성 이름은 원본의 Text다(메타데이터 표시 이름 — 언어를 바꾸면 다시 푼다, Docs/Design/
     // Localization 6.2절 "LZ5a3 구현 규칙").
-    auto label = MakeGridLabel(allocator, grid.SharedShaper(), item.displayName.text,
-                               Typeface::Regular, ColorRef::FromTheme(ThemeSlot::Foreground));
+    auto label =
+        MakeGridLabel(allocator, grid.SharedShaper(), item.displayName.text, Typeface::Regular,
+                      item.subduedName ? ColorRef{ColorSource::SubduedForeground}
+                                       : ColorRef::FromTheme(ThemeSlot::Foreground));
     if (!label) {
         return Result<SharedPtr<Element>>::Failure(label.Error());
     }
@@ -248,7 +251,25 @@ PropertyGridPropertyRow::MakeName(PropertyGrid& grid, const PropertyGridItem& it
     // 넘치면 끝을 "…"로 줄인다(35.3절 — 이름 칸 폭은 분할선이 정한다).
     label.Value()->SetEllipsisMarker(grid.EllipsisMarker());
     name_ = label.Value();
-    return Result<SharedPtr<Element>>::Success(label.Value());
+    if (!item.nameNote.text.IsValid() || item.nameNote.text.IsEmpty()) {
+        return Result<SharedPtr<Element>>::Success(label.Value());
+    }
+
+    auto note = MakeGridLabel(allocator, grid.SharedShaper(), item.nameNote.text, Typeface::Regular,
+                              ColorRef{ColorSource::SubduedForeground});
+    auto lines = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
+    if (!note || !lines) {
+        return Result<SharedPtr<Element>>::Failure(!note ? note.Error() : lines.Error());
+    }
+
+    note.Value()->SetEllipsisMarker(grid.EllipsisMarker());
+    auto built = lines.Value()->TryAddSlot(label.Value(), {});
+    if (built) {
+        built = lines.Value()->TryAddSlot(note.Value(), {});
+    }
+
+    return built ? Result<SharedPtr<Element>>::Success(lines.Value())
+                 : Result<SharedPtr<Element>>::Failure(built.Error());
 }
 
 Result<SharedPtr<Element>>

@@ -292,6 +292,7 @@ private:
     const Text* CategoryNameOf(StringView top) const noexcept;
     // 범주의 고급 펼침이다(보기 대상 배치가 먼저 — 없으면 값 없음).
     Optional<bool> ShowAdvancedOf(StringView top) const noexcept;
+    bool IsInitiallyCollapsed(StringView top) const noexcept;
     // source가 top 범주에 낼 행이 있는지다(있어도 짓지 못한 구획이면 빈 묶음이 될 수 있다).
     bool HasRows(uint32 source, StringView top, Span<const Entry> entries) const noexcept;
     // 그 가운데 객체 구획이나 사용자 정의 행이 있는지다(숨긴 범주면 거짓).
@@ -307,7 +308,7 @@ private:
     // 마디 parent 맨 위에 지금 source의 top 범주 객체 구획 행을 짓는다.
     Result<void> AddSections(StringView top, uint32 parent) noexcept;
     // 마디 parent에 지금 source의 top 범주 사용자 정의 행·묶음을 짓는다(기록 순서).
-    Result<void> AddCustoms(StringView top, uint32 parent) noexcept;
+    Result<void> AddCustoms(StringView top, uint32 parent, bool afterFields) noexcept;
     // 지금 source의 범주 자리 이름 "{기준 타입}/{범주}[/{instance}]"를 out에 둔다.
     Result<void> AssignCategoryPath(String& out, StringView category) const noexcept;
     // 사용자 정의 기록 하나와 그 자식을 짓는다. 마디 상한에 닿았으면 거짓이다(그만 짓는다).

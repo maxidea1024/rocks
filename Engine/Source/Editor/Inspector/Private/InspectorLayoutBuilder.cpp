@@ -70,6 +70,21 @@ Optional<bool> InspectorLayoutBuilder::ShowAdvancedOf(StringView category) const
     return {};
 }
 
+Result<void> InspectorLayoutBuilder::SetInitiallyCollapsed(StringView category) noexcept {
+    return Record(EditKind::CollapsedCategory, category, InspectorCategoryPriority::Default,
+                  Text());
+}
+
+bool InspectorLayoutBuilder::IsInitiallyCollapsed(StringView category) const noexcept {
+    for (const Edit& edit : edits_) {
+        if (edit.kind == EditKind::CollapsedCategory && edit.name.View() == category) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void> InspectorLayoutBuilder::TakeCategoryHeaders(Array<CategoryHeader>& out) noexcept {
     // 이름 사본을 먼저 만든다(공장은 실패할 일이 남지 않은 뒤 옮긴다).
     const usize first = out.Size();
@@ -380,7 +395,8 @@ Result<void> InspectorLayoutBuilder::CheckCustomRow(const InspectorCustomRow& ro
     }
 
     // 값을 배치가 대는 행에는 대상도, 필드 칸의 모양도 뜻이 없다.
-    if (!row.objects.IsEmpty() || row.slider || !row.childNames.IsEmpty()) {
+    if (!row.objects.IsEmpty() || row.slider || !row.childNames.IsEmpty() ||
+        row.acceptsAsset.IsBound()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -559,9 +575,18 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
         return checked;
     }
 
+    // 자리는 맨 위 묶음이 정한다.
+    if (group.afterFields && !group.parent.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     for (usize index = 0; index < group.rows.Size(); ++index) {
         if (auto checked = CheckCustomRow(group.rows[index], true); !checked) {
             return checked;
+        }
+
+        if (group.rows[index].afterFields) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
         for (usize other = 0; other < index; ++other) {
@@ -647,6 +672,7 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
     made[0].row.name = Move(group.name);
     made[0].row.filterText = Move(group.filterText);
     made[0].row.advanced = group.advanced;
+    made[0].row.afterFields = group.afterFields;
     made[0].row.makeWholeRow = Move(group.makeWholeRow);
     made[0].row.copy = Move(group.copy);
     made[0].row.canCopy = Move(group.canCopy);

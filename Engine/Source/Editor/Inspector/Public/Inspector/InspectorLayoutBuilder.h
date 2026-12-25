@@ -54,7 +54,7 @@ inline constexpr usize InspectorMaxObjectFields = MaxClassSubobjects;
 // 짓기 한 번의 사용자 정의 행 수(묶음 자식 포함)·묶음 수 상한이다(29장 ST6d 세부 6 ST6d4 — 넘으면
 // CapacityExceeded). 행 상한은 LOD 8 × 섹션 64를 넘는다.
 inline constexpr usize InspectorMaxCustomRows = 1024;
-inline constexpr usize InspectorMaxCustomGroups = 64;
+inline constexpr usize InspectorMaxCustomGroups = 256;
 
 // 사용자 정의 행 하나의 메뉴 항목 수 상한이다(29장 ST6d6 — 넘으면 CapacityExceeded).
 inline constexpr usize InspectorMaxRowMenuItems = 16;
@@ -121,6 +121,13 @@ struct InspectorRowMenuItem {
 //
 // onDoubleClicked는 그 행이나 그 아래 행을 두 번 누를 때 부른다(값 칸이 처리한 누름은 빼고).
 //
+// afterFields가 참이면 범주의 필드 행 뒤에 온다(묶음의 자식에는 줄 수 없다). subdued는 이름을
+// 흐리게 그리고, nameNote는 이름 아래에 흐린 글을 보인다. 둘 다 기본 이름 칸에만 걸린다(29장
+// ST6d13).
+//
+// acceptsAsset은 에셋 칸이 받는 에셋을 더 좁힌다. 형식이 맞는 에셋마다 묻는다. 필드 경로 행만
+// 받는다.
+//
 // 사용 예(LOD 1의 화면 크기 행):
 //   InspectorCustomRow row;
 //   row.tag = "ScreenSize";
@@ -155,6 +162,10 @@ struct InspectorCustomRow {
     Span<InspectorRowMenuItem> menuItems{};
     Optional<InspectorSliderRange> slider{};
     Span<Text> childNames{};
+    bool afterFields = false;
+    bool subdued = false;
+    Text nameNote{};
+    Delegate<bool(AssetId)> acceptsAsset{};
 };
 
 // 사용자 정의 행 공장이 보기와 같은 모양으로 위젯을 만들 재료다(29장 ST6d5 — UE
@@ -177,7 +188,7 @@ struct InspectorRowUi {
 // 펼쳐 있고 initiallyCollapsed면 접힌다(펼침 기억이 있으면 그것). copy·canCopy·paste·canPaste는
 // 머리 행 메뉴·Shift 누름 복사·붙여넣기다(뜻은 InspectorCustomRow와 같다 — 29장 ST6d6, UE 사용자
 // 정의 빌더 머리 행 CopyAction·PasteAction). menuItems는 머리 행 메뉴에 더할 항목이다(행의 것과
-// 같다).
+// 같다). afterFields가 참이면 범주의 필드 행 뒤에 온다(맨 위 묶음만 — 29장 ST6d13).
 //
 // 사용 예(Surface 묶음 안의 Detail 묶음):
 //   InspectorCustomGroup inner;
@@ -200,6 +211,7 @@ struct InspectorCustomGroup {
     Delegate<bool()> canPaste{};
     Span<InspectorRowMenuItem> menuItems{};
     Span<InspectorCustomRow> rows{};
+    bool afterFields = false;
 };
 
 // 보기 원본이 쥐는 다시 짓기 신호다(공개 API 아님 — InspectorRefreshRequest가 약하게 가리킨다,
@@ -318,6 +330,13 @@ public:
     // 사용 예:
     //   layout.SetShowAdvanced("LOD0", false);
     Result<void> SetShowAdvanced(StringView category, bool expanded) noexcept;
+    // 맨 위 범주 category를 처음에 접는다(29장 ST6d13 — UE
+    // IDetailCategoryBuilder::InitiallyCollapsed). 펼침 기억이 있으면 그것이고, 다시 지어도
+    // 사용자가 누른 펼침이 남는다. 오류는 EditCategory와 같다.
+    //
+    // 사용 예:
+    //   layout.SetInitiallyCollapsed("Post Process Overrides");
+    Result<void> SetInitiallyCollapsed(StringView category) noexcept;
     // 맨 위 범주 name을 숨긴다(그 아래 묶음·필드 모두). 오류는 EditCategory와 같다.
     Result<void> HideCategory(StringView name) noexcept;
     // 기준 타입의 최상위 필드 하나(도구 이름 — FlattenStruct 필드면 올린 멤버 모두)를 숨긴다. 없는
@@ -364,15 +383,17 @@ public:
     //   layout.SortCategories(order);
     Result<void> SortCategories(Span<const StringView> names) noexcept;
     // category(맨 위 범주 이름 — '|' 없음)에 사용자 정의 행을 더한다(row의 delegate를 옮긴다). 범주
-    // 안 순서는 객체 구획 → 사용자 정의 행·묶음(기록 순서) → 필드 행이다. 오류: 빈 category·tag·
+    // 안 순서는 객체 구획 → 사용자 정의 행·묶음(기록 순서) → 필드 행 → afterFields인 행·묶음(기록
+    // 순서)이다. 오류: 빈 category·tag·
     // name(필드 경로 행은 빈 name 허용), category의 '|'·tag의 '/', makeValue와 makeWholeRow가 모두
     // 없음, 필드 경로 행에 칸 공장·동작·메뉴 항목을 함께 줌, 경로 행이 아닌데 objects를 줌, 메뉴
-    // 항목의 빈 label·execute, 경로 행이 아닌데 slider·childNames를 줌 InvalidArgument, 같은 범주
-    // 같은 tag AlreadyExists, 행·메뉴 항목·객체 상한 CapacityExceeded, 할당 실패(실패하면 row는
-    // 그대로다).
+    // 항목의 빈 label·execute, 경로 행이 아닌데 slider·childNames·acceptsAsset을 줌
+    // InvalidArgument, 같은 범주 같은 tag AlreadyExists, 행·메뉴 항목·객체 상한 CapacityExceeded,
+    // 할당 실패(실패하면 row는 그대로다).
     Result<void> AddCustomRow(StringView category, InspectorCustomRow&& row) noexcept;
     // category에 사용자 정의 묶음을 더한다(group.rows 원소를 옮긴다). 자식 tag는 묶음 안에서
-    // 유일하다. 오류: AddCustomRow 규칙(묶음 머리·자식 모두 — 머리는 칸 공장이 없어도 된다), 같은
+    // 유일하다. 오류: AddCustomRow 규칙(묶음 머리·자식 모두 — 머리는 칸 공장이 없어도 된다), 자식
+    // 행이나 묶음 안 묶음의 afterFields InvalidArgument, 같은
     // 범주 같은 tag(맨 위 행과 모든 묶음)·묶음 안 같은 자식 tag AlreadyExists, 없는 parent
     // NotFound, 행·묶음 상한 CapacityExceeded, 할당 실패(실패하면 아무것도 기록하지 않는다 — 옮기기
     // 전에 검사한다).
@@ -435,6 +456,8 @@ public:
     bool IsFieldHidden(StringView toolName) const noexcept;
     // SetShowAdvanced의 마지막 기록이다(없으면 값 없음).
     Optional<bool> ShowAdvancedOf(StringView category) const noexcept;
+    // SetInitiallyCollapsed로 기록한 범주인지다.
+    bool IsInitiallyCollapsed(StringView category) const noexcept;
     // RestrictFieldClass의 마지막 기록 base다(없으면 빈 TypeId).
     TypeId FieldClassOf(StringView toolName) const noexcept;
 
@@ -537,6 +560,7 @@ private:
         FieldClass,
         CategoryHeader,
         ShowAdvanced,
+        CollapsedCategory,
         // SortCategories 한 번의 시작(이름 없음)과 그 이름들이다.
         SortStart,
         SortedCategory

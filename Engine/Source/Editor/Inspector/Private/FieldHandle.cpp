@@ -30,6 +30,10 @@ Optional<InspectorSliderRange> FieldHandle::RowSliderRange() const noexcept {
     return source_ != nullptr ? source_->RowSliderRange(key_) : Optional<InspectorSliderRange>{};
 }
 
+bool FieldHandle::RowAcceptsAsset(AssetId asset) const noexcept {
+    return source_ == nullptr || source_->RowAcceptsAsset(key_, asset);
+}
+
 ValueType FieldHandle::Type() const noexcept {
     return source_ != nullptr ? source_->TypeOf(key_) : ValueType{};
 }

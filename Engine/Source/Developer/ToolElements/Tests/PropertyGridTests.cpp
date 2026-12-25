@@ -303,6 +303,9 @@ public:
             return true;
         case CastShadowKey:
             out.displayName = Loc("Test.PropertyGrid.CastShadow", "Cast Shadow");
+            out.subduedName = notedRows;
+            out.nameNote = notedRows ? PropertyGridText(Text::FromValue("R: Near\nG: Far"))
+                                     : PropertyGridText();
             out.filterText = "shadow lighting";
             return true;
         case MassKey:
@@ -538,6 +541,8 @@ public:
     bool emptyLighting = false;
     // Notes 행과 Lighting 범주의 표시 이름을 비워 둔다(기본 PropertyGridText — 빈 이름 행).
     bool unnamedRows = false;
+    // Cast Shadow의 이름을 흐리게 하고 아래에 글을 단다.
+    bool notedRows = false;
 
 private:
     void Record(Array<uint64>& list, uint64 key) noexcept {
@@ -1969,6 +1974,32 @@ TEST(ToolElements_PropertyGridSearchFollowsTheHostLanguage) {
     const TextLabel* name = FindGridLabel(*transform, "Transformation");
     REQUIRE(name);
     CHECK(GridLabelHighlighted(*name));
+    bench.app.Shutdown();
+}
+
+// 흐린 이름과 이름 아래 글이다(RocksStrata 29장 ST6d13). 글은 검색하지 않는다.
+TEST(ToolElements_PropertyGridNameNotes) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.source.notedRows = true;
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    bench.Frame(0);
+    Element* shadow = grid.RowElement(CastShadowKey);
+    Element* visible = grid.RowElement(VisibleKey);
+    REQUIRE(shadow && visible);
+    const TextLabel* name = FindGridLabel(*shadow, "Cast Shadow");
+    const TextLabel* note = FindGridLabel(*shadow, "R: Near\nG: Far");
+    const TextLabel* plain = FindGridLabel(*visible, "Visible");
+    REQUIRE(name && note && plain);
+    CHECK(name->GetColor() == ColorRef{ColorSource::SubduedForeground});
+    CHECK(note->GetColor() == ColorRef{ColorSource::SubduedForeground});
+    CHECK(plain->GetColor() == ColorRef::FromTheme(ThemeSlot::Foreground));
+    CHECK(note->GetGeometry().render.Apply({}).y > name->GetGeometry().render.Apply({}).y);
+
+    REQUIRE(grid.SetSearchText("near"));
+    bench.Frame(0);
+    CHECK(!grid.IsItemVisible(CastShadowKey));
     bench.app.Shutdown();
 }
 
