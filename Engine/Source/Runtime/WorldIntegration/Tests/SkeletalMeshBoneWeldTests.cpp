@@ -673,9 +673,13 @@ TEST(SkeletalPhysics_ServerPlacedRagdollKeepsSimulating) {
             component.SetSimulatePhysics(true);
         });
         auto root = world.AddComponent<BoxComponent>(owner);
-        REQUIRE(root && world.With<Actor>(owner, [&](Actor& value) noexcept {
-            return value.SetRootComponent(root.Value());
-        }));
+        REQUIRE(root);
+        // 래그돌이 루트 상자에 걸리지 않게 한다.
+        InspectBox(rig, root.Value(), [](BoxComponent& component) noexcept {
+            CHECK(component.SetCollisionEnabled(CollisionEnabled::NoCollision));
+        });
+        REQUIRE(world.With<Actor>(
+            owner, [&](Actor& value) noexcept { return value.SetRootComponent(root.Value()); }));
         REQUIRE(world.MarkActorReceived(owner));
         REQUIRE(world.SetActorMovedByServer(owner, true));
         REQUIRE(world.SetComponentMovedByServer(mesh, true));
@@ -696,6 +700,13 @@ TEST(SkeletalPhysics_ServerPlacedRagdollKeepsSimulating) {
             CHECK(component.IsBodySimulating(ArmBody) && component.IsBodySimulating(RootBody));
             CHECK(component.IsSimulatingPhysics());
         });
+        // 뼈에 용접한 것도 그 뼈의 답을 한다.
+        const ObjectHandle box = WeldBox(rig, mesh, ArmX, "arm");
+        REQUIRE(!box.IsNull() && Welded(rig, box));
+        InspectBox(rig, box, [](BoxComponent& component) noexcept {
+            component.WakeRigidBody();
+            CHECK(component.IsSimulatingPhysics() && component.RigidBodyIsAwake());
+        });
         const Vec3d start = rig.Read(BodyOf(rig, mesh, RootBody)).location;
         rig.Frames(FallFrames);
         CHECK(rig.Read(BodyOf(rig, mesh, RootBody)).location.z < start.z - FallDistance);
@@ -710,6 +721,54 @@ TEST(SkeletalPhysics_ServerPlacedRagdollKeepsSimulating) {
             CHECK(component.IsBodySimulating(RootBody));
             CHECK(component.WorldLocation().z < place.z - FallDistance);
         });
+    }
+}
+
+// 루트이면서 배치도 받는 mesh다. 루트라는 까닭이 풀리면 래그돌이 돌고, 배치를 받는 까닭까지
+// 풀려야 component가 body를 따라간다. 먼저 배치 쪽만 풀면 래그돌은 멈춘 채다.
+TEST(SkeletalPhysics_RagdollFollowsTheRootReason) {
+    for (const bool rootFirst : {true, false}) {
+        Ragdoll rig;
+        REQUIRE(rig.ready);
+        World& world = *rig.fixture.world;
+        const ObjectHandle mesh = SpawnLoose(rig, true);
+        REQUIRE(!mesh.IsNull());
+        ObjectHandle owner;
+        rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+            owner = component.GetOwner();
+            component.SetSimulatePhysics(true);
+        });
+        REQUIRE(world.With<Actor>(
+            owner, [&](Actor& value) noexcept { return value.SetRootComponent(mesh); }));
+        REQUIRE(world.MarkActorReceived(owner) && world.SetActorMovedByServer(owner, true));
+        REQUIRE(world.SetComponentMovedByServer(mesh, true));
+        const auto locate = [&]() noexcept {
+            Vec3d location;
+            rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+                location = component.WorldLocation();
+            });
+            return location;
+        };
+        const Vec3d place = locate();
+        const Vec3d start = rig.Read(BodyOf(rig, mesh, RootBody)).location;
+        const auto falls = [&]() noexcept {
+            const double before = rig.Read(BodyOf(rig, mesh, RootBody)).location.z;
+            rig.Frames(FallFrames);
+            return rig.Read(BodyOf(rig, mesh, RootBody)).location.z < before - FallDistance;
+        };
+        CHECK(!falls());
+        if (rootFirst) {
+            REQUIRE(world.SetActorMovedByServer(owner, false));
+            CHECK(falls() && NearLocation(locate(), place));
+            REQUIRE(world.SetComponentMovedByServer(mesh, false));
+        } else {
+            REQUIRE(world.SetComponentMovedByServer(mesh, false));
+            CHECK(!falls() && NearLocation(locate(), place));
+            CHECK(NearLocation(rig.Read(BodyOf(rig, mesh, RootBody)).location, start));
+            REQUIRE(world.SetActorMovedByServer(owner, false));
+        }
+
+        CHECK(falls() && locate().z < place.z - FallDistance);
     }
 }
 

@@ -874,6 +874,12 @@ public:
     Result<void> TakeMovedComponents(Array<MovedComponent>& out) noexcept;
     bool TakeComponentTeleport(ObjectHandle component) noexcept;
 
+    // component 아래에 붙은 것 가운데 추적하는 다른 Actor와 추적하는 component(어느 Actor의
+    // 것이든)를 움직인 것으로 적는다. 사이에 다른 component를 두고 붙은 것도 든다. 자리는
+    // 그대로인데 붙은 곳을 가리키는 법이 바뀌었을 때(루트를 바꿈, 부분으로 더하거나 뺌) 부른다.
+    // component 자신은 적지 않는다. 메모리가 없어도 잃지 않는다.
+    void MarkAttachedMoved(ObjectHandle component) noexcept;
+
     // 아직 끝내지 않은 actor(SpawnActorDeferred)의 Spawn 위치를 월드 값으로 정한다.
     // FinishSpawning이 루트에 쓴다. 루트를 나중에 만드는 Actor도 같다. 오류: 이 World에 없는
     // handle이면 StaleHandle, 이미 끝냈거나 끝내는 중이거나 유효하지 않은 변환이면 InvalidArgument.
@@ -1324,6 +1330,8 @@ public:
     // 이름이고 Warning). 타입 규칙·클러스터는 AddComponent와 같고 오류도 같다. position은 지금 목록
     // 안 번호다 — 같은 Actor의 component 여럿을 끝낸 뒤 다시 만들면 기록한 자리 오름차순으로
     // 만들어야 원래 순서다 (다른 순서면 호출자가 아직 만들지 않은 앞 component 수만큼 줄여 넘긴다).
+    // actor가 기록한 그 Actor면 받은 표시, 서버가 옮기는 까닭, 추적 범위도 잇는다. 새로 만든
+    // Actor면 잇지 않는다.
     Result<ObjectHandle>
     AddComponentForRegeneration(ObjectHandle actor, TypeId type,
                                 const ComponentRegenerationRecord& record) noexcept;
@@ -3735,9 +3743,6 @@ private:
     ObjectHandle RootOf(ObjectHandle actor) noexcept;
     // 루트가 previous에서 root로 바뀌었다. 추적과 서버가 옮기는 상태를 새 루트로 옮긴다.
     void OnActorRootChanged(ObjectHandle actor, ObjectHandle previous, ObjectHandle root) noexcept;
-    // component에 붙은 다른 Actor와, 붙은 component(어느 Actor의 것이든) 가운데 추적하는 것을
-    // 움직인 것으로 적는다. 붙은 곳의 뜻이 바뀌었다.
-    void MarkAttachedMoved(ObjectHandle component) noexcept;
     // HoldComponentStart로 미뤄 둔 component인지다.
     bool IsComponentStartHeld(ObjectHandle component) const noexcept;
     // 이 World의 component의 레코드다. 없으면 null이다.

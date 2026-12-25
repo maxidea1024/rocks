@@ -113,6 +113,8 @@ TEST(NetWorldReceiver_BuildsEveryPart) {
         second = value.second.Handle();
     });
     CHECK((link.client.FindPart(id, 2) == first && link.client.FindPart(id, 3) == second));
+    // 받은 component로 적는다. 엔진이 스스로 없애지 않는다.
+    CHECK((world.IsComponentReceived(first) && world.IsComponentReceived(second)));
 
     auto added = server.world->AddComponent<ReplicatedComponent>(actor);
     REQUIRE(added);
@@ -126,6 +128,7 @@ TEST(NetWorldReceiver_BuildsEveryPart) {
     const ObjectHandle another = link.client.FindPart(id, 6);
     REQUIRE((!component.IsNull() && !object.IsNull() && !another.IsNull()));
     CHECK(world.GetOwningActor(component) == mine);
+    CHECK(world.IsComponentReceived(component) && !world.IsComponentReceived(object));
     CHECK(world.GetComponentState(component).Value() != ComponentState::Constructed);
 
     // 가리키는 곳이 없어도 부분인 동안 살아 있다.

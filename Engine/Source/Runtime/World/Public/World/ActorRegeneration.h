@@ -230,7 +230,7 @@ struct ComponentRegenerationRecord {
     Transform anchor;
     ComponentAnchorFrame anchorFrame;
     // 서버에서 받았는지, 서버가 배치를 정했는지, World가 적던 범위다(Docs/Design/GameNetworking
-    // 6.35절).
+    // 6.35절). 같은 Actor에 다시 만들 때만 잇는다.
     bool netReceived = false;
     bool movedByServer = false;
     ComponentTransformTracking transformTracking = ComponentTransformTracking::None;

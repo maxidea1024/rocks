@@ -402,7 +402,7 @@ void NetWorldReplication::AddPart(ObjectHandle actor, NetObjectId object,
 
     auto added = replication_.AddSubobject(object, part, Context());
     if (added) {
-        placements_.MarkAttachedTo(part); // 이제 가리킬 수 있다
+        world_.MarkAttachedMoved(part); // 이제 가리킬 수 있다
         return;
     }
 
@@ -421,7 +421,7 @@ void NetWorldReplication::AddPart(ObjectHandle actor, NetObjectId object,
 void NetWorldReplication::RemovePart(ObjectHandle part) noexcept {
     // 등록하지 않은 것이면 하는 일이 없다.
     if (replication_.RemoveSubobject(part)) {
-        placements_.MarkAttachedTo(part);
+        world_.MarkAttachedMoved(part);
     }
 
     // 다시 더하면 다시 알린다.

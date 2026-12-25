@@ -344,6 +344,7 @@ void World::OnActorRootChanged(ObjectHandle actor, ObjectHandle previous,
 }
 
 void World::MarkAttachedMoved(ObjectHandle component) noexcept {
+    // 부착에는 고리가 없어 끝난다. 깊이는 SceneComponent::InvalidateWorld와 같다.
     const ObjectHandle owner = GetOwningActor(component);
     (void)With<SceneComponent>(component, [&](SceneComponent& scene) noexcept {
         for (const ObjectHandle child : scene.Children()) {
@@ -351,6 +352,8 @@ void World::MarkAttachedMoved(ObjectHandle component) noexcept {
             if (const ObjectHandle other = GetOwningActor(child); other != owner) {
                 MarkActorMoved(other, false);
             }
+
+            MarkAttachedMoved(child);
         }
     });
 }

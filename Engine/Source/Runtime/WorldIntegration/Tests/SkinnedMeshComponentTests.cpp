@@ -153,7 +153,7 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(MeshComponent 78 — 간접광 플래그 둘·SceneComponent
+    // 필드 수는 상속분을 포함한다(MeshComponent 80 — 복제 표지 둘·간접광 플래그 둘·SceneComponent
     // transformUpdated 사건 CM16a2a·NV2a canEverAffectNavigation·PhysicsModule 9.9.10절
     // alwaysCreatePhysicsState·5.4.1절 접촉 쌍 시작·끝 포함). SkinnedMeshComponent가
     // 32(physicsAssetOverride 포함 — PhysicsModule 9.5절, 에디터 데이터 빌드는 displayBones 하나
@@ -167,7 +167,7 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
     // Component의 편집 전용 이름(componentLabel — Docs/Design/RocksStrata 47장 CT3)이다.
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize SkinnedFields =
-        78 + PrimitiveBakeFields + ComponentEditorFields + 32 + SkinnedEditorFields;
+        80 + PrimitiveBakeFields + ComponentEditorFields + 32 + SkinnedEditorFields;
     constexpr usize SkeletalFields = SkinnedFields + 47;
     const Expected expected[] = {
         {rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(),

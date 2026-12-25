@@ -43,10 +43,8 @@ public:
     void Drop(ObjectHandle actor, ObjectHandle transform) noexcept;
 
     // actor의 배치를 다시 정할 일이 생겼다: 필터·소유 연결·그룹·replicateTransform이 바뀌었다.
-    // actor에 직접 붙은 Actor도 다시 정한다. 메모리가 들지 않는다.
+    // actor에 붙은 Actor도 다시 정한다. 메모리가 들지 않는다.
     void MarkChanged(ObjectHandle actor) noexcept;
-    // component를 부분으로 더하거나 뺐다. 거기에 붙은 Actor를 다시 정한다.
-    void MarkAttachedTo(ObjectHandle component) noexcept;
 
     // 표시된 Actor의 배치를 쓴다. 쓰지 못한 것은 다음에 다시 한다. NetServerReplication::BeginPass
     // 앞에 부른다. 소유 연결이 정해진 뒤여야 한다.

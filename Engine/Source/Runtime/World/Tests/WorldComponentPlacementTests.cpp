@@ -623,6 +623,50 @@ TEST(WorldComponentPlacement_RootChangesMarkEveryTrackedComponent) {
     CHECK(actors.Size() == 1 && actors[0].actor == actor);
 }
 
+// 붙은 것을 적을 때는 추적하지 않는 component를 사이에 두고 붙은 것도 적는다. 자기는 적지 않는다.
+TEST(WorldComponentPlacement_AttachedMarksReachPastOthers) {
+    ComponentWorld fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    ComponentMoves moves(fixture);
+    const ObjectHandle actor = fixture.Spawn();
+    const ObjectHandle guest = fixture.Spawn();
+    const ObjectHandle root = fixture.Root(actor);
+    const ObjectHandle middle = fixture.AddPart(actor, Vec3d(1.0, 0.0, 0.0));
+    const ObjectHandle inner = fixture.AddPart(actor, Vec3d(2.0, 0.0, 0.0));
+    const ObjectHandle deep = fixture.AddPart(actor, Vec3d(3.0, 0.0, 0.0));
+    const ObjectHandle beside = fixture.AddPart(actor, Vec3d(4.0, 0.0, 0.0));
+    const ObjectHandle cargo = fixture.AddPart(guest, Vec3d(5.0, 0.0, 0.0));
+    fixture.Attach(inner, middle);
+    fixture.Attach(deep, inner);
+    fixture.Attach(fixture.Root(guest), inner);
+    for (const ObjectHandle component : {root, middle, deep, beside, cargo}) {
+        REQUIRE(world.TrackComponentTransform(component, ComponentTransformTracking::Own));
+    }
+
+    REQUIRE(world.TrackActorTransform(actor, ActorTransformTracking::Own));
+    REQUIRE(world.TrackActorTransform(guest, ActorTransformTracking::Own));
+    Array<MovedActor> actors(fixture.system);
+    REQUIRE(world.TakeMovedActors(actors));
+    (void)moves.Take();
+    world.MarkAttachedMoved(middle);
+    CHECK(moves.Take() == 2 && moves.Has(deep) && moves.Has(cargo));
+    REQUIRE(world.TakeMovedActors(actors));
+    CHECK(actors.Size() == 1 && actors[0].actor == guest && !actors[0].teleported);
+
+    // 붙은 것이 없거나 SceneComponent가 아니거나 없는 것이면 할 일이 없다.
+    world.MarkAttachedMoved(deep);
+    world.MarkAttachedMoved(fixture.Add<ReplicatedComponent>(actor));
+    world.MarkAttachedMoved(ObjectHandle{});
+    CHECK(moves.Take() == 0);
+
+    // 루트를 바꿀 때도 끝까지 내려간다.
+    fixture.SetRoot(actor, beside);
+    REQUIRE(world.TakeMovedActors(actors));
+    CHECK(actors.Size() == 2);
+    CHECK(moves.Take() == 5 && moves.Has(cargo));
+}
+
 // 부모가 없어져 옮겨 붙은 component도 적는다.
 TEST(WorldComponentPlacement_LosingTheParentIsTracked) {
     ComponentWorld fixture;
@@ -1077,6 +1121,35 @@ TEST(WorldComponentPlacement_HeldStartsWait) {
     CHECK(world.HoldComponentStart(held.Value()).Error() == ErrorCode::InvalidArgument);
     CHECK(world.HoldComponentStart(ObjectHandle{}).Error() == ErrorCode::StaleHandle);
     REQUIRE(world.RemoveActorObserver(&ComponentNotices::Hear, &notices));
+}
+
+// 미룬 이동 component는 돌지 않는다. 끝낸 다음부터 돈다.
+TEST(WorldComponentPlacement_HeldComponentsDoNotTick) {
+    ComponentWorld fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    const ObjectHandle actor = fixture.Begin(false);
+    auto spin = world.AddComponentDeferred<RotatingMovementComponent>(actor);
+    REQUIRE(spin);
+    CHECK(world.With<RotatingMovementComponent>(
+        spin.Value(), [&](RotatingMovementComponent& movement) noexcept {
+            CHECK(movement.SetRotationRate(Rotator<double>(0.0, 90.0, 0.0)));
+            CHECK(movement.SetUpdatedComponent(fixture.Root(actor)));
+        }));
+    REQUIRE(world.HoldComponentStart(spin.Value()));
+    REQUIRE(world.FinishSpawning(actor));
+    const auto turned = [&]() noexcept {
+        double sine = 0.0;
+        CHECK(fixture.On(fixture.Root(actor), [&](SceneComponent& value) noexcept {
+            sine = value.WorldQuaternion().RotateVector(Vec3d(1.0, 0.0, 0.0)).y;
+        }));
+        return fabs(sine) > Tolerance;
+    };
+    REQUIRE(fixture.Frames(5));
+    CHECK(!turned());
+    REQUIRE(world.FinishAddingComponent(spin.Value()));
+    REQUIRE(fixture.Frames(5));
+    CHECK(turned());
 }
 
 // 소유 Actor보다 먼저 풀면 함께 시작한다. 미룬 채 없애면 시작하지 않고 사라진다.

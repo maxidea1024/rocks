@@ -475,6 +475,65 @@ TEST(PhysicsServerMoved_ChangedRootsSwapMotion) {
     CHECK(scene.IsAt(second, place) && !scene.IsAt(first, Vec3d(0.0, 0.0, FloatHeight)));
 }
 
+// 루트이면서 배치도 받는 상자는 까닭 하나만 풀어서는 움직이지 않는다. 어느 것을 먼저 풀어도 같다.
+TEST(PhysicsServerMoved_BothReasonsMustEnd) {
+    for (const bool rootFirst : {true, false}) {
+        BodyWorldFixture fixture;
+        Scene scene(fixture);
+        REQUIRE(scene.ready);
+        World& world = *fixture.world;
+        const Vec3d start(0.0, 0.0, FloatHeight);
+        const ObjectHandle box = scene.Box(start, true);
+        REQUIRE(!box.IsNull());
+        const ObjectHandle actor = scene.ActorOf(box);
+        REQUIRE(world.SetComponentMovedByServer(box, true));
+        const auto end = [&](bool root) noexcept {
+            CHECK((root ? world.SetActorMovedByServer(actor, false)
+                        : world.SetComponentMovedByServer(box, false)));
+        };
+        end(rootFirst);
+        CHECK(!scene.Simulates(box));
+        fixture.Step(FallSteps);
+        CHECK(scene.IsAt(box, start));
+        end(!rootFirst);
+        CHECK(scene.Simulates(box));
+        fixture.Step(FallSteps);
+        CHECK(!scene.IsAt(box, start));
+    }
+}
+
+// 시작을 미룬 상자는 body가 없어 부딪히지도 떨어지지도 않는다. 끝내면 그때의 자리에 생긴다.
+TEST(PhysicsServerMoved_HeldBoxesHaveNoBody) {
+    BodyWorldFixture fixture;
+    Scene scene(fixture);
+    REQUIRE(scene.ready);
+    World& world = *fixture.world;
+    auto actor = world.SpawnActorDeferred<PhysicsTestActor>();
+    REQUIRE(actor);
+    auto added = world.AddComponentDeferred<BoxComponent>(actor.Value());
+    REQUIRE(added);
+    const ObjectHandle box = added.Value();
+    CHECK(Apply<BoxComponent>(world, box, [](BoxComponent& value) noexcept {
+        CHECK(value.SetBoxExtent(Vec3d(BoxHalf, BoxHalf, BoxHalf)));
+        CHECK(value.SetCollisionEnabled(CollisionEnabled::QueryAndPhysics));
+        value.SetSimulatePhysics(true);
+    }));
+    REQUIRE(world.HoldComponentStart(box));
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    fixture.Step(FallSteps);
+    CHECK(fixture.Body(box).IsNull() && scene.IsAt(box, Vec3d()));
+    const Vec3d place(0.0, 0.0, FloatHeight);
+    CHECK(Apply<BoxComponent>(world, box, [&](BoxComponent& value) noexcept {
+        CHECK(value.SetRelativeLocation(place));
+    }));
+    fixture.Step(1);
+    CHECK(fixture.Body(box).IsNull());
+    REQUIRE(world.FinishAddingComponent(box));
+    CHECK(!fixture.Body(box).IsNull() && scene.Simulates(box) && scene.IsAt(box, place));
+    fixture.Step(FallSteps);
+    CHECK(!scene.IsAt(box, place));
+}
+
 // 용수철은 서버가 옮기는 다른 Actor의 루트를 끝점으로 옮기지 않는다. 자기 Actor의 자식은 옮긴다.
 TEST(PhysicsServerMoved_SpringsLeaveReceivedRidersAlone) {
     for (const bool received : {true, false}) {

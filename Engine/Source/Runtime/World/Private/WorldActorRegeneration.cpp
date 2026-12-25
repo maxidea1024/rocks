@@ -1499,6 +1499,11 @@ World::AddComponentForRegeneration(ObjectHandle actor, TypeId type,
         return added;
     }
 
+    // Actor를 통째로 다시 만들면 선언 component처럼 복제 상태를 잇지 않는다.
+    if (record.actor != actor) {
+        return added;
+    }
+
     // 새 것의 배치와 상태는 처음 보는 것이다.
     const ObjectHandle component = added.Value();
     FindComponentRecord(component)->netReceived = record.netReceived;

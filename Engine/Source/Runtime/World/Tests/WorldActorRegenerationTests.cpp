@@ -1331,6 +1331,47 @@ TEST(ActorRegeneration_ReceivedComponentsKeepTheirMarks) {
     }
 }
 
+// Actor를 통째로 재생성하면 실행 중에 더한 component는 받은 표시, 서버가 옮기는 까닭, 추적을 잇지
+// 않는다. 새 Actor의 선언 component와 같다.
+TEST(ActorRegeneration_WholeActorsDropComponentMarks) {
+    RegenFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    auto owner = world.SpawnActorDeferred<RegenActor>();
+    REQUIRE(owner && world.MarkActorReceived(owner.Value()));
+    const ObjectHandle root = fixture.AddScene(owner.Value(), true);
+    const ObjectHandle part = fixture.AddScene(owner.Value(), false);
+    REQUIRE(!root.IsNull() && !part.IsNull());
+    REQUIRE(world.SetComponentReceived(part, true));
+    REQUIRE(world.SetComponentMovedByServer(part, true));
+    REQUIRE(world.TrackComponentTransform(part, ComponentTransformTracking::Own));
+    REQUIRE(world.FinishSpawning(owner.Value()));
+    REQUIRE(world.Tick(FrameSeconds));
+
+    const ObjectHandle old = owner.Value();
+    ActorRegenerationRecord actorRecord(fixture.allocator);
+    ComponentRegenerationRecord record(fixture.allocator);
+    REQUIRE(world.CaptureActorRegeneration(old, actorRecord));
+    REQUIRE(world.CaptureComponentRegeneration(part, record));
+    REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(&old, 1)));
+    auto actor = world.SpawnActorForRegeneration(actorRecord.type, actorRecord);
+    REQUIRE(actor);
+    auto fresh = world.AddComponentForRegeneration(actor.Value(), record.type, record);
+    REQUIRE(fresh);
+    CHECK(world.IsActorHeldByServer(actor.Value()));
+    CHECK(!world.IsComponentReceived(fresh.Value()));
+    auto held = world.With<SceneComponent>(
+        fresh.Value(), [](SceneComponent& value) noexcept { return value.IsMovedByServer(); });
+    CHECK(held && !held.Value());
+    Array<MovedComponent> moved(fixture.allocator);
+    world.MarkComponentMoved(fresh.Value());
+    REQUIRE(world.TakeMovedComponents(moved));
+    CHECK(moved.IsEmpty());
+    REQUIRE(world.Shutdown());
+}
+
 // 옛 → 새 객체 짝 둘을 옮긴다.
 struct HandleMoves {
     HandleMove first;

@@ -742,13 +742,13 @@ public:
     }
 
     // body 운동 종류다(2.5절): Mobility가 Movable이 아니면 Static, Movable이고 simulatePhysics면
-    // Dynamic, 그 밖은 Kinematic. 서버가 위치를 정하는 루트면(IsMovedByServer) Dynamic이 되지
-    // 않는다.
+    // Dynamic, 그 밖은 Kinematic. 서버가 위치를 정하면(IsMovedByServer — Actor의 루트이거나 배치를
+    // 받는 component) Dynamic이 되지 않는다.
     BodyMotion PhysicsBodyMotion() const noexcept;
 
-    // 이 component가 지금 스스로 시뮬레이션해야 하는지다: simulatePhysics이고 서버가 위치를 정하는
-    // 루트가 아니고, 서버에서 용접됐는데 합칠 body를 기다리는 것도 아니다. simulatePhysics만 보면
-    // 클라이언트에서 받은 물건이 떨어지거나 부모에서 떼인다.
+    // 이 component가 지금 스스로 시뮬레이션해야 하는지다: simulatePhysics이고, 서버가 위치를 정하지
+    // 않고(IsMovedByServer), 서버에서 용접됐는데 합칠 body를 기다리는 것도 아니다.
+    // simulatePhysics만 보면 클라이언트에서 받은 물건이 떨어지거나 부모에서 떼인다.
     bool WantsSimulation() const noexcept {
         return bodySettings_.simulatePhysics && !IsMovedByServer() &&
                weldAuthority_ != WeldAuthority::Welded;
@@ -1752,6 +1752,12 @@ protected:
     // null이다. 뼈마다 body를 가진 파생(SkeletalMeshComponent)은 그 뼈 body 실행 값을 돌려준다.
     virtual BodySettings* WeldBodySettings(PhysicsBodyHandle body) noexcept {
         return !body.IsNull() && body == bodyHandle_ ? &bodySettings_ : nullptr;
+    }
+
+    // 서버가 옮기는 동안 이 component가 가진 body의 시뮬레이션도 멈추는지다. 뼈마다 body를 가진
+    // 파생은 루트일 때만 멈춘다(SceneComponent::IsRootMovedByServer).
+    virtual bool ServerHoldsBodies() const noexcept {
+        return IsMovedByServer();
     }
 
     virtual const BodySettings* WeldBodySettings(PhysicsBodyHandle body) const noexcept {

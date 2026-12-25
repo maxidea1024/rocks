@@ -294,7 +294,7 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | `ReplicationChanged` | 복제 설정(`Actor::Replication`)이 바뀌었거나 `SetReplicated(true)`가 끝낸 복제를 다시 켠 뒤 |
 | `ReplicationStopped` | `Actor::StopReplication` 뒤. `keepOnClients`가 함께 온다 |
 | `SubobjectAdded`·`SubobjectRemoved` | 함께 복제할 객체를 목록에 넣거나 뺀 뒤. 객체는 이미 없을 수 있다 |
-| `ComponentReplicationChanged` | `Component::SetReplicated`나 `SceneComponent::SetReplicateTransform`이 값을 바꾼 뒤(NW6d5d). `OnAwake`가 끝난 component만이다. 그 전에 바꾼 것은 `ComponentAdded`에서 읽는다. `OnEnable`에서 바꾸면 `ComponentAdded`보다 먼저 온다 |
+| `ComponentReplicationChanged` | `Component::SetReplicated`나 `SceneComponent::SetReplicateTransform`이 값을 바꾼 뒤(NW6d5d). `OnAwake`가 끝난 component만이다. 그 전에 바꾼 것은 `ComponentAdded`에서 읽는다. `OnEnable`이나 스크립트의 Awake·Enable에서 바꾸면 `ComponentAdded`보다 먼저 온다 |
 
 - 버린 객체를 다음 `AddReplicatedSubobject`가 치울 때도 `SubobjectRemoved`가 온다.
 - 모두 `Starting`과 `Ending` 사이에만 온다. 함수의 규칙은 게임 네트워킹 6.23절에 있다.
@@ -322,7 +322,7 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | `World::DidComponentFail(component)` | 등록, `OnAwake`, Tick 설정, 외부 통로의 시작에 실패해 정리를 기다린다. 정리가 끝나면 거짓이다 |
 | `World::NewNetObject`·`DropNetObject`·`HoldsNetObject` | Component가 아닌 부분을 Actor 아래에 만들고(이름은 component처럼 자동으로 붙인다) Actor가 없어지거나 서버가 놓을 때까지 살려 둔다. World를 닫는 데 방해가 되지 않게 Actor 레코드가 갖는다 |
 
-- 재생성은 받은 표시와 놓은 표시를 함께 옮긴다. 잡아 둔 객체는 옮기지 않는다(NW15). component 하나를 재생성하면 그 받은 표시, 서버가 옮기는 까닭, 추적 범위도 옮기고, 새것을 바뀐 것으로 적는다.
+- 재생성은 받은 표시와 놓은 표시를 함께 옮긴다. 잡아 둔 객체는 옮기지 않는다(NW15). component 하나를 재생성하면 그 받은 표시, 서버가 옮기는 까닭, 추적 범위도 옮기고, 새것을 바뀐 것으로 적는다. Actor를 통째로 재생성하면 실행 중에 더한 component의 것도 옮기지 않는다(NW15).
 - hook 안에서 게임이 Actor나 component를 먼저 없앤 뒤 그 hook이 실패를 돌려주면 게임이 없앤 것으로 친다.
 - `NewNetObject`가 만든 객체는 World가 시작하기 전이어도 Runtime 출처다. 놓으면 다음 증분 GC가 회수한다.
 
@@ -348,12 +348,13 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | --- | --- |
 | `World::TrackComponentTransform(component, ComponentTransformTracking)` | `None`·`State`·`Own`·`WithParent`. `State`는 켜짐, 보임, 게임에서 숨김만 적는다. `Own`은 자기 배치와 용접도, `WithParent`는 부모에서 전해진 것도 적는다. 속도는 적지 않는다. Actor의 추적과 따로다 |
 | `World::TakeMovedComponents(out)`·`MarkComponentMoved`·`TakeComponentTeleport` | Actor의 셋과 같은 규칙이다. 항목은 component와 소유 Actor와 순간이동 여부다. 소유 Actor의 루트가 바뀌면 추적하는 component를 모두 적는다 |
+| `World::MarkAttachedMoved(component)` | 그 아래에 붙은 다른 Actor와 추적하는 component를 적는다. 사이에 다른 component를 두고 붙은 것도 든다. 가리킬 수 있는지가 바뀌었을 때 복제 계층이 부르고, 루트를 바꿀 때는 World가 옛 루트와 새 루트에 한다 |
 | `World::SetComponentMovedByServer(component, bool)` | 이 component의 배치를 서버에서 받는다. 루트라서 서버가 옮기는 것(`SetActorMovedByServer`)과 따로 켜고 끈다. 둘 가운데 하나라도 있으면 `SceneComponent::IsMovedByServer()`가 참이다. 루트라서인지만 묻는 것은 `IsRootMovedByServer()`다 |
 | `World::HoldComponentStart(component)` | 아직 등록하지 않은 component를 소유 Actor의 `FinishSpawning`이 함께 시작하지 않게 한다. `FinishAddingComponent`가 푼다. 붙을 곳을 기다리는 component에 쓴다 |
 
 - `ReleaseReceivedActor`는 그 Actor의 모든 component에서 배치를 받는 까닭을 푼다. 푸는 통지에서 component 목록이 바뀌면 처음부터 다시 본다.
 - `TakeRerootedActors`에는 배치를 받는 component가 부모를 잃거나 다시 붙은 Actor도 든다.
-- 뼈마다의 body(ragdoll)는 `IsRootMovedByServer()`일 때만 멈춘다. 배치를 받는 mesh의 ragdoll은 돌지만 component를 옮기지 않는다. 풀면 그때의 자리부터 다시 루트 body를 따라간다.
+- 뼈마다의 body(ragdoll)는 `IsRootMovedByServer()`일 때만 멈춘다. 그 뼈에 용접한 자식이 답하는 시뮬레이션 여부도 같다. 배치를 받는 mesh의 ragdoll은 돌지만 component를 옮기지 않는다. 풀면 그때의 자리부터 다시 루트 body를 따라간다.
 
 - 추적 표시와 목록은 복제를 켠 World에서만 쓴다. 단독 실행에서는 이동마다 bool 하나를 읽는 비용이다.
 - ERD210은 네트워크와 무관하게 모든 World에 적용된다. Level을 내릴 때도 다른 Level에 남는 자식에 적용한다. `EndPlay`가 Actor를 없애는 동안에도 적용한다. World의 메모리를 걷는 정리(`TearingDown`)에만 적용하지 않는다.

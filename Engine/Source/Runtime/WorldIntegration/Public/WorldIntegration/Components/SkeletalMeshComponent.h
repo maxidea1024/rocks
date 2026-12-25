@@ -1571,6 +1571,11 @@ protected:
     // null이다.
     BodySettings* WeldBodySettings(PhysicsBodyHandle body) noexcept override;
     const BodySettings* WeldBodySettings(PhysicsBodyHandle body) const noexcept override;
+    // 루트가 아닌 mesh의 래그돌은 배치를 서버에서 받아도 돈다.
+    bool ServerHoldsBodies() const noexcept override {
+        return IsRootMovedByServer();
+    }
+
     // per-poly 모드(SkeletalMeshPerPolyPhysics.cpp — 9.9.1절 PH9e2b2)의 body 형상(쉬는 자세
     // deformable 삼각형 원소 하나, complex-as-simple — UE GetBodySetup), 삼각형 재질(슬롯 물리
     // 재질 — UE GetComplexPhysicalMaterials), 대체 재질(슬롯 0 — UE GetSimplePhysicalMaterial)이다.

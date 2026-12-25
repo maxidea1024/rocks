@@ -129,19 +129,14 @@ void NetPlacementWriter::MarkChanged(ObjectHandle actor) noexcept {
 }
 
 void NetPlacementWriter::MarkAttachedToActor(ObjectHandle actor) noexcept {
-    (void)world_.With<Actor>(actor, [this](Actor& value) noexcept {
+    (void)world_.With<Actor>(actor, [&](Actor& value) noexcept {
         for (const ObjectHandle component : value.Components()) {
-            MarkAttachedTo(component);
-        }
-    });
-}
-
-void NetPlacementWriter::MarkAttachedTo(ObjectHandle component) noexcept {
-    const ObjectHandle owner = world_.GetOwningActor(component);
-    (void)world_.With<SceneComponent>(component, [&](SceneComponent& scene) noexcept {
-        for (const ObjectHandle child : scene.Children()) {
-            if (const ObjectHandle other = world_.GetOwningActor(child); other != owner) {
-                world_.MarkActorMoved(other, false);
+            auto parent = world_.With<SceneComponent>(
+                component, [](SceneComponent& scene) noexcept { return scene.Parent(); });
+            // 같은 Actor의 component 아래에 있는 것은 그 위의 것이 적는다.
+            if (parent &&
+                (parent.Value().IsNull() || world_.GetOwningActor(parent.Value()) != actor)) {
+                world_.MarkAttachedMoved(component);
             }
         }
     });
