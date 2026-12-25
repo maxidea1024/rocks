@@ -4,6 +4,7 @@
 
 #include "MaterialReroutes.h"
 
+#include "MaterialEdgeMove.h"
 #include "MaterialNodeDraft.h"
 
 #include <Core/Algorithms.h>
@@ -245,10 +246,6 @@ Result<Guid> BuildNamedReroute(const MaterialGraphEditContext& context, Guid rer
         made = context.view.CollectEdgesFrom(*graph, reroute, Name(), outgoing);
     }
 
-    if (made) {
-        made = commands.RemoveNodes(graph->id, Span<const Guid>(&reroute, 1));
-    }
-
     if (!made) {
         return Out::Failure(made.Error());
     }
@@ -263,8 +260,8 @@ Result<Guid> BuildNamedReroute(const MaterialGraphEditContext& context, Guid rer
         nodegraph::GraphEdge moved = edge;
         moved.toNode = declaration.node.id;
         moved.toPin = input.Value();
-        if (auto added = commands.InsertEdge(graph->id, moved); !added) {
-            return Out::Failure(added.Error());
+        if (auto done = MoveMaterialEdge(context.view, *graph, edge, moved, commands); !done) {
+            return Out::Failure(done.Error());
         }
     }
 
@@ -296,12 +293,14 @@ Result<Guid> BuildNamedReroute(const MaterialGraphEditContext& context, Guid rer
         nodegraph::GraphEdge moved = outgoing[index];
         moved.fromNode = usage.node.id;
         moved.fromPin = output.Value();
-        if (auto added = commands.InsertEdge(graph->id, moved); !added) {
-            return Out::Failure(added.Error());
+        if (auto done = MoveMaterialEdge(context.view, *graph, outgoing[index], moved, commands);
+            !done) {
+            return Out::Failure(done.Error());
         }
     }
 
-    return Out::Success(declaration.node.id);
+    const Result<void> removed = commands.RemoveNodes(graph->id, Span<const Guid>(&reroute, 1));
+    return removed ? Out::Success(Guid(declaration.node.id)) : Out::Failure(removed.Error());
 }
 
 Result<Guid> BuildPlainReroute(const MaterialGraphEditContext& context, Guid node,
@@ -352,10 +351,6 @@ Result<Guid> BuildPlainReroute(const MaterialGraphEditContext& context, Guid nod
         made = commands.InsertNode(graph->id, reroute.node, reroute.layout);
     }
 
-    if (made) {
-        made = commands.RemoveNodes(graph->id, old.View());
-    }
-
     if (!made) {
         return Out::Failure(made.Error());
     }
@@ -379,7 +374,7 @@ Result<Guid> BuildPlainReroute(const MaterialGraphEditContext& context, Guid nod
     for (const nodegraph::GraphEdge& edge : graph->edges) {
         const bool leaves = isOld(edge.fromNode);
         const bool enters = isOld(edge.toNode);
-        // 옛 노드끼리의 연결(선언이 제 사용을 받음)은 순환이라 버린다.
+        // 옛 노드끼리의 연결(선언이 제 사용을 받음)은 순환이라 옛 노드와 함께 버린다.
         if (leaves == enters) {
             continue;
         }
@@ -393,12 +388,13 @@ Result<Guid> BuildPlainReroute(const MaterialGraphEditContext& context, Guid nod
             moved.toPin = input.Value();
         }
 
-        if (auto added = commands.InsertEdge(graph->id, moved); !added) {
-            return Out::Failure(added.Error());
+        if (auto done = MoveMaterialEdge(context.view, *graph, edge, moved, commands); !done) {
+            return Out::Failure(done.Error());
         }
     }
 
-    return Out::Success(reroute.node.id);
+    const Result<void> removed = commands.RemoveNodes(graph->id, old.View());
+    return removed ? Out::Success(Guid(reroute.node.id)) : Out::Failure(removed.Error());
 }
 
 Result<Guid> BuildRerouteUsage(const MaterialGraphEditContext& context, Guid declaration,

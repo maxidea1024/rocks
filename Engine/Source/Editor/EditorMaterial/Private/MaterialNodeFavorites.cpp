@@ -79,14 +79,19 @@ Result<void> MaterialNodeFavorites::Set(StringView type, bool isFavorite) noexce
         return made;
     }
 
+    Result<void> written = Result<void>::Success();
     if (!writer_.IsAttached()) {
         own_ = Move(next);
-    } else if (auto written = writer_.Write(MaterialFavoriteNodesTarget, text.View()); !written) {
-        return written;
+    } else {
+        written = writer_.Write(MaterialFavoriteNodesTarget, text.View());
     }
 
-    ++revision_;
-    return Result<void>::Success();
+    // 파일에 쓰지 못해도 이번 실행의 목록은 바뀌었을 수 있다. 그러면 열린 화면도 따라간다.
+    if (Contains(type) == isFavorite) {
+        ++revision_;
+    }
+
+    return written;
 }
 
 Result<void> MaterialNodeFavorites::Attach(config::ConfigContext& config,

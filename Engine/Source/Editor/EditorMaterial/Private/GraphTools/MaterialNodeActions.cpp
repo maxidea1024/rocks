@@ -640,7 +640,8 @@ void MaterialNodeActions::SelectRerouteUsages() noexcept {
 
         return found;
     });
-    if (shown) {
+    // 사용 노드가 없으면 찾기 화면을 그대로 둔다(UE와 같다).
+    if (shown && !usages.IsEmpty()) {
         // 여는 데 실패하면 까닭은 그 함수가 남긴다.
         const SharedPtr<GraphFindResults> results =
             OpenMaterialFindResults(args_.docks, args_.find);

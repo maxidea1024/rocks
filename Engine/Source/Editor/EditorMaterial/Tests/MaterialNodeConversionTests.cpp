@@ -174,6 +174,7 @@ constexpr ConversionCase ConversionCases[] = {
     {"Material.SparseVolumeTextureObjectParameter", MaterialNodeConversion::Constant,
      "Material.SparseVolumeTextureObject"},
     {"Material.TextureSample", MaterialNodeConversion::TextureObject, "Material.TextureObject"},
+    {"Material.ParticleSubUv", MaterialNodeConversion::TextureObject, "Material.TextureObject"},
     {"Material.SparseVolumeTextureSample", MaterialNodeConversion::TextureObject,
      "Material.SparseVolumeTextureObject"},
     {"Material.TextureObject", MaterialNodeConversion::TextureSample, "Material.TextureSample"},
@@ -308,6 +309,28 @@ TEST(MaterialNodeConversion_KeepsWiresAndPlace) {
     CHECK(bench.model->Undo().IsSuccess());
     CHECK(bench.Has(constant) && bench.Has(mask) && !bench.Has(parameter) &&
           bench.HasWire(constant, "Result", mask, "Input"));
+}
+
+// 종류에서 사라진 핀에 이은 연결도 새 노드를 따라가고 그 핀이 남는다.
+TEST(MaterialNodeConversion_KeepsWiresToVanishedPins) {
+    ConversionBench bench;
+    REQUIRE(bench.ok);
+    const Guid constant = ToolNode(1);
+    const Guid mask = ToolNode(2);
+    const Guid sum = ToolNode(3);
+    REQUIRE(bench.Add(0, constant, ConstantType) && bench.Add(0, mask, "Material.ComponentMask") &&
+            bench.Add(0, sum, SumType) && bench.Retain(sum, "Gone", PinDirection::Input) &&
+            bench.Retain(sum, "OldResult", PinDirection::Output) &&
+            bench.Wire(0, constant, "Result", sum, "Gone") &&
+            bench.Wire(0, sum, "OldResult", mask, "Input") && bench.Open());
+    const Guid chosen[] = {constant, mask};
+    REQUIRE(bench.Convert(chosen, MaterialNodeConversion::Parameter));
+    REQUIRE(bench.converted.Size() == 2);
+    CHECK(bench.HasWire(bench.converted[0].after, "Result", sum, "Gone"));
+    CHECK(bench.HasWire(sum, "OldResult", bench.converted[1].after, "Input"));
+    CHECK(bench.document.graphs[0].edges.Size() == 2);
+    REQUIRE(bench.Find(sum) != nullptr);
+    CHECK(bench.Find(sum)->retainedPins.Size() == 2);
 }
 
 // Texture Sample은 텍스처의 모양에 맞는 파라미터가 된다. 텍스처와 샘플러 종류가 남는다.

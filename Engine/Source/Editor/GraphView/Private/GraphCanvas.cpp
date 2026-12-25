@@ -3,11 +3,11 @@
 #include "GraphNodeLayer.h"
 #include "GraphOverlayLayer.h"
 #include "GraphViewClipboard.h"
-#include "GraphWireLayer.h"
 #include "GraphViewLog.h"
+#include "GraphWireLayer.h"
 
-#include <Core/Algorithms.h>
 #include <Base/InitializerList.h>
+#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <GraphView/GraphCanvas.h>

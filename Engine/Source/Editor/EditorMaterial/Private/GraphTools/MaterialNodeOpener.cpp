@@ -13,6 +13,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
@@ -89,6 +90,12 @@ LinearColor NodeOpenerColor(const MaterialNodeValue& value) noexcept {
             static_cast<float>(value.channels[2]), static_cast<float>(value.channels[3])};
 }
 
+// 색 선택기가 color를 열 때 보이는 색이다.
+LinearColor NodeOpenerShownColor(const LinearColor& color) noexcept {
+    return {math::Max(color.r, 0.0f), math::Max(color.g, 0.0f), math::Max(color.b, 0.0f),
+            math::Clamp(color.a, 0.0f, 1.0f)};
+}
+
 } // namespace
 
 struct MaterialNodeOpener::Target {
@@ -137,12 +144,13 @@ void MaterialNodeOpener::Stop() noexcept {
         return;
     }
 
+    // 먼저 끈다. 끌고 있던 색 선택기는 닫힐 때 색을 정하는데, 닫는 창의 문서는 고치지 않는다.
+    started_ = false;
     if (const SharedPtr<GraphCanvas> canvas = args_.canvas.Lock()) {
         canvas->SetOnNodeDoubleClicked({});
         canvas->ClosePopup();
     }
 
-    started_ = false;
     args_ = {};
 }
 
@@ -386,7 +394,9 @@ void MaterialNodeOpener::ApplyColor(Guid node, const LinearColor& color) noexcep
                 return got;
             }
 
-            if (NodeOpenerColor(before) == color) {
+            // 선택기는 음수와 1을 넘는 알파를 잘라 보인다. 그대로 정한 색도 바뀐 것이 아니다.
+            const LinearColor current = NodeOpenerColor(before);
+            if (current == color || NodeOpenerShownColor(current) == color) {
                 return Result<void>::Success();
             }
 

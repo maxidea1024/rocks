@@ -1,5 +1,7 @@
 #include "MaterialFunctionRelink.h"
 
+#include "GraphTools/MaterialEdgeMove.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 #include <MaterialSchema/MaterialGuidPinKey.h>
@@ -128,23 +130,6 @@ const CallPins* FindCall(Span<const CallPins> calls, Guid node) noexcept {
     return nullptr;
 }
 
-// node의 key 핀이 이제 없는 핀(고아 핀)인지다.
-bool IsRetainedPin(const nodegraph::GraphReadView& view, const nodegraph::Graph& graph, Guid node,
-                   Name key) noexcept {
-    const nodegraph::GraphNode* found = view.FindNode(graph, node);
-    if (found == nullptr) {
-        return false;
-    }
-
-    for (const nodegraph::RetainedPin& pin : found->retainedPins) {
-        if (pin.key == key) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 // 바뀐 호출의 출력에서 나가는 간선의 새 핀이다. 없으면 None이다.
 Name MovedOutput(const CallPins& call, Name pin) noexcept {
     const CallPin* old = FindCallPinByKey(call.oldOutputs.View(), pin);
@@ -230,8 +215,9 @@ Result<void> RelinkMaterialFunctionCalls(Allocator& allocator, NamePool& names,
         // 바뀌지 않는 쪽이 고아 핀이면 마지막 간선을 끊을 때 핀도 사라진다. 새 간선을 먼저 잇고
         // 끊는다. 그 밖에는 먼저 끊는다(입력 핀은 간선을 하나만 받는다).
         const bool keepsPin =
-            (from == nullptr && IsRetainedPin(change.view, *graph, edge.fromNode, edge.fromPin)) ||
-            (to == nullptr && IsRetainedPin(change.view, *graph, edge.toNode, edge.toPin));
+            (from == nullptr &&
+             IsRetainedMaterialPin(change.view, *graph, edge.fromNode, edge.fromPin)) ||
+            (to == nullptr && IsRetainedMaterialPin(change.view, *graph, edge.toNode, edge.toPin));
         if (!keepsPin) {
             if (auto cut = change.before.Disconnect(change.graph, edge); !cut) {
                 return cut;

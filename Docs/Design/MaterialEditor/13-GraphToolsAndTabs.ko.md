@@ -113,10 +113,11 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
 | Vector Parameter | Constant | Constant4 |
 | Texture Object Parameter, Sparse Volume Texture Object Parameter | Constant | Texture Object, Sparse Volume Texture Object |
 | Texture Sample ↔ Texture Object, Sparse Volume Texture Sample ↔ Object | Texture Object·Sample | 반대 종류 |
+| Particle SubUV | Texture Object | Texture Object |
 | Vector Parameter ↔ Double Vector Parameter | Double·Float | 반대 종류 |
 
-- 새 노드는 원래 자리에 생기고, 새 노드의 기본값(파라미터 이름·id 포함)에서 시작해 표의 값을 옮긴다. 두 종류에 이름과 형이 같은 필드가 있으면 그것도 옮긴다. 노드 설명(`Desc`)도 옮긴다. Double과 Float 사이에서는 파라미터 이름이 그대로다.
-- **연결.** 입력은 같은 이름의 핀, 없으면 같은 차례의 핀으로 옮긴다. 출력은 같은 이름, 같은 타입, 첫 핀의 차례로 찾는다. 옮길 핀이 없는 연결은 끊긴다.
+- 새 노드는 원래 자리에 생기고, 새 노드의 기본값(파라미터 이름·id 포함)에서 시작해 표의 값을 옮긴다. 두 종류에 이름과 형이 같은 필드가 있으면 그것도 옮긴다. 노드 설명(`Desc`)과 켜짐도 옮긴다. Double과 Float 사이에서는 파라미터 이름이 그대로다.
+- **연결.** 입력은 같은 이름의 핀, 없으면 같은 차례의 핀으로 옮긴다. 출력은 같은 이름, 같은 타입, 첫 핀의 차례로 찾는다. 옮길 핀이 없는 연결은 끊긴다. 다른 끝이 종류에서 사라진 핀이면 먼저 잇고 끊는다(`MoveMaterialEdge`). 먼저 끊으면 그 핀이 사라져 명령 전체가 거부된다. 재경유와 Delete Pin도 같다.
 - 고른 노드 가운데 그 명령으로 바꿀 수 있는 것만 바꾼다. 나머지는 그대로다. 끝나면 새 노드만 고른다.
 - 뷰포트로 보던 노드를 바꾸면 새 노드를 이어서 보인다.
 - **MED67 Use Current Texture.** 고른 노드마다, Asset Browser에서 고른 텍스처 가운데 그 노드가 받을 수 있는 첫째를 넣고 샘플러 종류를 맞춘다. SVT는 SVT 노드에 넣는다. 고른 텍스처가 없으면 항목이 꺼진다.
@@ -129,7 +130,7 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
 - **Create Reroute Usage** — 선언의 오른쪽 150에 사용 하나를 만들고 고른다.
 - **Select Named Reroute Declaration** — 선언을 고르고 보이게 한다. 다른 그래프에 있으면 그 그래프로 간다.
 - **Select Named Reroute Usages** — Find Results 탭을 열어 사용 노드를 보인다.
-- 셋 다 UE처럼 노드 하나를 골랐을 때만 쓸 수 있다.
+- 모두 UE처럼 노드 하나를 골랐을 때만 쓸 수 있다. 사용 노드가 없는 선언에서 Select Named Reroute Usages는 아무 일도 하지 않는다.
 - 새 선언의 이름은 다른 선언과 겹치지 않게 번호를 붙인다.
 
 #### 노드 두 번 누르기
@@ -151,7 +152,7 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
 
 #### 핀 메뉴
 
-- **MED68 Promote to Parameter.** 연결 없는 입력 핀에만 보인다. 핀의 타입으로 종류를 정한다: 폭 1이나 Numeric이면 Scalar Parameter, 폭 2–4면 Vector Parameter, Static Bool이면 Static Bool Parameter, 텍스처면 Texture Object Parameter, Shading Model이면 Shading Model 노드. 그 밖의 타입은 항목이 없다. 결과 노드의 Customized UV 핀에도 없다(UE와 같다).
+- **MED68 Promote to Parameter.** 연결 없는 입력 핀에만 보인다. 핀의 타입으로 종류를 정한다: 폭 1이나 Numeric이면 Scalar Parameter, 폭 2–4면 Vector Parameter, Static Bool이면 Static Bool Parameter, 텍스처면 Texture Object Parameter, Shading Model이면 Shading Model 노드. 결과 노드의 핀은 타입이 아니라 속성마다 정한 표를 따른다(UE와 같다 — Refraction은 Scalar Parameter). 그 밖의 타입은 항목이 없다. 결과 노드의 Customized UV 핀에도 없다(UE와 같다).
   - 새 노드는 핀을 가진 노드의 왼쪽 256에 생겨 그 핀에 이어진다(100이면 두 노드가 겹친다). 이름은 핀 이름이고, 이미 있으면 `_1`을 붙인다.
 - **Connect To {Name}.** 출력 핀 메뉴에 결과 노드의 보이는 입력마다 한 줄이다. 함수에서는 Function Output마다 한 줄이다. 이미 이어진 입력이면 그 연결을 바꾼다. 이을 수 없는 타입이면 그 줄이 꺼진다.
 - **Delete Pin.** Convert 노드의 핀과, 최소 수보다 많은 Operator 노드의 입력 핀에 보인다. 최소 수는 연산이 정한다(1–3). 뒤 핀의 연결은 제 핀을 따라간다.
@@ -211,6 +212,8 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
 
 - Convert to Constant는 Channel Mask Parameter를 바꾸지 않는다. UE는 Constant4로 바꾸는데, 채널을 고르는 뜻이 사라진다.
 - Convert 노드의 핀을 지우면 뒤 핀의 매핑도 함께 당긴다. UE는 매핑의 번호를 그대로 두어 다른 핀을 가리킨다.
+- Channel Mask Parameter에는 Promote to Double도 없다. UE에서는 Vector Parameter의 하위 클래스라 있다.
+- 색 선택기는 캔버스 위의 팝업이라 바깥을 누르면 닫힌다. UE는 따로 뜬 창이다. 16진 칸에 적고 OK를 누르지 않은 색은 버린다.
 - 두 번 누르면 Texture Object와 SVT 노드의 텍스처도 Asset Browser에서 보인다. UE는 Texture Sample 계열만이다.
 
 아직 없는 것:
@@ -225,3 +228,4 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
 | 2 | 2026-12-25 | ME7a 구현: Clean Up의 모르는 종류와 접은 노드, 샘플러의 판정과 핀으로 받는 텍스처, 툴바 자리, UE와 다른 점 |
 | 3 | 2026-12-25 | ME7a 리뷰 반영: Clean Up의 결과에 Layer Output과 머티리얼 캐시 출력을 더함, 잠근 채 켤 때의 계산 |
 | 4 | 2026-12-25 | ME7b 구현: 노드 두 번 누르기(MED70), 즐겨 찾는 노드의 설정, 새 노드의 거리, UE와 다른 점 |
+| 5 | 2026-12-25 | ME7b 리뷰 반영: 사라진 핀에 이은 연결 옮기기, Particle SubUV의 Texture Object 변환, UE와 다른 점 |

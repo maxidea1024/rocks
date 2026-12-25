@@ -5,12 +5,16 @@
 #include "MaterialGraphToolsTestBench.h"
 
 #include <Base/Compiler.h>
+#include <CoreTypeBindings/CoreValueTypes.generated.h>
+#include <CoreTypeBindings/CoreValueTypes.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <GraphView/GraphCanvas.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
 #include <NodeGraph/NodePropertyReader.h>
+#include <NodeGraph/NodePropertyWriter.h>
 #include <TestSupport/Test.h>
+#include <ToolElements/Colors/ColorArea.h>
 #include <ToolElements/Colors/ColorPicker.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/EditableTextBox.h>
@@ -178,6 +182,41 @@ TEST(MaterialNodeOpener_PicksAColor) {
     REQUIRE(opening.opener->Open(color) && opening.Paint() && opening.Picker() != nullptr);
     opening.Picker()->Cancel();
     CHECK(!opening.canvas->PopupOpen() && red() == 0.0 && !bench.model->CanUndo());
+}
+
+// 선택기가 보일 수 없는 음수 색을 그대로 정하면 고치지 않는다. 멈춘 뒤에 정한 색도 버린다.
+TEST(MaterialNodeOpener_KeepsAnUntouchedColor) {
+    GraphToolsBench bench;
+    REQUIRE(bench.ok);
+    const Guid input = ToolNode(1);
+    const TypeSchema& vector = GeneratedType<Vec4>::Schema();
+    NodePropertyWriter channels(bench.nodes.env.allocator, vector);
+    REQUIRE(channels.WriteFloat("x", -1.0f) && channels.WriteFloat("w", 1.0f));
+    const auto value = channels.Finish();
+    NodePropertyWriter writer(
+        bench.nodes.env.allocator,
+        bench.nodes.catalog.Catalog().Find(bench.nodes.Intern(InputType))->propertiesSchema());
+    REQUIRE(value && writer.WriteRecord("previewValue", vector, value.Value().View()));
+    const auto properties = writer.Finish();
+    REQUIRE(properties &&
+            bench.Add(0, input, bench.nodes.Intern(InputType), properties.Value().View()) &&
+            bench.Open());
+    OpenerBench opening(bench);
+    REQUIRE(opening.ok && opening.opener->Open(input) && opening.Paint());
+    REQUIRE(opening.Picker() != nullptr);
+    opening.Picker()->Ok();
+    CHECK(!opening.canvas->PopupOpen() && !bench.model->CanUndo());
+
+    // 끄는 동안 멈추면 선택기가 닫히며 색을 정한다.
+    REQUIRE(opening.opener->Open(input) && opening.Paint() && opening.Picker() != nullptr);
+    const ui::ColorArea& area = *opening.Picker()->ActiveArea();
+    (void)opening.app.RoutePointer(
+        {.type = ui::PointerEventType::Down,
+         .position = area.GetGeometry().render.Apply(area.GetGeometry().size * 0.4f),
+         .button = input::MouseButton::Left});
+    REQUIRE(area.IsDragging());
+    opening.opener->Stop();
+    CHECK(!opening.canvas->PopupOpen() && !bench.model->CanUndo());
 }
 
 // 함수 입력의 미리보기 값도 색으로 고친다. 노드가 지워진 뒤에 정한 색은 버린다.

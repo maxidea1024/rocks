@@ -5,6 +5,7 @@
 #include "MaterialNodeConversion.h"
 
 #include "../MaterialNodeAssets.h"
+#include "MaterialEdgeMove.h"
 #include "MaterialNodeDraft.h"
 #include "MaterialNodeValue.h"
 
@@ -97,6 +98,8 @@ constexpr ConversionRow ConversionRows[] = {
 
     {TextureSampleType, MaterialNodeConversion::TextureObject, "Material.TextureObject", NoValue,
      NoValue, TextureField},
+    {"Material.ParticleSubUv", MaterialNodeConversion::TextureObject, "Material.TextureObject",
+     NoValue, NoValue, TextureField},
     {"Material.SparseVolumeTextureSample", MaterialNodeConversion::TextureObject,
      "Material.SparseVolumeTextureObject"},
     {"Material.TextureObject", MaterialNodeConversion::TextureSample, TextureSampleType, NoValue,
@@ -186,7 +189,8 @@ public:
             return written;
         }
 
-        // 자리·크기·펼침·설명은 옛 노드의 것이다.
+        // 자리·크기·펼침·설명과 켜짐은 옛 노드의 것이다.
+        draft.node.enableState = node.enableState;
         if (const nodegraph::NodeLayout* layout =
                 nodegraph::FindNodeLayout(context_.layout, graph_.id, node.id)) {
             if (auto copied = nodegraph::CloneNodeLayout(*layout, draft.layout); !copied) {
@@ -226,7 +230,7 @@ public:
         return placed ? Result<void>::Success() : Result<void>::Failure(placed.Error());
     }
 
-    // 옛 노드를 지우고 그 연결을 새 노드에 잇는다. 노드를 모두 바꾼 뒤에 부른다.
+    // 옛 노드의 연결을 새 노드로 옮기고 옛 노드를 지운다. 노드를 모두 바꾼 뒤에 부른다.
     Result<void> Finish() noexcept {
         if (converted_.IsEmpty()) {
             return Result<void>::Success();
@@ -237,10 +241,6 @@ public:
             if (auto pushed = old.TryPushBack(node.before); !pushed) {
                 return pushed;
             }
-        }
-
-        if (auto removed = commands_.RemoveNodes(graph_.id, old.View()); !removed) {
-            return removed;
         }
 
         for (const nodegraph::GraphEdge& edge : graph_.edges) {
@@ -261,17 +261,18 @@ public:
                 moved.toPin = MovedInput(pins_[*to], edge.toPin);
             }
 
-            // 갈 핀이 없으면 끊는다.
+            // 갈 핀이 없는 연결은 옛 노드와 함께 사라진다.
             if (moved.fromPin.IsNone() || moved.toPin.IsNone()) {
                 continue;
             }
 
-            if (auto added = commands_.InsertEdge(graph_.id, moved); !added) {
-                return added;
+            if (auto done = MoveMaterialEdge(context_.view, graph_, edge, moved, commands_);
+                !done) {
+                return done;
             }
         }
 
-        return Result<void>::Success();
+        return commands_.RemoveNodes(graph_.id, old.View());
     }
 
 private:

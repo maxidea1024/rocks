@@ -4,6 +4,7 @@
 
 #include "MaterialPinCommands.h"
 
+#include "MaterialEdgeMove.h"
 #include "MaterialNodeDraft.h"
 
 #include <Core/Containers/Array.h>
@@ -482,46 +483,32 @@ Result<void> BuildDeleteMaterialPin(const MaterialGraphEditContext& context,
         return Result<void>::Failure(properties.Error());
     }
 
-    // 속성을 먼저 바꾸면 끝 핀의 연결이 사라진 핀의 연결로 남는다. 그래서 끊고, 바꾸고, 다시
-    // 잇는다. 이 핀들의 값은 속성에 있어 따로 옮길 핀 값이 없다.
+    // 속성을 먼저 바꾸면 끝 핀의 연결이 사라진 핀의 연결로 남는다. 그래서 핀 차례로 연결을 한 칸씩
+    // 당긴 뒤에 바꾼다. 이 핀들의 값은 속성에 있어 따로 옮길 핀 값이 없다.
     const nodegraph::Graph& graph = *context.view.FindGraph(context.graph);
-    Array<nodegraph::GraphEdge> moved(allocator);
     const bool isInput = direction == PinDirection::Input;
-    for (const nodegraph::GraphEdge& edge : graph.edges) {
-        const bool touches = isInput ? edge.toNode == pin.node : edge.fromNode == pin.node;
-        const usize index =
-            touches ? FindKey(found.keys.View(), isInput ? edge.toPin : edge.fromPin) : IndexNone;
-        if (index == IndexNone || index < found.index) {
-            continue;
-        }
+    for (usize index = found.index; index < found.keys.Size(); ++index) {
+        for (const nodegraph::GraphEdge& edge : graph.edges) {
+            const bool touches = isInput ? edge.toNode == pin.node : edge.fromNode == pin.node;
+            if (!touches || !((isInput ? edge.toPin : edge.fromPin) == found.keys[index])) {
+                continue;
+            }
 
-        if (auto cut = commands.Disconnect(graph.id, edge); !cut) {
-            return cut;
-        }
+            nodegraph::GraphEdge shifted = edge;
+            if (index > found.index) {
+                (isInput ? shifted.toPin : shifted.fromPin) = found.keys[index - 1];
+            }
 
-        if (index == found.index) {
-            continue;
-        }
-
-        nodegraph::GraphEdge shifted = edge;
-        (isInput ? shifted.toPin : shifted.fromPin) = found.keys[index - 1];
-        if (auto pushed = moved.TryPushBack(shifted); !pushed) {
-            return pushed;
+            Result<void> done = index == found.index ? commands.Disconnect(graph.id, edge)
+                                                     : MoveMaterialEdge(context.view, graph, edge,
+                                                                        shifted, commands);
+            if (!done) {
+                return done;
+            }
         }
     }
 
-    if (auto set = commands.SetNodeProperties(graph.id, pin.node, properties.Value().View());
-        !set) {
-        return set;
-    }
-
-    for (const nodegraph::GraphEdge& edge : moved) {
-        if (auto added = commands.InsertEdge(graph.id, edge); !added) {
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
+    return commands.SetNodeProperties(graph.id, pin.node, properties.Value().View());
 }
 
 } // namespace rocks::editor

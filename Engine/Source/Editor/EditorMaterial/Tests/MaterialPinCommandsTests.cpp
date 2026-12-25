@@ -358,6 +358,19 @@ TEST(MaterialPinCommands_DeletesOperatorInputs) {
     CHECK(bench.ConstantOf(EditedNode, 1) == 3.0f);
 }
 
+// 뒤 핀의 연결은 다른 끝이 종류에서 사라진 핀이어도 따라간다.
+TEST(MaterialPinCommands_KeepsWiresToVanishedPins) {
+    PinCommandsBench bench;
+    const float values[] = {2.0f, 3.0f, 4.0f};
+    REQUIRE(bench.ok && bench.AddOperator(EditedNode, OperatorKind::Add, values) &&
+            bench.Add(0, FirstSource, "Material.Constant") &&
+            bench.Retain(FirstSource, "OldResult", PinDirection::Output) &&
+            bench.Wire(0, FirstSource, "OldResult", EditedNode, "C") && bench.Open());
+    REQUIRE(bench.Delete(EditedNode, "A", PinDirection::Input));
+    CHECK(bench.HasWire(FirstSource, "OldResult", EditedNode, "B"));
+    CHECK(bench.HasRetainedPins(FirstSource) && !bench.HasRetainedPins(EditedNode));
+}
+
 TEST(MaterialPinCommands_OperatorInputCounts) {
     using rocks::material::MaterialOperatorInputsOf;
     CHECK(MaterialOperatorInputsOf(OperatorKind::Add).minimum == 2);

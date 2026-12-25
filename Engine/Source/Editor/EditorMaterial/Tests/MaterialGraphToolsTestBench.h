@@ -118,6 +118,20 @@ struct GraphToolsBench {
             .IsOk();
     }
 
+    // id 노드에 종류에서 사라진 key 핀을 남긴다. 그 핀에 연결 하나를 이어야 문서가 맞다.
+    bool Retain(Guid id, StringView key, PinDirection direction) noexcept {
+        for (GraphNode& node : document.graphs[0].nodes) {
+            if (node.id == id) {
+                RetainedPin pin(nodes.env.allocator);
+                pin.key = nodes.Intern(key);
+                pin.direction = direction;
+                return node.retainedPins.TryPushBack(Move(pin)).IsOk();
+            }
+        }
+
+        return false;
+    }
+
     bool Open() noexcept {
         Allocator& allocator = nodes.env.allocator;
         if (!CanonicalizeGraphDocument(document, &layout, nodes.env.names, allocator)) {

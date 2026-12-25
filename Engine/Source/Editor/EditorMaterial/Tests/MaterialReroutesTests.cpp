@@ -132,6 +132,36 @@ TEST(MaterialReroutes_RoundTrip) {
     CHECK(bench.Has(MiddleNode) && bench.document.graphs[0].edges.Size() == 3);
 }
 
+// 종류에서 사라진 핀에 이은 재경유도 오갈 수 있다.
+TEST(MaterialReroutes_KeepsWiresToVanishedPins) {
+    GraphToolsBench bench;
+    REQUIRE(bench.ok);
+    const Name type = bench.nodes.catalog.Registry().RerouteType();
+    REQUIRE(bench.Add(0, ColorNode, ColorType) && bench.Add(0, MiddleNode, type, {}) &&
+            bench.Add(0, LowerSum, SumType) &&
+            bench.Retain(ColorNode, "OldResult", PinDirection::Output) &&
+            bench.Retain(LowerSum, "Gone", PinDirection::Input) &&
+            bench.Wire(0, ColorNode, "OldResult", MiddleNode, RerouteBench::RerouteInput) &&
+            bench.Wire(0, MiddleNode, RerouteBench::RerouteOutput, LowerSum, "Gone") &&
+            bench.Open());
+    Guid made = MiddleNode;
+    const RerouteBuilder builders[] = {&BuildNamedReroute, &BuildPlainReroute};
+    for (const RerouteBuilder build : builders) {
+        const Guid source = made;
+        REQUIRE(bench.Edit(
+            [&](const MaterialGraphEditContext& context, GraphCommandList& list) noexcept {
+                const Result<Guid> built = build(context, source, list);
+                made = built ? built.Value() : Guid{};
+                return built.IsOk();
+            }));
+        CHECK(!bench.Has(source));
+    }
+
+    CHECK(bench.HasWire(ColorNode, "OldResult", made, RerouteBench::RerouteInput));
+    CHECK(bench.HasWire(made, RerouteBench::RerouteOutput, LowerSum, "Gone"));
+    CHECK(bench.Count() == 3 && bench.document.graphs[0].edges.Size() == 2);
+}
+
 // 둘째 선언의 이름은 겹치지 않는다. 새 사용 노드는 선언의 오른쪽에 선다.
 TEST(MaterialReroutes_NamesAndUsages) {
     RerouteBench bench;

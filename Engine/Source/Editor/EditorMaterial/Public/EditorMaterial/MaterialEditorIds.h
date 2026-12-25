@@ -68,7 +68,7 @@ inline constexpr Guid MaterialEditorSelectFocusedNodesCommand{MaterialEditorComm
 inline constexpr Guid MaterialEditorUseCurrentTextureCommand{MaterialEditorCommandDomain, 19};
 inline constexpr Guid MaterialEditorConvertToTextureObjectsCommand{MaterialEditorCommandDomain, 20};
 inline constexpr Guid MaterialEditorConvertToTextureSamplesCommand{MaterialEditorCommandDomain, 21};
-// 이름 있는 재경유다. 넷은 노드 하나를 골랐을 때만 할 수 있다.
+// 이름 있는 재경유다. 다섯은 노드 하나를 골랐을 때만 할 수 있다.
 inline constexpr Guid MaterialEditorConvertToNamedRerouteCommand{MaterialEditorCommandDomain, 22};
 inline constexpr Guid MaterialEditorSelectRerouteUsagesCommand{MaterialEditorCommandDomain, 23};
 inline constexpr Guid MaterialEditorCreateRerouteUsageCommand{MaterialEditorCommandDomain, 24};

@@ -29,6 +29,40 @@ constexpr AssetId ChoiceMesh{Guid{0x4d50, 1}};
 constexpr AssetId ChoiceOtherMesh{Guid{0x4d50, 2}};
 constexpr const char* ChoiceUserFile = "User/Game/Config/Editor.json";
 
+// 읽을 수만 있는 폴더다.
+class ReadOnlyFiles final : public platform::FileSystem {
+public:
+    platform::FileStatus Open(const char* path, usize pathBytes, platform::FileOpenMode mode,
+                              platform::FileHandle*& out) noexcept override {
+        return inner_.Open(path, pathBytes, mode, out);
+    }
+
+    platform::FileStatus FileExists(const char* path, usize pathBytes,
+                                    bool& exists) noexcept override {
+        return inner_.FileExists(path, pathBytes, exists);
+    }
+
+    platform::FileStatus Delete(const char* path, usize pathBytes) noexcept override {
+        return inner_.Delete(path, pathBytes);
+    }
+
+    platform::FileStatus Stat(const char* path, usize pathBytes,
+                              platform::FileInfo& info) noexcept override {
+        return inner_.Stat(path, pathBytes, info);
+    }
+
+    platform::FileStatus MakeDirectory(const char*, usize) noexcept override {
+        return platform::FileStatus{platform::FileCode::AccessDenied, 0};
+    }
+
+    platform::FileStatus Replace(const char*, usize, const char*, usize) noexcept override {
+        return platform::FileStatus{platform::FileCode::AccessDenied, 0};
+    }
+
+private:
+    platform::FileSystem& inner_ = platform::PhysicalFileSystem();
+};
+
 } // namespace
 
 TEST(MaterialPreview_InitialChoice) {
@@ -202,6 +236,21 @@ TEST(MaterialNodeFavorites_Save) {
     }
 
     CHECK(favorites.Types().Size() == 1 && favorites.Contains("Material.Add"));
+    {
+        // 저장하지 못해도 이번 실행의 목록은 바뀌고 열린 화면이 그것을 안다.
+        ConfigFixture fixture(test::config::DevelopmentRules(options));
+        REQUIRE(generated::EditorMaterial::RegisterModuleTypes(fixture.registration));
+        REQUIRE(fixture.Context().RegisterSettings<editor::MaterialFavoriteSettings>());
+        REQUIRE(fixture.Context().Sync());
+        ReadOnlyFiles files;
+        MaterialNodeFavorites unsaved(allocator);
+        REQUIRE(unsaved.Attach(fixture.Context(), files));
+        const uint64 revision = unsaved.Revision();
+        CHECK(!unsaved.Set("Material.Constant", true));
+        CHECK(unsaved.Contains("Material.Constant") && unsaved.Revision() != revision);
+        unsaved.Detach();
+    }
+
     // 하나 남은 이름을 빼면 빈 목록이다.
     REQUIRE(favorites.Set("Material.Add", false));
     CHECK(favorites.Types().IsEmpty());
