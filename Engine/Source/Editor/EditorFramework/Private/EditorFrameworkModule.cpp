@@ -1737,15 +1737,14 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
         }
     };
     ui::LaneUiRenderer renderer(allocator, lane, processor.Ui());
-    // Thread lane의 Start는 OnLaneStart를 기다리지 않는다. lane 작업은 차례대로 돌므로 마커 하나를
-    // 기다리면 시작 작업이 끝나 있다 — 처리기(UI·장면 렌더러)가 열리지 않았으면 지금 끝낸다(37.10절
-    // 1 — 장면 없이 UI만으로 열지 않는다, 원인은 처리기가 Error로 남겼다).
-    const Result<void> flushed = renderer.Flush();
+    // Thread lane의 Start는 OnLaneStart를 기다리지 않는다. 처리기(UI·장면 렌더러)가 열리지 않았으면
+    // 지금 끝낸다(37.10절 1 — 장면 없이 UI만으로 열지 않는다, 원인은 처리기가 Error로 남겼다).
+    // 셰이더 캐시가 비었으면 시작 작업이 몇 분씩 컴파일하므로 대기 상한 없이 기다린다.
+    const Result<void> ready = lane.WaitReady();
     EnterStartupStage(args, ShellStartupStage::FirstFrame);
-    if (!flushed || !lane.IsReady()) {
-        const ErrorCode error = !flushed ? flushed.Error() : lane.Failure();
+    if (!ready) {
         Log::Error(LogEditorFramework, "The render lane did not start ({Error})",
-                   ErrorCodeName(error));
+                   ErrorCodeName(ready.Error()));
         return ExitCode(ShellExit::LaneFailed);
     }
 

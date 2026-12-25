@@ -721,6 +721,64 @@ TEST(RenderLane_ResizeDuringOwnershipTransferRunsAsSurfaceTask) {
 
 namespace {
 
+// 붙든 시작 작업을, 기다린 시간이 대기 진단 상한을 넘은 뒤에 펌프 안에서 푼다.
+struct SlowStart {
+    RecordingDevice* device = nullptr;
+    uint64 openAt = 0;
+
+    static void Pump(void* raw) noexcept {
+        auto* self = static_cast<SlowStart*>(raw);
+        if (self->openAt != 0 && platform::MonotonicNanoseconds() >= self->openAt) {
+            self->device->OpenAcquire();
+            self->openAt = 0;
+        }
+    }
+};
+
+} // namespace
+
+// 시작 작업(셰이더 컴파일)이 대기 진단 상한보다 오래 걸려도 WaitReady와 첫 BeginFrame은 끝까지
+// 기다린다. 다른 대기에는 상한이 그대로 걸린다.
+TEST(RenderLane_SlowStartIsNotAHang) {
+    constexpr uint32 LimitMs = 1;
+    for (uint32 round = 0; round < 2; ++round) {
+        SystemAllocator allocator;
+        RecordingDevice device(allocator);
+        SlowStart start{&device};
+        RenderLane lane(allocator, device);
+        CHECK(lane.WaitReady().Error() == ErrorCode::ShuttingDown);
+        RenderLaneConfig config;
+        config.mode = RenderLaneMode::Thread;
+        config.hangTimeoutMs = LimitMs;
+        config.pump = {&SlowStart::Pump, &start};
+        device.GateAcquire();
+        REQUIRE(lane.Start(config));
+
+        // 시작 작업이 붙들려 있으므로 표지는 상한에 걸린다.
+        auto marker = lane.PostMarker();
+        CHECK(marker && lane.WaitMarker(marker.Value()).Error() == ErrorCode::DependencyFailed);
+        CHECK(lane.Stats().hangReports == 1 && !lane.IsReady());
+
+        start.openAt = platform::MonotonicNanoseconds() + uint64{LimitMs} * 2 * 1000000u;
+        if (round == 0) {
+            CHECK(lane.WaitReady());
+        } else {
+            auto ticket = lane.BeginFrame();
+            CHECK(ticket);
+            if (ticket) {
+                lane.AbandonFrame(Move(ticket.Value()));
+            }
+        }
+
+        CHECK(lane.IsReady() && start.openAt == 0);
+        CHECK(lane.Stats().hangReports == 1);
+        // 종료 대기에도 1 ms 상한이 걸리므로 결과는 보지 않는다(실패해도 lane은 닫힌다).
+        (void)lane.Shutdown();
+    }
+}
+
+namespace {
+
 struct LostWaiter {
     RecordingDevice* device = nullptr;
     graphics::GpuFencePoint point;
