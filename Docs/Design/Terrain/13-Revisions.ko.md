@@ -408,3 +408,10 @@
   - c1: `TerrainPatchData`(바뀌지 않는 묶음, 내용에서 나온 id)와 `TerrainPatchDataSet`(마커 "TNPD", 버전 1). 소스를 Internal로 고르면 에셋의 해상도 그대로 담고, 저장과 복제는 쓰는 것만 싣는다.
   - c2: 병합이 내부 높이, weight, alpha를 읽는다. 없는 데이터는 읽지 못한 텍스처와 같다. 패치가 놓인 자리의 계산을 `TerrainTexturePatchPlacement`로 나눴다.
   - c3: `TerrainTexturePatchOps`의 Reinitialize Height, Reinitialize Weights, Snap To Terrain. 앞선 땅은 `ReadTerrainPatchBase`가 읽는다. Collapse의 병합을 `TerrainEditLayerMerge`로 빼서 함께 쓴다.
+- 개정 254(2026-12-25): 15.9절, TN15c 리뷰 반영(미빌드).
+  - Reinitialize Weights가 마지막 정규화까지 한 weight를 담아, 위에 edit layer가 있으면 땅이 바뀌었다. 정규화 앞의 값을 담는다(`TerrainMerge::MergeUnfinishedWeights`).
+  - 전에 담은 구멍이 땅에서 사라져도 다시 담을 때 남았다. 이미 구멍을 뚫는 패치에는 빈 구멍도 담는다.
+  - 데이터 id가 빈 Internal weight 패치를 받지 않는다. 데이터를 잃은 원소가 있어도 다른 원소를 지울 수 있다.
+  - 내부 데이터를 병합마다 float로 풀지 않는다(4096²이면 평면마다 64 MB였다).
+  - 높이의 반올림을 담기와 섞기의 짝으로 나눴다(`TerrainPatchHeightRounding`). 반 칸에 놓인 패치와 음수 scale.Z에서 한 칸이 달라졌다.
+  - 해상도를 줄였다는 Warning은 담은 뒤에만 남긴다. 담은 weight 패치가 없으면 패치 전체의 alpha를 그대로 둔다.
