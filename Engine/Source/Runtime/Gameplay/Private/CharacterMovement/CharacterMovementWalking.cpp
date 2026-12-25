@@ -35,14 +35,14 @@ constexpr double FloorNormalUpTolerance = 1.0e-5;
 // --- 걷기 ---
 
 void CharacterMovementComponent::PhysWalking(double deltaSeconds, int32 iterations) noexcept {
-    // UE PhysWalking(CMC — root motion·NavWalking 분기 제외).
+    // UE PhysWalking(CMC — NavWalking 분기 제외).
     if (deltaSeconds < MinTickTime) {
         return;
     }
 
     const auto canRun = [this]() noexcept {
         return !CharacterOwner().IsNull() &&
-               (HasController() || settings_.runPhysicsWithNoController);
+               (HasController() || settings_.runPhysicsWithNoController || hasRootMotion_);
     };
     if (!canRun()) {
         acceleration_ = Vec3d();
@@ -84,6 +84,7 @@ void CharacterMovementComponent::PhysWalking(double deltaSeconds, int32 iteratio
             CalcVelocity(timeTick, settings_.groundFriction, false, MaxBrakingDeceleration());
         }
 
+        ApplyRootMotionToVelocity();
         if (movementMode_ != startingMode || customMovementMode_ != startingCustomMode) {
             // 속도 계산 중 모드가 바뀌었으면 남은 시간을 새 모드로 돈다.
             StartNewPhysics(remaining + timeTick, iterations - 1);
@@ -193,7 +194,7 @@ void CharacterMovementComponent::PhysWalking(double deltaSeconds, int32 iteratio
         }
 
         // 위치 차로 속도를 다시 구한다(높이 보정은 빼고).
-        if (IsMovingOnGround() && !justTeleported_ && timeTick >= MinTickTime) {
+        if (IsMovingOnGround() && !justTeleported_ && !hasRootMotion_ && timeTick >= MinTickTime) {
             velocity_ = (UpdatedLocation() - oldLocation) * (1.0 / timeTick);
             MaintainHorizontalGroundVelocity();
         }
@@ -265,7 +266,7 @@ void CharacterMovementComponent::MoveAlongFloor(const Vec3d& velocity, double de
             // 오른 만큼을 속도에 넣지 않는다.
             justTeleported_ = true;
             const double stepUpTimeSlice = (1.0 - percentTimeApplied) * deltaSeconds;
-            if (stepUpTimeSlice >= KindaSmallNumber) {
+            if (!hasRootMotion_ && stepUpTimeSlice >= KindaSmallNumber) {
                 velocity_ = ProjectToGravityFloor((UpdatedLocation() - preStepUpLocation) *
                                                   (1.0 / stepUpTimeSlice));
             }
