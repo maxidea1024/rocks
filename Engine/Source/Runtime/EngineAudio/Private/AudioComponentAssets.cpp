@@ -333,6 +333,10 @@ template <class Value>
 void AudioComponent::DeliverAsset(const ComponentAssetReady& ready, Result<Value> value,
                                   void (AudioComponent::*apply)(const ComponentAssetReady&,
                                                                 Value) noexcept) noexcept {
+    if (engine_audio_detail::KeepsCurrentAudioAsset(ready, value)) {
+        return;
+    }
+
     if (!value) {
         engine_audio_detail::WarnAudioAssetFailed(ready, value.Error());
     }

@@ -4,13 +4,14 @@
 #include "../Private/Editors/InspectorAssetCombo.h"
 #include "../Private/InspectorBuilder.h"
 
+#include <Base/Compiler.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/AssetEditing/AssetEditing.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <UiFramework/Controls/Button.h>
-#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/StackPanel.h>
 
 #include <Base/InitializerList.h>
 
@@ -210,21 +211,21 @@ bool Names(const Array<InspectorAssetChoice>& choices,
     return true;
 }
 
-ui::HorizontalStack* MakeLine(Allocator& allocator, InspectorSource& source, StringView row,
-                              SharedPtr<ui::Element>& holder) noexcept {
+ui::StackPanel* MakeLine(Allocator& allocator, InspectorSource& source, StringView row,
+                         SharedPtr<ui::Element>& holder) noexcept {
     auto element = source.MakeValueElement(Describe(source, source.FindKey(row)), allocator);
     CHECK(element.IsOk());
     holder = element ? element.Value() : SharedPtr<ui::Element>{};
-    auto* line = ui::ElementCast<ui::HorizontalStack>(holder.Get());
+    auto* line = ui::ElementCast<ui::StackPanel>(holder.Get());
     return line != nullptr && line->ChildCount() > BrowseChild ? line : nullptr;
 }
 
-editor::InspectorAssetMenu* MenuOf(ui::HorizontalStack& line) noexcept {
+editor::InspectorAssetMenu* MenuOf(ui::StackPanel& line) noexcept {
     auto* combo = ui::ElementCast<editor::InspectorAssetCombo>(line.ChildAt(ComboChild));
     return combo != nullptr ? combo->Menu().Get() : nullptr;
 }
 
-ui::Button* ButtonOf(ui::HorizontalStack& line, usize child) noexcept {
+ui::Button* ButtonOf(ui::StackPanel& line, usize child) noexcept {
     return ui::ElementCast<ui::Button>(line.ChildAt(child));
 }
 
@@ -291,7 +292,7 @@ TEST(InspectorAssetObject_ValueCell) {
     REQUIRE(setup.ready);
 
     SharedPtr<ui::Element> cell;
-    ui::HorizontalStack* line = MakeLine(scene.allocator, source, TargetRow, cell);
+    ui::StackPanel* line = MakeLine(scene.allocator, source, TargetRow, cell);
     REQUIRE(line != nullptr);
     editor::InspectorAssetMenu* menu = MenuOf(*line);
     REQUIRE(menu != nullptr);
@@ -339,7 +340,7 @@ TEST(InspectorAssetObject_UseSelectedAndBrowse) {
     CHECK(target.BrowseToAsset().Error() == ErrorCode::NotFound);
 
     SharedPtr<ui::Element> cell;
-    ui::HorizontalStack* line = MakeLine(scene.allocator, source, TargetRow, cell);
+    ui::StackPanel* line = MakeLine(scene.allocator, source, TargetRow, cell);
     REQUIRE(line != nullptr && ButtonOf(*line, UseChild) != nullptr);
     Press(*ButtonOf(*line, UseChild));
     CHECK(scene.editing->History().NextUndoTitle() == StringView("Edit Target"));

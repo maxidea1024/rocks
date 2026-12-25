@@ -1,0 +1,161 @@
+#include "MaterialReferenceCell.h"
+
+#include <CurveAssets/ColorCurveAsset.generated.h>
+#include <CurveAssets/ColorCurveAsset.h>
+#include <CurveAtlas/ColorCurveAtlas.generated.h>
+#include <CurveAtlas/ColorCurveAtlas.h>
+#include <Inspector/InspectorAssetReferenceCell.h>
+#include <Inspector/InspectorValueEditors.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
+#include <Material/MaterialAggregate.generated.h>
+#include <Material/MaterialAggregate.h>
+#include <Material/MaterialBase.generated.h>
+#include <Material/MaterialBase.h>
+#include <Material/MaterialFunctionBase.generated.h>
+#include <Material/MaterialFunctionBase.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
+#include <Material/MaterialPreviewSettings.generated.h>
+#include <Material/MaterialPreviewSettings.h>
+#include <Material/ParameterCollection.generated.h>
+#include <Material/ParameterCollection.h>
+#include <Material/SubsurfaceProfile.generated.h>
+#include <Material/SubsurfaceProfile.h>
+#include <Material/ToonProfile.generated.h>
+#include <Material/ToonProfile.h>
+#include <MaterialSchema/MaterialAssetReference.generated.h>
+#include <MaterialSchema/MaterialAssetReference.h>
+#include <MaterialSchema/MaterialSchemaModule.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.generated.h>
+#include <MaterialSchema/Nodes/MaterialAttributes/LayerStackProperties.h>
+#include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.h>
+#include <Mesh/StaticMesh/StaticMesh.generated.h>
+#include <Mesh/StaticMesh/StaticMesh.h>
+#include <Meta/TypeSchema.h>
+#include <PhysicsAssets/PhysicalMaterial.generated.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
+#include <Texture/SparseVolumeTexture.generated.h>
+#include <Texture/SparseVolumeTexture.h>
+#include <Texture/Texture.generated.h>
+#include <Texture/Texture.h>
+#include <ToolElements/PropertyGrid/PropertyGridValueWidth.h>
+
+namespace rocks::editor {
+
+namespace {
+
+using material::MaterialAssetReference;
+using material::MaterialAssetReferenceField;
+using material::MaterialAssetReferenceRole;
+using material::MaterialNodeDefinition;
+
+// MaterialAssetReference의 멤버 도구 이름이다.
+constexpr StringView ReferenceAssetMember = "assetId";
+constexpr StringView ReferenceClassMember = "expectedClass";
+
+// 노드 정의가 역할로 선언하지 않는 참조 필드 하나다(머티리얼 에셋의 필드, 역할을 선언할 수 없는
+// 배열, 쿠킹 입력이 아닌 곡선).
+struct ReferenceField {
+    const TypeSchema& (*schema)() noexcept;
+    StringView field;
+    TypeId type;
+};
+
+// schema의 필드 name이 id인지다.
+bool IsField(const TypeSchema& schema, StringView name, const Guid& id) noexcept {
+    for (const FieldSchema& field : schema.fields) {
+        if (field.id == id) {
+            return StringView(field.name.Data(), field.name.Size()) == name;
+        }
+    }
+
+    return false;
+}
+
+Result<InspectorValueCell> MakeReferenceCell(const InspectorValueArgs& args) noexcept {
+    const FieldSchema* field = args.handle.Field();
+    const Optional<TypeId> type =
+        field != nullptr ? MaterialReferenceType(field->id) : Optional<TypeId>{};
+    return MakeAssetReferenceCell(args, {.assetMember = ReferenceAssetMember,
+                                         .classMember = ReferenceClassMember,
+                                         .allowedType = type ? type.Value() : TypeId{},
+                                         .readOnly = !type});
+}
+
+} // namespace
+
+TypeId MaterialReferenceRoleType(MaterialAssetReferenceRole role) noexcept {
+    switch (role) {
+    case MaterialAssetReferenceRole::Texture:
+        return GeneratedType<Texture>::Id();
+    case MaterialAssetReferenceRole::Function:
+        return GeneratedType<MaterialFunctionBase>::Id();
+    case MaterialAssetReferenceRole::Material:
+        return GeneratedType<Material>::Id();
+    case MaterialAssetReferenceRole::ColorCurve:
+        return GeneratedType<ColorCurveAsset>::Id();
+    case MaterialAssetReferenceRole::CurveAtlas:
+        return GeneratedType<ColorCurveAtlas>::Id();
+    case MaterialAssetReferenceRole::Collection:
+        return GeneratedType<ParameterCollection>::Id();
+    case MaterialAssetReferenceRole::Aggregate:
+        return GeneratedType<MaterialAggregate>::Id();
+    case MaterialAssetReferenceRole::SubsurfaceProfile:
+        return GeneratedType<SubsurfaceProfile>::Id();
+    case MaterialAssetReferenceRole::SparseVolumeTexture:
+        return GeneratedType<SparseVolumeTexture>::Id();
+    case MaterialAssetReferenceRole::ToonProfile:
+        return GeneratedType<ToonProfile>::Id();
+    }
+
+    return TypeId{};
+}
+
+Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept {
+    for (const Span<const MaterialNodeDefinition> group : material::BuiltinMaterialNodeGroups()) {
+        for (const MaterialNodeDefinition& definition : group) {
+            if (definition.propertiesSchema == nullptr) {
+                continue;
+            }
+
+            for (const MaterialAssetReferenceField& reference : definition.assetReferences) {
+                if (IsField(definition.propertiesSchema(), reference.field, field)) {
+                    return Optional<TypeId>(MaterialReferenceRoleType(reference.role));
+                }
+            }
+        }
+    }
+
+    const ReferenceField fields[] = {
+        {&GeneratedType<material::CurveAtlasRowParameterProperties>::Schema, "curve",
+         GeneratedType<ColorCurveAsset>::Id()},
+        {&GeneratedType<material::LayerStackProperties>::Schema, "availableLayers",
+         GeneratedType<MaterialFunctionBase>::Id()},
+        {&GeneratedType<material::LayerStackProperties>::Schema, "availableBlends",
+         GeneratedType<MaterialFunctionBase>::Id()},
+        {&GeneratedType<MaterialPreviewSettings>::Schema, "mesh", GeneratedType<StaticMesh>::Id()},
+        {&GeneratedType<Material>::Schema, "physicalMaterialMap",
+         GeneratedType<PhysicalMaterial>::Id()},
+        {&GeneratedType<Material>::Schema, "virtualizedGeometryOverride",
+         GeneratedType<MaterialBase>::Id()},
+        {&GeneratedType<MaterialInstance>::Schema, "virtualizedGeometryOverride",
+         GeneratedType<MaterialBase>::Id()},
+    };
+    for (const ReferenceField& entry : fields) {
+        if (IsField(entry.schema(), entry.field, field)) {
+            return Optional<TypeId>(entry.type);
+        }
+    }
+
+    return {};
+}
+
+Result<void> RegisterMaterialReferenceCell(InspectorValueEditors& editors) noexcept {
+    return editors.RegisterStruct(
+        GeneratedType<MaterialAssetReference>::Id(), MaterialReferenceCellOwner, &MakeReferenceCell,
+        {.showMembers = false, .valueWidth = ui::PropertyGridAssetValueWidth});
+}
+
+} // namespace rocks::editor

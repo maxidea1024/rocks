@@ -168,7 +168,10 @@ void MenuBuilder::AddWidget(const Text& label, const SharedPtr<Element>& widget)
         // 여백용 Frame은 바탕을 그리지 않는다(Frame 기본 brush는 흰 상자다).
         status_ = padded.Value()->SetStyleBrush(StyleBrush::None());
         if (status_) {
-            status_ = padded.Value()->SetPadding(style.labelPadding);
+            // 이름은 묶음 제목·이름 없는 위젯과 왼쪽을 맞춘다(항목 이름의 왼쪽 2는 아이콘 칸과의
+            // 틈이라 여기에는 없다).
+            status_ = padded.Value()->SetPadding(
+                {0.0f, style.labelPadding.y, style.labelPadding.z, style.labelPadding.w});
         }
 
         if (status_) {

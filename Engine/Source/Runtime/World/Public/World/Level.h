@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Object/InstancedStruct.h>
@@ -7,6 +8,7 @@
 #include <World/Actor.h>
 #include <World/LevelEntityLink.h>
 #include <World/LevelExpandedReference.h>
+#include <World/LevelFolder.h>
 #include <World/LevelScript.h>
 #include <World/WorldTypes.h>
 
@@ -21,6 +23,10 @@ struct LevelStripAccess;
 // Level 하나의 배치 기록 원소 수 한도다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 — Prefab
 // 3.8절 MaxPrefabPlacementsPerLevel과 같은 값). Level::placements_의 MaxElements와 같다.
 inline constexpr uint32 MaxLevelPlacements = 65536;
+
+// Level 하나의 Actor 폴더 수 한도다(Docs/Design/RocksStrata 46.3절). Level::folders_의
+// MaxElements와 같다.
+inline constexpr uint32 MaxLevelFolders = 65536;
 
 // World 안의 Actor 묶음이다. Level이 자기 Actor를 강한 GC 간선 목록으로 소유하고, World는 Level의
 // 루트만 보유한다(World -> Level -> Actor -> Component). World는 시작할 때 영구(persistent) Level을
@@ -53,7 +59,12 @@ class Level final : public Object {
 public:
     explicit Level(Allocator& allocator) noexcept
         : actors_(allocator), spawnedActors_(allocator), name_(allocator), placements_(allocator),
-          expandedReferences_(allocator), entityLinks_(allocator) {
+          expandedReferences_(allocator), entityLinks_(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+          ,
+          folders_(allocator)
+#endif
+    {
     }
 
     // 소속 Actor handle 목록이다. 게임 World는 순서를 정하지 않는다(파괴가 끝 원소와 바꿔 뗀다 —
@@ -100,6 +111,40 @@ public:
         return levelScript_.Handle();
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // --- Actor 폴더(Docs/Design/RocksStrata 46.3절 — UE ULevel ActorFolders). 편집기 정리용이고
+    // 쿠킹 본문·에디터 데이터 없는 빌드에는 없다. 이 함수들은 목록만 고친다 — 되돌리기 기록과 규칙
+    // (이름 겹침·고리·안의 것 옮기기)은 편집 명령(EditorBackend ActorFolders)이 한다 ---
+
+    // 폴더 목록 필드의 도구 이름이다.
+    static constexpr StringView FoldersFieldName = "folders";
+
+    // 만든 차례의 폴더 목록이다. Borrow 범위에서만 쓴다.
+    Span<const LevelFolder> Folders() const noexcept {
+        return folders_.View();
+    }
+
+    // id의 폴더다(없으면 null). O(n)이라 많이 찾을 때는 목록으로 색인을 만든다.
+    ROCKS_WORLD_API const LevelFolder* FindFolder(const Guid& id) const noexcept;
+
+    // 폴더를 끝에 더한다. 오류: id가 영이거나 label이 Actor::MaxLabelBytes를 넘으면
+    // InvalidArgument, 있는 id AlreadyExists, MaxLevelFolders 도달 CapacityExceeded, 할당 실패
+    // (모두 값은 그대로).
+    //
+    // 사용 예:
+    //   auto id = TryNewGuid();
+    //   if (id) { (void)level.AddFolder(id.Value(), "Lights", Guid{}); }
+    ROCKS_WORLD_API Result<void> AddFolder(const Guid& id, StringView label,
+                                           const Guid& parent) noexcept;
+
+    // 이름·부모를 바꾼다. 오류: 없는 id NotFound, 긴 label InvalidArgument, 할당 실패(값은 그대로).
+    ROCKS_WORLD_API Result<void> SetFolderLabel(const Guid& id, StringView label) noexcept;
+    ROCKS_WORLD_API Result<void> SetFolderParent(const Guid& id, const Guid& parent) noexcept;
+
+    // 폴더 하나를 뺀다(하위 폴더와 Actor는 건드리지 않는다). 오류: 없는 id NotFound.
+    ROCKS_WORLD_API Result<void> RemoveFolder(const Guid& id) noexcept;
+#endif
+
     bool IsPersistent() const noexcept {
         return persistent_;
     }
@@ -130,6 +175,10 @@ private:
     // Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절).
     friend struct detail::EntityRemapAccess;
 
+#if ROCKS_WITH_EDITOR_DATA
+    LevelFolder* FindMutableFolder(const Guid& id) noexcept;
+#endif
+
     ROCKS_NATIVE() World* world_ = nullptr;
     ROCKS_PROPERTY(ReadOnly, Required, Name = "actors", MaxElements = 1048576)
     ObjectRefArray<Actor> actors_;
@@ -155,6 +204,13 @@ private:
     // LD5).
     ROCKS_PROPERTY(ReadOnly, Name = "levelScript")
     ObjectRef<LevelScript> levelScript_;
+#if ROCKS_WITH_EDITOR_DATA
+    // Actor 폴더다(Folders — EditorOnly라 쿠킹 본문에 없다). Edit은 편집 명령이 쓰기 위해서다.
+    // MaxElements는 MaxLevelFolders와 같다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Name = "folders", MaxElements = 65536, Category = "Level",
+                   Help = "Folders that organize the actors of the level in the editor.")
+    Array<LevelFolder> folders_;
+#endif
     ROCKS_NATIVE() bool persistent_ = false;
     ROCKS_NATIVE() bool pendingDestroy_ = false;
 };

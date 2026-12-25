@@ -1,6 +1,7 @@
 #include "EditorFrameworkModule.h"
 
 #include "Home/HomeShell.h"
+#include "Console/ShellConsole.h"
 #include "Projects/RecentProjects.h"
 #include "Rendering/EditorHdrOutput.h"
 #include "Rendering/EditorLaneProcessor.h"
@@ -11,6 +12,7 @@
 #include "Rendering/ShellPreviewWorlds.h"
 #include "Shell/ShellAssetEditors.h"
 #include "Shell/ShellAssetKinds.h"
+#include "Shell/ShellAssetRefresh.h"
 #include "Shell/ShellAssetSource.h"
 #include "Shell/ShellAssets.h"
 #include "Shell/AutosaveRestoreWindow.h"
@@ -60,14 +62,20 @@
 #include "Shell/ShellTranslationNotices.h"
 #include "Shell/ShellTryout.h"
 #include "Shell/ShellUnbuiltLighting.h"
+#include "Shell/ShellUnsavedEdits.h"
+#include "Shell/ShellUnsavedEditsView.h"
+#include "Thumbnails/ShellThumbnails.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/MessageLog/MessageLogRegistry.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Rendering/ShellSceneRendering.h>
+#include <EditorFramework/Rendering/ShellTexturePreview.h>
 #include <EditorFramework/Shell/LevelViewportKeys.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
+#include <EditorFramework/Shell/ShellHostProfile.h>
 #include <EditorFramework/Shell/StartupProject.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
@@ -186,10 +194,10 @@ void RememberRecentProject(RecentProjects& recent, StringView descriptor) noexce
 
 // 주 창을 만들고 셸 루프를 돈다(렌더러·글꼴이 살아 있는 범위 — 16.3절).
 int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontText& font,
-                 ShellSceneRendering& scenes, ShellExtensions& extensions, AssetKindRegistry& kinds,
-                 MenuRegistry& menus, EditorCommands& commands,
-                 const ShellCommandSets& shellCommands, EditorNotifications& notifications,
-                 EditorWorldServices& worldServices) noexcept {
+                 ShellSceneRendering& scenes, ShellTexturePreview& textures,
+                 ShellExtensions& extensions, AssetKindRegistry& kinds, MenuRegistry& menus,
+                 EditorCommands& commands, const ShellCommandSets& shellCommands,
+                 EditorNotifications& notifications, EditorWorldServices& worldServices) noexcept {
     Allocator& allocator = *args.allocator;
     auto styles = MakeShellStyles(allocator);
     if (!styles) {
@@ -268,7 +276,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                  assets.Names(), notifications);
 
     // 구운 조명 유효성 판정이다(Docs/Design/Ignis 14.9.10절): 편집 World·Tryout보다 나중에, 에셋
-    // 세션보다 먼저 부순다. 에셋 원천이 시작하지 못해도 건다.
+    // 세션보다 먼저 부순다. 에셋 소스가 시작하지 못해도 건다.
     ShellLightingValidity lightingValidity(allocator);
     lightingValidity.Start(assets.Session());
 
@@ -379,8 +387,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellLightingPreferences lightingPreferences(
         allocator, args.settings, headless ? nullptr : &platform::PhysicalFileSystem());
     ShellLightingResults lightingResults(allocator, levels.Session(), assets.Session(), kinds);
-    ShellLightBake lightBake(allocator, {.modules = args.modules,
-                                         .types = &assets.Types(),
+    ShellHostProfile hostProfile(allocator, *args.modules, assets.Types(), assets.Session());
+    ShellLightBake lightBake(allocator, {.hostProfile = &hostProfile,
                                          .assets = &assets.Session(),
                                          .levels = &levels.Session(),
                                          .tryout = &tryout,
@@ -507,10 +515,50 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 부르지 않는다.
     // Output Log 패널 재료다(21.3절 — 호스트가 준 고리). 패널 내용 함수가 날 포인터로 쥐므로
     // 등록부·창 집합보다 먼저 만들어 나중에 부순다.
+    // 콘솔은 상태 표시줄 입력(창마다)과 Output Log 탭이 함께 쓴다(44.4.3 2). Tryout이 돌면 그
+    // 세션의 설정에 말한다. 사람 없는 실행은 사용자 이력 파일을 쓰지 않는다(STD36).
+    ShellConsole console(allocator, args.settings,
+                         ShellConsole::TryoutSettings::CreateLambda(
+                             [&tryout]() noexcept { return tryout.TryoutSettings(); }));
+    if (!headless) {
+        LoadConsoleHistory(allocator, console);
+    }
+
     ShellOutputLog outputLog{.sink = args.logSink,
                              .shaper = args.logSink ? SharedPtr<ui::TextShaper>(shaper.Value())
                                                     : SharedPtr<ui::TextShaper>(),
-                             .view = {}};
+                             .view = {},
+                             .console = &console};
+    // 저장하지 않은 에셋 변경을 viewport와 Tryout에 보인다(50장). 소스와 장면 연결이 선 뒤 켠다.
+    ShellUnsavedEditsView unsavedEditsView(assetEditing.Editing(), assetSource, sceneConnection);
+    ShellUnsavedEdits unsavedEdits(allocator, assets.Session().Packages(),
+                                   platform::PhysicalFileSystem(),
+                                   assets.Session().Layout().SavedDirectory(), unsavedEditsView);
+    // 적용해야 레벨에 보이는 편집 창(머티리얼)이 쓴다(MaterialEditor 12.4절).
+    ShellAppliedEdits appliedEdits(allocator, assetEditing.Editing(), unsavedEdits);
+    // 에셋 썸네일이다(52장). 만드는 일감이 미리보기 서비스를 쓰므로 그 뒤에 만들어 먼저 부순다.
+    // 패널과 선택기의 재료라 등록부보다 먼저 만든다.
+    ShellThumbnails thumbnails(allocator, {.index = assets.Session().Service().Index(),
+                                           .kinds = kinds,
+                                           .extensions = extensions,
+                                           .renderer = renderer,
+                                           .scenes = scenes,
+                                           .preview = {.worlds = &previewWorlds,
+                                                       .scenes = &scenes,
+                                                       .textures = &textures,
+                                                       .commands = &commands,
+                                                       .menus = &menus,
+                                                       .settings = args.settings},
+                                           .tryout = tryout,
+                                           .sceneConnection = sceneConnection,
+                                           .unsavedEdits = unsavedEdits,
+                                           .packages = assets.Session().Packages()});
+    thumbnails.Start(assets.Session().Layout().IntermediateDirectory());
+    levels.SetSavedHandler(ShellLevels::SavedHandler::CreateLambda(
+        [&thumbnails](AssetId level) noexcept { thumbnails.RefreshLevel(level); }));
+    ROCKS_ON_SCOPE_EXIT {
+        levels.SetSavedHandler({});
+    };
     // 에셋 브라우저 연결이다(29장 ST6b3d 세부 5, 20.10절 STD162). 패널 내용(Asset Browser 보기)이
     // 걸고 떼며 앞에 내기는 그 보기의 PanelContext::host(등록부)가 하므로 등록부보다 먼저 만들어
     // 나중에 부순다.
@@ -520,6 +568,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                                 .assets = &assets.Session(),
                                                 .types = &assets.Types(),
                                                 .kinds = &kinds,
+                                                .thumbnails = &thumbnails.Service(),
                                                 .shaper = shaper.Value(),
                                                 .lease = {}});
     levels.SetAssetBrowsing(&assetBrowsing);
@@ -563,7 +612,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .messageLogs = &messageLogs,
                                        .scenes = &scenes,
                                        .startupProject = &startup,
-                                       .levelKeys = &levelKeys});
+                                       .levelKeys = &levelKeys,
+                                       .thumbnails = &thumbnails.Service()});
     // 에셋 편집기 host다(33장 STD150·MaterialEditor 5.7절 — 여는 함수가 없는 종류의 대체 여는 쪽,
     // 등록 편집기 또는 기본 공장). 에셋 편집 세션 뒤에 만들어 먼저 부순다. 창 집합에는 주 창을 만든
     // 뒤 붙고 집합보다 먼저 뗀다.
@@ -572,10 +622,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                    commands.Bindings(), shaper.Value(), &assetBrowsing, headless,
                                    {.worlds = &previewWorlds,
                                     .scenes = &scenes,
+                                    .textures = &textures,
                                     .renderer = &renderer,
                                     .commands = &commands,
                                     .menus = &menus,
                                     .settings = args.settings});
+    assetEditors.SetThumbnails(&thumbnails.Service());
+    assetEditors.SetAssetEvents(&assets.Events());
+    assetEditors.SetHostProfile(&hostProfile);
+    assetEditors.SetAppliedEdits(&appliedEdits);
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);
@@ -825,6 +880,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         const ShellUnbuiltLighting* unbuiltLighting;
         const ShellSceneConnection* sceneConnection;
         const SourceCodeAccess* sourceCode;
+        const ShellUnsavedEdits* unsavedEdits;
+        const ShellThumbnails* thumbnails;
         const ShellExtensions* extensions;
     };
     BackgroundTargets backgroundTargets{.settings = &settingsSync,
@@ -838,6 +895,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                         .unbuiltLighting = &unbuiltLighting,
                                         .sceneConnection = &sceneConnection,
                                         .sourceCode = &sourceCode,
+                                        .unsavedEdits = &unsavedEdits,
+                                        .thumbnails = &thumbnails,
                                         .extensions = &extensions};
     BackgroundTargets* background = &backgroundTargets;
     ui::UiWindowSet windows(allocator, renderer, {}, icons,
@@ -849,6 +908,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     };
     // 사람 없는 실행은 패널 창·대화상자도 화면에 띄우지 않는다(16.6절).
     windows.SetWindowsHidden(headless);
+    // 끌기와 열린 메뉴를 보고 썸네일 만들기를 미룬다(52장 STD343).
+    thumbnails.SetWindows(&windows);
+    ROCKS_ON_SCOPE_EXIT {
+        thumbnails.SetWindows(nullptr);
+    };
     windows.SetFrameStats(args.frameStats);
     windows.SetFontText(&font);
     // 글자 거리장 정책은 ui.font.* 설정이다(Docs/Design/UiToolkit 49.2절 UO1b1 — 콘솔에서 바꾼 값이
@@ -904,6 +968,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 정한 수만큼 읽는다(Ignis 14.9.10절). 조명 굽기와 다시 구울 물체 세기도 프레임이
         // 잇는다(Ignis 14.16.7절).
         return progressPending || background->tryout->NeedsFrames() ||
+               background->unsavedEdits->HasPendingWork() ||
+               background->thumbnails->HasPendingWork() ||
                background->assetSource->HasPendingWork() ||
                background->lightingValidity->HasPendingWork() ||
                background->lightBake->IsBuilding() ||
@@ -922,6 +988,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 프레임 갱신 대상이다(포인터가 많아 delegate 안에 직접 담지 않는다 — 이 함수가 끝날 때까지
     // 산다).
     struct FrameTargets {
+        ShellAppliedEdits* appliedEdits;
+        ShellUnsavedEdits* unsavedEdits;
         ShellAssetSource* assetSource;
         ShellLightingValidity* lightingValidity;
         ShellLightBake* lightBake;
@@ -944,11 +1012,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellSparksCommands* sparksCommands;
         SourceCodeAccess* sourceCode;
         EditorWorldServices* worldServices;
+        ShellThumbnails* thumbnails;
         ShellExtensions* extensions;
         // 셸 프레임 번호다(로그 프레임 칸 — STD180 3, 1부터).
         uint64 shellFrame = 0;
     };
-    FrameTargets frameTargets{.assetSource = &assetSource,
+    FrameTargets frameTargets{.appliedEdits = &appliedEdits,
+                              .unsavedEdits = &unsavedEdits,
+                              .assetSource = &assetSource,
                               .lightingValidity = &lightingValidity,
                               .lightBake = &lightBake,
                               .unbuiltLighting = &unbuiltLighting,
@@ -970,6 +1041,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .sparksCommands = &sparksCommands,
                               .sourceCode = &sourceCode,
                               .worldServices = &worldServices,
+                              .thumbnails = &thumbnails,
                               .extensions = &extensions};
     FrameTargets* frame = &frameTargets;
     ShellAutosave* shellAutosave = autosave.Get();
@@ -977,6 +1049,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 로그 프레임 번호는 셸 것이다(STD180 3 — Tryout Engine은 알리지 않는다). 그 뒤 Tryout
         // 시작·RunFrame·끝이다(STD179·STD180 — 셸 프레임 경계).
         Log::SetFrame(++frame->shellFrame);
+        // 저장하지 않은 에셋 변경을 소스에 넘긴다(50.3절 — 같은 프레임의 소스 Tick이 쿠킹한다).
+        frame->appliedEdits->Tick();
+        frame->unsavedEdits->Tick();
         UpdateEditorHdrOutput(frame->windows->Renderer());
         // 소스 준비를 Tryout 프레임 앞에서 거둔다(39.3절 4 — Tryout Engine이 같은 프레임에 받는다).
         frame->assetSource->Tick();
@@ -985,12 +1060,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // viewport 에셋을 거둔다(37.13절 4 — 편집 World 컴포넌트의 로드 통지가 World 서비스·Tryout
         // 앞에서 돈다).
         frame->sceneConnection->PumpAssets();
+        const double seconds = static_cast<double>(platform::MonotonicTicks()) /
+                               static_cast<double>(platform::MonotonicTickFrequency());
+        // 썸네일은 이 프레임의 색인과 로드 상태로 읽고 만든다(52.4절).
+        frame->thumbnails->Tick(seconds);
         // 소스 감시와 지연 뒤 다시 쓰기다(34장 STD173 — 단조 초). 저장 compile은 Tryout보다 먼저
         // 돈다(끝난 compile의 반영·Play 대기 판정을 같은 프레임에 한다 — ScriptRuntime 35장
         // 32.98절 c-D2). 다시 빌드 창보다도 먼저다(창이 취소한 compile의 끝을 같은 프레임에 본다 —
         // b-D7).
-        const double seconds = static_cast<double>(platform::MonotonicTicks()) /
-                               static_cast<double>(platform::MonotonicTickFrequency());
         frame->sparks->Tick(seconds);
         frame->sparksSave->Tick(seconds);
         // Tryout이 없을 때도 붙은 디버거에 답한다.
@@ -1054,25 +1131,40 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 편집 World 시계는 hook 사이의 실제 시간만큼 흐른다(37.18절 STD278 — UE LEVELTICK_TimeOnly).
     // 다시 구울 물체는 유효성을 물은 바로 뒤에 센다(Ignis 14.16.7절).
     // 첫 hook은 0이고, 긴 멈춤 뒤의 큰 값은 World 게임 프레임 시간 최대가 view delta를 자른다.
-    ShellSceneRendering* sceneRendering = &scenes;
-    EditorLevelSession* levelSession = &levels.Session();
-    ShellLightingValidity* bakedLighting = &lightingValidity;
-    ShellUnbuiltLighting* unbuilt = &unbuiltLighting;
-    // 열린 에셋 미리보기 World도 같은 자리에서 갱신한다(48장 48.4절 2).
-    ShellPreviewWorlds* previews = &previewWorlds;
-    windows.SetPreDrawUpdate(
-        Delegate<void()>::CreateLambda([sceneRendering, levelSession, bakedLighting, unbuilt,
-                                        previews, lastFrame = uint64{0}]() mutable noexcept {
-            const uint64 now = platform::MonotonicNanoseconds();
-            const double frameSeconds =
-                lastFrame == 0 ? 0.0 : static_cast<double>(now - lastFrame) * NanosecondsToSeconds;
-            lastFrame = now;
-            levelSession->UpdateWorldFrame(frameSeconds);
-            bakedLighting->UpdateWorld(levelSession->GetWorld());
-            unbuilt->Update(bakedLighting->Provider());
-            previews->UpdateFrames(frameSeconds);
-            sceneRendering->Frame();
-        }));
+    // 갱신 대상이다(포인터가 많아 delegate 안에 직접 담지 않는다 — 이 함수가 끝날 때까지 산다).
+    struct PreDrawTargets {
+        ShellSceneRendering* sceneRendering;
+        EditorLevelSession* levelSession;
+        ShellLightingValidity* lightingValidity;
+        ShellUnbuiltLighting* unbuiltLighting;
+        // 열린 에셋 미리보기 World도 같은 자리에서 갱신한다(48장 48.4절 2).
+        ShellPreviewWorlds* previewWorlds;
+        // 텍스처 미리보기는 장면 프레임 다음이다(TextureEditor 7.2절).
+        ShellTexturePreview* texturePreview;
+        // 앞 hook의 시각이다(ns, 0 = 아직 없음).
+        uint64 lastFrame = 0;
+    };
+    PreDrawTargets preDrawTargets{.sceneRendering = &scenes,
+                                  .levelSession = &levels.Session(),
+                                  .lightingValidity = &lightingValidity,
+                                  .unbuiltLighting = &unbuiltLighting,
+                                  .previewWorlds = &previewWorlds,
+                                  .texturePreview = &textures};
+    PreDrawTargets* preDraw = &preDrawTargets;
+    windows.SetPreDrawUpdate(Delegate<void()>::CreateLambda([preDraw]() noexcept {
+        const uint64 now = platform::MonotonicNanoseconds();
+        const double frameSeconds =
+            preDraw->lastFrame == 0
+                ? 0.0
+                : static_cast<double>(now - preDraw->lastFrame) * NanosecondsToSeconds;
+        preDraw->lastFrame = now;
+        preDraw->levelSession->UpdateWorldFrame(frameSeconds);
+        preDraw->lightingValidity->UpdateWorld(preDraw->levelSession->GetWorld());
+        preDraw->unbuiltLighting->Update(preDraw->lightingValidity->Provider());
+        preDraw->previewWorlds->UpdateFrames(frameSeconds);
+        preDraw->sceneRendering->Frame();
+        preDraw->texturePreview->Frame();
+    }));
     ROCKS_ON_SCOPE_EXIT {
         progress.DetachWindows();
     };
@@ -1276,7 +1368,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                     {.resources = &resources,
                                      .progress = &progress,
                                      .panels = &panels,
-                                     .mainFrame = &shellCommands.MainFrame()});
+                                     .mainFrame = &shellCommands.MainFrame(),
+                                     .console = &console});
             !attached) {
             Log::Error(LogEditorFramework,
                        "The asset windows could not be attached ({Error}); assets without an "
@@ -1366,6 +1459,21 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // viewport 장면 재료는 소스 바로 뒤, 레벨이 열리기 전에 선다(37.13절 1 — 시작·복구 레벨은
     // 루프 안에서 열린다).
     sceneConnection.Start(assetSource, levels.Session());
+    // 저장·재임포트로 바뀐 에셋을 viewport가 새 판으로 바꾼다(49.6절).
+    ShellAssetRefresh assetRefresh(allocator, assets.Session().Service().Index(), assets.Events(),
+                                   ShellAssetRefresh::Refresh::CreateLambda(
+                                       [manager = sceneConnection.Manager(), edits = &unsavedEdits](
+                                           Span<const AssetId> changed) noexcept {
+                                           // 저장한 에셋은 편집본이 아니라 저장된 파일로 다시
+                                           // 읽는다(50.3절).
+                                           edits->ForgetSaved(changed);
+                                           return manager->RefreshAssets(changed);
+                                       }));
+    if (sceneConnection.IsRunning()) {
+        assetRefresh.Start();
+        unsavedEdits.Start();
+    }
+
     // 편집 World의 Sparks 프로그램은 Tryout과 같은 목록이다(32.128절 b-D1). viewport AssetManager가
     // 선 뒤이고 첫 레벨이 열리기 전이다(시작 레벨·자동 저장 복구는 프레임 루프). 알림 서비스가 붙은
     // 뒤라 프로그램 읽기 실패도 알림으로 보인다(51장 ea-D5). 레벨·prefab 사본의 임시
@@ -1476,7 +1584,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 코드)·에셋 찾아가기 대체·창 명령을 놓는다.
     ShellDrawers drawers(allocator, content.Value().drawers, panels, &assetBrowsing,
                          shaper.Value());
-    if (auto added = drawers.AddOutputLog(ShellOutputLogPanelId); !added) {
+    if (auto added = drawers.AddOutputLog(ShellOutputLogPanelId, &console); !added) {
         Log::Error(LogEditorFramework, "The Output Log drawer could not be added ({Error})",
                    ErrorCodeName(added.Error()));
         return ExitCode(ShellExit::WindowFailed);
@@ -1778,7 +1886,18 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
     // Thread lane의 Start는 OnLaneStart를 기다리지 않는다. lane 작업은 차례대로 돌므로 마커 하나를
     // 기다리면 시작 작업이 끝나 있다 — 처리기(UI·장면 렌더러)가 열리지 않았으면 지금 끝낸다(37.10절
     // 1 — 장면 없이 UI만으로 열지 않는다, 원인은 처리기가 Error로 남겼다).
-    const Result<void> flushed = renderer.Flush();
+    // 셰이더 캐시가 빈 첫 실행은 엔진 셰이더를 모두 컴파일하느라 lane 대기 진단 상한을 넘길 수
+    // 있다. 상한을 넘긴 대기는 실패로 보지 않고 시작 작업이 끝날 때까지 다시 기다린다(37.10절 1).
+    uint64 hangReports = lane.Stats().hangReports;
+    Result<void> flushed = renderer.Flush();
+    while (!flushed && lane.Stats().hangReports != hangReports) {
+        hangReports = lane.Stats().hangReports;
+        Log::Warning(LogEditorFramework,
+                     "The render lane is still starting (engine shaders may be compiling for the "
+                     "first time); waiting for it to finish");
+        flushed = renderer.Flush();
+    }
+
     EnterStartupStage(args, ShellStartupStage::FirstFrame);
     if (!flushed || !lane.IsReady()) {
         const ErrorCode error = !flushed ? flushed.Error() : lane.Failure();
@@ -1790,6 +1909,8 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
     // 셸 장면 렌더 서비스다(37장 STD201): 패널·레벨·Tryout(RunWindows 안)보다 먼저 만들어 나중에,
     // lane Shutdown 전에 부순다.
     ShellSceneRendering scenes(allocator, lane, device, processor.Scenes(), renderer);
+    // 텍스처 편집기의 그리기 서비스다(TextureEditor 7.2절).
+    ShellTexturePreview textures(allocator, scenes, processor.TexturePreview());
     // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다. 구성은 도구
     // 글꼴 묶음, backend 생성(ClientOnly)은 여기다(16.4절).
     if (!fonts_) {
@@ -1833,8 +1954,8 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
         return RunHome(args, renderer, font, notifications_);
     }
 
-    return RunWindows(args, renderer, font, scenes, extensions_, kinds_, menus_, commands_,
-                      shellCommands_, notifications_, worldServices_);
+    return RunWindows(args, renderer, font, scenes, textures, extensions_, kinds_, menus_,
+                      commands_, shellCommands_, notifications_, worldServices_);
 }
 
 EditorFrameworkModule::EditorFrameworkModule() noexcept

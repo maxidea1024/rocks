@@ -52,6 +52,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Actor::folderId_",
+      "id": "1f696f4580164e2cb434ac456c5703b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Actor::hidden_",
       "id": "2eae8dc99d4a4c359ae4014393f37850",
       "aliases": [],
@@ -1354,6 +1361,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Level::folders_",
+      "id": "e9166946e1ae4578890f1d49ec0091ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Level::levelScript_",
       "id": "52ec0e6f4e5d4ae68c7413806cd258c9",
       "aliases": [],
@@ -1454,6 +1468,27 @@
       "kind": "field",
       "name": "rocks::LevelExpandedReferenceStep::indexed",
       "id": "86e3679b6e5f4fcdb071de798bc88b7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelFolder::id",
+      "id": "fc94c37bdb9a431e82ef6c0ba7a69963",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelFolder::label",
+      "id": "a300f2e018e840deb0bf33515a29dd16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelFolder::parent",
+      "id": "3630cd6dda3044a3a87d0dc0ce647518",
       "aliases": [],
       "retired": false
     },
@@ -7901,6 +7936,13 @@
       "kind": "type",
       "name": "rocks::LevelExpandedReferenceStep",
       "id": "08857891135845f3ab5e013319fdcce9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelFolder",
+      "id": "c22e10b2bb8a407b862829eb9523ad3b",
       "aliases": [],
       "retired": false
     },

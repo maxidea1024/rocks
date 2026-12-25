@@ -2,8 +2,10 @@
 
 #include "../LevelEditorLog.h"
 #include "OutlinerView.h"
+#include "OutlinerVisibilityCell.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
@@ -56,13 +58,15 @@ Result<void> OutlinerRow::Initialize() noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
+    auto visibility = SharedPtr<OutlinerVisibilityCell>::TryMake(allocator_, allocator_, view_);
     auto expander = SharedPtr<ui::ExpanderArrow>::TryMake(allocator_, allocator_);
     auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     auto label = SharedPtr<ui::InlineEditableText>::TryMake(allocator_, allocator_, view_.Shaper(),
                                                             OutlinerView::ClipboardPlatform());
     auto worldLabel = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
+    auto current = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
     auto type = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
-    if (!expander || !icon || !label || !worldLabel || !type) {
+    if (!visibility || !expander || !icon || !label || !worldLabel || !current || !type) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -74,12 +78,21 @@ Result<void> OutlinerRow::Initialize() noexcept {
              Delegate<bool()>::CreateLambda([self]() noexcept { return self->IsOnlySelected(); }),
          .onVerifyTextChanged = Delegate<bool(StringView, Text&)>::CreateLambda(
              [self](StringView text, Text& error) noexcept {
-                 return self->view_.ValidateName(text, error);
+                 return self->view_.ValidateName(self->Key(), text, error);
              }),
          .onTextCommitted = Delegate<void(StringView, ui::TextCommitReason)>::CreateLambda(
              [self](StringView text, ui::TextCommitReason reason) noexcept {
                  self->view_.CommitRename(self->Key(), text, reason);
              })});
+    if (ready) {
+        ready = ui::SetTextToolTip(*visibility.Value(), allocator_, view_.Shaper(),
+                                   OutlinerVisibilityCellToolTipText);
+    }
+
+    if (ready) {
+        ready = TryAddChild(visibility.Value());
+    }
+
     if (ready) {
         ready = TryAddChild(expander.Value());
     }
@@ -97,6 +110,10 @@ Result<void> OutlinerRow::Initialize() noexcept {
     }
 
     if (ready) {
+        ready = TryAddChild(current.Value());
+    }
+
+    if (ready) {
         ready = TryAddChild(type.Value());
     }
 
@@ -104,6 +121,7 @@ Result<void> OutlinerRow::Initialize() noexcept {
         return ready;
     }
 
+    visibility_ = visibility.Value();
     expander_ = expander.Value();
     // 계층 선을 그린다(UE SSceneOutliner — SExpanderArrow ShouldDrawWires).
     expander_->SetDrawWires(true);
@@ -114,14 +132,48 @@ Result<void> OutlinerRow::Initialize() noexcept {
     // World 줄 이름은 툴팁을 받으므로 맞음 대상이다(누름은 처리하지 않아 행 선택으로 간다).
     worldLabel_ = worldLabel.Value();
     worldLabel_->SetVisibility(ui::Visibility::Collapsed);
+    // 현재 폴더 표시도 툴팁을 받는다(누름은 행 선택으로 간다).
+    current_ = current.Value();
+    current_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::AccentGreen));
+    current_->SetVisibility(ui::Visibility::Collapsed);
     type_ = type.Value();
-    type_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
-    type_->SetVisibility(ui::Visibility::HitTestInvisible);
+    type_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     // 열 칸은 넘치면 칸 경계에서 자른다(UE SMultiColumnTableRow 칸 OnDemand — 긴 이름이 Type 열을
     // 덮지 않게).
     label_->SetClipping(ui::ElementClipping::OnDemand);
     worldLabel_->SetClipping(ui::ElementClipping::OnDemand);
+    current_->SetClipping(ui::ElementClipping::OnDemand);
     type_->SetClipping(ui::ElementClipping::OnDemand);
+    // 긴 글은 "…"로 줄인다. 줄인 이름과 형식은 올리면 전체 글이 툴팁으로 보인다(World 줄의 전체
+    // 이름은 BindWorld가 다는 툴팁에 있다). 누름은 처리하지 않아 행 선택으로 간다.
+    auto marker = ui::MakeEllipsisMarker(allocator_, view_.Shaper(), ui::NormalFontSize);
+    if (!marker) {
+        return Result<void>::Failure(marker.Error());
+    }
+
+    ui::TextLabel* name = label_->Label();
+    ui::TextLabel* shortened[] = {name, worldLabel_.Get(), type_.Get()};
+    for (ui::TextLabel* text : shortened) {
+        text->SetEllipsisMarker(marker.Value());
+        text->SetOverflow(ui::TextOverflow::End);
+    }
+
+    // 이름 레이블은 편집 요소 안이라 맞음 대상이 아니다 — 편집 요소가 툴팁을 낸다. 이름을 고치는
+    // 동안에는 옛 이름을 띄우지 않는다.
+    const ui::InlineEditableText* editor = label_.Get();
+    ready = label_->SetToolTipFactory(ui::Element::ToolTipFactory::CreateLambda([editor,
+                                                                                 name]() noexcept {
+        return editor->IsInEditMode() ? Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound)
+                                      : name->MakeFullTextToolTip();
+    }));
+    if (ready) {
+        ready = type_->SetFullTextToolTip(true);
+    }
+
+    if (!ready) {
+        return ready;
+    }
+
     initialized_ = true;
     return Result<void>::Success();
 }
@@ -144,10 +196,13 @@ Result<void> OutlinerRow::Bind(ui::TableItem item) noexcept {
     item_ = item;
     bound_ = true;
     expander_->Bind(item);
+    visibility_->Bind(item.key);
     Result<void> bound = Result<void>::Success();
     if (world) {
         label_->SetVisibility(ui::Visibility::Collapsed);
         worldLabel_->SetVisibility(ui::Visibility::Visible);
+        isCurrent_ = false;
+        current_->SetVisibility(ui::Visibility::Collapsed);
         bound = icon_->SetStyleBrush(
             ui::StyleBrush::Svg(OutlinerWorldIcon, OutlinerIconSize, OutlinerIconColor));
         if (bound) {
@@ -164,9 +219,18 @@ Result<void> OutlinerRow::Bind(ui::TableItem item) noexcept {
         label_->SetVisibility(ui::Visibility::Visible);
         // Actor 행으로 다시 쓰이면 World 툴팁을 뗀다(41장 41.4절 2 — 빈 factory는 뗀다).
         bound = worldLabel_->SetToolTipFactory(ui::Element::ToolTipFactory{});
-        if (bound) {
+        const bool folder = entry.kind == OutlinerItemKind::Folder;
+        if (bound && folder) {
+            bound = icon_->SetStyleBrush(ui::StyleBrush::Svg(
+                item.expanded && item.hasChildren ? OutlinerFolderOpenIcon : OutlinerFolderIcon,
+                OutlinerIconSize, OutlinerFolderIconColor));
+        } else if (bound) {
             bound = icon_->SetStyleBrush(ui::StyleBrush::Svg(view_.ClassIcon(entry.typeId),
                                                              OutlinerIconSize, OutlinerIconColor));
+        }
+
+        if (bound) {
+            bound = BindCurrentMark(folder && view_.IsCurrentFolder(entry.folder));
         }
 
         if (bound && !label_->IsInEditMode()) {
@@ -174,7 +238,9 @@ Result<void> OutlinerRow::Bind(ui::TableItem item) noexcept {
         }
 
         if (bound) {
-            bound = ui::BindPlainLabel(*type_, view_.Shaper(), Text::FromValue(entry.type.View()),
+            bound = ui::BindPlainLabel(*type_, view_.Shaper(),
+                                       folder ? Text(OutlinerFolderTypeText)
+                                              : Text::FromValue(entry.type.View()),
                                        ui::NormalFontSize);
         }
     }
@@ -202,9 +268,45 @@ Result<void> OutlinerRow::BindWorld() noexcept {
                               Text::Format(OutlinerWorldToolTipText, {{"Level", level.Clone()}}));
 }
 
+Result<void> OutlinerRow::BindCurrentMark(bool current) noexcept {
+    isCurrent_ = current;
+    if (!current) {
+        current_->SetVisibility(ui::Visibility::Collapsed);
+        return Result<void>::Success();
+    }
+
+    current_->SetVisibility(ui::Visibility::Visible);
+    auto bound = ui::BindPlainLabel(*current_, view_.Shaper(), Text(OutlinerCurrentFolderText),
+                                    ui::NormalFontSize);
+    if (!bound) {
+        return bound;
+    }
+
+    return ui::SetTextToolTip(*current_, allocator_, view_.Shaper(),
+                              OutlinerCurrentFolderToolTipText);
+}
+
+void OutlinerRow::UpdateCurrentMark() noexcept {
+    const OutlinerModel& model = view_.Model();
+    const uint32 index = bound_ ? model.FindByKey(item_.key) : OutlinerNoItem;
+    const bool current = model.IsFolder(index) && view_.IsCurrentFolder(model.Item(index).folder);
+    if (current == isCurrent_) {
+        return;
+    }
+
+    if (auto bound = BindCurrentMark(current); !bound) {
+        Log::Warning(LogLevelEditor,
+                     "Outliner row {Key} could not show the current folder ({Error})", item_.key,
+                     ErrorCodeName(bound.Error()));
+    }
+
+    InvalidateLayout();
+}
+
 void OutlinerRow::SetSelected(bool selected) noexcept {
     if (selected_ != selected) {
         selected_ = selected;
+        UpdateVisibilityCell();
         InvalidatePaint();
     }
 }
@@ -226,6 +328,10 @@ ui::TextLabel* OutlinerRow::WorldLabel() const noexcept {
     return worldLabel_.Get();
 }
 
+ui::TextLabel* OutlinerRow::CurrentMark() const noexcept {
+    return current_.Get();
+}
+
 ui::TextLabel* OutlinerRow::Type() const noexcept {
     return type_.Get();
 }
@@ -234,8 +340,49 @@ ui::Frame* OutlinerRow::Icon() const noexcept {
     return icon_.Get();
 }
 
+OutlinerVisibilityCell* OutlinerRow::VisibilityCell() const noexcept {
+    return visibility_.Get();
+}
+
+void OutlinerRow::UpdateVisibilityCell() noexcept {
+    if (visibility_) {
+        visibility_->SetRowState(selected_, hoverCount_ != 0);
+    }
+}
+
 Vec2 OutlinerRow::ComputeDesiredSize(float) const noexcept {
     return {0, OutlinerRowHeight};
+}
+
+Result<void> OutlinerRow::ArrangeLabel(const ui::Geometry& geometry, float x,
+                                       float width) noexcept {
+    if (label_->GetVisibility() == ui::Visibility::Collapsed) {
+        return Result<void>::Success();
+    }
+
+    // 표시는 이름 바로 뒤에 두고, 자리가 좁으면 이름이 잘린다(그래도 넘치면 표시를 칸 끝에서
+    // 자른다). 편집하는 동안은 표시를 감추고 상자가 다 쓴다(46.6절).
+    float labelWidth = width;
+    if (isCurrent_) {
+        current_->SetVisibility(label_->IsInEditMode() ? ui::Visibility::Hidden
+                                                       : ui::Visibility::Visible);
+    }
+
+    if (isCurrent_ && !label_->IsInEditMode()) {
+        Vec2 mark = current_->GetDesiredSize();
+        const float room = math::Max(width - mark.x - OutlinerCellGap, 0.0f);
+        labelWidth = math::Min(label_->GetDesiredSize().x, room);
+        mark.x = math::Min(mark.x, math::Max(width - labelWidth - OutlinerCellGap, 0.0f));
+        auto placed =
+            PlaceOutlinerCell(*current_, geometry, x + labelWidth + OutlinerCellGap, mark);
+        if (!placed) {
+            return placed;
+        }
+    }
+
+    // 편집 상자가 행 높이를 다 쓴다(견본과 같다).
+    return label_->ArrangeIfNeeded(
+        geometry.MakeChild({labelWidth, geometry.size.y}, {1, 0, 0, 1, x, 0}, {}, {}));
 }
 
 Result<void> OutlinerRow::Arrange(const ui::Geometry& geometry) noexcept {
@@ -248,9 +395,16 @@ Result<void> OutlinerRow::Arrange(const ui::Geometry& geometry) noexcept {
     // 칸은 열 머리의 열 자리를 따른다(UE SMultiColumnTableRow).
     const ui::HeaderColumnLayout labelColumn = header->ColumnLayout(OutlinerLabelColumn);
     const ui::HeaderColumnLayout typeColumn = header->ColumnLayout(OutlinerTypeColumn);
+    // 눈 칸은 열 전체를 쓴다(누를 자리를 넓게 — 그림은 가운데 16).
+    const ui::HeaderColumnLayout eyeColumn = header->ColumnLayout(OutlinerVisibilityColumn);
+    auto arranged =
+        PlaceOutlinerCell(*visibility_, geometry, eyeColumn.x, {eyeColumn.width, geometry.size.y});
     float x = labelColumn.x + OutlinerCellGap;
     const Vec2 expanderSize = expander_->ComputeDesiredSize(1);
-    auto arranged = PlaceOutlinerCell(*expander_, geometry, x, {expanderSize.x, geometry.size.y});
+    if (arranged) {
+        arranged = PlaceOutlinerCell(*expander_, geometry, x, {expanderSize.x, geometry.size.y});
+    }
+
     x += expanderSize.x + OutlinerCellGap;
     if (arranged) {
         arranged = PlaceOutlinerCell(*icon_, geometry, x, OutlinerIconSize);
@@ -259,10 +413,8 @@ Result<void> OutlinerRow::Arrange(const ui::Geometry& geometry) noexcept {
     x += OutlinerIconSize.x + OutlinerIconGap;
     const float labelRight = labelColumn.x + labelColumn.width - OutlinerCellGap;
     const float labelWidth = labelRight > x ? labelRight - x : 0.0f;
-    if (arranged && label_->GetVisibility() != ui::Visibility::Collapsed) {
-        // 편집 상자가 행 높이를 다 쓴다(견본과 같다).
-        arranged = label_->ArrangeIfNeeded(
-            geometry.MakeChild({labelWidth, geometry.size.y}, {1, 0, 0, 1, x, 0}, {}, {}));
+    if (arranged) {
+        arranged = ArrangeLabel(geometry, x, labelWidth);
     }
 
     if (arranged) {
@@ -270,8 +422,7 @@ Result<void> OutlinerRow::Arrange(const ui::Geometry& geometry) noexcept {
                                      {labelWidth, worldLabel_->GetDesiredSize().y});
     }
 
-    type_->SetVisibility(typeColumn.visible ? ui::Visibility::HitTestInvisible
-                                            : ui::Visibility::Collapsed);
+    type_->SetVisibility(typeColumn.visible ? ui::Visibility::Visible : ui::Visibility::Collapsed);
     if (arranged && typeColumn.visible) {
         const float width = typeColumn.width - 2 * OutlinerCellGap;
         arranged = PlaceOutlinerCell(*type_, geometry, typeColumn.x + OutlinerCellGap,
@@ -309,12 +460,14 @@ void OutlinerRow::ApplyStyles(const ui::UiHostServices& host) noexcept {
 
 void OutlinerRow::OnMouseEnter(uint32) noexcept {
     if (++hoverCount_ == 1) {
+        UpdateVisibilityCell();
         InvalidatePaint();
     }
 }
 
 void OutlinerRow::OnMouseLeave(uint32) noexcept {
     if (hoverCount_ != 0 && --hoverCount_ == 0) {
+        UpdateVisibilityCell();
         InvalidatePaint();
     }
 }

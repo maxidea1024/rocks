@@ -43,18 +43,11 @@ bool Unbound(Scene& scene, uint32 lod) noexcept {
     });
 }
 
-// "Clothing" 줄의 콤보다. 머티리얼 에셋 콤보도 "None"을 보이므로 글이 아니라 줄로 찾는다.
+// "Clothing" 줄의 콤보다. 머티리얼 에셋 콤보도 "None"을 보이므로 글이 아니라 줄(이름과 콤보를 함께
+// 가진 가장 안쪽 요소)로 찾는다.
 ui::ComboButton* FindClothCombo(ui::Element* root) noexcept {
     if (root == nullptr) {
         return nullptr;
-    }
-
-    for (usize index = 0; index < root->ChildCount(); ++index) {
-        const ui::TextLabel* label = ui::ElementCast<ui::TextLabel>(root->ChildAt(index));
-        if (label != nullptr && ShowsAs(label->BoundText(), "Clothing")) {
-            return FindPart<ui::ComboButton>(root,
-                                             [](const ui::ComboButton&) noexcept { return true; });
-        }
     }
 
     for (usize index = 0; index < root->ChildCount(); ++index) {
@@ -63,7 +56,10 @@ ui::ComboButton* FindClothCombo(ui::Element* root) noexcept {
         }
     }
 
-    return nullptr;
+    return FindText(root, "Clothing") != nullptr
+               ? FindPart<ui::ComboButton>(root,
+                                           [](const ui::ComboButton&) noexcept { return true; })
+               : nullptr;
 }
 
 // 콤보가 text를 보이는지다.

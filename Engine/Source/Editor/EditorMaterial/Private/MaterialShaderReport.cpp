@@ -1,0 +1,175 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "MaterialShaderReport.h"
+
+#include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
+#include <ShaderCompiler/DevelopmentMaterialBundles.h>
+#include <ShaderCompiler/ShaderDiagnostics.h>
+#include <ShaderCore/ShaderLibrary.h>
+#include <ShaderCore/ShaderType.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 힙 없이 담는 글의 크기다(넘으면 allocator에서 늘린다).
+constexpr usize ShaderErrorInlineCapacity = 256;
+
+const material::MaterialSourceLocation*
+FindSourceLocation(Span<const material::MaterialSourceLocation> locations, uint32 line) noexcept {
+    for (const material::MaterialSourceLocation& location : locations) {
+        if (location.line == line) {
+            return &location;
+        }
+    }
+
+    return nullptr;
+}
+
+// 진단 하나의 노드와 글을 정한다(MES15·MES16).
+Result<void> DescribeShaderError(const shader::ShaderDiagnostic& diagnostic,
+                                 Span<const material::MaterialSourceLocation> locations,
+                                 StringBuilderBase& text, Guid& node) noexcept {
+    const StringView path = diagnostic.virtualPath.View();
+    const StringView message = diagnostic.message.View();
+    const material::MaterialSourceLocation* place =
+        path == shader::MaterialGeneratedIncludePath
+            ? FindSourceLocation(locations, diagnostic.line)
+            : nullptr;
+    if (place != nullptr) {
+        node = place->node;
+        return place->codeLine != 0 ? text.TryAppendFormat("line {}: {}", place->codeLine, message)
+                                    : text.TryAppend(message);
+    }
+
+    if (path.IsEmpty()) {
+        return text.TryAppend(message);
+    }
+
+    // 생성 원문의 줄 번호는 다른 노드를 고쳐도 바뀌어 같은 오류가 새 오류로 보인다(MES16).
+    return diagnostic.line != 0 && path != shader::MaterialGeneratedIncludePath
+               ? text.TryAppendFormat("{}({}): {}", path, diagnostic.line, message)
+               : text.TryAppendFormat("{}: {}", path, message);
+}
+
+// 정점 입력과 순열마다 되풀이되는 같은 오류는 하나만 남긴다.
+Result<void> AddShaderError(StringView text, Guid node, MaterialShaderReport& out) noexcept {
+    for (const MaterialErrorLine& seen : out.errors) {
+        if (seen.node == node && seen.message.View() == text) {
+            return Result<void>::Success();
+        }
+    }
+
+    MaterialErrorLine error(out.errors.GetAllocator());
+    error.node = node;
+    if (auto copied = error.message.TryAssign(text); !copied) {
+        return copied;
+    }
+
+    return out.errors.TryPushBack(Move(error));
+}
+
+Result<void> AddFailure(const shader::DevelopmentMaterialFailure& failure,
+                        Span<const material::MaterialSourceLocation> locations,
+                        MaterialShaderReport& out) noexcept {
+    StringBuilder<ShaderErrorInlineCapacity> text(out.errors.GetAllocator());
+    bool explained = false;
+    for (const shader::ShaderDiagnostic& diagnostic : failure.diagnostics) {
+        if (diagnostic.severity != shader::ShaderDiagnosticSeverity::Error) {
+            continue;
+        }
+
+        text.Clear();
+        Guid node{};
+        if (auto described = DescribeShaderError(diagnostic, locations, text, node); !described) {
+            return described;
+        }
+
+        if (auto added = AddShaderError(text.View(), node, out); !added) {
+            return added;
+        }
+
+        explained = true;
+    }
+
+    if (explained) {
+        return Result<void>::Success();
+    }
+
+    // 컴파일러 글이 없는 실패도 알린다(도구를 찾지 못함, 묶음 충돌).
+    if (auto written = text.TryAppendFormat(
+            "The material shaders could not be compiled ({}). See the Output Log",
+            shader::ShaderBundleDropReasonName(failure.reason));
+        !written) {
+        return written;
+    }
+
+    return AddShaderError(text.View(), Guid{}, out);
+}
+
+} // namespace
+
+Result<void> ReadMaterialShaderReport(const shader::DevelopmentMaterialBundleTable& table,
+                                      StringView source,
+                                      Span<const material::MaterialSourceLocation> locations,
+                                      MaterialShaderReport& out) noexcept {
+    // 실패를 먼저 읽는다. 그 사이 새 snapshot이 올라오면 세대가 모자라 Pending으로 남는다.
+    const shader::DevelopmentMaterialFailuresCurrent judged = table.Failures();
+    const shader::DevelopmentMaterialBundleCurrent current = table.Current();
+    if (!judged.failures || !current.snapshot) {
+        return Result<void>::Success();
+    }
+
+    bool known = false;
+    bool failed = false;
+    for (const SharedPtr<const shader::DevelopmentMaterialBundle>& bundle :
+         current.snapshot->Bundles()) {
+        if (!(bundle->source.View() == source)) {
+            continue;
+        }
+
+        known = true;
+        const shader::DevelopmentMaterialFailure* failure = judged.failures->Find(
+            bundle->formatId.View(), shader::MaterialShaderBundleId(bundle->shaderSetId));
+        // 켠 정점 입력이 없어 셰이더가 없는 것은 오류가 아니다.
+        if (failure == nullptr || failure->reason == shader::ShaderBundleDropReason::NoShaders) {
+            continue;
+        }
+
+        failed = true;
+        if (auto added = AddFailure(*failure, locations, out); !added) {
+            return added;
+        }
+    }
+
+    if (failed) {
+        out.verdict = MaterialShaderVerdict::Failed;
+    } else if (known && judged.generation >= current.generation) {
+        out.verdict = MaterialShaderVerdict::Compiled;
+    }
+
+    return Result<void>::Success();
+}
+
+bool SameMaterialErrorLines(Span<const MaterialErrorLine> left,
+                            Span<const MaterialErrorLine> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (!(left[index].node == right[index].node) ||
+            !(left[index].message.View() == right[index].message.View())) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace rocks::editor
+
+#endif // ROCKS_WITH_EDITOR_DATA

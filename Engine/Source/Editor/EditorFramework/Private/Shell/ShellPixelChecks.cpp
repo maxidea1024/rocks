@@ -17,6 +17,14 @@ uint32 ClampToExtent(float value, uint32 extent) noexcept {
     return value >= static_cast<float>(extent) ? extent : static_cast<uint32>(value);
 }
 
+bool IsNearColor(Color a, Color b, int32 tolerance) noexcept {
+    const auto near = [tolerance](uint8 x, uint8 y) noexcept {
+        const int32 difference = static_cast<int32>(x) - static_cast<int32>(y);
+        return difference <= tolerance && difference >= -tolerance;
+    };
+    return near(a.r, b.r) && near(a.g, b.g) && near(a.b, b.b);
+}
+
 } // namespace
 
 Color ShellImageView::At(uint32 x, uint32 y) const noexcept {
@@ -30,11 +38,23 @@ PixelRect ToPixelRect(const Box2<float>& bounds, uint32 width, uint32 height) no
 }
 
 bool SameShellColor(Color a, Color b) noexcept {
-    const auto near = [](uint8 x, uint8 y) noexcept {
-        const int32 difference = static_cast<int32>(x) - static_cast<int32>(y);
-        return difference <= ShellPixelTolerance && difference >= -ShellPixelTolerance;
-    };
-    return near(a.r, b.r) && near(a.g, b.g) && near(a.b, b.b);
+    return IsNearColor(a, b, ShellPixelTolerance);
+}
+
+uint32 CountChangedPixels(const ShellImageView& left, const ShellImageView& right,
+                          int32 tolerance) noexcept {
+    if (left.width != right.width || left.height != right.height) {
+        return right.width * right.height;
+    }
+
+    uint32 changed = 0;
+    for (uint32 y = 0; y < right.height; ++y) {
+        for (uint32 x = 0; x < right.width; ++x) {
+            changed += IsNearColor(left.At(x, y), right.At(x, y), tolerance) ? 0u : 1u;
+        }
+    }
+
+    return changed;
 }
 
 bool IsPaintedOver(const ShellImageView& image, const PixelRect& rect, Color background) noexcept {

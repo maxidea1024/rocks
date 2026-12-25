@@ -54,4 +54,13 @@ ROCKS_NODEGRAPH_API Result<void> AppendViolationDiagnostics(const GraphViolation
                                                             Guid asset,
                                                             GraphDiagnosticList& out) noexcept;
 
+// 두 진단이 같은 자리의 같은 글인지다. asset은 보지 않는다.
+ROCKS_NODEGRAPH_API bool SameGraphDiagnostic(const GraphDiagnostic& left,
+                                             const GraphDiagnostic& right) noexcept;
+
+// 두 목록이 같은 진단을 같은 순서로 담았는지다(SameGraphDiagnostic). 검증을 다시 한 뒤 화면의
+// 표지를 바꿀지 정할 때 쓴다(표지를 바꾸면 노드를 다시 만든다).
+ROCKS_NODEGRAPH_API bool SameGraphDiagnostics(const GraphDiagnosticList& left,
+                                              const GraphDiagnosticList& right) noexcept;
+
 } // namespace rocks::nodegraph

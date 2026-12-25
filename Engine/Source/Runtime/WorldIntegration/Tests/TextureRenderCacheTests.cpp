@@ -1,15 +1,8 @@
-#include <AssetRuntime/Tests/LoaderTestSupport.h>
-#include <RenderBase/Tests/RecordingDevice.h>
+#include "TextureRenderCacheRig.h"
 
-#include <AssetRuntime/AssetManager.h>
-#include <AssetRuntime/Package.generated.h>
-#include <AssetRuntime/Package.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
-#include <Core/Text/StringBuilder.h>
-#include <Meta/GeneratedType.h>
-#include <Object/ModuleRegistration.h>
-#include <Object/ObjectRegistry.h>
 #include <RenderBase/RenderLane.h>
 #include <TestSupport/Test.h>
 #include <Texture/Texture.generated.h>
@@ -21,313 +14,33 @@
 // 순서는 모두 시험이 정한다(Settle·lane 표지 대기 — 시간·프레임 수에 기대지 않는다).
 using namespace rocks;
 using namespace rocks::asset_test;
+using namespace rocks::texture_cache_test;
 using rocks::render::testing::RecordingDevice;
 
 namespace texture_render_cache_tests_file {
 
-// 시험 텍스처 크기·mip이다(2D RGBA8 4×4, mip 셋 — mip 0 스트리밍, mip 1·2 꼬리).
-constexpr uint32 Side = 4;
-constexpr uint32 MipCount = 3;
-constexpr uint32 ResidentTailMips = 2;
-constexpr uint32 Mip0Bytes = Side * Side * 4;
-// 꼬리: mip 1(2×2 = 16 byte) 오프셋 0, mip 2(1×1 = 4 byte) 오프셋 16(16 byte 정렬).
-constexpr uint32 TailBytes = 20;
-constexpr uint64 TailMip2Offset = 16;
-
-// 장면 텍스처 하나의 정의다.
-struct TextureNode {
-    uint64 id = 0;
-    TextureAvailability availability = TextureAvailability::GPU;
-    // 참이면 mip 0의 bulk ref를 비운다(변환의 CorruptEntry).
-    bool emptyMipBulk = false;
-    // 참이면 mip 0 byte 수를 1 늘린다(검사의 MipByteSize).
-    bool wrongByteSize = false;
-};
-
-// 쿠킹 텍스처 장면·로더·AssetManager·렌더 lane·캐시다. 파괴 순서: 캐시 Shutdown → AssetManager
-// Shutdown(늦은 callback이 캐시가 살아 있을 때 온다) → 캐시 → AssetManager → lane Shutdown.
-struct CacheRig {
-    CacheRig() noexcept
-        : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
-          files(allocator), paths(allocator), mip0(allocator), tail(allocator), io(allocator),
-          worker(allocator), device(allocator), lane(allocator, device) {
-        ready = RegisterTextureTypes(modules).IsOk() && names.Initialize().IsOk();
-        RegistryOptions options;
-        options.names = &names;
-        options.policy.packageNativeType = NativeTypeKey<Package>();
-        options.policy.rejectWorldOnly = true;
-        constexpr uint64 SourceContextHigh = 0x5452434143484553ull;
-        auto made = UniquePtr<ObjectRegistry>::TryMake(allocator, allocator, types,
-                                                       ContextId{SourceContextHigh, 1}, options);
-        if (made) {
-            source = Move(made.Value());
-        }
-
-        for (uint32 index = 0; index < Mip0Bytes; ++index) {
-            ready = ready && mip0.TryPushBack(static_cast<uint8>(index)).IsOk();
-        }
-
-        for (uint32 index = 0; index < TailBytes; ++index) {
-            ready = ready && tail.TryPushBack(static_cast<uint8>(0x80 + index)).IsOk();
-        }
-
-        // 장치 능력: 넉넉한 한도와 모든 형식 능력(업로드 검사가 통과하게).
-        constexpr uint32 LimitSide = 16384;
-        constexpr uint32 LimitLayers = 2048;
-        graphics::DeviceCaps& caps = device.MutableCaps();
-        caps.limits.textureSize2D = LimitSide;
-        caps.limits.textureSize3D = LimitSide;
-        caps.limits.textureSizeCube = LimitSide;
-        caps.limits.textureArrayLayers = LimitLayers;
-        caps.features.textureCubeArray = true;
-        device.SetPixelFormatCaps(
-            graphics::PixelFormatCaps::Sampled | graphics::PixelFormatCaps::Texture3D |
-            graphics::PixelFormatCaps::TextureCube | graphics::PixelFormatCaps::Filterable |
-            graphics::PixelFormatCaps::Mipmaps);
-        ready = ready && source.Get() != nullptr;
-    }
-
-    ~CacheRig() noexcept {
-        Close();
-        source.Reset();
-        CHECK(modules.Unregister());
-    }
-
-    // 텍스처 패키지 하나를 쿠킹 byte로 쓰고 매니페스트·IO에 더한다.
-    bool AddTexture(const TextureNode& node) noexcept {
-        ObjectRegistry& registry = *source;
-        const ObjectAccessContext access = registry.OwnerAccess();
-        auto package = NewPackage(registry, access, FixedId(node.id), PackageKind::Cooked);
-        if (!package) {
-            return false;
-        }
-
-        const ObjectHandle texture =
-            Make<Texture2D>(registry, GeneratedType<Texture2D>::Id(), package.Value().Handle(), "");
-        TestBulkSource bulk;
-        const BulkDataRef mipRef = bulk.Add(1, mip0.View());
-        const BulkDataRef tailRef = bulk.Add(2, tail.View());
-        const bool filled = WithBorrow<Texture2D>(registry, texture, [&](Texture2D& value) {
-            value.availability = node.availability;
-            TexturePlatformData& data = value.platformData;
-            data.dimension = TextureDimension::Texture2D;
-            data.pixelFormat =
-                static_cast<uint8>(graphics::PixelFormatNumber(graphics::PixelFormat::RGBA8Unorm));
-            data.sizeX = Side;
-            data.sizeY = Side;
-            data.sizeZ = 1;
-            data.numSlices = 1;
-            data.numMips = MipCount;
-            data.residentTailMips = ResidentTailMips;
-            data.tailBulk = tailRef;
-            data.swizzleA = TextureSwizzle::One;
-            const uint32 sides[MipCount] = {Side, Side / 2, Side / 4};
-            const uint64 offsets[MipCount] = {0, 0, TailMip2Offset};
-            for (uint32 level = 0; level < MipCount; ++level) {
-                TextureMipData mip;
-                mip.sizeX = sides[level];
-                mip.sizeY = sides[level];
-                mip.sizeZ = 1;
-                mip.byteSize = static_cast<uint64>(sides[level]) * sides[level] * 4;
-                mip.tailOffset = offsets[level];
-                if (level == 0) {
-                    mip.bulk = node.emptyMipBulk ? BulkDataRef{} : mipRef;
-                    mip.byteSize += node.wrongByteSize ? 1u : 0u;
-                }
-
-                if (!data.mips.TryPushBack(mip)) {
-                    return false;
-                }
-            }
-
-            return true;
-        });
-        if (!filled) {
-            return false;
-        }
-
-        PackageWriteOptions options = CookedOptions();
-        options.bulkSource = &bulk;
-        Array<uint8> file = Write(allocator, registry, package.Value().Handle(), options);
-        if (file.IsEmpty()) {
-            return false;
-        }
-
-        auto added = manifest.entries.TryEmplaceBack(allocator);
-        if (!added || !FillLoaderEntry(allocator, *added.Value(), file, node.id)) {
-            return false;
-        }
-
-        StringBuilder<128> path(allocator);
-        String copy(allocator);
-        if (!LoaderPackagePath(path, root, node.id, added.Value()->packageHash) ||
-            !copy.TryAssign(path.View()) || !paths.TryPushBack(Move(copy)) ||
-            !files.TryPushBack(Move(file))) {
-            return false;
-        }
-
-        return true;
-    }
-
-    // 매니페스트를 검증하고 AssetManager·lane·캐시를 시작한다(매니페스트는 AssetId 오름차순 —
-    // AddTexture를 id 오름차순으로 부른다).
-    bool Start() noexcept {
-        FillManifestHeader(manifest);
-        if (!ValidateCookedManifest(manifest, allocator)) {
-            return false;
-        }
-
-        for (usize index = 0; index < files.Size(); ++index) {
-            if (!io.Add(paths[index].View(), files[index].View())) {
-                return false;
-            }
-        }
-
-        constexpr uint64 ManagerContextHigh = 0x5452434d4752ull;
-        AssetManagerConfig config;
-        config.loader.allocator = &allocator;
-        config.loader.types = &types;
-        config.loader.manifest = &manifest;
-        config.loader.cookedRoot = root;
-        config.loader.runtimeProfile = "Windows";
-        config.loader.io = &io;
-        config.loader.worker = &worker;
-        config.registryContext = ContextId{ManagerContextHigh, 1};
-        config.registryOptions.names = &names;
-        auto made = UniquePtr<AssetManager>::TryMake(allocator, config);
-        if (!made) {
-            return false;
-        }
-
-        manager = Move(made.Value());
-        render::RenderLaneConfig laneConfig;
-        laneConfig.mode = render::RenderLaneMode::Inline;
-        laneConfig.hangTimeoutMs = 0;
-        if (!manager->Initialize() || !lane.Start(laneConfig)) {
-            return false;
-        }
-
-        laneStarted = true;
-        auto cacheMade =
-            UniquePtr<TextureRenderCache>::TryMake(allocator, allocator, *manager, lane, device);
-        if (!cacheMade) {
-            return false;
-        }
-
-        cache = Move(cacheMade.Value());
-        return true;
-    }
-
-    // 로더 IO·worker를 내보내며 Pump를 로더 단위가 없어질 때까지 되풀이한다(횟수 상한).
-    bool Settle() noexcept {
-        constexpr uint32 SettleRounds = 1000;
-        for (uint32 round = 0; round < SettleRounds; ++round) {
-            io.Complete();
-            worker.RunAll();
-            if (!manager->Pump()) {
-                return false;
-            }
-
-            AssetManagerSnapshot snapshot(allocator);
-            if (!manager->Describe(snapshot)) {
-                return false;
-            }
-
-            if (snapshot.loader.units.IsEmpty() && io.held.IsEmpty() && worker.pending.IsEmpty() &&
-                io.active == 0) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    // 상주 단위 수다(lease를 놓고 Settle하면 0이 된다).
-    usize ResidentUnits() noexcept {
-        AssetManagerSnapshot snapshot(allocator);
-        return manager->Describe(snapshot) ? snapshot.units.Size() : 0;
-    }
-
-    // 지금까지 게시한 lane 작업을 끝내고 통지를 캐시에 넘긴다. 캐시가 바꾼 항목 수다.
-    uint32 DeliverNotices() noexcept {
-        auto marker = lane.PostMarker();
-        if (!marker || !lane.WaitMarker(marker.Value())) {
-            return 0;
-        }
-
-        notices.Clear();
-        if (!lane.Notices().TakeAll(notices)) {
-            return 0;
-        }
-
-        return cache->HandleNotices(notices.View());
-    }
-
-    uint32 CountOps(RecordingDevice::Op op) const noexcept {
-        uint32 count = 0;
-        for (const RecordingDevice::Call& call : device.Calls()) {
-            count += call.op == op ? 1u : 0u;
-        }
-
-        return count;
-    }
-
-    TextureRenderInfo InfoOf(uint64 id) const noexcept {
-        TextureRenderInfo info;
-        info.state = static_cast<TextureRenderState>(0xff);
-        (void)cache->Find(FixedId(id), info);
-        return info;
-    }
-
-    // 파괴 순서(위 주석)대로 닫는다. 두 번째 호출은 무동작이다.
-    void Close() noexcept {
-        if (cache) {
-            cache->Shutdown();
-        }
-
-        if (manager) {
-            CHECK(manager->Shutdown());
-        }
-
-        cache.Reset();
-        manager.Reset();
-        if (laneStarted) {
-            laneStarted = false;
-            CHECK(lane.Shutdown());
-            CHECK(lane.Handles().Count() == 0 && device.PendingRetireCount() == 0);
-        }
-    }
-
-    SystemAllocator allocator;
-    TypeRegistry types;
-    ModuleRegistration modules;
-    NamePool names;
-    UniquePtr<ObjectRegistry> source;
-    CookedManifest manifest;
-    Array<Array<uint8>> files;
-    Array<String> paths;
-    Array<uint8> mip0;
-    Array<uint8> tail;
-    StringView root = "cooked";
-    TestPackageIo io;
-    TestLoaderWorker worker;
-    UniquePtr<AssetManager> manager;
-    RecordingDevice device;
-    render::RenderLane lane;
-    bool laneStarted = false;
-    UniquePtr<TextureRenderCache> cache;
-    Array<render::RenderNotice> notices{allocator};
-    bool ready = false;
-};
-
 constexpr uint64 TextureA = 11;
 constexpr uint64 TextureB = 12;
+
+// 새 판 텍스처다(알파 출력이 다르다).
+TextureNode ChangedNode(uint64 id) noexcept {
+    TextureNode node{id};
+    node.alpha = TextureSwizzle::Zero;
+    return node;
+}
+
+// TextureA 하나를 올려 Ready로 만든다.
+bool StartReady(TextureRenderCacheRig& rig) noexcept {
+    return rig.ready && rig.AddTexture({TextureA}) && rig.Start(true) &&
+           rig.cache->Acquire(FixedId(TextureA)).IsOk() && rig.RunFrame() &&
+           rig.InfoOf(TextureA).state == TextureRenderState::Ready;
+}
 
 // 양성: 로드 → Update(Uploading, handle 예약·장치 생성 한 번) → 통지(Ready), 표시 값. 같은 id 두
 // 번 Acquire는 사용자 둘·요청 하나, 첫 Release 뒤에도 Ready, 마지막 Release가 Retire 뒤 lease를
 // 놓는다(상주 단위 0).
 TEST(WorldIntegration_TextureRenderCacheUploadsAndReleases) {
-    CacheRig rig;
+    TextureRenderCacheRig rig;
     REQUIRE(rig.ready);
     REQUIRE(rig.AddTexture({TextureA}));
     REQUIRE(rig.Start());
@@ -375,7 +88,7 @@ TEST(WorldIntegration_TextureRenderCacheUploadsAndReleases) {
 // CPU Availability는 올리지 않는다: CpuPlaceholder·handle 없음·장치 생성 없음, 쿠킹 데이터는
 // lease로 읽을 수 있다(WithPlatformData).
 TEST(WorldIntegration_TextureRenderCacheCpuAvailability) {
-    CacheRig rig;
+    TextureRenderCacheRig rig;
     REQUIRE(rig.ready);
     TextureNode node{TextureA};
     node.availability = TextureAvailability::CPU;
@@ -412,7 +125,7 @@ TEST(WorldIntegration_TextureRenderCacheCpuAvailability) {
 // 변환·검사 실패: 빈 mip bulk ref는 Failed(CorruptData, handle 없음), mip byte 수 불일치는
 // Failed(MipByteSize — 예약한 handle을 그 자리에서 Retire)다. 장치 생성은 없다.
 TEST(WorldIntegration_TextureRenderCacheConversionFailures) {
-    CacheRig rig;
+    TextureRenderCacheRig rig;
     REQUIRE(rig.ready);
     TextureNode empty{TextureA};
     empty.emptyMipBulk = true;
@@ -447,7 +160,7 @@ TEST(WorldIntegration_TextureRenderCacheConversionFailures) {
 // 장치 생성 실패: ResourceFailed → Failed(오류, handle 있음 — 그리면 typed 대체), Release가
 // Retire한다.
 TEST(WorldIntegration_TextureRenderCacheDeviceFailure) {
-    CacheRig rig;
+    TextureRenderCacheRig rig;
     REQUIRE(rig.ready);
     REQUIRE(rig.AddTexture({TextureA}));
     rig.device.SetCreateTextureError(ErrorCode::OutOfMemory);
@@ -469,7 +182,7 @@ TEST(WorldIntegration_TextureRenderCacheDeviceFailure) {
 // 요청·로드 실패: null id InvalidArgument, 매니페스트에 없는 id는 RequestAsset 오류(항목 없음), IO
 // 실패는 준비 callback이 Failed로 적는다(lease·handle 없음, WithPlatformData NotReady).
 TEST(WorldIntegration_TextureRenderCacheLoadFailures) {
-    CacheRig rig;
+    TextureRenderCacheRig rig;
     REQUIRE(rig.ready);
     REQUIRE(rig.AddTexture({TextureA}));
     REQUIRE(rig.Start());
@@ -500,7 +213,7 @@ TEST(WorldIntegration_TextureRenderCacheLoadFailures) {
 // 뒤 다시 Acquire하면 옛 callback은 순번이 달라 무시되고 새 요청만 올린다. 다른 handle·종류의
 // 통지는 무시한다.
 TEST(WorldIntegration_TextureRenderCacheLateCallbacks) {
-    CacheRig rig;
+    TextureRenderCacheRig rig;
     REQUIRE(rig.ready);
     REQUIRE(rig.AddTexture({TextureA}));
     REQUIRE(rig.AddTexture({TextureB}));
@@ -534,7 +247,7 @@ TEST(WorldIntegration_TextureRenderCacheLateCallbacks) {
 // lease를 놓는다). 이후 Acquire ShuttingDown, Update 무동작, 두 번째 Shutdown 무동작이다. 놓은
 // 티켓의 늦은 통지는 AssetManager Shutdown이 전달해도 무동작이다.
 TEST(WorldIntegration_TextureRenderCacheShutdownOrder) {
-    CacheRig rig;
+    TextureRenderCacheRig rig;
     REQUIRE(rig.ready);
     REQUIRE(rig.AddTexture({TextureA}));
     REQUIRE(rig.AddTexture({TextureB}));
@@ -558,6 +271,233 @@ TEST(WorldIntegration_TextureRenderCacheShutdownOrder) {
     REQUIRE(rig.Settle());
     CHECK(rig.ResidentUnits() == 0);
     CHECK(rig.CountOps(RecordingDevice::Op::CreateTexture) == 1);
+}
+
+// 새 판: 저장하면 옆에서 준비하고 그동안 Find는 옛 판(refreshing)이다. lane 통지 뒤 PublishNext가
+// 바꾸면 새 handle·새 값이고, 옛 handle·lease는 ReleaseRetired까지 산다.
+TEST(WorldIntegration_TextureRenderCacheRefreshKeepsOldUntilPublished) {
+    TextureRenderCacheRig version;
+    REQUIRE(version.ready && version.AddTexture(ChangedNode(TextureA)));
+    TextureRenderCacheRig rig;
+    REQUIRE(StartReady(rig));
+    TextureRenderCache& cache = *rig.cache;
+    const TextureRenderInfo old = rig.InfoOf(TextureA);
+    CHECK(!old.refreshing && cache.NextCount() == 0);
+
+    REQUIRE(rig.Save(version, {TextureA}));
+    CHECK(cache.Update() == 0);
+    CHECK(cache.NextCount() == 1 && !cache.HasReadyNext());
+    CHECK(rig.InfoOf(TextureA).refreshing && rig.InfoOf(TextureA).handle == old.handle);
+    REQUIRE(rig.Settle());
+    CHECK(cache.Update() == 1);
+    // 올렸지만 장치 텍스처가 준비됐다는 통지 전이다.
+    Array<AssetId> changed(rig.allocator);
+    CHECK(!cache.HasReadyNext() && cache.PublishNext(changed) == 0 && changed.IsEmpty());
+    CHECK(rig.DeliverNotices() == 1);
+    CHECK(cache.HasReadyNext());
+    CHECK(rig.InfoOf(TextureA).handle == old.handle &&
+          rig.InfoOf(TextureA).state == TextureRenderState::Ready);
+
+    CHECK(cache.PublishNext(changed) == 1);
+    REQUIRE(changed.Size() == 1);
+    CHECK(changed[0] == FixedId(TextureA));
+    const TextureRenderInfo fresh = rig.InfoOf(TextureA);
+    CHECK(fresh.state == TextureRenderState::Ready && !fresh.refreshing);
+    CHECK(!(fresh.handle == old.handle) && !fresh.handle.IsNull());
+    CHECK(old.swizzle.alpha == graphics::SwizzleSource::One &&
+          fresh.swizzle.alpha == graphics::SwizzleSource::Zero);
+    CHECK(cache.NextCount() == 0 && cache.RetiredCount() == 1);
+    CHECK(cache.UsersOf(FixedId(TextureA)) == 1);
+
+    // 옛 handle과 옛 패키지는 놓을 때까지 산다.
+    REQUIRE(rig.lane.DrainRetires());
+    REQUIRE(rig.RunFrame());
+    CHECK(rig.lane.Handles().Count() == 2 && rig.ResidentUnits() == 2);
+    cache.ReleaseRetired(1);
+    CHECK(cache.RetiredCount() == 0);
+    REQUIRE(rig.lane.DrainRetires());
+    CHECK(rig.lane.Handles().Count() == 1 && rig.lane.Handles().Texture(fresh.handle));
+    REQUIRE(rig.RunFrame());
+    CHECK(rig.ResidentUnits() == 1);
+    // 판이 그대로면 다시 요청하지 않는다.
+    CHECK(cache.Update() == 0 && cache.NextCount() == 0);
+    REQUIRE(cache.Release(FixedId(TextureA)));
+}
+
+// 새 판의 실패(변환·검사·장치·로드)마다 옛 판이 그대로 보이고, 고쳐 다시 저장하면 새 판이 된다.
+// 로드에 실패한 에셋은 상주하지 않아 판 번호가 오르지 않는다 — 그래도 다시 시도한다.
+TEST(WorldIntegration_TextureRenderCacheRefreshFailureKeepsOld) {
+    enum class Failure : uint8 {
+        Conversion,
+        Check,
+        Device,
+        Load
+    };
+    for (const Failure failure :
+         {Failure::Conversion, Failure::Check, Failure::Device, Failure::Load}) {
+        TextureRenderCacheRig broken;
+        TextureNode node = ChangedNode(TextureA);
+        node.emptyMipBulk = failure == Failure::Conversion;
+        node.wrongByteSize = failure == Failure::Check;
+        REQUIRE(broken.ready && broken.AddTexture(node));
+        TextureRenderCacheRig repaired;
+        TextureNode good{TextureA};
+        good.alpha = TextureSwizzle::R;
+        REQUIRE(repaired.ready && repaired.AddTexture(good));
+        TextureRenderCacheRig rig;
+        REQUIRE(StartReady(rig));
+        TextureRenderCache& cache = *rig.cache;
+        const TextureRenderInfo old = rig.InfoOf(TextureA);
+        REQUIRE(rig.Save(broken, {TextureA}));
+        if (failure == Failure::Device) {
+            rig.device.SetCreateTextureError(ErrorCode::OutOfMemory);
+        } else if (failure == Failure::Load) {
+            TestPackageIo::File* file = rig.io.FindFile(broken.paths[0].View());
+            REQUIRE(file != nullptr);
+            file->completeError = ErrorCode::IoError;
+        }
+
+        CHECK(cache.Update() == 0 && cache.NextCount() == 1);
+        REQUIRE(rig.RunFrame());
+        (void)cache.Update();
+        CHECK(cache.NextCount() == 0 && !cache.HasReadyNext());
+        CHECK(rig.InfoOf(TextureA).handle == old.handle && !rig.InfoOf(TextureA).refreshing);
+        CHECK(rig.InfoOf(TextureA).state == TextureRenderState::Ready);
+        REQUIRE(rig.lane.DrainRetires());
+        CHECK(rig.lane.Handles().Count() == 1);
+        // 아무것도 저장하지 않으면 다시 시도하지 않는다.
+        REQUIRE(rig.RunFrame());
+        CHECK(cache.Update() == 0 && cache.NextCount() == 0);
+
+        rig.device.SetCreateTextureError(ErrorCode::None);
+        REQUIRE(rig.Save(repaired, {TextureA}));
+        CHECK(cache.Update() == 0 && cache.NextCount() == 1);
+        REQUIRE(rig.RunFrame());
+        Array<AssetId> changed(rig.allocator);
+        CHECK(cache.PublishNext(changed) == 1);
+        CHECK(rig.InfoOf(TextureA).swizzle.alpha == graphics::SwizzleSource::Red);
+        cache.ReleaseRetired(cache.RetiredCount());
+        REQUIRE(cache.Release(FixedId(TextureA)));
+    }
+}
+
+// 첫 로드가 실패한 항목은 고쳐 저장하면 살아난다(옛 판이 없으므로 놓을 handle도 없다).
+TEST(WorldIntegration_TextureRenderCacheRefreshRecoversFailed) {
+    TextureRenderCacheRig repaired;
+    REQUIRE(repaired.ready && repaired.AddTexture(ChangedNode(TextureA)));
+    TextureRenderCacheRig rig;
+    REQUIRE(rig.ready && rig.AddTexture({TextureA}) && rig.Start(true));
+    TextureRenderCache& cache = *rig.cache;
+    TestPackageIo::File* file = rig.io.FindFile(rig.paths[0].View());
+    REQUIRE(file != nullptr);
+    file->completeError = ErrorCode::IoError;
+    REQUIRE(cache.Acquire(FixedId(TextureA)));
+    REQUIRE(rig.RunFrame());
+    CHECK(rig.InfoOf(TextureA).state == TextureRenderState::Failed);
+    CHECK(cache.Update() == 0 && cache.NextCount() == 0);
+
+    REQUIRE(rig.Save(repaired, {TextureA}));
+    CHECK(cache.Update() == 0 && cache.NextCount() == 1);
+    REQUIRE(rig.RunFrame());
+    Array<AssetId> changed(rig.allocator);
+    CHECK(cache.PublishNext(changed) == 1);
+    CHECK(rig.InfoOf(TextureA).state == TextureRenderState::Ready &&
+          rig.InfoOf(TextureA).error == ErrorCode::None);
+    cache.ReleaseRetired(cache.RetiredCount());
+    REQUIRE(rig.lane.DrainRetires());
+    CHECK(rig.lane.Handles().Count() == 1);
+    REQUIRE(cache.Release(FixedId(TextureA)));
+}
+
+// 준비하는 동안 또 저장하면 준비하던 판을 버리고 마지막 판만 보인다. 첫 로드 중에 저장해도 끝에는
+// 새 판이다.
+TEST(WorldIntegration_TextureRenderCacheRefreshAgainWhilePreparing) {
+    TextureRenderCacheRig second;
+    REQUIRE(second.ready && second.AddTexture(ChangedNode(TextureA)));
+    TextureRenderCacheRig third;
+    TextureNode last{TextureA};
+    last.alpha = TextureSwizzle::R;
+    REQUIRE(third.ready && third.AddTexture(last));
+    TextureRenderCacheRig rig;
+    REQUIRE(StartReady(rig));
+    TextureRenderCache& cache = *rig.cache;
+    const TextureRenderInfo old = rig.InfoOf(TextureA);
+    REQUIRE(rig.Save(second, {TextureA}));
+    REQUIRE(rig.RunFrame());
+    REQUIRE(rig.RunFrame());
+    CHECK(cache.HasReadyNext());
+
+    REQUIRE(rig.Save(third, {TextureA}));
+    CHECK(cache.Update() == 0);
+    CHECK(cache.NextCount() == 1 && !cache.HasReadyNext());
+    CHECK(rig.InfoOf(TextureA).handle == old.handle);
+    REQUIRE(rig.lane.DrainRetires());
+    CHECK(rig.lane.Handles().Count() == 1);
+    REQUIRE(rig.RunFrame());
+    Array<AssetId> changed(rig.allocator);
+    CHECK(cache.PublishNext(changed) == 1);
+    CHECK(rig.InfoOf(TextureA).swizzle.alpha == graphics::SwizzleSource::Red);
+    CHECK(cache.RetiredCount() == 1);
+    cache.ReleaseRetired(1);
+    REQUIRE(cache.Release(FixedId(TextureA)));
+
+    // 첫 로드 중에 저장한다.
+    TextureRenderCacheRig loading;
+    REQUIRE(loading.ready && loading.AddTexture({TextureA}) && loading.Start(true));
+    REQUIRE(loading.cache->Acquire(FixedId(TextureA)));
+    // 옛 내용을 읽었지만 아직 올리지 않았다.
+    REQUIRE(loading.Settle());
+    CHECK(loading.InfoOf(TextureA).state == TextureRenderState::Loading);
+    REQUIRE(loading.AddFiles(second));
+    const AssetId saved[] = {FixedId(TextureA)};
+    REQUIRE(loading.manager->RefreshAssets(saved));
+    uint32 published = 0;
+    for (uint32 frame = 0; frame < 4; ++frame) {
+        REQUIRE(loading.RunFrame());
+        changed.Clear();
+        published += loading.cache->PublishNext(changed);
+    }
+
+    CHECK(published == 1);
+    CHECK(loading.InfoOf(TextureA).state == TextureRenderState::Ready);
+    CHECK(loading.InfoOf(TextureA).swizzle.alpha == graphics::SwizzleSource::Zero);
+    CHECK(loading.cache->NextCount() == 0);
+    loading.cache->ReleaseRetired(loading.cache->RetiredCount());
+    REQUIRE(loading.lane.DrainRetires());
+    CHECK(loading.lane.Handles().Count() == 1);
+}
+
+// 새 판을 준비하는 동안의 Release와 Shutdown은 두 판의 handle과 lease를 모두 놓는다. 늦게 온 준비
+// callback은 무동작이다.
+TEST(WorldIntegration_TextureRenderCacheRefreshReleaseWhilePreparing) {
+    TextureRenderCacheRig version;
+    REQUIRE(version.ready && version.AddTexture(ChangedNode(TextureA)));
+    for (const bool shutdown : {false, true}) {
+        for (const bool uploaded : {false, true}) {
+            TextureRenderCacheRig rig;
+            REQUIRE(StartReady(rig));
+            TextureRenderCache& cache = *rig.cache;
+            REQUIRE(rig.Save(version, {TextureA}));
+            CHECK(cache.Update() == 0 && cache.NextCount() == 1);
+            if (uploaded) {
+                REQUIRE(rig.Settle());
+                CHECK(cache.Update() == 1);
+            }
+
+            if (shutdown) {
+                cache.Shutdown();
+            } else {
+                REQUIRE(cache.Release(FixedId(TextureA)));
+            }
+
+            CHECK(cache.Count() == 0 && cache.NextCount() == 0);
+            REQUIRE(rig.lane.DrainRetires());
+            CHECK(rig.lane.Handles().Count() == 0);
+            REQUIRE(rig.Settle());
+            REQUIRE(rig.Settle());
+            CHECK(rig.ResidentUnits() == 0);
+        }
+    }
 }
 
 } // namespace texture_render_cache_tests_file

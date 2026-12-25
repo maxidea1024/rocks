@@ -47,6 +47,75 @@ public:
     bool typed = false;
 };
 
+// client가 알린 항목의 보유 수를 (AssetId, cookKey)마다 센다(머티리얼 묶음 구독자와 같은 셈).
+class ManagerHoldListener final : public EditorAssetSourceListener {
+public:
+    static constexpr usize MaxHolds = 32;
+
+    struct Hold {
+        AssetId asset{};
+        ContentHash cookKey{};
+        int32 count = 0;
+    };
+
+    void OnPrepared(const CookArtifactRequest&) noexcept override {
+    }
+
+    void OnEntriesChanged(const EditorAssetSourceClient&,
+                          Span<const CookedManifestEntry* const> removed,
+                          Span<const CookedManifestEntry* const> added) noexcept override {
+        for (const CookedManifestEntry* entry : removed) {
+            Change(*entry, -1);
+        }
+
+        for (const CookedManifestEntry* entry : added) {
+            Change(*entry, 1);
+        }
+    }
+
+    int32 CountOf(uint64 id, const ContentHash& cookKey) const noexcept {
+        for (const Hold& hold : holds) {
+            if (hold.asset == FixedId(id) && hold.cookKey == cookKey) {
+                return hold.count;
+            }
+        }
+
+        return 0;
+    }
+
+    // 모두 놓였고 놓은 적보다 많이 뺀 항목이 없는가다.
+    bool IsBalanced() const noexcept {
+        for (const Hold& hold : holds) {
+            if (hold.count != 0) {
+                return false;
+            }
+        }
+
+        return !failed;
+    }
+
+    Hold holds[MaxHolds];
+    bool failed = false;
+
+private:
+    void Change(const CookedManifestEntry& entry, int32 by) noexcept {
+        for (Hold& hold : holds) {
+            if (hold.asset.IsNull()) {
+                hold.asset = entry.asset;
+                hold.cookKey = entry.cookKey;
+            }
+
+            if (hold.asset == entry.asset && hold.cookKey == entry.cookKey) {
+                hold.count += by;
+                failed = failed || hold.count < 0;
+                return;
+            }
+        }
+
+        failed = true;
+    }
+};
+
 // 원천·client·AssetManager 한 벌이다(AssetManager가 먼저 사라진다 — client를 빌린다).
 struct ManagerSourceRig {
     explicit ManagerSourceRig(SourceScene& owner) noexcept
@@ -150,6 +219,27 @@ struct ManagerSourceRig {
         }
 
         return !IsLoaded(id);
+    }
+
+    // 지난 판이 모두 내려갈 때까지 Pump한다(놓은 간선은 Pump마다 한 층씩 반영된다).
+    bool DrainSuperseded() noexcept {
+        for (uint32 round = 0; round < DriveRounds; ++round) {
+            const AssetManagerSnapshot snapshot = Snapshot();
+            uint32 superseded = 0;
+            for (const AssetManagerUnitInfo& unit : snapshot.units) {
+                superseded += unit.supersededCount;
+            }
+
+            if (superseded == 0) {
+                return true;
+            }
+
+            if (!manager->Pump()) {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     bool IsLoaded(uint64 id) noexcept {
@@ -302,6 +392,114 @@ TEST(EditorAssetSource_ManagerHeldBaseWarns) {
     REQUIRE(rig.LoadAndUnload(VillainId));
     CHECK(!(rig.Entry(BaseId)->cookKey == oldKey));
     CHECK(logs.Count(LogLevel::Warning, HeldWarningText) == 1);
+}
+
+// RefreshAssets(AS 22.9절): 디스크에서 바뀐 Base를 바꾸면 그것을 쓰는 Villain까지 다음 요청이 새
+// 판을 받고(Held Warning 없음) 옛 lease는 그대로다. 요청 준비(Tick)와 LoadBlocking 두 길을 모두
+// 본다.
+TEST(EditorAssetSource_ManagerRefreshLoadsSavedVersion) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SourceLogs logs;
+    SourceScene scene(env, "source-manager-refresh");
+    REQUIRE(scene.ready);
+    ManagerSourceRig rig(scene);
+    REQUIRE(rig.Open(scene.Config()));
+    const AssetId base[] = {FixedId(BaseId)};
+    auto first = rig.manager->LoadBlocking(ManagerRequestOf(VillainId), "EditorSource.First");
+    REQUIRE(first);
+    REQUIRE(rig.StateOf(BaseId) == AssetEntryReplaceState::Held);
+    const ContentHash firstKey = rig.Entry(BaseId)->cookKey;
+
+    REQUIRE(ChangeManagerBase(scene, "2"));
+    logs.Clear();
+    REQUIRE(rig.manager->RefreshAssets(base));
+    REQUIRE(rig.manager->Pump());
+    CHECK(rig.manager->PendingRefreshes() == 0);
+    CHECK(rig.manager->AssetRevision(FixedId(BaseId)) == 1);
+    CHECK(rig.manager->AssetRevision(FixedId(VillainId)) == 1);
+    CHECK(!rig.IsLoaded(VillainId) && !rig.IsLoaded(BaseId));
+    ManagerReady second(env.allocator);
+    {
+        LoadTicket ticket = rig.Request(VillainId, second);
+        REQUIRE(ticket.IsValid());
+        REQUIRE(rig.Drive(second, true));
+    }
+
+    REQUIRE(second.error == ErrorCode::None && second.leases.Size() == 1);
+    const ContentHash secondKey = rig.Entry(BaseId)->cookKey;
+    CHECK(!(secondKey == firstKey));
+    CHECK(second.leases[0].Object() != first.Value().Object());
+
+    REQUIRE(ChangeManagerBase(scene, "3"));
+    REQUIRE(rig.manager->RefreshAssets(base));
+    REQUIRE(rig.manager->Pump());
+    auto third = rig.manager->LoadBlocking(ManagerRequestOf(VillainId), "EditorSource.Third");
+    REQUIRE(third);
+    CHECK(!(rig.Entry(BaseId)->cookKey == secondKey));
+    CHECK(rig.manager->AssetRevision(FixedId(BaseId)) == 2);
+    CHECK(first.Value().IsValid() && second.leases[0].IsValid());
+    CHECK(third.Value().Object() != second.leases[0].Object());
+    CHECK(logs.Count(LogLevel::Warning, HeldWarningText) == 0);
+
+    // 옛 판을 모두 놓아도 지금 판은 남는다.
+    first.Value() = AssetLease();
+    second.leases.Clear();
+    REQUIRE(rig.manager->Pump());
+    CHECK(rig.DrainSuperseded());
+    CHECK(rig.IsLoaded(VillainId) && rig.IsLoaded(BaseId));
+}
+
+// 지난 판이 상주하는 동안 listener는 그 항목을 계속 보유로 센다(셰이더 묶음 구독자가 아직 그리는 옛
+// 머티리얼의 묶음을 놓지 않는다). 지난 판이 내려가면 놓고, 새 판만 남는다. client 파괴 뒤에는 남은
+// 보유가 없다(상주한 지난 판이 있어도).
+TEST(EditorAssetSource_ManagerRefreshHoldsOldEntries) {
+    ManagerHoldListener holds;
+    {
+        AssetEnv env;
+        REQUIRE(env.Ready());
+        SourceScene scene(env, "source-manager-refresh-holds");
+        REQUIRE(scene.ready);
+        ManagerSourceRig rig(scene);
+        rig.listener = &holds;
+        REQUIRE(rig.Open(scene.Config()));
+        const AssetId base[] = {FixedId(BaseId)};
+        auto first = rig.manager->LoadBlocking(ManagerRequestOf(BaseId), "EditorSource.HoldFirst");
+        REQUIRE(first);
+        const ContentHash firstKey = rig.Entry(BaseId)->cookKey;
+        CHECK(holds.CountOf(BaseId, firstKey) == 1);
+
+        // 내용이 그대로면 지난 판과 지금 판의 키가 같다.
+        REQUIRE(rig.manager->RefreshAssets(base));
+        REQUIRE(rig.manager->Pump());
+        CHECK(holds.CountOf(BaseId, firstKey) == 2);
+        auto same = rig.manager->LoadBlocking(ManagerRequestOf(BaseId), "EditorSource.HoldSame");
+        REQUIRE(same);
+        CHECK(holds.CountOf(BaseId, firstKey) == 2);
+
+        REQUIRE(ChangeManagerBase(scene, "2"));
+        REQUIRE(rig.manager->RefreshAssets(base));
+        REQUIRE(rig.manager->Pump());
+        CHECK(holds.CountOf(BaseId, firstKey) == 3);
+        auto second = rig.manager->LoadBlocking(ManagerRequestOf(BaseId), "EditorSource.HoldNew");
+        REQUIRE(second);
+        const ContentHash secondKey = rig.Entry(BaseId)->cookKey;
+        REQUIRE(!(secondKey == firstKey));
+        CHECK(holds.CountOf(BaseId, firstKey) == 2 && holds.CountOf(BaseId, secondKey) == 1);
+
+        first.Value() = AssetLease();
+        REQUIRE(rig.manager->Pump());
+        CHECK(holds.CountOf(BaseId, firstKey) == 1);
+        same.Value() = AssetLease();
+        REQUIRE(rig.manager->Pump());
+        CHECK(holds.CountOf(BaseId, firstKey) == 0 && holds.CountOf(BaseId, secondKey) == 1);
+
+        REQUIRE(rig.manager->RefreshAssets(base));
+        REQUIRE(rig.manager->Pump());
+        CHECK(holds.CountOf(BaseId, secondKey) == 2);
+    }
+
+    CHECK(holds.IsBalanced());
 }
 
 // 경로 재사용: Old가 Held면(Pair lease) New는 Busy DuplicatePath다. 놓은 뒤에는 Old와 그것을

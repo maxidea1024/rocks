@@ -82,6 +82,10 @@ bool ShellAssetSource::IsRunning() const noexcept {
     return host_.IsRunning();
 }
 
+EditorAssetSource* ShellAssetSource::Source() noexcept {
+    return host_.Source();
+}
+
 void ShellAssetSource::NotifyStartFailed(ErrorCode error) noexcept {
     ui::NotificationInfo info(allocator_);
     info.text = Text(AssetSourceStartFailedText);

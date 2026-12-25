@@ -24,7 +24,8 @@ public sealed class EditorFramework : EngineModuleRules
     // STD190 and STD191). It is outside the host closure, so it starts on request when the host loads this module, before the shader registry freezes.
     // DesktopDialogs and Progress: the import file dialog and the import progress that the Asset Browser and the asset windows share name the
     // dialog filters and the progress task handles in public headers (Docs/Design/MeshEditor section 10.13).
-    protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements", "Localization", "UiCore", "ObjectRuntime", "UiFramework", "EditorBackend", "Renderer", "DesktopDialogs", "Progress"];
+    // Task: asset thumbnail jobs hand slow work to the thumbnail worker (section 52.4 item 7).
+    protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements", "Localization", "UiCore", "ObjectRuntime", "UiFramework", "EditorBackend", "Renderer", "DesktopDialogs", "Progress", "Task"];
 
     // ProductAssetHooks and AssetRuntime (with the public EditorBackend): the shell opens the asset type session, product type hooks and the editor asset session
     // that panels read (section 22.4). ProductAssetImporters and TextureTools: the session's importer table and the single-source importer
@@ -36,7 +37,7 @@ public sealed class EditorFramework : EngineModuleRules
     // TextCatalog: the shell shows rejected translation files as notifications (Localization section 8.3, LZ3f2).
     // EditorAssetSourceHost: the shell runs the editor asset source for Tryout (Docs/Design/RocksStrata section 39.3 item 4, ES4a).
     // EngineAssets: the Tryout engine gets the EngineAssets subsystem when the editor asset source runs (section 39.3 item 4, ES4b).
-    // WorldIntegration and Task: the shell viewport scene parts make the asset loader workers, the texture and scene render caches and the render scene
+    // WorldIntegration (with the public Task): the shell viewport scene parts make the asset loader workers, the texture and scene render caches and the render scene
     // connection that editor Worlds attach to through the outer subsystem table (Docs/Design/RocksStrata section 37.13 item 1).
     // SourceCodeAccess: the shell's source code service finds and starts the source code editor (Docs/Design/ScriptRuntime/36-EI6f4.ko.md
     // section 32.122 d1-D2).
@@ -49,16 +50,19 @@ public sealed class EditorFramework : EngineModuleRules
     // catalog (Docs/Design/SaveGame.ko.md section 7).
     // ScriptLevelHooks: the shell links the level editor program with the authoring index lookup (ScriptAssetIndexLookup). ScriptGame also gives
     // the registry binder that lets level and prefab copies make Sparks class objects (Docs/Design/ScriptRuntime/54-EI11.ko.md section 54.3).
+    // RenderGraph: the texture preview draws one full screen pass for each preview (Docs/Design/TextureEditor.ko.md section 7.2).
     // Ignis and StaticLightingWorld: the shell installs the baked lighting validity check over the asset session's packages and updates the lighting
     // registry of the editing World and the Tryout Worlds (Docs/Design/Ignis section 14.9.10, IG4b3).
-    // AssetNugget, TargetProfiles, MaterialCook and ShaderCore: the shell gives the lighting build the derived data cache, the target profile and
+    // AssetNugget, AssetCooker (cook settings), TargetProfiles, MaterialCook and ShaderCore: the shell gives the lighting build the derived data cache, the target profile and
     // the shader formats (Docs/Design/Ignis section 14.16.7, IG7f).
+    // RasterCodec and ContentHashing: the asset thumbnail service keeps thumbnails as PNG files named by content hash (Docs/Design/RocksStrata
+    // section 52.4).
     protected override string[] PrivateDependencies =>
         [
             "EditorAssetSourceHost", "EngineAssets", "ToolFontSet", "UiWindowHost", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
             "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets",
             "Projects", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "ScriptDebug", "ScriptGame", "ScriptWorld", "ScriptLevelHooks", "SaveGame", "WorldSave",
-            "SourceCodeAccess", "WorldIntegration", "Task", "Ignis", "StaticLightingWorld",
-            "AssetNugget", "TargetProfiles", "MaterialCook", "ShaderCore",
+            "SourceCodeAccess", "WorldIntegration", "Ignis", "StaticLightingWorld", "RenderGraph",
+            "AssetNugget", "AssetCooker", "TargetProfiles", "MaterialCook", "ShaderCore", "RasterCodec", "ContentHashing",
         ];
 }

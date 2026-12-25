@@ -10,9 +10,11 @@
 
 // 에셋 id 하나를 보이고 고르는 공개 칸이다(Docs/Design/RocksStrata 29장 ST6d 세부 7).
 // 메뉴·글·단추는 InspectorObjectEntryBox와 같다. 그 칸은 고른 에셋을 열어 객체로 주고, 이 칸은 id만
-// 주어 아무것도 열지 않는다. 에셋을 id로 적는 문서(그래프 핀 값 등)에 쓴다.
+// 주어 아무것도 열지 않는다. 에셋을 id로 적는 문서(그래프 핀 값 등)에 쓴다. rowUi.assets에 썸네일
+// 서비스가 있으면 썸네일도 보인다(52.4절 10).
 namespace rocks::editor {
 
+class InspectorAssetLine;
 class InspectorAssetMenu;
 
 // 칸의 인자다.
@@ -64,7 +66,7 @@ public:
 
 private:
     SharedPtr<InspectorAssetMenu> menu_;
-    SharedPtr<ui::Element> line_;
+    SharedPtr<InspectorAssetLine> line_;
 };
 
 } // namespace rocks::editor

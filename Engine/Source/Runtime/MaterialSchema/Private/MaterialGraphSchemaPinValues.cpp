@@ -48,8 +48,16 @@ nodegraph::GraphPinValueKind MaterialPinValueKindFor(nodegraph::PinTypeId type) 
     }
 }
 
-// kind가 MaterialPinValue에 담는 성분 수다(Integer·Bool은 x 하나).
-uint8 MaterialPinValueStoredCount(nodegraph::GraphPinValueKind kind) noexcept {
+// 알파가 없는 색의 알파다(화면의 색 견본은 불투명하다).
+constexpr double OpaquePinAlpha = 1.0;
+
+// kind가 MaterialPinValue에 담는 성분 수다(Integer·Bool은 x 하나, Color는 핀 정의의 성분 수).
+uint8 MaterialPinValueStoredCount(nodegraph::GraphPinValueKind kind,
+                                  const MaterialPinDefault& defaults) noexcept {
+    if (kind == nodegraph::GraphPinValueKind::Color) {
+        return defaults.componentCount;
+    }
+
     const uint32 count = nodegraph::GraphPinValueComponentCount(kind);
     return static_cast<uint8>(count == 0 ? 1 : count);
 }
@@ -73,6 +81,18 @@ nodegraph::GraphPinValue MaterialPinValueFromFloats(nodegraph::GraphPinValueKind
     for (uint32 index = 0; index < components; ++index) {
         const float source = index < count ? values[index] : (count == 1 ? values[0] : 0.0f);
         value.components[index] = static_cast<double>(source);
+    }
+
+    return value;
+}
+
+// 저장한 성분이 stored개인 kind의 중립 값이다. 알파를 담지 않는 색은 불투명하다.
+nodegraph::GraphPinValue MaterialPinValueShown(nodegraph::GraphPinValueKind kind,
+                                               const float* values, uint8 count,
+                                               uint8 stored) noexcept {
+    nodegraph::GraphPinValue value = MaterialPinValueFromFloats(kind, values, count);
+    if (kind == nodegraph::GraphPinValueKind::Color && stored < MaterialPinColorAlphaComponents) {
+        value.components[MaterialPinColorComponents] = OpaquePinAlpha;
     }
 
     return value;
@@ -129,7 +149,7 @@ MaterialGraphSchema::ResolvePinValue(const nodegraph::GraphPinValueQuery& query,
     if (pin == nullptr) {
         // 동적 핀·고아 핀은 타입 기준이다(기본값 0).
         defaults = MaterialPinDefault{};
-        defaults.componentCount = MaterialPinValueStoredCount(kind);
+        defaults.componentCount = MaterialPinValueStoredCount(kind, defaults);
         return Out::Success(kind);
     }
 
@@ -145,6 +165,10 @@ MaterialGraphSchema::ResolvePinValue(const nodegraph::GraphPinValueQuery& query,
             nodegraph::GraphPinValueKind::Float, nodegraph::GraphPinValueKind::Vector2,
             nodegraph::GraphPinValueKind::Vector3, nodegraph::GraphPinValueKind::Vector4};
         kind = ByCount[defaults.componentCount - 1];
+    }
+
+    if (HasPinFlag(pin->flags, MaterialPinFlags::ColorValue)) {
+        kind = nodegraph::GraphPinValueKind::Color;
     }
 
     return Out::Success(kind);
@@ -165,8 +189,9 @@ MaterialGraphSchema::DescribePinValue(const nodegraph::GraphPinValueQuery& query
     }
 
     out.kind = kind.Value();
-    out.defaultValue =
-        MaterialPinValueFromFloats(kind.Value(), defaults.values, defaults.componentCount);
+    out.defaultValue = MaterialPinValueShown(kind.Value(), defaults.values, defaults.componentCount,
+                                             defaults.componentCount);
+    out.useAlpha = defaults.componentCount == MaterialPinColorAlphaComponents;
     if (kind.Value() == nodegraph::GraphPinValueKind::Integer) {
         out.minValue = Optional<double>(-static_cast<double>(MaterialPinIntegerLimit));
         out.maxValue = Optional<double>(static_cast<double>(MaterialPinIntegerLimit));
@@ -219,7 +244,8 @@ Result<void> MaterialGraphSchema::DecodePinValue(const nodegraph::GraphPinValueQ
         return corrupt(counted.Error());
     }
 
-    const int64 expected = MaterialPinValueStoredCount(kind);
+    const uint8 stored = MaterialPinValueStoredCount(kind, defaults);
+    const int64 expected = stored;
     const int64 count = counted.Value();
     if (count != expected && !(count == 1 && expected > 1)) {
         return Result<void>::Failure(ErrorCode::CorruptData);
@@ -233,7 +259,7 @@ Result<void> MaterialGraphSchema::DecodePinValue(const nodegraph::GraphPinValueQ
         }
     }
 
-    out = MaterialPinValueFromFloats(kind, values, static_cast<uint8>(count));
+    out = MaterialPinValueShown(kind, values, static_cast<uint8>(count), stored);
     return Result<void>::Success();
 }
 
@@ -265,7 +291,7 @@ MaterialGraphSchema::EncodePinValue(const nodegraph::GraphPinValueQuery& query,
         values[0] = value.boolean ? 1.0f : 0.0f;
     } else {
         const double limit = static_cast<double>(NumericLimits<float>::Max());
-        const uint32 components = nodegraph::GraphPinValueComponentCount(kind);
+        const uint32 components = MaterialPinValueStoredCount(kind, defaults);
         for (uint32 index = 0; index < components; ++index) {
             if (value.components[index] > limit || value.components[index] < -limit) {
                 reject.reasonCode = static_cast<uint32>(MaterialPinValueReject::FloatOutOfRange);
@@ -285,8 +311,8 @@ MaterialGraphSchema::EncodePinValue(const nodegraph::GraphPinValueQuery& query,
         }
     }
 
-    if (auto written =
-            writer.WriteInteger(MaterialPinValueCountField, MaterialPinValueStoredCount(kind));
+    if (auto written = writer.WriteInteger(MaterialPinValueCountField,
+                                           MaterialPinValueStoredCount(kind, defaults));
         !written) {
         return written;
     }

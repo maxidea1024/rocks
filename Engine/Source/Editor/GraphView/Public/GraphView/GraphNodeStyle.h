@@ -38,6 +38,10 @@ struct GraphNodeStyle {
     LinearColor pinTextColor{0.552f, 0.552f, 0.552f, 1.0f};
     float disabledPinTextAlpha = 0.5f;
     float disabledOrphanPinTextAlpha = 0.25f;
+    // 쓰이지 않는 핀(GraphNodePinContent::inactive)의 그림·이름 색이다(sRGB #5A5A5A). UE
+    // InactivePinColor 0.05(#3F3F3F)는 거의 검은 UE 본문에서 읽히는 값이고, 우리 본문 #363636
+    // 위에서는 묻혀서 같은 대비로 올렸다(Docs/Design/MaterialEditor 8.2절 MEP4).
+    LinearColor inactivePinColor{0.1022f, 0.1022f, 0.1022f, 1.0f};
     // 비활성 핀 그림 알파 배율이다(UE SGraphPin 1197–1199행).
     float disabledPinIconAlpha = 0.5f;
 
@@ -130,6 +134,13 @@ struct GraphNodeStyle {
     // hover 테두리(MEG6 — 포인터가 노드 위, 선택 테두리가 있으면 그것만): 색(sRGB #5A5A5A)·두께.
     LinearColor hoverOutlineColor{0.1022f, 0.1022f, 0.1022f, 1.0f};
     float hoverOutlineWidth = 1.0f;
+    // 재경유 점 노드의 크기다(11.4.15절 GD-V121 — UE SGraphNodeKnot NodeSpacerSize). 점은 가운데다.
+    Vec2 rerouteSize{42.0f, 24.0f};
+    // 포인터가 올라간 핀과 표시한 핀(11.4.15절 GD-V129)의 바탕이다(UE Graph.Pin.BackgroundHovered).
+    // 핀 위젯 상자를 칠한다. 재경유 점은 그림보다 pinCueRadius만큼 큰 원이다.
+    LinearColor hoveredPinColor{1.0f, 1.0f, 1.0f, 0.12f};
+    LinearColor markedPinColor{1.0f, 1.0f, 1.0f, 0.24f};
+    float pinCueRadius = 3.0f;
 
     // 핀 값 편집기(Docs/Design/NodeGraph 11.4.7절 GD-V53·GD-V54 — UE SGraphPinNum SNumericEntryBox
     // MinDesiredValueWidth 18·원하는 폭 64·최대 400, SGraphPin SWrapBox PreferredSize 150,

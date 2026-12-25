@@ -82,7 +82,9 @@ bool SameComment(const CommentBox& left, const CommentBox& right) noexcept {
     return SameVec(left.position, right.position) && SameVec(left.size, right.size) &&
            left.text.View() == right.text.View() && SameBits(left.color.r, right.color.r) &&
            SameBits(left.color.g, right.color.g) && SameBits(left.color.b, right.color.b) &&
-           SameBits(left.color.a, right.color.a) && left.fontSize == right.fontSize;
+           SameBits(left.color.a, right.color.a) && left.fontSize == right.fontSize &&
+           left.moveContents == right.moveContents && left.showBubble == right.showBubble &&
+           left.colorBubble == right.colorBubble;
 }
 
 bool SameBookmark(const Bookmark& left, const Bookmark& right) noexcept {

@@ -69,6 +69,8 @@ inline bool LoaderPackagePath(StringBuilderBase& out, StringView root, uint64 id
 // 장면 패키지 하나의 정의다(id는 FixedId 하위 값).
 struct LoaderNode {
     uint64 id = 0;
+    // 대표 에셋의 value다(0이면 id — 같은 id의 다른 판을 만드는 시험이 정한다).
+    int32 value = 0;
     // Hard 대상(hardList 원소)과 Soft 대상(0 = 없음)이다.
     uint64 hard[8] = {};
     uint32 hardCount = 0;
@@ -191,7 +193,7 @@ public:
                     }
                 }
 
-                owner.value = static_cast<int32>(node.id);
+                owner.value = node.value != 0 ? node.value : static_cast<int32>(node.id);
                 return node.soft == 0 ||
                        owner.soft.TryAssign(FixedId(node.soft), StringView()).IsOk();
             });

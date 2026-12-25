@@ -257,9 +257,13 @@ inline bool LinkHard(SourceScene& scene, LinkedAsset& from, const LinkedAsset& t
 }
 
 // relative에 asset 패키지를 쓴다(있던 파일은 바꾼다 — 색인은 부른 쪽이 Reindex).
-inline bool Publish(SourceScene& scene, StringView relative, const LinkedAsset& asset) noexcept {
+// alias가 있으면 그 id의 사본으로 쓴다(EditorPackageSet::WriteAliasCopy와 같은 writer 옵션).
+inline bool Publish(SourceScene& scene, StringView relative, const LinkedAsset& asset,
+                    AssetId alias = {}) noexcept {
+    PackageWriteOptions options = EditorOptions();
+    options.duplicateId = alias;
     const Array<uint8> bytes =
-        Write(scene.env.allocator, *scene.env.source, asset.package.Handle(), EditorOptions());
+        Write(scene.env.allocator, *scene.env.source, asset.package.Handle(), options);
     if (bytes.IsEmpty()) {
         return false;
     }

@@ -264,7 +264,7 @@ TEST(ToolElements_DockHideTabWellContextMenu) {
     REQUIRE(bench.Layout());
     MenuAnchor* anchor = bench.ContextAnchor();
     REQUIRE(anchor && anchor->MenuContent());
-    CHECK(bench.CountRows(*anchor->MenuContent()) == 1);
+    CHECK(bench.CountRows(*anchor->MenuContent()) == 2);
     MenuRow* row = bench.FirstRow(*anchor->MenuContent());
     REQUIRE(row);
     CHECK(row->IsEnabled());

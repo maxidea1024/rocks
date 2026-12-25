@@ -306,8 +306,10 @@ public:
     // index번째 객체 override의 준비 통지를 넣는다(로더 통지가 부르고 시험이 바로 부른다 —
     // ApplyLoadedSystem과 같다). error가 None이 아니면 Warning 뒤 기본 객체를 쓴다.
     // 오류: 그 자리가 대기 중이 아니거나 참조가 requested와 다름 InvalidArgument(늦은 통지).
+    // refreshed는 이미 끝난 자리에 온 새 판이다(에디터에서 저장한 에셋 —
+    // ComponentAssetReady::refreshed).
     Result<void> ApplyLoadedObject(uint32 index, AssetId requested, ObjectHandle object,
-                                   ErrorCode error) noexcept;
+                                   ErrorCode error, bool refreshed = false) noexcept;
     // index번째 객체 override의 로드 상태다(범위 밖이면 Idle — 시험·진단).
     EffectObjectLoad ObjectLoadState(uint32 index) const noexcept;
 

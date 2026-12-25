@@ -222,6 +222,19 @@ Result<void> Actor::SetActorHiddenInGame(bool hidden) noexcept {
     return assigned;
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+void Actor::SetTemporarilyHiddenInEditor(bool hidden) noexcept {
+    if (temporarilyHiddenInEditor_ == hidden) {
+        return;
+    }
+
+    temporarilyHiddenInEditor_ = hidden;
+    if (world_ != nullptr) {
+        world_->ApplyActorVisibility(Handle());
+    }
+}
+#endif
+
 Result<void> Actor::SetActorEnableCollision(bool enable) noexcept {
     // SetActorHiddenInGame과 같은 규칙이다.
     if (actorEnableCollision_ == enable) {
