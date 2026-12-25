@@ -80,8 +80,9 @@ Result<void> BeginSourceBytes(Array<uint8>& out, const SourceLayout& layout,
 
 } // namespace
 
-SparseVolumeTextureSourceWriter::SparseVolumeTextureSourceWriter(Allocator& allocator) noexcept
-    : allocator_(&allocator), pageTable_(allocator),
+SparseVolumeTextureSourceWriter::SparseVolumeTextureSourceWriter(Allocator& allocator,
+                                                                 uint64 maxBytes) noexcept
+    : allocator_(&allocator), maxBytes_(maxBytes), pageTable_(allocator),
       chunks_{Array<Array<uint8>>(allocator), Array<Array<uint8>>(allocator)} {
 }
 
@@ -126,6 +127,11 @@ uint8* SparseVolumeTextureSourceWriter::PageVoxels(uint32 page, int32 attribute)
 Result<void> SparseVolumeTextureSourceWriter::RequirePage(uint32& entry) noexcept {
     if (entry != 0) {
         return Result<void>::Success();
+    }
+
+    const uint64 pageBytes = SparseVolumePageVoxels * uint64{voxelBytes_[0] + voxelBytes_[1]};
+    if ((uint64{pageCount_} + 1) * pageBytes > maxBytes_) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
     const usize chunk = pageCount_ / PagesPerChunk;
@@ -352,6 +358,19 @@ Result<void> DecodeSparseVolumeTextureSource(const SparseVolumeTextureCreateInfo
         const uint32 index =
             GetSourceWord(bytes.Data() + layout.indices + usize{page} * SvtSourceWordBytes);
         if (index >= table.Size() || (page != 0 && index <= previous)) {
+            return corrupt();
+        }
+
+        // page table은 2의 거듭제곱으로 올린 크기라 프레임 AABB 밖 자리가 있다. 최소 쪽은 AABB의
+        // 최소가 든 page부터 시작하므로 최대 쪽만 본다.
+        const IntVec3& resolution = out.header.pageTableResolution;
+        const uint32 row = index / static_cast<uint32>(resolution.x);
+        const IntVec3 local(static_cast<int32>(index % static_cast<uint32>(resolution.x)),
+                            static_cast<int32>(row % static_cast<uint32>(resolution.y)),
+                            static_cast<int32>(row / static_cast<uint32>(resolution.y)));
+        const IntVec3 first = (out.header.pageTableAabbMin + local) * SvtSourceTile;
+        if (first.x >= out.header.virtualAabbMax.x || first.y >= out.header.virtualAabbMax.y ||
+            first.z >= out.header.virtualAabbMax.z) {
             return corrupt();
         }
 

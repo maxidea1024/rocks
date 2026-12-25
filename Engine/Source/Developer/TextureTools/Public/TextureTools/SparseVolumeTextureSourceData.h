@@ -25,6 +25,9 @@ inline constexpr usize SparseVolumePageVoxels = usize(graphics::SparseVolumeTile
                                                 graphics::SparseVolumeTileSize *
                                                 graphics::SparseVolumeTileSize;
 
+// 프레임 하나의 voxel byte 상한이다. 압축 tile의 위치가 u32라서 쿠킹한 프레임도 이 크기까지다.
+inline constexpr uint64 SparseVolumeTextureSourceMaxBytes = uint64{4} * 1024 * 1024 * 1024;
+
 // voxel을 하나씩 받아 원본 bulk를 만든다. 큰 볼륨을 한 grid씩 읽어 쓸 때
 // CreateSparseVolumeTextureSource(voxel을 두 번 방문한다) 대신 쓴다. 결과는 같은 voxel로 만든
 // 원본을 EncodeSparseVolumeTextureSource에 준 것과 같다. 쓰는 순서는 결과를 바꾸지 않는다(같은
@@ -38,14 +41,18 @@ inline constexpr usize SparseVolumePageVoxels = usize(graphics::SparseVolumeTile
 //   if (auto encoded = writer.Encode(bulk); !encoded) { return encoded; }
 class ROCKS_TEXTURETOOLS_API SparseVolumeTextureSourceWriter {
 public:
-    explicit SparseVolumeTextureSourceWriter(Allocator& allocator) noexcept;
+    // page의 voxel byte 합이 maxBytes를 넘으면 쓰기가 CapacityExceeded로 끝난다(멀리 흩어진 voxel은
+    // 하나마다 page를 만들어 작은 파일도 메모리를 크게 쓴다).
+    explicit SparseVolumeTextureSourceWriter(
+        Allocator& allocator, uint64 maxBytes = SparseVolumeTextureSourceMaxBytes) noexcept;
 
     // 앞 내용을 지우고 빈 볼륨으로 시작한다. 오류는 CreateSparseVolumeTextureSource의 입력 검사와
     // 같다.
     Result<void> Begin(const SparseVolumeTextureCreateInfo& info) noexcept;
 
     // voxel 하나의 한 성분을 쓴다. fallback과 같은 값은 page를 만들지 않는다. 오류: AABB 밖이거나
-    // attribute(0·1)·component(0–3)가 범위 밖이거나 없는 속성 InvalidArgument, 할당 실패.
+    // attribute(0·1)·component(0–3)가 범위 밖이거나 없는 속성 InvalidArgument, byte 상한을 넘음
+    // CapacityExceeded, 할당 실패.
     Result<void> Write(const IntVec3& coord, int32 attribute, int32 component,
                        float value) noexcept;
 
@@ -73,6 +80,7 @@ private:
     uint8* PageVoxels(uint32 page, int32 attribute) noexcept;
 
     Allocator* allocator_;
+    uint64 maxBytes_;
     SparseVolumeTextureHeader header_;
     graphics::PixelFormat formats_[graphics::SparseVolumeAttributeCount] = {};
     uint32 voxelBytes_[graphics::SparseVolumeAttributeCount] = {};
@@ -87,7 +95,7 @@ EncodeSparseVolumeTextureSource(const SparseVolumeTextureSource& source,
                                 Array<uint8>& out) noexcept;
 
 // bulk를 빌더가 받는 원본(mip 0만 있는)으로 푼다. info는 그 프레임의 AABB와 에셋의 형식·
-// fallback이다. 오류: 판이 다르거나 크기가 맞지 않거나 page 번호가 오름차순이 아니거나 page table
+// fallback이다. 오류: 판이 다르거나 크기가 맞지 않거나 page 번호가 오름차순이 아니거나 page가 AABB
 // 밖이면 CorruptData, info가 CreateSparseVolumeTextureSource의 조건을 어기면 InvalidArgument, 할당
 // 실패. 실패하면 out은 비어 있다.
 //

@@ -153,10 +153,21 @@ TEST(SparseVolumeImporter_ShearAndFlatTransforms) {
     CHECK(Near(transform.TransformVector(Vec3d(1.0, 0.0, 0.0)), Vec3d(2.0, 0.0, 0.0)));
     CHECK(Near(transform.TransformVector(Vec3d(0.0, 1.0, 0.0)), Vec3d(0.0, 5.0, 0.0)));
 
-    grid.transform = Mat4d::Scale(Vec3d(1.0, 0.0, 1.0));
-    REQUIRE(scene.PutGrids("flat.vdb", grids));
-    CHECK(scene.Failed(scene.Import("/Game/Flat", "flat.vdb"), AssetDiagnosticCode::InvalidSource,
-                       ErrorCode::InvalidArgument));
+    CHECK(
+        Near(transform.TransformVector(Vec3d(0.0, 0.0, 1.0)), Vec3d(0.0, 0.0, 1.4142135623730951)));
+
+    // 길이가 0인 축, 겹치는 두 축, 한 평면에 누운 세 축이다.
+    const Mat4d flat[] = {Mat4d::Scale(Vec3d(1.0, 0.0, 1.0)),
+                          Mat4d::FromRows(Vec4d(0.1, 0.2, 0.3, 0.0), Vec4d(0.3, 0.6, 0.9, 0.0),
+                                          Vec4d(0.0, 0.0, 1.0, 0.0), Vec4d(0.0, 0.0, 0.0, 1.0)),
+                          Mat4d::FromRows(Vec4d(1.0, 0.0, 0.0, 0.0), Vec4d(0.0, 1.0, 0.0, 0.0),
+                                          Vec4d(1.0, 1.0, 0.0, 0.0), Vec4d(0.0, 0.0, 0.0, 1.0))};
+    for (const Mat4d& matrix : flat) {
+        grid.transform = matrix;
+        REQUIRE(scene.PutGrids("flat.vdb", grids));
+        CHECK(scene.Failed(scene.Import("/Game/Flat", "flat.vdb"),
+                           AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument));
+    }
 }
 
 // 변환이 다른 grid들은 마지막 grid(칸 순서)의 변환을 쓴다.
@@ -187,7 +198,9 @@ TEST(SparseVolumeImporter_Options) {
     two.Voxel(IntVec3(500, 0, 0), 9.0f);
     TestGrid velocity(scene.allocator, "vel", 3);
     velocity.Voxel(IntVec3(1, 0, 0), 1.0f, 2.0f, 3.0f);
-    const TestGrid* grids[] = {&one, &two, &velocity};
+    TestGrid ids(scene.allocator, "ids");
+    ids.typeName = "Tree_int32_5_4_3";
+    const TestGrid* grids[] = {&one, &two, &velocity, &ids};
     REQUIRE(scene.PutGrids("t.vdb", grids));
     const StringView settings[] = {"attributesA.format=Float32", "attributesA.y=density[1]",
                                    "attributesB.x=vel.Z", "attributesB.format=Unorm8"};
@@ -214,6 +227,10 @@ TEST(SparseVolumeImporter_Options) {
     const StringView missing[] = {"attributesB.z=density[2]"};
     CHECK(scene.Failed(scene.Import("/Game/U", "t.vdb", {}, missing),
                        AssetDiagnosticCode::InvalidImportOption, ErrorCode::InvalidArgument, 6));
+    // 읽지 못하는 grid도 없는 이름이다.
+    const StringView unreadable[] = {"attributesA.x=ids"};
+    CHECK(scene.Failed(scene.Import("/Game/U", "t.vdb", {}, unreadable),
+                       AssetDiagnosticCode::InvalidImportOption, ErrorCode::InvalidArgument, 0));
     // 이름이 겹쳐도 자동 배정은 첫 density를 A로, 나머지 넷을 B로 넣는다.
     REQUIRE(scene.Import("/Game/V", "t.vdb"));
     const SparseVolumeTexture* texture = scene.Open();
@@ -254,6 +271,14 @@ TEST(SparseVolumeImporter_SizeLimits) {
     CHECK(scene.Failed(importFar(Lowest, Highest - 4096), AssetDiagnosticCode::InvalidSource,
                        ErrorCode::CapacityExceeded));
     CHECK(scene.Failed(importFar(0, Highest), AssetDiagnosticCode::InvalidSource,
+                       ErrorCode::CapacityExceeded));
+
+    // 축마다는 상한 안이지만 page table이 2 GiB를 넘는다.
+    TestGrid wide(scene.allocator);
+    wide.Voxel(IntVec3(0, 0, 0), 1.0f).Voxel(IntVec3(Limit - 1, Limit - 1, 4095), 1.0f);
+    const TestGrid* wideGrids[] = {&wide};
+    REQUIRE(scene.PutGrids("wide.vdb", wideGrids));
+    CHECK(scene.Failed(scene.Import("/Game/Wide", "wide.vdb"), AssetDiagnosticCode::InvalidSource,
                        ErrorCode::CapacityExceeded));
 
     TestGrid solid(scene.allocator);

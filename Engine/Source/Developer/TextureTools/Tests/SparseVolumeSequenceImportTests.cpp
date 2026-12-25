@@ -214,6 +214,29 @@ TEST(SparseVolumeSequence_UnionTooLarge) {
             PutHeat(scene, "f_2.vdb", IntVec3(0, 40000, 0), 2.0f));
     CHECK(scene.Failed(scene.Import("/Game/F", "f_1.vdb"), AssetDiagnosticCode::InvalidSource,
                        ErrorCode::CapacityExceeded, 1));
+    // 최소 쪽으로 넘으면 최대를 정한 프레임이 아니라 그 프레임이다.
+    REQUIRE(PutHeat(scene, "f_2.vdb", IntVec3(10, 0, 0), 2.0f) &&
+            PutHeat(scene, "f_3.vdb", IntVec3(-40000, 0, 0), 3.0f));
+    CHECK(scene.Failed(scene.Import("/Game/F", "f_1.vdb"), AssetDiagnosticCode::InvalidSource,
+                       ErrorCode::CapacityExceeded, 2));
+}
+
+// 같은 입력과 id로 두 번 가져오면 패키지 byte가 같다.
+TEST(SparseVolumeSequence_Deterministic) {
+    SystemAllocator allocator;
+    Array<uint8> first(allocator);
+    for (uint32 pass = 0; pass < 2; ++pass) {
+        ImportScene scene("svt-seq-same");
+        AssetImportIds ids;
+        ids.main = asset_test::FixedId(0x515655);
+        REQUIRE(scene.ready && PutThree(scene) && scene.Import("/Game/F", "f_2.vdb", {}, {}, ids));
+        const Array<uint8> package = scene.Package("F");
+        if (pass == 0) {
+            REQUIRE(!package.IsEmpty() && first.TryAppend(package.View()));
+        } else {
+            CHECK(SameBytes(first, package));
+        }
+    }
 }
 
 // 이름으로 고르면 파일 하나를 정적으로도, 프레임 하나짜리 시퀀스로도 가져온다.

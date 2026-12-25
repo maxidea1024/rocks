@@ -86,7 +86,20 @@ bool SameFloat(float a, float b) noexcept {
     return a == b || (a != a && b != b);
 }
 
-// 기울임을 버린 변환이다: 축의 길이와 첫 축의 방향을 남기고 나머지 축을 앞 축들에 수직으로 세운다.
+// 부피가 없다고 볼 축 셋의 상자 부피다(길이를 1로 맞춘 축 — 0이면 한 평면에 눕는다).
+constexpr double MinAxesVolume = 1e-9;
+
+// 축이 0이거나 서로 겹치지 않는지다.
+bool HasVolume(const Mat4d& matrix) noexcept {
+    const Vec3d axes[3] = {matrix.GetScaledAxis(0), matrix.GetScaledAxis(1),
+                           matrix.GetScaledAxis(2)};
+    const double volume = Dot(axes[0], Cross(axes[1], axes[2]));
+    const double lengths = axes[0].Length() * axes[1].Length() * axes[2].Length();
+    return (volume < 0.0 ? -volume : volume) > lengths * MinAxesVolume;
+}
+
+// 기울임을 버린 변환이다(HasVolume인 변환만 받는다): 축의 길이와 첫 축의 방향을 남기고 나머지 축을
+// 앞 축들에 수직으로 세운다.
 Mat4d WithoutShear(const Mat4d& matrix) noexcept {
     Vec3d axes[3] = {matrix.GetScaledAxis(0), matrix.GetScaledAxis(1), matrix.GetScaledAxis(2)};
     for (usize axis = 1; axis < 3; ++axis) {
@@ -462,7 +475,12 @@ Result<void> SparseVolumeImport::FinishPlan() noexcept {
                    "'{HighPath}'); look for stray voxels there",
                    extent[0], extent[1], extent[2], low.value, names_[low.slot].View(),
                    PathOf(low.frame), high.value - 1, names_[high.slot].View(), PathOf(high.frame));
-        return FailSource(high.frame, ErrorCode::CapacityExceeded);
+        // 고른 파일의 범위에서 더 먼 끝의 프레임을 가리킨다(고른 파일이 비었으면 최대 쪽이다).
+        const VdbBounds& chosen = planned_[mainFrame_].bounds;
+        const bool lowIsFarther =
+            !chosen.IsEmpty() && int64{AxisOf(chosen.minimum, longest)} - low.value >
+                                     int64{high.value} - AxisOf(chosen.maximum, longest);
+        return FailSource(lowIsFarther ? low.frame : high.frame, ErrorCode::CapacityExceeded);
     }
 
     volumeMinimum_ = IntVec3(lowest_[0].value, lowest_[1].value, lowest_[2].value);
@@ -474,6 +492,15 @@ Result<Transform3d> SparseVolumeImport::FrameTransform(usize frame,
     // 볼륨 좌표 0은 grid 좌표 volumeMinimum_이다. UE는 최소 × 크기만 더해 회전한 grid가 어긋난다.
     const Vec3d origin =
         gridTransform.TransformPoint(Vec3d(volumeMinimum_.x, volumeMinimum_.y, volumeMinimum_.z));
+    const auto reject = [this, frame]() noexcept {
+        Log::Error(LogSparseVolumeImport, "A grid of '{Path}' has a transform without a volume",
+                   PathOf(frame));
+        return Result<Transform3d>::Failure(FailSource(frame, ErrorCode::InvalidArgument).Error());
+    };
+    if (!HasVolume(gridTransform)) {
+        return reject();
+    }
+
     auto transform = Transform3d::TryFromMatrix(gridTransform);
     if (transform) {
         transform.Value().translation = origin;
@@ -481,9 +508,7 @@ Result<Transform3d> SparseVolumeImport::FrameTransform(usize frame,
     }
 
     if (transform.Error() != ErrorCode::Unsupported) {
-        Log::Error(LogSparseVolumeImport, "A grid of '{Path}' has a transform without a volume",
-                   PathOf(frame));
-        return Result<Transform3d>::Failure(FailSource(frame, ErrorCode::InvalidArgument).Error());
+        return reject();
     }
 
     if (!warnedShear_) {
@@ -495,7 +520,7 @@ Result<Transform3d> SparseVolumeImport::FrameTransform(usize frame,
 
     auto kept = Transform3d::TryFromMatrix(WithoutShear(gridTransform));
     if (!kept) {
-        return Result<Transform3d>::Failure(FailSource(frame, ErrorCode::InvalidArgument).Error());
+        return reject();
     }
 
     kept.Value().translation = origin;
@@ -587,19 +612,29 @@ Result<void> SparseVolumeImport::BuildFrame(usize frame, ObjectHandle output) no
             return FailRead(frame, read.Error());
         }
 
+        // tile 수는 파일 크기가 정하므로 합이 64비트를 넘지 않는다(tile 하나는 2^36이다).
         activeVoxels += values.values.Size() / opened.Value().file.Grids()[grid].componentCount;
         for (const VdbTile& tile : values.tiles) {
             const uint64 side = static_cast<uint64>(tile.size);
             activeVoxels += side * side * side;
-            if (activeVoxels > MaxFrameActiveVoxels) {
-                Log::Error(LogSparseVolumeImport, "'{Path}' has more than {Limit} active voxels",
-                           PathOf(frame), MaxFrameActiveVoxels);
-                return FailSource(frame, ErrorCode::CapacityExceeded);
-            }
+        }
+
+        if (activeVoxels > MaxFrameActiveVoxels) {
+            Log::Error(LogSparseVolumeImport, "'{Path}' has more than {Limit} active voxels",
+                       PathOf(frame), MaxFrameActiveVoxels);
+            return FailSource(frame, ErrorCode::CapacityExceeded);
         }
 
         if (auto written = WriteGrid(values, opened.Value(), grid, writer); !written) {
-            return written;
+            if (written.Error() != ErrorCode::CapacityExceeded) {
+                return written;
+            }
+
+            Log::Error(LogSparseVolumeImport,
+                       "'{Path}' needs more than {Limit} bytes for its voxel tiles; use a smaller "
+                       "format or remove scattered voxels",
+                       PathOf(frame), SparseVolumeTextureSourceMaxBytes);
+            return FailSource(frame, ErrorCode::CapacityExceeded);
         }
     }
 

@@ -274,6 +274,41 @@ TEST(SparseVolumeSourceData_Damage) {
           ErrorCode::CorruptData);
     REQUIRE(bytes.TryPushBack(0));
     CHECK(damaged(bytes.View()));
+
+    // page table은 축마다 2의 거듭제곱이라 AABB 밖 자리가 있다(여기서는 축마다 3 → 4). 그 자리의
+    // page는 표 안이어도 손상이다.
+    for (int32 axis = 0; axis < 3; ++axis) {
+        SparseVolumeTextureCreateInfo narrow;
+        narrow.aabbMax = IntVec3(axis == 0 ? 40 : 1, axis == 1 ? 40 : 1, axis == 2 ? 40 : 1);
+        narrow.formatA = PixelFormat::R8Unorm;
+        SparseVolumeTextureSourceWriter writer(allocator);
+        REQUIRE(writer.Begin(narrow));
+        REQUIRE(writer.Write(IntVec3(axis == 0 ? 39 : 0, axis == 1 ? 39 : 0, axis == 2 ? 39 : 0), 0,
+                             0, 1.0f));
+        REQUIRE(writer.Encode(bytes) && bytes[HeaderBytes] == 2);
+        CHECK(DecodeSparseVolumeTextureSource(narrow, bytes.View(), source));
+        bytes[HeaderBytes] = 3;
+        CHECK(DecodeSparseVolumeTextureSource(narrow, bytes.View(), source).Error() ==
+              ErrorCode::CorruptData);
+    }
+}
+
+// page의 byte 합이 상한을 넘는 쓰기는 메모리를 잡기 전에 끝난다. 있던 page에는 계속 쓴다.
+TEST(SparseVolumeSourceData_ByteLimit) {
+    SystemAllocator allocator;
+    SparseVolumeTextureCreateInfo info;
+    info.aabbMax = IntVec3(64, 16, 16);
+    info.formatA = PixelFormat::R8Unorm;
+    info.formatB = PixelFormat::RG8Unorm;
+    constexpr uint64 PageBytes = SparseVolumePageVoxels * 3;
+    SparseVolumeTextureSourceWriter writer(allocator, 2 * PageBytes);
+    REQUIRE(writer.Begin(info));
+    CHECK(writer.Write(IntVec3(0, 0, 0), 0, 0, 1.0f) &&
+          writer.Write(IntVec3(16, 0, 0), 1, 0, 1.0f));
+    CHECK(writer.Write(IntVec3(32, 0, 0), 0, 0, 1.0f).Error() == ErrorCode::CapacityExceeded);
+    CHECK(writer.Fill(IntVec3(48, 0, 0), IntVec3(64, 1, 1), 0, 0, 1.0f).Error() ==
+          ErrorCode::CapacityExceeded);
+    CHECK(writer.PageCount() == 2 && writer.Write(IntVec3(17, 0, 0), 0, 0, 1.0f));
 }
 
 // 입력 오류다. 실패한 쓰기는 앞 내용을 바꾸지 않는다.
