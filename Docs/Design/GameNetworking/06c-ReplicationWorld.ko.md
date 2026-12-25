@@ -12,7 +12,7 @@ NW6d의 구현 규칙이다. 6.17절에 이어지고, 7.11절(수신 쪽 적용)
 | NW6d2 | World의 자리: Actor 관찰자 여럿과 새 알림, World가 끝나기 전의 hook, 배치 표시, 복제 클래스 표시, 객체 단위 `HasAuthority` | ObjectRuntime·World·Gameplay·AiPerception |
 | NW6d3 | 서버: `ActorReplication`과 Actor의 함수(d3a), 기본 부분의 빈 자리(d3b), 실행 중에 생긴 Actor의 등록·해제, subobject, 소유 사슬, 세션 연결(d3c). 레벨에 배치된 Actor는 등록하지 않는다(NW6e) | World(d3a)·`NetReplication`(d3b)·`NetGame`(d3c) |
 | NW6d4 | 클라이언트: 지연 spawn, 시작, 떼어 낸 객체, 거절된 frame. 서버와 이은 끝에서 끝까지의 시험 | `NetGame` |
-| NW6d5 | `NetTransform`: 위치·회전·붙은 부모. 보간은 NW11. 시작 전에 규칙을 이 장에 따로 적고 리뷰한다 | World·`NetGame` |
+| NW6d5 | `NetTransform`: 위치·회전·붙은 부모([6d장](06d-ReplicationTransform.ko.md)). 보간은 NW11 | World·Physics·`NetReplication`·`NetGame` |
 | NW6d6 | `net.object`, `net.top`, `net.schemas`, CVar `net.debug.verify_dirty`·`net.debug.checksum`·`net.debug.record_guards`, 상한 CVar | `NetGame` |
 
 ## 6.19 받은 값의 적용과 통지(NW6d1)
@@ -282,7 +282,7 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 - `Spawn`은 `SpawnActorDeferred`, `FinishSpawn`은 `FinishSpawning`이다. 만든 Actor에 "복제로 받음" bit를 먼저 세운다. hook에서 `HasAuthority()`를 물어도 맞는 답이 나온다.
 - **받은 위치.** `FinishSpawning`은 root가 이미 있으면 Component를 등록하기 전에 Spawn 위치를 쓴다(엔진 런타임 17.3절 ERD196). 그래서 처음 위치는 `FinishSpawn` 앞에 정해져 있어야 `OnRegister`·물리 body·`OnAwake`가 원점이 아니라 받은 자리를 본다.
   - `Spawn`은 `SpawnParams`에 위치를 넣지 않는다(`hasTransform`이 거짓). 넣으면 `FinishSpawning`이 뒤에 받은 값을 Spawn 위치로 덮는다.
-  - 처음 위치를 넘기는 길은 NW6d5가 정한다. 정할 때 두 경우를 모두 다룬다: root가 선언 subobject라 등록 전에 있는 Actor, 그리고 root를 `OnRegister`나 `OnAwake`에서 만드는 Actor(받을 때는 root가 없다). 뒤의 것은 `FinishSpawning`이 root가 생긴 뒤에 쓰는 자리를 함께 쓴다.
+  - 처음 위치를 넘기는 길은 6.31절이다. 두 경우를 모두 다룬다: root가 선언 subobject라 등록 전에 있는 Actor, 그리고 root를 `OnRegister`나 `OnAwake`에서 만드는 Actor(받을 때는 root가 없다). 뒤의 것은 `FinishSpawning`이 root가 생긴 뒤에 쓰는 자리를 함께 쓴다.
   - `OnAwake`가 root를 바꿔 끼우면 `FinishSpawning`은 새 root에 위치를 쓰지 않는다. 서버와 클라이언트가 같은 코드를 지나므로 새 root의 위치도 받은 값으로 맞춘다. NW6d5의 시험에 넣는다.
 - **Level.** NW6d에서 만든 Actor는 서버의 어느 Level에 있었든 persistent Level에 넣는다. 셀의 Level에 넣으면 이쪽 셀이 내려갈 때 서버가 살려 둔 객체가 없어진다. 수명은 서버가 정한다. 서버에서 셀이 내려가 없어지면 파괴 레코드가 온다. 서버의 Level을 함께 보내 이쪽 Level을 고르는 것은 `LevelBlock`이 번호를 주는 NW6e에서 정한다. Owner와 Instigator는 6.22절의 복제 필드다.
 - 받은 Actor는 World가 시작하기 전에 만들어도 게임 중에 만든 것으로 친다(`SpawnParams::spawnedDuringPlay`). 레벨의 것이 아니다.

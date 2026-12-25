@@ -20,6 +20,7 @@
 | 44.12 | NW4c1에서 만드는 것과 세부 | NW4 |
 | 44.13 | Actor 관찰자 여럿, Actor와 Component의 복제 필드 | NW6 |
 | 44.14 | 서버에서 받은 Actor의 수명, 시작에 실패한 Component | NW6 |
+| 44.15 | 위치의 복제: 움직인 Actor의 목록, 처음 위치, 서버만 옮기는 루트 | NW6 |
 
 ### 44.1 고정 누적 속도(5장)
 
@@ -206,6 +207,8 @@
 | ERD207 | 서버에서 받은 Actor의 수명(`SetLifeSpan`)은 서버가 놓을 때까지(`World::ReleaseReceivedActor`) 세지 않는다. 언리얼의 권한 검사와 같다. 놓을 때 값이 있으면 그때부터 센다 |
 | ERD208 | 시작에 실패한 것을 게임이 없앤 것과 가르는 `World::DidActorFail`·`DidComponentFail`. 복제가 받은 Actor의 실패를 알리는 데 쓴다 |
 | ERD209 | 서버가 살려 두는 Actor(`World::IsActorHeldByServer`)는 엔진이 스스로 없애지 않는다(killZ, 월드 경계, 데칼 fade, 끝난 효과). 언리얼의 `CheckStillInWorld`와 같다 |
+| ERD210 | 없어지는 부모의 자식은 월드 위치를 지키며 살아남을 바깥 조상에 붙거나 루트가 된다. 다른 Actor의 자식은 파괴를 요청한 자리에서 옮긴다 | 상대 값을 그대로 두면 원점 근처로 튄다. 언리얼과 같다(게임 네트워킹 6.34절) |
+| ERD211 | 위치를 서버에서 받는 Actor(`World::IsActorMovedByServer`)의 루트는 물리 body가 `Kinematic`이고 이동 component가 옮기지 않는다 | 게임 네트워킹 NWD76 |
 
 ### 44.11 시험(완료 조건)
 
@@ -319,3 +322,17 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 - 재생성은 받은 표시와 놓은 표시를 함께 옮긴다. 잡아 둔 객체는 옮기지 않는다(NW15).
 - hook 안에서 게임이 Actor나 component를 먼저 없앤 뒤 그 hook이 실패를 돌려주면 게임이 없앤 것으로 친다.
 - `NewReceivedObject`가 만든 객체는 World가 시작하기 전이어도 Runtime 출처다. 놓으면 다음 증분 GC가 회수한다.
+
+### 44.15 위치의 복제(NW6d5 — 게임 네트워킹 6d장)
+
+| 함수 | 뜻 |
+| --- | --- |
+| `World::TrackActorTransform(actor, bool)` | 이 Actor의 루트가 움직이면 목록에 넣는다. 루트를 바꾸면 따라간다 |
+| `World::TakeMovedActors(out)` | 지난번 뒤로 움직인 Actor를 꺼내고 비운다. 각 항목은 명시한 순간이동이 있었는지를 함께 준다. 목록에 넣지 못한 것이 있었으면 "전부 본다"를 알린다 |
+| `World::SetSpawnTransform(actor, transform)` | `FinishSpawning` 전에 루트의 월드 위치를 정한다. 끝낸 Actor면 `InvalidArgument` |
+| `World::SetActorMovedByServer(actor, bool)`·`IsActorMovedByServer(actor)` | 위치를 서버에서 받는다. 끄면 body의 운동 종류를 다시 정한다 |
+| `SceneComponent::ApplyReceivedPlacement(parent, socket, relative, teleport)` | 떼기·붙이기·상대 값을 한 번에 쓴다. Mobility를 검사하지 않고 통지와 겹침 갱신은 한 번이다. 실패하면 아무것도 바뀌지 않는다 |
+| `World::NewNetObject`·`DropNetObject`·`HoldsNetObject` | 44.14절의 `NewReceivedObject` 등을 고친 이름. 서버도 `NetTransform`에 쓴다 |
+
+- 추적 표시와 목록은 복제를 켠 World에서만 쓴다. 단독 실행에서는 이동마다 bool 하나를 읽는 비용이다.
+- ERD210은 네트워크와 무관하게 모든 World에 적용된다. World를 닫거나 Level을 내리는 정리에는 적용하지 않는다.
