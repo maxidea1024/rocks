@@ -95,7 +95,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AI6 | smart link(`NavLinkCustomComponent`), RVO 회피(`AvoidanceManager`) | NV6, CM13 |
 | AI7 | 스크립트 노드(Sparks — UE `BTTask_BlueprintBase`·`BTDecorator_BlueprintBase`·`BTService_BlueprintBase`)와 노드 인스턴스(UE `bCreateNodeInstance`). FR3은 EI10d로 끝났다(5fc0f8ccf). 상세 설계 [14장](14-ScriptNodes.ko.md) — AI7a 기반·task, AI7b decorator·service, AI7c 노드별 값·blackboard key·함수 모음, AI7d EQS·smart link 스크립트 진입. **Sparks 세션 선행 S1–S3을 기다린다**(14.2절 — 재정의 판정 공개판, World 범위 스크립트 객체 만들기·파괴, 대기 중 비동기 취소) | AI4, Sparks 엔진 연동(EI10d), 14.2절 S1–S3 |
 | AI8 | EQS(질의 에셋·관리자·생성기·시험·문맥, `BtServiceRunEqs`·`BtTaskRunEqsQuery`). AI8a(핵심·내비 없는 노드), AI8b(내비·물리, 12장), AI8c(behavior tree·AI task 연결, 13장 — AI8c1·AI8c2)로 나눈다(11장, AID72) | AI4 |
-| AI9 | gameplay debugger·디버그 표시(`GameplayDebugDrawComponent`·`EqsDrawComponent`), behavior tree 실행 기록 | CR23(렌더 RS13) |
+| AI9 | gameplay debugger의 AI 항목·디버그 표시(`EqsDrawComponent`), behavior tree 실행 기록. 디버거 본체는 [게임플레이 디버거](../GameplayDebugger/README.ko.md)의 GD1·GD2 | CR23(끝) |
 
 - 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push다. 세부는 그 단계 장에 쓴다(AI1 = 2장).
 - AI2는 AI2a(에셋·노드·template — 3장), AI2b(실행기 핵심·AI 메시지 — 4장), AI2c(관찰자 중단·병렬 — 5장), AI2d(하위 트리·일시 정지·자원 잠금·AiController — 6장)로 나눈다(UE `BehaviorTreeComponent.cpp` 3600줄). AI2d는 다시 AI2d1(하위 트리·동적 하위 트리·일시 정지·자원 잠금)과 AI2d2(기본 트리 에셋·AiController 함수)로 나눈다(AID24).
