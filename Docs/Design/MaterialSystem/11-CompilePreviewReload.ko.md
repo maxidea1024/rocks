@@ -63,7 +63,7 @@
 ### 11.4 미리보기
 
 - **미리보기 프로필.** 에디터 호스트의 현재 backend 형식 하나, 미리보기 메시의 정점 입력 타입, 미리보기 view의 렌더 경로 pass만 컴파일한다. Deferred·Forward+ 전환(계획 14.5절 "실시간 확인")은 다른 경로 pass를 추가로 요청한다.
-- **노드 미리보기.** 선택 노드의 출력을 `EvaluateMaterialPreview`로 내는 번역을 따로 한다. 정점 입력은 엔진 기본, pass는 미리보기 전용 unlit pass `MaterialPreview` 하나다(Renderer 14.3절. UE도 BasePass 하나로 줄인다, `ED/MaterialEditor/Private/MaterialEditor.cpp:351–376`). 텍스처 객체·`Surface`·`MaterialAttributes`처럼 색으로 보일 수 없는 타입은 정해진 시각화(텍스처 샘플·BaseColor 등)를 쓴다. 동시에 컴파일하는 노드 미리보기 수에 상한을 둔다(계획 14.8절).
+- **노드 미리보기.** 번역 입력의 `previewNode`가 가리킨 노드의 첫 출력을 Emissive Color로 내는 번역을 따로 한다. 노드 안 그림은 UserInterface 도메인으로 번역해 UI 머티리얼 pass로 그리고, 에디터 뷰포트로 볼 때는 Unlit 표면으로 번역한다. 전용 pass `MaterialPreview`는 두지 않는다. 텍스처 객체, 표면, 속성 집합은 정해진 색으로 보인다. 세부는 [MaterialEditor 12.5b절](../MaterialEditor/12-ApplyAndLiveUpdate.ko.md) MED42–MED48이다.
 - **실시간 갱신.** 시간 의존 노드가 있으면 미리보기 viewport가 매 프레임 그린다. 끄기 선택(계획 14.5절 "realtime on/off")은 viewport 갱신만 멈춘다.
 - **dynamic 파라미터 편집.** 인스턴스 에디터·머티리얼 에디터의 파라미터 값 변경은 상수 블록만 바꾼다(compile 0, 계획 MT04).
 

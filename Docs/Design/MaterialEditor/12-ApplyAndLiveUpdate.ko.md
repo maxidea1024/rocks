@@ -38,7 +38,7 @@
   - 자동 저장 사본에 적용하지 않은 변경도 들어간다. 복구하면 잃지 않는다.
 - **MED30 닫을 때의 답.** Yes는 적용, No는 마지막으로 적용한 상태로 되돌리기, Cancel은 닫지 않기다. 되돌리기는 답한 그 자리에서 하고 실행 취소 단계 하나로 남긴다. 끝내기가 뒤의 물음에서 취소돼도 실행 취소로 변경을 되살릴 수 있다(Strata 33.15절).
 - **MED31 Live Update를 끄면 P와 통계가 멈춘다.** 문서 편집은 그대로 된다. P를 다시 쓰지 않고 11장의 번역·진단도 다시 하지 않는다. 켜거나 Apply하면 한 번에 맞춘다.
-- **MED32 노드 미리보기도 같은 길이다.** 노드마다 그 출력을 방출 색에 이은 사본을 다른 id로 쿠킹한다. 별도 컴파일 관리자를 두지 않는다. 그래서 MaterialSystem의 `PreviewSession`(E6)·`CompileCoordinator`의 노드 미리보기(E7)는 이 길로 채운다.
+- **MED32 노드 미리보기는 에셋 길을 거치지 않는다(개정 7).** 처음에는 노드마다 사본을 쿠킹하기로 했다. 그러면 노드 수만큼 패키지를 쓰고 로드하는데, 그림에 필요한 것은 번역 결과와 셰이더 둘뿐이다. 그래서 메모리에서 번역하고, 셰이더는 편집한 머티리얼과 같은 개발 묶음 표로 컴파일하고, 노드 안에 UI 머티리얼로 그린다. 별도 컴파일 관리자는 여전히 두지 않는다. MaterialSystem의 `PreviewSession`(E6)은 미리보기 에셋이, 노드 미리보기(E7)는 이 길이 채운다. 세부는 12.5b절이다.
 
 ### 12.3 단계
 
@@ -172,6 +172,60 @@ UE 5.8의 viewport 툴바 오른쪽은 Camera, View Modes, Performance and Scala
 - **MED40 도형 메뉴는 따로 둔다.** UE는 Preview Scene 메뉴 하나에 도형, 슬롯, 프로필, 장면 옵션을 모두 넣는다. Rocks는 도형 콤보의 아이콘이 지금 도형을 보이고, 프로필 메뉴가 그 옆에 선다. 한 번에 닿는 항목이 많아지고, 다른 에셋 편집기의 메뉴와 모양이 같다.
 - **MED41 함수 창.** 머티리얼 함수 편집기(ME9)는 미리보기 viewport가 있으면 같은 탭을 갖는다. 지금 고칠 것은 없다.
 
+### 12.5b ME6d 세부
+
+#### 단계
+
+| 단계 | 내용 | 완료 조건 |
+|---|---|---|
+| ME6d1 | 번역 입력의 미리보기 노드, 노드 하나의 번역 결과와 셰이더 묶음 만들기, 묶음 표의 노드 미리보기 칸 | 노드 종류와 출력 타입마다 원문이 맞다. 노드 미리보기를 올려도 머티리얼 묶음은 그대로다 |
+| ME6d2 | 노드 안 그림, 제목의 화살표, 새로 만드는 규칙, 콤보의 Realtime Nodes·All Node Previews, Enable·Disable Realtime Preview, Force Refresh Previews(Space) | 노드를 펼치면 결과 그림이 보인다. 상류 값을 고치면 그림이 바뀐다 |
+| ME6d3 | 제목의 눈 단추와 Start·Stop Previewing Node | 뷰포트의 메시에 그 노드의 결과가 보인다. 멈추면 머티리얼로 돌아온다 |
+| ME6d4 | 그림 위의 값 툴팁 | 마우스 아래의 값이 자릿수와 채널 수에 맞게 보인다 |
+
+#### UE 5.8에서 확인한 것
+
+| 사실 | 자리 |
+|---|---|
+| 그림은 96×96이고 둘레 여백이 5라 자리는 106×106이다. 커서는 십자다 | `SGraphNodeMaterialBase::CreatePreviewWidget`·`FPreviewViewport::GetSize` |
+| 보이는 핀이 적은 쪽 열 아래에 둔다. 출력이 없으면 왼쪽이고, 두 열의 수가 같으면 두 열 아래 왼쪽이다. 접힌 고급 입력 핀은 세지 않는다 | `CreateBelowPinControls` |
+| 제목 오른쪽에 눈 단추와 접는 화살표가 있다. `bHidePreviewWindow`인 노드에는 둘 다 없다 | `CreateTitleRightWidget` |
+| 접기는 undo할 수 있고 저장된다. 기본은 접힘이고 텍스처 표본, 색 상수, 파라미터, Custom 등만 처음부터 펼친다 | `ToggleCollapsed`·`UMaterialExpression` 생성자들 |
+| 출력 0만 본다. Unlit·반투명이고 시간은 Realtime Nodes를 켠 때만 흐른다. 끄면 0이다 | `FMatExpressionPreview`·`FPreviewElement::Draw_RenderThread` |
+| 텍스처 객체는 UV 0으로 표본한 색, Make·Set Material Attributes는 Base Color, 표면(Substrate)은 `PreviewColor`, shading model은 0이다 | `CompilePreview` 재정의들 |
+| 표면의 `PreviewColor`: Slab은 `lerp(DiffuseAlbedo, F0, metallic)`, Unlit은 방출 색, 섞기는 색도 같은 비율로 섞고, 위아래 쌓기는 반씩이다 | `Substrate.ush` |
+| All Node Previews는 기본으로 꺼져 있다. 끄면 고친 노드와 `bRealtimePreview`인 노드만 다시 만든다. 하류 노드에는 옛 그림이 남는다 | `RefreshExpressionPreviews` |
+| 뷰포트로 보는 노드는 하나다. 같은 노드를 다시 고르면 멈춘다. Break Material Attributes는 그 입력의 노드를 대신 본다. UI·Post Process 도메인은 도메인을 지킨다 | `SetPreviewExpression` |
+| 값 툴팁은 작은 부동소수점 대상에 한 번 더 그려 읽는다. `%.2g`를 채널 수만큼 쓴다 | `Readback_RenderThread`·`ExpressionPreviewValueText` |
+
+#### 결정
+
+- **MED42 번역은 입력의 칸 하나로 바꾼다.** `MaterialTranslationInput::previewNode`에 노드 id를 주면 번역기는 출력 노드의 연결을 모두 떼고, 그 노드의 첫 출력을 Emissive Color에 잇는다. 그 뒤는 보통 번역이다. 노드에서 닿지 않는 그래프는 번역하지 않으므로, 다른 곳이 틀려도 이 노드의 그림은 나온다. 문서는 바꾸지 않는다.
+  - 색으로 바꾸는 규칙은 다음과 같다. 스칼라는 세 칸에 되풀이하고, 두 칸 값은 (x, y, 0), 네 칸 값은 앞 세 칸이다. bool은 0과 1이다. 텍스처 객체, 속성 집합, 표면, shading model은 위 표의 UE 규칙을 따른다.
+  - 하위 그래프 안의 노드도 볼 수 있다(번역기가 먼저 평탄하게 만들고 노드 id는 그대로다).
+- **MED43 노드 그림은 UI 도메인이다.** 노드 안 그림의 traits는 UserInterface·Opaque다. UI 렌더러가 머티리얼 브러시를 이미 그리므로(UiToolkit 41.4절) 새 pass가 필요 없다. 카메라 벡터와 법선이 (0, 0, 1)이고 UV가 0–1인 것은 UE의 캔버스 타일과 같다. MaterialSystem 11.4절의 pass `MaterialPreview`는 만들지 않는다.
+  - UI 도메인에 없는 값(장면 깊이, 장면 색 등)에 닿는 노드는 그림 대신 이유를 보인다. UE도 이런 노드의 그림에는 뜻이 없다.
+  - 감마는 UI 출력이 넣으므로 번역에 `pow`를 넣지 않는다. 보이는 색은 UE와 같다.
+- **MED44 묶음 표의 칸.** `DevelopmentMaterialBundleTable`에 칸 둘을 둔다(머티리얼, 노드 미리보기). 칸마다 올리는 쪽이 하나다. 읽는 쪽은 두 칸을 이은 snapshot 하나를 본다. 머티리얼 쪽이 다시 올려도 노드 미리보기가 사라지지 않고, 반대도 같다. 같은 묶음이 두 칸에 있으면 하나로 센다.
+- **MED45 머티리얼이 먼저다.** 새 노드 미리보기는 머티리얼 칸의 다시 만들기가 끝난 뒤에 올린다. 다시 만들기는 묶음을 모두 컴파일한 뒤 교체하므로, 함께 올리면 뷰포트의 머티리얼이 노드 그림을 기다린다.
+- **MED46 다시 만드는 규칙.** 편집이 끝나면(끄는 동안은 아니다) 펼친 노드를 번역하고, 원문이 바뀐 노드만 새로 올린다. 원문이 같으면 셰이더도 같으므로 컴파일하지 않는다. All Node Previews는 UE와 달리 기본으로 켠다. Rocks는 바뀐 노드만 컴파일하므로 비용이 작고, 하류에 옛 그림이 남으면 틀린 값을 보여 준다. 끄면 UE와 같이 고친 노드와 실시간 표시를 한 노드만 다시 만든다.
+  - 한 번에 번역하는 노드 수를 제한한다(프레임마다 4개, 화면에 보이는 것부터). 노드가 많은 그래프를 열어도 창이 멈추지 않는다.
+  - 새 그림이 준비될 때까지 앞 그림을 둔다. 첫 그림이나 실패한 노드에는 어두운 바탕을 보인다. 실패하면 경고 아이콘을 얹고 툴팁에 이유를 적는다.
+- **MED47 접힘은 `NodeLayout::collapsed`다.** 기본값을 `true`로 바꾼다. 미리보기가 없는 도메인에는 효과가 없다(GD-V18). 새 노드의 첫 값과 미리보기를 숨기는 종류는 노드 정의가 갖는다(`MaterialNodeFlags::PreviewExpanded`·`PreviewHidden`). 값은 UE 생성자를 따른다. 직렬화는 기본값과 같은 필드를 적지 않으므로 옛 에셋의 노드는 접힌 채 열린다.
+- **MED48 뷰포트로 보는 노드도 색인 표시다.** ME6b2의 `shownOn`과 같은 길이다. 미리보기 사본 P의 색인 항목에 `previewNode`를 적으면 쿠커가 번역 입력에 넘기고 쿠킹 키에도 넣는다. 사본의 파일은 그대로다. P의 traits는 Unlit·Opaque이고, UI와 Post Process는 도메인을 지킨다. 뷰포트 왼쪽 위에 "Previewing: <노드 이름>"을 보인다.
+  - 보던 노드를 지우면 멈춘다. undo로 돌아와도 다시 켜지 않는다.
+  - 창을 닫으면 잊는다. 저장하지 않는다(UE도 같다).
+  - Apply는 미리보기 중이어도 머티리얼 전체를 적용한다. Stats와 오류 목록도 머티리얼 전체의 것이다.
+
+#### 구현
+
+1. **번역기.** 평탄하게 만든 뒤 함수를 펼치기 전에 연결을 바꾼다. 함수 호출 노드의 출력이 펼치기를 거쳐야 하기 때문이다. 없는 노드나 출력 없는 노드면 InvalidArgument다.
+2. **만들기.** `MaterialCook`의 `BuildMaterialNodePreview(prepared, …, out)`가 번역, 원문 쓰기, 상수, 연결(`MaterialTranslationLinker`), artifact까지 쿠킹과 같은 함수로 만든다. 결과는 파라미터 표, artifact, 형식 표, 셰이더 묶음, 값의 채널 수, 실패 이유다. 패키지와 너겟은 쓰지 않는다.
+3. **그림.** `MaterialNodePreviews`(EditorMaterial)가 노드마다 결과와 브러시를 쥔다. 텍스처는 머티리얼 참조 표의 순서로 UI 텍스처를 등록한다. 창마다 하나다. 여러 창의 묶음은 모듈이 모아 한 번에 올린다.
+4. **노드 본문.** GraphView는 도메인이 준 본문을 핀 열 아래에 놓는 자리만 안다(`GraphNodeBody`: 크기, Element, 놓는 쪽). 재경유 점과 주석에는 본문이 없다. 멀리 줄인 배율에서는 핀 값 편집기처럼 본문을 그리지 않는다.
+5. **시간.** UI 머티리얼 기술에 `freezeTime`을 더한다. 켜면 시간 셋이 0이다. Realtime Nodes가 꺼져 있으면 켠다.
+6. **값 툴팁(ME6d4).** UI 렌더러가 머티리얼 하나를 16×16 RGBA16F 대상에 감마 없이 그려 읽는 요청을 받는다. 마우스가 그림 위에 있는 동안만 요청하고, 앞 요청이 끝나기 전에는 새로 보내지 않는다.
+
 ### 12.6 시험
 
 - **AssetDatabase**: 다른 id로 쓴 사본을 그 id로 읽음, 원본 정보·파일·dirty가 그대로임, 잘못된 id.
@@ -182,6 +236,7 @@ UE 5.8의 viewport 툴바 오른쪽은 Camera, View Modes, Performance and Scala
 - **ME6b**: 표의 수와 공개·비우기, 묶음 셋 가운데 하나가 실패한 다시 만들기의 수, 같은 원문의 두 묶음, 수를 모르는 네 경우. 슬롯 비트와 설정 왕복, 끈 슬롯의 원래 머티리얼, 슬롯이 늘어난 새 판, 메뉴가 열린 채인지. ShaderBall의 크기·닫힌 면·법선·UV 범위·충돌. `copyOf`가 있는 항목의 용도가 M과 같음. self-test는 `MaterialShaderBall.ppm`·`MaterialSlots.ppm`을 남긴다.
 - **ME6b2**: 종류를 바꾸면 앞 액터가 사라지고 슬롯의 머티리얼이 옮겨 감, 같은 종류는 액터를 다시 씀, 끌어 놓기(메시, 여럿 가운데 첫 메시, 메시 아님, 놓은 뒤), `shownOn`이 용도에 더해지고 비우면 M과 같음, 같은 값이면 다시 읽히지 않음, 사본을 쓰기 전에 정한 값, 바꾸기 실패 뒤 다음 쓰기, Live Update를 끈 채 바꾸기. 창 둘이 저장한 슬롯이 서로를 지우지 않음. self-test는 슬롯을 끄고 켜 그림이 바뀌는지 보고, 빛을 돌리는 화면 `MaterialLightArrow.ppm`과 스킨 메시를 고른 `MaterialSkeletalMesh.ppm`을 남긴다.
 - **ME6c**: 창의 탭은 self-test가 본다. 처음에 닫혀 있고, 툴바 메뉴의 길로 Details 묶음 앞에 열리고, 닫으면 Details가 앞에 남는다. `MaterialPreviewScene.ppm`(탭), `MaterialPreviewSceneMenu.ppm`(펼친 프로필 메뉴), `MaterialPreviewNoPost.ppm`(후처리를 끈 그림 — 켠 그림과 달라야 한다)을 남긴다. 내용을 한 번만 만들고 창과 함께 놓는 것은 메시 창 시험이 같은 클래스로 본다(MeshEditor 13.9절). 나머지는 Strata 48.10절이다.
+- **ME6d**: 번역기 — 출력 타입마다의 색, 텍스처 객체·속성 집합·표면·shading model, 하위 그래프와 함수 호출, 다른 가지의 오류가 섞이지 않음, 없는 노드. 만들기 — 같은 그래프는 같은 묶음, 파라미터와 텍스처 연결, UI에 없는 값의 이유. 묶음 표 — 칸 둘의 합침, 한 칸만 바꾸기, 같은 묶음, 비우기. 편집기 — 바뀐 노드만 올림, 머티리얼을 기다림, 접기의 undo, 핀 수에 따른 자리, 새 노드의 첫 값. 뷰포트 — 켜고 끄기, 지운 노드, 도메인마다의 traits. self-test는 `MaterialNodePreviews.ppm`·`MaterialPreviewingNode.ppm`을 남긴다.
 - **self-test**: 머티리얼을 쓰는 메시 창을 레벨 대신 연다(둘 다 적용한 머티리얼을 본다). 구는 바뀌고 큐브는 그대로인지, Apply 뒤 큐브가 바뀌는지, undo 뒤에도 적용한 모습이 남는지를 픽셀 수로 본다(Strata 50.6절). 창 검사는 Apply와 Live Update가 켜지고 꺼지는 때를 본다. `MaterialApply*.ppm`을 남기고 눈으로 본다.
 
 ### 12.7 알려진 차이
@@ -202,4 +257,5 @@ UE 5.8의 viewport 툴바 오른쪽은 Camera, View Modes, Performance and Scala
 | 3 | 2026-12-25 | ME6a 리뷰 반영: undo로 저장된 상태에 돌아온 미리보기도 hook을 거침, 끊긴 import의 Apply는 실패, 되돌리기 실패의 안내, 끌기 도중에 연 창의 처음 모습 |
 | 4 | 2026-12-25 | ME6b 세부(12.5절): UE 사실, MED33–MED38, ME6b1·ME6b2로 나눔 |
 | 6 | 2026-12-25 | ME6c 세부(12.5a절): MED39–MED41, 공용 부분은 Strata 48.10절 |
+| 7 | 2026-12-25 | ME6d 세부(12.5b절): MED32를 바꿔 노드 미리보기는 메모리에서 번역해 UI 머티리얼로 그림, MED42–MED48, 단계 ME6d1–ME6d4 |
 | 5 | 2026-12-25 | ME6b2 세부: 메시 종류 정하기, 끌어 놓기, 용도 `shownOn`을 바꾸는 길. ME6b1 리뷰 반영: 슬롯 저장은 바꾼 칸만, 셰이더 수의 예외와 UE와 다른 뜻 |

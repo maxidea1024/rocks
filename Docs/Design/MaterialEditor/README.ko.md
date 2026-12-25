@@ -23,7 +23,7 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [09-Palette](09-Palette.ko.md) | ME3: Palette 탭, 키로 노드 만들기, 새 노드의 첫 값, Paste Here(MEN1–MEN9) |
 | [10-Find](10-Find.ko.md) | ME4: Find Results 탭, 머티리얼 검색 글, 함수 안 찾기(MEF1–MEF7) |
 | [11-Stats](11-Stats.ko.md) | ME5: 편집 중 번역, Stats 탭, 진단과 노드 표지, 통계 줄, 셰이더 컴파일 오류(MES1–MES17) |
-| [12-ApplyAndLiveUpdate](12-ApplyAndLiveUpdate.ko.md) | ME6: Apply·Live Update·닫기 물음, 미리보기 에셋, 노드 미리보기(MED27–MED32) |
+| [12-ApplyAndLiveUpdate](12-ApplyAndLiveUpdate.ko.md) | ME6: Apply·Live Update·닫기 물음, 미리보기 에셋, Preview Scene Settings 탭, 노드 미리보기(MED27–MED48) |
 
 ## 요약
 
@@ -99,3 +99,5 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 49 | 2026-12-25 | ME6a 리뷰 반영(12장 개정 3): undo로 저장된 상태에 돌아온 미리보기의 참조 목록, 끊긴 import의 Apply는 실패로 알림, 되돌리기 실패 안내 |
 | 50 | 2026-12-25 | ME6b 세부 설계(12장 개정 4): 셰이더 수, 슬롯 고르기, ShaderBall, 스킨 메시, 미리보기 에셋의 용도. 번역·원문 쓰기 시간(11.5절) |
 | 51 | 2026-12-25 | ME6b2 세부(12장 개정 5): 스킨 메시 미리보기, 메시 끌어 놓기, 미리보기 사본에만 더하는 용도 |
+| 52 | 2026-12-25 | ME6c 세부(12장 개정 6): Preview Scene Settings 탭과 프로필 메뉴(공용 부분은 Strata 48.10절) |
+| 53 | 2026-12-25 | ME6d 세부(12장 개정 7): 노드 미리보기는 메모리에서 번역해 노드 안에 UI 머티리얼로 그림(MED32를 바꿈). 뷰포트로 노드 보기, 값 툴팁 |
