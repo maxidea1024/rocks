@@ -133,13 +133,21 @@ const char* ObserverText(ActorNoticeKind kind) noexcept {
         return "added";
     case ActorNoticeKind::ComponentRemoving:
         return "removing";
+    case ActorNoticeKind::ReplicationChanged:
+        return "replication";
+    case ActorNoticeKind::ReplicationStopped:
+        return "stopped";
+    case ActorNoticeKind::SubobjectAdded:
+        return "subobject added";
+    case ActorNoticeKind::SubobjectRemoved:
+        return "subobject removed";
     }
 
     return "?";
 }
 
 void ObserverHear(void*, World&, const ActorNotice& notice) noexcept {
-    ObserverRecord(ObserverText(notice.kind), notice.actor, notice.component);
+    ObserverRecord(ObserverText(notice.kind), notice.actor, notice.object);
 }
 
 struct ObserverWorld {

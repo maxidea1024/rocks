@@ -30,17 +30,30 @@ enum class ActorNoticeKind : uint8 {
     // 밖에서 이미 파괴됐을 수 있으므로 component는 handle로만 쓴다. ComponentAdded가 오지 않은
     // Component(등록에 실패했거나 끝내지 않은 것)에도 온다.
     ComponentRemoving,
+    // Starting을 보낸 Actor의 복제 설정(Actor::Replication)이 바뀌었거나, Actor::SetReplicated가
+    // 끝낸 복제를 다시 켰다. 지금 복제해야 하는지는 World::WantsActorReplication으로 묻는다.
+    ReplicationChanged,
+    // Starting을 보낸 Actor의 복제를 게임이 끝냈다(Actor::StopReplication).
+    ReplicationStopped,
+    // Starting을 보낸 Actor와 함께 복제할 객체를 목록에 넣었다(Actor::AddReplicatedSubobject).
+    SubobjectAdded,
+    // 그 객체를 목록에서 뺐다. 객체가 이미 없을 수 있으므로 object는 handle로만 쓴다.
+    SubobjectRemoved,
 };
 
 struct ActorNotice {
     ActorNoticeKind kind = ActorNoticeKind::Starting;
     ObjectHandle actor;
-    // ComponentAdded·ComponentRemoving의 Component다(그 밖에는 null).
-    ObjectHandle component;
+    // ComponentAdded·ComponentRemoving의 Component, SubobjectAdded·SubobjectRemoved의 객체다(그
+    // 밖에는 null).
+    ObjectHandle object;
+    // ReplicationStopped에서 클라이언트가 Actor를 갖고 있는지다. 거짓이면 클라이언트도 지운다.
+    bool keepOnClients = false;
 };
 
 // context는 등록할 때 넘긴 값이다. 관찰자는 Actor를 읽고 관찰자를 더하거나 뺄 수 있다. World 구조는
-// 바꾸지 않는다(Spawn·Destroy·Component 추가 금지 — 계약).
+// 바꾸지 않는다(Spawn·Destroy·Component 추가 금지 — 계약). 알릴 일도 만들지 않는다(소유자, 복제
+// 설정, 함께 복제할 객체). 만들면 뒤의 관찰자는 그 알림을 지금 알림보다 먼저 받는다.
 using ActorObserver = void (*)(void* context, World& world, const ActorNotice& notice) noexcept;
 
 } // namespace rocks
