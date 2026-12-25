@@ -9,9 +9,12 @@ namespace rocks {
 // 그 실패가 에셋 쪽 어떤 분류인지는 이 코드로 따로 준다(ErrorCode 하나로는 "손상"과 "더 새 버전"을
 // 가를 수 없다). 원본 오류 코드는 AssetDiagnostic::error에 그대로 남긴다.
 //
-// 여기 값은 진단 이름과 1:1이며 저장 포맷이 아니다(순서를 바꿔도 된다). A1이 내는 것은 패키지·
-// 매니페스트·로드 쪽(CorruptPackage·UnsupportedVersion·NewerVersion·MissingDependency·TypeMismatch·
-// IncompatibleCook·UnpackagedReference·UnsupportedCycle)이고, 나머지는 A2–A5가 같은 이름표를 쓴다.
+// 여기 값은 진단 이름과 1:1이다. 메시 너겟 헤더가 경고를 번호로 저장하므로 새 코드는 맨 끝에만
+// 더하고 순서를 바꾸지 않는다(캐시에 남은 너겟의 경고가 다른 이름으로 읽힌다).
+//
+// A1이 내는 것은 패키지·매니페스트·로드 쪽(CorruptPackage·UnsupportedVersion·NewerVersion·
+// MissingDependency·TypeMismatch·IncompatibleCook·UnpackagedReference·UnsupportedCycle)이고,
+// 나머지는 A2–A5가 같은 이름표를 쓴다.
 // 메시 코드는 MeshSource 모듈(MA1)과 MeshTools 빌드(MA2a·MA5a)가 MeshDiagnostic::code로, 스켈레톤
 // 코드는 Animation 모듈(MA4a)이 SkeletonDiagnostic::code로, 클립 코드는 Animation 모듈(MA6a)이
 // ClipDiagnostic::code로 낸다. Unreal 교환 코드는 엔진 플러그인 UnrealExchange(UX1a)가
@@ -418,7 +421,12 @@ enum class AssetDiagnosticCode : uint16 {
     // 프레임이 있어 그 프레임은 기본 사각형을 썼다(PlumeCutoutDegenerateHull — setting = 그런
     // 프레임 수).
     PlumeCutoutUnsupportedFormat,
-    PlumeCutoutDegenerateHull
+    PlumeCutoutDegenerateHull,
+    // 애니메이션 컴포지션(Docs/Design/AnimationComposition 4.3절): 쿠킹과 로드의 규칙 위반
+    // (InvalidAnimationComposition — 오류), 규칙을 어긴 컴포지션을 임포트함
+    // (AnimationCompositionNotPlayable — 경고, detail = 어긴 항목의 번호, 규칙 이름은 로그).
+    InvalidAnimationComposition,
+    AnimationCompositionNotPlayable
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

@@ -11,6 +11,8 @@
 #include <AudioAssets/SoundCategoryChain.h>
 #include <AudioAssets/SoundConcurrencyEntry.h>
 #include <AudioAssets/SoundPlaybackSettings.h>
+#include <AudioAssets/SoundSourceRef.h>
+#include <EngineAudio/AudioFadeCurve.h>
 #include <Object/ObjectHandle.h>
 
 // 재생 handle·상태·결과·옵션이다(Docs/Design/AudioSystem 3.4·3.35.4절).
@@ -105,11 +107,19 @@ enum class PlaybackEndReason : uint8 {
 
 enum class PlaybackEventKind : uint8 {
     Started,
-    Ended
+    Ended,
+    // PlayOptions::fadeIn이 끝났거나 다른 페이드가 그 자리를 대신했다(3.63.7절).
+    FadedIn,
+    // voice를 놓고 가상이 됐다.
+    Virtualized,
+    // 가상에서 돌아왔다. voice는 다시 경쟁해서 얻는다.
+    Realized
 };
 
-// 재생마다 Started 0–1번, Ended 정확히 1번 온다(3.5.4절). mixFrame은 Started면 시작 frame, Ended면
-// 끝 frame이다(소리를 내지 않고 끝났으면 audio::UnsetMixFrame).
+// 재생마다 Started 0–1번, Ended 정확히 1번 온다(3.5.4절). FadedIn은 fadeIn을 준 재생에 0–1번 오고,
+// Virtualized와 Realized는 번갈아 온다. 이 셋은 Started보다 먼저 올 수 있지만 Ended 뒤에는 오지
+// 않는다. mixFrame은 Started면 시작 frame, Ended면 끝 frame이고(소리를 내지 않고 끝났으면
+// audio::UnsetMixFrame), 나머지는 엔진이 알아챈 frame이다.
 struct PlaybackEvent {
     PlaybackHandle handle;
     PlaybackEventKind kind = PlaybackEventKind::Started;
@@ -159,6 +169,14 @@ struct BeatPlay {
     BeatCommandCallback onBeat;
 };
 
+// 재생 페이드 하나다. seconds는 유한한 0 이상, level은 [0, MaxVoiceGain]이다. 재생의 volume과 따로
+// 곱하므로 페이드 중에 volume을 바꿔도 페이드가 끊기지 않는다.
+struct PlayFade {
+    float seconds = 0.0f;
+    float level = 1.0f;
+    AudioFadeCurve curve = AudioFadeCurve::Linear;
+};
+
 // ReplaceGraph 교차 페이드 상한(초)이다(3.57.10절).
 inline constexpr float MaxGraphReplaceFadeSeconds = 60.0f;
 
@@ -175,6 +193,10 @@ struct PlayOptions {
     // 0에서 volume까지 올리는 길이(mix frame)다. 0이면 바로 volume이다. 제어 쪽이 묶음마다
     // 평가하므로 해상도는 게임 프레임 간격이다(3.35.6절).
     uint32 fadeInFrames = 0;
+    // 있으면 0에서 level까지 올리며 시작한다(UE FadeIn — 3.63.7절). 끝나면 FadedIn이 온다. 시계는
+    // 재생 시계라 일시정지 동안 멈추고, 박자 재생은 확정한 시작에서 잰다. 범위 밖은
+    // InvalidArgument다. 예: options.fadeIn = PlayFade{2.0f};
+    Optional<PlayFade> fadeIn;
     // 있으면 사운드 우선순위 대신 쓴다([MinSoundPriority, MaxSoundPriority] — UE
     // bOverridePriority·Priority, 3.41.1절). 범위 밖은 InvalidArgument다.
     Optional<float> priority;
@@ -197,6 +219,9 @@ struct PlayOptions {
     // 사운드 분류 대신 쓸 분류 사슬이다(UE UAudioComponent::SoundClassOverride — 3.43.1절).
     // 비었으면 사운드 것, 그것도 없으면 엔진 기본 분류(SetDefaultCategory)다.
     SoundCategoryChainRef category;
+    // 사운드의 감쇠 대신 쓸 감쇠다(UE PlaySoundAtLocation의 AttenuationSettings — 3.63.5절). 감쇠가
+    // 없는 사운드도 이 값으로 공간에 놓인다. 2D 재생은 쓰지 않는다. 범위 밖은 InvalidArgument다.
+    SoundAttenuationRef attenuation;
     // 분류 값과 OR한다(UE bAlwaysPlay·bIsUISound — 3.43.4절).
     bool alwaysPlay = false;
     bool isUiSound = false;

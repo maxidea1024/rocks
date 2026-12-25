@@ -495,6 +495,8 @@ struct WorldDesc {
     bool hasAuthority = true;
     // 스트리밍 셀을 고르는 방식이다(World::StreamingMode).
     WorldStreamingMode streamingMode = WorldStreamingMode::BySources;
+    // 화면을 그리지 않는 전용 서버의 World인지다(World::IsDedicatedServer).
+    bool isDedicatedServer = false;
 };
 
 namespace detail {
@@ -1896,6 +1898,21 @@ public:
 
     WorldStreamingMode StreamingMode() const noexcept {
         return streamingMode_;
+    }
+
+    // 전용 서버의 World인지다(UE UWorld::GetNetMode() == NM_DedicatedServer —
+    // Docs/Design/AnimationComposition 8.4절). 화면을 그리지 않으므로 보이는 것만을 위한 일은 하지
+    // 않아도 된다. 만들 때 정하고(WorldDesc::isDedicatedServer — 기본은 거짓), GameInstance가
+    // NetMode에 맞춰 넘긴다.
+    //
+    // 사용 예:
+    //   if (!GetWorld().IsDedicatedServer()) { SpawnFootstepEffect(); }
+    bool IsDedicatedServer() const noexcept {
+        return isDedicatedServer_;
+    }
+
+    void SetDedicatedServer(bool value) noexcept {
+        isDedicatedServer_ = value;
     }
 
     // 이 World가 게임 결과를 정하는 쪽(서버, 단독 실행)인지다(Docs/Design/EngineRuntime 44.9절).
@@ -3662,6 +3679,7 @@ private:
         ObjectHandle owner;
     };
     WorldStreamingMode streamingMode_ = WorldStreamingMode::BySources;
+    bool isDedicatedServer_ = false;
     bool hasAuthority_ = true;
     // Actor와 Component 자신의 복제 필드 수다(HasOwnNetFields가 처음 쓸 때 정한다).
     static constexpr uint32 UnknownNetFields = NumericLimits<uint32>::Max();

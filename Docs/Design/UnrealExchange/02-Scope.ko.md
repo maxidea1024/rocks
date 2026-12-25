@@ -5,9 +5,10 @@
 | 텍스처 | `UTexture2D`·`UTextureCube`·`UTexture2DArray`·`UTextureCubeArray`·`UVolumeTexture` |
 | 정적 메시 | `UStaticMesh` |
 | 스켈레톤·스킨 메시 | `USkeleton`·`USkeletalMesh` |
-| 애니메이션 | `UAnimSequence` |
+| 애니메이션 | `UAnimSequence`·`UAnimMontage`(개정 67 — 21장) |
 | 머티리얼 | `UMaterial`·`UMaterialInstanceConstant`·`UMaterialFunction`·`UMaterialFunctionInstance`·`UMaterialParameterCollection` |
 | 물리 재질(개정 41 — 19장) | `UPhysicalMaterial` |
 | 물리 에셋(개정 80 — 22장) | `UPhysicsAsset` |
+| 커브(개정 67 — 21.3절) | `UCurveFloat` |
 
-범위 밖(추출 시 `UnsupportedAsset` 진단): 레벨·액터·블루프린트, montage·composite·blend space·pose asset, 렌더 타깃·미디어·IES·runtime virtual texture, Niagara, landscape, 사운드. Rocks에서 UE로 되돌리는 방향은 없다.
+범위 밖(추출 시 `UnsupportedAsset` 진단): 레벨·액터·블루프린트, composite·blend space·pose asset, 렌더 타깃·미디어·IES·runtime virtual texture, Niagara, landscape, 사운드. Rocks에서 UE로 되돌리는 방향은 없다.

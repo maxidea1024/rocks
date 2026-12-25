@@ -1304,10 +1304,6 @@
       "source": "Runtime Virtual Texture Sample Parameter Properties",
       "context": "rocks::material::RuntimeVirtualTextureSampleParameterProperties DisplayName"
     },
-    "39d6565d-7272-f79a-ce77-47f05422cba3": {
-      "source": "Blend",
-      "context": "Category Blend"
-    },
     "39f0cdaa-1d66-97bf-7b1d-513e7da46624": {
       "source": "Field Setup",
       "context": "Category Field Setup"
