@@ -431,6 +431,8 @@ TEST(UiWorld_WidgetAssetDrawsItsText) {
     REQUIRE(bench.Edit(panel, [](WorldWidgetComponent& widget) noexcept {
         widget.SetDrawAtDesiredSize(true);
         widget.SetManualRedraw(true);
+        // 이 World에는 플레이어 화면이 없다. 화면 밖으로 보아 다시 그리기를 미루지 않게 한다.
+        widget.SetTickWhenOffscreen(true);
         return Result<void>::Success();
     }));
     REQUIRE(bench.SetDesign(panel, DesignLow) && bench.Load());
