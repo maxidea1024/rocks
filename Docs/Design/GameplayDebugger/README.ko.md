@@ -10,4 +10,4 @@
 | [2. 화면 글자](02-ScreenText.ko.md) | 색이 섞인 줄, 단, 바탕(GD1) |
 | [3. 디버거 본체](03-Core.ko.md) | 대상 고르기, 키, 명령, 설정(GD2) |
 
-AI 항목(AI, behavior tree, perception, EQS)의 내용은 AI 런타임 15장에 구현 단계 때 적는다.
+AI 항목(AI, behavior tree, perception, perception system, EQS)의 내용은 [AI 런타임 15장](../AiRuntime/15-GameplayDebugger.ko.md)에 있다.

@@ -89,7 +89,77 @@ perception component는 대상이 Pawn이면 `AiController`에 걸린 것, Pawn�
 
 `N Listeners`를 쓰고, 만들어진 감각마다 `DescribeTo`를 부른다. sight는 대상의 수와 질의의 수(범위 안, 범위 밖)를 쓴다. UE의 `Pending`은 비동기 trace의 대기 수인데 우리 sight는 그 자리에서 trace하므로 없다.
 
-## 15.7 결정
+## 15.7 EQS 항목
+
+대상과, 대상이 Pawn이면 그 Controller가 주인인 질의의 마지막 결과를 보인다. 질의는 끝나면 사라지므로 `EnvQueryManager`가 결과를 따로 남긴다.
+
+### 15.7.1 질의의 기록
+
+`EnvQueryRecord`(`Ai/Eqs/EnvQueryRecord.h`)는 끝난 질의 하나의 사본이다. 만든 뒤에는 바뀌지 않는다.
+
+| 값 | 내용 |
+|---|---|
+| `query`, `owner`, `queryId`, `mode` | 질의의 template, 주인, 번호, 고르는 방식 |
+| `time` | 끝난 World 시각(초) |
+| `option` | 마지막으로 돈 option. 앞의 option들은 유효한 item을 내지 못했다 |
+| `items` | 그 option의 모든 item. 고른 하나, 나머지 유효한 item, 걸러진 item의 차례다. 유효한 것끼리는 점수 큰 것부터다 |
+| `validCount`, `singleResult` | 유효한 item의 수, 하나를 고르는 질의인지 |
+| `rawData`, `values`, `scores` | item의 값, item마다 시험마다의 값과 점수 |
+
+- 걸러진 item은 어느 시험에서 떨어졌는지와 그때의 값을 가진다. UE는 떨어진 item의 값으로 늘 −1을 보인다. 값을 알아야 문턱을 고칠 수 있으므로 여기는 시험이 낸 값을 남긴다.
+- 사본은 item을 버리기 직전에 만든다. 하나를 고를 때(`PickSingleItem`), 모두 돌려줄 때 버린 item을 빼기 전, 유효한 item이 없어 비우기 전이다.
+- 시간 제한 안에서 끝난 질의와 `RunInstantQuery`를 남긴다. 중단된 질의, 주인이 사라진 질의, 저장에 실패한 질의는 남기지 않는다.
+- 같은 주인과 같은 template의 기록은 새것으로 바꾼다.
+- 기록의 수는 CVar `ai.eqs.recorded_queries`(기본 1024)로 정한다. 넘으면 오래된 것부터 버린다. 0이면 기록하지 않고, 있던 기록도 다음 Tick에 버린다. 디버그 그리기가 빠지는 빌드에서는 기본이 0이다.
+- 기록하지 않는 질의에는 비용이 없다. 기록할 메모리를 얻지 못하면 Warning을 한 번 남기고 그 질의만 기록하지 않는다. 질의의 결과는 그대로다.
+- `ClearTemplateCache`가 기록도 비운다. 기록이 template을 쥐기 때문이다.
+
+`EnvQueryManager::RecordsOf(owner, out)`이 그 주인의 기록을 새것부터 붙인다.
+
+### 15.7.2 시험의 설명
+
+`EnvQueryRuntimeTest`에 가상 함수 둘을 둔다. 문맥(`EnvQueryDescribeContext`)은 World와 에셋의 이름 풀이다.
+
+| 함수 | 하는 일 | 기본 | UE |
+|---|---|---|---|
+| `DescribeTo(context, out)` | 제목 한 줄 | 노드 이름 | `GetDescriptionTitle` |
+| `DescribeDetailsTo(context, out)` | 거르기와 점수의 조건 한 줄 | `AppendRules` | `GetDescriptionDetails` |
+
+`AppendRules(context, condition, out)`은 `at least 100.00, prefer greater [x1.00]` 같은 글을 붙인다. 참거짓 시험은 `condition`을 써서 `require not hit, don't score`처럼 쓴다. provider에 묶인 값은 숫자 대신 매개변수 이름이나 provider의 형식 이름으로 나온다.
+
+| 시험 | 제목 | 세부의 앞 |
+|---|---|---|
+| Distance | `노드: to Querier`. 방식이 있으면 노드 뒤에 `2D`, `Z`, `absolute Z` | — |
+| Dot | `노드: [Querier rotation] and [Querier to Item]` | 절댓값이면 `absolute` |
+| Trace | `노드: from Querier on Visibility` | `sphere (radius 10.00)`, `complex` |
+| Overlap | `노드: Box on WorldStatic` | 크기, `complex` |
+| Volume | `노드: 문맥이나 클래스` | `complex shape`이나 `bounds only` |
+| Project | 노드 이름 | `navmesh`나 채널 |
+| Pathfinding | `노드: PathLength from Querier`. batch면 끝에 `[batch]` | `discard unreachable`이나 `score unreachable as 0` |
+
+### 15.7.3 화면
+
+글(위에서부터):
+
+1. `Queries: 수, press [*] to cycle`. 하나뿐이면 키를 쓰지 않는다. 가장 최근의 다섯까지 보인다.
+2. 질의마다 `[번호] 이름`. 고른 것이 초록이고 나머지는 회색이다. 이름 차례로 놓는다.
+3. `Finished: 시각 (수 s ago), picks 방식`
+4. `Options: [이름] [이름]`. 쓴 option이 초록이다.
+5. 보고 있는 item. 유효하면 `Selected item: 번호`, 걸러졌으면 `Selected item 번호 (설명) failed test 번호: 제목 (세부)`와 `Value: 값`이다.
+6. `Details: on, press [/] to toggle`과 item의 표
+
+표는 유효한 item 열 개까지다. 열은 item의 설명, 점수(아래에 막대), 시험마다의 점수와 값이다. 점수는 초록, 값은 밝은 회색이고, 점수가 0에 가까우면 둘 다 어둡다. 시험을 건너뛴 값은 `SKIP`이다. 보이는 item의 점수가 모두 0인 시험은 열을 두지 않고, 표 아래에 남은 시험의 제목과 세부를 쓴다. 보고 있는 item이 열 번째보다 뒤면 마지막 줄에 그 item을 넣고, 그 줄의 바탕은 노랗다.
+
+월드 표시:
+
+- item마다 반지름 30cm의 점을 둔다. 하나를 고른 질의면 고른 것이 밝은 초록에 `Winner 점수`, 나머지가 어두운 초록에 점수다. 아니면 점수에 따라 빨강에서 초록이다. 시험이 없는 질의는 하늘색이다. 걸러진 item은 파랑이고 `노드 이름(시험 번호)`을 붙인다.
+- 보고 있는 item에는 빨간 점과 위로 벌어진 원뿔을 겹친다. 보고 있는 item은 시점의 앞쪽에서 방향이 시선에 가장 가까운 것이다.
+- 2048개까지만 그린다. 넘으면 `Drawing 2048 of 수 items`를 쓴다.
+- 자리가 없는 item(위치 형식이 아니거나 Actor가 사라짐)은 그리지 않는다.
+
+질의를 고르는 키를 누르면 다음 질의로 넘어간다. 고른 질의는 번호가 아니라 주인과 template으로 기억한다. 새 결과가 와도 고른 질의가 바뀌지 않는다. 그 질의의 기록이 없어지면 가장 최근의 것으로 돌아간다.
+
+## 15.8 결정
 
 | 번호 | 결정 | 까닭 |
 |---|---|---|
@@ -97,8 +167,11 @@ perception component는 대상이 Pawn이면 `AiController`에 걸린 것, Pawn�
 | AID119 | 감각 설정의 설명은 `AiSenseTypeInfo`가 형식으로 고른다 | 설정은 리플렉션 struct라 가상 함수를 둘 수 없다. 형식과 설정의 짝은 이미 그 표가 안다 |
 | AID120 | 활성 decorator와 service도 보인다 | 실행 값이 그 노드들에 있다(15.4절) |
 | AID121 | 도착 판정의 값은 실제 판정과 같은 식으로 낸다 | 진단이 판정과 다르면 "왜 도착하지 않나"를 볼 수 없다 |
+| AID122 | 질의의 기록은 결과와 따로인 사본이고 수에 상한이 있다 | UE는 질의 객체 자체를 주인마다 쥐어서 AI가 많으면 메모리가 끝없이 는다. 결과를 받는 쪽이 item을 고쳐도 기록이 바뀌지 않는다 |
+| AID123 | 기록은 디버거를 켜기 전에도 남긴다 | 한 번만 도는 질의는 디버거를 켠 뒤에는 볼 수 없다. 개발 빌드의 기본값이고 CVar로 끈다 |
+| AID124 | 시험의 설명은 실행 시험이 낸다 | 쿠킹한 게임에는 에셋 노드가 없고 template만 남는다 |
 
-## 15.8 UE와 다른 점
+## 15.9 UE와 다른 점
 
 1. blackboard를 올리고 내리는 키가 다르다(15.4절).
 2. 머리 위의 표시가 그림이 아니라 글자다. AI가 조종하지 않는 Pawn은 `Pawn`으로 가른다.
@@ -107,8 +180,11 @@ perception component는 대상이 Pawn이면 `AiController`에 걸린 것, Pawn�
 5. 이동의 `dot`, `distance`, `height`가 실제 판정의 값이다(AID121).
 6. 서버와 클라이언트의 이동 모드를 따로 쓰는 줄은 GD7이 정한다.
 7. 재생 중인 컴포지션은 에셋의 id로 나온다. 쿠킹한 에셋에는 이름이 없다.
+8. EQS 항목은 2초마다가 아니라 매 프레임 새 기록을 본다. UE의 간격은 서버에서 보내는 비용 때문이다.
+9. EQS 질의의 목록은 시각이 아니라 이름 차례다. 질의 둘이 번갈아 끝나면 줄이 계속 뒤바뀐다.
+10. 걸러진 item의 값이 −1이 아니라 시험이 낸 값이다(15.7.1절).
 
-## 15.9 시험
+## 15.10 시험
 
 - `ReachTest`: 이동 중이 아니면 비었음, 중간 구간과 마지막 구간의 값, 값마다 실제 판정과 같은 결론.
 - `PolyOutline`: 바닥 다각형의 점과 색, off-mesh 연결의 두 끝, 무효 ref, 범위 밖 agent.
@@ -118,4 +194,7 @@ perception component는 대상이 Pawn이면 `AiController`에 걸린 것, Pawn�
 - BehaviorTree 항목: blackboard의 단과 색, 올리고 내리기의 양 끝, 대상이 바뀌면 처음으로, brain이 없는 대상.
 - Perception 항목: component를 찾는 순서, 자극의 점과 선, 만료된 자극은 빠짐, sight와 hearing의 도형, 설명을 따로 두지 않은 설정.
 - PerceptionSystem 항목: listener의 수, 감각의 줄.
-- 모듈을 적재하면 항목 넷이 목록에 있고, 내리면 없다.
+- 질의의 기록: 고르는 방식마다의 차례와 유효 수, 걸러진 item의 시험과 값, 정렬 뒤에도 값과 점수가 item과 맞음, 마지막 option, item이 없는 질의, 바꾸기와 상한, 0, 중단된 질의, 메모리 부족, 캐시 비우기.
+- 시험의 설명: 시험마다 제목과 세부, provider에 묶인 값, 거르기와 점수의 조합.
+- EQS 항목: 질의가 없음, 목록과 고르기, 새 결과가 와도 그대로인 고르기, 보고 있는 item, 표의 열과 줄, 월드 표시의 색과 글, 그리는 수의 상한.
+- 모듈을 적재하면 항목 다섯이 목록에 있고, 내리면 없다.

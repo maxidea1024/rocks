@@ -77,7 +77,8 @@ class HealthCategory final : public GameplayDebuggerCategory {
 | GD1 | 화면 글자: 색이 섞인 줄, 단, 바탕, 가운데 맞춘 월드 글자(2장) | — |
 | GD2 | 본체: 보고서, 항목, 목록, 대상, 키, 명령, 설정, 머리 줄(3장) | — |
 | GD3 | AI 항목 넷: AI(경로 포함), behavior tree, perception, perception system | GD2 |
-| GD4 | EQS: 끝난 질의의 기록, EQS 항목, 디버그 컴포넌트(`EqsDrawComponent`) | GD2 |
+| GD4a | EQS: 끝난 질의의 기록, 시험의 설명, EQS 항목 | GD2 |
+| GD4b | EQS 디버그 컴포넌트(`EqsDrawComponent`)와 시험용 Pawn | GD4a |
 | GD5 | 다른 시스템: 능력, StateTree, Smart Object, navmesh | GD2 |
 | GD6 | 확장: 게임 HUD 숨기기, 관전 카메라 | GD2 |
 | GD7 | 서버의 보고서를 클라이언트로 보내기, 대상의 권한 표시(3.5절) | 네트워킹 |
