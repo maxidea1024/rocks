@@ -366,14 +366,19 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 
 | 함수 | 뜻 |
 | --- | --- |
-| `ActorNoticeKind::Placed` | 배치 Actor를 World에 넣고 묶음의 간선을 고친 뒤, 저장 값을 되살리거나 hook을 부르기 앞에 온다. 편입과 묶음 추가(배치된 prefab)에서 Actor마다 한 번이다. 묶음의 모든 Actor에 준 뒤에 첫 hook이 돈다. 시작하지 않는 World(편집)에는 오지 않는다 |
+| `ActorNoticeKind::Placed` | 배치 Actor를 World에 넣고 묶음의 간선을 고친 뒤, 저장한 자리와 파괴를 반영하거나(`ReceiveSavedActorState`) hook을 부르기 앞에 온다. 저장한 필드 값은 공개하기 전에 이미 쓰였다(`ApplySavedActorValues`). 편입과 묶음 추가(배치된 prefab)에서 Actor마다 한 번이다. 묶음의 모든 Actor에 준 뒤에 첫 hook이 돈다. 시작하지 않는 World(편집)에는 오지 않는다 |
 | `World::PlacedNetActors(level)` | 그 Level의 명단. 항목은 Actor, 복제 부분의 구간이다. `AdoptionFinished`부터 ID 순이다. 없어진 Actor의 자리는 null로 남는다 |
 | `World::GetPlacedIndex(component)`·`FindPlacedComponent(actor, index)` | 배치 번호. 실행 중에 더했으면 0 |
 | `World::GetLevelNetKey(level)` | 인스턴스 Guid, 레벨 에셋, 셀 번호에서 유도한 값. 에셋도 인스턴스도 없으면 빈 값 |
-| `SavedActorArrival::restored` | 저장한 값을 되살렸다. 복제는 이 Actor를 바뀐 것으로 본다 |
+| `SavedActorArrival::restored` | 이 Actor나 그 component에 저장 기록이 하나라도 있었다. 자리만이 아니라 값만 되살린 것도 든다. 복제는 이 Actor를 바뀐 것으로 본다 |
+| `World::GetLevelRosterState(level)` | 명단이 온전한지와 아니면 그 까닭(펼치지 못한 배치의 수와 첫 오류) |
+| `World::ReclaimReceivedActor(actor)` | 서버가 놓은 받은 Actor를 다시 받는 상태로 돌린다: 놓음 표시, 수명 멈춤, GC에서 쥐기. 실패하면 바뀐 것이 없다. 서버가 옮기는지는 뒤에 오는 배치가 정한다 |
+| `World::RequestLevelReload(level)`·`AddLevelReloader` | 레벨을 올린 곳에 내렸다 다시 올리라고 부탁한다. 월드 스트리밍과 `LevelInstanceSubsystem`이 자기 레벨이면 받는다. 맡은 곳이 없으면 `NotFound`다. 통지 안에서는 부탁만 적고 다음 갱신에 한다 |
 
 - 명단은 `RecordActorBatch`가 Level 레코드에 적는다. 실패하면 묶음과 함께 되돌린다. 단독 실행에서는 적지 않는다. 배치 번호는 언제나 적는다(component 레코드의 2 byte).
-- 클라이언트 World는 명단의 Actor를 넣을 때 받는 Actor로 표시한다(`IsActorReceived`). 위치를 복제하면 서버가 옮기는 것으로도 표시한다. hook보다 앞이다. 이 Actor에는 저장한 값을 되살리지 않는다.
+- 클라이언트 World는 명단의 Actor를 넣을 때 받는 Actor로 표시한다(`IsActorReceived`). 위치를 복제하면 서버가 옮기는 것으로도 표시한다. hook보다 앞이다.
+- 클라이언트 World(`HasAuthority`가 거짓)에는 `WorldSaveSubsystem`을 만들지 않는다. 되살리지도 담지도 않는다.
+- 명단의 Actor는 편입할 때부터 관찰자에게 알린다(`Ending`, component, 복제 설정, 소유). 지금은 `Starting`부터다. 표시는 `startAnnounced`와 따로 두고, `Starting`은 전처럼 시작할 때 한 번 온다.
 - 재생성은 명단의 자리와 배치 번호를 새 객체로 옮긴다.
-- `LevelInstanceActor`는 `InitialOnly` 복제 필드로 서버의 인스턴스 Guid를 받는다. 비어 있으면 자기 ID에서 유도한다. 서버는 실행 중에 만든 것에만 채운다.
-- 시험: 알림의 차례(간선 → `Placed` → 저장 값 → hook), prefab을 펼친 묶음, 실패마다의 되돌림, 두 World의 명단과 key가 같음, 재생성, 클라이언트의 첫 hook에서의 권한.
+- `LevelInstanceActor`는 `InitialOnly` 복제 필드로 서버가 로드에 쓴 인스턴스 Guid, 레벨 에셋, 레벨의 Transform을 받는다. Guid가 비어 있으면 자기 ID와 값, 루트의 자리를 쓴다. 서버는 실행 중에 만든 것에만 채운다.
+- 시험: 알림의 차례(저장한 필드 값 → 간선 → `Placed` → 저장한 자리와 파괴 → hook), 편입과 시작 사이의 알림, 클라이언트 World에 저장 관리자가 없음, 다시 올리기의 부탁, prefab을 펼친 묶음, 실패마다의 되돌림, 두 World의 명단과 key가 같음, 재생성, 클라이언트의 첫 hook에서의 권한.
