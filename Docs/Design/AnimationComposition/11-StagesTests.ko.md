@@ -26,7 +26,7 @@
 | ACM11a2 | 관성 블렌드(7.4절): `PoseInertializer`, 블렌드의 `mode`, 컴포넌트 연결 | ACM11a1 |
 | ACM11a3 | UE의 Blend Profile과 `BlendModeIn`·`BlendModeOut`·`BlendProfileIn`·`BlendProfileOut` 임포트(UnrealExchange 21.8절) | ACM11a1, ACM11a2, ACM9d |
 | ACM11b | 시간 늘이기(5.5절, UE Time Stretch Curve): `timeStretchCurve`, 굽기, `AnimationCompositionStretch`, 재생기 연결, 임포트 | ACM5, ACM9d |
-| ACM11c | 동기 그룹과 마커, 컴포지션끼리 맞추기 | 애니메이션 그래프의 동기 그룹 |
+| ACM11c | 동기 그룹과 마커, 컴포지션끼리 맞추기 | [애니메이션 그래프](../AnimationGraph/11-StagesTests.ko.md)의 동기 그룹(AG6) |
 | ACM11d | 파생 컴포지션: 부모의 구성을 쓰고 클립만 바꾸기(UE Child Montage) | ACM10 |
 
 ACM6b가 끝나면 게임 코드에서 컴포지션을 재생할 수 있다. 네트워킹 NW20은 ACM7까지 필요하다. ACM11의 데이터 필드는 그 단계에서 더한다. 쓰지 않는 필드를 먼저 만들지 않는다. ACM9는 옮기지 못한 설정을 항목별로 경고한다.

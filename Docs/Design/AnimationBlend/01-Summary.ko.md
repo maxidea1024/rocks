@@ -28,7 +28,7 @@ auto attack = mesh.PlayAnimationComposition(attackAsset);
 
 다루지 않는 것:
 
-- 애니메이션 그래프의 노드. 노드가 부를 함수까지만 정한다. 조준 블렌드(UE Aim Offset)를 바탕 pose에 더하는 노드도 그래프의 몫이다. 에셋과 평가는 여기서 만든다.
+- [애니메이션 그래프](../AnimationGraph/README.ko.md)의 노드. 노드가 부를 함수까지만 정한다. 조준 블렌드(UE Aim Offset)를 바탕 pose에 더하는 노드도 그래프의 몫이다. 에셋과 평가는 여기서 만든다.
 - 여러 블렌드를 한 그룹으로 맞추는 동기 그룹. 한 블렌드 안의 표본을 맞추는 것은 AB5가 한다.
 - 표본의 좌우 반전(UE `bMirror`). 반전표 에셋(UE Mirror Data Table)이 Rocks에 없다. 그 에셋을 만들 때 표본에 칸을 더한다.
 - 클립을 분석해 표본을 자동으로 놓는 기능(UE Analysis). 편집기 단계에서 따로 정한다.
