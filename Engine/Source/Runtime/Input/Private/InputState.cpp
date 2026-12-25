@@ -356,7 +356,17 @@ void InputState::BeginFrame(Span<const InputEvent> events, bool eventsLost) noex
             break;
         case InputEventType::GamepadState:
             if (event.gamepadIndex < MaxGamepads) {
-                ApplyGamepad(event.gamepadIndex, event.gamepad);
+                Gamepad& gamepad = gamepads_[event.gamepadIndex];
+                gamepad.device = event.gamepad;
+                ComposeGamepad(gamepad);
+            }
+            break;
+        case InputEventType::VirtualGamepadState:
+            if (event.gamepadIndex < MaxGamepads) {
+                Gamepad& gamepad = gamepads_[event.gamepadIndex];
+                gamepad.overlay = event.gamepad;
+                gamepad.overlayAxes = event.virtualAxes;
+                ComposeGamepad(gamepad);
             }
             break;
         case InputEventType::TouchBegan:
@@ -437,8 +447,18 @@ void InputState::ApplyTouch(const InputEvent& event) noexcept {
     }
 }
 
-void InputState::ApplyGamepad(uint32 index, const GamepadSnapshot& snapshot) noexcept {
-    Gamepad& gamepad = gamepads_[index];
+void InputState::ComposeGamepad(Gamepad& gamepad) noexcept {
+    GamepadSnapshot snapshot = gamepad.device.connected ? gamepad.device : GamepadSnapshot{};
+    if (gamepad.overlay.connected) {
+        snapshot.connected = true;
+        snapshot.buttons |= gamepad.overlay.buttons;
+        for (uint32 axis = 0; axis < GamepadAxisCount; ++axis) {
+            if ((gamepad.overlayAxes & Bit(axis)) != 0) {
+                snapshot.axes[axis] = gamepad.overlay.axes[axis];
+            }
+        }
+    }
+
     const uint32 valid = Bit(GamepadButtonCount) - 1;
     const uint32 buttons = snapshot.connected ? (snapshot.buttons & valid) : 0;
     gamepad.pressed |= buttons & ~gamepad.buttons;
@@ -491,6 +511,15 @@ void InputState::ReleaseAll() noexcept {
             touch.down = false;
             touch.ended = true;
             touch.cancelled = true;
+        }
+    }
+
+    // 실제 패드는 폴링이 다시 알리지만, 화면 조작은 손가락이 취소됐으므로 여기서 놓는다.
+    for (Gamepad& gamepad : gamepads_) {
+        if (gamepad.overlay.connected) {
+            gamepad.overlay = GamepadSnapshot{};
+            gamepad.overlayAxes = 0;
+            ComposeGamepad(gamepad);
         }
     }
 

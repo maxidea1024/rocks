@@ -218,7 +218,7 @@ UE와 다르게 하는 점은 셋이다. 화면 크기가 바뀌면 배율이 �
 
 - `GameInputFilter::Filter`가 사건 라우팅과 `Sync` 뒤에 플레이어마다 `PlayerTouchControls`의 값을 toGame 끝에 더한다. 그래서 같은 프레임에 게임이 받는다.
 - 패드 키는 새 사건 `InputEventType::VirtualGamepadState` 하나다: 패드 번호(그 플레이어의 ControllerId), 버튼, 축, 덮을 축 묶음. 값이 있거나 방금 놓은 프레임에만 보낸다.
-- `InputState`는 패드마다 실제 상태와 가상 상태를 따로 들고 합친다. 버튼은 합집합이고, 덮을 축은 가상 값이 이긴다. 실제 패드가 없어도 가상 상태가 살아 있는 동안 연결된 것으로 본다. 실제 패드 사건이 가상 버튼을 놓게 하지 않는다. `FocusLost`는 둘 다 지운다. dead zone은 합친 값에 건다(UE도 `PlayerInput`에서 건다).
+- `InputState`는 패드마다 실제 상태와 가상 상태를 따로 들고 합친다. 버튼은 합집합이고, 덮을 축은 가상 값이 이긴다. 실제 패드가 없어도 가상 상태가 살아 있는 동안 연결된 것으로 본다. 실제 패드 사건이 가상 버튼을 놓게 하지 않는다. `FocusLost`와 사건 유실은 가상 상태만 지운다(실제 패드는 폴링이 다시 알린다). dead zone은 합친 값에 건다(UE도 `PlayerInput`에서 건다).
 - 키보드 키는 눌림이 바뀔 때 `KeyDown`·`KeyUp`이다.
 
 시간은 게임 창 UI의 프레임 시간(`Application::BeginFrame`)이다. 게임이 멈춰도 흐른다(UE Slate Tick과 같다).

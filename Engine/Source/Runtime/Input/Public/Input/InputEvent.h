@@ -24,6 +24,10 @@ enum class InputEventType : uint8 {
     PointerCaptureLost,
     // 게임패드 한 개의 전체 상태(backend가 폴링한 값). 연결 해제도 이 이벤트로 알린다.
     GamepadState,
+    // 화면의 터치 조작이 만든 게임패드 값이다(Docs/Design/TouchInput.ko.md 5.3절 TD20). 같은 번호의
+    // 실제 패드 상태에 겹친다: 버튼은 더하고 virtualAxes의 축은 대신한다. gamepad.connected가
+    // 거짓이면 겹치기를 끝낸다. 게임 입력(InputState)에만 보낸다 — UI로는 가지 않는다.
+    VirtualGamepadState,
     // 손가락(또는 펜)이 닿았다·움직였다(위치·압력)·떨어졌다(Docs/Design/TouchInput.ko.md 3.1절).
     // touchIndex는 backend가 배정한 손가락 번호(0..MaxTouches-1 — TouchIndexAllocator)이고, x·y는
     // 창 client 영역 픽셀(좌상단 원점)이다. force는 0–1 압력이며 hasForce가 거짓이면 1.0이다.
@@ -66,6 +70,8 @@ struct InputEvent {
     float y = 0.0f;
     float wheel = 0.0f;
     GamepadSnapshot gamepad;
+    // VirtualGamepadState가 대신하는 축의 비트 집합이다(GamepadAxis 순서).
+    uint32 virtualAxes = 0;
     // TextInputMethod의 창 IME 기록 번호다.
     uint32 textInputRecord = 0;
     uint8 touchIndex = 0;
@@ -178,6 +184,17 @@ struct InputEvent {
         event.type = InputEventType::GamepadState;
         event.gamepadIndex = index;
         event.gamepad = snapshot;
+        return event;
+    }
+
+    // axes는 snapshot의 축 가운데 실제 패드 값을 대신할 것이다(GamepadAxis 순서의 비트 집합).
+    static InputEvent VirtualGamepad(uint8 index, const GamepadSnapshot& snapshot,
+                                     uint32 axes) noexcept {
+        InputEvent event;
+        event.type = InputEventType::VirtualGamepadState;
+        event.gamepadIndex = index;
+        event.gamepad = snapshot;
+        event.virtualAxes = axes;
         return event;
     }
 

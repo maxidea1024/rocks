@@ -104,7 +104,8 @@ public:
         return Span<const uint32>(text_, textCount_);
     }
 
-    // 게임패드 index(0..MaxGamepads-1)의 상태다. 범위 밖 index는 연결되지 않은 것으로 본다.
+    // 게임패드 index(0..MaxGamepads-1)의 상태다. 범위 밖 index는 연결되지 않은 것으로 본다. 화면의
+    // 터치 조작이 그 번호로 값을 내는 동안에는 실제 패드가 없어도 연결된 것이다.
     bool IsGamepadConnected(uint32 index) const noexcept;
     bool IsDown(uint32 gamepad, GamepadButton button) const noexcept;
     bool WasPressed(uint32 gamepad, GamepadButton button) const noexcept;
@@ -163,6 +164,10 @@ private:
         float axes[GamepadAxisCount] = {};
         // dead zone을 적용하기 전 값이다(GamepadAxisRawValue).
         float rawAxes[GamepadAxisCount] = {};
+        // 위 값을 만드는 두 소스다: 실제 패드와 화면의 터치 조작(VirtualGamepadState).
+        GamepadSnapshot device;
+        GamepadSnapshot overlay;
+        uint32 overlayAxes = 0;
     };
 
     struct Touch {
@@ -180,7 +185,8 @@ private:
         float force = 1.0f;
     };
 
-    void ApplyGamepad(uint32 index, const GamepadSnapshot& snapshot) noexcept;
+    // 패드의 두 소스를 겹쳐 버튼·축·edge를 갱신한다.
+    void ComposeGamepad(Gamepad& gamepad) noexcept;
     void ApplyTouch(const InputEvent& event) noexcept;
     void ReleaseAll() noexcept;
 

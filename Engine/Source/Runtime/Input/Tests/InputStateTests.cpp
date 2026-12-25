@@ -191,6 +191,91 @@ TEST(Input_RepeatDownForReleasedKeyCountsAsPress) {
 }
 
 // 원시 축은 dead zone 전 값이다. 비유한 값은 0, 연결 해제·범위 밖 패드·축은 0이다.
+// 화면 터치 조작의 패드 값(TouchInput 5.3절 TD20)은 실제 패드 상태에 겹친다: 버튼은 합집합이고
+// 고른 축만 대신한다. 어느 쪽이 먼저 놓아도 다른 쪽이 누르는 동안은 눌림이 이어진다.
+TEST(Input_VirtualGamepadOverlaysDevice) {
+    constexpr uint8 Pad = 1;
+    constexpr uint32 South = 1u << static_cast<uint32>(GamepadButton::South);
+    constexpr uint32 East = 1u << static_cast<uint32>(GamepadButton::East);
+    constexpr uint32 LeftX = static_cast<uint32>(GamepadAxis::LeftX);
+    constexpr uint32 RightX = static_cast<uint32>(GamepadAxis::RightX);
+    InputState state;
+    GamepadSnapshot device;
+    device.connected = true;
+    device.buttons = South;
+    device.axes[LeftX] = -1.0f;
+    device.axes[RightX] = 1.0f;
+    GamepadSnapshot overlay;
+    overlay.connected = true;
+    overlay.buttons = South | East;
+    overlay.axes[LeftX] = 1.0f;
+    // 고르지 않은 축의 값은 쓰지 않는다.
+    overlay.axes[RightX] = -1.0f;
+    Frame(state, {InputEvent::Gamepad(Pad, device),
+                  InputEvent::VirtualGamepad(Pad, overlay, 1u << LeftX)});
+    CHECK(state.WasPressed(Pad, GamepadButton::South) &&
+          state.WasPressed(Pad, GamepadButton::East));
+    CHECK(Near(state.GamepadAxisRawValue(Pad, GamepadAxis::LeftX), 1.0f));
+    CHECK(Near(state.GamepadAxisValue(Pad, GamepadAxis::RightX), 1.0f));
+    CHECK(!state.IsGamepadConnected(0));
+
+    // 실제 패드 폴링은 겹친 값을 지우지 않는다. 실제 단추를 놓아도 화면 단추가 눌려 있다.
+    device.buttons = 0;
+    Frame(state, {InputEvent::Gamepad(Pad, device)});
+    CHECK(state.IsDown(Pad, GamepadButton::South) && !state.WasReleased(Pad, GamepadButton::South));
+    CHECK(Near(state.GamepadAxisRawValue(Pad, GamepadAxis::LeftX), 1.0f));
+
+    // 겹치기를 끝내면 버튼이 놓이고 축은 실제 값으로 돌아간다.
+    Frame(state, {InputEvent::VirtualGamepad(Pad, GamepadSnapshot{}, 0)});
+    CHECK(state.WasReleased(Pad, GamepadButton::South) &&
+          state.WasReleased(Pad, GamepadButton::East));
+    CHECK(Near(state.GamepadAxisRawValue(Pad, GamepadAxis::LeftX), -1.0f));
+    CHECK(state.IsGamepadConnected(Pad));
+}
+
+// 실제 패드가 없어도 화면 조작이 값을 내는 동안은 연결된 패드다. 포커스를 잃으면 화면 조작만 놓고
+// 실제 패드는 그대로 둔다(폴링이 다시 알린다).
+TEST(Input_VirtualGamepadWithoutDevice) {
+    constexpr uint8 Alone = 0;
+    constexpr uint8 Both = 2;
+    constexpr uint32 South = 1u << static_cast<uint32>(GamepadButton::South);
+    constexpr uint32 East = 1u << static_cast<uint32>(GamepadButton::East);
+    constexpr uint32 LeftY = static_cast<uint32>(GamepadAxis::LeftY);
+    InputState state;
+    GamepadSnapshot overlay;
+    overlay.connected = true;
+    overlay.buttons = South;
+    overlay.axes[LeftY] = 1.0f;
+    GamepadSnapshot device;
+    device.connected = true;
+    device.buttons = East;
+    Frame(state, {InputEvent::VirtualGamepad(Alone, overlay, 1u << LeftY),
+                  InputEvent::Gamepad(Both, device),
+                  InputEvent::VirtualGamepad(Both, overlay, 1u << LeftY)});
+    CHECK(state.IsGamepadConnected(Alone) && state.IsDown(Alone, GamepadButton::South));
+    CHECK(Near(state.GamepadAxisRawValue(Alone, GamepadAxis::LeftY), 1.0f));
+
+    // 연결이 끊긴 실제 패드의 알림은 화면 조작을 끊지 않는다.
+    Frame(state, {InputEvent::Gamepad(Alone, GamepadSnapshot{})});
+    CHECK(state.IsGamepadConnected(Alone) && state.IsDown(Alone, GamepadButton::South));
+
+    Frame(state, {InputEvent::FocusLost()});
+    CHECK(!state.IsGamepadConnected(Alone) && state.WasReleased(Alone, GamepadButton::South));
+    CHECK(state.GamepadAxisRawValue(Alone, GamepadAxis::LeftY) == 0.0f);
+    CHECK(state.WasReleased(Both, GamepadButton::South));
+    CHECK(state.IsDown(Both, GamepadButton::East) && state.IsGamepadConnected(Both));
+
+    // 사건을 잃었을 때도 같다.
+    Frame(state, {InputEvent::VirtualGamepad(Alone, overlay, 0)});
+    REQUIRE(state.IsDown(Alone, GamepadButton::South));
+    state.BeginFrame(Span<const InputEvent>(), true);
+    CHECK(state.WasReleased(Alone, GamepadButton::South));
+
+    // 범위 밖 번호는 무시한다.
+    Frame(state, {InputEvent::VirtualGamepad(MaxGamepads, overlay, 0)});
+    CHECK(!state.IsGamepadConnected(MaxGamepads));
+}
+
 TEST(Input_GamepadRawAxesBeforeDeadZone) {
     InputState state;
     const float zero = 0.0f;
