@@ -143,6 +143,30 @@ TEST(MeshLodImport_GeneratedLodStopsReducing) {
     }));
 }
 
+// 줄여 만들던 LOD에 원본을 넣으면, 기준 LOD에서 이어받아 보이던 섹션 값이 이름을 따라 남는다.
+TEST(MeshLodImport_GeneratedLodKeepsInheritedSections) {
+    LodScene<StaticMesh> scene;
+    REQUIRE(scene.ready);
+    MeshSource quad(scene.allocator);
+    REQUIRE(mesh_source_test::BuildQuad(quad));
+    REQUIRE(scene.Edit([&](StaticMesh& mesh, const MeshLodImportContext& context) noexcept {
+        StaticMeshSourceLod base(scene.allocator);
+        base.hasSource = true;
+        StaticMeshSourceLod generated(scene.allocator);
+        generated.reduction.percentTriangles = 0.25f;
+        REQUIRE(mesh.sourceLods.TryPushBack(Move(base)) &&
+                mesh.sourceLods.TryPushBack(Move(generated)) && scene.AddSlot(mesh, "A") &&
+                scene.AddSlot(mesh, "B") && mesh.sectionInfo.TryPushBack(Section(0, 0, 0, false)) &&
+                mesh.sectionInfo.TryPushBack(Section(0, 1, 1, true)));
+        const StringView previous[] = {"A", "B"};
+        const StringView groups[] = {"B", "A"};
+        REQUIRE(ImportStaticMeshLod(mesh, context, 1, scene.Input(quad, groups, previous)));
+        const MeshSectionInfo b = StaticMeshSectionInfoForEdit(mesh, 1, 0);
+        const MeshSectionInfo a = StaticMeshSectionInfoForEdit(mesh, 1, 1);
+        CHECK(b.materialIndex == 1 && b.castShadow && a.materialIndex == 0 && !a.castShadow);
+    }));
+}
+
 // 화면 크기를 손으로 정하는 메시면 새 LOD는 앞 LOD의 절반이다(0이면 골라지지 않는다).
 TEST(MeshLodImport_ManualScreenSize) {
     LodScene<StaticMesh> scene;

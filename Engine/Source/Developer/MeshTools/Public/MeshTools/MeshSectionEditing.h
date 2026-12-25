@@ -116,6 +116,36 @@ ROCKS_MESHTOOLS_API Result<bool> SetSectionInfo(Array<MeshSectionInfoEntry>& tab
                                                 uint32 section,
                                                 const MeshSectionInfo& value) noexcept;
 
+// 정적 메시 원본 LOD lod의 섹션 값을 읽을 LOD 번호다(쿠킹과 같다). 앞 LOD를 줄여 만드는 LOD는 자기
+// 섹션이 표에 모두 있을 때만 자기 값을 쓰고, 아니면 줄이는 기준 LOD의 값을 이어받는다. 다른 LOD는
+// 늘 자기 번호다. ChooseSectionInfo·ResolveSectionSlots의 lod로 준다.
+//
+// 사용 예:
+//   const uint32 from = StaticMeshSectionLod(mesh, lod);
+//   const MeshSectionChoice choice = ChooseSectionInfo(mesh.sectionInfo.View(), from, section);
+//
+// 계약: lod < mesh.sourceLods.Size().
+ROCKS_MESHTOOLS_API uint32 StaticMeshSectionLod(const StaticMesh& mesh, uint32 lod) noexcept;
+
+// 정적 메시 섹션 하나의 편집 시작 값이다(이어받는 LOD면 이어받은 값 — SectionInfoForEdit의 뜻).
+// 계약: lod < mesh.sourceLods.Size().
+ROCKS_MESHTOOLS_API MeshSectionInfo StaticMeshSectionInfoForEdit(const StaticMesh& mesh, uint32 lod,
+                                                                 uint32 section) noexcept;
+
+// 정적 메시의 섹션 정보를 value로 쓴다. 이어받던 LOD면 그 LOD의 모든 섹션을 이어받던 값으로 채운 뒤
+// 이 섹션을 바꾼다 — 하나만 적으면 쿠킹이 쓰지 않는다. 지금 값과 같으면 아무것도 하지 않고
+// 거짓이다.
+//
+// 사용 예:
+//   MeshSectionInfo info = StaticMeshSectionInfoForEdit(mesh, lod, section);
+//   info.castShadow = false;
+//   auto changed = SetStaticMeshSectionInfo(mesh, lod, section, info);
+//
+// 오류: 할당 실패 OutOfMemory(표 그대로), 없는 LOD면 InvalidArgument.
+ROCKS_MESHTOOLS_API Result<bool> SetStaticMeshSectionInfo(StaticMesh& mesh, uint32 lod,
+                                                          uint32 section,
+                                                          const MeshSectionInfo& value) noexcept;
+
 // 머티리얼 슬롯 removed를 지운 뒤(슬롯 배열에서 지우는 것은 호출자 몫) 섹션이 지우기 전과 같은
 // 슬롯을 쓰도록 번호를 고친다(UE PersonaMeshDetails OnDeleteButtonClicked의 번호 고침). resolved는
 // 지우기 전 원본 LOD마다 ResolveSectionSlots 결과다(원본 없는 LOD는 빈 배열 — mesh.sourceLods
@@ -125,6 +155,7 @@ ROCKS_MESHTOOLS_API Result<bool> SetSectionInfo(Array<MeshSectionInfoEntry>& tab
 // - 출처가 Group이고 슬롯이 removed보다 큰 섹션은 줄인 번호를 명시로 써 넣는다(정적 메시는 항목
 //   materialIndex, 스킨 메시는 lodMaterialMap[section] — 짧으면 -1로 늘린다).
 // - 출처가 Name인 섹션은 이름으로 다시 맞으므로 그대로다.
+// - 섹션 값을 이어받는 정적 메시 LOD(StaticMeshSectionLod)는 기준 LOD와 함께 맞으므로 그대로다.
 // 바꾼 것이 있으면 참이다. 오류: 할당 실패 OutOfMemory(일부를 고친 뒤일 수 있다 — EditFields
 // 안이면 undo가 돌린다), resolved 수가 LOD 수와 다르면 InvalidArgument(고치지 않음).
 ROCKS_MESHTOOLS_API Result<bool>

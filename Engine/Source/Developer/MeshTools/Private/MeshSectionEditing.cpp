@@ -51,6 +51,23 @@ usize SortedPosition(Span<const MeshSectionInfoEntry> table, uint32 lod, uint32 
     return table.Size();
 }
 
+// (lod, section) 항목을 value로 고치거나 넣는다. 계약: 넣을 자리의 용량을 미리 잡았다.
+void WriteEntry(Array<MeshSectionInfoEntry>& table, uint32 lod, uint32 section,
+                const MeshSectionInfo& value) noexcept {
+    for (MeshSectionInfoEntry& entry : table) {
+        if (entry.lod == static_cast<int32>(lod) && entry.section == static_cast<int32>(section)) {
+            entry.info = value;
+            return;
+        }
+    }
+
+    MeshSectionInfoEntry entry;
+    entry.lod = static_cast<int32>(lod);
+    entry.section = static_cast<int32>(section);
+    entry.info = value;
+    (void)table.TryInsert(entry, SortedPosition(table.View(), lod, section));
+}
+
 // 명시 슬롯 번호 하나를 지운 슬롯 removed에 맞춰 고친다(크면 하나 줄임, 같으면 -1). 바뀌면 참이다.
 bool ShiftExplicit(int32& index, uint32 removed) noexcept {
     if (index < 0) {
@@ -215,6 +232,51 @@ Result<bool> SetSectionInfo(Array<MeshSectionInfoEntry>& table, uint32 lod, uint
     return Result<bool>::Success(true);
 }
 
+uint32 StaticMeshSectionLod(const StaticMesh& mesh, uint32 lod) noexcept {
+    return mesh_cook::FindSectionLod(mesh, lod);
+}
+
+MeshSectionInfo StaticMeshSectionInfoForEdit(const StaticMesh& mesh, uint32 lod,
+                                             uint32 section) noexcept {
+    return SectionInfoForEdit(mesh.sectionInfo.View(), StaticMeshSectionLod(mesh, lod), section);
+}
+
+Result<bool> SetStaticMeshSectionInfo(StaticMesh& mesh, uint32 lod, uint32 section,
+                                      const MeshSectionInfo& value) noexcept {
+    if (lod >= mesh.sourceLods.Size()) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Array<MeshSectionInfoEntry>& table = mesh.sectionInfo;
+    const uint32 from = StaticMeshSectionLod(mesh, lod);
+    if (from == lod) {
+        return SetSectionInfo(table, lod, section, value);
+    }
+
+    if (SameSectionInfo(SectionInfoForEdit(table.View(), from, section), value)) {
+        return Result<bool>::Success(false);
+    }
+
+    const MeshSourceData* const data = SectionSourceOf(mesh, lod);
+    const uint32 groups = data != nullptr ? data->polygonGroupCount : 0;
+    if (auto reserved = table.TryReserve(table.Size() + groups + 1); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
+    // 기준이 LOD 0이 아니면 LOD 0 항목과 다를 수 있으므로 모든 섹션을 값이 같아도 적는다. 채우는
+    // 동안 이어받을 번호는 처음 구한 것이다.
+    for (uint32 group = 0; group < groups; ++group) {
+        const MeshSectionInfo inherited = SectionInfoForEdit(table.View(), from, group);
+        WriteEntry(table, lod, group, group == section ? value : inherited);
+    }
+
+    if (section >= groups) {
+        WriteEntry(table, lod, section, value);
+    }
+
+    return Result<bool>::Success(true);
+}
+
 Result<bool> ShiftSlotIndicesAfterRemove(StaticMesh& mesh, Span<const Array<SectionSlot>> resolved,
                                          uint32 removed) noexcept {
     if (resolved.Size() != mesh.sourceLods.Size()) {
@@ -223,6 +285,11 @@ Result<bool> ShiftSlotIndicesAfterRemove(StaticMesh& mesh, Span<const Array<Sect
 
     bool changed = ShiftEntries(mesh.sectionInfo, removed);
     for (uint32 lod = 0; lod < resolved.Size(); ++lod) {
+        // 이어받는 LOD는 기준 LOD의 항목을 읽는다.
+        if (StaticMeshSectionLod(mesh, lod) != lod) {
+            continue;
+        }
+
         const Array<SectionSlot>& slots = resolved[lod];
         for (uint32 section = 0; section < slots.Size(); ++section) {
             const SectionSlot& slot = slots[section];

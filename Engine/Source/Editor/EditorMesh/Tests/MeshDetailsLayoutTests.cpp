@@ -98,12 +98,14 @@ TEST(MeshDetails_StaticCategoryAndRows) {
     // LOD Settings는 필드 행이 없어도 다른 기본 범주보다 앞이다(MeshEditor 9.4절).
     const usize settings = details.RootIndex("LOD Settings");
     REQUIRE(settings != IndexNone);
-    for (const StringView name :
-         {StringView("Level Of Detail"), StringView("Polyte Settings"), StringView("Collision"),
-          StringView("Build Settings"), StringView("General Settings")}) {
+    for (const StringView name : {StringView("Level Of Detail"), StringView("Collision"),
+                                  StringView("Build Settings"), StringView("General Settings")}) {
         const usize at = details.RootIndex(name);
         CHECK(at == IndexNone || settings < at);
     }
+
+    // Polyte 설정은 Material Slots 바로 뒤다(18.7절 1).
+    CHECK(details.RootName(1) == StringView("Polyte Settings"));
 
     // 단순 충돌은 Collision 범주의 필드 행이고 되돌리기가 없다(16.4절 13). 소켓은 탭에만 있다.
     const auto primitives = details.view->FindField("StaticMesh/Collision/simpleCollision");

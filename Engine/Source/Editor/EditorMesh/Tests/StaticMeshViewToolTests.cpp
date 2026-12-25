@@ -270,6 +270,21 @@ TEST(StaticMeshView_ShowsStatistics) {
     CHECK(bench.Shows("Mesh Sections Hidden"));
 }
 
+// 그리는 메시에 Polyte 데이터가 있으면 Polyte 줄이 나오고, 없어지면 LOD 줄로 돌아온다.
+TEST(StaticMeshView_ShowsPolyte) {
+    ViewBench bench;
+    REQUIRE(bench.ready && bench.Draw());
+    bench.mesh.info.Value().polyte = Optional<editor::MeshDrawPolyte>(
+        editor::MeshDrawPolyte{.triangleCount = 5000, .clusterCount = 40});
+    REQUIRE(bench.Draw());
+    CHECK(bench.Shows("Polyte Enabled") && bench.Shows("Polyte Triangles: 5,000") &&
+          bench.Shows("Polyte Clusters: 40") && bench.Shows("Fallback Triangles: 2") &&
+          bench.Shows("Fallback Vertices: 4") && !bench.Shows("LOD: 0"));
+    bench.mesh.info.Value().polyte.Reset();
+    REQUIRE(bench.Draw());
+    CHECK(bench.Shows("LOD: 0") && !bench.Shows("Polyte Enabled"));
+}
+
 // UV 채널을 고르면 그 채널의 변이 상자에 놓인다. 없는 채널이면 글만 남는다.
 TEST(StaticMeshView_ShowsUvChannel) {
     ViewBench bench;

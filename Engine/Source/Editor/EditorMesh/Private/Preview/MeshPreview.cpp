@@ -290,6 +290,10 @@ void MeshPreview::UpdateFrame(double) noexcept {
     World& world = scene_->GetWorld();
     Result<void> updated = kind_ == MeshEditorKind::Skeletal ? UpdateSkeletal(world, model)
                                                              : UpdateStatic(world, model);
+    if (kind_ == MeshEditorKind::Static) {
+        NotifyStaticMesh();
+    }
+
     // 천이 실패해도 섹션 표시는 따라간다.
     if (updated && kind_ == MeshEditorKind::Skeletal) {
         const Result<void> cloth = UpdateCloth(world);
@@ -353,6 +357,28 @@ void MeshPreview::SetElementPick(ElementPick&& pick) noexcept {
 
 void MeshPreview::SetElementFocus(ElementFocus&& focus) noexcept {
     elementFocus_ = Move(focus);
+}
+
+void MeshPreview::SetStaticMeshShown(StaticMeshShown&& shown) noexcept {
+    staticMeshShown_ = Move(shown);
+    shownStaticMesh_ = {};
+}
+
+void MeshPreview::NotifyStaticMesh() noexcept {
+    if (!staticMeshShown_.IsBound()) {
+        return;
+    }
+
+    // 로드 전이면 읽지 못한다. 다음 프레임에 다시 본다.
+    (void)VisitStaticMesh(
+        StaticMeshVisitor::CreateLambda([this](const PreviewStaticMesh& mesh) noexcept {
+            if (!(mesh.handle == shownStaticMesh_)) {
+                shownStaticMesh_ = mesh.handle;
+                staticMeshShown_.Execute(mesh);
+            }
+
+            return Result<void>::Success();
+        }));
 }
 
 void MeshPreview::NotifySkinnedLod(const SkeletalMeshComponent& component) noexcept {

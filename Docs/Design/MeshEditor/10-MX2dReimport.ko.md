@@ -332,7 +332,7 @@ MXD17·MXD18의 구현 규칙이다. 나누어 만든다: a) 메시 파일 읽�
    7. 다른 편집이나 Transaction이 열려 있으면 하지 않고 창으로 알린다. 그 안에서 쓰면 기록이 바깥 것에 섞이고, 실패했을 때 바깥 편집까지 취소된다.
    - `SkeletalMesh::clothing`은 UE처럼 편집 필드(`Edit`, `FixedSize`)로 바꾼다. 편집 필드가 아니면 `EditFields`가 거절한다. Details에는 천 화면(MX4)이 올 때까지 숨긴다.
    - 창 host의 `AssetEditorWindow`에 `ShowError(제목, 글)`과 `Notify(알림, showLog)`를 더한다. 창은 대화상자와 알림 목록을 직접 알지 않는다.
-   - 적용하지 않은 빌드 설정은 9장의 규칙을 따른다: 새 LOD가 생겨 LOD 수가 바뀌면 버리고, 있는 LOD를 바꾸면 그 LOD의 것은 남긴다(빌드 설정을 지키므로 뜻이 같다). `DropStaleBuilds`가 이대로인지 시험으로 고정한다.
+   - 적용하지 않은 빌드 설정은 9장의 규칙을 따른다: 새 LOD가 생겨 LOD 수가 바뀌면 버리고, 있는 LOD를 바꾸면 그 LOD의 것은 남긴다(빌드 설정을 지키므로 뜻이 같다). `DropStaleSettings`가 이대로인지 시험으로 고정한다.
 6. **Details.**
 
    | 자리 | 글 | 켜짐 |

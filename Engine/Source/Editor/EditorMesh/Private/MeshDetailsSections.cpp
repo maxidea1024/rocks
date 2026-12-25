@@ -56,8 +56,6 @@ constexpr TextLiteral LodCategoryText = Loc("MeshEditor.Details.Lod.Category", "
 constexpr TextLiteral LodGeneratedText = Loc("MeshEditor.Details.Lod.Generated", "[generated]");
 constexpr TextLiteral LodInlineReducedText =
     Loc("MeshEditor.Details.Lod.InlineReduced", "[inline reduced]");
-constexpr TextLiteral LodTrianglesText =
-    Loc("MeshEditor.Details.Lod.Triangles", "Triangles: {Count}");
 // 섹션 목록·행이다(UE PCH FSectionList·FSectionItemView).
 constexpr TextLiteral SectionsText = Loc("MeshEditor.Details.Sections.Name", "Sections");
 constexpr TextLiteral NoSectionsText = Loc("MeshEditor.Details.Sections.None", "No Sections");
@@ -473,9 +471,9 @@ Result<void> MeshDetailsLayout::AddLodCategory(InspectorLayoutBuilder& layout, u
         return edited;
     }
 
-    // 스킨 메시는 생성 LOD만, 정적 메시는 삼각형 수도 머리에 있다(보일 글이 없으면 머리도 없다).
+    // 스킨 메시는 생성 LOD만, 정적 메시는 삼각형과 정점 수도 머리에 있다.
     const LodState& state = shape_.lods[lod];
-    if (state.generated || (kind_ == MeshEditorKind::Static && state.hasData)) {
+    if (state.generated || kind_ == MeshEditorKind::Static) {
         auto header = InspectorRowFactory::CreateLambda(
             [weak = WeakFromThis(), lod](Allocator& allocator) noexcept {
                 const SharedPtr<MeshDetailsLayout> layout = weak.Lock();
@@ -638,12 +636,14 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeLodHeader(Allocator& alloc
                                                        .alignment = ui::StackAlignment::Center});
     }
 
-    if (made && kind_ == MeshEditorKind::Static && state.hasData) {
-        auto triangles = ui::MakePlainLabel(allocator, rowUi_.shaper,
-                                            LodTrianglesText.Format({{"Count", state.triangles}}),
-                                            rowUi_.fontSize);
-        if (!triangles) {
-            return ElementResult::Failure(triangles.Error());
+    if (made && kind_ == MeshEditorKind::Static && lod < headerWidgets_.Size()) {
+        // 수는 쿠킹이 끝나면 바뀌므로 글을 쥐고 고친다(SyncHeaders).
+        auto triangles =
+            ui::MakePlainLabel(allocator, rowUi_.shaper, HeaderTrianglesText(lod), rowUi_.fontSize);
+        auto vertices =
+            ui::MakePlainLabel(allocator, rowUi_.shaper, HeaderVerticesText(lod), rowUi_.fontSize);
+        if (!triangles || !vertices) {
+            return ElementResult::Failure(!triangles ? triangles.Error() : vertices.Error());
         }
 
         made =
@@ -652,6 +652,14 @@ Result<SharedPtr<ui::Element>> MeshDetailsLayout::MakeLodHeader(Allocator& alloc
                                                          .after = LodCountPadding,
                                                          .alignment = ui::StackAlignment::Center,
                                                          .mainAlignment = ui::StackAlignment::End});
+        if (made) {
+            made = line.Value()->TryAddSlot(vertices.Value(),
+                                            {.before = LodCountPadding,
+                                             .after = LodCountPadding,
+                                             .alignment = ui::StackAlignment::Center});
+        }
+
+        headerWidgets_[lod] = {.triangles = triangles.Value(), .vertices = vertices.Value()};
     }
 
     return made ? ElementResult::Success(line.Value()) : ElementResult::Failure(made.Error());
@@ -1198,15 +1206,21 @@ void MeshDetailsLayout::SyncSection(uint32 lod, uint32 section) noexcept {
 
 // ---- 쓰기 ----
 
-Array<MeshSectionInfoEntry>& MeshDetailsLayout::SectionTable(const MeshView& view) noexcept {
-    return view.staticMesh != nullptr ? view.staticMesh->sectionInfo
-                                      : view.skeletalMesh->sectionInfo;
+MeshSectionInfo MeshDetailsLayout::ReadSectionInfo(const MeshView& view, uint32 lod,
+                                                   uint32 section) noexcept {
+    return view.staticMesh != nullptr
+               ? StaticMeshSectionInfoForEdit(*view.staticMesh, lod, section)
+               : SectionInfoForEdit(view.skeletalMesh->sectionInfo.View(), lod, section);
 }
 
 Result<bool> MeshDetailsLayout::WriteSectionInfo(const MeshView& view, uint32 lod, uint32 section,
                                                  const MeshSectionInfo& info) const noexcept {
-    Array<MeshSectionInfoEntry>& table = SectionTable(view);
-    if (view.staticMesh != nullptr || lod != 0) {
+    if (view.staticMesh != nullptr) {
+        return SetStaticMeshSectionInfo(*view.staticMesh, lod, section, info);
+    }
+
+    Array<MeshSectionInfoEntry>& table = view.skeletalMesh->sectionInfo;
+    if (lod != 0) {
         return SetSectionInfo(table, lod, section, info);
     }
 
@@ -1236,10 +1250,13 @@ Result<bool> MeshDetailsLayout::WriteSectionInfo(const MeshView& view, uint32 lo
 Result<bool> MeshDetailsLayout::WriteSectionSlot(const MeshView& view, uint32 lod, uint32 section,
                                                  uint32 slot, uint32 defaultSlot) noexcept {
     if (view.staticMesh != nullptr) {
-        Array<MeshSectionInfoEntry>& table = view.staticMesh->sectionInfo;
-        MeshSectionInfo info = SectionInfoForEdit(table.View(), lod, section);
+        if (lod >= view.staticMesh->sourceLods.Size()) {
+            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        MeshSectionInfo info = StaticMeshSectionInfoForEdit(*view.staticMesh, lod, section);
         info.materialIndex = static_cast<int32>(slot);
-        return SetSectionInfo(table, lod, section, info);
+        return SetStaticMeshSectionInfo(*view.staticMesh, lod, section, info);
     }
 
     if (lod >= view.skeletalMesh->sourceLods.Size()) {
@@ -1282,7 +1299,7 @@ void MeshDetailsLayout::EditSection(uint32 lod, uint32 section, StringView title
     const StringView fields[] = {"sectionInfo"};
     Edit(fields, title,
          MeshVisitor::CreateLambda([&](const MeshView& view) noexcept -> Result<bool> {
-             MeshSectionInfo info = SectionInfoForEdit(SectionTable(view).View(), lod, section);
+             MeshSectionInfo info = ReadSectionInfo(view, lod, section);
              change.Execute(info);
              return WriteSectionInfo(view, lod, section, info);
          }));
@@ -1523,12 +1540,10 @@ void MeshDetailsLayout::ApplyPastedSections(uint32 lod, Span<const PastedSection
     const usize count = kind_ == MeshEditorKind::Skeletal ? 2 : 1;
     Edit(Span<const StringView>(fields, count), title,
          MeshVisitor::CreateLambda([&](const MeshView& view) noexcept -> Result<bool> {
-             Array<MeshSectionInfoEntry>& table = SectionTable(view);
              bool changed = false;
              for (const PastedSection& one : pasted) {
                  MeshSectionInfo info = one.info;
-                 info.materialIndex =
-                     SectionInfoForEdit(table.View(), lod, one.section).materialIndex;
+                 info.materialIndex = ReadSectionInfo(view, lod, one.section).materialIndex;
                  auto written = WriteSectionInfo(view, lod, one.section, info);
                  if (!written) {
                      return written;

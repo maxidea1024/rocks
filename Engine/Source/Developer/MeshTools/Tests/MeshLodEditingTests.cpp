@@ -27,6 +27,32 @@ bool AddLods(StaticMesh& mesh, Span<const float> sizes) noexcept {
     return true;
 }
 
+// 기본 빌드 설정에서 edit가 고친 것이다.
+template <class Edit>
+MeshBuildSettings BuildWith(Edit edit) noexcept {
+    MeshBuildSettings build;
+    edit(build);
+    return build;
+}
+
+// 기본 축소 설정에서 edit가 고친 것이다.
+template <class Edit>
+MeshReductionSettings ReductionWith(Edit edit) noexcept {
+    MeshReductionSettings reduction;
+    edit(reduction);
+    return reduction;
+}
+
+// changes만 적용한다.
+Result<bool> ApplyChanges(StaticMesh& mesh, Span<const StaticMeshLodChange> changes) noexcept {
+    return ApplyStaticMeshLodSettings(mesh, {.lodCount = {}, .changes = changes});
+}
+
+// LOD 수만 적용한다.
+Result<bool> ApplyCount(StaticMesh& mesh, uint32 count) noexcept {
+    return ApplyStaticMeshLodSettings(mesh, {.lodCount = count, .changes = {}});
+}
+
 float SizeOf(const StaticMesh& mesh, usize lod) noexcept {
     return mesh.sourceLods[lod].screenSize.defaultValue;
 }
@@ -68,12 +94,14 @@ TEST(MeshLodEditing_ApplyWritesOnlyTheGivenLods) {
     REQUIRE(AddLods(mesh, sizes));
     mesh.autoComputeLodScreenSize = false;
     mesh.sourceLods[1].reduction.percentTriangles = 0.5f;
-    StaticMeshLodBuildChange changes[2];
-    changes[0].lod = 2;
-    changes[0].build.recomputeNormals = false;
-    changes[1].lod = 0;
-    changes[1].build.maxRadiaMeshCards = 4;
-    auto applied = ApplyStaticMeshLodSettings(mesh, changes);
+    const StaticMeshLodChange changes[] = {
+        {.lod = 2,
+         .build = BuildWith([](MeshBuildSettings& b) { b.recomputeNormals = false; }),
+         .reduction = {}},
+        {.lod = 0,
+         .build = BuildWith([](MeshBuildSettings& b) { b.maxRadiaMeshCards = 4; }),
+         .reduction = {}}};
+    auto applied = ApplyChanges(mesh, changes);
     REQUIRE(applied);
     CHECK(applied.Value());
     CHECK(!mesh.sourceLods[2].build.recomputeNormals);
@@ -83,7 +111,7 @@ TEST(MeshLodEditing_ApplyWritesOnlyTheGivenLods) {
     CHECK(SizeOf(mesh, 0) == 1.0f && SizeOf(mesh, 1) == 0.5f && SizeOf(mesh, 2) == 0.25f);
 
     // 같은 값을 다시 쓰면 바뀐 것이 없다.
-    auto again = ApplyStaticMeshLodSettings(mesh, changes);
+    auto again = ApplyChanges(mesh, changes);
     REQUIRE(again);
     CHECK(!again.Value());
 }
@@ -95,12 +123,14 @@ TEST(MeshLodEditing_ApplyRejectsAMissingLod) {
     const float sizes[] = {0.0f, 0.0f};
     REQUIRE(AddLods(mesh, sizes));
     mesh.autoComputeLodScreenSize = false;
-    StaticMeshLodBuildChange changes[2];
-    changes[0].build.recomputeNormals = false;
-    changes[1].lod = 2;
-    auto applied = ApplyStaticMeshLodSettings(mesh, changes);
+    const StaticMeshLodChange changes[] = {
+        {.lod = 0,
+         .build = BuildWith([](MeshBuildSettings& b) { b.recomputeNormals = false; }),
+         .reduction = {}},
+        {.lod = 2, .build = MeshBuildSettings{}, .reduction = {}}};
+    auto applied = ApplyStaticMeshLodSettings(mesh, {.lodCount = 3, .changes = changes});
     CHECK(!applied && applied.Error() == ErrorCode::InvalidArgument);
-    CHECK(mesh.sourceLods[0].build.recomputeNormals);
+    CHECK(mesh.sourceLods.Size() == 2u && mesh.sourceLods[0].build.recomputeNormals);
     CHECK(SizeOf(mesh, 0) == 0.0f);
 }
 
@@ -114,7 +144,7 @@ TEST(MeshLodEditing_ApplySeparatesScreenSizes) {
     mesh.autoComputeLodScreenSize = false;
     const Name platform{};
     REQUIRE(mesh.sourceLods[1].screenSize.perPlatform.Insert(platform, 0.9f));
-    auto applied = ApplyStaticMeshLodSettings(mesh, {});
+    auto applied = ApplyStaticMeshLodSettings(mesh, StaticMeshLodSettingsEdit{});
     REQUIRE(applied);
     CHECK(applied.Value());
     CHECK(SizeOf(mesh, 0) == 1.0f);
@@ -131,11 +161,11 @@ TEST(MeshLodEditing_ApplyKeepsAutoScreenSizes) {
     StaticMesh mesh(allocator);
     const float sizes[] = {0.0f, 0.0f};
     REQUIRE(AddLods(mesh, sizes));
-    StaticMeshLodBuildChange change;
-    change.lod = 1;
-    change.build.computeWeightedNormals = true;
-    auto applied =
-        ApplyStaticMeshLodSettings(mesh, Span<const StaticMeshLodBuildChange>(&change, 1));
+    const StaticMeshLodChange changes[] = {
+        {.lod = 1,
+         .build = BuildWith([](MeshBuildSettings& b) { b.computeWeightedNormals = true; }),
+         .reduction = {}}};
+    auto applied = ApplyChanges(mesh, changes);
     REQUIRE(applied);
     CHECK(applied.Value());
     CHECK(mesh.sourceLods[1].build.computeWeightedNormals);
@@ -160,9 +190,22 @@ TEST(MeshLodEditing_BuildScaleAxis) {
 TEST(MeshLodEditing_ApplyAcceptsAnEmptyMesh) {
     SystemAllocator allocator;
     StaticMesh mesh(allocator);
-    auto applied = ApplyStaticMeshLodSettings(mesh, {});
+    auto applied = ApplyStaticMeshLodSettings(mesh, StaticMeshLodSettingsEdit{});
     CHECK(applied && !applied.Value());
-    CHECK(SetStaticMeshAutoScreenSize(mesh, false));
+    auto disabled = SetStaticMeshAutoScreenSize(mesh, false, {});
+    CHECK(disabled && disabled.Value());
+
+    // 줄일 원본이 없어 LOD 수를 정하지 못한다.
+    auto grown = ApplyCount(mesh, 1);
+    CHECK(!grown && grown.Error() == ErrorCode::InvalidArgument);
+    CHECK(mesh.sourceLods.IsEmpty());
+}
+
+// 화면 크기 자동 계산을 바꾼 결과가 expected인지다.
+bool AutoChanges(StaticMesh& mesh, bool automatic, bool expected,
+                 Span<const float> built = {}) noexcept {
+    auto changed = SetStaticMeshAutoScreenSize(mesh, automatic, built);
+    return changed && changed.Value() == expected;
 }
 
 // 자동 계산 끄기는 자동 값을 옮기고, 켜기는 플래그만 바꾼다.
@@ -172,9 +215,9 @@ TEST(MeshLodEditing_AutoScreenSize) {
     const float sizes[] = {0.0f, 0.0f, 0.0f};
     REQUIRE(AddLods(mesh, sizes));
     REQUIRE(mesh.autoComputeLodScreenSize);
-    CHECK(!SetStaticMeshAutoScreenSize(mesh, true));
+    CHECK(AutoChanges(mesh, true, false));
     CHECK(SizeOf(mesh, 1) == 0.0f);
-    CHECK(SetStaticMeshAutoScreenSize(mesh, false));
+    CHECK(AutoChanges(mesh, false, true));
     CHECK(!mesh.autoComputeLodScreenSize);
     float expected[3] = {};
     StaticMeshAutoScreenSizes(expected);
@@ -183,9 +226,212 @@ TEST(MeshLodEditing_AutoScreenSize) {
 
     // 손으로 정한 값은 다시 꺼진 상태를 써도 덮지 않고, 켜도 남는다.
     mesh.sourceLods[2].screenSize.defaultValue = 0.125f;
-    CHECK(!SetStaticMeshAutoScreenSize(mesh, false));
-    CHECK(SetStaticMeshAutoScreenSize(mesh, true));
+    CHECK(AutoChanges(mesh, false, false));
+    CHECK(AutoChanges(mesh, true, true));
     CHECK(SizeOf(mesh, 2) == 0.125f);
+}
+
+// 쿠킹 결과가 있으면 그 화면 크기를 옮긴다. 줄인 LOD가 있는데 결과가 없거나 LOD 수가 다르면 쓰지
+// 않는다. baked 원본을 쓰는 LOD는 줄인 LOD가 아니다.
+TEST(MeshLodEditing_AutoScreenSizeUsesTheBuiltSizes) {
+    SystemAllocator allocator;
+    StaticMesh mesh(allocator);
+    const float sizes[] = {0.0f, 0.0f, 0.0f};
+    REQUIRE(AddLods(mesh, sizes));
+    mesh.sourceLods[2].hasSource = false;
+    mesh.sourceLods[2].hasBakedSource = false;
+    const float built[] = {2.0f, 0.75f, 0.125f};
+    const Span<const float> all(built);
+    const Span<const float> missing[] = {{}, Span<const float>(built, 2)};
+    for (const Span<const float> values : missing) {
+        auto refused = SetStaticMeshAutoScreenSize(mesh, false, values);
+        CHECK(!refused && refused.Error() == ErrorCode::NotReady);
+        CHECK(mesh.autoComputeLodScreenSize && SizeOf(mesh, 0) == 0.0f);
+    }
+
+    CHECK(AutoChanges(mesh, false, true, all));
+    CHECK(SizeOf(mesh, 0) == 1.0f && SizeOf(mesh, 1) == 0.75f && SizeOf(mesh, 2) == 0.125f);
+
+    CHECK(AutoChanges(mesh, true, true));
+    mesh.sourceLods[2].hasBakedSource = true;
+    CHECK(AutoChanges(mesh, false, true));
+    float expected[3] = {};
+    StaticMeshAutoScreenSizes(expected);
+    CHECK(SizeOf(mesh, 2) == expected[2]);
+}
+
+// 축소 설정만 쓰면 빌드 설정은 그대로고, 둘을 함께 쓸 수 있다. 같은 값은 바뀐 것이 아니다.
+TEST(MeshLodEditing_ApplyWritesReduction) {
+    SystemAllocator allocator;
+    StaticMesh mesh(allocator);
+    const float sizes[] = {1.0f, 0.5f};
+    REQUIRE(AddLods(mesh, sizes));
+    mesh.sourceLods[1].build.computeWeightedNormals = true;
+    const StaticMeshLodChange reduce[] = {
+        {.lod = 1, .build = {}, .reduction = ReductionWith([](MeshReductionSettings& r) {
+                                    r.percentTriangles = 0.25f;
+                                })}};
+    auto applied = ApplyChanges(mesh, reduce);
+    CHECK(applied && applied.Value());
+    CHECK(mesh.sourceLods[1].reduction.percentTriangles == 0.25f);
+    CHECK(mesh.sourceLods[1].build.computeWeightedNormals);
+    applied = ApplyChanges(mesh, reduce);
+    CHECK(applied && !applied.Value());
+
+    const StaticMeshLodChange both[] = {
+        {.lod = 1,
+         .build = MeshBuildSettings{},
+         .reduction = ReductionWith([](MeshReductionSettings& r) { r.maxTriangles = 12; })}};
+    applied = ApplyChanges(mesh, both);
+    CHECK(applied && applied.Value());
+    CHECK(!mesh.sourceLods[1].build.computeWeightedNormals);
+    CHECK(mesh.sourceLods[1].reduction.percentTriangles == 1.0f);
+    CHECK(mesh.sourceLods[1].reduction.maxTriangles == 12);
+}
+
+// 쿠킹이 먼저 쓰는 baked 원본은 결과를 바꾸는 축소 설정이 바뀔 때만 지운다.
+TEST(MeshLodEditing_ApplyDropsBakedSource) {
+    using Edit = void (*)(MeshReductionSettings&);
+    struct Case {
+        Edit edit;
+        bool dropped;
+    };
+    const Case cases[] = {
+        {[](MeshReductionSettings& r) { r.terminationCriterion = MeshReductionTermination::Any; },
+         true},
+        {[](MeshReductionSettings& r) { r.percentTriangles = 0.5f; }, true},
+        {[](MeshReductionSettings& r) { r.maxTriangles = 9; }, true},
+        {[](MeshReductionSettings& r) { r.percentVertices = 0.5f; }, true},
+        {[](MeshReductionSettings& r) { r.maxVertices = 9; }, true},
+        {[](MeshReductionSettings& r) { r.weldingThreshold = 0.5f; }, true},
+        {[](MeshReductionSettings& r) { r.baseLod = 1; }, true},
+        {[](MeshReductionSettings& r) { r.pixelError = 1.0f; }, false},
+        {[](MeshReductionSettings& r) { r.keepSymmetry = true; }, false},
+        {[](MeshReductionSettings&) {}, false}};
+    for (const Case& test : cases) {
+        SystemAllocator allocator;
+        StaticMesh mesh(allocator);
+        const float sizes[] = {1.0f, 0.5f, 0.25f};
+        REQUIRE(AddLods(mesh, sizes));
+        mesh.sourceLods[2].hasSource = false;
+        mesh.sourceLods[2].hasBakedSource = true;
+        mesh.sourceLods[2].bakedSource.triangleCount = 7;
+        MeshReductionSettings edited;
+        test.edit(edited);
+        const StaticMeshLodChange changes[] = {{.lod = 2, .build = {}, .reduction = edited}};
+        REQUIRE(ApplyChanges(mesh, changes));
+        CHECK(mesh.sourceLods[2].hasBakedSource == !test.dropped);
+        CHECK(mesh.sourceLods[2].bakedSource.triangleCount == (test.dropped ? 0u : 7u));
+        CHECK(AreMeshReductionSettingsEqual(mesh.sourceLods[2].reduction, edited));
+    }
+}
+
+// LOD를 늘리면 원본 없는 LOD가 생기고, 바로 앞의 직접 만든 LOD를 절반씩 줄인다.
+TEST(MeshLodEditing_GrowAddsReducedLods) {
+    SystemAllocator allocator;
+    StaticMesh mesh(allocator);
+    const float sizes[] = {0.0f, 0.0f, 0.0f};
+    REQUIRE(AddLods(mesh, sizes));
+    mesh.lightMapCoordinateIndex = 3;
+    // LOD 2는 LOD 0을 줄이므로 기준이 되지 못한다.
+    mesh.sourceLods[2].hasSource = false;
+    MeshSectionInfoEntry stale;
+    stale.lod = 3;
+    REQUIRE(mesh.sectionInfo.TryPushBack(stale));
+    auto grown = ApplyCount(mesh, 5);
+    REQUIRE(grown && grown.Value());
+    REQUIRE(mesh.sourceLods.Size() == 5u);
+    for (usize lod = 3; lod < 5; ++lod) {
+        const StaticMeshSourceLod& made = mesh.sourceLods[lod];
+        CHECK(!made.hasSource && !made.hasBakedSource);
+        CHECK(made.reduction.baseLod == 1);
+        CHECK(made.reduction.percentTriangles == (lod == 3 ? 0.25f : 0.125f));
+        CHECK(made.build.dstLightmapIndex == 3);
+        CHECK(SizeOf(mesh, lod) == 0.0f);
+    }
+
+    CHECK(mesh.sectionInfo.IsEmpty());
+    grown = ApplyCount(mesh, 5);
+    CHECK(grown && !grown.Value());
+}
+
+// 기준은 이번에 고친 설정으로 정한다: LOD 1이 LOD 0을 줄이게 되면 새 LOD의 기준은 0이다.
+TEST(MeshLodEditing_GrowSeesTheNewSettings) {
+    SystemAllocator allocator;
+    StaticMesh mesh(allocator);
+    const float sizes[] = {0.0f, 0.0f};
+    REQUIRE(AddLods(mesh, sizes));
+    mesh.sourceLods[1].source.triangleCount = 100;
+    const StaticMeshLodChange changes[] = {
+        {.lod = 1, .build = {}, .reduction = ReductionWith([](MeshReductionSettings& r) {
+                                    r.percentTriangles = 0.5f;
+                                })}};
+    REQUIRE(ApplyStaticMeshLodSettings(mesh, {.lodCount = 3, .changes = changes}));
+    CHECK(mesh.sourceLods[2].reduction.baseLod == 0);
+    CHECK(mesh.sourceLods[2].reduction.percentTriangles == 0.25f);
+}
+
+// 화면 크기를 손으로 정하는 메시에 늘린 LOD는 자동 값이다. 앞 LOD보다 작지 않으면 절반이다.
+TEST(MeshLodEditing_GrowSetsManualScreenSizes) {
+    float automatic[4] = {};
+    StaticMeshAutoScreenSizes(automatic);
+    const float second[] = {0.9f, 0.1f};
+    for (const float size : second) {
+        SystemAllocator allocator;
+        StaticMesh mesh(allocator);
+        const float sizes[] = {1.0f, size};
+        REQUIRE(AddLods(mesh, sizes));
+        mesh.autoComputeLodScreenSize = false;
+        REQUIRE(ApplyCount(mesh, 4));
+        CHECK(SizeOf(mesh, 1) == size);
+        CHECK(SizeOf(mesh, 2) == (size > 0.5f ? automatic[2] : size * 0.5f));
+        CHECK(SizeOf(mesh, 3) == (size > 0.5f ? automatic[3] : size * 0.25f));
+    }
+}
+
+// LOD를 줄이면 뒤 LOD와 그 섹션 정보가 없어진다. 지울 LOD의 변경은 함께 없어진다.
+TEST(MeshLodEditing_ShrinkRemovesTheLastLods) {
+    SystemAllocator allocator;
+    StaticMesh mesh(allocator);
+    const float sizes[] = {1.0f, 0.5f, 0.25f};
+    REQUIRE(AddLods(mesh, sizes));
+    for (int32 lod = 0; lod < 3; ++lod) {
+        MeshSectionInfoEntry entry;
+        entry.lod = lod;
+        REQUIRE(mesh.sectionInfo.TryPushBack(entry));
+    }
+
+    const StaticMeshLodChange changes[] = {
+        {.lod = 2,
+         .build = BuildWith([](MeshBuildSettings& b) { b.recomputeNormals = false; }),
+         .reduction = {}}};
+    auto applied = ApplyStaticMeshLodSettings(mesh, {.lodCount = 2, .changes = changes});
+    CHECK(applied && applied.Value());
+    CHECK(mesh.sourceLods.Size() == 2u);
+    REQUIRE(mesh.sectionInfo.Size() == 2u);
+    CHECK(mesh.sectionInfo[1].lod == 1);
+    CHECK(mesh.sourceLods[1].build.recomputeNormals);
+}
+
+// 범위 밖 LOD 수는 아무것도 쓰지 않는다.
+TEST(MeshLodEditing_ApplyRejectsTheCount) {
+    SystemAllocator allocator;
+    StaticMesh mesh(allocator);
+    const float sizes[] = {1.0f, 0.5f};
+    REQUIRE(AddLods(mesh, sizes));
+    const StaticMeshLodChange changes[] = {
+        {.lod = 0,
+         .build = BuildWith([](MeshBuildSettings& b) { b.recomputeNormals = false; }),
+         .reduction = {}}};
+    const uint32 counts[] = {0, StaticMeshMaxLods + 1, NumericLimits<uint32>::Max()};
+    for (const uint32 count : counts) {
+        auto applied = ApplyStaticMeshLodSettings(mesh, {.lodCount = count, .changes = changes});
+        CHECK(!applied && applied.Error() == ErrorCode::InvalidArgument);
+        CHECK(mesh.sourceLods.Size() == 2u && mesh.sourceLods[0].build.recomputeNormals);
+    }
+
+    CHECK(ApplyCount(mesh, StaticMeshMaxLods));
+    CHECK(mesh.sourceLods.Size() == StaticMeshMaxLods);
 }
 
 // 섹션 정보 (lod, section)을 더한다. materialIndex로 어느 항목인지 알아본다.
@@ -307,9 +553,59 @@ TEST(MeshLodEditing_RemoveLodClampsReductionBase) {
     CHECK(mesh.sourceLods[3].reduction.baseLod == 0);
 }
 
-// 축소기가 생길 때까지 거짓이다(생기면 MX2c4가 이 시험과 함께 바꾼다).
-TEST(MeshLodEditing_ReductionIsNotAvailable) {
-    CHECK(!IsMeshReductionAvailable());
+// 지운 LOD를 줄이던 LOD는 결과의 수가 남도록 비율이 바뀐다. 다른 LOD를 줄이던 LOD는 그대로다.
+TEST(MeshLodEditing_RemoveLodKeepsTheReducedSize) {
+    SystemAllocator allocator;
+    StaticMesh mesh(allocator);
+    const float sizes[] = {1.0f, 0.5f, 0.25f, 0.125f};
+    REQUIRE(AddLods(mesh, sizes));
+    mesh.sourceLods[0].source.triangleCount = 1000;
+    mesh.sourceLods[0].source.vertexCount = 800;
+    // LOD 1은 LOD 0의 절반(500개, 400개)이다.
+    mesh.sourceLods[1].hasSource = false;
+    mesh.sourceLods[1].reduction.percentTriangles = 0.5f;
+    mesh.sourceLods[2].hasSource = false;
+    mesh.sourceLods[2].reduction.baseLod = 1;
+    mesh.sourceLods[2].reduction.terminationCriterion = MeshReductionTermination::Any;
+    mesh.sourceLods[2].reduction.percentTriangles = 0.5f;
+    mesh.sourceLods[2].reduction.percentVertices = 0.25f;
+    mesh.sourceLods[3].hasSource = false;
+    mesh.sourceLods[3].reduction.percentTriangles = 0.125f;
+    REQUIRE(RemoveStaticMeshLod(mesh, 1));
+    CHECK(mesh.sourceLods[1].reduction.baseLod == 0);
+    CHECK(mesh.sourceLods[1].reduction.percentTriangles == 0.25f);
+    CHECK(mesh.sourceLods[1].reduction.percentVertices == 0.125f);
+    CHECK(mesh.sourceLods[2].reduction.percentTriangles == 0.125f);
+}
+
+// 최대 수로 줄인 기준의 수를 쓰고, 종료 기준이 쓰지 않는 비율은 두며, 결과는 1을 넘지 않는다.
+TEST(MeshLodEditing_RemoveLodRatioLimits) {
+    const uint32 authored[] = {100, 4000};
+    for (const uint32 triangles : authored) {
+        SystemAllocator allocator;
+        StaticMesh mesh(allocator);
+        const float sizes[] = {1.0f, 0.5f, 0.25f};
+        REQUIRE(AddLods(mesh, sizes));
+        mesh.sourceLods[0].source.triangleCount = triangles;
+        mesh.sourceLods[0].source.vertexCount = triangles;
+        mesh.sourceLods[1].source.triangleCount = 2000;
+        mesh.sourceLods[1].source.vertexCount = 2000;
+        mesh.sourceLods[1].reduction.maxTriangles = 1000;
+        mesh.sourceLods[1].reduction.baseLod = 1;
+        mesh.sourceLods[2].hasSource = false;
+        mesh.sourceLods[2].reduction.baseLod = 1;
+        mesh.sourceLods[2].reduction.percentTriangles = 0.5f;
+        mesh.sourceLods[2].reduction.percentVertices = 0.75f;
+        REQUIRE(RemoveStaticMeshLod(mesh, 1));
+        CHECK(mesh.sourceLods[1].reduction.percentTriangles == (triangles == 100 ? 1.0f : 0.125f));
+        CHECK(mesh.sourceLods[1].reduction.percentVertices == 0.75f);
+    }
+}
+
+// 축소기는 정적 메시에만 있다.
+TEST(MeshLodEditing_ReductionAvailable) {
+    CHECK(IsStaticMeshReductionAvailable());
+    CHECK(!IsSkeletalMeshReductionAvailable());
 }
 
 } // namespace mesh_lod_editing_tests_file

@@ -75,7 +75,70 @@ TEST(MeshDetailsSections_StaticCategoryAndRows) {
     header = details.Header("LOD 0");
     REQUIRE(header);
     CHECK(FindText(header.Get(), "[generated]") != nullptr);
+    // 줄인 LOD의 수는 쿠킹해야 안다.
+    CHECK(FindText(header.Get(), "Triangles: 2") == nullptr);
+}
+
+// 머리의 수: 쿠킹 결과가 오면 살아 있는 글이 바뀌고, 결과의 LOD 수가 메시와 다르면 쓰지 않는다.
+TEST(MeshDetailsSections_HeaderCounts) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Sections details(scene, MeshEditorKind::Static);
+    REQUIRE(details.ready);
+    SharedPtr<ui::Element> header = details.Header("LOD 0");
+    REQUIRE(header);
     CHECK(FindText(header.Get(), "Triangles: 2") != nullptr);
+    CHECK(FindText(header.Get(), "Vertices: 6") == nullptr);
+    const MeshDetailsLayout::BuiltLod built[] = {
+        {.triangles = 1200, .vertices = 6, .screenSize = 1.0f},
+        {.triangles = 5, .vertices = 7, .screenSize = 0.5f}};
+    details.layout->SetBuiltLods(Span<const MeshDetailsLayout::BuiltLod>(built, 1));
+    CHECK(FindText(header.Get(), "Triangles: 1,200") != nullptr);
+    CHECK(FindText(header.Get(), "Vertices: 6") != nullptr);
+
+    details.layout->SetBuiltLods(Span<const MeshDetailsLayout::BuiltLod>(built));
+    CHECK(FindText(header.Get(), "Triangles: 2") != nullptr);
+    CHECK(FindText(header.Get(), "Vertices: 6") == nullptr);
+    details.layout->Release();
+    details.layout->SetBuiltLods(Span<const MeshDetailsLayout::BuiltLod>(built, 1));
+}
+
+// 줄인 LOD의 섹션 행은 기준 LOD의 값을 보이고, 하나를 고치면 이어받던 값이 모두 그 LOD에 쓰인다.
+TEST(MeshDetailsSections_ReducedLodInheritsValues) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    const StringView lods[] = {"sourceLods", "sectionInfo"};
+    bool added = true;
+    REQUIRE(scene.EditBox(lods, [&](StaticMesh& mesh) noexcept {
+        StaticMeshSourceLod lod(scene.allocator);
+        lod.reduction.percentTriangles = 0.5f;
+        added = mesh.sourceLods.TryPushBack(Move(lod)).IsOk();
+        for (MeshSectionInfoEntry& entry : mesh.sectionInfo) {
+            entry.info.castShadow = false;
+        }
+    }) && added);
+    Sections details(scene, MeshEditorKind::Static);
+    REQUIRE(details.ready);
+    REQUIRE(details.layout->SectionCount(1) == 2u);
+    for (uint32 section = 0; section < 2; ++section) {
+        const auto* base = details.layout->FindSection(0, section);
+        const auto* reduced = details.layout->FindSection(1, section);
+        REQUIRE(base != nullptr && reduced != nullptr);
+        CHECK(reduced->slot == base->slot && reduced->info.castShadow == base->info.castShadow);
+    }
+
+    const uint32 other = details.layout->FindSection(0, 1)->slot;
+    details.layout->SetSectionSlot(1, 0, 1);
+    CHECK(details.layout->FindSection(1, 0)->slot == 1u);
+    CHECK(details.layout->FindSection(1, 1)->slot == other);
+    CHECK(scene.ReadBox([](const StaticMesh& mesh) noexcept {
+        uint32 own = 0;
+        for (const MeshSectionInfoEntry& entry : mesh.sectionInfo) {
+            own += entry.lod == 1 ? 1 : 0;
+        }
+
+        return own == 2;
+    }));
 }
 
 // 정적 메시 슬롯: 섹션 정보 materialIndex를 쓰고, 다시 짓지 않고 살아 있는 콤보 글을 맞춘다. 같은
