@@ -25,6 +25,9 @@ namespace material_node_preview_file {
 namespace {
 
 constexpr StringView NoReasonMessage = "This node has no preview";
+constexpr StringView CollectionMessage =
+    "A node that uses a parameter collection cannot be previewed";
+constexpr StringView TextureKindMessage = "Only 2D textures can be previewed on a node";
 constexpr StringView ParameterConflictMessage =
     "Parameters with the same name have different default values";
 
@@ -48,7 +51,23 @@ Result<void> TakeProblem(const nodegraph::GraphDiagnosticList& diagnostics,
     return out.problem.TryAssign(NoReasonMessage);
 }
 
-// 번역 값을 파라미터 표와 artifact로 옮긴다. 파라미터가 서로 어긋나면 problem을 적는다.
+// UI 렌더러가 그리지 못하는 값을 읽으면 그 까닭이다(UiToolkit 41.11절). 그릴 수 있으면 비었다.
+StringView FindUiLimit(const material::MaterialArtifact& artifact) noexcept {
+    if (!artifact.collections.IsEmpty()) {
+        return CollectionMessage;
+    }
+
+    for (const material::MaterialTextureSlot& slot : artifact.textures) {
+        if (slot.kind != material::MaterialTextureKind::Texture2D) {
+            return TextureKindMessage;
+        }
+    }
+
+    return {};
+}
+
+// 번역 값을 파라미터 표와 artifact로 옮긴다. 파라미터가 서로 어긋나거나 UI가 그리지 못하면
+// problem을 적는다.
 Result<void> LinkNodePreview(Allocator& allocator, const MaterialNodePreviewInputs& inputs,
                              const MaterialTranslationValue& value,
                              MaterialNodePreview& out) noexcept {
@@ -83,6 +102,10 @@ Result<void> LinkNodePreview(Allocator& allocator, const MaterialNodePreviewInpu
     material::MaterialArtifact artifact(out.artifacts.GetAllocator());
     if (auto made = MakeMaterialArtifact(value, inputs.names, links.Value(), artifact); !made) {
         return made;
+    }
+
+    if (const StringView limit = FindUiLimit(artifact); !limit.IsEmpty()) {
+        return out.problem.TryAssign(limit);
     }
 
     if (auto kept = out.artifacts.TryPushBack(Move(artifact)); !kept) {

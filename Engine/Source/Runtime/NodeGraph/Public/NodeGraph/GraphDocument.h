@@ -256,6 +256,9 @@ struct NodeLayout {
     // 도메인 본문(머티리얼의 결과 그림 등)을 접었는지다. 핀은 그대로 보인다(UE bCollapsed —
     // 11.4.17절 GD-V142). 본문이 없는 노드에는 뜻이 없다.
     ROCKS_PROPERTY() bool collapsed = true;
+    // 그래프가 바뀔 때마다 본문을 다시 만들지다(UE bRealtimePreview — GD-V142). 본문을 늘 다시
+    // 만드는 편집기 설정이 켜져 있으면 차이가 없다.
+    ROCKS_PROPERTY() bool bodyLive = false;
     // 고급 핀 묶음을 펼쳐 보인다(UE AdvancedPinDisplay).
     ROCKS_PROPERTY() bool showAdvanced = false;
     // 말풍선 문구다(UE NodeComment).

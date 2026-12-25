@@ -159,6 +159,10 @@ public:
             Bool("collapsed", false);
         }
 
+        if (layout.bodyLive) {
+            Bool("bodyLive", true);
+        }
+
         if (layout.showAdvanced) {
             Bool("showAdvanced", true);
         }

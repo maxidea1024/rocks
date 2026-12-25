@@ -352,6 +352,7 @@ TEST(GraphText_RoundTripsEveryLayoutField) {
     NodeLayout& node = sample.layout.graphs[0].nodes[0];
     node.size = Vec2(-0.0f, NumericLimits<float>::Max());
     node.collapsed = false;
+    node.bodyLive = true;
     node.showAdvanced = true;
     REQUIRE(node.bubble.TryAssign("hint"));
     node.bubbleVisible = true;

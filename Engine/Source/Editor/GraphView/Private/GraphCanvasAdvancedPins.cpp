@@ -23,6 +23,10 @@ constexpr TextLiteral AdvancedPinsHideTitle =
     Loc("GraphView.AdvancedPins.Hide", "Hide Advanced Pins");
 constexpr TextLiteral NodeBodyShowTitle = Loc("GraphView.NodeBody.Show", "Show Node Preview");
 constexpr TextLiteral NodeBodyHideTitle = Loc("GraphView.NodeBody.Hide", "Hide Node Preview");
+constexpr TextLiteral NodeBodyLiveTitle =
+    Loc("GraphView.NodeBody.EnableLive", "Enable Realtime Preview");
+constexpr TextLiteral NodeBodyIdleTitle =
+    Loc("GraphView.NodeBody.DisableLive", "Disable Realtime Preview");
 
 const TextLiteral& FoldTitle(GraphNodeFold fold, bool shown) noexcept {
     if (fold == GraphNodeFold::Body) {
@@ -32,6 +36,7 @@ const TextLiteral& FoldTitle(GraphNodeFold fold, bool shown) noexcept {
     return shown ? AdvancedPinsShowTitle : AdvancedPinsHideTitle;
 }
 
+// 배치가 없는 노드의 기본값도 접힘이다(NodeLayout).
 bool FoldShown(const nodegraph::NodeLayout& layout, GraphNodeFold fold) noexcept {
     return fold == GraphNodeFold::Body ? !layout.collapsed : layout.showAdvanced;
 }
@@ -58,8 +63,46 @@ bool GraphCanvas::ChangeFold(Guid node, GraphNodeFold fold, const Optional<bool>
         return false;
     }
 
+    return ChangeNodeLayout(
+        node, NodeLayoutChange::CreateLambda([fold, shown](nodegraph::NodeLayout& layout) noexcept {
+            const bool current = FoldShown(layout, fold);
+            const bool next = shown ? *shown : !current;
+            if (next == current) {
+                return Optional<TextLiteral>();
+            }
+
+            if (fold == GraphNodeFold::Body) {
+                layout.collapsed = !next;
+            } else {
+                layout.showAdvanced = next;
+            }
+
+            return Optional<TextLiteral>(FoldTitle(fold, next));
+        }));
+}
+
+bool GraphCanvas::SetNodeBodyLive(Guid node, bool live) noexcept {
+    const GraphNodeElement* element = FindNodeElement(node);
+    if (element == nullptr || model_.Get() == nullptr || !element->Content().bodyArrow) {
+        return false;
+    }
+
+    return ChangeNodeLayout(
+        node, NodeLayoutChange::CreateLambda([live](nodegraph::NodeLayout& layout) noexcept {
+            if (layout.bodyLive == live) {
+                return Optional<TextLiteral>();
+            }
+
+            layout.bodyLive = live;
+            layout.collapsed = layout.collapsed && !live;
+            return Optional<TextLiteral>(live ? NodeBodyLiveTitle : NodeBodyIdleTitle);
+        }));
+}
+
+bool GraphCanvas::ChangeNodeLayout(Guid node, const NodeLayoutChange& change) noexcept {
+    const GraphNodeElement* element = FindNodeElement(node);
     nodegraph::GraphCommandList list(allocator_);
-    bool next = false;
+    Optional<TextLiteral> title;
     {
         auto read = model_->Read();
         if (!read) {
@@ -71,29 +114,20 @@ bool GraphCanvas::ChangeFold(Guid node, GraphNodeFold fold, const Optional<bool>
         HashMap<Guid, const nodegraph::NodeLayout*> layouts(allocator_);
         if (auto built = BuildNodeLayoutLookup(read.Value().Layout(), graph_, layouts); !built) {
             Log::Warning(LogGraphView,
-                         "A graph canvas could not look up node layouts to fold a node "
+                         "A graph canvas could not look up node layouts to change a node "
                          "({Error})",
                          ErrorCodeName(built.Error()));
             return false;
         }
 
         // 같은 상태 판정은 문서 배치로 한다(캔버스 Element는 다음 배치에야 따라온다 — 한 프레임에
-        // 두 번 누르면 두 번째는 첫 번째가 바꾼 값을 뒤집는다). 배치가 없으면 접힌 상태다.
+        // 두 번 누르면 두 번째는 첫 번째가 바꾼 값을 뒤집는다). 지금 배치를 복사해 바꾼다. 배치가
+        // 없는 노드는 기본값과 보이는 자리에서 시작한다.
         const nodegraph::NodeLayout* const* found = layouts.Find(node);
-        const bool current = found != nullptr && FoldShown(**found, fold);
-        next = shown ? *shown : !current;
-        if (next == current) {
-            return false;
-        }
-
-        // 지금 배치를 복사해 펼침만 바꾼다(위치·말풍선 등 나머지 필드는 그대로). 배치가 없는
-        // 노드는 보이는 자리를 쓴다.
         nodegraph::NodeLayout changed(allocator_);
         if (found != nullptr) {
             if (auto copied = nodegraph::CloneNodeLayout(**found, changed); !copied) {
-                Log::Warning(LogGraphView,
-                             "A graph canvas could not copy a node layout to fold a node "
-                             "({Error})",
+                Log::Warning(LogGraphView, "A graph canvas could not copy a node layout ({Error})",
                              ErrorCodeName(copied.Error()));
                 return false;
             }
@@ -101,26 +135,21 @@ bool GraphCanvas::ChangeFold(Guid node, GraphNodeFold fold, const Optional<bool>
             changed.position = element->GraphPosition();
         }
 
-        changed.node = node;
-        if (fold == GraphNodeFold::Body) {
-            changed.collapsed = !next;
-        } else {
-            changed.showAdvanced = next;
+        title = change.Execute(changed);
+        if (!title) {
+            return false;
         }
 
+        changed.node = node;
         if (auto added = list.SetLayout(graph_, node, changed); !added) {
             Log::Warning(LogGraphView,
-                         "A graph canvas could not build a node fold change ({Error})",
+                         "A graph canvas could not build a node layout change ({Error})",
                          ErrorCodeName(added.Error()));
             return false;
         }
     }
 
-    if (!ContextEditable()) {
-        return false;
-    }
-
-    return RunContextCommand(list, Text(FoldTitle(fold, next)));
+    return ContextEditable() && RunContextCommand(list, Text(*title));
 }
 
 bool GraphCanvas::ArrowEditable() const noexcept {

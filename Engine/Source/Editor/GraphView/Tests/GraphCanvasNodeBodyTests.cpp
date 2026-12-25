@@ -286,6 +286,35 @@ TEST(GraphView_CanvasNodeBodyToggle) {
     CHECK(!canvas.SetNodeBodyShown(bench.probe->owner, true));
 }
 
+// 실시간 표시를 켜면 접힌 본문도 펼치고 undo 하나로 함께 되돌린다. 끄면 펼친 채다.
+TEST(GraphView_CanvasNodeBodyLive) {
+    NodeBodyBench bench;
+    REQUIRE(bench.Make());
+    GraphCanvas& canvas = bench.Canvas();
+    CHECK(!bench.Node().Content().bodyLive);
+    CHECK(!canvas.SetNodeBodyLive(bench.probe->owner, false));
+    REQUIRE(canvas.SetNodeBodyLive(bench.probe->owner, true));
+    REQUIRE(bench.Frame());
+    CHECK(bench.Node().Content().bodyLive && bench.Node().Content().bodyShown);
+    CHECK(bench.model->executes == 1);
+    CHECK(bench.model->lastTitle.View() == "Enable Realtime Preview");
+    REQUIRE(canvas.UndoEdit());
+    REQUIRE(bench.Frame());
+    CHECK(!bench.Node().Content().bodyLive && !bench.Node().Content().bodyShown);
+
+    REQUIRE(canvas.SetNodeBodyLive(bench.probe->owner, true));
+    REQUIRE(canvas.SetNodeBodyLive(bench.probe->owner, false));
+    REQUIRE(bench.Frame());
+    CHECK(!bench.Node().Content().bodyLive && bench.Node().Content().bodyShown);
+    CHECK(bench.model->lastTitle.View() == "Disable Realtime Preview");
+
+    // 본문이 없는 노드는 바꾸지 않는다.
+    for (usize index = 0; index < canvas.NodeElementCount(); ++index) {
+        const Guid node = canvas.NodeElementAt(index)->Content().node;
+        CHECK(node == bench.probe->owner || !canvas.SetNodeBodyLive(node, true));
+    }
+}
+
 // 읽기 전용이면 화살표를 눌러도 바뀌지 않고, 줄 밖에서 놓아도 바뀌지 않는다.
 TEST(GraphView_CanvasNodeBodyCancel) {
     NodeBodyBench bench;

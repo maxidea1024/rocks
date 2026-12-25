@@ -100,6 +100,12 @@ public:
     // 같아도 다음 프레임에 다시 제출하게 한다. 이 서비스가 만들지 않은 id는 무동작이다.
     void NoteTargetDrawn(ui::UiTextureId target) noexcept;
 
+    // 장치에 올라간 텍스처를 UI 텍스처 id로 잇는다(LaneUiRenderer::RegisterExternalTexture와 같은
+    // 규칙·오류). 화소를 복사하지 않는다. 주인은 handle을 놓기 전에 ReleaseSharedTexture를 부른다.
+    Result<ui::UiTextureId> ShareTexture(render::RenderHandle handle, uint32 width,
+                                         uint32 height) noexcept;
+    void ReleaseSharedTexture(ui::UiTextureId texture) noexcept;
+
     usize LiveRenderTargets() const noexcept {
         return targets_.Size();
     }

@@ -291,6 +291,13 @@ public:
     // 사용 예:
     //   (void)canvas->SetNodeBodyShown(node, true);
     bool SetNodeBodyShown(Guid node, bool shown) noexcept;
+    // node의 본문을 그래프가 바뀔 때마다 다시 만들게 하거나 그만둔다(11.4.17절 GD-V142 — 메뉴
+    // Enable·Disable Realtime Preview). 규칙은 SetNodeBodyShown과 같고 bodyLive를 바꾼다. 켜면
+    // 접힌 본문도 펼친다(undo 하나).
+    //
+    // 사용 예:
+    //   (void)canvas->SetNodeBodyLive(node, !element->Content().bodyLive);
+    bool SetNodeBodyLive(Guid node, bool live) noexcept;
     // node 하나만 선택하고 확대를 그대로 둔 채 그 노드가 패널 가운데에 오게 옮긴다(모델 변경
     // 없음 — 노드가 없으면 Warning과 false). 측정·배치 전이면 다음 배치에서 그 노드 측정 상자
     // 가운데로 옮긴다(UE DeferredMovementTargetObject — 그 사이 보기를 정하면 취소된다).
@@ -1274,6 +1281,10 @@ private:
     bool ArrowUnder(Vec2 local, Guid node, GraphNodeFold fold) const noexcept;
     // fold를 펼치거나 접는다(shown이 없으면 문서 배치 값을 뒤집는다 — SetAdvancedPinsShown 규칙).
     bool ChangeFold(Guid node, GraphNodeFold fold, const Optional<bool>& shown) noexcept;
+    // node 배치의 사본을 change가 바꾸면 그 값으로 SetLayout 하나를 보낸다. change는 편집 제목을
+    // 준다(바꿀 것이 없으면 빈 값 — 그때 false).
+    using NodeLayoutChange = Delegate<Optional<TextLiteral>(nodegraph::NodeLayout&)>;
+    bool ChangeNodeLayout(Guid node, const NodeLayoutChange& change) noexcept;
     // 화살표 단추 바탕을 node의 fold 하나에 건다(이전 것은 Normal로 — 없는 노드나 Normal이면
     // 지운다). 바꿀 수 없는 그래프(ArrowEditable 거짓)에는 바탕을 걸지 않는다.
     void SetArrowLook(const Optional<Guid>& node, GraphNodeFold fold,

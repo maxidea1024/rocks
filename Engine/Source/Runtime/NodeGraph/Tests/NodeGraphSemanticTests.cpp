@@ -118,6 +118,7 @@ TEST(NodeGraph_SemanticIgnoresLayoutAndFormatVersion) {
         for (NodeLayout& node : graph.nodes) {
             node.position = Vec2(1.0f, 2.0f);
             node.collapsed = false;
+            node.bodyLive = true;
         }
 
         graph.comments.Clear();

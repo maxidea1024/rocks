@@ -81,6 +81,8 @@ struct GraphNodeContent {
     // bodyShown이면 펼쳐서 bodySize만큼 자리를 둔다.
     bool bodyArrow = false;
     bool bodyShown = false;
+    // 본문을 그래프가 바뀔 때마다 다시 만들지다(NodeLayout::bodyLive — 본문이 없는 노드는 거짓).
+    bool bodyLive = false;
     Vec2 bodySize{};
     // 말풍선이다(NodeLayout::bubble·bubbleVisible).
     Text bubble;
