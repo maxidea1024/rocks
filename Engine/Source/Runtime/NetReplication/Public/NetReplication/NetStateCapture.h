@@ -54,8 +54,12 @@ public:
     // NetStateStore::ReleaseEmptyPools). 오류: 이미 있으면 AlreadyExists,
     // 살아 있지 않으면 StaleHandle·Destroyed, 붙지 않았으면 InvalidArgument, schema를 만들 수
     // 없으면 NetSchemaCache::Find의 오류, OutOfMemory.
+    //
+    // as가 null이 아니면 object의 타입 대신 그것이 물려받은 이 타입의 schema로 담는다. as에 없는
+    // 복제 필드가 있거나 물려받지 않았으면 InvalidArgument, as가 등록되지 않았으면 NotFound다.
     ROCKS_NETREPLICATION_API Result<NetStateRef> Add(ObjectHandle object, NetStateOrigin origin,
-                                                     const NetValueContext& context) noexcept;
+                                                     const NetValueContext& context,
+                                                     TypeId as = {}) noexcept;
 
     // 복제를 끝내고 상태를 버린다. 없는 객체면 아무것도 하지 않는다. 회수되는 객체는 스스로 빠진다.
     ROCKS_NETREPLICATION_API void Remove(ObjectHandle object) noexcept;
@@ -131,7 +135,7 @@ private:
     void OnNetObjectReclaimed(ObjectHandle object) noexcept override;
     void OnNetTypeReplaced(ObjectHandle object) noexcept override;
 
-    Result<SharedPtr<const NetTypeSchema>> SchemaOf(ObjectHandle object) noexcept;
+    Result<SharedPtr<const NetTypeSchema>> SchemaOf(ObjectHandle object, TypeId as) noexcept;
     Result<void> CaptureBaseline(NetStateRef ref, const NetValueContext& context) noexcept;
     // 생겼거나 값이 바뀌었는지를 돌려준다.
     bool CaptureObject(NetStateRef ref, const Object& object, const NetValueContext& context,

@@ -38,6 +38,7 @@ struct NetClientReplication::Structure {
     struct Added {
         uint32 serial = 0;
         uint32 schema = 0;
+        TypeId type{};
     };
 
     NetFieldMask removed{}; // 빠진 기본 subobject. bit 0이 부분 1이다
@@ -55,8 +56,8 @@ NetClientReplication::NetClientReplication(ObjectRegistry& registry,
       pages_(NetAllocator()), queue_(NetAllocator()), removals_(NetAllocator()),
       reportedOverwrites_(NetAllocator()), reportedSuppressions_(NetAllocator()),
       reportedCopies_(NetAllocator()), mismatches_(NetAllocator()), sumScratch_(NetAllocator()),
-      placementType_(desc.placementType), maxObjects_(desc.maxObjects),
-      maxNewNames_(desc.maxNewNames), worldEpoch_(desc.worldEpoch),
+      placementType_(desc.placementType), partPlacementType_(desc.partPlacementType),
+      maxObjects_(desc.maxObjects), maxNewNames_(desc.maxNewNames), worldEpoch_(desc.worldEpoch),
       recordGuards_(desc.recordGuards), checksum_(desc.checksum) {
 }
 
@@ -514,7 +515,7 @@ Result<void> NetClientReplication::ReadCreate(NetBitReader& reader, uint32 index
     auto read = ApplyStructure(reader, index, slot, structure);
     for (usize part = 0; read && part < slot.parts.Size(); ++part) {
         if (slot.parts[part].ref.IsValid()) {
-            read = ReadFields(reader, index, slot, slot.parts[part].ref, true, context);
+            read = ReadFields(reader, index, slot, part, true, context);
         }
     }
 
@@ -589,7 +590,7 @@ Result<void> NetClientReplication::ReadUpdate(NetBitReader& reader, uint32 index
             return Corrupt(reader); // 빠진 부분이다
         }
 
-        if (auto read = ReadFields(reader, index, *slot, ref, false, context); !read) {
+        if (auto read = ReadFields(reader, index, *slot, part, false, context); !read) {
             return read;
         }
     }
@@ -630,7 +631,17 @@ Result<void> NetClientReplication::ReadStructure(NetBitReader& reader, uint32 ba
             return Corrupt(reader);
         }
 
-        structure.added.PushBack(Structure::Added{.serial = serial, .schema = schema});
+        TypeId type{};
+        if (reader.ReadBool()) {
+            type.high = reader.ReadBits(NetMaxFieldBits);
+            type.low = reader.ReadBits(NetMaxFieldBits);
+            if (type == TypeId{} || type == table_->At(schema)->Type().Id()) {
+                return Corrupt(reader); // 싣지 않았어야 한다
+            }
+        }
+
+        structure.added.PushBack(
+            Structure::Added{.serial = serial, .schema = schema, .type = type});
     }
 
     return reader.HasFailed() ? Corrupt(reader) : Result<void>::Success();
@@ -669,7 +680,8 @@ Result<void> NetClientReplication::ApplyStructure(NetBitReader& reader, uint32 i
     for (const Structure::Added& added : structure.added) {
         const usize known = findAdded(added.serial);
         if (known < slot.parts.Size()) {
-            if (!(store_.Type(slot.parts[known].ref) == table_->At(added.schema))) {
+            if (!(store_.Type(slot.parts[known].ref) == table_->At(added.schema)) ||
+                slot.parts[known].type != added.type) {
                 result = Corrupt(reader);
                 break;
             }
@@ -684,7 +696,8 @@ Result<void> NetClientReplication::ApplyStructure(NetBitReader& reader, uint32 i
             break;
         }
 
-        (void)next.TryPushBack(Part{.ref = ref.Value(), .serial = added.serial});
+        (void)next.TryPushBack(
+            Part{.ref = ref.Value(), .serial = added.serial, .type = added.type});
     }
 
     const auto holds = [](const Array<Part>& parts, NetStateRef ref) noexcept {
@@ -719,8 +732,9 @@ Result<void> NetClientReplication::ApplyStructure(NetBitReader& reader, uint32 i
 
 // whole이면 보이는 필드가 모두 실린 레코드다.
 Result<void> NetClientReplication::ReadFields(NetBitReader& reader, uint32 index, Slot& slot,
-                                              NetStateRef ref, bool whole,
+                                              usize part, bool whole,
                                               const NetValueContext& context) noexcept {
+    const NetStateRef ref = slot.parts[part].ref;
     const NetSchema& schema = store_.Type(ref)->Schema();
     const auto count = static_cast<uint32>(schema.Fields().Size());
     if (count == 0) {
@@ -736,6 +750,11 @@ Result<void> NetClientReplication::ReadFields(NetBitReader& reader, uint32 index
     // 배치는 전과 같은 값이어도 다시 맞춘다. 이쪽의 다른 코드가 옮겨 놓았을 수 있다.
     if (!fields.IsEmpty() && HasPlacement(slot) && ref == slot.parts[slot.placement].ref) {
         MarkPlace(index, slot);
+    }
+
+    if (!fields.IsEmpty() && IsPartPlace(slot, part)) {
+        ++progress_;
+        slot.parts[part].placePending = slot.finished;
     }
 
     const NetAudience audience = slot.controlling ? NetAudience::Controller : NetAudience::Observer;

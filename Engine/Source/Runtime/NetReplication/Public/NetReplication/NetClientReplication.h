@@ -38,6 +38,10 @@ struct NetClientReplicationDesc {
     // 위치와 붙은 부모를 담는 기본 subobject의 타입이다. 있으면 붙을 부모가 준비될 때까지 객체를
     // 끝내지 않고, 끝낸 객체는 값이 올 때마다 host의 Place로 옮긴다(6.32절). null이면 하지 않는다.
     TypeId placementType{};
+    // 다른 부분 하나의 위치와 붙은 부모를 담는 부분의 타입이다. 실행 중에 더한 것만 본다. 있으면
+    // 값이 올 때마다 host의 PlaceParts로 옮기고, 새 부분은 붙을 곳이 준비될 때까지 끝내지
+    // 않는다(6.35절). null이면 하지 않는다. placementType과 함께 정한다.
+    TypeId partPlacementType{};
     // 이 월드의 번호다. 하위 4 bit만 본다. 다른 월드의 frame과 메시지는 건너뛴다.
     uint8 worldEpoch = 0;
 };
@@ -114,9 +118,19 @@ public:
     // NetObjectHost::PlacementOf가 조상마다 묻는다.
     ROCKS_NETREPLICATION_API bool IsPlacePending(NetObjectId id) const noexcept;
 
-    // 배치 부분이 가리키는 subobject를 이쪽에서 버렸는지다(만들거나 끝내지 못함). 기다려도 오지
-    // 않는다.
-    ROCKS_NETREPLICATION_API bool IsPlacementPartLost(NetObjectId id) const noexcept;
+    // 실행 중에 더한 배치 부분(partPlacementType)을 모두 다시 옮기게 한다. RequestPlace와 같은 때에
+    // 부르고 규칙도 같다. 루트는 옮기지 않는다.
+    ROCKS_NETREPLICATION_API void RequestPlaceParts(NetObjectId id) noexcept;
+
+    // 지금 해 볼 부분 배치가 남았는지다. 앞의 시도 뒤로 달라진 것이 없으면 거짓이다.
+    // NetPlacementAnswer::placeFirst를 찾을 때 조상마다 묻는다.
+    ROCKS_NETREPLICATION_API bool WantsPartPlaces(NetObjectId id) const noexcept;
+
+    // part(StateOf의 번호)의 field가 가리키는 subobject를 이쪽에서 버렸는지다(만들거나 끝내지
+    // 못함). 기다려도 오지 않는다. part가 0이면 루트의 배치 부분이고, field가 null이면 모든 필드를
+    // 본다.
+    ROCKS_NETREPLICATION_API bool IsPlacementPartLost(NetObjectId id, usize part = 0,
+                                                      Guid field = {}) const noexcept;
 
     // 받은 객체를 모두 없애고 처음으로 돌아간다(재접속). 월드를 바꿀 때에는 새로 만든다. 권한 쪽이
     // 남기라고 했지만 아직 놓지 못한 객체는 없애지 않고, 한 번 더 써 보고 알린 뒤 놓는다. 다 쓰지
@@ -180,6 +194,8 @@ private:
     struct Part {
         NetStateRef ref{}; // 빠진 기본 subobject면 비어 있다
         uint32 serial = 0; // 실행 중에 더한 것의 번호. 기본은 0
+        // 만들 타입이 schema의 타입과 다르면 그것이다. 아니면 null이다.
+        TypeId type{};
         // 처음 상태를 다 받았다. 그 전에는 만들지 않는다.
         bool received = false;
         bool made = false; // host가 만든 객체가 있다
@@ -188,6 +204,9 @@ private:
         // 만들거나 끝내지 못했다. 값은 상태에만 쌓는다.
         bool discarded = false;
         bool starting = false; // 이번에 끝내기로 정했다(FinishQueued)
+        // 끝낸 객체의 배치 부분이고, 받은 자리로 옮길 것이 남았다. 표시가 있으면 객체는 언제나
+        // 대기열에 있다.
+        bool placePending = false;
         // 놓은 객체다(Slot::kept). 상태는 이미 버렸다.
         ObjectHandle kept{};
     };
@@ -277,6 +296,18 @@ private:
         bool finalPlace = false;
         // 받은 자리로 옮기지 못한 채 놓는다.
         bool unplaced = false;
+        // 옮기지 못한 배치 부분이 있거나 끝내지 못한 부분을 없앤 채 놓는다.
+        bool partsUnplaced = false;
+        // 아래 둘은 FinishQueued 한 번 동안의 표시다.
+        bool partsHeld = false;     // 지금 자리에 두었다(HoldParts)
+        bool partsReopened = false; // 고리를 풀려고 다시 표시했다
+        // 배치 부분을 마지막으로 옮겨 본 때의 progress_와 남은 것의 까닭이다.
+        uint64 partsTriedAt = 0;
+        NetPlacementAnswer partsAnswer{};
+        bool partsFailed = false; // 그때 메모리가 없었다
+        // 새 부분을 끝낼 수 있는지 마지막으로 물은 때의 progress_와 남은 것의 까닭이다.
+        uint64 startsAskedAt = 0;
+        NetPlacementAnswer startsAnswer{};
         // 이 까닭으로 이어서 기다린 때부터의 시각과, 그것을 알렸는지다(NoteWaits).
         WaitReason waitReason = WaitReason::None;
         bool waitTold = false;
@@ -376,8 +407,8 @@ private:
                                Structure& structure) const noexcept;
     Result<void> ApplyStructure(NetBitReader& reader, uint32 index, Slot& slot,
                                 const Structure& structure) noexcept;
-    Result<void> ReadFields(NetBitReader& reader, uint32 index, Slot& slot, NetStateRef ref,
-                            bool whole, const NetValueContext& context) noexcept;
+    Result<void> ReadFields(NetBitReader& reader, uint32 index, Slot& slot, usize part, bool whole,
+                            const NetValueContext& context) noexcept;
     Result<void> ReadSums(NetBitReader& reader, uint32 index, Slot& slot, uint32 from,
                           const NetValueContext& context) noexcept;
     Result<void> ReadDestroy(NetBitReader& reader, uint32 index,
@@ -406,13 +437,15 @@ private:
     void SpawnObject(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
     void SpawnParts(uint32 index, Slot& slot) noexcept;
     // host가 만든 것을 이 상태의 객체로 써도 되는지다.
-    Result<void> CheckMade(NetStateRef ref, ObjectHandle object) const noexcept;
+    Result<void> CheckMade(const Part& part, ObjectHandle object) const noexcept;
+    // 만들 타입이다.
+    TypeId TypeToMake(const Part& part) const noexcept;
     void WriteQueued(Reach reach, const NetValueContext& context) noexcept;
     void WriteObject(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
     // 다시 써야 하는데 쓰지 못한 필드다. 쓸 때까지 알리지 않는다.
     void HoldChanges(Slot& slot, NetStateRef ref) noexcept;
     // 부분 하나의 dirty 필드를 쓴다. 다음에 다시 쓸 필드를 돌려준다.
-    NetFieldMask WritePart(uint32 index, Slot& slot, const Part& part, Object& object,
+    NetFieldMask WritePart(uint32 index, Slot& slot, Part& part, Object& object,
                            const NetValueContext& context) noexcept;
     // 필드 하나(복제 번호)를 쓴다. NetSplit이면 dirty인 멤버만 쓴다.
     void WriteSource(uint32 index, Slot& slot, const Part& part, uint32 number, bool known,
@@ -422,7 +455,8 @@ private:
                             Object& object, NetValueContext& context) noexcept;
     void StoreRoles(Reach reach) noexcept;
     bool FinishRoot(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
-    bool FinishParts(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
+    bool FinishParts(Reach reach, uint32 index, Slot& slot,
+                     const NetValueContext& context) noexcept;
     void DiscardObject(uint32 index, Slot& slot) noexcept;
     void DiscardPart(uint32 index, Slot& slot, usize part) noexcept;
     void SettleQueue(const NetValueContext& context) noexcept;
@@ -446,8 +480,13 @@ private:
     void PlaceFinished(Reach reach) noexcept;
     bool FinishReadyParts(Reach reach, const NetValueContext& context) noexcept;
     bool FinishReadyRoots(Reach reach, const NetValueContext& context) noexcept;
+    // 새 객체를 끝내고, 옮길 수 있으면 옮기고, 그 새 부분을 끝낸다.
+    bool StartRoot(Reach reach, uint32 index, Slot& slot, const NetValueContext& context) noexcept;
+    // 서로를 기다리는 새 객체들 가운데 하나를 자리를 모르는 채 끝낸다.
+    bool StartOneOfCycle(Reach reach, const NetValueContext& context) noexcept;
     // 고리 가운데 받은 배치와 다른 데 붙은 것을 다시 옮기게 한다.
     void MarkCycleBlockers(Reach reach) noexcept;
+    void ReopenCycle(NetObjectId blocker) noexcept;
     // 막힌 조상을 기다리지 않기로 한다. 위의 것부터다.
     void PassBlockers(Reach reach) noexcept;
     void HoldQueued(Reach reach) noexcept;
@@ -455,6 +494,35 @@ private:
     void TryHold(uint32 index, Slot& slot) noexcept;
     void MarkPlace(uint32 index, Slot& slot) noexcept;
     bool HasPlacement(const Slot& slot) const noexcept;
+
+    // 배치 부분이다(NetClientReplicationPartPlace.cpp, 6.35절).
+    bool IsPartPlace(const Slot& slot, usize number) const noexcept;
+    bool HasPendingParts(const Slot& slot) const noexcept;
+    // 새 부분의 자리를 담은 것이 아직 다 쓰이지 않았으면 거짓이다. 버린 것은 기다리지 않는다.
+    bool ArePartPlacesWritten(const Slot& slot) const noexcept;
+    // 옮길 것이나 끝낼 것이 남은 부분이 있다.
+    bool HasWaitingParts(const Slot& slot) const noexcept;
+    // 루트나 부분이 아직 자리를 잡지 못했다.
+    bool IsUnsettled(const Slot& slot) const noexcept;
+    // 남은 부분의 까닭이다. HasWaitingParts일 때만 부른다.
+    const NetPlacementAnswer& PartsAnswer(const Slot& slot) const noexcept;
+    void MarkParts(uint32 index, Slot& slot) noexcept;
+    void PlaceQueuedParts(Reach reach) noexcept;
+    void TryPlaceParts(uint32 index, Slot& slot) noexcept;
+    void TryHoldParts(uint32 index, Slot& slot) noexcept;
+    // 답이 먼저 옮기라고 한 객체를 해 본다. 참이면 다시 묻는다.
+    bool TryPlaceFirst(Reach reach, NetObjectId id) noexcept;
+    // Ready면 붙을 곳 위의 배치 부분을 먼저 해 본 뒤의 답이다. 게임 코드가 돌 수 있다.
+    NetPlacementState AskBeforeMoving(Reach reach, uint32 index, Slot& slot) noexcept;
+    // 새 부분을 지금 끝낼 수 있는지다. 옮길 수 있으면 먼저 옮긴다. 게임 코드가 돌 수 있다.
+    bool IsPartReady(Reach reach, uint32 index, Slot& slot, usize number) noexcept;
+    // 아직 끝나지 않은 객체의 기다림이 자기에게 돌아오는지다. 부분마다 따라간다.
+    bool WaitsForItself(uint32 index) noexcept;
+    // Missing의 blocker를 받은 참조에서 찾는다. 자기 객체는 아니다.
+    void FindMissing(uint32 index, const Slot& slot, usize part,
+                     NetPlacementAnswer& answer) const noexcept;
+    // 붙을 곳이 오지 않는 부분을 포기한다. 없앤 것이 있으면 참이다.
+    bool GiveUpParts(uint32 index, Slot& slot) noexcept;
     // 배치 부분의 값을 다 썼는지다. 아니면 host에 묻지 않는다.
     bool IsPlacementWritten(const Slot& slot) const noexcept;
     bool IsEnding(const Slot& slot) const noexcept;
@@ -551,6 +619,7 @@ private:
     // 배치의 답이 달라질 수 있는 일을 할 때마다 는다.
     uint64 progress_ = 1;
     TypeId placementType_;
+    TypeId partPlacementType_;
     uint32 maxObjects_;
     uint32 maxNewNames_;
     uint32 indexBits_ = 0; // 첫 frame에서 정해진다

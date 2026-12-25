@@ -238,6 +238,18 @@ public:
     ROCKS_PROPERTY(Replicated) ObjectRefMap<ClassRef<ReplicatedModel>, ReplicatedWriter> byKind;
 };
 
+// 복제 필드를 더하지 않는다. 시험의 schema 표에도 없다(NetServerReplication::AddSubobject의 as).
+ROCKS_CLASS()
+class ReplicatedLinksChild : public ReplicatedLinks {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedLinksChild(Allocator& allocator) noexcept : ReplicatedLinks(allocator) {
+    }
+
+    ROCKS_PROPERTY() int32 weight = 0;
+};
+
 ROCKS_CLASS()
 class ReplicatedInventory : public Object {
     ROCKS_GENERATED_BODY()

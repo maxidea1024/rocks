@@ -199,15 +199,23 @@ void NetServerReplication::ReleaseSlot(uint32 index) noexcept {
 
 // 부른 쪽이 parts의 자리를 잡아 두었다. 실패하면 아무것도 바뀌지 않는다.
 Result<void> NetServerReplication::TryAddPart(uint32 index, ObjectHandle object, uint32 serial,
-                                              const NetValueContext& context) noexcept {
-    auto added = capture_.Add(object, NetStateOrigin::Spawned, WithReferences(context));
+                                              TypeId as, const NetValueContext& context) noexcept {
+    auto added = capture_.Add(object, NetStateOrigin::Spawned, WithReferences(context), as);
     if (!added) {
         return Result<void>::Failure(added.Error());
     }
 
-    const uint32 schema = table_->Find(store_.Type(added.Value())->Type().Id());
+    const TypeId sent = store_.Type(added.Value())->Type().Id();
+    const uint32 schema = table_->Find(sent);
     auto done = schema == NetSchemaTable::NotFound ? Result<void>::Failure(ErrorCode::NotFound)
                                                    : Result<void>::Success();
+    TypeId actual{};
+    if (done && as != TypeId{}) {
+        const auto type = registry_->AcquireType(access_, object);
+        done = type ? Result<void>::Success() : Result<void>::Failure(type.Error());
+        actual = type && type.Value().Id() != sent ? type.Value().Id() : TypeId{};
+    }
+
     if (done && object.slot >= indexOf_.Size()) {
         done = indexOf_.TryResize((object.slot / IndexGrowth + 1) * IndexGrowth);
     }
@@ -219,7 +227,7 @@ Result<void> NetServerReplication::TryAddPart(uint32 index, ObjectHandle object,
 
     indexOf_[object.slot] = index;
     (void)slots_[index].parts.TryPushBack(
-        NetObjectPart{.object = object, .schema = schema, .serial = serial});
+        NetObjectPart{.object = object, .schema = schema, .serial = serial, .type = actual});
     capture_.MarkUsers(object); // 등록 전에 null로 담은 참조다
     return done;
 }
@@ -241,7 +249,7 @@ Result<void> NetServerReplication::TryAddBasePart(uint32 index, const NetBasePar
         return parts.TryPushBack(NetObjectPart{.schema = schema});
     }
 
-    if (auto added = TryAddPart(index, part.object, 0, context); !added) {
+    if (auto added = TryAddPart(index, part.object, 0, {}, context); !added) {
         return added;
     }
 
@@ -293,7 +301,7 @@ Result<NetObjectId> NetServerReplication::Register(const NetObjectDesc& desc,
     Slot& slot = slots_[index];
     auto done = slot.parts.TryReserve(desc.subobjects.Size() + 1);
     if (done) {
-        done = TryAddPart(index, desc.root, 0, context);
+        done = TryAddPart(index, desc.root, 0, {}, context);
     }
 
     for (usize number = 0; done && number < desc.subobjects.Size(); ++number) {
@@ -511,7 +519,8 @@ void NetServerReplication::RetireStopped() noexcept {
 }
 
 Result<void> NetServerReplication::AddSubobject(NetObjectId id, ObjectHandle object,
-                                                const NetValueContext& context) noexcept {
+                                                const NetValueContext& context,
+                                                TypeId as) noexcept {
     RequireNotSending();
     DropLostObjects(revision_ + 1); // Register와 같다
     Slot* slot = SlotOf(id);
@@ -538,7 +547,7 @@ Result<void> NetServerReplication::AddSubobject(NetObjectId id, ObjectHandle obj
     }
 
     const uint32 index = id.Index();
-    if (auto added = TryAddPart(index, object, serial, context); !added) {
+    if (auto added = TryAddPart(index, object, serial, as, context); !added) {
         return added;
     }
 

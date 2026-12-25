@@ -53,6 +53,9 @@ ReplicationTypes::ReplicationTypes() noexcept
     REQUIRE(GeneratedType<ReplicatedReferences>::Register(types));
     REQUIRE(GeneratedType<ReplicatedSlot>::Register(types));
     REQUIRE(GeneratedType<ReplicatedLinks>::Register(types));
+    auto linksChild = GeneratedType<ReplicatedLinksChild>::Register(types);
+    REQUIRE(linksChild);
+    linksChildToken = linksChild.Value();
     REQUIRE(GeneratedType<ReplicatedSpark>::Register(types));
     REQUIRE(GeneratedType<ReplicatedCargo>::Register(types));
     REQUIRE(GeneratedType<ReplicatedListener>::Register(types));
@@ -165,12 +168,17 @@ Result<ObjectHandle> RegistryHost::SpawnSubobject(NetObjectId id, ObjectHandle r
         return Result<ObjectHandle>::Failure(subobjectError);
     }
 
+    if (refusedType != TypeId{} && type == refusedType) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
     Made* made = FindMade(root);
     if (made == nullptr) {
         return Result<ObjectHandle>::Failure(ErrorCode::StaleHandle);
     }
 
-    auto created = registry.NewObject<Object>(access, type, {}, {});
+    auto created =
+        registry.NewObject<Object>(access, wrongType != TypeId{} ? wrongType : type, {}, {});
     if (!created) {
         return Result<ObjectHandle>::Failure(created.Error());
     }
@@ -192,10 +200,13 @@ Result<void> RegistryHost::FinishSubobject(NetObjectId id, ObjectHandle root,
     lastFinished = object;
     const Made* made = FindMade(root);
     CHECK((made != nullptr && made->finished && !object.IsNull()));
+    const auto type = registry.AcquireType(access, object);
+    const bool starts =
+        unstartableType == TypeId{} || !type || type.Value().Id() != unstartableType;
     Tell(HostCall::FinishSubobject, id);
-    if (finishSubobjectError != ErrorCode::None) {
+    if (finishSubobjectError != ErrorCode::None || !starts) {
         LosePart(root, object);
-        return Result<void>::Failure(finishSubobjectError);
+        return Result<void>::Failure(starts ? finishSubobjectError : ErrorCode::InvalidArgument);
     }
 
     return Result<void>::Success();
@@ -204,6 +215,7 @@ Result<void> RegistryHost::FinishSubobject(NetObjectId id, ObjectHandle root,
 void RegistryHost::DestroySubobject(NetObjectId id, ObjectHandle root,
                                     ObjectHandle object) noexcept {
     ++subobjectsDestroyed;
+    lastDropped = object;
     LosePart(root, object);
     Tell(HostCall::DestroySubobject, id);
 }
@@ -304,6 +316,31 @@ bool RegistryHost::UseFinalPlace(NetObjectId id, ObjectHandle root) noexcept {
     const Made* made = FindMade(root);
     CHECK((placement != nullptr && made != nullptr && !made->detached));
     return placement != nullptr && placement->UseFinalPlace(id);
+}
+
+// 끝낸 객체의, 살아 있는 부분만 온다.
+NetPartsPlaced RegistryHost::PlaceParts(NetObjectId id, ObjectHandle root,
+                                        const NetFieldMask& parts) noexcept {
+    const Made* made = FindMade(root);
+    CHECK((placement != nullptr && made != nullptr && made->finished && !made->detached));
+    CHECK(!parts.IsEmpty());
+    return placement != nullptr ? placement->PlaceParts(id, parts) : NetPartsPlaced{.done = parts};
+}
+
+NetPlacementAnswer RegistryHost::PartPlacementOf(NetObjectId id, ObjectHandle root,
+                                                 ObjectHandle object) const noexcept {
+    const Made* made = FindMade(root);
+    CHECK((placement != nullptr && made != nullptr && made->finished && !made->detached));
+    CHECK(!object.IsNull());
+    return placement != nullptr ? placement->PartPlacementOf(id, object) : NetPlacementAnswer{};
+}
+
+bool RegistryHost::HoldParts(NetObjectId id, ObjectHandle root,
+                             const NetFieldMask& parts) noexcept {
+    const Made* made = FindMade(root);
+    CHECK((placement != nullptr && made != nullptr && made->finished && !made->detached));
+    CHECK(!parts.IsEmpty());
+    return placement != nullptr && placement->HoldParts(id, parts);
 }
 
 bool RegistryHost::Knows(ObjectHandle root, NetRole role, bool owned, usize parts) const noexcept {

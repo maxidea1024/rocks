@@ -56,6 +56,8 @@ struct NetObjectPart {
     uint32 schema = 0; // NetSchemaTable의 번호
     // 실행 중에 더한 것의 번호다. 등록 때부터 있던 것은 0이다.
     uint32 serial = 0;
+    // schema가 물려받은 타입의 것이면 실제 타입이다(AddSubobject의 as). 아니면 null이다.
+    TypeId type{};
     // StopReplication 뒤의 상태다. 그 전에는 비어 있다.
     NetStateRef last{};
 };
@@ -179,8 +181,17 @@ public:
     // 실행 중에 생긴 subobject를 더한다. 다음 BeginPass가 처음 상태를 읽는다. 실패하면 아무것도
     // 바뀌지 않는다. 오류: 옛 번호면 InvalidArgument, 부분이 256개면 CapacityExceeded, 그 밖은
     // Register와 같다.
+    //
+    // 표에 없는 타입은 as로 더한다: 물려받은 타입 가운데 표에 있고 복제 필드가 같은 것이다. 실제
+    // 타입을 함께 보내므로 받는 쪽은 같은 타입을 만든다. 받는 쪽에 그 타입이 없으면 그쪽에만 없다.
+    // as에 없는 복제 필드가 있거나 물려받은 것이 아니면 InvalidArgument다.
+    //
+    // 사용 예:
+    //   // 필드를 더하지 않은 component. 표에는 Component만 있다
+    //   replication.AddSubobject(id, mesh, context, ObjectTypeIdOf<Component>());
     ROCKS_NETREPLICATION_API Result<void> AddSubobject(NetObjectId id, ObjectHandle object,
-                                                       const NetValueContext& context) noexcept;
+                                                       const NetValueContext& context,
+                                                       TypeId as = {}) noexcept;
 
     // subobject를 뺀다. 받는 쪽에서도 없어진다. 등록 때의 것도 뺄 수 있다. 회수되기 전에 부른다.
     // 이 타입에만 있던 이름의 SetFieldGroup은 지워진다. 다시 더하면 다시 정한다.
@@ -556,7 +567,7 @@ private:
     void RetireStopped() noexcept;
     void ClearSlot(uint32 index) noexcept;
     Slot* SlotOf(NetObjectId id) noexcept;
-    Result<void> TryAddPart(uint32 index, ObjectHandle object, uint32 serial,
+    Result<void> TryAddPart(uint32 index, ObjectHandle object, uint32 serial, TypeId as,
                             const NetValueContext& context) noexcept;
     Result<void> TryAddBasePart(uint32 index, const NetBasePart& part,
                                 const NetValueContext& context) noexcept;

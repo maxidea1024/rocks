@@ -123,6 +123,11 @@ private:
     bool Place(NetObjectId id, ObjectHandle root) noexcept override;
     bool Hold(NetObjectId id, ObjectHandle root) noexcept override;
     bool UseFinalPlace(NetObjectId id, ObjectHandle root) noexcept override;
+    NetPartsPlaced PlaceParts(NetObjectId id, ObjectHandle root,
+                              const NetFieldMask& parts) noexcept override;
+    NetPlacementAnswer PartPlacementOf(NetObjectId id, ObjectHandle root,
+                                       ObjectHandle object) const noexcept override;
+    bool HoldParts(NetObjectId id, ObjectHandle root, const NetFieldMask& parts) noexcept override;
 
     static void OnActor(void* context, World& world, const ActorNotice& notice) noexcept;
 

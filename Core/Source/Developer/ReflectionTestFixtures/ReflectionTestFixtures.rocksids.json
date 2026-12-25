@@ -5319,6 +5319,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedLinksChild::weight",
+      "id": "0894650985a443ffb79fa8dd1ee97f04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedListener::cargo",
       "id": "76f1c76641934e80b58b72cc95f6c9f9",
       "aliases": [],
@@ -9621,6 +9628,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedLinks",
       "id": "8f64fcbf756f452f9d7469c923d1347b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedLinksChild",
+      "id": "53be0c66244c4ac4bd82b14948b0d2bb",
       "aliases": [],
       "retired": false
     },

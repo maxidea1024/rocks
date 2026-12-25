@@ -13,7 +13,7 @@
 //   Create    := generation(8) owned controlling baseParts schema* [structure] fields* tail
 //   Update    := extra(1) [hasRole(1) [owned controlling] hasStructure(1) [structure]]
 //                [partMask] fields* tail
-//   structure := [hasRemoved(1) [removedMask]] count (serial(16) schema)*
+//   structure := [hasRemoved(1) [removedMask]] count (serial(16) schema hasType(1) [typeId(128)])*
 //   fields    := fieldMask value*
 //   reference := present(1) [index generation(8) hasPart(1)
 //                [added(1) (serial(16) | base(8))]]

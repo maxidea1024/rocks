@@ -48,6 +48,8 @@ struct ReplicationTypes {
     ModuleRegistration bindings;
     TypeRegistrationToken childToken{};      // ReplicatedWriterChild
     TypeRegistrationToken modelChildToken{}; // ReplicatedModelChild
+    // 등록했지만 표에는 없다. 복제 필드를 더하지 않은 ReplicatedLinksChild다.
+    TypeRegistrationToken linksChildToken{};
     NetSchemaCache schemas;
     NetSchemaTable table;
 };
@@ -72,6 +74,22 @@ public:
     virtual bool Place(NetObjectId id) noexcept = 0;
     virtual bool Hold(NetObjectId id) noexcept = 0;
     virtual bool UseFinalPlace(NetObjectId id) noexcept = 0;
+
+    // 배치 부분을 쓰는 시험만 답한다.
+    virtual NetPartsPlaced PlaceParts(NetObjectId, const NetFieldMask& parts) noexcept {
+        CHECK(false);
+        return NetPartsPlaced{.done = parts};
+    }
+
+    virtual NetPlacementAnswer PartPlacementOf(NetObjectId, ObjectHandle) noexcept {
+        CHECK(false);
+        return NetPlacementAnswer{};
+    }
+
+    virtual bool HoldParts(NetObjectId, const NetFieldMask&) noexcept {
+        CHECK(false);
+        return false;
+    }
 
 protected:
     ~PlacementAnswers() = default;
@@ -99,6 +117,11 @@ public:
     bool Place(NetObjectId id, ObjectHandle root) noexcept override;
     bool Hold(NetObjectId id, ObjectHandle root) noexcept override;
     bool UseFinalPlace(NetObjectId id, ObjectHandle root) noexcept override;
+    NetPartsPlaced PlaceParts(NetObjectId id, ObjectHandle root,
+                              const NetFieldMask& parts) noexcept override;
+    NetPlacementAnswer PartPlacementOf(NetObjectId id, ObjectHandle root,
+                                       ObjectHandle object) const noexcept override;
+    bool HoldParts(NetObjectId id, ObjectHandle root, const NetFieldMask& parts) noexcept override;
 
     // 이 루트에 대해 들은 것이 이것과 같은지다. parts는 루트까지 센 객체 수다.
     bool Knows(ObjectHandle root, NetRole role, bool owned, usize parts) const noexcept;
@@ -121,6 +144,12 @@ public:
     // Spawn의 답이다. None이 아니면 이 오류로 실패한다.
     ErrorCode spawnError = ErrorCode::None;
     ErrorCode subobjectError = ErrorCode::None;
+    // 이 타입의 SpawnSubobject는 NotFound로 실패한다.
+    TypeId refusedType{};
+    // null이 아니면 SpawnSubobject가 이 타입을 대신 만든다.
+    TypeId wrongType{};
+    // 이 타입의 FinishSubobject는 InvalidArgument로 실패한다.
+    TypeId unstartableType{};
     // FinishSpawn과 FinishSubobject의 답이다. onCall 뒤에 읽으므로 그 안에서 정해도 된다.
     ErrorCode finishError = ErrorCode::None;
     ErrorCode finishSubobjectError = ErrorCode::None;
@@ -142,6 +171,7 @@ public:
     ObjectHandle lastDetached{};
     ObjectHandle lastMade{};     // 마지막에 만든 루트나 subobject다
     ObjectHandle lastFinished{}; // 마지막에 끝낸 것이다
+    ObjectHandle lastDropped{};  // DestroySubobject가 마지막에 없앤 것이다
     // 그 함수의 끝에 부른다. Destroy면 까닭은 lastReason이다.
     void (*onCall)(void* user, HostCall call, NetObjectId id) noexcept = nullptr;
     void* onCallUser = nullptr;

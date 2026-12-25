@@ -157,7 +157,7 @@ record   := kind(2: End 0·Destroy 1·Create 2·Update 3) index body
 Destroy  := reason(2: Destroyed 0·OutOfScope 1·Detached 2)
 Create   := generation(8) role partCount schema* spawnInfo hasStructure(1) structure? inputLayout? fields(전체, 부분마다) rpc* tail
 role     := owned(1) controlling(1)
-structure:= hasRemoved(1) removedMask? count (serial(16) schema)*   (실행 중에 더하고 뺀 부분 — 6.7절)
+structure:= hasRemoved(1) removedMask? count (serial(16) schema hasType(1) typeId(128)?)*   (실행 중에 더하고 뺀 부분 — 6.7절. typeId는 필드가 없어 물려받은 타입의 schema로 보내는 것만 — 6.35절)
 inputLayout := count (slot(8) memberIndex)*            (조종 객체만: 예측 묶음의 입력 구성 — 9.2절)
 Update   := extra(1) [hasRole(1) role? inputLayout? hasStructure(1) structure?] [NetDelta: sinceRevs baselineRef]
             [부분이 둘 이상이면 partMask] (fieldMask fields)* rpc* tail

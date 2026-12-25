@@ -548,6 +548,12 @@ void NetServerReplication::WriteStructure(const Slot& slot, NetBitWriter& writer
     for (uint32 part = base; part < partCount; ++part) {
         writer.WriteBits(slot.parts[part].serial, NetPartSerialBits);
         writer.WriteBounded(slot.parts[part].schema, table_->Count() - 1);
+        const TypeId type = slot.parts[part].type;
+        writer.WriteBool(type != TypeId{});
+        if (type != TypeId{}) {
+            writer.WriteBits(type.high, NetMaxFieldBits);
+            writer.WriteBits(type.low, NetMaxFieldBits);
+        }
     }
 }
 

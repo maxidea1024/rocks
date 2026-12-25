@@ -8,6 +8,8 @@ using namespace reflection_fixture;
 
 namespace {
 
+// 부분 2의 spare.count다. 조각의 번호와 겹치지 않는다.
+constexpr int32 LimbNumber = -1;
 constexpr int32 Attached = 1;
 constexpr int32 WithFinal = 2;
 constexpr int32 ValueScale = 4;
@@ -15,6 +17,7 @@ constexpr int32 ValueScale = 4;
 NetClientReplicationDesc PlacedDesc() noexcept {
     NetClientReplicationDesc desc;
     desc.placementType = TypeIdOf<ReplicatedReferences>();
+    desc.partPlacementType = TypeIdOf<ReplicatedReferences>();
     return desc;
 }
 
@@ -23,7 +26,8 @@ NetClientReplicationDesc PlacedDesc() noexcept {
 PlaceRig::PlaceRig(ReplicationTypes& types, Allocator* objects,
                    const NetServerReplicationDesc& desc) noexcept
     : server(types, desc), client(types, PlacedDesc(), objects), trace(types.allocator),
-      served_(types.allocator), copies_(types.allocator) {
+      served_(types.allocator), copies_(types.allocator), servedPieces_(types.allocator),
+      pieceCopies_(types.allocator) {
     auto added = server.replication.AddConnection(0);
     REQUIRE(added);
     connection = added.Value();
@@ -43,6 +47,8 @@ uint32 PlaceRig::Add(uint32 parent, int32 value) noexcept {
     served.root = server.Make<Writer>();
     served.place = server.Make<Refs>();
     served.limb = server.Make<Links>();
+    server.Get(served.limb).spare.count = LimbNumber;
+    server.Mark(served.limb.Handle(), "spare");
     CHECK(served_.TryPushBack(rocks::Move(served)));
     CHECK(copies_.TryPushBack(Copy{}));
     const auto label = static_cast<uint32>(served_.Size());
@@ -58,8 +64,12 @@ uint32 PlaceRig::Add(uint32 parent, int32 value) noexcept {
 }
 
 void PlaceRig::Move(uint32 label, uint32 parent, int32 value, bool onLimb) noexcept {
+    MoveTo(label, PlaceSpot{.parent = parent, .value = value}, onLimb);
+}
+
+void PlaceRig::MoveTo(uint32 label, const PlaceSpot& spot, bool onLimb) noexcept {
     Served& served = served_[label - 1];
-    served.spot = PlaceSpot{.parent = parent, .value = value};
+    served.spot = spot;
     served.onLimb = onLimb;
     Publish(label);
 }
@@ -73,6 +83,9 @@ void PlaceRig::Publish(uint32 label) noexcept {
     refs.members.Clear();
     if (served.onLimb) {
         CHECK(refs.members.TryPushBack(WeakObjectRef<Object>(served_[parent - 1].limb.Handle())));
+    } else if (served.spot.piece != 0) {
+        CHECK(refs.members.TryPushBack(
+            WeakObjectRef<Object>(servedPieces_[served.spot.piece - 1].part.Handle())));
     }
 
     refs.count = served.spot.value * ValueScale + (parent != 0 ? Attached : 0) +
@@ -183,11 +196,15 @@ bool PlaceRig::IsPlaced(uint32 label) const noexcept {
 }
 
 bool PlaceRig::AttachLocally(uint32 label, uint32 parent, int32 value) noexcept {
-    if (IsAbove(label, parent)) {
+    return AttachLocallyTo(label, PlaceSpot{.parent = parent, .value = value});
+}
+
+bool PlaceRig::AttachLocallyTo(uint32 label, const PlaceSpot& spot) noexcept {
+    if (IsAbove(PlaceNode{.label = label}, PlaceNode{.label = spot.parent, .piece = spot.piece})) {
         return false;
     }
 
-    copies_[label - 1].spot = PlaceSpot{.parent = parent, .value = value};
+    copies_[label - 1].spot = spot;
     return true;
 }
 
@@ -245,16 +262,6 @@ uint32 PlaceRig::LabelOf(ObjectHandle object) const noexcept {
     return 0;
 }
 
-bool PlaceRig::IsAbove(uint32 label, uint32 at) const noexcept {
-    for (; at != 0; at = copies_[at - 1].spot.parent) {
-        if (at == label) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 PlaceRig::Received PlaceRig::ReceivedOf(uint32 label) noexcept {
     Received received;
     const Refs* refs = client.Get<Refs>(IdOf(label), 1);
@@ -270,49 +277,121 @@ PlaceRig::Received PlaceRig::ReceivedOf(uint32 label) noexcept {
     }
 
     received.attached = (refs->count & Attached) != 0;
-    received.needsLimb = !refs->members.IsEmpty();
-    received.hasLimb = received.needsLimb && !refs->members[0].Handle().IsNull();
+    received.needsPart =
+        !refs->members.IsEmpty() && !client.replication.IsPlacementPartLost(IdOf(label));
+    received.part = received.needsPart ? refs->members[0].Handle() : ObjectHandle{};
     received.spot.parent = received.attached ? LabelOf(refs->target.Handle()) : 0;
+    received.spot.piece = PieceOf(received.part);
     return received;
 }
 
-NetPlacementAnswer PlaceRig::PlacementOf(NetObjectId id) noexcept {
-    ++asked;
-    const uint32 label = LabelOf(id);
-    const Received received = ReceivedOf(label);
+const PlaceSpot& PlaceRig::SpotOf(PlaceNode node) const noexcept {
+    return node.piece != 0 ? pieceCopies_[node.piece - 1].spot : copies_[node.label - 1].spot;
+}
+
+PlaceNode PlaceRig::Above(PlaceNode node) const noexcept {
+    const PlaceSpot& spot = SpotOf(node);
+    return PlaceNode{.label = spot.parent, .piece = spot.parent != 0 ? spot.piece : 0};
+}
+
+bool PlaceRig::IsAbove(PlaceNode node, PlaceNode at) const noexcept {
+    for (; at.label != 0; at = Above(at)) {
+        if (at == node) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+NetPlacementAnswer PlaceRig::Ask(PlaceNode node, const Received& received, usize part) noexcept {
     const uint32 parent = received.spot.parent;
     if (!received.attached) {
         return NetPlacementAnswer{};
     }
 
-    if (parent == 0 || !IsFinished(parent) || !IsLive(parent) ||
-        (received.needsLimb && !received.hasLimb && !client.replication.IsPlacementPartLost(id))) {
-        return NetPlacementAnswer{.state = NetPlacementState::Missing,
-                                  .blocker = parent != 0 ? IdOf(parent) : NetObjectId{}};
+    const NetPlacementAnswer missing{.state = NetPlacementState::Missing,
+                                     .blocker = parent != 0 ? IdOf(parent) : NetObjectId{},
+                                     .part = static_cast<uint32>(part)};
+    if (parent == 0 || !IsFinished(parent) || !IsLive(parent)) {
+        return missing;
     }
 
-    if (IsAbove(label, parent)) {
+    if (received.needsPart && !IsJoinable(received.part)) {
+        if (received.spot.piece == 0 || parent != node.label) {
+            NetPlacementAnswer answer = missing;
+            answer.blockerPart = PartIndexOf(parent, received.part);
+            return answer;
+        }
+
+        // 같은 객체의 새 조각이다. 그것이 기다리는 것을 알린다.
+        const usize above = PlacePartOf(received.spot.piece);
+        const NetPlacementAnswer answer =
+            above != 0 ? Ask(PlaceNode{.label = parent, .piece = received.spot.piece},
+                             ReceivedOfPiece(received.spot.piece, above), above)
+                       : NetPlacementAnswer{};
+        return answer.state != NetPlacementState::Ready
+                   ? answer
+                   : NetPlacementAnswer{.state = NetPlacementState::Missing};
+    }
+
+    const PlaceNode target{.label = parent, .piece = received.spot.piece};
+    if (IsAbove(node, target)) {
         NetObjectId blocker;
-        for (uint32 at = parent; at != label; at = Local(at).parent) {
-            if (IsReleased(at)) {
-                return NetPlacementAnswer{}; // 값이 다시 오지 않는다. Place가 뗀다
+        for (PlaceNode at = target; !(at == node); at = Above(at)) {
+            if (IsReleased(at.label)) {
+                return NetPlacementAnswer{}; // 값이 다시 오지 않는다. 옮기며 뗀다
             }
 
-            if (blocker.IsNull() && ReceivedOf(at).spot.parent != Local(at).parent) {
-                blocker = IdOf(at);
+            const PlaceSpot wanted = ReceivedOf(at).spot;
+            if (blocker.IsNull() &&
+                (wanted.parent != SpotOf(at).parent || wanted.piece != SpotOf(at).piece)) {
+                blocker = IdOf(at.label);
             }
         }
 
         return NetPlacementAnswer{.state = NetPlacementState::Cycle, .blocker = blocker};
     }
 
-    for (uint32 at = parent; at != 0; at = Local(at).parent) {
-        if (client.replication.IsPlacePending(IdOf(at))) {
-            return NetPlacementAnswer{.state = NetPlacementState::Behind, .blocker = IdOf(at)};
+    NetObjectId first;
+    for (PlaceNode at = target; at.label != 0; at = Above(at)) {
+        const NetObjectId id = IdOf(at.label);
+        if (node.piece == 0 && at.piece == 0 && client.replication.IsPlacePending(id)) {
+            return NetPlacementAnswer{.state = NetPlacementState::Behind, .blocker = id};
         }
+
+        first = first.IsNull() && client.replication.WantsPartPlaces(id) ? id : first;
     }
 
-    return NetPlacementAnswer{};
+    return NetPlacementAnswer{.placeFirst = first};
+}
+
+NetPlacementAnswer PlaceRig::PlacementOf(NetObjectId id) noexcept {
+    ++asked;
+    const uint32 label = LabelOf(id);
+    return Ask(PlaceNode{.label = label}, ReceivedOf(label), 0);
+}
+
+bool PlaceRig::OpenReleased(PlaceNode node, const PlaceSpot& spot) noexcept {
+    const PlaceNode target{.label = spot.parent, .piece = spot.piece};
+    if (!IsAbove(node, target)) {
+        return true;
+    }
+
+    PlaceNode foreign = target;
+    while (!(foreign == node) && !IsReleased(foreign.label)) {
+        foreign = Above(foreign);
+    }
+
+    if (foreign == node) {
+        return false;
+    }
+
+    PlaceSpot& loose =
+        foreign.piece != 0 ? pieceCopies_[foreign.piece - 1].spot : copies_[foreign.label - 1].spot;
+    loose.parent = 0;
+    loose.piece = 0;
+    return true;
 }
 
 bool PlaceRig::Place(NetObjectId id) noexcept {
@@ -323,22 +402,14 @@ bool PlaceRig::Place(NetObjectId id) noexcept {
     }
 
     const PlaceSpot spot = ReceivedOf(label).spot;
-    if (IsAbove(label, spot.parent)) {
-        uint32 foreign = spot.parent;
-        while (foreign != label && !IsReleased(foreign)) {
-            foreign = Local(foreign).parent;
-        }
-
-        if (foreign == label) {
-            Note("fail", label); // 통지를 받은 코드가 붙였다
-            return false;
-        }
-
-        copies_[foreign - 1].spot.parent = 0;
+    if (!OpenReleased(PlaceNode{.label = label}, spot)) {
+        Note("fail", label); // 통지를 받은 코드가 붙였다
+        return false;
     }
 
     copies_[label - 1].spot = spot;
     CHECK((spot.parent == 0 || (IsFinished(spot.parent) && IsLive(spot.parent))));
+    CHECK((spot.piece == 0 || (IsPieceStarted(spot.piece) && IsPieceLive(spot.piece))));
     Note("place", label);
     return true;
 }
@@ -346,11 +417,13 @@ bool PlaceRig::Place(NetObjectId id) noexcept {
 bool PlaceRig::Hold(NetObjectId id) noexcept {
     const uint32 label = LabelOf(id);
     PlaceSpot& spot = copies_[label - 1].spot;
-    if (spot.parent == 0 || spot.parent == ReceivedOf(label).spot.parent) {
+    const PlaceSpot wanted = ReceivedOf(label).spot;
+    if (spot.parent == 0 || (spot.parent == wanted.parent && spot.piece == wanted.piece)) {
         return false;
     }
 
     spot.parent = 0;
+    spot.piece = 0;
     Note("hold", label);
     return true;
 }
@@ -390,14 +463,45 @@ void PlaceRig::OnHost(void* user, HostCall call, NetObjectId id) noexcept {
         copy.released = true;
         rig.Note("detach", label);
         break;
+    case HostCall::SpawnSubobject:
+        (void)rig.onEvent.ExecuteIfBound(PlaceEvent{.name = "made", .label = label});
+        break;
+    case HostCall::FinishSubobject:
+        if (const uint32 piece = rig.PieceOf(rig.client.host.lastFinished); piece != 0) {
+            CHECK(!rig.IsPieceStarted(piece));
+            rig.pieceCopies_[piece - 1].started = true;
+            rig.Note("start", piece);
+        }
+
+        break;
+    case HostCall::DestroySubobject:
+        for (usize index = 0; index < rig.pieceCopies_.Size(); ++index) {
+            if (rig.pieceCopies_[index].object == rig.client.host.lastDropped) {
+                rig.OrphanPiece(static_cast<uint32>(index + 1));
+                rig.Note("gone", static_cast<uint32>(index + 1));
+            }
+        }
+
+        break;
     default:
         break;
     }
 }
 
+// parent의 조각에 붙은 것도 떨어진다.
 void PlaceRig::Orphan(uint32 parent) noexcept {
+    const auto orphan = [parent](PlaceSpot& spot) noexcept {
+        if (spot.parent == parent) {
+            spot.parent = 0;
+            spot.piece = 0;
+        }
+    };
     for (Copy& copy : copies_) {
-        copy.spot.parent = copy.spot.parent == parent ? 0 : copy.spot.parent;
+        orphan(copy.spot);
+    }
+
+    for (PieceCopy& copy : pieceCopies_) {
+        orphan(copy.spot);
     }
 }
 

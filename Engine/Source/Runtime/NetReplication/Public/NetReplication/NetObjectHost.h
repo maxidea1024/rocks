@@ -57,6 +57,28 @@ struct NetPlacementAnswer {
     // 부모가 다른 조상(없으면 null), Missing이면 붙을 곳의 객체다. 이쪽에 없어 모르면 null로 두고
     // NetClientReplication이 받은 참조에서 찾는다.
     NetObjectId blocker{};
+    // Missing이고 blocker는 끝났지만 거기서 붙을 부분이 아직 끝나지 않았으면 그 부분의
+    // 번호다(NetClientReplication::StateOf). 아니면 0이다.
+    uint32 blockerPart = 0;
+    // blocker를 null로 둔 Missing의 참조가 있는 부분의 번호다. 루트의 배치면 보지 않는다.
+    uint32 part = 0;
+    // Ready일 때만 본다. 붙을 곳에서 위로 가며 처음 만나는, 해 볼 부분 배치가 남은
+    // 객체다(NetClientReplication::WantsPartPlaces). 그것을 먼저 옮겨 보고 다시 묻는다. 없으면
+    // null이다.
+    NetObjectId placeFirst{};
+};
+
+// NetObjectHost::PlaceParts의 결과다.
+struct NetPartsPlaced {
+    // 옮겼거나 할 일이 없는 부분이다. 넘겨받은 것 가운데서만 켠다.
+    NetFieldMask done{};
+    // 남은 것 가운데 하나의 까닭이다. Cycle인 것이 있으면 그것이고, 그다음은 Missing이다. 고리는
+    // 다시 옮기게 해서 풀 수 있으므로 다른 까닭에 가리지 않는다. Ready면 메모리가 없다. Behind는
+    // 쓰지 않는다. 남은 것이 없으면 보지 않는다.
+    NetPlacementAnswer waiting{};
+    // 메모리가 없어 옮기지 못한 것이 있다. 풀릴 때까지 이 객체의 새 부분을 끝내지 않는다. 끝내면
+    // 클래스의 기본 자리에 나타난다.
+    bool failed = false;
 };
 
 // 받는 쪽에서 복제 객체를 만들고 없앤다(Docs/Design/GameNetworking 6.17·6.19절). 게임에서는
@@ -92,9 +114,9 @@ public:
     virtual Result<ObjectHandle> SpawnSubobject(NetObjectId id, ObjectHandle root,
                                                 TypeId type) noexcept = 0;
 
-    // SpawnSubobject로 만든 것에 처음 상태를 다 썼다. 루트의 FinishSpawn 뒤에 온다. 루트를 끝낼 때
-    // 함께 끝난 것이면 할 일 없이 성공이다. 오류면 구현이 그 subobject를 없앤 것이고 다시 만들지
-    // 않는다.
+    // SpawnSubobject로 만든 것에 처음 상태를 다 썼다. 루트의 FinishSpawn 뒤에 온다. 배치 부분이
+    // 있으면 먼저 PartPlacementOf가 Ready였다. 루트를 끝낼 때 함께 끝난 것이면 할 일 없이 성공이다.
+    // 오류면 구현이 그 subobject를 없앤 것이고 다시 만들지 않는다.
     virtual Result<void> FinishSubobject(NetObjectId id, ObjectHandle root,
                                          ObjectHandle object) noexcept = 0;
 
@@ -118,8 +140,9 @@ public:
     // 아래 넷은 NetClientReplicationDesc::placementType을 정한 때에만, 그 부분이 있는 객체에 온다.
 
     // 받은 배치로 지금 옮길 수 있는지다. 배치 부분의 값을 다 쓴 객체에만 묻는다. FinishSpawn 앞에도
-    // 온다. 그때는 Ready가 될 때까지 끝내지 않는다. 게임 코드를 부르지 않는다. 답은 객체와 World가
-    // 바뀌지 않는 한 같아야 한다.
+    // 온다. 그때는 Ready가 될 때까지 끝내지 않는다. 새 객체들이 서로의 부분을 거쳐 서로를 기다릴
+    // 때만 하나를 먼저 끝낸다. 그것은 자리를 모르는 채 시작하고 곧 Place가 온다. 게임 코드를 부르지
+    // 않는다. 답은 객체와 World가 바뀌지 않는 한 같아야 한다.
     virtual NetPlacementAnswer PlacementOf(NetObjectId id, ObjectHandle root) const noexcept = 0;
 
     // 끝낸 객체를 받은 자리로 옮긴다. 바로 앞의 PlacementOf가 Ready였다. 겹침 알림 같은 게임 코드를
@@ -133,6 +156,28 @@ public:
     // 붙을 곳이 끝내 오지 않는다. 받은 배치를 권한 쪽이 끝낼 때의 월드 자리로 바꾼다. 그 뒤
     // PlacementOf는 Ready여야 한다. 그 자리를 받지 못했으면 거짓이다. 끝내지 않은 객체에도 온다.
     virtual bool UseFinalPlace(NetObjectId id, ObjectHandle root) noexcept = 0;
+
+    // 아래 셋은 NetClientReplicationDesc::partPlacementType을 정한 때에만 온다. 배치 부분은 실행
+    // 중에 더한 그 타입의 부분이고, 다른 부분 하나의 자리를 담는다(6.35절).
+
+    // 끝낸 객체의 배치 부분 가운데 parts(StateOf의 번호)를 받은 대로 옮겨 본다. 값은 이미 다
+    // 썼다. 한 객체 안에서 먼저 옮길 것은 구현이 정한다. 겹침 알림 같은 게임 코드를 부를 수 있다.
+    // 자리를 담은 부분이 아직 끝나지 않았어도 온다. 끝난 뒤에 모두 다시 온다. 기다리는 것은
+    // 건드리지 않는다. 떼어 두는 것은 HoldParts다.
+    virtual NetPartsPlaced PlaceParts(NetObjectId id, ObjectHandle root,
+                                      const NetFieldMask& parts) noexcept = 0;
+
+    // 새 subobject를 지금 끝낼 수 있는지다. Ready가 아니면 FinishSubobject를 부르지 않고 기다린다.
+    // 배치가 없는 것과 루트를 끝낼 때 함께 끝난 것은 Ready다. 같은 객체의 다른 부분을 기다리면
+    // blocker는 그것이 기다리는 객체다. 게임 코드를 부르지 않는다. 끝나지 않은 것에는 아무것도 붙지
+    // 않으므로 Ready와 Missing뿐이다.
+    virtual NetPlacementAnswer PartPlacementOf(NetObjectId id, ObjectHandle root,
+                                               ObjectHandle object) const noexcept = 0;
+
+    // 이번에는 옮길 수 없는 배치 부분들이다. 끝낸 것이 받은 값과 다른 데 붙어 있으면 지금 월드
+    // 자리에 두고 뗀다. 하나라도 뗐으면 참이다.
+    virtual bool HoldParts(NetObjectId id, ObjectHandle root,
+                           const NetFieldMask& parts) noexcept = 0;
 
     // part는 root의 부분이거나 root다. 부분은 자기가 시작했는지로 답한다.
     virtual NetObjectPhase PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept = 0;

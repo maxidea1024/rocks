@@ -202,8 +202,15 @@ void NetWorldReceiver::Destroy(NetObjectId, ObjectHandle root, NetDestroyReason)
 
 Result<ObjectHandle> NetWorldReceiver::SpawnSubobject(NetObjectId, ObjectHandle root,
                                                       TypeId type) noexcept {
+    // 보낸 쪽의 타입이 이쪽에 없거나 이쪽 표에 없을 수 있다(NetServerReplication::AddSubobject의
+    // as).
     const NetSchemaTable& table = types_.Table();
-    if (table.At(table.Find(type))->Type().IsA(ObjectTypeIdOf<Component>())) {
+    const uint32 number = table.Find(type);
+    if (number == NetSchemaTable::NotFound) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    if (table.At(number)->Type().IsA(ObjectTypeIdOf<Component>())) {
         auto added = world_.AddComponentDeferred(root, type);
         if (added) {
             (void)world_.SetComponentReceived(added.Value(), true);

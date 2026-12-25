@@ -6,6 +6,7 @@
 #include "NetSumReferences.h"
 
 #include <Core/Containers/InlineArray.h>
+#include <Core/Guid.h>
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <Object/FieldNotifications.h>
@@ -90,14 +91,20 @@ void NetClientReplication::SpawnQueued(Reach reach, const NetValueContext& conte
     }
 }
 
-Result<void> NetClientReplication::CheckMade(NetStateRef ref, ObjectHandle object) const noexcept {
+TypeId NetClientReplication::TypeToMake(const Part& part) const noexcept {
+    return part.type != TypeId{} ? part.type : store_.Type(part.ref)->Type().Id();
+}
+
+Result<void> NetClientReplication::CheckMade(const Part& part, ObjectHandle object) const noexcept {
     // 부분의 타입이 다르면 남의 자리에 쓰게 된다.
     const auto actual = registry_->AcquireType(access_, object);
     if (!actual) {
         return Result<void>::Failure(actual.Error());
     }
 
-    return actual.Value().IsA(store_.Type(ref)->Type().Id())
+    // 이쪽에서는 그 타입이 schema의 타입을 물려받지 않았을 수도 있다.
+    return actual.Value().IsA(store_.Type(part.ref)->Type().Id()) &&
+                   actual.Value().IsA(TypeToMake(part))
                ? Result<void>::Success()
                : Result<void>::Failure(ErrorCode::TypeMismatch);
 }
@@ -119,9 +126,8 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
                                 made);
     if (spawned) {
         for (usize part = 0; spawned && part < made.Size(); ++part) {
-            const NetStateRef ref = slot.parts[part].ref;
-            if (ref.IsValid()) {
-                spawned = CheckMade(ref, made[part]);
+            if (slot.parts[part].ref.IsValid()) {
+                spawned = CheckMade(slot.parts[part], made[part]);
             }
         }
 
@@ -180,10 +186,10 @@ void NetClientReplication::SpawnParts(uint32 index, Slot& slot) noexcept {
             continue;
         }
 
-        const NetTypeSchema& type = *store_.Type(part.ref);
-        auto made = host_->SpawnSubobject(id, root, type.Type().Id());
+        const TypeId type = TypeToMake(part);
+        auto made = host_->SpawnSubobject(id, root, type);
         const auto checked =
-            made ? CheckMade(part.ref, made.Value()) : Result<void>::Failure(made.Error());
+            made ? CheckMade(part, made.Value()) : Result<void>::Failure(made.Error());
         if (checked) {
             store_.SetObject(part.ref, made.Value());
             part.made = true;
@@ -200,8 +206,12 @@ void NetClientReplication::SpawnParts(uint32 index, Slot& slot) noexcept {
             continue; // 다음 수신 단계에 다시 한다
         }
 
-        Log::Error(LogNetRepl, "Could not create the {Type} subobject of object {Index}: {Error}",
-                   type.Schema().Name(), index, ErrorCodeName(checked.Error()));
+        // 보낸 쪽의 타입이 이쪽에 없을 수 있다. 그때는 이름을 모른다.
+        Log::Error(LogNetRepl,
+                   "Could not create the {Type} subobject of object {Index} (class {Class}): "
+                   "{Error}",
+                   store_.Type(part.ref)->Schema().Name(), index, type,
+                   ErrorCodeName(checked.Error()));
         part.discarded = true;
         ++progress_;
     }
@@ -220,7 +230,7 @@ void NetClientReplication::WriteQueued(Reach reach, const NetValueContext& conte
 // 받지 않는 값은 다시 써도 같으므로 버린다.
 void NetClientReplication::WriteObject(uint32 index, Slot& slot,
                                        const NetValueContext& context) noexcept {
-    for (const Part& part : slot.parts) {
+    for (Part& part : slot.parts) {
         const NetStateRef ref = part.ref;
         // 아직 만들지 못한 부분은 만든 뒤에 쓴다.
         if (!ref.IsValid() || !store_.IsDirty(ref) || !part.received ||
@@ -275,8 +285,7 @@ void NetClientReplication::HoldChanges(Slot& slot, NetStateRef ref) noexcept {
     }
 }
 
-NetFieldMask NetClientReplication::WritePart(uint32 index, Slot& slot, const Part& part,
-                                             Object& object,
+NetFieldMask NetClientReplication::WritePart(uint32 index, Slot& slot, Part& part, Object& object,
                                              const NetValueContext& context) noexcept {
     const RuntimeReferenceOwner owner{
         .registry = registry_, .access = &access_, .object = store_.Object(part.ref)};
@@ -302,6 +311,11 @@ NetFieldMask NetClientReplication::WritePart(uint32 index, Slot& slot, const Par
     // 받은 것은 읽을 때 표시했다. 가리키던 객체가 생기거나 없어져 다시 쓴 것도 옮긴다.
     if (HasPlacement(slot) && part.ref == slot.parts[slot.placement].ref) {
         MarkPlace(index, slot);
+    }
+
+    if (IsPartPlace(slot, static_cast<usize>(&part - slot.parts.Data()))) {
+        ++progress_;
+        part.placePending = slot.finished; // 대기열에 있다. 거기서 쓰고 있다
     }
 
     return remaining;
@@ -472,26 +486,37 @@ bool NetClientReplication::FinishRoot(uint32 index, Slot& slot,
     return failed;
 }
 
-// 이번에 끝내기로 정한 것만 한다(ChooseStarts).
-bool NetClientReplication::FinishParts(uint32 index, Slot& slot,
+// 이번에 끝내기로 정한 것(ChooseStarts) 가운데 붙을 곳이 준비된 것을 끝낸다.
+bool NetClientReplication::FinishParts(Reach reach, uint32 index, Slot& slot,
                                        const NetValueContext& context) noexcept {
+    if (slot.startsAskedAt == progress_) {
+        return false; // 앞에 물은 뒤로 달라진 것이 없다
+    }
+
+    slot.startsAskedAt = progress_;
+    slot.startsAnswer = NetPlacementAnswer{};
     bool failed = false;
     for (usize number = slot.baseParts; number < slot.parts.Size(); ++number) {
         Part& part = slot.parts[number];
-        if (!part.made || part.finished || !part.starting) {
+        if (!part.made || part.finished || !part.starting ||
+            (!IsEnding(slot) && !IsPartReady(reach, index, slot, number))) {
             continue;
         }
 
         ++progress_;
         part.finished = true;
         const ObjectHandle root = store_.Object(slot.parts[0].ref);
-        if (host_->PhaseOf(root, root) == NetObjectPhase::Ending) {
+        if (IsEnding(slot)) {
             continue; // 없어질 객체의 부분은 시작하지 않는다
         }
 
         const auto done = host_->FinishSubobject(NetObjectId(index, slot.generation), root,
                                                  store_.Object(part.ref));
         if (done) {
+            if (!IsPartPlace(slot, number)) {
+                MarkParts(index, slot); // 끝내는 동안 게임 코드가 옮겼을 수 있다
+            }
+
             continue;
         }
 
@@ -526,6 +551,7 @@ void NetClientReplication::DiscardPart(uint32 index, Slot& slot, usize number) n
     ++progress_;
     part.made = false;
     part.finished = false;
+    part.placePending = false;
     part.discarded = true;
     if (slot.changes) {
         slot.changes->RemoveState(part.ref);
@@ -560,7 +586,7 @@ bool NetClientReplication::HasWork(const Slot& slot) const noexcept {
     }
 
     for (const Part& part : slot.parts) {
-        if (part.made && !part.finished) {
+        if (part.placePending || (part.made && !part.finished)) {
             return true;
         }
     }
@@ -631,6 +657,8 @@ void NetClientReplication::Release(uint32 index, Slot& slot,
             DropState(part.ref);
             part.ref = NetStateRef{};
         }
+
+        part.placePending = false;
     }
 
     Dequeue(index, slot);
@@ -674,6 +702,15 @@ void NetClientReplication::ReportUnfinished(uint32 index, const Slot& slot,
                 name = schema.Fields()[field].name;
             }
         }
+    }
+
+    if (unmade + unstarted + unwritten == 0 && slot.partsUnplaced && !slot.unplaced) {
+        Log::Warning(LogNetRepl,
+                     "Object {Index} of {Type} was kept, but some of its subobjects were removed "
+                     "or stay where they are, because the objects they are attached to did not "
+                     "arrive in time",
+                     index, root.Name());
+        return;
     }
 
     if (unmade + unstarted + unwritten == 0) {

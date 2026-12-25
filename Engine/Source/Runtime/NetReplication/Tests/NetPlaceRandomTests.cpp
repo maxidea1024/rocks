@@ -11,6 +11,7 @@ namespace net_place_random_tests_file {
 constexpr usize MaxLive = 7;
 // 번호를 곧 다시 쓰게 적게 둔다.
 constexpr uint32 MaxSlots = 11;
+constexpr usize MaxLivePieces = 8;
 
 struct Seen {
     uint32 lost = 0;
@@ -21,12 +22,20 @@ struct Seen {
     uint32 released = 0;
     uint32 killed = 0;
     uint32 undone = 0; // 이쪽 게임이 붙인 것을 되돌렸다
+    // 조각이다.
+    uint32 started = 0;
+    uint32 dropped = 0;
+    uint32 stuck = 0;
+    uint32 gone = 0;
+    uint32 ridden = 0; // 객체가 조각에 붙었다
 };
 
 class Simulation {
 public:
-    Simulation(ReplicationTypes& types, uint64 seed, Seen& seen) noexcept
-        : random_(seed), seen_(seen), rig_(types, nullptr, {.maxObjects = MaxSlots}) {
+    // withPieces면 실행 중에 더한 component도 붙이고 옮기고 뺀다.
+    Simulation(ReplicationTypes& types, uint64 seed, Seen& seen, bool withPieces = false) noexcept
+        : random_(seed), seen_(seen), rig_(types, nullptr, {.maxObjects = MaxSlots}),
+          withPieces_(withPieces) {
         rig_.onEvent = PlaceRig::Hook::CreateLambda(
             [this](const PlaceEvent& event) noexcept { OnEvent(event); });
     }
@@ -34,7 +43,11 @@ public:
     void Run(uint32 steps) noexcept {
         for (uint32 step = 0; step < steps && healthy_; ++step) {
             for (uint32 count = 1 + random_.NextUInt32Below(3); count != 0; --count) {
-                Change();
+                if (withPieces_ && Chance(50)) {
+                    ChangePiece();
+                } else {
+                    Change();
+                }
             }
 
             rig_.client.host.spawnError = Chance(15) ? ErrorCode::Busy : ErrorCode::None;
@@ -49,6 +62,10 @@ public:
             }
 
             Interfere();
+            if (withPieces_) {
+                InterfereWithPieces();
+            }
+
             // 가끔 오래 멈춘다. 떼어 낼 객체가 부모를 포기하는 시간을 넘긴다.
             seen_.waiting += rig_.Apply(Chance(10) ? PlaceRig::LimitMs : 100) != 0 ? 1 : 0;
             Check();
@@ -61,8 +78,15 @@ public:
         rig_.placeFails = false;
         // 이쪽 게임이 옮긴 것은 다음에 받을 때 맞춰진다.
         for (usize index = 0; index < liveCount_; ++index) {
-            const PlaceSpot spot = rig_.Server(live_[index]);
-            rig_.Move(live_[index], spot.parent, spot.value + 1);
+            PlaceSpot spot = rig_.Server(live_[index]);
+            ++spot.value;
+            rig_.MoveTo(live_[index], spot);
+        }
+
+        for (usize index = 0; index < pieceCount_; ++index) {
+            PlaceSpot spot = rig_.ServerPiece(pieces_[index]);
+            ++spot.value;
+            rig_.MovePiece(pieces_[index], spot);
         }
 
         rig_.Settle();
@@ -70,6 +94,10 @@ public:
         Expect(rig_.Apply(2 * PlaceRig::LimitMs) == 0, "Objects still wait");
         for (usize index = 0; index < liveCount_; ++index) {
             Expect(rig_.IsPlaced(live_[index]), "An object is not where the server has it");
+        }
+
+        for (usize index = 0; index < pieceCount_; ++index) {
+            Expect(rig_.IsPiecePlaced(pieces_[index]), "A piece is not where the server has it");
         }
 
         Check();
@@ -103,6 +131,115 @@ private:
         }
     }
 
+    PlaceSpot SpotOnServer(PlaceNode node) const noexcept {
+        return node.piece != 0 ? rig_.ServerPiece(node.piece) : rig_.Server(node.label);
+    }
+
+    // node가 붙을 곳이다. 객체의 루트나 조각이고, 붙지 않을 수도 있다.
+    PlaceSpot PickSpot(PlaceNode node) noexcept {
+        PlaceSpot spot{.value = ++lastValue_};
+        const auto count = static_cast<uint32>(liveCount_ + pieceCount_);
+        if (count == 0 || Chance(25)) {
+            return spot;
+        }
+
+        const uint32 pick = random_.NextUInt32Below(count);
+        const PlaceNode target = pick < liveCount_ ? PlaceNode{.label = live_[pick]}
+                                                   : rig_.NodeOf(pieces_[pick - liveCount_]);
+        // 객체의 루트는 자기 조각에 붙지 않는다.
+        if (node.piece == 0 && target.label == node.label) {
+            return spot;
+        }
+
+        for (PlaceNode at = target; at.label != 0;) {
+            if (at == node) {
+                return spot; // 서버에는 고리가 없다
+            }
+
+            const PlaceSpot above = SpotOnServer(at);
+            at = PlaceNode{.label = above.parent, .piece = above.piece};
+        }
+
+        spot.parent = target.label;
+        spot.piece = target.piece;
+        seen_.ridden += node.label != 0 && node.piece == 0 && target.piece != 0 ? 1 : 0;
+        return spot;
+    }
+
+    // 없앨 조각이나 객체에 붙은 것을 서버가 먼저 뗀다. piece가 0이면 label의 모든 것이다.
+    void Clear(uint32 label, uint32 piece) noexcept {
+        const auto uses = [label, piece](const PlaceSpot& spot) noexcept {
+            return spot.parent == label && (piece == 0 || spot.piece == piece);
+        };
+        for (usize index = 0; index < liveCount_; ++index) {
+            if (uses(rig_.Server(live_[index]))) {
+                rig_.MoveTo(live_[index], {.value = ++lastValue_});
+            }
+        }
+
+        for (usize index = 0; index < pieceCount_; ++index) {
+            if (uses(rig_.ServerPiece(pieces_[index]))) {
+                rig_.MovePiece(pieces_[index], {.value = ++lastValue_});
+            }
+        }
+    }
+
+    void RemovePieceAt(usize index) noexcept {
+        const PlaceNode node = rig_.NodeOf(pieces_[index]);
+        pieces_[index] = pieces_[--pieceCount_];
+        Clear(node.label, node.piece);
+        rig_.RemovePiece(node.piece);
+    }
+
+    void ChangePiece() noexcept {
+        const uint32 kind = random_.NextUInt32Below(100);
+        if (liveCount_ != 0 && (pieceCount_ == 0 || (kind < 30 && pieceCount_ < MaxLivePieces))) {
+            const uint32 owner = live_[random_.NextUInt32Below(static_cast<uint32>(liveCount_))];
+            pieces_[pieceCount_++] = rig_.AddPiece(owner, PickSpot({}), Chance(50));
+        } else if (pieceCount_ != 0) {
+            const usize index = random_.NextUInt32Below(static_cast<uint32>(pieceCount_));
+            const uint32 piece = pieces_[index];
+            if (kind < 80) {
+                rig_.MovePiece(piece, PickSpot(rig_.NodeOf(piece)));
+            } else if (kind < 90 && liveCount_ != 0) {
+                const uint32 rider =
+                    live_[random_.NextUInt32Below(static_cast<uint32>(liveCount_))];
+                rig_.MoveTo(rider, PickSpot(PlaceNode{.label = rider}));
+            } else {
+                RemovePieceAt(index);
+            }
+        }
+    }
+
+    void InterfereWithPieces() noexcept {
+        if (pieceCount_ == 0 || !Chance(25)) {
+            return;
+        }
+
+        const usize index = random_.NextUInt32Below(static_cast<uint32>(pieceCount_));
+        const uint32 piece = pieces_[index];
+        const uint32 owner = rig_.NodeOf(piece).label;
+        if (!rig_.IsPieceLive(piece) || !rig_.IsPieceStarted(piece)) {
+            return;
+        }
+
+        const uint32 other = live_[random_.NextUInt32Below(static_cast<uint32>(liveCount_))];
+        if (Chance(25)) {
+            rig_.KillPiece(piece);
+            RemovePieceAt(index);
+        } else if (rig_.IsLive(other) && rig_.IsFinished(other)) {
+            // 객체를 조각에 붙이거나 조각을 객체에 붙인다.
+            const bool attached =
+                Chance(50) && other != owner
+                    ? rig_.AttachLocallyTo(other, {.parent = owner, .piece = piece})
+                    : rig_.AttachPieceLocally(piece, {.parent = other});
+            if (attached && Chance(50)) {
+                rig_.client.replication.RequestPlace(rig_.IdOf(other));
+                rig_.client.replication.RequestPlaceParts(rig_.IdOf(owner));
+            }
+        }
+    }
+
     // 붙지 않는 것이면 0이다.
     uint32 PickParent(uint32 child) noexcept {
         if (liveCount_ == 0 || Chance(30)) {
@@ -110,10 +247,13 @@ private:
         }
 
         const uint32 parent = live_[random_.NextUInt32Below(static_cast<uint32>(liveCount_))];
-        for (uint32 at = parent; at != 0; at = rig_.Server(at).parent) {
-            if (at == child) {
+        for (PlaceNode at{.label = parent}; at.label != 0;) {
+            if (at == PlaceNode{.label = child}) {
                 return 0; // 서버에는 고리가 없다
             }
+
+            const PlaceSpot above = SpotOnServer(at);
+            at = PlaceNode{.label = above.parent, .piece = above.piece};
         }
 
         return parent;
@@ -123,6 +263,17 @@ private:
     void Leave(usize index) noexcept {
         const uint32 label = live_[index];
         live_[index] = live_[--liveCount_];
+        for (usize piece = pieceCount_; piece != 0; --piece) {
+            if (rig_.NodeOf(pieces_[piece - 1]).label == label) {
+                pieces_[piece - 1] = pieces_[--pieceCount_]; // 객체와 함께 끝난다
+            }
+        }
+
+        if (withPieces_) {
+            Clear(label, 0);
+            return;
+        }
+
         for (usize other = 0; other < liveCount_; ++other) {
             if (rig_.Server(live_[other]).parent == label) {
                 rig_.Move(live_[other], 0, ++lastValue_);
@@ -186,6 +337,21 @@ private:
         seen_.failed += event.name == "fail" ? 1 : 0;
         seen_.final += event.name == "final" ? 1 : 0;
         seen_.released += event.name == "detach" ? 1 : 0;
+        seen_.started += event.name == "start" ? 1 : 0;
+        seen_.dropped += event.name == "drop" ? 1 : 0;
+        seen_.stuck += event.name == "stuck" ? 1 : 0;
+        seen_.gone += event.name == "gone" ? 1 : 0;
+        if (event.name == "start" || event.name == "move") {
+            // 조각은 받은 자리에서 시작한다. 서버의 값은 0이 아니다.
+            const PlaceSpot spot = rig_.LocalPiece(event.label);
+            Expect(spot.value != 0, "A piece started before it was placed");
+            Expect(spot.parent == 0 || (rig_.IsLive(spot.parent) && rig_.IsFinished(spot.parent)),
+                   "A piece joined a parent that is not there");
+            Expect(spot.piece == 0 ||
+                       (rig_.IsPieceLive(spot.piece) && rig_.IsPieceStarted(spot.piece)),
+                   "A piece joined a piece that is not there");
+        }
+
         // 시작한 것은 부모가 먼저 시작했다.
         const uint32 parent = event.name == "place" ? rig_.Local(event.label).parent : 0;
         Expect(parent == 0 || (rig_.IsLive(parent) && rig_.IsFinished(parent)),
@@ -206,6 +372,9 @@ private:
     uint32 live_[MaxLive]{};
     usize liveCount_ = 0;
     int32 lastValue_ = 0;
+    bool withPieces_ = false;
+    uint32 pieces_[MaxLivePieces]{};
+    usize pieceCount_ = 0;
     bool healthy_ = true;
 };
 
@@ -228,6 +397,26 @@ TEST(NetPlace_RandomTreesSettleLikeTheServer) {
     // 다루려는 일이 실제로 일어났다.
     CHECK((seen.lost > 100 && seen.waiting > 100 && seen.held > 20 && seen.failed > 100));
     CHECK((seen.final > 20 && seen.released > 100 && seen.killed > 20 && seen.undone > 20));
+}
+
+TEST(NetPartPlace_RandomPiecesSettleLikeTheServer) {
+    ReplicationTypes types;
+    Seen seen;
+    for (uint64 seed = 1; seed <= 200; ++seed) {
+        Simulation simulation(types, seed, seen, true);
+        simulation.Run(40);
+        const bool settled = simulation.Settle();
+        simulation.Run(10);
+        const bool cleared = simulation.ClearInTheMiddle();
+        if (!settled || !cleared) {
+            Log::Error(LogCategory{"NetTest"}, "Seed {Seed} failed", seed);
+        }
+
+        REQUIRE((settled && cleared));
+    }
+
+    CHECK((seen.started > 100 && seen.dropped > 20 && seen.stuck > 50 && seen.gone > 50));
+    CHECK((seen.ridden > 100 && seen.final > 10 && seen.killed > 20));
 }
 
 } // namespace net_place_random_tests_file

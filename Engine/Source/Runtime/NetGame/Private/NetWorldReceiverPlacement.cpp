@@ -4,6 +4,7 @@
 #include "NetTold.h"
 #include "NetWorldErrors.h"
 
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/NamePool.h>
 #include <NetGame/NetTransform.generated.h>
@@ -461,6 +462,24 @@ bool NetWorldReceiver::UseFinalPlace(NetObjectId, ObjectHandle root) noexcept {
     });
     entry->usesFinalPlace = known && known.Value();
     return entry->usesFinalPlace;
+}
+
+// partPlacementType을 정하지 않으므로 아래 셋은 오지 않는다. component의 배치는 NW6d5d3에서 한다.
+NetPartsPlaced NetWorldReceiver::PlaceParts(NetObjectId, ObjectHandle,
+                                            const NetFieldMask& parts) noexcept {
+    ROCKS_ASSERT(false);
+    return NetPartsPlaced{.done = parts};
+}
+
+NetPlacementAnswer NetWorldReceiver::PartPlacementOf(NetObjectId, ObjectHandle,
+                                                     ObjectHandle) const noexcept {
+    ROCKS_ASSERT(false);
+    return NetPlacementAnswer{};
+}
+
+bool NetWorldReceiver::HoldParts(NetObjectId, ObjectHandle, const NetFieldMask&) noexcept {
+    ROCKS_ASSERT(false);
+    return false;
 }
 
 void NetWorldReceiver::RequestRerooted() noexcept {

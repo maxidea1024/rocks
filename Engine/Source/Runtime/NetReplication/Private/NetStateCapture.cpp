@@ -4,6 +4,7 @@
 #include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetStateCapture.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
 
 namespace rocks::net {
@@ -59,17 +60,37 @@ bool NetStateCapture::IsSlotUsed(uint32 slot) const noexcept {
     return slot < refs_.Size() && refs_[slot].IsValid();
 }
 
-Result<SharedPtr<const NetTypeSchema>> NetStateCapture::SchemaOf(ObjectHandle object) noexcept {
+Result<SharedPtr<const NetTypeSchema>> NetStateCapture::SchemaOf(ObjectHandle object,
+                                                                 TypeId as) noexcept {
+    using Found = Result<SharedPtr<const NetTypeSchema>>;
     auto type = registry_->AcquireType(access_, object);
     if (!type) {
-        return Result<SharedPtr<const NetTypeSchema>>::Failure(type.Error());
+        return Found::Failure(type.Error());
     }
 
-    return schemas_->Find(type.Value());
+    if (as == TypeId{} || as == type.Value().Id()) {
+        return schemas_->Find(type.Value());
+    }
+
+    if (!type.Value().IsA(as)) {
+        return Found::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto base = registry_->Types().Acquire(as);
+    if (!base) {
+        return Found::Failure(base.Error());
+    }
+
+    // 더한 필드가 조용히 빠지지 않게 한다. 같으면 필드의 번호도 같다.
+    if (base.Value().NetFieldCount() != type.Value().NetFieldCount()) {
+        return Found::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return schemas_->Find(base.Value());
 }
 
 Result<NetStateRef> NetStateCapture::Add(ObjectHandle object, NetStateOrigin origin,
-                                         const NetValueContext& context) noexcept {
+                                         const NetValueContext& context, TypeId as) noexcept {
     if (!IsAttached()) {
         return Result<NetStateRef>::Failure(ErrorCode::InvalidArgument);
     }
@@ -78,7 +99,7 @@ Result<NetStateRef> NetStateCapture::Add(ObjectHandle object, NetStateOrigin ori
         return Result<NetStateRef>::Failure(ErrorCode::AlreadyExists);
     }
 
-    auto schema = SchemaOf(object);
+    auto schema = SchemaOf(object, as);
     if (!schema) {
         return Result<NetStateRef>::Failure(schema.Error());
     }
@@ -499,7 +520,7 @@ void NetStateCapture::OnNetTypeReplaced(ObjectHandle object) noexcept {
         return;
     }
 
-    auto schema = SchemaOf(object);
+    auto schema = SchemaOf(object, store_->Type(old)->Type().Id());
     auto added =
         schema ? store_->Add(schema.Value(), object) : Result<NetStateRef>::Failure(schema.Error());
     if (!added) {
