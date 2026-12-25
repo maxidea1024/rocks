@@ -1,0 +1,364 @@
+#include "RenderSceneTestSupport.h"
+#include "SplineMeshTestSupport.h"
+
+#include <Base/InitializerList.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/PathTarget.h>
+#include <Object/PropertyPath.h>
+#include <ObjectSerialization/ObjectGraph.h>
+#include <World/Level.generated.h>
+#include <World/Physics/PhysicsScene.h>
+
+// 휘는 메시 컴포넌트의 값·bounds·저장 시험이다(Docs/Design/EngineRuntime 46.10절 시험 2·3·6).
+using namespace rocks;
+namespace spline_mesh_component_tests_file {
+
+namespace {
+
+using namespace rocks::test::spline_mesh_test_support;
+
+constexpr double Infinite = HUGE_VAL;
+
+// 필드 하나를 경로로 쓴다(setter의 Apply를 거친다 — 인스펙터·undo와 같은 길).
+Result<void> WriteDouble(SplineMeshWorld& scene, ObjectHandle component, const char* text,
+                         double number) noexcept {
+    auto lease = scene.types.Acquire(ObjectTypeIdOf<SplineMeshComponent>());
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    PropertyPathBuffer path;
+    if (auto parsed = ParsePropertyPath(lease.Value(), text, path); !parsed) {
+        return parsed;
+    }
+
+    FieldValue value(scene.allocator);
+    value.kind = ValueKind::Float64;
+    value.float64 = number;
+    return PathWrite(scene.world->Objects(), scene.world->Access(), component, path.View(), value);
+}
+
+ErrorCode CodeOf(const Result<void>& result) noexcept {
+    return result ? ErrorCode::None : result.Error();
+}
+
+} // namespace
+
+// 기본값은 UE 생성자와 같다: Static, NoCollision, 100 cm 곧은 곡선, X축, 위는 +Z.
+TEST(SplineMesh_DefaultsMatchUe) {
+    SplineMeshWorld scene;
+    REQUIRE(scene.started);
+    auto actor = scene.world->SpawnActor<StaticMeshActor>();
+    REQUIRE(actor);
+    auto added = scene.world->AddComponent<SplineMeshComponent>(actor.Value());
+    REQUIRE(added);
+    REQUIRE(scene.world->With<SplineMeshComponent>(
+        added.Value(), [](SplineMeshComponent& mesh) noexcept {
+            CHECK(mesh.Mobility() == ComponentMobility::Static);
+            CHECK(mesh.CollisionProfileName() == StringView("NoCollision"));
+            CHECK(mesh.GetSpline() == SplineMeshParams());
+            CHECK(mesh.GetSpline().endPos == Vec3d(100.0, 0.0, 0.0));
+            CHECK(mesh.GetSpline().startTangent == Vec3d(100.0, 0.0, 0.0));
+            CHECK(mesh.SplineUpDir() == Vec3d::UnitZ());
+            CHECK(mesh.ForwardAxis() == SplineMeshAxis::X);
+            CHECK(mesh.SplineBoundaryMin() == 0.0f && mesh.SplineBoundaryMax() == 0.0f);
+            CHECK(!mesh.SmoothsRollAndScale() && !mesh.NeverNeedsCookedCollisionData());
+            // 메시가 없으면 형상도 천 몫도 없다.
+            CHECK(mesh.ClothEnvironment() == nullptr);
+        }));
+}
+
+// setter마다 제 값만 바꾼다. 잘못된 값은 InvalidArgument이고 아무것도 바꾸지 않는다.
+TEST(SplineMesh_SettersValidate) {
+    SplineMeshWorld scene;
+    REQUIRE(scene.started);
+    const ObjectHandle handle = scene.Add();
+    REQUIRE(!handle.IsNull());
+    REQUIRE(scene.world->With<SplineMeshComponent>(handle, [](SplineMeshComponent& mesh) noexcept {
+        SplineMeshParams expected;
+        expected.startPos = Vec3d(1.0, 2.0, 3.0);
+        expected.startTangent = Vec3d(4.0, 5.0, 6.0);
+        expected.endPos = Vec3d(7.0, 8.0, 9.0);
+        expected.endTangent = Vec3d(10.0, 11.0, 12.0);
+        expected.startScale = Vec2d(1.5, 2.5);
+        expected.endScale = Vec2d(-1.0, 3.0);
+        expected.startRoll = 0.25;
+        expected.endRoll = -0.5;
+        expected.startOffset = Vec2d(3.0, 4.0);
+        expected.endOffset = Vec2d(5.0, 6.0);
+        CHECK(mesh.SetStartPosition(expected.startPos));
+        CHECK(mesh.SetStartTangent(expected.startTangent));
+        CHECK(mesh.SetEndPosition(expected.endPos));
+        CHECK(mesh.SetEndTangent(expected.endTangent));
+        CHECK(mesh.SetStartScale(expected.startScale));
+        CHECK(mesh.SetEndScale(expected.endScale));
+        CHECK(mesh.SetStartRoll(expected.startRoll));
+        CHECK(mesh.SetEndRoll(expected.endRoll));
+        CHECK(mesh.SetStartOffset(expected.startOffset));
+        CHECK(mesh.SetEndOffset(expected.endOffset));
+        CHECK(mesh.GetSpline() == expected);
+        CHECK(mesh.SetStartAndEnd(Vec3d::Zero(), Vec3d::UnitX(), Vec3d::UnitY(), Vec3d::UnitZ()));
+        expected.startPos = Vec3d::Zero();
+        expected.startTangent = Vec3d::UnitX();
+        expected.endPos = Vec3d::UnitY();
+        expected.endTangent = Vec3d::UnitZ();
+        CHECK(mesh.GetSpline() == expected);
+
+        const Vec3d badVector(0.0, Infinite, 0.0);
+        const Vec2d badPair(Infinite, 0.0);
+        CHECK(CodeOf(mesh.SetStartPosition(badVector)) == ErrorCode::InvalidArgument);
+        CHECK(CodeOf(mesh.SetStartTangent(badVector)) == ErrorCode::InvalidArgument);
+        CHECK(CodeOf(mesh.SetEndPosition(badVector)) == ErrorCode::InvalidArgument);
+        CHECK(CodeOf(mesh.SetEndTangent(badVector)) == ErrorCode::InvalidArgument);
+        CHECK(CodeOf(mesh.SetStartScale(badPair)) == ErrorCode::InvalidArgument);
+        CHECK(CodeOf(mesh.SetEndScale(badPair)) == ErrorCode::InvalidArgument);
+        CHECK(CodeOf(mesh.SetStartRoll(Infinite)) == ErrorCode::InvalidArgument);
+        CHECK(CodeOf(mesh.SetEndRoll(Infinite)) == ErrorCode::InvalidArgument);
+        CHECK(CodeOf(mesh.SetStartOffset(badPair)) == ErrorCode::InvalidArgument);
+        CHECK(CodeOf(mesh.SetEndOffset(badPair)) == ErrorCode::InvalidArgument);
+        SplineMeshParams shrunk = expected;
+        shrunk.polyteClusterBoundsScale = 0.5f;
+        CHECK(CodeOf(mesh.SetSpline(shrunk)) == ErrorCode::InvalidArgument);
+        CHECK(mesh.GetSpline() == expected);
+
+        CHECK(mesh.SetSplineUpDir(Vec3d(0.0, 3.0, 0.0)));
+        CHECK(NearVector(mesh.SplineUpDir(), Vec3d::UnitY()));
+        CHECK(CodeOf(mesh.SetSplineUpDir(Vec3d::Zero())) == ErrorCode::InvalidArgument);
+        CHECK(CodeOf(mesh.SetSplineUpDir(badVector)) == ErrorCode::InvalidArgument);
+        CHECK(NearVector(mesh.SplineUpDir(), Vec3d::UnitY()));
+
+        CHECK(mesh.SetSplineBoundaries(10.0f, 90.0f));
+        CHECK(CodeOf(mesh.SetSplineBoundaries(static_cast<float>(Infinite), 0.0f)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(mesh.SplineBoundaryMin() == 10.0f && mesh.SplineBoundaryMax() == 90.0f);
+        mesh.SetForwardAxis(SplineMeshAxis::Z);
+        mesh.SetSmoothInterpRollScale(true);
+        mesh.SetNeverNeedsCookedCollisionData(true);
+        CHECK(mesh.ForwardAxis() == SplineMeshAxis::Z);
+        CHECK(mesh.SmoothsRollAndScale() && mesh.NeverNeedsCookedCollisionData());
+    }));
+}
+
+// bounds는 휜 상자다: 메시가 없으면 위치의 점, 곧으면 메시 상자, 활이면 꼭대기까지다. boundsScale과
+// 컴포넌트 변환이 듣는다. Later는 UpdateMesh까지 미룬다.
+TEST(SplineMesh_BoundsFollowSpline) {
+    SplineMeshWorld scene;
+    REQUIRE(scene.started);
+    const ObjectHandle handle = scene.Add();
+    REQUIRE(!handle.IsNull());
+    Allocator& allocator = scene.allocator;
+    REQUIRE(scene.world->With<SplineMeshComponent>(handle, [&](SplineMeshComponent& mesh) noexcept {
+        CHECK(NearVector(mesh.Bounds().boxExtent, Vec3d::Zero()));
+        CHECK(mesh.SetSpline(ArchParams()));
+        CHECK(NearVector(mesh.Bounds().boxExtent, Vec3d::Zero()));
+        CHECK(mesh.SetSpline(SplineMeshParams()));
+
+        REQUIRE(ApplySlab(mesh, allocator, true, false));
+        CHECK(NearVector(mesh.Bounds().origin, Vec3d(SlabLength * 0.5, 0.0, 0.0)));
+        CHECK(NearVector(mesh.Bounds().boxExtent,
+                         Vec3d(SlabLength * 0.5, SlabHalfWidth, SlabHalfHeight)));
+
+        CHECK(mesh.SetSpline(ArchParams(), SplineMeshUpdate::Later));
+        CHECK(mesh.GetSpline() == ArchParams());
+        CHECK(NearVector(mesh.Bounds().boxExtent,
+                         Vec3d(SlabLength * 0.5, SlabHalfWidth, SlabHalfHeight)));
+        mesh.UpdateMesh();
+        const ComponentBounds arched = mesh.Bounds();
+        CHECK(fabs(arched.origin.z + arched.boxExtent.z - (500.0 + SlabHalfHeight)) < 1.0e-6);
+
+        CHECK(mesh.SetBoundsScale(2.0f));
+        CHECK(NearVector(mesh.Bounds().boxExtent, arched.boxExtent * 2.0));
+        CHECK(NearVector(mesh.Bounds().origin, arched.origin));
+        CHECK(mesh.SetBoundsScale(1.0f));
+        mesh.SetMobility(ComponentMobility::Movable);
+        CHECK(mesh.SetRelativeLocation(Vec3d(0.0, 0.0, 50.0)));
+        CHECK(NearVector(mesh.Bounds().origin, arched.origin + Vec3d(0.0, 0.0, 50.0)));
+    }));
+}
+
+// 같은 값을 다시 넣으면 물리 body를 다시 만들지 않는다. 다른 값이면 만든다. Later로 남긴 변경은
+// 다음 Now가 함께 반영한다.
+TEST(SplineMesh_SameValuesKeepBody) {
+    SplineMeshWorld scene;
+    REQUIRE(scene.started);
+    const ObjectHandle handle = scene.Add();
+    REQUIRE(!handle.IsNull());
+    const auto body = [&]() noexcept {
+        CHECK(scene.world->Tick(1.0 / 60.0));
+        auto read = scene.world->With<SplineMeshComponent>(
+            handle, [](SplineMeshComponent& mesh) noexcept { return mesh.PhysicsBody(); });
+        return read ? read.Value() : PhysicsBodyHandle{};
+    };
+    const auto set = [&](const SplineMeshParams& params, SplineMeshUpdate update) noexcept {
+        return scene.world->With<SplineMeshComponent>(
+            handle,
+            [&](SplineMeshComponent& mesh) noexcept { return mesh.SetSpline(params, update); });
+    };
+    REQUIRE(scene.world->With<SplineMeshComponent>(handle, [&](SplineMeshComponent& mesh) noexcept {
+        return ApplySlab(mesh, scene.allocator, true, false);
+    }));
+    const PhysicsBodyHandle first = body();
+    REQUIRE(!first.IsNull());
+    REQUIRE(set(SplineMeshParams(), SplineMeshUpdate::Now));
+    CHECK(body() == first);
+
+    REQUIRE(set(ArchParams(), SplineMeshUpdate::Later));
+    CHECK(body() == first);
+    // 값은 같지만 남은 변경이 있다.
+    REQUIRE(set(ArchParams(), SplineMeshUpdate::Now));
+    const PhysicsBodyHandle second = body();
+    CHECK(!second.IsNull() && !(second == first));
+    REQUIRE(set(ArchParams(), SplineMeshUpdate::Now));
+    CHECK(body() == second);
+}
+
+// 필드를 직접 쓰면 반영하고, 잘못된 값은 Warning 뒤 그 필드만 기본값으로 바꾼다.
+TEST(SplineMesh_FieldWritesAreRepaired) {
+    SplineWarningCounter repairs("(SplineMeshValue)");
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(repairs));
+    LogInstallScope installed(logs);
+
+    SplineMeshWorld scene;
+    REQUIRE(scene.started);
+    const ObjectHandle handle = scene.Add();
+    REQUIRE(!handle.IsNull());
+    REQUIRE(scene.world->With<SplineMeshComponent>(handle, [&](SplineMeshComponent& mesh) noexcept {
+        return ApplySlab(mesh, scene.allocator, true, false);
+    }));
+    REQUIRE(WriteDouble(scene, handle, "splineParams.endPos.x", 300.0));
+    REQUIRE(logs.Pump());
+    CHECK(repairs.warnings == 0u);
+    REQUIRE(scene.world->With<SplineMeshComponent>(handle, [](SplineMeshComponent& mesh) noexcept {
+        CHECK(mesh.GetSpline().endPos.x == 300.0);
+        CHECK(mesh.Bounds().origin.x + mesh.Bounds().boxExtent.x >= 300.0);
+    }));
+
+    REQUIRE(WriteDouble(scene, handle, "splineParams.startRoll", Infinite));
+    REQUIRE(logs.Pump());
+    CHECK(repairs.warnings == 1u);
+    REQUIRE(scene.world->With<SplineMeshComponent>(handle, [](SplineMeshComponent& mesh) noexcept {
+        CHECK(mesh.GetSpline().startRoll == 0.0);
+        CHECK(mesh.GetSpline().endPos.x == 300.0);
+    }));
+
+    // up은 단위 벡터로 만든다(경고 없음). 길이가 0이면 기본값이다.
+    REQUIRE(WriteDouble(scene, handle, "splineUpDir.y", 1.0));
+    REQUIRE(logs.Pump());
+    CHECK(repairs.warnings == 1u);
+    REQUIRE(scene.world->With<SplineMeshComponent>(handle, [](SplineMeshComponent& mesh) noexcept {
+        CHECK(NearVector(mesh.SplineUpDir(), Vec3d(0.0, sqrt(0.5), sqrt(0.5))));
+        return mesh.SetSplineUpDir(Vec3d::UnitZ());
+    }));
+    REQUIRE(WriteDouble(scene, handle, "splineUpDir.z", 0.0));
+    REQUIRE(logs.Pump());
+    CHECK(repairs.warnings == 2u);
+    REQUIRE(scene.world->With<SplineMeshComponent>(handle, [](SplineMeshComponent& mesh) noexcept {
+        CHECK(mesh.SplineUpDir() == Vec3d::UnitZ());
+    }));
+}
+
+// 저장하고 읽으면 모든 값이 돌아온다. 휜 형상은 저장하지 않는다.
+TEST(SplineMesh_SaveRoundTrip) {
+    SplineMeshWorld scene;
+    REQUIRE(scene.started);
+    World& world = *scene.world;
+    auto level = world.CreateLevel("Roads");
+    REQUIRE(level);
+    SpawnParams spawn;
+    spawn.level = level.Value();
+    auto actor = world.SpawnActor<StaticMeshActor>(spawn);
+    REQUIRE(actor);
+    auto added = world.AddComponent<SplineMeshComponent>(actor.Value());
+    REQUIRE(added);
+    SplineMeshParams params = ArchParams();
+    params.startScale = Vec2d(2.0, 0.5);
+    params.endRoll = 1.25;
+    params.endOffset = Vec2d(-3.0, 8.0);
+    params.polyteClusterBoundsScale = 1.5f;
+    REQUIRE(world.With<SplineMeshComponent>(added.Value(), [&](SplineMeshComponent& mesh) noexcept {
+        REQUIRE(ApplySlab(mesh, scene.allocator, true, false));
+        CHECK(mesh.SetSpline(params));
+        CHECK(mesh.SetSplineUpDir(Vec3d::UnitY()));
+        CHECK(mesh.SetSplineBoundaries(5.0f, 95.0f));
+        mesh.SetForwardAxis(SplineMeshAxis::Y);
+        mesh.SetSmoothInterpRollScale(true);
+        mesh.SetNeverNeedsCookedCollisionData(true);
+    }));
+    auto bytes = SaveObjectGraph(scene.allocator, world.Objects(), world.Access(), level.Value());
+    REQUIRE(bytes);
+
+    ObjectRegistry restored(scene.allocator, scene.types, {0x53504c4dull, 2});
+    const auto access = restored.OwnerAccess();
+    auto root =
+        LoadObjectGraph(scene.allocator, restored, scene.types, access, bytes.Value().View());
+    REQUIRE(root);
+    usize found = 0;
+    {
+        auto levelBorrow = restored.Resolve<Level>(access, root.Value().Handle());
+        REQUIRE(levelBorrow);
+        auto levelObject = levelBorrow.Value().Get();
+        REQUIRE(levelObject);
+        for (const ObjectHandle member : levelObject.Value()->Actors()) {
+            auto actorBorrow = restored.Resolve<Actor>(access, member);
+            REQUIRE(actorBorrow);
+            auto actorObject = actorBorrow.Value().Get();
+            REQUIRE(actorObject);
+            for (const ObjectHandle component : actorObject.Value()->Components()) {
+                auto meshBorrow = restored.Resolve<SplineMeshComponent>(access, component);
+                if (!meshBorrow) {
+                    continue;
+                }
+
+                ++found;
+                auto mesh = meshBorrow.Value().Get();
+                REQUIRE(mesh);
+                CHECK(mesh.Value()->GetSpline() == params);
+                CHECK(mesh.Value()->SplineUpDir() == Vec3d::UnitY());
+                CHECK(mesh.Value()->SplineBoundaryMin() == 5.0f &&
+                      mesh.Value()->SplineBoundaryMax() == 95.0f);
+                CHECK(mesh.Value()->ForwardAxis() == SplineMeshAxis::Y);
+                CHECK(mesh.Value()->SmoothsRollAndScale() &&
+                      mesh.Value()->NeverNeedsCookedCollisionData());
+                CHECK(mesh.Value()->GetStaticMesh().asset == SlabAsset);
+                CHECK(!mesh.Value()->HasLoadedMeshInfo());
+            }
+        }
+    }
+
+    CHECK(found == 1u);
+    root.Value().Reset();
+    CHECK(restored.Shutdown(access));
+}
+
+// 렌더 상태는 CM6b4가 붙인다. 그 전에는 곧은 메시로도 그리지 않는다.
+TEST(SplineMesh_HasNoRenderStateYet) {
+    using namespace rocks::test::render_scene_test_support;
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    ObjectHandle actor;
+    const ObjectHandle straight = rig.AddMesh(actor);
+    REQUIRE(!straight.IsNull());
+    auto bent = rig.world->AddComponent<SplineMeshComponent>(actor);
+    REQUIRE(bent);
+    REQUIRE(
+        rig.world->With<SplineMeshComponent>(bent.Value(), [&](SplineMeshComponent& mesh) noexcept {
+            return ApplySlab(mesh, rig.allocator, true, false);
+        }));
+    CHECK(rig.world->Tick(1.0 / 60.0));
+    const auto isRendered = [&](ObjectHandle handle) noexcept {
+        auto read =
+            rig.world->With<StaticMeshComponent>(handle, [](StaticMeshComponent& mesh) noexcept {
+                return mesh.HasSystemState(SystemStateKind::Render);
+            });
+        return read && read.Value();
+    };
+    CHECK(isRendered(straight));
+    CHECK(!isRendered(bent.Value()));
+}
+
+} // namespace spline_mesh_component_tests_file

@@ -624,6 +624,7 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
     }
 
     loadedMeshInfo_ = true;
+    OnMeshInfoChanged();
     // 메시 기본 충돌을 자기 값으로 들인다(UE UpdateCollisionFromStaticMesh — Rocks는 사본이
     // 들어올 때가 그 자리다). 아래 물리 재생성이 새 값으로 body를 만든다.
     if (useDefaultCollision_) {
@@ -657,9 +658,16 @@ BodyMaterial StaticMeshComponent::FallbackBodyMaterial() const noexcept {
 }
 
 Result<void> StaticMeshComponent::BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept {
-    const bool triangles =
-        static_cast<bool>(loadedMesh_.triangles) || static_cast<bool>(loadedMesh_.cookedTriangles);
-    if (!loadedMeshInfo_ || !triangles || HasOverrideBodyMaterial()) {
+    if (!loadedMeshInfo_ || HasOverrideBodyMaterial()) {
+        return Result<void>::Success();
+    }
+
+    const Result<StaticMeshCollisionShapes> shapes = CollisionShapes();
+    if (!shapes) {
+        return Result<void>::Failure(shapes.Error());
+    }
+
+    if (!shapes.Value().HasTriangles()) {
         return Result<void>::Success();
     }
 
@@ -685,7 +693,16 @@ void StaticMeshComponent::ClearLoadedMeshInfo() noexcept {
 
     loadedMeshInfo_ = false;
     loadedMesh_.Reset();
+    OnMeshInfoChanged();
     OnLoadedMeshChanged();
+}
+
+Result<StaticMeshCollisionShapes> StaticMeshComponent::CollisionShapes() const noexcept {
+    StaticMeshCollisionShapes shapes;
+    shapes.elements = loadedMesh_.collisionElements.View();
+    shapes.triangles = loadedMesh_.triangles;
+    shapes.cookedTriangles = loadedMesh_.cookedTriangles;
+    return Result<StaticMeshCollisionShapes>::Success(Move(shapes));
 }
 
 void StaticMeshComponent::OnLoadedMeshChanged() noexcept {
@@ -781,11 +798,16 @@ Result<void> StaticMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) cons
     // 동적 body에서 시뮬레이션하지 않으므로, 단순 형상은 Dynamic body에서만 쓰고 그때 메시는 단순
     // 역할이 없다(운동 규칙 — Physics가 body 운동으로 적용, weld면 루트 body, UE는 PIE 경고
     // SimComplexAsSimple — BodyInstance.cpp:2702).
+    const Result<StaticMeshCollisionShapes> read = CollisionShapes();
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    const StaticMeshCollisionShapes& shapes = read.Value();
     const CollisionComplexity complexity = ResolveCollisionComplexity(loadedMesh_.complexity);
-    const bool triangles =
-        static_cast<bool>(loadedMesh_.triangles) || static_cast<bool>(loadedMesh_.cookedTriangles);
+    const bool triangles = shapes.HasTriangles();
     const bool complexAsSimple = complexity == CollisionComplexity::ComplexAsSimple && triangles;
-    for (const BodyShapeElement& element : loadedMesh_.collisionElements) {
+    for (const BodyShapeElement& element : shapes.elements) {
         BodyShapeElement simple = element;
         simple.simpleQuery = true;
         simple.complexQuery = complexity == CollisionComplexity::SimpleAsComplex;
@@ -799,11 +821,10 @@ Result<void> StaticMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) cons
     if (triangles) {
         // 원천 삼각형이 없으면 쿠킹 형상만, 있으면 쿠킹 형상을 함께 붙인다(원천은 개발 구성의
         // 불일치 대체 — 7.1.30절 PH6e3b).
-        BodyShapeElement mesh =
-            loadedMesh_.triangles
-                ? BodyShapeElement::TriangleMesh(loadedMesh_.triangles)
-                : BodyShapeElement::CookedTriangleMesh(loadedMesh_.cookedTriangles);
-        mesh.cooked = loadedMesh_.cookedTriangles;
+        BodyShapeElement mesh = shapes.triangles
+                                    ? BodyShapeElement::TriangleMesh(shapes.triangles)
+                                    : BodyShapeElement::CookedTriangleMesh(shapes.cookedTriangles);
+        mesh.cooked = shapes.cookedTriangles;
         mesh.simpleQuery = complexAsSimple;
         mesh.complexQuery = true;
         mesh.doubleSided = loadedMesh_.doubleSidedGeometry;

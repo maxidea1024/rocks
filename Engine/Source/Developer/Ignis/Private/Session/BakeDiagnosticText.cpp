@@ -137,6 +137,9 @@ Text NotBakedYetText(uint64 detail) noexcept {
                    "Instanced meshes block and reflect light, but do not get lightmaps yet.");
     case bake_extract::TerrainTarget:
         return Loc("Ignis.Diagnostic.TerrainNotBaked", "Terrain is not included in baking yet.");
+    case bake_extract::SplineMeshTarget:
+        return Loc("Ignis.Diagnostic.SplineMeshNotBaked",
+                   "Spline meshes are not included in baking yet.");
     default:
         return Loc("Ignis.Diagnostic.TargetNotBaked",
                    "This kind of component is not included in baking yet.");

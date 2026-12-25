@@ -1,0 +1,225 @@
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Quaternion.h>
+#include <Core/Math/VectorUtility.h>
+#include <World/ComponentValueChecks.h>
+#include <WorldIntegration/Components/SplineMeshCurve.h>
+
+// 휘는 메시의 변형 계산이다(Docs/Design/EngineRuntime 46.3·46.5절 — UE
+// SplineMeshSceneProxyDesc.cpp).
+namespace rocks {
+
+namespace {
+
+// 경계 값 둘과 메시 두께를 같다고 보는 차이다(UE IsNearlyEqual·UE_SMALL_NUMBER, cm).
+constexpr double SplineMeshNearlyEqual = 1.0e-8;
+
+double SplineAxisValue(const Vec3d& value, SplineMeshAxis axis) noexcept {
+    return axis == SplineMeshAxis::X ? value.x : (axis == SplineMeshAxis::Y ? value.y : value.z);
+}
+
+Vec3d WithoutSplineAxis(Vec3d value, SplineMeshAxis axis) noexcept {
+    if (axis == SplineMeshAxis::X) {
+        value.x = 0.0;
+    } else if (axis == SplineMeshAxis::Y) {
+        value.y = 0.0;
+    } else {
+        value.z = 0.0;
+    }
+
+    return value;
+}
+
+// 곡선의 미분 a·A² + b·A + c의 계수다(UE SplineEvalTangent).
+struct SplineTangentTerms {
+    explicit SplineTangentTerms(const SplineMeshParams& params) noexcept
+        : a((params.startPos - params.endPos) * 6.0 +
+            (params.startTangent + params.endTangent) * 3.0),
+          b((params.endPos - params.startPos) * 6.0 - params.startTangent * 4.0 -
+            params.endTangent * 2.0),
+          c(params.startTangent) {
+    }
+
+    Vec3d At(double ratio) const noexcept {
+        return (a * ratio + b) * ratio + c;
+    }
+
+    Vec3d a;
+    Vec3d b;
+    Vec3d c;
+};
+
+Vec3d SplinePositionAt(const SplineMeshParams& params, double ratio) noexcept {
+    const double square = ratio * ratio;
+    const double cube = square * ratio;
+    return params.startPos * (2.0 * cube - 3.0 * square + 1.0) +
+           params.startTangent * (cube - 2.0 * square + ratio) +
+           params.endTangent * (cube - square) + params.endPos * (3.0 * square - 2.0 * cube);
+}
+
+// 단면 상자(진행 축을 뺀 메시 상자)를 단면에 놓고 감싼 상자를 합친다.
+struct SplineBoundsBox {
+    void Add(const SplineMeshSlice& slice, const Vec3d& center, const Vec3d& extent) noexcept {
+        const Vec3d placed = slice.TransformPoint(center);
+        const Vec3d reach = slice.TransformVector(Vec3d(extent.x, 0.0, 0.0)).GetAbs() +
+                            slice.TransformVector(Vec3d(0.0, extent.y, 0.0)).GetAbs() +
+                            slice.TransformVector(Vec3d(0.0, 0.0, extent.z)).GetAbs();
+        low = isEmpty ? placed - reach : ComponentMin(low, placed - reach);
+        high = isEmpty ? placed + reach : ComponentMax(high, placed + reach);
+        isEmpty = false;
+    }
+
+    Vec3d low;
+    Vec3d high;
+    bool isEmpty = true;
+};
+
+} // namespace
+
+Transform SplineMeshSlice::ToTransform() const noexcept {
+    // 축은 단위 벡터이거나 0 벡터다.
+    const Vec3d units[3] = {Vec3d::UnitX(), Vec3d::UnitY(), Vec3d::UnitZ()};
+    usize present = 0;
+    // 셋 다 0이면(길이 0 접선) 돌리지 않는다. 하나만 남으면(진행 축) 그 축만 맞춘다.
+    Quatd rotation = Quatd::Identity();
+    for (usize index = 0; index < 3; ++index) {
+        if (axes[index] != Vec3d::Zero()) {
+            ++present;
+            rotation = math::FindBetweenNormals(units[index], axes[index]);
+        }
+    }
+
+    if (present == 3) {
+        const Mat4d matrix =
+            Mat4d::FromRows(Vec4d(axes[0].x, axes[0].y, axes[0].z, 0.0),
+                            Vec4d(axes[1].x, axes[1].y, axes[1].z, 0.0),
+                            Vec4d(axes[2].x, axes[2].y, axes[2].z, 0.0), Vec4d(0.0, 0.0, 0.0, 1.0));
+        const Result<Quatd> found = Quatd::TryFromRotationMatrix(matrix);
+        rotation = found ? found.Value() : Quatd::Identity();
+    }
+
+    return Transform(rotation, origin, scale);
+}
+
+SplineMeshCurve::SplineMeshCurve(const SplineMeshParams& params, const Vec3d& upDir,
+                                 SplineMeshAxis axis, bool smooth, double boundaryMin,
+                                 double boundaryMax, const ComponentBounds& meshBounds) noexcept
+    : params_(params), upDir_(upDir), meshBounds_(meshBounds), axis_(axis), smooth_(smooth) {
+    const double center = SplineAxisValue(meshBounds.origin, axis);
+    const double extent = SplineAxisValue(meshBounds.boxExtent, axis);
+    low_ = center - extent;
+    range_ = 2.0 * extent;
+    if (math::Abs(boundaryMax - boundaryMin) <= SplineMeshNearlyEqual) {
+        return;
+    }
+
+    // 경계 값이 있으면 상자의 양 끝이 0과 1 밖이나 안쪽에 놓인다. max가 min보다 작으면 순서가
+    // 뒤집히므로 작은 쪽을 앞에 둔다.
+    low_ = boundaryMin;
+    range_ = boundaryMax - boundaryMin;
+    const double first = RatioAlong(center - extent);
+    const double second = RatioAlong(center + extent);
+    minRatio_ = math::Clamp(math::Min(first, second), -MaxExtrapolation, MaxExtrapolation);
+    maxRatio_ = math::Clamp(math::Max(first, second), -MaxExtrapolation, MaxExtrapolation);
+}
+
+double SplineMeshCurve::RatioAlong(double distance) const noexcept {
+    return math::Abs(range_) <= SplineMeshNearlyEqual ? 0.0 : (distance - low_) / range_;
+}
+
+SplineMeshSlice SplineMeshCurve::SliceAtRatio(double ratio) const noexcept {
+    const SplineTangentTerms terms(params_);
+    const double inside = math::Clamp(ratio, minRatio_, maxRatio_);
+    const Vec3d tangent = terms.At(inside);
+    const Vec3d position = SplinePositionAt(params_, inside) + tangent * (ratio - inside);
+    const Vec3d forward = component_checks::SafeNormal(tangent);
+    const Vec3d baseRight = component_checks::SafeNormal(Cross(upDir_, forward));
+    const Vec3d baseUp = component_checks::SafeNormal(Cross(forward, baseRight));
+
+    // roll·배율·offset은 0과 1 밖에서도 직선으로 잇는다(smoothstep은 스스로 자른다 — UE와 같다).
+    const double unit = math::Clamp(ratio, 0.0, 1.0);
+    const double blend = smooth_ ? unit * unit * (3.0 - 2.0 * unit) : ratio;
+    const Vec2d offset = params_.startOffset + (params_.endOffset - params_.startOffset) * blend;
+    const Vec2d scale = params_.startScale + (params_.endScale - params_.startScale) * blend;
+    const double roll = params_.startRoll + (params_.endRoll - params_.startRoll) * blend;
+    const double sine = math::Sin(roll);
+    const double cosine = math::Cos(roll);
+    const Vec3d right = baseRight * cosine - baseUp * sine;
+    const Vec3d up = baseUp * cosine + baseRight * sine;
+
+    // 진행 축이 메시의 어느 축인가에 따라 순환 배치한다: X는 (앞, 오른쪽, 위), Y는 (위, 앞,
+    // 오른쪽), Z는 (오른쪽, 위, 앞).
+    SplineMeshSlice slice;
+    slice.origin = position + baseRight * offset.x + baseUp * offset.y;
+    if (axis_ == SplineMeshAxis::X) {
+        slice.axes[0] = forward;
+        slice.axes[1] = right;
+        slice.axes[2] = up;
+        slice.scale = Vec3d(1.0, scale.x, scale.y);
+    } else if (axis_ == SplineMeshAxis::Y) {
+        slice.axes[0] = up;
+        slice.axes[1] = forward;
+        slice.axes[2] = right;
+        slice.scale = Vec3d(scale.y, 1.0, scale.x);
+    } else {
+        slice.axes[0] = right;
+        slice.axes[1] = up;
+        slice.axes[2] = forward;
+        slice.scale = Vec3d(scale.x, scale.y, 1.0);
+    }
+
+    return slice;
+}
+
+Vec3d SplineMeshCurve::DeformPoint(const Vec3d& point) const noexcept {
+    return SliceAt(SplineAxisValue(point, axis_)).TransformPoint(WithoutSplineAxis(point, axis_));
+}
+
+ComponentBounds SplineMeshCurve::DeformBounds() const noexcept {
+    const Vec3d center = WithoutSplineAxis(meshBounds_.origin, axis_);
+    const Vec3d extent = WithoutSplineAxis(meshBounds_.boxExtent, axis_);
+    SplineBoundsBox box;
+    box.Add(SliceAtRatio(minRatio_), center, extent);
+    box.Add(SliceAtRatio(maxRatio_), center, extent);
+    const auto addInside = [&](double ratio) noexcept {
+        if (ratio > minRatio_ && ratio < maxRatio_) {
+            box.Add(SliceAtRatio(ratio), center, extent);
+        }
+    };
+    const SplineTangentTerms terms(params_);
+    for (usize index = 0; index < 3; ++index) {
+        const double a = terms.a[index];
+        const double b = terms.b[index];
+        const double c = terms.c[index];
+        const double discriminant = b * b - 4.0 * a * c;
+        if (discriminant < 0.0) {
+            continue;
+        }
+
+        // 두 근을 q / a와 c / q로 구한다. a가 0에 가까워도 c / q가 1차식의 근으로 이어진다(ERD211 —
+        // UE는 a가 0이면 건너뛰어 접선이 대칭인 활의 꼭대기를 놓친다).
+        const double root = math::Sqrt(discriminant);
+        const double q = -0.5 * (b + (b < 0.0 ? -root : root));
+        if (a != 0.0) {
+            addInside(q / a);
+        }
+
+        if (q != 0.0) {
+            addInside(c / q);
+        }
+    }
+
+    ComponentBounds bounds;
+    bounds.origin = (box.low + box.high) * 0.5;
+    bounds.boxExtent = (box.high - box.low) * 0.5;
+    bounds.sphereRadius = bounds.boxExtent.Length();
+    return bounds;
+}
+
+bool SplineMeshCurve::FlipsWinding() const noexcept {
+    const Vec2d& start = params_.startScale;
+    const Vec2d& end = params_.endScale;
+    return start.x * end.x > 0.0 && start.y * end.y > 0.0 && start.x * start.y < 0.0;
+}
+
+} // namespace rocks

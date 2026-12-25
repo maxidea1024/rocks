@@ -5,6 +5,7 @@
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <WorldIntegration/Components/MeshComponent.h>
+#include <WorldIntegration/Components/StaticMeshCollisionShapes.h>
 #include <WorldIntegration/Components/StaticMeshLoadInfo.h>
 
 namespace rocks {
@@ -110,6 +111,13 @@ public:
     // 로드 사본이다(없으면 기본값 — HasLoadedMeshInfo로 확인한다).
     const StaticMeshLoadInfo& LoadedMeshInfo() const noexcept {
         return loadedMesh_;
+    }
+
+    // 이 컴포넌트를 천 환경 충돌로 쓸 때의 형상이다(Docs/Design/ClothSimulation 13.4.7절). 메시가
+    // 읽히지 않았으면 null이다. 메시를 휘는 파생 클래스는 휜 형상을 준다. 컴포넌트가 바뀌기 전까지
+    // 유효하다.
+    virtual const ClothEnvironmentGeometry* ClothEnvironment() const noexcept {
+        return loadedMesh_.clothEnvironment.Get();
     }
 
     // 로드 정보가 있으면 메시 슬롯 수, 없으면 0이다(UE GetNumMaterials — 메시가 없으면 0).
@@ -389,6 +397,19 @@ protected:
     // ComplexAsSimple은 운동 규칙: Dynamic body에서는 단순 형상이 시뮬레이션한다). 오류: 할당 실패.
     Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept override;
 
+    // 충돌 형상 소스다(EngineRuntime 46.5절). 기본은 로드 사본의 값이고, 사본이 없으면 빈다. 오류:
+    // 파생이 형상을 만들다 할당에 실패함.
+    virtual Result<StaticMeshCollisionShapes> CollisionShapes() const noexcept;
+
+    // 로드 사본이 들어오거나 지워졌을 때, bounds와 시스템 상태를 다시 맞추기 전에 불린다. 메시에서
+    // 만든 값을 쥔 파생 클래스가 그 값을 버린다.
+    virtual void OnMeshInfoChanged() noexcept {
+    }
+
+    // 메시 모양이 바뀐 뒤 bounds·렌더·물리·내비게이션을 다시 맞춘다(33.4절). 사본 교체가 부르고,
+    // 모양을 바꾸는 파생 클래스도 부른다.
+    void OnLoadedMeshChanged() noexcept;
+
     // profile을 바꾸면 메시 기본 충돌을 끈다(UE SetCollisionProfileName — :2621).
     void OnCollisionProfileNameSet() noexcept override {
         useDefaultCollision_ = false;
@@ -499,8 +520,6 @@ private:
     // 요청). SetStaticMesh가 부르고, `staticMesh` 필드 Apply라 리플렉션 쓰기(setter
     // AssignStaticMesh — 편집·경로 쓰기)와 undo·취소 되쓰기도 부른다(33.3절 1 ERD168).
     void RestartMeshLoad() noexcept;
-    // 사본이 바뀐 뒤 시스템 상태를 갱신한다(렌더 갱신·물리 다시 만들기 — 33.4절).
-    void OnLoadedMeshChanged() noexcept;
     // 시스템 상태 하나를 지금 다시 만든다(실패는 Warning — 조용히 넘기지 않는다).
     void RecreateLoadedMeshState(SystemStateKind kind) noexcept;
 

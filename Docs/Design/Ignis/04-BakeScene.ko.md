@@ -119,7 +119,7 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN007` Stationary 채널 넘침 | Warning | 9.3절 |
 | `IGN008` | — | 쓰지 않는다(개정 81에서 없앰). 번호는 비워 둔다 |
 | `IGN009` LOD 사이 라이트맵 UV 불일치 | Warning | LOD가 라이트맵을 공유하는데(4.1절) UV가 맞지 않음 |
-| `IGN010` 아직 굽지 않는 대상 | Info | Terrain·인스턴스 메시·Polyte(IG10 전) |
+| `IGN010` 아직 굽지 않는 대상 | Info | Terrain·인스턴스 메시·Polyte(IG10 전), 휘는 메시([EngineRuntime 46.7절](../EngineRuntime/46-SplineMesh.ko.md) CM6b3 전) |
 | `IGN011` 광원 함수 무시 | Warning | 7.4.1절 |
 | `IGN012` 장면이 GPU 예산 초과 | Info(`Auto`)·Error(`Gpu`) | 8.4절 |
 | `IGN013` 무효 texel 많음 | Warning | 덮인 texel의 3/4 넘게 벽 안(10.1절) |

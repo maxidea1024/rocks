@@ -899,6 +899,132 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SplineMeshComponent::forwardAxis_",
+      "id": "2d7c71ae845541f09f223a33d5b08915",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshComponent::neverNeedsCookedCollisionData_",
+      "id": "b5981d9fee17445585fc902ebcf58e7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshComponent::smoothInterpRollScale_",
+      "id": "e75c7f25a85746578d32f9f26e03c897",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshComponent::splineBoundaryMax_",
+      "id": "cdd9b5b69a0c46ba956b02acfc939adc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshComponent::splineBoundaryMin_",
+      "id": "6eeebd6bb34a4598aaad4d076e0823ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshComponent::splineParams_",
+      "id": "471df40eb2ae40668cfd3322c565f456",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshComponent::splineUpDir_",
+      "id": "1a73ed9588a241e1b87b8871621e340c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshParams::endOffset",
+      "id": "1b254ba85915435395974f7680626941",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshParams::endPos",
+      "id": "f03f5ba92e6943f9aa1dcf60d0504c3a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshParams::endRoll",
+      "id": "e05f0ee9cbc84d4fb6e3ebb6acc64413",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshParams::endScale",
+      "id": "5ce2c45119de4eff867e992316715ec1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshParams::endTangent",
+      "id": "dc5d1263a2234c99a4e62ffb6c6eae57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshParams::polyteClusterBoundsScale",
+      "id": "76775d3b460d47d9b4af9ec4dfea7b72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshParams::startOffset",
+      "id": "1f6d44af6fc34f2b97e4bdf59f8871db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshParams::startPos",
+      "id": "b0b58b1fe07541c1893736ea44d4b6b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshParams::startRoll",
+      "id": "36fcd61b047c42378316720206f1ab53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshParams::startScale",
+      "id": "e870af78a88049c1a568cca86f59be37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SplineMeshParams::startTangent",
+      "id": "a7a368ff3ac746d194cb0e62fb997b35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMeshComponent::castDistanceFieldIndirectShadow_",
       "id": "550e42255c0b488f82a0f5c94baf6ec1",
       "aliases": [],
@@ -1447,6 +1573,27 @@
       "kind": "type",
       "name": "rocks::SkinnedMeshComponent",
       "id": "2c340aa4ad3946658b9880c2048ecf80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SplineMeshAxis",
+      "id": "26a6946f618a47ca9a2bc16a8fea1cc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SplineMeshComponent",
+      "id": "27258cc54152496d8dc703371dde60d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SplineMeshParams",
+      "id": "96e69eda0bad4767abe7fef2609d36cb",
       "aliases": [],
       "retired": false
     },

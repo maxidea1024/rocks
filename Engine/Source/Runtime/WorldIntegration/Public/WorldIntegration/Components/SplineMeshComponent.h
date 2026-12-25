@@ -1,0 +1,225 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <Meta/Annotations.h>
+#include <WorldIntegration/Components/SplineMeshAxis.h>
+#include <WorldIntegration/Components/SplineMeshCurve.h>
+#include <WorldIntegration/Components/SplineMeshParams.h>
+#include <WorldIntegration/Components/SplineMeshUpdate.h>
+#include <WorldIntegration/Components/StaticMeshComponent.h>
+
+namespace rocks {
+
+// 정적 메시 하나를 곡선 한 구간을 따라 휘어 놓는 컴포넌트다(UE USplineMeshComponent —
+// Docs/Design/EngineRuntime 46장). 양 끝의 위치·접선·배율·roll·offset이 모양을 정한다. 긴 길은
+// 구간마다 하나씩 놓는다. 충돌, bounds, 내비게이션과 천 환경이 모두 휜 모양을 쓴다.
+//
+// 규약:
+// - setter는 잘못된 값(비유한 등)이면 InvalidArgument이고 바꾸지 않는다. 같은 값이면 아무것도 하지
+//   않는다.
+// - 마지막 인자가 Later면 값만 바뀌고 UpdateMesh()가 한 번에 반영한다. 여러 값을 바꿀 때는
+//   SetSpline 하나가 더 간단하다.
+// - 기본 mobility는 Static이고 기본 충돌은 NoCollision이다. 도로처럼 밟는 메시는 충돌 profile을
+//   고른다.
+//
+// 사용 예:
+//   auto made = world.AddComponent<SplineMeshComponent>(actor);
+//   (void)world.With<SplineMeshComponent>(made.Value(), [&](SplineMeshComponent& road) noexcept {
+//       SplineMeshParams params;
+//       params.endPos = Vec3d(1000.0, 300.0, 0.0);
+//       params.startTangent = params.endTangent = Vec3d(1000.0, 0.0, 0.0);
+//       (void)road.SetSpline(params);
+//       return road.SetStaticMesh(roadMesh);
+//   });
+//
+// 스레드: World의 게임 스레드 전용이다.
+ROCKS_CLASS(DisplayName = "Spline Mesh", Category = "Rendering")
+class ROCKS_WORLDINTEGRATION_API SplineMeshComponent : public StaticMeshComponent {
+    ROCKS_GENERATED_BODY()
+
+public:
+    // 클래스 기본 충돌 profile이다(UE 생성자 NoCollision_ProfileName).
+    static constexpr const char* SplineMeshCollisionProfileName = "NoCollision";
+
+    explicit SplineMeshComponent(Allocator& allocator) noexcept;
+
+    StringView DefaultCollisionProfileName() const noexcept override {
+        return StringView(SplineMeshCollisionProfileName);
+    }
+
+    // --- 곡선 ---
+
+    const SplineMeshParams& GetSpline() const noexcept {
+        return splineParams_;
+    }
+
+    // 양 끝 값을 모두 바꾼다. 오류: 비유한 값, 1보다 작은
+    // polyteClusterBoundsScale(InvalidArgument).
+    Result<void> SetSpline(const SplineMeshParams& params,
+                           SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
+
+    // 아래는 값 하나씩 바꾸는 같은 함수다(UE setter와 같은 이름). 위치·접선은 컴포넌트 local cm,
+    // roll은 radian이다. 오류는 SetSpline과 같다.
+    Result<void> SetStartPosition(const Vec3d& position,
+                                  SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
+    Result<void> SetStartTangent(const Vec3d& tangent,
+                                 SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
+    Result<void> SetEndPosition(const Vec3d& position,
+                                SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
+    Result<void> SetEndTangent(const Vec3d& tangent,
+                               SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
+    Result<void> SetStartAndEnd(const Vec3d& startPosition, const Vec3d& startTangent,
+                                const Vec3d& endPosition, const Vec3d& endTangent,
+                                SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
+    Result<void> SetStartScale(const Vec2d& scale,
+                               SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
+    Result<void> SetEndScale(const Vec2d& scale,
+                             SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
+    Result<void> SetStartRoll(double radians,
+                              SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
+    Result<void> SetEndRoll(double radians,
+                            SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
+    Result<void> SetStartOffset(const Vec2d& offset,
+                                SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
+    Result<void> SetEndOffset(const Vec2d& offset,
+                              SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
+
+    const Vec3d& SplineUpDir() const noexcept {
+        return splineUpDir_;
+    }
+
+    // 단면의 위쪽을 정하는 local 방향이다. 단위 벡터로 만들어 둔다. 곡선의 진행 방향과 나란하면
+    // 단면이 한 점으로 줄므로, 수직으로 서는 구간은 다른 방향을 준다. 오류: 비유한 값, 길이
+    // 0(InvalidArgument).
+    Result<void> SetSplineUpDir(const Vec3d& upDir,
+                                SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
+
+    SplineMeshAxis ForwardAxis() const noexcept {
+        return forwardAxis_;
+    }
+
+    void SetForwardAxis(SplineMeshAxis axis,
+                        SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
+
+    float SplineBoundaryMin() const noexcept {
+        return splineBoundaryMin_;
+    }
+
+    float SplineBoundaryMax() const noexcept {
+        return splineBoundaryMax_;
+    }
+
+    // 곡선의 시작과 끝에 놓을 메시 진행 축 값이다(cm). 둘이 같으면 메시 bounds의 양 끝을 쓴다. 메시
+    // 끝의 장식이 이웃 구간과 겹치게 할 때 안쪽 값을 준다. 오류: 비유한 값(InvalidArgument).
+    Result<void> SetSplineBoundaries(float minimum, float maximum,
+                                     SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
+
+    bool SmoothsRollAndScale() const noexcept {
+        return smoothInterpRollScale_;
+    }
+
+    // roll·배율·offset을 직선 대신 smoothstep으로 잇는다. 이웃 구간과 만나는 자리가 꺾이지 않는다.
+    void SetSmoothInterpRollScale(bool smooth,
+                                  SplineMeshUpdate update = SplineMeshUpdate::Now) noexcept;
+
+    bool NeverNeedsCookedCollisionData() const noexcept {
+        return neverNeedsCookedCollisionData_;
+    }
+
+    // 쿠킹이 휜 충돌 형상을 굽지 않게 한다(46.6절). 게임이 이 메시에 부딪히지 않으면 켠다.
+    void SetNeverNeedsCookedCollisionData(bool never) noexcept {
+        neverNeedsCookedCollisionData_ = never;
+    }
+
+    // Later로 바꾼 값을 반영한다. 남은 변경이 없으면 아무것도 하지 않는다.
+    void UpdateMesh() noexcept;
+
+    // 지금 값의 변형 계산이다. 메시가 아직 읽히지 않았으면 메시 상자가 0이라 모든 점이 시작 단면에
+    // 놓인다.
+    SplineMeshCurve Curve() const noexcept;
+
+    const ClothEnvironmentGeometry* ClothEnvironment() const noexcept override;
+
+protected:
+    // 휜 메시의 상자 × boundsScale이다(46.5절).
+    bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+
+    // 렌더 상태는 CM6b4가 붙인다. 그 전에는 만들지 않는다(곧은 메시를 그리지 않게 — 46.8절).
+    bool WantsSystemState(SystemStateKind kind) const noexcept override;
+
+    // 휜 충돌 형상이다. 처음 물을 때 만들어 곡선이나 메시가 바뀔 때까지 쥔다(충돌도 내비게이션도
+    // 없는 메시는 만들지 않는다).
+    Result<StaticMeshCollisionShapes> CollisionShapes() const noexcept override;
+
+    void OnMeshInfoChanged() noexcept override;
+
+    Result<void> OnRegister() noexcept override;
+
+private:
+    // 값을 바꾼 setter의 끝이다.
+    void NoteChange(SplineMeshUpdate update) noexcept;
+    // 곡선 필드 직접 쓰기의 Apply다(인스펙터·prefab override·undo — 46.4절).
+    void OnSplineAssigned() noexcept;
+    // 잘못된 저장·경로 값을 기본값으로 바꾸고 up 방향을 단위 벡터로 만든다. 바꾼 필드마다
+    // Warning이다.
+    void RepairFields() noexcept;
+    // 휜 형상이 낡았으면 다시 만든다. 오류: 할당 실패(형상을 비운다 — 다음 물음이 다시 만든다).
+    Result<void> EnsureShapes() const noexcept;
+    void ClearShapes() const noexcept;
+
+    ROCKS_PROPERTY(ReadOnly, Name = "splineParams", Edit, Category = "Spline Mesh",
+                   Apply = "OnSplineAssigned", FlattenStruct)
+    SplineMeshParams splineParams_;
+    ROCKS_SETTER(AssignSplineParams, splineParams_)
+    ROCKS_PROPERTY(ReadOnly, Name = "splineUpDir", Edit, Advanced, Category = "Spline Mesh",
+                   Apply = "OnSplineAssigned",
+                   Help =
+                       "Direction that tells which way is up for the cross section. Must not run "
+                       "along the spline.")
+    Vec3d splineUpDir_ = Vec3d(0.0, 0.0, 1.0);
+    ROCKS_SETTER(AssignSplineUpDir, splineUpDir_)
+    ROCKS_PROPERTY(ReadOnly, Name = "splineBoundaryMin", Edit, Advanced, Category = "Spline Mesh",
+                   Units = "Centimeters", Apply = "OnSplineAssigned",
+                   Help =
+                       "Position along the forward axis of the mesh that is placed at the start "
+                       "of the spline. When both boundaries are equal, the mesh bounds are used.")
+    float splineBoundaryMin_ = 0.0f;
+    ROCKS_SETTER(AssignSplineBoundaryMin, splineBoundaryMin_)
+    ROCKS_PROPERTY(ReadOnly, Name = "splineBoundaryMax", Edit, Advanced, Category = "Spline Mesh",
+                   Units = "Centimeters", Apply = "OnSplineAssigned",
+                   Help =
+                       "Position along the forward axis of the mesh that is placed at the end of "
+                       "the spline. When both boundaries are equal, the mesh bounds are used.")
+    float splineBoundaryMax_ = 0.0f;
+    ROCKS_SETTER(AssignSplineBoundaryMax, splineBoundaryMax_)
+    ROCKS_PROPERTY(ReadOnly, Name = "forwardAxis", Edit, Category = "Spline Mesh",
+                   Apply = "OnSplineAssigned", Help = "Axis of the mesh that follows the spline.")
+    SplineMeshAxis forwardAxis_ = SplineMeshAxis::X;
+    ROCKS_SETTER(AssignForwardAxis, forwardAxis_)
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "smoothInterpRollScale", Edit, Advanced, Category = "Spline Mesh",
+        Apply = "OnSplineAssigned", DisplayName = "Smooth Roll And Scale",
+        Help = "Ease roll, scale and offset in and out instead of blending them linearly.")
+    bool smoothInterpRollScale_ = false;
+    ROCKS_SETTER(AssignSmoothInterpRollScale, smoothInterpRollScale_)
+    ROCKS_PROPERTY(ReadOnly, Name = "neverNeedsCookedCollisionData", Edit, Advanced,
+                   Category = "Collision",
+                   Help = "Do not cook collision for the bent mesh. Turn on when nothing collides "
+                          "with it.")
+    bool neverNeedsCookedCollisionData_ = false;
+
+    // Later로 바꾼 값이 남았는지다.
+    ROCKS_NATIVE() bool isUpdatePending_ = false;
+    // 휜 형상 캐시다(저장하지 않는다). const 질의가 처음 물을 때 채운다.
+    ROCKS_NATIVE() mutable bool hasShapes_ = false;
+    ROCKS_NATIVE() mutable bool hasReportedMissingShapes_ = false;
+    ROCKS_NATIVE() mutable Array<BodyShapeElement> bentElements_;
+    ROCKS_NATIVE() mutable SharedPtr<TriangleMeshData> bentTriangles_;
+    ROCKS_NATIVE() mutable SharedPtr<ClothEnvironmentGeometry> bentCloth_;
+};
+
+} // namespace rocks

@@ -1,0 +1,397 @@
+#include <WorldIntegration/Components/SplineMeshComponent.generated.h>
+#include <WorldIntegration/Components/SplineMeshComponent.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <World/ComponentValueChecks.h>
+#include <World/World.h>
+
+#include "../Physics/SimpleCollisionElements.h"
+#include "SplineMeshCollision.h"
+
+// 휘는 메시 컴포넌트다(Docs/Design/EngineRuntime 46장 — UE SplineMeshComponent.cpp).
+namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogSplineMesh{"WorldIntegration.SplineMesh"};
+constexpr char DiagSplineMeshValue[] = "SplineMeshValue";
+constexpr char DiagSplineMeshCollisionNotCooked[] = "SplineMeshCollisionNotCooked";
+constexpr float MinPolyteClusterBoundsScale = 1.0f;
+// 저장한 up 방향을 단위 벡터로 보는 허용치다. 그 안이면 고치지 않아 값이 되풀이해 바뀌지 않는다.
+constexpr double SplineUpUnitTolerance = 1.0e-6;
+
+bool FiniteVector2(const Vec2d& value) noexcept {
+    return math::IsFinite(value.x) && math::IsFinite(value.y);
+}
+
+// 잘못된 필드마다 report(이름)를 부르고, 그 필드만 기본값으로 바꾼 값을 돌려준다.
+template <class Report>
+SplineMeshParams RepairedSplineParams(const SplineMeshParams& params,
+                                      const Report& report) noexcept {
+    const SplineMeshParams defaults;
+    SplineMeshParams repaired = params;
+    const auto check = [&](bool valid, const char* name, auto& field, const auto& fallback) {
+        if (!valid) {
+            field = fallback;
+            report(name);
+        }
+    };
+    using component_checks::FiniteVector;
+    check(FiniteVector(params.startPos), "startPos", repaired.startPos, defaults.startPos);
+    check(FiniteVector(params.startTangent), "startTangent", repaired.startTangent,
+          defaults.startTangent);
+    check(FiniteVector2(params.startScale), "startScale", repaired.startScale, defaults.startScale);
+    check(math::IsFinite(params.startRoll), "startRoll", repaired.startRoll, defaults.startRoll);
+    check(FiniteVector2(params.startOffset), "startOffset", repaired.startOffset,
+          defaults.startOffset);
+    check(FiniteVector(params.endPos), "endPos", repaired.endPos, defaults.endPos);
+    check(FiniteVector(params.endTangent), "endTangent", repaired.endTangent, defaults.endTangent);
+    check(FiniteVector2(params.endScale), "endScale", repaired.endScale, defaults.endScale);
+    check(math::IsFinite(params.endRoll), "endRoll", repaired.endRoll, defaults.endRoll);
+    check(FiniteVector2(params.endOffset), "endOffset", repaired.endOffset, defaults.endOffset);
+    check(component_checks::AtLeast(params.polyteClusterBoundsScale, MinPolyteClusterBoundsScale),
+          "polyteClusterBoundsScale", repaired.polyteClusterBoundsScale,
+          defaults.polyteClusterBoundsScale);
+    return repaired;
+}
+
+} // namespace
+
+SplineMeshComponent::SplineMeshComponent(Allocator& allocator) noexcept
+    : StaticMeshComponent(allocator), bentElements_(allocator) {
+    // UE 생성자(SplineMeshComponent.cpp:214): Static이다.
+    SetMobility(ComponentMobility::Static);
+}
+
+// --- 곡선 ---
+
+Result<void> SplineMeshComponent::SetSpline(const SplineMeshParams& params,
+                                            SplineMeshUpdate update) noexcept {
+    bool valid = true;
+    (void)RepairedSplineParams(params, [&](const char*) noexcept { valid = false; });
+    if (!valid) {
+        return component_checks::Invalid();
+    }
+
+    if (!(splineParams_ == params)) {
+        splineParams_ = params;
+        isUpdatePending_ = true;
+    }
+
+    NoteChange(update);
+    return Result<void>::Success();
+}
+
+Result<void> SplineMeshComponent::SetStartPosition(const Vec3d& position,
+                                                   SplineMeshUpdate update) noexcept {
+    SplineMeshParams params = splineParams_;
+    params.startPos = position;
+    return SetSpline(params, update);
+}
+
+Result<void> SplineMeshComponent::SetStartTangent(const Vec3d& tangent,
+                                                  SplineMeshUpdate update) noexcept {
+    SplineMeshParams params = splineParams_;
+    params.startTangent = tangent;
+    return SetSpline(params, update);
+}
+
+Result<void> SplineMeshComponent::SetEndPosition(const Vec3d& position,
+                                                 SplineMeshUpdate update) noexcept {
+    SplineMeshParams params = splineParams_;
+    params.endPos = position;
+    return SetSpline(params, update);
+}
+
+Result<void> SplineMeshComponent::SetEndTangent(const Vec3d& tangent,
+                                                SplineMeshUpdate update) noexcept {
+    SplineMeshParams params = splineParams_;
+    params.endTangent = tangent;
+    return SetSpline(params, update);
+}
+
+Result<void> SplineMeshComponent::SetStartAndEnd(const Vec3d& startPosition,
+                                                 const Vec3d& startTangent,
+                                                 const Vec3d& endPosition, const Vec3d& endTangent,
+                                                 SplineMeshUpdate update) noexcept {
+    SplineMeshParams params = splineParams_;
+    params.startPos = startPosition;
+    params.startTangent = startTangent;
+    params.endPos = endPosition;
+    params.endTangent = endTangent;
+    return SetSpline(params, update);
+}
+
+Result<void> SplineMeshComponent::SetStartScale(const Vec2d& scale,
+                                                SplineMeshUpdate update) noexcept {
+    SplineMeshParams params = splineParams_;
+    params.startScale = scale;
+    return SetSpline(params, update);
+}
+
+Result<void> SplineMeshComponent::SetEndScale(const Vec2d& scale,
+                                              SplineMeshUpdate update) noexcept {
+    SplineMeshParams params = splineParams_;
+    params.endScale = scale;
+    return SetSpline(params, update);
+}
+
+Result<void> SplineMeshComponent::SetStartRoll(double radians, SplineMeshUpdate update) noexcept {
+    SplineMeshParams params = splineParams_;
+    params.startRoll = radians;
+    return SetSpline(params, update);
+}
+
+Result<void> SplineMeshComponent::SetEndRoll(double radians, SplineMeshUpdate update) noexcept {
+    SplineMeshParams params = splineParams_;
+    params.endRoll = radians;
+    return SetSpline(params, update);
+}
+
+Result<void> SplineMeshComponent::SetStartOffset(const Vec2d& offset,
+                                                 SplineMeshUpdate update) noexcept {
+    SplineMeshParams params = splineParams_;
+    params.startOffset = offset;
+    return SetSpline(params, update);
+}
+
+Result<void> SplineMeshComponent::SetEndOffset(const Vec2d& offset,
+                                               SplineMeshUpdate update) noexcept {
+    SplineMeshParams params = splineParams_;
+    params.endOffset = offset;
+    return SetSpline(params, update);
+}
+
+Result<void> SplineMeshComponent::SetSplineUpDir(const Vec3d& upDir,
+                                                 SplineMeshUpdate update) noexcept {
+    const Vec3d unit = component_checks::SafeNormal(upDir);
+    if (!component_checks::FiniteVector(upDir) || unit == Vec3d::Zero()) {
+        return component_checks::Invalid();
+    }
+
+    if (splineUpDir_ != unit) {
+        splineUpDir_ = unit;
+        isUpdatePending_ = true;
+    }
+
+    NoteChange(update);
+    return Result<void>::Success();
+}
+
+void SplineMeshComponent::SetForwardAxis(SplineMeshAxis axis, SplineMeshUpdate update) noexcept {
+    if (forwardAxis_ != axis) {
+        forwardAxis_ = axis;
+        isUpdatePending_ = true;
+    }
+
+    NoteChange(update);
+}
+
+Result<void> SplineMeshComponent::SetSplineBoundaries(float minimum, float maximum,
+                                                      SplineMeshUpdate update) noexcept {
+    if (!math::IsFinite(minimum) || !math::IsFinite(maximum)) {
+        return component_checks::Invalid();
+    }
+
+    if (splineBoundaryMin_ != minimum || splineBoundaryMax_ != maximum) {
+        splineBoundaryMin_ = minimum;
+        splineBoundaryMax_ = maximum;
+        isUpdatePending_ = true;
+    }
+
+    NoteChange(update);
+    return Result<void>::Success();
+}
+
+void SplineMeshComponent::SetSmoothInterpRollScale(bool smooth, SplineMeshUpdate update) noexcept {
+    if (smoothInterpRollScale_ != smooth) {
+        smoothInterpRollScale_ = smooth;
+        isUpdatePending_ = true;
+    }
+
+    NoteChange(update);
+}
+
+void SplineMeshComponent::NoteChange(SplineMeshUpdate update) noexcept {
+    if (update == SplineMeshUpdate::Now) {
+        UpdateMesh();
+    }
+}
+
+void SplineMeshComponent::UpdateMesh() noexcept {
+    if (!isUpdatePending_) {
+        return;
+    }
+
+    isUpdatePending_ = false;
+    ClearShapes();
+    // 메시가 없으면 bounds는 위치의 점이고 상태도 없다. 사본이 들어올 때 새 값으로 만든다.
+    if (HasLoadedMeshInfo()) {
+        OnLoadedMeshChanged();
+    }
+}
+
+SplineMeshCurve SplineMeshComponent::Curve() const noexcept {
+    const ComponentBounds bounds =
+        HasLoadedMeshInfo() ? LoadedMeshInfo().bounds : ComponentBounds{};
+    return SplineMeshCurve(splineParams_, splineUpDir_, forwardAxis_, smoothInterpRollScale_,
+                           static_cast<double>(splineBoundaryMin_),
+                           static_cast<double>(splineBoundaryMax_), bounds);
+}
+
+// --- 필드 직접 변경 ---
+
+void SplineMeshComponent::OnSplineAssigned() noexcept {
+    RepairFields();
+    isUpdatePending_ = true;
+    UpdateMesh();
+}
+
+void SplineMeshComponent::RepairFields() noexcept {
+    const auto report = [this](const char* field) noexcept {
+        Log::Warning(LogSplineMesh,
+                     "Spline mesh component #{Slot} has an invalid {Field}; using the default "
+                     "({Code})",
+                     Handle().slot, field, DiagSplineMeshValue);
+    };
+    splineParams_ = RepairedSplineParams(splineParams_, report);
+    const Vec3d unit = component_checks::FiniteVector(splineUpDir_)
+                           ? component_checks::SafeNormal(splineUpDir_)
+                           : Vec3d::Zero();
+    if (unit == Vec3d::Zero()) {
+        report("splineUpDir");
+        splineUpDir_ = Vec3d::UnitZ();
+    } else if (!splineUpDir_.IsNormalized(SplineUpUnitTolerance)) {
+        splineUpDir_ = unit;
+    }
+
+    if (!math::IsFinite(splineBoundaryMin_) || !math::IsFinite(splineBoundaryMax_)) {
+        report("splineBoundary");
+        splineBoundaryMin_ = 0.0f;
+        splineBoundaryMax_ = 0.0f;
+    }
+
+    if (static_cast<uint8>(forwardAxis_) > static_cast<uint8>(SplineMeshAxis::Z)) {
+        report("forwardAxis");
+        forwardAxis_ = SplineMeshAxis::X;
+    }
+}
+
+Result<void> SplineMeshComponent::OnRegister() noexcept {
+    // 저장 데이터는 setter를 거치지 않는다. 기반 등록이 메시를 요청하기 전에 고친다.
+    RepairFields();
+    isUpdatePending_ = false;
+    ClearShapes();
+    return StaticMeshComponent::OnRegister();
+}
+
+// --- bounds·상태 ---
+
+bool SplineMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
+    if (!HasLoadedMeshInfo()) {
+        return false;
+    }
+
+    const double scale = static_cast<double>(BoundsScale());
+    local = Curve().DeformBounds();
+    local.boxExtent = local.boxExtent * scale;
+    local.sphereRadius = local.sphereRadius * scale;
+    return true;
+}
+
+bool SplineMeshComponent::WantsSystemState(SystemStateKind kind) const noexcept {
+    return kind != SystemStateKind::Render && StaticMeshComponent::WantsSystemState(kind);
+}
+
+void SplineMeshComponent::OnMeshInfoChanged() noexcept {
+    // 다시 읽은 메시는 빠지는 형상이 다를 수 있어 다시 알린다.
+    hasReportedMissingShapes_ = false;
+    ClearShapes();
+}
+
+// --- 휜 형상 ---
+
+void SplineMeshComponent::ClearShapes() const noexcept {
+    hasShapes_ = false;
+    bentElements_.Clear();
+    bentTriangles_.Reset();
+    bentCloth_.Reset();
+}
+
+Result<void> SplineMeshComponent::EnsureShapes() const noexcept {
+    if (hasShapes_) {
+        return Result<void>::Success();
+    }
+
+    const StaticMeshLoadInfo& mesh = LoadedMeshInfo();
+    const SplineMeshCurve curve = Curve();
+    usize skipped = 0;
+    bentElements_.Clear();
+    if (auto bent = BendCollisionElements(curve, mesh.collisionElements.View(), RuntimeConvexHulls,
+                                          bentElements_, skipped);
+        !bent) {
+        bentElements_.Clear();
+        return bent;
+    }
+
+    if (mesh.triangles) {
+        auto bent = BendTriangleMesh(curve, *mesh.triangles, bentElements_.GetAllocator());
+        if (!bent) {
+            bentElements_.Clear();
+            return Result<void>::Failure(bent.Error());
+        }
+
+        bentTriangles_ = Move(bent.Value());
+    } else if (mesh.cookedTriangles) {
+        // 구운 형상만 있으면 정점을 알 수 없다.
+        ++skipped;
+    }
+
+    hasShapes_ = true;
+    if (skipped != 0 && !hasReportedMissingShapes_) {
+        hasReportedMissingShapes_ = true;
+        Log::Warning(LogSplineMesh,
+                     "Spline mesh component #{Slot} collision skips {Count} shapes of mesh {Mesh} "
+                     "that this build cannot bend at run time ({Code})",
+                     Handle().slot, static_cast<uint64>(skipped), GetStaticMesh().asset,
+                     DiagSplineMeshCollisionNotCooked);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<StaticMeshCollisionShapes> SplineMeshComponent::CollisionShapes() const noexcept {
+    StaticMeshCollisionShapes shapes;
+    if (!HasLoadedMeshInfo()) {
+        return Result<StaticMeshCollisionShapes>::Success(Move(shapes));
+    }
+
+    if (auto ensured = EnsureShapes(); !ensured) {
+        return Result<StaticMeshCollisionShapes>::Failure(ensured.Error());
+    }
+
+    shapes.elements = bentElements_.View();
+    shapes.triangles = bentTriangles_;
+    return Result<StaticMeshCollisionShapes>::Success(Move(shapes));
+}
+
+const ClothEnvironmentGeometry* SplineMeshComponent::ClothEnvironment() const noexcept {
+    const ClothEnvironmentGeometry* source = StaticMeshComponent::ClothEnvironment();
+    if (source == nullptr || bentCloth_) {
+        return bentCloth_.Get();
+    }
+
+    auto bent = BendClothEnvironment(Curve(), *source, bentElements_.GetAllocator());
+    if (!bent) {
+        Log::Error(LogSplineMesh,
+                   "Spline mesh component #{Slot} cannot collide with cloth: {Error}",
+                   Handle().slot, ErrorCodeName(bent.Error()));
+        return nullptr;
+    }
+
+    bentCloth_ = Move(bent.Value());
+    return bentCloth_.Get();
+}
+
+} // namespace rocks

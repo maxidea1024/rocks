@@ -6,6 +6,8 @@
 #include <World/World.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
+#include <WorldIntegration/Components/SplineMeshComponent.generated.h>
+#include <WorldIntegration/Components/SplineMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 
@@ -21,8 +23,9 @@ bool CanReceiveLightmap(LightmapType type, bool forceVolumeLightmapsOnly,
 LightmapReceiver ReadLightmapReceiver(World& world, ObjectHandle actor,
                                       ObjectHandle component) noexcept {
     LightmapReceiver receiver;
-    // ISM은 볼륨 라이트맵을 쓴다(IG3e1).
-    if (world.IsActorHiddenInGame(actor) || IsA<InstancedStaticMeshComponent>(world, component)) {
+    // ISM은 볼륨 라이트맵을 쓴다(IG3e1). 휘는 메시는 아직 굽지 않는다(EngineRuntime 46.7절).
+    if (world.IsActorHiddenInGame(actor) || IsA<InstancedStaticMeshComponent>(world, component) ||
+        IsA<SplineMeshComponent>(world, component)) {
         return receiver;
     }
 

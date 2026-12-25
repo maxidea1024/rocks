@@ -1,0 +1,84 @@
+#pragma once
+
+#include <Core/Math/Vector2.h>
+#include <Core/Math/Vector3.h>
+#include <World/SceneComponent.h>
+#include <WorldIntegration/Components/SplineMeshAxis.h>
+#include <WorldIntegration/Components/SplineMeshParams.h>
+#include <WorldIntegration/Components/SplineMeshSlice.h>
+
+namespace rocks {
+
+// 메시 하나를 Hermite 곡선 한 구간에 놓는 계산이다(Docs/Design/EngineRuntime 46.3절 — UE
+// FSplineMeshSceneProxyDesc). 값만 쥐는 작은 객체라 컴포넌트 없이 어느 스레드에서나 쓴다. 충돌,
+// 쿠커, 라이트맵 추출과 시험이 같은 함수를 쓰고, 정점 셰이더는 같은 식을 float로 계산한다.
+//
+// 메시 점의 forward 축 값이 곡선의 자리를, 나머지 두 축이 단면 안의 위치를 정한다.
+//
+// 사용 예:
+//   const SplineMeshCurve curve(params, Vec3d::UnitZ(), SplineMeshAxis::X, false, 0.0, 0.0,
+//                               meshBounds);
+//   const Vec3d bent = curve.DeformPoint(vertex);
+class ROCKS_WORLDINTEGRATION_API SplineMeshCurve {
+public:
+    // 메시 상자가 경계 값에서 멀리 벗어날 때 곡선을 잇는 한도다(UE MaxSplineExtrapolation — 곡선
+    // 길이의 배수).
+    static constexpr double MaxExtrapolation = 4.0;
+
+    // 인자: params는 양 끝 값, upDir은 단면의 위쪽을 정하는 local 단위 벡터, axis는 메시의 진행 축,
+    // smooth는 roll·배율·offset을 smoothstep으로 잇는지, boundaryMin·boundaryMax는 곡선 0과 1에
+    // 놓을 메시 진행 축 값(cm, 둘이 같으면 meshBounds의 양 끝), meshBounds는 메시 local 상자다.
+    // 값은 모두 유한해야 한다(NaN은 그대로 퍼진다).
+    SplineMeshCurve(const SplineMeshParams& params, const Vec3d& upDir, SplineMeshAxis axis,
+                    bool smooth, double boundaryMin, double boundaryMax,
+                    const ComponentBounds& meshBounds) noexcept;
+
+    SplineMeshAxis ForwardAxis() const noexcept {
+        return axis_;
+    }
+
+    // 메시 진행 축 값(cm)이 놓이는 곡선 자리다(0 = 시작, 1 = 끝). 메시 두께가 0이면 0이다.
+    double RatioAlong(double distance) const noexcept;
+
+    // 메시 상자가 차지하는 곡선 자리의 범위다. 경계 값이 없으면 [0, 1]이다.
+    double MinRatio() const noexcept {
+        return minRatio_;
+    }
+
+    double MaxRatio() const noexcept {
+        return maxRatio_;
+    }
+
+    // 곡선 자리의 단면이다. 범위 밖은 그 끝의 접선으로 곧게 잇는다.
+    SplineMeshSlice SliceAtRatio(double ratio) const noexcept;
+
+    // 메시 진행 축 값(cm)의 단면이다(UE CalcSliceTransform).
+    SplineMeshSlice SliceAt(double distance) const noexcept {
+        return SliceAtRatio(RatioAlong(distance));
+    }
+
+    // 메시 local 점을 휜 자리로 옮긴다(컴포넌트 local cm).
+    Vec3d DeformPoint(const Vec3d& point) const noexcept;
+
+    // 휜 메시를 감싸는 상자다(UE ComputeDistortedBounds — 46.5절). 단면 상자를 범위의 양 끝과
+    // 곡선의 x·y·z 극값 자리에 놓고 감싼다. 두 극값 사이에서 단면이 돌거나 커지는 몫은 들지 않는다.
+    ComponentBounds DeformBounds() const noexcept;
+
+    // 휜 표면의 앞뒤가 뒤집히는지다: 두 단면 배율이 끝까지 부호를 지키고 곱이 음수다. 삼각형 순서를
+    // 바꿔야 바깥이 앞면으로 남는다.
+    bool FlipsWinding() const noexcept;
+
+private:
+    SplineMeshParams params_;
+    Vec3d upDir_;
+    ComponentBounds meshBounds_;
+    // 곡선 0과 1에 놓이는 메시 진행 축 값이다(경계 값 또는 상자의 양 끝).
+    double low_ = 0.0;
+    double range_ = 0.0;
+    double minRatio_ = 0.0;
+    double maxRatio_ = 1.0;
+    SplineMeshAxis axis_ = SplineMeshAxis::X;
+    bool smooth_ = false;
+};
+
+} // namespace rocks

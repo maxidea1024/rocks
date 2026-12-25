@@ -45,6 +45,8 @@
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
+#include <WorldIntegration/Components/SplineMeshComponent.generated.h>
+#include <WorldIntegration/Components/SplineMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 
@@ -593,10 +595,11 @@ Result<void> CollectPortal(ExtractState& state, ObjectHandle component) noexcept
     return state.portals.TryPushBack(Move(record));
 }
 
-// Terrain 컴포넌트다(14.8.4절 IG3e2 전): 굽기 집합 Level의 보이는 컴포넌트마다 Info IGN010(detail
-// 2)만 낸다. 조합 머티리얼 instance가 생기기 전에는 가림에도 넣지 않는다(RQ-IG9).
-Result<void> CollectTerrain(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
-                            ObjectHandle component) noexcept {
+// 아직 굽지 않는 종류의 컴포넌트다(지형은 14.8.4절 IG3e2 전, 휘는 메시는 EngineRuntime 46.7절
+// CM6b3 전): 굽기 집합 Level의 보이는 컴포넌트마다 Info IGN010만 낸다. target은 그 detail이다.
+// 가림에도 넣지 않는다(지형은 조합 머티리얼 instance가 없고, 휘는 메시는 곧은 모양이 된다).
+Result<void> CollectNotBaked(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
+                             ObjectHandle component, uint64 target) noexcept {
     if (!scope.inBuildSet || state.world.IsActorHiddenInGame(actor)) {
         return Result<void>::Success();
     }
@@ -617,7 +620,7 @@ Result<void> CollectTerrain(ExtractState& state, const LevelScope& scope, Object
     }
 
     return AddDiagnostic(state, IgnisDiagnosticCode::TargetNotBakedYet,
-                         IgnisDiagnosticSeverity::Info, component, key.Value(), TerrainTarget);
+                         IgnisDiagnosticSeverity::Info, component, key.Value(), target);
 }
 
 // 컴포넌트 하나를 종류에 따라 모은다(파생 먼저).
@@ -629,7 +632,12 @@ Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, Obje
     }
 
     if (IsA<TerrainComponent>(world, component)) {
-        return CollectTerrain(state, scope, actor, component);
+        return CollectNotBaked(state, scope, actor, component, TerrainTarget);
+    }
+
+    // 휘는 메시도 정적 메시의 파생이다.
+    if (IsA<SplineMeshComponent>(world, component)) {
+        return CollectNotBaked(state, scope, actor, component, SplineMeshTarget);
     }
 
     // ISM은 정적 메시의 파생이다(인스턴스마다 가림 인스턴스 — 14.8.4절 IG3e1).
