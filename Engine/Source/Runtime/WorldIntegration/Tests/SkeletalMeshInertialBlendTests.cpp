@@ -1,8 +1,6 @@
 #include "SlotLayerRig.h"
 
 #include <Animation/Composition/CompositionBlendMode.h>
-#include <AnimationRuntime/InertialOffset.h>
-#include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Component.generated.h>
@@ -25,13 +23,6 @@ using mesh_fixture::HeroAsset;
 constexpr float PlayedRoot = 2.0f;
 constexpr float PlayedArm = 30.0f;
 constexpr double WholeBlend = 0.25;
-
-// from에서 to로 바꾸고 seconds가 지난 값이다. speed는 바꾸기 전에 초당 변하던 양이다.
-float Blended(float from, float to, float speed = 0.0f, double seconds = HalfBlend) noexcept {
-    const float sign = from < to ? -1.0f : 1.0f;
-    return to + sign * EvaluateInertialOffset(math::Abs(from - to), speed * sign,
-                                              static_cast<float>(seconds), BlendTime);
-}
 
 struct InertialRig : SlotRig {
     MutableComposition Inertial(bool in, bool out, float morph = -1.0f) noexcept {

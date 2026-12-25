@@ -128,8 +128,8 @@ public:
     // 이름의 소켓 표 번호다(없으면 −1). O(소켓 수).
     int32 FindSocket(Name name) const noexcept;
 
-    // 이름의 본별 블렌드 프로필이다. 없으면(빈 이름 포함) null이다. 수명은 이 객체와 같다. O(프로필
-    // 수).
+    // 이름의 본별 블렌드 프로필이다. 없거나(빈 이름 포함) BlendMask 방식이면 null이다. 수명은 이
+    // 객체와 같다. O(프로필 수).
     const PoseBlendProfile* FindBlendProfile(Name name) const noexcept;
 
     // 가상 본 목록(본 번호 오름차순 — RawBoneCount()부터 끝까지)이다.

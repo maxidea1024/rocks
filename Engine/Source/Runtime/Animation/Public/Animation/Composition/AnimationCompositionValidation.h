@@ -44,7 +44,7 @@ enum class AnimationCompositionIssue : uint8 {
     BlendEasingRange,    // 곡선 값이 열거 밖(0 = blendIn, 1 = blendOut)
     BlendModeRange,      // 블렌드 방식이 열거 밖(0 = blendIn, 1 = blendOut)
     BlendCurve,          // Custom인데 customCurve가 없거나 키가 없음(0 = blendIn, 1 = blendOut)
-    BlendProfile,        // 스켈레톤에 없는 boneProfile(0 = blendIn, 1 = blendOut)
+    BlendProfile,        // 스켈레톤에 없거나 BlendMask인 boneProfile(0 = blendIn, 1 = blendOut)
     BlendOutTriggerTime, // blendOutTriggerTime이 비유한
     RateScale,           // rateScale이 비유한
     TimeStretchCurve     // timeStretchCurve가 자체 커브에 없음

@@ -23,7 +23,7 @@ constexpr ModeCase ModeCases[] = {{RootMotionMode::None, false, false},
                                   {RootMotionMode::Everything, true, true},
                                   {RootMotionMode::AnimationCompositionsOnly, false, true}};
 
-// 두 클립의 속도가 같으므로 어느 입력에서도 그 속도로 움직인다. 반복의 끝도 이어진다.
+// 방식마다 Actor가 움직이는지, root를 고정하는지다. 반복의 끝에서도 움직임이 이어진다.
 TEST(SkeletalMeshBlendMotion_Modes) {
     for (const ModeCase& entry : ModeCases) {
         for (const float input : {0.0f, 0.5f, 1.0f}) {
@@ -33,13 +33,14 @@ TEST(SkeletalMeshBlendMotion_Modes) {
             REQUIRE(blend && BlendRig::MakeRootMove(blend) && rig.SetMode(entry.mode) &&
                     rig.PlayBlend(blend, input));
             REQUIRE(rig.Tick(0.5));
-            CHECK(rig.IsActorAt(entry.movesActor ? RootSpeed * 0.5f : 0.0f));
-            CHECK(rig.IsPose(entry.locksRoot ? 0.0f : RootSpeed * 0.5f, ArmAt(input)));
+            const float speed = RootSpeedAt(input);
+            CHECK(rig.IsActorAt(entry.movesActor ? speed * 0.5f : 0.0f));
+            CHECK(rig.IsPose(entry.locksRoot ? 0.0f : speed * 0.5f, ArmAt(input)));
             for (uint32 step = 0; step < 4; ++step) {
                 REQUIRE(rig.Tick(0.5));
             }
 
-            CHECK(rig.IsActorAt(entry.movesActor ? RootSpeed * 2.5f : 0.0f));
+            CHECK(rig.IsActorAt(entry.movesActor ? speed * 2.5f : 0.0f));
         }
     }
 }
@@ -68,6 +69,28 @@ TEST(SkeletalMeshBlendMotion_AdvancedByMover) {
     CHECK(rig.IsAtPosition(0.75f) && rig.IsActorAt(0.0f));
 }
 
+// 이동이 진행한 뒤 Tick 전에 같은 블렌드를 다시 재생해도 지나온 구간의 이벤트가 나온다.
+TEST(SkeletalMeshBlendMotion_ReplayedAfterMover) {
+    BlendRig rig;
+    REQUIRE(rig.ready);
+    const MutableBlend blend = rig.NewBlend();
+    const auto reference = rig.Reference(BlendAsset);
+    REQUIRE(blend && BlendRig::MakeRootMove(blend) && rig.AddClipEvent(blend, 0, "left", 0.125f) &&
+            rig.AddClipEvent(blend, 0, "trail", 0.2f, 0.5f) &&
+            rig.SetMode(RootMotionMode::Everything) && rig.PlayBlend(blend, 0.0f));
+    CHECK(Near(rig.Advance(0.25), RootSpeed * 0.25f, BlendTolerance));
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        return c.PlayAnimation(reference, true).IsOk() &&
+               c.SetAnimationBlendInput(Vec2(1.0f, 0.0f)).IsOk();
+    }) && rig.Tick(0.25));
+    CHECK(rig.CountOf(Phase::Triggered, "left") == 1 && rig.CountOf(Phase::Began, "trail") == 1 &&
+          rig.CountOf(Phase::Ended, "trail") == 0);
+    // 다시 시작한 재생의 시간은 다음 Tick부터 흐른다.
+    CHECK(rig.IsAtPosition(0.0f) && rig.IsPose(0.0f, FastArm));
+    REQUIRE(rig.Tick(0.25));
+    CHECK(rig.IsAtPosition(0.25f / FastLength) && rig.CountOf(Phase::Ended, "trail") == 1);
+}
+
 // 컴포지션이 덮은 만큼 블렌드의 움직임이 준다.
 TEST(SkeletalMeshBlendMotion_CoveredByComposition) {
     BlendRig rig;
@@ -92,6 +115,8 @@ struct HiddenCase {
 constexpr HiddenCase HiddenCases[] = {
     {VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones, true, true},
     {VisibilityBasedPoseTick::AlwaysTickPose, true, false},
+    {VisibilityBasedPoseTick::OnlyTickAnimationCompositionsAndRefreshBonesWhenPlaying, false,
+     false},
     {VisibilityBasedPoseTick::OnlyTickAnimationCompositionsWhenNotRendered, false, false},
     {VisibilityBasedPoseTick::OnlyTickPoseWhenRendered, false, false}};
 
@@ -115,6 +140,41 @@ TEST(SkeletalMeshBlendMotion_Hidden) {
         CHECK(rig.IsPose(0.0f, entry.evaluates ? FastArm : SlowArm));
         CHECK(rig.CountOf(Phase::Triggered, "hit") == (entry.advances ? 1u : 0u) &&
               rig.CountOf(Phase::Triggered, "sound") == 0);
+    }
+}
+
+struct HiddenPlayingCase {
+    VisibilityBasedPoseTick option;
+    bool advances;
+    bool endsEvents;
+};
+
+constexpr HiddenPlayingCase HiddenPlayingCases[] = {
+    {VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones, true, false},
+    {VisibilityBasedPoseTick::AlwaysTickPose, true, false},
+    {VisibilityBasedPoseTick::OnlyTickAnimationCompositionsAndRefreshBonesWhenPlaying, true, false},
+    {VisibilityBasedPoseTick::OnlyTickAnimationCompositionsWhenNotRendered, false, true},
+    {VisibilityBasedPoseTick::OnlyTickPoseWhenRendered, false, false}};
+
+// 보이지 않는 동안 컴포지션을 재생하면 설정에 따라 블렌드가 함께 진행하거나 멈춘다. 컴포지션만
+// 진행하는 설정은 블렌드의 진행 중인 구간 이벤트를 끝낸다.
+TEST(SkeletalMeshBlendMotion_HiddenUnderComposition) {
+    for (const HiddenPlayingCase& entry : HiddenPlayingCases) {
+        BlendRig rig;
+        REQUIRE(rig.ready);
+        const MutableBlend blend = rig.NewBlend();
+        REQUIRE(blend && rig.AddClipEvent(blend, 0, "trail", 0.25f, 0.5f) &&
+                rig.Apply(Attack, rig.Pose("Body", "DefaultSlot", 0.0f, FastArm)));
+        rig.fixture.world->SetDedicatedServer(true);
+        REQUIRE(rig.PlayBlend(blend, 0.0f) && rig.Tick(0.5));
+        CHECK(rig.CountOf(Phase::Began, "trail") == 1);
+        REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+            c.SetVisibilityBasedPoseTick(entry.option);
+            return true;
+        }) && !rig.Play(Attack).IsNull() &&
+                rig.Tick(HalfBlend));
+        CHECK(rig.IsAtPosition(entry.advances ? 0.5f + static_cast<float>(HalfBlend) : 0.5f));
+        CHECK(rig.CountOf(Phase::Ended, "trail") == (entry.endsEvents ? 1u : 0u));
     }
 }
 

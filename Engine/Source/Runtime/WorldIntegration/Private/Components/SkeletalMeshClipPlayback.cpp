@@ -207,6 +207,8 @@ Result<void> SkeletalMeshComponent::OverrideAnimationData(const SoftObjectRef<An
     Change(initialPlaying_, playing);
     Change(initialPosition_, position);
     Change(initialPlayRate_, rate);
+    // UE SetAnimationAsset은 입력을 0으로 되돌린다. 앞 에셋의 입력으로 시작하지 않게 한다.
+    Change(initialBlendInput_, Vec2());
     // UE: SetAnimationMode(AnimationSingleNode) 뒤 TickAnimation(0)·RefreshBoneTransforms.
     SetAnimationMode(rocks::AnimationMode::AnimationSingleNode);
     if (singleNodeActive_ && LeaderPoseComponent().IsNull()) {
@@ -229,9 +231,9 @@ ClipTravel SkeletalMeshComponent::AdvanceSingleNode(double deltaSeconds) noexcep
     // 위치가 끝(정방향 ≥ 끝, 역방향 ≤ 처음)일 때 멈춘다 — 끝에 닿은 다음 프레임이다(UE는 tick
     // record를 넣은 뒤 진행 전 CurrentTime을 본다).
     const float playRate = clipPlaying_ ? clipPlayRate_ : 0.0f;
-    const auto stopAtEnd = [&](float rate, double position, double length) noexcept {
+    const auto stopAtEnd = [&](double rate, double position, double length) noexcept {
         const bool reachedEnd =
-            (rate < 0.0f && position <= 0.0) || (rate > 0.0f && position >= length);
+            (rate < 0.0 && position <= 0.0) || (rate > 0.0 && position >= length);
         clipPlaying_ = clipPlaying_ && (clipLooping_ || !reachedEnd);
     };
     if (!loadedClip_) {
@@ -243,11 +245,12 @@ ClipTravel SkeletalMeshComponent::AdvanceSingleNode(double deltaSeconds) noexcep
         return {};
     }
 
-    // 진행량 = delta × rate × RateScale이다.
-    const float combinedRate = playRate * loadedClip_->rateScale;
+    // 진행량 = delta × rate × RateScale이다. 큰 두 배율의 곱이 float에서는 무한대가 될 수 있다.
+    const double combinedRate =
+        static_cast<double>(playRate) * static_cast<double>(loadedClip_->rateScale);
     stopAtEnd(combinedRate, clipTime_, loadedClip_->playLength);
-    ClipTravel travel = MoveClipTime(clipTime_, deltaSeconds * static_cast<double>(combinedRate),
-                                     loadedClip_->playLength, clipLooping_);
+    ClipTravel travel =
+        MoveClipTime(clipTime_, deltaSeconds * combinedRate, loadedClip_->playLength, clipLooping_);
     // 다음 진행의 시작과 같은 값이어야 두 구간의 사이에서 이벤트를 잃지 않는다.
     clipTime_ = static_cast<float>(travel.endSeconds);
     travel.endSeconds = static_cast<double>(clipTime_);

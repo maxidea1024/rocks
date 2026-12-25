@@ -152,7 +152,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID45 | 태그 소유 interface `ITagOwner`(Tags 모듈, `ROCKS_INTERFACE(NativeOnly)`)는 객체가 쥔 `TagIdSet` 포인터를 주고 판정 셋은 virtual이다(8.19절) | UE `IGameplayTagAssetInterface`. 복사하면 할당이다 |
 | AID46 | 소음은 `Actor::MakeNoise`가 World 처리기 자리 하나(`SetNoiseHandler`)로 보내고 AI5 hearing이 처리기를 건다(8.20절) | UE 정적 delegate를 World마다로. 내는 쪽과 듣는 쪽을 나눠 AI4c가 AI5를 기다리지 않는다 |
 | AID47 | PlayAnimation·PlaySound의 에셋은 값 또는 key가 아닌 상수다. PlayAnimation은 soft 참조(`SkeletalMeshComponent::PlayAnimation`이 받는 꼴), PlaySound는 BT 에셋의 hard 참조 `ObjectRef<SoundSource>`이고 template을 만들 때 `MakePlayable`로 재생 스냅숏을 만든다(8.21절, 개정 24) | blackboard Object key는 World handle이다(AID4). 에셋 → 에셋 hard 참조는 UE `USoundCue*`처럼 BT 에셋과 함께 적재된다. 실행 노드는 Registry 없이 스냅숏만 쓴다 |
-| AID48 | PlayAnimation 길이는 Tick이 지난 시간을 세고 클립 로드 뒤 `playLength`와 비교한다. PlaySound는 EngineAudio `SpawnSoundAttached`(autoDestroy component)를 더해 쓴다(8.21절) | 클립이 비동기 로드다. UE `SpawnSoundAttached`와 같은 수명(재생이 끝나면 사라지는 component) |
+| AID48 | PlayAnimation 길이는 Tick이 지난 시간을 세고 로드 뒤 `AnimationLength()`와 비교한다. PlaySound는 EngineAudio `SpawnSoundAttached`(autoDestroy component)를 더해 쓴다(8.21절) | 클립이 비동기 로드다. UE `SpawnSoundAttached`와 같은 수명(재생이 끝나면 사라지는 component) |
 | AID49 | AI5를 AI5a(team·Actor 시점·`LineOfSightTo`·World 관찰자·AiController 연결·설정), AI5b(형식·감각 기반·시스템·컴포넌트 둘·사건 감각 5종), AI5c(sight)로 나눈다(9.1절) | AI5a는 Gameplay·World만 바꾼다. sight(UE 1100줄)는 질의 예산 규칙이 따로다 |
 | AID50 | team 형식·`IGenericTeamAgent`·`IAiPerceptionListener`는 Gameplay `Gameplay/Ai/`에 둔다. UE `Get` 접두는 빼고 `TeamId`·`SetTeamId`다(9.2·9.6절) | `AiController`(Gameplay)가 구현한다. Gameplay는 Ai를 모른다(ERD122, AID18 선례) |
 | AID51 | team 판정 함수는 프로세스 하나의 atomic 함수 포인터다(9.2절) | UE 정적 `TFunction`과 같은 범위다. 판정은 게임 규칙이라 World마다 다르지 않다 |

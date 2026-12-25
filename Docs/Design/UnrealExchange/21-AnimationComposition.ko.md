@@ -127,8 +127,8 @@ UE `USkeleton::BlendProfiles`를 `Skeleton::blendProfiles`로 옮기고, AnimMon
 
 **스켈레톤.**
 
-- 프로필의 이름은 하위 객체 이름이다. `Mode`는 `TimeFactor`와 `WeightFactor`이고, 없으면 UE 기본값 `WeightFactor`다. `ProfileEntries`의 `BoneReference.BoneName`과 `BlendScale`이 본과 `scale`이 된다. `OwningSkeleton`은 버린다.
-- `Mode`가 `BlendMask`면 그 프로필을 빼고 경고한다. 그래프의 레이어 노드가 쓰는 것이고 AnimMontage는 고를 수 없다. 모르는 `Mode`는 `CorruptBundle`이다.
+- 프로필의 이름은 하위 객체 이름이다. `Mode`는 `TimeFactor`, `WeightFactor`, `BlendMask`이고, 없으면 UE 기본값 `WeightFactor`다. `ProfileEntries`의 `BoneReference.BoneName`과 `BlendScale`이 본과 `scale`이 된다. `OwningSkeleton`은 버린다.
+- `BlendMask`도 옮긴다(개정 76 — 전에는 빼고 경고했다). UE Blend Space의 본별 속도가 이 방식만 고르기 때문이다(23.4절). 모르는 `Mode`는 `CorruptBundle`이다.
 - 쓸 수 없는 항목은 UE가 보이는 결과에 맞추고 프로필마다 경고 하나를 낸다. 항목 하나 때문에 스켈레톤 전체가 실패하면 안 된다.
   - 음수 `BlendScale`은 음의 무한대까지 0으로 바꾼다. UE도 0으로 자르거나, 0일 때와 같은 최소 가중을 쓴다.
   - 이름이 `None`인 본과, NaN이나 양의 무한대인 `BlendScale`은 뺀다.
@@ -145,4 +145,4 @@ UE `USkeleton::BlendProfiles`를 `Skeleton::blendProfiles`로 옮기고, AnimMon
 
 두 임포터의 출력이 바뀌므로 `unreal_skeleton`과 `unreal_anim_montage`의 버전을 올린다.
 
-**시험.** 스켈레톤 변환은 방식 둘, `BlendMask`, 고친 항목마다의 경고와 형식 거부를 본다. 서비스는 새 임포트, 재임포트의 바꾸기·더하기·남기기, 겹친 이름을 본다. AnimMontage 변환은 방식과 프로필, 다른 스켈레톤의 프로필, 형식 거부를, 서비스는 필드와 재임포트, 스켈레톤에 없는 프로필의 경고를 본다. UE 자기 시험은 프로필이 있는 스켈레톤의 덤프 모양과 AnimMontage의 참조 경로를 본다. golden의 스켈레톤과 AnimMontage에도 프로필과 관성 블렌드를 넣고, 스켈레톤 임포트 → AnimMontage 임포트 → 검증을 이어서 본다.
+**시험.** 스켈레톤 변환은 방식 셋, 고친 항목마다의 경고와 형식 거부를 본다. 서비스는 새 임포트, 재임포트의 바꾸기·더하기·남기기, 겹친 이름을 본다. AnimMontage 변환은 방식과 프로필, 다른 스켈레톤의 프로필, 형식 거부를, 서비스는 필드와 재임포트, 스켈레톤에 없는 프로필의 경고를 본다. UE 자기 시험은 프로필이 있는 스켈레톤의 덤프 모양과 AnimMontage의 참조 경로를 본다. golden의 스켈레톤과 AnimMontage에도 프로필과 관성 블렌드를 넣고, 스켈레톤 임포트 → AnimMontage 임포트 → 검증을 이어서 본다.

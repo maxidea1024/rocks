@@ -366,6 +366,7 @@ TEST(PoseSkeleton_BlendProfiles) {
     REQUIRE(assets.AddProfile(fixture, "Fast", BoneBlendProfileMode::TimeFactor, "ARM", 0.5f));
     REQUIRE(
         assets.AddProfile(fixture, "Soft", BoneBlendProfileMode::WeightFactor, "VB hand", 2.0f));
+    REQUIRE(assets.AddProfile(fixture, "Mask", BoneBlendProfileMode::BlendMask, "arm", 0.5f));
     REQUIRE(assets.AddProfile(fixture, "Tail", BoneBlendProfileMode::WeightFactor, "tail", 0.0f));
     PoseSkeleton bones(fixture.allocator);
     PoseSkeletonReport report(fixture.allocator);
@@ -388,6 +389,8 @@ TEST(PoseSkeleton_BlendProfiles) {
 
     CHECK(scaleIs("fast", 4, 0.5f) && scaleIs("Soft", 6, 2.0f) && scaleIs("Tail", 0, 1.0f));
     CHECK(bones.FindBlendProfile(fixture.Intern("Fast"))->mode == BoneBlendProfileMode::TimeFactor);
+    // 섞기 마스크는 컴포지션이 쓰지 못한다.
+    CHECK(bones.FindBlendProfile(fixture.Intern("Mask")) == nullptr);
     CHECK(bones.FindBlendProfile(Name{}) == nullptr &&
           bones.FindBlendProfile(fixture.Intern("arm")) == nullptr);
 }

@@ -45,7 +45,7 @@ public:
     //
     // 경고: 번역의 UnsupportedSetting(detail = 표 행 번호, 모르는 키 ExchangeUnknownSettingDetail),
     // 커브 메타데이터가 아닌 AssetUserData(detail = AssetUserData 행), 이름이 None인 슬롯
-    // 그룹·슬롯(SlotGroups 행), BlendMask 방식이거나 고친 항목이 있는 블렌드 프로필마다
+    // 그룹·슬롯(SlotGroups 행), 고친 항목이 있는 블렌드 프로필마다
     // BlendProfiles 행(key = 프로필 이름 — 21.8절).
     //
     // 오류(failure.code·detail): 호출 계약(asset·registry 없음, 스켈레톤이 아님, 두 번 부름)

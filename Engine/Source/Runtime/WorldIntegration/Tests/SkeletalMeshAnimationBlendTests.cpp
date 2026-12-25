@@ -236,6 +236,91 @@ TEST(SkeletalMeshBlend_SwitchInsideHandler) {
     CHECK(rig.CountOf(Phase::Triggered, "step") == 1);
 }
 
+// 처리기 안에서 옮긴 구간의 이벤트는 이번 목록 뒤에 이어 나온다. 처리기가 준 입력은 다음
+// 진행부터 쓴다.
+TEST(SkeletalMeshBlend_ControlsInsideHandler) {
+    BlendRig rig;
+    REQUIRE(rig.ready);
+    const MutableBlend blend = rig.NewBlend();
+    REQUIRE(blend && rig.AddClipEvent(blend, 0, "left", 0.25f) &&
+            rig.AddClipEvent(blend, 0, "middle", 0.625f) &&
+            rig.AddClipEvent(blend, 1, "right", 1.6f));
+    const Name left = rig.N("left");
+    SkeletalMeshComponent* target = nullptr;
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        target = &c;
+        return c.clipEvent
+            .TryAddLambda([&](WeakObjectRef<SkeletalMeshComponent>,
+                              const SkeletalMeshClipEvent& event) noexcept {
+                if (event.name == left) {
+                    CHECK(target->SetPosition(0.75f, true).IsOk() &&
+                          target->SetAnimationBlendInput(Vec2(1.0f, 0.0f)).IsOk());
+                }
+            })
+            .IsOk();
+    }));
+    REQUIRE(rig.PlayBlend(blend, 0.0f) && rig.Tick(0.5));
+    CHECK(rig.recorder.Are(
+        {Fired({}, Phase::Triggered, left), Fired({}, Phase::Triggered, rig.N("middle"))}));
+    // 자세는 이벤트보다 먼저 구했다.
+    CHECK(rig.IsAtPosition(0.75f) && rig.IsPose(0.0f, SlowArm));
+    REQUIRE(rig.Tick(0.25));
+    CHECK(rig.IsAtPosition(0.75f + 0.25f / FastLength) && rig.IsPose(0.0f, FastArm) &&
+          rig.CountOf(Phase::Triggered, "right") == 1);
+}
+
+// 처리기가 컴포넌트를 없애도 진행 중인 구간 이벤트가 한 번 끝난다.
+TEST(SkeletalMeshBlend_DestroyInsideHandler) {
+    BlendRig rig;
+    REQUIRE(rig.ready);
+    const MutableBlend blend = rig.NewBlend();
+    REQUIRE(blend && rig.AddClipEvent(blend, 0, "trail", 0.25f, 0.5f));
+    bool destroyed = false;
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        return c.clipEvent
+            .TryAddLambda([&](WeakObjectRef<SkeletalMeshComponent>,
+                              const SkeletalMeshClipEvent& event) noexcept {
+                if (event.phase == Phase::Began) {
+                    destroyed = rig.fixture.world->DestroyComponent(rig.component).IsOk();
+                }
+            })
+            .IsOk();
+    }));
+    REQUIRE(rig.PlayBlend(blend, 0.0f));
+    REQUIRE(rig.Tick(0.5) && rig.fixture.world->Tick(0.0));
+    CHECK(destroyed && rig.CountOf(Phase::Began, "trail") == 1 &&
+          rig.CountOf(Phase::Ended, "trail") == 1);
+}
+
+// 첫 Tick 전의 SetPosition도 옮긴 구간의 이벤트를 낸다. 새 사본이 오면 앞 사본의 구간 이벤트가
+// 끝난다.
+TEST(SkeletalMeshBlend_EventsAroundLoad) {
+    BlendRig rig;
+    REQUIRE(rig.ready);
+    const MutableBlend blend = rig.NewBlend();
+    REQUIRE(blend && rig.AddClipEvent(blend, 0, "left", 0.125f) &&
+            rig.AddClipEvent(blend, 0, "trail", 0.25f, 0.5f) && rig.PlayBlend(blend, 0.0f));
+    REQUIRE(rig.With(
+        [](SkeletalMeshComponent& c) noexcept { return c.SetPosition(0.5f, true).IsOk(); }));
+    CHECK(rig.CountOf(Phase::Triggered, "left") == 1 && rig.CountOf(Phase::Began, "trail") == 1 &&
+          rig.CountOf(Phase::Ended, "trail") == 0);
+    REQUIRE(rig.ApplyBlend(rig.NewBlend()));
+    CHECK(rig.CountOf(Phase::Ended, "trail") == 1 && rig.IsAtPosition(0.5f));
+}
+
+// 저장 값을 새로 쓰면 앞 에셋의 입력으로 시작하지 않는다.
+TEST(SkeletalMeshBlend_OverrideData) {
+    BlendRig rig;
+    REQUIRE(rig.ready);
+    const auto reference = rig.Reference(BlendAsset);
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        return c.SetInitialBlendInput(Vec2(1.0f, 0.0f)).IsOk() &&
+               c.OverrideAnimationData(reference, true, true, 0.25f).IsOk() &&
+               c.InitialBlendInput() == Vec2() && c.AnimationBlendInput() == Vec2();
+    }) && rig.ApplyBlend(rig.NewBlend()));
+    CHECK(rig.IsPose(0.0f, SlowArm) && rig.IsAtPosition(0.25f) && rig.IsPlaying());
+}
+
 // 반복하지 않으면 끝에서 멈추고, 그다음 프레임에 재생이 끝난다. 거꾸로도 같다.
 TEST(SkeletalMeshBlend_StopsAtEnd) {
     for (const float rate : {1.0f, -1.0f}) {
@@ -353,7 +438,19 @@ TEST(SkeletalMeshBlend_MeshReload) {
     BlendRig rig;
     REQUIRE(rig.ready && rig.PlayBlend(rig.NewBlend(), 0.5f) && rig.Tick(0.375) &&
             rig.ApplyMesh(HeroAsset));
-    CHECK(rig.IsPose(0.0f, ArmAt(0.5f)) && rig.IsAtPosition(0.25f));
+    CHECK(rig.IsPose(0.0f, ArmAt(0.5f)) && rig.IsAtPosition(0.375f / LengthAt(0.5f)));
+}
+
+// 큰 두 배율의 곱이 float를 넘어도 시간이 흐르지 않으면 단일 클립의 위치가 그대로다.
+TEST(SkeletalMeshBlend_ClipHugeRates) {
+    constexpr float Huge = 1.0e30f;
+    BlendRig rig;
+    REQUIRE(rig.ready && rig.PlayEventClip(true, Huge) &&
+            rig.With([](SkeletalMeshComponent& c) noexcept {
+                return c.SetPlayRate(Huge).IsOk() && c.SetPosition(0.25f, false).IsOk();
+            }) &&
+            rig.Tick(0.0));
+    CHECK(rig.IsAtPosition(0.25f) && rig.IsPlaying());
 }
 
 // 단일 클립도 한 번에 여러 바퀴를 돌면 바퀴마다 이벤트가 나온다.

@@ -28,14 +28,14 @@ Result<bool> HasMatchingBaseClip(ObjectRegistry& registry, const ObjectAccessCon
     return Result<bool>::Success(value.Value()->skeleton.Handle() == skeleton);
 }
 
-bool HasBlendProfile(const Skeleton& skeleton, Name name) noexcept {
+const BoneBlendProfile* FindBlendProfile(const Skeleton& skeleton, Name name) noexcept {
     for (const BoneBlendProfile& profile : skeleton.blendProfiles) {
         if (profile.name == name) {
-            return true;
+            return &profile;
         }
     }
 
-    return false;
+    return nullptr;
 }
 
 } // namespace rocks::animation_detail

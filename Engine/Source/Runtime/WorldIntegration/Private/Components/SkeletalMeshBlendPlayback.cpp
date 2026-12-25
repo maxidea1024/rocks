@@ -40,7 +40,7 @@ void SkeletalMeshBlendPlayback::Restart(Vec2 input, double position, bool loop) 
     input_ = input;
     player_.Reset();
     player_.SetPosition(*data_, position);
-    Advance(0.0, 0.0f, loop);
+    Step(0.0, 0.0f, loop);
     hasAdvanced_ = false;
 }
 
@@ -54,16 +54,20 @@ void SkeletalMeshBlendPlayback::SetInput(Vec2 input, bool loop) noexcept {
 
 void SkeletalMeshBlendPlayback::Advance(double deltaSeconds, float playRate, bool loop) noexcept {
     ROCKS_ASSERT(static_cast<bool>(data_));
+    Step(deltaSeconds, playRate, loop);
+    hasAdvanced_ = hasAdvanced_ || deltaSeconds > 0.0;
+    advanced_.Clear();
+    // SetData가 자리를 잡아 실패하지 않는다.
+    (void)advanced_.TryAppend(player_.Samples());
+}
+
+void SkeletalMeshBlendPlayback::Step(double deltaSeconds, float playRate, bool loop) noexcept {
     AnimationBlendStep step;
     step.input = Vec2d(input_.x, input_.y);
     step.deltaSeconds = deltaSeconds;
     step.playRate = playRate;
     step.loop = loop;
     player_.Advance(*data_, step);
-    hasAdvanced_ = hasAdvanced_ || deltaSeconds > 0.0;
-    advanced_.Clear();
-    // SetData가 자리를 잡아 실패하지 않는다.
-    (void)advanced_.TryAppend(player_.Samples());
 }
 
 void SkeletalMeshBlendPlayback::SetPosition(double position) noexcept {

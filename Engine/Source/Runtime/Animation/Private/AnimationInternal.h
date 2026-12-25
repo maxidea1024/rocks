@@ -10,6 +10,10 @@
 
 // Animation 모듈 내부 공용 부분이다(Docs/Design/MeshAnimationAssets 6.4절): 이름 정렬 표,
 // 진단 채우기, 계층 복사.
+namespace rocks {
+struct BoneBlendProfile;
+} // namespace rocks
+
 namespace rocks::animation_detail {
 
 // 이름 하나와 그 항목 번호다. 같은 pool의 Normal 토큰은 (domain, id, number)가 같으면 같은
@@ -85,8 +89,8 @@ inline Result<void> ClipInvalid(ClipDiagnostic* failure, ClipIssue issue,
 Result<bool> HasMatchingBaseClip(ObjectRegistry& registry, const ObjectAccessContext& access,
                                  const AnimationClip& clip, ObjectHandle skeleton) noexcept;
 
-// skeleton에 이름이 name인 본별 블렌드 프로필이 있는지다.
-bool HasBlendProfile(const Skeleton& skeleton, Name name) noexcept;
+// skeleton에서 이름이 name인 본별 블렌드 프로필이다. 없으면 null이다.
+const BoneBlendProfile* FindBlendProfile(const Skeleton& skeleton, Name name) noexcept;
 
 // 이벤트 규칙이다(클립과 컴포지션이 같은 검사를 쓴다).
 struct ClipEventRules {

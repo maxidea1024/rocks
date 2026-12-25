@@ -271,6 +271,11 @@ Result<void> BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleto
     }
 
     for (const BoneBlendProfile& source : skeleton.blendProfiles) {
+        // 컴포지션과 관성 블렌드가 쓰지 못하는 방식이다. 애니메이션 블렌드는 스켈레톤에서 읽는다.
+        if (source.mode == BoneBlendProfileMode::BlendMask) {
+            continue;
+        }
+
         PoseBlendProfile profile(allocator);
         profile.name = source.name;
         profile.mode = source.mode;

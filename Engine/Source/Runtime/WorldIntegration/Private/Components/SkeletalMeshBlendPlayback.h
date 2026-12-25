@@ -43,6 +43,7 @@ public:
     }
 
     // 처음 상태로 되돌려 position에서 시작한다. 시간 0만큼 한 번 진행하므로 바로 평가할 수 있다.
+    // 아직 내지 않은 이벤트가 쓰는 AdvancedSamples는 그대로다.
     // 계약(ROCKS_ASSERT): 자료가 있다.
     void Restart(Vec2 input, double position, bool loop) noexcept;
 
@@ -64,7 +65,7 @@ public:
         return player_.Samples();
     }
 
-    // 마지막 Advance의 표본이다. 그 뒤에 SetPosition을 불러도 그대로다.
+    // 마지막 Advance의 표본이다. 그 뒤에 SetPosition이나 Restart를 불러도 그대로다.
     Span<const AnimationBlendSamplePlayback> AdvancedSamples() const noexcept {
         return advanced_.View();
     }
@@ -88,6 +89,9 @@ public:
     Optional<Transform3f> RootMotion() const noexcept;
 
 private:
+    // 재생기를 지금 입력으로 한 번 진행한다.
+    void Step(double deltaSeconds, float playRate, bool loop) noexcept;
+
     SharedPtr<const AnimationBlendShared> data_;
     AnimationBlendPlayer player_;
     Array<ClipBinding> bindings_;

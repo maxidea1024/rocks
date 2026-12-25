@@ -96,18 +96,18 @@ struct AnimationSlotLayer {
 몸통은 천천히, 팔은 빨리 새 동작으로 넘어가게 한다. UE의 Blend Profile이다. 스켈레톤이 이름 있는 프로필을 갖고, 컴포지션의 블렌드가 그 이름을 고른다.
 
 ```cpp
-enum class BoneBlendProfileMode : uint8 { TimeFactor = 0, WeightFactor = 1 };
+enum class BoneBlendProfileMode : uint8 { TimeFactor = 0, WeightFactor = 1, BlendMask = 2 };
 
 struct BoneBlendScale { Name boneName; float scale = 1.0f; };
 
 struct BoneBlendProfile {
     Name name;
     BoneBlendProfileMode mode = BoneBlendProfileMode::WeightFactor;
-    Array<BoneBlendScale> bones;     // 적지 않은 본은 1이다. 자식에게 물려주지 않는다
+    Array<BoneBlendScale> bones;     // 적지 않은 본은 1이다(BlendMask면 0). 자식에게 물려주지 않는다
 };
 ```
 
-`Skeleton::blendProfiles`에 둔다. 이름은 비어 있지 않고 대소문자를 가리지 않고 겹치지 않는다. 한 프로필 안에서 본이 겹치지 않고 `scale`은 유한하며 0 이상이다. 본 이름은 가상 본이어도 된다. 스켈레톤이나 메시에 없는 본은 쓸 때 건너뛴다. 메시와 스켈레톤을 연결할 때(`BuildPoseSkeleton`) 프로필마다 본 번호 순서의 `scale` 배열을 한 번 만들고, 같은 메시를 쓰는 컴포넌트가 함께 쓴다. UE의 세 번째 방식 `BlendMask`는 그래프의 레이어 노드가 쓰는 것이라 그래프 단계에서 더한다.
+`Skeleton::blendProfiles`에 둔다. 이름은 비어 있지 않고 대소문자를 가리지 않고 겹치지 않는다. 한 프로필 안에서 본이 겹치지 않고 `scale`은 유한하며 0 이상이다. 본 이름은 가상 본이어도 된다. 스켈레톤이나 메시에 없는 본은 쓸 때 건너뛴다. 메시와 스켈레톤을 연결할 때(`BuildPoseSkeleton`) 프로필마다 본 번호 순서의 `scale` 배열을 한 번 만들고, 같은 메시를 쓰는 컴포넌트가 함께 쓴다. `BlendMask`는 본마다의 세기를 적는 방식이다. 애니메이션 블렌드의 본별 속도([AnimationBlend](../AnimationBlend/05-Smoothing.ko.md) 5.2절)가 쓰고, 뒤에 그래프의 레이어 노드도 쓴다. 컴포지션의 블렌드는 이 방식을 고를 수 없다. 에셋의 검증이 거부하고, 재생 설정으로 주면 메시에 없는 프로필과 같이 다룬다. 그래서 `scale` 배열도 만들지 않는다.
 
 **본의 가중.** 블렌드 하나가 가중 b로 간다고 하자. t는 지난 시간의 비율(0~1), ease는 블렌드 곡선, w는 프로필이 없을 때의 가중, v는 이 블렌드를 시작하는 순간 그 본의 가중이다(UE `UBlendProfile::CalculateBoneWeight`).
 

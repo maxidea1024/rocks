@@ -22,12 +22,17 @@ inline constexpr float SlowLength = 1.0f;
 inline constexpr float FastLength = 2.0f;
 inline constexpr float SlowArm = 20.0f;
 inline constexpr float FastArm = 40.0f;
-// 두 클립의 root가 +X로 움직이는 속도(cm/s)다. MakeRootMove를 부른 자료만 움직인다.
+// 두 클립을 따로 재생할 때 root가 +X로 움직이는 속도(cm/s)다. MakeRootMove를 부른 자료만 움직인다.
 inline constexpr float RootSpeed = 100.0f;
 
-// 입력 x에서 한 바퀴의 길이(초)다.
+// 입력 x에서 한 바퀴의 길이(초)다. 두 클립의 재생 속도를 평균한다(6.1절).
 constexpr float LengthAt(float x) noexcept {
-    return SlowLength + (FastLength - SlowLength) * x;
+    return 1.0f / ((1.0f - x) / SlowLength + x / FastLength);
+}
+
+// 입력 x에서 root가 움직이는 속도(cm/s)다. 한 바퀴에 가는 거리의 평균을 한 바퀴의 길이로 나눈다.
+constexpr float RootSpeedAt(float x) noexcept {
+    return RootSpeed * ((1.0f - x) * SlowLength + x * FastLength) / LengthAt(x);
 }
 
 constexpr float ArmAt(float x) noexcept {
@@ -121,6 +126,22 @@ struct BlendRig : SlotRig {
         return ClipOf(blend, clip).events.TryPushBack(event).IsOk();
     }
 
+    // clip의 morph 커브 m0을 내내 value로 둔다.
+    bool AddMorph(const MutableBlend& blend, usize clip, float value) noexcept {
+        ClipCurve curve(fixture.allocator);
+        curve.name = N("m0");
+        return curve.curve.TryAddKey(0.0f, value).IsOk() &&
+               ClipOf(blend, clip).playback.curves.TryPushBack(Move(curve)).IsOk();
+    }
+
+    // 시간 순서로 부르고, 다 더하면 Layout을 다시 부른다.
+    bool AddMarker(const MutableBlend& blend, usize clip, StringView name, float time) noexcept {
+        ClipSyncMarker marker;
+        marker.name = N(name);
+        marker.time = time;
+        return ClipOf(blend, clip).syncMarkers.TryPushBack(marker).IsOk();
+    }
+
     // 두 클립의 root를 RootSpeed로 움직인다.
     static bool MakeRootMove(const MutableBlend& blend) noexcept {
         blend->hasRootMotion = true;
@@ -158,13 +179,19 @@ struct BlendRig : SlotRig {
     }
 
     // step은 0.3초의 일반 이벤트이고 swing은 0.5–0.7초의 구간 이벤트다.
-    SharedPtr<const AnimationClipShared> EventClip() noexcept {
-        return mesh_fixture::MakeAnimatedClip(fixture.allocator, assets.skeleton, N("m0"),
-                                              N("step"), N("swing"));
+    SharedPtr<const AnimationClipShared> EventClip(float rateScale = 1.0f) noexcept {
+        auto clip = mesh_fixture::MakeAnimatedClip(fixture.allocator, assets.skeleton, N("m0"),
+                                                   N("step"), N("swing"));
+        if (clip) {
+            // 방금 만든 것이라 원래 const가 아닌 객체다.
+            const_cast<AnimationClipShared&>(*clip).rateScale = rateScale;
+        }
+
+        return clip;
     }
 
-    bool PlayEventClip(bool loops = true) noexcept {
-        const auto clip = EventClip();
+    bool PlayEventClip(bool loops = true, float rateScale = 1.0f) noexcept {
+        const auto clip = EventClip(rateScale);
         const auto reference = Reference(ClipAsset);
         return clip && With([&](SkeletalMeshComponent& c) noexcept {
                    return c.PlayAnimation(reference, loops).IsOk() &&

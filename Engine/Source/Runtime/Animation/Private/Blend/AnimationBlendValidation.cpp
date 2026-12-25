@@ -258,7 +258,8 @@ Result<void> CheckBoneSpeeds(const AnimationBlend& blend, const Skeleton& skelet
     }
 
     if (!blend.boneProfile.IsNone() &&
-        (!speeds.IsEmpty() || !animation_detail::HasBlendProfile(skeleton, blend.boneProfile))) {
+        (!speeds.IsEmpty() ||
+         animation_detail::FindBlendProfile(skeleton, blend.boneProfile) == nullptr)) {
         return Invalid(failure, Issue::BoneProfile);
     }
 

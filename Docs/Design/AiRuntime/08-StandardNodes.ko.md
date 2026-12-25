@@ -360,7 +360,7 @@ UE `AActor::MakeNoise`는 정적 delegate(`MakeNoiseDelegate`)를 부르고, AI 
 
 - **mesh**: controller Pawn의 첫 `SkeletalMeshComponent`(UE는 Character면 `GetMesh()`, 아니면 `FindComponentByClass` — Rocks `Character`에는 mesh 칸이 없어 뒤 갈래 하나다).
 - **실행**: 클립·controller·Pawn·mesh가 없으면 Failed. 이전 모드(`AnimationMode()`)를 두고 `PlayAnimation(clip, looping)`(실패는 Warning 뒤 Failed). nonBlocking이면 Succeeded. 아니면 InProgress이고 Tick한다.
-- **길이**(AID48): UE는 시작 때 에셋 `GetPlayLength`로 timer를 건다. Rocks 클립은 비동기로 로드되므로 Tick이 시작부터 지난 시간을 세고, `IsClipLoadPending()`이 끝나면 `LoadedClip()->playLength`를 읽는다. 로드가 실패해 사본이 없거나 mesh가 사라졌으면 Warning 뒤 Failed. 길이가 0 이하면 Info `{Node}> Instant success due to having a valid AnimationToPlay and Character with SkelMesh, but 0-length animation` 뒤 Succeeded(UE). looping이면 길이를 안 뒤에도 끝나지 않는다(UE — timer 없음, 중단까지). 아니면 지난 시간 ≥ 길이일 때 정리 뒤 Succeeded(UE timer 완료).
+- **길이**(AID48): UE는 시작 때 에셋 `GetPlayLength`로 timer를 건다. Rocks 클립은 비동기로 로드되므로 Tick이 시작부터 지난 시간을 세고, `IsClipLoadPending()`이 끝나면 `AnimationLength()`를 읽는다. 클립이면 길이(초)이고, 애니메이션 블렌드면 재생 위치의 범위인 1이다. 그래서 반복하지 않는 블렌드의 태스크는 1초 뒤에 끝난다(UE도 `GetPlayLength`가 1이라 같다). 로드가 실패해 사본이 없거나 mesh가 사라졌으면 Warning 뒤 Failed. 길이가 0 이하면 Info `{Node}> Instant success due to having a valid AnimationToPlay and Character with SkelMesh, but 0-length animation` 뒤 Succeeded(UE). looping이면 길이를 안 뒤에도 끝나지 않는다(UE — timer 없음, 중단까지). 아니면 지난 시간 ≥ 길이일 때 정리 뒤 Succeeded(UE timer 완료).
 - **정리**(UE `CleanUp`): mesh가 살아 있고 이전 모드가 `AnimationBlueprint`면 그 모드로 되돌린다. 길이 끝·중단에서 한다(nonBlocking·0 길이는 하지 않는다 — UE). 중단은 Aborted.
 - memory `{ObjectHandle mesh, double elapsed, float playLength(NaN = 아직 모름), AnimationMode previousMode, bool looping}`.
 - 설명 `{기반}: Anim:'{에셋 경로}' Looping:{값 또는 key} NonBlocking:{값 또는 key}`.
@@ -423,7 +423,7 @@ AI4c2:
 구현에서 정한 것이다(개정 25).
 
 - **파일.** 두 task는 `Tasks/BtMediaTasks.cpp`, 실행 노드는 `Tasks/BtRuntimePlayAnimation.h`·`BtRuntimePlaySound.h`다. Ai 의존: public `Animation`(클립 참조)·`AudioAssets`(사운드 참조), private `WorldIntegration`(SkeletalMeshComponent)·`EngineAudio`(AudioWorldSubsystem).
-- **PlayAnimation Tick.** 클립 요청 frame과 같은 frame에 첫 Tick이 온다(실행 뒤 같은 Tick — UE와 같다). 그래서 loader가 없는 World(대기하지 않는다 — 엔진 런타임 38.10절)는 첫 Tick에서 "로드된 사본 없음"(Warning `Behavior tree ({Asset}) task ({Node}) has no loaded animation clip`)으로 모드를 되돌리고 Failed다. mesh가 사라지면 `... lost its skeletal mesh ({Error})` 뒤 Failed다. PlayAnimation 호출 실패는 `... could not play the animation ({Error})` 뒤 Failed다.
+- **PlayAnimation Tick.** 클립 요청 frame과 같은 frame에 첫 Tick이 온다(실행 뒤 같은 Tick — UE와 같다). 그래서 loader가 없는 World(대기하지 않는다 — 엔진 런타임 38.10절)는 첫 Tick에서 "로드된 사본 없음"(Warning `Behavior tree ({Asset}) task ({Node}) has no loaded animation`)으로 모드를 되돌리고 Failed다. mesh가 사라지면 `... lost its skeletal mesh ({Error})` 뒤 Failed다. PlayAnimation 호출 실패는 `... could not play the animation ({Error})` 뒤 Failed다.
 - **설명.** 애니메이션은 에셋 id 글자(없으면 `None`), 사운드는 에셋 이름(Registry `GetName` — 없으면 `None`)이다.
 - **PlaySound 스냅숏 allocator.** template 노드 allocator다. 재생 쪽이 마지막 참조를 다른 스레드에서 놓을 수 있으므로 template 묶음 allocator는 스레드 안전해야 한다(엔진·World allocator가 그렇다 — 기본 트리 로드는 component loader의 allocator).
 - **EngineAudio.** `AudioComponent`가 생성 allocator를 쥐고(`ROCKS_NATIVE allocator_`) autoDestroy 콜백을 만든다. 콜백은 World 포인터와 component handle을 잡고 `Ended`에서 `OnPlaybackEnded(handle)`을 부른다. 파괴 실패는 Warning `Audio component #{Slot} could not auto destroy ({Error})`다. `AudioWorldSubsystem`은 `Initialize`에서 World를 쥐고 `Deinitialize`에서 놓는다.

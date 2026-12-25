@@ -270,6 +270,12 @@ TEST(AnimationBlend_ValidateAccepts) {
     value.boneProfile = scene.N("softspine");
     value.boneProfileSpeed = 8.0f;
     CHECK(scene.ValidateBlend());
+    // 방식은 보지 않는다. UE 편집기는 BlendMask만 고르게 한다.
+    for (BoneBlendProfile& profile : scene.SkeletonValue()->blendProfiles) {
+        profile.mode = BoneBlendProfileMode::BlendMask;
+    }
+
+    CHECK(scene.ValidateBlend());
     // 가산 종류가 모두 같으면 조준 블렌드다. 기준 클립은 비어 있어도 된다.
     SceneAsset base;
     REQUIRE(scene.CreateClip(BasePackageId, 30, 1.0f, base) &&

@@ -318,6 +318,13 @@ constexpr BrokenRule BrokenRules[] = {
          return true;
      },
      Issue::BlendProfile, 1},
+    // 섞기 마스크는 컴포지션의 블렌드가 쓰지 못한다.
+    {[](CompositionScene& s) noexcept {
+         s.SkeletonValue()->blendProfiles[0].mode = BoneBlendProfileMode::BlendMask;
+         s.Value()->blendIn.boneProfile = s.N("FastHead");
+         return true;
+     },
+     Issue::BlendProfile, 0},
     {[](CompositionScene& s) noexcept {
          s.Value()->blendOutTriggerTime = ClipNaN();
          return true;

@@ -31,7 +31,7 @@ struct BoneBlendProfile {
     ROCKS_PROPERTY(Edit, Category = "Blend Profile") Name name;
     ROCKS_PROPERTY(Edit, Category = "Blend Profile")
     BoneBlendProfileMode mode = BoneBlendProfileMode::WeightFactor;
-    // 적지 않은 본의 scale은 1이다. 같은 본을 두 번 적을 수 없다.
+    // 적지 않은 본의 scale은 1이고, BlendMask면 0이다. 같은 본을 두 번 적을 수 없다.
     ROCKS_PROPERTY(Edit, Category = "Blend Profile") Array<BoneBlendScale> bones;
 };
 

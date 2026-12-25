@@ -18,10 +18,8 @@ inline constexpr LogCategory LogUnrealExchangeSkeleton{"UnrealExchangeSkeleton"}
 
 // 커브 메타데이터 AssetUserData 클래스다(커브는 data.curves에 있다 — 6.3절 2번).
 constexpr StringView CurveMetaDataClass = "/Script/Engine.AnimCurveMetaData";
-// 그래프의 레이어 노드가 쓰는 방식이라 옮기지 않는다(21.8절).
-constexpr StringView BlendMaskMode = "BlendMask";
 // UE EBlendProfileMode 이름이다(BoneBlendProfileMode 열거 순서).
-constexpr StringView BlendProfileModeNames[] = {"TimeFactor", "WeightFactor"};
+constexpr StringView BlendProfileModeNames[] = {"TimeFactor", "WeightFactor", "BlendMask"};
 static_assert(sizeof(BlendProfileModeNames) / sizeof(BlendProfileModeNames[0]) ==
                   BoneBlendProfileModeCount,
               "blend profile mode names must list every BoneBlendProfileMode value in order");
@@ -238,20 +236,6 @@ struct ExchangeSkeletonBuilder : exchange_detail::ExchangeMeshContext {
             if (!ReadString(Member(item, "subobject"), profile.name) || !properties.IsObject() ||
                 !OptString(Member(properties, "Mode"), mode) || !OptArray(entries)) {
                 return Corrupt(Detail);
-            }
-
-            if (mode == BlendMaskMode) {
-                Log::Warning(LogUnrealExchangeSkeleton,
-                             "Unreal skeleton {Path} has blend mask {Profile}; blend masks are not "
-                             "imported",
-                             input.asset->objectPath, profile.name);
-                if (auto warned =
-                        Warn(AssetDiagnosticCode::UnsupportedSetting, Detail, profile.name);
-                    !warned) {
-                    return warned;
-                }
-
-                continue;
             }
 
             const usize found = FindName(BlendProfileModeNames, mode);

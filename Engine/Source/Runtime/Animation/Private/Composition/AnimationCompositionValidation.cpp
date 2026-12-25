@@ -268,9 +268,12 @@ Result<void> CheckBlend(ObjectRegistry& registry, const ObjectAccessContext& acc
         return Invalid(failure, Issue::BlendModeRange, index);
     }
 
-    if (!blend.boneProfile.IsNone() &&
-        !animation_detail::HasBlendProfile(skeleton, blend.boneProfile)) {
-        return Invalid(failure, Issue::BlendProfile, index);
+    if (!blend.boneProfile.IsNone()) {
+        const BoneBlendProfile* const profile =
+            animation_detail::FindBlendProfile(skeleton, blend.boneProfile);
+        if (profile == nullptr || profile->mode == BoneBlendProfileMode::BlendMask) {
+            return Invalid(failure, Issue::BlendProfile, index);
+        }
     }
 
     if (blend.easing != BlendEasing::Custom) {

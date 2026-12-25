@@ -4,7 +4,9 @@
 
 #include <Animation/BranchFilter.generated.h>
 #include <AnimationRuntime/Composition/AnimationCompositionPlacedSegment.h>
+#include <AnimationRuntime/InertialOffset.h>
 #include <AnimationRuntime/Tests/CompositionClipTestSupport.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <TestSupport/MathTestSupport.h>
 #include <WorldIntegration/Components/AnimationSlotLayer.generated.h>
@@ -29,6 +31,14 @@ constexpr float ReferenceArm = 10.0f;
 // MakeAnimatedClip의 morph 커브 값이다.
 constexpr float ClipMorph = 0.75f;
 constexpr double HalfBlend = 0.125;
+
+// 관성 블렌드로 from에서 to로 바꾸고 seconds가 지난 값이다. speed는 바꾸기 전에 초당 변하던 양이다.
+inline float Blended(float from, float to, float speed = 0.0f,
+                     double seconds = HalfBlend) noexcept {
+    const float sign = from < to ? -1.0f : 1.0f;
+    return to + sign * EvaluateInertialOffset(math::Abs(from - to), speed * sign,
+                                              static_cast<float>(seconds), BlendTime);
+}
 
 struct LayerSpec {
     StringView slot;

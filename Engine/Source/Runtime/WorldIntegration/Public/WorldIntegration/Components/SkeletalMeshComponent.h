@@ -798,9 +798,9 @@ public:
     // 지금 자세가 쓰는 완화한 입력이다. 축 범위 밖일 수 있다. 블렌드를 로드하지 않았으면 0이다.
     ROCKS_FUNCTION(Pure, ScriptCallable) Vec2 SmoothedAnimationBlendInput() const noexcept;
 
-    // 저장 필드 다섯을 쓰고 단일 노드로 바꾼 뒤 진행 0으로 pose를 평가한다(UE
-    // OverrideAnimationData — 이미 단일 노드면 실행 상태는 그대로). 오류: 비유한 위치·rate,
-    // 잘못된 soft 참조, 할당 실패(필드 그대로).
+    // 저장 필드 다섯을 쓰고 initialBlendInput을 0으로 되돌린다. 단일 노드로 바꾼 뒤 진행 0으로
+    // pose를 평가한다(UE OverrideAnimationData — 이미 단일 노드면 실행 상태는 그대로). 오류: 비유한
+    // 위치·rate, 잘못된 soft 참조, 할당 실패(필드 그대로).
     Result<void> OverrideAnimationData(const SoftObjectRef<AnimationAsset>& clip,
                                        bool looping = true, bool playing = true,
                                        float position = 0.0f, float rate = 1.0f) noexcept;
