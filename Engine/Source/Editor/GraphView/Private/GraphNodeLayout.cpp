@@ -1,3 +1,5 @@
+#include "GraphGestureRules.h"
+
 #include <Core/Math/MathUtility.h>
 #include <GraphView/GraphNodeBodySide.h>
 #include <GraphView/GraphNodeLayout.h>
@@ -199,6 +201,7 @@ Result<void> ComputeRerouteLayout(const GraphNodeStyle& style, const GraphNodeLa
     out.size = size;
     out.title = BoxAt({}, {});
     out.titleText = BoxAt({}, {});
+    out.titleDetails = BoxAt({}, {});
     out.pinArea = BoxAt({}, size);
     out.columnSplit = size.x;
     if (HasSize(input.errorSize)) {
@@ -221,9 +224,9 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     out.hasBodyArrow = false;
     out.hasPreviewButton = false;
     out.hasBody = false;
-    if (!ValidSize(input.titleSize) || !ValidSize(input.bannerSize) ||
-        !ValidSize(input.errorSize) || !ValidSize(input.bodySize) || !ValidRows(input.inputs) ||
-        !ValidRows(input.outputs)) {
+    if (!ValidSize(input.titleSize) || !ValidSize(input.titleDetailsSize) ||
+        !ValidSize(input.bannerSize) || !ValidSize(input.errorSize) || !ValidSize(input.bodySize) ||
+        !ValidRows(input.inputs) || !ValidRows(input.outputs)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -237,13 +240,17 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     }
 
     const GraphMargin& title = style.titlePadding;
-    const float titleHeight = title.top + input.titleSize.y + title.bottom;
-    float width = title.left + input.titleSize.x + title.right;
+    // 설명 줄이 있어도 핀이 격자에 맞게, 그 높이는 격자 간격의 배수로 올린다(UE
+    // SGraphNode::GetTitleBottomHeight의 여러 줄 제목과 같다).
+    const float detailsHeight =
+        math::Ceil(input.titleDetailsSize.y / GraphSnapGridSize) * GraphSnapGridSize;
+    const float titleHeight = title.top + input.titleSize.y + detailsHeight + title.bottom;
+    const float titleWidth = math::Max(input.titleSize.x, input.titleDetailsSize.x);
+    float width = title.left + titleWidth + title.right;
     if (input.bodyArrow) {
         const float buttons =
             input.previewButton ? style.titleButtonSize * 2.0f : style.titleButtonSize;
-        width = title.left + input.titleSize.x + style.titleButtonGap + buttons +
-                style.titleButtonMargin;
+        width = title.left + titleWidth + style.titleButtonGap + buttons + style.titleButtonMargin;
     }
 
     // 열 폭과 높이다.
@@ -294,6 +301,7 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
 
     out.title = BoxAt({0.0f, 0.0f}, {width, titleHeight});
     out.titleText = BoxAt({title.left, title.top}, input.titleSize);
+    out.titleDetails = BoxAt({title.left, title.top + input.titleSize.y}, input.titleDetailsSize);
     if (input.bodyArrow) {
         out.hasBodyArrow = true;
         out.bodyArrow = BoxAt({width - style.titleButtonMargin - style.titleButtonSize,

@@ -253,6 +253,7 @@ private:
     Result<void> PaintIssueRow(ui::PaintList& list, int32 layer,
                                const ui::Geometry& geometry) const noexcept;
     LinearColor TitleTextColor() const noexcept;
+    LinearColor TitleDetailsColor() const noexcept;
     // 단추 하나다(바탕과 아이콘). 바탕이 있거나 lit이면 아이콘이 흰색이다.
     Result<void> PaintButton(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
                              const Box2<float>& box, const ui::VectorImageKey& icon, bool lit,
@@ -287,6 +288,7 @@ private:
     mutable GraphNodeLayout layout_;
     // 레이블이다(핀 레이블은 입력 다음 출력 순, 이름 없는 핀은 빈 칸).
     SharedPtr<ui::TextLabel> titleLabel_;
+    SharedPtr<ui::TextLabel> titleDetailsLabel_;
     Array<SharedPtr<ui::TextLabel>> pinLabels_;
     SharedPtr<ui::TextLabel> bannerLabel_;
     SharedPtr<ui::TextLabel> errorLabel_;

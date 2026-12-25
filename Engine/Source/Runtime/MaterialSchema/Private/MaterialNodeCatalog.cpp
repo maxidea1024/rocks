@@ -188,6 +188,11 @@ Result<void> ValidateDefinition(const MaterialNodeDefinition& definition) noexce
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 제목 hook은 속성을 읽는다(Docs/Design/MaterialEditor 13.6절 MED77).
+    if (definition.title != nullptr && definition.propertiesSchema == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 에셋 참조 선언은 속성의 최상위 MaterialAssetReference 필드이고 같은 필드는 한 번이다.
     if (!definition.assetReferences.IsEmpty()) {
         if (definition.propertiesSchema == nullptr) {

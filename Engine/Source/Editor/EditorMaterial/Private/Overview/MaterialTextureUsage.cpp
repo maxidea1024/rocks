@@ -6,6 +6,7 @@
 
 #include "../EditorMaterialLog.h"
 #include "../MaterialNodeAssets.h"
+#include "../NodeTitles/MaterialAssetTitles.h"
 #include "../Parameters/MaterialParameterList.h"
 
 #include <AssetDatabase/LogicalPath.h>
@@ -238,41 +239,24 @@ Result<void> MaterialTextureUsage::AddSample(const nodegraph::GraphReadView& vie
                                              Contents& out) noexcept {
     Sample sample(allocator_);
     sample.place = {.graph = graph, .node = node.id};
-    auto named =
-        texture.IsNull() ? Result<bool>::Success(false) : ReadTextureName(texture, sample.name);
+    auto named = texture.IsNull() ? Result<bool>::Success(false)
+                                  : ReadMaterialAssetName(allocator_, sources_.index,
+                                                          sources_.packages, texture, sample.name);
     if (!named) {
         return Result<void>::Failure(named.Error());
     }
 
     sample.key = named.Value() ? texture.value : node.id;
     if (!named.Value()) {
-        if (auto title = nodegraph::ReadGraphNodeTitle(sources_.registry, view.Document().domain,
-                                                       node, allocator_, sample.name);
-            !title) {
-            return title;
+        nodegraph::GraphNodeTitle title(allocator_);
+        if (auto read = nodegraph::ReadGraphNodeTitle(view, node, allocator_, title); !read) {
+            return read;
         }
+
+        sample.name = Move(title.name);
     }
 
     return out.samples.TryPushBack(Move(sample));
-}
-
-Result<bool> MaterialTextureUsage::ReadTextureName(AssetId texture, String& out) noexcept {
-    // 색인 경로가 먼저다(이름 바꾸기를 따라간다). 저장하지 않은 새 에셋은 패키지가 경로를 쥔다.
-    const auto entry = sources_.index.FindById(texture);
-    const EditorPackageInfo* package = entry ? nullptr : sources_.packages.Find(texture);
-    if (!entry && package == nullptr) {
-        return Result<bool>::Success(false);
-    }
-
-    const StringView text = entry ? entry.Value()->path.View() : package->logicalPath.View();
-    const auto path = ParseLogicalPath(allocator_, text);
-    if (!path && path.Error() == ErrorCode::OutOfMemory) {
-        return Result<bool>::Failure(path.Error());
-    }
-
-    // 가를 수 없는 경로도 목록에서 빠지지 않게 그대로 보인다.
-    const Result<void> named = out.TryAssign(path ? path.Value().Name() : text);
-    return named ? Result<bool>::Success(true) : Result<bool>::Failure(named.Error());
 }
 
 Result<void> MaterialTextureUsage::Track(AssetId asset) noexcept {

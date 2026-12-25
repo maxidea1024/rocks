@@ -191,6 +191,7 @@ void GraphNodeElement::RemoveLabels() noexcept {
     };
 
     remove(titleLabel_);
+    remove(titleDetailsLabel_);
     for (const SharedPtr<ui::TextLabel>& label : pinLabels_) {
         remove(label);
     }
@@ -199,6 +200,7 @@ void GraphNodeElement::RemoveLabels() noexcept {
     remove(errorLabel_);
     remove(bubbleLabel_);
     titleLabel_ = {};
+    titleDetailsLabel_ = {};
     pinLabels_.Clear();
     bannerLabel_ = {};
     errorLabel_ = {};
@@ -234,6 +236,15 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
         }
 
         titleLabel_ = made.Value();
+    }
+
+    if (!content_.titleDetails.IsEmpty() && !content_.reroute) {
+        auto made = MakeLabel(content_.titleDetails, style_.titleDetailsFont, TitleDetailsColor());
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        titleDetailsLabel_ = made.Value();
     }
 
     if (auto reserved = pinLabels_.TryReserve(content_.inputs.Size() + content_.outputs.Size());
@@ -435,6 +446,11 @@ LinearColor GraphNodeElement::TitleTextColor() const noexcept {
     return content_.disabled ? WithAlpha(color, style_.disabledTitleTextAlpha) : color;
 }
 
+LinearColor GraphNodeElement::TitleDetailsColor() const noexcept {
+    const LinearColor color = TitleTextColor();
+    return WithAlpha(color, color.a * style_.titleDetailsTextAlpha);
+}
+
 void GraphNodeElement::SetPreviewed(bool previewed) noexcept {
     if (previewed == previewed_) {
         return;
@@ -443,6 +459,10 @@ void GraphNodeElement::SetPreviewed(bool previewed) noexcept {
     previewed_ = previewed;
     if (titleLabel_) {
         titleLabel_->SetColor(ui::ColorRef::Specified(TitleTextColor()));
+    }
+
+    if (titleDetailsLabel_) {
+        titleDetailsLabel_->SetColor(ui::ColorRef::Specified(TitleDetailsColor()));
     }
 
     InvalidatePaint();
@@ -571,7 +591,12 @@ void GraphNodeElement::ApplyDetail() noexcept {
         titleLabel_->SetVisibility(detail_ == GraphDetail::Lowest ? hidden : shown);
     }
 
+    // 설명 줄은 핀 이름처럼 작은 글자라 같은 등급에서 숨긴다.
     const bool pinNames = detail_ > GraphDetail::Low;
+    if (titleDetailsLabel_) {
+        titleDetailsLabel_->SetVisibility(pinNames ? shown : hidden);
+    }
+
     for (const SharedPtr<ui::TextLabel>& label : pinLabels_) {
         if (label) {
             label->SetVisibility(pinNames ? shown : hidden);
@@ -675,6 +700,7 @@ Vec2 GraphNodeElement::MeasureLayout() const noexcept {
 
     GraphNodeLayoutInput input;
     input.titleSize = LabelSize(titleLabel_);
+    input.titleDetailsSize = LabelSize(titleDetailsLabel_);
     input.inputs = inputs.View();
     input.outputs = outputs.View();
     input.bannerSize = LabelSize(bannerLabel_);
@@ -715,6 +741,10 @@ Result<void> GraphNodeElement::Arrange(const ui::Geometry& geometry) noexcept {
     };
 
     if (auto placed = place(titleLabel_, layout_.titleText.min); !placed) {
+        return placed;
+    }
+
+    if (auto placed = place(titleDetailsLabel_, layout_.titleDetails.min); !placed) {
         return placed;
     }
 

@@ -21,6 +21,8 @@ struct GraphPinRowInput {
 // 노드 하나의 배치 입력이다.
 struct GraphNodeLayoutInput {
     Vec2 titleSize{};
+    // 제목 아래 설명 줄의 글자 크기다(없으면 0).
+    Vec2 titleDetailsSize{};
     Span<const GraphPinRowInput> inputs;
     Span<const GraphPinRowInput> outputs;
     // 비활성 띠·오류 줄 글자 크기다(없으면 0).
@@ -65,6 +67,8 @@ struct GraphNodeLayout {
     // 제목 색 칸과 제목 글자 자리다.
     Box2<float> title;
     Box2<float> titleText;
+    // 설명 줄 글자 자리다(없으면 제목 글자 아래의 빈 칸).
+    Box2<float> titleDetails;
     // 핀 영역(제목 아래부터 핀 줄과 위아래 여백까지 — 노드 폭 전체)과 입력·출력 열 경계 x다(MEG2 —
     // 출력 열은 출력 줄 내용의 최대 폭으로 오른쪽에 붙고 남는 폭은 입력 열이 갖는다). 출력 핀이
     // 없으면 경계는 노드 폭(입력 열만), 입력 핀이 없고 출력 핀이 있으면 0(출력 열만)이다.

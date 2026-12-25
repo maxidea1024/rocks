@@ -79,6 +79,13 @@ public:
     Span<const StringView>
     NodeIdentityFields(const nodegraph::NodeTypeDescriptor& type) const noexcept override;
 
+    // 정의의 title hook이 정한 제목이다(Docs/Design/MaterialEditor 13.6절 MED76·MED77). hook이 없는
+    // 파라미터 노드는 작은따옴표로 싼 파라미터 이름과 메뉴 이름이고, 그 밖은 메뉴 이름이다. 속성을
+    // 읽지 못하는 노드도 메뉴 이름이다. 오류: 할당 실패.
+    Result<void> DescribeNodeTitle(const nodegraph::GraphReadView& view,
+                                   const nodegraph::GraphNode& node, Allocator& allocator,
+                                   nodegraph::GraphNodeTitle& out) const noexcept override;
+
     // 입력 핀 값 편집기 서술이다(NodeGraph 11.4.7절 GD-V57): Numeric·Float1·Double1 → Float,
     // Float2–4·Double2–4 → Vector2–4, Int1·UInt1 → Integer(범위 ±MaterialPinIntegerLimit), Bool →
     // Bool, 그 밖 None. 정의의 정적 핀이면 기본값은 정의의 MaterialPinDefault이고(Numeric 핀은 그

@@ -334,13 +334,20 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
         out.pinsError = collected.Error();
     }
 
-    String title(allocator);
-    if (auto described = nodegraph::ReadGraphNodeTitle(registry, domain, node, allocator, title);
+    nodegraph::GraphNodeTitle title(allocator);
+    if (auto described = nodegraph::ReadGraphNodeTitle(input.view, node, allocator, title);
         !described) {
         return described;
     }
 
-    out.title = Text::FromValue(title.View());
+    if (input.presenter != nullptr && registered != nullptr) {
+        if (auto adjusted = input.presenter->AdjustTitle(input.view, node, title); !adjusted) {
+            return adjusted;
+        }
+    }
+
+    out.title = Text::FromValue(title.name.View());
+    out.titleDetails = title.details.IsEmpty() ? Text() : Text::FromValue(title.details.View());
 
     if (out.issue != GraphNodeIssue::None) {
         // 자리 노드·핀 목록 실패: 간선 끝·retainedPins로 핀 줄을 만든다.

@@ -2,6 +2,7 @@
 
 #include <Core/Hash/TypeHash.h>
 #include <Core/Text/NamePool.h>
+#include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphSemantic.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 
@@ -110,8 +111,10 @@ Result<void> GraphSchema::WriteNewNodeProperties(const GraphReadView& view,
     return hasProperties ? Result<void>::Failure(ErrorCode::Unsupported) : Result<void>::Success();
 }
 
-Result<void> GraphSchema::DescribeNodeTitle(const GraphNode& node, Allocator& allocator,
-                                            String& out) const noexcept {
+Result<void> GraphSchema::DescribeNodeTitle(const GraphReadView& view, const GraphNode& node,
+                                            Allocator& allocator,
+                                            GraphNodeTitle& out) const noexcept {
+    static_cast<void>(view);
     static_cast<void>(node);
     static_cast<void>(allocator);
     out.Clear();

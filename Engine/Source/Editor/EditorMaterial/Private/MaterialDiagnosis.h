@@ -35,7 +35,16 @@ struct MaterialTranslation;
 
 } // namespace rocks::material
 
+namespace rocks::nodegraph {
+
+class GraphReadView;
+struct GraphNodeTitle;
+
+} // namespace rocks::nodegraph
+
 namespace rocks::editor {
+
+class MaterialAssetTitles;
 
 // 번역 결과(IR)에서 센 자원 수다. 셰이더 명령 수가 아니다.
 struct MaterialStatistics {
@@ -93,6 +102,8 @@ public:
         material::MaterialTranslationTarget target{};
         // 셰이더 컴파일 결과를 읽을 표다(없으면 셰이더 오류를 보지 않는다).
         const shader::DevelopmentMaterialBundleTable* shaders = nullptr;
+        // 노드 이름에 에셋 이름을 넣는다(없으면 문서의 이름만 쓴다). 이 객체보다 오래 산다.
+        const MaterialAssetTitles* titles = nullptr;
     };
 
     MaterialDiagnosis(Allocator& allocator, const Sources& sources) noexcept;
@@ -221,6 +232,9 @@ private:
                                   nodegraph::GraphDiagnosticList& out) noexcept;
     // found_의 오류가 마지막에 알린 것과 다르면 기억하고 true다.
     Result<bool> NoteErrors(MaterialShaderVerdict verdict) noexcept;
+    // 노드의 제목이다(에셋 이름까지).
+    Result<void> ReadTitle(const nodegraph::GraphReadView& view, const nodegraph::GraphNode& node,
+                           nodegraph::GraphNodeTitle& out) const noexcept;
     static Result<void> AddFinding(const nodegraph::GraphDiagnostic& diagnostic, String&& title,
                                    Findings& out) noexcept;
     MaterialDiagnosisChange Compare(const Findings& next) const noexcept;

@@ -13,6 +13,7 @@
 #include "MaterialPinPresenter.h"
 #include "MaterialStatsListing.h"
 #include "NodePreviews/MaterialNodePreviews.h"
+#include "NodeTitles/MaterialAssetTitles.h"
 #include "Overview/MaterialOverviewTab.h"
 #include "Parameters/MaterialParametersTab.h"
 #include "Preview/MaterialPreview.h"
@@ -100,7 +101,8 @@ Result<void> MaterialEditorWindow::BuildStats(const MaterialEditorWindowArgs& ar
                                        .catalog = *args.catalog,
                                        .material = material_,
                                        .target = *args.target,
-                                       .shaders = &shader::DevelopmentMaterialBundles()});
+                                       .shaders = &shader::DevelopmentMaterialBundles(),
+                                       .titles = titles_.Get()});
         if (!diagnosis) {
             return Result<void>::Failure(diagnosis.Error());
         }
@@ -130,6 +132,7 @@ void MaterialEditorWindow::Update() noexcept {
     }
 
     canvas_->SyncReadOnly();
+    pins_->FollowAssetNames();
     tools_->Update();
     paletteFeed_->Update();
     UpdateNodeViewing();

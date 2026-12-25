@@ -21,6 +21,7 @@ class SemanticNodeWriter;
 class GraphCommandList;
 class GraphIdSource;
 struct GraphDiagnosticList;
+struct GraphNodeTitle;
 
 // 붙여넣기 판정이다(9.4절).
 enum class PasteDecision : uint8 {
@@ -195,18 +196,20 @@ public:
     // 동안 산다. 기본은 늘 빈 문구다.
     virtual StringView ConnectReasonMessage(uint32 reasonCode) const noexcept;
 
-    // node의 제목을 out에 쓴다(먼저 비운다). 비운 채면 화면은 종류의 메뉴 이름을 쓴다(기본). 이름이
-    // 있는 노드(입력·변수 등)가 그 이름을 보일 때 재정의한다(UE UEdGraphNode::GetNodeTitle).
-    // 동기·빠름(노드를 채울 때마다 부른다). allocator는 임시 할당이다.
+    // node의 제목을 out에 쓴다(먼저 비운다). 이름을 비운 채면 화면은 종류의 메뉴 이름을 쓴다(기본).
+    // 이름이나 값이 있는 노드(입력·변수·상수 등)가 그것을 보일 때 재정의한다(UE
+    // UEdGraphNode::GetNodeTitle). view는 node가 든 문서다(다른 노드의 이름을 보이는 노드가
+    // 읽는다). 동기·빠름(노드를 채울 때마다 부른다). allocator는 임시 할당이다.
     //
     // 사용 예(도메인 재정의):
     //   auto reader = NodePropertyReader::Open(allocator, node.properties.bytes.View(), schema);
     //   auto name = reader.Value().ReadText("name");
-    //   return out.TryAssign(name.Value());
+    //   return out.name.TryAssign(name.Value());
     //
     // 오류: 할당 실패. 읽을 수 없는 속성은 오류가 아니라 빈 제목이다.
-    virtual Result<void> DescribeNodeTitle(const GraphNode& node, Allocator& allocator,
-                                           String& out) const noexcept;
+    virtual Result<void> DescribeNodeTitle(const GraphReadView& view, const GraphNode& node,
+                                           Allocator& allocator,
+                                           GraphNodeTitle& out) const noexcept;
 
     // 핀 타입 id의 저장 이름을 out에 쓴다(10장 — 접은 그래프 경계 핀 GraphBoundaryPin.type). 저장
     // 이름은 세션마다 같아야 한다. 기본은 표 이름(PinTypes)이고, 표 밖 id(UnresolvedPinType 포함)면

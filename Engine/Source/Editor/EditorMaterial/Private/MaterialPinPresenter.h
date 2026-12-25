@@ -11,6 +11,7 @@
 #include <MaterialSchema/MaterialOutputPins.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
 
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -29,6 +30,7 @@ namespace rocks::editor {
 
 class EditDocument;
 class GraphCanvas;
+class MaterialAssetTitles;
 
 // 결과 노드 핀 하나의 지금 모양이다.
 struct MaterialPinLook {
@@ -67,6 +69,12 @@ public:
         catalog_ = &catalog;
     }
 
+    // 노드 제목에 넣을 에셋 이름이다(13.6절 MED78). Stop이 놓는다.
+    void SetAssetTitles(const SharedPtr<MaterialAssetTitles>& titles) noexcept;
+
+    // 에셋 이름이 바뀌었을 수 있으면 캔버스에 다시 보라고 알린다. 창이 프레임마다 부른다.
+    void FollowAssetNames() noexcept;
+
     // 문서를 구독한다(Initialize 뒤). asset은 문서의 머티리얼이고 문서는 Stop까지 산다. 오류: 구독
     // 오류.
     Result<void> Start(EditDocument& document, ObjectHandle asset,
@@ -83,6 +91,8 @@ public:
     void Present(const GraphPinPresentationQuery& query,
                  GraphPinPresentation& out) const noexcept override;
     Optional<LinearColor> TitleColor(const nodegraph::GraphNode& node) const noexcept override;
+    Result<void> AdjustTitle(const nodegraph::GraphReadView& view, const nodegraph::GraphNode& node,
+                             nodegraph::GraphNodeTitle& title) const noexcept override;
 
     const MaterialPinLook& Look(material::MaterialOutputPin pin) const noexcept {
         return looks_[static_cast<usize>(pin)];
@@ -102,6 +112,8 @@ private:
                          MaterialPinLook (&looks)[material::MaterialOutputPinCount]) const noexcept;
     // 제목색을 다시 정하고 앞과 다르면 참이다.
     bool UpdateTitleColors(const nodegraph::GraphReadView& view) noexcept;
+    // 다른 노드나 에셋의 이름을 보이는 제목이 바뀌었을 수 있으면 참이다(재경유 선언, 에셋 색인).
+    bool UpdateTitleNames(const nodegraph::GraphReadView& view) noexcept;
     // 읽지 못했다: 모든 핀이 보통 모양이다(문서마다 Warning 한 번).
     void ShowAll(MaterialPinLook (&looks)[material::MaterialOutputPinCount],
                  ErrorCode error) noexcept;
@@ -119,6 +131,7 @@ private:
     Name functionCallType_{};
     Name getAttributesType_{};
     Name setAttributesType_{};
+    Name rerouteDeclarationType_{};
     // 결과 노드 핀 키다(MaterialOutputPin 순서).
     Name outputKeys_[material::MaterialOutputPinCount]{};
     // 묶기 노드 입력·풀기 노드 출력의 핀 키다(그 노드에 없는 핀은 빈 Name).
@@ -128,6 +141,10 @@ private:
     bool failureLogged_ = false;
     const material::MaterialNodeCatalog* catalog_ = nullptr;
     MaterialNodeTitleColors titleColors_;
+    SharedPtr<MaterialAssetTitles> titles_;
+    // 마지막 Update가 본 에셋 색인과 재경유 선언이다.
+    uint64 titlesRevision_ = 0;
+    ContentHash rerouteNames_{};
 };
 
 // 결과 노드·함수 호출이 아닌 노드의 핀 이름을 정한다(MEP10 — UE UMaterialGraphNode): 서술 이름이

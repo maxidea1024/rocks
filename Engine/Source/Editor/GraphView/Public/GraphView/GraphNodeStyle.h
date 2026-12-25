@@ -35,6 +35,10 @@ struct GraphNodeStyle {
     // 알파 0.25).
     LinearColor titleTextColor{0.5776f, 0.5776f, 0.5776f, 1.0f};
     float disabledTitleTextAlpha = 0.3f;
+    // 제목 아래 설명 줄이다(11.4.2절 GD-V146 — UE는 Italic 9, 알파 0.5). 색은 제목 글자색에 이
+    // 알파를 곱한다.
+    ui::FontStyle titleDetailsFont{ui::Typeface::Regular, 11.0f};
+    float titleDetailsTextAlpha = 0.6f;
     LinearColor pinTextColor{0.552f, 0.552f, 0.552f, 1.0f};
     float disabledPinTextAlpha = 0.5f;
     float disabledOrphanPinTextAlpha = 0.25f;

@@ -4,6 +4,8 @@
 
 #include "MaterialDiagnosis.h"
 
+#include "NodeTitles/MaterialAssetTitles.h"
+
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <ContentHashing/ContentHasher.h>
@@ -21,6 +23,7 @@
 #include <MaterialCook/MaterialOutputNode.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
 #include <NodeGraph/GraphNodeTitle.h>
+#include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <Object/ObjectRegistry.h>
 #include <ShaderCompiler/DevelopmentMaterialBundles.h>
@@ -265,6 +268,7 @@ Result<void> MaterialDiagnosis::AddShaderErrors(const Findings& translated,
     }
 
     const nodegraph::GraphDocument& document = material.Value()->graph;
+    const nodegraph::GraphReadView view(document, sources_.catalog.Registry());
     for (const MaterialErrorLine& error : errors) {
         const FoundSite site = FindSite(translated.expandedSites.View(), error.node);
         const FoundGraphNode place = FindGraphNode(document, site.node);
@@ -281,16 +285,14 @@ Result<void> MaterialDiagnosis::AddShaderErrors(const Findings& translated,
             return copied;
         }
 
-        String title(allocator_);
+        nodegraph::GraphNodeTitle title(allocator_);
         if (place.node != nullptr) {
-            if (auto read = nodegraph::ReadGraphNodeTitle(
-                    sources_.catalog.Registry(), document.domain, *place.node, allocator_, title);
-                !read) {
+            if (auto read = ReadTitle(view, *place.node, title); !read) {
                 return read;
             }
         }
 
-        if (auto added = AddFinding(diagnostic, Move(title), out); !added) {
+        if (auto added = AddFinding(diagnostic, Move(title.name), out); !added) {
             return added;
         }
     }
@@ -482,28 +484,34 @@ Result<void> MaterialDiagnosis::ReadStatistics(const material::MaterialTranslati
     return Result<void>::Success();
 }
 
+Result<void> MaterialDiagnosis::ReadTitle(const nodegraph::GraphReadView& view,
+                                          const nodegraph::GraphNode& node,
+                                          nodegraph::GraphNodeTitle& out) const noexcept {
+    return sources_.titles != nullptr ? sources_.titles->Read(view, node, out)
+                                      : nodegraph::ReadGraphNodeTitle(view, node, allocator_, out);
+}
+
 Result<void> MaterialDiagnosis::Collect(const nodegraph::GraphDocument& document,
                                         const nodegraph::GraphDiagnosticList& from,
                                         Span<const material::MaterialExpandedSite> sites,
                                         nodegraph::GraphDiagnosticSeverity severity,
                                         Findings& out) const noexcept {
+    const nodegraph::GraphReadView view(document, sources_.catalog.Registry());
     for (const nodegraph::GraphDiagnostic& diagnostic : from.items) {
         if (diagnostic.severity != severity) {
             continue;
         }
 
         const FoundSite site = FindSite(sites, diagnostic.node);
-        String title(allocator_);
+        nodegraph::GraphNodeTitle title(allocator_);
         if (const nodegraph::GraphNode* node = FindGraphNode(document, site.node).node) {
-            if (auto read = nodegraph::ReadGraphNodeTitle(
-                    sources_.catalog.Registry(), document.domain, *node, allocator_, title);
-                !read) {
+            if (auto read = ReadTitle(view, *node, title); !read) {
                 return read;
             }
         }
 
         if (site.node == diagnostic.node) {
-            if (auto added = AddFinding(diagnostic, Move(title), out); !added) {
+            if (auto added = AddFinding(diagnostic, Move(title.name), out); !added) {
                 return added;
             }
 
@@ -525,7 +533,7 @@ Result<void> MaterialDiagnosis::Collect(const nodegraph::GraphDocument& document
             return copied;
         }
 
-        if (auto added = AddFinding(outer, Move(title), out); !added) {
+        if (auto added = AddFinding(outer, Move(title.name), out); !added) {
             return added;
         }
     }

@@ -65,6 +65,7 @@ struct GraphNodePropertyChange;
 class GraphSessionModel;
 class GraphVisualRegistry;
 class MaterialApplyFlow;
+class MaterialAssetTitles;
 class MaterialDiagnosis;
 class MaterialEditorPreferences;
 class MaterialFindWords;
@@ -504,6 +505,8 @@ private:
     SharedPtr<GraphCanvas> canvas_;
     // 머티리얼 설정에 따라 결과 노드 핀을 숨기고 흐리게 한다(8장 — Release가 캔버스에서 뗀다).
     SharedPtr<MaterialPinPresenter> pins_;
+    // 노드 제목의 에셋 이름이다(캔버스·진단·노드 보기가 함께 쓴다).
+    SharedPtr<MaterialAssetTitles> titles_;
     // 새 노드와 Details 편집에 에셋이 정하는 속성을 채운다(9.2절 MEN7 — Release가 캔버스와 대리
     // 편집에서 뗀 뒤 부순다).
     UniquePtr<MaterialNodeAssets> nodeAssets_;

@@ -296,6 +296,63 @@ TEST(GraphView_NodeLayoutRows) {
     CHECK(!capped && capped.Error() == ErrorCode::CapacityExceeded);
 }
 
+// 설명 줄은 이름 바로 아래이고, 그 높이만큼 핀이 내려간다. 높이는 격자 간격의 배수로 올려 핀이
+// 격자에서 벗어나지 않는다. 폭은 두 줄 가운데 넓은 쪽이다.
+TEST(GraphView_NodeLayoutTitleDetails) {
+    const GraphNodeStyle style;
+    SystemAllocator allocator;
+    const Vec2 titleText{50, 12};
+    const GraphPinRowInput inputs[] = {{{20, 10}, {}, PinKind::Data}};
+    GraphNodeLayoutInput input;
+    input.titleSize = titleText;
+    input.inputs = inputs;
+    GraphNodeLayout plain(allocator);
+    REQUIRE(ComputeGraphNodeLayout(style, input, plain));
+
+    const editor::GraphMargin& title = style.titlePadding;
+    const struct {
+        Vec2 size;
+        float added;
+    } cases[] = {{{40, 1}, 16.0f}, {{40, 16}, 16.0f}, {{400, 17}, 32.0f}};
+    for (const auto& item : cases) {
+        input.titleDetailsSize = item.size;
+        GraphNodeLayout layout(allocator);
+        REQUIRE(ComputeGraphNodeLayout(style, input, layout));
+        const float top = title.top + titleText.y;
+        CHECK(Near(layout.titleText.min, plain.titleText.min));
+        CHECK(BoxIs(layout.titleDetails, {title.left, top},
+                    {title.left + item.size.x, top + item.size.y}));
+        CHECK(Near(layout.title.Size().y, plain.title.Size().y + item.added));
+        CHECK(Near(layout.inputs[0].endpoint.y, plain.inputs[0].endpoint.y + item.added));
+        CHECK(layout.size.x >= title.left + item.size.x + title.right - Tolerance);
+    }
+
+    input.titleDetailsSize = {40, -1};
+    GraphNodeLayout layout(allocator);
+    auto rejected = ComputeGraphNodeLayout(style, input, layout);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+}
+
+// 도메인이 적은 설명 줄은 이름과 따로 온다. 없으면 빈 글이다.
+TEST(GraphView_NodeContentTitleDetails) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    Sample sample(env);
+    REQUIRE(sample.ok);
+    VisualBench bench(env);
+    REQUIRE(bench.ok);
+    ContentBench content(env, sample.document, &sample.layout, bench.visuals);
+    GraphNodeContent add(env.allocator);
+    REQUIRE(content.Build(SampleMain, SampleAdd, GraphPinVisibility::All, add));
+    CHECK(add.titleDetails.IsEmpty());
+
+    env.schema.nodeTitle = "'Gloss'";
+    env.schema.nodeDetails = "Param (0.5)";
+    REQUIRE(content.Build(SampleMain, SampleAdd, GraphPinVisibility::All, add));
+    CHECK(TextIs(add.title, "'Gloss'"));
+    CHECK(TextIs(add.titleDetails, "Param (0.5)"));
+}
+
 // 시각 등록 테이블: 노드 종류 → 도메인 → 공통 기본 순서, 흐름·wildcard·테이블 밖 타입, 거부.
 TEST(GraphView_VisualRegistryLookup) {
     TestEnv env;

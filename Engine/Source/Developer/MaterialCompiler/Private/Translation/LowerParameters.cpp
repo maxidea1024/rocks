@@ -2,6 +2,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Memory.h>
 #include <MaterialCompiler/MaterialParameterDefaults.h>
+#include <MaterialSchema/MaterialParameterMetadata.h>
 #include <MaterialSchema/Nodes/Parameters/ParametersNodeEnums.h>
 
 #include "LoweringContext.h"
@@ -17,9 +18,6 @@
 namespace rocks::material::detail {
 
 namespace {
-
-// custom primitive data의 float 수다(UE FCustomPrimitiveData::NumCustomPrimitiveDataFloats).
-constexpr int64 MaxCustomPrimitiveDataFloats = 36;
 
 // 컬렉션 변환 종류마다 필요한 연속 벡터 수다(UE MaterialExpressions.cpp:17366–17405).
 constexpr uint32 PositionMatrixVectors = 4;

@@ -11,9 +11,11 @@
 | ME7a | Hide Unrelated 토글과 옵션, Clean Graph 콤보(Clean Up·Hide Unconnected Pins·Fixup mismatched samplers) | 13.7절 ME7a 시험, 캡처 |
 | ME7b | 노드 메뉴 명령(변환·Use Current Texture·이름 있는 재경유·Favorites), 핀 메뉴 명령(Promote to Parameter·Connect To·Delete Pin), Create ComponentMask Node | 13.7절 ME7b 시험, 캡처 |
 | ME7c | Parameters·Overview 탭, 파라미터 묶음 이름 후보, 같은 이름의 파라미터 노드 색 | 13.7절 ME7c 시험, 캡처 |
-| ME7d | Custom Primitive Data·Named Reroutes 탭, 재경유 노드의 색 | 13.7절 ME7d 시험, 캡처 |
+| ME7d1 | 노드 제목 | 13.7절 ME7d1 시험, 캡처 |
+| ME7d2 | Named Reroutes 탭과 노드 메뉴 항목, 재경유 노드의 색, 붙여 넣기 | 13.7절 ME7d2 시험, 캡처 |
+| ME7d3 | Custom Primitive Data 탭과 런타임 기반 | 13.7절 ME7d3 시험, 캡처 |
 
-ME7d의 세부(13.6절)는 착수할 때 이 문서에 더한다. 지금은 화면과 동작만 정한다.
+ME7d3의 런타임 기반(13.6절)은 착수할 때 세부를 더한다.
 
 모든 편집은 그래프 명령 하나로 실행한다. 그래서 undo도 하나다. 읽기 전용 문서에서는 편집 명령이 꺼진다.
 
@@ -216,11 +218,65 @@ ME7d의 세부(13.6절)는 착수할 때 이 문서에 더한다. 지금은 화�
   - 하나만 고른다. 누르면 이 머티리얼 안에서 그 텍스처를 쓰는 마지막 노드를 Details에 보인다. 캔버스의 선택은 그대로이고, 다음에 선택이 바뀌면 Details가 선택을 따른다. Details가 뒤에 있으면 앞으로 가져오지 않고 탭만 깜빡인다. 함수 안에만 있으면 아무것도 바꾸지 않는다.
   - 탭이 보일 때 그래프, 부르는 함수, 에셋 색인이 바뀌면 다시 센다. 읽지 못한 함수는 Warning을 남기고 건너뛴다.
 
-### 13.6 ME7d Custom Primitive Data·Named Reroutes 탭
+### 13.6 ME7d 노드 제목, Named Reroutes·Custom Primitive Data 탭
 
-- **Custom Primitive Data.** 왼쪽 아래, 닫힌 채 시작한다. 번호·이름·미리보기 값의 표와 "Use Preview Values" 체크다. 겹친 번호는 붉게 보인다. 오른쪽 클릭 메뉴는 Clear Values와 Copy Defaults to Values다. 켜면 미리보기 메시의 custom primitive data로 넣는다.
-- **Named Reroutes.** 오른쪽 옆줄에서 Palette 다음, 접힌 채 시작한다. 선언마다 색 견본과 이름이다. 두 번 누르면 선언으로 가고, 끌어 놓으면 사용 노드가 생긴다.
-- 선언과 사용 노드의 제목 색은 선언의 `nodeColor`다. 선언을 잃은 사용 노드는 검정이다. 새 선언의 색은 id에서 정한다.
+세 단계다.
+
+- **ME7d1 노드 제목:** 지금은 모든 노드가 종류 이름만 보인다. UE처럼 파라미터 이름, 값, 함수 이름을 보인다.
+- **ME7d2 Named Reroutes:** 탭, 노드 메뉴의 항목, 제목색, 붙여 넣기.
+- **ME7d3 Custom Primitive Data:** 탭과 런타임 기반. 지금은 셰이더가 늘 0을 읽는다. World 컴포넌트가 값을 갖고 장면 데이터로 올려야 탭이 뜻을 가진다.
+
+#### ME7d1 노드 제목
+
+- **MED76 제목은 이름 한 줄과 설명 줄이다**(UE `GetCaption`, `UMaterialGraphNode::GetNodeTitle`).
+  - 이름 줄은 제목 글자 그대로다. 설명 줄은 그 아래에 작고 흐리게 보인다. 찾기 결과, 진단, 연결선 툴팁에는 이름 줄만 쓴다.
+  - 파라미터 노드는 이름 줄이 작은따옴표로 싼 파라미터 이름이고, 설명 줄이 종류와 기본값이다. 이름이 비면 종류가 이름 줄이다.
+  - 상수, 마스크, 좌표처럼 값이 뜻인 노드는 값이 이름 줄이다. 아래 표와 같다. 표에 없는 노드는 메뉴 이름 그대로다.
+
+| 노드 | 이름 줄 | 설명 줄 |
+|---|---|---|
+| Constant, Constant2·3·4, Constant Double | `0.5`, `1,0,0` | |
+| Static Bool | `Static Bool (True)` | |
+| Scalar·Curve Atlas Row Parameter | `'Roughness'` | `Param (0.5)` |
+| Vector·Double Vector Parameter | `'Tint'` | `Param (1,0,0,1)` |
+| 위의 파라미터가 custom primitive data를 쓸 때 | `'Tint'` | `Custom Primitive Data`, `Index 0, 1, 2, 3`(35를 넘는 칸은 `N/A`) |
+| Channel Mask Parameter | `'Mask'` | `Red` |
+| Static Switch·Static Bool Parameter | `'UseDetail'` | `Switch Param (True)`, `Static Bool Param (True)` |
+| Static Component Mask Parameter | `'Channels'` | `Mask (R G)` |
+| 그 밖의 파라미터(텍스처, 폰트, 볼륨, 컬렉션) | `'BaseColor'` | 메뉴 이름(`Param2D`) |
+| Component Mask | `Mask (R G)` | |
+| Texture Coordinate | `TexCoord[0]` | |
+| Time | `Time`, `Time (Stopped)`, `Time (Period of 2.00)` | |
+| World·Local·Object·Actor·Particle Position, Bounds | 고른 기준이 든 이름(`Absolute World Position`) | |
+| Transform Vector·Transform Position, Noise, Vector Noise, Shading Model | 메뉴 이름 | 고른 것(`Tangent Space to World Space`) |
+| Scene Texture, User Scene Texture | `SceneTexture:SceneColor` | |
+| View Property, Texture Property, Decal·Path Tracing Buffer Texture, Operator | 고른 것의 이름 | |
+| Per Instance Custom Data(3), Sky Atmosphere의 빛 번호 노드 | `PerInstanceCustomData[0]` | |
+| Custom, Switch, Convert | 노드의 설명이나 이름 | |
+| Function Input·Function Output·Layer Output | `Input UVs (Vector2)`, `Output Result` | |
+| Function Call | 함수의 노출 이름, 없으면 에셋 이름 | 함수가 없으면 이름 줄이 `Unspecified Function` |
+| Parameter Collection Value·Transform | `'Wetness'` | 컬렉션 이름, 메뉴 이름. 컬렉션을 고르지 않았으면 이름 줄이 메뉴 이름이고 설명 줄은 없다 |
+| Named Reroute 선언·사용 | 선언의 이름. 선언을 잃은 사용은 `Invalid named reroute` | |
+| Material Output | 머티리얼 에셋의 이름 | |
+
+접은 그래프의 제목은 그 그래프의 이름이어야 한다. 이름은 배치(`GraphLayout`)에 있고 접은 그래프를 만드는 화면이 아직 없어, NodeGraph NG7에서 함께 한다.
+
+- **MED77 제목은 노드 정의가 갖는다.** `MaterialNodeDefinition`의 `title`이 속성에서 이름 줄과 설명 줄을 쓴다(`parameterValue`와 같은 모양의 함수다). 새 노드는 정의 한 곳에 더한다. 속성을 읽지 못하는 노드는 메뉴 이름이다.
+- **MED78 에셋 이름은 편집기가 더한다.** 함수, 컬렉션, 머티리얼의 이름은 에셋 색인에서 읽는다. 저장하지 않은 새 에셋은 연 패키지의 경로에서 읽는다. 색인이 바뀌면 노드를 다시 채운다. 노출 이름은 저장한 값이다. 진단 목록과 노드 보기 문구도 같은 이름을 쓴다.
+
+#### ME7d2 Named Reroutes
+
+- **MED79 이름과 색.** 새 선언은 문서에서 겹치지 않는 이름과 id에서 정한 색을 받는다(UE `MakeRandomColor` — 채도와 명도가 가장 높은 색). 이름을 고쳐도 겹치지 않게 번호를 붙인다. 선언과 사용의 제목색은 선언의 `nodeColor`이고, 선언을 잃은 사용은 검정이다.
+- **MED80 붙여 넣기.** 선언과 사용을 함께 붙이면 붙인 사용은 붙인 선언을 가리킨다. 사용만 붙이면 문서의 선언을 그대로 가리킨다. 붙인 선언은 새 이름을 받는다. 지금은 붙인 사용이 옛 선언을 가리킨다.
+- **MED81 Named Reroutes 탭.** 오른쪽 옆줄에서 Palette 다음, 접힌 채 시작한다.
+  - 검색 칸과, 선언마다 색 견본과 이름 한 줄이다. 문서의 모든 그래프에서 모은다.
+  - 두 번 누르면 선언으로 간다. 그래프에 끌어 놓으면 사용 노드가 생긴다. 오른쪽 클릭 메뉴는 "Select Named Reroute Usages"다.
+- **MED82 노드 메뉴.** "Named Reroutes" 분류가 맨 위에 서고 선언마다 항목 하나다. 고르면 사용 노드가 생긴다. 핀에서 끌었으면 이을 수 있을 때만 나온다.
+
+#### ME7d3 Custom Primitive Data
+
+- 왼쪽 아래, 닫힌 채 시작한다. 번호·이름·미리보기 값의 표와 "Use Preview Values" 체크다. 겹친 번호는 붉게 보인다. 오른쪽 클릭 메뉴는 Clear Values와 Copy Defaults to Values다. 켜면 미리보기 메시의 custom primitive data로 넣는다.
+- 런타임 기반의 세부는 시작할 때 정한다(World 컴포넌트의 값과 갱신, 장면 데이터의 36칸, 셰이더 공급, 라이트 베이킹).
 
 ### 13.7 시험
 
@@ -243,7 +299,12 @@ ME7d의 세부(13.6절)는 착수할 때 이 문서에 더한다. 지금은 화�
   - Inspector: 제안하는 글 칸의 단추·목록·고르기, 빈 목록, 읽기 전용, 글이 아닌 필드
   - Overview: 함수 안과 두 번 부른 함수의 수, 서로 부르는 함수, 레이어와 혼합, 인스턴스, 읽지 못하는 함수, 텍스처 없는 노드, 순서, 다시 셀 때, 표의 누르기와 선택
   - self-check: Parameters 탭, 묶음 후보, Overview 탭 캡처
-- ME7d는 세부와 함께 더한다.
+- **ME7d1**
+  - MaterialSchema: 표의 줄마다 이름 줄과 설명 줄, 빈 이름, 읽지 못하는 속성, 잃은 선언
+  - NodeGraph·GraphView: 문서를 보고 정하는 제목, 설명 줄의 자리와 높이, 처리기가 고친 제목
+  - EditorMaterial: 함수·컬렉션·머티리얼의 이름, 색인이 바뀔 때, 진단 목록의 이름
+  - self-check: 파라미터·상수·함수 노드가 있는 그래프 캡처
+- ME7d2·ME7d3은 구현과 함께 더한다.
 
 ### 13.8 UE와 다른 점
 
@@ -270,6 +331,11 @@ ME7d의 세부(13.6절)는 착수할 때 이 문서에 더한다. 지금은 화�
 - Overview는 이름이 같은 다른 텍스처를 따로 센다. UE는 이름으로 합친다.
 - Overview에서 함수 안에만 있는 텍스처를 누르면 Details가 그대로다. UE는 함수 안의 노드를 보이는데, 거기서 고친 값은 함수에 남지 않는다.
 
+- Static Component Mask Parameter와 Texture Sample Parameter SubUV, Texture Collection Parameter의 제목에도 파라미터 이름이 있다. UE에는 없다.
+- Object Position의 제목은 라이트 함수에서도 "Object"다. UE는 "Light"로 바꾼다.
+- 컬렉션을 고르지 않은 Parameter Collection 노드의 제목은 종류 이름이다. UE는 "Unspecified"다. 고른 컬렉션의 값 종류(`(float4)`)는 제목에 적지 않는다.
+- 노드 메뉴와 Palette, 새 노드의 기본 이름은 그대로 종류 이름이다(UE와 같다).
+
 아직 없는 것:
 
 - Parameters 탭의 Save Child 단추, 부르는 함수 안의 파라미터, 묶음의 순서 정하기(UE Group Sorting — 모두 ME9)
@@ -286,3 +352,5 @@ ME7d의 세부(13.6절)는 착수할 때 이 문서에 더한다. 지금은 화�
 | 5 | 2026-12-25 | ME7b 리뷰 반영: 사라진 핀에 이은 연결 옮기기, Particle SubUV의 Texture Object 변환, UE와 다른 점 |
 | 6 | 2026-12-25 | ME7c 세부: 이름이 같은 파라미터 맞추기(MED71), Parameters·Nodes Overview 탭, 묶음 이름 후보, 겹친 파라미터의 색(MED72–MED75) |
 | 7 | 2026-12-25 | ME7c 구현: 묶음 이름 후보와 제목색을 주는 곳(MED73·MED74), Nodes Overview는 열린 채 시작, 레이어와 여러 길로 닿는 함수를 세는 법(MED75), UE와 다른 점 |
+| 8 | 2026-12-25 | ME7d를 셋으로 나눔(노드 제목, Named Reroutes, Custom Primitive Data), ME7d1·ME7d2 세부(MED76–MED82), 색 선택기도 같은 이름의 파라미터를 함께 고침 |
+| 9 | 2026-12-25 | ME7d1 구현: 컬렉션을 고르지 않은 노드의 제목, 접은 그래프의 이름은 NG7로 |

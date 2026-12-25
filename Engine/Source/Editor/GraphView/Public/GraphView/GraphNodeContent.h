@@ -60,6 +60,8 @@ struct GraphNodeContent {
     Name type;
     // 제목이다. 재경유 점은 그리지 않지만 찾기·연결 메뉴가 쓴다.
     Text title;
+    // 제목 아래의 설명 줄이다(nodegraph::GraphNodeTitle::details, 비면 없음). 그래프 화면만 보인다.
+    Text titleDetails;
     LinearColor titleColor;
     // 점으로 그리는 재경유인지다(11.4.15절 GD-V121 — 입력 하나와 출력 하나를 갖는다).
     bool reroute = false;

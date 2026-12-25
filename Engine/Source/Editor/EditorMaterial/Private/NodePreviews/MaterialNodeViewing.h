@@ -32,6 +32,7 @@ class MaterialNodeCatalog;
 namespace rocks::editor {
 
 class GraphViewModel;
+class MaterialAssetTitles;
 
 // 뷰포트로 보는 노드를 고른다(Docs/Design/MaterialEditor 12.5b절 MED51 — UE SetPreviewExpression).
 // 창마다 하나다. 제목의 눈 단추, 노드 메뉴와 단축키가 모두 Toggle을 부른다. 문서를 바꾸지 않는다.
@@ -59,6 +60,8 @@ public:
         // 볼 노드를 바꾼다. 둘째 인자는 뷰포트의 띠에 쓸 글이다. 멈추면 0과 빈 글이다. 거짓이면
         // 바꾸지 못했고 앞에 보던 대로다. 멈추기는 늘 된다.
         Delegate<bool(Guid, const Text&)> show{};
+        // 띠의 노드 이름에 에셋 이름을 넣는다(없으면 문서의 이름만 쓴다).
+        SharedPtr<MaterialAssetTitles> titles{};
     };
 
     MaterialNodeViewing(Allocator& allocator, Args&& args) noexcept;

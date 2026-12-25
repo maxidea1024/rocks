@@ -25,6 +25,7 @@
 #include "MaterialStatsListing.h"
 #include "NodePreviews/MaterialNodePreviews.h"
 #include "NodePreviews/MaterialNodeViewing.h"
+#include "NodeTitles/MaterialAssetTitles.h"
 #include "Overview/MaterialOverviewTab.h"
 #include "Parameters/MaterialParameterGroups.h"
 #include "Parameters/MaterialParametersTab.h"
@@ -315,7 +316,20 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
         return Result<void>::Failure(pins.Error());
     }
 
+    auto titles = SharedPtr<MaterialAssetTitles>::TryMake(
+        allocator_, allocator_,
+        MaterialAssetTitles::Sources{.index = editor.details.assets->Service().Index(),
+                                     .packages = packages,
+                                     .catalog = *args.nodes,
+                                     .material = asset_});
+    if (!titles) {
+        (void)canvas.Value()->SetModel({});
+        return Result<void>::Failure(titles.Error());
+    }
+
+    titles_ = Move(titles.Value());
     pins.Value()->SetNodeCatalog(*args.nodes);
+    pins.Value()->SetAssetTitles(titles_);
     Result<void> started = pins.Value()->Initialize(args.registry->Names());
     if (started) {
         started =
@@ -1187,6 +1201,8 @@ void MaterialEditorWindow::Release() noexcept {
         pins_->Stop();
         pins_.Reset();
     }
+
+    titles_.Reset();
 
     document_ = nullptr;
     edits_ = nullptr;

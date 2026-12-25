@@ -23,6 +23,10 @@ ROCKS_CONSTANT inline constexpr usize MaterialParameterComponents = 4;
 // custom primitive data를 쓰지 않음을 뜻하는 primitiveDataIndex 값이다(UE INDEX_NONE).
 inline constexpr int32 NoPrimitiveDataIndex = -1;
 
+// 메시 하나가 갖는 custom primitive data의 float 수다(UE
+// FCustomPrimitiveData::NumCustomPrimitiveDataFloats).
+inline constexpr int32 MaxCustomPrimitiveDataFloats = 36;
+
 struct MaterialParameterMetadata {
     MaterialParameterType type = MaterialParameterType::Scalar;
     Guid parameterId;

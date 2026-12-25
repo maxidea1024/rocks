@@ -5,7 +5,9 @@
 #include "MaterialPinPresenter.h"
 
 #include "EditorMaterialLog.h"
+#include "NodeTitles/MaterialAssetTitles.h"
 
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Documents/EditDocument.h>
@@ -160,13 +162,15 @@ Result<void> MaterialPinPresenter::Initialize(NamePool& names) noexcept {
         Name& name;
     };
 
-    const Wanted types[] = {{material::MaterialOutputNodeTypeName, outputType_},
-                            {MaterialMakeAttributesTypeName, makeType_},
-                            {MaterialBreakAttributesTypeName, breakType_},
-                            {MaterialShadingModelTypeName, shadingModelType_},
-                            {MaterialFunctionCallTypeName, functionCallType_},
-                            {MaterialGetAttributesTypeName, getAttributesType_},
-                            {MaterialSetAttributesTypeName, setAttributesType_}};
+    const Wanted types[] = {
+        {material::MaterialOutputNodeTypeName, outputType_},
+        {MaterialMakeAttributesTypeName, makeType_},
+        {MaterialBreakAttributesTypeName, breakType_},
+        {MaterialShadingModelTypeName, shadingModelType_},
+        {MaterialFunctionCallTypeName, functionCallType_},
+        {MaterialGetAttributesTypeName, getAttributesType_},
+        {MaterialSetAttributesTypeName, setAttributesType_},
+        {material::MaterialRerouteDeclarationNodeTypeName, rerouteDeclarationType_}};
     for (const Wanted& type : types) {
         if (auto found = FindMaterialPinName(names, type.text, type.name); !found) {
             return found;
@@ -207,6 +211,21 @@ void MaterialPinPresenter::Stop() noexcept {
     }
 
     canvas_ = {};
+    titles_.Reset();
+}
+
+void MaterialPinPresenter::SetAssetTitles(const SharedPtr<MaterialAssetTitles>& titles) noexcept {
+    titles_ = titles;
+}
+
+void MaterialPinPresenter::FollowAssetNames() noexcept {
+    if (!titles_ || titles_->Revision() == titlesRevision_) {
+        return;
+    }
+
+    if (const SharedPtr<GraphCanvas> canvas = canvas_.Lock()) {
+        canvas->RefreshPinPresentation();
+    }
 }
 
 void MaterialPinPresenter::OnRevisionChanged(const EditDocument&, uint64) noexcept {
@@ -311,6 +330,7 @@ bool MaterialPinPresenter::Update(const nodegraph::GraphReadView& view, Guid gra
     }
 
     const bool isRecolored = UpdateTitleColors(view);
+    const bool isRetitled = UpdateTitleNames(view) || isRecolored;
     const TransactionHistory& history = document_->History();
     auto resolved = history.Registry().Resolve<Material>(history.Access(), material_);
     auto pointer = resolved ? resolved.Value().Get()
@@ -318,10 +338,43 @@ bool MaterialPinPresenter::Update(const nodegraph::GraphReadView& view, Guid gra
     if (!pointer) {
         MaterialPinLook next[MaterialOutputPinCount]{};
         ShowAll(next, pointer.Error());
-        return Replace(next) || isRecolored;
+        return Replace(next) || isRetitled;
     }
 
-    return Follow(pointer.Value()->traits, view, graph) || isRecolored;
+    return Follow(pointer.Value()->traits, view, graph) || isRetitled;
+}
+
+bool MaterialPinPresenter::UpdateTitleNames(const nodegraph::GraphReadView& view) noexcept {
+    // 사용 노드는 다른 노드인 선언의 이름을 보이므로 선언이 바뀌면 함께 다시 채워야 한다.
+    ContentHasher hasher;
+    for (const nodegraph::Graph& graph : view.Document().graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (!(node.type == rerouteDeclarationType_)) {
+                continue;
+            }
+
+            const uint64 head[] = {node.id.high, node.id.low, node.properties.bytes.Size()};
+            hasher.Update(Span<const uint8>(reinterpret_cast<const uint8*>(head), sizeof(head)));
+            hasher.Update(node.properties.bytes.View());
+        }
+    }
+
+    const ContentHash reroutes = hasher.Finish();
+    const uint64 revision = titles_ ? titles_->Revision() : titlesRevision_;
+    if (reroutes == rerouteNames_ && revision == titlesRevision_) {
+        return false;
+    }
+
+    rerouteNames_ = reroutes;
+    titlesRevision_ = revision;
+    return true;
+}
+
+Result<void> MaterialPinPresenter::AdjustTitle(const nodegraph::GraphReadView& view,
+                                               const nodegraph::GraphNode& node,
+                                               nodegraph::GraphNodeTitle& title) const noexcept {
+    (void)view;
+    return titles_ ? titles_->Adjust(node, title) : Result<void>::Success();
 }
 
 bool MaterialPinPresenter::UpdateTitleColors(const nodegraph::GraphReadView& view) noexcept {

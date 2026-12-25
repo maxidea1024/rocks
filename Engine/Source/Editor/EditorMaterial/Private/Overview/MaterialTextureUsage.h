@@ -117,8 +117,6 @@ private:
     Result<void> AddSample(const nodegraph::GraphReadView& view, Guid graph,
                            const nodegraph::GraphNode& node, AssetId texture,
                            Contents& out) noexcept;
-    // texture의 이름이다(경로를 가를 수 없으면 경로 그대로). 색인과 연 패키지에 없으면 거짓이다.
-    Result<bool> ReadTextureName(AssetId texture, String& out) noexcept;
     // functions_에서 function의 번호다. 처음이면 읽는다.
     Result<usize> ReadFunction(AssetId function) noexcept;
     Result<void> ReadFunctionGraphs(Contents& out) noexcept;

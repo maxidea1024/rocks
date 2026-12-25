@@ -7,6 +7,7 @@
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/GraphNameOrder.h>
+#include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphPinValue.h>
 #include <NodeGraph/GraphSemantic.h>
 #include <NodeGraph/GraphValidation.h>
@@ -316,18 +317,27 @@ public:
         return GraphSchema::FindPassThroughPins(view, graph, node, scratch, out);
     }
 
-    // 제목 hook이다: nodeTitle이 비지 않으면 그 글, titleError가 있으면 그 오류다.
-    Result<void> DescribeNodeTitle(const GraphNode& node, Allocator& allocator,
-                                   String& out) const noexcept override {
+    // 제목 hook이다: nodeTitle과 nodeDetails가 비지 않으면 그 글, titleError가 있으면 그 오류다.
+    Result<void> DescribeNodeTitle(const GraphReadView& view, const GraphNode& node,
+                                   Allocator& allocator,
+                                   GraphNodeTitle& out) const noexcept override {
         if (titleError != ErrorCode::None) {
             return Result<void>::Failure(titleError);
         }
 
-        return nodeTitle.IsEmpty() ? GraphSchema::DescribeNodeTitle(node, allocator, out)
-                                   : out.TryAssign(nodeTitle);
+        if (auto base = GraphSchema::DescribeNodeTitle(view, node, allocator, out); !base) {
+            return base;
+        }
+
+        if (auto named = out.name.TryAssign(nodeTitle); !named) {
+            return named;
+        }
+
+        return out.details.TryAssign(nodeDetails);
     }
 
     StringView nodeTitle;
+    StringView nodeDetails;
     ErrorCode titleError = ErrorCode::None;
     Name domain;
     // 핀 값 hook을 켠다(기본 끔 — 값 편집기가 없는 노드 배치를 그대로 둔다). Vector 핀의 kind는

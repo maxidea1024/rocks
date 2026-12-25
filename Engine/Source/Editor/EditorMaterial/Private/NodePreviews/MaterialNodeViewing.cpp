@@ -5,6 +5,7 @@
 #include "MaterialNodeViewing.h"
 
 #include "../EditorMaterialLog.h"
+#include "../NodeTitles/MaterialAssetTitles.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -95,8 +96,7 @@ Result<Optional<Guid>> MaterialNodeViewing::Find(Guid node, bool followsBreak,
     const nodegraph::GraphReadView view = read.Value().View();
     const nodegraph::Graph* graph = GraphOf(view, node);
     const nodegraph::GraphNode* found = graph != nullptr ? view.FindNode(*graph, node) : nullptr;
-    const nodegraph::NodeTypeRegistry& registry = read.Value().Registry();
-    const NamePool& names = registry.Names();
+    const NamePool& names = read.Value().Registry().Names();
     if (found == nullptr || !IsViewable(names, *found)) {
         return FindResult::Success({});
     }
@@ -117,11 +117,14 @@ Result<Optional<Guid>> MaterialNodeViewing::Find(Guid node, bool followsBreak,
         }
     }
 
-    if (auto named = nodegraph::ReadGraphNodeTitle(registry, read.Value().Document().domain, *found,
-                                                   allocator_, title);
+    nodegraph::GraphNodeTitle shown(allocator_);
+    if (auto named = args_.titles ? args_.titles->Read(view, *found, shown)
+                                  : nodegraph::ReadGraphNodeTitle(view, *found, allocator_, shown);
         !named) {
         return FindResult::Failure(named.Error());
     }
+
+    title = Move(shown.name);
 
     return FindResult::Success(found->id);
 }
