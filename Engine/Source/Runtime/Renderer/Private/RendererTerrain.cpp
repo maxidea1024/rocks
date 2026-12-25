@@ -93,9 +93,7 @@ Result<void> Renderer::BuildTerrainVoxelLods(const RenderScene& scene) noexcept 
     bool requested = false;
     for (usize view = 0; view < viewCount_; ++view) {
         requested =
-            requested ||
-            ResolveIndirectLightingMethods(views_[view].view.post, indirectLightingCaps_).gi ==
-                DynamicGiMethod::VoxelConeTracing;
+            requested || views_[view].view.indirectLighting.gi == DynamicGiMethod::VoxelConeTracing;
     }
 
     // 설정 오류는 voxel pass가 알린다(RendererGpu::AddVoxelConeTracingPasses).
