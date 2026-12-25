@@ -189,7 +189,8 @@ TEST(GpuScene_GroupValuesFollowThePrimitive) {
         return bench.values.Float4s()[number * render::InstanceGroupFloat4Count + element];
     };
     const shader::ShaderFloat4 limits = value(render::InstanceGroupDistanceFloat4);
-    CHECK(limits.x == 500.0f && limits.y == 900.0f && limits.z == 0.0f && limits.w == 900.0f);
+    CHECK(limits.x == 500.0f && limits.y == 1.0f / 400.0f);
+    CHECK(limits.z == 0.0f && limits.w == 810000.0f);
     CHECK(value(render::InstanceGroupRowsFloat4).x ==
           static_cast<float>(bench.gpu.GroupRowsOf(0).first));
     // 메시 상자 중심 X 1, 반 크기 X 10인 인스턴스가 X 0과 100에 있다.
@@ -208,6 +209,54 @@ TEST(GpuScene_GroupValuesFollowThePrimitive) {
     // 멈춘 다음 프레임에 이전 값이 지금 값이 된다.
     REQUIRE(Idle(bench));
     CHECK(value(render::InstanceGroupPreviousMatrixFloat4).w == 30.0f);
+}
+
+// 셰이더의 거리 값이다(UE GetInstancingFadeOutParams·GetInstanceDrawDistanceMinMax).
+TEST(GpuScene_GroupDistancesFollowUnreal) {
+    render::RenderInstanceGroupValues values;
+    values.fadeStartDistance = 500.0f;
+    values.minDrawDistance = 100.0f;
+    const auto matches = [&values](double scale, float x, float y, float z, float w) noexcept {
+        const shader::ShaderFloat4 made = render::InstanceGroupDistances(values, scale);
+        return made.x == x && made.y == y && made.z == z && made.w == w;
+    };
+    // 끝 거리가 없으면 자르지도 fade하지도 않는다.
+    CHECK(matches(1.0, 0.0f, 0.0f, 0.0f, 0.0f));
+    values.fadeEndDistance = 1000.0f;
+    CHECK(matches(1.0, 500.0f, 1.0f / 500.0f, 10000.0f, 1000000.0f));
+    CHECK(matches(2.0, 1000.0f, 1.0f / 1000.0f, 40000.0f, 4000000.0f));
+    // 배율 0이면 모두 자른다. w 0은 끝 거리가 없다는 뜻이라 작은 양수다.
+    const shader::ShaderFloat4 none = render::InstanceGroupDistances(values, 0.0);
+    CHECK(none.w > 0.0f && none.w < 1.0f && none.z == 0.0f);
+    // 끝이 시작보다 가까우면 기울기 1, 시작이 없으면 0이다.
+    values.fadeEndDistance = 400.0f;
+    CHECK(matches(1.0, 500.0f, 1.0f, 10000.0f, 160000.0f));
+    values.fadeStartDistance = -1.0f;
+    values.minDrawDistance = -1.0f;
+    CHECK(matches(1.0, 0.0f, 0.0f, 0.0f, 160000.0f));
+}
+
+// 거리 배율이 바뀌면 거리로 자르는 묶음의 값만 다시 올린다. 인스턴스 행은 그대로다.
+TEST(GpuScene_ViewDistanceScaleRewritesGroupValues) {
+    GroupBench bench;
+    REQUIRE(bench.ready);
+    render::RenderInstanceGroupValues distances = GroupValues(2);
+    distances.fadeEndDistance = 1000.0f;
+    REQUIRE(bench.Add(GroupId(0), Mat4d::Identity(),
+                      AllSlots(GroupId(0), distances, MakeLinePayload(bench.allocator, 2, 100.0))));
+    REQUIRE(AddLine(bench, 1, 2));
+    REQUIRE(Idle(bench));
+    CHECK(bench.gpu.UploadRanges().IsEmpty());
+    bench.scene.SetViewDistanceScale(0.5);
+    REQUIRE(Idle(bench));
+    CHECK(bench.gpu.UploadRanges().IsEmpty());
+    REQUIRE(bench.scene.DirtyRows().Size() == 1);
+    CHECK(bench.scene.DirtyRows()[0] == 0);
+    const uint32 number = bench.gpu.Groups().Find(0)->number;
+    CHECK(bench.values
+              .Float4s()[number * render::InstanceGroupFloat4Count +
+                         render::InstanceGroupDistanceFloat4]
+              .w == 250000.0f);
 }
 
 // 상한에서는 여유를 두지 않아 남은 행을 다른 묶음이 쓴다.

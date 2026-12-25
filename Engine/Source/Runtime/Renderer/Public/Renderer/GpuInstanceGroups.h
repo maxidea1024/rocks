@@ -13,6 +13,13 @@ namespace rocks::render {
 
 class RenderInstanceGroup;
 class RenderScene;
+struct RenderInstanceGroupValues;
+
+// 셰이더가 읽는 거리 값(InstanceGroupDistanceFloat4 — Docs/Design/Renderer 55.4절)이다: x fade 시작
+// 거리, y fade 기울기, z 최소 거리의 제곱, w 끝 거리의 제곱. scale은 장면의 거리 배율이고 이미
+// 곱해 돌려준다. 끝 거리가 없으면 넷이 모두 0이다.
+ROCKS_RENDERER_API shader::ShaderFloat4
+InstanceGroupDistances(const RenderInstanceGroupValues& values, double scale) noexcept;
 
 // 묶음 하나가 GPU Scene에서 차지한 자리다.
 struct GpuInstanceGroupRows {

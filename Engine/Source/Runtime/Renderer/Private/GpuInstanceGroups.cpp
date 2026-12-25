@@ -15,8 +15,31 @@ namespace {
 // 정수를 float로 정확히 담는 상한이다(2^24).
 constexpr uint32 FloatIntegerLimit = 1u << 24;
 constexpr uint32 FloatsPerElement = 4;
+// 배율 0의 끝 거리²(cm²)다. 0은 끝 거리가 없다는 뜻이다.
+constexpr double MinEndDistanceSquared = 1e-6;
 
 } // namespace
+
+shader::ShaderFloat4 InstanceGroupDistances(const RenderInstanceGroupValues& values,
+                                            double scale) noexcept {
+    if (values.fadeEndDistance <= 0.0f) {
+        return shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
+    }
+
+    // 기울기는 UE GetInstancingFadeOutParams와 같다.
+    const double start = math::Max(values.fadeStartDistance, 0.0f) * scale;
+    const double end = values.fadeEndDistance * scale;
+    double slope = 0.0;
+    if (values.fadeStartDistance > 0.0f) {
+        slope = end > start ? 1.0 / (end - start) : 1.0;
+    }
+
+    const double minimum = math::Max(values.minDrawDistance, 0.0f) * scale;
+    return shader::ShaderFloat4{
+        static_cast<float>(start), static_cast<float>(slope),
+        static_cast<float>(math::Square(minimum)),
+        static_cast<float>(math::Max(math::Square(end), MinEndDistanceSquared))};
+}
 
 GpuInstanceGroups::GpuInstanceGroups(Allocator& allocator, uint32 elementLimit,
                                      uint32 frameSlots) noexcept
@@ -126,16 +149,13 @@ void GpuInstanceGroups::WriteValues(const RenderScene& scene, uint32 sceneRow) n
         return;
     }
 
-    const RenderInstanceGroupValues& values = source->Values();
     const RenderLocalBounds& bounds = source->LocalBounds();
     const Mat4d& current = scene.LocalToWorld(sceneRow);
     const Mat4d& previous = scene.PreviousLocalToWorld(sceneRow);
     const Vec3d previousHigh = GpuScenePositionHigh(previous.GetTranslation());
     shader::ShaderFloat4* out = values_.Data() + usize{group->number} * InstanceGroupFloat4Count;
-    const auto limit = [](float distance) noexcept { return math::Max(distance, 0.0f); };
-    out[InstanceGroupDistanceFloat4] = {
-        limit(values.fadeStartDistance), limit(values.fadeEndDistance),
-        limit(values.minDrawDistance), limit(values.fadeEndDistance)};
+    out[InstanceGroupDistanceFloat4] =
+        InstanceGroupDistances(source->Values(), scene.ViewDistanceScale());
     out[InstanceGroupRowsFloat4] = {static_cast<float>(group->rows.first),
                                     static_cast<float>(group->custom.first),
                                     static_cast<float>(group->customDataCount), 0.0f};

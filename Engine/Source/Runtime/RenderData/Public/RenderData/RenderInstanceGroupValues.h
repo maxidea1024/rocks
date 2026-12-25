@@ -11,11 +11,11 @@ struct RenderInstanceGroupValues {
     uint32 slotCount = 0;
     // 자리마다의 custom float 수다.
     uint32 customDataCount = 0;
-    // fade가 시작하는 거리다. 0 이하면 fade하지 않는다.
+    // fade가 시작하는 거리다. 이 값이나 끝 거리가 0 이하면 fade하지 않는다.
     float fadeStartDistance = 0.0f;
-    // 이 거리부터 그리지 않는다. 0 이하면 자르지 않는다.
+    // 이보다 멀면 그리지 않는다. 0 이하면 거리로 자르지 않는다(최소 거리도 보지 않는다).
     float fadeEndDistance = 0.0f;
-    // 이보다 가까우면 그리지 않는다. 0 이하면 자르지 않는다.
+    // 이보다 가까우면 그리지 않는다. 끝 거리가 있을 때만 본다. 0 이하면 자르지 않는다.
     float minDrawDistance = 0.0f;
 
     friend bool operator==(const RenderInstanceGroupValues&,

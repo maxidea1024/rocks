@@ -112,7 +112,8 @@ public:
     void ApplyMaterialChanges(const RenderMaterialTable& materials, bool applying) noexcept;
 
     // 그리기 거리와 WPO 끄기 거리의 배율이다(render.view_distance_scale — 53.5절). 바뀌면 다음
-    // 적용이 끄기 거리가 있는 행을 변경 행으로 둔다(GPU Scene 항목이 배율을 곱한 값이다).
+    // 적용이 끄기 거리가 있는 행과 거리로 자르는 묶음을 변경 행으로 둔다(GPU Scene 항목과 묶음 값이
+    // 배율을 곱한 값이다).
     void SetViewDistanceScale(double scale) noexcept {
         viewDistanceScaleChanged_ = viewDistanceScaleChanged_ || viewDistanceScale_ != scale;
         viewDistanceScale_ = scale;

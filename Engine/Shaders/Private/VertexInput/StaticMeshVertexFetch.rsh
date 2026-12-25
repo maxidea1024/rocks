@@ -48,7 +48,17 @@
 #error "STATIC_MESH_CLOTH cannot be combined with STATIC_MESH_MORPH"
 #endif
 
+// 인스턴스 묶음을 받는 정점 입력인가다(Renderer 55.4절). skin한 메시와 입자는 받지 않는다.
+#if STATIC_MESH_SKINNED || (defined(STATIC_MESH_PARTICLE) && STATIC_MESH_PARTICLE)
+#define STATIC_MESH_INSTANCE_GROUP 0
+#else
+#define STATIC_MESH_INSTANCE_GROUP 1
+#endif
+
 #include "/Engine/Private/Scene/GpuSceneRead.rsh"
+#if STATIC_MESH_INSTANCE_GROUP
+#include "/Engine/Private/Scene/InstanceGroupRead.rsh"
+#endif
 
 #if !defined(STATIC_MESH_POSITION_ONLY)
 #error "STATIC_MESH_POSITION_ONLY must be defined before including the StaticMesh vertex input"
@@ -106,6 +116,15 @@ uint GetVertexInputInstanceIndex(uint instanceId) {
     return instanceId;
 #else
     return GpuSceneInstanceIndex(instanceId);
+#endif
+}
+
+// 정점 셰이더가 거리로 버릴 때 보는 값이다(InstanceDrawDistance.rsh). Polyte는 인스턴스 cull이 이미 버렸다.
+float4 VertexInputDrawLimits(GpuSceneInstance instance) {
+#if STATIC_MESH_INSTANCE_GROUP && !STATIC_MESH_POLYTE
+    return InstanceGroupDrawLimits(instance);
+#else
+    return float4(0.0, 0.0, 0.0, 0.0);
 #endif
 }
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
 // 그림자 view의 머티리얼 문맥이다(Docs/Design/Renderer 53.3절 — UE ModifyViewForShadow). 머티리얼을
@@ -11,6 +13,7 @@
 namespace rocks::render {
 
 struct RenderView;
+struct RenderViewResult;
 struct ShadowViewSetup;
 
 // context view(ShadowViewSetup::contextView)의 View 상수 scene에서 그림자 view의 상수를 만든다.
@@ -20,5 +23,12 @@ ROCKS_RENDERER_API void MakeShadowViewConstants(const ShadowViewSetup& setup,
                                                 const RenderView& context,
                                                 const ViewConstants& scene,
                                                 ViewConstants& out) noexcept;
+
+// 인스턴스마다의 그리기 거리를 재는 카메라와 그 수를 out에 담는다(55.5절). cameras는
+// ShadowInstanceDistanceViews()의 결과이고, origin은 이 그림자의 정점 셰이더가 쓰는 카메라
+// 위치(문맥 view의 카메라)다.
+ROCKS_RENDERER_API void WriteShadowCullCameras(Span<const RenderViewResult> cameras,
+                                               const Vec3d& origin,
+                                               ShadowDepthConstants& out) noexcept;
 
 } // namespace rocks::render

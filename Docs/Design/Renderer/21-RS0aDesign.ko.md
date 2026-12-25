@@ -162,11 +162,11 @@ UE 정의(`BaseMaterialExpressions.ini:1038–1140`, `MaterialTemplate.ush`, `Sc
 | `ObjectBounds` | world 경계 반 크기 = Σ\|extent_i × M 행 i\| | 같음 | `ObjectBoundsX/Y/Z` = world BoxExtent(Builder:196–198) |
 | `ObjectRadius` | min(local 구 반지름 × √max(열 길이²), \|world 반 크기\|) | 같음 | `FBoxSphereBounds::TransformBy`(`BoxSphereBounds.h:529–537`) |
 | `ObjectOrientation` | normalize(M 행 2)(local Z축) | 같음 | `ObjectOrientation` |
-| `ObjectLocalBounds*`·`InstanceLocalBounds*`·`PreSkinnedLocalBounds*` | local 경계(중심 ± 반 크기, Full = 2 × 반). 정적 메시 단일 인스턴스는 셋이 같다 | 같음 | ini 1115–1126 |
+| `ObjectLocalBounds*`·`InstanceLocalBounds*`·`PreSkinnedLocalBounds*` | local 경계(중심 ± 반 크기, Full = 2 × 반). 정적 메시 단일 인스턴스는 셋이 같다. 인스턴스 묶음의 Object 값은 묶음 전체다(55.4절) | 같음 | ini 1115–1126 |
 | `ActorPosition`·`ActorTranslatedPosition`(이전) | 항목 actor 상대 위치 + h. 이전 = actor의 local 좌표를 이전 변환으로(UE와 같은 식) | 같음 | `MaterialTemplate.ush:1460–1462` |
 | `PerInstanceRandom` | 항목 칸(RS0 CPU는 0 — UE 비인스턴스 `RandomID` 0) | 인스턴스 번호로 같은 칸 | `:1982–1990` |
-| `PerInstanceFadeAmount` | 1(UE 비인스턴스 `PerInstanceParams.x` = 1 — ISM 단계에서 칸) | 같음 | `:1994–2010` |
-| `PerInstanceCustomData*(i, 기본값)` | 기본값 인자(custom data 없음 — UE 범위 밖이면 기본값) | 같음 | `:1501–1593` |
+| `PerInstanceFadeAmount` | 1(UE 비인스턴스 `PerInstanceParams.x` = 1). 인스턴스 묶음은 55.4절 | 같음 | `:1994–2010` |
+| `PerInstanceCustomData*(i, 기본값)` | 기본값 인자(custom data 없음 — UE 범위 밖이면 기본값). 인스턴스 묶음은 55.4절 | 같음 | `:1501–1593` |
 | `CustomPrimitiveData1·4` | 0(UE custom data 없는 primitive) — MS4·RS 후속에서 칸 | 같음 | |
 | `DistanceCullFade` | 1 | 1(UE fade 없는 primitive는 `FadeTimeScaleBias` (0, 1)) — fade 단계에서 칸 | `:2013–2020` |
 

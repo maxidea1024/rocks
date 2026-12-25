@@ -15,8 +15,8 @@ namespace rocks::render {
 
 // 묶음 하나의 float4 수다(InstanceGroupData). 정수는 2^24보다 작은 float로 담는다.
 ROCKS_INSTANCE_GROUP_CONSTANT InstanceGroupFloat4Count = 11;
-// fade 시작 거리, fade 끝 거리, 최소 그리기 거리, 끝 거리(cm, 0 이하면 없음). view 거리 배율은
-// 셰이더가 곱한다.
+// fade 시작 거리(cm), fade 기울기(1 ÷ cm, 0이면 fade하지 않음), 최소 그리기 거리의 제곱, 끝 거리의
+// 제곱(cm², 0이면 없음). 거리 배율을 곱한 값이다.
 ROCKS_INSTANCE_GROUP_CONSTANT InstanceGroupDistanceFloat4 = 0;
 // 첫 GPU 행, custom data의 첫 원소(InstanceCustomData의 float4 번호), custom float 수, 예약.
 ROCKS_INSTANCE_GROUP_CONSTANT InstanceGroupRowsFloat4 = 1;

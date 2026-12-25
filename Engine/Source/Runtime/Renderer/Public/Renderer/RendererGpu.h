@@ -2532,10 +2532,17 @@ private:
     void GrowInstanceData(graphics::Device& device, RenderHandleTable& handles,
                           SceneBuffers& buffers, GpuScene& gpuScene) noexcept;
 
-    // 인스턴스 묶음 테이블 둘의 바뀐 부분을 올린다. 오류: 할당 실패, 장치 오류(바뀐 부분은 남아
-    // 다음 프레임이 다시 올린다).
+    // 메시 pass가 읽는 인스턴스 묶음 버퍼 둘이다(55.4절).
+    struct InstanceGroupViews {
+        GraphBufferView groups;
+        GraphBufferView custom;
+    };
+
+    // 인스턴스 묶음 테이블 둘의 바뀐 부분을 올리고 이 그래프에서 읽는 view를 out에 담는다. 빈
+    // 테이블의 view는 0 하나다. 오류: 할당 실패, 장치 오류(바뀐 부분은 남아 다음 프레임이 다시
+    // 올린다).
     Result<void> UploadInstanceGroups(const SceneGpuFrame& frame, SceneBuffers& buffers,
-                                      RenderSceneId scene) noexcept;
+                                      RenderSceneId scene, InstanceGroupViews& out) noexcept;
     static void RetireConstantBuffers(graphics::Device& device,
                                       Array<graphics::ConstantBufferHandle>& buffers) noexcept;
     // 입자 묶음이 덮어쓴 머티리얼 상수(53.13절 FU13)를 이번 프레임 버퍼에 담는다.

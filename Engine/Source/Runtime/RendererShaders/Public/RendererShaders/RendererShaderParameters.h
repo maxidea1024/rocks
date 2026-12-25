@@ -199,6 +199,11 @@ struct alignas(16) SceneResources {
     // 정점마다 (P′_prev.xyz, w_t_prev)의 float 비트, Renderer 38.5e절 RS12e)다. 천 그리기가 없으면
     // 1원소 0이다. SkinnedMeshCloth 정점 입력만 읽는다.
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> clothVertices;
+    // 인스턴스 묶음마다의 값(묶음마다 float4 InstanceGroupFloat4Count개 — Renderer 55.4절)과
+    // 인스턴스마다의 custom data다. 묶음이 없으면 1원소 0이다. 정적 메시와 Polyte 정점 입력만
+    // 읽는다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> instanceGroups;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> instanceCustomData;
     // 지형 자료(Renderer 45.2.9절 TNR1b3 — Renderer::Terrain())다: [LOD 영역 — view 블록을 view
     // 순서로 잇고 float 넷을 원소 하나에 담는다, 빈 칸 −1] + [레코드 — component마다 float4
     // TerrainRecordFloat4Count개, 정수값은 정수값 float, GPU Scene 행 칸은 bit]. Terrain 정점
@@ -362,8 +367,12 @@ struct alignas(16) ShadowDepthConstants {
     shader::ShaderFloat4 shadowLightAxis;
     // (깊이 bias, slope bias, slope 상한, 0)이다(26.3절 UE 식).
     shader::ShaderFloat4 shadowDepthBias;
-    // local 선형 깊이: (near, 1/(far − near), 0, 0)이다.
+    // (local 선형 깊이의 near, 1 ÷ (far − near), shadowCullCameras에서 쓰는 수, 0)이다.
     shader::ShaderFloat4 shadowLinearDepth;
+    // 인스턴스마다의 그리기 거리를 재는 카메라다(Renderer 55.5절). xyz는 카메라 위치 − 이 그림자의
+    // 정점 셰이더가 쓰는 카메라 위치다. 수가 0이면 거리로 버리지 않는다. 크기는
+    // MaxShadowCullCameras다.
+    shader::ShaderFloat4 shadowCullCameras[4];
 };
 
 // VoxelConeTracing 재질 voxel화 slice 상수 slot `VoxelMaterial`이다(Renderer 36.4b절 VC4a —
@@ -914,7 +923,8 @@ struct alignas(16) InstanceCullConstants {
     shader::ShaderUint4 counts;
     // view renderSize x·y와 HZB 크기 x·y다(판정 사각형은 view 상대 — 27.3절).
     shader::ShaderInt4 sizes;
-    // 단계 viewToClip의 M22·M32, 직교 여부(1), 예약 0이다.
+    // 단계 viewToClip의 M22·M32, 직교 여부(1), 인스턴스 묶음을 그리기 거리로 버리는가(1 — 지금
+    // view가 원근일 때)다.
     shader::ShaderFloat4 projection;
 };
 

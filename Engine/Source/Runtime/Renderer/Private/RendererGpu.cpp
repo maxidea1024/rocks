@@ -39,6 +39,7 @@
 #include <Renderer/HeterogeneousVolumeShadow.h>
 #include <Renderer/HeterogeneousVolumeShadowGpu.h>
 #include <Renderer/InstanceCullLists.h>
+#include <Renderer/InstanceVisibility.h>
 #include <Renderer/MaterialVertexLayout.h>
 #include <Renderer/ShadowViewConstants.h>
 #include <Renderer/SkinRecords.h>
@@ -5730,29 +5731,44 @@ Result<void> RendererGpu::UploadScene(graphics::Device& device, RenderHandleTabl
 }
 
 Result<void> RendererGpu::UploadInstanceGroups(const SceneGpuFrame& frame, SceneBuffers& buffers,
-                                               RenderSceneId scene) noexcept {
+                                               RenderSceneId scene,
+                                               InstanceGroupViews& out) noexcept {
     GpuScene* gpuScene = renderer_->FindGpuScene(scene);
     if (gpuScene == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    // 내용이 없으면 0 하나다. view는 0원소일 수 없다.
+    const auto upload =
+        [&](SceneTableBuffer& table,
+            const SceneTableContents& contents) noexcept -> Result<GraphBufferView> {
+        if (contents.bytes.IsEmpty()) {
+            const shader::ShaderFloat4 zero{0.0f, 0.0f, 0.0f, 0.0f};
+            return UploadFloat4Buffer(frame.graph, Span<const shader::ShaderFloat4>(&zero, 1),
+                                      contents.name);
+        }
+
+        if (auto updated = table.Update(frame, *allocator_, contents); !updated) {
+            return Result<GraphBufferView>::Failure(updated.Error());
+        }
+
+        return table.Import(frame, contents);
+    };
     GpuInstanceGroups& groups = gpuScene->Groups();
-    if (const SceneTableContents values = groups.Values(); !values.bytes.IsEmpty()) {
-        if (auto updated = buffers.instanceGroups.Update(frame, *allocator_, values); !updated) {
-            return updated;
-        }
-
-        groups.MarkValuesUploaded();
+    auto values = upload(buffers.instanceGroups, groups.Values());
+    if (!values) {
+        return Result<void>::Failure(values.Error());
     }
 
-    if (const SceneTableContents custom = groups.Custom(); !custom.bytes.IsEmpty()) {
-        if (auto updated = buffers.instanceCustom.Update(frame, *allocator_, custom); !updated) {
-            return updated;
-        }
-
-        groups.MarkCustomUploaded();
+    groups.MarkValuesUploaded();
+    auto custom = upload(buffers.instanceCustom, groups.Custom());
+    if (!custom) {
+        return Result<void>::Failure(custom.Error());
     }
 
+    groups.MarkCustomUploaded();
+    out.groups = values.Value();
+    out.custom = custom.Value();
     return Result<void>::Success();
 }
 
@@ -6876,7 +6892,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     // 묶음 값과 custom data 테이블이다(55.4절).
-    if (auto uploaded = UploadInstanceGroups(sceneFrame, buffers, scene); !uploaded) {
+    InstanceGroupViews groupViews;
+    if (auto uploaded = UploadInstanceGroups(sceneFrame, buffers, scene, groupViews); !uploaded) {
         return uploaded;
     }
 
@@ -6928,6 +6945,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     }
 
     parameters->sceneResources.instanceData.view = instanceDataView.Value();
+    parameters->sceneResources.instanceGroups.view = groupViews.groups;
+    parameters->sceneResources.instanceCustomData.view = groupViews.custom;
     parameters->sceneResources.instanceIndices.view = instanceIndicesView.Value();
     // InstanceIndices와 나란한 후보 목록(27.4절 — 간추리기 입력)이다.
     auto entryCandidates =
@@ -7226,10 +7245,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         parameters->systemTextures.perlinNoise3D.texture = volume.Value();
     }
 
-    // 메시 pass(그림자·capture 포함)가 그 텍스처 둘을 읽는다고 선언한다(21.13절 — 선언하지 않은
-    // 그래프 텍스처는 SetParameters가 거부한다). 같은 접근의 중복 선언은 그래프가 받는다.
-    // 두 칸은 위에서 함께 채운다(gradient만 보면 된다).
-    const auto declareSystemTextures = [&](GraphPassAccesses& accesses) noexcept {
+    // 메시 pass(그림자·capture 포함)가 인스턴스 묶음 버퍼 둘(55.4절)과 그 텍스처 둘을 읽는다고
+    // 선언한다(21.13절 — 선언하지 않은 그래프 자원은 SetParameters가 거부한다). 같은 접근의 중복
+    // 선언은 그래프가 받는다. 텍스처 두 칸은 위에서 함께 채운다(gradient만 보면 된다).
+    const auto declareMeshInputs = [&](GraphPassAccesses& accesses) noexcept {
+        accesses.BufferView(groupViews.groups, graphics::ResourceAccess::SrvGraphics)
+            .BufferView(groupViews.custom, graphics::ResourceAccess::SrvGraphics);
         if (!parameters->systemTextures.perlinNoiseGradient.texture.IsNull()) {
             accesses
                 .Texture(parameters->systemTextures.perlinNoiseGradient.texture,
@@ -7338,7 +7359,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         // 이 pass에 메시 기록이 없어도 지형 머티리얼이 system texture를 읽을 수 있다.
         if (made && !made.Value().IsEmpty()) {
-            declareSystemTextures(accesses);
+            declareMeshInputs(accesses);
         }
 
         return made;
@@ -7363,7 +7384,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<Span<const DrawBatch>>::Failure(draws.Error());
         }
 
-        declareSystemTextures(accesses);
+        declareMeshInputs(accesses);
         // 그림자 depth와 편집 pass(49.4·49.5절 SP-RN2 — 출력 크기 1표본 대상), custom
         // depth(51.9.5절 PP6b)는 1표본이다.
         const uint32 passSamples =
@@ -7682,7 +7703,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<Span<const DrawBatch>>::Failure(draws.Error());
         }
 
-        declareSystemTextures(accesses);
+        declareMeshInputs(accesses);
 
         // 하늘 메시(53.2절 FU2)는 base pass 셰이더·대상을 쓰고 깊이 상태만 다르다.
         const bool basePass = pass == MeshPass::BasePass || pass == MeshPass::Sky;
@@ -8364,7 +8385,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             const auto addPolyteShadows = [&](GraphTexture target,
                                               Span<const PolyteListTile> tiles) noexcept {
                 GraphPassAccesses accesses(graph);
-                declareSystemTextures(accesses);
+                declareMeshInputs(accesses);
                 accesses.BufferView(instanceDataView.Value(),
                                     graphics::ResourceAccess::SrvGraphics);
                 PolyteListPassInputs inputs;
@@ -8449,6 +8470,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     static_cast<float>(setup.nearZ),
                     static_cast<float>(1.0 / math::Max(setup.farZ - setup.nearZ, 1.0e-3)), 0.0f,
                     0.0f};
+                WriteShadowCullCameras(ShadowInstanceDistanceViews(ShadowDistanceViews(
+                                           views, shadowFrame.groups[setup.group], setup)),
+                                       context.view.cameraLocation, constants);
                 if (auto set = block.Value()->SetStruct(constants); !set) {
                     return set;
                 }
@@ -9183,7 +9207,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         if (!polytePages.IsEmpty()) {
             GraphPassAccesses polyteAccesses(graph);
-            declareSystemTextures(polyteAccesses);
+            declareMeshInputs(polyteAccesses);
             polyteAccesses.BufferView(instanceDataView.Value(),
                                       graphics::ResourceAccess::SrvGraphics);
             PolyteListPassInputs polyteTargets;
@@ -10292,6 +10316,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const uint32 meshCandidates = CountCandidates(*renderScene, meshRows);
         InstanceCullingInputs culling;
         culling.sceneData = instanceDataView.Value();
+        culling.instanceGroups = groupViews.groups;
         culling.indices = instanceIndicesView.Value();
         culling.entryCandidates = entryCandidates.Value();
         culling.totalIndices = static_cast<uint32>(renderer_->InstanceIndices().Size());
@@ -10363,12 +10388,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         const bool occlusion = prepass && view.occlusionFromHistory && !previousHzb.IsNull();
-        // 단계 view 값(translated world → clip 네 행, 카메라 위치 상위·하위)과 투영 상수다.
+        // 단계 view 값(translated world → clip 네 행, 카메라 위치 상위·하위, 지금 카메라 위치
+        // 상위·하위)과 투영 상수다.
         const auto cullView = [&](const shader::ShaderFloat4x4& toClip,
                                   const shader::ShaderFloat3& high,
                                   const shader::ShaderFloat3& low) noexcept
             -> Result<Span<const shader::ShaderFloat4>> {
-            auto values = graph.Arena().TryNewArray<shader::ShaderFloat4>(6);
+            constexpr usize ViewRowCount = 8;
+            auto values = graph.Arena().TryNewArray<shader::ShaderFloat4>(ViewRowCount);
             if (!values) {
                 return Result<Span<const shader::ShaderFloat4>>::Failure(values.Error());
             }
@@ -10380,8 +10407,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             values.Value()[4] = shader::ShaderFloat4{high.x, high.y, high.z, 0.0f};
             values.Value()[5] = shader::ShaderFloat4{low.x, low.y, low.z, 0.0f};
+            const shader::ShaderFloat3& nowHigh = view.constants.cameraPositionHigh;
+            const shader::ShaderFloat3& nowLow = view.constants.cameraPositionLow;
+            values.Value()[6] = shader::ShaderFloat4{nowHigh.x, nowHigh.y, nowHigh.z, 0.0f};
+            values.Value()[7] = shader::ShaderFloat4{nowLow.x, nowLow.y, nowLow.z, 0.0f};
             return Result<Span<const shader::ShaderFloat4>>::Success(
-                Span<const shader::ShaderFloat4>(values.Value().Data(), 6));
+                Span<const shader::ShaderFloat4>(values.Value().Data(), ViewRowCount));
         };
         const auto cullConstants = [&](const shader::ShaderFloat4x4& viewToClip, IntVec2 hzbExtent,
                                        uint32 mips) noexcept {
@@ -10391,8 +10422,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 같음을 요구한다(27.5절 — Renderer occlusionFromHistory).
             constants.sizes = {view.view.renderSize.x, view.view.renderSize.y, hzbExtent.x,
                                hzbExtent.y};
-            constants.projection = {viewToClip[2][2], viewToClip[3][2],
-                                    viewToClip[3][3] >= 1.0f ? 1.0f : 0.0f, 0.0f};
+            constants.projection = {
+                viewToClip[2][2], viewToClip[3][2], viewToClip[3][3] >= 1.0f ? 1.0f : 0.0f,
+                view.view.projection == ViewProjection::Perspective ? 1.0f : 0.0f};
             return constants;
         };
 
@@ -10450,7 +10482,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             [&](const PolyteViewOutput& drawn,
                 const PolyteMaterialClusterOutput& clusters) noexcept -> Result<void> {
             GraphPassAccesses accesses(graph);
-            declareSystemTextures(accesses);
+            declareMeshInputs(accesses);
             accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
             return AddPolyteMaterialRaster(sceneFrame, polyteMaterialRaster, drawn, clusters,
                                            accesses, importedTextures);
@@ -10530,7 +10562,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             GraphPassAccesses accesses(graph);
-            declareSystemTextures(accesses);
+            declareMeshInputs(accesses);
             accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
             if (auto added = AddPolyteMaterialVelocity(
                     sceneFrame, *tiles, targets, motionVectorOffset, accesses, importedTextures);
@@ -11696,7 +11728,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 polyteBase.layeredStorage = layeredTargets.storage;
                 polyteBase.gbufferD = gbufferD;
                 GraphPassAccesses polyteAccesses(graph);
-                declareSystemTextures(polyteAccesses);
+                declareMeshInputs(polyteAccesses);
                 declareBaseReads(polyteAccesses);
                 // 칠하지 못한 픽셀은 이 프레임에 검고, 다음 프레임부터 대체 메시로 그린다(PYD24).
                 if (auto shaded = AddPolyteBasePass(sceneFrame, polyteTile, polyteBase,
@@ -11977,7 +12009,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             inputs.parameters = parameters;
             inputs.sections = polyteSections;
             GraphPassAccesses accesses(graph);
-            declareSystemTextures(accesses);
+            declareMeshInputs(accesses);
             accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
             if (auto added = AddPolyteViewList(sceneFrame, view.polyteLists, polyteViewPlan, inputs,
                                                accesses, importedTextures);

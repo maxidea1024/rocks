@@ -1187,6 +1187,7 @@ inline constexpr uint32 ClothDeformGroupSize = 64;
 inline constexpr char InstanceCullSceneDataName[] = "InstanceCullSceneData";
 inline constexpr char InstanceCullCandidatesName[] = "InstanceCullCandidates";
 inline constexpr char InstanceCullViewName[] = "InstanceCullView";
+inline constexpr char InstanceCullGroupsName[] = "InstanceCullGroups";
 inline constexpr char InstanceCullHzbName[] = "InstanceCullHzb";
 inline constexpr char InstanceCullFlagsName[] = "InstanceCullFlags";
 inline constexpr char InstanceListCandidatesName[] = "InstanceListCandidates";

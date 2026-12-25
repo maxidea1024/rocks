@@ -8,6 +8,7 @@
 #define VERTEX_INPUT_MATERIAL_PASS 0
 #include "/Engine/Generated/VertexInput.rsh"
 #include "/Engine/Private/BasePass/VelocityMeshFlags.rsh"
+#include "/Engine/Private/Scene/InstanceViewDistance.rsh"
 
 // 단계 사이 struct다(SV_Position 맨 앞 — 셰이더 시스템 7.2절 7항).
 struct VelocityVaryings {
@@ -23,7 +24,8 @@ VelocityVaryings VelocityPositionOnlyVertex(VertexInputAttributes input,
     const GpuSceneInstance instance = LoadGpuSceneInstance(GetVertexInputInstanceIndex(instanceId));
     const float3 localPosition = GetVertexInputLocalPosition(input);
     const float3 translated = GpuSceneTranslatedWorldPosition(instance, localPosition);
-    varyings.position = GpuSceneClipPosition(translated);
+    varyings.position =
+        InstanceClipInView(instance, VertexInputDrawLimits(instance), GpuSceneClipPosition(translated));
     varyings.currentClip = mul(float4(translated, 1.0), translatedWorldToClipNoJitter);
     varyings.previousClip =
         mul(float4(GpuScenePreviousTranslatedWorldPosition(instance, GetVertexInputPreviousLocalPosition(input)), 1.0),

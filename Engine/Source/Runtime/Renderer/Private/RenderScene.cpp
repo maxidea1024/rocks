@@ -4,6 +4,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Renderer/BasePassDrawState.h>
+#include <Renderer/InstanceVisibility.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -698,7 +699,8 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
 
     SettleInstanceGroups(frame);
 
-    // 적용 밖에서 바뀐 행과, 배율이 바뀌었으면 WPO 끄기 거리가 있는 행이다(53.5절).
+    // 적용 밖에서 바뀐 행과, 배율이 바뀌었으면 WPO 끄기 거리가 있는 행(53.5절)과 거리로 자르는
+    // 묶음(55.4절)이다. 그런 묶음은 배율을 곱한 묶음 값만 바뀐다. 인스턴스 항목은 그대로다.
     if (anyDirtyPending_ || viewDistanceScaleChanged_) {
         for (uint32 row = 0; row < alive_.Size(); ++row) {
             if (!alive_[row]) {
@@ -709,6 +711,10 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
                 MarkShapeDirty(row, frame);
             } else if (viewDistanceScaleChanged_ && worldOffsetDisableDistance_[row] > 0.0) {
                 MarkShapeDirty(row, frame);
+            } else if (const RenderInstanceGroup* group =
+                           viewDistanceScaleChanged_ ? InstanceGroup(row) : nullptr;
+                       group != nullptr && DependsOnViewDistance(group->Values())) {
+                ListDirty(row, frame);
             }
 
             dirtyPending_[row] = false;

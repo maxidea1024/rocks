@@ -46,6 +46,8 @@ struct GpuSceneInstance {
     // 최대 WPO 변위(cm, 0이면 제한 없음)와 끄기 거리의 제곱(cm², 0이면 없음)이다(Renderer 53.5절).
     float worldOffsetLimit;
     float worldOffsetDisableDistanceSquared;
+    // 인스턴스 묶음 번호 + 1이다(0이면 묶음이 아니다 — Renderer 55.4절).
+    uint group;
 };
 
 // 그리기 안 인스턴스 번호(SV_InstanceID) → GPU Scene 인스턴스 번호다.
@@ -84,6 +86,7 @@ GpuSceneInstance LoadGpuSceneInstance(uint instanceIndex) {
     instance.actorOffset = actor.xyz;
     instance.worldOffsetLimit = worldOffset.x;
     instance.worldOffsetDisableDistanceSquared = worldOffset.y;
+    instance.group = (uint)boundsExtent.w;
     return instance;
 }
 

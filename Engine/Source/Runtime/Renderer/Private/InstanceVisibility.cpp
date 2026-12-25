@@ -48,16 +48,18 @@ double FarthestOnAxis(double minimum, double maximum) noexcept {
 // 상자 안에 중심이 있는 인스턴스가 거리 범위 안일 수 있는가다. offset은 카메라 → 묶음 원점이다.
 bool MayBeInRange(const RenderInstanceGroupValues& values, const ChunkBox& box, const Vec3d& offset,
                   double scale) noexcept {
+    // 최소 거리는 끝 거리가 있을 때만 본다(55.5절).
+    if (!DependsOnViewDistance(values)) {
+        return true;
+    }
+
     const Vec3d minimum = box.minimum + offset;
     const Vec3d maximum = box.maximum + offset;
-    if (values.fadeEndDistance > 0.0f) {
-        const Vec3d nearest(NearestOnAxis(minimum.x, maximum.x),
-                            NearestOnAxis(minimum.y, maximum.y),
-                            NearestOnAxis(minimum.z, maximum.z));
-        const double end = values.fadeEndDistance * scale * (1.0 + DistanceSlack);
-        if (Dot(nearest, nearest) > end * end) {
-            return false;
-        }
+    const Vec3d nearest(NearestOnAxis(minimum.x, maximum.x), NearestOnAxis(minimum.y, maximum.y),
+                        NearestOnAxis(minimum.z, maximum.z));
+    const double end = values.fadeEndDistance * scale * (1.0 + DistanceSlack);
+    if (Dot(nearest, nearest) > end * end) {
+        return false;
     }
 
     if (values.minDrawDistance > 0.0f) {
@@ -180,8 +182,8 @@ Result<void> SelectChunks(const RenderScene& scene, Span<const uint32> rows,
 using namespace instance_visibility_file;
 
 bool DependsOnViewDistance(const RenderInstanceGroupValues& values) noexcept {
-    return values.fadeStartDistance > 0.0f || values.fadeEndDistance > 0.0f ||
-           values.minDrawDistance > 0.0f;
+    // 끝 거리가 없으면 최소 거리도 보지 않고 fade도 없다.
+    return values.fadeEndDistance > 0.0f;
 }
 
 Result<void> SelectViewInstances(const RenderScene& scene, const RenderView& view,

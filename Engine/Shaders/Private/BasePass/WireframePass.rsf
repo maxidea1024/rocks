@@ -5,6 +5,7 @@
 #define VERTEX_INPUT_POSITION_ONLY 1
 #define VERTEX_INPUT_MATERIAL_PASS 0
 #include "/Engine/Generated/VertexInput.rsh"
+#include "/Engine/Private/Scene/InstanceViewDistance.rsh"
 #include "/Engine/Private/BasePass/WireframeColor.rsh"
 
 // 위치와 인스턴스 색이다(단계 사이 struct 규칙 — 셰이더 시스템 7.2절 7항).
@@ -18,7 +19,8 @@ WireframeVaryings WireframeVertex(VertexInputAttributes input, uint instanceId :
     const GpuSceneInstance instance = LoadGpuSceneInstance(instanceIndex);
     WireframeVaryings varyings;
     varyings.position =
-        GpuSceneClipPosition(GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input)));
+        InstanceClipInView(instance, VertexInputDrawLimits(instance),
+                           GpuSceneClipPosition(GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input))));
     varyings.color = WireframeLinearColor(instanceIndex);
     return varyings;
 }

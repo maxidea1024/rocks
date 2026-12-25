@@ -8,6 +8,7 @@
 #include <Renderer/InstanceWorldMatrix.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/ShadowSetup.h>
+#include <Renderer/ShadowViewConstants.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
@@ -135,8 +136,8 @@ bool IsInRange(const RenderInstanceGroupValues& values, const Vec3d& center,
                const RenderView& view) noexcept {
     const double distance = (center - view.cameraLocation).Length();
     const double scale = view.viewDistanceScale;
-    return (values.fadeEndDistance <= 0.0f || distance <= values.fadeEndDistance * scale) &&
-           (values.minDrawDistance <= 0.0f || distance >= values.minDrawDistance * scale);
+    return values.fadeEndDistance <= 0.0f || (distance <= values.fadeEndDistance * scale &&
+                                              distance >= values.minDrawDistance * scale);
 }
 
 TEST(InstanceVisibility_KeepsEveryVisibleInstance) {
@@ -302,11 +303,15 @@ TEST(InstanceVisibility_DistanceCutsWholeChunks) {
     view = render::MakeRenderView(desc).Value();
     CHECK(count() == 128);
 
-    // 최소 거리는 가까운 무리를 뺀다.
+    // 최소 거리는 끝 거리가 있을 때만 가까운 무리를 뺀다.
+    view = render::MakeRenderView(ViewAt(Vec3d(-1000.0, 0.0, 0.0))).Value();
     GroupUpdate nearLimit(bench.allocator, GroupId(0), GroupValues(2 * InstanceChunkSlots));
     nearLimit.values.minDrawDistance = 2000.0f;
     REQUIRE(bench.ApplyUpdate(nearLimit.View()));
-    view = render::MakeRenderView(ViewAt(Vec3d(-1000.0, 0.0, 0.0))).Value();
+    CHECK(count() == 128);
+    GroupUpdate bothLimits(bench.allocator, GroupId(0), nearLimit.values);
+    bothLimits.values.fadeEndDistance = 50000.0f;
+    REQUIRE(bench.ApplyUpdate(bothLimits.View()));
     CHECK(count() == 64 && visible.chunks[0].chunk == 1);
 }
 
@@ -428,6 +433,29 @@ TEST(InstanceVisibility_ShadowDistanceViews) {
     CHECK(render::ShadowInstanceDistanceViews(measured(render::ShadowViewKind::Spot)).IsEmpty());
 }
 
+// 그림자 상수의 카메라는 그림자 정점이 쓰는 원점에서 잰 위치다. 남는 칸은 0이다.
+TEST(InstanceVisibility_ShadowCullCameras) {
+    SystemAllocator allocator;
+    Array<render::RenderViewResult> views(allocator);
+    for (usize index = 0; index < 2; ++index) {
+        REQUIRE(views.TryEmplaceBack(allocator));
+        views[index].view =
+            render::MakeRenderView(ViewAt(Vec3d(1.0e7 + 300.0 * index, 20.0, 5.0))).Value();
+    }
+
+    render::ShadowDepthConstants constants;
+    constants.shadowLinearDepth = {1.0f, 2.0f, 9.0f, 4.0f};
+    constants.shadowCullCameras[3] = {7.0f, 7.0f, 7.0f, 7.0f};
+    render::WriteShadowCullCameras(views.View(), Vec3d(1.0e7, 0.0, 0.0), constants);
+    CHECK(constants.shadowLinearDepth.x == 1.0f && constants.shadowLinearDepth.y == 2.0f);
+    CHECK(constants.shadowLinearDepth.z == 2.0f && constants.shadowLinearDepth.w == 4.0f);
+    CHECK(constants.shadowCullCameras[0].x == 0.0f && constants.shadowCullCameras[0].y == 20.0f);
+    CHECK(constants.shadowCullCameras[1].x == 300.0f && constants.shadowCullCameras[1].z == 5.0f);
+    CHECK(constants.shadowCullCameras[3].x == 0.0f && constants.shadowCullCameras[3].w == 0.0f);
+    render::WriteShadowCullCameras({}, Vec3d(), constants);
+    CHECK(constants.shadowLinearDepth.z == 0.0f && constants.shadowCullCameras[1].x == 0.0f);
+}
+
 // 거리에 따라 깊이가 달라지는 묶음과 움직일 수 있는 묶음은 그림자 캐시에 담지 않는다.
 TEST(InstanceVisibility_ShadowCacheKeepsFixedGroups) {
     GroupBench bench;
@@ -435,8 +463,14 @@ TEST(InstanceVisibility_ShadowCacheKeepsFixedGroups) {
     REQUIRE(AddTwoClusters(bench, RenderInstanceGroupValues{}));
     CHECK(!render::ShadowCasterOftenMoving(bench.scene, 0));
     GroupUpdate fade(bench.allocator, GroupId(0), GroupValues(2 * InstanceChunkSlots));
+    // 끝 거리가 없으면 시작 거리와 최소 거리는 아무것도 바꾸지 않는다.
     fade.values.fadeStartDistance = 100.0f;
+    fade.values.minDrawDistance = 50.0f;
     REQUIRE(bench.ApplyUpdate(fade.View()));
+    CHECK(!render::ShadowCasterOftenMoving(bench.scene, 0));
+    GroupUpdate cut(bench.allocator, GroupId(0), fade.values);
+    cut.values.fadeEndDistance = 200.0f;
+    REQUIRE(bench.ApplyUpdate(cut.View()));
     CHECK(render::ShadowCasterOftenMoving(bench.scene, 0));
 
     render::RenderInstanceDesc movable = bench.Desc(Mat4d::Identity());

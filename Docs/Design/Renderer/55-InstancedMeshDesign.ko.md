@@ -2,9 +2,9 @@
 
 [목차](README.ko.md)
 
-## 55. 인스턴스 묶음 설계(2026-12-26, 개정 736)
+## 55. 인스턴스 묶음 설계(2026-12-26, 개정 737)
 
-`InstancedStaticMeshComponent`([엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md))를 그린다. 지형 세션이 설계하고 구현한다(렌더 세션 동의). `render-fu13`이 본선에 들어온 뒤에 코드를 고친다. 53장과 54장은 렌더 세션 브랜치가 쓴다. 개정 731은 설계 리뷰를 반영했다: 자리마다의 표시, 그림자 캐시, 음수 scale, chunk 상자, 늘리기 순서, 소비자 테이블. 개정 732는 `RenderData` 형식을 구현한 그대로 적었다(55.2절). 개정 733은 55.2절의 계약 둘을 더했다. 개정 736은 55.5절을 다시 정했다: 구간 목록 대신 보이는 chunk 목록과 bit, index 버퍼 하나, 거리 배율의 자리, 정적 caster 조건, velocity 하한(MRD36–MRD39). 개정 735는 RSI1 구현에 맞춰 갱신 계약(55.2절), 부호 bit(55.3절), 할당기와 버퍼 늘리기 순서(55.4절)를 고쳤다.
+`InstancedStaticMeshComponent`([엔진 런타임 43장](../EngineRuntime/43-InstancedStaticMesh.ko.md))를 그린다. 지형 세션이 설계하고 구현한다(렌더 세션 동의). `render-fu13`이 본선에 들어온 뒤에 코드를 고친다. 53장과 54장은 렌더 세션 브랜치가 쓴다. 개정 731은 설계 리뷰를 반영했다: 자리마다의 표시, 그림자 캐시, 음수 scale, chunk 상자, 늘리기 순서, 소비자 테이블. 개정 732는 `RenderData` 형식을 구현한 그대로 적었다(55.2절). 개정 733은 55.2절의 계약 둘을 더했다. 개정 736은 55.5절을 다시 정했다: 구간 목록 대신 보이는 chunk 목록과 bit, index 버퍼 하나, 거리 배율의 자리, 정적 caster 조건, velocity 하한(MRD36–MRD39). 개정 737은 거리의 자리를 고쳤다: 배율을 곱한 값을 묶음 테이블에 담는다(MRD40). fade도 인스턴스 bounds의 중심에서 재고(UE), 머티리얼 공급과 그림자 카메라, 바인딩을 구체로 적었다(55.4·55.5절). 개정 735는 RSI1 구현에 맞춰 갱신 계약(55.2절), 부호 bit(55.3절), 할당기와 버퍼 늘리기 순서(55.4절)를 고쳤다.
 
 ### 55.1 근거(UE 5.8)와 목표
 
@@ -87,7 +87,7 @@
 
 | float4 | 값 |
 |---|---|
-| 0 | fade 시작 거리, fade 끝 거리, 최소 그리기 거리, 끝 거리(0 = 자르지 않음). 배율을 곱하지 않은 값이다. view 거리 배율은 view 상수에 있고 셰이더가 곱한다(묶음 값은 장면에 하나이고 배율은 view마다다) |
+| 0 | x: fade 시작 거리. y: fade 기울기. z: 최소 그리기 거리의 제곱. w: 끝 거리의 제곱. z와 w는 0이면 제한이 없다. 끝 거리가 없으면 넷이 모두 0이다. 모두 장면의 거리 배율(`RenderScene::ViewDistanceScale`)을 곱한 뒤의 값이다(MRD40). 배율이 바뀌면 `DependsOnViewDistance`인 묶음의 값만 다시 올린다. 끝 거리가 있는데 배율이 0이면 w는 아주 작은 양수다(모두 자른다) |
 | 1 | `firstRow`, custom data 시작(float 단위 ÷ 4), custom data 수, 예약 |
 | 2 | 합친 local 경계 중심(xyz), 경계 반지름 |
 | 3–5 | primitive의 local → 상대 world 행렬의 열 셋. 상위(high)는 항목의 것과 같다 |
@@ -101,12 +101,16 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 | 값 | 묶음 인스턴스 |
 |---|---|
 | `PerInstanceRandom` | 항목 칸 |
-| `PerInstanceFadeAmount` | 1 − saturate((\|인스턴스 원점 − 카메라\| − 시작) × 기울기). 기울기는 UE와 같다(`InstancedStaticMesh.cpp:1372–1391`): 끝 ≤ 0이면 0, 끝 ≤ 시작이면 1, 그 밖은 1 ÷ (끝 − 시작). 시작 ≤ 0이면 fade는 늘 1이다 |
-| `PerInstanceCustomData*(i, 기본값)` | i가 범위 안이면 그 값, 아니면 기본값 |
+| `PerInstanceFadeAmount` | 1 − saturate((\|인스턴스 bounds 중심 − 카메라\| − 시작) × 기울기). 재는 점은 UE와 같다(`LocalVertexFactory.ush:914–925`의 `LocalBoundsCenter`). 기울기도 같다(`InstancedStaticMesh.cpp:1372–1391`): 끝 ≤ 0이면 0, 끝 ≤ 시작이면 1, 그 밖은 1 ÷ (끝 − 시작). 시작 ≤ 0이면 fade는 늘 1이다(기울기 0) |
+| `PerInstanceCustomData(i, 기본값)` | i가 범위 안이면 그 값, 아니면 기본값. `PerInstanceCustomData3Vector`는 i, i + 1, i + 2를 따로 본다. 범위 밖 성분만 기본값의 그 성분이다(UE `MaterialTemplate.ush:1501–1609`) |
 | `ObjectPosition`·`ObjectBounds`·`ObjectRadius`·`ObjectOrientation`, `ObjectLocalBounds*` | primitive 전체의 값이다(UE와 같다). 묶음 float4 2–6에서 21.6.1절 식으로 구한다 |
 | `LocalToWorld…`, `primitivePosition` | primitive 행렬이다. 묶음 float4 3–5 |
 | `InstanceToWorld…`, `localPosition`, `InstanceLocalBounds*` | 인스턴스 값이다. 항목 |
-| `ActorPosition` | actor 값이다. 모든 행에 같은 값이 들어간다 |
+| `ActorPosition` | actor 값이다. 모든 행에 같은 값이 들어간다. 이전 값은 primitive의 이전 행렬(묶음 float4 7–10)로 옮긴다 |
+| `PreSkinnedLocalBounds*` | 메시 bounds다. 항목(UE `InstancedStaticMesh.cpp:2345`) |
+| `TwoSidedSign` | 인스턴스의 행렬식 부호다. 항목 |
+
+공급 소스(`MaterialPassSupply.rsh`)는 공간을 셋 둔다. `MaterialPassInstance`는 그리는 항목, `MaterialPassObject`는 primitive 전체, `MaterialPassLocalSpace`·`MaterialPassInstanceSpace`는 local·instance 변환이 쓰는 공간이다. 묶음을 받는 정점 입력(정적 메시, Polyte)만 `MATERIAL_SUPPLY_INSTANCE_GROUP`을 1로 정의한다. 그 셰이더는 묶음 번호가 0이 아닐 때 `MaterialPassObject`를 묶음 값으로 만들고, 0이면 항목을 복사한다. 다른 정점 입력(스킨, 지형, 입자)에서는 `MaterialPassObject`가 `MaterialPassInstance`의 다른 이름이라 묶음 버퍼를 읽는 코드가 생기지 않는다. local 공간은 묶음이면 primitive, instance 공간은 늘 항목이다.
 
 항목의 위치 상위(high)는 묶음 안에서 모두 primitive 원점의 것을 쓴다. 그래야 묶음 행렬 하나를 모든 인스턴스가 같이 쓴다. 인스턴스가 primitive 원점에서 멀면 정밀도가 float 한 개 수준으로 준다: 10 km에서 약 0.06 cm다. UE ISM도 인스턴스를 primitive 상대 float로 둔다.
 
@@ -121,14 +125,14 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 
 어느 자리를 그리는가는 목록에 적지 않는다. 쓰는 쪽이 chunk마다 묶음의 bit를 읽는다: 점유 bit, 부호 bit, 이 프레임에 움직인 bit(`RenderInstanceGroup::MovingMask`). bit 연산이 빈 자리, 부호, velocity를 한 번에 거르므로 자리 구간 목록을 만들고 쪼개는 일이 없다. 묶음 행이 `groups`에 없으면 **모든 인스턴스를 그린다**. 판정을 거치지 않은 행 목록을 넘긴 곳이 묶음을 조용히 빠뜨리지 않는다. 항목이 있고 `instanceCount`가 0이면 그릴 것이 없다.
 
-거리: 재는 점은 인스턴스 bounds의 **중심**이다. 거리 > 끝이거나 거리 < 최소면 뺀다. 끝 거리가 0이면 자르지 않는다. 두 거리에 view의 거리 배율을 곱한다. 직교 view는 거리로 자르지 않는다(지금 행 규칙과 같다).
+거리: 재는 점은 인스턴스 bounds의 **중심**이다. 끝 거리가 0보다 클 때만 자른다: 거리 > 끝이거나 거리 < 최소면 뺀다. 끝 거리가 없으면 최소 거리도 보지 않는다(UE `GetInstanceDrawDistanceMinMax` — `InstancedStaticMesh.cpp:1767–1790`). 두 거리에 view의 거리 배율을 곱한다. 직교 view는 거리로 자르지 않는다(지금 행 규칙과 같다).
 - CPU: chunk 상자의 가장 가까운 점이 끝보다 멀거나 가장 먼 점이 최소보다 가까울 때만 chunk를 뺀다. 상자가 중심을 모두 담으므로 놓치지 않는다. 비교에 상대 1e-4의 여유를 둔다(셰이더의 float 거리와 어긋나도 chunk를 먼저 버리지 않는다).
-- 정점 셰이더: 화면과 그림자의 모든 pass가 부른다. 뺄 인스턴스의 정점은 모두 clip 공간 밖의 같은 점 (2, 2, 2, 1)로 내보낸다. 한 인스턴스의 정점은 모두 같은 답을 얻으므로 삼각형이 통째로 사라진다. NaN은 쓰지 않는다(빠른 수학을 켠 셰이더 컴파일러마다 다르다). HZB가 없는 장치에서도 화면이 같다. **화면을 정하는 것은 이 판정 하나다.** 나머지 둘은 일을 줄일 뿐이다.
-- HZB 단계: candidate 판정에서 같은 셰이더 함수(`InstanceDrawDistance.rsh`)로 뺀다.
+- 정점 셰이더: 화면과 그림자의 모든 pass가 부른다. 정점 입력이 `VertexInputDrawLimits(instance)`로 묶음 float4 0을 준다. 묶음이 없는 정점 입력(지형, 입자, 스킨, Polyte)은 0이다. Polyte는 인스턴스 cull이 자른다(RSI3). 뺄 인스턴스의 정점은 모두 clip 공간 밖의 같은 점 (2, 2, 2, 1)로 내보낸다. 한 인스턴스의 정점은 모두 같은 답을 얻으므로 삼각형이 통째로 사라진다. NaN은 쓰지 않는다(빠른 수학을 켠 셰이더 컴파일러마다 다르다). HZB가 없는 장치에서도 화면이 같다. **화면을 정하는 것은 이 판정 하나다.** 나머지 둘은 일을 줄일 뿐이다.
+- HZB 단계: candidate 판정에서 같은 셰이더 함수(`InstanceDrawDistance.rsh`)로 뺀다. 1차와 2차 모두 지금 카메라와 지금 변환으로 잰다(1차의 직전 행렬로 재면 방금 들어온 인스턴스를 뺀다). 1차에서 거리로 뺀 것은 2차에서도 빠진다. 늘 보이는 후보(WPO 한도 없음)도 거리로는 뺀다.
 
-view의 거리 배율은 `ViewConstants`의 빈 스칼라 하나(`instanceDrawDistanceScale`)에 담는다. 음수면 거리로 자르지 않는다(직교 view). 새 float4를 더하지 않는다: GLES compute의 uniform 상한에 여유가 적다. VCT 복셀화와 Radia 카드 capture는 거리로 버리지 않는다(화면 카메라와 무관하다).
+셰이더의 거리 배율은 묶음 값에 이미 들어 있다(55.4절). 직교 view는 정점 셰이더가 `viewToClip._44 ≥ 1`로 안다. view 상수는 바꾸지 않는다. VCT 복셀화와 Radia 카드 capture는 거리로 버리지 않는다(화면 카메라와 무관하다). 카드 capture는 직교 view라 저절로 그렇고, 복셀화 셰이더는 거리 판정을 부르지 않는다.
 
-**그림자.** cascade와 local 그림자도 같은 chunk 판정을 쓴다. 거리는 그림자를 쓰는 view의 카메라로 잰다. 그림자 view 상수에 `cullCameraCount`와 `cullCameras[4]`(위치와 거리 배율)를 더한다. 하나라도 범위 안이면 남긴다(지금 `ShadowCasterInDrawDistance`와 같은 뜻). 수가 0이면 거리로 버리지 않는다.
+**그림자.** cascade와 local 그림자도 같은 chunk 판정을 쓴다. 거리는 그림자를 쓰는 view의 카메라로 잰다. 그림자 view 상수(`ShadowDepthConstants`)에 `shadowCullCameras[4]`를 더한다. xyz는 카메라 위치 − 그림자 문맥 view의 카메라 위치(그림자 정점의 translated world와 같은 원점)다. 수는 `shadowLinearDepth.z`에 담는다. 하나라도 범위 안이면 남긴다(지금 `ShadowCasterInDrawDistance`와 같은 뜻). 수가 0이면 거리로 버리지 않는다. 어느 카메라를 담는지는 CPU 판정과 상수 채우기가 같은 함수(`ShadowDistanceViews`, `ShadowInstanceDistanceViews`)로 정한다.
 
 | 그림자 view | 카메라 |
 |---|---|
@@ -227,6 +231,7 @@ view의 거리 배율은 `ViewConstants`의 빈 스칼라 하나(`instanceDrawDi
 | MRD36 | 보이는 것은 자리 구간이 아니라 chunk 목록과 bit로 나타낸다 | 빈 자리, 부호, 움직임마다 구간을 쪼개면 최악에 인스턴스 하나가 구간 하나다. bit는 chunk마다 uint64 연산 하나이고 묶음이 이미 갖고 있다 |
 | MRD37 | 거리로 버리는 답은 정점 셰이더 하나가 정한다 | CPU와 HZB 판정은 놓치지 않는 쪽으로만 틀린다. 셋의 식이 한 bit까지 같을 필요가 없다 |
 | MRD38 | index 버퍼를 page로 나누지 않고, 넘으면 자르고 Error를 낸다 | 최소 보장 장치(65536 원소)는 GPU Scene이 먼저 5,461행에서 찬다. 데스크톱의 상한은 1억이 넘는다. page는 모든 pass의 바인딩을 draw마다 바꾸는데, 그 길이 필요한 장치가 없다 |
+| MRD40 | 거리 배율은 view 상수가 아니라 묶음 테이블의 값에 곱해 둔다 | `ViewConstants`에 빈 칸이 없고, 배율은 view마다가 아니라 렌더러 설정 하나다. WPO 끄기 거리도 이미 곱해서 담는다. 배율이 바뀌는 프레임에 거리 제한이 있는 묶음의 값(176 byte씩)만 다시 올린다 |
 | MRD39 | velocity의 화면 크기 하한은 합친 경계로 잰다 | UE와 같다. 인스턴스마다 재면 같은 묶음 안에서 motion blur가 켜진 것과 꺼진 것이 섞인다 |
 
 **알려진 한계.** 움직이는 묶음은 움직인 프레임과 멈춘 다음 프레임에 모든 행을 다시 올린다(65536개면 12.6 MB). 인스턴스가 많은 묶음을 매 프레임 움직이는 용도는 측정 뒤 이전 변환을 나누는 안(MRD30)과 함께 본다.

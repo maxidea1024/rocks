@@ -16,8 +16,8 @@ namespace rocks::render {
 // 인스턴스 하나의 float4 수다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFloat4Count = 12;
 // float4 번호: 현재 위치 상위·표시 비트, 현재 행렬 열 셋, 이전 위치 상위·local 구 반지름, 이전 행렬
-// 열 셋, local bounds 중심·random, local bounds 반 크기, actor 상대 위치·편집 Wireframe 색, WPO
-// 한도.
+// 열 셋, local bounds 중심·random, local bounds 반 크기·인스턴스 묶음 번호 + 1(묶음이 아니면 0),
+// actor 상대 위치·편집 Wireframe 색, WPO 한도.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneCurrentPositionFloat4 = 0;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneCurrentMatrixFloat4 = 1;
 ROCKS_GPU_SCENE_CONSTANT GpuScenePreviousPositionFloat4 = 4;

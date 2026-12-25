@@ -6,6 +6,7 @@
 #define VERTEX_INPUT_POSITION_ONLY 1
 #define VERTEX_INPUT_MATERIAL_PASS 0
 #include "/Engine/Generated/VertexInput.rsh"
+#include "/Engine/Private/Scene/InstanceViewDistance.rsh"
 #include "/Engine/Private/Editor/EditorPickCommon.rsh"
 
 // 위치와 GPU Scene 행이다(단계 사이 struct 규칙 — 셰이더 시스템 7.2절 7항).
@@ -15,11 +16,12 @@ struct HitProxyVaryings {
 };
 
 HitProxyVaryings HitProxyVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
-    const uint instanceIndex = GpuSceneInstanceIndex(instanceId);
+    const uint instanceIndex = GetVertexInputInstanceIndex(instanceId);
     const GpuSceneInstance instance = LoadGpuSceneInstance(instanceIndex);
     HitProxyVaryings varyings;
     varyings.position =
-        GpuSceneClipPosition(GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input)));
+        InstanceClipInView(instance, VertexInputDrawLimits(instance),
+                           GpuSceneClipPosition(GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input))));
     varyings.instanceIndex = instanceIndex;
     return varyings;
 }

@@ -14,8 +14,8 @@
 //   heightmap   TerrainHeightmap(BGRA8 — R·G 높이 16 bit, B·A 법선 x·y), 샘플러 TerrainHeightmapSampler(정점
 //               단계 point·clamp, 픽셀 단계 bilinear·clamp — 묶기가 단계마다 값을 정한다).
 //
-// 위치 전용 pass가 부르는 VertexInputAttributes·GetVertexInputInstanceIndex·GetVertexInputLocalPosition·
-// GetVertexInputPreviousLocalPosition을 이 파일이 준다.
+// 위치 전용 pass가 부르는 VertexInputAttributes·GetVertexInputInstanceIndex·VertexInputDrawLimits·
+// GetVertexInputLocalPosition·GetVertexInputPreviousLocalPosition을 이 파일이 준다.
 #pragma once
 
 #include "/Engine/Private/Scene/GpuSceneRead.rsh"
@@ -72,6 +72,11 @@ TerrainRecord LoadTerrainRecord() {
 uint GetVertexInputInstanceIndex(uint instanceId) {
     const float4 row = TerrainRecordLoad(TerrainRecordInstanceFloat4);
     return uint(row.x) | (uint(row.y) << TerrainRecordGpuRowHighShift);
+}
+
+// 지형은 인스턴스마다의 거리 제한이 없다(정점 입력 계약 — StaticMeshVertexFetch.rsh).
+float4 VertexInputDrawLimits(GpuSceneInstance instance) {
+    return float4(0.0, 0.0, 0.0, 0.0);
 }
 
 // 그룹 격자 칸 cell(격자 좌표)의 section LOD다(UE GetSectionLod — min(view LOD + bias, LastLOD), :42–55).

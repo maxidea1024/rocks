@@ -43,6 +43,9 @@ inline constexpr uint32 ParticleDataSlot = 9;
 inline constexpr uint32 RadiaTranslucencySlot = 10;
 inline constexpr uint32 RadiaTranslucencyProbeTableSlot = 11;
 inline constexpr uint32 RadiaTranslucencyProbeCellsSlot = 12;
+// 인스턴스 묶음 값과 custom data(SceneResources::instanceGroups·instanceCustomData — 55.4절)다.
+inline constexpr uint32 InstanceGroupsSlot = 13;
+inline constexpr uint32 InstanceCustomDataSlot = 14;
 // Polyte 정점 입력의 버퍼(PolyteSurfaceParameters와 PolyteMaterialRasterParameters —
 // Docs/Design/Polyte 6.2.3절과 5.7절)다. 그 정점 입력이 쓰지 않는 메시 자료의 slot을 다시
 // 쓴다(PolyteMeshPassBindingNames의 표에서만).
