@@ -248,6 +248,20 @@ TEST(CurveDetails_ReadOnly) {
           !bench.Rows().CanArrayInsert(CurveInfoRows::BoneKey(0)));
     bench.Click(*bench.Rows().BoneButton(0));
     CHECK(!bench.Rows().BoneButton(0)->IsOpen());
+
+    // 보고 있는 동안 바뀌어도 따른다.
+    bench.curves.assets.scene.bodyDoc->SetReadOnly(false);
+    bench.Frames();
+    CHECK(bench.Describe(BonesKey).enabled && bench.Describe(LodKey).enabled);
+    bench.Click(*bench.Rows().BoneButton(0));
+    CHECK(bench.Rows().BoneButton(0)->IsOpen());
+    bench.Rows().BoneButton(0)->Close();
+    bench.Frames();
+    bench.curves.assets.scene.bodyDoc->SetReadOnly(true);
+    bench.Frames();
+    CHECK(!bench.Describe(LodKey).enabled);
+    bench.Click(*bench.Rows().BoneButton(0));
+    CHECK(!bench.Rows().BoneButton(0)->IsOpen());
     bench.curves.assets.scene.bodyDoc->SetReadOnly(false);
 }
 
