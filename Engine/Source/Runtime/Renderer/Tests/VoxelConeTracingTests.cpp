@@ -582,6 +582,47 @@ TEST(VoxelConeTracing_ConeReachGrowsWithTheSurfaceVoxel) {
     CHECK(alpha > 0.9 && occlusion > 0.0);
 }
 
+// 반사 cone은 coneMaxLength 너머의 벽도 본다(36.7.4절). 확산 cone은 거기서 멈춘다.
+TEST(VoxelConeTracing_SpecularReachesPastTheConeLength) {
+    render::VoxelConeTracingSettings settings;
+    settings.levels = 1;
+    settings.pagesPerAxis = 2;
+    settings.minVoxelSize = 100.0f;
+    settings.coneMaxLength = 500.0f;
+    SystemAllocator allocator;
+    Array<uint8> atlas(allocator);
+    REQUIRE(atlas.TryResize(128u * 128u * 128u * 4u));
+    for (usize index = 0; index < atlas.Size(); ++index) {
+        atlas[index] = 0;
+    }
+
+    // z 1600–3200 cm인 페이지 넷만 꽉 찼다.
+    for (uint32 brick = 4; brick < 8; ++brick) {
+        for (uint32 z = 0; z < render::VoxelBrickSize; ++z) {
+            for (uint32 y = 0; y < render::VoxelBrickSize; ++y) {
+                for (uint32 x = 0; x < render::VoxelBrickSize; ++x) {
+                    SetAtlasVoxel(atlas, settings, brick, x, y, z, 255);
+                }
+            }
+        }
+    }
+
+    const uint32 table[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+    const IntVec3 origins[1] = {IntVec3(0, 0, 0)};
+    const render::VoxelOpacitySource source{settings, Span<const uint32>(table, 8), atlas.View(),
+                                            Span<const IntVec3>(origins, 1)};
+    const Vec3d position(1600.0, 1600.0, 200.0);
+    const Vec3d up(0.0, 0.0, 1.0);
+    Vec3d light;
+    double alpha = 0.0;
+    (void)render::TraceVoxelConeApertureLight(source, Span<const uint8>(), position, up,
+                                              render::VoxelSpecularHalfAngleTan(0.4), light, alpha,
+                                              100.0);
+    CHECK(alpha == 0.0);
+    CHECK(render::TraceVoxelSpecular(source, Span<const uint8>(), position, up,
+                                     Vec3d(1600.0, 1600.0, 1200.0), 0.4, light) > 0.9);
+}
+
 // 광원이 닿는 상자다: 반경이 닿는 상자만이고 directional과 반경 없는 광원은 늘 닿는다.
 TEST(VoxelConeTracing_LightReachesBoxes) {
     render::VoxelInjectLight light;

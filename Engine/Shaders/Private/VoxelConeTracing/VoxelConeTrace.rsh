@@ -229,8 +229,8 @@ float VoxelTraceSurfaceVoxel(float3 position, uint minLevel) {
 
 // cone 하나의 가림(0–1)이다. origin은 법선 쪽으로 startVoxel 하나 옮긴 시작점이고, startVoxel은 첫 걸음 거리와 가장 작은
 // 지름이다(표면이면 VoxelTraceSurfaceVoxel). light는 radiance 누적(L += (1 − a)·α'·C/α — VOXEL_TRACE_RADIANCE일 때,
-// 36.4b절 VC4c)이다.
-float VoxelTraceConeApertureLight(float3 origin, float3 direction, float halfAngleTan, float startVoxel,
+// 36.4b절 VC4c)이다. toWindowEnd면 VOXEL_TRACE_CONE_MAX에서 멈추지 않고 가장 넓은 단계의 창 끝까지 걷는다(반사 — 36.7.4절).
+float VoxelTraceConeApertureLight(float3 origin, float3 direction, float halfAngleTan, float startVoxel, bool toWindowEnd,
                                   out float3 light, out float coneAlpha) {
     light = float3(0.0, 0.0, 0.0);
     coneAlpha = 0.0;
@@ -243,7 +243,7 @@ float VoxelTraceConeApertureLight(float3 origin, float3 direction, float halfAng
     float alpha = 0.0;
     float occlusion = 0.0;
     [loop] for (uint step = 0u; step < VoxelTraceMaxSteps; ++step) {
-        if (t > coneMaxLength) {
+        if (!toWindowEnd && t > coneMaxLength) {
             break;
         }
 
@@ -297,7 +297,7 @@ float VoxelTraceConeApertureLight(float3 origin, float3 direction, float halfAng
 
 float VoxelTraceConeLight(float3 origin, float3 direction, float startVoxel, out float3 light) {
     float coneAlpha;
-    return VoxelTraceConeApertureLight(origin, direction, VoxelTraceHalfAngleTan, startVoxel, light, coneAlpha);
+    return VoxelTraceConeApertureLight(origin, direction, VoxelTraceHalfAngleTan, startVoxel, false, light, coneAlpha);
 }
 
 // 반사 cone 반각 tan이다(36.4d절 VC6 — CE lobe 지수 n = 2^(10 × (1 − roughness) + 1)의 반값 각 acos(0.5^(1/n))).

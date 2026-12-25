@@ -701,14 +701,15 @@ double TraceVoxelSpecular(const VoxelOpacitySource& source, Span<const uint8> ra
     double coneAlpha = 0.0;
     (void)TraceVoxelConeApertureLight(source, radiance, position + normal * surface, reflected,
                                       VoxelSpecularHalfAngleTan(roughness), light, coneAlpha,
-                                      surface);
+                                      surface, true);
     light = light * static_cast<double>(source.settings.specularAmplifier);
     return coneAlpha;
 }
 
 double TraceVoxelConeApertureLight(const VoxelOpacitySource& source, Span<const uint8> radiance,
                                    const Vec3d& origin, const Vec3d& direction, double halfAngleTan,
-                                   Vec3d& light, double& coneAlpha, double startVoxel) noexcept {
+                                   Vec3d& light, double& coneAlpha, double startVoxel,
+                                   bool toWindowEnd) noexcept {
     light = Vec3d(0.0, 0.0, 0.0);
     coneAlpha = 0.0;
     const VoxelConeTracingSettings& settings = source.settings;
@@ -721,7 +722,7 @@ double TraceVoxelConeApertureLight(const VoxelOpacitySource& source, Span<const 
     double alpha = 0.0;
     double occlusion = 0.0;
     for (uint32 step = 0; step < VoxelConeMaxSteps; ++step) {
-        if (t > maxLength) {
+        if (!toWindowEnd && t > maxLength) {
             break;
         }
 

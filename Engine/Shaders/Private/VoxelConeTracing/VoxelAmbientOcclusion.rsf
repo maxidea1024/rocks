@@ -210,7 +210,7 @@ void VoxelAmbientOcclusionCompute(uint3 id : SV_DispatchThreadID) {
                 float3 light = float3(0.0, 0.0, 0.0);
                 float coneAlpha = 0.0;
                 VoxelTraceConeApertureLight(position + unitNormal * surface, reflected,
-                                            VoxelSpecularHalfAngleTan(roughness), surface, light, coneAlpha);
+                                            VoxelSpecularHalfAngleTan(roughness), surface, true, light, coneAlpha);
                 specular = float4(light * VoxelAmbientOcclusionPass.shading.x, coneAlpha);
             }
         }

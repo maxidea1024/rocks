@@ -324,11 +324,14 @@ ROCKS_RENDERER_API double TraceVoxelConeLight(const VoxelOpacitySource& source,
                                               const Vec3d& direction, Vec3d& light) noexcept;
 
 // 반각 tan을 받는 cone(36.4d절 VC6 — 반사)이다. coneAlpha는 누적 α다. startVoxel은 첫 걸음 거리와
-// 가장 작은 지름(cm — 표면이면 VoxelSurfaceVoxelSize)이고 0이면 최소 voxel이다.
-ROCKS_RENDERER_API double
-TraceVoxelConeApertureLight(const VoxelOpacitySource& source, Span<const uint8> radiance,
-                            const Vec3d& origin, const Vec3d& direction, double halfAngleTan,
-                            Vec3d& light, double& coneAlpha, double startVoxel = 0.0) noexcept;
+// 가장 작은 지름(cm — 표면이면 VoxelSurfaceVoxelSize)이고 0이면 최소 voxel이다. toWindowEnd면
+// coneMaxLength에서 멈추지 않고 가장 넓은 단계의 창 끝까지 걷는다(반사 — 36.7.4절).
+ROCKS_RENDERER_API double TraceVoxelConeApertureLight(const VoxelOpacitySource& source,
+                                                      Span<const uint8> radiance,
+                                                      const Vec3d& origin, const Vec3d& direction,
+                                                      double halfAngleTan, Vec3d& light,
+                                                      double& coneAlpha, double startVoxel = 0.0,
+                                                      bool toWindowEnd = false) noexcept;
 
 // 반사 cone 반각 tan(CE lobe 지수 n = 2^(10 × (1 − roughness) + 1)의 반값 각)이다.
 ROCKS_RENDERER_API double VoxelSpecularHalfAngleTan(double roughness) noexcept;

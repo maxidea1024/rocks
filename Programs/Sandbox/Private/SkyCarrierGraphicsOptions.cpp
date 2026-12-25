@@ -107,16 +107,20 @@ constexpr Choice TemporalUpsampling[] = {{"Off", "render.temporal_aa.upsampling=
                                          {"On", "render.temporal_aa.upsampling=1"}};
 
 // 빛이다. SVOTI의 integration mode는 1이 확산, 2가 확산과 반사다(0은 가려짐만 그린다). 이 장면의
-// 조명판은 광원을 따로 두었으므로 발광은 1배로 넣는다.
+// 조명판은 광원을 따로 두었으므로 발광은 1배로 넣는다. 터널은 지름이 12 m보다 커서 확산 빛도 50
+// m까지 찾는다.
+constexpr const char* DiffuseCompanions = "render.voxel_gi.cone_max_length=5000";
 constexpr Choice GlobalIllumination[] = {
     {"Off", "post.gi=0"},
     {"SVOTI Occlusion", "post.gi=1 render.voxel_gi.integration_mode=0"},
     {"SVOTI Diffuse",
      "post.gi=1 render.voxel_gi.integration_mode=1 render.voxel_gi.relight_budget=64 "
-     "render.voxel_gi.emissive_multiplier=1"},
+     "render.voxel_gi.emissive_multiplier=1",
+     DiffuseCompanions},
     {"SVOTI Diffuse + Specular",
      "post.gi=1 render.voxel_gi.integration_mode=2 render.voxel_gi.relight_budget=64 "
-     "render.voxel_gi.emissive_multiplier=1"}};
+     "render.voxel_gi.emissive_multiplier=1",
+     DiffuseCompanions}};
 // 가장 촘촘한 voxel은 단계를 하나 더해 같은 거리를 덮는다.
 constexpr Choice VoxelSizes[] = {
     {"Low (100 cm)", "render.voxel_gi.min_voxel_size=100 render.voxel_gi.levels=4"},
