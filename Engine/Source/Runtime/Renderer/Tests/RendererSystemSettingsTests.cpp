@@ -46,6 +46,7 @@ bool SameShadows(const render::ShadowSettings& left, const render::ShadowSetting
            left.transitionScale == right.transitionScale &&
            left.maxLocalLights == right.maxLocalLights && left.atlasMaxSize == right.atlasMaxSize &&
            left.translucentAtlasSize == right.translucentAtlasSize &&
+           left.polyteLodBias == right.polyteLodBias &&
            left.cache.cacheWholeScene == right.cache.cacheWholeScene &&
            left.cache.wholeSceneCacheMb == right.cache.wholeSceneCacheMb &&
            left.cache.csmCaching == right.cache.csmCaching &&
@@ -97,6 +98,24 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.lightDistance.minScreenRadius == render::LightDistanceSettings{}.minScreenRadius);
     CHECK(system.lightDistance.maxDrawDistanceScale == 1.0f);
     CHECK(system.viewDistanceScale == 1.0);
+    CHECK(system.polyte.enabled && system.polyte.allowMasked);
+    CHECK(system.polyte.streamingPoolMb == render::PolyteSettings{}.streamingPoolMb &&
+          !system.polyte.loadAllPages && system.polyte.streamingQuality == 1.0f);
+    CHECK(system.polyte.maxPixelsPerEdge == render::PolyteSettings{}.maxPixelsPerEdge &&
+          system.polyte.minPixelsPerEdgeHardware ==
+              render::PolyteSettings{}.minPixelsPerEdgeHardware);
+    CHECK(system.polyte.maxNodes == render::PolyteSettings{}.maxNodes &&
+          system.polyte.maxCandidateClusters == render::PolyteSettings{}.maxCandidateClusters &&
+          system.polyte.maxVisibleClusters == render::PolyteSettings{}.maxVisibleClusters &&
+          system.polyte.maxMaterialClusters == render::PolyteSettings{}.maxMaterialClusters);
+    const render::DistanceFieldSettings distanceFields;
+    CHECK(system.distanceFields.enabled && !system.distanceFields.keepScene);
+    CHECK(system.distanceFields.atlasMaxDepth == distanceFields.atlasMaxDepth);
+    CHECK(system.distanceFields.uploadLimitBytes == distanceFields.uploadLimitBytes);
+    CHECK(system.distanceFields.forceMips == 0);
+    CHECK(system.distanceFields.surfaceExpand == distanceFields.surfaceExpand);
+    CHECK(system.distanceFields.global == distanceFields.global);
+    CHECK(system.radia == render::RadiaSettings{});
 
     render::RendererDesc applied;
     render::RendererGpuDesc appliedGpu;
@@ -154,11 +173,206 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.light.min_screen_radius", "0.5"));
     REQUIRE(Assign(context, "render.light.max_draw_distance_scale", "0.25"));
     REQUIRE(Assign(context, "render.view_distance_scale", "0.5"));
+    REQUIRE(Assign(context, "render.particles.max_values", "1024"));
+    REQUIRE(Assign(context, "render.particles.radix_sort_threshold", "-1"));
+    REQUIRE(Assign(context, "render.particles.ribbon.tessellation", "false"));
+    REQUIRE(Assign(context, "render.particles.ribbon.max_tessellation", "8"));
+    REQUIRE(Assign(context, "render.particles.ribbon.min_angle", "90"));
+    REQUIRE(Assign(context, "render.particles.ribbon.max_screen_error", "0.25"));
+    REQUIRE(Assign(context, "render.particles.ribbon.min_error", "2"));
     REQUIRE(Assign(context, "render.graph.transient_aliasing", "0"));
     REQUIRE(Assign(context, "render.light_function_atlas", "0"));
     REQUIRE(Assign(context, "render.light_function_atlas.max_light_count", "2"));
     REQUIRE(Assign(context, "render.contact_shadows", "0"));
     REQUIRE(Assign(context, "render.depth_prepass", "0"));
+    REQUIRE(Assign(context, "render.polyte.enabled", "0"));
+    REQUIRE(Assign(context, "render.polyte.allow_masked", "0"));
+    REQUIRE(Assign(context, "render.polyte.streaming.pool_mb", "64"));
+    REQUIRE(Assign(context, "render.polyte.streaming.load_all_pages", "1"));
+    REQUIRE(Assign(context, "render.polyte.max_pixels_per_edge", "2"));
+    REQUIRE(Assign(context, "render.polyte.min_pixels_per_edge_hw", "16"));
+    REQUIRE(Assign(context, "render.polyte.max_nodes", "4096"));
+    REQUIRE(Assign(context, "render.polyte.max_candidate_clusters", "8192"));
+    REQUIRE(Assign(context, "render.polyte.max_visible_clusters", "2048"));
+    REQUIRE(Assign(context, "render.polyte.max_material_clusters", "1024"));
+    REQUIRE(Assign(context, "render.distance_fields.enabled", "0"));
+    REQUIRE(Assign(context, "render.distance_fields.keep_scene", "1"));
+    REQUIRE(Assign(context, "render.distance_fields.atlas_max_depth", "16"));
+    REQUIRE(Assign(context, "render.distance_fields.upload_limit_kb", "64"));
+    REQUIRE(Assign(context, "render.distance_fields.force_mips", "2"));
+    REQUIRE(Assign(context, "render.distance_fields.surface_expand", "1"));
+    REQUIRE(Assign(context, "render.distance_fields.visualize_monochrome", "1"));
+    REQUIRE(Assign(context, "render.distance_fields.global.keep", "true"));
+    REQUIRE(Assign(context, "render.distance_fields.global.keep_object_grid", "true"));
+    REQUIRE(Assign(context, "render.distance_fields.global.resolution", "84"));
+    REQUIRE(Assign(context, "render.distance_fields.global.clipmap_extent", "1000"));
+    REQUIRE(Assign(context, "render.distance_fields.global.clipmaps", "3"));
+    REQUIRE(Assign(context, "render.distance_fields.global.updates_per_frame", "1"));
+    REQUIRE(Assign(context, "render.distance_fields.global.staggered_updates", "false"));
+    REQUIRE(Assign(context, "render.distance_fields.global.partial_updates", "false"));
+    REQUIRE(Assign(context, "render.distance_fields.global.freeze", "true"));
+    REQUIRE(Assign(context, "render.distance_fields.global.separate_static", "false"));
+    REQUIRE(Assign(context, "render.distance_fields.global.occupancy", "0.5"));
+    REQUIRE(Assign(context, "render.distance_fields.global.min_mesh_radius", "5"));
+    REQUIRE(Assign(context, "render.distance_fields.global.min_mesh_radius_voxels", "2"));
+    REQUIRE(Assign(context, "render.distance_fields.global.objects_per_cell", "64"));
+    REQUIRE(Assign(context, "render.distance_fields.global.mip_factor", "2"));
+    REQUIRE(Assign(context, "render.distance_fields.global.recomposite_streamed", "false"));
+    REQUIRE(Assign(context, "render.distance_fields.global.fast_camera", "true"));
+    REQUIRE(Assign(context, "render.distance_fields.global.camera_offset_decay", "0.25"));
+    REQUIRE(Assign(context, "render.distance_fields.global.covered_expand_scale", "2"));
+    REQUIRE(Assign(context, "render.distance_fields.global.not_covered_expand_scale", "0.5"));
+    REQUIRE(Assign(context, "render.distance_fields.global.not_covered_min_step_scale", "3"));
+    REQUIRE(Assign(context, "render.distance_fields.global.dithered_step_threshold", "0.25"));
+    REQUIRE(Assign(context, "render.distance_fields.global.dithered_trace_threshold", "0.75"));
+    REQUIRE(Assign(context, "render.radia.enabled", "false"));
+    REQUIRE(Assign(context, "render.radia.keep_scene", "true"));
+    REQUIRE(Assign(context, "render.radia.fast_camera", "true"));
+    REQUIRE(Assign(context, "render.radia.mesh_cards.min_size", "20"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.atlas_size", "2048"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.captures_per_frame", "100"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.capture_factor", "16"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.capture_margin", "500"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.removes_per_frame", "32"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.refresh_fraction", "0.25"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.invalidation", "false"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.texel_density_scale", "50"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.max_texel_density", "0.5"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.min_resolution", "8"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.orthographic_min_resolution", "0"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.max_resolution", "256"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.fixed_resolution", "64"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.keep_unused_frames", "32"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.recapture_every_frame", "true"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.freeze", "true"));
+    REQUIRE(Assign(context, "render.radia.surface_cache.dilation", "1"));
+    REQUIRE(Assign(context, "render.radia.cached_exposure", "3"));
+    REQUIRE(Assign(context, "render.radia.direct_lighting", "false"));
+    REQUIRE(Assign(context, "render.radia.direct_lighting.update_factor", "8"));
+    REQUIRE(Assign(context, "render.radia.direct_lighting.shadow_bias", "2"));
+    REQUIRE(Assign(context, "render.radia.direct_lighting.mesh_distance_fields", "false"));
+    REQUIRE(Assign(context, "render.radia.direct_lighting.mesh_shadow_bias", "3"));
+    REQUIRE(Assign(context, "render.radia.direct_lighting.shadow_tile_size", "400"));
+    REQUIRE(Assign(context, "render.radia.direct_lighting.objects_per_shadow_tile", "64"));
+    REQUIRE(Assign(context, "render.radia.lighting.frustum_distance", "-1"));
+    REQUIRE(Assign(context, "render.radia.lighting.update_all", "true"));
+    REQUIRE(Assign(context, "render.radia.trace_distance_scale", "0.5"));
+    REQUIRE(Assign(context, "render.radia.radiosity", "false"));
+    REQUIRE(Assign(context, "render.radia.radiosity.update_factor", "16"));
+    REQUIRE(Assign(context, "render.radia.radiosity.probe_spacing", "2"));
+    REQUIRE(Assign(context, "render.radia.radiosity.probe_resolution", "8"));
+    REQUIRE(Assign(context, "render.radia.radiosity.filter_kernel", "2"));
+    REQUIRE(Assign(context, "render.radia.radiosity.plane_weighting", "false"));
+    REQUIRE(Assign(context, "render.radia.radiosity.plane_weighting_scale", "50"));
+    REQUIRE(Assign(context, "render.radia.radiosity.max_ray_intensity", "10"));
+    REQUIRE(Assign(context, "render.radia.radiosity.surface_bias", "3"));
+    REQUIRE(Assign(context, "render.radia.radiosity.min_trace_distance", "6"));
+    REQUIRE(Assign(context, "render.radia.radiosity.temporal", "false"));
+    REQUIRE(Assign(context, "render.radia.radiosity.max_frames", "8"));
+    REQUIRE(Assign(context, "render.radia.radiosity.fixed_jitter", "1"));
+    REQUIRE(Assign(context, "render.radia.feedback", "false"));
+    REQUIRE(Assign(context, "render.radia.feedback.tile_size", "8"));
+    REQUIRE(Assign(context, "render.radia.feedback.level_bias", "0.5"));
+    REQUIRE(Assign(context, "render.radia.feedback.min_page_hits", "4"));
+    REQUIRE(Assign(context, "render.radia.probe.downsample", "8"));
+    REQUIRE(Assign(context, "render.radia.probe.trace_resolution", "4"));
+    REQUIRE(Assign(context, "render.radia.probe.adaptive", "false"));
+    REQUIRE(Assign(context, "render.radia.probe.adaptive_fraction", "0.25"));
+    REQUIRE(Assign(context, "render.radia.probe.importance_sampling", "false"));
+    REQUIRE(Assign(context, "render.radia.probe.min_trace_pdf", "0.2"));
+    REQUIRE(Assign(context, "render.radia.probe.screen_traces", "false"));
+    REQUIRE(Assign(context, "render.radia.probe.screen_iterations", "20"));
+    REQUIRE(Assign(context, "render.radia.probe.screen_thickness", "0.05"));
+    REQUIRE(Assign(context, "render.radia.probe.history_depth_thickness", "0.01"));
+    REQUIRE(Assign(context, "render.radia.probe.mesh_trace_distance", "90"));
+    REQUIRE(Assign(context, "render.radia.probe.max_ray_intensity", "5"));
+    REQUIRE(Assign(context, "render.radia.probe.spatial_filter", "false"));
+    REQUIRE(Assign(context, "render.radia.probe.spatial_filter.passes", "2"));
+    REQUIRE(Assign(context, "render.radia.probe.spatial_filter.max_hit_angle", "20"));
+    REQUIRE(Assign(context, "render.radia.probe.spatial_filter.position_scale", "500"));
+    REQUIRE(Assign(context, "render.radia.probe.temporal", "false"));
+    REQUIRE(Assign(context, "render.radia.probe.temporal.max_frames", "5"));
+    REQUIRE(Assign(context, "render.radia.probe.temporal.distance_threshold", "0.02"));
+    REQUIRE(Assign(context, "render.radia.probe.temporal.fast_update", "0.5"));
+    REQUIRE(Assign(context, "render.radia.probe.temporal.moving_fraction", "0.2"));
+    REQUIRE(Assign(context, "render.radia.probe.fixed_jitter", "3"));
+    REQUIRE(Assign(context, "render.radia.world_probe.enabled", "false"));
+    REQUIRE(Assign(context, "render.radia.world_probe.clipmaps", "3"));
+    REQUIRE(Assign(context, "render.radia.world_probe.clipmap_extent", "1000"));
+    REQUIRE(Assign(context, "render.radia.world_probe.clipmap_scale", "1.5"));
+    REQUIRE(Assign(context, "render.radia.world_probe.grid_resolution", "32"));
+    REQUIRE(Assign(context, "render.radia.world_probe.atlas_resolution", "64"));
+    REQUIRE(Assign(context, "render.radia.world_probe.probe_resolution", "16"));
+    REQUIRE(Assign(context, "render.radia.world_probe.trace_budget", "50"));
+    REQUIRE(Assign(context, "render.radia.world_probe.keep_frames", "4"));
+    REQUIRE(Assign(context, "render.radia.world_probe.reprojection_radius", "2"));
+    REQUIRE(Assign(context, "render.radia.world_probe.downsample_distance", "3000"));
+    REQUIRE(Assign(context, "render.radia.world_probe.spatial_filter", "false"));
+    REQUIRE(Assign(context, "render.radia.world_probe.spatial_filter.max_hit_angle", "15"));
+    REQUIRE(Assign(context, "render.radia.world_probe.update_all", "true"));
+    REQUIRE(Assign(context, "render.radia.short_range_ao", "false"));
+    REQUIRE(Assign(context, "render.radia.short_range_ao.downsample", "1"));
+    REQUIRE(Assign(context, "render.radia.short_range_ao.slices", "4"));
+    REQUIRE(Assign(context, "render.radia.short_range_ao.steps", "5"));
+    REQUIRE(Assign(context, "render.radia.short_range_ao.foreground_fraction", "0.5"));
+    REQUIRE(Assign(context, "render.radia.short_range_ao.foreground_power", "2"));
+    REQUIRE(Assign(context, "render.radia.short_range_ao.neighborhood_clamp", "3"));
+    REQUIRE(Assign(context, "render.radia.reflection.enabled", "false"));
+    REQUIRE(Assign(context, "render.radia.reflection.downsample", "2"));
+    REQUIRE(Assign(context, "render.radia.reflection.max_roughness", "0.3"));
+    REQUIRE(Assign(context, "render.radia.reflection.foliage_max_roughness", "0.2"));
+    REQUIRE(Assign(context, "render.radia.reflection.roughness_fade", "0.2"));
+    REQUIRE(Assign(context, "render.radia.reflection.sampling_bias", "0.3"));
+    REQUIRE(Assign(context, "render.radia.reflection.max_ray_intensity", "20"));
+    REQUIRE(Assign(context, "render.radia.reflection.screen_traces", "false"));
+    REQUIRE(Assign(context, "render.radia.reflection.screen_traces.iterations", "30"));
+    REQUIRE(Assign(context, "render.radia.reflection.screen_traces.thickness", "0.01"));
+    REQUIRE(Assign(context, "render.radia.reflection.screen_traces.history_thickness", "0.02"));
+    REQUIRE(Assign(context, "render.radia.reflection.scene_color_at_hit", "false"));
+    REQUIRE(Assign(context, "render.radia.reflection.distant_screen_traces", "false"));
+    REQUIRE(Assign(context, "render.radia.reflection.distant_screen_traces.max_distance", "1000"));
+    REQUIRE(Assign(context, "render.radia.reflection.reconstruction", "false"));
+    REQUIRE(Assign(context, "render.radia.reflection.reconstruction.samples", "6"));
+    REQUIRE(Assign(context, "render.radia.reflection.reconstruction.radius", "4"));
+    REQUIRE(Assign(context, "render.radia.reflection.temporal", "false"));
+    REQUIRE(Assign(context, "render.radia.reflection.temporal.max_frames", "8"));
+    REQUIRE(Assign(context, "render.radia.reflection.temporal.clamp_scale", "2"));
+    REQUIRE(Assign(context, "render.radia.reflection.temporal.distance_threshold", "0.05"));
+    REQUIRE(Assign(context, "render.radia.reflection.spatial_filter", "false"));
+    REQUIRE(Assign(context, "render.radia.reflection.spatial_filter.radius", "6"));
+    REQUIRE(Assign(context, "render.radia.reflection.spatial_filter.samples", "7"));
+    REQUIRE(Assign(context, "render.radia.reflection.feedback", "false"));
+    REQUIRE(Assign(context, "render.radia.reflection.front_layer", "true"));
+    REQUIRE(Assign(context, "render.radia.reflection.front_layer.allowed", "false"));
+    REQUIRE(Assign(context, "render.radia.translucency.enabled", "false"));
+    REQUIRE(Assign(context, "render.radia.translucency.reflections", "false"));
+    REQUIRE(Assign(context, "render.radia.translucency.grid_pixel_size", "16"));
+    REQUIRE(Assign(context, "render.radia.translucency.end_distance", "4000"));
+    REQUIRE(Assign(context, "render.radia.translucency.trace", "false"));
+    REQUIRE(Assign(context, "render.radia.translucency.rays", "2"));
+    REQUIRE(Assign(context, "render.radia.translucency.ray_directions", "4"));
+    REQUIRE(Assign(context, "render.radia.translucency.max_ray_intensity", "10"));
+    REQUIRE(Assign(context, "render.radia.translucency.depth_offset", "-1"));
+    REQUIRE(Assign(context, "render.radia.translucency.depth_offset_threshold", "2"));
+    REQUIRE(Assign(context, "render.radia.translucency.spatial_filter", "false"));
+    REQUIRE(Assign(context, "render.radia.translucency.spatial_filter.samples", "2"));
+    REQUIRE(Assign(context, "render.radia.translucency.spatial_filter.deviation", "3"));
+    REQUIRE(Assign(context, "render.radia.translucency.temporal", "false"));
+    REQUIRE(Assign(context, "render.radia.translucency.temporal.jitter", "false"));
+    REQUIRE(Assign(context, "render.radia.translucency.temporal.history_weight", "0.5"));
+    REQUIRE(Assign(context, "render.radia.translucency.world_probe", "false"));
+    REQUIRE(Assign(context, "render.radia.translucency.world_probe.clipmap_extent", "1500"));
+    REQUIRE(Assign(context, "render.radia.translucency.world_probe.clipmap_scale", "1.5"));
+    REQUIRE(Assign(context, "render.radia.translucency.world_probe.grid_resolution", "32"));
+    REQUIRE(Assign(context, "render.radia.translucency.world_probe.probe_resolution", "16"));
+    REQUIRE(Assign(context, "render.radia.translucency.world_probe.atlas_resolution", "64"));
+    REQUIRE(Assign(context, "render.radia.translucency.world_probe.trace_budget", "50"));
+    REQUIRE(Assign(context, "render.radia.translucency.world_probe.reprojection_radius", "5"));
+    REQUIRE(Assign(context, "render.radia.visualize.card_distance", "750"));
+    REQUIRE(Assign(context, "render.radia.visualize.card_index", "4"));
+    REQUIRE(Assign(context, "render.radia.visualize.card_direction", "2"));
+    REQUIRE(Assign(context, "render.radia.visualize.mesh_trace_distance", "0"));
+    REQUIRE(Assign(context, "render.radia.visualize.finest_pages", "false"));
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
 
@@ -167,6 +381,11 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.shadows.csmMaxCascades == 2 && system.shadows.csmResolution == 256);
     CHECK(system.shadows.spotDepthBias == 7.0f && system.shadows.maxLocalLights == 3);
     CHECK(system.shadows.quality == 2 && !system.shadows.perObject);
+    CHECK(system.particles.maxValues == 1024 && system.particles.radixSortThreshold == -1);
+    CHECK(!system.particles.ribbonTessellation && system.particles.ribbonMaxTessellation == 8);
+    CHECK(system.particles.ribbonMaxScreenError == 0.25f &&
+          system.particles.ribbonMinError == 2.0f);
+    CHECK(system.particles.ribbonMinAngle > 1.57f && system.particles.ribbonMinAngle < 1.58f);
     CHECK(system.shadows.objectDepthBias == 5.0f && system.shadows.maxObjects == 9);
     CHECK(system.roughRefraction.blur && !system.roughRefraction.temporalAntiAliasing);
     CHECK(system.roughRefraction.maxScreenPercent == 10.0f);
@@ -183,17 +402,306 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.lightDistance.minScreenRadius == 0.5f);
     CHECK(system.lightDistance.maxDrawDistanceScale == 0.25f);
     CHECK(system.viewDistanceScale == 0.5);
+    CHECK(!system.polyte.enabled && !system.polyte.allowMasked &&
+          system.polyte.streamingPoolMb == 64 && system.polyte.loadAllPages);
+    CHECK(system.polyte.maxPixelsPerEdge == 2.0f &&
+          system.polyte.minPixelsPerEdgeHardware == 16.0f);
+    CHECK(system.polyte.maxNodes == 4096 && system.polyte.maxCandidateClusters == 8192 &&
+          system.polyte.maxVisibleClusters == 2048 && system.polyte.maxMaterialClusters == 1024);
+    CHECK(!system.distanceFields.enabled && system.distanceFields.keepScene);
+    CHECK(system.distanceFields.atlasMaxDepth == 16 && system.distanceFields.forceMips == 2);
+    CHECK(system.distanceFields.uploadLimitBytes == 65536);
+    CHECK(system.distanceFields.surfaceExpand == 1.0f);
+    CHECK(system.distanceFields.visualizeMonochrome);
+    render::GlobalDistanceFieldSettings globalField;
+    globalField.keep = true;
+    globalField.keepObjectGrid = true;
+    globalField.resolution = 84;
+    globalField.clipmapExtent = 1000.0f;
+    globalField.clipmaps = 3;
+    globalField.updatesPerFrame = 1;
+    globalField.staggeredUpdates = false;
+    globalField.partialUpdates = false;
+    globalField.freeze = true;
+    globalField.separateStatic = false;
+    globalField.occupancy = 0.5f;
+    globalField.minMeshRadius = 5.0f;
+    globalField.minMeshRadiusVoxels = 2.0f;
+    globalField.objectsPerCell = 64;
+    globalField.mipFactor = 2;
+    globalField.recompositeStreamed = false;
+    globalField.fastCamera = true;
+    globalField.cameraOffsetDecay = 0.25f;
+    globalField.coveredExpandScale = 2.0f;
+    globalField.notCoveredExpandScale = 0.5f;
+    globalField.notCoveredMinStepScale = 3.0f;
+    globalField.ditheredStepThreshold = 0.25f;
+    globalField.ditheredTraceThreshold = 0.75f;
+    CHECK(system.distanceFields.global == globalField);
+    render::RadiaSettings radia;
+    radia.enabled = false;
+    radia.keepScene = true;
+    radia.fastCamera = true;
+    radia.minCardSize = 20.0f;
+    radia.atlasSize = 2048;
+    radia.capturesPerFrame = 100;
+    radia.captureFactor = 16.0f;
+    radia.captureMargin = 500.0f;
+    radia.removesPerFrame = 32;
+    radia.refreshFraction = 0.25f;
+    radia.invalidation = false;
+    radia.texelDensityScale = 50.0f;
+    radia.maxTexelDensity = 0.5f;
+    radia.minResolution = 8;
+    radia.orthographicMinResolution = 0;
+    radia.maxResolution = 256;
+    radia.fixedResolution = 64;
+    radia.keepUnusedFrames = 32;
+    radia.recaptureEveryFrame = true;
+    radia.placement = render::RadiaPlacementSettings{750.0f, 4, 2};
+    radia.visualize = render::RadiaVisualizeSettings{0.0f, false};
+    radia.freeze = true;
+    radia.dilation = render::RadiaDilation::MostlyTwoSided;
+    radia.cachedExposure = 3.0f;
+    radia.traceDistanceScale = 0.5f;
+    radia.lighting =
+        render::RadiaLightingSettings{false, 8.0f, 2.0f, false, 3.0f, 400.0f, 64, -1.0f, true};
+    radia.radiosity = render::RadiaRadiositySettings{false, 16.0f, 2,    8,     2, false, 50.0f,
+                                                     10.0f, 3.0f,  6.0f, false, 8, 1};
+    radia.feedback = render::RadiaFeedbackSettings{false, 8, 0.5f, 4};
+    radia.probe = render::RadiaProbeSettings{8,     4,     false, 0.25f, false, 0.2f, false, 20,
+                                             0.05f, 0.01f, 90.0f, 5.0f,  false, 2,    20.0f, 500.0f,
+                                             false, 5,     0.02f, 0.5f,  0.2f,  3};
+    radia.worldProbe = render::RadiaWorldProbeSettings{
+        false, 3, 1000.0f, 1.5f, 32, 64, 16, 50, 4, 2.0f, 3000.0f, false, 15.0f, true};
+    radia.occlusion = render::RadiaOcclusionSettings{false, 1, 4, 5, 0.5f, 2.0f, 3.0f};
+    radia.reflection = render::RadiaReflectionSettings{
+        false, 2, 0.3f, 0.2f,  0.2f, 0.3f, 20.0f, false, 30,   0.01f, 0.02f, false, false, 1000.0f,
+        false, 6, 4.0f, false, 8,    2.0f, 0.05f, false, 6.0f, 7,     false, true,  false};
+    radia.translucency = render::RadiaTranslucencySettings{
+        false, false, 16,    4000.0f, false, 2,       4,    10.0f, -1.0f, 2.0f, false, 2,
+        3.0f,  false, false, 0.5f,    false, 1500.0f, 1.5f, 32,    16,    64,   50,    5.0f};
+    CHECK(system.radia == radia);
     CHECK(!system.transientAliasing);
     CHECK(!system.lightAtlases.lightFunctions && system.lightAtlases.maxLightFunctionLights == 2);
 
     render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();
     CHECK(startup.project == render::ProjectShaderSettings{});
+    CHECK(!startup.meshDistanceFieldsCooked);
     startup.project.clearCoatBottomNormal = true;
+    startup.meshDistanceFieldsCooked = true;
     render::RendererDesc desc;
     render::RendererGpuDesc gpuDesc;
     render::ApplyRendererStartupSettings(startup, desc, gpuDesc);
     CHECK(desc.reflectionCaptureResolution == 256);
     CHECK(!gpuDesc.depthPrepass && gpuDesc.clearCoatBottomNormal && !gpuDesc.irisNormal);
+    CHECK(gpuDesc.meshDistanceFieldsCooked);
+}
+
+namespace {
+
+// 품질 등급이 정하는 값이다(37.5q절 — UE BaseScalability.ini의 r.Lumen·r.LumenScene 값). 등급이
+// 정하지 않는 값은 기본값이다.
+void ApplyGlobalIlluminationLevel(int32 level, render::RadiaSettings& out) noexcept {
+    switch (level) {
+    case 0:
+        out.enabled = false;
+        break;
+    case 1:
+        out.enabled = true;
+        out.atlasSize = 2048;
+        out.texelDensityScale = 50.0f;
+        out.minResolution = 2;
+        out.maxResolution = 256;
+        out.lighting.directUpdateFactor = 128.0f;
+        out.lighting.meshDistanceFields = false;
+        out.radiosity.updateFactor = 128.0f;
+        out.radiosity.probeSpacing = 4;
+        out.radiosity.probeResolution = 3;
+        out.probe.downsample = 32;
+        out.probe.traceResolution = 8;
+        out.probe.meshTraceDistance = 0.0f;
+        out.worldProbe.probeResolution = 16;
+        out.worldProbe.traceBudget = 100;
+        out.occlusion.downsample = 1;
+        out.occlusion.slices = 1;
+        out.occlusion.foregroundPower = 1.5f;
+        out.translucency.gridPixelSize = 128;
+        out.translucency.trace = false;
+        out.translucency.rays = 3;
+        out.translucency.spatialFilter = false;
+        out.translucency.probeGridResolution = 12;
+        out.translucency.probeResolution = 8;
+        out.translucency.probeTraceBudget = 30;
+        break;
+    case 2:
+        out.enabled = true;
+        out.atlasSize = 3584;
+        out.texelDensityScale = 100.0f;
+        out.minResolution = 4;
+        out.maxResolution = 512;
+        out.lighting.directUpdateFactor = 64.0f;
+        out.lighting.meshDistanceFields = false;
+        out.radiosity.updateFactor = 128.0f;
+        out.radiosity.probeSpacing = 8;
+        out.radiosity.probeResolution = 3;
+        out.probe.downsample = 32;
+        out.probe.traceResolution = 8;
+        out.probe.meshTraceDistance = 0.0f;
+        out.worldProbe.probeResolution = 16;
+        out.worldProbe.traceBudget = 100;
+        out.occlusion.downsample = 2;
+        out.occlusion.slices = 2;
+        out.occlusion.foregroundPower = 1.5f;
+        out.translucency.gridPixelSize = 64;
+        out.translucency.trace = false;
+        out.translucency.rays = 3;
+        out.translucency.spatialFilter = true;
+        out.translucency.probeGridResolution = 24;
+        out.translucency.probeResolution = 8;
+        out.translucency.probeTraceBudget = 70;
+        break;
+    case 3:
+        out.enabled = true;
+        out.atlasSize = 4096;
+        out.texelDensityScale = 100.0f;
+        out.minResolution = 2;
+        out.maxResolution = 512;
+        out.lighting.directUpdateFactor = 32.0f;
+        out.lighting.meshDistanceFields = true;
+        out.radiosity.updateFactor = 64.0f;
+        out.radiosity.probeSpacing = 4;
+        out.radiosity.probeResolution = 4;
+        out.probe.downsample = 16;
+        out.probe.traceResolution = 8;
+        out.probe.meshTraceDistance = 180.0f;
+        out.worldProbe.probeResolution = 32;
+        out.worldProbe.traceBudget = 150;
+        out.occlusion.downsample = 1;
+        out.occlusion.slices = 2;
+        out.occlusion.foregroundPower = 1.0f;
+        out.translucency.gridPixelSize = 32;
+        out.translucency.trace = true;
+        out.translucency.rays = 3;
+        out.translucency.spatialFilter = true;
+        out.translucency.probeGridResolution = 24;
+        out.translucency.probeResolution = 8;
+        out.translucency.probeTraceBudget = 100;
+        break;
+    case 4:
+        out.enabled = true;
+        out.atlasSize = 4096;
+        out.texelDensityScale = 100.0f;
+        out.minResolution = 2;
+        out.maxResolution = 512;
+        out.lighting.directUpdateFactor = 32.0f;
+        out.lighting.meshDistanceFields = true;
+        out.radiosity.updateFactor = 64.0f;
+        out.radiosity.probeSpacing = 4;
+        out.radiosity.probeResolution = 4;
+        out.probe.downsample = 8;
+        out.probe.traceResolution = 16;
+        out.probe.meshTraceDistance = 180.0f;
+        out.worldProbe.probeResolution = 32;
+        out.worldProbe.traceBudget = 350;
+        out.occlusion.downsample = 1;
+        out.occlusion.slices = 2;
+        out.occlusion.foregroundPower = 1.0f;
+        out.translucency.gridPixelSize = 32;
+        out.translucency.trace = true;
+        out.translucency.rays = 4;
+        out.translucency.spatialFilter = true;
+        out.translucency.probeGridResolution = 24;
+        out.translucency.probeResolution = 16;
+        out.translucency.probeTraceBudget = 350;
+        break;
+    default:
+        break;
+    }
+}
+
+void ApplyReflectionLevel(int32 level, render::RadiaSettings& out) noexcept {
+    switch (level) {
+    case 0:
+        out.reflection.enabled = false;
+        break;
+    case 1:
+        out.reflection.enabled = false;
+        break;
+    case 2:
+        out.reflection.enabled = true;
+        out.reflection.downsample = 2;
+        out.reflection.foliageMaxRoughness = 0.2f;
+        out.reflection.reconstructionSamples = 3;
+        out.reflection.frontLayerAllowed = false;
+        break;
+    case 3:
+        out.reflection.enabled = true;
+        out.reflection.downsample = 1;
+        out.reflection.foliageMaxRoughness = 0.4f;
+        out.reflection.reconstructionSamples = 5;
+        break;
+    case 4:
+        out.reflection.enabled = true;
+        out.reflection.downsample = 1;
+        out.reflection.foliageMaxRoughness = 0.4f;
+        out.reflection.reconstructionSamples = 5;
+        out.reflection.frontLayer = true;
+        break;
+    default:
+        break;
+    }
+}
+
+} // namespace
+
+// 두 품질 묶음은 서로 다른 값을 정한다. 기본 등급은 설정의 기본값과 같다.
+TEST(RendererSystemSettings_IndirectQualityGroups) {
+    const uint32 screenSpaceQuality[render::IndirectQualityLevels] = {0, 2, 2, 3, 4};
+    for (int32 level = 0; level < render::IndirectQualityLevels; ++level) {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        // 두 묶음에 다른 등급을 준다.
+        const int32 reflections = render::IndirectQualityLevels - 1 - level;
+        const char gi[2] = {static_cast<char>('0' + level), '\0'};
+        const char reflection[2] = {static_cast<char>('0' + reflections), '\0'};
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "quality.global_illumination", gi));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "quality.reflections",
+                                      reflection));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        render::RadiaSettings expected;
+        ApplyGlobalIlluminationLevel(level, expected);
+        ApplyReflectionLevel(reflections, expected);
+        const render::RendererSystemSettings system = render::RendererSystemSettingsFromCVars();
+        CHECK(system.radia == expected);
+        CHECK(system.screenSpaceReflectionQuality == screenSpaceQuality[reflections]);
+    }
+
+    render::RadiaSettings epic;
+    ApplyGlobalIlluminationLevel(render::DefaultIndirectQualityLevel, epic);
+    ApplyReflectionLevel(render::DefaultIndirectQualityLevel, epic);
+    CHECK(epic == render::RadiaSettings{});
+}
+
+// 직접 준 값이 묶음보다 강하고, 없는 등급은 거부한다.
+TEST(RendererSystemSettings_IndirectQualityYieldsToValues) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "quality.global_illumination", "5"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "quality.global_illumination", "1"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.radia.surface_cache.atlas_size", "1024"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    const render::RendererSystemSettings system = render::RendererSystemSettingsFromCVars();
+    CHECK(system.radia.atlasSize == 1024);
+    CHECK(system.radia.maxResolution == 256);
 }
 
 // 프레임 설정이 렌더러에 닿는다. 장치 atlas 상한은 설정을 바꿔도 남고, 코드가 만든 범위 밖 값은

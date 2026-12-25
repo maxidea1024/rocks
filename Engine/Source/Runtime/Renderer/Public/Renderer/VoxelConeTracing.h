@@ -353,7 +353,7 @@ struct VoxelInjectLight {
     // direction)이다.
     Vec3d position;
     Vec3d direction{0.0, 0.0, 1.0};
-    // 조명 색 × diffuseScale이다.
+    // 조명 색 × diffuseScale × indirectLightingScale이다.
     Vec3d color;
     double invRadius = 0.0;
     double falloffExponent = 0.0;

@@ -150,6 +150,14 @@ public:
     // 재정의)는 render state를 다시 만든다.
     virtual Color WireframeColorForSceneProxy() const noexcept;
 
+    // --- 거리장 그림자(Renderer 37.5i절 RD4b) ---
+
+    // 렌더 등록이 싣는 값이다: 이 거리(cm) 안의 자기 표면은 거리장 그림자를 드리우지 않는다.
+    // StaticMeshComponent가 자기 property와 메시 값으로 재정의한다.
+    virtual float EffectiveDistanceFieldSelfShadowBias() const noexcept {
+        return 0.0f;
+    }
+
     // --- World Position Offset(Renderer 53.5절 FU5) ---
 
     // 렌더 등록이 싣는 값이다. StaticMeshComponent·SkinnedMeshComponent가 자기 property로

@@ -45,15 +45,17 @@ struct MaterialPassStateDesc {
     bool dualSourceBlending = false;
     // custom depth pass의 스텐실 갈래다(51.9.5절 PP6b — 다른 pass는 읽지 않는다).
     CustomDepthStencil customDepthStencil;
-    // view 표본 수와 장면 깊이 형식이다.
+    // view 표본 수와 장면 깊이·velocity 형식이다.
     uint32 viewSamples = 1;
     graphics::PixelFormat sceneDepthFormat = graphics::PixelFormat::Unknown;
+    graphics::PixelFormat sceneVelocityFormat = graphics::PixelFormat::Unknown;
 };
 
 // 편집 pass(49.4·49.5절 SP-RN2 — hit proxy 둘·선택 깊이)인가다.
 bool IsEditorMeshPass(MeshPass pass) noexcept;
 
-// 편집 pass의 색 형식이다(hit proxy id RGBA8, 선택 코드 R8).
+// 편집 pass의 색 형식이다(hit proxy id RendererHitProxyFormat, 선택 코드
+// RendererEditorSelectionFormat).
 graphics::PixelFormat EditorMeshPassColorFormat(MeshPass pass) noexcept;
 
 // 색 대상·블렌드·깊이·스텐실·표본 수·래스터·그리기 상수·binding 이름을 request.state에 쓴다. 정점

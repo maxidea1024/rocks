@@ -328,6 +328,11 @@ public:
         // captureAtFrame은 0으로 시작하고 준비된 프레임에 정해진다.
         uint64 captureAfterHudReady = 0;
         uint64 hudReadyDeadline = 0;
+        // 장면 준비 캡처의 K와 상한 프레임이다(`--capture-after-scene-ready` — Docs/Design/Renderer
+        // 29.9절). 0이면 쓰지 않는다. 쓰면 captureAtFrame은 0으로 시작하고 준비된 프레임에
+        // 정해진다.
+        uint64 captureAfterSceneReady = 0;
+        uint64 sceneReadyDeadline = 0;
         // 준비 프레임에 대화 견본을 여는지다(SandboxGameHud::OpenConversation).
         bool conversationWhenReady = false;
         // 준비 프레임 R 기준 패드 주입이다(UG6a 3항 — 앞 padInjectionCount개).
@@ -399,6 +404,15 @@ public:
 
     uint64 HudReadyFrame() const noexcept {
         return hudReadyFrame_;
+    }
+
+    // 장면 준비 캡처가 계획한 프레임(R + K + 1)에 종료를 요청했는가와 준비된 프레임 R이다.
+    bool SceneReadyExitRequested() const noexcept {
+        return sceneReadyExitRequested_;
+    }
+
+    uint64 SceneReadyFrame() const noexcept {
+        return sceneReadyFrame_;
     }
 
     // 게임 HUD를 붙인다(null이면 뗀다). 붙은 동안 프레임 입력을 HUD viewport의 화면 입력에 먼저
@@ -582,6 +596,7 @@ public:
             }
 
             UpdateHudReadyCapture(engine);
+            UpdateSceneReadyCapture(engine);
             screen_->HandleInspectorInput(input_);
             if (options_.captureAtFrame != 0 && pumped_ == options_.captureAtFrame) {
                 if (auto requested = screen_->RequestCapture(); !requested) {
@@ -771,6 +786,38 @@ private:
         }
     }
 
+    // 장면 내용이 준비됐는지 본다(명시 gate — Docs/Design/Renderer 29.9절). 준비될 때까지 World
+    // 시간을 멈춘다. 지난 프레임이 내용을 처음 그렸으면 그 프레임이 R이고 capture를 R + K, 종료를 R
+    // + K + 1로 정한다. SubmitFrame 앞에서 부르므로 준비는 한 프레임 뒤에 안다(K ≥ 1). 상한까지
+    // 준비되지 않으면 Error다.
+    void UpdateSceneReadyCapture(Engine& engine) noexcept {
+        if (options_.captureAfterSceneReady == 0 || sceneReadyExitRequested_) {
+            return;
+        }
+
+        if (sceneReadyFrame_ == 0) {
+            const bool ready = screen_->ContentFrames() != 0;
+            for (usize index = 0; index < engine.WorldCount(); ++index) {
+                engine.WorldAt(index)->SetDebugPaused(!ready);
+            }
+
+            if (ready) {
+                sceneReadyFrame_ = pumped_ - 1;
+                options_.captureAtFrame = sceneReadyFrame_ + options_.captureAfterSceneReady;
+                Log::Info(LogSandboxHost, "The scene content is ready at frame {Frame}",
+                          sceneReadyFrame_);
+            } else if (pumped_ == options_.sceneReadyDeadline) {
+                Log::Error(LogSandboxHost, "The scene content was not ready by frame {Frame}",
+                           pumped_);
+            }
+        }
+
+        if (sceneReadyFrame_ != 0 && pumped_ == options_.captureAtFrame + 1) {
+            sceneReadyExitRequested_ = true;
+            engine.RequestExit();
+        }
+    }
+
     // HUD가 붙었으면 창 focus를 viewport에 알리고 프레임 입력을 화면 입력에 먼저 보낸 뒤 게임에 줄
     // 사건을 돌려준다(51.6절 "UG2b 세부" — 순서: --ignore-input 비우기 → 시험 주입 → 창 focus
     // 알림 → 거르기). 붙지 않았으면 그대로다. 거르기가 실패하면 그 프레임 사건을 버리고 lost를
@@ -926,6 +973,9 @@ private:
     bool hudReadyExitRequested_ = false;
     bool conversationFailed_ = false;
     bool hudReadyWarned_ = false;
+    // 장면 준비 캡처의 준비 프레임(R)이다. 0이면 아직 아니다.
+    uint64 sceneReadyFrame_ = 0;
+    bool sceneReadyExitRequested_ = false;
     input::InputState input_;
     // 게임 HUD(선택)와 게임 입력 거르기, 그 결과 버퍼다.
     SandboxGameHud* hud_ = nullptr;
@@ -1382,6 +1432,14 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         hookOptions.padInjectionCount = options.padInjectionCount;
     }
 
+    // 장면 준비 캡처도 준비된 프레임에 capture 프레임을 정한다(상한은 --frames).
+    const bool sceneReadyCapture = options.captureAfterSceneReady != 0;
+    if (sceneReadyCapture) {
+        hookOptions.captureAtFrame = 0;
+        hookOptions.captureAfterSceneReady = options.captureAfterSceneReady;
+        hookOptions.sceneReadyDeadline = options.frames;
+    }
+
 #if SANDBOX_EDITOR_SOURCE
     // 공급 판정 캡처는 가라앉은 프레임에 capture 프레임을 정한다.
     if (supplyCapture) {
@@ -1518,6 +1576,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             if (engineAssets != nullptr) {
                 startup.project =
                     render::ProjectShaderSettingsFrom(engineAssets->Manifest().shaderSettings);
+                startup.meshDistanceFieldsCooked =
+                    render::MeshDistanceFieldsCooked(engineAssets->Manifest().shaderSettings);
             }
 
             auto host = UniquePtr<screen::ScreenHost>::TryMake(allocator, allocator, *device,
@@ -1531,6 +1591,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
             if (host) {
                 host.Value()->SetCameraPath(options.cameraPath);
                 host.Value()->SetHudOnly(options.hudOnly);
+                if (sceneReadyCapture) {
+                    host.Value()->StartSceneClockWhenReady();
+                }
             }
 
             if (host &&
@@ -1836,6 +1899,18 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                        "The HUD action bar was ready at frame {Ready} but the run ended before the "
                        "capture frame",
                        bridge.HudReadyFrame());
+        }
+
+        exitCode = 1;
+    }
+
+    // 장면 준비 캡처의 결과다(준비되지 않은 원인은 hook이 Error로 남긴다).
+    if (sceneReadyCapture && !bridge.SceneReadyExitRequested()) {
+        if (bridge.SceneReadyFrame() != 0) {
+            Log::Error(LogSandboxHost,
+                       "The scene content was ready at frame {Ready} but the run ended before the "
+                       "capture frame",
+                       bridge.SceneReadyFrame());
         }
 
         exitCode = 1;
@@ -2567,15 +2642,17 @@ int RunEngineHost(launch::ApplicationContext& context, const EngineHostOptions& 
 
 // 시작 화면 Shaders 단계(SplashScreen 8.3절 PG5 연결): 창 엔진 실행을 OpenGL ES로 띄운다(Windows
 // 쿠킹 프로필에 없는 형식이라 Development 공급자가 만든다 — 너겟 적중도 job으로 센다). 자식이
-// 남기는 "Startup shader preparation reported N of M"이 N = M > 0이어야 한다. 스플래시를 띄울 수
-// 없는 데스크톱(세션 끊김)이면 판정 불가다. 반환: 0 통과, 1 실패, 2 판정 불가.
+// 남기는 "Startup shader preparation reported N of M"이 N = M > 0이어야 한다. 그 쿠킹에는 이 형식의
+// 머티리얼도 없으므로 월드를 그리지 않는다(`--hud-only` — 기본 머티리얼의 묶음이 없으면 Fatal이다).
+// 스플래시를 띄울 수 없는 데스크톱(세션 끊김)이면 판정 불가다. 반환: 0 통과, 1 실패, 2 판정 불가.
 uint32 CheckStartupShaderStep() noexcept {
     if (platform::QueryDesktopSessionState() == platform::DesktopSessionState::Disconnected) {
         return 2;
     }
 
-    const platform::ProcessArgument arguments[] = {
-        {"--engine", 8}, {"--window", 8}, {"--frames", 8}, {"3", 1}, {"--graphics=opengl", 17}};
+    const platform::ProcessArgument arguments[] = {{"--engine", 8},           {"--window", 8},
+                                                   {"--frames", 8},           {"3", 1},
+                                                   {"--graphics=opengl", 17}, {"--hud-only", 10}};
     static char errorText[SelfTestOutputBytes];
     const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
     constexpr StringView Marker = "Startup shader preparation reported ";
@@ -2627,12 +2704,14 @@ constexpr double WorldScreenMaxMismatchRatio = 0.02;
 // 화면 비율 캡처(50·150)가 100% 캡처와 적어도 이만큼 달라야 한다(비율이 실제로 적용됐는지 —
 // 측정 50% 0.73%, 150% 0.30%, 같은 비율의 두 경로는 0.003%).
 constexpr double WorldScreenMinScaledDifferenceRatio = 0.001;
-constexpr uint32 WorldScreenFrames = 60;
+// 장면 내용이 준비된 프레임을 0으로 세어 찍는 프레임과, 준비를 기다리는 상한 프레임이다.
+constexpr uint32 WorldScreenFrame = 58;
+constexpr uint32 WorldScreenFrameLimit = 3600;
 // cut 잔상 0 대조의 어긋난 픽셀 비율 상한(같은 화면 — cut 프레임 preExposure 차이의 half 오차만
 // 허용, 측정 0%)과 cut 뒤 capture까지의 최소 프레임 수다.
 constexpr double WorldScreenExactMismatchRatio = 0.0001;
 constexpr uint64 WorldScreenFramesAfterCut = 2;
-static_assert(screen::ScreenPathCutFrame + WorldScreenFramesAfterCut < WorldScreenFrames,
+static_assert(screen::ScreenPathCutFrame + WorldScreenFramesAfterCut <= WorldScreenFrame,
               "the camera path cut must happen frames before the world screen capture");
 
 bool ReadWholeFile(const char* path, Array<uint8>& out) noexcept {
@@ -2899,7 +2978,10 @@ uint32 CheckWorldScreen() noexcept {
     constexpr usize BackendCount = sizeof(backends) / sizeof(backends[0]);
     char frames[24];
     FixedStringBuilder framesText{Span<char>(frames)};
-    (void)framesText.TryAppendFormat("{}", WorldScreenFrames);
+    (void)framesText.TryAppendFormat("{}", WorldScreenFrameLimit);
+    char captureFrames[24];
+    FixedStringBuilder captureFramesText{Span<char>(captureFrames)};
+    (void)captureFramesText.TryAppendFormat("{}", WorldScreenFrame);
     raster::DecodeResult first(allocator);
     // 찍힌 capture 경로다(compareTo 대조 — 없으면 빈 문자열).
     Array<String> captured(allocator);
@@ -2931,6 +3013,10 @@ uint32 CheckWorldScreen() noexcept {
             {backend.argument, StringView(backend.argument).ByteCount()},
             {"--capture", 9},
             {capture.CStr(), capture.View().ByteCount()},
+            // 비동기로 읽는 장면이 다 준비된 뒤부터 센다(부하에 따라 읽는 프레임 수가 달라도 같은
+            // 화면이다).
+            {"--capture-after-scene-ready", 27},
+            {captureFrames, captureFramesText.ByteCount()},
             {assignment.CStr(), assignment.View().ByteCount()}};
         constexpr usize FixedArgumentCount = sizeof(fixedArguments) / sizeof(fixedArguments[0]);
         // 더하는 인자: 설정 칸 전부와 --resize-at-frame 1이다.

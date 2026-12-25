@@ -1,0 +1,21 @@
+// 화면 probe가 읽을 world probe의 칸에 표시한다(엔진 셰이더 타입 RadiaWorldProbeMarkCompute — Docs/Design/Renderer 37.5n절 5,
+// UE LumenScreenProbeGather.usf MarkRadianceProbesUsedByScreenProbesCS). 묶음 하나가 화면 probe 하나, thread 하나가 여덟 칸
+// 가운데 하나다.
+#include "/Engine/Private/Radia/RadiaWorldProbeCommon.rsh"
+
+[numthreads(8, 1, 1)]
+void RadiaWorldProbeMarkCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapLinearGroupId(groupId);
+    if (index < min(radiaProbeCounts.Load(0u), RadiaWorldProbeRoot.worldProbeScreen.y)) {
+        const uint width = RadiaWorldProbeRoot.worldProbeScreen.x;
+        const float4 probe = radiaProbePosition.Load(int3(int(index % width), int(index / width), 0));
+        if (probe.w > 0.0) {
+            const RadiaWorldProbeSpot spot = FindRadiaWorldProbeSpot(probe.xyz);
+            if (spot.inside) {
+                const uint number = RadiaWorldProbeCellNumber(RadiaWorldProbeCornerCell(spot, groupIndex),
+                                                              RadiaWorldProbeRoot.worldProbeGrid.x);
+                radiaWorldProbeCellsTarget.Store(number * 4u, RadiaWorldProbeMarked);
+            }
+        }
+    }
+}

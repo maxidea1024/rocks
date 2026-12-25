@@ -67,6 +67,15 @@ struct DrawBatch {
     // 정점 입력 레코드 위치다(MeshDrawConstants::vertexInputRecord — skinned는 skin 레코드 헤더
     // 원소 번호(38.5a절 RS12a), 지형은 지형 레코드 첫 원소(45.2.8), 정적은 0).
     uint32 vertexInputRecord = 0;
+    // GPU 간추리기 목록에 없는 그리기(입자 — 53.13절 FU13)다. 간접 인자로 바꾸지 않고, 가려진
+    // 물체를 다시 그리는 2차 depth prepass에 넣지 않는다.
+    bool direct = false;
+    // 입자 색인 목록이 없다(입자 번호 = 인스턴스 번호 — 그리기 flag).
+    bool particleIdentity = false;
+    // 화소 애니메이션 머티리얼의 velocity 그리기다(54.1절 5 — 그리기 flag).
+    bool pixelAnimation = false;
+    // velocity를 깊이로만 구하는 반투명 velocity 그리기다(54.6절 TS5a — 그리기 flag).
+    bool velocityFromDepth = false;
     // 머티리얼 없는 그리기의 상수 자리·자원 지도다(38.5a절 RS12a — skinned 위치 전용 셰이더는
     // skin 자료 때문에 정적 셰이더와 자리가 다르다). 없으면 pass 값이다.
     const SharedConstantSlotMap* slotMap = nullptr;

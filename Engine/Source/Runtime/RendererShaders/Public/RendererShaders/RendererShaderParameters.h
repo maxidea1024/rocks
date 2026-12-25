@@ -124,7 +124,7 @@ struct alignas(16) ViewConstants {
     // SubsurfaceViewDualSpecular, profile 이중 반사 lobe — UE FORWARD_SHADING 0)이고, bit 4는
     // ViewFlagPrimitiveAlphaHoldout(primitive alpha holdout — 46.5절 HO2)이다. bit 8·16·32·64는
     // ViewFlagPropagateAlpha와 환경 holdout ViewFlag*Holdout이다(46.6절 HO3). bit 128·256은
-    // ViewFlagDeferred·ViewFlagMirrored다(51.5.9절 PP2d).
+    // ViewFlagDeferred·ViewFlagMirrored다(51.5.9절 PP2d). bit 512는 ViewFlagRadiaGather다.
     uint32 viewFlags = 0;
     // 초점 구간(cm — 초점 뒤로 선명한 길이, UE DepthOfFieldFocalRegion)의 float bit다(상수 칸
     // 하나에 형을 섞지 못한다 — 셰이더는 asfloat).
@@ -205,6 +205,11 @@ struct alignas(16) SceneResources {
     // 입력만 읽는다: 레코드는 MeshDrawConstants::vertexInputRecord, LOD 블록 시작(float 번호)은
     // MeshDrawConstants::instanceListOffset이다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> terrainData;
+    // 입자 자료(RGBA32Uint — Renderer 53.13절 FU13a·53.13b절, Renderer::Particles())다: 묶음
+    // 레코드(ParticleSpriteRecordLayout.h·ParticleRibbonRecordLayout.h)와 그 레코드가 가리키는
+    // float·half 값, cutout 정점, ribbon 표다. 입자 그리기가 없으면 1원소 0이다. 입자 정점 입력만
+    // 읽는다: 레코드는 MeshDrawConstants::vertexInputRecord다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> particleData;
 };
 
 // Forward+ 광원 공유 자원 구조체다(Renderer 24.5절 RS1d — 상수 없음). 메시 pass 파라미터가 멤버
@@ -232,9 +237,9 @@ struct alignas(16) ForwardLightResources {
     // 불투명·마스크 base pass만 읽는다(정수 Load). AO가 없는 view와 투명 pass는 흰 1×1이다.
     // Deferred 조명 pass는 이 칸을 읽지 않고 이미 묶은 화면 AO를 그대로 둔다.
     GraphTextureParameter<shader::ShaderTexture2D<>> indirectOcclusion;
-    // 화면 간접 확산 irradiance(RGBA16Float — Renderer 36.4b절 VC4c, VoxelConeTracing 모드 ≥ 1
-    // view만, 아니면 1×1 검은 텍스처)다. Forward+ 불투명 base pass와 Deferred sky·반사 합성 PS가
-    // diffuse color에 곱해 더한다(정수 Load — 화면 AO와 같은 texel 규칙).
+    // 화면 간접 확산 irradiance(RGBA16Float — VoxelConeTracing 모드 ≥ 1은 Renderer 36.4b절 VC4c,
+    // Radia는 37.5m절 6, 그 밖의 view는 1×1 검은 텍스처)다. Forward+ 불투명 base pass와 Deferred
+    // sky·반사 합성 PS가 확산색에 곱해 더한다(정수 Load — Lighting/ScreenIndirectDiffuse.rsh).
     GraphTextureParameter<shader::ShaderTexture2D<>> indirectIrradiance;
     // subsurface profile atlas(Renderer 32.6.10절 배치 — Load, 32.6.13절 RS9b2a)다. 장면 atlas가
     // 아직 없으면 기본 profile 한 행 atlas다(범위 밖 Load를 막는다).
@@ -251,6 +256,13 @@ struct alignas(16) ForwardLightResources {
     // toon profile atlas(Docs/Design/ToonShading 5절 — RGBA16Float 2D 배열, 정수 Load)다. Toon
     // 머티리얼의 base pass·투명 pass와 Deferred Toon 조명 pass만 읽는다.
     GraphTextureParameter<shader::ShaderTexture2DArray<>> toonProfileAtlas;
+    // Radia view의 반투명과 볼륨 안개가 읽는 간접광 볼륨의 배치(Shared/RadiaTranslucencyLayout.h —
+    // 볼륨은 indirectIrradiance다)와, 그 world probe의 표와 칸(Shared/RadiaWorldProbeLayout.h)이다
+    // (37.5p절). 그 두 pass만 읽고, 볼륨이 없으면 모두 0이다. 이때 indirectIrradiance의 짝
+    // 샘플러는 bilinear clamp다. GLES 형식은 읽지 않는다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> radiaTranslucency;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> radiaWorldProbeTable;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> radiaWorldProbeCells;
 };
 
 // rect light atlas 채우기·필터 PS의 draw 상수다(64 byte, Renderer 32.14.5절 RS9e2c — 셰이더는
@@ -744,6 +756,18 @@ inline constexpr uint32 MeshDrawFlagTranslucentHoldoutPass = 1u << 3;
 // — UE bSelfShadowOnly, HLSL MESH_DRAW_FLAG_SELF_SHADOW_ONLY). GBuffer pass가 A.a의 bit 1로 싣고
 // Forward+ 불투명 pass는 바로 읽는다.
 inline constexpr uint32 MeshDrawFlagSelfShadowOnly = 1u << 4;
+// 입자 그리기에 색인 목록이 없다(입자 번호 = 인스턴스 번호 — 53.13절 FU13, 셰이더
+// MESH_DRAW_FLAG_PARTICLE_IDENTITY).
+inline constexpr uint32 MeshDrawFlagParticleIdentity = 1u << 5;
+// 볼륨 안개 voxel화의 instanceListOffset이 목록 자리가 아니라 GPU Scene 행 번호다(ribbon·mesh 입자
+// — 53.13d절 FU13d, 셰이더 MESH_DRAW_FLAG_OBJECT_ROW).
+inline constexpr uint32 MeshDrawFlagObjectRow = 1u << 6;
+// 그리기 flag bit: 이 velocity 그리기의 머티리얼이 화면에서 움직이는 무늬를 가진다(Renderer 54.1절
+// 5 — UE HasPixelAnimation, HLSL MESH_DRAW_FLAG_PIXEL_ANIMATION). velocity w에 표시를 쓴다.
+inline constexpr uint32 MeshDrawFlagPixelAnimation = 1u << 7;
+// 그리기 flag bit: 이 반투명 velocity 그리기가 깊이만 쓰고 velocity에 "쓰지 않음" 표지를
+// 쓴다(Renderer 54.6절 TS5a — HLSL MESH_DRAW_FLAG_VELOCITY_FROM_DEPTH).
+inline constexpr uint32 MeshDrawFlagVelocityFromDepth = 1u << 8;
 // View 상수 viewFlags bit: 이 view가 primitive alpha holdout을 한다(Renderer 46.5절 HO2 — UE
 // View.bPrimitiveAlphaHoldoutEnabled, HLSL VIEW_FLAG_PRIMITIVE_ALPHA_HOLDOUT). bit 1·2는
 // SubsurfaceView*다.
@@ -764,6 +788,10 @@ inline constexpr uint32 ViewFlagDeferred = 1u << 7;
 // View 상수 viewFlags bit: 이 view가 거울 view다(UE CullingSign −1, HLSL VIEW_FLAG_MIRRORED). 양면
 // 머티리얼의 facing 부호를 뒤집는다.
 inline constexpr uint32 ViewFlagMirrored = 1u << 8;
+// View 상수 viewFlags bit: Radia가 이 view의 간접 확산광을 만든다(37.5m절 6, HLSL
+// VIEW_FLAG_RADIA_GATHER). 불투명 표면은 sky light의 확산을 더하지 않고 ForwardLightResources의
+// indirectIrradiance를 view 사각형 크기 둘로 읽는다.
+inline constexpr uint32 ViewFlagRadiaGather = 1u << 9;
 
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.
@@ -1028,6 +1056,9 @@ struct alignas(16) MeshPassParameters {
     // 1은 광원 투과율, 정수 Load 삼선형)다. 단일 산란 CS만 묶는다(캐시를 쓰지 않으면 셰이더가 읽지
     // 않는 1×1×1).
     GraphTextureParameter<shader::ShaderTexture3D<>> heterogeneousVolumeLightingCache;
+    // 이종 볼륨이 스스로 가리는 간접광의 비율(Renderer 47.5h절 HV4 — RGBA16Float 3D의 r, 정수 Load
+    // 삼선형)이다. 단일 산란·조명 캐시 CS만 묶는다(가림이 없으면 읽지 않는 1×1×1).
+    GraphTextureParameter<shader::ShaderTexture3D<>> heterogeneousVolumeAmbientOcclusion;
     // 이종 볼륨 Beer 그림자 맵 배열(Renderer 47.5e절 HV6a — RGBA16Float 또는 RGBA32Float, 층마다 맵
     // 하나, 짝 샘플러 bilinear clamp)이다. 반투명 pass와 이종 볼륨 단일 산란·캐시 CS(자기 그림자 —
     // 47.5e절 HV6b)가 묶어 읽는다(광원 칸 10.y ≥ 0인 광원 — 맵이 없는 view는 1×1×1 0).
@@ -1660,6 +1691,221 @@ ROCKS_SHADER_PARAMETERS(Name = "SparseVolumeTextureSampleRoot", RootConstants)
 struct alignas(16) SparseVolumeTextureSampleConstants {
     shader::ShaderUint4 samplePacked0;
     shader::ShaderUint4 samplePacked1;
+    shader::ShaderUint4 sampleControl;
+};
+
+// 거리장 brick 올리기 CS의 자원이다(Renderer 37.5b절 3.4 — 엔진 타입
+// DistanceFieldAtlasUploadCompute): brick마다 atlas brick 번호와 voxel byte 512개인 raw 버퍼 둘,
+// atlas(R8Unorm 3D) 쓰기 view다.
+ROCKS_SHADER_PARAMETERS(Name = "DistanceFieldAtlasUpload")
+struct alignas(16) DistanceFieldAtlasUploadParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> distanceFieldUploadBricks;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> distanceFieldUploadData;
+    GraphTextureUavParameter<shader::ShaderRWTexture3D<float, shader::ShaderImageR8>>
+        distanceFieldUploadTarget;
+};
+
+// 그 dispatch별 상수다(16 byte — 셰이더는 DistanceFieldAtlasUploadRoot.<멤버>). uploadControl =
+// (brick 수, 0, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "DistanceFieldAtlasUploadRoot", RootConstants)
+struct alignas(16) DistanceFieldAtlasUploadConstants {
+    shader::ShaderUint4 uploadControl;
+};
+
+// 늘린 거리장 atlas로 옮기는 CS의 자원이다(Renderer 37.5b절 3.4 — 엔진 타입
+// DistanceFieldAtlasCopyCompute): 이전 atlas(Load)와 새 atlas 쓰기 view다.
+ROCKS_SHADER_PARAMETERS(Name = "DistanceFieldAtlasCopy")
+struct alignas(16) DistanceFieldAtlasCopyParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<float>> distanceFieldCopySource;
+    GraphTextureUavParameter<shader::ShaderRWTexture3D<float, shader::ShaderImageR8>>
+        distanceFieldCopyTarget;
+};
+
+// 장면 거리장 표본 대조 CS의 자원이다(Renderer 37.5b절 4 — 엔진 타입
+// DistanceFieldSampleCompute). 앞의 넷은 DistanceField/DistanceFieldSceneCommon.rsh가 읽는 이름이고
+// (atlas의 짝 샘플러는 bilinear clamp), 뒤의 둘은 표본 입력과 결과(표본마다 32 byte)인 raw 버퍼다.
+ROCKS_SHADER_PARAMETERS(Name = "DistanceFieldSample")
+struct alignas(16) DistanceFieldSampleParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldObjects;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldAssets;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> distanceFieldIndirection;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> distanceFieldAtlas;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> distanceFieldSampleInputs;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> distanceFieldSampleResults;
+};
+
+// 그 dispatch별 상수다(16 byte — 셰이더는 DistanceFieldSampleRoot.<멤버>). sampleControl = (표본
+// 수, 0, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "DistanceFieldSampleRoot", RootConstants)
+struct alignas(16) DistanceFieldSampleConstants {
+    shader::ShaderUint4 sampleControl;
+};
+
+// 전역 거리장 갱신 CS들의 dispatch별 상수다(Renderer 37.5c절 3.3, 80 byte — 셰이더는
+// GlobalDistanceFieldUpdateRoot.<멤버>): clipmap 중심의 상위 xyz와 반 크기, 하위 xyz와 넣는 객체의
+// 최소 반지름, page 표를 감싸 읽는 시작 xyz와 축마다 page 수, 이 층·움직이지 않는 층·읽는 표의
+// 시작(word)과 층, 객체 수·갱신 상자 수·칸 객체 목록의 크기·atlas의 page 수다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldUpdateRoot", RootConstants)
+struct alignas(16) GlobalDistanceFieldUpdateConstants {
+    shader::ShaderFloat4 clipmapCenterHigh;
+    shader::ShaderFloat4 clipmapCenterLow;
+    shader::ShaderUint4 clipmapScroll;
+    shader::ShaderUint4 pageTables;
+    shader::ShaderUint4 counts;
+};
+
+// 전역 거리장에 넣을 객체를 고르는 CS의 자원이다(엔진 타입 GlobalDistanceFieldObjectsCompute):
+// 장면 거리장 객체 표와 목록(raw — word 0이 수) 쓰기 view다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldObjects")
+struct alignas(16) GlobalDistanceFieldObjectsParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldObjects;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldObjectsOutput;
+};
+
+// 갱신할 cull 칸과 page를 고르는 CS의 자원이다(엔진 타입 GlobalDistanceFieldPageTilesCompute): 갱신
+// 상자(상자마다 32 byte)와, 칸 목록·page 목록·간접 인자 쓰기 view다. 모두 raw 버퍼다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldPageTiles")
+struct alignas(16) GlobalDistanceFieldPageTilesParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldUpdateBoxes;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldCellsOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldPagesOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldArgumentsOutput;
+};
+
+// cull 칸마다 객체 목록을 만드는 CS의 자원이다(엔진 타입 GlobalDistanceFieldObjectGridCompute):
+// 객체 표, 고른 객체 목록과 칸 목록, 칸 객체 목록 쓰기 view다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldObjectGrid")
+struct alignas(16) GlobalDistanceFieldObjectGridParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldObjects;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldObjects;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldCells;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldCellObjectsOutput;
+};
+
+// page를 잡고 놓는 CS의 자원이다(엔진 타입 GlobalDistanceFieldPagesCompute): 앞의 넷은
+// DistanceField/DistanceFieldSceneCommon.rsh가 읽는 이름이고, page 목록·칸 객체 목록과, page 표·빈
+// page 목록·놓은 page 목록·합칠 page 목록·간접 인자 쓰기 view다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldPages")
+struct alignas(16) GlobalDistanceFieldPagesParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldObjects;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldAssets;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> distanceFieldIndirection;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> distanceFieldAtlas;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldPages;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldCellObjects;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldPageTableOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldFreePagesOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldReturnedOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldCompositeOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldArgumentsOutput;
+};
+
+// 놓은 page를 돌려줄 준비를 하는 CS의 자원이다(엔진 타입
+// GlobalDistanceFieldReturnArgumentsCompute): 놓은 page 목록과, 빈 page 목록·간접 인자 쓰기 view다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldReturnArguments")
+struct alignas(16) GlobalDistanceFieldReturnArgumentsParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldReturned;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldFreePagesOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldArgumentsOutput;
+};
+
+// 놓은 page를 돌려주는 CS의 자원이다(엔진 타입 GlobalDistanceFieldReturnCompute).
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldReturn")
+struct alignas(16) GlobalDistanceFieldReturnParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldReturned;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldFreePagesOutput;
+};
+
+// 빈 page 목록을 채우는 CS의 자원이다(엔진 타입 GlobalDistanceFieldInitializeCompute).
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldInitialize")
+struct alignas(16) GlobalDistanceFieldInitializeParameters {
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldFreePagesOutput;
+};
+
+// 그 dispatch별 상수다(16 byte). initializeControl = (page 수, 0, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldInitializeRoot", RootConstants)
+struct alignas(16) GlobalDistanceFieldInitializeConstants {
+    shader::ShaderUint4 initializeControl;
+};
+
+// 객체의 거리를 page에 합치는 CS의 자원이다(엔진 타입 GlobalDistanceFieldCompositeCompute): 장면
+// 거리장 넷, 합칠 page 목록과 칸 객체 목록, page 표와 거리·coverage atlas(R8Unorm 3D) 쓰기 view다.
+// 두 atlas는 같은 셰이더가 읽기도 한다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldComposite")
+struct alignas(16) GlobalDistanceFieldCompositeParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldObjects;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldAssets;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> distanceFieldIndirection;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> distanceFieldAtlas;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldComposite;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldCellObjects;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldPageTableOutput;
+    GraphTextureUavParameter<shader::ShaderRWTexture3D<float, shader::ShaderImageR8>>
+        globalFieldPageAtlasOutput;
+    GraphTextureUavParameter<shader::ShaderRWTexture3D<float, shader::ShaderImageR8>>
+        globalFieldCoverageAtlasOutput;
+};
+
+// page의 칸마다 가까운 객체를 적는 CS의 자원이다(엔진 타입 GlobalDistanceFieldPageObjectsCompute):
+// 장면 거리장 넷, 합친 page 목록과 칸 객체 목록, page 표, 객체 격자 쓰기 view(읽기도 한다)다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldPageObjects")
+struct alignas(16) GlobalDistanceFieldPageObjectsParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldObjects;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> distanceFieldAssets;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> distanceFieldIndirection;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> distanceFieldAtlas;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldComposite;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldCellObjects;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalDistanceFieldPageTable;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldPageObjectsOutput;
+};
+
+// page에서 거친 거리장을 만드는 CS의 자원이다(엔진 타입 GlobalDistanceFieldMipCompute): page
+// 표(raw)와 거리 atlas(짝 샘플러 bilinear clamp), 거친 거리장 쓰기 view다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldMip")
+struct alignas(16) GlobalDistanceFieldMipParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalDistanceFieldPageTable;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldPageAtlas;
+    GraphTextureUavParameter<shader::ShaderRWTexture3D<float, shader::ShaderImageR8>>
+        globalFieldMipOutput;
+};
+
+// 거친 거리장을 한 단계 퍼뜨리는 CS의 자원이다(엔진 타입
+// GlobalDistanceFieldMipPropagateCompute): 앞 단계의 결과(Load)와 쓰기 view다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldMipPropagate")
+struct alignas(16) GlobalDistanceFieldMipPropagateParameters {
+    GraphTextureParameter<shader::ShaderTexture3D<float>> globalFieldMipSource;
+    GraphTextureUavParameter<shader::ShaderRWTexture3D<float, shader::ShaderImageR8>>
+        globalFieldMipOutput;
+};
+
+// 두 CS의 dispatch별 상수다(48 byte — 셰이더는 GlobalDistanceFieldMipRoot.<멤버>): 축마다 texel
+// 수·읽을 Z 시작·쓸 Z 시작·page 표의 시작(word), page 표를 감싸 읽는 시작 xyz와 축마다 page 수, 1 ÷
+// page atlas의 texel 수 xyz와 1 ÷ mip 배율이다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldMipRoot", RootConstants)
+struct alignas(16) GlobalDistanceFieldMipConstants {
+    shader::ShaderUint4 mipControl;
+    shader::ShaderUint4 mipScroll;
+    shader::ShaderFloat4 mipPageAtlas;
+};
+
+// 전역 거리장 표본 대조 CS의 자원이다(엔진 타입 GlobalDistanceFieldSampleCompute). 앞의 다섯은
+// DistanceField/GlobalDistanceFieldCommon.rsh가 읽는 이름이고(텍스처의 짝 샘플러는 bilinear clamp),
+// 뒤의 둘은 표본 입력(표본마다 16 byte)과 결과(32 byte)인 raw 버퍼다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldSample")
+struct alignas(16) GlobalDistanceFieldSampleParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> globalDistanceFieldClipmaps;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalDistanceFieldPageTable;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldPageAtlas;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldCoverageAtlas;
+    GraphTextureParameter<shader::ShaderTexture3D<float>> globalDistanceFieldMip;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldSampleInputs;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldSampleResults;
+};
+
+// 그 dispatch별 상수다(16 byte). sampleControl = (표본 수, 0, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldSampleRoot", RootConstants)
+struct alignas(16) GlobalDistanceFieldSampleConstants {
     shader::ShaderUint4 sampleControl;
 };
 
@@ -2343,6 +2589,16 @@ ROCKS_SHADER_PARAMETERS(Name = "PostMaterialCopy", RootConstants)
 struct alignas(16) PostMaterialCopyConstants {
     // 출력 픽셀 중심 → 입력 texel의 (배율 x·y, 더하기 x·y)다. 크기가 같으면 배율이 1이다.
     shader::ShaderFloat4 transform;
+};
+
+// motion vector offset을 velocity에 합치는 PS의 그리기별 상수다(80 byte, Renderer 54.7절 TS5b —
+// 셰이더는 MotionVectorOffset.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "MotionVectorOffset", RootConstants)
+struct alignas(16) MotionVectorOffsetConstants {
+    // view 사각형 min x·y와 폭·높이다.
+    shader::ShaderInt4 viewRect;
+    // 현재 clip → 이전 clip(jitter 없음)이다.
+    shader::ShaderFloat4x4 clipToPrevClip;
 };
 
 // custom stencil 복사 PS 파라미터 구조체다(Renderer 51.9.5절 PP6b — 엔진 타입
@@ -3364,6 +3620,10 @@ struct alignas(16) HeterogeneousVolumeConstants {
     shader::ShaderUint4 hvGridControl;
     shader::ShaderFloat4 hvGridVolumeMin;
     shader::ShaderFloat4 hvGridVolumeMax;
+    // 간접광(47.5h절 HV4): (배율 — 0이면 이 dispatch는 간접광을 더하지 않는다, 가림 볼륨을 읽는가
+    // 0/1, 가림 광선 수 x, y)와 (가림 볼륨 해상도 xyz, 가림 광선의 길이 cm)다(float).
+    shader::ShaderFloat4 hvIndirect;
+    shader::ShaderFloat4 hvAmbientOcclusion;
 };
 
 } // namespace rocks::render

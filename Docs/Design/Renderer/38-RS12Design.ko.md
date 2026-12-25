@@ -162,7 +162,7 @@
     - 공통 값(변환·visible·그림자·decal·contact shadow 플래그, section 머티리얼 `RenderMaterial`)은 `MeshComponent` 공통 접근으로 읽는다.
     - skinned 프리미티브는 다음을 따른다.
       - 메시 = (skinned 에셋, 컴포넌트 `PredictedLod()`, Skinned), 인스턴스 kind `SkinnedMesh`다.
-      - Live 중 예측 LOD가 바뀌면 인스턴스 제거를 쌓고 옛 메시를 놓은 뒤 새 LOD로 대기에 돌아간다. 새 인스턴스의 첫 pose는 렌더러 규칙상 teleport(velocity 0 한 프레임)다. UE도 LOD가 바뀐 프레임은 이전 본이 새 LOD 배치가 아니어서 이전 위치를 쓰지 못한다 — 주의만.
+      - Live 중 예측 LOD가 바뀌면 옛 LOD로 계속 그리다가 새 LOD가 준비된 뒤 바꾼다(MeshEditor 13.3절). 새 인스턴스의 첫 pose는 렌더러 규칙상 teleport(velocity 0 한 프레임)다. UE도 LOD가 바뀐 프레임은 이전 본이 새 LOD 배치가 아니어서 이전 위치를 쓰지 못한다 — 주의만.
   - **pose 전송.**
     - Live skinned 프리미티브(추가가 갔거나 이번 packet에 실림)는 컴포넌트 skinning이 새 프레임을 만들었을 때만(컴포넌트 skinning 프레임 번호가 마지막으로 보낸 값과 다름) `skinPoses`에 싣는다. 내용은 `SkinningHistory().Current()`(LOD bone map 순 — `RenderSkinBone`과 같은 배치)와 `MorphWeights()`의 arena 복사본이다.
     - 매 프레임 보내지 않는 까닭은 pose 목록이 PathTracing 누적을 지우기 때문이다(38.5b절).

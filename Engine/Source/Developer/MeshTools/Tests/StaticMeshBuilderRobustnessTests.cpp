@@ -101,7 +101,7 @@ TEST(StaticMeshBuild_PreservedSettingsWarn) {
         }
     }
 
-    // 모두 바꾸면 보존 필드 9개가 필드 순서로 나온다.
+    // 모두 바꾸면 보존 필드가 필드 순서로 나온다.
     StaticMeshBuildInput input = InputFor(mesh);
     input.settings.buildReversedIndexBuffer = false;
     input.settings.generateLightmapUVs = false;
@@ -110,7 +110,7 @@ TEST(StaticMeshBuild_PreservedSettingsWarn) {
     input.settings.dstLightmapIndex = 3;
     input.settings.generateDistanceFieldAsIfTwoSided = true;
     input.settings.distanceFieldResolutionScale = 2.0f;
-    input.settings.maxLumenMeshCards = 0;
+    input.settings.maxRadiaMeshCards = 0;
     input.settings.supportFaceRemap = true;
     REQUIRE(BuildStaticMeshLod(input, built));
     uint32 previous = 0;
@@ -123,8 +123,9 @@ TEST(StaticMeshBuild_PreservedSettingsWarn) {
         }
     }
 
-    // 보존 필드 다섯(라이트맵 설정 넷은 빌드가 소비한다 — Docs/Design/Ignis 14.7.2절).
-    CHECK(count == 5);
+    // 보존 필드 둘(라이트맵 설정 넷과 거리장·카드 설정 셋은 쿠킹이 소비한다 — Docs/Design/Ignis
+    // 14.7.2절, Docs/Design/Renderer 37.5a·37.5e절).
+    CHECK(count == 2);
 }
 
 // 설정 필드 표: 이름마다 같은 이름의 리플렉션 필드가 하나 있고(필드 수도 같다), 기본값은 UE
@@ -147,7 +148,7 @@ TEST(StaticMeshBuild_SettingFieldTable) {
         preserved += IsPreservedMeshBuildSetting(value) ? 1 : 0;
     }
 
-    CHECK(preserved == 5);
+    CHECK(preserved == 2);
     const auto outside = static_cast<MeshBuildSettingField>(SkinnedMeshBuildSettingFieldCount);
     CHECK(StringView(MeshBuildSettingFieldName(outside)) == StringView("Unknown"));
     CHECK(!IsPreservedMeshBuildSetting(outside));
@@ -177,7 +178,7 @@ TEST(StaticMeshBuild_SettingFieldTable) {
     CHECK(defaults.buildReversedIndexBuffer && defaults.generateLightmapUVs);
     CHECK(!defaults.useHighPrecisionTangentBasis && !defaults.useFullPrecisionUVs);
     CHECK(defaults.minLightmapResolution == 64 && defaults.srcLightmapIndex == 0 &&
-          defaults.dstLightmapIndex == 1 && defaults.maxLumenMeshCards == 12);
+          defaults.dstLightmapIndex == 1 && defaults.maxRadiaMeshCards == 12);
     CHECK(defaults.buildScale == Vec3d(1.0, 1.0, 1.0) &&
           defaults.distanceFieldResolutionScale == 1.0f);
     CHECK(!defaults.generateDistanceFieldAsIfTwoSided && !defaults.supportFaceRemap);

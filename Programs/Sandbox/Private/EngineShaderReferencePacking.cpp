@@ -722,6 +722,20 @@ void EncodeOctahedralReference(const Double3& n, double& ex, double& ey) noexcep
     }
 }
 
+// 넓이를 지키는 팔면체 복호화 기준(Clarberg 2008 식, double)이다. uv는 [0, 1]²다.
+Double3 DecodeEqualAreaReference(double u, double v) noexcept {
+    const double x = u * 2.0 - 1.0;
+    const double y = v * 2.0 - 1.0;
+    const double signedDistance = 1.0 - (fabs(x) + fabs(y));
+    const double radius = 1.0 - fabs(signedDistance);
+    const double turn = radius == 0.0 ? 1.0 : (fabs(y) - fabs(x)) / radius + 1.0;
+    const double phi = turn * atan2(1.0, 1.0);
+    const double planar = radius * sqrt(2.0 - radius * radius);
+    const double z = 1.0 - radius * radius;
+    return Double3{planar * cos(phi) * (x >= 0.0 ? 1.0 : -1.0),
+                   planar * sin(phi) * (y >= 0.0 ? 1.0 : -1.0), signedDistance < 0.0 ? -z : z};
+}
+
 double AngleBetween(const Double3& a, const Double3& b) noexcept {
     const Double3 d = Subtract(a, b);
     const Double3 s = Add(a, b);
@@ -745,45 +759,59 @@ void RunEncodingProbes(ProbeContext& context) noexcept {
                         e.value[2] = px + py;
                         e.value[3] = px - py;
                     });
-    for (uint32 selector = 1; selector < 5; ++selector) {
+    for (uint32 selector = 1; selector < 7; ++selector) {
         octahedral.selector = selector;
-        const char* names[5] = {"", "UnitVectorEncoding.OctahedralRoundTrip",
+        const char* names[7] = {"",
+                                "UnitVectorEncoding.OctahedralRoundTrip",
                                 "UnitVectorEncoding.HemiOctahedralRoundTrip",
                                 "UnitVectorEncoding.ReconstructNormalZ",
-                                "UnitVectorEncoding.DequantizeOctahedral"};
-        CheckFloatProbe(context, names[selector], octahedral, UniformTolerance(3.0e-6, 0.0),
-                        [seed, selector](uint32 c, const float*, ProbeExpectation& e) {
-                            const Double3 n = ProbeDirection(c, 0, seed);
-                            Double3 result;
-                            if (selector == 1) {
-                                result = n;
-                            } else if (selector == 2) {
-                                result = {n.x, n.y, fabs(n.z)};
-                            } else if (selector == 3) {
-                                const Double3 v = ProbeVector(c, 3, seed);
-                                const double x = v.x * 0.75;
-                                const double y = v.y * 0.75;
-                                const double zz = 1.0 - x * x - y * y;
-                                result = {x, y, zz > 0.0 ? sqrt(zz) : 0.0};
-                                // 0 근처 sqrt는 입력 반올림 오차를 √ 배로 키운다.
-                                const double z = result.z;
-                                e.absolute[2] = fmin(sqrt(8.0 * FloatUlp),
-                                                     8.0 * FloatUlp / fmax(z, 1.0e-12) + 1.0e-7);
-                                e.absolute[0] = e.absolute[1] = 1.0e-7;
-                            } else {
-                                const uint32 mask = (1u << seed) - 1u;
-                                const double maxCode = static_cast<double>(mask);
-                                const uint32 cx = ProbeBits(c, 4, seed) & mask;
-                                const uint32 cy = ProbeBits(c, 5, seed) & mask;
-                                result = DecodeOctahedralReference(cx * (2.0 / maxCode) - 1.0,
-                                                                   cy * (2.0 / maxCode) - 1.0);
-                            }
+                                "UnitVectorEncoding.DequantizeOctahedral",
+                                "UnitVectorEncoding.DecodeEqualArea",
+                                "UnitVectorEncoding.EqualAreaRoundTrip"};
+        CheckFloatProbe(
+            context, names[selector], octahedral, UniformTolerance(3.0e-6, 0.0),
+            [seed, selector](uint32 c, const float*, ProbeExpectation& e) {
+                const Double3 n = ProbeDirection(c, 0, seed);
+                Double3 result;
+                if (selector == 1) {
+                    result = n;
+                } else if (selector == 6) {
+                    result = n;
+                    // 극 근처에서는 1 − |z|의 반올림이 √로 커진다.
+                    const double radius = sqrt(fmax(1.0 - fabs(n.z), 0.0));
+                    e.absolute[0] = e.absolute[1] =
+                        fmin(sqrt(8.0 * FloatUlp), 8.0 * FloatUlp / fmax(radius, 1.0e-12) + 4.0e-6);
+                } else if (selector == 5) {
+                    // 넓이를 지키는 사상의 반지름은 극 근처에서도 매끄럽다.
+                    result = DecodeEqualAreaReference(ProbeUnit(c, 4, seed), ProbeUnit(c, 5, seed));
+                    e.absolute[0] = e.absolute[1] = e.absolute[2] = 6.0e-6;
+                } else if (selector == 2) {
+                    result = {n.x, n.y, fabs(n.z)};
+                } else if (selector == 3) {
+                    const Double3 v = ProbeVector(c, 3, seed);
+                    const double x = v.x * 0.75;
+                    const double y = v.y * 0.75;
+                    const double zz = 1.0 - x * x - y * y;
+                    result = {x, y, zz > 0.0 ? sqrt(zz) : 0.0};
+                    // 0 근처 sqrt는 입력 반올림 오차를 √ 배로 키운다.
+                    const double z = result.z;
+                    e.absolute[2] =
+                        fmin(sqrt(8.0 * FloatUlp), 8.0 * FloatUlp / fmax(z, 1.0e-12) + 1.0e-7);
+                    e.absolute[0] = e.absolute[1] = 1.0e-7;
+                } else {
+                    const uint32 mask = (1u << seed) - 1u;
+                    const double maxCode = static_cast<double>(mask);
+                    const uint32 cx = ProbeBits(c, 4, seed) & mask;
+                    const uint32 cy = ProbeBits(c, 5, seed) & mask;
+                    result = DecodeOctahedralReference(cx * (2.0 / maxCode) - 1.0,
+                                                       cy * (2.0 / maxCode) - 1.0);
+                }
 
-                            e.value[0] = result.x;
-                            e.value[1] = result.y;
-                            e.value[2] = result.z;
-                            e.mask = 0x7u;
-                        });
+                e.value[0] = result.x;
+                e.value[1] = result.y;
+                e.value[2] = result.z;
+                e.mask = 0x7u;
+            });
     }
 
     // 정밀 양자화(Cigolle 2014 4절): 무작위 방향 2^20개의 최대 각 오차를 CPU double 같은 방법과

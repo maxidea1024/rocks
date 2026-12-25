@@ -142,6 +142,9 @@
 //   필터와 선명화, SMAA 품질·가장자리·가시화다(53.8절 FU8 — UE r.AntiAliasingMethod·r.Upscale.*·
 //   r.SMAA.*, 이름·기본·범위는 Private/PostAntiAliasingCVars.cpp). 호스트가
 //   FillPostAntiAliasingSettings로 ViewDesc::post에 준다.
+// - render.tsr.*(실행 중 변경): temporal super resolution의 이력·버림·깜박임 설정이다(54.1절 TS1 —
+//   UE r.TSR.*, 이름·기본·범위는 Private/PostSuperResolutionCVars.cpp).
+//   FillPostAntiAliasingSettings가 함께 담는다.
 // - render.bloom.screen_percentage(실행 중 변경, 10–100, 기본 100)·cache_kernel(0·1, 기본 1):
 //   convolution bloom의 해상도와 커널 캐시다(51.8.11절 PP5c — UE r.Bloom.ScreenPercentage·
 //   CacheKernel). 호스트가 FillViewBloomSettings로 ViewDesc::bloomSettings에 준다.
@@ -191,6 +194,8 @@
 // - quality.texture(품질 묶음, 등급 0–4, 기본 3): 텍스처 품질 등급이다(UE TextureQuality —
 //   BaseScalability.ini). 등급 0–4가 render.max_anisotropy를 1·2·4·8·8로 펼친다. 그래서 묶음을
 //   적용한 시작 값은 8이다(UE 기본 scalability Epic과 같다).
+// - quality.anti_aliasing(품질 묶음, 등급 0–4, 기본 3): super resolution의 이력 크기·형식·갱신
+//   품질·깜박임 판정·재투영 field·이력 되살리기를 정한다(54.10절 TS5e — UE AntiAliasingQuality).
 //
 // 사용 예:
 //   const uint32 capacity = render::GpuSceneCapacityFor(device.Caps().limits.texelBufferElements);
@@ -213,6 +218,11 @@ ROCKS_RENDERER_API Result<void> RegisterRendererSettings(config::ConfigContext& 
 // Low·Medium·High·Epic·Cine).
 inline constexpr int32 TextureQualityLevels = 5;
 inline constexpr int32 DefaultTextureQualityLevel = 3;
+
+// anti-aliasing 품질 묶음(quality.anti_aliasing)의 등급 수와 기본 등급이다(54.10절 — UE
+// AntiAliasingQuality Low·Medium·High·Epic·Cine).
+inline constexpr int32 AntiAliasingQualityLevels = 5;
+inline constexpr int32 DefaultAntiAliasingQualityLevel = 3;
 
 // 설정 render.max_anisotropy 값이다(1–16, 등록 전이면 기본값 4). 게임 lane에서 읽어
 // RendererLaneScenes::SetMaxAnisotropy에 준다(CVar snapshot이 있는 스레드).
@@ -385,7 +395,7 @@ ROCKS_RENDERER_API void FillViewPostMaterialSettings(ViewPostMaterialSettings& o
 // 설정에 담는다(51.7.2절 PP4 — 호스트가 ViewDesc::lensSettings를 채운다. 등록 전이면 기본값이다).
 ROCKS_RENDERER_API void FillViewLensSettings(ViewLensSettings& out) noexcept;
 
-// 설정 render.anti_aliasing.method·upscale.*·smaa.* 값을 후처리 설정의 같은 뜻 필드에 담는다
+// 설정 render.anti_aliasing.method·upscale.*·smaa.*·tsr.* 값을 후처리 설정의 같은 뜻 필드에 담는다
 // (53.8절 FU8 — 호스트가 ViewDesc::post를 채운다. 등록 전이면 기본값이다). 나머지 필드는 그대로다.
 ROCKS_RENDERER_API void FillPostAntiAliasingSettings(PostSettings& out) noexcept;
 

@@ -1,0 +1,103 @@
+// Renderer FU13 self-test material (Docs/Design/Renderer 53.13, scenes PT, PB and PX): Unlit translucent, emissive = particle color, opacity = particle alpha.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.blendMode": "Translucent",
+    "usage.vertexInputs": "PlumeSprite,PlumeRibbon,PlumeMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06e1-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06e1-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06e1-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e1-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06e1-0001-000000000003",
+            "type": "Material.ParticleColor",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e1-0001-000000000004",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": false,
+                "g": false,
+                "b": false,
+                "a": true
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06e1-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e1-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e1-0001-000000000003",
+              "RGB"
+            ],
+            "to": [
+              "00000000-0000-06e1-0001-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e1-0001-000000000003",
+              "RGBA"
+            ],
+            "to": [
+              "00000000-0000-06e1-0001-000000000004",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e1-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e1-0001-000000000002",
+              "Opacity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

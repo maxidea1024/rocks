@@ -5,6 +5,7 @@
 
 #include <RenderBase/PipelineStatePresets.h>
 #include <Renderer/LayeredSurfaceTargets.h>
+#include <Renderer/MotionVectorOffsetGpu.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RoughRefractionGpu.h>
@@ -21,8 +22,8 @@ bool IsEditorMeshPass(MeshPass pass) noexcept {
 }
 
 graphics::PixelFormat EditorMeshPassColorFormat(MeshPass pass) noexcept {
-    return pass == MeshPass::EditorSelection ? graphics::PixelFormat::R8Unorm
-                                             : graphics::PixelFormat::RGBA8Unorm;
+    return pass == MeshPass::EditorSelection ? RendererEditorSelectionFormat
+                                             : RendererHitProxyFormat;
 }
 
 void SetMaterialPassState(graphics::PipelineDesc& state,
@@ -132,8 +133,26 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
     } else if (desc.pass == MeshPass::MaterialVelocity) {
         // 머티리얼 velocity(53.5절 FU5): 위치 전용 velocity와 같은 대상·깊이 읽기다.
         state.colorTargetCount = 1;
-        state.colorFormats[0] = RendererSceneVelocityFormat;
+        state.colorFormats[0] = desc.sceneVelocityFormat;
         state.depthStencil = DepthRead();
+    } else if (desc.pass == MeshPass::MotionVectorOffset) {
+        // motion vector offset(54.7절 TS5b): velocity 뒤에 offset 대상이 하나 더 있다.
+        state.colorTargetCount = 2;
+        state.colorFormats[0] = desc.sceneVelocityFormat;
+        state.colorFormats[1] = MotionVectorOffsetFormat;
+        state.depthStencil = DepthRead();
+    } else if (desc.pass == MeshPass::TranslucentVelocity) {
+        // 반투명 velocity(54.6절 TS5a): velocity를 덮어쓰고 깊이도 쓴다(1표본).
+        state.colorTargetCount = 1;
+        state.colorFormats[0] = desc.sceneVelocityFormat;
+        state.depthStencil = DepthReadWrite();
+    } else if (desc.pass == MeshPass::RadiaFrontLayer) {
+        // Radia 앞층(37.5r절): 법선과 GBuffer B를 쓰고, 불투명한 장면의 깊이에서 시작한
+        // 자기 깊이에 시험하고 쓴다.
+        state.colorTargetCount = 2;
+        state.colorFormats[0] = RadiaFrontLayerNormalFormat;
+        state.colorFormats[1] = RendererGBufferBFormat;
+        state.depthStencil = DepthReadWrite();
     } else if (desc.pass == MeshPass::ShadowMaterial) {
         state.colorTargetCount = 0;
         state.depthStencil = ShadowDepthState();
@@ -153,6 +172,14 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
         }
 
         state.depthStencil = graphics::DepthStencilState{};
+    } else if (desc.pass == MeshPass::RadiaCardCapture) {
+        // Radia 카드(37.5g절 3.1): 대상 셋에 덮어쓰고, 따로 지운 깊이에 시험하고 쓴다.
+        state.colorTargetCount = RadiaCaptureColorCount;
+        for (uint32 target = 0; target < RadiaCaptureColorCount; ++target) {
+            state.colorFormats[target] = RadiaCaptureColorFormats[target];
+        }
+
+        state.depthStencil = DepthReadWrite();
     } else if (desc.pass == MeshPass::CustomDepth) {
         // custom depth(51.9.5절 PP6b): 색 없음, 따로 지운 1표본 깊이·스텐실이다.
         state.colorTargetCount = 0;
@@ -170,13 +197,15 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
                                 (desc.pass == MeshPass::Translucent && desc.withoutDepth)
                             ? graphics::PixelFormat::Unknown
                             : desc.sceneDepthFormat;
-    state.sampleCount = desc.pass == MeshPass::ShadowMaterial ||
-                                desc.pass == MeshPass::VoxelMaterial ||
-                                desc.pass == MeshPass::TranslucencyVolumeMark ||
-                                desc.pass == MeshPass::TranslucentShadowDepth ||
-                                desc.pass == MeshPass::CustomDepth || IsEditorMeshPass(desc.pass)
-                            ? 1u
-                            : desc.viewSamples;
+    state.sampleCount =
+        desc.pass == MeshPass::ShadowMaterial || desc.pass == MeshPass::VoxelMaterial ||
+                desc.pass == MeshPass::TranslucencyVolumeMark ||
+                desc.pass == MeshPass::TranslucentShadowDepth ||
+                desc.pass == MeshPass::CustomDepth || desc.pass == MeshPass::TranslucentVelocity ||
+                desc.pass == MeshPass::RadiaCardCapture || desc.pass == MeshPass::RadiaFrontLayer ||
+                IsEditorMeshPass(desc.pass)
+            ? 1u
+            : desc.viewSamples;
     // 재질 voxel화는 양면이다(slice 안 조각은 어느 쪽 면이든 표면이다).
     state.raster =
         RasterFor(desc.pass == MeshPass::VoxelMaterial ? graphics::CullMode::None : desc.cull);

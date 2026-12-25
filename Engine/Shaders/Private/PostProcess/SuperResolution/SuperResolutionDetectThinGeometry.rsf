@@ -1,0 +1,163 @@
+// TSR 가는 물체 판정 pass다(엔진 셰이더 타입 SuperResolutionDetectThinGeometryCompute — Docs/Design/Renderer 54.5절, UE
+// 5.8 TSRMeasureCoverage·TSRDetectThinGeometry·TSRWeightRelaxation): 화소보다 가는 잎·철사는 jitter 때문에 프레임마다
+// 나타났다 사라져서 음영 비교가 이력을 버린다. 그런 자리를 찾아 이력을 풀어 줄 정도를 화소마다 쓴다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionField.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionThinGeometry.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionTile.rsh"
+#include "/Engine/Shared/ShadingModelDefinitions.h"
+#include "/Engine/Generated/RendererShaders/SuperResolutionDetectThinGeometryParameters.rsh"
+
+// 머티리얼의 갈래다: 조명을 받지 않거나 배경, 보통, 가는 물체에 쓰는 shading model.
+static const uint ThinMaterialNone = 0u;
+static const uint ThinMaterialOrdinary = 1u;
+static const uint ThinMaterialThin = 2u;
+
+uint ThinMaterialClass(int2 pixel) {
+    const int3 texel = int3(tsrInputRect.xy + SuperResolutionClamp(pixel), 0);
+    const bool everything = SuperResolutionHas(SUPER_RESOLUTION_FLAG_THIN_ALL);
+    uint result = ThinMaterialNone;
+    if (SuperResolutionHas(SUPER_RESOLUTION_FLAG_GBUFFER)) {
+        const uint model = DecodeGBufferShadingModel(gbufferB.Load(texel).w);
+        const bool thin = everything || model == SHADINGMODEL_TWOSIDED_FOLIAGE ||
+                          (model == SHADINGMODEL_HAIR && SuperResolutionHas(SUPER_RESOLUTION_FLAG_THIN_HAIR));
+        const uint lit = thin ? ThinMaterialThin : ThinMaterialOrdinary;
+        result = model == SHADINGMODEL_UNLIT ? ThinMaterialNone : lit;
+    } else {
+        // Forward+에는 shading model이 없다. 물체면 보통으로 본다.
+        const uint lit = everything ? ThinMaterialThin : ThinMaterialOrdinary;
+        result = sceneDepth.Load(texel) > 0.0 ? lit : ThinMaterialNone;
+    }
+
+    return result;
+}
+
+// 앞 프레임의 덮임을 가장 가까운 texel에서 읽는다(섞으면 bit가 뜻을 잃는다).
+SuperResolutionCoverage ThinPreviousCoverage(int2 inside) {
+    const float2 uv = (float2(inside) + 0.5) * tsrRenderSize.zw;
+    const float2 previousUv = uv + SuperResolutionDecodeVector(tsrReprojection.Load(int3(inside, 0)));
+    const int2 limit = int2(tsrPreviousGuide.xy) - 1;
+    const int2 texel = clamp(int2(floor(clamp(previousUv, 0.0, 1.0) * tsrPreviousGuide.xy)), int2(0, 0), limit);
+    // 이력이 없으면 검은 텍스처다.
+    return SuperResolutionDecodeCoverage(tsrPreviousCoverage.Load(int3(texel, 0)));
+}
+
+float ThinGuideLuma(float3 color) {
+    return sqrt(SuperResolutionMeasureLuma(color));
+}
+
+[numthreads(SUPER_RESOLUTION_TILE_SIZE, SUPER_RESOLUTION_TILE_SIZE, 1)]
+void SuperResolutionDetectThinGeometryCompute(uint3 id : SV_GroupThreadID, uint3 group : SV_GroupID) {
+    const int2 thread = int2(id.xy);
+    const int2 pixel = SuperResolutionTilePixel(group, id);
+    const int2 inside = SuperResolutionClamp(pixel);
+    const int3 texel = int3(tsrInputRect.xy + inside, 0);
+    const bool varying = SuperResolutionHas(SUPER_RESOLUTION_FLAG_THIN_VARYING);
+    const uint maskBits = uint(round(tsrDecimateMask.Load(int3(inside, 0)).x * 255.0));
+    const bool animated = (maskBits & SUPER_RESOLUTION_MASK_PIXEL_ANIMATION) != 0u;
+
+    // 가까운 물체 바로 옆이라 다음 프레임에 덮일 수 있는 화소만 덮인 것으로 센다.
+    const bool beside = tsrDilateMask.Load(int3(inside, 0)).y > 0.5;
+    const int2 nearest = SuperResolutionBoundaryOffset(tsrBoundary.Load(int3(inside, 0)));
+    const uint material = beside ? max(ThinMaterialClass(inside), ThinMaterialClass(inside + nearest))
+                                 : ThinMaterialNone;
+    const float covered = material >= (varying ? ThinMaterialOrdinary : ThinMaterialThin) ? 1.0 : 0.0;
+    const float foliage = material == ThinMaterialThin && !animated ? 1.0 : 0.0;
+    const SuperResolutionCoverage previous = ThinPreviousCoverage(inside);
+    const float depth = sceneDepth.Load(texel);
+    const float luma = ThinGuideLuma(tsrOpaqueColor.Load(texel).rgb);
+
+    SuperResolutionTileStore(0u, thread, float4(depth, luma, 0.0, 0.0));
+    SuperResolutionTileStore(1u, thread, float4(previous.coverage, covered,
+                                                previous.coverage * (1.0 - previous.coverage), foliage));
+    GroupMemoryBarrierWithGroupSync();
+
+    // 가로선은 위아래보다, 세로선은 양옆보다 가깝거나 밝다.
+    const float2 threshold = float2(SuperResolutionDepthError(depth) * tsrThin0.x, tsrThin0.z);
+    const float2 center = SuperResolutionTileLoad(0u, thread).xy;
+    const float2 acrossY =
+        SuperResolutionLineSides(center, SuperResolutionTileLoad(0u, thread - int2(0, 1)).xy,
+                                 SuperResolutionTileLoad(0u, thread + int2(0, 1)).xy, threshold);
+    const float2 acrossX =
+        SuperResolutionLineSides(center, SuperResolutionTileLoad(0u, thread - int2(1, 0)).xy,
+                                 SuperResolutionTileLoad(0u, thread + int2(1, 0)).xy, threshold);
+    const float4 sums = SuperResolutionTileSum(1u, thread);
+    const float mismatch = SuperResolutionCoverageDistance(sums.x, sums.y, sums.z);
+    SuperResolutionTileStore(2u, thread, float4(acrossY, acrossX));
+    SuperResolutionTileStore(3u, thread, float4(mismatch, covered, foliage, 0.0));
+    GroupMemoryBarrierWithGroupSync();
+
+    const float2 lines =
+        SuperResolutionLineAmount(acrossY, SuperResolutionTileLoad(2u, thread - int2(1, 0)).xy,
+                                  SuperResolutionTileLoad(2u, thread + int2(1, 0)).xy) +
+        SuperResolutionLineAmount(acrossX, SuperResolutionTileLoad(2u, thread - int2(0, 1)).zw,
+                                  SuperResolutionTileLoad(2u, thread + int2(0, 1)).zw);
+    SuperResolutionTileStore(0u, thread, SuperResolutionTileRange(3u, thread).maximum);
+    GroupMemoryBarrierWithGroupSync();
+
+    // 5 × 5 이웃에 덮인 화소가 있어야 이 물체의 자리다.
+    const float4 widest = SuperResolutionTileRange(0u, thread).maximum;
+    const bool valid = widest.y > 0.0;
+    const bool same = mismatch < SuperResolutionCoverageLimit;
+    const bool moves = widest.x > 0.0;
+    // 덮임이 조금도 어긋나지 않으면(넓은 면) 이번 값을 그대로 쓴다.
+    const bool blends = valid && same && moves && !animated;
+    const float coverage = lerp(previous.coverage, covered, blends ? SuperResolutionCoverageBlend : 1.0);
+    const bool cluster = coverage > SuperResolutionMinCoverage;
+
+    // 밝기 선은 한 번 보면 얼마 동안 이어진 것으로 본다. 어두운 프레임마다 작은 확률로 잊는다.
+    const float2 random = SuperResolutionFrameRandom(inside);
+    const float currentLine = valid && tsrThin0.z > 0.0 && lines.y > 0.0 ? 1.0 : 0.0;
+    const bool forgets = currentLine == 0.0 && random.x < (cluster ? tsrThin1.y : tsrThin1.x);
+    const float lineSeen = valid && !forgets ? max(currentLine, previous.lineSeen) : 0.0;
+    const float edge = valid ? saturate(lines.x) : 0.0;
+    SuperResolutionTileStore(1u, thread, float4(coverage, 1.0 - lineSeen, 0.0, 0.0));
+    GroupMemoryBarrierWithGroupSync();
+    SuperResolutionTileStore(2u, thread, SuperResolutionTileRange(1u, thread).minimum);
+    GroupMemoryBarrierWithGroupSync();
+    const float2 least = SuperResolutionTileRange(2u, thread).minimum.xy;
+    const float relaxation = least.x > 0.0 && valid && same ? SuperResolutionRelaxation(coverage) : 0.0;
+
+    // 둘레로 조금 번지게 해, 가는 물체 옆 화소도 같이 풀린다. 이웃의 합이라 물체가 모인 곳에서 1에 가깝다.
+    SuperResolutionTileStore(3u, thread, float4(edge, relaxation, 0.0, 0.0));
+    GroupMemoryBarrierWithGroupSync();
+    const float2 spread = SuperResolutionTileWeighted(3u, thread, 0.8).xy;
+    SuperResolutionTileStore(0u, thread, float4(saturate(spread.y * tsrThin0.y), 0.0, 0.0, 0.0));
+    GroupMemoryBarrierWithGroupSync();
+    const float dilated = saturate(SuperResolutionTileWeighted(0u, thread, 0.5).x);
+    const bool dilates = !varying || (widest.z > 0.0 && material != ThinMaterialOrdinary);
+    float weight = dilates ? dilated : relaxation;
+    float edgeWeight = dilates ? saturate(spread.x) : edge;
+    // 덮임으로 풀지 않는 자리의 밝기 선이다. 지금 선인 화소는 이력과 비슷해서 풀지 않아도 된다.
+    weight = weight > 0.0 ? weight : (1.0 - least.y) * (1.0 - currentLine) * tsrThin0.w;
+    const float visible = 1.0 - previous.translucent;
+    weight = same && cluster && !animated ? weight * visible : 0.0;
+    edgeWeight = animated ? 0.0 : edgeWeight * visible;
+    const bool fromCoverage = cluster && edgeWeight == 0.0;
+    float result = edgeWeight > 0.0 ? edgeWeight : weight;
+
+    SuperResolutionCoverage next;
+    next.coverage = coverage;
+    next.lineSeen = lineSeen * visible;
+    next.translucent = 0.0;
+    if (SuperResolutionHas(SUPER_RESOLUTION_FLAG_THIN_TRIM) &&
+        SuperResolutionHas(SUPER_RESOLUTION_FLAG_TRANSLUCENCY)) {
+        // 별도 반투명이 밝기의 대부분이면 물체의 깊이·이동으로 판단하지 않는다.
+        const float4 translucency = tsrTranslucency.Load(texel);
+        const float share = SuperResolutionTranslucencyShare(
+            ThinGuideLuma(translucency.rgb), ThinGuideLuma(sceneColor.Load(texel).rgb), saturate(translucency.a));
+        result *= SuperResolutionTranslucencyKeep(share, fromCoverage);
+        if (tsrThin1.z > 0.0 && share > tsrThin1.z) {
+            next.coverage = 0.0;
+            next.lineSeen = 0.0;
+            next.translucent = 1.0;
+        }
+    }
+
+    if (SuperResolutionTileWrites(id, pixel)) {
+        tsrThinGeometryTarget[uint2(pixel)] = SuperResolutionEncodeThin(result, fromCoverage);
+        const float dither = next.translucent > 0.0 ? 0.0 : random.y;
+        tsrCoverageHistoryTarget[uint2(pixel)] = SuperResolutionEncodeCoverage(next, dither);
+    }
+}

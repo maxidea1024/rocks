@@ -79,7 +79,7 @@ public:
     // 프레임을 닫는다 — 그래프 실행 뒤(실행하지 않은 프레임이면 executed 거짓), retired 회수 전에
     // 프레임마다 한 번 부른다(Record를 부르지 않았거나 실패한 프레임도). (1) 이번 프레임 Record가
     // 렌더러에 넘기지 못한 packet의 SVT 스트리밍 소스를 놓는다(48.9절 1 —
-    // ReleaseUnappliedSparseVolumeTextureSources), (2) 편집 picking 결과의 readback을 게시하고
+    // ReleaseUnappliedStreamSources), (2) 편집 picking 결과의 readback을 게시하고
     // 결과가 없는 요청은 거부 결과를 받는다(49.4절 SP-RN2a — RendererGpu::PostEditorPickReadbacks).
     //
     // 사용 예(렌더 lane 처리기):

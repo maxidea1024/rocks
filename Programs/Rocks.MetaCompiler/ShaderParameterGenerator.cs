@@ -109,6 +109,7 @@ internal static class ShaderParameterGenerator
         ["rocks::shader::ShaderImageR32i"] = ("r32i", Base.Int, 1),
         ["rocks::shader::ShaderImageRgba32ui"] = ("rgba32ui", Base.Uint, 4),
         ["rocks::shader::ShaderImageR8"] = ("r8", Base.Float, 1),
+        ["rocks::shader::ShaderImageR64ui"] = ("r64ui", Base.Uint64, 1),
     };
 
     // 표지 뒤 구조체 이름(어휘)이다. 헤더마다 어느 구조체가 그 헤더에 있는지 정한다(AST 위치는 파일이 바뀔 때만 실려 있다).
@@ -117,9 +118,12 @@ internal static class ShaderParameterGenerator
         RegexOptions.CultureInvariant | RegexOptions.Multiline, TimeSpan.FromSeconds(10));
 
     // 멤버의 기본 타입이다(GLES 에뮬레이션 배열 h·i·u — 7.2절 4항).
-    private enum Base { Float, Int, Uint, Struct }
+    private enum Base { Float, Int, Uint, Uint64, Struct }
 
     private sealed record ScalarType(string Cpp, string Hlsl, string Enum, int Bytes, int Alignment, Base Base);
+
+    // 텍스처와 storage image의 원소로만 쓰는 64비트 정수다(상수 멤버로는 받지 않는다 — ShaderSystem 개정 93).
+    private static readonly ScalarType Uint64Element = new("unsigned long long", "uint64_t", "Uint64", 8, 8, Base.Uint64);
 
     // C++ 정규 철자 → 셰이더 타입이다(ShaderParameterType 순서). 3성분 C++ 크기는 16이고 HLSL 크기는 12다.
     private static readonly ScalarType[] Types =
@@ -1079,12 +1083,15 @@ internal static class ShaderParameterGenerator
             parameters.Add(DefaultTextureElement);
         }
 
-        ScalarType? element = parameters.Count == 0 ? null : Types.FirstOrDefault(type => type.Cpp == parameters[0]);
+        bool textured = descriptor.Category is Category.TextureSrv or Category.TextureUav;
+        ScalarType? element = parameters.Count == 0 ? null
+            : textured && parameters[0] == Uint64Element.Cpp ? Uint64Element
+            : Types.FirstOrDefault(type => type.Cpp == parameters[0]);
         bool structured = descriptor.Shape == "StructuredBuffer";
         if (element is null || (element.Enum == "Float4x4" && !structured))
         {
             throw new MetadataException($"{member}: '{(parameters.Count == 0 ? "" : parameters[0])}' is not a shader resource element type", "RMC6011",
-                "Use float, int32, uint32 or a ShaderCore aligned vector (structured buffers also take ShaderFloat4x4).");
+                "Use float, int32, uint32 or a ShaderCore aligned vector (structured buffers also take ShaderFloat4x4, textures uint64).");
         }
 
         if (structured && element.Bytes == 12)

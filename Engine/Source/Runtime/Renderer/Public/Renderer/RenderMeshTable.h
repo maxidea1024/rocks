@@ -7,6 +7,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/SceneChangeList.h>
+#include <Renderer/RenderMeshPolyteData.h>
 
 // 렌더 메시 표다(Docs/Design/Renderer 22.5절 CPU 부분). 렌더 lane 소유이고 장면들이 같이 쓴다. 행 =
 // RenderMeshId.slot.index다. 메시 추가는 desc의 목록을 표 안에 복사한다(packet arena는 프레임 뒤
@@ -43,6 +44,8 @@ struct RenderMesh {
     RenderMorphBufferDesc morphEntries;
     // 천 섹션이다(38.5e절 RS12e — section 번호 오름차순, 없으면 비움).
     Array<RenderMeshClothSection> clothSections;
+    // PolytePageStreaming의 행이다(없으면 NoPolyteMesh).
+    uint32 polyteRow = NoPolyteMesh;
 };
 
 class ROCKS_RENDERER_API RenderMeshTable {
@@ -72,6 +75,9 @@ public:
         return Find(id) != nullptr;
     }
 
+    // 메시가 등록된 Polyte 행이다(살아 있는 id 전제 — 아니면 Fatal). Add 바로 뒤에 부른다.
+    void SetPolyteRow(RenderMeshId id, uint32 row) noexcept;
+
     // 인스턴스 사용자 수를 올리고 내린다(살아 있는 id 전제 — 아니면 Fatal).
     void AddUser(RenderMeshId id) noexcept;
     void RemoveUser(RenderMeshId id) noexcept;
@@ -96,11 +102,14 @@ private:
 
 // RenderMeshDesc 계약 검사다(22.5절·21.5절): 위치 stream(location 0, Float3) 필수, location < 8이고
 // 겹치지 않음, stream마다 버퍼 있음·stride > 0, index 버퍼 있음·형식 유효, section 하나
-// 이상·indexCount가 3의 배수 > 0, texCoordCount ≤ 8, bounds 유한·extent·반지름 ≥ 0. 위반이면
-// InvalidArgument다. stream offset은 4 byte, index offset은 index 크기의 배수여야 한다(Vulkan은
-// 어긋난 index offset의 그리기를 조용히 무시한다). 천 섹션(38.5e절 RS12e)은 skinned 메시·정점 수
-// 있음, section 번호 범위 안·엄격 증가, dataIndex 중복 없음, 영향 수 1·5, 정점 구간이 비지 않고
-// 메시 정점 안, requiredSimVertices > 0, 매핑 버퍼 있음·시작 byte 4의 배수여야 한다.
+// 이상·indexCount가 3의 배수·삼각형이 있는 section 하나 이상, texCoordCount ≤ 8, bounds
+// 유한·extent·반지름 ≥ 0. 위반이면 InvalidArgument다. stream offset은 4 byte, index offset은 index
+// 크기의 배수여야 한다(Vulkan은 어긋난 index offset의 그리기를 조용히 무시한다). 천 섹션(38.5e절
+// RS12e)은 skinned 메시·정점 수 있음, section 번호 범위 안·엄격 증가, dataIndex 중복 없음, 영향 수
+// 1·5, 정점 구간이 비지 않고 메시 정점 안, requiredSimVertices > 0, 매핑 버퍼 있음·시작 byte 4의
+// 배수여야 한다. 거리장(37.5b절 RD2a)은 정적 메시만이고 ValidateRenderMeshDistanceField를 통과해야
+// 한다. 카드(37.5f절 RD3b)는 거리장이 있는 메시만이고 ValidateRenderMeshCards를 통과해야 한다.
+// Polyte는 정적 메시만이고 ValidateRenderMeshPolyte를 통과해야 한다.
 ROCKS_RENDERER_API Result<void> ValidateRenderMeshDesc(const RenderMeshDesc& desc) noexcept;
 
 } // namespace rocks::render

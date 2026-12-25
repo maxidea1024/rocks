@@ -116,6 +116,9 @@ struct RenderLightDesc {
     float lightFunctionConeTan = 0.0f;
     float specularScale = 1.0f;
     float diffuseScale = 1.0f;
+    // 간접광에만 곱하는 배율이다(UE IndirectLightingIntensity, 0 이상). Radia의 surface cache와
+    // VoxelConeTracing이 쓴다.
+    float indirectLightingScale = 1.0f;
     // lighting channel 비트(RenderLightChannelMask 안)다.
     uint32 lightingChannels = 1;
     // directional forward shading 우선순위(UE ForwardShadingPriority — 높은 것이 앞)다.

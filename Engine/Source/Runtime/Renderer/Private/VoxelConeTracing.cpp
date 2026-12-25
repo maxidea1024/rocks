@@ -799,7 +799,8 @@ VoxelInjectLight VoxelInjectLightFrom(const RenderLightDesc& desc,
                                                            : VoxelInjectKindPoint;
     light.position = desc.position;
     light.direction = desc.direction;
-    light.color = lightingColor * static_cast<double>(desc.diffuseScale);
+    light.color =
+        lightingColor * static_cast<double>(desc.diffuseScale * desc.indirectLightingScale);
     light.invRadius = desc.attenuationRadius > 0.0 ? 1.0 / desc.attenuationRadius : 0.0;
     light.falloffExponent = desc.falloffExponent;
     light.cosOuterCone = desc.cosOuterCone;
@@ -1184,6 +1185,7 @@ void VoxelClipmap::Update(const Vec3d& camera, Span<const VoxelBounds> occupied,
             changedLevels_ |= 1u << level;
             origins_[level] = nextOrigin;
         }
+
         const double size = VoxelPageSizeOfLevel(settings_, level);
         const IntVec3& origin = origins_[level];
         for (const VoxelBounds& bounds : occupied) {

@@ -813,8 +813,9 @@ Result<uint32> RenderMaterialTable::FillProfileRows(const RenderMaterial& materi
                                        : profiles_->RowOf(material.subsurfaceProfileOverride));
 }
 
-Result<void> RenderMaterialTable::EvaluateConstants(RenderMaterialId id, Span<const Vec4d> values,
-                                                    Array<float>& out) noexcept {
+Result<void> RenderMaterialTable::EvaluateConstants(
+    RenderMaterialId id, Span<const Vec4d> values, Array<float>& out,
+    Span<const RenderMaterialTextureOverride> textures) noexcept {
     const RenderMaterial* material = Find(id);
     if (material == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
@@ -832,6 +833,18 @@ Result<void> RenderMaterialTable::EvaluateConstants(RenderMaterialId id, Span<co
 
     for (usize slot = 0; slot < artifact.textures.Size(); ++slot) {
         extents_[slot] = TextureExtentOf(*material, artifact, slot);
+        const material::MaterialTextureSlot& texture = artifact.textures[slot];
+        if (texture.kind == material::MaterialTextureKind::SparseVolumeTexture ||
+            texture.parameter == material::NoMaterialReference) {
+            continue;
+        }
+
+        for (const RenderMaterialTextureOverride& entry : textures) {
+            if (entry.parameter == texture.parameter) {
+                extents_[slot] =
+                    material::MaterialTextureExtent{entry.extent.x, entry.extent.y, entry.extent.z};
+            }
+        }
     }
 
     const Result<uint32> defaultRow = FillProfileRows(*material);
@@ -870,15 +883,17 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
     material.meshReady = false;
     material.terrainReady = false;
     const material::MaterialRenderState oldState = material.state;
+    const bool oldPolyteShaders = material.polyteShaders;
     // 상수가 바뀌었는지 보려고 옛 값을 잠시 둔다(작은 블록 — float4 몇 개).
     Array<float> oldConstants(*allocator_);
     const bool keptOld = static_cast<bool>(oldConstants.TryAppend(material.constants.View()));
     bool referencesChanged = false;
 
     const auto finish = [&]() noexcept {
-        const bool structure = cause == EvaluateCause::Context ||
-                               material.artifact != oldArtifact || material.verdict != oldVerdict ||
-                               material.reason != oldReason || !SameState(material.state, oldState);
+        const bool structure =
+            cause == EvaluateCause::Context || material.artifact != oldArtifact ||
+            material.verdict != oldVerdict || material.reason != oldReason ||
+            !SameState(material.state, oldState) || material.polyteShaders != oldPolyteShaders;
         const bool values = cause == EvaluateCause::Textures || referencesChanged || !keptOld ||
                             !SameFloats(material.constants.View(), oldConstants.View());
         if (!structure && !values) {
@@ -902,6 +917,7 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
 
     material.artifact = nullptr;
     material.constants.Clear();
+    material.polyteShaders = false;
     if (!hasContext_) {
         SetVerdict(row, RenderMaterialVerdict::Wait, RenderMaterialReason::NoContext);
         finish();
@@ -941,6 +957,16 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
         material.formatArtifacts, context_.format.FormatId(), context_.quality);
 
     if (chosen == nullptr) {
+        // 영역은 형식과 상관없다. 다른 형식의 것에서 읽어 두면 볼륨·decal 머티리얼을 표면으로 잘못
+        // 보고 엔진 기본 머티리얼로 바꾸지 않는다(53.13d절).
+        material::MaterialShaderTraitsFixed traits;
+        usize consumed = 0;
+        if (!material.artifacts.IsEmpty() &&
+            material::ReadMaterialShaderTraitsFixed(material.artifacts[0].traits.View(), traits,
+                                                    consumed)) {
+            material.traits.domain = traits.domain;
+        }
+
         fail("the material has no artifact for the device shader format");
         return;
     }
@@ -1071,6 +1097,10 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
             SetVerdict(row, RenderMaterialVerdict::Wait, RenderMaterialReason::PendingTexture);
         } else {
             SetVerdict(row, RenderMaterialVerdict::Draw, RenderMaterialReason::None);
+            material.polyteShaders =
+                meshComplete &&
+                (context_.polyteShaders == nullptr ||
+                 context_.polyteShaders(context_.user, material.bundleId, material.traits));
         }
     }
 

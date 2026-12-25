@@ -266,6 +266,9 @@
     "EditorViewport.Toolbar.ViewportHeading": {
       "source": "Viewport"
     },
+    "EditorViewport.Toolbar.VisualizationHeading": {
+      "source": "Visualization"
+    },
     "EditorViewport.ViewMode.DetailLighting": {
       "source": "Detail Lighting"
     },
@@ -283,6 +286,192 @@
     },
     "EditorViewport.ViewMode.Wireframe": {
       "source": "Wireframe"
+    },
+    "EditorViewport.Visualization.DistanceField": {
+      "source": "Distance Field Visualization"
+    },
+    "EditorViewport.Visualization.DistanceFieldGlobal": {
+      "source": "Global Distance Field"
+    },
+    "EditorViewport.Visualization.DistanceFieldGlobalToolTip": {
+      "source": "Draws the distance field merged around the camera"
+    },
+    "EditorViewport.Visualization.DistanceFieldMesh": {
+      "source": "Mesh Distance Fields"
+    },
+    "EditorViewport.Visualization.DistanceFieldMeshToolTip": {
+      "source": "Draws the distance field of each mesh"
+    },
+    "EditorViewport.Visualization.DistanceFieldToolTip": {
+      "source": "Select a mode for distance field visualization"
+    },
+    "EditorViewport.Visualization.Polyte": {
+      "source": "Polyte Visualization"
+    },
+    "EditorViewport.Visualization.PolyteClusters": {
+      "source": "Clusters"
+    },
+    "EditorViewport.Visualization.PolyteClustersToolTip": {
+      "source": "Draws a color for each cluster"
+    },
+    "EditorViewport.Visualization.PolyteFallback": {
+      "source": "Fallback Reasons"
+    },
+    "EditorViewport.Visualization.PolyteFallbackToolTip": {
+      "source": "Colors the meshes Polyte did not draw by the reason"
+    },
+    "EditorViewport.Visualization.PolyteGroups": {
+      "source": "Groups"
+    },
+    "EditorViewport.Visualization.PolyteGroupsToolTip": {
+      "source": "Draws a color for each cluster group"
+    },
+    "EditorViewport.Visualization.PolyteInstances": {
+      "source": "Instances"
+    },
+    "EditorViewport.Visualization.PolyteInstancesToolTip": {
+      "source": "Draws a color for each instance"
+    },
+    "EditorViewport.Visualization.PolyteMask": {
+      "source": "Mask"
+    },
+    "EditorViewport.Visualization.PolyteMaskToolTip": {
+      "source": "Shows Polyte pixels in green"
+    },
+    "EditorViewport.Visualization.PolyteMaterialCount": {
+      "source": "Material Count"
+    },
+    "EditorViewport.Visualization.PolyteMaterialCountToolTip": {
+      "source": "Draws a color for the number of material ranges in each cluster"
+    },
+    "EditorViewport.Visualization.PolyteOverdraw": {
+      "source": "Overdraw"
+    },
+    "EditorViewport.Visualization.PolyteOverdrawToolTip": {
+      "source": "Shows how many triangles cover each pixel"
+    },
+    "EditorViewport.Visualization.PolyteOverview": {
+      "source": "Overview"
+    },
+    "EditorViewport.Visualization.PolyteOverviewToolTip": {
+      "source": "Draws every kind as a tile"
+    },
+    "EditorViewport.Visualization.PolytePages": {
+      "source": "Pages"
+    },
+    "EditorViewport.Visualization.PolytePagesToolTip": {
+      "source": "Draws a color for each streaming page"
+    },
+    "EditorViewport.Visualization.PolyteRasterBins": {
+      "source": "Raster Bins"
+    },
+    "EditorViewport.Visualization.PolyteRasterBinsToolTip": {
+      "source": "Draws a color for each material that moves or cuts the surface"
+    },
+    "EditorViewport.Visualization.PolyteRasterMode": {
+      "source": "Raster Mode"
+    },
+    "EditorViewport.Visualization.PolyteRasterModeToolTip": {
+      "source": "Shows clusters rasterized by compute in blue and by the hardware in orange"
+    },
+    "EditorViewport.Visualization.PolyteShadingBins": {
+      "source": "Shading Bins"
+    },
+    "EditorViewport.Visualization.PolyteShadingBinsToolTip": {
+      "source": "Draws a color for each material shading bin"
+    },
+    "EditorViewport.Visualization.PolyteToolTip": {
+      "source": "Select a mode for Polyte visualization"
+    },
+    "EditorViewport.Visualization.PolyteTriangles": {
+      "source": "Triangles"
+    },
+    "EditorViewport.Visualization.PolyteTrianglesToolTip": {
+      "source": "Draws a color for each triangle"
+    },
+    "EditorViewport.Visualization.Radia": {
+      "source": "Radia Visualization"
+    },
+    "EditorViewport.Visualization.RadiaAlbedo": {
+      "source": "Albedo"
+    },
+    "EditorViewport.Visualization.RadiaAlbedoToolTip": {
+      "source": "Draws the captured base color"
+    },
+    "EditorViewport.Visualization.RadiaCardPlacement": {
+      "source": "Card Placement"
+    },
+    "EditorViewport.Visualization.RadiaCardPlacementToolTip": {
+      "source": "Draws the boxes of the surface cache cards over the scene"
+    },
+    "EditorViewport.Visualization.RadiaCardWeights": {
+      "source": "Card Weights"
+    },
+    "EditorViewport.Visualization.RadiaCardWeightsToolTip": {
+      "source": "Draws a color for each blended card and its texel grid"
+    },
+    "EditorViewport.Visualization.RadiaDirectLighting": {
+      "source": "Direct Lighting"
+    },
+    "EditorViewport.Visualization.RadiaDirectLightingToolTip": {
+      "source": "Draws the direct light of the surface cache"
+    },
+    "EditorViewport.Visualization.RadiaDirectLightingUpdates": {
+      "source": "Direct Lighting Updates"
+    },
+    "EditorViewport.Visualization.RadiaDirectLightingUpdatesToolTip": {
+      "source": "Shows how long ago the direct light was updated, from white through red to blue"
+    },
+    "EditorViewport.Visualization.RadiaEmissive": {
+      "source": "Emissive"
+    },
+    "EditorViewport.Visualization.RadiaEmissiveToolTip": {
+      "source": "Draws the captured emissive color"
+    },
+    "EditorViewport.Visualization.RadiaGeometryNormals": {
+      "source": "Geometry Normals"
+    },
+    "EditorViewport.Visualization.RadiaGeometryNormalsToolTip": {
+      "source": "Draws the normals of the distance fields"
+    },
+    "EditorViewport.Visualization.RadiaIndirectLighting": {
+      "source": "Indirect Lighting"
+    },
+    "EditorViewport.Visualization.RadiaIndirectLightingToolTip": {
+      "source": "Draws the indirect light of the surface cache"
+    },
+    "EditorViewport.Visualization.RadiaIndirectLightingUpdates": {
+      "source": "Indirect Lighting Updates"
+    },
+    "EditorViewport.Visualization.RadiaIndirectLightingUpdatesToolTip": {
+      "source": "Shows how long ago the indirect light was updated, from white through red to blue"
+    },
+    "EditorViewport.Visualization.RadiaNormals": {
+      "source": "Normals"
+    },
+    "EditorViewport.Visualization.RadiaNormalsToolTip": {
+      "source": "Draws the captured normals"
+    },
+    "EditorViewport.Visualization.RadiaRadiosityFrames": {
+      "source": "Radiosity Frames"
+    },
+    "EditorViewport.Visualization.RadiaRadiosityFramesToolTip": {
+      "source": "Shows how many frames the indirect light has accumulated"
+    },
+    "EditorViewport.Visualization.RadiaScene": {
+      "source": "Radia Scene"
+    },
+    "EditorViewport.Visualization.RadiaSceneToolTip": {
+      "source": "Draws the lighting Radia reads for indirect light"
+    },
+    "EditorViewport.Visualization.RadiaSurfaceCache": {
+      "source": "Surface Cache"
+    },
+    "EditorViewport.Visualization.RadiaSurfaceCacheToolTip": {
+      "source": "Marks surfaces without a card in yellow and surfaces not captured yet in pink"
+    },
+    "EditorViewport.Visualization.RadiaToolTip": {
+      "source": "Select a mode for Radia visualization"
     }
   }
 }

@@ -29,6 +29,7 @@
 #include <Renderer/DebugPrintGpu.h>
 #include <Renderer/DecalRendering.h>
 #include <Renderer/DeferredLightingGpu.h>
+#include <Renderer/ReadbackRing.h>
 #include <Renderer/ScreenSpaceReflectionsGpu.h>
 #include <Renderer/LightProfileAtlasGpu.h>
 #include <Renderer/RectLightAtlasGpu.h>
@@ -37,6 +38,14 @@
 #include <Renderer/SubsurfaceBurleyGpu.h>
 #include <Renderer/SubsurfaceSeparableGpu.h>
 #include <Renderer/SubsurfaceTilesGpu.h>
+#include <Renderer/DistanceFieldGpu.h>
+#include <Renderer/DistanceFieldVisualizeGpu.h>
+#include <Renderer/GlobalDistanceFieldGpu.h>
+#include <Renderer/PolyteGpu.h>
+#include <Renderer/PolyteListGpu.h>
+#include <Renderer/PolyteListRows.h>
+#include <Renderer/PolyteStatistics.h>
+#include <Renderer/PolyteViewGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/EditorPickGpu.h>
 #include <Renderer/ExposureIlluminanceGpu.h>
@@ -46,6 +55,16 @@
 #include <Renderer/VolumetricFogGpu.h>
 #include <Renderer/LightShaftGpu.h>
 #include <Renderer/IndirectLighting.h>
+#include <Renderer/RadiaCardPlacementGpu.h>
+#include <Renderer/RadiaGatherHistory.h>
+#include <Renderer/RadiaLightingGpu.h>
+#include <Renderer/RadiaProbeGpu.h>
+#include <Renderer/RadiaReflectionGpu.h>
+#include <Renderer/RadiaTranslucencyGpu.h>
+#include <Renderer/RadiaWorldProbeGpu.h>
+#include <Renderer/RadiaSceneGpu.h>
+#include <Renderer/RadiaSurfaceGpu.h>
+#include <Renderer/RadiaVisualizeGpu.h>
 #include <Renderer/SceneColorCopyGpu.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyAtmosphereGpu.h>
@@ -78,6 +97,7 @@
 #include <Renderer/LensDistortionGpu.h>
 #include <Renderer/LightGridFeedback.h>
 #include <Renderer/LightGridGpu.h>
+#include <Renderer/MotionVectorOffsetGpu.h>
 #include <Renderer/MsaaResolveGpu.h>
 #include <Renderer/PostChainGpu.h>
 #include <Renderer/PostDepthOfFieldGpu.h>
@@ -135,6 +155,10 @@ struct RenderMeshSection;
 class GraphPassAccesses;
 class RenderTerrainTable;
 struct MorphFrameData;
+namespace polyte_bins {
+struct Draw;
+struct TilePassInputs;
+} // namespace polyte_bins
 struct RenderMesh;
 class RenderScene;
 struct MeshPassParameters;
@@ -155,9 +179,14 @@ inline constexpr uint8 RendererStencilReceiveDecal = 1u << 7;
 // 같은 값).
 inline constexpr uint8 RendererStencilResponsiveAA = 1u << 3;
 
-// velocity 형식이다(22.9절 테이블). clear 값은 (RendererVelocityNotWrittenMarker, 0)이다.
-inline constexpr graphics::PixelFormat RendererSceneVelocityFormat =
-    graphics::PixelFormat::RG16Float;
+// velocity 형식이다(22.9절 테이블·54.1절 5). clear 값은 (RendererVelocityNotWrittenMarker, 0, 0,
+// 0)이다. RGBA16Float의 z는 깊이 비, w는 화소 표시다. OpenGL ES는 RG16Float다(그것을 읽는 temporal
+// super resolution이 없다). 이종 볼륨이 image로 쓰므로 장치 능력이 아니라 backend로 정한다.
+constexpr graphics::PixelFormat RendererSceneVelocityFormatOf(graphics::Backend backend) noexcept {
+    return backend == graphics::Backend::OpenGL ? graphics::PixelFormat::RG16Float
+                                                : graphics::PixelFormat::RGBA16Float;
+}
+
 // velocity 인코딩 값이다(C++ 소비자용 — 셰이더 공용 Shared/VelocityLayout.h와 같은 값임을
 // RendererGpu.cpp가 static_assert로 묶는다, 22.9절 RA8). 쓰지 않은 표본은 x = 마커(half 최댓값),
 // y = 0이고(소비자는 x ≥ 마커면 카메라 이동분만 쓴다), 쓴 표본은 (이전 − 현재) viewport UV를
@@ -250,6 +279,10 @@ inline constexpr graphics::ClearColor RendererDBufferBClear{
 inline constexpr graphics::ClearColor RendererDBufferCClear{0.0f, 0.0f, 0.0f, 1.0f};
 // 그림자 atlas 형식이다(26.4절 — 보통 Z 선형 깊이, clear 1, LessEqual).
 inline constexpr graphics::PixelFormat RendererShadowAtlasFormat = graphics::PixelFormat::D16Unorm;
+// 편집 hit proxy(GPU Scene 행 + 1)와 선택 코드의 대상 형식이다(49.4·49.5절).
+inline constexpr graphics::PixelFormat RendererHitProxyFormat = graphics::PixelFormat::RGBA8Unorm;
+inline constexpr graphics::PixelFormat RendererEditorSelectionFormat =
+    graphics::PixelFormat::R8Unorm;
 
 // 그림자 atlas 표본 샘플러다(26.7절 — UE TStaticSamplerState<SF_Point, AM_Clamp>): Gather는 필터를
 // 무시하고, GLES 깊이 형식은 비교 없이 선형 필터면 불완전 텍스처다.
@@ -382,6 +415,9 @@ struct RendererSceneOutput {
     GraphBuffer translucencyVolumeVisibleVoxels{};
     // 셰이더 print 버퍼(52.12절 TLV7b1 — 요청이 있는 view만, 아니면 IsNull — 시험·진단)다.
     DebugPrintBuffers debugPrint{};
+    // 추적한 Radia 반사 층(37.5o절 3 — 그 pass를 돌린 view만, 장면 extent RGBA16Float. rgb는 노출을
+    // 곱한 빛 × 옅어짐, a는 옅어짐 — 시험·진단)이다.
+    GraphTexture radiaReflections{};
     // screen-space 반사(34.2절 RS10b — Deferred view에서 SSR을 그렸을 때만, 장면 extent
     // RGBA16Float)와 그 추적 색(이전 TAA history 또는 현재 장면 색 — 시험·진단)이다.
     GraphTexture screenSpaceReflections{};
@@ -402,7 +438,7 @@ struct RendererSceneOutput {
     // 장면 그림자 atlas(26.6절 RS3b — 장면의 view들이 같은 텍스처, 그림자가 없으면 비어 있다)다.
     GraphTexture shadowAtlas{};
     // GPU 인스턴스 culling 결과(27.8절 — 시험·진단이 export해 읽는다): 후보 마커(R32Uint, 그 view
-    // RenderViewResult::visibleRows 다음 terrainCullRows 순 — 비트 0 1차 보임, 비트 1 2차 보임),
+    // RenderViewResult::MeshRows 다음 terrainCullRows 순 — 비트 0 1차 보임, 비트 1 2차 보임),
     // depth prepass P1·P2와 base pass의 간접 인자(DrawIndexedIndirectArguments 배열 — 그리기가
     // 없으면 null, 지형 그리기의 자리는 TerrainDrawRecord::indirectArg), occlusion을 했는가, 1차
     // 깊이의 현재 HZB furthest(V3 — occlusion일 때만)다.
@@ -438,6 +474,11 @@ struct RendererSceneOutput {
     // custom depth·stencil(51.9.5절 PP6b — 시험·진단이 export해 읽는다, 장면 깊이 형식·장면 크기·
     // 1표본)이다. 켠 물체를 그린 view만 있고 나머지는 비어 있다.
     GraphTexture customDepth{};
+    // 편집 집기의 값과 선택 코드(49.4·49.5절 — 시험·진단이 export해 읽는다, RendererHitProxyFormat·
+    // RendererEditorSelectionFormat, 출력 크기)다. 집기 요청이 있거나 선택한 물체가 보이는 편집
+    // view만 있다.
+    GraphTexture editorHitProxy{};
+    GraphTexture editorSelection{};
     // 굴절 누적(28.5절 — 시험·진단이 export해 읽는다)이다. 굴절 머티리얼을 그린 view만 있다.
     GraphTexture distortion{};
     // 외부 업스케일러의 반투명 앞 장면 색(50.6절 UP2d — 시험·진단이 export해 읽는다,
@@ -533,6 +574,9 @@ struct RendererGpuDesc {
     // Intensity(기본 −1 — 무시, 0이면 끔, 그 밖은 후처리 세기에 곱한다)다.
     bool forwardScreenSpaceReflections = false;
     float forwardScreenSpaceReflectionIntensity = -1.0f;
+    // 쿠킹이 메시 거리장을 만들었는가다(매니페스트 — MeshDistanceFieldsCooked). 거짓이면 Radia를
+    // 고를 수 없다(IndirectLightingLowering::NoMeshDistanceFields).
+    bool meshDistanceFieldsCooked = false;
     // screen-space 반사 품질 상한이다(34.2절 RS10b — UE r.SSR.Quality 기본 3, 0이면 끔). view
     // 후처리 품질과 함께 등급을 정한다(SelectScreenSpaceReflectionQuality).
     uint32 screenSpaceReflectionQuality = DefaultScreenSpaceReflectionQuality;
@@ -762,6 +806,9 @@ public:
 
     Result<void> InstallMaterialContext(RenderHandleTable& handles,
                                         const RendererGpuMaterialHooks& hooks = {}) noexcept;
+
+    // Project 집합에 Deferred 경로의 셰이더가 있는가다(집합이 없으면 참 — 아직 모른다).
+    bool HasDeferredShaders() const noexcept;
 
     // depth prepass를 그리는가(desc)다.
     bool DepthPrepass() const noexcept {
@@ -1060,6 +1107,36 @@ public:
     // GraphTexture는 렌더러가 이미 export했다 — 다시 export하지 않는다).
     RenderHandle LatestGtaoHistory(RenderSceneId scene, ViewId view) const noexcept;
 
+    // 마지막 AddScenePasses가 구한 view의 Radia 확산 간접광(RGBA16Float, view 사각형의 폭 × 높이
+    // 2배 — RadiaProbeTargets::gather)이다. 구하지 않은 view는 null이다. 시험·진단 readback용이고
+    // handle은 렌더러의 것이다.
+    RenderHandle LatestRadiaGather(RenderSceneId scene, ViewId view) const noexcept;
+
+    // 같은 view의 추적한 반사(RadiaReflectionTargets::accumulated·frames)다. 추적하지 않은 view는
+    // 모두 null이다. 시험·진단 readback용이고 handle은 렌더러의 것이다.
+    struct RadiaReflectionHistoryInfo {
+        RenderHandle accumulated;
+        RenderHandle frames;
+    };
+
+    RadiaReflectionHistoryInfo LatestRadiaReflection(RenderSceneId scene,
+                                                     ViewId view) const noexcept;
+
+    // 같은 view의 누적한 간접광 볼륨(RadiaTranslucencyTargets::accumulated)과 그 배치다. 만들지
+    // 않은 view는 null이다. 용도와 수명은 위와 같다.
+    struct RadiaTranslucencyHistoryInfo {
+        RenderHandle volume;
+        RadiaTranslucencyLayout layout;
+    };
+
+    RadiaTranslucencyHistoryInfo LatestRadiaTranslucency(RenderSceneId scene,
+                                                         ViewId view) const noexcept;
+
+    // 간접광 볼륨이 읽는, view마다의 world probe다(37.5p절 — 시험·진단의 되읽기).
+    const RadiaWorldProbeGpu& RadiaTranslucencyProbes() const noexcept {
+        return radiaTranslucencyProbes_;
+    }
+
     // 마지막 AddScenePasses의 view VoxelConeTracing 상태다(36.5절 VC2b — 시험·진단 readback).
     // atlas(RGBA8 3D, r = opacity)·페이지 테이블(R32Uint 3D) export handle, clipmap, 이번 프레임에
     // voxel화한 페이지와 voxel화 section 수(페이지 × section)다. 요청이 없던 view는 모두 비어 있다.
@@ -1095,9 +1172,67 @@ public:
 
     VoxelConeTracingInfo LatestVoxelConeTracing(RenderSceneId scene, ViewId view) const noexcept;
 
-    // 이 렌더러가 장치에서 쓸 수 있는 동적 GI 방식 능력이다(36.4a절 — VoxelConeTracing 구현 참,
-    // 장치는 VoxelConeTracingDeviceSupported). 호스트가 Renderer::SetIndirectLightingCaps로 넣는다.
+    // 이 렌더러가 장치에서 쓸 수 있는 동적 GI·반사 방식 능력이다(36.4a절·37.5m절 6). 호스트가
+    // Renderer::SetIndirectLightingCaps로 넣는다.
     IndirectLightingCaps IndirectLightingCapsFor(const graphics::Device& device) const noexcept;
+
+    // 이 장치에서 쓸 수 있는 장면 거리장 능력이다(37.5b절 RDD16). 호스트가
+    // Renderer::SetDistanceFieldCaps로 넣는다.
+    DistanceFieldCaps DistanceFieldCapsFor(const graphics::Device& device) const noexcept {
+        DistanceFieldCaps caps = DistanceFieldCapsOf(device);
+        caps.radia = caps.global && RadiaLightingSupported(device);
+        return caps;
+    }
+
+    // Polyte의 지금 상태다. 화면의 값은 몇 프레임 늦다(Docs/Design/Polyte 6.5.3절).
+    PolyteStatistics PolyteStatisticsNow() const noexcept;
+
+    // Polyte의 GPU 자원이다(binding 조회).
+    const PolyteGpu& Polyte() const noexcept {
+        return polyte_;
+    }
+
+    // 장면 거리장의 GPU 자원이다(37.5b절 3.4 — binding 조회, 시험·진단의 표본 대조).
+    DistanceFieldGpu& DistanceFields() noexcept {
+        return distanceFields_;
+    }
+
+    const DistanceFieldGpu& DistanceFields() const noexcept {
+        return distanceFields_;
+    }
+
+    // view마다의 전역 거리장이다(37.5c절 3.4 — binding 조회, 시험·진단의 표본 대조와 되읽기).
+    GlobalDistanceFieldGpu& GlobalDistanceFields() noexcept {
+        return globalDistanceFields_;
+    }
+
+    const GlobalDistanceFieldGpu& GlobalDistanceFields() const noexcept {
+        return globalDistanceFields_;
+    }
+
+    // 장면마다의 Radia 표다(37.5f절 4.1 — binding 조회, 시험·진단의 표 대조).
+    RadiaSceneGpu& RadiaScenes() noexcept {
+        return radiaScenes_;
+    }
+
+    const RadiaSceneGpu& RadiaScenes() const noexcept {
+        return radiaScenes_;
+    }
+
+    // 장면마다의 Radia surface cache atlas다(37.5g절 4.2 — 시험·진단의 되읽기).
+    const RadiaSurfaceGpu& RadiaSurfaces() const noexcept {
+        return radiaSurfaces_;
+    }
+
+    // 장면마다의 surface cache 조명 atlas다(37.5h절 3 — 시험·진단의 되읽기).
+    const RadiaLightingGpu& RadiaLighting() const noexcept {
+        return radiaLighting_;
+    }
+
+    // Radia view마다의 world probe다(37.5n절 3 — 시험·진단의 되읽기).
+    const RadiaWorldProbeGpu& RadiaWorldProbes() const noexcept {
+        return radiaWorldProbes_;
+    }
 
     // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절
     // RS10b)와 그 크기·preExposure다. TAA가 없던 view는 handle이 null이다. 시험·진단
@@ -1228,6 +1363,17 @@ private:
         bool temporalAA = true;
         // 이 history를 만든 방식이다(50.5절 UP1 5 — 다음 프레임은 같은 방식일 때만 잇는다).
         TemporalUpscalerMethod method = TemporalUpscalerMethod::Builtin;
+        // 업스케일러가 왜곡한 색이면(54.8절 TS5c) 그 왜곡이다. SSR은 StraightenHistory로 되돌려
+        // 읽는다.
+        LensDistortionPlan distortion;
+    };
+
+    // SSR이 추적하는 이전 색과 그 텍스처 크기, view 사각형이다.
+    struct TracedHistory {
+        GraphTexture color;
+        IntVec2 extent;
+        IntVec2 rectMin;
+        IntVec2 rectSize;
     };
 
     // view 하나의 export한 GTAO 시간 필터 출력이다(30.4절 RS7c3b — TAA history와 같은 수명, 크기가
@@ -1371,6 +1517,8 @@ private:
         RenderHandle depth;
         ShadowViewSetup projection;
         Array<ShadowStaticCaster> casters;
+        // Polyte로 그린 몫이 있으면 그때의 PolyteListGpu::Revision이다(없으면 0).
+        uint64 polyteRevision = 0;
         double lastUsedSeconds = 0.0;
         // 텍스처 byte 수(예산 계산)다.
         uint64 bytes = 0;
@@ -1392,7 +1540,8 @@ private:
               customDepthViewConstants(allocator), shadowConstants(allocator),
               shadowViewConstants(allocator), translucentShadowConstants(allocator),
               shadowCache(allocator), voxelMaterialConstants(allocator),
-              postMaterialConstants(allocator), postMaterialOverrides(allocator),
+              radiaViewConstants(allocator), postMaterialConstants(allocator),
+              postMaterialOverrides(allocator), particleMaterialConstants(allocator),
               fogConstants(allocator), skyAtmosphereConstants(allocator),
               forwardSsrConstants(allocator), captureSkyLightConstants(allocator),
               volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
@@ -1409,7 +1558,7 @@ private:
               exposureReadbacks(allocator), latestTemporal(allocator), previousTemporal(allocator),
               latestSsrInput(allocator), previousSsrInput(allocator),
               temporalUpscalerViews(allocator), latestGtaoHistory(allocator),
-              previousGtaoHistory(allocator), latestSsrHistory(allocator),
+              previousGtaoHistory(allocator), radiaGather(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestDepthOfFieldHistory(allocator),
               previousDepthOfFieldHistory(allocator), latestReprojectionColor(allocator),
               previousReprojectionColor(allocator), bloomKernels(allocator),
@@ -1420,7 +1569,8 @@ private:
               latestVolumetricCloud(allocator), previousVolumetricCloud(allocator),
               toonProfileAtlasLayout(allocator), rectLightAtlasLayout(allocator),
               lightProfileAtlasLayout(allocator), voxelViews(allocator),
-              terrainHeightmapReports(allocator), terrainRecordFailures(allocator) {
+              terrainHeightmapReports(allocator), terrainRecordFailures(allocator),
+              radiaFeedbackBytes(allocator) {
         }
 
         RenderSceneId scene;
@@ -1429,6 +1579,8 @@ private:
         // 마지막 UploadScene의 Renderer 프레임 번호다(AddScenePasses 순서 검사).
         uint64 uploadedFrame = 0;
         UniquePtr<ConstantBlock> sceneConstants;
+        // Polyte 섹션 상태 표다(Docs/Design/Polyte 6.3절).
+        SceneTableBuffer polyteSections;
         // view 순번마다 View 상수 블록이다(장면마다 따로 — 같은 그래프에 장면이 여럿이어도 섞이지
         // 않는다).
         Array<UniquePtr<ConstantBlock>> viewConstants;
@@ -1446,11 +1598,16 @@ private:
         Array<UniquePtr<ShadowCacheEntry>> shadowCache;
         // 재질 voxel화 slice마다 VoxelMaterial 상수 블록이다(36.4b절 VC4a).
         Array<UniquePtr<ConstantBlock>> voxelMaterialConstants;
+        // 찍는 카드 페이지마다 View 상수 블록이다(37.5g절 4.1).
+        Array<UniquePtr<ConstantBlock>> radiaViewConstants;
         // 후처리 머티리얼 pass마다 PostMaterial 상수 블록이다(51.9.6절 PP6c).
         Array<UniquePtr<ConstantBlock>> postMaterialConstants;
         // 같은 번호의 pass가 머티리얼 상수 대신 쓰는 상수 버퍼다(51.9.7절 PP6d — view만의 값이
         // 없는 pass는 null). 다음에 그 번호를 쓸 때 놓는다.
         Array<graphics::ConstantBufferHandle> postMaterialOverrides;
+        // 입자 묶음이 덮어쓴 머티리얼 상수(ParticleMaterialOverrides::Sets 순 — 53.13절 FU13)다.
+        // 상수가 없는 벌은 null이고 다음 프레임에 놓는다.
+        Array<graphics::ConstantBufferHandle> particleMaterialConstants;
         // view 순번마다 Fog 상수 블록이다(28.2절 — 안개가 있는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> fogConstants;
         // view 순번마다 SkyAtmosphere 상수 블록이다(28.5절 — 대기가 있는 view만 채운다).
@@ -1498,6 +1655,13 @@ private:
         // 다음 AddScenePasses 시작에 요청한다. null이면 없음).
         LightGridFeedbackState lightGridFeedback;
         RenderHandle latestLightGridFeedback;
+        // surface cache 되먹임(37.5l절)의 readback 상태와, 마지막 AddScenePasses가 export한 판과 그
+        // byte 수(다음 AddScenePasses 시작에 요청한다), 이 그래프의 판이다.
+        SizedReadbackRing radiaFeedback;
+        RenderHandle latestRadiaFeedback;
+        usize latestRadiaFeedbackBytes = 0;
+        GraphTexture radiaFeedbackBoard;
+        uint64 radiaFeedbackFrame = NumericLimits<uint64>::Max();
         // 마지막 AddScenePasses가 export한 TAA history와 이어 쓸 직전 history다.
         Array<TemporalHistoryEntry> latestTemporal;
         Array<TemporalHistoryEntry> previousTemporal;
@@ -1510,6 +1674,8 @@ private:
         // 마지막 AddScenePasses가 export한 GTAO 이력과 이어 쓸 직전 이력이다(30.4절 RS7c3b).
         Array<GtaoHistoryEntry> latestGtaoHistory;
         Array<GtaoHistoryEntry> previousGtaoHistory;
+        // Radia view마다 지난 프레임의 화면 probe와 확산 간접광이다(37.5m절 6).
+        RadiaGatherHistoryList radiaGather;
         // 마지막 AddScenePasses가 export한 SSR 시간 필터 출력과 이어 쓸 직전 출력이다(34.2절
         // RS10c).
         Array<ScreenSpaceReflectionHistoryEntry> latestSsrHistory;
@@ -1609,6 +1775,8 @@ private:
         // 번호(AddScenePasses마다 1 는다)다.
         Array<TerrainRecordFailure> terrainRecordFailures;
         uint64 terrainRecordFrame = 0;
+        // surface cache 되먹임의 판을 읽을 때 쓴다(프레임 사이에 다시 쓴다).
+        Array<uint8> radiaFeedbackBytes;
     };
 
     // 한 장면 프레임의 sky light 셰이딩 자원이다(30.2절 RS7a2 — 그래프 자원).
@@ -1914,6 +2082,16 @@ private:
     // view를 왜곡하면 LUT pass를 넣는다. 할 수 없는 설정과 셰이더가 없는 집합은 한 번 알린다.
     Result<ViewLensDistortion> PrepareLensDistortion(RenderGraph& graph, PipelineCache& cache,
                                                      const RenderViewResult& view) noexcept;
+    // imported(entry의 텍스처)가 왜곡한 색이면 곧은 화면으로 되돌린 새 텍스처를 준다. 왜곡 셰이더가
+    // 없으면(셰이더를 다시 연 뒤) color가 null이다 — 그 이력을 쓰지 않는다.
+    Result<TracedHistory> StraightenHistory(RenderGraph& graph, PipelineCache& cache,
+                                            const TemporalHistoryEntry& entry,
+                                            GraphTexture imported) noexcept;
+    // 이전 TAA history를 추적할 곧은 색으로 준다. imported가 비었으면 import해 채운다(한 그래프가
+    // 같은 handle을 한 번만 import한다).
+    Result<TracedHistory> TraceTemporalHistory(RenderGraph& graph, PipelineCache& cache,
+                                               const TemporalHistoryEntry& entry,
+                                               GraphTexture& imported) noexcept;
     // 움직임 가시화(51.6.8절 PP3d·PP3e)를 하는 view면 post에 입력을 잇고 직전 재투영 색을
     // import한다. motionBlur와 inputs는 사슬을 넣을 때까지 살아 있어야 한다. capture view는 하지
     // 않는다.
@@ -2005,6 +2183,8 @@ private:
         uint32 pixelRenderTargetMask = 0;
         SharedConstantSlotMap slotMap;
         UniquePtr<ShaderResourceMap> resourceMap;
+        // Polyte 정점 입력 pass의 자원(OpenMaterialPass의 polyteLayout) 지도다(다른 pass는 null).
+        UniquePtr<ShaderResourceMap> polyteMap;
         uint32 constantSlots[2] = {};
         uint32 sharedWrapSlots[2] = {};
         uint32 sharedClampSlots[2] = {};
@@ -2047,12 +2227,14 @@ private:
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), layeredGBuffer(allocator), depth(allocator),
               velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
-              editorSelection(allocator), voxel(allocator), translucent(allocator),
+              editorSelection(allocator), polyteCustomDepth(allocator), voxel(allocator),
+              radia(allocator), frontLayer(allocator), translucent(allocator),
               translucentVolume(allocator), translucencyVolumeMark(allocator),
               translucentShadowDepth(allocator), distortion(allocator), water(allocator),
               waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
               decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
-              postMaterial(allocator), volumetricFogVoxelize(allocator), volumetricCloud(allocator),
+              postMaterial(allocator), volumetricFogVoxelize(allocator),
+              volumetricFogVoxelizeSprite(allocator), volumetricCloud(allocator),
               volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
               volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
@@ -2061,7 +2243,7 @@ private:
               heterogeneousVolumeShadow(allocator), heterogeneousVolumeAvsmShadow(allocator),
               heterogeneousVolumeGridRasterize(allocator), heterogeneousVolumeBakeR16(allocator),
               heterogeneousVolumeBakeR11G11B10(allocator), heterogeneousVolumeBakeRgba16(allocator),
-              textures(allocator), sparseVolumeSlots(allocator) {
+              textures(allocator), textureParameters(allocator), sparseVolumeSlots(allocator) {
         }
 
         RenderMaterialId id;
@@ -2103,9 +2285,22 @@ private:
         MaterialPassShaders hitProxy;
         MaterialPassShaders editorSelection;
         bool hasHitProxy = false;
+        // Polyte의 custom depth다(Docs/Design/Polyte 5.8.3절). MaterialGpu::polyte에만 있다(그
+        // depth 자리는 머티리얼 래스터다).
+        MaterialPassShaders polyteCustomDepth;
         // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크, 묶음 필수 pass 아님)다.
         MaterialPassShaders voxel;
         bool hasVoxel = false;
+        // Radia 카드 캡처(37.5g절 — 불투명·마스크, 묶음 필수 pass 아님)와, 셰이더가 없음을
+        // 알렸는가다.
+        MaterialPassShaders radia;
+        bool hasRadia = false;
+        bool radiaMissingReported = false;
+        // Radia 앞층(37.5r절 — 앞층 반사를 켠 반투명, 묶음 필수 pass 아님)과, 셰이더가 없음을
+        // 알렸는가다.
+        MaterialPassShaders frontLayer;
+        bool hasFrontLayer = false;
+        bool frontLayerMissingReported = false;
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
         bool hasTranslucent = false;
@@ -2157,6 +2352,11 @@ private:
         MaterialPassShaders volumetricFogVoxelize;
         bool hasVolumetricFogVoxelize = false;
         bool volumetricFogVoxelizeFailureReported = false;
+        // 입자 sprite의 voxel화(53.13d절 FU13d — 사용 대상에 PlumeSprite가 있는 Volume만)와 없다고
+        // 알렸는가다.
+        MaterialPassShaders volumetricFogVoxelizeSprite;
+        bool hasVolumetricFogVoxelizeSprite = false;
+        bool volumetricFogVoxelizeSpriteFailureReported = false;
         // 볼륨 구름 추적 PS(44.5b절 VC2 — Volume 영역만)와 없다고 알렸는가(구조가 바뀔 때마다 한
         // 번)다.
         MaterialPassShaders volumetricCloud;
@@ -2217,6 +2417,8 @@ private:
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef). SVT
         // slot은 null이고 sparseVolumeSlots에 있다(48.10절 4).
         Array<RenderHandle> textures;
+        // 텍스처 slot k의 매개변수 번호다(없으면 NoMaterialReference).
+        Array<uint32> textureParameters;
         Array<MaterialSparseVolumeSlot> sparseVolumeSlots;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(값이나 구조가 바뀔 때마다 한 번).
         bool recordFailureReported = false;
@@ -2247,7 +2449,30 @@ private:
         // 없으면 terrainMissingReported로 Error를 한 번 낸다.
         UniquePtr<MaterialGpu> terrain;
         bool terrainMissingReported = false;
+        // 입자 모양(RenderParticleShape)마다 정점 입력의 메시 pass와 대체 알림이다(53.13절 FU13 —
+        // skinned와 같은 규칙).
+        UniquePtr<MaterialGpu> particles[ParticleShapeCount];
+        bool particleFallbackReported[ParticleShapeCount] = {};
+        // Polyte 정점 입력의 GBuffer pass와 velocity pass, depth 자리의 머티리얼 래스터,
+        // 깊이만 그리는 pass들이다(Docs/Design/Polyte 6.2.3절, 6.1.2절, 5.7절, 5.8절).
+        // RenderMaterial::polyteShaders가 거짓이면 null이다.
+        UniquePtr<MaterialGpu> polyte;
     };
+
+    // Polyte 정점 입력의 pass(MaterialGpu::polyte)를 target에 연다. 실패 원인 또는 nullptr이다.
+    const char* PreparePolytePasses(graphics::Device& device, const RenderMaterial& found,
+                                    uint32 textureCount, uint32 renderPaths,
+                                    MaterialGpu& target) noexcept;
+
+    // 그리기 하나의 머티리얼 상수·텍스처 묶기를 그래프 arena에 만들고 텍스처 접근을 선언한다(SVT는
+    // 프레임 0). declared는 accesses에 이미 선언한 머티리얼 텍스처다. 오류: 할당·import 실패.
+    Result<const MaterialDraw*> RecordMaterialDraw(graphics::Device& device,
+                                                   const RenderHandleTable& handles,
+                                                   RenderGraph& graph, const MaterialGpu& material,
+                                                   const MaterialPassShaders& shaders,
+                                                   GraphPassAccesses& accesses,
+                                                   Array<ImportedTexture>& importedTextures,
+                                                   Array<GraphTexture>& declared) noexcept;
 
     // 머티리얼 SVT slot의 묶기를 더한다(48.10절 4). slot마다 FindSparseVolumeTextureBinding(id,
     // frame)의 page table·tile A·B를 textures에(단계마다 자리가 있는 것만), packed 두 값의 그래프
@@ -2286,6 +2511,11 @@ private:
     SceneBuffers* FindScene(RenderSceneId scene) noexcept;
     Result<SceneBuffers*> CreateScene(graphics::Device& device, RenderHandleTable& handles,
                                       RenderSceneId scene, uint32 capacity) noexcept;
+    static void RetireConstantBuffers(graphics::Device& device,
+                                      Array<graphics::ConstantBufferHandle>& buffers) noexcept;
+    // 입자 묶음이 덮어쓴 머티리얼 상수(53.13절 FU13)를 이번 프레임 버퍼에 담는다.
+    Result<void> CreateParticleMaterialConstants(graphics::Device& device,
+                                                 SceneBuffers& scene) noexcept;
     void ReleaseScene(graphics::Device& device, SceneBuffers& scene,
                       Array<RenderHandle>& retired) noexcept;
     Result<void> OpenPass(ShaderSet& shaders, const SharedConstantSlotTable& slots,
@@ -2339,9 +2569,10 @@ private:
                                                  graphics::CullMode cull, uint32 stride,
                                                  uint32 sampleCount,
                                                  const CustomDepthStencil& customStencil) noexcept;
-    Result<void> OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
-                                  uint32 pixelEntry, uint32 textureCount,
-                                  MaterialPassShaders& out) noexcept;
+    Result<void>
+    OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
+                     uint32 pixelEntry, uint32 textureCount, MaterialPassShaders& out,
+                     const shader::ShaderParameterLayout* polyteLayout = nullptr) noexcept;
     // 머티리얼 compute pass를 연다(44.5g절 VC8a — UE SetupComputeBindings): layout 하나로 공유
     // 상수 지도·자원 지도·머티리얼 자리를 만든다. names는 파이프라인 이름 테이블이다(쓰기 텍스처는
     // 구조체 멤버가 아니라 이 테이블로 자리를 정한다).
@@ -2355,17 +2586,26 @@ private:
     const char* FillMaterialValues(graphics::Device& device, const RenderMaterial& material,
                                    MaterialGpu& entry,
                                    graphics::ConstantBufferHandle& replaced) noexcept;
+    // 그리기 하나가 머티리얼 대신 쓰는 값이다. 빈 값은 머티리얼 것을 쓴다.
+    struct MaterialDrawOverrides {
+        Span<const RenderMaterialTextureOverride> textures;
+        // null이면 머티리얼의 상수 버퍼다.
+        graphics::ConstantBufferHandle constants;
+    };
+
     // 머티리얼 그리기의 묶기 값을 그래프 arena에 만든다(24.5절): material의 텍스처를 import해
     // 처음 보는 것만 pass 접근에 SRV로 선언하고(declared에 더한다) shaders의 단계별 자리에 둔다.
     // 상수·공유 샘플러 자리도 shaders 값이다. 실패하면 failedStep에 단계 이름("texture import"·
     // "sparse volume texture bindings"·"frame arena")을 둔다. SVT 묶기는 프레임 0이다(48.10절 4).
-    // 오류: import 실패는 그 오류, 할당 실패 OutOfMemory.
+    // overrides는 입자 묶음이 덮어쓴 값이다(53.13절). 오류: import 실패는 그 오류, 할당 실패
+    // OutOfMemory.
     Result<MaterialDraw*>
     BuildMaterialDraw(graphics::Device& device, const RenderHandleTable& handles,
                       RenderGraph& graph, Array<ImportedTexture>& importedTextures,
                       Array<GraphTexture>& declared, GraphPassAccesses& accesses,
                       const MaterialGpu& material, const MaterialPassShaders& shaders,
-                      const char*& failedStep) noexcept;
+                      const char*& failedStep,
+                      const MaterialDrawOverrides& overrides = {}) noexcept;
 
     // 지형 그리기 기록(45.2.10절 TNR1b3b2 — RendererTerrainGpu.cpp)이다.
     //
@@ -2551,6 +2791,11 @@ private:
         // 장면 렌더의 voxel 격자다(47.5f절 HV7b2 — 디버그 보기가 읽고, 아직 만들지 않았으면
         // 만든다). 디버그 보기가 켜졌으면 null이 아니어야 한다.
         HeterogeneousVolumeVoxelGridResources* voxelGrid = nullptr;
+        // Radia의 간접광 볼륨(47.5h절 HV4)과 그 배치다. 볼륨이 없는 view는 indirectPresent가
+        // 거짓이고, 그때도 texture와 배치는 묶을 수 있는 빈 자원이다.
+        GraphTexture indirectVolume;
+        GraphBufferView indirectGrid;
+        bool indirectPresent = false;
     };
     // view의 이종 볼륨을 휘도 타깃((render 크기 + view min) ÷ 축소 배율, RGBA16Float, (0, 0, 0,
     // 1)에서 시작)에 가까운 것부터 그리고 업샘플·필터한 결과를 돌려준다(47.5b절·47.5d절 HV5 —
@@ -2692,13 +2937,15 @@ private:
     // view의 반투명 조명 볼륨 history 칸이다(없으면 0으로 더한다 — UE view state, 실패면 null).
     TranslucencyLightingVolumeHistory* TranslucencyLightingVolumeHistoryOf(SceneBuffers& scene,
                                                                            ViewId view) noexcept;
-    // view의 볼륨 머티리얼 묶음을 atlas 둘에 그린다(40.5i절 VF5 — bindings는 View·Scene·Fog).
-    // 그린 묶음이 없으면 null atlas다.
+    // view의 볼륨 머티리얼 묶음을 atlas 둘에 그린다(40.5i절 VF5·53.13d절 FU13d — bindings는
+    // View·Scene·Fog). 그린 묶음이 없으면 null atlas다.
     Result<VolumetricFogVoxelTargets> AddVolumetricFogVoxelizePasses(
-        graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+        graphics::Device& device, RenderHandleTable& handles, RenderGraph& graph,
         PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        Array<ImportedBuffer>& importedBuffers, const SceneBuffers& buffers,
+        const RenderScene& scene, const GpuScene& gpuScene,
         const MeshPassParameters* sceneParameters, const SharedConstantBindings& bindings,
-        Span<const InstanceBatch> batches, IntVec3 grid) noexcept;
+        const RenderViewResult& view) noexcept;
     // 렌더러 광원 함수 slot마다 광원 profile atlas slice의 왼쪽 위 slot을 그린다(32.14.7절 RS9e4 —
     // view 0 상수, 장면 메시 pass 파라미터). PS가 없거나 기록하지 못한 slot은 1(광원 함수
     // 없음)이다. renderTarget이 거짓(CPU로 올린 배열)이면 그리지 않는다.
@@ -2741,6 +2988,205 @@ private:
     // GBuffer 거부 규칙이 없다.
     uint32 ViewShadingModelMask(graphics::Device& device, Span<const InstanceBatch> batches,
                                 Span<const TerrainDrawItem> terrain, bool layered) noexcept;
+    // bin 하나의 그리기를 out에 적는다. state는 pass의 상태이고 셰이더와 그리기 상수는 이 함수가
+    // 채운다. 거짓이면 그리지 않는다(이유는 머티리얼마다 한 번 로그에).
+    bool RecordPolyteBinDraw(const SceneGpuFrame& frame, const PolyteShadingBin& bin,
+                             MaterialGpu& material, const MaterialPassShaders& shaders,
+                             const graphics::PipelineDesc& state, GraphPassAccesses& accesses,
+                             Array<ImportedTexture>& importedTextures,
+                             Array<GraphTexture>& declared, polyte_bins::Draw& out) noexcept;
+    // 머티리얼이 깊이를 정하는 섹션을 visibility buffer에 그리는 pass의 입력이다(Docs/Design/Polyte
+    // 5.7절). view 하나의 Main과 Post가 같은 값을 쓴다.
+    struct PolyteMaterialRasterInputs {
+        const PolyteViewInputs* view = nullptr;
+        // 이 view의 bin이다. 머티리얼 래스터가 필요 없는 bin은 건너뛴다.
+        Span<const PolyteShadingBin> bins;
+        const SharedConstantBindings* bindings = nullptr;
+        const MeshPassParameters* parameters = nullptr;
+        graphics::Viewport viewport;
+        graphics::ScissorRect scissor;
+    };
+
+    // view의 bin 가운데 머티리얼 래스터가 필요한 것이 있는가다. 머티리얼을 준비한다.
+    bool NeedsPolyteMaterialRaster(graphics::Device& device,
+                                   Span<const PolyteShadingBin> bins) noexcept;
+    // 고정 기능 래스터 바로 뒤에 부른다(PolyteMaterialRasterHook). accesses에는 부르는 쪽이
+    // parameters가 읽는 자원을 미리 선언한다. 오류: 할당·그래프 기록 실패.
+    Result<void> AddPolyteMaterialRaster(const SceneGpuFrame& frame,
+                                         const PolyteMaterialRasterInputs& inputs,
+                                         const PolyteViewOutput& drawn,
+                                         const PolyteMaterialClusterOutput& clusters,
+                                         GraphPassAccesses& accesses,
+                                         Array<ImportedTexture>& importedTextures) noexcept;
+    // 고른 cluster를 대상에 바로 그리는 pass다(Docs/Design/Polyte 5.8절). 보통 메시의 같은 pass와
+    // 깊이 상태, 색 형식이 같다.
+    enum class PolyteListPass : uint8 {
+        Shadow,
+        CustomDepth,
+        HitProxy,
+        EditorSelection,
+        RadiaCard
+    };
+    static constexpr usize PolyteListPassCount = 5;
+    static constexpr uint32 NoPolyteListView = ~0u;
+
+    // culling 한 번으로 고른 view들의 목록과, 셰이딩 bin의 칸이다.
+    struct PolyteListPlan {
+        explicit PolyteListPlan(Allocator& allocator) noexcept : binColumns(allocator) {
+        }
+
+        bool IsEmpty() const noexcept {
+            return lists.IsEmpty();
+        }
+
+        // 물체가 없거나 실패하면 비었다.
+        PolyteListOutput lists;
+        // 셰이딩 bin 번호마다의 칸(0은 고정 기능)과 view 하나의 칸 수다.
+        Array<uint32> binColumns;
+        uint32 columns = 1;
+    };
+
+    // 그림자 묶음 하나의 목록이다(5.8.2절).
+    struct PolyteShadowPlan {
+        explicit PolyteShadowPlan(Allocator& allocator) noexcept
+            : clusters(allocator), atlasViews(allocator), cacheViews(allocator) {
+        }
+
+        PolyteListPlan clusters;
+        // 묶음 안의 그림자 view마다, atlas와 캐시 텍스처에 그릴 목록의 view 번호다(없으면
+        // NoPolyteListView).
+        Array<uint32> atlasViews;
+        Array<uint32> cacheViews;
+    };
+
+    // 목록의 view 하나를 그릴 자리다.
+    struct PolyteListTile {
+        uint32 listView = 0;
+        // 그 view의 후보가 쓰는 bin이다.
+        Span<const PolyteShadingBin> bins;
+        // 그래프 arena의 것이다.
+        const SharedConstantBindings* bindings = nullptr;
+        graphics::Viewport viewport;
+        graphics::ScissorRect scissor;
+        // CustomDepth만 쓴다.
+        CustomDepthStencil customStencil;
+        uint32 stencilReference = 0;
+    };
+
+    struct PolyteListPassInputs {
+        PolyteListPass pass = PolyteListPass::Shadow;
+        const PolyteListPlan* plan = nullptr;
+        Span<const PolyteListTile> tiles;
+        // 보통 메시가 이미 그린 대상이다(Load). 색의 수는 pass가 정한다.
+        Span<const GraphTexture> colors;
+        GraphTexture depth;
+        const MeshPassParameters* parameters = nullptr;
+        // 섹션 상태 표(R32Uint)다.
+        GraphBufferView sections;
+    };
+
+    // Radia 카드 페이지 하나에 그릴 Polyte 물체다(5.8.4절).
+    struct PolyteCardPage {
+        uint32 gpuRow = 0;
+        PolyteCullView view;
+        // listView는 AddPolyteCards가 정한다.
+        PolyteListTile tile;
+    };
+
+    // 장면 view의 custom depth, 집기, 선택을 그릴 자리다(5.8.3절).
+    struct PolyteViewListInputs {
+        PolyteListUse use = PolyteListUse::CustomDepth;
+        const SharedConstantBindings* bindings = nullptr;
+        graphics::Viewport viewport;
+        graphics::ScissorRect scissor;
+        GraphTexture color;
+        GraphTexture depth;
+        const MeshPassParameters* parameters = nullptr;
+        GraphBufferView sections;
+        // custom depth가 스텐실도 쓰는가다.
+        bool writesStencil = false;
+    };
+
+    // tile을 그리는 파이프라인의 상태다. 셰이더는 부르는 쪽이 채운다.
+    graphics::PipelineDesc
+    PolyteListPipelineState(PolyteListPass pass, const PolyteListTile& tile,
+                            uint32 drawConstantBytes,
+                            const graphics::PipelineBindingNames& bindings) const noexcept;
+    // 엔진 셰이더에서 고정 기능 칸과 목록 셰이더를 연다. 오류: 집합에 없으면 NotFound, 할당 실패.
+    Result<void> OpenPolyteLists(ShaderSet& shaders, const SharedConstantSlotTable& slots) noexcept;
+    // pass의 머티리얼 칸 셰이더다. 필요 없는 머티리얼이면 닫혀 있다. material은
+    // MaterialGpu::polyte다.
+    static const MaterialPassShaders& PolyteListShadersOf(PolyteListPass pass,
+                                                          const MaterialGpu& material) noexcept;
+    // bin마다 칸을 준다. pass에 머티리얼 셰이더가 필요 없는 bin은 0으로 남는다. 오류: 할당 실패.
+    Result<void> AssignPolyteListColumns(graphics::Device& device, PolyteListPass pass,
+                                         Span<const PolyteShadingBin> bins,
+                                         PolyteListPlan& plan) noexcept;
+    Result<void> RecordPolyteListBins(const SceneGpuFrame& frame,
+                                      const PolyteListPassInputs& inputs,
+                                      const PolyteListTile& tile, GraphPassAccesses& accesses,
+                                      Array<ImportedTexture>& importedTextures,
+                                      Array<GraphTexture>& declared,
+                                      Span<const polyte_bins::Draw>& out) noexcept;
+    // tiles를 pass 하나로 그린다. plan이나 tiles가 비었으면 아무것도 하지 않는다. accesses의 규칙은
+    // AddPolyteBasePass와 같다. 오류: 할당·그래프·파이프라인 오류.
+    Result<void> AddPolyteListPass(const SceneGpuFrame& frame, const PolyteListPassInputs& inputs,
+                                   GraphPassAccesses& accesses,
+                                   Array<ImportedTexture>& importedTextures) noexcept;
+    // 그림자 묶음의 Polyte cluster를 고른다. modes는 그림자 view마다의 캐시 방식이다(캐시를 쓰지
+    // 않는 묶음은 비었다). 실패하면 plan이 비어 있다. 오류: 할당·그래프·파이프라인 오류.
+    Result<void> PreparePolyteShadows(const SceneGpuFrame& frame, const ShadowFrame& shadows,
+                                      uint32 groupIndex, Span<const ShadowCacheMode> modes,
+                                      GraphBufferView scene, GraphBufferView sections,
+                                      PolyteShadowPlan& plan) noexcept;
+    // 장면 view의 RenderViewResult::polyteLists가 가진 cluster를 모두 고른다. 목록의 view 번호는
+    // PolyteListRows::views의 자리다. 실패하면 plan이 비어 있다. 오류는 위와 같다.
+    Result<void> PreparePolyteViewLists(const SceneGpuFrame& frame, const RenderViewResult& view,
+                                        GraphBufferView scene, GraphBufferView sections,
+                                        PolyteListPlan& plan) noexcept;
+    // 그 가운데 inputs.use를 그린다. 규칙과 오류는 AddPolyteListPass와 같다.
+    Result<void> AddPolyteViewList(const SceneGpuFrame& frame, const PolyteListRows& rows,
+                                   const PolyteListPlan& plan, const PolyteViewListInputs& inputs,
+                                   GraphPassAccesses& accesses,
+                                   Array<ImportedTexture>& importedTextures) noexcept;
+    // 카드 페이지들을 한 번에 골라 캡처 atlas에 그린다. targets의 pass, plan, tiles는 이 함수가
+    // 채운다. accesses의 규칙과 오류는 AddPolyteListPass와 같다.
+    Result<void> AddPolyteCards(const SceneGpuFrame& frame, Span<const PolyteCardPage> pages,
+                                PolyteListPassInputs targets, GraphBufferView scene,
+                                GraphPassAccesses& accesses,
+                                Array<ImportedTexture>& importedTextures) noexcept;
+    // Polyte 픽셀을 머티리얼로 칠하는 pass가 쓰는 대상이다(Docs/Design/Polyte 6.2.3절).
+    struct PolyteBasePassInputs {
+        // 보통 메시의 base pass가 쓴 색 대상이다(Load).
+        Span<const GraphColorTarget> targets;
+        // 다층 저장 view의 저장 이미지다(아니면 null).
+        GraphTextureView layeredStorage;
+        bool gbufferD = false;
+    };
+
+    // 보통 메시의 base pass 바로 뒤에 부른다. accesses에는 부르는 쪽이 parameters가 읽는 자원을
+    // 미리 선언한다. 갖추지 못한 머티리얼의 픽셀은 칠하지 않는다(그 이유는 로그에 한 번). 오류:
+    // 할당·그래프 기록 실패.
+    Result<void> AddPolyteBasePass(const SceneGpuFrame& frame,
+                                   const polyte_bins::TilePassInputs& tiles,
+                                   const PolyteBasePassInputs& inputs, GraphPassAccesses& accesses,
+                                   Array<ImportedTexture>& importedTextures) noexcept;
+    // bin의 velocity를 머티리얼 셰이더로 쓰면 그 머티리얼이다(Docs/Design/Polyte 6.1.2절).
+    // motionVectorOffset은 offset도 쓰는 머티리얼을 찾는가, 쓰지 않는 머티리얼을 찾는가다. 아니면
+    // nullptr이다.
+    MaterialGpu* PolyteVelocityMaterialOf(graphics::Device& device, const PolyteShadingBin& bin,
+                                          bool motionVectorOffset) noexcept;
+    // AddPolyteMaterialVelocity가 그릴 bin이 있는가다. 머티리얼을 준비한다.
+    bool NeedsPolyteMaterialVelocity(graphics::Device& device, Span<const PolyteShadingBin> bins,
+                                     bool motionVectorOffset) noexcept;
+    // 머티리얼이 velocity를 바꾸는 Polyte 픽셀을 다시 쓴다. Polyte의 velocity pass 뒤에 부르고
+    // targets는 velocity와, motionVectorOffset이면 offset이다(모두 Load). accesses의 규칙과 오류는
+    // AddPolyteBasePass와 같다.
+    Result<void> AddPolyteMaterialVelocity(const SceneGpuFrame& frame,
+                                           const polyte_bins::TilePassInputs& tiles,
+                                           Span<const GraphColorTarget> targets,
+                                           bool motionVectorOffset, GraphPassAccesses& accesses,
+                                           Array<ImportedTexture>& importedTextures) noexcept;
     // 다층 저장 view가 그리는 머티리얼(지형 포함)의 저장을 합친 값이다(단어 수는 최댓값).
     LayeredMaterialUse ViewLayeredUse(graphics::Device& device, Span<const InstanceBatch> batches,
                                       Span<const TerrainDrawItem> terrain) noexcept;
@@ -2792,6 +3238,10 @@ private:
     // 공용 기본 stream 버퍼가 vertexCount 정점 이상인지 보장한다(21.5절).
     Result<RenderHandle> DefaultStream(graphics::Device& device, RenderHandleTable& handles,
                                        uint32 vertexCount, Array<RenderHandle>& retired) noexcept;
+    // 입자 모양의 공용 index 버퍼다(53.13절 FU13 — 처음 쓸 때 만든다). 오류: 할당·버퍼 만들기
+    // 실패.
+    Result<RenderHandle> ParticleIndexBuffer(graphics::Device& device, RenderHandleTable& handles,
+                                             RenderParticleShape shape) noexcept;
     // 메시 상태 항목이다(없으면 만든다 — 할당 실패면 null).
     MeshState* MeshStateOf(RenderMeshId mesh) noexcept;
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
@@ -2821,6 +3271,50 @@ private:
     Result<ConstantBlock*> TranslucentShadowConstantBlock(SceneBuffers& scene,
                                                           usize index) noexcept;
     Result<ConstantBlock*> VoxelMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> RadiaViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    // surface cache 조명의 자원을 그래프에 둔다(37.5h절 3 — 표와 surface cache를 준비한 뒤).
+    Result<void> PrepareRadiaLighting(const SceneGpuFrame& frame, RenderSceneId scene) noexcept;
+    // 비추는 첫 view에서 이번 몫의 surface cache를 비춘다(37.5h절 4.2–4.6). 다른 view에서는
+    // 아무것도 하지 않는다. inputs에는 공유 상수와 광원 텍스처를 채워 넘긴다.
+    Result<void> AddRadiaLighting(const SceneGpuFrame& frame, RenderSceneId scene, usize viewIndex,
+                                  RadiaLightingInputs& inputs) noexcept;
+    // surface cache 시각화(37.5j절 5)로 장면 색을 덮는다. inputs에는 공유 상수, sky cube, 장면 색을
+    // 채워 넘긴다. 셰이더나 Radia 장면이 없으면 한 번 알리고, 자원이 아직 없는 프레임은 그냥
+    // 넘긴다.
+    Result<void> AddRadiaVisualization(const SceneGpuFrame& frame, RenderSceneId scene,
+                                       const RenderView& view,
+                                       RadiaVisualizeInputs& inputs) noexcept;
+    // GI 방식이 Radia인 view의 확산 간접광(37.5m절)을 구해 irradiance에 둔다. inputs에는 공유
+    // 상수와 view의 텍스처(sky cube, 파란 잡음, 깊이, HZB, GBuffer, velocity)를 채워 넘긴다.
+    // importedHistory는 이 그래프가 이미 import한 TAA history이고, 여기서 import하면 채운다.
+    // 셰이더나 Radia 장면이 없으면 한 번 알리고, 자원이 아직 없는 프레임은 그냥 넘긴다(irradiance와
+    // reflection, translucency는 그대로다). 반사 방식이 Radia인 view는 추적한 반사 층(37.5o절)을
+    // reflection에 둔다. 간접광 볼륨(37.5p절)을 만들면 translucency에 둔다. frontLayer가 null이
+    // 아니면 그 표면의 반사(37.5r절)도 추적해 볼륨과 함께 담는다.
+    Result<void> AddRadiaGather(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                const RenderViewResult& view, RadiaProbeInputs& inputs,
+                                const RadiaReflectionSurface& frontLayer,
+                                GraphTexture& importedHistory, GraphTexture& irradiance,
+                                GraphTexture& reflection,
+                                RadiaTranslucencyBinding& translucency) noexcept;
+    // 반사 방식이 Radia인 Deferred view의 반사를 추적한다(37.5o절 5·6). trace는 화면 probe에 넘긴
+    // 입력이다. surface가 null이 아니면 불투명한 장면 대신 그 표면(앞층)의 반사다. 아닌 view와,
+    // 셰이더가 없는 view(한 번 알린다)는 빈 결과다.
+    Result<RadiaReflectionTargets>
+    AddRadiaReflections(const SceneGpuFrame& frame, const SceneBuffers& buffers,
+                        const RenderView& view, const RadiaProbeInputs& trace,
+                        const RadiaReflectionSurface& surface) noexcept;
+    // 반투명과 볼륨 안개가 읽는 간접광 볼륨(37.5p절)을 만든다. trace는 위와 같다. 설정에서 껐거나
+    // 셰이더가 없으면(한 번 알린다) 빈 결과다. frontDepth와 frontReflection은 앞층의 깊이와 그
+    // 반사이고, null이면 앞층이 없다.
+    Result<RadiaTranslucencyTargets>
+    AddRadiaTranslucency(const SceneGpuFrame& frame, const SceneBuffers& buffers,
+                         const RenderView& view, const RadiaProbeInputs& trace,
+                         GraphTexture frontDepth, GraphTexture frontReflection) noexcept;
+    // 지난 프레임의 장면 색과 probe, 간접광을 inputs.previous에 잇는다.
+    Result<void> ImportRadiaGatherHistory(const SceneGpuFrame& frame, const SceneBuffers& buffers,
+                                          const RenderViewResult& view, RadiaProbeInputs& inputs,
+                                          GraphTexture& importedHistory) noexcept;
     Result<ConstantBlock*> PostMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // view 상태의 이번 프레임 갱신 brick마다 겹친 행의 BasePass 묶음을 만든다(36.4b절 VC4a).
     // ranges는 갱신마다 batches 안 [시작, 끝)이다. indices는 그 묶음의 인스턴스 목록(그래프 버퍼로
@@ -2853,6 +3347,17 @@ private:
                                   SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept;
     void ReleaseLightGridFeedback(graphics::Device& device, SceneBuffers& buffers,
                                   Array<RenderHandle>& retired) noexcept;
+    // surface cache 되먹임이다(37.5l절, RendererRadiaFeedback.cpp): 이 그래프의 판과 그 안의 view의
+    // 자리(처음 부를 때 만든다) / 끝난 readback을 Radia 장면에 넘긴다 / 앞 프레임의 판을 요청하고
+    // handle을 retired로 넘긴다 / 고리의 요청을 모두 놓는다.
+    Result<RadiaFeedbackBinding> RadiaFeedbackFor(const SceneGpuFrame& frame, RenderSceneId scene,
+                                                  ViewId view) noexcept;
+    void CollectRadiaFeedback(graphics::Device& device, SceneBuffers& buffers,
+                              RenderSceneId scene) noexcept;
+    void RequestRadiaFeedback(graphics::Device& device, RenderHandleTable& handles,
+                              SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept;
+    void ReleaseRadiaFeedback(graphics::Device& device, SceneBuffers& buffers,
+                              Array<RenderHandle>& retired) noexcept;
     // 엔진 집합의 pass 셰이더·지도를 열고 그 집합 lease를 잡는다(지금 집합이 있으면 그 lease를
     // 놓는다 — 23.10절 RS0b6). 늦게 만드는 파이프라인을 비운다. Open과 ReplaceEngineShaders가
     // 부른다. 실패하면 멤버를 바꾸지 않는다.
@@ -3103,6 +3608,8 @@ private:
     // 장면 깊이 형식(30.5절 RS7d0 — PrepareSceneDepth가 고른다)과 후보가 없음을 알렸는가(한
     // 번)다.
     graphics::PixelFormat sceneDepthFormat_ = graphics::PixelFormat::Unknown;
+    // 장면 velocity 형식(RendererSceneVelocityFormatOf — 깊이 형식과 함께 정한다)이다.
+    graphics::PixelFormat sceneVelocityFormat_ = graphics::PixelFormat::Unknown;
     bool sceneDepthMissingReported_ = false;
     // render.dbuffer 끔으로 Forward+ view의 BeforeBasePass decal을 그리지 않았다고 알렸는가(한 번 —
     // 30.5절 개정 148)다.
@@ -3134,6 +3641,24 @@ private:
     // voxel 구 시각화 VS·PS(52.12절 TLV7a — 옛 쿠킹이면 열리지 않고, 켠 view에서 Error 한 번)다.
     TranslucencyLightingVolumeVisualizeShaders translucencyLightingVolumeVisualize_;
     bool translucencyLightingVolumeVisualizeMissingReported_ = false;
+    // 거리장 시각화 셰이더(37.5d절 RD2c — 옛 쿠킹·OpenGL이면 열리지 않는다)와, 켰는데 그리지 못함을
+    // 알렸는가(한 번)다.
+    DistanceFieldVisualizeShaders distanceFieldVisualize_;
+    bool distanceFieldVisualizeReported_ = false;
+    // Radia 카드 배치 시각화 셰이더(37.5f절 4.3)다. 알림은 위와 같다.
+    RadiaCardPlacementShaders radiaCardPlacement_;
+    // surface cache 시각화 셰이더(37.5j절 5)다. 덮는 셰이더는 distanceFieldVisualize_의 것이다.
+    RadiaVisualizeShaders radiaVisualize_;
+    bool radiaVisualizeReported_ = false;
+    // 화면 probe의 셰이더(37.5m절)와, Radia view를 비추지 못함을 알렸는가(한 번)다.
+    RadiaProbeShaders radiaProbes_;
+    bool radiaGatherReported_ = false;
+    // 추적하는 반사의 셰이더(37.5o절)와, 추적하지 못함을 알렸는가(한 번)다.
+    RadiaReflectionShaders radiaReflections_;
+    bool radiaReflectionsReported_ = false;
+    // 간접광 볼륨의 셰이더(37.5p절)와, 만들지 못함을 알렸는가(한 번)다.
+    RadiaTranslucencyShaders radiaTranslucency_;
+    bool radiaTranslucencyReported_ = false;
     // debug 출력 CS 둘(52.12절 TLV7b2)과 셰이더 print 셰이더 일곱(TLV7b1)이다. 옛 쿠킹이면 열리지
     // 않고, 쓰려는 view에서 Error 한 번이다.
     TranslucencyLightingVolumeDebugShaders translucencyLightingVolumeDebug_;
@@ -3299,6 +3824,8 @@ private:
     bool roughRefractionUnsupportedReported_ = false;
     // 반투명 scene 공급의 장면 색 복사(28.7절 RS5f)다.
     SceneColorCopyShaders sceneColorCopy_;
+    // motion vector offset 합치기(54.7절 TS5b)다.
+    MotionVectorOffsetShaders motionVectorOffset_;
     // texture view가 없는 장치의 custom stencil 복사(51.9.5절 PP6b)와 셰이더 없음을 알렸는가다.
     CustomStencilCopyShaders customStencilCopy_;
     bool customStencilCopyMissingReported_ = false;
@@ -3347,10 +3874,41 @@ private:
     bool materialAllocationReported_ = false;
     // 공용 기본 stream(21.5절)과 그 정점 수다.
     RenderHandle defaultStream_;
+    // 입자 모양마다의 공용 index 버퍼와 만들기 실패 알림이다(53.13절).
+    RenderHandle particleIndices_[ParticleShapeCount];
+    bool particleIndicesFailureReported_ = false;
     // 지형 공유 기하 GPU 캐시다(45.2.10절 TNR1b3b1 — 장치 수명, Close가 놓는다).
     TerrainGeometryCache terrainGeometry_;
     // 마지막 장면 기록의 지형 그리기(진단)다(45.2.10절 TNR1b3b2).
     Array<TerrainDrawRecord> lastFrameTerrainDraws_;
+    // 장면 거리장의 GPU 자원이다(37.5b절 3.4).
+    DistanceFieldGpu distanceFields_;
+    GlobalDistanceFieldGpu globalDistanceFields_;
+    // Polyte page 버퍼와 표다(Docs/Design/Polyte 4.1절).
+    PolyteGpu polyte_;
+    PolyteViewGpu polyteViews_;
+    // 그림자(5.8.2절), 장면 view의 custom depth, 집기, 선택(5.8.3절), Radia 카드(5.8.4절)의 cluster
+    // 목록이다.
+    PolyteListGpu polyteShadowLists_;
+    PolyteListGpu polyteViewLists_;
+    PolyteListGpu polyteCardLists_;
+    // PolyteListPass마다의 고정 기능 칸 셰이더다.
+    FullscreenPixelShader polyteListPixels_[PolyteListPassCount];
+    uint32 polyteListVertices_[PolyteListPassCount] = {
+        NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
+    bool polyteVisualizeReported_ = false;
+    // 장면마다의 Radia 표다(37.5f절 4.1).
+    RadiaSceneGpu radiaScenes_;
+    // 장면마다의 surface cache atlas(37.5g절)와, 카드 캡처 묶음이 목록 상한을 넘었음을 알렸는가다.
+    RadiaSurfaceGpu radiaSurfaces_;
+    RadiaLightingGpu radiaLighting_;
+    // view마다의 world probe다(37.5n절).
+    RadiaWorldProbeGpu radiaWorldProbes_;
+    // 간접광 볼륨이 읽는, view마다의 다른 world probe다(37.5p절 RDD140).
+    RadiaWorldProbeGpu radiaTranslucencyProbes_;
+    bool radiaBatchLimitReported_ = false;
+    // 카드 배치 시각화가 view마다 다시 채우는 카드 목록이다.
+    Array<uint32> radiaPlacementCards_;
     // 내장 팩 noise 텍스처에 이은 handle이다(21.13절 — 수명은 팩 주인, retire는 아무것도 하지 않는
     // sink로 간다).
     SystemTextureHandles systemTextures_;

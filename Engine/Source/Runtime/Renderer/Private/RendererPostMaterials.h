@@ -41,6 +41,12 @@ public:
         return usedSceneTextures_;
     }
 
+    // 시간 업스케일 뒤 자리의 머티리얼이 그 화면과 자리가 같아야 하는 앞 텍스처(장면 텍스처, 별도
+    // 반투명, velocity, 스텐실, 앞 자리가 쓴 사용자 텍스처)를 읽는가다(54.8절 TS5c).
+    bool ReadsSceneAfterUpscale() const noexcept {
+        return readsSceneAfterUpscale_;
+    }
+
     // 장면 텍스처를 모두 묶은 pass 파라미터와 1×1 검정 텍스처다.
     void SetScene(const MeshPassParameters* parameters, GraphTexture black) noexcept {
         parameters_ = parameters;
@@ -85,6 +91,7 @@ private:
     PostMaterialImage velocity_;
     PostMaterialImage translucency_;
     uint32 usedSceneTextures_ = 0;
+    bool readsSceneAfterUpscale_ = false;
 };
 
 } // namespace rocks::render
