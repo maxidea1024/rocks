@@ -6,6 +6,7 @@
 #include "PlumeSystemBindings.h"
 #include "PlumeSystemEventChecks.h"
 #include "PlumeSystemEvents.h"
+#include "PlumeSystemStatics.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
@@ -1201,6 +1202,11 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
 
     if (auto ordered = detail::PlumeComputeEmitterOrder(request, result); !ordered) {
         return Out::Failure(ordered.Error());
+    }
+
+    // 시스템 단계 static 변수 기록(10.17.2절 — Mesh LOD binding이 읽는다).
+    if (auto statics = detail::PlumeComposeStaticVariables(names, result); !statics) {
+        return Out::Failure(statics.Error());
     }
 
     // 어느 단계든 Error가 있으면 거짓이다(모으기의 InternalError·결합 TypeMismatch 포함).

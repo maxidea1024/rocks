@@ -613,6 +613,7 @@ TEST(UiWidget_DerivedAssetNavigationRulesResolveAcrossTheChain) {
     auto user = game.ResolveForWrite<UserWidget>(access, screen.Value().Handle());
     REQUIRE(user);
     user.Value().Get().Value()->ReleaseElements();
+    app.Shutdown();
 }
 
 // Explicit navigation 대상이 트리에 없으면 Compile이 거절한다(51.9절 RUI1009 — 대상 widget은 규칙을

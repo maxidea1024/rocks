@@ -85,6 +85,12 @@ struct MaterialContextValue {
     // 0 이상이면 공급하지 않았을 때 그 번호의 인자를 그대로 돌려준다(defaultValue 대신 — UE
     // DynamicParameter의 노드 기본값, MaterialTemplate.ush:302–354). 아니면 NoDefaultArgument다.
     int8 defaultArgument = -1;
+    // 공급하지 않았을 때 기본값 대신 부르는 pass 함수다(Docs/Design/MaterialSystem 6.9절). 표시
+    // substituteDefine을 1로 정의한 pass는 MaterialPass<substituteName>을 같은 인자로 부르고, 그
+    // 밖의 pass는 defaultValue를 쓴다. 둘 다 비어 있으면 대체 함수가 없다. 함수형 값에만 둔다 (UE
+    // GetSphericalParticleOpacity의 물체 구 — MaterialTemplate.ush:2703–2710).
+    StringView substituteDefine;
+    StringView substituteName;
 };
 
 // defaultArgument의 "인자 아님" 표지다.
