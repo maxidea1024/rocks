@@ -130,6 +130,29 @@ void CompilerSortNames(const plume_compiler_detail::PlumeScriptTranslator& trans
     }
 }
 
+// static 변수 기록을 이름 byte 차례로 둔다(결과 결정성 — 10.17.2절).
+void CompilerSortStatics(const plume_compiler_detail::PlumeScriptTranslator& translator,
+                         Array<PlumeStaticVariableWrite>& writes) noexcept {
+    for (usize index = 1; index < writes.Size(); ++index) {
+        const PlumeStaticVariableWrite key = writes[index];
+        NameLease keyLease;
+        const StringView keyText = translator.NameText(key.name, keyLease);
+        usize slot = index;
+        while (slot > 0) {
+            NameLease lease;
+            if (StringView::CompareBytes(translator.NameText(writes[slot - 1].name, lease),
+                                         keyText) <= 0) {
+                break;
+            }
+
+            writes[slot] = writes[slot - 1];
+            --slot;
+        }
+
+        writes[slot] = key;
+    }
+}
+
 // 미룬 갱신 읽기를 이름 글 순(byte 순)으로 정렬한다(6.12.13절 PU4f1b).
 void CompilerSortMissing(const plume_compiler_detail::PlumeScriptTranslator& translator,
                          Array<PlumeMissingAttribute>& missing) noexcept {
@@ -451,6 +474,8 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
     result.compileTagsEditorOnly = Move(translator.CompileTagsEditorOnly());
     result.attributesMissing = Move(translator.Missing());
     CompilerSortMissing(translator, result.attributesMissing);
+    result.staticVariablesWritten = Move(translator.StaticWritten());
+    CompilerSortStatics(translator, result.staticVariablesWritten);
     return Out::Success(Move(result));
 }
 

@@ -19,7 +19,7 @@ public sealed class EngineAudio : EngineModuleRules
     // and DSP.
     // SoundGraph: graph playback parameters (Docs/Design/AudioSystem section 3.57.6 AU10f4b) - the game side looks input names up in the
     // immutable program a playback holds.
-    protected override string[] PublicDependencies => ["Engine", "World", "AudioAssets", "Audio", "SoundGraph"];
+    protected override string[] PublicDependencies => ["Engine", "World", "AudioAssets", "Audio", "SoundGraph", "WorldAudioTypes"];
 
     // Task: the DedicatedLane that runs the control pipe. ModuleLoader: HostServices lookup of the backend registry and host options.
     // Config: the audio.* CVars. EngineAssets: the subsystem order key (audio initializes after and shuts down before the asset manager so the

@@ -10,7 +10,9 @@
 #include <Plume/PlumeEmitter.h>
 #include <PlumeCook/PlumeCutoutBake.h>
 #include <PlumeCook/PlumeEmitterCook.h>
+#include <PlumeTools/PlumeMeshLodCache.h>
 #include "PlumeCutoutCook.h"
+#include "PlumeMeshLodCook.h"
 
 // PlumeEmitter 쿠킹 처리기다(Docs/Design/Plume/10-Renderers/10.13-Pu6bCutoutBake.ko.md 10.13.4절).
 namespace rocks {
@@ -35,6 +37,7 @@ void PlumeEmitterCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
                                                  const AssetIndexEntry& entry) const noexcept {
     (void)entry;
     writer.WriteU32(PlumeCutoutBakeVersion);
+    writer.WriteU32(PlumeMeshLodCacheVersion);
 }
 
 Result<void> PlumeEmitterCookProcessor::Cook(CookContext& context) const noexcept {
@@ -65,15 +68,34 @@ Result<void> PlumeEmitterCookProcessor::Cook(CookContext& context) const noexcep
         return baked;
     }
 
+    // 모든 버전 Mesh 렌더러의 LOD 값이다(10.17.2절 — 시스템 밖이라 compiled가 없어 binding
+    // 기본값이다: UE도 OwnerSystem이 없어 기본값인 정상 경로).
+    PlumeMeshLodCook lods(*context.allocator);
+    if (auto collected = lods.CollectEmitter(context, asset.Value(), StringView{}, Guid{}, nullptr);
+        !collected) {
+        return collected;
+    }
+
     // 7) 교환해 쓰고, 성공·실패 모두 다시 교환한다(되돌리기 실패는 에디터 객체에 쿠킹 값이 남은
     // 것이라 쓰기 오류보다 먼저 알린다).
     if (auto exchanged = cutouts.Exchange(context); !exchanged) {
         return exchanged;
     }
 
+    if (auto exchanged = lods.Exchange(context); !exchanged) {
+        (void)cutouts.Restore(context);
+        return exchanged;
+    }
+
     Result<void> cooked = WriteCookedPackage(context, 0);
-    if (auto restored = cutouts.Restore(context); !restored) {
-        return restored;
+    auto lodsRestored = lods.Restore(context);
+    auto cutoutsRestored = cutouts.Restore(context);
+    if (!lodsRestored) {
+        return lodsRestored;
+    }
+
+    if (!cutoutsRestored) {
+        return cutoutsRestored;
     }
 
     return cooked;

@@ -15,8 +15,8 @@ PlumeCompiledScript::PlumeCompiledScript() noexcept
       compileTags(detail::PlumeCompilerAllocator()),
       compileTagsEditorOnly(detail::PlumeCompilerAllocator()),
       messages(detail::PlumeCompilerAllocator()), linkSlots(detail::PlumeCompilerAllocator()),
-      eventsWritten(detail::PlumeCompilerAllocator()),
-      eventsRead(detail::PlumeCompilerAllocator()) {
+      eventsWritten(detail::PlumeCompilerAllocator()), eventsRead(detail::PlumeCompilerAllocator()),
+      staticVariablesWritten(detail::PlumeCompilerAllocator()) {
 }
 
 } // namespace rocks

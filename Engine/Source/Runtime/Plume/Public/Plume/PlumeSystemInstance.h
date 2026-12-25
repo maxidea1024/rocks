@@ -12,6 +12,7 @@
 #include <Plume/PlumeEmitterInstance.h>
 #include <Plume/PlumeEngineFrame.h>
 #include <Plume/PlumeExecutionState.h>
+#include <Plume/PlumeInstanceDataRow.h>
 #include <Plume/PlumeParameterStore.h>
 #include <Plume/PlumeResetMode.h>
 #include <Plume/PlumeSystemInstanceState.h>
@@ -184,6 +185,13 @@ public:
     // 오래 가는 solo다(UE bForceSolo — ReInit 뒤에도 남는다).
     bool IsSolo() const noexcept;
     bool IsForcedSolo() const noexcept;
+
+    // 인스턴스 데이터셋 행이다(렌더러 매개변수 리더용 — Docs/Design/Plume/10-Renderers/
+    // 10.16-Pu7cLightGather.ko.md 10.16.2절). Running이면 묶음 InstanceData() 현재 버퍼와 행,
+    // Paused면 PausedData() 현재 버퍼와 행, 그 밖(None·PendingSpawn·PendingSpawnPaused·묶음 없음·
+    // 현재 버퍼 없음)이면 {nullptr, −1}이다. 버퍼 수명은 PlumeInstanceDataRow 주석을 따른다.
+    //   const PlumeInstanceDataRow at = instance->InstanceDataRow();
+    PlumeInstanceDataRow InstanceDataRow() const noexcept;
 
     // 마지막으로 모은 프레임 값이다(엔진 값 공급이 읽은 값 — 시험·디버거용).
     const PlumeEngineFrame& Frame() const noexcept;

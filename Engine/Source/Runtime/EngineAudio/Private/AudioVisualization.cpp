@@ -1,11 +1,15 @@
+#include <AssetRuntime/AssetManager.h>
 #include <Audio/Decibels.h>
 #include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
+#include <Core/Text/StringBuilder.h>
+#include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <EngineAudio/AudioVisualization.h>
 #include <EngineAudio/AudioWorldSubsystem.h>
 #include <World/Debug/DebugDraw.h>
+#include <World/Debug/DebugTextBatch.h>
 
 // 재생, 듣는 자리, 감쇠 모양, 리버브 영역을 월드에 그린다(Docs/Design/AudioSystem 3.61.4절 — UE
 // FAudioDebugger::DrawDebugInfo, AudioDebug.cpp).
@@ -17,6 +21,10 @@ namespace {
 constexpr float PlaybackRadius = 10.0f;
 constexpr int32 PlaybackSegments = 8;
 constexpr float VirtualCrossSize = 20.0f;
+// 재생 자리에서 글자까지의 높이(cm)다(UE와 같다).
+constexpr double LabelHeight = 32.0;
+// 글자 하나의 byte 상한이다(긴 이름은 잘린다).
+constexpr usize LabelBytes = 192;
 // 듣는 자리다(UE와 같다).
 constexpr double ListenerArrowLength = 30.0;
 constexpr float ListenerArrowHead = 8.0f;
@@ -32,6 +40,8 @@ constexpr Color SilencedColor = Color(128, 128, 128);
 // 크기 색의 아래 끝과 초록의 색상(도)이다. 빨강은 0도다.
 constexpr float MinVolumeDb = -30.0f;
 constexpr float MinVolumeLinear = 0.001f;
+// 글자에 적는 크기의 아래 끝이다(-96 dB).
+constexpr float SilentVolumeLinear = 1.5849e-5f;
 constexpr float GreenHue = 120.0f;
 // 재생마다의 색상 간격이다(황금각 — 이웃 순번의 색이 멀다).
 constexpr float PlaybackHueStep = 137.508f;
@@ -138,6 +148,45 @@ bool IsDrawn(const AudioPlaybackSnapshot& playback, AudioSceneId scene) noexcept
            playback.activity != PlaybackActivity::Waiting;
 }
 
+// 재생 자리에 그리는 것이다.
+enum class PlaybackMark : uint8 {
+    None,
+    Sounding,
+    Virtual
+};
+
+// 구·십자와 글자가 같은 재생을 고르게 한다. 가상 재생은 mode와 source를 보지 않는다(UE와 같다).
+PlaybackMark MarkOf(const AudioVisualizationSettings& settings,
+                    const AudioPlaybackSnapshot& playback) noexcept {
+    if (playback.activity == PlaybackActivity::Virtual) {
+        return settings.virtualPlaybacks ? PlaybackMark::Virtual : PlaybackMark::None;
+    }
+
+    return settings.mode != AudioVisualizationMode::Off && Matches(settings.source, playback)
+               ? PlaybackMark::Sounding
+               : PlaybackMark::None;
+}
+
+// 에셋 경로의 마지막 마디다(모르면 빈 글).
+StringView AssetNameOf(const AssetManager* assets, AssetId asset) noexcept {
+    if (assets == nullptr || asset.IsNull()) {
+        return StringView();
+    }
+
+    auto path = assets->PathOf(asset);
+    if (!path) {
+        return StringView();
+    }
+
+    const StringView text = path.Value();
+    usize begin = text.ByteCount();
+    while (begin > 0 && text.Data()[begin - 1] != '/') {
+        --begin;
+    }
+
+    return text.SliceBytes(begin, text.ByteCount() - begin);
+}
+
 // 같은 모양을 앞에서 이미 그렸는지다(같은 자리에 한꺼번에 여러 번 낸 소리).
 bool DrewSameArea(Span<const AudioPlaybackSnapshot> playbacks, usize index,
                   AudioSceneId scene) noexcept {
@@ -218,6 +267,85 @@ Color AudioVisualizationColor(AudioVisualizationMode mode,
     return Color::White();
 }
 
+void AppendAudioVisualizationText(AudioVisualizationMode mode,
+                                  const AudioPlaybackSnapshot& playback, StringView name,
+                                  StringBuilderBase& out) noexcept {
+    if (name.IsEmpty()) {
+        out.AppendFormat("#{}", playback.order);
+    } else {
+        out.Append(name);
+    }
+
+    if (playback.activity == PlaybackActivity::Virtual) {
+        out.AppendFormat(" [Virt: {:.2f}s]", playback.virtualSeconds);
+        return;
+    }
+
+    switch (mode) {
+    case AudioVisualizationMode::Off:
+    case AudioVisualizationMode::PerPlayback:
+        break;
+    case AudioVisualizationMode::Volume:
+        out.AppendFormat(" (Vol: {:.3f} [Played: {:.2f}s])", playback.volume,
+                         playback.playedSeconds);
+        break;
+    case AudioVisualizationMode::VolumeDecibels:
+        out.AppendFormat(" (Vol: {:.1f} dB [Played: {:.2f}s])",
+                         audio::LinearToDecibels(playback.volume, SilentVolumeLinear),
+                         playback.playedSeconds);
+        break;
+    case AudioVisualizationMode::Distance:
+        // 최대 거리가 0이면 감쇠가 없어 어디서나 들린다.
+        if (playback.maxDistance > 0.0f) {
+            out.AppendFormat(" (Dist: {:.1f}, Max: {:.1f})", playback.distance,
+                             playback.maxDistance);
+        } else {
+            out.AppendFormat(" (Dist: {:.1f})", playback.distance);
+        }
+
+        break;
+    case AudioVisualizationMode::Occlusion:
+        out.AppendFormat(" (Occlusion Vol: {:.3f}, Occlusion LPF: {:.0f} Hz)",
+                         playback.occlusionVolume, playback.occlusionLowPassHz);
+        break;
+    }
+}
+
+void AudioWorldSubsystem::DrawDebugText(const DebugDrawView& view, DebugTextBatch& out) noexcept {
+    (void)view;
+    if (!visualizing_ || engine_ == nullptr || world_ == nullptr) {
+        return;
+    }
+
+    const AudioVisualizationSettings settings = engine_->VisualizationSettings();
+    if (!settings.enabled) {
+        return;
+    }
+
+    const auto* loader = world_->GetSubsystem<ComponentAssetLoader>();
+    const AssetManager* assets = loader != nullptr ? loader->Manager() : nullptr;
+    for (const AudioPlaybackSnapshot& playback : engine_->PlaybackSnapshots()) {
+        if (out.IsFull()) {
+            break;
+        }
+
+        const PlaybackMark mark =
+            IsDrawn(playback, scene_) ? MarkOf(settings, playback) : PlaybackMark::None;
+        if (mark == PlaybackMark::None) {
+            continue;
+        }
+
+        char storage[LabelBytes];
+        FixedStringBuilder text{Span<char>(storage)};
+        AppendAudioVisualizationText(settings.mode, playback, AssetNameOf(assets, playback.asset),
+                                     text);
+        const Color color = mark == PlaybackMark::Virtual
+                                ? Color::Blue()
+                                : AudioVisualizationColor(settings.mode, playback);
+        out.AddLabel(playback.position + Vec3d(0.0, 0.0, LabelHeight), text.View(), color);
+    }
+}
+
 void AudioWorldSubsystem::StopVisualizing() noexcept {
     if (visualizing_ && engine_ != nullptr) {
         engine_->EndInspection();
@@ -252,18 +380,21 @@ void AudioWorldSubsystem::Visualize(World& world) noexcept {
             continue;
         }
 
-        if (playback.activity == PlaybackActivity::Virtual) {
-            if (settings.virtualPlaybacks) {
-                auto rotation = Rotator<double>::TryFromQuaternion(playback.rotation);
-                DrawDebugCrosshairs(
-                    world, playback.position, rotation ? rotation.Value() : Rotator<double>{},
-                    VirtualCrossSize, Color::Blue(), false, -1.0f, DebugDepthGroup::Foreground);
-            }
-        } else if (settings.mode != AudioVisualizationMode::Off &&
-                   Matches(settings.source, playback)) {
+        switch (MarkOf(settings, playback)) {
+        case PlaybackMark::None:
+            break;
+        case PlaybackMark::Sounding:
             DrawDebugSphere(world, playback.position, PlaybackRadius, PlaybackSegments,
                             AudioVisualizationColor(settings.mode, playback), false, -1.0f,
                             DebugDepthGroup::Foreground);
+            break;
+        case PlaybackMark::Virtual: {
+            auto rotation = Rotator<double>::TryFromQuaternion(playback.rotation);
+            DrawDebugCrosshairs(world, playback.position,
+                                rotation ? rotation.Value() : Rotator<double>{}, VirtualCrossSize,
+                                Color::Blue(), false, -1.0f, DebugDepthGroup::Foreground);
+            break;
+        }
         }
 
         if (settings.attenuation && playback.attenuated &&

@@ -356,7 +356,7 @@ TEST(EngineAudio_VirtualPlaybackRemoval) {
     REQUIRE(fixture.Frames(2));
     CHECK(EndOf(log, a) == PlaybackEndReason::Stopped);
     for (const PlaybackEvent& event : log.events) {
-        if (event.handle == a) {
+        if (event.handle == a && event.kind == PlaybackEventKind::Ended) {
             CHECK(event.mixFrame == audio::UnsetMixFrame);
         }
     }

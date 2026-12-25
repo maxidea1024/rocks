@@ -264,6 +264,9 @@ TEST(Clip_ValidateClipRules) {
            ClipIssue::EventTrack, 0);
     expect([](AnimationClip& c, bool on) noexcept { c.events[0].track = on ? -1 : 1; },
            ClipIssue::EventTrack, 0);
+    // 즉시 이벤트는 컴포지션에서만 쓴다.
+    expect([](AnimationClip& c, bool on) noexcept { c.events[0].immediate = on; },
+           ClipIssue::ImmediateEvent, 0);
     // 같은 시간이면 track 순이다(1번이 track 2 → 1로 바뀌면 순서 위반).
     expect([](AnimationClip& c, bool on) noexcept { c.events[1].track = on ? 0 : 2; },
            ClipIssue::EventOrder, 1);

@@ -187,7 +187,7 @@ TEST(UiWorld_CylinderWidgetMapsTheArcLength) {
     CHECK(NearPoint(local, {static_cast<float>(Width * 0.5), 10}));
 }
 
-// 시작할 때 클래스로 위젯을 만들고, 이미 있는 위젯은 바꾸지 않는다. 원하는 크기를 쓰면 배치가 충돌
+// 클래스를 정하면 위젯을 만들고, 같은 클래스면 그대로 둔다. 원하는 크기를 쓰면 배치가 충돌
 // 크기를 정한다.
 TEST(UiWorld_WidgetClassAndDesiredSize) {
     WidgetShapeBench bench;

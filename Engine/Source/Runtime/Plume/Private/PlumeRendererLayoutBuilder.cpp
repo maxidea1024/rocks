@@ -3,6 +3,7 @@
 #include <Core/Move.h>
 #include <Plume/PlumeBindingNames.h>
 #include <Plume/PlumeDataSetLayout.h>
+#include <Plume/PlumeTypeRegistry.h>
 
 namespace rocks {
 
@@ -69,7 +70,15 @@ Result<void> PlumeLayoutPlace(const PlumeAttributeBinding& binding, PlumeRendere
 
     out.name = Move(resolved.parameterName);
     if (!resolved.particle) {
+        // binding 타입이다(등록표에 없는 이름이면 빈 타입 — 리더가 근원을 찾지 못해 기본값).
         out.status = PlumeLayoutPlaceStatus::Parameter;
+        auto type = PlumeTypeRegistry::Find(binding.type.View());
+        if (type) {
+            out.type = type.Value();
+        } else if (type.Error() != ErrorCode::NotFound) {
+            return Result<void>::Failure(type.Error());
+        }
+
         return Result<void>::Success();
     }
 
@@ -86,6 +95,41 @@ Result<void> PlumeLayoutPlaceName(StringView name, const PlumeDataSetLayout& par
     }
 
     LayoutBuilderFind(particles, allowed, out);
+    return Result<void>::Success();
+}
+
+Result<void> PlumeLayoutPushParameter(PlumeLayoutPlacement& placement, uint32 slot,
+                                      Array<PlumeRendererParameterBinding>& out) noexcept {
+    PlumeRendererParameterBinding parameter(out.GetAllocator());
+    parameter.slot = slot;
+    parameter.name = Move(placement.name);
+    parameter.type = placement.type;
+    return out.TryPushBack(Move(parameter));
+}
+
+void PlumeLayoutClearParameter(PlumeRendererParameterBinding& out) noexcept {
+    out.slot = 0;
+    out.name.Clear();
+    out.type = PlumeTypeId();
+}
+
+Result<void> PlumeLayoutPlaceEnabled(const PlumeAttributeBinding& binding,
+                                     PlumeRendererSourceMode mode, StringView emitterName,
+                                     const PlumeDataSetLayout& particles,
+                                     PlumeLayoutPlacement& placement,
+                                     PlumeRendererParameterBinding& out) noexcept {
+    PlumeLayoutClearParameter(out);
+    if (auto placed = PlumeLayoutPlace(binding, mode, emitterName, particles, PlumeLayoutBoolTypes,
+                                       placement);
+        !placed) {
+        return placed;
+    }
+
+    if (placement.status == PlumeLayoutPlaceStatus::Parameter) {
+        out.name = Move(placement.name);
+        out.type = placement.type;
+    }
+
     return Result<void>::Success();
 }
 

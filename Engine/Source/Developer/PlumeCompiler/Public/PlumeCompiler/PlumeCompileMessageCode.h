@@ -132,10 +132,14 @@ enum class PlumeCompileMessageCode : uint16 {
     InvalidEventUse,
     DuplicateEventRead,
     EventLayoutMismatch,
-    EmitterOrderCycle
+    EmitterOrderCycle,
+    // static 변수 기록(10.17.2절 — subject는 변수 이름): 한 스크립트에서 같은 static 변수에 다른
+    // 값, 시스템 생성·갱신이 같은 static 변수에 다른 값(Warning — 갱신 값을 쓴다, PUD239).
+    StaticVariableInconsistent,
+    StaticVariableScriptsDiffer
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 88;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 90;
 
 // code의 영어 문구 틀(Loc 원문 — ICU 서식이라 따옴표로 싼 '{Name}'은 ''{Name}''로 쓰여 있다)이다.
 // 표시용이 아니다(화면 문구는 FormatPlumeCompileMessage). 모르는 값이면 빈 문자열이다.
@@ -144,9 +148,9 @@ ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCo
 // code의 수준이다: StaticSwitchOutOfRange와 위치 검사 code 아홉(PositionOperand부터
 // ComparePositions까지), CodeImplicitTruncation·InvalidWriteNamespace·DuplicateOutputNode, 결합
 // code 넷(ParameterNotProvided·EmitterStateNotWritten·SystemStateNotWritten·
-// LiveConstantTypeMismatch), DefaultPinLinkIgnored, EventSourceDisabled·EmitterOrderCycle은
-// Warning(결과는 성공할 수 있다), OutputTagNotConstant는 Display(노드 기본값 — 실제 메시지는 노드
-// failureSeverity), 나머지는 Error다.
+// LiveConstantTypeMismatch), DefaultPinLinkIgnored, EventSourceDisabled·EmitterOrderCycle·
+// StaticVariableScriptsDiffer는 Warning(결과는 성공할 수 있다), OutputTagNotConstant는 Display(노드
+// 기본값 — 실제 메시지는 노드 failureSeverity), 나머지는 Error다.
 ROCKS_PLUMECOMPILER_API PlumeCompileSeverity
 PlumeCompileMessageSeverity(PlumeCompileMessageCode code) noexcept;
 

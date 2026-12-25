@@ -16,8 +16,8 @@ namespace rocks {
 
 // 서비스 임포트로 들이는 교환 클래스 수와 순서다(텍스처 다섯 + 정적 메시 + 스켈레톤 + 스킨 메시 +
 // 애니메이션 클립 + 머티리얼 + 물리 재질 + 머티리얼 함수 + 파라미터 컬렉션 + 함수 인스턴스 +
-// 머티리얼 인스턴스 + 물리 에셋).
-inline constexpr usize ExchangeServiceClassCount = 16;
+// 머티리얼 인스턴스 + 물리 에셋 + 스칼라 커브 + AnimMontage).
+inline constexpr usize ExchangeServiceClassCount = 18;
 inline constexpr ExchangeClass ExchangeServiceClasses[ExchangeServiceClassCount] = {
     ExchangeClass::Texture2D,
     ExchangeClass::TextureCube,
@@ -34,10 +34,12 @@ inline constexpr ExchangeClass ExchangeServiceClasses[ExchangeServiceClassCount]
     ExchangeClass::MaterialParameterCollection,
     ExchangeClass::MaterialFunctionInstance,
     ExchangeClass::MaterialInstanceConstant,
-    ExchangeClass::PhysicsAsset};
+    ExchangeClass::PhysicsAsset,
+    ExchangeClass::CurveFloat,
+    ExchangeClass::AnimMontage};
 
 // 교환 클래스의 A2f 임포터 이름이다(4.6절 1번 표, 5.5절 10번, 6.4절 8번, 7.2절 7번, 8.7절 14번
-// UX4b1b2, 19.2절 UX9b, 22.2절 UX12b). 표에 없는
+// UX4b1b2, 19.2절 UX9b, 21.3절, 21.6절, 22.2절 UX12b). 표에 없는
 // 클래스는 빈 view다.
 ROCKS_UNREALEXCHANGE_API StringView ExchangeServiceImporterName(ExchangeClass type) noexcept;
 

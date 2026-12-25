@@ -9,8 +9,8 @@
 #include <Core/Text/StringView.h>
 #include <Plume/PlumeRendererBindingContext.h>
 #include <Plume/PlumeRendererColumn.h>
+#include <Plume/PlumeRendererParameterBinding.h>
 #include <Plume/PlumeSpriteLayoutSlot.h>
-#include <Plume/PlumeSpriteParameterBinding.h>
 
 namespace rocks {
 
@@ -36,7 +36,8 @@ public:
     // (PUD200 — label은 경고에 쓰는 렌더러 이름). 이전 자리는 정밀 motion vector일 때만 채운다.
     // 다시 부르면 앞 결과를 지운다.
     //
-    // 오류: OutOfMemory(모든 자리가 PlumeNoColumn이고 매개변수 목록이 빈 상태로 돌아간다).
+    // 오류: OutOfMemory, 엔진 타입 등록 오류(binding 타입 찾기 — PlumeTypeRegistry::Find). 오류면
+    // 모든 자리가 PlumeNoColumn이고 매개변수 목록이 빈 상태로 돌아간다.
     Result<void> Build(const PlumeSpriteRendererProperties& sprite,
                        const PlumeDataSetLayout& particles,
                        const PlumeRendererBindingContext& context, StringView label) noexcept;
@@ -58,9 +59,17 @@ public:
         return preciseMotionVectors_;
     }
 
-    // 입자가 아닌 값에 묶인 자리다. 돌려준 Span은 다음 Build나 이동 전까지만 유효하다.
-    Span<const PlumeSpriteParameterBinding> ParameterBindings() const noexcept {
+    // 입자가 아닌 값에 묶인 자리다(slot은 PlumeSpriteLayoutSlot 값). 돌려준 Span은 다음 Build나
+    // 이동 전까지만 유효하다.
+    Span<const PlumeRendererParameterBinding> ParameterBindings() const noexcept {
         return parameterBindings_.View();
+    }
+
+    // 렌더러 enabled binding이 입자가 아닌 값이면 그 이름·타입이다(slot 0, 이름이 비었으면 없음 —
+    // 입자 binding은 무시, Docs/Design/Plume/10-Renderers/10.16-Pu7cLightGather.ko.md 10.16.5절).
+    // 다음 Build나 이동 전까지만 유효하다.
+    const PlumeRendererParameterBinding& EnabledBinding() const noexcept {
+        return enabledBinding_;
     }
 
 private:
@@ -74,7 +83,8 @@ private:
     uint32 visibilityTagColumn_ = PlumeNoColumn;
     uint32 materialParamValidMask_ = 0;
     bool preciseMotionVectors_ = false;
-    Array<PlumeSpriteParameterBinding> parameterBindings_;
+    Array<PlumeRendererParameterBinding> parameterBindings_;
+    PlumeRendererParameterBinding enabledBinding_;
 };
 
 } // namespace rocks

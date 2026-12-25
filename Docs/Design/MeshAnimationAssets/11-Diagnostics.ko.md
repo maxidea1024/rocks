@@ -20,6 +20,8 @@ AssetSystem 4.6절 진단 표에 등록한다(요구 MR10).
 | `SkeletonMismatch` | 오류 | 본 병합 때 부모 사슬 불일치, 스킨 메시 임포트에서 고칠 수 없는 묶음 구성원 스켈레톤에 메시 본이 모자람(세부 `MissingSkeletonBones` — 6.7.3절 3) |
 | `UnknownBoneTrack` | 경고 | 스켈레톤에 없는 본의 트랙 |
 | `InvalidClipData` | 오류 | 클립 상한·frame rate 위반 |
+| `InvalidAnimationComposition` | 오류 | 애니메이션 컴포지션 규칙 위반([AnimationComposition](../AnimationComposition/04-Asset.ko.md) 4.3절) |
+| `AnimationCompositionNotPlayable` | 경고 | 규칙을 어긴 애니메이션 컴포지션을 임포트함. 저장은 되지만 고치기 전에는 쿠킹과 재생이 거부한다(4.3절) |
 | `EventPropertiesDropped` | 경고 | 이벤트 종류별 속성을 버림 |
 
 ### 11.1 손상 데이터 오류(`CorruptData` — AssetSystem 19장)

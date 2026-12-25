@@ -23,10 +23,13 @@
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <SubtitleUi/SubtitleDisplaySubsystem.h>
+#include <UiWorld/WorldWidgetSubsystem.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
+#include <World/Debug/DebugDraw.h>
+#include <World/Debug/DebugText.h>
 #include <World/Debug/DebugTextSubsystem.h>
 #include <World/Debug/LineBatchSubsystem.h>
 #include <World/Actor.generated.h>
@@ -321,7 +324,10 @@ private:
             return owner.SetRootComponent(component.Value());
         });
         (void)world.With<AudioComponent>(component.Value(), [&](AudioComponent& audio) noexcept {
-            audio.SetSound(sounds_.loop);
+            if (auto set = audio.SetSound(sounds_.loop); !set) {
+                return set;
+            }
+
             audio.SetMobility(ComponentMobility::Movable);
             return audio.SetRelativeLocation(location + Vec3d(AudioOrbitRadius, 0.0, 0.0));
         });
@@ -415,6 +421,18 @@ constexpr AssetId SandboxPlaneMesh{Guid{0x74d9c9a9762f436aull, 0xaa3460b541a78ff
 // Renderer 24.5절 RS1d·RS1e).
 constexpr AssetId SandboxLitMaterial{Guid{0x11402a51dd1d41ebull, 0x9a5307fe364c439dull}};
 
+// `--debug-text`의 글자다(Docs/Design/EngineRuntime 45.10절). 앞 글자는 정육면체에서 카메라 쪽 왼쪽
+// 위 꼭짓점에 붙고, 뒤 글자는 카메라 뒤라 보이지 않아야 한다.
+void DrawSandboxDebugText(World& world, const Vec3d& cubeCenter) noexcept {
+    constexpr double CubeHalfSize = 50.0;
+    DebugTextOptions options;
+    options.color = Color::Red();
+    options.drawShadow = true;
+    DrawDebugString(world, cubeCenter + Vec3d(-CubeHalfSize, -CubeHalfSize, CubeHalfSize),
+                    "Cube corner", options);
+    DrawDebugString(world, Vec3d() - cubeCenter, "Behind the camera", options);
+}
+
 // 기본 맵: 원점의 PlayerStart 하나와 카메라(+X를 본다) 앞 정적 메시 둘(DefaultLit cube·DefaultLit
 // 바닥 plane), 광원 셋(Movable — 동적 그림자)(RS1e 24.5절 — 위에서 비스듬히 내리쬐는
 // directional(pitch −46°, yaw 25°), cube 왼쪽 앞 point, 오른쪽 위에서 cube를 비추는 spot). 기본
@@ -448,6 +466,10 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
     constexpr double FloorScale = 6.0;
     Transform cube = Transform::Identity();
     cube.translation = Vec3d(MeshDistance, 0.0, 0.0);
+    if (game.debugText) {
+        DrawSandboxDebugText(world, cube.translation);
+    }
+
     Transform floor = Transform::Identity();
     floor.translation = Vec3d(MeshDistance, 0.0, FloorHeight);
     floor.scale = Vec3d(FloorScale, FloorScale, 1.0);
@@ -519,6 +541,8 @@ SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowca
     // 화면(Docs/Design/AudioSystem 3.59.3·3.59.4절)이다. 둘 다 있어야 자막이 보인다.
     worldSubsystems[8] = rocks::SubtitleWorldSubsystem::Type();
     worldSubsystems[9] = rocks::SubtitleDisplaySubsystem::Type();
+    // 플레이어 시점을 받는다(Docs/Design/UiToolkit 53.11.4절). 디버그 글자도 이 시점으로 보인다.
+    worldSubsystems[10] = rocks::ui::WorldWidgetSubsystem::Type();
     config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();
     config.defaultMap.name = "Main";

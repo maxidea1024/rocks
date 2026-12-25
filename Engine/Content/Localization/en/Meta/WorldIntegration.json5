@@ -4,6 +4,10 @@
   "culture": "en",
   "domain": "WorldIntegration",
   "texts": {
+    "000e9aa7-c756-0711-3ec5-5e6bbe06ce03": {
+      "source": "None",
+      "context": "rocks::AnimationCompositionNotStartedReason::None DisplayName"
+    },
     "001fb55d-4f96-4cb9-3467-c725942ef806": {
       "source": "Update Mesh when Kinematic",
       "context": "rocks::SkeletalMeshComponent::updateMeshWhenKinematic_ DisplayName"
@@ -40,9 +44,17 @@
       "source": "Overlay Material Max Draw Distance",
       "context": "rocks::MeshComponent::overlayMaterialMaxDrawDistance_ DisplayName"
     },
+    "048c434f-9ddf-e877-ab4f-a70d061014ab": {
+      "source": "Animation slot applied by this layer.",
+      "context": "rocks::AnimationSlotLayer::slot Help"
+    },
+    "0496bf1e-b5ce-8fe7-3f14-38a0686409ba": {
+      "source": "Loading",
+      "context": "rocks::AnimationCompositionScriptStatus::loading DisplayName"
+    },
     "04b88f83-0e0f-cf60-f402-3d0a0b662970": {
-      "source": "Only Tick Montages and Refresh Bones when Playing Montages",
-      "context": "rocks::VisibilityBasedPoseTick::OnlyTickMontagesAndRefreshBonesWhenPlayingMontages DisplayName"
+      "source": "Only Tick Animation Compositions and Refresh Bones when Playing",
+      "context": "rocks::VisibilityBasedPoseTick::OnlyTickAnimationCompositionsAndRefreshBonesWhenPlaying DisplayName"
     },
     "04da6666-e41f-f364-8740-1d169286c02a": {
       "source": "Relative size of the arrow (head and shaft thickness).",
@@ -76,6 +88,10 @@
       "source": "Component Transform Is Kinematic",
       "context": "rocks::PhysicsTransformUpdateMode::ComponentTransformIsKinematic DisplayName"
     },
+    "08debc7a-0d53-ffaf-b193-863a5b99010d": {
+      "source": "Stopped",
+      "context": "rocks::AnimationCompositionNotStartedReason::Stopped DisplayName"
+    },
     "090b3a25-5efe-5b88-1685-d2caa6ebf8cb": {
       "source": "Polyte Pixel Programmable Distance",
       "context": "rocks::StaticMeshComponent::nanitePixelProgrammableDistance_ DisplayName"
@@ -87,6 +103,14 @@
     "0b22002d-b86d-9778-8f2a-4ce4c4a7c353": {
       "source": "Teleport Rotation Threshold",
       "context": "rocks::SkeletalMeshComponent::teleportRotationThreshold_ DisplayName"
+    },
+    "0e868e2e-cd42-c038-5e0c-3c54c37af3ea": {
+      "source": "Started",
+      "context": "rocks::AnimationCompositionChangeKind::Started DisplayName"
+    },
+    "0fe2f325-e3c3-8c92-6fab-4ae668924f39": {
+      "source": "Branches",
+      "context": "rocks::AnimationSlotLayer::branches DisplayName"
     },
     "1150282e-522a-cb17-1c8d-f6684320c686": {
       "source": "Overridden Light Map Res",
@@ -160,6 +184,10 @@
       "source": "Distance beyond which world position offset is off. Zero means no limit.",
       "context": "rocks::SkinnedMeshComponent::worldPositionOffsetDisableDistance_ Help"
     },
+    "1bd2b72a-564f-4524-50b5-245cb1fbfd68": {
+      "source": "Blended In",
+      "context": "rocks::AnimationCompositionChangeKind::BlendedIn DisplayName"
+    },
     "1c48802c-bb17-7d0f-a3d5-279e3475cc37": {
       "source": "Curve",
       "context": "rocks::TimelineFloatTrack::curve DisplayName"
@@ -207,6 +235,10 @@
     "2633f08b-7c48-1d41-c21b-e9c1e961b7ae": {
       "source": "Use Screen Render State for Update",
       "context": "rocks::SkinnedMeshComponent::useScreenRenderStateForUpdate_ DisplayName"
+    },
+    "26343340-5088-678a-5ebc-005088cb8062": {
+      "source": "Slot Layers",
+      "context": "rocks::SkeletalMeshComponent::slotLayers_ DisplayName"
     },
     "264c25da-5108-6e0e-1731-1b27a98eb4cc": {
       "source": "Visibility Based Pose Tick",
@@ -280,6 +312,14 @@
       "source": "Sync Attach Parent LOD",
       "context": "rocks::SkinnedMeshComponent::syncAttachParentLod_ DisplayName"
     },
+    "381f6991-89e7-40b5-d8e3-6c5d2b3d52be": {
+      "source": "Replaced",
+      "context": "rocks::AnimationCompositionNotStartedReason::Replaced DisplayName"
+    },
+    "38fc5879-ecfe-22b3-8d81-2b887d904d97": {
+      "source": "Script Animation Composition Changed",
+      "context": "rocks::SkeletalMeshComponent::scriptAnimationCompositionChanged DisplayName"
+    },
     "39311c47-0d71-20b4-18be-e4b7484b129f": {
       "source": "Timeline Length",
       "context": "rocks::TimelineLengthMode::TimelineLength DisplayName"
@@ -307,6 +347,10 @@
     "3b945af2-9521-e05e-cf78-f91238e2c202": {
       "source": "Texels with alpha below this value are not drawn.",
       "context": "rocks::BillboardComponent::opacityMaskReference_ Help"
+    },
+    "3c0a092d-0070-734a-3c4e-93be80ea3eed": {
+      "source": "Component Reset",
+      "context": "rocks::AnimationCompositionNotStartedReason::ComponentReset DisplayName"
     },
     "3d0a4814-941c-2384-3a09-25be604a0b64": {
       "source": "Width of the texture rectangle in texels. Zero uses the texture width.",
@@ -360,6 +404,10 @@
       "source": "Texture shown on the frustum by editor tools (not drawn by the renderer).",
       "context": "rocks::DrawFrustumComponent::texture_ Help"
     },
+    "43e0d73b-5ec5-1a09-6fbe-59b00cb3da69": {
+      "source": "All Animation Compositions Ended",
+      "context": "rocks::SkeletalMeshComponent::allAnimationCompositionsEnded DisplayName"
+    },
     "457cc27c-d607-bffe-3e1a-ae940da565ec": {
       "source": "Cloth Velocity Scale",
       "context": "rocks::SkeletalMeshComponent::clothVelocityScale_ DisplayName"
@@ -372,6 +420,10 @@
       "source": "Event Key Reached",
       "context": "rocks::TimelineComponent::eventKeyReached DisplayName"
     },
+    "4792d9da-dde9-bb37-17db-1dfb43331673": {
+      "source": "Paused",
+      "context": "rocks::AnimationCompositionScriptStatus::paused DisplayName"
+    },
     "48759bc0-c482-2f9b-d4fd-d3677972ba97": {
       "source": "Distance Field Indirect Shadow",
       "context": "rocks::StaticMeshComponent::castDistanceFieldIndirectShadow_ DisplayName"
@@ -379,6 +431,10 @@
     "4aaab471-5267-7c88-f10d-b26b28bd5292": {
       "source": "Scale of the texture streaming distance. Higher values stream more detail.",
       "context": "rocks::SkinnedMeshComponent::streamingDistanceMultiplier_ Help"
+    },
+    "4ada6c3b-4838-c6b0-df37-6cd7c7d1ed1c": {
+      "source": "Reached End",
+      "context": "rocks::AnimationCompositionScriptStatus::reachedEnd DisplayName"
     },
     "4bea9579-5dc9-1b60-dd56-d7d99d3e8753": {
       "source": "Transform",
@@ -396,6 +452,10 @@
       "source": "Reverse Playback",
       "context": "rocks::TimelineComponent::reversePlayback_ DisplayName"
     },
+    "4ea42628-fd23-fce8-b63e-79b9435f818c": {
+      "source": "Blending Out",
+      "context": "rocks::AnimationCompositionChangeKind::BlendingOut DisplayName"
+    },
     "4ee6bb7a-8681-6bff-d48e-f48933168c55": {
       "source": "Runs the built-in animation when the component ticks. Off means another system poses the mesh.",
       "context": "rocks::SkeletalMeshComponent::enableAnimation_ Help"
@@ -408,6 +468,10 @@
       "source": "Width divided by height.",
       "context": "rocks::DrawFrustumComponent::frustumAspectRatio_ Help"
     },
+    "50c749ab-85fe-d3c1-635c-5ad0a9ebf621": {
+      "source": "Immediate",
+      "context": "rocks::SkeletalMeshClipEvent::immediate DisplayName"
+    },
     "53daa8c6-f2ca-054e-2792-e37878964551": {
       "source": "Animation Single Node",
       "context": "rocks::AnimationMode::AnimationSingleNode DisplayName"
@@ -415,6 +479,10 @@
     "54eb23cd-9d2a-bd7f-33ba-31bf84f5097e": {
       "source": "Distance where instances start to fade out. Zero means off.",
       "context": "rocks::InstancedStaticMeshComponent::instanceStartCullDistance_ Help"
+    },
+    "552d65c4-f850-f87e-613a-422b6a3a2093": {
+      "source": "Animation Composition Not Started Reason",
+      "context": "rocks::AnimationCompositionNotStartedReason DisplayName"
     },
     "55840930-650e-b55c-3065-ae59add63446": {
       "source": "Track Name",
@@ -444,9 +512,17 @@
       "source": "Clip Event Phase",
       "context": "rocks::ClipEventPhase DisplayName"
     },
+    "5caff712-0284-f662-f1b6-4ca0e965ac1a": {
+      "source": "What to do with movement of the root bone. By default only animation compositions move the actor.",
+      "context": "rocks::SkeletalMeshComponent::rootMotionMode_ Help"
+    },
     "5cc35eec-1089-055a-2c34-fcecdd6b8aa3": {
       "source": "Physical Animation",
       "context": "rocks::PhysicalAnimationComponent DisplayName"
+    },
+    "5db0f7ca-c83e-0326-945b-6bb7932fa2d9": {
+      "source": "Animation Composition Change Kind",
+      "context": "rocks::AnimationCompositionChangeKind DisplayName"
     },
     "5de8a19e-9b1a-3139-4143-110ca41e976f": {
       "source": "Color of the frustum lines.",
@@ -459,6 +535,10 @@
     "5e3446e0-314b-7a9e-ae2e-9463dd7e3d1c": {
       "source": "Speed scale of every animation on this mesh.",
       "context": "rocks::SkeletalMeshComponent::globalAnimRateScale_ Help"
+    },
+    "5f31b175-11e8-1028-6a4d-5d8a1c1989c2": {
+      "source": "Position",
+      "context": "rocks::AnimationCompositionScriptStatus::position DisplayName"
     },
     "5f9eecaa-e54e-8ca0-5b4f-d0f7e49443f9": {
       "source": "Material drawn over the whole mesh.",
@@ -473,8 +553,8 @@
       "context": "rocks::SkeletalMeshComponent::resetAfterTeleport_ DisplayName"
     },
     "60e42a04-1f51-5cad-624a-6665b8e671ed": {
-      "source": "Only Tick Montages when Not Rendered",
-      "context": "rocks::VisibilityBasedPoseTick::OnlyTickMontagesWhenNotRendered DisplayName"
+      "source": "Only Tick Animation Compositions when Not Rendered",
+      "context": "rocks::VisibilityBasedPoseTick::OnlyTickAnimationCompositionsWhenNotRendered DisplayName"
     },
     "61983ae0-0ba7-8ce5-1a33-e7713227fde6": {
       "source": "Always Tick Pose and Refresh Bones",
@@ -492,6 +572,10 @@
       "source": "Sprite",
       "context": "rocks::BillboardComponent::sprite_ DisplayName"
     },
+    "633cb0fe-ec75-44d8-8205-a5689c73d4ef": {
+      "source": "Reason",
+      "context": "rocks::AnimationCompositionChange::reason DisplayName"
+    },
     "63780600-8a9a-277c-abd7-dfeb86e37115": {
       "source": "Disable Cloth Simulation",
       "context": "rocks::SkeletalMeshComponent::disableClothSimulation_ DisplayName"
@@ -508,6 +592,14 @@
       "source": "Ignore Instance for Texture Streaming",
       "context": "rocks::StaticMeshComponent::ignoreInstanceForTextureStreaming_ DisplayName"
     },
+    "666df3ad-5120-57bf-8b73-68e9f68dc31e": {
+      "source": "Animation Composition Change",
+      "context": "rocks::AnimationCompositionChange DisplayName"
+    },
+    "67235b66-1a9d-b801-db69-45957828c38e": {
+      "source": "Interrupted",
+      "context": "rocks::AnimationCompositionChange::interrupted DisplayName"
+    },
     "6730906a-9e21-abb5-c99f-ae572ec11bdf": {
       "source": "Distance Field Self Shadow Bias",
       "context": "rocks::StaticMeshComponent::distanceFieldSelfShadowBias_ DisplayName"
@@ -519,6 +611,10 @@
     "68f810ff-975e-93cf-90a4-fdae6025e8d7": {
       "source": "Override Distance Field Self Shadow Bias",
       "context": "rocks::StaticMeshComponent::overrideDistanceFieldSelfShadowBias_ DisplayName"
+    },
+    "6905f2f9-f872-9506-3bc8-bd1d6cf6983a": {
+      "source": "Play Rate",
+      "context": "rocks::AnimationCompositionScriptStatus::playRate DisplayName"
     },
     "6ba8cc9f-ac23-2c5f-d2ad-2452bfd4ab80": {
       "source": "Triggered",
@@ -547,6 +643,10 @@
     "6ead00c4-be2f-49f7-1eb7-661d5c018606": {
       "source": "Include Component Location Into Bounds",
       "context": "rocks::SkinnedMeshComponent::includeComponentLocationIntoBounds_ DisplayName"
+    },
+    "6f04b126-dca9-f763-5b7f-3107448c881b": {
+      "source": "Animation Composition Changed",
+      "context": "rocks::SkeletalMeshComponent::animationCompositionChanged DisplayName"
     },
     "70969e39-a417-a30f-215a-c3328720a848": {
       "source": "Overlay Material",
@@ -588,6 +688,10 @@
       "source": "Use GPU LOD Selection",
       "context": "rocks::InstancedStaticMeshComponent::useGpuLodSelection_ DisplayName"
     },
+    "76cc48bc-0966-2e74-7cf8-8aed87ee7674": {
+      "source": "Section",
+      "context": "rocks::AnimationCompositionChange::section DisplayName"
+    },
     "76e74162-eac0-0524-d7a9-859aa5f1658d": {
       "source": "GPU skin cache use per LOD. Missing entries mean Auto.",
       "context": "rocks::SkinnedMeshComponent::skinCacheUsage_ Help"
@@ -624,6 +728,14 @@
       "source": "Use the collision settings of the mesh.",
       "context": "rocks::StaticMeshComponent::useDefaultCollision_ Help"
     },
+    "7ad22e88-e8f7-fe53-05c9-03b8d8a7fced": {
+      "source": "Weight",
+      "context": "rocks::AnimationCompositionScriptStatus::weight DisplayName"
+    },
+    "7b838515-ad37-8e98-c843-b25ee60be2be": {
+      "source": "Invalid Options",
+      "context": "rocks::AnimationCompositionNotStartedReason::InvalidOptions DisplayName"
+    },
     "7ba2e09c-9833-71bd-8088-8b982c26662d": {
       "source": "Force Ref Pose",
       "context": "rocks::SkeletalMeshComponent::forceRefPose_ DisplayName"
@@ -656,6 +768,10 @@
       "source": "Min Lod",
       "context": "rocks::LodSyncComponent::minLod_ DisplayName"
     },
+    "80d0d823-0fe5-fb01-1c48-441241d9b1af": {
+      "source": "Animation Slot Layer",
+      "context": "rocks::AnimationSlotLayer DisplayName"
+    },
     "8183eea2-968b-8882-eb5b-9e6366a371f4": {
       "source": "Overlay materials by slot.",
       "context": "rocks::MeshComponent::materialSlotsOverlayMaterial_ Help"
@@ -667,6 +783,10 @@
     "85109427-cfe1-1d39-a81a-8629399f557a": {
       "source": "Pause Anims",
       "context": "rocks::SkeletalMeshComponent::pauseAnims_ DisplayName"
+    },
+    "85b05661-4e5c-667d-d800-f3b1f3d2b5fa": {
+      "source": "Section",
+      "context": "rocks::AnimationCompositionScriptStatus::section DisplayName"
     },
     "8611e2cf-b532-c696-eb02-1def9b3cc133": {
       "source": "Animation Custom Mode",
@@ -703,6 +823,10 @@
     "90be8af1-eb41-26fd-e5c1-c7707c5da0a2": {
       "source": "Capsule Indirect Shadow Min Visibility",
       "context": "rocks::SkinnedMeshComponent::capsuleIndirectShadowMinVisibility_ DisplayName"
+    },
+    "90f8f570-e380-551e-429b-3a7d5dcc4186": {
+      "source": "Handle",
+      "context": "rocks::AnimationCompositionChange::handle DisplayName"
     },
     "91080106-610f-b9b9-d0d7-2818941cfd53": {
       "source": "Arrow",
@@ -804,6 +928,10 @@
       "source": "Per Bone Motion Blur",
       "context": "rocks::SkinnedMeshComponent::perBoneMotionBlur_ DisplayName"
     },
+    "a3bf60a4-99bf-612e-2544-0b60b1aeb674": {
+      "source": "Ended",
+      "context": "rocks::AnimationCompositionChangeKind::Ended DisplayName"
+    },
     "a5f5e4b8-03c5-ad19-dadc-248d0a84358f": {
       "source": "Capsule Indirect Shadow",
       "context": "rocks::SkinnedMeshComponent::castCapsuleIndirectShadow_ DisplayName"
@@ -824,9 +952,21 @@
       "source": "Disable Morph Target",
       "context": "rocks::SkinnedMeshComponent::disableMorphTarget_ DisplayName"
     },
+    "aade143b-bbc9-aefd-a50c-f23fca379039": {
+      "source": "Animation slots applied over the pose, in order. Leave it empty to apply DefaultSlot to the whole body.",
+      "context": "rocks::SkeletalMeshComponent::slotLayers_ Help"
+    },
     "ab5f0bf9-ddcc-f983-a55c-4d69b3e4454b": {
       "source": "Skip Bounds Update when Interpolating",
       "context": "rocks::SkeletalMeshComponent::skipBoundsUpdateWhenInterpolating_ DisplayName"
+    },
+    "ac07faa1-0401-dac6-9ee4-738521170678": {
+      "source": "Bone branches this layer affects. Leave it empty for the whole body.",
+      "context": "rocks::AnimationSlotLayer::branches Help"
+    },
+    "adf744b8-776f-0f1b-1438-43a735e6afa0": {
+      "source": "Not Started",
+      "context": "rocks::AnimationCompositionChangeKind::NotStarted DisplayName"
     },
     "af1a023f-fa9f-1b66-b7d4-d7c210fcb155": {
       "source": "Auto",
@@ -912,6 +1052,10 @@
       "source": "ArrowComponent",
       "context": "Category ArrowComponent"
     },
+    "be161eb6-aa67-368a-a58c-84e24f07f26d": {
+      "source": "Load Failed",
+      "context": "rocks::AnimationCompositionNotStartedReason::LoadFailed DisplayName"
+    },
     "be1e8df4-c53b-6ca4-6ae4-f4d9337da72b": {
       "source": "Timeline Color Track",
       "context": "rocks::TimelineColorTrack DisplayName"
@@ -952,9 +1096,17 @@
       "source": "Custom Data",
       "context": "rocks::InstancedStaticMeshComponent::perInstanceSmCustomData_ DisplayName"
     },
+    "c4377766-edd0-e3dd-b998-4c02b8e3dfa0": {
+      "source": "Animation Composition Status",
+      "context": "rocks::AnimationCompositionScriptStatus DisplayName"
+    },
     "c461440a-31bb-7029-8127-13628398c929": {
       "source": "Min LOD",
       "context": "rocks::StaticMeshComponent::minLod_ DisplayName"
+    },
+    "c4a44ac1-3813-c0a4-24af-e320fa84483c": {
+      "source": "Script Clip Event",
+      "context": "rocks::SkeletalMeshComponent::scriptClipEvent DisplayName"
     },
     "c5af59d8-1539-c410-7729-8c60cb51a2d6": {
       "source": "Defer Kinematic Bone Update",
@@ -963,6 +1115,10 @@
     "c61461e3-cdf2-2e50-8be8-e55a5386df3e": {
       "source": "Curve",
       "context": "rocks::TimelineColorTrack::curve DisplayName"
+    },
+    "c6b85567-567d-0cf2-0746-6671f40e636f": {
+      "source": "Kind",
+      "context": "rocks::AnimationCompositionChange::kind DisplayName"
     },
     "c7e6bbdb-b415-a437-4f0c-50df148d0d61": {
       "source": "Materials used instead of the mesh materials, by slot.",
@@ -1004,6 +1160,10 @@
       "source": "Instance",
       "context": "Category Instance"
     },
+    "cc97589e-98cf-472b-7833-18e39513c54b": {
+      "source": "Root Motion Mode",
+      "context": "rocks::SkeletalMeshComponent::rootMotionMode_ DisplayName"
+    },
     "ccc5fe6f-82e7-bd3c-3738-1afac144bd04": {
       "source": "Ended",
       "context": "rocks::ClipEventPhase::Ended DisplayName"
@@ -1035,6 +1195,10 @@
     "cfe4246e-24a9-32c2-8b80-e1510fe95f2a": {
       "source": "Forced Lod Model",
       "context": "rocks::StaticMeshComponent::forcedLodModel_ DisplayName"
+    },
+    "d0f5464e-4c15-7a1f-4f46-60e98e223f8d": {
+      "source": "Skeleton Mismatch",
+      "context": "rocks::AnimationCompositionNotStartedReason::SkeletonMismatch DisplayName"
     },
     "d19ea5f4-ed81-82fd-7146-fb7f72eae5f1": {
       "source": "Frustum Enabled",
@@ -1116,6 +1280,10 @@
       "source": "Instances of the mesh, in component space.",
       "context": "rocks::InstancedStaticMeshComponent::perInstanceSmData_ Help"
     },
+    "e60b7f0e-90ca-edbb-a19b-f91c3c662085": {
+      "source": "Blending Out",
+      "context": "rocks::AnimationCompositionScriptStatus::blendingOut DisplayName"
+    },
     "e7fa6d0e-d204-b898-dce4-c70bb9bb945d": {
       "source": "Display Debug Update Rate Optimizations",
       "context": "rocks::SkinnedMeshComponent::displayDebugUpdateRateOptimizations_ DisplayName"
@@ -1140,6 +1308,10 @@
       "source": "Skinned Asset",
       "context": "rocks::SkinnedMeshComponent::skinnedAsset_ DisplayName"
     },
+    "eacc44af-deff-03ff-c5d7-22f83306ce15": {
+      "source": "Slot",
+      "context": "rocks::AnimationSlotLayer::slot DisplayName"
+    },
     "ebbb5125-c3bc-a706-7377-ba1c2543c51d": {
       "source": "Number of custom float values per instance.",
       "context": "rocks::InstancedStaticMeshComponent::numCustomDataFloats_ Help"
@@ -1163,6 +1335,10 @@
     "ef24c795-eac5-6dc8-c20b-a522901b51ec": {
       "source": "Wireframe Color Override",
       "context": "rocks::StaticMeshComponent::wireframeColorOverride_ DisplayName"
+    },
+    "ef50ef5e-3bc9-d3bd-4843-0f42a0648389": {
+      "source": "Composition",
+      "context": "rocks::AnimationCompositionChange::composition DisplayName"
     },
     "f12215f5-4094-39c3-73fe-1c1a6e34a851": {
       "source": "Global Anim Rate Scale",
@@ -1204,6 +1380,14 @@
       "source": "Vector Tracks",
       "context": "rocks::TimelineComponent::vectorTracks_ DisplayName"
     },
+    "f6e21b9b-138e-2e3d-3a28-3cbe51562d50": {
+      "source": "Composition",
+      "context": "rocks::SkeletalMeshClipEvent::composition DisplayName"
+    },
+    "f72d6e1d-cf8c-7eb0-c659-938b481208d0": {
+      "source": "Section Changed",
+      "context": "rocks::AnimationCompositionChangeKind::SectionChanged DisplayName"
+    },
     "f8229198-73bb-c20a-ace5-7c696072cde4": {
       "source": "Only Tick Pose when Rendered",
       "context": "rocks::VisibilityBasedPoseTick::OnlyTickPoseWhenRendered DisplayName"
@@ -1227,6 +1411,10 @@
     "fa78da11-9229-7abd-f161-2f3054478d52": {
       "source": "Sort Triangles",
       "context": "rocks::StaticMeshComponent::sortTriangles_ DisplayName"
+    },
+    "fb11e077-a76a-92d2-1496-83635b91575c": {
+      "source": "Slot Layer",
+      "context": "Category Slot Layer"
     },
     "fbecad6b-2a96-16d0-cbd2-27abb256d660": {
       "source": "Disabled",
