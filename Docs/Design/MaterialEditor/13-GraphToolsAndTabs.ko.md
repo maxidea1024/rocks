@@ -201,21 +201,25 @@ ME7d의 세부(13.6절)는 착수할 때 이 문서에 더한다. 지금은 화�
 
 #### 묶음 이름과 노드 색
 
-- **MED73 묶음 이름 후보.** 파라미터 노드의 `group` 칸은 글 칸과 펼침 단추다. 펼치면 그 머티리얼에 있는 묶음 이름이 이름 순으로 나온다(최대 높이 400). 없는 이름은 적어서 만든다.
+- **MED73 묶음 이름 후보.** 파라미터 노드의 `group` 칸은 글 칸과 펼침 단추다. 펼치면 그 머티리얼에 있는 묶음 이름이 이름 순으로 나온다(길면 스크롤한다). 없는 이름은 적어서 만든다.
+  - 후보는 문서가 준다(`EditDocument::Suggestions`, Strata 29장 ST6d11). Details와 Parameters 탭의 대리 문서에는 `GraphNodeEditing::SetSuggestions`로 건다.
 - **MED74 겹친 파라미터의 색.** 이름과 종류가 같은 파라미터 노드가 둘 이상이면 제목이 (0, 255, 255)다. 아니면 지금처럼 (0, 128, 128)이다. 이름을 바꾸거나 노드를 지우면 바로 바뀐다.
+  - 색은 핀 모양 처리기가 준다(`GraphPinPresenter::TitleColor`, NodeGraph 11.4.2절). `MaterialNodeTitleColors`가 문서 전체를 보고 정한다.
 
 #### Nodes Overview 탭
 
-- **MED75 Nodes Overview.** Window 메뉴 이름은 "Overview"다. 왼쪽 아래, 닫힌 채 시작한다. 제목 "Textures" 아래 "Name"과 "Reference Count" 두 칸의 표다.
-  - Texture Sample 계열 노드를 텍스처마다 센다. 부르는 함수 안의 노드도 부를 때마다 센다. 텍스처가 없는 노드는 노드 이름으로 한 줄이다.
+- **MED75 Nodes Overview.** 탭 제목은 "Nodes Overview", Window 메뉴 이름은 "Overview"다. 왼쪽 아래에서 Parameters 다음에 열린 채 시작한다(UE `MaterialEditorModes.cpp` 46행). 앞에 서는 탭은 Details다. 내용은 제목 "Textures" 아래 "Name"과 "Reference Count" 두 칸의 표다.
+  - Texture Sample 계열 노드를 텍스처(에셋 id)마다 센다. Texture Object Parameter는 그 계열이고 Texture Object는 아니다.
+  - 함수 안의 노드는 부르는 노드마다 센다. 한 번 부르는 동안 여러 길로 닿는 함수는 한 번이다(UE `GetAllExpressionsOfType`). 레이어 노드는 레이어와 혼합 함수를 하나하나 부르는 것으로 센다. 첫 레이어의 혼합은 쓰이지 않으므로 뺀다.
+  - 텍스처가 없거나 색인에 없는 텍스처를 가리키는 노드는 노드 제목으로 하나씩 한 줄이다.
   - 적은 수부터 서고, 같으면 이름 순이다.
-  - 하나만 고른다. 누르면 이 머티리얼 안에서 그 텍스처를 쓰는 마지막 노드를 Details에 보인다. 캔버스의 선택은 그대로다. 함수 안에만 있으면 아무것도 바꾸지 않는다.
-  - 그래프가 바뀌면 다시 센다. 읽지 못한 함수는 Warning을 남기고 건너뛴다.
+  - 하나만 고른다. 누르면 이 머티리얼 안에서 그 텍스처를 쓰는 마지막 노드를 Details에 보인다. 캔버스의 선택은 그대로이고, 다음에 선택이 바뀌면 Details가 선택을 따른다. Details가 뒤에 있으면 앞으로 가져오지 않고 탭만 깜빡인다. 함수 안에만 있으면 아무것도 바꾸지 않는다.
+  - 탭이 보일 때 그래프, 부르는 함수, 에셋 색인이 바뀌면 다시 센다. 읽지 못한 함수는 Warning을 남기고 건너뛴다.
 
 ### 13.6 ME7d Custom Primitive Data·Named Reroutes 탭
 
 - **Custom Primitive Data.** 왼쪽 아래, 닫힌 채 시작한다. 번호·이름·미리보기 값의 표와 "Use Preview Values" 체크다. 겹친 번호는 붉게 보인다. 오른쪽 클릭 메뉴는 Clear Values와 Copy Defaults to Values다. 켜면 미리보기 메시의 custom primitive data로 넣는다.
-- **Named Reroutes.** 오른쪽 옆줄에서 Palette 아래, 접힌 채 시작한다. 선언마다 색 견본과 이름이다. 두 번 누르면 선언으로 가고, 끌어 놓으면 사용 노드가 생긴다.
+- **Named Reroutes.** 오른쪽 옆줄에서 Palette 다음, 접힌 채 시작한다. 선언마다 색 견본과 이름이다. 두 번 누르면 선언으로 가고, 끌어 놓으면 사용 노드가 생긴다.
 - 선언과 사용 노드의 제목 색은 선언의 `nodeColor`다. 선언을 잃은 사용 노드는 검정이다. 새 선언의 색은 id에서 정한다.
 
 ### 13.7 시험
@@ -235,7 +239,9 @@ ME7d의 세부(13.6절)는 착수할 때 이 문서에 더한다. 지금은 화�
   - EditorBackend: 여러 그래프의 노드 보이기, 처리기가 더한 노드와 설명
   - Inspector: 제 대상을 가진 경로 줄(고치기·되돌리기·자식 줄·지운 대상), 두 번 누르기, 빈 화면의 글
   - Parameters 탭: 줄과 묶음의 순서, 겹친 이름은 한 줄, 보이지 않는 종류, 값 고치기, 다시 모으기
-  - Overview: 함수 안과 두 번 부른 함수의 수, 텍스처 없는 노드, 순서
+  - 묶음 이름: `group` 필드에만 제안함, 대소문자만 다른 이름, 접은 그래프 안. 제목색: 겹침과 풀림, 다른 종류와 빈 이름
+  - Inspector: 제안하는 글 칸의 단추·목록·고르기, 빈 목록, 읽기 전용, 글이 아닌 필드
+  - Overview: 함수 안과 두 번 부른 함수의 수, 서로 부르는 함수, 레이어와 혼합, 인스턴스, 읽지 못하는 함수, 텍스처 없는 노드, 순서, 다시 셀 때, 표의 누르기와 선택
   - self-check: Parameters 탭, 묶음 후보, Overview 탭 캡처
 - ME7d는 세부와 함께 더한다.
 
@@ -261,6 +267,8 @@ ME7d의 세부(13.6절)는 착수할 때 이 문서에 더한다. 지금은 화�
 - Parameters 탭의 묶음 이름은 Details의 분류와 같은 모양이다. UE는 대문자로 바꾸고 앞에 "Global "을 붙인다.
 - Parameters 탭에 검색 칸이 있고, Runtime·Sparse Volume Texture 파라미터도 나온다. UE는 둘 다 없다.
 - 묶음의 접힘은 편집기를 닫을 때까지만 기억한다. UE는 에셋에 담는다.
+- Overview는 이름이 같은 다른 텍스처를 따로 센다. UE는 이름으로 합친다.
+- Overview에서 함수 안에만 있는 텍스처를 누르면 Details가 그대로다. UE는 함수 안의 노드를 보이는데, 거기서 고친 값은 함수에 남지 않는다.
 
 아직 없는 것:
 
@@ -277,3 +285,4 @@ ME7d의 세부(13.6절)는 착수할 때 이 문서에 더한다. 지금은 화�
 | 4 | 2026-12-25 | ME7b 구현: 노드 두 번 누르기(MED70), 즐겨 찾는 노드의 설정, 새 노드의 거리, UE와 다른 점 |
 | 5 | 2026-12-25 | ME7b 리뷰 반영: 사라진 핀에 이은 연결 옮기기, Particle SubUV의 Texture Object 변환, UE와 다른 점 |
 | 6 | 2026-12-25 | ME7c 세부: 이름이 같은 파라미터 맞추기(MED71), Parameters·Nodes Overview 탭, 묶음 이름 후보, 겹친 파라미터의 색(MED72–MED75) |
+| 7 | 2026-12-25 | ME7c 구현: 묶음 이름 후보와 제목색을 주는 곳(MED73·MED74), Nodes Overview는 열린 채 시작, 레이어와 여러 길로 닿는 함수를 세는 법(MED75), UE와 다른 점 |

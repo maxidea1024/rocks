@@ -7,6 +7,9 @@
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/Element.h>
+#include <UiFramework/Controls/EditableTextBox.h>
+#include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 
 namespace rocks::editor {
 
@@ -25,6 +28,30 @@ ui::ToolBarComboButton* FindToolBarCombo(ui::Element& root, const Matches& match
         ui::ToolBarComboButton* found =
             child != nullptr ? FindToolBarCombo(*child, matches) : nullptr;
         if (found != nullptr) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// root 아래(깊이 우선)에서 바로 앞에 글 칸이 있는 첫 메뉴 단추다. 검색 칸의 단추를 고르지 않게
+// 목록의 행 안(isInList)만 본다.
+ui::MenuAnchor* FindRowTextMenu(ui::Element& root, bool isInList) noexcept {
+    const bool isInside = isInList || ui::ElementCast<ui::ListView>(&root) != nullptr;
+    for (usize index = 0; index < root.ChildCount(); ++index) {
+        ui::Element* child = root.ChildAt(index);
+        if (child == nullptr) {
+            continue;
+        }
+
+        auto* anchor = ui::ElementCast<ui::MenuAnchor>(child);
+        if (isInside && anchor != nullptr && index != 0 &&
+            ui::ElementCast<ui::EditableTextBox>(root.ChildAt(index - 1)) != nullptr) {
+            return anchor;
+        }
+
+        if (ui::MenuAnchor* found = FindRowTextMenu(*child, isInside); found != nullptr) {
             return found;
         }
     }
@@ -52,6 +79,22 @@ bool CaptureComboMenu(ui::ToolBarComboButton* combo, StringView capture,
     const bool shown = context.drawFrames.Execute() && combo->MenuContent() != nullptr &&
                        context.capture.Execute(capture);
     combo->Close();
+    return shown;
+}
+
+ui::MenuAnchor* FindTextMenu(ui::Element& root) noexcept {
+    return FindRowTextMenu(root, false);
+}
+
+bool CaptureTextMenu(ui::MenuAnchor* anchor, StringView capture,
+                     const PanelSelfCheckContext& context) noexcept {
+    if (anchor == nullptr || !anchor->Open()) {
+        return false;
+    }
+
+    const bool shown =
+        context.drawFrames.Execute() && anchor->IsOpen() && context.capture.Execute(capture);
+    anchor->Close();
     return shown;
 }
 

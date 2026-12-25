@@ -20,7 +20,7 @@ class MaterialNodeCatalog;
 
 namespace rocks::editor {
 
-class GraphSessionModel;
+class GraphViewModel;
 
 // 파라미터 노드의 group 칸에 그 머티리얼에 이미 있는 묶음 이름을
 // 제안한다(Docs/Design/MaterialEditor 13.5절 MED73 — UE FMaterialExpressionParameterDetails). 이름
@@ -32,7 +32,7 @@ class GraphSessionModel;
 class MaterialParameterGroups final : public FieldSuggestions {
 public:
     // catalog은 이 객체보다 오래 산다.
-    MaterialParameterGroups(Allocator& allocator, SharedPtr<GraphSessionModel> model,
+    MaterialParameterGroups(Allocator& allocator, SharedPtr<GraphViewModel> model,
                             const material::MaterialNodeCatalog& catalog) noexcept;
     ~MaterialParameterGroups() noexcept;
 
@@ -41,7 +41,7 @@ public:
 
 private:
     Allocator& allocator_;
-    SharedPtr<GraphSessionModel> model_;
+    SharedPtr<GraphViewModel> model_;
     const material::MaterialNodeCatalog& catalog_;
 };
 

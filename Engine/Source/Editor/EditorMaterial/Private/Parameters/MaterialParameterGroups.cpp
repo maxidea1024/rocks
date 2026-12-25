@@ -8,7 +8,7 @@
 
 #include <Core/Algorithms.h>
 #include <Core/Move.h>
-#include <GraphView/GraphSessionModel.h>
+#include <GraphView/GraphViewModel.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <NodeGraph/GraphNameOrder.h>
@@ -23,7 +23,7 @@ constexpr StringView ParameterGroupField = "group";
 } // namespace
 
 MaterialParameterGroups::MaterialParameterGroups(
-    Allocator& allocator, SharedPtr<GraphSessionModel> model,
+    Allocator& allocator, SharedPtr<GraphViewModel> model,
     const material::MaterialNodeCatalog& catalog) noexcept
     : allocator_(allocator), model_(Move(model)), catalog_(catalog) {
 }

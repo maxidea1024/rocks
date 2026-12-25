@@ -25,6 +25,7 @@
 #include "MaterialStatsListing.h"
 #include "NodePreviews/MaterialNodePreviews.h"
 #include "NodePreviews/MaterialNodeViewing.h"
+#include "Overview/MaterialOverviewTab.h"
 #include "Parameters/MaterialParameterGroups.h"
 #include "Parameters/MaterialParametersTab.h"
 #include "Preview/MaterialPreview.h"
@@ -205,6 +206,10 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
 
     if (built) {
         built = BuildParameters(args);
+    }
+
+    if (built) {
+        built = BuildOverview(args);
     }
 
     if (built) {
@@ -521,9 +526,14 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
         ready = RegisterParameters(shaper, area);
     }
 
+    if (ready) {
+        ready = RegisterOverview(shaper, area);
+    }
+
     // 기본 배치: 가운데 Graph, 왼쪽 기둥(위 Viewport·아래 Details), 오른쪽 옆줄에 접은 Palette,
     // Graph 아래 Stats, Viewport·Graph 탭 줄 숨김(UE). Stats와 Find Results는 같은 자리를 선언해 한
-    // 묶음이 된다. Parameters와 닫아 둔 Preview Scene Settings는 Details와 같은 묶음이다(UE).
+    // 묶음이 된다. Parameters, Nodes Overview, 닫아 둔 Preview Scene Settings는 Details와 같은
+    // 묶음이다(UE).
     if (ready) {
         ready = area.OpenTab(MaterialEditorGraphTab);
     }
@@ -572,11 +582,20 @@ Result<void> MaterialEditorWindow::BuildDocks(const MaterialEditorWindowArgs& ar
         if (ready) {
             ready = area.OpenTab(MaterialEditorParametersTab);
         }
+    }
 
-        // Details가 앞에 선다(UE SetForegroundTab).
-        if (ready) {
-            ready = area.ActivateTab(MaterialEditorDetailsTab);
-        }
+    if (ready) {
+        ready = area.SetClosedPlace(MaterialEditorOverviewTab, MaterialEditorDetailsTab,
+                                    ui::DockSide::Center);
+    }
+
+    if (ready) {
+        ready = area.OpenTab(MaterialEditorOverviewTab);
+    }
+
+    // Details가 앞에 선다(UE SetForegroundTab).
+    if (ready) {
+        ready = area.ActivateTab(MaterialEditorDetailsTab);
     }
 
     if (ready) {
@@ -1111,6 +1130,11 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // 파라미터 목록(13.5절): 더한 파라미터가 탭에 모이고 텍스처를 센다.
+    if (!SelfCheckParameterTabs(context)) {
+        passed = false;
+    }
+
     // 적용(12.4절): 바꾼 뒤에만 Apply가 켜지고, Live Update를 끄면 미리보기가 멈춘다.
     if (!SelfCheckApply(context)) {
         passed = false;
@@ -1131,6 +1155,7 @@ void MaterialEditorWindow::Release() noexcept {
     }
 
     ReleaseParameters();
+    ReleaseOverview();
     ReleaseGraphTools();
     ReleaseNodeViewing();
     if (previewScene_) {

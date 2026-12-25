@@ -1,6 +1,7 @@
 #include "GraphEditingTestSupport.h"
 
 #include <Base/Compiler.h>
+#include <EditorBackend/Documents/FieldSuggestions.h>
 #include <EditorBackend/EditorBackend.module.generated.h>
 #include <EditorBackend/GraphEditing/GraphNodeDescriptionEdit.h>
 #include <EditorBackend/GraphEditing/GraphNodeEditing.h>
@@ -1249,6 +1250,35 @@ TEST(GraphNodeEditing_SessionCloses) {
     CHECK(scene.editing->Document().IsReadOnly());
     CHECK(scene.editing->Show(SampleMain, nodes).Error() == ErrorCode::NotReady);
     scene.editing->Flush();
+}
+
+// 노드 필드의 제안은 대리 문서가 준다. 시작하기 전에 걸어도 되고 뗄 수 있다.
+TEST(GraphNodeEditing_Suggestions) {
+    struct NoSuggestions final : editor::FieldSuggestions {
+        bool Offers(const Guid&) const noexcept override {
+            return false;
+        }
+
+        Result<void> List(const Guid&, Array<String>&) const noexcept override {
+            return Result<void>::Success();
+        }
+    };
+
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    NodeScene scene(env);
+    REQUIRE(scene.Start(env));
+    CHECK(scene.editing->Document().Suggestions() == nullptr);
+    const NoSuggestions first;
+    scene.editing->SetSuggestions(&first);
+    CHECK(scene.editing->Document().Suggestions() == &first);
+    scene.editing->SetSuggestions(nullptr);
+    CHECK(scene.editing->Document().Suggestions() == nullptr);
+
+    GraphNodeEditing early(scene.scene.allocator, *scene.scene.graphs, *scene.scene.graphCommands);
+    early.SetSuggestions(&first);
+    REQUIRE(early.Start(scene.document->Id(), scene.object));
+    CHECK(early.Document().Suggestions() == &first);
 }
 
 // 없는 세션에는 잇지 않는다.

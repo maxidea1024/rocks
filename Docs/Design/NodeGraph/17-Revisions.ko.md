@@ -127,3 +127,4 @@
 - 개정 65(2026-12-25): 노드 메뉴의 `NodeActionsStart` 자리, `GraphCanvas::IsNodeInView`(11.4.17절).
 - 개정 66(2026-12-25): 제목 줄의 눈 버튼과 보는 노드의 제목 색(11.4.17절 GD-V144). `GraphNodeFold`를 `GraphNodeButton`으로 바꿈.
 - 개정 67(2026-12-25): 캔버스가 여는 호스트 팝업(11.4.7절 GD-V145).
+- 개정 68(2026-12-25): 핀 모양 처리기의 노드 제목색 `TitleColor`(11.4.2절). MaterialEditor MED74에서 나옴.

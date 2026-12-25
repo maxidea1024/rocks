@@ -106,6 +106,7 @@ Result<void> MaterialEditorWindow::BuildNodeDetails(const MaterialEditorWindowAr
         }));
     canvas_->SetOnSelectionChanged(
         GraphCanvas::SelectionChangedHandler::CreateLambda([this]() noexcept {
+            detailsNode_ = {};
             selectionPending_ = true;
             ScheduleDetails();
         }));
@@ -188,7 +189,39 @@ void MaterialEditorWindow::FlushDetails() noexcept {
     nodes_->Flush();
 }
 
+Result<bool> MaterialEditorWindow::ShowInDetails(Guid graph, Span<const Guid> items,
+                                                 bool comments) noexcept {
+    if (auto shown = comments ? nodes_->ShowComments(graph, items) : nodes_->Show(graph, items);
+        !shown) {
+        return Result<bool>::Failure(shown.Error());
+    }
+
+    // 앞 대리 객체는 이미 사라졌다. 대상 바꾸기가 실패해도 다음에는 머티리얼로 돌아가야 한다.
+    showingNodes_ = true;
+    if (nodes_->Targets().IsEmpty()) {
+        const Result<void> material = ShowMaterial();
+        return material ? Result<bool>::Success(false) : Result<bool>::Failure(material.Error());
+    }
+
+    const Result<void> shown = details_.retarget.Execute({.document = &nodes_->Document(),
+                                                          .commands = &nodes_->Commands(),
+                                                          .objects = nodes_->Targets(),
+                                                          .defaults = nodes_.Get()});
+    return shown ? Result<bool>::Success(true) : Result<bool>::Failure(shown.Error());
+}
+
 Result<void> MaterialEditorWindow::ShowSelection() noexcept {
+    if (detailsNode_) {
+        const Guid nodes[] = {detailsNode_->node};
+        const auto shown = ShowInDetails(detailsNode_->graph, nodes, false);
+        if (!shown || shown.Value()) {
+            return shown ? Result<void>::Success() : Result<void>::Failure(shown.Error());
+        }
+
+        // 그 노드가 사라졌다.
+        detailsNode_ = {};
+    }
+
     Array<Guid> chosen(allocator_);
     for (const Guid node : canvas_->Selection()) {
         if (auto added = chosen.TryPushBack(node); !added) {
@@ -234,28 +267,54 @@ Result<void> MaterialEditorWindow::ShowSelection() noexcept {
         return Result<void>::Success();
     }
 
-    if (auto shown = comments ? nodes_->ShowComments(canvas_->Graph(), chosen.View())
-                              : nodes_->Show(canvas_->Graph(), chosen.View());
-        !shown) {
-        return shown;
+    const auto shown = ShowInDetails(canvas_->Graph(), chosen.View(), comments);
+    if (!shown) {
+        return Result<void>::Failure(shown.Error());
     }
 
-    // 앞 대리 객체는 이미 사라졌다. 대상 바꾸기가 실패해도 다음에는 머티리얼로 돌아가야 한다.
-    showingNodes_ = true;
-    if (nodes_->Targets().IsEmpty()) {
-        return ShowMaterial();
+    if (shown.Value()) {
+        RevealDetails();
     }
 
-    if (auto shown = details_.retarget.Execute({.document = &nodes_->Document(),
-                                                .commands = &nodes_->Commands(),
-                                                .objects = nodes_->Targets(),
-                                                .defaults = nodes_.Get()});
-        !shown) {
-        return shown;
-    }
-
-    RevealDetails();
     return Result<void>::Success();
+}
+
+void MaterialEditorWindow::ShowNodeInDetails(const GraphNodePlace& place) noexcept {
+    if (!nodes_ || released_) {
+        return;
+    }
+
+    detailsNode_ = place;
+    detailsNodeRevision_ = document_->Revision();
+    selectionPending_ = true;
+    ScheduleDetails();
+    // 같은 묶음의 탭에서 누르므로 앞으로 가져오면 보던 표가 가려진다.
+    if (docks_->IsOpen(MaterialEditorDetailsTab) && !docks_->IsActive(MaterialEditorDetailsTab)) {
+        (void)docks_->FlashTab(MaterialEditorDetailsTab);
+    }
+}
+
+void MaterialEditorWindow::DropMissingDetailsNode() noexcept {
+    if (!detailsNode_ || !CanReadGraph() || detailsNodeRevision_ == document_->Revision()) {
+        return;
+    }
+
+    auto read = model_->Read();
+    if (!read) {
+        // 문서를 다른 쪽이 잡고 있으면 다음 프레임에 본다.
+        return;
+    }
+
+    detailsNodeRevision_ = document_->Revision();
+    const nodegraph::GraphReadView view = read.Value().View();
+    const nodegraph::Graph* graph = view.FindGraph(detailsNode_->graph);
+    if (graph != nullptr && view.FindNode(*graph, detailsNode_->node) != nullptr) {
+        return;
+    }
+
+    detailsNode_ = {};
+    selectionPending_ = true;
+    ScheduleDetails();
 }
 
 Result<void> MaterialEditorWindow::ShowMaterial() noexcept {
@@ -289,6 +348,7 @@ void MaterialEditorWindow::RevealDetails() noexcept {
 
 void MaterialEditorWindow::StopDetails() noexcept {
     detailsTimer_.Reset();
+    detailsNode_ = {};
     selectionPending_ = false;
     if (canvas_) {
         canvas_->SetOnSelectionChanged({});
