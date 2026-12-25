@@ -47,4 +47,8 @@ rocks::usize CountWrittenVelocity(const rocks::Array<rocks::uint8>& velocity) no
 // 화면 귀퉁이의 벽보다 가까운 화소 수다.
 rocks::usize CountPixelsBeforeWall(const rocks::Array<float>& depth) noexcept;
 
+// covered에는 벽보다 가까운 것이 있는데 depth에는 없는 화소 수다. 두 깊이의 크기는 같다.
+rocks::usize CountUncoveredPixels(const rocks::Array<float>& covered,
+                                  const rocks::Array<float>& depth) noexcept;
+
 } // namespace sandbox

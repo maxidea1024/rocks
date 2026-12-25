@@ -98,4 +98,15 @@ usize CountPixelsBeforeWall(const Array<float>& depth) noexcept {
     return count;
 }
 
+usize CountUncoveredPixels(const Array<float>& covered, const Array<float>& depth) noexcept {
+    const float coveredWall = covered.IsEmpty() ? 0.0f : covered[0] * WallDepthMargin;
+    const float wall = depth.IsEmpty() ? 0.0f : depth[0] * WallDepthMargin;
+    usize count = 0;
+    for (usize pixel = 0; pixel < covered.Size() && pixel < depth.Size(); ++pixel) {
+        count += covered[pixel] > coveredWall && depth[pixel] <= wall ? 1u : 0u;
+    }
+
+    return count;
+}
+
 } // namespace sandbox

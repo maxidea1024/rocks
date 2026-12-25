@@ -13694,8 +13694,10 @@ struct InstanceSceneRun {
     bool isVoxel = false;
     // 원근 view만 그리고 장면 색만 읽는다.
     bool isValues = false;
-    // Polyte가 있는 메시를 가장 자세한 cluster로 그린다. 장치가 지원해야 한다.
+    // Polyte가 있는 메시를 Polyte로 그린다. 장치가 지원해야 한다.
     bool isPolyte = false;
+    // Polyte가 고르는 cluster의 모서리 길이(픽셀)다. 기본값은 가장 자세한 cluster만 그린다.
+    float polytePixelsPerEdge = 0.01f;
 };
 
 // run을 그리고 프레임마다 읽는다. view와 조명은 장면 IG의 것이다. 프레임마다 Changes 하나를 만들어
@@ -13762,7 +13764,7 @@ void RunInstanceScene(const InstanceSceneRun& run, render::RenderPath path,
         render::PolyteCaps polyteCaps = render::PolyteCapsOf(device);
         polyteCaps.deferredShaders = gpu.HasDeferredShaders();
         renderer.SetPolyteCaps(polyteCaps);
-        settings.polyte.maxPixelsPerEdge = 0.01f;
+        settings.polyte.maxPixelsPerEdge = run.polytePixelsPerEdge;
         settings.polyte.loadAllPages = true;
     }
 
@@ -14205,6 +14207,11 @@ void RunSplineMeshScene(render::RenderPath path, graphics::Device& device, Alloc
                 run.isPolyte = true;
                 draw(SplineMeshSceneMode::BentPolyte, bentPolyte);
                 CheckSplineMeshScene(baked, bentPolyte, SplineMeshSceneMode::BentPolyte, &Check);
+                // 덜 자세한 cluster로 바뀌는 자리에 틈이 없는지 본다.
+                InstanceGroupSceneReadback coarse(allocator);
+                run.polytePixelsPerEdge = SplineMeshSceneCoarseEdge;
+                draw(SplineMeshSceneMode::BentPolyte, coarse);
+                CheckSplineMeshSceneLods(bentPolyte, coarse, &Check);
             }
 
             for (uint32 index = 0; index < SplineMeshSceneSourceMeshes; ++index) {

@@ -17,6 +17,12 @@ constexpr double SplineMeshNearlyEqual = 1.0e-8;
 // 길이 제곱이 이보다 작은 벡터는 방향이 없다고 본다(UE GetSafeNormal·UE_SMALL_NUMBER). 0만 거르면
 // up과 거의 나란한 방향의 단면이 계산 잔차의 방향으로 펼쳐진다.
 constexpr double SplineMeshMinSquaredLength = 1.0e-8;
+// 휜 상자를 재는 단면의 간격 수와, 이웃한 두 단면 사이에서 roll이 도는 각의 한도(라디안)다.
+constexpr usize SplineBoundsSlices = 32;
+constexpr usize SplineBoundsMaxSlices = 1024;
+constexpr double SplineBoundsRollStep = math::Pi<double> / 16.0;
+// 단면 셋에서 잰 굽은 정도가 그 사이에서 더 커질 수 있는 몫이다.
+constexpr double SplineBoundsMargin = 1.25;
 
 Vec3d SplineSafeNormal(const Vec3d& value) noexcept {
     const double squared = Dot(value, value);
@@ -94,15 +100,39 @@ Vec3d SplinePositionAt(const SplineMeshParams& params, double ratio) noexcept {
            params.endTangent * (cube - square) + params.endPos * (3.0 * square - 2.0 * cube);
 }
 
-// 단면 상자(진행 축을 뺀 메시 상자)를 단면에 놓고 감싼 상자를 합친다.
+// 단면 상자(진행 축을 뺀 메시 상자)를 단면에 놓은 것이다: 가운데와, 메시 세 축으로 뻗는 반 크기다.
+struct SplineBoundsSection {
+    SplineBoundsSection(const SplineMeshSlice& slice, const Vec3d& boxCenter,
+                        const Vec3d& boxExtent) noexcept
+        : center(slice.TransformPoint(boxCenter)),
+          sides{slice.TransformVector(Vec3d(boxExtent.x, 0.0, 0.0)),
+                slice.TransformVector(Vec3d(0.0, boxExtent.y, 0.0)),
+                slice.TransformVector(Vec3d(0.0, 0.0, boxExtent.z))} {
+    }
+
+    Vec3d center;
+    Vec3d sides[3];
+};
+
+// 고르게 놓은 세 단면에서, 단면의 점이 지나는 길이 이웃한 두 단면을 이은 선분에서 벗어나는 양이다.
+// 2차 미분이 c인 길은 간격 h의 선분에서 c·h² / 8보다 멀지 않고, 2차 차분이 c·h²이다.
+Vec3d SplineBoundsBulge(const SplineBoundsSection& head, const SplineBoundsSection& middle,
+                        const SplineBoundsSection& tail) noexcept {
+    Vec3d change = (head.center + tail.center - middle.center * 2.0).GetAbs();
+    for (usize side = 0; side < 3; ++side) {
+        change = change + (head.sides[side] + tail.sides[side] - middle.sides[side] * 2.0).GetAbs();
+    }
+
+    return change * (SplineBoundsMargin / 8.0);
+}
+
+// 놓은 단면들을 감싸는 상자다. padding은 축마다 더 넓히는 양이다.
 struct SplineBoundsBox {
-    void Add(const SplineMeshSlice& slice, const Vec3d& center, const Vec3d& extent) noexcept {
-        const Vec3d placed = slice.TransformPoint(center);
-        const Vec3d reach = slice.TransformVector(Vec3d(extent.x, 0.0, 0.0)).GetAbs() +
-                            slice.TransformVector(Vec3d(0.0, extent.y, 0.0)).GetAbs() +
-                            slice.TransformVector(Vec3d(0.0, 0.0, extent.z)).GetAbs();
-        low = isEmpty ? placed - reach : ComponentMin(low, placed - reach);
-        high = isEmpty ? placed + reach : ComponentMax(high, placed + reach);
+    void Add(const SplineBoundsSection& section, const Vec3d& padding) noexcept {
+        const Vec3d reach = section.sides[0].GetAbs() + section.sides[1].GetAbs() +
+                            section.sides[2].GetAbs() + padding;
+        low = isEmpty ? section.center - reach : ComponentMin(low, section.center - reach);
+        high = isEmpty ? section.center + reach : ComponentMax(high, section.center + reach);
         isEmpty = false;
     }
 
@@ -251,12 +281,35 @@ Vec3d SplineMeshCurve::DeformDirection(double distance, const Vec3d& direction) 
 ComponentBounds SplineMeshCurve::DeformBounds() const noexcept {
     const Vec3d center = WithoutSplineAxis(meshBounds_.origin, axis_);
     const Vec3d extent = WithoutSplineAxis(meshBounds_.boxExtent, axis_);
+    const auto sectionAt = [&](double ratio) noexcept {
+        return SplineBoundsSection(SliceAtRatio(ratio), center, extent);
+    };
+
+    // roll이 여러 바퀴 도는 곡선은 단면을 더 놓는다. smoothstep의 기울기는 1.5까지다.
+    const double turn =
+        math::Abs(params_.endRoll - params_.startRoll) * (smooth_ ? 1.5 : maxRatio_ - minRatio_);
+    const double wanted = math::Min(math::Ceil(turn / SplineBoundsRollStep),
+                                    static_cast<double>(SplineBoundsMaxSlices));
+    const usize slices = math::Max(SplineBoundsSlices, static_cast<usize>(wanted));
+    const double step = (maxRatio_ - minRatio_) / static_cast<double>(slices);
     SplineBoundsBox box;
-    box.Add(SliceAtRatio(minRatio_), center, extent);
-    box.Add(SliceAtRatio(maxRatio_), center, extent);
+    SplineBoundsSection head = sectionAt(minRatio_);
+    SplineBoundsSection middle = sectionAt(minRatio_ + step);
+    for (usize index = 2; index <= slices; ++index) {
+        const SplineBoundsSection tail =
+            sectionAt(index == slices ? maxRatio_ : minRatio_ + step * static_cast<double>(index));
+        const Vec3d bulge = SplineBoundsBulge(head, middle, tail);
+        box.Add(head, bulge);
+        box.Add(middle, bulge);
+        box.Add(tail, bulge);
+        head = middle;
+        middle = tail;
+    }
+
+    // 곡선이 되돌아가는 자리는 정확히 놓는다.
     const auto addInside = [&](double ratio) noexcept {
         if (ratio > minRatio_ && ratio < maxRatio_) {
-            box.Add(SliceAtRatio(ratio), center, extent);
+            box.Add(sectionAt(ratio), Vec3d::Zero());
         }
     };
     const SplineTangentTerms terms(params_);

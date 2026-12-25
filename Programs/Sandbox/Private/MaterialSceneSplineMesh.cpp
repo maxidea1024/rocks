@@ -590,4 +590,42 @@ void CheckSplineMeshScene(const InstanceGroupSceneReadback& baked,
           "scene SM keeps cached shadows until a curve changes");
 }
 
+void CheckSplineMeshSceneLods(const InstanceGroupSceneReadback& finest,
+                              const InstanceGroupSceneReadback& coarse,
+                              InstanceGroupSceneCheck check) noexcept {
+    const bool isPresent = finest.present && coarse.present &&
+                           finest.frames.Size() == SplineMeshSceneFrames &&
+                           coarse.frames.Size() == SplineMeshSceneFrames;
+    check(isPresent, "scene SM coarse run reads back every frame");
+    if (!isPresent) {
+        return;
+    }
+
+    bool isCoarser = false;
+    for (uint32 step = 0; step < SplineMeshSceneFrames; ++step) {
+        const Array<float>& left = finest.frames[step].depth;
+        const Array<float>& right = coarse.frames[step].depth;
+        if (left.Size() != PixelCount || right.Size() != PixelCount) {
+            check(false, "scene SM coarse depth has the size of the view");
+            return;
+        }
+
+        const usize uncovered = CountUncoveredPixels(left, right);
+        const usize added = CountUncoveredPixels(right, left);
+        const SceneImageDifference depth = CompareSceneDepth(left, right);
+        isCoarser = isCoarser || depth.beyond != 0;
+        printf("    scene SM coarse frame %u: %llu pixels uncovered, %llu added, depth %llu beyond "
+               "tolerance\n",
+               step + 1, static_cast<unsigned long long>(uncovered),
+               static_cast<unsigned long long>(added),
+               static_cast<unsigned long long>(depth.beyond));
+        const double limit = static_cast<double>(PixelCount) * SceneImageEdgeFraction;
+        check(static_cast<double>(uncovered) <= limit && static_cast<double>(added) <= limit,
+              "scene SM coarse clusters cover the same pixels as the finest clusters");
+    }
+
+    // 같은 cluster를 그렸으면 위의 대조에 뜻이 없다.
+    check(isCoarser, "scene SM coarse run draws other clusters");
+}
+
 } // namespace sandbox

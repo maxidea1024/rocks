@@ -144,7 +144,8 @@ void SplineMeshReference::BendBox(Vec3d& center, Vec3d& extent) const noexcept {
 
     const double ratioStep = meshRange_ == 0.0 ? 0.0 : spacing / math::Abs(meshRange_);
     const double padding =
-        math::Min(bulge_ * ratioStep * ratioStep * 0.125, maxStretch_ * spacing * 0.5);
+        math::Min(bulge_ * ratioStep * ratioStep * 0.125 + maxStretch_ * spacing / 32.0,
+                  maxStretch_ * spacing * 0.5);
     center = (lowest + highest) * 0.5;
     extent = ((highest - lowest) * 0.5 + Vec3d::Splat(padding)) * boundsScale_;
 }

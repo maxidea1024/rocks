@@ -94,8 +94,9 @@ public:
     // 자리에서는 쌍법선의 부호도 바꿔야 한다.
     Vec3d DeformDirection(double distance, const Vec3d& direction) const noexcept;
 
-    // 휜 메시를 감싸는 상자다(UE ComputeDistortedBounds — 46.5절). 단면 상자를 범위의 양 끝과
-    // 곡선의 x·y·z 극값 자리에 놓고 감싼다. 두 극값 사이에서 단면이 돌거나 커지는 몫은 들지 않는다.
+    // 휜 메시를 감싸는 상자다(46.5절). 단면 상자를 범위에 고르게 놓고, 단면 사이로 부푸는 만큼
+    // 넓히고, 곡선의 x·y·z 극값 자리를 더한다. UE ComputeDistortedBounds는 양 끝과 극값만 놓아서
+    // 그 사이에서 단면이 돌거나 커지는 몫이 상자 밖으로 나간다.
     ComponentBounds DeformBounds() const noexcept;
 
     // 메시 진행 축 값(cm)의 자리에서 메시가 거울상이 되는지다. 단면 배율 하나만 음수이거나, 경계

@@ -117,8 +117,10 @@ bool HoldsPadding(RandomStream& random, const SplineMeshCurve& curve, const Comp
     const Vec3d middle = first + units[axis] * (length * random.NextDouble01());
     const double range = math::Abs(curve.MeshRange());
     const double step = range == 0.0 ? 0.0 : length / range;
-    const double pad = math::Min(static_cast<double>(desc.polyteBulge) * step * step / 8.0,
-                                 static_cast<double>(desc.polyteMaxStretch) * length * 0.5);
+    const double stretch = static_cast<double>(desc.polyteMaxStretch);
+    const double pad = math::Min(static_cast<double>(desc.polyteBulge) * step * step / 8.0 +
+                                     stretch * length / 32.0,
+                                 stretch * length * 0.5);
     const Vec3d start = curve.DeformPoint(first);
     const Vec3d end = curve.DeformPoint(last);
     const Vec3d bent = curve.DeformPoint(middle);

@@ -471,7 +471,8 @@ TEST(SplineMesh_BoundsCoverBends) {
     arch.startTangent = Vec3d(100.0, 0.0, 200.0);
     arch.endTangent = Vec3d(100.0, 0.0, -200.0);
     const ComponentBounds arched = CurveOf(arch).DeformBounds();
-    CHECK(Near(arched.origin.z + arched.boxExtent.z, 50.0 + MeshHalfHeight));
+    const double top = arched.origin.z + arched.boxExtent.z;
+    CHECK(top >= 50.0 + MeshHalfHeight - Tolerance && top < 50.0 + MeshHalfHeight + 0.2);
 
     // z(A) = 200(2A³ − 3A² + A)라 극값이 ±19.245다.
     SplineMeshParams wave;
@@ -482,31 +483,48 @@ TEST(SplineMesh_BoundsCoverBends) {
     CHECK(waved.origin.z - waved.boxExtent.z <= -crest - MeshHalfHeight + Tolerance);
 }
 
-// 무작위 곡선의 중심선과 양 끝 단면이 휜 상자 안에 있다(offset과 roll은 없다 — 극값 사이에서 단면이
-// 도는 몫은 상자에 들지 않는다). 경계 값으로 늘인 곡선도 같다.
-TEST(SplineMesh_BoundsHoldCenterLine) {
+// 무작위 곡선(roll, 배율, offset, smoothstep, 경계 값으로 늘인 범위)의 모든 단면 귀퉁이가 휜 상자
+// 안에 있다. 상자가 메시보다 쓸데없이 크지도 않다.
+TEST(SplineMesh_BoundsHoldEverySection) {
     RandomStream random(RandomSeed + 2);
     constexpr double Slack = 1.0e-6;
+    constexpr int32 Sections = 500;
     for (int32 index = 0; index < RandomCurves; ++index) {
         SplineMeshParams params = RandomParams(random);
-        params.startOffset = params.endOffset = Vec2d(0.0, 0.0);
-        params.startRoll = params.endRoll = 0.0;
-        const bool hasBoundaries = index % 2 != 0;
-        const SplineMeshCurve curve =
-            CurveOf(params, false, hasBoundaries ? 20.0 : 0.0, hasBoundaries ? 70.0 : 0.0);
-        const ComponentBounds bounds = curve.DeformBounds();
-        for (int32 sample = 0; sample <= PointsPerCurve; ++sample) {
-            const double distance = MeshLength * sample / PointsPerCurve;
-            REQUIRE(Contains(bounds, curve.DeformPoint(Vec3d(distance, 0.0, 0.0)), Slack));
+        if (index % 8 == 0) {
+            params.endRoll = params.startRoll + 40.0 * math::Pi<double>;
         }
 
-        for (uint32 corner = 0; corner < 8; ++corner) {
-            const Vec3d point((corner & 1u) != 0 ? MeshLength : 0.0,
-                              (corner & 2u) != 0 ? MeshHalfWidth : -MeshHalfWidth,
-                              (corner & 4u) != 0 ? MeshHalfHeight : -MeshHalfHeight);
-            REQUIRE(Contains(bounds, curve.DeformPoint(point), Slack));
+        const bool hasBoundaries = index % 2 != 0;
+        const SplineMeshCurve curve =
+            CurveOf(params, index % 3 == 0, hasBoundaries ? 20.0 : 0.0, hasBoundaries ? 70.0 : 0.0);
+        const ComponentBounds bounds = curve.DeformBounds();
+        Vec3d low = curve.DeformPoint(Vec3d::Zero());
+        Vec3d high = low;
+        for (int32 sample = 0; sample <= Sections; ++sample) {
+            const double distance = MeshLength * sample / Sections;
+            for (uint32 corner = 0; corner < 4; ++corner) {
+                const Vec3d point = curve.DeformPoint(
+                    Vec3d(distance, (corner & 1u) != 0 ? MeshHalfWidth : -MeshHalfWidth,
+                          (corner & 2u) != 0 ? MeshHalfHeight : -MeshHalfHeight));
+                REQUIRE(Contains(bounds, point, Slack));
+                low = ComponentMin(low, point);
+                high = ComponentMax(high, point);
+            }
         }
+
+        REQUIRE(bounds.sphereRadius <= (high - low).Length() * 0.5 * 1.25);
     }
+}
+
+// 접선은 그대로인데 반 바퀴 도는 널빤지다. 양 끝 단면은 눕고 가운데 단면은 선다.
+TEST(SplineMesh_BoundsHoldTwistedMiddle) {
+    SplineMeshParams twisted;
+    twisted.endRoll = math::Pi<double>;
+    const double tallest = math::Max(MeshHalfWidth, MeshHalfHeight);
+    const ComponentBounds bounds = CurveOf(twisted).DeformBounds();
+    CHECK(bounds.boxExtent.y >= tallest - Tolerance && bounds.boxExtent.y < tallest * 1.1);
+    CHECK(bounds.boxExtent.z >= tallest - Tolerance && bounds.boxExtent.z < tallest * 1.1);
 }
 
 } // namespace spline_mesh_curve_tests_file

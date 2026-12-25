@@ -22,7 +22,8 @@
 // 추가하므로 velocity는 대조하지 않는다.
 //
 // Deferred는 휘지 않은 메시에 Polyte를 붙인 run도 그린다. 가장 자세한 cluster가 원래 삼각형이라
-// 구운 그림과 같아야 한다.
+// 구운 그림과 같아야 한다. 덜 자세한 cluster로 한 번 더 그려, 휜 LOD 구와 오차로 고른 cluster가
+// 틈 없이 같은 자리를 덮는지 본다.
 namespace sandbox {
 
 inline constexpr rocks::uint32 SplineMeshSceneFrames = 5;
@@ -33,6 +34,8 @@ inline constexpr rocks::uint32 SplineMeshSceneSourceMeshes = 3;
 inline constexpr rocks::uint32 SplineMeshSceneMeshCount =
     SplineMeshSceneSourceMeshes + SplineMeshScenePieces * 2;
 inline constexpr rocks::render::RenderSceneId SplineMeshSceneId{77, 1, 0};
+// 덜 자세한 run이 고르는 cluster의 모서리 길이(픽셀)다.
+inline constexpr float SplineMeshSceneCoarseEdge = 4.0f;
 
 // 장면을 그리는 방법이다.
 enum class SplineMeshSceneMode : rocks::uint8 {
@@ -110,5 +113,11 @@ private:
 void CheckSplineMeshScene(const InstanceGroupSceneReadback& baked,
                           const InstanceGroupSceneReadback& bent, SplineMeshSceneMode mode,
                           InstanceGroupSceneCheck check) noexcept;
+
+// 가장 자세한 cluster로 그린 run과 덜 자세한 cluster로 그린 run이 같은 픽셀을 덮는지 본다. 물체의
+// 경계는 오차만큼 다를 수 있다.
+void CheckSplineMeshSceneLods(const InstanceGroupSceneReadback& finest,
+                              const InstanceGroupSceneReadback& coarse,
+                              InstanceGroupSceneCheck check) noexcept;
 
 } // namespace sandbox

@@ -79,10 +79,12 @@ void BendPolyteBox(PolyteCullBend bend, inout float3 center, inout float3 extent
             highest = max(highest, placed + reach);
         }
 
-        // 단면 사이의 점은 이웃한 두 단면을 이은 선분에서 이만큼, 가까운 단면에서 배율만큼보다 멀지 않다.
+        // 단면 사이의 점은 이웃한 두 단면을 이은 선분에서 이만큼, 가까운 단면에서 배율만큼보다 멀지 않다. 1/32은
+        // 2차 미분을 잰 표본이 놓칠 수 있는 꺾임의 몫이다(56.10.3절).
         const float range = abs(spline.endTangent.w);
         const float ratioStep = range == 0.0 ? 0.0 : spacing / range;
-        const float padding = min(bend.bulge * ratioStep * ratioStep * 0.125, bend.maxStretch * spacing * 0.5);
+        const float padding = min(bend.bulge * ratioStep * ratioStep * 0.125 + bend.maxStretch * spacing / 32.0,
+                                  bend.maxStretch * spacing * 0.5);
         center = (lowest + highest) * 0.5;
         extent = ((highest - lowest) * 0.5 + padding) * bend.boundsScale;
     }
