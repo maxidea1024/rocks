@@ -122,6 +122,20 @@ public:
     }
 };
 
+// 아이콘 없이 고른 동안의 선만 있는 컴포넌트다.
+class LineOnlyComponent final : public SceneComponent {
+    ROCKS_NATIVE_TYPE(LineOnlyComponent, SceneComponent, 0x31f8a6d05c9b4e72ull,
+                      0xa4d07b93e6185fc2ull)
+
+public:
+    explicit LineOnlyComponent(Allocator& allocator) noexcept : SceneComponent(allocator) {
+    }
+
+    bool HasEditorSelectionLines() const noexcept override {
+        return true;
+    }
+};
+
 struct SpriteFixture {
     explicit SpriteFixture(WorldKind kind = WorldKind::Editor) noexcept
         : types(allocator), modules(types, allocator) {
@@ -210,6 +224,30 @@ bool TriggerShows(SpriteFixture& fixture, AssetId expected) noexcept {
 }
 
 } // namespace
+
+// 선만 있는 컴포넌트도 에디터 World에서 항목이 생긴다. 그림은 없다. 게임 World에는 생기지 않는다.
+TEST(EditorSprite_LinesNeedNoPicture) {
+    for (const WorldKind kind : {WorldKind::Editor, WorldKind::Game}) {
+        SpriteFixture fixture(kind);
+        REQUIRE(fixture.world);
+        auto token = RegisterNativeClass<LineOnlyComponent>(fixture.types);
+        REQUIRE(token);
+        auto actor = fixture.world->SpawnActor<PlainActor>();
+        REQUIRE(actor);
+        const uint32 before = fixture.scene.Live(RenderVisualizerKind::EditorSprite);
+        auto component = fixture.world->AddComponent<LineOnlyComponent>(actor.Value());
+        REQUIRE(component);
+        const bool isEditor = kind == WorldKind::Editor;
+        CHECK(fixture.scene.HasSprite(component.Value()) == isEditor);
+        CHECK(fixture.Sprite(component.Value()).IsNull());
+        REQUIRE(fixture.world->DestroyComponent(component.Value()));
+        REQUIRE(fixture.world->Tick(FrameSeconds));
+        CHECK(fixture.scene.Live(RenderVisualizerKind::EditorSprite) == before);
+        REQUIRE(fixture.world->Shutdown());
+        fixture.world.Reset();
+        CHECK(fixture.types.Unregister(token.Value()).IsOk());
+    }
+}
 
 // 아이콘 항목은 에디터 World에만 있다. 등록에 생기고 파괴에 없어진다.
 TEST(EditorSprite_OnlyInEditorWorld) {

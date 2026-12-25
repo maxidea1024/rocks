@@ -289,6 +289,10 @@ bool TerrainTexturePatch::IsUsableData(const TerrainWeightPatch& patch) const no
 }
 
 Result<void> TerrainTexturePatch::CollectEditCompanions(EditCompanions& out) const noexcept {
+    if (auto added = TerrainPatchComponent::CollectEditCompanions(out); !added) {
+        return added;
+    }
+
     const EditChange& change = out.Change();
     const TexturePatchFieldIds& ids = TexturePatchFields();
     if (change.origin == EditOrigin::User && change.memberField == ids.encoding) {
@@ -312,6 +316,7 @@ Result<void> TerrainTexturePatch::CollectEditCompanions(EditCompanions& out) con
 }
 
 void TerrainTexturePatch::AfterEdit(const EditChange& change) noexcept {
+    TerrainPatchComponent::AfterEdit(change);
     const TexturePatchFieldIds& ids = TexturePatchFields();
     const bool isEdit = change.origin == EditOrigin::User || change.origin == EditOrigin::Tool;
     if (!isEdit || !change.changed || change.cancelled || change.path.steps.IsEmpty()) {

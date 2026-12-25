@@ -37,6 +37,7 @@ class InspectorView;
 namespace ui {
 
 class Application;
+class Button;
 class NoticeBox;
 class SegmentedControl;
 class TextComboBox;
@@ -95,6 +96,13 @@ public:
     ui::NoticeBox* BlockNotice() const noexcept {
         return notice_.Get();
     }
+    // 붙지 않은 패치의 알림과 단추다(15.11절).
+    ui::NoticeBox* PatchNotice() const noexcept {
+        return patchNotice_.Get();
+    }
+    ui::Button* FixPatchesButton() const noexcept {
+        return fixPatches_.Get();
+    }
     ui::SegmentedControl* ToolModes() const noexcept {
         return toolModes_.Get();
     }
@@ -134,6 +142,7 @@ private:
     Result<void> BuildParts(const Args& args) noexcept;
     Result<void> BuildInspector(const Args& args) noexcept;
     Result<void> BuildStack() noexcept;
+    Result<void> BuildPatchNotice() noexcept;
     Result<void> BuildToolModes() noexcept;
     // 탭마다 도구 막대 하나다. 지금 탭의 것만 보인다.
     Result<void> BuildTools() noexcept;
@@ -173,6 +182,10 @@ private:
 
     SharedPtr<ui::VerticalStack> stack_;
     SharedPtr<ui::NoticeBox> notice_;
+    // 알림과 단추를 함께 보이고 감춘다.
+    SharedPtr<ui::VerticalStack> patches_;
+    SharedPtr<ui::NoticeBox> patchNotice_;
+    SharedPtr<ui::Button> fixPatches_;
     SharedPtr<ui::SegmentedControl> toolModes_;
     SharedPtr<ui::ToolBar> tools_[TerrainToolModeCount];
     SharedPtr<ui::TextLabel> description_;

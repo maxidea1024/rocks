@@ -9,6 +9,7 @@
 #include "Mode/TerrainEditCommands.h"
 #include "Mode/TerrainEditMode.h"
 #include "Mode/TerrainViewMenu.h"
+#include "Panel/Patch/TerrainPatchDetails.h"
 #include "Panel/Proxy/TerrainProxyDetails.h"
 #include "Panel/Spline/TerrainSplineDetails.h"
 #include "TerrainEditorHoleNotice.h"
@@ -123,11 +124,12 @@ public:
             return registered;
         }
 
-        return RegisterDetails(levelEditor->Modes(), context);
+        return RegisterDetails(*shell, levelEditor->Modes(), context);
     }
 
     void Shutdown() noexcept override {
         // 새로 짓는 Inspector가 끝난 모드를 보지 않게 배치를 먼저 뗀다.
+        patchDetails_.Reset();
         proxyDetails_.Reset();
         splineDetails_.Reset();
         // 모드를 먼저 끝낸다(서비스와 명령을 쓴다). 그 뒤 서비스 토큰을 놓고(열린 World의 처리기를
@@ -242,8 +244,9 @@ private:
         return added;
     }
 
-    // 고른 spline의 Inspector 줄(8.12.6절)과 지형 Actor의 배치(9.8.5절)를 더한다.
-    Result<void> RegisterDetails(editor::EditorModeManager& modes,
+    // 고른 spline의 Inspector 줄(8.12.6절), 지형 Actor의 배치(9.8.5절), 패치의 배치(15.11절)를
+    // 더한다.
+    Result<void> RegisterDetails(editor::EditorShell& shell, editor::EditorModeManager& modes,
                                  ModuleStartContext& context) noexcept {
         auto* inspector = context.Loader().Find<editor::InspectorModuleApi>(
             editor::InspectorModuleApi::ModuleName);
@@ -277,6 +280,18 @@ private:
         }
 
         proxyDetails_ = Move(proxy.Value());
+        auto patch = SharedPtr<TerrainPatchDetails>::TryMake(TerrainAllocator(), TerrainAllocator(),
+                                                             *service_, shell.Notifications());
+        added = patch ? patch.Value()->Register(inspector->ClassLayouts())
+                      : Result<void>::Failure(patch.Error());
+        if (!added) {
+            Log::Error(LogTerrainEditor,
+                       "The terrain patch details could not be registered: {Error}",
+                       ErrorCodeName(added.Error()));
+            return added;
+        }
+
+        patchDetails_ = Move(patch.Value());
         return added;
     }
 
@@ -299,6 +314,7 @@ private:
     TerrainBuildMenu buildMenu_;
     SharedPtr<TerrainSplineDetails> splineDetails_;
     SharedPtr<TerrainProxyDetails> proxyDetails_;
+    SharedPtr<TerrainPatchDetails> patchDetails_;
 };
 
 } // namespace

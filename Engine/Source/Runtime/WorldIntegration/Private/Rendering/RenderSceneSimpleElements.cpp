@@ -420,9 +420,9 @@ void VisualizerAppendShape(World& world, ObjectHandle component, RenderVisualize
     }
 }
 
-// 모은 선을 렌더 장면의 선으로 옮긴다. 오류: 할당 실패.
-Result<void> VisualizerMoveLines(const ShapeLineList& lines,
-                                 Array<render::RenderSimpleLine>& out) noexcept {
+// 모은 선을 렌더 장면의 선으로 옮긴다. 가리지 않는 선은 foreground에 간다. 오류: 할당 실패.
+Result<void> VisualizerMoveLines(const ShapeLineList& lines, Array<render::RenderSimpleLine>& out,
+                                 Array<render::RenderSimpleLine>& foreground) noexcept {
     if (lines.HasFailed()) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -430,7 +430,7 @@ Result<void> VisualizerMoveLines(const ShapeLineList& lines,
     for (const ShapeLine& line : lines.Lines()) {
         const render::RenderSimpleLine moved{line.start, line.end, VisualizerPacked(line.color),
                                              line.thickness};
-        if (auto pushed = out.TryPushBack(moved); !pushed) {
+        if (auto pushed = (line.isForeground ? foreground : out).TryPushBack(moved); !pushed) {
             return pushed;
         }
     }
@@ -576,6 +576,7 @@ void RenderSceneSubsystem::ReleaseVisualizers() noexcept {
 
 Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDesc* view) noexcept {
     visualizerLines_.Clear();
+    visualizerForegroundLines_.Clear();
     visualizerPoints_.Clear();
     visualizerTriangles_.Clear();
     visualizerSprites_.Clear();
@@ -640,7 +641,8 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
             VisualizerAppendShape(*world_, visualizer.component, visualizer.kind,
                                   EditorSelectionOf(visualizer.component), selectionColors,
                                   visualizerShapeLines_);
-            result = VisualizerMoveLines(visualizerShapeLines_, visualizerLines_);
+            result = VisualizerMoveLines(visualizerShapeLines_, visualizerLines_,
+                                         visualizerForegroundLines_);
         } else if (visualizer.kind == RenderVisualizerKind::Lines) {
             (void)world_->With<PrimitiveComponent>(
                 visualizer.component, [&](PrimitiveComponent& component) noexcept {
@@ -748,7 +750,8 @@ Result<void> RenderSceneSubsystem::BuildVisualizerElements(const render::ViewDes
                         component.AppendEditorSelectionLines(visualizerShapeLines_);
                     }
                 });
-            result = VisualizerMoveLines(visualizerShapeLines_, visualizerLines_);
+            result = VisualizerMoveLines(visualizerShapeLines_, visualizerLines_,
+                                         visualizerForegroundLines_);
         }
 #endif
     }
@@ -830,7 +833,7 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
         lines != nullptr && (!lines->IsEmpty() || !lines->SourceBatcher().IsEmpty());
     const bool hasVisualizers = !visualizerLines_.IsEmpty() || !visualizerPoints_.IsEmpty() ||
                                 !visualizerTriangles_.IsEmpty() || !visualizerSprites_.IsEmpty();
-    if (!hasLines && !hasVisualizers) {
+    if (!hasLines && !hasVisualizers && visualizerForegroundLines_.IsEmpty()) {
         return Result<void>::Success();
     }
 
@@ -867,8 +870,9 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
         }
     }
 
-    // 깊이 그룹마다 디버그 그리기 집합 하나와 시각화 집합 하나다.
-    auto sets = arena.TryNewArray<render::RenderSimpleElementSet>(groupCount + 1);
+    // 깊이 그룹마다 디버그 그리기 집합 하나, 시각화 집합 하나, 시각화의 가리지 않는 선 집합
+    // 하나다.
+    auto sets = arena.TryNewArray<render::RenderSimpleElementSet>(groupCount + 2);
     if (!sets) {
         return Result<void>::Failure(sets.Error());
     }
@@ -960,6 +964,21 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
         set.points = visualizerPoints.Value();
         set.triangles = visualizerTriangles.Value();
         set.sprites = visualizerSprites.Value();
+    }
+
+    if (!visualizerForegroundLines_.IsEmpty()) {
+        auto foregroundLines =
+            arena.TryNewArray<render::RenderSimpleLine>(visualizerForegroundLines_.Size());
+        if (!foregroundLines) {
+            return Result<void>::Failure(foregroundLines.Error());
+        }
+
+        platform::MemoryCopy(foregroundLines.Value().Data(), visualizerForegroundLines_.Data(),
+                             visualizerForegroundLines_.Size() * sizeof(render::RenderSimpleLine));
+        render::RenderSimpleElementSet& set = sets.Value()[setCount++];
+        set.collection = VisualizerCollection();
+        set.group = render::RenderDepthGroup::Foreground;
+        set.lines = foregroundLines.Value();
     }
 
     out = Span<const render::RenderSimpleElementSet>(sets.Value().Data(), setCount);

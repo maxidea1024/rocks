@@ -16,6 +16,7 @@
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/Primitives/ShapeLineList.h>
 #include <World/World.h>
 
 #include "TerrainWorldTestSupport.h"
@@ -57,6 +58,41 @@ struct TexturePatchScene {
 };
 
 } // namespace
+
+// 고른 표시는 패치 자리의 빨간 네모다. 컴포넌트의 자리, 회전, 크기를 따르고 가려지지 않는다. 끈
+// 패치에는 없다.
+TEST(Terrain_TexturePatchSelectionLines) {
+    constexpr double Near = 1.0e-6;
+    TexturePatchScene scene;
+    REQUIRE(scene.ready);
+    ShapeLineList lines(TerrainAllocator());
+    (void)scene.Change([&](TerrainTexturePatch& value) noexcept {
+        CHECK(value.HasEditorSelectionLines());
+        CHECK(value.SetUnscaledCoverage(Vec2d(200.0, 100.0)));
+        // Yaw 90도: 로컬 +X가 world +Y로, 로컬 +Y가 world -X로 간다.
+        const Quatd quarter =
+            Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.0, 1.0), math::DegreesToRadians(90.0));
+        CHECK(value.SetRelativeTransform(
+            Transform(quarter, Vec3d(1000.0, 500.0, 30.0), Vec3d(2.0, 1.0, 1.0))));
+        value.AppendEditorSelectionLines(lines);
+    });
+    const Vec3d corners[] = {
+        {1050.0, 300.0, 30.0}, {1050.0, 700.0, 30.0}, {950.0, 700.0, 30.0}, {950.0, 300.0, 30.0}};
+    REQUIRE(!lines.HasFailed() && lines.Lines().Size() == 4);
+    for (usize index = 0; index < lines.Lines().Size(); ++index) {
+        const ShapeLine& line = lines.Lines()[index];
+        CHECK((line.start - corners[index]).Length() < Near);
+        CHECK((line.end - corners[(index + 1) % 4]).Length() < Near);
+        CHECK(line.color == Color::Red() && line.isForeground && line.thickness == 3.0f);
+    }
+
+    lines.Clear();
+    (void)scene.Change([&](TerrainTexturePatch& value) noexcept {
+        CHECK(value.SetPatchEnabled(false));
+        value.AppendEditorSelectionLines(lines);
+    });
+    CHECK(lines.Lines().IsEmpty());
+}
 
 // 기본값은 UE와 같다. 값을 바꾸면 알리고, 같은 값이면 알리지 않는다. 맞지 않는 값은 받지 않는다.
 TEST(Terrain_TexturePatchValues) {

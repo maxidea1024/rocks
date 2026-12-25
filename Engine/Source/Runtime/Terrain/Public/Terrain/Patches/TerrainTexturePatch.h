@@ -225,6 +225,13 @@ public:
     // 부르지 않는다. 읽기 오류(데이터가 없는 상태가 된다)는 TerrainPatchDataSet::Read와 같다.
     Result<void> WriteNativeEditData(NativeEditDataWriter& out) const noexcept;
     Result<void> ReadNativeEditData(NativeEditDataReader& in) noexcept;
+
+    // 고르면 덮는 사각형을 빨간 선으로 보인다(15.11절). 꺼진 패치는 보이지 않는다.
+    bool HasEditorSelectionLines() const noexcept override {
+        return true;
+    }
+
+    void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override;
 #endif
 
 private:

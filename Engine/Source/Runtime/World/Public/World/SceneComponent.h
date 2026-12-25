@@ -461,14 +461,21 @@ public:
 
     // 에디터에서 이 컴포넌트나 소유 Actor를 골랐을 때 더 그릴 선을 넣는다(UE
     // FComponentVisualizer::DrawVisualization). 기본은 아무것도 넣지 않는다. 범위가 눈에 보이지
-    // 않는 컴포넌트가 재정의한다. 아이콘이 있는 컴포넌트에만, 고른 동안 프레임마다 불린다. 선은
-    // world 공간이고, 눌러서 고를 수 없다.
+    // 않는 컴포넌트가 재정의한다. 아이콘이 있거나 HasEditorSelectionLines가 참인 컴포넌트에만, 고른
+    // 동안 프레임마다 불린다. 선은 world 공간이고, 눌러서 고를 수 없다. 물체에 가리면 안 되는 선은
+    // ShapeLine::isForeground로 넣는다.
     //
     // 사용 예:
     //   void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override {
     //       lines.AddSphere(WorldLocation(), ShapeAxes{}, radius, Color::Yellow());
     //   }
     virtual void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept;
+
+    // 아이콘이 없어도 고르면 AppendEditorSelectionLines의 선을 그리는지다. 기본은 거짓이다. 아이콘
+    // 없이 선만 있는 컴포넌트가 참으로 재정의한다. 값은 타입마다 고정이어야 한다.
+    virtual bool HasEditorSelectionLines() const noexcept {
+        return false;
+    }
 #endif
 
 private:

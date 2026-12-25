@@ -92,6 +92,18 @@ constexpr TextLiteral ResizeNoticeFailed =
     Loc("TerrainEditor.Resize.Failed",
         "The new component size or region grid could not be applied. The Output Log has the "
         "details.");
+constexpr TextLiteral UnassignedPatchText =
+    Loc("TerrainEditor.Patches.UnassignedOne",
+        "1 terrain patch is not assigned to an edit layer. It does not change the terrain.");
+constexpr TextLiteral UnassignedPatchesText =
+    Loc("TerrainEditor.Patches.UnassignedMany",
+        "{Count} terrain patches are not assigned to an edit layer. They do not change the "
+        "terrain.");
+constexpr TextLiteral FixPatchesText = Loc("TerrainEditor.Patches.Fix", "Fix Patch Bindings");
+constexpr TextLiteral FixPatchesTip =
+    Loc("TerrainEditor.Patches.FixTip",
+        "Assign every such patch to a patch edit layer. A layer is created when the terrain has "
+        "none.");
 constexpr TextLiteral SplineNoticeNoLayer =
     Loc("TerrainEditor.Splines.NoLayer",
         "This terrain has no Splines edit layer, so splines do not change it.");
@@ -459,6 +471,19 @@ Text TerrainResizeRefusalText(TerrainResizeRefusal refusal) noexcept {
     }
 
     return Text();
+}
+
+Text TerrainUnassignedPatchesText(usize count) noexcept {
+    return count == 1 ? Text(UnassignedPatchText)
+                      : UnassignedPatchesText.Format({{"Count", static_cast<uint64>(count)}});
+}
+
+Text TerrainFixPatchesText() noexcept {
+    return Text(FixPatchesText);
+}
+
+Text TerrainFixPatchesToolTip() noexcept {
+    return Text(FixPatchesTip);
 }
 
 Text TerrainResizeFailedText() noexcept {

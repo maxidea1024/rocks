@@ -107,6 +107,12 @@ Text TerrainLayerBusyText() noexcept;
 // 자동으로 채우다가 일부 layer를 채우지 못했다.
 Text TerrainAutoFillPartialText() noexcept;
 
+// count개의 패치가 edit layer에 붙지 않았다(15.11절).
+Text TerrainUnassignedPatchesText(usize count) noexcept;
+// 붙지 않은 패치를 붙이는 단추의 글과 툴팁이다.
+Text TerrainFixPatchesText() noexcept;
+Text TerrainFixPatchesToolTip() noexcept;
+
 // 도구의 이름과 한 줄 설명이다(UE 도구 막대의 이름과 툴팁).
 Text TerrainToolName(TerrainToolKind kind) noexcept;
 Text TerrainToolDescription(TerrainToolKind kind) noexcept;

@@ -1,0 +1,38 @@
+// 붙지 않은 지형 패치의 알림과 고치기(Docs/Design/Terrain 15.11절).
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../TerrainEditorLog.h"
+#include "../Tools/TerrainToolTarget.h"
+#include "TerrainEditMode.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <TerrainEditor/TerrainEditorMerge.h>
+#include <TerrainEditor/TerrainEditorPatchBindings.h>
+
+namespace rocks {
+
+usize TerrainEditMode::UnassignedPatchCount() const noexcept {
+    TerrainEditorMerge* const merge = target_->Merge();
+    return merge != nullptr ? merge->PatchBindings().UnassignedCount() : 0;
+}
+
+void TerrainEditMode::FixPatchBindings() noexcept {
+    TerrainEditorMerge* const merge = target_->Merge();
+    // 고른 layer를 칠할 수 없는 것은 상관없다.
+    const TerrainEditBlock block = Block();
+    if (merge == nullptr || (block != TerrainEditBlock::None && !IsTerrainLayerBlock(block))) {
+        return;
+    }
+
+    if (auto fixed = merge->PatchBindings().FixAll(); !fixed) {
+        Log::Warning(LogTerrainEditor, "The terrain patches could not be fixed: {Error}",
+                     ErrorCodeName(fixed.Error()));
+    }
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

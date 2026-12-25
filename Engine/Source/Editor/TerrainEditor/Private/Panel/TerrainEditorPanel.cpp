@@ -29,6 +29,7 @@
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/SegmentOption.h>
 #include <UiFramework/Controls/SegmentedControl.h>
 #include <UiFramework/Controls/TextComboBox.h>
@@ -242,10 +243,52 @@ Result<void> TerrainEditorPanel::BuildParts(const Args& args) noexcept {
     }
 
     if (built) {
+        built = BuildPatchNotice();
+    }
+
+    if (built) {
         built = BuildToolModes();
     }
 
     return built ? BuildTools() : Move(built);
+}
+
+Result<void> TerrainEditorPanel::BuildPatchNotice() noexcept {
+    auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
+    auto notice = SharedPtr<ui::NoticeBox>::TryMake(allocator_, allocator_, shaper_);
+    auto button = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
+    auto label =
+        ui::MakePlainLabel(allocator_, shaper_, TerrainFixPatchesText(), ui::NormalFontSize);
+    if (!stack || !notice || !button || !label) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    patches_ = stack.Value();
+    patchNotice_ = notice.Value();
+    fixPatches_ = button.Value();
+    auto built = patchNotice_->Initialize({.kind = ui::NoticeKind::Warning});
+    if (built) {
+        built =
+            fixPatches_->Construct({.content = label.Value(),
+                                    .horizontalAlignment = ui::StackAlignment::Center,
+                                    .verticalAlignment = ui::StackAlignment::Center,
+                                    .onClicked = Delegate<void()>::CreateLambda([this]() noexcept {
+                                        if (mode_ != nullptr) {
+                                            mode_->FixPatchBindings();
+                                            Schedule();
+                                        }
+                                    })});
+    }
+
+    if (built) {
+        built = ui::SetTextToolTip(*fixPatches_, allocator_, shaper_, TerrainFixPatchesToolTip());
+    }
+
+    if (built) {
+        built = patches_->TryAddSlot(patchNotice_, PanelPaddedSlot());
+    }
+
+    return built ? patches_->TryAddSlot(fixPatches_, PanelPaddedSlot()) : Move(built);
 }
 
 Result<void> TerrainEditorPanel::BuildToolModes() noexcept {
@@ -346,6 +389,10 @@ Result<void> TerrainEditorPanel::BuildStack() noexcept {
     }
 
     auto built = stack.Value()->TryAddSlot(notice_, PanelPaddedSlot());
+    if (built) {
+        built = stack.Value()->TryAddSlot(patches_, {});
+    }
+
     if (built) {
         built = stack.Value()->TryAddSlot(toolModes_, PanelPaddedSlot());
     }
@@ -483,8 +530,15 @@ Result<void> TerrainEditorPanel::RefreshNotice() noexcept {
     const TerrainEditBlock block =
         mode_->ShowsEditLayers() && IsTerrainLayerBlock(found) ? TerrainEditBlock::None : found;
     notice_->SetVisibility(PanelShown(block != TerrainEditBlock::None));
-    return block != TerrainEditBlock::None ? notice_->SetMessage(TerrainEditBlockText(block))
-                                           : Result<void>::Success();
+    // 편집할 수 없는 까닭이 먼저다.
+    const usize unassigned = block == TerrainEditBlock::None ? mode_->UnassignedPatchCount() : 0;
+    patches_->SetVisibility(PanelShown(unassigned != 0));
+    if (block != TerrainEditBlock::None) {
+        return notice_->SetMessage(TerrainEditBlockText(block));
+    }
+
+    return unassigned != 0 ? patchNotice_->SetMessage(TerrainUnassignedPatchesText(unassigned))
+                           : Result<void>::Success();
 }
 
 Result<void> TerrainEditorPanel::RefreshToolModes() noexcept {

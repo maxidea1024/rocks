@@ -256,6 +256,16 @@ public:
         return patchSerial_;
     }
 
+    // 사람이 지형을 바꿨는데 그 지형에 패치 layer가 없어 붙지 못한 패치다(15.11절). 에디터가
+    // Transaction을 닫기 직전에 layer를 만들어 붙이고 비운다. 취소하면 비우기만 한다.
+    Span<const ObjectHandle> PatchesWantingLayer() const noexcept {
+        return patchesWantingLayer_.View();
+    }
+
+    void ClearPatchesWantingLayer() noexcept {
+        patchesWantingLayer_.Clear();
+    }
+
     // 텍스처 패치에 텍스처의 값을 주는 곳이다(15.5절). null이면 텍스처를 읽는 패치를 병합하지
     // 못한다. images는 빌리기만 한다: 없애기 전에 null로 바꾼다.
     //
@@ -425,6 +435,7 @@ private:
     // 패치를 넣고 뺀다. 자리를 못 잡으면 Error 로그를 남기고 넣지 않는다.
     void RegisterPatch(const TerrainPatchComponent& patch) noexcept;
     void UnregisterPatch(const TerrainPatchComponent& patch) noexcept;
+    void NotePatchWantsLayer(const TerrainPatchComponent& patch) noexcept;
 
     void NotePatchChanged() noexcept {
         ++patchSerial_;
@@ -569,6 +580,7 @@ private:
     uint64 splineRequestSerial_ = 0;
     Array<ObjectHandle> splineMeshActors_{TerrainAllocator()};
     Array<ObjectHandle> patches_{TerrainAllocator()};
+    Array<ObjectHandle> patchesWantingLayer_{TerrainAllocator()};
     uint64 patchSerial_ = 0;
     TerrainPatchImageSource* patchImages_ = nullptr;
     uint64 restoredMergeSerial_ = 0;

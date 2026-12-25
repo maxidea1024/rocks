@@ -10,11 +10,16 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <Object/ObjectRegistry.h>
+#include <Terrain/Actors/Terrain.generated.h>
+#include <Terrain/Actors/Terrain.h>
+#include <Terrain/Patches/TerrainPatchComponent.generated.h>
+#include <Terrain/Patches/TerrainPatchComponent.h>
 #include <Terrain/Render/TerrainConsoleSettings.h>
 #include <Terrain/TerrainSettings.generated.h>
 #include <Terrain/TerrainSettings.h>
@@ -91,6 +96,85 @@ void TerrainEditorPatchBindings::PlaceCreated() noexcept {
     sink.EndOperation();
 }
 
+void TerrainEditorPatchBindings::ForgetWaiting() noexcept {
+    if (auto* const subsystem = world_.GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->ClearPatchesWantingLayer();
+    }
+}
+
+void TerrainEditorPatchBindings::BindWaiting() noexcept {
+    auto* const subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr || subsystem->PatchesWantingLayer().IsEmpty()) {
+        return;
+    }
+
+    // 뒤이은 편집이 다시 바꾼 패치는 뺀다. 붙이는 동안 목록이 바뀌지 않게 옮겨 담는다.
+    Array<ObjectHandle> waiting(TerrainAllocator());
+    ErrorCode failure = ErrorCode::None;
+    for (const ObjectHandle patch : subsystem->PatchesWantingLayer()) {
+        bool isWaiting = false;
+        (void)world_.With<TerrainPatchComponent>(
+            patch, [&isWaiting](TerrainPatchComponent& component) noexcept {
+                isWaiting = !component.TerrainRef().IsNull() && component.EditLayer() == Guid{};
+            });
+        if (!isWaiting) {
+            continue;
+        }
+
+        if (auto added = waiting.TryPushBack(patch); !added) {
+            failure = added.Error();
+            break;
+        }
+    }
+
+    subsystem->ClearPatchesWantingLayer();
+    if (failure != ErrorCode::None) {
+        Log::Error(LogTerrainEditor,
+                   "Terrain patches were not assigned to an edit layer of their new terrain: "
+                   "{Error}",
+                   ErrorCodeName(failure));
+        return;
+    }
+
+    if (waiting.IsEmpty()) {
+        return;
+    }
+
+    TerrainEditorChangeSink sink(history_, world_);
+    if (auto begun = sink.BeginOperation(); !begun) {
+        return;
+    }
+
+    const TerrainSettings defaults(TerrainAllocator());
+    const TerrainSettings& settings = Settings(defaults);
+    for (const ObjectHandle patch : waiting) {
+        (void)Bind(patch, settings, sink);
+    }
+
+    sink.EndOperation();
+}
+
+bool TerrainEditorPatchBindings::Bind(ObjectHandle patch, const TerrainSettings& settings,
+                                      TerrainChangeSink& sink) noexcept {
+    auto bound = TerrainPatchBinding::Bind(world_, patch, settings, sink);
+    if (bound) {
+        return true;
+    }
+
+    const StringView reason =
+        bound.Error() == ErrorCode::NotFound
+            ? StringView("the level has no terrain")
+            : (bound.Error() == ErrorCode::CapacityExceeded
+                   ? StringView("the terrain has no patch edit layer and already has the "
+                                "maximum number of edit layers")
+                   : ErrorCodeName(bound.Error()));
+    Log::Warning(LogTerrainEditor,
+                 "The terrain patch of actor '{Actor}' could not be assigned to an edit layer: "
+                 "{Reason}",
+                 PatchActorName(world_, patch).View(), reason);
+    return false;
+}
+
 Result<void> TerrainEditorPatchBindings::CollectProblems(Array<Problem>& out) noexcept {
     out.Clear();
     const auto* const subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
@@ -154,6 +238,48 @@ void TerrainEditorPatchBindings::ReportProblems() noexcept {
     reported_ = Move(problems);
 }
 
+uint64 TerrainEditorPatchBindings::BindingKey() const noexcept {
+    const auto* const subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return 0;
+    }
+
+    uint64 key = MixHash(subsystem->PatchSerial());
+    for (usize index = 0; index < subsystem->InfoCount(); ++index) {
+        const ObjectHandle owner = subsystem->InfoAt(index).Owner();
+        key = HashCombine(key, Hash<ObjectHandle>{}(owner));
+        // 주인이 로드되지 않은 지형은 layer가 없다. layer의 GUID와 종류는 바뀌지 않는다.
+        (void)world_.With<Terrain>(owner, [&key](Terrain& terrain) noexcept {
+            for (usize layer = 0; layer < terrain.editLayers.Size(); ++layer) {
+                key = HashCombine(key, Hash<ObjectHandle>{}(terrain.editLayers[layer]));
+            }
+        });
+    }
+
+    return key;
+}
+
+usize TerrainEditorPatchBindings::UnassignedCount() noexcept {
+    const uint64 key = BindingKey();
+    if (countedKey_ && *countedKey_ == key) {
+        return unassigned_;
+    }
+
+    Array<Problem> problems(TerrainAllocator());
+    if (auto listed = CollectProblems(problems); !listed) {
+        // 다음에 다시 센다.
+        return unassigned_;
+    }
+
+    unassigned_ = 0;
+    for (const Problem& found : problems) {
+        unassigned_ += IsTerrainPatchBindingProblem(found.problem) ? 1 : 0;
+    }
+
+    countedKey_ = key;
+    return unassigned_;
+}
+
 usize TerrainEditorPatchBindings::ProblemCount() noexcept {
     Array<Problem> problems(TerrainAllocator());
     (void)CollectProblems(problems);
@@ -192,23 +318,9 @@ Result<TerrainEditorPatchBindings::FixSummary> TerrainEditorPatchBindings::FixAl
     }
 
     for (const Problem& found : problems) {
-        auto bound = TerrainPatchBinding::Bind(world_, found.patch, settings, sink);
-        if (bound) {
-            ++summary.fixed;
-            continue;
-        }
-
-        ++summary.failed;
-        const StringView reason =
-            bound.Error() == ErrorCode::NotFound
-                ? StringView("the level has no terrain")
-                : (bound.Error() == ErrorCode::CapacityExceeded
-                       ? StringView("the terrain has no patch edit layer and already has the "
-                                    "maximum number of edit layers")
-                       : ErrorCodeName(bound.Error()));
-        Log::Warning(LogTerrainEditor,
-                     "The terrain patch of actor '{Actor}' could not be fixed: {Reason}",
-                     PatchActorName(world_, found.patch).View(), reason);
+        const bool isFixed = Bind(found.patch, settings, sink);
+        summary.fixed += isFixed ? 1 : 0;
+        summary.failed += isFixed ? 0 : 1;
     }
 
     sink.EndOperation();

@@ -381,6 +381,8 @@ private:
     void RunMenuItem(uint64 key, usize index) noexcept;
     // 사용자 정의 행 항목 서술이다(Describe 뒤 — 이름·검색 글자·활성·값 폭).
     void DescribeCustom(const InspectorNode& node, ui::PropertyGridItem& out) const noexcept;
+    // 사용자 정의 행이 켜져 있는지다(editsTargets와 enabled). CustomCall 안에서 부른다.
+    bool IsRowOn(const InspectorCustomRow& row) const noexcept;
     // 공장을 불러 요소를 만든다(required면 빈 결과가 InvalidArgument).
     Result<SharedPtr<ui::Element>> MakeCustomElement(const InspectorRowFactory& factory,
                                                      Allocator& allocator,

@@ -695,6 +695,8 @@ private:
     Array<Visualizer> visualizers_;
     Array<uint32> freeVisualizers_;
     Array<render::RenderSimpleLine> visualizerLines_;
+    // 물체에 가리지 않는 선이다(ShapeLine::isForeground).
+    Array<render::RenderSimpleLine> visualizerForegroundLines_;
     Array<render::RenderSimplePoint> visualizerPoints_;
     Array<render::RenderSimpleTriangle> visualizerTriangles_;
     Array<render::RenderSimpleSprite> visualizerSprites_;

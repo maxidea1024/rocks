@@ -1239,6 +1239,7 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
         // 그 Transaction의 주인 값이 되돌아가 region에 쓸 것이 없다.
         propagation_.ClearTransaction(event.id);
         sockets_.ClearTransaction(event.id);
+        patchBindings_.ForgetWaiting();
     }
 
     if (!event.revived.IsEmpty()) {
@@ -1291,6 +1292,7 @@ void TerrainEditorMerge::OnTransactionClosing(editor::TransactionHistory& histor
 
     // 병합할 수 없는 때(끄는 중)에도 한다. 나중에 다시 할 자리가 없다(15.7절).
     patchBindings_.PlaceCreated();
+    patchBindings_.BindWaiting();
 
     // 전파가 만든 예약을 아래 병합이 함께 처리한다. Transaction 밖 편집의 표시는 Tick이 쓴다(여기서
     // 쓰면 이 Transaction의 undo가 region만 되돌린다).

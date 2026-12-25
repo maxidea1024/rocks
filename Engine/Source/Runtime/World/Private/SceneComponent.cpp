@@ -748,7 +748,7 @@ bool SceneComponent::WantsSystemState(SystemStateKind kind) const noexcept {
     }
 
     return HasWorld() && GetWorld().Kind() == WorldKind::Editor &&
-           !DisplayedEditorSprite().IsNull();
+           (HasEditorSelectionLines() || !DisplayedEditorSprite().IsNull());
 }
 
 Result<void> SceneComponent::CreateSystemState(SystemStateKind kind) noexcept {

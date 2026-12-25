@@ -267,6 +267,11 @@ public:
     // layer. 없으면 비어 있다.
     Optional<TerrainEditNotice> SplineNotice() const noexcept;
 
+    // 열린 레벨에서 지형의 패치 layer에 붙지 않은 패치의 수다(15.11절).
+    usize UnassignedPatchCount() const noexcept;
+    // 그 패치들을 모두 붙인다(undo 하나). 편집할 수 없는 때면 아무 일도 없다.
+    void FixPatchBindings() noexcept;
+
     // edit layer의 속성을 Inspector에 보인다. 없는 layer면 아무 일도 없다.
     void InspectEditLayer(const Guid& layer) noexcept;
     // 열린 레벨의 타입들이다.

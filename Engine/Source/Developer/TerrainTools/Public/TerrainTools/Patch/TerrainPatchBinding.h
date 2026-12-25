@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Base/Guid.h>
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
@@ -14,6 +15,7 @@ namespace rocks {
 
 class TerrainChangeSink;
 class World;
+struct TerrainPatchLayerEntry;
 struct TerrainSettings;
 
 // 지형 패치(TerrainPatchComponent)를 지형의 패치 layer에 붙이고
@@ -34,6 +36,21 @@ public:
     // patch가 지형에 제대로 붙었는지 본다. World를 바꾸지 않는다. 오류: patch가 World의 패치가
     // 아니면 그 읽기 오류, 할당 실패.
     static Result<TerrainPatchProblem> Check(World& world, ObjectHandle patch) noexcept;
+
+    // patch가 가리키는 지형의 주인 Actor다. 가리키지 않거나, 로드되지 않았거나, World에 등록된
+    // 지형이 아니면 null이다. 오류는 Check와 같다.
+    //
+    // 사용 예(패치의 지형에 있는 패치 layer):
+    //   auto terrain = TerrainPatchBinding::FindTerrain(world, patch);
+    //   if (terrain && !terrain.Value().IsNull()) {
+    //       (void)TerrainPatchBinding::ListLayers(world, terrain.Value(), layers);
+    //   }
+    static Result<ObjectHandle> FindTerrain(World& world, ObjectHandle patch) noexcept;
+
+    // 지형의 주인 terrain의 패치 layer를 지형의 차례로 out 뒤에 더한다. 오류: terrain이 Terrain
+    // Actor가 아니면 그 읽기 오류, 할당 실패(out은 앞의 것까지 담는다).
+    static Result<void> ListLayers(World& world, ObjectHandle terrain,
+                                   Array<TerrainPatchLayerEntry>& out) noexcept;
 
     // patch를 다음 차례로 붙인다. 먼저 되는 것을 쓴다.
     // 1. 이미 가리키는 edit layer가 있는 지형. 그것이 패치 layer면 그대로 붙인다.

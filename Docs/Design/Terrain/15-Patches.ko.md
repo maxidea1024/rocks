@@ -284,7 +284,7 @@ Inspector와 선택 표시는 엔진의 공용 기능을 넓혀 쓰고, 지형�
 - **선택 표시.** 고른 텍스처 패치가 켜져 있으면 사각형을 빨간 선으로 그린다(두께 3, 지형에 가리지 않는다). 가운데는 패치의 자리, 크기는 덮는 크기에 배율을 곱한 값이다. 원 패치는 UE에 표시가 없다.
   - 컴포넌트의 선택 선(`AppendEditorSelectionLines`)은 지금까지 아이콘이 있는 컴포넌트에만 불렸다. `HasEditorSelectionLines()`를 참으로 재정의하면 아이콘이 없어도 불린다. 선마다 앞에 그릴지를 정한다(`ShapeLine::isForeground`). 둘 다 다른 컴포넌트도 쓴다.
 - **알림.** 붙지 않은 패치가 있으면 지형 모드의 알림 자리에 "N terrain patches are not assigned to an edit layer."와 "Fix Patch Bindings" 단추를 둔다. 수는 패치나 지형이 바뀐 뒤에만 다시 센다. 다른 알림이 있으면 그것이 먼저다.
-- **edit layer 목록.** 패치 layer의 줄에는 도구로 고칠 수 없는 layer의 표시가 나온다(spline layer와 같다).
+- **edit layer 목록.** 패치 layer의 줄은 그 종류의 아이콘과 도움말을 보이고, 고르면 도구로 고칠 수 없는 layer의 까닭이 목록 아래에 나온다(`TerrainEditBlock::LayerUnsupported`, 8.11.3절).
 
 ### 15.12 단계
 

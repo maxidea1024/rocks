@@ -134,6 +134,9 @@ struct InspectorCustomRow {
     InspectorRowFactory makeWholeRow{};
     Delegate<bool()> visible{};
     Delegate<bool()> enabled{};
+    // 행의 요소나 메뉴 항목이 대상을 고치는지다(대상에 무엇을 하는 단추 등). 참이면 고칠 수 없는
+    // 문서(읽기 전용 레벨 등)에서 행이 꺼진다. enabled는 그 밖의 조건만 답한다.
+    bool editsTargets = false;
     Delegate<void()> copy{};
     Delegate<void()> paste{};
     Delegate<bool()> canPaste{};

@@ -12,8 +12,10 @@
 
 namespace rocks {
 
+class EditCompanions;
 class TerrainCircleHeightPatch;
 class TerrainTexturePatch;
+struct EditChange;
 
 // 붙은 Actor의 자리에서 지형을 바꾸는 컴포넌트의 기반이다(Docs/Design/Terrain 15.4절 — UE
 // ULandscapePatchComponent). 지형의 패치 layer(TerrainPatchLayer)에 붙고, 병합할 때 그 layer의 다른
@@ -100,6 +102,15 @@ protected:
     // 필드 setter의 Apply다. 편집, undo, 설정 함수의 쓰기가 모두 지난다. 다시 볼 것이 있다고
     // 알리기만 한다.
     void OnPatchValueAssigned() noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 hook 짝이다(<Object/EditChange.h>). 사람이 terrain을 바꾸면 editLayer가 같은 편집에서
+    // 따라간다(15.11절): 비우면 비우고, 지금 layer가 새 지형의 것이 아니면 그 지형의 첫 패치
+    // layer로 바꾼다. 패치 layer가 없으면 비우고 에디터가 만들어 붙인다. 두 hook을 재정의하는
+    // 파생 형은 이것도 부른다.
+    Result<void> CollectEditCompanions(EditCompanions& out) const noexcept;
+    void AfterEdit(const EditChange& change) noexcept;
+#endif
 
 private:
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnPatchValueAssigned", Name = "patchEnabled", Edit,

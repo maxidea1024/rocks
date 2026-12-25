@@ -6,6 +6,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/TerrainAllocator.h>
@@ -13,6 +14,7 @@
 
 namespace rocks {
 
+class TerrainChangeSink;
 class World;
 struct TerrainSettings;
 
@@ -49,12 +51,24 @@ public:
     // Transaction을 닫기 직전에만 부른다. 실패는 로그에 남고 그 패치는 붙지 않은 채로 남는다.
     void PlaceCreated() noexcept;
 
+    // 열린 Transaction에서 지형을 바꿨지만 그 지형에 패치 layer가 없던 패치에 layer를 만들어 붙인다
+    // (15.11절). 같은 Transaction에 기록된다. PlaceCreated와 같은 때에 그 뒤에 부른다. 실패는
+    // Warning으로 남고 그 패치는 붙지 않은 채로 남는다.
+    void BindWaiting() noexcept;
+
+    // 붙이기를 기다리던 패치를 잊는다. Transaction을 취소하면 부른다.
+    void ForgetWaiting() noexcept;
+
     // 문제가 있는 패치마다 Warning을 남긴다. 같은 패치의 같은 문제는 한 번만 알린다. 레벨을 연 뒤와
     // 저장하기 전에 부른다.
     void ReportProblems() noexcept;
 
     // 문제가 있는 패치의 수다(부를 때마다 센다).
     usize ProblemCount() noexcept;
+
+    // 지형의 패치 layer에 붙지 않은 패치의 수다(IsTerrainPatchBindingProblem). 패치나 지형의 edit
+    // layer가 바뀐 뒤에만 다시 센다. 지형 모드의 알림이 쓴다.
+    usize UnassignedCount() noexcept;
 
     // 문제가 있는 패치를 모두 다시 붙인다(TerrainPatchBinding::Bind). Transaction 하나에 기록되어
     // undo 한 번이 되돌리고, 고친 수를 로그에 남긴다. 오류: 다른 Transaction이 열려 있거나 편집이
@@ -76,6 +90,10 @@ private:
         TerrainPatchProblem problem = TerrainPatchProblem::None;
     };
 
+    // patch를 붙인다. 실패하면 까닭을 Warning으로 남기고 거짓이다.
+    bool Bind(ObjectHandle patch, const TerrainSettings& settings,
+              TerrainChangeSink& sink) noexcept;
+
     // 지금 문제가 있는 패치를 out에 담는다(먼저 비운다). 읽지 못한 패치는 Warning을 남기고 뺀다.
     Result<void> CollectProblems(Array<Problem>& out) noexcept;
 
@@ -84,6 +102,12 @@ private:
 
     World& world_;
     editor::TransactionHistory& history_;
+    // 패치 붙이기에 드는 것(패치, 지형, 지형의 edit layer)이 같으면 같은 값이다.
+    uint64 BindingKey() const noexcept;
+
+    // 마지막으로 센 때의 BindingKey와 그 수다. 아직 세지 않았으면 비어 있다.
+    Optional<uint64> countedKey_;
+    usize unassigned_ = 0;
     // 이미 알린 문제다.
     Array<Problem> reported_{TerrainAllocator()};
     // 마지막으로 본 콘솔 명령의 횟수다.

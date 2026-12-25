@@ -1243,6 +1243,20 @@ void TerrainWorldSubsystem::UnregisterPatch(const TerrainPatchComponent& patch) 
     }
 }
 
+void TerrainWorldSubsystem::NotePatchWantsLayer(const TerrainPatchComponent& patch) noexcept {
+    if (patchesWantingLayer_.Contains(patch.Handle())) {
+        return;
+    }
+
+    if (auto added = patchesWantingLayer_.TryPushBack(patch.Handle()); !added) {
+        Log::Error(terrain::LogTerrain,
+                   "The terrain patch '{Name}' will not get an edit layer in its new terrain: "
+                   "{Error}",
+                   TerrainWorldObjectName(*world_, patch.Handle()).View(),
+                   ErrorCodeName(added.Error()));
+    }
+}
+
 void TerrainWorldSubsystem::RebuildLayers(TerrainInfo& info, const TerrainProxy* owner) noexcept {
     const Array<TerrainInfoLayer> previous = Move(info.layers_);
     info.layers_ = Array<TerrainInfoLayer>(TerrainAllocator());

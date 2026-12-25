@@ -29,6 +29,7 @@
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
 #include <TerrainTools/Patch/TerrainPatchBinding.h>
+#include <TerrainTools/Patch/TerrainPatchLayerEntry.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
 #include <World/EntityRef.h>
 #include <World/World.h>
@@ -327,6 +328,44 @@ Result<void> PatchLogFailure(World& world, ObjectHandle patch, ErrorCode error) 
 }
 
 } // namespace
+
+Result<ObjectHandle> TerrainPatchBinding::FindTerrain(World& world, ObjectHandle patch) noexcept {
+    const auto* const subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return Result<ObjectHandle>::Success(ObjectHandle{});
+    }
+
+    auto facts = PatchReadFacts(world, *subsystem, patch);
+    return facts ? Result<ObjectHandle>::Success(facts.Value().terrain)
+                 : Result<ObjectHandle>::Failure(facts.Error());
+}
+
+Result<void> TerrainPatchBinding::ListLayers(World& world, ObjectHandle terrain,
+                                             Array<TerrainPatchLayerEntry>& out) noexcept {
+    return world.With<Terrain>(terrain, [&](Terrain& owner) noexcept -> Result<void> {
+        for (usize index = 0; index < owner.editLayers.Size(); ++index) {
+            const ObjectHandle handle = owner.editLayers[index];
+            if (!world.With<TerrainPatchLayer>(handle, [](TerrainPatchLayer&) noexcept {})) {
+                continue;
+            }
+
+            TerrainPatchLayerEntry entry;
+            auto added =
+                world.With<TerrainEditLayer>(handle, [&](TerrainEditLayer& layer) noexcept {
+                    entry = {.guid = layer.guid, .name = layer.name};
+                });
+            if (added) {
+                added = out.TryPushBack(entry);
+            }
+
+            if (!added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    });
+}
 
 Result<TerrainPatchProblem> TerrainPatchBinding::Check(World& world, ObjectHandle patch) noexcept {
     using CheckResult = Result<TerrainPatchProblem>;
