@@ -56,7 +56,7 @@ TEST(StaticMeshPolyte_ValidationViolations) {
         {[](StaticMeshPolyte& polyte) noexcept { polyte.positionPrecision = -1000; }, MeshNoIndex},
         {[](StaticMeshPolyte& polyte) noexcept { polyte.normalBits = 0; }, MeshNoIndex},
         {[](StaticMeshPolyte& polyte) noexcept { polyte.tangentBits = 32; }, MeshNoIndex},
-        {[](StaticMeshPolyte& polyte) noexcept { polyte.texCoordChannels = 5; }, MeshNoIndex},
+        {[](StaticMeshPolyte& polyte) noexcept { polyte.texCoordChannels = 9; }, MeshNoIndex},
         {[](StaticMeshPolyte& polyte) noexcept { polyte.sectionCount = 1; }, MeshNoIndex},
         {[](StaticMeshPolyte& polyte) noexcept { polyte.rootPageCount = 0; }, MeshNoIndex},
         {[](StaticMeshPolyte& polyte) noexcept { polyte.rootPageCount = 4; }, MeshNoIndex},

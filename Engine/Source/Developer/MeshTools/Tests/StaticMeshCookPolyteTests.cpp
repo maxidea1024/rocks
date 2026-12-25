@@ -122,7 +122,8 @@ TEST(StaticMeshCookPolyte_LoadsTheCookedData) {
     const StaticMeshPolyte& polyte = mesh->polyte;
     REQUIRE(polyte.IsPresent());
     CHECK(polyte.triangleCount == SphereTriangles && polyte.sectionCount == 1);
-    CHECK(polyte.texCoordChannels == 1 && polyte.tangentBits == 0);
+    // 원본 UV와 만든 lightmap UV다.
+    CHECK(polyte.texCoordChannels == 2 && polyte.tangentBits == 0);
     Array<uint32> tableWords(scene.allocator);
     REQUIRE(ReadWords(*package, polyte.tables, tableWords));
     auto tables = PolyteTablesView::Open(tableWords.View(), polyte.TableCounts());

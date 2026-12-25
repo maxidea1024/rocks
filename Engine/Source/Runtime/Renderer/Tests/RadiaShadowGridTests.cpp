@@ -215,7 +215,9 @@ TEST(RadiaShadowGrid_BuildsOneForEachShadowingSun) {
     for (uint32 index = 0; index < 8; ++index) {
         RenderLightAdd add{RenderLightId{SlotHandle{index, 1}}, RenderLightDesc{}};
         add.desc.kind = RenderLightKind::Directional;
-        add.desc.direction = Vec3d(0.1 * index, 0.0, 1.0);
+        const double angle = 0.1 * index;
+        add.desc.direction = Vec3d(math::Sin(angle), 0.0, math::Cos(angle));
+        add.desc.tangent = Vec3d(0.0, 1.0, 0.0);
         add.desc.color = Vec3d(1.0, 1.0, 1.0);
         add.desc.castShadows = index != 1;
         add.desc.indirectLightingScale = index == 3 ? 0.0f : 1.0f;

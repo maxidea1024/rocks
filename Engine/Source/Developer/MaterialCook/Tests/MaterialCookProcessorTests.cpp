@@ -3751,10 +3751,10 @@ TEST(MaterialCook_UsageDerivationRealMeshes) {
 }
 
 // MS3f2(12.8절, MS-T10 — Renderer 7.4절): 공유 샘플러 텍스처 파라미터 17개를 쓰는 머티리얼은
-// 형식마다 번역을 지나고(자기 샘플러 상한 밖), SRV 상한이 넓은 형식(D3D12_SM6)에서는 컴파일되며
-// 상한 16 형식(D3D11_SM5)에서만 그 머티리얼의 텍스처를 쓰는 pixel pass job이 실패한다. 실패 줄에
-// 형식·pass·정점 입력·머티리얼이 있고 진단에 상한·사용 수 문구가 있다(셰이더 워커 형식별 상한
-// 검사).
+// 형식마다 번역을 지나고(자기 샘플러 상한 밖), SRV 상한이 넓은 형식(D3D12_SM6·D3D11_SM5)에서는
+// 컴파일되며 상한 16 형식(GLES31_PC)에서만 그 머티리얼의 텍스처를 쓰는 pixel pass job이 실패한다.
+// 실패 줄에 형식·pass·정점 입력·머티리얼이 있고 진단에 상한·사용 수 문구가 있다(셰이더 워커 형식별
+// 상한 검사).
 TEST(MaterialCook_TextureBudgetPerFormat) {
     constexpr uint32 BudgetTextures = 17;
     char worker[manager_test::ManagerPathBytes];
@@ -3776,7 +3776,8 @@ TEST(MaterialCook_TextureBudgetPerFormat) {
         StringView backend;
         bool fits;
     };
-    const Case cases[] = {{"D3D12_SM6", "D3D12", true}, {"D3D11_SM5", "D3D11", false}};
+    const Case cases[] = {
+        {"D3D12_SM6", "D3D12", true}, {"D3D11_SM5", "D3D11", true}, {"GLES31_PC", "OpenGL", false}};
     Allocator& allocator = manager_test::TestAllocator();
     for (const Case& one : cases) {
         shader::ShaderFormatSnapshot snapshot(allocator);

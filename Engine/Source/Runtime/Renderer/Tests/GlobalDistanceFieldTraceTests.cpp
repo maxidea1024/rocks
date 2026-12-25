@@ -143,8 +143,13 @@ TEST(GlobalDistanceFieldTrace_ThinSurfaces) {
     CHECK(math::Abs(hit.expanded - halfVoxel * settings.notCoveredExpandScale) < 1.0e-5);
     CHECK(math::Abs(hit.distance - (500.0 - hit.expanded)) <= Tolerance(plate.layout, 0));
 
+    // 멀리서 온 광선은 판까지의 거리만큼 걸어 판 위에 선다. 최소 걸음이 그 거리보다 커지는
+    // 가까운 자리에서 떠나야 지나친다.
+    const GlobalDistanceFieldRay nearby =
+        RayFrom(Vec3d(3.0 * halfVoxel, 0.0, 0.0), Vec3d(-1.0, 0.0, 0.0), 1000.0);
+    CHECK(TraceGlobalDistanceField(field, settings, nearby).found);
     settings.notCoveredMinStepScale = 4.0f;
-    CHECK(!TraceGlobalDistanceField(field, settings, ray).found);
+    CHECK(!TraceGlobalDistanceField(field, settings, nearby).found);
 }
 
 // 얇은 판은 문턱이 정한 비율만큼 통과하고, 두꺼운 것은 통과하지 않는다.

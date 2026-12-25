@@ -15,6 +15,8 @@ constexpr uint32 SlotBytes = ShaderConstantSlotBytes;
 constexpr uint32 MaxSemanticIndex = 16;
 // 숫자 진단 버퍼 byte 수다.
 constexpr usize NumberBytes = 24;
+// D3D11 단계 하나의 t register 수다. 텍스처와 구조화·raw 버퍼가 함께 쓴다(하드웨어 한도).
+constexpr uint32 D3D11ShaderResourceRegisters = 128;
 // 짝 샘플러 접미다(9항).
 constexpr StringView SamplerSuffix("Sampler");
 constexpr StringView SharedWrapSamplerName("SharedWrapSampler");
@@ -1019,9 +1021,11 @@ private:
                 return Over("constant buffer register end", d3dConstant, limits.constantBuffers);
             }
 
-            if (d3dShaderResource > limits.sampledTextures + limits.storageBuffers) {
-                return Over("shader resource register end", d3dShaderResource,
-                            limits.sampledTextures + limits.storageBuffers);
+            const uint32 shaderResources = format_.backend == ShaderBackend::D3D11
+                                               ? D3D11ShaderResourceRegisters
+                                               : limits.sampledTextures + limits.storageBuffers;
+            if (d3dShaderResource > shaderResources) {
+                return Over("shader resource register end", d3dShaderResource, shaderResources);
             }
 
             if (d3dUnordered > limits.storageBuffers + limits.storageImages) {

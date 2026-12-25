@@ -78,7 +78,9 @@ struct Bench {
         return Apply(changes);
     }
 
+    // GPU 장면은 같은 프레임을 두 번 받지 않는다(AddObjects가 이미 한 번 올렸다).
     bool Build(const RenderParticleFrame& particles) noexcept {
+        ++frame;
         const bool built =
             table.Build(particles, settings, maxElements, meshes, materials, scene, frame).IsOk() &&
             gpu.Update(scene, meshes, frame).IsOk();
@@ -698,6 +700,7 @@ TEST(ParticleDrawTable_TextureOverrides) {
     REQUIRE(source.ready && source.parameters.TryEmplaceBack(bench.allocator).IsOk());
     source.parameters[0].type = material::MaterialParameterType::Texture;
     source.parameters[0].texture = 0;
+    source.artifacts[0].textures[0].source = material::MaterialTextureSource::Parameter;
     source.artifacts[0].textures[0].parameter = 0;
     REQUIRE(source.artifacts[0].parameters.TryPushBack(0u));
     REQUIRE(bench.materials.table.Add(Material(1), source.Desc()));

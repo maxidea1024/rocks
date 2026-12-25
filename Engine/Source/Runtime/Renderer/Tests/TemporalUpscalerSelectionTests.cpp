@@ -179,7 +179,12 @@ TEST(TemporalUpscaler_SettingsDefaultsAndRanges) {
 
 // upsampling 판: temporalUpsampling이거나 외부 방식이다(내장으로 돌아가도 jitter와 판이 맞는다).
 TEST(TemporalUpscaler_UsesTemporalUpsampling) {
+    // 기본 방식(SuperResolution)은 upsampling 설정과 상관없이 한다.
     render::PostSettings post;
+    post.temporalUpsampling = false;
+    CHECK(render::UsesTemporalUpsampling(post));
+    post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
+    post.temporalUpscaler = TemporalUpscalerMethod::Builtin;
     post.temporalUpsampling = true;
     CHECK(render::UsesTemporalUpsampling(post));
     post.temporalUpsampling = false;

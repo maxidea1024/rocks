@@ -57,10 +57,10 @@ TEST(RadiaWorldProbeLayout_Budget) {
     const RadiaWorldProbeLayout layout = MakeRadiaWorldProbeLayout(settings, 8);
     // 32 × 32 광선은 온전하면 타일 열여섯, 절반이면 넷이다.
     CHECK((RadiaWorldProbeBudgetOf(settings.worldProbe, layout, 1.0f) ==
-           RadiaWorldProbeBudget{400, 400, 1600}));
-    CHECK(RadiaWorldProbeBudgetOf(settings.worldProbe, layout, 2.0f).cost == 800);
-    CHECK(RadiaWorldProbeBudgetOf(settings.worldProbe, layout, 0.0f).cost == 200);
-    CHECK(RadiaWorldProbeBudgetOf(settings.worldProbe, layout, 100.0f).cost == 1600);
+           RadiaWorldProbeBudget{600, 600, 2400}));
+    CHECK(RadiaWorldProbeBudgetOf(settings.worldProbe, layout, 2.0f).cost == 1200);
+    CHECK(RadiaWorldProbeBudgetOf(settings.worldProbe, layout, 0.0f).cost == 300);
+    CHECK(RadiaWorldProbeBudgetOf(settings.worldProbe, layout, 100.0f).cost == 2400);
     settings.worldProbe.updateAll = true;
     CHECK((RadiaWorldProbeBudgetOf(settings.worldProbe, layout, 1.0f) ==
            RadiaWorldProbeBudget{65536, 16384, 262144}));

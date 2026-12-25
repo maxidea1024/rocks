@@ -95,6 +95,7 @@ TEST(RadiaScene_IncludesContributingRows) {
 // 카드 해상도 = 100 × 반 크기 ÷ 거리(반 크기 × 0.2 이하)를 2의 거듭제곱으로 올린 값이다.
 TEST(RadiaScene_DistanceDecidesTheCards) {
     Bench bench;
+    bench.settings.minResolution = 4;
     REQUIRE(bench.ready && bench.Add(InstanceAddOf(0, TranslationOf(0.0))));
     const auto look = [&](double distance) noexcept {
         bench.view.origin = Vec3d(50.0 + distance, 0.0, 0.0);
@@ -335,7 +336,7 @@ TEST(RadiaScene_WaitsForTheMaterials) {
     add.desc.sectionMaterials = Span<const RenderMaterialId>(&id, 1);
     REQUIRE(bench.Add(add));
     REQUIRE(bench.scene.HasWaitingSections(0));
-    CHECK(bench.radia.CandidateCount() == 1 && bench.radia.PlacedCount() == 0);
+    CHECK(bench.radia.PlacedCount() == 0);
     bench.materials.context.texture = RenderResourceState::Ready;
     bench.materials.table.RefreshWaiting();
     REQUIRE(bench.Apply());

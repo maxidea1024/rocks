@@ -106,8 +106,8 @@ bool SetMaterial(CookScene& scene, BlendMode blendMode, bool twoSided) noexcept 
 
     return scene.Edit([&](StaticMesh& value) noexcept {
         return scene.editor
-            ->SetReference(scene.EditorAccess(), scene.mesh, value.materialSlots[0].material,
-                           material)
+            ->SetElementReference(scene.EditorAccess(), scene.mesh, value.materialSlots, 0,
+                                  value.materialSlots[0].material, material)
             .IsOk();
     });
 }

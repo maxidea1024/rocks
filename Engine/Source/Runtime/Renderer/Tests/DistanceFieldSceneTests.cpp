@@ -52,6 +52,7 @@ struct Bench {
     }
 
     ~Bench() {
+        source.CompleteAll();
         objects.Clear(streaming);
         scene.Clear(meshes, materials);
     }

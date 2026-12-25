@@ -34,9 +34,14 @@ TEST(GlobalDistanceFieldSampling_SphereMatchesTheAnalyticDistance) {
                 const Vec3d position = direction * (SphereRadius + distance);
                 const double expected = math::Clamp(distance, -influence, influence);
                 const double value = SampleGlobalDistanceField(field, position, clipmap);
+                // 영향 반경에서 꺾이는 값이 한 칸 안에 들면 보간이 꺾인 자리를 깎는다.
+                const double voxel = sphere.layout.VoxelSize(clipmap);
+                const double diagonal = voxel * math::Sqrt(3.0);
+                const double kink =
+                    math::Abs(math::Abs(distance) - influence) < diagonal ? 0.25 * diagonal : 0.0;
                 // page가 없는 안쪽은 비어 있다고 읽힌다.
                 if (distance > -influence) {
-                    CHECK(math::Abs(value - expected) <= Tolerance(sphere.layout, clipmap));
+                    CHECK(math::Abs(value - expected) <= Tolerance(sphere.layout, clipmap) + kink);
                 }
 
                 if (math::Abs(distance) < 0.5 * influence) {

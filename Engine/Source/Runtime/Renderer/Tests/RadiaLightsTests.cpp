@@ -79,6 +79,8 @@ TEST(RadiaLights_GathersEveryLightThatReachesSurfaces) {
     dark.color = Vec3d();
     RenderLightDesc boosted = LocalLight(RenderLightKind::Spot, Vec3d(300.0, 0.0, 50.0));
     boosted.indirectLightingScale = 2.0f;
+    boosted.cosOuterCone = 0.5f;
+    boosted.invCosConeDifference = 4.0f;
     // 카메라에서 아주 멀고 화면 거리로는 꺼진 광원도 넣는다.
     RenderLightDesc distant = LocalLight(RenderLightKind::Point, Vec3d(1.0e6, 0.0, 0.0));
     distant.maxDrawDistance = 100.0f;
