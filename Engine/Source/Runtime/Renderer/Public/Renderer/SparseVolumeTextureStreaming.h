@@ -9,6 +9,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <RenderData/RenderSparseVolumeTextureStream.h>
+#include <RenderData/RenderStreamSource.h>
 #include <Renderer/RenderSparseVolumeTextureTable.h>
 #include <Renderer/SparseVolumeTexturePool.h>
 #include <Renderer/SparseVolumeTextureStreamingSettings.h>
@@ -331,7 +332,7 @@ private:
     SparseVolumeTextureStreamingSettings settings_;
     Array<UniquePtr<Entry>> entries_;
     Array<UniquePtr<Slot>> slots_;
-    Array<RenderSparseVolumeTextureStreamSource*> draining_;
+    Array<RenderStreamSource*> draining_;
     Array<MergedRequest> requests_;
     Array<SparseVolumeTextureStreamingInstance*> activeInstances_;
     Array<TileRange> ranges_;

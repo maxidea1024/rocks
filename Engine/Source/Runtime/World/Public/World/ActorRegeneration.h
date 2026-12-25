@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Math/Transform.h>
@@ -7,6 +8,7 @@
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectOrigin.h>
+#include <World/ActorReplication.h>
 #include <World/ComponentAnchorFrame.h>
 #include <World/WorldTypes.h>
 
@@ -111,6 +113,7 @@ struct ActorRegenerationRecord {
         owner = {};
         instigator = {};
         enabled = true;
+        replication = {};
         root = {};
         rootRelative = Transform();
         parent = {};
@@ -135,6 +138,8 @@ struct ActorRegenerationRecord {
     ObjectHandle owner;
     ObjectHandle instigator;
     bool enabled = true;
+    // 복제 설정이다. 편집 데이터가 있는 빌드는 엔진 필드(fields)로 옮기므로 쓰지 않는다.
+    ActorReplication replication;
     // 옛 root component와 그 상대 transform이다(root가 없으면 null).
     ObjectHandle root;
     Transform rootRelative;

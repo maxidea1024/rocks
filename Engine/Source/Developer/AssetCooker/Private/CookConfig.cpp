@@ -150,6 +150,8 @@ CookConfigField ToCookConfigField(TargetProfileField field) noexcept {
         return CookConfigField::PreviewGraphicsBackends;
     case TargetProfileField::LayeredBudget:
         return CookConfigField::LayeredBudget;
+    case TargetProfileField::MeshDistanceFields:
+        return CookConfigField::MeshDistanceFields;
     }
 
     return CookConfigField::None;

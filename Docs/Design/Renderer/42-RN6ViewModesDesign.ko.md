@@ -228,4 +228,4 @@ Stationary 광원이 겹친 수를 색으로 보는 보기 모드다. 광원 목
 - **pass.** Lightmap Density(42.5d절)의 pass, 항목, 셰이더를 그대로 쓴다. `RenderView::lightmapDensity`가 두 모드에서 모두 참이고, 셰이더는 `viewMode`로 색을 가른다. 셰이더가 없을 때의 처리도 같다.
 - **목록.** `SceneChangeList`의 `lightmapTexelMarksChanged`·`lightmapTexelMarks`(`RenderLightmapTexelMarks`)로 통째로 받아 장면이 갖는다(`RenderLightmapTexelTable`). 비면 모든 atlas가 "모름"이다. 값이 틀린 목록은 위반으로 알리고 앞의 목록을 그대로 둔다.
 - **버퍼.** 장면마다 하나이고 `LightmapTexelBuffer`가 갖는다. 이 모드의 view가 있고 목록의 판이 바뀐 프레임에만 만든다. 그 밖의 프레임과 밀도 보기는 낱말 하나(칸 수 0)인 버퍼를 묶는다.
-- **GPU Scene.** 라이트맵 행의 float4 7 x가 atlas의 번호다. 라이트맵 없는 물체의 float4 11 w에는 물체의 상태가 2^18 배로 더해진다.
+- **GPU Scene.** 라이트맵 행의 float4 7 y가 atlas의 번호다. 라이트맵 없는 물체의 float4 9 w(음수)에는 물체의 상태가 2^18 배로 더해진다.

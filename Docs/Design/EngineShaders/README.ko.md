@@ -42,5 +42,5 @@
 | 공통 라이브러리 | A01 플랫폼·공통, A02 수학·인코딩·난수, A03 색·전달 함수, A04 BRDF·셰이딩 모델 | SL0(SH2와 함께), 나머지는 쓰는 RS 단계 |
 | 화면 마일스톤 | A18 유틸리티, A20 텍스처 표시 | SL1 |
 | 정식 렌더러 기본 | A05–A17, A19–A23 | SL2–SL10(RN RS0–RS13, UI UT2) |
-| 후속 | A24 포스트 확장, A25 볼륨, A26 Nanite, A27 Lumen·거리장, A28 RT·PT, A29 Substrate, A30 VSM, A31 MegaLights, A32 Hair, A33 VT, A34 지형·물, A35 XR·미디어 등 | 후속(상세 설계 없음) |
+| 후속 | A24 포스트 확장, A25 볼륨, A26 Nanite, A27 Lumen·거리장, A28 RT·PT, A29 Substrate, A30 VSM, A31 MegaLights, A32 Hair, A33 VT, A34 지형·물, A35 XR·미디어 등, A36 Plume(VFX) | 후속(상세 설계 없음) |
 | 제외 | 폐기·제거 예정, Cascade, 콘솔 전용, 벤더 확장, StandaloneRenderer, 미사용, Chaos 필드, Bink, UE 모바일 렌더러 전용, 빌드 규칙 | 없음(1.4절) |

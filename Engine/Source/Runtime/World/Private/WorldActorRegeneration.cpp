@@ -390,6 +390,7 @@ Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
         record.owner = value.Owner();
         record.instigator = value.Instigator();
         record.enabled = value.IsEnabled();
+        record.replication = value.Replication();
         record.root = value.RootComponent();
     });
     if (!read) {
@@ -539,7 +540,8 @@ Result<uint32> World::RemapRegeneratedHandles(ActorRegenerationRemap remap, void
             firstError = visited.Error();
         }
     };
-    for (const ActorRecord& record : actors_) {
+    for (ActorRecord& record : actors_) {
+        changed += RemapReplicatedSubobjects(record, remap, user);
         count(With<Actor>(record.handle, [&](Actor& value) noexcept {
             return value.RemapRegenerationHandles(remap, user);
         }));
@@ -801,7 +803,7 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         const LevelRecord* levelEntry = FindLevelRecord(entry->level);
         slot.worldSettings = levelEntry != nullptr && levelEntry->worldSettings == actor;
         slot.levelScript = levelEntry != nullptr && levelEntry->levelScript == actor;
-        static_cast<void>(regenerationSlots_.TryPushBack(slot)); // 예약했다
+        static_cast<void>(regenerationSlots_.TryPushBack(Move(slot))); // 예약했다
     }
 
     // 장부 칸을 자리로 옮긴다(레코드 삭제가 release를 부르지 않는다 — 같은 Actor가 이어진다).
@@ -844,6 +846,18 @@ void World::UnfillRegenerationSlot(ObjectHandle fresh) noexcept {
         if (slot.filled && !slot.released && slot.fresh == fresh) {
             slot.filled = false;
             slot.fresh = ObjectHandle{};
+        }
+    }
+}
+
+void World::KeepReplicationForRegeneration(ActorRecord& record) noexcept {
+    // 정리 hook이 끝난 뒤라, 그 안에서 바꾼 것까지 새 Actor가 이어받는다.
+    for (RegenerationSlot& slot : regenerationSlots_) {
+        const ObjectHandle holder = slot.filled ? slot.fresh : slot.actor;
+        if (!slot.released && holder == record.handle) {
+            slot.netStopped = record.netStopped;
+            slot.netRefused = record.netRefused;
+            slot.netSubobjects = Move(record.netSubobjects);
         }
     }
 }
@@ -1163,6 +1177,9 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     fresh->ledgerInstance = filled.ledgerInstance;
     fresh->fromLevel = filled.fromLevel;
     fresh->netReceived = filled.netReceived;
+    fresh->netStopped = filled.netStopped;
+    fresh->netRefused = filled.netRefused;
+    fresh->netSubobjects = Move(filled.netSubobjects);
     filled.ledgerEntry = 0;
     filled.ledgerInstance = 0;
     filled.filled = true;
@@ -1225,6 +1242,13 @@ Result<void> World::RestoreActorRegeneration(ObjectHandle actor, ActorRegenerati
                 return Result<ObjectHandle>::Failure(set.Error());
             }
         }
+
+#if !ROCKS_WITH_EDITOR_DATA
+        // 끝냄·포기 표시와 객체 목록은 자리가 옮긴다. 설정만 기본값으로 돌아가면 서로 어긋난다.
+        if (auto set = value.AssignReplication(record.replication); !set) {
+            return Result<ObjectHandle>::Failure(set.Error());
+        }
+#endif
 
         return Result<ObjectHandle>::Success(value.RootComponent());
     });

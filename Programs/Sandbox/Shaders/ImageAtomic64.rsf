@@ -1,0 +1,27 @@
+// 64 bit storage image self-test 셰이더다(Docs/Design/ShaderSystem 7.2절 개정 93). ClearCS가 Values를
+// 0으로 지우고, MarkPS가 픽셀 값 V(x, y) = (x + 4y + 1) << 32 | (1000 - x - 4y)를 자기 texel과 (0, 0)에
+// InterlockedMax로 쓴다. 위 32 bit가 클수록 아래 32 bit는 작으므로, 두 word를 따로 비교하는 장치는
+// (0, 0)에서 틀린다. ReadCS는 읽기 텍스처(아래 word, 위 word)로 다시 읽어 slice 0에 아래 word, slice 1에 위 word를 쓴다.
+// C++ 거울은 ImageAtomic64SelfTest.cpp다.
+Texture2D<uint2> Written;
+ROCKS_IMAGE_FORMAT(r64ui) RWTexture2D<uint64_t> Values;
+ROCKS_IMAGE_FORMAT(r32ui) RWTexture3D<uint> Words;
+
+[numthreads(4, 4, 1)] void ClearCS(uint3 id : SV_DispatchThreadID) {
+    Values[id.xy] = 0;
+}
+
+float4 MarkPS(float4 position : SV_Position) : SV_Target0 {
+    const uint2 pixel = uint2(position.xy);
+    const uint index = pixel.x + 4u * pixel.y;
+    const uint64_t value = (uint64_t(index + 1u) << 32) | uint64_t(1000u - index);
+    InterlockedMax(Values[pixel], value);
+    InterlockedMax(Values[uint2(0u, 0u)], value);
+    return float4(0.0, 0.0, 0.0, 0.0);
+}
+
+[numthreads(4, 4, 1)] void ReadCS(uint3 id : SV_DispatchThreadID) {
+    const uint2 value = Written.Load(int3(id.xy, 0));
+    Words[uint3(id.xy, 0u)] = value.x;
+    Words[uint3(id.xy, 1u)] = value.y;
+}

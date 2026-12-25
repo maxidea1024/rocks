@@ -53,6 +53,12 @@ uint GpuSceneInstanceIndex(uint instanceId) {
     return sceneResources_instanceIndices[MeshDraw.instanceListOffset + instanceId];
 }
 
+// 표시 비트(GpuSceneInstanceFlag…)만 읽는다.
+uint GpuSceneInstanceFlags(uint instanceIndex) {
+    const uint base = instanceIndex * GpuSceneInstanceFloat4Count;
+    return (uint)sceneResources_instanceData[base + GpuSceneCurrentPositionFloat4].w;
+}
+
 GpuSceneInstance LoadGpuSceneInstance(uint instanceIndex) {
     const uint base = instanceIndex * GpuSceneInstanceFloat4Count;
     const float4 current = sceneResources_instanceData[base + GpuSceneCurrentPositionFloat4];
@@ -96,17 +102,28 @@ struct GpuSceneLightmap {
     float4 invUniformPenumbraSize;
 };
 
-// 인스턴스의 메시 라이트맵 UV 채널이다. 라이트맵이 있는 인스턴스에만 부른다(없으면 굽기 전 해상도가 섞인 값이다).
+// 인스턴스의 라이트맵 행 번호 + 1이다(0이면 라이트맵이 없다). 음수는 라이트맵이 없는 물체의 굽기 전 해상도다.
+uint GpuSceneLightmapRowPlusOne(uint instanceIndex) {
+    return (uint)max(
+        sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneBoundsExtentFloat4].w, 0.0);
+}
+
+// 인스턴스의 메시 라이트맵 UV 채널이다(라이트맵이 없으면 0).
 uint GpuSceneLightmapTexCoordIndex(uint instanceIndex) {
-    return (uint)sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4]
-        .w;
+    const uint rowPlusOne = GpuSceneLightmapRowPlusOne(instanceIndex);
+    uint texCoordIndex = 0u;
+    if (rowPlusOne != 0u) {
+        const uint base = (rowPlusOne - 1u) * GpuSceneInstanceFloat4Count;
+        texCoordIndex = (uint)sceneResources_instanceData[base + GpuSceneLightmapMeshFloat4].x;
+    }
+
+    return texCoordIndex;
 }
 
 // 인스턴스의 라이트맵 자료다. 인스턴스 항목이 라이트맵 행 번호 + 1을 갖는다(UE GetLightmapData).
 GpuSceneLightmap LoadGpuSceneLightmap(uint instanceIndex) {
     GpuSceneLightmap lightmap = (GpuSceneLightmap)0;
-    const uint rowPlusOne =
-        (uint)sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].z;
+    const uint rowPlusOne = GpuSceneLightmapRowPlusOne(instanceIndex);
     if (rowPlusOne != 0u) {
         const uint base = (rowPlusOne - 1u) * GpuSceneInstanceFloat4Count;
         lightmap.present = true;
@@ -142,24 +159,26 @@ struct GpuSceneLightmapTexels {
 
 GpuSceneLightmapTexels LoadGpuSceneLightmapTexels(uint instanceIndex) {
     GpuSceneLightmapTexels texels = (GpuSceneLightmapTexels)0;
-    const uint2 packed =
-        (uint2)sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneWorldOffsetFloat4].zw;
-    if (packed.x != 0u) {
-        const uint base = (packed.x - 1u) * GpuSceneInstanceFloat4Count;
+    const float packed =
+        sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneBoundsExtentFloat4].w;
+    if (packed > 0.0) {
+        const uint base = ((uint)packed - 1u) * GpuSceneInstanceFloat4Count;
         const float2 atlasSize = sceneResources_instanceData[base + GpuSceneLightmapHeaderFloat4].yz;
+        const uint2 mesh = (uint2)sceneResources_instanceData[base + GpuSceneLightmapMeshFloat4].xy;
         texels.present = true;
-        texels.texCoordIndex = packed.y;
+        texels.texCoordIndex = mesh.x;
         texels.scaleBias = sceneResources_instanceData[base + GpuSceneLightmapCoordinateFloat4] * atlasSize.xyxy;
         texels.hasAtlas = true;
-        texels.atlasIndex = (uint)sceneResources_instanceData[base + GpuSceneLightmapAtlasFloat4].x;
+        texels.atlasIndex = mesh.y;
         texels.atlasSize = (uint2)atlasSize;
-    } else if (packed.y != 0u) {
-        const uint size = packed.y % GpuSceneUnbuiltLightmapMarkScale;
+    } else if (packed < 0.0) {
+        const uint unbuilt = (uint)-packed;
+        const uint size = unbuilt % GpuSceneUnbuiltLightmapMarkScale;
         const float resolution = (float)(size / GpuSceneUnbuiltLightmapScale);
         texels.present = true;
         texels.texCoordIndex = size % GpuSceneUnbuiltLightmapScale;
         texels.scaleBias = float4(resolution, resolution, 0.0, 0.0);
-        texels.objectMark = packed.y / GpuSceneUnbuiltLightmapMarkScale;
+        texels.objectMark = unbuilt / GpuSceneUnbuiltLightmapMarkScale;
     }
 
     return texels;

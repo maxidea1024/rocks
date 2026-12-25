@@ -29,8 +29,9 @@ Result<void> MapViewModes(ui::CommandList& list, EditorViewportView& view,
                                               ErrorCodeName(changed.Error()));
                              }
                          }),
-                         .isChecked = Delegate<bool()>::CreateLambda(
-                             [target, mode]() noexcept { return target->ViewMode() == mode; })});
+                         .isChecked = Delegate<bool()>::CreateLambda([target, mode]() noexcept {
+                             return target->ViewMode() == mode && target->Visualization().IsNone();
+                         })});
         if (!mapped) {
             return mapped;
         }

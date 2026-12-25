@@ -1,0 +1,176 @@
+#pragma once
+
+#include "PolyteStreamingTestData.h"
+#include "RendererTestInstances.h"
+#include "RendererTestMaterials.h"
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Renderer/GpuScene.h>
+#include <Renderer/RenderMeshTable.h>
+#include <Renderer/RenderScene.h>
+#include <Renderer/RendererPolyte.h>
+
+// 메시 0에는 Polyte가 있고 메시 1에는 없는 장면이다. 섹션 상태 표, GPU Scene, view 나누기 시험이
+// 함께 쓴다.
+//
+// 사용 예:
+//   PolyteSceneBench bench;
+//   REQUIRE(bench.ready && bench.Add(0, PolyteSceneBench::MaskedId));
+//   CHECK(!bench.Sections()->IsDrawable(0));
+namespace rocks::polyte_scene_test {
+
+inline void BuildPolyteSphere(polyte_streaming_test::StreamedMesh& out) {
+    polyte_test::TestMesh sphere(out.tables.GetAllocator());
+    polyte_test::MakeSphere(sphere, 24, 48, 1);
+    out.Build(sphere, 1);
+}
+
+struct PolyteSceneBench {
+    static constexpr render::RenderSceneId Scene{12, 1, 0};
+    static constexpr render::RenderMaterialId MaskedId{SlotHandle{1, 1}};
+    static constexpr render::RenderMaterialId TranslucentId{SlotHandle{2, 1}};
+    static constexpr render::RenderMaterialId SkyId{SlotHandle{3, 1}};
+    static constexpr render::RenderMaterialId TwoSidedId{SlotHandle{4, 1}};
+    static constexpr render::RenderMaterialId AnimatedId{SlotHandle{5, 1}};
+    static constexpr render::RenderMaterialId WorldOffsetId{SlotHandle{6, 1}};
+    static constexpr render::RenderMaterialId ResponsiveId{SlotHandle{7, 1}};
+    static constexpr render::RenderMaterialId MaskedAnimatedId{SlotHandle{8, 1}};
+    static constexpr uint32 FrameSlots = 2;
+
+    using Options = renderer_test::TestMaterialOptions;
+
+    PolyteSceneBench() noexcept
+        : encoded(allocator), source(allocator, encoded), mesh(50.0), meshes(allocator),
+          materials(allocator), scene(allocator, Scene),
+          gpu(allocator, render::GpuSceneDesc{64, FrameSlots}), polyte(allocator) {
+        BuildPolyteSphere(encoded);
+        desc = encoded.Desc(&source);
+        render::RenderMeshDesc withPolyte = mesh.desc;
+        withPolyte.polyte = &desc;
+        // 라이트맵을 가진 인스턴스도 이 메시를 쓴다.
+        withPolyte.texCoordCount = 1;
+        render::PolyteCaps caps;
+        caps.supported = true;
+        caps.maxBufferBytes = 64ull * 1024ull * 1024ull;
+        polyte.SetCaps(caps);
+        ready = materials.ready && AddMaterial(MaskedId, [](Options& options) {
+                    options.blendMode = BlendMode::Masked;
+                    options.usesOpacityMask = true;
+                });
+        ready = ready && AddMaterial(TranslucentId, [](Options& options) {
+                    options.blendMode = BlendMode::Translucent;
+                });
+        ready = ready && AddMaterial(SkyId, [](Options& options) { options.isSky = true; });
+        ready = ready && AddMaterial(TwoSidedId, [](Options& options) { options.twoSided = true; });
+        ready = ready &&
+                AddMaterial(AnimatedId, [](Options& options) { options.hasPixelAnimation = true; });
+        ready =
+            ready && AddMaterial(WorldOffsetId, [](Options& options) { options.usesWpo = true; });
+        ready = ready && AddMaterial(ResponsiveId, [](Options& options) {
+                    options.usesTemporalResponsiveness = true;
+                });
+        ready = ready && AddMaterial(MaskedAnimatedId, [](Options& options) {
+                    options.blendMode = BlendMode::Masked;
+                    options.usesOpacityMask = true;
+                    options.hasPixelAnimation = true;
+                });
+        ready = ready && meshes.Add(renderer_test::BoxMeshId(), withPolyte).IsOk() &&
+                meshes.Add(renderer_test::BoxMeshId(1), mesh.desc).IsOk() &&
+                polyte.TrackMesh(0, desc).IsOk();
+        if (ready) {
+            meshes.SetPolyteRow(renderer_test::BoxMeshId(), polyte.RowOf(0));
+        }
+    }
+
+    PolyteSceneBench(const PolyteSceneBench&) = delete;
+    PolyteSceneBench& operator=(const PolyteSceneBench&) = delete;
+
+    ~PolyteSceneBench() {
+        scene.Clear(meshes, materials);
+        source.CompleteAll();
+    }
+
+    // 렌더러와 같은 차례로 한 프레임을 적용한다.
+    bool Apply(const render::SceneChangeList& changes = {}) noexcept {
+        ++frame;
+        if (!scene.ApplyInstanceChanges(changes, meshes, materials, frame) ||
+            !polyte.Update(frame) || !polyte.UpdateSections(scene, meshes, materials) ||
+            !gpu.Update(scene, meshes, frame, Sections())) {
+            return false;
+        }
+
+        gpu.MarkUploaded();
+        return true;
+    }
+
+    // 인스턴스 하나를 더한다.
+    bool Add(uint32 index, render::RenderMaterialId material,
+             uint32 flags = renderer_test::PlainInstanceFlags, uint32 meshIndex = 0,
+             uint32 generation = 1) noexcept {
+        render::RenderInstanceAdd add =
+            renderer_test::InstanceAddOf(index, renderer_test::TranslationOf(200.0 * index), flags,
+                                         renderer_test::BoxMeshId(meshIndex));
+        add.id = renderer_test::InstanceId(index, generation);
+        add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+        render::SceneChangeList changes;
+        changes.adds = Span<const render::RenderInstanceAdd>(&add, 1);
+        return Apply(changes);
+    }
+
+    bool Assign(uint32 index, render::RenderMaterialId material) noexcept {
+        render::RenderMaterialAssignment assigned;
+        assigned.instance = renderer_test::InstanceId(index);
+        assigned.material = material;
+        render::SceneChangeList changes;
+        changes.materialAssignments = Span<const render::RenderMaterialAssignment>(&assigned, 1);
+        return Apply(changes);
+    }
+
+    bool Remove(uint32 index) noexcept {
+        const render::RenderInstanceId id = renderer_test::InstanceId(index);
+        render::SceneChangeList changes;
+        changes.removes = Span<const render::RenderInstanceId>(&id, 1);
+        return Apply(changes);
+    }
+
+    render::PolyteSectionTable* Sections() noexcept {
+        return polyte.FindSections(Scene);
+    }
+
+    uint32 PolyteRow() const noexcept {
+        return polyte.RowOf(0);
+    }
+
+    SystemAllocator allocator;
+    polyte_streaming_test::StreamedMesh encoded;
+    polyte_streaming_test::PageSource source;
+    render::RenderMeshPolyteDesc desc;
+    renderer_test::BoxMesh mesh;
+    render::RenderMeshTable meshes;
+    renderer_test::ReadyMaterials materials;
+    render::RenderScene scene;
+    render::GpuScene gpu;
+    render::RendererPolyte polyte;
+    uint64 frame = 0;
+    bool ready = false;
+
+private:
+    template <typename Edit>
+    bool AddMaterial(render::RenderMaterialId id, Edit edit) noexcept {
+        Options options;
+        options.shaderSet = static_cast<uint8>(0x60 + id.slot.index);
+        edit(options);
+        auto material =
+            UniquePtr<renderer_test::TestMaterial>::TryMake(allocator, allocator, options);
+        return material && material.Value()->ready &&
+               materials.table.Add(id, material.Value()->Desc()).IsOk() &&
+               kept.TryPushBack(Move(material.Value())).IsOk();
+    }
+
+    // 머티리얼 표는 desc의 배열을 가리키기만 한다.
+    Array<UniquePtr<renderer_test::TestMaterial>> kept{allocator};
+};
+
+} // namespace rocks::polyte_scene_test

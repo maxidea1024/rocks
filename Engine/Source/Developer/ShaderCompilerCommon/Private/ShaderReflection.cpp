@@ -225,6 +225,7 @@ private:
 
             break;
         }
+
         case ShaderStagePixel: {
             if (!CheckInterStage(reflection_.inputs.View(), "pixel input", true, interStage)) {
                 return false;
@@ -254,6 +255,7 @@ private:
             out_.renderTargetMask = used;
             break;
         }
+
         case ShaderStageCompute:
             for (const ShaderReflectedSignature& element : reflection_.inputs) {
                 if (!IsSemantic(element, "SV_DispatchThreadID") &&
@@ -479,6 +481,14 @@ private:
                 if (!IsShaderBoundResource(member.kind) ||
                     (sampler ? member.samplerName != binding.name : member.name != binding.name)) {
                     continue;
+                }
+
+                // D3D 리플렉션은 64 bit 정수 원소를 32 bit와 구별하지 못한다(DXC는 둘 다
+                // D3D_RETURN_TYPE_UINT로 답한다). 표의 원소 타입을 믿는다.
+                if (format_.backend == ShaderBackend::D3D12 &&
+                    member.component == ShaderComponentType::Uint64 &&
+                    binding.component == ShaderComponentType::Uint) {
+                    binding.component = ShaderComponentType::Uint64;
                 }
 
                 if (!sampler && !ResourceFits(member, binding)) {

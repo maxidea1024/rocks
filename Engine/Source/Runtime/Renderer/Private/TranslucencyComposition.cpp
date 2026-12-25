@@ -122,7 +122,7 @@ bool DrawsInTranslucentModulatePass(BlendMode mode, ThinTranslucentBlend thin) n
 
 bool AfterMotionBlurComposedInPost(uint32 sampleCount, AntiAliasingMethod antiAliasing,
                                    bool motionBlur) noexcept {
-    return sampleCount == 1 && (antiAliasing == AntiAliasingMethod::TemporalAA || motionBlur);
+    return sampleCount == 1 && (IsTemporalAntiAliasing(antiAliasing) || motionBlur);
 }
 
 } // namespace rocks::render

@@ -1,10 +1,7 @@
 #include "PostTestImages.h"
 
 #include <Core/Math/MathUtility.h>
-#include <Core/Memory/FrameArena.h>
 #include <Platform/PlatformMath.h>
-#include <RenderBase/RenderLane.h>
-#include <RenderGraph/GraphResourcePool.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -193,6 +190,16 @@ bool Captures::Add(render::GraphTexture texture, Image& image, IntVec2 size, boo
     return Push(texture, image, size, color ? Encoding::Half : Encoding::Single, mip);
 }
 
+bool Captures::AddKept(render::GraphTexture texture, Image& image, IntVec2 size,
+                       render::RenderHandle& kept) noexcept {
+    if (texture.IsNull() || !Push(texture, image, size, Encoding::Half, 0)) {
+        return false;
+    }
+
+    items_[count_ - 1].kept = &kept;
+    return true;
+}
+
 bool Captures::AddLdr(render::GraphTexture texture, Image& image, IntVec2 size) noexcept {
     return Push(texture, image, size, Encoding::Ldr, 0);
 }
@@ -205,25 +212,28 @@ bool Captures::AddFloat(render::GraphTexture texture, Image& image, IntVec2 size
     return Push(texture, image, size, Encoding::Float, 0);
 }
 
-bool RunGraph(graphics::Device& device, Allocator& allocator,
-              bool (*addPasses)(void*, render::RenderGraph&, render::PipelineCache&,
-                                Captures&) noexcept,
-              void* user, Captures& captures, void (*check)(bool, const char*) noexcept) noexcept {
-    render::RenderHandleTable handles(allocator);
-    render::GraphResourcePool pool(allocator, device);
-    FrameArena arena(allocator);
-    render::PipelineCache cache(allocator, device);
-    bool ok = false;
+GraphSession::GraphSession(graphics::Device& device, Allocator& allocator,
+                           CheckFunction check) noexcept
+    : device_(device), allocator_(allocator), check_(check), handles_(allocator),
+      pool_(allocator, device), arena_(allocator), cache_(allocator, device) {
+}
+
+GraphSession::~GraphSession() {
+    check_(handles_.Count() == 0, "the handle table is empty after the post process graph");
+}
+
+bool GraphSession::Run(AddPassesFunction addPasses, void* user, Captures& captures) noexcept {
+    bool ok = arena_.Reset().IsOk();
     {
         render::RenderGraphDesc graphDesc;
-        graphDesc.device = &device;
-        graphDesc.handles = &handles;
-        graphDesc.pool = &pool;
-        graphDesc.arena = &arena;
-        graphDesc.frame = 1;
+        graphDesc.device = &device_;
+        graphDesc.handles = &handles_;
+        graphDesc.pool = &pool_;
+        graphDesc.arena = &arena_;
+        graphDesc.frame = ++frame_;
         render::RenderGraph graph(graphDesc);
-        ok = addPasses(user, graph, cache, captures);
-        check(ok, "the post process passes are added");
+        ok = ok && addPasses(user, graph, cache_, captures);
+        check_(ok, "the post process passes are added");
         if (!ok) {
             printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
                    graph.LastError().Data());
@@ -245,7 +255,7 @@ bool RunGraph(graphics::Device& device, Allocator& allocator,
         }
 
         auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
-        check(executed.IsOk(), "the post process graph executes");
+        check_(executed.IsOk(), "the post process graph executes");
         if (!executed && ok) {
             printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
                    graph.LastError().Data());
@@ -254,8 +264,8 @@ bool RunGraph(graphics::Device& device, Allocator& allocator,
         ok = executed.IsOk();
     }
 
-    check(device.WaitIdle().IsOk(), "the device finishes the post process graph");
-    Array<uint8> bytes(allocator);
+    check_(device_.WaitIdle().IsOk(), "the device finishes the post process graph");
+    Array<uint8> bytes(allocator_);
     for (uint32 index = 0; ok && index < captures.count_; ++index) {
         const Captures::Item& item = captures.items_[index];
         uint32 first = 0;
@@ -263,12 +273,12 @@ bool RunGraph(graphics::Device& device, Allocator& allocator,
             ++first;
         }
 
-        auto texture = handles.Texture(captures.items_[first].handle);
+        auto texture = handles_.Texture(captures.items_[first].handle);
         ok = texture &&
              item.image->Resize(item.size, item.encoding != Captures::Encoding::Single) &&
              bytes.TryResize(TexelCount(item.size) * Captures::EncodedTexelBytes(item.encoding))
                  .IsOk() &&
-             device
+             device_
                  .ReadTexture(texture.Value(), item.mip, 0, Span<uint8>(bytes.Data(), bytes.Size()))
                  .IsOk();
         if (ok && item.encoding == Captures::Encoding::Ldr) {
@@ -282,22 +292,35 @@ bool RunGraph(graphics::Device& device, Allocator& allocator,
         }
     }
 
-    check(ok, "the post process textures read back");
+    check_(ok, "the post process textures read back");
     for (uint32 index = 0; index < captures.count_; ++index) {
-        const render::RenderHandle handle = captures.items_[index].handle;
-        if (handle.IsNull()) {
-            continue;
-        }
-
-        if (auto begun = handles.BeginRetire(handle)) {
-            render::ReleaseRetiredResource(device, handle, begun.Value());
-            check(device.WaitIdle().IsOk(), "the device finishes the post process cleanup");
-            check(handles.Remove(handle).IsOk(), "the exported post process texture is removed");
+        const Captures::Item& item = captures.items_[index];
+        if (item.kept != nullptr && !item.handle.IsNull()) {
+            *item.kept = item.handle;
+        } else {
+            Retire(item.handle);
         }
     }
 
-    check(handles.Count() == 0, "the handle table is empty after the post process graph");
     return ok;
+}
+
+void GraphSession::Retire(render::RenderHandle handle) noexcept {
+    if (handle.IsNull()) {
+        return;
+    }
+
+    if (auto begun = handles_.BeginRetire(handle)) {
+        render::ReleaseRetiredResource(device_, handle, begun.Value());
+        check_(device_.WaitIdle().IsOk(), "the device finishes the post process cleanup");
+        check_(handles_.Remove(handle).IsOk(), "the exported post process texture is removed");
+    }
+}
+
+bool RunGraph(graphics::Device& device, Allocator& allocator, AddPassesFunction addPasses,
+              void* user, Captures& captures, CheckFunction check) noexcept {
+    GraphSession session(device, allocator, check);
+    return session.Run(addPasses, user, captures);
 }
 
 } // namespace sandbox::post_test

@@ -21,6 +21,9 @@ struct TextureFormatInfo {
     VkComponentMapping components = {};
     // 비디오 형식의 plane별 view 형식이다(multi-planar 형식의 plane-compatible 형식).
     VkFormat planeFormats[2] = {};
+    // 셰이더가 읽는 view의 형식이 이미지 형식과 다르면 그 형식이다. R64_UINT는 storage와 원자
+    // 연산만 되고 샘플할 수 없는 장치가 많아 R32G32_UINT로 읽는다.
+    VkFormat readFormat = VK_FORMAT_UNDEFINED;
     // view 형식이 이미지 형식과 다를 수 있다(sRGB 짝, 비디오 plane view, VK_IMAGE_CREATE_MUTABLE).
     bool mutableFormat = false;
 };
@@ -39,8 +42,9 @@ struct ViewFormatInfo {
 
 // texture 형식의 plane을 viewFormat으로 읽는 view다(viewFormat은 ResolveTextureViewFormat이 확인한
 // 값). 스텐실 plane은 값을 G 채널에서 읽도록 (R, R, 0, 1)로 대응한다(Docs/Design/PixelFormat 10절).
-// 만들 수 없으면 format이 UNDEFINED다.
-ViewFormatInfo ViewFormat(PixelFormat texture, uint32 plane, PixelFormat viewFormat) noexcept;
+// writable이면 storage image view라 readFormat을 쓰지 않는다. 만들 수 없으면 format이 UNDEFINED다.
+ViewFormatInfo ViewFormat(PixelFormat texture, uint32 plane, PixelFormat viewFormat,
+                          bool writable = false) noexcept;
 
 // outer(Rocks view swizzle)를 inner(형식 흉내·스텐실 plane의 성분 대응) 위에 합성한
 // VkComponentMapping이다(ComposeSwizzle과 같은 규칙, IDENTITY는 자기 성분).

@@ -109,14 +109,15 @@ constexpr NameEntry<uint32> DeviceRequirementNames[] = {
     {"VULKAN_DUAL_SRC_BLEND", DeviceRequiresVulkanDualSrcBlend},
     {"GL_blend_func_extended", DeviceRequiresGlBlendFuncExtended}};
 
-// DXC [[vk::image_format]] 철자(업스트림 DXC SPIR-V 문서의 지원 목록)다. 색인이 비트 번호다.
+// DXC [[vk::image_format]] 철자(업스트림 DXC SPIR-V 문서의 지원 목록)다. 색인이 비트 번호이므로
+// 끝에만 더한다.
 constexpr const char* ImageFormatNames[] = {
     "rgba32f",    "rgba16f",     "r32f",      "rgba8",    "rgba8snorm", "rg32f",     "rg16f",
     "r11g11b10f", "r16f",        "rgba16",    "rgb10a2",  "rg16",       "rg8",       "r16",
     "r8",         "rgba16snorm", "rg16snorm", "rg8snorm", "r16snorm",   "r8snorm",   "rgba32i",
     "rgba16i",    "rgba8i",      "r32i",      "rg32i",    "rg16i",      "rg8i",      "r16i",
     "r8i",        "rgba32ui",    "rgba16ui",  "rgba8ui",  "r32ui",      "rgb10a2ui", "rg32ui",
-    "rg16ui",     "rg8ui",       "r16ui",     "r8ui"};
+    "rg16ui",     "rg8ui",       "r16ui",     "r8ui",     "r64ui"};
 
 constexpr usize ImageFormatCount = sizeof(ImageFormatNames) / sizeof(ImageFormatNames[0]);
 static_assert(ImageFormatCount <= 64, "unsupportedImageFormats is a 64-bit mask");

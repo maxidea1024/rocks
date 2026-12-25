@@ -36,7 +36,7 @@
 #define REFLECTION_CAPTURES_CUBE_ARRAY forwardLight_reflectionCubeArray
 #define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
-#include "/Engine/Private/Lighting/VoxelIndirectDiffuse.rsh"
+#include "/Engine/Private/Lighting/ScreenIndirectDiffuse.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
 #include "/Engine/Private/StaticLighting/StaticLightingMarks.rsh"
 

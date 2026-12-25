@@ -1,6 +1,6 @@
 #include <Renderer/LightmapTexelBuffer.h>
 
-#include "RawBufferUpload.h"
+#include "EngineComputeDispatch.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Renderer/RenderLightmapTexelTable.h>
@@ -34,7 +34,8 @@ Result<GraphBufferView> LightmapTexelBuffer::Record(RenderGraph& graph,
     }
 
     if (!isUsed || words.IsEmpty()) {
-        return UploadRawBuffer(graph, Span<const uint8>(), "LightmapTexelMarksEmpty");
+        return engine_compute::UploadRawBuffer(graph, Span<const uint8>(),
+                                               "LightmapTexelMarksEmpty");
     }
 
     if (!buffer_.IsNull()) {
@@ -50,7 +51,7 @@ Result<GraphBufferView> LightmapTexelBuffer::Record(RenderGraph& graph,
         Release(retired);
     }
 
-    const Span<const uint8> bytes = BytesOf(words);
+    const Span<const uint8> bytes = engine_compute::BytesOf(words);
     graphics::BufferDesc desc;
     desc.size = bytes.Size();
     desc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::Raw;

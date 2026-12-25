@@ -22,4 +22,14 @@ TEST(ProjectShaderSettings_ReadsManifestBits) {
           (render::ProjectShaderSettings{true, true, true, false}));
 }
 
+// 메시 거리장 비트는 셰이더 설정 칸과 따로 읽는다(37.5a절).
+TEST(ProjectShaderSettings_MeshDistanceFieldBit) {
+    CHECK(!render::MeshDistanceFieldsCooked(0));
+    CHECK(render::MeshDistanceFieldsCooked(CookedManifestShaderSettingMeshDistanceFields));
+    CHECK(!render::MeshDistanceFieldsCooked(CookedManifestShaderSettingsMask &
+                                            ~CookedManifestShaderSettingMeshDistanceFields));
+    CHECK(render::ProjectShaderSettingsFrom(CookedManifestShaderSettingMeshDistanceFields) ==
+          render::ProjectShaderSettings{});
+}
+
 } // namespace project_shader_settings_tests_file

@@ -1,0 +1,31 @@
+// 거리장 brick 올리기 CS다(엔진 셰이더 타입 DistanceFieldAtlasUploadCompute — Docs/Design/Renderer 37.5b절 3.4, UE
+// CopyDistanceFieldAtlas의 올리기). 묶음 하나가 brick 하나를 쓴다. 묶음 수는 감싸 낸다(WrapGroupCount).
+//
+// 버퍼는 raw(ByteAddressBuffer)다:
+//   - distanceFieldUploadBricks: brick마다 atlas brick 번호,
+//   - distanceFieldUploadData: brick마다 voxel byte 512개(x가 가장 빠르다).
+// root 상수 DistanceFieldAtlasUploadRoot(C++ DistanceFieldAtlasUploadConstants): uploadControl = (brick 수, 0, 0, 0).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Shared/DistanceFieldSceneLayout.h"
+#include "/Engine/Generated/RendererShaders/DistanceFieldAtlasUploadParameters.rsh"
+#include "/Engine/Generated/RendererShaders/DistanceFieldAtlasUploadConstants.rsh"
+
+[numthreads(8, 8, 8)]
+void DistanceFieldAtlasUploadCompute(uint3 groupId : SV_GroupID, uint3 voxel : SV_GroupThreadID) {
+    const uint index = UnwrapLinearGroupId(groupId);
+    if (index >= DistanceFieldAtlasUploadRoot.uploadControl.x) {
+        return;
+    }
+
+    const uint brick = distanceFieldUploadBricks.Load(index << 2u);
+    const uint3 brickCoord =
+        uint3(brick % DistanceFieldAtlasBricksPerAxis,
+              brick / DistanceFieldAtlasBricksPerAxis % DistanceFieldAtlasBricksPerAxis,
+              brick / (DistanceFieldAtlasBricksPerAxis * DistanceFieldAtlasBricksPerAxis));
+    const uint brickBytes = DistanceFieldBrickSize * DistanceFieldBrickSize * DistanceFieldBrickSize;
+    const uint address =
+        index * brickBytes + (voxel.z * DistanceFieldBrickSize + voxel.y) * DistanceFieldBrickSize + voxel.x;
+    const uint bits = (distanceFieldUploadData.Load(address & ~3u) >> ((address & 3u) * 8u)) & 0xFFu;
+    distanceFieldUploadTarget[brickCoord * DistanceFieldBrickSize + voxel] = float(bits) / 255.0;
+}

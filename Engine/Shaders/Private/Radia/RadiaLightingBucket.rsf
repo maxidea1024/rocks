@@ -1,0 +1,28 @@
+// 갱신량이 차는 칸과 그 칸에서 받을 타일 수를 정한다(엔진 셰이더 타입 RadiaLightingBucketCompute —
+// Docs/Design/Renderer 37.5h절 4.2, UE LumenSceneLighting.usf SelectMaxUpdateBucketCS). CPU 짝은
+// Renderer/RadiaLightingUpdate.h SelectRadiaUpdateLimit다.
+#include "/Engine/Private/Radia/RadiaLightingSelection.rsh"
+
+[numthreads(1, 1, 1)]
+void RadiaLightingBucketCompute() {
+    const uint budget = RadiaLightingSelectRoot.selectControl.y;
+    uint sum = 0u;
+    uint last = 0u;
+    uint limit = budget;
+    bool full = false;
+    [loop]
+    for (uint bucket = 0u; bucket < RadiaLightingBucketCount && !full; ++bucket) {
+        const uint tiles = radiaLightingState.Load((RadiaLightingStateBuckets + bucket) * 4u);
+        last = bucket;
+        full = sum + tiles >= budget;
+        if (full) {
+            limit = budget - sum;
+        } else {
+            sum += tiles;
+        }
+    }
+
+    // 모두 들어가면 마지막 칸도 상한 없이 받는다.
+    radiaLightingState.Store2(RadiaLightingStateLastBucket * 4u,
+                              uint2(full ? last : RadiaLightingBucketCount, limit));
+}

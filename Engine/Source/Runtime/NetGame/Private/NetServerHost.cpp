@@ -14,6 +14,8 @@
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
+#include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/PlayerController.h>
 #include <NetGame/NetGameSettings.h>
 #include <NetGame/NetGameStats.h>
 #include <NetGame/NetPlayer.generated.h>
@@ -76,6 +78,24 @@ Result<PlayerJoinInfo> MakeJoinInfo(NetSessionPlayer& player, bool masksAddresse
     return Made::Success(info);
 }
 
+// 큰 레코드를 한 연결의 신뢰 메시지로 보낸다.
+class ConnectionSender final : public NetMessageSender {
+public:
+    explicit ConnectionSender(NetConnection& connection) noexcept : connection_(connection) {
+    }
+
+    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
+        return connection_.TrySendMessage(message);
+    }
+
+    NetMessageRoom MessageRoom() const noexcept override {
+        return connection_.MessageRoom();
+    }
+
+private:
+    NetConnection& connection_;
+};
+
 } // namespace
 
 NetServerHost::NetServerHost(NetHostShared& shared) noexcept : shared_(shared) {
@@ -90,6 +110,10 @@ NetServerHost::~NetServerHost() noexcept {
 
 Result<void> NetServerHost::TryOpenWorld(World& world, const MapDesc& map) noexcept {
     auto opened = listening_ ? session_.TrySetWorld(map.name, map.options) : TryListen(world, map);
+    if (opened) {
+        opened = TryOpenReplication(world);
+    }
+
     if (!opened) {
         Log::Error(LogNetGame, "The server cannot take players into world {World}: {Error}",
                    map.name, ErrorCodeName(opened.Error()));
@@ -99,6 +123,32 @@ Result<void> NetServerHost::TryOpenWorld(World& world, const MapDesc& map) noexc
     world_ = &world;
     UpdateTick();
     return opened;
+}
+
+Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
+    auto made = UniquePtr<NetWorldReplication>::TryMake(NetAllocator(), world,
+                                                        &session_.Endpoint().Stats().Host());
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    NetServerReplicationDesc desc;
+    // 하위 4 bit만 간다.
+    desc.worldEpoch = static_cast<uint8>(session_.WorldNumber());
+    if (auto opened = made.Value()->TryOpen(desc); !opened) {
+        return opened;
+    }
+
+    replication_ = Move(made.Value());
+    return Result<void>::Success();
+}
+
+void NetServerHost::EndWorld() noexcept {
+    // 이어지는 Actor의 정리와 로그아웃은 복제하지 않는다. 접속자는 이 World를 떠난다.
+    replication_.Reset();
+    for (Entry& entry : players_) {
+        entry.link = 0;
+    }
 }
 
 Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept {
@@ -181,6 +231,7 @@ Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept
 }
 
 void NetServerHost::CloseWorld(GameInstance& game, World& world) noexcept {
+    EndWorld();
     const Engine& engine = game.GetEngine();
     const bool ending = engine.State() != EngineState::Running || engine.IsExitRequested();
     session_.CloseAll(ending ? NetCloseReason::ServerShutdown : NetCloseReason::Travel);
@@ -241,10 +292,74 @@ void NetServerHost::RecordTickStats() noexcept {
 }
 
 void NetServerHost::Send() noexcept {
-    if (listening_) {
-        if (auto sent = session_.Send(tick_); !sent) {
-            HandleSocketFailure(sent.Error());
+    if (!listening_) {
+        return;
+    }
+
+    if (replication_) {
+        Replicate();
+    }
+
+    if (auto sent = session_.Send(tick_); !sent) {
+        HandleSocketFailure(sent.Error());
+    }
+}
+
+void NetServerHost::Replicate() noexcept {
+    replication_->Prepare();
+    for (const Entry& entry : players_) {
+        SyncPlayer(entry);
+    }
+
+    replication_->Capture(tick_.ToWire());
+    for (const Entry& entry : players_) {
+        NetSessionPlayer* player =
+            entry.link != 0 && !entry.left ? session_.FindPlayer(entry.connectionId) : nullptr;
+        if (player != nullptr) {
+            ConnectionSender sender(player->Connection());
+            replication_->SendLargeRecords(entry.link, sender);
         }
+    }
+}
+
+void NetServerHost::SyncPlayer(const Entry& entry) noexcept {
+    if (entry.link == 0) {
+        return;
+    }
+
+    auto controller = rocks::detail::WithEngineObject<NetPlayer>(
+        shared_.engine->Objects(), entry.player.Handle(),
+        [](NetPlayer& player) noexcept { return player.PlayerControllerHandle(); });
+    const ObjectHandle owner = controller ? controller.Value() : ObjectHandle{};
+    auto pawn = world_->With<PlayerController>(
+        owner, [](PlayerController& value) noexcept { return value.PawnHandle(); });
+    replication_->SyncPlayer(entry.link, owner, pawn ? pawn.Value() : ObjectHandle{});
+}
+
+uint32 NetServerHost::ReplicationLinkOf(uint32 connectionId) const noexcept {
+    for (const Entry& entry : players_) {
+        if (entry.connectionId == connectionId) {
+            return entry.link;
+        }
+    }
+
+    return 0;
+}
+
+bool NetServerHost::WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept {
+    const uint32 link = ReplicationLinkOf(player.Id());
+    return link != 0 && replication_->WriteState(link, packet);
+}
+
+void NetServerHost::OnMessageDelivered(NetSessionPlayer& player, uint32 sequence) noexcept {
+    if (const uint32 link = ReplicationLinkOf(player.Id()); link != 0) {
+        replication_->Replication().OnMessageDelivered(link, sequence);
+    }
+}
+
+void NetServerHost::OnPacketFate(NetSessionPlayer& player, const NetPacketFate& fate) noexcept {
+    if (const uint32 link = ReplicationLinkOf(player.Id()); link != 0) {
+        replication_->Replication().OnPacketFate(link, fate);
     }
 }
 
@@ -304,6 +419,10 @@ void NetServerHost::OnPlayerReady(NetSessionPlayer& player) noexcept {
 }
 
 Result<void> NetServerHost::LoginPlayer(NetSessionPlayer& player) noexcept {
+    if (!replication_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
     JoinInfoText text;
     auto info = MakeJoinInfo(player, session_.Endpoint().MasksAddresses(), text);
     if (!info) {
@@ -325,6 +444,14 @@ Result<void> NetServerHost::LoginPlayer(NetSessionPlayer& player) noexcept {
         return added;
     }
 
+    // 로그인이 만드는 것의 소유 연결 번호가 먼저 있어야 한다.
+    auto link = replication_->AddConnection(player.Connection().NextPacketNumber());
+    if (!link) {
+        RemoveEntry(handle);
+        return Result<void>::Failure(link.Error());
+    }
+
+    players_.Last().link = link.Value();
     auto ready = game_->WithPlayer<NetPlayer>(handle, [&](NetPlayer& value) noexcept {
         value.connectionId_ = player.Id();
         return value.SetJoinInfo(info.Value());
@@ -335,6 +462,14 @@ Result<void> NetServerHost::LoginPlayer(NetSessionPlayer& player) noexcept {
 
     if (!ready) {
         RemoveEntry(handle);
+        return ready;
+    }
+
+    // hook이 만든 것이 첫 송신부터 제 연결의 것이 되게 한다.
+    for (const Entry& known : players_) {
+        if (known.player.Handle() == handle) {
+            SyncPlayer(known);
+        }
     }
 
     return ready;
@@ -343,6 +478,10 @@ Result<void> NetServerHost::LoginPlayer(NetSessionPlayer& player) noexcept {
 void NetServerHost::RemoveEntry(ObjectHandle player) noexcept {
     for (usize index = 0; index < players_.Size(); ++index) {
         if (players_[index].player.Handle() == player) {
+            if (players_[index].link != 0) {
+                replication_->RemoveConnection(players_[index].link);
+            }
+
             auto removed = players_.TryRemoveAt(index);
             (void)removed;
             return;

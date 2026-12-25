@@ -32,8 +32,8 @@ struct StaticMeshRenderLod {
     // 쿠킹 프로파일의 화면 크기다(5.5.2절 8).
     ROCKS_PROPERTY() float screenSize = 0.0f;
     ROCKS_PROPERTY() uint32 vertexCount = 0;
-    // 이 LOD가 읽는 라이트맵의 LOD 번호다(굽기 자료는 원본 LOD 번호로 적는다). 쿠킹이 앞 LOD를
-    // 빼면 원본 번호와 배열 번호가 다르고, LOD들이 정적 조명을 나눠 쓰면 모두 0이다(UE
+    // 이 LOD가 읽는 라이트맵의 LOD 번호다. 굽기와 쿠킹은 같은 LOD를 같은 순서로 만들므로 이 배열의
+    // 번호와 같고, LOD들이 정적 조명을 나눠 쓰면 모두 0이다(UE
     // FStaticMeshRenderData::bLODsShareStaticLighting).
     ROCKS_PROPERTY() uint32 lightmapLod = 0;
     // 이 LOD의 덩어리다(쿠킹 패키지 bulk — 4 KiB 정렬).

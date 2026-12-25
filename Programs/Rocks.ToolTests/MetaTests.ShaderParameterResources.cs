@@ -35,7 +35,9 @@ internal static partial class MetaTests
                 "GraphBufferSrvParameter<ShaderStructuredBuffer<ShaderFloat4x4>> bones;\nGraphBufferUavParameter<ShaderRWByteAddressBuffer> words;\n" +
                 "GraphBufferUavParameter<ShaderRWBuffer<rocks::uint32, ShaderImageR32ui>> histogram;\n" +
                 "GraphTextureUavParameter<ShaderGloballyCoherentRWTexture2D<ShaderFloat2, ShaderImageRg16f>> mip;\n" +
-                "GraphTextureUavParameter<ShaderRWTexture2D<float, ShaderImageR8>> locks;\nGraphTextureAccessParameter history;\n" +
+                "GraphTextureUavParameter<ShaderRWTexture2D<float, ShaderImageR8>> locks;\n" +
+                "GraphTextureUavParameter<ShaderRWTexture2D<rocks::uint64, ShaderImageR64ui>> visibility;\n" +
+                "GraphTextureParameter<ShaderTexture2D<rocks::uint64>> visible;\nGraphTextureAccessParameter history;\n" +
                 "GraphRenderTargetParameter targets;\nSceneTextures scene;\n};\n", ShaderResourcePreamble);
             Verify.Equal(0, exit, probe.LastStdErr);
             string header = probe.Header;
@@ -44,6 +46,8 @@ internal static partial class MetaTests
                 "ShaderComponentType::Float, 0, ShaderParameterSampler::Filter},", header, "device texture row after the 32-byte constant part");
             Verify.Contains("{\"codes\", \"\", ShaderParameterResourceKind::DeviceTexture, 64, ShaderResourceShape::Texture2DArray, " +
                 "ShaderComponentType::Uint, 0, ShaderParameterSampler::None},", header, "integer textures have no sampler pair");
+            Verify.Contains("ShaderResourceShape::Texture2D, ShaderComponentType::Uint64, 0, ShaderParameterSampler::None},", header,
+                "64-bit integer textures");
             Verify.Contains("ShaderParameterSampler::Comparison", header, "comparison sampler pair");
             Verify.Contains("ShaderResourceShape::StructuredBuffer, ShaderComponentType::None, 64,", header, "structured stride");
             Verify.Contains("{\"history\", \"\", ShaderParameterResourceKind::GraphTextureAccess,", header, "access-only member row");
@@ -57,6 +61,7 @@ internal static partial class MetaTests
                 "Buffer<float4> lights;\nROCKS_IMAGE_FORMAT(r32f) RWTexture2D<float> target;\nStructuredBuffer<float4x4> bones;\n" +
                 "RWByteAddressBuffer words;\nROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> histogram;\n" +
                 "ROCKS_IMAGE_FORMAT(rg16f) globallycoherent RWTexture2D<float2> mip;\nROCKS_IMAGE_FORMAT(r8) RWTexture2D<float> locks;\n" +
+                "ROCKS_IMAGE_FORMAT(r64ui) RWTexture2D<uint64_t> visibility;\nTexture2D<uint64_t> visible;\n" +
                 "Texture2D<float> scene_depth;\n" +
                 "SamplerState scene_depthSampler;\nTexture2D<float4> scene_color;\nSamplerState scene_colorSampler;\n", pass, "global resource declarations");
             Verify.That(!pass.Contains("history", StringComparison.Ordinal) && !pass.Contains("targets", StringComparison.Ordinal),

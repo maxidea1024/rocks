@@ -206,6 +206,7 @@ TEST(ShaderFormat_WindowsFormatsCarryDecisionsAndMeasurements) {
     }
 
     CHECK(StringView(ImageFormatName(ImageFormatIndex("r11g11b10f"))) == "r11g11b10f");
+    CHECK(StringView(ImageFormatName(ImageFormatIndex("r64ui"))) == "r64ui");
     CHECK(StringView(ImageFormatName(IndexNone)) == "unknown");
 
     // 결정 2: HLSL 2021은 D3D12·Vulkan·Metal 켬, D3D11 끔(D3D11의 2021 셰이더는 SPIRV-Cross 경로).

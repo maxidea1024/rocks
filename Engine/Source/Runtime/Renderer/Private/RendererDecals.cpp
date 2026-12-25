@@ -479,55 +479,10 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
             request.state.drawConstantBytes = 0;
             request.state.bindings = MeshPassBindingNames();
             auto pipeline = cache.FindOrCreate(request);
-            auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
-            auto bindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-                material->textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot +
-                1);
-            auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
-                material->sparseVolumeSlots.Size() * MaterialStageCount + 1);
-            bool recorded = pipeline && drawMaterial && bindings && sparseBindings;
-            uint32 textureBindings = 0;
-            for (usize slot = 0; recorded && slot < material->textures.Size(); ++slot) {
-                // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
-                if (material->textures[slot].IsNull()) {
-                    continue;
-                }
-
-                auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
-                                                 material->textures[slot]);
-                recorded = texture.IsOk();
-                if (!recorded) {
-                    break;
-                }
-
-                bool seen = false;
-                for (const GraphTexture& entry : declared) {
-                    seen = seen || entry == texture.Value();
-                }
-
-                if (!seen) {
-                    accesses.Texture(texture.Value(), graphics::ResourceAccess::SrvGraphics);
-                    recorded = declared.TryPushBack(texture.Value()).IsOk();
-                }
-
-                for (uint32 stage = 0; recorded && stage < MaterialStageCount; ++stage) {
-                    const uint32 bindSlot = shaders.textureSlots[slot * MaterialStageCount + stage];
-                    if (bindSlot != NoMaterialBindingSlot) {
-                        bindings.Value()[textureBindings++] = MaterialTextureBinding{
-                            MaterialStages[stage], bindSlot, texture.Value()};
-                    }
-                }
-            }
-
-            // decal은 SVT 프레임 0이다(48.10절 4).
-            uint32 sparseVolumeBindings = 0;
-            recorded =
-                recorded && AppendMaterialSparseVolumeBindings(
-                                graph, accesses, graphics::ResourceAccess::SrvGraphics, *material,
-                                shaders, 0, bindings.Value().Data(), textureBindings,
-                                sparseBindings.Value().Data(), sparseVolumeBindings, &declared)
-                                .IsOk();
-            if (!recorded) {
+            auto bound = pipeline ? RecordMaterialDraw(device, handles, graph, *material, shaders,
+                                                       accesses, importedTextures, declared)
+                                  : Result<const MaterialDraw*>::Failure(pipeline.Error());
+            if (!bound) {
                 if (!material->recordFailureReported) {
                     Log::Error(LogRenderer,
                                "Render material {Index}:{Generation} decal draw could not be "
@@ -540,23 +495,9 @@ Result<void> RendererGpu::AddDecalStage(graphics::Device& device, RenderHandleTa
                 continue;
             }
 
-            MaterialDraw& bound = *drawMaterial.Value();
-            bound.slotMap = shaders.slotMap;
-            bound.resourceMap = shaders.resourceMap.Get();
-            bound.constants = material->constants;
-            for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
-                bound.constantSlots[stage] = shaders.constantSlots[stage];
-                bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
-                bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
-            }
-
-            bound.textures = bindings.Value().Data();
-            bound.textureCount = textureBindings;
-            bound.sparseVolumes = sparseBindings.Value().Data();
-            bound.sparseVolumeCount = sparseVolumeBindings;
             DecalDraw& draw = draws.Value()[drawCount++];
             draw.pipeline = pipeline.Value();
-            draw.material = drawMaterial.Value();
+            draw.material = bound.Value();
             draw.constantMap = &material->decalConstants[passIndex];
             draw.constants = MakeDecalConstants(decal, view);
         }

@@ -400,8 +400,10 @@ private:
         }
 
         if ((type->type_flags & SPV_REFLECT_TYPE_FLAG_INT) != 0) {
-            return type->traits.numeric.scalar.signedness != 0 ? ShaderComponentType::Int
-                                                               : ShaderComponentType::Uint;
+            const SpvReflectNumericTraits& traits = type->traits.numeric;
+            return traits.scalar.signedness != 0 ? ShaderComponentType::Int
+                   : traits.scalar.width == 64   ? ShaderComponentType::Uint64
+                                                 : ShaderComponentType::Uint;
         }
 
         return ShaderComponentType::Float;

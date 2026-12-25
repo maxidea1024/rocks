@@ -1,0 +1,56 @@
+#include "OwnedBuffer.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Renderer/RendererLog.h>
+
+namespace rocks::render {
+
+Result<RenderHandle> CreateOwnedBuffer(graphics::Device& device, RenderHandleTable& handles,
+                                       graphics::BufferUsage usage, Span<const uint8> contents,
+                                       const char* name) noexcept {
+    auto handle = handles.Reserve(RenderResourceKind::Buffer);
+    if (!handle) {
+        return Result<RenderHandle>::Failure(handle.Error());
+    }
+
+    graphics::BufferDesc desc;
+    desc.size = contents.Size();
+    desc.usage = usage;
+    auto buffer = device.CreateBuffer(desc, contents);
+    const auto abandon = [&handles, &handle, name](ErrorCode error) noexcept {
+        (void)handles.MarkFailed(handle.Value(), error);
+        if (auto begun = handles.BeginRetire(handle.Value());
+            !begun || !handles.Remove(handle.Value())) {
+            Log::Error(LogRenderer, "Renderer {Name} handle {Index} could not be removed", name,
+                       handle.Value().slot.index);
+        }
+    };
+
+    if (!buffer) {
+        abandon(buffer.Error());
+        return Result<RenderHandle>::Failure(buffer.Error());
+    }
+
+    if (auto bound = handles.BindBuffer(handle.Value(), buffer.Value()); !bound) {
+        device.Retire(buffer.Value());
+        abandon(bound.Error());
+        return Result<RenderHandle>::Failure(bound.Error());
+    }
+
+    return Result<RenderHandle>::Success(handle.Value());
+}
+
+void HandBackResource(RenderHandle& handle, Array<RenderHandle>& retired,
+                      const char* name) noexcept {
+    if (handle.IsNull()) {
+        return;
+    }
+
+    if (auto pushed = retired.TryPushBack(handle); !pushed) {
+        Log::Error(LogRenderer, "Renderer {Name} handle could not be handed back for retire", name);
+    }
+
+    handle = RenderHandle{};
+}
+
+} // namespace rocks::render

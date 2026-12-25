@@ -12,9 +12,9 @@
 |---|---|---|---|---|---|---|
 | compute(light grid·HZB·AO) | ○ | ○(CS 5.0) | ○ | ○ | ○(ES 3.1+) | 형식 정의 `features: compute`, 계획 11.1절 |
 | PS typed buffer 읽기(grid·GPU Scene) | ○ | ○ | ○ | ○ | ○(texture buffer, 형식 대조 미확인) | 셰이더 시스템 7.2절 3·4항, PixelFormat 8.6절 |
-| VS·PS storage buffer | ○ | ○ | ○(단계당 4) | ○(4) | ×(VS·PS 0) | 형식 정의 `storageBuffers`(GLES 형식의 값 4는 CS 기준), VS·PS 0은 셰이더 시스템 7.2절 4항 "구조화·raw 버퍼 SRV도 GLES 형식에서는 CS만" |
+| VS·PS storage buffer | ○ | ○ | ○(단계당 16) | ○(4) | ×(VS·PS 0) | 형식 정의 `storageBuffers`(GLES 형식의 값 4는 CS 기준), VS·PS 0은 셰이더 시스템 7.2절 4항 "구조화·raw 버퍼 SRV도 GLES 형식에서는 CS만" |
 | PS·VS UAV 쓰기 | ×(규약) | ×(규약) | ×(규약) | ×(규약) | × | 셰이더 시스템 7.2절 4항 "UAV는 CS만" |
-| 단계당 SRV 텍스처 | 넓음(128) | 넓음(128) | 넓음(장치 요구, RQ22) | 넓음(128) | 16 | 형식 정의 `sampledTextures`(결정 RN13 개정). D3D11은 셰이더 시스템 개정 13에서 16으로 낮췄다가 개정 93에서 128로 되돌렸고, Vulkan은 개정 14에서 128로 고쳤다(RQ22). 렌더러 자원은 모든 형식에서 16 안(7.4절) |
+| 단계당 SRV 텍스처 | 넓음(128) | 넓음(128) | 넓음(장치 요구, RQ22) | 넓음(128) | 16 | 형식 정의 `sampledTextures`(결정 RN13 개정). D3D11은 셰이더 시스템 개정 13에서 16으로 낮췄다가 개정 94에서 128로 되돌렸고, Vulkan은 개정 14에서 128로 고쳤다(RQ22). 렌더러 자원은 모든 형식에서 16 안(7.4절) |
 | 단계당 샘플러 | 16 | 16 | 16 | 16(장치 상한) | 16 | 형식 정의 `samplers`. 짝 규칙에서는 16장을 넘는 머티리얼 텍스처에 공유 샘플러가 필요하다(7.4절, RQ23) |
 | MRT 수 | 8 | 8 | 8(결정 RN3, RQ11 반영: 셰이더 시스템 개정 14) | 8 | 4 | 형식 정의 `renderTargets` |
 | Deferred 기본 layout(MRT 4) | ○ | ○ | ○ | ○ | ○ | 7.1절 |

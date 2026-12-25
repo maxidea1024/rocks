@@ -155,4 +155,26 @@ struct alignas(16) HitProxyDistortConstants {
     shader::ShaderInt4 hitProxyDistortSizes;
 };
 
+// 장면 색 옮기기 CS의 자원이다(엔진 타입 LensWarpCompute).
+ROCKS_SHADER_PARAMETERS(Name = "LensWarp")
+struct alignas(16) LensWarpParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> lensWarpColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> lensWarpLut;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        lensWarpTarget;
+};
+
+ROCKS_SHADER_PARAMETERS(Name = "LensWarpRoot", RootConstants)
+struct alignas(16) LensWarpConstants {
+    // 입력 텍스처 안 사각형의 왼쪽 위 x·y와 폭·높이다.
+    shader::ShaderInt4 warpRect;
+    // 입력 텍스처의 폭·높이와 LUT 폭·높이다.
+    shader::ShaderInt4 warpSizes;
+    // x가 0이면 곧은 색을 왜곡한 화면으로, 1이면 왜곡한 색을 곧은 화면으로 옮긴다. 나머지 0이다.
+    shader::ShaderInt4 warpOptions;
+    // 왜곡한 화면에서 곧은 화면 밖이 보이는 픽셀의 값이다.
+    shader::ShaderFloat4 warpOutside;
+};
+
 } // namespace rocks::render

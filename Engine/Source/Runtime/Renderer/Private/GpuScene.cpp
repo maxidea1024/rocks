@@ -5,6 +5,7 @@
 #include <Graphics/Device.h>
 #include <Platform/Fatal.h>
 #include <RenderBase/RenderLane.h>
+#include <Renderer/PolyteSectionTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RendererLog.h>
@@ -38,7 +39,8 @@ shader::ShaderFloat4 LightmapRowFloat4(const Vec4& value) noexcept {
     return {value.x, value.y, value.z, value.w};
 }
 
-// 라이트맵이 없는 물체의 float4 11 w다(GpuSceneLayout.h — 채널, 굽기 전 해상도, texel 상태).
+// 라이트맵이 없는 물체의 float4 9 w다(GpuSceneLayout.h — 음수: 채널, 굽기 전 해상도, texel 상태).
+// 받을 수 없으면 0이다.
 float PackUnbuiltLightmap(const RenderUnbuiltLightmapDesc& lightmap) noexcept {
     static_assert((RenderUnbuiltLightmapMaxResolution + 1) * GpuSceneUnbuiltLightmapScale <=
                           GpuSceneUnbuiltLightmapMarkScale &&
@@ -46,10 +48,10 @@ float PackUnbuiltLightmap(const RenderUnbuiltLightmapDesc& lightmap) noexcept {
                   "the packed value must be exact in a float");
     return lightmap.innerResolution == 0
                ? 0.0f
-               : static_cast<float>(lightmap.texCoordIndex +
-                                    lightmap.innerResolution * GpuSceneUnbuiltLightmapScale +
-                                    static_cast<uint32>(lightmap.mark) *
-                                        GpuSceneUnbuiltLightmapMarkScale);
+               : -static_cast<float>(lightmap.texCoordIndex +
+                                     lightmap.innerResolution * GpuSceneUnbuiltLightmapScale +
+                                     static_cast<uint32>(lightmap.mark) *
+                                         GpuSceneUnbuiltLightmapMarkScale);
 }
 
 // 상위 기준 상대 local → world 행렬의 열 셋이다(dot(float4(p, 1), 열 j) = world j − 상위 j).
@@ -102,16 +104,30 @@ void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
 
 } // namespace
 
+uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
+                   const RenderMeshTable& meshes) noexcept {
+    if (scene.Kind(sceneRow) != RenderInstanceKind::StaticMesh ||
+        (scene.Flags(sceneRow) & RenderInstanceNoPolyte) != 0 || scene.HasLightmap(sceneRow) ||
+        scene.PolyteMaterialsOf(sceneRow) == PolyteMaterials::Unsupported) {
+        return NoPolyteMesh;
+    }
+
+    const RenderMesh* mesh = meshes.Find(scene.Mesh(sceneRow));
+    return mesh != nullptr ? mesh->polyteRow : NoPolyteMesh;
+}
+
 void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMeshTable& meshes,
-                       shader::ShaderFloat4* out) noexcept {
+                       shader::ShaderFloat4* out, const PolyteSectionTable* sections) noexcept {
     const Mat4d& current = scene.LocalToWorld(sceneRow);
     const Mat4d& previous = scene.PreviousLocalToWorld(sceneRow);
     const Vec3d currentHigh = HighPart(current.GetTranslation());
     const Vec3d previousHigh = HighPart(previous.GetTranslation());
-    const RenderMesh* mesh = meshes.Find(scene.Mesh(sceneRow));
-    if (mesh == nullptr) {
+    if (scene.Kind(sceneRow) != RenderInstanceKind::Particles &&
+        meshes.Find(scene.Mesh(sceneRow)) == nullptr) {
         platform::Fatal("GPU Scene entry for a live instance whose mesh is not live");
     }
+
+    const RenderLocalBounds& bounds = scene.LocalBounds(sceneRow);
 
     // 표시 비트는 정수값 float다(21.7절 — denormal 손실 방지).
     const uint32 sceneFlags = scene.Flags(sceneRow);
@@ -123,19 +139,23 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
         ((sceneFlags & RenderInstanceSingleSampleStationaryShadow) != 0
              ? GpuSceneInstanceFlagSingleSampleShadow
              : 0u) |
-        (scene.EvaluatesWorldOffset(sceneRow) ? 0u : GpuSceneInstanceFlagWorldOffsetOff);
+        (scene.EvaluatesWorldOffset(sceneRow) ? 0u : GpuSceneInstanceFlagWorldOffsetOff) |
+        (scene.PolyteMaterialsOf(sceneRow) == PolyteMaterials::Masked &&
+                 (sceneFlags & RenderInstancePolyteForceMasked) == 0
+             ? GpuSceneInstanceFlagPolyteMasked
+             : 0u);
     out[GpuSceneCurrentPositionFloat4] = PositionFloat4(currentHigh, static_cast<float>(flags));
     MatrixColumns(current, currentHigh, out + GpuSceneCurrentMatrixFloat4);
     out[GpuScenePreviousPositionFloat4] =
-        PositionFloat4(previousHigh, static_cast<float>(mesh->bounds.sphereRadius));
+        PositionFloat4(previousHigh, static_cast<float>(bounds.sphereRadius));
     MatrixColumns(previous, previousHigh, out + GpuScenePreviousMatrixFloat4);
     // per-instance random은 비 ISM이라 0이다(21.6.1절).
-    out[GpuSceneBoundsCenterFloat4] = {static_cast<float>(mesh->bounds.center.x),
-                                       static_cast<float>(mesh->bounds.center.y),
-                                       static_cast<float>(mesh->bounds.center.z), 0.0f};
-    out[GpuSceneBoundsExtentFloat4] = {static_cast<float>(mesh->bounds.extent.x),
-                                       static_cast<float>(mesh->bounds.extent.y),
-                                       static_cast<float>(mesh->bounds.extent.z), 0.0f};
+    out[GpuSceneBoundsCenterFloat4] = {static_cast<float>(bounds.center.x),
+                                       static_cast<float>(bounds.center.y),
+                                       static_cast<float>(bounds.center.z), 0.0f};
+    out[GpuSceneBoundsExtentFloat4] = {
+        static_cast<float>(bounds.extent.x), static_cast<float>(bounds.extent.y),
+        static_cast<float>(bounds.extent.z), PackUnbuiltLightmap(scene.UnbuiltLightmap(sceneRow))};
     const Vec3d actor = scene.ActorWorldPosition(sceneRow) - currentHigh;
     // w는 편집 Wireframe 색이다(42.5c절 RN6c — 정수값 float).
     const Color wire = scene.WireframeColor(sceneRow);
@@ -143,10 +163,14 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
         wire.r + wire.g * GpuSceneWireframeGreenScale + wire.b * GpuSceneWireframeBlueScale;
     out[GpuSceneActorFloat4] = {static_cast<float>(actor.x), static_cast<float>(actor.y),
                                 static_cast<float>(actor.z), static_cast<float>(packedWire)};
+    const uint32 polyteRow = PolyteRowOf(scene, sceneRow, meshes);
+    const uint32 sectionStart =
+        polyteRow != NoPolyteMesh && sections != nullptr ? sections->StartOf(sceneRow) : 0u;
     out[GpuSceneWorldOffsetFloat4] = {
         scene.WorldOffsetExtent(sceneRow),
-        static_cast<float>(scene.WorldOffsetDisableDistanceSquared(sceneRow)), 0.0f,
-        PackUnbuiltLightmap(scene.UnbuiltLightmap(sceneRow))};
+        static_cast<float>(scene.WorldOffsetDisableDistanceSquared(sceneRow)),
+        // 없으면(NoPolyteMesh) 더해서 0이 된다.
+        static_cast<float>(polyteRow + 1u), static_cast<float>(sectionStart)};
 }
 
 void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting,
@@ -170,8 +194,8 @@ void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting,
 
     out[GpuSceneLightmapPenumbraFloat4] = LightmapRowFloat4(lighting.invUniformPenumbraSize);
     static_assert(RenderIdIndexLimit <= (1u << 24), "the atlas index must be exact in a float");
-    out[GpuSceneLightmapAtlasFloat4] = {static_cast<float>(lighting.atlas.slot.index), 0.0f, 0.0f,
-                                        0.0f};
+    out[GpuSceneLightmapMeshFloat4] = {static_cast<float>(lighting.texCoordIndex),
+                                       static_cast<float>(lighting.atlas.slot.index), 0.0f, 0.0f};
 }
 
 void PackGpuSceneVolumeLightmapRow(const Box<double>& bounds, const VolumeLightmapLayout& layout,
@@ -420,8 +444,8 @@ void GpuScene::ReleaseExternalRow(uint32 row) noexcept {
     (void)freeExternals_.TryPushBack(index);
 }
 
-Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& meshes,
-                              uint64 frame) noexcept {
+Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& meshes, uint64 frame,
+                              const PolyteSectionTable* sections) noexcept {
     if (frame <= lastFrame_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -604,11 +628,12 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
     resync_ = false;
     uploaded_ = false;
     lastFrame_ = frame;
-    BuildUpload(scene, meshes);
+    BuildUpload(scene, meshes, sections);
     return Result<void>::Success();
 }
 
-void GpuScene::BuildUpload(const RenderScene& scene, const RenderMeshTable& meshes) noexcept {
+void GpuScene::BuildUpload(const RenderScene& scene, const RenderMeshTable& meshes,
+                           const PolyteSectionTable* sections) noexcept {
     uploadRows_.Sort();
     usize unique = 0;
     for (usize index = 0; index < uploadRows_.Size(); ++index) {
@@ -639,12 +664,10 @@ void GpuScene::BuildUpload(const RenderScene& scene, const RenderMeshTable& mesh
             PackGpuSceneLightmapRow(scene.StaticLighting(owner), scene.LightmapAtlasOf(owner),
                                     entry);
         } else {
-            PackGpuSceneEntry(scene, sceneRow, meshes, entry);
+            PackGpuSceneEntry(scene, sceneRow, meshes, entry, sections);
             if (lightmapRowOf_[sceneRow] != NoGpuSceneRow) {
-                entry[GpuSceneWorldOffsetFloat4].z =
+                entry[GpuSceneBoundsExtentFloat4].w =
                     static_cast<float>(lightmapRowOf_[sceneRow] + 1);
-                entry[GpuSceneWorldOffsetFloat4].w =
-                    static_cast<float>(scene.StaticLighting(sceneRow).texCoordIndex);
             }
         }
 

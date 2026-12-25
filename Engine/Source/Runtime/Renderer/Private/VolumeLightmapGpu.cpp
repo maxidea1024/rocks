@@ -2,7 +2,7 @@
 
 #include "ComputeParametersPass.h"
 #include "PostPassHelpers.h"
-#include "RawBufferUpload.h"
+#include "EngineComputeDispatch.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -334,12 +334,14 @@ Result<void> VolumeLightmapGpu::RecordUpload(RenderGraph& graph, PipelineCache& 
                                              const VolumeLightmapShaders& shaders,
                                              const VolumeLightmapBrickUpload& upload) noexcept {
     using namespace volume_lightmap_gpu_cpp;
-    auto slots = UploadRawBuffer(graph, BytesOf(upload.slots), "VolumeLightmapUploadSlots");
+    auto slots = engine_compute::UploadRawBuffer(graph, engine_compute::BytesOf(upload.slots),
+                                                 "VolumeLightmapUploadSlots");
     if (!slots) {
         return Result<void>::Failure(slots.Error());
     }
 
-    auto texels = UploadRawBuffer(graph, BytesOf(upload.texels), "VolumeLightmapUploadTexels");
+    auto texels = engine_compute::UploadRawBuffer(graph, engine_compute::BytesOf(upload.texels),
+                                                  "VolumeLightmapUploadTexels");
     if (!texels) {
         return Result<void>::Failure(texels.Error());
     }
@@ -372,8 +374,8 @@ Result<void> VolumeLightmapGpu::RecordIndirection(RenderGraph& graph, PipelineCa
                                                   ShaderSet& shaderSet,
                                                   const VolumeLightmapShaders& shaders) noexcept {
     using namespace volume_lightmap_gpu_cpp;
-    auto cells =
-        UploadRawBuffer(graph, BytesOf(plan_.indirection), "VolumeLightmapIndirectionCells");
+    auto cells = engine_compute::UploadRawBuffer(graph, engine_compute::BytesOf(plan_.indirection),
+                                                 "VolumeLightmapIndirectionCells");
     if (!cells) {
         return Result<void>::Failure(cells.Error());
     }

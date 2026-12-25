@@ -522,12 +522,14 @@ bool D3D11Device::ApplySlots(const PipelineRecord& pipeline) noexcept {
             view = record != nullptr ? record->srv.Get() : nullptr;
             break;
         }
+
         case PipelineSlotRole::WritableBuffer: {
             const BufferViewRecord* record = bufferViews_.Find(boundWriteViews_[binding.slot].slot);
             unordered = record != nullptr ? record->uav.Get() : nullptr;
             deferred_->CSSetUnorderedAccessViews(location, 1, &unordered, nullptr);
             continue;
         }
+
         case PipelineSlotRole::WritableTexture: {
             // PS storage image는 PrepareDraw가 OM UAV로 묶는다.
             if (binding.stage == ShaderStage::Pixel) {

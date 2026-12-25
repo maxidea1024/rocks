@@ -1,0 +1,13 @@
+// 자리를 준 뒤의 두 수를 범위 안으로 고치고 남은 자리를 적는다(엔진 셰이더 타입 RadiaWorldProbeSettleCompute —
+// Docs/Design/Renderer 37.5n절 5).
+#include "/Engine/Private/Radia/RadiaWorldProbeCommon.rsh"
+
+[numthreads(1, 1, 1)]
+void RadiaWorldProbeSettleCompute() {
+    const uint capacity = RadiaWorldProbeCapacity();
+    const uint taken = min(radiaWorldProbeStateTarget.Load(RadiaWorldProbeStateTaken * 4u), capacity);
+    const uint unused = uint(max(int(radiaWorldProbeStateTarget.Load(RadiaWorldProbeStateFree * 4u)), 0));
+    radiaWorldProbeStateTarget.Store(RadiaWorldProbeStateTaken * 4u, taken);
+    radiaWorldProbeStateTarget.Store(RadiaWorldProbeStateFree * 4u, unused);
+    radiaWorldProbeStateTarget.Store(RadiaWorldProbeStateSpare * 4u, capacity - taken + unused);
+}

@@ -177,7 +177,16 @@ constexpr char PixelStorageSource[] =
     "RWByteAddressBuffer Words;\n"
     "float4 WordsPS(float4 p : SV_Position) : SV_Target0 { Words.Store(0, 1u); return p; }\n";
 
+// 64 bit 정수 이미지다(개정 93). D3D12 리플렉션은 원소를 32 bit로 답하므로 표가 정한다.
+constexpr char Wide64Source[] =
+    "ROCKS_IMAGE_FORMAT(r64ui) RWTexture2D<uint64_t> Values;\n"
+    "Texture2D<uint64_t> Written;\n"
+    "[numthreads(1, 1, 1)] void MaxCS(uint3 id : SV_DispatchThreadID) {\n"
+    "    InterlockedMax(Values[id.xy], Written.Load(int3(id.xy, 0)));\n"
+    "}\n";
+
 constexpr char BindEntry[] = "/Project/Bind.rsf";
+constexpr char Wide64Entry[] = "/Project/Wide64.rsf";
 constexpr char PixelStorageEntry[] = "/Project/PixelStorage.rsf";
 constexpr char QueryEntry[] = "/Project/Query.rsf";
 constexpr char CubeEntry[] = "/Project/Cube.rsf";
@@ -217,6 +226,15 @@ constexpr ShaderParameterLayout BindLayouts[] = {
     {"Draw", true, sizeof(DrawConstantsCpp), DrawMembers},
     {"View", false, sizeof(ViewCpp), ViewMembers}};
 
+// Wide64Source의 자원 표다(생성 표가 만드는 것과 같은 칸).
+constexpr ShaderParameterResource Wide64Resources[] = {
+    {"Values", "", ShaderParameterResourceKind::GraphTextureUav, 0, ShaderResourceShape::Texture2D,
+     ShaderComponentType::Uint64, 0, ShaderParameterSampler::None},
+    {"Written", "", ShaderParameterResourceKind::GraphTexture, 16, ShaderResourceShape::Texture2D,
+     ShaderComponentType::Uint64, 0, ShaderParameterSampler::None}};
+constexpr ShaderParameterLayout Wide64Layouts[] = {
+    {"Wide64", false, 0, {}, Wide64Resources, "rocks::Wide64Tables", "", ""}};
+
 // 관리자 시험 한 벌에 D3D11_SM5·GLES31_PC snapshot과 시험 원문을 더한다.
 struct BindingCase {
     BindingCase() noexcept : d3d11(TestAllocator()), gles(TestAllocator()) {
@@ -236,6 +254,7 @@ struct BindingCase {
         SHADER_MANAGER_TEST_REQUIRE(test.fixture.Write("Project/Shaders/Query.rsf", QuerySource));
         SHADER_MANAGER_TEST_REQUIRE(
             test.fixture.Write("Project/Shaders/PixelStorage.rsf", PixelStorageSource));
+        SHADER_MANAGER_TEST_REQUIRE(test.fixture.Write("Project/Shaders/Wide64.rsf", Wide64Source));
         SHADER_MANAGER_TEST_REQUIRE(
             LoadShaderFormatSnapshot(ShaderFormatDirectory, "D3D11_SM5", d3d11));
         SHADER_MANAGER_TEST_REQUIRE(
@@ -771,6 +790,43 @@ TEST(ShaderBindingRules_WorkerPixelStorageImages) {
     CHECK(Failed(results[6], "pixelStorage"));
     CHECK(Failed(results[7], "uavStages"));
     CHECK(Failed(results[8], "uavStages"));
+}
+
+// 64 bit 정수 이미지(개정 93): D3D12와 Vulkan이 컴파일하고, 표의 원소 타입과 맞는다. 표가 없으면
+// SPIR-V는 폭을 알지만 D3D12 리플렉션은 32 bit로 답한다.
+TEST(ShaderBindingRules_WorkerWide64Images) {
+    BindingCase binding;
+    const char* skip = nullptr;
+    if (!binding.Make("bindingwide64", skip)) {
+        if (skip != nullptr) {
+            printf("[SKIP] ShaderBindingRules_WorkerWide64Images: %s\n", skip);
+        }
+
+        return;
+    }
+
+    Array<ShaderCompileJob> jobs(TestAllocator());
+    for (const ShaderFormatSnapshot* format : {&binding.test.d3d12, &binding.test.vulkan}) {
+        REQUIRE(jobs.TryPushBack(
+            binding.Job(*format, Wide64Entry, "MaxCS", ShaderStageCompute, Wide64Layouts)));
+        REQUIRE(jobs.TryPushBack(binding.Job(*format, Wide64Entry, "MaxCS", ShaderStageCompute)));
+    }
+
+    Array<ShaderCompileJobResult> results(TestAllocator());
+    REQUIRE(Compile(binding, "Wide64Work", jobs.View(), results));
+    PrintFailures(results, results.Size());
+    ShaderBindingLayout layout(TestAllocator());
+    for (const usize index : {0u, 1u, 2u, 3u}) {
+        REQUIRE(ReadLayout(results[index], layout));
+        const ShaderComponentType expected =
+            index == 1 ? ShaderComponentType::Uint : ShaderComponentType::Uint64;
+        const ShaderBindingResource* values = Named(layout, "Values");
+        const ShaderBindingResource* written = Named(layout, "Written");
+        REQUIRE(values != nullptr && written != nullptr);
+        CHECK(values->kind == ShaderResourceKind::StorageImage && values->component == expected);
+        CHECK(written->kind == ShaderResourceKind::SampledTexture &&
+              written->component == expected);
+    }
 }
 
 TEST(ShaderBindingRules_WorkerGlesEmulatesConstantBuffers) {

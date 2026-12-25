@@ -4,11 +4,16 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 176 | 2026-12-25 | 결정 MD4: D3D11 SM5의 단계당 텍스처 상한 16 → 128(Renderer 결정 RN13 개정 746, 사용자 결정). 생성 원문은 바뀌지 않는다 |
+| 177 | 2026-12-25 | 결정 MD4: D3D11 SM5의 단계당 텍스처 상한 16 → 128(Renderer 결정 RN13 개정 746, 사용자 결정). 생성 원문은 바뀌지 않는다 |
+| 176 | 2026-12-25 | 7.9절 추가: 암묵 미분이 있는 함수는 기울기를 직접 계산하는 값 블록을 함께 낸다(`MATERIAL_ANALYTIC_DERIVATIVES` — Polyte PY7a, PYR3). `MaterialInputs`에 그때만 `derivativeCorner` 칸이 있다. 보통 pass가 컴파일하는 내용은 바뀌지 않는다. |
 | 175 | 2026-12-25 | 5.6.1절: 교환이 고전 루트를 결과 노드 고전 핀에 바로 잇는 것(UnrealExchange UX11)을 반영했다. 연결 없는 Tangent 핀은 world 공간에서도 핀 값 (1, 0, 0)임을 UE 근거와 함께 적고 시험을 더했다(동작은 그대로) |
 | 174 | 2026-12-24 | 12.8절(개정 172 리뷰): 쿠킹 설정 키에 번역 너겟 버전을 넣는다. 전에는 번역 키에만 있어, 번역 규칙이 바뀌고 너겟 버전을 올려도 원본이 같은 머티리얼 패키지는 다시 쿠킹되지 않았다 |
 | 173 | 2026-12-24 | 6.9절 "입자 공급 함수"·16절 MRD20: 입자가 아닌 메시의 SphericalParticleOpacity. 문맥 값 표에 대체 함수(`substituteDefine`·`substituteName`)를 두고, 생성 표 `MaterialContext.rsh`는 입자 공급이 꺼지고 `MATERIAL_PASS_HAS_OBJECT_SPHERE`가 켜진 pass에서 `MaterialPassSphericalObjectOpacity`를 부른다. 표시를 정의하는 메시 pass는 렌더러 FU13이 넣는다 |
 | 172 | 2026-12-24 | 5.6.1절(Strata 요청): 굴절 사용 여부는 저장한 `usesDistortion`이 아니라 `refractionMethod != None`으로 정한다(UE `Material.cpp:5392`). 에디터에서 굴절 방식을 고른 반투명 머티리얼의 Refraction 핀과 Unlit·non-directional 반투명의 Normal 핀이 활성이 된다. `UsesDistortion`·`IsMaterialOutputPinActive` 변경, 번역 너겟 버전 올림. `usesDistortion` 필드 삭제는 이 필드를 쓰는 다른 작업이 병합된 뒤 한다. 편집기의 shading model 집합은 늘 문서에서 모은다고 고침. 161–170은 Renderer 몫, 171은 Terrain 몫 |
+| 171 | 2026-12-23 | 반투명 velocity와 temporal 반응성(Renderer 54.6절 TS5a): 셰이더 특성에 `velocityFromDepth`·`usesTemporalResponsiveness`·`usesMotionVectorOffset`(판 19)을 더했다. 뒤의 둘은 custom 출력 이름에서 나오고, 그 출력이 있는 불투명·Masked는 `writesVelocity`도 참이다(UE `AlwaysHasVelocity`) |
+| 170 | 2026-12-23 | 화소 애니메이션(Renderer 54.1절 TS1): 셰이더 특성에 `hasPixelAnimation`(판 18)을 더했다. Surface 영역의 Opaque·Masked만 값이 있고 셰이더는 바뀌지 않는다 |
+| 169 | 2026-12-23 | 입자 ribbon·mesh(Renderer 53.13b·53.13c절 FU13b·c): 사용 대상 이름 상수 `PlumeRibbonVertexInputName`·`PlumeMeshVertexInputName`을 더하고 렌더러가 두 정점 입력을 등록한다. 둘 다 sprite처럼 쿠커가 `StaticMesh`를 더한다 |
+| 168 | 2026-12-23 | 입자 sprite(Renderer 53.13절 FU13): 사용 대상 이름 상수 `PlumeSpriteVertexInputName`을 더하고, 렌더러가 그 정점 입력을 등록한다(Plume PU6이 등록하려던 것을 렌더러 FU13으로 옮겼다). sprite만 쓰는 재질도 쿠커가 `StaticMesh`를 더한다. 입자 문맥 값을 정점 입력이 공급한다. 켜진 재질에만 생성 정의 `MATERIAL_SPHERICAL_PARTICLE_NORMALS`·`MATERIAL_USES_SPHERICAL_PARTICLE_OPACITY`를 낸다. 번역 너겟 판 10 |
 | 167 | 2026-12-23 | responsive AA(Renderer 53.8절 FU8): 셰이더 특성에 `responsiveAntialiasing`(판 17)을 더했다. 반투명만 값이 있고 셰이더는 바뀌지 않는다 |
 | 166 | 2026-12-23 | 재질의 하늘 값(Renderer 53.6절 FU6): 메시 재질 pass가 문맥 기능 `SKY`와 `LIGHT`를 공급한다. 광원 값은 모든 메시 pass, LUT와 cubemap 값은 색을 내는 pass만이다. `PerInstanceFadeAmount`와 구간 fade의 공급 없는 기본값을 1로 고쳤다(UE와 같다). 하늘 재질에만 생성 정의 `MATERIAL_IS_SKY`를 더했다 |
 | 165 | 2026-12-23 | WPO 한도(Renderer 53.5절 FU5): 셰이더 특성에 `alwaysEvaluatesWpo`(판 16)와 생성 정의 `MATERIAL_ALWAYS_EVALUATE_WPO`를 더했다. 번역 너겟 판 9. `ResolveMaterialMaxWorldPositionOffset`이 인스턴스 사슬에서 최대 변위를 푼다. 최대 변위는 값이라 셰이더를 나누지 않는다 |

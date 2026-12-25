@@ -228,6 +228,25 @@ public:
         Change(affectDynamicIndirectLighting_, affects);
     }
 
+    // 숨어도 동적 간접 조명에 기여하는지다. affectDynamicIndirectLighting이 켜졌을 때만 쓴다.
+    bool AffectsIndirectLightingWhileHidden() const noexcept {
+        return affectIndirectLightingWhileHidden_;
+    }
+
+    void SetAffectIndirectLightingWhileHidden(bool affects) noexcept {
+        Change(affectIndirectLightingWhileHidden_, affects);
+    }
+
+    // 발광 표면이 광원 구실을 하는지다(UE bEmissiveLightSource). 간접 조명 장면이 작거나 멀어도 이
+    // 컴포넌트를 버리지 않는다.
+    bool IsEmissiveLightSource() const noexcept {
+        return emissiveLightSource_;
+    }
+
+    void SetEmissiveLightSource(bool isLightSource) noexcept {
+        Change(emissiveLightSource_, isLightSource);
+    }
+
     bool AffectsDistanceFieldLighting() const noexcept {
         return affectDistanceFieldLighting_;
     }
@@ -1327,6 +1346,16 @@ protected:
     ROCKS_PROPERTY(ReadOnly, Name = "affectDynamicIndirectLighting", Edit, Advanced,
                    Category = "Lighting", Help = "Contribute to dynamic indirect lighting.")
     bool affectDynamicIndirectLighting_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "affectIndirectLightingWhileHidden", Edit, Advanced,
+                   Category = "Lighting", EnableIf = "affectDynamicIndirectLighting",
+                   DisplayName = "Affect Indirect Lighting While Hidden",
+                   Help = "Keep contributing to indirect lighting while hidden.")
+    bool affectIndirectLightingWhileHidden_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "emissiveLightSource", Edit, Advanced, Category = "Lighting",
+                   DisplayName = "Emissive Light Source",
+                   Help = "Treat the emissive surface as a light source: indirect lighting keeps "
+                          "it even when it is small or far away.")
+    bool emissiveLightSource_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "affectDistanceFieldLighting", Edit, Advanced,
                    Category = "Lighting",
                    Help = "Contribute to distance field lighting and shadows.")

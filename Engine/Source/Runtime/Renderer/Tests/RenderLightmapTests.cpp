@@ -293,9 +293,8 @@ TEST(GpuScene_LightmapRowHoldsTheInstanceValues) {
     const shader::ShaderFloat4* lit = bench.Uploaded(1);
     const shader::ShaderFloat4* row = bench.Uploaded(2);
     REQUIRE(plain != nullptr && lit != nullptr && row != nullptr);
-    CHECK(plain[render::GpuSceneWorldOffsetFloat4].z == 0.0f);
-    CHECK(lit[render::GpuSceneWorldOffsetFloat4].z == 3.0f);
-    CHECK(lit[render::GpuSceneWorldOffsetFloat4].w == static_cast<float>(LightmapTexCoord));
+    CHECK(plain[render::GpuSceneBoundsExtentFloat4].w == 0.0f);
+    CHECK(lit[render::GpuSceneBoundsExtentFloat4].w == 3.0f);
 
     const RenderStaticLightingDesc expected = Lighting(Atlas(0));
     CHECK(row[render::GpuSceneLightmapHeaderFloat4].x == 5.0f);
@@ -312,7 +311,8 @@ TEST(GpuScene_LightmapRowHoldsTheInstanceValues) {
     }
 
     CHECK(SameFloat4(row[render::GpuSceneLightmapPenumbraFloat4], expected.invUniformPenumbraSize));
-    CHECK(row[render::GpuSceneLightmapAtlasFloat4].x == 0.0f);
+    CHECK(row[render::GpuSceneLightmapMeshFloat4].x == static_cast<float>(LightmapTexCoord));
+    CHECK(row[render::GpuSceneLightmapMeshFloat4].y == 0.0f);
 }
 
 // 행에는 texel 상태 테이블을 찾는 atlas 번호도 실린다(Ignis 14.19.6절).
@@ -324,13 +324,13 @@ TEST(GpuScene_LightmapRowTellsTheAtlasIndex) {
     REQUIRE(bench.Add(adds));
     const shader::ShaderFloat4* row = bench.Uploaded(bench.gpu.LightmapRowOf(0));
     REQUIRE(row != nullptr);
-    CHECK(row[render::GpuSceneLightmapAtlasFloat4].x == static_cast<float>(AtlasIndex));
+    CHECK(row[render::GpuSceneLightmapMeshFloat4].y == static_cast<float>(AtlasIndex));
 }
 
-// 라이트맵이 없는 인스턴스는 같은 성분에 채널, 굽지 않은 해상도, 물체의 texel 상태를 함께
-// 싣는다(Ignis 14.19.3·14.19.6절). 그런 인스턴스의 base pass 항목도 그 채널의 UV 쌍을 갖고, 셰이더
-// 갈래는 바꾸지 않는다.
-TEST(GpuScene_UnbuiltLightmapSharesTheChannelValue) {
+// 라이트맵이 없는 인스턴스는 라이트맵 행 번호 자리에 채널, 굽지 않은 해상도, 물체의 texel 상태를
+// 음수로 함께 싣는다(Ignis 14.19.3·14.19.6절). 그런 인스턴스의 base pass 항목도 그 채널의 UV 쌍을
+// 갖고, 셰이더 갈래는 바꾸지 않는다.
+TEST(GpuScene_UnbuiltLightmapSharesTheRowValue) {
     constexpr uint32 Resolution = 62;
     constexpr uint32 SecondPairChannel = 2;
     Bench bench;
@@ -351,20 +351,20 @@ TEST(GpuScene_UnbuiltLightmapSharesTheChannelValue) {
         {Instance(0), unbuilt}, {Instance(1), largest}, {Instance(2), lit}};
     REQUIRE(bench.Add(adds));
     REQUIRE(bench.scene.LiveCount() == 3);
-    const auto channelValue = [&bench](uint32 row) noexcept {
+    const auto rowValue = [&bench](uint32 row) noexcept {
         const shader::ShaderFloat4* uploaded = bench.Uploaded(bench.gpu.GpuRowOf(row));
         CHECK(uploaded != nullptr);
-        return uploaded != nullptr ? uploaded[render::GpuSceneWorldOffsetFloat4].w : -1.0f;
+        return uploaded != nullptr ? uploaded[render::GpuSceneBoundsExtentFloat4].w : 0.0f;
     };
-    CHECK(channelValue(0) ==
+    CHECK(-rowValue(0) ==
           static_cast<float>(LightmapTexCoord + Resolution * render::GpuSceneUnbuiltLightmapScale));
-    CHECK(channelValue(1) ==
+    CHECK(-rowValue(1) ==
           static_cast<float>(SecondPairChannel +
                              render::RenderUnbuiltLightmapMaxResolution *
                                  render::GpuSceneUnbuiltLightmapScale +
                              static_cast<uint32>(render::RenderLightmapTexelMark::Unknown) *
                                  render::GpuSceneUnbuiltLightmapMarkScale));
-    CHECK(channelValue(2) == static_cast<float>(LightmapTexCoord));
+    CHECK(rowValue(2) == static_cast<float>(bench.gpu.LightmapRowOf(2) + 1));
 
     uint32 basePassItems = 0;
     for (uint32 row = 0; row < 3; ++row) {
@@ -541,7 +541,7 @@ TEST(GpuScene_MovingALitInstanceKeepsItsLightmapRow) {
     changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
     REQUIRE(bench.Apply(changes));
     REQUIRE(bench.Uploaded(0) != nullptr);
-    CHECK(bench.Uploaded(0)[render::GpuSceneWorldOffsetFloat4].z == 2.0f);
+    CHECK(bench.Uploaded(0)[render::GpuSceneBoundsExtentFloat4].w == 2.0f);
     CHECK(bench.Uploaded(1) == nullptr);
 }
 
@@ -613,7 +613,7 @@ TEST(GpuScene_ResyncRestoresLightmapRows) {
     REQUIRE(bench.gpu.LightmapRowOf(1) != NoGpuSceneRow);
     const shader::ShaderFloat4* lit = bench.Uploaded(bench.gpu.GpuRowOf(1));
     REQUIRE(lit != nullptr);
-    CHECK(lit[render::GpuSceneWorldOffsetFloat4].z ==
+    CHECK(lit[render::GpuSceneBoundsExtentFloat4].w ==
           static_cast<float>(bench.gpu.LightmapRowOf(1) + 1));
 }
 

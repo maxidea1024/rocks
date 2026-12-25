@@ -148,6 +148,16 @@ struct VolumetricFogVolumeBox {
     Vec3d emissive;
 };
 
+// Volume 머티리얼을 쓰는 sprite 입자 하나다(53.13d절 FU13d CPU 참조 — world 구, 구 안 froxel 중심에
+// 상자와 같은 매질을 더한다).
+struct VolumetricFogVolumeSphere {
+    Vec3d center;
+    double radius = 0.0;
+    Vec3d albedo;
+    double extinction = 0.0;
+    Vec3d emissive;
+};
+
 // 셀 하나가 볼륨 라이트맵에서 받는 값이다: EvaluateVolumetricFogBakedLight 결과와 보이는 하늘의
 // 비율(sky 산란광에 곱한다), directional의 정적 그림자(광원 색에 곱한다)다.
 struct VolumetricFogBakedCell {
@@ -169,6 +179,8 @@ struct VolumetricFogColumnInputs {
     const LocalFogVolumeView* localFogVolumes = nullptr;
     // 볼륨 머티리얼 상자(40.5i절 VF5 — 없으면 빈 목록, 발광은 emissive를 따른다)다.
     Span<const VolumetricFogVolumeBox> volumeBoxes;
+    // Volume 머티리얼 입자의 구(53.13d절 — 없으면 빈 목록, 발광은 emissive를 따른다)다.
+    Span<const VolumetricFogVolumeSphere> volumeSpheres;
     // 볼륨 라이트맵(30.7.3절 RS7e5a)의 셀 값이다. 첫 slice부터이고 모자란 slice는 기본값이다. 셀
     // 자리는 cameraLocation + rayDirection × VolumetricFogDepthFromZSlice(slice + 0.5, zParams) ÷
     // cosToForward다.

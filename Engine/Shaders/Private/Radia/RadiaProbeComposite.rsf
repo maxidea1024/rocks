@@ -1,0 +1,96 @@
+// 추적한 광선을 칸마다의 빛으로 모은다(엔진 셰이더 타입 RadiaProbeCompositeCompute — Docs/Design/Renderer 37.5m절 5, UE
+// LumenScreenProbeFiltering.usf ScreenProbeCompositeTracesWithScatterCS). 묶음 하나가 probe 하나다. 쪼갠 광선은 원래 칸으로
+// 더하고, 광선의 방향에 가까운 이웃 칸 하나를 잡음으로 골라 넣어 칸의 모양이 보이지 않게 한다.
+//
+// 결과의 rgb는 밝기 × 노출, a는 그 칸에서 가장 가까이 맞은 거리(cm, 광선이 없으면 음수)다. probe마다 움직인 광선의 비율도
+// 적는다.
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Radia/RadiaProbeCommon.rsh"
+
+#define RADIA_PROBE_COMPOSITE_THREADS 64u
+
+// uint로 옮길 수 있는 가장 큰 float다.
+static const float RadiaProbeQuantizeLimit = 4294967040.0;
+static const float RadiaProbeMovingUnit = 65536.0;
+// 광선을 고른 잡음과 겹치지 않게 순서의 절반을 옮긴다.
+static const uint RadiaProbeCompositeNoiseShift = 4u;
+
+// 칸마다 빨강·초록·파랑의 합, 가장 가까운 거리(float bit), 움직인 광선의 무게 합이다.
+groupshared uint groupLight[RadiaProbeMaxRays * 3u];
+groupshared uint groupNearest[RadiaProbeMaxRays];
+groupshared uint groupMoving;
+
+[numthreads(64, 1, 1)]
+void RadiaProbeCompositeCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapLinearGroupId(groupId);
+    const uint2 probeAtlas = RadiaProbeAtlasOf(index);
+    const uint side = RadiaProbeRoot.probeTrace.x;
+    const uint rayCount = min(side * side, RadiaProbeMaxRays);
+    const bool placed = index < min(radiaProbeCounts.Load(0u), RadiaProbeRoot.probeControl.x);
+    uint cell = 0u;
+    [loop]
+    for (cell = groupIndex; cell < RadiaProbeMaxRays; cell += RADIA_PROBE_COMPOSITE_THREADS) {
+        groupLight[cell * 3u] = 0u;
+        groupLight[cell * 3u + 1u] = 0u;
+        groupLight[cell * 3u + 2u] = 0u;
+        groupNearest[cell] = ~0u;
+    }
+
+    if (groupIndex == 0u) {
+        groupMoving = 0u;
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    const float limit = max(RadiaProbeRoot.probeScreen.x, 1.0e-4);
+    const float quantize = RadiaProbeQuantizeLimit / (float(rayCount) * limit);
+    const bool lit = placed && radiaProbePosition.Load(int3(int2(probeAtlas), 0)).w > 0.0;
+    if (lit) {
+        const uint2 tile =
+            UnpackRadiaProbePair(radiaProbePixels.Load(index * 4u)) / max(RadiaProbeRoot.probeGrid.w, 1u);
+        const uint noiseFrame = RadiaProbeRoot.probeTrace.w + RadiaProbeCompositeNoiseShift;
+        const float2 noise = float2(BlueNoiseScalar(radiaProbeNoise, tile, noiseFrame),
+                                    BlueNoiseScalar(radiaProbeNoise, tile + uint2(37u, 17u), noiseFrame));
+        const float2 offset = RadiaProbeRayOffset(probeAtlas);
+        [loop]
+        for (uint slot = groupIndex; slot < rayCount; slot += RADIA_PROBE_COMPOSITE_THREADS) {
+            const int3 texel = int3(int2(probeAtlas * side + uint2(slot % side, slot / side)), 0);
+            const RadiaProbeRay ray = UnpackRadiaProbeRay(radiaProbeRayInfo.Load(texel));
+            const RadiaProbeHit hit = UnpackRadiaProbeHit(radiaProbeHits.Load(texel));
+            const float scale = ray.level != 0u ? 0.5 : 1.0;
+            const float weight = scale * scale;
+            float3 lighting = min(max(radiaProbeRadiance.Load(texel).rgb, 0.0), 65504.0) * weight;
+            const float brightest = max(max(lighting.r, lighting.g), lighting.b);
+            lighting *= min(1.0, limit / max(brightest, 1.0e-10));
+
+            const float2 at = (float2(ray.cell) + offset) * scale - 0.5;
+            const int2 nearby = int2(floor(at)) + int2(frac(at).x < noise.x ? 0 : 1, frac(at).y < noise.y ? 0 : 1);
+            const uint2 target = WrapOctahedralCell(nearby, int(side));
+            const uint number = min(target.y * side + target.x, RadiaProbeMaxRays - 1u);
+            const uint3 quantized = uint3(lighting * quantize);
+            InterlockedAdd(groupLight[number * 3u], quantized.r);
+            InterlockedAdd(groupLight[number * 3u + 1u], quantized.g);
+            InterlockedAdd(groupLight[number * 3u + 2u], quantized.b);
+            InterlockedMin(groupNearest[number], asuint(hit.distanceAlong));
+            InterlockedAdd(groupMoving, hit.moving ? uint(weight * RadiaProbeMovingUnit) : 0u);
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    if (placed) {
+        [loop]
+        for (cell = groupIndex; cell < rayCount; cell += RADIA_PROBE_COMPOSITE_THREADS) {
+            const uint3 light = uint3(groupLight[cell * 3u], groupLight[cell * 3u + 1u], groupLight[cell * 3u + 2u]);
+            const uint closest = groupNearest[cell];
+            const uint2 texel = probeAtlas * side + uint2(cell % side, cell / side);
+            const float distanceAlong = closest != ~0u ? asfloat(closest) : -1.0;
+            radiaProbeRadianceTarget[texel] = float4(float3(light) / quantize, distanceAlong);
+        }
+
+        if (groupIndex == 0u) {
+            radiaProbeMovingTarget[probeAtlas] =
+                saturate(float(groupMoving) / (RadiaProbeMovingUnit * float(rayCount)));
+        }
+    }
+}
