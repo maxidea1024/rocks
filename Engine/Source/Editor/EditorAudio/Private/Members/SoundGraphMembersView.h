@@ -199,7 +199,8 @@ private:
     SoundGraphEditTarget EditTarget() const noexcept;
     // build의 편집 하나를 실행하고 목록을 다시 채운다(EditSoundGraph). 읽기 전용이면 거짓이다.
     bool Edit(StringView action, const Text& title, SoundGraphEditBuilder&& build) noexcept;
-    // 새 노드를 둘 보기 가운데 자리다. 이미 노드가 있으면 조금씩 비킨다.
+    // 새 노드를 둘 자리다. 보기 가운데부터 다른 노드와 겹치지 않는 자리를 찾는다. 보이는 자리가 꽉
+    // 찼으면 가운데에서 조금씩 비킨다.
     soundgraph::SoundGraphMemberSpot
     CenterSpot(const nodegraph::GraphDocumentLayout& layout) const noexcept;
     Vec2 ViewCenter() const noexcept;

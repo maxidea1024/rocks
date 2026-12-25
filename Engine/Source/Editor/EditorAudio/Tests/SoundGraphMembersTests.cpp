@@ -95,7 +95,12 @@ TEST(EditorAudio_SoundGraphMembersAddAndRename) {
             scene.Canvas().FindNodeElement(scene.Model().NodesOf(key)[0].node);
         return node != nullptr ? node->GraphPosition() : Vec2{};
     };
-    CHECK(!(at(first) == at(second)));
+    const auto box = [&](uint64 key) noexcept {
+        const editor::GraphNodeElement* node =
+            scene.Canvas().FindNodeElement(scene.Model().NodesOf(key)[0].node);
+        return Box2<float>(at(key), at(key) + (node != nullptr ? node->Layout().size : Vec2{}));
+    };
+    CHECK(!box(first).Overlaps(box(second)));
     const Vec2 shown = scene.Canvas().View().GraphToPanel(at(first));
     const Vec2 size = scene.Canvas().GetGeometry().size;
     CHECK(shown.x >= 0 && shown.y >= 0 && shown.x < size.x && shown.y < size.y);
