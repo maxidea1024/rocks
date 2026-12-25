@@ -559,8 +559,14 @@ TEST(EnginePlume_RuntimeDataLightReaders) {
     CHECK(data.lightRenderers[1].parameters.Count() == 0);
 
     REQUIRE(data.spriteRenderers.Size() == 1);
-    REQUIRE(data.spriteRenderers[0].layout.ParameterBindings().Size() == 1);
-    CHECK(data.spriteRenderers[0].layout.ParameterBindings()[0].type == PlumeTypes::Position);
+    // 정밀 motion vector(프로젝트 기본값)라 이전 위치 binding(System.Previous.Where)도 매개변수다.
+    const Span<const PlumeRendererParameterBinding> spriteBindings =
+        data.spriteRenderers[0].layout.ParameterBindings();
+    REQUIRE(spriteBindings.Size() == 2);
+    CHECK(spriteBindings[0].name.View() == "System.Where");
+    CHECK(spriteBindings[1].name.View() == "System.Previous.Where");
+    CHECK(spriteBindings[0].type == PlumeTypes::Position);
+    CHECK(spriteBindings[1].type == PlumeTypes::Position);
     REQUIRE(data.ribbonRenderers.Size() == 1);
     REQUIRE(data.ribbonRenderers[0].layout.ParameterBindings().Size() == 1);
     CHECK(data.ribbonRenderers[0].layout.ParameterBindings()[0].type == PlumeTypes::Color);
