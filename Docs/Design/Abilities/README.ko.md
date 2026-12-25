@@ -1,6 +1,6 @@
 # Rocks 능력 체계 상세 설계
 
-기준일: 2026-12-25, 개정 83. 상태: AB1·AB2·AB3·AB4·AB5a·AB6a·AB6b·AB6c·AB6e·AB6f·AB7a·AB7b·AB7c·AB7d·AB7e·AB7f·AB8a·AB8b·AB8c·AB10a·AB10b·AB10c·AB10d·AB10e 구현, AB6d는 데칼만 남음, 나머지 설계.
+기준일: 2026-12-25, 개정 84. 상태: AB1·AB2·AB3·AB4·AB5a·AB6a·AB6b·AB6c·AB6e·AB6f·AB7a·AB7b·AB7c·AB7d·AB7e·AB7f·AB8a·AB8b·AB8c·AB10a·AB10b·AB10c·AB10d·AB10e 구현, AB6d는 데칼만 남음, 나머지 설계.
 
 이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/09-Plugins.ko.md) 9절 선행 CR45(능력 체계)의 상세 설계다. CR45는 묶음 CM25(`AbilitySystemComponent`)의 선행이다. UE의 Gameplay Ability System에 해당한다.
 
@@ -14,7 +14,7 @@
 
 | 장 | 내용 |
 |---|---|
-| [1. 범위·모듈·단계·결정](01-ScopeModulesStages.ko.md) | 용어, 모듈, 이름 대응, 단계 AB0–AB10, 결정 ABD1–, 개정 이력 |
+| [1. 범위·모듈·단계·결정](01-ScopeModulesStages.ko.md) | 용어, 모듈, 이름 대응, 단계 AB0–AB11, 결정 ABD1–, 개정 이력 |
 | [2. 수치와 합산](02-Attributes.ko.md) | AB1 — `AttributeSet`, 바탕값과 지금 값, 합산식, 태그 횟수 |
 | [3. 효과 에셋](03-EffectAsset.ko.md) | AB2 — `AbilityEffect`, 크기의 종류, 실행 사본과 그것을 읽는 길 |
 | [4. 효과의 적용과 수명](04-ActiveEffects.ko.md) | AB2 — 적용 순서, 시간, 쌓기, 잡아 둔 값, 지우기 |
