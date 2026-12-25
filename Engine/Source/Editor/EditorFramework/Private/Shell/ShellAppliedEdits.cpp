@@ -167,12 +167,23 @@ Result<void> ShellAppliedEdits::Revert(AssetId asset, StringView title) noexcept
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (auto restored = editing_.History().RestoreObject(entry->applied, title); !restored) {
+    const Result<TransactionOutcome> restored =
+        editing_.History().RestoreObject(entry->applied, title);
+    if (!restored) {
         Log::Error(LogEditorFramework,
                    "The unapplied changes to {Asset} could not be discarded ({Error}); the asset "
                    "keeps them",
                    asset, ErrorCodeName(restored.Error()));
         return Result<void>::Failure(restored.Error());
+    }
+
+    if (const EditOutcome& written = restored.Value().objects; written.partial != 0) {
+        Log::Error(LogEditorFramework,
+                   "Some of the unapplied changes to {Asset} could not be discarded ({Error})",
+                   asset, ErrorCodeName(written.firstError));
+        return Result<void>::Failure(written.firstError != ErrorCode::None
+                                         ? written.firstError
+                                         : ErrorCode::DependencyFailed);
     }
 
     // 레벨은 적용한 상태를 이미 보이고 있다.

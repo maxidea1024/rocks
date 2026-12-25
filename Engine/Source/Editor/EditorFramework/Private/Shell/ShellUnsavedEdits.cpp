@@ -332,9 +332,11 @@ Result<void> ShellUnsavedEdits::FindOrAddEdit(AssetId asset, usize& out) noexcep
 Result<void> ShellUnsavedEdits::WriteCopyOf(AssetId asset, Edit& edit) noexcept {
     const bool isPreview = !(edit.asset == asset);
     const EditorPackageInfo* package = packages_.Find(asset);
-    // 저장된 상태는 저장할 때 이미 맞췄다. 창을 여는 것만으로 에셋이 바뀌지 않게 한다.
-    const Result<void> prepared =
-        package != nullptr && package->dirty ? Prepare(asset) : Result<void>::Success();
+    // 연 뒤로 바뀐 적이 없으면 파일 그대로라 맞출 것이 없다. undo로 깨끗해진 패키지는 맞춘다:
+    // 맞춘 값은 실행 취소에 들지 않아 앞의 편집에 맞춘 채로 남아 있다.
+    const bool isUntouched =
+        package != nullptr && !package->dirty && package->generation == package->openGeneration;
+    const Result<void> prepared = isUntouched ? Result<void>::Success() : Prepare(asset);
     package = packages_.Find(asset);
     if (package == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);

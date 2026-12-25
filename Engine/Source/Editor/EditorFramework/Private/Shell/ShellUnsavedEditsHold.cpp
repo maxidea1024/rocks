@@ -106,12 +106,27 @@ Result<void> ShellUnsavedEdits::ShowApplied(AssetId asset) noexcept {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
+    // 레벨은 쓸 수 없는 사본 대신 저장된 모습에 머문다. 적용한 것으로 알리지 않는다. 파일이 아직
+    // 없는 패키지는 어디에도 보이지 않으므로 적용한 상태로 적기만 한다.
+    if (package->dirty && !package->unresolved.IsEmpty()) {
+        Log::Error(LogEditorFramework,
+                   "{Asset} refers to {Count} asset(s) that could not be found, so its changes "
+                   "cannot be shown in the viewport",
+                   asset, static_cast<uint64>(package->unresolved.Size()));
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
     const ObjectHandle oldPackage = held_[at].package;
     const uint64 oldGeneration = held_[at].generation;
+    const bool wasCurrent = !IsFrozen(*package);
+    const usize oldEdit = FindEdit(asset);
+    const bool hadEdit = oldEdit < edits_.Size();
+    const ObjectHandle oldEditPackage = hadEdit ? edits_[oldEdit].package : ObjectHandle{};
+    const uint64 oldEditGeneration = hadEdit ? edits_[oldEdit].generation : 0;
     held_[at].package = package->package;
     held_[at].generation = package->generation;
     Result<void> shown = Result<void>::Success();
-    usize edit = FindEdit(asset);
+    usize edit = oldEdit;
     if (IsShowable(*package)) {
         shown = FindOrAddEdit(asset, edit);
         // 앞의 사본이 아직 나오는 중이어도 기다리지 않는다. 그 사이의 변경이 섞이지 않게 한다.
@@ -123,8 +138,17 @@ Result<void> ShellUnsavedEdits::ShowApplied(AssetId asset) noexcept {
     }
 
     if (!shown) {
-        held_[at].package = oldPackage;
-        held_[at].generation = oldGeneration;
+        if (!wasCurrent) {
+            held_[at].package = oldPackage;
+            held_[at].generation = oldGeneration;
+        }
+
+        // 쓰지 못한 상태를 이미 쓴 것으로 두지 않는다. 붙잡기를 풀면 다음 Tick이 다시 쓴다.
+        if (edit < edits_.Size()) {
+            edits_[edit].package = oldEditPackage;
+            edits_[edit].generation = oldEditGeneration;
+        }
+
         return shown;
     }
 
@@ -154,7 +178,9 @@ void ShellUnsavedEdits::AcceptCurrent(AssetId asset, bool isShown) noexcept {
 }
 
 bool ShellUnsavedEdits::NeedsPreview(const Held& held) const noexcept {
-    const EditorPackageInfo* package = held.live ? packages_.Find(held.asset) : nullptr;
+    // 꺼 둔 채로 열어도 처음 모습은 쓴다(끌기 도중에 열었으면 끌기가 끝난 뒤다).
+    const bool isWanted = held.live || held.preview.package.IsNull();
+    const EditorPackageInfo* package = isWanted ? packages_.Find(held.asset) : nullptr;
     if (package == nullptr || (held.preview.package == package->package &&
                                held.preview.generation == package->generation)) {
         return false;
@@ -189,13 +215,20 @@ Result<void> ShellUnsavedEdits::Prepare(AssetId asset) noexcept {
 
     // 패키지를 더 열 수 있어 정보 참조는 무효가 된다.
     const uint64 oldGeneration = before->generation;
+    const bool wasDirty = before->dirty;
     const Result<void> prepared = host_.PrepareCopy(asset);
     const EditorPackageInfo* after = packages_.Find(asset);
     if (after == nullptr || after->generation == oldGeneration) {
         return prepared.IsOk() ? Result<void>::Success() : Result<void>::Failure(prepared.Error());
     }
 
-    // 맞추는 일은 사용자의 변경이 아니다. 앞의 세대에 맞췄던 상태는 새 세대에도 맞는다.
+    // 맞추는 일은 사용자의 변경이 아니다. 저장된 상태로 돌아온 패키지는 맞춘 뒤에도 깨끗하다.
+    if (!wasDirty && after->dirty) {
+        (void)packages_.SetDirty(asset, false);
+        after = packages_.Find(asset);
+    }
+
+    // 앞의 세대에 맞췄던 상태는 새 세대에도 맞는다.
     if (const usize at = FindHeld(asset); at < held_.Size()) {
         Held& held = held_[at];
         held.generation = held.generation == oldGeneration ? after->generation : held.generation;

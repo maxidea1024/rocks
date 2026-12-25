@@ -40,6 +40,9 @@ constexpr TextLiteral ApplyDefaultMaterialText =
 constexpr TextLiteral ApplyFailedText =
     Loc("MaterialEditor.Apply.Failed",
         "The changes could not be applied ({Error}). See the Output Log for details.");
+constexpr TextLiteral DiscardFailedText =
+    Loc("MaterialEditor.Apply.DiscardFailed",
+        "The changes could not be discarded ({Error}). See the Output Log for details.");
 
 // 오류 목록이다. 다 보이지 못하면 나머지 수를 더한다.
 Text ErrorListText(const MaterialApplyErrors& errors, Allocator& allocator) noexcept {
@@ -256,9 +259,19 @@ void MaterialApplyFlow::AnswerClose(ui::AppReturnType answer) noexcept {
         return;
     }
 
-    // 되돌리지 못하면 닫지 않는다(까닭은 셸 서비스가 남긴다). 끝내기가 뒤에서 취소돼도 실행 취소로
-    // 되살릴 수 있다.
-    Finish(answer == ui::AppReturnType::No && hold_.Revert(MaterialDiscardTitle).IsOk());
+    if (answer != ui::AppReturnType::No) {
+        Finish(false);
+        return;
+    }
+
+    // 끝내기가 뒤에서 취소돼도 실행 취소로 되살릴 수 있다.
+    if (auto reverted = hold_.Revert(MaterialDiscardTitle); !reverted) {
+        Refuse(Text::Format(DiscardFailedText,
+                            {{"Error", Text::FromValue(ErrorCodeName(reverted.Error()))}}));
+        return;
+    }
+
+    Finish(true);
 }
 
 Result<void> MaterialApplyFlow::CheckErrors() noexcept {

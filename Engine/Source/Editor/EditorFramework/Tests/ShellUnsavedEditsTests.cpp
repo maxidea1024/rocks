@@ -315,9 +315,9 @@ TEST(ShellUnsavedEdits_HeldAssetWaitsForApply) {
     edits.Start();
     REQUIRE(edits.Hold(hero, preview, true));
     CHECK(edits.Hold(hero, preview, true).Error() == ErrorCode::AlreadyExists);
-    // 고치지 않은 에셋도 바로 미리보기가 있다. 여는 것만으로는 저장할 때 맞추는 일을 하지 않는다.
+    // 고치지 않은 에셋도 바로 미리보기가 있다.
     CHECK(edits.HasPreview(hero) && !edits.HasUnapplied(hero));
-    CHECK(rig.host.previewCalls == 1 && rig.host.useCalls == 0 && rig.host.prepareCalls == 0);
+    CHECK(rig.host.previewCalls == 1 && rig.host.useCalls == 0);
     REQUIRE(rig.host.copies.Size() == 1);
     CHECK(rig.host.copies[0].asset == preview && rig.host.copies[0].original == hero);
     edits.Tick();
@@ -418,6 +418,105 @@ TEST(ShellUnsavedEdits_HeldKeepsAppliedState) {
     REQUIRE(edits.ShowApplied(hero));
     CHECK(!edits.HasUnapplied(hero) && rig.host.useCalls == useCalls + 2);
     CHECK(edits.ShowApplied(FixedId(OtherEditId)).Error() == ErrorCode::NotFound);
+}
+
+// 저장할 때 맞추는 값은 실행 취소에 들지 않는다. undo로 저장된 상태에 돌아와도 미리보기를 쓰기 전에
+// 다시 맞추고, 맞춘 뒤에도 패키지는 깨끗하다. 여는 것만으로도 저장할 것이 생기지 않는다.
+TEST(ShellUnsavedEdits_PreparesAfterUndoToSaved) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    // 머티리얼의 참조 목록처럼 level에서 정해지는 값이다. 다를 때만 쓴다.
+    int32 derived = 0;
+    rig.host.onPrepare =
+        Delegate<Result<void>(AssetId)>::CreateLambda([&rig, &derived](AssetId asset) noexcept {
+            auto* value = Pointer<EditableAsset>(rig.Packages().Registry(),
+                                                 RepresentativeOf(rig.Packages(), HeroEditId));
+            if (value == nullptr || derived == value->level) {
+                return Result<void>::Success();
+            }
+
+            derived = value->level;
+            return rig.Packages().MarkDirty(asset);
+        });
+    REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), true));
+    CHECK(!rig.Packages().Find(hero)->dirty);
+
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    edits.Tick();
+    CHECK(derived == 5 && rig.host.previewCalls == 2);
+    REQUIRE(rig.Edit(HeroEditId, 0));
+    REQUIRE(rig.Packages().SetDirty(hero, false));
+    edits.Tick();
+    CHECK(derived == 0 && rig.host.previewCalls == 3);
+    CHECK(!rig.Packages().Find(hero)->dirty && edits.HasUnapplied(hero));
+    CHECK(!edits.HasPendingWork());
+    REQUIRE(edits.ShowApplied(hero));
+    CHECK(!edits.HasUnapplied(hero) && rig.host.previewCalls == 3 && rig.host.useCalls == 0);
+}
+
+// 쓰지 못한 적용은 이미 쓴 것으로 남지 않는다. 붙잡기를 풀면 다른 에셋처럼 다시 쓴다.
+TEST(ShellUnsavedEdits_ReleaseWritesAfterFailedApply) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), true));
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    rig.host.useError = ErrorCode::IoError;
+    CHECK(edits.ShowApplied(hero).Error() == ErrorCode::IoError && edits.HasUnapplied(hero));
+    rig.host.useError = ErrorCode::None;
+    edits.Release(hero);
+    edits.Tick();
+    CHECK(!rig.host.PathOf(HeroEditId).IsEmpty());
+}
+
+// 끌기 도중에 연 창은 끌기가 끝난 뒤 처음 모습을 쓴다. Live Update를 꺼 두었어도 같다.
+TEST(ShellUnsavedEdits_FirstPreviewWaitsForTheDrag) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    const AssetId hero = FixedId(HeroEditId);
+    rig.host.isEditing = true;
+    REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), false));
+    CHECK(!edits.HasPreview(hero));
+    rig.host.isEditing = false;
+    CHECK(edits.HasPendingWork());
+    edits.Tick();
+    CHECK(edits.HasPreview(hero) && rig.host.previewCalls == 1);
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    edits.Tick();
+    CHECK(rig.host.previewCalls == 1);
+}
+
+// 가리키는 에셋을 찾지 못한 패키지는 사본을 쓸 수 없다. 레벨이 그대로이므로 적용도 실패로 알린다.
+TEST(ShellUnsavedEdits_RefusesToApplyBrokenReferences) {
+    EditsScene rig;
+    Sources sources(rig.env.allocator);
+    REQUIRE(rig.env.Ready() && MakeSources(rig.env, sources));
+    REQUIRE(rig.scene.Prepare(rig.env, nullptr));
+    // Base가 없는 프로젝트의 Hero다.
+    REQUIRE(
+        WriteContentFile(rig.env.allocator, rig.scene.project, "Hero.rasset", sources.hero.View()));
+    REQUIRE(rig.scene.Open(rig.env));
+    const AssetId hero = FixedId(HeroId);
+    REQUIRE(rig.Packages().Open(hero));
+    REQUIRE(!rig.Packages().Find(hero)->unresolved.IsEmpty());
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    edits.Start();
+    REQUIRE(edits.Hold(hero, FixedId(PreviewEditId), true));
+    CHECK(!edits.HasPreview(hero));
+    REQUIRE(rig.Packages().MarkDirty(hero));
+    CHECK(edits.ShowApplied(hero).Error() == ErrorCode::DependencyFailed);
+    CHECK(edits.HasUnapplied(hero) && rig.host.copies.IsEmpty());
 }
 
 } // namespace shell_unsaved_edits_tests_file

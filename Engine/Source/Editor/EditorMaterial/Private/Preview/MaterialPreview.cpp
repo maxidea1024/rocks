@@ -444,6 +444,9 @@ void MaterialPreview::UpdateProblem() noexcept {
         }
     }
 
+    // 사본을 쓸 수 없는 머티리얼은 저장된 모습으로 보인다.
+    isOld = isOld || (applying_ != nullptr && applying_->IsLive() && applying_->HasUnapplied() &&
+                      shownAsset_ == document_->GetAssetId());
     viewport_->SetPreparing(isPreparing);
     MaterialPreviewNotice notice = MaterialPreviewNotice::None;
     if (isOld) {

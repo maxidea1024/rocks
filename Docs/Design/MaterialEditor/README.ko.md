@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-25, 개정 48. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-25, 개정 49. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -96,3 +96,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 46 | 2026-12-25 | ME5b 셰이더 컴파일 오류(11.6절 MES13–MES17): 개발 셰이더 공급자가 묶음마다 실패를 올리고, 생성 원문의 줄로 노드를 찾음. ME5a 리뷰 반영(11.2절): 노드 속성도 견줌, 함수 인스턴스의 부모, 빠진 입력의 핀 이름, 진단하지 못했을 때의 빈 글 |
 | 47 | 2026-12-25 | ME6 설계(12장 MED27–MED32): 편집은 미리보기 에셋에만 보이고 Apply·Save가 레벨에 보임(Strata STD318을 뒤집음), 닫기 물음, Live Update, 단계 ME6a–ME6e. 미리보기 관리자를 따로 두지 않음 |
 | 48 | 2026-12-25 | ME6a 구현(12장 개정 2): Apply 단추, 닫기·저장 물음, Live Update의 Preview Material. No의 되돌리기는 답한 자리에서 하고 실행 취소로 되살림(MED30), Save All은 묻지 않음 |
+| 49 | 2026-12-25 | ME6a 리뷰 반영(12장 개정 3): undo로 저장된 상태에 돌아온 미리보기의 참조 목록, 끊긴 import의 Apply는 실패로 알림, 되돌리기 실패 안내 |

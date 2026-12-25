@@ -247,6 +247,24 @@ TEST(MaterialApplyFlow_ReportsFailedApply) {
     CHECK(bench.replies == 1 && !bench.isAccepted && bench.flow->HasUnapplied());
 }
 
+// 되돌리지 못하면 까닭을 보이고 닫지 않는다.
+TEST(MaterialApplyFlow_ReportsFailedDiscard) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    REQUIRE(bench.flow->AskBeforeClose(bench.Reply()));
+    {
+        // 다른 편집이 진행 중이면 되돌릴 수 없다.
+        TransactionScope busy(bench.scene.editing->History(), "Other Edit");
+        REQUIRE(bench.Answer(ui::AppReturnType::No));
+    }
+
+    CHECK(bench.Asks(MaterialApplyQuestionKind::Refused, "Busy"));
+    REQUIRE(bench.Answer(ui::AppReturnType::Ok));
+    CHECK(bench.replies == 1 && !bench.isAccepted);
+    CHECK(bench.flow->HasUnapplied() && bench.scene.Hero()->level == bench.saved + 1);
+}
+
 // 저장은 오류만 묻는다. 적용은 저장이 한다.
 TEST(MaterialApplyFlow_AsksBeforeSave) {
     FlowBench bench;
