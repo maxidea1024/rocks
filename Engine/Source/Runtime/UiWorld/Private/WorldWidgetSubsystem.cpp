@@ -902,11 +902,13 @@ bool WorldWidgetSubsystem::ShouldDraw(Entry& entry,
     // 처음 그리거나 숨었던 면을 다시 보이는 것이면 간격·수동·화면 밖을 묻지 않는다(다시 부탁하기를
     // 기다리면 그동안 장면에 없다).
     const bool fresh = !entry.drawn || (laneRenderer_ != nullptr && !component.IsSurfaceShown());
+    // 렌더 lane이 버렸거나 호스트가 넘기지 못한 타깃은 비었거나 낡았다.
+    const bool stale = entry.drawn && entry.presenter && entry.presenter->NeedsRedraw();
     // 배경색은 타깃을 지우는 색이라 다시 그려야 보인다.
     const bool recolored = entry.drawn && entry.presenter &&
                            !(entry.presenter->ClearColor() == component.SurfaceClearColor());
     return component.IsWidgetActive() && component.IsVisible() && !component.GetWidget().IsNull() &&
-           (fresh || recolored ||
+           (fresh || stale || recolored ||
             ((recent || component.TicksWhenOffscreen()) && now - entry.lastDraw >= interval &&
              (!component.IsManualRedraw() || component.IsRedrawRequested())));
 }
@@ -1043,6 +1045,41 @@ Result<uint32> WorldWidgetSubsystem::Draw(uint64 frame, UiDrawBuffer& buffer) no
     }
 
     return Result<uint32>::Success(drawn);
+}
+
+void WorldWidgetSubsystem::InvalidateSurfaces() noexcept {
+    for (const auto& entry : entries_) {
+        if (entry->presenter) {
+            entry->presenter->Invalidate();
+        }
+    }
+}
+
+void WorldWidgetSubsystem::InvalidateTextShaping() noexcept {
+    if (world_ == nullptr) {
+        return;
+    }
+
+    ObjectAccessScope scope(world_->Access());
+    for (usize index = entries_.Size(); index > 0; --index) {
+        if (index <= entries_.Size()) {
+            (void)world_->With<WorldWidgetComponent>(
+                entries_[index - 1]->component, [](WorldWidgetComponent& widget) noexcept {
+                    widget.WindowApplication().InvalidateTextShaping();
+                    return Result<void>::Success();
+                });
+        }
+    }
+
+    InvalidateSurfaces();
+}
+
+void WorldWidgetSubsystem::AdvanceTextureContentSeen(uint64 beforeUpload) noexcept {
+    for (const auto& entry : entries_) {
+        if (entry->presenter) {
+            entry->presenter->AdvanceTextureContentSeen(beforeUpload);
+        }
+    }
 }
 
 UiTextureId WorldWidgetSubsystem::Resource(ObjectHandle component) const noexcept {

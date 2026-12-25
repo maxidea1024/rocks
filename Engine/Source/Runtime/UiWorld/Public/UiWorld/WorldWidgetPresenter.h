@@ -15,7 +15,8 @@ namespace rocks::ui {
 //
 // 사용 예(게임 lane, 한 프레임):
 //   auto changed = presenter.Prepare(component, frame, time, buffer);   // 보관 pass를 쌓는다
-//   ... buffer.AddOffscreen·AddWindow로 pass를 닫고 렌더러에 넘긴다 ...
+//   (void)buffer.AddSurfaces();   // pass를 닫는다(창 대상을 더하면 그것이 닫는다)
+//   ... buffer를 렌더러에 넘긴다 ...
 //   ... presenter.Resource()를 장면이나 다른 그리기가 쓴다 ...
 //
 // 수명: renderer는 이 객체보다 오래 산다. 쌓은 pass의 DrawBatch는 이 객체가 소유한다(DrawWindows가
@@ -33,6 +34,17 @@ public:
     // 않는다 — 드물게 그리는 위젯의 애니메이션도 제 속도로 간다).
     Result<bool> Prepare(WorldWidgetComponent& component, uint64 frame, const FrameTime& time,
                          UiDrawBuffer& buffer) noexcept;
+
+    // 다음 Prepare에서 위젯이 그대로여도 모두 다시 그린다. 쌓은 pass를 렌더러에 넘기지 못했거나,
+    // 거리장으로 바뀐 글리프처럼 그리기 목록은 그대로인데 그림이 바뀌었을 때 부른다.
+    void Invalidate() noexcept;
+    // 보관 타깃의 내용이 비었거나 낡아 다시 그려야 하는지다(Invalidate, 렌더 lane이 버린 대상).
+    // 참이면 다시 그리는 간격과 상관없이 Prepare한다. 늘 버려지는 대상은 Prepare가 시도 사이를
+    // 늘린다(SurfaceRecorder::CaptureChangedContent).
+    bool NeedsRedraw() const noexcept;
+    // 글리프·아이콘 올리기로 오른 텍스처 내용 revision을 지난 것으로 친다. beforeUpload는 올리기 전
+    // UiRenderer::TextureContentRevision()이다.
+    void AdvanceTextureContentSeen(uint64 beforeUpload) noexcept;
 
     // 이번 프레임에 Prepare하지 않는 위젯(화면 밖·숨김)이다. UI 통계의 한 일을 0으로 낸다.
     void SkipFrame() noexcept;
@@ -57,7 +69,7 @@ private:
     uint64 revision_ = 0;
     Vec2 size_{};
     LinearColor clear_{0.0f, 0.0f, 0.0f, 0.0f};
-    // 렌더 lane이 앞 프레임의 대상을 버려 surface_도 다시 그려야 한다.
+    // 렌더 lane이 앞 프레임의 대상을 버렸거나 Invalidate를 불러 surface_도 다시 그려야 한다.
     bool redraw_ = false;
     UiStatisticsPublisher statistics_;
 };

@@ -421,6 +421,36 @@ TEST(UiCore_DrawBufferDiscardsOnlyLaterPasses) {
     renderer.ReleaseTexture(target);
 }
 
+TEST(UiCore_DrawBufferClosesSurfacesWithoutAWindow) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    UiDrawBuffer buffer(allocator);
+    const UiTextureId target = renderer.CreateRenderTarget(8, 8, UiTextureSampling::Image).Value();
+    DrawBatch content(allocator);
+    // 쌓인 pass가 없으면 대상을 더하지 않는다.
+    REQUIRE(buffer.AddSurfaces());
+    CHECK(buffer.Targets().IsEmpty());
+
+    // 앞뒤 대상은 자기 pass만 갖는다.
+    REQUIRE(buffer.AddRetainedPass(target, 8, 8, {}, content));
+    REQUIRE(buffer.AddOffscreen(target, 8, 8, {}, content));
+    REQUIRE(buffer.AddRetainedPass(target, 8, 8, {}, content));
+    REQUIRE(buffer.AddRetainedPass(target, 8, 8, {}, content));
+    REQUIRE(buffer.AddSurfaces());
+    CHECK(buffer.PendingPassCount() == 0);
+    REQUIRE(buffer.AddSurfaces());
+    REQUIRE(buffer.AddOffscreen(target, 8, 8, {}, content));
+    REQUIRE(buffer.Targets().Size() == 3);
+    const UiDrawTarget& surfaces = buffer.Targets()[1];
+    CHECK(!buffer.Targets()[0].IsSurfacesOnly() && !buffer.Targets()[2].IsSurfacesOnly());
+    CHECK(surfaces.IsSurfacesOnly());
+    CHECK(surfaces.window.IsNull() && surfaces.renderTarget.IsNull());
+    CHECK(surfaces.firstPass == 1 && surfaces.passCount == 2);
+    CHECK(buffer.Targets()[2].firstPass == 3 && buffer.Targets()[2].passCount == 0);
+    CHECK(renderer.DrawWindows(buffer));
+    renderer.ReleaseTexture(target);
+}
+
 TEST(UiCore_ScenePacketMovesAndDestroysOnce) {
     SystemAllocator allocator;
     scenePacketsDestroyed = 0;

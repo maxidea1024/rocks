@@ -114,6 +114,19 @@ Result<bool> WorldWidgetPresenter::Prepare(WorldWidgetComponent& component, uint
     return Result<bool>::Success(true);
 }
 
+void WorldWidgetPresenter::Invalidate() noexcept {
+    redraw_ = true;
+    children_.InvalidateCaptures();
+}
+
+bool WorldWidgetPresenter::NeedsRedraw() const noexcept {
+    return redraw_ || children_.HasDroppedTargets();
+}
+
+void WorldWidgetPresenter::AdvanceTextureContentSeen(uint64 beforeUpload) noexcept {
+    children_.AdvanceTextureContentSeen(beforeUpload);
+}
+
 void WorldWidgetPresenter::SkipFrame() noexcept {
     statistics_.PublishIdle();
 }

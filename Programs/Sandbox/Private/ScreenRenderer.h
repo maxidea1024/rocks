@@ -128,6 +128,9 @@ struct ScreenPacket {
     // 장면 위에 그릴 UI 프레임이다(LaneUiRenderer::RecordWindows — 대상이 없으면 UI 없음). 대상의
     // 창은 window여야 한다.
     ui::UiFramePacket ui;
+    // 장면이 읽는 UI 표면이다(월드 위젯의 보관 타깃 — Docs/Design/UiToolkit 53.11.7절 UH6e4). 창
+    // 대상이 없는 표면만이고, 장면 그래프보다 먼저 자기 그래프로 그린다.
+    ui::UiFramePacket surfaces;
     Span<const ScreenItem> items;
     // 게임 lane 렌더 장면 연결의 packet이다(Docs/Design/Renderer 23.7절 RS0b4d — 월드 순, 사라진
     // 장면은 먼저 적용한다). 비어 있지 않고 장면 색이 나오면 내장 items 대신 Renderer 장면을 tone

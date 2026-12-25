@@ -183,6 +183,56 @@ TEST(UiWorld_WorldWidgetsRedrawOnTheirIntervalAndRequest) {
     CHECK(bench.widgets->Resource(panel).IsNull());
 }
 
+// 수동이고 화면 밖인 위젯도 타깃의 내용을 잃으면 다시 그린다.
+TEST(UiWorld_WorldWidgetsRedrawLostSurfaces) {
+    SubsystemBench bench;
+    REQUIRE(bench.ready);
+    const ObjectHandle panel = bench.AddWidget();
+    REQUIRE(!panel.IsNull());
+    CHECK(bench.widgets->Renderer() == nullptr && bench.widgets->Viewport() == nullptr);
+    REQUIRE(bench.widgets->AttachRenderer(bench.renderer));
+    CHECK(bench.widgets->Renderer() == &bench.renderer);
+    REQUIRE(bench.Edit(panel, [](WorldWidgetComponent& widget) noexcept {
+        widget.SetManualRedraw(true);
+        return Result<void>::Success();
+    }));
+    REQUIRE(bench.MoveTo(panel, {10, 0, 0}));
+    REQUIRE(bench.Step(1));
+    CHECK(bench.buffer.PendingPassCount() == 1);
+    REQUIRE(bench.Step(1));
+    REQUIRE(bench.Step(1));
+    CHECK(bench.buffer.PendingPassCount() == 0);
+
+    // 렌더 lane이 대상을 버리면 한 번 다시 그린다.
+    bench.renderer.NoteDroppedTarget();
+    REQUIRE(bench.Step(1));
+    CHECK(bench.buffer.PendingPassCount() == 1);
+    REQUIRE(bench.Step(1));
+    CHECK(bench.buffer.PendingPassCount() == 0);
+
+    // 다시 그린 것도 바로 버려지면 몇 프레임 쉬고 다시 그린다. 그때까지 잊지 않는다.
+    bench.renderer.NoteDroppedTarget();
+    usize redrawn = 0;
+    for (uint32 step = 0; step < 8; ++step) {
+        REQUIRE(bench.Step(1));
+        redrawn += bench.buffer.PendingPassCount();
+    }
+
+    CHECK(redrawn == 1);
+
+    // 호스트가 pass를 넘기지 못했다고 알리거나 글자 설정이 바뀌어도 한 번 다시 그린다.
+    bench.widgets->InvalidateSurfaces();
+    REQUIRE(bench.Step(1));
+    CHECK(bench.buffer.PendingPassCount() == 1);
+    REQUIRE(bench.Step(1));
+    CHECK(bench.buffer.PendingPassCount() == 0);
+    bench.widgets->InvalidateTextShaping();
+    REQUIRE(bench.Step(1));
+    CHECK(bench.buffer.PendingPassCount() == 1);
+    REQUIRE(bench.Step(1));
+    CHECK(bench.buffer.PendingPassCount() == 0);
+}
+
 TEST(UiWorld_WorldWidgetsSkipOffscreenAndHiddenWidgets) {
     SubsystemBench bench;
     REQUIRE(bench.ready);

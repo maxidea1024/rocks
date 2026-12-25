@@ -76,6 +76,10 @@ public:
     // beforeUpload는 올리기 전 UiRenderer::TextureContentRevision()이다.
     void AdvanceTextureContentSeen(uint64 beforeUpload) noexcept;
 
+    // 렌더러가 대상을 버린 뒤 아직 다시 캡처하지 않았는지다(다음 CaptureChangedContent가 다시
+    // 그리거나 그 차례를 기다린다). 바뀔 때만 기록하는 호출자가 다시 기록할지 정할 때 묻는다.
+    bool HasDroppedTargets() const noexcept;
+
     // 이 객체가 가진 렌더 타깃 수다(시험·누수 확인).
     usize RenderTargetCount() const noexcept;
     // 마지막 Record가 다시 그린 보관 표면 수다(UI 통계 — 53.10.4절).

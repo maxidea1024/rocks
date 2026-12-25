@@ -184,6 +184,10 @@ bool SurfaceRecorder::AdvanceDroppedTargets() noexcept {
     return true;
 }
 
+bool SurfaceRecorder::HasDroppedTargets() const noexcept {
+    return renderer_.DroppedTargetCount() != droppedTargetsSeen_;
+}
+
 bool SurfaceRecorder::CaptureChangedContent(bool materialsChanged) noexcept {
     // 어느 표면의 pass가 버려졌는지 모르므로 모두 다시 캡처한다.
     const bool redraw = AdvanceDroppedTargets();
