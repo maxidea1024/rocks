@@ -1560,6 +1560,7 @@ internal static partial class SchemaValidator
                 model.Deprecated |= baseModel.Deprecated;
                 // EditorOnly도 상속된다(에셋 A4e2a — UE IsEditorOnly 재정의를 파생이 물려받는 것과 같다).
                 model.EditorOnly |= baseModel.EditorOnly;
+                model.NoDefaultRoot |= baseModel.NoDefaultRoot;
                 model.Within = baseModel.Within;
                 model.WithinId = baseModel.WithinId;
             }

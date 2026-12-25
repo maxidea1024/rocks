@@ -903,6 +903,9 @@ internal sealed class ClassModel
     // TypeFlags::WorldOnly. 선언이 직접 쓰거나 base에서 상속된다(SchemaValidator가 base를 보고 채운다).
     public bool WorldOnly { get; set; }
 
+    // TypeFlags::NoDefaultRoot. 선언이 직접 쓰거나 base에서 상속된다(SchemaValidator).
+    public bool NoDefaultRoot { get; set; }
+
     // TypeFlags::Atomic(struct 전용 — ROCKS_STRUCT(Atomic), import struct는 descriptor flags의 Atomic). 값이 통째
     // 단위다(Docs/Design/ReflectionExtensions.ko.md 3.1절). 형질과 달리 선언 값이라 멤버에서 계산하거나 대조하지 않는다.
     public bool Atomic { get; set; }
@@ -977,9 +980,9 @@ internal sealed class ClassModel
     public SourceSite? InitSubobjectDefaultsSite { get; set; }
 
     // TypeFlags 비트: Abstract 1, WorldOnly 2, Transient 4, Deprecated 8, EditorOnly 32(클래스·interface), Atomic 16(struct),
-    // NativeOnly 64(interface). 생성 스키마의 flags다.
+    // NativeOnly 64(interface), NoDefaultRoot 512(클래스). 생성 스키마의 flags다.
     public uint Flags => (Abstract ? 1u : 0u) | (WorldOnly ? 2u : 0u) | (Transient ? 4u : 0u) | (Deprecated ? 8u : 0u) | (Atomic ? 16u : 0u) |
-        (EditorOnly ? 32u : 0u) | (NativeOnly ? 64u : 0u);
+        (EditorOnly ? 32u : 0u) | (NativeOnly ? 64u : 0u) | (NoDefaultRoot ? 512u : 0u);
 
     // ROCKS_INTERFACE 타입이다(Docs/Design/InterfaceReflection.ko.md IR-D1). 필드·함수가 없고(IF1a — 함수는 IF1c) Base는 base interface의
     // 정규 이름이거나 ""다. 객체를 만들지 않으며 TypeRegistry::RegisterInterface로 등록한다.

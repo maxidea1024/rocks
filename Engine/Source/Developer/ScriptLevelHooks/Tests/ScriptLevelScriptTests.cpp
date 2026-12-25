@@ -468,6 +468,10 @@ TEST(ScriptLevelScript_SaveCookLoad) {
     const ObjectHandle stage = world.GetLevelScript(loaded.record.level.Level());
     REQUIRE(!stage.IsNull());
     CHECK(world.GetEntityId(stage) == bench.stageEntity);
+    // LevelScript 파생은 기본 뿌리를 받지 않는다(NoDefaultRoot — ScriptRuntime 08장 f9-D2).
+    auto root =
+        world.With<Actor>(stage, [](Actor& value) noexcept { return value.RootComponent(); });
+    CHECK(root && root.Value().IsNull());
     const Guid fields[GateCount] = {StageTargetId, StageSecondId, StageThirdId};
     for (int64 index = 0; index < GateCount; ++index) {
         const ObjectHandle gate = world.FindActorByEntityId(bench.gateEntities[index]);

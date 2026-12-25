@@ -593,14 +593,31 @@ Result<void> Actor::SetRootComponent(ObjectHandle component) noexcept {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+// 등록이 기본 뿌리를 넣은 스크립트 클래스(파생 포함)인지다(ScriptRuntime 08장 f9-D2).
+bool HasDefaultRoot(const TypeSchema& schema) noexcept {
+    for (const SubobjectSchema& entry : schema.subobjects) {
+        if (entry.id == DefaultSceneRootId) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
 AssetId Actor::RootEditorSprite() const noexcept {
     if (world_ == nullptr) {
         return AssetId{};
     }
 
-    // 파괴 요청된 객체는 타입을 조회할 수 없다 — 아이콘도 없다.
+    // 파괴 요청된 객체는 타입을 조회할 수 없다 — 아이콘도 없다. 스크립트 클래스의 기본 뿌리도 빈
+    // Actor처럼 보인다(UE DefaultSceneRoot의 bVisualizeComponent).
     const auto type = TryGetType();
-    if (!type || type.Value().Id() != ObjectTypeIdOf<Actor>()) {
+    if (!type ||
+        (type.Value().Id() != ObjectTypeIdOf<Actor>() && !HasDefaultRoot(type.Value().Schema()))) {
         return AssetId{};
     }
 

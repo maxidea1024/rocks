@@ -42,6 +42,23 @@ internal static partial class MetaTests
             ProcessResult compiled = await probe.CompileGeneratedAsync();
             Verify.Equal(0, compiled.ExitCode, "generated class flag header compiles: " + compiled.StdOut + compiled.StdErr);
         });
+        // NoDefaultRoot(ScriptRuntime 08장 f9-D2)는 descriptor flags와 생성 스키마 비트 512에 닿고 상속된다.
+        suite.Add("Meta.NoDefaultRootClassFlagIsInherited", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(Preamble +
+                "ROCKS_CLASS(NoDefaultRoot)\nstruct Parent : public rocks::Object {};\n" +
+                "ROCKS_CLASS()\nstruct Child : public Parent {};\n" +
+                "ROCKS_CLASS()\nstruct Plain : public rocks::Object {};\n}\n");
+            using System.Text.Json.JsonDocument descriptor = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(probe.Descriptor));
+            string[] Flags(string name) => descriptor.RootElement.GetProperty("types").EnumerateArray()
+                .Single(item => item.GetProperty("name").GetString() == name).GetProperty("flags").EnumerateArray()
+                .Select(flag => flag.GetString() ?? "").ToArray();
+            Verify.That(Flags("probe::Parent").SequenceEqual(["NoDefaultRoot"]), "no-default-root class flag");
+            Verify.That(Flags("probe::Child").SequenceEqual(["NoDefaultRoot"]), "inherited no-default-root flag");
+            Verify.Equal(0, Flags("probe::Plain").Length, "a class without the specifier has no flag");
+            Verify.Contains(",512u,", Compact(probe.GeneratedText()), "NoDefaultRoot bit");
+        });
         // 클래스 EditorOnly(에셋 A4e2a — Docs/Design/AssetSystem 10.2절)는 descriptor flags와 생성 스키마 비트 32에 닿고 상속되며,
         // 다른 클래스 플래그와 함께 쓸 수 있다. descriptor로 읽은 import 클래스의 파생도 물려받는다.
         suite.Add("Meta.EditorOnlyClassFlagIsInherited", async () =>

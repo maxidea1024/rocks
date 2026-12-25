@@ -402,8 +402,7 @@ uint32 ScriptRuntime::ReleaseRetired() noexcept {
     uint32 released = 0;
     for (usize at = retired_.Size(); at > 0; --at) {
         const sparks::VmLinkedModule* old = retired_[at - 1].Get();
-        // 클래스 기록의 캡처가 그 revision의 component 초안을 가리키면 둔다(초안 있는 캡처는 R1이
-        // 다시 만들지 않는다).
+        // 클래스 기록이나 그 캡처의 component 초안이 가리키면 둔다.
         bool held = false;
         for (const UniquePtr<detail::ScriptClassRecord>& record : classes_) {
             held = held || record->module == old;
@@ -916,13 +915,35 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
     }
 
     // 초기값 캡처의 대상을 새 revision으로 옮긴다(a-D5): R1은 클래스 배치와 `$init` 본문이 같고
-    // 필드 초기값은 상수식이라 캡처한 값도 같다. component 초안은 옛 revision의 참조
-    // 번호를 쥐므로 그 revision은 기록이 쥔다(ReleaseRetired).
-    for (const UniquePtr<detail::ScriptClassRecord>& record : classes_) {
-        if (record->captured && record->initial.module != nullptr) {
-            record->initial.module = record->module;
-            record->initial.classIndex = record->classIndex;
+    // 필드 초기값은 상수식이라 캡처한 값도 같다. component 초안은 만든 모듈의 참조
+    // 번호를 쥐고, VM은 실행이 닿지 않는 옛 revision의 필드 번역을 놓는다(PruneRetired) — 옛
+    // revision의 초안은 새 instance에 재생할 수 없으므로 새 모듈로 다시 캡처한다.
+    const auto isCurrent = [&](const sparks::VmLinkedModule* module) noexcept {
+        for (const UniquePtr<sparks::VmLinkedModule>& linked : modules_) {
+            if (linked.Get() == module) {
+                return true;
+            }
         }
+
+        return false;
+    };
+    for (const UniquePtr<detail::ScriptClassRecord>& record : classes_) {
+        if (!record->captured || record->initial.module == nullptr) {
+            continue;
+        }
+
+        bool stale = false;
+        for (const sparks::VmComponentDraft& draft : record->initial.components) {
+            stale = stale || !isCurrent(draft.module);
+        }
+
+        if (stale) {
+            RecaptureInitialValues(*record);
+            continue;
+        }
+
+        record->initial.module = record->module;
+        record->initial.classIndex = record->classIndex;
     }
 
     // 재생성 끝(c4b-D3): 모듈 확정 뒤라 새 객체의 Awake·Enable이 만드는 객체도 새 revision으로

@@ -39,6 +39,8 @@ constexpr StringView PackageSchemaText =
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true, "functions": [
   { "name": "RequestDestroy", "id": @{Actor:RequestDestroy}, "deferred": true } ] },
 { "name": "LevelScript", "id": @{LevelScript}, "kind": "object", "base": "Actor", "scriptExtensible": true },
+{ "name": "Component", "id": @{Component}, "kind": "object" },
+{ "name": "SceneComponent", "id": @{SceneComponent}, "kind": "object", "base": "Component" },
 { "name": "WorldService", "id": @{WorldService}, "kind": "object", "scriptExtensible": true },
 { "name": "World", "id": @{World}, "kind": "object", "functions": [
   { "name": "Service", "id": @{World:Service}, "typeParameters": [ { "name": "T", "constraint": "WorldService" } ], "returns": "T", "pure": true } ] },

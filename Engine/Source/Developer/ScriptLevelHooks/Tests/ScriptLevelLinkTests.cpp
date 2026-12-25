@@ -49,7 +49,8 @@ class Rack : Switch {
 }
 )";
 
-// 필드를 더한 판이다(다시 만들기).
+// 값 필드 Extra와 component Sign을 더한 판이다. 필드만 더하면 객체가 제자리에서 바뀌고, 선언
+// component가 바뀌어야 다시 만든다.
 constexpr StringView DoorProgramGrown = R"(class Door : Actor {
     @save var Level: int = 1;
 }
@@ -65,6 +66,7 @@ open class Switch : Actor {
     @edit var Seat: Slot = Slot(Weight: 3);
     var Heard: int = 0;
     var Extra: string = "new";
+    let Sign = SceneComponent();
 
     on Target.Level.Changed() { Heard = Heard + 1; }
 }
@@ -103,6 +105,7 @@ constexpr StringView DoorManifestGrown = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Switch.Seat", "id": "00000000000000000000000000001d56", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Switch.Heard", "id": "00000000000000000000000000001d57", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Switch.Extra", "id": "00000000000000000000000000001d58", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Main.Switch.Sign", "id": "00000000000000000000000000001d59", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Rack", "id": "00000000000000000000000000001d44", "aliases": [], "retired": false }
 ] })json";
 
@@ -177,7 +180,7 @@ struct LinkBench {
         }
 
         if (!placed) {
-            // 위치가 없는 Actor는 늘 로드한다.
+            // 위치와 상관없이 늘 로드한다.
             const bool always = world
                                     .With<Actor>(actor.Value(),
                                                  [](Actor& value) noexcept {

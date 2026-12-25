@@ -24,8 +24,9 @@ namespace rocks {
 // - PrimitiveComponent를 가질 수 없다(LevelScriptCollider — 트리거는 배치한 트리거 Actor의 이벤트로
 //   받는다, LD9·LD18).
 //
-// root Component가 없어 Transform이 없다. 배치 목록에 나오지 않는다(NotPlaceable). 프로젝트 공통
-// 기능은 C++ 파생을 공통 기반으로 둔다(LD20).
+// root Component가 없어 Transform이 없다(NoDefaultRoot — 스크립트 파생도 기본 뿌리를 받지 않는다).
+// 배치 목록에 나오지 않는다(NotPlaceable). 프로젝트 공통 기능은 C++ 파생을 공통 기반으로
+// 둔다(LD20).
 //
 // 사용 예(C++ 파생):
 //   ROCKS_CLASS(WorldOnly)
@@ -38,7 +39,7 @@ namespace rocks {
 //   auto script = world.SetLevelScript(level, ClassRef<LevelScript>::Of<ArenaLevelScript>());
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS(WorldOnly, ScriptExtensible, NotPlaceable,
+ROCKS_CLASS(WorldOnly, ScriptExtensible, NotPlaceable, NoDefaultRoot,
             HideCategories = "Collision;Rendering;Actor Streaming")
 class ROCKS_WORLD_API LevelScript : public Actor {
     ROCKS_GENERATED_BODY()

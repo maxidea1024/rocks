@@ -50,7 +50,8 @@ internal static class ModuleDescriptor
     // 24: 필드 net(복제 지정자와 선언 순서 — Docs/Design/GameNetworking 6.16절). 파생 모듈이 상속 필드의 복제 블록을 같은 값으로 낸다(등록이
     // 대조한다). OnReplicated는 싣지 않는다(기반의 함수표에서 물려받는다).
     // 26: 함수 flag ScriptIo(효과 `io` — Docs/Design/SparksRelease.ko.md 7.3절). 파생 모듈의 상속 함수가 flag를 잃지 않는다.
-    internal const int DescriptorSchema = 26;
+    // 27: 클래스 flag NoDefaultRoot(스크립트 파생이 기본 뿌리를 받지 않음 — Docs/Design/ScriptRuntime/08-EI2f9.ko.md f9-D2). 파생 모듈이 상속한다.
+    internal const int DescriptorSchema = 27;
 
     private static readonly string[] FieldEditorKeys =
         ["exposure", "scope", "help", "flags", "min", "max", "sliderMin", "sliderMax", "step", "sliderExponent", "units", "elementTitle", "displayAfter",
@@ -531,6 +532,11 @@ internal static class ModuleDescriptor
                 if (type.EditorOnly)
                 {
                     json.WriteStringValue("EditorOnly");
+                }
+
+                if (type.NoDefaultRoot)
+                {
+                    json.WriteStringValue("NoDefaultRoot");
                 }
 
                 // 클래스 전체 export(BS8d3) — 다른 모듈의 파생 클래스가 이 클래스를 상속할 수 있다.
@@ -1068,7 +1074,8 @@ internal static class ModuleDescriptor
             // struct는 선언 플래그 Atomic과 생성 형질, 클래스는 Abstract·WorldOnly만 받는다(struct 전용 Atomic이 클래스에
             // 있거나 클래스 플래그가 struct에 있으면 모르는 플래그다).
             bool KnownFlag(string flag) => isStruct ? flag is "Atomic" or "ContainsStrongReference" or "RequiresWorldOnlyOwner" or "ContainsReferenceArray" or "ScriptType"
-                : flag is "Abstract" or "WorldOnly" or "Transient" or "Deprecated" or "EditorOnly" or "Exported" or "ScriptType" or "ScriptExtensible";
+                : flag is "Abstract" or "WorldOnly" or "Transient" or "Deprecated" or "EditorOnly" or "NoDefaultRoot" or "Exported" or "ScriptType" or
+                    "ScriptExtensible";
             if (flags.Any(flag => !KnownFlag(flag)) || flags.Distinct(StringComparer.Ordinal).Count() != flags.Length)
             {
                 throw Invalid("unknown or duplicate type flag in " + name);
@@ -1114,6 +1121,7 @@ internal static class ModuleDescriptor
                 Transient = flags.Contains("Transient"),
                 Deprecated = flags.Contains("Deprecated"),
                 EditorOnly = flags.Contains("EditorOnly"),
+                NoDefaultRoot = flags.Contains("NoDefaultRoot"),
                 Exported = flags.Contains("Exported"),
                 Header = header,
                 Private = isPrivate,

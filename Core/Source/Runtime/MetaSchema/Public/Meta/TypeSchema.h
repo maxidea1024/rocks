@@ -57,7 +57,11 @@ enum class TypeFlags : uint32 {
     // 클래스·struct만: 스크립트 프로그램(Sparks)이 등록한 타입이다. native 코드와 함께 바뀌지 않아
     // 쿠킹 키의 타입 표 지문에서 빠진다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.6절 11b-D7).
     // enum은 EnumFlags::Script다.
-    Script = 256
+    Script = 256,
+    // 클래스만: 이 클래스의 스크립트 파생은 뿌리 subobject가 없어도 기본 뿌리(DefaultSceneRootId)를
+    // 받지 않는다(ROCKS_CLASS(NoDefaultRoot) — 상속된다, Docs/Design/ScriptRuntime/08-EI2f9.ko.md
+    // f9-D2). 위치가 없는 Actor(LevelScript)용이다.
+    NoDefaultRoot = 512
 };
 
 // 저장 불가 클래스 비트(Transient·Deprecated — 리플렉션 B9h2)다.
@@ -65,9 +69,9 @@ inline constexpr uint32 UnsaveableTypeFlags =
     static_cast<uint32>(TypeFlags::Transient) | static_cast<uint32>(TypeFlags::Deprecated);
 
 // 상속되는 클래스 비트다(base에 있으면 파생에도 있어야 한다 — 등록 InvalidArgument).
-inline constexpr uint32 InheritedTypeFlags = static_cast<uint32>(TypeFlags::WorldOnly) |
-                                             UnsaveableTypeFlags |
-                                             static_cast<uint32>(TypeFlags::EditorOnly);
+inline constexpr uint32 InheritedTypeFlags =
+    static_cast<uint32>(TypeFlags::WorldOnly) | UnsaveableTypeFlags |
+    static_cast<uint32>(TypeFlags::EditorOnly) | static_cast<uint32>(TypeFlags::NoDefaultRoot);
 
 // FieldFlags:
 //   Transient  — GC 추적은 하되 저장 그래프에서 뺀다.
@@ -921,6 +925,12 @@ enum class SubobjectFlags : uint32 {
 
 // SubobjectFlags의 알려진 비트 전부다(등록 검사).
 inline constexpr uint32 KnownSubobjectFlags = (1u << 1) - 1;
+
+// 스크립트 클래스의 기본 뿌리 subobject(UE DefaultSceneRoot 대응)의 소유 필드 ID다. 기반에도 자기
+// 선언에도 뿌리가 될 component가 없는 스크립트 클래스에 등록이 넣는다(Docs/Design/ScriptRuntime/
+// 08-EI2f9.ko.md f9-D2). 한 클래스 사슬에 많아야 하나라 모든 클래스가 같은 ID를 쓴다 — 저장한
+// 레벨과 프리팹이 다시 찾는다.
+inline constexpr Guid DefaultSceneRootId{0xf89f4424b629c6b7ull, 0xc31afa073c82cf59ull};
 
 // 클래스 하나(base 포함)의 선언 subobject 수 상한이다(Docs/Design/Prefab 3.8·10.2절 — 펼친 테이블
 // 크기, MetaCompiler 오류·등록 CapacityExceeded).

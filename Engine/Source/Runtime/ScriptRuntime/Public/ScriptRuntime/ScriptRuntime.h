@@ -935,6 +935,9 @@ private:
     // 제공 runtime이 부른다). phase는 0 클래스·1 struct·2 enum이다.
     Result<void> UnregisterOrphans(detail::ScriptSharedModule& module, uint32 phase) noexcept;
 
+    // 기록의 초기값을 지금 모듈로 다시 캡처하고 소유 component 초안을 대조한다(32.7절 b-D5 4·
+    // 32.31절 c1-D2 — reload가 모듈을 확정한 뒤). 실패는 원인을 남긴다.
+    void RecaptureInitialValues(detail::ScriptClassRecord& record) noexcept;
     // 참조가 없어진 옛 revision을 놓고 그 수를 돌려준다(32.4절 a-D5 — reload 끝과 NotifyFrameEnd).
     uint32 ReleaseRetired() noexcept;
     // TypeRegistry가 회수한 revision의 옛 클래스 기록을 놓는다(32.7절 b-D6 — 해제가 미뤄진 지운

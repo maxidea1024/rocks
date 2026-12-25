@@ -90,7 +90,7 @@
   - `ScriptWorld_ShareRefusesOtherBuild`의 다른 빌드는 본문 대신 Trace 기본값이 다르다(본문만 다르면 이제 합류한다).
 - **a-D5 구현 — 초기값 캡처:** 옮긴 클래스 기록의 캡처(`initial.module`·`classIndex`)는 새 revision을 가리키게 바꾼다. VM `AttachInstance`는 캡처의 revision이 attach 모듈과 같아야 받는다.
   - R1은 배치와 `$init` 본문이 같다. 필드 초기값은 상수식만 받으므로(컴파일러 진단 "A field's initial value must be a constant expression") 캡처 값도 같다. 다시 캡처하지 않는다.
-  - component 초안은 옛 revision의 Type 참조 번호를 쥔다. 그래서 초안이 있는 기록은 그 revision을 계속 쥔다(`ReleaseRetired`의 보류 조건).
+  - component 초안은 만든 revision의 Type·Field 참조 번호를 쥔다. 초안이 있는 기록만 확정 뒤 새 모듈로 다시 캡처하고 초안을 대조한다(`RecaptureInitialValues` — R2의 재캡처와 같은 함수). 2026-12-25 정정: 그 전에는 옛 초안을 그대로 두고 옛 revision을 쥐었는데, VM은 실행이 닿지 않는 revision의 필드 번역을 놓으므로(`PruneRetired`) Sparks 필드 생성 인자(`Counter(Value: 4)`)를 가진 클래스의 reload 뒤 새 spawn이 InvalidArgument로 실패했다(시험 `ScriptWorld_ReloadKeepsConstructionArguments`).
   - trace recorder의 모듈 표는 놓는 revision 항목을 지운다(`ScriptTraceRecorder::ForgetModule` — 같은 주소의 새 모듈이 옛 함수 번호를 받지 않게).
 - **a-D4·a-D8:** 계획대로다. VM 적용 뒤의 확정 단계는 할당하지 않는다(`retired_`를 미리 예약한다). 실패는 Error 로그 "Sparks reload rejected ({오류}): {reason}; previous revision kept"이고, 성공은 Info "Sparks reload applied: N modules, N instances, N cancelled executions, N restarted starts"다.
 - **시험(ScriptRuntime `ScriptReload_*` 5개):**
