@@ -3,6 +3,7 @@
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <Plume/ParticleSet.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeScriptInputPlan.h>
 #include <Plume/PlumeScriptInputSources.h>
@@ -88,6 +89,27 @@ Result<void> PlumeSystemInstance::SetOwnerVelocity(const Vec3d& velocity) noexce
 
 PlumeSystemBatch* PlumeSystemInstance::Batch() const noexcept {
     return batch_;
+}
+
+PlumeInstanceDataRow PlumeSystemInstance::InstanceDataRow() const noexcept {
+    PlumeInstanceDataRow out;
+    if (batch_ == nullptr || row_ < 0) {
+        return out;
+    }
+
+    const ParticleBuffer* buffer = nullptr;
+    if (state_ == PlumeSystemInstanceState::Running) {
+        buffer = batch_->InstanceData().CurrentData();
+    } else if (state_ == PlumeSystemInstanceState::Paused) {
+        buffer = batch_->PausedData().CurrentData();
+    }
+
+    if (buffer != nullptr) {
+        out.buffer = buffer;
+        out.row = row_;
+    }
+
+    return out;
 }
 
 bool PlumeSystemInstance::IsSolo() const noexcept {

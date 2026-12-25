@@ -7,13 +7,14 @@
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Lists/ExpanderArrow.h>
 
 namespace rocks::ui {
 
 namespace {
 
-// 화살표 아이콘 크기(UE TreeArrow 16 → 격자 행 높이에 맞춘 12)다.
-constexpr Vec2 AdvancedArrowSize{PropertyGridExpanderWidth, PropertyGridExpanderWidth};
+// 화살표 아이콘 크기다. 범주 행의 펼침 화살표와 같아야 화살표와 이름이 한 줄에 맞는다.
+constexpr Vec2 AdvancedArrowSize{ExpanderArrowSize, ExpanderArrowSize};
 // 강제로 펼친(눌러도 바뀌지 않는) 행의 흐림이다(UE 비활성 버튼).
 constexpr float ForcedOpacity = 0.45f;
 
@@ -77,8 +78,11 @@ Result<void> PropertyGridAdvancedRow::Bind(PropertyGrid& grid, const PropertyGri
         return spaced;
     }
 
-    auto icon = arrow_->SetStyleBrush(StyleBrush::Svg(
-        expanded_ ? icons::CaretDown : icons::CaretRight, AdvancedArrowSize, ThemeSlot::White25));
+    // 화살표는 흐린 전경색이다(UE SDetailAdvancedDropdownNode).
+    StyleBrush arrow = StyleBrush::Svg(expanded_ ? icons::CaretDown : icons::CaretRight,
+                                       AdvancedArrowSize, ThemeSlot::Foreground);
+    arrow.fill = ColorRef{ColorSource::SubduedForeground};
+    auto icon = arrow_->SetStyleBrush(arrow);
     if (!icon) {
         return icon;
     }
@@ -158,6 +162,29 @@ AccessibleState PropertyGridAdvancedRow::GetAccessibleState() const noexcept {
 
 Text PropertyGridAdvancedRow::DefaultAccessibleText() const noexcept {
     return PropertyGridAdvancedLabel;
+}
+
+AccessibleActions PropertyGridAdvancedRow::GetAccessibleActions() const noexcept {
+    AccessibleActions actions;
+    if (grid_ && !forced_) {
+        actions.Add(AccessibleAction::Expand);
+        actions.Add(AccessibleAction::Collapse);
+    }
+
+    return actions;
+}
+
+bool PropertyGridAdvancedRow::PerformAccessibleAction(AccessibleAction action,
+                                                      const AccessibleArgument& argument) noexcept {
+    if (!GetAccessibleActions().Contains(action)) {
+        return false;
+    }
+
+    if (expanded_ != (action == AccessibleAction::Expand)) {
+        grid_->ToggleAdvanced(category_, argument.user);
+    }
+
+    return true;
 }
 
 } // namespace rocks::ui

@@ -9,10 +9,12 @@
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Move.h>
 #include <Core/Optional.h>
+#include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <Object/ObjectRegistry.h>
 #include <Plume/PlumeCompiledFormat.h>
+#include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEmitter.generated.h>
 #include <Plume/PlumeEmitter.h>
 #include <Plume/PlumeEmitterSlot.h>
@@ -25,14 +27,18 @@
 #include <PlumeCompiler/PlumeCompilerVersion.h>
 #include <PlumeCompiler/PlumeSystemAssetRequest.h>
 #include <PlumeCompiler/PlumeSystemCompileInputs.h>
+#include <PlumeCook/PlumeCutoutBake.h>
 #include <PlumeCook/PlumeSystemCook.h>
 #include <PlumeCook/PlumeSystemCookVersions.h>
 #include <PlumeSchema/PlumeAssetHooks.h>
 #include <PlumeSchema/PlumeSchemaCatalog.h>
+#include <PlumeTools/PlumeMeshLodCache.h>
 #include <PlumeVm/PlumeVmProgram.h>
 
 #include "PlumeCookLog.h"
 #include "PlumeCookScriptResolver.h"
+#include "PlumeCutoutCook.h"
+#include "PlumeMeshLodCook.h"
 #include "PlumeNoStoreCompileCache.h"
 #include "PlumeNuggetCompileCache.h"
 
@@ -263,6 +269,123 @@ Result<void> SystemCookCheckEmitters(ObjectRegistry& registry, const ObjectAcces
     return Result<void>::Success();
 }
 
+// slot마다 이미터 사본의 cutout 대상을 모은다(시스템 Borrow는 핸들을 모으는 동안만 — 빈 참조
+// slot은 이미터 검사가 이미 거른다).
+Result<void> SystemCookCollectCutouts(const CookContext& context, ObjectHandle asset,
+                                      PlumeCutoutCook& cutouts) noexcept {
+    Array<ObjectHandle> emitters(*context.allocator);
+    {
+        auto borrowed = context.registry->Resolve<PlumeSystem>(context.access, asset);
+        auto system =
+            borrowed ? borrowed.Value().Get() : Result<PlumeSystem*>::Failure(borrowed.Error());
+        if (!system) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, system.Error());
+        }
+
+        for (usize index = 0; index < system.Value()->emitters.Size(); ++index) {
+            const ObjectHandle handle = system.Value()->emitters[index].emitter.Handle();
+            if (handle.IsNull()) {
+                continue;
+            }
+
+            if (auto pushed = emitters.TryPushBack(handle); !pushed) {
+                return SystemCookFail(context, AssetDiagnosticCode::None, pushed.Error());
+            }
+        }
+    }
+
+    // 시스템 패키지 안 사본만 굽는다(10.13.4절) — 다른 이미터 패키지는 그 패키지 쿠킹 몫이다.
+    for (const ObjectHandle emitter : emitters) {
+        auto outermost = context.registry->GetOutermost(context.access, emitter);
+        if (!outermost) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, outermost.Error());
+        }
+
+        if (outermost.Value() != context.package) {
+            continue;
+        }
+
+        if (auto collected = cutouts.CollectEmitter(context, emitter); !collected) {
+            return collected;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// slot 이미터 사본 하나의 LOD 모으기 입력이다.
+struct SystemCookLodEmitter {
+    ObjectHandle emitter;
+    Name name;
+    Guid version;
+};
+
+// slot 이미터 사본의 Mesh LOD 값을 모은다(10.17.2절 — 시스템 패키지 안 사본만, 실행에 쓰는 판만
+// compiled 기록을 쓴다).
+Result<void> SystemCookCollectLods(const CookContext& context, ObjectHandle asset,
+                                   const PlumeCompiledSystemData& compiled,
+                                   PlumeMeshLodCook& lods) noexcept {
+    ObjectRegistry& registry = *context.registry;
+    const ObjectAccessContext& access = context.access;
+    Array<SystemCookLodEmitter> emitters(*context.allocator);
+    {
+        auto borrowed = registry.Resolve<PlumeSystem>(access, asset);
+        auto system =
+            borrowed ? borrowed.Value().Get() : Result<PlumeSystem*>::Failure(borrowed.Error());
+        if (!system) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, system.Error());
+        }
+
+        for (usize index = 0; index < system.Value()->emitters.Size(); ++index) {
+            const PlumeEmitterSlot& slot = system.Value()->emitters[index];
+            const ObjectHandle handle = slot.emitter.Handle();
+            if (handle.IsNull()) {
+                continue;
+            }
+
+            auto emitterBorrow = registry.Resolve<PlumeEmitter>(access, handle);
+            auto emitter = emitterBorrow ? emitterBorrow.Value().Get()
+                                         : Result<PlumeEmitter*>::Failure(emitterBorrow.Error());
+            if (!emitter) {
+                return SystemCookFail(context, AssetDiagnosticCode::None, emitter.Error());
+            }
+
+            // 꺼진 slot은 이미터 단계 기록이 없으므로 기록을 쓰지 않는다(binding 기본값 —
+            // 쓰지 않는 binding을 경고하지 않는다, PUD234).
+            const SystemCookLodEmitter entry{
+                handle, slot.name,
+                slot.enabled ? PlumeSlotEmitterVersionId(slot, *emitter.Value()) : Guid{}};
+            if (auto pushed = emitters.TryPushBack(entry); !pushed) {
+                return SystemCookFail(context, AssetDiagnosticCode::None, pushed.Error());
+            }
+        }
+    }
+
+    for (const SystemCookLodEmitter& entry : emitters) {
+        auto outermost = registry.GetOutermost(access, entry.emitter);
+        if (!outermost) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, outermost.Error());
+        }
+
+        if (outermost.Value() != context.package) {
+            continue;
+        }
+
+        auto lease = registry.Names()->Acquire(entry.name);
+        if (!lease) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, lease.Error());
+        }
+
+        if (auto collected = lods.CollectEmitter(context, entry.emitter, lease.Value().View(),
+                                                 entry.version, &compiled);
+            !collected) {
+            return collected;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 4–6단계(요청·컴파일·메시지)다. 성공하면 format에 결과 형식 byte를 둔다. 해석기·입력(자산
 // Borrow)은 이 함수 지역이라 반환 뒤 시스템을 쓰기로 빌릴 수 있다.
 Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
@@ -351,6 +474,8 @@ PlumeSystemCookVersions CurrentPlumeSystemCookVersions() noexcept {
     versions.compiledFormat = PlumeCompiledFormatVersion;
     versions.vmFormat = PlumeVmFormatVersion;
     versions.vmOpTable = PlumeVmOpTableVersion;
+    versions.cutoutBake = PlumeCutoutBakeVersion;
+    versions.meshLodCache = PlumeMeshLodCacheVersion;
     return versions;
 }
 
@@ -360,6 +485,8 @@ void WritePlumeSystemCookSettings(NuggetKeyWriter& writer,
     writer.WriteU32(versions.compiledFormat);
     writer.WriteU32(versions.vmFormat);
     writer.WriteU32(versions.vmOpTable);
+    writer.WriteU32(versions.cutoutBake);
+    writer.WriteU32(versions.meshLodCache);
 }
 
 void PlumeSystemCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
@@ -435,7 +562,30 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
         return SystemCookFail(context, AssetDiagnosticCode::None, unregistered.Error());
     }
 
-    // 7) 형식 byte를 교환해 쓰고, 성공·실패 모두 다시 교환한다.
+    // 7) slot 이미터 사본의 cutout 굽기(10.13.4절 — 시스템 패키지 하위 객체, 실패 진단은 공용
+    // 단계가 채운다).
+    PlumeCutoutCook cutouts(allocator);
+    if (auto collected = SystemCookCollectCutouts(context, asset.Value(), cutouts); !collected) {
+        return collected;
+    }
+
+    if (auto baked = cutouts.Bake(context); !baked) {
+        return baked;
+    }
+
+    // 8) slot 이미터 사본의 Mesh LOD 값(10.17.2절 — 컴파일 결과의 static 변수 기록).
+    PlumeCompiledSystemData compiledData;
+    if (auto read = ReadPlumeCompiledSystemData(format.View(), compiledData); !read) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, read.Error());
+    }
+
+    PlumeMeshLodCook lods(allocator);
+    if (auto collected = SystemCookCollectLods(context, asset.Value(), compiledData, lods);
+        !collected) {
+        return collected;
+    }
+
+    // 9) 형식 byte·cutout·LOD 값을 교환해 쓰고, 성공·실패 모두 다시 교환한다.
     CookChainedBulkSource bulk(allocator, context.bulkSource);
     auto added = bulk.Add(format.View());
     if (!added) {
@@ -447,12 +597,33 @@ Result<void> PlumeSystemCookProcessor::Cook(CookContext& context) const noexcept
         return SystemCookFail(context, AssetDiagnosticCode::None, swapped.Error());
     }
 
+    if (auto exchanged = cutouts.Exchange(context); !exchanged) {
+        (void)SwapSystemCompiled(registry, access, asset.Value(), held);
+        return exchanged;
+    }
+
+    if (auto exchanged = lods.Exchange(context); !exchanged) {
+        (void)cutouts.Restore(context);
+        (void)SwapSystemCompiled(registry, access, asset.Value(), held);
+        return exchanged;
+    }
+
     CookContext write = context;
     write.bulkSource = &bulk;
     Result<void> cooked = WriteCookedPackage(write, 0);
     // 되돌리기 실패는 에디터 객체에 쿠킹 값이 남은 것이라 쓰기 오류보다 먼저 알린다.
+    auto lodsRestored = lods.Restore(context);
+    auto cutoutsRestored = cutouts.Restore(context);
     if (auto restored = SwapSystemCompiled(registry, access, asset.Value(), held); !restored) {
         return SystemCookFail(context, AssetDiagnosticCode::None, restored.Error());
+    }
+
+    if (!lodsRestored) {
+        return lodsRestored;
+    }
+
+    if (!cutoutsRestored) {
+        return cutoutsRestored;
     }
 
     return cooked;

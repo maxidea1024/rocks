@@ -36,6 +36,10 @@
       "source": "Sparse Volume Texture Overrides",
       "context": "rocks::MaterialFunctionInstance::sparseVolumeTextureOverrides DisplayName"
     },
+    "1087baf2-448e-ff48-19fc-2b5ffbb443be": {
+      "source": "Shadow",
+      "context": "Category Shadow"
+    },
     "11a7701d-2b55-0ce6-9802-c2cc8fcb7988": {
       "source": "Artifacts",
       "context": "rocks::MaterialStaticPermutation::artifacts DisplayName"
@@ -43,6 +47,10 @@
     "13137bef-2055-3943-db63-94ee122ddaeb": {
       "source": "User Scene Texture Overrides",
       "context": "rocks::MaterialInstance::userSceneTextureOverrides DisplayName"
+    },
+    "13a3c98b-9b2c-025e-35d0-aed9db153e4d": {
+      "source": "Hatching Strength",
+      "context": "rocks::ToonProfile::hatchingStrength DisplayName"
     },
     "14d89531-4e43-9724-4471-d66039f8c0fa": {
       "source": "Phys Material Mask",
@@ -91,6 +99,10 @@
     "233ae044-3bde-6a67-d579-1dbd40cdbf8e": {
       "source": "Material Function Base",
       "context": "rocks::MaterialFunctionBase DisplayName"
+    },
+    "243012c1-19af-0a76-229c-3a812f3d9d26": {
+      "source": "Shadow Extinction",
+      "context": "rocks::ToonProfile::shadowExtinction DisplayName"
     },
     "249ca8ca-38da-4ae6-7c62-f5a4680e4310": {
       "source": "Expose to Library",
@@ -148,6 +160,14 @@
       "source": "Attributes",
       "context": "rocks::MaterialAggregate::attributes DisplayName"
     },
+    "3459ef95-1055-d27b-378b-3574639d9d56": {
+      "source": "Diffuse Ramp",
+      "context": "rocks::ToonProfile::diffuseRamp DisplayName"
+    },
+    "34c22394-4fbb-e123-4af4-69424e75c50f": {
+      "source": "Specular Ramp Offset Size",
+      "context": "rocks::ToonProfile::specularRampOffsetSize DisplayName"
+    },
     "39813c43-58bc-9de1-8a8b-1f6b1b373613": {
       "source": "Material Light Bake Overrides",
       "context": "rocks::MaterialLightBakeOverrides DisplayName"
@@ -175,6 +195,10 @@
     "40bb6a41-ebcb-e0e0-07dd-1864bd9b1084": {
       "source": "Restrict to Blend Relatives",
       "context": "rocks::MaterialLayerEntry::restrictToBlendRelatives DisplayName"
+    },
+    "42293271-456b-8e3a-05cc-50d0f022d7e8": {
+      "source": "Hatching Distribution Ramp",
+      "context": "rocks::ToonProfile::hatchingDistributionRamp DisplayName"
     },
     "44708a72-2634-7185-9bfe-36e4f514644b": {
       "source": "Physical Material",
@@ -228,6 +252,10 @@
       "source": "Render Trace Physical Materials",
       "context": "rocks::Material::renderTracePhysicalMaterials DisplayName"
     },
+    "596e07d5-f464-65f9-309b-f711d0511837": {
+      "source": "Hatching Texture",
+      "context": "rocks::ToonProfile::hatchingTexture DisplayName"
+    },
     "59e762a8-864b-3ff4-6848-354176a48164": {
       "source": "Static Enum Overrides",
       "context": "rocks::MaterialFunctionInstance::staticEnumOverrides DisplayName"
@@ -248,6 +276,18 @@
       "source": "Polyte Override Material",
       "context": "rocks::MaterialInstance::virtualizedGeometryOverride DisplayName"
     },
+    "61b0c20a-2cef-bcc6-bd22-e1417d18f9c2": {
+      "source": "Specular",
+      "context": "Category Specular"
+    },
+    "62181360-a868-e495-2d14-b2a2821b57f3": {
+      "source": "Override Toon Profile",
+      "context": "rocks::MaterialInstance::overrideToonProfile DisplayName"
+    },
+    "62941acb-9d7f-9e3c-2ee5-569d793aec0f": {
+      "source": "Layer Toon Profiles",
+      "context": "rocks::MaterialInstance::layerToonProfiles DisplayName"
+    },
     "635340c6-de1a-fd4d-f522-dcc007d68196": {
       "source": "Link State",
       "context": "rocks::MaterialLayerEntry::linkState DisplayName"
@@ -263,6 +303,10 @@
     "688e3b7a-f96e-7840-eed8-c3d53dace5a6": {
       "source": "Diffuse Boost",
       "context": "rocks::MaterialLightBakeSettings::diffuseBoost DisplayName"
+    },
+    "68b493b4-ef32-6118-1f96-34c354036b53": {
+      "source": "Specular Ramp Offset Texture",
+      "context": "rocks::ToonProfile::specularRampOffsetTexture DisplayName"
     },
     "693b55b6-a249-232b-06ec-d61959cda15b": {
       "source": "Unlinked from Parent",
@@ -296,9 +340,17 @@
       "source": "Layer Stack",
       "context": "rocks::MaterialInstance::layerStack DisplayName"
     },
+    "712ea150-c9cf-83dc-4f4c-17d511da6927": {
+      "source": "Specular Indirect Scale",
+      "context": "rocks::ToonProfile::specularIndirectScale DisplayName"
+    },
     "71778ad6-facd-288c-b934-2172e6e06e6c": {
       "source": "User Scene Texture Override",
       "context": "rocks::UserSceneTextureOverride DisplayName"
+    },
+    "744e412c-5057-e4aa-8481-4cef2c2504a0": {
+      "source": "Diffuse Indirect Scale",
+      "context": "rocks::ToonProfile::diffuseIndirectScale DisplayName"
     },
     "7755fc40-e56a-6021-0aea-5a06afc87a12": {
       "source": "Toon Profiles",
@@ -328,6 +380,10 @@
       "source": "Material Layer Link State",
       "context": "rocks::MaterialLayerLinkState DisplayName"
     },
+    "81761d9d-c176-7694-4485-5184a46aab57": {
+      "source": "Indirect Lighting",
+      "context": "Category Indirect Lighting"
+    },
     "83af1093-8470-09f4-1195-8ec91d51d2b9": {
       "source": "Dynamic Bool Overrides",
       "context": "rocks::MaterialInstance::dynamicBoolOverrides DisplayName"
@@ -335,6 +391,10 @@
     "84c14f53-9120-6063-fc27-3a2e52f89db0": {
       "source": "Material Light Bake Settings",
       "context": "rocks::MaterialLightBakeSettings DisplayName"
+    },
+    "8810c378-a05e-5e17-e716-b5d765426475": {
+      "source": "Experimental",
+      "context": "Category Experimental"
     },
     "88ea4a50-110e-b6f7-b19f-354e9d7075fb": {
       "source": "Export Resolution Scale",
@@ -356,6 +416,10 @@
       "source": "Collection Overrides",
       "context": "rocks::MaterialFunctionInstance::collectionOverrides DisplayName"
     },
+    "93a941ca-c30c-a3e2-f2a3-fde0ce439455": {
+      "source": "Specular Indirect Ramp Repetition",
+      "context": "rocks::ToonProfile::specularIndirectRampRepetition DisplayName"
+    },
     "94531587-d82f-4e15-3cc3-783dd27dd62e": {
       "source": "Subsurface Profile",
       "context": "rocks::MaterialInstance::subsurfaceProfileOverride DisplayName"
@@ -371,6 +435,10 @@
     "95a5cb64-8429-e782-b856-54d73779f340": {
       "source": "Usage",
       "context": "rocks::MaterialFunction::usage DisplayName"
+    },
+    "962b2f0e-fd12-be82-4941-5fa7b54669e5": {
+      "source": "Hatching Size",
+      "context": "rocks::ToonProfile::hatchingSize DisplayName"
     },
     "971c193e-4e8b-dd05-a652-1a254e525c6a": {
       "source": "Vector Base Overrides",
@@ -391,6 +459,10 @@
     "9dc3ef23-38fc-8900-8464-6bebe65bab43": {
       "source": "Diffuse Boost",
       "context": "rocks::MaterialLightBakeOverrides::diffuseBoost DisplayName"
+    },
+    "9de58705-eb6a-20a0-b876-7ea50b729ffb": {
+      "source": "Toon Profile",
+      "context": "rocks::ToonProfile DisplayName"
     },
     "9e07af61-5556-925e-87b8-5f7218ec01bb": {
       "source": "Scalar Overrides",
@@ -440,6 +512,10 @@
       "source": "Layer Collections",
       "context": "rocks::MaterialInstance::layerCollections DisplayName"
     },
+    "ad5b51da-98b3-4ef3-75de-2c9a1f9ea1dc": {
+      "source": "Diffuse",
+      "context": "Category Diffuse"
+    },
     "ad798c69-a760-2aa8-33a6-e706fb297365": {
       "source": "Emissive Boost",
       "context": "rocks::MaterialLightBakeOverrides::emissiveBoost DisplayName"
@@ -451,6 +527,14 @@
     "af657777-3349-a55a-e07a-740ddb79b777": {
       "source": "Value",
       "context": "rocks::SparseVolumeTextureParameterOverride::value DisplayName"
+    },
+    "b07268c8-c1e4-d5a2-5253-8eaedf97e933": {
+      "source": "Specular Indirect Ramp",
+      "context": "rocks::ToonProfile::specularIndirectRamp DisplayName"
+    },
+    "b0f27735-ab70-1349-cfe9-3cd09641de2f": {
+      "source": "Diffuse Ramp Includes Shadow",
+      "context": "rocks::ToonProfile::diffuseRampIncludesShadow DisplayName"
     },
     "b3bca15d-5b49-97f7-6bad-612571e3dd34": {
       "source": "Settings",
@@ -480,6 +564,14 @@
       "source": "Font Overrides",
       "context": "rocks::MaterialFunctionInstance::fontOverrides DisplayName"
     },
+    "c5f21514-aade-2601-c5c4-1d38c481a2aa": {
+      "source": "Diffuse Ramp Offset Size",
+      "context": "rocks::ToonProfile::diffuseRampOffsetSize DisplayName"
+    },
+    "c67b95ca-f6f7-b2d3-a744-d5b5d4bc8b14": {
+      "source": "Specular Ramp Offset Strength",
+      "context": "rocks::ToonProfile::specularRampOffsetStrength DisplayName"
+    },
     "cd147278-df54-5dea-8172-bae13de44a89": {
       "source": "Material Function Instance",
       "context": "rocks::MaterialFunctionInstance DisplayName"
@@ -491,6 +583,10 @@
     "d2aacf1b-2c88-002f-c8f2-cca40afc2477": {
       "source": "Vector Overrides",
       "context": "rocks::MaterialInstance::vectorOverrides DisplayName"
+    },
+    "d4fc1928-cac3-ad5b-82f3-a3d347e0fbc9": {
+      "source": "Specular Ramp",
+      "context": "rocks::ToonProfile::specularRamp DisplayName"
     },
     "d75b472c-3643-9d0f-a684-811b55f31bcd": {
       "source": "Layer Subsurface Profiles",
@@ -600,6 +696,10 @@
       "source": "Polyte Override Material",
       "context": "rocks::Material::virtualizedGeometryOverride DisplayName"
     },
+    "f8384afc-5778-6ed8-1982-d6af83aa3545": {
+      "source": "Diffuse Ramp Offset Texture",
+      "context": "rocks::ToonProfile::diffuseRampOffsetTexture DisplayName"
+    },
     "fce09eab-ee52-0ddc-9e43-926f5da7a13d": {
       "source": "Blend",
       "context": "rocks::MaterialLayerEntry::blend DisplayName"
@@ -611,6 +711,10 @@
     "fd6d769e-0dab-c74a-bef9-e6dae8057d48": {
       "source": "Physical Material Map",
       "context": "rocks::Material::physicalMaterialMap DisplayName"
+    },
+    "fe1e0cdb-bcac-c151-ccc1-30861815c875": {
+      "source": "Diffuse Ramp Offset Strength",
+      "context": "rocks::ToonProfile::diffuseRampOffsetStrength DisplayName"
     },
     "fe2635b6-c567-1070-8a73-9f500f1dd4d8": {
       "source": "Referenced Sparse Volume Textures",

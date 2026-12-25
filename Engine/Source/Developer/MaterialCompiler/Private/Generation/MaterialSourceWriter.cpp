@@ -14,6 +14,7 @@
 #include "EntryDefineNames.h"
 #include "HlslFloatLiteral.h"
 #include "IrResultQueries.h"
+#include "LayeredSurfaceSource.h"
 #include <MaterialCompiler/MaterialIrCustomTable.h>
 #include <MaterialCompiler/MaterialIrLibrary.h>
 
@@ -333,6 +334,8 @@ private:
     Result<void> Call(StringView name, const IrValue& value) noexcept;
     Result<void> Expression(const IrValue& value) noexcept;
     Result<void> Values(Span<const IrValueId> roots) noexcept;
+    // 값 하나의 문장을 쓴다(한 줄 이상).
+    Result<void> WriteValue(usize index, const IrValue& value) noexcept;
     Result<void> CheckSupported() noexcept;
     const IrResult* FindResult(IrEntry entry, StringView slot) const noexcept;
     bool IsZero(const IrResult* result) const noexcept;
@@ -342,6 +345,10 @@ private:
     // Custom HLSL 함수 이름·정의·호출이다(6.13절 MS2f5).
     Result<void> CustomName(uint32 function) noexcept;
     Result<void> CustomFunctions() noexcept;
+    // Custom 함수 function을 처음 부른 노드다.
+    Guid CustomCaller(usize function) const noexcept;
+    // first부터 지금 줄의 앞까지를 node의 줄로 적는다. [codeFirst, codeLast]는 Custom 본문이다.
+    Result<void> Locate(uint32 first, uint32 codeFirst, uint32 codeLast, Guid node) noexcept;
     Result<void> CustomCall(usize id, const IrValue& value) noexcept;
     bool InvolvesDouble(const IrValue& value) const noexcept;
     Result<void> DoubleLiteral(const IrValue& value) noexcept;
@@ -353,6 +360,9 @@ private:
     Result<void> WriteInterpolants() noexcept;
     Result<void> Vertex() noexcept;
     Result<void> Surface() noexcept;
+    // closure 여럿으로 내보낸 표면의 크기 정의와 함수 둘이다(LayeredSurface 8.9절).
+    Result<void> LayeredDefines() noexcept;
+    Result<void> LayeredSurface() noexcept;
     // custom 출력의 존재 정의와 노드 속성 정의다(6.11절 MS2d3).
     Result<void> CustomOutputDefines() noexcept;
     // custom 출력 함수다(결과가 있는 번호만).
@@ -728,6 +738,30 @@ Result<void> SourceWriter::CustomName(uint32 function) noexcept {
     return Uint(function);
 }
 
+Guid SourceWriter::CustomCaller(usize function) const noexcept {
+    for (const IrValue& value : module_.Values()) {
+        if (value.op == IrOp::CustomCall && value.immediate[0] == function) {
+            return value.site.node;
+        }
+    }
+
+    return Guid{};
+}
+
+Result<void> SourceWriter::Locate(uint32 first, uint32 codeFirst, uint32 codeLast,
+                                  Guid node) noexcept {
+    for (uint32 line = first; line < line_; ++line) {
+        const bool inCode = line >= codeFirst && line <= codeLast;
+        if (auto located = out_.locations.TryPushBack(MaterialSourceLocation{
+                .line = line, .node = node, .codeLine = inCode ? line - codeFirst + 1 : 0});
+            !located) {
+            return located;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> SourceWriter::CustomFunctions() noexcept {
     // 정의(#ifndef/#define/#endif//) → include → 함수(UE CustomExpression 구현 문자열 순서).
     const IrCustomTable& table = module_.CustomFunctions();
@@ -742,6 +776,7 @@ Result<void> SourceWriter::CustomFunctions() noexcept {
     for (usize index = 0; index < functions.Size(); ++index) {
         const IrCustomFunction& function = functions[index];
         step(Raw("\n"));
+        const uint32 firstLine = line_;
         for (const IrCustomItem& define : table.Defines(function)) {
             const StringView name = table.Text(define.name);
             const StringView parts[] = {"#ifndef ",   name, "\n#define ",
@@ -794,8 +829,11 @@ Result<void> SourceWriter::CustomFunctions() noexcept {
         }
 
         step(Raw(")\n{\n"));
+        const uint32 firstCodeLine = line_;
         step(Raw(table.Text(function.code)));
+        const uint32 lastCodeLine = line_;
         step(Raw("\n}\n"));
+        step(Locate(firstLine, firstCodeLine, lastCodeLine, CustomCaller(index)));
     }
 
     return written;
@@ -1846,78 +1884,32 @@ Result<void> SourceWriter::Values(Span<const IrValueId> roots) noexcept {
             continue;
         }
 
-        if (auto located =
-                out_.locations.TryPushBack(MaterialSourceLocation{line_, value.site.node});
-            !located) {
+        // 여러 줄로 나오는 값(Custom 호출, 분기)은 그 줄이 모두 값의 줄이다.
+        const uint32 firstLine = line_;
+        if (auto written = WriteValue(index, value); !written) {
+            return written;
+        }
+
+        if (auto located = Locate(firstLine, 0, 0, value.site.node); !located) {
             return located;
         }
+    }
 
-        if (value.op == IrOp::CustomCall) {
-            if (auto call = CustomCall(index, value); !call) {
-                return call;
-            }
+    return Result<void>::Success();
+}
 
-            continue;
+Result<void> SourceWriter::WriteValue(usize index, const IrValue& value) noexcept {
+    if (value.op == IrOp::CustomCall) {
+        if (auto call = CustomCall(index, value); !call) {
+            return call;
         }
 
-        if (value.op == IrOp::Branch) {
-            // <타입> m<번호>; [branch] if (c) { m = a; } else { m = b; }
-            if (auto indent = Raw(WriterIndent); !indent) {
-                return indent;
-            }
+        return Result<void>::Success();
+    }
 
-            if (auto type = TypeName(value.type); !type) {
-                return type;
-            }
-
-            if (auto name = Raw(" m"); !name) {
-                return name;
-            }
-
-            if (auto id = Uint(index); !id) {
-                return id;
-            }
-
-            if (auto open = Raw(";\n    [branch] if ("); !open) {
-                return open;
-            }
-
-            if (auto condition = Operand(value.operands[0]); !condition) {
-                return condition;
-            }
-
-            for (uint8 side = 1; side <= 2; ++side) {
-                if (auto head = Raw(side == 1 ? StringView(") {\n        m")
-                                              : StringView("    } else {\n        m"));
-                    !head) {
-                    return head;
-                }
-
-                if (auto id = Uint(index); !id) {
-                    return id;
-                }
-
-                if (auto assign = Raw(" = "); !assign) {
-                    return assign;
-                }
-
-                if (auto operand = Operand(value.operands[side]); !operand) {
-                    return operand;
-                }
-
-                if (auto end = Raw(";\n"); !end) {
-                    return end;
-                }
-            }
-
-            if (auto close = Raw("    }\n"); !close) {
-                return close;
-            }
-
-            continue;
-        }
-
-        if (auto indent = Raw("    const "); !indent) {
+    if (value.op == IrOp::Branch) {
+        // <타입> m<번호>; [branch] if (c) { m = a; } else { m = b; }
+        if (auto indent = Raw(WriterIndent); !indent) {
             return indent;
         }
 
@@ -1933,17 +1925,71 @@ Result<void> SourceWriter::Values(Span<const IrValueId> roots) noexcept {
             return id;
         }
 
-        if (auto assign = Raw(" = "); !assign) {
-            return assign;
+        if (auto open = Raw(";\n    [branch] if ("); !open) {
+            return open;
         }
 
-        if (auto expression = Expression(value); !expression) {
-            return expression;
+        if (auto condition = Operand(value.operands[0]); !condition) {
+            return condition;
         }
 
-        if (auto end = Raw(";\n"); !end) {
-            return end;
+        for (uint8 side = 1; side <= 2; ++side) {
+            if (auto head = Raw(side == 1 ? StringView(") {\n        m")
+                                          : StringView("    } else {\n        m"));
+                !head) {
+                return head;
+            }
+
+            if (auto id = Uint(index); !id) {
+                return id;
+            }
+
+            if (auto assign = Raw(" = "); !assign) {
+                return assign;
+            }
+
+            if (auto operand = Operand(value.operands[side]); !operand) {
+                return operand;
+            }
+
+            if (auto end = Raw(";\n"); !end) {
+                return end;
+            }
         }
+
+        if (auto close = Raw("    }\n"); !close) {
+            return close;
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (auto indent = Raw("    const "); !indent) {
+        return indent;
+    }
+
+    if (auto type = TypeName(value.type); !type) {
+        return type;
+    }
+
+    if (auto name = Raw(" m"); !name) {
+        return name;
+    }
+
+    if (auto id = Uint(index); !id) {
+        return id;
+    }
+
+    if (auto assign = Raw(" = "); !assign) {
+        return assign;
+    }
+
+    if (auto expression = Expression(value); !expression) {
+        return expression;
+    }
+
+    if (auto end = Raw(";\n"); !end) {
+        return end;
     }
 
     return Result<void>::Success();
@@ -2306,6 +2352,87 @@ Result<void> SourceWriter::Surface() noexcept {
     return Raw("    return s;\n}\n");
 }
 
+Result<void> SourceWriter::LayeredDefines() noexcept {
+    if (module_.LayeredSurface().closureCount == 0) {
+        return Result<void>::Success();
+    }
+
+    StringBuilder<> text(allocator_);
+    detail::AppendLayeredSurfaceDefines(text, module_.LayeredSurface());
+    if (auto status = text.Status(); !status) {
+        return status;
+    }
+
+    return Raw(text.View());
+}
+
+Result<void> SourceWriter::LayeredSurface() noexcept {
+    const IrLayeredSurface& layered = module_.LayeredSurface();
+    if (layered.closureCount == 0) {
+        return Result<void>::Success();
+    }
+
+    // 다층 저장 base pass만 컴파일한다.
+    if (auto head = Raw("\n#if defined(MATERIAL_PASS_LAYERED_SURFACE)\n"
+                        "#include \"/Engine/Private/Layered/LayeredMaterialClosures.rsh\"\n\n"
+                        "void EvaluateMaterialLayeredClosures(in MaterialInputs c, inout "
+                        "LayeredMaterialClosures closures) {\n");
+        !head) {
+        return head;
+    }
+
+    // 머티리얼 AO는 출력 노드 핀 값이다(표면 하나와 같다).
+    const IrResult* occlusion = FindResult(IrEntry::Surface, "AmbientOcclusion");
+    Array<IrValueId> roots(allocator_);
+    for (const IrResult& result : module_.Results()) {
+        if (result.entry == IrEntry::LayeredSurface || &result == occlusion) {
+            if (auto added = roots.TryPushBack(result.value); !added) {
+                return added;
+            }
+        }
+    }
+
+    if (auto body = Values(roots.View()); !body) {
+        return body;
+    }
+
+    for (const IrResult& result : module_.Results()) {
+        if (result.entry != IrEntry::LayeredSurface && &result != occlusion) {
+            continue;
+        }
+
+        const StringView parts[] = {
+            WriterIndent, "closures.",
+            &result == occlusion ? StringView("ambientOcclusion") : result.slot, " = "};
+        for (StringView part : parts) {
+            if (auto written = Raw(part); !written) {
+                return written;
+            }
+        }
+
+        if (auto operand = Operand(result.value); !operand) {
+            return operand;
+        }
+
+        if (auto end = Raw(";\n"); !end) {
+            return end;
+        }
+    }
+
+    StringBuilder<> text(allocator_);
+    text << "}\n";
+    if (layered.complex) {
+        detail::AppendLayeredCombineFunction(text, layered);
+    }
+
+    text << "#endif\n";
+    if (auto status = text.Status(); !status) {
+        return status;
+    }
+
+    return Raw(text.View());
+}
+
 Result<void> SourceWriter::ScalarFunction(StringView signature, IrEntry entry, StringView slot,
                                           StringView fallback) noexcept {
     const StringView head[] = {"\n", signature, " {\n"};
@@ -2494,6 +2621,14 @@ Result<void> SourceWriter::Run() noexcept {
         return defined;
     }
 
+    // 하늘 재질인가다(Renderer 53.6절 — UE MATERIAL_IS_SKY, 직교 view의 깊이 제한). 하늘 재질에만
+    // 정의한다.
+    if (traits_.isSky) {
+        if (auto defined = Flag("MATERIAL_IS_SKY", true); !defined) {
+            return defined;
+        }
+    }
+
     // tangent 공간 노멀인가(UE MATERIAL_TANGENTSPACENORMAL — MaterialShared.cpp
     // FMaterialResource::IsTangentSpaceNormal, traits만 본다)다. 노멀 계열 custom 출력은 원값이라
     // 엔진 원문이 이 정의로 world로 바꾼다(ClearCoat 아래 법선 — Renderer 32.4절 RS9a2).
@@ -2511,6 +2646,14 @@ Result<void> SourceWriter::Run() noexcept {
     const bool usesPreviousOffset =
         !IsZero(FindResult(IrEntry::VertexPrevious, "WorldPositionOffset"));
     if (auto defined = Flag("MATERIAL_USES_PREVIOUS_WPO", usesPreviousOffset); !defined) {
+        return defined;
+    }
+
+    // 인스턴스의 WPO 끄기를 무시하는가다(Renderer 53.5절 FU5 — UE
+    // ALWAYS_EVALUATE_WORLD_POSITION_OFFSET).
+    if (auto defined = Flag("MATERIAL_ALWAYS_EVALUATE_WPO",
+                            usesOffset && traits_.alwaysEvaluateWorldPositionOffset);
+        !defined) {
         return defined;
     }
 
@@ -2733,10 +2876,21 @@ Result<void> SourceWriter::Run() noexcept {
         if (auto end = Raw("\n"); !end) {
             return end;
         }
+
+        // 거친 굴절(Renderer 53.10절)이 표면 coverage 대신 1로 섞는다. 기본 방식은 쓰지 않는다.
+        if (traits_.refractionCoverageMode == RefractionCoverageMode::CoverageIgnored) {
+            if (auto flag = Flag("MATERIAL_REFRACTION_COVERAGE_IGNORED", true); !flag) {
+                return flag;
+            }
+        }
     }
 
     if (auto usage = UsageDefines(); !usage) {
         return usage;
+    }
+
+    if (auto layered = LayeredDefines(); !layered) {
+        return layered;
     }
 
     if (auto custom = CustomOutputDefines(); !custom) {
@@ -2786,6 +2940,10 @@ Result<void> SourceWriter::Run() noexcept {
 
     if (auto surface = Surface(); !surface) {
         return surface;
+    }
+
+    if (auto layered = LayeredSurface(); !layered) {
+        return layered;
     }
 
     if (auto opacity = ScalarFunction("float EvaluateMaterialOpacity(in MaterialInputs c)",

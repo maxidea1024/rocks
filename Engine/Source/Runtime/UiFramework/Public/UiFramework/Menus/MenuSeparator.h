@@ -14,6 +14,7 @@ public:
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
+    AccessibleRole GetAccessibleRole() const noexcept override;
 
 private:
     MenuStyle style_;

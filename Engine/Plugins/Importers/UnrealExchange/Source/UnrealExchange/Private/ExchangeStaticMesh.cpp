@@ -8,6 +8,7 @@
 #include <UnrealExchange/ExchangeStaticMesh.h>
 #include <UnrealExchange/ExchangeStaticMeshSettings.h>
 
+#include "ExchangeCollision.h"
 #include "ExchangeMeshCommon.h"
 
 // 교환 정적 메시 → 정적 메시 임포트 명세 변환이다(Docs/Design/UnrealExchange 5.5절 1–9번).
@@ -24,107 +25,12 @@ constexpr uint32 NoMesh = NumericLimits<uint32>::Max();
 // UE FMeshSectionInfoMap 키 = LODIndex << 16 | SectionIndex(StaticMesh.cpp GetMeshMaterialKey)다.
 constexpr uint32 SectionKeyShift = 16;
 constexpr uint64 SectionKeyMask = 0xffff;
-// UE ECollisionEnabled 값 이름(CollisionEnabled 순서 — MeshAnimationAssets 4.8절 1)이다.
-constexpr StringView CollisionEnabledNames[] = {"NoCollision",     "QueryOnly", "PhysicsOnly",
-                                                "QueryAndPhysics", "ProbeOnly", "QueryAndProbe"};
-// UE ECollisionResponse 값 이름(CollisionResponse 순서)이다.
-constexpr StringView CollisionResponseNames[] = {"ECR_Ignore", "ECR_Overlap", "ECR_Block"};
-// UE ECollisionChannel 값 이름의 접두와, 접두를 뗀 이름이 Rocks 열거자 이름인 기본 채널(0–7)이다.
-// 그 뒤는 EngineTraceChannel1–6(8–13)과 GameTraceChannel1–(14–)다.
-constexpr StringView CollisionChannelPrefix = "ECC_";
-constexpr StringView BaseCollisionChannelNames[] = {"WorldStatic", "WorldDynamic", "Pawn",
-                                                    "Visibility",  "Camera",       "PhysicsBody",
-                                                    "Vehicle",     "Destructible"};
-constexpr StringView EngineTraceChannelName = "EngineTraceChannel";
 // UE profile 이름 NAME_None과 그것이 뜻하는 Custom이다.
 constexpr StringView NoneProfileName = "None";
 constexpr StringView CustomProfileName = "Custom";
-// UE가 실행 때 올리는 상자 반폭 하한(UE_KINDA_SMALL_NUMBER — ChaosInterfaceUtils.cpp:152–154)의
-// 전체 크기다. 두께 0 상자(엔진 Plane)를 UE와 같은 유효 형상으로 옮긴다(5.5절 9번).
-constexpr double MinBoxHalfExtent = 1.0e-4;
-constexpr double MinBoxSize = 2.0 * MinBoxHalfExtent;
-
-// 0 이상이고 하한보다 작은 크기를 하한으로 올린다(음수·NaN은 그대로 — 서비스가 거부한다).
-double RaiseBoxSize(double size) noexcept {
-    return size >= 0.0 && size < MinBoxSize ? MinBoxSize : size;
-}
-constexpr StringView GameTraceChannelName = "GameTraceChannel";
-constexpr uint32 EngineTraceChannelCount = 6;
-constexpr uint32 FirstEngineTraceChannel = 8;
-constexpr uint32 FirstGameTraceChannel = FirstEngineTraceChannel + EngineTraceChannelCount;
-static_assert(static_cast<uint32>(CollisionChannel::EngineTraceChannel1) ==
-                      FirstEngineTraceChannel &&
-                  static_cast<uint32>(CollisionChannel::GameTraceChannel1) == FirstGameTraceChannel,
-              "CollisionChannel must follow UE ECollisionChannel order");
-
-// name 뒤의 1부터 시작하는 번호(숫자만, 앞 0 없음)가 [1, count]면 그 번호다(아니면 0).
-uint32 ChannelNumber(StringView text, StringView name, uint32 count) noexcept {
-    if (text.ByteCount() <= name.ByteCount() ||
-        !text.StartsWith(name, StringComparison::CaseSensitive)) {
-        return 0;
-    }
-
-    const StringView digits =
-        text.SliceBytes(name.ByteCount(), text.ByteCount() - name.ByteCount());
-    uint32 number = 0;
-    for (usize index = 0; index < digits.ByteCount(); ++index) {
-        const char digit = digits.Data()[index];
-        if (digit < '0' || digit > '9' || (index == 0 && digit == '0') || number > count) {
-            return 0;
-        }
-
-        number = number * 10 + static_cast<uint32>(digit - '0');
-    }
-
-    return number <= count ? number : 0;
-}
-
-// UE ECollisionChannel 값 이름(ECC_ 접두 — 접두를 뗀 이름이 Rocks 열거자 이름)을 옮긴다. Rocks에
-// 없는 값(ECC_OverlapAll_Deprecated·ECC_MAX)·모르는 이름은 거짓이다.
-bool ParseCollisionChannel(StringView text, CollisionChannel& out) noexcept {
-    if (!text.StartsWith(CollisionChannelPrefix, StringComparison::CaseSensitive)) {
-        return false;
-    }
-
-    const StringView name = text.SliceBytes(CollisionChannelPrefix.ByteCount(),
-                                            text.ByteCount() - CollisionChannelPrefix.ByteCount());
-    const usize base = FindName(BaseCollisionChannelNames, name);
-    if (base < sizeof(BaseCollisionChannelNames) / sizeof(BaseCollisionChannelNames[0])) {
-        out = static_cast<CollisionChannel>(base);
-        return true;
-    }
-
-    if (const uint32 engine = ChannelNumber(name, EngineTraceChannelName, EngineTraceChannelCount);
-        engine != 0) {
-        out = static_cast<CollisionChannel>(FirstEngineTraceChannel + engine - 1);
-        return true;
-    }
-
-    const uint32 gameCount = CollisionChannelCount - FirstGameTraceChannel;
-    if (const uint32 game = ChannelNumber(name, GameTraceChannelName, gameCount); game != 0) {
-        out = static_cast<CollisionChannel>(FirstGameTraceChannel + game - 1);
-        return true;
-    }
-
-    return false;
-}
-
 // UE ECollisionTraceFlag 값 이름(CollisionComplexity 순서)이다.
 constexpr StringView TraceFlagNames[] = {"CTF_UseDefault", "CTF_UseSimpleAndComplex",
                                          "CTF_UseSimpleAsComplex", "CTF_UseComplexAsSimple"};
-
-// 받지 않는 level set 계열 형상 배열이다(5.5절 9번).
-struct UnsupportedShapeKey {
-    StringView key;
-    UnsupportedCollisionFeature feature;
-};
-
-constexpr UnsupportedShapeKey UnsupportedShapes[] = {
-    {"LevelSetElems", UnsupportedCollisionFeature::LevelSet},
-    {"SkinnedLevelSetElems", UnsupportedCollisionFeature::SkinnedLevelSet},
-    {"MLLevelSetElems", UnsupportedCollisionFeature::MLLevelSet},
-    {"SkinnedTriangleMeshElems", UnsupportedCollisionFeature::SkinnedTriangleMesh},
-};
 
 } // namespace exchange_static_mesh
 
@@ -356,199 +262,6 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
         return Result<void>::Success();
     }
 
-    // 형상 공통 필드(UE FKShapeElem)다.
-    template <class Shape>
-    Result<void> ReadShapeCommon(JsonValue item, Shape& shape, uint64 detail) noexcept {
-        using namespace exchange_static_mesh;
-        StringView name;
-        StringView enabled = CollisionEnabledNames[static_cast<usize>(shape.collisionEnabled)];
-        if (!item.IsObject() || !OptString(Member(item, "Name"), name) ||
-            !OptBool(Member(item, "bContributeToMass"), shape.contributeToMass) ||
-            !OptString(Member(item, "CollisionEnabled"), enabled) ||
-            !OptFloat(Member(item, "RestOffset"), shape.restOffset)) {
-            return Corrupt(detail);
-        }
-
-        const usize state = FindName(CollisionEnabledNames, enabled);
-        if (state == sizeof(CollisionEnabledNames) / sizeof(CollisionEnabledNames[0])) {
-            return Corrupt(detail);
-        }
-
-        shape.collisionEnabled = static_cast<CollisionEnabled>(state);
-        auto interned = names.TryIntern(WithoutNone(name));
-        if (!interned) {
-            return Result<void>::Failure(interned.Error());
-        }
-
-        shape.name = interned.Value();
-        return Result<void>::Success();
-    }
-
-    Result<void> ReadSpheres(JsonValue items) noexcept {
-        using namespace exchange_static_mesh;
-        for (usize index = 0; index < items.Size(); ++index) {
-            const JsonValue item = items.At(index);
-            CollisionSphere shape;
-            if (auto read = ReadShapeCommon(item, shape, index); !read) {
-                return read;
-            }
-
-            if (!OptVector(Member(item, "Center"), shape.center) ||
-                !OptFloat(Member(item, "Radius"), shape.radius)) {
-                return Corrupt(index);
-            }
-
-            if (auto pushed = mesh.collision_.spheres.TryPushBack(shape); !pushed) {
-                return pushed;
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    Result<void> ReadBoxes(JsonValue items) noexcept {
-        using namespace exchange_static_mesh;
-        for (usize index = 0; index < items.Size(); ++index) {
-            const JsonValue item = items.At(index);
-            CollisionBox shape;
-            if (auto read = ReadShapeCommon(item, shape, index); !read) {
-                return read;
-            }
-
-            if (!OptVector(Member(item, "Center"), shape.center) ||
-                !OptRotator(Member(item, "Rotation"), shape.rotation) ||
-                !OptNumber(Member(item, "X"), shape.size.x) ||
-                !OptNumber(Member(item, "Y"), shape.size.y) ||
-                !OptNumber(Member(item, "Z"), shape.size.z)) {
-                return Corrupt(index);
-            }
-
-            shape.size.x = RaiseBoxSize(shape.size.x);
-            shape.size.y = RaiseBoxSize(shape.size.y);
-            shape.size.z = RaiseBoxSize(shape.size.z);
-
-            if (auto pushed = mesh.collision_.boxes.TryPushBack(shape); !pushed) {
-                return pushed;
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    Result<void> ReadCapsules(JsonValue items) noexcept {
-        using namespace exchange_static_mesh;
-        for (usize index = 0; index < items.Size(); ++index) {
-            const JsonValue item = items.At(index);
-            CollisionCapsule shape;
-            if (auto read = ReadShapeCommon(item, shape, index); !read) {
-                return read;
-            }
-
-            if (!OptVector(Member(item, "Center"), shape.center) ||
-                !OptRotator(Member(item, "Rotation"), shape.rotation) ||
-                !OptFloat(Member(item, "Radius"), shape.radius) ||
-                !OptFloat(Member(item, "Length"), shape.length)) {
-                return Corrupt(index);
-            }
-
-            if (auto pushed = mesh.collision_.capsules.TryPushBack(shape); !pushed) {
-                return pushed;
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    // 테이퍼드 캡슐이다. Width ≠ 0·bOneSidedCollision은 Rocks 필드가 없어 센다(MeshAnimationAssets
-    // 4.8절 6).
-    Result<void> ReadTaperedCapsules(JsonValue items, uint64& widths, uint64& oneSided) noexcept {
-        using namespace exchange_static_mesh;
-        for (usize index = 0; index < items.Size(); ++index) {
-            const JsonValue item = items.At(index);
-            CollisionTaperedCapsule shape;
-            if (auto read = ReadShapeCommon(item, shape, index); !read) {
-                return read;
-            }
-
-            double width = 0.0;
-            bool sided = false;
-            if (!OptVector(Member(item, "Center"), shape.center) ||
-                !OptRotator(Member(item, "Rotation"), shape.rotation) ||
-                !OptFloat(Member(item, "Radius0"), shape.radius0) ||
-                !OptFloat(Member(item, "Radius1"), shape.radius1) ||
-                !OptFloat(Member(item, "Length"), shape.length) ||
-                !OptNumber(Member(item, "Width"), width) ||
-                !OptBool(Member(item, "bOneSidedCollision"), sided)) {
-                return Corrupt(index);
-            }
-
-            widths += width != 0.0 ? 1 : 0;
-            oneSided += sided ? 1 : 0;
-            if (auto pushed = mesh.collision_.taperedCapsules.TryPushBack(shape); !pushed) {
-                return pushed;
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
-    // 볼록 형상이다(점·index는 ConvexGeometry, transform은 UE FTransform 덤프).
-    Result<void> ReadConvexes(JsonValue items) noexcept {
-        using namespace exchange_static_mesh;
-        for (usize index = 0; index < items.Size(); ++index) {
-            const JsonValue item = items.At(index);
-            CollisionConvex shape;
-            if (auto read = ReadShapeCommon(item, shape, index); !read) {
-                return read;
-            }
-
-            const JsonValue vertices = Member(item, "VertexData");
-            const JsonValue indices = Member(item, "IndexData");
-            const JsonValue transform = Member(item, "Transform");
-            if (!OptArray(vertices) || !OptArray(indices) ||
-                (transform.IsValid() && !transform.IsObject()) ||
-                !OptQuat(Member(transform, "Rotation"), shape.transform.rotation) ||
-                !OptVector(Member(transform, "Translation"), shape.transform.translation) ||
-                !OptVector(Member(transform, "Scale3D"), shape.transform.scale)) {
-                return Corrupt(index);
-            }
-
-            auto geometry = mesh.convexes_.TryEmplaceBack(allocator);
-            if (!geometry) {
-                return Result<void>::Failure(geometry.Error());
-            }
-
-            for (usize point = 0; point < vertices.Size(); ++point) {
-                Vec3d value;
-                if (!vertices.At(point).IsValid() || !OptVector(vertices.At(point), value)) {
-                    return Corrupt(index);
-                }
-
-                if (auto pushed = geometry.Value()->vertices.TryPushBack(value); !pushed) {
-                    return pushed;
-                }
-            }
-
-            for (usize at = 0; at < indices.Size(); ++at) {
-                uint64 value = 0;
-                if (!ReadUInt(indices.At(at), value) || value > NumericLimits<uint32>::Max()) {
-                    return Corrupt(index);
-                }
-
-                if (auto pushed = geometry.Value()->indices.TryPushBack(static_cast<uint32>(value));
-                    !pushed) {
-                    return pushed;
-                }
-            }
-
-            if (auto pushed = mesh.collision_.convexes.TryPushBack(shape); !pushed) {
-                return pushed;
-            }
-        }
-
-        return Result<void>::Success();
-    }
-
     // 충돌이다(5.5절 9번 — data.collision = BodySetup 덤프, null이면 없음).
     Result<void> ReadCollision() noexcept {
         using namespace exchange_static_mesh;
@@ -558,15 +271,8 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
         }
 
         const JsonValue geometry = Member(body, "AggGeom");
-        const JsonValue spheres = Member(geometry, "SphereElems");
-        const JsonValue boxes = Member(geometry, "BoxElems");
-        const JsonValue capsules = Member(geometry, "SphylElems");
-        const JsonValue tapered = Member(geometry, "TaperedCapsuleElems");
-        const JsonValue convexes = Member(geometry, "ConvexElems");
         StringView trace = TraceFlagNames[0];
-        if (!body.IsObject() || !geometry.IsObject() || !OptArray(spheres) || !OptArray(boxes) ||
-            !OptArray(capsules) || !OptArray(tapered) || !OptArray(convexes) ||
-            !OptString(Member(body, "CollisionTraceFlag"), trace) ||
+        if (!body.IsObject() || !OptString(Member(body, "CollisionTraceFlag"), trace) ||
             !OptBool(Member(body, "bDoubleSidedGeometry"), mesh.spec_.doubleSidedGeometry)) {
             return Corrupt(0);
         }
@@ -577,60 +283,10 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
         }
 
         mesh.spec_.complexity = static_cast<CollisionComplexity>(complexity);
-        uint64 widths = 0;
-        uint64 oneSided = 0;
-        if (auto read = ReadSpheres(spheres); !read) {
+        if (auto read = ReadCollisionShapes(*this, geometry, CollisionShapeDetail, mesh.collision_,
+                                            mesh.convexes_);
+            !read) {
             return read;
-        }
-
-        if (auto read = ReadBoxes(boxes); !read) {
-            return read;
-        }
-
-        if (auto read = ReadCapsules(capsules); !read) {
-            return read;
-        }
-
-        if (auto read = ReadTaperedCapsules(tapered, widths, oneSided); !read) {
-            return read;
-        }
-
-        if (auto read = ReadConvexes(convexes); !read) {
-            return read;
-        }
-
-        for (const UnsupportedShapeKey& shape : UnsupportedShapes) {
-            const JsonValue items = Member(geometry, shape.key);
-            if (!OptArray(items)) {
-                return Corrupt(0);
-            }
-
-            if (items.Size() != 0) {
-                if (auto warned = Warn(AssetDiagnosticCode::UnsupportedCollisionShape,
-                                       static_cast<uint64>(shape.feature), shape.key);
-                    !warned) {
-                    return warned;
-                }
-            }
-        }
-
-        if (widths != 0) {
-            if (auto warned = Warn(
-                    AssetDiagnosticCode::UnsupportedCollisionShape,
-                    static_cast<uint64>(UnsupportedCollisionFeature::TaperedCapsuleWidth), "Width");
-                !warned) {
-                return warned;
-            }
-        }
-
-        if (oneSided != 0) {
-            if (auto warned =
-                    Warn(AssetDiagnosticCode::UnsupportedCollisionShape,
-                         static_cast<uint64>(UnsupportedCollisionFeature::TaperedCapsuleOneSided),
-                         "bOneSidedCollision");
-                !warned) {
-                return warned;
-            }
         }
 
         mesh.spec_.collision = &mesh.collision_;
@@ -649,28 +305,15 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
         }
 
         StringView profile = DefaultBodyCollisionProfileName;
-        StringView enabled =
-            CollisionEnabledNames[static_cast<usize>(CollisionEnabled::QueryAndPhysics)];
-        StringView objectType = BaseCollisionChannelNames[0];
-        const JsonValue objectTypeValue = Member(instance, "ObjectType");
-        const JsonValue responseSet = Member(instance, "CollisionResponses");
-        const JsonValue responses = Member(responseSet, "ResponseArray");
-        if (!instance.IsObject() || !OptString(Member(instance, "CollisionProfileName"), profile) ||
-            !OptString(Member(instance, "CollisionEnabled"), enabled) ||
-            !OptString(objectTypeValue, objectType) ||
-            (responseSet.IsValid() && !responseSet.IsObject()) || !OptArray(responses)) {
-            return Corrupt(0);
-        }
-
+        const JsonValue enabled = Member(instance, "CollisionEnabled");
+        const JsonValue objectType = Member(instance, "ObjectType");
         BodyCollisionDefaults& defaults = mesh.defaultCollision_;
-        const usize enabledIndex = FindName(CollisionEnabledNames, enabled);
-        if (enabledIndex == sizeof(CollisionEnabledNames) / sizeof(CollisionEnabledNames[0]) ||
-            (objectTypeValue.IsValid() &&
-             !ParseCollisionChannel(objectType, defaults.objectType))) {
+        if (!instance.IsObject() || !OptString(Member(instance, "CollisionProfileName"), profile) ||
+            !OptCollisionEnabled(enabled, defaults.collisionEnabled) ||
+            !OptCollisionChannel(objectType, defaults.objectType)) {
             return Corrupt(0);
         }
 
-        defaults.collisionEnabled = static_cast<CollisionEnabled>(enabledIndex);
         if (profile == NoneProfileName) {
             profile = CustomProfileName;
         }
@@ -679,34 +322,8 @@ struct ExchangeStaticMeshBuilder : exchange_detail::ExchangeMeshContext {
             return assigned;
         }
 
-        const usize count = responses.IsValid() ? responses.Size() : 0;
-        for (usize index = 0; index < count; ++index) {
-            const JsonValue item = responses.At(index);
-            StringView channel;
-            StringView response;
-            if (!item.IsObject() || !OptString(Member(item, "Channel"), channel) ||
-                !OptString(Member(item, "Response"), response) || channel.IsEmpty()) {
-                return Corrupt(index);
-            }
-
-            const usize responseIndex = FindName(CollisionResponseNames, response);
-            if (responseIndex ==
-                sizeof(CollisionResponseNames) / sizeof(CollisionResponseNames[0])) {
-                return Corrupt(index);
-            }
-
-            ChannelResponse entry(*mesh.allocator_);
-            entry.response = static_cast<CollisionResponse>(responseIndex);
-            if (auto assigned = entry.channel.TryAssign(channel); !assigned) {
-                return assigned;
-            }
-
-            if (auto pushed = defaults.customResponses.TryPushBack(Move(entry)); !pushed) {
-                return pushed;
-            }
-        }
-
-        return Result<void>::Success();
+        return ReadChannelResponses(*this, Member(instance, "CollisionResponses"),
+                                    CollisionShapeDetail, defaults.customResponses);
     }
 
     // 에셋 설정이다(5.5절 5번).

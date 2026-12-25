@@ -25,6 +25,8 @@
 #include <UiRender/UiHdrSettings.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUi.h>
+#include <UiWorld/ShowDebugTexts.h>
+#include <UiWorld/WorldWidgetSubsystem.h>
 #include <VulkanGraphics/VulkanDevice.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
 #include <WorldIntegration/Meshes/MeshRenderCache.h>
@@ -408,13 +410,13 @@ Result<ScreenView> MakeScreenView(const CameraView& camera, uint32 width, uint32
 }
 
 bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera, render::ViewFade* fade,
-                      Array<PostProcessLayer>* postLayers) noexcept {
+                      Array<PostProcessLayer>* postLayers, double* lodDistanceFactor) noexcept {
     if (postLayers != nullptr) {
         postLayers->Clear();
     }
 
-    auto found = client.WithInstance([&camera, fade,
-                                      postLayers](GameInstance& instance) noexcept -> bool {
+    auto found = client.WithInstance([&camera, fade, postLayers,
+                                      lodDistanceFactor](GameInstance& instance) noexcept -> bool {
         World* world = instance.CurrentWorld();
         if (world == nullptr || instance.LocalPlayerCount() == 0) {
             return false;
@@ -434,7 +436,12 @@ bool FindPlayerCamera(GameInstanceClient& client, CameraView& camera, render::Vi
         }
 
         auto view = world->With<CameraDirector>(
-            director.Value(), [fade, postLayers](CameraDirector& value) noexcept {
+            director.Value(),
+            [fade, postLayers, lodDistanceFactor](CameraDirector& value) noexcept {
+                if (lodDistanceFactor != nullptr) {
+                    *lodDistanceFactor = value.LodDistanceFactor();
+                }
+
                 // UE ULocalPlayer::CalcSceneViewInitOptions와 같다.
                 if (fade != nullptr && value.FadeEnabled()) {
                     const LinearColor& color = value.FadeColor();
@@ -519,8 +526,9 @@ void DescribeInspectorTexture(graphics::PixelFormat format, const graphics::Chan
 
 ScreenHost::ScreenHost(Allocator& allocator, graphics::Device& device,
                        const render::EngineShaderHost& host,
+                       const render::RendererStartupSettings& startup,
                        const render::TemporalUpscalerRegistry* upscalers) noexcept
-    : device_(device), renderer_(allocator, host, upscalers), lane_(allocator, device),
+    : device_(device), renderer_(allocator, host, startup, upscalers), lane_(allocator, device),
       ui_(allocator, lane_, renderer_.Ui()), allocator_(allocator), scenePostLayers_(allocator),
       inspectors_(allocator), notices_(allocator) {
     for (uint32& entry : engineEntries_) {
@@ -616,9 +624,11 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
 
     CameraView camera;
     sceneFade_ = render::ViewFade{};
+    sceneLodDistanceFactor_ = 1.0;
     scenePostLayers_.Clear();
     if (client != nullptr) {
-        (void)FindPlayerCamera(*client, camera, &sceneFade_, &scenePostLayers_);
+        (void)FindPlayerCamera(*client, camera, &sceneFade_, &scenePostLayers_,
+                               &sceneLodDistanceFactor_);
     }
 
     auto view = MakeScreenView(camera, width_, height_);
@@ -666,7 +676,15 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     packet.height = height_;
     const bool overlay = overlay_ && overlayVisible_;
     if (overlay || gameViewport_ != nullptr) {
-        auto recorded = RecordUi(arena, overlay);
+        // UI의 시점은 게임 장면을 그리는 시점(--camera-path를 더한 카메라)과 같다.
+        CameraView gameCamera = camera;
+        if (scenes_ != nullptr) {
+            (void)ApplyCameraPath(cameraPath_, submitted_, gameCamera);
+        }
+
+        auto gameView = MakeScreenView(gameCamera, width_, height_);
+        auto recorded =
+            RecordUi(arena, overlay, client, gameView ? gameView.Value() : view.Value());
         if (recorded) {
             packet.ui = Move(recorded.Value());
         } else if (!overlayWarned_) {
@@ -715,6 +733,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         packet.terrain = render::TerrainRenderSettingsFromCVars();
         // 후처리 사슬 설정(Renderer 41.6c절 개정 606)도 같이 싣는다.
         packet.postChain = render::PostChainSettingsFromCVars();
+        // 그 밖의 실행 중 렌더러 설정(그림자·안개·SSR 등 — Renderer 53.1절 FU1)도 같이 싣는다.
+        packet.system = render::RendererSystemSettingsFromCVars();
         UpdateHdrOutput();
         contentReadyThisFrame_ = false;
         RenderSceneFrame frame;
@@ -866,6 +886,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.cameraLocation = host.sceneCamera_.location;
     out.cameraRotation = host.sceneCamera_.rotation;
     out.horizontalFov = math::DegreesToRadians(host.sceneCamera_.fov);
+    out.lodDistanceFactor = host.sceneLodDistanceFactor_;
     out.nearPlane = ScreenNearPlane;
     out.viewRectMin = rect.min;
     out.renderSize = rect.size;
@@ -883,6 +904,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
         Log::Info(LogSandboxScreen, "Camera path cut applied at frame {Frame}", host.submitted_);
     }
 
+    render::FillPostAntiAliasingSettings(out.post);
     // TAA 방식은 설정 render.temporal_aa.upsampling이다(Docs/Design/Renderer 29.9절 RS6d2).
     out.post.temporalUpsampling = render::TemporalUpsamplingSetting();
     // TemporalAA 자리 업스케일러·품질 모드는 설정
@@ -954,7 +976,8 @@ bool ScreenHost::SceneContentStarting(World& world) noexcept {
         contentLoadSeen_ = false;
     }
 
-    const bool loading = cache_ != nullptr && SceneLoadsInFlight(*sceneCaches_, *cache_);
+    const bool loading = scenes_ != nullptr && cache_ != nullptr &&
+                         SceneLoadsInFlight(*scenes_, *sceneCaches_, *cache_);
     contentLoadSeen_ = contentLoadSeen_ || loading;
     if (loading && !contentDrawn_) {
         contentReady_ = false;
@@ -1379,7 +1402,50 @@ Result<void> ScreenHost::CreateWindowSurface(platform::Window& window) noexcept 
     return Result<void>::Success();
 }
 
-Result<void> ScreenHost::RecordGameViewport(ui::UiDrawBuffer& buffer) noexcept {
+void ScreenHost::ShowGameDebugTexts(GameInstanceClient* client, const ScreenView& view) noexcept {
+    const SharedPtr<ui::TextShaper> shaper =
+        fonts_ != nullptr ? fonts_->Shaper() : SharedPtr<ui::TextShaper>{};
+    ui::WorldWidgetPlayerView player;
+    player.viewProjection = Mat4d::Translation(Vec3d() - view.origin) * view.relativeWorldToClip;
+    player.origin = view.origin;
+    player.rectSize = Vec2(static_cast<float>(width_), static_cast<float>(height_));
+    Result<void> shown = Result<void>::Success();
+    // 게임 장면을 그리지 않는 프레임에는 시점이 없다.
+    const bool drawsScene = scenes_ != nullptr;
+    const auto show = [&](World* world) noexcept {
+        auto* const widgets =
+            world != nullptr ? world->GetSubsystem<ui::WorldWidgetSubsystem>() : nullptr;
+        if (widgets != nullptr && drawsScene) {
+            shown = widgets->SetPlayerView(0, player);
+        } else if (widgets != nullptr) {
+            widgets->ClearPlayerView(0);
+        }
+
+        // 시점을 정하지 못했으면 앞 프레임의 글자를 지운다.
+        auto drawn = ui::ShowDebugTexts(shown ? world : nullptr, *gameViewport_, shaper);
+        if (shown) {
+            shown = Move(drawn);
+        }
+    };
+    const auto showCurrent = [&show](GameInstance& instance) noexcept {
+        show(instance.CurrentWorld());
+        return true;
+    };
+    const bool reached = client != nullptr && client->WithInstance(showCurrent).IsOk();
+    if (!reached) {
+        show(nullptr);
+    }
+
+    if (!shown && !debugTextsWarned_) {
+        Log::Warning(LogSandboxScreen, "Some debug text could not be drawn: {Error}",
+                     ErrorCodeName(shown.Error()));
+    }
+
+    debugTextsWarned_ = !shown;
+}
+
+Result<void> ScreenHost::RecordGameViewport(ui::UiDrawBuffer& buffer, GameInstanceClient* client,
+                                            const ScreenView& view) noexcept {
     if (width_ != gameViewportWidth_ || height_ != gameViewportHeight_) {
         if (auto resized =
                 gameViewport_->Resize(width_, height_, GameViewportDpiScale(width_, height_));
@@ -1406,6 +1472,7 @@ Result<void> ScreenHost::RecordGameViewport(ui::UiDrawBuffer& buffer) noexcept {
     }
 
     gameViewport_->BeginFrame();
+    ShowGameDebugTexts(client, view);
     if (auto recorded = gameViewport_->Record(surface_, buffer); !recorded) {
         return recorded;
     }
@@ -1431,7 +1498,9 @@ Result<void> ScreenHost::RecordGameViewport(ui::UiDrawBuffer& buffer) noexcept {
     return Result<void>::Success();
 }
 
-Result<ui::UiFramePacket> ScreenHost::RecordUi(FrameArena& arena, bool overlay) noexcept {
+Result<ui::UiFramePacket> ScreenHost::RecordUi(FrameArena& arena, bool overlay,
+                                               GameInstanceClient* client,
+                                               const ScreenView& view) noexcept {
     OverlayState state;
     const uint32 count = InspectorEntryCount();
     if (selected_ < count) {
@@ -1452,7 +1521,7 @@ Result<ui::UiFramePacket> ScreenHost::RecordUi(FrameArena& arena, bool overlay) 
     // HUD가 먼저, 상태 패널이 그 위다(같은 창 대상 둘 — 렌더러가 순서대로 겹쳐 그린다).
     if (gameViewport_ != nullptr) {
         // 실패가 이어지는 동안 한 번만 알린다. 그린 프레임이 오면 다음 실패를 다시 알린다.
-        if (auto drawn = RecordGameViewport(*buffer.Value()); !drawn) {
+        if (auto drawn = RecordGameViewport(*buffer.Value(), client, view); !drawn) {
             if (!gameViewportWarned_) {
                 gameViewportWarned_ = true;
                 Log::Warning(LogSandboxScreen,

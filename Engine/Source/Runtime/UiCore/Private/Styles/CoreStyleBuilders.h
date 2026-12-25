@@ -31,7 +31,10 @@ SpinBoxStyle MakeSpinBoxStyle(const StyleMetrics& metrics) noexcept;
 SpinBoxStyle MakeDarkNumericEntrySpinBoxStyle(const StyleMetrics& metrics) noexcept;
 ColorPickerStyle MakeColorPickerStyle(const StyleMetrics& metrics) noexcept;
 ChartStyle MakeChartStyle(const StyleMetrics& metrics) noexcept;
+CodeEditorStyle MakeCodeEditorStyle(const StyleMetrics& metrics) noexcept;
 TableRowStyle MakeComboBoxRowStyle(const StyleMetrics& metrics) noexcept;
+TableRowStyle MakeTableRowStyle() noexcept;
+TableRowStyle MakeSimpleTableRowStyle() noexcept;
 EditableTextBoxStyle MakeEditableTextBoxStyle(const StyleMetrics& metrics) noexcept;
 SearchBoxStyle MakeSearchBoxStyle(const StyleMetrics& metrics) noexcept;
 SegmentedControlStyle MakeSegmentedControlStyle(const StyleMetrics& metrics) noexcept;
@@ -51,6 +54,8 @@ ActionButtonStyle MakeActionButtonStyle(const StyleMetrics& metrics, ActionButto
                                         bool combo) noexcept;
 ToolBarStyle MakeToolBarStyle(const StyleMetrics& metrics) noexcept;
 ToolBarStyle MakeSlimToolBarStyle(const StyleMetrics& metrics) noexcept;
+// "StatusBarToolBar"(StarshipCoreStyle.cpp 1982–1989행).
+ToolBarStyle MakeStatusBarToolBarStyle(const StyleMetrics& metrics) noexcept;
 
 // backplate 칸 종류다(UE BackplateLeft·LeftPlay·Center·CenterStop·Right·RightCombo).
 enum class BackplateToolBarKind : uint8 {

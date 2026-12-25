@@ -46,22 +46,29 @@ Result<void> MakeBakeMaterialConstants(Allocator& allocator, const material::IrM
         return built;
     }
 
-    // 굽기는 profile 행 하나만 쓴다: 모든 profile 단계를 기본 profile로 잇는다.
+    // 굽기는 profile 행 하나만 쓴다: 모든 profile 단계를 기본 profile로 잇는다. toon profile도 같다
+    // (굽는 결과는 profile 행을 읽지 않는다).
     Array<uint32> profiles(allocator);
+    Array<uint32> toonProfiles(allocator);
     for (const material::IrValue& step : constants.steps) {
-        if (step.op != material::IrOp::SubsurfaceProfile) {
-            continue;
-        }
-
-        if (auto pushed = profiles.TryPushBack(
-                static_cast<uint32>(material::DefaultSubsurfaceProfileReference));
-            !pushed) {
-            return pushed;
+        if (step.op == material::IrOp::SubsurfaceProfile) {
+            if (auto pushed = profiles.TryPushBack(
+                    static_cast<uint32>(material::DefaultSubsurfaceProfileReference));
+                !pushed) {
+                return pushed;
+            }
+        } else if (step.op == material::IrOp::ToonProfile) {
+            if (auto pushed = toonProfiles.TryPushBack(
+                    static_cast<uint32>(material::DefaultToonProfileReference));
+                !pushed) {
+                return pushed;
+            }
         }
     }
 
     MaterialArtifactLinks bakeLinks = links;
     bakeLinks.subsurfaceProfiles = profiles.View();
+    bakeLinks.toonProfiles = toonProfiles.View();
     MaterialArtifactConstantSource source;
     source.steps = constants.steps.View();
     source.members = constants.members.View();

@@ -141,6 +141,12 @@ struct CharacterMovementSettings {
     bool useControllerDesiredRotation = false;
     ROCKS_PROPERTY(Edit, Category = "Character Movement (Rotation Settings)")
     bool orientRotationToMovement = false;
+    // root motion으로 움직이는 동안에도 위의 두 회전을 한다(UE
+    // bAllowPhysicsRotationDuringAnimRootMotion — 35.16절).
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement (Rotation Settings)",
+                   Help = "Also applies the rotation settings while animation root motion moves "
+                          "the character.")
+    bool allowPhysicsRotationDuringRootMotion = false;
     ROCKS_PROPERTY(Edit, Advanced, Category = "Character Movement (General Settings)")
     bool requestedMoveUseAcceleration = true;
     // 이동 갱신을 묶은 이동 갱신 범위로 감싼다(UE bEnableScopedMovementUpdates — Docs/Design/
@@ -562,6 +568,12 @@ public:
         return IsMovingOnGround();
     }
 
+    // 이번 이동에서 애니메이션의 움직임으로 움직이는 중인지다(UE HasAnimRootMotion — 35.16절).
+    // 이동하는 동안에만 참이다. 재생 중인지는 Character::IsPlayingRootMotion으로 본다.
+    bool HasRootMotion() const noexcept {
+        return hasRootMotion_;
+    }
+
     // --- 속도·가속 ---
 
     double MaxSpeed() const noexcept override;
@@ -788,6 +800,23 @@ protected:
     void SubscribeCapsuleTouch() noexcept;
     void UnsubscribeCapsuleTouch() noexcept;
 
+    // --- root motion(35.16절) ---
+    // 애니메이션의 시간을 진행하고 받은 움직임을 이번 이동의 속도와 회전으로 준비한다. 이벤트
+    // 처리기가 갱신 대상이나 Character를 없앴으면 거짓이다.
+    bool PrepareRootMotion(double deltaSeconds) noexcept;
+    // 움직일 수 없을 때다. 애니메이션의 시간만 진행하고 움직임은 버린다.
+    void DiscardRootMotion(double deltaSeconds) noexcept;
+    // 이번 단계의 속도를 root motion의 속도로 맞춘다(UE ApplyRootMotionToVelocity).
+    void ApplyRootMotionToVelocity() noexcept;
+    // 이동이 끝난 뒤 root motion의 회전을 적용한다.
+    void ApplyRootMotionRotation() noexcept;
+    // 떨어지다 부딪힌 뒤의 속도다. root motion이면 중력 방향만 newVelocity를 쓴다.
+    Vec3d DeflectedVelocity(const Vec3d& newVelocity) const noexcept;
+    // Character가 root motion을 재생 중인지다.
+    bool IsCharacterPlayingRootMotion() const noexcept;
+    // provider가 이 이동 뒤에 Tick하도록 간선을 걸고 앞 것의 간선을 뗀다. null이면 떼기만 한다.
+    void SetRootMotionProvider(ObjectHandle provider) noexcept;
+
     // --- 흐름(35.4절) ---
     virtual void ControlledCharacterMove(const Vec3d& inputVector, double deltaSeconds) noexcept;
     virtual void PerformMovement(double deltaSeconds) noexcept;
@@ -984,6 +1013,12 @@ private:
     ROCKS_NATIVE() Array<ObjectHandle> repulsionOverlaps_;
     // 웅크림 겹침 검사의 무시 Actor 목록 버퍼다(이동 무시 목록 + 소유 Actor).
     ROCKS_NATIVE() Array<ObjectHandle> capsuleQueryIgnoreActors_;
+    // 이번 이동의 root motion이다(World 공간 — hasRootMotion_인 동안만 뜻이 있다).
+    ROCKS_NATIVE() bool hasRootMotion_ = false;
+    ROCKS_NATIVE() Vec3d rootMotionVelocity_;
+    ROCKS_NATIVE() Quatd rootMotionRotation_ = Quatd::Identity();
+    // 이 이동 뒤에 Tick하도록 간선을 건 컴포넌트다.
+    ROCKS_NATIVE() ObjectHandle rootMotionProvider_;
     // SetBase가 건 Framework Tick 간선의 선행 목록이다(떼기용).
     ROCKS_NATIVE() Array<ObjectHandle> baseTickPrerequisites_;
     // RVO 회피 상태다(UE

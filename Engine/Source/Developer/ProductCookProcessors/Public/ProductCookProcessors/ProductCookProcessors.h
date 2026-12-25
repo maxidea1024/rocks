@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AnimationTools/AnimationClipCook.h>
+#include <AnimationTools/AnimationCompositionCook.h>
 #include <AssetCooker/CookProcessor.h>
 #include <AudioTools/SoundClipCook.h>
 #include <AudioTools/WaveTableBankCook.h>
@@ -15,6 +16,7 @@
 #include <MeshTools/PhysicsAssetCook.h>
 #include <MeshTools/SkeletalMeshCook.h>
 #include <MeshTools/StaticMeshCook.h>
+#include <PlumeCook/PlumeEmitterCook.h>
 #include <PlumeCook/PlumeSystemCook.h>
 #include <PrefabEditor/PrefabCook.h>
 #include <SoundGraphTools/SoundGraphCook.h>
@@ -59,6 +61,7 @@ struct ProductCookProcessors {
     // physics asset 쿠킹 hull(PhysicsModule 9.9.3절 PH9e4 — 정적 메시와 같은 프로젝트 물리 설정).
     PhysicsAssetCookProcessor physicsAsset;
     AnimationClipCookProcessor animationClip;
+    AnimationCompositionCookProcessor animationComposition;
     SoundClipCookProcessor soundClip;
     SoundGraphCookProcessor soundGraph;
     // WaveTable bank(AudioSystem 3.57.47절 f10b — 곡선·원본을 표로 굽는다).
@@ -67,6 +70,9 @@ struct ProductCookProcessors {
     // PlumeSystem(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md PU5h3b2 —
     // 시스템 컴파일 결과를 쿠킹 패키지에 싣는다).
     PlumeSystemCookProcessor plumeSystem;
+    // PlumeEmitter(Docs/Design/Plume/10-Renderers/10.13-Pu6bCutoutBake.ko.md PU6b — Sprite 렌더러
+    // cutout을 구워 싣는다).
+    PlumeEmitterCookProcessor plumeEmitter;
     // WidgetAsset(Docs/Design/UiToolkit/51-Ut5Completion/51.09-Ug5Design.ko.md — 컴파일 검증 뒤
     // 기본 쓰기).
     WidgetAssetCookProcessor widgetAsset;

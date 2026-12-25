@@ -411,11 +411,12 @@ TEST(PlumeSystemCook_NuggetCompileCache) {
 TEST(PlumeSystemCook_SettingsKeyVersions) {
     const PlumeSystemCookVersions current = CurrentPlumeSystemCookVersions();
     CHECK(current.compiler != 0 && current.compiledFormat != 0 && current.vmFormat != 0 &&
-          current.vmOpTable != 0);
+          current.vmOpTable != 0 && current.cutoutBake != 0 && current.meshLodCache != 0);
     const ContentHash base = SystemCookSettingsKey(current);
     uint32 PlumeSystemCookVersions::* const fields[] = {
-        &PlumeSystemCookVersions::compiler, &PlumeSystemCookVersions::compiledFormat,
-        &PlumeSystemCookVersions::vmFormat, &PlumeSystemCookVersions::vmOpTable};
+        &PlumeSystemCookVersions::compiler,   &PlumeSystemCookVersions::compiledFormat,
+        &PlumeSystemCookVersions::vmFormat,   &PlumeSystemCookVersions::vmOpTable,
+        &PlumeSystemCookVersions::cutoutBake, &PlumeSystemCookVersions::meshLodCache};
     for (uint32 PlumeSystemCookVersions::* const field : fields) {
         PlumeSystemCookVersions changed = current;
         ++(changed.*field);

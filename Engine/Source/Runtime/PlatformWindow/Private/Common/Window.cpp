@@ -100,6 +100,23 @@ void Window::NotifyTextInputLayoutChanged(TextInputClient&) noexcept {
 void Window::ProcessTextInput(uint32) noexcept {
 }
 
+void Window::SetAccessibilityEnabled(bool) noexcept {
+}
+
+bool Window::IsAccessibilityActive() const noexcept {
+    return false;
+}
+
+void Window::PublishAccessibility(UniquePtr<AccessibilitySnapshot>) noexcept {
+}
+
+Result<void> Window::TakeAccessibilityRequests(Array<AccessibilityRequest>&) noexcept {
+    return Result<void>::Success();
+}
+
+void Window::AnnounceAccessibility(StringView) noexcept {
+}
+
 bool Window::ConsumeRepaint() noexcept {
     return true;
 }

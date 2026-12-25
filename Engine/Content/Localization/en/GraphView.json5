@@ -65,6 +65,24 @@
     "GraphView.Commands.Category": {
       "source": "Graph Editor"
     },
+    "GraphView.Commands.ClearAllQuickJumps": {
+      "source": "Clear All Quick Jumps"
+    },
+    "GraphView.Commands.ClearAllQuickJumpsToolTip": {
+      "source": "Clears every quick jump of the graph"
+    },
+    "GraphView.Commands.ClearQuickJump": {
+      "source": "Clear Quick Jump {Number}"
+    },
+    "GraphView.Commands.ClearQuickJumpToolTip": {
+      "source": "Clears the location and zoom saved as quick jump {Number}"
+    },
+    "GraphView.Commands.CreateComment": {
+      "source": "Create Comment"
+    },
+    "GraphView.Commands.CreateCommentToolTip": {
+      "source": "Creates a comment box, around the selection when there is one"
+    },
     "GraphView.Commands.DeleteAndReconnect": {
       "source": "Delete and Reconnect"
     },
@@ -83,6 +101,12 @@
     "GraphView.Commands.DistributeVerticallyToolTip": {
       "source": "Evenly distributes the selected nodes vertically"
     },
+    "GraphView.Commands.QuickJump": {
+      "source": "Quick Jump {Number}"
+    },
+    "GraphView.Commands.QuickJumpToolTip": {
+      "source": "Goes to the location and zoom saved as {Number}"
+    },
     "GraphView.Commands.SelectDownstreamNodes": {
       "source": "Select Downstream Nodes"
     },
@@ -94,6 +118,12 @@
     },
     "GraphView.Commands.SelectUpstreamNodesToolTip": {
       "source": "Selects all nodes that feed links into this node."
+    },
+    "GraphView.Commands.SetQuickJump": {
+      "source": "Set Quick Jump {Number}"
+    },
+    "GraphView.Commands.SetQuickJumpToolTip": {
+      "source": "Saves the current location and zoom of the graph as quick jump {Number}"
     },
     "GraphView.Commands.StackHorizontally": {
       "source": "Stack Horizontally"
@@ -273,14 +303,38 @@
     "GraphView.ContextMenu.UnknownPin": {
       "source": "Pin"
     },
+    "GraphView.CreateComment": {
+      "source": "Create Comment"
+    },
     "GraphView.CreatePinLink": {
       "source": "Create Pin Link"
+    },
+    "GraphView.CreateRerouteNode": {
+      "source": "Create Reroute Node"
+    },
+    "GraphView.DeleteComment": {
+      "source": "Delete Comment"
+    },
+    "GraphView.DeleteComments": {
+      "source": "Delete Comments"
     },
     "GraphView.DeleteNode": {
       "source": "Delete Node"
     },
     "GraphView.DeleteNodes": {
       "source": "Delete Nodes"
+    },
+    "GraphView.Drop.AlreadyPlaced": {
+      "source": "Only one {Name} node is allowed"
+    },
+    "GraphView.Drop.NoConnection": {
+      "source": "{Name} cannot be connected to this pin"
+    },
+    "GraphView.Drop.ReadOnly": {
+      "source": "This graph is read-only"
+    },
+    "GraphView.Drop.Unreadable": {
+      "source": "{Name} could not be read"
     },
     "GraphView.Edit.Cut": {
       "source": "Cut"
@@ -294,6 +348,40 @@
     "GraphView.Edit.Paste": {
       "source": "Paste"
     },
+    "GraphView.Find.Category.Comment": {
+      "source": "Comment"
+    },
+    "GraphView.Find.Category.Node": {
+      "source": "Node"
+    },
+    "GraphView.Find.Category.Pin": {
+      "source": "Pin"
+    },
+    "GraphView.Find.Inside": {
+      "source": "Is found inside of {Name}",
+      "note": "A find result whose match is in the graph that the node refers to."
+    },
+    "GraphView.Find.NamedNode": {
+      "source": "{Name} - {Title}",
+      "note": "A find result: the node's own name, then its title."
+    },
+    "GraphView.Find.NoResults": {
+      "source": "No Results found"
+    },
+    "GraphView.Find.NodeComment": {
+      "source": "Node Comment:[{Comment}]"
+    },
+    "GraphView.Find.PinValue": {
+      "source": "({Value})"
+    },
+    "GraphView.Find.ToolTip": {
+      "source": "{Category} : {Name}",
+      "note": "The tooltip of a find result: Node, Pin or Comment, then its name."
+    },
+    "GraphView.Find.ToolTipDetail": {
+      "source": "{Line}\n{Detail}",
+      "note": "The tooltip of a find result with a pin value or a node comment below."
+    },
     "GraphView.Gallery.CurveWires": {
       "source": "Curve wires"
     },
@@ -302,6 +390,12 @@
     },
     "GraphView.Gallery.NodeGraph": {
       "source": "Node Graph"
+    },
+    "GraphView.MoveComment": {
+      "source": "Move Comment"
+    },
+    "GraphView.MoveComments": {
+      "source": "Move Comments"
     },
     "GraphView.MoveNode": {
       "source": "Move Node"
@@ -329,6 +423,9 @@
     },
     "GraphView.Node.WarningMark": {
       "source": "WARNING!"
+    },
+    "GraphView.NudgeComment": {
+      "source": "Nudge Comment"
     },
     "GraphView.NudgeNode": {
       "source": "Nudge Node"
@@ -377,6 +474,41 @@
     },
     "GraphView.PinValue.Rejected": {
       "source": "The graph schema rejected this value"
+    },
+    "GraphView.QuickJump.ClearAllTitle": {
+      "source": "Clear All Quick Jumps",
+      "note": "Undo history entry"
+    },
+    "GraphView.QuickJump.ClearTitle": {
+      "source": "Clear Quick Jump",
+      "note": "Undo history entry"
+    },
+    "GraphView.QuickJump.SetTitle": {
+      "source": "Set Quick Jump",
+      "note": "Undo history entry"
+    },
+    "GraphView.RenameComment": {
+      "source": "Rename Comment"
+    },
+    "GraphView.ResizeComment": {
+      "source": "Resize Comment"
+    },
+    "GraphView.SliceConnections": {
+      "source": "Slice Connections"
+    },
+    "GraphView.WireToolTip": {
+      "source": "From {From} to {To}",
+      "note": "Read by screen readers for a wire: its two ends, each a node and a pin."
+    },
+    "GraphView.WireToolTip.End": {
+      "source": "{Node} {Pin}",
+      "note": "One end of a wire: the node's title, then the pin's name."
+    },
+    "GraphView.WireToolTip.From": {
+      "source": "<< {Node}"
+    },
+    "GraphView.WireToolTip.To": {
+      "source": "{Node} >>"
     }
   }
 }

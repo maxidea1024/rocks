@@ -82,8 +82,8 @@ ButtonStyle MakeSimpleButtonStyle(const StyleMetrics& metrics) noexcept {
 
 ButtonStyle MakeSimpleLabelButtonStyle(const StyleMetrics& metrics) noexcept {
     ButtonStyle simple = MakeSimpleButtonStyle(metrics);
-    simple.normalPadding = {metrics.spacing.small, metrics.spacing.hairline, metrics.spacing.small,
-                            metrics.spacing.hairline};
+    simple.normalPadding = {metrics.spacing.medium, metrics.spacing.hairline,
+                            metrics.spacing.medium, metrics.spacing.hairline};
     simple.pressedPadding = PressedPadding(simple.normalPadding);
     return simple;
 }
@@ -141,6 +141,10 @@ DockTabStyle MakeDockTabStyle(const StyleMetrics& metrics) noexcept {
     tab.foreground.cornerRadii = {radius, radius, 0, 0};
     tab.hovered = tab.foreground;
     tab.hovered.opacity = HoveredTabOpacity;
+    // UE TabFlashColor = SelectionColor(Primary)다. 탭 모양을 따라 위 모서리를 둥글린다(UE는
+    // 사각형).
+    tab.flash = StyleBrush::RoundedBox(ThemeSlot::Primary, radius);
+    tab.flash.cornerRadii = tab.foreground.cornerRadii;
     tab.contentArea = StyleBrush::Color(ThemeSlot::Panel);
     tab.tabWell = StyleBrush::Color(ThemeSlot::Background);
     tab.tabPadding = {metrics.spacing.small, metrics.spacing.xSmall, TabTrailingPadding,
@@ -148,6 +152,7 @@ DockTabStyle MakeDockTabStyle(const StyleMetrics& metrics) noexcept {
     tab.verticalPaddingScale = DockTabVerticalPaddingScale;
     // UE SetOverlapWidth(-2.0f) — 음수 겹침은 탭 사이 간격이다.
     tab.tabGap = metrics.spacing.xxSmall;
+    tab.topGap = metrics.spacing.xxSmall;
     tab.maxTabSize = PanelTabMaxSize;
     tab.normalForeground = ColorRef::FromTheme(ThemeSlot::Foreground);
     tab.hoveredForeground = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
@@ -351,8 +356,9 @@ ComboButtonStyle MakeComboButtonStyle(const StyleMetrics& metrics) noexcept {
 }
 
 ComboButtonStyle MakeSimpleComboButtonStyle(const StyleMetrics& metrics) noexcept {
+    // 글자와 화살표가 있으므로 여백은 글자가 있는 단순 버튼과 같다(44.4.5절).
     ComboButtonStyle combo = MakeComboButtonStyle(metrics);
-    combo.button = MakeSimpleButtonStyle(metrics);
+    combo.button = MakeSimpleLabelButtonStyle(metrics);
     return combo;
 }
 
@@ -577,6 +583,30 @@ SpinBoxStyle MakeDarkNumericEntrySpinBoxStyle(const StyleMetrics& metrics) noexc
     return spin;
 }
 
+TableRowStyle MakeTableRowStyle() noexcept {
+    TableRowStyle row;
+    row.evenRow = StyleBrush::Color(ThemeSlot::Recessed);
+    row.evenRowHovered = StyleBrush::Color(ThemeSlot::SelectHover);
+    row.oddRow = row.evenRow;
+    row.oddRowHovered = row.evenRowHovered;
+    row.active = StyleBrush::Color(ThemeSlot::Select);
+    row.activeHovered = row.active;
+    row.inactive = StyleBrush::Color(ThemeSlot::SelectInactive);
+    row.inactiveHovered = row.inactive;
+    row.selectorFocused = StyleBrush::None();
+    row.text = ColorRef::FromTheme(ThemeSlot::Foreground);
+    row.selectedText = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
+    return row;
+}
+
+TableRowStyle MakeSimpleTableRowStyle() noexcept {
+    TableRowStyle row = MakeTableRowStyle();
+    row.evenRow = StyleBrush::None();
+    row.oddRow = StyleBrush::None();
+    row.selectedText = ColorRef::FromTheme(ThemeSlot::ForegroundInverted);
+    return row;
+}
+
 TableRowStyle MakeComboBoxRowStyle(const StyleMetrics& metrics) noexcept {
     const float radius = metrics.radius.control;
     TableRowStyle row;
@@ -587,6 +617,8 @@ TableRowStyle MakeComboBoxRowStyle(const StyleMetrics& metrics) noexcept {
     row.oddRowHovered = primary;
     row.active = StyleBrush::None();
     row.activeHovered = primary;
+    row.inactive = StyleBrush::None();
+    row.inactiveHovered = primary;
     // 투명 채움에 Select 외곽선이다(UE FSlateRoundedBoxBrush(Transparent, 4, Select, 1)).
     row.selectorFocused =
         StyleBrush::RoundedBox(ThemeSlot::Select, radius, ThemeSlot::Select, ComboOutlineThickness);
@@ -662,6 +694,16 @@ const ChartStyle& DefaultChartStyle() noexcept {
 const SpinBoxStyle& DefaultDarkNumericEntrySpinBoxStyle() noexcept {
     static const SpinBoxStyle style =
         detail::MakeDarkNumericEntrySpinBoxStyle(DefaultStyleMetrics());
+    return style;
+}
+
+const TableRowStyle& DefaultTableRowStyle() noexcept {
+    static const TableRowStyle style = detail::MakeTableRowStyle();
+    return style;
+}
+
+const TableRowStyle& DefaultSimpleTableRowStyle() noexcept {
+    static const TableRowStyle style = detail::MakeSimpleTableRowStyle();
     return style;
 }
 

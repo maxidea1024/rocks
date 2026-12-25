@@ -187,6 +187,8 @@ Result<void> AssetAdvancedCopyReport::BuildTree() noexcept {
         return ready;
     }
 
+    // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다.
+    tree.Value()->SetRowPainting(ui::ListRowPainting::TextColor);
     // 행 고르기는 하나다(UE ESelectionMode::Single). 처음엔 접혀 있다.
     tree.Value()->SetSelectionMode(ui::ListSelectionMode::Single);
     tree_ = tree.Value();
@@ -207,8 +209,7 @@ Result<void> AssetAdvancedCopyReport::BuildOptions() noexcept {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    checkLabel.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-    auto ready = check.Value()->TryAddChild(checkLabel.Value());
+    auto ready = check.Value()->AddLabel(checkLabel.Value());
     if (ready) {
         ready = check.Value()->SetState(review_.plan->GeneratesDependencies()
                                             ? ui::CheckState::Checked

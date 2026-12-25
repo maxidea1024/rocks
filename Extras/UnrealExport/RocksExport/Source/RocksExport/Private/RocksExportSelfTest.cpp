@@ -2,8 +2,10 @@
 
 #include "AssetRegistry/IAssetRegistry.h"
 #include "Animation/AnimData/IAnimationDataModel.h"
+#include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/Skeleton.h"
+#include "Curves/CurveFloat.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture.h"
@@ -24,15 +26,20 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
+#include "RocksAnimMontageExtractor.h"
+#include "RocksAssetBody.h"
 #include "RocksBundleWriter.h"
+#include "RocksCurveFloatExtractor.h"
 #include "RocksExportClosure.h"
 #include "RocksExportCommon.h"
+#include "RocksExportGoldenLibrary.h"
 #include "RocksExportSelfTestTypes.h"
 #include "RocksExporter.h"
 #include "RocksJsonWriter.h"
 #include "RocksMaterialBaker.h"
 #include "RocksMeshDescriptionWriter.h"
 #include "RocksPropertyDumper.h"
+#include "RocksSkeletonExtractor.h"
 #include "RocksContentHash.h"
 #include "RocksTextureExtractor.h"
 #include "Serialization/JsonReader.h"
@@ -990,6 +997,151 @@ void RocksExportSelfTest::RunAnimationExtraction(TArray<FString>& Errors)
 	IFileManager::Get().DeleteDirectory(*Root, false, true);
 }
 
+void RocksExportSelfTest::RunMontageExtraction(TArray<FString>& Errors)
+{
+	using namespace RocksExportSelfTestPrivate;
+
+	static const TCHAR* const ClipPath = TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/Tutorial_Walk_Fwd.Tutorial_Walk_Fwd");
+	bool bInScope = false;
+	Expect(Errors, RocksExchangeClassName(UAnimMontage::StaticClass(), bInScope) == TEXT("AnimMontage") && bInScope, TEXT("UAnimMontage is not in scope"));
+	Expect(Errors, RocksExchangeClassName(UCurveFloat::StaticClass(), bInScope) == TEXT("CurveFloat") && bInScope, TEXT("UCurveFloat is not in scope"));
+	UAnimSequence* Clip = LoadObject<UAnimSequence>(nullptr, ClipPath);
+	Expect(Errors, Clip != nullptr, TEXT("cannot load the tutorial walk clip"));
+	if (Clip == nullptr)
+	{
+		return;
+	}
+
+	UCurveFloat* Curve = NewObject<UCurveFloat>(GetTransientPackage());
+	URocksExportGoldenLibrary::FillCurve(*Curve);
+	UAnimMontage* Montage = NewObject<UAnimMontage>(GetTransientPackage());
+	URocksExportGoldenLibrary::FillMontage(*Montage, *Clip, *Curve);
+	const float Length = Clip->GetPlayLength();
+
+	// 두 번 추출한 bytes가 같다.
+	FRocksAssetBody CurveBody;
+	FRocksAssetBody Body;
+	FRocksAssetBody Again;
+	FRocksCurveFloatExtractor::Extract(*Curve, CurveBody);
+	FRocksAnimMontageExtractor::Extract(*Montage, Body);
+	FRocksAnimMontageExtractor::Extract(*Montage, Again);
+	Expect(Errors, Body.Data == Again.Data && Body.Settings == Again.Settings, TEXT("montage extraction is not deterministic"));
+
+	const TSharedPtr<FJsonObject> CurveData = ParseJson(CurveBody.Data);
+	const TSharedPtr<FJsonObject> CurveSettings = ParseJson(CurveBody.Settings);
+	Expect(Errors, CurveData.IsValid() && CurveSettings.IsValid(), TEXT("curve JSON"));
+	if (CurveData.IsValid() && CurveSettings.IsValid())
+	{
+		const TSharedPtr<FJsonObject> Rich = CurveData->GetObjectField(TEXT("curve"));
+		const TArray<TSharedPtr<FJsonValue>>& Keys = Rich->GetArrayField(TEXT("keys"));
+		Expect(Errors, Keys.Num() == 3 && Keys[0]->AsObject()->GetStringField(TEXT("interpMode")) == TEXT("RCIM_Cubic")
+			&& Keys[0]->AsObject()->GetNumberField(TEXT("leaveTangentWeight")) == 0.125 && Rich->GetNumberField(TEXT("defaultValue")) == 0.5
+			&& Rich->GetStringField(TEXT("preInfinityExtrap")) == TEXT("RCCE_Linear"), TEXT("curve keys, default or extrapolation"));
+		Expect(Errors, CurveSettings->HasField(TEXT("bIsEventCurve")) && !CurveSettings->HasField(TEXT("FloatCurve")), TEXT("curve settings keys"));
+	}
+
+	const TSharedPtr<FJsonObject> Data = ParseJson(Body.Data);
+	const TSharedPtr<FJsonObject> Settings = ParseJson(Body.Settings);
+	Expect(Errors, Data.IsValid() && Settings.IsValid(), TEXT("montage JSON"));
+	if (!Data.IsValid() || !Settings.IsValid())
+	{
+		return;
+	}
+
+	for (const TCHAR* Key : {TEXT("SlotAnimTracks"), TEXT("CompositeSections"), TEXT("Notifies"), TEXT("AnimNotifyTracks"), TEXT("DataModelInterface")})
+	{
+		Expect(Errors, !Settings->HasField(Key), FString::Printf(TEXT("montage settings hold %s"), Key));
+	}
+
+	Expect(Errors, Settings->GetObjectField(TEXT("BlendIn"))->GetStringField(TEXT("BlendOption")) == TEXT("Custom")
+		&& Settings->GetObjectField(TEXT("BlendOut"))->GetStringField(TEXT("BlendOption")) == TEXT("CubicInOut")
+		&& float(Settings->GetNumberField(TEXT("BlendOutTriggerTime"))) == 0.2f, TEXT("montage blend settings"));
+
+	const TArray<TSharedPtr<FJsonValue>>& Tracks = Data->GetArrayField(TEXT("slotTracks"));
+	bool bTracks = Tracks.Num() == 2 && Tracks[0]->AsObject()->GetStringField(TEXT("slot")) == TEXT("DefaultSlot")
+		&& Tracks[1]->AsObject()->GetStringField(TEXT("slot")) == TEXT("RxUpperBody");
+	Expect(Errors, bTracks, TEXT("montage slot tracks"));
+	if (bTracks)
+	{
+		const TArray<TSharedPtr<FJsonValue>>& Body0 = Tracks[0]->AsObject()->GetArrayField(TEXT("segments"));
+		const TArray<TSharedPtr<FJsonValue>>& Body1 = Tracks[1]->AsObject()->GetArrayField(TEXT("segments"));
+		bTracks = Body0.Num() == 2 && Body1.Num() == 1;
+		Expect(Errors, bTracks, TEXT("montage segment counts"));
+		if (bTracks)
+		{
+			const TSharedPtr<FJsonObject> First = Body0[0]->AsObject();
+			const TSharedPtr<FJsonObject> Reverse = Body0[1]->AsObject();
+			Expect(Errors, First->GetStringField(TEXT("class")) == TEXT("AnimSequence") && First->GetObjectField(TEXT("clip"))->GetStringField(TEXT("objectPath")) == ClipPath
+				&& First->GetNumberField(TEXT("loopCount")) == 2.0 && float(First->GetNumberField(TEXT("clipEndTime"))) == Length, TEXT("montage first segment"));
+			Expect(Errors, Reverse->GetNumberField(TEXT("playRate")) == -1.0 && float(Reverse->GetNumberField(TEXT("clipEndTime"))) == 0.5f * Length, TEXT("montage reverse segment"));
+			// 배율 0은 UE가 재생하는 1배로 바꾸고 알린다.
+			Expect(Errors, float(Body1[0]->AsObject()->GetNumberField(TEXT("playRate"))) == 1.0f / Clip->RateScale && Body.Diagnostics.Num() == 1
+				&& Body.Diagnostics[0].Code == TEXT("SegmentPlayRateReplaced"), TEXT("montage zero play rate"));
+		}
+	}
+
+	// 클립 배율이 0이면 같은 속도를 낼 세그먼트 배율이 없다: 값을 그대로 두고 따로 알린다.
+	UAnimSequence* Still = DuplicateObject<UAnimSequence>(Clip, GetTransientPackage());
+	Still->RateScale = 0.0f;
+	UAnimMontage* StillMontage = NewObject<UAnimMontage>(GetTransientPackage());
+	URocksExportGoldenLibrary::FillMontage(*StillMontage, *Still, *Curve);
+	FRocksAssetBody StillBody;
+	FRocksAnimMontageExtractor::Extract(*StillMontage, StillBody);
+	const TSharedPtr<FJsonObject> StillData = ParseJson(StillBody.Data);
+	Expect(Errors, StillBody.Diagnostics.Num() == 1 && StillBody.Diagnostics[0].Code == TEXT("SegmentClipRateZero"), TEXT("montage zero clip rate diagnostic"));
+	Expect(Errors, StillData.IsValid() && StillData->GetArrayField(TEXT("slotTracks"))[1]->AsObject()->GetArrayField(TEXT("segments"))[0]->AsObject()->GetNumberField(TEXT("playRate")) == 0.0,
+		TEXT("montage zero clip rate value"));
+
+	const TArray<TSharedPtr<FJsonValue>>& Sections = Data->GetArrayField(TEXT("sections"));
+	Expect(Errors, Sections.Num() == 3 && Sections[1]->AsObject()->GetStringField(TEXT("name")) == TEXT("Loop")
+		&& float(Sections[1]->AsObject()->GetNumberField(TEXT("startTime"))) == Length
+		&& Sections[1]->AsObject()->GetStringField(TEXT("nextSection")) == TEXT("Loop") && Sections[2]->AsObject()->HasTypedField<EJson::Null>(TEXT("nextSection")),
+		TEXT("montage sections"));
+
+	const TArray<TSharedPtr<FJsonValue>>& Events = Data->GetArrayField(TEXT("events"));
+	Expect(Errors, Events.Num() == 2 && !Events[0]->AsObject()->GetBoolField(TEXT("immediate")) && Events[1]->AsObject()->GetBoolField(TEXT("immediate"))
+		&& Events[1]->AsObject()->GetStringField(TEXT("name")) == TEXT("RxWindow") && float(Events[1]->AsObject()->GetNumberField(TEXT("time"))) == Length,
+		TEXT("montage events"));
+	Expect(Errors, Data->GetArrayField(TEXT("curves")).Num() == 1, TEXT("montage curves"));
+
+	// 블렌드 프로필(21.8절): 스켈레톤은 하위 객체 덤프, montage는 "스켈레톤 경로:이름" 참조다. 엔진 에셋은 고치지 않는다.
+	USkeleton* Skeleton = DuplicateObject<USkeleton>(Clip->GetSkeleton(), GetTransientPackage());
+	URocksExportGoldenLibrary::AddBlendProfiles(*Skeleton);
+	URocksExportGoldenLibrary::UseBlendProfiles(*Montage, *Skeleton);
+	FRocksAssetBody SkeletonBody;
+	FRocksAssetBody ProfileBody;
+	FRocksSkeletonExtractor::Extract(*Skeleton, SkeletonBody);
+	FRocksAnimMontageExtractor::Extract(*Montage, ProfileBody);
+	const TSharedPtr<FJsonObject> SkeletonSettings = ParseJson(SkeletonBody.Settings);
+	const TSharedPtr<FJsonObject> ProfileSettings = ParseJson(ProfileBody.Settings);
+	Expect(Errors, SkeletonSettings.IsValid() && ProfileSettings.IsValid(), TEXT("blend profile JSON"));
+	if (SkeletonSettings.IsValid() && ProfileSettings.IsValid())
+	{
+		const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
+		const TArray<TSharedPtr<FJsonValue>>& Profiles = SkeletonSettings->GetArrayField(TEXT("BlendProfiles"));
+		const int32 Existing = Clip->GetSkeleton()->BlendProfiles.Num();
+		const bool bCount = Profiles.Num() == Existing + 2;
+		Expect(Errors, bCount, TEXT("blend profile count"));
+		if (bCount)
+		{
+			const TSharedPtr<FJsonObject> Fast = Profiles[Existing]->AsObject();
+			const TSharedPtr<FJsonObject> FastProperties = Fast->GetObjectField(TEXT("properties"));
+			const TArray<TSharedPtr<FJsonValue>>& Entries = FastProperties->GetArrayField(TEXT("ProfileEntries"));
+			Expect(Errors, Fast->GetStringField(TEXT("subobject")) == TEXT("RxFast") && FastProperties->GetStringField(TEXT("Mode")) == TEXT("TimeFactor")
+				&& Profiles[Existing + 1]->AsObject()->GetObjectField(TEXT("properties"))->GetStringField(TEXT("Mode")) == TEXT("WeightFactor"), TEXT("blend profile name or mode"));
+			Expect(Errors, Entries.Num() == 2 && Entries[0]->AsObject()->GetNumberField(TEXT("BlendScale")) == 0.5
+				&& Entries[0]->AsObject()->GetObjectField(TEXT("BoneReference"))->GetStringField(TEXT("BoneName")) == Bones.GetBoneName(Bones.GetRawBoneNum() - 1).ToString(),
+				TEXT("blend profile entries"));
+		}
+
+		Expect(Errors, ProfileSettings->GetObjectField(TEXT("BlendProfileIn"))->GetStringField(TEXT("objectPath")) == Skeleton->GetPathName() + TEXT(":RxFast")
+			&& ProfileSettings->GetStringField(TEXT("BlendModeIn")) == TEXT("Standard")
+			&& ProfileSettings->GetStringField(TEXT("BlendModeOut")) == TEXT("Inertialization"), TEXT("montage blend profile or mode"));
+	}
+	Expect(Errors, Body.References.ContainsByPredicate([](const FRocksPropertyDumper::FReference& Reference) { return Reference.Path == ClipPath && Reference.bHard; }),
+		TEXT("montage references miss the clip"));
+}
+
 void RocksExportSelfTest::RunPhysicalMaterialExtraction(TArray<FString>& Errors)
 {
 	using namespace RocksExportSelfTestPrivate;
@@ -1762,8 +1914,11 @@ bool RocksExportSelfTest::RunAll(TArray<FString>& Errors)
 	RunTextureExtraction(Errors);
 	RunStaticMeshExtraction(Errors);
 	RunSkeletalExtraction(Errors);
+	RunClothingExtraction(Errors);
 	RunAnimationExtraction(Errors);
+	RunMontageExtraction(Errors);
 	RunPhysicalMaterialExtraction(Errors);
+	RunPhysicsAssetExtraction(Errors);
 	RunMaterialExtraction(Errors);
 	RunSubstrateExtraction(Errors);
 	RunMaterialBaking(Errors);

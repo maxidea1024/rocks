@@ -82,7 +82,7 @@ Result<void> Actor::MakeNoise(float loudness, ObjectHandle instigator, Optional<
     // UE AActor::MakeNoise: instigator가 없으면 GetInstigator(), 그래도 없으면 보내지 않는다.
     ActorNoise noise;
     noise.noiseMaker = Handle();
-    noise.instigator = instigator.IsNull() ? instigator_ : instigator;
+    noise.instigator = instigator.IsNull() ? Instigator() : instigator;
     if (noise.instigator.IsNull()) {
         Log::Warning(LogWorld, "Noise from actor #{Slot} ignored: no instigator", Handle().slot);
         return Result<void>::Success();
@@ -130,10 +130,35 @@ void Actor::DeferEditEffect(EditEffect effect) noexcept {
     }
 
     pendingEditEffects_ |= EditEffectBit(effect);
-    // 넣지 못하면 비트를 지워 다음 편집이 다시 넣게 한다(원인은 QueueEditEffect가 남긴다).
-    if (!world_->QueueEditEffect(Handle())) {
-        ReleaseEditEffect(effect);
+    world_->QueueEditEffect(Handle());
+}
+
+uint32 Actor::RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept {
+    // 리플렉션 필드라 참조 교체(ReplaceReferences)가 이미 옮겼을 수 있다. 그때는 바꿀 것이 없다.
+    uint32 changed = 0;
+    if (ObjectHandle owner = Owner(); RemapRegenerationHandle(owner, remap, user) != 0) {
+        changed += AssignOwner(WeakObjectRef<Actor>(owner)) ? 1 : 0;
     }
+
+    if (ObjectHandle instigator = Instigator();
+        RemapRegenerationHandle(instigator, remap, user) != 0) {
+        changed += AssignInstigator(WeakObjectRef<Actor>(instigator)) ? 1 : 0;
+    }
+
+    return changed;
+}
+
+void Actor::OnOwnerAssigned() noexcept {
+    if (world_ != nullptr) {
+        world_->NoticeAnnouncedActor(ActorNoticeKind::OwnerChanged, Handle(), ObjectHandle{});
+    }
+}
+
+void Actor::LinkOwnership(ObjectHandle owner, ObjectHandle instigator) noexcept {
+    owner_ = WeakObjectRef<Actor>(owner);
+    ROCKS_NET_DIRTY(owner_);
+    instigator_ = WeakObjectRef<Actor>(instigator);
+    ROCKS_NET_DIRTY(instigator_);
 }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -194,6 +219,19 @@ Result<void> Actor::SetActorHiddenInGame(bool hidden) noexcept {
 
     return assigned;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+void Actor::SetTemporarilyHiddenInEditor(bool hidden) noexcept {
+    if (temporarilyHiddenInEditor_ == hidden) {
+        return;
+    }
+
+    temporarilyHiddenInEditor_ = hidden;
+    if (world_ != nullptr) {
+        world_->ApplyActorVisibility(Handle());
+    }
+}
+#endif
 
 Result<void> Actor::SetActorEnableCollision(bool enable) noexcept {
     // SetActorHiddenInGame과 같은 규칙이다.
@@ -371,6 +409,10 @@ Vec3d Actor::ActorLocation() const noexcept {
     auto location = world_->With<SceneComponent>(
         root, [](SceneComponent& scene) noexcept { return scene.WorldLocation(); });
     return location ? location.Value() : Vec3d();
+}
+
+bool Actor::HasAuthority() const noexcept {
+    return world_ == nullptr || world_->HasActorAuthority(Handle());
 }
 
 bool Actor::ActorEyesViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept {

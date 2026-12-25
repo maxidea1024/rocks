@@ -521,6 +521,11 @@ TEST(Light_SettersValidateValues) {
         CHECK(light.SetCloudShadowDepthBias(-0.5f) && light.SetCloudShadowExtent(16000.0f));
         CHECK(light.SetCloudShadowStrength(2.0f) && light.SetCloudShadowMapResolutionScale(0.25f));
         CHECK(light.CastsCloudShadows() && light.CastsShadowsOnClouds());
+        // 대기 그림자·픽셀마다 투과율(Renderer 53.6절)은 기본 끔이다.
+        CHECK(!light.CastsShadowsOnAtmosphere() && !light.UsesPerPixelAtmosphereTransmittance());
+        CHECK(light.SetCastShadowsOnAtmosphere(true) &&
+              light.SetPerPixelAtmosphereTransmittance(true));
+        CHECK(light.CastsShadowsOnAtmosphere() && light.UsesPerPixelAtmosphereTransmittance());
         CHECK(light.CloudShadowDepthBias() == -0.5f && light.CloudShadowExtent() == 16000.0f);
     });
     CHECK(directionalChecked);
@@ -648,6 +653,7 @@ TEST(Light_MobilityGatesDataChanges) {
                 });
             CHECK(awakeChecked);
         }
+
         REQUIRE(world.Shutdown());
     }
 }
@@ -1076,11 +1082,11 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
     // bloom 다섯 — 40.5g절 LS1)·LocalLight 3·Point 5·Spot 2·Rect 7(source texture 셋
     // — 32.14.5절)·Directional 30(광선 축 가림 넷 — LS1, 구름 산란 배율 — Renderer 44.5b절 VC2,
     // 구름 그림자 아홉 — 44.5d절 VC4)·Sky 13(구름 sky AO 다섯 — 44.5e절 VC5), 광원 Actor 1(선언
-    // root — Prefab 10.7절)이다. 에디터 데이터 빌드는 Actor에 편집 전용 필드가 넷 더 있다(label —
-    // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절).
-    // LightComponent는 에디터 데이터 빌드에 EditorOnly lightBakeSettings가 하나 더 있다(하늘
-    // 광원에는 없다 — Ignis 14.8.1절).
-    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 4 : 0;
+    // root — Prefab 10.7절)이다. 에디터 데이터 빌드는 Actor에 편집 전용 필드가 다섯 더 있다(label —
+    // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절, folderId
+    // — RocksStrata 46.3절). LightComponent는 에디터 데이터 빌드에 EditorOnly lightBakeSettings가
+    // 하나 더 있다(하늘 광원에는 없다 — Ignis 14.8.1절).
+    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 5 : 0;
     constexpr usize LightBakeFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     // Component는 에디터 데이터 빌드에 편집 전용 componentLabel 필드가 하나 더 있다
     // (Docs/Design/RocksStrata/47-ComponentTree.ko.md).
@@ -1099,12 +1105,12 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
         {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(),
          65 + LightBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(),
-         84 + LightBakeFields + ComponentEditorFields, false},
+         86 + LightBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(),
          40 + ComponentEditorFields, false},
-        {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields, true},
-        {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 14 + ActorEditorFields, false},
-        {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 14 + ActorEditorFields, false},
+        {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields, true},
+        {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 16 + ActorEditorFields, false},
+        {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 16 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {
         auto lease = types.Acquire(entry.id);

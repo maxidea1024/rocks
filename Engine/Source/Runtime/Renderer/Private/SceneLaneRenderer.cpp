@@ -101,9 +101,13 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
         return;
     }
 
-    // Project 집합 교체를 따른다(MaterialSystem 11.6절 MDS-3 세부 — 실패하면 지금 집합으로 그린다,
-    // 원인은 RendererLaneScenes가 Error로 남긴다).
+    // 셰이더 교체를 이 프레임 경계에서도 받는다. UI 프레임만 받으면 창이 바뀌지 않는 동안(창에
+    // 보이지 않는 타깃만 그리는 썸네일 등) 새 묶음을 채택할 자리가 없다. 엔진 집합 교체는 UI
+    // 렌더러가 다음 UI 프레임에 집합 비교로 따른다. 이어서 Project 집합 교체를 따른다
+    // (MaterialSystem 11.6절 MDS-3 세부 — 실패하면 지금 집합으로 그리고, 원인은 RendererLaneScenes가
+    // Error로 남긴다).
     if (resources_ != nullptr) {
+        (void)resources_->ApplyShaderUpdates(nullptr);
         (void)scenes_.SetProjectShaders(*cache_, resources_->ProjectShaders());
     }
 
@@ -113,6 +117,8 @@ void SceneLaneRenderer::Render(RenderFrameContext& context,
     scenes_.SetSparseVolumeTextureStreamingSettings(packet.settings.sparseVolumeTextureStreaming);
     scenes_.SetTerrainSettings(packet.settings.terrain);
     scenes_.SetPostChainSettings(packet.settings.postChain);
+    scenes_.SetSystemSettings(packet.settings.system);
+    pool_->SetTransientAliasing(packet.settings.system.transientAliasing);
     outputs_.Clear();
     {
         RenderGraph graph(MakeRenderGraphDesc(context, *pool_));

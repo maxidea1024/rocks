@@ -8,11 +8,15 @@
 #include <Core/Text/String.h>
 #include <Core/TypeKey.h>
 #include <EngineAssets/ComponentAssetLoader.h>
+#include <EnginePlume/PlumeRuntimeLightRenderer.h>
+#include <EnginePlume/PlumeRuntimeMeshRenderer.h>
+#include <EnginePlume/PlumeRuntimeRibbonRenderer.h>
 #include <EnginePlume/PlumeRuntimeSpriteRenderer.h>
 #include <EnginePlume/PlumeSystemRuntimeInput.h>
 #include <Plume/PlumeBoundsCalculator.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEmitterSimSettings.h>
+#include <Plume/PlumeRendererBoundsNames.h>
 #include <Plume/PlumeSimUserParameter.h>
 #include <Plume/PlumeSystemSimSettings.h>
 
@@ -27,9 +31,14 @@ namespace rocks {
 //   묶음마다 복사해 tickGroup과 이미터 estimate만 바꾼다(estimate는 실행 중 바뀌므로 World
 //   subsystem 기록에 둔다 — 여기서는 비어 있다).
 // - emitters: 이미터 설정(slot 차례).
-// - userParameters: 값 타입 User 매개변수의 선언과 기본값(Object·DataPort는 PU7 — 건너뛴다).
+// - userParameters: User 매개변수마다 선언과 기본값(Object는 기본 객체 object — 에셋 Registry
+// handle,
+//   DataPort는 선언만이고 값은 PU15 — 10.17.4절 PU7d3a).
 // - requireCurrentFrameData: 실효 phase 계산에 쓴다(거짓이면 ForceFirst — 8.22.6절).
-// - boundsCalculators·spriteRenderers: 렌더러에서 푼 경계 서술과 Sprite layout(10.12.5절).
+// - boundsCalculators·boundsNames: 렌더러에서 푼 경계 서술과 그 열 이름(slot마다 같은 차례 —
+//   서술의 이름 view가 boundsNames 문자열을 가리킨다, 10.14.6절).
+// - spriteRenderers·ribbonRenderers·meshRenderers·lightRenderers: 켜진 이미터의 켜진 렌더러
+//   layout(10.12.5·10.14.5절 — 이미터·렌더러 차례).
 //
 // 사용 예(통지 안 — 보통은 ReadPlumeSystemRuntimeData가 한다):
 //   auto made = MakePlumeSystemRuntimeData(Move(compiled), input, allocator);
@@ -58,13 +67,20 @@ struct ROCKS_ENGINEPLUME_API PlumeSystemRuntimeData final : ComponentAssetShared
     // 이미터마다 켜진 렌더러의 경계 계산 서술이다(Dynamic 경계 이미터만 — emitters[i].
     // boundsCalculators가 가리킨다, 10.12.5절).
     Array<Array<PlumeBoundsCalculator>> boundsCalculators;
-    // 켜진 이미터의 켜진 Sprite 렌더러다(이미터 slot → renderers 차례 — 10.12.5절).
+    // boundsCalculators와 같은 모양의 열 이름 원본이다(Light 서술의 이름 view가 가리킨다
+    // — 10.14.6절).
+    Array<Array<PlumeRendererBoundsNames>> boundsNames;
+    // 켜진 이미터의 켜진 렌더러 layout이다(종류별, 이미터 slot → renderers 차례
+    // — 10.12.5·10.14.5절).
     Array<PlumeRuntimeSpriteRenderer> spriteRenderers;
+    Array<PlumeRuntimeRibbonRenderer> ribbonRenderers;
+    Array<PlumeRuntimeMeshRenderer> meshRenderers;
+    Array<PlumeRuntimeLightRenderer> lightRenderers;
 };
 
 // 읽은 컴파일 결과와 자산 필드로 공유 실행 데이터를 만든다(8.22.4절 변환 테이블). 자산 관리자 없이
-// 부를 수 있는 순수 변환이다. 경고(객체 User 값, 켜진 렌더러가 경계 서술을 내지 않는 Dynamic 경계
-// 이미터, Sprite binding 타입 불일치)는 여기서 한 번 낸다.
+// 부를 수 있는 순수 변환이다. 경고(DataPort User 값 — PU15 전, 켜진 렌더러가 경계 서술을 내지 않는
+// Dynamic 경계 이미터, Sprite binding 타입 불일치)는 여기서 한 번 낸다.
 //
 // 사용 예:
 //   auto made = MakePlumeSystemRuntimeData(Move(compiled), input, allocator);

@@ -4,6 +4,7 @@
 #include <UiCore/Styles/CheckBoxStyle.h>
 #include <UiCore/Styles/ComboBoxStyle.h>
 #include <UiCore/Styles/ChartStyle.h>
+#include <UiCore/Styles/CodeEditorStyle.h>
 #include <UiCore/Styles/ColorPickerStyle.h>
 #include <UiCore/Styles/SpinBoxStyle.h>
 #include <UiCore/Styles/DockTabStyle.h>
@@ -49,6 +50,8 @@ inline constexpr BoxShadow ShadowElevationHigh{
 inline constexpr StringView ToolTipStyleName = "ToolTip";
 inline constexpr StringView ComboButtonStyleName = "ComboButton";
 inline constexpr StringView SimpleButtonStyleName = "SimpleButton";
+// 글자가 있는 단순 버튼(SimpleLabelButtonStyle)이다.
+inline constexpr StringView SimpleLabelButtonStyleName = "SimpleLabelButton";
 inline constexpr StringView ButtonStyleName = "Button";
 inline constexpr StringView PrimaryButtonStyleName = "PrimaryButton";
 inline constexpr StringView MenuStyleName = "Menu";
@@ -91,10 +94,11 @@ inline constexpr Vec4 ButtonPadding{12.0f, 1.5f, 12.0f, 1.5f};
 inline constexpr Vec4 PressedButtonPadding{12.0f, 2.5f, 12.0f, 0.5f};
 inline constexpr Vec4 SimpleButtonPadding{2.0f, 1.0f, 2.0f, 1.0f};
 inline constexpr Vec4 PressedSimpleButtonPadding{2.0f, 2.0f, 2.0f, 0.0f};
-// 글자 + 아이콘 단순 버튼 여백(UE SimpleButtonLabelAndIcon — 1489–1491행)과 아이콘이 있는 주 동작
-// 버튼 여백(UE PrimaryButtonLabelAndIcon*Padding — 1457–1458행)이다.
-inline constexpr Vec4 SimpleLabelButtonPadding{4.0f, 1.0f, 4.0f, 1.0f};
-inline constexpr Vec4 PressedSimpleLabelButtonPadding{4.0f, 2.0f, 4.0f, 0.0f};
+// 글자가 있는 단순 버튼 여백과 아이콘이 있는 주 동작 버튼 여백(UE PrimaryButtonLabelAndIcon*Padding
+// — 1457–1458행)이다. 단순 버튼은 UE SimpleButtonLabelAndIcon(4)보다 넓은 8이다 — 올림 배경이
+// 글자에 붙지 않게 한다(Docs/Design/RocksStrata 44.4.5절).
+inline constexpr Vec4 SimpleLabelButtonPadding{8.0f, 1.0f, 8.0f, 1.0f};
+inline constexpr Vec4 PressedSimpleLabelButtonPadding{8.0f, 2.0f, 8.0f, 0.0f};
 inline constexpr Vec4 PrimaryIconButtonPadding{4.0f, 1.5f, 4.0f, 1.5f};
 inline constexpr Vec4 PressedPrimaryIconButtonPadding{4.0f, 2.5f, 4.0f, 0.5f};
 // 눌림 여백은 보통 여백에서 내용을 이만큼 내린 값이다(위 +1·아래 -1 — UE PressedButtonMargins·
@@ -115,7 +119,8 @@ ROCKS_UICORE_API const ButtonStyle& PrimaryButtonStyle() noexcept;
 // 아이콘·단순 버튼 스타일이다(UE "SimpleButton" = SimpleButtonIconOnly — 1493–1495행, 1508행).
 ROCKS_UICORE_API const ButtonStyle& SimpleButtonStyle() noexcept;
 
-// 글자 + 아이콘 단순 버튼 스타일이다(UE "SimpleButtonLabelAndIcon" — 1489–1491행, 1509행).
+// 글자가 있는 단순 버튼 스타일이다(UE "SimpleButtonLabelAndIcon" 모양, 가로 여백은 8). 활성 스타일
+// 집합의 이름은 SimpleLabelButtonStyleName이다.
 ROCKS_UICORE_API const ButtonStyle& SimpleLabelButtonStyle() noexcept;
 
 // 아이콘이 있는 주 동작 버튼 스타일이다(UE PrimaryButton + PrimaryButtonLabelAndIcon 여백 —
@@ -216,6 +221,13 @@ ROCKS_UICORE_API const ComboBoxStyle& DefaultSimpleComboBoxStyle() noexcept;
 // 콤보 펼침 목록 행 스타일이다(UE "ComboBox.Row" — 1620–1640행: 바탕 없음·올림 Color(Primary),
 // 선택 행 바탕 없음·올림 Primary, 초점 선택 RB(Transparent, 4, Select, 1), 글자 White).
 ROCKS_UICORE_API const TableRowStyle& DefaultComboBoxRowStyle() noexcept;
+// 목록 행 스타일이다(UE "TableView.Row" — StarshipCoreStyle.cpp 2174–2196행: 바탕 Recessed, 올림
+// SelectHover, 선택 Select, 초점 없는 선택 SelectInactive, 글자 Foreground, 선택 글자
+// ForegroundHover).
+ROCKS_UICORE_API const TableRowStyle& DefaultTableRowStyle() noexcept;
+// 바탕 없는 목록 행 스타일이다(UE "SimpleTableView.Row" — 메뉴나 팝업처럼 바탕을 이미 칠한 곳에
+// 놓는 목록. 선택 글자는 ForegroundInverted).
+ROCKS_UICORE_API const TableRowStyle& DefaultSimpleTableRowStyle() noexcept;
 
 // 숫자 입력 글자 칸 여백과 채움 막대 안쪽 여백이다(UE "SpinBox" TextPadding (7, 2.5)·InsetPadding
 // 1).
@@ -247,6 +259,16 @@ inline constexpr LinearColor ColorPreviewOverlay{0.0f, 0.0f, 0.0f, 0.4f};
 ROCKS_UICORE_API const ColorPickerStyle& DefaultColorPickerStyle() noexcept;
 // 차트 여백 기본값이다(42.7절 UWS4c — 앱 스타일 "Chart", 멤버 기본값과 같다).
 ROCKS_UICORE_API const ChartStyle& DefaultChartStyle() noexcept;
+// 코드 편집기의 색과 여백이다(53.13.7절 — 앱 스타일 "CodeEditor"). 구문 색은 UE
+// SyntaxHighlight.SourceCode.* 값이다.
+ROCKS_UICORE_API const CodeEditorStyle& DefaultCodeEditorStyle() noexcept;
+// 밝은 바탕에 쓰는 구문 색이다(53.13.7절). 밝은 테마를 쓰는 앱이 "CodeEditor" 스타일에 넣는다.
+//
+// 사용 예:
+//   CodeEditorStyle style = DefaultCodeEditorStyle();
+//   style.syntax = LightCodeSyntaxColors();
+//   (void)styles.Set<CodeEditorStyle>(CodeEditorStyleName, style);
+ROCKS_UICORE_API const CodeSyntaxColors& LightCodeSyntaxColors() noexcept;
 
 // 편집 글자 상자의 반경·여백이다(UE "NormalEditableTextBox" — StarshipCoreStyle.cpp 1364–1378행:
 // RB(…, InputFocusRadius 4, …), Padding (8, 3, 8, 4)).

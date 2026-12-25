@@ -59,6 +59,9 @@ Result<void> ApplyNodeDragStart(OrderedSet<Guid>& selection, Guid node,
 Result<void> ApplyMarquee(const OrderedSet<Guid>& current, const OrderedSet<Guid>& affected,
                           GraphMarqueeMode mode, OrderedSet<Guid>& out) noexcept;
 
+// from을 to에 복사한다(순서 그대로, to는 먼저 비운다). 오류: 할당 실패(to는 일부만 찰 수 있다).
+Result<void> CopySelectionSet(const OrderedSet<Guid>& from, OrderedSet<Guid>& to) noexcept;
+
 // 두 집합이 순서와 무관하게 같은지다(선택 변경 통지를 거른다).
 bool SameSelection(const OrderedSet<Guid>& left, const OrderedSet<Guid>& right) noexcept;
 

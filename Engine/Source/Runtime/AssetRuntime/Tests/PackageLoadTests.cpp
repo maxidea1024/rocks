@@ -426,9 +426,9 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 Plume 시스템 쿠킹 컴파일 경고다(Docs/Design/Plume/08-Simulation/
-    // 08.22-Pu5hWorldAndComponent.ko.md 8.22.12절 PU5h3b2).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::PlumeSystemCompileWarning);
+    // 마지막 값은 Plume Mesh LOD binding 미해결 경고다(Docs/Design/Plume/10-Renderers/
+    // 10.17-Pu7dMeshPrep.ko.md 10.17.2절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::PlumeMeshLodBindingUnresolved);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -444,6 +444,8 @@ TEST(AssetPackage_DiagnosticNames) {
           StringView("CorruptPackage"));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::StaleIndexTags));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::LocalizedVariantTypeNotSupported));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::AnimationCompositionNotPlayable));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAnimationComposition));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapUvPackFailed));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::LightmapSettingAdjusted));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidStreamingSettings));
@@ -460,5 +462,8 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::SoundGraphReferencesOutOfSync));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeSystemCompileFailed));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeSystemCompileWarning));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutUnsupportedFormat));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutDegenerateHull));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeMeshLodBindingUnresolved));
 }
 } // namespace package_load_tests_file

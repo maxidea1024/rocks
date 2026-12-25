@@ -268,29 +268,34 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         usize fields;
     };
 
-    // 에디터 데이터 빌드는 Actor에 편집 전용 필드가 넷 더 있다(label —
-    // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절).
-    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 4 : 0;
+    // 에디터 데이터 빌드는 Actor에 편집 전용 필드가 다섯 더 있다(label —
+    // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절, folderId
+    // — RocksStrata 46.3절).
+    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 5 : 0;
     // Component에도 편집 전용 이름(componentLabel)이 하나 더 있다(Docs/Design/RocksStrata 47장
     // CT3).
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
+    // Level에는 편집 전용 폴더 목록(folders — RocksStrata 46.3절)이 하나 더 있다.
+    constexpr usize LevelEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         // tickSettings(A5c)가 Actor·Component에 하나씩, 태그(31.4절 tags·componentTags)가 하나씩,
         // Actor 이벤트 필드 셋(actorHit·actorOverlapBegan·actorOverlapEnded — PhysicsModule
         // 7.1.14절)이 더해졌다(파생은 상속 필드를 함께 센다). Actor 마커 셋(hidden·
-        // actorEnableCollision·initialLifeSpan — WorldSettings 3.4.1절)도 더해졌다.
+        // actorEnableCollision·initialLifeSpan — WorldSettings 3.4.1절)도 더해졌다. 소유자와
+        // 원인(owner·
+        // instigator — 엔진 런타임 44.13절)도 필드다.
         // Level: actors·name + 실행 중 생성 목록 spawnedActors(Transient — Prefab 12.2.1절) + 배치
         // 기록 placements(Prefab 14.7절) + 펼친 노드 참조 행 expandedReferences(Prefab 14.8절) +
         // 레벨 스크립트 levelScript(LevelScript LS1).
-        {ObjectTypeIdOf<Level>(), TypeId{}, 6},
-        {ObjectTypeIdOf<Actor>(), TypeId{}, 13 + ActorEditorFields},
+        {ObjectTypeIdOf<Level>(), TypeId{}, 6 + LevelEditorFields},
+        {ObjectTypeIdOf<Actor>(), TypeId{}, 15 + ActorEditorFields},
         {ObjectTypeIdOf<Component>(), TypeId{}, 3 + ComponentEditorFields},
         // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 변환
         // 사건
         // transformUpdated(Navigation 2.7.3절) + 상속
         // tickSettings·enabled·componentTags.
         {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 15 + ComponentEditorFields},
-        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 17 + ActorEditorFields},
+        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 19 + ActorEditorFields},
         {ObjectTypeIdOf<SaveComponent>(), ObjectTypeIdOf<SceneComponent>(),
          17 + ComponentEditorFields},
     };

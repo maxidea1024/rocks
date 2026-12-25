@@ -99,7 +99,7 @@ MS2a는 세 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 | OpacityMask | OpacityMask `OpacityMask` | Masked(Surface·UserInterface) |
 | PixelDepthOffset | PixelDepthOffset `PixelDepthOffset` | Surface, 반투명이 아니거나 반투명 velocity를 쓸 때(`outputTranslucentVelocity`) |
 | AmbientOcclusion | Surface `AmbientOcclusion` | Surface·DeferredDecal. UE는 Surface에서 lit shading model일 때만이고 shading model은 MS2d가 Surface 입력에서 구하므로 그때 좁힌다 |
-| Refraction | Surface `Refraction` | Surface, 반투명 ∧ AlphaHoldout·Modulate 아님 ∧ `usesDistortion` ∧ `refractionMethod` ≠ IndexOfRefractionFromF0(SingleLayerWater 조건은 MS2d) |
+| Refraction | Surface `Refraction` | Surface, 반투명 ∧ AlphaHoldout·Modulate 아님 ∧ `refractionMethod` ≠ None(UE `bUsesDistortion` — 5.6.1절 개정 172) ∧ `refractionMethod` ≠ IndexOfRefractionFromF0(SingleLayerWater 조건은 MS2d) |
 | SurfaceThickness | Surface `SurfaceThickness` | Surface ∧ `thinSurface` |
 
 Surface·Attributes·CustomizedUv0–7·Displacement 핀은 MS2a에서 번역하지 않는다: 연결이 있으면 `NotYetLowered`다(Surface·Attributes·Displacement는 MS2d, CustomizedUv는 MS2b). 연결이 없는 핀은 진입점에 기본값을 낸다(7.3절 "쓰지 않는 함수는 기본값").
@@ -134,7 +134,7 @@ Surface·Attributes·CustomizedUv0–7·Displacement 핀은 MS2a에서 번역하
 
 - Unlit 판정은 UE `IsUnlit`(`EngineTypes.h:761`)처럼 집합에 Unlit이 **들어 있는지**다. 동적 shading model이 Unlit과 lit을 함께 내면 통과한다.
 - 넣지 않는 것: LightFunction·PostProcess의 Unlit 규칙(Rocks는 영역이 Unlit을 정한다), Modulate의 lit 금지(UE도 Substrate에서는 걸지 않는다), Volume의 skeletal mesh 사용 금지(정점 입력 목록은 번역 입력이 아니다 — 8.4절. 넣는다면 그 목록을 아는 쿠킹 처리기의 몫이다), Modulate의 AfterDOF 제한(모든 데스크톱 백엔드가 dual-source blending을 준다).
-- 규칙이 늘면 성공으로 캐시된 번역도 다시 검사해야 한다. `MaterialTranslationRuleVersion`(MaterialCompiler, 지금 1)을 번역 키와 쿠킹 설정 키에 쓰고, 규칙을 더하거나 조일 때 올린다.
+- 규칙이 늘면 성공으로 캐시된 번역도 다시 검사해야 한다. `MaterialTranslationRuleVersion`(MaterialCompiler, 지금 2)을 번역 키와 쿠킹 설정 키에 쓰고, 규칙을 더하거나 조일 때 올린다.
 
 - **상수 접기 편차.** Round 상수는 짝수 쪽으로 접는다(GPU `round`와 같다). UE preshader는 0.5에서 올리는 `RoundToFloat`(`ShaderValue.cpp:971`)라 uniform 식에서만 다를 수 있다.
 - **원문 위치.** 같은 값을 여러 노드가 만들면 원인 위치는 NodeId가 가장 작은 노드다(빌더가 다시 만날 때 고친다). 그래서 위치 지도도 노드·간선 저장 순서와 무관하다. 원인 위치는 hash-consing 키·IR hash에 들지 않는다.

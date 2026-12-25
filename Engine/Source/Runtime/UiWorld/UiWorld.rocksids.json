@@ -94,8 +94,36 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::cylinderArcAngle_",
+      "id": "f65cb18d70f44f8a95aaf0e17031456b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::drawAtDesiredSize_",
+      "id": "4dd17bd7ebe1439b8c9fcf174f0f1da3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::drawSize_",
       "id": "79e3d3eb2d4d45e5831c48f8a1b1b6da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::geometryMode_",
+      "id": "dc29b9563a51430ea95d7432dcf540a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::manualRedraw_",
+      "id": "6177da0831e649f683a379cdb23f07bb",
       "aliases": [],
       "retired": false
     },
@@ -115,6 +143,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::receiveHardwareInput_",
+      "id": "f0cd63becfbe4777a90c27f35e384532",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::redrawInterval_",
+      "id": "27696ff856d54ac2a67303ea8148374d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::screenSpace_",
       "id": "293ce938328e4cd282b8f7db7cc7ab2a",
       "aliases": [],
@@ -129,8 +171,134 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::tickWhenOffscreen_",
+      "id": "908c59487a064a9c98820bb5bc6c9fdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::timingPolicy_",
+      "id": "52b14c2fcb274112b036d8d89c01188f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::widgetAsset_",
+      "id": "e2d580c69e7441bf83d9e7efacdce504",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::widgetClass_",
+      "id": "812d5c9d3f0045b79ad74d79b1d27bb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::widget_",
       "id": "e9c23321986c449fa18ebe4152b774ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::windowFocusable_",
+      "id": "722a6a35c13c46ffa57a393bed2fb6ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::hitTesting_",
+      "id": "adeda95529624d00b5871dac9fafad86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::hoveredWidgetChanged",
+      "id": "28567b5744ee412dac8490e160115ea5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::interactionDistance_",
+      "id": "c8b404ac8e594ea9bbedf583d1495838",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::pointerIndex_",
+      "id": "87b1989df35144a8ae458b9f22a1d394",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::showDebug_",
+      "id": "f15c82b8411f484caf9cc647e720127c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::source_",
+      "id": "54f48565c9bd4ad68714cbd89d88b391",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::traceChannel_",
+      "id": "ad9b36111c8d48debee319ef13d40170",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::virtualUserIndex_",
+      "id": "b0c578401edc4da2b0c156ef5227b10e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::WorldWidgetComponent::RequestRedraw",
+      "id": "b6113a2acb4c422ca686eb4b501e7492",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::IsOverFocusable",
+      "id": "959991cc93804239ba8c10b99f0fbd6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::IsOverHitTestVisible",
+      "id": "69f14f81515c4b14beb89a478903b3cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::IsOverInteractable",
+      "id": "3c3d869982ba449fa93cfafa2b685fbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::LocalHitLocation",
+      "id": "98c44aa230d049348a326cbc5dcf7deb",
       "aliases": [],
       "retired": false
     },
@@ -164,6 +332,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui::WidgetGeometryMode",
+      "id": "d68af186782243aa999e37bbe9b8a302",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetInteractionSource",
+      "id": "2ebf669cea07421286505682ccdda013",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui::WidgetSpace",
       "id": "c08f18a3800449b5b7b8cbeba3c18ed2",
       "aliases": [],
@@ -171,8 +353,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui::WidgetTimingPolicy",
+      "id": "18a3e59d644642429cabc60a6774a95c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui::WorldWidgetComponent",
       "id": "6b0cc10eadd245fab59aa9280ed33dd0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WorldWidgetInteractionComponent",
+      "id": "053ae495e84c43c8b99d21f86d7061b9",
       "aliases": [],
       "retired": false
     }

@@ -3,6 +3,7 @@
 #include <Core/Math/Rect.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
+#include <GraphView/GraphSliceLine.h>
 #include <UiCore/Element.h>
 
 namespace rocks::editor {
@@ -13,13 +14,17 @@ inline constexpr float GraphMarqueeDashLength = 3.0f;
 inline constexpr float GraphMarqueeLineThickness = 1.0f;
 // marquee 점선 색이다(UE MarqueeSelection 흰색).
 inline constexpr LinearColor GraphMarqueeColor{1.0f, 1.0f, 1.0f, 1.0f};
+// 자르기 선의 색·대시·두께다(패널 px — 11.4.15절 GD-V128, UE SGraphPanel).
+inline constexpr LinearColor GraphSliceColor{1.0f, 0.9f, 0.1f, 1.0f};
+inline constexpr float GraphSliceDashLength = 8.0f;
+inline constexpr float GraphSliceLineThickness = 2.0f;
 // 연결 drag 피드백 상자의 커서에서 떨어진 거리다(패널 px — UE DecoratorAdjust = 커서 크기).
 inline constexpr Vec2 GraphConnectFeedbackOffset{16.0f, 16.0f};
 
 // 캔버스 맨 위 덧층이다(Docs/Design/NodeGraph 11.4절 NG5c GD-V23 — 연결선 층·노드 층 위). marquee
 // 사각형을 흰 1 px 점선으로 그린다(채움 없음 — UE MarqueeSelection). 포인터는 받지 않는다(캔버스가
-// 받는다). 연결 drag 피드백 상자(NG5d GD-V28 — 캔버스가 만든 ui::ToolTip)를 자식으로 쥐고 커서 옆에
-// 놓는다(미리보기 선은 연결선 층).
+// 받는다). 자르기 선(11.4.15절 GD-V128)은 노란 점선이다. 연결 drag 피드백 상자(NG5d GD-V28 —
+// 캔버스가 만든 ui::ToolTip)를 자식으로 쥐고 커서 옆에 놓는다(미리보기 선은 연결선 층).
 //
 // 수명: 캔버스가 만들고 쥔다. 소유 스레드 전용이다.
 class GraphOverlayLayer final : public ui::Element {
@@ -34,6 +39,9 @@ public:
     const Optional<Box2<float>>& Marquee() const noexcept {
         return marquee_;
     }
+
+    // 그릴 자르기 선이다(패널 좌표 — 비우면 그리지 않는다).
+    void SetSlice(const Optional<GraphSliceLine>& panelLine) noexcept;
 
     // 피드백 상자를 바꾼다(null이면 지운다 — 앞 상자는 자식에서 뗀다). 오류: 자식 더하기
     // 실패(상자는 없는 채다).
@@ -56,6 +64,7 @@ private:
     Result<void> PlaceFeedback(const ui::Geometry& geometry) noexcept;
 
     Optional<Box2<float>> marquee_;
+    Optional<GraphSliceLine> slice_;
     SharedPtr<ui::Element> feedback_;
     Vec2 feedbackCursor_{};
     bool feedbackLeft_ = false;

@@ -1,7 +1,6 @@
 #pragma once
 
-#include "EditorPackageStamp.h"
-
+#include <AssetDatabase/EditorPackageStamp.h>
 #include <AudioAssets/Modulation/ControlMixData.h>
 #include <AudioAssets/Modulation/ControlModulatorData.h>
 #include <Core/Containers/Array.h>

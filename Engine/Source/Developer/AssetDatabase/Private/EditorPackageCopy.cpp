@@ -50,6 +50,24 @@ constexpr AssetMount CopyCheckedMounts[] = {AssetMount::Game, AssetMount::Engine
 Result<void> EditorPackageSet::WriteCopy(AssetId id, StringView absolutePath,
                                          EditorCopyFields* fields, Array<EditorWarning>* warnings,
                                          AssetDiagnostic* failure) noexcept {
+    return WriteCopyAs(id, AssetId{}, absolutePath, fields, warnings, failure);
+}
+
+Result<void> EditorPackageSet::WriteAliasCopy(AssetId id, AssetId alias, StringView absolutePath,
+                                              Array<EditorWarning>* warnings,
+                                              AssetDiagnostic* failure) noexcept {
+    if (alias.IsNull() || alias == id) {
+        return editor_package_detail::EditorFail<void>(
+            failure, editor_package_detail::EditorDiagnostic(AssetDiagnosticCode::None,
+                                                             ErrorCode::InvalidArgument, id));
+    }
+
+    return WriteCopyAs(id, alias, absolutePath, nullptr, warnings, failure);
+}
+
+Result<void> EditorPackageSet::WriteCopyAs(AssetId id, AssetId alias, StringView absolutePath,
+                                           EditorCopyFields* fields, Array<EditorWarning>* warnings,
+                                           AssetDiagnostic* failure) noexcept {
     auto fail = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
         return editor_package_detail::EditorFail<void>(
             failure, editor_package_detail::EditorDiagnostic(code, error, id));
@@ -126,9 +144,13 @@ Result<void> EditorPackageSet::WriteCopy(AssetId id, StringView absolutePath,
         return fail(AssetDiagnosticCode::None, assigned.Error());
     }
 
+    // 이름만 바꾼 사본은 임포트의 출력이 아니다(기록의 owner·출력은 원래 id를 가리킨다).
+    const bool isAlias = !alias.IsNull();
     AssetDiagnostic diagnostic;
-    if (auto planned = PlanHookOutputs(info, id, info.importOwner.View(), info.importRecord.View(),
-                                       plan, diagnostic);
+    if (auto planned = PlanHookOutputs(
+            info, isAlias ? alias : id,
+            isAlias ? Span<const PackageDependencyEntry>() : info.importOwner.View(),
+            isAlias ? Span<const uint8>() : info.importRecord.View(), plan, diagnostic);
         !planned) {
         return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
@@ -155,6 +177,11 @@ Result<void> EditorPackageSet::WriteCopy(AssetId id, StringView absolutePath,
     // 저장과 같은 옵션이다(override 집합·World Soft 참조 거부 포함).
     PackageWriteOptions write;
     FillWriteOptions(info, plan, write);
+    if (isAlias) {
+        write.duplicateId = alias;
+        write.importRecord = {};
+    }
+
     Optional<WorldObjectSoftReferenceCheck> softCheck;
     if (config_.index != nullptr) {
         softCheck.Emplace(*config_.index, *config_.hooks);

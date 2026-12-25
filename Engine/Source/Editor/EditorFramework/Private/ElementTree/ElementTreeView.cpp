@@ -112,7 +112,7 @@ Result<void> ElementTreeView::Initialize() noexcept {
     source_ = source.Value();
     stack_ = stack.Value();
     details_ = details.Value();
-    details_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    details_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     Result<void> built = BuildTopBar();
     if (built) {
         built = BuildHeader();
@@ -309,6 +309,8 @@ Result<void> ElementTreeView::BuildTree() noexcept {
     }
 
     ElementTreeView* self = this;
+    // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다.
+    view.SetRowPainting(ui::ListRowPainting::TextColor);
     view.SetSelectionMode(ui::ListSelectionMode::Single);
     view.SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateLambda(
         [self](ui::SelectionCause) noexcept { self->UpdateDetails(); }));

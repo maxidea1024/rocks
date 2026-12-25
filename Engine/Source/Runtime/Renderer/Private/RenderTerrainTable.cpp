@@ -623,14 +623,16 @@ RenderTerrainTable::ChooseMaterial(uint32 row, uint32 lod,
 
     const RenderMaterialId id = substituted ? materials.EngineDefault() : own;
     const RenderMaterial* material = substituted ? engineDefault : ownMaterial;
-    // 투명·물 지형은 TNR1d다(조용히 빼지 않는다).
-    if (TranslucentPassNeeded(material->traits) || SingleLayerWaterPassNeeded(material->traits)) {
+    // 투명·물 지형은 TNR1d다(조용히 빼지 않는다). 하늘 머티리얼은 지형 표면이 될 수 없다(53.2절
+    // FU2).
+    if (TranslucentPassNeeded(material->traits) || SingleLayerWaterPassNeeded(material->traits) ||
+        SkyPassNeeded(material->traits)) {
         if (FirstRejection(id)) {
             Log::Error(
                 LogRenderer,
                 "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} "
-                "is translucent or single layer water; terrain draws only opaque and masked "
-                "materials for now",
+                "is translucent, single layer water or a sky; terrain draws only opaque and "
+                "masked surface materials for now",
                 row, entry.generation, id.slot.index, id.slot.generation);
         }
 

@@ -121,6 +121,10 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(DefaultToolBarStyle().indentedBlockPadding == Vec4(18, 2, 4, 4));
     CHECK(DefaultToolBarStyle().button.pressedPadding == Vec4(2, 3, 2, 1));
     CHECK(DefaultSlimToolBarStyle().backgroundPadding == Vec4(4, 6, 4, 6));
+    CHECK(*core.Find<ToolBarStyle>(StatusBarToolBarStyleName) == DefaultStatusBarToolBarStyle());
+    CHECK(DefaultStatusBarToolBarStyle().backgroundPadding == Vec4(4, 4, 4, 4));
+    CHECK(DefaultStatusBarToolBarStyle().background == StyleBrush::None());
+    CHECK(DefaultStatusBarToolBarStyle().iconSize == 16.0f);
     CHECK(DefaultSlimToolBarStyle().separatorPadding == Vec4(4, -5, 4, -5));
     CHECK(DefaultSlimToolBarStyle().button.pressedPadding == Vec4(8, 5, 8, 3));
     CHECK(DefaultSlimToolBarStyle().comboButton.downArrowPadding == Vec4(1, 0, 2, 0));
@@ -151,6 +155,7 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     // 이름이 같아도 형식이 다르면 다른 항목이다.
     CHECK(!editor.Find<ButtonStyle>(SimpleButtonStyleName));
     CHECK(!core.Find<ActionButtonStyle>(SimpleButtonStyleName));
+    CHECK(*core.Find<ButtonStyle>(SimpleLabelButtonStyleName) == SimpleLabelButtonStyle());
     CHECK(*core.Find<ComboButtonStyle>(SimpleComboButtonStyleName) ==
           DefaultSimpleComboButtonStyle());
     CHECK(*core.Find<CheckBoxStyle>("ToggleButtonCheckbox") == DefaultToggleButtonCheckBoxStyle());
@@ -199,6 +204,9 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(*core.Find<DropTargetStyle>("DropTarget") == DefaultDropTargetStyle());
     CHECK(*core.Find<OutputLogStyle>("OutputLog") == DefaultOutputLogStyle());
     CHECK(*core.Find<ChartStyle>(ChartStyleName) == DefaultChartStyle());
+    CHECK(*core.Find<CodeEditorStyle>(CodeEditorStyleName) == DefaultCodeEditorStyle());
+    CHECK(DefaultCodeEditorStyle().gutterGap == 8.0f && DefaultCodeEditorStyle().textGap == 4.0f &&
+          DefaultCodeEditorStyle().findBarGap == 4.0f);
     CHECK(*core.Find<MarkdownStyle>("Markdown") == DefaultMarkdownStyle());
     CHECK(*core.Find<ToolTipStyle>("ToolTip") == DefaultToolTipStyle());
     CHECK(*core.Find<MenuStyle>("Menu") == DefaultMenuStyle());
@@ -232,6 +240,7 @@ TEST(UiCore_DefaultMetricsRegisterTheDefaultStyles) {
     CHECK(DefaultEditableTextBoxStyle().padding == EditableTextBoxPadding);
     CHECK(DefaultToolTipStyle().shortcutPadding == ToolTipShortcutPadding);
     CHECK(DefaultDockTabStyle().tabPadding == Vec4(4, 3, 10, 4));
+    CHECK(DefaultDockTabStyle().topGap == 2.0f);
 
     const StyleMetrics defaults = DefaultStyleMetrics();
     for (usize i = 0; i < FloatMetricKeyCount; ++i) {
@@ -283,7 +292,7 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     const DockTabStyle* tab = core.Find<DockTabStyle>("Docking.Tab");
     REQUIRE(tab);
     CHECK(tab->tabPadding == Vec4(5, 4.5f, 10, 5));
-    CHECK(tab->tabGap == 3.0f);
+    CHECK(tab->tabGap == 3.0f && tab->topGap == 3.0f);
     CHECK(tab->foreground.cornerRadii == Vec4(6, 6, 0, 0));
 
     const ComboBoxStyle* combo = core.Find<ComboBoxStyle>("ComboBox");
@@ -329,6 +338,19 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     CHECK(chart->axisLabelGap == 5.0f && chart->legendSwatchGap == 5.0f);
     CHECK(chart->readoutPadding == Vec4(ChartReadoutPaddingX, 5, ChartReadoutPaddingX, 5));
     CHECK(chart->readoutGap == 10.0f && chart->flameTextIndent == 3.0f);
+    const CodeEditorStyle* code = core.Find<CodeEditorStyle>(CodeEditorStyleName);
+    REQUIRE(code);
+    CHECK(code->gutterGap == 10.0f && code->textGap == 5.0f && code->findBarGap == 5.0f);
+    CodeEditorStyle badCode = *code;
+    badCode.currentLineOpacity = 2.0f;
+    CHECK(core.Set<CodeEditorStyle>(CodeEditorStyleName, badCode).Error() ==
+          ErrorCode::InvalidArgument);
+    badCode = *code;
+    badCode.findBarGap = -1.0f;
+    CHECK(core.Set<CodeEditorStyle>(CodeEditorStyleName, badCode).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(core.Find<CodeEditorStyle>(CodeEditorStyleName)->currentLineOpacity ==
+          DefaultCodeEditorStyle().currentLineOpacity);
     CHECK(core.Find<MarkdownStyle>("Markdown")->blockSpacing == 10.0f);
     CHECK(core.Find<MarkdownStyle>("Markdown")->cellPadding == Vec4(6, 5, 6, 5));
 
@@ -378,7 +400,7 @@ TEST(UiCore_OtherMetricsFollowInRegisteredStyles) {
     CHECK(slim->button.normalPadding == Vec4(10, 5, 10, 5));
     CHECK(slim->button.pressedPadding == Vec4(10, 6, 10, 4));
     CHECK(slim->comboButton.downArrowPadding == Vec4(1.5f, 0, 3, 0));
-    CHECK(slim->wrapButton.padding == SlimToolBarWrapPadding);
+    CHECK(slim->wrapButton.padding == slim->buttonPadding);
     const ActionButtonStyle* action = editor.Find<ActionButtonStyle>(ActionButtonStyleName);
     REQUIRE(action);
     CHECK(action->contentPadding == Vec4(3, 1.5f, 3, 1.5f));

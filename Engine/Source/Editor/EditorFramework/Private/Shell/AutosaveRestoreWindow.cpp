@@ -260,8 +260,11 @@ Result<void> AutosaveRestoreWindow::AddRow(ui::VerticalStack& column,
     MakeSubdued(*state.Value());
     ui::StackSlot pathSlot = ui::Auto;
     pathSlot.minSize = PathColumnWidth;
+    pathSlot.alignment = ui::StackAlignment::Center;
     ui::StackSlot gapSlot = ui::Auto;
     gapSlot.before = RestoreColumnGap;
+    // 체크 상자 줄이 글보다 높다 — 세 칸의 글 높이를 맞춘다.
+    gapSlot.alignment = ui::StackAlignment::Center;
     Result<void> built = Result<void>::Success();
     if (header) {
         MakeSubdued(*path.Value());
@@ -273,8 +276,7 @@ Result<void> AutosaveRestoreWindow::AddRow(ui::VerticalStack& column,
             return Result<void>::Failure(check.Error());
         }
 
-        path.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-        built = check.Value()->TryAddChild(path.Value());
+        built = check.Value()->AddLabel(path.Value());
         if (built) {
             built = check.Value()->SetState(ui::CheckState::Checked);
         }

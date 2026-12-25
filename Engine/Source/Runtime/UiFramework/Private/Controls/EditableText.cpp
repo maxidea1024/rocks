@@ -1,18 +1,15 @@
-#include "../Text/DottedLine.h"
-#include "../Text/WordAt.h"
-
 #include <UiFramework/Controls/EditableText.h>
 
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Application/Application.h>
-#include <UiFramework/Application/UiTimer.h>
 
 #include <UiCore/InputMetrics.h>
-#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/TextInputPositions.h>
-#include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/DottedLine.h>
+#include <UiFramework/Text/TypedText.h>
+#include <UiFramework/Text/WordAt.h>
 
 namespace rocks::ui {
 
@@ -24,31 +21,13 @@ usize SmallerOffset(usize a, usize b) noexcept {
 
 // 되돌리기 기록 상한이다(UE EditableTextDefs::MaxUndoLevels — TextEditHelper.h 15행).
 constexpr usize MaxUndoSteps = 99;
-// caret 폭은 줄 높이의 이 비율을 [최소, 최대] px로 자른 값이다(UE CaretWidthPercent·
-// FTextEditHelper::CalculateCaretWidth — TextEditHelper.cpp 15–19행).
-constexpr float CaretWidthPercent = 0.08f;
-constexpr float MinCaretWidth = 1.0f;
-constexpr float MaxCaretWidth = 2.0f;
 // 조합 밑줄 두께(px)다(UE CompositionBackground "Old/HyperlinkDotted" — 22.12절, 점선 무늬는
 // PaintDottedLine).
 constexpr float CompositionUnderlineThickness = 1.0f;
-// caret 깜박임(UE EditableTextDefs — TextEditHelper.h 20–24행): 상호작용 뒤 이 시간(초)은 늘
-// 보이고, 그 뒤는 초당 이 횟수로 켜짐·꺼짐을 되풀이한다(SlateEditableTextTypes.cpp 127–130행).
-constexpr double CaretBlinkPauseTime = 0.1;
-constexpr double BlinksPerSecond = 1.0;
-// 깜박임 사각파가 바뀌는 자리다: 상호작용 뒤 0.25주기에 처음 꺼지고, 그 뒤 반주기마다 바뀐다
-// (cos(2πt) 부호 — 22.5절).
-constexpr double CaretBlinkFirstEdge = 0.25 / BlinksPerSecond;
-constexpr double CaretBlinkHalfPeriod = 0.5 / BlinksPerSecond;
-// 프레임 시각이 경계를 확실히 넘은 뒤 깨도록 더하는 여유(초)다.
-constexpr double CaretBlinkEdgeSlack = 0.001;
 constexpr LogCategory LogEditableText{"UiFramework.EditableText"};
 // 포인터 누름 횟수다(두 번 = 단어, 세 번 이상 = 줄).
 constexpr uint8 WordClickCount = 2;
 constexpr uint8 LineClickCount = 3;
-// 글자로 넣지 않는 제어 문자: U+0000–U+001F와 DEL(U+007F)이다.
-constexpr uint32 FirstPrintableCodePoint = 0x20;
-constexpr uint32 DeleteCodePoint = 0x7F;
 
 // 위가 top인 줄의 높이다(caret 위치는 그 줄 위다). 줄이 없으면(빈 배치) emptyHeight다.
 float EditableLineHeightAt(const text::TextLayoutModel& layout, float top,
@@ -60,22 +39,6 @@ float EditableLineHeightAt(const text::TextLayoutModel& layout, float top,
     }
 
     return emptyHeight;
-}
-
-// key가 [first, last] 안인지다(Key 값 순서 — InputTypes.h 열거 순서가 이어진 구간만 쓴다).
-bool KeyInRange(input::Key key, input::Key first, input::Key last) noexcept {
-    return static_cast<uint8>(key) >= static_cast<uint8>(first) &&
-           static_cast<uint8>(key) <= static_cast<uint8>(last);
-}
-
-// 수식키 없이(Shift는 괜찮다) 누르면 뒤따라 Text 사건으로 글자를 만드는 키다 — 글자·숫자·
-// 공백·구두점·숫자 패드 글자(UE FKeyEvent::GetCharacter가 0이 아닌 키). Tab·Enter·Escape는
-// 제 처리가 있어 넣지 않는다.
-bool KeyTypesText(input::Key key) noexcept {
-    using input::Key;
-    return KeyInRange(key, Key::A, Key::Z) || KeyInRange(key, Key::Digit0, Key::Digit9) ||
-           key == Key::Space || KeyInRange(key, Key::Minus, Key::Grave) ||
-           KeyInRange(key, Key::Numpad0, Key::NumpadDecimal);
 }
 
 // [begin, end)에 강제 줄바꿈이 있는지다(조합은 한 hard line 안에서만 밑줄을 긋는다 — UE).
@@ -95,15 +58,17 @@ EditableText::EditableText(Allocator& allocator, SharedPtr<TextShaper> shaper, P
                            bool multiline) noexcept
     : Element(allocator), allocator_(allocator), undo_(allocator), redo_(allocator),
       shaper_(Move(shaper)), text_(allocator), focusText_(allocator), platform_(platform),
-      preview_(allocator), multiline_(multiline) {
+      preview_(allocator), multiline_(multiline), contextMenu_(allocator) {
     SetClipToBounds(true);
+    contextMenu_.SetHandlers(
+        {.state = Delegate<EditContextMenu::State()>::CreateRaw(this, &EditableText::MenuState),
+         .run = Delegate<void(EditMenuCommand)>::CreateRaw(this, &EditableText::RunMenuCommand),
+         .closed = Delegate<void()>::CreateRaw(this, &EditableText::OnContextMenuClosed)});
 }
 
 EditableText::~EditableText() noexcept {
-    // 열린 문맥 메뉴를 닫고 메뉴 생성기·통지가 사라진 편집기를 부르지 않게 한다(엔진 정리).
-    if (contextAnchor_) {
-        contextAnchor_->DisconnectMenu();
-    }
+    // 열린 문맥 메뉴를 닫고 메뉴가 사라진 편집기를 부르지 않게 한다(엔진 정리).
+    contextMenu_.Disconnect();
 
     // 서비스가 남은 기록을 이 문맥에 적용하지 않게 조합을 먼저 버린 뒤 끈다(19.2절).
     if (auto service = Move(textInput_)) {
@@ -142,6 +107,8 @@ Result<void> EditableText::Initialize(StringView text, float size) noexcept {
 
     if (shaped) {
         MoveCaret(text.ByteCount(), false);
+        // caret은 끝에 두되, 초점을 받기 전에는 글자 앞을 보인다(22.7a절).
+        followCaret_ = focused_;
     }
 
     // Initialize 전에 정한 힌트를 만든다.
@@ -216,6 +183,7 @@ Result<void> EditableText::SetPassword(bool password) noexcept {
         }
 
         MoveCaret(text_.ByteCount(), false);
+        followCaret_ = focused_;
         ClearHistory();
     }
 
@@ -409,6 +377,7 @@ Result<void> EditableText::ShapeLabel(StringView text, float size, bool password
     }
 
     shapedGeneration_ = shaper_ ? shaper_->ShapingGeneration() : 0;
+    ++shownRevision_;
     return Result<void>::Success();
 }
 
@@ -450,7 +419,11 @@ Result<void> EditableText::ShapeText(StringView text, float size, bool password)
 
     fontSize_ = size;
     // 글자가 바뀌었다 — 다음 배치에서 caret을 보이게 한다(UE는 편집마다 PositionToScrollIntoView).
-    followCaret_ = true;
+    // 초점 없는 상자는 다시 셰이핑해도 글자 앞을 보인다(22.7a절).
+    if (focused_) {
+        followCaret_ = true;
+    }
+
     InvalidateLayout();
     InvalidatePaint();
     return Result<void>::Success();
@@ -532,7 +505,7 @@ Vec2 EditableText::ComputeDesiredSize(float) const noexcept {
 float EditableText::CaretWidth() const noexcept {
     // 줄 높이 기준이다(여러 줄의 전체 높이가 아니다 — UE는 글꼴 최대 글자 높이).
     const float line = label_ && label_->LineHeight() > 0 ? label_->LineHeight() : fontSize_;
-    return math::Clamp(CaretWidthPercent * line, MinCaretWidth, MaxCaretWidth);
+    return CaretWidthFor(line);
 }
 
 void EditableText::RequestCaretInView() noexcept {
@@ -646,10 +619,8 @@ Result<void> EditableText::Arrange(const Geometry& geometry) noexcept {
 
     const AffineTransform2D offset{1, 0, 0, 1, padding_.x - scroll_.x, padding_.y - scroll_.y};
     auto arranged = label_->ArrangeIfNeeded(GetGeometry().MakeChild(area, offset, {}, {}));
-    if (arranged && contextAnchor_ && contextAnchor_->Parent() == this) {
-        // 메뉴 왼쪽 위가 연 자리다(UE PushMenu 커서 자리 — 22.7a절).
-        arranged = contextAnchor_->ArrangeIfNeeded(
-            GetGeometry().MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
+    if (arranged) {
+        arranged = contextMenu_.Arrange(*this);
     }
 
     if (arranged && textInput_) {
@@ -664,6 +635,10 @@ const StyleBrush* EditableText::FocusOutlineBrush() const noexcept {
     return nullptr;
 }
 
+bool EditableText::IsInteractable() const noexcept {
+    return IsEnabled();
+}
+
 bool EditableText::SupportsKeyboardFocus() const noexcept {
     return true;
 }
@@ -671,7 +646,7 @@ bool EditableText::SupportsKeyboardFocus() const noexcept {
 void EditableText::OnFocusReceived(uint32 user) noexcept {
     // 문맥 메뉴에서 돌아오는 초점이다 — 초점을 잃은 적이 없는 것처럼 둔다(UE HandleFocusReceived
     // ActiveContextMenu 검사, 22.7a절).
-    if (contextMenuOpen_ && focused_) {
+    if (contextMenu_.IsOpen() && focused_) {
         return;
     }
 
@@ -695,7 +670,6 @@ void EditableText::OnFocusReceived(uint32 user) noexcept {
         textInput_->Activate(*this);
     }
 
-    chord_ = {};
     InvalidatePaint();
     NotifyStateChanged();
 }
@@ -703,7 +677,7 @@ void EditableText::OnFocusReceived(uint32 user) noexcept {
 void EditableText::OnFocusLost(uint32 user) noexcept {
     // 초점이 문맥 메뉴로 갔다 — 확정·선택 해제·IME 끄기를 하지 않는다(UE HandleFocusLost
     // 934–937행). 메뉴가 닫힐 때 초점이 돌아오지 않았으면 그때 처리한다(OnContextMenuOpenChanged).
-    if (contextMenuOpen_) {
+    if (contextMenu_.IsOpen()) {
         return;
     }
 
@@ -752,13 +726,11 @@ void EditableText::HandleFocusLost(uint32 user) noexcept {
     }
 
     focused_ = false;
-    SetVolatile(false);
-    blinkTimer_.Reset();
+    blink_.Stop(*this);
     dragUnit_ = SelectionUnit::Cluster;
     canRevert_ = false;
     focusText_.Clear();
     keepPointerSelection_ = false;
-    chord_ = {};
     dragging_ = false;
     InvalidatePaint();
     NotifyStateChanged();
@@ -1185,15 +1157,6 @@ void EditableText::RestoreHistory(bool redo) noexcept {
     NotifyChanged(snapshot.Value().View());
 }
 
-bool EditableText::OnPreviewKeyChord(uint32 user, const input::InputEvent&,
-                                     KeyChord chord) noexcept {
-    if (focused_ && focusUser_ == user) {
-        chord_ = chord;
-    }
-
-    return false;
-}
-
 KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
     const uint32 user = key.user;
     const input::InputEvent& event = key.input;
@@ -1217,7 +1180,7 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
 
     if (event.type == input::InputEventType::Text) {
         // 플랫폼은 Enter·Backspace의 제어 문자도 보낼 수 있다. 편집 명령은 KeyDown에서만 처리한다.
-        if (event.codePoint >= FirstPrintableCodePoint && event.codePoint != DeleteCodePoint) {
+        if (IsTypedCodePoint(event.codePoint)) {
             StringBuilder<> value(allocator_);
             if (value.TryAppendCodePoint(event.codePoint)) {
                 Replace(begin, end, value.View());
@@ -1232,9 +1195,10 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
         return Element::OnKeyEvent(key);
     }
 
-    const bool extend = chord_.shift;
-    const bool command = (chord_.control || chord_.super) && !chord_.alt;
-    if (!chord_.control && !chord_.super && !chord_.alt && KeyTypesText(event.key)) {
+    const KeyChord& chord = key.chord;
+    const bool extend = chord.shift;
+    const bool command = (chord.control || chord.super) && !chord.alt;
+    if (!chord.control && !chord.super && !chord.alt && KeyTypesText(event.key)) {
         // 곧 Text 사건으로 글자가 들어온다 — 누름을 삼켜 위 요소의 키 바인딩(viewport W·E·R,
         // Outliner 명령)이 받지 않게 한다(UE FSlateEditableTextLayout::HandleKeyDown 끝 "Absorb
         // this event so it is not bubbled").
@@ -1259,7 +1223,7 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
     }
     case Key::F10:
         // Shift+F10은 caret 자리에 문맥 메뉴를 연다(Windows 관례 — 22.7a절).
-        if (!chord_.shift || command || chord_.alt) {
+        if (!chord.shift || command || chord.alt) {
             return Element::OnKeyEvent(key);
         }
 
@@ -1324,11 +1288,35 @@ KeyReply EditableText::OnKeyEvent(const KeyEvent& key) noexcept {
         MoveCaret(label_->HitText(point), extend);
         break;
     }
+    case Key::Insert:
+        // Ctrl+Insert는 복사, Shift+Insert는 붙여 넣기다(UE SlateEditableTextLayout.cpp
+        // 1199·1208행).
+        if (command) {
+            CopySelection(false);
+        } else if (extend && !chord.alt) {
+            PasteClipboard();
+        } else {
+            return Element::OnKeyEvent(key);
+        }
+
+        break;
     case Key::Backspace:
+        // Alt+Backspace는 되돌리기, Shift까지 누르면 다시 하기다(UE 1217·1227행).
+        if (chord.alt) {
+            RestoreHistory(extend);
+            break;
+        }
+
         // 선택이 없으면 Ctrl은 앞 단어까지, 아니면 앞 클러스터를 지운다(UE 1240–1255행).
         Replace(begin == end ? (command ? WordStop(false) : Adjacent(false)) : begin, end, {});
         break;
     case Key::Delete:
+        // Shift+Delete는 고른 글을 잘라 낸다(UE 1164행).
+        if (extend && begin != end) {
+            CopySelection(true);
+            break;
+        }
+
         Replace(begin, begin == end ? (command ? WordStop(true) : Adjacent(true)) : end, {});
         break;
     case Key::Escape:
@@ -1367,7 +1355,7 @@ PointerReply EditableText::OnPointerEvent(const PointerEvent& event) noexcept {
 
     if ((event.source == PointerSource::Mouse && event.button == input::MouseButton::Right &&
          event.type != PointerEventType::Wheel) ||
-        (rightPressed_ && event.pointerId == rightPointer_ && event.userId == rightUser_)) {
+        grab_.IsFrom(event)) {
         return OnRightPointer(event);
     }
 
@@ -1502,62 +1490,7 @@ void EditableText::ExtendUnitSelection(usize begin, usize end) noexcept {
 }
 
 void EditableText::MarkInteraction() noexcept {
-    lastInteraction_ = FindFrameTime().current;
-    InvalidatePaint();
-    if (focused_) {
-        ScheduleCaretBlink();
-    }
-}
-
-void EditableText::ScheduleCaretBlink() noexcept {
-    if (!focused_) {
-        blinkTimer_.Reset();
-        return;
-    }
-
-    Application* app = Application::Find(*this);
-    // 타이머 주인 참조다(루트면 Application이 쥔 루트 참조).
-    SharedPtr<Element> self = Parent() ? Parent()->FindChild(this) : SharedPtr<Element>{};
-    if (!self && app && app->GetRoot().Get() == this) {
-        self = app->GetRoot();
-    }
-
-    if (!app || !self) {
-        // Application 타이머가 없는 트리다 — 매 프레임 다시 기록한다(그 호스트가 프레임을 돌린다).
-        blinkTimer_.Reset();
-        SetVolatile(true);
-        return;
-    }
-
-    // 다음 경계까지다(UE는 0.5초 active timer — 상호작용과 어긋나 최대 반주기 늦게 보인다. Rocks는
-    // 경계에 맞춰 깬다, 22.5절).
-    const double elapsed = math::Max(0.0, FindFrameTime().current - lastInteraction_);
-    double edge = CaretBlinkFirstEdge;
-    if (elapsed >= edge) {
-        edge += CaretBlinkHalfPeriod * (math::Floor((elapsed - edge) / CaretBlinkHalfPeriod) + 1);
-    }
-
-    const double delay = edge - elapsed + CaretBlinkEdgeSlack;
-    if (blinkTimer_ && app->RescheduleTimer(*blinkTimer_, delay)) {
-        SetVolatile(false);
-        return;
-    }
-
-    auto timer = app->StartTimer(self, delay, Delegate<void()>::CreateLambda([this]() noexcept {
-                                     InvalidatePaint();
-                                     ScheduleCaretBlink();
-                                 }));
-    if (!timer) {
-        Log::Warning(LogEditableText,
-                     "The caret blink timer could not start ({Error}); repainting every frame",
-                     ErrorCodeName(timer.Error()));
-        blinkTimer_.Reset();
-        SetVolatile(true);
-        return;
-    }
-
-    blinkTimer_ = Move(timer.Value());
-    SetVolatile(false);
+    blink_.Restart(*this, focused_);
 }
 
 float EditableText::EmptyLineHeight(float size) noexcept {
@@ -1585,21 +1518,6 @@ float EditableText::EmptyLineHeight(float size) noexcept {
     return emptyLineHeight_;
 }
 
-bool EditableText::IsCaretVisible() const noexcept {
-    // UE: 상호작용 뒤 CaretBlinkPauseTime은 늘 보이고, 그 뒤는 RoundToFloat(MakePulsatingValue(t,
-    // BlinksPerSecond))가 1일 때만 보인다 — 0.5 + 0.5·sin(π/2 + 2π·t·BlinksPerSecond)를 반올림한
-    // 켜짐·꺼짐 사각파다.
-    const double elapsed = FindFrameTime().current - lastInteraction_;
-    if (!(elapsed >= 0) || elapsed < CaretBlinkPauseTime) {
-        return true;
-    }
-
-    const double phase =
-        math::Pi<double> * 0.5 + 2.0 * math::Pi<double> * elapsed * BlinksPerSecond;
-    const double pulse = 0.5 + 0.5 * math::Sin(phase);
-    return math::Floor(pulse + 0.5) >= 1.0;
-}
-
 void EditableText::OnPointerCaptureLost(PointerSource source, uint32 user,
                                         uint32 pointer) noexcept {
     if (source == dragSource_ && user == dragUser_ && pointer == dragPointer_) {
@@ -1607,15 +1525,8 @@ void EditableText::OnPointerCaptureLost(PointerSource source, uint32 user,
     }
 
     // 오른쪽 누름을 잃으면 메뉴를 열지 않는다(놓기가 오지 않는다). 소프트웨어 커서도 지운다.
-    if (rightPressed_ && source == PointerSource::Mouse && user == rightUser_ &&
-        pointer == rightPointer_) {
-        if (rightScrolling_) {
-            InvalidatePaint();
-        }
-
-        rightPressed_ = false;
-        rightScrolling_ = false;
-        rightTravel_ = 0;
+    if (grab_.Cancel(source, user, pointer)) {
+        InvalidatePaint();
     }
 }
 
@@ -1674,24 +1585,12 @@ Result<void> EditableText::OnPaint(PaintList& list, int32 layer) const noexcept 
 }
 
 Result<void> EditableText::OnPaintOverlay(PaintList& list, int32 layer) const noexcept {
-    // 오른쪽 끌기 스크롤 중이면 소프트웨어 커서(잡은 손)를 그 자리 가운데에 그린다(UE
-    // SMultiLineEditableText OnPaint "SoftwareCursor_Grab" — 23.5절). 진짜 커서는 숨어 있다.
-    if (rightScrolling_) {
-        const Vec2 size = icons::Icon16;
-        const auto cursor = GetGeometry().MakeChild(
-            size,
-            {1, 0, 0, 1, softwareCursor_.x - size.x * 0.5f, softwareCursor_.y - size.y * 0.5f}, {},
-            {});
-        const StyleBrush grab = StyleBrush::SvgForeground(icons::CursorGrab, size);
-        auto painted = list.TryAddBrush(cursor, grab.Resolve(list.Theme(), list.ColorContext()),
-                                        LinearColor{1, 1, 1, 1}, layer);
-        if (!painted) {
-            return painted;
-        }
+    if (auto grabbed = grab_.PaintCursor(list, GetGeometry(), layer); !grabbed) {
+        return grabbed;
     }
 
     // 문맥 메뉴가 열린 동안은 caret을 그리지 않는다(초점이 메뉴에 있다 — 22.7a절).
-    if (!focused_ || contextMenuOpen_ || !IsCaretVisible()) {
+    if (!focused_ || contextMenu_.IsOpen() || !blink_.IsVisible(*this)) {
         return Result<void>::Success();
     }
 

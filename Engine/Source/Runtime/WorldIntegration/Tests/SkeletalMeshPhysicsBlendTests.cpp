@@ -361,6 +361,48 @@ TEST(SkeletalPhysics_DestroyRestoresAnimationPose) {
     CHECK(Near(PoseZ(rig, mesh, ArmBone), 0.0));
 }
 
+// 전용 서버에서 pose를 계산하지 않아도(AnimationComposition 8.4절) 시뮬레이션을 끈 body는
+// 애니메이션 pose로 돌아온다.
+TEST(SkeletalPhysics_ServerRagdollOffReturnsBodies) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    rig.fixture.world->SetDedicatedServer(true);
+    const ObjectHandle mesh = SpawnFloating(rig);
+    REQUIRE(!mesh.IsNull());
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        component.SetVisibilityBasedPoseTick(VisibilityBasedPoseTick::AlwaysTickPose);
+    });
+    const PhysicsBodyHandle arm = BodyOf(rig, mesh, ArmBody);
+    PlaceBody(rig, arm, BoneSpacing, LiftHeight);
+    rig.Frames(SettleFrames);
+    REQUIRE(Near(PoseZ(rig, mesh, ArmBone), LiftHeight));
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        component.SetBodySimulatePhysics(rig.assets.Intern("arm"), false);
+    });
+    rig.Frames(SettleFrames);
+    CHECK(Near(PoseZ(rig, mesh, ArmBone), 0.0));
+    CHECK(Near(rig.Read(arm).location.z, 0.0));
+}
+
+// 전용 서버에서 루트 body가 컴포넌트를 옮기면 시뮬레이션하지 않는 body도 따라간다.
+TEST(SkeletalPhysics_ServerKinematicFollowsRagdoll) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    rig.fixture.world->SetDedicatedServer(true);
+    const ObjectHandle mesh = SpawnFloating(rig);
+    REQUIRE(!mesh.IsNull());
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        component.SetVisibilityBasedPoseTick(VisibilityBasedPoseTick::AlwaysTickPose);
+        component.SetSimulatePhysics(true);
+    });
+    PlaceBody(rig, BodyOf(rig, mesh, RootBody), 0.0, LiftHeight);
+    rig.Frames(SettleFrames * 2);
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        CHECK(Near(component.WorldLocation().z, LiftHeight));
+    });
+    CHECK(Near(rig.Read(BodyOf(rig, mesh, HandBody)).location.z, LiftHeight));
+}
+
 // SkipAllBones면 보통 이동은 kinematic body를 옮기지 않는다(teleport 이동은 시뮬레이션 body가
 // 있으면 옮긴다 — UE).
 TEST(SkeletalPhysics_SkipAllBonesKeepsKinematicBodies) {

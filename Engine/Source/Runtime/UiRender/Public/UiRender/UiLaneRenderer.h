@@ -494,8 +494,10 @@ private:
 
     Allocator& allocator_;
     render::ShaderSet* shaders_ = nullptr;
-    // 다시 만들기에 실패한 집합이다(다음 교체까지 다시 시도하지 않는다 — 비교만 하고 쓰지 않는다).
-    const render::ShaderSet* failedShaders_ = nullptr;
+    // 다시 만들기에 실패한 집합의 epoch다(0 = 없음 — 다음 교체까지 다시 시도하지 않는다). 교체는
+    // 장면 프레임도 적용하므로 주소로 비교하지 않는다(놓은 집합의 주소가 새 집합에 다시 쓰일 수
+    // 있다).
+    uint64 failedShaderEpoch_ = 0;
     // Open(resources)로 열었으면 프레임마다 셰이더 교체를 받는 원천이다.
     render::EngineRenderResources* resources_ = nullptr;
     // UI 머티리얼 묶음의 Project 셰이더 집합이다(lease를 잡고 있다 — 없으면 null).

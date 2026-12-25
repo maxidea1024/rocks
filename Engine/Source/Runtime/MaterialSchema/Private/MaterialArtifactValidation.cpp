@@ -29,7 +29,8 @@ bool ValidShape(const MaterialConstantInstruction& instruction) noexcept {
     }
 
     // profile 행은 Float 스칼라 하나다.
-    if (instruction.op == MaterialConstantOp::SubsurfaceProfile) {
+    if (instruction.op == MaterialConstantOp::SubsurfaceProfile ||
+        instruction.op == MaterialConstantOp::ToonProfile) {
         return instruction.scalar == MaterialConstantScalar::Float && instruction.components == 1;
     }
 
@@ -55,7 +56,8 @@ Result<void> ValidateMaterialArtifact(const MaterialArtifact& artifact,
         const bool leaf = instruction.op == MaterialConstantOp::Constant ||
                           instruction.op == MaterialConstantOp::Parameter ||
                           instruction.op == MaterialConstantOp::Texture ||
-                          instruction.op == MaterialConstantOp::SubsurfaceProfile;
+                          instruction.op == MaterialConstantOp::SubsurfaceProfile ||
+                          instruction.op == MaterialConstantOp::ToonProfile;
         if (leaf && instruction.operandCount != 0) {
             return corrupt();
         }
@@ -79,7 +81,9 @@ Result<void> ValidateMaterialArtifact(const MaterialArtifact& artifact,
              table >= artifact.parameters.Size()) ||
             (instruction.op == MaterialConstantOp::Texture && table >= artifact.textures.Size()) ||
             (instruction.op == MaterialConstantOp::SubsurfaceProfile &&
-             table >= tables.subsurfaceProfiles && table != DefaultSubsurfaceProfileReference)) {
+             table >= tables.subsurfaceProfiles && table != DefaultSubsurfaceProfileReference) ||
+            (instruction.op == MaterialConstantOp::ToonProfile && table >= tables.toonProfiles &&
+             table != DefaultToonProfileReference)) {
             return corrupt();
         }
     }

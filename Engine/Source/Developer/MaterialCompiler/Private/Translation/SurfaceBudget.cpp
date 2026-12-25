@@ -1,5 +1,7 @@
 #include "SurfaceBudget.h"
 
+#include <Base/InitializerList.h>
+
 #include "SurfaceRecord.h"
 #include "Translator.h"
 
@@ -26,7 +28,8 @@ enum class BudgetBsdf : uint8 {
     Hair,
     Eye,
     SingleLayerWater,
-    VolumetricFogCloud
+    VolumetricFogCloud,
+    Toon
 };
 
 // 편 노드 수 상한이다(한도 검사가 연산 수 15를 지켰다 — 편 노드는 버리지 않는 연산이다).
@@ -89,6 +92,8 @@ BudgetBsdf LeafBsdf(const SurfaceRecord& record) noexcept {
         return BudgetBsdf::Eye;
     case SurfaceKind::SingleLayerWater:
         return BudgetBsdf::SingleLayerWater;
+    case SurfaceKind::Toon:
+        return BudgetBsdf::Toon;
     case SurfaceKind::Classic:
         // static shading model 하나면 그 전용 BSDF, 그 밖은 slab 최악 경우다(UE MES:632–773).
         if (record.budgetFlow == SurfaceFlowBit(SurfaceFlow::Unlit)) {
@@ -255,7 +260,7 @@ void Mark(BudgetTree& tree, int32 index, bool inside, uint32& closures) noexcept
     // UE는 Slab·Unlit·Hair·Eye·Toon 종류만 표지를 받는다(연산은 기본 종류 SLAB).
     const bool takes = node.op != BudgetOp::Bsdf || node.bsdf == BudgetBsdf::Slab ||
                        node.bsdf == BudgetBsdf::Unlit || node.bsdf == BudgetBsdf::Hair ||
-                       node.bsdf == BudgetBsdf::Eye;
+                       node.bsdf == BudgetBsdf::Eye || node.bsdf == BudgetBsdf::Toon;
     node.use = takes && use;
     node.root = takes && root;
     node.converted = false;
@@ -344,6 +349,7 @@ PassResult Count(const BudgetTree& tree, uint32 effectiveClosures, bool blendabl
             break;
         case BudgetBsdf::Hair:
         case BudgetBsdf::Eye:
+        case BudgetBsdf::Toon:
             simple = false;
             single = false;
             custom = true;
@@ -409,7 +415,10 @@ PassResult Count(const BudgetTree& tree, uint32 effectiveClosures, bool blendabl
                 break;
             }
 
-            const bool simpleVolume = !node.isBottom && has(SurfaceFeature::MfpPluggedIn);
+            // 산란 셰이딩 모델을 위층에 놓으면 그 MFP로 얇은 부피가 된다. UE는 연결된 MFP 핀만 세어
+            // 이 단어를 빠뜨린다(이름 붙인 차이 — LayeredSurface 8.9절).
+            const bool simpleVolume =
+                !node.isBottom && (has(SurfaceFeature::MfpPluggedIn) || has(SurfaceFeature::Sss));
             const bool subsurface = node.isBottom && has(SurfaceFeature::Sss);
             if (has(SurfaceFeature::EdgeColor) ||
                 has(SurfaceFeature::SecondRoughnessOrSimpleClearCoat)) {
@@ -440,7 +449,8 @@ PassResult Count(const BudgetTree& tree, uint32 effectiveClosures, bool blendabl
         }
         case BudgetBsdf::Hair:
         case BudgetBsdf::Eye:
-            // 전용 부호화다.
+        case BudgetBsdf::Toon:
+            // 전용 부호화다. UE Toon은 복합 배치에 든다(ToonShading TOD2 차이).
             result.bytes += 2 * UintBytes;
             break;
         case BudgetBsdf::SingleLayerWater:
@@ -541,18 +551,40 @@ uint16 LeafFlows(const BudgetTree& tree) noexcept {
         case BudgetBsdf::VolumetricFogCloud:
             flow = static_cast<uint16>(flow | SurfaceFlowBit(SurfaceFlow::VolumetricFogCloud));
             break;
+        case BudgetBsdf::Toon:
+            flow = static_cast<uint16>(flow | SurfaceFlowBit(SurfaceFlow::Toon));
+            break;
         }
     }
 
     return flow;
 }
 
+// 마지막 회의 트리를 내보내기 계획으로 옮긴다. 편 순서가 전위라 아래 마디는 바로 뒤에 이어진다.
+uint8 WritePlan(const BudgetTree& tree, int32 index, SurfaceClosurePlan& plan) noexcept {
+    const BudgetNode& node = tree.nodes[index];
+    uint32 below = 0;
+    for (const int32 child : {node.left, node.right}) {
+        if (child != NoBudgetNode) {
+            below += 1u + WritePlan(tree, child, plan);
+        }
+    }
+
+    SurfacePlanNode& out = plan.nodes[index];
+    out.closure = node.IsBsdf() && !node.Discarded();
+    out.top = node.isTop;
+    out.bottom = node.isBottom;
+    out.features = node.features;
+    out.descendants = static_cast<uint8>(below);
+    return out.descendants;
+}
+
 } // namespace
 
 Result<SurfaceBudgetStatus> AnalyzeSurfaceBudget(const Translator& translator, IrValueId root,
                                                  const MaterialTranslationTarget& target,
-                                                 MaterialDomain domain,
-                                                 MaterialSurfaceLayout& out) noexcept {
+                                                 MaterialDomain domain, MaterialSurfaceLayout& out,
+                                                 SurfaceClosurePlan& plan) noexcept {
     BudgetTree tree;
     if (auto expanded = Expand(translator, root, tree); !expanded) {
         return Result<SurfaceBudgetStatus>::Failure(expanded.Error());
@@ -637,6 +669,9 @@ Result<SurfaceBudgetStatus> AnalyzeSurfaceBudget(const Translator& translator, I
         out.simplified = simplified;
     } while (!fits);
 
+    plan = SurfaceClosurePlan();
+    plan.count = tree.count;
+    (void)WritePlan(tree, 0, plan);
     return Result<SurfaceBudgetStatus>::Success(SurfaceBudgetStatus::Fits);
 }
 

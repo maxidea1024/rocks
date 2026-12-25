@@ -4,7 +4,6 @@
 #include "ComponentPicker.h"
 
 #include <Core/Diagnostics/Log.h>
-#include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/Frame.h>
@@ -22,7 +21,6 @@ constexpr float PickerLineEntryInset = 8.0f;
 constexpr float PickerLineRightInset = 4.0f;
 constexpr Vec2 PickerLineIconSize{16.0f, 16.0f};
 constexpr float PickerLineIconGap = 6.0f;
-constexpr float PickerLineHoveredOpacity = 0.45f;
 // 묶음 제목 글꼴이다(메뉴 묶음 제목과 같다).
 constexpr ui::FontStyle PickerLineHeadingFont{ui::Typeface::Bold, ui::MenuHeadingFontSize,
                                               ui::MenuHeadingLetterSpacing};
@@ -81,11 +79,10 @@ Result<void> ComponentPickerRow::Initialize() noexcept {
     icon_->SetVisibility(ui::Visibility::HitTestInvisible);
     name_ = name.Value();
     name_->SetVisibility(ui::Visibility::HitTestInvisible);
-    name_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
     name_->SetClipping(ui::ElementClipping::OnDemand);
     title_ = title.Value();
     title_->SetVisibility(ui::Visibility::Collapsed);
-    title_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    title_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     title_->SetClipping(ui::ElementClipping::OnDemand);
     initialized_ = true;
     return Result<void>::Success();
@@ -165,29 +162,6 @@ Result<void> ComponentPickerRow::Arrange(const ui::Geometry& geometry) noexcept 
     }
 
     return arranged;
-}
-
-Result<void> ComponentPickerRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    if (hoverCount_ == 0 || heading_) {
-        return Result<void>::Success();
-    }
-
-    ui::StyleBrush background = ui::StyleBrush::Color(ui::ThemeSlot::Hover);
-    background.opacity = PickerLineHoveredOpacity;
-    return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
-                            LinearColor{1, 1, 1, 1}, layer);
-}
-
-void ComponentPickerRow::OnMouseEnter(uint32) noexcept {
-    if (++hoverCount_ == 1) {
-        InvalidatePaint();
-    }
-}
-
-void ComponentPickerRow::OnMouseLeave(uint32) noexcept {
-    if (hoverCount_ != 0 && --hoverCount_ == 0) {
-        InvalidatePaint();
-    }
 }
 
 } // namespace rocks::editor

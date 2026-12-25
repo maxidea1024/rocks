@@ -34,6 +34,13 @@ public:
     Result<void> SetExpandedRecursive(uint64 key, bool expanded) noexcept;
     NavigationBoundary OnNavigation(uint32 user, FocusDirection direction) noexcept override;
     void Refresh() noexcept override;
+    AccessibleRole GetAccessibleRole() const noexcept override;
+    // 목록이 채우는 것에 깊이, 형제 중 순서, 펼침 상태와 Expand·Collapse를 더한다. 행이 역할을
+    // 정하지 않았으면 TreeItem이다.
+    void DescribeAccessibleChild(const Element& child,
+                                 AccessibleItem& item) const noexcept override;
+    bool PerformAccessibleChildAction(Element& child, AccessibleAction action,
+                                      const AccessibleArgument& argument) noexcept override;
     // 펼친 행 목록을 다시 만들고(원본 계층이 바뀌었을 수 있다) 붙은 행은 키로 남긴다.
     void RefreshItems() noexcept override;
 
@@ -54,6 +61,12 @@ private:
     HashSet<uint64> expanded_;
     Delegate<void(uint64, bool)> expansionChanged_;
     Array<TableItem> visible_;
+    // visible_과 나란한 형제 중 순서(1부터)와 형제 수다.
+    struct SiblingPlace {
+        uint32 position = 0;
+        uint32 count = 0;
+    };
+    Array<SiblingPlace> places_;
     bool hierarchyDirty_ = true;
     bool expandAllPending_ = false;
 };

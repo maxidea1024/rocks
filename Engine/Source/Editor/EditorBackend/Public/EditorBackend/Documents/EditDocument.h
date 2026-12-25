@@ -191,6 +191,13 @@ public:
     Result<void> AddListener(DocumentListener& listener) noexcept;
     void RemoveListener(DocumentListener& listener) noexcept;
 
+protected:
+    // 구독자에게 표시 상태가 바뀌었다고 알린다(DocumentListener::OnVisibilityChanged — revision은
+    // 그대로다).
+    void NotifyVisibilityChanged() noexcept;
+    // 구독자에게 현재 폴더가 바뀌었다고 알린다(DocumentListener::OnCurrentFolderChanged).
+    void NotifyCurrentFolderChanged() noexcept;
+
 private:
     friend class EditDocuments;
 
@@ -202,6 +209,9 @@ private:
 
     // revision을 올리고 구독자에게 알린다.
     void Bump() noexcept;
+    // 구독자마다 notify를 부른다(발행 중 추가는 다음부터, 제거는 즉시).
+    template <typename Notify>
+    void Publish(Notify&& notify) noexcept;
 
     RegistryEditing& editing_;
     SelectionSet selection_;

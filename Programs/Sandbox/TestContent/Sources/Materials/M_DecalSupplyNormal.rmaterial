@@ -1,0 +1,237 @@
+// Renderer FU7 self-test material (Docs/Design/Renderer 53.7, scene DS): decal that writes the tangent normal (0.6, 0, 0.8), base color = WorldNormal * 0.5 + 0.5, emissive = scene depth window at the center of view pixel (64, 64) of 256 x 128.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.domain": "DeferredDecal",
+    "traits.blendMode": "Translucent"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06d8-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06d8-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06d8-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d8-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d8-0001-000000000003",
+            "type": "Material.SceneTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SceneTextureProperties",
+              "value": {
+                "sceneTextureId": "WorldNormal",
+                "filtered": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d8-0001-000000000004",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return Normal.rgb * 0.5 + 0.5;",
+                "outputType": "Float3",
+                "description": "World normal as color",
+                "inputs": [
+                  {
+                    "inputName": "Normal"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d8-0001-000000000005",
+            "type": "Material.Append",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d8-0001-000000000006",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.251953125
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d8-0001-000000000007",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.50390625
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d8-0001-000000000008",
+            "type": "Material.SceneTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SceneTextureProperties",
+              "value": {
+                "sceneTextureId": "SceneDepth",
+                "filtered": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d8-0001-000000000009",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return saturate((Depth.r - 300.0) / 1000.0).xxx;",
+                "outputType": "Float3",
+                "description": "Scene depth window at a fixed viewport UV",
+                "inputs": [
+                  {
+                    "inputName": "Depth"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d8-0001-00000000000a",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.6,
+                  "g": 0.0,
+                  "b": 0.8,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06d8-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d8-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d8-0001-000000000003",
+              "Color"
+            ],
+            "to": [
+              "00000000-0000-06d8-0001-000000000004",
+              "Normal"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d8-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d8-0001-000000000005",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d8-0001-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d8-0001-000000000005",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d8-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d8-0001-000000000008",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d8-0001-000000000008",
+              "Color"
+            ],
+            "to": [
+              "00000000-0000-06d8-0001-000000000009",
+              "Depth"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d8-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d8-0001-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d8-0001-000000000009",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d8-0001-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d8-0001-00000000000a",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d8-0001-000000000002",
+              "Normal"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

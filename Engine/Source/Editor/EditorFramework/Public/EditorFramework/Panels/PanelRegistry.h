@@ -12,6 +12,7 @@
 #include <Localization/Text.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/Styles/FontStyle.h>
+#include <UiCore/VectorImageKey.h>
 #include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
@@ -27,6 +28,9 @@ using PanelLabelFactory =
 
 // 새 창으로 여는 패널의 기본 내용 크기다(UE FTabManager FallbackWindowSize — TabManager.cpp 27행).
 inline constexpr Vec2 PanelDefaultWindowSize{1000, 600};
+// 에셋 편집기 창과 같은 크기(작업 영역의 65%)로 여는 패널의 windowSize 값이다(UE 기본 배치의
+// Editor Preferences·Project Settings 창 — MainFrameModule.cpp).
+inline constexpr Vec2 PanelEditorWindowSize{0, 0};
 
 // 패널 하나의 등록 정보다(이동 전용 — 표시 이름이 Text다). 문자열은 Register가 복사하고 표시
 // 이름은 쥔다.
@@ -43,8 +47,12 @@ struct PanelDesc {
     StringView owner{};
     PanelContentFactory makeContent{};
     // 배치에 자리가 없어 새 창으로 열 때 내용의 논리 크기다(Docs/Design/RocksStrata 20.12절 STD167
-    // — UE RegisterDefaultTabWindowSize, 없으면 FallbackWindowSize 1000×600). 두 축 모두 양수다.
+    // — UE RegisterDefaultTabWindowSize, 없으면 FallbackWindowSize 1000×600). 두 축 모두 양수이거나
+    // PanelEditorWindowSize다.
     Vec2 windowSize = PanelDefaultWindowSize;
+    // 탭 이름 앞과 사이드바 단추의 아이콘이다(UE FTabSpawnerEntry::SetIcon, 44.4.4절 7 — 빈 키면
+    // 없음, 보통 PanelIcons.h의 키).
+    ui::VectorImageKey icon{};
 };
 
 // 패널 내용 함수에 넘기는 셸 재료 중 셸 수명 동안 같은 것이다(PanelContext의 shaper·assets·
@@ -73,6 +81,7 @@ struct PanelServices {
     ShellSceneRendering* scenes = nullptr;
     StartupProject* startupProject = nullptr;
     LevelViewportKeys* levelKeys = nullptr;
+    AssetThumbnailService* thumbnails = nullptr;
 };
 
 // 셸의 패널 등록부다(Docs/Design/RocksStrata 16.3절 5 — ST5c MenuRegistry 전의 최소판, UE
@@ -112,6 +121,10 @@ public:
     // 마지막 경우는 독 영역 첫 묶음이다. 오류: 모르는 id NotFound, 그 밖은 독 영역·창 자리의 오류.
     Result<void> Open(StringView id) noexcept;
 
+    // Open 뒤 그 탭이 든 창을 앞으로 내고 탭을 깜빡인다(다른 창의 명령이 패널로 데려갈 때 — 에셋
+    // 편집기 창 서랍의 Dock in Layout, 44.4.3 3). 오류: Open의 오류.
+    Result<void> OpenWithAttention(StringView id) noexcept;
+
     // 열린 패널을 닫는다(주 독 영역, 아니면 창 자리의 떠 있는 창 — 창이 비면 다음 프레임에 닫힌다).
     // 오류: 모르는 id·열리지 않음 NotFound, 독 영역 CloseTab 오류(닫을 수 없는 탭 Unsupported).
     Result<void> Close(StringView id) noexcept;
@@ -138,10 +151,11 @@ public:
 
     // id 패널 내용만 만든다(탭 없이 — 상태 표시줄 서랍, 20.10절 STD161). host·panel은 그 내용이 든
     // 자리다(PanelContext::host·panel — panel 문자열은 셸 수명 동안 산다). 만든 내용은 Content가
-    // 기억하지 않는다(독 탭 것만 — self-test가 탭을 본다). 오류: 모르는 id NotFound, 내용 함수의
-    // 오류(Error 로그).
+    // 기억하지 않는다(독 탭 것만 — self-test가 탭을 본다). barEnd는 내용의 도구 줄 끝에 둘
+    // 요소다(PanelContext::barEnd). 오류: 모르는 id NotFound, 내용 함수의 오류(Error 로그).
     Result<SharedPtr<ui::Element>> MakeContent(StringView id, Allocator& allocator, PanelHost* host,
-                                               StringView panel) noexcept;
+                                               StringView panel,
+                                               const SharedPtr<ui::Element>& barEnd = {}) noexcept;
 
     // 패널을 relativeTo 패널 옆(side)에 열어 붙인다(기본 배치 만들기 — share는 새 패널의 비율,
     // Center는 같은 탭 묶음). 모르는 id는 NotFound, 그 밖은 독 영역 Dock의 오류다(relativeTo가 열려
@@ -202,7 +216,8 @@ private:
     Result<ui::DockTabViews> Spawn(StringView id, Allocator& allocator) noexcept;
     // 항목 내용을 셸 재료로 만든다(host·panel은 그 자리 — 실패는 Error 로그).
     Result<SharedPtr<ui::Element>> Build(Entry& entry, Allocator& allocator, PanelHost* host,
-                                         StringView panel) noexcept;
+                                         StringView panel,
+                                         const SharedPtr<ui::Element>& barEnd) noexcept;
 
     Allocator& allocator_;
     ui::DockManager& area_;

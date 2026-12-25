@@ -450,6 +450,14 @@ public:
         return visibilityBasedPoseTick_;
     }
 
+    // 지금 그려질 수 있는지다. 거짓이면 VisibilityBasedPoseTick이 Tick에서 할 일을 정한다
+    // (Docs/Design/AnimationComposition 8.4절). 전용 서버에서만 거짓이다. 최근에 그렸는지를
+    // 렌더러가 알려 주게 되면 여기에 더한다.
+    bool IsPoseVisible() const noexcept {
+        return !IsOnDedicatedServer();
+    }
+
+    // 이 값에 따라 보이지 않을 때 시간을 진행하고 pose를 계산한다.
     void SetVisibilityBasedPoseTick(rocks::VisibilityBasedPoseTick option) noexcept {
         Change(visibilityBasedPoseTick_, option);
     }
@@ -509,14 +517,14 @@ public:
 
     // --- 그리기 ---
 
-    int32 WorldPositionOffsetDisableDistance() const noexcept {
+    int32 WorldPositionOffsetDisableDistance() const noexcept override {
         return worldPositionOffsetDisableDistance_;
     }
 
     // 0 = 끄지 않음(cm). 오류: 음수.
     Result<void> SetWorldPositionOffsetDisableDistance(int32 distance) noexcept;
 
-    bool EvaluatesWorldPositionOffset() const noexcept {
+    bool EvaluatesWorldPositionOffset() const noexcept override {
         return evaluateWorldPositionOffset_;
     }
 
@@ -648,10 +656,18 @@ protected:
     virtual void OnSkinnedAssetReferenceChanged() noexcept {
     }
 
+    // 전용 서버의 World에 있는지다.
+    bool IsOnDedicatedServer() const noexcept;
+
     // Tick에서 LOD를 고른 뒤·skinning 전에 부른다(follower가 아닐 때만 — follower는 leader pose).
     // 파생이 pose를 평가해 MutableComponentSpace에 쓴다(단일 클립 — 38.10절). 기본은 무동작.
     virtual void OnPoseTick(const TickContext& context) noexcept {
         (void)context;
+    }
+
+    // leader를 따르는 Tick의 끝에 부른다(OnPoseTick 대신). leader의 pose를 옮긴 뒤다. 파생이 따르기
+    // 전에 남긴 이벤트를 낸다. 기본은 무동작.
+    virtual void OnFollowerTick() noexcept {
     }
 
     // pose를 쓰는 쪽(OnPoseTick)이 쓴다. 길이는 메시 본 수다(사본이 없으면 빈 칸). 쓴 뒤
@@ -698,6 +714,18 @@ protected:
     virtual void OnSkinnedMeshChanged() noexcept {
     }
 
+    // OnSkinnedMeshChanged와 물리 상태 다시 만들기까지 끝난 뒤 부른다. 파생이 게임 처리기를 부르는
+    // 일을 여기서 한다(처리기가 반쯤 바뀐 컴포넌트를 보지 않는다 — SkeletalMeshComponent 컴포지션
+    // 통지). SetSkinnedAsset과 등록 해제가 사본을 지울 때는 부르지 않는다. 기본은 무동작.
+    virtual void OnSkinnedMeshSettled() noexcept {
+    }
+
+    // 요청한 메시를 로드하거나 넣지 못한 뒤 부른다. 파생이 메시를 기다리던 일을 끝낸다
+    // (SkeletalMeshComponent 컴포지션 재생 — Docs/Design/AnimationComposition 6.9절). 기본은
+    // 무동작.
+    virtual void OnSkinnedMeshLoadFailed() noexcept {
+    }
+
     // physics asset override 참조·사본이 바뀌어 물리 상태를 다시 만들기 직전에 부른다(등록 전에도
     // — SetPhysicsAsset·ApplyLoadedPhysicsAsset). 메시 사본 교체는 OnSkinnedMeshChanged다. 파생이
     // physics asset에 묶은 요청을 맞춘다(SkeletalMeshComponent body override — PhysicsModule
@@ -729,6 +757,8 @@ private:
     // 사본이 바뀐 뒤 메시 교체 초기화를 한다(38.5절 — pose·숨김·bounds·렌더·소켓 자식·물리).
     // 오류: pose 상태 할당 실패(사본을 놓고 계속한다).
     Result<void> OnLoadedMeshChanged() noexcept;
+    // 사본을 지우고 메시 교체 초기화를 한다. 사본이 없으면 거짓이고 무동작이다.
+    bool DropLoadedSkinnedMesh() noexcept;
     // 사본의 참조 pose와 모두 Visible로 pose 상태를 다시 잡는다(사본이 없으면 비운다). 오류: 할당
     // 실패(비운 채 둔다).
     Result<void> ResetPoseState() noexcept;
@@ -772,6 +802,9 @@ private:
     void CopyLeaderPose(const SkinnedMeshComponent& leader) noexcept;
     // leader를 읽어 pose를 옮긴다. leader가 사라졌으면 끊는다(Warning).
     void RefreshFollowerPose() noexcept;
+    // follower가 렌더러에 넘길 skinning을 만드는지다(UE ShouldUpdateTransform). pose는 이 값과
+    // 상관없이 옮긴다.
+    bool RefreshesFollowerSkinning() const noexcept;
     // leader 연결을 끊고 참조 pose·자기 숨김·자기 LOD로 돌아간다(vanished면 Warning).
     void DetachFromLeader(bool vanished) noexcept;
     // 해제 때 양쪽 연결을 모두 놓는다(follower는 참조 pose로).

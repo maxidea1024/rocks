@@ -6,6 +6,7 @@
 namespace rocks {
 
 class Allocator;
+class EditorAssetSource;
 class ModuleLoader;
 class NamePool;
 class TypeRegistry;
@@ -57,6 +58,9 @@ public:
     bool HasPendingWork() const noexcept;
 
     bool IsRunning() const noexcept;
+
+    // 실행 중인 원천이다(아니면 null — 저장하지 않은 편집본을 읽게 한다, 50.3절).
+    EditorAssetSource* Source() noexcept;
 
 private:
     // 시작 실패 알림을 띄운다(오류 이름은 부가 글).

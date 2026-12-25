@@ -132,6 +132,16 @@ public:
                       Array<EditorWarning>* warnings = nullptr, AssetDiagnostic* failure = nullptr,
                       Array<AssetId>* alsoSaved = nullptr) noexcept;
 
+    // 열린 패키지 id를 파일로 쓰기 전에 맞춘다: Save의 앞검사(Busy)와 저장 전 hook이다. 저장하지
+    // 않고 사본을 쓰는 쪽(EditorPackageSet::WriteCopy)이 저장한 파일과 같은 내용을 얻게 먼저
+    // 부른다(Docs/Design/RocksStrata 50.3절). hook이 의존 패키지를 열 수 있어 앞서 얻은
+    // EditorPackageInfo 참조는 무효다. undo·redo 목록은 그대로다. 오류는 Save의 앞검사·hook과 같다.
+    //
+    // 사용 예:
+    //   if (auto ready = editing.PrepareWrite(id); ready) { (void)set.WriteCopy(id, path); }
+    Result<void> PrepareWrite(AssetId id, Array<EditorWarning>* warnings = nullptr,
+                              AssetDiagnostic* failure = nullptr) noexcept;
+
     // 열린 패키지 id를 닫는다(19.5절 — 앞검사를 모두 끝낸 뒤 바꾼다). dirty(저장하지 않은 새 패키지
     // 포함)면 discard가 참이어야 한다. 닫기는 집합 Close가 하고 guard가 기록부를 Reset하고 그
     // 패키지 문서를 닫는다. 오류: 시작 전 NotReady, 열리지 않음 NotFound, dirty인데 discard 거짓
@@ -193,6 +203,13 @@ private:
 
     // at의 문서를 알리고 등록을 풀고 부순다(선택 단계는 뗀 뒤).
     void DestroyDocument(usize at) noexcept;
+
+    // 저장·사본 쓰기의 앞검사다: 시작 전 NotReady, 통지 중 Busy, 기록부 CheckIdle의 오류(끌기 중
+    // 중간 값이 디스크에 남지 않게 한다).
+    Result<void> CheckWriteReady() const noexcept;
+
+    // 열린 문서 id에 끝나지 않은 명령 끌기가 있는지.
+    bool IsDragging(AssetId id) const noexcept;
 
     // 열린 패키지 id 대표 객체 타입의 저장 전 hook을 부른다(표·hook이 없으면 아무것도 하지 않는다).
     Result<void> RunPreSave(AssetId id, Array<EditorWarning>* warnings,

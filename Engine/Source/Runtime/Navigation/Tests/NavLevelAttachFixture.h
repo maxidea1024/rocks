@@ -3,6 +3,7 @@
 // 레벨 navigation 데이터 붙이기 시험(NavLevelAttachTests.cpp·NavStreamedLevelTests.cpp)이 함께 쓰는
 // 장면과 World다(Docs/Design/Navigation 5.5·8.6절): 바닥·다리 장면, 그 장면의 레벨 데이터,
 // 레벨 로더 대신 데이터를 넘기는 편입, Warning 세기.
+#include "../Private/NavDebugConfig.h"
 #include "NavTestGeometry.h"
 
 #include <Collision/BodySettings.generated.h>
@@ -43,6 +44,8 @@
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Debug/DebugTextSubsystem.h>
+#include <World/Debug/LineBatchSubsystem.h>
 #include <World/Level.generated.h>
 #include <World/Navigation/INavLinkCustom.generated.h>
 #include <World/Primitives/BoxComponent.generated.h>
@@ -168,7 +171,56 @@ struct CapturedWarnings {
 // 물리 장면이 있는 편집 World를 고른다(링크의 떨어짐 투영이 바닥을 맞힌다).
 struct PhysicsEditorWorld {};
 
+// 디버그 표시를 보는 World를 고른다. 콘솔로 CVar를 바꿀 수 있다.
+struct DebugDrawWorld {
+    WorldKind kind = WorldKind::Game;
+    StringView layer = {};
+    // 거짓이면 World에 LineBatchSubsystem이 없다.
+    bool lines = true;
+    // 거짓이면 World에 DebugTextSubsystem이 없다.
+    bool texts = true;
+    // 거짓이면 World에 설정 문맥이 없다.
+    bool configured = true;
+    // tile job을 도는 worker다. fixture보다 오래 산다.
+    WorkerScheduler* scheduler = nullptr;
+};
+
 struct AttachFixture {
+    explicit AttachFixture(const DebugDrawWorld& options) noexcept
+        : types(allocator), modules(types, allocator),
+          settings(rocks::test::config::DevelopmentRules()) {
+        rocks::config::ConfigContext& context = settings.Context();
+        registered = RegisterWorldTypes(modules).IsOk() &&
+                     RegisterNavigationTypes(modules).IsOk() &&
+                     RegisterWorldTypes(settings.registration).IsOk() &&
+                     RegisterNavigationTypes(settings.registration).IsOk() &&
+                     context.RegisterSettings<NavigationSettings>().IsOk() &&
+                     navigation::RegisterNavDebugConfig(context).IsOk() &&
+                     context
+                         .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5", "Engine",
+                                       "<engine>", StringView(AtOnceLayer))
+                         .IsOk() &&
+                     (options.layer.IsEmpty() ||
+                      context
+                          .AddLayerText(rocks::config::ConfigLayer::Project, "Project.json5",
+                                        "Engine", "<project>", options.layer)
+                          .IsOk()) &&
+                     context.Sync().IsOk();
+        // navigation이 앞이어도 디버그 표시 Subsystem이 먼저 초기화되어야 한다.
+        usize count = 0;
+        subsystemTypes[count++] = NavigationWorldSubsystem::Type();
+        if (options.lines) {
+            subsystemTypes[count++] = LineBatchSubsystem::Type();
+        }
+
+        if (options.texts) {
+            subsystemTypes[count++] = DebugTextSubsystem::Type();
+        }
+
+        CreateWorld(Span<const WorldSubsystemType>(subsystemTypes, count), options.kind,
+                    options.scheduler, options.configured ? &context : nullptr);
+    }
+
     explicit AttachFixture(PhysicsEditorWorld) noexcept
         : types(allocator), modules(types, allocator) {
         rocks::config::ConfigContext& context = settings.Context();
@@ -179,6 +231,7 @@ struct AttachFixture {
                      RegisterNavigationTypes(settings.registration).IsOk() &&
                      context.RegisterSettings<CollisionSettings>().IsOk() &&
                      context.RegisterSettings<NavigationSettings>().IsOk() &&
+                     navigation::RegisterNavDebugConfig(context).IsOk() &&
                      context
                          .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5", "Engine",
                                        "<engine>", StringView(nav_test_geometry::ProfileLayer))
@@ -186,7 +239,7 @@ struct AttachFixture {
                      context.Sync().IsOk();
         subsystemTypes[0] = PhysicsWorldSubsystem::Type();
         subsystemTypes[1] = NavigationWorldSubsystem::Type();
-        CreateWorld(Span<const WorldSubsystemType>(subsystemTypes), WorldKind::Editor, nullptr,
+        CreateWorld(Span<const WorldSubsystemType>(subsystemTypes, 2), WorldKind::Editor, nullptr,
                     &settings.Context());
     }
 
@@ -200,6 +253,7 @@ struct AttachFixture {
             RegisterWorldTypes(settings.registration).IsOk() &&
             RegisterNavigationTypes(settings.registration).IsOk() &&
             context.RegisterSettings<NavigationSettings>().IsOk() &&
+            navigation::RegisterNavDebugConfig(context).IsOk() &&
             context
                 .AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5", "Engine",
                               "<engine>", StringView(AtOnceLayer))
@@ -447,7 +501,7 @@ struct AttachFixture {
     ObjectHandle source;
     Array<uint8> mainGraph{NavigationAllocator()};
     rocks::test::config::ConfigFixture settings;
-    WorldSubsystemType subsystemTypes[2];
+    WorldSubsystemType subsystemTypes[3];
     UniquePtr<World> world;
 };
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Math/Vector3.h>
@@ -9,6 +10,7 @@
 #include <Navigation/NavAgentSettings.h>
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavDroppedLink.h>
+#include <Navigation/NavTileCoord.h>
 #include <World/Navigation/NavLinkId.h>
 #include <World/Navigation/NavLocation.h>
 #include <Navigation/NavMeshGenerationSettings.h>
@@ -20,6 +22,9 @@
 #include <World/Navigation/NavRaycastResult.h>
 
 namespace rocks {
+
+struct NavDebugGeometry;
+struct NavDebugGeometryOptions;
 
 // 지은 navmesh다(Docs/Design/Navigation 3장·4.2절 — UE ARecastNavMesh의 navmesh 데이터와 질의).
 // NavMeshBuilder::Build가 만든다. Detour navmesh, 게임 스레드 질의 context(node pool
@@ -173,6 +178,22 @@ public:
     Result<NavLocation>
     RandomPointInNavigableRadius(const Vec3d& origin, double radius, RandomStream& random,
                                  const NavQueryFilter* filter = nullptr) noexcept;
+
+    // coord의 tile에서 디버그 형상을 꺼내 out 뒤에 더한다(Docs/Design/Navigation 9.4절). tile이
+    // 없으면 아무것도 더하지 않는다. 오류: NotReady(빈 navmesh), OutOfMemory(out은 부르기 전
+    // 그대로).
+    Result<void> AppendDebugGeometry(NavTileCoord coord, const NavDebugGeometryOptions& options,
+                                     NavDebugGeometry& out) const noexcept;
+
+    // point에서 칸까지 수평 거리가 distance(cm) 이하인 tile 좌표를 가까운 차례로 out 뒤에 더한다.
+    // 거리가 같으면 y, x 순이다. distance가 0이면 모든 tile이다. 오류: NotReady(빈 navmesh),
+    // InvalidArgument(비유한 위치, 음수나 비유한 거리), OutOfMemory(out은 부르기 전 그대로).
+    //
+    // 사용 예(카메라 둘레의 navmesh 그리기):
+    //   Array<NavTileCoord> tiles(allocator);
+    //   (void)navMesh.AppendTileCoordsNear(camera, 5000.0, tiles);
+    Result<void> AppendTileCoordsNear(const Vec3d& point, double distance,
+                                      Array<NavTileCoord>& out) const noexcept;
 
 private:
     // 모듈 안과 시험이 Detour 상태를 본다(Private/NavMeshState.h).

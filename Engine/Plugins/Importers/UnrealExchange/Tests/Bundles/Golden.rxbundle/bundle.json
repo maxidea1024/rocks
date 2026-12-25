@@ -10,7 +10,7 @@
     "substrate": false,
     "retainJpegFormat": true
   },
-  "createdUtc": "2026-12-02T05:47:15Z",
+  "createdUtc": "2026-12-25T00:44:50Z",
   "assets": [
     {
       "objectPath": "/Engine/BasicShapes/Cube.Cube",
@@ -26,6 +26,16 @@
       "objectPath": "/Engine/EngineMeshes/SkeletalCube_Skeleton.SkeletalCube_Skeleton",
       "class": "Skeleton",
       "file": "assets/Engine/EngineMeshes/SkeletalCube_Skeleton.json"
+    },
+    {
+      "objectPath": "/Game/RxGolden/AM_Golden.AM_Golden",
+      "class": "AnimMontage",
+      "file": "assets/Game/RxGolden/AM_Golden.json"
+    },
+    {
+      "objectPath": "/Game/RxGolden/C_GoldenBlend.C_GoldenBlend",
+      "class": "CurveFloat",
+      "file": "assets/Game/RxGolden/C_GoldenBlend.json"
     },
     {
       "objectPath": "/Game/RxGolden/MI_Golden.MI_Golden",

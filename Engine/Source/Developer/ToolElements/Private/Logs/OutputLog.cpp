@@ -169,6 +169,12 @@ Result<void> OutputLog::Initialize(Args&& args) noexcept {
     body_ = body.Value();
     rowMenu_ = menu.Value();
     rowMenu_->SetMenuFactory(MenuAnchor::MenuFactory::CreateRaw(this, &OutputLog::MakeRowMenu));
+    // 글 상자처럼 보인다: 줄 바탕과 올림 바탕이 없고 고른 줄만 칠한다(바탕은 OnPaint가 그린다).
+    TableRowStyle lines = DefaultSimpleTableRowStyle();
+    lines.evenRowHovered = lines.evenRow;
+    lines.oddRowHovered = lines.oddRow;
+    lines.selectedText = lines.text;
+    list_->SetRowStyle(lines);
     list_->SetSelectionMode(ListSelectionMode::Multi);
 
     // 실패한 단계를 남긴다(원인을 바로 알 수 있게).
@@ -182,7 +188,7 @@ Result<void> OutputLog::Initialize(Args&& args) noexcept {
 
     if (built) {
         step = "top bar";
-        built = BuildTopBar(*stack_);
+        built = BuildTopBar(*stack_, args.barEnd);
     }
 
     if (built) {
@@ -267,7 +273,8 @@ void OutputLog::ApplyTextContext(const UiHostServices& host) noexcept {
     RefreshRows(anchor);
 }
 
-Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
+Result<void> OutputLog::BuildTopBar(VerticalStack& stack,
+                                    const SharedPtr<Element>& barEnd) noexcept {
     auto bar = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto search = SharedPtr<SearchBox>::TryMake(allocator_, allocator_, shaper_, platform_);
     auto button = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);
@@ -314,7 +321,7 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
     }
 
     if (built) {
-        built = filters_->SetThemeStyle(SimpleButtonStyleName, SimpleButtonStyle);
+        built = filters_->SetThemeStyle(SimpleLabelButtonStyleName, SimpleLabelButtonStyle);
     }
 
     if (built) {
@@ -331,11 +338,17 @@ Result<void> OutputLog::BuildTopBar(VerticalStack& stack) noexcept {
             filters_, {.before = style_.barGap, .alignment = StackAlignment::Center});
     }
 
+    if (built && barEnd) {
+        built = bar.Value()->TryAddSlot(
+            barEnd, {.before = style_.barGap, .alignment = StackAlignment::Center});
+    }
+
     if (built) {
         built = stack.TryAddSlot(bar.Value(), {});
     }
 
     if (built) {
+        barEnd_ = barEnd;
         bar_ = bar.Value();
         filterContent_ = content.Value();
         filterLabel_ = label.Value();
@@ -886,6 +899,34 @@ Result<void> OutputLog::SetSearchText(StringView text) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> OutputLog::CopyFiltersFrom(const OutputLog& source) noexcept {
+    if (&source == this) {
+        return Result<void>::Success();
+    }
+
+    for (const Category& category : source.categories_) {
+        if (FindCategory(category.name.View()) == nullptr) {
+            if (auto added = AddCategory(category.name.View()); !added) {
+                return added;
+            }
+        }
+
+        FindCategory(category.name.View())->enabled = category.enabled;
+    }
+
+    for (usize verbosity = 0; verbosity < OutputLogVerbosityCount; ++verbosity) {
+        levelFilters_[verbosity] = source.levelFilters_[verbosity];
+    }
+
+    Result<void> copied = searchText_.TryAssign(source.searchText_.View());
+    if (copied && search_) {
+        copied = search_->SetText(searchText_.View());
+    }
+
+    Refilter(true);
+    return copied;
+}
+
 void OutputLog::ClearLog() noexcept {
     // 이 보기만 비운다(UE OnClearLog — 그 위젯의 줄만). 지금까지 받은 마지막 순서 번호가
     // 기준선이다.
@@ -1069,6 +1110,10 @@ Result<void> OutputLog::ApplySpacing(const OutputLogStyle& style) noexcept {
         applied = StaticElementCast<StackPanel>(*bar_).SetSlotBefore(*filters_, style.barGap);
     }
 
+    if (applied && barEnd_) {
+        applied = StaticElementCast<StackPanel>(*bar_).SetSlotBefore(*barEnd_, style.barGap);
+    }
+
     if (applied) {
         applied = StaticElementCast<StackPanel>(*filterContent_)
                       .SetSlotBefore(*filterLabel_, style.filterLabelGap);
@@ -1236,10 +1281,6 @@ PointerReply OutputLog::OnPointerEvent(const PointerEvent& event) noexcept {
     }
 
     return Element::OnPointerEvent(event);
-}
-
-AccessibleRole OutputLog::GetAccessibleRole() const noexcept {
-    return AccessibleRole::Group;
 }
 
 void OutputLog::OnUiHostServicesChanged() noexcept {

@@ -22,6 +22,15 @@ void GraphOverlayLayer::SetMarquee(const Optional<Box2<float>>& panelBox) noexce
     InvalidatePaint();
 }
 
+void GraphOverlayLayer::SetSlice(const Optional<GraphSliceLine>& panelLine) noexcept {
+    if (panelLine == slice_) {
+        return;
+    }
+
+    slice_ = panelLine;
+    InvalidatePaint();
+}
+
 Result<void> GraphOverlayLayer::SetFeedback(const SharedPtr<ui::Element>& box) noexcept {
     if (box.Get() == feedback_.Get()) {
         return Result<void>::Success();
@@ -100,6 +109,17 @@ Result<void> GraphOverlayLayer::PlaceFeedback(const ui::Geometry& geometry) noex
 }
 
 Result<void> GraphOverlayLayer::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
+    if (slice_) {
+        const Vec2 ends[] = {slice_->start, slice_->end};
+        ui::LineStyle cut;
+        cut.color = GraphSliceColor;
+        cut.thickness = GraphSliceLineThickness;
+        cut.dashLength = GraphSliceDashLength;
+        if (auto painted = list.TryAddLines(GetGeometry(), ends, cut, layer); !painted) {
+            return painted;
+        }
+    }
+
     if (!marquee_) {
         return Result<void>::Success();
     }

@@ -13,6 +13,10 @@ inline constexpr StringView MaterialFunctionDomainName = "MaterialFunction";
 
 // 출력 노드 종류 이름이다(5.6절).
 inline constexpr StringView MaterialOutputNodeTypeName = "Material.Output";
+// 함수 노드 종류 이름이다(6.12절).
+inline constexpr StringView MaterialFunctionCallNodeTypeName = "Material.FunctionCall";
+inline constexpr StringView MaterialFunctionInputNodeTypeName = "Material.FunctionInput";
+inline constexpr StringView MaterialFunctionOutputNodeTypeName = "Material.FunctionOutput";
 
 // 연결 거부 사유 코드다(ConnectVerdict::reasonCode).
 enum class MaterialConnectReason : uint32 {

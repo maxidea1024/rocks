@@ -75,6 +75,13 @@ Result<InspectorValueCell> MakeReadOnlyValue(const InspectorValueArgs& args) noe
     }
 
     label.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
+    // Guid·해시는 칸보다 길다 — 끝을 줄이고 전체 글은 툴팁이다.
+    if (auto shortened =
+            ui::EnableEllipsis(*label.Value(), args.allocator, args.ui.shaper, args.ui.fontSize);
+        !shortened) {
+        return Result<InspectorValueCell>::Failure(shortened.Error());
+    }
+
     return Result<InspectorValueCell>::Success(InspectorValueCell{
         .element = label.Value(), .sync = InspectorValueSync::CreateStatic(&SyncReadOnly)});
 }

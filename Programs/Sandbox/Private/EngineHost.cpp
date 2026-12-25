@@ -76,6 +76,8 @@
 #include <PlatformWindow/Window.h>
 #include <Progress/ProgressCounter.h>
 #include <RenderBase/CookedManifestShaderLibraries.h>
+#include <RenderBase/ProjectShaderSettings.h>
+#include <Renderer/RendererSystemSettings.h>
 #include <SplashScreen/SplashScreen.h>
 #include <SplashScreen/StartupProgress.h>
 #if SANDBOX_EDITOR_SOURCE
@@ -1294,6 +1296,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement, options.showcase,
                      options.showcaseTour, options.sky, options.showcaseFocus);
+    game.debugText = options.debugText;
 #if SANDBOX_EDITOR_SOURCE
     // 공급 판정 캡처(MDS-4)면 쇼케이스가 스폰한 머티리얼 목록을 받는다(월드는 엔진 Initialize
     // 안에서 채워진다). 판정 객체는 bridge보다 오래 산다.
@@ -1459,8 +1462,15 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                                       "cooked shader libraries");
         } else if (auto created = create()) {
             device = Move(created.Value());
+            // 시작 렌더 설정(render.* 시작 CVar — Renderer 53.1절 FU1)과 프로젝트 셰이더 설정이다.
+            render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();
+            if (engineAssets != nullptr) {
+                startup.project =
+                    render::ProjectShaderSettingsFrom(engineAssets->Manifest().shaderSettings);
+            }
+
             auto host = UniquePtr<screen::ScreenHost>::TryMake(allocator, allocator, *device,
-                                                               shaders::Host(), upscalers);
+                                                               shaders::Host(), startup, upscalers);
             // 창 화면에는 상태 패널(UI overlay)을 켠다(Docs/Design/RenderBase 18.5절 9항 — F1).
             if (host && !capturing) {
                 host.Value()->EnableOverlay();

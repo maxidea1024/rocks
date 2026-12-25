@@ -42,6 +42,8 @@
 // 공유한다. 같은 (코드, 노드, 핀, 문구) 진단은 한 번만 남는다.
 namespace rocks::material::detail {
 
+struct SurfaceClosurePlan;
+
 // 평가 문맥이다(6.9절 — 번역 순서와 같다).
 enum class EvaluationContext : uint8 {
     // Vertex 진입점(UE SF_Vertex).
@@ -384,6 +386,12 @@ private:
     Result<void> ReportUsageError(const nodegraph::GraphNode& node) noexcept;
     // 함수 안에서 나는 호출 오류다(UE PushFunction 뒤 — 경로에 innerSnapshot 함수 이름까지 붙인다,
     // 6.12절 MS2e2 진단 위치). innerSnapshot이 NoInnerFunction이면 Report와 같다.
+    // 펼친 사본 node의 가장 바깥 호출 노드(outer)와 호출 경로 접두(path — 호출 경로가 없으면
+    // 비었다)를 정한다. 사본이 아니면 outer는 node 자신이고 false다.
+    Result<bool> DescribeOrigin(Guid node, uint32 innerSnapshot, Guid& outer,
+                                String& path) const noexcept;
+    // 만든 module의 원인 위치 가운데 펼친 사본을 out_.expandedSites에 적는다.
+    Result<void> CollectExpandedSites() noexcept;
     Result<void> ReportInFunction(nodegraph::GraphDiagnosticSeverity severity,
                                   MaterialDiagnosticCode code, Guid node, Name pin,
                                   StringView message, uint32 innerSnapshot) noexcept;
@@ -432,6 +440,11 @@ private:
     // 출력 노드 Surface 핀(또는 숨은 변환)의 표면을 접고 shading model 집합을 정한다(6.11절
     // MS2d1 — 픽셀 문맥). 결과는 FinishSurface가 출력 슬롯 결과 뒤에 낸다.
     Result<void> TranslateSurface(LoweringContext& context) noexcept;
+    // 다층 저장의 slab 표면을 plan의 closure 여럿으로 내보낸다(LayeredSurface 8.9절). 조건에 맞지
+    // 않는 표면은 그대로 둔다.
+    Result<void> TranslateLayeredSurface(LoweringContext& context, IrValueId surface,
+                                         const MaterialTranslationTarget& target,
+                                         const SurfaceClosurePlan& plan) noexcept;
     // 접은 표면을 Surface·Normal·Opacity 결과로 내보낸다(출력 슬롯 결과 뒤 — 표면 AO가 출력 노드
     // AO 결과를 대신한다). 표면 번역이 위쪽 오류로 멈췄으면 아무것도 하지 않는다.
     Result<void> FinishSurface(LoweringContext& context) noexcept;
@@ -478,6 +491,7 @@ private:
                : virtualTextureScope_                          ? statesVirtualTexture_
                                                                : statesPixel_;
     }
+
     // node가 기대는 노드들이다(들어오는 간선의 출발 노드, 이름 있는 재경유의 선언).
     Result<void> CollectDependencies(usize node, Array<Dependency>& out) noexcept;
     // 출력 노드 roots 핀(활성 핀)에 들어오는 간선의 출발 노드다(간선 저장 순서).
@@ -599,7 +613,6 @@ private:
     HashMap<Guid, LayerResult> layers_;
     // 레이어 검사 문구다(LayerResult 범위).
     Array<String> layerDiagnostics_;
-    Name layerOutputType_;
     Name attributeLayersType_;
     Name layerStackType_;
     Name functionCallType_;
@@ -683,6 +696,8 @@ private:
     uint32 shadingModels_ = 0;
     // 내보낸 뿌리 표면이다(추가 칸 — 표면이 주는 custom 출력, 6.11절 MS2d3).
     SurfaceRecord exportedSurface_;
+    // closure 여럿으로 내보낸 모양이다(내보내지 않았으면 closureCount 0).
+    IrLayeredSurface layered_;
     // FinishSurface가 낼 표면 칸이다(TranslateSurface가 끝까지 갔을 때만 surfacePending_).
     SurfaceRecord pendingSurface_;
     bool surfacePending_ = false;

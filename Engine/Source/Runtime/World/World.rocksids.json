@@ -52,6 +52,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Actor::folderId_",
+      "id": "1f696f4580164e2cb434ac456c5703b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Actor::hidden_",
       "id": "2eae8dc99d4a4c359ae4014393f37850",
       "aliases": [],
@@ -66,8 +73,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Actor::instigator_",
+      "id": "58be8904222e444794fd9983cc6c19c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Actor::label_",
       "id": "1165344715f241c8aa06151fffce24c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Actor::owner_",
+      "id": "fa4ca7e13bdf4181be0e096e847f003e",
       "aliases": [],
       "retired": false
     },
@@ -640,6 +661,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DirectionalLightComponent::castShadowsOnAtmosphere_",
+      "id": "9c0754753f53444abbff01720130af40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DirectionalLightComponent::castShadowsOnClouds_",
       "id": "c40343bbfc754f4d9229da52cfde0648",
       "aliases": [],
@@ -782,6 +810,13 @@
       "kind": "field",
       "name": "rocks::DirectionalLightComponent::occlusionMaskDarkness_",
       "id": "3ebf992d5598407e894c4a02400481fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DirectionalLightComponent::perPixelAtmosphereTransmittance_",
+      "id": "2e49f20e661a4bb58268953e462ae375",
       "aliases": [],
       "retired": false
     },
@@ -1319,6 +1354,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Level::folders_",
+      "id": "e9166946e1ae4578890f1d49ec0091ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Level::levelScript_",
       "id": "52ec0e6f4e5d4ae68c7413806cd258c9",
       "aliases": [],
@@ -1391,6 +1433,27 @@
       "kind": "field",
       "name": "rocks::LevelExpandedReferenceStep::indexed",
       "id": "86e3679b6e5f4fcdb071de798bc88b7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelFolder::id",
+      "id": "fc94c37bdb9a431e82ef6c0ba7a69963",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelFolder::label",
+      "id": "a300f2e018e840deb0bf33515a29dd16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelFolder::parent",
+      "id": "3630cd6dda3044a3a87d0dc0ce647518",
       "aliases": [],
       "retired": false
     },
@@ -6954,6 +7017,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::WorldSettings::defaultAmbientZone",
+      "id": "e47829e7ce2c465eb9b4c5850dc26f80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::defaultBaseSoundMix",
+      "id": "f47c2a30cbbb4709a01c091543a6dfd1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::defaultReverb",
+      "id": "563d571c0e6a4f59af90ea3d087d7a0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WorldSettings::directorOverride",
       "id": "2e82d290ab294a5db6e726b3e71f5da4",
       "aliases": [],
@@ -7096,6 +7180,13 @@
       "kind": "function",
       "name": "rocks::Actor::CheckStillInWorld",
       "id": "e72f9494f6f8471d8a10718da37b2901",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Actor::HasAuthority",
+      "id": "488e5fdcd0b740c99150d6bacd12abb7",
       "aliases": [],
       "retired": false
     },
@@ -7612,6 +7703,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::IRootMotionProvider",
+      "id": "feb8a784e1814c3b96af97f34982fa67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::IRvoAvoidance",
       "id": "13b4100ab83f4a7499c4ec010f863149",
       "aliases": [],
@@ -7642,6 +7740,13 @@
       "kind": "type",
       "name": "rocks::LevelExpandedReferenceStep",
       "id": "08857891135845f3ab5e013319fdcce9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelFolder",
+      "id": "c22e10b2bb8a407b862829eb9523ad3b",
       "aliases": [],
       "retired": false
     },

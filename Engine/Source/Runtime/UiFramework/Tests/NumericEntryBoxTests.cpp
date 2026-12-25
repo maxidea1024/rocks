@@ -264,6 +264,10 @@ TEST(UiFramework_NumericEntryBoxPlacesLabelsAndTogglesTheField) {
           labelWidth + DefaultMetricValue(NumericEntryLabelPaddingMetric).x +
               DefaultMetricValue(NumericEntryLabelPaddingMetric).z);
     CHECK(label.Value()->GetVisibility() == Visibility::HitTestInvisible);
+    // 세로로는 칸의 가운데다.
+    const Geometry& placed = label.Value()->GetGeometry();
+    CHECK(placed.size.y == math::Min(label.Value()->GetDesiredSize().y, EntryView.y));
+    CHECK(placed.render.Apply(placed.size * 0.5f).y == EntryView.y * 0.5f);
     // 안쪽 색 막대는 칸 위에 겹친다(폭 2, 칸 높이).
     auto bar = NumericEntryBox::MakeNarrowColorLabel(allocator, {1, 0, 0, 1});
     REQUIRE(bar && bench.entry->SetLabel(bar.Value(), NumericLabelLocation::Inside));
@@ -272,6 +276,18 @@ TEST(UiFramework_NumericEntryBoxPlacesLabelsAndTogglesTheField) {
     CHECK(bar.Value()->GetGeometry().size == Vec2(2, EntryView.y));
     CHECK(bar.Value()->GetGeometry().render.Apply({}).x ==
           DefaultMetricValue(NumericEntryLabelPaddingMetric).x);
+    // 축소한 화면에서도 막대는 1 장치 픽셀보다 얇아지지 않는다.
+    {
+        constexpr float SmallScale = 0.25f;
+        PaintList list(allocator);
+        REQUIRE(bar.Value()->ArrangeIfNeeded(
+            Geometry::Root({2, EntryView.y}, {SmallScale, 0, 0, SmallScale, 0, 0})));
+        REQUIRE(bar.Value()->OnPaint(list, 0));
+        REQUIRE(list.Boxes().Size() == 1);
+        CHECK(list.Boxes()[0].geometry.size.x * SmallScale == 1.0f);
+        REQUIRE(bench.Layout());
+    }
+
     // 토글을 끄면 칸이 비활성이다.
     bool toggled = true;
     bench.entry->SetOnToggleChanged(

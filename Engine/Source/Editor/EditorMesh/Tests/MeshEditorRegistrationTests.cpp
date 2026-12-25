@@ -96,14 +96,14 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     REQUIRE(shell.extensions.AssetEditorDisplayName(skeletalMesh) != nullptr);
     CHECK(shell.extensions.AssetEditorDisplayName(skeletalMesh)->SourcePattern() ==
           "SkeletalMeshEditor");
-    // 첫 창 크기는 UE FallbackWindowSize, 배치 판은 2다(6.5절 1).
+    // 창 크기는 정하지 않는다(작업 영역의 65%로 연다). 배치 판은 2다(6.5절 1).
     const TypeId meshTypes[] = {staticMesh, skeletalMesh};
     for (const TypeId type : meshTypes) {
-        uint32 width = 0;
-        uint32 height = 0;
+        uint32 width = 1;
+        uint32 height = 1;
         CHECK(shell.extensions.AssetEditorWindowSize(type, width, height));
-        CHECK(width == 1000);
-        CHECK(height == 600);
+        CHECK(width == 0);
+        CHECK(height == 0);
         CHECK(shell.extensions.AssetEditorLayoutVersion(type) == 2);
     }
 
@@ -130,6 +130,10 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
           skeletalSet->Find(editor::SkeletalMeshReimportLodsNewFileCommand) != nullptr);
     CHECK(staticSet->Parent() == nullptr);
     CHECK(skeletalSet->Parent() == nullptr);
+
+    // 두 종류 모두 썸네일이 있다(Docs/Design/RocksStrata 52장).
+    CHECK(shell.extensions.FindAssetThumbnail(staticMesh) != nullptr);
+    CHECK(shell.extensions.FindAssetThumbnail(skeletalMesh) != nullptr);
 
     // 툴바마다 Mesh 묶음에 재임포트 단추와 펼침이 있다(10.13절 7). 정적 메시의 펼침에는 명령 넷이
     // 있고, 스킨 메시의 펼침은 열 때 메시가 읽은 원본에 맞춰 채운다(11.4절 3).
@@ -182,6 +186,8 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
 
     registration.Release();
     CHECK(!registration.IsRegistered());
+    CHECK(shell.extensions.FindAssetThumbnail(staticMesh) == nullptr);
+    CHECK(shell.extensions.FindAssetThumbnail(skeletalMesh) == nullptr);
     CHECK(shell.kinds.FindExact(staticMesh) == nullptr);
     CHECK(shell.kinds.FindExact(skeletalMesh) == nullptr);
     CHECK(shell.extensions.AssetEditorName(staticMesh).IsEmpty());

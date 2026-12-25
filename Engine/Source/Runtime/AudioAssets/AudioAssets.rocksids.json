@@ -1420,28 +1420,28 @@
       "name": "rocks::MixBusSend::disableLevelClamp",
       "id": "293760cd06c14718b69270713a63cd23",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::MixBusSend::highPassEnabled",
       "id": "d72c3d2e71954412aba2537b90297017",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::MixBusSend::highPassHz",
       "id": "6ff00095177040749c4b6ffe055b1129",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::MixBusSend::level",
       "id": "8cf80ae97a0c40559fec21efc7117819",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -1455,54 +1455,138 @@
       "name": "rocks::MixBusSend::levelMethod",
       "id": "eee1f5d84d7049c2b95c6e9d8b5ee90a",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::MixBusSend::lowPassEnabled",
       "id": "7fc0336414e14c1d8112b0552875c221",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::MixBusSend::lowPassHz",
       "id": "6cc5046591ff4ab7bb2a7a8b49598094",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::MixBusSend::maxDistance",
       "id": "db19a372568f450b8da75cee3c736f6d",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::MixBusSend::maxLevel",
       "id": "3087b9d01c9d4d2db9a3b0df0ee3b388",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::MixBusSend::minDistance",
       "id": "9eb24ade0e0541a1b74cb43e4b4fdc20",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::MixBusSend::minLevel",
       "id": "73218514abdf406a9261877960866591",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::MixBusSend::stage",
       "id": "6a5ab0165b594f448432345dae201095",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MixBusSendSettings::disableLevelClamp",
+      "id": "450b2d4b2f28424482029416faba536b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MixBusSendSettings::highPassEnabled",
+      "id": "ff7c8a6e6a634ff88ede94af18839112",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MixBusSendSettings::highPassHz",
+      "id": "cca80974dd4448fe9eaf3d51634212bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MixBusSendSettings::level",
+      "id": "35fc9b1c4df44a8fb2d456b3a0098a03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MixBusSendSettings::levelMethod",
+      "id": "ded1d0e251ef4fe48b07fb5cffef5f18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MixBusSendSettings::lowPassEnabled",
+      "id": "2f0bef9fd9074597a2a5de2164e1e018",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MixBusSendSettings::lowPassHz",
+      "id": "25d42f88b7df450895e113c3696de2f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MixBusSendSettings::maxDistance",
+      "id": "2fc5b3094e124dc0891c5b30ad2cf49b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MixBusSendSettings::maxLevel",
+      "id": "a34a47a2fd954b6688323b585091614c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MixBusSendSettings::minDistance",
+      "id": "a14e135124f2422c9d98a5873fc90cc8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MixBusSendSettings::minLevel",
+      "id": "8188bb1ff0d440fea90ee19c6f047bed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MixBusSendSettings::stage",
+      "id": "bf5c6457b2b6494d87ed50bb822c51d3",
       "aliases": [],
       "retired": false
     },
@@ -3036,6 +3120,13 @@
       "kind": "type",
       "name": "rocks::MixBusSendLevelMethod",
       "id": "dd87d210e14446848cb7feb98fda1a81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MixBusSendSettings",
+      "id": "1d3890b961694c1c9e76116f608a410e",
       "aliases": [],
       "retired": false
     },

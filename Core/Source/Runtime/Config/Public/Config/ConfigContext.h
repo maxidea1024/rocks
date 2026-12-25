@@ -799,6 +799,16 @@ public:
     // 설정 제외). view는 다음 등록까지 유효하다. 오류: 다른 스레드 WrongThread, 할당 실패.
     Result<void> CompleteConsoleName(StringView prefix, Array<StringView>& out) const noexcept;
 
+    // text가 이름에 든 콘솔 설정·명령 이름을 out에 쓴다(콘솔 입력 제안 — UE SConsoleInputBox처럼
+    // 가운데 글자로도 찾는다). ASCII 대소문자는 무시한다. text로 시작하는 이름이 먼저고, 그
+    // 안에서는 이름 순서다. 출시 규칙에서 숨긴 설정은 뺀다. 빈 text면 모든 이름이다. view 수명과
+    // 오류는 CompleteConsoleName과 같다.
+    //
+    // 사용 예:
+    //   Array<StringView> names(allocator);
+    //   if (auto found = config.FindConsoleNames("shadow", names); found) { ... }
+    Result<void> FindConsoleNames(StringView text, Array<StringView>& out) const noexcept;
+
     // CVar 범위를 만든다(CVar 8절 — parent의 자식, 기본은 Global). id는 프로세스에서 다시 쓰지
     // 않는다. 새 범위는 다음 Sync가 게시하는 snapshot부터 보인다(그 전의 `Get(scope)`는 Global
     // 값이다). 범위는 객체가 소유한다(World·플레이어·Viewport — 14.2절). 게임 lane 전용이다. 오류:

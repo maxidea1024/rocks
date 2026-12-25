@@ -1111,9 +1111,10 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
     // 필드 수는 상속분을 포함한다(SceneComponent 15 — 물리 볼륨 35.14절·transformUpdated 사건
     // CM16a2a 포함, Actor 13 — Actor 표지 셋 WorldSettings 3.4.1절·영속 Entity ID·태그 ER 31.4절
     // 포함). 더하는 수는 대기·안개 1, decal 9, 후처리 7, 반사 캡처 기반 8, Sphere·Box·Plane 1, 환경
-    // Actor 0이다. 에디터 데이터 빌드는 Actor에 편집 전용 필드가 넷 더 있다(label —
-    // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절).
-    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 4 : 0;
+    // Actor 0이다. 에디터 데이터 빌드는 Actor에 편집 전용 필드가 다섯 더 있다(label —
+    // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절, folderId
+    // — RocksStrata 46.3절).
+    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 5 : 0;
     // Component는 에디터 데이터 빌드에 편집 전용 componentLabel 필드가 하나 더 있다
     // (Docs/Design/RocksStrata/47-ComponentTree.ko.md).
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
@@ -1135,17 +1136,17 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
         {ObjectTypeIdOf<PlaneReflectionCaptureComponent>(),
          ObjectTypeIdOf<ReflectionCaptureComponent>(), 25 + ComponentEditorFields, false},
         // 환경 Actor는 선언 root 1을 더한다(Prefab 10.7절 — 기반 ReflectionCapture는 없다).
-        {ObjectTypeIdOf<SkyAtmosphere>(), ObjectTypeIdOf<Actor>(), 14 + ActorEditorFields, false},
-        {ObjectTypeIdOf<HeightFog>(), ObjectTypeIdOf<Actor>(), 14 + ActorEditorFields, false},
-        {ObjectTypeIdOf<DecalActor>(), ObjectTypeIdOf<Actor>(), 14 + ActorEditorFields, false},
-        {ObjectTypeIdOf<ReflectionCapture>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields,
+        {ObjectTypeIdOf<SkyAtmosphere>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields, false},
+        {ObjectTypeIdOf<HeightFog>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields, false},
+        {ObjectTypeIdOf<DecalActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields, false},
+        {ObjectTypeIdOf<ReflectionCapture>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields,
          true},
         {ObjectTypeIdOf<SphereReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(),
-         14 + ActorEditorFields, false},
+         16 + ActorEditorFields, false},
         {ObjectTypeIdOf<BoxReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(),
-         14 + ActorEditorFields, false},
+         16 + ActorEditorFields, false},
         {ObjectTypeIdOf<PlaneReflectionCapture>(), ObjectTypeIdOf<ReflectionCapture>(),
-         14 + ActorEditorFields, false},
+         16 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {
         auto lease = types.Acquire(entry.id);

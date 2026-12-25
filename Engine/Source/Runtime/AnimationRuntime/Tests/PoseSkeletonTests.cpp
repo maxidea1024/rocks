@@ -141,6 +141,19 @@ struct HumanAssets {
         return skeleton.virtualBones.TryPushBack(bone).IsOk();
     }
 
+    // 본 하나를 적은 본별 블렌드 프로필이다.
+    bool AddProfile(Fixture& fixture, StringView name, BoneBlendProfileMode mode, StringView bone,
+                    float scale) noexcept {
+        BoneBlendProfile profile(fixture.allocator);
+        profile.name = fixture.Intern(name);
+        profile.mode = mode;
+        BoneBlendScale entry;
+        entry.boneName = fixture.Intern(bone);
+        entry.scale = scale;
+        return profile.bones.TryPushBack(entry) &&
+               skeleton.blendProfiles.TryPushBack(Move(profile)).IsOk();
+    }
+
     SkeletalMesh mesh;
     Skeleton skeleton;
     bool ready = false;
@@ -343,6 +356,42 @@ TEST(PoseSkeleton_TooManyBones) {
     CHECK(bones.BoneCount() == MeshMaxBones);
 }
 
+// 본별 블렌드 프로필은 메시의 본 번호 순서다. 적지 않은 본은 1이고, 가상 본도 적을 수 있고, 메시에
+// 없는 본은 건너뛴다.
+TEST(PoseSkeleton_BlendProfiles) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    HumanAssets assets(fixture);
+    REQUIRE(assets.ready && assets.AddVirtual(fixture, "spine", "hand", "VB hand"));
+    REQUIRE(assets.AddProfile(fixture, "Fast", BoneBlendProfileMode::TimeFactor, "ARM", 0.5f));
+    REQUIRE(
+        assets.AddProfile(fixture, "Soft", BoneBlendProfileMode::WeightFactor, "VB hand", 2.0f));
+    REQUIRE(assets.AddProfile(fixture, "Tail", BoneBlendProfileMode::WeightFactor, "tail", 0.0f));
+    PoseSkeleton bones(fixture.allocator);
+    PoseSkeletonReport report(fixture.allocator);
+    REQUIRE(BuildPoseSkeleton(assets.mesh, assets.skeleton, bones, report));
+    CHECK(report.warnings.IsEmpty() && bones.BoneCount() == 7);
+    const auto scaleIs = [&](StringView name, usize bone, float expected) noexcept {
+        const PoseBlendProfile* profile = bones.FindBlendProfile(fixture.Intern(name));
+        if (profile == nullptr || profile->scales.Size() != bones.BoneCount()) {
+            return false;
+        }
+
+        for (usize index = 0; index < profile->scales.Size(); ++index) {
+            if (profile->scales[index] != (index == bone ? expected : 1.0f)) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+
+    CHECK(scaleIs("fast", 4, 0.5f) && scaleIs("Soft", 6, 2.0f) && scaleIs("Tail", 0, 1.0f));
+    CHECK(bones.FindBlendProfile(fixture.Intern("Fast"))->mode == BoneBlendProfileMode::TimeFactor);
+    CHECK(bones.FindBlendProfile(Name{}) == nullptr &&
+          bones.FindBlendProfile(fixture.Intern("arm")) == nullptr);
+}
+
 // 할당 실패는 그 오류이고 out은 그대로다.
 TEST(PoseSkeleton_AllocationFailure) {
     Fixture fixture;
@@ -351,6 +400,7 @@ TEST(PoseSkeleton_AllocationFailure) {
     REQUIRE(assets.ready);
     REQUIRE(assets.AddVirtual(fixture, "spine", "hand", "VB spine_hand"));
     REQUIRE(assets.mesh.sockets.TryPushBack(MakeSocket(fixture, "lost", "nobone", true)));
+    REQUIRE(assets.AddProfile(fixture, "Fast", BoneBlendProfileMode::TimeFactor, "arm", 0.5f));
     uint32 failures = 0;
     for (uint64 attempt = 1;; ++attempt) {
         test::NFailAllocator failing(fixture.allocator);
@@ -368,7 +418,7 @@ TEST(PoseSkeleton_AllocationFailure) {
         ++failures;
     }
 
-    CHECK(failures >= 8);
+    CHECK(failures >= 10);
 }
 
 // 필요 본 시험 메시: root → a → b, root → c → d → e(늘 애니메이션 소켓), root → f(component 소켓).
@@ -460,6 +510,79 @@ TEST(RequiredBones_VirtualBoneSources) {
     RequiredBones required(fixture.allocator);
     REQUIRE(BuildRequiredBones(bones, input, required));
     CHECK(SameList(required.Evaluate(), {0, 1, 2, 4, 5, 6}));
+}
+
+// 고른 본과 조상만 담고 소켓 본은 넣지 않는다. 가상 본이면 대상과 그 조상도 넣는다.
+TEST(RequiredBones_BoneChains) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    ChainAssets chain(fixture);
+    REQUIRE(chain.ready);
+    RequiredBones required(fixture.allocator);
+    const uint16 repeated[] = {2, 1, 2};
+    REQUIRE(BuildBoneChains(chain.bones, repeated, required));
+    CHECK(SameList(required.Evaluate(), {0, 1, 2}) && SameList(required.Component(), {0, 1, 2}));
+    REQUIRE(BuildBoneChains(chain.bones, {}, required));
+    CHECK(required.Evaluate().IsEmpty() && required.Component().IsEmpty());
+
+    // 가상 본 6번은 pelvis와 hand, 7번은 6번과 head를 잇는다.
+    HumanAssets assets(fixture);
+    REQUIRE(assets.ready && assets.AddVirtual(fixture, "pelvis", "hand", "VB hand") &&
+            assets.AddVirtual(fixture, "VB hand", "head", "VB head"));
+    PoseSkeleton bones(fixture.allocator);
+    PoseSkeletonReport report(fixture.allocator);
+    REQUIRE(BuildPoseSkeleton(assets.mesh, assets.skeleton, bones, report) &&
+            bones.BoneCount() == 8);
+    const uint16 first[] = {6};
+    REQUIRE(BuildBoneChains(bones, first, required));
+    CHECK(SameList(required.Evaluate(), {0, 1, 2, 4, 5, 6}));
+    const uint16 second[] = {7};
+    REQUIRE(BuildBoneChains(bones, second, required));
+    CHECK(SameList(required.Evaluate(), {0, 1, 2, 3, 4, 5, 6, 7}));
+
+    const uint16 outside[] = {0, 8};
+    auto built = BuildBoneChains(bones, outside, required);
+    REQUIRE(!built);
+    CHECK(built.Error() == ErrorCode::InvalidArgument);
+    CHECK(required.Evaluate().Size() == 8);
+}
+
+// 표시한 본만 남긴다. 용량이 충분하면 할당하지 않고, 표시가 없으면 빈 목록이다.
+TEST(RequiredBones_Filter) {
+    Fixture fixture;
+    REQUIRE(fixture.ready);
+    HumanAssets assets(fixture);
+    REQUIRE(assets.ready);
+    PoseSkeleton bones(fixture.allocator);
+    PoseSkeletonReport report(fixture.allocator);
+    REQUIRE(BuildPoseSkeleton(assets.mesh, assets.skeleton, bones, report));
+    const uint16 all[] = {2, 3, 4};
+    RequiredBones source(fixture.allocator);
+    REQUIRE(BuildBoneChains(bones, all, source));
+    Array<uint8> marks(fixture.allocator);
+    REQUIRE(marks.TryResize(bones.BoneCount()));
+    for (uint8& mark : marks) {
+        mark = 0;
+    }
+
+    // 5번은 source에 없으므로 표시해도 들어가지 않는다. 4번은 그 부모다.
+    for (const uint16 bone : {0, 1, 2, 4, 5}) {
+        marks[bone] = 1;
+    }
+
+    NFailAllocator allocator(fixture.allocator);
+    RequiredBones kept(allocator);
+    REQUIRE(FilterRequiredBones(source, marks.View(), kept));
+    CHECK(SameList(kept.Evaluate(), {0, 1, 2, 4}) && SameList(kept.Component(), {0, 1, 2, 4}));
+    CHECK(kept.Contains(4) && !kept.Contains(3) && allocator.Attempts() > 0);
+    for (uint8& mark : marks) {
+        mark = 0;
+    }
+
+    const uint64 before = allocator.Attempts();
+    REQUIRE(FilterRequiredBones(source, marks.View(), kept));
+    CHECK(kept.Evaluate().IsEmpty() && kept.Component().IsEmpty());
+    CHECK(allocator.Attempts() == before);
 }
 
 // 범위 밖 번호는 네 입력 어디서든 InvalidArgument이고 out은 그대로다.

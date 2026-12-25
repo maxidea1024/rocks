@@ -60,6 +60,12 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered =
+            RegisterAnimationCompositionCookProcessor(&processors.animationComposition, table);
+        !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterSoundClipCookProcessor(&processors.soundClip, table);
         !registered) {
         return registered;
@@ -92,6 +98,11 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
     }
 
     if (auto registered = RegisterPlumeSystemCookProcessor(&processors.plumeSystem, table);
+        !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterPlumeEmitterCookProcessor(&processors.plumeEmitter, table);
         !registered) {
         return registered;
     }

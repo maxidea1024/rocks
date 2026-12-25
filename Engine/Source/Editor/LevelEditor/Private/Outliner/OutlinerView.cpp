@@ -18,6 +18,9 @@
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Controls/SearchBox.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/TreeView.h>
@@ -31,9 +34,12 @@ namespace {
 
 // UE SSceneOutliner 수치다(견본과 같다).
 constexpr float OutlinerTypeColumnWidth = 120.0f;
+// 보이기 눈 열의 고정 폭이다(UE FSceneOutlinerGutter::ConstructHeaderRowColumn).
+constexpr float OutlinerVisibilityColumnWidth = 24.0f;
 constexpr Vec4 OutlinerBarPadding{4, 4, 4, 4};
 
 // 패널 문구다(현지화 — 원문 + 안정 키).
+constexpr TextLiteral VisibilityColumnText = Loc("Outliner.Column.Visibility", "Visibility");
 constexpr TextLiteral LabelColumnText = Loc("Outliner.Column.Label", "Item Label");
 constexpr TextLiteral TypeColumnText = Loc("Outliner.Column.Type", "Type");
 constexpr TextLiteral NoLevelText = Loc("Outliner.NoLevel", "No level is open");
@@ -68,15 +74,22 @@ OutlinerView::OutlinerView(Allocator& allocator, EditorLevelSession& session,
                            SharedPtr<ui::TextShaper> shaper, EditorAssetSession* assets) noexcept
     : Element(allocator), allocator_(allocator), session_(session), assets_(assets),
       shaper_(Move(shaper)), model_(allocator), emptyButtons_(allocator), classIcons_(allocator),
-      expandedBeforeFilter_(allocator) {
+      syncedActors_(allocator), ownSelection_(allocator), expandedBeforeFilter_(allocator) {
 }
 
 OutlinerView::~OutlinerView() noexcept {
     frameTimer_.Reset();
+    EndVisibilityPaint();
     CloseEditConfirm();
     if (contextMenu_) {
         contextMenu_->DisconnectMenu();
     }
+
+    if (settings_) {
+        settings_->DisconnectMenu();
+    }
+
+    preferences_.Detach();
 
     if (document_ != nullptr) {
         if (watchingSelection_) {
@@ -121,8 +134,8 @@ Result<void> OutlinerView::Initialize() noexcept {
     contextMenu_ = menu.Value();
     contextMenu_->SetMenuFactory(
         ui::MenuAnchor::MenuFactory::CreateRaw(this, &OutlinerView::MakeContextMenu));
-    footer_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
-    empty_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    footer_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
+    empty_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     auto built = BuildCommands();
     if (built) {
         built = BuildTopBar();
@@ -165,6 +178,7 @@ Result<void> OutlinerView::Initialize() noexcept {
     // 처음은 Item Label 오름차순이다(UE 기본 정렬).
     WarnOutlinerFailure(header_->SetSortMode(OutlinerLabelColumn, ui::ColumnSortMode::Ascending),
                         "show the label sort");
+    AttachPreferences();
     WatchDocument();
     levelChangedPending_ = true;
     Rebuild();
@@ -179,19 +193,48 @@ Result<void> OutlinerView::BuildTopBar() noexcept {
     }
 
     OutlinerView* self = this;
+    auto bar = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
+    auto create = MakeCreateFolderButton();
+    auto settings = MakeSettingsButton();
+    if (!bar || !create || !settings) {
+        return Result<void>::Failure(!bar      ? bar.Error()
+                                     : !create ? create.Error()
+                                               : settings.Error());
+    }
+
     auto ready = search.Value()->Initialize(
         {.hint = OutlinerSearchHintText,
          .fontSize = ui::NormalFontSize,
          .onTextChanged = Delegate<void(StringView)>::CreateLambda(
              [self](StringView text) noexcept { self->ApplyFilter(text); })});
+    // 검색 상자 오른쪽이 Create Folder·설정 단추다(UE SSceneOutliner 도구 줄).
     if (ready) {
-        ready = stack_->TryAddSlot(search.Value(), OutlinerPaddedSlot());
+        ready = bar.Value()->TryAddSlot(search.Value(), {.rule = ui::StackSizeRule::Fill,
+                                                         .alignment = ui::StackAlignment::Center});
+    }
+
+    // 단추는 줄 높이를 채우지 않고 자기 높이로 가운데 놓는다(채우면 그림이 세로로 늘어난다).
+    if (ready) {
+        ready = bar.Value()->TryAddSlot(create.Value(), {.before = OutlinerBarPadding.x,
+                                                         .alignment = ui::StackAlignment::Center});
+    }
+
+    if (ready) {
+        ready =
+            bar.Value()->TryAddSlot(settings.Value(), {.before = OutlinerBarPadding.x,
+                                                       .alignment = ui::StackAlignment::Center});
+    }
+
+    if (ready) {
+        ready = stack_->TryAddSlot(bar.Value(), OutlinerPaddedSlot());
     }
 
     if (!ready) {
         return ready;
     }
 
+    createFolder_ = create.Value();
+    settings_ = settings.Value();
     search_ = search.Value();
     return Result<void>::Success();
 }
@@ -204,6 +247,27 @@ Result<void> OutlinerView::BuildHeader() noexcept {
 
     ui::HeaderRow& row = *header.Value();
     auto ready = row.Initialize(ui::NormalFontSize);
+    auto eye = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    if (ready) {
+        ready = eye ? eye.Value()->SetStyleBrush(ui::StyleBrush::Svg(
+                          OutlinerVisibleIcon, OutlinerVisibilityIconSize, ui::ThemeSlot::White))
+                    : Result<void>::Failure(eye.Error());
+    }
+
+    if (ready) {
+        // 머리는 눈 그림이고 이름은 열 메뉴·툴팁이 쓴다(UE Gutter — 숨길 수 없다).
+        eye.Value()->SetDesiredSize(OutlinerVisibilityIconSize);
+        eye.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
+        auto added = row.AddColumn({.id = "Visibility",
+                                    .label = VisibilityColumnText,
+                                    .toolTip = VisibilityColumnText,
+                                    .sizing = ui::HeaderColumnSizing::Fixed,
+                                    .width = OutlinerVisibilityColumnWidth,
+                                    .hideable = false,
+                                    .content = eye.Value()});
+        ready = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    }
+
     if (ready) {
         auto added =
             row.AddColumn({.id = "ItemLabel", .label = LabelColumnText, .hideable = false});
@@ -261,6 +325,8 @@ Result<void> OutlinerView::BuildTree() noexcept {
     }
 
     OutlinerView* self = this;
+    // 행이 바탕을 스스로 칠한다. 목록은 글자색만 준다.
+    view.SetRowPainting(ui::ListRowPainting::TextColor);
     view.SetSelectionMode(ui::ListSelectionMode::Multi);
     view.SetOnSelectionChanged(Delegate<void(ui::SelectionCause)>::CreateLambda(
         [self](ui::SelectionCause cause) noexcept { self->OnTreeSelectionChanged(cause); }));
@@ -273,7 +339,7 @@ Result<void> OutlinerView::BuildTree() noexcept {
         }));
     view.SetOnRowDragDetected(ui::ListView::RowDragHandler::CreateLambda(
         [self](uint64 key, const ui::PointerEvent& event) noexcept {
-            return self->BeginActorDrag(key, event);
+            return self->BeginRowDrag(key, event);
         }));
     view.SetOnItemDoubleClicked(Delegate<void(uint64)>::CreateLambda(
         [self](uint64 key) noexcept { self->OnItemDoubleClicked(key); }));
@@ -300,6 +366,18 @@ ui::MenuAnchor* OutlinerView::ContextMenu() const noexcept {
 }
 
 void OutlinerView::OnLevelChanged(EditorLevelSession&) noexcept {
+    // 칠하던 기록은 앞 문서와 함께 사라졌다.
+    paint_.Reset();
+    visibilitySortPending_ = false;
+    pendingFolder_.Reset();
+    pendingRename_.Reset();
+    pendingExpand_.Reset();
+    pendingReveal_.Reset();
+    // 트리에만 있던 고름은 앞 레벨의 것이다.
+    syncedActors_.Clear();
+    ownSelection_.Clear();
+    model_.KeepFolder(Guid{});
+    WatchHoverExpand(OutlinerNoItem);
     WatchDocument();
     ScheduleRebuild(true);
 }
@@ -309,6 +387,11 @@ void OutlinerView::OnRevisionChanged(const EditDocument&, uint64) noexcept {
 }
 
 void OutlinerView::OnSelectionChanged(const SelectionSet&, const SelectionEvent&) noexcept {
+    // Outliner가 보낸 선택은 트리가 이미 보인다 — 트리에만 있는 고름(World 줄·폴더)을 남긴다.
+    if (applyingSelection_) {
+        RememberSyncedActors();
+    }
+
     // 다시 만들기가 밀려 있으면 그때 맞춘다(모델이 아직 앞 상태다).
     if (!rebuildPending_) {
         SyncTreeSelection();
@@ -390,6 +473,8 @@ void OutlinerView::RunFrameWork() noexcept {
 
     RunSelectionReveal();
 
+    RunPendingFolder();
+
     if (pendingRename_) {
         // 행은 다시 채운 뒤의 배치에서 생긴다 — 그때까지 프레임마다 본다.
         OutlinerRow* row = tree_ && !tree_->IsRefreshPending() ? RowFor(*pendingRename_) : nullptr;
@@ -405,7 +490,7 @@ void OutlinerView::RunFrameWork() noexcept {
 
     // 타이머 콜백 안에서 토큰을 놓아도 된다(다음 프레임부터 멈춘다).
     if (!rebuildPending_ && !pendingReveal_ && !pendingExpand_ && !pendingRename_ &&
-        !revealSelectionPending_) {
+        !pendingFolder_ && !revealSelectionPending_) {
         frameTimer_.Reset();
     }
 }
@@ -435,6 +520,7 @@ void OutlinerView::FlushRebuild() noexcept {
 
     RunPendingExpand();
     RunSelectionReveal();
+    RunPendingFolder();
 }
 
 void OutlinerView::Rebuild() noexcept {
@@ -473,6 +559,7 @@ void OutlinerView::Rebuild() noexcept {
     }
 
     // 지워진 항목·새 레벨의 선택을 문서 선택으로 맞춘다.
+    ExpandPendingParent();
     SyncTreeSelection();
     UpdateFooter();
 }
@@ -536,14 +623,21 @@ void OutlinerView::ApplyFilter(StringView query) noexcept {
 }
 
 void OutlinerView::ApplySort(usize column, ui::ColumnSortMode mode) noexcept {
-    if (column != OutlinerLabelColumn && column != OutlinerTypeColumn) {
+    if (column != OutlinerVisibilityColumn && column != OutlinerLabelColumn &&
+        column != OutlinerTypeColumn) {
         return;
     }
 
     const OutlinerSortColumn sortColumn =
-        column == OutlinerTypeColumn ? OutlinerSortColumn::Type : OutlinerSortColumn::Label;
+        column == OutlinerVisibilityColumn ? OutlinerSortColumn::Visibility
+        : column == OutlinerTypeColumn     ? OutlinerSortColumn::Type
+                                           : OutlinerSortColumn::Label;
     WarnOutlinerFailure(model_.SetSort(sortColumn, mode != ui::ColumnSortMode::Descending),
                         "sort the actors");
+    WarnOutlinerFailure(
+        header_->SetSortMode(OutlinerVisibilityColumn,
+                             column == OutlinerVisibilityColumn ? mode : ui::ColumnSortMode::None),
+        "show the visibility sort");
     WarnOutlinerFailure(header_->SetSortMode(OutlinerLabelColumn, column == OutlinerLabelColumn
                                                                       ? mode
                                                                       : ui::ColumnSortMode::None),
@@ -563,7 +657,7 @@ void OutlinerView::UpdateFooter() noexcept {
     footerCounts_ = model_.CountActors();
     footerSelected_ = 0;
     for (const uint64 key : tree_->SelectedKeys()) {
-        footerSelected_ += model_.FindByKey(key) != OutlinerNoItem ? 1u : 0u;
+        footerSelected_ += model_.IsActor(model_.FindByKey(key)) ? 1u : 0u;
     }
 
     const auto shown = static_cast<int64>(footerCounts_.shown);
@@ -624,14 +718,17 @@ bool OutlinerView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
         }
     }
 
-    if (footerCounts_.total != model_.ItemCount()) {
+    if (footerCounts_.total != model_.CountActors().total) {
         fail("the Outliner footer counts every actor of the level");
     }
 
-    // World 줄 고름은 트리에만 있다(문서 선택과 비교하지 않는다 — 41장 41.4절 3).
+    // World 줄·폴더 고름은 트리에만 있다(문서 선택과 비교하지 않는다 — 41장 41.4절 3·46.5절).
     Array<uint64> wanted(allocator_);
-    const usize treeActorKeys =
-        tree_->SelectedKeys().Size() - (tree_->IsSelected(OutlinerWorldItemKey) ? 1u : 0u);
+    usize treeActorKeys = 0;
+    for (const uint64 key : tree_->SelectedKeys()) {
+        treeActorKeys += model_.IsActor(model_.FindByKey(key)) ? 1u : 0u;
+    }
+
     bool same = DocumentSelectionKeys(wanted) && wanted.Size() == treeActorKeys;
     for (usize i = 0; same && i < wanted.Size(); ++i) {
         same = tree_->IsSelected(wanted[i]);

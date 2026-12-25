@@ -13,15 +13,23 @@ namespace rocks::editor {
 namespace {
 
 // 장면 렌더러 기술이다(37.10절 1 — Sandbox ScreenRenderer와 같다).
-render::RendererDesc MakeEditorRendererDesc(WorkerScheduler& scheduler) noexcept {
-    return render::RendererDesc{&scheduler, render::DefaultFrameSlots};
+render::RendererDesc
+MakeEditorRendererDesc(WorkerScheduler& scheduler,
+                       const render::RendererStartupSettings& startup) noexcept {
+    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    render::RendererGpuDesc gpuDesc;
+    render::ApplyRendererStartupSettings(startup, desc, gpuDesc);
+    return desc;
 }
 
 // 머티리얼 noise 시스템 텍스처는 내장 팩에서 온다(Renderer 21.13절 — 팩은 resources가 갖고 장면
 // 렌더러보다 먼저 생기고 늦게 사라진다).
 render::RendererGpuDesc
-MakeEditorRendererGpuDesc(render::EngineRenderResources& resources) noexcept {
+MakeEditorRendererGpuDesc(render::EngineRenderResources& resources,
+                          const render::RendererStartupSettings& startup) noexcept {
+    render::RendererDesc rendererDesc;
     render::RendererGpuDesc desc;
+    render::ApplyRendererStartupSettings(startup, rendererDesc, desc);
     desc.builtinResources = &resources.Builtins();
     return desc;
 }
@@ -29,10 +37,12 @@ MakeEditorRendererGpuDesc(render::EngineRenderResources& resources) noexcept {
 } // namespace
 
 EditorLaneProcessor::EditorLaneProcessor(Allocator& allocator,
-                                         const render::SharedConstantSlotTable& slots) noexcept
+                                         const render::SharedConstantSlotTable& slots,
+                                         const render::RendererStartupSettings& startup) noexcept
     : slots_(slots), resources_(allocator), ui_(allocator), scheduler_(allocator),
-      scenes_(allocator, MakeEditorRendererDesc(scheduler_),
-              MakeEditorRendererGpuDesc(resources_)) {
+      scenes_(allocator, MakeEditorRendererDesc(scheduler_, startup),
+              MakeEditorRendererGpuDesc(resources_, startup)),
+      texturePreview_(allocator) {
 }
 
 Result<void> EditorLaneProcessor::OnLaneStart(render::RenderLaneContext& context) noexcept {
@@ -51,9 +61,16 @@ Result<void> EditorLaneProcessor::OnLaneStart(render::RenderLaneContext& context
         return opened;
     }
 
-    // 자원 판이다: Project 집합 교체(epoch)를 따른다. 교체 적용은 UI 프레임 맨 앞이 한다.
+    // 자원 판이다: 장면 프레임 맨 앞에서도 셰이더 교체를 받고 Project 집합 교체(epoch)를 따른다.
     if (auto opened = scenes_.Open(context, resources_, slots_); !opened) {
         Log::Error(LogEditorFramework, "The editor scene renderer could not be opened ({Error})",
+                   ErrorCodeName(opened.Error()));
+        return opened;
+    }
+
+    // 자원 판이다: 셰이더 교체를 따른다.
+    if (auto opened = texturePreview_.Open(context, resources_); !opened) {
+        Log::Error(LogEditorFramework, "The texture preview renderer could not be opened ({Error})",
                    ErrorCodeName(opened.Error()));
         return opened;
     }
@@ -62,6 +79,7 @@ Result<void> EditorLaneProcessor::OnLaneStart(render::RenderLaneContext& context
 }
 
 void EditorLaneProcessor::OnLaneStop(render::RenderLaneContext& context) noexcept {
+    texturePreview_.Close();
     scenes_.Close(context);
     ui_.Close(context.Device());
     resources_.Retire(context.Device());

@@ -21,6 +21,8 @@ namespace {
 constexpr StringView ColumnSkeletonPath =
     "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Skeleton.SK_Column_Skeleton";
 constexpr StringView ColumnPath = "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column.SK_Column";
+constexpr StringView ColumnPhysicsPath =
+    "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_PhysicsAsset.SK_Column_PhysicsAsset";
 constexpr StringView CubeSkeletonPath =
     "/Engine/EngineMeshes/SkeletalCube_Skeleton.SkeletalCube_Skeleton";
 constexpr StringView CubePath = "/Engine/EngineMeshes/SkeletalCube.SkeletalCube";
@@ -360,7 +362,8 @@ TEST(UnrealExchange_SkeletonEdits) {
             {"settings.VirtualBones", VirtualBones},
             {"settings.Sockets", Sockets},
             {"settings.AssetUserData", UserData},
-            {"settings.SlotGroups", R"([{"GroupName": "Default"}])"},
+            {"settings.SlotGroups",
+             R"([{"GroupName": "Body", "SlotNames": ["Arms", "Legs"]}, {"GroupName": "Face", "SlotNames": []}])"},
             {"settings.bUnknownThing", "1"},
             {"data.bones.1.retargetMode", R"("OrientAndScale")"},
             {"data.curves.0.linkedBones", R"(["Tip"])"},
@@ -380,19 +383,94 @@ TEST(UnrealExchange_SkeletonEdits) {
         CHECK(spec.retargetModes[1] == BoneTranslationRetarget::OrientAndScale);
         REQUIRE(spec.curves.Size() == 1 && spec.curves[0].linkedBones.Size() == 1);
         CHECK(spec.curves[0].linkedBones[0] == "Tip");
-        CHECK(attempt.skeleton.Warnings().Size() == 3);
+        REQUIRE(spec.slotGroups.Size() == 2 && spec.slotGroups[0].slots.Size() == 2);
+        CHECK(spec.slotGroups[0].name == "Body" && spec.slotGroups[0].slots[1] == "Legs" &&
+              spec.slotGroups[1].name == "Face" && spec.slotGroups[1].slots.IsEmpty());
+        CHECK(attempt.skeleton.Warnings().Size() == 2);
         CHECK(CountWarnings(attempt.skeleton, AssetDiagnosticCode::UnsupportedSetting,
                             SkeletonRow("AssetUserData"), "AssetUserData") == 1);
         CHECK(CountWarnings(attempt.skeleton, AssetDiagnosticCode::UnsupportedSetting,
-                            SkeletonRow("SlotGroups")) == 1);
-        CHECK(CountWarnings(attempt.skeleton, AssetDiagnosticCode::UnsupportedSetting,
                             ExchangeUnknownSettingDetail) == 1);
         PrintWarnings(attempt.skeleton);
+
+        // 이름이 None인 그룹과 슬롯은 빼고 경고 하나를 낸다. 뒤의 그룹은 제 슬롯을 가리킨다.
+        const JsonEdit unnamed[] = {{"settings.SlotGroups",
+                                     R"([{"GroupName": "None", "SlotNames": ["Lost"]}, )"
+                                     R"({"GroupName": "Body", "SlotNames": ["None", "Arms"]}, )"
+                                     R"({"GroupName": "Face", "SlotNames": ["Eyes"]}])"}};
+        SkeletonAttempt named(allocator);
+        RunSkeleton(env, allocator, golden, golden.columnSkeleton, unnamed, named);
+        REQUIRE(named.error == ErrorCode::None);
+        const Span<const SkeletonImportSlotGroup> groups = named.skeleton.Spec().slotGroups;
+        REQUIRE(groups.Size() == 2 && groups[0].slots.Size() == 1 && groups[1].slots.Size() == 1);
+        CHECK(groups[0].name == "Body" && groups[0].slots[0] == "Arms" &&
+              groups[1].name == "Face" && groups[1].slots[0] == "Eyes");
+        CHECK(CountWarnings(named.skeleton, AssetDiagnosticCode::UnsupportedSetting,
+                            SkeletonRow("SlotGroups"), "SlotGroups") == 1);
+
+        // 블렌드 프로필(21.8절): BlendMask는 빼고, 쓸 수 없는 항목은 고치고 프로필마다 한 번
+        // 알린다. 뒤의 프로필은 제 본을 가리킨다.
+        const JsonEdit profiles[] = {
+            {"settings.BlendProfiles",
+             R"([{"subobject": "Fast", "class": "/Script/Engine.BlendProfile", "properties": )"
+             R"({"OwningSkeleton": {"objectPath": "/Game/A/Sk.Sk"}, "ProfileEntries": )"
+             R"([{"BoneReference": {"BoneName": "Tip"}, "BlendScale": 0.5}, )"
+             R"({"BoneReference": {"BoneName": "Root"}, "BlendScale": 0}], "Mode": "TimeFactor"}}, )"
+             R"({"subobject": "Mask", "class": "/Script/Engine.BlendProfile", "properties": )"
+             R"({"ProfileEntries": [{"BoneReference": {"BoneName": "Tip"}, "BlendScale": 1}], )"
+             R"("Mode": "BlendMask"}}, )"
+             R"({"subobject": "Fixed", "class": "/Script/Engine.BlendProfile", "properties": )"
+             R"({"ProfileEntries": [{"BoneReference": {"BoneName": "None"}, "BlendScale": 2}, )"
+             R"({"BoneReference": {"BoneName": "Tip"}, "BlendScale": -3}, )"
+             R"({"BoneReference": {"BoneName": "TIP"}, "BlendScale": 4}, )"
+             R"({"BoneReference": {"BoneName": "Root"}, "BlendScale": -3}]}}, )"
+             R"({"subobject": "Extreme", "class": "/Script/Engine.BlendProfile", "properties": )"
+             R"({"ProfileEntries": [{"BoneReference": {"BoneName": "Tip"}, "BlendScale": "nan"}, )"
+             R"({"BoneReference": {"BoneName": "Tip"}, "BlendScale": "inf"}, )"
+             R"({"BoneReference": {"BoneName": "Root"}, "BlendScale": "-inf"}]}}, )"
+             R"({"subobject": "Empty", "class": "/Script/Engine.BlendProfile", "properties": )"
+             R"({"ProfileEntries": [], "Mode": "WeightFactor"}}])"}};
+        SkeletonAttempt blended(allocator);
+        RunSkeleton(env, allocator, golden, golden.columnSkeleton, profiles, blended);
+        REQUIRE(blended.error == ErrorCode::None);
+        const Span<const SkeletonImportBlendProfile> made = blended.skeleton.Spec().blendProfiles;
+        REQUIRE(made.Size() == 4 && made[0].bones.Size() == 2 && made[1].bones.Size() == 2 &&
+                made[2].bones.Size() == 1);
+        CHECK(made[0].name == "Fast" && made[0].mode == BoneBlendProfileMode::TimeFactor &&
+              made[0].bones[0].boneName == "Tip" && made[0].bones[0].scale == 0.5f &&
+              made[0].bones[1].boneName == "Root" && made[0].bones[1].scale == 0.0f);
+        CHECK(made[1].name == "Fixed" && made[1].mode == BoneBlendProfileMode::WeightFactor &&
+              made[1].bones[0].boneName == "Tip" && made[1].bones[0].scale == 4.0f &&
+              made[1].bones[1].boneName == "Root" && made[1].bones[1].scale == 0.0f);
+        CHECK(made[2].name == "Extreme" && made[2].bones[0].boneName == "Root" &&
+              made[2].bones[0].scale == 0.0f);
+        CHECK(made[3].name == "Empty" && made[3].bones.IsEmpty());
+        CHECK(blended.skeleton.Warnings().Size() == 3);
+        CHECK(CountWarnings(blended.skeleton, AssetDiagnosticCode::UnsupportedSetting,
+                            SkeletonRow("BlendProfiles"), "Mask") == 1);
+        CHECK(CountWarnings(blended.skeleton, AssetDiagnosticCode::UnsupportedSetting,
+                            SkeletonRow("BlendProfiles"), "Fixed") == 1);
+        CHECK(CountWarnings(blended.skeleton, AssetDiagnosticCode::UnsupportedSetting,
+                            SkeletonRow("BlendProfiles"), "Extreme") == 1);
 
         const struct {
             JsonEdit edit;
             uint64 detail;
         } rejects[] = {
+            {{"settings.BlendProfiles", R"([{"subobject": "Shared"}])"},
+             SkeletonRow("BlendProfiles")},
+            {{"settings.BlendProfiles", R"([{"properties": {"ProfileEntries": []}}])"},
+             SkeletonRow("BlendProfiles")},
+            {{"settings.BlendProfiles",
+              R"([{"subobject": "Fast", "properties": {"ProfileEntries": [], "Mode": "Bogus"}}])"},
+             SkeletonRow("BlendProfiles")},
+            {{"settings.BlendProfiles",
+              R"([{"subobject": "Fast", "properties": {"ProfileEntries": [{"BlendScale": 1}]}}])"},
+             SkeletonRow("BlendProfiles")},
+            {{"settings.BlendProfiles",
+              R"([{"subobject": "Fast", "properties": {"ProfileEntries": )"
+              R"([{"BoneReference": {"BoneName": "Tip"}}]}}])"},
+             SkeletonRow("BlendProfiles")},
             {{"data.bones.1.retargetMode", R"("Bogus")"}, 1},
             {{"data.bones.1.retargetMode", ""}, 1},
             {{"data.bones.0.pose.rotation", "[0, 0, 1]"}, 0},
@@ -404,6 +482,9 @@ TEST(UnrealExchange_SkeletonEdits) {
             {{"settings.VirtualBones", R"([{"SourceBoneName": "Root"}])"},
              SkeletonRow("VirtualBones")},
             {{"settings.Sockets", R"([{"subobject": "Shared"}])"}, SkeletonRow("Sockets")},
+            {{"settings.SlotGroups", R"([{"GroupName": "Body"}])"}, SkeletonRow("SlotGroups")},
+            {{"settings.SlotGroups", R"([{"GroupName": "Body", "SlotNames": [1]}])"},
+             SkeletonRow("SlotGroups")},
             {{"settings.AssetUserData", "{}"}, SkeletonRow("AssetUserData")},
         };
         for (const auto& item : rejects) {
@@ -423,7 +504,7 @@ TEST(UnrealExchange_SkeletonEdits) {
 }
 
 // golden 스킨 메시 셋: 본·LOD 원본(가중치·morph 속성)·LOD 설정(이름 바꾼 행·enum 대응)·슬롯·
-// 스켈레톤 참조, 물리 에셋 경고.
+// 스켈레톤·물리 에셋 참조, 경고 없음.
 TEST(UnrealExchange_SkeletalMeshGolden) {
     SystemAllocator allocator;
     {
@@ -439,6 +520,10 @@ TEST(UnrealExchange_SkeletalMeshGolden) {
         REQUIRE(grid.TryAssign(GridMaterialPath) && skeletonPath.TryAssign(ColumnSkeletonPath));
         REQUIRE(references.Insert(Move(grid), gridId));
         REQUIRE(references.Insert(Move(skeletonPath), skeletonId));
+        const AssetId physicsId{Guid{0x73, 0x74}};
+        String physicsPath(allocator);
+        REQUIRE(physicsPath.TryAssign(ColumnPhysicsPath));
+        REQUIRE(references.Insert(Move(physicsPath), physicsId));
 
         ExchangeSkeletalMesh column(allocator);
         ExchangeMeshFailure failure;
@@ -470,13 +555,12 @@ TEST(UnrealExchange_SkeletalMeshGolden) {
               Near(lod.weightOfPrioritization, 1.0));
         REQUIRE(spec.slots.Size() == 1);
         CHECK(spec.slots[0].material == gridId && spec.slots[0].uvDensity.initialized);
-        CHECK(spec.skeleton == skeletonId && spec.sockets.IsEmpty() &&
-              spec.skinWeightProfiles.IsEmpty() && spec.minLod == 0 &&
+        CHECK(spec.skeleton == skeletonId && spec.physicsAsset == physicsId &&
+              spec.sockets.IsEmpty() && spec.skinWeightProfiles.IsEmpty() && spec.minLod == 0 &&
               !spec.virtualGeometry.enabled && spec.replaceSettingsOnReimport);
-        // 물리 에셋(범위 밖)만 Rocks 필드가 없다.
-        CHECK(column.Warnings().Size() == 1 &&
-              CountWarnings(column, AssetDiagnosticCode::UnsupportedSetting,
-                            MeshRow("PhysicsAsset"), "PhysicsAsset") == 1);
+        CHECK(MeshRow("PhysicsAsset") ==
+              static_cast<uint64>(ExchangeSkeletalMeshSettingRow::PhysicsAsset));
+        CHECK(column.Warnings().IsEmpty());
         PrintWarnings(column);
 
         // 참조가 없으면 스켈레톤·머티리얼을 비운다(서비스가 보조 스켈레톤을 만든다).
@@ -544,7 +628,6 @@ TEST(UnrealExchange_SkeletalMeshEdits) {
             {"settings.Sockets", Sockets},
             {"settings.MinLod", R"({"Default": 1, "PerPlatform": []})"},
             {"settings.PositiveBoundsExtension", R"({"X": 1, "Y": 2, "Z": 3})"},
-            {"settings.PhysicsAsset", "null"},
             {"data.materials.0.Extra", "1"},
         };
         MeshAttempt attempt(allocator);
@@ -758,8 +841,7 @@ TEST(UnrealExchange_SkeletalMeshCloth) {
                             "PointWeightMaps") == 1 &&
               CountWarnings(attempt.mesh, AssetDiagnosticCode::ClothLodMapTrimmed, 0, "LodMap") ==
                   1);
-        // 메시 PhysicsAsset(범위 밖) 경고 하나를 더해 여섯이다.
-        CHECK(attempt.mesh.Warnings().Size() == 6);
+        CHECK(attempt.mesh.Warnings().Size() == 5);
         PrintWarnings(attempt.mesh);
 
         // references에 없는 physics asset은 비우고 알린다. lodMap [0]은 자르지 않는다.

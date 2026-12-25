@@ -3,6 +3,7 @@
 #include "DiagnosticText.h"
 #include "ExpandedGuid.h"
 #include "FunctionNodeNames.h"
+#include "ReadFunctionSignature.h"
 
 #include <Base/NumericLimits.h>
 #include <ContentHashing/ContentHasher.h>
@@ -28,8 +29,6 @@ namespace rocks::material::detail {
 
 namespace {
 
-// 함수 호출 입출력 동적 핀 키 접두다(19.13.3절 P_<id>).
-constexpr StringView FunctionCallPinPrefix = "P_";
 // FunctionOutput 값 입력·출력 노드 Surface 입력·MaterialSample 출력 핀 키다.
 constexpr StringView FunctionOutputValuePin = "A";
 constexpr StringView SampledSurfacePin = "Surface";
@@ -67,18 +66,6 @@ Result<void> ReadCallIds(nodegraph::NodePropertyReader& reader, StringView field
     }
 
     return Result<void>::Success();
-}
-
-// 정렬 순(sortPriority 오름차순, 같으면 그래프 노드 순)으로 고친다(안정 삽입 정렬 — 목록은 작다).
-void SortSignaturePins(Array<FunctionSignaturePin>& pins) noexcept {
-    for (usize at = 1; at < pins.Size(); ++at) {
-        for (usize back = at; back > 0 && pins[back].sortPriority < pins[back - 1].sortPriority;
-             --back) {
-            FunctionSignaturePin swapped = pins[back];
-            pins[back] = pins[back - 1];
-            pins[back - 1] = swapped;
-        }
-    }
 }
 
 } // namespace
@@ -349,7 +336,6 @@ Result<void> Translator::ExpandFunctions() noexcept {
     functionInputType_ = find(FunctionInputTypeName);
     functionOutputType_ = find(FunctionOutputTypeName);
     materialSampleType_ = find(MaterialSampleTypeName);
-    layerOutputType_ = find(LayerOutputTypeName);
     attributeLayersType_ = find(AttributeLayersTypeName);
     layerStackType_ = find(LayerStackTypeName);
     const auto is = [](Name type, Name expected) noexcept {
@@ -585,10 +571,10 @@ Result<const MaterialGraphSnapshot*> Translator::LoadSnapshot(Guid asset, bool s
 Result<void> Translator::ReadSignature(const nodegraph::GraphDocument* document,
                                        const nodegraph::Graph& source, FunctionSignature& out,
                                        uint32 depth, bool classifyOutputs) noexcept {
-    out.inputs.Clear();
-    out.outputs.Clear();
-    out.hasStatic = false;
-    SystemAllocator scratch;
+    if (auto read = ReadFunctionSignaturePins(input_.names, input_.catalog, source, out); !read) {
+        return read;
+    }
+
     constexpr usize StaticNodeTypeCount =
         sizeof(StaticNodeTypeNames) / sizeof(StaticNodeTypeNames[0]);
     Name statics[StaticNodeTypeCount];
@@ -597,105 +583,39 @@ Result<void> Translator::ReadSignature(const nodegraph::GraphDocument* document,
         statics[at] = name ? name.Value() : Name();
     }
 
+    for (const nodegraph::GraphNode& node : source.nodes) {
+        for (Name type : statics) {
+            out.hasStatic = out.hasStatic || (type.IsValid() && node.type == type);
+        }
+    }
+
+    if (!classifyOutputs) {
+        SortFunctionSignature(out);
+        return Result<void>::Success();
+    }
+
     auto valuePin = input_.names.TryIntern(FunctionOutputValuePin);
     if (!valuePin) {
         return Result<void>::Failure(valuePin.Error());
     }
 
-    for (usize at = 0; at < source.nodes.Size(); ++at) {
-        const nodegraph::GraphNode& node = source.nodes[at];
-        for (Name type : statics) {
-            out.hasStatic = out.hasStatic || (type.IsValid() && node.type == type);
-        }
-
-        const bool input = functionInputType_.IsValid() && node.type == functionInputType_;
-        const bool layerOutput = layerOutputType_.IsValid() && node.type == layerOutputType_;
-        const bool output =
-            layerOutput || (functionOutputType_.IsValid() && node.type == functionOutputType_);
-        if (!input && !output) {
+    // MaterialAttributes 출력 판정이다(6.12절 MS2e3 — LayerOutput은 읽을 때 정해졌다). 처음 읽는
+    // 함수가 의존 목록에 오르므로 그래프 노드 순으로 판정한다.
+    for (FunctionSignaturePin& pin : out.outputs) {
+        if (pin.attributes) {
             continue;
         }
 
-        const MaterialNodeDefinition* definition = input_.catalog.Find(node.type);
-        if (definition == nullptr || definition->propertiesSchema == nullptr) {
-            continue;
+        auto attributes = OutputIsAttributes(document, source, source.nodes[pin.node].id,
+                                             valuePin.Value(), depth);
+        if (!attributes) {
+            return Result<void>::Failure(attributes.Error());
         }
 
-        auto reader = nodegraph::NodePropertyReader::Open(scratch, node.properties.bytes.View(),
-                                                          definition->propertiesSchema());
-        if (!reader) {
-            if (reader.Error() == ErrorCode::OutOfMemory) {
-                return Result<void>::Failure(reader.Error());
-            }
-
-            // 읽지 못하는 입출력 노드는 호출 핀에 잇지 않는다(그 노드의 lowering이 진단한다).
-            continue;
-        }
-
-        nodegraph::NodePropertyReader& properties = reader.Value();
-        auto id = properties.ReadGuid("id", Guid{});
-        auto priority = properties.ReadInteger("sortPriority", 0);
-        auto name = properties.ReadText(input ? "inputName" : "outputName");
-        if (!id || !priority || !name) {
-            const ErrorCode error = !id ? id.Error() : !priority ? priority.Error() : name.Error();
-            if (error == ErrorCode::OutOfMemory) {
-                return Result<void>::Failure(error);
-            }
-
-            continue;
-        }
-
-        FunctionSignaturePin pin;
-        pin.id = id.Value();
-        pin.node = at;
-        pin.sortPriority = static_cast<int32>(priority.Value());
-        pin.name = name.Value();
-        auto key = MaterialGuidPinKey(input_.names, FunctionCallPinPrefix, pin.id);
-        if (!key) {
-            return Result<void>::Failure(key.Error());
-        }
-
-        pin.key = key.Value();
-        if (input) {
-            auto kind =
-                properties.ReadInteger("inputType", static_cast<int64>(FunctionInputType::Vector3));
-            auto relevance = properties.ReadInteger(
-                "blendInputRelevance", static_cast<int64>(BlendInputRelevance::General));
-            if (!kind || !relevance) {
-                const ErrorCode error = !kind ? kind.Error() : relevance.Error();
-                if (error == ErrorCode::OutOfMemory) {
-                    return Result<void>::Failure(error);
-                }
-
-                continue;
-            }
-
-            pin.type = static_cast<FunctionInputType>(kind.Value());
-            pin.relevance = static_cast<BlendInputRelevance>(relevance.Value());
-            pin.attributes = pin.type == FunctionInputType::MaterialAttributes;
-        } else {
-            // MaterialAttributes 출력 판정이다(6.12절 MS2e3).
-            if (layerOutput) {
-                pin.attributes = true;
-            } else if (classifyOutputs) {
-                auto attributes =
-                    OutputIsAttributes(document, source, node.id, valuePin.Value(), depth);
-                if (!attributes) {
-                    return Result<void>::Failure(attributes.Error());
-                }
-
-                pin.attributes = attributes.Value();
-            }
-        }
-
-        if (auto added = input ? out.inputs.TryPushBack(pin) : out.outputs.TryPushBack(pin);
-            !added) {
-            return added;
-        }
+        pin.attributes = attributes.Value();
     }
 
-    SortSignaturePins(out.inputs);
-    SortSignaturePins(out.outputs);
+    SortFunctionSignature(out);
     return Result<void>::Success();
 }
 

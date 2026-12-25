@@ -69,7 +69,12 @@ public:
         return bulk.Add(Move(raw));
     }
 
+    // 서비스처럼 경고인 코드만 받는다.
     Result<void> Warn(AssetDiagnosticCode code, uint64 detail) noexcept override {
+        if (!AssetDiagnosticIsWarning(code)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         return warnings.TryPushBack(Warning{code, detail});
     }
 

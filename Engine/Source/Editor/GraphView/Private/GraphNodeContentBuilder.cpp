@@ -2,6 +2,7 @@
 #include <Core/Text/NamePool.h>
 #include <GraphView/GraphNodeContentBuilder.h>
 #include <NodeGraph/GraphNameOrder.h>
+#include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphSchema.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 
@@ -299,7 +300,10 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
     out.type = node.type;
     out.inputs.Clear();
     out.outputs.Clear();
+    out.hiddenInputs.Clear();
+    out.hiddenOutputs.Clear();
     out.disabled = node.enableState == nodegraph::NodeEnableState::Disabled;
+    out.reroute = false;
     out.issue = GraphNodeIssue::None;
     out.pinsError = ErrorCode::None;
     out.advancedArrow = false;
@@ -326,20 +330,12 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
     }
 
     String title(allocator);
-    if (const nodegraph::GraphSchema* titles = registry.FindSchema(domain);
-        registered != nullptr && titles != nullptr) {
-        if (auto described = titles->DescribeNodeTitle(node, allocator, title); !described) {
-            return described;
-        }
+    if (auto described = nodegraph::ReadGraphNodeTitle(registry, domain, node, allocator, title);
+        !described) {
+        return described;
     }
 
-    if (!title.IsEmpty()) {
-        out.title = Text::FromValue(title.View());
-    } else if (registered != nullptr && !registered->descriptor.menu.displayName.IsEmpty()) {
-        out.title = Text::FromValue(registered->descriptor.menu.displayName);
-    } else {
-        out.title = typeText.Value().Clone();
-    }
+    out.title = Text::FromValue(title.View());
 
     if (out.issue != GraphNodeIssue::None) {
         // 자리 노드·핀 목록 실패: 간선 끝·retainedPins로 핀 줄을 만든다.
@@ -362,6 +358,39 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
             const bool inputSide = pin.direction == nodegraph::PinDirection::Input;
             const bool connected =
                 HasEdgeAt(inputSide ? input.edgesIn : input.edgesOut, pin.key, inputSide);
+            GraphPinPresentation presentation;
+            if (input.presenter != nullptr) {
+                input.presenter->Present({node, pin}, presentation);
+            }
+
+            if (presentation.hidden && !connected) {
+                continue;
+            }
+
+            Text name = presentation.unnamed ? Text() : Move(presentation.name);
+            if (presentation.unnamed || !name.IsEmpty()) {
+                // 처리기가 정한 이름이다.
+            } else if (!pin.displayName.IsEmpty()) {
+                name = Text::FromValue(pin.displayName);
+            } else if (pin.kind != nodegraph::PinKind::Flow) {
+                auto keyText = NameText(names, pin.key);
+                if (!keyText) {
+                    return Result<void>::Failure(keyText.Error());
+                }
+
+                name = Move(keyText.Value());
+            }
+
+            if (presentation.hidden) {
+                Array<GraphHiddenPin>& hidden = inputSide ? out.hiddenInputs : out.hiddenOutputs;
+                if (auto pushed = hidden.TryPushBack(GraphHiddenPin{pin.key, Move(name)});
+                    !pushed) {
+                    return pushed;
+                }
+
+                continue;
+            }
+
             hasAdvanced = hasAdvanced || pin.advanced;
             if (!PinShown(pin, connected, out.showAdvanced, input.visibility)) {
                 continue;
@@ -376,20 +405,14 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
                 input.visuals.PinColor(domain, node.type, pin.key, pin.kind, pin.type, connected);
             row.connected = connected;
             row.passThrough = InPassThrough(registered->descriptor.passThrough, pin.key, inputSide);
-            if (!pin.displayName.IsEmpty()) {
-                row.name = Text::FromValue(pin.displayName);
-            } else if (pin.kind != nodegraph::PinKind::Flow) {
-                auto keyText = NameText(names, pin.key);
-                if (!keyText) {
-                    return Result<void>::Failure(keyText.Error());
-                }
-
-                row.name = Move(keyText.Value());
-            }
+            row.inactive = presentation.inactive;
+            row.toolTip = Move(presentation.toolTip);
+            row.name = Move(name);
 
             // 값 편집기는 연결 없는 입력 Data 핀이고 정책이 Hidden이 아닐 때만이다(GD-V52 — UE
-            // GetDefaultValueVisibility). 비활성 노드도 편집한다(UE).
-            if (schema != nullptr && inputSide && !connected &&
+            // GetDefaultValueVisibility). 비활성 노드도 편집한다(UE). 쓰이지 않는 핀에는 두지
+            // 않는다(UE FMaterialEditorGraphPanelPinFactory).
+            if (schema != nullptr && inputSide && !connected && !row.inactive &&
                 pin.kind == nodegraph::PinKind::Data &&
                 pin.valuePolicy != nodegraph::PinValuePolicy::Hidden) {
                 const bool editable =
@@ -416,6 +439,13 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
         if (auto added = AppendLoose(input, &pins, false, true, domain, out.outputs, allocator);
             !added) {
             return added;
+        }
+
+        // 입력 하나와 출력 하나만 있을 때 점이다(GD-V121).
+        if (registry.IsReroute(node.type) && out.inputs.Size() == 1 && out.outputs.Size() == 1) {
+            out.reroute = true;
+            out.inputs[0].name = Text();
+            out.outputs[0].name = Text();
         }
     }
 

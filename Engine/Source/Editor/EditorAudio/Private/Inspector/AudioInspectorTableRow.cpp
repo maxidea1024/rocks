@@ -63,7 +63,6 @@ Result<void> AudioInspectorTableRow::Initialize(IconHandler&& onIcon) noexcept {
         label.Value()->SetClipToBounds(true);
         label.Value()->SetEllipsisMarker(marker.Value());
         label.Value()->SetOverflow(ui::TextOverflow::End);
-        label.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
         if (auto added = TryAddChild(label.Value()); !added) {
             return added;
         }
@@ -217,7 +216,9 @@ Result<void> AudioInspectorTableRow::OnPaint(ui::PaintList& list, int32 layer) c
         }
 
         const ui::StyleBrush icon = ui::StyleBrush::Svg(
-            cell.icon, CellIconSize, cell.on ? ui::ThemeSlot::Primary : ui::ThemeSlot::White25);
+            cell.icon, CellIconSize,
+            cell.on ? (selected_ ? ui::ThemeSlot::White : ui::ThemeSlot::Primary)
+                    : ui::ThemeSlot::White25);
         auto painted =
             list.TryAddBrush(IconGeometry(column), icon.Resolve(list.Theme(), list.ColorContext()),
                              LinearColor{1, 1, 1, 1}, layer);

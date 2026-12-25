@@ -1,13 +1,14 @@
 #pragma once
 
 #include <AssetDatabase/LogicalPath.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 
 namespace rocks::editor {
 
 // 폴더 번호가 없음을 뜻한다(뿌리의 부모·고른 폴더 없음).
-inline constexpr uint32 AssetBrowserNoFolder = ~uint32{0};
+inline constexpr uint32 AssetBrowserNoFolder = NumericLimits<uint32>::Max();
 
 // Asset Browser 폴더 트리의 폴더 하나다(Docs/Design/RocksStrata 22.5절): 마운트 뿌리 또는 에셋이
 // 있는 논리 디렉터리다. 번호는 모델 Rebuild 사이에서만 유효하다(다시 만들면 경로로 다시 찾는다).

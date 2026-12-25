@@ -12,6 +12,10 @@
       "source": "Bound Action Bar Widget",
       "context": "rocks::BoundActionBarWidget DisplayName"
     },
+    "03cedd82-8172-f111-6ffc-3ee3ef9423db": {
+      "source": "Center Screen",
+      "context": "rocks::ui::WidgetInteractionSource::CenterScreen DisplayName"
+    },
     "0a54d01d-7b43-80cc-4c82-8b5d17d299d0": {
       "source": "Action Icon Widget",
       "context": "rocks::ActionIconWidget DisplayName"
@@ -24,13 +28,37 @@
       "source": "Always Hide",
       "context": "rocks::ActionIconWidget::alwaysHidden_ DisplayName"
     },
+    "1ddaf8fa-0dc6-91c5-6549-f007db32f2cd": {
+      "source": "Widget Asset",
+      "context": "rocks::ui::WorldWidgetComponent::widgetAsset_ DisplayName"
+    },
+    "21b0b840-93ac-18fa-bb27-5cd88f504501": {
+      "source": "Hit Testing",
+      "context": "rocks::ui::WorldWidgetInteractionComponent::hitTesting_ DisplayName"
+    },
     "24de1979-6c67-ed6b-fa62-8330e0e47e77": {
       "source": "Player Id",
       "context": "rocks::ui::WorldWidgetComponent::playerId_ DisplayName"
     },
+    "28f3d7ab-81d8-0a5d-6afa-6d9f86be343b": {
+      "source": "Let the widget take keyboard focus when it is pressed.",
+      "context": "rocks::ui::WorldWidgetComponent::windowFocusable_ Help"
+    },
+    "2c615442-5772-e52c-20f1-5b60eeda3471": {
+      "source": "Real Time",
+      "context": "rocks::ui::WidgetTimingPolicy::RealTime DisplayName"
+    },
     "2f99cab2-750c-da0e-8077-7ea98638d087": {
       "source": "Default input device and the button icon sets of the platform.",
       "context": "rocks::InputIconSettings Help"
+    },
+    "30a64fb1-d4ce-c10c-d811-597405a1f139": {
+      "source": "Trace for widgets every tick.",
+      "context": "rocks::ui::WorldWidgetInteractionComponent::hitTesting_ Help"
+    },
+    "337463e4-365b-637f-6fcd-cd821e1dee35": {
+      "source": "Widget asset created when the game starts and no widget is set. It is used instead of the widget class.",
+      "context": "rocks::ui::WorldWidgetComponent::widgetAsset_ Help"
     },
     "343dc7e5-af5e-f11c-83d5-907b0dfa64cc": {
       "source": "Widget",
@@ -44,25 +72,85 @@
       "source": "Supports Gamepad",
       "context": "rocks::InputIconSettings::supportsGamepad DisplayName"
     },
+    "40796e2c-2965-e183-e43a-3a72487e05cc": {
+      "source": "Game Time",
+      "context": "rocks::ui::WidgetTimingPolicy::GameTime DisplayName"
+    },
+    "414d5532-9f66-e0d3-bc79-d87d5fa01342": {
+      "source": "Cylinder Arc Angle",
+      "context": "rocks::ui::WorldWidgetComponent::cylinderArcAngle_ DisplayName"
+    },
+    "48cc50f5-5b8b-205e-42d6-810afb8647f2": {
+      "source": "Custom",
+      "context": "rocks::ui::WidgetInteractionSource::Custom DisplayName"
+    },
     "57aff4a3-de36-0046-85b0-7392ecd5470f": {
       "source": "Key name shown in the editor preview (for example SpaceBar).",
       "context": "rocks::ActionIconWidget::designTimeKey_ Help"
+    },
+    "5c858454-bf7c-c664-4345-b7dd9392eeb2": {
+      "source": "Trace Channel",
+      "context": "rocks::ui::WorldWidgetInteractionComponent::traceChannel_ DisplayName"
     },
     "5c890225-622c-ff66-7f1e-e84dc776b02c": {
       "source": "Action",
       "context": "rocks::ActionIconWidget::action_ DisplayName"
     },
+    "5e05fb79-40ea-19ce-322e-9780fc1b02c4": {
+      "source": "Redraw only after a redraw is requested.",
+      "context": "rocks::ui::WorldWidgetComponent::manualRedraw_ Help"
+    },
+    "6334d5f5-3141-9e62-3892-5571c25fcb3e": {
+      "source": "Clock that drives the redraw interval and widget animations.",
+      "context": "rocks::ui::WorldWidgetComponent::timingPolicy_ Help"
+    },
     "637a8485-031e-8e7f-cb4d-581553981131": {
       "source": "Default Input Type",
       "context": "rocks::InputIconSettings::defaultDevice DisplayName"
+    },
+    "6600b891-8171-5910-b682-fd8d905a18c5": {
+      "source": "Pointer of the virtual user, such as one per finger.",
+      "context": "rocks::ui::WorldWidgetInteractionComponent::pointerIndex_ Help"
+    },
+    "66b247df-5ec3-d727-7d9a-199dbe48c09a": {
+      "source": "Shape of the surface the widget is drawn on.",
+      "context": "rocks::ui::WorldWidgetComponent::geometryMode_ Help"
+    },
+    "670e645a-4f04-5d9f-f8e0-8b151da1a4be": {
+      "source": "Collision channel of the ray.",
+      "context": "rocks::ui::WorldWidgetInteractionComponent::traceChannel_ Help"
     },
     "690b49c1-9fe2-db55-b478-003f62f551b3": {
       "source": "User Interface",
       "context": "Category User Interface"
     },
+    "6bc0dce6-fbf5-693c-846b-4d244af69460": {
+      "source": "Window Focusable",
+      "context": "rocks::ui::WorldWidgetComponent::windowFocusable_ DisplayName"
+    },
+    "6cd0bbe7-0acb-cb70-9b1d-85dd749e51e4": {
+      "source": "Source",
+      "context": "rocks::ui::WorldWidgetInteractionComponent::source_ DisplayName"
+    },
+    "6f32e351-b388-9771-1e03-4b2bf1be1ff4": {
+      "source": "Cylinder",
+      "context": "rocks::ui::WidgetGeometryMode::Cylinder DisplayName"
+    },
+    "6fff1deb-5058-3d13-5edf-4f6f0c3dae1a": {
+      "source": "Manual Redraw",
+      "context": "rocks::ui::WorldWidgetComponent::manualRedraw_ DisplayName"
+    },
+    "7015663e-807e-6301-c675-abf4acbb3c48": {
+      "source": "Time between redraws of the widget; 0 redraws every frame.",
+      "context": "rocks::ui::WorldWidgetComponent::redrawInterval_ Help"
+    },
     "70f6c7b6-f481-ab50-c8af-38094004bbd0": {
       "source": "Display Owning Player Actions Only",
       "context": "rocks::BoundActionBarWidget::displayOwningPlayerActionsOnly_ DisplayName"
+    },
+    "743c465f-3f96-70a5-1354-bd9019a9f372": {
+      "source": "World",
+      "context": "rocks::ui::WidgetInteractionSource::World DisplayName"
     },
     "783bd89f-1777-f0d9-94f8-1d6c5990c596": {
       "source": "Ignore Duplicate Actions",
@@ -71,6 +159,46 @@
     "7b6df2a2-8db9-8c3b-95c7-2f7b44b5f35f": {
       "source": "Bound action button class every entry is created from.",
       "context": "rocks::BoundActionBarWidget::actionButtonClass_ Help"
+    },
+    "7e328ade-5a2e-df01-1585-a22e3f395464": {
+      "source": "Interaction Distance",
+      "context": "rocks::ui::WorldWidgetInteractionComponent::interactionDistance_ DisplayName"
+    },
+    "7ecb325f-0c53-e4a2-4ee2-f093ca6b8177": {
+      "source": "Widget Geometry Mode",
+      "context": "rocks::ui::WidgetGeometryMode DisplayName"
+    },
+    "838076f9-9889-9619-7c07-1fc0364839a6": {
+      "source": "World Widget Interaction",
+      "context": "rocks::ui::WorldWidgetInteractionComponent DisplayName"
+    },
+    "8a2e7026-78c8-97de-5222-3c425376a3ee": {
+      "source": "Tick when Offscreen",
+      "context": "rocks::ui::WorldWidgetComponent::tickWhenOffscreen_ DisplayName"
+    },
+    "8e92631b-92c7-b2be-8051-e344a0726412": {
+      "source": "Draw at the size the widget asks for instead of the draw size.",
+      "context": "rocks::ui::WorldWidgetComponent::drawAtDesiredSize_ Help"
+    },
+    "90156e35-c0ce-92cc-1464-403d2c2fd182": {
+      "source": "Virtual User Index",
+      "context": "rocks::ui::WorldWidgetInteractionComponent::virtualUserIndex_ DisplayName"
+    },
+    "932f473e-6243-aa29-30aa-c427d9c5c8d3": {
+      "source": "Redraw Interval",
+      "context": "rocks::ui::WorldWidgetComponent::redrawInterval_ DisplayName"
+    },
+    "93f80f58-d53e-0e6c-cc27-88209fe29d7c": {
+      "source": "Keep redrawing the widget while no player sees it.",
+      "context": "rocks::ui::WorldWidgetComponent::tickWhenOffscreen_ Help"
+    },
+    "9404db0c-22cb-9aad-f617-8c399dfb9ec7": {
+      "source": "Let players use the widget directly with the mouse, touch and keyboard.",
+      "context": "rocks::ui::WorldWidgetComponent::receiveHardwareInput_ Help"
+    },
+    "978dc89c-4caf-22c2-17e2-bd858a095013": {
+      "source": "Mouse",
+      "context": "rocks::ui::WidgetInteractionSource::Mouse DisplayName"
     },
     "99d5073d-76f4-0cee-43e9-bfa2f23b926b": {
       "source": "World",
@@ -100,13 +228,41 @@
       "source": "Pivot",
       "context": "rocks::ui::WorldWidgetComponent::pivot_ DisplayName"
     },
+    "aecbac4b-ba11-4c23-50e7-26e548e53299": {
+      "source": "Widget Interaction Source",
+      "context": "rocks::ui::WidgetInteractionSource DisplayName"
+    },
+    "af30ccb1-18ad-1704-6d61-dd6463598949": {
+      "source": "Where the ray that points at widgets comes from.",
+      "context": "rocks::ui::WorldWidgetInteractionComponent::source_ Help"
+    },
     "afd07eff-977a-4a50-efcc-fe027f5c7aec": {
       "source": "World Widget",
       "context": "rocks::ui::WorldWidgetComponent DisplayName"
     },
+    "b0330ae8-32b2-97e0-4f5d-7f18fa945dc2": {
+      "source": "Angle the cylinder surface covers.",
+      "context": "rocks::ui::WorldWidgetComponent::cylinderArcAngle_ Help"
+    },
+    "b2c12923-324a-7d79-122e-59ce7e32f4ef": {
+      "source": "Debugging",
+      "context": "Category Debugging"
+    },
     "b544a662-264a-fbca-35d0-7ea0aded06dc": {
       "source": "Design Time Key",
       "context": "rocks::ActionIconWidget::designTimeKey_ DisplayName"
+    },
+    "ba8e11f1-cfe9-4c02-34c4-dae1ba87104e": {
+      "source": "Show Debug",
+      "context": "rocks::ui::WorldWidgetInteractionComponent::showDebug_ DisplayName"
+    },
+    "c2db2ae2-9186-2b0d-e436-15b996d0011e": {
+      "source": "Widget Timing Policy",
+      "context": "rocks::ui::WidgetTimingPolicy DisplayName"
+    },
+    "c88ab677-15c7-d2a2-a5aa-6dcd563f7ef9": {
+      "source": "Timing Policy",
+      "context": "rocks::ui::WorldWidgetComponent::timingPolicy_ DisplayName"
     },
     "cade768e-343e-dc5c-1db3-565e827a5513": {
       "source": "Default Gamepad Name",
@@ -116,21 +272,65 @@
       "source": "Space",
       "context": "rocks::ui::WorldWidgetComponent::space_ DisplayName"
     },
+    "d32c3c1c-872b-cd41-d89c-85cccb6129af": {
+      "source": "Plane",
+      "context": "rocks::ui::WidgetGeometryMode::Plane DisplayName"
+    },
     "dcae73f5-c3c2-d529-cf27-18940684b325": {
       "source": "Local player whose screen draws the widget in screen space.",
       "context": "rocks::ui::WorldWidgetComponent::playerId_ Help"
+    },
+    "de9cae42-2922-a848-972c-b5a443ed0c66": {
+      "source": "Draw at Desired Size",
+      "context": "rocks::ui::WorldWidgetComponent::drawAtDesiredSize_ DisplayName"
+    },
+    "df204358-52eb-5f01-23e6-dcff58447896": {
+      "source": "Widget class created when the game starts and no widget is set.",
+      "context": "rocks::ui::WorldWidgetComponent::widgetClass_ Help"
     },
     "e2b23f0e-a326-3a0e-fd80-3a15364c4274": {
       "source": "Bound Action Button Widget",
       "context": "rocks::BoundActionButtonWidget DisplayName"
     },
+    "e52f84cb-5380-c5fc-1f6a-8fe18bbd524e": {
+      "source": "Longest distance at which widgets can be used.",
+      "context": "rocks::ui::WorldWidgetInteractionComponent::interactionDistance_ Help"
+    },
+    "e62de816-e735-1f9b-6178-639cb22176d9": {
+      "source": "Hovered Widget Changed",
+      "context": "rocks::ui::WorldWidgetInteractionComponent::hoveredWidgetChanged DisplayName"
+    },
+    "e630bbed-3dc6-76a9-e6ef-9f4c89328df3": {
+      "source": "Geometry Mode",
+      "context": "rocks::ui::WorldWidgetComponent::geometryMode_ DisplayName"
+    },
     "e84c208a-e1cc-9645-8a95-c178148da8ff": {
       "source": "Widget Space",
       "context": "rocks::ui::WidgetSpace DisplayName"
     },
+    "ea23f2c0-2b8f-9474-75dd-263f22c7f2dd": {
+      "source": "Draw the ray and the hit point.",
+      "context": "rocks::ui::WorldWidgetInteractionComponent::showDebug_ Help"
+    },
     "efa73bc8-f4b8-00d3-ae5c-ae547b24aa24": {
       "source": "Controller Data",
       "context": "rocks::InputIconSettings::iconSets DisplayName"
+    },
+    "f2c5da51-3c89-4658-9116-197fa86cfef3": {
+      "source": "Virtual user that owns hover, presses and focus.",
+      "context": "rocks::ui::WorldWidgetInteractionComponent::virtualUserIndex_ Help"
+    },
+    "f5409015-2315-c51e-b00d-e5b1ed26d90a": {
+      "source": "Receive Hardware Input",
+      "context": "rocks::ui::WorldWidgetComponent::receiveHardwareInput_ DisplayName"
+    },
+    "f9199da5-4a69-75d2-030c-8320c9f38106": {
+      "source": "Pointer Index",
+      "context": "rocks::ui::WorldWidgetInteractionComponent::pointerIndex_ DisplayName"
+    },
+    "fc10de36-caeb-e4f8-5cb3-b5566e155a04": {
+      "source": "Widget Class",
+      "context": "rocks::ui::WorldWidgetComponent::widgetClass_ DisplayName"
     }
   }
 }

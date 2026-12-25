@@ -53,6 +53,16 @@ GalleryWindow::GalleryWindow(Allocator& allocator, FontText& text, const Gallery
       definitions_(allocator), bindings_(allocator), logSink_(Move(logSink)), config_(config) {
 }
 
+GalleryWindow::~GalleryWindow() noexcept {
+    if (gameUi_.sample) {
+        gameUi_.sample->ReleaseWidgets();
+    }
+
+    if (widgetHost_) {
+        widgetHost_->ReleaseElements();
+    }
+}
+
 Result<SharedPtr<MenuBar>>
 GalleryWindow::BuildMainMenu(Application& app, platform::Window& window,
                              const SharedPtr<DockManager>& area) noexcept {
@@ -232,6 +242,18 @@ const DragDropPage& GalleryWindow::DragDrop() const noexcept {
 
 const ChartsPage& GalleryWindow::Charts() const noexcept {
     return charts_;
+}
+
+const CurvesPage& GalleryWindow::Curves() const noexcept {
+    return curves_;
+}
+
+const TimelinePage& GalleryWindow::Timeline() const noexcept {
+    return timeline_;
+}
+
+const CodePage& GalleryWindow::Code() const noexcept {
+    return code_;
 }
 
 const ListsPage& GalleryWindow::Lists() const noexcept {
@@ -452,6 +474,36 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
 
         charts_ = Move(charts.Value());
         result = AddTab(dock, ChartsTab, charts_.root);
+    }
+
+    if (result) {
+        auto curves = BuildCurvesPage(context_);
+        if (!curves) {
+            return Fail("curves page", curves);
+        }
+
+        curves_ = Move(curves.Value());
+        result = AddTab(dock, CurvesTab, curves_.root);
+    }
+
+    if (result) {
+        auto timeline = BuildTimelinePage(context_);
+        if (!timeline) {
+            return Fail("timeline page", timeline);
+        }
+
+        timeline_ = Move(timeline.Value());
+        result = AddTab(dock, TimelineTab, timeline_.root);
+    }
+
+    if (result) {
+        auto code = BuildCodePage(context_);
+        if (!code) {
+            return Fail("code page", code);
+        }
+
+        code_ = Move(code.Value());
+        result = AddTab(dock, CodeTab, code_.root);
     }
 
     if (result) {

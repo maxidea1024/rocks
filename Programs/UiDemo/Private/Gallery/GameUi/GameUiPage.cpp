@@ -268,6 +268,30 @@ Result<void> AddEntry(GameUiSample& sample) noexcept {
 
 } // namespace
 
+void GameUiSample::ReleaseWidgets() noexcept {
+    // 화면 Element의 강한 참조는 컨테이너뿐이다. 비우기만 하면 Element가 OnDestruct 없이 떨어지므로
+    // 호스트가 놓을 때까지 쥔다.
+    Array<SharedPtr<Element>> held(host.GetAllocator());
+    ScreenContainer* const containers[] = {stack.Get(), queue.Get()};
+    for (ScreenContainer* container : containers) {
+        if (container == nullptr) {
+            continue;
+        }
+
+        for (usize i = 0; i < container->ScreenCount(); ++i) {
+            WarnGameUiFailure(host.Edit<Widget>(container->ScreenAt(i),
+                                                [&held](Widget& screen) noexcept {
+                                                    return held.TryPushBack(screen.CachedElement());
+                                                }),
+                              "hold a screen element");
+        }
+
+        WarnGameUiFailure(container->ReleaseScreens(), "release the screens");
+    }
+
+    host.ReleaseElements();
+}
+
 Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& host) noexcept {
     Allocator& allocator = context.allocator;
     auto made = SharedPtr<GameUiSample>::TryMake(allocator, host);
@@ -663,12 +687,15 @@ Result<GameUiPage> BuildGameUiPage(GalleryContext& context, GalleryWidgetHost& h
         }
     }
 
+    // 만들다 실패하면 견본이 GalleryWindow에 닿지 않는다. Element가 살아 있는 여기서 놓는다.
     if (!status.Ok()) {
+        sample.ReleaseWidgets();
         return Result<GameUiPage>::Failure(status.Error());
     }
 
     auto root = rows.Finish();
     if (!root) {
+        sample.ReleaseWidgets();
         return Result<GameUiPage>::Failure(root.Error());
     }
 

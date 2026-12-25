@@ -1,4 +1,5 @@
 #include <MaterialCook/MaterialCookTarget.h>
+#include <TargetProfiles/TargetProfile.h>
 
 // 쿠킹 번역 대상이다(Docs/Design/MaterialSystem 12.8절 MS3d3).
 namespace rocks {
@@ -16,6 +17,24 @@ MakeMaterialTranslationTarget(material::MaterialQualityLevel quality,
     }
 
     target.dualSourceBlending = facts.dualSourceBlending;
+
+    return target;
+}
+
+material::MaterialTranslationTarget MakeMaterialCookTarget(material::MaterialQualityLevel quality,
+                                                           const shader::ShaderFormatFacts& facts,
+                                                           const ShaderSettings& settings,
+                                                           uint32 renderPaths) noexcept {
+    material::MaterialTranslationTarget target = MakeMaterialTranslationTarget(quality, facts);
+    target.clearCoatBottomNormal = settings.clearCoatBottomNormal;
+    target.irisNormal = settings.irisNormal;
+    target.forwardScreenSpaceReflections = settings.forwardScreenSpaceReflections;
+    const uint32 paths = shader::ShaderRenderPathsForFormat(renderPaths, facts.features);
+    if ((paths & shader::ShaderRenderPathDeferredLayered) != 0) {
+        target.surfaceStorage = material::MaterialSurfaceStorage::Adaptive;
+        target.surfaceBytesPerPixel = settings.layeredBytesPerPixel;
+        target.surfaceClosuresPerPixel = settings.layeredClosuresPerPixel;
+    }
 
     return target;
 }

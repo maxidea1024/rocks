@@ -66,7 +66,7 @@
 | `bUseEmissiveForDynamicAreaLighting` | 679 | `traits.emissiveForAreaLighting` | 필드(효과는 Renderer) | 조명 굽기·GI |
 | `bUsedAsSpecialEngineMaterial` | 688 | `traits.engineDefaultMaterial` | 필드 | 기본 머티리얼(11.3) — 모든 사용 대상 쿠킹 |
 | `bSubstrateRoughnessTracking` | 694 | `traits.roughnessTracking` | 필드 | 표면 접기(10절) |
-| `bUsesDistortion` | 809 | `traits.usesDistortion` | 필드(효과는 Renderer) | Renderer 굴절 pass(RS5) |
+| `bUsesDistortion` | 809 | `traits.refractionMethod` ≠ None | 유도(개정 172 — UE `Material.cpp:5392`). `traits.usesDistortion` 필드는 읽지 않으며, 이 필드를 쓰는 다른 작업(Renderer FU13, Terrain TNR)이 병합된 뒤 지운다 | Renderer 굴절 pass(RS5) |
 | `bRootNodeOverridesDefaultDistortion_DEPRECATED` | 815 | — | 제외 | deprecated |
 | `bUsedWithUI_DEPRECATED` | 917 | — | 제외 | deprecated |
 | `bForceCompatibleWithLightFunctionAtlas` | 926 | `traits.lightFunctionAtlasCompatible` | 필드(효과는 Renderer) | Renderer light function |
@@ -104,7 +104,7 @@
 | `bCastRayTracedShadows` | 1077 | `traits.castRayTracedShadows` | 필드(효과는 Renderer) | ray tracing(M8) |
 | `bUseTranslucencyVertexFog` | 1081 | `traits.translucencyVertexFog` | 필드(효과는 Renderer) | Renderer 안개 |
 | `bApplyCloudFogging` | 1085 | `traits.applyCloudFogging` | 필드(효과는 Renderer) | Renderer 대기 |
-| `bIsSky` | 1089 | `traits.isSky` | 필드(효과는 Renderer) | Renderer 하늘. Opaque·Masked와 Unlit이 아니면 번역 오류(6.8절) |
+| `bIsSky` | 1089 | `traits.isSky` | 필드(효과는 Renderer) | Renderer 53.2절(끝남). Opaque·Masked와 Unlit이 아니면 번역 오류(6.8절) |
 | `bComputeFogPerPixel` | 1093 | `traits.fogPerPixel` | 필드(효과는 Renderer) | Renderer 안개 |
 | `bOutputTranslucentVelocity` | 1097 | `traits.outputTranslucentVelocity` | 필드(효과는 Renderer) | Renderer velocity |
 | `bIsTranslucencyVelocityFromDepth` | 1104 | `traits.translucencyVelocityFromDepth` | 필드(효과는 Renderer) | Renderer velocity |
@@ -123,14 +123,14 @@
 | `NeuralProfileId` | 1180 | `neuralProfile : SoftAssetRef` | 필드 + TODO | MPQ-NeuralProfile |
 | `RefractionMode_DEPRECATED` | 1183 | — | 제외 | deprecated |
 | `RefractionMethod` | 1187 | `traits.refractionMethod` | 필드(효과는 Renderer) | Renderer RS5 |
-| `RefractionCoverageMode` | 1191 | `traits.refractionCoverageMode` | 필드(효과는 Renderer) | Renderer RS5 |
+| `RefractionCoverageMode` | 1191 | `traits.refractionCoverageMode` | 필드(효과는 Renderer) | Renderer 53.10절 |
 | `PixelDepthOffsetMode` | 1195 | `traits.pixelDepthOffsetMode` | 필드 | 번역(PDO 방향 해석) |
 | `BlendablePriority` | 1199 | `traits.postProcess.priority` | 필드(효과는 Renderer) | PostProcess |
 | `bIsBlendable` | 1203 | `traits.postProcess.blendable` | 필드(효과는 Renderer) | PostProcess |
 | `PreshaderGap` | 1207 | — | 다른 곳 | UE preshader 버퍼 내부 값(9.4 상수 식은 형식이 다름) |
 | `RefractionDepthBias` | 1211 | `traits.refractionDepthBias` | 필드(효과는 Renderer) | Renderer RS5 |
-| `MaxWorldPositionOffsetDisplacement` | 1219 | `traits.maxWorldPositionOffset` | 필드(효과는 Renderer) | Renderer bounds·culling |
-| `bAlwaysEvaluateWorldPositionOffset` | 1226 | `traits.alwaysEvaluateWorldPositionOffset` | 필드(효과는 Renderer) | Renderer WPO 거리 비활성 |
+| `MaxWorldPositionOffsetDisplacement` | 1219 | `traits.maxWorldPositionOffset` | 필드(효과는 Renderer) | Renderer 53.5절(끝남 — 자르기·bounds·occlusion) |
+| `bAlwaysEvaluateWorldPositionOffset` | 1226 | `traits.alwaysEvaluateWorldPositionOffset` | 필드(효과는 Renderer) | Renderer 53.5절(끝남 — 끄기 거리 무시) |
 | `StateId` | 1238 | — | 다른 곳 | Rocks는 semantic hash(5.5)·번역 키(12.2) |
 | `bSavedCachedExpressionData_DEPRECATED` | 1273 | — | 제외 | deprecated |
 | `ReferencedTextureGuids` | 1278 | — | 다른 곳 | 텍스처 참조는 Hard 참조 보고(4.4) |
@@ -187,7 +187,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `EditorOnlyData` | 360 | — | 다른 곳 | Rocks는 EditorOnly 필드 표지로 나눈다(AssetSystem 6.2절) |
 | `SubsurfaceProfile`·`SubsurfaceProfiles` | 379·385 | `subsurfaceProfiles` | 필드 | `ObjectRefArray<SubsurfaceProfile>`(Hard — Material만). 노드 profile 속성에서 참조 동기화가 모은다(12.8절, 개정 94). UE 단일 `SubsurfaceProfile`(기본 profile)은 따로 두지 않는다 — 기본은 번역 순서의 첫 profile이다 |
 | `SpecularProfiles` | 389 | `specularProfiles` | 필드 + TODO | MPQ-SpecularProfile |
-| `ToonProfiles` | 393 | `toonProfiles` | 필드 + TODO | MPQ-ToonShading |
+| `ToonProfiles` | 393 | `toonProfiles` | 필드 | `ObjectRefArray<ToonProfile>`(Hard — 개정 158). 노드 profile에서 참조 동기화가 모은다. 빈 노드 profile은 기본 profile(행 0)이다 |
 | `NeuralProfile` | 397 | `neuralProfile` | 필드 + TODO | MPQ-NeuralProfile |
 | `LightmassSettings` | 410 | `lightBakeSettings` | 필드 | 정적 조명 굽기가 읽는다(19.12절) |
 | `bTextureStreamingDataSorted`·`TextureStreamingDataVersion`·`TextureStreamingData` | 415–422 | `textureSamplingScales` | 필드 | 12.5절(TextureStreaming T4) |
@@ -215,7 +215,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `PhysMaterial`·`bOverridePhysMaterial` | `overridePhysicalMaterial : bool`·`physicalMaterial : ObjectRef<PhysicalMaterial>`(거짓 = 부모, 참·null = 엔진 기본 — `ResolveMaterialPhysicalMaterial`) | 구현(물리 PH7b1a — 개정 66) |
 | MIC `PhysMaterialMask` | `physicalMaterialMask : MaterialAssetReference`(자기 값, 부모로 내려가지 않음, 4.6.2절) | 필드 + TODO(MPQ-PhysicalMaterial) |
 | `NaniteOverrideMaterial` | `virtualizedGeometryOverride` | 필드 + TODO(MPQ-VirtualizedGeometry) |
-| `bOverrideSubsurfaceProfile`·`SpecularProfileOverride`·`ToonProfileOverride`와 bool들 | `subsurfaceProfileOverride`·`specularProfileOverride`·`toonProfileOverride : Optional<MaterialAssetReference>` | 필드 + TODO(profile MPQ) |
+| `bOverrideSubsurfaceProfile`·`SpecularProfileOverride`·`ToonProfileOverride`와 bool들 | `subsurfaceProfileOverride`·`specularProfileOverride`·`toonProfileOverride : Optional<MaterialAssetReference>` | 필드 + TODO(specular profile MPQ). subsurface·toon은 `override*` bool과 `ObjectRef` override로 구현했다(개정 94·158) |
 | `bOverrideBlendableLocation`·`BlendableLocationOverride`·`bOverrideBlendablePriority`·`BlendablePriorityOverride` | `traitOverrides.blendableLocation`·`blendablePriority` | 필드(효과는 Renderer) |
 | `ReferencedTextureGuids`, MIC `ParameterStateId` | — | 다른 곳(Hard 참조 보고, 번역 키) |
 | `bOverrideBaseProperties_DEPRECATED`·`StaticParameters_DEPRECATED`·`bSavedCachedData_DEPRECATED` | — | 제외 |

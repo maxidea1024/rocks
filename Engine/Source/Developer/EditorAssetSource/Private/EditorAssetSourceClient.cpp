@@ -35,12 +35,13 @@ Result<void> CopyPrimaryBundles(Span<const CookTargetBundle> bundles,
 
 Result<void> FillPrimaryInfo(EditorAssetSource::Impl& impl, AssetId asset,
                              AssetPrimaryInfo& out) noexcept {
-    auto found = impl.config.index->FindById(asset);
+    auto found = detail::FindEditorSourceEntry(impl, asset);
     if (!found) {
         return Result<void>::Failure(found.Error());
     }
 
-    auto primary = impl.judge.Judge(*found.Value());
+    const AssetIndexEntry& entry = *found.Value().entry;
+    auto primary = impl.judge.Judge(entry);
     if (!primary) {
         return Result<void>::Failure(primary.Error());
     }
@@ -50,12 +51,12 @@ Result<void> FillPrimaryInfo(EditorAssetSource::Impl& impl, AssetId asset,
     }
 
     // 조회와 쿠킹 둘 다 실패로 답한다(조용히 빼지 않는다 — 22.4절 5 판정 helper).
-    if (!CookBundleTagsValid(*found.Value())) {
+    if (!CookBundleTagsValid(entry)) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
     Array<CookTargetBundle> bundles(impl.allocator);
-    if (auto collected = CollectCookBundles(impl.allocator, *found.Value(), bundles); !collected) {
+    if (auto collected = CollectCookBundles(impl.allocator, entry, bundles); !collected) {
         return collected;
     }
 
@@ -72,7 +73,7 @@ Result<void> FillPrimaryInfo(EditorAssetSource::Impl& impl, AssetId asset,
 EditorAssetSourceClient::EditorAssetSourceClient(CreationKey,
                                                  EditorAssetSource::Impl& source) noexcept
     : source_(&source), delivered_(source.allocator), deliveredOrder_(source.allocator),
-      warned_(source.allocator), notify_(source.allocator) {
+      superseded_(source.allocator), warned_(source.allocator), notify_(source.allocator) {
 }
 
 EditorAssetSourceClient::~EditorAssetSourceClient() = default;
@@ -119,12 +120,12 @@ Result<TypeId> EditorAssetSourceClient::AssetType(AssetId asset) const noexcept 
         return Result<TypeId>::Failure(ErrorCode::WrongThread);
     }
 
-    auto found = source_->config.index->FindById(asset);
+    auto found = detail::FindEditorSourceEntry(*source_, asset);
     if (!found) {
         return Result<TypeId>::Failure(found.Error());
     }
 
-    return Result<TypeId>::Success(found.Value()->type);
+    return Result<TypeId>::Success(found.Value().entry->type);
 }
 
 Result<void> EditorAssetSourceClient::PrimaryInfo(AssetId asset,

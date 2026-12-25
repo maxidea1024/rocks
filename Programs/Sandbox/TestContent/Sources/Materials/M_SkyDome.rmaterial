@@ -1,0 +1,116 @@
+// Renderer FU2 self-test material (Docs/Design/Renderer 53.2, scene SK): sky, Unlit, two-sided, emissive = (0.5, 0.25, 0.125) in views and (0.125, 0.5, 0.25) in reflection and sky light captures.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh",
+    "traits.isSky": true,
+    "traits.twoSided": true
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06d3-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06d3-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06d3-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d3-0001-000000000002",
+            "type": "Material.SurfaceUnlit",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d3-0001-000000000003",
+            "type": "Material.ReflectionCaptureSwitch",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d3-0001-000000000004",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.5,
+                  "g": 0.25,
+                  "b": 0.125,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d3-0001-000000000005",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.125,
+                  "g": 0.5,
+                  "b": 0.25,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06d3-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d3-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d3-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d3-0001-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d3-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d3-0001-000000000003",
+              "Default"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d3-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d3-0001-000000000003",
+              "Reflection"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

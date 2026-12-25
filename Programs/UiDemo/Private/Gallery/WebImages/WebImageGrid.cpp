@@ -30,6 +30,8 @@ public:
 
         tiles_ = tiles.Value();
         rows->viewport = WeakPtr<TileView>(tiles_);
+        // 그림 타일은 바탕이 없다.
+        tiles_->SetRowStyle(DefaultSimpleTableRowStyle());
         tiles_->SetSelectionMode(ListSelectionMode::None);
         auto built = tiles_->SetTileWidth(WebImageTileWidth);
         if (built) {

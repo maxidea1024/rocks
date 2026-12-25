@@ -5,6 +5,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Localization/Text.h>
 #include <UiCore/Styles/FontStyle.h>
+#include <UiFramework/Text/TextOverflow.h>
 
 namespace rocks::ui {
 
@@ -59,5 +60,16 @@ MakeStyledLabel(Allocator& allocator, const SharedPtr<TextShaper>& shaper, const
 ROCKS_UIFRAMEWORK_API Result<SharedPtr<TextLabel>>
 MakeEllipsisMarker(Allocator& allocator, const SharedPtr<TextShaper>& shaper,
                    float fontSize) noexcept;
+// 레이블이 자리보다 길면 "…"로 줄이고 넘친 글자를 자르게 한다(표지·넘침 정책·자르기를 한 번에
+// 건다). 줄인 동안에는 전체 글이 툴팁으로 보인다(TextLabel::SetFullTextToolTip). 콤보의 고른 값,
+// 목록 칸처럼 폭이 정해진 자리의 레이블에 쓴다. 오류: MakeEllipsisMarker·SetFullTextToolTip의
+// 오류다.
+//
+// 사용 예:
+//   auto label = MakePlainLabel(allocator, shaper, name, fontSize);
+//   if (label) { (void)EnableEllipsis(*label.Value(), allocator, shaper, fontSize); }
+ROCKS_UIFRAMEWORK_API Result<void>
+EnableEllipsis(TextLabel& label, Allocator& allocator, const SharedPtr<TextShaper>& shaper,
+               float fontSize, TextOverflow overflow = TextOverflow::End) noexcept;
 
 } // namespace rocks::ui

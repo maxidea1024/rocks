@@ -1,0 +1,163 @@
+// Renderer RS9a1 self-test material (Docs/Design/Renderer 32.3): ClearCoat, opaque, one-sided, base color (0.6, 0.1, 0.1), metallic 0.5, roughness 0.6, clear coat 1, clear coat roughness 0.1.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-09a1-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-09a1-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-09a1-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-09a1-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "ClearCoat"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09a1-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.6,
+                  "g": 0.1,
+                  "b": 0.1,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09a1-0001-000000000004",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09a1-0001-000000000005",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.6
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09a1-0001-000000000006",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09a1-0001-000000000007",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.1
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-09a1-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09a1-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09a1-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09a1-0001-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09a1-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09a1-0001-000000000002",
+              "Metallic"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09a1-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09a1-0001-000000000002",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09a1-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09a1-0001-000000000002",
+              "ClearCoat"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09a1-0001-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09a1-0001-000000000002",
+              "ClearCoatRoughness"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

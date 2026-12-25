@@ -1,7 +1,9 @@
 #include "OutlinerView.h"
 
 #include "../LevelEditorLog.h"
+#include "../Selection/LevelEditorCommands.h"
 #include "OutlinerActorPicker.h"
+#include "OutlinerRow.h"
 #include "OutlinerViewWarnings.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -18,12 +20,21 @@
 
 // Outliner 문맥 메뉴의 Actor Options 묶음이다(Docs/Design/RocksStrata
 // 36.3절 19 — UE LevelEditorContextMenu.cpp ActorOptions·FillActorMenu·AddSelectChildrenEntry).
-// Select Immediate Children(붙은 자식이 있을 때만), Attach To 하위 메뉴("None" 행·Actor 선택기),
-// Detach다.
+// Select Immediate Children(붙은 자식이 있을 때만), Visibility 하위 메뉴(44.4.2절 5), Attach To
+// 하위 메뉴("None" 행·Actor 선택기), Detach다.
 namespace rocks::editor {
 
 namespace {
 
+// Visibility 하위 메뉴의 글이다(UE LevelEditorContextMenu.cpp VisibilitySubMenu — 툴팁 포함).
+constexpr TextLiteral OutlinerVisibilityMenuText =
+    Loc("LevelEditor.Outliner.VisibilityMenu", "Visibility");
+constexpr TextLiteral OutlinerVisibilityMenuToolTipText =
+    Loc("LevelEditor.Outliner.VisibilityMenu.ToolTip", "Selected actor visibility options");
+constexpr TextLiteral OutlinerVisibilitySelectionHeading =
+    Loc("LevelEditor.Outliner.VisibilityMenu.Selection", "Selection");
+constexpr TextLiteral OutlinerVisibilityWorldHeading =
+    Loc("LevelEditor.Outliner.VisibilityMenu.World", "World");
 constexpr TextLiteral OutlinerAttachToText = Loc("LevelEditor.Outliner.AttachTo", "Attach To");
 // Attach To의 떼기 행이다(UE FillActorMenu — DetachFromParent 명령을 "None" 글로).
 constexpr TextLiteral OutlinerAttachNoneText = Loc("LevelEditor.Outliner.AttachToNone", "None");
@@ -90,6 +101,15 @@ void OutlinerView::FillActorOptions(ui::MenuBuilder& menu) noexcept {
     }
 
     OutlinerView* self = this;
+    if (levelCommands_) {
+        menu.AddSubMenu(Text(OutlinerVisibilityMenuText),
+                        ui::MenuFill::CreateLambda([self](ui::MenuBuilder& sub) noexcept {
+                            return self->FillVisibility(sub);
+                        }),
+                        ui::MenuAction{.icon = OutlinerVisibleIcon,
+                                       .toolTip = Text(OutlinerVisibilityMenuToolTipText)});
+    }
+
     menu.AddSubMenu(Text(OutlinerAttachToText),
                     ui::MenuFill::CreateLambda(
                         [self](ui::MenuBuilder& sub) noexcept { return self->FillAttachTo(sub); }));
@@ -97,6 +117,20 @@ void OutlinerView::FillActorOptions(ui::MenuBuilder& menu) noexcept {
         menu.AddCommand(LevelEditorDetachCommand, *levelCommands_, ui::MenuCheckKind::None,
                         OutlinerDetachIcon);
     }
+}
+
+Result<void> OutlinerView::FillVisibility(ui::MenuBuilder& menu) noexcept {
+    menu.BeginSection(Text(OutlinerVisibilitySelectionHeading));
+    for (const LevelEditorVisibilityCommand& command : LevelEditorVisibilityCommands) {
+        // 고른 것에 쓰는 여섯 다음이 레벨 전체에 쓰는 둘이다.
+        if (command.kind == LevelVisibilityKind::ShowOnlySelected) {
+            menu.BeginSection(Text(OutlinerVisibilityWorldHeading));
+        }
+
+        menu.AddCommand(command.id, *levelCommands_);
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> OutlinerView::FillAttachTo(ui::MenuBuilder& menu) noexcept {

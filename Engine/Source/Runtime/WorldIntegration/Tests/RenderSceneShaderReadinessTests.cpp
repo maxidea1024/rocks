@@ -101,7 +101,7 @@ struct ReadinessRig {
     }
 
     RenderSceneShaderReadiness Judge(bool defaultReady = true) const noexcept {
-        return JudgeRenderSceneShaderReadiness(&host, defaultReady ? &desc : nullptr);
+        return JudgeMaterialShaderReadiness(&host, defaultReady ? &desc : nullptr);
     }
 
     SystemAllocator allocator;
@@ -123,7 +123,7 @@ using namespace render_scene_shader_readiness_tests_file;
 TEST(WorldIntegration_RenderSceneShaderReadinessSourceMode) {
     ReadinessRig rig;
     REQUIRE(rig.ok);
-    CHECK(JudgeRenderSceneShaderReadiness(nullptr, &rig.desc) ==
+    CHECK(JudgeMaterialShaderReadiness(nullptr, &rig.desc) ==
           RenderSceneShaderReadiness::NotSource);
     // 공급자·쿠킹 원천 둘 다 없는 None은 지금 규칙이다.
     CHECK(rig.Judge() == RenderSceneShaderReadiness::NotSource);

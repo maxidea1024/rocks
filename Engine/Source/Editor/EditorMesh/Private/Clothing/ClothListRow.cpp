@@ -7,7 +7,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Controls/InlineEditableText.h>
-#include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/CheckBox.h>
@@ -26,10 +25,8 @@ constexpr TextLiteral MaskEnabledToolTipText =
         "Sets whether this mask is enabled and can affect final parameters for its target "
         "parameter.");
 
-// 칸 안 여백과 바탕은 컴포넌트 트리 행과 같다.
+// 칸 안 여백은 컴포넌트 트리 행과 같다.
 constexpr float ClothRowCellGap = 4.0f;
-constexpr float ClothRowHoveredOpacity = 0.45f;
-constexpr float ClothRowAlternateOpacity = 0.65f;
 
 // 열 머리의 열 차례다(ClothMaskList::MakeHeader).
 constexpr usize ClothEnabledColumn = 0;
@@ -118,15 +115,16 @@ Result<void> ClothListRow::BuildColumns() noexcept {
         ready = TryAddChild(target.Value());
     }
 
+    if (ready) {
+        ready = ui::EnableEllipsis(*target.Value(), allocator_, list_.Shaper(), ui::NormalFontSize);
+    }
+
     if (!ready) {
         return ready;
     }
 
     check_ = check.Value();
     target_ = target.Value();
-    target_->SetVisibility(ui::Visibility::HitTestInvisible);
-    target_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
-    target_->SetClipping(ui::ElementClipping::OnDemand);
     return Result<void>::Success();
 }
 
@@ -178,10 +176,7 @@ void ClothListRow::CancelEditing() noexcept {
 }
 
 void ClothListRow::SetSelected(bool selected) noexcept {
-    if (selected_ != selected) {
-        selected_ = selected;
-        InvalidatePaint();
-    }
+    selected_ = selected;
 }
 
 ui::InlineEditableText* ClothListRow::Editor() const noexcept {
@@ -233,36 +228,6 @@ Result<void> ClothListRow::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     return placed;
-}
-
-Result<void> ClothListRow::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
-    ui::StyleBrush background;
-    if (selected_) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Select);
-    } else if (hoverCount_ != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Hover);
-        background.opacity = ClothRowHoveredOpacity;
-    } else if (item_.listIndex % 2 != 0) {
-        background = ui::StyleBrush::Color(ui::ThemeSlot::Header);
-        background.opacity = ClothRowAlternateOpacity;
-    } else {
-        return Result<void>::Success();
-    }
-
-    return list.TryAddBrush(GetGeometry(), background.Resolve(list.Theme(), list.ColorContext()),
-                            LinearColor{1, 1, 1, 1}, layer);
-}
-
-void ClothListRow::OnMouseEnter(uint32) noexcept {
-    if (++hoverCount_ == 1) {
-        InvalidatePaint();
-    }
-}
-
-void ClothListRow::OnMouseLeave(uint32) noexcept {
-    if (hoverCount_ != 0 && --hoverCount_ == 0) {
-        InvalidatePaint();
-    }
 }
 
 } // namespace rocks::editor

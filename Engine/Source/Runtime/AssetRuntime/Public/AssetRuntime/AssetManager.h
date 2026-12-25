@@ -308,6 +308,8 @@ struct AssetManagerPumpResult {
     // GC를 거는 쪽은 이 값을 본다(RootRef 반환 할당이 실패해 다음 Pump가 다시 할 때도 그 Pump에서
     // 센다).
     uint32 releasedPackages = 0;
+    // RefreshAssets로 지난 판이 된 패키지 수다(가리키는 쪽 포함 — AS 22.9절).
+    uint32 supersededPackages = 0;
     uint32 callbacks = 0;
     uint32 deferredCommands = 0;
 };
@@ -323,6 +325,8 @@ struct AssetManagerUnitInfo {
     // 구성 에셋은 AssetManagerSnapshot::unitAssets[firstAsset, firstAsset + assetCount)다.
     uint32 firstAsset = 0;
     uint32 assetCount = 0;
+    // 그 가운데 지난 판(RefreshAssets — id로 찾을 수 없고 보유가 끝나기를 기다린다)의 수다.
+    uint32 supersededCount = 0;
     ResidentUnitState state = ResidentUnitState::Resident;
     // 보유 내역(11.7절 3): 티켓 관심·lease·보류 명령, 로더 공개 보유, 다른 단위에서 오는 간선.
     uint64 tickets = 0;
@@ -398,6 +402,13 @@ public:
     Result<AssetId> FindByPath(StringView path) const noexcept;
     Result<TypeId> AssetType(AssetId asset) const noexcept;
 
+    // 로더 표에 있는 에셋의 논리 경로다(진단과 화면 표시용 — 영속 참조는 AssetId다). 준비자가
+    // 있으면 로드한 적이 있는 에셋만 답하고, 그 뒤 옮긴 에셋은 다시 로드할 때까지 옛 경로다. 글은
+    // 다음 항목 바꾸기(AddEntries·Pump)까지 유효하다. 예:
+    //   auto path = manager.PathOf(clip);   // "/Game/Audio/Footstep"
+    // 오류: 초기화 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 없으면 NotFound.
+    Result<StringView> PathOf(AssetId asset) const noexcept;
+
     // 수명 범위를 만든다. 오류: WrongThread, Shutdown 뒤 ShuttingDown, 할당 실패.
     Result<AssetScope> CreateScope() noexcept;
 
@@ -463,7 +474,8 @@ public:
     Result<AssetLease> AcquireResidentLease(AssetId asset) noexcept;
 
     // lease의 에셋이 직접 Hard로 기대는 상주 에셋의 lease(scope 없음)를 매니페스트 순서로 out
-    // 뒤에 붙인다(로드를 시작하지 않는다). 언어별 판은 lease의 에셋을 로드할 때 실제로 이은
+    // 뒤에 붙인다(로드를 시작하지 않는다). 지난 판(RefreshAssets)의 lease면 그 판이 지금 가리키는
+    // 패키지들이고 순서는 정하지 않는다. 언어별 판은 lease의 에셋을 로드할 때 실제로 이은
     // 것이다 — 그 뒤 SetAssetCulture로 언어가 바뀌면 AcquireResidentLease(원본)는 다른 판을
     // 찾지만 이 함수는 그렇지 않다. 로드한 에셋이 닿는 데이터를 올리는 데 쓴다(오디오 준비 —
     // Docs/Design/AudioSystem 3.60.4절). Pump callback 안에서도 부를 수 있다. Game 스레드.
@@ -538,8 +550,10 @@ public:
     }
 
     // 상주 단위 Discard 통지 관찰자를 등록한다(11.7절 15). 에셋 lease를 쥐지 않는 파생 캐시(해석된
-    // 프리팹 원형 등)가 상주가 끝난 에셋의 항목을 버리는 데 쓴다. Pump가 단위의 Discard를 시작하면
-    // (Closing → Discarding) 그 단위의 구성 AssetId로 관찰자마다 한 번, 등록 순서로 부른다.
+    // 프리팹 원형 등)가 상주가 끝났거나 지난 판이 된 에셋의 항목을 버리는 데 쓴다. Pump가 단위의
+    // Discard를 시작하면(Closing → Discarding) 그 단위의 구성 AssetId로, RefreshAssets가 패키지를
+    // 지난 판으로 바꾸면 그 집합의 AssetId로 관찰자마다 한 번, 등록 순서로 부른다. 그래서 바꾼
+    // 에셋은 두 번 온다(지난 판이 될 때와 그 판이 내려갈 때 — 22.9절).
     // Shutdown은 통지하지 않는다 — Shutdown 전에 해제한다. user는 관찰자를 해제할 때까지 살아야
     // 한다. Game 스레드, Pump·callback 밖에서 부른다.
     //
@@ -599,6 +613,38 @@ public:
     // 11.7절 4의 순서로 한 단계 진행한다. 오류: WrongThread, callback 안 WrongContext, Shutdown 뒤
     // ShuttingDown, 초기화 전 InvalidArgument.
     Result<AssetManagerPumpResult> Pump(const AssetManagerPumpBudget& budget = {}) noexcept;
+
+    // 원천에서 내용이 바뀐 에셋을 새 판으로 바꾼다(AS 22.9절 — 에디터 저장·재임포트). 상주·로드
+    // 중인 assets와 그것을 Hard로 가리키는 상주 패키지(전이)를 다음 Pump에서 지난 판으로 만든다.
+    // 이미 준 lease·티켓은 놓을 때까지 지난 판을 읽고, 그 뒤의 요청은 새로 준비해 로드한다. 쓰는
+    // 쪽은 AssetRevision이 바뀐 것을 보고 새로 요청한 뒤, 준비되면 옛 lease를 놓는다. 상주도 로드
+    // 중도 아닌 id는 할 일이 없다(다음 요청이 이미 새 내용이다). 로드·준비 중이면 끝난 다음에
+    // 바꾼다. callback·Discard 관찰자 안에서도 부를 수 있다(목록에만 적는다). Discard 관찰자는 지난
+    // 판이 될 때 한 번, 그 패키지를 실제로 Discard할 때 한 번 더 불린다.
+    //
+    // 사용 예(머티리얼을 저장한 뒤):
+    //   const AssetId saved[] = {material};
+    //   if (auto listed = manager.RefreshAssets(saved); !listed) { Log::Error(...); }
+    //   ...
+    //   if (manager.AssetRevision(material) != seen) { /* 새로 요청한다 */ }
+    //
+    // 오류: 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 준비자 없음(매니페스트
+    // 모드 — 내용이 바뀌지 않는다) Unsupported, null id InvalidArgument, 할당 실패. 실패하면
+    // 아무것도 적지 않는다.
+    Result<void> RefreshAssets(Span<const AssetId> assets) noexcept;
+
+    // asset의 상주 패키지가 지난 판이 된 횟수다(0에서 시작한다 — 모르는 id·시작 전·다른 스레드는
+    // 0). 쓰는 쪽이 자기 사본을 만들 때의 값과 비교한다.
+    uint32 AssetRevision(AssetId asset) const noexcept;
+
+    // RefreshAssets에 적힌 id 가운데 끝난 것의 수다(0에서 시작해 늘기만 한다 — 상주하지 않아 바꿀
+    // 것이 없던 id도 센다). 로드에 실패한 에셋은 상주하지 않아 AssetRevision이 오르지 않으므로,
+    // 실패를 다시 시도할 때를 이 값으로 정한다(AssetVersionWatch). 시작 전·다른 스레드는 0이다.
+    uint64 CompletedRefreshes() const noexcept;
+
+    // RefreshAssets가 적었지만 아직 끝나지 않은 id 수다(로드·준비 중이거나 진행 중 로드가 쓰는 것 —
+    // 진단·시험).
+    uint32 PendingRefreshes() const noexcept;
 
     // 에셋 언어를 정한다(Localization 6.5절 LZ5d3b, UE 현재 언어의 LocalizedPackages). 매니페스트의
     // 언어별 판 짝 테이블과 culture로 해석 표를 다시 짓고, 다음 요청부터 원본 AssetId를 그 언어의

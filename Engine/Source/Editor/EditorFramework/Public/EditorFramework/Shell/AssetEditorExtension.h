@@ -35,7 +35,11 @@ class GraphCommands;
 class GraphEditing;
 class MenuRegistry;
 class PreviewWorldHost;
+class ShellAppliedEdits;
+class ShellAssetEvents;
+class ShellHostProfile;
 class ShellSceneRendering;
+class ShellTexturePreview;
 
 // 미리보기 viewport 재료다(Docs/Design/RocksStrata 48.4절). 셸 밖(시험)이면 모두 null일 수 있고,
 // 그때 편집기는 안내 글을 보인다. 모두 내용의 release보다 오래 산다.
@@ -44,6 +48,8 @@ struct AssetEditorPreviewArgs {
     PreviewWorldHost* worlds = nullptr;
     // 장면을 그리는 셸 서비스다.
     ShellSceneRendering* scenes = nullptr;
+    // 텍스처를 렌더 타깃에 그리는 셸 서비스다(Docs/Design/TextureEditor.ko.md 7.2절).
+    ShellTexturePreview* textures = nullptr;
     // 편집기가 계산한 화소를 텍스처로 올려 그릴 때 쓴다(소리의 Spectrogram 등). 만든 텍스처는
     // 내용의 release가 놓는다.
     ui::UiRenderer* renderer = nullptr;
@@ -93,7 +99,11 @@ inline constexpr StringView AssetEditorTabsSection = "AssetEditorTabs";
 // 창과 같은 재료(문서·편집 명령·대표 객체·에셋 세션·찾아가기·종류 등록부·셰이퍼)다. graphs·
 // graphCommands는 셸 그래프 편집 기반(없으면 null — 5.6절), bindings는 편집기가 자기 명령 셋으로 창
 // 명령 목록을 만들 바인딩 관리자다. mainMenu·toolBar는 이 편집기 메뉴 이름, window는 창 서비스,
-// reimport는 이 에셋의 재임포트다(Docs/Design/MeshEditor 10.13절).
+// reimport는 이 에셋의 재임포트다(Docs/Design/MeshEditor 10.13절). assetEvents는 에셋 색인이
+// 바뀌었다는 셸 알림이다(없으면 null) — 내용이 구독하면 release에서 푼다.
+// appliedEdits는 적용해야 레벨에 보이는 편집기가 에셋을 붙잡는 서비스다(Docs/Design/MaterialEditor
+// 12.4절 — 없으면 null, 그때 고친 내용은 다른 에셋처럼 바로 보인다).
+// hostProfile은 쿠킹과 같은 셰이더 형식을 고를 때 읽는 호스트 프로필이다(없으면 null — 시험).
 // preview는 미리보기 viewport 재료다. 모두 내용의 release까지 산다.
 struct AssetEditorArgs {
     AssetDetailsArgs details{};
@@ -104,10 +114,13 @@ struct AssetEditorArgs {
     StringView toolBar{};
     AssetEditorWindow* window = nullptr;
     AssetWindowReimport* reimport = nullptr;
+    ShellAssetEvents* assetEvents = nullptr;
+    ShellHostProfile* hostProfile = nullptr;
+    ShellAppliedEdits* appliedEdits = nullptr;
     AssetEditorPreviewArgs preview{};
 };
 
-// 닫기 물음의 답이다(참이면 닫아도 된다). 내용이 답이 정해졌을 때 한 번 부른다.
+// 닫기·저장 물음의 답이다(참이면 닫거나 저장해도 된다). 내용이 답이 정해졌을 때 한 번 부른다.
 using AssetEditorCloseReply = Delegate<void(bool)>;
 
 // 공장이 만든 창 내용이다. element는 창 틀의 내용 칸에 들어간다(창이 쥐므로 문서보다 오래 살 수
@@ -131,9 +144,13 @@ using AssetEditorCloseReply = Delegate<void(bool)>;
 // - hasUnapplied: 적용하지 않은 값이 있나. 아무것도 바꾸지 않는다. host는 부르기 전에 그 창의
 //   초점을 비워 치던 칸을 확정한다.
 // - confirmClose: 물음을 열고 답을 reply로 돌려준다. 물을 것이 없어졌으면 바로 참을 불러도 된다.
-//   실패를 돌려주면 reply를 부르지 않는다(host는 닫지 않는다). 참을 답할 때 값을 버리지 않는다 —
-//   끝내기는 뒤의 저장 물음에서 취소될 수 있고, 창이 정말 닫히면 release가 온다.
+//   실패를 돌려주면 reply를 부르지 않는다(host는 닫지 않는다). 참을 답할 때는 사용자가 되살릴
+//   수 있는 방법(실행 취소)으로만 값을 버린다 — 끝내기는 뒤의 저장 물음에서 취소될 수 있고, 창이
+//   정말 닫히면 release가 온다.
 // - release 뒤에는 열린 물음을 닫고 reply를 부르지 않는다.
+//
+// confirmSave는 이 창의 Save 전에 묻는다(없어도 된다). 답과 실패의 규칙은 confirmClose와 같고,
+// 물을 것이 없으면 바로 참을 부른다. 참이면 host가 저장한다. 모두 저장은 묻지 않는다.
 //
 //   content.hasUnapplied = Delegate<bool()>::CreateLambda([self] { return self->IsApplyNeeded();
 //   }); content.confirmClose = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
@@ -146,6 +163,7 @@ struct AssetEditorContent {
     Delegate<void()> release{};
     Delegate<bool()> hasUnapplied{};
     Delegate<Result<void>(AssetEditorCloseReply&&)> confirmClose{};
+    Delegate<Result<void>(AssetEditorCloseReply&&)> confirmSave{};
     ModuleLease lease{};
 };
 
@@ -160,7 +178,9 @@ using AssetEditorSelfCheck =
 // 에셋 편집기 등록이다(MaterialEditor 5.7절 — UE FAssetEditorToolkit 등록 자리). name은 영문자·
 // 숫자(1–52바이트, `GenericAssetEditor`는 예약)이고 등록부가 복사한다. displayName은 사람에게
 // 보이는 편집기 이름이다(UE GetBaseToolkitName "Material Editor" — Window 메뉴 탭 묶음 머리글, 비면
-// InvalidArgument, 등록부가 옮겨 쥔다). 창 크기는 첫 창 크기(논리 픽셀 — UE FallbackWindowSize),
+// InvalidArgument, 등록부가 옮겨 쥔다). 창 크기는 첫 창 크기(논리 픽셀)다. 둘 다
+// 0(기본)이면 주 창이 놓인 모니터 작업 영역의 65%이고(UE MainFrameModule.cpp StandaloneToolkit 창),
+// 하나만 0이면 InvalidArgument다.
 // layoutVersion은 배치 판이다(기본 배치를 바꾸면 올린다 — 다르면 저장 배치를 버린다). lease는
 // 등록한 모듈의 코드 lease다(등록이 남은 동안 공장·release 코드를 보존한다).
 //
@@ -175,8 +195,8 @@ struct AssetEditorDesc {
     StringView name{};
     Text displayName{};
     AssetEditorFactory make{};
-    uint32 windowWidth = 1000;
-    uint32 windowHeight = 600;
+    uint32 windowWidth = 0;
+    uint32 windowHeight = 0;
     uint32 layoutVersion = 1;
     // 선택이다(비면 self-test가 내용 검사를 하지 않는다 — AssetEditorSelfCheck).
     AssetEditorSelfCheck selfCheck{};

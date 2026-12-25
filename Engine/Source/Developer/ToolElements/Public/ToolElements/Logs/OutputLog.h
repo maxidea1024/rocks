@@ -77,6 +77,9 @@ public:
         SuggestionTextBox::HistoryFactory onHistory{};
         // 입력 줄 힌트다(빈 Text면 힌트 없음).
         Text commandHint = OutputLogCommandHint;
+        // 위 줄(검색·Filters) 오른쪽 끝에 둘 요소다(없으면 두지 않는다 — 서랍의 Dock in Layout
+        // 단추, Docs/Design/RocksStrata 44.4.5절).
+        SharedPtr<Element> barEnd{};
     };
 
     OutputLog(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept;
@@ -106,6 +109,13 @@ public:
     bool AreAllCategoriesShown() const noexcept;
     // 검색 글자다(ASCII 대소문자 무시 부분 문자열 — 검색 상자와 같다).
     Result<void> SetSearchText(StringView text) noexcept;
+    // source의 거르기(수준·분류·검색 글자 — 검색 상자 글자도)를 그대로 옮긴다(UE
+    // FOutputLogFilter::ExportSettings → ApplySettings — 서랍의 로그를 독 탭으로 옮길 때). source만
+    // 본 분류도 더한다. 오류: 할당·셰이핑 오류(일부만 옮겨졌을 수 있다).
+    //
+    // 사용 예:
+    //   if (auto copied = dockedLog.CopyFiltersFrom(drawerLog); !copied) { ... }
+    Result<void> CopyFiltersFrom(const OutputLog& source) noexcept;
     // 이 보기만 비운다(행 메뉴 Clear Log — UE OnClearLog처럼 sink는 그대로, 같은 sink를 보는 다른
     // 보기는 그대로다). 그 뒤 오는 기록만 보인다.
     void ClearLog() noexcept;
@@ -139,7 +149,6 @@ public:
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;
     KeyReply OnKeyEvent(const KeyEvent& key) noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
-    AccessibleRole GetAccessibleRole() const noexcept override;
 
 protected:
     void ApplyStyles(const UiHostServices& host) noexcept override;
@@ -169,7 +178,7 @@ private:
         bool enabled = true;
     };
 
-    Result<void> BuildTopBar(VerticalStack& stack) noexcept;
+    Result<void> BuildTopBar(VerticalStack& stack, const SharedPtr<Element>& barEnd) noexcept;
     Result<void> BuildInput(VerticalStack& stack, Args& args) noexcept;
     Result<SharedPtr<Element>> MakeFiltersMenu() noexcept;
     Result<SharedPtr<Element>> MakeRowMenu() noexcept;
@@ -233,6 +242,7 @@ private:
     SharedPtr<MenuAnchor> filters_;
     // 위 줄(검색·Filters)과 Filters 단추 안 줄·글자다(간격을 다시 넣는다).
     SharedPtr<Element> bar_;
+    SharedPtr<Element> barEnd_;
     SharedPtr<Element> filterContent_;
     SharedPtr<Element> filterLabel_;
     SharedPtr<ListView> list_;

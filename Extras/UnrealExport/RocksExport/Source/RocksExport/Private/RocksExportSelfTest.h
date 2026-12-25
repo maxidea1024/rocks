@@ -36,13 +36,27 @@ namespace RocksExportSelfTest
 	// LOD 0 스킨 가중치 영향 수를 원본과 대조하고 추출 전후 덤프가 같은지 본다.
 	void RunSkeletalExtraction(TArray<FString>& Errors);
 
+	// 천 추출(20.1절): 튜토리얼 스킨 메시의 임시 사본에 도우미(URocksExportGoldenLibrary)로 천을 만들어 추출하고
+	// 천 수·설정 둘·시뮬레이션 메시 정점 수·칠한 map·GUID와 clothBindings의 순서·천·섹션(묶음의 삼각형 수)을 원본과
+	// 대조한다. 추출 전후 덤프가 같은지, 없는 천 바인딩(ClothBindingDropped)과 묶음이 없는 섹션(ClothSectionUnmapped)도 본다.
+	void RunClothingExtraction(TArray<FString>& Errors);
+
 	// 애니메이션 추출(7.1절): 튜토리얼 걷기 클립을 내보내 비율·프레임·키 수, 본 트랙 이름·순서, 회전 blob을 데이터
 	// 모델 값과 대조하고, settings에 데이터 모델이 없고 추출 전후 덤프가 같은지 본다.
 	void RunAnimationExtraction(TArray<FString>& Errors);
 
+	// montage와 커브 추출(21.3–21.4절): golden과 같은 내용의 montage를 만들어 트랙·세그먼트(반복, 역재생, 배율 0),
+	// 섹션 연결, 즉시 이벤트, 커브, 클립 참조, 빼는 설정 키를 보고 두 번 추출한 bytes가 같은지 본다.
+	void RunMontageExtraction(TArray<FString>& Errors);
+
 	// 물리 재질 추출(19.1절): 엔진 기본 물리 재질을 내보내 클래스·1:1 설정 키·SurfaceType 이름·빈 data, 추출 전후 덤프가
 	// 같은지, UPhysicalMaterial 범위 안·UPhysicalMaterialMask 범위 밖 분류를 본다.
 	void RunPhysicalMaterialExtraction(TArray<FString>& Errors);
+
+	// 물리 에셋 추출(22.1절): 튜토리얼 물리 에셋의 임시 사본에 충돌 끔 쌍·constraint 프로필·편집 중인 프로필 값을 넣어
+	// 추출하고, body·constraint 수와 이름, 번호 순 쌍, 프로필 정본(DefaultProfile), 뺀 ProfileInstance, 쓸 수 없는 쌍의
+	// CollisionPairDropped, 추출 전후 덤프가 같은지, UPhysicsAsset 범위 안 분류를 본다.
+	void RunPhysicsAssetExtraction(TArray<FString>& Errors);
 
 	// 머티리얼 추출(8.6절): 엔진 머티리얼(함수 호출·이름 있는 reroute·파라미터)·인스턴스 사슬·컬렉션 참조 머티리얼을
 	// 내보내 노드 수·이름·연결(입력과 출력 핀)을 UE 그래프와 대조하고, settings에 노드·핀이 펼쳐지지 않았는지, 함수·

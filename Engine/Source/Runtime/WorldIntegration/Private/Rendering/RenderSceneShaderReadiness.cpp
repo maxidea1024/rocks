@@ -28,8 +28,8 @@ const char* RenderSceneShaderReadinessName(RenderSceneShaderReadiness readiness)
 }
 
 RenderSceneShaderReadiness
-JudgeRenderSceneShaderReadiness(const render::EngineShaderHost* host,
-                                const render::RenderMaterialDesc* defaultDesc) noexcept {
+JudgeMaterialShaderReadiness(const render::EngineShaderHost* host,
+                             const render::RenderMaterialDesc* desc) noexcept {
     if (host == nullptr) {
         return RenderSceneShaderReadiness::NotSource;
     }
@@ -49,7 +49,7 @@ JudgeRenderSceneShaderReadiness(const render::EngineShaderHost* host,
                           : RenderSceneShaderReadiness::NotSource;
     }
 
-    if (defaultDesc == nullptr) {
+    if (desc == nullptr) {
         return RenderSceneShaderReadiness::Waiting;
     }
 
@@ -57,13 +57,13 @@ JudgeRenderSceneShaderReadiness(const render::EngineShaderHost* host,
     published.CopyFormatId(format);
     const StringView formatId(format);
     const material::MaterialFormatArtifact* chosen = material::SelectMaterialArtifact(
-        defaultDesc->formatArtifacts, formatId, material::MaterialQualityLevel::None);
-    if (chosen == nullptr || chosen->artifact >= defaultDesc->artifacts.Size()) {
+        desc->formatArtifacts, formatId, material::MaterialQualityLevel::None);
+    if (chosen == nullptr || chosen->artifact >= desc->artifacts.Size()) {
         return RenderSceneShaderReadiness::NoArtifact;
     }
 
     const uint64 bundle =
-        shader::MaterialShaderBundleId(defaultDesc->artifacts[chosen->artifact].shaderSetId);
+        shader::MaterialShaderBundleId(desc->artifacts[chosen->artifact].shaderSetId);
     const bool contained = published.Contains(bundle);
     if (published.Generation() != generation) {
         return RenderSceneShaderReadiness::Waiting;

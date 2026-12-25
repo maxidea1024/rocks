@@ -285,6 +285,15 @@ void MeshComponent::MarkRenderPrimitiveTransformDirty() noexcept {
     }
 }
 
+void MeshComponent::ResetSceneVelocity() noexcept {
+    if (renderPrimitiveGeneration_ != 0 && HasWorld()) {
+        if (auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>()) {
+            scene->ResetSceneVelocity(
+                RenderPrimitiveId{SlotHandle{renderPrimitiveIndex_, renderPrimitiveGeneration_}});
+        }
+    }
+}
+
 void MeshComponent::MarkRenderPrimitiveLodDirty() noexcept {
     if (renderPrimitiveGeneration_ != 0 && HasWorld()) {
         if (auto* scene = GetWorld().GetSubsystem<RenderSceneSubsystem>()) {
@@ -398,6 +407,12 @@ void MeshComponent::OnMaterialReady(const ComponentAssetReady& ready) noexcept {
         if (!opened) {
             error = opened.Error();
         }
+    }
+
+    if (error != ErrorCode::None && ready.refreshed) {
+        // 새 판을 읽지 못했다. 옛 값을 그대로 쓴다.
+        ready.loader->KeepCurrentVersion(ready, error);
+        return;
     }
 
     // 2) 범위를 나와 World 범위에서 넣는다. 컴포넌트가 이미 사라졌으면 With가 실패한다(무동작).

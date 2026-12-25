@@ -18,9 +18,9 @@ constexpr ui::VectorImageKey KindIcon(const char* name) noexcept {
 
 // 도구 이름 → 종류다(표시 이름은 UE 클래스 표시 이름을 따르고 Rocks 고유 형식은 Rocks 이름 — 색은
 // 견본 Content Browser 형식 색과 같다). 같은 아이콘을 쓰는 형식이 여럿일 수 있다. Material은
-// EditorMaterial 모듈이, StaticMesh·SkeletalMesh는 EditorMesh 모듈이 같은 표시 이름·아이콘·색·
-// 분류로 등록한다(Docs/Design/MaterialEditor 5.8절·MeshEditor 6.4절 — 테이블에 두면 그 등록이
-// AlreadyExists다, STD148).
+// EditorMaterial 모듈이, StaticMesh·SkeletalMesh는 EditorMesh 모듈이, 텍스처 다섯은 EditorTexture
+// 모듈이 같은 표시 이름·아이콘·색·분류로 등록한다(Docs/Design/MaterialEditor 5.8절·MeshEditor
+// 6.4절·TextureEditor 7.3절 — 테이블에 두면 그 등록이 AlreadyExists다, STD148).
 constexpr ShellAssetKindRow ShellAssetKindTable[] = {
     {"MaterialInstance", Loc("AssetKind.MaterialInstance", "Material Instance"),
      KindIcon("AssetBrowser/MaterialInstance"), ui::ThemeSlot::AccentGreen,
@@ -36,16 +36,8 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
     {"SubsurfaceProfile", Loc("AssetKind.SubsurfaceProfile", "Subsurface Profile"),
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
-    {"Texture2D", Loc("AssetKind.Texture2D", "Texture"), KindIcon("AssetBrowser/Texture"),
-     ui::ThemeSlot::AccentRed, AssetCategory::Texture},
-    {"Texture2DArray", Loc("AssetKind.Texture2DArray", "Texture 2D Array"),
-     KindIcon("AssetBrowser/Texture"), ui::ThemeSlot::AccentRed, AssetCategory::Texture},
-    {"VolumeTexture", Loc("AssetKind.VolumeTexture", "Volume Texture"),
-     KindIcon("AssetBrowser/Texture"), ui::ThemeSlot::AccentRed, AssetCategory::Texture},
-    {"TextureCube", Loc("AssetKind.TextureCube", "Texture Cube"),
-     KindIcon("AssetBrowser/TextureCube"), ui::ThemeSlot::AccentRed, AssetCategory::Texture},
-    {"TextureCubeArray", Loc("AssetKind.TextureCubeArray", "Texture Cube Array"),
-     KindIcon("AssetBrowser/TextureCube"), ui::ThemeSlot::AccentRed, AssetCategory::Texture},
+    {"ToonProfile", Loc("AssetKind.ToonProfile", "Toon Profile"),
+     KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
     {"Skeleton", Loc("AssetKind.Skeleton", "Skeleton"), KindIcon("AssetBrowser/Skeleton"),
      ui::ThemeSlot::AccentPink, AssetCategory::Animation},
     {"AnimationClip", Loc("AssetKind.AnimationClip", "Animation Clip"),

@@ -6,6 +6,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
 #include <Localization/TextContext.h>
+#include <UiCore/AnnouncementService.h>
 #include <UiCore/CursorService.h>
 #include <UiCore/FrameTime.h>
 #include <UiCore/InvalidationReason.h>
@@ -25,6 +26,7 @@ namespace rocks::ui {
 // UI 에셋 해석기(UiFramework — Docs/Design/UiToolkit 41.16절 2항)다. UiCore는 포인터로만 든다.
 class UiAssetResolver;
 class ThemeColors;
+class Element;
 
 // 창 호스트가 UI에 주는 서비스 묶음이다(Docs/Design/UiToolkit 20.2절). Application마다 하나이고
 // Application이 루트(툴팁 임시 호스트 포함)에 단다. Element는 Element::FindUiHostServices로
@@ -60,6 +62,10 @@ public:
 
     void SetLinkService(SharedPtr<LinkService> service) noexcept;
     const SharedPtr<LinkService>& Link() const noexcept;
+
+    // 화면 판독기 알림 서비스다(53.14.5절 — Application::Announce가 쓴다).
+    void SetAnnouncementService(SharedPtr<AnnouncementService> service) noexcept;
+    const SharedPtr<AnnouncementService>& Announcements() const noexcept;
 
     // 창 주의 서비스다(39.1절 — 제목 막대 반짝임·작업 표시줄 주의).
     void SetWindowAttentionService(SharedPtr<WindowAttentionService> service) noexcept;
@@ -201,6 +207,13 @@ public:
     void SetOwner(const void* kind, void* owner) noexcept;
     void* FindOwner(const void* kind) const noexcept;
 
+    // Element::WatchHostAttachment를 부른 요소가 이 호스트의 트리에 붙을 때 받는다(20.3절 —
+    // Application이 그 요소의 타이머를 이어받는다). 트리를 바꾸는 도중에 부르므로 트리를 고치면 안
+    // 된다. 빈 delegate로 뗀다.
+    void SetAttachmentHandler(Delegate<void(const Element&)>&& handler) noexcept;
+    // Element만 부른다.
+    void NotifyAttached(const Element& element) const noexcept;
+
     // 스타일이 바뀐 횟수다(등록부·집합 값·활성 집합). 0이 아니고 늘어나기만 한다(처음 측정에서 한
     // 번 적용하게, 등록부를 바꿔도 줄지 않게).
     uint64 StyleRevision() const noexcept;
@@ -243,6 +256,7 @@ private:
     SharedPtr<CursorService> cursor_;
     SharedPtr<ScreenColorService> screenColor_;
     SharedPtr<LinkService> link_;
+    SharedPtr<AnnouncementService> announcements_;
     SharedPtr<WindowAttentionService> attention_;
     SharedPtr<ModalWindowService> modalWindows_;
     SharedPtr<SystemModalService> systemModal_;
@@ -259,6 +273,7 @@ private:
     Array<Delegate<void()>> layoutActions_;
     const void* ownerKind_ = nullptr;
     void* owner_ = nullptr;
+    Delegate<void(const Element&)> attached_;
     bool runningTeardown_ = false;
     // 호스트가 부서졌다. Element가 묶음을 더 오래 쥘 수 있어 남는 상태다.
     bool teardownClosed_ = false;

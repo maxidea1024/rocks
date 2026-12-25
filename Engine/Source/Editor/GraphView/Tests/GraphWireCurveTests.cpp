@@ -1,6 +1,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <GraphView/GraphSliceLine.h>
 #include <GraphView/GraphWireCurve.h>
 #include <TestSupport/Test.h>
 
@@ -97,7 +98,7 @@ TEST(GraphView_WireFlatten) {
     CHECK(Near(points[0], {10, 20}));
     CHECK(Near(points.Last(), {-200, 300}));
     CHECK(MaxDeviation(curve, points) <= editor::WireFlatnessTolerance * 2.0f);
-    CHECK(points.Size() <= (usize(1) << editor::MaxWireSubdivisionDepth) + 1);
+    CHECK(points.Size() <= (usize(1) << ui::MaxSplineSubdivisionDepth) + 1);
 
     REQUIRE(FlattenWireCurve(ComputeWireCurve({0, 0}, {100, 0}), points));
     CHECK(points.Size() == 2);
@@ -257,6 +258,36 @@ TEST(GraphView_WireLineHover) {
     CHECK(!corner.hover && corner.closeToSpline);
     const GraphWireHover away = TestWireHover(line, {100, 80}, DataThickness);
     CHECK(!away.hover && !away.closeToSpline);
+}
+
+// 자르기 선: 곡선과 꺾은선을 가로지르면 만난다. 상자 안이어도 선에 닿지 않으면 아니다. 끝이 닿거나
+// 선을 따라 겹치면 만난 것이고, 길이 0은 아니다. 비유한 곡선은 오류다.
+TEST(GraphView_WireSliceCrosses) {
+    SystemAllocator allocator;
+    Array<Vec2> points(allocator);
+    const auto crosses = [&](Vec2 from, Vec2 to, const GraphWireCurve& curve) noexcept {
+        auto crossed = editor::SliceCrossesWire({from, to}, curve, points);
+        return crossed && crossed.Value();
+    };
+    const GraphWireCurve curve = ComputeWireCurve({0, 0}, {200, 100});
+    const Vec2 middle = EvaluateWireCurve(curve, 0.5f);
+    CHECK(crosses(middle - Vec2{0, 30}, middle + Vec2{0, 30}, curve));
+    CHECK(crosses(middle + Vec2{0, 30}, middle - Vec2{0, 30}, curve));
+    CHECK(!crosses({5, 60}, {40, 95}, curve));
+    CHECK(!crosses({-50, -50}, {-10, 200}, curve));
+    CHECK(!crosses(middle, middle, curve));
+
+    const GraphWireCurve line = ComputeWireLine({0, 0}, {200, 80}, 16, 6);
+    CHECK(crosses({100, 0}, {100, 80}, line));
+    CHECK(crosses({100, 0}, {100, 40}, line));
+    CHECK(!crosses({100, 0}, {100, 30}, line));
+    const GraphWireCurve flat = ComputeWireLine({0, 0}, {200, 0}, 16, 6);
+    CHECK(crosses({50, 0}, {80, 0}, flat));
+    CHECK(!crosses({210, 0}, {260, 0}, flat));
+
+    GraphWireCurve broken = line;
+    broken.cornerRadius = math::Sqrt(-1.0f);
+    CHECK(!editor::SliceCrossesWire({{100, 0}, {100, 80}}, broken, points));
 }
 
 } // namespace graph_wire_curve_tests_file

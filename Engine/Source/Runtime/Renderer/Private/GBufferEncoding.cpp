@@ -18,6 +18,10 @@ constexpr float GBufferByteMax = 255.0f;
 constexpr uint32 GBufferGreenShift = 10;
 constexpr uint32 GBufferBlueShift = 20;
 constexpr uint32 GBufferAlphaShift = 30;
+// Toon 패턴 묶음(셰이더 Shading/ToonSurface.rsh PackToonPattern)의 UV bit 수와 자리다.
+constexpr uint32 ToonPatternUvMax = 0xFFF;
+constexpr uint32 ToonPatternVShift = 12;
+constexpr uint32 ToonPatternProfileShift = 24;
 
 // [0, 1]로 자른 값을 max 단계의 가장 가까운 정수로 바꾼다(NaN·음수 0, 1 초과 max).
 uint32 QuantizeUnorm(float value, uint32 max) noexcept {
@@ -126,6 +130,15 @@ void EncodeCustomData(const GBufferSurface& surface, bool clearCoatBottomNormal,
         d[1] = QuantizeByte(surface.irisPlaneNormalCode.x);
         d[2] = QuantizeByte(surface.irisPlaneNormalCode.y);
         d[3] = QuantizeByte(1.0f - surface.customData0);
+    } else if (model == ShadingModel::Toon) {
+        const uint32 packed =
+            QuantizeUnorm(surface.customData0, ToonPatternUvMax) |
+            (QuantizeUnorm(surface.customData1, ToonPatternUvMax) << ToonPatternVShift) |
+            (static_cast<uint32>(QuantizeByte(surface.subsurfaceProfile))
+             << ToonPatternProfileShift);
+        for (usize index = 0; index < 4; ++index) {
+            d[index] = static_cast<uint8>((packed >> (index * 8)) & 0xFFu);
+        }
     } else if (model == ShadingModel::ClearCoat) {
         d[0] = QuantizeByte(surface.customData0);
         d[1] = QuantizeByte(surface.customData1);
@@ -169,6 +182,16 @@ void DecodeCustomData(const uint8 (&d)[4], bool clearCoatBottomNormal,
         surface.customData0 = 1.0f - channel(3);
         surface.customData1 = surface.metallic;
         surface.opacity = channel(3);
+    } else if (model == ShadingModel::Toon) {
+        uint32 packed = 0;
+        for (usize index = 0; index < 4; ++index) {
+            packed |= static_cast<uint32>(d[index]) << (index * 8);
+        }
+
+        surface.customData0 = DequantizeUnorm(packed & ToonPatternUvMax, ToonPatternUvMax);
+        surface.customData1 =
+            DequantizeUnorm((packed >> ToonPatternVShift) & ToonPatternUvMax, ToonPatternUvMax);
+        surface.subsurfaceProfile = channel(3);
     } else if (model == ShadingModel::ClearCoat) {
         surface.customData0 = channel(0);
         surface.customData1 = channel(1);
@@ -221,6 +244,10 @@ GBufferSurface ApplyShadingModelSurfaceRules(GBufferSurface surface) noexcept {
         // UE IrisMask·IrisDistance saturate(32.10절 RS9b5a) — opacity 문턱 규칙은 없다.
         surface.customData0 = detail::HlslSaturate(surface.customData0);
         surface.customData1 = detail::HlslSaturate(surface.customData1);
+    } else if (model == ShadingModel::Toon) {
+        surface.customData0 = detail::HlslSaturate(surface.customData0);
+        surface.customData1 = detail::HlslSaturate(surface.customData1);
+        surface.subsurfaceProfile = detail::HlslSaturate(surface.subsurfaceProfile);
     }
 
     if (ShadingModelUsesGBufferD(surface.shadingModel)) {

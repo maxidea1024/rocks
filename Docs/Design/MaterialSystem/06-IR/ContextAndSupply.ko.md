@@ -204,9 +204,9 @@ MS2b는 네 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 | SkyAtmosphereLightIlluminance | (위치 기본값, lightIndex) | HT:12340–12345 |
 | SkyAtmosphereLightDiskLuminance | (lightIndex, 원판 지름 각: 연결되면 cos(0.5·π/180 × 입력), 없으면 −1) | ME:20587–20593, HT:12363 |
 | SkyAtmosphereAerialPerspective | (위치 기본값), 공급하지 않으면 (0, 0, 0, 1) | HT:12382–12387, MT:2422–2462 |
-| SkyAtmosphereDistantLightScatteredLuminance | 인자 없는 값 | HT:12389 |
+| SkyAtmosphereDistantLightScatteredLuminance | 인자 없는 값. 픽셀에서만(Renderer 53.6절) | HT:12389 |
 | SkyAtmosphereViewLuminance | (WorldDirection, 연결 없으면 (−1, −1, −1) × CameraVector) | HT:12366–12380 |
-| SkyLightEnvironmentSample | (Direction 기본 (0, 0, 1), Roughness 기본 0), 영역 Surface(표) | ME:21911–21920, HT:12395–12412 |
+| SkyLightEnvironmentSample | (Direction 기본 (0, 0, 1), Roughness 기본 0), 영역 Surface(표). 픽셀에서만(Renderer 53.6절) | ME:21911–21920, HT:12395–12412 |
 | EyeAdaptationInverse | LightValue(기본 (1, 1, 1)) × EyeAdaptationInverse(Alpha, 기본 1). LightValue가 float이 아니면 V1("EyeAdaptationInverse expects a float numeric type for LightValue"), Alpha가 Float1이 아니면 V1("… expects a float type for Alpha"). 결과는 LightValue 타입 | HT:14731–14764 |
 | DepthOfFieldFunction | (Depth, 연결 없으면 PixelDepth 값, functionValue UInt). 공급 기능은 `view`다(View 상수만 읽는다 — Renderer 51.5.9절 PP2d) | HT:11922–11932 |
 | PostProcessVolumeFlagTest | (BitIndex, 연결 없으면 핀 기본 0) | HT:11934–11944 |
@@ -239,5 +239,5 @@ MS2b는 네 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 
 - **변환.** 원점을 카메라 상대로 두어 큰 세계에서도 정밀도를 지킨다. 이전 프레임 변환은 UE처럼 현재 입자 변환에 이전 카메라 위치(`PrevPreViewTranslation`)만 쓴다. Sprite·Ribbon은 UE처럼 변환을 채우지 않는다. 그때 입자 공간 변환 값은 의미가 없고 UE와도 다르다(회전·크기는 0이고 이동만 남는다 — UE는 0 행렬, Rocks는 카메라 위치). "Instance & Particle Space" 변환은 입자 공급이 아니라 primitive 공급(인스턴스 변환)이 준다.
 - **구형 불투명도.** UE `GetSphericalParticleOpacity`(`MaterialTemplate.ush:2692`)와 같은 식이다. 장면 공급이 없는 pass의 장면 깊이는 UE `SCENE_TEXTURES_DISABLED_SCENE_DEPTH_VALUE`(1e6 — 불투명 물체에 잘리지 않음)다. 그림자 깊이 pass는 include 전에 `MATERIAL_PASS_SPHERICAL_OPACITY_FOR_SHADOW_DEPTHS`를 1로 정의한다(구 전체 두께, near 평면 감쇠 없음).
-- **남긴 것.** 입자가 아닌 메시에서 UE는 물체 중심·반지름으로 구형 불투명도를 낸다(`HAS_PRIMITIVE_UNIFORM_BUFFER` 갈래). Rocks는 아직 표의 기본값 0이다. 생성 표와 렌더러 메시 pass를 함께 고쳐야 하므로 렌더러에 요청한다(16절 MRD20).
+- **입자가 아닌 메시(개정 173 — MRD20).** UE는 물체 중심·반지름으로 구형 불투명도를 낸다(`MaterialTemplate.ush:2703–2710` `HAS_PRIMITIVE_UNIFORM_BUFFER` 갈래). Rocks는 문맥 값 표의 대체 함수로 낸다. 값에 `substituteDefine`(`MATERIAL_PASS_HAS_OBJECT_SPHERE`)과 `substituteName`(`SphericalObjectOpacity`)이 있으면, 공급 기능 `Particle`이 꺼진 pass 가운데 그 표시를 1로 정의한 pass는 기본값 대신 `MaterialPassSphericalObjectOpacity(c, a0)`를 부른다. 입자 공급이 켜진 pass는 표시와 상관없이 입자 값을 쓴다. 표시가 없는 pass는 지금처럼 0이다. pass는 `MaterialContext.rsh`를 include하기 전에 표시를 정의한다. 함수와 표시는 렌더러 메시 pass가 둔다(Renderer 53.13절). 그 pass가 들어오기 전에는 표시를 정의하는 곳이 없어 결과가 달라지지 않는다.
 - **시험.** `MaterialParticleSupply_Compile`: 입자 값을 모두 읽는 머티리얼(픽셀·정점)을 장면 공급이 있는 pass·없는 pass·그림자 깊이 pass로 모든 셰이더 형식에서 경고 없이 컴파일하고, 함수형 값이 원문에 남았는지 본다. `TransformParticleVectorToTranslatedWorld`는 벡터 변환이 World를 거쳐 만드는 노드가 없으므로 시험 pass가 직접 부른다. 렌더러 헤더의 함수는 시험 pass가 같은 꼴로 대신한다. 실제 렌더러 헤더와 함께 도는 그림과 값 확인은 Plume PU6의 장면 시험이 한다.

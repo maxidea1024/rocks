@@ -1,7 +1,9 @@
 #include <Platform/PlatformMath.h>
 #include <AssetRuntime/AssetTypeHooks.h>
+#include <AssetRuntime/PackageFormat.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -15,6 +17,7 @@
 #include <Material/MaterialFunctionBase.generated.h>
 #include <Material/MaterialFunctionInstance.generated.h>
 #include <Material/MaterialFunctionInstance.h>
+#include <Material/MaterialFunctionLibraryTags.h>
 #include <Material/MaterialGraphReferences.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
@@ -22,16 +25,23 @@
 #include <Material/MaterialModule.h>
 #include <Material/MaterialPhysicalMaterial.h>
 #include <Material/MaterialPostProcessResolution.h>
+#include <Material/MaterialWorldOffsetResolution.h>
 #include <Material/MaterialPrerequisiteCheck.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Material/ParameterCollection.h>
 #include <Material/MaterialReferenceTables.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/SubsurfaceProfile.h>
+#include <Material/ToonProfile.generated.h>
+#include <Material/ToonProfile.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.generated.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.h>
+#include <MaterialSchema/Nodes/Functions/FunctionInputProperties.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionInputProperties.h>
+#include <MaterialSchema/Nodes/Functions/FunctionOutputProperties.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionOutputProperties.h>
 #include <MaterialSchema/Nodes/Functions/MaterialSampleProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/MaterialSampleProperties.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.generated.h>
@@ -42,6 +52,7 @@
 #include <MaterialSchema/Nodes/Parameters/CurveAtlasRowParameterProperties.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.generated.h>
 #include <MaterialSchema/Nodes/Texture/SparseVolumeTextureObjectProperties.h>
+#include <MaterialSchema/ToonProfileDefaults.h>
 #include <ObjectSerialization/StructRecord.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
@@ -817,6 +828,94 @@ TEST(Material_GraphReferencesAreBuildDependencies) {
     registrations.Clear();
 }
 
+// 라이브러리에 드러낸 General 함수만 색인 태그를 남긴다(MaterialEditor 9.2절 MEN2b): 분류마다
+// 하나, 이름, 설명(긴 값은 글자 경계에서 자름), 입력의 핀 타입, 출력 표시.
+TEST(Material_FunctionLibraryTags) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    RootRef<Package> package;
+    const ObjectHandle function = MakeAsset<MaterialFunction>(env, 0x6b0, package);
+    REQUIRE(!function.IsNull());
+    AssetTypeHookTable table(env.allocator, env.types);
+    Array<AssetTypeHookRegistration> registrations(env.allocator);
+    REQUIRE(RegisterMaterialAssetHooks(table, registrations));
+
+    const auto edit = [&](auto&& change) noexcept {
+        return asset_test::WithBorrow<MaterialFunction>(source, function,
+                                                        [&](MaterialFunction& value) noexcept {
+                                                            change(value);
+                                                            return true;
+                                                        });
+    };
+    // 태그를 모아 look에 넘긴다.
+    const auto collect = [&](auto&& look) noexcept {
+        AssetTagSink sink(env.allocator);
+        CHECK(table.CollectTags(source, source.OwnerAccess(), function, TypeOf<MaterialFunction>(),
+                                asset_test::FixedId(0x6b0), sink));
+        look(sink.Tags());
+    };
+    const auto count = [](Span<const PackageTag> tags, StringView key, StringView value) noexcept {
+        usize found = 0;
+        for (const PackageTag& tag : tags) {
+            found += tag.key.View() == key && tag.value.View() == value ? 1 : 0;
+        }
+
+        return found;
+    };
+
+    // 세 byte 글자로 상한을 넘긴다(상한은 3의 배수가 아니다).
+    constexpr StringView Letter = "\xEA\xB0\x80";
+    constexpr usize Letters = PackageMaxStringBytes / 3 + 1;
+    REQUIRE(edit([&](MaterialFunction& value) noexcept {
+        material::FunctionInputProperties scalar(source.ObjectAllocator());
+        scalar.inputType = material::FunctionInputType::Scalar;
+        material::FunctionInputProperties texture(source.ObjectAllocator());
+        texture.inputType = material::FunctionInputType::Texture2D;
+        material::FunctionOutputProperties output(source.ObjectAllocator());
+        value.graph.domain = source.Names()->TryIntern("MaterialFunction").Value();
+        CHECK(AddGraphNode(env, value.graph, Guid{0x31, 1}, "Material.FunctionInput", scalar));
+        CHECK(AddGraphNode(env, value.graph, Guid{0x31, 2}, "Material.FunctionInput", scalar));
+        CHECK(AddGraphNode(env, value.graph, Guid{0x31, 3}, "Material.FunctionInput", texture));
+        CHECK(AddGraphNode(env, value.graph, Guid{0x31, 4}, "Material.FunctionOutput", output));
+        for (const StringView category : {"Blends", "", "Math|Color"}) {
+            String text(source.ObjectAllocator());
+            CHECK(text.TryAssign(category) && value.libraryCategories.TryPushBack(Move(text)));
+        }
+
+        CHECK(value.userExposedCaption.TryAssign("Soft Blend"));
+        for (usize index = 0; index < Letters; ++index) {
+            CHECK(value.description.TryAppend(Letter));
+        }
+    }));
+    collect([](Span<const PackageTag> tags) noexcept { CHECK(tags.IsEmpty()); });
+
+    REQUIRE(edit([](MaterialFunction& value) noexcept { value.exposeToLibrary = true; }));
+    collect([&](Span<const PackageTag> tags) noexcept {
+        CHECK(count(tags, MaterialFunctionLibraryTagKey, MaterialFunctionLibraryTagValue) == 1);
+        CHECK(count(tags, MaterialFunctionCategoryTagKey, "Blends") == 1);
+        CHECK(count(tags, MaterialFunctionCategoryTagKey, "Math|Color") == 1);
+        CHECK(count(tags, MaterialFunctionCaptionTagKey, "Soft Blend") == 1);
+        CHECK(count(tags, MaterialFunctionInputTagKey, "Float1") == 1);
+        CHECK(count(tags, MaterialFunctionInputTagKey, "Texture2D") == 1);
+        CHECK(count(tags, MaterialFunctionOutputTagKey, "Any") == 1);
+        // 분류 둘, 입력 타입 둘, 나머지는 하나씩이다.
+        CHECK(tags.Size() == 8);
+        for (const PackageTag& tag : tags) {
+            if (tag.key.View() == MaterialFunctionDescriptionTagKey) {
+                CHECK(tag.value.View().ByteCount() == (Letters - 1) * Letter.ByteCount());
+            }
+        }
+    });
+
+    REQUIRE(edit([](MaterialFunction& value) noexcept {
+        value.usage = material::MaterialFunctionUsage::Layer;
+    }));
+    collect([](Span<const PackageTag> tags) noexcept { CHECK(tags.IsEmpty()); });
+    registrations.Clear();
+}
+
 // 사용자 aggregate(6.12절 개정 88): 칸(이름·종류·기본값·중첩 참조)이 왕복하고 재저장 byte가 같다.
 // 중첩 참조는 EditorOnly 의존이고, hook은 Aggregate 종류 칸의 참조만 Build 의존으로 낸다(숨은
 // 종류 칸에 남은 참조는 뺀다).
@@ -1292,10 +1391,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              (void)m.specularProfiles.TryPushBack(material::MaterialAssetReference{});
          },
          MaterialPrerequisite::SpecularProfile, "specularProfiles"},
-        {[](Material& m) noexcept {
-             (void)m.toonProfiles.TryPushBack(material::MaterialAssetReference{});
-         },
-         MaterialPrerequisite::ToonShading, "toonProfiles"},
         {[](Material& m) noexcept { m.neuralProfile.assetId = asset_test::FixedId(1); },
          MaterialPrerequisite::NeuralProfile, "neuralProfile"},
     };
@@ -1354,10 +1449,6 @@ TEST(Material_CollectsUsedPrerequisitesPerField) {
              i.specularProfileOverride = material::MaterialAssetReference{};
          },
          MaterialPrerequisite::SpecularProfile, "specularProfileOverride"},
-        {[](MaterialInstance& i, Allocator&) noexcept {
-             i.toonProfileOverride = material::MaterialAssetReference{};
-         },
-         MaterialPrerequisite::ToonShading, "toonProfileOverride"},
     };
 
     for (const InstanceCase& testCase : instanceCases) {
@@ -1573,6 +1664,7 @@ TEST(Material_PostProcessChain) {
             value.traits.postProcess.location = location;
             value.traits.postProcess.priority = 4;
             value.traits.postProcess.outputAlpha = true;
+            value.traits.maxWorldPositionOffset = 60.0f;
             return true;
         });
     };
@@ -1582,6 +1674,7 @@ TEST(Material_PostProcessChain) {
         source, parent, [&](MaterialInstance& value) noexcept {
             value.traitOverrides.blendableLocation = BlendableLocation::SceneColorAfterDepthOfField;
             value.traitOverrides.blendablePriority = -3;
+            value.traitOverrides.maxWorldPositionOffset = 25.0f;
             return value.userSceneTextureOverrides.TryPushBack({heat, cold}).IsOk() &&
                    value.userSceneTextureOverrides.TryPushBack({mask, heat}).IsOk() &&
                    source.SetReference(access, parent, value.parent, root).IsOk();
@@ -1597,6 +1690,7 @@ TEST(Material_PostProcessChain) {
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(
         source, locked, [&](MaterialInstance& value) noexcept {
             value.traitOverrides.blendableLocation = BlendableLocation::SceneColorBeforeBloom;
+            value.traitOverrides.maxWorldPositionOffset = -5.0f;
             return source.SetReference(access, locked, value.parent, replacing).IsOk();
         }));
 
@@ -1624,11 +1718,24 @@ TEST(Material_PostProcessChain) {
     CHECK(other && !other.Value());
     CHECK(ResolveMaterialPostProcess(source, access, ObjectHandle{}, traits, overrides).Error() ==
           ErrorCode::InvalidArgument);
+    // 최대 WPO 변위(Renderer 53.5절): 루트 값, 부모 인스턴스 override, 그 값을 물려받는 잎, 0
+    // 이하는 제한 없음(0)이다.
+    const auto limit = [&](ObjectHandle target) noexcept {
+        auto resolved = ResolveMaterialMaxWorldPositionOffset(source, access, target);
+        return resolved ? resolved.Value() : -1.0f;
+    };
+    CHECK(limit(root) == 60.0f && limit(surface) == 0.0f);
+    CHECK(limit(parent) == 25.0f && limit(leaf) == 25.0f);
+    CHECK(limit(locked) == 0.0f);
+    CHECK(ResolveMaterialMaxWorldPositionOffset(source, access, ObjectHandle{}).Error() ==
+          ErrorCode::InvalidArgument);
     REQUIRE(asset_test::WithBorrow<MaterialInstance>(
         source, parent, [&](MaterialInstance& value) noexcept {
             return source.SetReference(access, parent, value.parent, leaf).IsOk();
         }));
     CHECK(ResolveMaterialPostProcess(source, access, leaf, traits, overrides).Error() ==
+          ErrorCode::CorruptData);
+    CHECK(ResolveMaterialMaxWorldPositionOffset(source, access, leaf).Error() ==
           ErrorCode::CorruptData);
 }
 
@@ -1681,6 +1788,71 @@ TEST(Material_SubsurfaceProfileRoundTrip) {
     CHECK(materialCopy->subsurfaceProfiles[0] == loaded.assets[0]);
     CHECK(ResaveSame(env, files[0], loaded.packages[0]));
     CHECK(ResaveSame(env, files[1], loaded.packages[1]));
+}
+
+// toon profile 에셋(ToonShading 3절): 기본값은 UE와 같고 TrySetDefaultRamps가 네 ramp를 채운다.
+// 필드와 Material::toonProfiles(Hard)는 저장·로드에서 그대로다.
+TEST(Material_ToonProfileRoundTrip) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    CHECK(IsA(env.types, TypeOf<ToonProfile>(), GeneratedType<Asset>::Id()));
+    RootRef<Package> profilePackage;
+    const ObjectHandle profile = MakeAsset<ToonProfile>(env, 0x6e0, profilePackage);
+    RootRef<Package> materialPackage;
+    const ObjectHandle material = MakeAsset<Material>(env, 0x6e1, materialPackage);
+    REQUIRE(!profile.IsNull() && !material.IsNull());
+    REQUIRE(asset_test::WithBorrow<ToonProfile>(source, profile, [&](ToonProfile& value) noexcept {
+        const bool defaults = value.shadowExtinction == 10.0f && value.hatchingStrength == 1.0f &&
+                              value.diffuseIndirectScale == 1.0f &&
+                              value.specularIndirectRampRepetition == 0.0f &&
+                              !value.diffuseRampIncludesShadow;
+        value.shadowExtinction = 4.0f;
+        value.diffuseRampOffsetSize = 3.0f;
+        value.diffuseRampIncludesShadow = true;
+        return defaults && value.TrySetDefaultRamps().IsOk();
+    }));
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return source.AddReference(access, material, value.toonProfiles, profile).IsOk();
+    }));
+
+    const Array<uint8> files[2] = {asset_test::Write(env.allocator, source, profilePackage.Handle(),
+                                                     asset_test::EditorOptions()),
+                                   asset_test::Write(env.allocator, source,
+                                                     materialPackage.Handle(),
+                                                     asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty());
+    CHECK(HasDependency(env, files[1], asset_test::FixedId(0x6e0), PackageDependencyKind::Hard));
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    const ToonProfile* copy = asset_test::Pointer<ToonProfile>(*env.target, loaded.assets[0]);
+    const Material* materialCopy = asset_test::Pointer<Material>(*env.target, loaded.assets[1]);
+    REQUIRE(copy != nullptr && materialCopy != nullptr);
+    CHECK(copy->shadowExtinction == 4.0f);
+    CHECK(copy->diffuseRampOffsetSize == 3.0f);
+    CHECK(copy->diffuseRampIncludesShadow);
+    REQUIRE(materialCopy->toonProfiles.Size() == 1);
+    CHECK(materialCopy->toonProfiles[0] == loaded.assets[0]);
+    CHECK(ResaveSame(env, files[0], loaded.packages[0]));
+    CHECK(ResaveSame(env, files[1], loaded.packages[1]));
+}
+
+// 기본 ramp 값이다(UE ToonProfile.cpp 생성자): 계단의 평평한 곳과 바깥 끝을 본다.
+TEST(Material_ToonDefaultRamps) {
+    const auto diffuse = [](float at) noexcept {
+        return material::EvaluateToonRampKeys(material::ToonDefaultDiffuseRamp(), at);
+    };
+    CHECK(diffuse(-1.0f) == 0.0f);
+    CHECK(diffuse(0.1f) == 0.0f);
+    CHECK(diffuse(0.4f) == 0.25f);
+    CHECK(diffuse(0.6f) == 0.5f);
+    CHECK(diffuse(0.9f) == 0.75f);
+    CHECK(diffuse(2.0f) == 1.0f);
+    CHECK(material::EvaluateToonRampKeys(material::ToonDefaultSpecularRamp(), 0.25f) == 0.0f);
+    CHECK(material::EvaluateToonRampKeys(material::ToonDefaultSpecularRamp(), 0.75f) == 1.0f);
+    CHECK(material::EvaluateToonRampKeys(material::ToonDefaultLinearRamp(), 0.5f) == 0.5f);
 }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -1759,6 +1931,66 @@ TEST(Material_SubsurfaceProfileOverrideChain) {
     REQUIRE(ownCopy != nullptr);
     CHECK(ownCopy->overrideSubsurfaceProfile);
     CHECK(ownCopy->subsurfaceProfileOverride.Handle() == loaded.assets[0]);
+    CHECK(ResaveSame(env, files[2], loaded.packages[2]));
+}
+
+// toon profile override 사슬이다(ToonShading 4.2절 — UE MaterialInstance.cpp ToonProfileOverride).
+// 규칙은 subsurface profile과 같다.
+TEST(Material_ToonProfileOverrideChain) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    RootRef<Package> packages[5];
+    const ObjectHandle first = MakeAsset<ToonProfile>(env, 0x6f0, packages[0]);
+    const ObjectHandle second = MakeAsset<ToonProfile>(env, 0x6f1, packages[1]);
+    const ObjectHandle root = MakeAsset<Material>(env, 0x6f2, packages[2]);
+    const ObjectHandle own = MakeAsset<MaterialInstance>(env, 0x6f3, packages[3]);
+    const ObjectHandle leaf = MakeAsset<MaterialInstance>(env, 0x6f4, packages[4]);
+    REQUIRE(!first.IsNull() && !second.IsNull() && !root.IsNull() && !own.IsNull() &&
+            !leaf.IsNull());
+    const auto instance = [&](ObjectHandle target, ObjectHandle parent, bool override,
+                              ObjectHandle profile) noexcept {
+        return asset_test::WithBorrow<MaterialInstance>(
+            source, target, [&](MaterialInstance& value) noexcept {
+                value.overrideToonProfile = override;
+                return source.SetReference(access, target, value.parent, parent).IsOk() &&
+                       source.SetReference(access, target, value.toonProfileOverride, profile)
+                           .IsOk();
+            });
+    };
+    const auto resolve = [&](ObjectHandle material) noexcept {
+        return ResolveMaterialToonProfileOverride(source, access, material);
+    };
+    REQUIRE(instance(own, root, true, first));
+    // 토글이 꺼져 있으면 자기 값(second)은 쓰지 않는다.
+    REQUIRE(instance(leaf, own, false, second));
+    CHECK(resolve(root) && resolve(root).Value().IsNull());
+    CHECK(resolve(own) && resolve(own).Value() == first);
+    CHECK(resolve(leaf) && resolve(leaf).Value() == first);
+    REQUIRE(instance(leaf, own, true, second));
+    CHECK(resolve(leaf) && resolve(leaf).Value() == second);
+    REQUIRE(instance(leaf, own, true, ObjectHandle{}));
+    CHECK(resolve(leaf) && resolve(leaf).Value().IsNull());
+    // subsurface profile override와 섞이지 않는다.
+    CHECK(ResolveMaterialSubsurfaceProfileOverride(source, access, own).Value().IsNull());
+    CHECK(resolve(first).Error() == ErrorCode::TypeMismatch);
+
+    const Array<uint8> files[3] = {
+        asset_test::Write(env.allocator, source, packages[0].Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, packages[2].Handle(), asset_test::EditorOptions()),
+        asset_test::Write(env.allocator, source, packages[3].Handle(),
+                          asset_test::EditorOptions())};
+    REQUIRE(!files[0].IsEmpty() && !files[1].IsEmpty() && !files[2].IsEmpty());
+    CHECK(HasDependency(env, files[2], asset_test::FixedId(0x6f0), PackageDependencyKind::Hard));
+    Loaded loaded;
+    REQUIRE(LoadFiles(env, files, loaded));
+    const MaterialInstance* copy =
+        asset_test::Pointer<MaterialInstance>(*env.target, loaded.assets[2]);
+    REQUIRE(copy != nullptr);
+    CHECK(copy->overrideToonProfile);
+    CHECK(copy->toonProfileOverride.Handle() == loaded.assets[0]);
     CHECK(ResaveSame(env, files[2], loaded.packages[2]));
 }
 

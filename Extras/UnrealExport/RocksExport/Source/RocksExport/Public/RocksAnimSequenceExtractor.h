@@ -3,9 +3,7 @@
 #include "CoreMinimal.h"
 
 class FRocksBundleWriter;
-class FRocksJsonWriter;
 class UAnimSequence;
-struct FRichCurve;
 struct FRocksAssetBody;
 
 // 애니메이션 클립 추출이다(UnrealExchange 7절, 7.1절 — 11.6절 FRocksAnimSequenceExtractor).
@@ -23,7 +21,4 @@ class ROCKSEXPORT_API FRocksAnimSequenceExtractor
 public:
 	// 본문을 만든다. blob 쓰기 실패만 false와 OutError다.
 	static bool Extract(UAnimSequence& Sequence, FRocksBundleWriter& Bundle, FRocksAssetBody& OutBody, FString& OutError);
-
-	// FRichCurve 하나를 7.1절 커브 객체로 쓴다({ "keys", "preInfinityExtrap", "postInfinityExtrap", "defaultValue" }).
-	static void WriteRichCurve(const FRichCurve& Curve, FRocksJsonWriter& Writer);
 };

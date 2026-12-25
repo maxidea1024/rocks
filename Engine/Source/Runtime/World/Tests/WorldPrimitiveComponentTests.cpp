@@ -543,7 +543,7 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
     // 선언 root 1이다(Prefab 10.7절). 에디터 데이터 빌드는 Actor에 편집 전용 필드가 넷 더
     // 있다(label — LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers —
     // WorldStreaming 2.3절).
-    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 4 : 0;
+    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 5 : 0;
     // Primitive 굽기 필드(Docs/Design/Ignis 14.8.1절 IG3a): lightmapType 하나와 에디터 데이터
     // 빌드의 EditorOnly lightBakeSettings.
     constexpr usize PrimitiveBakeFields = 1 + (ROCKS_WITH_EDITOR_DATA ? 1 : 0);
@@ -561,12 +561,12 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
          77 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<CapsuleComponent>(), ObjectTypeIdOf<ShapeComponent>(),
          78 + PrimitiveBakeFields + ComponentEditorFields, false},
-        {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields, true},
-        {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 14 + ActorEditorFields,
+        {ObjectTypeIdOf<TriggerBase>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields, true},
+        {ObjectTypeIdOf<TriggerBox>(), ObjectTypeIdOf<TriggerBase>(), 16 + ActorEditorFields,
          false},
-        {ObjectTypeIdOf<TriggerSphere>(), ObjectTypeIdOf<TriggerBase>(), 14 + ActorEditorFields,
+        {ObjectTypeIdOf<TriggerSphere>(), ObjectTypeIdOf<TriggerBase>(), 16 + ActorEditorFields,
          false},
-        {ObjectTypeIdOf<TriggerCapsule>(), ObjectTypeIdOf<TriggerBase>(), 14 + ActorEditorFields,
+        {ObjectTypeIdOf<TriggerCapsule>(), ObjectTypeIdOf<TriggerBase>(), 16 + ActorEditorFields,
          false},
     };
     for (const Expected& entry : expected) {

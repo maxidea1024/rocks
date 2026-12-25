@@ -199,6 +199,21 @@ Result<bool> DockWindowController::RevealTab(StringView id) noexcept {
     return Result<bool>::Success(false);
 }
 
+Result<bool> DockWindowController::DrawAttention(StringView id) noexcept {
+    auto revealed = RevealTab(id);
+    if (!revealed || !revealed.Value()) {
+        return revealed;
+    }
+
+    for (const UniquePtr<Entry>& entry : entries_) {
+        if (entry->area->FlashTab(id)) {
+            break;
+        }
+    }
+
+    return revealed;
+}
+
 bool DockWindowController::IsTabOpen(StringView id) const noexcept {
     for (const UniquePtr<Entry>& entry : entries_) {
         if (entry->area->IsOpen(id)) {
@@ -408,6 +423,7 @@ Result<void> DockWindowController::UpdateDragImage(Entry& entry) noexcept {
     VectorImageAtlas& icons = windows_.Icons();
     UiRenderer& renderer = windows_.Renderer();
     PaintList list(allocator_);
+    entry.window->App().PreparePaintList(list);
     list.SetVectorImageResolver(&icons);
     auto result = entry.area->PaintFloatingPreview(list);
     if (!result) {
