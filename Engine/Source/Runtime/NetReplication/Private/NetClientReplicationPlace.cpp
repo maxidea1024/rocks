@@ -94,7 +94,9 @@ bool NetClientReplication::WantsStart(const Slot& slot) const noexcept {
 }
 
 const NetPlacementAnswer& NetClientReplication::AskPlacement(uint32 index, Slot& slot) noexcept {
-    if (slot.askedAt == progress_) {
+    // Ready는 믿고 움직이는 답이다. 통지나 frame 사이의 게임 코드가 부모를 없앴을 수 있으므로
+    // 언제나 다시 묻는다. 나머지는 옛것이어도 다음 수신 단계까지 더 기다릴 뿐이다.
+    if (slot.askedAt == progress_ && slot.answer.state != NetPlacementState::Ready) {
         return slot.answer;
     }
 
@@ -249,9 +251,12 @@ bool NetClientReplication::FinishReadyRoots(Reach reach, const NetValueContext& 
         }
 
         if (HasPlacement(slot)) {
-            // 끝내는 동안 게임 코드가 옮겼거나 루트를 바꿨을 수 있다.
+            // 끝내는 동안 게임 코드가 옮겼거나 루트를 바꿨을 수 있다. 부모를 없앴거나 거꾸로
+            // 붙였으면 다음 바퀴에 다시 본다.
             slot.placePending = true;
-            TryPlace(index, slot);
+            if (WantsPlace(slot) && AskPlacement(index, slot).state == NetPlacementState::Ready) {
+                TryPlace(index, slot);
+            }
         }
 
         failed = FinishParts(index, slot, context) || failed;
@@ -271,8 +276,9 @@ void NetClientReplication::MarkCycleBlockers(Reach reach) noexcept {
 
         const NetObjectId blocker = slot.answer.blocker;
         Slot* other = FindSlot(blocker);
+        // 옮기기를 포기한 것에 다시 표시하면 놓는 되풀이가 끝나지 않는다(PlaceForced).
         if (other != nullptr && other->finished && !other->placePending && !other->placeTried &&
-            HasPlacement(*other) && !IsEnding(*other)) {
+            !other->unplaced && HasPlacement(*other) && !IsEnding(*other)) {
             MarkPlace(blocker.Index(), *other);
         }
     }
@@ -364,6 +370,8 @@ void NetClientReplication::TryHold(uint32 index, Slot& slot) noexcept {
 NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index) noexcept {
     WaitTrace trace;
     trace.last = NetObjectId(index, FindSlot(index)->generation);
+    // 계속 복제되는 객체 가운데 아직 끝나지 않은 것을 지났다.
+    bool meetsUnfinished = false;
     // 이보다 많이 걸으면 같은 것을 다시 지난 것이다.
     for (usize step = 0; step <= queue_.Size(); ++step) {
         Slot* slot = FindSlot(trace.last);
@@ -373,9 +381,12 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index) no
         }
 
         if (step != 0) {
-            trace.meetsForced =
-                trace.meetsForced || (slot->forced && (!slot->finished || slot->placePending));
-            trace.meetsDetaching = trace.meetsDetaching || (slot->detaching && !slot->forced);
+            const bool forced = slot->forced && (!slot->finished || slot->placePending);
+            trace.meetsForced = trace.meetsForced || forced;
+            // 끝나지 않은 것은 forced인 것이 놓인 다음 묶음에야 거기에 붙는다.
+            trace.waitsForNext = trace.waitsForNext || (slot->detaching && !slot->forced) ||
+                                 (forced && meetsUnfinished);
+            meetsUnfinished = meetsUnfinished || (!slot->finished && !slot->detaching);
         }
 
         if (slot->discarded) {
@@ -432,7 +443,6 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index) no
     }
 
     trace.end = WaitEnd::Cycle;
-    trace.behind = true;
     return trace;
 }
 
@@ -564,17 +574,32 @@ void NetClientReplication::ReleaseOverdue(uint64 nowNs, const NetValueContext& c
     for (const uint32 index : queue_) {
         Slot& slot = *FindSlot(index);
         slot.forced = slot.detaching && IsParentWait(slot.waitReason) &&
-                      nowNs - slot.waitingSinceNs >= WaitLimitNs &&
-                      TraceWait(index).end != WaitEnd::Busy;
+                      nowNs - slot.waitingSinceNs >= WaitLimitNs;
         any = any || slot.forced;
     }
 
+    if (!any) {
+        return;
+    }
+
+    ++progress_; // 이 묶음의 통지가 기다림을 풀었을 수 있다
+    for (const uint32 index : queue_) {
+        Slot& slot = *FindSlot(index);
+        slot.chosen = slot.forced && TraceWait(index).end != WaitEnd::Busy;
+    }
+
+    for (const uint32 index : queue_) {
+        Slot& slot = *FindSlot(index);
+        slot.forced = slot.chosen;
+        slot.chosen = false;
+    }
+
     // 함께 놓을 것을 더 기다린다. 먼저 놓으면 곧 자리를 잡을 부모에게 붙지 못한다.
-    for (bool changed = any; changed;) {
+    for (bool changed = true; changed;) {
         changed = false;
         for (const uint32 index : queue_) {
             Slot& slot = *FindSlot(index);
-            if (slot.forced && TraceWait(index).meetsDetaching) {
+            if (slot.forced && TraceWait(index).waitsForNext) {
                 slot.forced = false;
                 changed = true;
             }
@@ -599,6 +624,7 @@ void NetClientReplication::MarkForced(uint32 index) noexcept {
 }
 
 void NetClientReplication::ForceRelease(const NetValueContext& context) noexcept {
+    ++progress_; // 앞의 통지에서 게임 코드가 돌았다
     // 걸음마다 모든 객체를 지난다. 한 객체의 통지가 돌 때 다른 객체도 끝나 있어야 한다.
     for (usize entry = 0; entry < queue_.Size();) {
         const uint32 index = queue_[entry];
@@ -682,7 +708,7 @@ bool NetClientReplication::PlaceForced(const NetValueContext& context) noexcept 
             Slot& slot = *FindSlot(index);
             if (slot.chosen) {
                 slot.chosen = false;
-                UseFinalPlace(index, slot, context);
+                failed = UseFinalPlace(index, slot, context) || failed;
             }
 
             // 없앤 것은 대기열에서 빠졌다.
@@ -693,7 +719,7 @@ bool NetClientReplication::PlaceForced(const NetValueContext& context) noexcept 
     }
 }
 
-void NetClientReplication::UseFinalPlace(uint32 index, Slot& slot,
+bool NetClientReplication::UseFinalPlace(uint32 index, Slot& slot,
                                          const NetValueContext& context) noexcept {
     const NetObjectId id(index, slot.generation);
     const ObjectHandle root = store_.Object(slot.parts[0].ref);
@@ -704,12 +730,12 @@ void NetClientReplication::UseFinalPlace(uint32 index, Slot& slot,
         slot.finalPlace = true;
         uses_.RemoveState(slot.parts[slot.placement].ref);
         store_.KeepDirty(slot.parts[slot.placement].ref, NetFieldMask{});
-        return;
+        return false;
     }
 
     if (slot.finished) {
         slot.placePending = false; // 지금 자리에 둔다
-        return;
+        return false;
     }
 
     // 어디에 둘지 모르는 객체를 원점에 보이지 않는다.
@@ -723,6 +749,7 @@ void NetClientReplication::UseFinalPlace(uint32 index, Slot& slot,
                  index, store_.Type(slot.parts[0].ref)->Schema().Name());
     host_->Destroy(id, root, NetDestroyReason::Reset);
     Drop(index, slot);
+    return true;
 }
 
 } // namespace rocks::net

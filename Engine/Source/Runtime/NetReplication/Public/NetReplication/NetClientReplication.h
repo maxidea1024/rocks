@@ -225,8 +225,9 @@ private:
         bool behind = false;
         // 다른 forced 객체를 지났다.
         bool meetsForced = false;
-        // 떼어 낼 객체인데 forced가 아닌 것을 지났다.
-        bool meetsDetaching = false;
+        // 떼어 낼 객체인데 forced가 아닌 것을 지났거나, forced인 것에 닿기 전에 아직 끝나지 않은
+        // 다른 객체를 지났다. 지금 놓으면 곧 자리를 잡을 부모를 놓친다.
+        bool waitsForNext = false;
         // 끝이 이쪽에서 버린 객체다.
         bool discarded = false;
         NetObjectId last{}; // 마지막에 본 것이다
@@ -280,8 +281,8 @@ private:
         WaitReason waitReason = WaitReason::None;
         bool waitTold = false;
         uint64 waitingSinceNs = 0;
-        // PlacementOf의 답과, 그것을 물은 때의 progress_다. 그 뒤로 바뀐 것이 없으면 다시 묻지
-        // 않는다.
+        // PlacementOf의 답과, 그것을 물은 때의 progress_다. Ready가 아니고 그 뒤로 바뀐 것이 없으면
+        // 다시 묻지 않는다.
         NetPlacementAnswer answer{};
         uint64 askedAt = 0;
         // Hold가 할 일이 없었던 때의 progress_다.
@@ -474,9 +475,11 @@ private:
     void MarkForced(uint32 index) noexcept;
     // forced인 객체의 떼어 내기를 지금 끝낸다.
     void ForceRelease(const NetValueContext& context) noexcept;
-    // 부모가 오지 않는 forced 객체를 끝낼 때의 자리에 둔다.
+    // 부모가 오지 않는 forced 객체를 끝낼 때의 자리에 둔다. 없앤 것이 있어 그것을 가리키던 필드를
+    // 다시 써야 하면 참이다.
     bool PlaceForced(const NetValueContext& context) noexcept;
-    void UseFinalPlace(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
+    // 둘 곳을 몰라 없앴으면 참이다. slot은 빈 자리가 된다.
+    bool UseFinalPlace(uint32 index, Slot& slot, const NetValueContext& context) noexcept;
 
     // 통지다(NetClientReplicationNotify.cpp).
 

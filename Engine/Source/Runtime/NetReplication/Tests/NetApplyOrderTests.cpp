@@ -68,6 +68,27 @@ TEST(NetApply_AddedPartsStartWithTheirValues) {
                      "On.charge:1 "));
 }
 
+// 있던 객체의 새 부분을 모두 끝낸 뒤에 새 객체를 끝낸다. 레코드의 순서와 무관하다.
+TEST(NetApply_NewPartsStartBeforeNewObjects) {
+    ReplicationTypes types;
+    for (const bool partFirst : {false, true}) {
+        ApplyRig rig(types);
+        const NetObjectId id = rig.Add();
+        CHECK(rig.Exchange() == ErrorCode::None);
+        (void)rig.Traced("spawn:1 finish:1 ");
+        if (partFirst) {
+            (void)rig.AddPart(id);
+            (void)rig.Add();
+        } else {
+            (void)rig.Add();
+            (void)rig.AddPart(id);
+        }
+
+        CHECK(rig.Exchange() == ErrorCode::None);
+        CHECK(rig.trace.View().EndsWith("finishPart:1 finish:2 "));
+    }
+}
+
 // 만든 직후와 같은 값은 알리지 않는다. 다시 온 같은 값도 그렇다.
 TEST(NetApply_EqualValuesAreNotTold) {
     ReplicationTypes types;

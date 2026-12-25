@@ -23,7 +23,8 @@ struct PlaceEvent {
 
 // 서로 붙는 객체들을 World 없이 복제한다(Docs/Design/GameNetworking 6.31·6.32절). 부분 1이
 // 배치이고(ReplicatedReferences: target이 부모, members[0]이 부모의 부분, count가 값), 부분 2는
-// 붙을 수 있는 곳이다. 이쪽의 부모와 값은 locals_에 있고 World처럼 고리를 허락하지 않는다.
+// 붙을 수 있는 곳이자 다른 객체를 강하게 가리킬 수 있는 것이다. 이쪽의 부모와 값은 locals_에 있고
+// World처럼 고리를 허락하지 않는다.
 //
 // 적는 모양은 "finish:1 place:1 "이다. fail은 옮기지 못한 것, hold는 뗀 것, final은 끝낼 때의
 // 자리로 바꾼 것이다.
@@ -32,6 +33,7 @@ public:
     using Hook = Delegate<void(const PlaceEvent&)>;
     using Refs = reflection_fixture::ReplicatedReferences;
     using Writer = reflection_fixture::ReplicatedWriter;
+    using Links = reflection_fixture::ReplicatedLinks;
 
     // 끝낼 때의 월드 자리는 값에 이것을 더한 것이다.
     static constexpr int32 FinalOffset = 1'000;
@@ -47,6 +49,10 @@ public:
     void Move(uint32 label, uint32 parent, int32 value, bool onLimb = false) noexcept;
     // 배치와 무관한 값이다.
     void SetSpeed(uint32 label, int32 speed) noexcept;
+    // 부분 2가 target의 루트를 강하게 가리킨다.
+    void Link(uint32 label, uint32 target) noexcept;
+    // 연결이 이 객체를 더 받지 못하게 한다. 받는 쪽에는 남는다.
+    void Pause(uint32 label) noexcept;
     // 복제를 끝내고 객체는 남긴다. withFinal이면 끝낼 때의 자리도 보낸다.
     void Stop(uint32 label, bool withFinal = true) noexcept;
     void Destroy(uint32 label) noexcept;
@@ -69,6 +75,8 @@ public:
     bool IsLive(uint32 label) const noexcept;
     // 끝났고 이쪽의 자리가 서버와 같다.
     bool IsPlaced(uint32 label) const noexcept;
+    // 이쪽의 부분이다. 복제 중이어야 한다.
+    ObjectHandle PartOf(uint32 label, usize part) const noexcept;
     // 이쪽 게임이 한 것처럼 한다. 고리가 되면 거짓이고 아무 일도 하지 않는다.
     bool AttachLocally(uint32 label, uint32 parent, int32 value) noexcept;
     void KillLocally(uint32 label) noexcept;
@@ -93,7 +101,7 @@ private:
         NetObjectId id{};
         RootRef<Writer> root;
         RootRef<Refs> place;
-        RootRef<Writer> limb;
+        RootRef<Links> limb;
         PlaceSpot spot{};
         bool onLimb = false;
         bool withFinal = false;

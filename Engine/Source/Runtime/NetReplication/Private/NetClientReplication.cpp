@@ -944,6 +944,7 @@ void NetClientReplication::RemovePart(uint32 index, Slot& slot, const Part& part
         slot.changes->AbandonState(part.ref);
     }
 
+    ++progress_;
     DropState(part.ref);
     if (part.made) {
         RewriteUsers(NetObjectReference{.object = id, .part = number});

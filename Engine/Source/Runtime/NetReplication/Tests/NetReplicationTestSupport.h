@@ -77,7 +77,7 @@ protected:
     ~PlacementAnswers() = default;
 };
 
-// Registry만으로 객체를 만든다. 기본 subobject는 firstPart와 ReplicatedWriter다.
+// Registry만으로 객체를 만든다. 기본 subobject는 firstPart와 otherParts다.
 class RegistryHost final : public NetObjectHost {
 public:
     RegistryHost(ObjectRegistry& registry, Allocator& allocator) noexcept;
@@ -116,6 +116,8 @@ public:
     PlacementAnswers* placement = nullptr;
     // 부분 1의 타입이다.
     TypeId firstPart;
+    // 부분 2부터의 타입이다.
+    TypeId otherParts;
     // Spawn의 답이다. None이 아니면 이 오류로 실패한다.
     ErrorCode spawnError = ErrorCode::None;
     ErrorCode subobjectError = ErrorCode::None;

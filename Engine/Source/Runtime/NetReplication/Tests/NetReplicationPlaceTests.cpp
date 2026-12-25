@@ -323,6 +323,67 @@ TEST(NetPlace_NoticesMayChangeTheOthers) {
     CHECK((rig.Apply() == 0 && rig.IsPlaced(1) && rig.IsPlaced(2)));
 }
 
+// 끝내는 동안 게임 코드가 붙을 부모를 없애거나 거꾸로 붙인다. 끝낸 뒤에 다시 물어본다.
+TEST(NetPlace_StartingObjectsMayLoseTheirParent) {
+    ReplicationTypes types;
+    for (const bool killed : {false, true}) {
+        PlaceRig rig(types);
+        AddPlaced(rig, 1);
+        const uint32 child = rig.Add(1, 5);
+        rig.onEvent =
+            PlaceRig::Hook::CreateLambda([&rig, killed](const PlaceEvent& event) noexcept {
+                if (!event.Is("finish", 2)) {
+                    return;
+                }
+
+                if (killed) {
+                    rig.KillLocally(1);
+                } else {
+                    CHECK(rig.AttachLocally(1, 2, 0));
+                }
+            });
+        CHECK(rig.Exchange() == ErrorCode::None);
+        CHECK(rig.Traced(killed ? "finish:2 " : "finish:2 place:1 place:2 "));
+        CHECK(rig.Apply() == (killed ? 1u : 0u));
+        CHECK((killed || (rig.IsPlaced(1) && rig.IsPlaced(child))));
+    }
+}
+
+// 수신 단계 사이에 게임이 부모를 없앴으면, 앞 단계에 옮길 수 있던 것도 다시 물어본다.
+TEST(NetPlace_ParentsMayEndBetweenFrames) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    AddPlaced(rig, 3);
+    rig.placeFails = true;
+    rig.Move(2, 1, 5);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    CHECK((rig.Apply() == 1 && rig.Count("fail:2") > 0));
+    rig.placeFails = false;
+    rig.KillLocally(1);
+    rig.trace.Clear();
+    rig.SetSpeed(3, 7); // 배치와 무관한 레코드다
+    CHECK(rig.Exchange() == ErrorCode::None);
+    CHECK((rig.Traced("") && rig.Apply() == 1 && rig.Local(2).parent == 0));
+}
+
+// 부모가 만들어졌지만 끝내지 못했으면 자식은 나타나지 않고, 기다려도 오지 않는다고 알린다.
+TEST(NetPlace_ParentsThatFailToStartAreNotJoined) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    const uint32 parent = rig.Add(0, 1);
+    const uint32 child = rig.Add(parent, 2);
+    rig.client.host.finishError = ErrorCode::InvalidArgument;
+    LogCounter logs(types.allocator);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.client.host.finishError = ErrorCode::None;
+    CHECK((logs.errors == 1 && !rig.IsFinished(child)));
+    CHECK((rig.Apply() == 1 && rig.Apply(PlaceRig::LimitMs) == 1));
+    CHECK((logs.errors == 2 && logs.warnings == 0 && !rig.IsFinished(child)));
+    rig.Move(child, 0, 3);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    CHECK((rig.Apply() == 0 && rig.IsPlaced(child)));
+}
+
 // 받은 값과 같아도 부탁하면 다시 맞춘다.
 TEST(NetPlace_RequestsPlaceAgain) {
     ReplicationTypes types;
@@ -439,6 +500,8 @@ TEST(NetPlace_FailedAllocationsStillSettle) {
             failures += error == ErrorCode::OutOfMemory ? 1 : 0;
             Resolve(rig.server, rig.connection, packet, error == ErrorCode::None);
             rig.Settle();
+            // 첫 값을 견줄 메모리가 없었으면 끝낸 다음 단계에 한 번 더 쓴다.
+            (void)rig.Apply();
             CHECK(rig.Apply() == 0);
             for (uint32 label = 1; label <= 4; ++label) {
                 CHECK(rig.IsPlaced(label));

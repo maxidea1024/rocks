@@ -77,8 +77,8 @@ ReplicationTypes::ReplicationTypes() noexcept
 
 RegistryHost::RegistryHost(ObjectRegistry& registry_, Allocator& allocator) noexcept
     : registry(registry_), access(registry_.OwnerAccess()),
-      firstPart(TypeIdOf<reflection_fixture::ReplicatedWriter>()), allocator_(allocator),
-      made_(allocator) {
+      firstPart(TypeIdOf<reflection_fixture::ReplicatedWriter>()), otherParts(firstPart),
+      allocator_(allocator), made_(allocator) {
 }
 
 Result<void> RegistryHost::Spawn(const NetSpawnRequest& request,
@@ -89,9 +89,7 @@ Result<void> RegistryHost::Spawn(const NetSpawnRequest& request,
 
     Made made(allocator_);
     for (usize part = 0; part < parts.Size(); ++part) {
-        const TypeId type = part == 0   ? request.type
-                            : part == 1 ? firstPart
-                                        : TypeIdOf<ReplicatedWriter>();
+        const TypeId type = part == 0 ? request.type : part == 1 ? firstPart : otherParts;
         auto created = registry.NewObject<Object>(access, type, {}, {});
         if (!created) {
             return Result<void>::Failure(created.Error());

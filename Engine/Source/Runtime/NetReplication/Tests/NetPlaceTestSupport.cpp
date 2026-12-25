@@ -29,6 +29,7 @@ PlaceRig::PlaceRig(ReplicationTypes& types, Allocator* objects,
     connection = added.Value();
     client.host.placement = this;
     client.host.firstPart = TypeIdOf<Refs>();
+    client.host.otherParts = TypeIdOf<Links>();
     client.host.onCallUser = this;
     client.host.onCall = &OnHost;
 }
@@ -41,7 +42,7 @@ uint32 PlaceRig::Add(uint32 parent, int32 value) noexcept {
     Served served;
     served.root = server.Make<Writer>();
     served.place = server.Make<Refs>();
-    served.limb = server.Make<Writer>();
+    served.limb = server.Make<Links>();
     CHECK(served_.TryPushBack(rocks::Move(served)));
     CHECK(copies_.TryPushBack(Copy{}));
     const auto label = static_cast<uint32>(served_.Size());
@@ -83,6 +84,22 @@ void PlaceRig::Publish(uint32 label) noexcept {
 
 void PlaceRig::SetSpeed(uint32 label, int32 speed) noexcept {
     CHECK(server.Get(served_[label - 1].root).SetSpeed(speed));
+}
+
+void PlaceRig::Link(uint32 label, uint32 target) noexcept {
+    const Served& served = served_[label - 1];
+    CHECK(server.registry.SetReference(server.access, served.limb.Handle(),
+                                       server.Get(served.limb).target,
+                                       served_[target - 1].root.Handle()));
+    server.Mark(served.limb.Handle(), "target");
+}
+
+void PlaceRig::Pause(uint32 label) noexcept {
+    CHECK(server.replication.SetFilter(IdOf(label), NetObjectFilter::OwnerOnly, true));
+}
+
+ObjectHandle PlaceRig::PartOf(uint32 label, usize part) const noexcept {
+    return client.replication.Store().Object(client.replication.StateOf(IdOf(label), part));
 }
 
 void PlaceRig::Stop(uint32 label, bool withFinal) noexcept {

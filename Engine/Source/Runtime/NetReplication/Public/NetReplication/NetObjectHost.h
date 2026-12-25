@@ -122,8 +122,8 @@ public:
     // 바뀌지 않는 한 같아야 한다.
     virtual NetPlacementAnswer PlacementOf(NetObjectId id, ObjectHandle root) const noexcept = 0;
 
-    // 끝낸 객체를 받은 자리로 옮긴다. 겹침 알림 같은 게임 코드를 부를 수 있다. 메모리가 없으면
-    // 거짓이고 다음에 다시 온다. 다시 해도 같은 실패면 참이다.
+    // 끝낸 객체를 받은 자리로 옮긴다. 바로 앞의 PlacementOf가 Ready였다. 겹침 알림 같은 게임 코드를
+    // 부를 수 있다. 메모리가 없으면 거짓이고 다음에 다시 온다. 다시 해도 같은 실패면 참이다.
     virtual bool Place(NetObjectId id, ObjectHandle root) noexcept = 0;
 
     // 끝낸 객체를 받은 자리로 아직 옮길 수 없다. 서버가 옮기는 객체로 바꾸고, 받은 값과 다른 데

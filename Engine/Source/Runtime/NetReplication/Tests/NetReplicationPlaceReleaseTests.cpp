@@ -1,6 +1,8 @@
 #include "NetPlaceTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Move.h>
+#include <Core/Optional.h>
 
 // 부모를 기다리는 채로 복제가 끝난 객체를 놓는 시험이다(Docs/Design/GameNetworking 6.32절 "떼어
 // 내기").
@@ -81,8 +83,9 @@ TEST(NetPlace_BusyParentsAreWaitedFor) {
     const uint32 child = rig.Add(parent, 2);
     const uint32 grandchild = rig.Add(child, 3);
     CHECK(rig.Exchange() == ErrorCode::None);
-    rig.Stop(child);
+    // 가리키는 쪽을 먼저 끝낸다. 먼저 끝낸 것을 가리키면 null이 간다.
     rig.Stop(grandchild);
+    rig.Stop(child);
     rig.client.host.spawnError = ErrorCode::OutOfMemory;
     rig.Lose(lost);
     rig.Settle();
@@ -123,8 +126,8 @@ TEST(NetPlace_ReleasedChainsKeepTheirShape) {
         }
 
         CHECK(rig.Exchange() == ErrorCode::None);
-        rig.Stop(first);
         rig.Stop(second);
+        rig.Stop(first);
         DestroyLostParent(rig, parent, lost);
         CHECK(rig.Apply() == (started ? 1u : 2u)); // 있던 자식은 지금 자리의 부모에 이미 붙었다
         CHECK(rig.Apply(PlaceRig::LimitMs) == 0);
@@ -156,32 +159,128 @@ TEST(NetPlace_ReleasedParentsStartFirst) {
            rig.client.stats.Total(StatReplDetachedUnfinished) == 0));
 }
 
-// 끝낸 것끼리 서로를 가리키면 새 값이 오지 않는다. 하나를 끝낼 때의 자리에 두어 푼다.
+// 범위 밖에서 끝난 객체에는 마지막 값이 오지 않는다. 그래서 끝낸 것끼리 서로를 가리킬 수 있다.
+// 하나를 끝낼 때의 자리에 두어 푼다.
 TEST(NetPlace_ReleasedCyclesOpen) {
     ReplicationTypes types;
-    for (const bool started : {false, true}) {
-        PlaceRig rig(types);
-        const uint32 first = rig.Add(0, 1);
-        const uint32 second = rig.Add(0, 2);
-        if (started) {
-            CHECK(rig.Exchange() == ErrorCode::None);
-        }
+    PlaceRig rig(types);
+    TestPacket lost;
+    const uint32 first = rig.Add(0, 1);
+    rig.Write(lost);
+    const uint32 second = rig.Add(first, 2);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Pause(second);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Move(second, 0, 9); // 가지 않는다
+    rig.Move(first, second, 3);
+    rig.Lose(lost);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    CHECK((rig.Apply() == 2 && rig.Traced("")));
+    rig.Stop(first);
+    rig.Stop(second);
+    rig.Settle();
+    CHECK(rig.Apply(PlaceRig::LimitMs) == 0);
+    CHECK((rig.IsReleased(first) && rig.IsReleased(second)));
+    CHECK((rig.Local(first) == Final(3)));
+    CHECK((rig.Local(second) == PlaceSpot{.parent = first, .value = 2}));
+    CHECK((rig.Count("final:1") == 1 && rig.Count("final:2") == 0));
+    CHECK(rig.client.stats.Total(StatReplDetachedUnfinished) == 1);
+}
 
-        // 서버에는 없는 배치다. 받는 쪽만 본다.
-        rig.Move(first, second, 3);
-        rig.Move(second, first, 4);
-        CHECK(rig.Exchange() == ErrorCode::None);
-        rig.Stop(first);
-        rig.Stop(second);
-        rig.Settle();
-        (void)rig.Apply();
-        (void)rig.Apply(PlaceRig::LimitMs);
-        CHECK(rig.Apply() == 0);
-        CHECK((rig.IsReleased(first) && rig.IsReleased(second)));
-        CHECK((started || rig.Local(first) == Final(3)));
-        CHECK((started || rig.Local(second) == rig.Server(second)));
-        CHECK(rig.Count("final:1") + rig.Count("final:2") == (started ? 0u : 1u));
-    }
+// 고리의 한쪽이 옮길 것 없이 먼저 놓이면, 더는 값이 오지 않는 그것을 떼고 붙는다.
+TEST(NetPlace_ReleasedParentsYieldToReceivedPlaces) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    const uint32 first = rig.Add(0, 1);
+    const uint32 second = rig.Add(first, 2);
+    CHECK((rig.Exchange() == ErrorCode::None && rig.IsPlaced(second)));
+    rig.Pause(second);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Move(second, 0, 9);
+    rig.Move(first, second, 3);
+    rig.trace.Clear();
+    CHECK(rig.Exchange() == ErrorCode::None);
+    CHECK((rig.Apply() == 1 && rig.Traced("")));
+    rig.Stop(first);
+    rig.Stop(second);
+    rig.Settle();
+    CHECK(rig.Apply() == 0);
+    CHECK((rig.IsReleased(first) && rig.IsReleased(second)));
+    CHECK((rig.Local(first) == rig.Server(first) && rig.Local(second).parent == 0));
+    CHECK(rig.Count("final:1") + rig.Count("final:2") == 0);
+}
+
+// 떼어 낼 것 사이에 계속 복제되는 새 객체가 끼어 있으면, 위의 것이 놓이고 그것이 끝난 뒤에 붙는다.
+TEST(NetPlace_ReleasedChainsWaitForLiveObjectsBetween) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    TestPacket lost;
+    const uint32 parent = AddLostParent(rig, lost);
+    const uint32 top = rig.Add(parent, 3);
+    const uint32 middle = rig.Add(top, 4);
+    const uint32 bottom = rig.Add(middle, 5);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Pause(middle); // top을 끝내면 바뀔 값이 가지 않는다
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Stop(bottom);
+    rig.Stop(top);
+    DestroyLostParent(rig, parent, lost);
+    CHECK((rig.Apply() == 3 && rig.Apply(PlaceRig::LimitMs) == 2));
+    CHECK((rig.IsReleased(top) && rig.Local(top) == Final(3)));
+    CHECK((!rig.IsReleased(bottom) && rig.Apply() == 0));
+    CHECK((rig.Local(middle) == PlaceSpot{.parent = top, .value = 4}));
+    CHECK((rig.IsReleased(bottom) && rig.Local(bottom) == rig.Server(bottom)));
+    CHECK(rig.Count("final:4") == 0);
+}
+
+// 부모도 떼어 낼 것인데 아직 5초를 기다리지 않았으면, 먼저 온 자식이 함께 기다린다.
+TEST(NetPlace_OverdueChildrenWaitForTheirParent) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    TestPacket lostTop;
+    TestPacket lostParent;
+    const uint32 top = AddLostParent(rig, lostTop);
+    const uint32 parent = rig.Add(top, 3);
+    rig.Write(lostParent);
+    const uint32 child = rig.Add(parent, 4);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    CHECK(rig.Apply() == 1);
+    CHECK(rig.Apply(PlaceRig::LimitMs - 1'000) == 1);
+    rig.Lose(lostParent);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Stop(child);
+    rig.Stop(parent);
+    DestroyLostParent(rig, top, lostTop);
+    CHECK(rig.Apply() == 2);
+    CHECK((rig.Apply(1'000) == 2 && rig.Traced("")));
+    CHECK(rig.Apply(PlaceRig::LimitMs - 1'000) == 0);
+    CHECK((rig.Local(parent) == Final(3) && rig.Local(child) == rig.Server(child)));
+    CHECK((rig.Count("final:2") == 1 && rig.Count("final:3") == 0));
+}
+
+// 함께 놓는 것 가운데 둘 곳을 몰라 없앤 것이 있으면, 그것을 가리키던 필드는 null이 된 뒤에 놓인다.
+TEST(NetPlace_ReleasedObjectsForgetRemovedOnes) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    const uint32 holder = rig.Add(0, 9);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    const ObjectHandle limb = rig.PartOf(holder, 2);
+    TestPacket lost;
+    const uint32 parent = AddLostParent(rig, lost);
+    const uint32 removed = rig.Add(parent, 4);
+    rig.Move(holder, parent, 5);
+    rig.Link(holder, removed);
+    CHECK(rig.Exchange() == ErrorCode::None);
+    rig.Stop(holder);
+    rig.Stop(removed, false);
+    DestroyLostParent(rig, parent, lost);
+    LogCounter logs(types.allocator);
+    CHECK((rig.Apply() == 2 && rig.Apply(PlaceRig::LimitMs) == 0));
+    CHECK((rig.IsReleased(holder) && !rig.IsLive(removed)));
+    auto held = rig.client.registry.Resolve<PlaceRig::Links>(rig.client.host.access, limb);
+    REQUIRE(held);
+    CHECK(held.Value().Get().Value()->target.Handle().IsNull());
+    CHECK(logs.errors == 0);
 }
 
 // 비우면 기다리지 않고 놓는다. 실패 상태면 옮기지 않고 지금 자리에 놓는다.
@@ -259,6 +358,37 @@ TEST(NetPlace_ReleaseSurvivesFailedPlaces) {
     CHECK((rig.IsReleased(old) && rig.IsReleased(child) && rig.Local(old).value == 9));
     CHECK((rig.Count("fail:1") == 1 && rig.Count("finish:3") == 1));
     CHECK(rig.client.stats.Total(StatReplDetachedUnfinished) == 2);
+}
+
+// 이쪽 게임이 거꾸로 붙인 것을 옮기지 못한 채 비운다. 서로 다시 옮기려 하지 않고 끝난다.
+TEST(NetPlace_ClearEndsWhenCyclesCannotOpen) {
+    ReplicationTypes types;
+    for (const bool pinned : {false, true}) {
+        PlaceRig rig(types);
+        const uint32 child = rig.Add(0, 1);
+        const uint32 parent = rig.Add(0, 2);
+        CHECK(rig.Exchange() == ErrorCode::None);
+        REQUIRE(rig.AttachLocally(parent, child, 0));
+        Optional<EncodePin> pin;
+        if (pinned) {
+            auto made =
+                rig.client.registry.PinForEncode(rig.client.host.access, rig.PartOf(parent, 1));
+            REQUIRE(made);
+            pin.Emplace(rocks::Move(made.Value()));
+            rig.Move(parent, 0, 8); // 쓰지 못한다
+        }
+
+        rig.placeFails = !pinned;
+        rig.Move(child, parent, 3);
+        CHECK(rig.Exchange() == ErrorCode::None);
+        rig.Stop(child, false);
+        rig.Stop(parent, false);
+        rig.Settle();
+        CHECK(rig.Apply() == 2);
+        rig.client.replication.Clear(rig.client.context);
+        CHECK((rig.IsReleased(child) && rig.IsReleased(parent)));
+        CHECK(rig.client.replication.ObjectCount() == 0);
+    }
 }
 
 } // namespace net_replication_place_release_tests_file
