@@ -16,7 +16,7 @@ inline constexpr Vec2 CodeMarkerSize{12.0f, 12.0f};
 
 // 문서에 달린 진단이다(Docs/Design/UiToolkit 53.13.7절). 문서 순서로 들고, 편집하면 고친 줄의 것을
 // 지우고 나머지를 옮긴다.
-class CodeDiagnostics {
+class ROCKS_TOOLELEMENTS_API CodeDiagnostics {
 public:
     CodeDiagnostics(Allocator& allocator, const CodeDocument& document) noexcept;
 

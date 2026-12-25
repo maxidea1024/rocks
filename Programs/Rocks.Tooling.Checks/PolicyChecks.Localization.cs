@@ -58,10 +58,10 @@ public static partial class PolicyChecks
     private static readonly Regex LocalizationIgnoredDeclaration = Pattern(
         @"^\s*(?:using|typedef|friend|static_assert|enum|namespace|concept|extern\s+template|template\s+(?:class|struct)\b|(?:class|struct|union)\s+\w+\s*$)");
 
-    // 형식 스코프를 여는 머리다(class·struct·union 이름 — 앞의 API·속성 매크로는 괄호 인자와 함께 건너뛴다). 이름은 한정 이름
+    // 형식 스코프를 여는 머리다(class·struct·union 이름 — 앞의 API·속성 매크로와 __declspec(uuid(...))은 괄호 인자와 함께 건너뛴다). 이름은 한정 이름
     // (Outer::Inner — 클래스 밖 중첩 형식 정의)일 수 있고, 명시적 특수화의 템플릿 인자(Hash<Key>)는 이름에서 뺀다.
     private static readonly Regex LocalizationTypeHead = Pattern(
-        @"^\s*(class|struct|union)\s+(?:\[\[[^\]]*\]\]\s*)*(?:alignas\s*\([^)]*\)\s*)?(?:[A-Z][A-Z0-9_]*\s*(?:\([^)]*\)\s*)?\s+)*((?:\w+\s*::\s*)*\w+)\s*(?:<[^{;]*?>\s*)?(?:final\s*)?(?::(?!:)[^{]*)?$");
+        @"^\s*(class|struct|union)\s+(?:\[\[[^\]]*\]\]\s*)*(?:__declspec\s*\((?:[^()]|\([^()]*\))*\)\s*)*(?:alignas\s*\([^)]*\)\s*)?(?:[A-Z][A-Z0-9_]*\s*(?:\([^)]*\)\s*)?\s+)*((?:\w+\s*::\s*)*\w+)\s*(?:<[^{;]*?>\s*)?(?:final\s*)?(?::(?!:)[^{]*)?$");
 
     private static readonly Regex LocalizationNamespaceHead = Pattern(@"^\s*(?:inline\s+)?namespace\b[\w\s:]*$|^\s*extern\s*$");
 

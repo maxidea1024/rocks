@@ -536,8 +536,8 @@ public abstract class TestsModule : ModuleRules
         // UiToolkit section 41.16, AB3). The input icon tests build InputIconSettings from a Config test fixture context (Docs/Design/UiToolkit
         // section 51.7 UG3a).
         // The world widget interaction tests trace rays against a real physics world (section 53.11).
-        ["UiWorld"] = ["AssetTestFixtures", "ConfigTestFixtures", "Physics"],
-        ["UnrealExchange"] = ["Animation", "AssetTestFixtures", "CoreTypeBindings", "Curves", "Mesh", "MeshTools"],
+        ["UiWorld"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Physics"],
+        ["UnrealExchange"] = ["Animation", "AnimationRuntime", "AssetTestFixtures", "CoreTypeBindings", "Curves", "Mesh", "MeshTools"],
         // The World collision tests build the profile table from a Config test fixture context (Docs/Design/CollisionData.ko.md CD2).
         ["World"] = ["ConfigTestFixtures", "ContentHashing", "ObjectSerialization", "Task", "WorldTestFixtures"],
         // The world streaming tests adopt cells whose actor calls a test hook when it wakes (PrefabHookActor).

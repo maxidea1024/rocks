@@ -12,6 +12,10 @@
       "source": "Translucent",
       "context": "rocks::BlendMode::Translucent DisplayName"
     },
+    "02a63cf4-e098-3dcf-85b0-1fd4ff417574": {
+      "source": "Toon",
+      "context": "rocks::ShadingModel::Toon DisplayName"
+    },
     "03cd6f7e-fde5-ec8d-f7f5-ee1477ce23ca": {
       "source": "Opaque",
       "context": "rocks::BlendMode::Opaque DisplayName"

@@ -31,7 +31,7 @@ UE 객체 경로 `/<Mount>/<경로>/<이름>.<이름>` → Rocks 논리 경로 `
 - Rocks 임포트 순서: 묶음 전체의 Hard·Build 참조 그래프를 만들고 강한 연결 요소(SCC)로 묶어 위상 정렬한다. 같은 위상 깊이 안은 objectPath 순이다(결정적).
   - Hard 참조만으로 된 SCC(예: 정적 메시 둘이 서로를 complex collision mesh로 가리킴)는 AssetSystem 6.2절이 허용하는 순환이라 한 저장 묶음으로 함께 저장한다.
   - Build 참조가 낀 순환(머티리얼 함수 상호 호출, 인스턴스 부모 사슬 순환)은 `UnsupportedCycle`이다(MaterialSystem 4.4절).
-  - `AnimMontage`를 가리키는 의존은 순서와 누락 판정에 쓰지 않는다(개정 68). 어떤 임포터도 montage를 참조로 옮기지 않기 때문이다. UE에서는 notify 속성이 montage를 가리킬 때 생기며, 그 속성은 `EventPropertiesDropped`로 버린다. 순서에 넣으면 montage와 그 클립이 서로 물려 둘 다 실패한다. 닫힘에는 그대로 들어가서 montage도 함께 옮겨진다.
+  - `AnimMontage`를 가리키는 의존은 순서와 누락 판정에 쓰지 않는다(개정 68). 어떤 임포터도 AnimMontage를 참조로 옮기지 않기 때문이다. UE에서는 notify 속성이 AnimMontage를 가리킬 때 생기며, 그 속성은 `EventPropertiesDropped`로 버린다. 순서에 넣으면 AnimMontage와 그 클립이 서로 물려 둘 다 실패한다. 닫힘에는 그대로 들어가서 AnimMontage도 함께 옮겨진다.
   - 참조 깊이가 `UnrealImportMaxDepth`(= 256)를 넘으면 `UnsupportedCycle`과 같이 실패한다(조작된 묶음 방어).
 - 저장 묶음(SCC 하나 또는 에셋 하나) 단위로 원자적으로 저장한다. 하나가 실패하면 그것을 Hard로 참조하는 묶음은 `MissingDependency`로 실패한다. 묶음 전체를 한 transaction으로 묶지 않는다(부분 결과로도 시험 콘텐츠를 쓸 수 있게).
 - 묶음에 없는 객체를 Hard로 참조할 때: 같은 objectPath 태그의 Rocks 에셋이 이미 있으면 그것에 잇는다. 없으면 머티리얼·텍스처·물리 재질(개정 41)·물리 에셋(개정 80)·`CurveFloat`(개정 68) 참조는 비우고(엔진 기본 머티리얼·텍스처·물리 재질로 대체, 물리 에셋과 커브는 빈 참조) `MissingUnrealDependency` 경고, 그 밖의 참조(스켈레톤 등)는 `MissingDependency` 오류다.

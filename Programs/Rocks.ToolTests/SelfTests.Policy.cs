@@ -934,6 +934,10 @@ internal static partial class SelfTests
                     "#include <Probe/Types.generated.h>\n" + begin + "\n#include <Windows.h>\n#include <d3d11_4.h>\n#include <fileapi.h>\n\n" + end +
                     "// #include <Windows.h>\n/* #include <fileapi.h> */\n#if X\n" + begin + "#include <objbase.h>\n" + end + "#endif\n"),
                 ("Private/Wrapped.h", "#pragma once\n" + begin + "#include <Unknwn.h>\n" + end)).Count == 0, "wrapped includes were rejected");
+            // raw 문자열 안의 include는 지시문이 아니다. 문자열이 끝난 뒤의 지시문은 본다.
+            Verify.That(Check(
+                ("Private/Sample.cpp", "constexpr const char* Shader = R\"(// sample\n#include \"Common.hlsl\"\n)\";\n#include <fileapi.h>\n")).SetEquals(
+                [(module + "Private/Sample.cpp", 4)]), "an include inside a raw string literal was read as a directive");
             // 통과: 이름이 SDK 헤더 접두(d3d·dxgi)와 겹치는 저장소 헤더는 SDK 헤더가 아니다. 따라가서 읽는다.
             temporary.Write(module + "Public/DxgiProbe/DxgiAdapter.h", "#pragma once\n" + begin + "#include <dxgi1_6.h>\n" + end);
             Verify.That(Check(
