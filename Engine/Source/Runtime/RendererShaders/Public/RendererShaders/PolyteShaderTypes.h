@@ -46,6 +46,10 @@ ROCKS_SHADER_TYPE_NAME(PolyteTileCountComputeType, "PolyteTileCountCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteTileArgsComputeType, "PolyteTileArgsCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteTileListComputeType, "PolyteTileListCompute");
 ROCKS_SHADER_TYPE_NAME(PolyteVisualizePixelType, "PolyteVisualizePixel");
+ROCKS_SHADER_TYPE_NAME(PolyteOverdrawVertexType, "PolyteOverdrawVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteOverdrawPixelType, "PolyteOverdrawPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteFallbackVertexType, "PolyteFallbackVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteFallbackPixelType, "PolyteFallbackPixel");
 
 inline constexpr char PolyteSceneName[] = "polyteScene";
 inline constexpr char PolyteCandidatesName[] = "polyteCandidates";
@@ -74,5 +78,7 @@ inline constexpr char PolyteBinStateName[] = "polyteBinState";
 inline constexpr char PolyteBinStateReadName[] = "polyteBinStateRead";
 inline constexpr char PolyteBinArgumentsName[] = "polyteBinArguments";
 inline constexpr char PolyteTileListName[] = "polyteTileList";
+inline constexpr char PolyteFallbackBoxesName[] = "polyteFallbackBoxes";
+inline constexpr char PolyteFallbackCameraName[] = "polyteFallbackCamera";
 
 } // namespace rocks::render

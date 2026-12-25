@@ -9,8 +9,8 @@
 #include <RenderBase/FullscreenPass.h>
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/PolyteViewGpu.h>
-#include <Renderer/PostCanvasText.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <RendererShaders/PolyteShaderParameters.h>
@@ -20,56 +20,101 @@
 #include <Shared/PolyteVisibilityLayout.h>
 
 #include "EngineComputeDispatch.h"
+#include "PolyteVisualizeConstants.h"
 #include "PostPassHelpers.h"
 #include "RadiaLightingPasses.h"
 
 namespace rocks::render {
 
-static_assert(polyte_layout::PolyteVisualizeTriangles ==
-                  static_cast<uint32>(PolyteVisualization::Triangles) &&
-              polyte_layout::PolyteVisualizeClusters ==
-                  static_cast<uint32>(PolyteVisualization::Clusters) &&
-              polyte_layout::PolyteVisualizeRasterMode ==
-                  static_cast<uint32>(PolyteVisualization::RasterMode));
+// 셰이더의 종류와 같은 값이다.
+#define ROCKS_CHECK_POLYTE_VISUALIZATION(name)                                                     \
+    static_assert(polyte_layout::PolyteVisualize##name ==                                          \
+                  static_cast<uint32>(PolyteVisualization::name))
+ROCKS_CHECK_POLYTE_VISUALIZATION(Triangles);
+ROCKS_CHECK_POLYTE_VISUALIZATION(Clusters);
+ROCKS_CHECK_POLYTE_VISUALIZATION(RasterMode);
+ROCKS_CHECK_POLYTE_VISUALIZATION(Mask);
+ROCKS_CHECK_POLYTE_VISUALIZATION(Groups);
+ROCKS_CHECK_POLYTE_VISUALIZATION(Instances);
+ROCKS_CHECK_POLYTE_VISUALIZATION(Pages);
+ROCKS_CHECK_POLYTE_VISUALIZATION(RasterBins);
+ROCKS_CHECK_POLYTE_VISUALIZATION(ShadingBins);
+ROCKS_CHECK_POLYTE_VISUALIZATION(MaterialCount);
+ROCKS_CHECK_POLYTE_VISUALIZATION(Overdraw);
+ROCKS_CHECK_POLYTE_VISUALIZATION(Overview);
+ROCKS_CHECK_POLYTE_VISUALIZATION(Fallback);
+#undef ROCKS_CHECK_POLYTE_VISUALIZATION
 
 namespace polyte_visualize {
 
 TraceScopeName PassName("Renderer.PolyteVisualize");
 
-constexpr int32 LabelX = 20;
-constexpr int32 LabelY = 20;
-constexpr int32 LabelStep = 14;
-constexpr LinearColor LabelColor{1.0f, 1.0f, 0.0f, 1.0f};
-
 graphics::PipelineBindingNames BindingNames() noexcept {
     graphics::PipelineBindingNames names;
-    names.bufferViews[0] = PolyteVisibleReadName;
+    names.bufferViews[0] = PolyteSceneName;
+    names.bufferViews[1] = PolytePagesName;
+    names.bufferViews[2] = PolyteSectionsName;
+    names.bufferViews[3] = PolyteVisibleReadName;
     return names;
 }
 
-// 그린 것이 없는 view가 묶는 빈 visibility buffer다. 셰이더가 읽지 않는다.
-Result<GraphTexture> VisibilityOf(RenderGraph& graph, const PolyteViewOutput& drawn) noexcept {
-    return drawn.IsEmpty() ? post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::R64Uint,
-                                                        "PolyteVisualizeEmpty")
-                           : Result<GraphTexture>::Success(drawn.visibility.texture);
-}
-
-Result<GraphBufferView> VisibleOf(RenderGraph& graph, const PolyteViewOutput& drawn) noexcept {
-    if (drawn.IsEmpty()) {
-        return engine_compute::UploadRawBuffer(graph, Span<const uint8>(),
-                                               "PolyteVisualizeNoClusters");
+// 그린 것이 없는 view가 묶는 빈 자원들과, 있는 view의 자원들이다. 빈 것은 셰이더가 읽지 않는다.
+Result<void> BindClusters(RenderGraph& graph, const PolyteVisualizeInputs& inputs,
+                          PolyteVisualizeParameters& parameters) noexcept {
+    if (!inputs.drawn->IsEmpty()) {
+        radia_lighting::GraphViews views(graph);
+        parameters.polyteScene.view = inputs.drawn->culled.scene;
+        parameters.polytePages.view = inputs.pages;
+        parameters.polyteSections.view = inputs.sections;
+        parameters.polyteVisibleRead.view = views.Read(inputs.drawn->culled.visible);
+        return views.Status();
     }
 
-    radia_lighting::GraphViews views(graph);
-    const GraphBufferView view = views.Read(drawn.culled.visible);
-    if (auto made = views.Status(); !made) {
-        return Result<GraphBufferView>::Failure(made.Error());
+    constexpr shader::ShaderFloat4 NoScene{};
+    constexpr uint32 NoSection = 0;
+    const auto scene =
+        UploadFloat4Buffer(graph, Span<const shader::ShaderFloat4>(&NoScene, 1), "PolyteNoScene");
+    const auto sections =
+        UploadUintBuffer(graph, Span<const uint32>(&NoSection, 1), "PolyteNoSections");
+    const auto words =
+        engine_compute::UploadRawBuffer(graph, Span<const uint8>(), "PolyteVisualizeNoClusters");
+    if (!scene || !sections || !words) {
+        return Result<void>::Failure(!scene      ? scene.Error()
+                                     : !sections ? sections.Error()
+                                                 : words.Error());
     }
 
-    return Result<GraphBufferView>::Success(view);
+    parameters.polyteScene.view = scene.Value();
+    parameters.polytePages.view = words.Value();
+    parameters.polyteSections.view = sections.Value();
+    parameters.polyteVisibleRead.view = words.Value();
+    return Result<void>::Success();
 }
 
-PolyteVisualizeConstants MakeConstants(const PolyteVisualizeInputs& inputs) noexcept {
+Result<GraphTextureView> VisibilityOf(RenderGraph& graph, const PolyteViewOutput& drawn) noexcept {
+    const auto texture = drawn.IsEmpty()
+                             ? post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::R64Uint,
+                                                          "PolyteVisualizeEmpty")
+                             : Result<GraphTexture>::Success(drawn.visibility.texture);
+    return texture ? graph.CreateTextureView(texture.Value(), graphics::TextureViewDesc{})
+                   : Result<GraphTextureView>::Failure(texture.Error());
+}
+
+bool IsComplete(const PolyteVisualizeInputs& inputs) noexcept {
+    const auto positive = [](IntVec2 size) noexcept { return size.x > 0 && size.y > 0; };
+    const bool drawn =
+        inputs.drawn != nullptr &&
+        (inputs.drawn->IsEmpty() || (!inputs.pages.IsNull() && !inputs.sections.IsNull()));
+    return inputs.mode != PolyteVisualization::None && drawn && inputs.view != nullptr &&
+           !inputs.sceneDepth.IsNull() && !inputs.color.IsNull() && !inputs.target.IsNull() &&
+           positive(inputs.renderSize) && positive(inputs.targetSize) &&
+           inputs.depthOrigin.x >= 0 && inputs.depthOrigin.y >= 0;
+}
+
+} // namespace polyte_visualize
+
+PolyteVisualizeConstants
+MakePolyteVisualizeConstants(const PolyteVisualizeInputs& inputs) noexcept {
     const shader::ShaderFloat4x4& projection = inputs.view->viewToClip;
     const bool ortho = projection[2][3] == 0.0f;
     const uint32 mode = inputs.drawn->IsEmpty() ? 0u : static_cast<uint32>(inputs.mode);
@@ -86,52 +131,22 @@ PolyteVisualizeConstants MakeConstants(const PolyteVisualizeInputs& inputs) noex
     return constants;
 }
 
-bool IsComplete(const PolyteVisualizeInputs& inputs) noexcept {
-    const auto positive = [](IntVec2 size) noexcept { return size.x > 0 && size.y > 0; };
-    return inputs.mode != PolyteVisualization::None && inputs.drawn != nullptr &&
-           inputs.view != nullptr && !inputs.sceneDepth.IsNull() && !inputs.color.IsNull() &&
-           !inputs.target.IsNull() && positive(inputs.renderSize) && positive(inputs.targetSize) &&
-           inputs.depthOrigin.x >= 0 && inputs.depthOrigin.y >= 0;
-}
-
-} // namespace polyte_visualize
-
-uint32 AddPolyteVisualizationLabels(PostCanvasText& canvas, PolyteVisualization mode) noexcept {
-    uint32 count = 0;
-    const auto add = [&canvas, &count](const char* text) noexcept {
-        const int32 y =
-            polyte_visualize::LabelY + polyte_visualize::LabelStep * static_cast<int32>(count);
-        count += canvas.AddShadowedString(polyte_visualize::LabelX, y, StringView(text),
-                                          polyte_visualize::LabelColor)
-                     ? 1u
-                     : 0u;
-    };
-    switch (mode) {
-    case PolyteVisualization::None:
-        break;
-    case PolyteVisualization::Triangles:
-        add("Polyte Triangles");
-        break;
-    case PolyteVisualization::Clusters:
-        add("Polyte Clusters");
-        break;
-    case PolyteVisualization::RasterMode:
-        add("Polyte Raster Mode");
-        add("Blue: software");
-        add("Orange: hardware");
-        break;
-    }
-
-    return count;
-}
-
-PolyteVisualizeGpu::PolyteVisualizeGpu(Allocator& allocator) noexcept : allocator_(&allocator) {
+PolyteVisualizeGpu::PolyteVisualizeGpu(Allocator& allocator) noexcept
+    : allocator_(&allocator), overdraw_(allocator), fallback_(allocator) {
 }
 
 Result<void> PolyteVisualizeGpu::Open(ShaderSet& shaders) noexcept {
     auto vertex = shaders.FindEntry(FullscreenTriangleVertexType.hash, shader::NoVertexInputType);
     if (!vertex) {
         return Result<void>::Failure(vertex.Error());
+    }
+
+    if (auto opened = overdraw_.Open(shaders); !opened) {
+        return opened;
+    }
+
+    if (auto opened = fallback_.Open(shaders); !opened) {
+        return opened;
     }
 
     auto opened = post_pass::OpenPass(*allocator_, shaders, PolyteVisualizePixelType, 0,
@@ -157,22 +172,27 @@ Result<void> PolyteVisualizeGpu::AddPass(const SceneGpuFrame& frame,
     }
 
     RenderGraph& graph = frame.graph;
-    auto visibility = polyte_visualize::VisibilityOf(graph, *inputs.drawn);
-    auto visible = polyte_visualize::VisibleOf(graph, *inputs.drawn);
-    if (!visibility || !visible) {
-        return Result<void>::Failure(!visibility ? visibility.Error() : visible.Error());
-    }
-
-    auto visibilityView = graph.CreateTextureView(visibility.Value(), graphics::TextureViewDesc{});
+    const bool counts = !inputs.drawn->IsEmpty() && (inputs.mode == PolyteVisualization::Overdraw ||
+                                                     inputs.mode == PolyteVisualization::Overview);
+    const auto overdraw =
+        counts ? overdraw_.AddPass(frame, *inputs.drawn, inputs.pages, inputs.sections)
+               : post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::R32Float,
+                                            "PolyteNoOverdraw");
+    const auto visibility = polyte_visualize::VisibilityOf(graph, *inputs.drawn);
     auto failures = graph.Arena().TryNew<uint32>(0u);
     auto* parameters = graph.AllocateParameters<PolyteVisualizeParameters>();
-    if (!visibilityView || !failures || parameters == nullptr) {
-        return Result<void>::Failure(!visibilityView ? visibilityView.Error()
-                                                     : ErrorCode::OutOfMemory);
+    if (!overdraw || !visibility || !failures || parameters == nullptr) {
+        return Result<void>::Failure(!overdraw     ? overdraw.Error()
+                                     : !visibility ? visibility.Error()
+                                                   : ErrorCode::OutOfMemory);
     }
 
-    parameters->polyteVisibleRead.view = visible.Value();
-    parameters->polyteVisibilityRead.view = visibilityView.Value();
+    if (auto bound = polyte_visualize::BindClusters(graph, inputs, *parameters); !bound) {
+        return bound;
+    }
+
+    parameters->polyteVisibilityRead.view = visibility.Value();
+    parameters->polyteOverdraw.texture = overdraw.Value();
     parameters->polyteSceneColor.texture = inputs.color;
     parameters->polyteSceneDepth.texture = inputs.sceneDepth;
 
@@ -192,7 +212,7 @@ Result<void> PolyteVisualizeGpu::AddPass(const SceneGpuFrame& frame,
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.state.drawConstantBytes = sizeof(PolyteVisualizeConstants);
     pipeline.state.bindings = polyte_visualize::BindingNames();
-    const PolyteVisualizeConstants constants = polyte_visualize::MakeConstants(inputs);
+    const PolyteVisualizeConstants constants = MakePolyteVisualizeConstants(inputs);
     const IntVec2 size = inputs.targetSize;
     uint32* const failed = failures.Value();
     auto added = graph.AddFullscreenPass(
@@ -208,7 +228,13 @@ Result<void> PolyteVisualizeGpu::AddPass(const SceneGpuFrame& frame,
                                         "its image is undefined");
             }
         });
-    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    return inputs.mode == PolyteVisualization::Fallback && inputs.fallbacks != nullptr
+               ? fallback_.AddPass(frame, inputs, visibility.Value())
+               : Result<void>::Success();
 }
 
 } // namespace rocks::render

@@ -139,17 +139,67 @@ PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 �
 
 ## 6.5 시각화
 
-view mode "Polyte Visualization"의 종류: Overview, Triangles, Clusters, Groups, Primitives, Instances, Pages, Overdraw, Raster Mode, Raster Bins, Shading Bins, Mask, Material Count, Fallback(대체 메시로 그린 인스턴스와 이유). 마지막 종류는 UE에 없다. "왜 이 메시는 Polyte가 아닌가"를 화면에서 바로 알 수 있게 1.3절의 번호별 색을 준다.
+`ViewDesc::polyteVisualization`이 종류를 고른다. 후처리 사슬이 톤 매핑과 SMAA 뒤, 다른 가시화 앞에서(`PostChainStage::VisualizePolyte`) visibility buffer를 다시 읽어 색을 칠한다. PY6c가 Triangles, Clusters, Raster Mode를, PY10b가 나머지를 넣는다.
 
-PY6이 넣는 것은 Triangles, Clusters, Raster Mode 셋이다. `ViewDesc::polyteVisualization`이 고르고, 후처리 사슬이 톤 매핑과 SMAA 뒤, 다른 가시화 앞에서(`PostChainStage::VisualizePolyte`) visibility buffer를 다시 읽어 색을 칠한다.
+| 종류 | 색 |
+|---|---|
+| Triangles | cluster 자리, GPU Scene 행, 삼각형 번호의 해시 |
+| Clusters | cluster 자리(`PolyteDrawCluster::place`)와 행의 해시 |
+| Raster Mode | 소프트웨어 파랑, 하드웨어 주황 |
+| Mask | Polyte가 그린 픽셀은 모두 초록 |
+| Groups | cluster 머리의 묶음 번호와 행의 해시. 같은 묶음은 함께 자세해지고 거칠어진다 |
+| Instances | 행의 해시 |
+| Pages | page 자리(`place >> 12`)의 해시 |
+| Raster Bins | 고정 기능으로 그린 섹션은 어두운 보라 하나, 머티리얼 래스터(5.7절)는 bin의 해시 |
+| Shading Bins | 셰이딩 bin의 해시 |
+| Material Count | cluster에 든 섹션 구간 수의 해시 |
+| Overdraw | 픽셀을 덮은 삼각형 수 `n`을 `1 − 2^(−0.15 · n)`으로 바꿔 plasma 색 지도에 넣는다 |
+| Overview | 화면을 4 × 3으로 나눠 원래 화면과 위의 열한 종류를 함께 보인다 |
+| Fallback | 보통 메시로 그린 인스턴스와 그 이유(6.5.2절). UE에 없다 |
+
+UE의 Primitives는 넣지 않는다. Rocks의 GPU Scene 행은 프리미티브이자 인스턴스라 Instances와 같은 그림이다. 인스턴스 메시가 들어오면(PYD42) 더한다.
+
+칠하는 규칙은 모든 종류가 같다.
 
 - 출력 픽셀은 가운데가 놓인 render 픽셀 하나를 읽는다. 업스케일러가 있으면 render 픽셀이 그대로 크게 보인다.
-- 색: Clusters는 cluster 자리(`PolyteDrawCluster::place`)와 GPU Scene 행의 해시, Triangles는 거기에 삼각형 번호를 더한 해시, Raster Mode는 소프트웨어 파랑, 하드웨어 주황이다. 자리로 색을 정하므로 카메라가 움직여도 같은 cluster는 같은 색이다.
-- 음영은 삼각형 면의 기울기다. device 깊이는 면 위에서 화면 좌표에 선형이므로(원근은 `d − M22 ∝ 1/z`) 이웃 픽셀과의 차로 view 공간 법선이 바로 나온다. 양쪽 이웃 가운데 차가 작은 쪽을 써서 윤곽을 건너지 않는다. 음영은 `0.35 + 0.65 · |n.z|`다.
-- 보통 메시가 앞에 있는 픽셀(장면 깊이가 visibility의 깊이보다 가깝다)과 Polyte가 아닌 픽셀은 원래 색의 1/4이다. 그 view에 Polyte가 하나도 없으면 화면 전체가 그렇다.
-- 왼쪽 위에 종류의 이름과 Raster Mode의 색 뜻을 쓴다.
+- 자리로 색을 정하므로 카메라가 움직여도 같은 cluster는 같은 색이다.
+- 음영은 삼각형 면의 기울기다. device 깊이는 면 위에서 화면 좌표에 선형이므로(원근은 `d − M22 ∝ 1/z`) 이웃 픽셀과의 차로 view 공간 법선이 바로 나온다. 양쪽 이웃 가운데 차가 작은 쪽을 써서 윤곽을 건너지 않는다. 음영은 `0.35 + 0.65 · |n.z|`다. Overdraw에는 음영을 주지 않는다. 색이 곧 값이기 때문이다.
+- 보통 메시가 앞에 있는 픽셀(장면 깊이가 visibility의 깊이보다 가깝다)과 Polyte가 아닌 픽셀은 원래 색의 1/4이다. 그 view에 Polyte가 하나도 없으면 화면 전체가 그렇다. Overdraw는 가려진 픽셀에도 값을 칠한다. 그린 비용은 가려져도 든다.
+- 왼쪽 위에 종류의 이름, 색의 뜻, 통계(6.5.3절)를 쓴다. Overview는 칸마다 이름을 쓴다.
 - 후처리를 끈 view, 하늘빛·반사 capture view는 그리지 않는다. 장치가 Polyte를 지원하지 않으면 한 번 알리고 화면을 그대로 둔다. 렌즈 왜곡은 마지막 단이 한다(54.8절의 가시화 규칙).
 
-뷰포트의 보기 메뉴에는 렌더러의 시각화가 아직 하나도 없다. 거리장, Radia, Polyte를 한 번에 PY10에서 넣는다.
+### 6.5.1 Overdraw
 
-통계: 인스턴스·노드·cluster·삼각형 수(후보, 보임, 소프트웨어, 하드웨어), 상주 page, 요청, 넘침 횟수, 화질 배율.
+고른 cluster를 모두 한 번 더 그린다. `R16Float` 대상에 삼각형마다 1을 더하고(blend 더하기) 깊이는 보지 않는다. 정점은 하드웨어 래스터와 같은 식이고, 소프트웨어로 그렸던 cluster와 머티리얼 래스터 섹션(변위를 더하지 않은 자리)도 든다. 숨긴 섹션과 버리는 쪽 면은 빠진다. Main과 Post를 합친 간접 그리기 인자는 `PolyteRasterArgsCompute`가 같은 버퍼의 셋째 자리에 적는다.
+
+UE는 래스터할 때 원자 연산으로 세므로 모든 래스터 셰이더에 판이 하나씩 더 있다. Rocks는 이 종류를 볼 때만 따로 그린다(PYD46). Masked가 버린 픽셀도 세는 점이 다르다.
+
+### 6.5.2 Fallback
+
+"왜 이 메시는 Polyte가 아닌가"에 답한다. 보이는 보통 메시 행마다 이유 하나를 얻는다(`PolyteRowSource::FallbackOf` — 그릴지 정하는 판정과 같은 함수다).
+
+| 이유 | 1.3절 | 색 |
+|---|---|---|
+| Polyte를 쓰지 않는 화면(꺼짐, Forward+, Wireframe) | 1, 2 | 회색 |
+| 정적 메시가 아니다 | 1.1 | 청록 |
+| 메시에 Polyte 데이터가 없다 | 3 | 빨강 |
+| 루트 page가 아직 올라오지 않았다 | 3 | 노랑 |
+| 컴포넌트가 껐다 | 4 | 파랑 |
+| 지원하지 않는 머티리얼이거나 아직 준비되지 않았다 | 5 | 자홍 |
+| Masked이고 `render.polyte.allow_masked`가 꺼졌다 | 5 | 주황 |
+| 머티리얼에 Polyte 셰이더가 없거나 섹션 표나 bin이 찼다 | 5, 6.2.5 | 흰색 |
+
+픽셀이 어느 보통 메시의 것인지는 화면에 남지 않는다. 그래서 인스턴스의 경계 상자를 그리고, **그 픽셀의 장면 깊이에서 되찾은 자리가 상자 안일 때만** 이유의 색을 원래 색에 섞는다(PYD47). 상자가 겹치면 작은 상자가 이긴다. 큰 것부터 그린다. 상자는 1 cm와 1%만큼 키워 평평한 메시도 잡는다. 상자 밖으로 나간 WPO와 상자 안에 든 다른 보통 메시의 픽셀은 틀릴 수 있다. Polyte가 그린 픽셀은 Mask와 같은 초록이고, 주 pass에서 숨긴 인스턴스는 세지 않는다. 왼쪽 위에 이유마다 색과 인스턴스 수를 쓴다.
+
+### 6.5.3 통계
+
+`RendererGpu::PolyteStatisticsNow()`가 마지막으로 읽은 값을 준다. 시각화가 글자로 쓰고, 에디터(PY10c)가 같은 값을 쓴다.
+
+| 묶음 | 값 |
+|---|---|
+| culling | 본 인스턴스와 다시 본 인스턴스, 노드, cluster 후보, 보이는 cluster(소프트웨어, 하드웨어), 그 삼각형 수(소프트웨어, 하드웨어), 목록이 넘친 횟수 |
+| 스트리밍 | 메시와 준비된 메시, 루트 page, 올라온 스트리밍 page, 요청한 page, 읽는 page, 지금까지 내린 page, 포기한 page, 화질 배율 |
+
+삼각형 수는 보이는 목록에 넣을 때 cluster의 삼각형 수를 더한 카운터 둘이다. 화면이 여럿이면 카운터는 프레임마다 하나씩 돌아가며 읽으므로(5.5.4절) 마지막에 읽은 화면의 값이다. 몇 프레임 늦다.
+
+뷰포트의 보기 메뉴에는 렌더러의 시각화가 아직 하나도 없다. 거리장, Radia, Polyte를 한 번에 PY10c에서 넣는다.

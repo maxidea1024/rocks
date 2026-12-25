@@ -41,6 +41,9 @@ inline constexpr shader::ShaderParameterLayout ShadingLayouts[] = {
 inline constexpr shader::ShaderParameterLayout VisualizeLayouts[] = {
     shader::ShaderParameterLayoutOf<PolyteVisualizeParameters>(),
     shader::ShaderParameterLayoutOf<PolyteVisualizeConstants>()};
+inline constexpr shader::ShaderParameterLayout FallbackLayouts[] = {
+    shader::ShaderParameterLayoutOf<PolyteFallbackParameters>(),
+    shader::ShaderParameterLayoutOf<PolyteVisualizeConstants>()};
 
 // 64 bit 이미지 원자 연산이 있는 backend만이다(PolyteCapsOf).
 inline bool FormatHasPolyte(const shader::ShaderFormatFacts& format) noexcept {
@@ -100,12 +103,13 @@ constexpr shader::ShaderTypeDesc MakeViewDepthType(const shader::ShaderTypeName&
     return desc;
 }
 
-// visibility buffer를 읽는 PS다.
-constexpr shader::ShaderTypeDesc
-MakeSurfaceType(const shader::ShaderTypeName& type, const char* path,
-                Span<const shader::ShaderParameterLayout> layouts) noexcept {
-    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
-        type, path, type.name, shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+// visibility buffer를 읽는 pass의 셰이더다.
+constexpr shader::ShaderTypeDesc MakeSurfaceType(const shader::ShaderTypeName& type,
+                                                 const char* path,
+                                                 Span<const shader::ShaderParameterLayout> layouts,
+                                                 uint32 stage = shader::ShaderStagePixel) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(type, path, type.name, stage, shader::ShaderTypeOwner::Engine);
     desc.parameterLayouts = layouts;
     desc.shouldCompile = &ShouldCompile;
     return desc;
@@ -174,5 +178,16 @@ inline constexpr shader::ShaderTypeDesc TileListComputeDesc = MakeComputeType(
     PolyteTileListComputeType, "/Engine/Private/Polyte/PolyteShadingTiles.rsf", ShadingLayouts);
 inline constexpr shader::ShaderTypeDesc VisualizePixelDesc = MakeSurfaceType(
     PolyteVisualizePixelType, "/Engine/Private/Polyte/PolyteVisualize.rsf", VisualizeLayouts);
+inline constexpr shader::ShaderTypeDesc OverdrawVertexDesc =
+    MakeRasterType(PolyteOverdrawVertexType, "/Engine/Private/Polyte/PolyteOverdraw.rsf",
+                   shader::ShaderStageVertex, 0);
+inline constexpr shader::ShaderTypeDesc OverdrawPixelDesc =
+    MakeRasterType(PolyteOverdrawPixelType, "/Engine/Private/Polyte/PolyteOverdraw.rsf",
+                   shader::ShaderStagePixel, 0);
+inline constexpr shader::ShaderTypeDesc FallbackVertexDesc =
+    MakeSurfaceType(PolyteFallbackVertexType, "/Engine/Private/Polyte/PolyteFallback.rsf",
+                    FallbackLayouts, shader::ShaderStageVertex);
+inline constexpr shader::ShaderTypeDesc FallbackPixelDesc = MakeSurfaceType(
+    PolyteFallbackPixelType, "/Engine/Private/Polyte/PolyteFallback.rsf", FallbackLayouts);
 
 } // namespace rocks::render::polyte

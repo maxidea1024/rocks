@@ -8,6 +8,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <Shared/PolyteCullLayout.h>
+#include <Shared/PolyteLayout.h>
 #include <Shared/PolyteVisibilityLayout.h>
 
 namespace sandbox {
@@ -19,17 +20,27 @@ namespace {
 namespace layout = polyte_layout;
 using render::PolyteVisualization;
 
-// PolyteVisualize.rsf의 식이다.
+// PolyteVisualize.rsf와 PolyteFallback.rsf의 식이다.
 constexpr double VisualizeDimScale = 0.25;
 constexpr double VisualizeMinShade = 0.35;
-// 구분 색과 두 방식 색의 가장 밝은 성분(선형)이다.
+constexpr double VisualizeFallbackTint = 0.65;
+constexpr Vec3d VisualizeSoftwareColor{0.05, 0.25, 0.9};
+constexpr Vec3d VisualizeHardwareColor{1.0, 0.35, 0.02};
+constexpr Vec3d VisualizeMaskColor{0.0, 1.0, 0.0};
+constexpr Vec3d VisualizeFixedRasterColor{0.1, 0.0, 0.3};
+// 구분 색의 가장 밝은 성분(선형)이다.
 constexpr double VisualizeDistinctPeak = 0.7874;
-constexpr double VisualizeSoftwarePeak = 0.9;
-constexpr double VisualizeHardwarePeak = 1.0;
 constexpr double VisualizeHueTolerance = 0.04;
 constexpr double VisualizeShadeTolerance = 0.02;
 constexpr double VisualizeMaxMeanShadeError = 0.05;
 constexpr double VisualizeMinDistinctRatio = 0.8;
+// 서로 견주는 색의 수다. 이보다 많으면 비슷한 색이 나올 수 있다.
+constexpr usize VisualizeMaxComparedHues = 4;
+// 덮은 수는 정수라 색의 수가 적다. 화면의 가장자리는 두 rasterizer가 다르게 채울 수 있다.
+constexpr usize VisualizeMaxOverdrawColors = 128;
+constexpr double VisualizeMaxOverdrawEdgeRatio = 0.002;
+// 삼각형 그림 말고는 이 간격의 줄만 본다.
+constexpr int32 VisualizeRowStep = 3;
 // 벽과 이만큼 가까운 깊이는 앞뒤를 가리지 않는다.
 constexpr double VisualizeWallMargin = 2.0e-5;
 
@@ -47,16 +58,26 @@ bool SameHue(const Vec3d& a, const Vec3d& b) noexcept {
            math::Abs(a.z - b.z) <= VisualizeHueTolerance;
 }
 
-bool IsDimmed(const uint8* texel) noexcept {
+double StoredSource(uint32 channel) noexcept {
     const float source[3] = {PolyteVisualizeSource.r, PolyteVisualizeSource.g,
                              PolyteVisualizeSource.b};
+    return math::Round(static_cast<double>(source[channel]) * 255.0);
+}
+
+// 원래 화면의 색에 scale을 곱하고 offset을 더한 색인가다.
+bool IsSource(const uint8* texel, double scale,
+              const Vec3d& offset = Vec3d(0.0, 0.0, 0.0)) noexcept {
+    const double offsets[3] = {offset.x, offset.y, offset.z};
     bool same = true;
     for (uint32 channel = 0; channel < 3; ++channel) {
-        const double stored = math::Round(static_cast<double>(source[channel]) * 255.0);
-        same &= math::Abs(texel[channel] - stored * VisualizeDimScale) <= 1.0;
+        same &= math::Abs(texel[channel] - StoredSource(channel) * scale - offsets[channel]) <= 1.0;
     }
 
     return same;
+}
+
+bool IsDimmed(const uint8* texel) noexcept {
+    return IsSource(texel, VisualizeDimScale);
 }
 
 // 구를 앞에서 본 방향과 이루는 각의 코사인이다. inside는 render 픽셀이다.
@@ -69,105 +90,346 @@ double SphereFacing(const PolyteVisualizeImage& image, IntVec2 inside, double de
     return math::Abs(normal.x) / platform::PlatformMath::Sqrt(Dot(normal, normal));
 }
 
-} // namespace
+// 칠한 픽셀 하나와 그 자리의 visibility다.
+struct VisualizePixel {
+    const uint8* texel = nullptr;
+    IntVec2 inside;
+    uint32 code = 0;
+    double depth = 0.0;
+};
 
-void ComparePolyteVisualization(PolyteTestLog& log, Allocator& allocator,
-                                const PolyteVisualizeImage& image) noexcept {
-    HashMap<uint32, Vec3d> colors(allocator);
-    const IntVec2 size(PolyteTestScreen.x * PolyteVisualizeScale,
-                       PolyteTestScreen.y * PolyteVisualizeScale);
+VisualizePixel PixelAt(const PolyteVisualizeImage& image, int32 x, int32 y) noexcept {
+    const usize width = static_cast<usize>(PolyteTestScreen.x);
+    VisualizePixel pixel;
+    pixel.inside = IntVec2(x / PolyteVisualizeScale, y / PolyteVisualizeScale);
+    pixel.texel = &image.painted[(static_cast<usize>(y) * width * PolyteVisualizeScale +
+                                  static_cast<usize>(x)) *
+                                 4];
+    const uint64 value = image.visibility[static_cast<usize>(pixel.inside.y) * width +
+                                          static_cast<usize>(pixel.inside.x)];
+    pixel.code = static_cast<uint32>(value);
+    pixel.depth = platform::BitCast<float>(static_cast<uint32>(value >> 32));
+    return pixel;
+}
+
+// 그린 cluster 하나의 값이다.
+struct VisualizeCluster {
+    uint32 row = 0;
+    uint32 place = 0;
+    uint32 group = 0;
+    bool hardware = false;
+};
+
+VisualizeCluster ClusterAt(const PolyteVisualizeImage& image, uint32 code) noexcept {
+    const usize item =
+        usize{(code >> layout::PolyteVisibilityTriangleBits) - 1} * layout::PolyteItemWords;
+    VisualizeCluster cluster;
+    cluster.row = image.visible[item] & layout::PolyteRowMask;
+    cluster.place = image.visible[item + 1];
+    cluster.hardware = (image.visible[item + 2] & layout::PolyteItemHardware) != 0;
+    const usize header =
+        usize{cluster.place >> layout::PolytePlaceUnitShift} * layout::PolyteRootPageWords +
+        layout::PolytePageHeaderWords +
+        usize{cluster.place & layout::PolytePlaceClusterBits} * layout::PolyteClusterWords;
+    cluster.group = image.pages[header + layout::PolyteClusterGroupWord];
+    return cluster;
+}
+
+// 정해진 색을 쓰는 종류의 색이다. 구분 색을 쓰는 종류는 null이다. 시험의 섹션은 모두 고정 raster다.
+const Vec3d* FixedColorOf(PolyteVisualization mode, const VisualizeCluster& cluster) noexcept {
+    switch (mode) {
+    case PolyteVisualization::RasterMode:
+        return cluster.hardware ? &VisualizeHardwareColor : &VisualizeSoftwareColor;
+    case PolyteVisualization::Mask:
+    case PolyteVisualization::Fallback:
+        return &VisualizeMaskColor;
+    case PolyteVisualization::RasterBins:
+        return &VisualizeFixedRasterColor;
+    default:
+        return nullptr;
+    }
+}
+
+// 같으면 색도 같아야 하는 값이다.
+uint64 KeyOf(const PolyteVisualizeImage& image, const VisualizeCluster& cluster,
+             uint32 code) noexcept {
+    const uint64 row = uint64{cluster.row} << 32;
+    switch (image.mode) {
+    case PolyteVisualization::Triangles:
+        return code;
+    case PolyteVisualization::Clusters:
+        return code >> layout::PolyteVisibilityTriangleBits;
+    case PolyteVisualization::Groups:
+        return row | cluster.group;
+    case PolyteVisualization::Instances:
+        return cluster.row;
+    case PolyteVisualization::Pages:
+        return cluster.place >> layout::PolytePlaceUnitShift;
+    case PolyteVisualization::ShadingBins:
+        return image.bins[cluster.row];
+    default:
+        // MaterialCount다. 시험 메시의 cluster는 섹션이 하나다.
+        return 0;
+    }
+}
+
+// 종류의 색이 갈리는 경계가 시험 화면에 많은가다.
+bool HasManyBorders(PolyteVisualization mode) noexcept {
+    return mode == PolyteVisualization::Triangles || mode == PolyteVisualization::Clusters ||
+           mode == PolyteVisualization::Groups;
+}
+
+// Polyte가 그리지 않은 픽셀이 맞는가다.
+bool IsUnpaintedRight(const PolyteVisualizeImage& image, const VisualizePixel& pixel,
+                      uint32& tinted) noexcept {
+    const uint8 fallback = image.mode == PolyteVisualization::Fallback
+                               ? image.fallback[static_cast<usize>(pixel.inside.y) *
+                                                    static_cast<usize>(PolyteTestScreen.x) +
+                                                static_cast<usize>(pixel.inside.x)]
+                               : uint8{0};
+    if (fallback == 0) {
+        return IsDimmed(pixel.texel);
+    }
+
+    const Color& color = image.fallbackColor;
+    const bool inside = IsSource(pixel.texel, 1.0 - VisualizeFallbackTint,
+                                 Vec3d(color.r, color.g, color.b) * VisualizeFallbackTint);
+    tinted += inside ? 1u : 0u;
+    return inside || (fallback == PolyteFallbackUnsure && IsDimmed(pixel.texel));
+}
+
+struct VisualizeCounts {
     uint32 painted = 0;
-    uint32 wrongDim = 0;
+    uint32 tinted = 0;
+    uint32 wrongRest = 0;
     uint32 wrongColor = 0;
     uint32 wrongShade = 0;
     uint32 borders = 0;
     uint32 distinct = 0;
     uint32 shaded = 0;
     double shadeError = 0.0;
-    for (int32 y = 0; y < size.y; ++y) {
-        uint32 previousKey = 0;
-        Vec3d previousHue;
-        for (int32 x = 0; x < size.x; ++x) {
-            const IntVec2 inside(x / PolyteVisualizeScale, y / PolyteVisualizeScale);
-            const uint64 value = image.visibility[static_cast<usize>(inside.y) *
-                                                      static_cast<usize>(PolyteTestScreen.x) +
-                                                  static_cast<usize>(inside.x)];
-            const uint8* const texel =
-                &image.painted[(static_cast<usize>(y) * static_cast<usize>(size.x) +
-                                static_cast<usize>(x)) *
-                               4];
-            const uint32 code = static_cast<uint32>(value);
-            const double depth = platform::BitCast<float>(static_cast<uint32>(value >> 32));
-            if (image.wall > 0.0f && code != 0 &&
-                math::Abs(depth / image.wall - 1.0) < VisualizeWallMargin) {
-                previousKey = 0;
-                continue;
-            }
+};
 
-            if (code == 0 || depth < image.wall) {
-                wrongDim += IsDimmed(texel) ? 0u : 1u;
-                previousKey = 0;
-                continue;
-            }
+// 처음 나온 값의 색을 기억하고, 다시 나온 값은 그 색과 견준다.
+class HueTable {
+public:
+    explicit HueTable(Allocator& allocator) noexcept : colors_(allocator) {
+    }
 
-            ++painted;
-            const Vec3d color(Decode(texel[0]), Decode(texel[1]), Decode(texel[2]));
-            const double peak = PaintedPeakOf(color);
-            const Vec3d hue = peak > 0.0 ? color * (1.0 / peak) : Vec3d(0.0, 0.0, 0.0);
-            const usize item =
-                usize{(code >> layout::PolyteVisibilityTriangleBits) - 1} * layout::PolyteItemWords;
-            const bool hardware = (image.visible[item + 2] & layout::PolyteItemHardware) != 0;
-            double base = VisualizeDistinctPeak;
-            if (image.mode == PolyteVisualization::RasterMode) {
-                base = hardware ? VisualizeHardwarePeak : VisualizeSoftwarePeak;
-                wrongColor += (hardware ? color.x : color.z) != peak ? 1u : 0u;
-            } else {
-                const uint32 key = image.mode == PolyteVisualization::Triangles
-                                       ? code
-                                       : code >> layout::PolyteVisibilityTriangleBits;
-                auto first = colors.FindOrAdd(key, hue);
-                if (!log.Check(first.IsOk(), "the colors fit in memory")) {
-                    return;
+    // same은 이 값의 앞선 색과 같은가다. 할당에 실패하면 false다.
+    bool Add(uint64 key, const Vec3d& hue, bool& same) noexcept {
+        const usize before = colors_.Count();
+        auto first = colors_.FindOrAdd(key, hue);
+        if (!first) {
+            return false;
+        }
+
+        same = SameHue(*first.Value().value, hue);
+        if (colors_.Count() != before && before < VisualizeMaxComparedHues) {
+            hues_[before] = hue;
+        }
+
+        return true;
+    }
+
+    usize Size() const noexcept {
+        return colors_.Count();
+    }
+
+    // 값이 몇 개뿐이면 색이 서로 다른가다.
+    bool FewAreDistinct() const noexcept {
+        const usize count = colors_.Count() <= VisualizeMaxComparedHues ? colors_.Count() : 0;
+        for (usize a = 0; a < count; ++a) {
+            for (usize b = a + 1; b < count; ++b) {
+                if (SameHue(hues_[a], hues_[b])) {
+                    return false;
                 }
+            }
+        }
 
-                wrongColor += SameHue(*first.Value().value, hue) ? 0u : 1u;
+        return true;
+    }
 
-                if (previousKey != 0 && previousKey != key) {
-                    ++borders;
-                    distinct += SameHue(previousHue, hue) ? 0u : 1u;
-                }
+private:
+    HashMap<uint64, Vec3d> colors_;
+    Vec3d hues_[VisualizeMaxComparedHues];
+};
 
-                previousKey = key;
-                previousHue = hue;
+// 그림의 한 줄을 본다. 할당에 실패하면 false다.
+bool CompareRow(const PolyteVisualizeImage& image, int32 y, HueTable& hues,
+                VisualizeCounts& counts) noexcept {
+    bool hasPrevious = false;
+    uint64 previousKey = 0;
+    Vec3d previousHue;
+    for (int32 x = 0; x < PolyteTestScreen.x * PolyteVisualizeScale; ++x) {
+        const VisualizePixel pixel = PixelAt(image, x, y);
+        if (image.wall > 0.0f && pixel.code != 0 &&
+            math::Abs(pixel.depth / image.wall - 1.0) < VisualizeWallMargin) {
+            hasPrevious = false;
+            continue;
+        }
+
+        if (pixel.code == 0 || pixel.depth < image.wall) {
+            counts.wrongRest += IsUnpaintedRight(image, pixel, counts.tinted) ? 0u : 1u;
+            hasPrevious = false;
+            continue;
+        }
+
+        ++counts.painted;
+        const Vec3d color(Decode(pixel.texel[0]), Decode(pixel.texel[1]), Decode(pixel.texel[2]));
+        const double peak = PaintedPeakOf(color);
+        const Vec3d hue = peak > 0.0 ? color * (1.0 / peak) : Vec3d(0.0, 0.0, 0.0);
+        const VisualizeCluster cluster = ClusterAt(image, pixel.code);
+        double base = VisualizeDistinctPeak;
+        if (const Vec3d* const fixed = FixedColorOf(image.mode, cluster)) {
+            base = PaintedPeakOf(*fixed);
+            counts.wrongColor += SameHue(*fixed * (1.0 / base), hue) ? 0u : 1u;
+        } else {
+            const uint64 key = KeyOf(image, cluster, pixel.code);
+            bool same = false;
+            if (!hues.Add(key, hue, same)) {
+                return false;
             }
 
-            const double shade = peak / base;
-            wrongShade += shade < VisualizeMinShade - VisualizeShadeTolerance ||
-                                  shade > 1.0 + VisualizeShadeTolerance
-                              ? 1u
-                              : 0u;
-            if ((image.visible[item] & layout::PolyteRowMask) == image.sphereRow) {
-                const double expected = VisualizeMinShade + (1.0 - VisualizeMinShade) *
-                                                                SphereFacing(image, inside, depth);
-                shadeError += math::Abs(shade - expected);
-                ++shaded;
+            counts.wrongColor += same ? 0u : 1u;
+            if (hasPrevious && previousKey != key) {
+                ++counts.borders;
+                counts.distinct += SameHue(previousHue, hue) ? 0u : 1u;
+            }
+
+            hasPrevious = true;
+            previousKey = key;
+            previousHue = hue;
+        }
+
+        const double shade = peak / base;
+        counts.wrongShade += shade < VisualizeMinShade - VisualizeShadeTolerance ||
+                                     shade > 1.0 + VisualizeShadeTolerance
+                                 ? 1u
+                                 : 0u;
+        if (cluster.row == image.sphereRow) {
+            const double expected =
+                VisualizeMinShade +
+                (1.0 - VisualizeMinShade) * SphereFacing(image, pixel.inside, pixel.depth);
+            counts.shadeError += math::Abs(shade - expected);
+            ++counts.shaded;
+        }
+    }
+
+    return true;
+}
+
+// 덮은 수의 색이다. 가려진 cluster도 세므로 벽은 보지 않는다.
+void CompareOverdraw(PolyteTestLog& log, Allocator& allocator,
+                     const PolyteVisualizeImage& image) noexcept {
+    HashMap<uint32, uint32> colors(allocator);
+    uint32 covered = 0;
+    uint32 wrong = 0;
+    for (int32 y = 0; y < PolyteTestScreen.y * PolyteVisualizeScale; y += VisualizeRowStep) {
+        for (int32 x = 0; x < PolyteTestScreen.x * PolyteVisualizeScale; ++x) {
+            const VisualizePixel pixel = PixelAt(image, x, y);
+            const bool drawn = pixel.code != 0;
+            covered += drawn ? 1u : 0u;
+            wrong += drawn == IsDimmed(pixel.texel) ? 1u : 0u;
+            const uint32 color =
+                uint32{pixel.texel[0]} | uint32{pixel.texel[1]} << 8 | uint32{pixel.texel[2]} << 16;
+            if (drawn &&
+                !log.Check(colors.FindOrAdd(color, 0u).IsOk(), "the colors fit in memory")) {
+                return;
             }
         }
     }
 
-    const double meanShade = shaded > 0 ? shadeError / shaded : 1.0;
-    printf("    %s Polyte visualization %u: %u pixels painted, wrong dim %u, wrong color %u, wrong "
-           "shade %u, %u of %u borders distinct, mean shade error %.4f\n",
-           log.backend, static_cast<uint32>(image.mode), painted, wrongDim, wrongColor, wrongShade,
-           distinct, borders, meanShade);
-    (void)log.Check(painted > 0 && wrongDim == 0,
-                    "what Polyte did not draw keeps the dimmed screen");
-    (void)log.Check(wrongColor == 0, "a cluster or a triangle has one color");
-    (void)log.Check(wrongShade == 0, "the shade stays in its range");
+    printf("    %s Polyte overdraw: %u pixels covered, wrong %u, %u colors\n", log.backend, covered,
+           wrong, static_cast<uint32>(colors.Count()));
+    (void)log.Check(covered > 0 && wrong <= covered * VisualizeMaxOverdrawEdgeRatio,
+                    "the pixels Polyte covered have an overdraw color");
+    // 구가 겹친 자리와 cluster가 만나는 자리는 두 번 넘게 덮인다.
+    (void)log.Check(colors.Count() > 1 && colors.Count() <= VisualizeMaxOverdrawColors,
+                    "the overdraw counts whole triangles");
+}
+
+} // namespace
+
+void ComparePolyteVisualization(PolyteTestLog& log, Allocator& allocator,
+                                const PolyteVisualizeImage& image) noexcept {
+    if (image.mode == PolyteVisualization::Overdraw) {
+        CompareOverdraw(log, allocator, image);
+        return;
+    }
+
+    HueTable hues(allocator);
+    VisualizeCounts counts;
+    const int32 step = image.mode == PolyteVisualization::Triangles ? 1 : VisualizeRowStep;
+    for (int32 y = 0; y < PolyteTestScreen.y * PolyteVisualizeScale; y += step) {
+        if (!log.Check(CompareRow(image, y, hues, counts), "the colors fit in memory")) {
+            return;
+        }
+    }
+
+    const double meanShade = counts.shaded > 0 ? counts.shadeError / counts.shaded : 1.0;
+    printf("    %s Polyte visualization %u: %u pixels painted, %u tinted, wrong rest %u, wrong "
+           "color %u, wrong shade %u, %u colors, %u of %u borders distinct, mean shade error "
+           "%.4f\n",
+           log.backend, static_cast<uint32>(image.mode), counts.painted, counts.tinted,
+           counts.wrongRest, counts.wrongColor, counts.wrongShade, static_cast<uint32>(hues.Size()),
+           counts.distinct, counts.borders, meanShade);
+    (void)log.Check(counts.painted > 0 && counts.wrongRest == 0,
+                    "what Polyte did not draw keeps the dimmed screen or the reason");
+    (void)log.Check(counts.wrongColor == 0, "the same thing has one color");
+    (void)log.Check(counts.wrongShade == 0, "the shade stays in its range");
     (void)log.Check(meanShade <= VisualizeMaxMeanShadeError, "the shade follows the sphere");
-    (void)log.Check(image.mode == PolyteVisualization::RasterMode ||
-                        (borders > 0 && distinct >= borders * VisualizeMinDistinctRatio),
-                    "neighbors have different colors");
+    (void)log.Check(hues.FewAreDistinct(), "a few different things have different colors");
+    (void)log.Check(
+        !HasManyBorders(image.mode) ||
+            (counts.borders > 0 && counts.distinct >= counts.borders * VisualizeMinDistinctRatio),
+        "neighbors have different colors");
+    (void)log.Check(image.mode != PolyteVisualization::Fallback || image.wall == 0.0f ||
+                        counts.tinted > 0,
+                    "the reason is painted on the mesh Polyte did not draw");
+}
+
+void ComparePolyteOverview(PolyteTestLog& log, Span<const uint8> images,
+                           Span<const uint8> overview) noexcept {
+    const IntVec2 size(PolyteTestScreen.x * PolyteVisualizeScale,
+                       PolyteTestScreen.y * PolyteVisualizeScale);
+    constexpr int32 Columns = static_cast<int32>(layout::PolyteOverviewColumns);
+    constexpr int32 Rows = static_cast<int32>(layout::PolyteOverviewRows);
+    const usize width = static_cast<usize>(size.x);
+    const usize imageBytes = width * static_cast<usize>(size.y) * 4;
+    uint32 wrong[layout::PolyteOverviewColumns * layout::PolyteOverviewRows] = {};
+    uint32 wrongCount = 0;
+    for (int32 y = 0; y < size.y; ++y) {
+        const int32 row = math::Min(y * Rows / size.y, Rows - 1);
+        const int32 fromY = math::Min(y * Rows - row * size.y, size.y - 1);
+        for (int32 x = 0; x < size.x; ++x) {
+            const int32 column = math::Min(x * Columns / size.x, Columns - 1);
+            const int32 fromX = math::Min(x * Columns - column * size.x, size.x - 1);
+            const usize tile = static_cast<usize>(row * Columns + column);
+            const uint8* const texel =
+                &overview[(static_cast<usize>(y) * width + static_cast<usize>(x)) * 4];
+            bool same = false;
+            if (tile == 0) {
+                same = IsSource(texel, 1.0);
+            } else {
+                const uint8* const from =
+                    &images[(tile - 1) * imageBytes +
+                            (static_cast<usize>(fromY) * width + static_cast<usize>(fromX)) * 4];
+                same = texel[0] == from[0] && texel[1] == from[1] && texel[2] == from[2];
+            }
+
+            wrong[tile] += same ? 0u : 1u;
+            wrongCount += same ? 0u : 1u;
+        }
+    }
+
+    printf("    %s Polyte overview: wrong pixels", log.backend);
+    for (const uint32 count : wrong) {
+        printf(" %u", count);
+    }
+
+    printf("\n");
+    (void)log.Check(wrongCount == 0, "every overview tile is a smaller copy of its kind");
 }
 
 } // namespace sandbox

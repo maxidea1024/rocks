@@ -106,6 +106,7 @@ public:
 private:
     bool AddInstances() noexcept;
     render::PolyteCullReferenceInputs ReferenceInputs() const noexcept;
+    uint32 TrianglesOf(Span<const uint32> items) const noexcept;
     bool AddPasses(const render::SceneGpuFrame& frame, const PolyteCullCase& drawn,
                    render::RenderHandle& state, render::RenderHandle& visible,
                    render::PolyteCullCapacity& capacity) noexcept;
@@ -233,6 +234,25 @@ bool PolyteCullRun::AddPasses(const render::SceneGpuFrame& frame, const PolyteCu
     return test_.Check(stateHandle.IsOk() && visibleHandle.IsOk(), "the results are exported");
 }
 
+// 보이는 목록의 항목들이 가리키는 cluster의 삼각형 수를 더한다.
+uint32 PolyteCullRun::TrianglesOf(Span<const uint32> items) const noexcept {
+    const Span<const uint32> pages = renderer_.Pages();
+    uint32 triangles = 0;
+    for (usize item = 0; item < items.Size(); item += layout::PolyteItemWords) {
+        const uint32 place = items[item + 1];
+        const usize header =
+            usize{place >> layout::PolytePlaceUnitShift} * layout::PolyteRootPageWords +
+            layout::PolytePageHeaderWords +
+            usize{place & layout::PolytePlaceClusterBits} * layout::PolyteClusterWords;
+        triangles +=
+            (pages[header + layout::PolyteClusterTriangleWord] >> layout::PolyteTriangleCountShift &
+             layout::PolyteTriangleCountMask) +
+            1;
+    }
+
+    return triangles;
+}
+
 bool PolyteCullRun::Step(const PolyteCullCase& drawn, PolyteCullResult& out) noexcept {
     culling_.Collect(renderer_.Device(), renderer_.Polyte().Settings());
     culling_.Request(renderer_.Device(), renderer_.Handles(), renderer_.Retired());
@@ -256,6 +276,14 @@ bool PolyteCullRun::Step(const PolyteCullCase& drawn, PolyteCullResult& out) noe
              renderer_.ReadWords(visible, uint64{capacity.visible - back} * layout::PolyteItemWords,
                                  Span<uint32>(out.words.Data() + split, out.words.Size() - split));
         (void)test_.Check(ok, "the visible clusters read back");
+        if (ok) {
+            const Span<const uint32> words = out.words.View();
+            (void)test_.Check(TrianglesOf(words.Left(split)) ==
+                                      out.state[layout::PolyteStateSoftwareTriangles] &&
+                                  TrianglesOf(words.Slice(split, words.Size() - split)) ==
+                                      out.state[layout::PolyteStateHardwareTriangles],
+                              "the triangle counters match the visible clusters");
+        }
     }
 
     renderer_.Retire(state);

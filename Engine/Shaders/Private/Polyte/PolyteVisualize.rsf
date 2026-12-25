@@ -1,6 +1,8 @@
 // visibility buffer를 색으로 보인다(엔진 셰이더 타입 PolyteVisualizePixel — Docs/Design/Polyte 6.5절). 전체 화면
 // 삼각형이고 출력은 sRGB 부호 값이다.
 //
+// Overview는 화면을 칸으로 나눠 칸마다 다른 종류를 보인다. 칸의 픽셀은 출력 픽셀 하나를 골라 읽는다.
+//
 // root 상수 PolyteVisualize: polyteVisualizeDepth = (장면 깊이 안 view 사각형의 시작 xy, render 크기 zw),
 // polyteVisualizeTarget = (출력 크기 xy, PolyteVisualize* 종류 z(0이면 그린 것이 없다), 직교 투영이면 w = 1),
 // polyteVisualizeProjection = view → clip 행렬의 (00, 11, 20, 21), polyteVisualizePlane.x = 22다.
@@ -10,8 +12,10 @@
 #include "/Engine/Private/Color/ColorMaps.rsh"
 #include "/Engine/Private/Color/TransferFunctions.rsh"
 #include "/Engine/Private/Math/IntegerHash.rsh"
+#include "/Engine/Private/Polyte/PolyteInstance.rsh"
+#include "/Engine/Private/Polyte/PolytePage.rsh"
 #include "/Engine/Private/Polyte/PolyteVisibility.rsh"
-#include "/Engine/Shared/PolyteCullLayout.h"
+#include "/Engine/Shared/PolyteShadingLayout.h"
 
 // Polyte를 칠하지 않는 픽셀에 남기는 원래 색의 비율이다.
 static const float PolyteVisualizeDimScale = 0.25;
@@ -19,6 +23,10 @@ static const float PolyteVisualizeDimScale = 0.25;
 static const float PolyteVisualizeMinShade = 0.35;
 static const float3 PolyteSoftwareColor = float3(0.05, 0.25, 0.9);
 static const float3 PolyteHardwareColor = float3(1.0, 0.35, 0.02);
+static const float3 PolyteMaskColor = float3(0.0, 1.0, 0.0);
+static const float3 PolyteFixedRasterColor = float3(0.1, 0.0, 0.3);
+// 덮은 삼각형 하나가 색 지도에서 가는 정도다(1 − 2^(−n × 이 값)).
+static const float PolyteOverdrawScale = 0.15;
 
 // 이웃 픽셀과 깊이 차다. step 방향과 그 반대 가운데 작은 쪽을 쓰고, 둘 다 비었으면 0이다.
 float PolyteDepthStep(int2 pixel, int2 offset, float depth) {
@@ -57,28 +65,84 @@ float PolyteFacing(int2 pixel, float depth) {
     return lengthSquared > 0.0 ? abs(normal.z) / sqrt(lengthSquared) : 1.0;
 }
 
-// 선형 색이다.
-float3 PolyteVisualizeColor(PolyteSurface surface, uint mode) {
-    const uint3 words = polyteVisibleRead.Load3(surface.visible * (PolyteItemWords * 4u));
-    if (mode == PolyteVisualizeRasterMode) {
-        return (words.z & PolyteItemHardware) != 0u ? PolyteHardwareColor : PolyteSoftwareColor;
+// 픽셀의 섹션 상태(PolyteSection…와 셰이딩 bin)다.
+uint PolyteVisualizeSection(PolyteDrawCluster draw, PolyteCluster cluster, uint triangleIndex) {
+    return PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, triangleIndex));
+}
+
+// 해시가 색이 되는 종류의 값이다. 같은 값은 같은 색이다.
+uint PolyteVisualizeKey(PolyteDrawCluster draw, uint triangleIndex, uint mode) {
+    const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
+    uint key = HashCombine(HashPcg(draw.place), draw.row);
+    if (mode == PolyteVisualizeTriangles) {
+        key = HashCombine(key, triangleIndex);
+    } else if (mode == PolyteVisualizeGroups) {
+        const uint header = PolytePageHeaderWords + (draw.place & PolytePlaceClusterBits) * PolyteClusterWords;
+        key = HashCombine(HashPcg(polytePages.Load(cluster.page + (header + PolyteClusterGroupWord) * 4u)), draw.row);
+    } else if (mode == PolyteVisualizeInstances) {
+        key = draw.row;
+    } else if (mode == PolyteVisualizePages) {
+        key = draw.place >> PolytePlaceUnitShift;
+    } else if (mode == PolyteVisualizeMaterialCount) {
+        key = PolyteSectionRangeCount(cluster);
+    } else if (mode == PolyteVisualizeRasterBins || mode == PolyteVisualizeShadingBins) {
+        key = PolyteVisualizeSection(draw, cluster, triangleIndex) >> PolyteSectionBinShift;
     }
 
-    const uint cluster = HashCombine(HashPcg(words.y), words.x & PolyteRowMask);
-    return DistinctIndexColor(mode == PolyteVisualizeTriangles ? HashCombine(cluster, surface.triangleIndex) : cluster);
+    return key;
+}
+
+// 선형 색이다.
+float3 PolyteVisualizeColor(PolyteSurface surface, uint mode) {
+    const PolyteDrawCluster draw = LoadPolyteDrawCluster(surface.visible);
+    float3 color = DistinctIndexColor(PolyteVisualizeKey(draw, surface.triangleIndex, mode));
+    if (mode == PolyteVisualizeMask || mode == PolyteVisualizeFallback) {
+        color = PolyteMaskColor;
+    } else if (mode == PolyteVisualizeRasterMode) {
+        const uint view = polyteVisibleRead.Load((surface.visible * PolyteItemWords + 2u) * 4u);
+        color = (view & PolyteItemHardware) != 0u ? PolyteHardwareColor : PolyteSoftwareColor;
+    } else if (mode == PolyteVisualizeRasterBins) {
+        const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
+        const uint state = PolyteVisualizeSection(draw, cluster, surface.triangleIndex);
+        color = (state & PolyteSectionMaterialRaster) != 0u ? color : PolyteFixedRasterColor;
+    }
+
+    return color;
+}
+
+// 출력 픽셀 place에 보일 종류와, 그 종류의 그림에서 읽을 출력 픽셀이다. 종류 0은 원래 화면이다.
+uint3 PolyteVisualizeSource(uint2 place) {
+    const uint2 size = PolyteVisualize.polyteVisualizeTarget.xy;
+    const uint mode = PolyteVisualize.polyteVisualizeTarget.z;
+    uint3 source = uint3(place, mode);
+    if (mode == PolyteVisualizeOverview) {
+        const uint2 grid = uint2(PolyteOverviewColumns, PolyteOverviewRows);
+        const uint2 tile = min(place * grid / size, grid - 1u);
+        source = uint3(min(place * grid - tile * size, size - 1u), tile.y * grid.x + tile.x);
+    }
+
+    return source;
 }
 
 float4 PolyteVisualizePixel(float4 position : SV_Position) : SV_Target0 {
-    const float4 scene = polyteSceneColor.Load(int3(position.xy, 0));
-    const float4 dimmed = float4(scene.rgb * PolyteVisualizeDimScale, scene.a);
-    const uint mode = PolyteVisualize.polyteVisualizeTarget.z;
+    const uint3 source = PolyteVisualizeSource(uint2(position.xy));
+    const uint mode = source.z;
+    const float4 scene = polyteSceneColor.Load(int3(source.xy, 0));
+    // 그린 것이 없는 화면의 종류도 0이다. Overview의 첫 칸만 원래 밝기다.
+    const bool original = mode == 0u && PolyteVisualize.polyteVisualizeTarget.z != 0u;
+    const float4 dimmed = float4(scene.rgb * (original ? 1.0 : PolyteVisualizeDimScale), scene.a);
     if (mode == 0u) {
         return dimmed;
     }
 
     const uint4 rect = PolyteVisualize.polyteVisualizeDepth;
-    const uint2 pixel = min(
-        uint2(position.xy * float2(rect.zw) / float2(PolyteVisualize.polyteVisualizeTarget.xy)), rect.zw - 1u);
+    const float2 scale = float2(rect.zw) / float2(PolyteVisualize.polyteVisualizeTarget.xy);
+    const uint2 pixel = min(uint2((float2(source.xy) + 0.5) * scale), rect.zw - 1u);
+    if (mode == PolyteVisualizeOverdraw) {
+        const float count = polyteOverdraw.Load(int3(pixel, 0));
+        return count > 0.0 ? float4(PlasmaColorMapSrgb(1.0 - exp2(-PolyteOverdrawScale * count)), scene.a) : dimmed;
+    }
+
     const PolyteSurface surface = DecodePolyteSurface(polyteVisibilityRead.Load(int3(pixel, 0)));
     const float sceneDepth = polyteSceneDepth.Load(int3(rect.xy + pixel, 0));
     if (!surface.covered || IsPolyteSurfaceHidden(surface, sceneDepth)) {

@@ -143,10 +143,26 @@ enum class PolyteVisualization : uint8 {
     Triangles = 1,
     Clusters = 2,
     // cluster를 그린 방식이다: 소프트웨어면 파랑, 하드웨어면 주황이다.
-    RasterMode = 3
+    RasterMode = 3,
+    // Polyte가 그린 픽셀은 모두 초록이다.
+    Mask = 4,
+    // 함께 자세해지고 거칠어지는 cluster 묶음, 인스턴스, page 자리다.
+    Groups = 5,
+    Instances = 6,
+    Pages = 7,
+    // 래스터와 셰이딩의 머티리얼 묶음이다. 고정 기능 래스터는 어두운 보라다.
+    RasterBins = 8,
+    ShadingBins = 9,
+    // cluster에 든 섹션 구간의 수다.
+    MaterialCount = 10,
+    // 픽셀을 덮은 삼각형 수다. 밝을수록 많다.
+    Overdraw = 11,
+    // 원래 화면과 위의 종류를 칸마다 함께 보인다.
+    Overview = 12,
+    // 보통 메시로 그린 인스턴스와 그 이유다. Polyte가 그린 픽셀은 초록이다.
+    Fallback = 13
 };
-inline constexpr uint8 LastPolyteVisualization =
-    static_cast<uint8>(PolyteVisualization::RasterMode);
+inline constexpr uint8 LastPolyteVisualization = static_cast<uint8>(PolyteVisualization::Fallback);
 
 // view 노출 설정이다(Renderer 51.4.6절 PP1f1·PP1f2 — UE r.EyeAdaptation.MethodOverride·
 // r.EyeAdaptationQuality·LensAttenuation·BlackHistogramBucketInfluence·ExponentialTransitionDistance·

@@ -30,11 +30,14 @@ struct PolyteCullCounters {
     uint32 softwareClusters = 0;
     uint32 hardwareClusters = 0;
     uint32 materialClusters = 0;
+    // 보이는 cluster에 든 삼각형 수다.
+    uint32 softwareTriangles = 0;
+    uint32 hardwareTriangles = 0;
 };
 
 // 판의 texel 수(RGBA8 — uint 하나가 texel 하나)와 byte 수, 형식이다. 셰이더는
 // /Engine/Private/Polyte/PolyteCullCounters.rsf다.
-inline constexpr uint32 PolyteCullCountersWidth = 16;
+inline constexpr uint32 PolyteCullCountersWidth = 18;
 inline constexpr usize PolyteCullCountersBytes = PolyteCullCountersWidth * 4;
 inline constexpr graphics::PixelFormat PolyteCullCountersFormat = graphics::PixelFormat::RGBA8Unorm;
 

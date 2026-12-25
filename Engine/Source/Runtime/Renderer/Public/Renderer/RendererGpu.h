@@ -44,6 +44,7 @@
 #include <Renderer/PolyteGpu.h>
 #include <Renderer/PolyteListGpu.h>
 #include <Renderer/PolyteListRows.h>
+#include <Renderer/PolyteStatistics.h>
 #include <Renderer/PolyteViewGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/EditorPickGpu.h>
@@ -1153,6 +1154,9 @@ public:
         caps.radia = caps.global && RadiaLightingSupported(device);
         return caps;
     }
+
+    // Polyte의 지금 상태다. 화면의 값은 몇 프레임 늦다(Docs/Design/Polyte 6.5.3절).
+    PolyteStatistics PolyteStatisticsNow() const noexcept;
 
     // Polyte의 GPU 자원이다(binding 조회).
     const PolyteGpu& Polyte() const noexcept {

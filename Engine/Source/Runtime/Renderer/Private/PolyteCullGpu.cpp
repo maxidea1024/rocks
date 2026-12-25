@@ -445,6 +445,11 @@ void PolyteCullGpu::Accept(const PolyteCullCounters& counters,
                      counters.materialClusters);
     }
 
+    overflows_ += counters.nodes > capacity_.nodes || counters.clusters > capacity_.clusters ||
+                          counters.visible > capacity_.visible ||
+                          counters.materialClusters > capacity_.material
+                      ? 1u
+                      : 0u;
     // 상한을 낮춘 설정은 다음 프레임부터 따른다.
     capacity_ = grown.capacity;
 }

@@ -92,7 +92,10 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteStateLevelEnd = 13u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateInstances = 14u;
 // 머티리얼 래스터의 목록 하나에 넣으려 한 항목 수다(Main과 Post 가운데 큰 값). 용량을 넘을 수 있다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteStateMaterialClusters = 15u;
-ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 16u;
+// 보이는 목록에 든 cluster의 삼각형 수다(소프트웨어, 하드웨어 — 통계). 2^32를 넘으면 처음으로 돌아간다.
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateSoftwareTriangles = 16u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateHardwareTriangles = 17u;
+ROCKS_POLYTE_CULL_CONSTANT PolyteStateWords = 18u;
 
 // ---- PolyteCullArgsCompute가 만드는 인자(root 상수 polyteControl.z) ----
 ROCKS_POLYTE_CULL_CONSTANT PolyteArgsPostInstances = 0u;
@@ -104,7 +107,7 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteCullGroupSize = 64u;
 
 ROCKS_SHADER_STATIC_ASSERT(PolyteViewFloat4Count == PolyteViewMips + 1u,
                            "the mip counts are the last row of a view");
-ROCKS_SHADER_STATIC_ASSERT(PolyteStateMaterialClusters < PolyteStateWords,
+ROCKS_SHADER_STATIC_ASSERT(PolyteStateHardwareTriangles < PolyteStateWords,
                            "every counter needs a place in the state buffer");
 
 #undef ROCKS_POLYTE_CULL_CONSTANT

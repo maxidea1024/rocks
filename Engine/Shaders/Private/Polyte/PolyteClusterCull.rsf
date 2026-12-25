@@ -3,7 +3,7 @@
 // 크기로 래스터 방식을 골라 보이는 목록에 넣는다. Main에서 가려진 것은 Post의 후보가 된다.
 #include "/Engine/Private/Polyte/PolyteCull.rsh"
 
-void EmitPolyteCluster(PolyteItem item, bool hardware) {
+void EmitPolyteCluster(PolyteItem item, bool hardware, uint triangleCount) {
     const uint capacity = PolyteCull.polyteCapacity.z;
     uint total = 0u;
     polyteState.InterlockedAdd(PolyteStateVisible * 4u, 1u, total);
@@ -12,6 +12,8 @@ void EmitPolyteCluster(PolyteItem item, bool hardware) {
         polyteState.InterlockedAdd((hardware ? PolyteStateHardware : PolyteStateSoftware) * 4u, 1u, at);
         polyteVisible.Store3(PolyteItemOffset(at, capacity, hardware),
                              uint3(item.row, item.target, item.view | (hardware ? PolyteItemHardware : 0u)));
+        polyteState.InterlockedAdd((hardware ? PolyteStateHardwareTriangles : PolyteStateSoftwareTriangles) * 4u,
+                                   triangleCount);
     }
 }
 
@@ -43,7 +45,9 @@ void PolyteClusterCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_G
             const PolyteBoxTest box = TestPolyteBox(item, view, object, camera, asfloat(center.xyz), extent);
             if (box.visible && !box.occluded) {
                 const float edge = largestAxis * f16tof32(center.w >> 16u) * view.hardwareScale;
-                EmitPolyteCluster(item, box.crossesNear || projected < edge);
+                const uint counts = polytePages.Load(header + PolyteClusterTriangleWord * 4u);
+                EmitPolyteCluster(item, box.crossesNear || projected < edge,
+                                  ((counts >> PolyteTriangleCountShift) & PolyteTriangleCountMask) + 1u);
             } else if (box.occluded && !post) {
                 PushPolyteClusters(item, 1u, true);
             }

@@ -5,6 +5,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <Renderer/PolyteFallbackRows.h>
 #include <Renderer/PolyteShadingBinTable.h>
 
 namespace rocks::render {
@@ -37,6 +38,9 @@ public:
     // Polyte로 그리는 행의 GPU Scene 행이다. 보통 메시로 그리면 NoGpuSceneRow다.
     uint32 GpuRowOf(uint32 sceneRow) const noexcept;
 
+    // 보통 메시로 그리는 이유다. None일 때만 GpuRowOf가 행을 준다.
+    PolyteFallbackReason FallbackReasonOf(uint32 sceneRow) const noexcept;
+
     // 행이 쓰는 메시의 page가 마지막으로 바뀐 번호다(PolytePageStreaming::RevisionOf). GpuRowOf가
     // 준 행에만 부른다.
     uint64 PageRevisionOf(uint32 sceneRow) const noexcept;
@@ -48,6 +52,8 @@ public:
     const PolyteShadingBinTable& Bins() const noexcept;
 
 private:
+    PolyteFallbackReason UnusableReasonOf(uint32 sceneRow) const noexcept;
+
     const RenderScene* scene_;
     const GpuScene* gpuScene_;
     const RenderMeshTable* meshes_;

@@ -204,14 +204,31 @@ struct alignas(16) PolyteSurfaceParameters {
 // visibility buffer를 색으로 보이는 PS의 자원이다(6.5절).
 ROCKS_SHADER_PARAMETERS(Name = "PolyteVisualizeResources")
 struct alignas(16) PolyteVisualizeParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
     GraphTextureSrvParameter<shader::ShaderTexture2D<uint64>> polyteVisibilityRead;
     // 칠하기 전의 화면과 장면 깊이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> polyteSceneColor;
     GraphTextureParameter<shader::ShaderTexture2D<float>> polyteSceneDepth;
+    // 픽셀마다 덮은 삼각형 수다(6.5.1절).
+    GraphTextureParameter<shader::ShaderTexture2D<float>> polyteOverdraw;
 };
 
-// 그 상수다(64 byte — 뜻은 Polyte/PolyteVisualize.rsf).
+// 보통 메시로 그린 인스턴스의 상자를 칠하는 셰이더의 자원이다(6.5.2절). 상수는 PolyteVisualize다.
+ROCKS_SHADER_PARAMETERS(Name = "PolyteFallbackResources")
+struct alignas(16) PolyteFallbackParameters {
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteScene;
+    // 상자의 행과 색, 카메라의 행이다(Shared/PolyteVisibilityLayout.h PolyteFallback…).
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteFallbackBoxes;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteFallbackCamera;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<uint64>> polyteVisibilityRead;
+    GraphTextureParameter<shader::ShaderTexture2D<>> polyteSceneColor;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> polyteSceneDepth;
+};
+
+// 시각화의 상수다(64 byte — 뜻은 Polyte/PolyteVisualize.rsf).
 ROCKS_SHADER_PARAMETERS(Name = "PolyteVisualize", RootConstants)
 struct alignas(16) PolyteVisualizeConstants {
     shader::ShaderUint4 polyteVisualizeDepth;

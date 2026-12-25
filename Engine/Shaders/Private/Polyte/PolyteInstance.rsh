@@ -4,48 +4,9 @@
 
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Private/Polyte/PolyteDrawCluster.rsh"
+#include "/Engine/Private/Polyte/PolyteTransform.rsh"
 #include "/Engine/Shared/GpuSceneLayout.h"
 #include "/Engine/Shared/PolyteVisibilityLayout.h"
-
-// local → translated world → clip이다. 큰 좌표는 상위끼리 먼저 뺀다(GpuSceneRead.rsh와 같은 식).
-struct PolyteTransform {
-    float3 offsetHigh;
-    float3 cameraLow;
-    float4 column0;
-    float4 column1;
-    float4 column2;
-    float4x4 toClip;
-};
-
-// position과 columns는 GPU Scene 항목 안에서 변환이 있는 자리다. 현재 변환이면
-// GpuSceneCurrentPositionFloat4·GpuSceneCurrentMatrixFloat4, 이전 변환이면 GpuScenePrevious...다.
-PolyteTransform MakePolyteTransform(uint row, uint position, uint columns, float3 cameraHigh, float3 cameraLow,
-                                    float4x4 toClip) {
-    const uint scene = row * GpuSceneInstanceFloat4Count;
-    PolyteTransform transform;
-    transform.offsetHigh = polyteScene[scene + position].xyz - cameraHigh;
-    transform.cameraLow = cameraLow;
-    transform.column0 = polyteScene[scene + columns];
-    transform.column1 = polyteScene[scene + columns + 1u];
-    transform.column2 = polyteScene[scene + columns + 2u];
-    transform.toClip = toClip;
-    return transform;
-}
-
-float3 PolyteTranslatedPosition(PolyteTransform transform, float3 local) {
-    precise const float4 homogeneous = float4(local, 1.0);
-    precise const float3 relative =
-        float3(dot(homogeneous, transform.column0), dot(homogeneous, transform.column1),
-               dot(homogeneous, transform.column2));
-    precise const float3 translated = transform.offsetHigh + (relative - transform.cameraLow);
-    return translated;
-}
-
-float4 PolyteClipPosition(PolyteTransform transform, float3 local) {
-    precise const float3 translated = PolyteTranslatedPosition(transform, local);
-    precise const float4 clip = mul(float4(translated, 1.0), transform.toClip);
-    return clip;
-}
 
 // 표시 비트(GpuSceneInstanceFlag…)다.
 uint PolyteInstanceFlags(uint row) {
@@ -63,8 +24,10 @@ uint PolyteSectionState(uint row, uint section) {
     return start != 0u ? polyteSections[start - 1u + section] : 0u;
 }
 
-// 고정 기능 래스터가 그리는 섹션인가다. 숨긴 섹션은 아무도 그리지 않고, 머티리얼이 깊이를 정하는 섹션은 머티리얼
+// 고정 기능 래스터가 건너뛰는 섹션의 상태다. 숨긴 섹션은 아무도 그리지 않고, 머티리얼이 깊이를 정하는 섹션은 머티리얼
 // 래스터가 그린다.
+static const uint PolyteNotFixedRaster = PolyteSectionHidden | PolyteSectionMaterialRaster;
+
 bool IsPolyteSectionFixedRaster(uint state) {
-    return (state & (PolyteSectionHidden | PolyteSectionMaterialRaster)) == 0u;
+    return (state & PolyteNotFixedRaster) == 0u;
 }

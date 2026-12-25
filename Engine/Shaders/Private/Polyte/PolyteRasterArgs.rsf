@@ -15,4 +15,6 @@ void PolyteRasterArgsCompute() {
                                  uint4(PolyteClusterDrawVertices, added.y, 0u, 0u));
     WriteDispatchArguments(polyteRasterArguments, PolyteRasterAddedDispatchOffset,
                            DispatchArgumentsForThreads(added.x + added.y, PolyteMaterialClusterGroupSize));
+    polyteRasterArguments.Store4(PolyteRasterEveryDrawOffset,
+                                 uint4(PolyteClusterDrawVertices, counts.x + counts.y, 0u, 0u));
 }

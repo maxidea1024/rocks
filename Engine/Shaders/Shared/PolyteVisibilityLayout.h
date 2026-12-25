@@ -34,7 +34,9 @@ ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterDispatchOffset = 0u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterDrawOffset = 16u;
 // 이번 단계에 더해진 cluster(소프트웨어와 하드웨어) 전체를 thread 하나씩으로 나눈 dispatch다.
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterAddedDispatchOffset = 32u;
-ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterArgumentWords = 12u;
+// 지금까지 고른 cluster(Main과 Post, 소프트웨어와 하드웨어) 전체를 그리는 draw다(6.5.1절).
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterEveryDrawOffset = 48u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteRasterArgumentWords = 16u;
 
 // ---- 섹션 상태(PolyteSections): 섹션마다 uint 하나 ----
 // 줄의 시작 + 1은 GPU Scene 항목 WorldOffset의 w다. 0이면 표가 없고 모든 섹션의 상태는 0이다.
@@ -61,12 +63,42 @@ ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteExportCameraFloat4Count = 16u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeTriangles = 1u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeClusters = 2u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeRasterMode = 3u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeMask = 4u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeGroups = 5u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeInstances = 6u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizePages = 7u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeRasterBins = 8u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeShadingBins = 9u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeMaterialCount = 10u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeOverdraw = 11u;
+// 화면을 칸으로 나눈다. 첫 칸은 원래 화면이고, 그 뒤의 칸 n은 종류 n이다.
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeOverview = 12u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteVisualizeFallback = 13u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteOverviewColumns = 4u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteOverviewRows = 3u;
+
+// ---- Fallback의 상자 목록(PolyteFallbackBoxes): 상자마다 uint 둘 ----
+// GPU Scene 행과 색(sRGB RGBA8, R이 하위)이다.
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteFallbackBoxWords = 2u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteFallbackBoxVertices = 36u;
+// 상자를 자기 화면의 카메라로 그린다(PolyteFallbackCamera): world → clip과 clip → world의 행(카메라 상대),
+// 카메라 위치의 상위와 하위다.
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteFallbackClip = 0u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteFallbackInverseClip = 4u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteFallbackCameraHigh = 8u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteFallbackCameraLow = 9u;
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteFallbackCameraFloat4Count = 10u;
 
 ROCKS_SHADER_STATIC_ASSERT(PolyteVisibilityTriangleMask + 1u == PolyteLayoutMaxTriangles,
                            "a pixel names every triangle of a cluster");
 ROCKS_SHADER_STATIC_ASSERT(PolyteVisibilityMaxClusters ==
                                (~0u >> PolyteVisibilityTriangleBits),
                            "a pixel names every place of the visible list");
+
+ROCKS_SHADER_STATIC_ASSERT(PolyteOverviewColumns * PolyteOverviewRows == PolyteVisualizeOverview,
+                           "the overview has a tile for the screen and for every kind before it");
+ROCKS_SHADER_STATIC_ASSERT(PolyteRasterArgumentWords * 4u == PolyteRasterEveryDrawOffset + 16u,
+                           "the draw of every cluster is the last raster argument");
 
 #undef ROCKS_POLYTE_VISIBILITY_CONSTANT
 #if !defined(ROCKS_SHADER_MODEL_MAJOR)

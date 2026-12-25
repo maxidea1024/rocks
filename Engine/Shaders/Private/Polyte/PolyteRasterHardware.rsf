@@ -2,27 +2,15 @@
 // 5.5.3절, UE NaniteRasterizer.usf HWRasterizeVS·HWRasterizePS). 인스턴스 하나가 목록 뒤쪽의 cluster 하나이고, 정점은
 // page에서 읽는다. PS는 색 없이 visibility buffer에 가장 가까운 값을 남긴다.
 #include "/Engine/Private/Polyte/PolyteRaster.rsh"
-#include "/Engine/Private/Polyte/PolyteCullSide.rsh"
+#include "/Engine/Private/Polyte/PolyteRasterCorner.rsh"
 
 void PolyteRasterHardwareVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID,
                                 out float4 position : SV_Position, out nointerpolation uint2 surface : TEXCOORD0) {
     const uint fromBack = polyteStateRead.Load(PolyteStateMainHardware * 4u) + instanceId;
     const uint visible = PolyteRaster.polyteRasterSize.z - 1u - fromBack;
-    const PolyteDrawCluster draw = LoadPolyteDrawCluster(visible);
-    const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
-    const uint index = vertexId / 3u;
-    // NaN 위치의 삼각형은 버려진다.
-    position = asfloat(0x7FC00000u).xxxx;
-    surface = uint2(0u, PolyteCullNone);
-    if (index < cluster.triangleCount) {
-        const uint state = PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, index));
-        if (IsPolyteSectionFixedRaster(state)) {
-            const uint corner = LoadPolyteTriangle(polytePages, cluster, index)[vertexId % 3u];
-            position = PolyteClipPosition(LoadPolyteTransform(draw), LoadPolytePosition(polytePages, cluster, corner));
-            surface = uint2(PolyteSurfaceCode(visible, index),
-                            PolyteCullSideOf(state, draw.flags, PolyteIsFlipped(draw.row)));
-        }
-    }
+    const PolyteRasterCorner corner = LoadPolyteRasterCorner(visible, vertexId, PolyteNotFixedRaster);
+    position = corner.position;
+    surface = uint2(PolyteSurfaceCode(visible, corner.triangleIndex), corner.side);
 }
 
 [earlydepthstencil]

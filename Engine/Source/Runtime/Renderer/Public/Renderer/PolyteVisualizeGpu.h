@@ -8,11 +8,14 @@
 #include <RenderBase/ShaderSet.h>
 #include <RenderData/ViewDesc.h>
 #include <RenderGraph/GraphTypes.h>
+#include <Renderer/PolyteFallbackGpu.h>
+#include <Renderer/PolyteOverdrawGpu.h>
 #include <Renderer/PostShaderPass.h>
 
 namespace rocks::render {
 
-class PostCanvasText;
+struct PolyteFallbackRows;
+struct PolyteStatistics;
 struct PolyteViewOutput;
 struct SceneGpuFrame;
 struct ViewConstants;
@@ -23,6 +26,15 @@ struct PolyteVisualizeInputs {
     // 그린 결과다. 비었으면 화면 전체를 어둡게 한다.
     const PolyteViewOutput* drawn = nullptr;
     const ViewConstants* view = nullptr;
+    // PolyteBinding의 page와 섹션 상태 표다. drawn이 비었으면 null이어도 된다.
+    GraphBufferView pages;
+    GraphBufferView sections;
+    // GPU Scene 항목과 보통 메시로 그린 인스턴스다. Fallback만 읽는다. fallbacks가 null이면 이유를
+    // 칠하지 않는다.
+    GraphBufferView scene;
+    const PolyteFallbackRows* fallbacks = nullptr;
+    // 화면에 글자로 쓸 통계다(null이면 쓰지 않는다).
+    const PolyteStatistics* statistics = nullptr;
     // 장면 깊이와 그 안 view 사각형의 시작, 그 사각형의 크기다.
     GraphTexture sceneDepth;
     IntVec2 depthOrigin;
@@ -34,12 +46,8 @@ struct PolyteVisualizeInputs {
     graphics::PixelFormat targetFormat = graphics::PixelFormat::Unknown;
 };
 
-// 종류의 이름과 색의 뜻을 왼쪽 위에 더한다. 더한 줄 수를 준다.
-ROCKS_RENDERER_API uint32 AddPolyteVisualizationLabels(PostCanvasText& canvas,
-                                                       PolyteVisualization mode) noexcept;
-
-// Polyte가 그린 삼각형, cluster, 래스터 방식을 색으로 보인다(Docs/Design/Polyte 6.5절, UE
-// NaniteVisualizationData). 후처리 사슬이 톤 매핑 뒤에 부른다.
+// Polyte가 그린 것을 색으로 보인다(Docs/Design/Polyte 6.5절, UE NaniteVisualizationData). 후처리
+// 사슬이 톤 매핑 뒤에 부르고, 글자는 AddPolyteVisualizationLabels가 따로 더한다.
 //
 // 사용 예(렌더 lane):
 //   PolyteVisualizeInputs inputs;
@@ -67,6 +75,8 @@ public:
 private:
     Allocator* allocator_;
     PostShaderPass shader_;
+    PolyteOverdrawGpu overdraw_;
+    PolyteFallbackGpu fallback_;
 };
 
 } // namespace rocks::render

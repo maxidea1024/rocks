@@ -2,6 +2,7 @@
 
 #include <Renderer/GpuScene.h>
 #include <Renderer/PolyteSectionTable.h>
+#include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RendererPolyte.h>
 #include <Shared/PolyteCullLayout.h>
@@ -24,22 +25,50 @@ PolyteRowSource::PolyteRowSource(const RenderScene& scene, const GpuScene& gpuSc
 }
 
 uint32 PolyteRowSource::GpuRowOf(uint32 sceneRow) const noexcept {
-    if (sections_ == nullptr || !sections_->IsDrawable(sceneRow)) {
-        return NoGpuSceneRow;
+    return FallbackReasonOf(sceneRow) == PolyteFallbackReason::None ? gpuScene_->GpuRowOf(sceneRow)
+                                                                    : NoGpuSceneRow;
+}
+
+PolyteFallbackReason PolyteRowSource::FallbackReasonOf(uint32 sceneRow) const noexcept {
+    if (sections_ == nullptr) {
+        return PolyteFallbackReason::Off;
     }
 
     const uint32 mesh = PolyteRowOf(*scene_, sceneRow, *meshes_);
-    if (mesh == NoPolyteMesh || !polyte_->Streaming().IsReady(mesh)) {
-        return NoGpuSceneRow;
+    if (mesh == NoPolyteMesh) {
+        return UnusableReasonOf(sceneRow);
+    }
+
+    const uint32 gpuRow = gpuScene_->GpuRowOf(sceneRow);
+    if (!sections_->IsDrawable(sceneRow) || gpuRow == NoGpuSceneRow ||
+        gpuRow > polyte_layout::PolyteRowMask) {
+        return PolyteFallbackReason::Shaders;
+    }
+
+    if (!polyte_->Streaming().IsReady(mesh)) {
+        return PolyteFallbackReason::NotLoaded;
     }
 
     const bool masked = scene_->PolyteMaterialsOf(sceneRow) == PolyteMaterials::Masked;
     const bool allowed = !masked || polyte_->Settings().allowMasked ||
                          (scene_->Flags(sceneRow) & RenderInstancePolyteForceMasked) != 0;
-    const uint32 gpuRow = gpuScene_->GpuRowOf(sceneRow);
-    return allowed && gpuRow != NoGpuSceneRow && gpuRow <= polyte_layout::PolyteRowMask
-               ? gpuRow
-               : NoGpuSceneRow;
+    return allowed ? PolyteFallbackReason::None : PolyteFallbackReason::Masked;
+}
+
+// PolyteRowOf가 행을 주지 않은 까닭이다.
+PolyteFallbackReason PolyteRowSource::UnusableReasonOf(uint32 sceneRow) const noexcept {
+    if (scene_->Kind(sceneRow) != RenderInstanceKind::StaticMesh) {
+        return PolyteFallbackReason::NotStaticMesh;
+    }
+
+    if ((scene_->Flags(sceneRow) & RenderInstanceNoPolyte) != 0) {
+        return PolyteFallbackReason::Component;
+    }
+
+    // 메시에 데이터가 없으면 머티리얼을 고쳐도 소용없다.
+    const RenderMesh* const mesh = meshes_->Find(scene_->Mesh(sceneRow));
+    return mesh == nullptr || mesh->polyteRow == NoPolyteMesh ? PolyteFallbackReason::NoData
+                                                              : PolyteFallbackReason::Material;
 }
 
 uint64 PolyteRowSource::PageRevisionOf(uint32 sceneRow) const noexcept {

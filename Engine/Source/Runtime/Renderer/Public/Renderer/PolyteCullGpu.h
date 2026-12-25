@@ -102,6 +102,11 @@ public:
         return counters_;
     }
 
+    // 용량을 넘은 카운터를 읽은 횟수다. 넘친 프레임은 cluster가 빠졌을 수 있다.
+    uint64 Overflows() const noexcept {
+        return overflows_;
+    }
+
     const PolyteCullCapacity& Capacity() const noexcept {
         return capacity_;
     }
@@ -147,6 +152,7 @@ private:
     Lists lists_;
     PolyteCullCapacity capacity_;
     PolyteCullCounters counters_;
+    uint64 overflows_ = 0;
     // 카운터를 옮긴 판과 진행 readback이다.
     RenderHandle board_;
     ReadbackRing ring_;

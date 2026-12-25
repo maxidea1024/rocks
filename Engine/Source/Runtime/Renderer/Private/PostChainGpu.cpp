@@ -13,6 +13,7 @@
 #include <RenderBase/PipelineStatePresets.h>
 #include <Renderer/ExposureIlluminance.h>
 #include <Renderer/MiniFont.h>
+#include <Renderer/PolyteVisualizeLabels.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostExposureReadback.h>
@@ -3206,7 +3207,8 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         }
 
         PostCanvasText labels;
-        (void)AddPolyteVisualizationLabels(labels, source.mode);
+        (void)AddPolyteVisualizationLabels(
+            labels, {source.mode, source.targetSize, source.statistics, source.fallbacks});
         const bool invert = invertAlpha && lastStage == PostChainStage::VisualizePolyte;
         if (auto pass = addLabels(outputs.visualizePolytePixels, polyteTarget, labels, invert);
             !pass) {

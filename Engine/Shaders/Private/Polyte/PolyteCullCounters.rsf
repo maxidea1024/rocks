@@ -2,7 +2,7 @@
 // Docs/Design/Polyte 5.4.4절). texel 하나가 uint 하나의 byte 넷(R = 하위) ÷ 255다. CPU는 DecodePolyteCullCounters로 읽는다.
 #include "/Engine/Private/Polyte/PolyteCull.rsh"
 
-[numthreads(16, 1, 1)]
+[numthreads(18, 1, 1)]
 void PolyteCullCountersCompute(uint groupIndex : SV_GroupIndex) {
     // 그룹 하나의 thread가 PolyteStateWords개다.
     const uint value = polyteState.Load(groupIndex * 4u);

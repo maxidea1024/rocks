@@ -14,12 +14,14 @@
 #include <Core/Math/Quaternion.h>
 #include <RenderGraph/GraphPassAccesses.h>
 #include <Renderer/InstanceCullingGpu.h>
+#include <Renderer/PolyteFallbackRows.h>
 #include <Renderer/PolyteViewGpu.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererGpu.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <Shared/GpuSceneLayout.h>
 #include <Shared/PolyteCullLayout.h>
+#include <Shared/PolyteShadingLayout.h>
 #include <Shared/PolyteVisibilityLayout.h>
 #include <Shared/VelocityLayout.h>
 #endif
@@ -47,11 +49,19 @@ constexpr uint32 ExportAnimatedSection = 1;
 constexpr double ExportRelativeTolerance = 2.0e-3;
 constexpr double ExportVelocityTolerance = 1.0e-4;
 constexpr double ExportRatioTolerance = 1.0e-3;
-constexpr render::PolyteVisualization ExportVisualizations[] = {
-    render::PolyteVisualization::Triangles, render::PolyteVisualization::Clusters,
-    render::PolyteVisualization::RasterMode};
-constexpr usize ExportVisualizationCount =
-    sizeof(ExportVisualizations) / sizeof(ExportVisualizations[0]);
+// None 뒤의 모든 종류를 칠한다. 차례가 종류 − 1이다.
+constexpr usize ExportVisualizationCount = render::LastPolyteVisualization;
+// 화소 애니메이션 섹션의 셰이딩 bin이다.
+constexpr uint32 ExportAnimatedBin = 3;
+// 보통 메시로 그린 인스턴스의 색과, 상자의 크기(PolyteFallback.rsf의 식)다. 벽이 그 안을 지난다.
+constexpr Color ExportFallbackColor{250, 40, 130};
+constexpr double ExportFallbackExtent = 100.5 * 1.01 + 1.0;
+// 상자의 면에 이 비율보다 가까운 픽셀은 안팎을 가리지 않는다.
+constexpr double ExportFallbackMargin = 0.01;
+
+constexpr render::PolyteVisualization ExportVisualizationAt(usize index) noexcept {
+    return static_cast<render::PolyteVisualization>(index + 1);
+}
 
 struct ExportInstance {
     Mat4d linear;
@@ -72,7 +82,7 @@ struct ExportCase {
 struct ExportImage {
     explicit ExportImage(Allocator& allocator) noexcept
         : visible(allocator), pixels(allocator), depth(allocator), velocity(allocator),
-          painted(allocator) {
+          painted(allocator), fallback(allocator) {
     }
 
     Array<uint32> visible;
@@ -80,8 +90,10 @@ struct ExportImage {
     // 장면 버퍼 전체다.
     Array<float> depth;
     Array<Float16> velocity;
-    // 시각화 하나다.
+    // 시각화를 차례로 이은 것이다.
     Array<uint8> painted;
+    // view의 픽셀마다 PolyteVisualizeImage::fallback이다.
+    Array<uint8> fallback;
 };
 
 class PolyteExportRun {
@@ -89,7 +101,8 @@ public:
     PolyteExportRun(PolyteTestLog& test, graphics::Device& device, Allocator& allocator,
                     render::ShaderSet& shaders) noexcept
         : test_(test), renderer_(test, device, allocator, shaders), views_(allocator),
-          scene_(allocator), candidates_(allocator), instances_(allocator), allocator_(allocator) {
+          scene_(allocator), candidates_(allocator), instances_(allocator), fallbacks_(allocator),
+          allocator_(allocator) {
     }
 
     bool Open(render::ShaderSet& shaders, PolyteTestMesh& large, PolyteTestMesh& small) noexcept;
@@ -111,7 +124,7 @@ private:
     bool AddColorClear(render::RenderGraph& graph, render::GraphTexture texture,
                        const graphics::ClearColor& clear) noexcept;
     bool AddWall(render::RenderGraph& graph, render::GraphTexture depth) noexcept;
-    bool AddVisualizations(const render::SceneGpuFrame& frame,
+    bool AddVisualizations(const render::SceneGpuFrame& frame, const render::PolyteViewInputs& view,
                            const render::PolyteViewOutput& drawn, render::GraphTexture depth,
                            Exported& out) noexcept;
     bool AddPasses(const render::SceneGpuFrame& frame, const ExportCase& drawn,
@@ -120,6 +133,10 @@ private:
     void Compare(const ExportCase& drawn, const ExportImage& image) noexcept;
     void CompareVisualizations(const ExportCase& drawn, const Exported& from,
                                ExportImage& image) noexcept;
+    // 벽의 픽셀마다 보통 메시의 상자 안인지 적는다.
+    bool FillFallback(bool wall, Array<uint8>& out) const noexcept;
+    // 픽셀의 깊이에서 되살린 world 자리다.
+    Vec3d WorldAt(int32 x, int32 y, double depth) const noexcept;
     // 픽셀의 깊이에서 되살린 자리의 velocity(xy)와 깊이 비(z)다.
     Vec3d VelocityAt(const ExportInstance& instance, int32 x, int32 y, double depth) const noexcept;
 
@@ -133,6 +150,10 @@ private:
     Array<render::PolyteCullCandidate> candidates_;
     // 차례가 행이다.
     Array<ExportInstance> instances_;
+    // Polyte로 그리지 않은 인스턴스다. 행이 instances_ 뒤다.
+    render::PolyteFallbackRows fallbacks_;
+    Mat4d fallbackLinear_ = Mat4d::Identity();
+    Vec3d fallbackPosition_;
     Allocator& allocator_;
 };
 
@@ -182,7 +203,12 @@ bool PolyteExportRun::AddScene() noexcept {
         }
     }
 
-    return true;
+    fallbackLinear_ = Mat4d::Scale(Vec3d(-1.5, 0.8, 1.1)) * turn;
+    fallbackPosition_ = PolytePlace(ExportWallDistance, 20.0);
+    fallbacks_.boxes.Clear();
+    return AppendPolyteInstance(scene_, fallbackLinear_, fallbackPosition_, 0) &&
+           fallbacks_.boxes.TryPushBack(render::PolyteFallbackBox{
+               static_cast<uint32>(instances_.Size()), ExportFallbackColor.ToPackedABGR()});
 }
 
 void PolyteExportRun::MakeView() noexcept {
@@ -200,6 +226,17 @@ void PolyteExportRun::MakeView() noexcept {
         constants_.translatedWorldToClip[row][1] += ExportJitter.y * w;
     }
 
+    Mat4d clip;
+    for (uint32 row = 0; row < 4; ++row) {
+        for (uint32 column = 0; column < 4; ++column) {
+            clip.m[row * 4 + column] = constants_.translatedWorldToClip[row][column];
+        }
+    }
+
+    auto inverse = clip.TryInverse();
+    (void)test_.Check(inverse.IsOk(), "the view has an inverse");
+    constants_.clipToTranslatedWorld =
+        render::ToShaderMatrix(inverse ? inverse.Value() : Mat4d::Identity());
     constants_.cameraPositionHigh = camera.positionHigh;
     constants_.cameraPositionLow = camera.positionLow;
     render::SplitDoubleFloat(previousCamera_, constants_.prevCameraPositionHigh,
@@ -238,8 +275,9 @@ bool PolyteExportRun::AddWall(render::RenderGraph& graph, render::GraphTexture d
         .IsOk();
 }
 
-// 한 가지 색인 화면에 세 종류를 칠한다.
+// 한 가지 색인 화면에 모든 종류를 칠한다.
 bool PolyteExportRun::AddVisualizations(const render::SceneGpuFrame& frame,
+                                        const render::PolyteViewInputs& view,
                                         const render::PolyteViewOutput& drawn,
                                         render::GraphTexture depth, Exported& out) noexcept {
     render::RenderGraph& graph = frame.graph;
@@ -260,6 +298,10 @@ bool PolyteExportRun::AddVisualizations(const render::SceneGpuFrame& frame,
     render::PolyteVisualizeInputs inputs;
     inputs.drawn = &drawn;
     inputs.view = &constants_;
+    inputs.pages = view.meshes->pages;
+    inputs.sections = view.sections;
+    inputs.scene = view.scene;
+    inputs.fallbacks = &fallbacks_;
     inputs.sceneDepth = depth;
     inputs.depthOrigin = ExportOrigin;
     inputs.renderSize = PolyteTestScreen;
@@ -273,7 +315,7 @@ bool PolyteExportRun::AddVisualizations(const render::SceneGpuFrame& frame,
             return false;
         }
 
-        inputs.mode = ExportVisualizations[index];
+        inputs.mode = ExportVisualizationAt(index);
         inputs.target = target.Value();
         const bool added = views_.Visualizer().AddPass(frame, inputs).IsOk();
         auto exported = graph.ExportTexture(target.Value(), graphics::ResourceAccess::CopySource);
@@ -290,7 +332,8 @@ bool PolyteExportRun::AddVisualizations(const render::SceneGpuFrame& frame,
 bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const ExportCase& drawn,
                                 Exported& out) noexcept {
     render::RenderGraph& graph = frame.graph;
-    constexpr uint32 Sections[] = {layout::PolyteSectionPixelAnimation};
+    constexpr uint32 Sections[] = {layout::PolyteSectionPixelAnimation |
+                                   ExportAnimatedBin << layout::PolyteSectionBinShift};
     auto scene = render::UploadFloat4Buffer(graph, scene_.View(), "PolyteTestScene");
     auto sections =
         render::UploadUintBuffer(graph, Span<const uint32>(Sections), "PolyteTestSections");
@@ -344,7 +387,7 @@ bool PolyteExportRun::AddPasses(const render::SceneGpuFrame& frame, const Export
                     .IsOk(),
             "the velocity export is recorded") &&
         renderer_.AddVisibilityRead(graph, main.Value().visibility, out.words) &&
-        AddVisualizations(frame, main.Value(), depth.Value(), out);
+        AddVisualizations(frame, inputs, main.Value(), depth.Value(), out);
     const auto handleOf = [](const Result<render::RenderHandle>& exported) noexcept {
         return exported ? exported.Value() : render::RenderHandle{};
     };
@@ -373,6 +416,39 @@ bool PolyteExportRun::Read(const Exported& from, ExportImage& out) noexcept {
                        "the images read back");
 }
 
+Vec3d PolyteExportRun::WorldAt(int32 x, int32 y, double depth) const noexcept {
+    const double ndcX = (x + 0.5) * 2.0 / PolyteTestScreen.x - 1.0 - ExportJitter.x;
+    const double ndcY = 1.0 - (y + 0.5) * 2.0 / PolyteTestScreen.y - ExportJitter.y;
+    const Vec3d ray = PolyteTestForward + PolyteTestRight * (ndcX / constants_.viewToClip[0][0]) +
+                      Vec3d(0.0, 0.0, ndcY / constants_.viewToClip[1][1]);
+    return PolytePlace(0.0, 0.0) + ray * (PolyteTestNear / depth);
+}
+
+bool PolyteExportRun::FillFallback(bool wall, Array<uint8>& out) const noexcept {
+    auto inverse = fallbackLinear_.TryInverse();
+    if (!inverse || !out.TryResize(static_cast<usize>(PolyteTestScreen.x) *
+                                   static_cast<usize>(PolyteTestScreen.y))) {
+        return false;
+    }
+
+    usize place = 0;
+    for (int32 y = 0; y < PolyteTestScreen.y; ++y) {
+        for (int32 x = 0; x < PolyteTestScreen.x; ++x, ++place) {
+            const Vec3d local = inverse.Value().TransformVector(
+                WorldAt(x, y, PolyteTestNear / ExportWallDistance) - fallbackPosition_);
+            const double reach =
+                math::Max(math::Abs(local.x), math::Max(math::Abs(local.y), math::Abs(local.z))) /
+                ExportFallbackExtent;
+            const uint8 inside = reach < 1.0 ? PolyteFallbackInside : uint8{0};
+            const bool unsure = math::Abs(reach - 1.0) < ExportFallbackMargin;
+            // 벽이 없으면 깊이가 하늘이다.
+            out[place] = !wall ? uint8{0} : unsure ? PolyteFallbackUnsure : inside;
+        }
+    }
+
+    return true;
+}
+
 Vec3d PolyteExportRun::VelocityAt(const ExportInstance& instance, int32 x, int32 y,
                                   double depth) const noexcept {
     const Vec3d up(0.0, 0.0, 1.0);
@@ -381,10 +457,7 @@ Vec3d PolyteExportRun::VelocityAt(const ExportInstance& instance, int32 x, int32
     const double ndcX = (x + 0.5) * 2.0 / PolyteTestScreen.x - 1.0 - ExportJitter.x;
     const double ndcY = 1.0 - (y + 0.5) * 2.0 / PolyteTestScreen.y - ExportJitter.y;
     const double distance = PolyteTestNear / depth;
-    const Vec3d world =
-        PolytePlace(0.0, 0.0) +
-        (PolyteTestForward + PolyteTestRight * (ndcX * halfWidth) + up * (ndcY * halfHeight)) *
-            distance;
+    const Vec3d world = WorldAt(x, y, depth);
     auto inverse = instance.linear.TryInverse();
     const Vec3d local =
         inverse ? inverse.Value().TransformVector(world - instance.position) : Vec3d(0.0, 0.0, 0.0);
@@ -480,19 +553,34 @@ void PolyteExportRun::CompareVisualizations(const ExportCase& drawn, const Expor
     painted.wall = drawn.second ? static_cast<float>(PolyteTestNear / ExportWallDistance) : 0.0f;
     painted.sphereCenter =
         Vec3d(Dot(center, PolyteTestForward), Dot(center, PolyteTestRight), center.z);
+    const uint32 bins[] = {0, 0, ExportAnimatedBin, 0};
+    painted.pages = renderer_.Pages();
+    painted.bins = Span<const uint32>(bins);
+    painted.fallback = image.fallback.View();
+    painted.fallbackColor = ExportFallbackColor;
     const usize bytes = static_cast<usize>(PolyteTestScreen.x) *
                         static_cast<usize>(PolyteTestScreen.y) *
                         static_cast<usize>(PolyteVisualizeScale * PolyteVisualizeScale) * 4;
+    if (!test_.Check(image.painted.TryResize(bytes * ExportVisualizationCount) &&
+                         FillFallback(drawn.second, image.fallback),
+                     "the painted screens fit in memory")) {
+        return;
+    }
+
     for (usize index = 0; index < ExportVisualizationCount; ++index) {
-        if (!test_.Check(image.painted.TryResize(bytes) &&
-                             renderer_.ReadTexture(from.painted[index], image.painted.View()),
+        const Span<uint8> screen = image.painted.View().Slice(index * bytes, bytes);
+        if (!test_.Check(renderer_.ReadTexture(from.painted[index], screen),
                          "the painted screen reads back")) {
             return;
         }
 
-        painted.mode = ExportVisualizations[index];
-        painted.painted = image.painted.View();
-        ComparePolyteVisualization(test_, allocator_, painted);
+        painted.mode = ExportVisualizationAt(index);
+        painted.painted = screen;
+        if (painted.mode == render::PolyteVisualization::Overview) {
+            ComparePolyteOverview(test_, image.painted.View().Left(index * bytes), screen);
+        } else {
+            ComparePolyteVisualization(test_, allocator_, painted);
+        }
     }
 }
 

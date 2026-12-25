@@ -50,6 +50,7 @@
 #include <Renderer/PostVisualizeHdr.h>
 #include <Renderer/PostVisualizeSuperResolution.h>
 #include <Renderer/RadiaCaptureDraws.h>
+#include <Renderer/PolyteFallbackRows.h>
 #include <Renderer/PolyteRowSource.h>
 #include <Renderer/RadiaCardView.h>
 #include <Renderer/RadiaScene.h>
@@ -713,6 +714,15 @@ usize SelectLightGridFeedbackView(Span<const RenderViewResult> views, uint32 tur
 }
 
 } // namespace
+
+PolyteStatistics RendererGpu::PolyteStatisticsNow() const noexcept {
+    PolyteStatistics statistics;
+    statistics.culling = polyteViews_.Culling().Counters();
+    statistics.overflows = polyteViews_.Culling().Overflows();
+    statistics.streaming = renderer_->Polyte().Streaming().Stats();
+    statistics.quality = renderer_->Polyte().Streaming().Quality();
+    return statistics;
+}
 
 void RendererGpu::CollectSceneReadbacks(graphics::Device& device, RenderSceneId scene) noexcept {
     lastFrameExposureReadbacksCollected_ = 0;
@@ -17276,6 +17286,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             // Polyte 시각화(Docs/Design/Polyte 6.5절)다. 값은 사슬을 넣는 동안만 읽힌다.
             PostPolyteVisualizationInputs polyteVisualization;
+            PolyteFallbackRows polyteFallbacks(*allocator_);
+            PolyteStatistics polyteStatistics;
             if (view.view.polyteVisualization != PolyteVisualization::None &&
                 view.view.postProcessing && !view.skyLightCapture && !view.reflectionCapture) {
                 if (polyteViews_.IsOpen()) {
@@ -17285,6 +17297,29 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     source.mode = view.view.polyteVisualization;
                     source.drawn = &polyteDrawn;
                     source.view = &view.constants;
+                    source.sections = polyteSections;
+                    source.scene = instanceDataView.Value();
+                    if (const PolyteBinding* const binding = polyte_.Binding();
+                        binding != nullptr) {
+                        source.pages = binding->pages;
+                    }
+
+                    polyteStatistics = PolyteStatisticsNow();
+                    source.statistics = &polyteStatistics;
+                    if (source.mode == PolyteVisualization::Fallback) {
+                        const bool drawsPolyte =
+                            view.view.renderPath == RenderPath::Deferred && !view.view.wireframe;
+                        if (auto collected = CollectPolyteFallbacks(
+                                {renderScene, gpuScene, &renderer_->Meshes(), &renderer_->Polyte(),
+                                 view.MeshRows(), drawsPolyte},
+                                polyteFallbacks);
+                            !collected) {
+                            return collected;
+                        }
+
+                        source.fallbacks = &polyteFallbacks;
+                    }
+
                     source.sceneDepth = output.depth;
                     source.depthOrigin = view.view.viewRectMin;
                     source.renderSize = view.view.renderSize;
