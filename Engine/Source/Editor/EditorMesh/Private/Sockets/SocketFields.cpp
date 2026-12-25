@@ -1,5 +1,6 @@
 #include "SocketFields.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <UiFramework/Controls/RotatorInputBox.h>
 

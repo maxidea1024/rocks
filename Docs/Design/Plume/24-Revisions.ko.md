@@ -224,3 +224,4 @@
 - [24.112 PU7c Light 모으기 구현 리뷰](24-Revisions/24.112-Pu7cImplementationReview.ko.md)
 - [24.113 PU7d Mesh 준비 설계 리뷰](24-Revisions/24.113-Pu7dDesignReview.ko.md)
 - [24.114 PU7d1·PU7d2 구현 리뷰](24-Revisions/24.114-Pu7d12ImplementationReview.ko.md)
+- [24.115 PU7d3a·PU7d3b 구현 리뷰](24-Revisions/24.115-Pu7d3ImplementationReview.ko.md)
