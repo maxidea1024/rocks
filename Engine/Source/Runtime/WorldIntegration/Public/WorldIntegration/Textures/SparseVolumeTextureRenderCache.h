@@ -9,19 +9,21 @@
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <RenderData/RenderSparseVolumeTextureDesc.h>
+#include <Texture/SparseVolumeTextureData.h>
 #include <WorldIntegration/Textures/SparseVolumeTextureRenderInfo.h>
 #include <WorldIntegration/Textures/StreamedBulkSparseVolumeTextureStreamSource.h>
 
 namespace rocks {
 
+class Package;
 class SparseVolumeTexture;
 
 // SVT 에셋(AssetId)마다 렌더러 추가 desc 하나를 만드는 캐시다(Docs/Design/Renderer 48.9절 10 —
 // SVT3b, TextureRenderCache와 같은 모양). 쓰는 쪽(RenderSceneConnection)이 Acquire로 사용을 알리면
-// 에셋을 요청하고, 패키지가 공개되면 프레임마다 ValidateSparseVolumeTextureFrame을 통과시킨 뒤
-// 쿠킹 배열을 캐시 사본으로 옮겨 RootOnly desc와 StreamedBulk 소스를 만든다. 쓰는 쪽은 Find의
-// desc를 추가 packet에 값으로 싣는다. 렌더러는 추가 때 배열을 복사하고 root 밖 tile은 소스로
-// 읽는다.
+// 에셋을 요청하고, 패키지가 공개되면 프레임마다 상주 bulk를 캐시 저장소에 풀어
+// (DecodeSparseVolumeTextureFrame — 검증을 포함한다) RootOnly desc와 StreamedBulk 소스를 만든다.
+// 쓰는 쪽은 Find의 desc를 추가 packet에 값으로 싣는다. 렌더러는 추가 때 배열을 복사하고 root 밖
+// tile은 소스로 읽는다.
 //
 // 사용 예(게임 lane):
 //   SparseVolumeTextureRenderCache cache(allocator, assets.Manager());
@@ -96,20 +98,17 @@ private:
         }
     };
 
-    // desc와 그 배열 사본이다(프레임 span이 가리킨다).
+    // desc와 그 배열이다(프레임 span이 data와 mips를 가리킨다).
     struct Storage {
         explicit Storage(Allocator& allocator) noexcept
-            : frames(allocator), placements(allocator), mips(allocator), words(allocator),
-              counts(allocator), bytes(allocator) {
+            : data(allocator), frames(allocator), placements(allocator), mips(allocator) {
         }
 
         render::RenderSparseVolumeTextureDesc desc;
+        Array<SparseVolumeTextureFrameData> data;
         Array<render::RenderSparseVolumeTextureFrameDesc> frames;
         Array<SparseVolumeTextureFramePlacement> placements;
         Array<render::RenderSparseVolumeMipPages> mips;
-        Array<uint32> words;
-        Array<uint16> counts;
-        Array<uint8> bytes;
     };
 
     struct Entry {
@@ -125,10 +124,11 @@ private:
 
     void OnReady(AssetId svt, uint64 serial, Result<AssetLease> lease) noexcept;
     void Build(AssetId svt, Entry& entry) noexcept;
-    // 에셋 프레임을 검증해 storage에 desc·배열 사본을 만들고 프레임 bulk를 bulks에 모은다(소스는
-    // 아직 없다). 오류: 프레임 없음·형식·mip 수 불일치 CorruptData, 프레임 검증 오류, 할당 실패.
+    // 에셋 프레임의 상주 bulk를 package에서 읽어 storage에 풀고 desc를 만들며 프레임 bulk를 bulks에
+    // 모은다(소스는 아직 없다). 오류: 프레임 없음·형식·mip 수 불일치·상주 bulk 손상 CorruptData,
+    // 상주 bulk 읽기 오류(서버 쿠킹처럼 비어 있으면 InvalidArgument), 할당 실패.
     static Result<void>
-    Fill(const SparseVolumeTexture& asset, Storage& storage,
+    Fill(const SparseVolumeTexture& asset, const Package& package, Storage& storage,
          Array<StreamedBulkSparseVolumeTextureStreamSource::Frame>& bulks) noexcept;
     // 소스를 놓는다(Detach·캐시 참조 Drop).
     static void ReleaseSource(Entry& entry) noexcept;

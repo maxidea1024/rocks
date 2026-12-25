@@ -6,20 +6,20 @@
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector4.h>
 #include <Meta/Annotations.h>
-#include <Texture/SparseVolumeTextureData.h>
+#include <Texture/SparseVolumeTextureFrame.h>
 #include <Texture/SparseVolumeTextureSourceFrame.h>
 #include <Texture/TextureEnums.h>
 
 // sparse volume texture 에셋이다(Docs/Design/Renderer 48.7절 3, UE 5.8 USparseVolumeTexture·
 // UStreamableSparseVolumeTexture·UStaticSparseVolumeTexture·UAnimatedSparseVolumeTexture). 프레임은
-// 에셋 안의 SparseVolumeTextureFrameData 배열이다(UE의 프레임 객체 USparseVolumeTextureFrame은 두지
+// 에셋 안의 SparseVolumeTextureFrame 배열이다(UE의 프레임 객체 USparseVolumeTextureFrame은 두지
 // 않는다 — 소비자가 (에셋, 프레임 index)를 렌더러에 준다). 기본값은 UE 생성자 값이다. 쿠킹 데이터는
-// 빌더 (TextureTools/SparseVolumeTextureBuild.h)가 채운다.
+// 쿠킹 처리기(TextureTools/SparseVolumeTextureCook.h)가 채운다.
 //
 // 사용 예:
 //   const SparseVolumeTexture& svt = ...;
 //   for (int32 frame = 0; frame < svt.FrameCount(); ++frame) {
-//       const SparseVolumeTextureFrameData& data = svt.frames[usize(frame)];
+//       const SparseVolumeTextureFrame& cooked = svt.frames[usize(frame)];
 //   }
 namespace rocks {
 
@@ -72,7 +72,7 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Texture", Advanced) float prefetchPercentageStepSize = 20.0f;
     ROCKS_PROPERTY(Edit, Category = "Texture", Advanced) float prefetchPercentageBias = 20.0f;
     // 프레임 쿠킹 데이터다(쿠킹이 채운다 — 에디터 패키지에서는 비어 있다).
-    ROCKS_PROPERTY() Array<SparseVolumeTextureFrameData> frames;
+    ROCKS_PROPERTY() Array<SparseVolumeTextureFrame> frames;
 };
 
 // 프레임 하나의 SVT다(UE UStaticSparseVolumeTexture).

@@ -938,7 +938,6 @@ Result<void> BuildSparseVolumeTextureFrame(const SparseVolumeTextureSource& sour
         }
     }
 
-    out.streamableMips = BulkDataRef{};
     out.streamableBytes = uint64(streamable.Size());
     return Result<void>::Success();
 }
