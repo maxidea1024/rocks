@@ -10,6 +10,8 @@
 // Shared/PolyteCullLayout.h).
 namespace rocks::render {
 
+struct ViewConstants;
+
 // 한 프레임의 카메라다.
 struct PolyteCullCamera {
     // 카메라 상대 world → clip(jitter 포함)과 view → clip이다.
@@ -53,6 +55,14 @@ struct PolyteCullView {
     bool occlusion = false;
     PolyteRasterMode raster = PolyteRasterMode::Auto;
 };
+
+// 장면 view의 상수가 정한 카메라로 view를 만든다. forward는 보는 방향(단위 길이), size는 그리는
+// 대상의 크기다. HZB는 없고 가림을 보지 않는다.
+//
+// 사용 예: views.TryPushBack(MakePolyteCullView(constants, forward, renderSize));
+ROCKS_RENDERER_API PolyteCullView MakePolyteCullView(const ViewConstants& constants,
+                                                     const shader::ShaderFloat3& forward,
+                                                     IntVec2 size) noexcept;
 
 // 표 한 view의 float4 수다(PolyteViewFloat4Count).
 inline constexpr usize PolyteCullViewRows = 17;

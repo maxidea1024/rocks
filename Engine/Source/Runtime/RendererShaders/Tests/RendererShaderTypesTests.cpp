@@ -163,7 +163,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Radia 간접광 볼륨 CS 다섯(37.5p절 RD9a)이 더해졌다.
     // Polyte culling CS 다섯(Polyte 5.4.3절 PY5)과 래스터 타입 다섯(5.5절 PY6a)이 더해졌다.
     // Polyte 셰이딩 준비 타입 다섯(6.2.2절 PY7b)이 더해졌다.
-    REQUIRE(types.Size() == 433);
+    REQUIRE(types.Size() == 441);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -1063,8 +1063,8 @@ TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
     }
 }
 
-// Polyte 정점 입력은 base pass 넷, 머티리얼 래스터 둘, 머티리얼 velocity 둘, 머티리얼 그림자 둘만,
-// 64 bit 이미지가 있는 형식에서만 컴파일한다(Polyte 6.2.3절).
+// Polyte 정점 입력은 base pass 넷, 머티리얼 래스터 둘, 머티리얼 velocity 둘, 머티리얼 그림자 둘,
+// custom depth·집기·선택 넷만, 64 bit 이미지가 있는 형식에서만 컴파일한다(Polyte 6.2.3절).
 TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
     const shader::ShaderVertexInputType& polyte = render::RendererVertexInputTypes()[8];
     REQUIRE(polyte.id == render::PolyteVertexInputName.hash && polyte.shouldCompile != nullptr);
@@ -1083,16 +1083,21 @@ TEST(RendererShaders_PolyteVertexInputCompilesTheGBufferPasses) {
                                     type->nameHash == render::PolyteMaterialRasterPixelType.hash;
                 const bool shadow = type->nameHash == render::PolyteShadowMaterialVertexType.hash ||
                                     type->nameHash == render::PolyteShadowMaterialPixelType.hash;
+                const bool view =
+                    type->nameHash == render::PolyteViewDepthMaterialVertexType.hash ||
+                    type->nameHash == render::PolyteViewDepthMaterialPixelType.hash ||
+                    type->nameHash == render::PolyteHitProxyMaterialPixelType.hash ||
+                    type->nameHash == render::PolyteEditorSelectionMaterialPixelType.hash;
                 const usize count = type->parameterLayouts.Size();
                 REQUIRE(count == (shadow ? 6u : 8u));
                 CHECK(type->parameterLayouts[count - 1].name ==
-                      (raster   ? StringView("PolyteMaterialRasterResources")
-                       : shadow ? StringView("PolyteClusterListResources")
-                                : StringView("PolyteSurfaceResources")));
+                      (raster           ? StringView("PolyteMaterialRasterResources")
+                       : shadow || view ? StringView("PolyteClusterListResources")
+                                        : StringView("PolyteSurfaceResources")));
             }
         }
 
-        CHECK(compiled == (supported ? 10u : 0u));
+        CHECK(compiled == (supported ? 14u : 0u));
     }
 }
 
@@ -1138,6 +1143,7 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
                 usize raster = 0;
                 usize velocity = 0;
                 usize shadow = 0;
+                usize viewDepth = 0;
                 for (const shader::ShaderLibraryCombination& plan : plans) {
                     if (plan.vertexInputType != render::PolyteVertexInputName.hash) {
                         continue;
@@ -1156,12 +1162,20 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
                                       type == render::PolyteShadowMaterialPixelType.hash
                                   ? 1u
                                   : 0u;
+                    viewDepth += type == render::PolyteViewDepthMaterialVertexType.hash ||
+                                         type == render::PolyteViewDepthMaterialPixelType.hash ||
+                                         type == render::PolyteHitProxyMaterialPixelType.hash ||
+                                         type == render::PolyteEditorSelectionMaterialPixelType.hash
+                                     ? 1u
+                                     : 0u;
                 }
 
                 const bool deferred = paths == shader::ShaderRenderPathDeferred;
                 CHECK(raster == (deferred ? value.raster : 0u));
                 CHECK(velocity == (deferred ? value.velocity : 0u));
                 CHECK(shadow == (deferred ? value.shadow : 0u));
+                // 깊이를 정하는 머티리얼이면 넷 모두다(5.8.3절).
+                CHECK(viewDepth == raster * 2);
             }
         }
     }

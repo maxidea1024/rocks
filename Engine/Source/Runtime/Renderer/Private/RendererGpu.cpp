@@ -90,8 +90,8 @@ bool IsEditorMeshPass(MeshPass pass) noexcept {
 
 // 편집 pass의 색 형식이다(hit proxy id RGBA8, 선택 코드 R8).
 graphics::PixelFormat EditorMeshPassColorFormat(MeshPass pass) noexcept {
-    return pass == MeshPass::EditorSelection ? graphics::PixelFormat::R8Unorm
-                                             : graphics::PixelFormat::RGBA8Unorm;
+    return pass == MeshPass::EditorSelection ? RendererEditorSelectionFormat
+                                             : RendererHitProxyFormat;
 }
 
 // 위치 전용·편집 pass의 로그 이름이다.
@@ -653,9 +653,10 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
       distanceFields_(allocator), globalDistanceFields_(allocator), polyte_(allocator),
-      polyteViews_(allocator), polyteShadowLists_(allocator), radiaScenes_(allocator),
-      radiaSurfaces_(allocator), radiaLighting_(allocator), radiaWorldProbes_(allocator),
-      radiaTranslucencyProbes_(allocator), radiaPlacementCards_(allocator) {
+      polyteViews_(allocator), polyteShadowLists_(allocator), polyteViewLists_(allocator),
+      radiaScenes_(allocator), radiaSurfaces_(allocator), radiaLighting_(allocator),
+      radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
+      radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
     // Automatic 노출 전 배율은 이 객체의 readback 값으로 정한다(51.4.1절 PP1a).
@@ -1766,9 +1767,9 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
                    ErrorCodeName(opened.Error()));
     }
 
-    if (auto opened = OpenPolyteShadows(shaders, slots);
+    if (auto opened = OpenPolyteLists(shaders, slots);
         !opened && opened.Error() != ErrorCode::NotFound) {
-        Log::Error(LogRenderer, "Polyte shadow shaders could not be opened: {Error}",
+        Log::Error(LogRenderer, "Polyte cluster list shaders could not be opened: {Error}",
                    ErrorCodeName(opened.Error()));
     }
 
@@ -3113,11 +3114,23 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     }
 
     sparseVolumeTextureGpu_.Clear();
+    // 게시하지 못한 채 닫는 집기 결과다.
+    for (const EditorPickExport& result : editorPickResults_) {
+        if (auto pushed = retired.TryPushBack(result.handle); !pushed) {
+            Log::Error(LogRenderer,
+                       "The editor pick result of request {Request} could not be handed back for "
+                       "retire",
+                       result.request);
+        }
+    }
+
+    editorPickResults_.Clear();
     distanceFields_.Release(retired);
     globalDistanceFields_.Release(retired);
     polyte_.Release(retired);
     polyteViews_.Release(device, retired);
     polyteShadowLists_.Release(device, retired);
+    polyteViewLists_.Release(device, retired);
     radiaScenes_.Release(retired);
     radiaSurfaces_.Release(retired);
     radiaLighting_.Release(retired);
@@ -6320,6 +6333,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     polyteViews_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
     polyteShadowLists_.BeginFrame(sceneFrame, PolyteShadowSettingsOf(renderer_->Polyte().Settings(),
                                                                      renderer_->ShadowConfig()));
+    polyteViewLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
     // 반투명 조명 볼륨 history(52.5절 TLV1)는 이번 프레임에 없는 view의 것을 놓는다(다른 view
     // 이력과 같은 규칙).
     for (usize index = buffers.translucencyLightingVolumeViews.Size(); index > 0; --index) {
@@ -8411,25 +8425,37 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             const auto addPolyteShadows = [&](GraphTexture target,
-                                              Span<const PolyteShadowTile> tiles) noexcept {
+                                              Span<const PolyteListTile> tiles) noexcept {
                 GraphPassAccesses accesses(graph);
                 declareSystemTextures(accesses);
                 accesses.BufferView(instanceDataView.Value(),
                                     graphics::ResourceAccess::SrvGraphics);
-                PolyteShadowPassInputs inputs;
-                inputs.shadows = &shadowFrame;
-                inputs.plan = &polytePlan;
+                PolyteListPassInputs inputs;
+                inputs.pass = PolyteListPass::Shadow;
+                inputs.plan = &polytePlan.clusters;
                 inputs.tiles = tiles;
-                inputs.target = target;
+                inputs.depth = target;
                 inputs.parameters = parameters;
                 inputs.sections = polyteSections;
-                if (auto added =
-                        AddPolyteShadowDepth(sceneFrame, inputs, accesses, importedTextures);
+                if (auto added = AddPolyteListPass(sceneFrame, inputs, accesses, importedTextures);
                     !added) {
                     renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
                 }
             };
-            Array<PolyteShadowTile> polyteTiles(*allocator_);
+            const auto polyteShadowTile = [&](const ShadowViewBatches& range, uint32 listView,
+                                              const SharedConstantBindings* bindings,
+                                              const graphics::Viewport& viewport,
+                                              const graphics::ScissorRect& scissor) noexcept {
+                PolyteListTile tile;
+                tile.listView = listView;
+                tile.bins = shadowFrame.polyteBins.View().Slice(range.polyteBinOffset,
+                                                                range.polyteBinCount);
+                tile.bindings = bindings;
+                tile.viewport = viewport;
+                tile.scissor = scissor;
+                return tile;
+            };
+            Array<PolyteListTile> polyteTiles(*allocator_);
             Array<ShadowCacheCopyDraw> cacheCopies(*allocator_);
             // 장면 그림자를 render pass 하나로 그린다(UE atlas 렌더 — 한 번 열고 그림자마다
             // viewport만 바꾼다). 그리기마다 타일 viewport·scissor와 그 그림자 view의 상수 묶음을
@@ -8585,15 +8611,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     }
 
                     const uint32 staticList =
-                        polytePlan.lists.IsEmpty()
+                        polytePlan.clusters.IsEmpty()
                             ? NoPolyteListView
                             : polytePlan.cacheViews[index - group.firstShadow];
                     if (staticList != NoPolyteListView) {
-                        const PolyteShadowTile tile{static_cast<uint32>(index), staticList,
-                                                    tileBindings.Value(), cacheViewport.Value(),
-                                                    cacheScissor.Value()};
+                        const PolyteListTile tile =
+                            polyteShadowTile(range, staticList, tileBindings.Value(),
+                                             *cacheViewport.Value(), *cacheScissor.Value());
                         addPolyteShadows(cachePlan.textures[index],
-                                         Span<const PolyteShadowTile>(&tile, 1));
+                                         Span<const PolyteListTile>(&tile, 1));
                     }
 
                     if (auto exported =
@@ -8612,13 +8638,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     }
                 }
 
-                const uint32 polyteList = polytePlan.lists.IsEmpty()
+                const uint32 polyteList = polytePlan.clusters.IsEmpty()
                                               ? NoPolyteListView
                                               : polytePlan.atlasViews[index - group.firstShadow];
                 if (polyteList != NoPolyteListView) {
-                    if (auto pushed = polyteTiles.TryPushBack(PolyteShadowTile{
-                            static_cast<uint32>(index), polyteList, tileBindings.Value(),
-                            tileViewport.Value(), tileScissor.Value()});
+                    if (auto pushed = polyteTiles.TryPushBack(
+                            polyteShadowTile(range, polyteList, tileBindings.Value(),
+                                             *tileViewport.Value(), *tileScissor.Value()));
                         !pushed) {
                         return pushed;
                     }
@@ -11816,11 +11842,47 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Success();
         };
 
+        // custom depth, 집기, 선택을 Polyte로 그리는 물체다(Docs/Design/Polyte 5.8.3절). 목록은
+        // 처음 쓰는 pass가 만들고, 보통 메시의 pass 뒤에 같은 대상에 잇는다. 그리지 못하면 이
+        // 프레임에는 빠지고 다음 프레임부터 대체 메시로 그린다(PYD24).
+        PolyteListPlan polyteViewPlan(*allocator_);
+        bool polyteViewPlanMade = false;
+        const auto addPolyteViewList = [&](PolyteViewListInputs inputs) noexcept {
+            if (!view.polyteLists.Has(inputs.use)) {
+                return;
+            }
+
+            if (!polyteViewPlanMade) {
+                polyteViewPlanMade = true;
+                if (auto planned = PreparePolyteViewLists(
+                        sceneFrame, view, instanceDataView.Value(), polyteSections, polyteViewPlan);
+                    !planned) {
+                    renderer_->Polyte().MarkUnavailable(ErrorCodeName(planned.Error()));
+                }
+            }
+
+            if (polyteViewPlan.IsEmpty()) {
+                return;
+            }
+
+            inputs.parameters = parameters;
+            inputs.sections = polyteSections;
+            GraphPassAccesses accesses(graph);
+            declareSystemTextures(accesses);
+            accesses.BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics);
+            if (auto added = AddPolyteViewList(sceneFrame, view.polyteLists, polyteViewPlan, inputs,
+                                               accesses, importedTextures);
+                !added) {
+                renderer_->Polyte().MarkUnavailable(ErrorCodeName(added.Error()));
+            }
+        };
+
         // custom depth(51.9.5절 PP6b — UE FCustomDepthPassMeshProcessor): 켠 물체를 장면과 따로 된
         // 1표본 깊이·스텐실에 그린다. 장면 깊이와 비교하지 않고 간추리지 않으므로 가려진 물체도
         // 남는다. 켠 물체가 이 view에 없으면 pass가 없다(읽는 쪽은 빈 1×1).
         const auto addCustomDepthPass = [&]() noexcept -> Result<void> {
-            if (view.customDepthBatches.IsEmpty()) {
+            if (view.customDepthBatches.IsEmpty() &&
+                !view.polyteLists.Has(PolyteListUse::CustomDepth)) {
                 return Result<void>::Success();
             }
 
@@ -11927,6 +11989,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(added.Error());
             }
 
+            PolyteViewListInputs polyteCustomDepth;
+            polyteCustomDepth.use = PolyteListUse::CustomDepth;
+            polyteCustomDepth.bindings = &customBindings;
+            polyteCustomDepth.viewport = record.viewport;
+            polyteCustomDepth.scissor = record.scissor;
+            polyteCustomDepth.depth = customDepth.Value();
+            polyteCustomDepth.writesStencil =
+                CustomDepthWritesStencil(view.view.customDepthSettings);
+            addPolyteViewList(polyteCustomDepth);
             output.customDepth = customDepth.Value();
             return Result<void>::Success();
         };
@@ -16914,6 +16985,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return Result<void>::Failure(added.Error());
                 }
 
+                PolyteViewListInputs polyteEditor;
+                polyteEditor.use = pass == MeshPass::EditorSelection
+                                       ? PolyteListUse::EditorSelection
+                                       : PolyteListUse::HitProxy;
+                polyteEditor.bindings = &editorBindings;
+                polyteEditor.viewport = editorRecord.viewport;
+                polyteEditor.scissor = editorRecord.scissor;
+                polyteEditor.color = color.Value();
+                polyteEditor.depth = editorDepth.Value();
+                addPolyteViewList(polyteEditor);
                 colorOut = color.Value();
                 depthOut = editorDepth.Value();
                 return Result<void>::Success();
@@ -16975,6 +17056,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             viewConstantSamples = sceneConstantSamples;
+            output.editorHitProxy = hitProxyIds;
+            output.editorSelection = editorSelectionCode;
 
             // 왜곡한 화면에서 보이는 자리의 물체를 고른다. 픽셀마다의 깊이는 옮긴 자리의 값이다.
             bool picked = false;

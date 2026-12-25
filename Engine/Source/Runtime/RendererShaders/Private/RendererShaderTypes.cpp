@@ -571,6 +571,37 @@ constexpr shader::ShaderTypeDesc PolyteShadowMaterialVertexDesc = MakePolyteShad
 constexpr shader::ShaderTypeDesc PolyteShadowMaterialPixelDesc = MakePolyteShadowMaterial(
     PolyteShadowMaterialPixelType, "PolyteShadowMaterialPixel", shader::ShaderStagePixel);
 
+// 정점 입력 Polyte의 custom depth, 집기, 선택 깊이 타입이다(Docs/Design/Polyte 5.8.3절). 머티리얼
+// 래스터가 필요한 머티리얼이면 넷 모두 있다.
+constexpr shader::ShaderParameterLayout PolyteViewDepthMaterialLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
+    shader::ShaderParameterLayoutOf<PolyteClusterListParameters>()};
+
+constexpr shader::ShaderTypeDesc MakePolyteViewDepthMaterial(shader::ShaderTypeName name,
+                                                             uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        name, "/Engine/Private/BasePass/PolyteViewDepthMaterialPass.rsf", name.name, stage,
+        &PolyteMaterialRasterShouldCompile,
+        shader::ShaderRenderPathDeferred | shader::ShaderRenderPathDeferredLayered);
+    desc.parameterLayouts = PolyteViewDepthMaterialLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc PolyteViewDepthMaterialVertexDesc =
+    MakePolyteViewDepthMaterial(PolyteViewDepthMaterialVertexType, shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc PolyteViewDepthMaterialPixelDesc =
+    MakePolyteViewDepthMaterial(PolyteViewDepthMaterialPixelType, shader::ShaderStagePixel);
+constexpr shader::ShaderTypeDesc PolyteHitProxyMaterialPixelDesc =
+    MakePolyteViewDepthMaterial(PolyteHitProxyMaterialPixelType, shader::ShaderStagePixel);
+constexpr shader::ShaderTypeDesc PolyteEditorSelectionMaterialPixelDesc =
+    MakePolyteViewDepthMaterial(PolyteEditorSelectionMaterialPixelType, shader::ShaderStagePixel);
+
 // 다층 표면 base pass(LayeredSurface 8.6절 LS2c — DeferredLayered만, 기능 adaptiveSurface). 저장
 // 이미지는 머티리얼에 따라 쓰지만 요구 기능은 타입 단위이므로 PS에 늘 적는다.
 constexpr shader::ShaderTypeDesc MakeLayeredGBufferPass(shader::ShaderTypeName name,
@@ -3322,6 +3353,10 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &PolyteMaterialRasterPixelDesc,
     &PolyteShadowMaterialVertexDesc,
     &PolyteShadowMaterialPixelDesc,
+    &PolyteViewDepthMaterialVertexDesc,
+    &PolyteViewDepthMaterialPixelDesc,
+    &PolyteHitProxyMaterialPixelDesc,
+    &PolyteEditorSelectionMaterialPixelDesc,
     &DepthPositionOnlyVertexDesc,
     &VelocityPositionOnlyVertexDesc,
     &VelocityPositionOnlyPixelDesc,
@@ -3546,6 +3581,10 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &polyte::RasterHardwarePixelDesc,
     &polyte::ShadowDepthVertexDesc,
     &polyte::ShadowDepthPixelDesc,
+    &polyte::ViewDepthVertexDesc,
+    &polyte::ViewDepthPixelDesc,
+    &polyte::HitProxyPixelDesc,
+    &polyte::EditorSelectionPixelDesc,
     &polyte::MaterialClusterCountComputeDesc,
     &polyte::MaterialClusterArgsComputeDesc,
     &polyte::MaterialClusterListComputeDesc,
@@ -3762,8 +3801,8 @@ bool TerrainVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
 }
 
 // Polyte는 visibility buffer를 GBuffer로 옮기는 base pass(Docs/Design/Polyte 6.2.3절), 머티리얼이
-// 깊이를 정하는 섹션을 visibility buffer에 그리는 pass(5.7절), 머티리얼 velocity(6.1.2절), 머티리얼
-// 그림자(5.8.2절)만 있다.
+// 깊이를 정하는 섹션을 visibility buffer에 그리는 pass(5.7절), 머티리얼 velocity(6.1.2절), 깊이만
+// 그리는 pass(5.8절)만 있다.
 bool PolyteVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
                                     const shader::ShaderFormatFacts& format) noexcept {
     const bool pass = type.nameHash == GBufferVertexType.hash ||
@@ -3775,7 +3814,11 @@ bool PolyteVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
                       type.nameHash == PolyteMaterialRasterVertexType.hash ||
                       type.nameHash == PolyteMaterialRasterPixelType.hash ||
                       type.nameHash == PolyteShadowMaterialVertexType.hash ||
-                      type.nameHash == PolyteShadowMaterialPixelType.hash;
+                      type.nameHash == PolyteShadowMaterialPixelType.hash ||
+                      type.nameHash == PolyteViewDepthMaterialVertexType.hash ||
+                      type.nameHash == PolyteViewDepthMaterialPixelType.hash ||
+                      type.nameHash == PolyteHitProxyMaterialPixelType.hash ||
+                      type.nameHash == PolyteEditorSelectionMaterialPixelType.hash;
     return pass && polyte::FormatHasPolyte(format);
 }
 
@@ -4140,7 +4183,10 @@ bool MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
     const bool raster = DepthPassVertexNeeded(traits);
     return (gbuffer || layered) &&
            (!raster ||
-            (found(PolyteMaterialRasterVertexDesc) && found(PolyteMaterialRasterPixelDesc))) &&
+            (found(PolyteMaterialRasterVertexDesc) && found(PolyteMaterialRasterPixelDesc) &&
+             found(PolyteViewDepthMaterialVertexDesc) && found(PolyteViewDepthMaterialPixelDesc) &&
+             found(PolyteHitProxyMaterialPixelDesc) &&
+             found(PolyteEditorSelectionMaterialPixelDesc))) &&
            (!PolyteMaterialVelocityNeeded(traits) ||
             (found(VelocityMaterialVertexDesc) && found(VelocityMaterialPixelDesc))) &&
            (!PolyteMaterialShadowNeeded(traits) ||

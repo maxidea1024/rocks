@@ -1,6 +1,7 @@
 #include <Renderer/PolyteCullView.h>
 
 #include <Core/Math/MathUtility.h>
+#include <RendererShaders/RendererShaderParameters.h>
 #include <Shared/PolyteCullLayout.h>
 
 namespace rocks::render {
@@ -49,6 +50,24 @@ shader::ShaderFloat4 EncodePolyteSizes(const PolyteCullCamera& camera) noexcept 
 }
 
 } // namespace
+
+PolyteCullView MakePolyteCullView(const ViewConstants& constants,
+                                  const shader::ShaderFloat3& forward, IntVec2 size) noexcept {
+    PolyteCullView view;
+    view.current.translatedToClip = constants.translatedWorldToClip;
+    view.current.viewToClip = constants.viewToClip;
+    view.current.positionHigh = constants.cameraPositionHigh;
+    view.current.positionLow = constants.cameraPositionLow;
+    view.current.viewSize = size;
+    view.previous.translatedToClip = constants.prevTranslatedWorldToClip;
+    view.previous.viewToClip = constants.prevViewToClip;
+    view.previous.positionHigh = constants.prevCameraPositionHigh;
+    view.previous.positionLow = constants.prevCameraPositionLow;
+    view.previous.viewSize = size;
+    view.forward = forward;
+    view.nearPlane = constants.nearPlane;
+    return view;
+}
 
 void EncodePolyteCullView(const PolyteCullView& view, const PolyteSettings& settings,
                           Span<shader::ShaderFloat4> out) noexcept {

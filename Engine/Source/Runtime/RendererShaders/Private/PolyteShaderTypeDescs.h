@@ -28,6 +28,10 @@ inline constexpr shader::ShaderParameterLayout ShadowDepthLayouts[] = {
     shader::ShaderParameterLayoutOf<ShadowDepthConstants>(),
     shader::ShaderParameterLayoutOf<PolyteListDrawParameters>(),
     shader::ShaderParameterLayoutOf<PolyteListDrawConstants>()};
+inline constexpr shader::ShaderParameterLayout ViewDepthLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<PolyteListDrawParameters>(),
+    shader::ShaderParameterLayoutOf<PolyteListDrawConstants>()};
 inline constexpr shader::ShaderParameterLayout ExportLayouts[] = {
     shader::ShaderParameterLayoutOf<PolyteExportParameters>(),
     shader::ShaderParameterLayoutOf<PolyteExportConstants>()};
@@ -86,6 +90,16 @@ constexpr shader::ShaderTypeDesc MakeShadowDepthType(const shader::ShaderTypeNam
     return desc;
 }
 
+constexpr shader::ShaderTypeDesc MakeViewDepthType(const shader::ShaderTypeName& type,
+                                                   uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(type, "/Engine/Private/Polyte/PolyteViewDepth.rsf", type.name,
+                                   stage, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = ViewDepthLayouts;
+    desc.shouldCompile = &ShouldCompile;
+    return desc;
+}
+
 // visibility buffer를 읽는 PS다.
 constexpr shader::ShaderTypeDesc
 MakeSurfaceType(const shader::ShaderTypeName& type, const char* path,
@@ -135,6 +149,14 @@ inline constexpr shader::ShaderTypeDesc ShadowDepthVertexDesc =
     MakeShadowDepthType(PolyteShadowDepthVertexType, shader::ShaderStageVertex);
 inline constexpr shader::ShaderTypeDesc ShadowDepthPixelDesc =
     MakeShadowDepthType(PolyteShadowDepthPixelType, shader::ShaderStagePixel);
+inline constexpr shader::ShaderTypeDesc ViewDepthVertexDesc =
+    MakeViewDepthType(PolyteViewDepthVertexType, shader::ShaderStageVertex);
+inline constexpr shader::ShaderTypeDesc ViewDepthPixelDesc =
+    MakeViewDepthType(PolyteViewDepthPixelType, shader::ShaderStagePixel);
+inline constexpr shader::ShaderTypeDesc HitProxyPixelDesc =
+    MakeViewDepthType(PolyteHitProxyPixelType, shader::ShaderStagePixel);
+inline constexpr shader::ShaderTypeDesc EditorSelectionPixelDesc =
+    MakeViewDepthType(PolyteEditorSelectionPixelType, shader::ShaderStagePixel);
 inline constexpr shader::ShaderTypeDesc DepthExportPixelDesc = MakeSurfaceType(
     PolyteDepthExportPixelType, "/Engine/Private/Polyte/PolyteExport.rsf", ExportLayouts);
 inline constexpr shader::ShaderTypeDesc VelocityExportPixelDesc = MakeSurfaceType(

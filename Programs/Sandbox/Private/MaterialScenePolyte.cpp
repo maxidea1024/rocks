@@ -6,6 +6,7 @@
 #include <Core/Math/Vector3.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
+#include <RenderData/SceneChangeList.h>
 #include <Renderer/RendererGpu.h>
 #include <stdio.h>
 
@@ -63,6 +64,12 @@ constexpr ValueRule ValueRules[PolyteSceneValueCount] = {
 // 광원이 있는 그림에서 자체발광 대신 보는 값이다. 그림자의 경계에서만 크게 다를 수 있다.
 constexpr ValueRule ShadowedColorRule = {"scene PY Polyte casts the shadows of the ordinary mesh",
                                          0.15, 0.02, 0.03};
+// 편집 그림의 장치 깊이다. 큰 쪽에 대한 비로 견준다.
+constexpr ValueRule CustomDepthRule = {
+    "scene PY Polyte writes the custom depth of the ordinary mesh", 0.002, 0.0005};
+// 스텐실이 mask로 남기는 bit다.
+constexpr uint8 PolyteSceneStencils[PolyteSceneObjects] = {37, 255};
+constexpr uint8 PolyteSceneStencilKept[PolyteSceneObjects] = {37, 16};
 // 그림자가 이보다 많은 픽셀을 어둡게 해야 한다.
 constexpr double MinShadowRatio = 0.05;
 
@@ -141,6 +148,17 @@ const ValueRule& RuleOf(PolyteSceneCase scene, uint32 value) noexcept {
                : ValueRules[value];
 }
 
+uint32 ProxyWordOf(const Array<uint8>& image, usize pixel) noexcept {
+    uint32 word = 0;
+    platform::MemoryCopy(&word, image.Data() + pixel * sizeof(word), sizeof(word));
+    return word;
+}
+
+// WPO 머티리얼을 쓰고 움직이지 않는 그림이다.
+bool HasStillOffsets(PolyteSceneCase scene) noexcept {
+    return scene == PolyteSceneCase::Shadowed || scene == PolyteSceneCase::Editor;
+}
+
 Vec3d DirectionToLight(const Vec3d& position, const Vec3d& target) noexcept {
     return (position - target).TryNormalize().Value();
 }
@@ -202,7 +220,29 @@ render::RenderLightDesc PolyteSceneLight(uint32 index, bool shadows) noexcept {
     return light;
 }
 
-render::ViewDesc MakePolyteSceneView(uint32 phase) noexcept {
+render::RenderCustomDepthDesc PolyteSceneCustomDepth(PolyteSceneCase scene,
+                                                     uint32 object) noexcept {
+    render::RenderCustomDepthDesc desc;
+    if (scene == PolyteSceneCase::Editor && object < PolyteSceneObjects) {
+        desc.enabled = true;
+        desc.stencilValue = PolyteSceneStencils[object];
+        desc.stencilMask =
+            object == 0 ? render::RenderStencilMask::Default : render::RenderStencilMask::Mask16;
+    }
+
+    return desc;
+}
+
+uint32 PolyteSceneEditorFlags(PolyteSceneCase scene, uint32 object) noexcept {
+    if (scene != PolyteSceneCase::Editor) {
+        return 0;
+    }
+
+    return object == 0 ? render::RenderInstanceEditorSelected
+                       : render::RenderInstanceEditorSelected | render::RenderInstanceEditorSubdued;
+}
+
+render::ViewDesc MakePolyteSceneView(PolyteSceneCase scene, uint32 phase) noexcept {
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
     view.renderSize = PolyteSceneSize;
@@ -215,6 +255,12 @@ render::ViewDesc MakePolyteSceneView(uint32 phase) noexcept {
     view.deltaTime = SceneFrameTime;
     view.realDeltaTime = SceneFrameTime;
     view.motionBlur = false;
+    if (scene == PolyteSceneCase::Editor) {
+        view.editorView = true;
+        // 스텐실도 쓴다.
+        view.customDepthSettings.mode = 3;
+    }
+
     view.post.antiAliasing = render::AntiAliasingMethod::None;
     view.post.ambientOcclusionIntensity = 0.0f;
     view.post.screenSpaceReflectionIntensity = 0.0f;
@@ -273,8 +319,8 @@ void CheckPolyteScene(const PolyteSceneImages& polyte, const PolyteSceneImages& 
            covered, edges, moving);
     check(covered > pixels / 8 && edges <= covered * MaxEdgeRatio,
           "scene PY Polyte covers the pixels of the ordinary mesh");
-    // 그림자를 보는 그림에서는 WPO 머티리얼만 velocity를 쓴다.
-    check(run.scene == PolyteSceneCase::Shadowed
+    // 서 있는 그림에서는 WPO 머티리얼만 velocity를 쓴다.
+    check(HasStillOffsets(run.scene)
               ? moving != 0 && moving < covered
               : moving == (run.scene == PolyteSceneCase::Moving ? covered : 0u),
           "scene PY only the moving surfaces have a velocity");
@@ -287,6 +333,87 @@ void CheckPolyteScene(const PolyteSceneImages& polyte, const PolyteSceneImages& 
         check(sum.total / count <= rule.mean && sum.outliers <= count * rule.outlierRatio,
               rule.what);
     }
+}
+
+void CheckPolyteSceneEditor(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
+                            PolyteSceneCheck check) noexcept {
+    const usize pixels =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
+    const PolyteSceneImages* const both[] = {&polyte, &meshes};
+    for (const PolyteSceneImages* const images : both) {
+        if (images->customDepth.Size() != pixels || images->customStencil.Size() != pixels ||
+            images->hitProxy.Size() != pixels * 4 || images->selection.Size() != pixels) {
+            check(false, "scene PY editor images have the view size");
+            return;
+        }
+    }
+
+    struct Coverage {
+        const char* name = "";
+        const char* what = "";
+        uint32 covered = 0;
+        // 두 그림이 다른 픽셀이다. 가장자리에서만 난다.
+        uint32 different = 0;
+    };
+    Coverage stencil{"stencil", "scene PY Polyte writes the custom stencil of the ordinary mesh"};
+    Coverage proxy{"hit proxy", "scene PY Polyte writes the hit proxies of the ordinary mesh"};
+    Coverage selection{"selection", "scene PY Polyte writes the selection of the ordinary mesh"};
+    const auto count = [](Coverage& coverage, uint32 left, uint32 right) noexcept {
+        coverage.covered += right != 0 ? 1u : 0u;
+        coverage.different += left != right ? 1u : 0u;
+    };
+    uint32 objects[PolyteSceneObjects] = {};
+    uint32 depthPixels = 0;
+    uint32 depthEdges = 0;
+    ValueSum depth;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        count(stencil, polyte.customStencil[pixel], meshes.customStencil[pixel]);
+        count(proxy, ProxyWordOf(polyte.hitProxy, pixel), ProxyWordOf(meshes.hitProxy, pixel));
+        count(selection, polyte.selection[pixel], meshes.selection[pixel]);
+        for (uint32 object = 0; object < PolyteSceneObjects; ++object) {
+            objects[object] +=
+                polyte.customStencil[pixel] == PolyteSceneStencilKept[object] ? 1u : 0u;
+        }
+
+        const double left = static_cast<double>(polyte.customDepth[pixel]);
+        const double right = static_cast<double>(meshes.customDepth[pixel]);
+        // reversed-Z에서 0은 빈 자리다.
+        if ((left > 0.0) != (right > 0.0)) {
+            ++depthEdges;
+            continue;
+        }
+
+        if (right <= 0.0) {
+            continue;
+        }
+
+        ++depthPixels;
+        const double difference = math::Abs(left - right) / math::Max(left, right);
+        const bool outlier = difference > CustomDepthRule.outlier;
+        depth.total += outlier ? 0.0 : difference;
+        depth.largest = math::Max(depth.largest, difference);
+        depth.outliers += outlier ? 1u : 0u;
+    }
+
+    const Coverage* const coverages[] = {&stencil, &proxy, &selection};
+    for (const Coverage* const coverage : coverages) {
+        printf("    scene PY %s: %u pixels, %u differ\n", coverage->name, coverage->covered,
+               coverage->different);
+        check(coverage->covered > pixels / 8 &&
+                  coverage->different <= coverage->covered * MaxEdgeRatio,
+              coverage->what);
+    }
+
+    check(objects[0] > pixels / 32 && objects[1] > pixels / 32,
+          "scene PY both objects write their own custom stencil");
+    const double drawn = static_cast<double>(math::Max(depthPixels, 1u));
+    printf("    scene PY custom depth: %u pixels, %u edge pixels, mean %.6f, largest %.4f, "
+           "outliers %u\n",
+           depthPixels, depthEdges, depth.total / drawn, depth.largest, depth.outliers);
+    check(depthPixels > pixels / 8 && depthEdges <= depthPixels * MaxEdgeRatio &&
+              depth.total / drawn <= CustomDepthRule.mean &&
+              depth.outliers <= drawn * CustomDepthRule.outlierRatio,
+          CustomDepthRule.what);
 }
 
 void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteSceneImages& unshadowed,

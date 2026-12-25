@@ -35,6 +35,7 @@
 #include <Renderer/VolumetricCloudShadow.h>
 #include <Renderer/VolumetricFog.h>
 #include <Renderer/LightProfileAtlas.h>
+#include <Renderer/PolyteListRows.h>
 #include <Renderer/PolyteViewRows.h>
 #include <Renderer/PostChainSettings.h>
 #include <Renderer/PostExposureReadback.h>
@@ -382,17 +383,17 @@ struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
         : localFogVolumes(allocator), heterogeneousVolumes(allocator),
           heterogeneousVolumeShadows(allocator), lightShaftBlooms(allocator),
-          visibleRows(allocator), polyte(allocator), batches(allocator), velocityBatches(allocator),
-          materialVelocityBatches(allocator), motionVectorOffsetBatches(allocator),
-          materialDepthBatches(allocator), baseBatches(allocator), skyBatches(allocator),
-          translucentBatches(allocator), distortionBatches(allocator),
-          translucentVelocityBatches(allocator), radiaFrontLayerBatches(allocator),
-          waterBatches(allocator), wireframeBatches(allocator), customDepthBatches(allocator),
-          volumetricFogVoxelizeBatches(allocator), hitProxyBatches(allocator),
-          selectionBatches(allocator), lights(allocator), lightGrid(allocator),
-          translucencyLights(allocator), simpleElements(allocator), hitProxyElements(allocator),
-          visibleTerrain(allocator), terrainLods(allocator), terrainDraws(allocator),
-          postMaterials(allocator), postMaterialConstants(allocator) {
+          visibleRows(allocator), polyte(allocator), polyteLists(allocator), batches(allocator),
+          velocityBatches(allocator), materialVelocityBatches(allocator),
+          motionVectorOffsetBatches(allocator), materialDepthBatches(allocator),
+          baseBatches(allocator), skyBatches(allocator), translucentBatches(allocator),
+          distortionBatches(allocator), translucentVelocityBatches(allocator),
+          radiaFrontLayerBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
+          customDepthBatches(allocator), volumetricFogVoxelizeBatches(allocator),
+          hitProxyBatches(allocator), selectionBatches(allocator), lights(allocator),
+          lightGrid(allocator), translucencyLights(allocator), simpleElements(allocator),
+          hitProxyElements(allocator), visibleTerrain(allocator), terrainLods(allocator),
+          terrainDraws(allocator), postMaterials(allocator), postMaterialConstants(allocator) {
     }
 
     RenderView view;
@@ -488,6 +489,9 @@ struct RenderViewResult {
     // visibleRows를 나눈 것이다(Docs/Design/Polyte 5.1.1절). Polyte로 그리는 인스턴스가 없으면
     // 비었다.
     PolyteViewRows polyte;
+    // custom depth, 집기, 선택을 Polyte로 그리는 인스턴스다(같은 문서 5.8.3절). 그 행은
+    // customDepthBatches, hitProxyBatches, selectionBatches에 없다.
+    PolyteListRows polyteLists;
 
     // depth prepass, velocity, base pass를 보통 메시로 그리는 행이다. 이 pass들의 간추리기 후보
     // 번호는 이 목록 안의 번호다.
@@ -1082,6 +1086,12 @@ private:
     void ResolveEditorPicks(RenderViewResult& result, uint32 viewResult) noexcept;
     void RejectEditorPick(EditorPickPlan& plan, const char* reason) noexcept;
     Result<void> FinishEditorPicks(const RenderScene& scene, const GpuScene& gpuScene) noexcept;
+    // rows에서 use를 Polyte로 그리는 행을 result.polyteLists에 넣고 보통 메시로 그릴 행을 준다
+    // (Docs/Design/Polyte 5.8.3절). 결과는 다음 호출까지 유효하다. allowed가 거짓이면 모두 보통
+    // 메시다. 오류: 할당 실패.
+    Result<Span<const uint32>> SplitListRows(const RenderScene& scene, const GpuScene& gpuScene,
+                                             Span<const uint32> rows, PolyteListUse use,
+                                             bool allowed, RenderViewResult& result) noexcept;
     Result<void> AppendEditorBatches(const RenderScene& scene, const GpuScene& gpuScene,
                                      RenderViewResult& result, bool reflectionCapture,
                                      uint32& skipped) noexcept;
@@ -1221,6 +1231,8 @@ private:
     Array<EditorPickPlan> editorPicks_;
     Array<uint32> editorPickInstanceIds_;
     Array<uint32> editorSelectedRows_;
+    // custom depth, 집기, 선택을 보통 메시로 그리는 행이다(AppendPolyteListRows).
+    Array<uint32> listMeshRows_;
     uint64 editorPickRejections_ = 0;
     SceneConstants sceneConstants_;
     uint32 gpuSceneCapacity_;

@@ -42,6 +42,7 @@
 #include <Renderer/GlobalDistanceFieldGpu.h>
 #include <Renderer/PolyteGpu.h>
 #include <Renderer/PolyteListGpu.h>
+#include <Renderer/PolyteListRows.h>
 #include <Renderer/PolyteViewGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/EditorPickGpu.h>
@@ -267,6 +268,10 @@ inline constexpr graphics::ClearColor RendererDBufferBClear{
 inline constexpr graphics::ClearColor RendererDBufferCClear{0.0f, 0.0f, 0.0f, 1.0f};
 // 그림자 atlas 형식이다(26.4절 — 보통 Z 선형 깊이, clear 1, LessEqual).
 inline constexpr graphics::PixelFormat RendererShadowAtlasFormat = graphics::PixelFormat::D16Unorm;
+// 편집 hit proxy(GPU Scene 행 + 1)와 선택 코드의 대상 형식이다(49.4·49.5절).
+inline constexpr graphics::PixelFormat RendererHitProxyFormat = graphics::PixelFormat::RGBA8Unorm;
+inline constexpr graphics::PixelFormat RendererEditorSelectionFormat =
+    graphics::PixelFormat::R8Unorm;
 
 // 그림자 atlas 표본 샘플러다(26.7절 — UE TStaticSamplerState<SF_Point, AM_Clamp>): Gather는 필터를
 // 무시하고, GLES 깊이 형식은 비교 없이 선형 필터면 불완전 텍스처다.
@@ -454,6 +459,11 @@ struct RendererSceneOutput {
     // custom depth·stencil(51.9.5절 PP6b — 시험·진단이 export해 읽는다, 장면 깊이 형식·장면 크기·
     // 1표본)이다. 켠 물체를 그린 view만 있고 나머지는 비어 있다.
     GraphTexture customDepth{};
+    // 편집 집기의 값과 선택 코드(49.4·49.5절 — 시험·진단이 export해 읽는다, RendererHitProxyFormat·
+    // RendererEditorSelectionFormat, 출력 크기)다. 집기 요청이 있거나 선택한 물체가 보이는 편집
+    // view만 있다.
+    GraphTexture editorHitProxy{};
+    GraphTexture editorSelection{};
     // 굴절 누적(28.5절 — 시험·진단이 export해 읽는다)이다. 굴절 머티리얼을 그린 view만 있다.
     GraphTexture distortion{};
     // 외부 업스케일러의 반투명 앞 장면 색(50.6절 UP2d — 시험·진단이 export해 읽는다,
@@ -2162,15 +2172,16 @@ private:
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), layeredGBuffer(allocator), depth(allocator),
               velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
-              editorSelection(allocator), voxel(allocator), radia(allocator), frontLayer(allocator),
-              translucent(allocator), translucentVolume(allocator),
-              translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
-              distortion(allocator), water(allocator), waterGBuffer(allocator),
-              decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
-              decalAmbientOcclusion(allocator), lightFunction(allocator), postMaterial(allocator),
-              volumetricFogVoxelize(allocator), volumetricFogVoxelizeSprite(allocator),
-              volumetricCloud(allocator), volumetricCloudCompute(allocator),
-              volumetricCloudMinMaxCompute(allocator), volumetricCloudComputeLocalLights(allocator),
+              editorSelection(allocator), polyteCustomDepth(allocator), voxel(allocator),
+              radia(allocator), frontLayer(allocator), translucent(allocator),
+              translucentVolume(allocator), translucencyVolumeMark(allocator),
+              translucentShadowDepth(allocator), distortion(allocator), water(allocator),
+              waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
+              decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
+              postMaterial(allocator), volumetricFogVoxelize(allocator),
+              volumetricFogVoxelizeSprite(allocator), volumetricCloud(allocator),
+              volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
+              volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
               heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
@@ -2216,6 +2227,9 @@ private:
         MaterialPassShaders hitProxy;
         MaterialPassShaders editorSelection;
         bool hasHitProxy = false;
+        // Polyte의 custom depth다(Docs/Design/Polyte 5.8.3절). MaterialGpu::polyte에만 있다(그
+        // depth 자리는 머티리얼 래스터다).
+        MaterialPassShaders polyteCustomDepth;
         // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크, 묶음 필수 pass 아님)다.
         MaterialPassShaders voxel;
         bool hasVoxel = false;
@@ -2378,8 +2392,8 @@ private:
         // skinned와 같은 규칙).
         UniquePtr<MaterialGpu> particles[ParticleShapeCount];
         bool particleFallbackReported[ParticleShapeCount] = {};
-        // Polyte 정점 입력의 GBuffer pass와 velocity pass, depth 자리의 머티리얼 래스터다
-        // (Docs/Design/Polyte 6.2.3절, 6.1.2절, 5.7절).
+        // Polyte 정점 입력의 GBuffer pass와 velocity pass, depth 자리의 머티리얼 래스터,
+        // 깊이만 그리는 pass들이다(Docs/Design/Polyte 6.2.3절, 6.1.2절, 5.7절, 5.8절).
         // RenderMaterial::polyteShaders가 거짓이면 null이다.
         UniquePtr<MaterialGpu> polyte;
     };
@@ -2773,70 +2787,128 @@ private:
                                          const PolyteMaterialClusterOutput& clusters,
                                          GraphPassAccesses& accesses,
                                          Array<ImportedTexture>& importedTextures) noexcept;
-    // 그림자 묶음 하나의 Polyte cluster 목록이다(Docs/Design/Polyte 5.8.2절).
+    // 고른 cluster를 대상에 바로 그리는 pass다(Docs/Design/Polyte 5.8절). 보통 메시의 같은 pass와
+    // 깊이 상태, 색 형식이 같다.
+    enum class PolyteListPass : uint8 {
+        Shadow,
+        CustomDepth,
+        HitProxy,
+        EditorSelection
+    };
+    static constexpr usize PolyteListPassCount = 4;
     static constexpr uint32 NoPolyteListView = ~0u;
-    struct PolyteShadowPlan {
-        explicit PolyteShadowPlan(Allocator& allocator) noexcept
-            : atlasViews(allocator), cacheViews(allocator), binColumns(allocator) {
+
+    // culling 한 번으로 고른 view들의 목록과, 셰이딩 bin의 칸이다.
+    struct PolyteListPlan {
+        explicit PolyteListPlan(Allocator& allocator) noexcept : binColumns(allocator) {
+        }
+
+        bool IsEmpty() const noexcept {
+            return lists.IsEmpty();
         }
 
         // 물체가 없거나 실패하면 비었다.
         PolyteListOutput lists;
-        // 묶음 안의 그림자 view마다, atlas와 캐시 텍스처에 그릴 목록의 view 번호다(없으면
-        // NoPolyteListView).
-        Array<uint32> atlasViews;
-        Array<uint32> cacheViews;
         // 셰이딩 bin 번호마다의 칸(0은 고정 기능)과 view 하나의 칸 수다.
         Array<uint32> binColumns;
         uint32 columns = 1;
     };
 
-    // 그림자 view 하나를 그릴 자리다. 포인터는 그래프 arena의 것이다.
-    struct PolyteShadowTile {
-        // ShadowFrame::views의 번호와 목록의 view 번호다.
-        uint32 shadow = 0;
-        uint32 listView = 0;
-        const SharedConstantBindings* bindings = nullptr;
-        const graphics::Viewport* viewport = nullptr;
-        const graphics::ScissorRect* scissor = nullptr;
+    // 그림자 묶음 하나의 목록이다(5.8.2절).
+    struct PolyteShadowPlan {
+        explicit PolyteShadowPlan(Allocator& allocator) noexcept
+            : clusters(allocator), atlasViews(allocator), cacheViews(allocator) {
+        }
+
+        PolyteListPlan clusters;
+        // 묶음 안의 그림자 view마다, atlas와 캐시 텍스처에 그릴 목록의 view 번호다(없으면
+        // NoPolyteListView).
+        Array<uint32> atlasViews;
+        Array<uint32> cacheViews;
     };
 
-    struct PolyteShadowPassInputs {
-        const ShadowFrame* shadows = nullptr;
-        const PolyteShadowPlan* plan = nullptr;
-        Span<const PolyteShadowTile> tiles;
-        GraphTexture target;
+    // 목록의 view 하나를 그릴 자리다.
+    struct PolyteListTile {
+        uint32 listView = 0;
+        // 그 view의 후보가 쓰는 bin이다.
+        Span<const PolyteShadingBin> bins;
+        // 그래프 arena의 것이다.
+        const SharedConstantBindings* bindings = nullptr;
+        graphics::Viewport viewport;
+        graphics::ScissorRect scissor;
+        // CustomDepth만 쓴다.
+        CustomDepthStencil customStencil;
+        uint32 stencilReference = 0;
+    };
+
+    struct PolyteListPassInputs {
+        PolyteListPass pass = PolyteListPass::Shadow;
+        const PolyteListPlan* plan = nullptr;
+        Span<const PolyteListTile> tiles;
+        // 보통 메시가 이미 그린 대상이다(Load). 색이 없는 pass면 color는 null이다.
+        GraphTexture color;
+        GraphTexture depth;
         const MeshPassParameters* parameters = nullptr;
         // 섹션 상태 표(R32Uint)다.
         GraphBufferView sections;
     };
 
-    // 엔진 셰이더에서 그림자의 고정 기능 칸과 목록 셰이더를 연다. 오류: 집합에 없으면 NotFound,
-    // 할당 실패.
-    Result<void> OpenPolyteShadows(ShaderSet& shaders,
-                                   const SharedConstantSlotTable& slots) noexcept;
-    // bin마다 칸을 준다. 그림자에 머티리얼 셰이더가 필요 없는 bin은 0으로 남는다.
-    Result<void> AssignPolyteShadowColumns(graphics::Device& device,
-                                           Span<const PolyteShadingBin> bins,
-                                           PolyteShadowPlan& plan) noexcept;
+    // 장면 view의 custom depth, 집기, 선택을 그릴 자리다(5.8.3절).
+    struct PolyteViewListInputs {
+        PolyteListUse use = PolyteListUse::CustomDepth;
+        const SharedConstantBindings* bindings = nullptr;
+        graphics::Viewport viewport;
+        graphics::ScissorRect scissor;
+        GraphTexture color;
+        GraphTexture depth;
+        const MeshPassParameters* parameters = nullptr;
+        GraphBufferView sections;
+        // custom depth가 스텐실도 쓰는가다.
+        bool writesStencil = false;
+    };
+
+    // tile을 그리는 파이프라인의 상태다. 셰이더는 부르는 쪽이 채운다.
+    graphics::PipelineDesc
+    PolyteListPipelineState(PolyteListPass pass, const PolyteListTile& tile,
+                            uint32 drawConstantBytes,
+                            const graphics::PipelineBindingNames& bindings) const noexcept;
+    // 엔진 셰이더에서 고정 기능 칸과 목록 셰이더를 연다. 오류: 집합에 없으면 NotFound, 할당 실패.
+    Result<void> OpenPolyteLists(ShaderSet& shaders, const SharedConstantSlotTable& slots) noexcept;
+    // pass의 머티리얼 칸 셰이더다. 필요 없는 머티리얼이면 닫혀 있다. material은
+    // MaterialGpu::polyte다.
+    static const MaterialPassShaders& PolyteListShadersOf(PolyteListPass pass,
+                                                          const MaterialGpu& material) noexcept;
+    // bin마다 칸을 준다. pass에 머티리얼 셰이더가 필요 없는 bin은 0으로 남는다. 오류: 할당 실패.
+    Result<void> AssignPolyteListColumns(graphics::Device& device, PolyteListPass pass,
+                                         Span<const PolyteShadingBin> bins,
+                                         PolyteListPlan& plan) noexcept;
+    Result<void> RecordPolyteListBins(const SceneGpuFrame& frame,
+                                      const PolyteListPassInputs& inputs,
+                                      const PolyteListTile& tile, GraphPassAccesses& accesses,
+                                      Array<ImportedTexture>& importedTextures,
+                                      Array<GraphTexture>& declared,
+                                      Span<const polyte_bins::Draw>& out) noexcept;
+    // tiles를 pass 하나로 그린다. plan이나 tiles가 비었으면 아무것도 하지 않는다. accesses의 규칙은
+    // AddPolyteBasePass와 같다. 오류: 할당·그래프·파이프라인 오류.
+    Result<void> AddPolyteListPass(const SceneGpuFrame& frame, const PolyteListPassInputs& inputs,
+                                   GraphPassAccesses& accesses,
+                                   Array<ImportedTexture>& importedTextures) noexcept;
     // 그림자 묶음의 Polyte cluster를 고른다. modes는 그림자 view마다의 캐시 방식이다(캐시를 쓰지
-    // 않는 묶음은 비었다). 실패하면 plan.lists가 비어 있다. 오류: 할당·그래프·파이프라인 오류.
+    // 않는 묶음은 비었다). 실패하면 plan이 비어 있다. 오류: 할당·그래프·파이프라인 오류.
     Result<void> PreparePolyteShadows(const SceneGpuFrame& frame, const ShadowFrame& shadows,
                                       uint32 groupIndex, Span<const ShadowCacheMode> modes,
                                       GraphBufferView scene, GraphBufferView sections,
                                       PolyteShadowPlan& plan) noexcept;
-    Result<void> RecordPolyteShadowBins(const SceneGpuFrame& frame,
-                                        const PolyteShadowPassInputs& inputs,
-                                        const PolyteShadowTile& tile, GraphPassAccesses& accesses,
-                                        Array<ImportedTexture>& importedTextures,
-                                        Array<GraphTexture>& declared,
-                                        Span<const polyte_bins::Draw>& out) noexcept;
-    // 이미 그린 그림자 깊이에 Polyte를 잇는다. accesses의 규칙은 AddPolyteBasePass와 같다. 오류:
-    // 할당·그래프·파이프라인 오류.
-    Result<void> AddPolyteShadowDepth(const SceneGpuFrame& frame,
-                                      const PolyteShadowPassInputs& inputs,
-                                      GraphPassAccesses& accesses,
-                                      Array<ImportedTexture>& importedTextures) noexcept;
+    // 장면 view의 RenderViewResult::polyteLists가 가진 cluster를 모두 고른다. 목록의 view 번호는
+    // PolyteListRows::views의 자리다. 실패하면 plan이 비어 있다. 오류는 위와 같다.
+    Result<void> PreparePolyteViewLists(const SceneGpuFrame& frame, const RenderViewResult& view,
+                                        GraphBufferView scene, GraphBufferView sections,
+                                        PolyteListPlan& plan) noexcept;
+    // 그 가운데 inputs.use를 그린다. 규칙과 오류는 AddPolyteListPass와 같다.
+    Result<void> AddPolyteViewList(const SceneGpuFrame& frame, const PolyteListRows& rows,
+                                   const PolyteListPlan& plan, const PolyteViewListInputs& inputs,
+                                   GraphPassAccesses& accesses,
+                                   Array<ImportedTexture>& importedTextures) noexcept;
     // Polyte 픽셀을 머티리얼로 칠하는 pass가 쓰는 대상이다(Docs/Design/Polyte 6.2.3절).
     struct PolyteBasePassInputs {
         // 보통 메시의 base pass가 쓴 색 대상이다(Load).
@@ -3556,10 +3628,13 @@ private:
     // Polyte page 버퍼와 표다(Docs/Design/Polyte 4.1절).
     PolyteGpu polyte_;
     PolyteViewGpu polyteViews_;
-    // 그림자의 cluster 목록과 고정 기능 칸의 셰이더다(5.8.2절).
+    // 그림자(5.8.2절)와 장면 view의 custom depth, 집기, 선택(5.8.3절)의 cluster 목록이다.
     PolyteListGpu polyteShadowLists_;
-    FullscreenPixelShader polyteShadowDepth_;
-    uint32 polyteShadowVertex_ = NoShaderSetEntry;
+    PolyteListGpu polyteViewLists_;
+    // PolyteListPass마다의 고정 기능 칸 셰이더다.
+    FullscreenPixelShader polyteListPixels_[PolyteListPassCount];
+    uint32 polyteListVertices_[PolyteListPassCount] = {NoShaderSetEntry, NoShaderSetEntry,
+                                                       NoShaderSetEntry, NoShaderSetEntry};
     bool polyteVisualizeReported_ = false;
     // 장면마다의 Radia 표다(37.5f절 4.1).
     RadiaSceneGpu radiaScenes_;

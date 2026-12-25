@@ -47,10 +47,14 @@ float4 PolyteClipPosition(PolyteTransform transform, float3 local) {
     return clip;
 }
 
+// 표시 비트(GpuSceneInstanceFlag…)다.
+uint PolyteInstanceFlags(uint row) {
+    return (uint)polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneCurrentPositionFloat4].w;
+}
+
 // 음수 배율이라 앞면이 도는 방향이 반대다.
 bool PolyteIsFlipped(uint row) {
-    const uint flags = (uint)polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneCurrentPositionFloat4].w;
-    return (flags & GpuSceneInstanceFlagNegativeDeterminant) != 0u;
+    return (PolyteInstanceFlags(row) & GpuSceneInstanceFlagNegativeDeterminant) != 0u;
 }
 
 // 섹션 하나의 상태 bit다. 표가 없으면 0이다.

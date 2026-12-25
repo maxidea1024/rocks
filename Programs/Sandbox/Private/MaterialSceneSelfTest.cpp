@@ -12638,7 +12638,7 @@ render::RenderMaterialId PolyteSceneMaterial(PolyteSceneCase scene, uint32 objec
         return EngineDefaultMaterialId;
     }
 
-    if (scene == PolyteSceneCase::Shadowed) {
+    if (scene == PolyteSceneCase::Shadowed || scene == PolyteSceneCase::Editor) {
         constexpr TestMaterial Upper[PolyteSceneObjects] = {TestMaterial::PolyteMasked,
                                                             TestMaterial::PolyteOffset};
         const render::RenderMaterialId lower =
@@ -12667,6 +12667,49 @@ bool PolyteSceneShadowsFollow(const render::ShadowFrame& shadows, bool polyte) n
     }
 
     return polyte ? meshes == 0 && casters != 0 : meshes != 0 && casters == 0;
+}
+
+// custom depth, 집기, 선택을 모두 polyte 쪽(또는 모두 보통 메시 쪽)에서 그리는가다.
+bool PolyteSceneEditorFollows(const render::RenderViewResult& drawn, bool polyte) noexcept {
+    const bool lists[] = {drawn.polyteLists.Has(render::PolyteListUse::CustomDepth),
+                          drawn.polyteLists.Has(render::PolyteListUse::HitProxy),
+                          drawn.polyteLists.Has(render::PolyteListUse::EditorSelection)};
+    const bool meshes[] = {!drawn.customDepthBatches.IsEmpty(), !drawn.hitProxyBatches.IsEmpty(),
+                           !drawn.selectionBatches.IsEmpty()};
+    bool follows = true;
+    for (uint32 index = 0; index < 3; ++index) {
+        follows = follows && lists[index] == polyte && meshes[index] != polyte;
+    }
+
+    return follows;
+}
+
+// 깊이 스텐실 텍스처의 두 plane을 읽는다. 깊이는 장치 깊이의 float로 푼다.
+bool ReadExportedDepthStencil(graphics::Device& device, render::RenderHandleTable& handles,
+                              render::RenderHandle handle, graphics::PixelFormat format,
+                              usize pixels, Array<float>& depth, Array<uint8>& stencil) noexcept {
+    auto texture = handles.Texture(handle);
+    if (!texture || !depth.TryResize(pixels) || !stencil.TryResize(pixels)) {
+        return false;
+    }
+
+    const Span<uint8> bytes(reinterpret_cast<uint8*>(depth.Data()), pixels * sizeof(float));
+    if (!device.ReadTexture(texture.Value(), 0, 0, bytes) ||
+        !device.ReadTexture(texture.Value(), 0, 1, stencil.View())) {
+        return false;
+    }
+
+    if (format != graphics::PixelFormat::D24UnormS8Uint) {
+        return format == graphics::PixelFormat::D32FloatS8Uint;
+    }
+
+    constexpr uint32 Unorm24Max = 0xFFFFFFu;
+    for (float& value : depth) {
+        value = static_cast<float>(platform::BitCast<uint32>(value) & Unorm24Max) /
+                static_cast<float>(Unorm24Max);
+    }
+
+    return true;
 }
 
 // 장면 PY(MaterialScenePolyte.h)를 한 가지 방식과 한 가지 메시로 그려 읽는다. castShadows는
@@ -12733,6 +12776,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                                              [PolyteTestShape::SectionCount];
     const uint32 instanceCount = PolyteSceneInstanceCount(run.scene);
     const bool lit = run.scene == PolyteSceneCase::Shadowed;
+    const bool editor = run.scene == PolyteSceneCase::Editor;
     render::RenderLightAdd lightAdds[PolyteSceneLights];
     for (uint32 index = 0; index < PolyteSceneLights; ++index) {
         lightAdds[index].id = render::RenderLightId{SlotHandle{index, 1}};
@@ -12756,6 +12800,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                                   (index == 0 ? render::RenderInstanceCastShadowTwoSided : 0u);
         }
 
+        instance.desc.flags |= PolyteSceneEditorFlags(run.scene, index);
+        instance.desc.customDepth = PolyteSceneCustomDepth(run.scene, index);
+
         instance.desc.localToWorld = PolyteSceneTransform(run.scene, index, 0);
         instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
         for (uint32 section = 0; section < PolyteTestShape::SectionCount; ++section) {
@@ -12778,8 +12825,17 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         render::RendererFramePacket packet;
         packet.scene = PolyteSceneId;
         const uint32 phase = step % PolyteScenePeriod;
-        const render::ViewDesc view = MakePolyteSceneView(phase);
+        const render::ViewDesc view = MakePolyteSceneView(run.scene, phase);
         packet.views = Span<const render::ViewDesc>(&view, 1);
+        // hit proxy는 집기 요청이 있는 프레임에만 그린다.
+        render::EditorPickRequest pick;
+        pick.view = view.id;
+        pick.request = frame;
+        pick.point = IntVec2(PolyteSceneSize.x / 4, PolyteSceneSize.y / 2);
+        if (editor && phase == PolyteScenePeriod - 1) {
+            packet.editorPicks = Span<const render::EditorPickRequest>(&pick, 1);
+        }
+
         if (step == 0) {
             packet.changes.materialAdds =
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
@@ -12809,7 +12865,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         graphDesc.arena = &arena;
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
-        constexpr uint32 ExportCount = 5;
+        constexpr uint32 SurfaceExports = 5;
+        constexpr uint32 ExportCount = SurfaceExports + 3;
+        const uint32 exportCount = editor ? ExportCount : SurfaceExports;
         render::RenderHandle exported[ExportCount];
         {
             render::RenderGraph graph(graphDesc);
@@ -12834,16 +12892,20 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                       "scene PY draws the objects the requested way");
                 Check(!lit || !castShadows || PolyteSceneShadowsFollow(renderer.Shadows(), polyte),
                       "scene PY draws the shadows the requested way");
+                Check(!editor || PolyteSceneEditorFollows(drawn, polyte),
+                      "scene PY draws custom depth, hit proxies and the selection the requested "
+                      "way");
                 const render::GraphTexture textures[ExportCount] = {
-                    outputs[0].gbufferA, outputs[0].gbufferB, outputs[0].gbufferC,
-                    outputs[0].sceneColor, outputs[0].velocity};
-                for (uint32 index = 0; ok && index < ExportCount; ++index) {
+                    outputs[0].gbufferA,       outputs[0].gbufferB,       outputs[0].gbufferC,
+                    outputs[0].sceneColor,     outputs[0].velocity,       outputs[0].customDepth,
+                    outputs[0].editorHitProxy, outputs[0].editorSelection};
+                for (uint32 index = 0; ok && index < exportCount; ++index) {
                     auto handle = graph.ExportTexture(textures[index]);
                     ok = handle.IsOk();
                     exported[index] = handle ? handle.Value() : render::RenderHandle{};
                 }
 
-                Check(ok, "scene PY exports the GBuffer, the scene color and the velocity");
+                Check(ok, "scene PY exports the images to compare");
             }
 
             auto executed =
@@ -12868,6 +12930,16 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                  ReadExported(device, handles, exported[2], pixels * 4, images.gbufferC) &&
                  ReadExported(device, handles, exported[3], pixels * 8, images.sceneColor) &&
                  ReadExported(device, handles, exported[4], pixels * 8, images.velocity);
+            if (ok && editor) {
+                ok = ReadExportedDepthStencil(device, handles, exported[SurfaceExports],
+                                              gpu.SceneDepthFormat(), pixels, images.customDepth,
+                                              images.customStencil) &&
+                     ReadExported(device, handles, exported[SurfaceExports + 1], pixels * 4,
+                                  images.hitProxy) &&
+                     ReadExported(device, handles, exported[SurfaceExports + 2], pixels,
+                                  images.selection);
+            }
+
             Check(ok, "scene PY images read back");
         }
 
@@ -12917,6 +12989,9 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
             printf("    scene PY: skipped %s, the device cannot draw it\n", run.name);
         } else if (drawn) {
             CheckPolyteScene(polyte, ordinary, run, &Check);
+            if (run.scene == PolyteSceneCase::Editor) {
+                CheckPolyteSceneEditor(polyte, ordinary, &Check);
+            }
         }
 
         if (!drawn || skipped || run.scene != PolyteSceneCase::Shadowed) {

@@ -22,7 +22,7 @@ Polyte 인스턴스는 이 순서에서 보통 메시의 1차 depth prepass와 �
 - 행: 1.3절의 플래그와 머티리얼 조건, 메인 pass에 그림, 섹션 상태 표의 자리가 있음, 머티리얼 래스터가 필요 없음(PYD23)
 - GPU Scene 행이 있고 24비트 안이다
 
-후보는 depth prepass, velocity, base pass의 항목을 만들지 않고 인스턴스 가림 후보에도 들어가지 않는다. 그림자는 PY9a부터 5.8절로 그린다. custom depth, 선택 외곽선, 카드 캡처는 PY9b와 PY9c까지 대체 메시의 항목을 그대로 쓴다.
+후보는 depth prepass, velocity, base pass의 항목을 만들지 않고 인스턴스 가림 후보에도 들어가지 않는다. 그림자는 PY9a부터 5.8절로 그린다. custom depth, 집기, 선택은 PY9b부터 5.8.3절로 그린다. 카드 캡처는 PY9c까지 대체 메시의 항목을 그대로 쓴다.
 
 GPU가 그리지 못하는 일이 생기면(셰이더 없음, page와 표 버퍼를 포함한 할당 실패, 용량 상한) 그 프레임의 후보는 비고, `RendererPolyte`가 Error를 한 번 내고 자기를 끈다. 다음 프레임부터 모두 대체 메시다(PYD24). 엔진 셰이더를 다시 열면(장치 자원 재생성, 셰이더 다시 읽기) 다시 켠다. Polyte의 GPU 자원 오류는 장면의 다른 pass를 멈추지 않는다.
 
@@ -243,3 +243,28 @@ culling은 view 여럿을 한 번에 받는다(5.2절). HZB가 없으므로 단�
 view와 칸마다 간접 그리기 하나다. viewport와 상수(`View`, `ShadowDepth`)는 보통 메시의 그 그림자 view와 같은 것이다. 뒷면은 5.5.3절처럼 PS가 섹션마다 버린다. 보통 메시의 그림자 항목도 base pass와 같은 cull을 쓰므로 섹션 상태의 양면 bit 하나로 같아진다.
 
 목록과 카운터는 메인 view와 따로 갖는다(`PolyteListGpu` 하나를 그림자만 쓴다). 그림자의 cluster 수에 메인 view의 용량이 끌려가지 않게 한다. 상한 CVar는 같다.
+
+### 5.8.3 custom depth, 선택과 집기(PY9b)
+
+셋은 장면 view 하나의 카메라로 다른 대상에 그리는 pass다. 대상, 깊이 상태, 스텐실 규칙은 보통 메시의 것 그대로다(Renderer 49.4절, 49.5절, 51.9.5절).
+
+**후보.** `RenderViewResult::polyteLists`(`PolyteListRows`)에 모은다. 화면의 표면이 Polyte일 때만, 곧 Deferred이고 Wireframe이 아닌 view에서만 쓴다. 나머지 행과 나머지 view는 지금처럼 보통 메시의 묶음으로 간다. 주 pass에서 숨긴 행도 이 셋에는 그려지므로(보통 메시도 그렇다) 후보에 넣는다. 가림을 보지 않으므로 가려진 물체도 남는다.
+
+| 쓰는 곳 | 행 | 대상의 크기와 카메라 |
+|---|---|---|
+| custom depth | 보이는 행 가운데 custom depth를 켠 것 | 장면 view와 같다. jitter는 설정을 따른다(`MakeCustomDepthViewConstants`) |
+| 집기(hit proxy) | 보이는 행 | 출력 크기, jitter 없음(`editorConstants`) |
+| 선택 깊이 | 보이는 행 가운데 선택했거나 하위 선택인 것. 후보에 `PolyteDrawsTwoSided`를 붙인다(UE도 컬하지 않는다) | 위와 같다 |
+
+**view.** 장면 view 하나의 셋을 culling 한 번, 목록 한 번으로 고른다(PYD40). custom depth의 스텐실 값과 mask는 그리기 상태이므로 한 그리기 안에서 바꿀 수 없다. 그래서 (값, mask)마다 culling view 번호를 하나씩 준다(PYD39). 카메라는 같고 후보만 나뉜다. LOD는 대상의 크기로 고르고 허용 오차는 메인 view와 같다.
+
+**칸.** 세 pass 모두 WPO, 마스크, pixel depth offset 가운데 하나라도 쓰는 머티리얼에 칸을 준다(`DepthPassVertexNeeded`). 집기와 선택은 보통 메시처럼 pixel depth offset의 깊이를 쓰지 않는다.
+
+| 칸 | 정점 | 픽셀 |
+|---|---|---|
+| 0 | `PolyteViewDepthVertex` | `PolyteViewDepthPixel`, `PolyteHitProxyPixel`, `PolyteEditorSelectionPixel` |
+| 1부터 | `PolyteViewDepthMaterialVertex` | `PolyteViewDepthMaterialPixel`, `PolyteHitProxyMaterialPixel`, `PolyteEditorSelectionMaterialPixel` |
+
+픽셀 셰이더는 custom depth에서도 있다. 섹션마다 버리는 쪽을 PS가 정하기 때문이다. 집기의 값은 GPU Scene 행 + 1이고 선택 코드도 GPU Scene 행의 플래그로 만들므로, 보통 메시로 그린 물체와 한 그림에 섞여도 결과를 읽는 쪽은 바뀌지 않는다.
+
+**그리기.** 보통 메시의 같은 pass 바로 뒤에 같은 대상에 이어서 한다. 그림자와 같은 코드가 pass의 종류만 바꿔 그린다(`RendererPolyteListPass.cpp`). 보통 메시가 하나도 없으면 그 pass는 대상을 지우기만 한다. 목록은 처음 쓰는 pass가 만들고, 용량과 카운터는 그림자와 따로 갖는다. 그리지 못하면 PYD24를 따른다.

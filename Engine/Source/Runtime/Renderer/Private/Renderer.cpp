@@ -12,6 +12,7 @@
 #include <Renderer/AlphaHoldout.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/IndirectLighting.h>
+#include <Renderer/PolyteRowSource.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostLens.h>
 #include <Renderer/PostVisualizeMotion.h>
@@ -47,7 +48,7 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       sparseVolumeTextureStreaming_(allocator), distanceFields_(allocator), polyte_(allocator),
       radia_(allocator), radiaLighting_(allocator), scenes_(allocator), gpuScenes_(allocator),
       instanceIndices_(allocator), instanceCandidates_(allocator), editorPicks_(allocator),
-      editorPickInstanceIds_(allocator), editorSelectedRows_(allocator),
+      editorPickInstanceIds_(allocator), editorSelectedRows_(allocator), listMeshRows_(allocator),
       gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
@@ -1941,6 +1942,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
 
     // depth prepass 묶음과 velocity 묶음(움직인 행만, historyReset view는 없음 — 22.9절)이다.
     result.polyte.Clear();
+    result.polyteLists.Clear();
     result.batches.Clear();
     result.velocityBatches.Clear();
     result.materialVelocityBatches.Clear();
@@ -2134,8 +2136,14 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     skipped += water.Value();
     // custom depth(51.9.5절 PP6b)는 가려진 물체도 그린다(간추리지 않는다 — UE와 같다).
     if (result.view.customDepthSettings.mode != 0) {
+        auto customRows = SplitListRows(scene, gpuScene, result.visibleRows.View(),
+                                        PolyteListUse::CustomDepth, !skyMeshes, result);
+        if (!customRows) {
+            return Result<void>::Failure(customRows.Error());
+        }
+
         auto customDepth = AppendInstanceBatches(
-            scene, gpuScene, result.visibleRows.View(), MeshPass::CustomDepth, maxInstanceIndices_,
+            scene, gpuScene, customRows.Value(), MeshPass::CustomDepth, maxInstanceIndices_,
             *allocator_, instanceIndices_, result.customDepthBatches, false, &instanceCandidates_,
             InstanceCandidateUnculledGroup, nullptr, 0, &particles_);
         if (!customDepth) {
@@ -2245,6 +2253,28 @@ Result<void> Renderer::FinishEditorPicks(const RenderScene& scene,
     return Result<void>::Success();
 }
 
+Result<Span<const uint32>>
+Renderer::SplitListRows(const RenderScene& scene, const GpuScene& gpuScene, Span<const uint32> rows,
+                        PolyteListUse use, bool allowed, RenderViewResult& result) noexcept {
+    // 표면이 대체 메시인 view는 이 pass들도 대체 메시여야 한다.
+    if (!allowed || result.view.renderPath != RenderPath::Deferred || result.view.wireframe) {
+        return Result<Span<const uint32>>::Success(rows);
+    }
+
+    const PolyteRowSource source(scene, gpuScene, meshes_, polyte_);
+    if (!source.IsActive()) {
+        return Result<Span<const uint32>>::Success(rows);
+    }
+
+    if (auto split =
+            AppendPolyteListRows(source, scene, rows, use, listMeshRows_, result.polyteLists);
+        !split) {
+        return Result<Span<const uint32>>::Failure(split.Error());
+    }
+
+    return Result<Span<const uint32>>::Success(listMeshRows_.View());
+}
+
 Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuScene& gpuScene,
                                            RenderViewResult& result, bool reflectionCapture,
                                            uint32& skipped) noexcept {
@@ -2270,15 +2300,20 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
         return Result<void>::Success();
     };
     if (result.editorHitProxy) {
-        if (auto opaque =
-                append(result.visibleRows.View(), MeshPass::HitProxy, result.hitProxyBatches);
+        auto rows = SplitListRows(scene, gpuScene, result.visibleRows.View(),
+                                  PolyteListUse::HitProxy, true, result);
+        if (!rows) {
+            return Result<void>::Failure(rows.Error());
+        }
+
+        if (auto opaque = append(rows.Value(), MeshPass::HitProxy, result.hitProxyBatches);
             !opaque) {
             return opaque;
         }
 
         if (result.view.editorAllowSelectTranslucent) {
-            if (auto translucent = append(result.visibleRows.View(), MeshPass::HitProxyTranslucent,
-                                          result.hitProxyBatches);
+            if (auto translucent =
+                    append(rows.Value(), MeshPass::HitProxyTranslucent, result.hitProxyBatches);
                 !translucent) {
                 return translucent;
             }
@@ -2301,10 +2336,15 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
     }
 
     if (!editorSelectedRows_.IsEmpty()) {
+        auto rows = SplitListRows(scene, gpuScene, editorSelectedRows_.View(),
+                                  PolyteListUse::EditorSelection, true, result);
+        if (!rows) {
+            return Result<void>::Failure(rows.Error());
+        }
+
         const MeshPass passes[] = {MeshPass::HitProxy, MeshPass::HitProxyTranslucent};
         for (const MeshPass pass : passes) {
-            if (auto appended = append(editorSelectedRows_.View(), pass, result.selectionBatches);
-                !appended) {
+            if (auto appended = append(rows.Value(), pass, result.selectionBatches); !appended) {
                 return appended;
             }
         }
@@ -2315,7 +2355,8 @@ Result<void> Renderer::AppendEditorBatches(const RenderScene& scene, const GpuSc
             batch.cull = graphics::CullMode::None;
         }
 
-        result.editorSelection = !result.selectionBatches.IsEmpty();
+        result.editorSelection = !result.selectionBatches.IsEmpty() ||
+                                 result.polyteLists.Has(PolyteListUse::EditorSelection);
     }
 
     if (result.editorHitProxy || result.editorSelection) {

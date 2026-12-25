@@ -41,9 +41,8 @@ MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
         const uint state = MeshPassPolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, index));
         const uint shown = state & (PolyteSectionMaterialRaster | PolyteSectionHidden);
         if (shown == PolyteSectionMaterialRaster && state >> PolyteSectionBinShift == bin) {
-            const uint entry = draw.row * GpuSceneInstanceFloat4Count;
-            const uint flags = (uint)sceneResources_instanceData[entry + GpuSceneCurrentPositionFloat4].w;
-            const bool flipped = (flags & GpuSceneInstanceFlagNegativeDeterminant) != 0u;
+            const bool flipped =
+                (GpuSceneInstanceFlags(draw.row) & GpuSceneInstanceFlagNegativeDeterminant) != 0u;
             result.visible = true;
             result.row = draw.row;
             result.surface =

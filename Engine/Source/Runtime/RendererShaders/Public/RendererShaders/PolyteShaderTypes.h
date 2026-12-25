@@ -26,6 +26,16 @@ ROCKS_SHADER_TYPE_NAME(PolyteShadowDepthVertexType, "PolyteShadowDepthVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteShadowDepthPixelType, "PolyteShadowDepthPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteShadowMaterialVertexType, "PolyteShadowMaterialVertex");
 ROCKS_SHADER_TYPE_NAME(PolyteShadowMaterialPixelType, "PolyteShadowMaterialPixel");
+// custom depth, 집기, 선택 깊이의 고정 기능 칸과 머티리얼 칸이다(5.8.3절).
+ROCKS_SHADER_TYPE_NAME(PolyteViewDepthVertexType, "PolyteViewDepthVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteViewDepthPixelType, "PolyteViewDepthPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteHitProxyPixelType, "PolyteHitProxyPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteEditorSelectionPixelType, "PolyteEditorSelectionPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteViewDepthMaterialVertexType, "PolyteViewDepthMaterialVertex");
+ROCKS_SHADER_TYPE_NAME(PolyteViewDepthMaterialPixelType, "PolyteViewDepthMaterialPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteHitProxyMaterialPixelType, "PolyteHitProxyMaterialPixel");
+ROCKS_SHADER_TYPE_NAME(PolyteEditorSelectionMaterialPixelType,
+                       "PolyteEditorSelectionMaterialPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteDepthExportPixelType, "PolyteDepthExportPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteVelocityExportPixelType, "PolyteVelocityExportPixel");
 ROCKS_SHADER_TYPE_NAME(PolyteMaterialDepthPixelType, "PolyteMaterialDepthPixel");

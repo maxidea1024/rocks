@@ -62,6 +62,23 @@ const char* RendererGpu::PreparePolytePasses(graphics::Device& device, const Ren
         }
 
         target.hasDepth = true;
+        // 5.8.3절
+        const shader::ShaderParameterLayout& lists =
+            shader::ShaderParameterLayoutOf<PolyteClusterListParameters>();
+        const struct {
+            const shader::ShaderTypeName& pixel;
+            MaterialPassShaders& out;
+        } passes[] = {{PolyteViewDepthMaterialPixelType, target.polyteCustomDepth},
+                      {PolyteHitProxyMaterialPixelType, target.hitProxy},
+                      {PolyteEditorSelectionMaterialPixelType, target.editorSelection}};
+        for (const auto& pass : passes) {
+            if (const char* reason =
+                    open(PolyteViewDepthMaterialVertexType, pass.pixel, lists, pass.out)) {
+                return reason;
+            }
+        }
+
+        target.hasHitProxy = true;
     }
 
     // 5.8.2절

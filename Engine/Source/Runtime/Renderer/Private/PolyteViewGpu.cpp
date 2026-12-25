@@ -1,5 +1,6 @@
 #include <Renderer/PolyteViewGpu.h>
 
+#include <Base/InitializerList.h>
 #include <Renderer/PolyteGpu.h>
 #include <Renderer/PolyteSectionTable.h>
 #include <Renderer/RendererGpu.h>
@@ -12,23 +13,13 @@ namespace rocks::render {
 namespace polyte_view {
 
 PolyteCullView CullViewOf(const PolyteViewInputs& inputs) noexcept {
-    const ViewConstants& constants = *inputs.view;
     const IntVec2 hzbSize = HzbSizeFor(inputs.renderSize);
-    PolyteCullView view;
-    view.current.translatedToClip = constants.translatedWorldToClip;
-    view.current.viewToClip = constants.viewToClip;
-    view.current.positionHigh = constants.cameraPositionHigh;
-    view.current.positionLow = constants.cameraPositionLow;
-    view.current.viewSize = inputs.renderSize;
-    view.current.hzbSize = hzbSize;
-    view.current.hzbMips = HzbMipCountFor(hzbSize);
-    view.previous = view.current;
-    view.previous.translatedToClip = constants.prevTranslatedWorldToClip;
-    view.previous.viewToClip = constants.prevViewToClip;
-    view.previous.positionHigh = constants.prevCameraPositionHigh;
-    view.previous.positionLow = constants.prevCameraPositionLow;
-    view.forward = inputs.forward;
-    view.nearPlane = constants.nearPlane;
+    PolyteCullView view = MakePolyteCullView(*inputs.view, inputs.forward, inputs.renderSize);
+    for (PolyteCullCamera* const camera : {&view.current, &view.previous}) {
+        camera->hzbSize = hzbSize;
+        camera->hzbMips = HzbMipCountFor(hzbSize);
+    }
+
     view.occlusion = !inputs.previousHzb.IsNull();
     return view;
 }
