@@ -5,7 +5,7 @@
 #include "ExchangeAnimationData.h"
 #include "ExchangeMeshCommon.h"
 
-// 교환 montage → 컴포지션 임포트 명세 변환이다(Docs/Design/UnrealExchange 21.6절).
+// 교환 AnimMontage → 컴포지션 임포트 명세 변환이다(Docs/Design/UnrealExchange 21.6절).
 
 namespace rocks {
 
@@ -83,7 +83,7 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
 
         if (className != ExchangeClassName(ExchangeClass::AnimSequence)) {
             Log::Warning(LogUnrealExchangeComposition,
-                         "Unreal montage {Path} uses a {Class} in segment {Segment}; only "
+                         "Unreal AnimMontage {Path} uses a {Class} in segment {Segment}; only "
                          "AnimSequence segments can be imported",
                          input.asset->objectPath, className, position);
             return Fail(AssetDiagnosticCode::UnsupportedAsset, ErrorCode::Unsupported, position);
@@ -179,10 +179,11 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
                 continue;
             }
 
-            Log::Warning(LogUnrealExchangeComposition,
-                         "Unreal montage {Path} links section {Section} to {Next}, which does not "
-                         "exist; the section now ends the composition, as in Unreal Engine",
-                         input.asset->objectPath, section.name, section.nextSection);
+            Log::Warning(
+                LogUnrealExchangeComposition,
+                "Unreal AnimMontage {Path} links section {Section} to {Next}, which does not "
+                "exist; the section now ends the composition, as in Unreal Engine",
+                input.asset->objectPath, section.name, section.nextSection);
             section.nextSection = {};
             if (auto warned = WarnRow(SettingRow::CompositeSections, section.name); !warned) {
                 return warned;
@@ -270,7 +271,7 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
             return Corrupt(static_cast<uint64>(row));
         }
 
-        // 스켈레톤이 없는 montage는 ReadSettings의 끝에서 따로 다룬다. 여기서는 짝이 맞지 않을
+        // 스켈레톤이 없는 AnimMontage는 ReadSettings의 끝에서 따로 다룬다. 여기서는 짝이 맞지 않을
         // 뿐이다.
         StringView skeleton;
         (void)ReadString(Member(Member(settings, "Skeleton"), "objectPath"), skeleton);
@@ -281,7 +282,7 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
         if (!own) {
             Log::Warning(
                 LogUnrealExchangeComposition,
-                "Unreal montage {Path} blends with {Profile}, which is not a blend profile "
+                "Unreal AnimMontage {Path} blends with {Profile}, which is not a blend profile "
                 "of its own skeleton; the blend now uses no profile",
                 input.asset->objectPath, path);
             return WarnRow(row, key);

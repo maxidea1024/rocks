@@ -1,0 +1,232 @@
+{
+  "objectPath": "/Game/RxGolden/AM_Golden.AM_Golden",
+  "class": "AnimMontage",
+  "ueClass": "/Script/Engine.AnimMontage",
+  "dependencies": [
+    {
+      "objectPath": "/Game/RxGolden/C_GoldenBlend.C_GoldenBlend",
+      "class": "CurveFloat",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim",
+      "class": "AnimSequence",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Skeleton.SK_Column_Skeleton",
+      "class": "Skeleton",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "SegmentPlayRateReplaced",
+      "severity": "warning",
+      "message": "1 segments have a play rate of zero, which Unreal Engine plays at normal speed; the exported rate gives the same speed"
+    }
+  ],
+  "settings": {
+    "BlendModeIn": "Standard",
+    "BlendModeOut": "Inertialization",
+    "BlendIn": {
+      "CustomCurve": {
+        "objectPath": "/Game/RxGolden/C_GoldenBlend.C_GoldenBlend"
+      },
+      "BlendTime": 0.100000001,
+      "BlendOption": "Custom"
+    },
+    "BlendOut": {
+      "CustomCurve": null,
+      "BlendTime": 0.300000012,
+      "BlendOption": "CubicInOut"
+    },
+    "BlendOutTriggerTime": 0.200000003,
+    "SyncGroup": "None",
+    "SyncSlotIndex": 0,
+    "MarkerData": {
+      "AuthoredSyncMarkers": []
+    },
+    "bEnableRootMotionTranslation": false,
+    "bEnableRootMotionRotation": false,
+    "bEnableAutoBlendOut": true,
+    "BlendProfileIn": {
+      "objectPath": "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Skeleton.SK_Column_Skeleton:RxFast"
+    },
+    "BlendProfileOut": {
+      "objectPath": "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Skeleton.SK_Column_Skeleton:RxSoft"
+    },
+    "RootMotionRootLock": "RefPose",
+    "PreviewBasePose": null,
+    "BranchingPointMarkers": [
+      {
+        "NotifyIndex": 1,
+        "TriggerTime": 1,
+        "NotifyEventType": "Begin"
+      }
+    ],
+    "BranchingPointStateNotifyIndices": [],
+    "TimeStretchCurve": {
+      "SamplingRate": 60,
+      "CurveValueMinPrecision": 0.00999999978,
+      "Markers": [],
+      "Sum_dT_i_by_C_i": [
+        0,
+        0,
+        0
+      ]
+    },
+    "TimeStretchCurveName": "MontageTimeStretchCurve",
+    "CommonTargetFrameRate": {
+      "Numerator": 30,
+      "Denominator": 1
+    },
+    "SequenceLength": 2.5,
+    "RateScale": 1.5,
+    "bLoop": false,
+    "Skeleton": {
+      "objectPath": "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Skeleton.SK_Column_Skeleton"
+    },
+    "MetaData": [],
+    "ParentAsset": null,
+    "AssetMappingTable": null,
+    "AssetUserData": [],
+    "ThumbnailInfo": null,
+    "PreviewPoseAsset": null,
+    "PreviewSkeletalMesh": null
+  },
+  "data": {
+    "slotTracks": [
+      {
+        "slot": "DefaultSlot",
+        "segments": [
+          {
+            "clip": {
+              "objectPath": "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim"
+            },
+            "class": "AnimSequence",
+            "clipStartTime": 0,
+            "clipEndTime": 1,
+            "playRate": 1,
+            "loopCount": 2
+          },
+          {
+            "clip": {
+              "objectPath": "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim"
+            },
+            "class": "AnimSequence",
+            "clipStartTime": 0,
+            "clipEndTime": 0.5,
+            "playRate": -1,
+            "loopCount": 1
+          }
+        ]
+      },
+      {
+        "slot": "RxUpperBody",
+        "segments": [
+          {
+            "clip": {
+              "objectPath": "/Game/RxGolden/SK_Column/SkeletalMeshes/SK_Column_Anim.SK_Column_Anim"
+            },
+            "class": "AnimSequence",
+            "clipStartTime": 0,
+            "clipEndTime": 1,
+            "playRate": 1,
+            "loopCount": 1
+          }
+        ]
+      }
+    ],
+    "sections": [
+      {
+        "name": "Start",
+        "startTime": 0,
+        "nextSection": "Loop",
+        "metadataCount": 0
+      },
+      {
+        "name": "Loop",
+        "startTime": 1,
+        "nextSection": "Loop",
+        "metadataCount": 0
+      },
+      {
+        "name": "End",
+        "startTime": 2,
+        "nextSection": null,
+        "metadataCount": 0
+      }
+    ],
+    "events": [
+      {
+        "time": 0.5,
+        "duration": 0,
+        "track": 0,
+        "name": "RxHit",
+        "type": null,
+        "triggerChance": 1,
+        "triggerOnDedicatedServer": true,
+        "triggerOnFollower": false,
+        "triggerWeightThreshold": 9.99999975e-06,
+        "filterType": "NoFiltering",
+        "filterLod": 0,
+        "immediate": false,
+        "properties": null
+      },
+      {
+        "time": 1,
+        "duration": 0,
+        "track": 0,
+        "name": "RxWindow",
+        "type": null,
+        "triggerChance": 1,
+        "triggerOnDedicatedServer": true,
+        "triggerOnFollower": false,
+        "triggerWeightThreshold": 9.99999975e-06,
+        "filterType": "NoFiltering",
+        "filterLod": 0,
+        "immediate": true,
+        "properties": null
+      }
+    ],
+    "eventTracks": [
+      "1"
+    ],
+    "curves": [
+      {
+        "name": "RxCurve",
+        "flags": 4,
+        "curve": {
+          "keys": [
+            {
+              "interpMode": "RCIM_Linear",
+              "tangentMode": "RCTM_Auto",
+              "tangentWeightMode": "RCTWM_WeightedNone",
+              "time": 0,
+              "value": 0,
+              "arriveTangent": 0,
+              "arriveTangentWeight": 0,
+              "leaveTangent": 0,
+              "leaveTangentWeight": 0
+            },
+            {
+              "interpMode": "RCIM_Linear",
+              "tangentMode": "RCTM_Auto",
+              "tangentWeightMode": "RCTWM_WeightedNone",
+              "time": 1,
+              "value": 1,
+              "arriveTangent": 0,
+              "arriveTangentWeight": 0,
+              "leaveTangent": 0,
+              "leaveTangentWeight": 0
+            }
+          ],
+          "preInfinityExtrap": "RCCE_Constant",
+          "postInfinityExtrap": "RCCE_Constant",
+          "defaultValue": 3.40282347e+38
+        }
+      }
+    ]
+  }
+}

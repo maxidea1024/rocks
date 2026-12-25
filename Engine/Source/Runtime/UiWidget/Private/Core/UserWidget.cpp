@@ -208,7 +208,7 @@ public:
         if (!widget) {
             Log::Warning(LogUiWidget,
                          "Could not mark a user widget teardown ({Error}); OnDestruct is skipped",
-                         widget.Error());
+                         ErrorCodeName(widget.Error()));
             owner_.Reset();
             return;
         }
@@ -225,7 +225,7 @@ public:
         if (!queued) {
             Log::Warning(LogUiWidget,
                          "Could not queue a user widget teardown ({Error}); OnDestruct is skipped",
-                         queued.Error());
+                         ErrorCodeName(queued.Error()));
         }
 
         owner_.Reset();

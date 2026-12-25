@@ -692,6 +692,10 @@
       "source": "Return Material on Move",
       "context": "rocks::PrimitiveComponent::returnMaterialOnMove_ DisplayName"
     },
+    "17b8bf50-329c-1dd9-3c5b-a7df70c64804": {
+      "source": "Instigator",
+      "context": "rocks::Actor::instigator_ DisplayName"
+    },
     "17e23e49-bbe2-28ea-1972-c6b872aec2ef": {
       "source": "Color scale of the sun disk.",
       "context": "rocks::DirectionalLightComponent::atmosphereSunDiskColorScale_ Help"
@@ -939,6 +943,10 @@
     "1f893277-12a2-535e-9003-e3e671a5d962": {
       "source": "Voxel Cone Tracing",
       "context": "rocks::DynamicGlobalIlluminationMethod::VoxelConeTracing DisplayName"
+    },
+    "1f89573f-0b1c-af8e-84c3-72b385c52b76": {
+      "source": "Cast shadows from opaque meshes onto the atmosphere.",
+      "context": "rocks::DirectionalLightComponent::castShadowsOnAtmosphere_ Help"
     },
     "1f8c0879-be55-5531-44d7-1442394359eb": {
       "source": "Texture that modulates the light emitted by the rect.",
@@ -1791,6 +1799,10 @@
     "3b7d471f-2870-f967-e02b-35a8f9942ff3": {
       "source": "#2 Size",
       "context": "rocks::PostProcessSettings::bloom2Size DisplayName"
+    },
+    "3b7fb4fc-eba1-57d5-56df-60325b74a72e": {
+      "source": "Owner",
+      "context": "rocks::Actor::owner_ DisplayName"
     },
     "3b8e58c9-5ded-c29a-001b-e985805dd4af": {
       "source": "Fixed cost for entering the area; negative becomes 0.",
@@ -2687,6 +2699,10 @@
     "5939f726-8574-a3a5-9435-fe897e71500f": {
       "source": "Cloud Ambient Occlusion Extent",
       "context": "rocks::SkyLightComponent::cloudAmbientOcclusionExtent_ DisplayName"
+    },
+    "5985b7b4-b000-6946-5f62-08391a7de22d": {
+      "source": "Cast Shadows on Atmosphere",
+      "context": "rocks::DirectionalLightComponent::castShadowsOnAtmosphere_ DisplayName"
     },
     "59f93f5d-5f45-73f4-8b38-f8bbf287f0b0": {
       "source": "Threshold",
@@ -5852,6 +5868,10 @@
       "source": "Plane Constraint Axis Setting",
       "context": "rocks::MovementComponent::planeConstraintAxis_ DisplayName"
     },
+    "c0bd64a4-6b0a-7bac-903c-fdfc222731ca": {
+      "source": "Per Pixel Atmosphere Transmittance",
+      "context": "rocks::DirectionalLightComponent::perPixelAtmosphereTransmittance_ DisplayName"
+    },
     "c0ff7119-d7eb-8f01-d0e8-1a5cce53794e": {
       "source": "Far Shadow Distance",
       "context": "rocks::DirectionalLightComponent::farShadowDistance_ DisplayName"
@@ -7223,6 +7243,10 @@
     "ed46d751-4305-73ac-8e6c-24c878ef28a9": {
       "source": "Dirt on the lens that shows where the bloom is bright.",
       "context": "rocks::PostProcessAssets::bloomDirtMask Help"
+    },
+    "ed48bf1f-4128-a381-0c02-447b212fb8f4": {
+      "source": "Compute the atmosphere transmittance of this light on each pixel of opaque meshes instead of once at the ground. Slower, but correct for large worlds and views from space.",
+      "context": "rocks::DirectionalLightComponent::perPixelAtmosphereTransmittance_ Help"
     },
     "ed60bd4e-7c86-b618-81d7-e4eeb1c52d5a": {
       "source": "Point Light Component",

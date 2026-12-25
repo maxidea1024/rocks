@@ -391,10 +391,12 @@ public static partial class PolicyChecks
         }
     }
 
-    // 소스 텍스트의 include 지시문이다. 주석을 지우고, 역슬래시로 끝나는 줄을 다음 줄과 이은 뒤 본다(줄 번호는 이은 첫 줄이다).
+    // 소스 텍스트의 include 지시문이다. 주석을 지우고, 역슬래시로 끝나는 줄을 다음 줄과 이은 뒤 본다(줄 번호는 이은 첫 줄이다). 여러 줄
+    // raw 문자열 안의 #include(셰이더 견본 등)는 지시문이 아니다: 리터럴까지 지운 텍스트의 같은 줄이 #로 시작하지 않는다.
     private static IEnumerable<IncludeLine> IncludeLines(string text)
     {
         string[] lines = WithoutComments(text).Split('\n');
+        string[] code = WithoutCommentsAndLiterals(text).Split('\n');
         for (int index = 0; index < lines.Length; ++index)
         {
             int first = index;
@@ -405,7 +407,7 @@ public static partial class PolicyChecks
             }
 
             Match match = IncludeOperand.Match(line);
-            if (!match.Success)
+            if (!match.Success || !code[first].TrimStart().StartsWith('#'))
             {
                 continue;
             }

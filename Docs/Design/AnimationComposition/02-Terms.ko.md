@@ -8,7 +8,7 @@
 |---|---|---|---|
 | 애니메이션 컴포지션 | `AnimationComposition` | 에셋 | `UAnimMontage` |
 | 컴포지션 재생 | `AnimationCompositionHandle`로 가리킴 | 에셋을 한 번 재생한 것. 같은 에셋을 두 번 재생하면 컴포지션 재생도 둘이다 | `FAnimMontageInstance`, `InstanceID` |
-| 컴포지션 재생기 | `AnimationCompositionPlayer` | 한 캐릭터의 컴포지션 재생을 모두 관리하는 객체 | `UAnimInstance`의 montage 부분 |
+| 컴포지션 재생기 | `AnimationCompositionPlayer` | 한 캐릭터의 컴포지션 재생을 모두 관리하는 객체 | `UAnimInstance`의 AnimMontage 부분 |
 | 재생 자료 | `AnimationCompositionData` | 에셋과 클립에서 로드할 때 만들고 그 뒤로 바꾸지 않는 값 | 없음(에셋을 바로 읽음) |
 | 타임라인 | `AnimationCompositionTimeline` | 섹션의 시작 시간과 연결만 뽑은 읽기 전용 자료 | `FMontageSubStepper`가 읽는 자료 |
 | 컴포지션 섹션 | `AnimationCompositionSection` | 타임라인을 나눈 이름 있는 부분. 다음 섹션을 가리킨다 | `FCompositeSection` |

@@ -21,6 +21,7 @@
 #include <PlumeCook/PlumeCutoutBake.h>
 #include <PlumeCook/PlumeEmitterCook.h>
 #include <PlumeSchema/PlumeAssetHooks.h>
+#include <PlumeTools/PlumeMeshLodCache.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 #include <Texture/TextureSource.h>
@@ -787,7 +788,7 @@ TEST(PlumeSystemCook_SkipsSeparateEmitterCutout) {
 }
 
 // 등록과 설정 키: 처리기 표에서 PlumeEmitter가 이 처리기를 찾고 null state는 InvalidArgument,
-// 설정 키는 굽기 버전이다.
+// 설정 키는 굽기 버전과 LOD 값 채우기 버전이다.
 TEST(PlumeEmitterCook_RegistersAndSettingsKey) {
     CutoutScene scene;
     REQUIRE(scene.ready);
@@ -806,6 +807,7 @@ TEST(PlumeEmitterCook_RegistersAndSettingsKey) {
     scene.emitterProcessor.WriteSettingsKey(written, entry);
     NuggetKeyWriter expected;
     expected.WriteU32(PlumeCutoutBakeVersion);
+    expected.WriteU32(PlumeMeshLodCacheVersion);
     auto left = written.Finish();
     auto right = expected.Finish();
     REQUIRE(left && right);

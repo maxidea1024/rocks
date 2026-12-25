@@ -270,7 +270,7 @@ void PlumeScriptTranslator::CodeMergeBranches(FrontCodeContext& context, const P
         const uint32 value = MakeValue(written.type, Span<const PlumeIrValue>(components, count));
         const usize writeMessage = messages_.Size();
         const uint32 next = WriteParameter(context.graphNode, head, written.name, written.original,
-                                           value, context.node, Name());
+                                           value, context.node, Name(), false);
         CodeMapPlaceMessages(context, writeMessage, at.line, at.column);
         if (next == head) {
             context.failed = true;

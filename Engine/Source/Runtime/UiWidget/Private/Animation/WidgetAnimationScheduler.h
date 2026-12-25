@@ -9,7 +9,7 @@ namespace rocks::ui {
 // 53.06-Uh2Design.ko.md 53.6.1절 1항 — UE UUMGSequenceTickManager). 재생은 시작 순서로 등록하고,
 // 프레임 타이머 하나가 프레임마다 진행 → 평가·적용 → 시작 알림 → 끝 단계를 재생 순서대로 돈다.
 // 재생이 없으면 타이머를 놓는다. Application 부착 자료라 Shutdown·소멸 때 남은 재생을 콜백 없이
-// 끊는다.
+// 끊는다. 위젯이 다른 창으로 옮겨 간 재생은 그 창의 평가기에 넘긴다(재생 중인 탭을 떼었을 때).
 class WidgetAnimationScheduler final : public ApplicationAttachment {
 public:
     WidgetAnimationScheduler(Allocator& allocator, Application& app) noexcept;
@@ -32,6 +32,8 @@ private:
     // 앱 루트에 프레임 타이머를 건다. 오류: 루트 없음 NotReady.
     Result<void> StartTimer() noexcept;
     void OnFrame(double elapsed) noexcept;
+    // player의 위젯이 옮겨 간 다른 Application이다. 이 앱에 있거나 트리 밖이면 nullptr이다.
+    Application* MovedTo(const UserWidgetAnimation& player) const noexcept;
 
     Application* app_;
     WeakPtr<WidgetAnimationScheduler> self_;

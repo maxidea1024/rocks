@@ -17,7 +17,7 @@
 
 // 교환 A2f 임포터 묶음이다(Docs/Design/UnrealExchange 4.6절 1번 텍스처 다섯, 5.5절 10번 정적
 // 메시, 6.4절 8번 스켈레톤·스킨 메시, 7.2절 7번 애니메이션 클립, 8.7절 머티리얼, 19.2절 물리 재질,
-// 22.2절 물리 에셋, 21.3절 스칼라 커브, 21.6절 montage).
+// 22.2절 물리 에셋, 21.3절 스칼라 커브, 21.6절 AnimMontage).
 // 호스트가 명령 동안 쥐고 임포터 표 등록 hook(AssetImporterSetup 모양)에 넘긴다.
 //
 // 사용 예(제품 임포터 묶음):
@@ -27,7 +27,7 @@ namespace rocks {
 
 // 임포터 수다(텍스처 다섯 + 정적 메시 + 스켈레톤 + 스킨 메시 + 애니메이션 클립 + 머티리얼 +
 // 물리 재질 + 머티리얼 함수 + 파라미터 컬렉션 + 머티리얼 함수 인스턴스 + 머티리얼 인스턴스 +
-// 물리 에셋 + 스칼라 커브 + montage).
+// 물리 에셋 + 스칼라 커브 + AnimMontage).
 inline constexpr usize UnrealExchangeImporterCount = UnrealTextureImporterCount + 13;
 
 class ROCKS_UNREALEXCHANGE_API UnrealExchangeImporterSet {

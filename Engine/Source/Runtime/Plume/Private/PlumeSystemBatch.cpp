@@ -2,6 +2,7 @@
 #include "PlumeEmitterBoundsInputs.h"
 #include "PlumeLog.h"
 #include "PlumeProgramChecks.h"
+#include "PlumeSimUserChecks.h"
 
 #include <Core/Error.h>
 #include <Core/Math/MathUtility.h>
@@ -177,13 +178,13 @@ PlumeScriptInputSources InstanceSources(PlumeSystemInstance& instance,
 PlumeSystemBatch::PlumeSystemBatch() noexcept
     : name_(detail::PlumeAllocator()), tileResets_(detail::PlumeAllocator()),
       userNames_(detail::PlumeAllocator()), userTypes_(detail::PlumeAllocator()),
-      userValues_(detail::PlumeAllocator()), emitterSettings_(detail::PlumeAllocator()),
-      emitterInitialStates_(detail::PlumeAllocator()), plans_(detail::PlumeAllocator()),
-      spawnUniforms_(detail::PlumeAllocator()), updateUniforms_(detail::PlumeAllocator()),
-      shortUniforms_(detail::PlumeAllocator()), emitterScripts_(detail::PlumeAllocator()),
-      instances_(detail::PlumeAllocator()), running_(detail::PlumeAllocator()),
-      pending_(detail::PlumeAllocator()), paused_(detail::PlumeAllocator()),
-      pendingPaused_(detail::PlumeAllocator()) {
+      userValues_(detail::PlumeAllocator()), userObjects_(detail::PlumeAllocator()),
+      emitterSettings_(detail::PlumeAllocator()), emitterInitialStates_(detail::PlumeAllocator()),
+      plans_(detail::PlumeAllocator()), spawnUniforms_(detail::PlumeAllocator()),
+      updateUniforms_(detail::PlumeAllocator()), shortUniforms_(detail::PlumeAllocator()),
+      emitterScripts_(detail::PlumeAllocator()), instances_(detail::PlumeAllocator()),
+      running_(detail::PlumeAllocator()), pending_(detail::PlumeAllocator()),
+      paused_(detail::PlumeAllocator()), pendingPaused_(detail::PlumeAllocator()) {
 }
 
 PlumeSystemBatch::~PlumeSystemBatch() noexcept {
@@ -224,6 +225,13 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
 
     for (const PlumeEmitterSimSettings& emitter : settings.emitters) {
         if (!emitter.fixedBounds.IsWellFormed()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // User 선언의 객체 칸이 타입 등급과 맞아야 한다(PU7d3a — 적재·할당 전에 본다).
+    for (const PlumeSimUserParameter& user : settings.userParameters) {
+        if (!PlumeSimUserDeclarationValid(user)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
@@ -341,6 +349,10 @@ Result<void> PlumeSystemBatch::Initialize(const PlumeSystemSimSettings& settings
             return pushed;
         }
 
+        if (auto pushed = userObjects_.TryPushBack(user.object); !pushed) {
+            return pushed;
+        }
+
         auto value = userValues_.TryEmplaceBack(detail::PlumeAllocator());
         if (!value) {
             return Result<void>::Failure(value.Error());
@@ -441,6 +453,14 @@ Result<void> PlumeSystemBatch::InitializeUsers(PlumeSystemInstance& instance) no
         auto added = users.AddParameter(userNames_[index].View(), userTypes_[index]);
         if (!added) {
             return Result<void>::Failure(added.Error());
+        }
+
+        if (!userObjects_[index].IsNull()) {
+            if (auto set = users.SetObject(userNames_[index].View(), userObjects_[index]); !set) {
+                return set;
+            }
+
+            continue;
         }
 
         const Span<const uint8> value = userValues_[index].View();
