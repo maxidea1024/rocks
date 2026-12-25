@@ -11,8 +11,9 @@ class UiWindowSet;
 
 namespace rocks::editor {
 
-class EditorLevelSession;
+class AssetThumbnailService;
 class PanelRegistry;
+class ShellLevels;
 class ShellSceneRendering;
 
 // 셸 장면 렌더 self-test다(Docs/Design/RocksStrata 37.5절·37.10절 5 — ST9b1). Thread lane에서 장면
@@ -33,11 +34,13 @@ using ViewportPanelCheck = Delegate<bool()>;
 // viewport AssetManager(바깥 계약 키)에 묶이고, 레벨 viewport가 view 하나를 건다. 연결이 준비되면
 // (기본 머티리얼·셰이더 묶음 — 명시 gate, 상한 시간은 실패 판정만) panelCheck를 부른 뒤 진한 안개
 // 색의 HeightFog를 놓고 Step 한 번 뒤 viewport 타깃 가운데가 그 색 우세이고, 안개 색을 바꾸면 다음
-// Step의 캡처가 새 색이다(Realtime viewport). viewport 패널을 닫고 다시 열면 렌더 타깃 수·view 수가
+// Step의 캡처가 새 색이다(Realtime viewport). 레벨을 저장하면 그 모습이 레벨 썸네일이 된다(52.4절
+// 16 — thumbnails). viewport 패널을 닫고 다시 열면 렌더 타깃 수·view 수가
 // 그대로다. 끝에 레벨을 닫고(버림) 연결 World 0·view 0과, 창 캡처에 닫은 레벨의 그림이 남지
 // 않았음을 본다(STD299). 실패한 검사마다 Error 로그를 남기고 거짓이다.
 bool RunViewportSceneSelfTest(Allocator& allocator, ui::UiWindowSet& windows, PanelRegistry& panels,
-                              EditorLevelSession& levels, ShellSceneRendering& scenes,
+                              ShellLevels& shellLevels, ShellSceneRendering& scenes,
+                              AssetThumbnailService* thumbnails,
                               const ViewportPanelCheck& panelCheck) noexcept;
 
 } // namespace rocks::editor

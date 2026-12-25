@@ -31,7 +31,12 @@ enum class GraphActionKind : uint8 {
     // 등록 노드 종류 하나를 더한다(공통 층이 명령을 만든다).
     NodeType,
     // 도메인 항목이다(schema BuildMenuActionCommands가 명령을 만든다).
-    Domain
+    Domain,
+    // 화면이 스스로 더하는 주석 만들기 항목이다. CollectGraphActions는 담지 않고
+    // BuildGraphActionCommands는 InvalidArgument로 거부한다(상자 크기를 화면이 안다).
+    Comment,
+    // 화면이 스스로 더하는 여기에 붙이기 항목이다(Comment와 같은 규칙 — 클립보드를 화면이 안다).
+    Paste
 };
 
 // 메뉴 항목 하나다(UE FEdGraphSchemaAction).
@@ -48,6 +53,9 @@ struct GraphActionEntry {
     Name nodeType;
     // Domain 항목의 schema 번호다.
     uint32 domainAction = 0;
+    // 호스트가 더한 NodeType 항목의 값이다(예: 함수 에셋 id). 새 노드의 속성을 채울 때
+    // GraphNodePrepare가 받는다. 등록 종류 항목은 0이다.
+    Guid hostItem;
     // 모은 순서다(정렬의 마지막 기준 — 결정적 순서).
     uint32 order = 0;
 };
@@ -78,6 +86,40 @@ ROCKS_NODEGRAPHTOOLS_API Result<void> CollectGraphActions(const GraphMenuQuery& 
                                                           Allocator& scratch,
                                                           Array<GraphActionEntry>& out) noexcept;
 
+// 문서 없이 domain의 노드 종류 항목을 정렬해 out에 담는다(out은 먼저 비운다 — 팔레트, 11.4.13절
+// GD-V103). 메뉴에 보이는 종류의 기준은 CollectGraphActions와 같지만, 문서에 하나만 둘 수 있는
+// 종류도 담는다(놓을 때 CheckGraphAction이 막는다). schema의 도메인 항목은 문서가 있어야 하므로
+// 담지 않는다. 오류: 할당 실패(out은 빈다).
+//
+// 사용 예:
+//   Array<GraphActionEntry> entries(allocator);
+//   if (auto listed = CollectNodeTypeActions(registry, domain, allocator, entries); !listed) { ...
+//   }
+ROCKS_NODEGRAPHTOOLS_API Result<void> CollectNodeTypeActions(const NodeTypeRegistry& registry,
+                                                             Name domain, Allocator& scratch,
+                                                             Array<GraphActionEntry>& out) noexcept;
+
+// 항목을 query의 자리에 놓을 수 없는 이유다.
+enum class GraphActionBlock : uint8 {
+    // 놓을 수 있다.
+    None,
+    // 문서에 하나만 둘 수 있는 종류가 이미 있다.
+    AlreadyPlaced,
+    // query의 첫 핀과 이을 수 있는 핀이 없다.
+    NoConnection
+};
+
+// entry를 query의 자리에 놓을 수 있는지 본다(끌어 놓기 — 11.4.13절 GD-V105). 끈 핀이 있으면
+// BuildGraphActionCommands와 같은 첫 값(query.prepareNode 포함)을 넣은 시험 노드로 첫 핀과 이을 수
+// 있는지 본다. 끈 핀이 없어도 호스트 항목(hostItem이 0이 아님)이면 첫 값을 채울 수 있는지 본다.
+// 도메인·주석 항목은 늘 None이다. 아무것도 바꾸지 않는다.
+//
+// 오류: query.view null·그래프 없음 InvalidArgument, 종류가 등록되어 있지 않으면 NotFound, 첫 값
+// 쓰기와 핀 목록·연결 판정의 오류, 할당 실패.
+ROCKS_NODEGRAPHTOOLS_API Result<GraphActionBlock> CheckGraphAction(const GraphMenuQuery& query,
+                                                                   const GraphActionEntry& entry,
+                                                                   Allocator& scratch) noexcept;
+
 // 항목을 메뉴 순서로 정렬한다(grouping 내림차순 → 분류 경로 → 이름, 문자열은 ASCII 대소문자 무시
 // 뒤 byte 비교 → 모은 순서 — UE AlphabeticalNodeCompare).
 ROCKS_NODEGRAPHTOOLS_API void SortGraphActions(Span<GraphActionEntry> entries) noexcept;
@@ -89,6 +131,8 @@ ROCKS_NODEGRAPHTOOLS_API void SortGraphActions(Span<GraphActionEntry> entries) n
 // 핀을 순서대로 보며 막힘 없이 이을 수 있는 첫 핀과 잇는다. 판정이 끈 핀 쪽 기존 간선을 바꾸는
 // 것이면 사이에 끼운다 — 끈 입력 핀이면 기존 출처 → 새 노드 입력, 끈 출력 핀이면 새 노드 출력 →
 // 기존 첫 대상을 먼저 잇는다. 변환 노드 판정은 쓰지 않는다 — UE AutowireNewNode·InsertNewNode).
+// 끈 핀이 {출력, 입력}이고 둘을 잇는 간선이 있으면(연결선에서 연 메뉴 — 11.4.15절 GD-V131) 그
+// 간선 사이에 끼운다. 새 노드에 입력 핀과 맞는 출력이 없으면 출력 핀만 잇고 간선은 그대로 둔다.
 // 잇지 못한 끈 핀은 Info, 핀 목록을 모르는 종류(노드만 더함)는 Warning으로 남긴다. Domain: schema
 // BuildMenuActionCommands.
 //
@@ -114,5 +158,22 @@ ROCKS_NODEGRAPHTOOLS_API Result<Guid> BuildPlaceNodeCommands(const GraphMenuQuer
                                                              Span<const uint8> properties,
                                                              GraphIdSource& ids, Allocator& scratch,
                                                              GraphCommandList& out) noexcept;
+
+// graph의 간선 edge(양 끝만 본다) 사이에 재경유를 넣는 명령을 out에 더한다(11.4.15절 GD-V127). 새
+// 재경유의 왼쪽 위가 position에 온다(격자에 맞추지 않는다). 출력 핀이 간선 순서를 지키는 핀이면 새
+// 간선이 원래 자리를 물려받는다. 돌려주는 값은 재경유의 노드 id다.
+//
+// 사용 예(연결선을 두 번 누름):
+//   auto made = BuildInsertRerouteCommands(view, graph, edge, corner, ids, scratch, commands);
+//   if (made && model->Execute(commands, title).IsSuccess()) { Select(made.Value()); }
+//
+// 오류: 그래프나 간선이 없으면 NotFound, 두 끝 가운데 재경유를 이을 수 없는 핀이 있으면(고아 핀
+// 등) Unsupported, ids·out·할당 오류, 핀 목록·연결 판정의 오류. 실패하면 out에 이미 더한 명령이
+// 남을 수 있다.
+ROCKS_NODEGRAPHTOOLS_API Result<Guid> BuildInsertRerouteCommands(const GraphReadView& view,
+                                                                 Guid graph, const GraphEdge& edge,
+                                                                 Vec2 position, GraphIdSource& ids,
+                                                                 Allocator& scratch,
+                                                                 GraphCommandList& out) noexcept;
 
 } // namespace rocks::nodegraph

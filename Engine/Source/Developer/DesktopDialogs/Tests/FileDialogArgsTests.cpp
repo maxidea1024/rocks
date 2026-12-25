@@ -1,7 +1,7 @@
-#include <Core/Memory/SystemAllocator.h>
-#include <Core/Text/String.h>
-#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/Path.h>
+#include <Core/Text/String.h>
 #include <DesktopDialogs/OpenDirectoryDialog.h>
 #include <DesktopDialogs/OpenFileDialog.h>
 #include <DesktopDialogs/SaveFileDialog.h>
@@ -59,10 +59,13 @@ TEST(SaveFileDialog_RejectsBadFilter) {
     }
 }
 
-#if !ROCKS_PLATFORM_WINDOWS
 // 대화상자가 없는 플랫폼(27.6절): 올바른 인자여도 세 대화상자 모두 Unsupported이고 출력을 비운다.
 // Windows는 진짜 대화상자가 열려 사람 확인이다.
 TEST(FileDialogs_UnsupportedPlatformReportsUnsupported) {
+    if (Path::HostStyle() == PathStyle::Windows) {
+        return;
+    }
+
     SystemAllocator allocator;
     const desktop_dialogs::FileDialogFilter filters[] = {{"Level", LevelExtensions}};
     desktop_dialogs::SaveFileDialogArgs save;
@@ -88,6 +91,5 @@ TEST(FileDialogs_UnsupportedPlatformReportsUnsupported) {
           ErrorCode::Unsupported);
     CHECK(directory.IsEmpty());
 }
-#endif
 
 } // namespace file_dialog_args_tests_file

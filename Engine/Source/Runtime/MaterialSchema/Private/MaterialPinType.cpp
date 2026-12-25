@@ -91,6 +91,16 @@ StringView MaterialPinTypeName(MaterialPinType type) noexcept {
     return PinTypeInfos[index].name;
 }
 
+Optional<MaterialPinType> FindMaterialPinType(StringView name) noexcept {
+    for (uint32 index = 0; index < MaterialPinTypeCount; ++index) {
+        if (PinTypeInfos[index].name == name) {
+            return static_cast<MaterialPinType>(index);
+        }
+    }
+
+    return {};
+}
+
 MaterialPinTypeClass ClassifyMaterialPinType(MaterialPinType type) noexcept {
     const auto index = static_cast<uint32>(type);
     if (index >= MaterialPinTypeCount) {

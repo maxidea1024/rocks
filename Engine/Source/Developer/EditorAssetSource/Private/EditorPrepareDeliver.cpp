@@ -656,7 +656,7 @@ void EditorAssetSourceClient::DeliverRecord(AssetEntrySink& sink, uint32 recordI
     if (copied && notify) {
         copied =
             static_cast<bool>(moved.TryReserve(CountReplacedCopies(plan, delivered_.View()))) &&
-            static_cast<bool>(notify_.TryReserve(delivered_.Size() + kept));
+            static_cast<bool>(notify_.TryReserve(delivered_.Size() + superseded_.Size() + kept));
     }
     for (usize at = 0; copied && at < plan.batch.Size(); ++at) {
         if (!plan.Kept(at)) {
@@ -739,12 +739,12 @@ void EditorAssetSourceClient::DeliverRecord(AssetEntrySink& sink, uint32 recordI
 
 void EditorAssetSourceClient::ReportDestroyed() noexcept {
     EditorAssetSource::Impl& impl = *source_;
-    if (delivered_.IsEmpty() || !detail::HasEditorListeners(impl)) {
+    if ((delivered_.IsEmpty() && superseded_.IsEmpty()) || !detail::HasEditorListeners(impl)) {
         return;
     }
 
     // listener는 첫 client 전에만 더해지므로 이 client의 넘기기마다 용량을 잡았다(22.4.1).
-    if (notify_.Capacity() < delivered_.Size()) {
+    if (notify_.Capacity() < delivered_.Size() + superseded_.Size()) {
         Log::Fatal(detail::LogEditorAssetSource,
                    "EditorAssetSourceClient lost its listener notification capacity");
     }
@@ -754,10 +754,73 @@ void EditorAssetSourceClient::ReportDestroyed() noexcept {
         (void)notify_.TryPushBack(&entry);
     }
 
+    for (const CookedManifestEntry& entry : superseded_) {
+        (void)notify_.TryPushBack(&entry);
+    }
+
+    algo::Sort(notify_.View(), &DeliverEntryPointerLess);
     detail::NotifyEditorEntriesChanged(
         impl, *this, Span<const CookedManifestEntry* const>(notify_.Data(), notify_.Size()),
         Span<const CookedManifestEntry* const>());
     notify_.Clear();
+}
+
+Result<void>
+EditorAssetSourceClient::HoldSuperseded(Span<const CookedManifestEntry* const> entries) noexcept {
+    detail::RequireEditorSourceThread(*source_);
+    EditorAssetSource::Impl& impl = *source_;
+    if (entries.IsEmpty() || !detail::HasEditorListeners(impl)) {
+        return Result<void>::Success();
+    }
+
+    // 파괴 통지 몫까지 잡는다(ReportDestroyed는 할당하지 않는다).
+    const usize held = superseded_.Size();
+    if (auto reserved = superseded_.TryReserve(held + entries.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = notify_.TryReserve(delivered_.Size() + held + entries.Size()); !reserved) {
+        return reserved;
+    }
+
+    notify_.Clear();
+    for (const CookedManifestEntry* entry : entries) {
+        CookedManifestEntry& copy = *superseded_.TryEmplaceBack(impl.allocator).Value();
+        copy.asset = entry->asset;
+        copy.type = entry->type;
+        copy.cookKey = entry->cookKey;
+        (void)notify_.TryPushBack(&copy);
+    }
+
+    algo::Sort(notify_.View(), &DeliverEntryPointerLess);
+    detail::NotifyEditorEntriesChanged(
+        impl, *this, Span<const CookedManifestEntry* const>(),
+        Span<const CookedManifestEntry* const>(notify_.Data(), notify_.Size()));
+    notify_.Clear();
+    return Result<void>::Success();
+}
+
+void EditorAssetSourceClient::ReleaseSuperseded(AssetId asset,
+                                                const ContentHash& cookKey) noexcept {
+    detail::RequireEditorSourceThread(*source_);
+    for (usize at = 0; at < superseded_.Size(); ++at) {
+        if (!(superseded_[at].asset == asset) || !(superseded_[at].cookKey == cookKey)) {
+            continue;
+        }
+
+        const CookedManifestEntry old = Move(superseded_[at]);
+        (void)superseded_.TryRemoveAt(at);
+        const CookedManifestEntry* const removed[] = {&old};
+        detail::NotifyEditorEntriesChanged(*source_, *this, removed,
+                                           Span<const CookedManifestEntry* const>());
+        return;
+    }
+
+    // listener는 첫 client 전에만 더해지므로, listener가 있으면 모든 지난 판을 붙들었다.
+    if (detail::HasEditorListeners(*source_)) {
+        Log::Fatal(detail::LogEditorAssetSource,
+                   "EditorAssetSourceClient released a superseded entry it never held");
+    }
 }
 
 void EditorAssetSourceClient::WarnHeld(const CookedManifestEntry& entry) noexcept {

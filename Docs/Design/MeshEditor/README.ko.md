@@ -86,6 +86,8 @@ UE 근거는 UE 5.8 로컬 클론(`D:\github\UnrealEngine`)이다. 경로 약어
 | 51 | 2026-12-24 | MX5b 구현(13.5절): 스킨 메시 창의 섹션 클릭과 F의 섹션 맞추기, 강조·격리를 렌더 장면에 주기. 미리보기 viewport에 `SetOnPick`·`SetOnFocus`, 도구에 `BlocksPicking`, 렌더 장면에 섹션 번호의 LOD와 `FindInstanceLod`를 더했다(Renderer 49.10절) |
 | 50 | 2026-12-24 | MX6d2 구현(14.8절): 천을 맞힌 왼쪽 누름이 획이 되고 흐름·오른쪽 단추·Alt·초점 잃음을 따른다. 브러시 단축키 여섯과 "Apply gradient"는 스킨 메시 편집기 명령 셋에 든다. H는 원래 모습을 보인다. viewport 입력 hook에 `OnOtherButtonDown`을 더했다. "Cloth Value" 글은 MX6d3으로 나눴다(Strata의 글 상자 대기) |
 | 49 | 2026-12-24 | MXR2·MX5r 구현(단순 요소의 앞 그룹 가림 — Renderer 39.5f절, 섹션 번호·섹션 상태·`disabled` — 49.10절). MX6c1 구현: viewport 도구 연결점 `EditorPreviewViewportTool`, 값 색 메시와 와이어프레임, 브러시, 정점 점. 와이어프레임 색은 UE 머티리얼 값(0.28 − 0.2c)이고 브러시와 점은 천에 가려지지 않는다(14.7절 4–6), 칠하는 동안 계속 다시 그린다(14.7절 8). MX6c2 구현: 칠하는 천에 묶인 섹션 숨기기(14.7절 7) |
+| 50b | 2026-12-24 | 편집기 창의 첫 크기는 host 기본값(작업 영역의 65%, Strata) |
+| 49b | 2026-12-24 | 좁은 창 다듬기(Strata): 섹션 콤보는 칸이 좁으면 이름 아래 줄로 내려가고 더 좁으면 글을 줄임, 정적 메시 체크 줄 넘김(8.6절), 미리보기 장면 프로필 단추는 아이콘(13장), 탭 이름 말줄임(`ui::MakeDockTabLabel`) |
 | 48 | 2026-12-24 | MX6c 설계(14.7절 — MX6c1 그리기와 viewport 도구 연결점, MX6c2 섹션 숨기기)와 MX6d 설계(14.8절), MX6d1 구현: `ClothPainter`(한 획은 뗄 때 한 번 기록, Gradient 고르기), `ClothEditing::ReadPaintMesh`·`SetMaskValues` |
 | 47 | 2026-12-24 | MX6b 세부(14.6절): 칠하기 토글과 바뀌는 단추 글(`CommandAction::label`), 설정 `ClothPaintSettings`, Clothing 탭의 칠하기 칸, "Smooth Mesh", 보는 범위 |
 | 46 | 2026-12-24 | MX6 단계 나누기와 MX6a 구현(14장): 교점, 브러시 안 정점, Brush·Smooth·Fill·Gradient, 이웃 표, `SetClothMaskValues`. 3장 MXC8 고침: 교점 찾기는 앞뒤를 가리지 않는다(UE) |

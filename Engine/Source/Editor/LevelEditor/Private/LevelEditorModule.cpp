@@ -4,6 +4,7 @@
 #include "Placement/PlacementMenus.h"
 #include "Selection/LevelEditorCommands.h"
 #include "Selection/LevelSelectMenu.h"
+#include "Viewport/LevelThumbnail.h"
 #include "Viewport/LevelViewportPanel.h"
 #include "Viewport/LevelViewportPreferences.h"
 #include "Viewport/LevelViewportToolbar.h"
@@ -16,16 +17,21 @@
 #include <Core/Module/ModuleEntry.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
 #include <EditorShellApi/EditorShell.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelAsset.h>
 #include <LevelEditor/LevelEditorIds.h>
 #include <LevelEditor/LevelViewportControlSettings.generated.h>
 #include <LevelEditor/LevelViewportUserSettings.generated.h>
+#include <LevelEditor/OutlinerUserSettings.generated.h>
 #include <LevelEditor/PlacementUserSettings.generated.h>
 #include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
+#include <Object/NativeClass.h>
 #include <SettingsEditor/SettingsEditorModuleApi.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -157,7 +163,7 @@ public:
     // 배치 사용자 설정(Editor branch Placement 절 — 36.3절 15)을 등록한다(HostSettings가 모듈 표
     // 순서로 부른다).
     // 레벨 viewport 사용자 설정(Editor branch LevelViewport 절 — 37.12절 7)과 조작 설정
-    // (LevelViewportControls 절 — 37.15절 2)도 등록한다.
+    // (LevelViewportControls 절 — 37.15절 2), Outliner 보기 설정(Outliner 절 — 46.6절)도 등록한다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
         Result<void> registered = context.RegisterSettings<PlacementUserSettings>();
         if (registered) {
@@ -166,6 +172,10 @@ public:
 
         if (registered) {
             registered = context.RegisterSettings<LevelViewportControlSettings>();
+        }
+
+        if (registered) {
+            registered = context.RegisterSettings<OutlinerUserSettings>();
         }
 
         return registered;
@@ -205,7 +215,8 @@ public:
                        .makeContent = PanelContentFactory::CreateLambda(
                            [services](const PanelContext& panelContext) noexcept {
                                return MakeLevelViewportPanel(panelContext, *services);
-                           })},
+                           }),
+                       .icon = panel_icons::Viewport},
              .lease = context.Lease(),
              .selfCheck = PanelSelfCheck::CreateStatic(&CheckLevelViewportPanel)});
         if (!viewport) {
@@ -224,7 +235,8 @@ public:
                        .makeContent = PanelContentFactory::CreateLambda(
                            [extensions, viewports](const PanelContext& panelContext) noexcept {
                                return MakeOutlinerPanel(panelContext, extensions, viewports);
-                           })},
+                           }),
+                       .icon = panel_icons::Outliner},
              .placement = {.side = ui::DockSide::Right, .share = OutlinerShare, .edge = true},
              .lease = context.Lease(),
              .selfCheck = PanelSelfCheck::CreateStatic(&CheckOutlinerPanel)});
@@ -285,6 +297,10 @@ public:
             }
         }
 
+        if (added) {
+            added = RegisterThumbnail(shell->Extensions(), context.Lease());
+        }
+
         if (!added) {
             // 패널(창 목록 등록)을 먼저 놓아 열린 패널이 메뉴 확장보다 먼저 닫히게 한다.
             viewport.Value().Reset();
@@ -303,6 +319,7 @@ public:
     }
 
     void Shutdown() noexcept override {
+        thumbnailToken_.Reset();
         // 등록의 역순 — 패널을 먼저 닫아 패널이 쓰는 메뉴·tool bar 확장이 그 뒤에 빠진다.
         viewportToken_.Reset();
         token_.Reset();
@@ -312,6 +329,27 @@ public:
     }
 
 private:
+    // 레벨 썸네일을 등록한다(52.4절 16 — 저장할 때 지금 viewport의 모습을 찍어 둔다).
+    Result<void> RegisterThumbnail(ShellExtensions& extensions, const ModuleLease& lease) noexcept {
+        const TypeId types[] = {ObjectTypeIdOf<LevelAsset>()};
+        auto token = extensions.RegisterAssetThumbnail(
+            types, {.make = AssetThumbnailMaker::CreateLambda(
+                        [viewports = &viewportTracker_](const AssetThumbnailArgs& args) noexcept {
+                            return MakeLevelThumbnail(args, *viewports);
+                        }),
+                    .isSnapshot = true,
+                    .version = LevelThumbnailVersion,
+                    .lease = lease});
+        if (!token) {
+            Log::Error(LogLevelEditor, "The level thumbnails could not be registered ({Error})",
+                       ErrorCodeName(token.Error()));
+            return Result<void>::Failure(token.Error());
+        }
+
+        thumbnailToken_ = Move(token.Value());
+        return Result<void>::Success();
+    }
+
     // 명령 셋 "LevelEditor"를 정의해 등록한다(부모 Strata.Generic — 충돌 범위). 정의는 한 번
     // 만든다(다시 시작하면 같은 정의를 올린다).
     Result<void> RegisterCommands(EditorShell& shell, ModuleStartContext& context) noexcept {
@@ -363,6 +401,7 @@ private:
                                             .preferences = &viewportPreferences_};
     ShellExtensionToken viewportToken_;
     ShellExtensionToken token_;
+    ShellExtensionToken thumbnailToken_;
     MenuOwnerToken menus_;
     CommandSetToken commandsToken_;
 };

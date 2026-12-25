@@ -23,7 +23,10 @@ Result<void> HeaderColumnCell::Initialize(const SharedPtr<Element>& content,
     StackPanel::SlotArgs slots[2] = {};
     usize count = 0;
     if (content) {
-        slots[count++] = {.align = StackAlignment::Center, .content = content};
+        // 넓을 때는 제 폭 그대로이고(weight 0) 좁을 때만 줄어든다.
+        slots[count++] = {.size = {.rule = StackSizeRule::FillContent, .weight = 0},
+                          .align = StackAlignment::Center,
+                          .content = content};
     }
 
     slots[count++] = {.align = StackAlignment::Center, .content = icon.Value()};

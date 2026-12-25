@@ -2,7 +2,7 @@
 
 #include <Meta/Annotations.h>
 
-// Time (Stopped) 노드의 속성이다(Docs/Design/MaterialSystem 19.6·19.13절, UE
+// Time 노드의 속성이다(Docs/Design/MaterialSystem 19.6·19.13절, UE
 // UMaterialExpressionTime — RE/Public/Materials/MaterialExpressionTime.h). 이름·기본값은 UE와
 // 같다(b 접두를 떼고 camelCase).
 namespace rocks::material {

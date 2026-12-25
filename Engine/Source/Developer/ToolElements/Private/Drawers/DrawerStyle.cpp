@@ -21,4 +21,20 @@ DrawerStyle DefaultDrawerStyle() noexcept {
     return style;
 }
 
+DrawerStyle DefaultSidebarDrawerStyle(DrawerEdge edge) noexcept {
+    DrawerStyle style = DefaultDrawerStyle();
+    const bool left = edge == DrawerEdge::Left;
+    style.edge = edge;
+    style.background.cornerRadii = left ? Vec4{0.0f, DrawerCornerRadius, DrawerCornerRadius, 0.0f}
+                                        : Vec4{DrawerCornerRadius, 0.0f, 0.0f, DrawerCornerRadius};
+    style.background.shadow.offset = {left ? -DrawerShadowOffsetY : DrawerShadowOffsetY, 0.0f};
+
+    style.padding = left ? Vec4{0.0f, 0.0f, DrawerResizeHandle, 0.0f}
+                         : Vec4{DrawerResizeHandle, 0.0f, 0.0f, 0.0f};
+    style.sideInset = 0.0f;
+    style.farInset = 0.0f;
+    style.maxFraction = SidebarDrawerMaxFraction;
+    return style;
+}
+
 } // namespace rocks::ui

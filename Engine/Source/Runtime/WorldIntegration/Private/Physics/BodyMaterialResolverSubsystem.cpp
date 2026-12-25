@@ -103,6 +103,12 @@ void BodyMaterialResolverSubsystem::OnMaterialReady(const ComponentAssetReady& r
         }
     }
 
+    if (error != ErrorCode::None && ready.refreshed) {
+        // 새 판을 읽지 못했다. 옛 값을 그대로 쓴다.
+        ready.loader->KeepCurrentVersion(ready, error);
+        return;
+    }
+
     // 2) 범위를 나와 World 범위에서 넣는다. 컴포넌트가 이미 사라졌으면 With가 실패한다(무동작).
     (void)ready.world->With<PrimitiveComponent>(
         ready.component, [&](PrimitiveComponent& component) noexcept {

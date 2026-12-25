@@ -1,0 +1,299 @@
+#pragma once
+
+#include "../../AssetRuntime/Tests/LoaderTestSupport.h"
+#include "../../AssetRuntime/Tests/SavedEntriesPreparer.h"
+#include "../../RenderBase/Tests/RecordingDevice.h"
+#include "TextureRenderCacheTestSupport.h"
+
+#include <AssetRuntime/AssetManager.h>
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Package.h>
+#include <Base/InitializerList.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
+#include <Meta/GeneratedType.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/ObjectRegistry.h>
+#include <RenderBase/RenderLane.h>
+#include <TestSupport/Test.h>
+#include <Texture/Texture.generated.h>
+#include <Texture/Texture.h>
+#include <WorldIntegration/Textures/TextureRenderCache.h>
+
+namespace rocks::texture_cache_test {
+
+// 쿠킹 텍스처 장면·로더·AssetManager·렌더 lane·캐시다. 파괴 순서: 캐시 Shutdown → AssetManager
+// Shutdown(늦은 callback이 캐시가 살아 있을 때 온다) → 캐시 → AssetManager → lane Shutdown.
+struct TextureRenderCacheRig {
+    TextureRenderCacheRig() noexcept
+        : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
+          files(allocator), paths(allocator), payload(allocator), preparer(allocator),
+          io(allocator), worker(allocator), device(allocator), lane(allocator, device) {
+        ready = RegisterTextureTypes(modules).IsOk() && names.Initialize().IsOk();
+        RegistryOptions options;
+        options.names = &names;
+        options.policy.packageNativeType = NativeTypeKey<Package>();
+        options.policy.rejectWorldOnly = true;
+        constexpr uint64 SourceContextHigh = 0x5452434143484553ull;
+        auto made = UniquePtr<ObjectRegistry>::TryMake(allocator, allocator, types,
+                                                       ContextId{SourceContextHigh, 1}, options);
+        if (made) {
+            source = Move(made.Value());
+        }
+
+        EnableTextureUploads(device);
+        ready = ready && payload.Fill();
+        ready = ready && source.Get() != nullptr;
+    }
+
+    ~TextureRenderCacheRig() noexcept {
+        Close();
+        source.Reset();
+        CHECK(modules.Unregister());
+    }
+
+    // 텍스처 패키지 하나를 쿠킹 byte로 쓰고 매니페스트·IO에 더한다.
+    bool AddTexture(const TextureNode& node) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package =
+            rocks::NewPackage(registry, access, asset_test::FixedId(node.id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle texture = asset_test::Make<Texture2D>(
+            registry, GeneratedType<Texture2D>::Id(), package.Value().Handle(), "");
+        asset_test::TestBulkSource bulk;
+        const bool filled =
+            asset_test::WithBorrow<Texture2D>(registry, texture, [&](Texture2D& value) {
+                return FillTexture(value, node, payload, bulk);
+            });
+        if (!filled) {
+            return false;
+        }
+
+        PackageWriteOptions options = asset_test::CookedOptions();
+        options.bulkSource = &bulk;
+        Array<uint8> file =
+            asset_test::Write(allocator, registry, package.Value().Handle(), options);
+        if (file.IsEmpty()) {
+            return false;
+        }
+
+        auto added = manifest.entries.TryEmplaceBack(allocator);
+        if (!added || !asset_test::FillLoaderEntry(allocator, *added.Value(), file, node.id)) {
+            return false;
+        }
+
+        StringBuilder<128> path(allocator);
+        String copy(allocator);
+        if (!asset_test::LoaderPackagePath(path, root, node.id, added.Value()->packageHash) ||
+            !copy.TryAssign(path.View()) || !paths.TryPushBack(Move(copy)) ||
+            !files.TryPushBack(Move(file))) {
+            return false;
+        }
+
+        return true;
+    }
+
+    // from이 쿠킹한 파일을 IO에, 항목을 준비자에 더한다(from은 이 rig보다 오래 산다 — byte를
+    // 빌린다).
+    bool AddFiles(const TextureRenderCacheRig& from) noexcept {
+        for (usize index = 0; index < from.files.Size(); ++index) {
+            if (!io.Add(from.paths[index].View(), from.files[index].View()) ||
+                !preparer.Save(from.manifest.entries[index])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // 디스크의 id들이 version의 내용이 되고(version은 시작하지 않은 rig다 — 같은 id의 패키지를 다시
+    // 만들려면 Registry가 따로 있어야 한다) AssetManager가 새 판으로 바꾼다.
+    bool Save(const TextureRenderCacheRig& version, std::initializer_list<uint64> ids) noexcept {
+        if (!AddFiles(version)) {
+            return false;
+        }
+
+        Array<AssetId> assets(allocator);
+        for (const uint64 id : ids) {
+            if (!assets.TryPushBack(asset_test::FixedId(id))) {
+                return false;
+            }
+        }
+
+        return manager->RefreshAssets(assets.View()).IsOk() && manager->Pump().IsOk() &&
+               manager->PendingRefreshes() == 0;
+    }
+
+    // 매니페스트를 검증하고 AssetManager·lane·캐시를 시작한다(매니페스트는 AssetId 오름차순 —
+    // AddTexture를 id 오름차순으로 부른다). refreshable이면 준비자가 있는 원천
+    // 모드다(Save·Refresh). processor는 렌더 lane의 처리기다(없어도 된다 — lane보다 오래 산다).
+    bool Start(bool refreshable = false,
+               render::RenderLaneProcessor* processor = nullptr) noexcept {
+        asset_test::FillManifestHeader(manifest);
+        if (!ValidateCookedManifest(manifest, allocator)) {
+            return false;
+        }
+
+        if (!AddFiles(*this)) {
+            return false;
+        }
+
+        constexpr uint64 ManagerContextHigh = 0x5452434d4752ull;
+        AssetManagerConfig config;
+        config.loader.allocator = &allocator;
+        config.loader.types = &types;
+        config.loader.manifest = &manifest;
+        config.loader.cookedRoot = root;
+        config.loader.runtimeProfile = "Windows";
+        config.loader.io = &io;
+        config.loader.worker = &worker;
+        config.registryContext = ContextId{ManagerContextHigh, 1};
+        config.registryOptions.names = &names;
+        config.preparer = refreshable ? &preparer : nullptr;
+        auto made = UniquePtr<AssetManager>::TryMake(allocator, config);
+        if (!made) {
+            return false;
+        }
+
+        manager = Move(made.Value());
+        render::RenderLaneConfig laneConfig;
+        laneConfig.mode = render::RenderLaneMode::Inline;
+        laneConfig.hangTimeoutMs = 0;
+        laneConfig.processor = processor;
+        if (!manager->Initialize() || !lane.Start(laneConfig)) {
+            return false;
+        }
+
+        laneStarted = true;
+        auto cacheMade =
+            UniquePtr<TextureRenderCache>::TryMake(allocator, allocator, *manager, lane, device);
+        if (!cacheMade) {
+            return false;
+        }
+
+        cache = Move(cacheMade.Value());
+        return true;
+    }
+
+    // 로더 IO·worker를 내보내며 Pump를 로더 단위가 없어질 때까지 되풀이한다(횟수 상한).
+    bool Settle() noexcept {
+        constexpr uint32 SettleRounds = 1000;
+        for (uint32 round = 0; round < SettleRounds; ++round) {
+            io.Complete();
+            worker.RunAll();
+            if (!manager->Pump()) {
+                return false;
+            }
+
+            AssetManagerSnapshot snapshot(allocator);
+            if (!manager->Describe(snapshot)) {
+                return false;
+            }
+
+            if (snapshot.loader.units.IsEmpty() && io.held.IsEmpty() && worker.pending.IsEmpty() &&
+                io.active == 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 읽기·올리기·통지를 끝까지 한 번씩 돌린다.
+    bool RunFrame() noexcept {
+        if (!Settle()) {
+            return false;
+        }
+
+        (void)cache->Update();
+        (void)DeliverNotices();
+        return true;
+    }
+
+    // 상주 단위 수다(lease를 놓고 Settle하면 0이 된다).
+    usize ResidentUnits() noexcept {
+        AssetManagerSnapshot snapshot(allocator);
+        return manager->Describe(snapshot) ? snapshot.units.Size() : 0;
+    }
+
+    // 지금까지 게시한 lane 작업을 끝내고 통지를 캐시에 넘긴다. 캐시가 바꾼 항목 수다.
+    uint32 DeliverNotices() noexcept {
+        auto marker = lane.PostMarker();
+        if (!marker || !lane.WaitMarker(marker.Value())) {
+            return 0;
+        }
+
+        notices.Clear();
+        if (!lane.Notices().TakeAll(notices)) {
+            return 0;
+        }
+
+        return cache->HandleNotices(notices.View());
+    }
+
+    uint32 CountOps(render::testing::RecordingDevice::Op op) const noexcept {
+        uint32 count = 0;
+        for (const render::testing::RecordingDevice::Call& call : device.Calls()) {
+            count += call.op == op ? 1u : 0u;
+        }
+
+        return count;
+    }
+
+    TextureRenderInfo InfoOf(uint64 id) const noexcept {
+        TextureRenderInfo info;
+        info.state = static_cast<TextureRenderState>(0xff);
+        (void)cache->Find(asset_test::FixedId(id), info);
+        return info;
+    }
+
+    // 파괴 순서(위 주석)대로 닫는다. 두 번째 호출은 무동작이다.
+    void Close() noexcept {
+        if (cache) {
+            cache->Shutdown();
+        }
+
+        if (manager) {
+            CHECK(manager->Shutdown());
+        }
+
+        cache.Reset();
+        manager.Reset();
+        if (laneStarted) {
+            laneStarted = false;
+            CHECK(lane.Shutdown());
+            CHECK(lane.Handles().Count() == 0 && device.PendingRetireCount() == 0);
+        }
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    NamePool names;
+    UniquePtr<ObjectRegistry> source;
+    CookedManifest manifest;
+    Array<Array<uint8>> files;
+    Array<String> paths;
+    TexturePayload payload;
+    asset_test::SavedEntriesPreparer preparer;
+    StringView root = "cooked";
+    asset_test::TestPackageIo io;
+    asset_test::TestLoaderWorker worker;
+    UniquePtr<AssetManager> manager;
+    render::testing::RecordingDevice device;
+    render::RenderLane lane;
+    bool laneStarted = false;
+    UniquePtr<TextureRenderCache> cache;
+    Array<render::RenderNotice> notices{allocator};
+    bool ready = false;
+};
+
+} // namespace rocks::texture_cache_test

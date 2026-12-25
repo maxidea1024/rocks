@@ -334,6 +334,8 @@ private:
     Result<void> Call(StringView name, const IrValue& value) noexcept;
     Result<void> Expression(const IrValue& value) noexcept;
     Result<void> Values(Span<const IrValueId> roots) noexcept;
+    // 값 하나의 문장을 쓴다(한 줄 이상).
+    Result<void> WriteValue(usize index, const IrValue& value) noexcept;
     Result<void> CheckSupported() noexcept;
     const IrResult* FindResult(IrEntry entry, StringView slot) const noexcept;
     bool IsZero(const IrResult* result) const noexcept;
@@ -343,6 +345,10 @@ private:
     // Custom HLSL 함수 이름·정의·호출이다(6.13절 MS2f5).
     Result<void> CustomName(uint32 function) noexcept;
     Result<void> CustomFunctions() noexcept;
+    // Custom 함수 function을 처음 부른 노드다.
+    Guid CustomCaller(usize function) const noexcept;
+    // first부터 지금 줄의 앞까지를 node의 줄로 적는다. [codeFirst, codeLast]는 Custom 본문이다.
+    Result<void> Locate(uint32 first, uint32 codeFirst, uint32 codeLast, Guid node) noexcept;
     Result<void> CustomCall(usize id, const IrValue& value) noexcept;
     bool InvolvesDouble(const IrValue& value) const noexcept;
     Result<void> DoubleLiteral(const IrValue& value) noexcept;
@@ -732,6 +738,30 @@ Result<void> SourceWriter::CustomName(uint32 function) noexcept {
     return Uint(function);
 }
 
+Guid SourceWriter::CustomCaller(usize function) const noexcept {
+    for (const IrValue& value : module_.Values()) {
+        if (value.op == IrOp::CustomCall && value.immediate[0] == function) {
+            return value.site.node;
+        }
+    }
+
+    return Guid{};
+}
+
+Result<void> SourceWriter::Locate(uint32 first, uint32 codeFirst, uint32 codeLast,
+                                  Guid node) noexcept {
+    for (uint32 line = first; line < line_; ++line) {
+        const bool inCode = line >= codeFirst && line <= codeLast;
+        if (auto located = out_.locations.TryPushBack(MaterialSourceLocation{
+                .line = line, .node = node, .codeLine = inCode ? line - codeFirst + 1 : 0});
+            !located) {
+            return located;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> SourceWriter::CustomFunctions() noexcept {
     // 정의(#ifndef/#define/#endif//) → include → 함수(UE CustomExpression 구현 문자열 순서).
     const IrCustomTable& table = module_.CustomFunctions();
@@ -746,6 +776,7 @@ Result<void> SourceWriter::CustomFunctions() noexcept {
     for (usize index = 0; index < functions.Size(); ++index) {
         const IrCustomFunction& function = functions[index];
         step(Raw("\n"));
+        const uint32 firstLine = line_;
         for (const IrCustomItem& define : table.Defines(function)) {
             const StringView name = table.Text(define.name);
             const StringView parts[] = {"#ifndef ",   name, "\n#define ",
@@ -798,8 +829,11 @@ Result<void> SourceWriter::CustomFunctions() noexcept {
         }
 
         step(Raw(")\n{\n"));
+        const uint32 firstCodeLine = line_;
         step(Raw(table.Text(function.code)));
+        const uint32 lastCodeLine = line_;
         step(Raw("\n}\n"));
+        step(Locate(firstLine, firstCodeLine, lastCodeLine, CustomCaller(index)));
     }
 
     return written;
@@ -1850,78 +1884,32 @@ Result<void> SourceWriter::Values(Span<const IrValueId> roots) noexcept {
             continue;
         }
 
-        if (auto located =
-                out_.locations.TryPushBack(MaterialSourceLocation{line_, value.site.node});
-            !located) {
+        // 여러 줄로 나오는 값(Custom 호출, 분기)은 그 줄이 모두 값의 줄이다.
+        const uint32 firstLine = line_;
+        if (auto written = WriteValue(index, value); !written) {
+            return written;
+        }
+
+        if (auto located = Locate(firstLine, 0, 0, value.site.node); !located) {
             return located;
         }
+    }
 
-        if (value.op == IrOp::CustomCall) {
-            if (auto call = CustomCall(index, value); !call) {
-                return call;
-            }
+    return Result<void>::Success();
+}
 
-            continue;
+Result<void> SourceWriter::WriteValue(usize index, const IrValue& value) noexcept {
+    if (value.op == IrOp::CustomCall) {
+        if (auto call = CustomCall(index, value); !call) {
+            return call;
         }
 
-        if (value.op == IrOp::Branch) {
-            // <타입> m<번호>; [branch] if (c) { m = a; } else { m = b; }
-            if (auto indent = Raw(WriterIndent); !indent) {
-                return indent;
-            }
+        return Result<void>::Success();
+    }
 
-            if (auto type = TypeName(value.type); !type) {
-                return type;
-            }
-
-            if (auto name = Raw(" m"); !name) {
-                return name;
-            }
-
-            if (auto id = Uint(index); !id) {
-                return id;
-            }
-
-            if (auto open = Raw(";\n    [branch] if ("); !open) {
-                return open;
-            }
-
-            if (auto condition = Operand(value.operands[0]); !condition) {
-                return condition;
-            }
-
-            for (uint8 side = 1; side <= 2; ++side) {
-                if (auto head = Raw(side == 1 ? StringView(") {\n        m")
-                                              : StringView("    } else {\n        m"));
-                    !head) {
-                    return head;
-                }
-
-                if (auto id = Uint(index); !id) {
-                    return id;
-                }
-
-                if (auto assign = Raw(" = "); !assign) {
-                    return assign;
-                }
-
-                if (auto operand = Operand(value.operands[side]); !operand) {
-                    return operand;
-                }
-
-                if (auto end = Raw(";\n"); !end) {
-                    return end;
-                }
-            }
-
-            if (auto close = Raw("    }\n"); !close) {
-                return close;
-            }
-
-            continue;
-        }
-
-        if (auto indent = Raw("    const "); !indent) {
+    if (value.op == IrOp::Branch) {
+        // <타입> m<번호>; [branch] if (c) { m = a; } else { m = b; }
+        if (auto indent = Raw(WriterIndent); !indent) {
             return indent;
         }
 
@@ -1937,17 +1925,71 @@ Result<void> SourceWriter::Values(Span<const IrValueId> roots) noexcept {
             return id;
         }
 
-        if (auto assign = Raw(" = "); !assign) {
-            return assign;
+        if (auto open = Raw(";\n    [branch] if ("); !open) {
+            return open;
         }
 
-        if (auto expression = Expression(value); !expression) {
-            return expression;
+        if (auto condition = Operand(value.operands[0]); !condition) {
+            return condition;
         }
 
-        if (auto end = Raw(";\n"); !end) {
-            return end;
+        for (uint8 side = 1; side <= 2; ++side) {
+            if (auto head = Raw(side == 1 ? StringView(") {\n        m")
+                                          : StringView("    } else {\n        m"));
+                !head) {
+                return head;
+            }
+
+            if (auto id = Uint(index); !id) {
+                return id;
+            }
+
+            if (auto assign = Raw(" = "); !assign) {
+                return assign;
+            }
+
+            if (auto operand = Operand(value.operands[side]); !operand) {
+                return operand;
+            }
+
+            if (auto end = Raw(";\n"); !end) {
+                return end;
+            }
         }
+
+        if (auto close = Raw("    }\n"); !close) {
+            return close;
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (auto indent = Raw("    const "); !indent) {
+        return indent;
+    }
+
+    if (auto type = TypeName(value.type); !type) {
+        return type;
+    }
+
+    if (auto name = Raw(" m"); !name) {
+        return name;
+    }
+
+    if (auto id = Uint(index); !id) {
+        return id;
+    }
+
+    if (auto assign = Raw(" = "); !assign) {
+        return assign;
+    }
+
+    if (auto expression = Expression(value); !expression) {
+        return expression;
+    }
+
+    if (auto end = Raw(";\n"); !end) {
+        return end;
     }
 
     return Result<void>::Success();

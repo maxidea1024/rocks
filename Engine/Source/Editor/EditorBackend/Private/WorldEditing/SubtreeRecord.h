@@ -74,6 +74,9 @@ struct SubtreeEntry {
     // 몫). Actor·Component 루트는 비었다.
     RootRef<Object> presentPin;
     ObjectSlotHold hold;
+    // 없앨 때 Actor 루트가 편집기에서 숨겨져 있었다(Docs/Design/RocksStrata 44장 STD272). 저장하지
+    // 않는 값이라 스냅샷에 없어 따로 쥔다 — UE는 같은 객체를 되살려 숨김이 남는다.
+    bool hiddenInEditor = false;
     bool present = true;
     // 있음 쪽인데 루트가 기록 밖에서 없어졌다(낡은 handle·파괴 요청 — 17.11절 c2 재검토). 쓰기
     // 직전·기록 때(Describe Final)만 정한다. Warning 뒤 모든 적용에서 건너뛴다.

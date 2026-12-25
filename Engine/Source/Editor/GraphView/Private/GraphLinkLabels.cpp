@@ -1,6 +1,7 @@
 #include "GraphLinkLabels.h"
 
 #include <Localization/Loc.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 namespace rocks::editor {
 
@@ -35,10 +36,10 @@ Result<void> MakeGraphLinkLabels(Span<const GraphLinkName> links, const Text& pa
             }
         }
 
-        Text label =
-            link.pin->IsEmpty()
-                ? Text::Format(nodeOnlyPattern, {{"NodeTitle", *link.node}})
-                : Text::Format(pattern, {{"NodeTitle", *link.node}, {"PinName", *link.pin}});
+        const Text node = ui::BlankIfEmpty(*link.node);
+        Text label = link.pin->IsEmpty()
+                         ? Text::Format(nodeOnlyPattern, {{"NodeTitle", node}})
+                         : Text::Format(pattern, {{"NodeTitle", node}, {"PinName", *link.pin}});
         if (earlier > 0) {
             label =
                 Text::Format(Text(GraphLinkNumberedLabel), {{"Label", label}, {"Number", earlier}});

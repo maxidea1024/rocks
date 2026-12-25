@@ -8,6 +8,7 @@
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionTypes.h>
+#include <EditorBackend/WorldEditing/ActorFolders.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
@@ -606,6 +607,36 @@ CommandResult WritePlacedStaticMesh(const OutlinerEditTarget& target, uint64 tra
                                         targets, path.View(), value);
 }
 
+// 놓은 Actor를 현재 폴더에 넣는다(46.6절 — UE EActorEditorContextAction::ApplyContext, 같은 범위).
+// 현재 폴더가 없으면 previous 그대로다.
+CommandResult PutInCurrentFolder(const OutlinerEditTarget& target, const CommandResult& previous,
+                                 ObjectHandle actor) noexcept {
+    const ActorFolderTarget folders{.allocator = target.allocator,
+                                    .world = target.world,
+                                    .document = target.document,
+                                    .commands = target.commands,
+                                    .structure = target.structure,
+                                    .level = target.level};
+    ActorFolderTree tree(*target.allocator);
+    if (auto read = tree.Read(*target.world, target.level); !read) {
+        CommandResult failed;
+        failed.status = CommandStatus::Failed;
+        failed.error = read.Error();
+        failed.revision = previous.revision;
+        return failed;
+    }
+
+    const Guid current = ActorFolders::Current(*target.document, tree);
+    if (current == Guid{}) {
+        CommandResult unchanged;
+        unchanged.revision = previous.revision;
+        return unchanged;
+    }
+
+    const ObjectHandle actors[] = {actor};
+    return ActorFolders::MoveTo(folders, previous.revision, current, actors, {});
+}
+
 } // namespace
 
 CommandResult OutlinerActions::PlaceActor(const OutlinerEditTarget& target, uint64 revision,
@@ -713,6 +744,11 @@ CommandResult OutlinerActions::PlaceActorWith(const OutlinerEditTarget& target, 
     const ObjectHandle targets[] = {actor};
     last = target.commands->SetProperty(OutlinerHeader(target, last.revision, begun.transactionId),
                                         targets, path.View(), value);
+    if (!last.IsSuccess()) {
+        return OutlinerFinishScope(target, begun.transactionId, last);
+    }
+
+    last = PutInCurrentFolder(target, last, actor);
     if (!last.IsSuccess()) {
         return OutlinerFinishScope(target, begun.transactionId, last);
     }

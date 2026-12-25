@@ -1082,11 +1082,11 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
     // bloom 다섯 — 40.5g절 LS1)·LocalLight 3·Point 5·Spot 2·Rect 7(source texture 셋
     // — 32.14.5절)·Directional 30(광선 축 가림 넷 — LS1, 구름 산란 배율 — Renderer 44.5b절 VC2,
     // 구름 그림자 아홉 — 44.5d절 VC4)·Sky 13(구름 sky AO 다섯 — 44.5e절 VC5), 광원 Actor 1(선언
-    // root — Prefab 10.7절)이다. 에디터 데이터 빌드는 Actor에 편집 전용 필드가 넷 더 있다(label —
-    // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절).
-    // LightComponent는 에디터 데이터 빌드에 EditorOnly lightBakeSettings가 하나 더 있다(하늘
-    // 광원에는 없다 — Ignis 14.8.1절).
-    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 4 : 0;
+    // root — Prefab 10.7절)이다. 에디터 데이터 빌드는 Actor에 편집 전용 필드가 다섯 더 있다(label —
+    // LevelPackage 6.1절, runtimeGrid·spatiallyLoaded·worldLayers — WorldStreaming 2.3절, folderId
+    // — RocksStrata 46.3절). LightComponent는 에디터 데이터 빌드에 EditorOnly lightBakeSettings가
+    // 하나 더 있다(하늘 광원에는 없다 — Ignis 14.8.1절).
+    constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 5 : 0;
     constexpr usize LightBakeFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     // Component는 에디터 데이터 빌드에 편집 전용 componentLabel 필드가 하나 더 있다
     // (Docs/Design/RocksStrata/47-ComponentTree.ko.md).

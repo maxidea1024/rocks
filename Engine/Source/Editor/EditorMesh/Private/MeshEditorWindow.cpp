@@ -4,6 +4,7 @@
 
 #include "MeshEditorWindow.h"
 
+#include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
@@ -72,7 +73,6 @@
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Controls/ComboButton.h>
-#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
@@ -80,9 +80,9 @@ namespace rocks::editor {
 namespace {
 
 // 기본 배치다(6.1절·6.7절 4). 정적 메시는 UE v6 계수(viewport 0.7, 오른쪽 기둥 0.25)를 합으로 나눈
-// 몫, 스킨 메시는 UE v5의 오른쪽 0.2다(Toolbox·위 묶음 전 — MXD4).
+// 몫이다. 스킨 메시도 같은 몫이다(UE v5는 0.2 — 기본 창 폭에서는 슬롯·LOD 줄이 잘린다, MXD4).
 constexpr float StaticMeshEditorDetailsShare = 0.25f / (0.7f + 0.25f);
-constexpr float SkeletalMeshEditorDetailsShare = 0.2f;
+constexpr float SkeletalMeshEditorDetailsShare = StaticMeshEditorDetailsShare;
 // 스킨 메시의 오른쪽 기둥에서 위 묶음의 몫이다.
 constexpr float SkeletalMeshEditorTreeShare = 0.5f;
 // 펼친 빌드 묶음의 self-test 캡처다.
@@ -253,7 +253,7 @@ MakeLazyTabSpawner(Allocator& allocator, const SharedPtr<ui::TextShaper>& shaper
                    const SharedPtr<Tab>& tab) noexcept {
     return ui::DockTabSpawner::TryCreateLambda(
         allocator, [tab, shaper, title](Allocator& views) noexcept -> Result<ui::DockTabViews> {
-            auto header = ui::MakeStyledLabel(views, shaper, Text(title), ui::FontStyle{});
+            auto header = ui::MakeDockTabLabel(views, shaper, Text(title));
             auto content = tab->Content();
             if (!header || !content) {
                 return Result<ui::DockTabViews>::Failure(!header ? header.Error()
@@ -263,6 +263,26 @@ MakeLazyTabSpawner(Allocator& allocator, const SharedPtr<ui::TextShaper>& shaper
             return Result<ui::DockTabViews>::Success(
                 {.header = SharedPtr<ui::Element>(header.Value()), .content = content.Value()});
         });
+}
+
+// 내용을 처음 열 때 만드는 탭을 아이콘과 함께 등록한다.
+template <class Tab>
+Result<void> RegisterLazyTab(Allocator& allocator, ui::DockManager& area,
+                             const SharedPtr<ui::TextShaper>& shaper, StringView id,
+                             TextLiteral title, ui::VectorImageKey icon,
+                             const SharedPtr<Tab>& tab) noexcept {
+    auto spawner = MakeLazyTabSpawner(allocator, shaper, title, tab);
+    if (!spawner) {
+        return Result<void>::Failure(spawner.Error());
+    }
+
+    if (auto registered = area.RegisterSpawner(id, Text(title), {}, ui::DockRole::Panel, true, true,
+                                               Move(spawner.Value()));
+        !registered) {
+        return registered;
+    }
+
+    return area.SetTabIcon(id, icon);
 }
 
 } // namespace
@@ -453,6 +473,14 @@ Result<void> MeshEditorWindow::BuildDocks(const MeshEditorWindowArgs& args) noex
                                      true, true, Move(detailsSpawner.Value()));
     }
 
+    if (ready) {
+        ready = area.SetTabIcon(tabs.viewport, panel_icons::Viewport);
+    }
+
+    if (ready) {
+        ready = area.SetTabIcon(tabs.details, panel_icons::Details);
+    }
+
     if (ready && args.kind == MeshEditorKind::Skeletal) {
         ready = RegisterClothing(args, area);
         if (ready) {
@@ -592,8 +620,8 @@ Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args
         allocator_,
         [clothing = made.Value(), shaper = editor.details.shaper](
             Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
-            auto header = ui::MakeStyledLabel(
-                allocator, shaper, Text(SkeletalMeshEditorClothingText), ui::FontStyle{});
+            auto header =
+                ui::MakeDockTabLabel(allocator, shaper, Text(SkeletalMeshEditorClothingText));
             auto content = clothing->Content();
             if (!header || !content) {
                 return Result<ui::DockTabViews>::Failure(!header ? header.Error()
@@ -608,8 +636,14 @@ Result<void> MeshEditorWindow::RegisterClothing(const MeshEditorWindowArgs& args
     }
 
     clothing_ = Move(made.Value());
-    return area.RegisterSpawner(SkeletalMeshEditorClothingTab, Text(SkeletalMeshEditorClothingText),
-                                {}, ui::DockRole::Panel, true, true, Move(spawner.Value()));
+    if (auto added = area.RegisterSpawner(SkeletalMeshEditorClothingTab,
+                                          Text(SkeletalMeshEditorClothingText), {},
+                                          ui::DockRole::Panel, true, true, Move(spawner.Value()));
+        !added) {
+        return added;
+    }
+
+    return area.SetTabIcon(SkeletalMeshEditorClothingTab, panel_icons::Clothing);
 }
 
 Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args,
@@ -642,27 +676,16 @@ Result<void> MeshEditorWindow::RegisterSkeleton(const MeshEditorWindowArgs& args
                 morphs_->ShowMesh(mesh);
             }
         }));
-    auto spawner = MakeLazyTabSpawner(allocator_, editor.details.shaper,
-                                      SkeletalMeshEditorSkeletonTreeText, skeleton_->Tab());
-    if (!spawner) {
-        return Result<void>::Failure(spawner.Error());
-    }
-
-    if (auto registered = area.RegisterSpawner(
-            SkeletalMeshEditorSkeletonTreeTab, Text(SkeletalMeshEditorSkeletonTreeText), {},
-            ui::DockRole::Panel, true, true, Move(spawner.Value()));
+    if (auto registered = RegisterLazyTab(
+            allocator_, area, editor.details.shaper, SkeletalMeshEditorSkeletonTreeTab,
+            SkeletalMeshEditorSkeletonTreeText, panel_icons::SkeletonTree, skeleton_->Tab());
         !registered) {
         return registered;
     }
 
-    auto detailsSpawner = MakeLazyTabSpawner(
-        allocator_, editor.details.shaper, SkeletalMeshEditorDetailsText, skeleton_->DetailsTab());
-    if (!detailsSpawner) {
-        return Result<void>::Failure(detailsSpawner.Error());
-    }
-
-    return area.RegisterSpawner(SkeletalMeshEditorDetailsTab, Text(SkeletalMeshEditorDetailsText),
-                                {}, ui::DockRole::Panel, true, true, Move(detailsSpawner.Value()));
+    return RegisterLazyTab(allocator_, area, editor.details.shaper, SkeletalMeshEditorDetailsTab,
+                           SkeletalMeshEditorDetailsText, panel_icons::Details,
+                           skeleton_->DetailsTab());
 }
 
 Result<void> MeshEditorWindow::RegisterMorphTargets(const MeshEditorWindowArgs& args,
@@ -691,15 +714,9 @@ Result<void> MeshEditorWindow::RegisterMorphTargets(const MeshEditorWindowArgs& 
     morphs_ = Move(made.Value());
     preview_->SetMorphWeights(
         MeshPreview::MorphWeights::CreateRaw(morphs_.Get(), &MeshMorphTools::Write));
-    auto spawner = MakeLazyTabSpawner(allocator_, editor.details.shaper,
-                                      SkeletalMeshEditorMorphTargetsText, morphs_->Tab());
-    if (!spawner) {
-        return Result<void>::Failure(spawner.Error());
-    }
-
-    return area.RegisterSpawner(SkeletalMeshEditorMorphTargetsTab,
-                                Text(SkeletalMeshEditorMorphTargetsText), {}, ui::DockRole::Panel,
-                                true, true, Move(spawner.Value()));
+    return RegisterLazyTab(allocator_, area, editor.details.shaper,
+                           SkeletalMeshEditorMorphTargetsTab, SkeletalMeshEditorMorphTargetsText,
+                           panel_icons::MorphTargets, morphs_->Tab());
 }
 
 Result<void> MeshEditorWindow::StartSectionMenu(const MeshEditorWindowArgs& args) noexcept {
@@ -882,8 +899,7 @@ Result<void> MeshEditorWindow::RegisterPreviewScene(const MeshEditorWindowArgs& 
         allocator_,
         [tab = made.Value(), shaper = editor.details.shaper](
             Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
-            auto header = ui::MakeStyledLabel(allocator, shaper, Text(MeshEditorPreviewSceneText),
-                                              ui::FontStyle{});
+            auto header = ui::MakeDockTabLabel(allocator, shaper, Text(MeshEditorPreviewSceneText));
             auto content = tab->Content();
             if (!header || !content) {
                 return Result<ui::DockTabViews>::Failure(!header ? header.Error()
@@ -898,9 +914,14 @@ Result<void> MeshEditorWindow::RegisterPreviewScene(const MeshEditorWindowArgs& 
     }
 
     previewScene_ = Move(made.Value());
-    return area.RegisterSpawner(MeshEditorTabsOf(args.kind).previewScene,
-                                Text(MeshEditorPreviewSceneText), {}, ui::DockRole::Panel, true,
-                                true, Move(spawner.Value()));
+    const auto tab = MeshEditorTabsOf(args.kind).previewScene;
+    if (auto added = area.RegisterSpawner(tab, Text(MeshEditorPreviewSceneText), {},
+                                          ui::DockRole::Panel, true, true, Move(spawner.Value()));
+        !added) {
+        return added;
+    }
+
+    return area.SetTabIcon(tab, panel_icons::PreviewScene);
 }
 
 Result<void> MeshEditorWindow::RegisterCollision(const MeshEditorWindowArgs& args,
@@ -915,16 +936,10 @@ Result<void> MeshEditorWindow::RegisterCollision(const MeshEditorWindowArgs& arg
     }
 
     collision_ = Move(made.Value());
-    auto spawner =
-        MakeLazyTabSpawner(allocator_, args.editor->details.shaper,
-                           StaticMeshEditorConvexDecompositionText, collision_->Decomposition());
-    if (!spawner) {
-        return Result<void>::Failure(spawner.Error());
-    }
-
-    return area.RegisterSpawner(StaticMeshEditorConvexDecompositionTab,
-                                Text(StaticMeshEditorConvexDecompositionText), {},
-                                ui::DockRole::Panel, true, true, Move(spawner.Value()));
+    return RegisterLazyTab(allocator_, area, args.editor->details.shaper,
+                           StaticMeshEditorConvexDecompositionTab,
+                           StaticMeshEditorConvexDecompositionText,
+                           panel_icons::ConvexDecomposition, collision_->Decomposition());
 }
 
 Result<void> MeshEditorWindow::RegisterSockets(const MeshEditorWindowArgs& args,
@@ -943,15 +958,9 @@ Result<void> MeshEditorWindow::RegisterSockets(const MeshEditorWindowArgs& args,
     }
 
     sockets_ = Move(made.Value());
-    auto spawner = MakeLazyTabSpawner(allocator_, args.editor->details.shaper,
-                                      StaticMeshEditorSocketManagerText, sockets_->Tab());
-    if (!spawner) {
-        return Result<void>::Failure(spawner.Error());
-    }
-
-    return area.RegisterSpawner(StaticMeshEditorSocketManagerTab,
-                                Text(StaticMeshEditorSocketManagerText), {}, ui::DockRole::Panel,
-                                true, true, Move(spawner.Value()));
+    return RegisterLazyTab(allocator_, area, args.editor->details.shaper,
+                           StaticMeshEditorSocketManagerTab, StaticMeshEditorSocketManagerText,
+                           panel_icons::SocketManager, sockets_->Tab());
 }
 
 bool MeshEditorWindow::IsClothPaintActive() const noexcept {

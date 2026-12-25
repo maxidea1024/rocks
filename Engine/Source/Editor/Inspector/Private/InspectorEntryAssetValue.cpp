@@ -1,13 +1,11 @@
 #include "InspectorEntryAssetValue.h"
 
-#include "Editors/InspectorAssetLine.h"
 #include "InspectorLog.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Object/TypeRegistry.h>
-#include <UiFramework/Layout/HorizontalStack.h>
 
 namespace rocks::editor {
 
@@ -105,8 +103,8 @@ Result<void> InspectorEntryAssetValue::EditAsset() const noexcept {
     return OpenAssetEditor(context_, asset.Value());
 }
 
-ShellAssetBrowsing* InspectorEntryAssetValue::Browsing() const noexcept {
-    return context_.browsing;
+InspectorAssetContext InspectorEntryAssetValue::Context() const noexcept {
+    return context_;
 }
 
 void InspectorEntryAssetValue::Warn(StringView action, ErrorCode error) const noexcept {
@@ -170,18 +168,12 @@ Result<InspectorEntryParts> MakeInspectorEntryParts(Allocator& allocator, const 
         return Out::Failure(menu.Error());
     }
 
-    auto line = MakeInspectorAssetLine(allocator, menu.Value(), ui.shaper, ui.fontSize);
+    auto line = InspectorAssetLine::Make(allocator, menu.Value(), ui.shaper, ui.fontSize);
     if (!line) {
         return Out::Failure(line.Error());
     }
 
-    return Out::Success({.menu = menu.Value(), .line = SharedPtr<ui::Element>(line.Value())});
-}
-
-Result<void> RefreshInspectorEntryLine(const SharedPtr<ui::Element>& line) noexcept {
-    auto* stack = ui::ElementCast<ui::HorizontalStack>(line.Get());
-    return stack != nullptr ? SyncInspectorAssetLine(*stack)
-                            : Result<void>::Failure(ErrorCode::NotReady);
+    return Out::Success({.menu = menu.Value(), .line = line.Value()});
 }
 
 } // namespace rocks::editor

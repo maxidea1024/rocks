@@ -6,6 +6,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
@@ -78,6 +79,15 @@ bool LevelViewportPanel::CheckGizmoGuides(const PanelSelfCheckContext& context) 
                                    GizmoCheckCubePath, origin)
             .IsSuccess();
     if (!expect(placed, "a cube is placed for the gizmo")) {
+        return false;
+    }
+
+    // 캡처에 큐브와 외곽선이 함께 나오도록 메시가 그려진 뒤에 시작한다(큐브는 화면 가운데다).
+    const SelectionSet& selection = document->Selection();
+    const IntVec2 size = viewport_->PixelSize();
+    if (!expect(selection.Count() == 1 &&
+                    ClickUntilPicked(context, {size.x / 2, size.y / 2}, selection.Elements()[0]),
+                "the gizmo cube is drawn")) {
         return false;
     }
 

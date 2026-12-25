@@ -100,6 +100,23 @@ TEST(ShellPixelChecksToleranceAndEmptyRects) {
     CHECK(!HasMarksOnOwnBackground(image.View(), {5, 5, 7, 9}));
 }
 
+// 허용 차이를 넘게 다른 픽셀만 세고, 크기가 다르면 모두 센다.
+TEST(ShellPixelChecksCountChangedPixels) {
+    SystemAllocator allocator;
+    TestImage before(allocator);
+    TestImage after(allocator);
+    REQUIRE(before.Fill(Background) && after.Fill(Background));
+    CHECK(CountChangedPixels(before.View(), after.View(), ShellPixelTolerance) == 0);
+    after.Paint({2, 3, 7, 5}, Ink);
+    after.Paint({10, 3, 12, 5}, {static_cast<uint8>(Background.r + ShellPixelTolerance),
+                                 Background.g, Background.b, 255});
+    CHECK(CountChangedPixels(before.View(), after.View(), ShellPixelTolerance) == 10);
+    ShellImageView narrow = after.View();
+    narrow.width = ImageWidth / 2;
+    CHECK(CountChangedPixels(before.View(), narrow, ShellPixelTolerance) ==
+          ImageWidth / 2 * ImageHeight);
+}
+
 TEST(ShellPixelChecksClampBoundsToImage) {
     const PixelRect inside = ToPixelRect({{-3.0f, 2.5f}, {40.0f, 9.0f}}, ImageWidth, ImageHeight);
     CHECK(inside.left == 0);

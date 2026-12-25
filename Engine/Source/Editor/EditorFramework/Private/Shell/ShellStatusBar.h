@@ -6,6 +6,7 @@
 #include <EditorFramework/Panels/PanelRegistry.h>
 
 #include <Core/Memory/SharedPtr.h>
+#include <ToolElements/Drawers/DrawerStyle.h>
 
 namespace rocks::ui {
 class DrawerBar;
@@ -25,7 +26,7 @@ inline constexpr int32 ShellDrawerCellDrawerLayer = 1;
 // 상태 표시줄 한 줄의 부품이다(Docs/Design/RocksStrata 28장 STD100·20.10절 STD158, MaterialEditor
 // 5.7절 ME1b2b 세부 4 — UE SStatusBar: 서랍 단추·메시지·도구 막대·진행 순).
 struct ShellStatusBar {
-    // 바탕 Frame이다(StrataStyle 바탕·여백 — 테마를 따른다).
+    // 바탕 Frame이다(StrataStyle 바탕·높이 — 테마를 따른다).
     SharedPtr<ui::Frame> root;
     // 상태 글 레이블이다(self-test가 글자를 그렸는지 본다).
     SharedPtr<ui::TextLabel> statusText;
@@ -35,7 +36,13 @@ struct ShellStatusBar {
     SharedPtr<StatusBarProgressArea> progress;
 };
 
+// 상태 표시줄 서랍 줄의 모양이다(기본 서랍 모양 + StrataStyle 구획 바탕·여백 —
+// Docs/Design/RocksStrata 44.4.3 1). 주 창과 에셋 편집기 창의 DrawerBar가 같이 쓴다. 오류:
+// StrataStyle 값이 없으면 NotFound(Error를 남긴다).
+Result<ui::DrawerStyle> MakeShellDrawerStyle(const ShellResources& resources) noexcept;
+
 // 상태 표시줄 한 줄을 짓는다: [서랍 단추 줄][상태 글 "Ready"(남는 폭)][도구 막대 자리][진행 영역].
+// 높이는 StatusBarHeight이고 부품마다 구획(BarSection)이 두른다 — 빈 구획은 접힌다.
 // drawers가 null이면 서랍 단추 줄 칸이 없다(에셋 편집기 창 — ME1b3까지). shaper는 진행 영역 글자를
 // 셰이핑한다. 오류: StrataStyle 값이 없으면 NotFound(Error를 남긴다), 할당·레이블 오류.
 Result<ShellStatusBar> BuildShellStatusBar(Allocator& allocator, const PanelLabelFactory& makeLabel,

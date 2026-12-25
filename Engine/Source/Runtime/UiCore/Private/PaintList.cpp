@@ -23,9 +23,29 @@ constexpr float MaxGlyphRasterScale = 8;
 // 두 축 배율을 같다고 보는 허용 오차(배율 대비)다.
 constexpr float GlyphUniformScaleTolerance = 1e-3f;
 
-// 회전·기울임 없는 변환이다(글리프를 창 픽셀에 맞출 수 있다).
+// 뒤집지 않고 왼쪽이나 오른쪽으로 90도 돌린 변환이다(세로로 세운 글자 — 사이드바 탭).
+bool IsQuarterTurn(const AffineTransform2D& render) noexcept {
+    return render.m00 == 0 && render.m11 == 0 && render.m01 * render.m10 < 0;
+}
+
+// 글리프를 창 픽셀에 맞출 수 있는 변환이다: 회전·기울임이 없거나 90도 회전뿐이다.
 bool IsGlyphSnapTransform(const AffineTransform2D& render) noexcept {
-    return render.m01 == 0 && render.m10 == 0 && render.m00 > 0 && render.m11 > 0;
+    return (render.m01 == 0 && render.m10 == 0 && render.m00 > 0 && render.m11 > 0) ||
+           IsQuarterTurn(render);
+}
+
+// 지역 x·y 축의 배율이다(IsGlyphSnapTransform인 변환만).
+Vec2 GlyphAxisScales(const AffineTransform2D& render) noexcept {
+    return IsQuarterTurn(render) ? Vec2{math::Abs(render.m10), math::Abs(render.m01)}
+                                 : Vec2{render.m00, render.m11};
+}
+
+// position을 옮겨 창 자리가 정수 픽셀이 되게 하는 지역 이동량이다(IsGlyphSnapTransform인 변환만).
+Vec2 GlyphSnapOffset(Vec2 position, const AffineTransform2D& render) noexcept {
+    const Vec2 window = render.Apply(position);
+    const Vec2 delta{math::Round(window.x) - window.x, math::Round(window.y) - window.y};
+    return IsQuarterTurn(render) ? Vec2{delta.y / render.m10, delta.x / render.m01}
+                                 : Vec2{delta.x / render.m00, delta.y / render.m11};
 }
 
 // 그 배율로 래스터한 비트맵 글리프의 왼쪽 위다(지역 좌표). snap이면 펜 위치를 창 픽셀에 맞추고
@@ -33,25 +53,21 @@ bool IsGlyphSnapTransform(const AffineTransform2D& render) noexcept {
 // 글자는 소수 위치에서 움직인다(UE는 글리프를 따로 반올림하지 않고 정점 Rounding만 쓴다 —
 // Docs/Design/UiToolkit 52.2절 3).
 Vec2 PlaceRasterGlyph(Vec2 pen, Vec2 bearing, const AffineTransform2D& render, bool snap) noexcept {
-    if (!snap) {
-        return {pen.x + bearing.x / render.m00, pen.y + bearing.y / render.m11};
-    }
-
-    const Vec2 window = render.Apply(pen);
-    return {pen.x + (math::Round(window.x) - window.x + bearing.x) / render.m00,
-            pen.y + (math::Round(window.y) - window.y + bearing.y) / render.m11};
+    const Vec2 placed = pen + bearing / GlyphAxisScales(render);
+    return snap ? placed + GlyphSnapOffset(pen, render) : placed;
 }
 
 // 글리프를 다시 래스터할 배율이다. 0이면 배율 1 래스터를 그대로(배율이 1이 아니면 늘려) 그린다.
 // 두 축 배율이 같을 때만 쓰고, 애니메이션 확대가 cache를 끝없이 늘리지 않게 1/16 단위로 맞춘다.
 // 채움 run과 외곽선 run이 함께 쓴다(규칙이 다르면 외곽선 고리가 채움과 어긋난다 — 45.2절 6항).
 float GlyphRasterScale(const AffineTransform2D& render) noexcept {
+    const Vec2 scales = GlyphAxisScales(render);
     if (!IsGlyphSnapTransform(render) ||
-        math::Abs(render.m00 - render.m11) > render.m00 * GlyphUniformScaleTolerance) {
+        math::Abs(scales.x - scales.y) > scales.x * GlyphUniformScaleTolerance) {
         return 0;
     }
 
-    const float quantized = math::Round(render.m00 * GlyphScaleSteps) / GlyphScaleSteps;
+    const float quantized = math::Round(scales.x * GlyphScaleSteps) / GlyphScaleSteps;
     return quantized > 0 && quantized != 1 && quantized <= MaxGlyphRasterScale ? quantized : 0;
 }
 
@@ -110,12 +126,12 @@ PaintDistanceField OutlinedDistanceField(const PaintDistanceField& fill, float e
 PaintDistanceField DistanceFieldOutline(const PaintDistanceField& fill,
                                         const AffineTransform2D& render,
                                         const PaintGlyphOutline& outline) noexcept {
-    const bool uniform =
-        IsGlyphSnapTransform(render) &&
-        math::Abs(render.m00 - render.m11) <= render.m00 * GlyphUniformScaleTolerance;
-    const float emOutline =
-        uniform ? math::Round(outline.size * render.m00) / (fill.emSize * render.m00)
-                : outline.size / fill.emSize;
+    const Vec2 scales = GlyphAxisScales(render);
+    const bool uniform = IsGlyphSnapTransform(render) &&
+                         math::Abs(scales.x - scales.y) <= scales.x * GlyphUniformScaleTolerance;
+    const float emOutline = uniform
+                                ? math::Round(outline.size * scales.x) / (fill.emSize * scales.x)
+                                : outline.size / fill.emSize;
     return OutlinedDistanceField(fill, emOutline, outline);
 }
 
@@ -511,9 +527,9 @@ Result<void> PaintList::RecordGlyphRun(const Geometry& geometry, Span<const Pain
         return reserved;
     }
 
-    // 축 정렬 변환(회전·기울임 없음)이면 글리프 왼쪽 위를 창 픽셀에 맞춘다(UE 글자 픽셀 맞춤).
-    // 가운데 정렬 등으로 0.5 px에 놓인 글리프는 두 픽셀에 걸쳐 보간되어 뿌옇게 보인다. 픽셀 맞춤을
-    // 끈 범위(PixelSnapping::Disabled)에서는 맞추지 않는다(52.2절 3).
+    // 회전·기울임이 없거나 90도로 돌린 변환이면 글리프 왼쪽 위를 창 픽셀에 맞춘다(UE 글자 픽셀
+    // 맞춤). 가운데 정렬 등으로 0.5 px에 놓인 글리프는 두 픽셀에 걸쳐 보간되어 뿌옇게 보인다. 픽셀
+    // 맞춤을 끈 범위(PixelSnapping::Disabled)에서는 맞추지 않는다(52.2절 3).
     const AffineTransform2D& render = geometry.render;
     const bool snap = pixelSnap_ && IsGlyphSnapTransform(render);
     const float rasterScale = GlyphRasterScale(render);
@@ -549,7 +565,7 @@ Result<void> PaintList::RecordGlyphRun(const Geometry& geometry, Span<const Pain
                     size = raster.size / rasterScale;
                 } else {
                     position = PlaceRasterGlyph(pen, raster.offset, render, snap);
-                    size = {raster.size.x / render.m00, raster.size.y / render.m11};
+                    size = raster.size / GlyphAxisScales(render);
                 }
 
                 resource = raster.resource;
@@ -560,9 +576,7 @@ Result<void> PaintList::RecordGlyphRun(const Geometry& geometry, Span<const Pain
         }
 
         if (!placed && snap) {
-            const Vec2 window = render.Apply(position);
-            position.x += (math::Round(window.x) - window.x) / render.m00;
-            position.y += (math::Round(window.y) - window.y) / render.m11;
+            position += GlyphSnapOffset(position, render);
         }
 
         // 거리장 글리프는 기울임을 정점 shear로 넣는다. 비트맵은 skew로 래스터되어 왔으므로
@@ -742,14 +756,12 @@ Result<void> PaintList::RecordGlyphOutlineRun(const Geometry& geometry,
         Vec2 size;
         if (rasterScale > 0) {
             position = PlaceRasterGlyph(pen, raster.offset, render, snap);
-            size = {raster.size.x / render.m00, raster.size.y / render.m11};
+            size = raster.size / GlyphAxisScales(render);
         } else {
             position = pen + raster.offset;
             size = raster.size;
             if (snap) {
-                const Vec2 window = render.Apply(position);
-                position.x += (math::Round(window.x) - window.x) / render.m00;
-                position.y += (math::Round(window.y) - window.y) / render.m11;
+                position += GlyphSnapOffset(position, render);
             }
         }
 

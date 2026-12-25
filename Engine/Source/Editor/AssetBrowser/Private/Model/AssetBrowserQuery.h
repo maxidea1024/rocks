@@ -2,6 +2,7 @@
 
 #include "AssetBrowserFolder.h"
 
+#include <AssetBrowser/AssetBrowserUserSettings.h>
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
 
@@ -12,12 +13,6 @@ enum class AssetBrowserSortColumn : uint8 {
     Name,
     Type,
     Path
-};
-
-// 자산 보기 방식이다(UE EAssetViewType Tile·List).
-enum class AssetBrowserViewMode : uint8 {
-    Tiles,
-    List
 };
 
 // 자산 보기 목록을 모으는 조건이다(모델 Collect — 22.5절 ST8a4 4). 문자열 view는 Collect 호출

@@ -1,6 +1,6 @@
 ## 20. 배치 저장·복원과 패널 메뉴(ST5a 상세 설계)
 
-ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 폴더에 저장하고 다음 실행에 되살리며, Window 메뉴가 패널 열림 상태와 배치 저장·되돌리기를 보인다. 상태: 개정 10(2026-12-20 — 20.2절 STD279 주 창 처음 최대화). 개정 9(2026-12-17 — 20.10절 10 에셋 편집기 창 상태 표시줄·서랍 줄, MaterialEditor 5.7절 ME1b). 개정 8(2026-12-12 — 20.12절 패널 여는 자리 UE 규칙). 개정 6(2026-12-12 — 20.10절 L2 구현 끝, 구현 중 정한 것 반영). 개정 5(20.9절 UE 기본 배치, 20.10절 상태 표시줄 서랍 설계). 개정 3(모르는 탭은 빼고 복원). 개정 1(설계와 ST5a1 구현).
+ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 폴더에 저장하고 다음 실행에 되살리며, Window 메뉴가 패널 열림 상태와 배치 저장·되돌리기를 보인다. 상태: 개정 11(2026-12-24 — 20.12절 3: 닫은 자리는 묶음째 남는다). 개정 10(2026-12-20 — 20.2절 STD279 주 창 처음 최대화). 개정 9(2026-12-17 — 20.10절 10 에셋 편집기 창 상태 표시줄·서랍 줄, MaterialEditor 5.7절 ME1b). 개정 8(2026-12-12 — 20.12절 패널 여는 자리 UE 규칙). 개정 6(2026-12-12 — 20.10절 L2 구현 끝, 구현 중 정한 것 반영). 개정 5(20.9절 UE 기본 배치, 20.10절 상태 표시줄 서랍 설계). 개정 3(모르는 탭은 빼고 복원). 개정 1(설계와 ST5a1 구현).
 
 ### 20.1 확인한 사실
 
@@ -81,6 +81,7 @@ public:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 11 | 2026-12-24 | 설정 패널 둘을 새 창으로 열 때 크기를 작업 영역의 65%로 바로잡음(20.12절 STD167) |
 | 10 | 2026-12-20 | STD279: 사람 실행의 주 창을 처음 최대화(복원 1280×720)로 연다 — 사람 실행 확인에서 홈 창(최대화) 뒤 주 창이 1600×900으로 줄어 드러남. 사람 없는 실행은 1600×900 유지 |
 | 9 | 2026-12-17 | 20.10절 10: 에셋 편집기 창은 상태 표시줄·서랍 줄이 있음(창마다 자기 서랍 — MaterialEditor 5.7절 ME1b2·ME1b3), 띄운 패널 창은 없음 |
 | 8 | 2026-12-12 | 패널 여는 자리를 UE 규칙으로(20.12절 STD167–STD169, 단계 L4) — 사용자 지적: Preferences가 뷰포트에 붙음. 열린 탭 앞으로 → 닫힌 자리 되살림 → 새 창 1000×600, Run 끝 떠 있는 탭은 닫힌 채 돌아감 |
@@ -130,7 +131,7 @@ public:
 2. **STD158 — 서랍 부품은 ToolElements 범용이고, 셸이 등록한다.**
    - `ToolElements/Drawers/DrawerOverlay`(UE `SDrawerOverlay`): 몸체 하나를 가진 전체 덮개다. 자신은 `SelfHitTestInvisible`라 몸체 밖 입력은 아래로 지나간다. clip 영역은 몸체 사각형(그림자 여백은 왼쪽·위·오른쪽만)이다. 몸체는 목표 높이로 배치하고 아래로 (목표 − 지금) 만큼 밀어 미끄럼을 만든다. 위 가장자리 띠(`DrawerStyle::resizeHandle`)를 끌어 높이를 바꾸고 커서는 `ResizeVertical`이다. Esc(자식이 처리하지 않은 것)는 닫기 요청이다. 바탕·그림자·둥근 모서리는 `DrawerStyle`이다.
    - `ToolElements/Drawers/DrawerBar`(UE `SWidgetDrawer`): 단추 줄 요소다. `Register(DrawerDesc)`(id·단추 글 `Text`·툴팁·아이콘·내용 함수·열림/닫힘 알림)·`Unregister`·`Open`·`Toggle`·`Dismiss`(애니메이션)·`CloseImmediately`·`IsOpen`·`OpenedId`·`ReleaseContents`를 갖는다. 덮개를 붙일 층(`Attach(host Overlay, layer)`)은 셸이 준다.
-   - 셸은 독 영역과 서랍 층을 한 Overlay에 겹쳐 세로 묶음의 위 칸(Fill)에 둔다. 서랍 아래 끝은 상태 표시줄 위 끝이 된다(UE 아래 여백 = 상태 표시줄 높이와 같은 결과). 위 여백은 `DrawerStyle::topInset` 20, 옆 여백 10이다.
+   - 셸은 독 영역과 서랍 층을 한 Overlay에 겹쳐 세로 묶음의 위 칸(Fill)에 둔다. 서랍 아래 끝은 상태 표시줄 위 끝이 된다(UE 아래 여백 = 상태 표시줄 높이와 같은 결과). 위 여백은 `DrawerStyle::farInset` 20, 옆 여백 10이다.
 3. **STD159 — 닫힘 규칙**(UE 초점 규칙을 누름으로 옮긴다):
    - 서랍이 열린 동안 그 창 Application에 입력 전처리기를 건다(닫히면 뗀다). 누름(Down)이 몸체와 단추 줄 밖이면 닫기를 시작한다. 누름은 소비하지 않아 원래 대상도 받는다(UE와 같다).
    - 메뉴가 열려 있으면(`Application::HasOpenPopups`) 무시한다. 그 누름은 메뉴를 닫거나 메뉴 항목을 고른다(서랍 안 문맥 메뉴 — UE 메뉴 경로 예외).
@@ -138,11 +139,11 @@ public:
    - 같은 단추·명령은 다시 누르면 닫고, 다른 서랍을 열면 앞 서랍을 닫는다(한 번에 하나).
    - Esc는 닫는다(UE에는 없다 — 키보드로 닫을 길, 서랍 안 편집 칸이 먼저 Esc를 쓴다).
    - 열면 몸체 안 첫 초점 가능 요소에 초점을 준다(`DrawerDesc::focus`가 있으면 그 요소 — Content Drawer는 검색 칸, UE와 같다).
-4. **STD160 — 높이·애니메이션**: 처음 비율은 덮개 높이의 `DrawerStyle::initialFraction` 0.33, 최대 0.9, 최소 `minHeight` 120이다. 끌어 바꾼 비율은 서랍마다 `DrawerBar`가 실행 동안 기억한다(`SetOnHeightChanged`로 알린다). 사용자 설정에 저장하는 일은 후속이다(UE `DrawerSizes`). 애니메이션은 0.15초 QuadOut 프레임 타이머라 주입 시계로 시험이 결정적이다. 트리 밖이면 끝값으로 바로 간다(`RolloutBox`와 같다).
+4. **STD160 — 높이·애니메이션**: 처음 비율은 덮개 높이의 `DrawerStyle::initialFraction` 0.33, 최대 0.9, 최소 `minExtent` 120이다(높이 이름은 옆 서랍과 함께 쓰도록 길이로 바꿨다 — 44.4.4절). 끌어 바꾼 비율은 서랍마다 `DrawerBar`가 실행 동안 기억한다(`SetOnHeightChanged`로 알린다). 사용자 설정에 저장하는 일은 후속이다(UE `DrawerSizes`). 애니메이션은 0.15초 QuadOut 프레임 타이머라 주입 시계로 시험이 결정적이다. 트리 밖이면 끝값으로 바로 간다(`RolloutBox`와 같다).
 5. **STD161 — 서랍 내용은 패널 내용 함수로 만든 서랍 전용 인스턴스다.**
    - `PanelRegistry::MakeContent(id, allocator, host, panel)`가 탭 없이 내용만 만든다. 독 탭과 별개 인스턴스다(UE 서랍 전용 Content Browser와 같다). 탭 기록(`Content`)은 바꾸지 않는다. 처음 열 때 만들어 셸 끝(`DrawerBar::ReleaseContents` — 독 영역 내용과 같은 때, 모듈 내리기 전)까지 다시 쓴다.
    - 내용 문맥 `PanelContext`는 그 내용을 앞에 내는 자리 `host`(`PanelHost::Reveal(panel)`)와 `panel` id를 갖는다. 독 탭은 등록부와 패널 id(`PanelRegistry`가 `PanelHost`다 — `Reveal` = `Open`)이고, 서랍 내용은 셸 서랍 자리(`Reveal` = 그 서랍 열기)와 서랍 id다.
-   - 서랍 몸체 위쪽 머리 줄 오른쪽에 "Dock in Layout" 단추를 둔다(UE는 내용 도구 막대에 둔다 — 셸 서랍 머리는 모든 패널에 공통이라 패널마다 넣지 않는다). 누르면 `PanelRegistry::Open(id)` 뒤 서랍을 닫는다. 설정 복사(UE Content Browser)는 하지 않는다(한계).
+   - 서랍 몸체 위쪽 머리 줄 오른쪽에 "Dock in Layout" 단추를 둔다(개정: 44.4.5절 — 머리 줄 없이 내용 도구 줄 오른쪽 끝의 아이콘 단추다). 누르면 `PanelRegistry::Open(id)` 뒤 서랍을 닫는다. 설정 복사(UE Content Browser)는 하지 않는다(한계).
    - Output Log 내용의 `ShellOutputLog::view`는 독 탭 것만 기억한다(서랍 인스턴스는 `MakeContent`가 기억하지 않는다 — self-test는 탭을 본다).
 6. **STD162 — 에셋 브라우저 연결은 보기 여럿을 받는다**(UE `ContentBrowserSingleton` 주 브라우저 — 가장 최근에 쓴 브라우저):
    - `ShellAssetBrowsing::AddProvider(provider, host, panel)`는 보기를 주 provider로 건다(host·panel은 그 보기의 `PanelContext` 자리, host가 있는데 panel이 비면 `InvalidArgument`). 이미 걸린 보기는 자리를 바꾸고 주 provider로 올린다. 옛 `SetProvider`·`SetPanelOpener`는 없앤다.
@@ -152,7 +153,7 @@ public:
 7. **STD163 — 셸 연결**:
    - 상태 표시줄 왼쪽(Ready 글 앞, 간격 8)에 `DrawerBar`를 둔다. Content Drawer(아이콘 `Common/BrowseContent`, 내용 Asset Browser 패널, 초점 검색 칸)와 Output Log(아이콘 `Common/OutputLog` 새로 그림, 내용 Output Log 패널)를 순서대로 둔다. 단추 순서는 `DrawerDesc::order`(`PanelDrawerOrderContent` 0·`PanelDrawerOrderOutputLog` 10 — 등록 시점과 무관)다.
    - 확장 서랍: `PanelExtension::drawer`(`PanelDrawer` — id·단추 글·툴팁·아이콘·초점 선택·order·`revealsAssets`)를 채우면 `ShellExtensions::Attach(panels, drawers)`가 서랍 자리(`PanelDrawerHost` — 셸 `ShellDrawers`)에 단다. 토큰을 놓거나 `Detach`하면 패널보다 먼저 서랍을 뗀다(서랍 내용 = 모듈 코드를 먼저 놓는다). 서랍 자리가 거절하면 Error이고 패널은 남는다. Asset Browser 확장은 `openOnRegister = false`와 Content Drawer 서랍을 등록한다(확장이 없으면 서랍도 없다).
-   - `ShellDrawers`(셸 — `PanelHost`이자 `PanelDrawerHost`): 서랍 내용은 머리 줄(오른쪽 Dock in Layout) + `PanelRegistry::MakeContent(panel, allocator, this, 서랍 id)`다. `revealsAssets` 서랍(하나)은 `ShellAssetBrowsing::SetFallbackRevealer`를 건다. 소멸자가 서랍을 모두 떼고 대체 보이기·창 명령을 뗀다.
+   - `ShellDrawers`(셸 — `PanelHost`이자 `PanelDrawerHost`): 서랍 내용은(도킹 단추는 `PanelContext::barEnd`로 내용 도구 줄에 — 44.4.5절) `PanelRegistry::MakeContent(panel, allocator, this, 서랍 id)`다. `revealsAssets` 서랍(하나)은 `ShellAssetBrowsing::SetFallbackRevealer`를 건다. 소멸자가 서랍을 모두 떼고 대체 보이기·창 명령을 뗀다.
    - `SearchBox`는 받은 초점을 안쪽 상자로 넘긴다(`FocusDelegate` — UE `SSearchBox`, Content Drawer 검색 칸 초점에 필요).
    - 명령(`Strata.MainFrame`): `MainFrameContentDrawerCommand` "Open Content Drawer" Ctrl+Space, `MainFrameOutputLogDrawerCommand` "Open Output Log Drawer" Alt+~(Grave). 둘 다 토글이다. 주 창 명령 목록에 묶는다.
    - 기본 배치 판 7: 아래 묶음을 없앤다(Output Log·Asset Browser 기본 닫힘 — UE와 같다). 가운데 뷰포트와 오른쪽 기둥만 남는다. Window 메뉴로 열면 뷰포트 아래 닫힌 자리에 열린다(개정 8 — 20.12절 STD168).
@@ -211,16 +212,16 @@ public:
 
 1. **확인한 사실**(UE 5.8):
    - `FTabManager::InvokeTab_Internal`(`Runtime/Slate/Private/Framework/Docking/TabManager.cpp` 1705–1880행) 순서: (1) 살아 있는 탭이면 그 탭을 앞으로(그 창도 앞으로). (2) 배치에 그 탭의 닫힌 자리(`ETabState::ClosedTab` — 기본 배치 선언이거나 사용자가 닫은 자리)가 있으면 그 자리에 되살린다. (3) 없으면 새 떠 있는 창(`GetAreaForTabId` → `NewArea(GetDefaultTabWindowSize(TabId))`)이다.
-   - 새 창 크기는 탭별 등록 크기(`RegisterDefaultTabWindowSize`)이고 없으면 `FallbackWindowSize` 1000×600(27행)이다. Project Settings·Editor Preferences·Reference Viewer·Widget Reflector는 등록 크기가 없어 1000×600이다. 창은 선호 작업 영역 가운데(`EAutoCenter::PreferredWorkArea`, 2186행)에 뜬다. Nomad 탭 창은 루트 창의 native child다(1826–1838행 — 루트 창 위에 있고 작업 표시줄 단추가 없다).
+   - 새 창 크기는 탭별 등록 크기(`RegisterDefaultTabWindowSize`)이고 없으면 `FallbackWindowSize` 1000×600(27행)이다. Reference Viewer·Widget Reflector는 등록 크기가 없어 1000×600이다. Editor Preferences·Project Settings는 주 배치에 닫힌 자리가 있어(`MainFrameModule.cpp` "settings window") 그 창 크기인 작업 영역의 65%로 뜬다. 창은 선호 작업 영역 가운데(`EAutoCenter::PreferredWorkArea`, 2186행)에 뜬다. Nomad 탭 창은 루트 창의 native child다(1826–1838행 — 루트 창 위에 있고 작업 표시줄 단추가 없다).
    - 기본 배치(`SLevelEditor.cpp` 1715–1785행): 뷰포트 아래 묶음(몫 0.4 — 위 0.75와 나누면 0.35)에 Content Browser 1·Sequencer·Output Log가 닫힌 자리로, 왼쪽에 Place Actors가 닫힌 자리로, 오른쪽 기둥에 Layers(Outliner 묶음)·World Settings(Details 묶음)가 닫힌 자리로 있다. Details 2–4·Settings·Reference Viewer 등은 배치에 없다 → 새 창.
 2. **STD167 — 패널 열기는 UE 세 단계다**(`PanelRegistry::Open`):
    - (1) 주 독 영역에 열려 있으면 그 탭을 앞으로. 떠 있는 창에 열려 있으면 그 탭을 앞으로 하고 그 창을 앞으로(`PanelWindowHost::RevealInWindow`).
    - (2) 주 독 영역에 그 패널의 닫힌 자리가 있고 되살릴 수 있으면(`DockManager::CanRestoreTab`) 그 자리에 연다.
-   - (3) 아니면 새 떠 있는 창에 연다(`PanelWindowHost::OpenInNewWindow(id, PanelDesc::windowSize)`). 크기는 `PanelDesc::windowSize`(기본 `PanelDefaultWindowSize` 1000×600 — UE `FallbackWindowSize`, 논리 크기, 독 영역 내용 크기)다. 창은 주 창이 놓인 모니터 작업 영역 가운데에 뜨고 주 창이 OS owner다(UE native child).
+   - (3) 아니면 새 떠 있는 창에 연다(`PanelWindowHost::OpenInNewWindow(id, PanelDesc::windowSize)`). 크기는 `PanelDesc::windowSize`(기본 `PanelDefaultWindowSize` 1000×600 — UE `FallbackWindowSize`, 논리 크기, 독 영역 내용 크기. 설정 패널 둘은 `PanelEditorWindowSize` — 작업 영역의 65%)다. 창은 주 창이 놓인 모니터 작업 영역 가운데에 뜨고 주 창이 OS owner다(UE native child).
    - 창 자리(`SetWindowHost`)가 없는 등록부(시험·UiDemo)는 (3) 대신 예전처럼 독 영역 첫 묶음에 연다.
    - `IsOpen`은 떠 있는 창에 열린 패널도 참이다(Window 메뉴 체크). `Unregister`·`CloseOwner`는 떠 있는 창의 패널도 닫는다(`PanelWindowHost::CloseInWindow` — 창이 비면 닫힌다).
 3. **STD168 — 닫힌 자리**(UE `ClosedTab`, UiToolkit 33.19절):
-   - 탭을 닫으면 독 영역이 그 자리를 기억한다: 같은 묶음에 남은 탭이 있으면 그 탭과 같은 묶음, 묶음이 비면 형제 쪽 탭 옆(분할 방향·몫 그대로), 루트 혼자였으면 앞 기억을 둔다.
+   - 탭을 닫으면 그 묶음이 비어도 독 트리에 남아 자리를 지킨다(UE와 같다 — UiToolkit 33.19절 1 개정 18). 다시 열면 원래 자리와 몫으로 돌아온다.
    - 기본 배치의 닫힌 자리는 등록 때 선언한다(`PanelRegistry::SetClosedPlace` → `DockManager::SetClosedPlace`): Output Log(셸)·Asset Browser(확장)는 `LevelViewport` 아래(Bottom, 몫 `ShellBottomPanelShare` 0.35)다. 같은 자리를 선언한 탭 중 하나가 열려 있으면 그 탭 묶음에 함께 든다(UE 한 묶음).
    - 확장 등록(`PanelExtension`)은 `openOnRegister = false`이고 `placement.relativeTo`가 있으면 그것을 닫힌 자리로 선언한다(가장자리 `edge`는 기준 탭이 없어 닫힌 자리가 되지 않는다 — 열지 않는 가장자리 확장은 없다)(UE 배치의 `ClosedTab`). 배치에 없는 탭은 placement를 비운다 → 새 창. Inspector 2–4는 placement를 뺀다(UE Details 2–4).
    - 셸 패널 ID는 공개 헤더 `EditorFramework/Shell/ShellPanelIds.h`(`ShellViewportPanelId` "LevelViewport"·`ShellOutputLogPanelId` "OutputLog"·`ShellBottomPanelShare`)에 둔다(Asset Browser 모듈이 자리를 가리킨다).
@@ -230,7 +231,7 @@ public:
    - `Run`이 끝날 때 떠 있는 창의 탭도 닫힌 채 돌아간다(전에는 열린 채 주 영역 첫 묶음에 붙어 그 배치가 저장되었다 — 다음 실행에 Preferences가 뷰포트에 붙는 원인). 그래서 종료 저장 배치에는 주 창에 붙은 패널만 든다. 떠 있는 창 저장·복원은 후속이다(UE는 떠 있는 창도 배치에 저장한다).
 5. **셸 연결**: `ShellPanelWindows`(EditorFramework 비공개 — `PanelWindowHost`)가 `DockWindowController`(`OpenTabInNewWindow`·`RevealTab`·`CloseTab`·`IsTabOpen` — UiToolkit 33.19절)와 주 창으로 창 일을 한다. `RegisterShellPanels` 뒤 `panels.SetWindowHost`로 단다(확장 등록 전). Settings(Project Settings·Editor Preferences)·Tool Parts·Keyboard Shortcuts·Element Tree·Inspector 2–4·Reference Viewer는 새 창으로 열린다.
 6. **시험**:
-   - EngineTests `ToolElements_DockClosedPlace*`: 묶음에 남은 탭 옆 되살림, 빈 묶음 → 형제 옆(방향·몫), 선언 자리(SetClosedPlace 오류 — 모르는 id NotFound, 빈·자기 relativeTo·몫 범위 InvalidArgument), 같은 자리 탭 묶음에 합류, `CanRestoreTab` 거짓이면 OpenTab은 첫 묶음, TransferTabTo가 자리를 지움.
+   - EngineTests `ToolElements_DockClosedPlace*`: 묶음에 남은 탭 옆 되살림, 빈 묶음 → 원래 자리(닫고 여는 순서와 상관없이), 선언 자리(SetClosedPlace 오류 — 모르는 id NotFound, 빈·자기 relativeTo·몫 범위 InvalidArgument), 같은 자리 탭 묶음에 합류, `CanRestoreTab` 거짓이면 OpenTab은 첫 묶음, TransferTabTo가 자리를 지움.
    - EditorTests `PanelRegistry_Open*`(가짜 창 자리): 열린 탭 앞으로, 창에 열린 탭은 RevealInWindow, 닫힌 자리 되살림, 자리 없음 → OpenInNewWindow(windowSize 전달), 창 자리 없음 → 첫 묶음, IsOpen이 창 자리를 봄, Unregister·CloseOwner가 CloseInWindow를 부름. `ShellExtensions_*`: openOnRegister 거짓 + placement → 닫힌 자리 선언.
    - self-test `CheckPanelPlaces`: Output Log는 뷰포트 아래(내용 위 끝 ≥ 뷰포트 아래 끝)에 열린다. Keyboard Shortcuts는 새 창(주 독 영역에 없고 창 수 +1, 독 영역 내용 1000×600 논리 ±2)에 열리고 캡처 `PanelWindow.ppm`을 직접 본다. 다시 열기는 창을 더 만들지 않는다. 닫으면 다음 프레임에 창이 닫힌다. 확장 검사(`ShellExtensions::CheckSubject`)·Keyboard Shortcuts·Element Tree 캡처는 패널이 든 창을 찍는다(Editor Preferences·Project Settings 캡처가 새 창 — 직접 확인).
 7. **단계**:
@@ -239,4 +240,4 @@ public:
 |---|---|---|
 | L4 | 완료 — `DockManager` 닫힌 자리, `DockWindowController` 창 열기·앞으로·닫기, `PanelWindowHost`·`PanelDesc::windowSize`·`SetClosedPlace`, `ShellPanelWindows`, `ShellPanelIds.h`, 확장 닫힌 자리 선언, Inspector 2–4 placement 빼기, Run 끝 탭 닫힘, `PanelRegistry::Close`, 배치 판 8 | EngineTests `ToolElements_DockClosedPlace*` 4개, EditorTests `ShellExtensions_PanelOpenFollowsTheUnrealOrder`, self-test 캡처 직접 확인 |
 
-8. **한계·후속**: 닫힌 자리·떠 있는 창을 배치 파일에 저장하지 않는다. 다시 연 떠 있는 창은 앞 위치·크기가 아니라 기본 크기·가운데다. 빈 묶음 자리는 형제 쪽 첫 묶음 탭을 기준으로 되살려 형제가 분할이면 그 분할 전체 옆이 아니라 첫 묶음 옆이다(UE는 빈 묶음을 트리에 남긴다).
+8. **한계·후속**: 닫힌 자리·떠 있는 창을 배치 파일에 저장하지 않는다. 다시 연 떠 있는 창은 앞 위치·크기가 아니라 기본 크기·가운데다.
