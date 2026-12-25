@@ -377,7 +377,9 @@ public abstract class TestsModule : ModuleRules
         // The registered type tests build schemas from the reflection fixture classes (Docs/Design/GameNetworking section 6.16). The object record
         // tests also run over the in-process connection bed (section 6.17).
         ["NetReplication"] = ["CoreTypeBindings", "Localization", "NetTestFixtures", "ReflectionTestFixtures"],
-        ["NetGame"] = ["Config", "ConfigTestFixtures", "Engine", "Gameplay", "Input"],
+        // The world replication tests (Docs/Design/GameNetworking section 6.23) spawn the replicated fixture actors and place actors in a level
+        // through the graph codec. A type registered after the world opened comes from the reflection fixture.
+        ["NetGame"] = ["Config", "ConfigTestFixtures", "Engine", "Gameplay", "Input", "NetReplication", "ObjectSerialization", "ReflectionTestFixtures", "World", "WorldTestFixtures"],
         // The diagnostics tests watch the endpoints of the connection bed and run the net.* console commands in a settings context.
         ["NetDiagnostics"] = ["Config", "ConfigTestFixtures", "NetTestFixtures"],
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.

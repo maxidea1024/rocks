@@ -86,8 +86,15 @@ private:
     void OnJoinAccepted(const NetJoinAccepted& accepted) noexcept override;
     void OnPlayerStart() noexcept override;
     void OnSessionClosed(const NetSessionEnd& end) noexcept override;
+    // 상태를 읽는 것은 NW6d4다. 그 전에는 받은 것으로만 하고 한 번 알린다.
+    NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
+                            NetBitReader& reader) noexcept override;
+    NetFrameOutcome OnMessage(NetConnection& connection,
+                              Span<const uint8> message) noexcept override;
     void OnServerFound(uint32 query, const NetFoundServer& server) noexcept override;
     void OnQueryFinished(uint32 query, uint32 serverCount) noexcept override;
+
+    NetFrameOutcome SkipState(bool isState) noexcept;
 
     void UpdateResolving() noexcept;
     void UpdateAskingKey() noexcept;
@@ -133,6 +140,7 @@ private:
     // 로컬에서 닫을 때 적은 글이다. 세션은 상대에게만 보낸다.
     String closeText_{NetAllocator()};
     NetCloseReason closeReason_ = NetCloseReason::None;
+    bool toldState_ = false;
     bool handshakeDone_ = false;
     bool sessionClosed_ = false;
     bool retries_ = false;

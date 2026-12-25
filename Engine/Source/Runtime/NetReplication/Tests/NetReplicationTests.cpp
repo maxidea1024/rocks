@@ -99,7 +99,7 @@ TEST(NetReplication_SubobjectsTravelWithTheirRoot) {
     auto root = server.Make<ReplicatedInventory>();
     auto first = server.Make<ReplicatedWriter>();
     auto second = server.Make<ReplicatedWriter>();
-    const ObjectHandle subobjects[] = {first.Handle(), second.Handle()};
+    const NetBasePart subobjects[] = {{.object = first.Handle()}, {.object = second.Handle()}};
     REQUIRE(server.Get(root).order.TryPushBack(4));
     REQUIRE(server.Get(second).SetSpeed(9));
     const NetObjectId id =
@@ -917,7 +917,7 @@ TEST(NetReplication_RegisterFailuresLeaveNothing) {
         CHECK(connection == 1);
         auto root = server.Make<ReplicatedWriter>();
         auto part = server.Make<ReplicatedWriter>();
-        const ObjectHandle subobjects[] = {part.Handle()};
+        const NetBasePart subobjects[] = {{.object = part.Handle()}};
         NetObjectId id;
         uint32 failures = 0;
         for (uint32 attempt = 1; attempt < 100 && id.IsNull(); ++attempt) {
@@ -1121,7 +1121,7 @@ TEST(NetReplication_ReclaimedPartsAreDropped) {
     auto base = server.Make<ReplicatedWriter>();
     auto added = server.Make<ReplicatedWriter>();
     auto kept = server.Make<ReplicatedWriter>();
-    const ObjectHandle subobjects[] = {base.Handle()};
+    const NetBasePart subobjects[] = {{.object = base.Handle()}};
     const NetObjectId ids[] = {Register(server, {.root = root.Handle(), .subobjects = subobjects})};
     const NetObjectId lostId = Register(server, {.root = lost.Handle()});
     REQUIRE(server.replication.AddSubobject(ids[0], added.Handle(), server.context));
@@ -1292,7 +1292,7 @@ TEST(NetReplication_BadFramesAreRejected) {
     auto root = server.Make<ReplicatedModel>();
     auto part = server.Make<ReplicatedWriter>();
     auto inventory = server.Make<ReplicatedInventory>();
-    const ObjectHandle subobjects[] = {part.Handle()};
+    const NetBasePart subobjects[] = {{.object = part.Handle()}};
     (void)Register(server, {.root = root.Handle(), .subobjects = subobjects});
     (void)Register(server, {.root = inventory.Handle()});
     REQUIRE(server.Get(inventory).order.TryPushBack(1));

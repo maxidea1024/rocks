@@ -19,6 +19,10 @@ Result<void> NetInstanceSubsystem::OnWorldOpening(GameInstance& game, World& wor
     return host_.OpenWorld(game, world, map);
 }
 
+void NetInstanceSubsystem::OnWorldEnding(GameInstance&, World& world) noexcept {
+    host_.EndWorld(world);
+}
+
 void NetInstanceSubsystem::OnWorldClosing(GameInstance& game, World& world) noexcept {
     host_.CloseWorld(game, world);
 }

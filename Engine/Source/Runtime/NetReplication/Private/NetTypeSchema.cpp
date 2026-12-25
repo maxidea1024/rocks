@@ -131,6 +131,11 @@ Result<SharedPtr<const NetTypeSchema>> NetSchemaCache::Find(const TypeLease& typ
     return made;
 }
 
+bool NetSchemaCache::IsRejected(TypeId type) const noexcept {
+    const Entry* known = entries_.Find(type);
+    return known != nullptr && known->error != ErrorCode::None;
+}
+
 usize NetSchemaCache::Trim() noexcept {
     const auto erased = entries_.EraseIf(
         [](const TypeId&, const Entry& entry) noexcept { return !entry.type.IsCurrent(); });

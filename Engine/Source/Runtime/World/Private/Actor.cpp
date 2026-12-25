@@ -156,6 +156,46 @@ void Actor::OnOwnerAssigned() noexcept {
     }
 }
 
+void Actor::OnReplicationAssigned() noexcept {
+    if (world_ != nullptr) {
+        world_->NoticeAnnouncedActor(ActorNoticeKind::ReplicationChanged, Handle(), ObjectHandle{});
+    }
+}
+
+Result<void> Actor::SetReplicated(bool replicated) noexcept {
+    if (world_ != nullptr) {
+        return world_->SetActorReplicated(Handle(), replicated);
+    }
+
+    ActorReplication next = replication_;
+    next.enabled = replicated;
+    return AssignReplication(next);
+}
+
+Result<void> Actor::StopReplication(bool keepOnClients) noexcept {
+    if (world_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return world_->StopActorReplication(Handle(), keepOnClients);
+}
+
+Result<void> Actor::AddReplicatedSubobject(ObjectHandle object) noexcept {
+    if (world_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return world_->AddReplicatedSubobject(Handle(), object);
+}
+
+Result<void> Actor::RemoveReplicatedSubobject(ObjectHandle object) noexcept {
+    if (world_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return world_->RemoveReplicatedSubobject(Handle(), object);
+}
+
 void Actor::LinkOwnership(ObjectHandle owner, ObjectHandle instigator) noexcept {
     owner_ = WeakObjectRef<Actor>(owner);
     ROCKS_NET_DIRTY(owner_);
