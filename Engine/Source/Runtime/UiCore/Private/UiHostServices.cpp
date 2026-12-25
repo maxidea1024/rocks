@@ -179,6 +179,14 @@ void* UiHostServices::FindOwner(const void* kind) const noexcept {
     return kind && kind == ownerKind_ ? owner_ : nullptr;
 }
 
+void UiHostServices::SetAttachmentHandler(Delegate<void(const Element&)>&& handler) noexcept {
+    attached_ = Move(handler);
+}
+
+void UiHostServices::NotifyAttached(const Element& element) const noexcept {
+    attached_.ExecuteIfBound(element);
+}
+
 void UiHostServices::SetPopupWorkArea(PopupWorkArea&& provider) noexcept {
     popupWorkArea_ = Move(provider);
 }

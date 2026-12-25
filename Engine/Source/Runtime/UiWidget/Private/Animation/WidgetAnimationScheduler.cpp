@@ -104,10 +104,25 @@ void WidgetAnimationScheduler::OnShutdown() noexcept {
     // 남은 재생은 콜백 없이 끊는다(53.6.1절 2항).
     auto closing = Move(players_);
     for (const auto& weak : closing) {
-        if (auto player = weak.Lock()) {
-            player->Cancel();
+        auto player = weak.Lock();
+        if (!player) {
+            continue;
         }
+
+        // 탭을 떼고 바로 닫힌 창이다. 재생은 새 창에서 잇는다.
+        Application* moved = MovedTo(*player);
+        if (moved && player->Status() != WidgetAnimationStatus::Ended && Register(*moved, player)) {
+            continue;
+        }
+
+        player->Cancel();
     }
+}
+
+Application* WidgetAnimationScheduler::MovedTo(const UserWidgetAnimation& player) const noexcept {
+    const auto root = player.root_.Lock();
+    Application* found = root ? Application::Find(*root) : nullptr;
+    return found != app_ ? found : nullptr;
 }
 
 void WidgetAnimationScheduler::OnFrame(double elapsed) noexcept {
@@ -129,9 +144,18 @@ void WidgetAnimationScheduler::OnFrame(double elapsed) noexcept {
             continue;
         }
 
+        Result<void> handed = Result<void>::Success();
+        if (Application* moved = MovedTo(*player)) {
+            handed = Register(*moved, player);
+            if (handed) {
+                (void)players_.TryRemoveAt(i);
+                continue;
+            }
+        }
+
         ++i;
         // 일시 정지·숨김 중에도 시계 기준을 옮긴다(다시 갈 때 멈춘 동안의 시간을 더하지 않는다).
-        auto delta = player->ClockDelta(elapsed);
+        auto delta = handed ? player->ClockDelta(elapsed) : Result<double>::Failure(handed.Error());
         Work item{player, UserWidgetAnimation::Step::Idle, ErrorCode::None, true};
         if (!delta) {
             item.error = delta.Error();

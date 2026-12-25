@@ -61,6 +61,11 @@ public:
     // widget의 Element다(Widget::TakeElement).
     Result<SharedPtr<Element>> Take(ObjectHandle widget) noexcept;
 
+    // 붙잡은 위젯과 화면의 Element를 모두 명시로 놓는다(OnDestruct 짝). 갤러리는 자신을 그린
+    // Application보다 오래 살아, 그냥 부서지면 해체 통지를 받을 대기열이 없다(Docs/Design/UiToolkit
+    // 21.4절). 화면 컨테이너는 먼저 비운다. 두 번 불러도 된다.
+    void ReleaseElements() noexcept;
+
     // handle 객체를 T로 쓰기 빌려 edit(T&)를 부른다. 형식이 다르거나 없으면 그 오류다.
     template <typename T, typename F>
     Result<void> Edit(ObjectHandle handle, F&& edit) noexcept {
