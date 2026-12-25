@@ -7,6 +7,7 @@
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
 #include "MaterialEditorCreate.h"
+#include "MaterialEditorIcons.h"
 #include "MaterialEditorVisuals.h"
 #include "MaterialEditorWindow.h"
 #include "MaterialNodeKeys.h"
@@ -144,6 +145,39 @@ constexpr TextLiteral MaterialEditorPreviewHoveredNodeText =
     Loc("MaterialEditor.Commands.PreviewHoveredNode", "Preview Hovered Node");
 constexpr TextLiteral MaterialEditorPreviewHoveredNodeToolTip =
     Loc("MaterialEditor.Commands.PreviewHoveredNodeToolTip", "Previews the currently-hovered node");
+// Clean Graph와 Hide Unrelated의 명령이다(13.3절 — 문구는 UE와 같다).
+constexpr TextLiteral MaterialEditorCleanUpText =
+    Loc("MaterialEditor.Commands.CleanUp", "Clean Up");
+constexpr TextLiteral MaterialEditorCleanUpToolTip =
+    Loc("MaterialEditor.Commands.CleanUpToolTip", "Cleans up any unused Expressions.");
+constexpr TextLiteral MaterialEditorHideUnconnectedPinsText =
+    Loc("MaterialEditor.Commands.HideUnconnectedPins", "Hide Unconnected Pins");
+constexpr TextLiteral MaterialEditorHideUnconnectedPinsToolTip =
+    Loc("MaterialEditor.Commands.HideUnconnectedPinsToolTip", "Hides all pins with no connections");
+constexpr TextLiteral MaterialEditorFixSamplersText =
+    Loc("MaterialEditor.Commands.FixSamplers", "Fixup mismatched samplers");
+constexpr TextLiteral MaterialEditorFixSamplersToolTip =
+    Loc("MaterialEditor.Commands.FixSamplersToolTip",
+        "Automatically fixes all texture samplers with the wrong type for their texture.");
+constexpr TextLiteral MaterialEditorHideUnrelatedText =
+    Loc("MaterialEditor.Commands.HideUnrelated", "Hide Unrelated");
+constexpr TextLiteral MaterialEditorHideUnrelatedToolTip =
+    Loc("MaterialEditor.Commands.HideUnrelatedToolTip",
+        "Toggles hiding nodes which are unrelated to the selected nodes automatically.");
+constexpr TextLiteral MaterialEditorLockNodeStateText =
+    Loc("MaterialEditor.Commands.LockNodeState", "Lock Node State");
+constexpr TextLiteral MaterialEditorLockNodeStateToolTip =
+    Loc("MaterialEditor.Commands.LockNodeStateToolTip", "Lock the current state of all nodes.");
+constexpr TextLiteral MaterialEditorFocusWholeChainText =
+    Loc("MaterialEditor.Commands.FocusWholeChain", "Focus Whole Chain");
+constexpr TextLiteral MaterialEditorFocusWholeChainToolTip =
+    Loc("MaterialEditor.Commands.FocusWholeChainToolTip", "Focus all nodes in the chain.");
+constexpr TextLiteral MaterialEditorSelectFocusedNodesText =
+    Loc("MaterialEditor.Commands.SelectFocusedNodes", "Select Focused Nodes");
+constexpr TextLiteral MaterialEditorSelectFocusedNodesToolTip =
+    Loc("MaterialEditor.Commands.SelectFocusedNodesToolTip",
+        "Select focused nodes in the chain. \nThis only works if Focus Whole Chain is also "
+        "enabled.");
 
 // 명령 정의 한 줄이다(단축키는 UE와 같다).
 struct MaterialEditorCommandRow {
@@ -178,6 +212,19 @@ constexpr MaterialEditorCommandRow MaterialEditorCommandRows[] = {
      MaterialEditorPreviewHoveredNodeText,
      MaterialEditorPreviewHoveredNodeToolTip,
      {.primary = {.key = input::Key::Space, .shift = true}, .secondary = {}}},
+    {MaterialEditorCleanUpCommand, MaterialEditorCleanUpText, MaterialEditorCleanUpToolTip},
+    {MaterialEditorHideUnconnectedPinsCommand, MaterialEditorHideUnconnectedPinsText,
+     MaterialEditorHideUnconnectedPinsToolTip},
+    {MaterialEditorFixSamplersCommand, MaterialEditorFixSamplersText,
+     MaterialEditorFixSamplersToolTip},
+    {MaterialEditorHideUnrelatedCommand, MaterialEditorHideUnrelatedText,
+     MaterialEditorHideUnrelatedToolTip},
+    {MaterialEditorLockNodeStateCommand, MaterialEditorLockNodeStateText,
+     MaterialEditorLockNodeStateToolTip},
+    {MaterialEditorFocusWholeChainCommand, MaterialEditorFocusWholeChainText,
+     MaterialEditorFocusWholeChainToolTip},
+    {MaterialEditorSelectFocusedNodesCommand, MaterialEditorSelectFocusedNodesText,
+     MaterialEditorSelectFocusedNodesToolTip},
 };
 
 // 메뉴 소유자 이름은 모듈 이름이다(다른 편집기 모듈과 같은 관례 — AssetBrowser·Inspector).
@@ -189,10 +236,6 @@ constexpr StringView MaterialEditorLiveUpdateEntry = "LiveUpdate";
 constexpr StringView MaterialEditorLivePreviewEntry = "LivePreview";
 constexpr StringView MaterialEditorRealtimeNodesEntry = "RealtimeNodes";
 constexpr StringView MaterialEditorAllNodePreviewsEntry = "AllNodePreviews";
-constexpr ui::VectorImageKey MaterialEditorApplyIcon =
-    ui::VectorImageKey::FromPath("MaterialEditor/Apply");
-constexpr ui::VectorImageKey MaterialEditorLiveUpdateIcon =
-    ui::VectorImageKey::FromPath("MaterialEditor/LiveUpdate");
 constexpr StringView MaterialEditorHomeEntry = "Home";
 constexpr StringView MaterialEditorAutoArrangeEntry = "AutoArrange";
 constexpr StringView MaterialEditorStatsEntry = "Stats";
@@ -207,6 +250,22 @@ constexpr TextLiteral MaterialEditorLiveUpdateText =
 constexpr TextLiteral MaterialEditorLiveUpdateToolTip =
     Loc("MaterialEditor.ToolBar.LiveUpdateToolTip",
         "Set the elements of the Material Editor UI to update in realtime");
+// 그래프 정리 항목이다(13.3절 — 이름과 순서는 UE와 같다).
+constexpr StringView MaterialEditorCleanGraphEntry = "CleanGraph";
+constexpr StringView MaterialEditorHideUnrelatedEntry = "HideUnrelated";
+constexpr StringView MaterialEditorHideUnrelatedOptionsEntry = "HideUnrelatedNodesOptions";
+constexpr TextLiteral MaterialEditorCleanGraphText =
+    Loc("MaterialEditor.ToolBar.CleanGraph", "Clean Graph");
+constexpr TextLiteral MaterialEditorCleanGraphToolTip =
+    Loc("MaterialEditor.ToolBar.CleanGraphToolTip",
+        "Tools to help clean up graph nodes and connections");
+constexpr TextLiteral MaterialEditorHideUnrelatedOptionsText =
+    Loc("MaterialEditor.ToolBar.HideUnrelatedOptions", "Hide Unrelated Nodes Options");
+constexpr TextLiteral MaterialEditorHideUnrelatedOptionsToolTip =
+    Loc("MaterialEditor.ToolBar.HideUnrelatedOptionsToolTip", "Hide Unrelated Nodes options menu");
+constexpr TextLiteral MaterialEditorHideUnrelatedHeading =
+    Loc("MaterialEditor.ToolBar.HideUnrelatedHeading", "Hide Unrelated Options");
+
 MenuEntryDesc
 MaterialEditorCommandEntry(StringView name, Guid command, ui::VectorImageKey icon = {},
                            ui::MenuCheckKind check = ui::MenuCheckKind::None) noexcept {
@@ -214,6 +273,85 @@ MaterialEditorCommandEntry(StringView name, Guid command, ui::VectorImageKey ico
                          .name = name,
                          .action = {.check = check, .icon = icon},
                          .command = command};
+}
+
+// Graph 묶음의 앞쪽 셋(Clean Graph, Hide Unrelated, 그 옵션)과 두 메뉴를 등록한다(13.3절).
+Result<void> RegisterGraphToolMenus(MenuRegistry& menus, const MenuOwnerToken& token) noexcept {
+    Result<void> added = menus.RegisterMenu(token, MaterialEditorCleanGraphMenuName);
+    if (added) {
+        added = menus.RegisterMenu(token, MaterialEditorHideUnrelatedMenuName);
+    }
+
+    if (added) {
+        added = menus.AddSection(token, MaterialEditorHideUnrelatedMenuName,
+                                 {.name = MaterialEditorHideUnrelatedSection,
+                                  .heading = Text(MaterialEditorHideUnrelatedHeading)});
+    }
+
+    if (added) {
+        added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorGraphSection,
+                               {.kind = MenuEntryKind::SubMenu,
+                                .name = MaterialEditorCleanGraphEntry,
+                                .label = Text(MaterialEditorCleanGraphText),
+                                .action = {.icon = MaterialEditorCleanGraphIcon,
+                                           .toolTip = Text(MaterialEditorCleanGraphToolTip)},
+                                .subMenu = MaterialEditorCleanGraphMenuName});
+    }
+
+    if (added) {
+        added = menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorGraphSection,
+                               MaterialEditorCommandEntry(MaterialEditorHideUnrelatedEntry,
+                                                          MaterialEditorHideUnrelatedCommand,
+                                                          MaterialEditorHideUnrelatedIcon,
+                                                          ui::MenuCheckKind::Check));
+    }
+
+    if (added) {
+        added =
+            menus.AddEntry(token, MaterialEditorToolBarName, MaterialEditorGraphSection,
+                           {.kind = MenuEntryKind::SubMenu,
+                            .name = MaterialEditorHideUnrelatedOptionsEntry,
+                            .label = Text(MaterialEditorHideUnrelatedOptionsText),
+                            .action = {.toolTip = Text(MaterialEditorHideUnrelatedOptionsToolTip)},
+                            .subMenu = MaterialEditorHideUnrelatedMenuName,
+                            .settingsCombo = true});
+    }
+
+    struct Row {
+        StringView menu;
+        StringView section;
+        StringView name;
+        Guid command;
+        ui::MenuCheckKind check = ui::MenuCheckKind::None;
+        bool keepsMenuOpen = false;
+    };
+    constexpr Row Rows[] = {
+        {MaterialEditorCleanGraphMenuName, MaterialEditorCleanGraphSection, "CleanUp",
+         MaterialEditorCleanUpCommand},
+        {MaterialEditorCleanGraphMenuName, MaterialEditorCleanGraphSection, "HideUnconnectedPins",
+         MaterialEditorHideUnconnectedPinsCommand, ui::MenuCheckKind::Check},
+        {MaterialEditorCleanGraphMenuName, MaterialEditorCleanGraphSection, "FixSamplers",
+         MaterialEditorFixSamplersCommand},
+        // 옵션 셋은 함께 고르는 일이 많아 눌러도 메뉴가 닫히지 않는다.
+        {MaterialEditorHideUnrelatedMenuName, MaterialEditorHideUnrelatedSection, "LockNodeState",
+         MaterialEditorLockNodeStateCommand, ui::MenuCheckKind::Check, true},
+        {MaterialEditorHideUnrelatedMenuName, MaterialEditorHideUnrelatedSection, "FocusWholeChain",
+         MaterialEditorFocusWholeChainCommand, ui::MenuCheckKind::Check, true},
+        {MaterialEditorHideUnrelatedMenuName, MaterialEditorHideUnrelatedSection,
+         "SelectFocusedNodes", MaterialEditorSelectFocusedNodesCommand, ui::MenuCheckKind::Check,
+         true},
+    };
+    for (const Row& row : Rows) {
+        if (!added) {
+            break;
+        }
+
+        MenuEntryDesc entry = MaterialEditorCommandEntry(row.name, row.command, {}, row.check);
+        entry.action.keepsMenuOpen = row.keepsMenuOpen;
+        added = menus.AddEntry(token, row.menu, row.section, Move(entry));
+    }
+
+    return added;
 }
 
 } // namespace
@@ -632,6 +770,10 @@ Result<void> MaterialEditorRegistration::RegisterToolBar(const Shell& shell,
                            MaterialEditorCommandEntry(MaterialEditorAllNodePreviewsEntry,
                                                       MaterialEditorAllNodePreviewsCommand, {},
                                                       ui::MenuCheckKind::Check));
+    }
+
+    if (added) {
+        added = RegisterGraphToolMenus(menus, token);
     }
 
     // Auto Arrange는 캔버스 GraphEditor 목록에서 찾는다(창 내용 elementCommands — 세부 4).

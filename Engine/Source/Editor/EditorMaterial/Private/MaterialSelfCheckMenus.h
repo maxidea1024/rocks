@@ -1,0 +1,26 @@
+#pragma once
+
+#include <Core/Text/StringView.h>
+#include <UiCore/VectorImageKey.h>
+
+namespace rocks::ui {
+class Element;
+class ToolBarComboButton;
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+struct PanelSelfCheckContext;
+
+// root 아래에서 아이콘이 icon인 툴바 콤보를 찾는다(없으면 null — 도형 콤보는 지금 도형의 아이콘을
+// 보인다).
+ui::ToolBarComboButton* FindIconCombo(ui::Element& root, const ui::VectorImageKey& icon) noexcept;
+
+// root 아래의 첫 옵션 콤보(점 셋)를 찾는다(없으면 null).
+ui::ToolBarComboButton* FindSettingsCombo(ui::Element& root) noexcept;
+
+// combo의 메뉴를 펼쳐 capture라는 이름으로 캡처하고 닫는다. null이면 거짓이다.
+bool CaptureComboMenu(ui::ToolBarComboButton* combo, StringView capture,
+                      const PanelSelfCheckContext& context) noexcept;
+
+} // namespace rocks::editor

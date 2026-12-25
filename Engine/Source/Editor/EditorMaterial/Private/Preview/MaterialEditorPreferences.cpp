@@ -16,6 +16,8 @@ constexpr usize PreviewSlotsTextBytes = 21;
 constexpr StringView MaterialLivePreviewTarget = "Editor.MaterialEditor.livePreview";
 constexpr StringView MaterialRealtimeNodesTarget = "Editor.MaterialEditor.realtimeNodes";
 constexpr StringView MaterialAllNodePreviewsTarget = "Editor.MaterialEditor.allNodePreviews";
+constexpr StringView MaterialHideUnrelatedTarget = "Editor.MaterialEditor.hideUnrelatedNodes";
+constexpr StringView MaterialHideUnconnectedTarget = "Editor.MaterialEditor.hideUnconnectedPins";
 
 constexpr StringView MaterialFlatBackgroundTarget = "Editor.MaterialEditor.flatBackground";
 constexpr StringView MaterialFlatBorderTarget = "Editor.MaterialEditor.flatShowsBorder";
@@ -81,6 +83,16 @@ Result<void> MaterialEditorPreferences::SetRealtimeNodes(bool isRealtime) noexce
 Result<void> MaterialEditorPreferences::SetAllNodePreviews(bool showsAll) noexcept {
     return SetFlag(&MaterialEditorSettings::allNodePreviews, MaterialAllNodePreviewsTarget,
                    showsAll);
+}
+
+Result<void> MaterialEditorPreferences::SetHideUnrelatedNodes(bool isHiding) noexcept {
+    return SetFlag(&MaterialEditorSettings::hideUnrelatedNodes, MaterialHideUnrelatedTarget,
+                   isHiding);
+}
+
+Result<void> MaterialEditorPreferences::SetHideUnconnectedPins(bool isHiding) noexcept {
+    return SetFlag(&MaterialEditorSettings::hideUnconnectedPins, MaterialHideUnconnectedTarget,
+                   isHiding);
 }
 
 Result<void>

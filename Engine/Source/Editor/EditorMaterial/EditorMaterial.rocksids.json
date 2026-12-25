@@ -73,6 +73,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::hideUnconnectedPins",
+      "id": "c8b2b1f9899944bebd9e7b56c197cd09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::hideUnrelatedNodes",
+      "id": "c7a25706393a440a9496ae85ad108520",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::MaterialEditorSettings::livePreview",
       "id": "f2f94354dadd4168bac4b2917806fced",
       "aliases": [],

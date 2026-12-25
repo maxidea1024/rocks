@@ -51,6 +51,18 @@ inline constexpr Guid MaterialEditorRefreshPreviewsCommand{MaterialEditorCommand
 // 마우스 아래의 노드를 뷰포트로 본다(12.5b절 — UE PreviewHoveredNode). 이미 보이는 노드이거나
 // 아래에 노드가 없으면 멈춘다.
 inline constexpr Guid MaterialEditorPreviewHoveredNodeCommand{MaterialEditorCommandDomain, 11};
+// 결과에 쓰이지 않는 노드를 모두 지운다(13.3절 — UE CleanUnusedExpressions).
+inline constexpr Guid MaterialEditorCleanUpCommand{MaterialEditorCommandDomain, 12};
+// 연결 없는 핀을 숨길지다(토글 — UE ShowHideConnectors).
+inline constexpr Guid MaterialEditorHideUnconnectedPinsCommand{MaterialEditorCommandDomain, 13};
+// 텍스처와 맞지 않는 샘플러 종류를 고친다(UE FixupMismatchedSamplers).
+inline constexpr Guid MaterialEditorFixSamplersCommand{MaterialEditorCommandDomain, 14};
+// 고른 노드와 관련 없는 노드를 흐리게 할지다(토글 — UE ToggleHideUnrelatedNodes). 아래 셋은 그
+// 옵션 토글이다.
+inline constexpr Guid MaterialEditorHideUnrelatedCommand{MaterialEditorCommandDomain, 15};
+inline constexpr Guid MaterialEditorLockNodeStateCommand{MaterialEditorCommandDomain, 16};
+inline constexpr Guid MaterialEditorFocusWholeChainCommand{MaterialEditorCommandDomain, 17};
+inline constexpr Guid MaterialEditorSelectFocusedNodesCommand{MaterialEditorCommandDomain, 18};
 
 // 키로 노드를 만드는 명령 셋이다(9.2절 MEN4 — UE FMaterialEditorSpawnNodeCommands, 부모 없음). 키를
 // 누른 채 그래프를 클릭하면 노드가 생긴다. 명령은 어느 목록에도 매핑하지 않는다. 단축키 표에서
@@ -59,8 +71,7 @@ inline constexpr StringView MaterialNodeCommandSetName = "Strata.MaterialEditor.
 // 명령 id 영역이다("STRAMTNK").
 inline constexpr uint64 MaterialNodeCommandDomain = 0x535452414D544E4Bull;
 
-// 툴바 묶음과 연결선·Live Update 하위 메뉴다(5.8절 ME1c2 세부 7 — UE 묶음 이름
-// MaterialTools·Graph).
+// 툴바 묶음과 하위 메뉴다(5.8절 ME1c2 세부 7, 13.3절 — UE 묶음 이름 MaterialTools·Graph).
 inline constexpr StringView MaterialEditorToolBarName = "AssetEditor.MaterialEditor.ToolBar";
 inline constexpr StringView MaterialEditorToolsSection = "MaterialTools";
 inline constexpr StringView MaterialEditorGraphSection = "Graph";
@@ -71,5 +82,11 @@ inline constexpr StringView MaterialEditorWireShapeSection = "WireShape";
 inline constexpr StringView MaterialEditorLiveUpdateMenuName =
     "AssetEditor.MaterialEditor.ToolBar.LiveUpdate";
 inline constexpr StringView MaterialEditorLiveUpdateSection = "LiveUpdateOptions";
+inline constexpr StringView MaterialEditorCleanGraphMenuName =
+    "AssetEditor.MaterialEditor.ToolBar.CleanGraph";
+inline constexpr StringView MaterialEditorCleanGraphSection = "General";
+inline constexpr StringView MaterialEditorHideUnrelatedMenuName =
+    "AssetEditor.MaterialEditor.ToolBar.HideUnrelatedOptions";
+inline constexpr StringView MaterialEditorHideUnrelatedSection = "OptionsSection";
 
 } // namespace rocks::editor

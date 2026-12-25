@@ -43,7 +43,7 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
 - **MED61 규칙은 GraphView의 `GraphHideUnrelated`가 맡는다.** UE는 Blueprint와 머티리얼 편집기에 같은 코드가 따로 있다. Rocks는 SoundGraph도 쓸 수 있게 하나로 둔다.
   - 만들 때 늘 또렷한 노드 종류를 받는다(머티리얼은 결과 노드).
   - 창이 `Update()`를 프레임마다 부른다. 선택, 문서 revision, 보이는 그래프, 옵션이 그대로면 아무 일도 하지 않는다.
-- **옵션 콤보**(툴바에서 Hide Unrelated 바로 옆 화살표, 머리글 "Hide Unrelated Options"). 셋 다 누르면 메뉴가 열린 채 바뀐다.
+- **옵션 콤보**(툴바에서 Hide Unrelated 바로 옆 단추, 머리글 "Hide Unrelated Options"). 셋 다 누르면 메뉴가 열린 채 바뀐다.
   - **Lock Node State** — 켜 둔 동안 선택이나 그래프가 바뀌어도 흐린 노드가 그대로다. 끄면 바로 다시 계산한다.
   - **Focus Whole Chain** — MED59의 범위를 넓힌다.
   - **Select Focused Nodes** — 관련 있는 노드를 모두 고른다. Focus Whole Chain이 켜져 있을 때만 쓸 수 있다. Lock Node State와 함께 켜면 흐린 노드는 그대로고 선택만 넓어진다.
@@ -55,7 +55,9 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
 툴바에서 Live Update 다음 묶음의 첫 항목이다. 이름 "Clean Graph", 툴팁 "Tools to help clean up graph nodes and connections".
 
 - **MED62 Clean Up.** 결과에 쓰이지 않는 노드를 모두 지운다.
-  - 쓰이는 노드는 결과 노드와 custom 출력 노드에서 입력 쪽으로 닿는 노드다. 함수 그래프에서는 Function Output 노드에서도 시작한다. 이름 있는 재경유의 사용 노드에 닿으면 그 선언에도 닿은 것으로 본다. 접은 노드(하위 그래프)는 안팎을 이어서 본다.
+  - 쓰이는 노드는 결과 노드와 custom 출력 노드에서 입력 쪽으로 닿는 노드다. 함수 그래프에서는 Function Output 노드에서도 시작한다. 이름 있는 재경유의 사용 노드에 닿으면 그 선언에도 닿은 것으로 본다. 접은 노드(하위 그래프)는 안쪽 Graph.Input·Graph.Output을 거쳐 안팎을 이어서 본다.
+  - 종류를 모르는 노드(플러그인을 끔)는 결과인지 알 수 없으므로 그 입력까지 남긴다.
+  - 접은 노드는 안의 노드가 하나라도 쓰이면 남는다. 쓰이지 않으면 안까지 함께 지운다.
   - 결과 노드의 숨은 핀에 이은 연결도 쓰이는 것이다(UE도 모든 입력에서 시작한다).
   - 비활성 노드를 지나는 연결도 쓰이는 것이다.
   - 지운 뒤 선택을 비운다. 주석은 지우지 않는다. 지울 것이 없으면 아무 일도 하지 않는다.
@@ -63,11 +65,12 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
   - 함수의 입력·출력 노드를 지울 때의 물음은 함수 편집(ME9)에서 더한다.
 - **MED63 Hide Unconnected Pins.** 토글이고 캔버스 `SetPinVisibility(HideNoConnection)`이다. `MaterialEditorSettings.hideUnconnectedPins`(처음 거짓)에 저장한다.
 - **MED64 Fixup mismatched samplers.** `samplerType`이 텍스처와 맞지 않는 노드를 모두 고친다.
-  - 맞는지는 번역의 V10과 같은 함수로 본다. `LowerTextures.cpp`의 판정을 `MaterialTextureSamplerType.h`의 `CheckMaterialSamplerType`으로 옮겨 둘이 같이 쓴다.
-  - 고칠 것이 있으면 먼저 묻는다: "There are {Count} texture samplers with the wrong sampler type for their texture. Fix them now?" (Yes·No). 없으면 아무 일도 하지 않는다.
+  - 맞는 종류는 새 노드를 채울 때와 같은 `MaterialTextureSamplerType`이 정한다. 노드의 값이 그것과 다르면 고친다.
+  - 텍스처를 핀(`TextureObject`)으로 받는 노드는 제 텍스처를 쓰지 않으므로 보지 않는다.
+  - 고칠 것이 있으면 먼저 묻는다: "There are {Count} texture samplers with the wrong sampler type for their texture. Fix them now?" (Yes·No, 하나면 단수 문장). 없으면 아무 일도 하지 않는다.
   - 텍스처를 읽지 못한 노드는 건너뛰고 Warning을 남긴다.
 
-툴바의 차례는 UE와 같다: Clean Graph → (Preview State — ME8) → Hide Unrelated → 옵션 화살표.
+툴바의 차례는 UE와 같다: Clean Graph → (Preview State — ME8) → Hide Unrelated → 옵션 단추. 옵션 단추는 다른 툴바의 설정 단추와 같은 점 셋 모양이다. 이 셋은 Graph 묶음에서 Auto Arrange와 Wires(UE 툴바에 없는 항목) 앞에 선다.
 
 ### 13.4 ME7b 노드 명령
 
@@ -177,7 +180,9 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
 - 관련 노드의 순회는 노드마다 끝까지 간다. UE는 여러 노드를 골랐을 때 먼저 모은 노드에서 멈춰, 고른 차례에 따라 빠지는 노드가 생긴다.
 - Select Focused Nodes를 끌 때 선택이 바뀌지 않는다. UE는 끌 때도 다시 고른다.
 - 흐린 노드는 전체를 같은 불투명도로 그린다. UE는 제목·본문·핀마다 비율이 다르고 제목 글자는 그대로다. 재경유에 닿은 선도 흐려진다(UE는 재경유 쪽 끝을 보지 않는다).
-- Clean Up은 함수 그래프에서도 custom 출력 노드를 남긴다. UE는 지운다.
+- Clean Up은 함수 그래프에서도 custom 출력 노드를 남긴다. UE는 지운다. 거꾸로 이어지지 않은 Vertex Interpolator는 지운다(UE에서는 custom 출력의 하위 클래스라 남는다).
+- 텍스처를 핀으로 받는 노드는 샘플러를 고칠 때 세지 않는다. UE는 세지만 그 노드의 텍스처는 쓰이지 않는다.
+- Hide Unrelated의 옵션을 눌러도 메뉴가 닫히지 않는다. UE는 닫는다. 셋을 함께 고르는 일이 많다.
 - Convert to Parameter와 Convert to Constant는 제 방향의 노드만 바꾼다. UE는 두 명령이 같은 함수라, 섞어 고르면 반대로도 바뀐다.
 - Volume 텍스처의 Texture Sample은 Volume 파라미터가 된다. UE는 2D 파라미터가 되어 오류가 난다.
 - Convert to Named Reroute가 만든 사용 노드는 겹치지 않게 50씩 벌려 놓는다(UE는 정수 나눗셈이라 짝수 개일 때 위로 치우친다).
@@ -187,3 +192,4 @@ ME7c와 ME7d의 세부(13.5·13.6절)는 착수할 때 이 문서에 더한다. 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-25 | ME7 하위 단계와 ME7a·ME7b 세부(MED59–MED69), ME7c·ME7d의 화면 |
+| 2 | 2026-12-25 | ME7a 구현: Clean Up의 모르는 종류와 접은 노드, 샘플러의 판정과 핀으로 받는 텍스처, 툴바 자리, UE와 다른 점 |

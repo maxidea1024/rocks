@@ -12,6 +12,7 @@
 
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
+#include "GraphTools/MaterialGraphTools.h"
 #include "MaterialDiagnosis.h"
 #include "MaterialEditorCommands.h"
 #include "MaterialFindWords.h"
@@ -582,6 +583,11 @@ Result<void> MaterialEditorWindow::BuildCommands(const MaterialEditorWindowArgs&
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    outputType_ = output.Value();
+    if (auto started = BuildGraphTools(args); !started) {
+        return started;
+    }
+
     auto commands =
         MakeMaterialEditorCommandList(allocator_, args.commandSet, *args.editor->bindings,
                                       {.canvas = WeakPtr<GraphCanvas>(canvas_),
@@ -589,14 +595,14 @@ Result<void> MaterialEditorWindow::BuildCommands(const MaterialEditorWindowArgs&
                                        .find = WeakPtr<GraphFindResults>(find_),
                                        .apply = WeakPtr<MaterialApplyFlow>(apply_),
                                        .previews = WeakPtr<MaterialNodePreviews>(nodePreviews_),
-                                       .viewing = WeakPtr<MaterialNodeViewing>(viewing_)},
-                                      output.Value());
+                                       .viewing = WeakPtr<MaterialNodeViewing>(viewing_),
+                                       .tools = WeakPtr<MaterialGraphTools>(tools_)},
+                                      outputType_);
     if (!commands) {
         return Result<void>::Failure(commands.Error());
     }
 
     commands_ = Move(commands.Value());
-    outputType_ = output.Value();
     return Result<void>::Success();
 }
 
@@ -1066,6 +1072,11 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // 그래프 정리(13.3절): 관련 없는 노드가 흐려지고, 쓰이지 않는 노드가 지워진다.
+    if (!SelfCheckGraphTools(context)) {
+        passed = false;
+    }
+
     // 적용(12.4절): 바꾼 뒤에만 Apply가 켜지고, Live Update를 끄면 미리보기가 멈춘다.
     if (!SelfCheckApply(context)) {
         passed = false;
@@ -1085,6 +1096,7 @@ void MaterialEditorWindow::Release() noexcept {
         paletteFeed_->Stop();
     }
 
+    ReleaseGraphTools();
     ReleaseNodeViewing();
     if (previewScene_) {
         previewScene_->Release();

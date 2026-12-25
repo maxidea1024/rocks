@@ -6,6 +6,7 @@
 
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
+#include "GraphTools/MaterialGraphTools.h"
 #include "NodePreviews/MaterialNodePreviews.h"
 #include "NodePreviews/MaterialNodeViewing.h"
 
@@ -166,6 +167,129 @@ MaterialPreviewHoveredNodeAction(const MaterialEditorCommandTargets& targets) no
                 })};
 }
 
+SharedPtr<MaterialGraphTools> LockGraphTools(const WeakPtr<MaterialGraphTools>& weak) noexcept {
+    SharedPtr<MaterialGraphTools> tools = weak.Lock();
+    return tools && tools->IsStarted() ? tools : SharedPtr<MaterialGraphTools>{};
+}
+
+// 정리 도구의 편집 명령이다.
+ui::CommandAction MaterialGraphToolAction(const WeakPtr<MaterialGraphTools>& weak,
+                                          void (MaterialGraphTools::*run)() noexcept,
+                                          bool (MaterialGraphTools::*canRun)()
+                                              const noexcept) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([weak, run]() noexcept {
+                if (const SharedPtr<MaterialGraphTools> tools = LockGraphTools(weak)) {
+                    (tools.Get()->*run)();
+                }
+            }),
+            .canExecute = Delegate<bool()>::CreateLambda([weak, canRun]() noexcept {
+                const SharedPtr<MaterialGraphTools> tools = LockGraphTools(weak);
+                return tools && (tools.Get()->*canRun)();
+            })};
+}
+
+ui::CommandAction
+MaterialHideUnconnectedPinsAction(const WeakPtr<MaterialGraphTools>& weak) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([weak]() noexcept {
+                if (const SharedPtr<MaterialGraphTools> tools = LockGraphTools(weak)) {
+                    tools->SetHidesUnconnectedPins(!tools->HidesUnconnectedPins());
+                }
+            }),
+            .canExecute = Delegate<bool()>::CreateLambda(
+                [weak]() noexcept { return static_cast<bool>(LockGraphTools(weak)); }),
+            .isChecked = Delegate<bool()>::CreateLambda([weak]() noexcept {
+                const SharedPtr<MaterialGraphTools> tools = LockGraphTools(weak);
+                return tools && tools->HidesUnconnectedPins();
+            })};
+}
+
+ui::CommandAction MaterialHideUnrelatedAction(const WeakPtr<MaterialGraphTools>& weak) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([weak]() noexcept {
+                if (const SharedPtr<MaterialGraphTools> tools = LockGraphTools(weak)) {
+                    tools->SetHidesUnrelated(!tools->Unrelated().IsHiding());
+                }
+            }),
+            .canExecute = Delegate<bool()>::CreateLambda(
+                [weak]() noexcept { return static_cast<bool>(LockGraphTools(weak)); }),
+            .isChecked = Delegate<bool()>::CreateLambda([weak]() noexcept {
+                const SharedPtr<MaterialGraphTools> tools = LockGraphTools(weak);
+                return tools && tools->Unrelated().IsHiding();
+            })};
+}
+
+// Hide Unrelated의 옵션 토글 하나다.
+struct UnrelatedOption {
+    bool (GraphHideUnrelated::*isOn)() const noexcept;
+    void (GraphHideUnrelated::*set)(bool) noexcept;
+    // Focus Whole Chain이 켜져 있어야 쓸 수 있다.
+    bool needsChain = false;
+};
+
+ui::CommandAction MaterialUnrelatedOptionAction(const WeakPtr<MaterialGraphTools>& weak,
+                                                const UnrelatedOption& option) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([weak, option]() noexcept {
+                if (const SharedPtr<MaterialGraphTools> tools = LockGraphTools(weak)) {
+                    GraphHideUnrelated& unrelated = tools->Unrelated();
+                    (unrelated.*option.set)(!(unrelated.*option.isOn)());
+                }
+            }),
+            .canExecute =
+                Delegate<bool()>::CreateLambda([weak, needsChain = option.needsChain]() noexcept {
+                    const SharedPtr<MaterialGraphTools> tools = LockGraphTools(weak);
+                    return tools && (!needsChain || tools->Unrelated().FocusesChain());
+                }),
+            .isChecked = Delegate<bool()>::CreateLambda([weak, isOn = option.isOn]() noexcept {
+                const SharedPtr<MaterialGraphTools> tools = LockGraphTools(weak);
+                return tools && (tools->Unrelated().*isOn)();
+            })};
+}
+
+// Clean Graph와 Hide Unrelated의 명령을 매핑한다.
+Result<void> MapGraphToolCommands(ui::CommandList& list,
+                                  const WeakPtr<MaterialGraphTools>& tools) noexcept {
+    Result<void> mapped = list.Map(MaterialEditorCleanUpCommand,
+                                   MaterialGraphToolAction(tools, &MaterialGraphTools::CleanUp,
+                                                           &MaterialGraphTools::CanCleanUp));
+    if (mapped) {
+        mapped = list.Map(MaterialEditorFixSamplersCommand,
+                          MaterialGraphToolAction(tools, &MaterialGraphTools::FixSamplers,
+                                                  &MaterialGraphTools::CanFixSamplers));
+    }
+
+    if (mapped) {
+        mapped = list.Map(MaterialEditorHideUnconnectedPinsCommand,
+                          MaterialHideUnconnectedPinsAction(tools));
+    }
+
+    if (mapped) {
+        mapped = list.Map(MaterialEditorHideUnrelatedCommand, MaterialHideUnrelatedAction(tools));
+    }
+
+    if (mapped) {
+        mapped =
+            list.Map(MaterialEditorLockNodeStateCommand,
+                     MaterialUnrelatedOptionAction(tools, {.isOn = &GraphHideUnrelated::IsLocked,
+                                                           .set = &GraphHideUnrelated::SetLocked}));
+    }
+
+    if (mapped) {
+        mapped = list.Map(
+            MaterialEditorFocusWholeChainCommand,
+            MaterialUnrelatedOptionAction(tools, {.isOn = &GraphHideUnrelated::FocusesChain,
+                                                  .set = &GraphHideUnrelated::SetFocusesChain}));
+    }
+
+    if (mapped) {
+        mapped = list.Map(
+            MaterialEditorSelectFocusedNodesCommand,
+            MaterialUnrelatedOptionAction(tools, {.isOn = &GraphHideUnrelated::SelectsRelated,
+                                                  .set = &GraphHideUnrelated::SetSelectsRelated,
+                                                  .needsChain = true}));
+    }
+
+    return mapped;
+}
+
 } // namespace
 
 Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
@@ -239,6 +363,10 @@ Result<SharedPtr<ui::CommandList>> MakeMaterialEditorCommandList(
     if (mapped) {
         mapped = list.Map(MaterialEditorPreviewHoveredNodeCommand,
                           MaterialPreviewHoveredNodeAction(targets));
+    }
+
+    if (mapped) {
+        mapped = MapGraphToolCommands(list, targets.tools);
     }
 
     if (!mapped) {

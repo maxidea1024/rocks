@@ -130,6 +130,14 @@ TEST(MaterialPreview_PreferencesSave) {
     const String nodes = tree.Read(allocator, ChoiceUserFile, &exists);
     CHECK(nodes.View().Contains("realtimeNodes") && nodes.View().Contains("allNodePreviews"));
 
+    // 그래프 정리 값은 처음에 꺼져 있다(13.3절).
+    CHECK(!stored.hideUnrelatedNodes && !stored.hideUnconnectedPins);
+    REQUIRE(preferences.SetHideUnrelatedNodes(true) && preferences.SetHideUnconnectedPins(true));
+    CHECK(stored.hideUnrelatedNodes && stored.hideUnconnectedPins);
+    const String cleaned = tree.Read(allocator, ChoiceUserFile, &exists);
+    CHECK(cleaned.View().Contains("hideUnrelatedNodes") &&
+          cleaned.View().Contains("hideUnconnectedPins"));
+
     // 슬롯 비트는 64칸을 모두 쓴다. 빈 값도 0번 하나와 다른 값이다.
     constexpr uint64 HighestSlot = uint64{1} << 63;
     for (const uint64 slots : {uint64{0b101}, HighestSlot | 1, uint64{0}}) {

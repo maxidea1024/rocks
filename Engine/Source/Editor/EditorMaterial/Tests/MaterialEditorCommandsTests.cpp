@@ -35,9 +35,23 @@ constexpr Guid MaterialCommandIds[] = {editor::MaterialEditorHomeCommand,
                                        editor::MaterialEditorCurveWiresCommand,
                                        editor::MaterialEditorLineWiresCommand};
 
+constexpr Guid GraphToolCommandIds[] = {editor::MaterialEditorCleanUpCommand,
+                                        editor::MaterialEditorHideUnconnectedPinsCommand,
+                                        editor::MaterialEditorFixSamplersCommand,
+                                        editor::MaterialEditorHideUnrelatedCommand,
+                                        editor::MaterialEditorLockNodeStateCommand,
+                                        editor::MaterialEditorFocusWholeChainCommand,
+                                        editor::MaterialEditorSelectFocusedNodesCommand};
+
 bool DefineMaterialTestCommands(ui::CommandSet& set) noexcept {
     for (const Guid id : MaterialCommandIds) {
         if (!set.Add(id, Text(Invariant("Material command")), {})) {
+            return false;
+        }
+    }
+
+    for (const Guid id : GraphToolCommandIds) {
+        if (!set.Add(id, Text(Invariant("Graph tool")), {})) {
             return false;
         }
     }
@@ -100,6 +114,10 @@ TEST(MaterialEditor_WindowCommandsOutliveTheWindow) {
           !list->IsEnabled(editor::MaterialEditorAllNodePreviewsCommand) &&
           !list->IsEnabled(editor::MaterialEditorRefreshPreviewsCommand));
     CHECK(!list->IsEnabled(editor::MaterialEditorPreviewHoveredNodeCommand));
+    // 정리 도구가 없으면 그 명령도 꺼져 있다.
+    for (const Guid id : GraphToolCommandIds) {
+        CHECK(!list->IsEnabled(id) && !list->IsChecked(id));
+    }
 
     const int32 zoom = bench.canvas->View().zoomLevel;
     REQUIRE(list->Execute(editor::MaterialEditorHomeCommand));

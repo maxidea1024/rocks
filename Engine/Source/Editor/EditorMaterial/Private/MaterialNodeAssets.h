@@ -8,15 +8,18 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <EditorBackend/GraphEditing/GraphNodePropertyEdit.h>
 #include <MaterialSchema/MaterialAssetReferenceField.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
+#include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
 #include <Object/AssetId.h>
 
 namespace rocks::nodegraph {
 
+class GraphReadView;
 class NodePropertyReader;
 class NodePropertyWriter;
 struct GraphNodePrepareArgs;
@@ -77,6 +80,23 @@ public:
     // 둔다(Warning). 함수를 읽지 못하면 실패다 — 핀을 모르는 호출 노드를 남기지 않는다.
     Result<void> Adjust(GraphNodePropertyChange& change) noexcept;
 
+    // 샘플러 종류를 고칠 노드 하나다. properties는 고친 뒤의 속성 전체다.
+    struct SamplerFix {
+        explicit SamplerFix(Allocator& allocator) noexcept : properties(allocator) {
+        }
+
+        Guid graph{};
+        Guid node{};
+        Array<uint8> properties;
+    };
+
+    // view의 문서에서 샘플러 종류가 제 텍스처와 맞지 않는 노드를 out에 담는다(먼저 비운다,
+    // Docs/Design/MaterialEditor 13.3절 MED64). 텍스처를 핀으로 받는 노드는 제 텍스처를 쓰지
+    // 않으므로 보지 않는다. 텍스처를 읽지 못한 노드는 Warning을 남기고 건너뛴다. 오류: 할당 실패,
+    // 속성 Record 오류.
+    Result<void> CollectSamplerFixes(const nodegraph::GraphReadView& view,
+                                     Array<SamplerFix>& out) noexcept;
+
     // properties의 에셋 참조 field가 가리키는 에셋이다(없으면 빈 id). 오류: 필드가 없거나 참조가
     // 아님, Record 오류.
     static Result<AssetId> ReadReference(nodegraph::NodePropertyReader& properties,
@@ -105,6 +125,8 @@ private:
                                       StringView field, Span<const uint8> properties) noexcept;
     // asset 패키지를 열고 대표 객체를 돌려준다.
     Result<ObjectHandle> OpenAsset(AssetId asset) noexcept;
+    // 텍스처에 맞는 샘플러 종류다. 텍스처가 아니면 비어 있다.
+    Result<Optional<material::SamplerType>> ReadSamplerType(AssetId texture) noexcept;
     // 텍스처에 맞는 samplerType을 쓴다. 텍스처가 아니면 쓰지 않고 거짓이다.
     Result<bool> WriteSamplerType(AssetId texture, nodegraph::NodePropertyWriter& writer) noexcept;
     // function의 핀 목록을 inputs·outputs에 쓴다(function이 null이면 빈 목록). 부모 없는 인스턴스는

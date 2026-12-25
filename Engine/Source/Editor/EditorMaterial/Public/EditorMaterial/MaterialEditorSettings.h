@@ -62,6 +62,10 @@ struct MaterialEditorSettings {
     // 그래프를 고칠 때마다 모든 노드의 그림을 다시 만든다(12.5b절 MED46 — UE
     // bAlwaysRefreshAllPreviews). 끄면 바뀐 노드만이다.
     ROCKS_PROPERTY(UserConfig) bool allNodePreviews = true;
+    // 고른 노드와 관련 없는 노드를 흐리게 한다(13.3절 — UE bHideUnrelatedNodes).
+    ROCKS_PROPERTY(UserConfig) bool hideUnrelatedNodes = false;
+    // 연결 없는 핀을 숨긴다(13.3절 MED63).
+    ROCKS_PROPERTY(UserConfig) bool hideUnconnectedPins = false;
 
     // UI 머티리얼의 평면 미리보기다(12.5c절). 크기, 배경 종류, 경계선은 창을 열 때의 처음 값이고
     // 색과 바둑판은 열린 창이 바로 따라간다.

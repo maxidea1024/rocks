@@ -8,6 +8,7 @@
 
 #include "../Apply/MaterialApplyFlow.h"
 #include "../EditorMaterialLog.h"
+#include "../MaterialSelfCheckMenus.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -47,24 +48,6 @@ constexpr double MaterialPreviewReadySeconds = 300.0;
 // 윤곽·명암이 다른 넓이보다 작고 툴바 아이콘보다 크다).
 constexpr float MaterialPreviewMinimumChange = 0.003f;
 
-// 아이콘이 icon인 툴바 콤보를 찾는다(도형 콤보는 지금 도형의 아이콘을 보인다).
-ui::ToolBarComboButton* FindIconCombo(ui::Element& root, const ui::VectorImageKey& icon) noexcept {
-    if (auto* combo = ui::ElementCast<ui::ToolBarComboButton>(&root);
-        combo != nullptr && combo->Block() != nullptr && combo->Block()->icon == icon) {
-        return combo;
-    }
-
-    for (usize index = 0; index < root.ChildCount(); ++index) {
-        ui::Element* child = root.ChildAt(index);
-        ui::ToolBarComboButton* found = child != nullptr ? FindIconCombo(*child, icon) : nullptr;
-        if (found != nullptr) {
-            return found;
-        }
-    }
-
-    return nullptr;
-}
-
 // 그림이 앞 비교 뒤로 least 이상 바뀌었는가다. 비교 함수가 없으면 참이다.
 bool HasChanged(const PanelSelfCheckContext& context, float least) noexcept {
     return !context.imageChange.IsBound() || context.imageChange.Execute() >= least;
@@ -96,20 +79,6 @@ bool CaptureSlotMenu(ui::Element& viewport, MaterialPreviewShape shape,
     ui::MenuRow* slots = LastSubMenuRow(*combo->MenuContent());
     const bool shown = slots != nullptr && slots->Open() && context.drawFrames.Execute() &&
                        slots->IsOpen() && context.capture.Execute(MaterialPreviewSlotsCaptureName);
-    combo->Close();
-    return shown;
-}
-
-// 아이콘이 icon인 툴바 메뉴를 펼쳐 캡처한다.
-bool CaptureToolBarMenu(ui::Element& root, const ui::VectorImageKey& icon, StringView capture,
-                        const PanelSelfCheckContext& context) noexcept {
-    ui::ToolBarComboButton* combo = FindIconCombo(root, icon);
-    if (combo == nullptr || !combo->Open()) {
-        return false;
-    }
-
-    const bool shown = context.drawFrames.Execute() && combo->MenuContent() != nullptr &&
-                       context.capture.Execute(capture);
     combo->Close();
     return shown;
 }
@@ -186,11 +155,11 @@ bool MaterialPreview::SelfCheckFlat(const PanelSelfCheckContext& context) noexce
 
     (void)HasChanged(context, 0.0f);
     flat_->ShowLook(MaterialPreviewBackground::Checkerboard, true);
-    const bool passed = DrawSelfCheckFrame(context) &&
-                        HasChanged(context, MaterialPreviewMinimumChange) &&
-                        context.capture.Execute(MaterialFlatCaptureName) &&
-                        CaptureToolBarMenu(*flat_->ToolBar().Root(), MaterialFlatViewIcon,
-                                           MaterialFlatMenuCaptureName, context);
+    const bool passed =
+        DrawSelfCheckFrame(context) && HasChanged(context, MaterialPreviewMinimumChange) &&
+        context.capture.Execute(MaterialFlatCaptureName) &&
+        CaptureComboMenu(FindIconCombo(*flat_->ToolBar().Root(), MaterialFlatViewIcon),
+                         MaterialFlatMenuCaptureName, context);
     flat_->ShowLook(before.background, before.showsBorder);
     return passed;
 }
@@ -303,8 +272,8 @@ bool MaterialPreview::SelfCheck(const PanelSelfCheckContext& context) noexcept {
                       HasChanged(context, 0.0f),
                   "the preview shows its material") &&
            expect(CaptureLightArrow(context), "turning the light shows its direction") &&
-           expect(CaptureToolBarMenu(*viewport_, panel_icons::PreviewScene,
-                                     MaterialPreviewMenuCaptureName, context),
+           expect(CaptureComboMenu(FindIconCombo(*viewport_, panel_icons::PreviewScene),
+                                   MaterialPreviewMenuCaptureName, context),
                   "the preview scene menu opens") &&
            expect(CheckPostProcessing(context), "post processing changes the picture") &&
            expect(showsShape(MaterialPreviewShape::Cube, MaterialPreviewCubeCaptureName),

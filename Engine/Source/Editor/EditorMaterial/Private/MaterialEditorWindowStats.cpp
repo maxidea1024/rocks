@@ -6,6 +6,7 @@
 
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
+#include "GraphTools/MaterialGraphTools.h"
 #include "MaterialDiagnosis.h"
 #include "MaterialEditorCommands.h"
 #include "MaterialPinPresenter.h"
@@ -126,6 +127,7 @@ void MaterialEditorWindow::Update() noexcept {
     }
 
     canvas_->SyncReadOnly();
+    tools_->Update();
     UpdateNodeViewing();
     if (preview_) {
         preview_->Update();

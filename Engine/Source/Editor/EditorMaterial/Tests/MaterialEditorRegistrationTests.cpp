@@ -45,7 +45,7 @@ namespace {
 // 키로 만드는 노드의 수다(9.2절 MEN4의 표).
 constexpr usize RegisteredNodeKeyCount = 21;
 // 편집기 창 명령의 수다(Home·Curve·Line·Search·Stats·Apply·Preview Material).
-constexpr usize MaterialEditorCommandCount = 11;
+constexpr usize MaterialEditorCommandCount = 18;
 
 } // namespace
 
@@ -108,9 +108,10 @@ TEST(MaterialEditor_RegistersKindEditorAndPreSave) {
 // 명령 셋과 툴바(5.8절 ME1c2 세부 2·7): 셋 Strata.MaterialEditor는 부모가 GraphEditor 셋이고
 // Home·Curve·Line·Stats·Apply·Preview Material·Realtime Nodes·All Node Previews(단축키 없음),
 // Search(Ctrl+F), Force Refresh Previews(Space)를 가진다(범주 "Material Editor"). 편집기 툴바는
-// MaterialTools(Apply·Search·Home·Live Update 하위 메뉴)· Graph(Auto Arrange·Wires 하위
-// 메뉴)·Stats(Stats) 순서이고 Wires 하위 메뉴는 Curve·Line, Live Update 하위 메뉴는 Preview
-// Material·Realtime Nodes·All Node Previews다. 놓으면 셋·항목이 빠진다.
+// MaterialTools(Apply·Search·Home·Live Update 하위 메뉴)·Graph(Clean Graph 하위 메뉴·Hide
+// Unrelated와 옵션 메뉴·Auto Arrange·Wires 하위 메뉴)·Stats(Stats) 순서이고 Wires 하위 메뉴는
+// Curve·Line, Live Update 하위 메뉴는 Preview Material·Realtime Nodes·All Node Previews다. 놓으면
+// 셋·항목이 빠진다.
 TEST(MaterialEditor_CommandSetAndToolBar) {
     SystemAllocator allocator;
     ShellExtensions extensions(allocator);
@@ -134,11 +135,20 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
     const ui::CommandSet* set = commands.FindSet(editor::MaterialEditorCommandSetName);
     REQUIRE(set != nullptr);
     CHECK(set->Parent() == &graphEditor);
-    const Guid ids[] = {
-        editor::MaterialEditorHomeCommand,           editor::MaterialEditorCurveWiresCommand,
-        editor::MaterialEditorLineWiresCommand,      editor::MaterialEditorApplyCommand,
-        editor::MaterialEditorLivePreviewCommand,    editor::MaterialEditorRealtimeNodesCommand,
-        editor::MaterialEditorAllNodePreviewsCommand};
+    const Guid ids[] = {editor::MaterialEditorHomeCommand,
+                        editor::MaterialEditorCurveWiresCommand,
+                        editor::MaterialEditorLineWiresCommand,
+                        editor::MaterialEditorApplyCommand,
+                        editor::MaterialEditorLivePreviewCommand,
+                        editor::MaterialEditorRealtimeNodesCommand,
+                        editor::MaterialEditorAllNodePreviewsCommand,
+                        editor::MaterialEditorCleanUpCommand,
+                        editor::MaterialEditorHideUnconnectedPinsCommand,
+                        editor::MaterialEditorFixSamplersCommand,
+                        editor::MaterialEditorHideUnrelatedCommand,
+                        editor::MaterialEditorLockNodeStateCommand,
+                        editor::MaterialEditorFocusWholeChainCommand,
+                        editor::MaterialEditorSelectFocusedNodesCommand};
     for (const Guid id : ids) {
         const ui::CommandInfo* info = set->Find(id);
         REQUIRE(info != nullptr);
@@ -170,7 +180,7 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
 
     Array<MenuOutlineItem> outline(allocator);
     REQUIRE(menus.Outline(editor::MaterialEditorToolBarName, outline));
-    REQUIRE(outline.Size() == 10);
+    REQUIRE(outline.Size() == 13);
     CHECK(outline[0].kind == MenuOutlineKind::Section);
     CHECK(outline[0].name == editor::MaterialEditorToolsSection);
     CHECK(outline[1].name == "Apply");
@@ -184,15 +194,23 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
     CHECK(outline[4].subMenu == editor::MaterialEditorLiveUpdateMenuName);
     CHECK(outline[5].kind == MenuOutlineKind::Section);
     CHECK(outline[5].name == editor::MaterialEditorGraphSection);
-    CHECK(outline[6].name == "AutoArrange");
-    CHECK(outline[6].entry == MenuEntryKind::Command);
-    CHECK(outline[7].name == "Wires");
-    CHECK(outline[7].entry == MenuEntryKind::SubMenu);
-    CHECK(outline[7].subMenu == editor::MaterialEditorWiresMenuName);
-    CHECK(outline[8].kind == MenuOutlineKind::Section);
-    CHECK(outline[8].name == editor::MaterialEditorStatsSection);
-    CHECK(outline[9].name == "Stats");
+    CHECK(outline[6].name == "CleanGraph");
+    CHECK(outline[6].entry == MenuEntryKind::SubMenu);
+    CHECK(outline[6].subMenu == editor::MaterialEditorCleanGraphMenuName);
+    CHECK(outline[7].name == "HideUnrelated");
+    CHECK(outline[7].entry == MenuEntryKind::Command);
+    CHECK(outline[8].name == "HideUnrelatedNodesOptions");
+    CHECK(outline[8].entry == MenuEntryKind::SubMenu);
+    CHECK(outline[8].subMenu == editor::MaterialEditorHideUnrelatedMenuName);
+    CHECK(outline[9].name == "AutoArrange");
     CHECK(outline[9].entry == MenuEntryKind::Command);
+    CHECK(outline[10].name == "Wires");
+    CHECK(outline[10].entry == MenuEntryKind::SubMenu);
+    CHECK(outline[10].subMenu == editor::MaterialEditorWiresMenuName);
+    CHECK(outline[11].kind == MenuOutlineKind::Section);
+    CHECK(outline[11].name == editor::MaterialEditorStatsSection);
+    CHECK(outline[12].name == "Stats");
+    CHECK(outline[12].entry == MenuEntryKind::Command);
 
     // 도형 콤보 묶음은 미리보기 툴바의 View 앞이다(6.3절 6). View 묶음은 EditorViewport가 나중에
     // 올려도 된다 — 시험이 대신 올린다.
@@ -223,6 +241,22 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
     CHECK(live[2].name == "RealtimeNodes");
     CHECK(live[3].name == "AllNodePreviews");
 
+    Array<MenuOutlineItem> clean(allocator);
+    REQUIRE(menus.Outline(editor::MaterialEditorCleanGraphMenuName, clean));
+    REQUIRE(clean.Size() == 4);
+    CHECK(clean[0].name == editor::MaterialEditorCleanGraphSection);
+    CHECK(clean[1].name == "CleanUp");
+    CHECK(clean[2].name == "HideUnconnectedPins");
+    CHECK(clean[3].name == "FixSamplers");
+
+    Array<MenuOutlineItem> unrelated(allocator);
+    REQUIRE(menus.Outline(editor::MaterialEditorHideUnrelatedMenuName, unrelated));
+    REQUIRE(unrelated.Size() == 4);
+    CHECK(unrelated[0].name == editor::MaterialEditorHideUnrelatedSection);
+    CHECK(unrelated[1].name == "LockNodeState");
+    CHECK(unrelated[2].name == "FocusWholeChain");
+    CHECK(unrelated[3].name == "SelectFocusedNodes");
+
     // 노드 키 셋은 부모가 없다(누른 채 클릭하는 키라 편집 단축키와 겹쳐도 된다).
     const ui::CommandSet* nodeKeys = commands.FindSet(editor::MaterialNodeCommandSetName);
     REQUIRE(nodeKeys != nullptr);
@@ -240,6 +274,8 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
     CHECK(releasedPreview[0].name == editor::EditorPreviewToolbarViewSection);
     CHECK(!menus.IsRegistered(editor::MaterialEditorWiresMenuName));
     CHECK(!menus.IsRegistered(editor::MaterialEditorLiveUpdateMenuName));
+    CHECK(!menus.IsRegistered(editor::MaterialEditorCleanGraphMenuName));
+    CHECK(!menus.IsRegistered(editor::MaterialEditorHideUnrelatedMenuName));
 
     // 다시 올리면 같은 정의로 다시 등록한다(모듈 재시작).
     REQUIRE(registration.Register(

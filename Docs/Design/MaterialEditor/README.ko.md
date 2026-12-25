@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-25, 개정 61. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-25, 개정 62. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -110,3 +110,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 59 | 2026-12-25 | ME6d4 리뷰 반영(12장 개정 14): 셰이더가 바뀐 뒤의 값, 그리지 못한 값 |
 | 60 | 2026-12-25 | ME6e 세부(12장 개정 15): UI 도메인 머티리얼의 2D 미리보기 |
 | 61 | 2026-12-25 | ME7 세부(13장 개정 1): 하위 단계 ME7a–ME7d, 그래프 정리와 노드 명령 |
+| 62 | 2026-12-25 | ME7a 구현(13장 개정 2): Hide Unrelated와 Clean Graph |

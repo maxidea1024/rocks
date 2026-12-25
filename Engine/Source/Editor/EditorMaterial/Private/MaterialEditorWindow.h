@@ -63,6 +63,7 @@ class MaterialApplyFlow;
 class MaterialDiagnosis;
 class MaterialEditorPreferences;
 class MaterialFindWords;
+class MaterialGraphTools;
 class MaterialNodeAssets;
 class MaterialNodePreviewBundles;
 class MaterialNodePreviews;
@@ -212,6 +213,11 @@ public:
         return preview_;
     }
 
+    // 그래프 정리 도구다(시험·self-test).
+    const SharedPtr<MaterialGraphTools>& GraphTools() const noexcept {
+        return tools_;
+    }
+
     // Preview Scene Settings 탭이다(뷰포트 모듈이 없으면 null — 시험·self-test).
     PreviewSceneTab* PreviewScene() const noexcept {
         return previewScene_.Get();
@@ -288,6 +294,10 @@ private:
                                const WeakPtr<MaterialNodeViewing>& weak,
                                const GraphContextMenuContext& context,
                                ui::MenuBuilder& menu) noexcept;
+    // 그래프 정리 도구를 시작한다(MaterialEditorWindowGraphTools.cpp — outputType_을 정한 뒤).
+    Result<void> BuildGraphTools(const MaterialEditorWindowArgs& args) noexcept;
+    // 캔버스와 모델에서 도구를 뗀다. 명령이 약하게 잡으므로 객체는 남긴다.
+    void ReleaseGraphTools() noexcept;
     // node를 뷰포트와 그래프에 보인다(0이면 머티리얼로 돌아간다).
     bool ShowNode(Guid node, const Text& banner) noexcept;
     // Update의 노드 보기 부분이다. 볼 수 있는 창일 때만 제목에 눈 단추를 둔다.
@@ -399,6 +409,11 @@ private:
     // 보이고, 되돌리면 3D 화면으로 돌아온다. 그래프와 설정은 처음과 같아진다. 읽기 전용이거나
     // 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckFlatPreview(const PanelSelfCheckContext& context) noexcept;
+    // 그래프 정리 self-check다(MaterialEditor 13.3절): Hide Unrelated가 이어지지 않은 노드를 흐리게
+    // 하고, Clean Up이 쓰이지 않는 노드를 지우며 undo 하나로 돌아온다. 툴바 메뉴와 핀 숨기기를
+    // 캡처한다. 그래프와 설정은 처음과 같아진다. 읽기 전용이거나 프레임을 그릴 수 없으면 하지
+    // 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckGraphTools(const PanelSelfCheckContext& context) noexcept;
     // self-check가 머티리얼의 field를 편집 명령으로 바꾼다(undo 하나). field가 없으면 Failed다.
     CommandResult WriteMaterialField(StringView field, const FieldValue& value) noexcept;
     // 그래프에서 아무것도 없는 자리다(창 좌표, 없으면 빈 Optional).
@@ -444,6 +459,8 @@ private:
     SharedPtr<MaterialNodePreviews> nodePreviews_;
     // 뷰포트로 보는 노드다(Release가 모델을 놓기 전에 멈춘다).
     SharedPtr<MaterialNodeViewing> viewing_;
+    // 그래프 정리 도구다(nodeAssets_를 쓴다 — Release가 모델을 놓기 전에 멈춘다).
+    SharedPtr<MaterialGraphTools> tools_;
     // 노드 제목에 눈 단추를 두었는지다.
     bool offersNodeViewing_ = false;
     // 미리보기가 빌린다(Release가 미리보기를 놓은 뒤 멈춘다).

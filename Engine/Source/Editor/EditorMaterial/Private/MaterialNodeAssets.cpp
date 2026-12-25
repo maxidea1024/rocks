@@ -24,6 +24,7 @@
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureNodeEnums.h>
 #include <NodeGraph/GraphDocument.h>
+#include <NodeGraph/GraphReadView.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodePropertyWriter.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
@@ -44,6 +45,8 @@ using nodegraph::NodePropertyWriter;
 constexpr StringView NodeAssetIdField = "assetId";
 constexpr StringView NodeAssetClassField = "expectedClass";
 constexpr StringView NodeSamplerTypeField = "samplerType";
+// 텍스처를 받는 입력 핀이다. 이어져 있으면 노드의 텍스처는 쓰이지 않는다.
+constexpr StringView NodeTextureInput = "TextureObject";
 constexpr StringView NodeFunctionInputsField = "inputs";
 constexpr StringView NodeFunctionOutputsField = "outputs";
 // 함수 인스턴스 사슬의 한도다. 이만큼 이어지면 거절한다(순환 보호 — 쿠킹의 모으기와 같다).
@@ -228,27 +231,119 @@ Result<AssetId> MaterialNodeAssets::ReadNodeReference(const MaterialNodeDefiniti
     return reader ? ReadReference(reader.Value(), field) : Result<AssetId>::Failure(reader.Error());
 }
 
-Result<bool> MaterialNodeAssets::WriteSamplerType(AssetId texture,
-                                                  NodePropertyWriter& writer) noexcept {
+Result<Optional<material::SamplerType>>
+MaterialNodeAssets::ReadSamplerType(AssetId texture) noexcept {
+    using Out = Result<Optional<material::SamplerType>>;
     auto object = OpenAsset(texture);
     if (!object) {
-        return Result<bool>::Failure(object.Error());
+        return Out::Failure(object.Error());
     }
 
     EditorPackageSet& packages = sources_.packages;
     material::MaterialTextureFacts facts;
     auto read = ReadMaterialTextureFacts(packages.Registry(), packages.Access(), texture.value,
                                          object.Value(), facts);
-    if (!read || !read.Value()) {
-        return read;
+    if (!read) {
+        return Out::Failure(read.Error());
     }
 
-    if (auto written = writer.WriteEnum(NodeSamplerTypeField, MaterialTextureSamplerType(facts));
-        !written) {
+    return read.Value() ? Out::Success(MaterialTextureSamplerType(facts)) : Out::Success({});
+}
+
+Result<bool> MaterialNodeAssets::WriteSamplerType(AssetId texture,
+                                                  NodePropertyWriter& writer) noexcept {
+    const auto type = ReadSamplerType(texture);
+    if (!type || !type.Value()) {
+        return type ? Result<bool>::Success(false) : Result<bool>::Failure(type.Error());
+    }
+
+    if (auto written = writer.WriteEnum(NodeSamplerTypeField, *type.Value()); !written) {
         return Result<bool>::Failure(written.Error());
     }
 
     return Result<bool>::Success(true);
+}
+
+Result<void> MaterialNodeAssets::CollectSamplerFixes(const nodegraph::GraphReadView& view,
+                                                     Array<SamplerFix>& out) noexcept {
+    out.Clear();
+    const auto textureInput = view.Registry().Names().TryFind(NodeTextureInput);
+    for (const nodegraph::Graph& graph : view.Document().graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            const MaterialNodeDefinition* definition = sources_.catalog.Find(node.type);
+            const MaterialAssetReferenceField* reference = FilledReference(definition);
+            if (reference == nullptr || reference->role != MaterialAssetReferenceRole::Texture) {
+                continue;
+            }
+
+            bool takesTexture = false;
+            for (const nodegraph::GraphEdge& edge : view.EdgesInto(graph, node.id)) {
+                takesTexture = takesTexture || (textureInput && edge.toPin == textureInput.Value());
+            }
+
+            if (takesTexture) {
+                continue;
+            }
+
+            const Span<const uint8> properties = node.properties.bytes.View();
+            auto reader =
+                NodePropertyReader::Open(allocator_, properties, definition->propertiesSchema());
+            if (!reader) {
+                return Result<void>::Failure(reader.Error());
+            }
+
+            auto texture = ReadReference(reader.Value(), reference->field);
+            auto used = reader.Value().ReadInteger(NodeSamplerTypeField, 0);
+            if (!texture || !used) {
+                return Result<void>::Failure(texture ? used.Error() : texture.Error());
+            }
+
+            if (texture.Value().IsNull()) {
+                continue;
+            }
+
+            const auto expected = ReadSamplerType(texture.Value());
+            if (!expected) {
+                if (expected.Error() == ErrorCode::OutOfMemory) {
+                    return Result<void>::Failure(expected.Error());
+                }
+
+                Log::Warning(LogEditorMaterial,
+                             "The texture {Asset} could not be read ({Error}); the sampler type of "
+                             "the {Node} node was not checked",
+                             texture.Value(), ErrorCodeName(expected.Error()), definition->type);
+                continue;
+            }
+
+            if (!expected.Value() || static_cast<int64>(*expected.Value()) == used.Value()) {
+                continue;
+            }
+
+            SamplerFix fix(allocator_);
+            fix.graph = graph.id;
+            fix.node = node.id;
+            NodePropertyWriter writer(allocator_, definition->propertiesSchema());
+            const StringView replaced[] = {NodeSamplerTypeField};
+            Result<void> made = writer.WriteEnum(NodeSamplerTypeField, *expected.Value());
+            if (made) {
+                made = CopyOtherFields(allocator_, *definition, properties, replaced, writer);
+            }
+
+            if (made) {
+                made = FinishProperties(writer, fix.properties);
+            }
+
+            if (made) {
+                made = out.TryPushBack(Move(fix));
+            }
+
+            if (!made) {
+                return made;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<ObjectHandle> MaterialNodeAssets::OpenFunction(AssetId function) noexcept {
