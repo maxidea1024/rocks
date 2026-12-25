@@ -444,6 +444,35 @@ TEST(SkeletalMeshViewTool_HostsPaint) {
     CHECK(bench.Draw() && bench.Lines() > 0u && paint.draws == 1u && bench.Names("spine", {}));
 }
 
+// 칠하는 동안에만 왼쪽 위 첫 줄에 천 값을 소수 셋째 자리까지 쓴다. 천을 가리키지 않으면 N/A다.
+TEST(SkeletalMeshViewTool_ClothValue) {
+    CountingPaint paint;
+    ViewBench bench(nullptr, &paint);
+    REQUIRE(bench.ready);
+    const auto shows = [&bench](StringView text) noexcept {
+        return bench.Draw() && bench.Tool().Overlay()->ClothValueLine() == text;
+    };
+    paint.value = 5.0f;
+    CHECK(shows({}));
+
+    paint.painting = true;
+    CHECK(shows("Cloth Value: 5.000"));
+    paint.value = 0.12345f;
+    CHECK(shows("Cloth Value: 0.123") && shows("Cloth Value: 0.123"));
+    paint.value = {};
+    CHECK(shows("Cloth Value: N/A"));
+    paint.value = 0.0f;
+    CHECK(shows("Cloth Value: 0.000"));
+
+    paint.painting = false;
+    CHECK(shows({}));
+    paint.painting = true;
+    CHECK(shows("Cloth Value: 0.000"));
+    const SharedPtr<editor::SkeletalMeshOverlay> overlay = bench.Tool().Overlay();
+    bench.Tool().Release();
+    CHECK(overlay->ClothValueLine().IsEmpty());
+}
+
 // 재료가 모자라면 아무것도 걸지 않는다.
 TEST(SkeletalMeshViewTool_StartArguments) {
     ViewBench bench;

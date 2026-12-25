@@ -3,6 +3,7 @@
 #include "ClothBrushStep.h"
 #include "ClothPaintDraw.h"
 #include "ClothPainter.h"
+#include "ClothValueTool.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
@@ -10,7 +11,6 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
-#include <EditorViewport/EditorPreviewViewportTool.h>
 
 namespace rocks::config {
 
@@ -45,7 +45,7 @@ class EditorPreviewViewport;
 //   viewTool->Start({..., .paint = paintTool_.Get()});
 //   ...Clothing 탭과 viewport를 놓기 전에...
 //   paintTool_->Release();   // 품은 도구보다 먼저. 객체는 그 도구를 놓은 뒤에 부순다
-class ClothPaintViewportTool final : public EditorPreviewViewportTool {
+class ClothPaintViewportTool final : public ClothValueTool {
 public:
     // clothing과 viewport, settings는 Release까지 산다. settings가 null이면 기본값으로 그린다.
     struct StartArgs {
@@ -81,6 +81,11 @@ public:
     // 칠하는 천이다(시험·self-test).
     const ClothPainter& Painter() const noexcept {
         return painter_;
+    }
+
+    // --- ClothValueTool ---
+    Optional<float> HoverValue() const noexcept override {
+        return hoverValue_;
     }
 
     // --- EditorPreviewViewportTool ---
@@ -131,6 +136,7 @@ private:
     // 맡은 천 상태다(탭 내용을 다시 지으면 달라진다).
     const ClothingState* state_ = nullptr;
     Optional<EditorViewportPointer> pointer_{};
+    Optional<float> hoverValue_{};
     double strokeStart_ = 0.0;
     // H를 누르고 있다: 값 색 메시와 브러시를 감추고 칠하지 않는다. 그동안 천이 움직인다.
     bool hidden_ = false;

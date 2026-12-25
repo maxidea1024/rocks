@@ -2,11 +2,10 @@
 
 #include "../EditorMeshLog.h"
 #include "StaticMeshViewTexts.h"
+#include "ViewportDigits.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
-#include <Core/Text/String.h>
-#include <Localization/CultureRules.h>
 #include <Localization/Loc.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -99,13 +98,8 @@ Result<void> StaticMeshOverlay::BuildLines(const StaticMeshStats& stats) noexcep
     }
 
     if (added) {
-        // 자릿수가 바뀌면 카메라가 움직일 때 글의 폭이 흔들린다. 서식 인자로는 자릿수를 정할 수
-        // 없어 수를 먼저 글로 만든다.
-        TextNumber size = TextNumber::Real(stats.screenSize);
-        size.minFractionDigits = size.maxFractionDigits;
-        String digits(allocator_);
-        CultureRules::Root().FormatNumber(size, true, digits);
-        added = AddLine(ScreenSizeText.Format({{"Size", Text::FromValue(digits.View())}}), false);
+        added = AddLine(
+            ScreenSizeText.Format({{"Size", ViewportDigits(allocator_, stats.screenSize)}}), false);
     }
 
     if (added) {
