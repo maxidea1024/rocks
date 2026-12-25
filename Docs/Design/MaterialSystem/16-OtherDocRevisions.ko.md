@@ -19,7 +19,7 @@
 | MSR9 | 12.1절(형식 정의) | 기능 등급(Mobile·SM5·SM6) 속성과 기능 등급별 지원 shading model·노드 기능 표(V6·Capability Tier Switch 입력) |
 | MSR10 | 12.2·12.3절("없으면 `IncompatibleCook`") | 머티리얼 셰이더는 예외로 (머티리얼, 정점 입력 타입, pass) 조합 단위 기본 머티리얼 대체 + 진단(11.3절). 엔진 셰이더와 엔진 기본 머티리얼은 지금 규칙 그대로 |
 | MSR11 | 12.3절(`shader-compile --engine`) | 엔진 기본 머티리얼 에셋을 번역해 엔진 내장 라이브러리에 넣는 경로(11.3절) |
-| MSR12 | 12.1절(형식 정의 `limits`) | 결정 MD4·RN13 개정. `sampledTextures`를 형식별로: `D3D12_SM6`·`METAL_SM5` 128 유지, `VULKAN_SM5`는 넓히고 장치 요구(`maxPerStageDescriptorSampledImages`·`maxPerStageDescriptorSamplers` 하한)를 더함, `D3D11_SM5`는 128에서 16으로, GLES는 16 유지(Renderer RQ22 (1)과 같은 요구). **반영(셰이더 시스템 개정 13)**: D3D11 16은 12.1절과 형식 정의에 들어갔고, Vulkan은 GX1 측정 뒤 |
+| MSR12 | 12.1절(형식 정의 `limits`) | 결정 MD4·RN13 개정. `sampledTextures`를 형식별로: `D3D12_SM6`·`METAL_SM5` 128 유지, `VULKAN_SM5`는 넓히고 장치 요구(`maxPerStageDescriptorSampledImages`·`maxPerStageDescriptorSamplers` 하한)를 더함, `D3D11_SM5`는 128에서 16으로, GLES는 16 유지(Renderer RQ22 (1)과 같은 요구). **반영(셰이더 시스템 개정 13)**: D3D11 16은 12.1절과 형식 정의에 들어갔고(개정 93에서 128로 되돌림), Vulkan은 GX1 측정 뒤 |
 | MSR13 | 7.2절 9항(텍스처·샘플러 짝) | 머티리얼 텍스처 slot의 샘플러 출처(자기 샘플러·공유 Wrap·공유 Clamp)와 공유 샘플러를 후속에서 앞당김. 공유 샘플러가 없으면 넓힌 형식도 샘플러 16에 묶인다(Metal 장치 상한 16). GLES는 공유 샘플러 객체를 텍스처 유닛마다 묶어 combined sampler 규칙을 유지한다(Renderer RQ23과 같은 요구). **반영(셰이더 시스템 개정 13, 7.2절 9항)**: 예약 이름 `SharedWrapSampler`·`SharedClampSampler`, 텍스처마다 출처 하나, SH2와 함께 구현 |
 | MSR14 | 13절(`ShaderParameterLayout`) | (개정 10) 이름을 소유하는 동적 layout builder, 텍스처·샘플러 자원 slot 표(7.4절 서명의 자원 순번), 머티리얼별 layout을 job 키 8행·라이브러리 항목 레이아웃 서명에 넣는 경로. 지금 형식은 cbuffer 멤버·정적 수명뿐이다 |
 | MSR15 | 12.2절(셰이더 타입·거르기) | (개정 10) 셰이더 타입의 문맥 공급 기능 선언과 `MaterialShaderTraits`를 받는 거르기 서명(MSR5의 실제 서명). 지금 `ShaderType.h:87–89`에는 traits가 없다 |
