@@ -64,6 +64,20 @@ public:
         builder_.AddAllocation(instance, resolution, isTwoSided);
     }
 
+    // +X쪽 절반이 막힌 상자 안에 든 판이다. 상자 안의 표본은 뒷면만 만나 무효다. 라이트맵 UV는
+    // 할당의 아래쪽(V가 작은) 절반만 쓴다.
+    void AddHalfBuriedPlate(const Vec3& center, float halfSize, uint32 resolution) noexcept {
+        AddPlate(center, halfSize, resolution, false);
+        BakeScene& scene = builder_.Scene();
+        const BakeInstance& plate = scene.instances[scene.instances.Size() - 1];
+        for (Vec2& uv : scene.meshes[plate.mesh].lightmapUvs) {
+            uv.y *= 0.5f;
+        }
+
+        // 크기가 음수면 면이 바깥을 본다.
+        builder_.AddRoom(center + Vec3::UnitX() * halfSize, -halfSize * 1.05f, wallMaterial_);
+    }
+
     // 판들과 광원 사이를 유리 layers겹으로 덮는다. 투과 층 상한(8)을 넘기면 광선마다 넘친 것으로
     // 세므로 worker가 IGN022를 남긴다.
     void AddGlassStack(uint32 layers) noexcept {

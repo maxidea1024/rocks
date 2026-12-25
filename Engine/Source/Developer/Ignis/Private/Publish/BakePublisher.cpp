@@ -2,6 +2,7 @@
 #include "CheckVolumeParts.h"
 #include "CommitLightingData.h"
 #include "SaveLightmapTexture.h"
+#include "WriteTexelMarks.h"
 
 #include <AssetDatabase/AssetService.h>
 #include <Core/Algorithms.h>
@@ -48,12 +49,16 @@ BakePublishLevelResult::BakePublishLevelResult() noexcept : failedPath(detail::I
 struct BakePublisher::State {
     // Level 하나의 진행이다.
     struct Level {
-        Level() noexcept : target(detail::IgnisAllocator()), textures(detail::IgnisAllocator()) {
+        Level() noexcept
+            : target(detail::IgnisAllocator()), textures(detail::IgnisAllocator()),
+              texelMarks(detail::IgnisAllocator()) {
         }
 
         bake_publish::PublishTarget target;
         char letter = bake_publish::FirstTextureLetter;
         Array<bake_publish::SavedLightmapTexture> textures;
+        // 자료의 atlas 번호마다의 texel 상태다. 쓰지 않으면 비어 있다.
+        Array<ignis::LightmapTexelMarkAtlas> texelMarks;
         uint32 atlasCount = 0;
         uint32 addedCount = 0;
         // 확정했거나 실패했거나 버렸다.
@@ -85,6 +90,11 @@ struct BakePublisher::State {
     // 저장한 Level의 볼륨이 다른 Level의 것과 맞지 않으면 알린다(IGN043).
     Result<void> ReportVolume(uint32 level) noexcept;
     Result<void> AddVolumeDiagnostic(AssetId asset, BakeVolumeMismatch mismatch) noexcept;
+    // Level의 atlas마다 texel 상태의 자리를 만든다.
+    Result<void> PlanTexelMarks() noexcept;
+    void KeepTexelMarks(uint32 level, BakedLightmapImages& images) noexcept;
+    // 게시한 Level의 texel 상태 파일을 쓴다. 쓰지 못하면 알리고 성공이다(IGN044).
+    Result<void> SaveTexelMarks(uint32 level) noexcept;
 
     BakePublishDesc desc;
     EditorPackageSet& packages;
@@ -139,6 +149,10 @@ Result<void> BakePublisher::Begin(const BakePublishDesc& desc) noexcept {
         ++state.levels[atlas.level].atlasCount;
     }
 
+    if (auto planned = state.PlanTexelMarks(); !planned) {
+        return planned;
+    }
+
     state_ = Move(made.Value());
     for (uint32 level = 0; level < levels.Size(); ++level) {
         state.results[level].level = levels[level];
@@ -153,6 +167,23 @@ Result<void> BakePublisher::Begin(const BakePublishDesc& desc) noexcept {
     }
 
     return state.PlanVolume();
+}
+
+Result<void> BakePublisher::State::PlanTexelMarks() noexcept {
+    // 굽지 않는 레벨의 빈 자료에는 상태가 없다.
+    if (desc.intermediateDirectory.IsEmpty() || desc.extracted->status != BakeExtractStatus::Ok) {
+        return Result<void>::Success();
+    }
+
+    for (Level& level : levels) {
+        for (uint32 atlas = 0; atlas < level.atlasCount; ++atlas) {
+            if (auto added = level.texelMarks.TryEmplaceBack(detail::IgnisAllocator()); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> BakePublisher::State::PlanVolume() noexcept {
@@ -233,6 +264,42 @@ Result<void> BakePublisher::AddAtlas(BakedLightmapImages&& images) noexcept {
     return saved;
 }
 
+void BakePublisher::State::KeepTexelMarks(uint32 level, BakedLightmapImages& images) noexcept {
+    Level& target = levels[level];
+    if (target.texelMarks.IsEmpty()) {
+        return;
+    }
+
+    const uint32 atlas = desc.atlases[images.atlas].indexInLevel;
+    ignis::LightmapTexelMarkAtlas& kept = target.texelMarks[atlas];
+    kept.width = images.images.size.width;
+    kept.height = images.images.size.height;
+    kept.marks = Move(images.texelMarks);
+    for (const bake_publish::SavedLightmapTexture& texture : target.textures) {
+        if (texture.atlas == atlas && texture.kind == LightmapTextureKind::HqCoefficients) {
+            kept.texture = texture.id;
+        }
+    }
+}
+
+Result<void> BakePublisher::State::SaveTexelMarks(uint32 level) noexcept {
+    if (desc.intermediateDirectory.IsEmpty() || desc.extracted->status != BakeExtractStatus::Ok) {
+        return Result<void>::Success();
+    }
+
+    const auto written = bake_publish::WriteTexelMarks(desc, level, Move(levels[level].texelMarks));
+    if (written) {
+        return Result<void>::Success();
+    }
+
+    BakeDiagnostic diagnostic(detail::IgnisAllocator());
+    diagnostic.code = IgnisDiagnosticCode::TexelMarksNotWritten;
+    diagnostic.severity = IgnisDiagnosticSeverity::Warning;
+    diagnostic.asset = results[level].level;
+    diagnostic.detail = static_cast<uint64>(written.Error());
+    return diagnostics.TryPushBack(Move(diagnostic));
+}
+
 Result<void> BakePublisher::State::SaveAtlas(uint32 level, BakedLightmapImages& images) noexcept {
     Level& target = levels[level];
     const ignis::LightmapAtlasSize& size = images.images.size;
@@ -271,6 +338,7 @@ Result<void> BakePublisher::State::SaveAtlas(uint32 level, BakedLightmapImages& 
         }
     }
 
+    KeepTexelMarks(level, images);
     return Result<void>::Success();
 }
 
@@ -354,6 +422,10 @@ Result<void> BakePublisher::State::Commit(uint32 level) noexcept {
 
     if (done) {
         done = ReportVolume(level);
+    }
+
+    if (done) {
+        done = SaveTexelMarks(level);
     }
 
     if (!target.isLinked) {

@@ -628,6 +628,12 @@ Text FormatBakeDiagnostic(const BakeDiagnostic& diagnostic) noexcept {
         return VolumeCellSizeText(diagnostic);
     case IgnisDiagnosticCode::VolumeDoesNotMatchMainLevel:
         return VolumeMismatchText(detail);
+    case IgnisDiagnosticCode::TexelMarksNotWritten:
+        return Text::Format(Loc("Ignis.Diagnostic.TexelMarksNotWritten",
+                                "The lightmap texel states could not be written ({Error}). The "
+                                "Lightmap Texel State view shows the level as unknown until its "
+                                "lighting is built again."),
+                            {{"Error", ErrorText(detail)}});
     }
 
     const Text pattern = Loc("Ignis.Diagnostic.Unknown", "Unknown light bake diagnostic {Code}.");

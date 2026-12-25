@@ -15,6 +15,7 @@
 #include <Ignis/BakedLightmapImages.h>
 #include <IgnisCore/Backend/BakeResultFile.h>
 #include <IgnisCore/Lightmap/BakedAllocationLayers.h>
+#include <IgnisCore/Lightmap/LightmapTexelMark.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
 #include <LevelAssets/LevelAssetsModule.h>
@@ -311,6 +312,12 @@ struct PublishBake {
         instance.allocation = index;
         BakeAllocation allocation;
         allocation.instance = index;
+        allocation.resolution = AllocationSide;
+        // 라이트맵이 없는 할당은 값이 모두 무효다.
+        ignis::BakeAllocationResult statistics;
+        statistics.coveredTexels = CoveredTexels;
+        statistics.invalidTexels = atlas == ignis::BakeNoIndex ? CoveredTexels : 0;
+        CHECK(result.allocations.TryPushBack(statistics));
         CHECK(scene.instances.TryPushBack(instance));
         CHECK(scene.allocations.TryPushBack(allocation));
         CHECK(extracted.instanceLevels.TryPushBack(level));
@@ -377,9 +384,15 @@ struct PublishBake {
     }
 
     BakedLightmapImages Images(uint32 atlas) const noexcept {
-        BakedLightmapImages out{atlas, ignis::LightmapAtlasImages(*allocator_)};
+        BakedLightmapImages out{atlas, ignis::LightmapAtlasImages(*allocator_),
+                                Array<uint8>(*allocator_)};
         const ignis::LightmapAtlasSize& size = atlases[atlas].size;
         out.images.size = size;
+        CHECK(out.texelMarks.TryResize(usize{size.width} * size.height));
+        for (usize index = 0; index < out.texelMarks.Size(); ++index) {
+            out.texelMarks[index] = Mark(atlas, index);
+        }
+
         if ((size.layers & ignis::BakedHighQualityLayer) != 0) {
             FillTexels(atlas, LightmapTextureKind::HqCoefficients, out.images.hqCoefficients);
         }
@@ -400,6 +413,10 @@ struct PublishBake {
         }
 
         return out;
+    }
+
+    static uint8 Mark(uint32 atlas, usize index) noexcept {
+        return static_cast<uint8>((index * 5 + atlas) % ignis::LightmapTexelMarkCount);
     }
 
     BakePublishDesc Desc(AssetService& service, const AssetDatabaseLock& lock) const noexcept {
@@ -443,6 +460,8 @@ struct PublishBake {
                                         ignis::BakedShadowLayer(0) | ignis::BakedShadowLayer(2);
     static constexpr uint32 SubLayers = ignis::BakedHighQualityLayer | ignis::BakedShadowLayer(0);
     static constexpr uint32 OccluderIndex = 4;
+    static constexpr uint32 AllocationSide = 4;
+    static constexpr uint32 CoveredTexels = 10;
     static constexpr uint32 DepthWidth = 4;
     static constexpr uint32 DepthHeight = 3;
     static constexpr IntVec3 VolumeCells{4, 8, 16};

@@ -141,9 +141,9 @@ Result<void> CopyLevelResults(Span<const BakePublishLevelResult> from,
 
 LightBakeSession::Run::Run(LightBakeOutcome& report) noexcept
     : outcome(report), outputDirectory(detail::IgnisAllocator()),
-      workerPath(detail::IgnisAllocator()), workerArguments(detail::IgnisAllocator()),
-      workerArgumentViews(detail::IgnisAllocator()), workerVersion(detail::IgnisAllocator()),
-      images(detail::IgnisAllocator()) {
+      intermediateDirectory(detail::IgnisAllocator()), workerPath(detail::IgnisAllocator()),
+      workerArguments(detail::IgnisAllocator()), workerArgumentViews(detail::IgnisAllocator()),
+      workerVersion(detail::IgnisAllocator()), images(detail::IgnisAllocator()) {
 }
 
 LightBakeSession::Run::~Run() {
@@ -239,6 +239,7 @@ Result<void> LightBakeSession::Run::CopyRequest(const LightBakeRequest& request)
     lock = request.lock;
     isKeepingIntermediate = request.keepIntermediate;
     if (!outputDirectory.TryAssign(request.outputDirectory) ||
+        !intermediateDirectory.TryAssign(request.intermediateDirectory) ||
         !workerPath.TryAssign(request.workerPath)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -557,6 +558,7 @@ Result<bool> LightBakeSession::Run::OpenPublisher() noexcept {
     desc.entries = thread.Entries();
     desc.depthMaps = thread.DepthMaps();
     desc.volume = &thread.Volume();
+    desc.intermediateDirectory = intermediateDirectory.View();
     if (auto begun = publisher.Begin(desc); !begun) {
         return Result<bool>::Failure(begun.Error());
     }

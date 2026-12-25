@@ -153,3 +153,4 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN041` 스트리밍 셀을 알아내지 못함 | Warning | 레벨을 셀로 나누지 못해 셀들이 라이트맵 텍스처를 나눠 쓴다(asset = 주 Level, detail = 오류 코드 — 14.17.3절). 결과의 값은 맞다. 원인은 로그에 있다 |
 | `IGN042` 볼륨의 셀을 키움 | Warning | 색인이나 거친 벽돌이 상한을 넘어 셀 크기를 두 배씩 키움. 까닭, 설정한 크기, 쓴 크기(14.18.3절) |
 | `IGN043` 주 Level의 볼륨과 맞지 않음 | Warning | detail 1 격자가 달라 게시하지 않음, 2 닿은 벽돌이 달라 이음매가 보일 수 있음, 3 주 Level을 다시 구워 그 Level의 옛 조각을 쓸 수 없음(14.18.8절). Level마다 |
+| `IGN044` texel 상태 파일을 쓰지 못함 | Warning | detail은 ErrorCode. 게시는 성공이다(14.19.6절). Level마다 |

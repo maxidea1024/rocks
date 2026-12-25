@@ -1013,10 +1013,10 @@ TEST(BakeScene_DiagnosticCodesMatchTable) {
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::SkyCapturePrimitiveSkipped) == 36);
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::MultipleSkyMedia) == 37);
     CHECK(static_cast<uint16>(IgnisDiagnosticCode::VolumeCellSizeIncreased) == 42);
-    CHECK(static_cast<uint16>(IgnisDiagnosticCode::VolumeDoesNotMatchMainLevel) ==
-          IgnisDiagnosticCodeMax);
-    CHECK(!IsKnownIgnisDiagnosticCode(0) && IsKnownIgnisDiagnosticCode(43) &&
-          !IsKnownIgnisDiagnosticCode(44));
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::VolumeDoesNotMatchMainLevel) == 43);
+    CHECK(static_cast<uint16>(IgnisDiagnosticCode::TexelMarksNotWritten) == IgnisDiagnosticCodeMax);
+    CHECK(!IsKnownIgnisDiagnosticCode(0) && IsKnownIgnisDiagnosticCode(44) &&
+          !IsKnownIgnisDiagnosticCode(45));
     // 8은 비웠다(14.13.8절).
     CHECK(!IsKnownIgnisDiagnosticCode(IgnisRetiredDiagnosticCode));
 }

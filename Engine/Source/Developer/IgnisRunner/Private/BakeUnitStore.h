@@ -34,8 +34,8 @@ public:
     // 지운다.
     ErrorCode Open(Allocator& scratch) noexcept;
 
-    // 장면에 없는 번호의 단위 파일과 할당 파일, 쓰다 만 임시 파일을 지운다. 우리가 만들지 않은
-    // 이름의 파일은 그대로 둔다.
+    // 장면에 없는 번호의 단위 파일과 할당 파일·texel 상태 파일, 쓰다 만 임시 파일을 지운다. 우리가
+    // 만들지 않은 이름의 파일은 그대로 둔다.
     ErrorCode RemoveStale(uint32 unitCount, uint32 allocationCount, Allocator& scratch) noexcept;
 
     // expected와 조건이 같은 단위 파일을 찾는다. lightCount는 장면의 광원 수다. 메모리가 모자란
@@ -53,6 +53,10 @@ public:
                              FinishedAllocation& out, bool& isReusable,
                              Allocator& scratch) noexcept;
     ErrorCode WriteAllocation(uint32 allocation, Span<const uint8> bytes,
+                              Allocator& scratch) noexcept;
+
+    // 할당의 texel 상태 파일을 쓴다.
+    ErrorCode WriteTexelMarks(uint32 allocation, Span<const uint8> bytes,
                               Allocator& scratch) noexcept;
 
     // 조건이 key와 같고 내용이 온전한 볼륨 파일이 있으면 out에 그 해시를 넣는다. maxBricks는 표본을

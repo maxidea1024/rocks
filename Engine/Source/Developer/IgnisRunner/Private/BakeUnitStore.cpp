@@ -156,12 +156,20 @@ ErrorCode BakeUnitStore::Remove(StringView path) noexcept {
 
 ErrorCode BakeUnitStore::RemoveStale(uint32 unitCount, uint32 allocationCount,
                                      Allocator& scratch) noexcept {
-    const ErrorCode error =
-        RemoveStaleIn(BakeUnitFolderName, &MatchBakeUnitFileName, unitCount, scratch);
-    return error == ErrorCode::None
-               ? RemoveStaleIn(BakeAllocationFolderName, &MatchBakeAllocationFileName,
-                               allocationCount, scratch)
-               : error;
+    if (const ErrorCode error =
+            RemoveStaleIn(BakeUnitFolderName, &MatchBakeUnitFileName, unitCount, scratch);
+        error != ErrorCode::None) {
+        return error;
+    }
+
+    if (const ErrorCode error = RemoveStaleIn(
+            BakeAllocationFolderName, &MatchBakeAllocationFileName, allocationCount, scratch);
+        error != ErrorCode::None) {
+        return error;
+    }
+
+    return RemoveStaleIn(BakeAllocationFolderName, &MatchBakeTexelMarkFileName, allocationCount,
+                         scratch);
 }
 
 ErrorCode BakeUnitStore::RemoveStaleIn(StringView folder,
@@ -331,6 +339,19 @@ ErrorCode BakeUnitStore::LoadAllocation(const BakedAllocationKey& key, uint32 li
 ErrorCode BakeUnitStore::WriteAllocation(uint32 allocation, Span<const uint8> bytes,
                                          Allocator& scratch) noexcept {
     auto name = BakeAllocationFileName(allocation, scratch);
+    if (!name) {
+        return name.Error();
+    }
+
+    auto directory = TryFormat(scratch, "{}/{}", directory_, BakeAllocationFolderName);
+    return directory ? BakeUnitStore_cpp::WriteFile(files_, directory.Value().View(),
+                                                    name.Value().View(), bytes, scratch)
+                     : directory.Error();
+}
+
+ErrorCode BakeUnitStore::WriteTexelMarks(uint32 allocation, Span<const uint8> bytes,
+                                         Allocator& scratch) noexcept {
+    auto name = BakeTexelMarkFileName(allocation, scratch);
     if (!name) {
         return name.Error();
     }
