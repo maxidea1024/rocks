@@ -367,6 +367,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AnimationSelectBlend::boneProfile",
+      "id": "e46d7962c17d48b7927ed3bfe5108d63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AnimationSelectBlend::customCurve",
       "id": "f21aac99cde74652a38fc502f68aa491",
       "aliases": [],
@@ -593,6 +600,13 @@
       "kind": "field",
       "name": "rocks::AnimationStateTransitionProperties::automaticTriggerTime",
       "id": "50ac5dcfd17f4ed499d35afc7d7eabdf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationStateTransitionProperties::boneProfile",
+      "id": "b45332f0e3de4574a7d95adef568115c",
       "aliases": [],
       "retired": false
     },

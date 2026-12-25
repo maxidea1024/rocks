@@ -159,6 +159,7 @@ Result<void> ReadTransition(AnimationSettingsReader& reader,
     }
 
     const MachineNameField names[] = {
+        {"boneProfile", &out.boneProfile},
         {"startedEvent", &out.startedEvent},
         {"endedEvent", &out.endedEvent},
         {"interruptedEvent", &out.interruptedEvent},

@@ -3,6 +3,7 @@
 #include <Animation/Composition/BlendEasing.h>
 #include <AnimationGraph/AnimationReferenceSink.h>
 #include <AnimationGraph/AnimationSettingsReader.h>
+#include <AnimationRuntime/BoneTransitionProgress.h>
 #include <Base/Types.h>
 #include <Core/Result.h>
 
@@ -31,6 +32,10 @@ Result<void> CollectEasingReference(nodegraph::NodePropertyReader& properties,
 // Custom인데 커브에 키가 없으면 로그를 남기고 InvalidArgument다. 노드의 Create가 부른다.
 Result<void> CheckEasing(const AnimationGraphBinding& binding,
                          const EasingSettings& settings) noexcept;
+
+// 비율 alpha(0–1)까지 진행한 섞기다. 본별 가중을 구할 때 쓴다.
+BoneTransitionProgress TransitionProgress(const AnimationGraphBinding& binding,
+                                          const EasingSettings& settings, float alpha) noexcept;
 
 // 비율 alpha(0–1)를 곡선으로 바꾼다(EvaluateBlendEasing).
 float Ease(const AnimationGraphBinding& binding, const EasingSettings& settings,

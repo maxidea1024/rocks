@@ -50,6 +50,8 @@ struct AnimationMachineTransition {
     // 섞는 시간(초)이다.
     float seconds = 0.0f;
     animation_nodes::EasingSettings easing;
+    // 비어 있어도 된다.
+    Name boneProfile;
     Name startedEvent;
     Name endedEvent;
     Name interruptedEvent;

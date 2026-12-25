@@ -2,6 +2,7 @@
 
 #include "AnimationGraphTestScene.h"
 
+#include <Animation/BoneBlendProfile.h>
 #include <AnimationGraph/AnimationEvaluateContext.h>
 #include <AnimationGraph/AnimationGraphInstance.h>
 #include <AnimationGraph/AnimationUpdateContext.h>
@@ -88,6 +89,19 @@ struct PlayScene {
     // child의 이동이 늘 (x, 10, 0)인 1초 클립이다.
     bool AddHold(float x) noexcept {
         return AddSlide(x, x);
+    }
+
+    // child만 scale배인 본별 프로필이다.
+    bool AddProfile(StringView name, float scale,
+                    BoneBlendProfileMode mode = BoneBlendProfileMode::TimeFactor) noexcept {
+        BoneBlendProfile profile(Memory());
+        profile.name = N(name);
+        profile.mode = mode;
+        BoneBlendScale bone;
+        bone.boneName = N("child");
+        bone.scale = scale;
+        return profile.bones.TryPushBack(bone) &&
+               clips.skeleton.blendProfiles.TryPushBack(Move(profile)).IsOk();
     }
 
     // --- 표 ---

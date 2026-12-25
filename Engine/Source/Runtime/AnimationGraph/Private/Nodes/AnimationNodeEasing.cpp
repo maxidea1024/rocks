@@ -52,11 +52,22 @@ Result<void> CheckEasing(const AnimationGraphBinding& binding,
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
+BoneTransitionProgress TransitionProgress(const AnimationGraphBinding& binding,
+                                          const EasingSettings& settings, float alpha) noexcept {
+    BoneTransitionProgress progress;
+    progress.easing = settings.easing;
+    progress.alpha = alpha;
+    if (settings.easing == BlendEasing::Custom) {
+        progress.customCurve = &binding.Data().curves[settings.curve];
+    }
+
+    return progress;
+}
+
 float Ease(const AnimationGraphBinding& binding, const EasingSettings& settings,
            float alpha) noexcept {
-    const TangentCurve* curve =
-        settings.easing == BlendEasing::Custom ? &binding.Data().curves[settings.curve] : nullptr;
-    return EvaluateBlendEasing(settings.easing, alpha, curve);
+    const BoneTransitionProgress progress = TransitionProgress(binding, settings, alpha);
+    return EvaluateBlendEasing(progress.easing, progress.alpha, progress.customCurve);
 }
 
 } // namespace rocks::animation_nodes

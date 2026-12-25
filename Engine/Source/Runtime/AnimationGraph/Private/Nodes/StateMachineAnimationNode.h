@@ -6,34 +6,66 @@
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Transform.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 
 namespace rocks {
 
+class AnimationBindContext;
 class AnimationEvaluateContext;
 class AnimationGraphBinding;
 class AnimationStateMachineContext;
 class AnimationUpdateContext;
+struct PoseBlendProfile;
 
 } // namespace rocks
 
 namespace rocks::animation_nodes {
+
+// 상태 기계의 전이가 쓰는 본별 프로필이다. 메시마다 한 번 찾는다.
+class StateMachineShared {
+public:
+    explicit StateMachineShared(Allocator& allocator) noexcept : profiles_(allocator) {
+    }
+
+    // 메시에 없는 프로필은 이름마다 한 번 알리고 없는 것으로 본다.
+    Result<void> Bind(AnimationBindContext& context, const AnimationStateMachine& machine) noexcept;
+
+    // 본마다 다르게 섞는 전이가 있는지다.
+    bool HasProfiles() const noexcept {
+        return !profiles_.IsEmpty();
+    }
+
+    // 없으면 nullptr이다.
+    const PoseBlendProfile* Profile(uint32 transition) const noexcept {
+        return profiles_.IsEmpty() ? nullptr : profiles_[transition];
+    }
+
+private:
+    // 전이마다 하나다. 프로필을 쓰는 전이가 없으면 비어 있다.
+    Array<const PoseBlendProfile*> profiles_;
+};
 
 // 상태 기계 노드의 상태다(Docs/Design/AnimationGraph 16.9절, UE FAnimNode_StateMachine). 필요한
 // 자리는 Create에서 모두 잡고, 갱신은 스스로 할당하지 않는다.
 class StateMachineNode {
 public:
     using Settings = AnimationStateMachine;
+    using Shared = StateMachineShared;
 
     explicit StateMachineNode(Allocator& allocator) noexcept
-        : states_(allocator), search_(allocator), requests_(allocator) {
+        : states_(allocator), search_(allocator), requests_(allocator), boneWeights_(allocator) {
     }
 
-    Result<void> Create(const AnimationGraphBinding& binding, const Settings& machine) noexcept;
+    Result<void> Create(const AnimationGraphBinding& binding, const Settings& machine,
+                        const Shared& shared) noexcept;
     void Reset() noexcept;
-    Result<void> Update(AnimationUpdateContext& update, const Settings& machine) noexcept;
-    Result<void> Evaluate(AnimationEvaluateContext& context, const Settings& machine) noexcept;
+    Result<void> Update(AnimationUpdateContext& update, const Settings& machine,
+                        const Shared& shared) noexcept;
+    Result<void> Evaluate(AnimationEvaluateContext& context, const Settings& machine,
+                          const Shared& shared) noexcept;
 
     static bool MakesInertialRequests(const Settings& machine) noexcept;
 
@@ -88,6 +120,8 @@ private:
         double elapsed = 0.0;
         // 줄인 뒤의 섞는 시간이다.
         double seconds = 0.0;
+        // 지난 시간의 비율과, 거기에 곡선을 적용한 것이다.
+        float ratio = 0.0f;
         float alpha = 0.0f;
     };
 
@@ -123,7 +157,7 @@ private:
                                  const Settings& machine) noexcept;
     // blends가 거짓이면 섞지 않고 바로 바꾼다. 전이의 알림과 관성도 없다.
     Result<void> Follow(AnimationUpdateContext& update, Context& context, const Settings& machine,
-                        const FoundTransition& found, bool blends) noexcept;
+                        const Shared& shared, const FoundTransition& found, bool blends) noexcept;
     void Enter(AnimationUpdateContext& update, Context& context, const Settings& machine,
                uint32 state) noexcept;
     // 방금 찾은 길의 조건들이 읽은 요청을 쓴 것으로 친다.
@@ -138,11 +172,18 @@ private:
     // 끝난 전이를 지우고 알린다.
     Result<void> Finish(Context& context, const Settings& machine) noexcept;
     void UpdateInputs(AnimationUpdateContext& update, const Settings& machine) noexcept;
+    // first에서 전이의 목적지 second로 섞는다. out은 first와 같은 버퍼여도 된다.
+    void BlendTransition(const AnimationEvaluateContext& context, const Settings& machine,
+                         const Shared& shared, const ActiveTransition& active,
+                         Span<const Transform3f> first, Span<const Transform3f> second,
+                         Span<Transform3f> out) noexcept;
 
     Array<StateRecord> states_;
     // 찾기의 스택이다. 분기점의 수보다 하나 많은 자리를 잡아 둔다.
     Array<SearchStep> search_;
     AnimationTransitionRequests requests_;
+    // 평가하는 동안만 쓴다. 본별 프로필을 쓰는 전이가 있을 때만 본 수만큼 있다.
+    Array<float> boneWeights_;
     uint64 searchCount_ = 0;
     ActiveTransition active_[AnimationMaxActiveTransitions];
     uint32 activeCount_ = 0;

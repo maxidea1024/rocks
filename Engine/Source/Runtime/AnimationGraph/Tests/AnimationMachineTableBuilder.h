@@ -44,6 +44,8 @@ struct TransitionOptions {
     // easing이 Custom일 때 쓰는 커브다.
     Guid curve;
     AnimationTransitionMode mode = AnimationTransitionMode::Standard;
+    // 본별 블렌드 프로필의 이름이다.
+    StringView boneProfile;
     bool automatic = false;
     float triggerTime = -1.0f;
     float minReentry = -1.0f;
@@ -128,6 +130,7 @@ struct MachineBuilder {
                        writer.WriteEnum("easing", options.easing) &&
                        writer.WriteGuid("customCurve", options.curve) &&
                        writer.WriteEnum("mode", options.mode) &&
+                       writer.WriteText("boneProfile", options.boneProfile) &&
                        writer.WriteBool("automatic", options.automatic) &&
                        writer.WriteFloat("automaticTriggerTime", options.triggerTime) &&
                        writer.WriteFloat("minTimeBeforeReentry", options.minReentry) &&

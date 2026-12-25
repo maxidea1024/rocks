@@ -8,6 +8,7 @@
 #include <AnimationRuntime/PoseBlend.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/RequiredBones.h>
+#include <Core/Assert.h>
 
 namespace rocks::animation_nodes {
 
@@ -20,13 +21,21 @@ Result<void> PoseMixer::Reserve(uint32 count) noexcept {
         return reserved;
     }
 
-    return weights_.TryReserve(count);
+    if (auto reserved = weights_.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    return boneWeights_.TryReserve(count);
 }
 
-Result<void> PoseMixer::Mix(AnimationEvaluateContext& context, Span<const float> weights) noexcept {
+Result<void> PoseMixer::Mix(AnimationEvaluateContext& context, Span<const float> weights,
+                            Span<const float> boneWeights) noexcept {
+    const usize boneCount = context.Bones().BoneCount();
+    ROCKS_ASSERT(boneWeights.IsEmpty() || boneWeights.Size() == weights.Size() * boneCount);
     poses_.Clear();
     curves_.Clear();
     weights_.Clear();
+    boneWeights_.Clear();
     uint32 last = 0;
     for (uint32 index = 0; index < weights.Size(); ++index) {
         if (!context.IsInputEvaluated(index)) {
@@ -44,6 +53,14 @@ Result<void> PoseMixer::Mix(AnimationEvaluateContext& context, Span<const float>
 
         if (auto added = weights_.TryPushBack(weights[index]); !added) {
             return added;
+        }
+
+        if (!boneWeights.IsEmpty()) {
+            if (auto added = boneWeights_.TryPushBack(
+                    boneWeights.Slice(static_cast<usize>(index) * boneCount, boneCount));
+                !added) {
+                return added;
+            }
         }
 
         last = index;
@@ -71,10 +88,15 @@ Result<void> PoseMixer::Mix(AnimationEvaluateContext& context, Span<const float>
         return Result<void>::Success();
     }
 
-    BlendPoses(poses_.View(), weights_.View(), bones, local);
-    if (poses_.Size() == 1) {
-        // 자세 하나는 가중만 곱해져 나온다. 이 자세를 다시 섞는 쪽의 비율이 틀어지지 않게 한다.
-        NormalizePoseRotations(bones, local);
+    if (!boneWeights_.IsEmpty()) {
+        BlendPosesByBone(poses_.View(), boneWeights_.View(), bones, local);
+    } else {
+        BlendPoses(poses_.View(), weights_.View(), bones, local);
+        if (poses_.Size() == 1) {
+            // 자세 하나는 가중만 곱해져 나온다. 이 자세를 다시 섞는 쪽의 비율이 틀어지지 않게
+            // 한다.
+            NormalizePoseRotations(bones, local);
+        }
     }
 
     return BlendCurves(curves_.View(), weights_.View(), output.Value()->Curves());

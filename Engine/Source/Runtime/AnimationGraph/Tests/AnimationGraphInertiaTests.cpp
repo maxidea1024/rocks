@@ -1,6 +1,5 @@
 #include "AnimationGraphSlotTestScene.h"
 
-#include <Animation/BoneBlendProfile.h>
 #include <Animation/Composition/CompositionBlendMode.h>
 #include <AnimationGraph/Nodes/AnimationInertializeNodeProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationInertializeNodeProperties.h>
@@ -30,18 +29,6 @@ struct InertiaScene : SlotScene {
                 AddProfile("Slow", 2.0f));
         condition = Param("Condition", AnimationValueType::Bool, Slot::FromBool(true));
         (void)t.Pose(AnimationOutputNodeKey, {1});
-    }
-
-    // child의 시간만 scale배로 바꾸는 프로필이다.
-    bool AddProfile(StringView name, float scale) noexcept {
-        BoneBlendProfile profile(Memory());
-        profile.name = N(name);
-        profile.mode = BoneBlendProfileMode::TimeFactor;
-        BoneBlendScale bone;
-        bone.boneName = N("child");
-        bone.scale = scale;
-        return profile.bones.TryPushBack(bone) &&
-               clips.skeleton.blendProfiles.TryPushBack(Move(profile)).IsOk();
     }
 
     uint32 AddInertialize(uint32 source, StringView profile = {}) noexcept {

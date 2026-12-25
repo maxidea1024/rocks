@@ -1,10 +1,12 @@
 #include "StateMachineAnimationNode.h"
 #include "../AnimationStateMachineContext.h"
 
+#include <AnimationGraph/AnimationBindContext.h>
 #include <AnimationGraph/AnimationEvaluateContext.h>
 #include <AnimationGraph/AnimationGraphBinding.h>
 #include <AnimationGraph/AnimationInertialRequest.h>
 #include <AnimationGraph/AnimationUpdateContext.h>
+#include <AnimationRuntime/BoneTransitionWeight.h>
 #include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/Pose.h>
 #include <AnimationRuntime/PoseAdditive.h>
@@ -38,8 +40,43 @@ bool RestartsVisibleState(const AnimationMachineTransition& transition,
 
 } // namespace state_machine_node
 
-Result<void> StateMachineNode::Create(const AnimationGraphBinding& binding,
-                                      const Settings& machine) noexcept {
+Result<void> StateMachineShared::Bind(AnimationBindContext& context,
+                                      const AnimationStateMachine& machine) noexcept {
+    Array<Name> missing(profiles_.GetAllocator());
+    for (uint32 index = 0; index < machine.transitions.Size(); ++index) {
+        const Name name = machine.transitions[index].boneProfile;
+        if (name.IsNone()) {
+            continue;
+        }
+
+        const PoseBlendProfile* const profile = context.Bones().FindBlendProfile(name);
+        if (profile != nullptr) {
+            if (auto sized = profiles_.TryResize(machine.transitions.Size()); !sized) {
+                return sized;
+            }
+
+            profiles_[index] = profile;
+            continue;
+        }
+
+        if (missing.Contains(name)) {
+            continue;
+        }
+
+        if (auto added = missing.TryPushBack(name); !added) {
+            return added;
+        }
+
+        if (auto warned = context.WarnMissingBlendProfile(name); !warned) {
+            return warned;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> StateMachineNode::Create(const AnimationGraphBinding& binding, const Settings& machine,
+                                      const Shared& shared) noexcept {
     for (const AnimationMachineTransition& transition : machine.transitions) {
         if (auto checked = CheckEasing(binding, transition.easing); !checked) {
             return checked;
@@ -52,6 +89,12 @@ Result<void> StateMachineNode::Create(const AnimationGraphBinding& binding,
 
     if (auto reserved = search_.TryReserve(machine.junctionCount + 1); !reserved) {
         return reserved;
+    }
+
+    if (shared.HasProfiles()) {
+        if (auto sized = boneWeights_.TryResize(binding.Bones().BoneCount()); !sized) {
+            return sized;
+        }
     }
 
     return requests_.Create(machine.maxRequests, static_cast<uint32>(machine.transitions.Size()));
@@ -86,8 +129,8 @@ bool StateMachineNode::MakesInertialRequests(const Settings& machine) noexcept {
     return false;
 }
 
-Result<void> StateMachineNode::Update(AnimationUpdateContext& update,
-                                      const Settings& machine) noexcept {
+Result<void> StateMachineNode::Update(AnimationUpdateContext& update, const Settings& machine,
+                                      const Shared& shared) noexcept {
     Context context(update, machine);
     // 처음 들어간 갱신이 실패했고 그 뒤로 성공한 갱신이 없으면 하던 일을 이어서 한다.
     const bool continuesEntry = entering_ != 0 && context.LastSucceededUpdate() < entering_;
@@ -121,7 +164,7 @@ Result<void> StateMachineNode::Update(AnimationUpdateContext& update,
         // 분기점에는 섞을 자세가 없다.
         const bool blends =
             !(isFirst && machine.skipFirstTransition) && !machine.states[current_].isJunction;
-        if (auto followed = Follow(update, context, machine, *found, blends); !followed) {
+        if (auto followed = Follow(update, context, machine, shared, *found, blends); !followed) {
             return followed;
         }
     }
@@ -295,8 +338,8 @@ double StateMachineNode::BlendSeconds(const AnimationMachineTransition& transiti
 }
 
 Result<void> StateMachineNode::Follow(AnimationUpdateContext& update, Context& context,
-                                      const Settings& machine, const FoundTransition& found,
-                                      bool blends) noexcept {
+                                      const Settings& machine, const Shared& shared,
+                                      const FoundTransition& found, bool blends) noexcept {
     const AnimationMachineTransition& transition = machine.transitions[found.transition];
     const AnimationMachineState& previous = machine.states[current_];
     const AnimationMachineState& next = machine.states[transition.target];
@@ -329,6 +372,10 @@ Result<void> StateMachineNode::Follow(AnimationUpdateContext& update, Context& c
         if (transition.mode == AnimationTransitionMode::Inertial || restarts) {
             AnimationInertialRequest request;
             request.seconds = transition.seconds;
+            if (shared.Profile(found.transition) != nullptr) {
+                request.boneProfile = transition.boneProfile;
+            }
+
             if (auto asked = update.RequestInertialBlend(request); !asked) {
                 return asked;
             }
@@ -388,11 +435,13 @@ void StateMachineNode::ComputeWeights(const AnimationGraphBinding& binding,
     float remaining = 1.0f;
     for (uint32 index = activeCount_; index > 0; --index) {
         ActiveTransition& active = active_[index - 1];
+        active.ratio = 1.0f;
         active.alpha = 1.0f;
         if (active.seconds > 0.0) {
-            const double ratio = math::Clamp(active.elapsed / active.seconds, 0.0, 1.0);
-            active.alpha = Ease(binding, machine.transitions[active.transition].easing,
-                                static_cast<float>(ratio));
+            active.ratio =
+                static_cast<float>(math::Clamp(active.elapsed / active.seconds, 0.0, 1.0));
+            active.alpha =
+                Ease(binding, machine.transitions[active.transition].easing, active.ratio);
         }
 
         states_[active.to].weight += remaining * active.alpha;
@@ -484,8 +533,28 @@ void StateMachineNode::UpdateInputs(AnimationUpdateContext& update,
     updateInput(current_);
 }
 
-Result<void> StateMachineNode::Evaluate(AnimationEvaluateContext& context,
-                                        const Settings& machine) noexcept {
+void StateMachineNode::BlendTransition(const AnimationEvaluateContext& context,
+                                       const Settings& machine, const Shared& shared,
+                                       const ActiveTransition& active,
+                                       Span<const Transform3f> first,
+                                       Span<const Transform3f> second,
+                                       Span<Transform3f> out) noexcept {
+    const Span<const uint16> bones = context.Required().Evaluate();
+    const PoseBlendProfile* const profile = shared.Profile(active.transition);
+    if (profile == nullptr) {
+        BlendTwoPoses(first, second, 1.0f - active.alpha, bones, out);
+        return;
+    }
+
+    const EasingSettings& easing = machine.transitions[active.transition].easing;
+    EvaluateBoneTransitionWeights(*profile,
+                                  TransitionProgress(context.Binding(), easing, active.ratio),
+                                  bones, boneWeights_.View());
+    BlendTwoPosesPerBone(first, second, boneWeights_.View(), bones, out);
+}
+
+Result<void> StateMachineNode::Evaluate(AnimationEvaluateContext& context, const Settings& machine,
+                                        const Shared& shared) noexcept {
     const AnimationMachineState& current = machine.states[current_];
     if (activeCount_ == 0 && !current.isJunction) {
         auto output = context.TakeInput(current.input);
@@ -515,7 +584,7 @@ Result<void> StateMachineNode::Evaluate(AnimationEvaluateContext& context,
     // 입력은 읽기만 한다.
     const AnimationPoseBuffer& first = context.Input(machine.states[active_[0].from].input);
     const AnimationPoseBuffer& second = context.Input(machine.states[active_[0].to].input);
-    BlendTwoPoses(first.Local(), second.Local(), 1.0f - active_[0].alpha, bones, local);
+    BlendTransition(context, machine, shared, active_[0], first.Local(), second.Local(), local);
     if (auto blended = LerpCurves(curves, first.Curves(), second.Curves(), active_[0].alpha);
         !blended) {
         return blended;
@@ -523,7 +592,7 @@ Result<void> StateMachineNode::Evaluate(AnimationEvaluateContext& context,
 
     for (uint32 index = 1; index < activeCount_; ++index) {
         const AnimationPoseBuffer& next = context.Input(machine.states[active_[index].to].input);
-        BlendTwoPoses(local, next.Local(), 1.0f - active_[index].alpha, bones, local);
+        BlendTransition(context, machine, shared, active_[index], local, next.Local(), local);
         if (auto blended = LerpCurvesTo(curves, next.Curves(), active_[index].alpha); !blended) {
             return blended;
         }

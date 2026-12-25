@@ -45,6 +45,8 @@ struct AnimationStateTransitionProperties {
     ROCKS_PROPERTY(Edit, Category = "Blend") BlendEasing easing = BlendEasing::Hermite;
     // FloatCurveAsset의 id다. easing이 Custom일 때만 쓴다.
     ROCKS_PROPERTY() Guid customCurve;
+    // 스켈레톤의 본별 블렌드 프로필이다. 본마다 섞는 속도나 가중이 달라진다. 비우면 모두 같다.
+    ROCKS_PROPERTY(Edit, Category = "Blend", DisplayName = "Blend Profile") Name boneProfile;
 
     // 컴포넌트의 이벤트로 나가는 이름이다. 비우면 내지 않는다.
     ROCKS_PROPERTY(Edit, Category = "Events", DisplayName = "Started Event") Name startedEvent;

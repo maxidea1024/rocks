@@ -23,7 +23,7 @@ inline constexpr float AlwaysUpdateWeight = 0.00002f;
 class PoseMixer {
 public:
     explicit PoseMixer(Allocator& allocator) noexcept
-        : poses_(allocator), curves_(allocator), weights_(allocator) {
+        : poses_(allocator), curves_(allocator), weights_(allocator), boneWeights_(allocator) {
     }
 
     // 입력 count개를 섞을 자리를 잡는다. 오류: 할당 실패.
@@ -31,13 +31,18 @@ public:
 
     // 이번에 평가한 입력을 weights(입력마다 하나)로 섞는다. 하나뿐이고 가중이 1이면 그대로
     // 넘긴다. 하나도 없으면 참조 pose이고, 가산이면 움직임 없음이다. 오류: 할당 실패.
-    Result<void> Mix(AnimationEvaluateContext& context, Span<const float> weights) noexcept;
+    //
+    // boneWeights를 주면 자세는 본마다 그 가중으로 섞고, 커브만 weights로 섞는다. 입력마다 본
+    // 수만큼 이어져 있고, 평가한 입력의 계산할 본의 칸만 읽는다. 본마다 합이 1이다.
+    Result<void> Mix(AnimationEvaluateContext& context, Span<const float> weights,
+                     Span<const float> boneWeights = {}) noexcept;
 
 private:
     // Mix 하나 안에서만 쓰는 목록이다.
     Array<Span<const Transform3f>> poses_;
     Array<const CurveSet*> curves_;
     Array<float> weights_;
+    Array<Span<const float>> boneWeights_;
 };
 
 } // namespace rocks::animation_nodes
