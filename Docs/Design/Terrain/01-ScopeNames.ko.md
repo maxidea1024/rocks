@@ -67,7 +67,7 @@ Rocks 이름은 Terrain이다(2026-12-15 사용자 결정). UE 이름은 이 테
 | `ULandscapeSplinesComponent` | `TerrainSplinesComponent` | |
 | `ULandscapeSplineControlPoint`·`ULandscapeSplineSegment` | `TerrainSplinePoint`·`TerrainSplineSegment` | |
 | `ALandscapeSplineActor`·`ILandscapeSplineInterface` | `TerrainSplineActor`·`TerrainSplineOwner` | World Partition 지형의 spline(6.1절 5) |
-| `ALandscapeSplineMeshesActor` | `TerrainSplineMeshesActor` | 셀 단위 spline 메시(CR22·CM6 뒤) |
+| `ALandscapeSplineMeshesActor` | `TerrainSplineMeshesActor` | 만든 spline 메시(8.13.5절) |
 | `UControlPointMeshComponent` | `ControlPointMeshComponent` | 일반 이름(카탈로그 그대로) |
 | `ULandscapeMeshProxyComponent` | `TerrainMeshProxyComponent` | HLOD(CM19) |
 | `ULandscapeLayerInfoObject` | `TerrainLayerInfo`(에셋) | 칠 layer 정의 |

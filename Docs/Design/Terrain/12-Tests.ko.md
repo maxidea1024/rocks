@@ -57,7 +57,7 @@
 UE 코드를 실행하지 않는다. 대신 **UE 식을 그대로 옮긴 작은 참조 계산**(시험 안의 단순 구현 — 최적화 없음, 각 줄에 UE 줄 번호 주석)과 `TerrainMerge`·도구 결과를 같은 입력에서 비교한다. 대상:
 
 - 높이·weight 병합 식(5.1절 — `PackHeight`·`PackWeight` layer마다 양자화, 최종 `PackWeightmapPS`), 법선·mip(5.1절).
-- spline 래스터 α 식·segment 삼각형·uint16 잘라내기(6.1절 4). 제어점의 삼각형은 메시가 생기는 TN10b다. spline 시험의 전체 목록은 8.12.8절.
+- spline 래스터 α 식·segment 삼각형·uint16 잘라내기(6.1절 4). 점의 삼각형은 8.13.2절이다. spline 시험의 전체 목록은 8.12.8절과 8.13.9절.
 - 붓 감쇠·세기 규칙(Sculpt dt·Paint gamma·dt 없음)·Sculpt(clay 포함)·Erase·Smooth·Flatten(Terrace 포함)·Noise·Paint target value·exclusive 칠(8장).
 - 합성 읽기(`bCombinedLayersOperation` — 5.1절 10)로 Smooth·Flatten·Erosion·Hydro Erosion·Ramp가 쓰는 차이.
 - LOD 식·강제 우선순위(3.1절)와 grass 인스턴스 수·component 분할 식(6.5절 3).

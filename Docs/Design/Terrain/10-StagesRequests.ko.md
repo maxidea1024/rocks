@@ -20,7 +20,7 @@
 | TN7 | Sculpt 도구 12개(합성 읽기·Flatten eyedropper 포함)·붓 7종·단축키, 기존 지형 가져오기 변환(8.8절) | TN6, ST9c(gizmo가 쓰는 Copy/Paste·Mirror·가져오기 변환만) | 도구별 UE 식 대조 시험, 실제 UI 경로 |
 | TN8 | (8.10절, TN8a–TN8e로 나눈다) Paint 도구·TargetLayers 패널과 칠 layer 썸네일(7.9.7절 — 그리기는 Strata ST8b2)·Create Layer Info 화면·칠 제한·layer 가져오기·내보내기. `TerrainLayerInfo` 새 에셋 만들기 hook(새 layer info 기본)과 `layerName` 태그 hook(2.6절 TN2a 세부) | TN7, TN5 | 칠 시험·화면 |
 | TN9 | (8.11절, TN9a–TN9c로 나눈다) EditLayersStack 패널·메뉴(UE 항목 — 7.5절), 종류를 고르는 창, 도구가 만드는 layer | TN8 | 조작마다 undo 시험·화면 |
-| TN10 | (8.12절, TN10a1–TN10a6으로 나눈다) spline 데이터·래스터·Splines 도구·텍스트 복사·붙이기·`EditorApplySpline`(메시 생성은 CM6 뒤 TN10b) | TN9, ST9c | 래스터 UE 식 대조·화면 |
+| TN10 | (8.12절, TN10a1–TN10a6으로 나눈다) spline 데이터·래스터·Splines 도구·텍스트 복사·붙이기·`EditorApplySpline`(메시는 TN10b1–TN10b3 — 8.13절) | TN9, ST9c | 래스터 UE 식 대조·화면 |
 | TN11 | (6.8절, TN11a–TN11f로 나눈다) grass type·grass map(TNR10)과 그 쿠킹·배치(component 분할)·수명·`SetGrassEnabled` | TN5, TN12, CM6(CM6a2·CM6a4), TNR10. TN11a–TN11c는 렌더러를 기다리지 않는다 | 결정적 배치 시험·화면 |
 | TN12 | 쿠킹(TN12a1–a6 — 9.7절): 렌더 데이터·충돌·가장자리 일치(9.3절 — LOD 그룹 포함)·대상별 빼기·증분 키·저장 압축(TND17). 충돌 쿠킹 형상(`CookHeightfieldShape`)은 소스 높이·칸 재질이 바뀌면 다시 굽거나 떼야 한다(형식만 맞으면 소스와 대조 없이 복원된다 — 물리 12.11절). TN12b(b1–b4 — 9.8절): region 만들기와 격자 바꾸기, 셀마다의 조합 머티리얼, 화면, region마다의 파일 | TN3, TN4, TNR13, (TN12b) CR22 | 쿠킹 결정성·쿠킹 게임에서 같은 결과(1.1절 4 — grass는 TN11 뒤) |
 | TN13 | 내비게이션 heightfield 원소, 지형 아래 채우기, 지형 속성 둘(4.5절) | TN3, TNR7 | navmesh 시험(1.1절 5) |
@@ -88,7 +88,7 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | --- | --- | --- |
 | Strata ST9b(레벨 viewport·구성 요소 트리) | TN6, component Details | 설계 37장, ST9b1–3 막힘 없음 |
 | Strata ST9c(picking·gizmo) | TN7(Copy/Paste·Mirror·가져오기 변환)·TN10 | SP-RN2 스펙 대기 |
-| 카탈로그 CM6(ISM·SplineMesh) | TN10b·TN11 | 대기 |
+| 카탈로그 CM6(ISM·SplineMesh) | TN10b·TN11 | ISM과 휘는 메시의 컴포넌트, 충돌, 굽기는 끝. 화면(CM6a4b, CM6b4)은 렌더러 묶음 뒤 |
 | 카탈로그 CR22(World Partition) | TN12b·TN14 | WS1–WS7 구현됨. TN12b를 시작할 수 있다 |
 | 카탈로그 CR36(HLOD) | TN14 | 없음 |
 | 물리 PA07(heightfield 형상) | TN3 | 물리 PH13(12장) — 지형 세션이 구현(개정 75). TN3은 PH13a·PH13b 뒤, 편집 획 충돌 갱신은 PH13c, TN12 쿠킹은 PH13d |

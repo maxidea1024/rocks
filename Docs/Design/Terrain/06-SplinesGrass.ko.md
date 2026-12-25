@@ -18,10 +18,10 @@
 
 세부는 [8.12절](08-SplineTools.ko.md)이다. 여기는 뼈대만 적는다.
 
-- **소유자.** UE 4·5와 같이 둘이다: region 없는 지형(한 레벨)은 `Terrain`의 splines component, World Partition 지형은 spline Actor다. Rocks는 앞의 것만 둔다(TND24). region마다의 메시 Actor `TerrainSplineMeshesActor`는 TN10b다.
+- **소유자.** UE 4·5와 같이 둘이다: region 없는 지형(한 레벨)은 `Terrain`의 splines component, World Partition 지형은 spline Actor다. Rocks는 앞의 것만 둔다(TND24). 만든 메시는 `TerrainSplineMeshesActor`에 둔다(8.13.5절).
 - **데이터.** `TerrainSplinesComponent`가 제어점(`TerrainSplinePoint`)과 segment(`TerrainSplineSegment`)를 하위 객체로 갖는다. 에디터에만 있다. 게임은 병합한 결과를 쓴다.
 - **곡선.** Core `InterpCurve<Vec3d>`를 쓴다(`SplineComponent`와 같은 타입). 접선은 UE처럼 양끝의 길이와 제어점의 회전에서 만든다.
-- **메시.** 점의 메시는 `ControlPointMeshComponent`, segment의 메시는 `SplineMeshComponent`(카탈로그 CM6)다. CM6 뒤 TN10b다.
+- **메시.** 점의 메시는 `StaticMeshComponent`, segment의 메시는 `SplineMeshComponent`다. 갱신이 `TerrainSplineMeshesActor`에 만든다([8.13절](08-SplineMeshes.ko.md)).
 - **래스터.** `TerrainTools`가 6.1절 4의 식 그대로 spline layer의 데이터(높이, alpha, 마커, 칠 weight)를 쓴다.
 - **갱신.** spline을 고치면 에디터의 병합 처리기가 spline layer를 다시 계산하고, 달라진 component의 병합을 예약한다(UE `RequestSplineLayerUpdate` — `LandscapeEditLayers.cpp:6715`).
 - **텍스트 복사, 붙이기, `EditorApplySpline`.** 6.1절 7과 같다.

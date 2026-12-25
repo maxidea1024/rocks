@@ -23,7 +23,7 @@ Rocks의 월드 스트리밍은 셀로 나누는 일을 쿠킹과 Tryout이 한�
 | 로드되지 않은 칸과 빈 칸의 구별, 붓·Add·Delete의 막기 규칙 | 같다 |
 | 자기 지형의 `neighborEdges` 줄 | 같다. 이웃은 늘 World에 있다 |
 | Move to Region, Move to Current Level | UE도 World Partition에서 끈다. Rocks에는 하위 레벨이 없다 |
-| `TerrainSplineActor` | spline 데이터는 편집 전용이고 늘 로드되는 `Terrain`에 있다. 스트리밍할 것은 메시뿐이고, region마다의 메시 Actor는 TN10b가 만든다 |
+| `TerrainSplineActor` | spline 데이터는 편집 전용이고 늘 로드되는 `Terrain`에 있다. 스트리밍할 것은 메시뿐이고, 칸마다의 메시 Actor가 갖는다(8.13.5절) |
 
 이 가운데 위의 네 줄은 "에디터가 레벨의 일부만 열기"가 생기는 때에 그 기능과 함께 정한다.
 
