@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
@@ -26,6 +27,7 @@
 #include <WorldIntegration/Materials/RuntimeMaterialStore.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 #include <WorldIntegration/Rendering/PostProcessAssetCache.h>
+#include <WorldIntegration/Rendering/RenderSceneResources.h>
 #include <WorldIntegration/Rendering/SparseVolumeStreamingMip.h>
 #include <WorldIntegration/Textures/SparseVolumeTextureRenderInfo.h>
 
@@ -134,15 +136,19 @@ public:
     // component(StaticMeshComponent)를 대기 프리미티브로 넣는다. 연결이 없으면 null id다. 오류:
     // 할당 실패.
     Result<RenderPrimitiveId> AddPrimitive(ObjectHandle component) noexcept;
-    // 프리미티브를 뺀다(추가를 보냈으면 인스턴스 제거를 쌓는다). 모르는 id는 무동작이다.
+    // 프리미티브를 뺀다. 렌더러에 간 인스턴스는 다음 Prepare가 제거를 쌓는다 — 그 전에 같은
+    // 컴포넌트가 같은 메시로 다시 들어오면(렌더 상태 다시 만들기) 새 인스턴스를 보낼 수 있을 때까지
+    // 그대로 그리고, 새 인스턴스의 추가와 같은 packet에서 뺀다(Docs/Design/RocksStrata 49.5절).
+    // 모르는 id는 무동작이다.
     void RemovePrimitive(RenderPrimitiveId primitive) noexcept;
     // 변환 마커를 세운다(아직 추가 전이면 무동작 — 추가 때 최종 변환을 읽는다).
     void MarkTransformDirty(RenderPrimitiveId primitive) noexcept;
     // 다음 변환 갱신에서 이전 변환을 현재 변환으로 둔다(velocity 0 — Docs/Design/Renderer 53.4절).
     // 변환 마커도 함께 세운다. 렌더러가 받아들일 때까지 남는다.
     void ResetSceneVelocity(RenderPrimitiveId primitive) noexcept;
-    // 정적 메시의 RenderLod가 바뀌었을 수 있다고 알린다. 다음 Prepare가 새 LOD를 준비한다.
-    // skinned는 프레임마다 보므로 부르지 않아도 된다. 모르는 id는 무동작이다.
+    // 정적 메시의 RenderLod가 바뀌었을 수 있다고 알린다. 다음 Prepare가 새 LOD를 준비하고, 준비될
+    // 때까지 앞 LOD를 그린다. skinned는 프레임마다 보므로 부르지 않아도 된다. 모르는 id는
+    // 무동작이다.
     void MarkLodDirty(RenderPrimitiveId primitive) noexcept;
 
     // --- 편집 선택(Docs/Design/Renderer 49장 SP-RN2 — 에디터가 부른다) ---
@@ -265,6 +271,15 @@ public:
     // --- 연결(RenderSceneConnection이 부른다) ---
     // 대기 프리미티브를 다시 본다(메시·머티리얼 준비). 오류: 할당 실패.
     Result<void> Prepare() noexcept;
+    // 새 판으로 바뀐 텍스처·머티리얼을 쓰는 광원·sky·구름·볼륨을 다시 보내게 한다(Docs/Design/
+    // RocksStrata 49.4절 5항 — 연결이 BuildFrame 시작에서 부른다).
+    void NoteResourcesRefreshed(const RenderResourceSwap& swap) noexcept;
+    // 마지막 BuildChanges에서 텍스처·머티리얼을 기다리거나 컴포넌트를 읽지 못해 싣지 못한 광원
+    // 수다(렌더러가 아직 옛 값을 쓴다).
+    uint32 PendingLightResources() const noexcept {
+        return pendingTextures_ + unreadLights_;
+    }
+
     // 쌓인 인스턴스 변경(추가·변환·제거)을 arena에 담아 out에 쓴다(전역 메시·머티리얼은 연결 몫).
     Result<void> BuildChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
     // 이번 프레임 단순 요소 집합을 arena에 만든다. 프레임마다 다시 만든다(변경이 아니다).
@@ -321,39 +336,43 @@ private:
     enum class PrimitiveState : uint8 {
         Free,
         Pending,
-        Live
+        Live,
+        // 새 인스턴스의 추가와 함께 제거가 받아들여졌다(다음 Prepare가 자원을 놓고 비운다).
+        Replaced
     };
 
-    // 프리미티브가 잡은 렌더 메시와 section 머티리얼이다.
-    struct PrimitiveUses {
-        explicit PrimitiveUses(Allocator& allocator) noexcept
-            : materials(allocator), materialIds(allocator) {
-        }
+    static constexpr uint32 NoPrimitive = NumericLimits<uint32>::Max();
 
-        RenderMeshKey mesh{};
-        bool meshUsed = false;
-        render::RenderMeshId meshId;
-        // section 순 머티리얼과 렌더 id다(정해지면 채운다).
-        bool materialsUsed = false;
-        Array<SceneMaterialRef> materials;
-        Array<render::RenderMaterialId> materialIds;
-    };
-
-    struct Primitive : PrimitiveUses {
+    struct Primitive {
         explicit Primitive(Allocator& allocator) noexcept
-            : PrimitiveUses(allocator), next(allocator) {
+            : materials(allocator), materialIds(allocator) {
         }
 
         PrimitiveState state = PrimitiveState::Free;
         uint32 generation = 0;
         ObjectHandle component{};
+        // 컴포넌트가 이미 놓은 옛 인스턴스다(Live이고 렌더러에 있다 — 대신할 것이 준비될 때까지만
+        // 그린다). id로는 찾을 수 없다.
+        bool superseded = false;
+        // 이 프리미티브가 대신할 옛 인스턴스의 칸이다(superseded인 항목).
+        uint32 predecessor = NoPrimitive;
+        // predecessor가 LOD만 다른 이 프리미티브의 앞 모습이다. 기다리는 중에 그 LOD로 되돌아가면
+        // 새로 보내지 않고 되살린다.
+        bool canRestorePredecessor = false;
+        // 정적 메시의 LOD를 다시 볼 차례다(MarkLodDirty).
+        bool lodDirty = false;
+        // 이번 packet에 제거를 실었다(대신할 인스턴스의 추가와 함께).
+        bool removeInFlight = false;
         // 정적·skinned 컴포넌트다(38.5d절 RS12d2 — AddPrimitive가 정한다).
         RenderMeshKind kind = RenderMeshKind::Static;
-        // 바꿀 LOD의 메시·머티리얼이다. 모두 준비될 때까지 앞 LOD를 그린다(MeshEditor 13.3절
-        // MXR17).
-        PrimitiveUses next;
-        // LOD를 다시 볼 차례다. 바뀐 LOD로 옮길 때까지 남는다(MarkLodDirty).
-        bool lodDirty = false;
+        RenderMeshKey mesh{};
+        bool meshUsed = false;
+        render::RenderMeshId meshId;
+        // section 순 머티리얼 에셋과 렌더 id다(정해지면 채운다). 준비에 실패한 머티리얼은 사용자를
+        // 쥔 채 id만 null이다(엔진 기본 머티리얼로 그린다) — 고쳐 저장하면 다시 그린다.
+        bool materialsUsed = false;
+        Array<AssetId> materials;
+        Array<render::RenderMaterialId> materialIds;
         render::RenderInstanceId instance;
         bool addSent = false;
         bool addInFlight = false;
@@ -364,6 +383,9 @@ private:
         bool velocityResetInFlight = false;
         uint32 waitFrames = 0;
         bool waitReported = false;
+        // Pending이지만 올 것이 없다(메시가 없거나 로드·올리기가 실패했다). 적재 중으로 세지 않는다
+        // — 고쳐 저장하거나 메시를 바꾸면 컴포넌트가 렌더 상태를 다시 만든다.
+        bool stalled = false;
         // skinned pose 전송(38.5d절 RS12d2): 받아들여진 마지막 skinning frame과 이번 packet에 실은
         // frame이다.
         bool poseSent = false;
@@ -530,18 +552,53 @@ private:
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
-    // 컴포넌트가 지금 그릴 메시와 그 section 머티리얼을 uses에 잡는다. 모두 준비됐으면 참이다.
-    bool PrepareUses(const Primitive& primitive, PrimitiveUses& uses) noexcept;
-    // 컴포넌트의 LOD가 잡은 메시와 다르면 새 LOD를 잡고, 준비되면(또는 실패하면) 바꾼다.
-    void UpdatePrimitiveLod(Primitive& primitive) noexcept;
-    void ReleaseUses(PrimitiveUses& uses) noexcept;
     // World에 꽂은 접점을 모두 뗀다.
     void ClearWorldScenes(World& world) noexcept;
     // 로그에 적을 머티리얼 에셋이다(런타임 머티리얼이면 부모).
     AssetId LoggedMaterialAsset(const SceneMaterialRef& material) const noexcept;
-    // 프리미티브의 인스턴스(있으면)를 빼고 대기로 돌린다. 잡은 자원은 놓고 next를 이어받는다(LOD
-    // 바뀜 — 38.5d절 RS12d2, MeshEditor 13.3절 MXR17).
-    void RestartPrimitive(Primitive& primitive) noexcept;
+    // 메시·머티리얼 사용자를 이번 Prepare 끝에 놓게 넘긴다(같은 자원을 바로 다시 잡으면 로드가
+    // 이어진다).
+    void ReleaseUses(Primitive& primitive) noexcept;
+    void FlushReleasedUses() noexcept;
+    // 컴포넌트가 메시 사본을 아직 받을 수 있는가다(로더가 없으면 도구가 직접 넣는다 — 참).
+    bool AwaitsMeshLoad(ObjectHandle component) const noexcept;
+    // 빈 프리미티브 칸을 잡는다(generation을 올린 Pending). primitives_가 옮겨질 수 있다.
+    Result<uint32> AllocatePrimitive(ObjectHandle component, RenderMeshKind kind) noexcept;
+    void FreePrimitive(uint32 index) noexcept;
+    void FreeInstance(Primitive& primitive) noexcept;
+    // 렌더러에 있는 인스턴스의 제거를 쌓고 칸을 비운다.
+    void DropInstance(uint32 index) noexcept;
+    // 컴포넌트가 놓은 옛 인스턴스를 다음 Prepare까지 맡아 둔다.
+    void HoldInstance(uint32 index) noexcept;
+    // 컴포넌트가 지금 쥔 메시 판이다(로더가 없으면 null — held도 null).
+    const AssetLease* MeshLeaseOf(ObjectHandle component) const noexcept;
+    AssetId MeshAssetOf(ObjectHandle component) const noexcept;
+    // 이 인스턴스가 컴포넌트가 지금 쥔 메시 판을 그리는가다. 아니면 새 메시의 pose·천을 보내지
+    // 않는다(본 수와 순서가 다를 수 있다).
+    bool DrawsComponentMesh(const Primitive& primitive) const noexcept;
+    // 메시·머티리얼 추가가 렌더러에 갔거나 이번 packet에 실린다.
+    bool IsSendable(const Primitive& primitive) const noexcept;
+    // 새 판으로 바뀐 머티리얼 가운데 실패로 비워 둔 section의 것이 있는가다.
+    bool HasRecoveredSection(const Primitive& primitive,
+                             const RenderResourceSwap& swap) const noexcept;
+    void RefreshFailedTerrain(const RenderResourceSwap& swap) noexcept;
+    enum class RestartReason : uint8 {
+        // 그릴 LOD가 바뀌었다(38.5d절 RS12d2, MeshEditor 13.3절 MXR17).
+        LodChanged,
+        // 실패했던 머티리얼이 살아났다.
+        MaterialRecovered
+    };
+    // Live 프리미티브를 대기로 돌린다. 렌더러에 있는 인스턴스는 다른 칸으로 옮겨 새 인스턴스를 보낼
+    // 때까지 그린다. primitives_가 옮겨질 수 있다.
+    void RestartPrimitive(uint32 index, RestartReason reason) noexcept;
+    // Live 프리미티브의 컴포넌트가 다른 LOD를 그리려 하면 대기로 돌린다. primitives_가 옮겨질 수
+    // 있다.
+    void RestartIfLodChanged(uint32 index) noexcept;
+    // 기다리던 LOD에서 앞 LOD(mesh)로 되돌아와 옛 인스턴스를 그대로 쓸 수 있는가다.
+    bool CanRestorePredecessor(const Primitive& primitive,
+                               const RenderMeshKey& mesh) const noexcept;
+    // 대기 프리미티브를 그리던 옛 인스턴스로 되돌린다(잡은 새 LOD의 자원은 놓는다).
+    void RestorePredecessor(Primitive& primitive) noexcept;
     // skinned 프리미티브의 새 skinning frame을 out에 arena 복사로 채운다(실었으면 참 — 같은
     // frame·다른 LOD 배치·본·가중치 수 불일치면 거짓). 오류: arena 할당 실패.
     Result<bool> BuildSkinPose(FrameArena& arena, Primitive& primitive,
@@ -653,6 +710,11 @@ private:
     // 천 렌더 갱신을 만들 때 컴포넌트 천 값을 받는 자리다(천 14.3절 — 결과 배열 재사용).
     ClothSimulationUpdate clothScratch_;
     Array<uint32> freePrimitives_;
+    // 컴포넌트가 놓았지만 아직 빼지 않은 인스턴스의 칸이다(다음 Prepare까지).
+    HashMap<ObjectHandle, uint32> heldInstances_;
+    // 놓기로 했지만 아직 놓지 않은 사용자다(FlushReleasedUses).
+    Array<RenderMeshKey> releasedMeshes_;
+    Array<SceneMaterialRef> releasedMaterials_;
     Array<uint32> instanceGenerations_;
     // 인스턴스 index → 프리미티브 index다(FindComponent — 할당 때 정한다).
     Array<uint32> instancePrimitives_;
@@ -745,6 +807,8 @@ private:
     AssetId skyCubemapInFlight_{};
     // 이번 BuildChanges의 적재 중 지정 cube 수다(pendingLoads에 더한다).
     uint32 pendingTextures_ = 0;
+    // 이번 BuildChanges가 컴포넌트를 읽지 못해 옛 값으로 남은 광원 수다.
+    uint32 unreadLights_ = 0;
     // height fog 다시 보내기(28.2절 — sky와 같은 규칙)다.
     bool fogDirty_ = false;
     bool fogInFlight_ = false;

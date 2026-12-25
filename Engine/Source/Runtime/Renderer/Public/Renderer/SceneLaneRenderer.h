@@ -53,8 +53,9 @@ public:
                       const RendererGpuMaterialHooks& hooks = {}) noexcept;
 
     // 엔진 렌더 자원을 따라가는 판이다(MaterialSystem 11.6절 MDS-3 세부): 집합 둘과 공급자(hooks의
-    // provider가 null이면 resources.Provider())를 resources에서 읽고, Render마다 Project 집합
-    // 교체(epoch)를 따른다. 교체 적용(ApplyShaderUpdates)은 자원 주인이 프레임 맨 앞에서 한다.
+    // provider가 null이면 resources.Provider())를 resources에서 읽고, Render마다 맨 앞에서 교체를
+    // 적용(ApplyShaderUpdates)하고 Project 집합 교체(epoch)를 따른다. 같은 lane의 다른 렌더러(UI)도
+    // 자기 프레임 맨 앞에서 적용해도 된다 — 먼저 온 프레임이 받고 나머지는 집합 비교로 따른다.
     // resources는 Close까지 산다. 오류: Ready가 아님 NotReady, 위 Open의 오류.
     Result<void> Open(RenderLaneContext& context, EngineRenderResources& resources,
                       const SharedConstantSlotTable& slots,

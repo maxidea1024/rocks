@@ -49,6 +49,9 @@ public:
     // 붙은 영역 중 탭 id가 열린 곳에서 그 탭을 앞으로 하고 그 창을 앞으로 낸다. 열린 곳이 없으면
     // 거짓이다. 오류: 탭 앞으로 하기 오류.
     Result<bool> RevealTab(StringView id) noexcept;
+    // RevealTab 뒤 그 탭을 깜빡인다(UE FTabManager::DrawAttention — 다른 창의 명령이 탭으로 데려갈
+    // 때). 결과는 RevealTab과 같다.
+    Result<bool> DrawAttention(StringView id) noexcept;
     // 붙은 영역 어디든 탭 id가 열려 있는지다.
     bool IsTabOpen(StringView id) const noexcept;
     // 붙은 영역 어디든 열린 탭 id를 닫는다(창이 비면 다음 Step에 닫힌다). 닫을 것이 없으면

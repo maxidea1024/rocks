@@ -165,6 +165,50 @@ TEST(WorldIntegration_RenderSceneTerrain) {
     rig.connection->Commit(true);
 }
 
+// 준비에 실패한 머티리얼은 null로 그린다. 고쳐 저장해 새 판이 나오면 그 머티리얼의 추가와 함께 값
+// 교체로 다시 보낸다(Docs/Design/RocksStrata 49.5절).
+TEST(WorldIntegration_RenderSceneTerrainRecoversFailedMaterial) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    RenderTerrainScene* terrain = rig.world->GetRenderTerrainScene();
+    REQUIRE(terrain != nullptr);
+    uint8 pixels[TextureBytes] = {};
+    auto texture = terrain->AddTexture({TextureSize, TextureSize, TextureMips}, pixels);
+    REQUIRE(texture.IsOk());
+    FakeResources::Entry& entry = rig.resources.Ensure(MaterialAsset);
+    entry.state = MaterialRenderState::Failed;
+    const AssetId materials[1] = {MaterialAsset};
+    auto component =
+        terrain->AddComponent(TerrainValues(texture.Value(), 0.0), materials, AssetId{});
+    REQUIRE(component.IsOk());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.terrainAdds.Size() == 1);
+    const render::RenderTerrainAdd& add = frame.packets[0].changes.terrainAdds[0];
+    REQUIRE(add.desc.materials.Size() == 1);
+    CHECK(add.desc.materials[0].IsNull());
+    const render::RenderTerrainId id = add.id;
+    rig.connection->Commit(true);
+    CHECK(entry.users == 1);
+
+    entry.state = MaterialRenderState::Ready;
+    rig.resources.listedMaterials[0] = MaterialAsset;
+    REQUIRE(rig.Frame(frame));
+    const render::SceneChangeList& changes = frame.packets[0].changes;
+    REQUIRE(changes.materialAdds.Size() == 1 && changes.terrainUpdates.Size() == 1);
+    CHECK(changes.terrainUpdates[0].id == id);
+    REQUIRE(changes.terrainUpdates[0].desc.materials.Size() == 1);
+    CHECK(changes.terrainUpdates[0].desc.materials[0] == changes.materialAdds[0].id);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.terrainUpdates.IsEmpty());
+    rig.connection->Commit(true);
+    terrain->RemoveComponent(component.Value());
+    terrain->RemoveTexture(texture.Value());
+    REQUIRE(rig.Frame(frame));
+    rig.connection->Commit(true);
+}
+
 // heightmap 크기·내용 revision(Renderer 45.2.9절): 값은 삽입 텍스처 등록부에서 채우고(공급자 값은
 // 무시한다), 사각형 갱신은 revision을 올려 그 텍스처를 쓰는 component를 값 교체로 다시 보낸다(다른
 // 텍스처의 component는 그대로다).

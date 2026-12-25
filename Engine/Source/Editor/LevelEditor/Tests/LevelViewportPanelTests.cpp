@@ -1,7 +1,10 @@
 #include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
+#include "../../../Runtime/RenderBase/Tests/RecordingDevice.h"
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Outliner/OutlinerActions.h"
 #include "../Private/Outliner/OutlinerLevelTarget.h"
+#include "../Private/Selection/LevelEditorCommands.h"
+#include "../Private/Viewport/LevelThumbnail.h"
 #include "../Private/Viewport/LevelViewportGizmo.h"
 #include "../Private/Viewport/LevelViewportPanel.h"
 #include "../Private/Viewport/LevelViewportToolbar.h"
@@ -13,12 +16,14 @@
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Menus/ShellMenuToolBar.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
+#include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/ShellLightingState.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorViewport/EditorViewportCommands.h>
@@ -28,11 +33,18 @@
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
+#include <RenderBase/RenderLane.h>
+#include <Renderer/Renderer.h>
+#include <Renderer/RendererGpu.h>
+#include <Renderer/SceneLaneRenderer.h>
+#include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiRender/LaneUiRenderer.h>
+#include <UiRender/UiLaneRenderer.h>
 #include <Platform/PlatformMath.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
@@ -170,10 +182,11 @@ struct ViewportPanelScene {
     explicit ViewportPanelScene(AssetEnv& env) noexcept
         : allocator(env.allocator), base(env, "viewport-panel-project", "viewport-panel-engine"),
           commands(env.allocator), set(env.allocator), play(env.allocator), generic(env.allocator),
-          views(env.allocator), tracker(env.allocator) {
+          level(env.allocator), views(env.allocator), tracker(env.allocator) {
     }
 
     ~ViewportPanelScene() {
+        levelToken.Reset();
         genericToken.Reset();
         playToken.Reset();
         token.Reset();
@@ -216,9 +229,20 @@ struct ViewportPanelScene {
         playToken = Move(playRegistered.Value());
         if (!generic.Add(GenericDeleteCommand, Invariant("Delete"), Invariant("Deletes"),
                          {.primary = {.key = input::Key::Delete}, .secondary = {}},
-                         Invariant("Test"))) {
+                         Invariant("Test")) ||
+            !generic.Add(GenericSelectAllCommand, Invariant("Select All"), Invariant("Selects"),
+                         {.primary = {.key = input::Key::A, .control = true}, .secondary = {}},
+                         Invariant("Test")) ||
+            !DefineLevelEditorCommands(level)) {
             return false;
         }
+
+        auto levelRegistered = commands.RegisterSet(LevelEditorCommandSetName, level);
+        if (!levelRegistered) {
+            return false;
+        }
+
+        levelToken = Move(levelRegistered.Value());
 
         auto genericRegistered = commands.RegisterSet(GenericCommandSetName, generic);
         if (!genericRegistered) {
@@ -246,9 +270,11 @@ struct ViewportPanelScene {
     ui::CommandSet set;
     ui::CommandSet play;
     ui::CommandSet generic;
+    ui::CommandSet level;
     CommandSetToken token;
     CommandSetToken playToken;
     CommandSetToken genericToken;
+    CommandSetToken levelToken;
     SceneViewRegistry views;
     LevelViewportTracker tracker;
     UniquePtr<EditorLevelSession> levels;
@@ -390,6 +416,135 @@ TEST(LevelViewportPanel_CommandsHintsAndViews) {
     REQUIRE(scene.levels->Close(true));
 }
 
+// 레벨 썸네일은 viewport 가운데의 정사각형을 담는다(52.4절 16).
+TEST(LevelThumbnail_CropsViewportToSquare) {
+    constexpr int32 ImageSize = 256;
+    constexpr double Tolerance = 1.0e-9;
+    EditorViewportCamera camera;
+    camera.fovDegrees = 90.0;
+    // 가로가 두 배면 정사각형의 화각은 세로 화각이다.
+    EditorViewportCamera cropped = LevelThumbnailCamera(camera, IntVec2(800, 400), ImageSize);
+    CHECK(math::Abs(math::Tan(math::DegreesToRadians(cropped.fovDegrees * 0.5)) - 0.5) <=
+          Tolerance);
+    CHECK(cropped.perspective.location == camera.perspective.location);
+    CHECK(LevelThumbnailCamera(camera, IntVec2(400, 800), ImageSize).fovDegrees == 90.0);
+    CHECK(LevelThumbnailCamera(camera, IntVec2(), ImageSize).fovDegrees == 90.0);
+
+    // 직교는 짧은 변의 길이가 그림 한 변에 담긴다.
+    camera.type = EditorViewportType::Top;
+    cropped = LevelThumbnailCamera(camera, IntVec2(800, 400), ImageSize);
+    CHECK(math::Abs(cropped.OrthoUnitsPerPixel() * ImageSize -
+                    camera.OrthoUnitsPerPixel() * 400.0) <= Tolerance);
+}
+
+// 지금 viewport에 열린 레벨만 찍을 수 있다.
+TEST(LevelThumbnail_NeedsOpenLevel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    const auto errorOf = [&scene, &env](uint64 level) noexcept {
+        return MakeLevelThumbnail({.allocator = env.allocator, .asset = FixedId(level), .type = {}},
+                                  scene.tracker)
+            .Error();
+    };
+    CHECK(errorOf(ViewportPanelLevelId) == ErrorCode::Unsupported);
+
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    const LevelViewportPanelArgs args{
+        .views = &scene.views, .commands = &scene.commands, .tracker = &scene.tracker};
+    auto panel = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                        shaper.Value(), args);
+    REQUIRE(panel);
+    REQUIRE(panel.Value()->Initialize());
+    CHECK(errorOf(ViewportPanelLevelId) == ErrorCode::Unsupported);
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+    CHECK(errorOf(ViewportPanelLevelId + 1) == ErrorCode::Unsupported);
+    // 맞는 레벨이면 장면 렌더 서비스가 있어야 한다.
+    CHECK(errorOf(ViewportPanelLevelId) == ErrorCode::NotReady);
+    REQUIRE(scene.levels->Close(true));
+    CHECK(errorOf(ViewportPanelLevelId) == ErrorCode::Unsupported);
+    panel.Value().Reset();
+}
+
+// 찍는 중에 레벨이 닫히면 view를 놓고 끝난다. 다 찍기 전에 버려도 남는 것이 없다.
+TEST(LevelThumbnail_StopsWhenLevelCloses) {
+    constexpr int32 ImageSize = 256;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    const LevelViewportPanelArgs args{
+        .views = &scene.views, .commands = &scene.commands, .tracker = &scene.tracker};
+    auto panel = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                        shaper.Value(), args);
+    REQUIRE(panel);
+    REQUIRE(panel.Value()->Initialize());
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+
+    render::testing::RecordingDevice device(env.allocator);
+    render::RenderLane lane(env.allocator, device);
+    render::RenderLaneConfig config;
+    config.mode = render::RenderLaneMode::Inline;
+    config.hangTimeoutMs = 0;
+    REQUIRE(lane.Start(config));
+    {
+        ui::UiLaneRenderer uiLane(env.allocator);
+        ui::LaneUiRenderer renderer(env.allocator, lane, uiLane);
+        WorkerScheduler scheduler(env.allocator);
+        render::SceneLaneRenderer sceneLane(
+            env.allocator, render::RendererDesc{&scheduler, render::DefaultFrameSlots},
+            render::RendererGpuDesc{});
+        ShellSceneRendering scenes(env.allocator, lane, device, sceneLane, renderer);
+        const AssetThumbnailArgs thumbnail{.allocator = env.allocator,
+                                           .asset = FixedId(ViewportPanelLevelId),
+                                           .type = {},
+                                           .preview = {.scenes = &scenes},
+                                           .maxSize = ImageSize};
+        auto target = scenes.CreateRenderTarget(static_cast<uint32>(ImageSize),
+                                                static_cast<uint32>(ImageSize));
+        REQUIRE(target);
+
+        auto made = MakeLevelThumbnail(thumbnail, scene.tracker);
+        REQUIRE(made);
+        AssetThumbnailJob& job = *made.Value();
+        IntVec2 size;
+        auto prepared = job.Prepare(size);
+        REQUIRE(prepared);
+        CHECK(prepared.Value());
+        CHECK(size == IntVec2(ImageSize, ImageSize));
+        REQUIRE(job.Draw(target.Value()));
+        CHECK(scenes.Views().ViewCount(*scene.levels->GetWorld()) == 1);
+        auto drawn = job.IsDrawn();
+        REQUIRE(drawn);
+        CHECK(!drawn.Value());
+        REQUIRE(scene.levels->Close(true));
+        CHECK(scenes.Views().Size() == 0);
+        CHECK(job.IsDrawn().Error() == ErrorCode::Unsupported);
+        CHECK(job.Prepare(size).Error() == ErrorCode::Unsupported);
+        // 다시 열어도 앞의 일감은 끝난 것이다.
+        REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+        CHECK(job.Draw(target.Value()).Error() == ErrorCode::Unsupported);
+        made.Value().Reset();
+
+        auto dropped = MakeLevelThumbnail(thumbnail, scene.tracker);
+        REQUIRE(dropped);
+        REQUIRE(dropped.Value()->Draw(target.Value()));
+        dropped.Value().Reset();
+        CHECK(scenes.Views().Size() == 0);
+        REQUIRE(scene.levels->Close(true));
+        scenes.ReleaseRenderTarget(target.Value());
+    }
+
+    REQUIRE(lane.Shutdown());
+    panel.Value().Reset();
+}
+
 // 다시 구울 물체가 있으면 왼쪽 위에 알린다(Docs/Design/Ignis 14.16.7절).
 TEST(LevelViewportPanel_ShowsUnbuiltLighting) {
     AssetEnv env;
@@ -414,6 +569,8 @@ TEST(LevelViewportPanel_ShowsUnbuiltLighting) {
         CHECK(panel.LightingNoticeText() == "LIGHTING NEEDS TO BE REBUILT (3 unbuilt objects)");
         lighting.Set(12);
         CHECK(panel.LightingNoticeText() == "LIGHTING NEEDS TO BE REBUILT (12 unbuilt objects)");
+        lighting.Set(1);
+        CHECK(panel.LightingNoticeText() == "LIGHTING NEEDS TO BE REBUILT (1 unbuilt object)");
         lighting.Set(0);
         CHECK(panel.LightingNoticeText().IsEmpty());
     }
@@ -531,6 +688,63 @@ TEST(LevelViewportPanel_FrameRequestAndDeleteKey) {
           world->IsPendingDestroy(elsewhere.created));
     CHECK(!world->GetOwningActor(placed.created).IsNull());
     CHECK(!pressDelete());
+
+    made.Value().Reset();
+    REQUIRE(scene.levels->Close(true));
+}
+
+// viewport가 받는 선택·보이기 단축키다(44.4.2절 5): Ctrl+A·Escape·H·Ctrl+H.
+TEST(LevelViewportPanel_SelectionAndVisibilityKeys) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    ViewportPanelTryout tryout;
+    const LevelViewportPanelArgs args{.views = &scene.views,
+                                      .commands = &scene.commands,
+                                      .tryout = &tryout,
+                                      .tracker = &scene.tracker};
+    auto made = SharedPtr<LevelViewportPanel>::TryMake(env.allocator, env.allocator, *scene.levels,
+                                                       shaper.Value(), args);
+    REQUIRE(made);
+    LevelViewportPanel& panel = *made.Value();
+    REQUIRE(panel.Initialize());
+    const auto press = [&panel](ui::KeyChord chord) noexcept {
+        return panel
+            .OnKeyEvent(
+                ui::KeyEvent{.input = input::InputEvent::KeyDown(chord.key), .chord = chord})
+            .IsHandled();
+    };
+    constexpr ui::KeyChord All{.key = input::Key::A, .control = true};
+    constexpr ui::KeyChord Hide{.key = input::Key::H};
+    constexpr ui::KeyChord ShowAll{.key = input::Key::H, .control = true};
+    constexpr ui::KeyChord None{.key = input::Key::Escape};
+    CHECK(!press(All) && !press(Hide) && !press(ShowAll) && !press(None));
+
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+    const OutlinerEditTarget target = MakeOutlinerLevelTarget(env.allocator, *scene.levels);
+    const CommandResult first =
+        OutlinerActions::PlaceActor(target, scene.levels->Document()->Revision(),
+                                    ObjectTypeIdOf<Actor>(), "Actor", Vec3d(), false);
+    const CommandResult second =
+        OutlinerActions::PlaceActor(target, scene.levels->Document()->Revision(),
+                                    ObjectTypeIdOf<Actor>(), "Actor", Vec3d(), false);
+    REQUIRE(first.IsSuccess() && second.IsSuccess());
+    const SelectionSet& selection = scene.levels->Document()->Selection();
+    World* world = scene.levels->GetWorld();
+    CHECK(press(None) && selection.Count() == 0);
+    // 고른 것이 없으면 숨길 것이 없다.
+    CHECK(!press(Hide));
+    CHECK(press(All) && selection.Count() == 2);
+    CHECK(press(Hide));
+    CHECK(world->IsActorTemporarilyHiddenInEditor(first.created) &&
+          world->IsActorTemporarilyHiddenInEditor(second.created));
+    CHECK(press(ShowAll));
+    CHECK(!world->IsActorTemporarilyHiddenInEditor(first.created) &&
+          !world->IsActorTemporarilyHiddenInEditor(second.created));
 
     made.Value().Reset();
     REQUIRE(scene.levels->Close(true));
@@ -752,6 +966,23 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     CHECK(gizmo->Hovered() == EditorViewportGizmoPart::TranslateX);
     gizmo->OnHover(Optional<EditorViewportPointer>());
     CHECK(gizmo->Hovered() == EditorViewportGizmoPart::None);
+
+    // 손잡이를 쥔 동안 편집 키(H·Escape·Delete)는 받지 않는다 — 받으면 gizmo 기록에 들어가 놓을 때
+    // 되돌려진다.
+    {
+        const auto press = [&panel](input::Key key) noexcept {
+            return panel
+                .OnKeyEvent(ui::KeyEvent{.input = input::InputEvent::KeyDown(key),
+                                         .chord = ui::KeyChord{.key = key}})
+                .IsHandled();
+        };
+        CHECK(gizmo->OnLeftDown(pointer));
+        CHECK(gizmo->IsDragging());
+        CHECK(!press(input::Key::H) && !press(input::Key::Escape) && !press(input::Key::Delete));
+        gizmo->OnLeftUp(pointer);
+        CHECK(!world->IsActorTemporarilyHiddenInEditor(child.created));
+        CHECK(scene.levels->Document()->Selection().Contains(child.created));
+    }
 
     // Alt 누름은 받지 않는다(카메라 궤도 — Alt 복제 끌기는 ST9c3).
     TransactionHistory& history = scene.levels->Document()->History();

@@ -1,7 +1,9 @@
 #include <Platform/PlatformMath.h>
 #include <AssetRuntime/AssetTypeHooks.h>
+#include <AssetRuntime/PackageFormat.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Material/Material.generated.h>
@@ -16,6 +18,7 @@
 #include <Material/MaterialFunctionBase.generated.h>
 #include <Material/MaterialFunctionInstance.generated.h>
 #include <Material/MaterialFunctionInstance.h>
+#include <Material/MaterialFunctionLibraryTags.h>
 #include <Material/MaterialGraphReferences.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
@@ -38,6 +41,10 @@
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.h>
+#include <MaterialSchema/Nodes/Functions/FunctionInputProperties.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionInputProperties.h>
+#include <MaterialSchema/Nodes/Functions/FunctionOutputProperties.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionOutputProperties.h>
 #include <MaterialSchema/Nodes/Functions/MaterialSampleProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/MaterialSampleProperties.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.generated.h>
@@ -968,6 +975,94 @@ TEST(Material_ArrayElementReferencesAreCollected) {
         return found && found.Value().count == 2 && found.Value().node == Guid(0x21, 1) &&
                found.Value().type == source.Names()->TryIntern(NodeType).Value();
     }));
+    registrations.Clear();
+}
+
+// 라이브러리에 드러낸 General 함수만 색인 태그를 남긴다(MaterialEditor 9.2절 MEN2b): 분류마다
+// 하나, 이름, 설명(긴 값은 글자 경계에서 자름), 입력의 핀 타입, 출력 표시.
+TEST(Material_FunctionLibraryTags) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    RootRef<Package> package;
+    const ObjectHandle function = MakeAsset<MaterialFunction>(env, 0x6b0, package);
+    REQUIRE(!function.IsNull());
+    AssetTypeHookTable table(env.allocator, env.types);
+    Array<AssetTypeHookRegistration> registrations(env.allocator);
+    REQUIRE(RegisterMaterialAssetHooks(table, registrations));
+
+    const auto edit = [&](auto&& change) noexcept {
+        return asset_test::WithBorrow<MaterialFunction>(source, function,
+                                                        [&](MaterialFunction& value) noexcept {
+                                                            change(value);
+                                                            return true;
+                                                        });
+    };
+    // 태그를 모아 look에 넘긴다.
+    const auto collect = [&](auto&& look) noexcept {
+        AssetTagSink sink(env.allocator);
+        CHECK(table.CollectTags(source, source.OwnerAccess(), function, TypeOf<MaterialFunction>(),
+                                asset_test::FixedId(0x6b0), sink));
+        look(sink.Tags());
+    };
+    const auto count = [](Span<const PackageTag> tags, StringView key, StringView value) noexcept {
+        usize found = 0;
+        for (const PackageTag& tag : tags) {
+            found += tag.key.View() == key && tag.value.View() == value ? 1 : 0;
+        }
+
+        return found;
+    };
+
+    // 세 byte 글자로 상한을 넘긴다(상한은 3의 배수가 아니다).
+    constexpr StringView Letter = "\xEA\xB0\x80";
+    constexpr usize Letters = PackageMaxStringBytes / 3 + 1;
+    REQUIRE(edit([&](MaterialFunction& value) noexcept {
+        material::FunctionInputProperties scalar(source.ObjectAllocator());
+        scalar.inputType = material::FunctionInputType::Scalar;
+        material::FunctionInputProperties texture(source.ObjectAllocator());
+        texture.inputType = material::FunctionInputType::Texture2D;
+        material::FunctionOutputProperties output(source.ObjectAllocator());
+        value.graph.domain = source.Names()->TryIntern("MaterialFunction").Value();
+        CHECK(AddGraphNode(env, value.graph, Guid{0x31, 1}, "Material.FunctionInput", scalar));
+        CHECK(AddGraphNode(env, value.graph, Guid{0x31, 2}, "Material.FunctionInput", scalar));
+        CHECK(AddGraphNode(env, value.graph, Guid{0x31, 3}, "Material.FunctionInput", texture));
+        CHECK(AddGraphNode(env, value.graph, Guid{0x31, 4}, "Material.FunctionOutput", output));
+        for (const StringView category : {"Blends", "", "Math|Color"}) {
+            String text(source.ObjectAllocator());
+            CHECK(text.TryAssign(category) && value.libraryCategories.TryPushBack(Move(text)));
+        }
+
+        CHECK(value.userExposedCaption.TryAssign("Soft Blend"));
+        for (usize index = 0; index < Letters; ++index) {
+            CHECK(value.description.TryAppend(Letter));
+        }
+    }));
+    collect([](Span<const PackageTag> tags) noexcept { CHECK(tags.IsEmpty()); });
+
+    REQUIRE(edit([](MaterialFunction& value) noexcept { value.exposeToLibrary = true; }));
+    collect([&](Span<const PackageTag> tags) noexcept {
+        CHECK(count(tags, MaterialFunctionLibraryTagKey, MaterialFunctionLibraryTagValue) == 1);
+        CHECK(count(tags, MaterialFunctionCategoryTagKey, "Blends") == 1);
+        CHECK(count(tags, MaterialFunctionCategoryTagKey, "Math|Color") == 1);
+        CHECK(count(tags, MaterialFunctionCaptionTagKey, "Soft Blend") == 1);
+        CHECK(count(tags, MaterialFunctionInputTagKey, "Float1") == 1);
+        CHECK(count(tags, MaterialFunctionInputTagKey, "Texture2D") == 1);
+        CHECK(count(tags, MaterialFunctionOutputTagKey, "Any") == 1);
+        // 분류 둘, 입력 타입 둘, 나머지는 하나씩이다.
+        CHECK(tags.Size() == 8);
+        for (const PackageTag& tag : tags) {
+            if (tag.key.View() == MaterialFunctionDescriptionTagKey) {
+                CHECK(tag.value.View().ByteCount() == (Letters - 1) * Letter.ByteCount());
+            }
+        }
+    });
+
+    REQUIRE(edit([](MaterialFunction& value) noexcept {
+        value.usage = material::MaterialFunctionUsage::Layer;
+    }));
+    collect([](Span<const PackageTag> tags) noexcept { CHECK(tags.IsEmpty()); });
     registrations.Clear();
 }
 

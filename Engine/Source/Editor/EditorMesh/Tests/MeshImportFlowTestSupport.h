@@ -31,6 +31,9 @@ public:
     void RequestClose() noexcept override {
     }
 
+    void RequestToolBarRebuild() noexcept override {
+    }
+
     void ShowError(const Text& title, const Text& text) noexcept override {
         ++errors;
         CHECK(ShowsAs(title, title_));

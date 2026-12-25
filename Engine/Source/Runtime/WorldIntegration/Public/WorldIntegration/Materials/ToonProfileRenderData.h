@@ -12,8 +12,8 @@ class ToonProfile;
 struct ObjectAccessContext;
 
 // ToonProfile 에셋 하나를 렌더러에 보낼 값으로 바꾼 것이다(Docs/Design/ToonShading 5절).
-// MaterialRenderCache가 만들고 장면 연결이 profile 추가 명령에 복사한다. 렌더 머티리얼이 Ready가 된
-// 뒤에는 바꾸지 않는다.
+// MaterialRenderCache가 만들고 장면 연결이 profile 추가·갱신 명령에 복사한다. 렌더 머티리얼이
+// Ready가 된 뒤에는 patterns만 바뀐다(패턴 텍스처의 새 판 — Docs/Design/RocksStrata 49.4절).
 struct ToonProfileRenderData {
     static constexpr uint32 PatternCount = 3;
 

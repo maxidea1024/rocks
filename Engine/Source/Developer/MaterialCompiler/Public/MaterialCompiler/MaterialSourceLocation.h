@@ -10,8 +10,12 @@ namespace rocks::material {
 struct MaterialSourceLocation {
     // 생성 파일의 줄 번호(1부터)다.
     uint32 line = 0;
-    // 그 줄의 값을 처음 낸 노드다(IR 원인 위치 — 6.8절).
+    // 그 줄의 값을 처음 낸 노드다(IR 원인 위치 — 6.8절). Custom 함수의 줄이면 그 함수를 처음 부른
+    // Custom 노드다. 머티리얼 함수 안의 노드면 펼친 사본의 id이고, 부른 노드는
+    // MaterialTranslation::expandedSites에서 찾는다.
     Guid node;
+    // Custom 노드가 쓴 HLSL 안의 줄 번호(1부터)다. 그 밖의 줄은 0이다.
+    uint32 codeLine = 0;
 };
 
 } // namespace rocks::material

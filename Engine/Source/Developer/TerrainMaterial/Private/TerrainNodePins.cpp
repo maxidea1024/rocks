@@ -172,8 +172,8 @@ Result<void> NewGrassOutputProperties(nodegraph::NodePropertyWriter& writer,
         return Result<void>::Failure(bytes.Error());
     }
 
-    const Span<const uint8> elements[] = {bytes.Value().View()};
-    return writer.WriteStructArray("grassTypes", schema, elements);
+    return writer.WriteRecordArray("grassTypes", schema,
+                                   Span<const Array<uint8>>(&bytes.Value(), 1));
 }
 
 } // namespace rocks::terrain_material

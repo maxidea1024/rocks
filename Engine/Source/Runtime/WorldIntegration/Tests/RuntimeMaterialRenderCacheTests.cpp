@@ -1,6 +1,8 @@
 #include "RuntimeMaterialTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <MaterialSchema/MaterialParameterCopy.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
@@ -417,6 +419,105 @@ TEST(WorldIntegration_RuntimeMaterialCacheAllocationRetry) {
     }
 
     CHECK(finished);
+}
+
+// 부모의 새 판: 파라미터 순서가 바뀌어도 값과 텍스처 칸이 같은 파라미터를 따라가고, 새 사본을
+// 렌더러가 받을 때까지 옛 판을 놓지 못하게 한다. 텍스처의 새 판은 그 칸만 바꾼다.
+TEST(WorldIntegration_RuntimeMaterialCacheRefreshed) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.ParentReady();
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    REQUIRE(bench.store.SetTexture(bench.id, bench.parent.Named("Weights"),
+                                   RuntimeMaterialTexture(FirstTexture)));
+    REQUIRE(bench.store.SetScalar(bench.id, bench.parent.Named("Wetness"), 0.5f));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    bench.cache.MarkSent(bench.id);
+    CHECK(!bench.cache.HasPendingRefresh());
+
+    // 새 부모 판: Snow가 없어져 그 뒤 파라미터의 번호가 하나씩 당겨진다.
+    constexpr uint32 newWeights = WeightsParameter - 1;
+    constexpr uint32 newDetail = DetailParameter - 1;
+    auto parameters =
+        material::TryCopyMaterialParameters(bench.parent.parameters.View(), bench.allocator);
+    REQUIRE((parameters && parameters.Value().TryRemoveAt(SnowParameter)));
+    Array<material::MaterialArtifact> artifacts(bench.allocator);
+    REQUIRE(artifacts.TryEmplaceBack(bench.allocator));
+    for (const uint32 parameter : {newWeights, newDetail}) {
+        material::MaterialTextureSlot slot;
+        slot.source = material::MaterialTextureSource::Parameter;
+        slot.kind = material::MaterialTextureKind::Texture2D;
+        slot.parameter = parameter;
+        slot.texture = 0;
+        REQUIRE(artifacts[0].textures.TryPushBack(slot));
+    }
+
+    render::RenderMaterialDesc next = bench.resources.materialDesc;
+    next.parameters = parameters.Value().View();
+    next.artifacts = artifacts.View();
+    bench.resources.Ensure(ParentAsset).desc = &next;
+    RenderResourceSwap swap(bench.allocator);
+    REQUIRE(swap.materials.TryPushBack(ParentAsset));
+    const render::RenderMaterialDesc* const sent = bench.Info().desc;
+    bench.cache.NoteRefreshed(swap);
+    CHECK(bench.cache.IsRebuildPending(bench.id) && bench.cache.HasPendingRefresh());
+    CHECK(bench.Info().desc == sent && !bench.cache.HasUnsentValues(bench.id));
+    bench.cache.Update();
+    CHECK(!bench.cache.IsRebuildPending(bench.id) && bench.cache.HasPendingRefresh());
+    REQUIRE((bench.Info().desc != nullptr && bench.Info().desc != sent));
+    const render::RenderMaterialDesc& desc = *bench.Info().desc;
+    CHECK(desc.parameters[WetnessParameter].defaults[0] == 0.5);
+    CHECK(desc.parameters[newDetail].texture == 0);
+    CHECK(desc.textures[desc.parameters[newWeights].texture].slot ==
+          bench.resources.TextureSlot(FirstTexture));
+    bench.cache.MarkSent(bench.id);
+    CHECK(!bench.cache.HasPendingRefresh());
+
+    // 텍스처의 새 판: 크기를 다시 읽는다.
+    constexpr uint32 newWidth = 1024;
+    bench.resources.Ensure(FirstTexture).textureWidth = newWidth;
+    swap.Clear();
+    REQUIRE(swap.textures.TryPushBack(FirstTexture));
+    bench.cache.NoteRefreshed(swap);
+    bench.cache.Update();
+    CHECK(bench.cache.HasUnsentValues(bench.id) && bench.cache.HasPendingRefresh());
+    const render::RenderMaterialDesc& resized = *bench.Info().desc;
+    CHECK(resized.textureExtents[resized.parameters[newWeights].texture].width == newWidth);
+    bench.cache.MarkSent(bench.id);
+
+    // 셰이더가 읽지 못하는 차원이 되면 부모 텍스처로 그리고, 다시 고치면 돌아온다.
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready,
+                     graphics::TextureDimension::TextureCube);
+    bench.cache.NoteRefreshed(swap);
+    bench.cache.Update();
+    CHECK(bench.Info().desc->parameters[newWeights].texture == 0);
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    bench.cache.NoteRefreshed(swap);
+    bench.cache.Update();
+    CHECK(bench.Info().desc->parameters[newWeights].texture != 0);
+
+    bench.cache.Release(bench.id);
+    CHECK(bench.resources.Find(FirstTexture)->users == 0 &&
+          bench.resources.Find(ParentAsset)->users == 0);
+}
+
+// 실패한 부모를 고쳐 저장하면 런타임 머티리얼도 살아난다.
+TEST(WorldIntegration_RuntimeMaterialCacheParentRecovers) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.resources.Ensure(ParentAsset).state = MaterialRenderState::Failed;
+    REQUIRE(bench.cache.Acquire(bench.id));
+    REQUIRE(bench.Info().state == MaterialRenderState::Failed);
+    bench.ParentReady();
+    bench.cache.Update();
+    CHECK(bench.Info().state == MaterialRenderState::Failed);
+    RenderResourceSwap swap(bench.allocator);
+    REQUIRE(swap.materials.TryPushBack(ParentAsset));
+    bench.cache.NoteRefreshed(swap);
+    bench.cache.Update();
+    CHECK(bench.Info().state == MaterialRenderState::Ready);
+    // 렌더러에 보낸 것이 없으므로 옛 판을 붙잡지 않는다.
+    CHECK(!bench.cache.HasPendingRefresh());
 }
 
 } // namespace runtime_material_render_cache_tests_file

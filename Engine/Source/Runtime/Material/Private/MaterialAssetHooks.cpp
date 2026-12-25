@@ -1,6 +1,7 @@
 #include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/PackageFormat.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
@@ -15,14 +16,19 @@
 #include <Material/MaterialFunction.h>
 #include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialFunctionInstance.generated.h>
+#include <Material/MaterialFunctionLibraryTags.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialStaticVariantRule.h>
 #include <Material/MaterialUnknownNodes.h>
 #include <MaterialSchema/MaterialAssetReference.generated.h>
+#include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/MaterialNodeLibrary.h>
+#include <MaterialSchema/MaterialPinType.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionInputPinType.h>
+#include <MaterialSchema/Nodes/Functions/FunctionInputProperties.generated.h>
 #include <MaterialSchema/Nodes/Functions/MaterialSampleProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
@@ -304,6 +310,117 @@ Result<void> InstanceTags(const AssetTypeHookContext& context, AssetTagSink& sin
                : Result<void>::Success();
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+// value 태그 하나를 더한다. 비었으면 더하지 않고, 상한을 넘으면 UTF-8 글자 경계에서 자른다.
+Result<void> AddFunctionTag(AssetTagSink& sink, StringView key, StringView value) noexcept {
+    const StringView kept = value.LeftBytesAtCodePoint(PackageMaxStringBytes);
+    return kept.IsEmpty() ? Result<void>::Success() : sink.Add(key, kept);
+}
+
+// 입력 노드 하나의 핀 타입 태그다. 읽지 못하는 노드는 건너뛴다(호출 노드의 핀에도 없다). 오류:
+// 할당 실패.
+Result<void> AddFunctionInputTag(const nodegraph::GraphNode& node, AssetTagSink& sink) noexcept {
+    SystemAllocator scratch;
+    auto reader = nodegraph::NodePropertyReader::Open(
+        scratch, node.properties.bytes.View(),
+        GeneratedType<material::FunctionInputProperties>::Schema());
+    auto type = reader ? reader.Value().ReadInteger(
+                             "inputType", static_cast<int64>(material::FunctionInputType::Vector3))
+                       : Result<int64>::Failure(reader.Error());
+    if (!type) {
+        return type.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(type.Error())
+                                                      : Result<void>::Success();
+    }
+
+    if (!material::IsKnownFunctionInputType(type.Value())) {
+        return Result<void>::Success();
+    }
+
+    const auto pin =
+        material::FunctionInputPinType(static_cast<material::FunctionInputType>(type.Value()));
+    return AddFunctionTag(sink, MaterialFunctionInputTagKey, material::MaterialPinTypeName(pin));
+}
+
+// 함수의 입출력 태그다. 접은 그래프 안의 입출력도 든다.
+Result<void> AddFunctionPinTags(const AssetTypeHookContext& context,
+                                const nodegraph::GraphDocument& document,
+                                AssetTagSink& sink) noexcept {
+    NamePool* names = context.registry.Names();
+    if (names == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const auto input = names->TryFind(material::MaterialFunctionInputNodeTypeName);
+    const auto output = names->TryFind(material::MaterialFunctionOutputNodeTypeName);
+    for (const nodegraph::Graph& graph : document.graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            Result<void> added = Result<void>::Success();
+            if (input && node.type == input.Value()) {
+                added = AddFunctionInputTag(node, sink);
+            } else if (output && node.type == output.Value()) {
+                added =
+                    AddFunctionTag(sink, MaterialFunctionOutputTagKey,
+                                   material::MaterialPinTypeName(material::MaterialPinType::Any));
+            }
+
+            if (!added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 라이브러리에 드러낸 함수의 색인 태그다(Docs/Design/MaterialEditor 9.2절 MEN2b).
+Result<void> FunctionTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
+    if (auto base = context.CallBaseTags(sink); !base) {
+        return base;
+    }
+
+    auto borrow = context.registry.Resolve<MaterialFunction>(context.access, context.object);
+    if (!borrow) {
+        return Result<void>::Failure(borrow.Error());
+    }
+
+    auto pointer = borrow.Value().Get();
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
+    const MaterialFunction& function = *pointer.Value();
+    if (!function.exposeToLibrary || function.usage != material::MaterialFunctionUsage::General) {
+        return Result<void>::Success();
+    }
+
+    if (auto added = sink.Add(MaterialFunctionLibraryTagKey, MaterialFunctionLibraryTagValue);
+        !added) {
+        return added;
+    }
+
+    for (const String& category : function.libraryCategories) {
+        if (auto added = AddFunctionTag(sink, MaterialFunctionCategoryTagKey, category.View());
+            !added) {
+            return added;
+        }
+    }
+
+    if (auto added =
+            AddFunctionTag(sink, MaterialFunctionCaptionTagKey, function.userExposedCaption.View());
+        !added) {
+        return added;
+    }
+
+    if (auto added =
+            AddFunctionTag(sink, MaterialFunctionDescriptionTagKey, function.description.View());
+        !added) {
+        return added;
+    }
+
+    return AddFunctionPinTags(context, function.graph, sink);
+}
+#endif
+
 } // namespace
 
 Result<void> RegisterMaterialAssetHooks(AssetTypeHookTable& table,
@@ -321,7 +438,8 @@ Result<void> RegisterMaterialAssetHooks(AssetTypeHookTable& table,
         {GeneratedType<MaterialAggregate>::Id(), &AggregateBuildDependencies, nullptr},
 #if ROCKS_WITH_EDITOR_DATA
         {GeneratedType<Material>::Id(), &GraphBuildDependencies<Material>, nullptr},
-        {GeneratedType<MaterialFunction>::Id(), &GraphBuildDependencies<MaterialFunction>, nullptr},
+        {GeneratedType<MaterialFunction>::Id(), &GraphBuildDependencies<MaterialFunction>,
+         &FunctionTags},
 #endif
     };
 

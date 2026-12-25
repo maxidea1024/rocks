@@ -1,0 +1,115 @@
+#pragma once
+
+#include "../../AssetRuntime/Tests/LoaderTestSupport.h"
+#include "../../RenderBase/Tests/RecordingDevice.h"
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Texture/Texture.generated.h>
+#include <Texture/Texture.h>
+
+// 텍스처를 올리는 렌더 캐시 시험의 텍스처 내용과 장치 능력이다(TextureRenderCacheTests·
+// MaterialRenderCacheTests).
+namespace rocks::texture_cache_test {
+
+// 시험 텍스처 크기·mip이다(2D RGBA8 4×4, mip 셋 — mip 0 스트리밍, mip 1·2 꼬리).
+inline constexpr uint32 Side = 4;
+inline constexpr uint32 MipCount = 3;
+inline constexpr uint32 ResidentTailMips = 2;
+inline constexpr uint32 Mip0Bytes = Side * Side * 4;
+// 꼬리: mip 1(2×2 = 16 byte) 오프셋 0, mip 2(1×1 = 4 byte) 오프셋 16(16 byte 정렬).
+inline constexpr uint32 TailBytes = 20;
+inline constexpr uint64 TailMip2Offset = 16;
+
+// 장면 텍스처 하나의 정의다.
+struct TextureNode {
+    uint64 id = 0;
+    TextureAvailability availability = TextureAvailability::GPU;
+    // 참이면 mip 0의 bulk ref를 비운다(변환의 CorruptEntry).
+    bool emptyMipBulk = false;
+    // 참이면 mip 0 byte 수를 1 늘린다(검사의 MipByteSize).
+    bool wrongByteSize = false;
+    // 쿠킹 알파 출력이다(판을 구별하는 데 쓴다 — TextureRenderInfo::swizzle.alpha).
+    TextureSwizzle alpha = TextureSwizzle::One;
+    TextureDimension dimension = TextureDimension::Texture2D;
+};
+
+// 모든 시험 텍스처가 함께 쓰는 mip byte다.
+struct TexturePayload {
+    explicit TexturePayload(Allocator& allocator) noexcept : mip0(allocator), tail(allocator) {
+    }
+
+    bool Fill() noexcept {
+        bool filled = true;
+        for (uint32 index = 0; index < Mip0Bytes; ++index) {
+            filled = filled && mip0.TryPushBack(static_cast<uint8>(index)).IsOk();
+        }
+
+        for (uint32 index = 0; index < TailBytes; ++index) {
+            filled = filled && tail.TryPushBack(static_cast<uint8>(0x80 + index)).IsOk();
+        }
+
+        return filled;
+    }
+
+    Array<uint8> mip0;
+    Array<uint8> tail;
+};
+
+// value를 node의 텍스처로 채운다. bulk는 패키지를 쓸 때 넘기는 원천이다.
+inline bool FillTexture(Texture2D& value, const TextureNode& node, const TexturePayload& payload,
+                        asset_test::TestBulkSource& bulk) noexcept {
+    const BulkDataRef mipRef = bulk.Add(1, payload.mip0.View());
+    const BulkDataRef tailRef = bulk.Add(2, payload.tail.View());
+    value.availability = node.availability;
+    TexturePlatformData& data = value.platformData;
+    data.dimension = node.dimension;
+    data.pixelFormat =
+        static_cast<uint8>(graphics::PixelFormatNumber(graphics::PixelFormat::RGBA8Unorm));
+    data.sizeX = Side;
+    data.sizeY = Side;
+    data.sizeZ = 1;
+    data.numSlices = 1;
+    data.numMips = MipCount;
+    data.residentTailMips = ResidentTailMips;
+    data.tailBulk = tailRef;
+    data.swizzleA = node.alpha;
+    const uint32 sides[MipCount] = {Side, Side / 2, Side / 4};
+    const uint64 offsets[MipCount] = {0, 0, TailMip2Offset};
+    for (uint32 level = 0; level < MipCount; ++level) {
+        TextureMipData mip;
+        mip.sizeX = sides[level];
+        mip.sizeY = sides[level];
+        mip.sizeZ = 1;
+        mip.byteSize = static_cast<uint64>(sides[level]) * sides[level] * 4;
+        mip.tailOffset = offsets[level];
+        if (level == 0) {
+            mip.bulk = node.emptyMipBulk ? BulkDataRef{} : mipRef;
+            mip.byteSize += node.wrongByteSize ? 1u : 0u;
+        }
+
+        if (!data.mips.TryPushBack(mip)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 장치 능력: 넉넉한 한도와 모든 형식 능력(업로드 검사가 통과하게).
+inline void EnableTextureUploads(render::testing::RecordingDevice& device) noexcept {
+    constexpr uint32 LimitSide = 16384;
+    constexpr uint32 LimitLayers = 2048;
+    graphics::DeviceCaps& caps = device.MutableCaps();
+    caps.limits.textureSize2D = LimitSide;
+    caps.limits.textureSize3D = LimitSide;
+    caps.limits.textureSizeCube = LimitSide;
+    caps.limits.textureArrayLayers = LimitLayers;
+    caps.features.textureCubeArray = true;
+    device.SetPixelFormatCaps(
+        graphics::PixelFormatCaps::Sampled | graphics::PixelFormatCaps::Texture3D |
+        graphics::PixelFormatCaps::TextureCube | graphics::PixelFormatCaps::Filterable |
+        graphics::PixelFormatCaps::Mipmaps);
+}
+
+} // namespace rocks::texture_cache_test

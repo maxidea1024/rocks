@@ -1,5 +1,7 @@
 #include "InspectorTestFixture.h"
 
+#include <Base/Compiler.h>
+
 // Inspector 쓰기 시험이다(Docs/Design/RocksStrata 29.5절 ST6b2a — 창 없이 FieldHandle 쓰기): Set이
 // 편집 명령 Transaction 하나("Edit {Name}")이고 undo로 돌아감, 여러 대상·struct 멤버 쓰기, 끌기가
 // Transaction 하나(갱신은 기록 없음)·취소는 시작 값·대상 바꿈은 끌기 취소, 끌기 중 다른 쓰기 Busy,

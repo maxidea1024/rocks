@@ -17,7 +17,8 @@ namespace rocks {
 // - transform·userValues: AddInstance가 활성 전에 두는 처음 변환과 User 값(PUD153 — UE Init이
 //   컴포넌트 값을 묶은 뒤 Reset(ReInit)하는 것과 같다. 첫 warmup이 이 값으로 돈다). transform은
 //   유한해야 하고, userValues의 이름은 시스템 User 선언에 있고 형식·크기가 같아야 한다(아니면
-//   InvalidArgument). position User 값은 Vec3d byte다.
+//   InvalidArgument). position User 값은 Vec3d byte다. Object 타입 값은 object 칸이고 값 byte가
+//   있으면 InvalidArgument다. DataPort 처음 값은 PU15 전까지 InvalidArgument다(PU7d3a — 10.17.4절).
 // - ownerVelocity: 처음 소유자 속도(cm/s). 시스템 initialOwnerVelocityFromActor면 이전 위치가 없는
 //   첫 tick(첫 warmup tick 포함)이 Engine.Owner.Velocity로 쓴다(UE 첫 tick이 OwnerActor->
 //   GetVelocity를 읽는 것과 같다 — 8.19.1절). 유한해야 한다(아니면 InvalidArgument).

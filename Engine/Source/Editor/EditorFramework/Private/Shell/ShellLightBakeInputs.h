@@ -12,14 +12,12 @@
 namespace rocks {
 
 struct LightBakeRequest;
-class ModuleLoader;
-class TypeRegistry;
 
 } // namespace rocks
 
 namespace rocks::editor {
 
-class EditorAssetSession;
+class ShellHostProfile;
 
 // 조명 굽기 요청에 넣는 것 가운데 셸이 만들어야 하는 것이다(Docs/Design/Ignis 14.16.7절): 호스트
 // 프로필, 셰이더 형식, 가져온 자료의 너겟 캐시, worker 스레드. bake-lighting 명령이 쓰는 것과
@@ -27,7 +25,7 @@ class EditorAssetSession;
 //
 // 예:
 //   ShellLightBakeInputs inputs(allocator);
-//   if (auto ready = inputs.Open(modules, types, session); !ready) { ... }
+//   if (auto ready = inputs.Open(hostProfile); !ready) { ... }
 //   LightBakeRequest request;
 //   inputs.Fill(request);
 //
@@ -45,14 +43,12 @@ public:
     //
     // 오류: 쿠커 모듈을 올리지 못함, 프로필이나 셰이더 형식을 읽지 못함, 너겟 설정이 잘못됨,
     // OutOfMemory.
-    Result<void> Open(ModuleLoader& modules, TypeRegistry& types,
-                      EditorAssetSession& session) noexcept;
+    Result<void> Open(ShellHostProfile& host) noexcept;
 
     // 만든 것을 요청에 넣는다.
     void Fill(LightBakeRequest& request) noexcept;
 
 private:
-    Result<void> ReadProfile(TypeRegistry& types, EditorAssetSession& session) noexcept;
     Result<void> OpenNuggets(StringView projectRoot) noexcept;
 
     Allocator& allocator_;

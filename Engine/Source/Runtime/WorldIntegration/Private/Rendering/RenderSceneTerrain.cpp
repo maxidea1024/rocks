@@ -522,9 +522,11 @@ bool RenderSceneSubsystem::PrepareTerrain(TerrainEntry& entry) noexcept {
         ReleaseStaleTerrainMaterials(entry);
     }
 
-    // 실패한 머티리얼은 null로 바꾼다(렌더러가 엔진 기본 머티리얼로 그린다 — 정적 메시와 같다).
+    // 실패한 머티리얼은 id를 비운다(렌더러가 엔진 기본 머티리얼로 그린다 — 정적 메시와 같다).
+    // 사용자는 쥐고 있어 고쳐 저장하면 RefreshFailedTerrain이 다시 보낸다.
     bool ready = true;
-    const auto settle = [&](SceneMaterialRef& material, render::RenderMaterialId& id) noexcept {
+    const auto settle = [&](const SceneMaterialRef& material,
+                            render::RenderMaterialId& id) noexcept {
         if (material.IsNull()) {
             return;
         }
@@ -536,16 +538,18 @@ bool RenderSceneSubsystem::PrepareTerrain(TerrainEntry& entry) noexcept {
         }
 
         if (info.state == MaterialRenderState::Failed) {
-            Log::Warning(LogRenderSceneTerrain,
-                         "Material {Asset} could not be used for terrain rendering; the terrain is "
-                         "drawn with the engine default material",
-                         LoggedMaterialAsset(material));
-            connection_->UnuseMaterial(material);
-            material = SceneMaterialRef{};
-            id = render::RenderMaterialId{};
+            if (!id.IsNull()) {
+                Log::Warning(LogRenderSceneTerrain,
+                             "Material {Asset} could not be used for terrain rendering; the "
+                             "terrain is drawn with the engine default material",
+                             LoggedMaterialAsset(material));
+                id = render::RenderMaterialId{};
+            }
+
             return;
         }
 
+        id = connection_->MaterialIdOf(material);
         ready = ready && info.state == MaterialRenderState::Ready;
     };
     for (usize index = 0; index < entry.materials.Size(); ++index) {
@@ -560,6 +564,42 @@ bool RenderSceneSubsystem::PrepareTerrain(TerrainEntry& entry) noexcept {
     }
 
     return ready;
+}
+
+void RenderSceneSubsystem::RefreshFailedTerrain(const RenderResourceSwap& swap) noexcept {
+    const auto recovered = [this, &swap](const SceneMaterialRef& material,
+                                         render::RenderMaterialId id) noexcept {
+        if (material.IsNull() || !id.IsNull()) {
+            return false;
+        }
+
+        // 런타임 머티리얼은 부모가 살아나면 함께 살아난다.
+        const AssetId asset = LoggedMaterialAsset(material);
+        for (const AssetId changed : swap.materials) {
+            if (changed == asset) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    for (TerrainEntry& entry : terrains_) {
+        // 보내기 전(dirty)이면 PrepareTerrain이 프레임마다 다시 본다.
+        if (!entry.live || entry.dirty) {
+            continue;
+        }
+
+        bool changed = false;
+        for (usize index = 0; index < entry.materialIds.Size(); ++index) {
+            changed = changed || recovered(entry.materials[index], entry.materialIds[index]);
+        }
+
+        if (changed) {
+            entry.dirty = true;
+            entry.waitFrames = 0;
+            entry.waitReported = false;
+        }
+    }
 }
 
 Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
@@ -619,9 +659,10 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
         for (usize slot = 0; sendable && slot < entry.materials.Size(); ++slot) {
             MaterialRenderInfo info;
             const SceneMaterialRef material = entry.materials[slot];
-            sendable = material.IsNull() || (connection_->FindMaterial(material, info) &&
-                                             info.state == MaterialRenderState::Ready &&
-                                             connection_->IsMaterialSendable(material));
+            sendable =
+                entry.materialIds[slot].IsNull() || (connection_->FindMaterial(material, info) &&
+                                                     info.state == MaterialRenderState::Ready &&
+                                                     connection_->IsMaterialSendable(material));
         }
 
         if (!sendable) {

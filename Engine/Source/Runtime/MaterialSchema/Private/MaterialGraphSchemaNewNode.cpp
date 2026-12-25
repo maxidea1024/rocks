@@ -4,6 +4,10 @@
 #include <Core/Text/StringView.h>
 #include <MaterialSchema/MaterialGraphSchema.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
+#include <MaterialSchema/Nodes/Custom/CustomInput.generated.h>
+#include <MaterialSchema/Nodes/Math/OperatorInput.generated.h>
+#include <MaterialSchema/Nodes/Switches/SwitchInput.generated.h>
+#include <MaterialSchema/Nodes/Vectors/VectorsNodeEnums.generated.h>
 #include <Meta/TypeSchema.h>
 #include <NodeGraph/GraphIdSource.h>
 #include <NodeGraph/NodePropertyReader.h>
@@ -42,9 +46,35 @@ constexpr MaterialNewNodeBool NewNodeBools[] = {
     {"Material.StaticComponentMaskParameter", "defaultR"},
 };
 
-// 남은 후속(머티리얼 에디터 5.8절 ME1e 세부 3): UE는 TransformPosition을 Local → World로 만든다.
-// enum 칸이라 NodePropertyWriter에 enum 쓰기가 생기면 넣는다. 머티리얼 층 TODO 표기는 MPQ 선행
-// 전용이라(19.2.1절) 산문으로 둔다.
+// 새 노드가 처음 갖는 배열 원소다(MaterialSystem 14장 E15 — UE 식 생성자). 원소는 기본값이다.
+struct MaterialNewNodeElements {
+    StringView type;
+    StringView field;
+    const TypeSchema& (*element)() noexcept;
+    uint32 count = 0;
+};
+
+// Custom·Switch는 이름 없는 입력 하나, Operator는 항 수(UE Arity 2)만큼이다.
+constexpr MaterialNewNodeElements NewNodeElements[] = {
+    {"Material.CustomHlsl", "inputs", &GeneratedType<CustomInput>::Schema, 1},
+    {"Material.Switch", "inputs", &GeneratedType<SwitchInput>::Schema, 1},
+    {"Material.Operator", "dynamicInputs", &GeneratedType<OperatorInput>::Schema, 2},
+};
+
+// UE는 새 TransformPosition을 Local → World로 만든다(CreateMaterialExpressionEx).
+constexpr StringView TransformPositionType = "Material.TransformPosition";
+constexpr StringView TransformDestinationField = "transformType";
+
+// DynamicParameter의 출력 이름 넷과 기본값이다. 같은 번호의 노드끼리 값이 같아야 한다.
+constexpr StringView DynamicParameterType = "Material.DynamicParameter";
+constexpr StringView DynamicParameterIndexField = "parameterIndex";
+constexpr StringView DynamicParameterNamesField = "paramNames";
+constexpr StringView DynamicParameterValueField = "defaultValue";
+constexpr usize DynamicParameterNameCount = 4;
+constexpr StringView DynamicParameterNames[DynamicParameterNameCount] = {"Param1", "Param2",
+                                                                         "Param3", "Param4"};
+// 새 노드의 번호다(속성 기본값).
+constexpr int64 NewDynamicParameterIndex = 0;
 
 // 같은 종류가 아니어도 이름이 겹치는 파라미터 짝이다(UE HasClassAndNameCollision 재정의 —
 // ScalarParameter는 아틀라스 위치로 쓰는 CurveAtlasRowParameter와, VectorParameter는 채널
@@ -122,6 +152,88 @@ Result<void> CollectParameterNames(const nodegraph::GraphReadView& view,
     }
 
     return Result<void>::Success();
+}
+
+// 새 노드의 첫 배열 원소를 쓴다.
+Result<void> WriteNewNodeElements(StringView type, Allocator& allocator,
+                                  nodegraph::NodePropertyWriter& writer) noexcept {
+    for (const MaterialNewNodeElements& entry : NewNodeElements) {
+        if (entry.type != type) {
+            continue;
+        }
+
+        const TypeSchema& element = entry.element();
+        Array<Array<uint8>> items(allocator);
+        for (uint32 index = 0; index < entry.count; ++index) {
+            auto bytes = nodegraph::NodePropertyWriter(allocator, element).Finish();
+            if (!bytes) {
+                return Result<void>::Failure(bytes.Error());
+            }
+
+            if (auto pushed = items.TryPushBack(Move(bytes.Value())); !pushed) {
+                return pushed;
+            }
+        }
+
+        if (auto written = writer.WriteRecordArray(entry.field, element, items.View()); !written) {
+            return written;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 번호가 새 노드와 같은 DynamicParameter가 문서에 있으면 그 이름과 기본값을 옮긴다(UE
+// UpdateDynamicParameterProperties). 노드는 그래프에 id 순서로 놓이므로 여럿이면 id가 가장 앞선
+// 것이다(UE는 먼저 만든 것 — 같은 번호의 노드는 값이 같아야 하므로 정상 문서에서는 같다). 적지 않은
+// 이름은 기본 이름이다.
+Result<void> WriteDynamicParameter(const nodegraph::GraphReadView& view,
+                                   const MaterialNodeCatalog& catalog, Allocator& allocator,
+                                   nodegraph::NodePropertyWriter& writer) noexcept {
+    for (const nodegraph::Graph& graph : view.Document().graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            const MaterialNodeDefinition* existing = catalog.Find(node.type);
+            if (existing == nullptr || existing->type != DynamicParameterType) {
+                continue;
+            }
+
+            auto reader = nodegraph::NodePropertyReader::Open(
+                allocator, node.properties.bytes.View(), existing->propertiesSchema());
+            if (!reader) {
+                return Result<void>::Failure(reader.Error());
+            }
+
+            auto index =
+                reader.Value().ReadInteger(DynamicParameterIndexField, NewDynamicParameterIndex);
+            if (!index) {
+                return Result<void>::Failure(index.Error());
+            }
+
+            if (index.Value() != NewDynamicParameterIndex) {
+                continue;
+            }
+
+            if (auto copied = writer.CopyField(DynamicParameterValueField, reader.Value());
+                !copied) {
+                return copied;
+            }
+
+            Array<StringView> recorded(allocator);
+            if (auto read = reader.Value().ReadTextArray(DynamicParameterNamesField, recorded);
+                !read) {
+                return read;
+            }
+
+            StringView names[DynamicParameterNameCount];
+            for (usize slot = 0; slot < DynamicParameterNameCount; ++slot) {
+                names[slot] = slot < recorded.Size() ? recorded[slot] : DynamicParameterNames[slot];
+            }
+
+            return writer.WriteTextArray(DynamicParameterNamesField, names);
+        }
+    }
+
+    return writer.WriteTextArray(DynamicParameterNamesField, DynamicParameterNames);
 }
 
 } // namespace
@@ -206,6 +318,28 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
         }
     }
 
+    if (auto written = WriteNewNodeElements(definition->type, allocator, writer); !written) {
+        return written;
+    }
+
+    if (definition->type == TransformPositionType) {
+        if (auto written =
+                writer.WriteEnum(TransformDestinationField, PositionTransformSpace::World);
+            !written) {
+            return written;
+        }
+    }
+
+    if (definition->type == DynamicParameterType) {
+        // 시험 노드와 되돌리기 기준(ids null)은 문서를 보지 않는다.
+        auto written = ids != nullptr ? WriteDynamicParameter(view, catalog_, allocator, writer)
+                                      : writer.WriteTextArray(DynamicParameterNamesField,
+                                                              DynamicParameterNames);
+        if (!written) {
+            return written;
+        }
+    }
+
     if (ids != nullptr && definition->newProperties != nullptr) {
         if (auto written = definition->newProperties(writer, *ids, allocator); !written) {
             return written;
@@ -219,6 +353,24 @@ Result<void> MaterialGraphSchema::WriteNewNodeProperties(const nodegraph::GraphR
 
     out = Move(bytes.Value());
     return Result<void>::Success();
+}
+
+Span<const StringView>
+MaterialGraphSchema::NodeIdentityFields(const nodegraph::NodeTypeDescriptor& type) const noexcept {
+    // WriteNewNodeProperties가 ids로 정하는 필드다.
+    static constexpr StringView ParameterFields[] = {ParameterNameField, ParameterIdField};
+    static constexpr StringView FunctionFields[] = {FunctionIdField};
+    const MaterialNodeDefinition* definition = catalog_.Find(type.type);
+    if (definition == nullptr || definition->propertiesSchema == nullptr) {
+        return {};
+    }
+
+    if (HasNodeFlag(definition->flags, MaterialNodeFlags::Parameter)) {
+        return ParameterFields;
+    }
+
+    return IsFunctionIdType(definition->type) ? Span<const StringView>(FunctionFields)
+                                              : Span<const StringView>();
 }
 
 } // namespace rocks::material

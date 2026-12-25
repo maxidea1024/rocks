@@ -241,7 +241,7 @@ TEST(WorldIntegration_MeshRuntimeMaterialOnMaterials) {
     const render::RenderMaterialDesc plain;
     FakeResources::Entry& plainEntry = bench.rig.resources.Ensure(PlainMaterial);
     plainEntry.state = MaterialRenderState::Ready;
-    plainEntry.materialDesc = &plain;
+    plainEntry.desc = &plain;
     // 두 머티리얼은 장면이 이미 쓰고 있어 파라미터를 안다.
     REQUIRE(bench.rig.connection->UseMaterial(MaterialAsset));
     REQUIRE(bench.rig.connection->UseMaterial(PlainMaterial));

@@ -107,6 +107,10 @@ bool SameList(Span<const T> a, Span<const T> b) noexcept {
 // 준비된 값을 컴포넌트에 넣는다(실패면 Warning 뒤 빈 값). 컴포넌트가 사라졌으면 할 일이 없다.
 template <class Value, class Apply>
 void Deliver(const ComponentAssetReady& ready, Result<Value> value, Apply apply) noexcept {
+    if (engine_audio_detail::KeepsCurrentAudioAsset(ready, value)) {
+        return;
+    }
+
     if (!value) {
         engine_audio_detail::WarnAudioAssetFailed(ready, value.Error());
     }

@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorAudio", "EditorViewport"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
@@ -238,12 +238,21 @@ public abstract class TestsModule : ModuleRules
         // The level editor Sparks owner tests (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.128) open a level session with the
         // EditorBackend level session test support, compile Sparks sources (test only, SR-D1) and write program folders with the script game
         // test support.
+        // The asset thumbnail tests check thumbnail images (Docs/Design/RocksStrata section 52.6).
         // The shell WorldSettings class tests (Docs/Design/RocksStrata section 41.3) resolve the project class from a Config test fixture context.
         // The shell lighting build tests (Docs/Design/Ignis section 14.16.10) register the types a lighting build reads, copy the host target
         // profile and make a lighting data asset.
-        ["EditorFramework"] = ["AssetCooker", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Material", "ScriptGame", "ScriptRuntime",
+        ["EditorFramework"] = ["AssetCooker", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Material", "RasterCodec", "ScriptGame", "ScriptRuntime",
             "ScriptWorld", "SparksCompiler", "StaticLighting", "Terrain", "WorldTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
+        // The material preview tests edit a material package (EditorBackend documents) and store the preview shape in a Config test fixture
+        // context (Docs/Design/MaterialEditor section 6.5).
+        ["EditorMaterial"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing"],
+        // The texture view tests upload cooked textures through the render caches (Docs/Design/TextureEditor.ko.md section 7.3).
+        ["EditorTexture"] = ["AssetTestFixtures", "ContentHashing", "WorldIntegration"],
+        // The thumbnail load tests load cooked packages through the AssetRuntime manager test rig (Docs/Design/RocksStrata section 52.6). The
+        // skeleton subject tests search the asset index of the EditorBackend session test support.
+        ["EditorThumbnails"] = ["AssetTestFixtures", "ContentHashing", "EditorBackend"],
         // The renderer settings tests register the renderer CVars in a Config test fixture context (Docs/Design/Renderer section 22.9.2).
         // The OS file drop target round trip (Docs/Design/UiToolkit section 36.9).
         ["PlatformWindow"] = ["PlatformWindowTestFixtures"],
@@ -270,13 +279,15 @@ public abstract class TestsModule : ModuleRules
         // The Inspector row tests show the world fixture components in an editor world document (Docs/Design/RocksStrata section 29.5); the asset reference
         // tests pick editable fixture assets from an editor asset session (section 29.8, ST6b3d detail 5). The World Settings panel tests
         // (section 41.3) open levels with the EditorBackend level session test support. The component catalog tests list the mesh component
-        // types (WorldIntegration, section 47.6.1).
-        ["Inspector"] = ["WorldTestFixtures", "AssetTestFixtures", "Curves", "WorldIntegration"],
+        // types (WorldIntegration, section 47.6.1). The asset cell thumbnail tests fill raster images through the thumbnail test support
+        // (section 52.6).
+        ["Inspector"] = ["WorldTestFixtures", "AssetTestFixtures", "Curves", "WorldIntegration", "RasterCodec"],
         // The placement catalog tests list the world, gameplay and navigation actor types and the world fixture placement actors
         // (Docs/Design/RocksStrata section 36.4); the level viewport panel tests open a level in the editor asset session scene
         // (EditorBackend/Tests/EditorAssetSessionTestSupport.h — Docs/Design/RocksStrata section 37.12). The Shapes placement tests
         // place a StaticMeshActor and read its root StaticMeshComponent mesh (WorldIntegration — Docs/Design/RocksStrata section 36.3 item 24).
-        ["LevelEditor"] = ["WorldTestFixtures", "AssetTestFixtures", "Gameplay", "Navigation", "WorldIntegration"],
+        // The level thumbnail test draws through the shell scene service on a recording device (Docs/Design/RocksStrata section 52.6).
+        ["LevelEditor"] = ["WorldTestFixtures", "AssetTestFixtures", "Gameplay", "Navigation", "WorldIntegration", "Graphics", "RenderBase", "UiRender"],
         // The metadata gather tests read the editor metadata fixture types (Docs/Design/Localization section 7.3 "LZ5a2d1 implementation rules").
         // The text-fix-ids tests compute the expected new ids with DeriveDuplicatedTextId ("LZ5c3e2a implementation rules").
         ["LocalizationTools"] = ["ReflectionTestFixtures", "AssetRuntime"],
@@ -567,6 +578,12 @@ public abstract class TestsModule : ModuleRules
     {
         // PackageInternal.h: the package writer internals the asset tests build packages with.
         ["Ai"] = ["AssetRuntime"],
+        // The texture preview tests build a texture cache on cooked packages; the texture view shares the shell preview renderer bench.
+        ["EditorFramework"] = ["AssetRuntime"],
+        // ShellUnsavedEdits.h: the Apply tests drive the shell unsaved edits with the shell test support (Docs/Design/MaterialEditor chapter 12).
+        ["EditorMaterial"] = ["AssetRuntime", "EditorFramework"],
+        ["EditorTexture"] = ["AssetRuntime", "EditorFramework"],
+        ["EditorThumbnails"] = ["AssetRuntime"],
         ["AssetCooker"] = ["AssetRuntime"],
         ["EditorAssetSource"] = ["AssetRuntime"],
         ["EditorAssetSourceHost"] = ["AssetRuntime"],
@@ -594,6 +611,9 @@ public abstract class TestsModule : ModuleRules
         ["StaticLightingCook"] = ["AssetRuntime"],
         ["Ignis"] = ["AssetRuntime"],
         ["PlumeCook"] = ["AssetRuntime"],
+        // AssetThumbnailKey.h, AssetThumbnailStore.h: the asset cell thumbnail tests run the thumbnail service on the in-memory store of
+        // the EditorFramework thumbnail tests (Docs/Design/RocksStrata section 52.6).
+        ["Inspector"] = ["EditorFramework"],
         // LevelGraphTestAccess.h: the level body tests build level graphs the World edit path rejects (Docs/Design/LevelScript section 11.8).
         ["LevelAssets"] = ["World"],
         // VirtualMemoryTestAccess.h: the access overlap checker tests drive the virtual memory backend.
@@ -610,6 +630,12 @@ public abstract class TestsModule : ModuleRules
     private const string ConfigTestSupportDirectory = "Core/Source/Runtime/Config/Tests";
 
     private const string ConfigTestSupportSource = ConfigTestSupportDirectory + "/ConfigTestSupport.cpp";
+
+    // The recording device source the editor runner compiles without the rest of the RenderBase tests: the texture preview tests
+    // (Docs/Design/TextureEditor.ko.md section 7.4) run the render lane on it.
+    private const string RenderTestSupportDirectory = "Engine/Source/Runtime/RenderBase/Tests";
+
+    private const string RenderTestSupportSource = RenderTestSupportDirectory + "/RecordingDevice.cpp";
 
     // <plugin>/Source of a PluginTestModules entry ("Importers/UnrealExchange/UnrealExchange" -> "Engine/Plugins/Importers/UnrealExchange/Source").
     private static string PluginSourceDirectory(string module) => $"Engine/Plugins/{module[..module.LastIndexOf('/')]}/Source";
@@ -673,7 +699,10 @@ public abstract class TestsModule : ModuleRules
             // runtime test group.
             .. (editor ? [new SourceGroup(AssetTestSupportDirectory, "AssetRuntime", ["AssetTestFixtures", "ContentHashing"])] : Array.Empty<SourceGroup>()),
             // The editor runner's single config test source (ConfigTestSupportSource) sees the config tests area like the config test group.
-            .. (editor ? [new SourceGroup(ConfigTestSupportDirectory, "Config", TestGroupModules["Config"])] : Array.Empty<SourceGroup>())];
+            .. (editor ? [new SourceGroup(ConfigTestSupportDirectory, "Config", TestGroupModules["Config"])] : Array.Empty<SourceGroup>()),
+            // The editor runner's single render test source (RenderTestSupportSource) sees the RenderBase tests area. It needs RenderBase only, not the
+            // modules of the whole RenderBase test group (the shader parameter fixture is outside the EditorTests closure).
+            .. (editor ? [new SourceGroup(RenderTestSupportDirectory, "RenderBase", [])] : Array.Empty<SourceGroup>())];
 
         // POSIX platforms use the shared test support implementation. Private/Common holds the platform-independent support (the
         // interleaving step scheduler state, Docs/Design/Synchronization section 14.3).
@@ -692,6 +721,7 @@ public abstract class TestsModule : ModuleRules
         {
             sources.Add(context.PathInRoot(AssetTestSupportSource));
             sources.Add(context.PathInRoot(ConfigTestSupportSource));
+            sources.Add(context.PathInRoot(RenderTestSupportSource));
         }
 
         sources.Add(context.PathInRoot(context.Configuration == NativeConfiguration.Asan

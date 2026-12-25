@@ -75,7 +75,7 @@ Result<void> ElementTreeRow::Initialize() noexcept {
     expander_->SetDrawWires(true);
     // 값 칸은 흐린 색이다(형식 이름이 눈에 먼저 든다 — Outliner Type 칸과 같다).
     for (usize index = 1; index < CellCount; ++index) {
-        cells_[index]->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+        cells_[index]->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     }
 
     initialized_ = true;

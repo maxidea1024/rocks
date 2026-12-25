@@ -89,6 +89,15 @@ public:
     // 함께 쓴다). 받은 DerivedAssetUse는 소스를 파괴하기 전에 놓는다.
     DerivedAssetRecipes* DerivedRecipes() noexcept override;
 
+    // 지난 판이 될 항목을 listener에게 added로 한 번 더 알린다(AssetSystem 22.9절). 새 판을 넘기면
+    // 그 항목이 removed가 되지만 지난 판은 lease가 남은 동안 쓰이므로, 보유를 세는 listener가 그
+    // 부속을 놓지 않게 한다. listener가 없으면 아무것도 하지 않는다. 오류: 할당 실패(알리지
+    // 않는다).
+    Result<void> HoldSuperseded(Span<const CookedManifestEntry* const> entries) noexcept override;
+
+    // 지난 판 하나가 내려갔다: HoldSuperseded가 알린 항목을 removed로 알린다.
+    void ReleaseSuperseded(AssetId asset, const ContentHash& cookKey) noexcept override;
+
     // 이 client가 sink로 넘긴 항목 복사본 수다(도구·시험). 다른 스레드는 platform::Fatal이다.
     usize DeliveredEntries() const noexcept;
 
@@ -111,7 +120,8 @@ private:
     // Held Warning을 남기고 기억한다(이미 기억한 쌍이면 아무것도 하지 않는다).
     void WarnHeld(const CookedManifestEntry& entry) noexcept;
 
-    // DestroyClient가 놓기 직전에 부른다: listener가 있고 넘긴 항목이 있으면 그 전부를 removed로
+    // DestroyClient가 놓기 직전에 부른다: listener가 있고 넘긴 항목(붙든 지난 판 포함)이 있으면 그
+    // 전부를 removed로
     // OnEntriesChanged를 부른다(통지 포인터 배열 — 할당 없음, 22.4.1 client 파괴).
     void ReportDestroyed() noexcept;
 
@@ -120,10 +130,12 @@ private:
     // 넘긴 기록의 쿠킹 순번이다.
     Array<CookedManifestEntry> delivered_;
     Array<uint64> deliveredOrder_;
+    // 붙든 지난 판 항목이다(asset·type·cookKey만 옮긴 사본).
+    Array<CookedManifestEntry> superseded_;
     // 기억한 Held Warning이다((에셋, cookKey) 오름차순).
     Array<HeldWarning> warned_;
     // listener 통지 포인터 배열이다(넘기기 1단계가 용량을 max(removed + added, 넘기기 뒤 복사본
-    // 수) 이상으로 잡는다 — 파괴 통지가 할당하지 않게, 22.4.1).
+    // 수 + 붙든 지난 판 수) 이상으로 잡는다 — 파괴 통지가 할당하지 않게, 22.4.1).
     Array<const CookedManifestEntry*> notify_;
 };
 

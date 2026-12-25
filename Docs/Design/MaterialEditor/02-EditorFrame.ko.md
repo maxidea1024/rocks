@@ -30,7 +30,7 @@
   - 등록부의 Name pool은 에셋 Registry의 것과 같아야 한다(NodeGraph 6장 이름 키 — 토큰 비교). 다르면 그래프 세션 열기(`GraphEditing::Open`)가 InvalidArgument다.
 - **MED2 창.**
   - 에셋마다 창 하나다. 주 창을 owner로 하는 비모달 창이고 최소화·최대화할 수 있다. 같은 에셋을 다시 열면 그 창을 앞으로 가져온다.
-  - 첫 크기는 UE 새 창 기본값 `FTabManager::FallbackWindowSize` 1000×600(`TabManager.cpp` 27행)이고 주 창 가운데에 둔다(UE 배치 그대로 — 개정 1의 1600×900은 철회).
+  - 첫 크기는 주 창이 놓인 모니터 작업 영역의 65%이고 주 창 가운데에 둔다(UE 주 배치의 "StandaloneToolkit" 창 — `MainFrameModule.cpp` 506행 `CenterScale`). `FallbackWindowSize` 1000×600은 배치에 자리가 없는 탭의 값이라 에셋 편집기에는 맞지 않는다(개정 35에서 바로잡음).
   - 제목은 에셋 이름이고, dirty면 "*"를 붙인다(일반 에셋 창과 같음 — Strata 33장).
   - 창을 닫아도 패키지는 dirty 그대로 남는다(UE·Strata 33장과 같음). 나가기·프로젝트 바꾸기의 Save Content 물음이 다룬다.
 - **MED2a 창 메뉴 막대.** 메뉴는 UE 에셋 편집기와 같은 File·Edit·Asset·Window·Tools·Help다(1.3절). host가 MenuRegistry 메뉴 `AssetEditor.<name>.MainMenu`(부모 `AssetEditor.MainMenu` — 공통 항목)로 만들고, 편집기 모듈이 항목을 더한다. 이름 규칙은 툴바(MED4)와 같다.
@@ -42,8 +42,8 @@
   - Help: 주 창 Help 메뉴와 같은 항목이다. UE의 "{Editor} Documentation" 항목은 문서 체계가 생길 때 더한다.
   - ME1의 일이다.
 - **MED3 탭 배치.** 창 내용은 툴바 한 줄 아래 독 영역(`ui::DockManager`) 하나다. 기본 배치는 UE v17(1.1절)과 같은 비율·같은 탭 순서다.
-  - 왼쪽 기둥(0.2): 위 Viewport(탭 줄 숨김), 아래 Details(앞)·Parameters·Overview.
-  - 가운데(0.8): 위 Graph(0.8, 탭 줄 숨김), 아래(0.2) Platform Stats·Stats·Find Results. 아래 자리는 첫 탭이 생기는 ME5부터 있다(그 전에는 Graph가 가운데를 다 쓴다).
+  - 왼쪽 기둥(0.25): 위 Viewport(탭 줄 숨김), 아래 Details(앞)·Parameters·Overview.
+  - 가운데(0.8): 위 Graph(0.8, 탭 줄 숨김), 아래(0.2) Platform Stats·Stats·Find Results. 아래 자리의 첫 탭은 ME4의 Find Results이고 처음에는 닫혀 있다(10장). 탭이 모두 닫혀 있으면 Graph가 가운데를 다 쓴다.
   - 오른쪽: Palette 옆줄 탭.
   - UE의 Preview Scene Settings·Custom Primitive Data·Layer Parameters·Substrate·Named Reroutes 탭은 그 기능 단계에서 더한다(4장).
   - 시작 상태:
@@ -60,7 +60,7 @@
   - 아이콘은 `Engine/Content/Editor/Icons/GraphView/`에 새로 그린 SVG다.
   - 에셋(부모 공통): Save(Ctrl+S — `Strata.AssetEditor` Save), Browse(Asset Browser에서 이 에셋 보이기).
   - 머티리얼:
-    - Apply(4장 ME5)
+    - Apply(4장 ME6 — 11장 MES12)
     - Search(Ctrl+F — Find Results 탭을 열고 검색 칸에 초점)
     - Home(1.4절 `RecenterEditor` 그대로 — 결과 노드로 건너뛰기, 없으면 원점·배율 유지)
     - Hierarchy 콤보(ME9)
@@ -81,13 +81,13 @@
     - MaterialSchema는 편집기 의존이 없어야 하므로 시각을 거기 두지 않는다.
   - 진단 표지는 MaterialCompiler 진단(E4)이다(ME5).
   - 키 눌러 노드 만들기(1.4절 `[MaterialEditorSpawnNodes]`, UE 키 표 그대로)는 ME3이다.
-- **MED6 Details.** Inspector 하나다(UE와 같은 고르기 규칙 — 1.5절). 고를 때마다 Details 탭을 앞으로 가져온다(UE `FocusDetailsPanel`).
+- **MED6 Details.** Inspector 하나다(UE와 같은 고르기 규칙 — 1.5절). 고를 때마다 Details 탭을 앞으로 가져온다(UE `FocusDetailsPanel`). ME2 세부는 [7장](07-NodeDetails.ko.md)이다.
   - 선택 없음·결과 노드: 머티리얼 에셋 객체다. `graph`·`layout`처럼 그래프 화면이 고치는 필드는 Edit 노출이 없어 행이 없다(Inspector는 노출 필드만 보인다 — 5.1절).
   - ME1 동안(ME2 전)은 무엇을 골라도 머티리얼 에셋 객체다. 아래 노드·여럿·주석 규칙은 ME2부터다.
   - 노드 하나:
     - 그 노드 속성 struct를 보인다(MaterialSchema 노드 정의의 리플렉션 struct — Record 바이트를 풀어 보임).
-    - Inspector 대상은 지금 `ObjectHandle`뿐이다. ME2가 먼저 struct 값 대상(타입 + 바이트 + 고침 대리자)을 Inspector에 더한다.
-    - 고치면 대리자가 `SetNodeProperties` 명령 하나로 다시 쓴다.
+    - 노드마다 대리 객체를 만들어 Inspector에 넘긴다(7장 MED19).
+    - 고치면 `SetNodeProperties` 명령 하나로 다시 쓴다.
   - 여럿:
     - 같은 종류면 그 종류의 공통 속성이다.
     - 종류가 섞이면 모든 노드 공통 필드만 보인다. UE와 같이 Desc(노드 설명 — 말풍선 글 `NodeLayout.bubble`) 하나다(1.5절).

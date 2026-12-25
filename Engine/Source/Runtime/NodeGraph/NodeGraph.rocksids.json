@@ -31,6 +31,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::nodegraph::CommentBox::colorBubble",
+      "id": "6dc1b367072d4b7896816220a716b62a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::nodegraph::CommentBox::fontSize",
       "id": "4302199170ca488581d4b15800ba99c8",
       "aliases": [],
@@ -45,8 +52,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::nodegraph::CommentBox::moveContents",
+      "id": "bbcf47c78d8b4f55becda903817bd1fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::nodegraph::CommentBox::position",
       "id": "13d6506771e8474a970755f3b41ecc1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::nodegraph::CommentBox::showBubble",
+      "id": "31098f33958541ea8450b18e04181cf2",
       "aliases": [],
       "retired": false
     },

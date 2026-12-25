@@ -15,12 +15,14 @@
 #include <Localization/Loc.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
 #include <UiCore/KeyEvent.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/TextComboBox.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Popups/TextToolTip.h>
@@ -66,6 +68,7 @@ constexpr float PreviewRowMargin = 2.0f;
 constexpr float PreviewRowCrossMargin = 1.0f;
 constexpr float PreviewCellMargin = 2.0f;
 constexpr float PreviewMessageMargin = 8.0f;
+constexpr Vec2 PreviewToolIconSize{16.0f, 16.0f};
 
 // 줄 안의 칸 하나다.
 ui::StackSlot PreviewRowCell(ui::StackSlot slot) noexcept {
@@ -217,20 +220,23 @@ Result<void> PreviewSceneSettings::BuildToolRow(ui::HorizontalStack& row) noexce
         return placed;
     }
 
-    auto add = AddToolButton(row, Text(PreviewAddProfileText), Text(PreviewAddProfileTip),
-                             &PreviewSceneSettings::AddProfile);
+    // 단추는 아이콘이다. UE는 글 단추 셋이라 좁은 탭에서 콤보가 사라지고 끝 단추가 잘린다. 이름은
+    // 접근성에, 하는 일은 툴팁에 있다.
+    auto add = AddToolButton(row, ui::icons::Plus, Text(PreviewAddProfileText),
+                             Text(PreviewAddProfileTip), &PreviewSceneSettings::AddProfile);
     if (!add) {
         return Result<void>::Failure(add.Error());
     }
 
-    auto clone = AddToolButton(row, Text(PreviewCloneProfileText), Text(PreviewCloneProfileTip),
-                               &PreviewSceneSettings::CloneProfile);
+    auto clone = AddToolButton(row, ui::icons::Copy, Text(PreviewCloneProfileText),
+                               Text(PreviewCloneProfileTip), &PreviewSceneSettings::CloneProfile);
     if (!clone) {
         return Result<void>::Failure(clone.Error());
     }
 
-    auto remove = AddToolButton(row, Text(PreviewRemoveProfileText), Text(PreviewRemoveProfileTip),
-                                &PreviewSceneSettings::RequestRemoveProfile);
+    auto remove =
+        AddToolButton(row, ui::icons::Delete, Text(PreviewRemoveProfileText),
+                      Text(PreviewRemoveProfileTip), &PreviewSceneSettings::RequestRemoveProfile);
     if (!remove) {
         return Result<void>::Failure(remove.Error());
     }
@@ -243,23 +249,39 @@ Result<void> PreviewSceneSettings::BuildToolRow(ui::HorizontalStack& row) noexce
 }
 
 Result<SharedPtr<ui::Button>>
-PreviewSceneSettings::AddToolButton(ui::HorizontalStack& row, const Text& text, const Text& toolTip,
+PreviewSceneSettings::AddToolButton(ui::HorizontalStack& row, ui::VectorImageKey icon,
+                                    const Text& name, const Text& toolTip,
                                     Result<void> (PreviewSceneSettings::*run)() noexcept) noexcept {
     using Made = Result<SharedPtr<ui::Button>>;
     auto button = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
-    auto label = ui::MakePlainLabel(allocator_, shaper_, text, ui::NormalFontSize);
-    if (!button || !label) {
-        return Made::Failure(!button ? button.Error() : label.Error());
+    auto image = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
+    if (!button || !image) {
+        return Made::Failure(!button ? button.Error() : image.Error());
     }
 
-    PreviewSceneSettings* self = this;
+    image.Value()->SetDesiredSize(PreviewToolIconSize);
+    image.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
     Result<void> ready =
-        button.Value()->Construct({.content = label.Value(),
-                                   .horizontalAlignment = ui::StackAlignment::Center,
-                                   .verticalAlignment = ui::StackAlignment::Center,
-                                   // 실패는 동작이 로그로 남긴다.
-                                   .onClicked = Delegate<void()>::CreateLambda(
-                                       [self, run]() noexcept { (void)(self->*run)(); })});
+        image.Value()->SetStyleBrush(ui::StyleBrush::SvgForeground(icon, PreviewToolIconSize));
+    PreviewSceneSettings* self = this;
+    if (ready) {
+        ready = button.Value()->Construct({.content = image.Value(),
+                                           .horizontalAlignment = ui::StackAlignment::Center,
+                                           .verticalAlignment = ui::StackAlignment::Center,
+                                           // 실패는 동작이 로그로 남긴다.
+                                           .onClicked = Delegate<void()>::CreateLambda(
+                                               [self, run]() noexcept { (void)(self->*run)(); })});
+    }
+
+    if (ready) {
+        ready = button.Value()->SetThemeStyle(ui::SimpleButtonStyleName, ui::SimpleButtonStyle);
+    }
+
+    if (ready) {
+        ready = button.Value()->SetAccessibility(name, {}, ui::AccessibleBehavior::Custom,
+                                                 ui::AccessibleBehavior::Auto, false);
+    }
+
     if (ready) {
         ready = ui::SetTextToolTip(*button.Value(), allocator_, shaper_, toolTip);
     }

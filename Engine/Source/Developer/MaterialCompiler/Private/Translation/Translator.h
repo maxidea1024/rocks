@@ -393,6 +393,12 @@ private:
     Result<void> ReportUsageError(const nodegraph::GraphNode& node) noexcept;
     // 함수 안에서 나는 호출 오류다(UE PushFunction 뒤 — 경로에 innerSnapshot 함수 이름까지 붙인다,
     // 6.12절 MS2e2 진단 위치). innerSnapshot이 NoInnerFunction이면 Report와 같다.
+    // 펼친 사본 node의 가장 바깥 호출 노드(outer)와 호출 경로 접두(path — 호출 경로가 없으면
+    // 비었다)를 정한다. 사본이 아니면 outer는 node 자신이고 false다.
+    Result<bool> DescribeOrigin(Guid node, uint32 innerSnapshot, Guid& outer,
+                                String& path) const noexcept;
+    // 만든 module의 원인 위치 가운데 펼친 사본을 out_.expandedSites에 적는다.
+    Result<void> CollectExpandedSites() noexcept;
     Result<void> ReportInFunction(nodegraph::GraphDiagnosticSeverity severity,
                                   MaterialDiagnosticCode code, Guid node, Name pin,
                                   StringView message, uint32 innerSnapshot) noexcept;
@@ -638,7 +644,6 @@ private:
     HashMap<Guid, LayerResult> layers_;
     // 레이어 검사 문구다(LayerResult 범위).
     Array<String> layerDiagnostics_;
-    Name layerOutputType_;
     Name attributeLayersType_;
     Name layerStackType_;
     Name functionCallType_;

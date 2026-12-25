@@ -62,7 +62,8 @@ public:
 
     void SetSink(LevelSelectionMarkSink&& sink) noexcept;
 
-    // 표시가 바뀐 뒤 부른다(패널이 다시 그리기를 청한다 — Realtime이 꺼져도 다음 프레임이 싣는다).
+    // 표시나 Actor 임시 숨김이 바뀐 뒤 부른다(패널이 다시 그리기를 청한다 — Realtime이 꺼져도 다음
+    // 프레임이 싣는다).
     void SetOnChanged(Delegate<void()>&& changed) noexcept;
 
     // 지금 선택으로 다시 맞춘다(차이만 보낸다).
@@ -77,6 +78,7 @@ private:
     void OnSelectionChanged(const SelectionSet& selection,
                             const SelectionEvent& event) noexcept override;
     void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
+    void OnVisibilityChanged(const EditDocument& document) noexcept override;
 
     void Mark(ObjectHandle component, EditorSelectionMark mark) noexcept;
     // 선택된 actor의 primitive 컴포넌트를 out에 모은다(실패는 Warning 뒤 거짓).

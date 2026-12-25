@@ -24,6 +24,7 @@ namespace rocks {
 
 class NamePool;
 class RenderSceneResources;
+struct RenderResourceSwap;
 
 // 런타임 머티리얼의 렌더 쪽 사본이다(Docs/Design/Terrain 14.4.1절 TNR1c1 — UE
 // FMaterialInstanceResource). 장면 연결마다 하나이고, 연결이 MaterialRenderCache와 같은 방식
@@ -41,6 +42,9 @@ class RenderSceneResources;
 //   차원(Error)이면 앞 텍스처를 그대로 쓴다.
 // - 부모가 준비될 때 없는 이름·다른 종류의 값은 값마다 Warning 한 번을 남기고 뺀다.
 // - 부모가 Failed면 Failed다.
+// - 부모나 텍스처를 고쳐 저장해 새 판이 오면(NoteRefreshed) 새 판으로 사본을 다시 만든다. 앞 사본은
+//   옛 판의 artifact와 텍스처를 빌리므로, 렌더러가 새 사본을 받을 때까지 HasPendingRefresh가 참이고
+//   연결이 옛 판을 놓지 않는다.
 //
 // 사용 예(장면 연결):
 //   cache.AttachStore(world.RuntimeMaterials(), names);
@@ -129,6 +133,16 @@ public:
     // 쓰지 않는 텍스처면 무동작이다. 할당하지 않는다.
     void NoteLaneTextureContent(render::RenderHandle texture) noexcept;
 
+    // 에셋의 새 판이 보이게 됐다(RenderSceneResources::PublishNext 바로 뒤, Update 전). 바뀐
+    // 부모·텍스처를 쓰는 머티리얼을 다음 Update가 다시 만든다. 실패했던 부모가 살아났으면 다시
+    // 연다. 할당하지 않는다.
+    void NoteRefreshed(const RenderResourceSwap& swap) noexcept;
+    // 새 판으로 사본을 다시 만들어야 하는데 아직 만들지 못했는가다(할당 실패 — 렌더러에 보내지
+    // 않는다).
+    bool IsRebuildPending(RuntimeMaterialId id) const noexcept;
+    // 렌더러가 옛 판을 빌린 사본을 아직 쓰는 머티리얼이 있는가다. 그동안 옛 판을 놓으면 안 된다.
+    bool HasPendingRefresh() const noexcept;
+
     uint32 Count() const noexcept {
         return static_cast<uint32>(entries_.Count());
     }
@@ -162,6 +176,11 @@ private:
     void Fail(Entry& entry, ErrorCode error) noexcept;
     // 다시 할 실패를 한 번 알린다.
     void ReportRetry(Entry& entry, ErrorCode error) noexcept;
+    // 앞 부모 판의 칸이 쥔 텍스처를 같은 파라미터의 새 칸으로 옮기고 나머지는 놓는다.
+    void CarryCells(Entry& entry, const MaterialRenderInfo& parent, Array<Cell>& cells) noexcept;
+    void DropCells(Array<Cell>& cells) noexcept;
+    // 보이는 텍스처가 새 판으로 바뀐 칸이다. 셰이더와 다른 차원이면 칸을 비운다(부모 텍스처).
+    void RefreshShown(const Entry& entry, Cell& cell) noexcept;
     // 준비된 부모의 정보다(열린 항목의 것, 없으면 부모 에셋의 것). 아직 모르면 거짓이다.
     bool FindParent(RuntimeMaterialId id, MaterialRenderInfo& out) const noexcept;
     // 저장소의 텍스처 값을 칸에 옮긴다.

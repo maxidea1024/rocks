@@ -25,6 +25,25 @@ Result<void> CommandListDropLast(Array<GraphCommand>& commands, ErrorCode error)
 
 } // namespace
 
+Result<void> GraphCommandList::Append(GraphCommandList& other) noexcept {
+    if (&other == this) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto reserved = commands_.TryReserve(commands_.Size() + other.commands_.Size());
+        !reserved) {
+        return reserved;
+    }
+
+    for (GraphCommand& command : other.commands_) {
+        // 자리를 먼저 잡았으므로 실패하지 않는다.
+        (void)commands_.TryPushBack(Move(command));
+    }
+
+    other.commands_.Clear();
+    return Result<void>::Success();
+}
+
 Result<void> GraphCommandList::AddNode(Guid graph, const GraphNode& node,
                                        const NodeLayout& layout) noexcept {
     auto command = Push(GraphCommandKind::AddNode, graph);

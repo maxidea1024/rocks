@@ -5,6 +5,7 @@
 #include <Core/Move.h>
 #include <Config/ConfigSnapshot.h>
 #include <Core/Time/GameClock.h>
+#include <EngineAssets/ComponentAssetLoader.h>
 #include <Material/EngineMaterialIds.h>
 #include <Platform/Memory.h>
 #include <RenderBase/CookedTexture.h>
@@ -70,7 +71,8 @@ RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneRe
       sparseVolumeTextures_(allocator), materialProfiles_(allocator),
       materialSparseVolumes_(allocator), meshSlots_(allocator), materialSlots_(allocator),
       subsurfaceProfileSlots_(allocator), toonProfileSlots_(allocator),
-      sparseVolumeTextureSlots_(allocator), releases_(allocator), removedScenes_(allocator) {
+      sparseVolumeTextureSlots_(allocator), releases_(allocator), removedScenes_(allocator),
+      swap_(allocator) {
 }
 
 RenderSceneConnection::~RenderSceneConnection() noexcept {
@@ -201,9 +203,11 @@ RenderSceneConnection::SlotPool& RenderSceneConnection::PoolOf(RetiringKind kind
     case RetiringKind::ToonProfile:
         return toonProfileSlots_;
     case RetiringKind::SparseVolumeTexture:
+    case RetiringKind::SparseVolumeTextureId:
         return sparseVolumeTextureSlots_;
     case RetiringKind::Texture:
-        // 텍스처 Retiring은 연결 id가 없다 — 여기 오면 다른 테이블의 index를 더럽힌다.
+    case RetiringKind::Superseded:
+        // 연결 id가 없다 — 여기 오면 다른 테이블의 index를 더럽힌다.
         Log::Fatal(LogRenderSceneConnection,
                    "Render scene texture retirement has no id slot to free");
         break;
@@ -214,11 +218,13 @@ RenderSceneConnection::SlotPool& RenderSceneConnection::PoolOf(RetiringKind kind
     return materialSlots_;
 }
 
-Result<void> RenderSceneConnection::AcquireShared(const RenderMeshKey& mesh) noexcept {
-    return resources_.AcquireMesh(mesh);
+Result<void> RenderSceneConnection::AcquireShared(const RenderMeshKey& mesh,
+                                                  const AssetLease* held) noexcept {
+    return resources_.AcquireMesh(mesh, held);
 }
 
-Result<void> RenderSceneConnection::AcquireShared(const SceneMaterialRef& material) noexcept {
+Result<void> RenderSceneConnection::AcquireShared(const SceneMaterialRef& material,
+                                                  const AssetLease*) noexcept {
     return material.IsRuntime() ? runtimeMaterials_.Acquire(material.runtime)
                                 : resources_.AcquireMaterial(material.asset);
 }
@@ -257,14 +263,15 @@ void RenderSceneConnection::OnLastUnuse(const SceneMaterialRef& material,
 
 template <class Key, class KeyHash>
 Result<void> RenderSceneConnection::Use(HashMap<Key, Shared, KeyHash>& table, SlotPool& pool,
-                                        const Key& key, SlotHandle& out) noexcept {
+                                        const Key& key, SlotHandle& out,
+                                        const AssetLease* held) noexcept {
     if (Shared* existing = table.Find(key)) {
         ++existing->users;
         out = existing->slot;
         return Result<void>::Success();
     }
 
-    auto acquired = AcquireShared(key);
+    auto acquired = AcquireShared(key, held);
     if (!acquired) {
         return acquired;
     }
@@ -318,9 +325,10 @@ void RenderSceneConnection::Unuse(HashMap<Key, Shared, KeyHash>& table, const Ke
     }
 }
 
-Result<render::RenderMeshId> RenderSceneConnection::UseMesh(const RenderMeshKey& mesh) noexcept {
+Result<render::RenderMeshId> RenderSceneConnection::UseMesh(const RenderMeshKey& mesh,
+                                                            const AssetLease* held) noexcept {
     SlotHandle slot;
-    if (auto used = Use(meshes_, meshSlots_, mesh, slot); !used) {
+    if (auto used = Use(meshes_, meshSlots_, mesh, slot, held); !used) {
         return Result<render::RenderMeshId>::Failure(used.Error());
     }
 
@@ -484,7 +492,11 @@ void RenderSceneConnection::ReleaseResource(const Retiring& entry) noexcept {
     case RetiringKind::SparseVolumeTexture:
         resources_.ReleaseSparseVolumeTexture(entry.asset);
         break;
+    case RetiringKind::Superseded:
+        resources_.ReleaseRetired(entry.superseded);
+        break;
     case RetiringKind::SubsurfaceProfile:
+    case RetiringKind::SparseVolumeTextureId:
     case RetiringKind::ToonProfile:
         break;
     }
@@ -584,9 +596,15 @@ void RenderSceneConnection::NoteSparseVolumeTextureAddsSent() noexcept {
 
 template <class Value>
 Result<void> RenderSceneConnection::UseProfile(ProfileTable<Value>& table, SlotPool& pool,
-                                               AssetId profile, const Value& value) noexcept {
+                                               AssetId profile, const Value& value,
+                                               bool refresh) noexcept {
     if (ProfileShared<Value>* existing = table.Find(profile)) {
         ++existing->shared.users;
+        if (refresh) {
+            existing->value = value;
+            existing->updateNeeded = existing->shared.added;
+        }
+
         return Result<void>::Success();
     }
 
@@ -611,14 +629,14 @@ template <class Value>
 Result<void> RenderSceneConnection::UseProfileSet(ProfileTable<Value>& table, SlotPool& pool,
                                                   Span<const AssetId> assets,
                                                   Span<const Value> values, AssetId override,
-                                                  const Value* overrideValue,
+                                                  const Value* overrideValue, bool refresh,
                                                   ProfileUse& record) noexcept {
     if (auto reserved = record.slots.TryReserve(assets.Size()); !reserved) {
         return reserved;
     }
 
     for (usize index = 0; index < assets.Size(); ++index) {
-        if (auto used = UseProfile(table, pool, assets[index], values[index]); !used) {
+        if (auto used = UseProfile(table, pool, assets[index], values[index], refresh); !used) {
             return used;
         }
 
@@ -629,7 +647,7 @@ Result<void> RenderSceneConnection::UseProfileSet(ProfileTable<Value>& table, Sl
         return Result<void>::Success();
     }
 
-    auto used = UseProfile(table, pool, override, *overrideValue);
+    auto used = UseProfile(table, pool, override, *overrideValue, refresh);
     if (used) {
         record.override = override;
     }
@@ -639,28 +657,77 @@ Result<void> RenderSceneConnection::UseProfileSet(ProfileTable<Value>& table, Sl
 
 Result<void> RenderSceneConnection::UseProfiles(const SceneMaterialRef& material,
                                                 const MaterialRenderInfo& info) noexcept {
-    // 빈 기록을 먼저 넣는다. 잡는 동안 이 테이블은 바뀌지 않아 주소가 그대로다.
-    if (auto inserted = materialProfiles_.Insert(material, MaterialProfiles(allocator_));
-        !inserted) {
-        return Result<void>::Failure(inserted.Error());
+    // 자리를 먼저 잡는다 — 새것을 모두 잡은 뒤에는 실패하지 않는다.
+    const bool refresh = materialProfiles_.Find(material) != nullptr;
+    if (!refresh) {
+        auto inserted = materialProfiles_.Insert(material, MaterialProfiles(allocator_));
+        if (!inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
     }
 
-    MaterialProfiles& record = *materialProfiles_.Find(material);
+    MaterialProfiles record(allocator_);
     auto used =
         UseProfileSet(subsurfaceProfiles_, subsurfaceProfileSlots_, info.subsurfaceProfileAssets,
                       info.subsurfaceProfileSettings, info.subsurfaceProfileOverride,
-                      info.subsurfaceProfileOverrideSettings, record.subsurface);
+                      info.subsurfaceProfileOverrideSettings, refresh, record.subsurface);
     if (used) {
         used = UseProfileSet(toonProfiles_, toonProfileSlots_, info.toonProfileAssets,
                              info.toonProfiles, info.toonProfileOverride,
-                             info.toonProfileOverrideData, record.toon);
+                             info.toonProfileOverrideData, refresh, record.toon);
     }
 
     if (!used) {
-        UnuseProfiles(material);
+        UnuseProfileRecord(record);
+        if (!refresh) {
+            (void)materialProfiles_.Erase(material);
+        }
+
+        return used;
     }
 
+    // 새것을 모두 잡았다 — 이제 옛것을 놓는다(둘 다 쓰는 profile은 사용자가 0이 되지 않는다).
+    MaterialProfiles& held = *materialProfiles_.Find(material);
+    const MaterialProfiles old = Move(held);
+    held = Move(record);
+    UnuseProfileRecord(old);
     return used;
+}
+
+void RenderSceneConnection::UnuseProfileRecord(const MaterialProfiles& record) noexcept {
+    UnuseProfileSet(subsurfaceProfiles_, RetiringKind::SubsurfaceProfile, record.subsurface);
+    UnuseProfileSet(toonProfiles_, RetiringKind::ToonProfile, record.toon);
+}
+
+void RenderSceneConnection::RefreshToonPatterns(AssetId material) noexcept {
+    MaterialRenderInfo info;
+    if (!resources_.FindMaterial(material, info)) {
+        return;
+    }
+
+    const auto refresh = [this](AssetId profile, const ToonProfileRenderData& fresh) noexcept {
+        auto* entry = toonProfiles_.Find(profile);
+        if (entry == nullptr) {
+            return;
+        }
+
+        // 보내는 값은 다른 머티리얼의 복사본일 수 있다. 같은 텍스처를 가리키는 패턴만 옮긴다.
+        ToonProfileRenderData& held = *entry->value;
+        for (uint32 pattern = 0; pattern < ToonProfileRenderData::PatternCount; ++pattern) {
+            if (held.patternAssets[pattern] == fresh.patternAssets[pattern]) {
+                held.patterns[pattern] = fresh.patterns[pattern];
+            }
+        }
+
+        entry->updateNeeded = entry->shared.added;
+    };
+    for (usize index = 0; index < info.toonProfileAssets.Size(); ++index) {
+        refresh(info.toonProfileAssets[index], *info.toonProfiles[index]);
+    }
+
+    if (!info.toonProfileOverride.IsNull()) {
+        refresh(info.toonProfileOverride, **info.toonProfileOverrideData);
+    }
 }
 
 void RenderSceneConnection::UnuseProfiles(const SceneMaterialRef& material) noexcept {
@@ -669,8 +736,7 @@ void RenderSceneConnection::UnuseProfiles(const SceneMaterialRef& material) noex
         return;
     }
 
-    UnuseProfileSet(subsurfaceProfiles_, RetiringKind::SubsurfaceProfile, record->subsurface);
-    UnuseProfileSet(toonProfiles_, RetiringKind::ToonProfile, record->toon);
+    UnuseProfileRecord(*record);
     (void)materialProfiles_.Erase(material);
 }
 
@@ -715,6 +781,35 @@ void RenderSceneConnection::UnuseProfile(ProfileTable<Value>& table, RetiringKin
 uint32 RenderSceneConnection::SubsurfaceProfileUsers(AssetId profile) const noexcept {
     const auto* entry = subsurfaceProfiles_.Find(profile);
     return entry != nullptr ? entry->shared.users : 0u;
+}
+
+Result<void> RenderSceneConnection::CopyTextures(FrameArena& arena,
+                                                 render::RenderMaterialDesc& desc) noexcept {
+    // 캐시는 텍스처의 새 판이 오면 handle·크기 표를 제자리에서 바꾼다. 앞 packet을 읽는 렌더 lane과
+    // 겹치지 않게 packet의 것으로 복사한다.
+    auto textures = arena.TryNewArray<render::RenderTextureRef>(desc.textures.Size());
+    if (!textures) {
+        return Result<void>::Failure(textures.Error());
+    }
+
+    for (usize index = 0; index < desc.textures.Size(); ++index) {
+        textures.Value()[index] = desc.textures[index];
+    }
+
+    auto extents = arena.TryNewArray<render::RenderTextureExtent>(desc.textureExtents.Size());
+    if (!extents) {
+        return Result<void>::Failure(extents.Error());
+    }
+
+    for (usize index = 0; index < desc.textureExtents.Size(); ++index) {
+        extents.Value()[index] = desc.textureExtents[index];
+    }
+
+    desc.textures =
+        Span<const render::RenderTextureRef>(textures.Value().Data(), desc.textures.Size());
+    desc.textureExtents =
+        Span<const render::RenderTextureExtent>(extents.Value().Data(), desc.textureExtents.Size());
+    return Result<void>::Success();
 }
 
 uint32 RenderSceneConnection::ToonProfileUsers(AssetId profile) const noexcept {
@@ -773,11 +868,14 @@ RenderSceneConnection::UseMaterialSparseVolumes(const SceneMaterialRef& material
         return copied;
     }
 
-    if (auto inserted = materialSparseVolumes_.Insert(material, Move(slots)); !inserted) {
-        return Result<void>::Failure(inserted.Error());
+    if (materialSparseVolumes_.Find(material) == nullptr) {
+        auto inserted = materialSparseVolumes_.Insert(material, Array<AssetId>(allocator_));
+        if (!inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
     }
 
-    for (AssetId& svt : *materialSparseVolumes_.Find(material)) {
+    for (AssetId& svt : slots) {
         if (svt.IsNull()) {
             continue;
         }
@@ -788,6 +886,16 @@ RenderSceneConnection::UseMaterialSparseVolumes(const SceneMaterialRef& material
                          "{Error}",
                          LoggedAssetOf(material), svt, ErrorCodeName(used.Error()));
             svt = AssetId{};
+        }
+    }
+
+    // 새것을 모두 잡은 다음 옛것을 놓는다(둘 다 쓰는 SVT는 사용자가 0이 되지 않는다).
+    Array<AssetId>& held = *materialSparseVolumes_.Find(material);
+    const Array<AssetId> old = Move(held);
+    held = Move(slots);
+    for (const AssetId svt : old) {
+        if (!svt.IsNull()) {
+            UnuseSparseVolumeTexture(svt);
         }
     }
 
@@ -854,15 +962,17 @@ RenderSceneConnection::FillSparseVolumeIds(FrameArena& arena, const SceneMateria
     return Result<void>::Success();
 }
 
-void RenderSceneConnection::ClearAddsInFlight() noexcept {
+void RenderSceneConnection::ClearInFlight() noexcept {
     meshes_.ForEach(
         [](const RenderMeshKey&, Shared& shared) noexcept { shared.addInFlight = false; });
     materials_.ForEach([](const SceneMaterialRef&, Shared& shared) noexcept {
         shared.addInFlight = false;
+        shared.replaceInFlight = false;
         shared.updateInFlight = false;
     });
     const auto clearProfile = [](const AssetId&, auto& entry) noexcept {
         entry.shared.addInFlight = false;
+        entry.updateInFlight = false;
     };
     subsurfaceProfiles_.ForEach(clearProfile);
     toonProfiles_.ForEach(clearProfile);
@@ -943,10 +1053,15 @@ void RenderSceneConnection::Update() noexcept {
 }
 
 RenderSceneShaderReadiness RenderSceneConnection::ShaderReadiness() const noexcept {
+    return ShaderReadinessOf(EngineDefaultSurfaceMaterialId);
+}
+
+RenderSceneShaderReadiness
+RenderSceneConnection::ShaderReadinessOf(const AssetId& material) const noexcept {
     MaterialRenderInfo info;
-    const bool ready = resources_.FindMaterial(EngineDefaultSurfaceMaterialId, info) &&
-                       info.state == MaterialRenderState::Ready;
-    return JudgeRenderSceneShaderReadiness(shaderHost_, ready ? info.desc : nullptr);
+    const bool ready =
+        resources_.FindMaterial(material, info) && info.state == MaterialRenderState::Ready;
+    return JudgeMaterialShaderReadiness(shaderHost_, ready ? info.desc : nullptr);
 }
 
 bool RenderSceneConnection::IsWaitingForMaterialShaders() const noexcept {
@@ -959,7 +1074,7 @@ bool RenderSceneConnection::IsWaitingForMaterialShaders() const noexcept {
         MaterialRenderInfo info;
         waiting = waiting || (FindMaterial(material, info) && info.desc != nullptr &&
                               info.state == MaterialRenderState::Ready &&
-                              JudgeRenderSceneShaderReadiness(shaderHost_, info.desc) ==
+                              JudgeMaterialShaderReadiness(shaderHost_, info.desc) ==
                                   RenderSceneShaderReadiness::Waiting);
     });
     return waiting;
@@ -978,9 +1093,151 @@ bool RenderSceneConnection::IsReady() const noexcept {
     }
 
     const RenderSceneShaderReadiness readiness =
-        JudgeRenderSceneShaderReadiness(shaderHost_, info.desc);
+        JudgeMaterialShaderReadiness(shaderHost_, info.desc);
     return readiness == RenderSceneShaderReadiness::NotSource ||
            readiness == RenderSceneShaderReadiness::Ready;
+}
+
+MaterialNextVerdict RenderSceneConnection::JudgeNext(void* context, AssetId material,
+                                                     const MaterialRenderInfo& next) noexcept {
+    const auto* connection = static_cast<const RenderSceneConnection*>(context);
+    const RenderSceneShaderReadiness readiness =
+        JudgeMaterialShaderReadiness(connection->shaderHost_, next.desc);
+    if (IsRenderSceneShaderFatal(readiness)) {
+        Log::Error(LogRenderSceneConnection,
+                   "The shaders of the new version of material {Asset} cannot be provided "
+                   "({Readiness}); the current version stays",
+                   material, RenderSceneShaderReadinessName(readiness));
+        return MaterialNextVerdict::Drop;
+    }
+
+    return readiness == RenderSceneShaderReadiness::Waiting ? MaterialNextVerdict::Wait
+                                                            : MaterialNextVerdict::Publish;
+}
+
+void RenderSceneConnection::PublishRefreshed() noexcept {
+    // 멈추는 연결은 제거만 보낸다.
+    if (stopping_) {
+        return;
+    }
+
+    resources_.PublishNext(&JudgeNext, this, swap_);
+    if (!swap_.retired.IsEmpty()) {
+        Retiring entry;
+        entry.kind = RetiringKind::Superseded;
+        entry.superseded = swap_.retired;
+        if (!releases_.TryPushBack(entry)) {
+            Log::Fatal(LogRenderSceneConnection,
+                       "Render scene could not queue the release of replaced resources");
+        }
+    }
+
+    // 런타임 머티리얼의 값 사본은 부모와 텍스처의 옛 판을 빌린다. BuildFrame의 Update가 새 판으로
+    // 다시 만든다.
+    runtimeMaterials_.NoteRefreshed(swap_);
+    for (const AssetId asset : swap_.materials) {
+        MarkMaterialRefreshed(asset, true);
+    }
+
+    for (const AssetId asset : swap_.refilledMaterials) {
+        // 텍스처만 바뀌었다. 목록까지 새로 잡으면 이 머티리얼이 쥔 옛 profile 값이 다른 머티리얼이
+        // 먼저 보낸 새 값을 덮는다. toon 패턴의 텍스처만 옮긴다.
+        if (MarkMaterialRefreshed(asset, false)) {
+            RefreshToonPatterns(asset);
+        }
+    }
+
+    for (const AssetId asset : swap_.sparseVolumeTextures) {
+        RenewSparseVolumeTextureId(asset);
+    }
+
+    if (swap_.textures.IsEmpty() && swap_.materials.IsEmpty() &&
+        swap_.refilledMaterials.IsEmpty()) {
+        return;
+    }
+
+    for (RenderSceneSubsystem* world : worlds_) {
+        world->NoteResourcesRefreshed(swap_);
+    }
+}
+
+bool RenderSceneConnection::MarkMaterialRefreshed(AssetId asset, bool listsStale) noexcept {
+    bool used = false;
+    const auto mark = [&](const SceneMaterialRef& ref, Shared& shared) noexcept {
+        used = true;
+        // 아직 추가되지 않은 머티리얼은 추가가 새 내용을 싣는다. 다만 목록은 이미 잡았을 수
+        // 있다(거부된 packet, SVT 대기).
+        shared.replaceNeeded = shared.added;
+        if (listsStale) {
+            shared.profilesStale = materialProfiles_.Find(ref) != nullptr;
+            shared.sparseVolumesStale = materialSparseVolumes_.Find(ref) != nullptr;
+        }
+    };
+    if (Shared* shared = materials_.Find(SceneMaterialRef(asset))) {
+        mark(SceneMaterialRef(asset), *shared);
+    }
+
+    if (runtimeMaterials_.Count() == 0) {
+        return used;
+    }
+
+    materials_.ForEach([&](const SceneMaterialRef& ref, Shared& shared) noexcept {
+        if (ref.IsRuntime() && runtimeMaterials_.ParentOf(ref.runtime) == asset) {
+            mark(ref, shared);
+        }
+    });
+    return used;
+}
+
+void RenderSceneConnection::RenewSparseVolumeTextureId(AssetId svt) noexcept {
+    Shared* shared = sparseVolumeTextures_.Find(svt);
+    if (shared == nullptr) {
+        return;
+    }
+
+    // SVT가 실패한 동안 빈 칸으로 보낸 머티리얼도 있을 수 있으므로 쓰는 머티리얼은 늘 다시 싣는다.
+    materialSparseVolumes_.ForEach(
+        [this, svt](const SceneMaterialRef& material, const Array<AssetId>& slots) noexcept {
+            Shared* user = materials_.Find(material);
+            for (const AssetId used : slots) {
+                if (used == svt && user != nullptr) {
+                    user->replaceNeeded = user->added;
+                }
+            }
+        });
+    if (!shared->added) {
+        // 렌더러에 간 적이 없으면 지금 id로 새 내용을 추가한다.
+        return;
+    }
+
+    auto slot = Allocate(sparseVolumeTextureSlots_);
+    if (!slot) {
+        // 옛 판의 자원은 곧 놓인다 — 렌더러에서 옛 id를 지우지 못하면 계약을 지킬 수 없다.
+        Log::Fatal(LogRenderSceneConnection,
+                   "The new version of a sparse volume texture could not take a render id");
+        return;
+    }
+
+    Retiring old;
+    old.asset = svt;
+    old.kind = RetiringKind::SparseVolumeTextureId;
+    old.slot = shared->slot;
+    old.removeNeeded = true;
+    if (!releases_.TryPushBack(old)) {
+        Log::Fatal(LogRenderSceneConnection,
+                   "Render scene could not queue a sparse volume texture removal");
+    }
+
+    shared->slot = slot.Value();
+    shared->added = false;
+}
+
+bool RenderSceneConnection::HasPendingReplaces() const noexcept {
+    bool pending = false;
+    materials_.ForEach([&pending](const SceneMaterialRef&, const Shared& shared) noexcept {
+        pending = pending || (shared.replaceNeeded && !shared.replaceInFlight);
+    });
+    return pending;
 }
 
 Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneViewSource views,
@@ -1017,7 +1274,18 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     removedScenesInFlight_ = removedScenes_.Size();
     out.removedScenes =
         Span<const render::RenderSceneId>(scenes.Value().Data(), removedScenes_.Size());
-    // 런타임 머티리얼의 새 값과 준비를 먼저 반영한다(아래에서 이번 프레임에 실을 값이 정해진다).
+    // 컴포넌트가 쥔 에셋도 다시 저장됐으면 새 판을 요청한다(통지는 뒤의 Pump — 여기서 월드가 바뀌지
+    // 않는다).
+    for (RenderSceneSubsystem* world : worlds_) {
+        World* host = world->GetWorldOrNull();
+        if (auto* loader = host != nullptr ? host->GetSubsystem<ComponentAssetLoader>() : nullptr) {
+            loader->RequestChangedAssets();
+        }
+    }
+
+    // 다시 저장한 에셋의 새 판으로 바꾼다. 이 뒤로 packet이 끝날 때까지 자원 값은 바뀌지 않는다.
+    PublishRefreshed();
+    // 런타임 머티리얼의 새 값과 준비를 반영한다(아래에서 이번 프레임에 실을 값이 정해진다).
     runtimeMaterials_.Update();
     // 모든 월드의 대기 프리미티브를 먼저 본다 — 같은 프레임에 준비된 인스턴스의 메시·머티리얼이
     // 이번 전역 추가에 들어가야 한다(리뷰 반영).
@@ -1030,6 +1298,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     // 전역 추가(준비된 것만 — 인스턴스는 준비된 메시·머티리얼만 쓴다)와 제거다.
     usize meshAdds = 0;
     usize materialAdds = 0;
+    usize materialReplaces = 0;
     meshes_.ForEach([&](const RenderMeshKey& key, Shared& shared) noexcept {
         MeshRenderInfo info;
         shared.addInFlight =
@@ -1039,9 +1308,15 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     // 준비된 머티리얼의 SVT 사용자를 먼저 잡는다 — 이미 준비된 SVT는 아래 SVT 추가에 바로 든다.
     materials_.ForEach([&](const SceneMaterialRef& ref, Shared& shared) noexcept {
         MaterialRenderInfo info;
-        shared.addInFlight = !shared.added && FindMaterial(ref, info) && info.desc != nullptr;
-        if (!shared.addInFlight || info.sparseVolumeTextureAssets.IsEmpty() ||
-            materialSparseVolumes_.Find(ref) != nullptr) {
+        // 새 판으로 다시 만들지 못한 런타임 사본은 싣지 않는다(다음 프레임에 다시 만든다).
+        const bool ready = (!shared.added || shared.replaceNeeded) && FindMaterial(ref, info) &&
+                           info.desc != nullptr &&
+                           !(ref.IsRuntime() && runtimeMaterials_.IsRebuildPending(ref.runtime));
+        shared.addInFlight = ready && !shared.added;
+        shared.replaceInFlight = ready && shared.added;
+        const bool listed = materialSparseVolumes_.Find(ref) != nullptr;
+        if (!ready ||
+            (listed ? !shared.sparseVolumesStale : info.sparseVolumeTextureAssets.IsEmpty())) {
             return;
         }
 
@@ -1050,15 +1325,17 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                 shared.sparseVolumeFailureReported = true;
                 Log::Error(LogRenderSceneConnection,
                            "Render material {Asset} could not record its sparse volume textures "
-                           "({Error}); its add is retried every frame",
+                           "({Error}); sending it is retried every frame",
                            LoggedAssetOf(ref), ErrorCodeName(used.Error()));
             }
 
             shared.addInFlight = false;
+            shared.replaceInFlight = false;
             return;
         }
 
         shared.sparseVolumeFailureReported = false;
+        shared.sparseVolumesStale = false;
     });
     usize svtAdds = 0;
     sparseVolumeTextures_.ForEach([&](const AssetId& asset, Shared& shared) noexcept {
@@ -1069,66 +1346,93 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     });
     materials_.ForEach([&](const SceneMaterialRef& ref, Shared& shared) noexcept {
         MaterialRenderInfo info;
-        // SVT가 정해질 때까지 추가하지 않는다(6.14절 8항 — 렌더러는 추가 때의 id를 쓴다).
-        shared.addInFlight =
-            shared.addInFlight && MaterialSparseVolumesSettled(ref) && FindMaterial(ref, info);
+        // SVT가 정해질 때까지 추가·교체하지 않는다(6.14절 8항 — 렌더러는 그때의 id를 쓴다). 교체를
+        // 기다리는 동안 렌더러는 옛 판을 그린다.
+        const bool settled = (shared.addInFlight || shared.replaceInFlight) &&
+                             MaterialSparseVolumesSettled(ref) && FindMaterial(ref, info);
+        shared.addInFlight = shared.addInFlight && settled;
+        shared.replaceInFlight = shared.replaceInFlight && settled;
+        const bool listed = materialProfiles_.Find(ref) != nullptr;
+        const bool needsProfiles = listed ? shared.profilesStale
+                                          : !info.subsurfaceProfileAssets.IsEmpty() ||
+                                                !info.subsurfaceProfileOverride.IsNull() ||
+                                                !info.toonProfileAssets.IsEmpty() ||
+                                                !info.toonProfileOverride.IsNull();
         // 첫 추가를 실을 때 profile 사용자를 잡는다(받아들여지지 않아도 유지 — 다음 packet에 다시
         // 싣고, 놓기는 머티리얼 Unuse). 실패하면 이번 프레임에는 이 머티리얼을 싣지 않는다.
-        if (shared.addInFlight && materialProfiles_.Find(ref) == nullptr &&
-            (!info.subsurfaceProfileAssets.IsEmpty() || !info.subsurfaceProfileOverride.IsNull() ||
-             !info.toonProfileAssets.IsEmpty() || !info.toonProfileOverride.IsNull())) {
+        if (settled && needsProfiles) {
             if (auto used = UseProfiles(ref, info); !used) {
                 // 실패가 이어지면(id 한도 등) 매 프레임 다시 시도하므로 머티리얼마다 한 번 알린다.
                 if (!shared.profileFailureReported) {
                     shared.profileFailureReported = true;
                     Log::Error(LogRenderSceneConnection,
                                "Render material {Asset} could not take its profiles "
-                               "({Error}); its add is retried every frame",
+                               "({Error}); sending it is retried every frame",
                                LoggedAssetOf(ref), ErrorCodeName(used.Error()));
                 }
 
                 shared.addInFlight = false;
+                shared.replaceInFlight = false;
             } else {
                 shared.profileFailureReported = false;
+                shared.profilesStale = false;
             }
         }
 
         materialAdds += shared.addInFlight ? 1u : 0u;
+        materialReplaces += shared.replaceInFlight ? 1u : 0u;
     });
-    const auto countAdds = [](auto& table) noexcept {
-        usize count = 0;
-        table.ForEach([&count](const AssetId&, auto& entry) noexcept {
+    const auto countProfiles = [](auto& table, usize& adds, usize& updates) noexcept {
+        table.ForEach([&](const AssetId&, auto& entry) noexcept {
             entry.shared.addInFlight = !entry.shared.added;
-            count += entry.shared.addInFlight ? 1u : 0u;
+            entry.updateInFlight = entry.shared.added && entry.updateNeeded;
+            adds += entry.shared.addInFlight ? 1u : 0u;
+            updates += entry.updateInFlight ? 1u : 0u;
         });
-        return count;
     };
-    const usize profileAdds = countAdds(subsurfaceProfiles_);
-    const usize toonAdds = countAdds(toonProfiles_);
+    usize profileAdds = 0;
+    usize profileUpdates = 0;
+    countProfiles(subsurfaceProfiles_, profileAdds, profileUpdates);
+    usize toonAdds = 0;
+    usize toonUpdates = 0;
+    countProfiles(toonProfiles_, toonAdds, toonUpdates);
     usize meshRemoves = 0;
     usize materialRemoves = 0;
     usize profileRemoves = 0;
     usize toonRemoves = 0;
     usize svtRemoves = 0;
+    // 교체를 기다리는 머티리얼이 렌더러에 있으면 그 옛 판이 profile·SVT를 아직 쓴다 — 제거를 미룬다
+    // (먼저 보내면 렌더러가 Busy로 거부한다).
+    const bool replacesPending = HasPendingReplaces();
     for (Retiring& entry : releases_) {
-        entry.removeInFlight = entry.removeNeeded && !entry.markerSet;
+        const bool usedByMaterials = entry.kind == RetiringKind::SubsurfaceProfile ||
+                                     entry.kind == RetiringKind::ToonProfile ||
+                                     entry.kind == RetiringKind::SparseVolumeTexture ||
+                                     entry.kind == RetiringKind::SparseVolumeTextureId;
+        entry.removeInFlight =
+            entry.removeNeeded && !entry.markerSet && !(replacesPending && usedByMaterials);
         meshRemoves += entry.removeInFlight && entry.kind == RetiringKind::Mesh ? 1u : 0u;
         materialRemoves += entry.removeInFlight && entry.kind == RetiringKind::Material ? 1u : 0u;
         profileRemoves +=
             entry.removeInFlight && entry.kind == RetiringKind::SubsurfaceProfile ? 1u : 0u;
         toonRemoves += entry.removeInFlight && entry.kind == RetiringKind::ToonProfile ? 1u : 0u;
-        svtRemoves +=
-            entry.removeInFlight && entry.kind == RetiringKind::SparseVolumeTexture ? 1u : 0u;
+        svtRemoves += entry.removeInFlight && (entry.kind == RetiringKind::SparseVolumeTexture ||
+                                               entry.kind == RetiringKind::SparseVolumeTextureId)
+                          ? 1u
+                          : 0u;
     }
 
     // 월드가 없어도 전역 제거가 있으면 관리용 장면(index 0 — 월드 장면은 1부터) packet 하나에
     // 싣는다 (Retiring 자원이 월드가 생길 때까지 남지 않게). profile 제거만 있어도 그렇다(마지막
-    // 사용자 머티리얼이 보낸 적 없이 놓이면 profile 제거가 혼자 남는다).
-    const bool housekeeping = worlds_.IsEmpty() && (meshRemoves + materialRemoves + profileRemoves +
-                                                    toonRemoves + svtRemoves) != 0;
+    // 사용자 머티리얼이 보낸 적 없이 놓이면 profile 제거가 혼자 남는다). 새 판으로 바꾼 머티리얼과
+    // toon profile도 그렇다 — 이때는 교체가 가리키는 추가까지 함께 싣는다.
+    const bool replacing = (materialReplaces + toonUpdates) != 0;
+    const bool housekeeping =
+        worlds_.IsEmpty() && (replacing || (meshRemoves + materialRemoves + profileRemoves +
+                                            toonRemoves + svtRemoves) != 0);
     if (worlds_.IsEmpty() && !housekeeping) {
         // 추가를 실은 packet이 없다 — 추가 마커를 지운다(Commit(true)가 added로 만들지 않게).
-        ClearAddsInFlight();
+        ClearInFlight();
         buildOpen_ = true;
         return Result<void>::Success();
     }
@@ -1137,21 +1441,27 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     auto packets = arena.TryNewArray<render::RendererFramePacket>(packetCount);
     auto meshAddArray = arena.TryNewArray<render::RenderMeshAdd>(meshAdds);
     auto materialAddArray = arena.TryNewArray<render::RenderMaterialAdd>(materialAdds);
+    auto materialReplaceArray = arena.TryNewArray<render::RenderMaterialAdd>(materialReplaces);
     auto meshRemoveArray = arena.TryNewArray<render::RenderMeshId>(meshRemoves);
     auto materialRemoveArray = arena.TryNewArray<render::RenderMaterialId>(materialRemoves);
     auto profileAddArray = arena.TryNewArray<render::RenderSubsurfaceProfileAdd>(profileAdds);
-    auto profileSettingsArray = arena.TryNewArray<material::SubsurfaceProfileSettings>(profileAdds);
+    auto profileUpdateArray =
+        arena.TryNewArray<render::RenderSubsurfaceProfileUpdate>(profileUpdates);
+    auto profileSettingsArray =
+        arena.TryNewArray<material::SubsurfaceProfileSettings>(profileAdds + profileUpdates);
     auto profileRemoveArray = arena.TryNewArray<render::RenderSubsurfaceProfileId>(profileRemoves);
     auto toonAddArray = arena.TryNewArray<render::RenderToonProfileAdd>(toonAdds);
-    auto toonRampArray =
-        arena.TryNewArray<render::RenderToonRampSample>(toonAdds * render::RenderToonRampSamples);
+    auto toonUpdateArray = arena.TryNewArray<render::RenderToonProfileUpdate>(toonUpdates);
+    auto toonRampArray = arena.TryNewArray<render::RenderToonRampSample>(
+        (toonAdds + toonUpdates) * render::RenderToonRampSamples);
     auto toonRemoveArray = arena.TryNewArray<render::RenderToonProfileId>(toonRemoves);
     auto svtAddArray = arena.TryNewArray<render::RenderSparseVolumeTextureAdd>(svtAdds);
     auto svtRemoveArray = arena.TryNewArray<render::RenderSparseVolumeTextureId>(svtRemoves);
     if (!packets || !meshAddArray || !materialAddArray || !meshRemoveArray ||
         !materialRemoveArray || !profileAddArray || !profileSettingsArray || !profileRemoveArray ||
-        !toonAddArray || !toonRampArray || !toonRemoveArray || !svtAddArray || !svtRemoveArray) {
-        ClearAddsInFlight();
+        !toonAddArray || !toonUpdateArray || !toonRampArray || !toonRemoveArray || !svtAddArray ||
+        !svtRemoveArray || !materialReplaceArray || !profileUpdateArray) {
+        ClearInFlight();
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -1164,12 +1474,19 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         }
     });
     usize material = 0;
+    usize replace = 0;
     Result<void> filled = Result<void>::Success();
     materials_.ForEach([&](const SceneMaterialRef& ref, Shared& shared) noexcept {
         MaterialRenderInfo info;
-        if (shared.addInFlight && FindMaterial(ref, info)) {
-            render::RenderMaterialAdd& add = materialAddArray.Value()[material++];
+        if ((shared.addInFlight || shared.replaceInFlight) && FindMaterial(ref, info)) {
+            render::RenderMaterialAdd& add = shared.addInFlight
+                                                 ? materialAddArray.Value()[material++]
+                                                 : materialReplaceArray.Value()[replace++];
             add = render::RenderMaterialAdd{render::RenderMaterialId{shared.slot}, *info.desc};
+            if (filled) {
+                filled = CopyTextures(arena, add.desc);
+            }
+
             if (filled) {
                 filled = FillProfileIds(arena, ref, add.desc);
             }
@@ -1180,7 +1497,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         }
     });
     if (!filled) {
-        ClearAddsInFlight();
+        ClearInFlight();
         return filled;
     }
 
@@ -1188,7 +1505,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     if (!housekeeping) {
         auto updates = BuildMaterialUpdates(arena);
         if (!updates) {
-            ClearAddsInFlight();
+            ClearInFlight();
             return Result<void>::Failure(updates.Error());
         }
 
@@ -1204,7 +1521,19 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         }
     });
     usize profile = 0;
+    usize profileUpdate = 0;
     subsurfaceProfiles_.ForEach([&](const AssetId&, const auto& entry) noexcept {
+        if (entry.updateInFlight) {
+            // 값 자리는 추가 다음이다.
+            material::SubsurfaceProfileSettings& settings =
+                profileSettingsArray.Value()[profileAdds + profileUpdate];
+            settings = entry.value;
+            render::RenderSubsurfaceProfileUpdate& update =
+                profileUpdateArray.Value()[profileUpdate++];
+            update.id = render::RenderSubsurfaceProfileId{entry.shared.slot};
+            update.desc.settings = &settings;
+        }
+
         if (entry.shared.addInFlight) {
             profileSettingsArray.Value()[profile] = entry.value;
             render::RenderSubsurfaceProfileAdd& add = profileAddArray.Value()[profile];
@@ -1213,23 +1542,28 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             ++profile;
         }
     });
-    usize toonProfile = 0;
+    usize toonAdd = 0;
+    usize toonUpdate = 0;
     toonProfiles_.ForEach([&](const AssetId&, const auto& entry) noexcept {
-        if (entry.shared.addInFlight) {
-            // 렌더 lane이 읽기 전에 이 profile의 사용자가 없어질 수 있어 샘플도 복사한다.
-            render::RenderToonRampSample* ramp =
-                toonRampArray.Value().Data() + toonProfile * render::RenderToonRampSamples;
-            const ToonProfileRenderData& data = *entry.value;
-            for (uint32 sample = 0; sample < render::RenderToonRampSamples; ++sample) {
-                ramp[sample] = data.ramp[sample];
-            }
+        if (!entry.shared.addInFlight && !entry.updateInFlight) {
+            return;
+        }
 
-            render::RenderToonProfileAdd& add = toonAddArray.Value()[toonProfile];
-            add.id = render::RenderToonProfileId{entry.shared.slot};
-            add.desc = data.Desc();
-            add.desc.ramp =
-                Span<const render::RenderToonRampSample>(ramp, render::RenderToonRampSamples);
-            ++toonProfile;
+        // 렌더 lane이 읽기 전에 이 profile의 사용자가 없어질 수 있어 샘플도 복사한다.
+        render::RenderToonRampSample* ramp =
+            toonRampArray.Value().Data() + (toonAdd + toonUpdate) * render::RenderToonRampSamples;
+        const ToonProfileRenderData& data = *entry.value;
+        for (uint32 sample = 0; sample < render::RenderToonRampSamples; ++sample) {
+            ramp[sample] = data.ramp[sample];
+        }
+
+        const render::RenderToonProfileId id{entry.shared.slot};
+        render::RenderToonProfileDesc desc = data.Desc();
+        desc.ramp = Span<const render::RenderToonRampSample>(ramp, render::RenderToonRampSamples);
+        if (entry.shared.addInFlight) {
+            toonAddArray.Value()[toonAdd++] = render::RenderToonProfileAdd{id, desc};
+        } else {
+            toonUpdateArray.Value()[toonUpdate++] = render::RenderToonProfileUpdate{id, desc};
         }
     });
     usize meshRemove = 0;
@@ -1257,9 +1591,11 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             toonRemoveArray.Value()[toonRemove++] = render::RenderToonProfileId{entry.slot};
             break;
         case RetiringKind::SparseVolumeTexture:
+        case RetiringKind::SparseVolumeTextureId:
             svtRemoveArray.Value()[svtRemove++] = render::RenderSparseVolumeTextureId{entry.slot};
             break;
         case RetiringKind::Texture:
+        case RetiringKind::Superseded:
             break;
         }
     }
@@ -1271,11 +1607,35 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     const Span<const render::RenderSparseVolumeTextureId> svtRemoveSpan(
         svtRemoveArray.Value().Data(), svtRemoves);
 
+    const auto carryAdds = [&](render::SceneChangeList& changes) noexcept {
+        changes.subsurfaceProfileAdds = Span<const render::RenderSubsurfaceProfileAdd>(
+            profileAddArray.Value().Data(), profileAdds);
+        changes.subsurfaceProfileUpdates = Span<const render::RenderSubsurfaceProfileUpdate>(
+            profileUpdateArray.Value().Data(), profileUpdates);
+        changes.toonProfileAdds =
+            Span<const render::RenderToonProfileAdd>(toonAddArray.Value().Data(), toonAdds);
+        changes.toonProfileUpdates = Span<const render::RenderToonProfileUpdate>(
+            toonUpdateArray.Value().Data(), toonUpdates);
+        changes.materialAdds =
+            Span<const render::RenderMaterialAdd>(materialAddArray.Value().Data(), materialAdds);
+        changes.materialReplaces = Span<const render::RenderMaterialAdd>(
+            materialReplaceArray.Value().Data(), materialReplaces);
+        changes.materialUpdates = materialUpdates;
+        changes.meshAdds = Span<const render::RenderMeshAdd>(meshAddArray.Value().Data(), meshAdds);
+        changes.sparseVolumeTextureAdds =
+            Span<const render::RenderSparseVolumeTextureAdd>(svtAddArray.Value().Data(), svtAdds);
+    };
     if (housekeeping) {
-        // 관리용 packet은 추가를 싣지 않는다.
-        ClearAddsInFlight();
         render::RendererFramePacket& packet = packets.Value()[0];
         packet.scene = render::RenderSceneId{};
+        if (replacing) {
+            carryAdds(packet.changes);
+            NoteSparseVolumeTextureAddsSent();
+        } else {
+            // 제거만 보내는 관리용 packet은 추가를 싣지 않는다.
+            ClearInFlight();
+        }
+
         // Stop 뒤 packet은 기본 머티리얼 제거를 싣는다 — 렌더러가 붙잡은 것을 먼저 놓게 한다.
         packet.changes.releaseEngineDefaultMaterial = stopping_;
         packet.changes.meshRemoves =
@@ -1295,24 +1655,13 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         RenderSceneSubsystem& world = *worlds_[index];
         render::RendererFramePacket& packet = packets.Value()[index];
         if (auto built = world.BuildChanges(arena, packet.changes); !built) {
-            ClearAddsInFlight();
+            ClearInFlight();
             return built;
         }
 
         packet.scene = world.SceneId();
         if (index == 0) {
-            packet.changes.subsurfaceProfileAdds = Span<const render::RenderSubsurfaceProfileAdd>(
-                profileAddArray.Value().Data(), profileAdds);
-            packet.changes.toonProfileAdds =
-                Span<const render::RenderToonProfileAdd>(toonAddArray.Value().Data(), toonAdds);
-            packet.changes.materialAdds = Span<const render::RenderMaterialAdd>(
-                materialAddArray.Value().Data(), materialAdds);
-            packet.changes.materialUpdates = materialUpdates;
-            packet.changes.meshAdds =
-                Span<const render::RenderMeshAdd>(meshAddArray.Value().Data(), meshAdds);
-            packet.changes.sparseVolumeTextureAdds =
-                Span<const render::RenderSparseVolumeTextureAdd>(svtAddArray.Value().Data(),
-                                                                 svtAdds);
+            carryAdds(packet.changes);
         }
 
         if (index + 1 == worlds_.Size()) {
@@ -1340,7 +1689,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             // 같은 시간을 먼저 채운다(41.6b절 RS14b — World당 view 목록).
             auto slots = arena.TryNewArray<render::ViewDesc>(RenderSceneMaxViewsPerWorld);
             if (!slots) {
-                ClearAddsInFlight();
+                ClearInFlight();
                 return Result<void>::Failure(slots.Error());
             }
 
@@ -1376,13 +1725,13 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
                            "The view source returned {Count} views for a world; at most {Limit} "
                            "fit",
                            filled, RenderSceneMaxViewsPerWorld);
-                ClearAddsInFlight();
+                ClearInFlight();
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
             for (uint32 index = 0; index < filled; ++index) {
                 if (auto copied = CopyPostMaterials(arena, slots.Value()[index]); !copied) {
-                    ClearAddsInFlight();
+                    ClearInFlight();
                     return copied;
                 }
             }
@@ -1392,7 +1741,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
 
         // 다음 프레임 스트리밍 요청이 이번 view를 쓴다(Renderer 47.5g절 6).
         if (auto stored = world.SetStreamingViews(packet.views); !stored) {
-            ClearAddsInFlight();
+            ClearInFlight();
             return stored;
         }
 
@@ -1401,7 +1750,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         if (auto simple = world.BuildSimpleElements(
                 arena, packet.views.IsEmpty() ? nullptr : &packet.views[0], packet.simpleElements);
             !simple) {
-            ClearAddsInFlight();
+            ClearInFlight();
             return simple;
         }
     }
@@ -1417,8 +1766,9 @@ RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
     using Built = Result<Span<const render::RenderMaterialUpdate>>;
     usize count = 0;
     materials_.ForEach([&](const SceneMaterialRef& ref, Shared& shared) noexcept {
-        shared.updateInFlight =
-            ref.IsRuntime() && shared.added && runtimeMaterials_.HasUnsentValues(ref.runtime);
+        // 통째 교체를 기다리면 렌더러의 파라미터 테이블이 새 값과 맞지 않는다. 교체가 값도 싣는다.
+        shared.updateInFlight = ref.IsRuntime() && shared.added && !shared.replaceNeeded &&
+                                runtimeMaterials_.HasUnsentValues(ref.runtime);
         count += shared.updateInFlight ? 1u : 0u;
     });
     auto updates = arena.TryNewArray<render::RenderMaterialUpdate>(count);
@@ -1465,6 +1815,24 @@ RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
         Span<const render::RenderMaterialUpdate>(updates.Value().Data(), written));
 }
 
+bool RenderSceneConnection::HasPendingAssets() const noexcept {
+    for (const RenderSceneSubsystem* world : worlds_) {
+        const World* host = world->GetWorldOrNull();
+        const auto* loader = host != nullptr ? host->GetSubsystem<ComponentAssetLoader>() : nullptr;
+        if (loader != nullptr && loader->HasPendingAssets()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+render::RenderMaterialId
+RenderSceneConnection::MaterialIdOf(const SceneMaterialRef& material) const noexcept {
+    const Shared* shared = material.IsNull() ? nullptr : materials_.Find(material);
+    return shared != nullptr ? render::RenderMaterialId{shared->slot} : render::RenderMaterialId{};
+}
+
 bool RenderSceneConnection::IsMeshSendable(const RenderMeshKey& mesh) const noexcept {
     const Shared* shared = meshes_.Find(mesh);
     return shared != nullptr && (shared->added || shared->addInFlight);
@@ -1491,17 +1859,22 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
     });
     materials_.ForEach([this, accepted](const SceneMaterialRef& ref, Shared& shared) noexcept {
         // 받아들여진 값 사본은 렌더러가 빌린다. 앞 사본은 아래 마커 뒤 놓는다.
-        if (accepted && ref.IsRuntime() && (shared.addInFlight || shared.updateInFlight)) {
+        if (accepted && ref.IsRuntime() &&
+            (shared.addInFlight || shared.updateInFlight || shared.replaceInFlight)) {
             runtimeMaterials_.MarkSent(ref.runtime);
         }
 
         shared.added = shared.added || (accepted && shared.addInFlight);
         shared.addInFlight = false;
+        shared.replaceNeeded = shared.replaceNeeded && !(accepted && shared.replaceInFlight);
+        shared.replaceInFlight = false;
         shared.updateInFlight = false;
     });
     const auto commitProfile = [accepted](const AssetId&, auto& entry) noexcept {
         entry.shared.added = entry.shared.added || (accepted && entry.shared.addInFlight);
         entry.shared.addInFlight = false;
+        entry.updateNeeded = entry.updateNeeded && !(accepted && entry.updateInFlight);
+        entry.updateInFlight = false;
     };
     subsurfaceProfiles_.ForEach(commitProfile);
     toonProfiles_.ForEach(commitProfile);
@@ -1527,6 +1900,18 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
     // 텍스처도 이 packet 뒤 마커를 단다(그 handle을 실은 desc는 이 packet까지 바뀌었다). 빈
     // BuildFrame(기본 머티리얼 Ready 전) 뒤의 Commit(true)도 여기 오지만, 그때는 아직 장면 packet을
     // 보낸 적이 없어 렌더러가 쥔 텍스처 handle이 없다(Ready는 되돌아가지 않는다 — Failed는 Fatal).
+    // 옛 판 묶음은 렌더러가 옛 판을 더 쓰지 않을 때 놓는다: 교체를 기다리는 머티리얼도, 새
+    // 값을 아직 보내지 못한 런타임 머티리얼도, 자원을 기다려 옛 값을 쓰는 광원도 없어야 한다.
+    bool oldVersionsUsed = HasPendingReplaces() || runtimeMaterials_.HasPendingRefresh();
+    for (const RenderSceneSubsystem* world : worlds_) {
+        oldVersionsUsed = oldVersionsUsed || world->PendingLightResources() != 0;
+    }
+
+    // 아직 보내지 못한 toon profile 갱신이 있으면 렌더러가 옛 패턴 텍스처를 쓴다.
+    toonProfiles_.ForEach([&oldVersionsUsed](const AssetId&, const auto& entry) noexcept {
+        oldVersionsUsed = oldVersionsUsed || entry.updateNeeded;
+    });
+
     bool markerNeeded = runtimeMaterials_.HasUnmarkedRetired();
     for (Retiring& entry : releases_) {
         if (entry.removeInFlight) {
@@ -1536,7 +1921,9 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
             entry.markerNeeded = true;
         }
 
-        if (entry.kind == RetiringKind::Texture && !entry.markerSet) {
+        const bool markerOnly = entry.kind == RetiringKind::Texture ||
+                                (entry.kind == RetiringKind::Superseded && !oldVersionsUsed);
+        if (markerOnly && !entry.markerSet) {
             entry.markerNeeded = true;
         }
 

@@ -53,6 +53,12 @@ public:
         return fill_.Add(context);
     }
 
+    // 툴바가 따를 활성 항목 이름이다(ToolBarBuilder::SetStyleName — 상태 표시줄은
+    // ui::StatusBarToolBarStyleName). 비면 Slim 툴바다. Build 전에 부른다. 오류는 할당 오류다.
+    Result<void> SetStyleName(StringView name) noexcept {
+        return styleName_.TryAssign(name);
+    }
+
     // menuName 툴바를 지어 host에 넣고 등록부 관찰을 시작한다. 두 번 부르면 AlreadyExists, 이름이
     // 비거나 host가 null이면 InvalidArgument, 등록부에 그 메뉴가 없으면 NotFound, 나머지는 할당·
     // 채우기 오류다(실패하면 host에 아무것도 남기지 않는다).
@@ -102,6 +108,8 @@ private:
     WeakPtr<ui::Application*> app_;
     // 등록부의 툴바 메뉴 이름이다(Build가 복사한다).
     String menuName_;
+    // 툴바가 따를 활성 항목 이름이다(비면 Slim 툴바).
+    String styleName_;
     MenuFillContext fill_;
     SharedPtr<ui::Overlay> host_;
     SharedPtr<ui::ToolBar> toolBar_;
