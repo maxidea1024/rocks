@@ -247,6 +247,10 @@ public:
     // properties가 고르는 agent 번호다(SelectNavAgent — 모르는 이름·크기는 종류별로 한 번 Warning).
     usize SelectAgent(const NavAgentProperties& properties) noexcept;
 
+    // SelectAgent와 같은 agent다. 모르는 이름과 크기를 로그가 아니라 결과의 표지로 알린다. 진단
+    // 도구가 쓴다. World에 한 번뿐인 Warning을 도구가 먼저 쓰면 게임의 문제가 로그에 남지 않는다.
+    NavAgentSelection FindAgent(const NavAgentProperties& properties) const noexcept;
+
     NavPathResult FindPath(const NavPathQuery& query,
                            const NavAgentProperties& agent = {}) noexcept override;
     Result<NavLocation> ProjectPoint(const Vec3d& point, const Optional<Vec3d>& extent = {},

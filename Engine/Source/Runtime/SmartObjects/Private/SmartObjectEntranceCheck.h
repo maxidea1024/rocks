@@ -53,6 +53,10 @@ public:
     // 오류.
     Result<void> Prepare(ObjectHandle owner) noexcept;
 
+    // 요청이 쓰는 trace를 모두 만들 수 있는지다. 거짓이면 Prepare가 까닭을 로그에 남겼고, 그
+    // trace를 쓰는 후보는 막힌 것이 된다. Prepare 뒤에 부른다.
+    bool HasUsableTraces() const noexcept;
+
     // slot의 후보를 확인할 순서로 모은다. place는 자리의 월드 위치다. only의 entrance가 있으면
     // 그 입구만, 자리 자신이면 자리만 본다. nullptr이면 모두다.
     Result<void> Gather(const SmartObjectTemplate::Slot& slot, const Transform& place,
@@ -90,6 +94,12 @@ private:
     Result<void> ResolveFilter() noexcept;
     Result<void> ResolveCapsule() noexcept;
     Result<void> ResolveNavigation() const noexcept;
+    // 충돌을 보는 확인이 하나라도 있는지다.
+    bool ChecksTransition() const noexcept {
+        return request_.checkTransition || request_.checkEntranceOverlap ||
+               request_.checkSlotOverlap;
+    }
+
     void ResolveTrace(const SmartObjectTraceParams& source, Trace& out) const noexcept;
     void Ignore(ObjectHandle actor) noexcept;
 

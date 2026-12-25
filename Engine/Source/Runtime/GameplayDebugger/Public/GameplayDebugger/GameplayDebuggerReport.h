@@ -84,7 +84,13 @@ public:
         return texts_.IsEmpty() && shapes_.IsEmpty();
     }
 
-    // 상한이나 할당 실패로 넣지 못한 것이 있다. Clear가 지운다.
+    // 항목이 보일 것을 다 모으지 못했다고 알린다. 화면에 (incomplete)가 붙는다. 할당에 실패해
+    // 목록이 짧아졌을 때 부른다.
+    void MarkIncomplete() noexcept {
+        incomplete_ = true;
+    }
+
+    // 상한이나 할당 실패로 넣지 못한 것이 있거나 MarkIncomplete를 불렀다. Clear가 지운다.
     bool IsIncomplete() const noexcept {
         return incomplete_ || texts_.IsIncomplete();
     }

@@ -26,8 +26,11 @@ namespace {
 // 부분의 이름이고 AbilitiesDebuggerCategory::Part의 차례다.
 constexpr StringView DebuggerPartNames[] = {"Tags", "Abilities", "Effects", "Attributes"};
 constexpr Color DebuggerOffColor(128, 128, 128);
-// 글자 수가 이보다 길어지면 태그의 줄을 바꾼다(UE MaxLineLength).
+// 태그의 한 줄은 이보다 길지 않다(UE MaxLineLength).
 constexpr usize TagLineBytes = 100;
+constexpr StringView TagIndent = "  ";
+constexpr StringView TagSeparator = ", ";
+constexpr usize TagCountBytes = 32;
 constexpr usize AttributeColumns = 3;
 // 수치의 열 하나의 폭이다(픽셀).
 constexpr float AttributeColumnWidth = 380.0f;
@@ -128,6 +131,10 @@ void AbilitiesDebuggerCategory::AddTags(const AbilitySystemState& state,
     out.Line().Text("Owned tags: ").Value(owned.Size());
     names_.Clear();
     const auto flush = [&]() noexcept {
+        if (!names_.Status()) {
+            out.MarkIncomplete();
+        }
+
         if (!names_.IsEmpty()) {
             out.Line().Value(names_.View());
         }
@@ -135,18 +142,24 @@ void AbilitiesDebuggerCategory::AddTags(const AbilitySystemState& state,
         names_.Clear();
     };
     for (const tags::TagId tag : owned) {
-        const StringView name = counts->Dictionary().Name(tag);
-        if (names_.ByteCount() + name.ByteCount() > TagLineBytes) {
-            flush();
-        }
-
-        names_.Append(names_.IsEmpty() ? "  " : ", ").Append(name);
         const uint32 count = counts->GrantedCount(tag, TagGrant::Loose) +
                              counts->GrantedCount(tag, TagGrant::Effect) +
                              counts->GrantedCount(tag, TagGrant::Ability);
+        char buffer[TagCountBytes];
+        FixedStringBuilder times(buffer);
         if (count > 1) {
-            names_.AppendFormat(" (x{})", count);
+            times.AppendFormat(" (x{})", count);
         }
+
+        const StringView name = counts->Dictionary().Name(tag);
+        const usize added = TagSeparator.ByteCount() + name.ByteCount() + times.ByteCount();
+        if (names_.ByteCount() + added > TagLineBytes) {
+            flush();
+        }
+
+        names_.Append(names_.IsEmpty() ? TagIndent : TagSeparator)
+            .Append(name)
+            .Append(times.View());
     }
 
     flush();
@@ -156,6 +169,7 @@ void AbilitiesDebuggerCategory::AddAbilities(World& world, const AbilitySystemSt
                                              GameplayDebuggerReport& out) noexcept {
     names_.Clear();
     abilities_.Clear();
+    usize count = 0;
     usize active = 0;
     for (const SharedPtr<AbilityGrant>& grant : state.Abilities().Grants()) {
         if (grant->gone) {
@@ -164,9 +178,17 @@ void AbilitiesDebuggerCategory::AddAbilities(World& world, const AbilitySystemSt
 
         const usize begin = names_.ByteCount();
         AppendAbilityName(world, *grant, names_);
-        // 메모리가 모자라면 그 능력이 빠진다.
-        (void)abilities_.TryPushBack(NamedAbility{grant.Get(), begin, names_.ByteCount() - begin});
+        const NamedAbility named{grant.Get(), begin, names_.ByteCount() - begin};
+        if (!abilities_.TryPushBack(named)) {
+            out.MarkIncomplete();
+        }
+
+        ++count;
         active += grant->IsActive() ? 1u : 0u;
+    }
+
+    if (!names_.Status()) {
+        out.MarkIncomplete();
     }
 
     algo::Sort(abilities_.View(),
@@ -175,7 +197,7 @@ void AbilitiesDebuggerCategory::AddAbilities(World& world, const AbilitySystemSt
                    return order != 0 ? order < 0 : left.grant->serial < right.grant->serial;
                });
     GameplayDebuggerLine title = out.Line();
-    title.Text("Abilities: ").Value(abilities_.Size()).Text("  active: ").Value(active);
+    title.Text("Abilities: ").Value(count).Text("  active: ").Value(active);
     if (state.Abilities().IsInhibited()) {
         title.Colored(Color::Red(), "  activation inhibited");
     }
@@ -256,8 +278,12 @@ void AbilitiesDebuggerCategory::AddEffects(World& world, const AbilitySystemStat
 void AbilitiesDebuggerCategory::AddAttributes(const AbilitySystemState& state,
                                               GameplayDebuggerReport& out) noexcept {
     attributes_.Clear();
-    (void)state.Attributes().ForEachValue(
+    const auto listed = state.Attributes().ForEachValue(
         [&](const AttributeNode& node) noexcept { return attributes_.TryPushBack(&node); });
+    if (!listed) {
+        out.MarkIncomplete();
+    }
+
     algo::Sort(attributes_.View(), [](const AttributeNode* left,
                                       const AttributeNode* right) noexcept {
         const int order = StringView::CompareBytes(left->name, right->name);

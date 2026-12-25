@@ -120,6 +120,14 @@ TEST(StateTreeComponentAsset_LoadsBeforeTheActorStarts) {
     AssetBrainScene scene;
     REQUIRE(scene.Open() && scene.SpawnTree(GuardTree));
     CHECK(scene.Pending() && TreeOf(scene) == nullptr);
+    const auto described = scene.world.Current().With<StateTreeComponent>(
+        scene.brain, [](StateTreeComponent& component) noexcept {
+            SystemAllocator allocator;
+            String text(allocator);
+            return component.DescribeLogic(text).IsOk() &&
+                   text.View() == "Loading\nState tree: none\n";
+        });
+    CHECK(described && described.Value());
     REQUIRE(scene.world.engine->RunFrame() && scene.world.engine->RunFrame());
     CHECK(!scene.world.Playing(scene.actor) && !scene.Running());
     CHECK(scene.logs.Count(LogLevel::Info, WaitsInfo) == 0);

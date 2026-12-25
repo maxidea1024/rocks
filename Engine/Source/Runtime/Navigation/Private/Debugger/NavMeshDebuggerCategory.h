@@ -46,7 +46,8 @@ private:
     void ChooseAgent(const GameplayDebuggerContext& context,
                      NavigationWorldSubsystem& navigation) noexcept;
 
-    // location 둘레의 tile을 그린다. 그릴 tile이 없으면 거짓이다.
+    // location 둘레의 tile을 그린다. 그릴 tile이 없으면 거짓이다. 메모리가 모자라 tile을 찾지
+    // 못했으면 있는지 알 수 없으므로 참이고, out이 다 모으지 못한 것이 된다.
     bool DrawTiles(const NavMesh& navMesh, const Vec3d& location, const NavDebuggerConfig& config,
                    GameplayDebuggerReport& out) noexcept;
     void DrawTile(const NavMesh& navMesh, NavTileCoord tile, bool forbidden,

@@ -9,6 +9,7 @@
 #include <Abilities/EffectTagConditions.generated.h>
 #include <Abilities/EffectTagConditions.h>
 #include <Base/InitializerList.h>
+#include <TestSupport/NFailAllocator.h>
 
 // 게임플레이 디버거의 Abilities 항목 시험이다(Docs/Design/GameplayDebugger 4.3절).
 namespace rocks::test {
@@ -154,11 +155,56 @@ TEST(AbilityDebugger_ShowsTheOwnedTags) {
     scene.Collect();
     CHECK(scene.panel.Says(1, "Owned tags: 8"));
     CHECK(scene.panel.LineCount() > 3);
+    usize shown = 0;
     for (usize line = 2; line < scene.panel.LineCount(); ++line) {
         StringBuilder<> text(scene.world.system);
         gameplay_debugger_test::ReadLine(scene.panel.report.Texts(), line, text);
         CHECK(text.View().StartsWith("  ") && !text.View().EndsWith(", "));
+        CHECK(text.ByteCount() <= 100);
+        ++shown;
+        for (usize at = 0; at < text.ByteCount(); ++at) {
+            shown += text.View().Data()[at] == ',' ? 1u : 0u;
+        }
     }
+
+    CHECK(shown == 8);
+}
+
+// 태그 사전이 없는 World다.
+TEST(AbilityDebugger_WorldWithoutTags) {
+    ability_test::AbilityScene scene(WorldKind::Game, false);
+    const ObjectHandle component = scene.MakeWith<ability_test::TestVitalsSet>();
+    DebuggerPanel panel(detail::AbilitiesDebuggerCategories(), "Abilities");
+    panel.Collect(*scene.world, scene.Abilities(component).OwnerActor());
+    CHECK(panel.Says(1, "Owned tags: not available"));
+}
+
+// 메모리가 모자라 빠진 것이 있으면 다 모으지 못했다고 한다. 수는 줄지 않는다.
+TEST(AbilityDebugger_TellsWhenMemoryRunsOut) {
+    // 항목이 할당자보다 먼저 사라진다.
+    SystemAllocator system;
+    NFailAllocator failing(system);
+    PanelScene scene;
+    (void)scene.Give(scene.Definition());
+    auto made = detail::AbilitiesDebuggerCategories()[0].create(failing);
+    REQUIRE(made.IsOk());
+    scene.panel.category = Move(made.Value());
+    failing.FailFromAttempt(1);
+    for (const usize key : {AbilitiesKey, AttributesKey}) {
+        // 이 부분만 본다.
+        scene.ShowOnly(key);
+        scene.panel.report.Clear();
+        scene.panel.category->Collect(scene.panel.ContextOf(*scene.world.world, scene.Actor(), {}),
+                                      scene.panel.report);
+        CHECK(scene.panel.report.IsIncomplete());
+        CHECK(
+            scene.panel.Says(1, key == AbilitiesKey ? "Abilities: 1  active: 0" : "Attributes: 0"));
+        scene.ShowOnly(key);
+    }
+
+    failing.DisableFailure();
+    scene.Collect();
+    CHECK(scene.panel.FindLine("Attributes: 3") != scene.panel.LineCount());
 }
 
 // 도는 능력은 하늘색이다. 준 물건, 1이 아닌 레벨, 재사용 대기가 붙는다.
@@ -191,6 +237,14 @@ TEST(AbilityDebugger_ShowsTheAbilities) {
     CHECK(scene.panel.Says(coolingLine, "  {}  cooldown: 2.00 / 3.00 s", coolingName));
     CHECK(scene.panel.RunColor(runningLine, runningName) == Color::Cyan());
     CHECK(scene.panel.RunColor(coolingLine, coolingName) == Color::Yellow());
+
+    // 코드로 건 태그에는 끝나는 때가 없다.
+    scene.AddOwned("State.Stunned.Long");
+    REQUIRE(scene.Abilities().SetActivationInhibited(true));
+    scene.Collect();
+    CHECK(scene.panel.Says(coolingLine, "  {}  cooldown: INF", coolingName));
+    CHECK(scene.panel.Says(1, "Abilities: 2  active: 1  activation inhibited"));
+    CHECK(scene.panel.RunColor(1, "  activation inhibited") == Color::Red());
 }
 
 // 끝이 없는 효과, 억제된 효과, 다른 Actor가 건 효과다.

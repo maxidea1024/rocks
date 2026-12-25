@@ -79,11 +79,15 @@ Result<void> SmartObjectEntranceCheck::Prepare(ObjectHandle owner) noexcept {
         ResolveTrace(params_->groundTrace, ground_);
     }
 
-    if (request_.checkTransition || request_.checkEntranceOverlap || request_.checkSlotOverlap) {
+    if (ChecksTransition()) {
         ResolveTrace(params_->transitionTrace, transition_);
     }
 
     return Result<void>::Success();
+}
+
+bool SmartObjectEntranceCheck::HasUsableTraces() const noexcept {
+    return (!request_.traceGround || ground_.usable) && (!ChecksTransition() || transition_.usable);
 }
 
 Result<void> SmartObjectEntranceCheck::ResolveFilter() noexcept {

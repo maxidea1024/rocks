@@ -65,7 +65,7 @@ usize SmartObjectSubsystem::CollectionEntryCount() const noexcept {
     usize count = 0;
     if (state_) {
         for (const SmartObjectRuntime& object : state_->objects) {
-            count += object.collection.IsNull() ? 0 : 1;
+            count += object.destroying || object.collection.IsNull() ? 0 : 1;
         }
     }
 
@@ -76,7 +76,7 @@ usize SmartObjectSubsystem::RegisteredComponentCount() const noexcept {
     usize count = 0;
     if (state_) {
         for (const SmartObjectRuntime& object : state_->objects) {
-            count += object.component.IsNull() ? 0 : 1;
+            count += object.destroying || object.component.IsNull() ? 0 : 1;
         }
     }
 

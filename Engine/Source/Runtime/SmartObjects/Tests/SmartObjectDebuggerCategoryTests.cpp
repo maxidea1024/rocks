@@ -8,6 +8,10 @@
 #include <Config/ConfigContext.h>
 #include <Gameplay/Character.generated.h>
 #include <Gameplay/Character.h>
+#include <SmartObjects/SmartObjectSlotValidationFilter.generated.h>
+#include <SmartObjects/SmartObjectSlotValidationFilter.h>
+#include <SmartObjects/SmartObjectUserComponent.generated.h>
+#include <SmartObjects/SmartObjectUserComponent.h>
 #include <SmartObjects/SmartObjectsModule.h>
 
 // 게임플레이 디버거의 SmartObject 항목 시험이다(Docs/Design/GameplayDebugger 4.4절).
@@ -302,6 +306,44 @@ TEST(SmartObjectDebugger_ChecksEntrances) {
     }
 
     CHECK(logs.Total() == 0);
+}
+
+// 쓸 수 없는 filter는 입구마다가 아니라 한 번 알린다. 모을 때마다 다시 묻지도 않는다.
+TEST(SmartObjectDebugger_TellsWhenEntrancesCannotBeChecked) {
+    using Scene = EntrancePanelScene;
+    constexpr StringView FailureText = "Entrances can't be checked; the log has the reason";
+    Scene entrances(false);
+    REQUIRE(entrances.ready);
+    World& world = entrances.World();
+    const auto user = world.SpawnActor<Actor>();
+    REQUIRE(user.IsOk());
+    const auto component = world.AddComponent<SmartObjectUserComponent>(user.Value());
+    REQUIRE(component.IsOk());
+    const auto choose = [&](ClassRef<SmartObjectSlotValidationFilter> filter) noexcept {
+        return world
+            .With<SmartObjectUserComponent>(
+                component.Value(),
+                [&](SmartObjectUserComponent& value) noexcept { value.validationFilter = filter; })
+            .IsOk();
+    };
+    REQUIRE(choose(ClassRef<SmartObjectSlotValidationFilter>(TypeIdOf<Actor>())));
+    ConditionLogs logs;
+    SmartObjectPanel& panel = entrances.panel;
+    for (int collected = 0; collected < 2; ++collected) {
+        entrances.Collect(user.Value());
+        CHECK(panel.FindLine(FailureText) != panel.LineCount());
+        // 자리의 화살표만 남는다.
+        CHECK(panel.CountShapes(Kind::Arrow) == 1);
+    }
+
+    CHECK(logs.Total() == 1);
+    // 고친 뒤에는 키를 다시 눌러 본다.
+    REQUIRE(choose({}));
+    panel.Press(world, user.Value(), EntrancesKey);
+    panel.Press(world, user.Value(), EntrancesKey);
+    entrances.Collect(user.Value());
+    CHECK(panel.FindLine(FailureText) == panel.LineCount());
+    CHECK(panel.CountShapes(Kind::Arrow) == 4 && logs.Total() == 1);
 }
 
 TEST(SmartObjectDebugger_ChecksEntrancesOnTheNavMesh) {

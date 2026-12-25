@@ -7,12 +7,14 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
 #include <Core/Text/StringView.h>
 #include <Gameplay/Character.generated.h>
 #include <Gameplay/Character.h>
 #include <Gameplay/LocalPlayer.h>
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavigationWorldSubsystem.h>
+#include <TestSupport/NFailAllocator.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Primitives/CapsuleComponent.generated.h>
@@ -169,12 +171,46 @@ TEST(NavMeshDebugger_ShowsTheTilesAroundTheTarget) {
     panel.Collect(*scene.world, {});
     const usize one = panel.CountShapes(Kind::Polygon);
     REQUIRE(one > 0);
+    const auto firstVertex = [&]() noexcept {
+        return panel.report.VerticesOf(*panel.Shape(Kind::Polygon, 0))[0];
+    };
+    const Vec3d middle = firstVertex();
     REQUIRE(Run(scene, "navigation.debugger_tiles 2"));
     panel.Collect(*scene.world, {});
     CHECK(panel.CountShapes(Kind::Polygon) == one * 9);
     REQUIRE(Run(scene, "navigation.debugger_tiles 3"));
     panel.Collect(*scene.world, {});
     CHECK(panel.CountShapes(Kind::Polygon) == one * 9);
+    // 가운데 tile부터 넣는다. 도형이 상한을 넘으면 바깥 tile이 빠진다.
+    CHECK(firstVertex() == middle);
+}
+
+// 메모리가 모자라면 tile이 없다고 하지 않고 다 모으지 못했다고 한다.
+TEST(NavMeshDebugger_TellsWhenMemoryRunsOut) {
+    FloorScene scene;
+    REQUIRE(scene.Open());
+    SystemAllocator system;
+    NFailAllocator failing(system);
+    auto made = navigation::NavigationDebuggerCategories()[0].create(failing);
+    REQUIRE(made.IsOk());
+    NavMeshPanel panel;
+    panel.category = Move(made.Value());
+    const GameplayDebuggerContext context = panel.ContextOf(*scene.world, {}, {});
+    failing.FailFromAttempt(1);
+    panel.category->Collect(context, panel.report);
+    CHECK(panel.report.IsIncomplete() && panel.report.Shapes().IsEmpty());
+    CHECK(panel.Says(NavMeshLine, "Navmesh: (unnamed)"));
+
+    // tile은 찾았는데 모양을 꺼내지 못했다.
+    failing.FailFromAttempt(2);
+    panel.report.Clear();
+    panel.category->Collect(context, panel.report);
+    CHECK(panel.report.IsIncomplete());
+    CHECK(panel.Says(NavMeshLine, "Navmesh: (unnamed)"));
+
+    failing.DisableFailure();
+    panel.Collect(*scene.world, {});
+    CHECK(panel.ShowsOneTileAround(Center));
 }
 
 // 대상이 없으면 플레이어의 Pawn, 그것도 없으면 시점의 둘레다.

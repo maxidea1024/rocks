@@ -138,7 +138,7 @@ void NavMeshDebuggerCategory::ChooseAgent(const GameplayDebuggerContext& context
         movement,
         [](NavMovementComponent& value) noexcept { return value.NavAgentPropertiesForPaths(); });
     if (properties) {
-        agent_ = navigation.SelectAgent(properties.Value());
+        agent_ = navigation.FindAgent(properties.Value()).index;
     }
 }
 
@@ -217,8 +217,14 @@ bool NavMeshDebuggerCategory::DrawTiles(const NavMesh& navMesh, const Vec3d& loc
     // 대각선 끝의 칸까지 닿는 거리다. 0이면 모든 tile이라는 뜻이라 늘 한 칸보다 크다.
     const double reach = (static_cast<double>(config.rings) + 1.0) * tileWidth * math::Sqrt(2.0);
     tiles_.Clear();
-    // 유한하지 않은 자리와 할당 실패는 그릴 tile이 없는 것과 같다.
-    (void)navMesh.AppendTileCoordsNear(location, reach, tiles_);
+    if (!location.IsFinite()) {
+        return false;
+    }
+
+    if (!navMesh.AppendTileCoordsNear(location, reach, tiles_)) {
+        out.MarkIncomplete();
+        return true;
+    }
 
     // 가까운 차례이므로 도형이 넘치면 바깥 tile이 빠진다.
     bool drawn = false;
@@ -239,6 +245,7 @@ void NavMeshDebuggerCategory::DrawTile(const NavMesh& navMesh, NavTileCoord tile
     parts.polygons = false;
     geometry_.Clear();
     if (!navMesh.AppendDebugGeometry(tile, parts, geometry_)) {
+        out.MarkIncomplete();
         return;
     }
 

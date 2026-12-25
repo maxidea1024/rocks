@@ -17,7 +17,7 @@
 - 도형은 UE `FGameplayDebuggerShape`의 종류다. 옆에 글을 붙일 수 있다. 유한하지 않은 값이면 넣지 않는다.
 - 점은 꽉 찬 정이십면체(삼각형 20개)로 그린다. UE는 선 512개의 구다. EQS 항목은 점을 2,048개까지 넣으므로 선으로 그리면 `LineBatcher`의 선 상한에 닿아 다른 선이 빠진다.
 - 도형의 상한은 보고서마다 16,384개다(GDD7). 넘치면 넣지 않고 `IsIncomplete()`가 참이다. 화면에 `(incomplete)`를 붙인다. 조용히 빠지지 않는다.
-- 할당 실패도 `IsIncomplete()`다.
+- 할당 실패도 `IsIncomplete()`다. 항목이 자기 목록을 다 모으지 못했을 때는 `MarkIncomplete()`로 알린다. 짧아진 목록을 온전한 것처럼 보이지 않는다.
 
 ## 3.2 본체
 
@@ -87,7 +87,7 @@ UI가 입력을 가진 동안(`InputModeUiOnly`)에는 PlayerController에 입�
 
 1. 안내 줄: `Tap ['] to close or hold to select a new pawn (hold [Shift+'] to select the local player). Use [Num0]-[Num9] to toggle categories.`
 2. 대상과 시각: `Debug actor: Guard#12   Time: 31.42s`. 네트워크 게임에서 대상의 권한(서버, 복제본)을 붙이는 것은 GD7에서 한다.
-3. 항목 줄: `0:AI 1:BehaviorTree 2:EQS`. 켠 것은 초록, 끈 것은 회색, 숫자는 노랑이다. 열을 넘으면 줄이 늘고 지금 줄만 숫자를 보인다.
+3. 항목 줄: `0:Navmesh 1:AI 2:BehaviorTree 3:EQS`. 켠 것은 초록, 끈 것은 회색, 숫자는 노랑이다. 열을 넘으면 줄이 늘고 지금 줄만 숫자를 보인다.
 4. 켠 항목마다 `[CATEGORY: AI]`와 그 내용.
 
 머리 줄에는 옅은 검은 바탕을 깐다. UE는 대상과 시각을 첫 줄의 오른쪽과 가운데에 놓는다. 창이 좁으면 겹치므로 둘째 줄에 둔다.

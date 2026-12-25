@@ -1,9 +1,11 @@
 #include "SmartObjectDebuggerCategory.h"
 
+#include "../SmartObjectEntranceCheck.h"
 #include "../SmartObjectEntrancePlace.h"
 #include "../SmartObjectsSettingsRegistration.h"
 
 #include <Ai/ActorNavAgent.h>
+#include <Base/InitializerList.h>
 #include <Core/Math/VectorUtility.h>
 #include <Core/Memory/SharedPtr.h>
 #include <GameplayDebugger/GameplayDebuggerContext.h>
@@ -108,6 +110,7 @@ void SmartObjectDebuggerCategory::OnKey(const GameplayDebuggerContext&, usize ke
     } else if (key == EntrancesKey) {
         showsEntrances_ = !showsEntrances_;
         showsSlots_ = showsSlots_ || showsEntrances_;
+        canCheckEntrances_.Reset();
     }
 }
 
@@ -232,7 +235,7 @@ void SmartObjectDebuggerCategory::DrawSlot(const GameplayDebuggerContext& contex
         out.AddLabel(center, text_.View(), Color::White());
     }
 
-    if (showsEntrances_) {
+    if (showsEntrances_ && canCheckEntrances_.Value()) {
         DrawEntrances(objects, slot, place, out);
     }
 
@@ -271,6 +274,32 @@ void SmartObjectDebuggerCategory::PrepareEntrances(const GameplayDebuggerContext
         capsule.height = hasSize ? agent.height : capsule.height;
         entranceRequest_.userCapsule = capsule;
     }
+
+    if (!canCheckEntrances_.HasValue() || checkedFor_ != context.target ||
+        checkedOnNavMesh_ != hasNavMesh) {
+        canCheckEntrances_ = CanCheckEntrances(context.world);
+        checkedFor_ = context.target;
+        checkedOnNavMesh_ = hasNavMesh;
+    }
+
+    if (!canCheckEntrances_.Value()) {
+        out.Line().Colored(Color::Red(), "Entrances can't be checked; the log has the reason");
+    }
+}
+
+bool SmartObjectDebuggerCategory::CanCheckEntrances(World& world) const noexcept {
+    // 들어갈 때와 나올 때의 값이 다르다.
+    for (const SmartObjectLocationType type :
+         {SmartObjectLocationType::Entry, SmartObjectLocationType::Exit}) {
+        SmartObjectEntranceRequest request = entranceRequest_;
+        request.locationType = type;
+        SmartObjectEntranceCheck check(world, request, objects_.GetAllocator());
+        if (!check.Prepare({}) || !check.HasUsableTraces()) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 void SmartObjectDebuggerCategory::DrawEntrances(SmartObjectSubsystem& objects,

@@ -2498,9 +2498,13 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
     return Result<void>::Success();
 }
 
+NavAgentSelection
+NavigationWorldSubsystem::FindAgent(const NavAgentProperties& properties) const noexcept {
+    return SelectNavAgent(agents_.View(), properties, skipHeightCheck_);
+}
+
 usize NavigationWorldSubsystem::SelectAgent(const NavAgentProperties& properties) noexcept {
-    const NavAgentSelection selection = SelectNavAgent(
-        Span<const NavAgentConfig>(agents_.Data(), agents_.Size()), properties, skipHeightCheck_);
+    const NavAgentSelection selection = FindAgent(properties);
     if (selection.unknownName && !warnedUnknownName_) {
         warnedUnknownName_ = true;
         Log::Warning(navigation::LogNavigation,
