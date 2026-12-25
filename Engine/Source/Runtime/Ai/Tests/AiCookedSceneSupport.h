@@ -161,7 +161,8 @@ public:
         return false;
     }
 
-    // 로더 IO·worker를 내보내며 Pump를 로더 단위가 없어질 때까지 되풀이한다(횟수 상한).
+    // 로더 IO·worker를 내보내며 Pump를 준비 중인 티켓과 로더 단위가 없어질 때까지 되풀이한다(횟수
+    // 상한).
     bool Settle() noexcept {
         for (uint32 round = 0; round < SettleRounds; ++round) {
             io.Complete();
@@ -175,8 +176,8 @@ public:
                 return false;
             }
 
-            if (snapshot.loader.units.IsEmpty() && io.held.IsEmpty() && worker.pending.IsEmpty() &&
-                io.active == 0) {
+            if (snapshot.preparingTickets == 0 && snapshot.loader.units.IsEmpty() &&
+                io.held.IsEmpty() && worker.pending.IsEmpty() && io.active == 0) {
                 return true;
             }
         }

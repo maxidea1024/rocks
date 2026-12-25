@@ -153,8 +153,10 @@ private:
         AssetVersionWatch watch;
         // 마지막으로 읽은 것을 쓰지 못했다. 무엇이든 저장되면 다시 해 본다.
         bool isFailed = false;
-        // lease를 읽는 동안 저장이 있었다. 옛 판을 받았을 수 있다.
+        // lease를 읽는 동안 저장이 있었거나 아직 끝나지 않은 저장이 있었다. 옛 판을 받았을 수 있다.
         bool isUnsure = false;
+        // lease를 요청할 때의 AssetManager::CompletedRefreshes()다.
+        uint64 assetsRequestedAt = 0;
     };
 
     Result<void> Start(AssetManager& manager) noexcept;
@@ -163,7 +165,7 @@ private:
     void OnLoaded(usize index, uint64 serial, Result<AssetLease> lease) noexcept;
     Result<SharedPtr<const AbilityCueTemplate>> Build(AssetId asset,
                                                       const AssetLease& lease) noexcept;
-    void Adopt(usize index, PrimaryAssetLease&& assets, bool isUnsure) noexcept;
+    void Adopt(usize index, PrimaryAssetLease&& assets, uint64 requestedAt) noexcept;
     Result<void> Replace(Entry& entry) noexcept;
     void EndReading(usize index, bool isUsed) noexcept;
     bool IsOld(const Entry& entry) const noexcept;
@@ -174,8 +176,9 @@ private:
 
     Result<void> StartAssets(usize cue) noexcept;
     Result<bool> RequestAssets(usize index, uint64 serial, PrimaryAssetTicket& ticket) noexcept;
-    void OnAssetsLoaded(usize index, uint64 serial, bool isUnsure,
+    void OnAssetsLoaded(usize index, uint64 serial, uint64 requestedAt,
                         Result<PrimaryAssetLease> lease) noexcept;
+    void KeepAssets(Entry& entry, PrimaryAssetLease&& lease, uint64 requestedAt) noexcept;
     void SettleAssets(Entry& entry) noexcept;
 
     void PreloadTag(tags::TagId tag) noexcept;

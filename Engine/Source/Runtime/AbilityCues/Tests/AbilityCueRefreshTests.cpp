@@ -1,5 +1,8 @@
 #include "CuePlayTestSupport.h"
 
+#include <Abilities/AbilityEffect.generated.h>
+#include <Abilities/AbilityEffect.h>
+#include <AssetRuntime/AssetManager.h>
 #include <Base/InitializerList.h>
 #include <Core/Text/StringView.h>
 #include <Object/SoftObjectRef.h>
@@ -295,6 +298,62 @@ TEST(AbilityCueRefresh_ReadsBrokenAssetsAgain) {
     CHECK(scene.Plays(Heavy, {1}) && !scene.loaded.IsNull() && logs.Took(0));
 }
 
+// 앞서 끝난 저장은 읽지 못한 에셋을 다시 읽을 까닭이 아니다.
+TEST(AbilityCueRefresh_ReadsBrokenAssetsOnce) {
+    SavedCue next({.needs = First});
+    CueRefreshScene scene({.needs = First});
+    AbilityLogs logs;
+    next.Refresh(scene, OtherCue);
+    scene.cooked.io.files[First - 1].completeError = ErrorCode::NotFound;
+    scene.ReadAssets();
+    REQUIRE(scene.world.Frame());
+    scene.Settle();
+    CHECK(scene.loaded.IsNull() && logs.Took(1, 0, "The assets of ability cue"));
+}
+
+// 다른 에셋의 쿠킹이 끝나지 않아 저장도 끝나지 않은 동안 옛 이펙트를 받았으면, 끝난 뒤 새것으로
+// 바꾼다.
+TEST(AbilityCueRefresh_FollowsASaveBehindASlowCook) {
+    constexpr usize MaxSteps = 100;
+    const AssetId effect = asset_test::FixedId(PackageOf(First));
+    const AssetId slow = asset_test::FixedId(PackageOf(Second));
+    SavedCue next({.mark = 11, .needs = First});
+    CueRefreshScene scene({.needs = First});
+    AbilityLogs logs;
+    AssetManager& manager = *scene.cooked.manager;
+    const auto request = [&](AssetId asset) noexcept {
+        AssetRequest wanted;
+        wanted.id = asset;
+        wanted.expectedType = TypeIdOf<AbilityEffect>();
+        return manager.RequestAsset(wanted);
+    };
+    const auto kept = request(effect);
+    scene.Settle();
+    const auto old = manager.FindLoadedObject(effect, StringView());
+    REQUIRE(kept && old);
+    scene.cooked.preparer.held = slow;
+    const auto cooking = request(slow);
+    REQUIRE(cooking);
+
+    scene.Execute(scene.component, Heavy);
+    REQUIRE(scene.world.Frame() && scene.marks.IsEmpty());
+    next.Save(scene, First);
+    CHECK(manager.PendingRefreshes() == 1 && manager.AssetRevision(effect) == 1);
+    for (usize step = 0; step < MaxSteps && scene.marks.IsEmpty(); ++step) {
+        scene.Step();
+        REQUIRE(scene.world.Frame());
+    }
+
+    CHECK(scene.Took({1}) && scene.loaded == old.Value());
+    CHECK(manager.PendingRefreshes() == 1);
+    scene.cooked.preparer.held = AssetId{};
+    scene.Settle();
+    REQUIRE(scene.world.Frame());
+    scene.Settle();
+    CHECK(manager.PendingRefreshes() == 0 && scene.Plays(Heavy, {1}));
+    CHECK(!scene.loaded.IsNull() && !(scene.loaded == old.Value()) && logs.Took(0));
+}
+
 // 처음 쓰는 에셋을 읽는 동안 저장해도 불러오는 화면이 끝나고 새 판을 낸다.
 TEST(AbilityCueRefresh_FollowsASaveWhileReadingAssets) {
     SavedCue next({.mark = 11, .needs = Second});
@@ -328,6 +387,8 @@ TEST(AbilityCueRefresh_ReadsWhilePaused) {
 TEST(AbilityCueRefresh_HoldsAssetsOnlyWhenTheyCanChange) {
     {
         CueRefreshScene game({}, false);
+        // 놓은 lease는 다음 Pump에 센다.
+        game.Settle();
         CHECK(game.LiveLeases() == 0);
         CHECK(game.Plays(Heavy, {1}));
     }

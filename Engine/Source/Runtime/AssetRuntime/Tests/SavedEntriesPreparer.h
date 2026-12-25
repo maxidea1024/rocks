@@ -75,7 +75,8 @@ public:
 
     Result<void> Pump(AssetEntrySink& sink, AssetPrepareWork) noexcept override {
         for (Handle& handle : handles_) {
-            if (handle.used && handle.status.state == AssetPrepareState::Pending) {
+            if (handle.used && handle.status.state == AssetPrepareState::Pending &&
+                handle.asset != held) {
                 Deliver(handle, sink);
             }
         }
@@ -138,6 +139,9 @@ public:
 
         return Result<void>::Success();
     }
+
+    // 준비를 끝내지 않을 에셋이다. 쿠킹이 오래 걸리는 에셋을 흉내 낸다. 비우면 다음 Pump에 끝난다.
+    AssetId held{};
 
 private:
     struct Handle {

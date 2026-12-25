@@ -20,6 +20,7 @@ constexpr float HighLevel = 3.0f;
 
 constexpr StringView EffectTagText =
     R"({ tags: [ { name: "State.Stunned.Long" }, { name: "State.Rooted" }, { name: "Team" },
+        { name: "Ability.Attack.Heavy" }, { name: "Ability.Attack.Light" },
         { name: "Ability.Dash" }, { name: "Input.Primary" }, { name: "Input.Dash" } ] })";
 
 } // namespace

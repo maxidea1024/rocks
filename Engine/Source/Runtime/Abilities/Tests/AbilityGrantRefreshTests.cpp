@@ -303,21 +303,25 @@ TEST(AbilityGrantRefresh_CallsMayUseTheAbility) {
     }
 }
 
-// 바뀌는 가운데 컴포넌트가 World를 떠난다.
+// 끝나며 바뀌는 가운데 컴포넌트가 World를 떠난다.
 TEST(AbilityGrantRefresh_CallsMayLeaveTheWorld) {
     const struct {
         TestAbilityCall call;
         const char* journal;
     } cases[] = {
-        {TestAbilityCall::Removed, "removed1 Removed1"},
-        {TestAbilityCall::Granted, "removed1 granted1 removed1 Removed1"},
+        {TestAbilityCall::Removed, "end1 Ended1 removed1 Removed1"},
+        {TestAbilityCall::Granted, "end1 Ended1 removed1 granted1 removed1 Removed1"},
     };
     PowerVersion next;
     for (const auto& item : cases) {
         AbilityRefreshScene scene;
         AbilityLogs logs;
         scene.Begin();
-        (void)scene.Give();
+        const AbilityHandle ability = scene.Give();
+        // World의 Tick 안에서는 바로 떠날 수 없으므로, 도는 능력을 밖에서 끝내 바꾼다.
+        REQUIRE(scene.Started(ability));
+        scene.Follow(next);
+        scene.journal.Clear();
         bool left = false;
         scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
             if (call == item.call && !left) {
@@ -325,7 +329,7 @@ TEST(AbilityGrantRefresh_CallsMayLeaveTheWorld) {
                 scene.LeaveNow();
             }
         });
-        scene.Follow(next);
+        CHECK(scene.Object(ability).End());
         CHECK(left && scene.journal.Took(item.journal) && logs.Took(0));
         scene.Tick();
     }

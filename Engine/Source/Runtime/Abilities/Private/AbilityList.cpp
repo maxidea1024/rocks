@@ -481,9 +481,19 @@ void AbilityList::Prepare(const SharedPtr<AbilityGrant>& grant) noexcept {
             return Result<void>::Failure(instance.Error());
         }
 
+        if (grant->gone) {
+            ReleaseInstance(*instance.Value());
+            return Result<void>::Success();
+        }
+
         grant->primary = Move(instance.Value());
         return Result<void>::Success();
     }();
+    if (grant->gone) {
+        // 객체를 만드는 가운데 컴포넌트가 World를 떠났다.
+        return;
+    }
+
     if (!made) {
         ReportGrant(*grant, ErrorCodeName(made.Error()));
         Retire(grant);

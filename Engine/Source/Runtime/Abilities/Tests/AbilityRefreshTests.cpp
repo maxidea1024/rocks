@@ -138,6 +138,7 @@ TEST(AbilityRefresh_KeepsTheOldVersionWhileReading) {
 // 옛 사본을 붙은 효과만 쥐고 있어도 저장한 뒤 에셋으로 적용할 수 있다.
 TEST(AbilityRefresh_NewVersionLivesAsLongAsTheOldOne) {
     BuffVersion next(25.0f);
+    BuffVersion last(40.0f);
     RefreshScene scene;
     AbilityTemplateLease lease = scene.Read();
     const AbilityEffectHandle first = scene.Apply();
@@ -165,7 +166,6 @@ TEST(AbilityRefresh_NewVersionLivesAsLongAsTheOldOne) {
     const AbilityEffectHandle third = scene.Apply();
     REQUIRE(!third.IsNull());
     lease.Reset();
-    BuffVersion last(40.0f);
     last.Refresh(scene, Buff);
     CHECK(static_cast<bool>(find()));
     REQUIRE(scene.Remove(third) && scene.world.Frame());
@@ -229,6 +229,7 @@ TEST(AbilityRefresh_LinkedEffectRefreshesTheRoot) {
 TEST(AbilityRefresh_LastSaveWins) {
     BuffVersion second(25.0f);
     BuffVersion third(40.0f);
+    BuffVersion fourth(60.0f);
     RefreshScene scene;
     AbilityLogs logs;
     const AbilityTemplateLease lease = scene.Preload(scene.target, PreloadScene::Id(Buff));
@@ -240,7 +241,6 @@ TEST(AbilityRefresh_LastSaveWins) {
     REQUIRE(!scene.Apply().IsNull());
     CHECK(scene.MaxHealth() == 125.0f);
 
-    BuffVersion fourth(60.0f);
     third.Save(scene, Buff);
     REQUIRE(scene.world.Frame());
     scene.BeginReading();

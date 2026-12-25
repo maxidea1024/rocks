@@ -187,7 +187,7 @@ void AbilityCueLibrary::OnLoaded(usize index, uint64 serial, Result<AssetLease> 
         }
     }
 
-    Adopt(index, PrimaryAssetLease(*allocator_), false);
+    Adopt(index, PrimaryAssetLease(*allocator_), manager_->CompletedRefreshes());
 }
 
 // 에셋에 잘못이 있으면 로그에 모두 남기고 null이다.
@@ -216,7 +216,8 @@ AbilityCueLibrary::Build(AssetId asset, const AssetLease& lease) noexcept {
 }
 
 // 다 읽은 판을 쓴다. assets는 그 판의 이펙트와 소리다.
-void AbilityCueLibrary::Adopt(usize index, PrimaryAssetLease&& assets, bool isUnsure) noexcept {
+void AbilityCueLibrary::Adopt(usize index, PrimaryAssetLease&& assets,
+                              uint64 requestedAt) noexcept {
     Entry& entry = entries_[index];
     if (const auto replaced = Replace(entry); !replaced) {
         Log::Error(LogAbilities, "Ability cue {Asset} could not be loaded: {Error}", entry.asset,
@@ -231,10 +232,19 @@ void AbilityCueLibrary::Adopt(usize index, PrimaryAssetLease&& assets, bool isUn
         SettleAssets(entry);
     }
 
-    entry.lease = Move(assets);
-    entry.assetsRevision = RevisionOf(entry.lease);
-    entry.isUnsure = isUnsure;
+    KeepAssets(entry, Move(assets), requestedAt);
     EndReading(index, true);
+}
+
+void AbilityCueLibrary::KeepAssets(Entry& entry, PrimaryAssetLease&& lease,
+                                   uint64 requestedAt) noexcept {
+    entry.lease = Move(lease);
+    entry.assetsRevision = RevisionOf(entry.lease);
+    entry.assetsRequestedAt = requestedAt;
+    // 판 번호는 저장이 끝나기 전에 먼저 오를 수 있다. 그러면 옛 판을 받고도 새 번호를 적는다.
+    entry.isUnsure =
+        !entry.lease.Leases().IsEmpty() &&
+        (manager_->CompletedRefreshes() != requestedAt || manager_->PendingRefreshes() != 0);
 }
 
 // entry.cue를 읽은 사본으로 바꾼다. 실패하면 아무것도 바뀌지 않는다.
@@ -353,9 +363,13 @@ bool AbilityCueLibrary::IsOld(const Entry& entry) const noexcept {
     }
 
     // 읽는 중에 묶음의 에셋이 바뀐 것은 다 읽은 뒤에 본다. 쓰지 못한 판은 저장이 있어야 다시
-    // 읽는다.
-    return !isReading && !entry.isFailed &&
-           (entry.isUnsure || RevisionOf(entry.lease) != entry.assetsRevision);
+    // 읽는다. 끝나지 않은 저장은 끝날 때까지 기다린다.
+    if (isReading || entry.isFailed) {
+        return false;
+    }
+
+    return (entry.isUnsure && manager_->CompletedRefreshes() != entry.assetsRequestedAt) ||
+           RevisionOf(entry.lease) != entry.assetsRevision;
 }
 
 // 판 번호는 늘기만 하므로 하나라도 바뀌면 합이 달라진다.
@@ -399,6 +413,11 @@ Result<void> AbilityCueLibrary::StartAssets(usize cue) noexcept {
     }
 
     Entry& entry = entries_[cue];
+    if (entry.reading.serial == 0 && !entry.isFailed) {
+        // 이 읽기가 실패하면 지금보다 나중에 끝난 저장이 있을 때만 다시 읽는다.
+        entry.watch.completed = manager_->CompletedRefreshes();
+    }
+
     const uint64 serial = ++lastSerial_;
     const auto asked = RequestAssets(cue, serial, entry.assetsTicket);
     if (!asked) {
@@ -479,18 +498,17 @@ Result<bool> AbilityCueLibrary::RequestAssets(usize index, uint64 serial,
         return has;
     }
 
-    const uint64 completed = manager_->CompletedRefreshes();
+    const uint64 requestedAt = manager_->CompletedRefreshes();
     auto requested = manager_->LoadPrimaryAsset(asset, Span<const StringView>(&CueAssetsBundle, 1));
     if (!requested) {
         return Result<bool>::Failure(requested.Error());
     }
 
     auto callback = PrimaryReadyCallback::TryCreate(
-        *allocator_, [inbox = inbox_, index, serial, completed](Result<PrimaryAssetLease> lease,
-                                                                const AssetDiagnostic&) noexcept {
-            if (AbilityCueLibrary* const library = inbox->library; library != nullptr) {
-                const bool isUnsure = library->manager_->CompletedRefreshes() != completed;
-                library->OnAssetsLoaded(index, serial, isUnsure, Move(lease));
+        *allocator_, [inbox = inbox_, index, serial, requestedAt](Result<PrimaryAssetLease> lease,
+                                                                  const AssetDiagnostic&) noexcept {
+            if (inbox->library != nullptr) {
+                inbox->library->OnAssetsLoaded(index, serial, requestedAt, Move(lease));
             }
         });
     if (!callback) {
@@ -506,7 +524,7 @@ Result<bool> AbilityCueLibrary::RequestAssets(usize index, uint64 serial,
     return Result<bool>::Success(true);
 }
 
-void AbilityCueLibrary::OnAssetsLoaded(usize index, uint64 serial, bool isUnsure,
+void AbilityCueLibrary::OnAssetsLoaded(usize index, uint64 serial, uint64 requestedAt,
                                        Result<PrimaryAssetLease> lease) noexcept {
     Entry& entry = entries_[index];
     const bool isNewVersion = entry.reading.serial == serial;
@@ -521,7 +539,7 @@ void AbilityCueLibrary::OnAssetsLoaded(usize index, uint64 serial, bool isUnsure
 
     if (isNewVersion) {
         if (lease) {
-            Adopt(index, Move(lease.Value()), isUnsure);
+            Adopt(index, Move(lease.Value()), requestedAt);
         } else {
             EndReading(index, false);
         }
@@ -532,9 +550,7 @@ void AbilityCueLibrary::OnAssetsLoaded(usize index, uint64 serial, bool isUnsure
     SettleAssets(entry);
     recheck_ = true;
     if (lease) {
-        entry.lease = Move(lease.Value());
-        entry.assetsRevision = RevisionOf(entry.lease);
-        entry.isUnsure = isUnsure;
+        KeepAssets(entry, Move(lease.Value()), requestedAt);
     } else {
         entry.isFailed = true;
     }

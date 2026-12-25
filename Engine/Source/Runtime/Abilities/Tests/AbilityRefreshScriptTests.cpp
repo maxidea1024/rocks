@@ -1,6 +1,8 @@
 #include "AbilityGrantPreloadTestSupport.h"
 #include "AbilityScriptTestSupport.h"
 
+#include <Abilities/AbilityInstancing.h>
+#include <Abilities/TagWatchKind.h>
 #include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 
@@ -45,16 +47,39 @@ constexpr StringView Text =
         Launch(Wait());
     }
 }
+
+class Burst : Ability {
+    var Power: int32 = 1;
+
+    async fn Run() {
+        for (_ in 0..<6) {
+            await NextTick();
+        }
+
+        let system = AbilitySystem();
+        End();
+        // 끝난 객체의 스크립트가 아직 돌고 있다.
+        _ = system?.AddLooseTag(Tag("Team"));
+    }
+
+    override fn ReceiveActivate() {
+        Launch(Run());
+    }
+}
 )spark";
 
-constexpr StringView Names[] = {"Patient", "Patient.Power", "Patient.Go", "Patient.Late"};
+constexpr StringView Names[] = {"Patient",      "Patient.Power", "Patient.Go",
+                                "Patient.Late", "Burst",         "Burst.Power"};
 
 constexpr NamedProgram Program{Text, Names};
 
-// 클래스가 Patient인 능력 정의를 읽고, 그것을 다시 저장할 수 있는 World다.
+// 클래스가 className인 능력 정의를 읽고, 그것을 다시 저장할 수 있는 World다.
 struct ScriptRefreshScene : AbilityScripts, GrantPreloadScene {
-    ScriptRefreshScene() noexcept
-        : AbilityScripts(Program), GrantPreloadScene(Outer(), Subsystems()) {
+    explicit ScriptRefreshScene(
+        StringView usedClass = "Patient",
+        AbilityInstancing usedInstancing = AbilityInstancing::PerActor) noexcept
+        : AbilityScripts(Program), GrantPreloadScene(Outer(), Subsystems()), className(usedClass),
+          instancing(usedInstancing) {
         Define(assets, 1);
         cooked.refreshable = true;
         Publish();
@@ -75,7 +100,8 @@ struct ScriptRefreshScene : AbilityScripts, GrantPreloadScene {
     void Define(EffectScene& into, int32 power) noexcept {
         const ObjectHandle definition = into.Definition();
         into.EditDefinition(definition).ability =
-            ClassRef<rocks::Ability>(program.ClassId("Patient"));
+            ClassRef<rocks::Ability>(program.ClassId(className));
+        into.EditDefinition(definition).instancing = instancing;
         if (!into.AddParameter(definition, "Power", PropertyBagPropertyType::Int32)
                  .SetInt64("Power", power)) {
             platform::Fatal("Test parameter could not be set");
@@ -86,6 +112,8 @@ struct ScriptRefreshScene : AbilityScripts, GrantPreloadScene {
         return world.Abilities(component);
     }
 
+    StringView className;
+    AbilityInstancing instancing;
     bool ready = false;
     ObjectHandle component;
 
@@ -126,6 +154,39 @@ TEST(AbilityRefreshScript_ChangesAfterTheScriptReturns) {
     // 새 객체로 다시 시작한다.
     const auto again = scene.Abilities().TryActivate(given.Value());
     CHECK(again && again.Value().IsStarted() && logs.Took(0));
+}
+
+// 시작마다 객체가 따로여도, 그 객체를 끝낸 스크립트가 돌아온 뒤에 바뀐다.
+TEST(AbilityRefreshScript_ExecutionChangesAfterTheScriptReturns) {
+    constexpr usize MaxFrames = 20;
+    AssetVersion next;
+    ScriptRefreshScene scene("Burst", AbilityInstancing::PerExecution);
+    AbilityLogs logs;
+    REQUIRE(scene.ready);
+    scene.Define(next.assets, NextPower);
+    const auto given = scene.Abilities().GiveAbility(scene.Ability(PreloadScene::Id(Dash)));
+    REQUIRE(given);
+    scene.Settle();
+    const auto started = scene.Abilities().TryActivate(given.Value());
+    REQUIRE(started && started.Value().IsStarted());
+    const ObjectHandle old = scene.Abilities().AbilityObject(given.Value());
+    ObjectHandle seen;
+    auto see = AbilitySystemComponent::TagWatcher::TryCreate(
+        scene.world.system, [&](const TagCountChange&) noexcept {
+            seen = scene.Abilities().AbilityObject(given.Value());
+        });
+    REQUIRE(see);
+    const auto watch = scene.Abilities().WatchTag(scene.world.Tag("Team"), TagWatchKind::Presence,
+                                                  Move(see.Value()));
+    REQUIRE(watch);
+    next.Refresh(scene, Dash);
+    for (usize frame = 0; frame < MaxFrames && seen.IsNull(); ++frame) {
+        REQUIRE(scene.world.Frame());
+    }
+
+    CHECK(!old.IsNull() && seen == old);
+    const ObjectHandle made = scene.Abilities().AbilityObject(given.Value());
+    CHECK(!(made == old) && scene.IntIs(made, "Burst.Power", NextPower) && logs.Took(0));
 }
 
 } // namespace ability_refresh_script_tests_file

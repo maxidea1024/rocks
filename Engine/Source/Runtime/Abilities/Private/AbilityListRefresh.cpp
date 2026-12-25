@@ -105,18 +105,43 @@ Result<SharedPtr<AbilityInstance>> AbilityList::MakeNext(AbilityGrant& grant,
 }
 
 void AbilityList::Renew(const SharedPtr<AbilityGrant>& grant) noexcept {
-    GrantVersion version(blocks_.Value().Dictionary(), *allocator_);
-    version.templates = Move(grant->nextTemplates);
-    version.definition = grant->nextDefinition;
-    grant->nextTemplates.Reset();
-    auto made = MakeNext(*grant, version);
-    if (!made) {
+    const auto fail = [&](ErrorCode error) noexcept {
         const AbilitySystemComponent& component = owner_.Component();
         Log::Error(LogAbilities,
                    "The ability system of actor {Owner} can't use the new version of Ability "
                    "{Asset}: {Error}. The previous version stays in use",
                    component.GetWorld().GetEntityId(component.GetOwner()), grant->asset,
-                   ErrorCodeName(made.Error()));
+                   ErrorCodeName(error));
+    };
+    if (grant->primary->isScript) {
+        // PerExecution의 객체가 끝낸 스크립트가 아직 돌고 있을 수 있다. 돌아오면 다시 온다.
+        if (auto waiting = WaitForScripts(grant->primary); !waiting) {
+            grant->nextTemplates.Reset();
+            fail(waiting.Error());
+            return;
+        }
+
+        if (grant->primary->waitsForScripts) {
+            return;
+        }
+    }
+
+    GrantVersion version(blocks_.Value().Dictionary(), *allocator_);
+    version.templates = Move(grant->nextTemplates);
+    version.definition = grant->nextDefinition;
+    grant->nextTemplates.Reset();
+    auto made = MakeNext(*grant, version);
+    if (grant->gone) {
+        // 객체를 만드는 가운데 컴포넌트가 World를 떠났다.
+        if (made) {
+            ReleaseInstance(*made.Value());
+        }
+
+        return;
+    }
+
+    if (!made) {
+        fail(made.Error());
         return;
     }
 

@@ -855,7 +855,8 @@ TEST(AbilityTagEffect_MayLeaveWhileFollowingASavedTable) {
     const AbilityWatchHandle watch = scene.Watch([&](const AbilityEffectEvent& event) noexcept {
         if (event.kind == AbilityEffectEventKind::Removed && !left) {
             left = true;
-            CHECK(scene.world.world->DestroyComponent(scene.target) && scene.world.world->Settle());
+            // World의 Tick 안이라 그 프레임이 끝날 때 떠난다.
+            CHECK(scene.world.world->DestroyComponent(scene.target));
         }
     });
     next.Refresh(scene, TagEffectScene::TableOrder);

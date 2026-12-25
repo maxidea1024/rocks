@@ -726,7 +726,10 @@ TEST(AbilityInputBinding_FollowsASavedMap) {
     scene.Step({InputEvent::KeyDown(Key::Space)});
     CHECK(scene.journal.Took("can1 Activated1 activate1"));
 
-    next.Refresh(scene, MapOrder);
+    // 읽는 동안에도 누르고 있으므로 입력도 함께 흘린다.
+    next.Save(scene, MapOrder);
+    scene.Step();
+    scene.Settle();
     scene.Step();
     CHECK(scene.journal.Took("release1") && scene.BindingCount() == EntryCount);
     scene.Step();
@@ -762,7 +765,9 @@ TEST(AbilityInputBinding_UnbindsWhileFollowingASavedMap) {
         });
     REQUIRE(hook);
     scene.probe.hook = Move(hook.Value());
-    next.Refresh(scene, MapOrder);
+    next.Save(scene, MapOrder);
+    scene.Step();
+    scene.Settle();
     scene.Step();
     CHECK(scene.BindingCount() == 0);
 }
