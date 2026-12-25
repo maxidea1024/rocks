@@ -53,8 +53,15 @@ bool NetClientReplication::IsPlacementPartLost(NetObjectId id) const noexcept {
                 return; // 루트를 버린 것은 부분을 잃은 것이 아니다. 객체가 없다
             }
 
-            for (usize part = 0; part < owner->parts.Size(); ++part) {
-                lost = lost || (PartNumber(*owner, part) == number && owner->parts[part].discarded);
+            const ObjectHandle root = store_.Object(owner->parts[0].ref);
+            for (usize index = 0; index < owner->parts.Size(); ++index) {
+                const Part& part = owner->parts[index];
+                if (PartNumber(*owner, index) == number) {
+                    // 만든 것을 이쪽 게임이 없앴을 수도 있다.
+                    lost = lost || part.discarded ||
+                           (part.made && host_->PhaseOf(root, store_.Object(part.ref)) ==
+                                             NetObjectPhase::Ending);
+                }
             }
         });
 
