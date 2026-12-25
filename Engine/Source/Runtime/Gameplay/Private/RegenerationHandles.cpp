@@ -205,6 +205,12 @@ uint32 CharacterMovementComponent::RemapRegenerationHandles(ActorRegenerationRem
         ++changed;
     }
 
+    ObjectHandle provider = rootMotionProvider_;
+    if (RemapRegenerationHandle(provider, remap, user) != 0) {
+        SetRootMotionProvider(provider);
+        ++changed;
+    }
+
     // base나 간선 선행이 재생성되면 간선을 다시 건다(NotifyBaseChanged는 부르지 않는다 — 41.2절).
     ObjectHandle base = movementBase_;
     bool rebase = RemapRegenerationHandle(base, remap, user) != 0;

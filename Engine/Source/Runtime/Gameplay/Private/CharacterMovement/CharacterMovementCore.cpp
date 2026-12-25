@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/VectorUtility.h>
+#include <Core/ScopeExit.h>
 #include <Gameplay/Character.generated.h>
 #include <Gameplay/Components/CharacterMovementComponent.generated.h>
 #include <Gameplay/Components/PawnMovementComponent.generated.h>
@@ -477,8 +478,9 @@ Result<void> CharacterMovementComponent::OnRegister() noexcept {
 }
 
 void CharacterMovementComponent::OnUnregister() noexcept {
-    // 구독과 base Tick 간선을 뗀다.
+    // 구독과 Tick 간선을 뗀다.
     UnsubscribeCapsuleTouch();
+    SetRootMotionProvider({});
     SetBase({});
     PawnMovementComponent::OnUnregister();
 }
@@ -684,8 +686,8 @@ double CharacterMovementComponent::ComputeAnalogInputModifier() const noexcept {
 
 void CharacterMovementComponent::CalcVelocity(double deltaSeconds, double friction, bool fluid,
                                               double brakingDeceleration) noexcept {
-    // UE CalcVelocity(CMC:3863 — root motion·회피 제외).
-    if (!HasValidData() || deltaSeconds < MinTickTime) {
+    // UE CalcVelocity(CMC:3863). root motion이 속도를 정하면 아무것도 하지 않는다.
+    if (!HasValidData() || hasRootMotion_ || deltaSeconds < MinTickTime) {
         return;
     }
 
@@ -766,7 +768,8 @@ void CharacterMovementComponent::CalcVelocity(double deltaSeconds, double fricti
 void CharacterMovementComponent::ApplyVelocityBraking(double deltaSeconds, double friction,
                                                       double brakingDeceleration) noexcept {
     // UE ApplyVelocityBraking(CMC:4377).
-    if (velocity_.LengthSquared() == 0.0 || !HasValidData() || deltaSeconds < MinTickTime) {
+    if (velocity_.LengthSquared() == 0.0 || !HasValidData() || hasRootMotion_ ||
+        deltaSeconds < MinTickTime) {
         return;
     }
 
@@ -1224,6 +1227,7 @@ void CharacterMovementComponent::OnTick(const TickContext& context) noexcept {
 
     // 물리 시뮬레이션(ragdoll 등) 중이면 움직이지 않는다.
     if (IsUpdatedSimulatingPhysics()) {
+        DiscardRootMotion(context.deltaSeconds);
         ClearAccumulatedForces();
         return;
     }
@@ -1231,7 +1235,8 @@ void CharacterMovementComponent::OnTick(const TickContext& context) noexcept {
     // 회피 잠금 시간은 이동 전에 준다(UE CMC:1729).
     avoidanceLockTimer_ -= static_cast<float>(context.deltaSeconds);
     const bool controlled =
-        IsLocallyControlled() || (!HasController() && settings_.runPhysicsWithNoController);
+        IsLocallyControlled() || (!HasController() && (settings_.runPhysicsWithNoController ||
+                                                       IsCharacterPlayingRootMotion()));
     if (controlled) {
         ControlledCharacterMove(inputVector, context.deltaSeconds);
     }
@@ -1260,15 +1265,16 @@ void CharacterMovementComponent::ControlledCharacterMove(const Vec3d& inputVecto
 }
 
 void CharacterMovementComponent::PerformMovement(double deltaSeconds) noexcept {
-    // UE PerformMovement(CMC:2772 — root motion·네트워크 제외).
+    // UE PerformMovement(CMC:2772 — 네트워크 제외).
     if (!HasValidData()) {
         return;
     }
 
     const Vec3d startLocation = UpdatedLocation();
     const bool teleportedSinceLastUpdate = !(startLocation == lastUpdateLocation_);
-    // 움직일 수 없거나 물리가 움직이면 쌓인 힘만 버린다.
+    // 움직일 수 없거나 물리가 움직이면 쌓인 힘과 root motion을 버린다. 애니메이션은 계속 흐른다.
     if (movementMode_ == MovementMode::None || ShouldSkipUpdate() || IsUpdatedSimulatingPhysics()) {
+        DiscardRootMotion(deltaSeconds);
         ClearAccumulatedForces();
         return;
     }
@@ -1298,6 +1304,12 @@ void CharacterMovementComponent::PerformMovement(double deltaSeconds) noexcept {
         UpdateCharacterStateBeforeMovement(deltaSeconds);
         HandlePendingLaunch();
         ClearAccumulatedForces();
+        // 애니메이션의 움직임은 위치를 바꾸기 직전에 뽑아 속도로 바꾼다.
+        const auto endRootMotion = MakeScopeExit([this]() noexcept { hasRootMotion_ = false; });
+        if (!PrepareRootMotion(deltaSeconds)) {
+            return;
+        }
+
         // 점프 입력은 지금 정리해 이동 중 이벤트가 다음 갱신에 점프를 걸 수 있게 한다.
         CallCharacter(GetWorld(), CharacterOwner(), [deltaSeconds](Character& character) noexcept {
             character.ClearJumpInput(deltaSeconds);
@@ -1309,7 +1321,12 @@ void CharacterMovementComponent::PerformMovement(double deltaSeconds) noexcept {
         }
 
         UpdateCharacterStateAfterMovement(deltaSeconds);
-        PhysicsRotation(deltaSeconds);
+        if (settings_.allowPhysicsRotationDuringRootMotion || !hasRootMotion_) {
+            PhysicsRotation(deltaSeconds);
+        }
+
+        ApplyRootMotionRotation();
+        hasRootMotion_ = false;
         // 경로 추종 요청 속도를 소비한다.
         hasRequestedVelocity_ = false;
         OnMovementUpdated(deltaSeconds, oldLocation, oldVelocity);

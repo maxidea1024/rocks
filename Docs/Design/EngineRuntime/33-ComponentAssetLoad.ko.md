@@ -34,6 +34,7 @@ UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8).
 | `Initialize(World&)` | 엔진 Subsystem `EngineAssetsSubsystem`이 있으면 그 AssetManager를 묶는다. 없으면 World 바깥 조회 창의 계약 키 `SubsystemKeyOf<AssetManager>()`(값은 `AssetManager*` — 에디터 셸 바깥 subsystem 표가 viewport AssetManager를 넣는다, RocksStrata 37.13절 3)를 찾아 묶는다. 둘 다 없어도 성공(묶이지 않음) |
 | `BindManager(AssetManager&)` | EngineAssets 없는 호스트(도구·시험)가 묶는다. 이미 다른 manager에 묶였으면 `AlreadyExists`(같은 manager는 성공). 항목은 묶인 manager가 있어야 생기므로 묶기 전 항목은 없다 |
 | `Request(component, slot, asset, expectedType, ready)` | 같은 (component, slot)이 있으면 먼저 놓는다(교체). null component·asset·ready는 `InvalidArgument`, 묶인 manager가 없으면 `Unsupported`, World 종료 뒤 `ShuttingDown`, AssetManager `RequestAsset`·`OnReady`의 오류(항목을 만들지 않는다), 할당 실패 |
+| `AcquireResident(component, slot, asset, ready, out)` | 이미 상주한 에셋의 항목을 바로 만든다(33.3절 7). 상주했으면 참과 준비 통지와 같은 값, 아니면 거짓(항목 없음). 오류는 `Request`와 같다 |
 | `Release(component, slot)` | 항목(티켓·lease)을 놓는다. 없으면 무동작. 통지는 다시 오지 않는다 |
 | `ReleaseAll(component)` | 그 컴포넌트의 모든 slot을 놓는다 |
 | `IsPending(component, slot)` | 첫 통지를 기다리는지(새 판을 기다리는 것은 세지 않는다) |
@@ -51,6 +52,7 @@ UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8).
 4. **해제**: 컴포넌트 `OnUnregister`(파괴 포함)가 자기가 쓰는 slot을 `Release`한다(slot을 모두 놓으려면 `ReleaseAll`). World는 등록 표지를 내린 뒤 `OnUnregister`를 부르므로 놓기는 World 연결(`HasWorld`)로 판단한다. 사본은 컴포넌트가 지운다(참조가 그대로면 다음 등록에서 다시 요청한다).
 5. **World 종료**: `Deinitialize`가 남은 항목을 모두 놓고 통지 창을 닫는다. 준비 callback은 공유 inbox(`SharedPtr`)를 잡고 있어, loader가 사라진 뒤 온 callback(놓은 티켓의 Cancelled, AssetManager Shutdown의 ShuttingDown)은 받은 lease를 놓기만 한다. World의 lease·티켓은 World 파괴가 놓는다(AssetSystem 11.8절 6 종료 계약).
 6. **새 판(에디터, 2026-12-23 — RocksStrata 49.5절)**: 에셋을 다시 저장하면 `AssetManager::RefreshAssets`가 다음 요청부터 새 판을 준다. `RequestChangedAssets`가 통지를 마친 항목마다 판을 확인해(`AssetVersionWatch`) 바뀐 것을 다시 요청한다. 그동안 항목은 옛 lease를 쥔다. 새 판이 오면 lease를 바꾸고 같은 ready를 `refreshed`가 참인 값으로 한 번 더 부른다. 새 판의 로드가 실패하면 Error를 남기고 통지하지 않는다. 옛 lease와 사본이 남고, 다음 저장 뒤 다시 요청한다. 로드는 되었지만 컴포넌트가 사본을 만들지 못하면 통지 안에서 `KeepCurrentVersion(ready, error)`를 부른다. 통지가 끝나면 항목이 옛 lease로 돌아가 `FindLease`와 사본이 같은 판이다. 처음부터 실패한 항목도 이 길로 살아난다. 렌더 연결(`RenderSceneConnection::BuildFrame`)이 프레임마다 부른다. 게임은 `RefreshAssets`를 부르지 않으므로 하는 일이 없다.
+7. **상주 에셋 바로 얻기**(2026-12-23 — AnimationComposition 6.9절): `AcquireResident`는 로드를 시작하지 않는다. 에셋이 상주해 있으면 항목을 곧바로 Held로 만들고 준비 통지와 같은 값을 돌려준다. 부르는 쪽은 `FindShared`로 공유 값을 찾거나 그 자리에서 읽는다. 통지 함수는 부르지 않고 기억만 하며, 6의 새 판 통지에 쓴다. 재생 요청처럼 다음 `Pump`까지 기다리면 한 프레임 늦는 곳에서 쓴다. 상주하지 않았으면 `Request`를 부른다.
 
 ### 33.4 컴포넌트 계약
 
@@ -79,7 +81,8 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 | 8 | `ComponentSmartObjectAssetSlot` | SmartObjectComponent 정의 에셋(SmartObject 4.9절 SMO3) |
 | 16 + i (i < 64) | `ComponentMaterialSlotFirst`·`ComponentMaterialSlotCount` | MeshComponent override 머티리얼 슬롯 i(PhysicsModule 7.1.32절 PH7b1b) — 준비 통지 하나에 시스템별 몫이 붙는다(물리: 머티리얼 사슬의 물리 재질 값, 렌더: RS0b3 섹션 머티리얼). override 수가 64를 넘으면 등록을 거부한다(오류 로그) |
 | 80 + i (i < 64) | `ComponentBodyOverrideSlotFirst`·`ComponentBodyOverrideSlotCount` | SkeletalMeshComponent physics asset body override 물리 재질 i(서로 다른 에셋 순 — PhysicsModule 9.9.12절 PH9e13b). 64개를 넘는 에셋은 Warning 뒤 그 override 없이 둔다 |
-| 144 + i (i < 64) | `ComponentStateTreeOverrideSlotFirst`·`ComponentStateTreeOverrideSlotCount` | StateTreeComponent가 연결 상태의 에셋을 바꾸는 항목 i(StateTree 12.7절). 64개를 넘는 표는 거부한다 |
+| 144 + i (i < 33) | `ComponentAnimationCompositionSlotFirst`·`ComponentAnimationCompositionSlotCount` | SkeletalMeshComponent가 재생하는 애니메이션 컴포지션 i(AnimationComposition 6.9절 — 항목이 가득 차면 쓰지 않는 것부터 놓는다) |
+| 177 + i (i < 64) | `ComponentStateTreeOverrideSlotFirst`·`ComponentStateTreeOverrideSlotCount` | StateTreeComponent가 연결 상태의 에셋을 바꾸는 항목 i(StateTree 12.7절). 64개를 넘는 표는 거부한다 |
 
 메시 슬롯 기본 머티리얼(`MeshMaterialSlot::material`)은 hard 참조라 메시와 함께 상주한다(따로 요청하지 않는다 — 메시 통지에서 읽는다). 렌더 RS0b의 메시 컴포넌트(렌더 세션 2026-11-28): 메시 slot 하나 + override 머티리얼 범위. 시작 준비는 모든 slot을 기다리고, 머티리얼 하나가 실패하면 그 섹션은 메시 슬롯 머티리얼로 그린다(Warning).
 

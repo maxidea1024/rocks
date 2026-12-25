@@ -49,7 +49,7 @@
 | `worldPositionOffsetDisableDistance` | int32 | 0 (cm) | 0 = 끄지 않음 |
 | `evaluateWorldPositionOffset` | bool | 참 | |
 | `disallowNanite`·`forceDisableNanite` | bool | 거짓 | `forceDisableNanite`는 편집 노출 없음(UE `UPROPERTY()`) |
-| `visibilityBasedPoseTick` | `VisibilityBasedPoseTick` | `AlwaysTickPoseAndRefreshBones` | 안 보일 때 Tick·본 갱신(UE `EVisibilityBasedAnimTickOption` 다섯 값 그대로: `AlwaysTickPoseAndRefreshBones`·`AlwaysTickPose`·`OnlyTickMontagesAndRefreshBonesWhenPlayingMontages`·`OnlyTickMontagesWhenNotRendered`·`OnlyTickPoseWhenRendered`). UE는 `Config` 속성이라 ini가 클래스 기본값을 바꿀 수 있다 — Rocks는 클래스 기본값 레코드(편집 Archetype)로 바꾼다. 적용은 CM7e |
+| `visibilityBasedPoseTick` | `VisibilityBasedPoseTick` | `AlwaysTickPoseAndRefreshBones` | 안 보일 때 Tick·본 갱신(UE `EVisibilityBasedAnimTickOption` 다섯 값과 같은 순서: `AlwaysTickPoseAndRefreshBones`·`AlwaysTickPose`·`OnlyTickAnimationCompositionsAndRefreshBonesWhenPlaying`·`OnlyTickAnimationCompositionsWhenNotRendered`·`OnlyTickPoseWhenRendered` — 셋째와 넷째 이름은 AnimationComposition 2.4절). UE는 `Config` 속성이라 ini가 클래스 기본값을 바꿀 수 있다 — Rocks는 클래스 기본값 레코드(편집 Archetype)로 바꾼다. 값마다 하는 일은 [AnimationComposition 8.4절](../AnimationComposition/08-EventsRootMotion.ko.md) |
 | `skinWeightProfileOnRenderThread` | bool | 거짓 | skin weight profile 관리를 렌더 lane에서만(RS12) |
 | `useBoundsFromLeaderPoseComponent` | bool | 거짓 | follower가 leader bounds를 쓴다(CM7c3) |
 | `includeComponentLocationIntoBounds` | bool | 거짓 | bounds에 컴포넌트 위치를 넣는다(CM7b) |
@@ -97,6 +97,8 @@ setter(30.2절 규약 — 검증 실패면 `InvalidArgument`, 값 그대로. 바
 - **pose 몫**(늘 있다): `bones`(`PoseSkeleton` — AR1 `BuildPoseSkeleton(mesh, *mesh.skeleton)`. 실패면 Warning, 공유 값 없음. 보고 경고는 Warning 로그 — AnimationRuntime 3장), 확장 bounds(`renderData.box`·`sphereRadius` + `positiveBoundsExtension`·`negativeBoundsExtension`), 메시 최소 LOD(`minLod` 기본 플랫폼 값), 머티리얼 슬롯 수와 슬롯 머티리얼 AssetId(30.3절 `StaticMeshLoadInfo`와 같은 형식 — 공용 도우미로 뽑는다), morph 커브 이름(스켈레톤 커브 정보 `isMorphTarget` — AnimationRuntime 9.3절. UE는 메시 커브 정보(`UAnimCurveMetaData`)도 합치지만 Rocks `SkeletalMesh`에는 커브 정보가 없다 — 메시 에셋이 들이면 여기서 합친다).
 - **렌더 몫**(쿠킹 데이터가 있을 때): LOD별(`SkinnedRenderLod` 순) `requiredBones`·`boneMap` 복사, morph target 이름·driven 표(`MarkMorphDrivenTargets`), 데이터가 있는 LOD 표지(UE `GetFirstValidLODIdx`), `inverseBindMatrices` byte 복사. 쿠킹은 inverse bind와 LOD bulk를 패키지 안 bulk로 싣는다(`SkeletalMeshCook.cpp:762·777` — 기본 배치) — 33.5절 패키지 bulk 복사다. 편집기 패키지(쿠킹 전)는 LOD가 없고 inverse bind가 빈 참조다(MeshAnimationAssets 6.7.1절 7): 렌더 몫만 비우고 pose 몫은 둔다(편집기·Tryout에서도 본·소켓 질의가 된다). LOD 수가 0이면 skinning 출력이 없다.
 - `generation`: 만들 때마다 늘어나는 프로세스 단위 번호(skinning 이력 키 — 38.7절, 주소 재사용에 안전하다).
+- `skeletonBones`: 메시 스켈레톤의 본 표(`SkeletonBoneTable` — AnimationRuntime 7.9.2절). 슬롯 레이어의 가지 마스크를 만든다(AnimationComposition 7.2절). 만들지 못하면(할당 실패) 공유 값이 없다.
+- `linkedCurves`: 본에 연결한 스켈레톤 커브(이름과 메시 본 번호 — 커브 정보의 `linkedBones`). 메시에 없는 본은 뺀다. 슬롯 레이어가 쓴다(AnimationComposition 7.2절).
 - `names`: 메시를 읽은 Registry의 이름 pool(`ObjectRegistry::Names` — 없으면 null). 본·소켓 이름 원문 질의(38.6절 hook)가 쓴다.
 - 확장 bounds는 Mesh `SkeletalMeshExtendedBounds`다(UE `CalculateExtendedBounds` — 확장이 0이어도 상자로 다시 만들어 반지름이 반 대각선이다, 정적 메시와 다르다). bounds 합치기는 Core `UnionBoxSphereBounds`(UE `FBoxSphereBounds::operator+`)다.
 - 읽기 전에 로드 검증을 부른다(MeshAnimationAssets 6.7.1절 7 — PostLoad가 없어 소비자 몫): 두 본 계층(`ValidateBoneHierarchy` — 실패면 공유 값 없음), 렌더 몫(`ValidateSkeletalMeshRenderData` — 실패면 Warning 뒤 렌더 몫만 비움). LOD 정점 bulk 값 검증(`ValidateSkinnedRenderLodBulk`)은 bulk를 읽는 렌더 캐시(RS12) 몫이다. outermost Package를 풀지 못해도 pose 몫은 남긴다. 슬롯 머티리얼 id는 StaticMesh와 공용 도우미(`MeshSlotRenderMaterialAsset`)다.
@@ -269,7 +271,7 @@ UE `AnimationSingleNode` 모드(`UAnimSingleNodeInstance` — `E/Private/Animati
   - Actor `shouldDoAnimNotifies`: UE 5.8에서 선언만 있고 읽는 곳이 없다(`SkeletalMeshActor.h:30`). Rocks도 데이터만 둔다.
   - 재진입(처리기가 같은 컴포넌트 API를 부름): 발행 중 표지를 둔다. 처리기 안의 끝 요청(SetAnimation 다른 클립·모드 바꿈·해제)은 미뤄 두고, 이번 프레임 목록(`triggered`·`ended`·`began`·`ticked`)을 다 낸 뒤 바깥이 쥔 옛 사본으로 `EndAll`을 낸다(짝이 깨지지 않게 — UE도 처리기 안 교체의 끝을 다음 `TriggerAnimNotifies`에서 낸다). 처리기 안 `SetPosition(…, fireEvents)`는 같은 사본이면 구간을 모아 바깥 차례 뒤 이어 내고(최대 `MaxClipEventRounds` = 8차례 — 넘으면 Warning 뒤 버림), 처리기가 클립을 바꾼 뒤이거나 `Ended` 처리기 안이면 Warning 뒤 버린다. 이번 프레임 pose는 그대로다.
   - 발행 밖 끝(SetAnimation 다른 클립·`ApplyLoadedClip` 새 사본·단일 노드 끝)의 `Ended` 처리기가 클립을 바꾸면 처리기 요청이 이긴다: 바깥은 바꿈 표지(`clipChangeSerial`)를 대조해 자기 참조를 넣지 않고 성공을 돌려준다(SetAnimation). `ApplyLoadedClip`은 사본이 낡았으므로 Warning 뒤 거부, 단일 노드 끝은 처리기 바꿈을 Warning 뒤 버린다(곧 멈추므로).
-- **보이기 기반 Tick**(`visibilityBasedPoseTick` — UE `ShouldTickPose`·`ShouldUpdateTransform`): 최근 렌더 여부 입력이 렌더(RS12)에서 와야 한다. 그 전까지 모든 값을 `AlwaysTickPoseAndRefreshBones`처럼 둔다(RS12 때 렌더 세션과 함께).
+- **보이기 기반 Tick**(`visibilityBasedPoseTick` — UE `ShouldTickPose`·`ShouldUpdateTransform`): 전용 서버에서는 값마다 다르게 일한다([AnimationComposition 8.4절](../AnimationComposition/08-EventsRootMotion.ko.md)). 그 밖의 World는 최근 렌더 여부 입력이 렌더(RS12)에서 와야 하므로 그 전까지 모든 값을 `AlwaysTickPoseAndRefreshBones`처럼 둔다(RS12 때 렌더 세션과 함께).
 - **숨은 본 빼기**(UE `ExcludeHiddenBones` `:2296–2322`): `visibilityBasedPoseTick`이 `AlwaysTickPoseAndRefreshBones`(기본값)가 아니면 숨은 본(보이기 상태가 Visible이 아님 — 명시·부모 숨김)을 `RequiredBonesInput.excludedBones`로 넘긴다. 기본값은 숨은 본도 평가한다(부착·본 질의가 따라간다 — UE와 같다). 필요 본 캐시 키 = (LOD, 보이기 상태 세대 — 기반이 숨김 배열을 다시 계산할 때마다 늘린다, `visibilityBasedPoseTick`).
 - **`useRefPoseOnInitAnim`**(UE `InitAnim` `:1199–1219`): binding이 생기는 시작(단일 노드 시작·메시나 클립 사본이 붙어 binding을 만들 때)에 바로 진행 0으로 평가한다(UE `bTickAnimationOnSkeletalMeshInit` 기본 참). `useRefPoseOnInitAnim`이면 평가하지 않고 참조 pose로 둔다(다음 Tick부터 평가).
 - **follower 커브**(UE `bPropagateCurvesToFollowers` — leader `RefreshBoneTransforms`가 follower에 커브를 넘긴다): follower `RefreshMorphTargets`의 커브 갈래가 자기 커브 대신, leader가 `SkeletalMeshComponent`이고 `propagateCurvesToFollowers`면 leader의 지금 클립 커브를 자기 LOD target·`morphDriven`에 쓴다(override 갈래 앞).
@@ -342,7 +344,7 @@ UE `ULODSyncComponent`(`LODSyncComponent.h`·`.cpp` — 5.8)다. 한 Actor의 �
 2. CM7b(구현): 공유 사본(본·소켓·bounds·최소 LOD·슬롯·morph 커브·세대 번호), 렌더 몫 없는 메시(pose 몫만), 패키지 없는 렌더 몫(Warning·pose 몫 유지), 요청 참조 불일치·null 거부, 같은 사본을 두 컴포넌트가 나눔, 슬롯 수·overlay 상한·렌더 머티리얼 해석, 메시 교체가 사본을 지움, loader 없는 World는 대기 없음, bounds(사본 없음과 위치 포함·scale·위치 상자가 메시 상자를 넓힘·회전과 비균일 scale — 반지름은 새 상자 크기로 자른다)와 합치기 식, 로드 검증(렌더 몫 손상은 렌더 몫만 버림·본 계층 손상은 공유 값 없음), `includeComponentLocationIntoBounds` 바꾸면 bounds 다시 계산. 남은 시험: 쿠킹 패키지 bulk를 읽는 렌더 몫과 loader 통지 경로(대기·교체·늦은 통지 — StaticMesh `MeshLoad_` 시험 장치를 skeletal 쿠킹 패키지로 넓히는 일, CM7c2 렌더 출력과 함께)·다른 SkinnedAsset 파생(지금 파생이 없다).
 3. CM7c1(구현): 이름 질의·소켓 대체·공간 넷(없는 이름 ParentBone = World, 붙은 본 없는 소켓, 루트 본 ParentBone, Actor root 기준)·원문 hook·사본 없음, 숨기기·풀기(숨은 부모 아래 풀기 = HiddenByParent, 명시 숨은 자손 유지, 가상 본·범위 밖 거부), 메시 교체가 숨김·pose를 다시 잡음. CM7c2(구현): LOD(렌더 몫 없음 0, 메시 최소·override·데이터 없는 LOD 건너뜀, 강제·범위 밖 강제, 렌더 값 + bias CVar, 렌더 값 없음 옛 값, 부착 부모 동기화·끄기, LodSync 자리), skinning(렌더 몫 없음 무동작, 렌더 몫 없는 메시로 바꾸면 이력 빔, 첫 갱신 이전 = 현재, 첫 frame 두 번째 갱신은 이전 = 다시 쓴 현재, 이어진 frame 두 번째 갱신은 이전 유지, 이어지는 frame, 숨김 접힘, renderStatic 참조 pose, LOD 바뀜 이전 = 현재, Tick 대기 두 번), morph 가중치 크기·CVar 상한, PrePhysics Tick. LOD 바뀜 morph 이름 옮기기 시험은 값을 넣는 API(CM7d override)와 함께다. CM7c3(구현): 자기 자신·skinned 메시 아님·고리 거부(상태 그대로), 이름 본 표(표 밖 본 = 참조 local × leader 결과), follower 숨김 무동작·leader 숨김 질의·옮긴 보이기 상태(표 밖 본 HiddenByParent), 가장 위 leader 연결·follower 옮기기, 같은 공유 값 항등 표, LOD 따르기·따로 고르지 않음·무시, follower Tick skinning, follower 메시 교체(본 수 다름 — 본 표·보이기 상태 길이), bounds 갈래(leader CalcBounds·비균일 scale·leader 고정), 끊기 = 자기 참조 pose·숨김, leader 파괴 = follower 끊김. 남은 시험: 해제 통지 없는 leader 소멸(Warning 경로)·커브 morph 따르기(CM7e).
 4. CM7d(구현): 기본값(UE 생성자·헤더·`FSingleAnimationPlayData`), setter 검증(비유한·음수 배율), 리플렉션 필드 수·저장 왕복(soft 애니메이션 참조·열거형·bool), morph override(넣기·바꾸기·0 빼기·`removeZeroWeight` 거짓이면 0 유지·None·비유한 거부·Clear), 적용(LOD target 이름·없는 이름 무시·상한 clamp·하한 0·`disableMorphTarget`·LOD 바뀜 이름 옮기기), follower 적용 순서(leader 뒤 자기), `SkeletalMeshActor`(root 선언·profile·pose Tick 선택·`shouldDoAnimNotifies`).
-5. CM7e1(구현): 단일 노드 시작·끝(기본 그래프 모드 아님, 모드 바꿈이 끝냄, `enableAnimation` 끄기는 상태 유지, 저장 필드를 바꿔도 지금 클립 유지, 메시 참조 바뀜 = override 비움·저장 값으로 재시작), loader 없는 World 대기 없음, 사본 넣기 대조(단일 노드 아님·참조 불일치·null 거부), binding(메시 없음 → 없음, 메시·클립 어느 쪽이 바뀌어도 다시, 메시 놓기, 다른 스켈레톤·id 없음·가산 → 없음). 남은 시험: 쿠킹 패키지에서 읽는 `ReadAnimationClipShared`와 loader 통지 경로(쿠킹 메시 시험 장치와 함께 — 2번 남은 시험).
+5. CM7e1(구현): 단일 노드 시작·끝(기본 그래프 모드 아님, 모드 바꿈이 끝냄, `enableAnimation` 끄기는 상태 유지, 저장 필드를 바꿔도 지금 클립 유지, 메시 참조 바뀜 = override 비움·저장 값으로 재시작), loader 없는 World 대기 없음, 사본 넣기 대조(단일 노드 아님·참조 불일치·null 거부), binding(메시 없음 → 없음, 메시·클립 어느 쪽이 바뀌어도 다시, 메시 놓기, 다른 스켈레톤·id 없음·가산 → 없음). 남은 시험: 쿠킹 패키지에서 읽어 통지하는 loader 경로(읽는 함수 `ReadAnimationClipData`는 컴포지션 재생 자료 시험이 본다)(쿠킹 메시 시험 장치와 함께 — 2번 남은 시험).
 6. CM7e2(구현): 저장 값 시작(위치·rate·loop·재생), 시간 진행(rate × RateScale × 전역 배율, 끝에서 자르고 다음 프레임에 멈춤, 역재생 loop 감기), 일시정지는 진행 없이 평가, `noSkeletonUpdate`·끈 애니메이션은 진행·평가 없음(끈 동안 API 무동작), LOD 전환 뒤 평가 목록 밖 소켓 본은 기준 local, 끈 애니메이션의 메시 교체는 재시작 없음, 위치 자르기·비유한 거부, pose(평가 값·멈춤도 평가·`forceRefPose`와 binding 없음은 참조 pose), 커브 → morph 가중치(override가 덮음), 단일 노드 아님 → API 무동작·질의 0, `SetAnimation`(같은 클립 사본 유지·다른 클립 사본 놓음), `PlayAnimation`(모드 바꿈), `OverrideAnimationData`(이미 단일 노드면 저장 필드만, 아니면 시작). 남은 시험: 커브 이름 pool 대조(이벤트와 함께 CM7e3)·follower는 pose Tick 없음(CM7e3 커브 따르기와 함께).
 7. CM7e3(구현): 시작 평가(binding이 생기면 진행 0 평가, `useRefPoseOnInitAnim`이면 참조 pose), 숨은 본(기본 옵션은 평가, 다른 옵션이면 기준 local, 풀면 다시 평가 — 보이기 세대·옵션 캐시 키), 이벤트(일반 Triggered·구간 시작 프레임 Began + Ticked → Ticked → Ended·instanceId 짝, `suppressNotifyEventDispatch` 프레임 버림, `SetPosition(…, fireEvents)` 구간을 그 자리에서 냄, 멈춤 진행 0에도 걸친 구간 시작, 일시정지 무발행, 다른 클립 `SetAnimation`·모드 바꿈·파괴가 활성 구간 Ended, 처리기 안 클립 교체는 이번 목록 뒤 같은 instanceId로 Ended), follower 커브(`propagateCurvesToFollowers`일 때만 leader 커브가 follower morph). 남은 시험: 확률·LOD 거르기 결합(AR5 시험이 덮음), World 철거 중 Ended 없음, 파괴 대기 중 다른 phase 무발행, 처리기 안 SetPosition 이어 내기·차례 상한, 커브 이름 pool 대조.
 8. CM7f(구현): 리플렉션(영속 필드 없음), local 할당(같은 본 수 메시 교체는 pose 유지, 다른 본 수는 참조 local), 쓰기(component·world 공간, 부모 기준 상대, 성분 쓰기 셋), 읽기(Tick 전 합성 값, world = component × 컴포넌트 변환), 되돌리기, Tick 뒤 component 공간·skinning, 오류(사본 없음·없는 이름·비유한·leader 중 쓰기), leader 읽기(SkeletalMeshComponent leader 값), 복사(같은 사본 통째·다른 메시 이름 대응·빈 source 무동작).
@@ -350,7 +352,7 @@ UE `ULODSyncComponent`(`LODSyncComponent.h`·`.cpp` — 5.8)다. 한 Actor의 �
 
 ### 38.15 필드 편집(CR8)
 
-`SkinnedMeshComponent`와 `SkeletalMeshComponent`의 저장 필드 71개를 24.3.10절과 같은 길로 연다. 필드마다 `ROCKS_SETTER(Assign…)`와 `Notify`를 두고, 실행 중 API도 검사한 뒤 같은 생성 setter를 부른다. `PoseableMeshComponent`는 저장 필드가 없다.
+`SkinnedMeshComponent`와 `SkeletalMeshComponent`의 저장 필드 73개를 24.3.10절과 같은 길로 연다. 필드마다 `ROCKS_SETTER(Assign…)`와 `Notify`를 두고, 실행 중 API도 검사한 뒤 같은 생성 setter를 부른다. `PoseableMeshComponent`는 저장 필드가 없다.
 
 **`Apply`가 하는 일.** 메시·물리·단일 노드·천을 부르는 일은 `Rebuild` 효과로 미룬다.
 
@@ -365,6 +367,8 @@ UE `ULODSyncComponent`(`LODSyncComponent.h`·`.cpp` — 5.8)다. 한 Actor의 �
 | `animationToPlay`, `initialLooping`, `initialPlaying`, `initialPlayRate`, `initialPosition` | 시작 값을 옮긴다고 적고 `Rebuild`를 미룬다 |
 | `enablePerPolyCollision` | `Rebuild`를 미룬다 |
 | `allowClothActors`, `clothGeometryScale` | 천을 다시 만든다고 적고 `Rebuild`를 미룬다 |
+| `slotLayers` | 슬롯 레이어의 준비를 버린다. 다음 pose 평가가 다시 만든다 |
+| `rootMotionMode` | 없음(다음 시간 진행과 pose 평가가 읽는다) |
 | `displayBones` | 없음(EditorOnly라 `Notify`도 없다 — RMC2901) |
 | 나머지 | Render 다시 보내기 표시 |
 
@@ -384,7 +388,7 @@ UE `ULODSyncComponent`(`LODSyncComponent.h`·`.cpp` — 5.8)다. 한 Actor의 �
 - `initialPosition`을 바꾸면 그 위치로 옮기고 pose를 평가한다. 이벤트는 내지 않는다.
 - 꺼진 동안 undo로 바뀐 시작 값은 다시 켤 때 맞춘다.
 - UE와 다른 점 둘. UE는 이 분류가 아닌 필드를 편집해도 다시 등록하므로 재생이 처음으로 돌아간다. Rocks는 그대로 둔다. `enableAnimation`을 끄면 UE의 다시 등록은 참조 pose로 돌아가고, Rocks는 실행 중 `SetEnableAnimation`처럼 지금 pose를 지킨다.
-- 애니메이션이 꺼져 있으면 `Animation` 분류의 필드 아홉은 편집할 수 없다(`EnableIf = "enableAnimation"` — UE `EditCondition`).
+- 애니메이션이 꺼져 있으면 `Animation` 분류의 필드 열하나는 편집할 수 없다(`EnableIf = "enableAnimation"` — UE `EditCondition`).
 
 **범위.** `initialPosition`은 [0, 클립 길이]로 옮긴다(UE `ValidatePosition`). 클립이 없으면 0이고, 아직 읽지 않았으면 음수만 0으로 옮긴다. LOD 번호·거리·배율의 음수는 0으로, `capsuleIndirectShadowMinVisibility`와 `clothVelocityScale`은 [0, 1]로, `clothGeometryScale`은 [0, 10000]으로 옮긴다. `skinCacheUsage`는 메시 LOD 상한에서 자른다.
 

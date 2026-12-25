@@ -1864,7 +1864,7 @@ TEST(CrowdAiController_PossessMovesThroughCrowd) {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-// 35.16절: 편집과 undo는 다음 편집 효과에서 crowd 등록을 옮기고, 움직이는 동안에는 막힌다.
+// 35.17절: 편집과 undo는 다음 편집 효과에서 crowd 등록을 옮기고, 움직이는 동안에는 막힌다.
 TEST(CrowdFollowing_EditedStateMovesTheRegistration) {
     Fixture fixture;
     REQUIRE(fixture.Start());

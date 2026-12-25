@@ -21,6 +21,8 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
+#include "SkeletalMeshAnimationCompositions.h"
+
 namespace rocks {
 
 namespace {
@@ -95,11 +97,11 @@ SkeletalMeshComponent::SetAnimation(const SoftObjectRef<AnimationAsset>& clip) n
 
         ++clipChangeSerial_;
 
-        // 옛 요청·사본·binding을 놓고 새 클립을 요청한다(로드 전 pose는 참조 pose).
+        // 옛 요청·사본·binding을 놓고 새 클립을 요청한다(로드 전 pose는 참조 pose). 지금 보이는
+        // pose와 커브는 다음 평가가 바꾼다. 관성 블렌드가 거기에서 잇는다.
         ReleaseClipLoad();
         loadedClip_.Reset();
         hasClipBinding_ = false;
-        clipCurves_.Clear();
         RequestClipLoad();
     }
 
@@ -228,7 +230,7 @@ Result<void> SkeletalMeshComponent::OverrideAnimationData(const SoftObjectRef<An
     // UE: SetAnimationMode(AnimationSingleNode) 뒤 TickAnimation(0)·RefreshBoneTransforms.
     SetAnimationMode(rocks::AnimationMode::AnimationSingleNode);
     if (singleNodeActive_ && LeaderPoseComponent().IsNull()) {
-        EvaluateSingleNodePose();
+        EvaluateAnimationPose();
     }
 
     return set;
@@ -238,30 +240,6 @@ void SkeletalMeshComponent::ClampClipTime() noexcept {
     // UE SetPositionWithPreviousTime: [0, 길이]. 사본이 없으면 붙을 때 자른다.
     if (loadedClip_) {
         clipTime_ = math::Clamp(clipTime_, 0.0f, loadedClip_->playLength);
-    }
-}
-
-void SkeletalMeshComponent::TickSingleNodePose(const TickContext& context) noexcept {
-    // UE ShouldUpdateTransform(:1880): 뼈대 갱신 건너뜀이면 평가하지 않는다. 끈 애니메이션도 내장
-    // 애니메이션을 돌리지 않는다(외부 체계가 pose를 쓴다 — 38.9절).
-    if (!singleNodeActive_ || !enableAnimation_ || noSkeletonUpdate_) {
-        return;
-    }
-
-    // UE ShouldTickPose(:1915): 일시정지면 시간만 진행하지 않고 pose는 지금 시간으로 평가한다
-    // (RefreshBoneTransforms). 진행은 UE TickAnimation(DeltaTime × GlobalAnimRateScale)이다.
-    const float startTime = clipTime_;
-    float move = 0.0f;
-    if (!pauseAnims_) {
-        move = AdvanceClip(static_cast<float>(context.deltaSeconds) * globalAnimRateScale_);
-    }
-
-    EvaluateSingleNodePose();
-    // 이벤트는 진행·평가 뒤다(UE TriggerAnimNotifies — 처리기가 이번 pose를 본다). 일시정지는
-    // TickAnimation이 없어 발행도 없고(UE ShouldTickPose :1915), suppressNotifyEventDispatch면 이
-    // 프레임 구간을 버린다(활성 구간은 그대로).
-    if (!pauseAnims_ && !suppressNotifyEventDispatch_) {
-        DispatchClipEvents(startTime, move, clipLooping_);
     }
 }
 
@@ -299,6 +277,21 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
         return Result<void>::Success();
     }
 
+    const usize boneCount = mesh->bones.BoneCount();
+    if (auto sized = clipLocal_.TryResize(boneCount); !sized) {
+        return sized;
+    }
+
+    if (clipAllBones_.Size() != boneCount) {
+        if (auto sized = clipAllBones_.TryResize(boneCount); !sized) {
+            return sized;
+        }
+
+        for (usize bone = 0; bone < boneCount; ++bone) {
+            clipAllBones_[bone] = static_cast<uint16>(bone);
+        }
+    }
+
     // 숨은 본(명시·부모 숨김)은 평가에서 뺀다(UE ExcludeHiddenBones :2296–2322). 단
     // AlwaysTickPoseAndRefreshBones(기본값)는 숨은 본도 평가한다(부착·본 질의가 따라간다).
     clipExcludedBones_.Clear();
@@ -326,7 +319,7 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
     // 칸 계약(AnimationRuntime 3.5절 — Pose::Reset): 필요 본이 바뀌면 local을 기준 local로 다시
     // 채운다. 평가 목록에서 빠진 본(component 목록의 소켓 본 등)이 옛 애니메이션 local을 쓰지 않게.
     const Span<const Transform3f> reference = mesh->bones.ReferenceLocal();
-    for (usize bone = 0; bone < clipLocal_.Size() && bone < reference.Size(); ++bone) {
+    for (usize bone = 0; bone < boneCount; ++bone) {
         clipLocal_[bone] = reference[bone];
     }
 
@@ -336,7 +329,7 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
     return Result<void>::Success();
 }
 
-void SkeletalMeshComponent::EvaluateSingleNodePose() noexcept {
+void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
     const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
     const Span<Transform3f> component = MutableComponentSpace();
     if (mesh == nullptr || component.Size() != mesh->bones.BoneCount()) {
@@ -347,59 +340,166 @@ void SkeletalMeshComponent::EvaluateSingleNodePose() noexcept {
     // 빠진 뼈에 남겨 다음 섞기의 입력이 되지 않게 — PhysicsModule 9.5절 PH9d2).
     RestoreAnimationPose();
 
-    // binding이 없거나(클립 로드 전·스켈레톤 불일치·가산) forceRefPose면 참조 pose다.
-    if (!hasClipBinding_ || !loadedClip_ || forceRefPose_) {
+    // 단일 클립의 binding이 없고(클립 로드 전·스켈레톤 불일치·가산) 컴포지션도 관성 블렌드도
+    // 없거나, forceRefPose면 참조 pose다.
+    const bool hasCompositions = animationCompositions_ && animationCompositions_->AffectsPose();
+    if (forceRefPose_ || (!hasClipBinding_ && !hasCompositions)) {
         clipCurves_.Clear();
         RestoreReferencePose();
         return;
     }
 
+    // 관성 블렌드를 시작하면 지금 보이는 pose에서 잇는다. 필요 본이 바뀌면 clipLocal_이 기준 pose로
+    // 바뀌므로 그 전에 넣는다.
+    const bool hasLocalPose = clipLocalShown_;
+    if (animationCompositions_ && hasLocalPose) {
+        animationCompositions_->SeedInertialBlend(*this, *mesh, clipRequired_, clipLocal_.View(),
+                                                  clipCurves_);
+    }
+
     if (auto ensured = EnsureClipRequiredBones(); !ensured) {
+        clipLocalShown_ = false;
         Log::Warning(LogSkeletalMeshClipPlayback,
-                     "Animation {Asset} required bones could not be built: {Error}",
-                     currentClip_.asset, ErrorCodeName(ensured.Error()));
+                     "Required bones of skinned mesh {Mesh} could not be built: {Error}",
+                     GetSkinnedAsset().asset, ErrorCodeName(ensured.Error()));
+        return;
+    }
+
+    if (animationCompositions_ && !hasLocalPose) {
+        clipCurves_.Clear();
+        animationCompositions_->SeedInertialBlend(*this, *mesh, clipRequired_,
+                                                  mesh->bones.ReferenceLocal(), clipCurves_);
+    }
+
+    constexpr bool UsesBaseCurves = true;
+    if (auto evaluated = EvaluateLocalPose(*mesh, clipRequired_, clipLocal_.View(), component,
+                                           clipCurves_, UsesBaseCurves);
+        !evaluated) {
+        Log::Warning(LogSkeletalMeshClipPlayback,
+                     "Animation compositions on skinned mesh {Mesh} could not be applied to the "
+                     "pose: {Error}",
+                     GetSkinnedAsset().asset, ErrorCodeName(evaluated.Error()));
+    }
+
+    if (animationCompositions_) {
+        if (auto blended = animationCompositions_->ApplyInertialBlend(
+                *this, *mesh, clipRequired_, clipLocal_.View(), clipCurves_);
+            !blended) {
+            Log::Warning(LogSkeletalMeshClipPlayback,
+                         "Skinned mesh {Mesh} ended its inertial blend early: {Error}",
+                         GetSkinnedAsset().asset, ErrorCodeName(blended.Error()));
+        }
+    }
+
+    // 커브(UE allowAnimCurveEvaluation)는 morph 갈래가 읽는다.
+    if (!allowAnimCurveEvaluation_) {
+        clipCurves_.Clear();
+    }
+
+    FillComponentSpace(mesh->bones, clipLocal_.View(), clipRequired_.Component(), component);
+    clipPoseApplied_ = true;
+    clipLocalShown_ = true;
+    // 새 애니메이션 pose라 섞기 결과는 없어졌다(PhysicsModule 9.5절 PH9d2).
+    poseBlended_ = false;
+    OnPoseWritten();
+}
+
+Result<void> SkeletalMeshComponent::EvaluateLocalPose(const SkinnedMeshShared& mesh,
+                                                      const RequiredBones& required,
+                                                      Span<Transform3f> local,
+                                                      Span<Transform3f> component, CurveSet& curves,
+                                                      bool usesBaseCurves) noexcept {
+    const auto evaluateBase = [&]() noexcept {
+        EvaluateBasePose(mesh, required, local, component);
+        curves.Clear();
+        if (usesBaseCurves) {
+            EvaluateBaseCurves(curves);
+        }
+    };
+
+    if (!animationCompositions_ || animationCompositions_->IsIdle()) {
+        evaluateBase();
+        return Result<void>::Success();
+    }
+
+    auto covered = animationCompositions_->PrepareLayers(*this, mesh);
+    if (!covered) {
+        evaluateBase();
+        return Result<void>::Failure(covered.Error());
+    }
+
+    // 재생이 온몸을 덮으면 바탕을 계산하지 않는다(UE FAnimNode_Slot::Evaluate_AnyThread).
+    if (!covered.Value()) {
+        evaluateBase();
+    }
+
+    auto layered = animationCompositions_->EvaluateLayers(*this, mesh, required, local, curves);
+    if (!layered && covered.Value()) {
+        evaluateBase();
+    }
+
+    return layered;
+}
+
+void SkeletalMeshComponent::EvaluateBasePose(const SkinnedMeshShared& mesh,
+                                             const RequiredBones& required, Span<Transform3f> local,
+                                             Span<Transform3f> component) const noexcept {
+    if (!hasClipBinding_ || !loadedClip_) {
+        const Span<const Transform3f> reference = mesh.bones.ReferenceLocal();
+        for (const uint16 bone : required.Evaluate()) {
+            local[bone] = reference[bone];
+        }
+
         return;
     }
 
     const AnimationClipShared& clip = *loadedClip_;
-    // root 고정은 클립 rootMotion.enable·forceRootLock이 정한다(UE FAnimExtractContext(…,
-    // Sequence->bEnableRootMotion)). 추출한 root motion은 쓰지 않는다(UE 기본
-    // RootMotionFromMontagesOnly). component 칸은 작업 버퍼로 쓰고 아래에서 다시 채운다.
+    // None이 아니면 rootMotion.enable을 켠 클립의 root를 고정한다. 움직임을 쓰지 않는
+    // AnimationCompositionsOnly에서도 고정한다(UE 단일 노드 — AnimationComposition 8.3절).
+    // component 칸은 부르는 쪽이 다시 채운다.
     ClipPoseContext context;
     context.seconds = clipTime_;
     context.interpolation = clip.interpolation;
     context.rootMotion = clip.rootMotion;
-    context.extractRootMotion = true;
-    EvaluateClipPose(mesh->bones, clipBinding_, clip.playback, clipRequired_, context,
-                     clipLocal_.View(), component);
-    FillComponentSpace(mesh->bones, clipLocal_.View(), clipRequired_.Component(), component);
-    clipPoseApplied_ = true;
-    // 새 애니메이션 pose라 섞기 결과는 없어졌다(PhysicsModule 9.5절 PH9d2).
-    poseBlended_ = false;
-    OnPoseWritten();
+    context.extractRootMotion = rootMotionMode_ != rocks::RootMotionMode::None;
+    EvaluateClipPose(mesh.bones, clipBinding_, clip.playback, required, context, local, component);
+}
 
-    // 커브(UE allowAnimCurveEvaluation): 이름 순 묶음으로 둔다(morph 갈래가 읽는다). 용량은
-    // binding 때 잡았다.
-    clipCurves_.Clear();
-    if (!allowAnimCurveEvaluation_) {
+void SkeletalMeshComponent::EvaluateBaseCurves(CurveSet& curves) noexcept {
+    curves.Clear();
+    if (!hasClipBinding_ || !loadedClip_ || !allowAnimCurveEvaluation_) {
+        return;
+    }
+
+    const AnimationClipShared& clip = *loadedClip_;
+    // 이름 순 묶음으로 둔다. 컴포지션과 커브 버퍼를 맞바꾸므로 용량이 모자랄 수 있다.
+    if (auto reserved = curves.TryReserve(static_cast<uint32>(clipCurveValues_.Size()));
+        !reserved) {
+        Log::Warning(LogSkeletalMeshClipPlayback,
+                     "Animation {Asset} curves could not be stored: {Error}", currentClip_.asset,
+                     ErrorCodeName(reserved.Error()));
         return;
     }
 
     EvaluateClipCurves(clip.playback, clipTime_, clipCurveValues_.View());
     for (usize curve = 0; curve < clipCurveValues_.Size(); ++curve) {
-        if (auto set =
-                clipCurves_.TrySet(clip.playback.curves[curve].name, clipCurveValues_[curve]);
+        if (auto set = curves.TrySet(clip.playback.curves[curve].name, clipCurveValues_[curve]);
             !set) {
             Log::Warning(LogSkeletalMeshClipPlayback,
                          "Animation {Asset} curves could not be stored: {Error}",
                          currentClip_.asset, ErrorCodeName(set.Error()));
-            clipCurves_.Clear();
+            curves.Clear();
             return;
         }
     }
 }
 
 void SkeletalMeshComponent::RestoreReferencePose() noexcept {
+    clipLocalShown_ = false;
+    if (animationCompositions_) {
+        animationCompositions_->ForgetPose();
+    }
+
     if (!clipPoseApplied_) {
         return;
     }

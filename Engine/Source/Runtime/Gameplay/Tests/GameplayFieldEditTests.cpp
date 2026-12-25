@@ -18,7 +18,7 @@
 #include <World/Tests/ComponentEditRig.h>
 #include <World/Tests/ComponentEditTestSupport.h>
 
-// Gameplay 컴포넌트의 필드 편집 시험이다(Docs/Design/EngineRuntime 35.16절 — CR8): 필드마다 setter,
+// Gameplay 컴포넌트의 필드 편집 시험이다(Docs/Design/EngineRuntime 35.17절 — CR8): 필드마다 setter,
 // 범위 맞춤.
 #if ROCKS_WITH_EDITOR_DATA
 using namespace rocks;

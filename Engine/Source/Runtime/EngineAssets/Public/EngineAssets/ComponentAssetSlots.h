@@ -38,10 +38,17 @@ inline constexpr uint32 ComponentBodyOverrideSlotFirst =
     ComponentMaterialSlotFirst + ComponentMaterialSlotCount;
 inline constexpr uint32 ComponentBodyOverrideSlotCount = 64;
 
+// SkeletalMeshComponent가 재생하는 애니메이션 컴포지션의 slot 범위다(서로 다른 에셋 i → 시작 + i —
+// Docs/Design/AnimationComposition 6.9절). 새 에셋을 로드한 뒤 옛것을 놓으므로 쥐는 수보다 하나
+// 많다.
+inline constexpr uint32 ComponentAnimationCompositionSlotFirst =
+    ComponentBodyOverrideSlotFirst + ComponentBodyOverrideSlotCount;
+inline constexpr uint32 ComponentAnimationCompositionSlotCount = 33;
+
 // StateTreeComponent가 연결 상태의 에셋을 바꾸는 항목의 slot 범위다(항목 i → 시작 + i — StateTree
 // 12.7절). 항목 수가 크기를 넘으면 바꾸기를 거부한다.
 inline constexpr uint32 ComponentStateTreeOverrideSlotFirst =
-    ComponentBodyOverrideSlotFirst + ComponentBodyOverrideSlotCount;
+    ComponentAnimationCompositionSlotFirst + ComponentAnimationCompositionSlotCount;
 inline constexpr uint32 ComponentStateTreeOverrideSlotCount = 64;
 
 static_assert(ComponentMaterialSlotFirst > ComponentSmartObjectAssetSlot,

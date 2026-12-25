@@ -33,8 +33,8 @@ constexpr double ArmTolerance = 1.0e-3;
 
 // 쓸 때 읽는 필드다.
 constexpr const char* FieldsWithoutApply[] = {"canCharacterStepUpOn_", "ignoreRadialImpulse_",
-                                              "ignoreRadialForce_", "returnMaterialOnMove_",
-                                              "traceComplexOnMove_"};
+                                              "ignoreRadialForce_",    "returnMaterialOnMove_",
+                                              "traceComplexOnMove_",   "rootMotionMode_"};
 
 // 편집 World의 메시 컴포넌트 하나다. 메시는 LOD 셋과 시험 스켈레톤을 쓴다.
 struct SkinnedEditRig {

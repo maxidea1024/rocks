@@ -78,7 +78,7 @@ UE와 같다: `FindFloor`(`CMC` — 캐시 바닥은 `alwaysCheckFloor` 거짓�
 
 ### 35.9 들이지 않는 것
 
-- root motion(애니메이션·root motion source, `RestorePreAdditiveRootMotionVelocity`·`ApplyRootMotionToVelocity`) — CR19. 관련 분기는 "root motion 없음"으로 읽는다.
+- root motion source(UE `FRootMotionSource` — 힘으로 만드는 이동, `RestorePreAdditiveRootMotionVelocity`). 애니메이션의 root motion은 35.16절에서 들였다(ACM7).
 - 네트워크(`FSavedMove`·`ServerMove`·`ClientAdjustPosition`·smoothing·proxy capsule 축소·`Pack/UnpackNetworkMovementMode`) — CR28.
   - CR28에서 이동은 단독 실행까지 고정 스텝 한 경로로 옮긴다([44.8절](44-NetworkWorld.ko.md), NW12). 저장 이동과 `ServerMove` RPC 쌍은 들이지 않고 [게임 네트워킹](../GameNetworking/09-Prediction.ko.md) 9장의 입력 stream과 보정이 그 일을 한다.
 - NavWalking(`PhysNavWalking`·navmesh 투영) — CR30. 회피(RVO) — CR31.
@@ -182,7 +182,39 @@ CM13c 둘째 묶음(같은 장 — 35.12절에서 넘어온 시험 빈틈, `Char
 3. `ImmersionDepth`의 볼륨 line trace(UE `LineTraceComponent`)는 영역 형상 선분 진입 해석 계산이다(35.13절 2와 같은 이유 — 컴포넌트 단위 trace가 없다). 같은 형상이라 값이 같다.
 4. Primitive의 질의 경로에서 bounds 미리 거르기는 볼륨 수와 상관없이 한다(UE는 20개 이하일 때만). 결과는 같고 질의만 줄어든다. Primitive가 아닌 컴포넌트는 반지름 0 구 질의 대신 목록 볼륨마다 충돌 응답·점 포함 판정이다(같은 결과).
 
-### 35.16 게임플레이 컴포넌트 필드 편집(CR8)
+### 35.16 애니메이션 root motion(ACM7)
+
+설계일 2026-12-24. 애니메이션이 캐릭터를 움직이는 동안의 이동이다. 움직임을 뽑고 컴포넌트를 고르는 규칙은 [애니메이션 컴포지션](../AnimationComposition/08-EventsRootMotion.ko.md) 8.3절에 있다.
+
+**순서.** `PerformMovement`에서 launch와 힘을 처리한 뒤, `ClearJumpInput` 앞에서 한다(UE `CMC:2917–2990`).
+
+1. `FindRootMotionProvider`로 찾은 컴포넌트에 `AdvanceRootMotion(dt)`를 부른다. dt가 `MinTickTime`보다 작으면 부르지 않는다. 안에서 즉시 이벤트의 처리기가 불리므로, 끝나면 이동 대상과 Character가 남아 있는지 다시 본다.
+2. 결과가 있으면 이동에 `Character::RootMotionTranslationScale()`(기본 1)을 곱하고 World 공간으로 바꾼다. 배율은 부르기 전에 읽는다. 처리기가 재생이 끝날 때 배율을 되돌려도 이번 이동에는 앞의 값을 쓴다.
+3. 속도를 `이동 / dt`로 바꾼다. 떨어지는 중이면 중력 방향의 속도는 지금 값을 유지한다.
+4. `StartNewPhysics`를 거친 뒤 회전을 적용한다. 돌리는 동안 sweep한다.
+
+이동할 수 없으면(모드 `None`, 물리 시뮬레이션 중) 1번만 하고 움직임을 버린다.
+
+**root motion으로 움직이는 동안**(이번 이동에 받은 움직임이 있는 동안)
+
+- `CalcVelocity`와 `ApplyVelocityBraking`은 아무것도 하지 않는다. 가속, 마찰, 최대 속도, 회피가 적용되지 않는다.
+- 걷기·떨어짐·날기·헤엄은 나눈 단계마다 속도를 root motion의 속도로 다시 맞춘다(UE `ApplyRootMotionToVelocity`). 벽에 막힌 단계 다음에도 원래 속도로 간다.
+- 움직인 거리로 속도를 다시 구하지 않는다. 떨어지다 부딪히면 중력 방향의 속도만 바꾼다. 물에서 위로 튀는 속도를 줄이지 않는다.
+- 공중 조작이 없다. 떨어지는 중의 가속은 그대로 두고 배율과 한도만 적용하지 않는다. `CalcVelocity`가 가속을 읽지 않으므로 움직임에는 영향이 없다.
+- `PhysicsRotation`을 하지 않는다. `CharacterMovementSettings::allowPhysicsRotationDuringRootMotion`(기본 거짓)을 켜면 한다.
+- Controller가 없어도 걷는다.
+
+**Controller가 없는 캐릭터**도 root motion을 재생 중이면 이동을 실행한다(UE `CMC:1753`). 이동 모드는 정해져 있어야 한다. 시작할 때 `runPhysicsWithNoController`가 꺼져 있고 조종된 적도 없으면 모드가 `None`이라 움직이지 않는다. UE와 같다.
+
+**API.** `Character::IsPlayingRootMotion()`, `RootMotionTranslationScale()`, `SetRootMotionTranslationScale(scale)`(유한한 값만), `CharacterMovementComponent::HasRootMotion()`(이동하는 동안만 참). 배율은 저장하지 않는다. `Character::ConsumesRootMotion()`은 이동 컴포넌트가 있으면 참이다.
+
+**Tick 순서.** 움직임을 가져온 컴포넌트가 바뀌면 그 컴포넌트가 이 이동 뒤에 Tick하도록 간선을 건다. 앞 컴포넌트의 간선은 뗀다. 간선이 걸리기 전 프레임에 컴포넌트가 먼저 Tick했으면 컴포넌트가 시간을 다시 진행하지 않는다(애니메이션 컴포지션 8.3.2절).
+
+**들이지 않은 것.** `CanStartPathFollowing`(경로 추종이 root motion 중에 시작하지 않게 하는 것)은 그 함수가 아직 없어 경로 추종 쪽 작업으로 남긴다. 이전 base의 속도를 줄여 가며 더하는 `DecayingFormerBaseVelocity`도 없다.
+
+**시험**(`Gameplay/Tests/CharacterMovementRootMotionTests.cpp`, 메시까지 잇는 것은 `WorldIntegration/Tests`): 걷기의 거리와 속도, 입력을 준 채 재생하기, 배율, 떨어지는 중의 중력, 떨어지며 벽에 부딪힘, 착지, component의 scale, 날기, 벽에 막힘, 여러 단계로 나뉜 긴 프레임, 회전과 `orientRotationToMovement`, Controller가 없을 때, 모드 `None`, 처리기가 Character를 파괴할 때, dt가 0에 가까울 때, 움직임이 없는 프레임의 입력 이동, 컴포넌트가 바뀔 때의 Tick 간선.
+
+### 35.17 게임플레이 컴포넌트 필드 편집(CR8)
 
 [27.9절](27-EnvironmentComponents.ko.md)과 같은 길을 Gameplay의 컴포넌트와 UiWorld의 `WorldWidgetComponent`에 연다. 이동 기반 컴포넌트의 필드는 [26.9절](26-MovementComponents.ko.md)에 있다.
 

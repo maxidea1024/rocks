@@ -6,6 +6,7 @@
 #include <AbilitiesCook/AbilityInputMapCook.h>
 #include <AbilitiesCook/TagEffectTableCook.h>
 #include <AnimationTools/AnimationClipCook.h>
+#include <AnimationTools/AnimationCompositionCook.h>
 #include <AssetCooker/CookProcessor.h>
 #include <AudioTools/SoundClipCook.h>
 #include <AudioTools/WaveTableBankCook.h>
@@ -75,6 +76,7 @@ struct ProductCookProcessors {
     // physics asset 쿠킹 hull(PhysicsModule 9.9.3절 PH9e4 — 정적 메시와 같은 프로젝트 물리 설정).
     PhysicsAssetCookProcessor physicsAsset;
     AnimationClipCookProcessor animationClip;
+    AnimationCompositionCookProcessor animationComposition;
     SoundClipCookProcessor soundClip;
     SoundGraphCookProcessor soundGraph;
     // WaveTable bank(AudioSystem 3.57.47절 f10b — 곡선·원본을 표로 굽는다).

@@ -489,7 +489,8 @@ TEST(SkeletalMeshClothSim_StepGates) {
 
     CHECK(rig.With(mesh, [](SkeletalMeshComponent& c) noexcept {
         c.SetDisableClothSimulation(false);
-        c.SetVisibilityBasedPoseTick(VisibilityBasedPoseTick::OnlyTickMontagesWhenNotRendered);
+        c.SetVisibilityBasedPoseTick(
+            VisibilityBasedPoseTick::OnlyTickAnimationCompositionsWhenNotRendered);
     }));
     rig.Frames(1);
     CHECK(rig.Mode(mesh) == ClothTeleportMode::TeleportAndReset);
