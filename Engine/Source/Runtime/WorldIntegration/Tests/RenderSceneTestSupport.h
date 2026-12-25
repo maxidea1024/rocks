@@ -81,6 +81,8 @@ struct FakeResources final : public RenderSceneResources {
         uint32 textureWidth = 0;
         uint32 textureHeight = 0;
         graphics::ChannelSwizzle textureSwizzle{};
+        // 가짜 handle의 generation이다. 새 판을 흉내 낼 때 올린다.
+        uint32 textureGeneration = 1;
         // TextureLightProfile 메타(IES — 렌더 정보의 lightProfile 칸)다.
         bool lightProfile = false;
         float lightProfileBrightness = 0.0f;
@@ -327,7 +329,8 @@ struct FakeResources final : public RenderSceneResources {
     SlotHandle TextureSlot(AssetId texture) const noexcept {
         const Entry* entry = Find(texture);
         return entry == nullptr ? SlotHandle{}
-                                : SlotHandle{static_cast<uint32>(entry - entries) + 1u, 1u};
+                                : SlotHandle{static_cast<uint32>(entry - entries) + 1u,
+                                             entry->textureGeneration};
     }
 
     // 항목을 찾거나 만든다(요청 전에 상태를 정할 때도 쓴다).
