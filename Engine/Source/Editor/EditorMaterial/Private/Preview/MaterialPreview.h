@@ -85,6 +85,11 @@ public:
         return choice_;
     }
 
+    // 그림 위에 알리는 것이다. 가운데 안내 글이 있는 동안에는 viewport가 감춘다.
+    MaterialPreviewNotice Notice() const noexcept {
+        return notice_;
+    }
+
     MaterialPreviewProblem Problem() const noexcept {
         return problem_;
     }
