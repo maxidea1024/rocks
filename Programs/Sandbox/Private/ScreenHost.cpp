@@ -720,7 +720,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         sceneCaches_->Update();
         scenes_->Update();
         sceneCamera_ = camera;
-        sceneCut_ = ApplyCameraPath(cameraPath_, submitted_, sceneCamera_);
+        scenePathCut_ = ApplyCameraPath(cameraPath_, submitted_, sceneCamera_);
+        sceneCut_ = scenePathCut_ || sceneCamera_.cameraCut;
         // Subsurface profile atlas 표본 채널은 설정 render.subsurface.profile.sampling_channel이다
         // (Docs/Design/Renderer 32.6.9절, 전달은 32.6.10절). 다른 렌더 설정처럼 장면이 있을 때 게임
         // lane에서 읽는다 (장면 없는 화면 시험은 CVar snapshot이 없다).
@@ -898,10 +899,11 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.frameIndex = static_cast<uint32>(host.submitted_);
     // 렌더 경로는 설정 render.path다(Docs/Design/Renderer 28.6절).
     out.renderPath = render::RenderPathSetting();
-    // 카메라 경로의 cut 프레임이다(--camera-path cut·cut-reference — 29.9절 RS6d3). 장면 view에
-    // 들어간 cut만 알린다(ScreenPathCutLog — 월드 화면 시험이 요구한다).
+    // 카메라가 앞 프레임과 이어지지 않으면 시간 누적을 버린다(게임 카메라의 cameraCut, 카메라 경로
+    // --camera-path cut·cut-reference — 29.9절 RS6d3). 카메라 경로의 cut은 장면 view에 들어간 것만
+    // 알린다(ScreenPathCutLog — 월드 화면 시험이 요구한다).
     out.cut = host.sceneCut_;
-    if (out.cut) {
+    if (host.scenePathCut_) {
         Log::Info(LogSandboxScreen, "Camera path cut applied at frame {Frame}", host.submitted_);
     }
 

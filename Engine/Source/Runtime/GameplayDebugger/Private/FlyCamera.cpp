@@ -91,6 +91,11 @@ void FlyCamera::Orbit(const Vec3d& move, double deltaSeconds) noexcept {
     const double flatRadius = orbitRadius_ * math::Cos(math::DegreesToRadians(rotation_.pitch));
     Turn(-math::RadiansToDegrees(math::Atan2(moved.y, flatRadius)),
          -math::RadiansToDegrees(math::Atan2(moved.z, orbitRadius_)));
+    // 끝에 닿으면 남은 속도를 버린다. 그러지 않으면 반대로 움직일 때 먼저 그 속도를 줄여야 한다.
+    if (math::Abs(rotation_.pitch) >= MaxOrbitPitch && velocity_.z * rotation_.pitch < 0.0) {
+        velocity_.z = 0.0;
+    }
+
     location_ = orbitCenter_ - rotation_.Vector() * orbitRadius_;
 }
 

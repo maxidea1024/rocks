@@ -16,7 +16,8 @@ struct FloatingVelocityLimits {
 };
 
 // deltaSeconds 뒤의 속도다(UE UFloatingPawnMovement::ApplyControlInputToVelocity). input은 방향과
-// 세기이고 길이가 1을 넘으면 1로 줄인다. 세기가 작으면 최고 속도도 그만큼 낮다.
+// 세기이고 길이가 1을 넘으면 1로 줄인다. 세기가 작으면 최고 속도도 그만큼 낮다. 방향을 돌리는
+// 식도 세기만큼 속도를 줄이므로 약한 입력에서는 그보다 느리게 멈출 수 있다.
 //
 // 사용 예:
 //   velocity = StepFloatingVelocity(velocity, stick, limits, deltaSeconds);

@@ -284,7 +284,7 @@ TEST(DebuggerCamera_FollowsARegeneratedController) {
     REQUIRE(!fresh.IsNull() && scene.ControllerHandle() == fresh);
     scene.Frames(2);
     CHECK(scene.Debugger().IsCameraEnabled(0) && scene.IsScreenTaken() && scene.IsUiHidden());
-    CHECK(scene.Output().location.x >= before.x);
+    CHECK(scene.Output().location.x > before.x);
     REQUIRE(scene.Debugger().SetActive(0, false));
     CHECK(!scene.IsScreenTaken() && !scene.IsUiHidden());
 }

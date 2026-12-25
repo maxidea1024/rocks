@@ -75,9 +75,10 @@ TEST(FlyCamera_AcceleratesAndBrakes) {
     // 대각선도 더 빠르지 않다.
     Frames(camera, Moving(1.0, 1.0, 1.0), SaturateFrames);
     CHECK(Near(Travel(camera, Moving(1.0, 1.0, 1.0)), MaxSpeed * Step));
-    // 스틱을 반만 밀면 속도도 반이다.
-    Frames(camera, Moving(0.5, 0.0, 0.0), SaturateFrames);
-    CHECK(Near(Travel(camera, Moving(0.5, 0.0, 0.0)), MaxSpeed * 0.5 * Step));
+    // 스틱을 반만 밀면 최고 속도의 반을 넘지 않는다. UE 식은 그보다 조금 낮은, 가속을
+    // turningBoost로 나눈 속도에서 멈춘다.
+    Frames(camera, Moving(0.5, 0.0, 0.0), SaturateFrames * 4);
+    CHECK(Near(Travel(camera, Moving(0.5, 0.0, 0.0)), Acceleration / 8.0 * Step, 1.0e-3));
     // 감속 12000이면 0.1초 안에 선다.
     Frames(camera, Moving(0.0, 0.0, 0.0), 6);
     CHECK(Travel(camera, {}) == 0.0);
@@ -175,6 +176,10 @@ TEST(FlyCamera_OrbitsAroundACenter) {
     camera.Move(look, Step);
     CHECK(Circles(camera, center, 500.0));
     CHECK(Near(camera.Rotation().pitch, FlyCamera::MaxOrbitPitch));
+    // 끝에 닿은 채 아래로 밀다가도 위로 밀면 바로 떨어진다.
+    Frames(camera, Moving(0.0, 0.0, -1.0), SaturateFrames);
+    camera.Move(Moving(0.0, 0.0, 1.0), Step);
+    CHECK(camera.Rotation().pitch < FlyCamera::MaxOrbitPitch - 1.0e-3);
 
     Frames(camera, Moving(1.0, 0.0, 0.0), SaturateFrames * 3);
     CHECK(Circles(camera, center, FlyCamera::MinOrbitRadius));
@@ -259,6 +264,21 @@ TEST(FlyCameraInput_ReadsTheGamepad) {
     CHECK(Near(input.move.y, -1.0) && Near(input.move.z, -1.0) && input.move.x == 0.0);
     CHECK(Near(input.pitchRate, FlyCamera::TurnDegreesPerSecond) && input.yawRate == 0.0);
     CHECK(input.speedSteps == -1.0 && input.fovDegrees == FlyCamera::FovDegreesPerPress);
+
+    pad = {};
+    pad.connected = true;
+    pad.axes[static_cast<uint32>(GamepadAxis::LeftY)] = 1.0f;
+    pad.axes[static_cast<uint32>(GamepadAxis::RightX)] = 1.0f;
+    pad.axes[static_cast<uint32>(GamepadAxis::RightTrigger)] = 1.0f;
+    pad.buttons = (1u << static_cast<uint32>(GamepadButton::RightShoulder)) |
+                  (1u << static_cast<uint32>(GamepadButton::DPadDown));
+    const InputEvent opposite = InputEvent::Gamepad(1, pad);
+    state.BeginFrame(Span<const InputEvent>(&opposite, 1));
+    input = ReadFlyCameraInput(state, 1);
+    CHECK(Near(input.move.x, 1.0) && Near(input.move.z, 1.0) && input.move.y == 0.0);
+    CHECK(Near(input.yawRate, FlyCamera::TurnDegreesPerSecond) && input.pitchRate == 0.0);
+    CHECK(input.speedSteps == 1.0 && input.fovDegrees == -FlyCamera::FovDegreesPerPress);
+
     input = ReadFlyCameraInput(state, 0);
     CHECK(input.move == Vec3d() && input.speedSteps == 0.0 && input.fovDegrees == 0.0);
 }

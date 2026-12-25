@@ -24,7 +24,7 @@ namespace {
 
 constexpr double OrbitTraceDistance = 100000.0;
 // UE UDrawFrustumComponent의 기본값이다.
-constexpr double FrustumNear = 10.0;
+constexpr double FrustumNear = 100.0;
 constexpr double FrustumFar = 1000.0;
 constexpr Color FrustumColor(255, 0, 255, 255);
 constexpr float FrustumThickness = 1.0f;
@@ -131,12 +131,17 @@ void DebuggerCamera::Stop(World& world, ObjectHandle controller) noexcept {
         return;
     }
 
-    isOn_ = false;
     (void)world.RemoveStreamingSourceProvider(*this);
     Leave(world, controller);
+    isOn_ = false;
 }
 
 void DebuggerCamera::Leave(World& world, ObjectHandle controller) noexcept {
+    // 켜지 않은 카메라가 다른 도구의 화면용 시점을 지우면 안 된다.
+    if (!isOn_) {
+        return;
+    }
+
     mustReleaseHeld_ = true;
     WithDirector(world, controller,
                  [](CameraDirector& director) noexcept { director.ClearOutputOverride(); });

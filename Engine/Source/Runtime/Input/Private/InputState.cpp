@@ -36,7 +36,8 @@ void ApplyStickDeadZone(float& x, float& y, float deadZone) noexcept {
 template <class Word>
 void ReleaseHeldBits(Word& down, Word& pressed, Word& released) noexcept {
     // 누름 없이 눌려 있거나 떼였으면 앞 프레임부터 누르고 있었다. 뗐다가 다시 눌러 눌려 있는
-    // 것도 그렇게 본다. 눌렀다가 뗀 것은 이번 프레임에 처음 누른 것이다.
+    // 것도 그렇게 본다. 눌렀다가 뗀 것은 이번 프레임에 처음 누른 것이다. 누르고 있던 것을 한 프레임
+    // 안에 뗐다가 다시 눌렀다 뗀 것과는 구별할 수 없고, 그때는 뗌이 남지 않는다.
     released = (released & ~pressed) | (down & (~pressed | released));
     down = 0;
     pressed = 0;
