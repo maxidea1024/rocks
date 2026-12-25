@@ -1,5 +1,6 @@
 #include "NetReplicationTestSupport.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <CoreTypeBindings/CoreTypeBindings.module.generated.h>
 
 namespace rocks::net::test {
@@ -651,6 +652,48 @@ bool HasConverged(ServerSide& server, ClientSide& client, uint32 connection,
     }
 
     return client.replication.ObjectCount() == expected;
+}
+
+bool IsDumpReceived(ServerSide& server, const ClientSide& client, uint32 connection) noexcept {
+    SystemAllocator system;
+    StringBuilder<4096> sent(system);
+    StringBuilder<4096> received(system);
+    if (!server.replication.DescribeState(connection, connection, sent) ||
+        !client.replication.DescribeState(received)) {
+        return false;
+    }
+
+    constexpr StringView Hidden = "(initial only)";
+    StringView mine = sent.View();
+    StringView theirs = received.View();
+    StringView wanted;
+    StringView line;
+    // 머리는 서로 다르다.
+    for (uint32 at = 0; at < 3; ++at) {
+        if (!mine.Split("\n", wanted, mine) || !theirs.Split("\n", line, theirs)) {
+            return false;
+        }
+    }
+
+    while (mine.Split("\n", wanted, mine)) {
+        // 한 번만 보내는 필드의 값은 서버 쪽만 가릴 수 있다.
+        const bool hidden = wanted.EndsWith(Hidden, StringComparison::CaseSensitive);
+        const StringView start =
+            hidden ? wanted.SliceBytes(0, wanted.ByteCount() - Hidden.ByteCount()) : wanted;
+        bool found = false;
+        while (!found && theirs.Split("\n", line, theirs)) {
+            found =
+                hidden ? line.StartsWith(start, StringComparison::CaseSensitive) : line == wanted;
+        }
+
+        if (!found) {
+            Log::Error(LogCategory{"NetTest"}, "The client does not have this line: {Line}",
+                       wanted);
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace rocks::net::test

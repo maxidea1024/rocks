@@ -69,6 +69,9 @@ public:
 
     // 세션 연결의 복제 연결 번호다. 없으면 0이다.
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
+    // 복제 연결 번호 - 1의 자리마다 세션 연결의 번호를 채운다. 없는 자리는 0이다. 오류:
+    // OutOfMemory.
+    Result<void> ListConnectionIds(Array<uint32>& ids) const noexcept;
 
 private:
     struct Entry {

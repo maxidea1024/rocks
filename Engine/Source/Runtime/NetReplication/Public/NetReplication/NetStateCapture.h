@@ -123,6 +123,14 @@ public:
     ROCKS_NETREPLICATION_API Result<uint32> VerifyDirty(uint32 portion,
                                                         const NetValueContext& context) noexcept;
 
+    // 이 객체에서 표시 없이 바뀐 필드다(VerifyDirty와 같은 판정). 세지도 알리지도 않는다. 읽을 수
+    // 없는 객체면 비어 있다.
+    ROCKS_NETREPLICATION_API NetFieldMask
+    UnmarkedFields(NetStateRef ref, const NetValueContext& context) const noexcept;
+
+    // 이 상태의 필드 가운데 등록하지 않은 객체를 가리켜 null이 된 것이다.
+    ROCKS_NETREPLICATION_API NetFieldMask FieldsWithoutTarget(NetStateRef ref) const noexcept;
+
     // 빼지 않았는데 상태를 잃은 객체의 수다: 회수되었거나, 처음 상태를 담기 전에 파괴
     // 요청됐거나, 타입을 다시 읽지 못했거나, CaptureNow가 메모리가 없어 처음 상태를 다 담지 못했다.
     // 늘기만 한다. 커졌으면 등록한 쪽이 Find로 없어진 것을 찾아 정리한다.
@@ -149,6 +157,9 @@ private:
     // 처음 상태를 담지 못한 채 없어졌으면 뺀다.
     bool DropIfLost(ObjectHandle object) noexcept;
     void Discard(NetStateRef ref) noexcept;
+    // 지금 값이 상태와 다른데 표시가 없는 필드다.
+    NetFieldMask FindUnmarked(NetStateRef ref, const Object& object,
+                              const NetValueContext& context) const noexcept;
     uint32 VerifyObject(NetStateRef ref, const Object& object,
                         const NetValueContext& context) noexcept;
     void DropChanged(NetStateRef ref) noexcept;

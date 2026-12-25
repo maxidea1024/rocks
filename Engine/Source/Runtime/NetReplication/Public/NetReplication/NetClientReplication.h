@@ -9,6 +9,7 @@
 #include <NetReplication/NetReferenceIndex.h>
 #include <NetReplication/NetRole.h>
 #include <NetReplication/NetSchemaTable.h>
+#include <NetReplication/NetStateText.h>
 #include <NetReplication/NetStateStore.h>
 #include <Object/ObjectAccessContext.h>
 
@@ -197,6 +198,23 @@ public:
     const NetStateStore& Store() const noexcept {
         return store_;
     }
+
+    // 진단이다(Docs/Design/GameNetworking 6.42·6.44절). 상태를 바꾸지 않고 host도 게임 코드도
+    // 부르지 않는다(NetClientReplicationText.cpp).
+
+    // 이 자리의 객체의 번호다. 놓은 객체도 권한 쪽이 그 번호를 다시 쓸 때까지 준다. 빈 자리면
+    // null이다.
+    ROCKS_NETREPLICATION_API NetObjectId IdAt(uint32 index) const noexcept;
+
+    // 객체 하나를 어디까지 만들었고 무엇을 기다리는지와 받은 값을 여러 줄로 쓴다. 기다린 시간은
+    // options.nowNs까지다(ApplyPending과 같은 시계). 오류: IdAt이 주지 않는 번호면 NotFound, out의
+    // 것.
+    ROCKS_NETREPLICATION_API Result<void> DescribeObject(NetObjectId id,
+                                                         const NetObjectTextOptions& options,
+                                                         StringBuilderBase& out) const noexcept;
+
+    // 받은 상태를 모두 쓴다. NetServerReplication::DescribeState와 짝이다. 오류: out의 것.
+    ROCKS_NETREPLICATION_API Result<void> DescribeState(StringBuilderBase& out) const noexcept;
 
 private:
     struct Part {
@@ -582,6 +600,10 @@ private:
     // 오래 기다린 것을 알린다.
     void NoteWaits(uint64 nowNs) noexcept;
     void ReportWaits(WaitReason reason, uint32 count, uint32 example) noexcept;
+
+    // 글이다(NetClientReplicationText.cpp).
+    void DescribeWait(const Slot& slot, uint64 nowNs, StringBuilderBase& out) const noexcept;
+    void DescribePart(const Slot& slot, usize number, StringBuilderBase& out) const noexcept;
 
     // 오래 기다린 객체를 놓는다(NetClientReplicationPlace.cpp).
 

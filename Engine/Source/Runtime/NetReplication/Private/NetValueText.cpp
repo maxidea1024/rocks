@@ -1,5 +1,6 @@
 #include "NetRealCell.h"
 #include "NetScalarCell.h"
+#include "NetStateTextParts.h"
 #include "NetValueOps.h"
 
 #include <ContentHashing/ContentHasher.h>
@@ -21,15 +22,8 @@ StringView AsText(Span<const uint8> bytes) noexcept {
     return StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
 }
 
-Span<const uint8> AsBytes(StringView text) noexcept {
+Span<const uint8> TextBytes(StringView text) noexcept {
     return Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount());
-}
-
-// 화면이나 로그의 줄을 바꾸거나 글의 방향을 뒤집는 문자다.
-constexpr bool IsControl(char32_t point) noexcept {
-    return point < 0x20 || (point >= 0x7F && point <= 0x9F) || point == 0x200E || point == 0x200F ||
-           (point >= 0x2028 && point <= 0x202E) || (point >= 0x2066 && point <= 0x2069) ||
-           point == 0xFEFF;
 }
 
 class ValueText {
@@ -48,7 +42,7 @@ private:
     // 쪼개지 않는 조각 하나다.
     void Put(StringView unit) noexcept {
         if (options_.hashWhole) {
-            whole_.Update(AsBytes(unit));
+            whole_.Update(TextBytes(unit));
         }
 
         cut_ = cut_ || unit.ByteCount() > options_.maxBytes - written_;
@@ -157,20 +151,7 @@ void ValueText::WriteQuoted(StringView text, char32_t quote) noexcept {
 
             char storage[UnitBytes];
             FixedStringBuilder unit{Span<char>(storage)};
-            if (point == quote || point == U'\\') {
-                unit.AppendFormat("\\{}", static_cast<char>(point));
-            } else if (point == U'\n') {
-                unit.Append("\\n");
-            } else if (point == U'\r') {
-                unit.Append("\\r");
-            } else if (point == U'\t') {
-                unit.Append("\\t");
-            } else if (IsControl(point)) {
-                unit.AppendFormat("\\u{{{:x}}}", static_cast<uint32>(point));
-            } else {
-                (void)unit.TryAppendCodePoint(static_cast<uint32>(point));
-            }
-
+            AppendEscaped(unit, point, quote);
             Put(unit.View());
         }
     }

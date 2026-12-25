@@ -88,6 +88,8 @@ struct NetReplicationSettings {
     uint32 checksumInterval = 0;
     // 송신 패스마다 등록 객체의 1/N을 다시 견준다. 0이면 견주지 않는다.
     uint32 verifyDirty = 0;
+    // 객체와 필드마다 보낸 bit를 잰다(net.top). 켜면 보내는 필드마다 시간이 조금 더 든다.
+    bool fieldStats = false;
     // 서버 World를 열 때 읽는다. 뜻은 NetServerReplicationDesc와 같다. 객체는 1,048,576까지다.
     uint32 maxObjects = 131'072;
     uint32 maxGroups = 4096;
@@ -115,6 +117,8 @@ struct NetHostDesc {
     int32 port = -1;
     // 설정 문맥이 없는 엔진(시험)에서만 쓴다.
     NetReplicationSettings replication;
+    // net.dump_state가 파일을 쓰는 폴더다. TryConfigure가 복사한다.
+    StringView stateDirectory = "Saved/NetStates";
     // NetHost보다 오래 산다.
     NetHostHandler* handler = nullptr;
     // 있으면 OS 소켓 대신 이 망을 쓴다(시험, 프로세스 안 서버). NetHost보다 오래 산다.

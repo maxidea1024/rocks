@@ -196,14 +196,15 @@ public:
                        Holds(server_.replication.AwaitingReuse() == 0, "a slot was not freed") &&
                        Holds(server_.stats.Total(StatReplOversize) == 0, "a record was too large");
         for (UniquePtr<Link>& link : links_) {
-            settled = settled &&
-                      Holds(server_.replication.IsSettled(link->connection), "not settled") &&
-                      Holds(HasConverged(server_, link->client, link->connection,
-                                         Span<const NetObjectId>(ids, count),
-                                         Span<const TestScope>(scopes, count)),
-                            "different values") &&
-                      Holds(HaveReferencesConverged(*link), "different references") &&
-                      Holds(IsHealthy(*link), "unexpected statistics");
+            settled =
+                settled && Holds(server_.replication.IsSettled(link->connection), "not settled") &&
+                Holds(HasConverged(server_, link->client, link->connection,
+                                   Span<const NetObjectId>(ids, count),
+                                   Span<const TestScope>(scopes, count)),
+                      "different values") &&
+                Holds(IsDumpReceived(server_, link->client, link->connection), "different dumps") &&
+                Holds(HaveReferencesConverged(*link), "different references") &&
+                Holds(IsHealthy(*link), "unexpected statistics");
             seen_.large += server_.stats.Total(StatReplLargeRecords);
             seen_.detached += link->client.host.detached;
             seen_.roles += link->client.host.roleChanges;

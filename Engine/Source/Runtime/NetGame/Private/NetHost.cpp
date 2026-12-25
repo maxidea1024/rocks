@@ -150,16 +150,23 @@ Result<void> NetHost::TryConfigure(NetHostDesc desc) noexcept {
         copied = buildId.TryAssign(desc.buildId);
     }
 
+    String stateDirectory(NetAllocator());
+    if (copied) {
+        copied = stateDirectory.TryAssign(desc.stateDirectory);
+    }
+
     if (!copied) {
         return copied;
     }
 
     shared_->serverName = Move(serverName);
     shared_->buildId = Move(buildId);
+    shared_->stateDirectory = Move(stateDirectory);
     shared_->hasServerKey = !desc.serverKey.IsEmpty();
     shared_->desc = Move(desc);
     shared_->desc.serverName = shared_->serverName.View();
     shared_->desc.buildId = shared_->buildId.View();
+    shared_->desc.stateDirectory = shared_->stateDirectory.View();
     return Result<void>::Success();
 }
 

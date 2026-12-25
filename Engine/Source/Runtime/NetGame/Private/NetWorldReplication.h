@@ -7,6 +7,7 @@
 #include "NetReplicatedTypes.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
 #include <NetReplication/NetServerReplication.h>
 #include <World/ActorObserver.h>
@@ -64,6 +65,9 @@ public:
     // 등록한 객체의 1/portion에서 표시 없이 바뀐 필드를 찾아 알린다(net.debug.verify_dirty). 0이면
     // 하지 않는다. Capture 뒤에 부른다.
     void VerifyDirty(uint32 portion) noexcept;
+
+    // 등록하지 않은 actor가 왜 복제되지 않는지 한 구절로 쓴다(net.object).
+    void WhyNotReplicated(ObjectHandle actor, StringBuilderBase& out) const noexcept;
 
     void SendLargeRecords(uint32 connection, NetMessageSender& sender) noexcept;
     bool WriteState(uint32 connection, NetPacketWriter& packet) noexcept;
@@ -137,6 +141,8 @@ private:
     Array<NetBasePart> baseParts_;
     // SyncParts가 쓰는 자리다.
     Array<ObjectHandle> components_;
+    // 등록에 실패해 복제하지 않는 Actor와 그 오류다. Actor가 끝나거나 다시 해 볼 때까지다.
+    HashMap<ObjectHandle, ErrorCode> refused_;
     // 한 번 알린 것이다.
     Array<uint32> toldPrefabs_;
     Array<TypeId> toldTypes_;

@@ -63,6 +63,13 @@ public:
     // 서버가 이쪽에 만들게 한 Actor의 번호다. 그런 Actor가 아니거나 서버가 놓았으면 null이다.
     NetObjectId Find(ObjectHandle actor) const noexcept;
 
+    // 서버가 놓아 이쪽에 남은 Actor인지다. 그 뒤로 이쪽 코드가 하는 일은 알리지 않는다.
+    bool IsReleased(ObjectHandle actor) const noexcept;
+
+    const NetReplicatedTypes& Types() const noexcept {
+        return types_;
+    }
+
 private:
     struct Received {
         // follows의 처음 값이다. 받은 값과 언제나 다르다.
@@ -250,9 +257,6 @@ private:
 
     // object가 서버가 만들게 한 actor의 부분인지다.
     bool IsReceivedPart(ObjectHandle actor, ObjectHandle object) const noexcept;
-
-    // 서버가 놓아 이쪽에 남은 Actor인지다. 그 뒤로 이쪽 코드가 하는 일은 알리지 않는다.
-    bool IsReleased(ObjectHandle actor) const noexcept;
 
     // 이쪽 코드가 더했지만 서버가 복제할 component인지다.
     bool IsLocalCopy(ObjectHandle actor, ObjectHandle component) const noexcept;

@@ -1,0 +1,379 @@
+#include "NetWorldSessionTestSupport.h"
+
+#include <Base/InitializerList.h>
+#include <Platform/Clock.h>
+#include <Platform/File.h>
+#include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
+
+// 복제를 들여다보는 콘솔 명령의 시험이다(Docs/Design/GameNetworking 6.42–6.44절): net.object,
+// net.schemas, net.top, net.dump_state.
+namespace rocks::net::test::net_host_diagnostics_tests_file {
+
+using namespace net_game;
+using world_fixture::ReplicatedActor;
+using world_fixture::ReplicatedPairActor;
+
+namespace {
+
+// 작업 디렉터리 아래의 폴더다. 소멸할 때 지운다. 시각은 이름에만 쓴다.
+struct Folder {
+    Folder() noexcept {
+        FixedStringBuilder text{Span<char>(path)};
+        CHECK(text.TryAppendFormat("rocks-netstates-{}", platform::MonotonicNanoseconds()));
+        length = text.ByteCount();
+    }
+
+    ~Folder() noexcept {
+        (void)platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), path, length);
+    }
+
+    StringView View() const noexcept {
+        return StringView(path, length);
+    }
+
+    char path[96]{};
+    usize length = 0;
+};
+
+bool Has(StringView text, StringView part) noexcept {
+    return text.Contains(part, StringComparison::CaseSensitive);
+}
+
+StringView AfterThreeLines(StringView text) noexcept {
+    StringView line;
+    for (uint32 at = 0; at < 3; ++at) {
+        CHECK(text.Split("\n", line, text));
+    }
+
+    return text;
+}
+
+// "wrote <경로>\n"의 파일을 읽는다.
+void ReadWritten(StringView answer, StringBuilderBase& out) noexcept {
+    REQUIRE((answer.StartsWith("wrote ") && answer.EndsWith("\n")));
+    char path[256]{};
+    FixedStringBuilder name{Span<char>(path)};
+    REQUIRE(name.TryAppend(answer.SliceBytes(6, answer.ByteCount() - 7)));
+    platform::File file;
+    uint64 size = 0;
+    REQUIRE((file.Open(path, platform::FileOpenMode::ReadExisting) && file.Size(size)));
+    Array<char> bytes(NetAllocator());
+    REQUIRE(bytes.TryResize(static_cast<usize>(size)));
+    REQUIRE(file.ReadExact(bytes.Data(), bytes.Size()).status);
+    CHECK(out.TryAppend(StringView(bytes.Data(), bytes.Size())));
+}
+
+struct Answer {
+    StringView Object(NetHost& host, StringView target, uint32 connection = 0) noexcept {
+        text.Clear();
+        CHECK(host.DescribeObject(target, connection, text));
+        return text.View();
+    }
+
+    StringView Traffic(NetHost& host, StringView view, uint32 connection = 0) noexcept {
+        text.Clear();
+        CHECK(host.DescribeTraffic(view, connection, text));
+        return text.View();
+    }
+
+    StringView Dump(NetHost& host, uint32 connection = 0) noexcept {
+        text.Clear();
+        CHECK(host.DumpState(connection, text));
+        return text.View();
+    }
+
+    StringBuilder<1024> text{NetAllocator()};
+};
+
+ObjectHandle SpawnPlain(Table& table, bool replicated) noexcept {
+    auto made = table.Current()->SpawnActor<ReplicatedPairActor>({});
+    CHECK(made);
+    CHECK(made && table.Current()->With<Actor>(made.Value(), [&](Actor& value) noexcept {
+        return value.SetReplicated(replicated);
+    }));
+    return made ? made.Value() : ObjectHandle{};
+}
+
+uint32 ConnectionIdAt(Table& table, uint32 index) noexcept {
+    uint32 id = 0;
+    table.WithNetPlayer(index, [&](NetPlayer& player) noexcept { id = player.ConnectionId(); });
+    return id;
+}
+
+} // namespace
+
+TEST(NetHostDiagnostics_WithoutAWorldTheySaySo) {
+    Table table(NetMode::Standalone);
+    REQUIRE(table.Start());
+    NetHost& host = table.Host();
+    Answer answer;
+    CHECK(Has(answer.Object(host, "Actor"), "no replicated world is open"));
+    CHECK(Has(answer.Dump(host), "no replicated world is open"));
+    CHECK(Has(answer.Traffic(host, "schemas"), "only a server"));
+    answer.text.Clear();
+    CHECK(host.DescribeSchemas(answer.text));
+    CHECK(Has(answer.text.View(), "no replicated world is open"));
+}
+
+// 서버는 번호, 표시 이름, 클래스 이름으로 찾는다.
+TEST(NetHostDiagnostics_ServerFindsObjects) {
+    Table table(NetMode::DedicatedServer);
+    REQUIRE(table.Start());
+    NetHost& host = table.Host();
+    const ObjectHandle actor = SpawnReplicated(table);
+    const ObjectHandle plain = SpawnPlain(table, false);
+    PeerClient& peer = table.Join(0);
+    REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
+    REQUIRE(RunUntilSettled(table, LinkAt(table, 0)));
+    const uint32 connection = ConnectionIdAt(table, 0);
+    const NetObjectId id = host.ServerReplication()->Find(actor);
+    REQUIRE(!id.IsNull());
+
+    Answer answer;
+    StringBuilder<64> expected(NetAllocator());
+    CHECK(expected.TryAppendFormat("#{}.{} ReplicatedActor", id.Index(), id.Generation()));
+    StringBuilder<64> known(NetAllocator());
+    CHECK(known.TryAppendFormat("  conn {}: Present, ", connection));
+    StringBuilder<32> targets[] = {
+        StringBuilder<32>(NetAllocator()), StringBuilder<32>(NetAllocator()),
+        StringBuilder<32>(NetAllocator()), StringBuilder<32>(NetAllocator())};
+    CHECK(targets[0].TryAppendFormat("{}", id.Index()));
+    CHECK(targets[1].TryAppendFormat("#{}", id.Index()));
+    CHECK(targets[2].TryAppendFormat("#{}.{}", id.Index(), id.Generation()));
+    CHECK(targets[3].TryAppend("replicatedactor"));
+    for (const StringBuilder<32>& target : targets) {
+        const StringView text = answer.Object(host, target.View());
+        CHECK((text.StartsWith(expected.View()) && Has(text, known.View())));
+        CHECK(Has(text, "(up to date)"));
+        CHECK(!Has(text, "is gone"));
+    }
+
+    CHECK(Has(answer.Object(host, targets[0].View(), connection), known.View()));
+    CHECK(Has(answer.Object(host, targets[0].View(), 9999),
+              "connection 9999 does not receive this world"));
+    CHECK(Has(answer.Object(host, "123456"), "no object uses number 123456"));
+    CHECK(Has(answer.Object(host, "No such \"thing\""),
+              "no actor has the name or the class \"No such \\\"thing\\\"\""));
+    StringBuilder<32> old(NetAllocator());
+    CHECK(old.TryAppendFormat("#{}.{}", id.Index(), (id.Generation() + 1) % 256));
+    CHECK(Has(answer.Object(host, old.View()), " is gone; the number is used again\n#"));
+
+    // 복제하지 않는 것은 까닭을 말한다.
+    CHECK(Has(answer.Object(host, "ReplicatedPairActor"), " is not replicated: Replicates is off"));
+#if ROCKS_WITH_EDITOR_DATA
+    REQUIRE(table.Current()->With<Actor>(
+        actor, [](Actor& value) noexcept { return value.SetLabel("Main Door"); }));
+    CHECK(Has(answer.Object(host, "main door"), "ReplicatedActor \"Main Door\" server"));
+#endif
+
+    // 여럿이면 목록이다.
+    for (uint32 made = 0; made < 17; ++made) {
+        (void)SpawnPlain(table, true);
+    }
+
+    table.Step();
+    const StringView listed = answer.Object(host, "ReplicatedPairActor");
+    CHECK((Has(listed, "- ReplicatedPairActor") && Has(listed, "\n2 more\n")));
+    CHECK(!Has(listed, "part 0"));
+    CHECK(!plain.IsNull());
+
+    answer.text.Clear();
+    CHECK(host.DescribeSchemas(answer.text));
+    CHECK((Has(answer.text.View(), " ReplicatedActor: ") && Has(answer.text.View(), " classes, ")));
+}
+
+// 설정을 켜야 객체와 필드를 잰다.
+TEST(NetHostDiagnostics_ServerMeasuresItsTraffic) {
+    SettingsTable settings;
+    Table table(NetMode::DedicatedServer);
+    table.config.settings = &settings.fixture.Context();
+    REQUIRE(table.Start());
+    NetHost& host = table.Host();
+    const ObjectHandle actor = SpawnReplicated(table);
+    PeerClient& peer = table.Join(0);
+    REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
+    const uint32 connection = ConnectionIdAt(table, 0);
+    int32 score = 0;
+    const auto play = [&]() noexcept {
+        for (uint32 frame = 0; frame < 3 * Second; ++frame) {
+            SetScore(*table.Current(), actor, ++score);
+            table.Step();
+        }
+    };
+    play();
+    Answer answer;
+    CHECK(Has(answer.Traffic(host, "schemas"), "ReplicatedActor\n"));
+    CHECK(Has(answer.Traffic(host, "Objects"), "net.stats.fields is on"));
+    settings.Set("net.stats.fields", "true");
+    play();
+    CHECK(Has(answer.Traffic(host, "objects"), " ReplicatedActor\n"));
+    CHECK(Has(answer.Traffic(host, "fields"), "ReplicatedActor.score\n"));
+    CHECK(Has(answer.Traffic(host, "fields", connection), "ReplicatedActor.score\n"));
+    CHECK(Has(answer.Traffic(host, "objects", 9999), "connection 9999 does not receive"));
+    settings.Set("net.stats.fields", "false");
+    play();
+    CHECK(Has(answer.Traffic(host, "fields"), "net.stats.fields is on"));
+    const auto wrong = host.DescribeTraffic("bytes", 0, answer.text);
+    CHECK((!wrong && wrong.Error() == ErrorCode::InvalidArgument));
+}
+
+// 서버는 연결을 골라 쓴다. 같은 때에 써도 파일이 겹치지 않는다.
+TEST(NetHostDiagnostics_ServerWritesItsState) {
+    Folder folder;
+    Table table(NetMode::DedicatedServer);
+    table.state.host.stateDirectory = folder.View();
+    REQUIRE(table.Start());
+    NetHost& host = table.Host();
+    (void)SpawnReplicated(table);
+    PeerClient& peer = table.Join(0);
+    REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
+    REQUIRE(RunUntilSettled(table, LinkAt(table, 0)));
+    const uint32 connection = ConnectionIdAt(table, 0);
+    Answer answer;
+    CHECK(Has(answer.Dump(host), "net.dump_state <connection>"));
+    CHECK(Has(answer.Dump(host, 9999), "connection 9999 does not receive"));
+    StringBuilder<1024> first(NetAllocator());
+    StringBuilder<1024> second(NetAllocator());
+    ReadWritten(answer.Dump(host, connection), first);
+    StringBuilder<128> path(NetAllocator());
+    CHECK(path.TryAppend(answer.text.View()));
+    CHECK(Has(path.View(), folder.View()));
+    CHECK(Has(path.View(), "-server.txt"));
+    ReadWritten(answer.Dump(host, connection), second);
+    CHECK(!(path.View() == answer.text.View()));
+    CHECK(first.View() == second.View());
+    StringBuilder<64> head(NetAllocator());
+    CHECK(head.TryAppendFormat("server, connection {}\n", connection));
+    CHECK(first.View().StartsWith(head.View()));
+    CHECK(Has(first.View(), " ReplicatedActor\n"));
+}
+
+// 쓰지 못하면 까닭을 말한다. 파일이 있는 자리는 폴더가 될 수 없다.
+TEST(NetHostDiagnostics_UnwritableFoldersAreReported) {
+    Folder folder;
+    {
+        platform::File file;
+        REQUIRE(file.Open(folder.path, platform::FileOpenMode::CreateNew));
+    }
+
+    Table table(NetMode::DedicatedServer);
+    table.state.host.stateDirectory = folder.View();
+    REQUIRE(table.Start());
+    PeerClient& peer = table.Join(0);
+    REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
+    Answer answer;
+    CHECK(answer.Dump(table.Host(), ConnectionIdAt(table, 0)).StartsWith("cannot write "));
+    (void)platform::PhysicalFileSystem().Delete(folder.path, folder.length);
+}
+
+// 두 쪽에서 쓴 것은 머리만 다르다. 클라이언트는 자기 것과 놓인 것을 가린다.
+TEST(NetHostDiagnostics_ClientWritesTheSameState) {
+    Folder folder;
+    Joined game;
+    game.table.state.host.stateDirectory = folder.View();
+    ServerWorld& server = game.world.server;
+    const ObjectHandle actor = server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+    SetScore(*server.world, actor, 31);
+    game.Join();
+    REQUIRE(game.Settle());
+    NetHost& host = game.table.Host();
+    Answer answer;
+    StringBuilder<1024> received(NetAllocator());
+    ReadWritten(answer.Dump(host), received);
+    CHECK(Has(answer.text.View(), "-client.txt"));
+    StringBuilder<1024> sent(NetAllocator());
+    CHECK(server.Server().DescribeState(game.world.link, 1, sent));
+    CHECK(Has(sent.View(), "not confirmed: none\n"));
+    CHECK(AfterThreeLines(sent.View()) == AfterThreeLines(received.View()));
+    CHECK(Has(received.View(), " score = 31\n"));
+    CHECK(Has(answer.Dump(host, 1), "only the server knows about connections"));
+    CHECK(Has(answer.Object(host, "ReplicatedActor", 1), "only the server knows"));
+    CHECK(Has(answer.Traffic(host, "schemas"), "only a server"));
+
+    const StringView text = answer.Object(host, "ReplicatedActor");
+    CHECK((Has(text, " client, pass ") && Has(text, " score = 31 @")));
+    CHECK(!SpawnPlain(game.table, false).IsNull());
+    CHECK(Has(answer.Object(host, "ReplicatedPairActor"),
+              " is not replicated: it was created here, not by the server"));
+    REQUIRE(server.Stop(actor, true));
+    REQUIRE(game.Settle());
+    game.Step();
+    CHECK(Has(answer.Object(host, "ReplicatedActor"),
+              " is not replicated: the server stopped replicating it and left it here"));
+    answer.text.Clear();
+    CHECK(host.DescribeSchemas(answer.text));
+    CHECK(Has(answer.text.View(), " ReplicatedActor: "));
+}
+
+// 메모리가 없으면 오류이고, 다음에는 된다.
+TEST(NetHostDiagnostics_SurviveFailedAllocations) {
+    Table table(NetMode::DedicatedServer);
+    REQUIRE(table.Start());
+    NetHost& host = table.Host();
+    (void)SpawnReplicated(table);
+    table.Step();
+    rocks::test::NFailAllocator failing(table.allocator);
+    ScopedNetAllocatorOverride scope(failing);
+    for (uint32 kind = 0; kind < 3; ++kind) {
+        uint64 attempt = 1;
+        for (;; ++attempt) {
+            REQUIRE(attempt < 10'000);
+            StringBuilder<16> text(failing);
+            failing.FailOnAttempt(attempt);
+            const auto described = kind == 0   ? host.DescribeObject("ReplicatedActor", 0, text)
+                                   : kind == 1 ? host.DescribeSchemas(text)
+                                               : host.DescribeTraffic("schemas", 0, text);
+            const bool reached = failing.Attempts() >= attempt;
+            failing.DisableFailure();
+            CHECK((described || (reached && described.Error() == ErrorCode::OutOfMemory)));
+            if (!reached) {
+                break;
+            }
+        }
+
+        CHECK(attempt > 1);
+    }
+}
+
+// 콘솔에서 준 인자를 나눈다.
+TEST(NetHostDiagnostics_CommandsReadTheirArguments) {
+    SettingsTable settings;
+    config::ConfigContext& context = settings.fixture.Context();
+    auto made = SharedPtr<ConsoleText>::TryMake(NetAllocator());
+    REQUIRE(made);
+    SharedPtr<ConsoleText> console = Move(made.Value());
+    const auto run = [&](StringView line) noexcept {
+        console->text.Clear();
+        CHECK(context.ExecuteConsoleLine(line, console));
+        CHECK(context.Sync());
+        return console->text.View();
+    };
+    for (const StringView line : {"net.object 1", "net.schemas", "net.top", "net.dump_state"}) {
+        CHECK(Has(run(line), "no game is running"));
+    }
+
+    Table table(NetMode::DedicatedServer);
+    table.config.settings = &context;
+    REQUIRE(table.Start());
+    (void)SpawnReplicated(table);
+    table.Step();
+    CHECK(run("net.object").StartsWith("usage: net.object"));
+    CHECK(run("net.object \"\"").StartsWith("usage: net.object"));
+    CHECK(Has(run("net.object ReplicatedActor"), " server, pass "));
+    CHECK(Has(run("net.object \"ReplicatedActor\""), " server, pass "));
+    CHECK(Has(run("net.object ReplicatedActor 77"), "connection 77 does not receive"));
+    CHECK(Has(run("net.object Big Door 77"), "connection 77 does not receive"));
+    // 따옴표 안의 수는 이름의 것이다.
+    CHECK(Has(run("net.object \"Big Door 77\""), "the class \"Big Door 77\""));
+    CHECK(Has(run("net.object Big Door"), "the class \"Big Door\""));
+    CHECK(Has(run("net.object 1"), " server, pass "));
+    CHECK(Has(run("net.schemas"), " classes, "));
+    CHECK(Has(run("net.top"), "nothing has been measured yet"));
+    CHECK(Has(run("net.top fields 77"), "connection 77 does not receive"));
+    CHECK(run("net.top bytes").StartsWith("usage: net.top"));
+    CHECK(run("net.dump_state x").StartsWith("usage: net.dump_state"));
+    CHECK(run("net.dump_state 99999999999").StartsWith("usage: net.dump_state"));
+    CHECK(Has(run("net.dump_state 77"), "connection 77 does not receive"));
+}
+
+} // namespace rocks::net::test::net_host_diagnostics_tests_file

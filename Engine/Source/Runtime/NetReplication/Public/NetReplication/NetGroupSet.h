@@ -43,6 +43,9 @@ public:
 
     ROCKS_NETREPLICATION_API bool Contains(NetGroupId group) const noexcept;
 
+    // null이거나 옛 번호면 비어 있다. 그룹을 더하거나 뺄 때까지 유효하다.
+    ROCKS_NETREPLICATION_API StringView Name(NetGroupId group) const noexcept;
+
     // null이거나 옛 번호면 거짓이다.
     ROCKS_NETREPLICATION_API bool IsMember(NetGroupId group, uint32 connection) const noexcept;
 

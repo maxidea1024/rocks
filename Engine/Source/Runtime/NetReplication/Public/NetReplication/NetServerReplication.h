@@ -6,6 +6,7 @@
 #include <NetReplication/NetObjectReference.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetStateCapture.h>
+#include <NetReplication/NetStateText.h>
 #include <NetReplication/NetStateStore.h>
 #include <NetTransport/NetPacketWriter.h>
 #include <NetTransport/NetReliableChannel.h>
@@ -14,6 +15,8 @@ namespace rocks::net {
 
 class NetServerReferences;
 class NetSumReferences;
+class NetTextNotes;
+class NetTrafficMeter;
 
 // 객체를 어느 연결에 보내는지다. 거리로 고르는 것은 NW8에서 더한다.
 enum class NetObjectFilter : uint8 {
@@ -365,6 +368,44 @@ public:
         return traffic_[schema];
     }
 
+    // 진단이다(Docs/Design/GameNetworking 6.42–6.44절). 상태를 바꾸지 않고 게임 코드를 부르지
+    // 않는다(NetServerReplicationText.cpp).
+
+    // 이 자리를 쓰는 객체의 번호다. 끝내는 중이거나 파괴의 확인을 기다리는 것도 준다. 빈 자리면
+    // null이다.
+    ROCKS_NETREPLICATION_API NetObjectId IdAt(uint32 index) const noexcept;
+
+    // 객체 하나의 설정과 부분, 필드의 값, 연결마다 아는 정도를 여러 줄로 쓴다. 필드의 값은 마지막
+    // 패스가 담은 것이다. options.connection을 주면 그 연결에 보이는 필드에 '*', 아직 확인받지
+    // 못한 필드에 '+'를 붙인다. 오류: IdAt이 주지 않는 번호면 NotFound, out의 것.
+    //
+    // 사용 예:
+    //   StringBuilder<> text(allocator);
+    //   replication.DescribeObject(replication.IdAt(12), {.connection = 3}, context, text);
+    ROCKS_NETREPLICATION_API Result<void> DescribeObject(NetObjectId id,
+                                                         const NetObjectTextOptions& options,
+                                                         const NetValueContext& context,
+                                                         StringBuilderBase& out) const noexcept;
+
+    // 이 연결이 가졌어야 할 상태를 쓴다. NetClientReplication::DescribeState와 앞의 세 줄만 다르면
+    // 두 쪽이 같다. 연결이 확인하지 않은 객체는 셋째 줄에 번호만 적는다. shownConnection은 글에
+    // 적을 연결 번호다. 오류: 없는 연결이면 NotFound, out의 것.
+    ROCKS_NETREPLICATION_API Result<void> DescribeState(uint32 connection, uint32 shownConnection,
+                                                        StringBuilderBase& out) const noexcept;
+
+    // 다음 구간부터 객체와 필드마다 쓴 bit를 잴지다(net.stats.fields). 처음에는 재지 않는다.
+    ROCKS_NETREPLICATION_API void SetTrafficDetail(bool detailed) noexcept;
+
+    // 1초마다 구간을 닫는다. 송신 패스마다 부른다. 부르지 않으면 DescribeTraffic에 보일 것이 없다.
+    // nowNs는 줄지 않는다.
+    ROCKS_NETREPLICATION_API void AdvanceTraffic(uint64 nowNs) noexcept;
+
+    // 마지막으로 닫은 구간에서 많이 쓴 20줄이다. connection이 0이면 모든 연결을 더한다. 한 연결의
+    // 것과 객체와 필드는 SetTrafficDetail을 켠 구간에만 있다. 없으면 그 까닭을 쓴다. 오류: 없는
+    // 연결이면 NotFound, OutOfMemory, out의 것.
+    ROCKS_NETREPLICATION_API Result<void> DescribeTraffic(NetTrafficView view, uint32 connection,
+                                                          StringBuilderBase& out) const noexcept;
+
 private:
     enum class SlotState : uint8 {
         Free,
@@ -538,6 +579,8 @@ private:
         uint64 firstPacket = 0;
         // 상대가 아는 토큰 번호의 bitmap이다.
         Array<uint64> knownTokens;
+        // 이 복제에서 다시 쓰지 않는 번호다(NetTrafficMeter).
+        uint32 serial = 0;
         // 결말을 모르는 레코드의 수다.
         uint32 outstanding = 0;
         uint32 blocked = 0;
@@ -546,6 +589,8 @@ private:
     struct Written {
         uint32 index = 0;
         uint32 bits = 0;
+        // NetTrafficMeter에 적어 둔 이 레코드의 필드가 끝나는 곳이다.
+        usize fieldsEnd = 0;
     };
 
     enum class WriteOutcome : uint8 {
@@ -628,10 +673,24 @@ private:
     WriteOutcome WriteMessage(uint32 number, Connection& connection, uint32 index,
                               NetMessageSender& sender, const NetValueContext& context) noexcept;
     void CommitWritten(Connection& connection, const NetValueContext& context) noexcept;
-    void CommitRecord(Connection& connection, uint32 index, usize bits,
-                      const NetValueContext& context) noexcept;
+    // [firstField, fieldsEnd)는 NetTrafficMeter에 적어 둔 이 레코드의 필드다.
+    void CommitRecord(Connection& connection, uint32 index, usize bits, usize firstField,
+                      usize fieldsEnd, const NetValueContext& context) noexcept;
     void SettleNothing(Connection& connection, uint32 index) noexcept;
     void ResolveItem(Connection& connection, const NetPacketItem& item, bool delivered) noexcept;
+
+    // 글이다(NetServerReplicationText.cpp).
+
+    void DescribePart(const Slot& slot, usize number, const NetObjectTextOptions& options,
+                      const NetValueContext& context, StringBuilderBase& out) const noexcept;
+    void DescribeConnection(uint32 number, uint32 index, const NetObjectTextOptions& options,
+                            StringBuilderBase& out) const noexcept;
+    // 연결이 이 객체를 모르는 까닭이다.
+    void NoteWhyUnknown(const Slot& slot, uint32 connection, NetTextNotes& notes) const noexcept;
+    // 연결이 지금 상태를 모두 확인했는지다.
+    bool HasConfirmed(const Connection& connection, uint32 index) const noexcept;
+    // 이 부분의 필드 가운데 InitialOnly이거나 그렇게 정한 것이다.
+    NetFieldMask InitialFieldsOf(const Slot& slot, const NetObjectPart& part) const noexcept;
 
     ObjectRegistry* registry_;
     ObjectAccessContext access_;
@@ -655,6 +714,9 @@ private:
     Array<uint8> message_;
     Array<uint8> sumScratch_;
     Array<NetSchemaTraffic> traffic_;
+    // TryInitialize가 만든다.
+    UniquePtr<NetTrafficMeter> meter_;
+    uint32 lastConnectionSerial_ = 0;
     uint32 maxObjects_ = 0;
     uint32 maxGroups_ = 0;
     uint32 checksumInterval_ = 0;

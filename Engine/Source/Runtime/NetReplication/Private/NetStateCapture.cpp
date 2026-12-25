@@ -470,12 +470,12 @@ Result<uint32> NetStateCapture::VerifyDirty(uint32 portion,
     return Result<uint32>::Success(missed);
 }
 
-uint32 NetStateCapture::VerifyObject(NetStateRef ref, const Object& object,
-                                     const NetValueContext& context) noexcept {
+NetFieldMask NetStateCapture::FindUnmarked(NetStateRef ref, const Object& object,
+                                           const NetValueContext& context) const noexcept {
     const NetTypeSchema& type = *store_->Type(ref);
     const NetSchema& schema = type.Schema();
     const NetFieldMask& dirty = store_->DirtyFields(ref);
-    uint32 missed = 0;
+    NetFieldMask unmarked;
     for (usize field = 0; field < schema.Fields().Size(); ++field) {
         if (dirty.Test(field)) {
             continue;
@@ -484,7 +484,21 @@ uint32 NetStateCapture::VerifyObject(NetStateRef ref, const Object& object,
         // 지금 값을 양자화할 수 없으면 비교할 것이 없다. 거절은 양자화 패스가 이미 셌다.
         const auto same =
             schema.Matches(field, type.Value(object, field), store_->State(ref), context);
-        if (!same || same.Value()) {
+        if (same && !same.Value()) {
+            unmarked.Set(field);
+        }
+    }
+
+    return unmarked;
+}
+
+uint32 NetStateCapture::VerifyObject(NetStateRef ref, const Object& object,
+                                     const NetValueContext& context) noexcept {
+    const NetSchema& schema = store_->Type(ref)->Schema();
+    const NetFieldMask unmarked = FindUnmarked(ref, object, context);
+    uint32 missed = 0;
+    for (usize field = 0; field < schema.Fields().Size(); ++field) {
+        if (!unmarked.Test(field)) {
             continue;
         }
 
@@ -499,6 +513,27 @@ uint32 NetStateCapture::VerifyObject(NetStateRef ref, const Object& object,
     }
 
     return missed;
+}
+
+NetFieldMask NetStateCapture::UnmarkedFields(NetStateRef ref,
+                                             const NetValueContext& context) const noexcept {
+    if (store_->Creation(ref) == NetRevisionPending) {
+        return NetFieldMask{};
+    }
+
+    auto borrowed = registry_->Resolve<Object>(access_, store_->Object(ref));
+    auto object = borrowed ? borrowed.Value().Get() : Result<Object*>::Failure(borrowed.Error());
+    return object ? FindUnmarked(ref, *object.Value(), context) : NetFieldMask{};
+}
+
+NetFieldMask NetStateCapture::FieldsWithoutTarget(NetStateRef ref) const noexcept {
+    NetFieldMask fields;
+    uses_.VisitTargets(ref, [&fields](uint32 field, const NetReferenceTarget& target) noexcept {
+        if (target.missing) {
+            fields.Set(field);
+        }
+    });
+    return fields;
 }
 
 void NetStateCapture::OnNetFieldDirty(ObjectHandle object, uint32 field) noexcept {

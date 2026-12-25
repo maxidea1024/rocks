@@ -91,6 +91,10 @@ constinit CVar<int32> VerifyDirtyVar =
         .Range(0, 65'535)
         .Clamp()
         .Cheat();
+constinit CVar<bool> FieldStatsVar =
+    cvar::Var("net.stats.fields", false)
+        .Help("Measure how many bits a server sends for every object and field. net.top shows "
+              "them.");
 
 } // namespace
 
@@ -98,7 +102,7 @@ Result<void> RegisterNetGameSettings(config::ConfigContext& context) noexcept {
     auto registered = context.Register(ServerPortVar, AllowUnverifiedPlayersVar, TrustAnyKeyVar,
                                        ServerNameVar, PlayerNameVar, ConnectVar, OverlayVar,
                                        MaxObjectsVar, MaxGroupsVar, MaxTokensVar, MaxNewNamesVar,
-                                       RecordGuardsVar, ChecksumVar, VerifyDirtyVar);
+                                       RecordGuardsVar, ChecksumVar, VerifyDirtyVar, FieldStatsVar);
     if (!registered) {
         return registered;
     }
@@ -140,6 +144,7 @@ NetReplicationSettings NetReplicationSetting() noexcept {
     settings.recordGuards = RecordGuardsVar.Get();
     settings.checksumInterval = static_cast<uint32>(ChecksumVar.Get());
     settings.verifyDirty = static_cast<uint32>(VerifyDirtyVar.Get());
+    settings.fieldStats = FieldStatsVar.Get();
     settings.maxObjects = static_cast<uint32>(MaxObjectsVar.Get());
     settings.maxGroups = static_cast<uint32>(MaxGroupsVar.Get());
     settings.maxTokens = static_cast<uint32>(MaxTokensVar.Get());

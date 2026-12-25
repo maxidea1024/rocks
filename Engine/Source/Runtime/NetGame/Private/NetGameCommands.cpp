@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Config/ConfigContext.h>
+#include <Core/Move.h>
 #include <Core/Text/NumberText.h>
 #include <Core/Text/StringBuilder.h>
 #include <NetGame/NetGameSettings.h>
@@ -106,6 +107,105 @@ Result<void> RunKick(cvar::CommandContext& context, StringView arguments) noexce
     return Result<void>::Success();
 }
 
+// 콘솔에 쓰거나 실패를 돌려준다.
+Result<void> Finish(cvar::CommandContext& context, Result<void> described,
+                    const StringBuilderBase& text) noexcept {
+    if (!described) {
+        return described;
+    }
+
+    return context.Write(text.View());
+}
+
+// 끝의 수를 떼어 낸다. 없으면 number는 그대로다.
+StringView SplitLastNumber(StringView arguments, uint32& number) noexcept {
+    usize start = arguments.ByteCount();
+    while (start != 0 && arguments.Data()[start - 1] != ' ') {
+        --start;
+    }
+
+    const auto parsed = TryParseUInt64(arguments.SliceBytes(start, arguments.ByteCount() - start));
+    if (start == 0 || !parsed || parsed.Value() > NumericLimits<uint32>::Max()) {
+        return arguments;
+    }
+
+    number = static_cast<uint32>(parsed.Value());
+    return arguments.SliceBytes(0, start).TrimAscii();
+}
+
+// "<번호 | 이름 | "따옴표 이름"> [연결]"
+Result<void> RunObject(cvar::CommandContext& context, StringView arguments) noexcept {
+    NetHost* host = HostOf(context);
+    if (host == nullptr) {
+        return Result<void>::Success();
+    }
+
+    uint32 connection = 0;
+    StringView target = arguments.TrimAscii();
+    if (!target.EndsWith("\"")) {
+        target = SplitLastNumber(target, connection);
+    }
+
+    if (target.ByteCount() >= 2 && target.StartsWith("\"") && target.EndsWith("\"")) {
+        target = target.SliceBytes(1, target.ByteCount() - 2);
+    }
+
+    if (target.IsEmpty()) {
+        return context.Write("usage: net.object <number | name | \"name with a number 3\"> "
+                             "[connection]\n");
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    return Finish(context, host->DescribeObject(target, connection, text), text);
+}
+
+Result<void> RunSchemas(cvar::CommandContext& context) noexcept {
+    NetHost* host = HostOf(context);
+    if (host == nullptr) {
+        return Result<void>::Success();
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    return Finish(context, host->DescribeSchemas(text), text);
+}
+
+// "[schemas | objects | fields] [연결]"
+Result<void> RunTop(cvar::CommandContext& context, StringView arguments) noexcept {
+    NetHost* host = HostOf(context);
+    if (host == nullptr) {
+        return Result<void>::Success();
+    }
+
+    uint32 connection = 0;
+    const StringView given = arguments.TrimAscii();
+    const StringView view = given.IsEmpty() ? "schemas" : SplitLastNumber(given, connection);
+    StringBuilder<> text(context.GetAllocator());
+    auto described = host->DescribeTraffic(view, connection, text);
+    if (!described && described.Error() == ErrorCode::InvalidArgument) {
+        return context.Write("usage: net.top [schemas | objects | fields] [connection]\n");
+    }
+
+    return Finish(context, Move(described), text);
+}
+
+// "[연결]"
+Result<void> RunDumpState(cvar::CommandContext& context, StringView arguments) noexcept {
+    NetHost* host = HostOf(context);
+    if (host == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const StringView given = arguments.TrimAscii();
+    const auto parsed = TryParseUInt64(given);
+    if (!given.IsEmpty() && (!parsed || parsed.Value() > NumericLimits<uint32>::Max())) {
+        return context.Write("usage: net.dump_state [connection]\n");
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    const uint32 connection = given.IsEmpty() ? 0 : static_cast<uint32>(parsed.Value());
+    return Finish(context, host->DumpState(connection, text), text);
+}
+
 constinit cvar::ConsoleCommand OpenCommand =
     cvar::Command<&RunOpen>("net.open").Help("Join a server: net.open 127.0.0.1:7777");
 constinit cvar::ConsoleCommand DisconnectCommand =
@@ -118,17 +218,34 @@ constinit cvar::ConsoleCommand KickCommand =
 constinit cvar::ConsoleCommand SchemaCommand =
     cvar::Command<&RunSchema>("net.schema")
         .Help("Print how a class is replicated, or why it cannot be: net.schema Pawn");
+constinit cvar::ConsoleCommand ObjectCommand =
+    cvar::Command<&RunObject>("net.object")
+        .Help("Print the replicated state of an object and who has it, or why an actor is not "
+              "replicated: net.object 12, net.object Main Door, net.object 12 3 for connection 3");
+constinit cvar::ConsoleCommand SchemasCommand =
+    cvar::Command<&RunSchemas>("net.schemas")
+        .Help("List the classes this world can replicate. A server and its clients print the "
+              "same hashes");
+constinit cvar::ConsoleCommand TopCommand = cvar::Command<&RunTop>("net.top").Help(
+    "Print what the server sent most in the last second: net.top schemas, or objects "
+    "and fields while net.stats.fields is on");
+constinit cvar::ConsoleCommand DumpStateCommand =
+    cvar::Command<&RunDumpState>("net.dump_state")
+        .Help("Write the whole replicated state to Saved/NetStates to compare a server with a "
+              "client. A server needs the connection: net.dump_state 3");
 
 } // namespace
 
 Result<void> RegisterCommands(config::ConfigContext& context) noexcept {
     return context.Register(OpenCommand, DisconnectCommand, StatusCommand, KickCommand,
-                            SchemaCommand);
+                            SchemaCommand, ObjectCommand, SchemasCommand, TopCommand,
+                            DumpStateCommand);
 }
 
 Span<const cvar::ConsoleCommand* const> Commands() noexcept {
     static const cvar::ConsoleCommand* const List[] = {
-        &OpenCommand, &DisconnectCommand, &StatusCommand, &KickCommand, &SchemaCommand};
+        &OpenCommand,   &DisconnectCommand, &StatusCommand, &KickCommand,     &SchemaCommand,
+        &ObjectCommand, &SchemasCommand,    &TopCommand,    &DumpStateCommand};
     return Span<const cvar::ConsoleCommand* const>(List);
 }
 

@@ -342,8 +342,11 @@ void NetServerHost::Replicate() noexcept {
         SyncPlayer(entry);
     }
 
+    const NetReplicationSettings settings = shared_.Replication();
     replication_->Capture(tick_.ToWire());
-    replication_->VerifyDirty(shared_.Replication().verifyDirty);
+    replication_->VerifyDirty(settings.verifyDirty);
+    replication_->Replication().SetTrafficDetail(settings.fieldStats);
+    replication_->Replication().AdvanceTraffic(session_.Endpoint().NowNs());
     for (const Entry& entry : players_) {
         NetSessionPlayer* player =
             entry.link != 0 && !entry.left ? session_.FindPlayer(entry.connectionId) : nullptr;
@@ -366,6 +369,23 @@ void NetServerHost::SyncPlayer(const Entry& entry) noexcept {
     auto pawn = world_->With<PlayerController>(
         owner, [](PlayerController& value) noexcept { return value.PawnHandle(); });
     replication_->SyncPlayer(entry.link, owner, pawn ? pawn.Value() : ObjectHandle{});
+}
+
+Result<void> NetServerHost::ListConnectionIds(Array<uint32>& ids) const noexcept {
+    ids.Clear();
+    for (const Entry& entry : players_) {
+        if (entry.link > ids.Size()) {
+            if (auto grown = ids.TryResize(entry.link); !grown) {
+                return grown;
+            }
+        }
+
+        if (entry.link != 0) {
+            ids[entry.link - 1] = entry.connectionId;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 uint32 NetServerHost::ReplicationLinkOf(uint32 connectionId) const noexcept {

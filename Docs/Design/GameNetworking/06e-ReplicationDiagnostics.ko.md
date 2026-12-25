@@ -61,49 +61,55 @@ StateRequest := kind(8) = 17  worldEpoch(8)  object(32)        신뢰 메시지,
 
 `net.object`와 `net.dump_state`는 양자화 상태를 글로 쓴다. 게임 객체의 값이 아니라 저장소의 값이다. 두 쪽이 같아야 하는 것이 그것이다.
 
-- `NetSchema::DescribeValue(field, state, audience, references, out)`. 같은 상태는 두 쪽에서 같은 글이 된다.
-  - 실수·벡터·회전은 상태에서 되돌린 값을 되읽으면 같은 값이 되는 가장 짧은 십진수로 쓴다. `Predicted` 필드는 저장 정밀도가 연결마다 다르므로 `audience`의 방식으로 한 번 줄였다가 쓴다.
+- `NetSchema::DescribeValue(field, state, audience, references, options, out)`. 같은 상태는 두 쪽에서 같은 글이 된다. `options`는 자르는 길이와, 넘은 값의 해시를 적을지다.
+  - 실수·벡터·회전은 상태에서 되돌린 값을 되읽으면 같은 값이 되는 가장 짧은 십진수로 쓴다. `Predicted` 필드는 저장 정밀도가 연결마다 다르므로 `audience`의 방식으로 한 번 줄였다가 쓴다. 벡터와 회전은 `(x, y, z)`다.
   - 객체 참조는 `#12.3`(번호 12, generation 3), 부분이면 `#12.3/4`다. null은 `null`이다.
-  - 이름은 글자, 에셋과 클래스는 128 bit 16진수, enum은 열거자 이름(없으면 숫자)이다. 문자열은 따옴표로 묶고 제어 문자와 따옴표를 escape한다. `Text`는 원문이 아니라 이력 byte의 길이와 해시 앞 8자다. 이력을 풀면 언어에 따라 달라진다.
-  - 컨테이너는 `[a, b]`, Map은 `{k: v}`다. 원소 단위 컨테이너는 키의 순서이고 순번과 묘비는 적지 않는다.
-- 한 값은 1,024 byte까지 쓰고 넘으면 자른 자리에 `...`을 적는다. 컨테이너면 전체 원소 수도 적는다. UTF-8 글자의 중간에서 자르지 않는다. `net.dump_state`는 자르는 대신 넘은 값의 전체 글의 BLAKE3 앞 16자를 함께 적는다. 자른 뒤에만 다른 값을 놓치지 않게 하려는 것이다.
+  - 이름은 작은따옴표로 묶고 None은 `None`이다. 에셋과 클래스는 128 bit 16진수이고 `SoftObjectRef`는 뒤에 경로를 큰따옴표로 붙인다. enum은 열거자 이름(없으면 숫자)이다. 문자열은 큰따옴표로 묶고 제어 문자와 따옴표, 글의 방향을 바꾸는 문자를 escape한다(`\u{202e}`). `Text`는 원문이 아니라 이력 byte의 길이와 해시 앞 8자다: `text(24 bytes, 1f3a9c02)`, 비었으면 `text(empty)`. 이력을 풀면 언어에 따라 달라진다.
+  - 컨테이너는 `[a, b]`, Map은 `{k: v}`, struct는 `{이름: 값}`, `Optional`은 `none`이나 `some v`다. 원소 단위 컨테이너는 키의 순서이고 순번과 묘비는 적지 않는다.
+- 한 값은 1,024 byte까지 쓰고 넘으면 자른 자리에 `...`을 적는다. 컨테이너면 전체 원소 수를, 문자열이면 전체 byte 수를 적는다. UTF-8 글자의 중간에서 자르지 않는다. `net.dump_state`는 자르는 대신 넘은 값의 전체 글의 BLAKE3 앞 16자를 함께 적는다. 자른 뒤에만 다른 값을 놓치지 않게 하려는 것이다.
 - 상대가 보낸 글이 로그와 콘솔에 그대로 나가지 않는다. 줄바꿈과 제어 문자는 언제나 escape다.
 
 ## 6.42 `net.object <번호 | 이름> [연결]`
 
 대상이 숫자면 객체 번호다. 아니면 이름이다. 에디터 데이터가 있는 빌드에서는 표시 이름(`Actor::Label`)과, 언제나 클래스의 도구 이름과 견준다(대소문자 구분 없음). 여럿이면 16개까지 번호와 이름을 한 줄씩 보이고 끝낸다. 등록되지 않은 Actor도 이름으로 찾는다. 복제되지 않는 까닭을 보려는 것이기 때문이다.
 
+- 번호는 `12`, `#12`, `#12.3`으로 준다. 준 generation이 지금 것과 다르면 옛 것은 끝났고 번호를 다시 쓴다고 적은 뒤 지금 것을 보인다.
+- 이름에 빈칸이 있어도 따옴표 없이 쓸 수 있다. 끝이 수면 연결 번호로 읽으므로, 수로 끝나는 이름은 `"Big Door 77"`처럼 묶는다.
+
 서버:
 
 ```text
-#4821.3 Door "Main Door" server
+#4821.3 Door "Main Door" server, pass 9184
   filter Always, keep out of scope no, required no, owner 0, controller 0, group -
   part 0 Door: 6 fields, changed at 9182
-    0 open = true @9182
-    1 speed = 120.5 @77 closed
+     0 open = true @9182 (initial only, dirty)
+     1 speed = 120.5 @77 (closed)
   part 1 NetTransform: 3 fields, changed at 9100
-    0 placement = {...} @9100
-  part 3 DoorHandle (added #1) as Component: 0 fields
+     0 placement = {...} @9100
+  part 3 DoorHandle (added #1) as Component: 0 fields, changed at 9100
   conn 3: Present, sent 9182, acked 9180, epoch 2, in flight 1
   conn 5: None (owner only)
 ```
 
-- 필드 줄의 끝에 붙는 표시: `closed`(꺼진 필드), `initial only`, `group <이름>`, `dirty`(아직 담지 않음), `unmarked`(객체의 값이 상태와 다른데 표시가 없음 — `VerifyDirty`와 같은 판정), `refers to nothing here`(등록하지 않은 객체를 가리킴).
-- 연결 줄: 상태(6.6절), `sent`, `acked`, 회차, 결말을 모르는 레코드 수, `held`·`paused`·`large`·`message in flight`·`blocked`. `None`이면 까닭(범위 밖, 그룹, `OwnerOnly`)을 적는다. 연결을 주면 그 연결만 보이고, 그 연결에 보이는 필드에 `*`, 아직 확인받지 못한 필드에 `+`를 붙인다. 연결 번호는 `net.conns`의 번호다.
+- 필드 줄의 끝에 괄호로 붙는 표시: `closed`(꺼진 필드), `initial only`, `group <필드 그룹> "<객체 그룹>"`(정하지 않았으면 `not set`), `dirty`(아직 담지 않음), `changed without being marked`(객체의 값이 상태와 다른데 표시가 없음 — `VerifyDirty`와 같은 판정), `refers to an object that is not replicated`(등록하지 않은 객체를 가리킴). 끝낸 객체의 마지막 상태에는 뒤의 둘이 없다. 견줄 객체가 없다.
+- 연결 줄: 상태(6.6절), `sent`, `acked`, 회차, 결말을 모르는 레코드 수, `held`·`paused`·`large`·`message in flight`·`blocked`. 모두 확인했으면 `up to date`다. `None`이면 까닭(그룹, `OwnerOnly`, 끝난 객체)을 적는다. 연결을 주면 그 연결만 보이고, 그 연결에 보이는 필드의 앞에 `*`, 아직 확인받지 못한 필드의 앞에 `+`를 붙인다. 연결 번호는 `net.conns`의 번호다.
+- 끝났지만 아는 연결이 남은 객체도 번호로 볼 수 있다. 몇 연결이 남았는지 적는다.
 - 등록되지 않은 Actor면 까닭을 적는다: 복제 클래스가 아님, `replicated`가 꺼짐, 시작 전, 레벨에 배치됨(NW6e), 멈췄음(`StopReplication`), 등록에 실패함(오류 이름). 실패의 오류는 `NetWorldReplication`이 Actor마다 적어 두고 Actor가 끝날 때 버린다.
 
 클라이언트:
 
 ```text
-#4821.3 Door "Main Door" client
-  role Observing, owned no, spawned yes, finished yes
-  waiting for a parent for 3.2 s: #77 part 2
-  part 0 Door: 6 fields, received at 9182, waiting for 1 field to be written
-    0 open = true @9182
-  unresolved references: owner
+#4821.3 Door "Main Door" client, pass 9182
+  role Observing, owned no, created yes, started no
+  waits for the object it is attached to for 3.2 s: #77.1 part 2 (not ready here)
+  part 0 Door: 6 fields, received at 9182 (not started yet)
+    0 open = true @9182 (not written yet)
+    1 speed = (never received)
+    2 opener = #90.1 @9182 (refers to an object that is not here)
 ```
 
-- 상태: 만들었는지, 끝냈는지, 버렸는지(`discarded`), 떼어 내는 중인지, 합이 달라 전체를 기다리는지, 대기열에 있는 까닭과 걸린 시간·막은 객체(6.32절 "기다림의 진단"), 부분마다 만들었는지·끝냈는지·버렸는지·자리를 기다리는지, 필드마다 받은 순번과 `not written yet`, 아직 알리지 않은 통지의 수.
+- 상태: 만들었는지, 끝냈는지, 버렸는지(`discarded`), 떼어 내는 중인지, 합이 달라 전체를 기다리는지, 대기열에 있는 까닭과 걸린 시간·막은 객체(6.32절 "기다림의 진단"), 부분마다 만들었는지·끝냈는지·버렸는지·자리를 기다리는지, 필드마다 받은 순번과 `not written yet`·`refers to an object that is not here`, 아직 알리지 않은 통지의 수. 받은 적이 없는 필드는 값 대신 `(never received)`다.
+- 막은 객체는 바로 위의 하나만 적는다. 그 객체도 기다리고 있으면 그 번호로 다시 부른다. 까닭은 마지막 적용이 적어 둔 것을 읽는다. host에 다시 묻지 않는다.
 - 이름으로 찾은 Actor가 이쪽의 것이면(서버가 준 것이 아니면) 그렇게 적는다. 서버가 놓은 것(`Detached`)도 구별한다.
 
 질의는 읽기만 한다. 게임 코드를 부르지 않는다.
@@ -116,17 +122,18 @@ StateRequest := kind(8) = 17  worldEpoch(8)  object(32)        신뢰 메시지,
 
 - 기간은 송신 패스가 잰다. 1 s가 지난 첫 패스에서 지난 구간을 닫는다. 명령은 마지막으로 닫은 구간을 보인다. 두 번 부르는 사이의 차이가 아니므로 누가 언제 불러도 같다. 실제 길이로 나누어 초당 값을 만든다. 아직 닫은 구간이 없으면 그렇게 말한다.
 - `schemas`는 언제나 된다. 줄마다 kbps, 전체에서 차지하는 비율, 초당 레코드, 레코드당 bit, 초당 생성·재전송·큰 레코드.
-- `objects`와 `fields`, 그리고 연결을 준 것은 `net.stats.fields`를 켜야 한다. 켜져 있지 않으면 켜는 방법을 말한다. 켠 동안 커밋한 레코드마다 (연결, 객체)와 (연결, 타입, 필드)에 bit를 더한다. 되돌린 레코드와 취소한 frame은 더하지 않는다.
+- `objects`와 `fields`, 그리고 연결을 준 것은 `net.stats.fields`를 켜야 한다. 켜져 있지 않으면 켜는 방법을 말한다. 켜고 끄기는 다음 구간부터다. 반만 잰 구간을 보이지 않는다. 연결을 준 `schemas`는 객체의 항목을 타입으로 묶은 것이라 재전송과 큰 레코드의 열이 없다. 연결은 다시 쓰지 않는 순번으로 가른다. 켠 동안 커밋한 레코드마다 (연결, 객체)와 (연결, 타입, 필드)에 bit를 더한다. 되돌린 레코드와 취소한 frame, 파괴 레코드는 더하지 않는다.
 - `fields`에는 타입마다 `(record header)` 줄이 있다. 레코드의 bit에서 필드의 bit를 뺀 것이다: 종류, 번호, mask, 역할, 구성, 표식, 합. 토큰의 정의는 그 필드의 것이다. 필드의 합과 이 줄을 더하면 레코드의 bit와 같다. 시험이 확인한다.
-- 구간 하나에 담는 항목은 65,536개까지다. 넘은 것은 `(not listed)` 한 줄에 더한다. 합계는 언제나 맞다.
+- 구간 하나에 담는 항목은 65,536개까지다. 넘은 것은 `(not listed)` 한 줄에 더한다. 합계는 언제나 맞다. 재는 데 쓸 메모리가 없어 빠진 것이 있으면 끝에 그렇게 적는다.
 - 10.8절의 "주석 sink"는 캡처에 필드를 표시할 때 필요한 것이고 여기서는 쓰지 않는다. 필드를 쓰는 곳이 한 곳(`WriteObject`)이라 앞뒤 자리의 차로 잰다.
 
 ## 6.44 `net.dump_state [연결]`
 
-저장소 전체를 글로 써서 두 쪽을 diff한다. `Saved/NetStates/<날짜-시각>-<server|client>.txt`에 쓰고 경로를 돌려준다. 파일 이름을 받지 않는다. 콘솔 명령이 아무 파일이나 덮어쓰지 않게 하려는 것이다.
+저장소 전체를 글로 써서 두 쪽을 diff한다. `Saved/NetStates/<날짜-시각>-<server|client>.txt`에 쓰고 경로를 돌려준다. 파일 이름을 받지 않는다. 콘솔 명령이 아무 파일이나 덮어쓰지 않게 하려는 것이다. 폴더는 `NetHostDesc::stateDirectory`로 게임이 정한다. 이름의 시각은 UTC이고 뒤에 순번을 붙여, 같은 때에 여럿을 써도 겹치지 않는다. 쓰지 못하면 오류 이름을 적는다.
 
 - 서버는 연결을 줘야 한다. 그 연결이 확인한(`Present`이고 결말을 기다리는 레코드가 없는) 객체와 그 연결에 보이는 필드만 쓴다. 연결마다 정밀도도 다르다. 확인하지 않은 객체는 머리에 번호만 적는다.
-- 번호순이고, 순번·시각처럼 두 쪽이 다른 것은 머리 세 줄에만 있다. 머리를 뺀 나머지가 같으면 상태가 같다. 처음에만 보내는 필드(`InitialOnly`)는 두 쪽 모두 값 대신 `(initial only)`를 쓴다. 객체마다 정한 것(`SetInitialOnlyFields`)은 서버만 알아서 서버 쪽만 그렇게 적힌다.
+- 머리 세 줄은 (1) 서버인지 클라이언트인지와 연결 번호, (2) 순번·서버 tick·객체 수, (3) 서버는 아직 확인하지 않은 객체, 클라이언트는 떼어 내는 중인 객체의 번호다.
+- 번호순이고, 순번·시각처럼 두 쪽이 다른 것은 머리 세 줄에만 있다. 부분의 실제 타입은 이름 대신 ID로 적는다. 한쪽이 그 타입을 모를 수 있다. 머리를 뺀 나머지가 같으면 상태가 같다. 처음에만 보내는 필드(`InitialOnly`)는 두 쪽 모두 값 대신 `(initial only)`를 쓴다. 객체마다 정한 것(`SetInitialOnlyFields`)은 서버만 알아서 서버 쪽만 그렇게 적힌다. 마찬가지로 필드를 끄거나 그룹에서 뺀 뒤의 옛 값, 범위에서 나가 멈춘 객체는 클라이언트 쪽에만 줄이 있다.
 - 멈춰 있지 않은 두 쪽을 견주면 다른 것이 정상이다. 머리에 순번을 적어, 클라이언트가 받은 순번과 서버의 순번이 같은지 먼저 보게 한다.
 
 ## 6.45 클라이언트 쓰기 경고
@@ -173,7 +180,7 @@ apply 9182: told #4821.3 part 0: open
 - **글**: 형식마다 값과 글, 두 쪽의 글이 같음(이름 번호가 다른 두 이름 표), 제어 문자, 자르는 자리의 UTF-8, 한도를 넘은 컨테이너, 할당 실패.
 - **`net.object`**: 등록하지 않은 까닭마다, 연결 상태마다, 클라이언트의 기다리는 까닭마다. 이름이 여럿, 없는 번호, 옛 generation, World가 없을 때.
 - **`net.top`**: 필드의 bit와 header의 합이 레코드의 bit와 같음, 되돌린 레코드가 들지 않음, 큰 레코드, 연결을 뺀 뒤 같은 번호를 다시 쓴 때, 항목이 넘칠 때.
-- **`net.dump_state`**: 6.17절의 수렴 시험이 끝날 때마다 두 쪽의 dump가 같음. 하나를 망가뜨리면 그 줄만 다름.
+- **`net.dump_state`**: 6.17절의 수렴 시험이 끝날 때마다 서버 쪽 dump의 모든 줄이 클라이언트 쪽에 같은 차례로 있음(멈춘 객체와 끈 필드의 줄은 클라이언트에만 있을 수 있다). 끄거나 뺀 것이 없으면 두 쪽이 똑같음. 하나를 망가뜨리면 그 줄만 다름.
 - **쓰기 경고**: setter·컨테이너·리플렉션 쓰기, 받은 값은 알리지 않음, 놓은 뒤와 없앤 뒤, 서버가 sink를 쥔 때, Registry가 회수한 객체, 타입 재로드.
 - **적용 기록**: 6.24절의 순서 시험 하나를 기록의 줄로 확인. 기다리기만 하는 단계는 줄이 없음.
 - **참조**: 곧 등록되는 대상은 알리지 않음, 5 s를 넘으면 한 번, 없어진 대상, 뺀 필드, 대상을 바꿨다가 되돌리면 다시 잰다.

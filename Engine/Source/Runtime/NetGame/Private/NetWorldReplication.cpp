@@ -21,8 +21,8 @@ NetWorldReplication::NetWorldReplication(World& world, NetStatBlock* stats) noex
       placementSource_(world, replication_), placements_(world, replication_, placementSource_),
       componentStates_(world, replication_, placementSource_),
       owners_(world, replication_, &placements_), players_(NetAllocator()),
-      baseParts_(NetAllocator()), components_(NetAllocator()), toldPrefabs_(NetAllocator()),
-      toldTypes_(NetAllocator()), toldParts_(NetAllocator()) {
+      baseParts_(NetAllocator()), components_(NetAllocator()), refused_(NetAllocator()),
+      toldPrefabs_(NetAllocator()), toldTypes_(NetAllocator()), toldParts_(NetAllocator()) {
 }
 
 NetWorldReplication::~NetWorldReplication() noexcept {
@@ -164,6 +164,33 @@ void NetWorldReplication::VerifyDirty(uint32 portion) noexcept {
     verifyFailed_ = !verified;
 }
 
+void NetWorldReplication::WhyNotReplicated(ObjectHandle actor,
+                                           StringBuilderBase& out) const noexcept {
+    const auto type = world_.Objects().AcquireType(world_.Access(), actor);
+    const auto enabled = world_.With<Actor>(
+        actor, [](Actor& value) noexcept { return value.Replication().enabled; });
+    if (!type || !enabled || world_.IsPendingDestroy(actor)) {
+        out.Append("it is being destroyed");
+    } else if (!types_.Contains(type.Value().Id())) {
+        out.Append("its class cannot be replicated or was registered after the world opened");
+    } else if (const ErrorCode* error = refused_.Find(actor)) {
+        out.AppendFormat("it could not be registered: {}", ErrorCodeName(*error));
+    } else if (!enabled.Value()) {
+        out.Append("Replicates is off (Actor::SetReplicated)");
+    } else if (!world_.WantsActorReplication(actor)) {
+        // 거절한 까닭을 메모리가 없어 적지 못했을 수도 있다.
+        out.Append("its replication was stopped, or it was refused earlier (see the log)");
+    } else if (!world_.IsActorStartAnnounced(actor)) {
+        out.Append("it has not started yet");
+    } else if (world_.IsActorFromLevel(actor)) {
+        out.Append("actors placed in a level are not replicated yet");
+    } else if (world_.GetActorLedgerEntry(actor) != 0) {
+        out.Append("actors spawned from a prefab are not replicated yet");
+    } else {
+        out.Append("it is registered in the next send pass");
+    }
+}
+
 void NetWorldReplication::SendLargeRecords(uint32 connection, NetMessageSender& sender) noexcept {
     (void)replication_.SendLargeRecords(connection, sender, Context());
 }
@@ -283,6 +310,7 @@ bool NetWorldReplication::IsUnsupported(ObjectHandle actor) noexcept {
 }
 
 void NetWorldReplication::Register(ObjectHandle actor) noexcept {
+    (void)refused_.Erase(actor);
     if (world_.IsPendingDestroy(actor) || IsUnsupported(actor)) {
         return;
     }
@@ -328,6 +356,7 @@ void NetWorldReplication::Register(ObjectHandle actor) noexcept {
             sweep_ = true;
         } else if (!IsGoneError(done.Error())) {
             (void)world_.MarkActorReplicationRefused(actor);
+            (void)refused_.InsertOrAssign(actor, done.Error()); // 없으면 까닭만 모른다
             auto type = world_.Objects().AcquireType(world_.Access(), actor);
             Log::Error(LogNetGame, "Actor #{Slot} of {Type} cannot be replicated: {Error}",
                        actor.slot, type ? type.Value().Name() : StringView("an unknown type"),
@@ -385,6 +414,7 @@ void NetWorldReplication::Unregister(ObjectHandle actor) noexcept {
 
 void NetWorldReplication::OnEnding(ObjectHandle actor) noexcept {
     EndObject(actor);
+    (void)refused_.Erase(actor);
     owners_.OnEnding(actor);
 }
 

@@ -2,6 +2,7 @@
 #include "NetServerReferences.h"
 #include "NetStateWire.h"
 #include "NetSumReferences.h"
+#include "NetTrafficMeter.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Assert.h>
@@ -71,6 +72,15 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
         return Result<void>::Failure(sums.Error());
     }
 
+    auto meter = UniquePtr<NetTrafficMeter>::TryMake(NetAllocator());
+    if (!meter) {
+        return Result<void>::Failure(meter.Error());
+    }
+
+    if (auto ready = meter.Value()->TryInitialize(table_->Count()); !ready) {
+        return ready;
+    }
+
     // 자리 0은 null이다.
     if (slots_.IsEmpty()) {
         if (auto pushed = slots_.TryPushBack(Slot(NetAllocator())); !pushed) {
@@ -84,6 +94,7 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
 
     references_ = Move(references.Value());
     sumReferences_ = Move(sums.Value());
+    meter_ = Move(meter.Value());
     maxObjects_ = desc.maxObjects;
     maxGroups_ = desc.maxGroups;
     checksumInterval_ = desc.checksumInterval;
@@ -1148,6 +1159,7 @@ Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept 
     }
 
     made.Value()->firstPacket = firstPacket;
+    made.Value()->serial = ++lastConnectionSerial_;
     connections_[number - 1] = Move(made.Value());
     for (uint32 index = 1; index < slots_.Size(); ++index) {
         if (InScope(slots_[index], number)) {

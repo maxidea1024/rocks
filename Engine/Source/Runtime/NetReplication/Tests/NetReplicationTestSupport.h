@@ -361,4 +361,9 @@ struct TestScope {
 bool HasConverged(ServerSide& server, ClientSide& client, uint32 connection,
                   Span<const NetObjectId> objects, Span<const TestScope> scopes = {}) noexcept;
 
+// net.dump_state가 쓰는 두 글이 같은 상태를 말하는지다. 이 연결이 확인한 모든 줄이 받는 쪽에 같은
+// 차례로 있어야 한다. 받는 쪽에는 멈춘 객체와 더 보내지 않는 필드의 줄이 더 있을 수 있다. 다르면
+// 받는 쪽에 없는 첫 줄을 로그로 남긴다.
+bool IsDumpReceived(ServerSide& server, const ClientSide& client, uint32 connection) noexcept;
+
 } // namespace rocks::net::test
