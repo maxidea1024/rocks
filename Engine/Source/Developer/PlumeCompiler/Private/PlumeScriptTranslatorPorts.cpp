@@ -173,6 +173,13 @@ uint32 PlumeScriptTranslator::AddPort(PlumeCompiledPort&& port, StringView baseN
         return FrontNone;
     }
 
+    // 글자 "None"(대소문자 무관)은 Name None이 되어 이름 없는 원소가 된다 — 형식 읽기가 빈 이름을
+    // 거절하므로 여기서 Input 속성 오류로 알린다.
+    if (interned.Value().IsNone()) {
+        Report(PlumeCompileMessageCode::InvalidNodeProperties, node, pin, name.View());
+        return FrontNone;
+    }
+
     port.name = interned.Value();
     if (!ports_.TryPushBack(Move(port))) {
         outOfMemory_ = true;

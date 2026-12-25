@@ -230,3 +230,4 @@
 - [24.118 PU8a 구현 리뷰](24-Revisions/24.118-Pu8aImplementationReview.ko.md)
 - [24.119 PU8b 포트 컴파일 설계 리뷰](24-Revisions/24.119-Pu8bDesignReview.ko.md)
 - [24.120 PU8b1 구현 리뷰](24-Revisions/24.120-Pu8b1ImplementationReview.ko.md)
+- [24.121 PU8b2 구현 리뷰](24-Revisions/24.121-Pu8b2ImplementationReview.ko.md)

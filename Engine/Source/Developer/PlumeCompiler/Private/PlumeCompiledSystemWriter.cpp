@@ -5,10 +5,11 @@
 
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Text/StringView.h>
-#include <Plume/PlumePreviousUniform.h>
 #include <Plume/PlumeCompiledFormat.h>
+#include <Plume/PlumeCompiledScriptPorts.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEngineConstants.h>
+#include <Plume/PlumePreviousUniform.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeCompiler/PlumeCompiledEmitter.h>
 
@@ -24,6 +25,8 @@ constexpr uint32 CompiledWriteEnabledFlag = 1u << 0;
 constexpr uint32 CompiledWritePersistentIdsFlag = 1u << 1;
 // 활성 이미터의 기본 스크립트 수다(입자 생성·갱신 — 처리기 스크립트가 그 뒤에 온다).
 constexpr uint32 CompiledWriteEmitterScripts = 2;
+// 시스템 스크립트 수다(시스템 생성·갱신).
+constexpr usize CompiledWriteSystemScripts = 2;
 // 처리기 표지 bit다(08.21.4절).
 constexpr uint32 CompiledWriteRandomSpawnFlag = 1u << 0;
 constexpr uint32 CompiledWriteUpdateInitialFlag = 1u << 1;
@@ -240,7 +243,7 @@ struct CompiledWriteSections {
         : systemScripts(allocator), emitterScripts(allocator), particleLayouts(allocator),
           systemLayout(allocator), parameterLayouts(allocator), liveConstants(allocator),
           stats(allocator), eventGenerators(allocator), eventHandlers(allocator),
-          emitterOrder(allocator), staticVariables(allocator) {
+          emitterOrder(allocator), staticVariables(allocator), portBindings(allocator) {
     }
 
     Array<uint8> systemScripts;
@@ -254,6 +257,7 @@ struct CompiledWriteSections {
     Array<uint8> eventHandlers;
     Array<uint8> emitterOrder;
     Array<uint8> staticVariables;
+    Array<uint8> portBindings;
 };
 
 Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
@@ -419,6 +423,86 @@ Result<void> CompiledWriteStaticVariables(const PlumeCompiledSystem& compiled,
     return writer.Status();
 }
 
+// 형식 스크립트 수다(ParameterLayouts 차례 — 시스템 생성·갱신, 활성 이미터의 입자 생성·갱신·
+// 처리기).
+usize CompiledWriteScriptCount(const PlumeCompiledSystem& compiled) noexcept {
+    usize count = CompiledWriteSystemScripts;
+    for (const PlumeCompiledEmitter& emitter : compiled.emitters) {
+        if (emitter.enabled) {
+            count += CompiledWriteEmitterScripts + emitter.eventHandlerScripts.Size();
+        }
+    }
+
+    return count;
+}
+
+void CompiledWriteGuid(ByteWriter& writer, Guid id) noexcept {
+    writer.WriteU64LE(id.high);
+    writer.WriteU64LE(id.low);
+}
+
+// 포트 원소 하나다(09.8.8절 형식).
+bool CompiledWritePort(ByteWriter& writer, const PlumeCompiledPortData& port) noexcept {
+    CompiledWriteText(writer, port.name.View());
+    if (!CompiledWriteType(writer, port.type)) {
+        return false;
+    }
+
+    writer.WriteU8(static_cast<uint8>(port.kind));
+    writer.WriteU8(static_cast<uint8>(port.owner));
+    writer.WriteU16LE(0);
+    writer.WriteU32LE(static_cast<uint32>(port.emitter));
+    CompiledWriteGuid(writer, port.script.value);
+    CompiledWriteGuid(writer, port.scriptVersion);
+    CompiledWriteGuid(writer, port.node);
+    CompiledWriteText(writer, port.mapRead.View());
+    writer.WriteU32LE(static_cast<uint32>(port.mapWrites.Size()));
+    for (const String& write : port.mapWrites) {
+        CompiledWriteText(writer, write.View());
+    }
+
+    CompiledWriteText(writer, port.sourceEmitter.View());
+    return true;
+}
+
+// 포트 결합 구역이다(09.8.8절 — 모든 스크립트가 원소 0이면 합성이 portBindings를 비워 구역이
+// 없다).
+Result<void> CompiledWritePortBindings(const PlumeCompiledSystem& compiled,
+                                       CompiledWriteSections& sections) noexcept {
+    if (compiled.portBindings.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (compiled.portBindings.Size() != CompiledWriteScriptCount(compiled)) {
+        return CompiledWriteInvalid("port bindings do not match the scripts");
+    }
+
+    ByteWriter writer(sections.portBindings);
+    for (const PlumeCompiledScriptPorts& script : compiled.portBindings) {
+        writer.WriteU32LE(static_cast<uint32>(script.ports.Size()));
+        for (const PlumeCompiledPortData& port : script.ports) {
+            if (!CompiledWritePort(writer, port)) {
+                return CompiledWriteInvalid("port type is not registered");
+            }
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(script.externals.Size()));
+        for (const PlumeCompiledExternalData& external : script.externals) {
+            writer.WriteU16LE(external.port);
+            writer.WriteU16LE(0);
+            CompiledWriteText(writer, external.function.View());
+            writer.WriteU32LE(external.functionVersion);
+            writer.WriteU32LE(static_cast<uint32>(external.specifiers.Size()));
+            for (const PlumeCompiledSpecifierData& specifier : external.specifiers) {
+                CompiledWriteText(writer, specifier.key.View());
+                CompiledWriteText(writer, specifier.value.View());
+            }
+        }
+    }
+
+    return writer.Status();
+}
+
 // 이벤트 생성기·처리기·실행 순서 구역이다(08.21.4절 — 이벤트가 없어도 쓴다).
 Result<void> CompiledWriteEvents(const PlumeCompiledSystem& compiled,
                                  CompiledWriteSections& sections) noexcept {
@@ -516,12 +600,17 @@ Result<void> WritePlumeCompiledSystemData(const PlumeCompiledSystem& compiled,
         return written;
     }
 
+    if (auto written = CompiledWritePortBindings(compiled, sections); !written) {
+        return written;
+    }
+
     const PlumeCompiledSectionView views[] = {
         {PlumeCompiledSection::SystemScripts, sections.systemScripts.View()},
         {PlumeCompiledSection::EmitterScripts, sections.emitterScripts.View()},
         {PlumeCompiledSection::ParticleLayouts, sections.particleLayouts.View()},
         {PlumeCompiledSection::SystemLayout, sections.systemLayout.View()},
         {PlumeCompiledSection::ParameterLayouts, sections.parameterLayouts.View()},
+        {PlumeCompiledSection::PortBindings, sections.portBindings.View()},
         {PlumeCompiledSection::LiveConstants, sections.liveConstants.View()},
         {PlumeCompiledSection::Stats, sections.stats.View()},
         {PlumeCompiledSection::EventGenerators, sections.eventGenerators.View()},

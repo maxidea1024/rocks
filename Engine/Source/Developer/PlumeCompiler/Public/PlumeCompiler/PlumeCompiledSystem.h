@@ -1,12 +1,13 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Plume/PlumeCompiledScriptPorts.h>
+#include <Plume/PlumeCompiledStaticVariable.h>
 #include <Plume/PlumeDataSetLayout.h>
+#include <Plume/PlumeLiveConstant.h>
 #include <PlumeCompiler/PlumeCompileMessage.h>
 #include <PlumeCompiler/PlumeCompiledEmitter.h>
 #include <PlumeCompiler/PlumeCompiledScript.h>
-#include <Plume/PlumeCompiledStaticVariable.h>
-#include <Plume/PlumeLiveConstant.h>
 
 // 시스템 합성 결과다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2
 // 결과).
@@ -27,6 +28,10 @@
 //   이름 — ASCII 대소문자 무시 순, 두 스크립트 값이 다르면 갱신 값과 StaticVariableScriptsDiffer
 //   Warning — Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md 10.17.2절). 형식 구역
 //   StaticVariables가 담는다.
+// - portBindings: 스크립트마다(ParameterLayouts 스크립트 차례 — 시스템 생성·갱신, 활성 이미터
+//   slot 차례로 입자 생성·갱신·처리기) 합성 뒤 포트 원소·외부 함수 선언의 글 사본이다
+//   (Docs/Design/Plume/09-DataPorts/09.8-Pu8bPortCompile.ko.md 9.8.8절). 모든 단계가 성공했을 때만
+//   채우고, 모든 스크립트가 원소 0이면 비어 있다(형식 구역 PortBindings가 없다).
 //
 // 사용 예:
 //   auto compiled = CompilePlumeSystem(request);
@@ -54,6 +59,7 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledSystem {
     Array<PlumeLiveConstant> liveConstants;
     Array<int32> emitterOrder;
     Array<PlumeCompiledStaticVariable> staticVariables;
+    Array<PlumeCompiledScriptPorts> portBindings;
 };
 
 } // namespace rocks

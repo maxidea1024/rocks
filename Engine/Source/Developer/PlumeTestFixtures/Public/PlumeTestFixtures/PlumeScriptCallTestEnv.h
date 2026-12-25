@@ -57,6 +57,19 @@ public:
         return Guid();
     }
 
+    // 등록한 id의 노출 판을 version으로 바꾼다(같은 문서의 판만 바뀐 해석기 — 컴파일 키 시험,
+    // 9.8.9절). 등록하지 않은 id면 시험 실패다.
+    void SetExposedVersion(AssetId id, Guid version) noexcept {
+        for (usize index = 0; index < ids_.Size(); ++index) {
+            if (ids_[index] == id) {
+                versions_[index] = version;
+                return;
+            }
+        }
+
+        Need(false, "script library id is not registered");
+    }
+
     // id를 해석할 때마다 first·second를 번갈아 돌려준다(첫 해석이 first). 모으기 번역과 마지막
     // 번역이 다른 그래프를 받는 해석기 계약 위반 시험이다 — 번역마다 id를 한 번 해석하는 그래프를
     // 한 번 컴파일할 때만 뜻이 있다(ScriptDoc::optimize를 끈다).

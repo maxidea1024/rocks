@@ -1,17 +1,18 @@
 #include "PlumeCompilerAllocator.h"
 #include "PlumeCompilerLog.h"
 #include "PlumeCompileMessageRules.h"
-#include <Plume/PlumeEmitterNameRules.h>
 #include "PlumeInterpolatedSpawnLink.h"
 #include "PlumeSystemBindings.h"
 #include "PlumeSystemEventChecks.h"
 #include "PlumeSystemEvents.h"
+#include "PlumeSystemPorts.h"
 #include "PlumeSystemStatics.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <Plume/PlumeEmitterNameRules.h>
 #include <Plume/PlumeTypeId.h>
 #include <PlumeCompiler/PlumeIrAttributeDependencies.h>
 #include <PlumeCompiler/PlumeScriptCompiler.h>
@@ -1168,6 +1169,11 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         }
     }
 
+    // 포트 합성(09.8.8절): Node 원소 owner를 시스템·이미터 문서로 바꾸고 User 포트를 대조한다.
+    if (auto ports = detail::PlumeComposePorts(request, names, result); !ports) {
+        return Out::Failure(ports.Error());
+    }
+
     // 이벤트 합치기(08.21.3절): 입자 단계가 성공한 이미터의 생성기(보간 생성은 link 결과 번호 —
     // link하지 못했으면 건너뛴다), 처리기 원천·layout, 이미터 실행 순서.
     Array<uint8> composed(allocator);
@@ -1211,6 +1217,13 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
 
     // 어느 단계든 Error가 있으면 거짓이다(모으기의 InternalError·결합 TypeMismatch 포함).
     result.succeeded = SystemCompileNoErrors(result);
+
+    // 형식 구역 PortBindings의 글 사본(09.8.8절 — 성공한 결과만 형식으로 쓴다).
+    if (result.succeeded) {
+        if (auto copied = detail::PlumeCopyPortBindings(request, names, result); !copied) {
+            return Out::Failure(copied.Error());
+        }
+    }
 
     return Out::Success(Move(result));
 }

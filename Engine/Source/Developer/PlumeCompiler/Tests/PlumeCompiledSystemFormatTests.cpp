@@ -25,8 +25,8 @@ namespace {
 
 constexpr float FormatGravity = 3.0f;
 constexpr usize FormatVersionOffset = 4;
-// 지금 형식 버전이다(PU7d1 StaticVariables 구역 — 10.17.2절).
-constexpr uint32 FormatCurrentVersion = 7;
+// 지금 형식 버전이다(PU8b2 PortBindings 구역 — 09.8.8절).
+constexpr uint32 FormatCurrentVersion = 8;
 constexpr usize FormatTextAlignment = 4;
 constexpr StringView FormatEmitterB = "B";
 constexpr StringView FormatNotWritten = "Plume compiled system was not written: {Cause}";
