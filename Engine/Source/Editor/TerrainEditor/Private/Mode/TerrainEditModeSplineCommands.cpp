@@ -345,7 +345,7 @@ bool TerrainEditMode::CopySplines(bool needsAll) noexcept {
         return false;
     }
 
-    return splineClipboard_.Write(copied, *target_->GetWorld().Objects().Names());
+    return splineClipboard_.Write(copied, target_->GetWorld());
 }
 
 void TerrainEditMode::PasteSplines(const TerrainSplineNetwork& network, const Vec3d& offset,
@@ -401,7 +401,7 @@ void TerrainEditMode::RunSplineCommand(editor::EditorModeEdit edit,
         break;
     case editor::EditorModeEdit::Paste:
         if (const Optional<TerrainSplineNetwork> pasted =
-                splineClipboard_.Read(*target_->GetWorld().Objects().Names());
+                splineClipboard_.Read(target_->GetWorld());
             pasted) {
             PasteSplines(*pasted, Vec3d(), SplinePasteTitle);
         }

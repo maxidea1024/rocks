@@ -29,7 +29,7 @@ class EditorWorldServices;
 //
 // 사용 예(지형 편집 World 서비스):
 //   TerrainEditorSplineModulation modulation(services);
-//   TerrainEditorMerge merge(world, history, paintLayers, collision, modulation);
+//   TerrainEditorMerge merge(world, history, paintLayers, collision, modulation, meshes);
 //
 // Find의 오류: 에셋을 열지 못함, layer info나 Texture2D가 아니면 InvalidArgument, 텍스처 패키지가
 // 없어졌거나 원본이 없으면 NotFound(없어진 것은 텍스처를 되살린 뒤 layer info를 다시 열거나, 변조를

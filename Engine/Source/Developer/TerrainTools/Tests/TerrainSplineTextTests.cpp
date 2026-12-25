@@ -14,11 +14,13 @@
 #include <TerrainTools/Spline/TerrainSplineText.h>
 #include <TestSupport/Test.h>
 
+#include "../../../Runtime/Terrain/Tests/TerrainSplineSocketTestSupport.h"
 #include "TerrainEditLayerOpsTestSupport.h"
 
 namespace rocks::test::terrain_spline_text_tests_file {
 
 using namespace rocks::test::terrain_edit_layer_ops;
+using namespace rocks::test::terrain_spline;
 
 namespace {
 
@@ -52,9 +54,9 @@ bool TextAddChain(TerrainSplineEdit& edit) noexcept {
     return true;
 }
 
-ErrorCode TextReadError(StringView text, NamePool& names) noexcept {
+ErrorCode TextReadError(StringView text, World& world) noexcept {
     usize dropped = 0;
-    const auto read = TerrainSplineText::Read(text, names, dropped);
+    const auto read = TerrainSplineText::Read(text, world.Objects(), world.Access(), dropped);
     return read ? ErrorCode::None : read.Error();
 }
 
@@ -64,7 +66,7 @@ ErrorCode TextReadError(StringView text, NamePool& names) noexcept {
 TEST(Terrain_SplineEditCopiesPart) {
     OpsScene scene;
     REQUIRE(scene.ready);
-    auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner);
+    auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner, nullptr);
     REQUIRE(opened);
     TerrainSplineEdit& edit = opened.Value();
     REQUIRE(TextAddChain(edit));
@@ -91,9 +93,9 @@ TEST(Terrain_SplineEditCopySkipsBroken) {
     REQUIRE(scene.ready);
     TerrainDiscardChangeSink sink;
     World& world = scene.GetWorld();
-    auto made = TerrainSplineEdit::Open(world, scene.owner);
+    auto made = TerrainSplineEdit::Open(world, scene.owner, nullptr);
     REQUIRE(made && TextAddChain(made.Value()) && made.Value().Apply(sink));
-    auto written = TerrainSplineEdit::Open(world, scene.owner);
+    auto written = TerrainSplineEdit::Open(world, scene.owner, nullptr);
     REQUIRE(written);
     const ObjectHandle first = written.Value().PointAt(0);
     const ObjectHandle broken = written.Value().SegmentAt(0);
@@ -101,7 +103,7 @@ TEST(Terrain_SplineEditCopySkipsBroken) {
         return world.Objects().SetReference(world.Access(), broken, segment.end.point, first);
     }));
 
-    auto opened = TerrainSplineEdit::Open(world, scene.owner);
+    auto opened = TerrainSplineEdit::Open(world, scene.owner, nullptr);
     REQUIRE(opened);
     TerrainSplineEdit& edit = opened.Value();
     const uint32 segments[] = {0, 1};
@@ -116,7 +118,7 @@ TEST(Terrain_SplineEditAddsNetwork) {
     OpsScene scene;
     REQUIRE(scene.ready);
     TerrainDiscardChangeSink sink;
-    auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner);
+    auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner, nullptr);
     REQUIRE(opened && TextAddChain(opened.Value()));
     TerrainSplineEdit& edit = opened.Value();
     TerrainSplineNetwork copied;
@@ -148,14 +150,17 @@ TEST(Terrain_SplineEditAddsNetwork) {
     const auto applied = edit.Apply(sink);
     REQUIRE(applied);
     CHECK(applied.Value());
-    auto again = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner);
+    auto again = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner, nullptr);
     REQUIRE(again);
     CHECK(again.Value().Network().IsSame(edit.Network()));
 }
 
 // 쓴 글을 읽으면 같은 값이다.
 TEST(TerrainTools_SplineTextRoundTrip) {
-    NamePool names(TerrainAllocator());
+    OpsScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    NamePool& names = *world.Objects().Names();
     const auto road = names.TryIntern("Road \"A\"");
     REQUIRE(road);
     TerrainSplineNetwork network;
@@ -180,24 +185,99 @@ TEST(TerrainTools_SplineTextRoundTrip) {
     segment.lowersTerrain = !segment.lowersTerrain;
     REQUIRE(network.segments.TryPushBack(segment));
 
-    const auto text = TerrainSplineText::Write(network, names);
+    const auto text = TerrainSplineText::Write(network, world.Objects(), world.Access());
     REQUIRE(text);
     CHECK(TerrainSplineText::IsSplineText(text.Value().View()));
     usize dropped = 9;
-    const auto read = TerrainSplineText::Read(text.Value().View(), names, dropped);
+    const auto read =
+        TerrainSplineText::Read(text.Value().View(), world.Objects(), world.Access(), dropped);
     REQUIRE(read);
     CHECK(dropped == 0);
     CHECK(read.Value().IsSame(network));
 
     // 빈 것도 글이다.
-    const auto empty = TerrainSplineText::Write(TerrainSplineNetwork(), names);
+    const auto empty =
+        TerrainSplineText::Write(TerrainSplineNetwork(), world.Objects(), world.Access());
     REQUIRE(empty);
-    CHECK(empty.Value().View() == "{\"terrainSplines\":1,\"points\":[],\"segments\":[]}");
+    CHECK(empty.Value().View() == "{\"terrainSplines\":2,\"points\":[],\"segments\":[]}");
+}
+
+// 점과 segment의 메시, socket, 재질, 설정도 그대로 돌아온다(8.13.3절).
+TEST(TerrainTools_SplineTextRoundTripsMeshes) {
+    OpsScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const auto material = [](const AssetId& id) noexcept {
+        SoftObjectRef<MaterialBase> made(TerrainAllocator());
+        CHECK(made.TryAssign(id, StringView()));
+        return made;
+    };
+    TerrainSplineNetwork network;
+    TerrainSplinePointValues point = TextPoint(1.0, 2.0);
+    point.layerName = scene.fixture.Intern("Grass");
+    point.raisesTerrain = false;
+    point.meshOffset = -1.5f;
+    point.meshScale = Vec3d(1.0, -2.0, 1.0 / 3.0);
+    TerrainSplinePointMesh mesh;
+    REQUIRE(mesh.mesh.TryAssign(SplineCrossing, StringView("Lod.Part")));
+    // 빈 자리는 메시의 재질이다.
+    REQUIRE(mesh.materialOverrides.TryPushBack(material(AssetId{})));
+    REQUIRE(mesh.materialOverrides.TryPushBack(material(OpsRock)));
+    mesh.rendering.castShadow = false;
+    mesh.rendering.maxDrawDistance = 1234.5f;
+    REQUIRE(mesh.rendering.collision.profileName.TryAssign("NoCollision"));
+    auto pointMesh = TerrainSplineShared<TerrainSplinePointMesh>::Make(Move(mesh));
+    REQUIRE(pointMesh);
+    point.mesh = pointMesh.Value();
+    REQUIRE(network.points.TryPushBack(point));
+    REQUIRE(network.points.TryPushBack(TextPoint(50.0, 60.0)));
+
+    TerrainSplineSegmentValues segment = TextSegment(0, 1);
+    segment.startSocket = TerrainSplineSocket{scene.fixture.Intern("East"), Vec3d(0.1, 2.0, 3.0),
+                                              Rotator<double>(1.0, 1.0 / 7.0, -3.0)};
+    segment.randomSeed = 77;
+    TerrainSplineSegmentMeshes meshes;
+    for (const AssetId& id : {SplineCrossing, SplineBridge}) {
+        TerrainSplineSegmentMesh entry(TerrainAllocator());
+        REQUIRE(entry.mesh.TryAssign(id, StringView()));
+        entry.centersHorizontally = id == SplineBridge;
+        entry.keepsHeight = id == SplineBridge;
+        entry.centerAdjust = Vec2d(0.5, -0.25);
+        entry.scale = Vec3d(-1.0, 2.0, 3.0);
+        entry.forwardAxis = SplineMeshAxis::Y;
+        entry.upAxis = SplineMeshAxis::X;
+        REQUIRE(entry.materialOverrides.TryPushBack(material(OpsGrass)));
+        REQUIRE(meshes.meshes.TryPushBack(Move(entry)));
+    }
+
+    meshes.rendering.placesInRegions = false;
+    meshes.rendering.translucencySortPriority = -3;
+    auto segmentMeshes = TerrainSplineShared<TerrainSplineSegmentMeshes>::Make(Move(meshes));
+    REQUIRE(segmentMeshes);
+    segment.meshes = segmentMeshes.Value();
+    REQUIRE(network.segments.TryPushBack(segment));
+
+    const auto text = TerrainSplineText::Write(network, world.Objects(), world.Access());
+    REQUIRE(text);
+    usize dropped = 9;
+    const auto read =
+        TerrainSplineText::Read(text.Value().View(), world.Objects(), world.Access(), dropped);
+    REQUIRE(read);
+    CHECK(dropped == 0);
+    const TerrainSplineNetwork& copy = read.Value();
+    REQUIRE(copy.points.Size() == 2 && copy.segments.Size() == 1);
+    CHECK(copy.points[0] == point && !copy.points[1].HasMesh());
+    CHECK(copy.points[0].mesh->materialOverrides.Size() == 2);
+    CHECK(copy.segments[0] == segment);
+    CHECK(copy.segments[0].meshes->meshes.Size() == 2);
+    CHECK(copy.IsSame(network));
 }
 
 // 사람이 고친 글: 공백, 빠진 키, 순서가 다른 키, 버리는 segment다.
 TEST(TerrainTools_SplineTextReadsEdited) {
-    NamePool names(TerrainAllocator());
+    OpsScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
     const StringView text =
         "\n { \"terrainSplines\" : 1,\n"
         " \"segments\": [{\"end\": 1, \"start\": 0}, {\"start\": 1, \"end\": 0},"
@@ -206,7 +286,7 @@ TEST(TerrainTools_SplineTextReadsEdited) {
         " \"points\": [{\"location\": [1, 2, 3]}, {\"width\": 5e2}] }\n";
     CHECK(TerrainSplineText::IsSplineText(text));
     usize dropped = 0;
-    const auto read = TerrainSplineText::Read(text, names, dropped);
+    const auto read = TerrainSplineText::Read(text, world.Objects(), world.Access(), dropped);
     REQUIRE(read);
     CHECK(dropped == 5);
     const TerrainSplineNetwork& network = read.Value();
@@ -219,14 +299,17 @@ TEST(TerrainTools_SplineTextReadsEdited) {
     CHECK(network.points[1] == second);
     CHECK(network.segments[0] == TextSegment(0, 1));
 
-    const auto none = TerrainSplineText::Read("{\"terrainSplines\":1}", names, dropped);
+    const auto none =
+        TerrainSplineText::Read("{\"terrainSplines\":1}", world.Objects(), world.Access(), dropped);
     REQUIRE(none);
     CHECK(dropped == 0 && none.Value().points.IsEmpty() && none.Value().segments.IsEmpty());
 }
 
 // 다른 글과 잘못된 값을 가려낸다.
 TEST(TerrainTools_SplineTextRefusesOthers) {
-    NamePool names(TerrainAllocator());
+    OpsScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
     for (const StringView other :
          {StringView(""), StringView("{"), StringView("Hello"), StringView("[1]"),
           StringView("{\"points\":[],\"terrainSplines\":1}"),
@@ -236,45 +319,54 @@ TEST(TerrainTools_SplineTextRefusesOthers) {
 
     for (const StringView head :
          {StringView("[]"), StringView("{}"), StringView("{\"points\":[]}"),
-          StringView("{\"terrainSplines\":2}"), StringView("{\"terrainSplines\":\"1\"}"),
+          StringView("{\"terrainSplines\":0}"), StringView("{\"terrainSplines\":3}"),
+          StringView("{\"terrainSplines\":\"1\"}"),
           StringView("{\"terrainSplines\":1,\"more\":[]}"),
           StringView("{\"terrainSplines\":1,\"points\":{}}"),
           StringView("{\"terrainSplines\":1")}) {
-        CHECK(TextReadError(head, names) == ErrorCode::CorruptData);
+        CHECK(TextReadError(head, world) == ErrorCode::CorruptData);
     }
 
     for (const StringView point :
          {StringView("1"), StringView("{\"size\":1}"), StringView("{\"location\":[1,2]}"),
           StringView("{\"location\":[1,2,\"3\"]}"), StringView("{\"rotation\":0}"),
           StringView("{\"width\":\"10\"}"), StringView("{\"width\":0}"),
-          StringView("{\"width\":1e60}")}) {
+          StringView("{\"width\":1e60}"), StringView("{\"mesh\":\"A\"}"),
+          StringView("{\"mesh\":3}"), StringView("{\"meshScale\":[1,2]}"),
+          StringView("{\"materialOverrides\":{}}"), StringView("{\"rendering\":[]}")}) {
         StringBuilder<> text(TerrainAllocator());
         REQUIRE(text.TryAppendFormat("{{\"terrainSplines\":1,\"points\":[{}]}}", point));
-        CHECK(TextReadError(text.View(), names) == ErrorCode::CorruptData);
+        CHECK(TextReadError(text.View(), world) == ErrorCode::CorruptData);
     }
 
     for (const StringView segment :
          {StringView("[]"), StringView("{\"start\":-1}"), StringView("{\"start\":0.5}"),
           StringView("{\"layerName\":3}"), StringView("{\"raisesTerrain\":1}"),
-          StringView("{\"startTangentLength\":true}"), StringView("{\"mesh\":\"A\"}")}) {
+          StringView("{\"startTangentLength\":true}"), StringView("{\"mesh\":\"A\"}"),
+          StringView("{\"meshes\":{}}"), StringView("{\"meshes\":[1]}"),
+          StringView("{\"startSocket\":\"East\"}")}) {
         StringBuilder<> text(TerrainAllocator());
-        REQUIRE(text.TryAppendFormat("{{\"terrainSplines\":1,\"segments\":[{}]}}", segment));
-        CHECK(TextReadError(text.View(), names) == ErrorCode::CorruptData);
+        REQUIRE(text.TryAppendFormat("{{\"terrainSplines\":2,\"segments\":[{}]}}", segment));
+        CHECK(TextReadError(text.View(), world) == ErrorCode::CorruptData);
     }
 }
 
 // 글로 만들 수 없는 network다.
 TEST(TerrainTools_SplineTextRefusesBadNetwork) {
-    NamePool names(TerrainAllocator());
+    OpsScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
     TerrainSplineNetwork network;
     REQUIRE(network.points.TryPushBack(TextPoint(0.0, 0.0)));
     REQUIRE(network.segments.TryPushBack(TextSegment(0, 1)));
-    CHECK(TerrainSplineText::Write(network, names).Error() == ErrorCode::InvalidArgument);
+    CHECK(TerrainSplineText::Write(network, world.Objects(), world.Access()).Error() ==
+          ErrorCode::InvalidArgument);
     network.segments.Clear();
     network.points[0].isMissing = true;
-    CHECK(TerrainSplineText::Write(network, names).Error() == ErrorCode::InvalidArgument);
+    CHECK(TerrainSplineText::Write(network, world.Objects(), world.Access()).Error() ==
+          ErrorCode::InvalidArgument);
     network.points[0] = TextPoint(platform::PlatformMath::QuietNaN<double>(), 0.0);
-    CHECK(!TerrainSplineText::Write(network, names));
+    CHECK(!TerrainSplineText::Write(network, world.Objects(), world.Access()));
 }
 
 } // namespace rocks::test::terrain_spline_text_tests_file

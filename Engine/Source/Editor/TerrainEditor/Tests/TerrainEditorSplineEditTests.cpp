@@ -32,7 +32,8 @@ constexpr float SplineUndoLength = 12.0f;
 // spline이 없는 지형에 처리기를 단 장면이다.
 struct SplineUndoScene {
     SplineUndoScene() noexcept
-        : merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(), modulation) {
+        : merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(), modulation,
+                TerrainTestSplineMeshes()) {
         ready = editor.ready && merge.Attach().IsOk();
     }
 
@@ -44,7 +45,7 @@ struct SplineUndoScene {
     template <class Change>
     bool Edit(StringView title, const Change& change) noexcept {
         TransactionScope scope(editor.History(), title);
-        auto opened = TerrainSplineEdit::Open(GetWorld(), editor.scene.owner);
+        auto opened = TerrainSplineEdit::Open(GetWorld(), editor.scene.owner, nullptr);
         if (!opened || !change(opened.Value())) {
             return false;
         }
@@ -77,13 +78,13 @@ struct SplineUndoScene {
     // 지금 spline의 값 사본이다.
     TerrainSplineNetwork Network() noexcept {
         TerrainSplineNetwork network;
-        auto opened = TerrainSplineEdit::Open(GetWorld(), editor.scene.owner);
+        auto opened = TerrainSplineEdit::Open(GetWorld(), editor.scene.owner, nullptr);
         CHECK(opened && network.TryCopyFrom(opened.Value().Network()));
         return network;
     }
 
     ObjectHandle SegmentAt(uint32 segment) noexcept {
-        auto opened = TerrainSplineEdit::Open(GetWorld(), editor.scene.owner);
+        auto opened = TerrainSplineEdit::Open(GetWorld(), editor.scene.owner, nullptr);
         CHECK(opened);
         return opened ? opened.Value().SegmentAt(segment) : ObjectHandle{};
     }
@@ -287,7 +288,7 @@ TEST(TerrainEditor_SplineEditCancelsFailedWrite) {
     editor::TransactionHistory& history = scene.editor.History();
     {
         TransactionScope scope(history, "Delete");
-        auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.editor.scene.owner);
+        auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.editor.scene.owner, nullptr);
         REQUIRE(opened);
         TerrainSplineEdit& edit = opened.Value();
         auto split = edit.Split(0, Vec3d(30.0, SplineUndoRow, SplineUndoHeight));

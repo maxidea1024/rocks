@@ -30,7 +30,7 @@ inline constexpr uint32 ComponentsRounds = 2;
 struct ComponentsScene {
     explicit ComponentsScene(int32 gridSize = 0) noexcept
         : merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
-                TerrainTestSplineModulation()) {
+                TerrainTestSplineModulation(), TerrainTestSplineMeshes()) {
         if (!editor.ready) {
             return;
         }

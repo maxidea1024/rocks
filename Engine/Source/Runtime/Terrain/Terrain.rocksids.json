@@ -1011,6 +1011,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainSplineConnection::socketLocation",
+      "id": "9fb1bfffe9ff4a18876a069a51154feb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineConnection::socketName",
+      "id": "88b39fe248464759a219d9cd8a50b3f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineConnection::socketRotation",
+      "id": "1745464573214362a0d5ef3ef852de23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainSplineConnection::tangentLength",
       "id": "118cc838374f4dc1bed8205e5fad9e85",
       "aliases": [],
@@ -1018,8 +1039,78 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainSplineMeshSettings::castShadow",
+      "id": "7fb9bbdc24954748a2ae275534efa0b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineMeshSettings::collision",
+      "id": "2a95d806f7ac46c89260ed0c2e7527c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineMeshSettings::customDepthStencilValue",
+      "id": "084ac66cd7d947df9ed05fdded89f0bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineMeshSettings::customDepthStencilWriteMask",
+      "id": "e76b1a14162e4fde85d8b5fec1841fbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineMeshSettings::hiddenInGame",
+      "id": "6dec460af9534686b8882d47b1ea4d47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineMeshSettings::maxDrawDistance",
+      "id": "257c321887fb40a2ba7a0a5989780d02",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineMeshSettings::placesInRegions",
+      "id": "1af1f1571c0a4a539620448769eb94c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineMeshSettings::renderCustomDepth",
+      "id": "12428932c37f44c99f60960634aaa860",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineMeshSettings::translucencySortPriority",
+      "id": "ae7768c5d17c4cde9d521ea876ea2b21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainSplinePoint::endFalloff",
       "id": "dd504b2774c443d7a6301ffb60427bfd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::layerName",
+      "id": "7041f173f379430e97f6bc888f3c7e8d",
       "aliases": [],
       "retired": false
     },
@@ -1048,6 +1139,55 @@
       "kind": "field",
       "name": "rocks::TerrainSplinePoint::location",
       "id": "70ebf493ef734e23969706e0aad9840b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::lowersTerrain",
+      "id": "a164b5a531f84ad9b655dc9409719345",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::materialOverrides",
+      "id": "16d4b07ed8e34cdcba560f5ab0fe635c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::mesh",
+      "id": "8980262ecfc44656b2a89b95807cec1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::meshOffset",
+      "id": "90e81107759b49a2be6ef4ba780ca3e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::meshScale",
+      "id": "323f3f78c93440c99a7851e207837232",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::raisesTerrain",
+      "id": "ac440fb1ed09438d9252881062502692",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplinePoint::rendering",
+      "id": "0470ad312d1c4a70b2400b04dd28b916",
       "aliases": [],
       "retired": false
     },
@@ -1109,6 +1249,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainSplineSegment::meshes",
+      "id": "786c16338f6d44b698e92b95706a4539",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainSplineSegment::raisesTerrain",
       "id": "a3b5a57d8516430895c81e0893a022b9",
       "aliases": [],
@@ -1116,8 +1263,85 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainSplineSegment::randomSeed",
+      "id": "d65be2a2946549ae81841b8be542bf84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineSegment::rendering",
+      "id": "a11609b8133247a6aff86d745c9b5053",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainSplineSegment::start",
       "id": "a902065bc6aa49cfa20dd2a58634a5d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineSegmentMesh::centerAdjust",
+      "id": "8b3d5ed10f824500bdc20ba5647829ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineSegmentMesh::centersHorizontally",
+      "id": "1ace55df614541bfb7cfbc0c96b1ba5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineSegmentMesh::forwardAxis",
+      "id": "c15bbe87184d47329d8d121b26220a16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineSegmentMesh::keepsHeight",
+      "id": "f64a82d08933445fbf71eb990427b416",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineSegmentMesh::materialOverrides",
+      "id": "9acb2da9b7d74d8d9b68cef4247257b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineSegmentMesh::mesh",
+      "id": "7f7924d47b394109864f44e91a5602f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineSegmentMesh::scale",
+      "id": "fc68b4d1e8f64b8d8609af75d05816e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineSegmentMesh::scalesToWidth",
+      "id": "dd211ee91d2f4ac295d835609bcec31f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSplineSegmentMesh::upAxis",
+      "id": "7265b2bcafd844dda096717bc464d9f5",
       "aliases": [],
       "retired": false
     },
@@ -1340,6 +1564,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::TerrainSplineMeshSettings",
+      "id": "36fcaaa2136245a8871b4749fb601de2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::TerrainSplineModulationColorMask",
       "id": "30c798d6c2ab45d49f197d8913ac5700",
       "aliases": [],
@@ -1356,6 +1587,13 @@
       "kind": "type",
       "name": "rocks::TerrainSplineSegment",
       "id": "f3ec4cf231f54008ba11c047f3790ee5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainSplineSegmentMesh",
+      "id": "60641e0d5116401f89a083a5ed93787d",
       "aliases": [],
       "retired": false
     },

@@ -27,6 +27,7 @@
 #include <Terrain/TerrainSettings.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TerrainTools/Spline/TerrainSplineEdit.h>
 #include <UiCore/Element.h>
 #include <World/World.h>
@@ -74,8 +75,8 @@ Result<void> TerrainEditMode::MakeSplines(const TerrainSplineOptions& options) n
         return Result<void>::Failure(selection.Error());
     }
 
-    auto editing =
-        UniquePtr<TerrainSplineEditing>::TryMake(allocator_, *target_, Move(selection.Value()));
+    auto editing = UniquePtr<TerrainSplineEditing>::TryMake(
+        allocator_, *target_, service_.SplineMeshes(), Move(selection.Value()));
     if (!editing) {
         return Result<void>::Failure(editing.Error());
     }

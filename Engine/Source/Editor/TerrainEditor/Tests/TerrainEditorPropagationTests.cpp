@@ -98,7 +98,7 @@ struct PropagateRig {
     PropagateRig() noexcept
         : editor(OpsLayerCount, false, true),
           merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
-                TerrainTestSplineModulation()) {
+                TerrainTestSplineModulation(), TerrainTestSplineMeshes()) {
         World& world = editor.GetWorld();
         if (!editor.ready || !merge.Attach()) {
             return;

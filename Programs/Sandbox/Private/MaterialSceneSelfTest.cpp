@@ -18021,7 +18021,7 @@ void RunTerrainScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene TR renderer opens with its material context");
     // heightmap handle은 예약만 한다(Pending — 잇기 전 프레임은 검정 fallback).
     render::RenderHandle heightmaps[TerrainSceneComponents] = {};
@@ -18272,7 +18272,7 @@ void RunTerrainOcclusionScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene TO renderer opens with its material context");
     // heightmap 둘(언덕, 산마루)이다.
     constexpr uint32 HeightmapCount = 2;
@@ -18581,7 +18581,7 @@ void RunTerrainBlendScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene TB renderer opens with its material context");
     render::RenderHandle heightmap;
     bool bound = false;
@@ -18800,7 +18800,7 @@ void RunTerrainDisplayScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene TE renderer opens with its material context");
     render::RenderHandle heightmap;
     bool bound = false;
@@ -19003,7 +19003,7 @@ void RunTerrainPickScene(graphics::Device& device, Allocator& allocator, render:
     gpuDesc.depthPrepass = true;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene TP renderer opens with its material context");
     render::RenderHandle heightmaps[TerrainPickSceneComponents] = {};
     bool bound[TerrainPickSceneComponents] = {};
@@ -19239,7 +19239,6 @@ void RunTerrainWorldContent(const char* name, graphics::Device& device, Allocato
     input.gpuDesc.irisNormal = content.irisNormal;
     input.gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     input.gpuDesc.depthPrepass = true;
-    input.materialHooks = {&content, &TextureExtentOf};
     // 엔진 기본 머티리얼이 늘 마지막이다.
     input.defaultMaterial = materialAdds[materialAddCount - 1].desc;
     input.settings = &settings;
@@ -19728,7 +19727,7 @@ void RunTerrainVoxelScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.voxelConeTracing = settings;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
-                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+                        gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene TX renderer opens with its material context");
     // 장치의 GI 능력을 알린다(없으면 VoxelConeTracing 요청이 None으로 낮아진다).
     renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));

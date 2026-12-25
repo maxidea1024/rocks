@@ -30,8 +30,8 @@ namespace rocks {
 TerrainEditorWorldService::TerrainEditorWorldService(editor::EditorWorldServices& services) noexcept
     : services_(services), paintLayers_(services), collision_(services), holeMaterials_(services),
       layerColors_(services), layerHardness_(services), brushImages_(services),
-      splineModulation_(services), holeMasks_(services), grassMaterials_(services),
-      grassTypes_(services), entries_(TerrainAllocator()) {
+      splineModulation_(services), splineMeshes_(services), holeMasks_(services),
+      grassMaterials_(services), grassTypes_(services), entries_(TerrainAllocator()) {
 }
 
 TerrainEditorWorldService::~TerrainEditorWorldService() {
@@ -156,7 +156,7 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
 
     auto made = UniquePtr<TerrainEditorMerge>::TryMake(TerrainAllocator(), world, history,
                                                        self.paintLayers_, self.collision_,
-                                                       self.splineModulation_);
+                                                       self.splineModulation_, self.splineMeshes_);
     if (!made) {
         Log::Error(LogTerrainEditor, "The terrain merge processor could not be made: {Error}",
                    ErrorCodeName(made.Error()));
@@ -245,6 +245,7 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
 
     // 닫힌 동안 바뀐 layer info와 텍스처, 실패한 채 저장한 갱신을 첫 Tick이 따라잡는다(8.12.3절).
     RequestSplineUpdates(world);
+    merge.ReserveSplineMeshesChanged({});
     return Result<void>::Success();
 }
 
@@ -302,6 +303,7 @@ void TerrainEditorWorldService::PackagesChanged(void* context, World& world,
     if (TerrainEditorMerge* merge = self.Find(world)) {
         merge->ReservePaintLayersChanged(packages);
         merge->ReservePhysicalMaterialsChanged(packages);
+        merge->ReserveSplineMeshesChanged(packages);
     }
 
     // 지형 머티리얼의 부모가 바뀌었을 수도 있어 packages로 거르지 않는다.

@@ -32,6 +32,7 @@
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/Splines/TerrainSplinePoint.generated.h>
 #include <Terrain/Splines/TerrainSplineSegment.generated.h>
+#include <Terrain/Splines/TerrainSplineSegment.h>
 #include <Terrain/Splines/TerrainSplinesComponent.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainSettings.generated.h>
@@ -425,10 +426,11 @@ Result<bool> EditorMergeUsesPhysicalMaterial(World& world, const TerrainInfo& in
 TerrainEditorMerge::TerrainEditorMerge(World& world, editor::TransactionHistory& history,
                                        TerrainPaintLayerSource& paintLayers,
                                        TerrainCollisionSource& collision,
-                                       TerrainSplineModulationSource& splineModulation) noexcept
+                                       TerrainSplineModulationSource& splineModulation,
+                                       TerrainSplineMeshSource& splineMeshes) noexcept
     : world_(world), history_(history), paintLayers_(paintLayers), collision_(collision),
       propagation_(world), componentWatch_(world), groupWatch_(world),
-      splines_(world, splineModulation) {
+      sockets_(world, splineMeshes), splines_(world, splineModulation) {
 }
 
 TerrainEditorMerge::~TerrainEditorMerge() {
@@ -445,10 +447,15 @@ Result<void> TerrainEditorMerge::Attach() noexcept {
     const Guid targetLayers = EditorMergeFieldOf<TerrainProxy>(StringView("targetLayers"));
     const Guid relativeTransform =
         EditorMergeFieldOf<SceneComponent>(StringView("relativeTransform"));
-    if (editLayers == Guid{} || targetLayers == Guid{} || relativeTransform == Guid{}) {
+    const Guid splineMesh = EditorMergeFieldOf<TerrainSplinePoint>(StringView("mesh"));
+    const Guid splineStart = EditorMergeFieldOf<TerrainSplineSegment>(StringView("start"));
+    const Guid splineEnd = EditorMergeFieldOf<TerrainSplineSegment>(StringView("end"));
+    if (editLayers == Guid{} || targetLayers == Guid{} || relativeTransform == Guid{} ||
+        splineMesh == Guid{} || splineStart == Guid{} || splineEnd == Guid{}) {
         Log::Error(LogTerrainEditor,
                    "Terrain merge processor could not attach: the generated schema has no "
-                   "Terrain editLayers or targetLayers or SceneComponent relativeTransform field");
+                   "Terrain editLayers or targetLayers, SceneComponent relativeTransform, "
+                   "TerrainSplinePoint mesh or TerrainSplineSegment start or end field");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -486,6 +493,9 @@ Result<void> TerrainEditorMerge::Attach() noexcept {
     editLayersField_ = editLayers;
     targetLayersField_ = targetLayers;
     relativeTransformField_ = relativeTransform;
+    splineMeshField_ = splineMesh;
+    splineStartField_ = splineStart;
+    splineEndField_ = splineEnd;
     observers_ = observers;
     componentWatch_.Rebase();
     return Result<void>::Success();
@@ -511,6 +521,7 @@ void TerrainEditorMerge::Detach() noexcept {
     propagation_.Clear();
     componentWatch_.Clear();
     groupWatch_.Clear();
+    sockets_.Clear();
     splines_.Clear();
 }
 
@@ -715,6 +726,11 @@ void TerrainEditorMerge::NotePropagation(ObjectHandle object, const EditBatch& b
         return;
     }
 
+    if (kind.Value() == EditorMergeObject::SplinePart) {
+        NoteSplineSockets(object, batch);
+        return;
+    }
+
     if (kind.Value() != EditorMergeObject::Scene ||
         EditorMergeTouches(batch, &relativeTransformField_) != EditorMergeTouch::Committed) {
         return;
@@ -723,6 +739,35 @@ void TerrainEditorMerge::NotePropagation(ObjectHandle object, const EditBatch& b
     if (const ObjectHandle terrain = EditorMergeRootTerrain(world_, object); !terrain.IsNull()) {
         propagation_.MarkTransform(terrain, history_.OpenId());
     }
+}
+
+void TerrainEditorMerge::NoteSplineSockets(ObjectHandle part, const EditBatch& batch) noexcept {
+    const auto touches = [&batch](const Guid& field) noexcept {
+        return batch.items.IsEmpty() ||
+               EditorMergeTouches(batch, &field) == EditorMergeTouch::Committed;
+    };
+    const uint64 transaction = history_.OpenId();
+    const bool isStart = touches(splineStartField_);
+    const bool isEnd = touches(splineEndField_);
+    if (!isStart && !isEnd && !touches(splineMeshField_)) {
+        return;
+    }
+
+    ObjectHandle start;
+    ObjectHandle end;
+    const auto read =
+        world_.With<TerrainSplineSegment>(part, [&](TerrainSplineSegment& segment) noexcept {
+            start = segment.start.point.Handle();
+            end = segment.end.point.Handle();
+        });
+    if (!read) {
+        // segment가 아니면 점이다.
+        sockets_.Mark(part, transaction);
+        return;
+    }
+
+    sockets_.Mark(isStart ? start : ObjectHandle{}, transaction);
+    sockets_.Mark(isEnd ? end : ObjectHandle{}, transaction);
 }
 
 void TerrainEditorMerge::OnEditCancelled(const EditBatch& batch) noexcept {
@@ -1172,6 +1217,7 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
     if (event.kind == editor::TransactionEventKind::Canceled) {
         // 그 Transaction의 주인 값이 되돌아가 region에 쓸 것이 없다.
         propagation_.ClearTransaction(event.id);
+        sockets_.ClearTransaction(event.id);
     }
 
     if (!event.revived.IsEmpty()) {
@@ -1222,6 +1268,11 @@ void TerrainEditorMerge::OnTransactionClosing(editor::TransactionHistory& histor
     // 쓰면 이 Transaction의 undo가 region만 되돌린다).
     if (propagation_.AnyOf(id) && CanProcessNow(where)) {
         propagation_.FlushTransaction(id);
+    }
+
+    // 연결이 바뀌면 spline layer 갱신이 요청되므로 그 검사보다 먼저다.
+    if (sockets_.AnyOf(id) && CanProcessNow(where)) {
+        sockets_.FlushTransaction(id);
     }
 
     if (componentWatch_.Check()) {
@@ -1316,7 +1367,7 @@ void TerrainEditorMerge::TickMerge() noexcept {
         newRequests_ = true;
     }
 
-    if (!newRequests_ && !deferredPending_ && !propagation_.Any()) {
+    if (!newRequests_ && !deferredPending_ && !propagation_.Any() && !sockets_.Any()) {
         return;
     }
 
@@ -1335,6 +1386,7 @@ void TerrainEditorMerge::TickMerge() noexcept {
     }
 
     propagation_.FlushAll();
+    sockets_.FlushAll();
     // 실패로 남은 예약은 프레임마다 되풀이하지 않는다(목록을 못 만든 실패 포함 — 다음 조작·닫기·
     // 저장 전이 다시 한다).
     if (!ProcessAt(where)) {
@@ -1361,6 +1413,7 @@ void TerrainEditorMerge::ProcessBeforeSave() noexcept {
     }
 
     propagation_.FlushAll();
+    sockets_.FlushAll();
     splines_.Retry();
     (void)CheckGroups(true);
     if (auto merged = ProcessPending(); !merged) {
@@ -1375,7 +1428,7 @@ void TerrainEditorMerge::ProcessBeforeSave() noexcept {
 
 Result<void> TerrainEditorMerge::FinishSplineUpdate(const Guid& terrainGuid) noexcept {
     const auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
-    if (subsystem == nullptr || subsystem->SplineRequest(terrainGuid) == 0) {
+    if (subsystem == nullptr || (subsystem->SplineRequest(terrainGuid) == 0 && !sockets_.Any())) {
         return Result<void>::Success();
     }
 
@@ -1384,6 +1437,7 @@ Result<void> TerrainEditorMerge::FinishSplineUpdate(const Guid& terrainGuid) noe
         return Result<void>::Failure(scope.Error());
     }
 
+    sockets_.FlushAll();
     splines_.Retry();
     auto merged = ProcessPending();
     MarkModifiedProxies();

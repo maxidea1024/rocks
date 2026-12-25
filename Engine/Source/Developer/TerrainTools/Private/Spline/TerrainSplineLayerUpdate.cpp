@@ -43,7 +43,7 @@ namespace rocks {
 
 namespace {
 
-// 칠 layer를 쓰지 않는 segment의 번호다.
+// 칠 layer를 쓰지 않는 것의 번호다.
 constexpr usize SplineNoLayer = NumericLimits<usize>::Max();
 
 // spline이 칠하는 칠 layer 하나다.
@@ -55,8 +55,8 @@ struct SplinePaintLayer {
     bool keepsWeights = false;
 };
 
-// 지형 정점 좌표로 옮긴 segment 하나다. 점은 SplineRasterInput::points의 [begin, end)다.
-struct SplineRasterSegment {
+// 지형 정점 좌표로 옮긴 segment나 점 하나다. 단면은 SplineRasterInput::points의 [begin, end)다.
+struct SplineRasterItem {
     usize begin = 0;
     usize end = 0;
     // 높이와 칠의 감쇠 끝을 모두 담는 정점 범위다(양 끝 포함, 정수로 넓힌 double).
@@ -67,18 +67,22 @@ struct SplineRasterSegment {
     Name layerName;
     // SplineRasterInput::layers의 번호다.
     usize layer = SplineNoLayer;
+    // 점의 단면들이다(8.13.2절). 거짓이면 segment를 나눈 점들이다.
+    bool isPoint = false;
+    // 점의 자리다. segment면 뜻이 없다.
+    Vec3d center;
 };
 
 struct SplineRasterInput {
     Array<TerrainSplineCurvePoint> points{TerrainAllocator()};
-    Array<SplineRasterSegment> segments{TerrainAllocator()};
+    // 그리는 순서다: 점들이 먼저고 segment가 그 위를 덮는다(UE).
+    Array<SplineRasterItem> items{TerrainAllocator()};
     Array<SplinePaintLayer> layers{TerrainAllocator()};
     IntVec2 terrainMinimum;
 
-    Span<const TerrainSplineCurvePoint>
-    SegmentPoints(const SplineRasterSegment& segment) const noexcept {
-        return Span<const TerrainSplineCurvePoint>(points.Data() + segment.begin,
-                                                   segment.end - segment.begin);
+    Span<const TerrainSplineCurvePoint> PointsOf(const SplineRasterItem& item) const noexcept {
+        return Span<const TerrainSplineCurvePoint>(points.Data() + item.begin,
+                                                   item.end - item.begin);
     }
 };
 
@@ -154,20 +158,20 @@ Result<usize> SplineFindLayer(const TerrainInfo& info, Name layerName,
     return Out::Success(input.layers.Size() - 1);
 }
 
-// segment 하나의 점들을 지형 좌표로 옮겨 input에 더한다.
-Result<void> SplineAddSegment(Span<const TerrainSplineCurvePoint> points, const Mat4d& toTerrain,
-                              SplineRasterSegment segment, SplineRasterInput& input) noexcept {
-    segment.begin = input.points.Size();
+// segment나 점 하나의 단면들을 지형 좌표로 옮겨 input에 더한다.
+Result<void> SplineAddItem(Span<const TerrainSplineCurvePoint> points, const Mat4d& toTerrain,
+                           SplineRasterItem item, SplineRasterInput& input) noexcept {
+    item.begin = input.points.Size();
     if (auto added = input.points.TryAppend(points); !added) {
         return added;
     }
 
-    segment.end = input.points.Size();
-    MoveTerrainSplinePoints(Span<TerrainSplineCurvePoint>(input.points.Data() + segment.begin,
-                                                          segment.end - segment.begin),
-                            toTerrain);
+    item.end = input.points.Size();
+    MoveTerrainSplinePoints(
+        Span<TerrainSplineCurvePoint>(input.points.Data() + item.begin, item.end - item.begin),
+        toTerrain);
     Box<double> bounds = Box<double>::Empty();
-    for (const TerrainSplineCurvePoint& point : input.SegmentPoints(segment)) {
+    for (const TerrainSplineCurvePoint& point : input.PointsOf(item)) {
         bounds = bounds.ExpandedToInclude(point.left)
                      .ExpandedToInclude(point.right)
                      .ExpandedToInclude(point.falloffLeft)
@@ -178,14 +182,19 @@ Result<void> SplineAddSegment(Span<const TerrainSplineCurvePoint> points, const 
                      .ExpandedToInclude(point.layerFalloffRight);
     }
 
-    segment.minimum = Vec2d(math::Floor(bounds.min.x), math::Floor(bounds.min.y));
-    segment.maximum = Vec2d(math::Ceil(bounds.max.x), math::Ceil(bounds.max.y));
-    return input.segments.TryPushBack(segment);
+    if (item.isPoint) {
+        // 단면들이 점의 한쪽에 몰려 있으면 가운데가 그 상자 밖이다.
+        bounds = bounds.ExpandedToInclude(item.center);
+    }
+
+    item.minimum = Vec2d(math::Floor(bounds.min.x), math::Floor(bounds.min.y));
+    item.maximum = Vec2d(math::Ceil(bounds.max.x), math::Ceil(bounds.max.y));
+    return input.items.TryPushBack(item);
 }
 
-// 지형의 spline을 지형 좌표의 segment로 만든다. spline이 없으면 segment가 없다.
-Result<void> SplineReadSegments(World& world, TerrainWorldSubsystem& subsystem,
-                                const TerrainInfo& info, SplineRasterInput& input) noexcept {
+// 지형의 spline에서 그릴 것을 모은다. spline이 없으면 아무것도 없다.
+Result<void> SplineReadItems(World& world, TerrainWorldSubsystem& subsystem,
+                             const TerrainInfo& info, SplineRasterInput& input) noexcept {
     const ObjectHandle component = TerrainSplinesComponent::Find(world, info.Owner());
     IntVec2 minimum;
     IntVec2 maximum;
@@ -222,6 +231,24 @@ Result<void> SplineReadSegments(World& world, TerrainWorldSubsystem& subsystem,
             }
 
             const Mat4d toTerrain = splines.WorldMatrix() * toLocal.Value();
+            for (usize index = 0; index < network.points.Size(); ++index) {
+                const Span<const TerrainSplineCurvePoint> sides = shape.Value()->PointSides(index);
+                if (sides.Size() < TerrainSplineMinPointSides) {
+                    continue;
+                }
+
+                const TerrainSplinePointValues& values = network.points[index];
+                SplineRasterItem item;
+                item.isPoint = true;
+                item.center = MoveTerrainSplineLocation(values.location, toTerrain);
+                item.raises = values.raisesTerrain;
+                item.lowers = values.lowersTerrain;
+                item.layerName = values.layerName;
+                if (auto added = SplineAddItem(sides, toTerrain, item, input); !added) {
+                    return added;
+                }
+            }
+
             for (usize index = 0; index < network.segments.Size(); ++index) {
                 const Span<const TerrainSplineCurvePoint> points =
                     shape.Value()->SegmentPoints(index);
@@ -230,11 +257,11 @@ Result<void> SplineReadSegments(World& world, TerrainWorldSubsystem& subsystem,
                 }
 
                 const TerrainSplineSegmentValues& values = network.segments[index];
-                SplineRasterSegment segment;
-                segment.raises = values.raisesTerrain;
-                segment.lowers = values.lowersTerrain;
-                segment.layerName = values.layerName;
-                if (auto added = SplineAddSegment(points, toTerrain, segment, input); !added) {
+                SplineRasterItem item;
+                item.raises = values.raisesTerrain;
+                item.lowers = values.lowersTerrain;
+                item.layerName = values.layerName;
+                if (auto added = SplineAddItem(points, toTerrain, item, input); !added) {
                     return added;
                 }
             }
@@ -243,28 +270,28 @@ Result<void> SplineReadSegments(World& world, TerrainWorldSubsystem& subsystem,
         });
 }
 
-// segment마다 칠할 layer를 찾는다. 변조를 묻는 동안 에셋이 열릴 수 있어 World 객체를 빌리지 않은
+// 그릴 것마다 칠할 layer를 찾는다. 변조를 묻는 동안 에셋이 열릴 수 있어 World 객체를 빌리지 않은
 // 채 부른다.
 Result<void> SplineReadLayers(const TerrainInfo& info, TerrainSplineModulationSource& source,
                               SplineRasterInput& input,
                               TerrainSplineUpdateOutcome& outcome) noexcept {
-    for (SplineRasterSegment& segment : input.segments) {
-        auto layer = SplineFindLayer(info, segment.layerName, source, input, outcome);
+    for (SplineRasterItem& item : input.items) {
+        auto layer = SplineFindLayer(info, item.layerName, source, input, outcome);
         if (!layer) {
             return Result<void>::Failure(layer.Error());
         }
 
-        segment.layer = layer.Value();
+        item.layer = layer.Value();
     }
 
     return Result<void>::Success();
 }
 
-bool SplineTouches(const SplineRasterSegment& segment, const TerrainVertexRect& rect) noexcept {
-    return segment.minimum.x <= static_cast<double>(rect.max.x) &&
-           segment.maximum.x >= static_cast<double>(rect.min.x) &&
-           segment.minimum.y <= static_cast<double>(rect.max.y) &&
-           segment.maximum.y >= static_cast<double>(rect.min.y);
+bool SplineTouches(const SplineRasterItem& item, const TerrainVertexRect& rect) noexcept {
+    return item.minimum.x <= static_cast<double>(rect.max.x) &&
+           item.maximum.x >= static_cast<double>(rect.min.x) &&
+           item.minimum.y <= static_cast<double>(rect.max.y) &&
+           item.maximum.y >= static_cast<double>(rect.min.y);
 }
 
 template <class T>
@@ -321,10 +348,17 @@ Result<void> SplineMakeHeights(const SplineRasterInput& input, const TerrainVert
 
     const TerrainSplineHeightPlanes planes{SplineSpan(change.heights),
                                            SplineSpan(change.heightAlpha), SplineSpan(flags)};
-    for (const SplineRasterSegment& segment : input.segments) {
-        if (SplineTouches(segment, rect)) {
-            RasterizeTerrainSplineHeights(input.SegmentPoints(segment), segment.raises,
-                                          segment.lowers, rect, planes);
+    for (const SplineRasterItem& item : input.items) {
+        if (!SplineTouches(item, rect)) {
+            continue;
+        }
+
+        if (item.isPoint) {
+            RasterizeTerrainSplinePointHeights(item.center, input.PointsOf(item), item.raises,
+                                               item.lowers, rect, planes);
+        } else {
+            RasterizeTerrainSplineHeights(input.PointsOf(item), item.raises, item.lowers, rect,
+                                          planes);
         }
     }
 
@@ -370,8 +404,8 @@ Result<void> SplineMakeWeights(const SplineRasterInput& input, const TerrainEdit
         }
 
         bool isTouched = false;
-        for (const SplineRasterSegment& segment : input.segments) {
-            isTouched = isTouched || (segment.layer == layer && SplineTouches(segment, rect));
+        for (const SplineRasterItem& item : input.items) {
+            isTouched = isTouched || (item.layer == layer && SplineTouches(item, rect));
         }
 
         if (!isTouched) {
@@ -384,9 +418,17 @@ Result<void> SplineMakeWeights(const SplineRasterInput& input, const TerrainEdit
             return filled;
         }
 
-        for (const SplineRasterSegment& segment : input.segments) {
-            if (segment.layer == layer && SplineTouches(segment, rect)) {
-                RasterizeTerrainSplineWeights(input.SegmentPoints(segment), paint.modulation,
+        for (const SplineRasterItem& item : input.items) {
+            if (item.layer != layer || !SplineTouches(item, rect)) {
+                continue;
+            }
+
+            if (item.isPoint) {
+                RasterizeTerrainSplinePointWeights(item.center, input.PointsOf(item),
+                                                   paint.modulation, input.terrainMinimum, rect,
+                                                   SplineSpan(plane.weights));
+            } else {
+                RasterizeTerrainSplineWeights(input.PointsOf(item), paint.modulation,
                                               input.terrainMinimum, rect,
                                               SplineSpan(plane.weights));
             }
@@ -462,8 +504,8 @@ Result<void> SplineCollectChanges(TerrainWorldEdit& edit, const Guid& layerGuid,
         const TerrainVertexRect rect{base, IntVec2(base.x + quads, base.y + quads)};
         // alpha 평면이 없는 layer의 높이는 병합이 보지 않는다(마커 0).
         bool isTouched = !current->heightAlpha.IsEmpty() || !current->weights.IsEmpty();
-        for (const SplineRasterSegment& segment : input.segments) {
-            isTouched = isTouched || SplineTouches(segment, rect);
+        for (const SplineRasterItem& item : input.items) {
+            isTouched = isTouched || SplineTouches(item, rect);
         }
 
         if (!isTouched) {
@@ -575,7 +617,7 @@ Result<void> TerrainSplineLayerUpdate::Process(World& world, const Guid& terrain
     }
 
     SplineRasterInput input;
-    if (auto read = SplineReadSegments(world, *subsystem, *info, input); !read) {
+    if (auto read = SplineReadItems(world, *subsystem, *info, input); !read) {
         return read;
     }
 

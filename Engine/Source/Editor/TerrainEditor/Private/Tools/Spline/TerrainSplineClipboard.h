@@ -10,14 +10,14 @@
 
 namespace rocks {
 
-class NamePool;
+class World;
 
 // 복사한 spline을 OS 클립보드로 주고받는다(Docs/Design/Terrain 8.12.6절 — UE는
 // FPlatformApplicationMisc::ClipboardCopy). 가진 사본은 없다: 붙일 때마다 클립보드를 읽는다.
 //
 // 사용 예:
-//   if (clipboard.Write(copied, world.Objects().Names())) { ... }
-//   if (Optional<TerrainSplineNetwork> pasted = clipboard.Read(names)) { ... }
+//   if (clipboard.Write(copied, world)) { ... }
+//   if (Optional<TerrainSplineNetwork> pasted = clipboard.Read(world)) { ... }
 //
 // 창의 이벤트 스레드(편집기 UI 스레드) 전용이다.
 class TerrainSplineClipboard final {
@@ -30,11 +30,11 @@ public:
     bool HasSplines() const noexcept;
 
     // 넣지 못했으면 Error 로그와 거짓이다.
-    bool Write(const TerrainSplineNetwork& network, NamePool& names) const noexcept;
+    bool Write(const TerrainSplineNetwork& network, World& world) const noexcept;
 
     // 클립보드의 spline이다. 다른 것이 있으면 비어 있다. 잘못된 글이면 Error 로그와 함께 비어 있고,
     // 이을 수 없는 segment를 버렸으면 Warning을 남긴다.
-    Optional<TerrainSplineNetwork> Read(NamePool& names) const noexcept;
+    Optional<TerrainSplineNetwork> Read(World& world) const noexcept;
 
 private:
     ui::Platform platform_;

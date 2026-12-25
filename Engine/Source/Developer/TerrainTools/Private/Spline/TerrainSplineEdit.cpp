@@ -7,6 +7,7 @@
 #include "TerrainSplineComponentPlacement.h"
 #include "TerrainSplineEditWriter.h"
 #include "TerrainSplineOrientation.h"
+#include "TerrainSplineSockets.h"
 
 #include <Core/Containers/HashSet.h>
 #include <Core/Error.h>
@@ -39,12 +40,14 @@ constexpr uint32 SplineJoinedSegments = 2;
 struct SplineEnd {
     uint32 point = TerrainSplineSegmentValues::NoPoint;
     float tangentLength = 0.0f;
+    TerrainSplineSocket socket;
 };
 
 // point에서 본 segment의 먼 쪽 끝이다. point가 끝이 아니면 시작 쪽이 이쪽이라고 본다.
 SplineEnd FarSplineEnd(const TerrainSplineSegmentValues& values, uint32 point) noexcept {
-    return values.endPoint == point ? SplineEnd{values.startPoint, values.startTangentLength}
-                                    : SplineEnd{values.endPoint, values.endTangentLength};
+    return values.endPoint == point
+               ? SplineEnd{values.startPoint, values.startTangentLength, values.startSocket}
+               : SplineEnd{values.endPoint, values.endTangentLength, values.endSocket};
 }
 
 // 두 점을 t로 섞은 폭과 감쇠다. 자리와 회전은 부르는 쪽이 넣는다.
@@ -86,20 +89,22 @@ Result<Mat4d> SplineComponentToWorld(World& world, ObjectHandle terrain,
 
 } // namespace
 
-TerrainSplineEdit::TerrainSplineEdit(World& world, ObjectHandle terrain) noexcept
-    : world_(&world), terrain_(terrain), componentToWorld_(Mat4d::Identity()),
+TerrainSplineEdit::TerrainSplineEdit(World& world, ObjectHandle terrain,
+                                     TerrainSplineMeshSource* meshes) noexcept
+    : world_(&world), meshes_(meshes), terrain_(terrain), componentToWorld_(Mat4d::Identity()),
       points_(TerrainAllocator()), segments_(TerrainAllocator()),
       originalPoints_(TerrainAllocator()), originalSegments_(TerrainAllocator()),
       segmentOrigins_(TerrainAllocator()), removed_(TerrainAllocator()) {
 }
 
-Result<TerrainSplineEdit> TerrainSplineEdit::Open(World& world, ObjectHandle terrain) noexcept {
+Result<TerrainSplineEdit> TerrainSplineEdit::Open(World& world, ObjectHandle terrain,
+                                                  TerrainSplineMeshSource* meshes) noexcept {
     using Out = Result<TerrainSplineEdit>;
     if (auto owner = world.With<Terrain>(terrain, [](Terrain&) noexcept {}); !owner) {
         return Out::Failure(owner.Error());
     }
 
-    TerrainSplineEdit edit(world, terrain);
+    TerrainSplineEdit edit(world, terrain, meshes);
     edit.component_ = TerrainSplinesComponent::Find(world, terrain);
     auto matrix = SplineComponentToWorld(world, terrain, edit.component_);
     if (!matrix) {
@@ -273,7 +278,7 @@ Result<void> TerrainSplineEdit::SetSegment(uint32 segment,
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (!math::IsFinite(values.startTangentLength) || !math::IsFinite(values.endTangentLength)) {
+    if (!values.IsFinite()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -315,16 +320,12 @@ Result<uint32> TerrainSplineEdit::Join(uint32 start, uint32 end) noexcept {
         values = network_.segments[source];
     }
 
-    const float distance = static_cast<float>(
-        (network_.points[end].location - network_.points[start].location).Length());
-    if (!math::IsFinite(distance)) {
-        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
-    }
-
     values.startPoint = start;
     values.endPoint = end;
-    values.startTangentLength = distance;
-    values.endTangentLength = distance;
+    values.startSocket = TerrainSplineSocket{};
+    values.endSocket = TerrainSplineSocket{};
+    // 새 객체는 자기 이름에서 난수를 정한다.
+    values.randomSeed = 0;
     const usize count = network_.segments.Size() + 1;
     if (auto reserved = segments_.TryEnsureCapacity(count); !reserved) {
         return Result<uint32>::Failure(reserved.Error());
@@ -338,9 +339,28 @@ Result<uint32> TerrainSplineEdit::Join(uint32 start, uint32 end) noexcept {
         return Result<uint32>::Failure(added.Error());
     }
 
+    const uint32 made = static_cast<uint32>(count - 1);
+    if (meshes_ != nullptr) {
+        if (auto connected = ConnectNewTerrainSplineSegment(network_, made, *meshes_); !connected) {
+            (void)network_.segments.TryPopBack();
+            return Result<uint32>::Failure(connected.Error());
+        }
+    }
+
+    TerrainSplineSegmentValues& joined = network_.segments[made];
+    const float distance = static_cast<float>(
+        (TerrainSplineConnectionPlace(network_.points[end], joined.endSocket).location -
+         TerrainSplineConnectionPlace(network_.points[start], joined.startSocket).location)
+            .Length());
+    if (!math::IsFinite(distance)) {
+        (void)network_.segments.TryPopBack();
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    joined.startTangentLength = distance;
+    joined.endTangentLength = distance;
     (void)segments_.TryPushBack(ObjectHandle{});
     (void)segmentOrigins_.TryPushBack(NoIndex);
-    const uint32 made = static_cast<uint32>(count - 1);
     AutoFlipTangents(made);
     return Result<uint32>::Success(made);
 }
@@ -388,9 +408,11 @@ Result<void> TerrainSplineEdit::DeletePoint(uint32 point, bool isJoining,
         if (values.startPoint == point) {
             values.startPoint = far.point;
             values.startTangentLength = far.tangentLength;
+            values.startSocket = far.socket;
         } else {
             values.endPoint = far.point;
             values.endTangentLength = far.tangentLength;
+            values.endSocket = far.socket;
         }
 
         if (auto deleted = RemoveSegment(removed, false, point); !deleted) {
@@ -470,8 +492,10 @@ Result<uint32> TerrainSplineEdit::Split(uint32 segment, const Vec3d& location) n
     const TerrainSplinePointValues& start = network_.points[whole.startPoint];
     const TerrainSplinePointValues& end = network_.points[whole.endPoint];
     InterpCurve<Vec3d> curve(TerrainAllocator());
-    if (auto built = BuildTerrainSplineCurve(start, end, whole.startTangentLength,
-                                             whole.endTangentLength, curve);
+    if (auto built =
+            BuildTerrainSplineCurve(TerrainSplineConnectionPlace(start, whole.startSocket),
+                                    TerrainSplineConnectionPlace(end, whole.endSocket),
+                                    whole.startTangentLength, whole.endTangentLength, curve);
         !built) {
         return Out::Failure(built.Error());
     }
@@ -493,9 +517,12 @@ Result<uint32> TerrainSplineEdit::Split(uint32 segment, const Vec3d& location) n
     TerrainSplineSegmentValues after = whole;
     after.startTangentLength = tangentLength * (1.0f - t);
     after.endTangentLength = whole.endTangentLength * (1.0f - t);
+    after.startSocket = TerrainSplineSocket{};
+    after.randomSeed = 0;
     TerrainSplineSegmentValues before = whole;
     before.startTangentLength = whole.startTangentLength * t;
     before.endTangentLength = -tangentLength * t;
+    before.endSocket = TerrainSplineSocket{};
     if (!math::IsFinite(after.startTangentLength) || !math::IsFinite(before.endTangentLength)) {
         return Out::Failure(ErrorCode::InvalidArgument);
     }
@@ -538,8 +565,19 @@ void TerrainSplineEdit::Flip(uint32 segment) noexcept {
     const TerrainSplineSegmentValues before = values;
     values.startPoint = before.endPoint;
     values.startTangentLength = before.endTangentLength;
+    values.startSocket = before.endSocket;
     values.endPoint = before.startPoint;
     values.endTangentLength = before.startTangentLength;
+    values.endSocket = before.startSocket;
+}
+
+Result<void> TerrainSplineEdit::SetConnections(uint32 point, bool isAll) noexcept {
+    if (!HasPoint(point)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return meshes_ == nullptr ? Result<void>::Success()
+                              : ReconnectTerrainSplinePoint(network_, point, isAll, *meshes_);
 }
 
 void TerrainSplineEdit::AutoRotate(uint32 point, bool isForward) noexcept {
@@ -613,8 +651,7 @@ Result<usize> TerrainSplineEdit::CopyPart(Span<const uint32> points, Span<const 
 
         TerrainSplineSegmentValues values = network_.segments[segment];
         if (!isUsable(values.startPoint) || !isUsable(values.endPoint) ||
-            values.startPoint == values.endPoint || !math::IsFinite(values.startTangentLength) ||
-            !math::IsFinite(values.endTangentLength)) {
+            values.startPoint == values.endPoint || !values.IsFinite()) {
             ++skipped;
             continue;
         }
@@ -649,8 +686,7 @@ Result<void> TerrainSplineEdit::AddNetwork(const TerrainSplineNetwork& network) 
     for (const TerrainSplineSegmentValues& segment : network.segments) {
         if (segment.startPoint >= network.points.Size() ||
             segment.endPoint >= network.points.Size() || segment.startPoint == segment.endPoint ||
-            !math::IsFinite(segment.startTangentLength) ||
-            !math::IsFinite(segment.endTangentLength)) {
+            !segment.IsFinite()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }

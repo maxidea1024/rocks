@@ -58,7 +58,7 @@ Result<usize> CopyAllSplines(const TerrainSplineEdit& from, TerrainSplineNetwork
 
 Result<void> CopyTerrainSplines(World& world, ObjectHandle from, ObjectHandle to,
                                 TerrainChangeSink& sink) noexcept {
-    auto source = TerrainSplineEdit::Open(world, from);
+    auto source = TerrainSplineEdit::Open(world, from, nullptr);
     if (!source) {
         return SplineCopyFailed("reading them", source.Error());
     }
@@ -80,7 +80,7 @@ Result<void> CopyTerrainSplines(World& world, ObjectHandle from, ObjectHandle to
         return Result<void>::Success();
     }
 
-    auto target = TerrainSplineEdit::Open(world, to);
+    auto target = TerrainSplineEdit::Open(world, to, nullptr);
     if (!target) {
         return SplineCopyFailed("opening the new terrain", target.Error());
     }

@@ -24,7 +24,7 @@ constexpr double DamageSpacing = 30.0;
 // 한 줄로 이은 점 셋과 segment 둘이 있는 장면이다.
 struct DamageScene {
     DamageScene() noexcept {
-        auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner);
+        auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner, nullptr);
         if (!scene.ready || !opened) {
             return;
         }
@@ -58,7 +58,7 @@ struct DamageScene {
     }
 
     Result<TerrainSplineEdit> Open() noexcept {
-        return TerrainSplineEdit::Open(GetWorld(), scene.owner);
+        return TerrainSplineEdit::Open(GetWorld(), scene.owner, nullptr);
     }
 
     // change(objects, access, component)로 목록을 바로 고친다.

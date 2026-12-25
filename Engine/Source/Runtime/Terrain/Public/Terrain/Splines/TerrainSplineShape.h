@@ -37,6 +37,11 @@ public:
     // 점 하나의 모양이다. 그 점이 없어졌거나 값이 유한하지 않으면 null이다. 범위 밖은 Fatal이다.
     const TerrainSplineCurvePoint* Point(usize point) const noexcept;
 
+    // 점의 단면들이다(8.13.2절 — UE ULandscapeSplineControlPoint::Points). 메시가 있고 이어진
+    // segment가 있는 점은 연결마다 하나고, 점에서 본 yaw의 순서다. 다른 점은 Point와 같은
+    // 하나다. 그릴 수 없는 점은 비어 있다. 범위 밖은 Fatal이다.
+    Span<const TerrainSplineCurvePoint> PointSides(usize point) const noexcept;
+
     // segment를 나눈 점들이다. 만들지 못한 segment는 비어 있다. 범위 밖은 Fatal이다.
     Span<const TerrainSplineCurvePoint> SegmentPoints(usize segment) const noexcept;
 
@@ -50,6 +55,9 @@ public:
         return bounds_;
     }
 
+    // 점 하나의 단면들을 담는 같은 상자다. 만들지 못했으면 빈 상자다.
+    Box<double> PointBounds(usize point) const noexcept;
+
     // segment 하나의 같은 상자다. 만들지 못했으면 빈 상자다.
     Box<double> SegmentBounds(usize segment) const noexcept;
 
@@ -59,7 +67,13 @@ private:
         bool isValid = false;
     };
 
+    // network의 점 하나의 단면들을 pointSides_에 더한다.
+    Result<void> AddPointSides(const TerrainSplineNetwork& network, uint32 point) noexcept;
+
     Array<PointShape> points_;
+    // 점 i의 단면은 pointSides_의 [pointSideEnds_[i − 1], pointSideEnds_[i])다.
+    Array<TerrainSplineCurvePoint> pointSides_;
+    Array<usize> pointSideEnds_;
     Array<TerrainSplineCurvePoint> segmentPoints_;
     // segment i의 점은 segmentPoints_의 [segmentEnds_[i − 1], segmentEnds_[i])다.
     Array<usize> segmentEnds_;

@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Terrain/Splines/TerrainSplineCurvePoint.h>
 #include <Terrain/Splines/TerrainSplineNetwork.h>
+#include <Terrain/Splines/TerrainSplinePlace.h>
 #include <Terrain/Splines/TerrainSplineProfile.h>
 
 // 지형 spline의 곡선과 폭의 계산이다(Docs/Design/Terrain 8.12.2절 — UE LandscapeSplines.cpp와
@@ -20,14 +21,24 @@ inline constexpr float TerrainSplineResolution = 512.0f;
 // segment 하나를 나누는 수의 상한이다(UE UpdateSplinePoints).
 inline constexpr int32 MaxTerrainSplineSubdivisions = 1000;
 
+// point에 socket으로 이어진 끝의 자리다(8.13.2절 — UE GetConnectionLocationAndRotation). 점에
+// 메시가 없거나 socket의 이름이 비면 점의 자리와 회전이다. 자리에는 점 메시의 배율을 곱한다.
+ROCKS_TERRAIN_API TerrainSplinePlace TerrainSplineConnectionPlace(
+    const TerrainSplinePointValues& point, const TerrainSplineSocket& socket) noexcept;
+
 // 점 하나의 자리와 좌우다. 끝 감쇠 값은 1이다.
 ROCKS_TERRAIN_API TerrainSplineCurvePoint
 TerrainSplinePointShape(const TerrainSplinePointValues& point) noexcept;
 
-// 두 점을 잇는 곡선을 curve에 채운다(key 0이 시작, 1이 끝). 접선은 점 회전의 앞쪽 × 길이고, 끝 점
+// point에 이어진 끝 하나의 단면이다: 자리와 방향은 place고 폭과 감쇠는 점의 것이다. 끝 감쇠 값은
+// 1이다.
+ROCKS_TERRAIN_API TerrainSplineCurvePoint TerrainSplineConnectionShape(
+    const TerrainSplinePointValues& point, const TerrainSplinePlace& place) noexcept;
+
+// 두 자리를 잇는 곡선을 curve에 채운다(key 0이 시작, 1이 끝). 접선은 자리의 앞쪽 × 길이고, 끝
 // 쪽은 부호가 반대다. 오류: InvalidArgument(유한하지 않은 자리, 회전, 길이), 할당 실패.
-ROCKS_TERRAIN_API Result<void> BuildTerrainSplineCurve(const TerrainSplinePointValues& start,
-                                                       const TerrainSplinePointValues& end,
+ROCKS_TERRAIN_API Result<void> BuildTerrainSplineCurve(const TerrainSplinePlace& start,
+                                                       const TerrainSplinePlace& end,
                                                        float startTangentLength,
                                                        float endTangentLength,
                                                        InterpCurve<Vec3d>& curve) noexcept;

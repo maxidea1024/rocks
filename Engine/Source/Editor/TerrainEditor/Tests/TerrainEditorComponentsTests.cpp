@@ -162,7 +162,7 @@ TEST(TerrainEditorComponents_UndoPaintedLayers) {
     OpsSetHeightAlpha(world, editor.scene.component, OpsUpper, OpsUpperHeightAlpha);
     OpsPaintTable paint;
     TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
-                             TerrainTestSplineModulation());
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     TerrainEditorChangeSink sink(editor.History(), world);
     REQUIRE(merge.Attach());
     const Guid guid = OpsTerrainGuid();

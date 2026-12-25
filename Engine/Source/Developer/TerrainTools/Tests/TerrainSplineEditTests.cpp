@@ -118,7 +118,7 @@ EditCounts EditCountsOf(OpsScene& scene) noexcept {
 TEST(Terrain_SplineEditJoins) {
     OpsScene scene;
     REQUIRE(scene.ready);
-    auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner);
+    auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner, nullptr);
     REQUIRE(opened);
     TerrainSplineEdit& edit = opened.Value();
     const uint32 a = EditAdd(edit, EditPoint(0.0, 0.0));
@@ -155,7 +155,7 @@ TEST(Terrain_SplineEditJoins) {
 TEST(Terrain_SplineEditRefusesBadValues) {
     OpsScene scene;
     REQUIRE(scene.ready);
-    auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner);
+    auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner, nullptr);
     REQUIRE(opened);
     TerrainSplineEdit& edit = opened.Value();
     TerrainSplinePointValues bad = EditPoint(0.0, 0.0);
@@ -182,7 +182,7 @@ TEST(Terrain_SplineEditRefusesBadValues) {
     CHECK(edit.Network().points.Size() == 2 && edit.Network().segments.Size() == 1);
     CHECK(edit.Network().points[a] == EditPoint(0.0, 0.0));
     CHECK(EditTangents(edit, segment, 10.0, -10.0));
-    CHECK(TerrainSplineEdit::Open(scene.GetWorld(), scene.component).Error() ==
+    CHECK(TerrainSplineEdit::Open(scene.GetWorld(), scene.component, nullptr).Error() ==
           ErrorCode::TypeMismatch);
 }
 
@@ -190,7 +190,7 @@ TEST(Terrain_SplineEditRefusesBadValues) {
 TEST(Terrain_SplineEditSplits) {
     OpsScene scene;
     REQUIRE(scene.ready);
-    auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner);
+    auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner, nullptr);
     REQUIRE(opened);
     TerrainSplineEdit& edit = opened.Value();
     TerrainSplinePointValues start = EditPoint(0.0, 0.0);
@@ -228,7 +228,7 @@ TEST(Terrain_SplineEditSplits) {
 TEST(Terrain_SplineEditDeletes) {
     OpsScene scene;
     REQUIRE(scene.ready);
-    auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner);
+    auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner, nullptr);
     REQUIRE(opened);
     TerrainSplineEdit& edit = opened.Value();
     const uint32 a = EditAdd(edit, EditPoint(0.0, 0.0));
@@ -263,7 +263,7 @@ TEST(Terrain_SplineEditTurns) {
     OpsScene scene;
     REQUIRE(scene.ready);
     for (const bool isForward : {false, true}) {
-        auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner);
+        auto opened = TerrainSplineEdit::Open(scene.GetWorld(), scene.owner, nullptr);
         REQUIRE(opened);
         TerrainSplineEdit& edit = opened.Value();
         const uint32 a = EditAdd(edit, EditPoint(0.0, 0.0));
@@ -306,7 +306,7 @@ TEST(Terrain_SplineEditMakesComponent) {
     REQUIRE(world.With<SceneComponent>(root.Value(), [](SceneComponent& component) noexcept {
         return component.SetRelativeScale(Vec3d(100.0, 100.0, 50.0));
     }));
-    auto opened = TerrainSplineEdit::Open(world, scene.owner);
+    auto opened = TerrainSplineEdit::Open(world, scene.owner, nullptr);
     REQUIRE(opened);
     TerrainSplineEdit& edit = opened.Value();
     CHECK(edit.Network().points.IsEmpty());
@@ -352,7 +352,7 @@ TEST(Terrain_SplineEditAppliesChanges) {
     ObjectHandle points[3];
     ObjectHandle segments[2];
     {
-        auto opened = TerrainSplineEdit::Open(world, scene.owner);
+        auto opened = TerrainSplineEdit::Open(world, scene.owner, nullptr);
         REQUIRE(opened);
         TerrainSplineEdit& edit = opened.Value();
         for (uint32 index = 0; index < 3; ++index) {
@@ -370,7 +370,7 @@ TEST(Terrain_SplineEditAppliesChanges) {
     }
 
     {
-        auto opened = TerrainSplineEdit::Open(world, scene.owner);
+        auto opened = TerrainSplineEdit::Open(world, scene.owner, nullptr);
         REQUIRE(opened);
         TerrainSplineEdit& edit = opened.Value();
         CHECK(edit.FindPoint(points[2]) == 2 && edit.FindSegment(segments[1]) == 1);
@@ -386,16 +386,17 @@ TEST(Terrain_SplineEditAppliesChanges) {
         CHECK(edit.PointAt(0) == points[0] && edit.SegmentAt(0) == segments[0]);
         CHECK(edit.SegmentAt(2) == segments[1] && !edit.SegmentAt(1).IsNull());
         CHECK(world.With<TerrainSplinePoint>(points[0], [&](TerrainSplinePoint& point) noexcept {
-            CHECK(point.Values() == moved);
+            const auto kept = point.Values();
+            CHECK(kept && kept.Value() == moved);
         }));
-        auto again = TerrainSplineEdit::Open(world, scene.owner);
+        auto again = TerrainSplineEdit::Open(world, scene.owner, nullptr);
         REQUIRE(again);
         CHECK(again.Value().Network().IsSame(edit.Network()));
         CHECK(again.Value().SegmentAt(1) == edit.SegmentAt(1));
     }
 
     {
-        auto opened = TerrainSplineEdit::Open(world, scene.owner);
+        auto opened = TerrainSplineEdit::Open(world, scene.owner, nullptr);
         REQUIRE(opened);
         TerrainSplineEdit& edit = opened.Value();
         REQUIRE(edit.DeletePoint(1, false, true));
@@ -418,7 +419,9 @@ TEST(Terrain_SplineEditRefusesStale) {
     REQUIRE(scene.ready);
     World& world = scene.GetWorld();
     TerrainDiscardChangeSink sink;
-    const auto open = [&]() noexcept { return TerrainSplineEdit::Open(world, scene.owner); };
+    const auto open = [&]() noexcept {
+        return TerrainSplineEdit::Open(world, scene.owner, nullptr);
+    };
     auto early = open();
     auto first = open();
     REQUIRE(early && first);
@@ -455,14 +458,14 @@ TEST(Terrain_SplineEditCleansFailedWrite) {
             REQUIRE(scene.ready);
             World& world = scene.GetWorld();
             if (hasComponent) {
-                auto opened = TerrainSplineEdit::Open(world, scene.owner);
+                auto opened = TerrainSplineEdit::Open(world, scene.owner, nullptr);
                 REQUIRE(opened);
                 (void)EditAdd(opened.Value(), EditPoint(0.0, 50.0));
                 TerrainDiscardChangeSink sink;
                 REQUIRE(opened.Value().Apply(sink));
             }
 
-            auto opened = TerrainSplineEdit::Open(world, scene.owner);
+            auto opened = TerrainSplineEdit::Open(world, scene.owner, nullptr);
             REQUIRE(opened);
             TerrainSplineEdit& edit = opened.Value();
             const uint32 a = EditAdd(edit, EditPoint(0.0, 0.0));

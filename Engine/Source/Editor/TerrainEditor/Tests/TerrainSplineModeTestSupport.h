@@ -159,7 +159,7 @@ struct SplineModeScene : SculptModeScene {
     // --- 지금 레벨의 spline
 
     Optional<TerrainSplineEdit> Open() noexcept {
-        auto opened = TerrainSplineEdit::Open(tools.setup.GetWorld(), Owner());
+        auto opened = TerrainSplineEdit::Open(tools.setup.GetWorld(), Owner(), nullptr);
         CHECK(opened);
         return opened ? Optional<TerrainSplineEdit>(Move(opened.Value()))
                       : Optional<TerrainSplineEdit>();
@@ -249,7 +249,7 @@ struct SplineModeScene : SculptModeScene {
     bool Edit(const Change& change, ObjectHandle owner = {}) noexcept {
         editor::TransactionScope scope(Level(), "Test Edit");
         World& world = tools.setup.GetWorld();
-        auto opened = TerrainSplineEdit::Open(world, owner.IsNull() ? Owner() : owner);
+        auto opened = TerrainSplineEdit::Open(world, owner.IsNull() ? Owner() : owner, nullptr);
         TerrainEditorChangeSink sink(Level(), world);
         if (!opened || !change(opened.Value()) || !sink.BeginOperation()) {
             return false;

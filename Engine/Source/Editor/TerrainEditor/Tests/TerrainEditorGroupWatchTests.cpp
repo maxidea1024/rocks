@@ -61,7 +61,7 @@ struct WatchScene {
                         rocks::config::ConfigContext* settings = nullptr) noexcept
         : editor(OpsLayerCount, false, false, settings),
           merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
-                TerrainTestSplineModulation()) {
+                TerrainTestSplineModulation(), TerrainTestSplineMeshes()) {
         if (!editor.ready) {
             return;
         }

@@ -25,6 +25,7 @@
 #include <TerrainEditor/TerrainEditorLayerColors.h>
 #include <TerrainEditor/TerrainEditorLayerHardness.h>
 #include <TerrainEditor/TerrainEditorPaintLayers.h>
+#include <TerrainEditor/TerrainEditorSplineMeshes.h>
 #include <TerrainEditor/TerrainEditorSplineModulation.h>
 #include <TerrainTools/Files/TerrainFileFormatRegistry.h>
 
@@ -202,6 +203,11 @@ public:
     }
 
     // Visibility 도구가 구멍을 낼 수 있는 component인지 묻는 곳이다(8.9.6절). 편집 모드가 쓴다.
+    // spline 점 메시의 socket을 읽는 곳이다(8.13.3절).
+    TerrainSplineMeshSource& SplineMeshes() noexcept {
+        return splineMeshes_;
+    }
+
     TerrainEditorHoleMasks& HoleMasks() noexcept {
         return holeMasks_;
     }
@@ -255,6 +261,7 @@ private:
     TerrainEditorLayerHardness layerHardness_;
     TerrainEditorBrushImages brushImages_;
     TerrainEditorSplineModulation splineModulation_;
+    TerrainEditorSplineMeshes splineMeshes_;
     TerrainEditorHoleMasks holeMasks_;
     TerrainEditorGrassMaterials grassMaterials_;
     TerrainEditorGrassTypes grassTypes_;

@@ -8,21 +8,29 @@
 #include "TerrainSplineEditWriter.h"
 
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
+#include <Collision/BodyCollisionDefaults.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
+#include <Core/Hash/Fnv1a.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <Object/EditObjects.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/ValueCopy.h>
+#include <Object/ValueSame.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/Terrain.h>
+#include <Terrain/Splines/TerrainSplineMeshSettings.generated.h>
 #include <Terrain/Splines/TerrainSplinePoint.generated.h>
 #include <Terrain/Splines/TerrainSplinePoint.h>
 #include <Terrain/Splines/TerrainSplineSegment.generated.h>
 #include <Terrain/Splines/TerrainSplineSegment.h>
+#include <Terrain/Splines/TerrainSplineSegmentMesh.generated.h>
 #include <Terrain/Splines/TerrainSplinesComponent.generated.h>
 #include <Terrain/Splines/TerrainSplinesComponent.h>
 #include <Terrain/TerrainAllocator.h>
@@ -36,7 +44,7 @@ namespace rocks {
 namespace {
 
 // 한 객체의 편집에 드는 필드 수의 상한이다(점의 필드 수).
-constexpr usize SplineMaxFields = 10;
+constexpr usize SplineMaxFields = 18;
 
 // 새 객체 이름의 앞부분이다(뒤에 번호).
 constexpr StringView SplinePointName("TerrainSplinePoint");
@@ -46,8 +54,21 @@ constexpr StringView SplineSegmentName("TerrainSplineSegment");
 struct SplinePointField {
     StringView name;
     bool (*isSame)(const TerrainSplinePointValues& a, const TerrainSplinePointValues& b) noexcept;
-    void (*write)(TerrainSplinePoint& point, const TerrainSplinePointValues& values) noexcept;
+    Result<void> (*write)(TerrainSplinePoint& point,
+                          const TerrainSplinePointValues& values) noexcept;
 };
+
+// value를 field에 복사한다. field의 할당기는 그대로다. 오류: 할당 실패(바뀌지 않는다).
+template <class T>
+Result<void> CopySplineField(T& field, const T& value) noexcept {
+    if constexpr (requires { field.collision.profileName; }) {
+        return detail::TryCopyValue(field, value, field.collision.profileName.GetAllocator());
+    } else if constexpr (requires { field.objectPath; }) {
+        return field.TryAssign(value);
+    } else {
+        return detail::TryCopyValue(field, value, field.GetAllocator());
+    }
+}
 
 template <auto Field, auto Value>
 constexpr SplinePointField MakeSplinePointField(StringView name) noexcept {
@@ -57,11 +78,25 @@ constexpr SplinePointField MakeSplinePointField(StringView name) noexcept {
             },
             [](TerrainSplinePoint& point, const TerrainSplinePointValues& values) noexcept {
                 point.*Field = values.*Value;
+                return Result<void>::Success();
+            }};
+}
+
+// 점의 메시 값 하나다.
+template <auto Field, auto Value>
+constexpr SplinePointField MakeSplineMeshField(StringView name) noexcept {
+    return {name,
+            [](const TerrainSplinePointValues& a, const TerrainSplinePointValues& b) noexcept {
+                return detail::SameValue(a.mesh.Get().*Value, b.mesh.Get().*Value);
+            },
+            [](TerrainSplinePoint& point, const TerrainSplinePointValues& values) noexcept {
+                return CopySplineField(point.*Field, values.mesh.Get().*Value);
             }};
 }
 
 using SplinePoint = TerrainSplinePoint;
 using SplineValues = TerrainSplinePointValues;
+using SplineMesh = TerrainSplinePointMesh;
 
 const SplinePointField SplinePointFields[] = {
     MakeSplinePointField<&SplinePoint::location, &SplineValues::location>("location"),
@@ -79,6 +114,17 @@ const SplinePointField SplinePointFields[] = {
     MakeSplinePointField<&SplinePoint::rightSideLayerFalloffFactor,
                          &SplineValues::rightSideLayerFalloffFactor>("rightSideLayerFalloffFactor"),
     MakeSplinePointField<&SplinePoint::endFalloff, &SplineValues::endFalloff>("endFalloff"),
+    MakeSplinePointField<&SplinePoint::layerName, &SplineValues::layerName>("layerName"),
+    MakeSplinePointField<&SplinePoint::raisesTerrain, &SplineValues::raisesTerrain>(
+        "raisesTerrain"),
+    MakeSplinePointField<&SplinePoint::lowersTerrain, &SplineValues::lowersTerrain>(
+        "lowersTerrain"),
+    MakeSplinePointField<&SplinePoint::meshOffset, &SplineValues::meshOffset>("meshOffset"),
+    MakeSplinePointField<&SplinePoint::meshScale, &SplineValues::meshScale>("meshScale"),
+    MakeSplineMeshField<&SplinePoint::mesh, &SplineMesh::mesh>("mesh"),
+    MakeSplineMeshField<&SplinePoint::materialOverrides, &SplineMesh::materialOverrides>(
+        "materialOverrides"),
+    MakeSplineMeshField<&SplinePoint::rendering, &SplineMesh::rendering>("rendering"),
 };
 
 static_assert(sizeof(SplinePointFields) / sizeof(SplinePointFields[0]) == SplineMaxFields);
@@ -91,6 +137,10 @@ bool IsSameSplinePoint(const TerrainSplinePointValues& a,
 
 bool IsSameSplineLength(float a, float b) noexcept {
     return a == b || (!math::IsFinite(a) && !math::IsFinite(b));
+}
+
+bool IsSameSplineSocket(const TerrainSplineSocket& a, const TerrainSplineSocket& b) noexcept {
+    return a == b || (a.name == b.name && !a.IsFinite() && !b.IsFinite());
 }
 
 // 길이는 위 규칙으로, 다른 값은 ==로 견준다.
@@ -108,8 +158,10 @@ bool IsSameSplineSegment(const TerrainSplineSegmentValues& a,
     return a.startPoint == b.startPoint && a.endPoint == b.endPoint &&
            IsSameSplineLength(a.startTangentLength, b.startTangentLength) &&
            IsSameSplineLength(a.endTangentLength, b.endTangentLength) &&
-           a.layerName == b.layerName && a.raisesTerrain == b.raisesTerrain &&
-           a.lowersTerrain == b.lowersTerrain;
+           IsSameSplineSocket(a.startSocket, b.startSocket) &&
+           IsSameSplineSocket(a.endSocket, b.endSocket) && a.layerName == b.layerName &&
+           a.raisesTerrain == b.raisesTerrain && a.lowersTerrain == b.lowersTerrain &&
+           a.randomSeed == b.randomSeed && a.meshes == b.meshes;
 }
 
 bool IsSameSplineList(Span<const ObjectHandle> a, Span<const ObjectHandle> b) noexcept {
@@ -180,16 +232,24 @@ struct SplinePointWrite {
 
 EditWrite WriteSplinePoint(void* user, ObjectHandle object, uint32) noexcept {
     const auto& write = *static_cast<const SplinePointWrite*>(user);
-    return SplineWritten(write.world.With<TerrainSplinePoint>(
-                             object,
-                             [&](TerrainSplinePoint& point) noexcept {
-                                 for (const SplinePointField& field : SplinePointFields) {
-                                     if (!field.isSame(write.before, write.after)) {
-                                         field.write(point, write.after);
-                                     }
-                                 }
-                             }),
-                         EditWriteState::NotWritten);
+    EditWriteState failedState = EditWriteState::NotWritten;
+    auto written = write.world.With<TerrainSplinePoint>(
+        object, [&](TerrainSplinePoint& point) noexcept -> Result<void> {
+            for (const SplinePointField& field : SplinePointFields) {
+                if (field.isSame(write.before, write.after)) {
+                    continue;
+                }
+
+                if (auto set = field.write(point, write.after); !set) {
+                    return set;
+                }
+
+                failedState = EditWriteState::Partial;
+            }
+
+            return Result<void>::Success();
+        });
+    return SplineWritten(written, failedState);
 }
 
 // segment 하나의 쓰기다. before가 null이면(새 segment) 모두 넣고, 아니면 달라진 것만 넣는다:
@@ -231,12 +291,33 @@ Result<void> FillSplineSegment(const SplineSegmentWrite& write, ObjectHandle obj
                     field = values.*value;
                 }
             };
+            const auto putSocket = [before, &values](TerrainSplineConnection& end,
+                                                     auto socket) noexcept {
+                if (before == nullptr || !IsSameSplineSocket(before->*socket, values.*socket)) {
+                    end.socketName = (values.*socket).name;
+                    end.socketLocation = (values.*socket).location;
+                    end.socketRotation = (values.*socket).rotation;
+                }
+            };
             put(segment.start.tangentLength, &TerrainSplineSegmentValues::startTangentLength);
             put(segment.end.tangentLength, &TerrainSplineSegmentValues::endTangentLength);
+            putSocket(segment.start, &TerrainSplineSegmentValues::startSocket);
+            putSocket(segment.end, &TerrainSplineSegmentValues::endSocket);
             put(segment.layerName, &TerrainSplineSegmentValues::layerName);
             put(segment.raisesTerrain, &TerrainSplineSegmentValues::raisesTerrain);
             put(segment.lowersTerrain, &TerrainSplineSegmentValues::lowersTerrain);
-            return Result<void>::Success();
+            put(segment.randomSeed, &TerrainSplineSegmentValues::randomSeed);
+            const TerrainSplineSegmentMeshes& from =
+                before == nullptr ? TerrainSplineSegmentMeshes::Default() : *before->meshes;
+            if (!detail::SameValue(from.meshes, values.meshes->meshes)) {
+                if (auto copied = CopySplineField(segment.meshes, values.meshes->meshes); !copied) {
+                    return copied;
+                }
+            }
+
+            return detail::SameValue(from.rendering, values.meshes->rendering)
+                       ? Result<void>::Success()
+                       : CopySplineField(segment.rendering, values.meshes->rendering);
         });
 }
 
@@ -271,6 +352,14 @@ EditWrite WriteSplineLists(void* user, ObjectHandle object, uint32) noexcept {
     return SplineWritten(written, failedState);
 }
 
+// 새 segment의 난수 시작이다. 이름에서 정해 같은 조작이 같은 메시를 고른다. 0은 "아직 정하지
+// 않음"이라 내지 않는다.
+int32 SplineSeedOf(StringView name) noexcept {
+    // UE RandomSeed처럼 음수가 아닌 값이다.
+    const uint32 seed = Fnv1a32(name) & static_cast<uint32>(NumericLimits<int32>::Max());
+    return seed == 0 ? 1 : static_cast<int32>(seed);
+}
+
 // outer 아래 비어 있는 이름을 고르며 하위 객체를 만든다. 번호는 firstNumber부터 하나씩 올라가 많은
 // 객체를 만들어도 이름을 처음부터 다시 찾지 않는다.
 class SplineObjectMaker {
@@ -281,7 +370,8 @@ public:
           number_(firstNumber) {
     }
 
-    Result<ObjectHandle> Make() noexcept {
+    // seed가 있으면 이름에서 구한 난수 시작을 거기 적는다.
+    Result<ObjectHandle> Make(int32* seed = nullptr) noexcept {
         for (;; ++number_) {
             auto name = TryFormat(TerrainAllocator(), "{}_{}", name_, static_cast<uint64>(number_));
             if (!name) {
@@ -294,6 +384,10 @@ public:
             }
 
             if (!taken.Value()) {
+                if (seed != nullptr) {
+                    *seed = SplineSeedOf(name.Value().View());
+                }
+
                 ++number_;
                 return sink_.CreateSubobject(world_, outer_, type_, name.Value().View());
             }
@@ -419,9 +513,9 @@ Result<void> TerrainSplineEditWriter::CheckValues() noexcept {
             continue;
         }
 
-        if (!math::IsFinite(values.startTangentLength) ||
-            !math::IsFinite(values.endTangentLength)) {
-            return Failed("use a tangent length that is not finite", ErrorCode::InvalidArgument);
+        if (!values.IsFinite()) {
+            return Failed("use a tangent length or a socket that is not finite",
+                          ErrorCode::InvalidArgument);
         }
     }
 
@@ -570,14 +664,16 @@ Result<void> TerrainSplineEditWriter::MakeSegments() noexcept {
             return Failed("create a segment", reserved.Error());
         }
 
-        auto made = maker.Make();
+        int32 seed = 0;
+        auto made = maker.Make(&seed);
         if (!made) {
             return Failed("create a segment", made.Error());
         }
 
         (void)made_.TryPushBack(made.Value());
         edit_.segments_[index] = made.Value();
-        const TerrainSplineSegmentValues& values = edit_.network_.segments[index];
+        TerrainSplineSegmentValues& values = edit_.network_.segments[index];
+        values.randomSeed = values.randomSeed == 0 ? seed : values.randomSeed;
         const SplineSegmentWrite write{world_, nullptr, values, edit_.PointAt(values.startPoint),
                                        edit_.PointAt(values.endPoint)};
         if (auto filled = FillSplineSegment(write, made.Value()); !filled) {
@@ -635,13 +731,19 @@ Result<void> TerrainSplineEditWriter::WriteSegments() noexcept {
             bool isChanged;
         };
         const Change changes[] = {
-            {"start", before.startPoint != after.startPoint ||
-                          !IsSameSplineLength(before.startTangentLength, after.startTangentLength)},
+            {"start",
+             before.startPoint != after.startPoint ||
+                 !IsSameSplineLength(before.startTangentLength, after.startTangentLength) ||
+                 !IsSameSplineSocket(before.startSocket, after.startSocket)},
             {"end", before.endPoint != after.endPoint ||
-                        !IsSameSplineLength(before.endTangentLength, after.endTangentLength)},
+                        !IsSameSplineLength(before.endTangentLength, after.endTangentLength) ||
+                        !IsSameSplineSocket(before.endSocket, after.endSocket)},
             {"layerName", before.layerName != after.layerName},
             {"raisesTerrain", before.raisesTerrain != after.raisesTerrain},
             {"lowersTerrain", before.lowersTerrain != after.lowersTerrain},
+            {"randomSeed", before.randomSeed != after.randomSeed},
+            {"meshes", !detail::SameValue(before.meshes->meshes, after.meshes->meshes)},
+            {"rendering", !detail::SameValue(before.meshes->rendering, after.meshes->rendering)},
         };
         SplineFieldItems<TerrainSplineSegment> fields;
         for (const Change& change : changes) {

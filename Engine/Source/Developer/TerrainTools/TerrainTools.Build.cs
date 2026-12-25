@@ -20,6 +20,7 @@ using Rocks.Build.Rules;
 // Stage TN10a2 adds the raster of the terrain splines and the update of the spline edit layer (TerrainTools/Spline).
 // Stages TN12a2 and TN12a3 add the cook of the terrain components of a level and their collision (TerrainTools/Cook).
 // Stage TN11e1 adds the grass maps to the cooked components and the cook processor of the grass types.
+// Stage TN10b1 adds the sockets of the control point meshes to the spline edits (TerrainSplineMeshSource) and to the spline text.
 // Games carry only cooked data, so none of this is in the runtime Terrain module.
 public sealed class TerrainTools : EngineModuleRules
 {
@@ -35,13 +36,15 @@ public sealed class TerrainTools : EngineModuleRules
     // Localization: the messages of the height files (TerrainFileReport) are Text. MetaSchema: the reflected sculpt settings
     // (TerrainSculptValues — section 8.9.3) that the editor shows and saves. LevelAssetsEditor: the component data cooker the
     // product cook registers (TerrainComponentDataCooker — section 9.7.3) and the level node tag hook. Physics: the settings the
-    // cooked collision shapes are built with (TerrainCollisionDataCooker — section 9.7.4).
-    protected override string[] PublicDependencies => ["Core", "Localization", "MetaSchema", "ObjectRuntime", "AssetRuntime", "LevelAssetsEditor", "Physics", "Terrain", "World"];
+    // cooked collision shapes are built with (TerrainCollisionDataCooker — section 9.7.4). Mesh: the static mesh references whose
+    // sockets the spline edits ask for (TerrainSplineMeshSource — section 8.13.3).
+    protected override string[] PublicDependencies => ["Core", "Localization", "MetaSchema", "ObjectRuntime", "AssetRuntime", "LevelAssetsEditor", "Mesh", "Physics", "Terrain", "World"];
 
     // AssetDatabase: TerrainPackageLayers opens the paint layer assets as editor packages (section 14.7.5). AssetNugget: the
     // keys of the cooked component rows. RenderData: the height block layout of the terrain render values
-    // (Docs/Design/Renderer section 45.2.12). RasterCodec: the PNG height files. Compression: the clipboard
+    // (Docs/Design/Renderer section 45.2.12). RasterCodec: the PNG height files. ReflectionText: the mesh settings in the
+    // spline text (TerrainSplineText). Compression: the clipboard
     // text of a copied region (TerrainRegionText). TerrainMaterial, MaterialCook, MaterialSchema, Material: the terrain cook reads
     // the grass outputs of the terrain material to check the saved grass maps (section 6.8.2).
-    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "Compression", "Material", "MaterialCook", "MaterialSchema", "RasterCodec", "RenderData", "TerrainMaterial"];
+    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "Compression", "Material", "MaterialCook", "MaterialSchema", "RasterCodec", "ReflectionText", "RenderData", "TerrainMaterial"];
 }

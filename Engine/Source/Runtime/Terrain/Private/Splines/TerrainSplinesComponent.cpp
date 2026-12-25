@@ -120,6 +120,10 @@ Result<void> MarkSplineIndices(Array<bool>& marks, usize count,
     return Result<void>::Success();
 }
 
+TerrainSplineSocket SplineSocketOf(const TerrainSplineConnection& connection) noexcept {
+    return {connection.socketName, connection.socketLocation, connection.socketRotation};
+}
+
 // 목록에 남은 객체가 없어진 오류다. 빈 자리와 같게 다룬다.
 bool IsGoneSplineObject(ErrorCode error) noexcept {
     return error == ErrorCode::Destroyed || error == ErrorCode::StaleHandle;
@@ -152,7 +156,7 @@ Result<void> TerrainSplinesComponent::CopyNetwork(TerrainSplineNetwork& out) con
             auto read = world.With<TerrainSplinePoint>(
                 handle, [](TerrainSplinePoint& point) noexcept { return point.Values(); });
             if (read) {
-                values = read.Value();
+                values = Move(read.Value());
             } else if (!IsGoneSplineObject(read.Error())) {
                 return Result<void>::Failure(read.Error());
             }
@@ -172,14 +176,24 @@ Result<void> TerrainSplinesComponent::CopyNetwork(TerrainSplineNetwork& out) con
         TerrainSplineSegmentValues values;
         if (!handle.IsNull()) {
             auto read = world.With<TerrainSplineSegment>(
-                handle, [&](TerrainSplineSegment& segment) noexcept {
+                handle, [&](TerrainSplineSegment& segment) noexcept -> Result<void> {
+                    auto meshes = segment.ShareMeshes();
+                    if (!meshes) {
+                        return Result<void>::Failure(meshes.Error());
+                    }
+
                     values.startPoint = indexOf(segment.start.point.Handle());
                     values.endPoint = indexOf(segment.end.point.Handle());
                     values.startTangentLength = segment.start.tangentLength;
                     values.endTangentLength = segment.end.tangentLength;
+                    values.startSocket = SplineSocketOf(segment.start);
+                    values.endSocket = SplineSocketOf(segment.end);
                     values.layerName = segment.layerName;
                     values.raisesTerrain = segment.raisesTerrain;
                     values.lowersTerrain = segment.lowersTerrain;
+                    values.randomSeed = segment.randomSeed;
+                    values.meshes = Move(meshes.Value());
+                    return Result<void>::Success();
                 });
             if (!read && !IsGoneSplineObject(read.Error())) {
                 return Result<void>::Failure(read.Error());
@@ -319,23 +333,31 @@ TerrainSplinesComponent::CollectVisualizerLines(RenderVisualizerLines& out) cons
         const bool isSelected = IsPointHighlighted(index);
         const Color color = isSelected ? out.SelectionColor() : TerrainSplineLineColor;
         const Vec3d center = toWorld.TransformPoint(point->center);
+        const Span<const TerrainSplineCurvePoint> sides = shape.PointSides(index);
         if (auto added = out.AddPoint(center, color, TerrainSplinePointPixels); !added) {
             return added;
         }
 
-        if (auto added = output.Add(point->left, point->right, color); !added) {
-            return added;
+        // 메시가 있으면 이어진 자리마다 폭의 선이 하나다.
+        for (const TerrainSplineCurvePoint& section : sides) {
+            if (auto added = output.Add(section.left, section.right, color); !added) {
+                return added;
+            }
+
+            if (!isShownForTool_) {
+                continue;
+            }
+
+            for (const auto& [side, falloff] : {SplineEdge{section.left, section.falloffLeft},
+                                                SplineEdge{section.right, section.falloffRight}}) {
+                if (auto added = output.AddDashed(falloff, side, color); !added) {
+                    return added;
+                }
+            }
         }
 
         if (!isShownForTool_) {
             continue;
-        }
-
-        for (const auto& [side, falloff] : {SplineEdge{point->left, point->falloffLeft},
-                                            SplineEdge{point->right, point->falloffRight}}) {
-            if (auto added = output.AddDashed(falloff, side, color); !added) {
-                return added;
-            }
         }
 
         if (!(icon_.halfSize > 0.0)) {

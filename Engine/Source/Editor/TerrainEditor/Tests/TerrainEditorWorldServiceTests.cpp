@@ -585,7 +585,7 @@ TEST(TerrainEditor_PaintLayersChangedUnused) {
     REQUIRE(editor.ready);
     OpsNoPaintLayers paint;
     TerrainEditorMerge merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
-                             TerrainTestSplineModulation());
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     const AssetId grass[] = {OpsGrass};
     merge.ReservePaintLayersChanged(grass);
@@ -879,7 +879,7 @@ TEST(TerrainEditor_ModifiedProxiesWithoutTracker) {
     CHECK(!editor.History().HasPackageTracker());
     OpsNoPaintLayers paint;
     TerrainEditorMerge merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
-                             TerrainTestSplineModulation());
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     const TerrainInfo* info = editor.scene.Subsystem().FindInfo(OpsTerrainGuid());
     REQUIRE(info != nullptr);

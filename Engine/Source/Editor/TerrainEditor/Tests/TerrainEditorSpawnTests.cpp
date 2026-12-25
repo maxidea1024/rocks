@@ -143,7 +143,7 @@ bool SpawnRegistered(TerrainWorldSubsystem& subsystem, const Guid& guid,
 struct SpawnScene {
     explicit SpawnScene(bool attach) noexcept
         : merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
-                TerrainTestSplineModulation()) {
+                TerrainTestSplineModulation(), TerrainTestSplineMeshes()) {
         ready = editor.ready && (!attach || merge.Attach().IsOk());
         SpawnHeights(params.sizing, heights);
     }

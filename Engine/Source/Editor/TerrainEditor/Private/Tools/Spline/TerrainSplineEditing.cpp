@@ -218,11 +218,24 @@ Result<void> SwitchToSplinePoints(const TerrainSplineEdit& edit,
     return Result<void>::Success();
 }
 
+// 새 점이 고른 점에서 받지 않는 값을 처음 값으로 돌린다: 메시와 그 배율, 메시가 있는 점만 쓰는
+// 칠과 높이 옵션이다(UE도 폭과 감쇠만 복사한다).
+void ClearSplinePointMesh(TerrainSplinePointValues& values) noexcept {
+    const TerrainSplinePointValues fresh;
+    values.layerName = fresh.layerName;
+    values.raisesTerrain = fresh.raisesTerrain;
+    values.lowersTerrain = fresh.lowersTerrain;
+    values.meshOffset = fresh.meshOffset;
+    values.meshScale = fresh.meshScale;
+    values.mesh = fresh.mesh;
+}
+
 } // namespace
 
 TerrainSplineEditing::TerrainSplineEditing(TerrainToolTarget& target,
+                                           TerrainSplineMeshSource& meshes,
                                            SharedPtr<TerrainSplineSelection> selection) noexcept
-    : target_(target), selection_(Move(selection)) {
+    : target_(target), meshes_(meshes), selection_(Move(selection)) {
 }
 
 // --- 고르기
@@ -502,7 +515,7 @@ Optional<TerrainSplineEdit> TerrainSplineEditing::Open() const noexcept {
         return {};
     }
 
-    auto opened = TerrainSplineEdit::Open(target_.GetWorld(), info->Owner());
+    auto opened = TerrainSplineEdit::Open(target_.GetWorld(), info->Owner(), &meshes_);
     if (!opened) {
         Log::Error(LogTerrainEditor, "The terrain splines could not be read: {Error}",
                    ErrorCodeName(opened.Error()));
@@ -598,6 +611,7 @@ bool TerrainSplineEditing::AddPoint(const Vec3d& location) noexcept {
         if (!chosen.points.IsEmpty()) {
             const uint32 first = chosen.points[0];
             values = edit->Network().points[first];
+            ClearSplinePointMesh(values);
             const Vec3d toNew = at - values.location;
             values.rotation = Rotator<double>::FromDirection(
                 StartsSplineSegment(*edit, first) ? toNew : toNew * -1.0);

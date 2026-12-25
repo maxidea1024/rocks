@@ -44,7 +44,7 @@ bool RoadNear(const Vec3d& left, const Vec3d& right) noexcept {
 
 // 세 점과 두 segment를 놓는다.
 bool PlaceRoad(World& world, ObjectHandle owner) noexcept {
-    auto edit = TerrainSplineEdit::Open(world, owner);
+    auto edit = TerrainSplineEdit::Open(world, owner, nullptr);
     if (!edit) {
         return false;
     }
@@ -67,7 +67,7 @@ bool PlaceRoad(World& world, ObjectHandle owner) noexcept {
 bool ReadRoad(World& world, ObjectHandle owner, Array<RoadPoint>& out,
               TerrainSplineNetwork& network) noexcept {
     out.Clear();
-    auto edit = TerrainSplineEdit::Open(world, owner);
+    auto edit = TerrainSplineEdit::Open(world, owner, nullptr);
     if (!edit) {
         return false;
     }
@@ -143,7 +143,7 @@ TEST(Terrain_ResizeSkipsBrokenSplines) {
     REQUIRE(scene.ready);
     World& world = scene.GetWorld();
     REQUIRE(PlaceRoad(world, scene.owner));
-    auto edit = TerrainSplineEdit::Open(world, scene.owner);
+    auto edit = TerrainSplineEdit::Open(world, scene.owner, nullptr);
     REQUIRE(edit);
     REQUIRE(world.With<TerrainSplinePoint>(
         edit.Value().PointAt(2), [](TerrainSplinePoint& point) noexcept {
@@ -156,7 +156,7 @@ TEST(Terrain_ResizeSkipsBrokenSplines) {
                                                .mode = TerrainResizeMode::Expand},
                                  sink);
     REQUIRE(resized);
-    auto moved = TerrainSplineEdit::Open(world, resized.Value());
+    auto moved = TerrainSplineEdit::Open(world, resized.Value(), nullptr);
     REQUIRE(moved);
     CHECK(moved.Value().Network().points.Size() == 2);
     CHECK(moved.Value().Network().segments.Size() == 1);

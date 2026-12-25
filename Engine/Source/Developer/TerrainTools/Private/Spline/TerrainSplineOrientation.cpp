@@ -3,6 +3,7 @@
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Vector3.h>
+#include <Terrain/Splines/TerrainSplineGeometry.h>
 #include <Terrain/Splines/TerrainSplineNetwork.h>
 #include <Terrain/Splines/TerrainSplinePointValues.h>
 #include <Terrain/Splines/TerrainSplineSegmentValues.h>
@@ -20,10 +21,11 @@ constexpr double SplineHalfTurn = 180.0;
 
 // point에 이어진 끝 하나다.
 struct SplineNeighbor {
-    // 이웃으로 가는 방향이다(길이는 거리).
+    // 이쪽 연결 자리에서 먼 쪽 연결 자리로 가는 방향이다(길이는 거리).
     Vec3d direction;
-    // 이쪽 접선이 뒤로 나간다.
-    bool isReversed = false;
+    // 점의 회전에 대한 접선의 회전이다: 이쪽 socket의 회전이고, 접선이 뒤로 나가면 반 바퀴 더
+    // 돈다.
+    Quatd local;
 };
 
 bool IsUsableSplinePoint(const TerrainSplineNetwork& network, uint32 point) noexcept {
@@ -34,22 +36,32 @@ bool IsUsableSplinePoint(const TerrainSplineNetwork& network, uint32 point) noex
 template <class Visit>
 void VisitSplineNeighbors(const TerrainSplineNetwork& network, uint32 point,
                           Visit& visit) noexcept {
-    const Vec3d location = network.points[point].location;
+    const TerrainSplinePointValues& values = network.points[point];
+    const auto neighbor = [&](const TerrainSplineSocket& socket, float tangentLength,
+                              uint32 farPoint, const TerrainSplineSocket& farSocket) noexcept {
+        SplineNeighbor found;
+        found.direction =
+            TerrainSplineConnectionPlace(network.points[farPoint], farSocket).location -
+            TerrainSplineConnectionPlace(values, socket).location;
+        const bool usesSocket = values.HasMesh() && !socket.name.IsNone();
+        found.local = usesSocket ? socket.rotation.ToQuaternion() : Quatd::Identity();
+        if (tangentLength < 0.0f) {
+            found.local = found.local * Rotator<double>(0.0, SplineHalfTurn, 0.0).ToQuaternion();
+        }
+
+        return found;
+    };
     for (const TerrainSplineSegmentValues& segment : network.segments) {
         if (segment.startPoint == point && IsUsableSplinePoint(network, segment.endPoint)) {
-            visit(SplineNeighbor{network.points[segment.endPoint].location - location,
-                                 segment.startTangentLength < 0.0f});
+            visit(neighbor(segment.startSocket, segment.startTangentLength, segment.endPoint,
+                           segment.endSocket));
         }
 
         if (segment.endPoint == point && IsUsableSplinePoint(network, segment.startPoint)) {
-            visit(SplineNeighbor{network.points[segment.startPoint].location - location,
-                                 segment.endTangentLength < 0.0f});
+            visit(neighbor(segment.endSocket, segment.endTangentLength, segment.startPoint,
+                           segment.startSocket));
         }
     }
-}
-
-Quatd SplineTurnAround() noexcept {
-    return Rotator<double>(0.0, SplineHalfTurn, 0.0).ToQuaternion();
 }
 
 // 회전 값을 넣는다. 유한하지 않은 값은 점을 그대로 둔다.
@@ -72,18 +84,14 @@ void RotateSplineForward(TerrainSplinePointValues& point,
 
     Rotator<double> desired = middle.Value();
     desired.pitch = (outgoing.pitch + incoming.pitch) * SplineHalf;
-    Quatd turned = desired.ToQuaternion();
-    if (neighbors[0].isReversed) {
-        turned = turned * SplineTurnAround().Conjugate();
-    }
-
+    const Quatd turned = desired.ToQuaternion() * neighbors[0].local.Conjugate();
     if (auto rotation = Rotator<double>::TryFromQuaternion(turned)) {
         SetSplineRotation(point, rotation.Value().GetNormalized());
     }
 }
 
 // 이웃 쪽 방향의 반대로 나가는 길이면 부호를 바꾼 길이다.
-float FlippedSplineTangent(const TerrainSplinePointValues& from, const TerrainSplinePointValues& to,
+float FlippedSplineTangent(const TerrainSplinePlace& from, const TerrainSplinePlace& to,
                            float length) noexcept {
     const Vec3d direction = to.location - from.location;
     return Dot(direction * static_cast<double>(length), from.rotation.Vector()) < 0.0 ? -length
@@ -109,11 +117,8 @@ void AutoRotateTerrainSplinePoint(TerrainSplineNetwork& network, uint32 point,
         }
 
         ++count;
-        Quatd toward = Rotator<double>::FromDirection(neighbor.direction).ToQuaternion();
-        if (neighbor.isReversed) {
-            toward = toward * SplineTurnAround().Conjugate();
-        }
-
+        const Quatd toward = Rotator<double>::FromDirection(neighbor.direction).ToQuaternion() *
+                             neighbor.local.Conjugate();
         if (auto desired = Rotator<double>::TryFromQuaternion(toward)) {
             const Rotator<double>& to = desired.Value();
             delta.x += Rotator<double>::NormalizeAxis(to.pitch - current.pitch);
@@ -155,10 +160,18 @@ void AutoFlipTerrainSplineTangents(TerrainSplineNetwork& network, uint32 segment
         return;
     }
 
-    const TerrainSplinePointValues& start = network.points[values.startPoint];
-    const TerrainSplinePointValues& end = network.points[values.endPoint];
-    values.startTangentLength = FlippedSplineTangent(start, end, values.startTangentLength);
-    values.endTangentLength = FlippedSplineTangent(end, start, values.endTangentLength);
+    const TerrainSplinePointValues& startPoint = network.points[values.startPoint];
+    const TerrainSplinePointValues& endPoint = network.points[values.endPoint];
+    const TerrainSplinePlace start = TerrainSplineConnectionPlace(startPoint, values.startSocket);
+    const TerrainSplinePlace end = TerrainSplineConnectionPlace(endPoint, values.endSocket);
+    // socket은 길이 나가는 쪽을 스스로 정한다.
+    if (values.startSocket.name.IsNone() || !startPoint.HasMesh()) {
+        values.startTangentLength = FlippedSplineTangent(start, end, values.startTangentLength);
+    }
+
+    if (values.endSocket.name.IsNone() || !endPoint.HasMesh()) {
+        values.endTangentLength = FlippedSplineTangent(end, start, values.endTangentLength);
+    }
 }
 
 } // namespace rocks

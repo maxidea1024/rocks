@@ -47,7 +47,8 @@ Vec3d SplineEditAt(double x) noexcept {
 struct SplineEditScene {
     explicit SplineEditScene(rocks::config::ConfigContext* settings = nullptr) noexcept
         : editor(OpsLayerCount, false, false, settings),
-          merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(), modulation) {
+          merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(), modulation,
+                TerrainTestSplineMeshes()) {
         if (!editor.ready || !merge.Attach()) {
             return;
         }
@@ -363,7 +364,7 @@ TEST(TerrainEditor_SplineRequestWithoutLayer) {
     OpsNoPaintLayers paint;
     UpdateModulation modulation;
     TerrainEditorMerge merge(editor.GetWorld(), editor.History(), paint, TerrainTestCollision(),
-                             modulation);
+                             modulation, TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     TerrainWorldSubsystem& subsystem = editor.scene.Subsystem();
     {

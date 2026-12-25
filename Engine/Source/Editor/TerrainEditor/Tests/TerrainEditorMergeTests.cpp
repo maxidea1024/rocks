@@ -265,7 +265,7 @@ TEST(TerrainEditor_MergeAttach) {
     OpsNoPaintLayers paint;
     {
         TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
-                                 TerrainTestSplineModulation());
+                                 TerrainTestSplineModulation(), TerrainTestSplineMeshes());
         CHECK(!merge.IsAttached());
         merge.Detach();
         REQUIRE(merge.Attach());
@@ -295,7 +295,7 @@ TEST(TerrainEditor_MergeAttach) {
     registry.SetEditObservers(nullptr);
     {
         TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
-                                 TerrainTestSplineModulation());
+                                 TerrainTestSplineModulation(), TerrainTestSplineMeshes());
         auto attached = merge.Attach();
         CHECK(!attached);
         CHECK(!attached && attached.Error() == ErrorCode::NotFound);
@@ -318,7 +318,7 @@ TEST(TerrainEditor_MergeReservesEdits) {
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
     TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
-                             TerrainTestSplineModulation());
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
 
     PropertyPathBuffer castShadow;
@@ -416,7 +416,7 @@ TEST(TerrainEditor_MergeReservesUndo) {
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
     TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
-                             TerrainTestSplineModulation());
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
 
     MergeSendUndo(merge, scene.component);
@@ -470,7 +470,7 @@ TEST(TerrainEditor_MergeUndoRecorded) {
     World& world = editor.GetWorld();
     MergeCountingPaint paint;
     TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
-                             TerrainTestSplineModulation());
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     TerrainSettings settings(TerrainAllocator());
     TerrainEditorChangeSink sink(editor.History(), world);
@@ -545,7 +545,7 @@ TEST(TerrainEditor_MergeUndoStepRequests) {
     World& world = editor.GetWorld();
     MergeCountingPaint paint;
     TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
-                             TerrainTestSplineModulation());
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     {
         TransactionScope scope(editor.History(), "Request Only");
@@ -577,7 +577,7 @@ TEST(TerrainEditor_MergeProcessPending) {
     World& world = editor.GetWorld();
     MergeCountingPaint paint;
     TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
-                             TerrainTestSplineModulation());
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     {
         auto scope = editor.History().BeginUnrecorded();
         REQUIRE(scope);
@@ -644,7 +644,7 @@ TEST(TerrainEditor_MergeRestoredAfterOpen) {
     World& world = editor.GetWorld();
     MergeCountingPaint paint;
     TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
-                             TerrainTestSplineModulation());
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     TerrainWorldSubsystem& subsystem = scene.Subsystem();
     REQUIRE(subsystem.RequestFullMerge(OpsTerrainGuid(), MergeAllKinds));
@@ -696,7 +696,7 @@ TEST(TerrainEditor_MergeClosingRecords) {
     World& world = editor.GetWorld();
     OpsNoPaintLayers paint;
     TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
-                             TerrainTestSplineModulation());
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     REQUIRE(scene.Subsystem().RequestFullMerge(OpsTerrainGuid(), MergeAllKinds));
     {
@@ -740,7 +740,7 @@ TEST(TerrainEditor_MergeClosingSkipsDuringDrag) {
     World& world = editor.GetWorld();
     MergeCountingPaint paint;
     TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
-                             TerrainTestSplineModulation());
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     PropertyPathBuffer visible;
     REQUIRE(MergeParsePath(world, ObjectTypeIdOf<TerrainStandardLayer>(), "visible", visible));
@@ -777,7 +777,7 @@ TEST(TerrainEditor_MergeAfterFailedClosing) {
     World& world = editor.GetWorld();
     MergeCountingPaint paint;
     TerrainEditorMerge merge(world, editor.History(), paint, TerrainTestCollision(),
-                             TerrainTestSplineModulation());
+                             TerrainTestSplineModulation(), TerrainTestSplineMeshes());
     REQUIRE(merge.Attach());
     REQUIRE(scene.Subsystem().RequestFullMerge(OpsTerrainGuid(), MergeAllKinds));
     {

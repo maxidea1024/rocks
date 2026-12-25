@@ -12,6 +12,7 @@
 #include <Core/Text/String.h>
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainTools/Spline/TerrainSplineText.h>
+#include <World/World.h>
 
 namespace rocks {
 
@@ -43,8 +44,8 @@ bool TerrainSplineClipboard::HasSplines() const noexcept {
 }
 
 bool TerrainSplineClipboard::Write(const TerrainSplineNetwork& network,
-                                   NamePool& names) const noexcept {
-    const auto text = TerrainSplineText::Write(network, names);
+                                   World& world) const noexcept {
+    const auto text = TerrainSplineText::Write(network, world.Objects(), world.Access());
     Result<void> written = Result<void>::Failure(ErrorCode::Unsupported);
     if (!text) {
         written = Result<void>::Failure(text.Error());
@@ -61,14 +62,14 @@ bool TerrainSplineClipboard::Write(const TerrainSplineNetwork& network,
     return written.IsOk();
 }
 
-Optional<TerrainSplineNetwork> TerrainSplineClipboard::Read(NamePool& names) const noexcept {
+Optional<TerrainSplineNetwork> TerrainSplineClipboard::Read(World& world) const noexcept {
     const String text = SplineClipboardText(platform_);
     if (!TerrainSplineText::IsSplineText(text.View())) {
         return {};
     }
 
     usize dropped = 0;
-    auto read = TerrainSplineText::Read(text.View(), names, dropped);
+    auto read = TerrainSplineText::Read(text.View(), world.Objects(), world.Access(), dropped);
     if (!read) {
         Log::Error(LogTerrainEditor,
                    "The terrain splines on the clipboard could not be read: {Error}",

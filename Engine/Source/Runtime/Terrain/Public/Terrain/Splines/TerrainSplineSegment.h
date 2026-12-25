@@ -1,9 +1,15 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
+#include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 #include <Terrain/Splines/TerrainSplineConnection.h>
+#include <Terrain/Splines/TerrainSplineMeshSettings.h>
+#include <Terrain/Splines/TerrainSplineSegmentMesh.h>
+#include <Terrain/Splines/TerrainSplineSegmentMeshes.h>
+#include <Terrain/Splines/TerrainSplineShared.h>
 
 namespace rocks {
 
@@ -17,7 +23,8 @@ class ROCKS_TERRAIN_API TerrainSplineSegment final : public Object {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit TerrainSplineSegment(Allocator&) noexcept {
+    explicit TerrainSplineSegment(Allocator& allocator) noexcept
+        : meshes(allocator), rendering(allocator) {
     }
 
     ROCKS_PROPERTY(Edit, Category = "Terrain Spline", DisplayName = "Start",
@@ -42,6 +49,27 @@ public:
                    Help = "If the spline is below the terrain, whether to lower the terrain down "
                           "to the level of the spline.")
     bool lowersTerrain = true;
+
+    // 여럿이면 자리마다 하나를 고른다. 바뀌면 갱신이 메시 컴포넌트를 다시 만든다(8.13.6절).
+    ROCKS_PROPERTY(Edit, Category = "Terrain Spline Meshes", DisplayName = "Spline Meshes",
+                   Help = "Meshes to repeat along the segment. If there is more than one, each "
+                          "place picks one at random.")
+    Array<TerrainSplineSegmentMesh> meshes;
+
+    // 만들 때 객체 이름에서 정한다.
+    ROCKS_PROPERTY(Edit, Advanced, Category = "Terrain Spline Meshes",
+                   Help = "Seed for choosing which of the spline meshes to use at each place.")
+    int32 randomSeed = 0;
+
+    ROCKS_PROPERTY(Edit, Category = "Terrain Spline Meshes", FlattenStruct)
+    TerrainSplineMeshSettings rendering;
+
+    // meshes와 rendering의 공유하는 사본이다. 값이 그대로면 앞서 만든 것을 다시 준다. 오류: 할당
+    // 실패.
+    Result<TerrainSplineShared<TerrainSplineSegmentMeshes>> ShareMeshes() const noexcept;
+
+private:
+    ROCKS_NATIVE() mutable TerrainSplineShared<TerrainSplineSegmentMeshes> shared_;
 };
 
 } // namespace rocks

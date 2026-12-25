@@ -36,9 +36,8 @@ struct TerrainWorldSceneInput {
     rocks::render::ShaderSet* engineShaders = nullptr;
     rocks::render::ShaderSet* projectShaders = nullptr;
     const rocks::render::SharedConstantSlotTable* slots = nullptr;
-    // 내장 자원·쿠킹 설정 값을 채운 렌더러 자원 값과 머티리얼 hook이다.
+    // 내장 자원·쿠킹 설정 값을 채운 렌더러 자원 값이다.
     rocks::render::RendererGpuDesc gpuDesc;
-    rocks::render::RendererGpuMaterialHooks materialHooks;
     // 엔진 기본 머티리얼의 렌더 값이다(지형 머티리얼이 null이라 모두 이것으로 그린다).
     rocks::render::RenderMaterialDesc defaultMaterial;
     // 묶인 snapshot이 있는 설정 문맥이다(지형 LOD 콘솔 변수를 읽는다).

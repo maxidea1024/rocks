@@ -2,6 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
+#include <Core/Math/Transform.h>
 #include <Core/Math/Vector2.h>
 
 // 지형 spline의 곡선과 폭의 계산이다(Docs/Design/Terrain 8.12.2절). 식과 자료형은 UE를 따른다:
@@ -79,7 +80,30 @@ Vec2d SplineLineMeeting(const Vec2d& firstStart, const Vec2d& firstEnd, const Ve
 
 } // namespace
 
+TerrainSplinePlace TerrainSplineConnectionPlace(const TerrainSplinePointValues& point,
+                                                const TerrainSplineSocket& socket) noexcept {
+    TerrainSplinePlace place{point.location, point.rotation};
+    if (socket.name.IsNone() || !point.HasMesh()) {
+        return place;
+    }
+
+    const Transform3d placed = Transform3d::MultiplyDiscardShear(
+        Transform3d(socket.rotation.ToQuaternion(), socket.location, Vec3d::One()),
+        Transform3d(point.rotation.ToQuaternion(), point.location, point.meshScale));
+    place.location = placed.translation;
+    if (auto rotation = Rotator<double>::TryFromQuaternion(placed.rotation)) {
+        place.rotation = rotation.Value().GetNormalized();
+    }
+
+    return place;
+}
+
 TerrainSplineCurvePoint TerrainSplinePointShape(const TerrainSplinePointValues& point) noexcept {
+    return TerrainSplineConnectionShape(point, TerrainSplinePlace{point.location, point.rotation});
+}
+
+TerrainSplineCurvePoint TerrainSplineConnectionShape(const TerrainSplinePointValues& point,
+                                                     const TerrainSplinePlace& place) noexcept {
     SplineWidths widths;
     widths.width = point.width;
     widths.layerWidth = point.width * point.layerWidthRatio;
@@ -87,13 +111,13 @@ TerrainSplineCurvePoint TerrainSplinePointShape(const TerrainSplinePointValues& 
     widths.rightFalloff = point.rightSideFalloffFactor * point.sideFalloff;
     widths.leftLayerFalloff = point.leftSideLayerFalloffFactor * point.sideFalloff;
     widths.rightLayerFalloff = point.rightSideLayerFalloffFactor * point.sideFalloff;
-    return SplineCrossSection(point.location, point.rotation.Vector(),
-                              math::DegreesToRadians(point.rotation.roll), widths);
+    return SplineCrossSection(place.location, place.rotation.Vector(),
+                              math::DegreesToRadians(place.rotation.roll), widths);
 }
 
-Result<void> BuildTerrainSplineCurve(const TerrainSplinePointValues& start,
-                                     const TerrainSplinePointValues& end, float startTangentLength,
-                                     float endTangentLength, InterpCurve<Vec3d>& curve) noexcept {
+Result<void> BuildTerrainSplineCurve(const TerrainSplinePlace& start, const TerrainSplinePlace& end,
+                                     float startTangentLength, float endTangentLength,
+                                     InterpCurve<Vec3d>& curve) noexcept {
     if (!start.location.IsFinite() || !start.rotation.IsFinite() || !end.location.IsFinite() ||
         !end.rotation.IsFinite() || !math::IsFinite(startTangentLength) ||
         !math::IsFinite(endTangentLength)) {
@@ -299,8 +323,10 @@ Result<void> BuildTerrainSplineSegmentPoints(const TerrainSplineNetwork& network
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const TerrainSplinePlace startPlace = TerrainSplineConnectionPlace(start, values.startSocket);
+    const TerrainSplinePlace endPlace = TerrainSplineConnectionPlace(end, values.endSocket);
     InterpCurve<Vec3d> curve(TerrainAllocator());
-    if (auto built = BuildTerrainSplineCurve(start, end, values.startTangentLength,
+    if (auto built = BuildTerrainSplineCurve(startPlace, endPlace, values.startTangentLength,
                                              values.endTangentLength, curve);
         !built) {
         return built;
@@ -328,10 +354,10 @@ Result<void> BuildTerrainSplineSegmentPoints(const TerrainSplineNetwork& network
     profile.startRightLayerFalloff = start.rightSideLayerFalloffFactor * start.sideFalloff;
     profile.endRightLayerFalloff = end.rightSideLayerFalloffFactor * end.sideFalloff;
     // 곡선이 점의 뒤쪽으로 나가면 roll의 부호가 반대다. 끝 점에서는 들어오는 방향이라 거꾸로다.
-    profile.startRollDegrees =
-        static_cast<float>(start.rotation.roll * (values.startTangentLength > 0.0f ? 1.0 : -1.0));
+    profile.startRollDegrees = static_cast<float>(startPlace.rotation.roll *
+                                                  (values.startTangentLength > 0.0f ? 1.0 : -1.0));
     profile.endRollDegrees =
-        static_cast<float>(end.rotation.roll * (values.endTangentLength > 0.0f ? -1.0 : 1.0));
+        static_cast<float>(endPlace.rotation.roll * (values.endTangentLength > 0.0f ? -1.0 : 1.0));
     profile.startFalloffFraction = endFraction(values.startPoint, start.endFalloff);
     profile.endFalloffFraction = endFraction(values.endPoint, end.endFalloff);
 

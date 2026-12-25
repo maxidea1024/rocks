@@ -133,7 +133,8 @@ TEST(Terrain_SplinePointChecksValues) {
     REQUIRE(
         scene.world.With<TerrainSplinePoint>(scene.start, [&](TerrainSplinePoint& point) noexcept {
             CHECK(point.SetValues(values).Error() == ErrorCode::InvalidArgument);
-            CHECK(point.Values() == TerrainSplinePointValues{});
+            const auto kept = point.Values();
+            CHECK(kept && kept.Value() == TerrainSplinePointValues{});
         }));
 }
 

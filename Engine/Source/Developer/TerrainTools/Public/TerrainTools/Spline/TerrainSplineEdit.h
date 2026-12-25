@@ -19,6 +19,7 @@
 namespace rocks {
 
 class TerrainChangeSink;
+class TerrainSplineMeshSource;
 class World;
 
 // 한 지형의 spline을 고치는 묶음이다(Docs/Design/Terrain 8.12.4절 — UE
@@ -31,7 +32,7 @@ class World;
 // 번호는 바뀌지 않는데, Split만은 새 segment를 바로 뒤에 넣어 그 뒤 segment의 번호를 하나씩 미룬다.
 //
 // 사용 예(고른 점에서 새 점까지 잇는다):
-//   auto opened = TerrainSplineEdit::Open(world, terrain);
+//   auto opened = TerrainSplineEdit::Open(world, terrain, &meshes);
 //   TerrainSplineEdit& edit = opened.Value();
 //   auto point = edit.AddPoint(values);
 //   if (auto joined = edit.Join(selected, point.Value()); !joined) { ... }
@@ -39,13 +40,16 @@ class World;
 //   auto applied = edit.Apply(sink);                         // Transaction은 부르는 쪽이 연다
 //   const ObjectHandle made = edit.PointAt(point.Value());   // 방금 만든 객체
 //
-// 수명: World보다 짧게 산다. 스레드: World의 게임 스레드 전용이다.
+// 수명: World와 메시를 묻는 곳보다 짧게 산다. 스레드: World의 게임 스레드 전용이다.
 class ROCKS_TERRAINTOOLS_API TerrainSplineEdit {
 public:
     // 지형 주인 terrain의 spline을 읽는다. spline component가 아직 없으면 빈 것이고, Apply가 처음
-    // 점을 쓸 때 만든다. 오류: 지형 주인이 아님 TypeMismatch 등 빌리기의 오류, 할당 실패,
-    // component를 만들 수 없게 주인의 scale이 0이거나 유한하지 않음 InvalidArgument.
-    static Result<TerrainSplineEdit> Open(World& world, ObjectHandle terrain) noexcept;
+    // 점을 쓸 때 만든다. meshes는 점 메시의 socket을 묻는 곳이다(8.13.3절). null이면 새 segment를
+    // socket에 붙이지 않고, 있던 연결도 다시 고르지 않는다. 오류: 지형 주인이 아님 TypeMismatch 등
+    // 빌리기의 오류, 할당 실패, component를 만들 수 없게 주인의 scale이 0이거나 유한하지 않음
+    // InvalidArgument.
+    static Result<TerrainSplineEdit> Open(World& world, ObjectHandle terrain,
+                                          TerrainSplineMeshSource* meshes) noexcept;
 
     // 지금 값이다.
     const TerrainSplineNetwork& Network() const noexcept {
@@ -80,15 +84,16 @@ public:
     // 점의 값을 바꾼다. 오류: NotFound(없는 점), InvalidArgument(범위 밖의 값).
     Result<void> SetPoint(uint32 point, const TerrainSplinePointValues& values) noexcept;
 
-    // segment의 접선 길이와 옵션을 바꾼다. 끝 점은 바꾸지 않는다. 오류: NotFound(없는 segment),
-    // InvalidArgument(유한하지 않은 길이).
+    // segment의 접선 길이, socket, 옵션을 바꾼다. 끝 점은 바꾸지 않는다. 오류: NotFound(없는
+    // segment), InvalidArgument(유한하지 않은 값).
     Result<void> SetSegment(uint32 segment, const TerrainSplineSegmentValues& values) noexcept;
 
     // start에서 end로 가는 segment를 만들 수 있는지다.
     TerrainSplineJoinRefusal CheckJoin(uint32 start, uint32 end) const noexcept;
 
-    // 두 점을 잇고 segment의 번호를 준다. 접선 길이는 두 점의 거리고 이웃 쪽을 향하게 부호를
-    // 고른다. 옵션은 start의 첫 segment에서, 없으면 end의 첫 segment에서 복사한다. 점은 돌리지
+    // 두 점을 잇고 segment의 번호를 준다. 메시가 있는 점에서는 상대 점을 향한 가장 좋은 socket에
+    // 붙는다. 접선 길이는 두 연결 자리의 거리고 socket이 없는 끝은 이웃 쪽을 향하게 부호를 고른다.
+    // 옵션과 메시 목록은 start의 첫 segment에서, 없으면 end의 첫 segment에서 복사한다. 점은 돌리지
     // 않는다. 오류: InvalidArgument(CheckJoin이 거부, 거리가 유한하지 않음), 할당 실패.
     Result<uint32> Join(uint32 start, uint32 end) noexcept;
 
@@ -97,16 +102,17 @@ public:
     bool CanJoinNeighbors(uint32 point) const noexcept;
 
     // 점과 거기 이어진 segment를 지운다. isJoining이고 CanJoinNeighbors면 첫 segment를 남겨 둘째
-    // segment의 먼 쪽 점에 잇는다(접선 길이도 그쪽 것). deletesLooseEnds면 지운 segment 끝에 홀로
-    // 남은 이웃도 지운다. 없는 점이면 NotFound다.
+    // segment의 먼 쪽 점에 잇는다(접선 길이와 socket도 그쪽 것). deletesLooseEnds면 지운 segment
+    // 끝에 홀로 남은 이웃도 지운다. 없는 점이면 NotFound다.
     Result<void> DeletePoint(uint32 point, bool isJoining, bool deletesLooseEnds) noexcept;
 
     // segment를 지운다. deletesLooseEnds면 홀로 남은 끝 점도 지운다. 없는 segment면 NotFound다.
     Result<void> DeleteSegment(uint32 segment, bool deletesLooseEnds) noexcept;
 
     // segment에서 location(spline 좌표)에 가장 가까운 자리에 점을 넣어 둘로 나누고 그 점의 번호를
-    // 준다. 모양은 거의 그대로다. 새 segment는 segment + 1이고 그 뒤의 번호는 하나씩 밀린다. 오류:
-    // NotFound(없는 segment), InvalidArgument(없는 끝 점, 유한하지 않은 값), 할당 실패.
+    // 준다. 모양은 거의 그대로다. 새 점에는 메시가 없고, 두 segment가 메시 목록과 옵션을 갖는다. 새
+    // segment는 segment + 1이고 그 뒤의 번호는 하나씩 밀린다. 오류: NotFound(없는 segment),
+    // InvalidArgument(없는 끝 점, 유한하지 않은 값), 할당 실패.
     Result<uint32> Split(uint32 segment, const Vec3d& location) noexcept;
 
     // 시작과 끝을 바꾼다. 없는 segment면 아무것도 하지 않는다.
@@ -118,6 +124,12 @@ public:
 
     // 이웃의 반대로 나가는 접선 길이의 부호를 바꾼다. 없는 segment면 아무것도 하지 않는다.
     void AutoFlipTangents(uint32 segment) noexcept;
+
+    // point에 이어진 끝들이 붙을 socket을 다시 고른다. isAll이면 모두, 아니면 지금 메시에 없는
+    // 것만이다. 다시 고른 끝은 접선 길이를 양수로 하고, socket이 없으면 이웃을 향하게 부호를
+    // 고른다. 도구는 점을 옮기거나 돌린 뒤 모두로 부른다. 메시를 읽지 못했거나 묻는 곳이 없으면
+    // 그대로다. 오류: NotFound(없는 점), 할당 실패.
+    Result<void> SetConnections(uint32 point, bool isAll) noexcept;
 
     // --- 통째로 복사하고 더하기
 
@@ -166,7 +178,7 @@ public:
 private:
     friend class TerrainSplineEditWriter;
 
-    TerrainSplineEdit(World& world, ObjectHandle terrain) noexcept;
+    TerrainSplineEdit(World& world, ObjectHandle terrain, TerrainSplineMeshSource* meshes) noexcept;
 
     // segment를 지운다. keptPoint는 홀로 남아도 지우지 않는 점이다(부르는 쪽이 지운다).
     Result<void> RemoveSegment(uint32 segment, bool deletesLooseEnds, uint32 keptPoint) noexcept;
@@ -174,6 +186,8 @@ private:
     Result<void> RemovePoint(uint32 point) noexcept;
 
     World* world_;
+    // null일 수 있다.
+    TerrainSplineMeshSource* meshes_;
     ObjectHandle terrain_;
     ObjectHandle component_;
     // component를 만들 때 자리를 따를, 다른 지형의 component다. null이면 처음 자리다.

@@ -19,6 +19,7 @@
 #include <TerrainEditor/TerrainEditorComponentWatch.h>
 #include <TerrainEditor/TerrainEditorGroupWatch.h>
 #include <TerrainEditor/TerrainEditorPropagation.h>
+#include <TerrainEditor/TerrainEditorSplineSockets.h>
 #include <TerrainEditor/TerrainEditorSplineUpdate.h>
 
 namespace rocks {
@@ -27,6 +28,7 @@ class TerrainCollisionSource;
 class TerrainComponentTexels;
 class TerrainInfo;
 class TerrainPaintLayerSource;
+class TerrainSplineMeshSource;
 class TerrainSplineModulationSource;
 class TerrainWorldSubsystem;
 class World;
@@ -84,6 +86,9 @@ class TransactionHistory;
 //   편집 구간(TransactionHistory::BeginUnrecorded) 안에서 처리한다. 구간이 열리지 않으면 Warning과
 //   함께 예약을 둔다.
 // - 프레임(Tick — 셸 서비스 tick): 아래 Tick 설명.
+// - spline 점의 메시나 segment의 연결을 고친 것은 병합 예약과 따로 표시해, Transaction을 닫기
+// 직전에
+//   연결을 맞춘다(TerrainEditorSplineSockets — 8.13.3절).
 // - layer info·물리 재질 변경(ReservePaintLayersChanged·ReservePhysicalMaterialsChanged — 셸
 //   서비스 packagesChanged): 예약만 하고 다음 Tick이 처리한다.
 // - 저장 전(ProcessBeforeSave — 셸 서비스 saving, TN2d5): 남은 예약을 모두 처리한다.
@@ -100,21 +105,24 @@ class TransactionHistory;
 // 맞춘다(CheckOpenedTerrains, TN2e).
 //
 // 사용 예(편집 World 서비스 started·tick·ended):
-//   TerrainEditorMerge merge(world, history, paintLayers, collision, splineModulation);
+//   TerrainEditorMerge merge(world, history, paintLayers, collision, splineModulation,
+//                            splineMeshes);
 //   if (auto attached = merge.Attach(); !attached) { return; }   // 원인은 Error 로그
 //   merge.Tick();   // 프레임마다
 //   merge.Detach();
 //
 // 수명: world·history·paintLayers·collision(충돌 값 소스 — 4.6절 5 TN3c1)·splineModulation(spline
-// 감쇠 변조의 소스 — 8.12.3절)과 관찰자 목록(RegistryEditing)을 빌리고 그보다 먼저 Detach하거나
-// 부순다(소멸자가 뗀다). 게임 스레드 전용이다.
+// 감쇠 변조의 소스 — 8.12.3절)·splineMeshes(점 메시의 socket을 묻는 곳 — 8.13.3절)와 관찰자
+// 목록(RegistryEditing)을 빌리고 그보다 먼저 Detach하거나 부순다(소멸자가 뗀다). 게임 스레드
+// 전용이다.
 class ROCKS_TERRAINEDITOR_API TerrainEditorMerge final : public EditObserver,
                                                          public editor::TransactionListener,
                                                          public editor::TransactionClosingListener {
 public:
     TerrainEditorMerge(World& world, editor::TransactionHistory& history,
                        TerrainPaintLayerSource& paintLayers, TerrainCollisionSource& collision,
-                       TerrainSplineModulationSource& splineModulation) noexcept;
+                       TerrainSplineModulationSource& splineModulation,
+                       TerrainSplineMeshSource& splineMeshes) noexcept;
     ~TerrainEditorMerge();
 
     TerrainEditorMerge(const TerrainEditorMerge&) = delete;
@@ -122,9 +130,9 @@ public:
 
     // World Registry의 편집 관찰자 목록(ObjectRegistry::GetEditObservers — RegistryEditing이
     // 건다)에 관찰자를, 기록부에 통지 구독자와 닫기 구독자를 단다. 예약 규칙이 보는 필드 id
-    // (Terrain editLayers·targetLayers, SceneComponent relativeTransform)를 여기서 생성 스키마에서
-    // 찾는다. 오류: 이미 달았거나 필드를 찾지 못하면 InvalidArgument, 관찰자 목록이 없으면
-    // NotFound, 다는 중 실패는 그 오류(앞에 단 것을 뗀다). 모두 Error 로그다.
+    // (Terrain editLayers·targetLayers, SceneComponent relativeTransform, spline의 메시와 연결)를
+    // 여기서 생성 스키마에서 찾는다. 오류: 이미 달았거나 필드를 찾지 못하면 InvalidArgument, 관찰자
+    // 목록이 없으면 NotFound, 다는 중 실패는 그 오류(앞에 단 것을 뗀다). 모두 Error 로그다.
     Result<void> Attach() noexcept;
 
     // 단 것을 모두 뗀다. 달지 않았으면 아무것도 하지 않는다. 처리기 마커(새 예약·미룸·끄는 동안
@@ -248,6 +256,15 @@ public:
     // 사용 예(서비스 packagesChanged — layer info 다음):
     //   merge.ReservePhysicalMaterialsChanged(packages);
     void ReservePhysicalMaterialsChanged(Span<const AssetId> packages) noexcept;
+
+    // 메시 에셋이 바뀌었다(8.13.3절): 그 메시를 쓰는 spline 점의 연결을 다음 Tick이 메시의 지금
+    // socket에 맞춘다(TerrainEditorSplineSockets). packages가 비면 메시가 있는 점 모두다.
+    //
+    // 사용 예(서비스 packagesChanged):
+    //   merge.ReserveSplineMeshesChanged(packages);
+    void ReserveSplineMeshesChanged(Span<const AssetId> packages) noexcept {
+        sockets_.MarkMeshesChanged(packages);
+    }
 
     // 관찰자나 에셋 변경 예약(ReservePaintLayersChanged·ReservePhysicalMaterialsChanged)이 마지막
     // 처리 뒤 새로 예약했는지다
@@ -373,6 +390,10 @@ private:
     // TN2d6).
     void NotePropagation(ObjectHandle object, const EditBatch& batch) noexcept;
 
+    // 진행 중이 아닌 편집이 점의 메시나 segment의 연결을 썼으면 연결을 맞출 것으로 표시한다
+    // (8.13.3절). part는 점이나 segment다.
+    void NoteSplineSockets(ObjectHandle part, const EditBatch& batch) noexcept;
+
     // 예약이 남은 지형이 있는지다.
     bool AnyRequests() const noexcept;
 
@@ -400,6 +421,9 @@ private:
     Guid editLayersField_{};
     Guid targetLayersField_{};
     Guid relativeTransformField_{};
+    Guid splineMeshField_{};
+    Guid splineStartField_{};
+    Guid splineEndField_{};
     // 설정 때문에 끄는 동안 갱신을 건너뛴 편집 serial이다(0 = 없음).
     uint64 skippedSerial_ = 0;
     // region에 쓸 주인 편집 표시다.
@@ -407,6 +431,8 @@ private:
     // 없어진 component의 이웃을 찾는 칸 목록이다.
     TerrainEditorComponentWatch componentWatch_;
     TerrainEditorGroupWatch groupWatch_;
+    // 메시가 바뀐 spline 점의 연결이다. splines_보다 먼저 맞춘다.
+    TerrainEditorSplineSockets sockets_;
     TerrainEditorSplineUpdate splines_;
     bool processing_ = false;
     bool newRequests_ = false;

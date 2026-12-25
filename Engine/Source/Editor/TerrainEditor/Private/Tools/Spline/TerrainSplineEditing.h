@@ -19,6 +19,7 @@
 namespace rocks {
 
 class TerrainSplineEdit;
+class TerrainSplineMeshSource;
 class TerrainToolTarget;
 struct TerrainSplineHit;
 struct TerrainSplineNetwork;
@@ -32,10 +33,10 @@ struct TerrainSplineNetwork;
 //   editing.AddPoint(worldLocation);   // 고른 점에서 잇고 새 점을 고른다
 //   editing.RotatePoints();
 //
-// 수명: target을 빌린다. 게임 스레드 전용이다.
+// 수명: target과 meshes(점 메시의 socket을 묻는 곳)를 빌린다. 게임 스레드 전용이다.
 class TerrainSplineEditing final {
 public:
-    TerrainSplineEditing(TerrainToolTarget& target,
+    TerrainSplineEditing(TerrainToolTarget& target, TerrainSplineMeshSource& meshes,
                          SharedPtr<TerrainSplineSelection> selection) noexcept;
 
     TerrainSplineEditing(const TerrainSplineEditing&) = delete;
@@ -142,6 +143,7 @@ private:
     bool ChangePoints(StringView title, Change&& change) noexcept;
 
     TerrainToolTarget& target_;
+    TerrainSplineMeshSource& meshes_;
     SharedPtr<TerrainSplineSelection> selection_;
     TerrainSplineOptions options_;
     // CanStep의 답(StepBit)과, 그것을 구한 선택과 spline이다.
