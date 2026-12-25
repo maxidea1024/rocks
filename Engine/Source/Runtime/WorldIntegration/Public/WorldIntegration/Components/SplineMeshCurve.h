@@ -64,6 +64,12 @@ public:
     // 메시 local 점을 휜 자리로 옮긴다(컴포넌트 local cm).
     Vec3d DeformPoint(const Vec3d& point) const noexcept;
 
+    // 메시 진행 축 값(cm)의 자리에 있는 법선이나 tangent를 휜 방향으로 돌린다. 배율은 부호만 본다:
+    // 음수인 축과, 경계 값이 뒤집힌 메시의 진행 축이 반대로 향한다. 단위 벡터를 주면 단위 벡터다.
+    // 단면이 한 점으로 준 자리(SplineMeshSlice)에서는 짧아지거나 0이 된다. IsMirroredAt이 참인
+    // 자리에서는 쌍법선의 부호도 바꿔야 한다.
+    Vec3d DeformDirection(double distance, const Vec3d& direction) const noexcept;
+
     // 휜 메시를 감싸는 상자다(UE ComputeDistortedBounds — 46.5절). 단면 상자를 범위의 양 끝과
     // 곡선의 x·y·z 극값 자리에 놓고 감싼다. 두 극값 사이에서 단면이 돌거나 커지는 몫은 들지 않는다.
     ComponentBounds DeformBounds() const noexcept;
@@ -74,7 +80,7 @@ public:
     bool IsMirroredAt(double distance) const noexcept;
 
     // 점을 옮기는 결과를 정하는 값을 모두 hasher에 더한다. 값이 같으면 DeformPoint와 IsMirroredAt의
-    // 결과가 같다. 단면 상자와 Polyte cluster 배율은 들지 않는다.
+    // 결과가 같다. 단면 상자와 Polyte cluster 배율은 들지 않는다. −0과 +0은 같은 값이다.
     void HashDeform(ContentHasher& hasher) const noexcept;
 
 private:

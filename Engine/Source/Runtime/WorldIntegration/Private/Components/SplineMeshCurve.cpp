@@ -25,7 +25,8 @@ Vec3d SplineSafeNormal(const Vec3d& value) noexcept {
 }
 
 void HashSplineValue(ContentHasher& hasher, double value) noexcept {
-    const uint64 bits = platform::BitCast<uint64>(value);
+    // −0은 결과를 바꾸지 않는다.
+    const uint64 bits = platform::BitCast<uint64>(value == 0.0 ? 0.0 : value);
     uint8 bytes[sizeof(bits)];
     for (usize index = 0; index < sizeof(bits); ++index) {
         bytes[index] = static_cast<uint8>(bits >> (index * 8));
@@ -47,6 +48,11 @@ void HashSplineValue(ContentHasher& hasher, const Vec3d& value) noexcept {
 
 double SplineAxisValue(const Vec3d& value, SplineMeshAxis axis) noexcept {
     return axis == SplineMeshAxis::X ? value.x : (axis == SplineMeshAxis::Y ? value.y : value.z);
+}
+
+// 축을 뒤집는 배율인지에 따른 부호다. 0은 뒤집지 않는다(UE SplineMeshCalcSliceRot).
+double SplineAxisSign(double scale) noexcept {
+    return scale < 0.0 ? -1.0 : 1.0;
 }
 
 Vec3d WithoutSplineAxis(Vec3d value, SplineMeshAxis axis) noexcept {
@@ -211,6 +217,24 @@ SplineMeshSlice SplineMeshCurve::SliceAtRatio(double ratio) const noexcept {
 
 Vec3d SplineMeshCurve::DeformPoint(const Vec3d& point) const noexcept {
     return SliceAt(SplineAxisValue(point, axis_)).TransformPoint(WithoutSplineAxis(point, axis_));
+}
+
+Vec3d SplineMeshCurve::DeformDirection(double distance, const Vec3d& direction) const noexcept {
+    const SplineMeshSlice slice = SliceAt(distance);
+    Vec3d signs(SplineAxisSign(slice.scale.x), SplineAxisSign(slice.scale.y),
+                SplineAxisSign(slice.scale.z));
+    // 진행 축의 배율은 1이다. 뒤집힌 경계는 메시의 앞을 곡선의 뒤로 보낸다.
+    const double forward = SplineAxisSign(range_);
+    if (axis_ == SplineMeshAxis::X) {
+        signs.x = forward;
+    } else if (axis_ == SplineMeshAxis::Y) {
+        signs.y = forward;
+    } else {
+        signs.z = forward;
+    }
+
+    return slice.axes[0] * (direction.x * signs.x) + slice.axes[1] * (direction.y * signs.y) +
+           slice.axes[2] * (direction.z * signs.z);
 }
 
 ComponentBounds SplineMeshCurve::DeformBounds() const noexcept {

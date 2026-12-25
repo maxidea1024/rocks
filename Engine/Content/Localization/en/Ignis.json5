@@ -197,9 +197,6 @@
     "Ignis.Diagnostic.SourceMissing": {
       "source": "Some source data is missing. Compressed data was used."
     },
-    "Ignis.Diagnostic.SplineMeshNotBaked": {
-      "source": "Spline meshes are not included in baking yet."
-    },
     "Ignis.Diagnostic.StreamingCellsUnavailable": {
       "source": "The level could not be split into streaming cells ({Error}), so its cells share lightmap textures and use more memory. Fix the errors in the log and build lighting again."
     },

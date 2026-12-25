@@ -248,8 +248,8 @@ TEST(UnbuiltLighting_SkipsPrimitivesWithoutLightmaps) {
     CHECK(scene.HasCount(PartCount - 3, 0));
 }
 
-// 아직 굽지 않는 휘는 메시는 세지 않는다(EngineRuntime 46.7절). 세면 구워도 수가 줄지 않는다.
-TEST(UnbuiltLighting_SkipsSplineMeshes) {
+// 스플라인으로 휘는 메시도 정적 메시처럼 센다(EngineRuntime 46.7절). 메시가 없으면 세지 않는다.
+TEST(UnbuiltLighting_CountsSplineMeshes) {
     UnbuiltScene scene;
     REQUIRE(scene.ready);
     REQUIRE(scene.Count());
@@ -260,6 +260,9 @@ TEST(UnbuiltLighting_SkipsSplineMeshes) {
     REQUIRE(static_cast<bool>(actor));
     auto component = world.AddComponent<SplineMeshComponent>(actor.Value());
     REQUIRE(static_cast<bool>(component));
+    scene.counter.Request();
+    REQUIRE(scene.Count());
+    CHECK(scene.HasCount(PartCount, 1));
     SoftObjectRef<StaticMesh> mesh(scene.fixture.env.allocator);
     REQUIRE(mesh.TryAssign(scene.fixture.mesh, ""));
     REQUIRE(world.With<SplineMeshComponent>(
@@ -267,7 +270,7 @@ TEST(UnbuiltLighting_SkipsSplineMeshes) {
         [&](SplineMeshComponent& value) noexcept { return value.SetStaticMesh(mesh); }));
     scene.counter.Request();
     REQUIRE(scene.Count());
-    CHECK(scene.HasCount(PartCount, 1));
+    CHECK(scene.HasCount(PartCount + 1, 1));
 }
 
 // 월드 설정: 볼륨 강제는 메시만 빼고, 굽지 않는 World는 0이다.

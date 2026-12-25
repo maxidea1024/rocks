@@ -45,8 +45,6 @@
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
-#include <WorldIntegration/Components/SplineMeshComponent.generated.h>
-#include <WorldIntegration/Components/SplineMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 
@@ -169,19 +167,23 @@ Result<BakeInstanceOwner> OwnerOf(World& world, ObjectHandle actor) noexcept {
 // 넣지 않는다). Movable이면 하늘에만 보일 수 있는 후보다.
 Result<void> CollectMesh(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
                          ObjectHandle component, bool instanced) noexcept {
+    // 인스턴스 지문에 드는 값은 편집기의 판정과 같은 함수로 읽는다(14.9.10절).
+    InstanceValues values;
+    if (auto read = ReadInstanceValues(state.world, component, values); !read) {
+        return read;
+    }
+
+    const AssetId mesh = values.mesh;
     MeshComponent snapshot(state.allocator);
-    AssetId mesh;
+    snapshot.world = values.world;
+    snapshot.overridesResolution = values.overridesResolution;
+    snapshot.overriddenResolution = values.overriddenResolution;
+    snapshot.bend = values.bend;
     bool visible = false;
     bool castsRealTimeShadow = false;
     ComponentMobility mobility = ComponentMobility::Static;
     auto read = state.world.With<StaticMeshComponent>(
         component, [&](StaticMeshComponent& value) noexcept -> Result<void> {
-            // 인스턴스 지문에 드는 값은 편집기의 판정과 같은 함수로 읽는다(14.9.10절).
-            const InstanceValues values = ReadInstanceValues(value);
-            mesh = values.mesh;
-            snapshot.world = values.world;
-            snapshot.overridesResolution = values.overridesResolution;
-            snapshot.overriddenResolution = values.overriddenResolution;
             visible = value.GetVisibleFlag();
             mobility = value.Mobility();
             snapshot.lightmapType = value.LightmapType();
@@ -595,9 +597,9 @@ Result<void> CollectPortal(ExtractState& state, ObjectHandle component) noexcept
     return state.portals.TryPushBack(Move(record));
 }
 
-// 아직 굽지 않는 종류의 컴포넌트다(지형은 14.8.4절 IG3e2 전, 휘는 메시는 EngineRuntime 46.7절
-// CM6b3 전): 굽기 집합 Level의 보이는 컴포넌트마다 Info IGN010만 낸다. target은 그 detail이다.
-// 가림에도 넣지 않는다(지형은 조합 머티리얼 instance가 없고, 휘는 메시는 곧은 모양이 된다).
+// 아직 굽지 않는 종류의 컴포넌트다(지형 — 14.8.4절 IG3e2 전): 굽기 집합 Level의 보이는 컴포넌트마다
+// Info IGN010만 낸다. target은 그 detail이다. 가림에도 넣지 않는다(지형은 조합 머티리얼 instance가
+// 없다).
 Result<void> CollectNotBaked(ExtractState& state, const LevelScope& scope, ObjectHandle actor,
                              ObjectHandle component, uint64 target) noexcept {
     if (!scope.inBuildSet || state.world.IsActorHiddenInGame(actor)) {
@@ -635,27 +637,12 @@ Result<void> CollectComponent(ExtractState& state, const LevelScope& scope, Obje
         return CollectNotBaked(state, scope, actor, component, TerrainTarget);
     }
 
-    // 휘는 메시도 정적 메시의 파생이다.
-    if (IsA<SplineMeshComponent>(world, component)) {
-        auto mesh =
-            world.With<SplineMeshComponent>(component, [](SplineMeshComponent& value) noexcept {
-                return value.GetStaticMesh().asset;
-            });
-        if (!mesh) {
-            return Result<void>::Failure(mesh.Error());
-        }
-
-        // 메시를 고르지 않은 컴포넌트는 구울 것이 없다.
-        return mesh.Value().IsNull()
-                   ? Result<void>::Success()
-                   : CollectNotBaked(state, scope, actor, component, SplineMeshTarget);
-    }
-
     // ISM은 정적 메시의 파생이다(인스턴스마다 가림 인스턴스 — 14.8.4절 IG3e1).
     if (IsA<InstancedStaticMeshComponent>(world, component)) {
         return CollectMesh(state, scope, actor, component, true);
     }
 
+    // 스플라인으로 휘는 메시도 여기다. 휘는 일은 메시 단계가 한다(ExtractBentMeshes.cpp).
     if (IsA<StaticMeshComponent>(world, component)) {
         return CollectMesh(state, scope, actor, component, false);
     }

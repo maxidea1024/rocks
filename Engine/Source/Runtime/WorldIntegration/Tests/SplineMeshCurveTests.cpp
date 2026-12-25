@@ -379,6 +379,51 @@ TEST(SplineMesh_MirroredWhereOneScaleIsNegative) {
     }
 }
 
+// 방향 옮기기는 휜 자리의 접선과 같은 쪽이다(배율은 부호만). 뒤집힌 경계와 음수 배율, 축 셋에서
+// 유한 차분과 견준다. roll과 offset이 바뀌면 진행 방향이 단면에 수직이 아니므로 고정한다.
+TEST(SplineMesh_DeformsDirections) {
+    constexpr double Step = 1.0e-4;
+    constexpr double DirectionTolerance = 1.0e-4;
+    const Vec2d scales[] = {Vec2d(1.0, 1.0), Vec2d(-2.0, 0.5), Vec2d(1.5, -1.0), Vec2d(-1.0, -3.0)};
+    RandomStream random(RandomSeed);
+    for (int32 index = 0; index < RandomCurves; ++index) {
+        SplineMeshParams params = RandomParams(random);
+        params.startOffset = params.endOffset = Vec2d();
+        params.endRoll = params.startRoll;
+        params.startScale = params.endScale = scales[index % 4];
+        const auto axis = static_cast<SplineMeshAxis>(index % 3);
+        const bool isReversed = index % 8 >= 4;
+        const SplineMeshCurve curve(params, Vec3d::UnitZ(), axis, false,
+                                    isReversed ? MeshLength : 0.0, isReversed ? 0.0 : MeshLength,
+                                    BoundsAlong(axis), BoundsAlong(axis));
+        const double distance = Between(random, MeshLength * 0.1, MeshLength * 0.9);
+        const Vec3d units[3] = {Vec3d::UnitX(), Vec3d::UnitY(), Vec3d::UnitZ()};
+        const auto forwardIndex = static_cast<usize>(axis);
+        const Vec3d center = units[forwardIndex] * distance;
+        Vec3d bent[3];
+        for (usize unit = 0; unit < 3; ++unit) {
+            const Vec3d ahead = curve.DeformPoint(center + units[unit] * Step);
+            const Vec3d behind = curve.DeformPoint(center - units[unit] * Step);
+            const Vec3d expected = UeSafeNormal((ahead - behind) * (1.0 / (2.0 * Step)));
+            bent[unit] = curve.DeformDirection(distance, units[unit]);
+            CHECK(NearVector(bent[unit], expected, DirectionTolerance));
+        }
+
+        // 거울상이면 세 축의 손방향이 바뀐다(쌍법선 부호를 바꾸는 근거다).
+        const double handedness = Dot(Cross(bent[0], bent[1]), bent[2]);
+        CHECK(Near(handedness, curve.IsMirroredAt(distance) ? -1.0 : 1.0, DirectionTolerance));
+    }
+
+    // 배율 0은 뒤집지 않는다. 진행 방향과 up이 나란하면 단면 방향은 0이다.
+    SplineMeshParams flat;
+    flat.startScale = flat.endScale = Vec2d(0.0, 1.0);
+    CHECK(NearVector(CurveOf(flat).DeformDirection(10.0, Vec3d::UnitY()), Vec3d::UnitY()));
+    SplineMeshParams upright;
+    upright.startTangent = upright.endTangent = upright.endPos = Vec3d(0.0, 0.0, MeshLength);
+    CHECK(NearVector(CurveOf(upright).DeformDirection(10.0, Vec3d::UnitX()), Vec3d::UnitZ()));
+    CHECK(NearVector(CurveOf(upright).DeformDirection(10.0, Vec3d::UnitY()), Vec3d::Zero()));
+}
+
 // bounds 확장이 있는 메시는 확장하지 않은 상자로 곡선에 맞고, 휜 상자의 단면만 커진다.
 TEST(SplineMesh_FitsSourceBounds) {
     ComponentBounds extended = SlabBounds();

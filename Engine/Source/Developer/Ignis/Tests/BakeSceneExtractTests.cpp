@@ -77,8 +77,6 @@
 #include <World/WorldSettings.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
-#include <WorldIntegration/Components/SplineMeshComponent.generated.h>
-#include <WorldIntegration/Components/SplineMeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Rendering/RenderSkyAtmosphereReader.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
@@ -2631,46 +2629,6 @@ TEST(BakeSceneExtract_TerrainNotYetExtracted) {
     CHECK(CountCode(result, IgnisDiagnosticCode::TargetNotBakedYet) == 1);
     CHECK(HasDiagnostic(result, IgnisDiagnosticCode::TargetNotBakedYet, 2,
                         IgnisDiagnosticSeverity::Info, fixture.KeyOf(component.Value())));
-}
-
-// EngineRuntime 46.7절: 휘는 메시는 곧은 메시로 굽지 않는다. 인스턴스도 할당도 없이 IGN010 detail
-// 3만 낸다. 보이지 않으면 진단도 없다.
-TEST(BakeSceneExtract_SplineMeshNotYetExtracted) {
-    Fixture fixture;
-    REQUIRE(fixture.ready);
-    REQUIRE(fixture.Build());
-    BakeExtractResult baseline;
-    REQUIRE(fixture.Extract(baseline).IsOk());
-
-    World& world = fixture.GetWorld();
-    SpawnParams params;
-    params.level = fixture.scene.level;
-    auto actor = world.SpawnActorDeferred<Actor>(params);
-    REQUIRE(static_cast<bool>(actor));
-    auto component = world.AddComponent<SplineMeshComponent>(actor.Value());
-    REQUIRE(static_cast<bool>(component));
-    SoftObjectRef<StaticMesh> mesh(fixture.env.allocator);
-    REQUIRE(mesh.TryAssign(fixture.mesh, ""));
-    REQUIRE(fixture.Edit<SplineMeshComponent>(
-        component.Value(),
-        [&](SplineMeshComponent& value) noexcept { return value.SetStaticMesh(mesh); }));
-    REQUIRE(world.FinishSpawning(actor.Value()).IsOk());
-
-    BakeExtractResult result;
-    REQUIRE(fixture.Extract(result).IsOk());
-    PrintDiagnostics(result);
-    CHECK(result.status == BakeExtractStatus::Ok);
-    CHECK(result.scene.instances.Size() == CornellInstances);
-    CHECK(result.scene.allocations.Size() == baseline.scene.allocations.Size());
-    CHECK(result.diagnostics.Size() == baseline.diagnostics.Size() + 1);
-    CHECK(HasDiagnostic(result, IgnisDiagnosticCode::TargetNotBakedYet, 3,
-                        IgnisDiagnosticSeverity::Info, fixture.KeyOf(component.Value())));
-
-    REQUIRE(fixture.Edit<SplineMeshComponent>(
-        component.Value(),
-        [](SplineMeshComponent& value) noexcept { value.SetVisibility(false); }));
-    REQUIRE(fixture.Extract(result).IsOk());
-    CHECK(CountCode(result, IgnisDiagnosticCode::TargetNotBakedYet) == 0);
 }
 
 } // namespace bake_scene_extract_tests_file

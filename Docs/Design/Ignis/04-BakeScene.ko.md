@@ -89,6 +89,7 @@
 ### 4.4 기하
 
 - 메시마다 굽기에 쓰는 LOD(4.1절 LOD 규칙)의 위치·정점 법선·접선·UV0·라이트맵 UV·정점 색과 section(삼각형 범위·머티리얼 조합 번호)을 한 번 담고, 인스턴스는 변환(3 × 4, double에서 float로 — 장면 원점은 Static 기하 경계 중심으로 옮겨 정밀도를 지킨다)·플래그·라이트맵 할당 번호를 가진다.
+- 스플라인으로 휘는 메시는 컴포넌트의 곡선대로 휜 정점을 따로 담는다(14.8.8절). 같은 에셋에서 나온 다른 모양은 `variant` 번호로 가른다.
 - 음수 행렬식 변환은 감김을 뒤집어 앞·뒷면 판정이 맞게 한다.
 - CPU는 Embree instancing, GPU는 BLAS(메시) + TLAS(인스턴스)다. 두 쪽 모두 같은 지역 좌표 + 같은 변환이라 hit 위치 계산 순서가 같다.
 
@@ -119,7 +120,7 @@ chunk: Settings | Meshes | Instances | Allocations | MaterialCombos | MaterialSu
 | `IGN007` Stationary 채널 넘침 | Warning | 9.3절 |
 | `IGN008` | — | 쓰지 않는다(개정 81에서 없앰). 번호는 비워 둔다 |
 | `IGN009` LOD 사이 라이트맵 UV 불일치 | Warning | LOD가 라이트맵을 공유하는데(4.1절) UV가 맞지 않음 |
-| `IGN010` 아직 굽지 않는 대상 | Info | Terrain·인스턴스 메시·Polyte(IG10 전), 휘는 메시([EngineRuntime 46.7절](../EngineRuntime/46-SplineMesh.ko.md) CM6b3 전) |
+| `IGN010` 아직 굽지 않는 대상 | Info | Terrain·인스턴스 메시·Polyte(IG10 전) |
 | `IGN011` 광원 함수 무시 | Warning | 7.4.1절 |
 | `IGN012` 장면이 GPU 예산 초과 | Info(`Auto`)·Error(`Gpu`) | 8.4절 |
 | `IGN013` 무효 texel 많음 | Warning | 덮인 texel의 3/4 넘게 벽 안(10.1절) |

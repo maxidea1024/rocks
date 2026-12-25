@@ -344,7 +344,7 @@ private:
 };
 
 // 원소마다 적어도 이만큼 byte가 있다(개수 검사용 — 실제보다 작거나 같다).
-constexpr usize MeshMinBytes = 16 + 4 + 8 * 8;
+constexpr usize MeshMinBytes = 16 + 4 + 4 + 8 * 8;
 constexpr usize InstanceMinBytes = 16 + 4 * 4 + 12 * 4 + 4 * 4;
 constexpr usize AllocationMinBytes = 12;
 constexpr usize MaterialComboMinBytes = 16 + ContentHash::Bytes + 1;
@@ -405,6 +405,7 @@ void EncodeMeshes(const BakeScene& scene, ChunkEncoder& encoder) noexcept {
     encoder.Count(scene.meshes.Size());
     for (const BakeMesh& mesh : scene.meshes) {
         encoder.Asset(mesh.asset);
+        encoder.U32(mesh.variant);
         encoder.U32(mesh.lod);
         encoder.Vectors(mesh.positions);
         encoder.Vectors(mesh.normals);
@@ -446,6 +447,7 @@ void DecodeMeshes(ChunkDecoder& decoder, BakeScene& scene) noexcept {
 
         BakeMesh& mesh = *emplaced.Value();
         mesh.asset = decoder.Asset();
+        mesh.variant = decoder.U32();
         mesh.lod = decoder.U32();
         decoder.Elements(mesh.positions, 12, [&]() noexcept { return decoder.Vector3(); });
         decoder.Elements(mesh.normals, 12, [&]() noexcept { return decoder.Vector3(); });
@@ -834,6 +836,8 @@ uint32 SchemaOf(BakeSceneChunk kind) noexcept {
     switch (kind) {
     case BakeSceneChunk::Settings:
         return BakeSceneSettingsSchemaVersion;
+    case BakeSceneChunk::Meshes:
+        return BakeSceneMeshesSchemaVersion;
     case BakeSceneChunk::Lights:
         return BakeSceneLightsSchemaVersion;
     case BakeSceneChunk::MaterialCombos:

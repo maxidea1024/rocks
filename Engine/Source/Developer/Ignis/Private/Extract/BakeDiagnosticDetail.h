@@ -13,10 +13,9 @@ inline constexpr uint32 DiagnosticCauseShift = 32;
 inline constexpr uint64 MissingResolution = 1;
 inline constexpr uint64 MissingChannel = 2;
 
-// IGN010: 인스턴스 메시, Terrain, 휘는 메시(SplineMeshComponent).
+// IGN010: 인스턴스 메시, Terrain. 3은 쓰지 않는다(휘는 메시를 굽지 않던 때의 값).
 inline constexpr uint64 InstancedTarget = 1;
 inline constexpr uint64 TerrainTarget = 2;
-inline constexpr uint64 SplineMeshTarget = 3;
 
 // IGN023과 IGN030의 아래 32 bit: 하늘 cube, IES 텍스처, rect 광원의 소스 텍스처. IGN030은 위 32
 // bit에 원인 AssetDiagnosticCode를 둔다.
