@@ -241,6 +241,46 @@ TEST(EngineAudio_SpatializerSelectedByCVar) {
     }
 }
 
+// 재생 중 바꾼 감쇠의 공간화 방법은 다음 voice부터 쓴다: 그대로 두면 패닝이고, 가상이 됐다가
+// 돌아오면 plugin voice다.
+TEST(EngineAudio_SpatializerFollowsPlaybackAttenuationOnNextVoice) {
+    RegistryScope registry;
+    REQUIRE(registry.Registered());
+    PluginSettings settings(PluginName);
+    REQUIRE(settings.ready);
+    AudioEngine fixture(DeterministicOptions(true), &settings.fixture.Context());
+    REQUIRE(fixture.initialized);
+    const AudioSceneId scene = fixture.audio->RegisterScene();
+    fixture.audio->SetSceneListener(scene, Vec3d(), Quatd::Identity());
+    SoundAttenuation panned;
+    auto handle =
+        fixture.audio->PlayAtInScene(scene, MonoSound(fixture, panned), Vec3d(100.0, 100.0, 0.0));
+    REQUIRE(handle);
+    CHECK(SteadyPeak(fixture).right > 0.0f);
+    SoundAttenuation plugin;
+    plugin.spatialization = SoundSpatializationMethod::Plugin;
+    auto changed = SharedPtr<SoundAttenuation>::TryMake(fixture.allocator, plugin);
+    REQUIRE(changed);
+    REQUIRE(fixture.audio->SetPlaybackAttenuation(handle.Value(),
+                                                  SoundAttenuationRef(Move(changed.Value()))));
+    CHECK(SteadyPeak(fixture).right > 0.0f);
+    CHECK(fixture.audio->ControlStats().spatializerVoices == 0);
+
+    fixture.audio->SetSceneListener(scene, Vec3d(1.0e6, 0.0, 0.0), Quatd::Identity());
+    constexpr uint32 VirtualFrames = 64;
+    for (uint32 frame = 0;
+         frame < VirtualFrames && fixture.audio->ControlStats().virtualizations == 0; ++frame) {
+        REQUIRE(fixture.Frame());
+    }
+
+    REQUIRE(fixture.audio->ControlStats().virtualizations == 1);
+    fixture.audio->SetSceneListener(scene, Vec3d(), Quatd::Identity());
+    CHECK(SteadyPeak(fixture).right > 0.0f);
+    CHECK(fixture.audio->ControlStats().spatializerVoices == 1);
+    REQUIRE(fixture.audio->Stop(handle.Value()));
+    REQUIRE(fixture.RunUntilIdle());
+}
+
 // 등록되지 않은 이름: Warning 뒤 plugin 없이 연다. Plugin 감쇠 재생은 패닝으로 내고 fallback을
 // 센다.
 TEST(EngineAudio_SpatializerMissingNameFallsBack) {

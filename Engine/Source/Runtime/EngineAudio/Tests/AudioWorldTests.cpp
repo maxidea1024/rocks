@@ -87,7 +87,7 @@ SpawnedAudio SpawnAudio(World& world, const SoundSourceRef& sound, const Vec3d& 
         return owner.SetRootComponent(component.Value());
     });
     (void)world.With<AudioComponent>(component.Value(), [&](AudioComponent& audio) noexcept {
-        audio.SetSound(sound);
+        (void)audio.SetSound(sound);
         audio.autoActivate = autoActivate;
         audio.SetMobility(ComponentMobility::Movable);
         return audio.SetRelativeLocation(location);

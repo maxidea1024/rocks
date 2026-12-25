@@ -16,6 +16,7 @@
 #include <RenderData/SceneChangeList.h>
 #include <World/Lights/RenderLightScene.h>
 #include <World/Primitives/RenderVisualizerScene.h>
+#include <World/Primitives/ShapeLineList.h>
 #include <World/Terrain/RenderTerrainScene.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
@@ -683,6 +684,8 @@ private:
     Array<render::RenderSimpleLine> visualizerLines_;
     Array<render::RenderSimpleTriangle> visualizerTriangles_;
     Array<render::RenderSimpleSprite> visualizerSprites_;
+    // 모양과 선택 선을 만드는 임시 칸이다(프레임마다 다시 할당하지 않으려고 둔다).
+    ShapeLineList visualizerShapeLines_;
     // 편집 요소 picking 고리(49.8절 SP-RN2c)다: 프레임 번호와 칸 → 컴포넌트(칸 + 1이 요소 id, 빈
     // 칸은 null)다. 다음에 덮어쓸 칸과 칸 상한 Warning을 알렸는가다.
     struct VisualizerPickFrame {

@@ -109,6 +109,37 @@ TEST(EngineAudio_OcclusionFirstCheckAndInterval) {
     (void)fixture.RunUntilIdle();
 }
 
+// 스냅숏의 차폐 필터는 차폐가 건 값이고, 재생에 준 저역 통과와 섞이지 않는다(3.61.3절).
+TEST(EngineAudio_OcclusionSnapshot) {
+    constexpr float OcclusionFilter = 2000.0f;
+    constexpr float PlaybackFilter = 500.0f;
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const AudioSceneId scene = fixture.audio->RegisterScene();
+    FixtureQuery query;
+    query.occluded = true;
+    fixture.audio->SetSceneOcclusionQuery(scene, &query);
+    SoundAttenuation attenuation = Occluding();
+    attenuation.occlusionLowPassFrequency = OcclusionFilter;
+    PlayOptions options;
+    options.lowPassFrequency = PlaybackFilter;
+    REQUIRE(fixture.audio->BeginInspection());
+    auto played = fixture.audio->PlayAtInScene(
+        scene,
+        Sound(fixture.allocator, MakeConstantPcm(fixture.allocator, 0.2f, TestRate), attenuation),
+        Vec3d(500.0, 0.0, 0.0), Move(options));
+    REQUIRE(played);
+    REQUIRE(fixture.Frames(StartFrames));
+    REQUIRE(fixture.audio->PlaybackSnapshots().Size() == 1);
+    const AudioPlaybackSnapshot& snapshot = fixture.audio->PlaybackSnapshots()[0];
+    CHECK(snapshot.occluded && Near(snapshot.occlusionVolume, 0.5f));
+    CHECK(math::Abs(snapshot.occlusionLowPassHz - OcclusionFilter) < 1.0f);
+    CHECK(math::Abs(snapshot.lowPassHz - PlaybackFilter) < 1.0f);
+    fixture.audio->EndInspection();
+    REQUIRE(fixture.audio->Stop(played.Value(), 0));
+    (void)fixture.RunUntilIdle();
+}
+
 // 공급자가 없으면 차폐되지 않고(요청은 차폐되지 않음으로 답한다), 차폐를 쓰지 않는 감쇠는 요청하지
 // 않는다.
 TEST(EngineAudio_OcclusionWithoutProvider) {

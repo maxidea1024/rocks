@@ -207,6 +207,27 @@ Result<AssetId> AssetManager::FindByPath(StringView path) const noexcept {
                                     : impl.loader->FindByPath(path);
 }
 
+Result<StringView> AssetManager::PathOf(AssetId asset) const noexcept {
+    if (impl_ == nullptr) {
+        return Result<StringView>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<StringView>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<StringView>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    const uint32 index = impl.loader->FindEntryIndex(asset);
+    const CookedManifestEntry* entry =
+        index != AssetLoaderNoEntry ? impl.loader->EntryAt(index) : nullptr;
+    return entry != nullptr ? Result<StringView>::Success(entry->pathHint.View())
+                            : Result<StringView>::Failure(ErrorCode::NotFound);
+}
+
 Result<TypeId> AssetManager::AssetType(AssetId asset) const noexcept {
     if (impl_ == nullptr) {
         return Result<TypeId>::Failure(ErrorCode::InvalidArgument);

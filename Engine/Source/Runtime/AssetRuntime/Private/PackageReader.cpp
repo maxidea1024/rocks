@@ -1271,6 +1271,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PlumeCutoutUnsupportedFormat";
     case AssetDiagnosticCode::PlumeCutoutDegenerateHull:
         return "PlumeCutoutDegenerateHull";
+    case AssetDiagnosticCode::InvalidAnimationComposition:
+        return "InvalidAnimationComposition";
+    case AssetDiagnosticCode::AnimationCompositionNotPlayable:
+        return "AnimationCompositionNotPlayable";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1497,6 +1501,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::KeptLodDropped:
     case AssetDiagnosticCode::MissingSourceIgnored:
     case AssetDiagnosticCode::RecordedSourceUsed:
+    case AssetDiagnosticCode::AnimationCompositionNotPlayable:
         return true;
     default:
         return false;
