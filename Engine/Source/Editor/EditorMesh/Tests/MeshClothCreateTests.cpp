@@ -292,10 +292,12 @@ TEST(MeshClothCreate_CopyFromMesh) {
     CHECK(bench.window.notice.View() == "The selected skeletal mesh has no clothing data.");
 
     REQUIRE(AddRigCloth(bench.scene, "Cloak") && AddRigCloth(bench.scene, "Hood"));
+    // 두 문서는 실행 취소 기록이 하나라 원본을 고친 것도 센다.
+    const usize recorded = bench.UndoCount();
     const Optional<uint32> added = bench.editing.CopyClothFrom(bench.scene.rig);
     REQUIRE(added.HasValue());
     CHECK(added.Value() == 2u && bench.window.notices == 1u);
-    CHECK(bench.UndoCount() == before + 1);
+    CHECK(bench.UndoCount() == recorded + 1);
     CHECK(bench.scene.bodyDoc->History().NextUndoTitle() ==
           "Creating clothing asset from another asset.");
     CHECK(bench.scene.ReadBody([&](const SkeletalMesh& mesh) noexcept {
@@ -322,7 +324,7 @@ TEST(MeshClothCreate_CopyFromMesh) {
               "The clothing data could not be copied from the asset.");
     }
 
-    CHECK(bench.ClothCount() == 2u && bench.UndoCount() == before);
+    CHECK(bench.ClothCount() == 2u && bench.UndoCount() == recorded);
 }
 
 // 정점 수가 프로젝트 예산보다 많으면 만들고 나서 알린다. 예산이 같거나 0이면 알리지 않는다.

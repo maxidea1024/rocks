@@ -2,7 +2,6 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "MeshPreviewTestSupport.h"
 #include "SkeletonTreeTestSupport.h"
 
 #include <Base/InitializerList.h>
@@ -20,9 +19,7 @@ using editor::SkeletonBoneFilter;
 using editor::SkeletonSelection;
 using editor::SkeletonViewFlag;
 using mesh_cloth_paint_window_test::PaintWindow;
-using mesh_preview_test::PreviewConfig;
-using mesh_preview_test::PreviewWindow;
-using mesh_preview_test::PreviewWorlds;
+using settings_section_test::UserFolder;
 
 // 처음에는 모두 펼쳐져 있다. 종류와 LOD에 따라 아이콘·도움말·꼬리글이 다르다.
 TEST(SkeletonTree_Rows) {
@@ -221,7 +218,8 @@ TEST(SkeletonTree_CopiedText) {
 
 // 보기 옵션은 사용자 설정에 저장되고 트리에 바로 보인다. 설정이 없으면 항목이 꺼진다.
 TEST(SkeletonTree_ViewOptions) {
-    PaintRig rig({});
+    UserFolder folder("skeleton-tree");
+    PaintRig rig(folder.Options());
     REQUIRE(rig.ready);
     {
         TreeBench bench(&rig);
@@ -294,35 +292,6 @@ TEST(SkeletonTree_WindowTab) {
     CHECK(bench.window->Skeleton()->DetailsTab()->Panel() != nullptr);
     bench.window->Release();
     CHECK(bench.window->Skeleton() == nullptr);
-}
-
-// 미리보기는 그리는 메시나 LOD가 바뀔 때만 Skeleton 탭의 상태에 알린다.
-TEST(MeshPreview_NotifiesTheShownLod) {
-    Scene scene;
-    REQUIRE(scene.ready);
-    PreviewWorlds worlds;
-    REQUIRE(worlds.registered);
-    PreviewConfig settings(worlds);
-    REQUIRE(settings.ready);
-    PreviewWindow bench(scene, MeshEditorKind::Skeletal, &worlds);
-    REQUIRE(bench.window && bench.window->Preview()->HasScene());
-
-    SkeletonState& state = *bench.window->Skeleton()->State();
-    uint32 heard = 0;
-    REQUIRE(state.OnModelChanged().TryAddLambda([&heard]() noexcept { ++heard; }));
-    const uint32 root = state.Model().Roots()[0];
-    worlds.Frame();
-    CHECK(heard == 0u && state.Model().Items()[root].required);
-    // 로드 사본에 본이 없으므로 모든 본이 이 LOD에 필요 없는 것이 된다.
-    REQUIRE(mesh_preview_test::GiveSkinnedLods(*worlds.last, worlds.allocator, 3));
-    worlds.Frame();
-    worlds.Frame();
-    CHECK(heard == 1u && !state.Model().Items()[root].required);
-    bench.window->PreviewState().SetLod(2);
-    worlds.Frame();
-    worlds.Frame();
-    CHECK(heard == 2u);
-    state.OnModelChanged().Clear();
 }
 
 } // namespace mesh_skeleton_tree_tests_file

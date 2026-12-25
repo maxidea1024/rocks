@@ -102,7 +102,7 @@ Result<void> ClothVertexColorPanel::AddChannelRow() noexcept {
     }
 
     channel_ = combo.Value();
-    return AddClothFieldRow(*this, allocator_, args_.shaper, Text(VertexColorChannelText),
+    return AddClothPanelRow(*this, allocator_, args_.shaper, Text(VertexColorChannelText),
                             Text(VertexColorChannelToolTipText), SharedPtr<ui::Element>(channel_));
 }
 
@@ -128,7 +128,7 @@ Result<void> ClothVertexColorPanel::AddScaleRow() noexcept {
     }
 
     scale_ = box.Value();
-    return AddClothFieldRow(*this, allocator_, args_.shaper, Text(VertexColorScaleText),
+    return AddClothPanelRow(*this, allocator_, args_.shaper, Text(VertexColorScaleText),
                             Text(VertexColorScaleToolTipText), SharedPtr<ui::Element>(scale_));
 }
 

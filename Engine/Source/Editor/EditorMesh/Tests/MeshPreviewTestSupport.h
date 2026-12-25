@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Private/MeshEditorCVars.h"
 #include "../Private/MeshEditorWindow.h"
 #include "../Private/Preview/MeshPreview.h"
 #include "MeshDetailsTestSupport.h"
@@ -122,7 +123,8 @@ struct PreviewConfig {
         if (created) {
             context = Move(created.Value());
             ready = ready && context->Initialize().IsOk() &&
-                    RegisterWorldIntegrationSettings(*context).IsOk() && context->Sync().IsOk();
+                    RegisterWorldIntegrationSettings(*context).IsOk() &&
+                    editor::RegisterMeshEditorCVars(*context).IsOk() && context->Sync().IsOk();
         }
     }
 

@@ -2,6 +2,7 @@
 
 #include "../../SettingsEditor/Tests/SettingsSectionTestSupport.h"
 #include "../Private/Clothing/ClothingTab.h"
+#include "../Private/MeshEditorCVars.h"
 #include "../Private/MeshSettingsServices.h"
 #include "../Private/MeshEditorCommands.h"
 #include "../Private/MeshEditorWindow.h"
@@ -103,6 +104,7 @@ struct PaintRig {
         if (!config->Initialize() || !config->RegisterSettings<ClothPaintSettings>() ||
             !config->RegisterSettings<editor::ClothEditSettings>() ||
             !config->RegisterSettings<editor::SkeletonViewSettings>() ||
+            !editor::RegisterMeshEditorCVars(*config) ||
             !config::LoadConfigFiles(*config, platform::PhysicalFileSystem()) || !config->Sync()) {
             return false;
         }

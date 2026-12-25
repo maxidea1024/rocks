@@ -3,8 +3,11 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Private/Preview/MeshPreview.h"
+#include "../Private/Preview/MeshPreviewState.h"
+#include "../Private/Skeleton/MeshSkeletonTools.h"
 #include "../Private/Skeleton/PreviewSkeletonReader.h"
 #include "../Private/Skeleton/SkeletonPose.h"
+#include "../Private/Skeleton/SkeletonState.h"
 #include "MeshPreviewSectionTestSupport.h"
 #include "MeshSkeletonTestSupport.h"
 
@@ -12,6 +15,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshRenderData.h>
 #include <TestSupport/Test.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
 
@@ -20,18 +24,20 @@
 namespace preview_skeleton_reader_tests_file {
 
 using namespace mesh_preview_section_test;
+using editor::NoSkeletonItem;
 using editor::PreviewSkeletonReader;
 using editor::SkeletonItemKind;
 using editor::SkeletonPose;
+using editor::SkeletonState;
 using mesh_skeleton_test::RigBone;
 using mesh_skeleton_test::SkeletonScene;
 
 namespace {
 
-// 본이 root → spine → unknown이고 가상 본 "VB spine"이 있는 로드 사본이다. LOD 하나가 root와
-// spine만 평가한다. "unknown"은 편집기 pool에 없는 이름이다.
+// 본이 root → spine → unknown이고 가상 본 "VB spine"이 있는 로드 사본이다. LOD 0과 1은
+// root와 spine을, LOD 2는 root만 평가한다. "unknown"은 편집기 pool에 없는 이름이다.
 SharedPtr<const SkinnedMeshShared> MakeLoaded(Allocator& allocator, NamePool& pool,
-                                              uint64 generation) noexcept {
+                                              uint64 generation, uint32 lodCount = 1) noexcept {
     auto made = SharedPtr<SkinnedMeshShared>::TryMake(allocator, allocator);
     if (!made) {
         return {};
@@ -74,10 +80,19 @@ SharedPtr<const SkinnedMeshShared> MakeLoaded(Allocator& allocator, NamePool& po
         return {};
     }
 
-    SkinnedMeshLodInfo lod(allocator);
-    lod.hasData = true;
-    if (!lod.requiredBones.TryPushBack(uint16{0}) || !lod.requiredBones.TryPushBack(uint16{1}) ||
-        !shared.lods.TryPushBack(Move(lod))) {
+    for (uint32 index = 0; index < lodCount; ++index) {
+        SkinnedMeshLodInfo lod(allocator);
+        lod.hasData = true;
+        if (!lod.requiredBones.TryPushBack(uint16{0}) ||
+            (index < 2 && !lod.requiredBones.TryPushBack(uint16{1})) ||
+            !shared.lods.TryPushBack(Move(lod))) {
+            return {};
+        }
+    }
+
+    // 갱신이 뼈대 행렬을 셈할 때 읽는다. 값은 보지 않는다.
+    if (!shared.inverseBindMatrices.TryResize(sizeof(bones) / sizeof(bones[0]) *
+                                              SkinnedInverseBindMatrixBytes)) {
         return {};
     }
 
@@ -137,6 +152,49 @@ TEST(PreviewSkeletonReader_ReadsTheLoadedMesh) {
         REQUIRE(next && GiveSkinnedMesh(*worlds.last, next));
         REQUIRE(reader.Read(pose));
         CHECK(pose.Key().HasValue() && pose.Key().Value().generation == 12u);
+    }
+
+    CHECK(pool.Shutdown());
+}
+
+// 미리보기는 그리는 메시나 LOD의 본이 바뀔 때만 Skeleton 탭의 상태에 알린다.
+TEST(MeshPreview_NotifiesTheShownLod) {
+    SkeletonScene assets;
+    REQUIRE(assets.ready);
+    Scene& scene = assets.scene;
+    NamePool pool(scene.allocator);
+    REQUIRE(pool.Initialize(NamePoolConfig{}));
+    {
+        PreviewWorlds worlds;
+        REQUIRE(worlds.registered);
+        PreviewConfig settings(worlds);
+        REQUIRE(settings.ready);
+        PreviewWindow bench(scene, MeshEditorKind::Skeletal, &worlds);
+        REQUIRE(bench.window && bench.window->Preview()->HasScene());
+
+        SkeletonState& state = *bench.window->Skeleton()->State();
+        uint32 heard = 0;
+        REQUIRE(state.OnModelChanged().TryAddLambda([&heard]() noexcept { ++heard; }));
+        const uint32 spine = assets.Find(state, SkeletonItemKind::Bone, "spine");
+        REQUIRE(spine != NoSkeletonItem);
+        const auto show = [&](int32 lod) noexcept {
+            bench.window->PreviewState().SetLod(lod);
+            worlds.Frame();
+            worlds.Frame();
+        };
+        show(0);
+        CHECK(heard == 0u);
+
+        const auto loaded = MakeLoaded(scene.allocator, pool, 1, 3);
+        REQUIRE(loaded && GiveSkinnedMesh(*worlds.last, loaded));
+        show(0);
+        CHECK(heard == 1u && state.Model().Items()[spine].required);
+        // LOD가 달라도 본이 같으면 알리지 않는다.
+        show(1);
+        CHECK(heard == 1u);
+        show(2);
+        CHECK(heard == 2u && !state.Model().Items()[spine].required);
+        state.OnModelChanged().Clear();
     }
 
     CHECK(pool.Shutdown());

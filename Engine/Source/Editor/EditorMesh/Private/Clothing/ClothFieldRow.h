@@ -29,6 +29,13 @@ Result<void> AddClothFieldRow(ui::StackPanel& rows, Allocator& allocator,
                               const Text& toolTip, const SharedPtr<ui::Element>& value,
                               bool fill = false) noexcept;
 
+// 메뉴 안에 놓는 천 설정 판의 한 줄을 rows 끝에 더한다. AddClothFieldRow와 같지만 이름 칸이 판의
+// 절반 가까이라 최소 폭에서도 이름이 잘리지 않는다.
+Result<void> AddClothPanelRow(ui::StackPanel& rows, Allocator& allocator,
+                              const SharedPtr<ui::TextShaper>& shaper, const Text& name,
+                              const Text& toolTip, const SharedPtr<ui::Element>& value,
+                              bool fill = false) noexcept;
+
 // 메뉴 안에 놓는 천 설정 판의 최소 폭이다(UE MinDesiredWidth 300).
 inline constexpr float ClothSettingsPanelMinWidth = 300.0f;
 

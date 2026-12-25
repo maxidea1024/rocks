@@ -229,8 +229,15 @@ bool CheckStaticMeshView(const StaticMeshViewSelfCheckArgs& args,
     const auto socket = static_cast<uint32>(sockets.Entries().Size());
     const Box<double>& bounds = info.Value().bounds;
     const Vec3d place = bounds.Center() + Vec3d(0.0, 0.0, bounds.HalfExtents().z);
-    ExpectView(AddShapes(args, place, bounds.Center(), info.Value().boundsRadius).IsOk(),
-               "the mesh gets a socket and a sphere", passed);
+    if (const auto added = AddShapes(args, place, bounds.Center(), info.Value().boundsRadius);
+        !added) {
+        // 뒤의 검사가 모두 이 소켓과 구를 본다.
+        Log::Error(LogEditorMesh,
+                   "Static mesh viewport self check could not add a socket and a sphere ({Error})",
+                   ErrorCodeName(added.Error()));
+        return false;
+    }
+
     tool->Views().Toggle(StaticMeshView::Normals);
     tool->ToggleCollision();
     ExpectView(DrawViewportScene(context) && !tool->Overlay()->Sockets().IsEmpty() &&

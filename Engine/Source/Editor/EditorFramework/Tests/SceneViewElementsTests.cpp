@@ -43,6 +43,8 @@ TEST(SceneViewElements_SetsSeparateOccluders) {
     }
 
     CHECK(sets[0].group == RenderDepthGroup::World && !sets[0].occludesGroup);
+    // Foreground 집합만 hit proxy가 메시 위에 덮는다(메시 안의 본도 클릭된다).
+    CHECK(!sets[0].hitProxyOnTop && sets[1].hitProxyOnTop && sets[2].hitProxyOnTop);
     CHECK(sets[0].points.Size() == 1 && sets[0].points[0].size == 2.0f);
     CHECK(sets[0].lines.IsEmpty() && sets[0].triangles.IsEmpty());
     CHECK(sets[1].group == RenderDepthGroup::Foreground && sets[1].occludesGroup);

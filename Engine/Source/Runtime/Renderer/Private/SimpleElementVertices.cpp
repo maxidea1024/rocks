@@ -218,6 +218,10 @@ bool IsValidSimpleElementSet(const RenderSimpleElementSet& set) noexcept {
         return false;
     }
 
+    if (set.hitProxyOnTop && set.group != RenderDepthGroup::Foreground) {
+        return false;
+    }
+
     for (const RenderSimpleLine& line : set.lines) {
         if (!IsFiniteVector(line.start) || !IsFiniteVector(line.end) ||
             !math::IsFinite(line.thickness) || line.thickness < 0.0f) {
@@ -279,7 +283,9 @@ void BuildVertices(const RenderView& view, Span<const RenderSimpleElementSet> se
             continue;
         }
 
-        SimpleElementBatch& batch = out.At(set.collection, set.group);
+        SimpleElementBatch& batch = hitProxy && set.hitProxyOnTop
+                                        ? out.HitProxyTop(set.collection)
+                                        : out.At(set.collection, set.group);
         for (const RenderSimpleLine& line : set.lines) {
             uint32 color = 0;
             if (!SimpleElementColor(hitProxy, line.color, line.hitProxy, stats, color)) {

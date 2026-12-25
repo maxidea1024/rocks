@@ -559,4 +559,42 @@ TEST(Renderer_SimpleElementHitProxyVertices) {
     CHECK(empty.maxElementId == 0 && empty.dropped == 0 && out.IsEmpty());
 }
 
+// 화면이 직접 그린 Foreground 집합(hitProxyOnTop — 49.8절 2)은 hit proxy 그림에서만 덮는 묶음으로
+// 간다. World 집합에 켜면 잘못된 집합이다.
+TEST(Renderer_SimpleElementHitProxyOnTop) {
+    SystemAllocator allocator;
+    constexpr uint32 Marker = 1u << 31;
+    const render::RenderView view = IdentityView();
+    RenderSimpleLine below[1] = {{Vec3d(0.0, 0.0, 0.5), Vec3d(0.5, 0.0, 0.5), Red, 0.0f}};
+    below[0].hitProxy = 1;
+    RenderSimpleLine top[1] = {{Vec3d(0.0, 0.0, 0.5), Vec3d(0.5, 0.0, 0.5), Red, 0.0f}};
+    top[0].hitProxy = 2;
+    RenderSimpleElementSet sets[2];
+    sets[0].collection = RenderSimpleElementCollection::Editor;
+    sets[0].group = RenderDepthGroup::Foreground;
+    sets[0].lines = below;
+    sets[1] = sets[0];
+    sets[1].lines = top;
+    sets[1].hitProxyOnTop = true;
+
+    SimpleElementViewVertices out(allocator);
+    const render::SimpleElementHitProxyBuild built = render::BuildSimpleElementHitProxyVertices(
+        view, sets, view.renderSize, AllCollections, 1u << 10, out);
+    CHECK(built.maxElementId == 2 && out.VertexCount() == 4);
+    const render::SimpleElementBatch& foreground =
+        out.At(RenderSimpleElementCollection::Editor, RenderDepthGroup::Foreground);
+    const render::SimpleElementBatch& onTop =
+        out.HitProxyTop(RenderSimpleElementCollection::Editor);
+    REQUIRE(foreground.lines.Size() == 2 && onTop.lines.Size() == 2);
+    CHECK(foreground.lines[0].color == (1u | Marker) && onTop.lines[0].color == (2u | Marker));
+
+    // 화면 그림에서는 둘 다 Foreground다.
+    CHECK(BuildAll(view, sets, 1u << 10, out) == 0);
+    CHECK(foreground.lines.Size() == 4 && onTop.lines.IsEmpty());
+
+    CHECK(render::IsValidSimpleElementSet(sets[1]));
+    sets[1].group = RenderDepthGroup::World;
+    CHECK(!render::IsValidSimpleElementSet(sets[1]));
+}
+
 } // namespace rocks::test::simple_element_tests_file

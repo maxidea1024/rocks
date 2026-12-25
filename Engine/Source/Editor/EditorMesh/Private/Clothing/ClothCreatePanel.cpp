@@ -207,13 +207,13 @@ Result<void> ClothCreatePanel::AddTargetRows() noexcept {
     lodCombo_ = lod.Value();
     auto made = AddClothHeading(*this, allocator_, args_.ui.shaper, Text(ClothCreateTargetText));
     if (made) {
-        made = AddClothFieldRow(
+        made = AddClothPanelRow(
             *this, allocator_, args_.ui.shaper, Text(ClothCreateTargetAssetText),
             Text(ClothCreateTargetAssetToolTipText), SharedPtr<ui::Element>(targetCombo_));
     }
 
     if (made) {
-        made = AddClothFieldRow(*this, allocator_, args_.ui.shaper, Text(ClothCreateTargetLodText),
+        made = AddClothPanelRow(*this, allocator_, args_.ui.shaper, Text(ClothCreateTargetLodText),
                                 Text(ClothCreateTargetLodToolTipText),
                                 SharedPtr<ui::Element>(lodCombo_));
     }
@@ -237,7 +237,7 @@ Result<void> ClothCreatePanel::AddNameRow() noexcept {
     }
 
     name_ = box.Value();
-    return AddClothFieldRow(*this, allocator_, args_.ui.shaper, Text(ClothCreateNameText),
+    return AddClothPanelRow(*this, allocator_, args_.ui.shaper, Text(ClothCreateNameText),
                             Text(ClothCreateNameToolTipText), SharedPtr<ui::Element>(name_), true);
 }
 
@@ -249,7 +249,7 @@ Result<void> ClothCreatePanel::AddCheckRow(const Text& text, const Text& toolTip
     }
 
     box = made.Value();
-    return AddClothFieldRow(*this, allocator_, args_.ui.shaper, text, toolTip,
+    return AddClothPanelRow(*this, allocator_, args_.ui.shaper, text, toolTip,
                             SharedPtr<ui::Element>(box));
 }
 
@@ -279,7 +279,7 @@ Result<void> ClothCreatePanel::AddPhysicsRow() noexcept {
         return made;
     }
 
-    return AddClothFieldRow(*this, allocator_, args_.ui.shaper, Text(ClothCreatePhysicsText),
+    return AddClothPanelRow(*this, allocator_, args_.ui.shaper, Text(ClothCreatePhysicsText),
                             Text(ClothCreatePhysicsToolTipText), SharedPtr<ui::Element>(physics_),
                             true);
 }
