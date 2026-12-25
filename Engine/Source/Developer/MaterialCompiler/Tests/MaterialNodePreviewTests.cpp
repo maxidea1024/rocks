@@ -160,6 +160,48 @@ TEST(MaterialNodePreview_FollowsNamedReroutes) {
     CHECK(PreviewRun(fixture, declaration).Is(0.5f, 0.5f, 0.5f, 1));
 }
 
+// 공통 재경유(Graph.Reroute)도 본다. 입력이 없으면 그 노드에 진단한다. 재경유를 거쳐 온 shading
+// model도 0이다.
+TEST(MaterialNodePreview_ShowsCommonReroute) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid dot = fixture.Add(nodegraph::RerouteNodeTypeName);
+    fixture.Connect(PreviewConstant3(fixture, 0.1f, 0.2f, 0.3f), "Result", dot,
+                    nodegraph::ReroutePinIn);
+    CHECK(PreviewRun(fixture, dot).Is(0.1f, 0.2f, 0.3f, 3));
+
+    const Guid loose = fixture.Add(nodegraph::RerouteNodeTypeName);
+    const PreviewRun empty(fixture, loose);
+    CHECK(empty.done && !empty.out.succeeded);
+    CHECK(HasOnlyErrorAt(empty.out, MaterialDiagnosticCode::MissingInput, loose));
+
+    const Guid model = fixture.Add("Material.ShadingModel", env.Save(ShadingModelProperties{}));
+    const Guid declaration = fixture.Add("Material.NamedRerouteDeclaration");
+    fixture.Connect(model, "Result", declaration, "Input");
+    NamedRerouteUsageProperties usage;
+    usage.declaration = declaration;
+    const Guid use = fixture.Add("Material.NamedRerouteUsage", env.Save(usage));
+    const Guid through = fixture.Add(nodegraph::RerouteNodeTypeName);
+    fixture.Connect(use, "Result", through, nodegraph::ReroutePinIn);
+    CHECK(PreviewRun(fixture, through).Is(0.0f, 0.0f, 0.0f, 1));
+}
+
+// 비활성 노드에는 보일 값이 없다. 까닭을 그 노드에 진단하고, 검은 그림을 성공으로 내지 않는다.
+TEST(MaterialNodePreview_DisabledNodeSaysWhy) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid value = AddConstant(fixture, 0.5f);
+    nodegraph::GraphNode* node = fixture.Find(value);
+    REQUIRE(node != nullptr);
+    node->enableState = nodegraph::NodeEnableState::Disabled;
+    const PreviewRun run(fixture, value);
+    CHECK(run.done && !run.out.succeeded);
+    CHECK(HasOnlyErrorAt(run.out, MaterialDiagnosticCode::MissingInput, value));
+    CHECK(HasMessage(run.out, "The node is disabled"));
+}
+
 // 함수 호출은 펼친 함수의 첫 출력이다.
 TEST(MaterialNodePreview_ShowsFunctionCallResult) {
     TranslatorEnv env;
@@ -258,6 +300,24 @@ TEST(MaterialNodePreview_SurfaceOperators) {
     fixture.Connect(quarter, "Result", weight, "Weight");
     CHECK(PreviewRun(fixture, weight).Is(0.05f, 0.0f, 0.1f, 3));
 
+    // 무게는 0과 1 사이로 자른다.
+    for (const float value : {2.0f, -1.0f}) {
+        const Guid outside = fixture.Add("Material.SurfaceWeight");
+        fixture.Connect(first, "Result", outside, "A");
+        fixture.Connect(AddConstant(fixture, value), "Result", outside, "Weight");
+        const PreviewRun run(fixture, outside);
+        CHECK(value > 1.0f ? run.Is(0.2f, 0.0f, 0.4f, 3) : run.Is(0.0f, 0.0f, 0.0f, 3));
+    }
+
+    // 데칼로 바꾸면 Coverage가 무게다. 이어지지 않은 Coverage는 1이다.
+    const Guid covered = fixture.Add("Material.SurfaceToDecal");
+    fixture.Connect(first, "Result", covered, "DecalMaterial");
+    fixture.Connect(quarter, "Result", covered, "Coverage");
+    CHECK(PreviewRun(fixture, covered).Is(0.05f, 0.0f, 0.1f, 3));
+    const Guid whole = fixture.Add("Material.SurfaceToDecal");
+    fixture.Connect(first, "Result", whole, "DecalMaterial");
+    CHECK(PreviewRun(fixture, whole).Is(0.2f, 0.0f, 0.4f, 3));
+
     SurfaceSelectProperties properties;
     properties.threshold = 0.5f;
     for (const float value : {0.25f, 0.75f}) {
@@ -292,7 +352,8 @@ TEST(MaterialNodePreview_SharedSurfacesStayLinear) {
     CHECK(run.out.module.Values().Size() < MaxValues);
 }
 
-// 없는 노드와 출력 없는 노드는 InvalidArgument다. UI 도메인에 없는 값에 닿으면 진단이다.
+// 문서에 없는 노드와 머티리얼 출력 노드는 InvalidArgument다. 종류를 모르는 노드는 그 노드에
+// 진단하고, UI 도메인에 없는 값에 닿아도 진단이다.
 TEST(MaterialNodePreview_Rejects) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -304,6 +365,10 @@ TEST(MaterialNodePreview_Rejects) {
     CHECK(!output.done && output.done.Error() == ErrorCode::InvalidArgument);
     const PreviewRun scene(fixture, depth);
     CHECK(scene.done && !scene.out.succeeded && CountErrors(scene.out) > 0);
+    const Guid unknown = fixture.Add("Material.NoSuchNode");
+    const PreviewRun lost(fixture, unknown);
+    CHECK(lost.done && !lost.out.succeeded);
+    CHECK(HasOnlyErrorAt(lost.out, MaterialDiagnosticCode::MissingInput, unknown));
 }
 
 } // namespace material_node_preview_tests_file

@@ -145,7 +145,8 @@ TEST(MaterialCollapsed_PassThroughAndUnconnected) {
     }
 }
 
-// 노드 미리보기(MaterialEditor 12.5b절 MED42): 하위 그래프 안의 노드도 보고, 접힌 노드 자신도 본다.
+// 노드 미리보기(MaterialEditor 12.5b절 MED42): 하위 그래프 안의 노드도 본다. 접힌 노드 자신은
+// 펼치면 사라지므로 보일 출력이 없다고 진단한다.
 TEST(MaterialCollapsed_PreviewsNodeInside) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -168,6 +169,47 @@ TEST(MaterialCollapsed_PreviewsNodeInside) {
         REQUIRE(out.succeeded);
         CHECK(out.previewComponents == 1);
         CHECK(EmissiveConstant(out) == (node == multiply ? Quarter * Two : Two));
+    }
+
+    input.previewNode = collapsed.node;
+    MaterialTranslation itself(env.allocator);
+    REQUIRE(TranslateMaterial(env.allocator, input, itself));
+    CHECK(!itself.succeeded);
+    CHECK(HasMessage(itself, "The node has no output to show"));
+}
+
+// 펼치지 못한 하위 그래프(비활성)는 그 안의 노드나 그것에 기대는 노드의 그림만 막는다. 닿지 않는
+// 노드는 그대로 그린다.
+TEST(MaterialCollapsed_PreviewIgnoresUnrelatedProblem) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture main(env);
+    const Collapsed collapsed = AddCollapsed(main, 0, OuterGraphId);
+    const Guid inside = ConstantIn(main, collapsed.graphIndex, Two);
+    ConnectIn(main, collapsed.graphIndex, inside, "Result", collapsed.output, OutKey);
+    const Guid apart = AddConstant(main, Quarter);
+    const Guid consumer = main.Add("Material.Multiply");
+    main.Connect(collapsed.node, OutKey, consumer, "A");
+    main.Connect(apart, "Result", consumer, "B");
+    nodegraph::GraphNode* node = main.Find(collapsed.node);
+    REQUIRE(node != nullptr);
+    node->enableState = nodegraph::NodeEnableState::Disabled;
+    REQUIRE(main.ready);
+    const MaterialTraitsDesc traits = Traits(BlendMode::Opaque, MaterialDomain::UserInterface);
+    MaterialTranslationInput input{main.document, env.catalog, env.names, traits, TestAssetId, {}};
+    input.previewNode = apart;
+    MaterialTranslation shown(env.allocator);
+    REQUIRE(TranslateMaterial(env.allocator, input, shown));
+    CHECK(shown.succeeded && shown.diagnostics.items.IsEmpty());
+    CHECK(EmissiveConstant(shown) == Quarter);
+
+    for (const Guid blocked : {consumer, inside}) {
+        input.previewNode = blocked;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateMaterial(env.allocator, input, out));
+        CHECK(!out.succeeded);
+        CHECK(CountErrors(out) == 1);
+        CHECK(HasMessage(out, "Collapsed graph nodes cannot be disabled"));
     }
 }
 

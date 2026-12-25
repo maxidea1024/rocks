@@ -1772,8 +1772,13 @@ Result<IrValueId> PreviewTextureSample(LoweringContext& context, IrValueId textu
         return uv;
     }
 
-    return SampleAt(context, texture, uv.Value(), settings,
-                    static_cast<uint8>(MaterialTextureSamplerType(*facts)), false);
+    const uint8 samplerType = static_cast<uint8>(MaterialTextureSamplerType(*facts));
+    auto unsupported = UnsupportedSamplerType(context, samplerType);
+    if (!unsupported || unsupported.Value() != NoIrValue) {
+        return unsupported;
+    }
+
+    return SampleAt(context, texture, uv.Value(), settings, samplerType, false);
 }
 
 Span<const LoweringEntry> TextureLowerings() noexcept {

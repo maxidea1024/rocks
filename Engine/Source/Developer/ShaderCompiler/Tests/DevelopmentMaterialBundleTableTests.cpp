@@ -201,6 +201,36 @@ TEST(DevelopmentMaterialBundles_ChannelsStayApart) {
     CHECK(!table.Current().snapshot);
 }
 
+// 앞 결과는 그 묶음을 가진 칸을 다시 올릴 때까지 맞다. 다른 칸을 올려도 판정은 그대로다.
+TEST(DevelopmentMaterialBundles_JudgedPerChannel) {
+    using namespace rocks::shader;
+    using Snapshot = rocks::SharedPtr<DevelopmentMaterialBundleSnapshot>;
+    rocks::Allocator& allocator = TestAllocator();
+    constexpr DevelopmentMaterialChannel Previews = DevelopmentMaterialChannel::NodePreviews;
+    constexpr rocks::uint8 MaterialSeed = 1;
+    constexpr rocks::uint8 PreviewSeed = 10;
+    const rocks::uint64 material = MaterialShaderBundleId(SetId(MaterialSeed));
+    const rocks::uint64 preview = MaterialShaderBundleId(SetId(PreviewSeed));
+    DevelopmentMaterialBundleTable table;
+    const auto publish = [&](rocks::uint8 seed, DevelopmentMaterialChannel channel) noexcept {
+        auto made = Snapshot::TryMake(allocator, allocator);
+        return made && made.Value()->Add(Bundle("D3D12_SM6", SetId(seed))) &&
+               table.Publish(made.Value(), channel);
+    };
+    REQUIRE(publish(MaterialSeed, DevelopmentMaterialChannel::Materials));
+    const rocks::uint64 built = table.Generation();
+    CHECK(table.Current().IsJudged("D3D12_SM6", material, built));
+    CHECK(!table.Current().IsJudged("D3D12_SM6", material, built - 1));
+    CHECK(!table.Current().IsJudged("VULKAN_SM5", material, built));
+
+    REQUIRE(publish(PreviewSeed, Previews));
+    CHECK(table.Current().IsJudged("D3D12_SM6", material, built));
+    CHECK(!table.Current().IsJudged("D3D12_SM6", preview, built));
+
+    REQUIRE(publish(MaterialSeed, DevelopmentMaterialChannel::Materials));
+    CHECK(!table.Current().IsJudged("D3D12_SM6", material, built));
+}
+
 // 결과는 묶음 snapshot과 따로 바뀐다. 처음엔 없고, 올리거나 놓을 때마다 순번이 오르며, 실패와
 // 셰이더 수를 형식과 묶음 id로 찾는다.
 TEST(DevelopmentMaterialBundles_ResultsFollowTheirOwnRevision) {

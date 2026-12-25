@@ -72,7 +72,32 @@ Result<IrValueId> Translator::PreviewInput(LoweringContext& context, IrValueId v
     return PreviewColorOf(context, value, out_.previewComponents);
 }
 
+Result<void> Translator::CheckPreviewShown() noexcept {
+    if (input_.previewNode == Guid{} || errorCount_ != 0 || out_.previewComponents != 0) {
+        return Result<void>::Success();
+    }
+
+    const nodegraph::GraphNode* node = FindNode(input_.previewNode);
+    return Report(nodegraph::GraphDiagnosticSeverity::Error, MaterialDiagnosticCode::MissingInput,
+                  input_.previewNode, Name(),
+                  node != nullptr && node->enableState == nodegraph::NodeEnableState::Disabled
+                      ? StringView("The node is disabled")
+                      : StringView("The node has no value to show"));
+}
+
 Result<bool> Translator::FirstOutputPin(const nodegraph::GraphNode& node, Name& pin) noexcept {
+    auto rerouteType = input_.names.TryFind(nodegraph::RerouteNodeTypeName);
+    if (rerouteType && node.type == rerouteType.Value()) {
+        // 공통 재경유는 머티리얼 노드 정의가 없다.
+        auto name = input_.names.TryIntern(nodegraph::ReroutePinOut);
+        if (!name) {
+            return Result<bool>::Failure(name.Error());
+        }
+
+        pin = name.Value();
+        return Result<bool>::Success(true);
+    }
+
     const MaterialNodeDefinition* definition = input_.catalog.Find(node.type);
     if (definition == nullptr) {
         return Result<bool>::Success(false);
@@ -86,7 +111,6 @@ Result<bool> Translator::FirstOutputPin(const nodegraph::GraphNode& node, Name& 
             }
 
             pin = name.Value();
-            previewIsShadingModel_ = item.type == MaterialPinType::ShadingModel;
             return Result<bool>::Success(true);
         }
     }
@@ -113,7 +137,80 @@ Result<bool> Translator::FirstOutputPin(const nodegraph::GraphNode& node, Name& 
     return Result<bool>::Success(false);
 }
 
-Result<bool> Translator::SelectPreviewNode() noexcept {
+Result<bool> Translator::ShowsShadingModel(const nodegraph::GraphNode& node, Name pin) noexcept {
+    auto rerouteType = input_.names.TryFind(nodegraph::RerouteNodeTypeName);
+    auto declarationType = input_.names.TryFind(NamedRerouteDeclarationTypeName);
+    auto usageType = input_.names.TryFind(NamedRerouteUsageTypeName);
+    const nodegraph::GraphNode* at = &node;
+    const auto nodeOf = [this](Guid id) noexcept -> const nodegraph::GraphNode* {
+        for (const nodegraph::GraphNode& item : graph_->nodes) {
+            if (item.id == id) {
+                return &item;
+            }
+        }
+
+        return nullptr;
+    };
+
+    // 재경유를 거슬러 값을 만드는 핀을 찾는다. 순환이면 노드 수에서 멈춘다(번역이 진단한다).
+    for (usize step = 0; step <= graph_->nodes.Size() && at != nullptr; ++step) {
+        if (usageType && at->type == usageType.Value()) {
+            at = nodeOf(NamedRerouteDeclaration(*at));
+            continue;
+        }
+
+        const bool isReroute = (rerouteType && at->type == rerouteType.Value()) ||
+                               (declarationType && at->type == declarationType.Value());
+        if (!isReroute) {
+            const MaterialNodeDefinition* definition = input_.catalog.Find(at->type);
+            if (definition == nullptr) {
+                return Result<bool>::Success(false);
+            }
+
+            for (const MaterialPinDefinition& item : definition->pins) {
+                auto key = input_.names.TryFind(item.key);
+                if (key && key.Value() == pin &&
+                    item.direction == nodegraph::PinDirection::Output) {
+                    return Result<bool>::Success(item.type == MaterialPinType::ShadingModel);
+                }
+            }
+
+            return Result<bool>::Success(false);
+        }
+
+        const nodegraph::GraphNode* next = nullptr;
+        for (const nodegraph::GraphEdge& edge : graph_->edges) {
+            if (edge.toNode == at->id) {
+                next = nodeOf(edge.fromNode);
+                pin = edge.fromPin;
+                break;
+            }
+        }
+
+        at = next;
+    }
+
+    return Result<bool>::Success(false);
+}
+
+bool Translator::IsNodeOfDocument(Guid id) const noexcept {
+    for (const nodegraph::Graph& graph : input_.document.graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (node.id == id) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+Result<bool> Translator::SelectPreviewNode(const nodegraph::FlattenProblem& problem) noexcept {
+    const bool isFlat = problem.kind == nodegraph::FlattenProblemKind::None;
+    const auto reportFlatten = [&]() noexcept {
+        auto reported = ReportFlattenProblem(problem);
+        return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
+    };
     SystemAllocator scratch;
     IncomingEdges incoming(scratch);
     if (auto built = incoming.Build(*graph_); !built) {
@@ -129,9 +226,9 @@ Result<bool> Translator::SelectPreviewNode() noexcept {
     }
 
     const usize* previewed = incoming.nodes.Find(input_.previewNode);
-    if (previewed == nullptr && failed_) {
-        // 하위 그래프를 펼치지 못했다. 까닭은 이미 진단했다.
-        return Result<bool>::Success(false);
+    if (previewed == nullptr && !isFlat && IsNodeOfDocument(input_.previewNode)) {
+        // 펼치지 못한 하위 그래프 안의 노드다.
+        return reportFlatten();
     }
 
     auto emissive = input_.names.TryIntern("EmissiveColor");
@@ -143,9 +240,30 @@ Result<bool> Translator::SelectPreviewNode() noexcept {
     Result<bool> hasOutput = previewed != nullptr && output != nullptr
                                  ? FirstOutputPin(graph_->nodes[*previewed], pin)
                                  : Result<bool>::Success(false);
-    if (!hasOutput || !hasOutput.Value()) {
-        return Result<bool>::Failure(hasOutput ? ErrorCode::InvalidArgument : hasOutput.Error());
+    if (!hasOutput) {
+        return hasOutput;
     }
+
+    if (!hasOutput.Value()) {
+        if (output == nullptr || input_.previewNode == output->id ||
+            !IsNodeOfDocument(input_.previewNode)) {
+            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 종류를 모르거나 속성을 읽지 못해 핀이 없는 노드, 펼치면서 사라진 접힌 노드와 그
+        // 경계다.
+        auto reported =
+            Report(nodegraph::GraphDiagnosticSeverity::Error, MaterialDiagnosticCode::MissingInput,
+                   input_.previewNode, Name(), "The node has no output to show");
+        return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
+    }
+
+    auto isShadingModel = ShowsShadingModel(graph_->nodes[*previewed], pin);
+    if (!isShadingModel) {
+        return isShadingModel;
+    }
+
+    previewIsShadingModel_ = isShadingModel.Value();
 
     // 고른 노드에서 간선과 이름 있는 재경유를 거슬러 닿는 노드를 모은다.
     Array<bool> reached(scratch);
@@ -172,6 +290,7 @@ Result<bool> Translator::SelectPreviewNode() noexcept {
     }
 
     auto usageType = input_.names.TryFind(NamedRerouteUsageTypeName);
+    auto collapsedType = input_.names.TryFind(nodegraph::CollapsedNodeTypeName);
     while (!pending.IsEmpty()) {
         const usize at = pending[pending.Size() - 1];
         if (auto removed = pending.TryRemoveAt(pending.Size() - 1); !removed) {
@@ -185,6 +304,11 @@ Result<bool> Translator::SelectPreviewNode() noexcept {
         }
 
         const nodegraph::GraphNode& node = graph_->nodes[at];
+        if (!isFlat && collapsedType && node.type == collapsedType.Value()) {
+            // 펼치지 못한 그래프의 접힌 노드에 닿는다. 닿지 않으면 그 문제는 이 그림과 무관하다.
+            return reportFlatten();
+        }
+
         if (usageType && node.type == usageType.Value()) {
             if (auto added = reach(NamedRerouteDeclaration(node)); !added) {
                 return Result<bool>::Failure(added.Error());

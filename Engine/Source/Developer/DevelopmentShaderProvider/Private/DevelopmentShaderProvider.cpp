@@ -960,8 +960,8 @@ struct DevelopmentShaderProvider::State {
         const DevelopmentMaterialBundleCurrent current = bundleTable->Current();
         {
             platform::LockGuard material(materialGate);
-            if (processedGeneration == current.generation && materialResults &&
-                materialResults->FindFailure(formatId, bundleId) != nullptr) {
+            if (materialResults && materialResults->FindFailure(formatId, bundleId) != nullptr &&
+                current.IsJudged(formatId, bundleId, processedGeneration)) {
                 return render::MaterialBundleProvision::Failed;
             }
         }

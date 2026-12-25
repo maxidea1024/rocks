@@ -28,7 +28,7 @@
 //   }
 //   (void)shader::DevelopmentMaterialBundles().Publish(Move(made.Value()));
 //   ... 모듈 종료 ...
-//   shader::DevelopmentMaterialBundles().Reset();     // 올린 쪽 allocator가 사라지기 전
+//   shader::DevelopmentMaterialBundles().Reset();     // 올린 쪽 모듈이 내려가기 전
 //
 // 사용 예(읽는 쪽 — 공급자 다시 만들기 스레드):
 //   uint64 done = 0;
@@ -45,6 +45,10 @@
 // Docs/Design/MaterialEditor 12.5b절 MED44). 칸마다 올리는 쪽이 하나이고, 읽는 쪽은 두 칸을 이은
 // snapshot 하나를 본다. 한쪽이 다시 올려도 다른 쪽의 묶음은 그대로다. 같은 묶음이 두 칸에 있으면
 // 라이브러리를 만들 때 하나로 합친다.
+//
+// 수명: snapshot과 묶음의 allocator는 프로세스가 끝날 때까지 산다(MaterialCook의
+// MaterialCookAllocator처럼 부수지 않는 정적 allocator). Reset 뒤에도 공급자의 다시 만들기
+// 스레드가 꺼내 둔 snapshot을 쥐고 있을 수 있다.
 //
 // 스레드: 표의 모든 함수는 어느 스레드에서나 부르고 짧은 잠금만 잡는다. snapshot은 올린 뒤 바꾸지
 // 않으므로 여러 스레드가 함께 읽는다.
@@ -126,13 +130,19 @@ private:
 };
 
 // 표의 지금 값이다(snapshot은 처음엔 null, 세대는 Publish마다 1씩 오른다 — 처음 0).
-struct DevelopmentMaterialBundleCurrent {
+struct ROCKS_SHADERCOMPILER_API DevelopmentMaterialBundleCurrent {
     // 모든 칸을 이은 묶음이다.
     SharedPtr<const DevelopmentMaterialBundleSnapshot> snapshot;
     uint64 generation = 0;
     // 칸마다 마지막으로 올린 세대다(올린 적이 없으면 0). 다시 만들기 결과의 세대가 이보다 작지
     // 않으면 그 칸은 모두 컴파일해 보았다.
     uint64 channelGenerations[DevelopmentMaterialChannelCount] = {};
+    // 칸마다 올린 묶음이다.
+    SharedPtr<const DevelopmentMaterialBundleSnapshot> channels[DevelopmentMaterialChannelCount];
+
+    // builtGeneration 세대까지 다시 만든 결과가 이 묶음의 지금 판정인가다: 묶음을 가진 칸이 그 뒤로
+    // 다시 올라가지 않았다. 다른 칸만 새로 올렸으면 앞 결과가 그대로 맞다.
+    bool IsJudged(StringView formatId, uint64 bundleId, uint64 builtGeneration) const noexcept;
 
     uint64 GenerationOf(DevelopmentMaterialChannel channel) const noexcept {
         return channelGenerations[static_cast<usize>(channel)];
@@ -182,9 +192,8 @@ public:
     // 결과를 놓는다(순번은 오른다). 공급자가 자기 allocator가 사라지기 전에 부른다.
     void ResetResults() noexcept;
 
-    // channel의 snapshot을 놓는다(세대는 그대로, 다른 칸은 남는다). 올린 쪽이 자기 allocator가
-    // 사라지기 전에 부른다(프로세스 표는 정적 수명이라 종료 때 남은 snapshot을 놓을 allocator가
-    // 없다).
+    // channel의 snapshot을 놓는다(세대는 그대로, 다른 칸은 남는다). 올린 쪽 모듈이 내려가기 전에
+    // 부른다. 읽는 쪽이 쥔 사본은 남으므로 allocator를 부수어도 되는 때는 아니다(위 수명).
     void Reset(DevelopmentMaterialChannel channel = DevelopmentMaterialChannel::Materials) noexcept;
 
 private:

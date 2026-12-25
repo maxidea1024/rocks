@@ -132,6 +132,18 @@ bool DevelopmentMaterialBundleSnapshot::Contains(StringView formatId,
     return false;
 }
 
+bool DevelopmentMaterialBundleCurrent::IsJudged(StringView formatId, uint64 bundleId,
+                                                uint64 builtGeneration) const noexcept {
+    for (usize index = 0; index < DevelopmentMaterialChannelCount; ++index) {
+        if (channelGenerations[index] <= builtGeneration && channels[index] &&
+            channels[index]->Contains(formatId, bundleId)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<uint64>
 DevelopmentMaterialBundleTable::Publish(SharedPtr<const DevelopmentMaterialBundleSnapshot> snapshot,
                                         DevelopmentMaterialChannel channel) noexcept {
@@ -174,6 +186,7 @@ DevelopmentMaterialBundleCurrent DevelopmentMaterialBundleTable::Current() const
     current.generation = generation_;
     for (usize index = 0; index < DevelopmentMaterialChannelCount; ++index) {
         current.channelGenerations[index] = channelGenerations_[index];
+        current.channels[index] = channels_[index];
     }
 
     return current;

@@ -2207,10 +2207,14 @@ Result<void> Translator::Run() noexcept {
         return Result<void>::Failure(flattened.Error());
     }
 
+    const bool isPreview = !(input_.previewNode == Guid{});
     if (problem.kind != nodegraph::FlattenProblemKind::None) {
+        // 노드 미리보기는 그 문제가 고른 노드의 상류일 때만 진단한다(SelectPreviewNode). 그 밖의
         // 접힌 그래프 문제는 오류다 — 주 그래프 그대로 번역해 다른 진단도 모은다.
-        if (auto reported = ReportFlattenProblem(problem); !reported) {
-            return reported;
+        if (!isPreview) {
+            if (auto reported = ReportFlattenProblem(problem); !reported) {
+                return reported;
+            }
         }
     } else if (flattened.Value()) {
         graph_ = &flattened_;
@@ -2222,8 +2226,8 @@ Result<void> Translator::Run() noexcept {
         }
     }
 
-    if (!(input_.previewNode == Guid{})) {
-        auto selected = SelectPreviewNode();
+    if (isPreview) {
+        auto selected = SelectPreviewNode(problem);
         if (!selected || !selected.Value()) {
             return selected ? Result<void>::Success() : Result<void>::Failure(selected.Error());
         }
@@ -2534,6 +2538,10 @@ Result<void> Translator::Run() noexcept {
 
     if (auto budget = CheckInterpolantBudget(); !budget) {
         return budget;
+    }
+
+    if (auto checked = CheckPreviewShown(); !checked) {
+        return checked;
     }
 
     if (failed_) {

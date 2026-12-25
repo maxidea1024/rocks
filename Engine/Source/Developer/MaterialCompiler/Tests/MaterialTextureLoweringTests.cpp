@@ -1272,4 +1272,33 @@ TEST(MaterialTexture_PreviewSamplesTextureObject) {
     CHECK(CountErrors(failed) == 1);
 }
 
+// 표본할 길이 없는 텍스처(외부, 가상 텍스처를 켠 대상의 가상 텍스처)는 표본 노드와 같은 까닭으로
+// 거부한다.
+TEST(MaterialTexture_PreviewRejectsUnsupportedTextures) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    TextureObjectProperties object;
+    object.texture.assetId = AssetId{MovieId};
+    const Guid external = fixture.Add("Material.TextureObject", env.Save(object));
+    object.texture.assetId = AssetId{BrickId};
+    const Guid virtualTexture = fixture.Add("Material.TextureObject", env.Save(object));
+    REQUIRE(fixture.ready);
+    const MaterialTraitsDesc traits = Traits(BlendMode::Opaque, MaterialDomain::UserInterface);
+    MaterialTranslationTarget target;
+    target.virtualTexturing = true;
+    MaterialTranslationInput input{fixture.document, env.catalog, env.names,
+                                   traits,           TestAssetId, target};
+    MaterialTextureFacts textures[] = {Facts(MovieId, IrTextureKind::External), TestTextures[0]};
+    textures[1].virtualTexture = true;
+    input.textures = textures;
+    for (const Guid node : {external, virtualTexture}) {
+        input.previewNode = node;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(TranslateMaterial(env.allocator, input, out));
+        CHECK(!out.succeeded);
+        CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::PrerequisiteMissing, OutputNodeId));
+    }
+}
+
 } // namespace material_texture_lowering_tests_file

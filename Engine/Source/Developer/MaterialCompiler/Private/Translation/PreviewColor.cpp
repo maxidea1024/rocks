@@ -59,11 +59,12 @@ IrValueId PreviewLeaf(SurfaceMath& m, const SurfaceRecord& record) noexcept {
     }
 }
 
-// 두 자식의 색을 연산대로 합친다. Weight와 Decal은 first만 쓴다.
+// 두 자식의 색을 연산대로 합친다. Weight와 Decal은 first에 0–1로 자른 무게를 곱한다(UE
+// SubstrateWeighting의 SafeWeight — ConvertToDecal은 Coverage를 무게로 넘긴다).
 IrValueId PreviewCombine(SurfaceMath& m, const SurfaceRecord& record, IrValueId first,
                          IrValueId second) noexcept {
     if (record.kind == SurfaceKind::Decal) {
-        return first;
+        return m.Mul(first, m.Saturate(record.operand));
     }
 
     switch (record.op) {
@@ -74,7 +75,7 @@ IrValueId PreviewCombine(SurfaceMath& m, const SurfaceRecord& record, IrValueId 
     case SurfaceOperator::Add:
         return m.Add(first, second);
     case SurfaceOperator::Weight:
-        return m.Mul(first, record.operand);
+        return m.Mul(first, m.Saturate(record.operand));
     case SurfaceOperator::Select:
         return m.Select(m.Greater(record.operand, m.Scalar(record.threshold)), second, first);
     }

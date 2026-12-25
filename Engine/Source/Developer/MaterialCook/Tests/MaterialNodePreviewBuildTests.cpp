@@ -177,4 +177,32 @@ TEST(MaterialNodePreviewBuild_ReportsProblems) {
     CHECK(scene.Build(Guid{}, preview).Error() == ErrorCode::InvalidArgument);
 }
 
+// 그래프의 다른 곳에서 같은 이름의 custom primitive data 파라미터 둘이 어긋나도 그림은 나온다.
+// 표에는 번역이 읽은 파라미터만 있다.
+TEST(MaterialNodePreviewBuild_IgnoresUnusedPrimitiveData) {
+    constexpr Guid FirstNode{0x11, 0x52};
+    constexpr Guid SecondNode{0x11, 0x53};
+    constexpr Guid FirstParameter{0x67, 0x52};
+    constexpr Guid SecondParameter{0x67, 0x53};
+    NodePreviewScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.EditGraph([&](Material& value) noexcept {
+        material::ScalarParameterProperties first =
+            scene.scene.Parameter("Wear", FirstParameter, GlossDefault);
+        first.useCustomPrimitiveData = true;
+        first.primitiveDataIndex = 1;
+        material::ScalarParameterProperties second =
+            scene.scene.Parameter("Wear", SecondParameter, OtherDefault);
+        second.useCustomPrimitiveData = true;
+        second.primitiveDataIndex = 2;
+        return scene.scene.AddNode(value.graph, FirstNode, "Material.ScalarParameter", &first) &&
+               scene.scene.AddNode(value.graph, SecondNode, "Material.ScalarParameter", &second);
+    }));
+    REQUIRE(scene.Prepare());
+    MaterialNodePreview preview(scene.scene.env.allocator);
+    REQUIRE(scene.Build(ParameterNodeId, preview));
+    CHECK(preview.IsReady() && preview.problem.IsEmpty());
+    CHECK(preview.parameters.Size() == 1);
+}
+
 } // namespace rocks::material_cook_test
