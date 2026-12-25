@@ -1,6 +1,5 @@
 #pragma once
 
-#include <AssetNugget/NuggetKey.h>
 #include <Core/Diagnostics/LogCategory.h>
 #include <Core/Result.h>
 #include <Physics/PhysicsSettings.h>
@@ -20,9 +19,5 @@ namespace rocks::cook_physics {
 Result<const PhysicsSettings*> FindCookPhysicsSettings(const config::ConfigContext* settings,
                                                        const LogCategory& category,
                                                        const char* what) noexcept;
-
-// 쿠킹 형상 형식의 모든 필드(판·commit·patch·schema·축·단위·margin)를 cookKey에 쓴다(PhysicsModule
-// 9.9.3절 — Jolt 판·Rocks.patch·schema가 바뀌면 증분 쿠킹도 그 패키지를 다시 굽는다).
-void WriteCookedShapeFormatKey(NuggetKeyWriter& writer, const PhysicsSettings& settings) noexcept;
 
 } // namespace rocks::cook_physics

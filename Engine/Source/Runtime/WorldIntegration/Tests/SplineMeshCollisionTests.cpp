@@ -1,4 +1,3 @@
-#include "../Private/Components/SplineMeshCollision.h"
 #include "SplineMeshTestSupport.h"
 
 #include <Base/InitializerList.h>
@@ -13,6 +12,7 @@
 #include <World/Physics/QueryFilter.h>
 #include <World/Physics/QueryParams.h>
 #include <World/Physics/WorldCollision.h>
+#include <WorldIntegration/Components/SplineMeshCollision.h>
 
 // 휘는 메시의 충돌·내비게이션·천 형상 시험이다(Docs/Design/EngineRuntime 46.10절 시험 4·5).
 using namespace rocks;

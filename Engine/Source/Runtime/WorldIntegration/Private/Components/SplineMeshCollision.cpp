@@ -1,4 +1,4 @@
-#include "SplineMeshCollision.h"
+#include <WorldIntegration/Components/SplineMeshCollision.h>
 
 #include <Cloth/ClothEnvironmentCollision.h>
 #include <Core/Math/MathUtility.h>

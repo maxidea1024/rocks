@@ -8,6 +8,7 @@
 #include <ObjectSerialization/ObjectGraph.h>
 #include <World/Level.generated.h>
 #include <World/Physics/PhysicsScene.h>
+#include <WorldIntegration/Components/SplineMeshCookedCollision.h>
 
 // 휘는 메시 컴포넌트의 값·bounds·저장 시험이다(Docs/Design/EngineRuntime 46.10절 시험 2·3·6).
 using namespace rocks;
@@ -299,6 +300,36 @@ TEST(SplineMesh_RegisterRepairsSavedValues) {
                                                        CHECK(mesh.GetSpline().endRoll == 0.0);
                                                        CHECK(mesh.GetSpline().endPos.x == 300.0);
                                                    }));
+}
+
+// 등록하지 않은 컴포넌트의 CurveFor는 저장 값을 등록할 때와 같은 규칙으로 고쳐 쓰고, 컴포넌트는
+// 그대로 둔다. 쿠커가 쓴 키가 실행 중 키와 같아야 하기 때문이다.
+TEST(SplineMesh_CurveForRepairsLikeRegistration) {
+    SplineMeshWorld scene;
+    REQUIRE(scene.started);
+    auto actor = scene.world->SpawnActor<StaticMeshActor>();
+    REQUIRE(actor);
+    auto added = scene.world->AddComponentDeferred<SplineMeshComponent>(actor.Value());
+    REQUIRE(added);
+    ComponentBounds box;
+    box.origin = Vec3d(50.0, 0.0, 0.0);
+    box.boxExtent = Vec3d(50.0, 20.0, 5.0);
+    ContentHash deferred{};
+    REQUIRE(scene.world->With<SplineMeshComponent>(
+        added.Value(), [&](SplineMeshComponent& mesh) noexcept {
+            SplineMeshParams bad = ArchParams();
+            bad.startRoll = Infinite;
+            bad.endScale.x = Infinite;
+            SplineMeshTestAccess::LoadParams(mesh, bad);
+            deferred = SplineMeshCookedCollision::KeyOf(mesh.CurveFor(box, box), SlabAsset);
+            CHECK(mesh.GetSpline().startRoll == Infinite);
+        }));
+    REQUIRE(scene.world->FinishAddingComponent(added.Value()));
+    REQUIRE(scene.world->With<SplineMeshComponent>(
+        added.Value(), [&](SplineMeshComponent& mesh) noexcept {
+            CHECK(mesh.GetSpline().startRoll == 0.0);
+            CHECK(deferred == SplineMeshCookedCollision::KeyOf(mesh.CurveFor(box, box), SlabAsset));
+        }));
 }
 
 // 같은 값을 다시 넣으면 물리 body를 다시 만들지 않는다. 다른 값이면 만든다. Later로 남긴 변경은

@@ -2,6 +2,7 @@
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
+#include <MeshTools/CookedShapeFormatKey.h>
 #include <Meta/GeneratedType.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsShapeCook.h>
@@ -33,6 +34,10 @@ Result<const PhysicsSettings*> FindCookPhysicsSettings(const config::ConfigConte
     return FindResult::Success(static_cast<const PhysicsSettings*>(physics));
 }
 
+} // namespace rocks::cook_physics
+
+namespace rocks {
+
 void WriteCookedShapeFormatKey(NuggetKeyWriter& writer, const PhysicsSettings& settings) noexcept {
     const CookedShapeFormat format =
         CurrentCookedShapeFormat(settings.collisionMarginFraction, settings.collisionMarginMax);
@@ -46,4 +51,4 @@ void WriteCookedShapeFormatKey(NuggetKeyWriter& writer, const PhysicsSettings& s
     writer.WriteF32(format.collisionMarginMax);
 }
 
-} // namespace rocks::cook_physics
+} // namespace rocks

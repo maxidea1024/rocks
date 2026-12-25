@@ -3,11 +3,13 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Object/CookedLevelData.h>
 #include <World/ComponentValueChecks.h>
 #include <World/World.h>
+#include <WorldIntegration/Components/SplineMeshCollision.h>
+#include <WorldIntegration/Components/SplineMeshCookedCollision.h>
 
 #include "../Physics/SimpleCollisionElements.h"
-#include "SplineMeshCollision.h"
 
 // 휘는 메시 컴포넌트다(Docs/Design/EngineRuntime 46장 — UE SplineMeshComponent.cpp).
 namespace rocks {
@@ -53,6 +55,46 @@ SplineMeshParams RepairedSplineParams(const SplineMeshParams& params,
     check(component_checks::AtLeast(params.polyteClusterBoundsScale, MinPolyteClusterBoundsScale),
           "polyteClusterBoundsScale", repaired.polyteClusterBoundsScale,
           defaults.polyteClusterBoundsScale);
+    return repaired;
+}
+
+// 곡선 필드의 저장 값이다(RepairedSplineFields).
+struct SplineMeshFields {
+    SplineMeshParams params;
+    Vec3d upDir;
+    float boundaryMin = 0.0f;
+    float boundaryMax = 0.0f;
+    SplineMeshAxis axis = SplineMeshAxis::X;
+};
+
+// 잘못된 필드를 기본값으로, up 방향을 단위 벡터로 바꾼 값이다. 바꾼 필드마다 report(이름)를
+// 부른다(up 방향을 단위 벡터로 만드는 것은 알리지 않는다).
+template <class Report>
+SplineMeshFields RepairedSplineFields(const SplineMeshFields& fields,
+                                      const Report& report) noexcept {
+    SplineMeshFields repaired = fields;
+    repaired.params = RepairedSplineParams(fields.params, report);
+    const Vec3d unit = component_checks::FiniteVector(fields.upDir)
+                           ? component_checks::SafeNormal(fields.upDir)
+                           : Vec3d::Zero();
+    if (unit == Vec3d::Zero()) {
+        report("splineUpDir");
+        repaired.upDir = Vec3d::UnitZ();
+    } else if (!fields.upDir.IsNormalized(SplineUpUnitTolerance)) {
+        repaired.upDir = unit;
+    }
+
+    if (!math::IsFinite(fields.boundaryMin) || !math::IsFinite(fields.boundaryMax)) {
+        report("splineBoundary");
+        repaired.boundaryMin = 0.0f;
+        repaired.boundaryMax = 0.0f;
+    }
+
+    if (static_cast<uint8>(fields.axis) > static_cast<uint8>(SplineMeshAxis::Z)) {
+        report("forwardAxis");
+        repaired.axis = SplineMeshAxis::X;
+    }
+
     return repaired;
 }
 
@@ -235,10 +277,18 @@ void SplineMeshComponent::UpdateMesh() noexcept {
 SplineMeshCurve SplineMeshComponent::Curve() const noexcept {
     const bool loaded = HasLoadedMeshInfo();
     const ComponentBounds none;
-    return SplineMeshCurve(
-        splineParams_, splineUpDir_, forwardAxis_, smoothInterpRollScale_,
-        static_cast<double>(splineBoundaryMin_), static_cast<double>(splineBoundaryMax_),
-        loaded ? LoadedMeshInfo().bounds : none, loaded ? LoadedMeshInfo().sourceBounds : none);
+    return CurveFor(loaded ? LoadedMeshInfo().bounds : none,
+                    loaded ? LoadedMeshInfo().sourceBounds : none);
+}
+
+SplineMeshCurve SplineMeshComponent::CurveFor(const ComponentBounds& meshBounds,
+                                              const ComponentBounds& sourceBounds) const noexcept {
+    const SplineMeshFields fields = RepairedSplineFields(
+        {splineParams_, splineUpDir_, splineBoundaryMin_, splineBoundaryMax_, forwardAxis_},
+        [](const char*) noexcept {});
+    return SplineMeshCurve(fields.params, fields.upDir, fields.axis, smoothInterpRollScale_,
+                           static_cast<double>(fields.boundaryMin),
+                           static_cast<double>(fields.boundaryMax), meshBounds, sourceBounds);
 }
 
 // --- 필드 직접 변경 ---
@@ -256,27 +306,14 @@ void SplineMeshComponent::RepairFields() noexcept {
                      "({Code})",
                      Handle().slot, field, DiagSplineMeshValue);
     };
-    splineParams_ = RepairedSplineParams(splineParams_, report);
-    const Vec3d unit = component_checks::FiniteVector(splineUpDir_)
-                           ? component_checks::SafeNormal(splineUpDir_)
-                           : Vec3d::Zero();
-    if (unit == Vec3d::Zero()) {
-        report("splineUpDir");
-        splineUpDir_ = Vec3d::UnitZ();
-    } else if (!splineUpDir_.IsNormalized(SplineUpUnitTolerance)) {
-        splineUpDir_ = unit;
-    }
-
-    if (!math::IsFinite(splineBoundaryMin_) || !math::IsFinite(splineBoundaryMax_)) {
-        report("splineBoundary");
-        splineBoundaryMin_ = 0.0f;
-        splineBoundaryMax_ = 0.0f;
-    }
-
-    if (static_cast<uint8>(forwardAxis_) > static_cast<uint8>(SplineMeshAxis::Z)) {
-        report("forwardAxis");
-        forwardAxis_ = SplineMeshAxis::X;
-    }
+    const SplineMeshFields fields = RepairedSplineFields(
+        {splineParams_, splineUpDir_, splineBoundaryMin_, splineBoundaryMax_, forwardAxis_},
+        report);
+    splineParams_ = fields.params;
+    splineUpDir_ = fields.upDir;
+    splineBoundaryMin_ = fields.boundaryMin;
+    splineBoundaryMax_ = fields.boundaryMax;
+    forwardAxis_ = fields.axis;
 }
 
 Result<void> SplineMeshComponent::OnRegister() noexcept {
@@ -317,6 +354,7 @@ void SplineMeshComponent::ClearShapes() const noexcept {
     hasShapes_ = false;
     bentElements_.Clear();
     bentTriangles_.Reset();
+    bentCookedTriangles_.Reset();
     bentCloth_.Reset();
 }
 
@@ -325,21 +363,92 @@ Result<void> SplineMeshComponent::EnsureShapes() const noexcept {
         return Result<void>::Success();
     }
 
-    const StaticMeshLoadInfo& mesh = LoadedMeshInfo();
     const SplineMeshCurve curve = Curve();
+    const Result<bool> cooked = UseCookedShapes(curve);
+    ErrorCode error = cooked ? ErrorCode::None : cooked.Error();
+    if (cooked && !cooked.Value()) {
+        const Result<void> bent = BendShapes(curve);
+        error = bent ? ErrorCode::None : bent.Error();
+    }
+
+    if (error != ErrorCode::None) {
+        ClearShapes();
+        return Result<void>::Failure(error);
+    }
+
+    hasShapes_ = true;
+    return Result<void>::Success();
+}
+
+Result<bool> SplineMeshComponent::UseCookedShapes(const SplineMeshCurve& curve) const noexcept {
+    if (!cookedCollision_ ||
+        cookedCollision_->key != SplineMeshCookedCollision::KeyOf(curve, GetStaticMesh().asset)) {
+        return Result<bool>::Success(false);
+    }
+
+    const StaticMeshLoadInfo& mesh = LoadedMeshInfo();
+    const Array<BodyShapeElement>& cooked = cookedCollision_->elements;
+    Allocator& allocator = bentElements_.GetAllocator();
+    // 실행 중에 껍질을 만드는 구성은 휜 점을 함께 붙인다. 구운 형상의 형식이 이 빌드와 다르면
+    // 물리가 그 점으로 다시 만든다.
+    Array<BodyShapeElement> sources(allocator);
+    if constexpr (RuntimeConvexHulls) {
+        usize skipped = 0;
+        if (auto bent =
+                BendCollisionElements(curve, mesh.collisionElements.View(), true, sources, skipped);
+            !bent) {
+            return Result<bool>::Failure(bent.Error());
+        }
+    }
+
+    if (auto reserved = bentElements_.TryReserve(cooked.Size()); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
+    // 점이 없는 convex가 있으면 차례가 어긋나므로 붙이지 않는다.
+    const bool hasSources = sources.Size() == cooked.Size();
+    for (usize index = 0; index < cooked.Size(); ++index) {
+        BodyShapeElement element = cooked[index];
+        if (element.kind == BodyGeometryKind::Convex) {
+            if (hasSources) {
+                element.convex = sources[index].convex;
+            }
+
+            // 물리가 거부한 껍질이다. 쿠킹이 이미 알렸다.
+            if (!element.cooked && !element.convex) {
+                continue;
+            }
+        }
+
+        // 용량을 앞에서 잡았으므로 실패하지 않는다.
+        (void)bentElements_.TryPushBack(Move(element));
+    }
+
+    if (mesh.triangles) {
+        auto bent = BendTriangleMesh(curve, *mesh.triangles, allocator);
+        if (!bent) {
+            return Result<bool>::Failure(bent.Error());
+        }
+
+        bentTriangles_ = Move(bent.Value());
+    }
+
+    bentCookedTriangles_ = cookedCollision_->triangles;
+    return Result<bool>::Success(true);
+}
+
+Result<void> SplineMeshComponent::BendShapes(const SplineMeshCurve& curve) const noexcept {
+    const StaticMeshLoadInfo& mesh = LoadedMeshInfo();
     usize skipped = 0;
-    bentElements_.Clear();
     if (auto bent = BendCollisionElements(curve, mesh.collisionElements.View(), RuntimeConvexHulls,
                                           bentElements_, skipped);
         !bent) {
-        bentElements_.Clear();
         return bent;
     }
 
     if (mesh.triangles) {
         auto bent = BendTriangleMesh(curve, *mesh.triangles, bentElements_.GetAllocator());
         if (!bent) {
-            bentElements_.Clear();
             return Result<void>::Failure(bent.Error());
         }
 
@@ -349,8 +458,8 @@ Result<void> SplineMeshComponent::EnsureShapes() const noexcept {
         ++skipped;
     }
 
-    hasShapes_ = true;
-    if (skipped != 0 && !hasReportedMissingShapes_) {
+    // 쿠킹하지 않기로 고른 컴포넌트는 알리지 않는다.
+    if (skipped != 0 && !hasReportedMissingShapes_ && !neverNeedsCookedCollisionData_) {
         hasReportedMissingShapes_ = true;
         Log::Warning(LogSplineMesh,
                      "Spline mesh component #{Slot} collision skips {Count} shapes of mesh {Mesh} "
@@ -359,6 +468,18 @@ Result<void> SplineMeshComponent::EnsureShapes() const noexcept {
                      DiagSplineMeshCollisionNotCooked);
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> SplineMeshComponent::ReadCookedLevelData(CookedLevelDataReader& in) noexcept {
+    ClearShapes();
+    cookedCollision_.Reset();
+    auto read = SplineMeshCookedCollision::TryRead(in.Bytes(), bentElements_.GetAllocator());
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    cookedCollision_ = Move(read.Value());
     return Result<void>::Success();
 }
 
@@ -374,6 +495,7 @@ Result<StaticMeshCollisionShapes> SplineMeshComponent::CollisionShapes() const n
 
     shapes.elements = bentElements_.View();
     shapes.triangles = bentTriangles_;
+    shapes.cookedTriangles = bentCookedTriangles_;
     return Result<StaticMeshCollisionShapes>::Success(Move(shapes));
 }
 

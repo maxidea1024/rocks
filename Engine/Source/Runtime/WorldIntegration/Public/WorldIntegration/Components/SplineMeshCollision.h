@@ -18,19 +18,19 @@ namespace rocks {
 // 상자와 원기둥은 꼭짓점의 convex가 되고 convex는 점마다 휜다. allowHulls가 거짓이면(실행 중 껍질을
 // 만들지 않는 구성) convex가 될 원소를, 점이 없는 convex는 언제나 빼고 skipped에 센다. 오류: 할당
 // 실패(out에 일부가 남을 수 있다).
-Result<void> BendCollisionElements(const SplineMeshCurve& curve,
-                                   Span<const BodyShapeElement> elements, bool allowHulls,
-                                   Array<BodyShapeElement>& out, usize& skipped) noexcept;
+ROCKS_WORLDINTEGRATION_API Result<void>
+BendCollisionElements(const SplineMeshCurve& curve, Span<const BodyShapeElement> elements,
+                      bool allowHulls, Array<BodyShapeElement>& out, usize& skipped) noexcept;
 
 // 삼각형 메시의 정점을 휜 사본이다. 거울상이 되는 자리(IsMirroredAt)의 삼각형은 순서를 바꿔
 // 바깥이 앞면으로 남는다. 자리는 삼각형 중심으로 정한다. 오류: 할당 실패.
-Result<SharedPtr<TriangleMeshData>> BendTriangleMesh(const SplineMeshCurve& curve,
-                                                     const TriangleMeshData& mesh,
-                                                     Allocator& allocator) noexcept;
+ROCKS_WORLDINTEGRATION_API Result<SharedPtr<TriangleMeshData>>
+BendTriangleMesh(const SplineMeshCurve& curve, const TriangleMeshData& mesh,
+                 Allocator& allocator) noexcept;
 
 // 천 환경 형상을 휜 사본이다. 상자는 convex가 되어 원래 convex 뒤에 붙는다. 원기둥은 천 환경 충돌이
 // 쓰지 않아 그대로 옮긴다. 오류: 할당 실패.
-Result<SharedPtr<ClothEnvironmentGeometry>>
+ROCKS_WORLDINTEGRATION_API Result<SharedPtr<ClothEnvironmentGeometry>>
 BendClothEnvironment(const SplineMeshCurve& curve, const ClothEnvironmentGeometry& source,
                      Allocator& allocator) noexcept;
 

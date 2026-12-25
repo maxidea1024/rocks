@@ -5,6 +5,7 @@
 #include <Meta/GeneratedType.h>
 #include <Terrain/Components/TerrainCollisionComponent.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <WorldIntegration/Components/SplineMeshComponent.generated.h>
 
 // 제품 에셋 쿠킹 처리기 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1, RocksStrata 39장
 // STD212).
@@ -28,6 +29,18 @@ Result<void> AddTerrainLevelCookers(ProductCookProcessors& processors) noexcept 
 
     return processors.level.AddComponentDataCooker(GeneratedType<TerrainCollisionComponent>::Id(),
                                                    processors.terrainCollision);
+}
+
+// 레벨 처리기에 메시 컴포넌트의 행 쿠커를 건다(Docs/Design/EngineRuntime 46.6절).
+Result<void> AddMeshLevelCookers(ProductCookProcessors& processors) noexcept {
+    if (auto set = processors.splineMeshCollision.SetPhysicsSettings(
+            processors.staticMesh.GetPhysicsSettings());
+        !set) {
+        return set;
+    }
+
+    return processors.level.AddComponentDataCooker(GeneratedType<SplineMeshComponent>::Id(),
+                                                   processors.splineMeshCollision);
 }
 
 } // namespace
@@ -128,6 +141,10 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
 
     if (auto registered = RegisterLevelCookProcessor(&processors.level, table); !registered) {
         return registered;
+    }
+
+    if (auto added = AddMeshLevelCookers(processors); !added) {
+        return added;
     }
 
     if (auto added = AddTerrainLevelCookers(processors); !added) {

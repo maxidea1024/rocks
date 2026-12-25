@@ -1,7 +1,9 @@
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/VectorUtility.h>
+#include <Platform/Memory.h>
 #include <WorldIntegration/Components/SplineMeshCurve.h>
 
 // 휘는 메시의 변형 계산이다(Docs/Design/EngineRuntime 46.3·46.5절 — UE
@@ -20,6 +22,27 @@ Vec3d SplineSafeNormal(const Vec3d& value) noexcept {
     const double squared = Dot(value, value);
     return squared < SplineMeshMinSquaredLength ? Vec3d::Zero()
                                                 : value * (1.0 / math::Sqrt(squared));
+}
+
+void HashSplineValue(ContentHasher& hasher, double value) noexcept {
+    const uint64 bits = platform::BitCast<uint64>(value);
+    uint8 bytes[sizeof(bits)];
+    for (usize index = 0; index < sizeof(bits); ++index) {
+        bytes[index] = static_cast<uint8>(bits >> (index * 8));
+    }
+
+    hasher.Update(Span<const uint8>(bytes, sizeof(bytes)));
+}
+
+void HashSplineValue(ContentHasher& hasher, const Vec2d& value) noexcept {
+    HashSplineValue(hasher, value.x);
+    HashSplineValue(hasher, value.y);
+}
+
+void HashSplineValue(ContentHasher& hasher, const Vec3d& value) noexcept {
+    HashSplineValue(hasher, value.x);
+    HashSplineValue(hasher, value.y);
+    HashSplineValue(hasher, value.z);
 }
 
 double SplineAxisValue(const Vec3d& value, SplineMeshAxis axis) noexcept {
@@ -235,6 +258,26 @@ bool SplineMeshCurve::IsMirroredAt(double distance) const noexcept {
     const Vec2d scale = ScaleAt(RatioAlong(distance));
     const double sign = scale.x * scale.y;
     return range_ < 0.0 ? sign > 0.0 : sign < 0.0;
+}
+
+void SplineMeshCurve::HashDeform(ContentHasher& hasher) const noexcept {
+    HashSplineValue(hasher, params_.startPos);
+    HashSplineValue(hasher, params_.startTangent);
+    HashSplineValue(hasher, params_.startScale);
+    HashSplineValue(hasher, params_.startRoll);
+    HashSplineValue(hasher, params_.startOffset);
+    HashSplineValue(hasher, params_.endPos);
+    HashSplineValue(hasher, params_.endTangent);
+    HashSplineValue(hasher, params_.endScale);
+    HashSplineValue(hasher, params_.endRoll);
+    HashSplineValue(hasher, params_.endOffset);
+    HashSplineValue(hasher, upDir_);
+    HashSplineValue(hasher, low_);
+    HashSplineValue(hasher, range_);
+    HashSplineValue(hasher, minRatio_);
+    HashSplineValue(hasher, maxRatio_);
+    const uint8 modes[] = {static_cast<uint8>(axis_), static_cast<uint8>(smooth_ ? 1 : 0)};
+    hasher.Update(Span<const uint8>(modes, sizeof(modes)));
 }
 
 } // namespace rocks

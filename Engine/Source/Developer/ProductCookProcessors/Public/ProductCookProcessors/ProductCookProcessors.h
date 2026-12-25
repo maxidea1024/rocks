@@ -12,6 +12,7 @@
 #include <MaterialCook/MaterialEditorShaderSetRebuilder.h>
 #include <MaterialCook/MaterialInstanceCookProcessor.h>
 #include <MaterialCook/MaterialShaderBundleTable.h>
+#include <MeshComponentCook/SplineMeshCollisionCooker.h>
 #include <MeshTools/PhysicsAssetCook.h>
 #include <MeshTools/SkeletalMeshCook.h>
 #include <MeshTools/StaticMeshCook.h>
@@ -53,7 +54,8 @@ namespace rocks {
 struct ProductCookProcessors {
     explicit ProductCookProcessors(Allocator& allocator) noexcept
         : soundGraph(allocator), plumeSystem(allocator), level(allocator), prefab(allocator),
-          material(allocator, {}, nullptr), formats(allocator), bundles(allocator) {
+          material(allocator, {}, nullptr), splineMeshCollision(allocator), formats(allocator),
+          bundles(allocator) {
     }
 
     // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook은 쿠킹 프로젝트 층을 넣은
@@ -101,6 +103,9 @@ struct ProductCookProcessors {
     // 충돌 형상은 정적 메시와 같은 프로젝트 물리 설정으로 만든다.
     TerrainComponentDataCooker terrainComponents;
     TerrainCollisionDataCooker terrainCollision;
+    // 휘는 메시의 충돌을 레벨 행으로 굽는다(Docs/Design/EngineRuntime 46.6절). 정적 메시와 같은
+    // 프로젝트 물리 설정을 쓴다.
+    SplineMeshCollisionCooker splineMeshCollision;
     // 지형 grass 종류(Docs/Design/Terrain 6.8.2절 — 화면이 있는 대상에서 메시와 머티리얼까지
     // 쿠킹한다).
     TerrainGrassTypeCookProcessor terrainGrassType;

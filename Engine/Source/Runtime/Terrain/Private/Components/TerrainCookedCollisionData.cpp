@@ -4,11 +4,11 @@
 #include "TerrainBodyMaterialBytes.h"
 #include "TerrainPackedHeights.h"
 
-#include <Base/NumericLimits.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
+#include <World/Physics/CookedShapeBytes.h>
 #include <World/Physics/HeightfieldData.h>
 
 namespace rocks {
@@ -41,53 +41,14 @@ bool CookedCollisionUsableShape(const SharedPtr<CookedShape>& shape) noexcept {
     return shape && !shape->bytes.IsEmpty() && shape->materialSlots.IsEmpty();
 }
 
-void CookedCollisionWriteShape(ByteWriter& writer, const CookedShape& shape) noexcept {
-    writer.WriteU64LE(shape.format.libraryVersion);
-    writer.WriteU64LE(shape.format.libraryCommit);
-    writer.WriteU32LE(shape.format.libraryPatch);
-    writer.WriteU32LE(shape.format.schema);
-    writer.WriteU32LE(shape.format.axisMapping);
-    writer.WriteU32LE(shape.format.unitConversion);
-    writer.WriteF32LE(shape.format.collisionMarginFraction);
-    writer.WriteF32LE(shape.format.collisionMarginMax);
-    writer.WriteBytes(Span<const uint8>(shape.hash.bytes, ContentHash::Bytes));
-    writer.WriteU32LE(static_cast<uint32>(shape.bytes.Size()));
-    writer.WriteBytes(shape.bytes.View());
-}
-
+// heightfield 형상을 읽는다. 재질 slot 테이블이 있으면 다른 종류의 형상이다.
 Result<SharedPtr<CookedShape>> CookedCollisionReadShape(ByteReader& reader) noexcept {
-    using ShapeResult = Result<SharedPtr<CookedShape>>;
-    CookedShapeFormat format;
-    format.libraryVersion = reader.ReadU64LE();
-    format.libraryCommit = reader.ReadU64LE();
-    format.libraryPatch = reader.ReadU32LE();
-    format.schema = reader.ReadU32LE();
-    format.axisMapping = reader.ReadU32LE();
-    format.unitConversion = reader.ReadU32LE();
-    format.collisionMarginFraction = reader.ReadF32LE();
-    format.collisionMarginMax = reader.ReadF32LE();
-    ContentHash hash;
-    (void)reader.ReadInto(Span<uint8>(hash.bytes, ContentHash::Bytes));
-    const uint32 byteCount = reader.ReadU32LE();
-    const Span<const uint8> bytes = reader.Take(byteCount);
-    if (reader.Failed() || bytes.Size() == 0) {
-        return ShapeResult::Failure(ErrorCode::CorruptData);
+    auto shape = ReadCookedShape(reader, TerrainAllocator());
+    if (shape && !CookedCollisionUsableShape(shape.Value())) {
+        return Result<SharedPtr<CookedShape>>::Failure(ErrorCode::CorruptData);
     }
 
-    Allocator& allocator = TerrainAllocator();
-    auto made = SharedPtr<CookedShape>::TryMake(allocator, allocator);
-    if (!made) {
-        return ShapeResult::Failure(made.Error());
-    }
-
-    CookedShape& shape = *made.Value();
-    shape.format = format;
-    shape.hash = hash;
-    if (auto copied = shape.bytes.TryAppend(bytes); !copied) {
-        return ShapeResult::Failure(copied.Error());
-    }
-
-    return ShapeResult::Success(Move(made.Value()));
+    return shape;
 }
 
 // 헤더 다음부터 높이, 칸 재질, 재질 테이블까지 읽는다.
@@ -158,12 +119,6 @@ Result<void> TerrainCookedCollisionData::TryWrite(Array<uint8>& out) const noexc
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    constexpr usize maxShapeBytes = NumericLimits<uint32>::Max();
-    if (complexShape->bytes.Size() > maxShapeBytes ||
-        (hasSimple && simpleShape->bytes.Size() > maxShapeBytes)) {
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
-    }
-
     ByteWriter writer(out);
     writer.WriteBytes(Span<const uint8>(CookedCollisionMagic, CookedCollisionMagicSize));
     writer.WriteU16LE(Version);
@@ -194,12 +149,11 @@ Result<void> TerrainCookedCollisionData::TryWrite(Array<uint8>& out) const noexc
         terrain::WriteBodyMaterial(writer, material);
     }
 
-    CookedCollisionWriteShape(writer, *complexShape);
-    if (hasSimple) {
-        CookedCollisionWriteShape(writer, *simpleShape);
+    if (auto written = WriteCookedShape(writer, *complexShape); !written) {
+        return written;
     }
 
-    return writer.Status();
+    return hasSimple ? WriteCookedShape(writer, *simpleShape) : writer.Status();
 }
 
 Result<TerrainCookedCollisionData>

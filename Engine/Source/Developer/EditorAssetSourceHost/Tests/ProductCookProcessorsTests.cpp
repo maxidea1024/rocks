@@ -1,5 +1,6 @@
-// 제품 쿠킹 처리기 등록 시험이다(Docs/Design/Terrain 9.7.5절 TN12a4): 등록은 레벨 처리기에 지형
-// component와 지형 충돌의 행 쿠커를 걸고, 두 번째 등록과 설정 없는 등록은 거부한다.
+// 제품 쿠킹 처리기 등록 시험이다(Docs/Design/Terrain 9.7.5절 TN12a4, Docs/Design/EngineRuntime
+// 46.6절): 등록은 레벨 처리기에 지형 component, 지형 충돌, 휘는 메시의 행 쿠커를 걸고, 두 번째
+// 등록과 설정 없는 등록은 거부한다.
 #include <AssetCooker/CookProcessor.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <HostConfig/HostSettings.h>
@@ -14,10 +15,11 @@
 #include <TerrainTools/Cook/TerrainCollisionDataCooker.h>
 #include <TerrainTools/Cook/TerrainComponentDataCooker.h>
 #include <TestSupport/Test.h>
+#include <WorldIntegration/Components/SplineMeshComponent.generated.h>
 
 namespace rocks::test::product_cook_processors_tests_file {
 
-TEST(ProductCookProcessors_RegistersTerrainLevelCookers) {
+TEST(ProductCookProcessors_RegistersLevelComponentCookers) {
     SystemAllocator system;
     HostSettings settings(system);
     HostSettingsOptions options;
@@ -48,6 +50,10 @@ TEST(ProductCookProcessors_RegistersTerrainLevelCookers) {
         auto collisionAgain = processors.level.AddComponentDataCooker(
             GeneratedType<TerrainCollisionComponent>::Id(), collision);
         CHECK(!collisionAgain && collisionAgain.Error() == ErrorCode::AlreadyExists);
+        const SplineMeshCollisionCooker spline(system);
+        auto splineAgain = processors.level.AddComponentDataCooker(
+            GeneratedType<SplineMeshComponent>::Id(), spline);
+        CHECK(!splineAgain && splineAgain.Error() == ErrorCode::AlreadyExists);
     }
 
     {

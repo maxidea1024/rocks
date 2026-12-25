@@ -14,6 +14,9 @@
 
 namespace rocks {
 
+class CookedLevelDataReader;
+struct SplineMeshCookedCollision;
+
 // 정적 메시 하나를 곡선 한 구간을 따라 휘어 놓는 컴포넌트다(UE USplineMeshComponent —
 // Docs/Design/EngineRuntime 46장). 양 끝의 위치·접선·배율·roll·offset이 모양을 정한다. 긴 길은
 // 구간마다 하나씩 놓는다. 충돌, bounds, 내비게이션과 천 환경이 모두 휜 모양을 쓴다.
@@ -139,12 +142,23 @@ public:
         neverNeedsCookedCollisionData_ = never;
     }
 
+    // 레벨 쿠킹이 구운 충돌(SplineMeshCookedCollision)을 받는다. 레벨 로드가 등록 전에 부른다. 지금
+    // 곡선과 메시가 구운 때와 같은 동안 그 형상으로 부딪힌다(46.6절). 오류: 손상된 byte
+    // CorruptData, 이 빌드보다 새 판 Unsupported, 할당 실패. 실패하면 받은 충돌이 없는 상태다.
+    Result<void> ReadCookedLevelData(CookedLevelDataReader& in) noexcept;
+
     // Later로 바꾼 값을 반영한다. 남은 변경이 없으면 아무것도 하지 않는다.
     void UpdateMesh() noexcept;
 
     // 지금 값의 변형 계산이다. 메시가 아직 읽히지 않았으면 메시 상자가 0이라 모든 점이 시작 단면에
     // 놓인다.
     SplineMeshCurve Curve() const noexcept;
+
+    // 메시 상자를 받아 만든 변형 계산이다. 등록하지 않은 컴포넌트의 저장 값도 등록할 때와 같은
+    // 규칙으로 고쳐 쓴다(컴포넌트는 바꾸지 않는다). 메시를 따로 읽는 쿠커와 도구가 쓴다. 상자는
+    // StaticMeshLoadInfo의 bounds와 sourceBounds다.
+    SplineMeshCurve CurveFor(const ComponentBounds& meshBounds,
+                             const ComponentBounds& sourceBounds) const noexcept;
 
     const ClothEnvironmentGeometry* ClothEnvironment() const noexcept override;
 
@@ -177,6 +191,11 @@ private:
     // 휜 형상이 낡았으면 다시 만든다. 오류: 할당 실패(형상을 비운다 — 다음 물음이 다시 만든다).
     Result<void> EnsureShapes() const noexcept;
     void ClearShapes() const noexcept;
+    // 쿠킹한 충돌이 지금 곡선과 메시의 것이면 그 형상을 쓰고 참이다. 아니면 거짓이고 아무것도
+    // 바꾸지 않는다. 오류: 할당 실패.
+    Result<bool> UseCookedShapes(const SplineMeshCurve& curve) const noexcept;
+    // 메시의 형상을 실행 중에 휜다(만들지 못하는 구성은 빼고 알린다). 오류: 할당 실패.
+    Result<void> BendShapes(const SplineMeshCurve& curve) const noexcept;
 
     ROCKS_PROPERTY(ReadOnly, Name = "splineParams", Edit, Category = "Spline Mesh",
                    Apply = "OnSplineAssigned", FlattenStruct)
@@ -226,7 +245,10 @@ private:
     ROCKS_NATIVE() mutable bool hasReportedMissingShapes_ = false;
     ROCKS_NATIVE() mutable Array<BodyShapeElement> bentElements_;
     ROCKS_NATIVE() mutable SharedPtr<TriangleMeshData> bentTriangles_;
+    ROCKS_NATIVE() mutable SharedPtr<CookedShape> bentCookedTriangles_;
     ROCKS_NATIVE() mutable SharedPtr<ClothEnvironmentGeometry> bentCloth_;
+    // 레벨 쿠킹이 구운 충돌이다. 곡선을 바꿔도 쥐고 있다가 값이 다시 맞으면 쓴다.
+    ROCKS_NATIVE() SharedPtr<SplineMeshCookedCollision> cookedCollision_;
 };
 
 } // namespace rocks

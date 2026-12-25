@@ -2,6 +2,7 @@
 
 #include <Collision/BodyMaterial.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/Shapes.h>
 #include <Core/Result.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <WorldIntegration/Physics/ClothEnvironmentGeometry.h>
@@ -105,6 +106,11 @@ struct StaticMeshLoadInfo {
     // 다르면 깊게 복사한다 — 삼각형 원천과 같은 규칙).
     SharedPtr<const ClothEnvironmentGeometry> clothEnvironment;
 };
+
+// 메시 상자를 컴포넌트가 쓰는 bounds로 바꾼다. 로드 사본과 쿠커가 같은 값을 얻는다(휘는 메시의
+// 쿠킹한 충돌이 상자 값의 해시를 대조한다 — Docs/Design/EngineRuntime 46.6절).
+ROCKS_WORLDINTEGRATION_API ComponentBounds StaticMeshComponentBounds(const Box<double>& box,
+                                                                     double sphereRadius) noexcept;
 
 // mesh에서 사본을 채운다(30.3절 — StaticMeshExtendedBounds와 슬롯 수, PhysicsModule 7.1.26·7.1.27절
 // — 단순 충돌 원소, 7.1.29절 PH6d1b — 충돌 LOD 삼각형). 에셋 Registry 접근 범위 안에서 부른다.

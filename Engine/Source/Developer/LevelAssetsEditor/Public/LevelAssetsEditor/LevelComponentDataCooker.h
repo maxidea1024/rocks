@@ -35,6 +35,16 @@ class LevelComponentDataCooker {
 public:
     virtual ~LevelComponentDataCooker() = default;
 
+    // 참이면 편집 행이 없는 노드도 쿠킹한다. 처리기는 Cooked 본문에 실린 노드 가운데 이 쿠커에
+    // 걸리는 형이고 행이 없는 것마다 빈 행(bytes 없음, hash 0, rowIndex
+    // LevelComponentDataNoRow)으로 WriteComponentKey와 CookComponent를 부른다. 리플렉션 값과 의존
+    // 에셋만으로 쿠킹 byte를 만드는 형이 쓴다. 저장할 편집 소스가 없으므로 노드가 빈 편집 데이터를
+    // 저장하게 하지 않는다. context는 언제나 쿠킹하는 레벨의 것이다(구운 안쪽 레벨의 노드도 같다).
+    // 기본은 거짓이다.
+    virtual bool CooksWithoutEditData() const noexcept {
+        return false;
+    }
+
     // 레벨 level의 cookKey 유도 입력을 writer에 쓴다(LevelCookProcessor::WriteDerivedKey가 그 형
     // Guid 뒤에 부른다). 색인만 본다 — 쿠커 설정·쿠킹 byte 판을 쓴다(판이 바뀌면 레벨이 다시
     // 쿠킹된다). 행 너겟 키에도 같은 출력이 들어간다(설정이 바뀌면 행 너겟도 모두 놓친다 — 같은

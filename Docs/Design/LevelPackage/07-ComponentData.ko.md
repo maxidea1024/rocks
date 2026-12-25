@@ -135,11 +135,18 @@ public:
     // 행 하나를 쿠킹한다. out을 비워 두면 쿠킹 패키지에 그 행이 없다.
     virtual Result<void> CookComponent(CookContext&, const LevelComponentCookInput&,
                                        Array<uint8>& out) const noexcept = 0;
+    // 편집 행이 없는 노드도 쿠킹할지다. 기본은 거짓이다.
+    virtual bool CooksWithoutEditData() const noexcept { return false; }
 };
 ```
 
 - **등록**: `LevelCookProcessor::AddComponentDataCooker(TypeId, const LevelComponentDataCooker&)`. `AddPlacementCooker`와 같다(0 타입 `InvalidArgument`, 이미 건 타입 `AlreadyExists`). 지형은 `TerrainTools`가 건다.
 - **굽는 레벨의 의존.** 레벨의 cookKey는 자기 Hard 의존의 수정을 따르지만, 스트리밍 레벨에 굽는 안쪽 레벨의 의존은 따르지 않는다. 안쪽 레벨의 행을 의존 에셋의 내용으로 만들거나 거부하는 쿠커는 `WriteEmbeddedLevelKey`에 그 지문을 쓴다. `WriteDerivedKey`가 안쪽 레벨마다 `WriteLevelKey` 뒤에 부른다. 행 너겟 키에는 넣지 않는다(그쪽은 `WriteComponentKey`가 읽는 에셋만 쓴다). 지형은 grass 머티리얼의 지문 닫힘을 쓴다.
+- **편집 행이 없는 노드**(개정 29). 쿠킹 데이터는 필요하지만 저장할 편집 소스가 없는 타입이 있다. 리플렉션 값과 의존 에셋만으로 만드는 값이다(스플라인 메시의 휜 충돌 — [엔진 런타임 46.6절](../EngineRuntime/46-SplineMesh.ko.md)). 쿠커가 `CooksWithoutEditData`를 참으로 주면, 처리기는 행 처리 앞에서 Cooked 본문에 실린 노드를 훑어 그 쿠커(base 사슬 포함)에 걸리는 타입의 노드 가운데 행이 없는 것마다 빈 행을 만든다.
+  - 빈 행은 `entity`와 `subPath`가 저장 행과 같은 규칙의 키이고(`MakeLevelEntityRef` — `World::MakeEntityRef`를 장부 없이 Registry만 보고 한다), `type`은 노드 타입, `bytes`는 비고 `hash`는 0이다. `rowIndex`는 `LevelComponentDataNoRow`다.
+  - 쿠킹 문맥(진단의 레벨, 색인 항목)은 쿠킹하는 레벨이다. 셀과 굽는 안쪽 레벨의 노드도 같다. 쿠커는 의존 에셋을 `context.dependencies`로 연다.
+  - 그 뒤는 저장 행과 같다: 키 순으로 섞고, 너겟, hook 검사, 상한, 배치를 거친다. 쿠커가 `out`을 비우면 행이 없다. 편집 행이 있는 노드는 그 행으로 한 번만 쿠킹한다.
+  - 그런 쿠커가 없으면 노드를 훑지 않는다. 배치 prefab이 펼친 노드는 Cooked 본문에 없어 행도 없다(7.3절). Tryout은 쿠커 없이 돌아 해당하지 않는다.
 - **쿠커 찾기**는 노드 타입부터 base 사슬로 올라가며 처음 걸린 쿠커다. edit hook이 base에서 물려받듯(`TypeRegistryRegister.cpp` — 파생 지형 component·ScriptExtensible 하위 클래스) 쿠커도 물려받는다.
 - **입력** `LevelComponentCookInput`:
   - 행 키·노드 타입

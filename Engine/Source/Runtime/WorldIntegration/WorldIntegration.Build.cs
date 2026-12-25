@@ -30,5 +30,6 @@ public sealed class WorldIntegration : EngineModuleRules
 
     // MaterialRuntime: the shared material artifact selection the render scene connection uses to find the engine default material bundle
     // while the project shaders come from the provider (Docs/Design/MaterialSystem section 11.6, MDS-3c). Not used by the public headers.
-    protected override string[] PrivateDependencies => ["MaterialRuntime", "Task"];
+    // ContentHashing: the key that matches cooked spline mesh collision to its curve (Docs/Design/EngineRuntime section 46.6).
+    protected override string[] PrivateDependencies => ["ContentHashing", "MaterialRuntime", "Task"];
 }

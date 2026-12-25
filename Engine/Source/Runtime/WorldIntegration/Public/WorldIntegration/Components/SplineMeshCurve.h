@@ -9,6 +9,8 @@
 
 namespace rocks {
 
+class ContentHasher;
+
 // 메시 하나를 Hermite 곡선 한 구간에 놓는 계산이다(Docs/Design/EngineRuntime 46.3절 — UE
 // FSplineMeshSceneProxyDesc). 값만 쥐는 작은 객체라 컴포넌트 없이 어느 스레드에서나 쓴다. 충돌,
 // 쿠커, 라이트맵 추출과 시험이 같은 함수를 쓰고, 정점 셰이더는 같은 식을 float로 계산한다.
@@ -70,6 +72,10 @@ public:
     // 값이 뒤집혀 메시가 곡선을 거꾸로 따라가면 그렇다(둘 다면 아니다). 그 자리의 삼각형은 순서를
     // 바꿔야 바깥이 앞면으로 남는다. 배율이 바뀌는 메시는 자리마다 다를 수 있다.
     bool IsMirroredAt(double distance) const noexcept;
+
+    // 점을 옮기는 결과를 정하는 값을 모두 hasher에 더한다. 값이 같으면 DeformPoint와 IsMirroredAt의
+    // 결과가 같다. 단면 상자와 Polyte cluster 배율은 들지 않는다.
+    void HashDeform(ContentHasher& hasher) const noexcept;
 
 private:
     // 양 끝 값을 잇는 비율이다. 0과 1 밖에서도 직선으로 잇고 smoothstep은 스스로 자른다(UE와 같다).
