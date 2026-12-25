@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Plume/PlumeDataPort.h>
 
@@ -8,19 +10,21 @@ namespace rocks {
 
 // 포트 기반 시험 포트다(Docs/Design/Plume/09-DataPorts/09.7-Pu8aPortFoundation.ko.md 9.7.6절).
 // 서술은 PlumeFixturePortDesc(멤버 핀 "Fixture", 함수 Scale·Emit·Tagged·Echo). PU8b–d 시험도 같은
-// 포트를 쓴다.
+// 포트를 쓴다. dependsOn은 비어 있지 않으면 이미터 의존 이름 하나다(EmitterDependencies — 9.10.8절
+// 쿠킹 시험).
 ROCKS_CLASS()
 class ROCKS_PLUMETESTFIXTURES_API PlumeFixturePort final : public PlumeDataPort {
     ROCKS_GENERATED_BODY()
 
 public:
-    explicit PlumeFixturePort(Allocator& allocator) noexcept : PlumeDataPort(allocator) {
+    explicit PlumeFixturePort(Allocator& allocator) noexcept
+        : PlumeDataPort(allocator), dependsOn(allocator) {
     }
 
-    // scale이 같으면 참이다(other는 같은 class — 부르는 쪽이 class를 본다).
+    // scale·dependsOn이 같으면 참이다(other는 같은 class — 부르는 쪽이 class를 본다).
     bool Equals(const PlumeDataPort& other) const noexcept override;
 
-    // scale을 복사한다.
+    // scale·dependsOn을 복사한다. 오류: 할당 실패.
     Result<void> CopyToInternal(const PlumePortCopyTarget& target,
                                 PlumeDataPort& destination) const noexcept override;
 
@@ -29,7 +33,11 @@ public:
     Result<UniquePtr<PlumePortRuntime>>
     MakeRuntime(const PlumePortRuntimeSource& source) const noexcept override;
 
+    // dependsOn이 비어 있지 않으면 그 이름을 더한다. 오류: 할당 실패.
+    Result<void> EmitterDependencies(Array<String>& out) const noexcept override;
+
     ROCKS_PROPERTY() float scale = 1.0f;
+    ROCKS_PROPERTY() String dependsOn;
 };
 
 } // namespace rocks

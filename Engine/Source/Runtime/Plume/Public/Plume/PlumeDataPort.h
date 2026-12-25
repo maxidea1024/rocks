@@ -1,9 +1,11 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 #include <Plume/PlumePortCopyTarget.h>
@@ -65,6 +67,20 @@ public:
     // 수명: 실행 객체는 객체와 무관하게 산다(묶음·인스턴스보다 오래 쥔다).
     virtual Result<UniquePtr<PlumePortRuntime>>
     MakeRuntime(const PlumePortRuntimeSource& source) const noexcept = 0;
+
+    // 이 포트가 읽는 다른 이미터의 slot 이름을 out 뒤에 더한다(Docs/Design/Plume/09-DataPorts/
+    // 09.10-Pu8dPortRuntime.ko.md 9.10.8절, UE GetEmitterDependencies). 쿠킹이 입자 생성·갱신의
+    // 포트에서 모아 이미터 실행 차례에 넣는다(그 이미터 뒤에 돈다). out에는 이미 다른 이름이 있을
+    // 수 있다(지우지 않는다). 기본은 의존 없음이다. 부르는 쪽이 이 객체를 빌린 채 소유 스레드에서
+    // 부른다.
+    // 사용 예(이름 칸 emitter를 읽는 하위 클래스):
+    //   Result<void> EmitterDependencies(Array<String>& out) const noexcept override {
+    //       String name(out.GetAllocator());
+    //       if (auto assigned = name.TryAssign(emitter.View()); !assigned) { return assigned; }
+    //       return out.TryPushBack(Move(name));
+    //   }
+    // 오류: 할당 실패.
+    virtual Result<void> EmitterDependencies(Array<String>& out) const noexcept;
 };
 
 } // namespace rocks

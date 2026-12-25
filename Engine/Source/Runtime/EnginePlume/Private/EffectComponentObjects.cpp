@@ -4,7 +4,9 @@
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/StringView.h>
 #include <EngineAssets/ComponentAssetLoader.h>
+#include <AssetRuntime/AssetManager.h>
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <EnginePlume/EffectComponent.generated.h>
 #include <Material/MaterialBase.generated.h>
@@ -14,7 +16,11 @@
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Atomics.h>
+#include <Plume/PlumeMakePortRuntime.h>
 #include <Plume/PlumeParameterStore.h>
+#include <Plume/PlumePortClassDesc.h>
+#include <Plume/PlumePortRegistry.h>
+#include <Plume/PlumePortSourceKind.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <Plume/PlumeTypeClass.h>
 #include <Plume/PlumeTypeRegistry.h>
@@ -38,6 +44,39 @@ bool IsObjectClass(PlumeTypeId type) noexcept {
     return layout != nullptr && layout->typeClass == PlumeTypeClass::Object;
 }
 
+// DataPort 등급 선언인가(User 포트 override — 9.10.7절).
+bool IsPortClass(PlumeTypeId type) noexcept {
+    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+    return layout != nullptr && layout->typeClass == PlumeTypeClass::DataPort;
+}
+
+// 객체 참조로 override하는 선언인가(Object·DataPort 등급).
+bool IsReferenceClass(PlumeTypeId type) noexcept {
+    return IsObjectClass(type) || IsPortClass(type);
+}
+
+// DataPort 자리 준비 통지의 객체로 User 포트 실행 객체를 만든다(에셋 문맥 범위 안 — 9.10.7절).
+// 실패면 그 오류(class 다름 TypeMismatch)다.
+ErrorCode MakeReadyPortRuntime(const ComponentAssetReady& ready, PlumeTypeId type,
+                               UniquePtr<PlumePortRuntime>& out) noexcept {
+    if (ready.manager == nullptr || ready.lease == nullptr) {
+        return ErrorCode::InvalidArgument;
+    }
+
+    ErrorCode error = ErrorCode::None;
+    auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle) noexcept {
+        ObjectRegistry& registry = ready.manager->Registry();
+        auto made = PlumeMakePortRuntime(registry, registry.OwnerAccess(), ready.object, type);
+        if (!made) {
+            error = made.Error();
+            return;
+        }
+
+        out = Move(made.Value());
+    });
+    return opened ? error : opened.Error();
+}
+
 // 로더 기대 타입이다(object는 검사 없음 — 빈 TypeId).
 TypeId ObjectExpectedType(PlumeTypeId type) noexcept {
     if (type == PlumeTypes::StaticMesh) {
@@ -50,6 +89,12 @@ TypeId ObjectExpectedType(PlumeTypeId type) noexcept {
 
     if (type == PlumeTypes::Texture) {
         return GeneratedType<Texture>::Id();
+    }
+
+    // DataPort 선언은 그 포트 class다(9.10.7절).
+    if (const PlumePortClassDesc* desc =
+            IsPortClass(type) ? PlumePortRegistry::Find(type) : nullptr) {
+        return desc->objectType;
     }
 
     return TypeId{};
@@ -94,7 +139,7 @@ Result<void> EffectComponent::SetObjectParameter(StringView name, AssetId asset,
         error = ErrorCode::InvalidArgument;
     } else if (data_ && declared == nullptr) {
         error = ErrorCode::NotFound;
-    } else if (declared != nullptr && !IsObjectClass(declared->type)) {
+    } else if (declared != nullptr && !IsReferenceClass(declared->type)) {
         error = ErrorCode::TypeMismatch;
     } else if (declared != nullptr && !ObjectOverrideFits(type, *declared, !asset.IsNull())) {
         error = ErrorCode::TypeMismatch;
@@ -152,7 +197,8 @@ Result<ObjectHandle> EffectComponent::GetObject(StringView name) const noexcept 
 
 Result<void> EffectComponent::ApplyLoadedObject(uint32 index, AssetId requested,
                                                 ObjectHandle object, ErrorCode error,
-                                                bool refreshed) noexcept {
+                                                bool refreshed,
+                                                UniquePtr<PlumePortRuntime> portRuntime) noexcept {
     // 늦은 통지(자리가 바뀌었거나 이미 끝난 요청)는 넣지 않는다(33.3절 3).
     const EffectObjectLoad state = ObjectLoadState(index);
     const bool isAwaited =
@@ -163,17 +209,33 @@ Result<void> EffectComponent::ApplyLoadedObject(uint32 index, AssetId requested,
     }
 
     EffectObjectSlot& slot = objectSlots_[index];
+    const bool port = IsPortClass(slot.type) && !slot.rejected;
+    // DataPort 자리의 객체는 실행 객체가 있어야 쓴다(9.10.7절).
+    if (error == ErrorCode::None && port && !object.IsNull() && portRuntime.Get() == nullptr) {
+        error = ErrorCode::InvalidArgument;
+    }
+
     if (error != ErrorCode::None) {
         slot.state = EffectObjectLoad::Failed;
         auto name = ObjectOverrideName(index);
         Log::Warning(LogEnginePlume,
                      "Effect parameter {Name} object {Asset} failed to load ({Error})",
                      name ? name.Value().View() : StringView("?"), requested, ErrorCodeName(error));
+        if (port) {
+            RetirePortRuntime(Move(slot.portRuntime));
+            ApplyUserPorts();
+        }
+
         return Result<void>::Success();
     }
 
     slot.state = EffectObjectLoad::Ready;
     slot.handle = object;
+    if (port) {
+        SetPortOverride(index, Move(portRuntime));
+        return Result<void>::Success();
+    }
+
     PushObjectOverride(index);
     return Result<void>::Success();
 }
@@ -182,9 +244,13 @@ EffectObjectLoad EffectComponent::ObjectLoadState(uint32 index) const noexcept {
     return index < objectSlots_.Size() ? objectSlots_[index].state : EffectObjectLoad::Idle;
 }
 
+Span<const PlumePortRuntime* const> EffectComponent::UserPorts() const noexcept {
+    return userPortTable_.View();
+}
+
 bool EffectComponent::IsObjectOverride(const PlumeStoredParameter& stored) const noexcept {
     NamePool* names = HasWorld() ? GetWorld().Objects().Names() : nullptr;
-    return names != nullptr && IsObjectClass(StoredTypeOf(*names, stored));
+    return names != nullptr && IsReferenceClass(StoredTypeOf(*names, stored));
 }
 
 usize EffectComponent::ObjectOrderOf(usize overrideIndex) const noexcept {
@@ -230,11 +296,11 @@ const PlumeSimUserParameter* EffectComponent::ObjectOverrideDeclared(usize order
 
 bool EffectComponent::ObjectOverrideFits(PlumeTypeId stored, const PlumeSimUserParameter& declared,
                                          bool hasAsset) noexcept {
-    if (!IsObjectClass(declared.type)) {
+    if (!IsReferenceClass(declared.type)) {
         return false;
     }
 
-    // object(SetObject)는 Object 등급 아무 선언이나, 그 밖은 선언 타입과 같아야 한다.
+    // object(SetObject)는 Object·DataPort 등급 아무 선언이나, 그 밖은 선언 타입과 같아야 한다.
     if (stored != PlumeTypes::Object && stored != declared.type) {
         return false;
     }
@@ -349,8 +415,14 @@ void EffectComponent::ReleaseObjectLoads() noexcept {
         }
     }
 
+    for (EffectObjectSlot& slot : objectSlots_) {
+        RetirePortRuntime(Move(slot.portRuntime));
+    }
+
     objectSlots_.Clear();
     objectCountWarned_ = false;
+    // 자리가 없으니 User 포트는 기본값이다(도는 인스턴스는 바꾼 뒤 override를 놓는다).
+    ApplyUserPorts();
 }
 
 EffectObjectSlot EffectComponent::DesiredObjectSlot(usize overrideIndex,
@@ -455,10 +527,13 @@ void EffectComponent::SyncObjectLoads(bool live) noexcept {
         }
     }
 
-    // 5) 남는 자리는 기록을 옮기고 준비면 다시 넣는다. 바뀐 자리는 연다.
-    for (usize order = 0; order < count; ++order) {
-        if (kept[order]) {
-            desired[order] = objectSlots_[order];
+    // 5) 남는 자리는 기록을 옮기고 준비면 다시 넣는다. 바뀐 자리는 연다. 바뀐·없어지는 자리의
+    //    실행 객체는 보류한다(테이블을 바꾼 뒤 놓는다).
+    for (usize order = 0; order < objectSlots_.Size(); ++order) {
+        if (order < count && kept[order]) {
+            desired[order] = Move(objectSlots_[order]);
+        } else {
+            RetirePortRuntime(Move(objectSlots_[order].portRuntime));
         }
     }
 
@@ -470,6 +545,9 @@ void EffectComponent::SyncObjectLoads(bool live) noexcept {
             PushObjectOverride(order);
         }
     }
+
+    // 바뀐 DataPort 자리의 옛 실행 객체는 테이블을 바꾼 뒤 놓는다(9.10.7절).
+    ApplyUserPorts();
 }
 
 void EffectComponent::RequestObjectLoad(usize order, bool live) noexcept {
@@ -575,6 +653,12 @@ void EffectComponent::PushObjectOverride(usize order) noexcept {
         return;
     }
 
+    // DataPort 선언은 저장소 객체가 아니라 User 포트 테이블이다(9.10.7절).
+    if (IsPortClass(declared->type)) {
+        ApplyUserPorts();
+        return;
+    }
+
     // 준비된 override만 그 handle이고, 그 밖과 거절된 자리는 기본 객체다.
     const EffectObjectSlot& slot = objectSlots_[order];
     const ObjectHandle value =
@@ -596,10 +680,141 @@ void EffectComponent::OnObjectReady(const ComponentAssetReady& ready) noexcept {
     (void)ready.world->With<EffectComponent>(
         ready.component, [&](EffectComponent& component) noexcept {
             const uint32 index = ready.slot - ComponentPlumeUserObjectSlotFirst;
-            (void)component.ApplyLoadedObject(index, ready.asset, ready.object, ready.error,
-                                              ready.refreshed);
+            // DataPort 자리는 객체로 User 포트 실행 객체를 만든다(9.10.7절 — class 다름은 로드
+            // 실패와 같이 Warning 뒤 기본값).
+            ErrorCode error = ready.error;
+            UniquePtr<PlumePortRuntime> runtime;
+            if (error == ErrorCode::None && index < component.objectSlots_.Size() &&
+                IsPortClass(component.objectSlots_[index].type) &&
+                !component.objectSlots_[index].rejected && !ready.object.IsNull()) {
+                error = MakeReadyPortRuntime(ready, component.objectSlots_[index].type, runtime);
+            }
+
+            (void)component.ApplyLoadedObject(index, ready.asset, ready.object, error,
+                                              ready.refreshed, Move(runtime));
             return Result<void>::Success();
         });
+}
+
+usize EffectComponent::UserPortIndex(StringView name) const noexcept {
+    if (!data_) {
+        return IndexNone;
+    }
+
+    usize user = 0;
+    for (const PlumeCompiledPortSourceData& source : data_->compiled.portSources) {
+        if (source.kind != PlumePortSourceKind::User) {
+            continue;
+        }
+
+        if (EqualsIgnoringAsciiCase(source.name.View(), name)) {
+            return user;
+        }
+
+        ++user;
+    }
+
+    return IndexNone;
+}
+
+void EffectComponent::SetPortOverride(usize order, UniquePtr<PlumePortRuntime> runtime) noexcept {
+    if (order >= objectSlots_.Size()) {
+        return;
+    }
+
+    // 옛 실행 객체는 인스턴스가 새 테이블로 바꾼 뒤에 놓는다.
+    RetirePortRuntime(Move(objectSlots_[order].portRuntime));
+    objectSlots_[order].portRuntime = Move(runtime);
+    ApplyUserPorts();
+}
+
+void EffectComponent::RetirePortRuntime(UniquePtr<PlumePortRuntime> runtime) noexcept {
+    // 쓰는 인스턴스가 없으면 바로 놓는다(테이블은 다음 ApplyUserPorts가 다시 만든다).
+    if (runtime.Get() == nullptr || Instance() == nullptr) {
+        return;
+    }
+
+    if (auto reserved = retiredUserPorts_.TryReserve(retiredUserPorts_.Size() + 1); !reserved) {
+        // 보류하지 못하면 그 실행 객체를 쓸 수 있는 인스턴스를 먼저 지운다(해제 뒤 사용 막기).
+        Log::Warning(LogEnginePlume,
+                     "Effect user port could not be kept until the ports change ({Error}); the "
+                     "effect instance is destroyed",
+                     ErrorCodeName(reserved.Error()));
+        DestroyInstance();
+        return;
+    }
+
+    (void)retiredUserPorts_.TryPushBack(Move(runtime)); // 위에서 자리를 잡았다
+}
+
+void EffectComponent::ApplyUserPorts() noexcept {
+    // 옛 실행 설정의 인스턴스가 아직 있으면(새 판 통지 — 활성이 다시 만든다) 그 테이블과 보류한
+    // 실행 객체를 그대로 둔다.
+    if (Instance() != nullptr && effectData_ != data_.Get()) {
+        return;
+    }
+
+    if (!data_) {
+        userPortTable_.Clear();
+        retiredUserPorts_.Clear();
+        return;
+    }
+
+    const usize count = data_->userPorts.Size();
+    Array<const PlumePortRuntime*> table(userPortTable_.GetAllocator());
+    if (auto sized = table.TryResize(count); !sized) {
+        // 인스턴스는 옛 테이블 그대로라 보류한 실행 객체를 놓지 않는다.
+        Log::Warning(LogEnginePlume, "Effect user port overrides are not applied ({Error})",
+                     ErrorCodeName(sized.Error()));
+        return;
+    }
+
+    // User 근원마다 같은 이름의 준비된 DataPort 자리 실행 객체(첫 자리), 없으면 기본값이다.
+    for (usize user = 0; user < count; ++user) {
+        table[user] = data_->userPorts[user];
+    }
+
+    for (usize order = 0; order < objectSlots_.Size(); ++order) {
+        const EffectObjectSlot& slot = objectSlots_[order];
+        if (slot.state != EffectObjectLoad::Ready || slot.rejected ||
+            slot.portRuntime.Get() == nullptr) {
+            continue;
+        }
+
+        const PlumeSimUserParameter* declared = ObjectOverrideDeclared(order);
+        if (declared == nullptr || !IsPortClass(declared->type)) {
+            continue;
+        }
+
+        const usize user = UserPortIndex(declared->name);
+        if (user < count && table[user] == data_->userPorts[user]) {
+            table[user] = slot.portRuntime.Get();
+        }
+    }
+
+    bool same = table.Size() == userPortTable_.Size();
+    for (usize user = 0; same && user < count; ++user) {
+        same = table[user] == userPortTable_[user];
+    }
+
+    if (!same) {
+        // 현재 인스턴스에 준다. 수·null 오류(InvalidArgument)는 바꾸지 않은 것이라 옛 테이블과
+        // 보류를 그대로 둔다. 그 밖 오류(ReInit 실패)는 옛 객체로 해제한 뒤 인스턴스를 끝낸 것이다.
+        if (PlumeSystemInstance* instance = CurrentInstance()) {
+            if (auto set = instance->SetUserPorts(table.View()); !set) {
+                Log::Warning(LogEnginePlume, "Effect user ports were not applied ({Error})",
+                             ErrorCodeName(set.Error()));
+                if (set.Error() == ErrorCode::InvalidArgument) {
+                    return;
+                }
+            }
+        }
+
+        userPortTable_ = Move(table);
+    }
+
+    // 보류한 실행 객체는 이제 어느 테이블에도 없다.
+    retiredUserPorts_.Clear();
 }
 
 } // namespace rocks

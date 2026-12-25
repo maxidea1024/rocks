@@ -10,6 +10,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeFixturePort::dependsOn",
+      "id": "dc560e2ccc534c0d904c4e382096c21a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeFixturePort::scale",
       "id": "7516625f5c464677962742fc2281c627",
       "aliases": [],

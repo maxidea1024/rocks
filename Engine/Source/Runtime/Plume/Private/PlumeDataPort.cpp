@@ -5,4 +5,9 @@ namespace rocks {
 PlumeDataPort::PlumeDataPort(Allocator&) noexcept {
 }
 
+Result<void> PlumeDataPort::EmitterDependencies(Array<String>& out) const noexcept {
+    (void)out;
+    return Result<void>::Success();
+}
+
 } // namespace rocks

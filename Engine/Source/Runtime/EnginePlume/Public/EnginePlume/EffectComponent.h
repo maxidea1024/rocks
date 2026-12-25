@@ -2,6 +2,7 @@
 
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Quaternion.h>
@@ -10,6 +11,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/Name.h>
 #include <EnginePlume/EffectEmitterBounds.h>
@@ -26,6 +28,7 @@
 #include <Object/ObjectRefs.h>
 #include <Plume/PlumeAgeDriver.h>
 #include <Plume/PlumeAgeUpdateMode.h>
+#include <Plume/PlumePortRuntime.h>
 #include <Plume/PlumeStoredParameter.h>
 #include <Plume/PlumeSystem.h>
 #include <Plume/PlumeTypeId.h>
@@ -288,10 +291,14 @@ public:
     //   auto handle = effect.GetObject("RockMesh");             // 에셋 Registry handle
     //
     // 오류(값·override 그대로, Warning): World 밖 WrongContext, 하위 객체 경로가 있는 참조
-    // InvalidArgument, 시스템에 없는 이름 NotFound, 선언 등급이 Object가 아님(DataPort 포함)·
-    // SetStaticMesh는 staticMesh·SetMaterial은 material 선언이 아님·renderTarget 선언에 빈 참조가
-    // 아닌 값 TypeMismatch, 이름 intern·할당 실패는 그 오류. 33번째 객체 override부터는 남기지만
-    // 열지 않는다(Warning). 로드 실패(기대 타입 어긋남 포함)는 준비 통지 때 Warning이다.
+    // InvalidArgument, 시스템에 없는 이름 NotFound, 선언 등급이 Object·DataPort가
+    // 아님·SetStaticMesh는 staticMesh·SetMaterial은 material 선언이 아님·renderTarget 선언에 빈
+    // 참조가 아닌 값 TypeMismatch, 이름 intern·할당 실패는 그 오류. 33번째 객체 override부터는
+    // 남기지만 열지 않는다(Warning). 로드 실패(기대 타입 어긋남 포함)는 준비 통지 때 Warning이다.
+    // DataPort 선언(SetObject만 — Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md
+    // 9.10.7절): 받은 객체(포트 class가 같은 에셋)로 User 포트 실행 객체를 만들어 인스턴스의 User
+    // 포트를 바꾼다(PlumeSystemInstance::SetUserPorts — 도는 인스턴스는 다시 초기화). class가
+    // 다르면 준비 통지 때 Warning이고 기본 User 포트를 쓴다. 빈 참조·해제는 기본 User 포트다.
     //
     // 수명: 등록 전 Set은 참조만 남기고 등록 때 연다. 연 에셋은 컴포넌트가 쥔 lease가 붙잡는다.
     // SetSystem(…, resetOverrides=true)·등록 해제·바뀐 자리 다시 열기가 놓고, 놓기 전에 인스턴스
@@ -301,17 +308,25 @@ public:
     Result<void> SetMaterial(StringView name, const SoftObjectRef<MaterialBase>& material) noexcept;
     // 인스턴스 저장소 값 → 준비된 override → 시스템 기본 객체 차례다(경고 없음). 에셋 Registry
     // handle이다(빈 handle은 객체 없음). 오류: 시스템에 없는 이름·준비 전 모르는 이름 NotFound,
-    // 선언 등급이 Object가 아님 TypeMismatch.
+    // 선언 등급이 Object가 아님 TypeMismatch(DataPort 매개변수도 — 포트 값은 객체가 아니라 실행
+    // 객체 테이블이다, UserPorts).
     Result<ObjectHandle> GetObject(StringView name) const noexcept;
     // index번째 객체 override의 준비 통지를 넣는다(로더 통지가 부르고 시험이 바로 부른다 —
     // ApplyLoadedSystem과 같다). error가 None이 아니면 Warning 뒤 기본 객체를 쓴다.
     // 오류: 그 자리가 대기 중이 아니거나 참조가 requested와 다름 InvalidArgument(늦은 통지).
     // refreshed는 이미 끝난 자리에 온 새 판이다(에디터에서 저장한 에셋 —
-    // ComponentAssetReady::refreshed).
+    // ComponentAssetReady::refreshed). portRuntime은 DataPort 선언 자리에서 object로 만든 User 포트
+    // 실행 객체다(로더 통지가 만든다 — 9.10.7절). DataPort 자리에 객체가 있는데 portRuntime이
+    // 없으면 InvalidArgument 로드 실패(Warning)와 같다.
     Result<void> ApplyLoadedObject(uint32 index, AssetId requested, ObjectHandle object,
-                                   ErrorCode error, bool refreshed = false) noexcept;
+                                   ErrorCode error, bool refreshed = false,
+                                   UniquePtr<PlumePortRuntime> portRuntime = {}) noexcept;
     // index번째 객체 override의 로드 상태다(범위 밖이면 Idle — 시험·진단).
     EffectObjectLoad ObjectLoadState(uint32 index) const noexcept;
+    // 인스턴스에 준(다음 활성이 줄) User 포트 테이블이다(User 근원 차례 — Docs/Design/Plume/
+    // 09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.7절, 시험·진단). 활성하기 전이면 비어 있다.
+    // 수명: 다음 override 변경·해제까지 유효하다.
+    Span<const PlumePortRuntime* const> UserPorts() const noexcept;
 
     // 뒤 단계 setter다(PUD170 — PU6·PU12에서 동작). 지금은 Unsupported이고 필드를 바꾸지 않는다.
     Result<void> SetRenderingEnabled(bool enabled) noexcept;
@@ -319,7 +334,8 @@ public:
 
     // 실효 phase다(8.22.6절 표 — 0 PrePhysics … 3 PreRender). 부착 부모 tick 설정을 못 읽으면
     // 경고하고 PrePhysics다(활성·SetTickBehavior·부착이 부른다 — 프레임마다 다시 보는 계산은
-    // 경고하지 않는다, 8.23절).
+    // 경고하지 않는다, 8.23절). UsePrerequisites면 현재 인스턴스 포트의 tick 그룹 요구가 phase를
+    // 올리고, 요구가 서로 어긋나면 경고한다(9.10.8절).
     uint32 CalculatePhase() const noexcept;
 
     // ---- 실효 phase·solo·시간·경계(08.23-Pu5h3cPhaseSoloTime.ko.md — UE 같은 이름) ----
@@ -508,11 +524,23 @@ private:
     void ResetObjectUsers() noexcept;
     // k번째 객체 override의 지금 값(준비면 handle, 아니면 기본 객체)을 도는 인스턴스에 넣는다.
     void PushObjectOverride(usize order) noexcept;
+    // User 포트(9.10.7절): 이름(대소문자 무시)의 User 근원 차례다(스크립트가 쓰지 않으면
+    // IndexNone).
+    usize UserPortIndex(StringView name) const noexcept;
+    // k번째 객체 자리의 실행 객체를 runtime으로 바꾸고 테이블을 다시 만든다(옛 것은 보류).
+    void SetPortOverride(usize order, UniquePtr<PlumePortRuntime> runtime) noexcept;
+    // 자리에서 뗀 실행 객체를 보류 목록에 둔다(인스턴스가 없으면 바로 놓는다). 보류할 자리를 잡지
+    // 못하면 Warning 뒤 인스턴스를 지우고 놓는다(해제 뒤 사용 막기).
+    void RetirePortRuntime(UniquePtr<PlumePortRuntime> runtime) noexcept;
+    // User 포트 테이블을 지금 실행 설정으로 다시 만든다: User 근원마다 같은 이름(대소문자 무시)의
+    // 준비된 DataPort 자리 실행 객체, 없으면 실행 설정 기본값이다. 바뀌었으면 현재 인스턴스에 주고,
+    // 그 뒤 보류 목록을 놓는다. 옛 실행 설정의 인스턴스가 남아 있으면 아무것도 하지 않는다.
+    void ApplyUserPorts() noexcept;
     static void OnObjectReady(const ComponentAssetReady& ready) noexcept;
     // 활성 때 소유 Actor 속도다(못 읽으면 경고 뒤 0 — warmup 첫 tick용, PUD176).
     Vec3d ActivationOwnerVelocity() const noexcept;
     void WarnDeferredFields() noexcept;
-    // 실효 phase 계산이다(warn이면 부모 tick 설정을 못 읽을 때 경고).
+    // 실효 phase 계산이다(warn이면 부모 tick 설정을 못 읽을 때·포트 요구가 어긋날 때 경고).
     uint32 ComputePhase(bool warn) const noexcept;
     // tickBehavior Apply다(인스턴스가 없거나 solo면 아무것도 하지 않는다 — PUD184).
     void RecalculatePhase() noexcept;
@@ -590,6 +618,12 @@ private:
     ROCKS_NATIVE() Array<EffectObjectSlot> objectSlots_;
     // 객체 override 수와 참조 수의 어긋남을 이미 알렸는가다(새로 어긋날 때만 Warning).
     ROCKS_NATIVE() bool objectCountWarned_ = false;
+    // 인스턴스에 준(줄) User 포트 테이블이다(9.10.7절 — User 근원 차례, 자리 실행 객체 또는 실행
+    // 설정 기본값을 가리킨다).
+    ROCKS_NATIVE() Array<const PlumePortRuntime*> userPortTable_;
+    // 자리에서 뗐지만 도는 인스턴스(옛 실행 설정의 인스턴스 포함)가 아직 쓸 수 있는 실행 객체다
+    // (테이블을 바꾼 뒤·그 인스턴스가 없어진 뒤 ApplyUserPorts가 놓는다).
+    ROCKS_NATIVE() Array<UniquePtr<PlumePortRuntime>> retiredUserPorts_;
     // 보조 tick이 마지막으로 돈 World 프레임 번호 + 1이다(0은 아직 — 한 프레임 두 번 막기).
     ROCKS_NATIVE() uint64 soloTickFrame_ = 0;
     // 보조 tick을 건 Plume phase다(World에 걸려 있을 때만 뜻이 있다 — 걸림은

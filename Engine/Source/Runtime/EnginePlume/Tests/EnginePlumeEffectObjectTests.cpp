@@ -113,10 +113,11 @@ ObjectHandle LoadedComponent(EffectFixture& fixture,
     return component;
 }
 
-// Set 규칙: `User.` 생략, 선언 타입이 다른 SetMaterial·DataPort·int 선언·없는 이름·renderTarget에
-// 참조·하위 객체 경로는 거절하고 Warning이다(override 그대로). SetObject는 Object 등급 아무
-// 선언이나 받고 renderTarget은 빈 참조만 받는다. Get은 등급이 다르면 TypeMismatch, 없으면
-// NotFound다.
+// Set 규칙: `User.` 생략, 선언 타입이 다른 SetMaterial(Object·DataPort 선언)·int 선언·없는 이름·
+// renderTarget에 참조·하위 객체 경로는 거절하고 Warning이다(override 그대로). SetObject는 Object·
+// DataPort 등급 아무 선언이나 받고(DataPort는 Docs/Design/Plume/09-DataPorts/
+// 09.10-Pu8dPortRuntime.ko.md 9.10.7절) renderTarget은 빈 참조만 받는다. Get은 등급이 다르면
+// TypeMismatch, 없으면 NotFound다.
 TEST(EnginePlume_EffectObjectSetRules) {
     BatchLogs logs;
     LogInstallScope installed(logs.logs);
@@ -131,7 +132,8 @@ TEST(EnginePlume_EffectObjectSetRules) {
         CHECK(effect.SetMaterial("Mesh", SoftRefTo<MaterialBase>(allocator, ObjectAssetLowA))
                   .Error() == ErrorCode::TypeMismatch);
         const SoftObjectRef<Object> any = SoftRefTo<Object>(allocator, ObjectAssetLowA);
-        CHECK(effect.SetObject("Port", any).Error() == ErrorCode::TypeMismatch);
+        CHECK(effect.SetMaterial("Port", SoftRefTo<MaterialBase>(allocator, ObjectAssetLowA))
+                  .Error() == ErrorCode::TypeMismatch);
         CHECK(effect.SetObject("State", any).Error() == ErrorCode::TypeMismatch);
         CHECK(effect.SetObject("Missing", any).Error() == ErrorCode::NotFound);
         CHECK(effect.SetObject("Target", any).Error() == ErrorCode::TypeMismatch);
@@ -297,9 +299,9 @@ TEST(EnginePlume_EffectObjectSlotLimit) {
     CHECK(logs.Count(LimitWarning) == 1);
 }
 
-// 리플렉션으로 남은 DataPort override는 그 항목만 Warning으로 빠지고 다시 활성한 인스턴스는
-// 만들어진다(PU15 전).
-TEST(EnginePlume_EffectObjectPortOverrideSkipped) {
+// 리플렉션으로 남은 DataPort override는 스크립트가 그 User 포트를 쓰지 않으면 아무것도 바꾸지 않고
+// (Warning 없음 — 9.10.7절) 다시 활성한 인스턴스는 만들어진다.
+TEST(EnginePlume_EffectObjectPortOverrideUnused) {
     BatchLogs logs;
     LogInstallScope installed(logs.logs);
     EffectFixture fixture;
@@ -312,7 +314,7 @@ TEST(EnginePlume_EffectObjectPortOverrideSkipped) {
         effect.ReinitializeSystem();
     }));
     CHECK(fixture.InstanceOf(component) != nullptr);
-    CHECK(logs.Count(NotAppliedWarning) == 1);
+    CHECK(logs.Count(NotAppliedWarning) == 0);
 }
 
 // 등록 전 Set은 참조만 남기고(빈 참조는 준비) 등록(OnRegister — World가 등록 표지를 세우기 전)이

@@ -5,12 +5,18 @@
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
+#include <Core/Math/RandomStream.h>
+#include <EnginePlume/PlumeSystemRuntimeData.h>
+#include <EnginePlume/PlumeSystemRuntimeInput.h>
 #include <Plume/PlumeCompiledPortData.h>
 #include <Plume/PlumeCompiledScriptData.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeGraphPortDefault.h>
+#include <Plume/PlumeInstanceSimSettings.h>
 #include <Plume/PlumePortDefaultObjects.h>
 #include <Plume/PlumePortSourceKind.h>
+#include <Plume/PlumeSimSeeds.h>
+#include <Plume/PlumeSystemBatch.h>
 #include <Plume/PlumeTypeId.h>
 #include <PlumeCook/PlumeMakePortObjects.h>
 #include <PlumeCook/PlumePortObjects.h>
@@ -30,7 +36,8 @@
 // 9.9.9절): 공용 사본 함수(주인 셋의 기본값 복사·원소 없는 노드·User 자리·실패 되돌리기·범위 밖
 // 근원), 쿠킹 사본(시스템·이미터·스크립트 주인 값, holder 제외, 에디터 되돌리기, 같은 byte, 같은
 // Registry 두 번), 진단 분류 표의 칸, User 포트 매개변수 검사, 예약 이름 겹침, 쓰기 실패 뒤 사본
-// Discard.
+// Discard. PU8d2 실행 설정 포트 테이블(Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md
+// 9.10.7절 — 쿠킹 패키지의 portObjects·기본 User 객체로 만든 실행 객체, 손상 CorruptData)도 본다.
 namespace rocks::plume_port_objects_cook_test {
 
 using namespace plume_compiler_test;
@@ -61,6 +68,19 @@ constexpr StringView PortCookSecondCopy = "PlumePort_1";
 constexpr StringView PortCookObjectsFailed = "Plume port objects failed: {Cause} ({Error})";
 // 실패 시험의 로그 줄 수다(주인 찾기·이름 겹침·범위 밖·주인 없음·포트 아닌 타입).
 constexpr uint32 PortCookFailureLogs = 5;
+// 실행 설정 시험(9.10.7절)의 시스템 이름·시드와 쿠킹 패키지 안 slot 0 이미터 판 경로다.
+constexpr StringView PortRuntimeSystemName = "PortSystem";
+constexpr int32 PortRuntimeSeed = 9;
+constexpr StringView PortRuntimeEmitterName = "A";
+constexpr StringView PortRuntimeVersionName = "V1";
+// User 근원 이름을 바꿔 매개변수를 찾지 못하게 하는 이름이다.
+constexpr StringView PortRuntimeMissingUser = "User.Missing";
+constexpr StringView PortRuntimeCountError =
+    "Plume system {System} has {Objects} port objects for {Sources} port sources";
+constexpr StringView PortRuntimeObjectError =
+    "Plume system {System} port {Index} ({Name}) has no usable runtime object ({Error})";
+constexpr StringView PortRuntimeRegistryError =
+    "Plume system {System} has data ports but no object registry to read them";
 constexpr StringView PortCookDefaultInvalid =
     "Plume system cook of {Asset}: port default {Index} of node {Node} is invalid ({Kind})";
 constexpr StringView PortCookUserInvalid =
@@ -69,14 +89,6 @@ constexpr StringView PortCookUserInvalid =
 // User 포트 매개변수 검사 detail이다(9.9.6절).
 constexpr uint64 PortCookUserNull = 1;
 constexpr uint64 PortCookUserClassMismatch = 2;
-
-// 시험 포트를 catalog보다 먼저 넣은 쿠킹 장면이다(기반 클래스 차례 — PortFixtureStart가
-// SystemCookScene의 ScriptEnv보다 먼저 만들어진다).
-struct PortCookScene : PortFixtureStart, SystemCookScene {
-    PortCookScene() noexcept {
-        ready = ready && RegisterPlumeTestFixturesTypes(env.modules).IsOk();
-    }
-};
 
 // 쓰기를 늘 거절하는 출력이다(쓰기 실패 뒤 사본 Discard).
 class PortCookFailingSink final : public PackageSink {
@@ -375,6 +387,40 @@ void PortCookDiscard(PortCookScene& scene, PlumePortObjects& out) noexcept {
     }
 
     out.objects.Clear();
+}
+
+// 모든 포트 모양을 쿠킹해 로드한 시스템 handle이다.
+ObjectHandle PortRuntimeLoaded(PortCookScene& scene) noexcept {
+    scene.Build(PortCookAllShape());
+    PortCookFillDefaults(scene);
+    SystemCookOut out(scene.env.allocator);
+    Need(PortCookCook(scene, out).IsOk(), "port system was not cooked");
+    return scene.Load(out.sink.Bytes());
+}
+
+// 쿠킹 Registry의 시스템 loaded와 그 compiled data로 실행 설정을 만든다(slot 0 이미터 판은 쿠킹
+// 패키지 안 A/V1). withRegistry가 거짓이면 registry 없이 부른다.
+Result<SharedPtr<PlumeSystemRuntimeData>> PortRuntimeMake(PortCookScene& scene, ObjectHandle loaded,
+                                                          PlumeCompiledSystemData&& data,
+                                                          bool withRegistry) noexcept {
+    ObjectRegistry& registry = *scene.cooked;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    auto system = registry.Resolve<PlumeSystem>(access, loaded);
+    auto emitter = registry.FindChild(access, loaded, PortRuntimeEmitterName);
+    Need(system && system.Value().Get() && emitter, "cooked port system was not read");
+    auto versionHandle = registry.FindChild(access, emitter.Value(), PortRuntimeVersionName);
+    Need(static_cast<bool>(versionHandle), "cooked emitter version is missing");
+    auto version = registry.Resolve<PlumeEmitterVersion>(access, versionHandle.Value());
+    Need(version && version.Value().Get(), "cooked emitter version was not read");
+    const PlumeEmitterVersion* versions[1] = {version.Value().Get().Value()};
+    PlumeSystemRuntimeInput input;
+    input.name = PortRuntimeSystemName;
+    input.system = system.Value().Get().Value();
+    input.emitterVersions = Span<const PlumeEmitterVersion* const>(versions);
+    input.names = registry.Names();
+    input.registry = withRegistry ? &registry : nullptr;
+    input.access = &access;
+    return MakePlumeSystemRuntimeData(Move(data), input, scene.env.allocator);
 }
 
 } // namespace
@@ -698,6 +744,104 @@ TEST(PlumeSystemCook_PortCopyFailures) {
     REQUIRE(!cooked);
     CHECK(cooked.Error() == ErrorCode::IoError);
     CHECK(PortCookRestored(scene));
+}
+
+// 실행 설정 포트 테이블(9.10.7절): 쿠킹 패키지의 portObjects로 Object 근원마다 실행 객체(사본
+// 값을 복사), User 자리 null, User 근원은 시스템 기본 User 객체로 만든 기본 실행 객체다. 묶음
+// 설정 ports가 테이블을 가리키고, 그 설정으로 만든 묶음이 기본 User 포트로 인스턴스를 더한다.
+TEST(EnginePlume_PortRuntimeData) {
+    PortCookScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle loaded = PortRuntimeLoaded(scene);
+    PlumeCompiledSystemData data;
+    PortCookLoadedData(scene, loaded, data);
+    auto made = PortRuntimeMake(scene, loaded, Move(data), true);
+    REQUIRE(made);
+    const PlumeSystemRuntimeData& runtime = *made.Value();
+    const usize sources = PortCookObjectSources + PortCookUserSources;
+    REQUIRE(runtime.compiled.portSources.Size() == sources);
+    REQUIRE(runtime.portRuntimes.Size() == sources);
+    REQUIRE(runtime.portTable.Size() == sources);
+    CHECK(runtime.settings.ports.Data() == runtime.portTable.Data());
+    CHECK(runtime.settings.ports.Size() == sources);
+    REQUIRE(runtime.userPortRuntimes.Size() == PortCookUserSources);
+    REQUIRE(runtime.userPorts.Size() == PortCookUserSources);
+    CHECK(runtime.userPorts[0] == runtime.userPortRuntimes[0].Get());
+    CHECK(PortCookRuntimeScale(*runtime.userPorts[0]) == PortCookUserScale);
+    for (usize index = 0; index < sources; ++index) {
+        const PlumeCompiledPortSourceData& source = runtime.compiled.portSources[index];
+        if (source.kind == PlumePortSourceKind::User) {
+            CHECK(runtime.portTable[index] == nullptr);
+            CHECK(runtime.portRuntimes[index].Get() == nullptr);
+            continue;
+        }
+
+        REQUIRE(runtime.portTable[index] != nullptr);
+        CHECK(runtime.portTable[index] == runtime.portRuntimes[index].Get());
+        const PlumeCompiledPortData* origin = PortCookOrigin(runtime.compiled, source);
+        REQUIRE(origin != nullptr);
+        PlumePortOwnerKind owner = PlumePortOwnerKind::None;
+        CHECK(PortCookRuntimeScale(*runtime.portTable[index]) ==
+              PortCookExpected(scene, origin->node, owner));
+    }
+
+    auto batch = PlumeSystemBatch::Create(runtime.settings);
+    REQUIRE(batch);
+    RandomStream stream(PortRuntimeSeed, PlumeHostRandomStream);
+    PlumeInstanceSimSettings instanceSettings;
+    instanceSettings.userPorts = runtime.userPorts.View();
+    CHECK(static_cast<bool>(batch.Value()->AddInstance(instanceSettings, stream)));
+}
+
+// 손상된 포트 자료는 실행 설정을 만들지 않는다(Error 로그 하나씩): 근원 수가 portObjects 수와 다름·
+// Object 근원 타입이 객체 class와 다름·User 근원 이름의 매개변수 없음 CorruptData, registry 없음
+// InvalidArgument.
+TEST(EnginePlume_PortRuntimeDataCorrupt) {
+    PortCookScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle loaded = PortRuntimeLoaded(scene);
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+
+    PlumeCompiledSystemData extra;
+    PortCookLoadedData(scene, loaded, extra);
+    REQUIRE(extra.portSources.TryEmplaceBack(scene.env.allocator));
+    auto counted = PortRuntimeMake(scene, loaded, Move(extra), true);
+    REQUIRE(!counted);
+    CHECK(counted.Error() == ErrorCode::CorruptData);
+    CHECK(logs.Count(LogLevel::Error, PortRuntimeCountError) == 1);
+
+    PlumeCompiledSystemData mismatched;
+    PortCookLoadedData(scene, loaded, mismatched);
+    REQUIRE(mismatched.portSources[0].kind == PlumePortSourceKind::Object);
+    mismatched.portSources[0].type = PlumeEnsureFixturePorts().other;
+    auto classed = PortRuntimeMake(scene, loaded, Move(mismatched), true);
+    REQUIRE(!classed);
+    CHECK(classed.Error() == ErrorCode::CorruptData);
+    CHECK(logs.Count(LogLevel::Error, PortRuntimeObjectError) == 1);
+
+    PlumeCompiledSystemData renamed;
+    PortCookLoadedData(scene, loaded, renamed);
+    bool hasUser = false;
+    for (PlumeCompiledPortSourceData& source : renamed.portSources) {
+        if (source.kind == PlumePortSourceKind::User) {
+            REQUIRE(source.name.TryAssign(PortRuntimeMissingUser));
+            hasUser = true;
+        }
+    }
+
+    REQUIRE(hasUser);
+    auto unnamed = PortRuntimeMake(scene, loaded, Move(renamed), true);
+    REQUIRE(!unnamed);
+    CHECK(unnamed.Error() == ErrorCode::CorruptData);
+    CHECK(logs.Count(LogLevel::Error, PortRuntimeObjectError) == 2);
+
+    PlumeCompiledSystemData unread;
+    PortCookLoadedData(scene, loaded, unread);
+    auto registryless = PortRuntimeMake(scene, loaded, Move(unread), false);
+    REQUIRE(!registryless);
+    CHECK(registryless.Error() == ErrorCode::InvalidArgument);
+    CHECK(logs.Count(LogLevel::Error, PortRuntimeRegistryError) == 1);
 }
 
 } // namespace rocks::plume_port_objects_cook_test

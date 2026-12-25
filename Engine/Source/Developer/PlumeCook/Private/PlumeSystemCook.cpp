@@ -32,6 +32,7 @@
 #include <PlumeCompiler/PlumeCompilerVersion.h>
 #include <PlumeCompiler/PlumeSystemAssetRequest.h>
 #include <PlumeCompiler/PlumeSystemCompileInputs.h>
+#include <PlumeCook/PlumeCollectPortEmitterDependencies.h>
 #include <PlumeCook/PlumeCutoutBake.h>
 #include <PlumeCook/PlumeMakePortObjects.h>
 #include <PlumeCook/PlumeSystemCook.h>
@@ -689,6 +690,78 @@ Result<void> SystemCookCollectLods(const CookContext& context, ObjectHandle asse
     return Result<void>::Success();
 }
 
+// 포트 이미터 의존(9.10.8절)을 compiled에서 모은다. merge면 slot에 없는 이름을 Warning으로 알리고,
+// 요청 이미터마다 판 의존 → 포트 의존(근원 차례) 차례로 중복 없이 dependencies에 담으며, 판 의존에
+// 없는 포트 의존이 있었으면 changed가 참이다. merge가 아니면(다시 컴파일 뒤 확인) dependencies에
+// 없는 포트 의존이 있으면 changed가 참이다. 오류: 모으기 오류, compiled slot id가 요청에 없음
+// CorruptData, OutOfMemory.
+Result<void> SystemCookPortDependencies(CookContext& context, Allocator& allocator,
+                                        ObjectHandle asset, const PlumeCompiledSystemData& compiled,
+                                        Span<const PlumeCookResolvedVersion> versions,
+                                        const PlumeSystemCompileInputs& inputs,
+                                        Array<Array<Guid>>& dependencies, bool merge,
+                                        bool& changed) noexcept {
+    changed = false;
+    const SystemCookOwners owners(*context.registry, context.access, asset, versions);
+    PlumePortEmitterDependencies found(allocator);
+    if (auto collected = PlumeCollectPortEmitterDependencies(*context.registry, context.access,
+                                                             compiled, owners, found);
+        !collected) {
+        return SystemCookFail(context, AssetDiagnosticCode::None, collected.Error());
+    }
+
+    if (merge) {
+        for (const PlumePortMissingEmitter& missing : found.missing) {
+            Log::Warning(LogPlumeCook,
+                         "Plume emitter {Emitter} of system {System} depends on emitter "
+                         "{Dependency}, which is not in the system",
+                         compiled.emitters[static_cast<usize>(missing.emitter)].name.View(),
+                         SystemCookAsset(context), missing.dependency.View());
+        }
+
+        dependencies.Clear();
+        for (const PlumeSystemCompileEmitter& emitter : inputs.emitters) {
+            auto added = dependencies.TryEmplaceBack(allocator);
+            if (!added || !added.Value()->TryAppend(emitter.emitterDependencies)) {
+                return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    for (usize slot = 0; slot < found.emitters.Size(); ++slot) {
+        if (found.emitters[slot].IsEmpty()) {
+            continue;
+        }
+
+        usize request = inputs.emitters.Size();
+        for (usize index = 0; index < inputs.emitters.Size(); ++index) {
+            if (inputs.emitters[index].id == compiled.emitters[slot].id) {
+                request = index;
+                break;
+            }
+        }
+
+        if (request == inputs.emitters.Size()) {
+            Log::Error(LogPlumeCook, "Plume system {Asset} compiled an emitter the request lacks",
+                       SystemCookAsset(context));
+            return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::CorruptData);
+        }
+
+        for (const Guid& dependency : found.emitters[slot]) {
+            if (dependencies[request].Contains(dependency)) {
+                continue;
+            }
+
+            changed = true;
+            if (merge && !dependencies[request].TryPushBack(dependency)) {
+                return SystemCookFail(context, AssetDiagnosticCode::None, ErrorCode::OutOfMemory);
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 4–6단계(요청·컴파일·메시지)다. 성공하면 format에 결과 형식 byte를 둔다. 해석기·입력(자산
 // Borrow)은 이 함수 지역이라 반환 뒤 시스템을 쓰기로 빌릴 수 있다.
 Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
@@ -718,14 +791,81 @@ Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
 
     PlumeCompileCache& cache = nuggets.HasValue() ? static_cast<PlumeCompileCache&>(*nuggets)
                                                   : static_cast<PlumeCompileCache&>(none);
-    auto compiled = CompilePlumeSystemCached(inputs.Request(), cache);
+    // 컴파일 하나다(메시지는 마지막 컴파일만 보고한다 — 9.10.8절 5단계).
+    auto compileOnce = [&]() noexcept -> Result<PlumeCachedCompile> {
+        auto compiled = CompilePlumeSystemCached(inputs.Request(), cache);
+        if (!compiled) {
+            (void)SystemCookFail(context, AssetDiagnosticCode::None, compiled.Error());
+            return compiled;
+        }
+
+        if (nuggets.HasValue() && nuggets->Mismatched()) {
+            (void)SystemCookFail(context, AssetDiagnosticCode::NuggetMismatch,
+                                 ErrorCode::InvalidArgument);
+            return Result<PlumeCachedCompile>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return compiled;
+    };
+
+    auto compiled = compileOnce();
     if (!compiled) {
-        return SystemCookFail(context, AssetDiagnosticCode::None, compiled.Error());
+        return Result<void>::Failure(compiled.Error());
     }
 
-    if (nuggets.HasValue() && nuggets->Mismatched()) {
-        return SystemCookFail(context, AssetDiagnosticCode::NuggetMismatch,
-                              ErrorCode::InvalidArgument);
+    // 1–4) 첫 컴파일이 성공하면 포트 이미터 의존을 모아 판 의존에 없는 것이 있으면 한 번 다시
+    // 컴파일한다(9.10.8절). 의존 배열은 다시 컴파일이 끝날 때까지 산다(요청이 가리킨다).
+    Array<Array<Guid>> dependencies(allocator);
+    if (compiled.Value().succeeded) {
+        PlumeCompiledSystemData first;
+        if (auto read = ReadPlumeCompiledSystemData(compiled.Value().format.View(), first); !read) {
+            return SystemCookFail(context, AssetDiagnosticCode::None, read.Error());
+        }
+
+        bool added = false;
+        if (auto merged = SystemCookPortDependencies(context, allocator, asset, first,
+                                                     resolver.ResolvedVersions(), inputs,
+                                                     dependencies, true, added);
+            !merged) {
+            return merged;
+        }
+
+        if (added) {
+            for (usize index = 0; index < inputs.emitters.Size(); ++index) {
+                inputs.emitters[index].emitterDependencies = dependencies[index].View();
+            }
+
+            compiled = compileOnce();
+            if (!compiled) {
+                return Result<void>::Failure(compiled.Error());
+            }
+
+            if (compiled.Value().succeeded) {
+                PlumeCompiledSystemData second;
+                if (auto read = ReadPlumeCompiledSystemData(compiled.Value().format.View(), second);
+                    !read) {
+                    return SystemCookFail(context, AssetDiagnosticCode::None, read.Error());
+                }
+
+                // 근원·객체가 같으니 의존이 늘지 않는다. 늘면 내부 불일치다.
+                bool grew = false;
+                if (auto checked = SystemCookPortDependencies(context, allocator, asset, second,
+                                                              resolver.ResolvedVersions(), inputs,
+                                                              dependencies, false, grew);
+                    !checked) {
+                    return checked;
+                }
+
+                if (grew) {
+                    Log::Error(LogPlumeCook,
+                               "Plume system {Asset} gained emitter dependencies on its second "
+                               "compile",
+                               id);
+                    return SystemCookFail(context, AssetDiagnosticCode::None,
+                                          ErrorCode::CorruptData);
+                }
+            }
+        }
     }
 
     if (nuggets.HasValue() && nuggets->FirstError() != ErrorCode::None) {

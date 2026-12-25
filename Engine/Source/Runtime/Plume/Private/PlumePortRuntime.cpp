@@ -1,7 +1,7 @@
 #include <Plume/PlumePortRuntime.h>
 
-// 포트 실행 객체의 기본
-// 구현이다(Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.2절).
+// 포트 실행 객체의 기본 구현이다(Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md
+// 9.10.2절).
 namespace rocks {
 
 Result<void>

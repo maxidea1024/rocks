@@ -1,4 +1,5 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
 #include <Plume/PlumeModule.h>
@@ -245,7 +246,8 @@ Result<bool> FixtureUpgrade(StringView function, uint32 from, PlumePortCallUpgra
 } // namespace plume_fixture_ports
 
 bool PlumeFixturePort::Equals(const PlumeDataPort& other) const noexcept {
-    return static_cast<const PlumeFixturePort&>(other).scale == scale;
+    const auto& fixture = static_cast<const PlumeFixturePort&>(other);
+    return fixture.scale == scale && fixture.dependsOn.View() == dependsOn.View();
 }
 
 bool PlumeFixtureOtherPort::Equals(const PlumeDataPort& other) const noexcept {
@@ -266,8 +268,22 @@ bool PlumeFixtureLatePort::Equals(const PlumeDataPort& other) const noexcept {
 Result<void> PlumeFixturePort::CopyToInternal(const PlumePortCopyTarget& target,
                                               PlumeDataPort& destination) const noexcept {
     (void)target;
-    static_cast<PlumeFixturePort&>(destination).scale = scale;
-    return Result<void>::Success();
+    auto& fixture = static_cast<PlumeFixturePort&>(destination);
+    fixture.scale = scale;
+    return fixture.dependsOn.TryAssign(dependsOn.View());
+}
+
+Result<void> PlumeFixturePort::EmitterDependencies(Array<String>& out) const noexcept {
+    if (dependsOn.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    String name(out.GetAllocator());
+    if (auto assigned = name.TryAssign(dependsOn.View()); !assigned) {
+        return assigned;
+    }
+
+    return out.TryPushBack(Move(name));
 }
 
 Result<void> PlumeFixtureOtherPort::CopyToInternal(const PlumePortCopyTarget& target,
