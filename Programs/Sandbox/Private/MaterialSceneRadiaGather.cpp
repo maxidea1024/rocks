@@ -393,6 +393,9 @@ render::ViewDesc MakeRadiaGatherSceneView(const RadiaGatherSceneStep& step,
     if (step.reflection > 0) {
         view.post.reflectionMethod = render::ReflectionMethod::Radia;
         view.post.radia.reflectionMaxRoughness = 1.0f;
+        // 화면에서 맞은 빛은 표면의 거친 반사를 담지 않아 경로 추적보다 어둡다. 한 경우는 끄고
+        // 견준다.
+        view.post.radia.reflectionScreenTraces = step.reflection != 1 || step.mirrorFloor;
     }
 
     if (step.translucency == RadiaTranslucencyCase::BoxFrontLayer) {
@@ -427,7 +430,6 @@ render::RendererSystemSettings RadiaGatherSceneSettings(const RadiaGatherSceneSt
     settings.radia.worldProbe.clipmaps = 2;
     settings.radia.worldProbe.clipmapExtent = 500.0f;
     settings.radia.worldProbe.gridResolution = 40;
-    settings.radia.worldProbe.probeResolution = 16;
     settings.radia.occlusion.enabled = step.occlusion;
     settings.radia.reflection.downsample = math::Max(step.reflection, 1u);
     SetRadiaTranslucencySettings(step.translucency, settings.radia.translucency);
@@ -520,7 +522,7 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
     check(counts.full * 100 >= counts.surface * 95, "scene RG a still view fills its history");
     CheckAgainstPaths(step, view, gather, check);
     if (path == render::RenderPath::Deferred &&
-        (step.check == RadiaGatherCheck::Bounce || step.check == RadiaGatherCheck::Sky)) {
+        (step.check == RadiaGatherCheck::NoScreenTraces || step.check == RadiaGatherCheck::Sky)) {
         CheckRadiaRoughReflection(view, gather, LightOf(step), check);
     }
 

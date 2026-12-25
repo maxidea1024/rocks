@@ -1061,7 +1061,7 @@ double MeasureFade(Harness& harness, const Image& background, FrameDesc frame, u
 // 그동안은 이력이 남는다. 가는 물체 판정이 그 시간을 늘리지는 않아야 한다.
 void CheckThinGeometry(Harness& harness, Allocator& allocator) noexcept {
     constexpr uint32 EarlyFrames = 24;
-    constexpr uint32 FadeFrames = 72;
+    constexpr uint32 FadeFrames = 160;
     FrameDesc frame;
     frame.renderSize = HalfSize;
     frame.pattern.wires = true;

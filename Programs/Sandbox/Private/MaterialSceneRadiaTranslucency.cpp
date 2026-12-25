@@ -52,6 +52,9 @@ constexpr double CellAverageTolerance = 0.25;
 constexpr double CellTolerance = 0.7;
 constexpr double BoxAverageTolerance = 0.25;
 constexpr double BoxPixelTolerance = 0.7;
+// 볼륨의 칸은 깊이로 1 m쯤이라 상자의 어두운 면에 밝은 쪽의 빛이 섞인다. 이보다 어두우면 이 값에
+// 견준다.
+constexpr double BoxFloor = 0.05;
 constexpr double ReflectionAverageTolerance = 0.4;
 constexpr double FrontLayerAverageTolerance = 0.25;
 constexpr double FrontLayerPixelTolerance = 0.7;
@@ -189,7 +192,7 @@ void CheckBox(const render::ViewDesc& view, const RadiaTranslucencyImages& image
             const Vec3d value =
                 PixelColor(images.color, index) - PixelColor(images.previous, index) + openSky;
             sum.Add(value, expected);
-            wrong += LargestRelativeError(value, expected, 0.02) > BoxPixelTolerance ? 1u : 0u;
+            wrong += LargestRelativeError(value, expected, BoxFloor) > BoxPixelTolerance ? 1u : 0u;
         }
     }
 
@@ -357,10 +360,11 @@ void SetRadiaTranslucencySettings(RadiaTranslucencyCase kind,
     settings.endDistance = VolumeEndDistance;
     // 이웃과 섞으면 칸의 답이 흐려진다. 안개와 이종 볼륨은 섞은 볼륨을 읽는다.
     settings.spatialFilter = RadiaTranslucencyHasFog(kind) || RadiaTranslucencyHasSmoke(kind);
-    // 방 안에서도 광선이 world probe에 닿게 칸(100 cm)을 작게 한다. 볼륨의 칸이 표시하는
-    // 자리(깊이로 50 cm쯤마다)보다는 커야 표면 둘레의 probe가 모두 있다.
+    // 방 안에서도 광선이 world probe에 닿게 칸(50 cm)을 작게 한다. 볼륨의 칸이 깊이로 50 cm쯤마다
+    // 표시하므로, 그보다 작으면 표면 둘레의 probe가 다 있지 않다.
     settings.probeClipmapExtent = 500.0f;
-    settings.probeGridResolution = 10;
+    settings.probeGridResolution = 20;
+    settings.probeResolution = 16;
     settings.probeResolution = 16;
 }
 

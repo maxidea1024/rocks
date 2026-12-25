@@ -11182,6 +11182,27 @@ void RunMotionBlurScene(graphics::Device& device, Allocator& allocator,
 // 못하면(OpenGL ES) 건너뛴다.
 constexpr render::RenderSceneId SuperResolutionSceneId{70, 1, 0};
 
+// 표시 색의 텍스처는 출력과 장면 버퍼 가운데 큰 쪽의 크기다. 출력 크기만큼의 왼쪽 위만 남긴다.
+bool ReadSuperResolutionImage(graphics::Device& device, render::RenderHandleTable& handles,
+                              render::RenderHandle handle, const render::ViewDesc& view,
+                              Array<uint8>& out) noexcept {
+    const usize width = static_cast<usize>(math::Max(view.bufferSize.x, view.outputSize.x));
+    const usize height = static_cast<usize>(math::Max(view.bufferSize.y, view.outputSize.y));
+    if (!ReadExported(device, handles, handle, width * height * 4, out)) {
+        return false;
+    }
+
+    const usize rowBytes = static_cast<usize>(view.outputSize.x) * 4;
+    const usize rows = static_cast<usize>(view.outputSize.y);
+    for (usize row = 1; row < rows && width * 4 != rowBytes; ++row) {
+        for (usize byte = 0; byte < rowBytes; ++byte) {
+            out[row * rowBytes + byte] = out[row * width * 4 + byte];
+        }
+    }
+
+    return out.TryResize(rowBytes * rows).IsOk();
+}
+
 void RunSuperResolutionScene(graphics::Device& device, Allocator& allocator,
                              render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                              render::ShaderSet& projectShaders,
@@ -11328,10 +11349,9 @@ void RunSuperResolutionScene(graphics::Device& device, Allocator& allocator,
                 Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)};
             static_assert(SuperResolutionSceneViewCount == 6,
                           "RunSuperResolutionScene initializes one image per view");
-            const usize bytes = static_cast<usize>(SuperResolutionSceneSize.x) *
-                                static_cast<usize>(SuperResolutionSceneSize.y) * 4;
             for (uint32 index = 0; index < SuperResolutionSceneViewCount; ++index) {
-                Check(ReadExported(device, handles, exported[index], bytes, images[index]),
+                Check(ReadSuperResolutionImage(device, handles, exported[index], views[index],
+                                               images[index]),
                       "scene TS display color reads back");
             }
 

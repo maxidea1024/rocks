@@ -19,6 +19,8 @@ using radia_test::RadiaSurfaceHit;
 
 constexpr uint32 ReflectionPixelStep = 6;
 constexpr double ReflectionAverageTolerance = 0.25;
+// 화면에서 맞은 빛은 표면의 거친 반사(색의 15%쯤)를 담지 않는다.
+constexpr double ReflectionScreenAverageTolerance = 0.35;
 constexpr double ReflectionPixelTolerance = 0.7;
 constexpr uint32 ReflectionWrongShare = 10;
 constexpr double ReflectionShadowMargin = 20.0;
@@ -112,7 +114,10 @@ void CheckRadiaReflection(const render::ViewDesc& view, const Array<uint8>& laye
                "%.3f), error %.3f\n",
                radia_test::RadiaObjectName(object), value.x, value.y, value.z, face.count,
                expected.x, expected.y, expected.z, error);
-        check(face.count > 4 && error <= ReflectionAverageTolerance,
+        const double tolerance = view.post.radia.reflectionScreenTraces
+                                     ? ReflectionScreenAverageTolerance
+                                     : ReflectionAverageTolerance;
+        check(face.count > 4 && error <= tolerance,
               "scene RG the average traced reflection follows the path tracer");
     }
 }

@@ -13,7 +13,7 @@ namespace {
 // 물체마다의 가운데와 반 크기(cm)다: 바닥(윗면 z = 0), 벽(+Y 면이 장면을 본다), 상자, 반투명 상자.
 constexpr uint32 ObjectCount = RadiaSceneObjects + 1;
 const Vec3d ObjectCenters[ObjectCount] = {Vec3d(0.0, 0.0, -20.0), Vec3d(0.0, -420.0, 130.0),
-                                          Vec3d(110.0, -60.0, 120.0), Vec3d(-110.0, 130.0, 110.0)};
+                                          Vec3d(110.0, -60.0, 120.0), Vec3d(-110.0, 130.0, 220.0)};
 const Vec3d ObjectHalves[ObjectCount] = {Vec3d(400.0, 400.0, 20.0), Vec3d(400.0, 20.0, 150.0),
                                          Vec3d(70.0, 70.0, 120.0), Vec3d(60.0, 60.0, 60.0)};
 constexpr double CubeHalf = 50.0;
