@@ -1,9 +1,13 @@
 #include "RocksExportGoldenLibrary.h"
 
 #include "Animation/AnimData/IAnimationDataController.h"
+#include "Animation/AnimData/IAnimationDataModel.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimNotifyQueue.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/BlendProfile.h"
+#include "Animation/BlendSpace.h"
+#include "Animation/BlendSpace1D.h"
 #include "Animation/Skeleton.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "ClothingAsset.h"
@@ -83,6 +87,98 @@ namespace RocksExportGoldenPrivate
 		FAssetRegistryModule::AssetCreated(Asset);
 		Package->MarkPackageDirty();
 		return Asset;
+	}
+
+	// protected 프로퍼티의 Index번째 원소다. 이름이나 타입이 다르면 멈춘다.
+	template <class T>
+	static T& EditProperty(UObject& Object, const TCHAR* Name, int32 Index)
+	{
+		FProperty* Property = Object.GetClass()->FindPropertyByName(Name);
+		check(Property != nullptr && Index < Property->ArrayDim && Property->GetElementSize() == sizeof(T));
+		return *Property->ContainerPtrToValuePtr<T>(&Object, Index);
+	}
+
+	static void SetAxis(UBlendSpace& BlendSpace, int32 Index, const TCHAR* Name, float Min, float Max, int32 GridNum, bool bWrap)
+	{
+		FBlendParameter& Axis = EditProperty<FBlendParameter>(BlendSpace, TEXT("BlendParameters"), Index);
+		Axis.DisplayName = Name;
+		Axis.Min = Min;
+		Axis.Max = Max;
+		Axis.GridNum = GridNum;
+		Axis.bWrapInput = bWrap;
+	}
+
+	static void SetSmoothing(UBlendSpace& BlendSpace, int32 Index, EFilterInterpolationType Type, float Time)
+	{
+		BlendSpace.InterpolationParam[Index].InterpolationType = Type;
+		BlendSpace.InterpolationParam[Index].InterpolationTime = Time;
+	}
+
+	static void AddBlendSample(UBlendSpace& BlendSpace, UAnimSequence& Clip, double X, double Y, float RateScale)
+	{
+		const int32 Index = BlendSpace.AddSample(&Clip, FVector(X, Y, 0.0));
+		check(Index != INDEX_NONE);
+		URocksExportGoldenLibrary::EditBlendSample(BlendSpace, Index).RateScale = RateScale;
+	}
+
+	// 재생 비교의 입력이다. FirstFrame부터 이 값을 넣는다.
+	struct FBlendInputStep
+	{
+		int32 FirstFrame;
+		FVector Input;
+	};
+
+	// Blend Space 하나를 고정 60 Hz로 진행하며(FAnimInstanceProxy::BlendSpaceAdvanceImmediate와 같은 방법) 재생 위치와 표본마다의
+	// 가중을 남긴다. Rocks의 golden 시험이 이 값을 기준으로 쓴다(UnrealExchange 23.7절).
+	static void LogBlend(UBlendSpace& BlendSpace, TConstArrayView<FBlendInputStep> Steps)
+	{
+		constexpr float DeltaSeconds = 1.0f / 60.0f;
+		constexpr int32 FrameCount = 120;
+		constexpr int32 LogInterval = 6;
+		FBlendFilter Filter;
+		BlendSpace.InitializeFilter(&Filter);
+		TArray<FBlendSampleData> Samples;
+		FMarkerTickRecord Markers;
+		FAnimNotifyQueue Notifies;
+		float Position = 0.0f;
+		FVector Input = FVector::ZeroVector;
+		for (int32 Frame = 0; Frame < FrameCount; ++Frame)
+		{
+			for (const FBlendInputStep& Step : Steps)
+			{
+				if (Step.FirstFrame == Frame)
+				{
+					Input = Step.Input;
+				}
+			}
+
+			FAnimTickRecord Record(&BlendSpace, Input, Samples, Filter, true, 1.0f, false, false, 1.0f, Position, Markers);
+			FDeltaTimeRecord Delta;
+			Record.DeltaTimeRecord = &Delta;
+			// 마커 이름을 받지 않는 생성자는 엔진이 내보내지 않는 기본 배열을 쓴다. 빈 배열은 뜻이 같다.
+			const TArray<FName> NoMarkers;
+			FAnimAssetTickContext Context(DeltaSeconds, ERootMotionMode::NoRootMotionExtraction, true, NoMarkers);
+			BlendSpace.TickAssetPlayer(Record, Notifies, Context);
+			if (Frame % LogInterval != LogInterval - 1)
+			{
+				continue;
+			}
+
+			TArray<float> Weights;
+			Weights.SetNumZeroed(BlendSpace.GetBlendSamples().Num());
+			for (const FBlendSampleData& Sample : Samples)
+			{
+				Weights[Sample.SampleDataIndex] = Sample.GetClampedWeight();
+			}
+
+			FString Text;
+			for (const float Weight : Weights)
+			{
+				Text += FString::Printf(TEXT(" %.9g"), Weight);
+			}
+
+			UE_LOG(LogRocksExport, Display, TEXT("RXGOLDEN blend %s %d %.9g%s"), *BlendSpace.GetName(), Frame, Position, *Text);
+		}
 	}
 }
 
@@ -195,6 +291,90 @@ bool URocksExportGoldenLibrary::CreateMontageAssets(const FString& Folder, UAnim
 	UseBlendProfiles(*Montage, *Skeleton);
 	Skeleton->MarkPackageDirty();
 	LogPositions(*Montage);
+	return true;
+}
+
+FBlendSample& URocksExportGoldenLibrary::EditBlendSample(UBlendSpace& BlendSpace, int32 Index)
+{
+	return RocksExportGoldenPrivate::EditProperty<TArray<FBlendSample>>(BlendSpace, TEXT("SampleData"), 0)[Index];
+}
+
+void URocksExportGoldenLibrary::FillLineBlend(UBlendSpace1D& BlendSpace, UAnimSequence& Walk, UAnimSequence& Jog, UAnimSequence& Run)
+{
+	using namespace RocksExportGoldenPrivate;
+
+	BlendSpace.SetSkeleton(Walk.GetSkeleton());
+	SetAxis(BlendSpace, 0, TEXT("Speed"), 0.0f, 600.0f, 4, false);
+	SetSmoothing(BlendSpace, 0, EFilterInterpolationType::BSIT_SpringDamper, 0.2f);
+	BlendSpace.InterpolationParam[0].DampingRatio = 0.8f;
+	BlendSpace.bScaleAnimation = true;
+	BlendSpace.TargetWeightInterpolationSpeedPerSec = 4.0f;
+	BlendSpace.bTargetWeightInterpolationEaseInOut = false;
+	BlendSpace.NotifyTriggerMode = ENotifyTriggerMode::HighestWeightedAnimation;
+	AddBlendSample(BlendSpace, Walk, 150.0, 0.0, 1.0f);
+	AddBlendSample(BlendSpace, Jog, 350.0, 0.0, 1.25f);
+	AddBlendSample(BlendSpace, Run, 600.0, 0.0, 1.0f);
+	BlendSpace.ValidateSampleData();
+	BlendSpace.ResampleData();
+}
+
+void URocksExportGoldenLibrary::FillPlaneBlend(UBlendSpace& BlendSpace, UAnimSequence& Walk, UAnimSequence& Jog, UAnimSequence& Run, bool bUseGrid)
+{
+	using namespace RocksExportGoldenPrivate;
+
+	BlendSpace.SetSkeleton(Walk.GetSkeleton());
+	SetAxis(BlendSpace, 0, TEXT("Direction"), -180.0f, 180.0f, 8, true);
+	SetAxis(BlendSpace, 1, TEXT("Speed"), 0.0f, 300.0f, 4, false);
+	SetSmoothing(BlendSpace, 0, EFilterInterpolationType::BSIT_ExponentialDecay, 0.15f);
+	SetSmoothing(BlendSpace, 1, EFilterInterpolationType::BSIT_Average, 0.26f);
+	EditProperty<TEnumAsByte<EBlendSpaceAxis>>(BlendSpace, TEXT("AxisToScaleAnimation"), 0) = BSA_Y;
+	BlendSpace.bInterpolateUsingGrid = bUseGrid;
+	AddBlendSample(BlendSpace, Walk, -180.0, 0.0, 1.0f);
+	AddBlendSample(BlendSpace, Walk, 0.0, 0.0, 1.0f);
+	AddBlendSample(BlendSpace, Walk, 180.0, 0.0, 1.0f);
+	AddBlendSample(BlendSpace, Jog, -180.0, 300.0, 1.0f);
+	AddBlendSample(BlendSpace, Run, 0.0, 300.0, 1.0f);
+	AddBlendSample(BlendSpace, Jog, 180.0, 300.0, 1.0f);
+	AddBlendSample(BlendSpace, Jog, 45.0, 120.0, 0.75f);
+	BlendSpace.ValidateSampleData();
+	BlendSpace.ResampleData();
+}
+
+bool URocksExportGoldenLibrary::SetClipFrames(UAnimSequence* Clip, int32 FrameCount)
+{
+	if (Clip == nullptr || FrameCount < 1)
+	{
+		UE_LOG(LogRocksExport, Error, TEXT("cannot set the length of %s to %d frames"), *GetPathNameSafe(Clip), FrameCount);
+		return false;
+	}
+
+	Clip->GetController().SetNumberOfFrames(FFrameNumber(FrameCount), false);
+	Clip->MarkPackageDirty();
+	return Clip->GetDataModel()->GetNumberOfFrames() == FrameCount;
+}
+
+bool URocksExportGoldenLibrary::CreateBlendAssets(const FString& Folder, UAnimSequence* Walk, UAnimSequence* Jog, UAnimSequence* Run)
+{
+	using namespace RocksExportGoldenPrivate;
+
+	if (Walk == nullptr || Jog == nullptr || Run == nullptr || Walk->GetSkeleton() == nullptr)
+	{
+		return false;
+	}
+
+	UBlendSpace1D* Line = CreateAsset<UBlendSpace1D>(Folder, TEXT("BS_GoldenLine"));
+	FillLineBlend(*Line, *Walk, *Jog, *Run);
+	UBlendSpace* Plane = CreateAsset<UBlendSpace>(Folder, TEXT("BS_GoldenPlane"));
+	FillPlaneBlend(*Plane, *Walk, *Jog, *Run, false);
+	UBlendSpace* Grid = CreateAsset<UBlendSpace>(Folder, TEXT("BS_GoldenGrid"));
+	FillPlaneBlend(*Grid, *Walk, *Jog, *Run, true);
+
+	// 1차원은 표본 바로 위에서 시작한다. 가중 완화의 첫 진행이 두 엔진에서 다르기 때문이다(AnimationBlend 7장).
+	const FBlendInputStep LineSteps[] = {{0, FVector(150.0, 0.0, 0.0)}, {20, FVector(600.0, 0.0, 0.0)}, {75, FVector(250.0, 0.0, 0.0)}};
+	const FBlendInputStep PlaneSteps[] = {{0, FVector(90.0, 150.0, 0.0)}, {25, FVector(-135.0, 280.0, 0.0)}, {75, FVector(10.0, 80.0, 0.0)}};
+	LogBlend(*Line, LineSteps);
+	LogBlend(*Plane, PlaneSteps);
+	LogBlend(*Grid, PlaneSteps);
 	return true;
 }
 

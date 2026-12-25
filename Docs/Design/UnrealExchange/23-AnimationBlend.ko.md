@@ -35,7 +35,7 @@ UE의 Blend Space 네 클래스를 Rocks `AnimationBlend`로 옮긴다([Animatio
 - **표본의 순서**는 UE 배열 순서다. UE는 에셋을 로드할 때 표본을 눈금에 붙이고, 위치가 같은 뒤 표본을 지운다(`ValidateSampleData`). 추출은 그 결과를 읽는다. 에셋을 고치는 함수는 부르지 않는다.
 - **`position`:** 원소 수는 `axisCount`다. 쓰지 않는 축의 값이 0이 아니면 버리고 warning `BlendSampleAxisDropped`를 단다. UE 편집기로는 만들 수 없는 값이다.
 - **`singleFrameTime`:** 한 장만 쓰는 표본(`bUseSingleFrameForBlending`)의 클립 시간(초)이고, 아니면 null이다. UE가 재생할 때와 같이 `GetTimeAtFrame(FrameIndexToSample)`로 구한다. 클립이 없거나 번호가 범위 밖이면 0이다.
-- **`valid`:** UE의 `bIsValid`다. 저장하지 않는 값이라 덤프에 나오지 않는다. UE는 거짓인 표본을 빼고 재생한다. 클립이 없거나, 위치가 범위 밖이거나, 한 장의 번호가 클립 밖이면 거짓이다.
+- **`valid`:** UE의 `bIsValid`다. 저장하지 않는 값이라 덤프에 나오지 않는다. UE는 표본을 다시 계산할 때(`ResampleData`) 거짓인 표본을 뺀다. 마지막 계산 뒤에 거짓이 된 표본은 다시 계산할 때까지 재생에 남지만, 임포터는 다시 계산한 결과를 따른다. 클립이 없거나, 위치가 범위 밖이거나, 한 장의 번호가 클립 밖이면 거짓이다.
 
 ### 23.4 본별 프로필
 
@@ -75,7 +75,7 @@ struct AnimationBlendImportSpec {
 ```
 
 - 같은 클립은 `clips`에 한 번만 넣고 표본이 번호로 가리킨다. 순서는 처음 나온 순서다. 표본의 순서는 바꾸지 않는다. 가중이 같을 때의 결과가 번호를 따르기 때문이다.
-- **재임포트:** 스켈레톤, 클립, 표본, 축은 명세 값으로 바꾼다. 나머지 설정은 `replaceSettingsOnReimport`가 거짓이면 보존한다. 축의 완화 설정도 보존하는데, 축 수가 그대로일 때만 할 수 있다. 축 수가 바뀌면 명세 값을 쓴다. 축 수가 줄어 `rateAxis`가 없는 축을 가리키게 되면 `None`으로 바꾼다.
+- **재임포트:** 스켈레톤, 클립, 표본, 축은 명세 값으로 바꾼다. 나머지 설정은 `replaceSettingsOnReimport`가 거짓이면 보존한다. 축의 완화 설정도 보존하는데, 축 수가 그대로일 때만 할 수 있다. 축 수가 바뀌면 명세 값을 쓴다. 보존한 `rateAxis`가 없어진 축이나 입력을 감싸게 된 축을 가리키면 `None`으로 바꾼다. 보존한 `useGrid`가 새 격자 칸 수와 맞지 않으면 값을 고치지 않고 검증이 경고한다.
 - 쓴 뒤 `ValidateAnimationBlend`를 부른다. 위반은 실패가 아니라 경고 `AnimationBlendNotPlayable`(detail = 진단 번호)이고, 규칙의 이름은 로그와 `issue`에 남는다. 쿠킹과 로드는 거부한다. 표본이 하나도 없는 블렌드도 여기에 든다. UE에서 막 만든 에셋이 그렇다.
 - 스켈레톤 id가 비었거나, 축이 없거나 셋 이상이거나, 클립 id가 빈 표본이 있으면 `InvalidSetting`으로 실패한다.
 
@@ -101,7 +101,7 @@ struct AnimationBlendImportSpec {
 | `bTargetWeightInterpolationEaseInOut` | `weightEaseInOut` | |
 | `bAllowMeshSpaceBlending` | `meshSpaceBoneBlend` | |
 | `PerBoneBlendMode` | 없음 | 아래 둘 가운데 무엇을 쓸지 고른다. 쓰지 않는 쪽은 버린다 |
-| `ManualPerBoneOverrides` | `boneWeightSpeeds` | `ManualPerBoneOverride`일 때만. 이름이 `None`인 본과 앞에 나온 본은 빼고 경고 하나 |
+| `ManualPerBoneOverrides` | `boneWeightSpeeds` | `ManualPerBoneOverride`일 때만. 이름이 `None`인 본과 앞에 나온 본은 빼고 경고 하나. 겹친 본에서 UE가 쓰는 항목은 정해져 있지 않다(순서를 지키지 않는 정렬 뒤의 첫 항목). 0보다 작은 속도는 UE가 0처럼 다루므로 0으로 옮긴다 |
 | `PerBoneBlendProfile` | `boneProfile`, `boneProfileSpeed` | `BlendProfile`일 때만. 다른 스켈레톤의 프로필이면 비우고 경고(21.8절과 같다). 프로필이 없으면 속도도 0이다 |
 | `bInterpolateUsingGrid` | `useGrid` | |
 | `PreferredTriangulationDirection` | `diagonal` | |
@@ -111,10 +111,10 @@ struct AnimationBlendImportSpec {
 | `MetaData`, `ParentAsset`, `AssetMappingTable` | 없음 | 비어 있지 않으면 경고 |
 | `SampleData` | 없음 | 덤프에 없는 자리 표시. 표본의 경고가 이 행을 쓴다 |
 | `MirrorDataTable` | 없음 | 반전하는 표본이 있을 때만 경고 |
-| `PreviewBasePose`, `PreviewPoseAsset`, `PreviewSkeletalMesh`, `AssetUserData`, `ThumbnailInfo`, `bDisplayEditorVertically_DEPRECATED` | 버림 | 편집기 값. 미리 보기용 바탕 pose는 AB8에서 옮긴다 |
+| `PreviewBasePose`, `PreviewPoseAsset`, `PreviewSkeletalMesh`, `AssetUserData`, `ThumbnailInfo` | 버림 | 편집기 값. 미리 보기용 바탕 pose는 AB8에서 옮긴다 |
 
 - **재생 속도를 맞추는 축이 감싸는 축일 때:** Rocks의 검증이 거부하는 조합이다. `rateAxis`를 `None`으로 바꾸고 그 행의 경고를 낸다. 에셋 전체를 못 쓰게 하는 것보다 낫다.
-- 범위나 완화 값이 유한하지 않거나 음수인 것처럼 UE 편집기가 막는 값은 고치지 않고 23.5절의 검증이 알린다.
+- 범위나 완화 값이 유한하지 않거나 음수인 것처럼 UE 편집기가 막는 값은(본별 속도의 음수는 편집기가 막지 않으므로 위 표를 따른다) 고치지 않고 23.5절의 검증이 알린다.
 - 교환 임포터는 `replaceSettingsOnReimport`를 참으로 준다.
 
 ### 23.7 시험
@@ -123,4 +123,4 @@ struct AnimationBlendImportSpec {
 - **변환:** 표의 모든 행과 경고, 네 클래스, 뺀 표본, 한 장 표본, 본별 속도의 두 방식, 다른 스켈레톤의 프로필, 형식 거부.
 - **명령:** 새 임포트와 재임포트, 묶음에 없는 클립.
 - **UE 자기 시험:** 1차원과 2차원, 조준 블렌드를 만들어 두 번 내보낸 bytes를 비교한다. 유효하지 않은 표본, 한 장 표본의 시간, 배열로 덤프된 축 설정, 의존 목록을 본다.
-- **golden:** 따로 만든 묶음 `GoldenBlend.rxbundle`에 스켈레톤, 길이가 다른 클립 셋, 1차원과 2차원 블렌드를 넣는다. `Golden.rxbundle`은 다시 만들지 않는다. UE에서 두 블렌드를 고정 60 Hz로 진행하며 입력을 바꾸고 재생 위치와 표본 가중을 로그로 남긴다. 시험은 묶음을 임포트하고 쿠킹해 로드한 뒤 같은 입력으로 `AnimationBlendPlayer`를 진행해 비교한다. AnimationBlend 7장에서 다르게 하기로 한 경우는 넣지 않는다.
+- **golden:** 따로 만든 묶음 `GoldenBlend.rxbundle`에 스켈레톤, 길이가 다른 클립 셋, 1차원과 2차원 블렌드, 격자로 보간하는 2차원 블렌드를 넣는다(12.3절). `Golden.rxbundle`은 다시 만들지 않는다. UE에서 세 블렌드를 고정 60 Hz로 진행하며 입력을 바꾸고 재생 위치와 표본 가중을 로그로 남긴다. 시험은 묶음을 임포트하고 쿠킹해 로드한 뒤 같은 입력으로 `AnimationBlendPlayer`를 진행해 비교한다. AnimationBlend 7장에서 다르게 하기로 한 경우는 넣지 않는다.

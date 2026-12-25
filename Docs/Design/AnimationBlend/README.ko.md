@@ -1,6 +1,6 @@
 # 애니메이션 블렌드
 
-기준일: 2026-12-25, 개정 5(AB6 리뷰 반영 — 6.6절). 단계는 AB1–AB8([8장](08-StagesTests.ko.md)), 결정은 ABD1–ABD11([9장](09-Decisions.ko.md))이다.
+기준일: 2026-12-25, 개정 6(AB7 — 8장). 단계는 AB1–AB8([8장](08-StagesTests.ko.md)), 결정은 ABD1–ABD11([9장](09-Decisions.ko.md))이다.
 
 애니메이션 블렌드(`AnimationBlend`)는 클립을 축 위의 점에 놓고, 입력 값에 가까운 클립들을 섞어 재생하는 에셋이다. 속도와 방향으로 걷기와 달리기를 섞는 것이 대표적인 쓰임이다. UE 5.8의 Blend Space(1D, 2D, Aim Offset)에 대응한다.
 
@@ -8,6 +8,7 @@
 
 - [애니메이션 런타임](../AnimationRuntime/README.ko.md): 클립 평가, 블렌드, 이벤트, 동기 마커, root motion 함수
 - [애니메이션 컴포지션](../AnimationComposition/README.ko.md): 블렌드 위에 덮는 재생
+- [애니메이션 그래프](../AnimationGraph/README.ko.md): 블렌드를 노드로 쓰는 그래프(설계)
 - [엔진 런타임](../EngineRuntime/38-SkinnedMeshComponents.ko.md) 38.10절: `SkeletalMeshComponent`의 단일 재생
 
 UE 근거는 5.8.4 소스다. 경로는 `Engine/Source/Runtime/Engine/` 아래다.
@@ -33,6 +34,7 @@ UE 근거는 5.8.4 소스다. 경로는 `Engine/Source/Runtime/Engine/` 아래�
 
 ## 개정 기록
 
+- 개정 6(2026-12-25): AB7을 구현했다. 교환 형식과 임포터의 규칙은 [Unreal 교환 23장](../UnrealExchange/23-AnimationBlend.ko.md)에 있다. 단계표에 상태를 적었다(8.1절). 그래프 문서를 이었다(1장).
 - 개정 5(2026-12-25): AB6의 리뷰를 반영했다. 끝에서 `IsPlaying()`을 끄는 것은 컴포넌트의 몫이고, 다시 재생해도 앞서 지나온 구간의 이벤트가 남으며, `OverrideAnimationData`는 입력을 0으로 되돌린다(6.1, 6.6절). 본별 프로필의 `BlendMask` 방식을 더했다(5.2절). 가산 에셋의 경고 차이를 적었다(7장).
 - 개정 4(2026-12-25): AB5의 리뷰를 반영했다. 반복하지 않는 재생에서 끝을 지난 표본의 마커 좌표, 반복 여부가 바뀔 때, 본별 가중만 남은 표본, `matchMarkerPhases`가 뛰는 순간의 이벤트를 정했다(6.2, 6.3절). AB6을 구현하며 컴포넌트의 규칙을 정했다. 시작 입력, 끝난 뒤의 `IsPlaying()`, 멈춘 뒤의 완화, root 고정이다(6.6절). UE와 다른 점을 더했다(7장).
 - 개정 3(2026-12-25): AB5를 구현하며 고쳤다. 지난 마커를 이름으로 따라가는 대신 마커 좌표를 쓴다. 겹친 마커, 반복하지 않는 재생의 처음과 끝, `matchMarkerPhases`의 시작 시간과 뛰는 때, `SetPosition`에서 다시 맞추기를 정했다(6.2절). 짧은 프레임의 입력을 합치는 방법(5.1절), 완화를 시작하는 기준(5.2절), 두 비율을 함께 곱하는 방법(5.3절)을 고쳤다. UE와 다른 점을 더했다(7장).

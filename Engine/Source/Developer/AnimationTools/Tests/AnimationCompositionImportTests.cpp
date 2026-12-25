@@ -3,6 +3,8 @@
 #include <AnimationTools/AnimationCompositionImport.h>
 #include <TestSupport/Test.h>
 
+#include "ImportContextTestSupport.h"
+
 // 애니메이션 컴포지션 임포트 서비스 시험이다(Docs/Design/UnrealExchange 21.5절): 필드 채우기와
 // 클립 모으기, 정렬, 검증 위반의 경고, 명세 거부, 재임포트의 교체와 보존.
 using namespace rocks;
@@ -20,125 +22,23 @@ constexpr AssetId MissingAsset{Guid{0x4d49535300000000ull, 45}};
 // 빈 출력 컴포지션의 패키지다.
 constexpr uint64 OutputPackageId = 0x8110;
 
-// 가짜 임포트 문맥이다(출력은 미리 만든 컴포지션, OpenAsset은 표, 경고 기록).
-class FakeContext final : public AssetImportContext {
-public:
+// 장면의 에셋을 여는 가짜 문맥이다.
+struct SceneAssets {
+    explicit SceneAssets(const CompositionScene& scene) noexcept
+        : assets{{SkeletonAsset, scene.skeleton.object},
+                 {SwingAsset, scene.swing.object},
+                 {RecoverAsset, scene.recover.object},
+                 {CurveAsset, scene.curve.object}} {
+    }
+
+    import_test::FakeImportContext::Asset assets[4];
+};
+
+struct FakeContext final : private SceneAssets, public import_test::FakeImportContext {
     FakeContext(CompositionScene& scene, ObjectHandle output, bool reimport) noexcept
-        : warnings(scene.env.allocator), registry_(scene.registry),
-          access_(scene.registry.OwnerAccess()), output_(output), reimport_(reimport) {
-        const AssetId sceneIds[] = {SkeletonAsset, SwingAsset, RecoverAsset, CurveAsset};
-        const ObjectHandle sceneHandles[] = {scene.skeleton.object, scene.swing.object,
-                                             scene.recover.object, scene.curve.object};
-        for (usize index = 0; index < AssetCount; ++index) {
-            ids_[index] = sceneIds[index];
-            handles_[index] = sceneHandles[index];
-        }
+        : SceneAssets(scene),
+          FakeImportContext(scene.registry, scene.env.allocator, assets, output, reimport) {
     }
-
-    Span<const AssetImportSource> Sources() const noexcept override {
-        return {};
-    }
-
-    const void* Options() const noexcept override {
-        return nullptr;
-    }
-
-    bool IsReimport() const noexcept override {
-        return reimport_;
-    }
-
-    ObjectRegistry& Registry() noexcept override {
-        return registry_;
-    }
-
-    const ObjectAccessContext& Access() const noexcept override {
-        return access_;
-    }
-
-    Result<ObjectHandle> Output(StringView, TypeId) noexcept override {
-        return Result<ObjectHandle>::Success(output_);
-    }
-
-    Result<BulkDataRef> AddBulk(ObjectHandle, Array<uint8>&&) noexcept override {
-        return Result<BulkDataRef>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    // 서비스처럼 경고인 코드만 받는다.
-    Result<void> Warn(AssetDiagnosticCode code, uint64 detail) noexcept override {
-        if (!AssetDiagnosticIsWarning(code)) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        return warnings.TryPushBack(Warning{code, detail});
-    }
-
-    // 서비스는 실패마다 Fail을 한 번 부른다(첫 진단을 남긴다).
-    Result<void> Fail(AssetDiagnosticCode code, ErrorCode error, uint64 detail) noexcept override {
-        ++failCount;
-        if (failCount == 1) {
-            failCode = code;
-            failDetail = detail;
-        }
-
-        return Result<void>::Failure(error);
-    }
-
-    Result<void> AddTag(StringView, StringView) noexcept override {
-        return Result<void>::Success();
-    }
-
-    Span<const ImportTag> PreviousTags() const noexcept override {
-        return {};
-    }
-
-    Result<ObjectHandle> OpenAsset(AssetId asset) noexcept override {
-        ++opened;
-        for (usize index = 0; index < AssetCount; ++index) {
-            if (ids_[index] == asset) {
-                return Result<ObjectHandle>::Success(handles_[index]);
-            }
-        }
-
-        (void)Fail(AssetDiagnosticCode::MissingDependency, ErrorCode::NotFound, 0);
-        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
-    }
-
-    Result<ObjectHandle> EditAsset(AssetId) noexcept override {
-        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
-    }
-
-    usize GroupSize() const noexcept override {
-        return 1;
-    }
-
-    usize GroupIndex() const noexcept override {
-        return 0;
-    }
-
-    AssetId MemberAsset(usize) const noexcept override {
-        return {};
-    }
-
-    struct Warning {
-        AssetDiagnosticCode code = AssetDiagnosticCode::None;
-        uint64 detail = 0;
-    };
-
-    Array<Warning> warnings;
-    uint32 opened = 0;
-    uint32 failCount = 0;
-    AssetDiagnosticCode failCode = AssetDiagnosticCode::None;
-    uint64 failDetail = 0;
-
-private:
-    static constexpr usize AssetCount = 4;
-
-    ObjectRegistry& registry_;
-    ObjectAccessContext access_;
-    ObjectHandle output_;
-    bool reimport_;
-    AssetId ids_[AssetCount];
-    ObjectHandle handles_[AssetCount];
 };
 
 // 모든 칸이 기본값과 다른 명세다. 길이는 DefaultSlot 트랙이 1초 + 0.5초 = 1.5초다(recover의 클립

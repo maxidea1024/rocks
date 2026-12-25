@@ -33,9 +33,6 @@ constexpr StringView BlendModeNames[] = {"Standard", "Inertial"};
 static_assert(sizeof(BlendModeNames) / sizeof(BlendModeNames[0]) == CompositionBlendModeCount,
               "blend mode names must list every CompositionBlendMode value in order");
 
-// UE 하위 객체 경로("/Game/A/Sk.Sk:Fast")에서 에셋과 하위 객체를 나누는 글자다.
-constexpr char SubobjectSeparator = ':';
-
 // 반드시 있어야 하는 실수다.
 bool ReadFloat(JsonValue value, float& out) noexcept {
     return value.IsValid() && OptFloat(value, out);
@@ -261,34 +258,20 @@ struct ExchangeAnimationCompositionBuilder : exchange_detail::ExchangeMeshContex
                                   CompositionImportBlend& blend) noexcept {
         using namespace exchange_animation_composition;
         const JsonValue settings = input.asset->settings;
-        const JsonValue value = Member(settings, key);
-        if (!value.IsValid() || value.IsNull()) {
-            return Result<void>::Success();
-        }
-
-        StringView path;
-        if (!ReadString(Member(value, "objectPath"), path)) {
+        StringView foreign;
+        if (!ReadOwnBlendProfile(settings, Member(settings, key), blend.boneProfile, foreign)) {
             return Corrupt(static_cast<uint64>(row));
         }
 
-        // 스켈레톤이 없는 AnimMontage는 ReadSettings의 끝에서 따로 다룬다. 여기서는 짝이 맞지 않을
-        // 뿐이다.
-        StringView skeleton;
-        (void)ReadString(Member(Member(settings, "Skeleton"), "objectPath"), skeleton);
-        const usize split = skeleton.ByteCount();
-        const bool own = split != 0 && path.ByteCount() > split + 1 &&
-                         path.Data()[split] == SubobjectSeparator &&
-                         EqualsIgnoringAsciiCase(StringView(path.Data(), split), skeleton);
-        if (!own) {
+        if (!foreign.IsEmpty()) {
             Log::Warning(
                 LogUnrealExchangeComposition,
                 "Unreal AnimMontage {Path} blends with {Profile}, which is not a blend profile "
                 "of its own skeleton; the blend now uses no profile",
-                input.asset->objectPath, path);
+                input.asset->objectPath, foreign);
             return WarnRow(row, key);
         }
 
-        blend.boneProfile = StringView(path.Data() + split + 1, path.ByteCount() - split - 1);
         return Result<void>::Success();
     }
 

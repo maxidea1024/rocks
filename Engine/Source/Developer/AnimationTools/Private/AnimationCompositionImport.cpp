@@ -74,25 +74,14 @@ Result<void> BuildTracks(AssetImportContext& context, NamePool& names,
                 return Invalid(context, position);
             }
 
-            uint32 clip = 0;
-            while (clip < out.clipIds.Size() && out.clipIds[clip] != item.clip) {
-                ++clip;
-            }
-
-            if (clip == out.clipIds.Size()) {
-                auto opened = OpenTyped(context, item.clip, TypeIdOf<AnimationClip>(),
-                                        ClipPosition + position);
-                if (!opened) {
-                    return Result<void>::Failure(opened.Error());
-                }
-
-                if (!out.clipIds.TryPushBack(item.clip) || !out.clips.TryPushBack(opened.Value())) {
-                    return OutOfMemory(context);
-                }
+            auto clip =
+                AddClip(context, item.clip, ClipPosition + position, out.clipIds, out.clips);
+            if (!clip) {
+                return Result<void>::Failure(clip.Error());
             }
 
             AnimationCompositionSegment segment;
-            segment.clip = clip;
+            segment.clip = clip.Value();
             segment.clipStartTime = item.clipStartTime;
             segment.clipEndTime = item.clipEndTime;
             segment.playRate = item.playRate;
@@ -198,29 +187,6 @@ Result<void> BuildSettings(AssetImportContext& context, NamePool& names,
     out.blendInCurve = blendIn.Value();
     out.blendOutCurve = blendOut.Value();
     return Result<void>::Success();
-}
-
-// 이벤트와 재생 설정을 지켜야 하는 재임포트인지 본다. 스켈레톤이 빈 출력은 아직 채운 적이 없으므로
-// 첫 임포트로 본다(클립 임포트와 같은 규칙).
-Result<bool> KeepsSettings(AssetImportContext& context, ObjectHandle output,
-                           const AnimationCompositionImportSpec& spec) noexcept {
-    if (!context.IsExistingOutput(output) || spec.replaceSettingsOnReimport) {
-        return Result<bool>::Success(false);
-    }
-
-    auto borrowed = context.Registry().Resolve<AnimationComposition>(context.Access(), output);
-    if (!borrowed) {
-        (void)context.Fail(AssetDiagnosticCode::None, borrowed.Error(), 0);
-        return Result<bool>::Failure(borrowed.Error());
-    }
-
-    auto value = borrowed.Value().Get();
-    if (!value) {
-        (void)context.Fail(AssetDiagnosticCode::None, value.Error(), 0);
-        return Result<bool>::Failure(value.Error());
-    }
-
-    return Result<bool>::Success(!value.Value()->skeleton.Handle().IsNull());
 }
 
 Result<void> WriteBlend(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -372,7 +338,8 @@ Result<void> ImportAnimationComposition(AssetImportContext& context, ObjectHandl
         return built;
     }
 
-    auto keep = KeepsSettings(context, output, spec);
+    auto keep =
+        KeepsSettings<AnimationComposition>(context, output, spec.replaceSettingsOnReimport);
     if (!keep) {
         return Result<void>::Failure(keep.Error());
     }

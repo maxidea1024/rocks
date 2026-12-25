@@ -1,4 +1,4 @@
-#include "ExchangeImportTestSupport.h"
+#include "ExchangeCookedAssetsTestSupport.h"
 
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationComposition.h>
@@ -6,17 +6,8 @@
 #include <AnimationRuntime/Composition/AnimationCompositionData.h>
 #include <AnimationTools/AnimationClipCook.h>
 #include <AnimationTools/AnimationCompositionCook.h>
-#include <AssetCommandlets/AssetCookCommandlet.h>
-#include <AssetDatabase/AssetTypeSession.h>
-#include <AssetRuntime/AssetManager.h>
-#include <AssetRuntime/CookedManifest.h>
-#include <AssetRuntime/CookedPackageIo.h>
-#include <Core/FileRead.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
-#include <Core/Memory/UniquePtr.h>
-#include <Platform/AsyncFile.h>
-#include <Task/WorkerScheduler.h>
 #include <stdio.h>
 
 // golden 묶음(Tests/Bundles/Golden.rxbundle)의 AnimMontage
@@ -33,9 +24,6 @@ constexpr StringView CompositionSourcePath = "/Game/RxGolden/AM_Golden.AM_Golden
 constexpr StringView CompositionAsset = "/Game/Unreal/Game/RxGolden/AM_Golden";
 // 셰이더 없는 시험 대상 프로필이다(쿠킹이 셰이더 라이브러리 단계를 부르지 않는다).
 constexpr StringView CookProfile = "AnimationCompositionGolden";
-constexpr StringView CookProfileArgument = "--profile=AnimationCompositionGolden";
-constexpr usize ManifestMaxBytes = 1024 * 1024;
-constexpr ContextId ManagerContext{0x4d4f4e5441474547ull, 1};
 constexpr const char* LoadSite = "animation-composition-golden-test";
 // float으로 적힌 두 엔진의 시간을 견주는 허용 오차(초)다.
 constexpr double TimeTolerance = 1.0e-4;
@@ -109,87 +97,6 @@ struct CompositionCook {
     AnimationCompositionCookProcessor composition;
 };
 
-// scene의 쿠킹 결과를 읽는 AssetManager다. asset-load-cooked 명령과 같은 구성이다.
-struct CookedAssets {
-    explicit CookedAssets(Allocator& allocator) noexcept
-        : allocator(allocator), types(allocator, test::ProcessModules()), root(allocator),
-          io(allocator, files), scheduler(allocator), worker(scheduler, allocator) {
-    }
-
-    ~CookedAssets() {
-        if (manager) {
-            CHECK(manager->Shutdown().IsOk());
-            manager.Reset();
-        }
-
-        if (schedulerStarted) {
-            CHECK(scheduler.Shutdown().IsOk());
-        }
-
-        if (filesStarted) {
-            (void)files.Shutdown();
-        }
-    }
-
-    bool Start(const Scene& scene) noexcept {
-        StringBuilder<1024> path(allocator);
-        Array<uint8> bytes(allocator);
-        bool existed = false;
-        if (!types.Start() ||
-            !root.TryAppendFormat("{}/Saved/Cooked/{}", scene.root.Root(), CookProfile) ||
-            !path.TryAppendFormat("{}/{}", root.View(), CookedManifestFileName) ||
-            !ReadWholeFile(platform::PhysicalFileSystem(), path.View(), ManifestMaxBytes, bytes,
-                           existed) ||
-            !existed) {
-            return false;
-        }
-
-        auto read = ReadCookedManifest(allocator, bytes.View());
-        if (!read) {
-            return false;
-        }
-
-        manifest = Move(read.Value());
-        filesStarted = static_cast<bool>(files.Start(platform::DefaultAsyncIoBackend(), 1));
-        WorkerSchedulerConfig workers;
-        workers.workerCount = 1;
-        schedulerStarted = filesStarted && scheduler.Start(workers).IsOk();
-        if (!schedulerStarted) {
-            return false;
-        }
-
-        AssetManagerConfig config;
-        config.loader.allocator = &allocator;
-        config.loader.types = &types.Types();
-        config.loader.manifest = &*manifest;
-        config.loader.cookedRoot = root.View();
-        config.loader.runtimeProfile = CookProfile;
-        config.loader.io = &io;
-        config.loader.worker = &worker;
-        config.registryContext = ManagerContext;
-        config.registryOptions.names = &types.Names();
-        auto created = UniquePtr<AssetManager>::TryMake(allocator, config);
-        if (!created) {
-            return false;
-        }
-
-        manager = Move(created.Value());
-        return manager->Initialize().IsOk();
-    }
-
-    Allocator& allocator;
-    AssetTypeSession types;
-    StringBuilder<512> root;
-    Optional<CookedManifest> manifest;
-    platform::AsyncIoContext files;
-    AsyncCookedPackageIo io;
-    WorkerScheduler scheduler;
-    WorkerSchedulerLoaderWorker worker;
-    UniquePtr<AssetManager> manager;
-    bool filesStarted = false;
-    bool schedulerStarted = false;
-};
-
 bool Close(double left, double right) noexcept {
     return math::Abs(left - right) <= TimeTolerance;
 }
@@ -247,27 +154,10 @@ TEST(UnrealExchange_GoldenAnimationComposition) {
         CHECK(tool.Unreal(run) == 0 && tool.Out("0 created, 4 reimported, 0 failed"));
         CHECK(tool.Info(info) == 0 && StringView(tool.captured.out.View()) == before.View());
 
-        // 임시 엔진 디렉터리: 셰이더 없는 프로필과 빈 엔진 필수 목록(저장소 Engine/Saved를 건드리지
-        // 않는다).
         Scene engine(allocator, "acm9d-engine");
-        REQUIRE(
-            engine.ready &&
-            engine.WriteText("Config/TargetProfiles/AnimationCompositionGolden.json5", "{}\n") &&
-            engine.WriteText("Config/EngineContent.json5", "{\"requiredAssets\": []}\n") &&
-            scene.WriteText("Config/CookSettings.json5", "{\"alwaysCook\": [\"/Game/\"]}\n"));
         CompositionCook cook;
-        tool.assets.engineDirectory = engine.root.Root();
-        tool.assets.cookProcessors = {&CompositionCook::Register, &cook};
-        const StringView cookArgs[] = {CookProfileArgument, scene.project.View()};
-        const int32 cooked =
-            tool.Call(&commandlet_host::RunAssetCookCommand, &tool.assets, cookArgs);
-        if (cooked != 0) {
-            tool.Print("asset-cook");
-        }
-
-        REQUIRE(cooked == 0);
-
-        CookedAssets assets(allocator);
+        REQUIRE(CookScene(tool, scene, engine, CookProfile, {&CompositionCook::Register, &cook}));
+        CookedAssets assets(allocator, CookProfile);
         REQUIRE(assets.Start(scene));
         AssetManager& manager = *assets.manager;
         const auto id = manager.FindByPath(CompositionAsset);

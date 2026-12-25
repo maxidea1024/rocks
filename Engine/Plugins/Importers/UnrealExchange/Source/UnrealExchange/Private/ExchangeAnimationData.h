@@ -8,8 +8,9 @@
 
 #include "ExchangeMeshCommon.h"
 
-// 교환 애니메이션 에셋(AnimSequence, AnimMontage)의 data가 같은 모양으로 담는 이벤트와 커브를
-// 읽는다(Docs/Design/UnrealExchange 7.1절 2·3번, 21.4절). UnrealExchange 모듈 안에서만 쓴다.
+// 교환 애니메이션 에셋(AnimSequence, AnimMontage, Blend Space)이 같은 모양으로 담는 이벤트, 커브,
+// 블렌드 프로필 참조를 읽는다(Docs/Design/UnrealExchange 7.1절 2·3번, 21.4절, 21.8절).
+// UnrealExchange 모듈 안에서만 쓴다.
 //
 // 형식 위반은 모두 CorruptBundle / CorruptData(detail = 그 배열 번호, 배열이 아니면 0)다.
 namespace rocks::exchange_detail {
@@ -34,5 +35,12 @@ Result<void> ReadExchangeFloatCurves(ExchangeMeshContext& context, JsonValue dat
 Result<void> ReadExchangeEvents(ExchangeMeshContext& context, JsonValue data, StringView objectPath,
                                 Array<ClipImportEvent>& events,
                                 Array<StringView>& eventTracks) noexcept;
+
+// 덤프 원문의 블렌드 프로필 참조 reference에서 이름을 읽는다(21.8절). settings의 Skeleton이 가진
+// 프로필이면 name에 그 이름을, 다른 스켈레톤의 것이면 foreign에 그 경로를 둔다 — 이름이 같은 다른
+// 프로필을 쓰지 않게 한다. 없는 키와 null이면 둘 다 그대로다. 참조의 형식이 틀리거나 경로가
+// 비었으면 거짓이다.
+bool ReadOwnBlendProfile(JsonValue settings, JsonValue reference, StringView& name,
+                         StringView& foreign) noexcept;
 
 } // namespace rocks::exchange_detail

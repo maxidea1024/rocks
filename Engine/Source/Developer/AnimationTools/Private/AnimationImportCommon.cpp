@@ -1,5 +1,6 @@
 #include "AnimationImportCommon.h"
 
+#include <Animation/AnimationClip.generated.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::animation_import {
@@ -45,6 +46,27 @@ Result<ObjectHandle> OpenTyped(AssetImportContext& context, AssetId id, TypeId e
     }
 
     return opened;
+}
+
+Result<uint32> AddClip(AssetImportContext& context, AssetId clip, uint64 position,
+                       Array<AssetId>& ids, Array<ObjectHandle>& handles) noexcept {
+    for (uint32 index = 0; index < ids.Size(); ++index) {
+        if (ids[index] == clip) {
+            return Result<uint32>::Success(index);
+        }
+    }
+
+    auto opened = OpenTyped(context, clip, TypeIdOf<AnimationClip>(), position);
+    if (!opened) {
+        return Result<uint32>::Failure(opened.Error());
+    }
+
+    const uint32 index = static_cast<uint32>(ids.Size());
+    if (!ids.TryPushBack(clip) || !handles.TryPushBack(opened.Value())) {
+        return Result<uint32>::Failure(OutOfMemory(context).Error());
+    }
+
+    return Result<uint32>::Success(index);
 }
 
 Result<void> AppendEvents(AssetImportContext& context, NamePool& names,
