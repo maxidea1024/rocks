@@ -316,9 +316,14 @@ void Actor::DisableComponentsSimulatePhysics() noexcept {
 }
 
 bool Actor::CheckStillInWorld() noexcept {
-    // UE AActor::CheckStillInWorld(Actor.cpp:2300–2350 — 권한 판정은 네트워크 단계).
+    // UE AActor::CheckStillInWorld(Actor.cpp:2300–2350).
     if (world_ == nullptr || world_->IsPendingDestroy(Handle())) {
         return false;
+    }
+
+    // 예측이 틀려 벗어났을 수 있다. 서버가 살려 둔 Actor는 서버가 없앤다(UE :2312 권한 검사).
+    if (world_->IsActorHeldByServer(Handle())) {
+        return true;
     }
 
     World& world = *world_;

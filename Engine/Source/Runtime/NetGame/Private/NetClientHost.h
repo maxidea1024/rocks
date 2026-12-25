@@ -58,6 +58,15 @@ public:
         receiver_ = nullptr;
     }
 
+    // world의 단계가 이 접속을 돌리는지다. 아니면 UpdateSession이 돌린다.
+    bool IsAttachedTo(const World& world) const noexcept {
+        return world_ == &world;
+    }
+
+    bool HasReceiver() const noexcept {
+        return receiver_ != nullptr;
+    }
+
     // 수신 단계의 끝이다. 못 한 적용을 다시 하고, 이 접속으로는 이어 갈 수 없으면 닫는다.
     void SettleReceiver() noexcept;
 

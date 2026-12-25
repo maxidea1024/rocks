@@ -146,20 +146,21 @@ void NetWorldReceiver::Discard(ObjectHandle actor) noexcept {
 
 Result<NetFinishResult> NetWorldReceiver::FinishSpawn(NetObjectId id, ObjectHandle root) noexcept {
     using Finished = Result<NetFinishResult>;
-    // 다른 객체의 hook이 먼저 끝냈거나 없앴을 수 있다.
+    // 다른 객체의 hook이 먼저 끝냈거나 없앴을 수 있다. 그래도 결과는 같은 자리에서 가린다.
+    auto finished = Result<void>::Success();
     auto state = world_.GetActorState(root);
-    if (!state || state.Value() != ActorState::Constructed) {
-        return Finished::Success({});
+    if (state && state.Value() == ActorState::Constructed) {
+        finished = world_.FinishSpawning(root);
     }
 
-    auto finished = world_.FinishSpawning(root);
-    // Destroyed는 hook이 일부러 없앤 것이다.
-    if (!finished && finished.Error() != ErrorCode::Destroyed) {
+    // 오류 코드로 가르지 않는다. hook이 돌려준 오류가 그대로 온다.
+    const bool ending = PhaseOf(root, root) == NetObjectPhase::Ending;
+    if (world_.DidActorFail(root) || (!finished && !ending)) {
         Discard(root);
-        return Finished::Failure(finished.Error());
+        return Finished::Failure(finished ? ErrorCode::DependencyFailed : finished.Error());
     }
 
-    if (PhaseOf(root, root) == NetObjectPhase::Ending) {
+    if (ending) {
         // 시작하지 않은 Actor라 Ending 알림이 오지 않는다.
         WarnDestroyed(root);
         return Finished::Success({});
@@ -195,14 +196,18 @@ Result<ObjectHandle> NetWorldReceiver::SpawnSubobject(NetObjectId, ObjectHandle 
 Result<void> NetWorldReceiver::FinishSubobject(NetObjectId, ObjectHandle,
                                                ObjectHandle object) noexcept {
     // Component가 아니면 끝낼 것이 없다. Actor를 끝낼 때 함께 끝난 것도 그렇다.
+    auto finished = Result<void>::Success();
     auto state = world_.GetComponentState(object);
-    if (!state || state.Value() != ComponentState::Constructed) {
-        return world_.DidComponentFail(object) ? Result<void>::Failure(ErrorCode::DependencyFailed)
-                                               : Result<void>::Success();
+    if (state && state.Value() == ComponentState::Constructed) {
+        finished = world_.FinishAddingComponent(object);
     }
 
-    auto finished = world_.FinishAddingComponent(object);
-    if (finished || finished.Error() == ErrorCode::Destroyed) {
+    if (world_.DidComponentFail(object)) {
+        return Result<void>::Failure(finished ? ErrorCode::DependencyFailed : finished.Error());
+    }
+
+    // 게임이 없앤 것은 실패가 아니다.
+    if (finished || !world_.GetComponentState(object) || world_.IsPendingDestroy(object)) {
         return Result<void>::Success();
     }
 
@@ -332,7 +337,9 @@ void NetWorldReceiver::CheckLocal(ObjectHandle actor) noexcept {
     }
 
     for (const ObjectHandle component : components_) {
-        if (world_.IsReplicatedClass(component) && !IsReceivedPart(actor, component)) {
+        // 서버가 뺐거나 시작에 실패한 부분은 정리를 기다리는 동안 아직 목록에 있다.
+        if (world_.IsReplicatedClass(component) && !world_.IsPendingDestroy(component) &&
+            !IsReceivedPart(actor, component)) {
             WarnLocal(component);
         }
     }

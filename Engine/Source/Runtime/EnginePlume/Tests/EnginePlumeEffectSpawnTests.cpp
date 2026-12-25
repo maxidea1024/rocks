@@ -1,4 +1,5 @@
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
@@ -237,6 +238,34 @@ TEST(EnginePlume_SpawnEffectAtDestroyComponent) {
     REQUIRE(TickFrames(fixture, DestroyFrames));
     CHECK(!IsAlive<Actor>(fixture, owner));
     CHECK(IsAlive<Actor>(fixture, plainOwner));
+}
+
+// 서버가 살려 둔 효과 Actor는 효과가 끝나도 남는다. 서버가 놓은 뒤에는 함께 없어진다.
+TEST(EnginePlume_SpawnEffectAtLeavesReceivedActors) {
+    for (const bool released : {false, true}) {
+        EffectFixture fixture;
+        REQUIRE(fixture.started);
+        auto finished = SpawnEffectAt(*fixture.world, SystemRef(fixture), SpawnTransform());
+        auto removed = SpawnEffectAt(*fixture.world, SystemRef(fixture), SpawnTransform());
+        REQUIRE((finished && removed));
+        const ObjectHandle owners[] = {OwnerOf(fixture, finished.Value()),
+                                       OwnerOf(fixture, removed.Value())};
+        for (const ObjectHandle owner : owners) {
+            REQUIRE(fixture.world->MarkActorReceived(owner));
+            REQUIRE((!released || fixture.world->ReleaseReceivedActor(owner).IsOk()));
+        }
+
+        REQUIRE(Ready(fixture, finished.Value()));
+        REQUIRE(fixture.Tick());
+        REQUIRE(Complete(fixture, finished.Value()));
+        REQUIRE(fixture.world->DestroyComponent(removed.Value()));
+        REQUIRE(TickFrames(fixture, DestroyFrames));
+        CHECK((!IsAlive<Component>(fixture, finished.Value()) &&
+               !IsAlive<Component>(fixture, removed.Value())));
+        for (const ObjectHandle owner : owners) {
+            CHECK(IsAlive<Actor>(fixture, owner) == !released);
+        }
+    }
 }
 
 // PlumeWorldSubsystem 없는 World는 아무것도 만들지 않고 null handle이다(인자도 보지 않는다 —

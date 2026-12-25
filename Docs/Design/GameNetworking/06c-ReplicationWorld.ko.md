@@ -288,15 +288,18 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 - 받은 Actor는 World가 시작하기 전에 만들어도 게임 중에 만든 것으로 친다(`SpawnParams::spawnedDuringPlay`). 레벨의 것이 아니다.
 - 만든 Actor의 기본 부분은 서버와 같은 함수(`NetReplicatedTypes::ReadBaseParts` — 클래스의 subobject 표)로 찾는다. 수나 타입이 다르면 `TypeMismatch`다. 콘텐츠가 다르다는 뜻이므로 타입 이름을 남기고 연결을 `ContentMismatch`로 닫는다(`NetClientReplication::HasTypeMismatch`). 게임이 생성자에서 비운 자리처럼 이쪽에만 객체가 없으면 그 Actor만 만들지 못한 것으로 한다.
 - `SpawnSubobject`는 `AddComponentDeferred`, `FinishSubobject`는 그 끝내기다. 그 전에 Actor의 `FinishSpawning`이 함께 끝냈거나 다른 hook이 끝냈으면 성공으로 친다. component가 아닌 타입이면 `World::NewReceivedObject`가 Actor를 Outer로 만들고 World의 Actor 레코드가 잡아 둔다(6.23절). 이름은 이쪽에서 새로 붙인다. 서버의 이름과 다를 수 있으므로 게임은 이름으로 찾지 않는다. 받는 쪽이 잡으면 World를 직접 파괴하는 길에서 놓을 때가 없어 World가 닫히지 않는다.
-- **끝내기의 실패와 게임이 없앤 것을 가른다.** `FinishSpawning`이 `Destroyed`로 끝나면 hook이 스스로 없앤 것이므로 실패가 아니다. 기본 component가 시작에 실패했는지는 `World::DidComponentFail`로 안다(엔진 런타임 44.14절). 없어졌다는 것만 보면 게임이 일부러 없앤 것까지 오류로 남는다.
+- **끝내기의 실패와 게임이 없앤 것을 가른다.** `World::DidActorFail`과 `World::DidComponentFail`로만 가른다(엔진 런타임 44.14절). 오류 코드로 가르지 않는다. hook이 돌려준 오류가 그대로 오므로 `Destroyed`로 실패할 수도 있고, 스스로 없앤 뒤 다른 오류를 돌려줄 수도 있다. 다른 객체의 hook이 먼저 끝냈거나 없앴어도 같은 판정을 거친다.
 - **수명.** 받은 Actor의 `LifeSpan`은 이쪽에서 세지 않는다. 언리얼의 `SetLifeSpan`도 권한 쪽에서만 센다. 세면 서버보다 먼저 없어진다. 서버가 놓으면(`Detach`) `World::ReleaseReceivedActor`가 그때부터 센다. 이제 없애 줄 쪽이 없다. 권한은 놓은 뒤에도 생기지 않는다.
+- **엔진이 스스로 없애는 길.** 서버가 놓기 전에는 이쪽 엔진이 받은 Actor를 없애지 않는다(`World::IsActorHeldByServer`). killZ와 월드 경계(`Actor::CheckStillInWorld`, 이동 component), 데칼의 fade, 끝난 효과의 `EffectActor`가 그렇다. 예측이 틀린 것만으로 서버가 살려 둔 것이 없어지면 되돌릴 길이 없다. 언리얼의 `CheckStillInWorld`도 권한 쪽에서만 없앤다.
 - **알림.** 모든 빌드가 타입마다 한 번 경고한다. 서버는 그대로이고 이쪽만 달라지는 일이라 증상만으로는 찾기 어렵다.
-  - 게임 코드가 받은 Actor나 그 부분을 이쪽에서 없앰. 레코드는 상태에만 쌓이고 서버가 파괴하면 정리된다. World가 끝나며 없앤 것과 서버가 놓은 Actor는 뺀다.
+  - 게임 코드가 받은 Actor나 그 부분을 이쪽에서 없앰. 레코드는 상태에만 쌓이고 서버가 파괴하면 정리된다. World가 끝나며 없앤 것과 서버가 놓은 Actor는 뺀다. 끝낸 뒤 시작하기 전에 없앤 Actor는 알리지 못한다(World가 시작하지 않은 Actor의 끝을 알리지 않는다 — 44.13절).
   - 이쪽에서 만든 Actor나 component가 복제 클래스임. 서버에는 없는 객체다. 레벨에 배치된 Actor는 뺀다(NW6e).
   - 클라이언트가 복제 필드를 쓰는 것의 경고는 NW6d6에서 한다. setter를 거치지 않은 쓰기까지 찾으려면 `VerifyDirty`처럼 받은 값과 견줘야 한다. 되돌리지는 않는다. 다음 변경이 덮는다.
 - `SetRole`은 할 일이 없다. 값은 `NetClientReplication`이 갖는다(`RoleOf`). Pawn에 조종이 바뀐 것을 알리는 일은 NW6f다.
 - 수신 단계의 끝에 미룬 켜짐·숨김의 효과를 낸다(`World::FlushDeferredEditEffects` — 6.22절).
 - **거절된 frame.** 읽던 수신이 끝나자마자 닫는다. 형식이 틀린 `State` frame이나 메시지는 까닭(타입, 필드, index, 순번)을 남기고 그 연결을 바로 닫는다(`ProtocolViolation`). 서버의 상태를 다시 맞출 길이 없다. 위반 한도(2.8절)를 기다리지 않는다. 그 묶음에서 앞서 읽은 레코드도 객체에 적용하지 않는다(6.19절의 실패 상태). 틀린 상대가 보낸 값으로 게임 코드를 돌리지 않는다. 메모리가 없는 것은 `Retry`이고 닫지 않는다. 그때는 앞 레코드를 적용한다.
+- 게임이 `World::EndPlay`를 바로 부르면 World는 남아 Tick을 돌 수 있다. 그 뒤의 상태는 읽지 않는다(다음 수신 단계에 받는 쪽을 없앤다).
+- 스크립트 hot reload가 받은 Actor를 재생성하면 받는 쪽은 옛 Actor를 가리킨다. 새 Actor는 서버의 변경을 받지 못한다. NW15에서 잇는다.
 - **수명.** `NetClientReplication`은 연결이 아니라 World에 딸린다. `NetHost`가 World를 열 때 만들고 World를 닫을 때 없앤다. 세션이 끝나 클라이언트 host가 없어져도(`NetHost::Tick`의 `FinishClient`) 남는다. `NetReceive` 자리도 World를 닫을 때까지 그대로 둔다.
   - 접속을 닫은 뒤 World가 남아 있는 동안 객체는 마지막 상태로 남는다. 실패 상태가 아니면 `ApplyPending`은 계속 돈다. 에셋을 기다리던 객체가 그제서야 나타날 수 있다. 이미 받은 상태의 일부다.
   - 실패 상태면 끝내지 않은 Actor는 끝내지 않은 채 남는다. 시작하지도 보이지도 않는다. World가 닫히거나 `Clear`할 때 없어진다.

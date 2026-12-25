@@ -367,4 +367,132 @@ TEST(NetWorldSession_JoinsSurviveFailedAllocations) {
     CHECK(refused > 0);
 }
 
+namespace {
+
+// 받은 Actor가 시작할 때 action을 한 번 부른다. 서버의 같은 타입은 그대로 둔다.
+struct OnFirstAwake {
+    using Action = void (*)(Joined& game) noexcept;
+
+    OnFirstAwake(Joined& joined, Action wanted) noexcept : game(joined), action(wanted) {
+        ReplicatedActor::SetAwakeHook(
+            [](ReplicatedActor& actor, void* user) noexcept {
+                auto& self = *static_cast<OnFirstAwake*>(user);
+                if (!actor.GetWorld().HasActorAuthority(actor.Handle()) && self.calls++ == 0) {
+                    self.action(self.game);
+                }
+
+                return Result<void>::Success();
+            },
+            this);
+    }
+
+    ~OnFirstAwake() {
+        ReplicatedActor::SetAwakeHook(nullptr, nullptr);
+    }
+
+    OnFirstAwake(const OnFirstAwake&) = delete;
+    OnFirstAwake& operator=(const OnFirstAwake&) = delete;
+
+    Joined& game;
+    Action action;
+    uint32 calls = 0;
+};
+
+void LeaveSession(Joined& game) noexcept {
+    game.table.Host().Disconnect();
+}
+
+void TravelAway(Joined& game) noexcept {
+    CHECK(game.table.Open("Harbor"));
+}
+
+} // namespace
+
+// 받은 Actor의 hook이 세션을 떠나거나 다른 World를 열어도 된다. 받는 단계가 도는 중이다.
+TEST(NetWorldSession_HooksMayLeaveTheSession) {
+    for (const bool travels : {false, true}) {
+        GameLogCounter logs(NetAllocator());
+        Joined game;
+        ServerWorld& server = game.world.server;
+        game.Join();
+        REQUIRE(game.Settle());
+        OnFirstAwake hook(game, travels ? &TravelAway : &LeaveSession);
+        (void)server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+        (void)server.Spawn(ObjectTypeIdOf<ReplicatedPairActor>(), true);
+        REQUIRE(game.RunUntilOffline());
+        CHECK(hook.calls >= 1);
+        CHECK(game.table.Host().LastEnd().reason == NetCloseReason::Quit);
+        CHECK(game.table.Host().ClientReplication() == nullptr);
+        REQUIRE(game.table.Current() != nullptr);
+        CHECK(game.table.Current()->Name() == StringView(travels ? "Harbor" : "Menu"));
+        REQUIRE(game.RunUntil([&]() noexcept { return game.world.link == 0; }));
+        CHECK(logs.errors == 0);
+
+        // 다시 들어갈 수 있다.
+        REQUIRE(game.table.Host().TryConnect(game.table.connect));
+        REQUIRE(game.RunUntil([&]() noexcept {
+            return game.table.Host().State() == NetHostState::Playing && game.world.link != 0;
+        }));
+        REQUIRE(game.Settle());
+        CHECK(game.table.Host().ClientReplication()->ObjectCount() == 2);
+    }
+}
+
+// 게임이 EndPlay를 바로 부른 World에는 더 만들지 않는다. 세션은 이어지고 떠날 수 있다.
+TEST(NetWorldSession_EndedWorldsReceiveNothing) {
+    GameLogCounter logs(NetAllocator());
+    Joined game;
+    ServerWorld& server = game.world.server;
+    (void)server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+    game.Join();
+    REQUIRE(game.Settle());
+    World& client = *game.table.Current();
+    REQUIRE(client.EndPlay(EndPlayReason::Quit));
+    (void)server.Spawn(ObjectTypeIdOf<ReplicatedPairActor>(), true);
+    for (uint32 frame = 0; frame < 10; ++frame) {
+        game.Step();
+    }
+
+    REQUIRE(game.table.Current() == &client);
+    CHECK(game.table.Host().ClientReplication() == nullptr);
+    uint32 received = 0;
+    client.ForEachActor([&](ObjectHandle actor) noexcept {
+        received += client.IsActorReceived(actor) && !client.IsPendingDestroy(actor) ? 1 : 0;
+    });
+    CHECK(received == 0);
+    CHECK((game.table.Host().State() == NetHostState::Playing && logs.warnings == 0));
+    game.table.Host().Disconnect();
+    REQUIRE(game.RunUntilOffline());
+    CHECK((game.table.Current() != nullptr && game.table.Current() != &client));
+    CHECK(logs.errors == 0);
+}
+
+// 세션이 끝난 뒤에 World가 남으면(끝내는 중이라 메뉴를 열지 않는다) 받은 것도 남는다. 그 World가
+// 도는 동안 다른 접속을 시작해도 된다.
+TEST(NetWorldSession_WorldsMayOutliveTheSession) {
+    GameLogCounter logs(NetAllocator());
+    Joined game;
+    ServerWorld& server = game.world.server;
+    const ObjectHandle actor = server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+    game.Join();
+    REQUIRE(game.Settle());
+    World& client = *game.table.Current();
+    const ObjectHandle mine = game.Remote(actor);
+    NetHost& host = game.table.Host();
+    host.Disconnect();
+    game.table.engine->RequestExit();
+    REQUIRE(game.RunUntilOffline());
+    REQUIRE((game.table.Current() == &client && host.ClientReplication() != nullptr));
+    CHECK((client.HasActor(mine) && client.IsActorHeldByServer(mine)));
+    REQUIRE(host.TryConnect(game.table.connect));
+    for (uint32 frame = 0; frame < 5; ++frame) {
+        game.Step();
+        if (game.table.Current() == &client) {
+            CHECK((host.ClientReplication() != nullptr && client.HasActor(mine)));
+        }
+    }
+
+    CHECK((logs.errors == 0 && logs.warnings == 0));
+}
+
 } // namespace rocks::net::test::net_world_session_tests_file

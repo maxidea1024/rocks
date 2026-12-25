@@ -797,6 +797,11 @@ public:
     // 거짓이다.
     bool IsActorReceived(ObjectHandle actor) const noexcept;
 
+    // 서버에서 받았고 서버가 아직 놓지 않은 Actor인지다. 언제 없앨지는 서버가 정하므로 엔진이
+    // 스스로 없애는 일(수명, killZ, 월드 경계 등)은 먼저 이것을 본다. 이 World에 없는 handle이면
+    // 거짓이다.
+    bool IsActorHeldByServer(ObjectHandle actor) const noexcept;
+
     // 서버가 받은 Actor의 복제를 끝내고 이쪽에 남겼다고 적는다. 이제 이쪽이 없앨 수 있으므로
     // 수명(Actor::SetLifeSpan)을 지금부터 센다. 받은 Actor의 수명은 그 전에는 세지 않는다. 권한은
     // 생기지 않는다. NewReceivedObject로 만든 객체를 놓는다. 이제 Actor의 강한 참조가 살려 둔다.
@@ -806,8 +811,9 @@ public:
 
     // actor와 함께 복제되는, Component가 아닌 객체를 actor 아래에 만들고 actor가 없어질 때까지
     // 살려 둔다. 이름은 AddComponent처럼 자동으로 붙인다. World가 쥐므로 World를 닫는 데 방해가
-    // 되지 않는다. 오류: 이 World에 없는 actor면 StaleHandle, 객체 생성의 오류, OutOfMemory.
-    // 실패하면 아무것도 남지 않는다.
+    // 되지 않는다. World가 시작하기 전이어도 Runtime 출처다. 오류: 이 World에 없는 actor면
+    // StaleHandle, 파괴 대기면 Destroyed, World가 끝나는 중이면 ShuttingDown, 객체 생성의 오류,
+    // OutOfMemory. 실패하면 아무것도 남지 않는다.
     Result<ObjectHandle> NewReceivedObject(ObjectHandle actor, TypeId type) noexcept;
     // 그렇게 잡은 객체를 놓는다. 잡지 않은 객체면 거짓이다.
     bool DropReceivedObject(ObjectHandle actor, ObjectHandle object) noexcept;
@@ -2806,6 +2812,10 @@ public:
 
     Result<ComponentState> GetComponentState(ObjectHandle component) noexcept;
 
+    // 생성을 마치지 못해(FinishSpawning의 실패) 정리를 기다리는 Actor인지다. 게임이 없앤 것은
+    // 거짓이다. 정리가 끝났거나 이 World에 없는 handle도 거짓이다.
+    bool DidActorFail(ObjectHandle actor) const noexcept;
+
     // 등록이나 OnAwake에 실패해 정리를 기다리는 Component인지다. 게임이 없앤 것은 거짓이다. 정리가
     // 끝났거나 이 World에 없는 handle도 거짓이다.
     bool DidComponentFail(ObjectHandle component) const noexcept;
@@ -3092,6 +3102,8 @@ private:
         // FinishSpawning 진행 중(재진입 방지)과 활성 전환 중(재진입 hook의 중간 상태 노출
         // 방지)이다.
         bool finishing = false;
+        // 생성을 마치지 못했다(FailActor).
+        bool failed = false;
         bool transitioning = false;
         // 꺼진 채 시작 큐에서 빠졌다(활성화가 다시 넣는다).
         bool startDeferred = false;
@@ -3507,6 +3519,8 @@ private:
     // 밖 요청이 쓴다).
     Result<void> ApplyActorEnabled(ObjectHandle actor) noexcept;
     Result<void> ApplyComponentEnabled(ObjectHandle component) noexcept;
+    // 생성을 마치지 못한 Actor를 없앤다(DidActorFail이 참이 된다). 이미 파괴 대기면 그대로다.
+    void FailActor(ObjectHandle actor) noexcept;
     // Component를 지금 파괴 대기로 바꾼다(지연 없는 DestroyComponent — 생성 실패 경로·적용 루프).
     Result<void> MarkComponentDestroy(ObjectHandle component) noexcept;
     // 시작시키지 못한 Component를 없앤다(DidComponentFail이 참이 된다). 이미 파괴 대기면 그대로다.

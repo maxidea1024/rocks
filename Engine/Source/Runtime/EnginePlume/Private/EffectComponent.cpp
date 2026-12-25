@@ -608,11 +608,13 @@ void EffectComponent::DestroyEffectActor() noexcept {
     }
 
     // 이 컴포넌트만 파괴될 때다(편집 World도 파괴 때 OnUnregister를 받는다 — OnDestroy는 깨어난
-    // 객체만 받는다). Actor가 이미 파괴 대기면(Actor와 함께 정리·World 끝) 할 것이 없다.
+    // 객체만 받는다). Actor가 이미 파괴 대기면(Actor와 함께 정리·World 끝) 할 것이 없다. 서버가
+    // 살려 둔 Actor는 서버가 없앤다.
     World& world = GetWorld();
     const ObjectHandle owner = GetOwner();
     const ObjectHandle self = Handle();
-    if (owner.IsNull() || !world.IsPendingDestroy(self) || world.IsPendingDestroy(owner)) {
+    if (owner.IsNull() || !world.IsPendingDestroy(self) || world.IsPendingDestroy(owner) ||
+        world.IsActorHeldByServer(owner)) {
         return;
     }
 

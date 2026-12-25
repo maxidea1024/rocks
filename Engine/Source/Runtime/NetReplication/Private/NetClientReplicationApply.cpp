@@ -477,11 +477,8 @@ bool NetClientReplication::FinishRoot(uint32 index, Slot& slot,
         slot.parts[part].finished = slot.parts[part].made;
     }
 
+    // 다른 객체의 코드가 먼저 없앴을 수도 있다. host가 가린다.
     const ObjectHandle root = store_.Object(slot.parts[0].ref);
-    if (host_->PhaseOf(root, root) == NetObjectPhase::Ending) {
-        return false; // 다른 객체의 코드가 먼저 없앴다. 시작할 것이 없다
-    }
-
     const auto done = host_->FinishSpawn(NetObjectId(index, slot.generation), root);
     if (!done) {
         CountApplied(context, StatReplFinishFailed);

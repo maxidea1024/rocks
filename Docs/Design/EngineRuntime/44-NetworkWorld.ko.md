@@ -204,7 +204,8 @@
 | ERD205 | 미룬 편집 효과를 대기열에 넣지 못하면 다음 flush가 World를 모두 훑는다 | 효과를 버리면 꺼졌다고 답하는데 Tick은 도는 Actor가 남는다 |
 | ERD206 | 복제 설정의 알림은 `replication` setter의 `Apply` 한 곳에서 낸다. 함께 복제할 객체의 목록은 Actor 레코드가 갖는다 | 편집 화면에서 바꾼 것도 놓치지 않는다. 목록의 수명을 따로 돌보지 않는다 |
 | ERD207 | 서버에서 받은 Actor의 수명(`SetLifeSpan`)은 서버가 놓을 때까지(`World::ReleaseReceivedActor`) 세지 않는다. 언리얼의 권한 검사와 같다. 놓을 때 값이 있으면 그때부터 센다 |
-| ERD208 | 시작에 실패한 component를 게임이 없앤 것과 가르는 `World::DidComponentFail`. 복제가 받은 Actor의 실패를 알리는 데 쓴다 |
+| ERD208 | 시작에 실패한 것을 게임이 없앤 것과 가르는 `World::DidActorFail`·`DidComponentFail`. 복제가 받은 Actor의 실패를 알리는 데 쓴다 |
+| ERD209 | 서버가 살려 두는 Actor(`World::IsActorHeldByServer`)는 엔진이 스스로 없애지 않는다(killZ, 월드 경계, 데칼 fade, 끝난 효과). 언리얼의 `CheckStillInWorld`와 같다 |
 
 ### 44.11 시험(완료 조건)
 
@@ -309,9 +310,12 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | 함수 | 뜻 |
 | --- | --- |
 | `World::IsActorReceived(actor)` | 서버에서 복제로 받았다. 서버가 놓은 뒤에도 참이다 |
+| `World::IsActorHeldByServer(actor)` | 서버에서 받았고 서버가 아직 놓지 않았다. 이쪽 엔진이 스스로 없애지 않는다 |
 | `World::ReleaseReceivedActor(actor)` | 서버가 복제를 끝내고 이쪽에 남겼다. 수명을 지금부터 센다. 메모리가 없으면 `OutOfMemory`이고 다시 부르면 된다 |
+| `World::DidActorFail(actor)` | `FinishSpawning`이 실패해 World가 없애는 중이다. 정리가 끝나면 거짓이다 |
 | `World::DidComponentFail(component)` | 등록, `OnAwake`, Tick 설정, 외부 통로의 시작에 실패해 정리를 기다린다. 정리가 끝나면 거짓이다 |
 | `World::NewReceivedObject`·`DropReceivedObject`·`HoldsReceivedObject` | Component가 아닌 부분을 Actor 아래에 만들고(이름은 component처럼 자동으로 붙인다) Actor가 없어지거나 서버가 놓을 때까지 살려 둔다. World를 닫는 데 방해가 되지 않게 Actor 레코드가 갖는다 |
 
 - 재생성은 받은 표시와 놓은 표시를 함께 옮긴다. 잡아 둔 객체는 옮기지 않는다(NW15).
-- hook 안에서 게임이 component를 먼저 없앤 뒤 그 hook이 실패를 돌려주면 게임이 없앤 것으로 친다.
+- hook 안에서 게임이 Actor나 component를 먼저 없앤 뒤 그 hook이 실패를 돌려주면 게임이 없앤 것으로 친다.
+- `NewReceivedObject`가 만든 객체는 World가 시작하기 전이어도 Runtime 출처다. 놓으면 다음 증분 GC가 회수한다.

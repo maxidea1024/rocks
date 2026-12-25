@@ -363,7 +363,8 @@ MovementComponent::UpdatedInWorld(bool checkPosition) noexcept {
         return UpdatedWorldPresence::Gone;
     }
 
-    if (!checkPosition) {
+    // 서버가 살려 둔 Actor는 서버가 없앤다(Actor::CheckStillInWorld와 같다).
+    if (!checkPosition || world.IsActorHeldByServer(owner)) {
         return UpdatedWorldPresence::Inside;
     }
 

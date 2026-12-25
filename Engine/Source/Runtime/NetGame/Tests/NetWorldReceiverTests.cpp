@@ -1,6 +1,7 @@
 #include "NetWorldReceiverTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Object/NetApplyContext.h>
 #include <Object/ObjectRegistry.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -230,9 +231,10 @@ TEST(NetWorldReceiver_WarnsAboutLocalChanges) {
 // World가 끝나며 없앤 것은 알리지 않는다. 받는 쪽을 먼저 없애면 Actor는 남는다.
 TEST(NetWorldReceiver_WorldOutlivesTheReceiver) {
     GameLogCounter logs(NetAllocator());
-    for (const bool first : {true, false}) {
+    for (const uint32 choice : {0u, 1u, 2u, 3u}) {
+        const bool first = (choice & 1) != 0;
         // 시작하지 않은 Actor가 가진 객체도 World를 닫는 데 방해가 되지 않는다.
-        WorldLink link(first);
+        WorldLink link((choice & 2) != 0);
         const ObjectHandle actor = link.server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
         const RootRef<Object> item = link.server.Item(actor);
         REQUIRE(link.server.AddItem(actor, item.Handle()));
@@ -254,6 +256,7 @@ TEST(NetWorldReceiver_WorldOutlivesTheReceiver) {
 // 어느 할당이 실패해도 다음에 모두 맞는다. 반만 만든 것이 남지 않는다.
 TEST(NetWorldReceiver_RecoversFromEveryFailedAllocation) {
     for (const bool ofWorld : {false, true}) {
+        uint32 failures = 0;
         bool failed = true;
         for (uint64 attempt = 1; failed; ++attempt) {
             REQUIRE(attempt < 5'000);
@@ -267,10 +270,10 @@ TEST(NetWorldReceiver_RecoversFromEveryFailedAllocation) {
             server.Frame();
             server.Send();
             rocks::test::NFailAllocator& failing = ofWorld ? link.client.objects : server.failing;
-            const uint64 before = failing.Attempts();
-            failing.FailOnAttempt(before + attempt);
+            failing.FailOnAttempt(attempt);
             (void)link.Exchange();
-            failed = failing.Attempts() >= before + attempt;
+            failed = failing.Attempts() >= attempt;
+            failures += failed ? 1 : 0;
             failing.DisableFailure();
             for (uint32 step = 0; step < 4; ++step) {
                 REQUIRE(link.Step());
@@ -290,6 +293,439 @@ TEST(NetWorldReceiver_RecoversFromEveryFailedAllocation) {
             server.world->ForEachActor([&](ObjectHandle) noexcept { ++expected; });
             CHECK((count == expected && link.error == ErrorCode::None));
         }
+
+        // Actor 둘과 부분 다섯을 만드는 동안 여러 번 실패했다.
+        CHECK(failures > 10);
+    }
+}
+
+namespace {
+
+// 이쪽 World가 받은 것에만 hook을 건다. 서버의 같은 타입은 그대로 둔다. 범위를 벗어나면 푼다.
+struct AwakeHooks {
+    using Component = Result<void> (*)(ReplicatedComponent& component, AwakeHooks& hooks) noexcept;
+    using Actor = Result<void> (*)(ReplicatedActor& actor, AwakeHooks& hooks) noexcept;
+
+    AwakeHooks(Component component, Actor actor) noexcept : onComponent(component), onActor(actor) {
+        ReplicatedComponent::SetStartHook(
+            [](ReplicatedComponent& value, bool awake, void* user) noexcept {
+                auto& hooks = *static_cast<AwakeHooks*>(user);
+                return hooks.onComponent != nullptr && awake == hooks.atAwake &&
+                               !value.GetWorld().HasActorAuthority(value.GetOwner())
+                           ? hooks.onComponent(value, hooks)
+                           : Result<void>::Success();
+            },
+            this);
+        ReplicatedActor::SetAwakeHook(
+            [](ReplicatedActor& value, void* user) noexcept {
+                auto& hooks = *static_cast<AwakeHooks*>(user);
+                return hooks.onActor != nullptr &&
+                               !value.GetWorld().HasActorAuthority(value.Handle())
+                           ? hooks.onActor(value, hooks)
+                           : Result<void>::Success();
+            },
+            this);
+    }
+
+    ~AwakeHooks() {
+        ReplicatedComponent::SetStartHook(nullptr, nullptr);
+        ReplicatedActor::SetAwakeHook(nullptr, nullptr);
+    }
+
+    AwakeHooks(const AwakeHooks&) = delete;
+    AwakeHooks& operator=(const AwakeHooks&) = delete;
+
+    Component onComponent;
+    Actor onActor;
+    // 거짓이면 OnRegister에서 부른다.
+    bool atAwake = true;
+    uint32 calls = 0;
+};
+
+Result<void> Refuse(ReplicatedComponent&, AwakeHooks& hooks) noexcept {
+    ++hooks.calls;
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+template <ErrorCode Error>
+Result<void> FailActorAs(ReplicatedActor&, AwakeHooks& hooks) noexcept {
+    ++hooks.calls;
+    return Result<void>::Failure(Error);
+}
+
+} // namespace
+
+// 시작에 실패한 부분은 빠지고 나머지는 산다. 처음부터 가진 것, Actor와 함께 온 것, 나중에 온 것이
+// 같다.
+TEST(NetWorldReceiver_PartsThatFailToStartAreDropped) {
+    WorldLink link;
+    ServerWorld& server = link.server;
+    AwakeHooks hooks(&Refuse, nullptr);
+    const ObjectHandle pair = server.Spawn(ObjectTypeIdOf<ReplicatedPairActor>(), true);
+    const ObjectHandle plain = server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+    REQUIRE(server.world->AddComponent<ReplicatedComponent>(plain));
+    REQUIRE((link.Step() && link.Step()));
+    CHECK(hooks.calls == 3);
+    const NetObjectId pairId = server.Find(pair);
+    const NetObjectId plainId = server.Find(plain);
+    CHECK((link.client.IsLive(link.Remote(pair)) && link.client.IsLive(link.Remote(plain))));
+    CHECK((link.client.FindPart(pairId, 1).IsNull() && link.client.FindPart(pairId, 2).IsNull()));
+    CHECK(link.client.FindPart(plainId, 1).IsNull());
+
+    REQUIRE(server.world->AddComponent<ReplicatedComponent>(plain));
+    REQUIRE((link.Step() && link.Step()));
+    CHECK((hooks.calls == 4 && link.client.FindPart(plainId, 2).IsNull()));
+    // 다시 해도 같으므로 되풀이하지 않는다.
+    REQUIRE((link.Step() && link.Step()));
+    CHECK((hooks.calls == 4 && link.error == ErrorCode::None));
+
+    // 뒤에 오는 값은 산 부분에만 간다.
+    SetScore(*server.world, plain, 5);
+    REQUIRE(link.Step());
+    CHECK(ScoreOf(*link.client.world, link.Remote(plain)) == 5);
+}
+
+// 시작에 실패한 Actor는 오류 하나를 남기고 없어진다. 게임이 없앤 것으로 알리지 않는다. hook이
+// Destroyed를 돌려줘도 실패다.
+TEST(NetWorldReceiver_ActorsThatFailToStartAreDropped) {
+    for (const bool destroyed : {false, true}) {
+        GameLogCounter logs(NetAllocator());
+        WorldLink link;
+        AwakeHooks hooks(nullptr, destroyed ? &FailActorAs<ErrorCode::Destroyed>
+                                            : &FailActorAs<ErrorCode::Unsupported>);
+        const ObjectHandle actor = link.server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+        const ObjectHandle other = link.server.Spawn(ObjectTypeIdOf<ReplicatedPairActor>(), true);
+        for (uint32 step = 0; step < 3; ++step) {
+            REQUIRE(link.Step());
+        }
+
+        CHECK((hooks.calls == 1 && link.Remote(actor).IsNull()));
+        CHECK(link.client.IsLive(link.Remote(other)));
+        CHECK((logs.errors == 1 && logs.warnings == 0 && link.error == ErrorCode::None));
+        // 뒤에 오는 값과 끝은 갈 곳이 없을 뿐이다.
+        SetScore(*link.server.world, actor, 3);
+        REQUIRE(link.Step());
+        REQUIRE(link.server.world->DestroyActor(actor));
+        REQUIRE((link.Step() && link.Step()));
+        CHECK((logs.errors == 1 && logs.warnings == 0 && link.error == ErrorCode::None));
+    }
+}
+
+// hook이 스스로 없앤 것은 실패가 아니다. 오류는 남지 않고 이쪽에서 없앴다는 경고만 하나 남는다.
+TEST(NetWorldReceiver_HooksMayDestroyWhatTheyStart) {
+    for (const bool atAwake : {true, false}) {
+        GameLogCounter logs(NetAllocator());
+        WorldLink link;
+        AwakeHooks hooks(
+            [](ReplicatedComponent& component, AwakeHooks& self) noexcept {
+                ++self.calls;
+                CHECK(component.GetWorld().DestroyActor(component.GetOwner()));
+                return Result<void>::Success();
+            },
+            nullptr);
+        hooks.atAwake = atAwake;
+        // World가 스스로 가진 Actor다.
+        uint32 own = 0;
+        link.client.world->ForEachActor([&](ObjectHandle) noexcept { ++own; });
+        const ObjectHandle actor = link.server.Spawn(ObjectTypeIdOf<ReplicatedPairActor>(), true);
+        REQUIRE(link.Step());
+        for (uint32 step = 0; step < 4; ++step) {
+            REQUIRE(link.Step());
+        }
+
+        // 다시 만들지 않는다.
+        CHECK((hooks.calls >= 1 && hooks.calls <= 2));
+        uint32 count = 0;
+        link.client.world->ForEachActor([&](ObjectHandle) noexcept { ++count; });
+        CHECK(count == own);
+        CHECK((logs.warnings == 1 && logs.errors == 0 && link.error == ErrorCode::None));
+
+        // 서버가 없애면 자리가 정리된다.
+        REQUIRE(link.server.world->DestroyActor(actor));
+        REQUIRE((link.Step() && link.Step()));
+        CHECK((logs.warnings == 1 && logs.errors == 0 && link.error == ErrorCode::None));
+    }
+}
+
+// 먼저 끝낸 Actor의 hook이 같은 묶음의 다른 받은 Actor를 끝내거나 없앨 수 있다.
+TEST(NetWorldReceiver_HooksMayFinishOrDestroyOtherActors) {
+    for (const bool destroys : {false, true}) {
+        GameLogCounter logs(NetAllocator());
+        WorldLink link;
+        struct Hooks : AwakeHooks {
+            using AwakeHooks::AwakeHooks;
+            bool destroys = false;
+        } hooks(nullptr, [](ReplicatedActor& actor, AwakeHooks& self) noexcept {
+            if (self.calls++ > 0) {
+                return Result<void>::Success();
+            }
+
+            World& world = actor.GetWorld();
+            ObjectHandle other;
+            world.ForEachActor([&](ObjectHandle handle) noexcept {
+                other = world.GetActorState(handle).Value() == ActorState::Constructed &&
+                                handle != actor.Handle()
+                            ? handle
+                            : other;
+            });
+            if (other.IsNull()) {
+                CHECK(false);
+            } else if (static_cast<Hooks&>(self).destroys) {
+                CHECK(world.DestroyActor(other));
+            } else {
+                CHECK(world.FinishSpawning(other));
+            }
+
+            return Result<void>::Success();
+        });
+        hooks.destroys = destroys;
+        const ObjectHandle first = link.server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+        const ObjectHandle second = link.server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+        REQUIRE((link.Step() && link.Step()));
+        const uint32 live = (link.client.IsLive(link.Remote(first)) ? 1 : 0) +
+                            (link.client.IsLive(link.Remote(second)) ? 1 : 0);
+        CHECK(live == (destroys ? 1u : 2u));
+        CHECK((logs.errors == 0 && link.error == ErrorCode::None));
+        CHECK(logs.warnings == (destroys ? 1u : 0u));
+    }
+}
+
+// 켜짐과 숨김의 효과는 받은 단계 안에서 난다. 다음 Tick을 기다리지 않는다(6.22절).
+TEST(NetWorldReceiver_EffectsShowInTheSameStep) {
+    WorldLink link;
+    const ObjectHandle actor = link.server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+    REQUIRE((link.Step() && link.Step()));
+    const ObjectHandle mine = link.Remote(actor);
+    CHECK(!link.client.world->IsActorHiddenInGame(mine));
+    REQUIRE(link.server.world->With<Actor>(
+        actor, [](Actor& value) noexcept { return value.SetActorHiddenInGame(true); }));
+    link.server.Frame();
+    REQUIRE(link.Exchange());
+    CHECK(link.client.world->IsActorHiddenInGame(mine));
+}
+
+// 놓은 Actor는 이쪽 것이다. 놓을 메모리가 없었으면 다시 놓는다. 그때까지 받은 것으로 친다.
+TEST(NetWorldReceiver_ReleasingIsRetried) {
+    uint32 retried = 0;
+    bool failed = true;
+    for (uint64 attempt = 1; failed; ++attempt) {
+        REQUIRE(attempt < 1'000);
+        GameLogCounter logs(NetAllocator());
+        WorldLink link;
+        const ObjectHandle actor = link.server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+        const RootRef<Object> item = link.server.Item(actor);
+        REQUIRE(link.server.AddItem(actor, item.Handle()));
+        REQUIRE((link.Step() && link.Step()));
+        const ObjectHandle mine = link.Remote(actor);
+        const ObjectHandle object = link.client.FindPart(link.server.Find(actor), 1);
+        World& world = *link.client.world;
+        REQUIRE((!object.IsNull() && world.HoldsReceivedObject(mine, object)));
+        REQUIRE(
+            world.With<Actor>(mine, [](Actor& value) noexcept { return value.SetLifeSpan(0.05); }));
+        REQUIRE(link.server.Stop(actor, true));
+        link.server.Frame();
+        link.client.Frame();
+        // 메모리가 없는 동안에는 몇 번이고 놓지 못한다.
+        link.client.objects.FailFromAttempt(attempt);
+        (void)link.Exchange();
+        failed = link.client.objects.Attempts() >= attempt;
+        link.client.objects.DisableFailure();
+        // 서버가 놓은 것은 메모리와 상관없다.
+        CHECK(link.client.receiver->Find(mine).IsNull());
+        CHECK((link.client.IsLive(mine) && !world.HoldsReceivedObject(mine, object)));
+        retried += failed ? 1 : 0;
+        for (uint32 step = 0; step < 20; ++step) {
+            REQUIRE(link.Step());
+        }
+
+        CHECK((!world.HasActor(mine) && logs.warnings == 0 && logs.errors == 0));
+        CHECK(link.error == ErrorCode::None);
+    }
+
+    CHECK(retried > 0);
+}
+
+namespace {
+
+// 받은 값의 알림을 센다. 0은 Actor, 1은 Component, 2는 그 밖의 객체다.
+struct HeardChanges {
+    HeardChanges() noexcept {
+        world_fixture::SetReplicatedHook(
+            [](Object& object, TypeId type, void* user) noexcept {
+                auto& self = *static_cast<HeardChanges*>(user);
+                const uint32 kind = type == ObjectTypeIdOf<ReplicatedActor>()       ? 0
+                                    : type == ObjectTypeIdOf<ReplicatedComponent>() ? 1
+                                                                                    : 2;
+                const NetApplyContext& context = NetApplyContext::Current();
+                CHECK(context.object == object.Handle());
+                ++(context.beforeBeginPlay ? self.early : self.playing)[kind];
+            },
+            this);
+    }
+
+    ~HeardChanges() {
+        world_fixture::SetReplicatedHook(nullptr, nullptr);
+    }
+
+    HeardChanges(const HeardChanges&) = delete;
+    HeardChanges& operator=(const HeardChanges&) = delete;
+
+    bool Is(const uint32 (&heard)[3], uint32 each) const noexcept {
+        return heard[0] == each && heard[1] == each && heard[2] == each;
+    }
+
+    uint32 early[3] = {};
+    uint32 playing[3] = {};
+};
+
+// object의 int32 복제 필드 name에 value를 쓰고 바뀐 것으로 표시한다.
+template <class T>
+void Write(World& world, ObjectHandle object, int32 T::* member, StringView name,
+           int32 value) noexcept {
+    Use<T>(world, object, [&](T& target) noexcept { target.*member = value; });
+    auto type = world.Objects().AcquireType(world.Access(), object);
+    REQUIRE(type);
+    for (const FieldSchema& field : type.Value().Schema().fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == name) {
+            CHECK(world.Objects().MarkNetDirty(world.Access(), object, field.id));
+        }
+    }
+}
+
+} // namespace
+
+// 바뀐 값의 알림은 Actor, Component, 그 밖의 객체에 모두 오고, 시작하기 전인지도 맞게 안다.
+TEST(NetWorldReceiver_EveryKindOfPartHearsChanges) {
+    HeardChanges heard;
+    WorldLink link(false);
+    ServerWorld& server = link.server;
+    const ObjectHandle actor = server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+    auto component = server.world->AddComponent<ReplicatedComponent>(actor);
+    REQUIRE(component);
+    const RootRef<Object> item = server.Item(actor);
+    REQUIRE(server.AddItem(actor, item.Handle()));
+    REQUIRE((link.Step() && link.Step()));
+    const auto change = [&](int32 value) noexcept {
+        World& world = *server.world;
+        Write(world, actor, &ReplicatedActor::score, "score", value);
+        Write(world, component.Value(), &ReplicatedComponent::charge, "charge", value);
+        Write(world, item.Handle(), &ReplicatedItem::count, "count", value);
+        REQUIRE(link.Step());
+    };
+    // 처음 값이 기본값과 같으면 알리지 않는다.
+    CHECK((heard.Is(heard.early, 0) && heard.Is(heard.playing, 0)));
+    change(4);
+    CHECK((heard.Is(heard.early, 1) && heard.Is(heard.playing, 0)));
+    REQUIRE((link.client.world->BeginPlay() && link.Step()));
+    change(5);
+    CHECK((heard.Is(heard.early, 1) && heard.Is(heard.playing, 1)));
+
+    // 이쪽에서 없앤 Actor에는 알리지 않는다.
+    REQUIRE(link.client.world->DestroyActor(link.Remote(actor)));
+    change(6);
+    CHECK((heard.Is(heard.early, 1) && heard.Is(heard.playing, 1)));
+}
+
+// 기본 부분의 수가 서버와 다르면 만들지 않는다. 콘텐츠가 다른 것이라 다시 해도 같다.
+TEST(NetWorldReceiver_DifferentPartCountsAreRefused) {
+    GameLogCounter logs(NetAllocator());
+    WorldLink link;
+    uint32 own = 0;
+    link.client.world->ForEachActor([&](ObjectHandle) noexcept { ++own; });
+    // World가 모르는 등록이다. 기본 부분 둘을 빼고 알린다.
+    const ObjectHandle actor = link.server.Spawn(ObjectTypeIdOf<ReplicatedPairActor>(), false);
+    REQUIRE(link.server.Server().Register({.root = actor}, {}));
+    REQUIRE((link.Step() && link.Step()));
+    CHECK(link.client.receiver->Replication().HasTypeMismatch());
+    uint32 count = 0;
+    link.client.world->ForEachActor([&](ObjectHandle) noexcept { ++count; });
+    CHECK((count == own && logs.errors > 0));
+}
+
+// 놓거나 뺀 객체를 아무도 가리키지 않으면 World가 스스로 치운다.
+TEST(NetWorldReceiver_DroppedObjectsAreCollected) {
+    for (const bool releases : {false, true}) {
+        WorldLink link;
+        const ObjectHandle actor = link.server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+        const RootRef<Object> item = link.server.Item(actor);
+        REQUIRE(link.server.AddItem(actor, item.Handle()));
+        REQUIRE((link.Step() && link.Step()));
+        World& world = *link.client.world;
+        const ObjectHandle mine = link.Remote(actor);
+        const ObjectHandle object = link.client.FindPart(link.server.Find(actor), 1);
+        REQUIRE(world.HoldsReceivedObject(mine, object));
+        // 받은 동안에는 아무도 가리키지 않아도 산다.
+        CollectAll(link);
+        CHECK(world.Objects().GetOuter(world.Access(), object));
+        REQUIRE((releases ? link.server.Stop(actor, true)
+                          : link.server.RemoveItem(actor, item.Handle())));
+        REQUIRE(link.Step());
+        CHECK((!world.HoldsReceivedObject(mine, object) && link.client.IsLive(mine)));
+        bool gone = false;
+        for (uint32 frame = 0; frame < 2'000 && !gone; ++frame) {
+            link.client.Frame();
+            gone = !world.Objects().GetOuter(world.Access(), object);
+        }
+
+        CHECK((gone && link.client.IsLive(mine)));
+    }
+}
+
+// 서버가 처음부터 뺀 기본 부분은 이쪽이 만든 것이 아니다.
+TEST(NetWorldReceiver_MissingBasePartsAreNotLocal) {
+    GameLogCounter logs(NetAllocator());
+    WorldLink link;
+    World& world = *link.server.world;
+    const ObjectHandle actor = link.server.Spawn(ObjectTypeIdOf<ReplicatedPairActor>(), true);
+    ObjectHandle second;
+    Use<ReplicatedPairActor>(
+        world, actor, [&](ReplicatedPairActor& value) noexcept { second = value.second.Handle(); });
+    REQUIRE(world.DestroyComponent(second));
+    REQUIRE((link.Step() && link.Step() && link.Step()));
+    const NetObjectId id = link.server.Find(actor);
+    CHECK(link.client.IsLive(link.Remote(actor)));
+    CHECK((!link.client.FindPart(id, 1).IsNull() && link.client.FindPart(id, 2).IsNull()));
+    CHECK((logs.warnings == 0 && logs.errors == 0 && link.error == ErrorCode::None));
+}
+
+// 놓은 뒤에 시작하는 Actor와 그 부분은 알리지 않는다. 이쪽이 하는 일이 틀리지 않는다.
+TEST(NetWorldReceiver_ReleasedActorsAreLocal) {
+    GameLogCounter logs(NetAllocator());
+    WorldLink link(false);
+    const ObjectHandle actor = link.server.Spawn(ObjectTypeIdOf<ReplicatedPairActor>(), true);
+    REQUIRE((link.Step() && link.Step()));
+    const ObjectHandle mine = link.Remote(actor);
+    REQUIRE(link.server.Stop(actor, true));
+    REQUIRE((link.Step() && link.client.receiver->Find(mine).IsNull()));
+    World& world = *link.client.world;
+    REQUIRE((world.BeginPlay() && link.Step()));
+    CHECK(world.GetActorState(mine).Value() == ActorState::Playing);
+    REQUIRE(world.AddComponent<ReplicatedComponent>(mine));
+    REQUIRE((world.DestroyActor(mine) && link.Step()));
+    CHECK((!link.client.IsLive(mine) && logs.warnings == 0 && logs.errors == 0));
+}
+
+// 받은 것은 언제 받아도 실행 중에 생긴 객체다. World가 시작하기 전이어도 저장에 들지 않는다.
+TEST(NetWorldReceiver_ReceivedObjectsAreRuntimeObjects) {
+    for (const bool playing : {false, true}) {
+        WorldLink link(playing);
+        const ObjectHandle actor = link.server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+        const RootRef<Object> item = link.server.Item(actor);
+        auto borrow = link.server.world->Objects().Resolve<ReplicatedItem>(
+            link.server.world->Access(), item.Handle());
+        REQUIRE(borrow);
+        borrow.Value().Get().Value()->count = 9;
+        borrow.Value().Reset();
+        REQUIRE(link.server.AddItem(actor, item.Handle()));
+        REQUIRE((link.Step() && link.Step()));
+        World& world = *link.client.world;
+        const ObjectHandle mine = link.Remote(actor);
+        const ObjectHandle object = link.client.FindPart(link.server.Find(actor), 1);
+        CHECK(world.Objects().GetOrigin(world.Access(), mine).Value() == ObjectOrigin::Runtime);
+        CHECK(world.Objects().GetOrigin(world.Access(), object).Value() == ObjectOrigin::Runtime);
+        // 객체의 값도 온다.
+        Use<ReplicatedItem>(world, object,
+                            [](ReplicatedItem& value) noexcept { CHECK(value.count == 9); });
     }
 }
 

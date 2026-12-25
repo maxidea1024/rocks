@@ -539,13 +539,22 @@ void NetHost::NotifyState() noexcept {
     }
 }
 
-Result<void> NetHost::RunReceive(World&, const TickContext&, void* user) noexcept {
+Result<void> NetHost::RunReceive(World& world, const TickContext&, void* user) noexcept {
     NetHost& host = *static_cast<NetHost*>(user);
-    if (host.client_) {
+    // 게임이 EndPlay를 바로 부른 World다. 비운 World에 다시 만들지 않는다.
+    if (host.receiver_ && world.HasEndedPlay()) {
+        host.EndReceiver();
+    }
+
+    if (host.client_ && host.client_->IsAttachedTo(world)) {
         host.client_->Receive();
+    }
+
+    if (host.client_ && host.client_->HasReceiver()) {
         host.client_->SettleReceiver();
     } else if (host.receiver_) {
-        // 접속은 끝났고 World는 남았다. 받아 둔 것은 마저 옮긴다.
+        // 접속은 끝났고 World는 남았다. 받아 둔 것은 마저 옮긴다. 새 접속을 시도하는 중일 수도
+        // 있다.
         host.receiver_->Settle(nullptr);
     }
 
@@ -559,9 +568,9 @@ Result<void> NetHost::RunReceive(World&, const TickContext&, void* user) noexcep
     return Result<void>::Success();
 }
 
-Result<void> NetHost::RunSend(World&, const TickContext&, void* user) noexcept {
+Result<void> NetHost::RunSend(World& world, const TickContext&, void* user) noexcept {
     NetHost& host = *static_cast<NetHost*>(user);
-    if (host.client_) {
+    if (host.client_ && host.client_->IsAttachedTo(world)) {
         host.client_->Send();
     }
 

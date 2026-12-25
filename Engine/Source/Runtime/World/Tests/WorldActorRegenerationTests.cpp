@@ -1155,52 +1155,61 @@ struct RegenNotices {
 };
 
 // 재생성은 관찰자에게 옛 Actor의 끝과 새 Actor의 시작이고, 그 Actor를 소유자로 둔 쪽은 소유자가 한
-// 번 바뀐다. 복제로 받았다는 표시는 새 Actor가 이어받는다(엔진 런타임 44.9·44.13절).
+// 번 바뀐다. 복제로 받았다는 표시와 서버가 놓았다는
+// 표시는 새 Actor가 이어받는다(엔진 런타임 44.9·44.13절).
 TEST(ActorRegeneration_KeepsTheReceivedMarkAndTellsObservers) {
-    RegenFixture fixture;
-    REQUIRE(fixture.registered && fixture.world);
-    World& world = *fixture.world;
-    world.SetHasAuthority(false);
-    REQUIRE(world.Initialize());
-    REQUIRE(world.BeginPlay());
-    auto old = world.SpawnActorDeferred<RegenActor>();
-    REQUIRE(old);
-    REQUIRE(world.MarkActorReceived(old.Value()));
-    REQUIRE(world.FinishSpawning(old.Value()));
-    SpawnParams owned;
-    owned.owner = old.Value();
-    auto follower = world.SpawnActor<RegenActor>(owned);
-    REQUIRE(follower);
-    REQUIRE(world.Tick(FrameSeconds));
-    CHECK(!world.HasActorAuthority(old.Value()) && world.HasActorAuthority(follower.Value()));
+    for (const bool released : {false, true}) {
+        RegenFixture fixture;
+        REQUIRE(fixture.registered && fixture.world);
+        World& world = *fixture.world;
+        world.SetHasAuthority(false);
+        REQUIRE(world.Initialize());
+        REQUIRE(world.BeginPlay());
+        auto old = world.SpawnActorDeferred<RegenActor>();
+        REQUIRE(old);
+        REQUIRE(world.MarkActorReceived(old.Value()));
+        REQUIRE(world.FinishSpawning(old.Value()));
+        if (released) {
+            REQUIRE(world.ReleaseReceivedActor(old.Value()));
+        }
 
-    RegenNotices heard;
-    heard.old = old.Value();
-    heard.owned = follower.Value();
-    REQUIRE(world.AddActorObserver(&RegenNotices::Hear, &heard));
-    ActorRegenerationRecord record(fixture.allocator);
-    REQUIRE(world.CaptureActorRegeneration(old.Value(), record));
-    const ObjectHandle ended[] = {old.Value()};
-    REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(ended, 1)));
-    CHECK(heard.ending == 1 && heard.total == 1);
-    auto fresh = world.SpawnActorForRegeneration(record.type, record);
-    REQUIRE(fresh);
-    heard.fresh = fresh.Value();
-    CHECK(!world.HasActorAuthority(fresh.Value()));
-    HandleMove move{old.Value(), fresh.Value()};
-    REQUIRE(world.RestoreActorRegeneration(fresh.Value(), record, &HandleMove::Map, &move));
-    REQUIRE(world.RemapRegeneratedHandles(&HandleMove::Map, &move));
-    CHECK(heard.owner == 1 && heard.total == 2);
-    REQUIRE(world.FinishSpawning(fresh.Value()));
-    CHECK(heard.starting == 0);
-    REQUIRE(world.Tick(FrameSeconds));
-    CHECK(heard.starting == 1 && heard.ending == 1 && heard.owner == 1);
-    CHECK(!world.HasActorAuthority(fresh.Value()) && world.HasActorAuthority(follower.Value()));
-    auto link =
-        world.With<Actor>(follower.Value(), [](Actor& value) noexcept { return value.Owner(); });
-    CHECK(link && link.Value() == fresh.Value());
-    REQUIRE(world.RemoveActorObserver(&RegenNotices::Hear, &heard));
-    REQUIRE(world.Shutdown());
+        SpawnParams owned;
+        owned.owner = old.Value();
+        auto follower = world.SpawnActor<RegenActor>(owned);
+        REQUIRE(follower);
+        REQUIRE(world.Tick(FrameSeconds));
+        CHECK(!world.HasActorAuthority(old.Value()) && world.HasActorAuthority(follower.Value()));
+
+        RegenNotices heard;
+        heard.old = old.Value();
+        heard.owned = follower.Value();
+        REQUIRE(world.AddActorObserver(&RegenNotices::Hear, &heard));
+        ActorRegenerationRecord record(fixture.allocator);
+        REQUIRE(world.CaptureActorRegeneration(old.Value(), record));
+        const ObjectHandle ended[] = {old.Value()};
+        REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(ended, 1)));
+        CHECK(heard.ending == 1 && heard.total == 1);
+        auto fresh = world.SpawnActorForRegeneration(record.type, record);
+        REQUIRE(fresh);
+        heard.fresh = fresh.Value();
+        CHECK(!world.HasActorAuthority(fresh.Value()));
+        HandleMove move{old.Value(), fresh.Value()};
+        REQUIRE(world.RestoreActorRegeneration(fresh.Value(), record, &HandleMove::Map, &move));
+        REQUIRE(world.RemapRegeneratedHandles(&HandleMove::Map, &move));
+        CHECK(heard.owner == 1 && heard.total == 2);
+        REQUIRE(world.FinishSpawning(fresh.Value()));
+        CHECK(heard.starting == 0);
+        REQUIRE(world.Tick(FrameSeconds));
+        CHECK(heard.starting == 1 && heard.ending == 1 && heard.owner == 1);
+        CHECK(!world.HasActorAuthority(fresh.Value()) && world.HasActorAuthority(follower.Value()));
+        CHECK((world.IsActorReceived(fresh.Value()) &&
+               world.IsActorHeldByServer(fresh.Value()) == !released));
+        auto link = world.With<Actor>(follower.Value(),
+                                      [](Actor& value) noexcept { return value.Owner(); });
+        CHECK(link && link.Value() == fresh.Value());
+        REQUIRE(world.RemoveActorObserver(&RegenNotices::Hear, &heard));
+        REQUIRE(world.Shutdown());
+    }
 }
 
 // 옛 → 새 객체 짝 둘을 옮긴다.

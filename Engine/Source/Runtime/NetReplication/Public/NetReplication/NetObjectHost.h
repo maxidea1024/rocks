@@ -59,7 +59,8 @@ public:
     //
     // 오류면 구현이 그 객체를 모두 없앤 것이다. 오류의 종류와 무관하게 다시 만들지 않고, 그 객체에
     // 다른 함수를 부르지 않는다. 기본 subobject만 실패했으면 성공이고 lost로 알린다. 끝내는 동안
-    // 게임이 일부러 없앤 것은 실패가 아니다.
+    // 게임이 일부러 없앤 것은 실패가 아니다. 다른 객체를 끝내는 동안 게임이 root를 먼저 없앴어도
+    // 오며, 그때는 할 일이 없으므로 빈 결과로 성공한다.
     virtual Result<NetFinishResult> FinishSpawn(NetObjectId id, ObjectHandle root) noexcept = 0;
 
     // FinishSpawn이 오지 않은 객체에도 올 수 있다. subobject도 함께 없앤다.

@@ -43,6 +43,11 @@ bool World::IsActorReceived(ObjectHandle actor) const noexcept {
     return record != nullptr && record->netReceived;
 }
 
+bool World::IsActorHeldByServer(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr && record->netReceived && !record->netReleased;
+}
+
 Result<void> World::ReleaseReceivedActor(ObjectHandle actor) noexcept {
     ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr) {
@@ -50,16 +55,32 @@ Result<void> World::ReleaseReceivedActor(ObjectHandle actor) noexcept {
     }
 
     record->netReleased = true;
-    record->netHeld.Reset();
+    if (record->netHeld) {
+        record->netHeld.Reset();
+        // 파괴가 아니어도 회수할 것이 생겼다. 도는 중인 수집은 이미 표시했을 수 있다.
+        gcPending_ = true;
+        destroyedDuringCycle_ = true;
+    }
+
     return ArmActorLifeSpan(actor, record->initialLifeSpan);
 }
 
 Result<ObjectHandle> World::NewReceivedObject(ObjectHandle actor, TypeId type) noexcept {
     using Made = Result<ObjectHandle>;
+    if (!CanMutate()) {
+        return Made::Failure(ErrorCode::ShuttingDown);
+    }
+
     ActorRecord* record = FindActorRecord(actor);
     if (record == nullptr) {
         return Made::Failure(ErrorCode::StaleHandle);
     }
+
+    if (record->state == ActorState::PendingDestroy) {
+        return Made::Failure(ErrorCode::Destroyed);
+    }
+
+    ObjectAccessScope scope(Access());
 
     // 만든 뒤에는 실패하지 않게 자리부터 잡는다.
     if (!record->netHeld) {
@@ -82,7 +103,7 @@ Result<ObjectHandle> World::NewReceivedObject(ObjectHandle actor, TypeId type) n
     }
 
     ConstructionContext transaction(objects_, Access(), CreationKey());
-    if (CreatesRuntimeObjects()) {
+    if (RunsGameplayHooks()) {
         if (auto set = transaction.SetCreationOrigin(ObjectOrigin::Runtime); !set) {
             return Made::Failure(set.Error());
         }
@@ -118,6 +139,8 @@ bool World::DropReceivedObject(ObjectHandle actor, ObjectHandle object) noexcept
     for (usize index = 0; index < count; ++index) {
         if ((*record->netHeld)[index].Handle() == object) {
             (void)record->netHeld->TryRemoveAtSwap(index);
+            gcPending_ = true;
+            destroyedDuringCycle_ = true;
             return true;
         }
     }

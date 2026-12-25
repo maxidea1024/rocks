@@ -11,6 +11,11 @@
 // 복제 클래스인 Actor와 Component다(Docs/Design/GameNetworking 6.22절 — 자기 복제 필드가 있다).
 namespace rocks::world_fixture {
 
+// 아래 타입들의 복제 필드가 받은 값을 알릴 때 불린다. type은 필드를 선언한 타입이다. 시험이 끝나면
+// null로 돌려놓는다.
+using ReplicatedHook = void (*)(Object& object, TypeId type, void* user) noexcept;
+ROCKS_WORLDTESTFIXTURES_API void SetReplicatedHook(ReplicatedHook hook, void* user) noexcept;
+
 ROCKS_CLASS()
 class ReplicatedActor : public Actor {
     ROCKS_GENERATED_BODY()
@@ -19,7 +24,15 @@ public:
     explicit ReplicatedActor(Allocator& allocator) noexcept : Actor(allocator) {
     }
 
-    ROCKS_PROPERTY(Replicated) int32 score = 0;
+    // OnAwake가 부른다. 시험이 hook 안에서 일을 벌일 때 쓰고, 끝나면 null로 돌려놓는다.
+    using AwakeHook = Result<void> (*)(ReplicatedActor& actor, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API static void SetAwakeHook(AwakeHook hook, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API Result<void> OnAwake() noexcept override;
+
+    ROCKS_PROPERTY(Replicated, OnReplicated = "OnScore") int32 score = 0;
+
+private:
+    ROCKS_WORLDTESTFIXTURES_API void OnScore() noexcept;
 };
 
 // 자기 복제 필드는 없고 base에만 있다. 이것도 복제 클래스다.
@@ -39,6 +52,13 @@ class ReplicatedComponent : public Component {
 public:
     using Component::Component;
 
+    // OnRegister(awake가 거짓)와 OnAwake가 부른다. 끝나면 null로 돌려놓는다.
+    using StartHook = Result<void> (*)(ReplicatedComponent& component, bool awake,
+                                       void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API static void SetStartHook(StartHook hook, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API Result<void> OnRegister() noexcept override;
+    ROCKS_WORLDTESTFIXTURES_API Result<void> OnAwake() noexcept override;
+
     void OnDestroy(EndPlayReason reason) noexcept override {
         if (onDestroy != nullptr) {
             onDestroy(*this);
@@ -47,10 +67,13 @@ public:
         Component::OnDestroy(reason);
     }
 
-    ROCKS_PROPERTY(Replicated) int32 charge = 0;
+    ROCKS_PROPERTY(Replicated, OnReplicated = "OnCharge") int32 charge = 0;
 
     // 시험이 정리 hook 안에서 부를 것이다.
     ROCKS_NATIVE() void (*onDestroy)(ReplicatedComponent& component) noexcept = nullptr;
+
+private:
+    ROCKS_WORLDTESTFIXTURES_API void OnCharge() noexcept;
 };
 
 ROCKS_CLASS()
@@ -97,7 +120,10 @@ public:
     explicit ReplicatedItem(Allocator&) noexcept {
     }
 
-    ROCKS_PROPERTY(Replicated) int32 count = 0;
+    ROCKS_PROPERTY(Replicated, OnReplicated = "OnCount") int32 count = 0;
+
+private:
+    ROCKS_WORLDTESTFIXTURES_API void OnCount() noexcept;
 };
 
 } // namespace rocks::world_fixture
