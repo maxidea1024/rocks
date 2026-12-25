@@ -1271,6 +1271,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PlumeCutoutUnsupportedFormat";
     case AssetDiagnosticCode::PlumeCutoutDegenerateHull:
         return "PlumeCutoutDegenerateHull";
+    case AssetDiagnosticCode::PlumeMeshLodBindingUnresolved:
+        return "PlumeMeshLodBindingUnresolved";
     case AssetDiagnosticCode::InvalidAnimationComposition:
         return "InvalidAnimationComposition";
     case AssetDiagnosticCode::AnimationCompositionNotPlayable:
@@ -1447,6 +1449,7 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::PlumeSystemCompileWarning:
     case AssetDiagnosticCode::PlumeCutoutUnsupportedFormat:
     case AssetDiagnosticCode::PlumeCutoutDegenerateHull:
+    case AssetDiagnosticCode::PlumeMeshLodBindingUnresolved:
     case AssetDiagnosticCode::EmptyMesh:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:

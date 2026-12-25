@@ -1,4 +1,5 @@
 #include "../../InputActions/Tests/InputAssetScene.h"
+#include "FixedTextShaper.h"
 
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
@@ -3172,39 +3173,13 @@ struct ActionBarEntryView {
     ObjectHandle player;
 };
 
-// 글자마다 고정 폭인 시험 글꼴 서비스다(표시줄 단추 이름).
-class ActionBarShaper final : public ui::TextShaper {
-public:
-    explicit ActionBarShaper(Allocator& allocator) noexcept : allocator_(allocator) {
-    }
-
-    Result<void> Shape(ui::TextLabel& label, const Text& text, float size) noexcept override {
-        TextPersistentView view;
-        if (auto got = text.TryGetPersistentForm(view); !got) {
-            return got;
-        }
-
-        Array<text::TextCluster> clusters(allocator_);
-        for (usize index = 0; index < view.source.ByteCount(); ++index) {
-            if (auto added = clusters.TryPushBack({.byteEnd = index + 1, .advance = 7}); !added) {
-                return added;
-            }
-        }
-
-        return label.SetShapedText(view.source, clusters.View(), {}, size + 4, false);
-    }
-
-private:
-    Allocator& allocator_;
-};
-
 // 엔진 Registry에 소유 플레이어가 정해진 HUD UserWidget을 만들고 트리 root에 표시줄을 둔다. HUD
 // 트리에 시험 글꼴 서비스를 준다(entry 단추 트리가 잇는다 — withShaper가 거짓이면 주지 않는다).
 Result<ObjectHandle> ActionBarMakeHud(ViewportFixture& fixture, RootRef<ui::UserWidget>& root,
                                       ObjectHandle player,
                                       ClassRef<BoundActionButtonWidget> buttons,
                                       bool withShaper = true) noexcept {
-    auto shaper = SharedPtr<ActionBarShaper>::TryMake(fixture.allocator, fixture.allocator);
+    auto shaper = SharedPtr<ui::FixedTextShaper>::TryMake(fixture.allocator, fixture.allocator);
     if (!shaper) {
         return Result<ObjectHandle>::Failure(shaper.Error());
     }

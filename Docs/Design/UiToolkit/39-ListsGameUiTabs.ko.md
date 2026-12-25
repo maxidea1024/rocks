@@ -1,6 +1,6 @@
 ## 39. 갤러리 Lists·Game UI 탭과 창 깜박임(GL1 — 15장 G10·G15)
 
-- 상태: 개정 6(2026-12-04 — GL1d 리뷰 반영, 39.8). 개정 5는 GL1d 구현 완료(39.7). 개정 4는 GL1d 설계, 개정 3은 리뷰 반영(39.6). 개정 2는 GL1a–GL1c 구현 완료(구현 중 정한 것 39.5, 남은 GL1d 39.4), 개정 1은 설계. 이 장이 GL1의 기준이다.
+- 상태: 개정 7(2026-12-25 — 갤러리를 닫을 때의 명시 해제, 39.3.1). 개정 6(2026-12-04 — GL1d 리뷰 반영, 39.8). 개정 5는 GL1d 구현 완료(39.7). 개정 4는 GL1d 설계, 개정 3은 리뷰 반영(39.6). 개정 2는 GL1a–GL1c 구현 완료(구현 중 정한 것 39.5, 남은 GL1d 39.4), 개정 1은 설계. 이 장이 GL1의 기준이다.
 - 문제
   - 15장 G10: 갤러리에 UE "List Widgets" 탭 대응이 없다. Widget 층 전용 부품(UiWidget·UiScreens)을 보는 탭도 없다(16.2절 표의 Lists·Game UI 행은 예약만 있다).
   - 15장 G15: 창 주의 끌기(UE `SWindow::FlashWindow`·`DrawAttention`)가 없다.
@@ -57,6 +57,7 @@ UE는 정수 15개를 목록·타일·트리에 나란히 두고 Add(끝에 더�
 - 글꼴은 `FontTextShaper`를 WidgetTree에 준다.
 - Widget 객체 접근은 호출마다 `ObjectAccessScope(objects.OwnerAccess())`를 연다(입력 콜백 포함 — 핸들로 다시 찾는다, GameHud와 같은 규칙).
 - 행 내용은 `Widget::TakeElement` 결과 Element이다. 해체는 탭이 떨어질 때 21.4절 미룬 해체를 따른다.
+- 갤러리 견본은 자신을 그린 `Application`(캡처·self-test·창)보다 오래 산다. 그래서 `GalleryWindow` 소멸자가 먼저 화면 컨테이너를 비우고(`OnDeactivated`), 호스트가 붙잡은 위젯을 명시로 놓는다(`GameUiSample::ReleaseWidgets` → `GalleryWidgetHost::ReleaseElements` — `OnDestruct`). 화면 Element의 강한 참조는 컨테이너뿐이므로 비우기 전에 모아 쥐었다가 다 놓은 뒤 버린다. 탭을 만들다 실패하면 만들던 함수가 같은 일을 한다. 닫힌 대기열에 통지를 넣다 건너뛰는 일이 없다.
 
 #### 39.3.2 견본 행
 

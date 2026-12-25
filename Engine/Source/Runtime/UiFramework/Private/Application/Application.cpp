@@ -30,13 +30,13 @@ bool IsModifierKey(input::Key key) noexcept {
 Application::Application(Allocator& allocator) noexcept
     : dragCandidates_(allocator), dragCandidateIndex_(allocator), dragDetects_(allocator),
       drags_(allocator), allocator_(allocator), cache_(allocator), hitGrid_(allocator),
-      timers_(allocator), attachments_(allocator), toolTips_(allocator), hover_(allocator),
-      pointerMemory_(allocator), captures_(allocator), pointerButtons_(allocator),
-      focus_(allocator), focusPaths_(allocator), windowFocus_(allocator), modifiers_(allocator),
-      commandScopes_(allocator), pressObservers_(allocator), pendingPressObservers_(allocator),
-      inputPreprocessors_(allocator), pendingInputPreprocessors_(allocator),
-      windowCommands_(allocator), navigationConfigs_(allocator), appStyleName_(allocator),
-      deferredFocus_(allocator), deferredCaptures_(allocator) {
+      attachments_(allocator), toolTips_(allocator), hover_(allocator), pointerMemory_(allocator),
+      captures_(allocator), pointerButtons_(allocator), focus_(allocator), focusPaths_(allocator),
+      windowFocus_(allocator), modifiers_(allocator), commandScopes_(allocator),
+      pressObservers_(allocator), pendingPressObservers_(allocator), inputPreprocessors_(allocator),
+      pendingInputPreprocessors_(allocator), windowCommands_(allocator),
+      navigationConfigs_(allocator), appStyleName_(allocator), deferredFocus_(allocator),
+      deferredCaptures_(allocator) {
     cache_.SetTheme(&theme_);
 }
 
@@ -141,6 +141,7 @@ Application::~Application() noexcept {
     // 소멸자가 넣는 해체 통지는 묶음이 아직 살아 있어 세어 버린다(돌리지 않는다 — 21.4절).
     DetachHostServices();
     root_ = {};
+    ReleaseTimers();
     if (host_) {
         if (const usize dropped = host_->DiscardDeferredTeardown()) {
             Log::Warning(LogUiApplication,
@@ -153,6 +154,7 @@ Application::~Application() noexcept {
     if (host_) {
         // 요소가 묶음을 붙잡아 이 Application보다 오래 살 수 있다 — 소유자를 뗀다.
         host_->SetOwner(nullptr, nullptr);
+        host_->SetAttachmentHandler({});
         (void)host_->DiscardFrameActions();
         (void)host_->DiscardLayoutActions();
         // 해석기를 뗀다(붙은 수를 내린다 — 이 Application이 해석기보다 먼저 사라지는 보통 순서).
@@ -225,6 +227,8 @@ UiHostServices* Application::EnsureHostServices() noexcept {
 
         host_ = Move(made.Value());
         host_->SetOwner(&ApplicationOwnerKind, this);
+        host_->SetAttachmentHandler(Delegate<void(const Element&)>::CreateLambda(
+            [this](const Element& element) noexcept { AdoptTimers(element); }));
         host_->SetFrameTime(frameTime_);
         host_->SetTheme(&theme_, themeRevision_);
         ApplyHostServices();

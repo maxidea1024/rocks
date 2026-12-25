@@ -149,7 +149,9 @@ TEST(UiWidget_AnimationFramesPauseReverseSeekLoopAndRestoreState) {
     CHECK(!bounce.IsReversed() && bounce.CurrentTime() == 0.25f);
     screen->ReleaseElements();
     CHECK(forever.Value()->Status() == WidgetAnimationStatus::Ended);
-    app.SetRoot({});
+    // 앱이 살아 있을 때 놓아야 해체 통지가 전달된다.
+    native.Value().Reset();
+    app.Shutdown();
 }
 
 } // namespace rocks::ui

@@ -683,6 +683,10 @@ protected:
     virtual void OnUiHostServicesChanged() noexcept;
 
 public:
+    // 이 요소가 호스트 있는 트리에 붙을 때마다 그 호스트의 부착 처리기에 알리게 한다(20.3절 —
+    // Application이 타이머를 걸 때 부른다). 한 번 켜면 요소가 사라질 때까지 남는다.
+    void WatchHostAttachment() noexcept;
+
     // 활성 값을 준다. 묶음(BindEnabled)이 있으면 푼다.
     void SetEnabled(bool enabled) noexcept;
     // 활성을 묶는다(Docs/Design/UiToolkit 32.3절 — UE IsEnabled 속성). getter는 보이는 트리의 속성
@@ -965,6 +969,8 @@ private:
     bool clipOverflow_ = false;
     // SetClipBarrier 값이다.
     bool clipBarrier_ = false;
+    // WatchHostAttachment를 불렀는지다.
+    bool watchesHostAttachment_ = false;
     // SetPaintDeferral 값과 SetHostedPopupLayer 표시다(실제 단계는 GetPaintDeferral).
     PaintDeferral paintDeferral_ = PaintDeferral::None;
     bool hostedPopup_ = false;

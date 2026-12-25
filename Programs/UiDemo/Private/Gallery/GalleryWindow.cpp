@@ -53,6 +53,16 @@ GalleryWindow::GalleryWindow(Allocator& allocator, FontText& text, const Gallery
       definitions_(allocator), bindings_(allocator), logSink_(Move(logSink)), config_(config) {
 }
 
+GalleryWindow::~GalleryWindow() noexcept {
+    if (gameUi_.sample) {
+        gameUi_.sample->ReleaseWidgets();
+    }
+
+    if (widgetHost_) {
+        widgetHost_->ReleaseElements();
+    }
+}
+
 Result<SharedPtr<MenuBar>>
 GalleryWindow::BuildMainMenu(Application& app, platform::Window& window,
                              const SharedPtr<DockManager>& area) noexcept {

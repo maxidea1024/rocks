@@ -917,6 +917,8 @@ Result<void> PlumeLinkInterpolatedSpawn(PlumeCompiledScript& spawn,
     }
 
     spawn.eventsWritten = Move(events);
+    // static 변수 기록은 생성 쪽 것 그대로다(갱신 쪽 기록은 입자 갱신 결과에 있다 — 시스템 구역은
+    // 입자 기록을 쓰지 않는다, 10.17.2절).
     spawn.ir = Move(script.Value());
     spawn.vm = Move(vm.Value());
     spawn.optimizeStats = stats;
