@@ -239,8 +239,11 @@ public abstract class TestsModule : ModuleRules
         // The shell WorldSettings class tests (Docs/Design/RocksStrata section 41.3) resolve the project class from a Config test fixture context.
         // The shell lighting build tests (Docs/Design/Ignis section 14.16.10) register the types a lighting build reads, copy the host target
         // profile and make a lighting data asset.
-        ["EditorFramework"] = ["AssetCooker", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Material", "ScriptGame", "ScriptRuntime",
-            "ScriptWorld", "SparksCompiler", "StaticLighting", "Terrain", "WorldTestFixtures"],
+        // The lighting view feed tests (Docs/Design/Ignis section 14.19.8, IG7g5b) adopt a level with baked lighting through the registry
+        // fixture of StaticLightingWorld.
+        ["EditorFramework"] = ["AssetCooker", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Material",
+            "ObjectSerialization", "ScriptGame", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "StaticLighting", "StaticLightingWorld",
+            "Terrain", "Texture", "WorldTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The renderer settings tests register the renderer CVars in a Config test fixture context (Docs/Design/Renderer section 22.9.2).
         // The OS file drop target round trip (Docs/Design/UiToolkit section 36.9).

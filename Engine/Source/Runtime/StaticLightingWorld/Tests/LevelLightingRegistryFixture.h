@@ -661,6 +661,20 @@ struct RegistryScene {
                        bool main = false, AssetId levelAsset = {},
                        int32 streamingCell = NoStreamingCell,
                        SharedPtr<const LevelLightingPayload> payload = {}) noexcept {
+        LevelAdoptOptions options;
+        options.lightingData = lighting != 0 ? FixedId(lighting) : AssetId{};
+        options.levelInstanceGuid = instance;
+        options.levelAsset = levelAsset;
+        options.main = main;
+        options.streamingCell = streamingCell;
+        options.lightingPayload = Move(payload);
+        return AdoptInto(*world, authored, Move(options));
+    }
+
+    // authored Level을 target World로 옮겨 편입한다(실패하면 null). target은 env.types로 만든
+    // 것이다.
+    ObjectHandle AdoptInto(World& target, const AuthoredLevel& authored,
+                           LevelAdoptOptions&& options) noexcept {
         auto bytes =
             SaveObjectGraph(env.allocator, author->Objects(), author->Access(), authored.level);
         if (!bytes) {
@@ -670,14 +684,14 @@ struct RegistryScene {
         Result<RootRef<Object>> loaded = Result<RootRef<Object>>::Failure(ErrorCode::NotFound);
         {
             // 바깥 생성 허가는 읽는 동안만 쥔다(편입은 World API다).
-            auto permit = world->BeginExternalCreation();
+            auto permit = target.BeginExternalCreation();
             if (!permit) {
                 return {};
             }
 
             ObjectGraphLoadOptions load;
             load.worldOnlyCreationKey = permit.Value().CreationKey();
-            loaded = LoadObjectGraph(env.allocator, world->Objects(), env.types, world->Access(),
+            loaded = LoadObjectGraph(env.allocator, target.Objects(), env.types, target.Access(),
                                      bytes.Value().View(), load);
         }
 
@@ -686,14 +700,7 @@ struct RegistryScene {
         }
 
         const ObjectHandle level = loaded.Value().Handle();
-        LevelAdoptOptions options;
-        options.lightingData = lighting != 0 ? FixedId(lighting) : AssetId{};
-        options.levelInstanceGuid = instance;
-        options.levelAsset = levelAsset;
-        options.main = main;
-        options.streamingCell = streamingCell;
-        options.lightingPayload = Move(payload);
-        auto adopted = world->AdoptLevel(Move(loaded.Value()), Move(options));
+        auto adopted = target.AdoptLevel(Move(loaded.Value()), Move(options));
         return adopted ? level : ObjectHandle{};
     }
 

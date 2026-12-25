@@ -237,12 +237,29 @@ public:
         unbuiltLightmapsDirty_ = true;
     }
 
+    // 질의가 걸려 있는지와, 다음 Prepare가 다시 물을지다(시험·진단).
+    bool HasUnbuiltLightmapQuery() const noexcept {
+        return unbuiltLightmapQuery_.find != nullptr;
+    }
+
+    bool WillAskUnbuiltLightmaps() const noexcept {
+        return unbuiltLightmapsDirty_;
+    }
+
     // 보기 모드 Stationary Light Overlap이 셀 광원 목록을 통째로 바꾼다(Docs/Design/Ignis
     // 14.19.4절 — 편집기가 굽기와 같은 배정으로 만든다). 같은 목록이면 아무것도 하지 않는다. 빈
     // 목록은 "광원 0개"이고 "없음"(ClearStationaryLightOverlap, 처음 상태)과 다르다. 다음
     // packet에 실리며, 연결을 다시 붙이면 다시 보낸다. 오류: 할당 실패(앞 목록이 남는다).
     Result<void> SetStationaryLightOverlap(Span<const render::RenderOverlapLight> lights) noexcept;
     void ClearStationaryLightOverlap() noexcept;
+    // 지금 목록이다. 없으면 HasStationaryLightOverlap이 거짓이고 비어 있다.
+    bool HasStationaryLightOverlap() const noexcept {
+        return hasStationaryLightOverlap_;
+    }
+
+    Span<const render::RenderOverlapLight> StationaryLightOverlap() const noexcept {
+        return stationaryLightOverlap_.View();
+    }
 
     // 보기 모드 LightmapTexels가 보일 texel 상태를 통째로 바꾼다(Docs/Design/Ignis 14.19.6절).
     // 상태를 복사하므로 sources는 부르는 동안만 살면 된다. 목록에 없는 atlas는 "모름"으로 보인다.
@@ -255,6 +272,11 @@ public:
 
     void ClearLightmapTexelMarks() noexcept {
         (void)lightmapTexels_.Set({});
+    }
+
+    // 가진 atlas 수다(시험·진단).
+    usize LightmapTexelAtlasCount() const noexcept {
+        return lightmapTexels_.AtlasCount();
     }
 
     // --- 연결(RenderSceneConnection이 부른다) ---

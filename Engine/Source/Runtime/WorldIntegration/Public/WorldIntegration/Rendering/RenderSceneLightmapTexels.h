@@ -37,6 +37,10 @@ public:
     Result<void> Build(const RenderSceneConnection& connection, FrameArena& arena,
                        render::SceneChangeList& out) noexcept;
 
+    usize AtlasCount() const noexcept {
+        return atlases_.Size();
+    }
+
     // 앞 Build의 packet이 받아들여졌는지다. 거부되면 다음 Build가 다시 싣는다.
     void Commit(bool accepted) noexcept;
 
