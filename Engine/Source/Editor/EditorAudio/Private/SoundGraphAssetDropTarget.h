@@ -74,7 +74,6 @@ private:
     Plan PlanPin(const GraphPinRef& pin, Guid graph) noexcept;
     // 끄는 Patch가 이 Patch를(다른 Patch를 거쳐서라도) 부르는지다. 저장된 색인을 본다.
     bool CallsThisPatch(const ui::DragEvent& event) noexcept;
-    Result<bool> FindThisPatch() noexcept;
 
     soundgraph::SoundGraphDroppedAssets Dropped() const noexcept;
     bool DropOnPin(const GraphPinRef& pin, Guid graph) noexcept;

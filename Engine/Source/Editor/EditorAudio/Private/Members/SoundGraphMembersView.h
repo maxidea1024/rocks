@@ -6,6 +6,7 @@
 
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Move.h>
 #include <Core/Result.h>
 #include <GraphView/GraphViewModelListener.h>
 #include <Localization/Text.h>
@@ -129,6 +130,12 @@ public:
         return menu_.Get();
     }
 
+    // 고른 멤버나 그 노드가 바뀌었을 수 있을 때마다 부른다(원인을 가리지 않는다 — 고르기, 풀기,
+    // 다시 채우기). 부른 쪽이 앞의 것과 견준다. Stop이 뗀다.
+    void SetOnSelectionChanged(Delegate<void()>&& handler) noexcept {
+        onSelectionChanged_ = Move(handler);
+    }
+
     // 고른 멤버의 키다(없으면 NoSoundGraphMemberKey).
     uint64 SelectedKey() const noexcept;
     // 멤버를 고른다. 그래프 선택은 비운다.
@@ -174,6 +181,7 @@ private:
     bool IsRenaming() const noexcept;
     void OnTreeSelectionChanged(ui::SelectionCause cause) noexcept;
     void SelectSilently(uint64 key) noexcept;
+    void NotifySelection() const noexcept;
     void BeginRename(uint64 key, uint32 user) noexcept;
     void RenameSelected() noexcept;
     void DuplicateSelected() noexcept;
@@ -211,6 +219,7 @@ private:
     SharedPtr<ui::TreeView> tree_;
     SharedPtr<ui::MenuAnchor> menu_;
     SharedPtr<ui::CommandList> commands_;
+    Delegate<void()> onSelectionChanged_{};
     // 문맥 메뉴를 연 줄이다.
     uint64 menuKey_ = NoSoundGraphMemberKey;
     // 줄이 생기면 이름 편집을 열 멤버다.

@@ -80,7 +80,9 @@ struct EditorScene {
 
         auto token = preview.extensions.RegisterAssetDetails(
             {.make = editor::AssetDetailsFactory::CreateLambda(
-                 [this](const editor::AssetDetailsArgs&) noexcept { return MakeDetails(); })});
+                 [this](const editor::AssetDetailsArgs& args) noexcept {
+                     return detailsFactory.IsBound() ? detailsFactory.Execute(args) : MakeDetails();
+                 })});
         if (!token) {
             return false;
         }
@@ -120,7 +122,8 @@ struct EditorScene {
                                                        .shaper = SharedPtr<ui::TextShaper>(shaper)},
                                            .graphs = withGraphs ? &graphs : nullptr,
                                            .graphCommands = withGraphs ? &graphCommands : nullptr,
-                                           .bindings = &commands.Bindings()};
+                                           .bindings = &commands.Bindings(),
+                                           .window = hostWindow};
         return preview.extensions.MakeAssetEditor(type, args);
     }
 
@@ -195,6 +198,10 @@ struct EditorScene {
     editor::CommandSetToken graphToken;
     editor::SoundGraphEditorRegistration registration;
     editor::ShellExtensionToken details;
+    // 주면 대역 대신 이 세부 내용을 쓴다(Register 앞뒤 어느 때나).
+    editor::AssetDetailsFactory detailsFactory;
+    // 편집기가 알림을 띄울 창 서비스다.
+    editor::AssetEditorWindow* hostWindow = nullptr;
     uint32 detailsMade = 0;
     uint32 detailsReleased = 0;
     bool ready = false;

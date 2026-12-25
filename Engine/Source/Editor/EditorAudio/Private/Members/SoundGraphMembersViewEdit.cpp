@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../EditorAudioLog.h"
+#include "SoundGraphMemberNameText.h"
 #include "SoundGraphMembersView.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -46,14 +47,6 @@ constexpr TextLiteral ShowNodesToolTip =
     Loc("SoundGraphEditor.Members.ShowNodesToolTip",
         "Selects the nodes of this member and shows them in the graph.");
 
-constexpr TextLiteral EmptyNameText =
-    Loc("SoundGraphEditor.Members.EmptyName", "The name cannot be empty");
-constexpr TextLiteral LongNameText =
-    Loc("SoundGraphEditor.Members.LongName", "The name is too long");
-constexpr TextLiteral TakenNameText =
-    Loc("SoundGraphEditor.Members.TakenName", "Another member already uses this name");
-constexpr TextLiteral ReservedNameText = Loc("SoundGraphEditor.Members.ReservedName",
-                                             "This name is reserved for the audio channel pins");
 constexpr TextLiteral UnreadableNamesText =
     Loc("SoundGraphEditor.Members.UnreadableNames",
         "The names of this graph could not be read; see the log");
@@ -61,23 +54,6 @@ constexpr TextLiteral UnreadableNamesText =
 // 노드가 이미 있는 자리에서 비키는 거리와 그 횟수다.
 constexpr float SpotStep = 32.0f;
 constexpr uint32 MaxSpotSteps = 64;
-
-Text NameRejectText(SoundGraphMemberNameReject reject) noexcept {
-    switch (reject) {
-    case SoundGraphMemberNameReject::Empty:
-        return Text(EmptyNameText);
-    case SoundGraphMemberNameReject::TooLong:
-        return Text(LongNameText);
-    case SoundGraphMemberNameReject::Taken:
-        return Text(TakenNameText);
-    case SoundGraphMemberNameReject::Reserved:
-        return Text(ReservedNameText);
-    case SoundGraphMemberNameReject::None:
-        break;
-    }
-
-    return Text();
-}
 
 bool IsUnused(Span<const SoundGraphMemberNode> nodes) noexcept {
     for (const SoundGraphMemberNode& node : nodes) {
@@ -192,7 +168,7 @@ bool SoundGraphMembersView::VerifyName(uint64 key, StringView text, Text& error)
         return true;
     }
 
-    error = NameRejectText(reject);
+    error = SoundGraphMemberNameRejectText(reject);
     return false;
 }
 

@@ -14,20 +14,6 @@ namespace rocks::soundgraph {
 
 namespace {
 
-// 호출 노드가 부르는 Patch id다(속성을 읽을 수 없으면 0 — OOM은 오류).
-Result<Guid> ReadPatchId(const nodegraph::GraphNode& node, Allocator& allocator) noexcept {
-    auto reader = nodegraph::NodePropertyReader::Open(
-        allocator, node.properties.bytes.View(), GeneratedType<SoundPatchProperties>::Schema());
-    auto patch =
-        reader ? reader.Value().ReadGuid("patch", Guid{}) : Result<Guid>::Failure(reader.Error());
-    if (!patch) {
-        return patch.Error() == ErrorCode::OutOfMemory ? Result<Guid>::Failure(patch.Error())
-                                                       : Result<Guid>::Success(Guid{});
-    }
-
-    return patch;
-}
-
 // interface 핀의 호출 노드 핀 방향이다.
 nodegraph::PinDirection PatchPinDirection(const SoundPatchInterfacePin& pin) noexcept {
     return pin.output ? nodegraph::PinDirection::Output : nodegraph::PinDirection::Input;
@@ -223,6 +209,19 @@ private:
 
 } // namespace
 
+Result<Guid> ReadSoundPatchId(Span<const uint8> properties, Allocator& allocator) noexcept {
+    auto reader = nodegraph::NodePropertyReader::Open(
+        allocator, properties, GeneratedType<SoundPatchProperties>::Schema());
+    auto patch =
+        reader ? reader.Value().ReadGuid("patch", Guid{}) : Result<Guid>::Failure(reader.Error());
+    if (!patch) {
+        return patch.Error() == ErrorCode::OutOfMemory ? Result<Guid>::Failure(patch.Error())
+                                                       : Result<Guid>::Success(Guid{});
+    }
+
+    return patch;
+}
+
 Result<bool> ReadSoundPatchNode(const nodegraph::GraphNode& node, const SoundGraphCatalog& catalog,
                                 Allocator& allocator, Guid& patch) noexcept {
     patch = Guid{};
@@ -231,7 +230,7 @@ Result<bool> ReadSoundPatchNode(const nodegraph::GraphNode& node, const SoundGra
         return Result<bool>::Success(false);
     }
 
-    auto called = ReadPatchId(node, allocator);
+    auto called = ReadSoundPatchId(node.properties.bytes.View(), allocator);
     if (!called) {
         return Result<bool>::Failure(called.Error());
     }
@@ -265,7 +264,7 @@ Result<void> RefreshSoundGraphPatchNodes(const nodegraph::GraphReadView& view,
                 continue;
             }
 
-            auto patch = ReadPatchId(node, allocator);
+            auto patch = ReadSoundPatchId(node.properties.bytes.View(), allocator);
             if (!patch) {
                 return Result<void>::Failure(patch.Error());
             }

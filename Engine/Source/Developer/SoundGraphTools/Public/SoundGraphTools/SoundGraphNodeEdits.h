@@ -60,6 +60,11 @@ ChangeSoundGraphMemberType(const SoundGraphMemberEditContext& context,
                            const nodegraph::GraphDocumentLayout& layout,
                            nodegraph::GraphCommandList& list) noexcept;
 
+// Patch 노드의 속성 Record가 부르는 SoundGraphPatch 에셋 id다. 고르지 않았거나 읽을 수 없는
+// Record면 0이다. 오류: 할당 실패.
+ROCKS_SOUNDGRAPHTOOLS_API Result<Guid> ReadSoundPatchId(Span<const uint8> properties,
+                                                        Allocator& allocator) noexcept;
+
 // Patch 노드 node가 patch를 부르게 하는 속성 Record를 돌려준다(핀 사본과 기본값은 patch의 실제
 // interface다). patch가 0이면 핀이 없다. 키는 같고 방향이나 타입이 바뀌는 핀의 정리 명령은 list에
 // 더한다. 속성보다 먼저 실행한다(RefreshSoundGraphPatchNodes와 같은 규칙). 나머지 사라지는 핀의
