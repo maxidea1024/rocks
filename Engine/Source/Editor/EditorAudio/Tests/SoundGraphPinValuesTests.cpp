@@ -402,7 +402,7 @@ TEST(EditorAudio_SoundGraphClipPinName) {
     const Guid constant{SoundNodeHigh, 5};
     nodegraph::GraphCommandList add(scene.allocator);
     soundgraph::SoundConstantProperties clip(scene.preview.sounds.ObjectAllocator());
-    clip.clipAsset = FixedId(RampId).value;
+    clip.clipAsset = FixedId(RampId);
     nodegraph::GraphNode node(scene.allocator);
     node.id = constant;
     node.type = scene.preview.sounds.Intern("Sound.Constant.Clip");

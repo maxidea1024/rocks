@@ -232,7 +232,7 @@ TEST(EditorAudio_SoundGraphLivePinKinds) {
     REQUIRE(scene.ready && scene.Register() && scene.MakeRamp());
     SoundScene& sounds = scene.preview.sounds;
     soundgraph::SoundConstantProperties clip(sounds.ObjectAllocator());
-    clip.clipAsset = FixedId(RampId).value;
+    clip.clipAsset = FixedId(RampId);
     soundgraph::SoundConstantProperties half(sounds.ObjectAllocator());
     half.floatValue = 0.5f;
     scene.asset = FixedId(GraphId);
