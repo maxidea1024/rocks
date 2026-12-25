@@ -3684,6 +3684,10 @@
       "source": "CustomDepth",
       "context": "rocks::material::SceneTextureId::CustomDepth DisplayName"
     },
+    "92b49708-4d2b-c158-8bf5-9714f7c820e5": {
+      "source": "Toon Profile",
+      "context": "rocks::material::MaterialConstantOp::ToonProfile DisplayName"
+    },
     "92e02e01-fd2d-5c29-db30-550be3126ca9": {
       "source": "Bit Shift Right",
       "context": "rocks::material::OperatorKind::BitShiftRight DisplayName"
