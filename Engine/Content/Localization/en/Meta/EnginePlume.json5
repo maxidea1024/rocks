@@ -232,10 +232,6 @@
       "source": "Lock Desired Age to Seek Delta",
       "context": "rocks::EffectComponent::lockDesiredAgeToSeekDelta DisplayName"
     },
-    "b9128378-0171-a801-e9e2-707a9ff14f2f": {
-      "source": "Parameters",
-      "context": "Category Parameters"
-    },
     "b9959246-770c-c005-93f2-8743e65c01ef": {
       "source": "Effect Attach Location",
       "context": "rocks::EffectAttachLocation DisplayName"

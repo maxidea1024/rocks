@@ -116,6 +116,10 @@
       "source": "Linear",
       "context": "rocks::WaveTableEntryCurve::Linear DisplayName"
     },
+    "081b93cc-3e14-62b3-4f66-8a9adea09a71": {
+      "source": "Mix Bus Send Settings",
+      "context": "rocks::MixBusSendSettings DisplayName"
+    },
     "08e74bce-e8ae-7d63-5aba-df70495f8b93": {
       "source": "SCurve",
       "context": "rocks::WaveTableEntryCurve::SCurve DisplayName"
@@ -127,6 +131,10 @@
     "09e27da3-571d-f4c2-250b-5bcba0d29097": {
       "source": "Sin",
       "context": "rocks::WaveTableEntryCurve::Sin DisplayName"
+    },
+    "09eb662a-be9b-3558-935a-2d36e7b4b6ff": {
+      "source": "Low Pass Enabled",
+      "context": "rocks::MixBusSendSettings::lowPassEnabled DisplayName"
     },
     "0a160c0b-1c75-52b9-66a8-de4c4f958315": {
       "source": "Maximum",
@@ -215,6 +223,10 @@
     "1093f55b-7f9a-064e-3b45-4bf037a998e9": {
       "source": "Surround Rear Channel Flip",
       "context": "rocks::BusConvolutionReverbPreset::rearFlip DisplayName"
+    },
+    "10da76f8-fbfe-9669-5cff-3cf20c4fc351": {
+      "source": "Send Level Min",
+      "context": "rocks::MixBusSendSettings::minLevel DisplayName"
     },
     "11520f11-141a-4f09-e761-08302dc2df68": {
       "source": "Stage",
@@ -356,10 +368,6 @@
       "source": "Volume Scale Mode",
       "context": "rocks::SoundConcurrencySettings::volumeScaleMode DisplayName"
     },
-    "1d5f0eab-df24-5518-876c-06f58e63b97d": {
-      "source": "Send Distance Max",
-      "context": "rocks::MixBusSend::maxDistance DisplayName"
-    },
     "1e097330-6eae-e33a-8671-b7dde457d161": {
       "source": "Focus Azimuth",
       "context": "rocks::AttenuationSettings::focusAzimuth DisplayName"
@@ -424,10 +432,6 @@
       "source": "Cone Offset",
       "context": "rocks::AttenuationSettings::coneOffset DisplayName"
     },
-    "222e020b-8ef2-a0a9-8261-904773186a7d": {
-      "source": "Send Level",
-      "context": "rocks::MixBusSend::level DisplayName"
-    },
     "223d15dc-d6d5-b95e-0687-d29672b5d9fa": {
       "source": "Bit Depth",
       "context": "rocks::WaveTableBankEntry::bitDepth DisplayName"
@@ -460,6 +464,10 @@
       "source": "Custom Send Level Curve",
       "context": "rocks::SignalBusSend::levelCurve DisplayName"
     },
+    "25c9cbca-b1b7-f1b8-4e31-131954183872": {
+      "source": "Send Stage",
+      "context": "rocks::MixBusSendSettings::stage DisplayName"
+    },
     "260259c5-874f-fc85-ab35-984a06ac7aab": {
       "source": "Non Spatialized Distance Max",
       "context": "rocks::AttenuationSettings::nonSpatializedRadiusStart DisplayName"
@@ -483,10 +491,6 @@
     "27a35a14-c068-5cd5-33d8-e91e5ae3d1d1": {
       "source": "Low Pass Filter Frequency",
       "context": "rocks::SoundCategory::lowPassFrequency DisplayName"
-    },
-    "27ab3b4a-ad02-d98c-8c05-d4131f9a7547": {
-      "source": "HPF Cutoff",
-      "context": "rocks::MixBusSend::highPassHz DisplayName"
     },
     "27b5d39f-fe34-f435-4e52-4cd0e2c850ed": {
       "source": "None",
@@ -656,6 +660,14 @@
       "source": "Dry Level Modulators",
       "context": "rocks::MixBus::dryLevelModulators DisplayName"
     },
+    "34734bec-bcae-7bb0-a5d3-3a4ee53e180c": {
+      "source": "Disable Send Level Clamp",
+      "context": "rocks::MixBusSendSettings::disableLevelClamp DisplayName"
+    },
+    "34831fd0-fe04-cae9-960e-b1be003bd1b5": {
+      "source": "Send Distance Min",
+      "context": "rocks::MixBusSendSettings::minDistance DisplayName"
+    },
     "35290232-17bb-8fd3-7e22-16e4f4d9f90e": {
       "source": "Reverb Send Distance Min",
       "context": "rocks::AttenuationSettings::reverbDistanceMin DisplayName"
@@ -699,10 +711,6 @@
     "39f57f4b-4169-cca0-7f02-0dd000b51a2a": {
       "source": "Fade Out Time",
       "context": "rocks::MixSnapshot::fadeOutTime DisplayName"
-    },
-    "3a71b97c-2943-5511-5946-f80bd44eb82b": {
-      "source": "Disable Send Level Clamp",
-      "context": "rocks::MixBusSend::disableLevelClamp DisplayName"
     },
     "3ac8bd46-1ba1-56d3-80bc-30f165575a29": {
       "source": "Custom",
@@ -908,9 +916,17 @@
       "source": "Frames 1024",
       "context": "rocks::ConvolutionBlockSize::Frames1024 DisplayName"
     },
+    "4e85a277-c152-7622-358a-ca992b57ebae": {
+      "source": "Send Level Control Method",
+      "context": "rocks::MixBusSendSettings::levelMethod DisplayName"
+    },
     "4f0619f4-83a4-ce19-3ae7-bda3d5f20900": {
       "source": "Subtitle used only for this speaker and these listeners.",
       "context": "rocks::DialogueContextMapping::text Help"
+    },
+    "4f417679-3d80-e5aa-d884-18d7dee0204b": {
+      "source": "High Pass Enabled",
+      "context": "rocks::MixBusSendSettings::highPassEnabled DisplayName"
     },
     "4f43a64f-f1b5-cd25-0f1d-e218dca04435": {
       "source": "Decay HF Ratio",
@@ -952,6 +968,10 @@
       "source": "Cutoff Frequency",
       "context": "rocks::BusEqBand::frequency DisplayName"
     },
+    "51460056-f499-d992-aadd-44f02445a544": {
+      "source": "LPF Cutoff",
+      "context": "rocks::MixBusSendSettings::lowPassHz DisplayName"
+    },
     "51b25bc4-f7c0-eef4-b66a-1e26153b6f8a": {
       "source": "Bus Eq Preset",
       "context": "rocks::BusEqPreset DisplayName"
@@ -967,6 +987,10 @@
     "52267fea-2b44-bb6d-1920-d64f26d3c05e": {
       "source": "Auto Disable",
       "context": "rocks::MixBus::autoDisable DisplayName"
+    },
+    "527e5177-a68e-2645-7b08-2dedfe44ba7d": {
+      "source": "HPF Cutoff",
+      "context": "rocks::MixBusSendSettings::highPassHz DisplayName"
     },
     "5305d6ab-cd67-83b7-c462-11fec7b27bd8": {
       "source": "Sin Full",
@@ -1116,10 +1140,6 @@
       "source": "Bus Convolution Reverb Preset",
       "context": "rocks::BusConvolutionReverbPreset DisplayName"
     },
-    "60560884-e0cc-4916-560b-de9de6661a5f": {
-      "source": "Send Level Max",
-      "context": "rocks::MixBusSend::maxLevel DisplayName"
-    },
     "60b6915a-1c14-9d54-fdce-2bd70db0833a": {
       "source": "Signal Bus Send",
       "context": "rocks::SignalBusSend DisplayName"
@@ -1176,10 +1196,6 @@
       "source": "Max Count",
       "context": "rocks::SoundConcurrencySettings::maxCount DisplayName"
     },
-    "63ae7e30-4488-2d4a-9745-7340a1fe790d": {
-      "source": "Send Level Min",
-      "context": "rocks::MixBusSend::minLevel DisplayName"
-    },
     "653d4c29-07e0-6dfb-cf6f-cc5dd0e90fc3": {
       "source": "Focus Release Interp Speed",
       "context": "rocks::AttenuationSettings::focusReleaseInterpSpeed DisplayName"
@@ -1224,6 +1240,10 @@
       "source": "Dialogue Voice",
       "context": "rocks::DialogueVoice DisplayName"
     },
+    "66e395df-9162-10fa-1db5-4f1e98cac1e7": {
+      "source": "Send Level",
+      "context": "rocks::MixBusSendSettings::level DisplayName"
+    },
     "66f53d49-fa54-9690-f06e-5c8db7fbea2e": {
       "source": "Bus Dynamics Type",
       "context": "rocks::BusDynamicsType DisplayName"
@@ -1255,10 +1275,6 @@
     "68ab3c40-0d77-7fde-2dca-686f3808b2dc": {
       "source": "Sound Source",
       "context": "rocks::SoundSource DisplayName"
-    },
-    "68bd4470-1997-5dcd-4598-3c2ebfdb2750": {
-      "source": "LPF Cutoff",
-      "context": "rocks::MixBusSend::lowPassHz DisplayName"
     },
     "693408c6-685f-83fa-5336-2bbd34c3c967": {
       "source": "Text",
@@ -1447,10 +1463,6 @@
     "77808b6e-74c8-549f-ce17-1ddb17d71cd6": {
       "source": "Unit Range",
       "context": "rocks::ControlBipolarParameter::unitRange DisplayName"
-    },
-    "77cf4a62-335f-75e7-2b22-893eb1013846": {
-      "source": "Send Stage",
-      "context": "rocks::MixBusSend::stage DisplayName"
     },
     "78769f7d-6740-d734-70eb-deedee9a2a16": {
       "source": "Custom Attenuation Curve",
@@ -2056,10 +2068,6 @@
       "source": "Attenuation (Reverb)",
       "context": "Category Attenuation (Reverb)"
     },
-    "acf2c350-79f8-b441-c026-7bd3ad269455": {
-      "source": "Low Pass Enabled",
-      "context": "rocks::MixBusSend::lowPassEnabled DisplayName"
-    },
     "ad157861-4c14-d48b-349f-99cc80490060": {
       "source": "Custom Priority Attenuation Curve",
       "context": "rocks::AttenuationSettings::customPriorityAttenuationCurve DisplayName"
@@ -2148,10 +2156,6 @@
       "source": "Streamed Payload",
       "context": "rocks::SoundClip::streamedPayload DisplayName"
     },
-    "b6c24794-ddf9-8788-ec36-f901c623292f": {
-      "source": "High Pass Enabled",
-      "context": "rocks::MixBusSend::highPassEnabled DisplayName"
-    },
     "b6ce6188-8646-8dd6-d51c-8519f81cb070": {
       "source": "Bus Sends",
       "context": "rocks::AttenuationSettings::busSends DisplayName"
@@ -2168,6 +2172,10 @@
       "source": "Sample Rate",
       "context": "rocks::SoundClip::sampleRate DisplayName"
     },
+    "b9187015-1160-dfe4-1d06-682e40450149": {
+      "source": "Send Distance Max",
+      "context": "rocks::MixBusSendSettings::maxDistance DisplayName"
+    },
     "ba02792c-9520-89e5-d0af-c62f5ecf7d10": {
       "source": "Sample Rate",
       "context": "rocks::ImpulseResponse::sampleRate DisplayName"
@@ -2179,10 +2187,6 @@
     "bacc9c62-4202-f96a-04c6-c2e88cb810a4": {
       "source": "Pitch Adjuster",
       "context": "rocks::MixCategoryAdjuster::pitch DisplayName"
-    },
-    "bb58dbef-f09f-2b15-62a5-7bb76c99ec82": {
-      "source": "Send Level Control Method",
-      "context": "rocks::MixBusSend::levelMethod DisplayName"
     },
     "bba49598-d0da-768e-791e-3a2ce29392bd": {
       "source": "Source Channels",
@@ -2656,6 +2660,10 @@
       "source": "Force Inline",
       "context": "rocks::SoundLoadingBehavior::ForceInline DisplayName"
     },
+    "e7a25ba1-a7b2-6e66-61b0-e30a678850b7": {
+      "source": "Send Level Max",
+      "context": "rocks::MixBusSendSettings::maxLevel DisplayName"
+    },
     "e8b81511-b24e-fdb8-ed3a-3fa9556562cb": {
       "source": "Int 24",
       "context": "rocks::SoundSourceStorage::Int24 DisplayName"
@@ -2915,10 +2923,6 @@
     "fc947c54-e346-4cec-9c75-9bb14c193a40": {
       "source": "Response",
       "context": "Category Response"
-    },
-    "fd46f151-d536-f71c-801d-b16953fcba9c": {
-      "source": "Send Distance Min",
-      "context": "rocks::MixBusSend::minDistance DisplayName"
     },
     "fe236247-c491-a699-2f8b-5e9367ffdcbc": {
       "source": "Mean Squared",

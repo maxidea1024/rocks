@@ -168,10 +168,6 @@
       "source": "Frequency",
       "context": "rocks::CameraShakeOscillator::frequency DisplayName"
     },
-    "1a28db63-cd25-4052-0804-ea587de97015": {
-      "source": "Attenuation",
-      "context": "Category Attenuation"
-    },
     "1aa50cc5-d521-af40-c4b3-e42888604ad6": {
       "source": "Default Ortho Width",
       "context": "rocks::CameraDirector::defaultOrthoWidth_ DisplayName"
