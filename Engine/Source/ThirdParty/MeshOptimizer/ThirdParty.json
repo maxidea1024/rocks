@@ -54,6 +54,5 @@
   "notes": [
     "Mesh simplification, vertex order, clustering and cluster grouping for the MeshReduction module (Docs/Design/Polyte section 2.1, decision PYD1). Only MeshReduction links this library: the library keeps the allocator functions in process-wide state (meshopt_setAllocator).",
     "The imported sources use only sqrtf of the C math library, so the results do not depend on the host CRT; the build keeps -ffp-contract=off."
-  ],
-  "modifications": []
+  ]
 }
