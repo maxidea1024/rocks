@@ -1,0 +1,21 @@
+// 빈 page 목록을 모든 page로 채우는 CS다(엔진 셰이더 타입 GlobalDistanceFieldInitializeCompute —
+// Docs/Design/Renderer 37.5c절 3.3, UE InitPageFreeListCS). word 0이 수이고 묶음 수는 감싸 낸다(WrapGroupCount).
+// root 상수 GlobalDistanceFieldInitializeRoot: initializeControl = (page 수, 0, 0, 0).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Shared/GlobalDistanceFieldLayout.h"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldInitializeParameters.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldInitializeConstants.rsh"
+
+[numthreads(64, 1, 1)]
+void GlobalDistanceFieldInitializeCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, GlobalDistanceFieldPageGroupSize);
+    const uint count = GlobalDistanceFieldInitializeRoot.initializeControl.x;
+    if (index == 0u) {
+        globalFieldFreePagesOutput.Store(0u, count);
+    }
+
+    if (index < count) {
+        globalFieldFreePagesOutput.Store(4u + index * 4u, index);
+    }
+}

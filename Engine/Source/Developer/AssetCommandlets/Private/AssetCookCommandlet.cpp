@@ -229,12 +229,21 @@ Result<void> AppendConfigField(StringBuilderBase& out, const CookConfigFailure& 
                    ? out.TryAppendFormat("invalid audioCook.{}", AudioCookFieldNames[failure.index])
                    : out.TryAppend("invalid audioCook");
     }
+
     case CookConfigField::LayeredBudget:
         return failure.index == 0
                    ? out.TryAppendFormat("invalid shaderSettings.layeredBytesPerPixel ({} to {})",
                                          LayeredMinBytesPerPixel, LayeredMaxBytesPerPixel)
                    : out.TryAppendFormat("invalid shaderSettings.layeredClosuresPerPixel (1 to {})",
                                          LayeredMaxClosuresPerPixel);
+    case CookConfigField::MeshDistanceFields:
+        return failure.index == 0
+                   ? out.TryAppendFormat("invalid meshDistanceFields.maxMeshResolution ({} to {})",
+                                         MeshDistanceFieldMinResolution,
+                                         MeshDistanceFieldMaxResolution)
+                   : out.TryAppendFormat("invalid meshDistanceFields.voxelDensity (above 0, up to "
+                                         "{})",
+                                         MeshDistanceFieldMaxVoxelDensity);
     case CookConfigField::RequiredAsset: {
         // item은 EngineRequiredAssetField다(10.4절 결정 1).
         constexpr const char* RequiredAssetFieldNames[] = {"path", "id", "type"};
@@ -244,6 +253,7 @@ Result<void> AppendConfigField(StringBuilderBase& out, const CookConfigFailure& 
             "invalid requiredAssets[{}].{}", failure.index,
             failure.item < RequiredAssetFieldCount ? RequiredAssetFieldNames[failure.item] : "?");
     }
+
     case CookConfigField::RenderPaths:
         return out.TryAppendFormat(
             "invalid renderPaths[{}] (ForwardPlus, Deferred or DeferredLayered, once each)",

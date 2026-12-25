@@ -456,7 +456,15 @@ enum class AssetDiagnosticCode : uint16 {
     InvalidAbilityCue,
     // 같은 태그를 맡은 연출 에셋이 또 있다(Docs/Design/Abilities 8.5절 — 오류). related는 그
     // 에셋이다. 쿠킹하는 쪽마다 이 진단을 받는다.
-    DuplicateAbilityCueTag
+    DuplicateAbilityCueTag,
+    // Polyte 쿠킹(Docs/Design/Polyte 3.6절). 모두 경고이고 앞의 둘은 메시를 보통 메시로 쿠킹한다.
+    // 한 cluster에 섹션이 지나치게 많이 모였다.
+    PolyteTooManyMaterials,
+    // page나 계층이 지나치게 많거나(setting 0) 위치를 격자에 담을 수 없게 크다(setting 1).
+    PolyteTooLarge,
+    // 가장 거친 단계의 cluster가 지나치게 많이 남았다. 떨어진 조각이 많아 멀리서도 삼각형이 줄지
+    // 않는 메시다(setting = cluster 수).
+    PolyteUnreducible
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

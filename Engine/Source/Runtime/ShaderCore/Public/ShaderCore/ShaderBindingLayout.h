@@ -107,15 +107,16 @@ enum class ShaderResourceShape : uint8 {
 inline constexpr uint32 ShaderResourceShapeCount = 13;
 
 // typed 자원(텍스처·typed buffer·storage image)과 정점 입력의 원소 기본 타입이다(v3). unorm·snorm은
-// Float다.
+// Float다. Uint64는 텍스처와 storage image만 쓴다.
 enum class ShaderComponentType : uint8 {
     None = 0,
     Float = 1,
     Int = 2,
-    Uint = 3
+    Uint = 3,
+    Uint64 = 4
 };
 
-inline constexpr uint32 ShaderComponentTypeCount = 4;
+inline constexpr uint32 ShaderComponentTypeCount = 5;
 
 // 상수 버퍼 멤버 하나다(5항 오프셋 검사의 입력).
 struct ShaderBindingMember {

@@ -483,9 +483,9 @@ TEST(PhysicsAssetCook_TransformWarningAndMargin) {
                        defaults, scene.allocator));
 }
 
-// 9.9.3절 PH9e4: cookKey는 쿠킹 형상 형식 전체(판·commit·patch·schema·축·단위·margin)다 — 정적
-// 메시 처리기와 같은 키, margin 두 칸은 각각 키를 바꾸고 다른 물리 값은 바꾸지 않는다. 무효 설정은
-// 거부하고 앞 값을 둔다.
+// 9.9.3절 PH9e4: cookKey는 쿠킹 형상 형식 전체(판·commit·patch·schema·축·단위·margin)다. 정적
+// 메시 처리기는 여기에 빌드 규칙의 버전들을 더한다. margin 두 칸은 각각 키를 바꾸고 다른 물리 값은
+// 바꾸지 않는다. 무효 설정은 거부하고 앞 값을 둔다.
 TEST(PhysicsAssetCook_SettingsKeyIsCookedFormat) {
     SystemAllocator allocator;
     AssetIndexEntry entry(allocator);
@@ -517,10 +517,13 @@ TEST(PhysicsAssetCook_SettingsKeyIsCookedFormat) {
     StaticMeshCookProcessor meshDefaults;
     const PhysicsSettings base;
     CHECK(keyOf(defaults) == expectedKey(base));
-    CHECK(keyOf(meshDefaults) == expectedKey(base));
 
     PhysicsSettings fraction;
     fraction.collisionMarginFraction = ProjectMarginFraction;
+    StaticMeshCookProcessor meshFraction;
+    REQUIRE(meshFraction.SetPhysicsSettings(fraction));
+    CHECK(keyOf(meshDefaults) != keyOf(meshFraction));
+    CHECK(keyOf(meshDefaults) != keyOf(defaults));
     PhysicsAssetCookProcessor fractionOnly;
     REQUIRE(fractionOnly.SetPhysicsSettings(fraction));
     PhysicsSettings marginMax;

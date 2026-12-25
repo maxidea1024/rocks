@@ -1,0 +1,44 @@
+// Radia 카드 캡처의 Polyte 판이다(머티리얼 셰이더 타입 PolyteRadiaCardVertex·PolyteRadiaCardPixel —
+// Docs/Design/Polyte 5.8.4절). 대상과 값은 RadiaCardCapture.rsf와 같다. 그리기 하나가 목록 하나이고
+// (MeshPassPolyteCorner.rsh), 목록은 bin의 섹션을 모두 갖는다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+// 정점 입력 Polyte가 타일 대신 삼각형을 그린다.
+#define MESH_PASS_POLYTE_RASTER 1
+#define MESH_PASS_POLYTE_EVERY_SECTION 1
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteClusterListParameters.rsh"
+#include "/Engine/Private/BasePass/MeshPassPolyteCorner.rsh"
+#include "/Engine/Private/Radia/RadiaCardSurface.rsh"
+
+// TEXCOORD15는 이 pass에서 비어 있다(StaticMeshVertexInput.rsh의 배치).
+struct PolyteRadiaCardVaryings {
+    VertexInputVaryings vertex;
+    nointerpolation uint side : TEXCOORD15;
+};
+
+PolyteRadiaCardVaryings PolyteRadiaCardVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    const MeshPassPolyteCorner corner = LoadMeshPassPolyteCorner(vertexId, instanceId);
+    PolyteRadiaCardVaryings varyings = (PolyteRadiaCardVaryings)0;
+    varyings.vertex.position = MeshPassPolyteNoPosition();
+    if (corner.visible) {
+        varyings.vertex = RadiaCardVertex(corner.input, corner.row);
+        varyings.side = corner.surface.y;
+    }
+
+    return varyings;
+}
+
+void PolyteRadiaCardPixel(PolyteRadiaCardVaryings varyings, bool isFrontFace : SV_IsFrontFace,
+                          out float4 albedo : SV_Target0, out float4 normal : SV_Target1,
+                          out float4 emissive : SV_Target2) {
+    if (PolyteIsCulledSide(varyings.side, isFrontFace)) {
+        discard;
+    }
+
+    const RadiaCardTexel texel = MakeRadiaCardTexel(varyings.vertex, isFrontFace);
+    albedo = texel.albedo;
+    normal = texel.normal;
+    emissive = texel.emissive;
+}

@@ -66,7 +66,8 @@ enum ShaderTypeFlagBits : uint32 {
     // 머티리얼 타입이 한 영역(예: DeferredDecal) 또는 한 shading model(SingleLayerWater — Renderer
     // 32.13절 RS9d3a) 전용이라 엔진 기본 머티리얼이 컴파일하지 않는다(엔진 기본 머티리얼 완결
     // 검사가 뺀다 — Renderer 30.5절 개정 136, UE도 영역마다 기본 머티리얼이 따로고 물 pass는 물
-    // 머티리얼만 컴파일한다).
+    // 머티리얼만 컴파일한다). 엔진 기본 머티리얼에 없는 성질을 가진 머티리얼만 쓰는 타입도
+    // 같다(깊이를 정하는 Polyte 섹션의 래스터 — Docs/Design/Polyte 5.7절).
     ShaderTypeDomainSpecific = 1u << 3
 };
 

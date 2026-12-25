@@ -56,6 +56,16 @@ constexpr FormatMapping Video(DXGI_FORMAT resource, DXGI_FORMAT luma, DXGI_FORMA
     return mapping;
 }
 
+// 64 bit 정수 하나다. D3D12의 64 bit 이미지 원자 연산은 R32G32_UINT view로 한다(HLSL 선언은
+// RWTexture2D<uint64_t>). 렌더 타깃으로는 쓰지 않는다.
+constexpr FormatMapping Integer64() noexcept {
+    FormatMapping mapping;
+    mapping.resource = DXGI_FORMAT_R32G32_UINT;
+    mapping.srv = DXGI_FORMAT_R32G32_UINT;
+    mapping.uav = DXGI_FORMAT_R32G32_UINT;
+    return mapping;
+}
+
 struct Support {
     bool valid = false;
     UINT support1 = 0;
@@ -67,6 +77,7 @@ Support Query(ID3D12Device* device, DXGI_FORMAT format) noexcept {
     if (format == DXGI_FORMAT_UNKNOWN) {
         return result;
     }
+
     D3D12_FEATURE_DATA_FORMAT_SUPPORT data = {};
     data.Format = format;
     if (SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &data, sizeof(data)))) {
@@ -84,6 +95,13 @@ constexpr bool Has1(const Support& support, D3D12_FORMAT_SUPPORT1 flag) noexcept
 
 constexpr bool Has2(const Support& support, D3D12_FORMAT_SUPPORT2 flag) noexcept {
     return (support.support2 & static_cast<UINT>(flag)) != 0;
+}
+
+bool HasImageAtomic64(ID3D12Device* device) noexcept {
+    D3D12_FEATURE_DATA_D3D12_OPTIONS9 options = {};
+    return SUCCEEDED(device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS9, &options,
+                                                 sizeof(options))) &&
+           options.AtomicInt64OnTypedResourceSupported != FALSE;
 }
 
 void Add(PixelFormatCaps& caps, bool condition, PixelFormatCaps flag) noexcept {
@@ -170,6 +188,8 @@ FormatMapping MappingOf(PixelFormat format) noexcept {
         return Plain(DXGI_FORMAT_R32G32B32A32_UINT);
     case PF::RGBA32Float:
         return Plain(DXGI_FORMAT_R32G32B32A32_FLOAT);
+    case PF::R64Uint:
+        return Integer64();
     case PF::R5G6B5Unorm:
         return Plain(DXGI_FORMAT_B5G6R5_UNORM);
     case PF::B5G5R5A1Unorm:
@@ -228,7 +248,6 @@ FormatMapping MappingOf(PixelFormat format) noexcept {
     case PF::RG8UnormSrgb:
     case PF::RGB8Unorm:
     case PF::RGB8UnormSrgb:
-    case PF::R64Uint:
     case PF::ETC2RGB8Unorm:
     case PF::ETC2RGB8UnormSrgb:
     case PF::ETC2RGBA8Unorm:
@@ -261,12 +280,15 @@ DXGI_FORMAT ViewSrvFormat(PixelFormat texture, uint32 plane, PixelFormat viewFor
     if (base.resource == DXGI_FORMAT_UNKNOWN) {
         return DXGI_FORMAT_UNKNOWN;
     }
+
     if (GetPixelFormatInfo(texture).planeCount == 2) {
         return plane == 0 ? base.srv : (plane == 1 ? base.planeSrv : DXGI_FORMAT_UNKNOWN);
     }
+
     if (plane != 0) {
         return DXGI_FORMAT_UNKNOWN;
     }
+
     // 단일 plane은 같은 typeless 자원을 공유하는 형식(자기 자신 또는 sRGB 짝)만 읽는다.
     const FormatMapping view = MappingOf(viewFormat);
     return view.resource == base.resource ? view.srv : DXGI_FORMAT_UNKNOWN;
@@ -288,6 +310,7 @@ PixelFormatCaps QueryFormatCaps(ID3D12Device* device, PixelFormat format) noexce
     if (device == nullptr || mapping.resource == DXGI_FORMAT_UNKNOWN) {
         return PixelFormatCaps::None;
     }
+
     const PixelFormatInfo& info = GetPixelFormatInfo(format);
     // typeless 자원 형식의 질의가 실패하는 장치는 view 형식의 차원 지원을 쓴다.
     Support resource = Query(device, mapping.resource);
@@ -295,6 +318,7 @@ PixelFormatCaps QueryFormatCaps(ID3D12Device* device, PixelFormat format) noexce
     if (!resource.valid) {
         resource = srv;
     }
+
     const Support rtv = Query(device, mapping.rtv);
     const Support dsv = Query(device, mapping.dsv);
     const Support uav = Query(device, mapping.uav);
@@ -327,19 +351,21 @@ PixelFormatCaps QueryFormatCaps(ID3D12Device* device, PixelFormat format) noexce
     Add(caps, renderTarget && Has1(rtv, D3D12_FORMAT_SUPPORT1_BLENDABLE),
         PixelFormatCaps::Blendable);
     Add(caps, creatable && depth, PixelFormatCaps::DepthStencil);
+    // R64Uint의 원자 연산은 형식 질의가 아니라 장치 기능이 답한다.
+    const bool atomic = format == PixelFormat::R64Uint
+                            ? HasImageAtomic64(device)
+                            : Has2(uav, D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE);
     const bool typedUav = Has1(uav, D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW);
     Add(caps, typedUav && Has2(uav, D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD),
         PixelFormatCaps::StorageRead);
     Add(caps, typedUav && Has2(uav, D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE),
         PixelFormatCaps::StorageWrite);
-    Add(caps, typedUav && Has2(uav, D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE),
-        PixelFormatCaps::StorageAtomic);
+    Add(caps, typedUav && atomic, PixelFormatCaps::StorageAtomic);
     const bool buffer = Has1(srv, D3D12_FORMAT_SUPPORT1_BUFFER) && info.planeCount == 1 && !depth;
     Add(caps, buffer, PixelFormatCaps::TexelBufferRead);
     Add(caps, buffer && typedUav && Has2(uav, D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE),
         PixelFormatCaps::TexelBufferWrite);
-    Add(caps, buffer && typedUav && Has2(uav, D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE),
-        PixelFormatCaps::TexelBufferAtomic);
+    Add(caps, buffer && typedUav && atomic, PixelFormatCaps::TexelBufferAtomic);
     return caps;
 }
 

@@ -3,12 +3,16 @@
 #include <Base/Types.h>
 #include <RenderBase/ProjectShaderSettings.h>
 #include <Renderer/DebugPrint.h>
+#include <Renderer/DistanceFieldSettings.h>
+#include <Renderer/RadiaSettings.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightProfileAtlas.h>
 #include <Renderer/LightShaft.h>
 #include <Renderer/LocalFogVolume.h>
+#include <Renderer/ParticleDrawSettings.h>
+#include <Renderer/PolyteSettings.h>
 #include <Renderer/RectLightAtlas.h>
 #include <Renderer/ReflectionCapture.h>
 #include <Renderer/RenderLightTable.h>
@@ -42,6 +46,11 @@ struct LocalLightAtlasSettings {
     // UE r.LightFunctionAtlas.MaxLightCount. 광원 함수를 쓰는 광원 수 상한이고 음수면 상한이 없다.
     int32 maxLightFunctionLights = -1;
 };
+
+// 품질 묶음 quality.global_illumination과 quality.reflections의 등급 수(Low·Medium·High·Epic·
+// Cinematic)와 기본 등급이다(Docs/Design/Renderer 37.5q절).
+inline constexpr int32 IndirectQualityLevels = 5;
+inline constexpr int32 DefaultIndirectQualityLevel = 3;
 
 // 실행 중에 바뀔 수 있는 렌더러 설정이다(53.1절 FU1 — 후처리 사슬·지형·볼륨 구름처럼 따로 싣는
 // 설정은 뺀 나머지). 렌더 lane은 설정을 읽지 않으므로 게임 lane이
@@ -84,6 +93,14 @@ struct RendererSystemSettings {
     LightDistanceSettings lightDistance;
     // render.view_distance_scale이다(53.5절 — 메시 그리기 거리와 WPO 끄기 거리의 배율).
     double viewDistanceScale = 1.0;
+    // render.particles.*다(53.13절).
+    ParticleDrawSettings particles;
+    // render.distance_fields.*다(37.5b절).
+    DistanceFieldSettings distanceFields;
+    // render.polyte.*다(Docs/Design/Polyte).
+    PolyteSettings polyte;
+    // render.radia.*다(37.5f절).
+    RadiaSettings radia;
     // render.graph.transient_aliasing(UE r.RDG.TransientAllocator)이다. 그래프를 만드는 쪽이
     // GraphResourcePool::SetTransientAliasing으로 넘긴다.
     bool transientAliasing = true;
@@ -92,12 +109,14 @@ struct RendererSystemSettings {
 // 지금 스레드에 묶인 CVar snapshot에서 읽는다. 설정이 묶이지 않은 스레드에서 부르면 Fatal이다.
 ROCKS_RENDERER_API RendererSystemSettings RendererSystemSettingsFromCVars() noexcept;
 
-// 렌더러를 만들 때 한 번 정하는 설정이다(53.1절 FU1). project를 뺀 칸은 시작
-// CVar(BootCVar)다.
+// 렌더러를 만들 때 한 번 정하는 설정이다(53.1절 FU1). 쿠킹 매니페스트에서 오는 마지막 둘을 뺀
+// 칸은 시작 CVar(BootCVar)다.
 //
 // 사용 예(호스트 — 설정이 묶인 스레드):
 //   render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();
 //   startup.project = render::ProjectShaderSettingsFrom(assets.Manifest().shaderSettings);
+//   startup.meshDistanceFieldsCooked =
+//       render::MeshDistanceFieldsCooked(assets.Manifest().shaderSettings);
 //   // 처리기 생성자
 //   render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
 //   render::RendererGpuDesc gpuDesc;
@@ -117,10 +136,11 @@ struct RendererStartupSettings {
     bool toonReflectionQuantization = false;
     uint32 msaaSampleCount = 1;
     ProjectShaderSettings project;
+    bool meshDistanceFieldsCooked = false;
 };
 
-// 시작 CVar에서 읽는다(project는 기본값이다 — 호스트가 쿠킹 매니페스트에서 채운다). 설정이 묶이지
-// 않은 스레드에서 부르면 Fatal이다.
+// 시작 CVar에서 읽는다. project와 meshDistanceFieldsCooked는 기본값이다(호스트가 쿠킹
+// 매니페스트에서 채운다). 설정이 묶이지 않은 스레드에서 부르면 Fatal이다.
 ROCKS_RENDERER_API RendererStartupSettings RendererStartupSettingsFromCVars() noexcept;
 
 // settings를 두 desc의 같은 칸에 옮긴다. 다른 칸은 그대로 둔다.

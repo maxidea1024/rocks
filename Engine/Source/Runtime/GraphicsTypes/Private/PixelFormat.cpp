@@ -250,6 +250,7 @@ constexpr bool RowsAscending() noexcept {
         if (number <= previous || number > MaxPixelFormatNumber) {
             return false;
         }
+
         previous = number;
     }
 
@@ -271,8 +272,10 @@ constexpr bool SrgbPairsConsistent() noexcept {
             if (info.srgb) {
                 return false;
             }
+
             continue;
         }
+
         const PixelFormatInfo& pair = RowOf(info.srgbPair);
         if (pair.srgbPair != info.format || pair.srgb == info.srgb ||
             pair.blockBytes != info.blockBytes || pair.blockWidth != info.blockWidth ||
@@ -306,6 +309,7 @@ PlaneShape ShapeOf(const PixelFormatInfo& info, uint32 plane) noexcept {
             shape.blockHeight = info.blockHeight;
             shape.blockBytes = info.blockBytes;
         }
+
         break;
     case PixelFormatKind::DepthStencil:
     case PixelFormatKind::Planar:
@@ -317,6 +321,7 @@ PlaneShape ShapeOf(const PixelFormatInfo& info, uint32 plane) noexcept {
             shape.widthShift = layout.widthShift;
             shape.heightShift = layout.heightShift;
         }
+
         break;
     case PixelFormatKind::Unknown:
         break;
@@ -329,6 +334,11 @@ PlaneShape ShapeOf(const PixelFormatInfo& info, uint32 plane) noexcept {
 
 const PixelFormatInfo& GetPixelFormatInfo(PixelFormat format) noexcept {
     return RowOf(format);
+}
+
+PixelShaderType SampledShaderType(PixelFormat format) noexcept {
+    const PixelShaderType type = RowOf(format).shaderType;
+    return type == PixelShaderType::Uint64 ? PixelShaderType::Uint : type;
 }
 
 bool IsValidPixelFormat(PixelFormat format) noexcept {
@@ -386,6 +396,7 @@ uint64 PixelFormatPlaneRowBytes(PixelFormat format, uint32 plane, uint32 width) 
     if (shape.blockBytes == 0 || width == 0 || width % (1u << shape.widthShift) != 0) {
         return 0;
     }
+
     const uint32 planeWidth = width >> shape.widthShift;
     const uint64 columns = (planeWidth + shape.blockWidth - 1u) / shape.blockWidth;
     return columns * shape.blockBytes;
@@ -396,6 +407,7 @@ uint32 PixelFormatPlaneRows(PixelFormat format, uint32 plane, uint32 height) noe
     if (shape.blockBytes == 0 || height == 0 || height % (1u << shape.heightShift) != 0) {
         return 0;
     }
+
     const uint32 planeHeight = height >> shape.heightShift;
     return (planeHeight + shape.blockHeight - 1u) / shape.blockHeight;
 }
@@ -422,6 +434,7 @@ uint64 PixelFormatImageBytes(PixelFormat format, uint32 width, uint32 height) no
         if (bytes == 0) {
             return 0;
         }
+
         total += bytes;
     }
 
@@ -433,10 +446,12 @@ uint64 MipChainBytes(PixelFormat format, uint32 width, uint32 height, uint32 dep
     if (width == 0 || height == 0 || depth == 0 || mipLevels == 0) {
         return 0;
     }
+
     const uint32 planar = width > height ? width : height;
     if (mipLevels > FullMipCount(planar, depth)) {
         return 0;
     }
+
     uint64 total = 0;
     for (uint32 level = 0; level < mipLevels; ++level) {
         const uint64 image =
@@ -444,6 +459,7 @@ uint64 MipChainBytes(PixelFormat format, uint32 width, uint32 height, uint32 dep
         if (image == 0) {
             return 0;
         }
+
         total += image * MipExtent(depth, level);
     }
 

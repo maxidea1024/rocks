@@ -41,6 +41,9 @@ void MsaaCheck(bool condition, const char* what) noexcept {
 }
 
 // 대상 크기와 resolve 사각형(밖은 clear 값으로 남는지 본다)이다.
+// 패턴의 velocity 형식이다. resolve 셰이더는 네 성분을 그대로 옮기므로 xy만 보면 된다(장면 형식은
+// 장면 self-test가 본다).
+constexpr graphics::PixelFormat PatternVelocityFormat = graphics::PixelFormat::RG16Float;
 constexpr int32 PatternWidth = 16;
 constexpr int32 PatternHeight = 8;
 constexpr IntVec2 ResolveMin(2, 1);
@@ -154,8 +157,7 @@ bool RunSampleCount(MsaaRig& rig, render::ShaderSet& set, const render::MsaaReso
     const render::MsaaFormatSampleCounts formats[] = {
         {render::RendererSceneColorFormat,
          device.GetPixelFormatSampleCounts(render::RendererSceneColorFormat)},
-        {render::RendererSceneVelocityFormat,
-         device.GetPixelFormatSampleCounts(render::RendererSceneVelocityFormat)},
+        {PatternVelocityFormat, device.GetPixelFormatSampleCounts(PatternVelocityFormat)},
         {depthFormat, depthFormat == graphics::PixelFormat::Unknown
                           ? 0u
                           : device.GetPixelFormatSampleCounts(depthFormat)}};
@@ -172,7 +174,7 @@ bool RunSampleCount(MsaaRig& rig, render::ShaderSet& set, const render::MsaaReso
     graphics::PipelineDesc patternDesc;
     patternDesc.colorTargetCount = 2;
     patternDesc.colorFormats[0] = render::RendererSceneColorFormat;
-    patternDesc.colorFormats[1] = render::RendererSceneVelocityFormat;
+    patternDesc.colorFormats[1] = PatternVelocityFormat;
     render::SetBlend(patternDesc, render::OpaqueBlend());
     patternDesc.raster = render::NoCull();
     patternDesc.depthFormat = depthFormat;
@@ -224,7 +226,7 @@ bool RunSampleCount(MsaaRig& rig, render::ShaderSet& set, const render::MsaaReso
         auto color = graph.CreateTexture(desc, "MsaaPatternColor");
         // 색 MSAA 복사본이다(Device::CopyTexture 표본별 복사 — 펼치기는 이것을 읽는다).
         auto colorCopy = graph.CreateTexture(desc, "MsaaPatternColorCopy");
-        desc.format = render::RendererSceneVelocityFormat;
+        desc.format = PatternVelocityFormat;
         auto velocity = graph.CreateTexture(desc, "MsaaPatternVelocity");
         desc.format = depthFormat;
         desc.usage = graphics::TextureUsage::DepthStencil;
@@ -234,7 +236,7 @@ bool RunSampleCount(MsaaRig& rig, render::ShaderSet& set, const render::MsaaReso
         desc.usage = graphics::TextureUsage::RenderTarget;
         desc.format = render::RendererSceneColorFormat;
         auto colorResolved = graph.CreateTexture(desc, "MsaaResolvedColor");
-        desc.format = render::RendererSceneVelocityFormat;
+        desc.format = PatternVelocityFormat;
         auto velocityResolved = graph.CreateTexture(desc, "MsaaResolvedVelocity");
         desc.format = graphics::PixelFormat::R32Float;
         auto depthCopy = graph.CreateTexture(desc, "MsaaResolvedDepthCopy");
@@ -302,7 +304,7 @@ bool RunSampleCount(MsaaRig& rig, render::ShaderSet& set, const render::MsaaReso
                                                  ok ? velocity.Value() : render::GraphTexture{},
                                                  ok ? depth.Value() : render::GraphTexture{}};
         const graphics::PixelFormat unpackFormats[3] = {render::RendererSceneColorFormat,
-                                                        render::RendererSceneVelocityFormat,
+                                                        PatternVelocityFormat,
                                                         graphics::PixelFormat::R32Float};
         for (uint32 index = 0; ok && index < 3; ++index) {
             render::MsaaUnpackInputs unpack;

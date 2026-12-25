@@ -90,6 +90,7 @@ void FillCommon(const LightComponent& light, render::RenderLightDesc& desc,
     FillFrame(light, desc);
     desc.specularScale = light.SpecularScale();
     desc.diffuseScale = light.DiffuseScale();
+    desc.indirectLightingScale = math::Max(light.IndirectLightingIntensity(), 0.0f);
     desc.lightingChannels = ChannelBits(light.LightingChannels());
     // 그림자(Renderer 26.2절 — 정적 그림자는 bake 단계라 동적만). Static 광원은 동적 그림자가
     // 없다(UE — 정적 광원은 bake만).

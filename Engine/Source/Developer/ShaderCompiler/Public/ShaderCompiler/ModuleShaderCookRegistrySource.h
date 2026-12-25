@@ -35,8 +35,9 @@ public:
     ModuleShaderCookRegistrySource& operator=(const ModuleShaderCookRegistrySource&) = delete;
 
     // 오류: 이미 준비함 Busy, 호스트 등록부가 Freeze되지 않음 NotReady, 서비스 등록 오류, 엔진
-    // 묶음·PostEngineInit 시작 실패 DependencyFailed(Problem에 모듈·단계·문구), 등록부 Freeze
-    // 실패(그 오류 — Problem에 타입·이유), 할당 실패.
+    // 묶음·PostEngineInit 시작 실패나 셰이더 타입 모듈이 등록부보다 먼저 시작함
+    // DependencyFailed(Problem에 모듈·단계·문구), 등록부 Freeze 실패(그 오류 — Problem에
+    // 타입·이유), 할당 실패.
     Result<const ShaderTypeRegistry*> Acquire() noexcept override;
     void Release() noexcept override;
     StringView Problem() const noexcept override;

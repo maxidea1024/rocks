@@ -440,6 +440,199 @@ TEST(RenderMaterial_MaskedSectionUsesMaterialVelocity) {
     CHECK(!render::HasInstanceVelocity(bench.scene, 0));
 }
 
+// 화소 애니메이션(54.1절 TS1): 서 있어도 velocity를 쓴다. 그 section의 위치 전용 항목만 머티리얼
+// 번호를 가져 그리기에 표시가 간다. 투명 section은 상관없고, 머티리얼을 바꾸면 사라진다.
+TEST(RenderMaterial_PixelAnimationWritesVelocity) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions animatedOptions;
+    animatedOptions.hasPixelAnimation = true;
+    renderer_test::TestMaterialOptions maskedOptions = animatedOptions;
+    maskedOptions.blendMode = BlendMode::Masked;
+    maskedOptions.usesOpacityMask = true;
+    renderer_test::TestMaterial animated(bench.allocator, animatedOptions);
+    renderer_test::TestMaterial masked(bench.allocator, maskedOptions);
+    renderer_test::TestMaterial plain(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), animated));
+    REQUIRE(bench.AddMaterial(Material(1), masked));
+    REQUIRE(bench.AddMaterial(Material(2), plain));
+    const RenderMaterialId mixed[] = {Material(0), Material(2)};
+    const RenderMaterialId maskedOnly[] = {Material(1), Material(2)};
+    const RenderMaterialId still[] = {Material(2), Material(2)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(mixed)},
+                                      {Instance(1), InstanceWith(maskedOnly)},
+                                      {Instance(2), InstanceWith(still)}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.scene.HasPixelAnimation(0) && render::HasInstanceVelocity(bench.scene, 0));
+    CHECK(bench.scene.HasPixelAnimation(1) && render::HasInstanceVelocity(bench.scene, 1));
+    CHECK(!bench.scene.HasPixelAnimation(2) && !render::HasInstanceVelocity(bench.scene, 2));
+    CHECK(!render::IsInstanceMoving(bench.scene, 0));
+    for (uint32 row = 0; row < 3; ++row) {
+        for (const DrawItemKey& item : bench.scene.DrawItems(row)) {
+            if (item.pass == MeshPass::Velocity) {
+                const bool flagged = row == 0 && item.section == 0;
+                CHECK(item.material == (flagged ? Material(0) : RenderMaterialId{}));
+            } else if (item.pass == MeshPass::PositionDepth || item.pass == MeshPass::ShadowDepth) {
+                CHECK(item.material.IsNull());
+            } else if (item.pass == MeshPass::MaterialVelocity) {
+                CHECK(row == 1 && item.section == 0 && item.material == Material(1));
+            }
+        }
+    }
+}
+
+// 반투명 velocity와 temporal 반응성(54.6절 TS5a): 켠 반투명 section만 TranslucentVelocity 항목을
+// 갖고 서 있어도 묶음이 있다. 반응성을 내는 불투명 section은 머티리얼 velocity로 그리되 깊이는 위치
+// 전용 그대로이고, 서 있어도 velocity를 쓴다.
+TEST(RenderMaterial_TranslucentVelocityItems) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions plainOptions;
+    plainOptions.blendMode = BlendMode::Translucent;
+    renderer_test::TestMaterialOptions velocityOptions = plainOptions;
+    velocityOptions.writesVelocity = true;
+    renderer_test::TestMaterialOptions responsiveOptions;
+    responsiveOptions.usesTemporalResponsiveness = true;
+    renderer_test::TestMaterial plain(bench.allocator, plainOptions);
+    renderer_test::TestMaterial velocity(bench.allocator, velocityOptions);
+    renderer_test::TestMaterial responsive(bench.allocator, responsiveOptions);
+    REQUIRE(bench.AddMaterial(Material(0), plain));
+    REQUIRE(bench.AddMaterial(Material(1), velocity));
+    REQUIRE(bench.AddMaterial(Material(2), responsive));
+    const RenderMaterialId glass[] = {Material(0), Material(1)};
+    const RenderMaterialId solid[] = {Material(2), Material(2)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(glass)},
+                                      {Instance(1), InstanceWith(solid)}};
+    REQUIRE(bench.Add(adds));
+    uint32 velocityItems = 0;
+    for (const DrawItemKey& item : bench.scene.DrawItems(0)) {
+        CHECK(item.pass != MeshPass::Velocity && item.pass != MeshPass::MaterialVelocity);
+        if (item.pass == MeshPass::TranslucentVelocity) {
+            ++velocityItems;
+            CHECK(item == (DrawItemKey{MeshPass::TranslucentVelocity, Mesh,
+                                       graphics::CullMode::Back, Material(1), 1}));
+        }
+    }
+
+    CHECK(velocityItems == 1);
+    CHECK(!render::HasInstanceVelocity(bench.scene, 0));
+    CHECK(!bench.scene.HasPixelAnimation(0));
+
+    uint32 materialItems = 0;
+    for (const DrawItemKey& item : bench.scene.DrawItems(1)) {
+        CHECK(item.pass != MeshPass::Velocity && item.pass != MeshPass::TranslucentVelocity &&
+              item.pass != MeshPass::MaterialDepth);
+        if (item.pass == MeshPass::MaterialVelocity) {
+            ++materialItems;
+            CHECK(item.material == Material(2));
+        }
+    }
+
+    CHECK(materialItems == 2);
+    CHECK(bench.scene.HasPixelAnimation(1) && render::HasInstanceVelocity(bench.scene, 1));
+
+    Array<uint32> rows(bench.allocator);
+    REQUIRE(rows.TryPushBack(0u) && rows.TryPushBack(1u));
+    Array<uint32> indices(bench.allocator);
+    Array<render::InstanceBatch> batches(bench.allocator);
+    auto skipped = render::AppendTranslucentBatches(bench.scene, bench.gpu, rows.View(),
+                                                    render::MeshPass::TranslucentVelocity, Vec3d(),
+                                                    1024, bench.allocator, indices, batches);
+    REQUIRE(skipped && skipped.Value() == 0);
+    REQUIRE(batches.Size() == 1);
+    CHECK(batches[0].pass == MeshPass::TranslucentVelocity && batches[0].material == Material(1) &&
+          batches[0].section == 1 && batches[0].count == 1);
+}
+
+// 앞층 반사(37.5r절 RD9c): 켠, 조명을 받는 반투명 section만 RadiaFrontLayer 항목을 갖는다. 투명
+// 항목은 그대로다.
+TEST(RenderMaterial_RadiaFrontLayerItems) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions frontOptions;
+    frontOptions.blendMode = BlendMode::Translucent;
+    frontOptions.shadingModels = 1u << static_cast<uint32>(ShadingModel::DefaultLit);
+    frontOptions.frontLayerTranslucency = true;
+    renderer_test::TestMaterialOptions offOptions = frontOptions;
+    offOptions.frontLayerTranslucency = false;
+    renderer_test::TestMaterialOptions unlitOptions = frontOptions;
+    unlitOptions.shadingModels = 1u << static_cast<uint32>(ShadingModel::Unlit);
+    renderer_test::TestMaterialOptions opaqueOptions = frontOptions;
+    opaqueOptions.blendMode = BlendMode::Opaque;
+    renderer_test::TestMaterial front(bench.allocator, frontOptions);
+    renderer_test::TestMaterial off(bench.allocator, offOptions);
+    renderer_test::TestMaterial unlit(bench.allocator, unlitOptions);
+    renderer_test::TestMaterial opaque(bench.allocator, opaqueOptions);
+    REQUIRE(bench.AddMaterial(Material(0), front));
+    REQUIRE(bench.AddMaterial(Material(1), off));
+    REQUIRE(bench.AddMaterial(Material(2), unlit));
+    REQUIRE(bench.AddMaterial(Material(3), opaque));
+    const RenderMaterialId glass[] = {Material(0), Material(1)};
+    const RenderMaterialId others[] = {Material(2), Material(3)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(glass)},
+                                      {Instance(1), InstanceWith(others)}};
+    REQUIRE(bench.Add(adds));
+    uint32 layerItems = 0;
+    uint32 translucentItems = 0;
+    for (const uint32 row : {0u, 1u}) {
+        for (const DrawItemKey& item : bench.scene.DrawItems(row)) {
+            translucentItems += item.pass == MeshPass::Translucent ? 1u : 0u;
+            if (item.pass == MeshPass::RadiaFrontLayer) {
+                ++layerItems;
+                CHECK(row == 0 && item.section == 0 && item.material == Material(0));
+            }
+        }
+    }
+
+    CHECK(layerItems == 1 && translucentItems == 3);
+}
+
+// motion vector offset(54.7절 TS5b): 내는 불투명 section은 MotionVectorOffset 항목 하나로
+// velocity를 쓰고 서 있어도 그린다. 깊이는 위치 전용 그대로다. 마스크 section도 같은 pass로 가고,
+// 반투명은 쓰지 않는다.
+TEST(RenderMaterial_MotionVectorOffsetItems) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions offsetOptions;
+    offsetOptions.usesMotionVectorOffset = true;
+    renderer_test::TestMaterialOptions maskedOptions = offsetOptions;
+    maskedOptions.blendMode = BlendMode::Masked;
+    maskedOptions.usesOpacityMask = true;
+    renderer_test::TestMaterialOptions glassOptions = offsetOptions;
+    glassOptions.blendMode = BlendMode::Translucent;
+    glassOptions.writesVelocity = true;
+    renderer_test::TestMaterial offset(bench.allocator, offsetOptions);
+    renderer_test::TestMaterial masked(bench.allocator, maskedOptions);
+    renderer_test::TestMaterial glass(bench.allocator, glassOptions);
+    REQUIRE(bench.AddMaterial(Material(0), offset));
+    REQUIRE(bench.AddMaterial(Material(1), masked));
+    REQUIRE(bench.AddMaterial(Material(2), glass));
+    const RenderMaterialId solid[] = {Material(0), Material(1)};
+    const RenderMaterialId translucent[] = {Material(2), Material(2)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(solid)},
+                                      {Instance(1), InstanceWith(translucent)}};
+    REQUIRE(bench.Add(adds));
+    uint32 offsetItems = 0;
+    for (const DrawItemKey& item : bench.scene.DrawItems(0)) {
+        CHECK(item.pass != MeshPass::Velocity && item.pass != MeshPass::MaterialVelocity);
+        if (item.pass == MeshPass::MotionVectorOffset) {
+            CHECK(item.material == Material(item.section));
+            ++offsetItems;
+        } else if (item.pass == MeshPass::PositionDepth) {
+            CHECK(item.section == 0);
+        }
+    }
+
+    CHECK(offsetItems == 2);
+    CHECK(bench.scene.HasPixelAnimation(0) && render::HasInstanceVelocity(bench.scene, 0));
+    CHECK(!render::IsInstanceMoving(bench.scene, 0));
+    for (const DrawItemKey& item : bench.scene.DrawItems(1)) {
+        CHECK(item.pass != MeshPass::MotionVectorOffset);
+    }
+
+    CHECK(!render::HasInstanceVelocity(bench.scene, 1));
+}
+
 // 최대 WPO 변위(53.5절 FU5): 켜진 WPO가 있으면 모든 section의 최댓값만큼 bounds가 늘고, 서 있어도
 // velocity를 쓴다. 평가를 끄면 둘 다 없지만 "늘 평가" 머티리얼은 켜진 채다. 켜진 WPO인데 제한이
 // 없으면 HZB occlusion에서 빠진다. 머티리얼의 제한이 바뀌면 GPU Scene 행을 다시 올린다.

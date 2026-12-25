@@ -59,7 +59,7 @@ struct MeshBuildSettings {
     // 구현: 위치·tangent·법선에 곱하는 축별 크기(5.2절 8단계 — 음수 성분도 winding을 뒤집지
     // 않는다). 성분은 float로 바꿔 쓰며 0이 아닌 유한값이고 역수도 유한해야 한다.
     ROCKS_PROPERTY(Edit, Category = "Build Settings") Vec3d buildScale = Vec3d(1.0, 1.0, 1.0);
-    // 보존: distance field·Lumen(GI 단계).
+    // 구현: 메시 거리장과 카드(Docs/Design/Renderer 37.5a·37.5e절 — LOD 0의 값만 쓴다).
     ROCKS_PROPERTY(Edit, Category = "Build Settings",
                    DisplayName = "Two-Sided Distance Field Generation")
     bool generateDistanceFieldAsIfTwoSided = false;
@@ -67,7 +67,7 @@ struct MeshBuildSettings {
     float distanceFieldResolutionScale = 1.0f;
     ROCKS_PROPERTY(Edit, Category = "Build Settings", Min = 0, Max = 32,
                    DisplayName = "Max Radia Mesh Cards")
-    int32 maxLumenMeshCards = 12;
+    int32 maxRadiaMeshCards = 12;
     // 보존: 면 번호 재매핑(물리 단계).
     ROCKS_PROPERTY() bool supportFaceRemap = false;
 };
@@ -120,7 +120,7 @@ enum class MeshBuildSettingField : uint32 {
     BuildScale,
     GenerateDistanceFieldAsIfTwoSided,
     DistanceFieldResolutionScale,
-    MaxLumenMeshCards,
+    MaxRadiaMeshCards,
     SupportFaceRemap,
     // SkinnedMeshBuildSettings가 더한 필드(스킨 빌드만 쓴다).
     UseHighPrecisionSkinWeights,

@@ -584,6 +584,39 @@ TEST(MeshComponent_BoundsFromLoadedMeshInfo) {
     REQUIRE(world.Shutdown());
 }
 
+// 거리장 자기 그림자 거리(Renderer 37.5i절): 재정의를 켜야 컴포넌트 값이고, 아니면 메시 값이다.
+TEST(MeshComponent_DistanceFieldSelfShadowBias) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    LoadedMesh loaded(fixture);
+    auto assetBorrow = loaded.Write();
+    REQUIRE(assetBorrow);
+    StaticMesh* asset = Get(assetBorrow.Value());
+    REQUIRE(asset != nullptr);
+    asset->distanceFieldSelfShadowBias = 12.5f;
+    ObjectHandle actor;
+    const ObjectHandle mesh = fixture.AddMesh(actor);
+    REQUIRE(!mesh.IsNull());
+    CHECK(world.With<StaticMeshComponent>(mesh, [&](StaticMeshComponent& component) noexcept {
+        REQUIRE(component.SetDistanceFieldSelfShadowBias(4.0f));
+        CHECK(component.EffectiveDistanceFieldSelfShadowBias() == 0.0f);
+        REQUIRE(component.SetStaticMesh(Soft<StaticMesh>(fixture.allocator, ChairAsset)));
+        REQUIRE(ApplyMesh(component, ChairAsset, *asset));
+        CHECK(component.EffectiveDistanceFieldSelfShadowBias() == 12.5f);
+        component.SetOverrideDistanceFieldSelfShadowBias(true);
+        CHECK(component.EffectiveDistanceFieldSelfShadowBias() == 4.0f);
+        component.SetOverrideDistanceFieldSelfShadowBias(false);
+
+        // 음수인 메시 값은 0이다.
+        asset->distanceFieldSelfShadowBias = -3.0f;
+        REQUIRE(ApplyMesh(component, ChairAsset, *asset));
+        CHECK(component.EffectiveDistanceFieldSelfShadowBias() == 0.0f);
+    }));
+    REQUIRE(world.Shutdown());
+}
+
 // 30.4절: StaticMeshActor root·profile "BlockAll"·Static·overlap 꺼짐·useDefaultCollision, 게임
 // 초기화 뒤 메시 교체 거부, root 재사용·다른 타입 거부.
 TEST(MeshComponent_StaticMeshActor) {
@@ -652,8 +685,9 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
         bool abstract;
     };
 
-    // 필드 수는 상속분을 포함한다(Primitive 72 — SceneComponent transformUpdated 사건 CM16a2a 포함,
-    // Actor 13 — Actor 표지 셋 WorldSettings 3.4.1절·영속 Entity ID·태그 ER 31.4절·물리 이벤트
+    // 필드 수는 상속분을 포함한다(Primitive 74 — SceneComponent transformUpdated 사건
+    // CM16a2a·간접광 플래그 둘(affectIndirectLightingWhileHidden·emissiveLightSource) 포함, Actor
+    // 13 — Actor 표지 셋 WorldSettings 3.4.1절·영속 Entity ID·태그 ER 31.4절·물리 이벤트
     // PH4e·PH5d·returnMaterialOnMove·traceComplexOnMove PH7b3·내비 관여 Navigation NV2a·
     // alwaysCreatePhysicsState PhysicsModule 9.9.10절·접촉 쌍 시작·끝 PH10 포함).
     // MeshComponent가 4,
@@ -669,9 +703,9 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(),
-         76 + PrimitiveBakeFields + ComponentEditorFields, true},
+         78 + PrimitiveBakeFields + ComponentEditorFields, true},
         {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(),
-         103 + PrimitiveBakeFields + ComponentEditorFields, false},
+         105 + PrimitiveBakeFields + ComponentEditorFields, false},
         {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 17 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {

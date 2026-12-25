@@ -1839,6 +1839,8 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
     render::RendererStartupSettings startup = render::RendererStartupSettingsFromCVars();
     if (const auto* source = args.modules->Services().Find<AssetPrepareService>()) {
         startup.project = render::ProjectShaderSettingsFrom(source->Manifest().shaderSettings);
+        startup.meshDistanceFieldsCooked =
+            render::MeshDistanceFieldsCooked(source->Manifest().shaderSettings);
     }
 
     EditorLaneProcessor processor(allocator, shaderHost->SharedConstantSlots(), startup);

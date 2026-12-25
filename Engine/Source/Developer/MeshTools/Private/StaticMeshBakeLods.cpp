@@ -7,6 +7,7 @@
 #include <MeshTools/StaticMeshBakeLods.h>
 
 #include "MeshCookCommon.h"
+#include "StaticMeshLodBuild.h"
 #include "StaticMeshLodInputs.h"
 
 // 정적 메시 굽기 LOD 빌드(Docs/Design/Ignis 14.8.4절).
@@ -68,34 +69,41 @@ Result<void> Build(const StaticMesh& mesh, Bulk& bulk, NamePool& names,
         };
 
         MeshSource source(allocator);
-        if (auto loaded = source.Load(data, bulk, names, failure); !loaded) {
-            return fail(Move(loaded));
+        // 앞 LOD를 줄이는 LOD는 원본을 읽지 않는다.
+        if (input.reduceFrom == MeshNoIndex) {
+            if (auto loaded = source.Load(data, bulk, names, failure); !loaded) {
+                return fail(Move(loaded));
+            }
         }
 
         Array<MeshBuildSectionInfo> build(allocator);
         Array<MeshSectionInfo> pack(allocator);
-        if (auto chosen = mesh_cook::ChooseSections(mesh.sectionInfo.View(), input.sourceLod,
+        if (auto chosen = mesh_cook::ChooseSections(mesh.sectionInfo.View(), input.sectionLod,
                                                     data.polygonGroupCount, build, pack);
             !chosen) {
             return fail(Move(chosen));
         }
 
-        StaticMeshBuildInput buildInput;
-        buildInput.source = &source;
-        buildInput.settings = input.build;
-        buildInput.slotNames = slots.View();
-        buildInput.sectionInfo = build.View();
-        buildInput.scratch = &allocator;
+        mesh_cook::LodBuildArgs buildArgs;
+        buildArgs.input = &input;
+        buildArgs.source = &source;
+        buildArgs.base = input.reduceFrom != MeshNoIndex ? &results[input.reduceFrom] : nullptr;
+        buildArgs.slotNames = slots.View();
+        buildArgs.sectionInfo = build.View();
+        buildArgs.scratch = &allocator;
         StaticMeshBuildResult built(allocator);
-        if (auto done = BuildStaticMeshLod(buildInput, built, failure); !done) {
+        if (auto done = mesh_cook::BuildLodInput(buildArgs, built, failure); !done) {
             return fail(Move(done));
         }
 
-        if (!input.build.useFullPrecisionUVs) {
-            RoundTexCoordsToHalf(built);
-        }
-
         (void)results.TryPushBack(Move(built));
+    }
+
+    // 뒤 LOD는 반올림하지 않은 결과를 줄여야 쿠킹과 같다. 그래서 다 만든 뒤에 반올림한다.
+    for (usize index = 0; index < inputs.Size(); ++index) {
+        if (!inputs[index].build.useFullPrecisionUVs) {
+            RoundTexCoordsToHalf(results[index]);
+        }
     }
 
     out = Move(results);

@@ -21,6 +21,7 @@
 #include <Renderer/SparseVolumeTextureStreaming.h>
 #include <RendererShaders/RendererShaderParameters.h>
 
+#include "EngineComputeDispatch.h"
 #include "RendererMaterialDraw.h"
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -74,122 +75,6 @@ IntVec3 SparseVolumePageTableMipSize(const IntVec3& resolution, uint32 mip) noex
         return shifted > 0 ? shifted : 1;
     };
     return IntVec3(axis(resolution.x), axis(resolution.y), axis(resolution.z));
-}
-
-// raw 읽기 버퍼를 만들어 올린다(빈 데이터는 0 word 하나 — 버퍼 크기는 0일 수 없다).
-Result<GraphBufferView> UploadSparseVolumeRawBuffer(RenderGraph& graph, Span<const uint8> bytes,
-                                                    const char* name) noexcept {
-    static const uint32 Zero = 0;
-    const Span<const uint8> data =
-        bytes.IsEmpty() ? Span<const uint8>(reinterpret_cast<const uint8*>(&Zero), sizeof(Zero))
-                        : bytes;
-    graphics::BufferDesc desc;
-    desc.size = data.Size();
-    desc.usage = graphics::BufferUsage::ShaderRead | graphics::BufferUsage::Raw;
-    auto buffer = graph.CreateBuffer(desc, name);
-    if (!buffer) {
-        return Result<GraphBufferView>::Failure(buffer.Error());
-    }
-
-    if (auto uploaded = graph.UploadBuffer(buffer.Value(), data); !uploaded) {
-        return Result<GraphBufferView>::Failure(uploaded.Error());
-    }
-
-    graphics::BufferViewDesc view;
-    view.kind = graphics::BufferViewKind::Raw;
-    view.access = graphics::ViewAccess::Read;
-    return graph.CreateBufferView(buffer.Value(), view);
-}
-
-template <typename T>
-Span<const uint8> SparseVolumeBytes(Span<const T> values) noexcept {
-    return Span<const uint8>(reinterpret_cast<const uint8*>(values.Data()),
-                             values.Size() * sizeof(T));
-}
-
-// 엔진 CS 한 번(올리기·page table 갱신)의 기록이다. 쓰기 텍스처는 slot 0에 직접 묶는다.
-template <typename Parameters, typename Constants>
-struct SparseVolumeDispatchRecord {
-    const ShaderResourceMap* resourceMap = nullptr;
-    const Parameters* parameters = nullptr;
-    graphics::PipelineHandle pipeline;
-    Constants constants{};
-    GraphTextureView target;
-    ComputeGroupCount groups;
-    uint32* failures = nullptr;
-};
-
-// 엔진 CS 하나를 넣는다(target은 쓰기 slot 0 — 파라미터가 묶지 않을 때). 파이프라인을 만들지
-// 못하면 Log Error와 그 오류다.
-template <typename Parameters, typename Constants>
-Result<void> AddSparseVolumeDispatch(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
-                                     uint32 entry, const ShaderResourceMap& resourceMap,
-                                     const graphics::PipelineBindingNames& names,
-                                     const Parameters* parameters, const Constants& constants,
-                                     GraphTextureView target, ComputeGroupCount groups,
-                                     TraceScopeName& name) noexcept {
-    ComputePipelineRequest request;
-    request.set = &shaders;
-    request.computeEntry = entry;
-    request.state.drawConstantBytes = sizeof(Constants);
-    request.state.bindings = names;
-    auto pipeline = cache.FindOrCreate(request);
-    if (!pipeline) {
-        Log::Error(LogRenderer,
-                   "Renderer sparse volume texture pipeline could not be created: {Error}",
-                   ErrorCodeName(pipeline.Error()));
-        return Result<void>::Failure(pipeline.Error());
-    }
-
-    auto failures = graph.Arena().TryNew<uint32>(0u);
-    if (!failures) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    GraphPassAccesses accesses(graph);
-    if (auto collected = CollectGraphPassAccesses(accesses, GraphPassKind::Compute,
-                                                  shader::ShaderParameterLayoutOf<Parameters>(),
-                                                  parameters, &resourceMap);
-        !collected) {
-        return collected;
-    }
-
-    if (!target.IsNull()) {
-        accesses.TextureView(target, graphics::ResourceAccess::UavCompute);
-    }
-
-    SparseVolumeDispatchRecord<Parameters, Constants> record;
-    record.resourceMap = &resourceMap;
-    record.parameters = parameters;
-    record.pipeline = pipeline.Value();
-    record.constants = constants;
-    record.target = target;
-    record.groups = groups;
-    record.failures = failures.Value();
-    auto added = graph.AddPass(
-        name, GraphPassKind::Compute, GraphPassFlags::None, accesses,
-        [record](GraphPassContext& pass) noexcept {
-            graphics::CommandContext& commands = pass.Commands();
-            commands.SetPipeline(record.pipeline);
-            if (!pass.SetParameters(*record.resourceMap, record.parameters) ||
-                !commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants))) {
-                // 틀린 값을 조용히 쓰지 않는다(그래프마다 Error 한 번 — 내용은 정의되지 않는다).
-                if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
-                    Log::Error(LogRenderer,
-                               "Renderer sparse volume texture update could not bind its "
-                               "resources; the texture contents are undefined");
-                }
-
-                return;
-            }
-
-            if (!record.target.IsNull()) {
-                commands.SetWritableTexture(0, pass.View(record.target));
-            }
-
-            commands.Dispatch(record.groups.x, record.groups.y, record.groups.z);
-        });
-    return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
 // page table mip 하나를 0(null tile)으로 지우는 pass다.
@@ -628,7 +513,8 @@ Result<void> RendererGpu::PrepareSparseVolumeTextures(graphics::Device& device,
         }
 
         UniquePtr<SparseVolumeTextureGpuEntry>& slot = sparseVolumeTextureGpu_[index];
-        if (slot != nullptr && !slot->unavailable) {
+        if (slot != nullptr && !slot->unavailable &&
+            slot->createdFrame != renderer_->FrameNumber()) {
             if (auto imported = ImportSparseVolumeTextureGpu(handles, graph, *svt, *slot);
                 !imported) {
                 if (imported.Error() != ErrorCode::NotFound) {
@@ -654,6 +540,7 @@ Result<void> RendererGpu::PrepareSparseVolumeTextures(graphics::Device& device,
             slot = Move(made.Value());
             slot->index = index;
             slot->revision = svt->revision;
+            slot->createdFrame = renderer_->FrameNumber();
             if (auto created = CreateSparseVolumeTextureGpu(device, graph, cache, *svt, *slot);
                 !created) {
                 // 그래프에 반쯤 선언한 자원은 내보내지 않았으므로 그래프와 함께 사라진다.
@@ -986,8 +873,8 @@ Result<void> RendererGpu::RecordSparseVolumeTextureGpuUpdate(
     if (tileCount != 0) {
         const uint32 groups =
             tileCount < MaxWrappedGroupsPerAxis ? tileCount : MaxWrappedGroupsPerAxis;
-        auto dstCoords = UploadSparseVolumeRawBuffer(graph, SparseVolumeBytes(batch.DstCoords()),
-                                                     "SparseVolumeTextureUploadCoords");
+        auto dstCoords = engine_compute::UploadRawBuffer(
+            graph, engine_compute::BytesOf(batch.DstCoords()), "SparseVolumeTextureUploadCoords");
         if (!dstCoords) {
             return Result<void>::Failure(dstCoords.Error());
         }
@@ -1003,14 +890,14 @@ Result<void> RendererGpu::RecordSparseVolumeTextureGpuUpdate(
                 continue;
             }
 
-            auto occupancy =
-                UploadSparseVolumeRawBuffer(graph, SparseVolumeBytes(batch.Occupancy(attribute)),
-                                            "SparseVolumeTextureUploadOccupancy");
-            auto starts =
-                UploadSparseVolumeRawBuffer(graph, SparseVolumeBytes(batch.VoxelStarts(attribute)),
-                                            "SparseVolumeTextureUploadStarts");
-            auto voxelBytes = UploadSparseVolumeRawBuffer(graph, batch.Voxels(attribute),
-                                                          "SparseVolumeTextureUploadVoxels");
+            auto occupancy = engine_compute::UploadRawBuffer(
+                graph, engine_compute::BytesOf(batch.Occupancy(attribute)),
+                "SparseVolumeTextureUploadOccupancy");
+            auto starts = engine_compute::UploadRawBuffer(
+                graph, engine_compute::BytesOf(batch.VoxelStarts(attribute)),
+                "SparseVolumeTextureUploadStarts");
+            auto voxelBytes = engine_compute::UploadRawBuffer(graph, batch.Voxels(attribute),
+                                                              "SparseVolumeTextureUploadVoxels");
             graphics::TextureViewDesc write;
             write.access = graphics::ViewAccess::ReadWrite;
             auto target = graph.CreateTextureView(entry.graphTiles[attribute], write);
@@ -1037,7 +924,7 @@ Result<void> RendererGpu::RecordSparseVolumeTextureGpuUpdate(
             constants.uploadFallback =
                 shader::ShaderFloat4{fallback.x, fallback.y, fallback.z, fallback.w};
             const uint32 format = uint32(upload);
-            if (auto added = AddSparseVolumeDispatch(
+            if (auto added = engine_compute::AddDispatch(
                     graph, cache, *shaders_, sparseVolumeTextureShaders_.uploadEntries[format],
                     *sparseVolumeTextureShaders_.uploadMaps[format],
                     SparseVolumeTextureUploadBindingNames(), parameters, constants, target.Value(),
@@ -1053,9 +940,9 @@ Result<void> RendererGpu::RecordSparseVolumeTextureGpuUpdate(
         return Result<void>::Success();
     }
 
-    auto updatesView =
-        UploadSparseVolumeRawBuffer(graph, SparseVolumeBytes(update.pageTableWords.View()),
-                                    "SparseVolumeTexturePageTableUpdates");
+    auto updatesView = engine_compute::UploadRawBuffer(
+        graph, engine_compute::BytesOf(update.pageTableWords.View()),
+        "SparseVolumeTexturePageTableUpdates");
     if (!updatesView) {
         return Result<void>::Failure(updatesView.Error());
     }
@@ -1079,7 +966,7 @@ Result<void> RendererGpu::RecordSparseVolumeTextureGpuUpdate(
         parameters->sparseVolumePageTable.view = target.Value();
         SparseVolumeTexturePageTableUpdateConstants constants{};
         constants.pageTableUpdates = shader::ShaderUint4{dispatch.count, dispatch.first, 0u, 0u};
-        if (auto added = AddSparseVolumeDispatch(
+        if (auto added = engine_compute::AddDispatch(
                 graph, cache, *shaders_, sparseVolumeTextureShaders_.pageTableEntry,
                 *sparseVolumeTextureShaders_.pageTableMap,
                 SparseVolumeTexturePageTableBindingNames(), parameters, constants,
@@ -1131,7 +1018,7 @@ Result<void> RendererGpu::RecordSparseVolumeTextureSample(RenderGraph& graph, Pi
                                                   packed.packed1[2], packed.packed1[3]};
     constants.sampleControl =
         shader::ShaderUint4{addressModes[0], addressModes[1], addressModes[2], count};
-    return AddSparseVolumeDispatch(
+    return engine_compute::AddDispatch(
         graph, cache, *shaders_, sparseVolumeTextureShaders_.sampleEntry,
         *sparseVolumeTextureShaders_.sampleMap, SparseVolumeTextureSampleBindingNames(), parameters,
         constants, GraphTextureView{},

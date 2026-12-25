@@ -288,6 +288,9 @@ public:
     // 오류: 음수·비유한(UE는 proxy가 0 이상으로 자른다 — StaticMeshSceneProxy).
     Result<void> SetDistanceFieldSelfShadowBias(float bias) noexcept;
 
+    // 재정의를 켰으면 이 컴포넌트의 값, 아니면 로드 사본의 메시 값이다(UE StaticMeshSceneProxy).
+    float EffectiveDistanceFieldSelfShadowBias() const noexcept override;
+
     bool UsesSubDivisions() const noexcept {
         return useSubDivisions_;
     }

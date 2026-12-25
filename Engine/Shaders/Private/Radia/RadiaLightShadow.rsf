@@ -1,0 +1,103 @@
+// 타일과 광원의 짝마다 가려짐을 구한다(엔진 셰이더 타입 RadiaLightShadowCompute — Docs/Design/Renderer 37.5h절 4.5, UE
+// LumenSceneDirectLightingShadowMask.usf와 LumenSceneDirectLightingSoftwareRayTracing.usf
+// LumenSceneDirectLightingTraceGlobalSDF). 짝 하나가 묶음 하나이고, 추적하는 view마다 한 번 부른다. texel마다 광원 함수
+// × 구름 × 그림자를 8 bit로 쓴다. RADIA_MESH_SHADOWS면 directional 광원은 그림자 격자가 덮는 곳에서 메시마다의
+// 거리장을 추적한다(37.5i절).
+#include "/Engine/Private/Radia/RadiaTileLighting.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldTrace.rsh"
+#if RADIA_MESH_SHADOWS
+#include "/Engine/Private/Radia/RadiaMeshShadow.rsh"
+#endif
+
+// 이보다 어두우면 추적하지 않는다.
+static const float RadiaShadowMinimum = 0.01;
+
+groupshared uint RadiaTexelVisibility[RadiaLightingTileTexels];
+
+// 전역 거리장을 추적한다.
+float RadiaTraceGlobalShadow(ForwardLight light, RadiaLitSurface surface, float3 toLight, float NoL, uint2 texel) {
+    const uint4 control = RadiaLightingRoot.lightingControl;
+    const float4 scale = RadiaLightingRoot.lightingScale;
+    const bool directional = light.kind == ForwardLightKindDirectional;
+    const float reach = directional ? scale.z : length(toLight);
+    // 추적하는 view의 카메라에 상대적인 위치로 옮긴다.
+    const uint base = control.w * RadiaLightingViewFloat4Count;
+    const float3 offset = (radiaLightingViews.Load(RadiaLightingViewCameraHigh).xyz -
+                           radiaLightingViews.Load(base + RadiaLightingViewCameraHigh).xyz) +
+                          (radiaLightingViews.Load(RadiaLightingViewCameraLow).xyz -
+                           radiaLightingViews.Load(base + RadiaLightingViewCameraLow).xyz);
+    GlobalDistanceFieldRay ray =
+        MakeGlobalDistanceFieldRay(surface.position + offset, normalize(toLight), 0.0, reach);
+    // 비스듬한 빛일수록 표면에서 멀리 시작한다.
+    ray.startBias = scale.y + 2.0 * scale.y * saturate(1.0 - NoL);
+    ray.endBias = directional ? 0.0 : ray.startBias;
+    ray.ditheredTransparency = true;
+    ray.noisePixel = float2(texel);
+    ray.noiseFrame = control.z & 7u;
+    const GlobalDistanceFieldHit hit = TraceGlobalDistanceField(ray);
+    return hit.found ? 0.0 : 1.0;
+}
+
+float RadiaTraceShadow(uint lightIndex, ForwardLight light, RadiaLitSurface surface, float3 toLight, float NoL,
+                       uint2 texel) {
+    float visibility = 1.0;
+    bool traced = false;
+#if RADIA_MESH_SHADOWS
+    [branch]
+    if (light.kind == ForwardLightKindDirectional) {
+        uint2 list = uint2(0u, 0u);
+        traced = FindRadiaShadowList(lightIndex, surface.position, list);
+        if (traced) {
+            visibility = TraceRadiaMeshShadow(list, surface.position, normalize(toLight), NoL);
+        }
+    }
+#endif
+    [branch]
+    if (!traced) {
+        visibility = RadiaTraceGlobalShadow(light, surface, toLight, NoL, texel);
+    }
+
+    return visibility;
+}
+
+[numthreads(8, 8, 1)]
+void RadiaLightShadowCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID,
+                             uint threadIndex : SV_GroupIndex) {
+    const uint4 control = RadiaLightingRoot.lightingControl;
+    const uint index = UnwrapLinearGroupId(groupId);
+    const uint first = control.w * RadiaLightingRoot.lightingLimits.x * RadiaTileMaxLights;
+    const uint pair = radiaLightTiles.Load((first + index) * 4u);
+    const bool inside = index < radiaLightingState.Load((RadiaLightingStateLightTiles + control.w) * 4u);
+    float visibility = 0.0;
+    if (inside) {
+        const uint tileIndex = pair / RadiaTileMaxLights;
+        const uint lightSlot = pair % RadiaTileMaxLights;
+        const RadiaLitTile lit = LoadRadiaLitTile(tileIndex);
+        const uint lightIndex = radiaTileLights.Load((tileIndex * RadiaTileLightsUints + 1u + lightSlot) * 4u);
+        const ForwardLight light = LoadForwardLight(lightIndex);
+        const RadiaLitSurface surface = LoadRadiaLitSurface(lit, thread.xy);
+        const float3 toLight = RadiaToLight(light, surface.position);
+        const float3 irradiance = RadiaIrradiance(lightIndex, light, surface);
+        if (surface.valid && any(irradiance > 0.0)) {
+            visibility = ComputeLightFunctionMultiplier(surface.position, light.kind, light.lightFunctionRow);
+            if (light.kind == ForwardLightKindDirectional) {
+                visibility *= DirectLightingCloudShadow(lightIndex, surface.position);
+            }
+
+            [branch]
+            if (visibility > RadiaShadowMinimum && light.castsShadows) {
+                const float NoL = dot(surface.normal, normalize(toLight));
+                visibility *= RadiaTraceShadow(lightIndex, light, surface, toLight, NoL, lit.atlasTexel + thread.xy);
+            }
+        }
+    }
+
+    RadiaTexelVisibility[threadIndex] = uint(saturate(visibility) * 255.0 + 0.5);
+    GroupMemoryBarrierWithGroupSync();
+    if (inside && threadIndex < RadiaLightVisibilityUints) {
+        const uint base = threadIndex * 4u;
+        const uint packed = RadiaTexelVisibility[base] | (RadiaTexelVisibility[base + 1u] << 8u) |
+                            (RadiaTexelVisibility[base + 2u] << 16u) | (RadiaTexelVisibility[base + 3u] << 24u);
+        radiaLightVisibility.Store((pair * RadiaLightVisibilityUints + threadIndex) * 4u, packed);
+    }
+}

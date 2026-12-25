@@ -25,6 +25,7 @@ using post_pass::OpenPass;
 TraceScopeName LensDistortionLutPassName("Renderer.LensDistortionLut");
 TraceScopeName LensDistortionPassName("Renderer.LensDistortion");
 TraceScopeName HitProxyDistortPassName("Renderer.HitProxyDistort");
+TraceScopeName LensWarpPassName("Renderer.LensWarp");
 
 graphics::PipelineBindingNames LutBindingNames() noexcept {
     graphics::PipelineBindingNames names;
@@ -36,6 +37,12 @@ graphics::PipelineBindingNames HitProxyBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.writableTextures[0] = "hitProxyDistortedIds";
     names.writableTextures[1] = "hitProxyDistortedDepth";
+    return names;
+}
+
+graphics::PipelineBindingNames WarpBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.writableTextures[0] = "lensWarpTarget";
     return names;
 }
 
@@ -86,6 +93,13 @@ Result<void> OpenLensDistortion(Allocator& allocator, ShaderSet& shaders,
     }
 
     opened.hitProxy = Move(hitProxy.Value());
+    auto warp = OpenPass(allocator, shaders, LensWarpComputeType, 0,
+                         shader::ShaderParameterLayoutOf<LensWarpParameters>(), WarpBindingNames());
+    if (!warp) {
+        return Result<void>::Failure(warp.Error());
+    }
+
+    opened.warp = Move(warp.Value());
     auto vertex = shaders.FindEntry(FullscreenTriangleVertexType.hash, shader::NoVertexInputType);
     auto pixel = shaders.FindEntry(LensDistortionPixelType.hash, shader::NoVertexInputType);
     if (!vertex || !pixel) {
@@ -251,6 +265,43 @@ AddHitProxyDistortPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shad
     result.ids = idTarget.Value().texture;
     result.depth = depthTarget.Value().texture;
     return ResultType::Success(result);
+}
+
+Result<GraphTexture> AddLensWarpPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                     const LensDistortionShaders& opened,
+                                     const LensWarpInputs& inputs) noexcept {
+    using ResultType = Result<GraphTexture>;
+    if (!opened.IsOpen() || inputs.color.IsNull() || inputs.lut.IsNull() || inputs.rectMin.x < 0 ||
+        inputs.rectMin.y < 0 || inputs.rectSize.x <= 0 || inputs.rectSize.y <= 0 ||
+        inputs.rectMin.x + inputs.rectSize.x > inputs.extent.x ||
+        inputs.rectMin.y + inputs.rectSize.y > inputs.extent.y || inputs.lutSize.x <= 0 ||
+        inputs.lutSize.y <= 0) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto target = CreateTarget(graph, true, inputs.rectSize, RendererSceneColorFormat, "LensWarp");
+    auto* parameters = graph.AllocateParameters<LensWarpParameters>();
+    if (!target || parameters == nullptr) {
+        return ResultType::Failure(!target ? target.Error() : ErrorCode::OutOfMemory);
+    }
+
+    parameters->lensWarpColor.texture = inputs.color;
+    parameters->lensWarpLut.texture = inputs.lut;
+    parameters->lensWarpTarget.view = target.Value().write;
+    LensWarpConstants constants{};
+    constants.warpRect = {inputs.rectMin.x, inputs.rectMin.y, inputs.rectSize.x, inputs.rectSize.y};
+    constants.warpSizes = {inputs.extent.x, inputs.extent.y, inputs.lutSize.x, inputs.lutSize.y};
+    constants.warpOptions = {inputs.straighten ? 1 : 0, 0, 0, 0};
+    constants.warpOutside = {inputs.outside.x, inputs.outside.y, inputs.outside.z,
+                             inputs.outside.w};
+    if (auto added = AddComputeParametersPass(
+            graph, cache, shaders, opened.warp.entry, *opened.warp.map, WarpBindingNames(),
+            parameters, &constants, GroupsOf(inputs.rectSize), LensWarpPassName, "lens warp");
+        !added) {
+        return ResultType::Failure(added.Error());
+    }
+
+    return ResultType::Success(target.Value().texture);
 }
 
 } // namespace rocks::render

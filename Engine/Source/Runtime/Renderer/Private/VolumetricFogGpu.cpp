@@ -13,6 +13,8 @@
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
+#include "PostPassHelpers.h"
+
 // 볼륨 안개 pass 셋이다(Docs/Design/Renderer 40.5b절 VF2 — UE VolumetricFog.cpp
 // ComputeVolumetricFog).
 namespace rocks::render {
@@ -48,6 +50,10 @@ constexpr uint32 VolumetricFogLightDataSlot = 0;
 constexpr uint32 VolumetricFogLightGridSlot = 1;
 // 구름 그림자 표본 값 buffer view 이름 자리다(44.5d절 VC4b4 — LightScattering).
 constexpr uint32 VolumetricFogCloudShadowSamplingSlot = 2;
+// 간접광 볼륨의 배치와 그 world probe의 이름 자리다(37.5p절 — LightScattering).
+constexpr uint32 VolumetricFogRadiaTranslucencySlot = 3;
+constexpr uint32 VolumetricFogRadiaProbeTableSlot = 4;
+constexpr uint32 VolumetricFogRadiaProbeCellsSlot = 5;
 // 지역 안개 볼륨 buffer view 이름 자리다(MaterialSetup — 안개 pass와 같은 HLSL 이름).
 constexpr uint32 VolumetricFogLocalFogVolumeDataSlot = 0;
 constexpr uint32 VolumetricFogLocalFogVolumeTilesSlot = 1;
@@ -69,6 +75,9 @@ graphics::PipelineBindingNames VolumetricFogBindingNames(VolumetricFogPass pass)
         names.bufferViews[VolumetricFogLightDataSlot] = "forwardLight_lightData";
         names.bufferViews[VolumetricFogLightGridSlot] = "forwardLight_lightGrid";
         names.bufferViews[VolumetricFogCloudShadowSamplingSlot] = "cloudShadowSamplingData";
+        names.bufferViews[VolumetricFogRadiaTranslucencySlot] = "forwardLight_radiaTranslucency";
+        names.bufferViews[VolumetricFogRadiaProbeTableSlot] = "forwardLight_radiaWorldProbeTable";
+        names.bufferViews[VolumetricFogRadiaProbeCellsSlot] = "forwardLight_radiaWorldProbeCells";
         break;
     case VolumetricFogPass::FinalIntegration:
         names.writableTextures[0] = "integratedTarget";
@@ -247,6 +256,11 @@ void FillVolumetricFogLighting(const DeferredLightingInputs& lighting,
     parameters.forwardLight.reflectionCubeArray.texture = lighting.reflectionCubeArray;
     parameters.forwardLight.indirectOcclusion.texture = lighting.screenAmbientOcclusion;
     parameters.forwardLight.indirectIrradiance.texture = lighting.screenIndirectIrradiance;
+    parameters.forwardLight.indirectIrradiance.sampler =
+        post_pass::BilinearSampler(graphics::AddressMode::Clamp);
+    parameters.forwardLight.radiaTranslucency.view = lighting.radiaTranslucency;
+    parameters.forwardLight.radiaWorldProbeTable.view = lighting.radiaWorldProbeTable;
+    parameters.forwardLight.radiaWorldProbeCells.view = lighting.radiaWorldProbeCells;
     parameters.forwardLight.subsurfaceProfileAtlas.texture = lighting.subsurfaceProfileAtlas;
     parameters.forwardLight.lightProfileAtlas.texture = lighting.lightProfileAtlas;
     parameters.forwardLight.lightProfileAtlas.sampler =
@@ -288,6 +302,14 @@ Result<VolumetricFogOutputs> AddVolumetricFogPasses(RenderGraph& graph, Pipeline
         Log::Error(LogRenderer, "Renderer volumetric fog needs both cloud shadow maps (black when "
                                 "absent) and the cloud shadow sampling buffer; it adds no "
                                 "volumetric fog");
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (inputs.lighting->radiaTranslucency.IsNull() ||
+        inputs.lighting->radiaWorldProbeTable.IsNull() ||
+        inputs.lighting->radiaWorldProbeCells.IsNull()) {
+        Log::Error(LogRenderer, "Renderer volumetric fog needs the layout of the indirect lighting "
+                                "volume (empty when there is none); it adds no volumetric fog");
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 

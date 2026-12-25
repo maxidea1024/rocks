@@ -27,4 +27,7 @@ ROCKS_SHADER_TYPE_NAME(LensDistortionLutComputeType, "LensDistortionLutCompute")
 ROCKS_SHADER_TYPE_NAME(LensDistortionPixelType, "LensDistortionPixel");
 ROCKS_SHADER_TYPE_NAME(HitProxyDistortComputeType, "HitProxyDistortCompute");
 
+// 장면 크기의 선형 색을 곧은 화면과 왜곡한 화면 사이에서 옮기는 CS다(54.8절 TS5c).
+ROCKS_SHADER_TYPE_NAME(LensWarpComputeType, "LensWarpCompute");
+
 } // namespace rocks::render

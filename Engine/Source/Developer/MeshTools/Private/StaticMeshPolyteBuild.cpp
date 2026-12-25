@@ -1,0 +1,417 @@
+#include "StaticMeshPolyteBuild.h"
+
+#include <Core/Math/Color.h>
+#include <Core/Math/MathUtility.h>
+#include <PolyteBuild/PolyteCut.h>
+#include <PolyteBuild/PolyteFallback.h>
+
+#include "MeshBuildInternal.h"
+
+namespace rocks::mesh_cook {
+
+namespace {
+
+namespace static_mesh_polyte_build {
+
+constexpr uint32 NoVertex = MeshNoIndex;
+constexpr float ColorByteMax = 255.0f;
+
+// 계층의 입력으로 옮긴 배열이다.
+struct SourceArrays {
+    explicit SourceArrays(Allocator& allocator) noexcept : colors(allocator), sections(allocator) {
+    }
+
+    Array<Vec4> colors;
+    Array<uint16> sections;
+};
+
+// 정점 색은 메시 정점과 같이 sRGB로 부호화한 8 bit 값을 0–1로 두고, 섹션 번호는 삼각형마다 둔다.
+Result<void> FillSourceArrays(const StaticMeshBuildResult& mesh, SourceArrays& out) noexcept {
+    if (!out.colors.TryReserve(mesh.colors.Size()) ||
+        !out.sections.TryResize(mesh.indices.Size() / 3)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const Vec4& color : mesh.colors) {
+        const Color encoded = LinearColor(color.x, color.y, color.z, color.w).ToSRGB();
+        (void)out.colors.TryPushBack(Vec4(static_cast<float>(encoded.r) / ColorByteMax,
+                                          static_cast<float>(encoded.g) / ColorByteMax,
+                                          static_cast<float>(encoded.b) / ColorByteMax,
+                                          static_cast<float>(encoded.a) / ColorByteMax));
+    }
+
+    for (usize number = 0; number < mesh.sections.Size(); ++number) {
+        const MeshBuildSection& section = mesh.sections[number];
+        for (uint32 triangle = 0; triangle < section.triangleCount; ++triangle) {
+            out.sections[section.firstIndex / 3 + triangle] = static_cast<uint16>(number);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool ValidSections(const StaticMeshBuildResult& mesh) noexcept {
+    if (mesh.sections.Size() > PolyteMaxSections || mesh.indices.Size() % 3 != 0) {
+        return false;
+    }
+
+    for (const MeshBuildSection& section : mesh.sections) {
+        if (section.firstIndex % 3 != 0 ||
+            uint64{section.firstIndex} + uint64{section.triangleCount} * 3 > mesh.indices.Size()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool KeepsArea(const VirtualGeometrySettings& settings) noexcept {
+    return settings.shapePreservation != VirtualGeometryShapePreservation::None;
+}
+
+// 설정이 원본에서 버릴 만큼을 버린다(UE bTrimmed).
+Result<void> TrimToSettings(const VirtualGeometrySettings& settings, PolyteDag& dag) noexcept {
+    if (settings.keepPercentTriangles >= 1.0f && settings.trimRelativeError <= 0.0f) {
+        return Result<void>::Success();
+    }
+
+    PolyteCutTarget target;
+    target.triangles = static_cast<uint32>(
+        static_cast<double>(dag.leafTriangles) *
+        static_cast<double>(math::Clamp(settings.keepPercentTriangles, 0.0f, 1.0f)));
+    target.error = math::Max(settings.trimRelativeError, 0.0f) * PolyteRelativeErrorUnit(dag);
+    return TrimPolyteDag(dag, target);
+}
+
+// 대체 메시의 목표다. 줄이지 않으면 거짓이다(UE bFallbackIsReduced).
+bool ChooseFallback(const VirtualGeometrySettings& settings, const PolyteDag& dag,
+                    PolyteFallbackSettings& out) noexcept {
+    float percent = 1.0f;
+    float relativeError = 0.0f;
+    switch (settings.fallbackTarget) {
+    case VirtualGeometryFallbackTarget::Auto:
+        relativeError = 1.0f;
+        break;
+    case VirtualGeometryFallbackTarget::PercentTriangles:
+        percent = math::Clamp(settings.fallbackPercentTriangles, 0.0f, 1.0f);
+        break;
+    case VirtualGeometryFallbackTarget::RelativeError:
+        relativeError = math::Max(settings.fallbackRelativeError, 0.0f);
+        break;
+    }
+
+    out.targetTriangles =
+        static_cast<uint32>(static_cast<double>(dag.leafTriangles) * static_cast<double>(percent));
+    out.targetError = relativeError * PolyteRelativeErrorUnit(dag);
+    out.lerpUvs = settings.lerpUvs;
+    out.preserveArea = KeepsArea(settings);
+    return percent < 1.0f || relativeError > 0.0f;
+}
+
+// 대체 메시의 정점과 삼각형을 빌드 결과로 옮긴다. 섹션 정보는 원본에서 가져온다. 계층에 tangent가
+// 없으면 tangent는 비어 있다.
+Result<void> CopyFallback(const PolyteFallbackMesh& fallback, const StaticMeshBuildResult& mesh,
+                          StaticMeshBuildResult& out) noexcept {
+    const PolyteVertexFormat& format = fallback.format;
+    const usize stride = format.AttributeCount();
+    const usize vertices = fallback.positions.Size();
+    out.texCoordChannels = format.texCoordChannels;
+    if (!out.positions.TryAppend(fallback.positions.View()) || !out.normals.TryReserve(vertices) ||
+        !out.tangents.TryReserve(vertices) || !out.binormalSigns.TryReserve(vertices) ||
+        !out.texCoords.TryReserve(vertices * format.texCoordChannels) ||
+        !out.colors.TryReserve(format.colors ? vertices : 0) ||
+        !out.indices.TryAppend(fallback.indices.View()) ||
+        !out.sections.TryReserve(mesh.sections.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize vertex = 0; vertex < vertices; ++vertex) {
+        const float* const values = &fallback.attributes[vertex * stride];
+        (void)out.normals.TryPushBack(Vec3(values[0], values[1], values[2]));
+        if (format.tangents) {
+            const float* const tangent = values + PolyteVertexFormat::TangentAt;
+            (void)out.tangents.TryPushBack(Vec3(tangent[0], tangent[1], tangent[2]));
+            (void)out.binormalSigns.TryPushBack(tangent[3]);
+        }
+
+        if (format.colors) {
+            const float* const color = values + format.ColorAt();
+            const auto byte = [&](uint32 at) noexcept {
+                return static_cast<uint8>(math::Round(color[at] * ColorByteMax));
+            };
+            const LinearColor linear =
+                LinearColor::FromSRGB(Color(byte(0), byte(1), byte(2), byte(3)));
+            (void)out.colors.TryPushBack(Vec4(linear.r, linear.g, linear.b, linear.a));
+        }
+    }
+
+    for (uint32 channel = 0; channel < format.texCoordChannels; ++channel) {
+        for (usize vertex = 0; vertex < vertices; ++vertex) {
+            const float* const uv = &fallback.attributes[vertex * stride + format.UvAt(channel)];
+            (void)out.texCoords.TryPushBack(Vec2(uv[0], uv[1]));
+        }
+    }
+
+    usize next = 0;
+    for (uint32 number = 0; number < mesh.sections.Size(); ++number) {
+        MeshBuildSection section;
+        section.materialIndex = mesh.sections[number].materialIndex;
+        section.castShadow = mesh.sections[number].castShadow;
+        if (next < fallback.sections.Size() && fallback.sections[next].section == number) {
+            section.firstIndex = fallback.sections[next].firstIndex;
+            section.triangleCount = fallback.sections[next].triangleCount;
+            ++next;
+        }
+
+        (void)out.sections.TryPushBack(section);
+    }
+
+    return Result<void>::Success();
+}
+
+// vertex의 사본을 끝에 더한다. UV는 채널마다 이어져 있으므로 uvs에 정점마다 모아 둔다.
+Result<void> AppendCopy(uint32 vertex, StaticMeshBuildResult& mesh,
+                        Array<uint32>& sources) noexcept {
+    const Vec3 position = mesh.positions[vertex];
+    const Vec3 normal = mesh.normals[vertex];
+    if (!mesh.positions.TryPushBack(position) || !mesh.normals.TryPushBack(normal) ||
+        !sources.TryPushBack(sources[vertex])) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (!mesh.colors.IsEmpty()) {
+        const Vec4 color = mesh.colors[vertex];
+        if (auto added = mesh.colors.TryPushBack(color); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 줄인 메시의 tangent를 다시 구한다. 꼭짓점마다 다르면 정점을 나눈다(UE는 나누지 않아 UV가 거울처럼
+// 뒤집히는 경계의 tangent가 한쪽 것이 된다).
+Result<void> RebuildTangents(StaticMeshBuildResult& mesh, Allocator& scratch) noexcept {
+    Array<Vec3> cornerTangents(scratch);
+    Array<float> cornerSigns(scratch);
+    if (!cornerTangents.TryResize(mesh.indices.Size()) ||
+        !cornerSigns.TryResize(mesh.indices.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (auto made = mesh_build::ComputeIndexedTangents(mesh, scratch, cornerTangents.View(),
+                                                       cornerSigns.View());
+        !made) {
+        return made;
+    }
+
+    const uint32 vertices = mesh.VertexCount();
+    mesh.tangents.Clear();
+    mesh.binormalSigns.Clear();
+    // 정점마다 갈라져 나온 다음 정점과 처음 정점이다.
+    Array<uint32> nextCopy(scratch);
+    Array<uint32> sources(scratch);
+    Array<uint8> assigned(scratch);
+    if (!mesh.tangents.TryResize(vertices) || !mesh.binormalSigns.TryResize(vertices) ||
+        !nextCopy.TryResize(vertices) || !sources.TryResize(vertices) ||
+        !assigned.TryResize(vertices)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32 vertex = 0; vertex < vertices; ++vertex) {
+        nextCopy[vertex] = NoVertex;
+        sources[vertex] = vertex;
+    }
+
+    for (usize corner = 0; corner < mesh.indices.Size(); ++corner) {
+        const Vec3& tangent = cornerTangents[corner];
+        const float sign = cornerSigns[corner];
+        uint32 vertex = mesh.indices[corner];
+        if (assigned[vertex] == 0) {
+            assigned[vertex] = 1;
+            mesh.tangents[vertex] = tangent;
+            mesh.binormalSigns[vertex] = sign;
+            continue;
+        }
+
+        const auto same = [&](uint32 other) noexcept {
+            return mesh.binormalSigns[other] == sign &&
+                   mesh_build::PointsEqual(mesh.tangents[other], tangent, MeshNormalsSameThreshold);
+        };
+        while (!same(vertex) && nextCopy[vertex] != NoVertex) {
+            vertex = nextCopy[vertex];
+        }
+
+        if (!same(vertex)) {
+            const uint32 copy = mesh.VertexCount();
+            if (auto added = AppendCopy(vertex, mesh, sources); !added) {
+                return added;
+            }
+
+            nextCopy[vertex] = copy;
+            if (!mesh.tangents.TryPushBack(tangent) || !mesh.binormalSigns.TryPushBack(sign) ||
+                !nextCopy.TryPushBack(NoVertex)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            vertex = copy;
+        }
+
+        mesh.indices[corner] = vertex;
+    }
+
+    if (mesh.VertexCount() == vertices) {
+        return Result<void>::Success();
+    }
+
+    // UV는 채널마다 정점 수만큼 이어져 있으므로 새 정점 수에 맞춰 다시 놓는다.
+    Array<Vec2> texCoords(mesh.texCoords.GetAllocator());
+    if (auto reserved = texCoords.TryReserve(sources.Size() * mesh.texCoordChannels); !reserved) {
+        return reserved;
+    }
+
+    for (uint32 channel = 0; channel < mesh.texCoordChannels; ++channel) {
+        for (const uint32 source : sources) {
+            (void)texCoords.TryPushBack(
+                mesh.texCoords[static_cast<usize>(channel) * vertices + source]);
+        }
+    }
+
+    mesh.texCoords = Move(texCoords);
+    return Result<void>::Success();
+}
+
+void FinishSections(StaticMeshBuildResult& mesh) noexcept {
+    for (MeshBuildSection& section : mesh.sections) {
+        if (section.triangleCount == 0) {
+            continue;
+        }
+
+        section.minVertex = NoVertex;
+        section.maxVertex = 0;
+        for (uint32 at = 0; at < section.triangleCount * 3; ++at) {
+            const uint32 vertex = mesh.indices[section.firstIndex + at];
+            section.minVertex = math::Min(section.minVertex, vertex);
+            section.maxVertex = math::Max(section.maxVertex, vertex);
+        }
+    }
+
+    mesh.bounds = mesh_build::ComputeBounds(mesh.positions.View(), Vec3d(0.0, 0.0, 0.0),
+                                            Vec3d(0.0, 0.0, 0.0));
+}
+
+Result<void> BuildFallback(const PolyteDag& dag, const StaticMeshBuildResult& mesh,
+                           const PolyteFallbackSettings& settings, Allocator& scratch,
+                           StaticMeshPolyteBuild& out) noexcept {
+    PolyteFallbackMesh fallback(scratch);
+    if (auto built = BuildPolyteFallback(dag, settings, fallback); !built) {
+        return built;
+    }
+
+    // 모두 없어지면 줄이지 않은 것을 쓴다.
+    if (fallback.indices.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (auto copied = CopyFallback(fallback, mesh, out.fallback); !copied) {
+        return copied;
+    }
+
+    if (!fallback.format.tangents) {
+        if (auto made = RebuildTangents(out.fallback, scratch); !made) {
+            return made;
+        }
+    }
+
+    FinishSections(out.fallback);
+    out.fallback.maxDeviation = fallback.error;
+    out.reducesFallback = true;
+    return Result<void>::Success();
+}
+
+PolyteCookIssue IssueOf(PolyteEncodeIssue issue) noexcept {
+    return issue == PolyteEncodeIssue::TooLarge        ? PolyteCookIssue::TooLarge
+           : issue == PolyteEncodeIssue::PositionRange ? PolyteCookIssue::PositionRange
+                                                       : PolyteCookIssue::None;
+}
+
+} // namespace static_mesh_polyte_build
+
+} // namespace
+
+Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh,
+                                   const VirtualGeometrySettings& settings,
+                                   WorkerScheduler* scheduler, Allocator* scratch,
+                                   StaticMeshPolyteBuild& out) noexcept {
+    using namespace static_mesh_polyte_build;
+    Allocator& allocator = out.fallback.positions.GetAllocator();
+    Allocator& temporary = scratch != nullptr ? *scratch : allocator;
+    out = StaticMeshPolyteBuild(allocator);
+    if (!ValidSections(mesh)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    SourceArrays source(temporary);
+    if (auto filled = FillSourceArrays(mesh, source); !filled) {
+        return filled;
+    }
+
+    PolyteDagInput input;
+    input.vertices.positions = mesh.positions.View();
+    input.vertices.normals = mesh.normals.View();
+    input.vertices.tangents = mesh.tangents.View();
+    input.vertices.binormalSigns = mesh.binormalSigns.View();
+    input.vertices.texCoordChannels = mesh.texCoordChannels;
+    input.vertices.texCoords = mesh.texCoords.View();
+    input.vertices.colors = source.colors.View();
+    input.indices = mesh.indices.View();
+    input.triangleSections = source.sections.View();
+    input.explicitTangents = settings.explicitTangents;
+    input.lerpUvs = settings.lerpUvs;
+    input.preserveArea = KeepsArea(settings);
+    input.maxEdgeLengthFactor = math::Max(settings.maxEdgeLengthFactor, 0.0f);
+    input.scheduler = scheduler;
+    input.scratch = &temporary;
+    PolyteDag dag(temporary);
+    PolyteDagIssue dagIssue = PolyteDagIssue::None;
+    if (auto built = BuildPolyteDag(input, dag, &dagIssue); !built) {
+        if (dagIssue != PolyteDagIssue::TooManyMaterials) {
+            return built;
+        }
+
+        out.issue = PolyteCookIssue::TooManyMaterials;
+        return Result<void>::Success();
+    }
+
+    if (dag.leafTriangles == 0) {
+        out.issue = PolyteCookIssue::Empty;
+        return Result<void>::Success();
+    }
+
+    if (auto trimmed = TrimToSettings(settings, dag); !trimmed) {
+        return trimmed;
+    }
+
+    PolyteEncodeSettings encode;
+    encode.positionPrecision = settings.positionPrecision;
+    encode.normalPrecision = settings.normalPrecision;
+    encode.tangentPrecision = settings.tangentPrecision;
+    encode.minimumResidencyKb = settings.targetMinimumResidencyInKb;
+    encode.scheduler = scheduler;
+    encode.scratch = &temporary;
+    PolyteEncodeIssue encodeIssue = PolyteEncodeIssue::None;
+    if (auto encoded = EncodePolyteDag(dag, encode, out.encoded, &encodeIssue); !encoded) {
+        out.issue = IssueOf(encodeIssue);
+        return out.issue == PolyteCookIssue::None ? Move(encoded) : Result<void>::Success();
+    }
+
+    out.leafTriangles = dag.leafTriangles;
+    out.rootClusters = dag.rootClusters;
+    PolyteFallbackSettings fallback;
+    fallback.scratch = &temporary;
+    return ChooseFallback(settings, dag, fallback)
+               ? BuildFallback(dag, mesh, fallback, temporary, out)
+               : Result<void>::Success();
+}
+
+} // namespace rocks::mesh_cook
