@@ -222,4 +222,4 @@ Sample 순서(UE 그대로):
   - 장면 연결: 같은 packet의 SVT·머티리얼 추가와 id, 준비 전 SVT를 기다림, Failed SVT는 null id, 거부 뒤 다시 싣기, 두 머티리얼의 공유, 놓기 순서
   - UI 머티리얼: 종류 7 slot은 Failed다.
   - DynamicMaterialInstance SVT 설정·오류·없음
-- **값 대조.** 그린 값이 SVT voxel과 같은지는 렌더 SVT4b·HV8 Sandbox GPU 시험이 본다(48.10절 6). 그 뒤 머티리얼 쪽은 이 lowering으로 SVT 하나를 그리는 Sandbox 머티리얼 장면 self-test를 더한다.
+- **값 대조.** 그린 값이 SVT voxel과 같은지는 렌더 SVT4b·HV8 Sandbox GPU 시험이 본다(48.10절 6). 머티리얼 쪽은 이 lowering으로 SVT 하나를 그리는 Sandbox 머티리얼 장면 self-test를 더한다. 선행은 렌더 SVT5(쿠킹 단계·가져오기 — Renderer 48.4절)다: SVT 노드는 실제 SVT 에셋이 있어야 번역되고(5항), 그 에셋을 만드는 길이 SVT5다(Renderer 47.5g절 7과 같은 까닭).
