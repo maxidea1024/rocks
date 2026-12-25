@@ -944,9 +944,11 @@ struct DevelopmentShaderProvider::State {
                       static_cast<uint64>(formatIds.Size()));
         }
 
-        progress.Finish(cancelled          ? ProgressOutcome::Cancelled
-                        : notice.succeeded ? ProgressOutcome::Succeeded
-                                           : ProgressOutcome::Failed);
+        // 머티리얼 하나의 잘못은 다시 만들기의 실패가 아니다. 로그와 머티리얼 에디터가 그 오류를
+        // 보인다. 실패 알림은 다시 만들기 자체가 되지 않았을 때만 낸다.
+        progress.Finish(cancelled  ? ProgressOutcome::Cancelled
+                        : complete ? ProgressOutcome::Succeeded
+                                   : ProgressOutcome::Failed);
         Publish(notice);
     }
 
