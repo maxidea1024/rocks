@@ -50,15 +50,15 @@ ROCKS_MESHTOOLS_API Result<void> ValidateMorphTargetName(const SkeletalMesh& mes
                                                          StringView name) noexcept;
 
 // target의 이름을 to로 바꾼다. 모든 원본과 baked의 정점·코너 속성 이름을 바꾸고 속성 차례(요소,
-// 이름)를 다시 맞춘다. 속성 값(bulk)은 그대로다. 대소문자만 바꿔도 된다. 스켈레톤의 커브 이름은
-// 고치지 않는다(UE와 같다). 오류: ValidateMorphTargetName의 오류, 다른 morph가 to를 씀
-// AlreadyExists, target이 없음 NotFound(여기까지는 아무것도 고치지 않는다), 이름과 할당의 오류
-// (일부만 고쳤을 수 있다 — EditRecorded가 되돌린다).
+// 이름)를 다시 맞춘다. 파일 기록의 이름도 바꾼다. 속성 값(bulk)은 그대로다. 대소문자만 바꿔도 된다.
+// 스켈레톤의 커브 이름은 고치지 않는다(UE와 같다). 오류: ValidateMorphTargetName의 오류, 다른
+// morph가 to를 씀 AlreadyExists, target이 없음 NotFound(여기까지는 아무것도 고치지 않는다), 이름과
+// 할당의 오류 (일부만 고쳤을 수 있다 — EditRecorded가 되돌린다).
 ROCKS_MESHTOOLS_API Result<void> RenameMorphTarget(SkeletalMesh& mesh, NamePool& names, Name target,
                                                    StringView to) noexcept;
 
-// targets의 속성을 모든 원본과 baked에서 뺀다. 없는 이름은 건너뛴다. 오류: 이름을 읽지 못함(일부만
-// 뺐을 수 있다).
+// targets의 속성을 모든 원본과 baked에서, 파일 기록을 모든 LOD에서 뺀다. 없는 이름은 건너뛴다.
+// 오류: 이름을 읽지 못함(일부만 뺐을 수 있다).
 ROCKS_MESHTOOLS_API Result<void> RemoveMorphTargets(SkeletalMesh& mesh, NamePool& names,
                                                     Span<const Name> targets) noexcept;
 

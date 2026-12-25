@@ -9,6 +9,7 @@
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.generated.h>
 #include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <MeshTools/Import/MorphShapeImport.h>
 #include <MeshTools/SkeletalMeshImport.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -677,6 +678,81 @@ TEST(SkeletalMeshImport_ReimportKeepsContentSources) {
     CHECK(sources.geometry.path.View() == "Art/Body.glb" &&
           sources.skinWeights.path.View() == "Art/Skin.glb" &&
           sources.last == SkeletalMeshContent::All);
+}
+
+// 재임포트는 파일로 넣은 morph target을 새 원본으로 옮긴다(Docs/Design/MeshEditor 17.10절 MX9f3 4).
+// 토폴로지가 다르면 기록과 함께 빠지고 경고한다. 설정까지 바꾸는 재임포트는 남기지 않는다.
+TEST(SkeletalMeshImport_ReimportCarriesMorphs) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    TestBoneList list;
+    SkeletalMeshImportLod lod;
+    lod.source = &scene.source;
+    SkeletalMeshImportSpec spec = Basic(lod, list);
+    FakeContext first(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator);
+    scene.AddReferences(first);
+    REQUIRE(ImportSkeletalMesh(first, scene.mesh, spec));
+
+    // 편집기가 넣은 것처럼 morph와 기록을 둔다.
+    MeshSource edited(scene.allocator);
+    MeshSource shape(scene.allocator);
+    REQUIRE(edited.CopyFrom(scene.source) && shape.CopyFrom(scene.source));
+    shape.Positions()[2].z += 3.0f;
+    REQUIRE(WriteMorphShape(shape, "Smile", false, edited));
+    const Name smile = scene.Intern("Smile");
+    {
+        SkeletalMeshSourceLod& target = scene.Mesh()->sourceLods[0];
+        MeshSourceData data(scene.allocator);
+        REQUIRE(edited.Store(first.bulk, scene.names, data));
+        target.source = Move(data);
+        SkeletalMeshMorphFile file(scene.allocator);
+        file.morph = smile;
+        REQUIRE(file.file.path.TryAssign("Art/Smile.glb") &&
+                target.morphFiles.TryPushBack(Move(file)));
+    }
+
+    const auto holdsSmile = [&](FakeContext& context) noexcept {
+        MeshSource read(scene.allocator);
+        CHECK(read.Load(scene.Mesh()->sourceLods[0].source, context.bulk, scene.names));
+        return HasMorphShape(read, "Smile");
+    };
+    FakeContext second(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator, true);
+    second.previous = &first.bulk;
+    scene.AddReferences(second);
+    REQUIRE(ImportSkeletalMesh(second, scene.mesh, spec));
+    {
+        const auto& files = scene.Mesh()->sourceLods[0].morphFiles;
+        REQUIRE(files.Size() == 1u);
+        CHECK(files[0].morph == smile && files[0].file.path.View() == "Art/Smile.glb" &&
+              second.warnCount == 0 && holdsSmile(second));
+    }
+
+    // 정점이 하나 많은 파일이다.
+    MeshSource larger(scene.allocator);
+    REQUIRE(mesh_source_test::BuildQuad(larger) && larger.AddVertex(Vec3(1.0f, 1.0f, 1.0f)) &&
+            RigidWeights(larger, 1) != MeshNoAttribute);
+    SkeletalMeshImportLod changed;
+    changed.source = &larger;
+    const SkeletalMeshImportSpec other = Basic(changed, list);
+    FakeContext third(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator, true);
+    third.previous = &second.bulk;
+    scene.AddReferences(third);
+    REQUIRE(ImportSkeletalMesh(third, scene.mesh, other));
+    CHECK(third.warnCount == 1 && third.warnCode == AssetDiagnosticCode::ImportedMorphDropped &&
+          third.warnDetail == 0 && scene.Mesh()->sourceLods[0].morphFiles.IsEmpty() &&
+          !holdsSmile(third));
+
+    // 설정까지 바꾸면 옛 기록을 보지 않는다.
+    SkeletalMeshMorphFile file(scene.allocator);
+    file.morph = smile;
+    REQUIRE(scene.Mesh()->sourceLods[0].morphFiles.TryPushBack(Move(file)));
+    spec.replaceSettingsOnReimport = true;
+    FakeContext fourth(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator, true);
+    fourth.previous = &third.bulk;
+    scene.AddReferences(fourth);
+    REQUIRE(ImportSkeletalMesh(fourth, scene.mesh, spec));
+    CHECK(fourth.warnCount == 0 && fourth.bulkReads == 0 &&
+          scene.Mesh()->sourceLods[0].morphFiles.IsEmpty());
 }
 
 // 재임포트는 따로 넣은 LOD를 남기고 본 번호를 이름으로 다시 맞춘다(Docs/Design/MeshEditor 10장

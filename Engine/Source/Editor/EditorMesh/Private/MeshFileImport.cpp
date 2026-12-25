@@ -12,6 +12,7 @@
 #include <EditorFramework/Shell/AssetEditorWindow.h>
 #include <MeshTools/Import/MeshFileReaderRegistry.h>
 #include <MeshTools/Import/MeshLodImport.h>
+#include <MeshTools/Import/MorphTargetImport.h>
 #include <MeshTools/MeshSectionEditing.h>
 
 #include <AssetDatabase/AssetImporter.h>
@@ -341,6 +342,44 @@ void WarnUnboundCloths(Allocator& allocator, const MeshEditTarget& target, NameP
             "The clothing '{Cloth}' is no longer bound to LOD {Lod}: the new source has no "
             "section it can use",
             MeshNameForLog(names, name, text), lod);
+    }
+}
+
+Result<void> CarryImportedMorphs(const MeshEditTarget& target, NamePool& names, uint32 lod,
+                                 const MeshSource* previous, MeshSource& source,
+                                 CarriedMorphs& out) noexcept {
+    auto carried = target.Visit(
+        false, MeshVisitor::CreateLambda([&](const MeshView& view) noexcept -> Result<bool> {
+            if (view.skeletalMesh == nullptr || lod >= view.skeletalMesh->sourceLods.Size()) {
+                return Result<bool>::Success(false);
+            }
+
+            const auto& files = view.skeletalMesh->sourceLods[lod].morphFiles;
+            if (previous != nullptr) {
+                auto done = CarryMorphTargets(files.View(), *previous, names, source, out);
+                return done ? Result<bool>::Success(false) : Result<bool>::Failure(done.Error());
+            }
+
+            for (const SkeletalMeshMorphFile& file : files) {
+                if (auto added = out.dropped.TryPushBack(file.morph); !added) {
+                    return Result<bool>::Failure(added.Error());
+                }
+            }
+
+            return Result<bool>::Success(false);
+        }));
+    return carried ? Result<void>::Success() : Result<void>::Failure(carried.Error());
+}
+
+void WarnDroppedMorphs(Allocator& allocator, NamePool& names, uint32 lod,
+                       Span<const Name> morphs) noexcept {
+    for (const Name morph : morphs) {
+        String text(allocator);
+        Log::Warning(LogEditorMesh,
+                     "The morph target '{Morph}' that was imported to LOD {Lod} from its own file "
+                     "was removed: the new source has a different topology or the previous source "
+                     "could not be used",
+                     MeshNameForLog(names, morph, text), lod);
     }
 }
 

@@ -1522,6 +1522,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshMorphFile::file",
+      "id": "26336587003647a9934d28aaa7244b5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshMorphFile::morph",
+      "id": "6796df7806f747cabe9d3397dd37ea2a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshReductionSettings::baseLod",
       "id": "161b547fdd724227ab7a7a33a58e5824",
       "aliases": [],
@@ -1797,6 +1811,13 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshSourceLod::lodMaterialMap",
       "id": "d8bab286a194407ab52ff107d7c936b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::morphFiles",
+      "id": "6085420b864d4c6992db65772f1f0498",
       "aliases": [],
       "retired": false
     },
@@ -2826,6 +2847,13 @@
       "kind": "type",
       "name": "rocks::SkeletalMeshContentSources",
       "id": "20f723790e2842eb8c5f08052ad7d4f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshMorphFile",
+      "id": "fc12ac16e3584bcd8a1dd41f7358452a",
       "aliases": [],
       "retired": false
     },

@@ -19,6 +19,7 @@
 #include "MeshImportCommon.h"
 #include "SkeletalBoneRemap.h"
 #include "SkeletalMeshKeptLods.h"
+#include "SkeletalMeshKeptMorphs.h"
 
 // 스킨 메시 임포트 서비스다(Docs/Design/MeshAnimationAssets 6.7.3절 — MA5b3). 정적 메시 임포트와
 // 같은 단계는 MeshImportCommon.h다.
@@ -687,6 +688,16 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         }
     }
 
+    // 파일로 따로 넣은 morph target을 새 원본으로 옮긴다(Docs/Design/MeshEditor 17.10절 MX9f3 4).
+    Array<KeptLodMorphs> keptMorphs(allocator);
+    if (keepSettings) {
+        if (auto kept =
+                KeepImportedMorphs(context, output, *names, spec.lods, allocator, keptMorphs);
+            !kept) {
+            return kept;
+        }
+    }
+
     // 3. 원본 → 출력 패키지 bulk.
     Array<SkeletalMeshSourceLod> lods(allocator);
     if (auto reserved = lods.TryReserve(spec.lods.Size()); !reserved) {
@@ -696,11 +707,20 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
     for (usize index = 0; index < spec.lods.Size(); ++index) {
         const SkeletalMeshImportLod& source = spec.lods[index];
         SkeletalMeshSourceLod lod(allocator);
+        const MeshSource* lodSource = source.source;
+        const MeshSource* lodBaked = source.bakedSource;
+        for (KeptLodMorphs& kept : keptMorphs) {
+            if (kept.lod == index) {
+                (kept.baked ? lodBaked : lodSource) = &kept.source;
+                lod.morphFiles = Move(kept.files);
+            }
+        }
+
         lod.hasSource = source.source != nullptr;
         lod.hasBakedSource = source.bakedSource != nullptr;
         lod.importedWithBase = true;
         if (lod.hasSource) {
-            if (auto stored = mesh_import::StoreMesh(context, output, *names, *source.source,
+            if (auto stored = mesh_import::StoreMesh(context, output, *names, *lodSource,
                                                      lod.source, allocator);
                 !stored) {
                 return context.Fail(AssetDiagnosticCode::None, stored.Error(), index);
@@ -708,7 +728,7 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         }
 
         if (lod.hasBakedSource) {
-            if (auto stored = mesh_import::StoreMesh(context, output, *names, *source.bakedSource,
+            if (auto stored = mesh_import::StoreMesh(context, output, *names, *lodBaked,
                                                      lod.bakedSource, allocator);
                 !stored) {
                 return context.Fail(AssetDiagnosticCode::None, stored.Error(), index);

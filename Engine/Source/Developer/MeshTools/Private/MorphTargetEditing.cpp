@@ -272,6 +272,14 @@ Result<void> RenameMorphTarget(SkeletalMesh& mesh, NamePool& names, Name target,
         return Result<void>::Failure(!vertex ? vertex.Error() : corner.Error());
     }
 
+    for (SkeletalMeshSourceLod& lod : mesh.sourceLods) {
+        for (SkeletalMeshMorphFile& entry : lod.morphFiles) {
+            if (entry.morph == target) {
+                entry.morph = renamed.Value();
+            }
+        }
+    }
+
     return ForEachMorphSource(mesh, [&](MeshSourceData& source) noexcept -> Result<void> {
         // 요소마다 하나뿐이다. 옮긴 record는 같은 요소 안에 남는다.
         for (const MeshElement element : {MeshElement::Vertex, MeshElement::Corner}) {
@@ -303,6 +311,17 @@ Result<void> RenameMorphTarget(SkeletalMesh& mesh, NamePool& names, Name target,
 
 Result<void> RemoveMorphTargets(SkeletalMesh& mesh, NamePool& names,
                                 Span<const Name> targets) noexcept {
+    for (SkeletalMeshSourceLod& lod : mesh.sourceLods) {
+        for (usize index = lod.morphFiles.Size(); index > 0; --index) {
+            for (const Name& target : targets) {
+                if (lod.morphFiles[index - 1].morph == target) {
+                    (void)lod.morphFiles.TryRemoveAt(index - 1);
+                    break;
+                }
+            }
+        }
+    }
+
     return ForEachMorphSource(mesh, [&](MeshSourceData& source) noexcept -> Result<void> {
         for (usize index = source.attributes.Size(); index > 0; --index) {
             bool removed = false;

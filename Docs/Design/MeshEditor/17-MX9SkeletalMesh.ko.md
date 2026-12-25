@@ -19,7 +19,8 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 | MX9e2 | Translation Retargeting 열과 메뉴(17.9절) | MX9e1 |
 | MX9f1 | Morph Target Previewer: 목록, 가중치 미리 보기, 이름 복사(17.10절) | MX5 |
 | MX9f2 | morph target 이름 바꾸기·지우기(17.10절) | MX9f1 |
-| MX9f3 | 파일에서 morph target 임포트·재임포트(17.10절) | MX9f2 |
+| MX9f3a | 파일에서 넣은 morph target의 기록과 원본 쓰기, 재임포트가 남기는 일(17.10절) | MX9f2 |
+| MX9f3b | morph target 임포트·재임포트의 단추, 메뉴, 흐름(17.10절) | MX9f3a |
 | MX9g | Anim Curves(스켈레톤 커브 정보 편집) | MX9a |
 | MX9h | Find/Replace(소켓·커브 이름) | MX9c, MX9g |
 | MX9i | 에셋 가족 줄, Toolbox | 스켈레톤·애니메이션 편집기(EditorAnimation) |
@@ -270,9 +271,20 @@ UE 근거는 `PE/SMorphTargetViewer.cpp`, `InterchangeMeshUtilities.cpp`의 `Imp
 
 ### MX9f3 — 임포트
 
-1. 위의 "Import Morph Target" 단추(도움말 "Import a new morph target from a file.")는 파일을 고르게 하고 LOD 0에 새 morph를 더한다. 행의 메뉴에는 LOD마다 "LOD {n}" 하위 메뉴가 있고 "Import"·"Reimport"·"Reimport With New File"이 있다. 파일에서 임포트한 morph에만 있다.
-2. 파일은 LOD 임포트와 같은 길로 읽는다(13장). 그 LOD의 원본과 정점 수, 면의 꼭짓점 차례가 같아야 한다. 다르면 "The file must have the same topology as LOD {n}."을 알린다. 차이가 있는 정점과 코너 노멀만 값으로 넣는다.
-3. 이름은 파일의 메시 이름이고, 재임포트면 그 morph의 이름이다. LOD와 morph마다 원본 파일을 적어 둔다. 기본 메시를 재임포트해도 따로 넣은 morph는 토폴로지가 같으면 남고, 다르면 빠지고 경고한다.
+MX9f3a는 데이터(기록, 원본 쓰기, 재임포트가 morph를 남기는 일)이고 MX9f3b는 편집기의 흐름과 화면이다.
+
+1. **기록.** 원본 LOD마다 `morphFiles`(morph의 이름과 파일의 자리)를 둔다(UE `ImportedMorphTargetSourceFilename`). 파일로 넣은 morph에만 있다. 이름 바꾸기와 지우기는 모든 LOD의 기록을 함께 고친다. 쿠킹 키에는 넣지 않는다.
+2. **원본.** 쿠킹이 그 LOD에서 읽는 원본(생성 LOD는 baked)에 쓴다. 원본이 없는 LOD에는 넣을 수 없다. 파일은 LOD 임포트와 같은 길로, 형상만 읽는다(13장). 정점 수와 면의 꼭짓점 차례가 그 원본과 같아야 한다. UE는 정점 수만 본다. 차이가 있는 정점의 위치 차를 `Morph-<이름>`으로 쓴다. 그 LOD가 노멀을 다시 계산하지 않고 파일에 노멀이 있으면 코너 노멀의 차도 `MorphNormal-<이름>`으로 쓴다. UE는 위치만 쓴다.
+3. **이름.** 새 morph는 파일 이름(확장자 없이)이다. UE는 임포트한 메시 에셋의 이름을 쓰고, 그 처음 값이 파일 이름이다. 이름이 될 수 없으면 실패한다. 같은 이름의 morph가 있으면 바꾼다(UE와 같다). 재임포트는 고른 morph의 이름이다.
+4. **재임포트가 남기는 것.** 기본 메시의 재임포트, LOD 임포트, Reimport Geometry는 기록이 있는 morph를 새 원본으로 옮긴다. 옛 원본과 새 원본의 토폴로지가 같을 때만이다. 위치와 노멀의 차를 그대로 옮기므로, 기본 형상이 바뀌면 morph도 따라간다. 새 파일에 같은 이름의 morph가 있어도 파일로 넣은 것이 이긴다. 옮기지 못한 morph는 기록과 함께 빠지고 Warning을 남긴다(기본 메시는 진단 `ImportedMorphDropped`). 옛 원본을 읽지 못해도 빠진 것으로 본다. 설정까지 바꾸는 재임포트(`replaceSettingsOnReimport`)는 남기지 않는다.
+5. **단추.** 찾기 칸 위의 "Import Morph Target"(도움말 "Import a new morph target from a file.")은 "Choose a file to import a morph target for LOD{0}"으로 파일을 묻고 LOD 0에 넣는다. 넣은 morph의 행을 고른다.
+6. **메뉴.** 고른 것이 모두 LOD 0에 파일로 넣은 morph이면, 메뉴의 맨 앞에 원본이 있는 LOD마다 "LOD {n}" 하위 메뉴가 있고 구분선이 온다.
+   - "Import": 하나를 골랐고 그 LOD에 아직 넣지 않았을 때다. 파일을 묻는다.
+   - "Reimport": 고른 것을 모두 그 LOD에 넣었을 때다. 기록된 파일을 하나씩 다시 읽는다. 파일이 없으면 묻는다.
+   - "Reimport With New File": 하나를 골랐고 그 LOD에 넣었을 때다. 파일을 묻고 기록을 바꾼다.
+   - 도움말은 UE 글이다. 임포트할 수 없는 창(읽기 전용, 세션이나 읽을 형식이 없음, 다른 임포트가 도는 중)에서는 항목과 단추가 꺼진다.
+7. **행.** 이름 뒤의 상태가 LOD 0에 파일로 넣은 것이면 "{Name} (Imported by File)"이다. 도움말은 "This morph target was imported from source filename: {File}"과 LOD마다의 "LOD {n} was imported from source filename: {File}"이다. 파일은 기록된 자리다.
+8. **끝맺음.** morph마다 실행 취소 하나다("Import Morph Target"). 성공은 알림 "Morph target imported successfully!"를 끝에 한 번, 실패는 까닭을 모아 창 하나로 알린다. 토폴로지가 다르면 "The file must have the same topology as LOD {n}."다. 어느 정점도 옮기지 않는 파일이면 넣고 Warning을 남긴다. 화면에는 저장한 뒤에 나온다(MX9f1 4항).
 
 ### 시험
 
@@ -280,5 +292,5 @@ UE 근거는 `PE/SMorphTargetViewer.cpp`, `InterchangeMeshUtilities.cpp`의 `Imp
 - 가중치: 넣기·Auto·상한, 고른 행 모두, 문서에서 없어질 때, 탭을 닫을 때.
 - 컴포넌트: 자세가 그대로일 때 가중치만 바꾸면 pose가 나가고, 멈추면 더 나가지 않음. 멈춘 World.
 - 목록: 찾기와 강조, 다시 읽어도 남는 고르기, 화면에 없는 morph의 꺼진 칸, 메뉴와 복사.
-- 이름 바꾸기와 지우기: 모든 LOD, 속성 차례, 겹친 이름, 실행 취소. 임포트: 토폴로지 거절, 이름, 재임포트.
+- 이름 바꾸기와 지우기: 모든 LOD, 속성 차례, 겹친 이름, 실행 취소. 임포트: 토폴로지 거절, 이름, 기록, 재임포트 셋이 남기는 것과 빠지는 것, 메뉴의 조건, 없는 파일을 묻기.
 - self-test 캡처: `SkeletalMeshMorphTargets.ppm`(가중치를 쓴 행과 화면에 없어 꺼진 행).
