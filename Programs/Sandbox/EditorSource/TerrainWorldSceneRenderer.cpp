@@ -84,7 +84,7 @@ bool TerrainWorldSceneRenderer::Open() noexcept {
     renderer_.SetWireframeFill(input_.device->Caps().features.wireframeFill);
     renderer_.SetMaxTerrainDataElements(input_.device->Caps().limits.texelBufferElements);
     return gpu_.Open(*input_.engineShaders, input_.projectShaders, *input_.slots).IsOk() &&
-           gpu_.InstallMaterialContext(input_.lane->Handles(), input_.materialHooks).IsOk();
+           gpu_.InstallMaterialContext(input_.lane->Handles()).IsOk();
 }
 
 bool TerrainWorldSceneRenderer::Draw(const render::RendererFramePacket& packet, IntVec2 size,
