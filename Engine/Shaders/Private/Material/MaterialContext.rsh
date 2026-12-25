@@ -94,6 +94,11 @@
 #define MATERIAL_SUPPLY_USER_INTERFACE 0
 #endif
 
+// Substitute function flags (0 unless the pass defines them).
+#ifndef MATERIAL_PASS_HAS_OBJECT_SPHERE
+#define MATERIAL_PASS_HAS_OBJECT_SPHERE 0
+#endif
+
 struct MaterialVertexInputs {
     float deltaTime;
     float4 particleColor;
@@ -791,7 +796,11 @@ static MaterialInputs MaterialNeighborY;
 #define MaterialContextParticleSubUvCoords0(c) float2(0.0, 0.0)
 #define MaterialContextParticleSubUvCoords1(c) float2(0.0, 0.0)
 #define MaterialContextParticleSubUvLerp(c) (0.0)
+#if MATERIAL_PASS_HAS_OBJECT_SPHERE
+#define MaterialContextSphericalParticleOpacity(c, a0) MaterialPassSphericalObjectOpacity(c, a0)
+#else
 #define MaterialContextSphericalParticleOpacity(c, a0) (0.0)
+#endif
 #define MaterialContextGetParticleToWorld(c) ((float4x4)0)
 #define MaterialContextGetWorldToParticle(c) ((float4x4)0)
 #define MaterialContextParticleToWorld(c) ((float4x4)0)
