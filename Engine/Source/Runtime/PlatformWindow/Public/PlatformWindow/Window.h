@@ -146,13 +146,13 @@ struct NativeWindowHandle {
     void* instance = nullptr;
 };
 
-// 창 모드다(UE EWindowMode — GenericWindow.h 14–27행). Windows의 Fullscreen은 지금
-// WindowedFullscreen과 같다(독점 전체 화면은 렌더러 스왑 체인 몫 — Docs/Design/UiToolkit 19.2절).
+// 창 모드다(UE EWindowMode — GenericWindow.h 14–27행, Docs/Design/UiToolkit 19.2절).
 // 최대화·복원은 창 모드가 아니라 OS 창 상태다(IsMaximized·ToggleMaximize).
 enum class WindowMode : uint8 {
     Windowed,
-    // 테두리 없이 모니터를 덮는 창이다.
+    // 테두리 없이 모니터를 지금 해상도로 덮는 창이다.
     WindowedFullscreen,
+    // 모니터의 해상도를 SetFullscreenSize로 정한 크기로 바꾸고 덮는 창이다.
     Fullscreen
 };
 
@@ -421,8 +421,19 @@ public:
     // 모드를 바꾸지 않는다. 같은 모드면 아무것도 하지 않는다. 지원하지 않는 모드는 Unsupported다(창
     // backend가 없는 플랫폼은 Windowed 외 전부).
     virtual Result<void> SetWindowMode(WindowMode mode) noexcept;
-    // 실제 창 모드다(UE GetWindowMode — Windows에서 Fullscreen을 요청하면 WindowedFullscreen이다).
+    // 실제 창 모드다(UE GetWindowMode).
     virtual WindowMode GetWindowMode() const noexcept;
+    // Fullscreen 모드의 해상도(픽셀)를 정한다. (0, 0)은 모니터의 지금 해상도다. 이미 Fullscreen이면
+    // 바로 바꾸고, 아니면 다음 SetWindowMode(Fullscreen)이 쓴다. 다른 앱으로 옮기면 모니터를 원래
+    // 해상도로 되돌리고 창을 내리며, 돌아오면 다시 바꾼다. 모니터에 없는 해상도와 창 backend가 없는
+    // 플랫폼은 Unsupported, OS가 거절하면 DependencyFailed이고 그때는 아무것도 바뀌지 않는다.
+    //
+    // 예: if (window.SetFullscreenSize({1920, 1080})) {
+    //         (void)window.SetWindowMode(WindowMode::Fullscreen);
+    //     }
+    virtual Result<void> SetFullscreenSize(IntVec2 size) noexcept;
+    // 창이 놓인 모니터가 이 해상도를 갖는지다.
+    virtual bool SupportsFullscreenSize(IntVec2 size) const noexcept;
     // 크기를 바꿀 수 있는 창인지다(WindowDesc::resizable). 아니면 최대화도 할 수 없다.
     virtual bool IsResizable() const noexcept;
     // 최소화·최대화를 허용하는 창인지다(WindowDesc::minimizable·maximizable — UE HasMinimizeBox·

@@ -53,6 +53,15 @@ WindowMode Window::GetWindowMode() const noexcept {
     return WindowMode::Windowed;
 }
 
+Result<void> Window::SetFullscreenSize(IntVec2 size) noexcept {
+    return size == IntVec2() ? Result<void>::Success()
+                             : Result<void>::Failure(ErrorCode::Unsupported);
+}
+
+bool Window::SupportsFullscreenSize(IntVec2) const noexcept {
+    return false;
+}
+
 bool Window::IsResizable() const noexcept {
     return true;
 }

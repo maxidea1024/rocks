@@ -111,7 +111,14 @@ private:
     rocks::Result<void> ApplyPost() noexcept;
     void ApplyWindow(rocks::StringView name, rocks::StringView value) noexcept;
     void ApplyWindow(const SkyCarrierGraphicsChoice& choice) noexcept;
-    void RestoreWindow() noexcept;
+    // 창 모드와 크기를 적용한다.
+    void ApplyDisplay() noexcept;
+    // 초안이 지운 창의 값을 시작할 때의 값으로 돌린다. 창 모드나 크기가 지워지면
+    // 참이다(ApplyDisplay가 돌린다).
+    bool RestoreWindow() noexcept;
+    void LinkDisplay(rocks::usize option) noexcept;
+    // Commit한 뒤의 창 모드다.
+    rocks::platform::WindowMode DraftMode() const noexcept;
     rocks::Result<void> SetWindowSize(rocks::uint32 width, rocks::uint32 height) noexcept;
 
     rocks::Allocator& allocator_;

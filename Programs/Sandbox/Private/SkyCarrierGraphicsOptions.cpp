@@ -48,15 +48,16 @@ constexpr Choice Presets[] = {
               "render.motion_blur.quality=4 render.depth_of_field.quality=4 "
               "render.max_anisotropy=16 render.contact_shadows=1"}};
 
-// 화면이다. 크기를 고르면 창 모드가 된다: 테두리 없는 전체 화면은 늘 모니터 크기다.
-constexpr Choice WindowModes[] = {{"Borderless", "window.mode=1"}, {"Windowed", "window.mode=0"}};
-constexpr Choice WindowSizes[] = {{"1280 x 720", "window.mode=0 window.size=1280x720"},
-                                  {"1600 x 900", "window.mode=0 window.size=1600x900"},
-                                  {"1920 x 1080", "window.mode=0 window.size=1920x1080"},
-                                  {"2560 x 1080", "window.mode=0 window.size=2560x1080"},
-                                  {"2560 x 1440", "window.mode=0 window.size=2560x1440"},
-                                  {"3440 x 1440", "window.mode=0 window.size=3440x1440"},
-                                  {"3840 x 2160", "window.mode=0 window.size=3840x2160"}};
+// 화면이다. 크기는 Fullscreen에서 모니터의 해상도, Windowed에서 창의 크기다. Borderless는 늘
+// 모니터의 지금 해상도다: 그때 크기를 고르면 Fullscreen이 된다(SkyCarrierGraphics::Stage).
+constexpr Choice WindowModes[] = {{"Fullscreen", "window.mode=2"},
+                                  {"Borderless", "window.mode=1"},
+                                  {"Windowed", "window.mode=0"}};
+constexpr Choice WindowSizes[] = {
+    {"1280 x 720", "window.size=1280x720"},   {"1600 x 900", "window.size=1600x900"},
+    {"1920 x 1080", "window.size=1920x1080"}, {"2560 x 1080", "window.size=2560x1080"},
+    {"2560 x 1440", "window.size=2560x1440"}, {"3440 x 1440", "window.size=3440x1440"},
+    {"3840 x 2160", "window.size=3840x2160"}};
 constexpr Choice VerticalSync[] = {{"Off", "window.vsync=0"}, {"On", "window.vsync=1"}};
 constexpr Choice FrameLimits[] = {
     {"30", "window.frame_limit=30"},   {"60", "window.frame_limit=60"},
@@ -249,10 +250,10 @@ constexpr Choice RoughRefraction[] = {{"Off", "render.refraction.blur=0"},
 constexpr Option Options[] = {
     {Tab::Display, "Quality Preset", "Sets shadows, clouds, reflections and effects together.",
      Presets},
-    {Tab::Display, "Window Mode", "Borderless covers the whole monitor at its own resolution.",
-     WindowModes},
-    {Tab::Display, "Resolution",
-     "Picking a size switches to a window. Borderless uses the monitor size.", WindowSizes},
+    {Tab::Display, "Window Mode",
+     "Fullscreen switches the monitor to the resolution below. Borderless keeps it.", WindowModes},
+    {Tab::Display, "Resolution", "Of the monitor in Fullscreen, of the window in Windowed.",
+     WindowSizes},
     {Tab::Display, "Vertical Sync", "Waits for the monitor. Turn it off to measure speed.",
      VerticalSync},
     {Tab::Display, "Frame Rate Limit", "Highest number of frames per second.", FrameLimits},

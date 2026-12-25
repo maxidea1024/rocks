@@ -387,6 +387,7 @@ public:
         Unlink();
         StopRawInput();
         ReleaseMouseClip();
+        RestoreDisplay();
         DisableOsFileDrag();
         // TSF 문서를 창보다 먼저 뗀다(창 문서 연결을 되돌린다).
         textServices_.Shutdown();
@@ -1459,17 +1460,67 @@ public:
 
     Result<void> SetWindowMode(WindowMode mode) noexcept override {
         AssertOwnerThread();
-        // 독점 전체 화면은 렌더러 스왑 체인 몫이라 Fullscreen도 테두리 없는 전체 화면이다(19.2절).
-        const bool fullscreen = mode != WindowMode::Windowed;
-        if (fullscreen != (fullscreenStyle_ != 0)) {
+        if (mode == GetWindowMode()) {
+            return Result<void>::Success();
+        }
+
+        // 창의 자리는 원래 해상도에서 기억하고 되돌린다: 들어갈 때는 테두리를 먼저 없애고, 나올
+        // 때는 해상도를 먼저 되돌린다(19.2절).
+        RestoreDisplay();
+        ownsDisplay_ = false;
+        const bool covered = fullscreenStyle_ != 0;
+        if ((mode != WindowMode::Windowed) != covered) {
             ToggleBorderlessFullscreen();
         }
 
+        if (mode == WindowMode::Fullscreen) {
+            if (auto changed = ChangeDisplay(fullscreenSize_); !changed) {
+                if (!covered) {
+                    ToggleBorderlessFullscreen();
+                }
+
+                return changed;
+            }
+
+            ownsDisplay_ = true;
+        }
+
+        CoverMonitor();
         return Result<void>::Success();
     }
 
     WindowMode GetWindowMode() const noexcept override {
-        return fullscreenStyle_ != 0 ? WindowMode::WindowedFullscreen : WindowMode::Windowed;
+        if (fullscreenStyle_ == 0) {
+            return WindowMode::Windowed;
+        }
+
+        return ownsDisplay_ ? WindowMode::Fullscreen : WindowMode::WindowedFullscreen;
+    }
+
+    Result<void> SetFullscreenSize(IntVec2 size) noexcept override {
+        AssertOwnerThread();
+        if (size == fullscreenSize_) {
+            return Result<void>::Success();
+        }
+
+        if (GetWindowMode() == WindowMode::Fullscreen) {
+            if (auto changed = ChangeDisplay(size); !changed) {
+                return changed;
+            }
+
+            CoverMonitor();
+        } else if (size != IntVec2() && !SupportsFullscreenSize(size)) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        fullscreenSize_ = size;
+        return Result<void>::Success();
+    }
+
+    bool SupportsFullscreenSize(IntVec2 size) const noexcept override {
+        MONITORINFOEXW monitor{};
+        DEVMODEW mode{};
+        return FindMonitor(monitor) && FindDisplayMode(monitor.szDevice, size, mode);
     }
 
     // 최대화된 client 사각형에서 자동 숨김 작업 표시줄이 붙은 가장자리를 1 px 남긴다. 창이 화면을
@@ -2024,6 +2075,116 @@ private:
         return regionMap_.inputBlocked;
     }
 
+    bool FindMonitor(MONITORINFOEXW& monitor) const noexcept {
+        monitor.cbSize = sizeof(monitor);
+        return GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor) !=
+               FALSE;
+    }
+
+    // 모니터가 가진 해상도 size의 표시 모드다. 주사율은 지금 값이 있으면 그것, 없으면 가장 높은
+    // 값이다.
+    static bool FindDisplayMode(const wchar_t* device, IntVec2 size, DEVMODEW& found) noexcept {
+        DEVMODEW current{};
+        current.dmSize = sizeof(current);
+        if (EnumDisplaySettingsExW(device, ENUM_CURRENT_SETTINGS, &current, 0) == FALSE) {
+            return false;
+        }
+
+        bool any = false;
+        DEVMODEW mode{};
+        mode.dmSize = sizeof(mode);
+        for (DWORD index = 0; EnumDisplaySettingsExW(device, index, &mode, 0) != FALSE; ++index) {
+            if (static_cast<int32>(mode.dmPelsWidth) != size.x ||
+                static_cast<int32>(mode.dmPelsHeight) != size.y ||
+                mode.dmBitsPerPel != current.dmBitsPerPel) {
+                continue;
+            }
+
+            const bool same = mode.dmDisplayFrequency == current.dmDisplayFrequency;
+            if (!any || same || mode.dmDisplayFrequency > found.dmDisplayFrequency) {
+                found = mode;
+                any = true;
+            }
+
+            if (same) {
+                break;
+            }
+        }
+
+        return any;
+    }
+
+    // 창이 놓인 모니터의 해상도를 바꾼다. (0, 0)은 원래 해상도다. 프로세스가 죽으면 OS가 되돌린다.
+    Result<void> ChangeDisplay(IntVec2 size) noexcept {
+        if (size == IntVec2()) {
+            RestoreDisplay();
+            return Result<void>::Success();
+        }
+
+        MONITORINFOEXW monitor{};
+        DEVMODEW mode{};
+        if (!FindMonitor(monitor)) {
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        if (!FindDisplayMode(monitor.szDevice, size, mode)) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
+        const LONG changed =
+            ChangeDisplaySettingsExW(monitor.szDevice, &mode, nullptr, CDS_FULLSCREEN, nullptr);
+        if (changed != DISP_CHANGE_SUCCESSFUL) {
+            Log::Warning(LogPlatformWindow,
+                         "The monitor could not change to {Width}x{Height} (result {Result})",
+                         size.x, size.y, static_cast<int32>(changed));
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        static_assert(sizeof(changedDisplay_) == sizeof(monitor.szDevice));
+        MemoryCopy(changedDisplay_, monitor.szDevice, sizeof(changedDisplay_));
+        return Result<void>::Success();
+    }
+
+    // 바꾼 해상도를 사용자가 정해 둔 값으로 되돌린다. 바꾸지 않았으면 아무것도 하지 않는다.
+    void RestoreDisplay() noexcept {
+        if (changedDisplay_[0] == L'\0') {
+            return;
+        }
+
+        (void)ChangeDisplaySettingsExW(changedDisplay_, nullptr, nullptr, 0, nullptr);
+        changedDisplay_[0] = L'\0';
+    }
+
+    // 전체 화면 창을 지금 모니터 크기에 맞춘다. 내려진 창은 올라올 때 맞춘다(WM_SIZE).
+    void CoverMonitor() noexcept {
+        MONITORINFOEXW monitor{};
+        RECT now{};
+        if (fullscreenStyle_ == 0 || IsIconic(window_) || !FindMonitor(monitor) ||
+            !GetWindowRect(window_, &now) || EqualRect(&now, &monitor.rcMonitor)) {
+            return;
+        }
+
+        const RECT& bounds = monitor.rcMonitor;
+        SetWindowPos(window_, nullptr, bounds.left, bounds.top, bounds.right - bounds.left,
+                     bounds.bottom - bounds.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    // Fullscreen 모드에서 앱을 떠나면 모니터를 돌려주고 창을 내린다. 돌아오면 다시 바꾼다.
+    void HandleAppActivation(bool active) noexcept {
+        if (GetWindowMode() != WindowMode::Fullscreen || fullscreenSize_ == IntVec2()) {
+            return;
+        }
+
+        if (active) {
+            (void)ChangeDisplay(fullscreenSize_);
+            CoverMonitor();
+        } else if (changedDisplay_[0] != L'\0') {
+            RestoreDisplay();
+            ShowWindow(window_, SW_MINIMIZE);
+        }
+    }
+
     void ToggleBorderlessFullscreen() noexcept {
         if (fullscreenStyle_) {
             // 표지를 먼저 지운다 — 아래 SWP_FRAMECHANGED의 WM_NCCALCSIZE가 직접 그린 창 규칙(OS
@@ -2323,8 +2484,11 @@ private:
                 SetMouseCursor(shape);
             }
 
+            // 전체 화면 창은 제안과 상관없이 모니터를 덮는다.
             const auto* suggested = reinterpret_cast<const RECT*>(lParam);
-            if (suggested != nullptr) {
+            if (fullscreenStyle_ != 0) {
+                CoverMonitor();
+            } else if (suggested != nullptr) {
                 SetWindowPos(window_, nullptr, suggested->left, suggested->top,
                              suggested->right - suggested->left, suggested->bottom - suggested->top,
                              SWP_NOZORDER | SWP_NOACTIVATE);
@@ -2391,6 +2555,11 @@ private:
             width_ = LOWORD(lParam);
             height_ = HIWORD(lParam);
             resized_ = true;
+            // 내려져 있던 전체 화면 창은 그동안 모니터가 바뀌었을 수 있다.
+            if (!minimized_) {
+                CoverMonitor();
+            }
+
             ApplyMouseClip();
             // modal 루프 안에서는 호스트 루프가 멈춰 있으므로 여기서 바로 그리게 한다(UW7a).
             if (sizeMoveLoop_ && !minimized_ && !liveResizing_ && liveResize_.IsBound()) {
@@ -2400,7 +2569,11 @@ private:
             }
 
             return 0;
+        case WM_DISPLAYCHANGE:
+            CoverMonitor();
+            break;
         case WM_ACTIVATEAPP:
+            HandleAppActivation(wParam != FALSE);
             // 앱의 모든 창에 온다. 같은 상태는 큐가 거른다.
             PostAppLifecycleEvent(wParam != FALSE ? AppLifecycleEvent::Activated
                                                   : AppLifecycleEvent::Deactivated);
@@ -2842,6 +3015,10 @@ private:
     float dpiScale_ = 1.0f;
     bool dpiChanged_ = false;
     WINDOWPLACEMENT windowedPlacement_{};
+    // Fullscreen 모드인지와 그 해상도, 해상도를 바꾼 모니터의 장치 이름(비었으면 바꾸지 않음)이다.
+    bool ownsDisplay_ = false;
+    IntVec2 fullscreenSize_;
+    wchar_t changedDisplay_[CCHDEVICENAME] = {};
     bool trackingMouse_ = false;
     // 최대화 버튼 위 비클라이언트 이동을 추적 중인지다(WM_NCMOUSELEAVE).
     bool trackingNonClient_ = false;

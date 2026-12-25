@@ -38,6 +38,8 @@ constexpr StringView SettingsTag = "graphics-options";
 constexpr StringView RenderPrefix = "render.";
 constexpr StringView PostPrefix = "post.";
 constexpr StringView UpscalerName = "render.temporal_upscaler";
+constexpr StringView WindowModeName = "window.mode";
+constexpr StringView WindowSizeName = "window.size";
 constexpr StringView SaveFolder = "RocksSandbox";
 constexpr StringView SaveFile = "SkyCarrierGraphics.json";
 constexpr uint64 MaxSaveBytes = 64 * 1024;
@@ -88,6 +90,18 @@ bool SameValue(StringView left, StringView right) noexcept {
 
 uint32 CountOf(StringView text) noexcept {
     return static_cast<uint32>(NumberOf(text));
+}
+
+// window.mode의 값(옵션 표의 0·1·2)이다.
+platform::WindowMode ModeOf(StringView text) noexcept {
+    switch (CountOf(text)) {
+    case 2:
+        return platform::WindowMode::Fullscreen;
+    case 1:
+        return platform::WindowMode::WindowedFullscreen;
+    default:
+        return platform::WindowMode::Windowed;
+    }
 }
 
 // `<너비>x<높이>`다(표의 상수라 모양이 정해져 있다).
@@ -146,6 +160,7 @@ void SkyCarrierGraphics::Stage(usize option, usize choice) noexcept {
     }
 
     Choose(option, choice);
+    LinkDisplay(option);
     // 함께 고를 값은 그 값 하나만 가진 줄에서 찾는다.
     StringView rest(picked.companions);
     StringView name;
@@ -195,12 +210,26 @@ void SkyCarrierGraphics::Commit() noexcept {
         changed[option] = draft_[option] != Custom && IsPending(option);
     }
 
-    RestoreWindow();
+    bool display = RestoreWindow();
     for (usize option = 0; option < options.Size(); ++option) {
         chosen_[option] = draft_[option];
     }
 
     Apply();
+    for (usize option = 0; option < options.Size(); ++option) {
+        StringView value;
+        const auto choices = options[option].choices;
+        StringView rest(choices[0].assignments);
+        StringView name;
+        while (changed[option] && NextSkyCarrierAssignment(rest, name, value)) {
+            display |= Same(name, WindowModeName) || Same(name, WindowSizeName);
+        }
+    }
+
+    if (display) {
+        ApplyDisplay();
+    }
+
     // 창은 바뀐 줄만 다시 정한다: 창 표면을 까닭 없이 다시 만들지 않는다.
     for (usize option = 0; option < options.Size(); ++option) {
         if (changed[option]) {
@@ -217,6 +246,53 @@ bool SkyCarrierGraphics::HasChoices() const noexcept {
     }
 
     return false;
+}
+
+// Borderless는 늘 모니터의 지금 해상도라 크기와 함께 고를 수 없다. 크기를 고르면 그 해상도로 바꾸는
+// Fullscreen이 되고, Borderless를 고르면 고른 크기를 지운다.
+void SkyCarrierGraphics::LinkDisplay(usize option) noexcept {
+    const auto options = SkyCarrierGraphicsOptions();
+    StringView rest(options[option].choices[static_cast<usize>(draft_[option])].assignments);
+    StringView name;
+    StringView value;
+    if (!NextSkyCarrierAssignment(rest, name, value) ||
+        DraftMode() != platform::WindowMode::WindowedFullscreen) {
+        return;
+    }
+
+    const bool sized = Same(name, WindowSizeName);
+    if (!sized && !Same(name, WindowModeName)) {
+        return;
+    }
+
+    for (usize other = 0; other < options.Size(); ++other) {
+        const auto choices = options[other].choices;
+        for (usize index = 0; index < choices.Size(); ++index) {
+            StringView single(choices[index].assignments);
+            StringView otherName;
+            StringView otherValue;
+            if (!NextSkyCarrierAssignment(single, otherName, otherValue)) {
+                continue;
+            }
+
+            if (sized && Same(otherName, WindowModeName) &&
+                ModeOf(otherValue) == platform::WindowMode::Fullscreen) {
+                draft_[other] = static_cast<int32>(index);
+            } else if (!sized && Same(otherName, WindowSizeName)) {
+                draft_[other] = Custom;
+            }
+        }
+    }
+}
+
+platform::WindowMode SkyCarrierGraphics::DraftMode() const noexcept {
+    StringView value;
+    if (FindValue(draft_, WindowModeName, value)) {
+        return ModeOf(value);
+    }
+
+    // 초안이 정하지 않으면 적용할 때 시작한 창으로 돌아간다.
+    return startMode_;
 }
 
 void SkyCarrierGraphics::Choose(usize option, usize choice) noexcept {
@@ -380,27 +456,49 @@ void SkyCarrierGraphics::ApplyWindow(const SkyCarrierGraphicsChoice& choice) noe
 }
 
 void SkyCarrierGraphics::ApplyWindow(StringView name, StringView value) noexcept {
-    Result<void> applied = Result<void>::Success();
-    if (Same(name, "window.mode")) {
-        applied =
-            window_.SetWindowMode(CountOf(value) != 0 ? platform::WindowMode::WindowedFullscreen
-                                                      : platform::WindowMode::Windowed);
-    } else if (Same(name, "window.size")) {
-        uint32 width = 0;
-        uint32 height = 0;
-        SizeOf(value, width, height);
-        applied = SetWindowSize(width, height);
-    } else if (Same(name, "window.vsync")) {
+    if (Same(name, "window.vsync")) {
         screen_.SetVerticalSync(CountOf(value) != 0);
     } else if (Same(name, "window.frame_limit")) {
         frameLimit_ = CountOf(value);
     } else if (Same(name, "window.show_rate")) {
         showRate_ = CountOf(value) != 0;
     }
+}
+
+// 창 모드와 크기는 함께 정해진다. 고르지 않은 것은 시작할 때의 값이다.
+void SkyCarrierGraphics::ApplyDisplay() noexcept {
+    StringView value;
+    const platform::WindowMode mode =
+        FindValue(chosen_, WindowModeName, value) ? ModeOf(value) : startMode_;
+    uint32 width = 0;
+    uint32 height = 0;
+    const bool sized = FindValue(chosen_, WindowSizeName, value);
+    if (sized) {
+        SizeOf(value, width, height);
+    }
+
+    Result<void> applied = Result<void>::Success();
+    if (mode == platform::WindowMode::Fullscreen) {
+        applied = window_.SetFullscreenSize(
+            IntVec2(static_cast<int32>(width), static_cast<int32>(height)));
+    }
+
+    if (applied) {
+        applied = window_.SetWindowMode(mode);
+    }
+
+    if (applied && mode == platform::WindowMode::Windowed &&
+        (sized || startMode_ == platform::WindowMode::Windowed)) {
+        applied = sized ? SetWindowSize(width, height) : SetWindowSize(startWidth_, startHeight_);
+    }
 
     if (!applied) {
-        Log::Error(LogSkyCarrierGraphics, "The window could not change {Name} to {Value}: {Error}",
-                   name, value, ErrorCodeName(applied.Error()));
+        Log::Error(LogSkyCarrierGraphics,
+                   "The window could not change to {Mode} at {Width}x{Height}: {Error}",
+                   mode == platform::WindowMode::Fullscreen           ? "full screen"
+                   : mode == platform::WindowMode::WindowedFullscreen ? "borderless"
+                                                                      : "a window",
+                   width, height, ErrorCodeName(applied.Error()));
     }
 }
 
@@ -411,7 +509,7 @@ Result<void> SkyCarrierGraphics::SetWindowSize(uint32 width, uint32 height) noex
                                  static_cast<uint32>(static_cast<float>(height) / scale + 0.5f));
 }
 
-void SkyCarrierGraphics::RestoreWindow() noexcept {
+bool SkyCarrierGraphics::RestoreWindow() noexcept {
     // 적용했던 창의 값 가운데 초안이 정하지 않는 것은 시작할 때의 값으로 돌린다.
     StringView value;
     const auto dropped = [this, &value](StringView name) noexcept {
@@ -429,19 +527,7 @@ void SkyCarrierGraphics::RestoreWindow() noexcept {
         showRate_ = false;
     }
 
-    if (!dropped("window.mode")) {
-        return;
-    }
-
-    auto restored = window_.SetWindowMode(startMode_);
-    if (restored && startMode_ == platform::WindowMode::Windowed) {
-        restored = SetWindowSize(startWidth_, startHeight_);
-    }
-
-    if (!restored) {
-        Log::Error(LogSkyCarrierGraphics, "The window could not be restored: {Error}",
-                   ErrorCodeName(restored.Error()));
-    }
+    return dropped(WindowModeName) || dropped(WindowSizeName);
 }
 
 bool SkyCarrierGraphics::FindValue(const int32 (&chosen)[SkyCarrierGraphicsOptionCount],
@@ -606,11 +692,11 @@ bool SkyCarrierGraphics::Matches(StringView name, StringView value) const noexce
         return false;
     }
 
-    if (Same(name, "window.mode")) {
-        return (window_.GetWindowMode() != platform::WindowMode::Windowed) == (CountOf(value) != 0);
+    if (Same(name, WindowModeName)) {
+        return window_.GetWindowMode() == ModeOf(value);
     }
 
-    if (Same(name, "window.size")) {
+    if (Same(name, WindowSizeName)) {
         uint32 width = 0;
         uint32 height = 0;
         SizeOf(value, width, height);
@@ -633,6 +719,16 @@ const char* SkyCarrierGraphics::Blocked(usize option, usize choice) const noexce
     StringView name;
     StringView value;
     while (NextSkyCarrierAssignment(rest, name, value)) {
+        if (Same(name, WindowSizeName) && DraftMode() != platform::WindowMode::Windowed) {
+            uint32 width = 0;
+            uint32 height = 0;
+            SizeOf(value, width, height);
+            if (!window_.SupportsFullscreenSize(
+                    IntVec2(static_cast<int32>(width), static_cast<int32>(height)))) {
+                return "Not a resolution of this monitor.";
+            }
+        }
+
         const uint32 method = CountOf(value);
         if (!Same(name, UpscalerName) || method == 0) {
             continue;

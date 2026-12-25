@@ -55,8 +55,12 @@
 
 **창 모드(UE `EWindowMode`).**
 - 열거는 `enum class WindowMode : uint8 { Windowed, WindowedFullscreen, Fullscreen }`이다.
-  - Win64의 `Fullscreen`은 지금 `WindowedFullscreen`과 같다. 독점 전체 화면은 렌더러 스왑 체인 몫이다(UE `Renderer->UpdateFullscreenState`).
-  - `GetWindowMode()`는 실제 모드를 돌려준다(UE). 그래서 Win64에서 `SetWindowMode(Fullscreen)` 뒤에는 `WindowedFullscreen`이다.
+  - `WindowedFullscreen`은 모니터의 지금 해상도로 덮는다. `Fullscreen`은 모니터의 해상도를 `SetFullscreenSize(IntVec2)`로 정한 크기로 바꾸고 덮는다(UE `EWindowMode::Fullscreen` + `RequestResolutionChange`). 크기를 정하지 않았으면(0, 0) 해상도를 바꾸지 않는다.
+  - 해상도는 창 backend가 바꾼다(`ChangeDisplaySettingsExW`, `CDS_FULLSCREEN` — UE OpenGL `PlatformResizeGLContext`와 같다). UE D3D는 DXGI 독점 상태로 바꾸지만, 창이 하면 렌더러 backend가 무엇이든 같고 스왑 체인은 크기 변경만 처리한다. flip 스왑 체인이 모니터를 덮으면 OS가 합성을 건너뛰므로 독점 상태와 지연이 같다.
+  - 크기는 모니터가 가진 해상도여야 한다(`SupportsFullscreenSize`). 아니면 `SetFullscreenSize`가 Unsupported이고 아무것도 바꾸지 않는다. UE는 목록의 첫 해상도로 바꾸지만, 고르지 않은 해상도가 되는 것을 숨기지 않는다. 주사율은 지금 값이 있으면 그것, 없으면 가장 높은 값이다.
+  - 다른 앱으로 옮기면(`WM_ACTIVATEAPP` 해제) 해상도를 되돌리고 창을 내린다. 돌아오면 다시 바꾼다. 창을 부수면 되돌리고, 프로세스가 죽으면 OS가 되돌린다(`CDS_FULLSCREEN`).
+  - 전체 화면 창은 모니터의 크기나 배율이 바뀌면(`WM_DISPLAYCHANGE`·`WM_DPICHANGED`) 새 크기로 다시 덮는다.
+  - `GetWindowMode()`는 실제 모드를 돌려준다(UE).
   - Android는 `WindowedFullscreen`(몰입 모드)만 되고, 다른 값은 Unsupported다.
 - API는 `Window::SetWindowMode(WindowMode)`·`GetWindowMode()`다. `ToggleFullscreen`·`IsFullscreen`은 지운다(하위호환 없음).
 - 최대화·복원은 창 모드가 아니라 OS 창 상태다(`IsMaximized`·`ToggleMaximize`).
@@ -216,7 +220,7 @@
 ### 19.4 한계
 
 - 영역 판정은 마지막 그리기 기준이다(UE와 같다). 그리기 없이 바뀐 상태는 다음 그리기까지 늦다.
-- 독점 전체 화면은 렌더러 지원 뒤다.
+- `Fullscreen`은 DXGI 독점 상태가 아니라 해상도를 바꾼 테두리 없는 창이다.
 - 배율이 1보다 큰 모니터에서 글자 화소는 그 배율로 다시 래스터하지만 배치 metric은 배율 1 값이다(19.2절 DPI).
 - TSF는 UW4f3이다.
 - 시스템 메뉴(Alt+Space) 같은 크기 조절 밖의 OS modal 루프 동안에는 프레임이 멈춘다(UE와 같다).
