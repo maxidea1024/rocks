@@ -99,8 +99,9 @@ Result<void> Renderer::BuildTranslucentShadows(const RenderScene& scene,
         }
 
         for (const uint32 row : view.visibleRows) {
+            // 인스턴스 묶음은 RSI3이 더한다(55.5절). 그 전에는 atlas 칸도 받지 않는다.
             if ((scene.Flags(row) & RenderInstanceCastVolumetricTranslucentShadow) != 0 &&
-                HasTranslucentDraw(scene, row)) {
+                scene.InstanceGroup(row) == nullptr && HasTranslucentDraw(scene, row)) {
                 marked[row] = true;
             }
         }

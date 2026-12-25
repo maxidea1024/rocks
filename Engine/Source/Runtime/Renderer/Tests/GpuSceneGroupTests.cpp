@@ -174,6 +174,75 @@ TEST(GpuScene_GroupLeavesWhenItCannotGrow) {
     CHECK(IsLineRow(bench, 1, 63));
 }
 
+// 셰이더가 읽는 묶음 값이다: 거리, 경계, 지금과 이전 프레임의 primitive 행렬(55.4절 테이블).
+TEST(GpuScene_GroupValuesFollowThePrimitive) {
+    GroupBench bench;
+    REQUIRE(bench.ready);
+    render::RenderInstanceGroupValues distances = GroupValues(2);
+    distances.fadeStartDistance = 500.0f;
+    distances.fadeEndDistance = 900.0f;
+    distances.minDrawDistance = -1.0f;
+    REQUIRE(bench.Add(GroupId(0), Mat4d::Translation(Vec3d(10.0, 0.0, 0.0)),
+                      AllSlots(GroupId(0), distances, MakeLinePayload(bench.allocator, 2, 100.0))));
+    const auto value = [&bench](uint32 element) noexcept {
+        const uint32 number = bench.gpu.Groups().Find(0)->number;
+        return bench.values.Float4s()[number * render::InstanceGroupFloat4Count + element];
+    };
+    const shader::ShaderFloat4 limits = value(render::InstanceGroupDistanceFloat4);
+    CHECK(limits.x == 500.0f && limits.y == 900.0f && limits.z == 0.0f && limits.w == 900.0f);
+    CHECK(value(render::InstanceGroupRowsFloat4).x ==
+          static_cast<float>(bench.gpu.GroupRowsOf(0).first));
+    // 메시 상자 중심 X 1, 반 크기 X 10인 인스턴스가 X 0과 100에 있다.
+    const float center = value(render::InstanceGroupBoundsCenterFloat4).x;
+    const float extent = value(render::InstanceGroupBoundsExtentFloat4).x;
+    CHECK(center > 50.99f && center < 51.01f && extent > 59.99f && extent < 60.01f);
+    CHECK(value(render::InstanceGroupMatrixFloat4).w == 10.0f);
+
+    render::RenderInstanceTransform moved{GroupId(0), Mat4d::Translation(Vec3d(30.0, 0.0, 0.0)),
+                                          Vec3d(30.0, 0.0, 0.0), false};
+    SceneChangeList changes;
+    changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
+    REQUIRE(bench.Apply(changes));
+    CHECK(value(render::InstanceGroupMatrixFloat4).w == 30.0f);
+    CHECK(value(render::InstanceGroupPreviousMatrixFloat4).w == 10.0f);
+    // 멈춘 다음 프레임에 이전 값이 지금 값이 된다.
+    REQUIRE(Idle(bench));
+    CHECK(value(render::InstanceGroupPreviousMatrixFloat4).w == 30.0f);
+}
+
+// 상한에서는 여유를 두지 않아 남은 행을 다른 묶음이 쓴다.
+TEST(GpuScene_GroupsShareTheLastRows) {
+    GroupBench bench(704, 704);
+    REQUIRE(bench.ready);
+    REQUIRE(AddLine(bench, 0, 128));
+    REQUIRE(AddLine(bench, 1, 128));
+    // 192행씩이면 남은 448행에 둘 다 들어간다. 여유 1.5배(320행)로는 하나만 들어간다.
+    const render::RenderInstanceGroupUpdate updates[] = {
+        AllSlots(GroupId(0), GroupValues(192), MakeLinePayload(bench.allocator, 192, 100.0)),
+        AllSlots(GroupId(1), GroupValues(192), MakeLinePayload(bench.allocator, 192, 100.0))};
+    SceneChangeList changes;
+    changes.instanceGroupUpdates = updates;
+    REQUIRE(bench.Apply(changes));
+    CHECK(bench.gpu.GroupRowsOf(0).count == 192 && bench.gpu.GroupRowsOf(1).count == 192);
+    CHECK(bench.gpu.WaitingRows().IsEmpty() && IsLineRow(bench, 1, 191));
+}
+
+// 상한보다 큰 묶음은 버퍼를 늘리지 않고 바로 알린다.
+TEST(GpuScene_OversizedGroupDoesNotGrowTheBuffer) {
+    CapturedLogs logs;
+    GroupBench bench(1024, 128);
+    REQUIRE(bench.ready);
+    REQUIRE(AddLine(bench, 0, 64));
+    REQUIRE(Idle(bench));
+    REQUIRE(Idle(bench));
+    const uint32 before = bench.bufferRows;
+    REQUIRE(AddLine(bench, 1, 1025));
+    REQUIRE(Idle(bench));
+    REQUIRE(Idle(bench));
+    CHECK(bench.bufferRows == before && bench.gpu.GroupRowsOf(1).count == 0);
+    CHECK(logs.Count(LogLevel::Error, FullTemplate) == 1 && IsLineRow(bench, 0, 63));
+}
+
 // 버퍼는 두 프레임에 걸쳐 는다. 새 묶음은 한 프레임 늦고, 자라는 묶음은 그동안 옛 구간으로 그린다.
 TEST(GpuScene_BufferGrowsOverTwoFrames) {
     GroupBench bench(100000, 64);
@@ -217,7 +286,8 @@ TEST(GpuScene_BufferGrowthFailureRetries) {
     GroupBench bench(100000, 64);
     REQUIRE(bench.ready);
     REQUIRE(AddLine(bench, 0, 64));
-    // 미리 늘린 버퍼를 먼저 받는다.
+    // 미리 늘린 버퍼를 먼저 받는다(만드는 프레임과 바꾸는 프레임).
+    REQUIRE(Idle(bench));
     REQUIRE(Idle(bench));
     const uint32 before = bench.bufferRows;
     bench.growthFails = true;
@@ -234,6 +304,9 @@ TEST(GpuScene_BufferGrowthFailureRetries) {
     CHECK(bench.failedGrowths == 1);
     REQUIRE(Idle(bench));
     CHECK(bench.failedGrowths == 2 && bench.bufferRows == before);
+    // 다시 해 본 뒤에도 모자란 수가 같으면 Error를 되풀이하지 않는다.
+    REQUIRE(Idle(bench));
+    CHECK(logs.Count(LogLevel::Error, FullTemplate) == 1);
 
     bench.growthFails = false;
     for (uint32 frame = 0; frame < 65; ++frame) {

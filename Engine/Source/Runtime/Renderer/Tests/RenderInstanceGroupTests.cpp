@@ -409,15 +409,20 @@ TEST(RenderInstanceGroup_ShapeFrameFollowsShape) {
     CHECK(bench.scene.ShapeFrame(0) == bench.frame);
 }
 
+// chunk 상자의 면은 float에서 바깥으로 반올림하므로 손으로 구한 값과 조금 다르다.
+bool IsNear(const Vec3d& actual, const Vec3d& expected) noexcept {
+    return (actual - expected).Length() < 1e-3;
+}
+
 // 상자는 직교화한 행렬로 구한다. shear가 있는 묶음의 상자가 그리는 메시를 담는지는 무작위 모형
 // 시험(GpuSceneGroupModelTests)이 보고, 여기서는 값 하나를 손으로 구한다.
 TEST(RenderInstanceGroup_BoundsFollowPrimitive) {
     LineScene bench(2);
     REQUIRE(bench.ready);
     // 메시 상자는 중심 (1, 2, 3), 반 크기 (10, 20, 30)이고 자리는 X 0과 100이다.
-    CHECK(bench.Group().RelativeBounds().origin == Vec3d(51.0, 2.0, 3.0));
-    CHECK(bench.Group().RelativeBounds().boxExtent == Vec3d(60.0, 20.0, 30.0));
-    CHECK(bench.Group().LocalBounds().center == Vec3d(51.0, 2.0, 3.0));
+    CHECK(IsNear(bench.Group().RelativeBounds().origin, Vec3d(51.0, 2.0, 3.0)));
+    CHECK(IsNear(bench.Group().RelativeBounds().boxExtent, Vec3d(60.0, 20.0, 30.0)));
+    CHECK(IsNear(bench.Group().LocalBounds().center, Vec3d(51.0, 2.0, 3.0)));
 
     // 평행 이동은 상대 상자를 바꾸지 않고, scale은 바꾼다.
     RenderInstanceTransform moved{LineScene::Id, Mat4d::Translation(Vec3d(1e6, 0.0, 0.0)),
@@ -425,13 +430,13 @@ TEST(RenderInstanceGroup_BoundsFollowPrimitive) {
     SceneChangeList changes;
     changes.transforms = Span<const RenderInstanceTransform>(&moved, 1);
     REQUIRE(bench.Apply(changes));
-    CHECK(bench.Group().RelativeBounds().origin == Vec3d(51.0, 2.0, 3.0));
-    CHECK(bench.scene.WorldBounds(0).origin == Vec3d(1e6 + 51.0, 2.0, 3.0));
+    CHECK(IsNear(bench.Group().RelativeBounds().origin, Vec3d(51.0, 2.0, 3.0)));
+    CHECK(IsNear(bench.scene.WorldBounds(0).origin, Vec3d(1e6 + 51.0, 2.0, 3.0)));
     moved.localToWorld = Mat4d::Scale(Vec3d(2.0, 2.0, 2.0));
     REQUIRE(bench.Apply(changes));
-    CHECK(bench.Group().RelativeBounds().boxExtent == Vec3d(120.0, 40.0, 60.0));
+    CHECK(IsNear(bench.Group().RelativeBounds().boxExtent, Vec3d(120.0, 40.0, 60.0)));
     // primitive local 상자는 그대로다.
-    CHECK(bench.Group().LocalBounds().extent == Vec3d(60.0, 20.0, 30.0));
+    CHECK(IsNear(bench.Group().LocalBounds().extent, Vec3d(60.0, 20.0, 30.0)));
 }
 
 // 용량 확보가 어디에서 실패해도 묶음은 그대로이고, 성공한 뒤의 적용은 할당하지 않는다.

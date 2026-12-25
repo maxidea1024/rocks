@@ -19,7 +19,7 @@ namespace rocks::renderer_test {
 class TemplateCapture final : public RuntimeLogSink {
 public:
     static constexpr uint32 MaxRecords = 64;
-    static constexpr usize TextBytes = 160;
+    static constexpr usize TextBytes = 256;
 
     Result<void> Write(const LogEvent& event) noexcept override {
         if (count < MaxRecords) {

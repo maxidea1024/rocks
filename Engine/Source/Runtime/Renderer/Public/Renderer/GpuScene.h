@@ -311,6 +311,8 @@ private:
     // 기다리는 것이 받지 못한 행 수와, 마지막으로 Error에 쓴 값이다.
     uint64 missingRows_ = 0;
     uint64 reportedMissingRows_ = 0;
+    // missingRows_ 가운데 상한보다 커서 버퍼를 늘려도 들어가지 않는 묶음의 몫이다.
+    uint64 oversizedRows_ = 0;
     // 지난 Update 뒤 바깥 행이 받지 못한 행 수다.
     uint64 externalMissingRows_ = 0;
     // 묶음 번호나 custom data가 모자라 기다리는 묶음이 있다.

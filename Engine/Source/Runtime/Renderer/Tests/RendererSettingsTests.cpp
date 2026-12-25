@@ -14,7 +14,7 @@
 #include <stdio.h>
 
 // 렌더러 설정 시험이다(Docs/Design/Renderer 22.9.2절, 결정 RA4): render.gpu_scene.max_instances의
-// 기본값 262,144와 장치 typed buffer 원소 수 ÷ 11과의 작은 값, render.depth_prepass(23.5절 개정
+// 기본값 2,097,152와 장치 typed buffer 원소 수 ÷ 12와의 작은 값, render.depth_prepass(23.5절 개정
 // 33)의 기본 켬과 끔.
 using namespace rocks;
 

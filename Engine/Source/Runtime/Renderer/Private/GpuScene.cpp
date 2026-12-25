@@ -259,7 +259,7 @@ constexpr uint64 GroupShrinkFactor = 4;
 // 항목 채우기를 나누는 단위(행)다.
 constexpr usize PackBatchRows = 1024;
 
-// 업로드 자료가 이보다 크면(1 MB) 다 쓴 뒤 메모리를 돌려준다.
+// 업로드 자료의 용량이 이보다 크고(1 MB) 쓸 크기의 네 배를 넘으면 메모리를 돌려준다.
 constexpr usize LargeUploadFloat4 = 65536;
 
 uint32 ElementsPerSlot(const RenderInstanceGroup& group) noexcept {
@@ -599,7 +599,13 @@ Result<void> GpuScene::Reserve(const RenderScene& scene, const UpdateBounds& bou
     ensure(waiting_, touched_.Size());
     ensure(uploadSpans_, bounds.spans);
     ensure(ranges_, bounds.spans);
-    ensure(data_, static_cast<usize>(uploadRows) * GpuSceneInstanceFloat4Count);
+    const usize uploadFloat4 = static_cast<usize>(uploadRows) * GpuSceneInstanceFloat4Count;
+    if (data_.Capacity() > LargeUploadFloat4 && data_.Capacity() / 4 > uploadFloat4) {
+        // 실패하면 큰 용량을 그대로 쓴다.
+        (void)data_.TryShrinkSlack();
+    }
+
+    ensure(data_, uploadFloat4);
     return reserved;
 }
 
@@ -658,7 +664,9 @@ void GpuScene::PlaceGroup(const RenderScene& scene, uint32 sceneRow, uint64 fram
     bool whole = resync_ || group.AllChanged(sceneFrame);
     if (held == nullptr || !HoldsGroup(group, *held, sceneFrame)) {
         const uint32 perSlot = ElementsPerSlot(group);
-        const uint32 sizes[] = {PreferredRows(slots, held != nullptr, maxRows_), slots};
+        // 버퍼가 더 늘 수 없으면 여유를 두지 않는다. 남은 행을 다른 묶음에 남긴다.
+        const uint32 sizes[] = {PreferredRows(slots, held != nullptr && CanGrow(), maxRows_),
+                                slots};
         bool placed = false;
         for (const uint32 size : sizes) {
             const uint64 custom = uint64{size} * perSlot;
@@ -686,9 +694,13 @@ void GpuScene::PlaceGroup(const RenderScene& scene, uint32 sceneRow, uint64 fram
             const bool tablesFull = uint64{slots} * perSlot > NumericLimits<uint32>::Max() ||
                                     !groups_.CanPlace(held == nullptr, slots * perSlot);
             groupTablesFull_ = groupTablesFull_ || tablesFull;
-            missingRows_ += tablesFull ? 0u : RoundToChunks(slots, maxRows_);
+            // 상한보다 큰 묶음은 버퍼를 늘려도 들어가지 않는다.
+            const bool tooLarge = slots > maxRows_;
+            missingRows_ += tablesFull ? 0u : RoundToChunks(slots, NumericLimits<uint32>::Max());
+            oversizedRows_ +=
+                tooLarge && !tablesFull ? RoundToChunks(slots, NumericLimits<uint32>::Max()) : 0u;
             // 버퍼가 곧 늘면 옛 구간으로 계속 그린다. 아니면 일부만 그리지 않는다.
-            if (held == nullptr || tablesFull || !CanGrow()) {
+            if (held == nullptr || tablesFull || tooLarge || !CanGrow()) {
                 ReleaseSceneRow(sceneRow, frame);
                 return;
             }
@@ -715,7 +727,7 @@ void GpuScene::PlaceGroup(const RenderScene& scene, uint32 sceneRow, uint64 fram
 
 void GpuScene::PlanGrowth() noexcept {
     wantedRows_ = rows_.Capacity();
-    const uint64 missing = missingRows_ + externalMissingRows_;
+    const uint64 missing = missingRows_ - oversizedRows_ + externalMissingRows_;
     externalMissingRows_ = 0;
     if (bufferRows_ == 0 || (missing == 0 && rows_.FreeCount() >= rows_.Capacity() / 8)) {
         return;
@@ -726,7 +738,9 @@ void GpuScene::PlanGrowth() noexcept {
 }
 
 void GpuScene::ReportShortage() noexcept {
-    const bool isShort = missingRows_ != 0 && !CanGrow();
+    // 버퍼가 늘 수 있는 프레임에도 센 값을 지우지 않는다. 늘리기를 다시 해 볼 때마다 같은 Error를
+    // 내지 않는다.
+    const bool isShort = missingRows_ != 0 && (oversizedRows_ != 0 || !CanGrow());
     if (isShort && missingRows_ != reportedMissingRows_) {
         Log::Error(LogRenderer,
                    "GPU Scene is full: {Waiting} instances or groups wait for {Rows} more rows "
@@ -736,7 +750,10 @@ void GpuScene::ReportShortage() noexcept {
                    rows_.Capacity(), maxRows_);
     }
 
-    reportedMissingRows_ = isShort ? missingRows_ : 0;
+    if (isShort || missingRows_ == 0) {
+        reportedMissingRows_ = missingRows_;
+    }
+
     if (groupTablesFull_ && !groupTablesReported_) {
         Log::Error(LogRenderer, "The instance group tables are full: groups with custom data wait "
                                 "until others are removed");
@@ -758,11 +775,9 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
     }
 
     AdoptBufferRows();
-    if (data_.Capacity() > LargeUploadFloat4) {
-        // 묶음 하나가 수 MB다. 실패해도 내용은 그대로다.
-        (void)data_.TryShrinkSlack();
-    }
-
+    // 직전 업로드 자료는 다 썼다. 비워 두어야 크기를 바꿀 때 복사하지 않는다.
+    ranges_.Clear();
+    data_.Clear();
     // 용량을 먼저 모두 확보한다(실패하면 매핑을 바꾸지 않고 다음 Update가 재동기화한다).
     Result<void> reserved = CollectTouched(scene);
     if (reserved) {
@@ -785,6 +800,7 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
     uploadSpans_.Clear();
     waiting_.Clear();
     missingRows_ = 0;
+    oversizedRows_ = 0;
     groupTablesFull_ = false;
     lastFrame_ = frame;
     // 놓은 바깥 행을 격리한다(해제 표시를 올린다 — 장면 행 제거와 같다).

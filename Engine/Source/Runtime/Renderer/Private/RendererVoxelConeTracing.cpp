@@ -52,8 +52,10 @@ bool IsVoxelizedItem(const DrawItemKey& item) noexcept {
 // voxel화하는 행인가(살아 있고 보이며 depth pass 항목이 있다)다.
 bool IsVoxelizedRow(const RenderScene& scene, uint32 row) noexcept {
     // 입자(53.13절)는 넣지 않는다(메시 정점이 없다 — UE Lumen 장면도 Niagara sprite를 넣지 않는다).
+    // 인스턴스 묶음은 행 하나를 메시 하나로 넣으면 원점에 그려진다. RSI3이 chunk마다
+    // 넣는다(55.5절).
     if (!scene.IsRowAlive(row) || (scene.Flags(row) & RenderInstanceVisible) == 0 ||
-        scene.Kind(row) == RenderInstanceKind::Particles) {
+        scene.Kind(row) == RenderInstanceKind::Particles || scene.InstanceGroup(row) != nullptr) {
         return false;
     }
 
