@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <MaterialCompiler/MaterialListedParameter.h>
 #include <MaterialCompiler/MaterialParameterQuery.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.generated.h>
@@ -9,10 +10,12 @@
 #include <MaterialSchema/Nodes/Parameters/StaticSwitchParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Parameters/StaticSwitchParameterProperties.h>
 
+#include "MaterialCollapsedGraphFixture.h"
 #include "MaterialFunctionFixture.h"
 
 // 파라미터 모으기 시험이다(Docs/Design/MaterialEditor 15.4절): 함수 호출마다의 줄과 공유 파라미터,
-// static 스위치의 두 쪽, 품질 스위치, 레이어와 숨긴 레이어, 꺼진 핀, 도는 호출, 함수 인스턴스가
+// static 스위치의 두 쪽, 품질 스위치, 레이어와 숨긴 레이어, 구성이 틀린 레이어, 꺼진 핀, 끈 호출,
+// 접힌 그래프, 도는 호출, 함수 입력, 이름 있는 재경유, custom 출력, MaterialSample, 함수 인스턴스가
 // 덮은 기본값, 번역이 남긴 출처와의 일치를 본다.
 using namespace rocks;
 using namespace rocks::material;
@@ -20,6 +23,7 @@ namespace material_parameter_query_tests_file {
 
 using namespace material_graph_fixture;
 using namespace material_function_fixture;
+using namespace material_collapsed_fixture;
 
 namespace {
 
@@ -29,6 +33,8 @@ constexpr Guid OuterFunction{QueryAssetHigh, 2};
 constexpr Guid SwitchedFunction{QueryAssetHigh, 3};
 constexpr Guid LayerFunction{QueryAssetHigh, 4};
 constexpr Guid TintInstance{QueryAssetHigh, 5};
+constexpr Guid SampledMaterial{QueryAssetHigh, 6};
+constexpr Guid BlendFunction{QueryAssetHigh, 7};
 constexpr uint64 QueryParameterHigh = 0x5051504152414d31ull;
 constexpr Guid TintId{QueryParameterHigh, 1};
 constexpr Guid SharedId{QueryParameterHigh, 2};
@@ -37,6 +43,8 @@ constexpr Guid WhenOnId{QueryParameterHigh, 4};
 constexpr Guid WhenOffId{QueryParameterHigh, 5};
 constexpr Guid ConditionId{QueryParameterHigh, 6};
 constexpr Guid QueryOutputId{0x50514f5554505554ull, 1};
+constexpr Guid QueryInputId{0x5051494e50555431ull, 1};
+constexpr Guid QueryGraphId{0x5051475241504831ull, 1};
 constexpr uint64 QueryLayerHigh = 0x50514c4159455231ull;
 
 struct ParameterListing {
@@ -143,18 +151,52 @@ Guid AddSwitch(GraphFixture& fixture, bool isOn) noexcept {
     return node;
 }
 
-Guid AddLayers(GraphFixture& fixture, Span<const bool> visible) noexcept {
+struct LayerSpec {
+    uint64 id = 0;
+    bool isVisible = true;
+    // 혼합 함수다(없으면 불투명 레이어).
+    Guid blend{};
+};
+
+Guid AddLayers(GraphFixture& fixture, Span<const LayerSpec> layers) noexcept {
     AttributeLayersProperties properties(fixture.env.allocator);
-    for (usize at = 0; at < visible.Size(); ++at) {
+    for (const LayerSpec& spec : layers) {
         LayerStackLayer layer(fixture.env.allocator);
-        layer.layerId = Guid{QueryLayerHigh, at + 1};
+        layer.layerId = Guid{QueryLayerHigh, spec.id};
         layer.layer.assetId = AssetId{LayerFunction};
-        layer.visible = visible[at];
+        layer.blend.assetId = AssetId{spec.blend};
+        layer.visible = spec.isVisible;
         fixture.ready =
             properties.defaultLayers.layers.TryPushBack(Move(layer)).IsOk() && fixture.ready;
     }
 
     return fixture.Add("Material.AttributeLayers", fixture.env.Save(properties));
+}
+
+// 레이어 노드를 emissive에 잇는다(속성을 풀어 BaseColor를 쓴다).
+Guid EmitLayers(GraphFixture& main, Span<const LayerSpec> layers) noexcept {
+    const Guid node = AddLayers(main, layers);
+    const Guid breaker = main.Add("Material.BreakAttributes");
+    main.Connect(node, "Result", breaker, "MaterialAttributes");
+    EmitEmissive(main, breaker, "BaseColor");
+    return node;
+}
+
+// Tint 파라미터를 BaseColor로 내는 레이어 함수다.
+void BuildLayer(FunctionFixture& layer) noexcept {
+    layer.snapshot.usage = MaterialFunctionUsage::Layer;
+    const Guid make = layer.graph.Add("Material.MakeAttributes");
+    layer.graph.Connect(AddScalarParameter(layer.graph, TintId, "Tint", false), "Result", make,
+                        "BaseColor");
+    layer.graph.Connect(make, "Result", AddLayerOutput(layer.graph, QueryOutputId), "A");
+}
+
+void Disable(GraphFixture& fixture, Guid node) noexcept {
+    nodegraph::GraphNode* found = fixture.Find(node);
+    fixture.ready = found != nullptr && fixture.ready;
+    if (found != nullptr) {
+        found->enableState = nodegraph::NodeEnableState::Disabled;
+    }
 }
 
 } // namespace
@@ -340,18 +382,12 @@ TEST(MaterialParameterQuery_Layers) {
     TranslatorEnv env;
     REQUIRE(env.ready);
     FunctionFixture layer(env, LayerFunction, "Paint");
-    layer.snapshot.usage = MaterialFunctionUsage::Layer;
-    const Guid make = layer.graph.Add("Material.MakeAttributes");
-    layer.graph.Connect(AddScalarParameter(layer.graph, TintId, "Tint", false), "Result", make,
-                        "BaseColor");
-    layer.graph.Connect(make, "Result", AddLayerOutput(layer.graph, QueryOutputId), "A");
+    BuildLayer(layer);
     MemorySources sources(env.allocator);
     REQUIRE(sources.AddFunction(layer.snapshot));
     GraphFixture main(env);
-    const bool visible[] = {true, false};
-    const Guid breaker = main.Add("Material.BreakAttributes");
-    main.Connect(AddLayers(main, visible), "Result", breaker, "MaterialAttributes");
-    EmitEmissive(main, breaker, "BaseColor");
+    const LayerSpec layers[] = {{.id = 1}, {.id = 2, .isVisible = false}};
+    (void)EmitLayers(main, layers);
     ParameterListing listing(env);
     REQUIRE(ListOf(main, &sources, listing));
     REQUIRE(listing.Count(TintId) == 2);
@@ -365,6 +401,310 @@ TEST(MaterialParameterQuery_Layers) {
     }
 
     CHECK(CoversTranslation(main, &sources, listing));
+}
+
+// 구성이 틀린 레이어 노드에서도 파라미터가 빠지지 않고, 무엇이 닿을지 모르므로 모두 닿는다. 그
+// 입력에 이은 것도 닿는다.
+TEST(MaterialParameterQuery_InvalidLayers) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    FunctionFixture layer(env, LayerFunction, "Paint");
+    BuildLayer(layer);
+    MemorySources sources(env.allocator);
+    REQUIRE(sources.AddFunction(layer.snapshot));
+    // 앞은 layerId가 겹친다(한 줄이다). 뒤는 맨 아래 레이어만 숨겨 혼합의 수가 맞지 않는다.
+    const LayerSpec repeated[] = {{.id = 1}, {.id = 1}};
+    const LayerSpec hidden[] = {{.id = 1, .isVisible = false}, {.id = 2}};
+    const struct {
+        Span<const LayerSpec> layers;
+        usize expected;
+    } cases[] = {{Span<const LayerSpec>(repeated), 1}, {Span<const LayerSpec>(hidden), 2}};
+    for (const auto& item : cases) {
+        GraphFixture main(env);
+        const Guid node = EmitLayers(main, item.layers);
+        const Guid make = main.Add("Material.MakeAttributes");
+        main.Connect(AddScalarParameter(main, SharedId, "Below", false), "Result", make,
+                     "Roughness");
+        main.Connect(make, "Result", node, "Input");
+        ParameterListing listing(env);
+        REQUIRE(ListOf(main, &sources, listing));
+        REQUIRE(listing.Count(TintId) == item.expected);
+        for (usize index = 0; index < item.expected; ++index) {
+            CHECK(listing.Reaches(TintId, index));
+        }
+
+        CHECK(listing.Reaches(SharedId));
+    }
+}
+
+// 혼합 함수의 파라미터는 레이어의 것과 다른 scope다. 숨긴 레이어의 혼합도 목록에 있다.
+TEST(MaterialParameterQuery_LayerBlend) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    FunctionFixture layer(env, LayerFunction, "Paint");
+    BuildLayer(layer);
+    FunctionFixture blend(env, BlendFunction, "Mix");
+    BuildLayer(blend);
+    blend.snapshot.usage = MaterialFunctionUsage::LayerBlend;
+    MemorySources sources(env.allocator);
+    REQUIRE(sources.AddFunction(layer.snapshot));
+    REQUIRE(sources.AddFunction(blend.snapshot));
+    GraphFixture main(env);
+    const LayerSpec layers[] = {{.id = 1, .blend = BlendFunction},
+                                {.id = 2, .isVisible = false, .blend = BlendFunction}};
+    (void)EmitLayers(main, layers);
+    ParameterListing listing(env);
+    REQUIRE(ListOf(main, &sources, listing));
+    // 맨 아래 레이어의 혼합은 쓰이지 않는다.
+    REQUIRE(listing.Count(TintId) == 3);
+    usize blends = 0;
+    for (const MaterialListedParameter& item : listing.items) {
+        if (item.origin.scope == ParameterScopeKind::LayerBlend) {
+            ++blends;
+            CHECK(item.origin.owner == BlendFunction);
+            CHECK(item.origin.layer.low == 2);
+            CHECK(!item.reachesResult);
+        }
+    }
+
+    CHECK(blends == 1);
+}
+
+// 끈 호출 안의 파라미터도 목록에 있고 닿지 않는다.
+TEST(MaterialParameterQuery_DisabledCall) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    FunctionFixture tint(env, TintFunction, "Tinted");
+    BuildTint(tint);
+    MemorySources sources(env.allocator);
+    REQUIRE(sources.AddFunction(tint.snapshot));
+    GraphFixture main(env);
+    Guid calls[2];
+    EmitTwoCalls(main, TintFunction, TintFunction, calls);
+    Disable(main, calls[0]);
+    ParameterListing listing(env);
+    REQUIRE(ListOf(main, &sources, listing));
+    REQUIRE(listing.Count(TintId) == 2);
+    for (usize index = 0; index < 2; ++index) {
+        const MaterialListedParameter& item = *listing.Find(TintId, index);
+        REQUIRE(item.origin.callPath.Size() == 1);
+        CHECK(item.reachesResult == (item.origin.callPath[0] == calls[1]));
+    }
+
+    CHECK(listing.Reaches(SharedId));
+}
+
+// 호출 노드의 핀 사본이 함수와 어긋나도(번역은 오류다) 함수 안의 파라미터가 나오고 닿는다.
+TEST(MaterialParameterQuery_StaleCallPins) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    FunctionFixture tint(env, TintFunction, "Tinted");
+    BuildTint(tint);
+    MemorySources sources(env.allocator);
+    REQUIRE(sources.AddFunction(tint.snapshot));
+    GraphFixture main(env);
+    const Guid inputs[] = {QueryInputId};
+    const Guid outputs[] = {QueryOutputId};
+    EmitEmissive(main, AddCall(main, TintFunction, inputs, outputs), PinKey(env, QueryOutputId));
+    MaterialTranslation out(env.allocator);
+    REQUIRE(TranslateWithSources(main, &sources, out));
+    CHECK(!out.succeeded);
+    ParameterListing listing(env);
+    REQUIRE(ListOf(main, &sources, listing));
+    CHECK(listing.Reaches(TintId));
+    CHECK(listing.Reaches(SharedId));
+}
+
+// 접힌 그래프 안의 파라미터다. 이은 것은 닿고, 끈 접힌 노드의 것은 닿지 않는다.
+TEST(MaterialParameterQuery_CollapsedGraph) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    for (const bool isDisabled : {false, true}) {
+        GraphFixture main(env);
+        const Collapsed collapsed = AddCollapsed(main, 0, QueryGraphId);
+        ScalarParameterProperties properties;
+        properties.parameterName = env.Intern("Tint");
+        properties.parameterId = TintId;
+        const Guid inside =
+            AddNodeTo(main, collapsed.graphIndex, "Material.ScalarParameter", env.Save(properties));
+        ConnectIn(main, collapsed.graphIndex, inside, "Result", collapsed.output, OutKey);
+        EmitEmissive(main, collapsed.node, OutKey);
+        if (isDisabled) {
+            Disable(main, collapsed.node);
+        }
+
+        ParameterListing listing(env);
+        REQUIRE(ListOf(main, nullptr, listing));
+        REQUIRE(listing.Count(TintId) == 1);
+        CHECK(listing.Reaches(TintId) == !isDisabled);
+        CHECK(listing.Find(TintId)->node->id == inside);
+    }
+}
+
+// 접힌 그래프를 풀지 못하면(입력 하나에 간선이 둘) 안의 파라미터도 나오고 모두 닿는 것으로 본다.
+TEST(MaterialParameterQuery_BrokenCollapsedGraph) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture main(env);
+    const Collapsed collapsed = AddCollapsed(main, 0, QueryGraphId);
+    ScalarParameterProperties properties;
+    properties.parameterName = env.Intern("Tint");
+    properties.parameterId = TintId;
+    ConnectIn(
+        main, collapsed.graphIndex,
+        AddNodeTo(main, collapsed.graphIndex, "Material.ScalarParameter", env.Save(properties)),
+        "Result", collapsed.output, OutKey);
+    const Guid below = AddScalarParameter(main, SharedId, "Below", false);
+    main.Connect(below, "Result", collapsed.node, InKey);
+    main.Connect(below, "Result", collapsed.node, InKey);
+    EmitEmissive(main, collapsed.node, OutKey);
+    ParameterListing listing(env);
+    REQUIRE(ListOf(main, nullptr, listing));
+    CHECK(listing.Reaches(TintId));
+    CHECK(listing.Reaches(SharedId));
+}
+
+// 함수 입력은 이었으면 그 값만 쓴다. Preview에 이은 파라미터는 입력을 잇지 않았을 때만 닿는다. 끈
+// 입력은 아무것도 읽지 않는다.
+TEST(MaterialParameterQuery_FunctionInput) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const struct {
+        bool isConnected;
+        bool isDisabled;
+        bool reachesArgument;
+        bool reachesPreview;
+    } cases[] = {
+        {true, false, true, false}, {false, false, false, true}, {true, true, false, false}};
+    for (const auto& item : cases) {
+        FunctionFixture function(env, OuterFunction, "Outer");
+        const Guid input =
+            AddFunctionInput(function.graph, QueryInputId, FunctionInputType::Scalar, true);
+        function.graph.Connect(AddScalarParameter(function.graph, TintId, "Fallback", false),
+                               "Result", input, "Preview");
+        function.graph.Connect(input, "Result", AddFunctionOutput(function.graph, QueryOutputId),
+                               "A");
+        if (item.isDisabled) {
+            Disable(function.graph, input);
+        }
+
+        MemorySources sources(env.allocator);
+        REQUIRE(sources.AddFunction(function.snapshot));
+        GraphFixture main(env);
+        const Guid inputs[] = {QueryInputId};
+        const Guid outputs[] = {QueryOutputId};
+        const Guid call = AddCall(main, OuterFunction, inputs, outputs);
+        const Guid argument = AddScalarParameter(main, SharedId, "Argument", false);
+        if (item.isConnected) {
+            main.Connect(argument, "Result", call, PinKey(env, QueryInputId));
+        }
+
+        EmitEmissive(main, call, PinKey(env, QueryOutputId));
+        ParameterListing listing(env);
+        REQUIRE(ListOf(main, &sources, listing));
+        CHECK(listing.items.Size() == 2);
+        CHECK(listing.Reaches(SharedId) == item.reachesArgument);
+        CHECK(listing.Reaches(TintId) == item.reachesPreview);
+    }
+}
+
+// 이름 있는 재경유의 사용 노드는 선언의 입력에 닿는다. 끈 사용 노드는 닿지 않는다.
+TEST(MaterialParameterQuery_NamedReroute) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    for (const bool isDisabled : {false, true}) {
+        GraphFixture main(env);
+        const Guid declaration = main.Add("Material.NamedRerouteDeclaration");
+        main.Connect(AddScalarParameter(main, TintId, "Tint", false), "Result", declaration,
+                     "Input");
+        NamedRerouteUsageProperties properties;
+        properties.declaration = declaration;
+        const Guid usage = main.Add("Material.NamedRerouteUsage", env.Save(properties));
+        EmitEmissive(main, usage, "Result");
+        if (isDisabled) {
+            Disable(main, usage);
+        }
+
+        ParameterListing listing(env);
+        REQUIRE(ListOf(main, nullptr, listing));
+        CHECK(listing.Count(TintId) == 1);
+        CHECK(listing.Reaches(TintId) == !isDisabled);
+    }
+}
+
+// custom 출력 노드에 이은 것도 닿는다.
+TEST(MaterialParameterQuery_CustomOutput) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture main(env);
+    main.Connect(AddScalarParameter(main, TintId, "Tint", false), "Result",
+                 main.Add("Material.TangentOutput"), "Input");
+    ParameterListing listing(env);
+    REQUIRE(ListOf(main, nullptr, listing));
+    CHECK(listing.Reaches(TintId));
+}
+
+// MaterialSample은 그 머티리얼의 파라미터를 호출마다 낸다. static 값은 그 머티리얼의 것이라 없다.
+TEST(MaterialParameterQuery_MaterialSample) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture sampled(env);
+    EmitEmissive(sampled, AddSwitch(sampled, true), "Result");
+    MaterialGraphSnapshot snapshot;
+    snapshot.asset = SampledMaterial;
+    snapshot.name = "Sampled";
+    snapshot.document = &sampled.document;
+    MemorySources sources(env.allocator);
+    REQUIRE(sources.AddMaterial(snapshot));
+    GraphFixture main(env);
+    MaterialSampleProperties properties;
+    properties.materialReference.assetId = AssetId{SampledMaterial};
+    const Guid sample = main.Add("Material.MaterialSample", env.Save(properties));
+    main.Connect(sample, "Front Material", OutputNodeId, "Surface");
+    ParameterListing listing(env);
+    REQUIRE(ListOf(main, &sources, listing));
+    CHECK(listing.Count(SwitchId) == 0);
+    REQUIRE(listing.Count(WhenOnId) == 1);
+    const MaterialListedParameter& item = *listing.Find(WhenOnId);
+    CHECK(item.origin.owner == SampledMaterial);
+    REQUIRE(item.origin.callPath.Size() == 1);
+    CHECK(item.origin.callPath[0] == sample);
+    CHECK(item.reachesResult);
+    CHECK(listing.Count(WhenOffId) == 1);
+    CHECK(!listing.Reaches(WhenOffId));
+    CHECK(CoversTranslation(main, &sources, listing));
+}
+
+// 키가 같은 노드가 둘이면 닿는 노드의 것을 낸다. 함수와 그 인스턴스의 static 파라미터는 키가 같다.
+TEST(MaterialParameterQuery_PrefersTheReachedNode) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    FunctionFixture switched(env, SwitchedFunction, "Switched");
+    switched.graph.Connect(AddSwitch(switched.graph, true), "Result",
+                           AddFunctionOutput(switched.graph, QueryOutputId), "A");
+    FunctionFixture instance(env, TintInstance, "Switched Off");
+    instance.graph.Connect(AddSwitch(instance.graph, true), "Result",
+                           AddFunctionOutput(instance.graph, QueryOutputId), "A");
+    MaterialFunctionParameterOverride off;
+    off.parameterId = SwitchId;
+    off.type = MaterialParameterType::StaticSwitch;
+    instance.snapshot.overrides = Span<const MaterialFunctionParameterOverride>(&off, 1);
+    instance.snapshot.baseAsset = SwitchedFunction;
+    MemorySources sources(env.allocator);
+    REQUIRE(sources.AddFunction(switched.snapshot));
+    REQUIRE(sources.AddFunction(instance.snapshot));
+    GraphFixture main(env);
+    const Guid outputs[] = {QueryOutputId};
+    (void)AddCall(main, SwitchedFunction, {}, outputs);
+    EmitEmissive(main, AddCall(main, TintInstance, {}, outputs), PinKey(env, QueryOutputId));
+    ParameterListing listing(env);
+    REQUIRE(ListOf(main, &sources, listing));
+    REQUIRE(listing.Count(SwitchId) == 1);
+    const MaterialListedParameter& item = *listing.Find(SwitchId);
+    CHECK(item.reachesResult);
+    CHECK(item.functionOverride == &off);
+    REQUIRE(item.calls.Size() == 1);
+    CHECK(item.calls[0].View() == StringView("Switched Off"));
 }
 
 // 지금 블렌드 모드에서 꺼진 핀에 이은 것은 닿지 않는다.
@@ -389,8 +729,7 @@ TEST(MaterialParameterQuery_DisabledAndUnnamed) {
     REQUIRE(env.ready);
     GraphFixture main(env);
     const Guid disabled = AddScalarParameter(main, TintId, "Tint", false);
-    REQUIRE(main.Find(disabled) != nullptr);
-    main.Find(disabled)->enableState = nodegraph::NodeEnableState::Disabled;
+    Disable(main, disabled);
     EmitEmissive(main, disabled, "Result");
     main.Connect(AddScalarParameter(main, SharedId, "", false), "Result", OutputNodeId,
                  "PixelDepthOffset");

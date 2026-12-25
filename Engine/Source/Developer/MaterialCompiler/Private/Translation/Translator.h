@@ -26,6 +26,7 @@
 #include "FunctionOverrideHit.h"
 #include "FunctionSignature.h"
 #include "LoweringTable.h"
+#include "ReachedNodes.h"
 #include "SurfaceRecord.h"
 
 // 그래프 → IR 번역기 본체다(Docs/Design/MaterialSystem 6.3·6.8절). 먼저 출력 노드의 활성 핀에서
@@ -77,11 +78,24 @@ inline constexpr usize MaxExpandedMaterialNodes = 65536;
 // 함수 호출 깊이 상한이다(주 그래프 호출이 1 — 넘으면 V9).
 inline constexpr uint32 MaxFunctionCallDepth = 64;
 
+// 파라미터를 모을 때의 노드 수 상한이다(MaterialEditor 15.4절). 번역에는 들지 않는 숨긴 레이어와 끈
+// 호출까지 펼치므로 번역의 상한보다 크다.
+inline constexpr usize MaxListedMaterialNodes = MaxExpandedMaterialNodes * 4;
+
 // ReportInFunction의 "안쪽 함수 없음" 표지다.
 inline constexpr uint32 NoInnerFunction = NumericLimits<uint32>::Max();
 
 // 레이어 노드 하나의 레이어 수 상한이다(6.12절 MS2e3 — UE에는 상한이 없다, 넘으면 V14).
 inline constexpr usize MaxMaterialLayers = 32;
+
+// 번역기가 펼친 그래프를 쓰는 일이다. Reach와 List는 파라미터 모으기다(MaterialEditor 15.4절).
+enum class GraphUse : uint8 {
+    Translate,
+    // 결과에 닿는 노드를 찾는다. 부르는 쪽의 핀 사본과 함수의 용도는 검사하지 않는다.
+    Reach,
+    // 파라미터를 모은다. 끈 호출과 숨긴 레이어, 구성이 틀린 레이어까지 모두 펼치고 잇지는 않는다.
+    List
+};
 
 class Translator {
 public:
@@ -97,11 +111,11 @@ public:
     // 지금 static 값과 레이어 표시로 결과에 닿는 노드(펼친 id)를 out에 더한다(MaterialEditor
     // 15.4절). Run 대신 한 번만 부른다. 오류: 문서 도메인이 다르거나 출력 노드가 없으면
     // InvalidArgument, 할당 실패.
-    Result<void> CollectReachedNodes(HashMap<Guid, bool>& out) noexcept;
+    Result<void> CollectReachedNodes(ReachedNodes& out) noexcept;
 
-    // 펼친 그래프의 파라미터 노드를 out에 더한다(MaterialEditor 15.4절). reached는
+    // 모두 펼친 그래프의 파라미터 노드를 out에 더한다(MaterialEditor 15.4절). reached는
     // CollectReachedNodes의 결과다. Run 대신 한 번만 부른다. 오류: CollectReachedNodes와 같다.
-    Result<void> ListParameters(const HashMap<Guid, bool>& reached,
+    Result<void> ListParameters(const ReachedNodes& reached,
                                 Array<MaterialListedParameter>& out) noexcept;
 
     // consumer 노드 입력 pin에 연결된 값이다. 연결이 없으면(비활성 노드가 통과 쌍 없이 끊은 경우
@@ -387,6 +401,8 @@ private:
     // 영역·블렌드 모드·shading model과 traits의 조합(UE FinalCompileValidation — 6.8절 "머티리얼
     // 설정 규칙")을 진단한다. customOutputs를 채운 뒤에 부른다.
     Result<void> CheckMaterialSettings() noexcept;
+    // id 노드가 reached에 들거나 그 안까지 닿는 것으로 본 노드 안에 있는가다.
+    bool IsReached(Guid id, const ReachedNodes& reached) const noexcept;
     // index 노드(FunctionCall·MaterialSample) 하나를 펼친다(사본은 expanded_ 끝에 붙는다).
     Result<void> ExpandCall(usize index, bool sample) noexcept;
     // callId 호출(노드 또는 합성 호출)로 asset 그래프를 펼친다. inputIds·outputIds는 호출 사본의
@@ -633,6 +649,9 @@ private:
     MaterialTranslation& out_;
     IrBuilder builder_;
     const nodegraph::Graph* graph_ = nullptr;
+    GraphUse use_ = GraphUse::Translate;
+    // 접힌 그래프 가운데 풀지 못한 것이 있었다.
+    bool hasFlattenProblem_ = false;
     // 노드 미리보기의 그래프다(MaterialEditor 12.5b절 — previewNode가 있을 때만).
     nodegraph::Graph preview_;
     // 미리보는 출력의 핀 형이 ShadingModel인가다.

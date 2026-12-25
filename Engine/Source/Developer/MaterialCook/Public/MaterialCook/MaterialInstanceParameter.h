@@ -40,6 +40,9 @@ struct MaterialInstanceParameter {
     Array<String> calls;
     // 아무 인스턴스도 덮지 않았을 때의 값이다. 함수 인스턴스가 덮었으면 그 값이다.
     MaterialParameterValue defaultValue;
+    // 값이 메시의 custom primitive data에서 오는가다. 편집기는 이런 줄을 보이지 않는다(UE와 같다).
+    // 이미 있는 override가 갈 곳을 잃은 것으로 보이지 않게 목록에는 둔다.
+    bool usesPrimitiveData = false;
     // 지금 static 값과 레이어로 만든 결과에 닿는가다.
     bool isVisible = false;
 };

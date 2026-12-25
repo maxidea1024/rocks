@@ -6,7 +6,7 @@
 
 머티리얼 인스턴스, 머티리얼 함수(레이어·레이어 혼합 포함), 함수 인스턴스를 편집하는 창을 더한다. Hierarchy 콤보와 Layer Parameters 탭도 여기서 넣는다. 데이터와 쿠킹은 [MaterialSystem](../MaterialSystem/README.ko.md) MS6(인스턴스)·MS7(레이어)이 끝냈다. 이 장은 화면과 편집이다.
 
-상태: 개정 2(2026-12-26 — 설계 리뷰 반영, ME9a 구현).
+상태: 개정 3(2026-12-26 — ME9a 구현과 코드 리뷰 반영).
 
 ### 15.1 확인한 UE 5.8 사실
 
@@ -123,27 +123,31 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 ```
 
 `MaterialInstanceParameter`는 키, 종류, 노드의 id와 종류와 속성 사본, 이름, 묶음, 정렬 순위, 부른 함수의 이름, 기본값, 보임을 갖는다. 모두 사본이다. 노드를 가리키면 빌린 에셋이 남아 GC를 막는다.
-- **모두 모으기.** 두 번 편다. 처음은 지금 값으로 펴서 닿는 노드를 모으고, 다음은 static 분기의 모든 쪽을 펴서 목록을 만든다. 둘은 펼친 노드의 id로 맞춘다. 이름이 없는 파라미터는 뺀다. 묶음 이름이 없거나 "Global"이면 묶음은 비어 있다. 이름 없는 묶음은 `MaterialParameterDefaultGroup`(종류로 나눈 묶음 — MED105)이 가른다.
-- **빼는 것.** custom primitive data를 쓰는 파라미터(값이 primitive에서 온다 — UE와 같다), 끈 노드가 아니라 읽을 수 없는 노드, `MaterialSample`이 부른 머티리얼의 static 파라미터(인스턴스가 덮지 못한다)다. 끈 노드의 것은 목록에 있고 닿지 않는다.
+- **모두 모으기.** 두 번 편다. 처음은 지금 값으로, 번역과 같이 펴서 닿는 노드를 모은다. 다음은 모두 펴서 목록을 만든다: 끈 호출, 숨긴 레이어, 구성이 틀린 레이어, 풀지 못하는 접힌 그래프까지다. 이때는 잇지 않고 검사도 하지 않는다. 하나라도 빠지면 그 override가 쓰이지 않는 것(MED107)으로 잘못 보이기 때문이다. 둘은 펼친 노드의 id로 맞춘다.
+  - 처음 것도 호출 노드의 핀 사본과 함수의 용도는 검사하지 않는다. 함수의 입력이 바뀐 것만으로 목록에서 빠지지 않는다.
+- **이름과 묶음.** 이름이 없는 파라미터는 뺀다. 묶음 이름이 없거나 "Global"이면 묶음은 비어 있다. 이름 없는 묶음은 `MaterialParameterDefaultGroup`(종류로 나눈 묶음 — MED105)이 가른다.
+- **빼는 것.** 속성을 읽을 수 없는 노드, `MaterialSample`이 부른 머티리얼의 static 파라미터(인스턴스가 덮지 못한다)다. 끈 노드의 것은 목록에 있고 닿지 않는다.
+- **custom primitive data를 쓰는 파라미터**는 값이 primitive에서 온다. UE처럼 창에 줄을 두지 않는다. 다만 이미 있는 override를 "쓰이지 않음"으로 세지 않도록 `usesPrimitiveData`로 알려 목록에 담는다.
 - **static 파라미터**는 레이어마다, 레이어 밖에서는 `parameterId`마다 하나다(MED104).
 - **보임.** 루트의 출력 노드와 custom 출력 노드에서 거슬러 걷는다.
   - 접은 그래프는 편 것과 같다. 재경유와 이름 있는 재경유는 지나간다.
   - `StaticSwitchParameter`는 유효 값의 쪽만, `StaticSwitch`는 Value의 상수를 알 수 있으면 그쪽만 따라간다. 모르면 둘 다다.
   - 품질·기능·셰이딩 경로 스위치는 모든 쪽을 따라간다. UE와 같다.
   - 함수 호출은 이은 출력만 따라간다. 함수의 입력 노드는 부른 쪽의 연결로 돌아가고, 연결이 없으면 `Preview`로 간다.
-  - 숨긴 레이어는 닿지 않는다. 레이어 스택이 잘못됐으면 그 안은 모두 닿는 것으로 본다. 고칠 곳을 찾을 수 있어야 한다.
+  - 숨긴 레이어는 닿지 않는다. 레이어 스택이 잘못됐으면 그 안은 모두 닿는 것으로 본다. 고칠 곳을 찾을 수 있어야 한다. 접힌 그래프를 풀지 못했으면 이어진 곳을 알 수 없으므로 모든 노드가 닿는 것으로 본다.
+  - `StaticSwitch`의 Value에 품질 같은 대상 스위치가 이어졌으면 기본 대상의 쪽만 따라간다. UE도 한쪽만 본다.
   - 출력 노드의 핀 가운데 지금 도메인과 블렌드 모드에서 꺼진 것(8장)은 따라가지 않는다. UE는 꺼진 핀에 이은 파라미터도 보인다. 고쳐도 아무 변화가 없는 줄이므로 빼고, Show Inactive를 켜면 보인다.
-- **같은 키가 둘 이상**이면 하나다. 복사한 노드는 `parameterId`가 같을 수 있다. 값이 다르면 앞의 것이고, 쿠킹이 충돌을 진단한다.
+- **같은 키가 둘 이상**이면 하나다. 복사한 노드는 `parameterId`가 같을 수 있다. 닿는 노드가 먼저고, 둘 다 닿으면 앞의 것이다. 값이 다르면 쿠킹이 충돌을 진단한다.
 - **재귀.** 도는 호출은 처음 만난 데서 멈춘다. 번역이 진단한다.
-- **부모의 값.** 사슬을 거슬러 처음 만난 override다. 없으면 노드의 기본값이고, 기본값을 덮은 함수 인스턴스가 있으면 그 값이다. 텍스처를 None으로 덮은 것은 건너뛴다. 실행(`ApplyMaterialInstanceOverrides`)과 같다.
-- **오류.** 부모가 없으면 NotFound, 사슬이 돌거나 너무 길면 CorruptData다. 찾지 못한 함수가 있으면 그 안의 파라미터만 빠지고 목록은 나온다.
+- **부모의 값.** 사슬을 거슬러 처음 만난 override다. 없으면 노드의 기본값이고, 기본값을 덮은 함수 인스턴스가 있으면 그 값이다. 텍스처를 None으로 덮은 것은 건너뛴다. 실행(`ApplyMaterialInstanceOverrides`)과 같다. 글꼴, 텍스처 컬렉션, RVT, 파라미터 컬렉션은 실행이 아직 적용하지 않지만 저장한 값은 그대로 보인다.
+- **오류.** 부모가 없으면 NotFound, 사슬이 돌거나 너무 길면 CorruptData다. 찾지 못한 함수가 있으면 그 안의 파라미터만 빠지고 목록은 나온다. 읽을 수 없는 파라미터 노드가 있어도 나온다.
 - **함수 인스턴스**(15.7절)는 `MaterialTranslationPrepared`가 `Material`과 `MaterialInstance`만 받으므로 ME9e에서 함수를 루트로 준비하는 길을 더한다.
 
 시험은 `MaterialCompiler/Tests/MaterialParameterQueryTests.cpp`(키, 닿음, 스위치, 함수, 레이어)와 `MaterialCook/Tests/MaterialInstanceParameterListTests.cpp`(순서, 사슬의 값, 오류)다. 키는 번역 결과의 파라미터 표와 견준다.
 
 ### 15.5 ME9b·ME9c 세부 — 인스턴스 창
 
-1. **대리 객체.** 파라미터마다 `MaterialParameterObject`를 자기 문서에 만든다. 담는 것은 `isOverridden`과 노드 속성 struct의 사본이다. 노드의 속성을 그대로 쓰므로 슬라이더 범위, 열거 이름, 채널 이름, 텍스처의 종류 제한이 노드 세부와 같은 칸으로 보인다. 13장의 Parameters 탭과 같은 줄이다.
+1. **대리 객체.** 파라미터마다 `MaterialParameterObject`를 자기 문서에 만든다. UE `UDEditor*ParameterValue`와 같은 구실이다. 담는 것은 `isOverridden`과 값의 칸(수, 색, 벡터, 켜고 끔, 정수, 마스크, 종류마다의 에셋 참조)이다. 줄은 종류에 맞는 칸 하나를 보인다. 노드의 속성 사본에서 슬라이더 범위, 채널 이름, 텍스처의 종류 제한을 읽어 그 칸에 준다. 노드 속성을 그대로 고치게 하지 않는 까닭은 줄마다 다른 타입의 객체가 되어 묶음 단위 일과 복사가 갈라지기 때문이다.
    - 대리 편집이 확정되면 인스턴스의 override 배열을 `EditCommands`로 고친다. UE처럼 꺼진 줄의 칸은 회색이고, 이름 앞의 체크로 켠다.
    - override 배열은 키 순서로 둔다. 같은 키가 둘이면 처음 것만 쓰고 편집할 때 나머지를 지운다.
    - 끄는 동안은 값만 바로 쓴다. 놓으면 undo 하나다.
@@ -151,7 +155,8 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 2. **세부의 순서.** 파라미터 묶음, Save Sibling·Save Child 단추, General(Parent, Phys Material), Light Bake Settings, Material Property Overrides, Usage Flag Overrides, Previewing, Post Process Overrides다. 파라미터가 없어도 단추는 보인다. 덮은 속성만 있는 인스턴스도 복사할 수 있어야 한다. Post Process Overrides는 바탕이 후처리 도메인일 때만 보이고 접힌 채다. Blendable Location, Blendable Priority, User Scene Texture의 입력마다 한 줄(새 이름), Output 순이다.
    - Material Property Overrides의 줄은 Optional이다. 끈 줄에는 부모의 값이 보인다. 지금 Inspector는 빈 Optional에 값을 보이지 않으므로, 이 분류는 대리 객체로 짓는다.
    - Subsurface Profile, Specular Profile, Toon Profile은 바탕이 그 표면을 쓸 때만 보인다.
-   - 끝에 Virtualized Geometry Override Material이다(`virtualizedGeometryOverride`, UE Nanite Override Material).
+   - 끝에 Polyte Override Material이다(`virtualizedGeometryOverride`, UE Nanite Override Material).
+   - 파라미터 묶음 다음에 Parameter Collection Overrides 분류가 온다. 덮을 컬렉션이 있을 때만이다.
    - 새 필드가 필요한 것: Refraction Depth Bias(`MaterialTraitOverrides::refractionDepthBias`), Enumeration Objects. 앞의 것은 바탕이 굴절을 쓰는 반투명일 때만 보인다. 뒤의 것은 Rocks의 열거 파라미터가 노드에 열거를 갖고 있어 두지 않는다.
 3. **부모.** Parent 줄은 에셋 칸이다. 자기 자신과 자기를 조상으로 둔 인스턴스를 고르면 거절하고 알린다. 판정은 열린 패키지의 저장하지 않은 부모도 본다. 부모를 바꾸면 목록과 미리보기를 다시 한다. 화면에 보이던 줄의 접힘은 묶음 이름으로 남는다. 커브 atlas를 쓰는 스칼라의 override는 새 부모의 atlas가 다르면 끈다(UE `ClearInvalidParameterOverrides`). 이것도 부모를 바꾼 undo에 든다.
    - 부모가 비었으면 파라미터가 사라지고, 미리보기는 기본 머티리얼과 "This material instance has no parent."를 보인다.
@@ -273,3 +278,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 |---|---|---|
 | 1 | 2026-12-26 | 설계: MED101–MED117, ME9a–ME9g |
 | 2 | 2026-12-26 | 설계 리뷰 반영: UE 사실 정정(함수 인스턴스의 편집, 이름 없는 묶음, 사라지는 override, 레이어 끊기), 부르는 쪽의 핀·참조 표(ME9d1), 적용된 판 읽기(MED118), 없는 부모. ME9a 구현에 맞춰 15.4절 고침 |
+| 3 | 2026-12-26 | ME9a 리뷰 반영: 숨긴 레이어, 끈 호출, 틀린 구성에서 목록이 빠지지 않음, 닿는 노드 우선, `usesPrimitiveData`. 15.5절의 대리 객체를 값의 칸으로 바꿈 |

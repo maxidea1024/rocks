@@ -81,6 +81,19 @@ auto FindOverride(const List& overrides, const MaterialInstanceParameter& parame
     return found;
 }
 
+// 텍스처 override다. None으로 덮은 것은 실행이 건너뛰므로 그 뒤에 값이 있는 것이 먼저다.
+template <typename List>
+auto FindTextureOverride(const List& overrides,
+                         const MaterialInstanceParameter& parameter) noexcept {
+    for (usize index = 0; index < overrides.Size(); ++index) {
+        if (!overrides[index].value.Handle().IsNull() && IsKeyOf(overrides[index].key, parameter)) {
+            return &overrides[index];
+        }
+    }
+
+    return FindOverride(overrides, parameter);
+}
+
 } // namespace
 
 bool SameMaterialParameterValues(material::MaterialParameterType type,
@@ -174,9 +187,9 @@ Result<bool> FindMaterialParameterOverride(ObjectRegistry& registry,
 
         break;
     case material::MaterialParameterType::Texture:
-        return object(FindOverride(instance.textureOverrides, parameter));
+        return object(FindTextureOverride(instance.textureOverrides, parameter));
     case material::MaterialParameterType::SparseVolumeTexture:
-        return object(FindOverride(instance.sparseVolumeTextureOverrides, parameter));
+        return object(FindTextureOverride(instance.sparseVolumeTextureOverrides, parameter));
     case material::MaterialParameterType::TextureCollection:
         return reference(FindOverride(instance.textureCollectionOverrides, parameter));
     case material::MaterialParameterType::RuntimeVirtualTexture:
@@ -293,31 +306,27 @@ Result<void> FillParameterKey(const material::IrParameterOrigin& origin, AssetId
     return out.scope.callPath.TryAppend(origin.callPath.View());
 }
 
-// 노드의 표시 정보와 기본값을 out에 채운다. custom primitive data를 쓰면 false다. 오류: 할당 실패,
-// 속성을 읽지 못함(목록에 든 노드이므로 이미 한 번 읽혔다).
-Result<bool> FillParameterMetadata(const material::MaterialListedParameter& listed,
+// 노드의 표시 정보와 기본값을 out에 채운다. 오류: 할당 실패, 속성을 읽지 못함(목록에 든 노드이므로
+// 이미 한 번 읽혔다).
+Result<void> FillParameterMetadata(const material::MaterialListedParameter& listed,
                                    const material::MaterialNodeCatalog& catalog,
                                    const MaterialCookSources& sources,
                                    MaterialInstanceParameter& out) noexcept {
     const material::MaterialNodeDefinition* definition = catalog.Find(listed.node->type);
     if (definition == nullptr) {
-        return Result<bool>::Failure(ErrorCode::NotFound);
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     SystemAllocator scratch;
     auto reader = nodegraph::NodePropertyReader::Open(scratch, listed.node->properties.bytes.View(),
                                                       definition->propertiesSchema());
     if (!reader) {
-        return Result<bool>::Failure(reader.Error());
+        return Result<void>::Failure(reader.Error());
     }
 
     material::MaterialParameterMetadata metadata;
     if (auto read = definition->parameterValue(reader.Value(), metadata); !read) {
-        return read;
-    }
-
-    if (metadata.primitiveDataIndex != material::NoPrimitiveDataIndex) {
-        return Result<bool>::Success(false);
+        return Result<void>::Failure(read.Error());
     }
 
     Result<void> copied = out.name.TryAssign(metadata.name);
@@ -330,9 +339,10 @@ Result<bool> FillParameterMetadata(const material::MaterialListedParameter& list
     }
 
     if (!copied) {
-        return Result<bool>::Failure(copied.Error());
+        return copied;
     }
 
+    out.usesPrimitiveData = metadata.primitiveDataIndex != material::NoPrimitiveDataIndex;
     out.sortPriority = metadata.sortPriority;
     // 커브가 atlas에 없으면 번역이 진단한다. 여기서는 노드에 적힌 값을 보인다.
     double defaults[material::MaxIrComponents] = {};
@@ -346,7 +356,8 @@ Result<bool> FillParameterMetadata(const material::MaterialListedParameter& list
 
     out.defaultValue.asset =
         listed.functionOverride != nullptr ? listed.functionOverride->texture : metadata.texture;
-    return Result<bool>::Success(true);
+    out.defaultValue.fontPage = metadata.fontPage;
+    return Result<void>::Success();
 }
 
 Result<void> AppendInstanceParameter(const material::MaterialListedParameter& listed,
@@ -358,9 +369,9 @@ Result<void> AppendInstanceParameter(const material::MaterialListedParameter& li
     parameter.node = listed.node->id;
     parameter.nodeType = listed.node->type;
     parameter.isVisible = listed.reachesResult;
-    auto filled = FillParameterMetadata(listed, catalog, prepared.Sources(), parameter);
-    if (!filled || !filled.Value()) {
-        return filled ? Result<void>::Success() : Result<void>::Failure(filled.Error());
+    if (auto filled = FillParameterMetadata(listed, catalog, prepared.Sources(), parameter);
+        !filled) {
+        return filled;
     }
 
     if (auto keyed = FillParameterKey(listed.origin, prepared.RootId(), parameter.key); !keyed) {
@@ -392,7 +403,8 @@ Result<void> CollectInstanceParameters(const MaterialCookGatherContext& context,
         return done;
     }
 
-    // 품질과 기능 스위치는 모든 쪽을 따라가므로 대상은 결과를 바꾸지 않는다.
+    // 품질과 기능 스위치는 모든 쪽을 따라간다. static 값을 고르는 스위치만 기본 대상의 쪽이다(UE도
+    // 한 쪽만 본다).
     const material::MaterialTranslationTarget target{};
     Array<material::MaterialListedParameter> listed(scratch);
     if (auto collected = material::ListMaterialParameters(

@@ -1,5 +1,3 @@
-#include <Core/Containers/HashMap.h>
-#include <Core/Hash/TypeHash.h>
 #include <MaterialCompiler/MaterialParameterQuery.h>
 #include <MaterialCompiler/MaterialTranslation.h>
 
@@ -12,9 +10,9 @@ namespace {
 
 Result<void> CollectListedParameters(Allocator& allocator, const MaterialTranslationInput& input,
                                      Array<MaterialListedParameter>& out) noexcept {
-    // 닿는 노드는 지금 레이어 표시대로 펼친 그래프에서 정한다. 펼친 노드의 id는 호출 노드와 원래
-    // id로 정해지므로, 숨긴 레이어까지 펼친 아래 그래프에서도 같다.
-    HashMap<Guid, bool> reached(allocator);
+    // 닿는 노드는 번역과 같이 펼친 그래프에서 정한다. 펼친 노드의 id는 호출 노드와 원래 id로
+    // 정해지므로, 끈 호출과 숨긴 레이어까지 모두 펼친 아래 그래프에서도 같다.
+    detail::ReachedNodes reached(allocator);
     {
         MaterialTranslation translation(allocator);
         detail::Translator translator(allocator, input, translation);
@@ -23,10 +21,8 @@ Result<void> CollectListedParameters(Allocator& allocator, const MaterialTransla
         }
     }
 
-    MaterialTranslationInput all = input;
-    all.allStaticBranches = true;
     MaterialTranslation translation(allocator);
-    detail::Translator translator(allocator, all, translation);
+    detail::Translator translator(allocator, input, translation);
     return translator.ListParameters(reached, out);
 }
 

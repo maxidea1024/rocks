@@ -16,6 +16,7 @@
 
 #include "CustomOutputTable.h"
 #include "LoweringContext.h"
+#include "MergeCollapsedGraphs.h"
 #include "SurfaceShadingModels.h"
 
 // 그래프 → IR 번역기 본체다(Docs/Design/MaterialSystem 6.8절).
@@ -964,6 +965,11 @@ Result<void> Translator::CollectDependencies(usize node, bool isPlan,
                 return added;
             }
         }
+    }
+
+    // 끈 FunctionInput과 이름 있는 재경유는 값을 내지 않는다. 계획에는 넣어도 번역이 건너뛴다.
+    if (!isPlan && consumer.enableState == nodegraph::NodeEnableState::Disabled) {
+        return Result<void>::Success();
     }
 
     // FunctionInput 사본은 호출 노드 입력을 읽는다(간선이 없는 의존 — 6.12절 MS2e2). 끊는 키는 그
@@ -2182,14 +2188,17 @@ Result<bool> Translator::PrepareGraph() noexcept {
     // 하위 그래프(Graph.Collapsed)를 평탄하게 만든다(6.12절 개정 56 — 함수 펼치기 전).
     Array<nodegraph::FlattenedNodeOwner> owners(allocator_);
     nodegraph::FlattenProblem problem;
-    auto flattened = nodegraph::FlattenCollapsedGraphs(input_.document, *graph_, input_.names,
-                                                       flattened_, owners, problem);
+    auto flattened = use_ == GraphUse::List
+                         ? MergeCollapsedGraphs(input_.document, *graph_, input_.names, flattened_)
+                         : nodegraph::FlattenCollapsedGraphs(input_.document, *graph_, input_.names,
+                                                             flattened_, owners, problem);
     if (!flattened) {
         return Result<bool>::Failure(flattened.Error());
     }
 
     const bool isPreview = !(input_.previewNode == Guid{});
     if (problem.kind != nodegraph::FlattenProblemKind::None) {
+        hasFlattenProblem_ = true;
         // 노드 미리보기는 그 문제가 고른 노드의 상류일 때만 진단한다(SelectPreviewNode). 그 밖의
         // 접힌 그래프 문제는 오류다 — 주 그래프 그대로 번역해 다른 진단도 모은다.
         if (!isPreview) {

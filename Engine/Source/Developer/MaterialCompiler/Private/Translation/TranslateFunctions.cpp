@@ -3,6 +3,7 @@
 #include "DiagnosticText.h"
 #include "ExpandedGuid.h"
 #include "FunctionNodeNames.h"
+#include "MergeCollapsedGraphs.h"
 #include "ReadFunctionSignature.h"
 
 #include <Base/NumericLimits.h>
@@ -356,7 +357,8 @@ Result<void> Translator::ExpandFunctions() noexcept {
     };
 
     const auto expandable = [&](const nodegraph::GraphNode& node) noexcept {
-        return node.enableState != nodegraph::NodeEnableState::Disabled &&
+        return (use_ == GraphUse::List ||
+                node.enableState != nodegraph::NodeEnableState::Disabled) &&
                (is(node.type, functionCallType_) || is(node.type, materialSampleType_) ||
                 is(node.type, attributeLayersType_) || is(node.type, layerStackType_));
     };
@@ -496,13 +498,16 @@ Translator::FlattenedSnapshotGraph(const nodegraph::GraphDocument& document,
     // 함수 그래프 노드의 진단은 호출 노드 위치로 올라가므로 원래 그래프는 기록하지 않는다.
     Array<nodegraph::FlattenedNodeOwner> owners(allocator_);
     nodegraph::FlattenProblem problem;
-    auto flat = nodegraph::FlattenCollapsedGraphs(document, main, input_.names, *made.Value(),
-                                                  owners, problem);
+    auto flat = use_ == GraphUse::List
+                    ? MergeCollapsedGraphs(document, main, input_.names, *made.Value())
+                    : nodegraph::FlattenCollapsedGraphs(document, main, input_.names, *made.Value(),
+                                                        owners, problem);
     if (!flat) {
         return Result<const nodegraph::Graph*>::Failure(flat.Error());
     }
 
     if (problem.kind != nodegraph::FlattenProblemKind::None) {
+        hasFlattenProblem_ = true;
         if (auto reported = ReportFlattenProblem(problem); !reported) {
             return Result<const nodegraph::Graph*>::Failure(reported.Error());
         }
@@ -862,8 +867,10 @@ Result<void> Translator::ExpandAsset(Guid callId, Guid asset, bool sample, bool 
     }
 
     info.snapshot = snapshotIndex;
-    if (expanded_.nodes.Size() + source->nodes.Size() > MaxExpandedMaterialNodes ||
-        expanded_.edges.Size() + source->edges.Size() > nodegraph::MaxGraphEdges) {
+    const bool isListing = use_ == GraphUse::List;
+    const usize maxNodes = isListing ? MaxListedMaterialNodes : MaxExpandedMaterialNodes;
+    if (expanded_.nodes.Size() + source->nodes.Size() > maxNodes ||
+        (!isListing && expanded_.edges.Size() + source->edges.Size() > nodegraph::MaxGraphEdges)) {
         return store(CallStatus::TooLarge);
     }
 
@@ -878,13 +885,13 @@ Result<void> Translator::ExpandAsset(Guid callId, Guid asset, bool sample, bool 
             }
         }
 
-        if (sampledOutput == source->nodes.Size()) {
+        if (!isListing && sampledOutput == source->nodes.Size()) {
             return store(CallStatus::MissingSurface);
         }
-    } else if (auto read =
-                   ReadSignature(snapshot.Value()->document, *source, pins, 0,
-                                 snapshot.Value()->usage == MaterialFunctionUsage::Layer ||
-                                     snapshot.Value()->usage == MaterialFunctionUsage::LayerBlend);
+    } else if (auto read = ReadSignature(
+                   snapshot.Value()->document, *source, pins, 0,
+                   !isListing && (snapshot.Value()->usage == MaterialFunctionUsage::Layer ||
+                                  snapshot.Value()->usage == MaterialFunctionUsage::LayerBlend));
                !read) {
         return read;
     }
@@ -899,14 +906,16 @@ Result<void> Translator::ExpandAsset(Guid callId, Guid asset, bool sample, bool 
         return false;
     };
 
-    for (usize at = 0; at < inputIds.Size(); ++at) {
+    // 사본의 핀과 함수의 용도가 틀린 호출은 번역할 때 진단한다. 파라미터를 모을 때는 그대로 펼친다.
+    const bool isChecked = use_ == GraphUse::Translate;
+    for (usize at = 0; isChecked && at < inputIds.Size(); ++at) {
         if (!declared(pins.inputs.View(), inputIds[at])) {
             info.index = static_cast<uint32>(at);
             return store(CallStatus::UnsetInput);
         }
     }
 
-    for (usize at = 0; at < outputIds.Size(); ++at) {
+    for (usize at = 0; isChecked && at < outputIds.Size(); ++at) {
         if (!declared(pins.outputs.View(), outputIds[at])) {
             info.index = static_cast<uint32>(at);
             return store(CallStatus::UnsetOutput);
@@ -914,7 +923,7 @@ Result<void> Translator::ExpandAsset(Guid callId, Guid asset, bool sample, bool 
     }
 
     // 함수 용도 검사다(UE UMaterialFunction::ValidateFunctionUsage — 6.12절 MS2e3).
-    if (!sample) {
+    if (!sample && isChecked) {
         const MaterialFunctionUsage usage = snapshot.Value()->usage;
         info.attributeInputs = static_cast<uint32>(pins.AttributeInputs());
         info.attributeOutputs = static_cast<uint32>(pins.AttributeOutputs());
@@ -952,6 +961,10 @@ Result<void> Translator::ExpandAsset(Guid callId, Guid asset, bool sample, bool 
         if (auto added = expanded_.nodes.TryPushBack(Move(copy)); !added) {
             return added;
         }
+    }
+
+    if (isListing) {
+        return store(CallStatus::Expanded);
     }
 
     for (const nodegraph::GraphEdge& original : source->edges) {

@@ -39,6 +39,8 @@ struct MaterialParameterMetadata {
     double defaults[MaterialParameterComponents] = {0.0, 0.0, 0.0, 0.0};
     // 에셋 기본값이다(텍스처·텍스처 컬렉션·font·RVT·SVT — 없으면 null).
     Guid texture;
+    // 글꼴의 페이지 기본값이다(Font만).
+    int32 fontPage = 0;
     // 커브 atlas 행 파라미터의 커브·atlas다(UE bUsedAsAtlasPosition·ScalarCurve·ScalarAtlas —
     // 행 번호 기본값은 ResolveParameterDefaults가 atlas에서 계산한다).
     Guid atlasCurve;

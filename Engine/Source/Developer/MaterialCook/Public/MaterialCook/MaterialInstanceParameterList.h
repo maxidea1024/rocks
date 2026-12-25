@@ -17,7 +17,7 @@ class MaterialInstance;
 // 채운다). 묶음 이름 순이고 이름 없는 것은 맨 뒤에 종류로 나눈 묶음(DefaultGroupOf)이다. 묶음
 // 안은 sortPriority, 이름 순이다. 대소문자를 가리지 않는다. 함수 안의 파라미터는 호출마다 하나다.
 // static 파라미터는 호출 위치를 가리지 않으므로 함수마다 하나다. custom primitive data를 쓰는
-// 파라미터는 값이 primitive에서 오므로 뺀다. 그래프에 오류가 있어도 목록이 나온다.
+// 파라미터도 usesPrimitiveData로 알려 담는다. 그래프에 오류가 있어도 목록이 나온다.
 //
 // 사용 예:
 //   Array<MaterialInstanceParameter> parameters(allocator);
@@ -35,7 +35,9 @@ ListMaterialInstanceParameters(const MaterialCookGatherContext& context,
                                ObjectHandle asset, Array<MaterialInstanceParameter>& out) noexcept;
 
 // instance가 스스로 덮은 parameter의 값이다. 덮었으면 out을 채우고 true다. 같은 키가 둘이면 앞의
-// 것이다(실행과 같다). 텍스처를 None으로 덮은 것은 부모의 값을 쓰지만 여기서는 true다. 오류: 에셋
+// 것이다. 텍스처는 None이 아닌 것 가운데 앞의 것이다(ApplyMaterialInstanceOverrides와 같다).
+// None으로만 덮은 텍스처는 부모의 값을 쓰지만 여기서는 true다. 실행이 아직 적용하지 않는 종류(글꼴·
+// 텍스처 컬렉션·RVT·파라미터 컬렉션)도 저장한 값을 준다. 오류: 에셋
 // id를 읽지 못함, 할당 실패.
 ROCKS_MATERIALCOOK_API Result<bool> FindMaterialParameterOverride(
     ObjectRegistry& registry, const ObjectAccessContext& access, const MaterialInstance& instance,

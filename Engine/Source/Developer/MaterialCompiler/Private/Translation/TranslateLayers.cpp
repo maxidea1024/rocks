@@ -345,6 +345,35 @@ Result<void> Translator::ExpandLayers(usize index, bool stack) noexcept {
         parentSampled = parentSampled || origin->sampled;
     }
 
+    if (use_ == GraphUse::List) {
+        // 숨긴 레이어와 구성이 틀린 레이어의 파라미터도 모은다. 검사와 잇기는 하지 않는다. 같은
+        // layerId는 합성 호출의 id가 겹치므로 앞의 것만이다. 맨 아래 레이어의 혼합은 쓰이지 않는다.
+        for (usize at = 0; at < entries.Size(); ++at) {
+            bool isRepeated = false;
+            for (usize other = 0; other < at; ++other) {
+                isRepeated = isRepeated || entries[other].layerId == entries[at].layerId;
+            }
+
+            const Guid functions[LayerFunctionRoleCount] = {entries[at].layer,
+                                                            at == 0 ? Guid{} : entries[at].blend};
+            for (usize which = 0; !isRepeated && which < LayerFunctionRoleCount; ++which) {
+                if (functions[which] == Guid{}) {
+                    continue;
+                }
+
+                FunctionSignature signature(scratch);
+                if (auto called = AddLayerCall(owner, entries[at].layerId,
+                                               which == 1 ? BlendCallRole : LayerCallRole,
+                                               functions[which], parentSampled, signature);
+                    !called) {
+                    return Result<void>::Failure(called.Error());
+                }
+            }
+        }
+
+        return finish();
+    }
+
     if (entries.Size() > MaxMaterialLayers) {
         const DiagnosticTextPart parts[] = {
             DiagnosticWord("Material layer count exceeds the limit")};

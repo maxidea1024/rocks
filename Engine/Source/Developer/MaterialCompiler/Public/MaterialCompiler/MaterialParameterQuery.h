@@ -16,7 +16,10 @@ namespace rocks::material {
 //
 // reachesResult는 활성 출력 핀과 custom 출력 노드에서 거슬러 정한다. StaticSwitchParameter와
 // StaticSwitch는 지금 값의 쪽만 따라간다(input.staticParameters를 먼저 본다). 품질·기능·pass로
-// 고르는 스위치는 모든 쪽을 따라간다. 숨긴 레이어는 닿지 않는다. 그래프에 오류가 있어도 모은다.
+// 고르는 스위치는 모든 쪽을 따라간다. StaticSwitch의 Value에 그런 스위치가 이어져 있으면
+// input.target에서의 값을 쓴다. 숨긴 레이어와 끈 호출의 파라미터도 모으되 닿지 않는다. 그래프에
+// 오류가 있어도 모은다. 레이어 구성이 틀렸으면 그 안을 모두 닿는 것으로 본다. 접힌 그래프를 풀지
+// 못했으면 모두 닿는 것으로 본다.
 //
 // 사용 예:
 //   Array<MaterialListedParameter> parameters(allocator);

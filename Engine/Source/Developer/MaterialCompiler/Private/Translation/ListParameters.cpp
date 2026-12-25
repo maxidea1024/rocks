@@ -158,27 +158,6 @@ Result<void> Translator::CollectReachSources(usize index, Array<usize>& out) noe
                 return source != nullptr ? out.TryPushBack(*source) : Result<void>::Success();
             }
         }
-
-        if (const LayerResult* layer = layers_.Find(node.id); layer != nullptr && !layer->valid) {
-            // 레이어 구성이 틀리면 무엇이 닿을지 정할 수 없다. 그 안의 모든 노드를 닿는 것으로
-            // 본다.
-            for (usize at = 0; at < graph_->nodes.Size(); ++at) {
-                Guid outer = graph_->nodes[at].id;
-                const ExpandedOrigin* origin = nullptr;
-                bool isInside = false;
-                while (!isInside && ClimbOrigin(outer, origin)) {
-                    isInside = outer == node.id;
-                }
-
-                if (isInside) {
-                    if (auto added = out.TryPushBack(at); !added) {
-                        return added;
-                    }
-                }
-            }
-
-            return Result<void>::Success();
-        }
     }
 
     SystemAllocator scratch;
@@ -189,9 +168,9 @@ Result<void> Translator::CollectReachSources(usize index, Array<usize>& out) noe
 
     const LayerResult* layer = layers_.Find(node.id);
     for (const Dependency& dependency : dependencies) {
-        // 레이어 노드의 입력은 레이어 함수가 읽는다(합성 간선). 활성 레이어가 없을 때만 그대로
-        // 나간다. 핀 이름이 없는 의존이 사슬의 끝이다.
-        if (isEnabled && layer != nullptr && !layer->passThrough &&
+        // 레이어 노드의 입력은 레이어 함수가 읽는다(합성 간선). 활성 레이어가 없거나 구성이 틀렸을
+        // 때만 그대로 나간다. 핀 이름이 없는 의존이 사슬의 끝이다.
+        if (isEnabled && layer != nullptr && layer->valid && !layer->passThrough &&
             dependency.input.node == node.id && !dependency.input.pin.IsNone()) {
             continue;
         }
@@ -242,11 +221,14 @@ Result<void> Translator::CollectReachStarts(Array<usize>& out) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> Translator::CollectReachedNodes(HashMap<Guid, bool>& out) noexcept {
+Result<void> Translator::CollectReachedNodes(ReachedNodes& out) noexcept {
+    use_ = GraphUse::Reach;
     auto prepared = PrepareGraph();
     if (!prepared || !prepared.Value()) {
         return prepared ? Result<void>::Success() : Result<void>::Failure(prepared.Error());
     }
+
+    out.isUnknown = hasFlattenProblem_;
 
     context_ = EvaluationContext::Pixel;
     SystemAllocator scratch;
@@ -262,12 +244,15 @@ Result<void> Translator::CollectReachedNodes(HashMap<Guid, bool>& out) noexcept 
             return shrunk;
         }
 
-        const Guid id = graph_->nodes[index].id;
-        if (out.Contains(id)) {
+        const nodegraph::GraphNode& node = graph_->nodes[index];
+        if (out.nodes.Contains(node.id)) {
             continue;
         }
 
-        if (auto added = out.Insert(id, true); !added) {
+        const LayerResult* layer = layers_.Find(node.id);
+        const bool isBroken = layer != nullptr && !layer->valid &&
+                              node.enableState != nodegraph::NodeEnableState::Disabled;
+        if (auto added = out.nodes.Insert(node.id, isBroken); !added) {
             return Result<void>::Failure(added.Error());
         }
 
@@ -281,6 +266,23 @@ Result<void> Translator::CollectReachedNodes(HashMap<Guid, bool>& out) noexcept 
     }
 
     return Result<void>::Success();
+}
+
+bool Translator::IsReached(Guid id, const ReachedNodes& reached) const noexcept {
+    if (reached.isUnknown || reached.nodes.Contains(id)) {
+        return true;
+    }
+
+    Guid at = id;
+    const ExpandedOrigin* origin = nullptr;
+    while (ClimbOrigin(at, origin)) {
+        const bool* inside = reached.nodes.Find(at);
+        if (inside != nullptr && *inside) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<void> Translator::CollectCallNames(Guid node, Array<String>& out) const noexcept {
@@ -382,8 +384,9 @@ Result<bool> Translator::DescribeListedParameter(const nodegraph::GraphNode& nod
     return Result<bool>::Success(true);
 }
 
-Result<void> Translator::ListParameters(const HashMap<Guid, bool>& reached,
+Result<void> Translator::ListParameters(const ReachedNodes& reached,
                                         Array<MaterialListedParameter>& out) noexcept {
+    use_ = GraphUse::List;
     auto prepared = PrepareGraph();
     if (!prepared || !prepared.Value()) {
         return prepared ? Result<void>::Success() : Result<void>::Failure(prepared.Error());
@@ -402,8 +405,9 @@ Result<void> Translator::ListParameters(const HashMap<Guid, bool>& reached,
 
         // 끈 노드는 위쪽으로 지나가기만 하고 값을 내지 않는다.
         parameter.reachesResult =
-            node.enableState != nodegraph::NodeEnableState::Disabled && reached.Contains(node.id);
-        // 같은 키의 노드가 여럿이면 하나다. 값이 다르면 번역이 충돌로 진단한다. static 값은 노드를
+            node.enableState != nodegraph::NodeEnableState::Disabled && IsReached(node.id, reached);
+        // 같은 키의 노드가 여럿이면 하나다. 닿는 노드가 먼저다. 쓰는 기본값이 그 노드의 것이기
+        // 때문이다. 닿는 것끼리 값이 다르면 번역이 충돌로 진단한다. static 값은 노드를
         // 담은 에셋을 가리지 않으므로 parameterId만 본다.
         MaterialListedParameter* same = nullptr;
         for (MaterialListedParameter& existing : out) {
@@ -418,7 +422,10 @@ Result<void> Translator::ListParameters(const HashMap<Guid, bool>& reached,
         }
 
         if (same != nullptr) {
-            same->reachesResult = same->reachesResult || parameter.reachesResult;
+            if (!same->reachesResult && parameter.reachesResult) {
+                *same = Move(parameter);
+            }
+
             continue;
         }
 

@@ -94,7 +94,11 @@ Result<bool> GatherMaterialTranslation(Allocator& allocator,
         const ParameterTableInputs table{&inputs.catalog->Catalog(), &material.graph, inputs.root,
                                          &sources};
         ParameterTable scan(allocator);
-        if (auto kept = scan.KeepChangedStatics(table, statics); !kept) {
+        // 읽지 못하는 파라미터 노드가 있으면(InvalidArgument) 줄이지 않는다. 쿠킹은 파라미터
+        // 표에서, 번역은 그 노드에서 진단한다. 편집기의 파라미터 목록은 그런 그래프에서도 나와야
+        // 한다.
+        if (auto kept = scan.KeepChangedStatics(table, statics);
+            !kept && kept.Error() != ErrorCode::InvalidArgument) {
             return Result<bool>::Failure(kept.Error());
         }
     }

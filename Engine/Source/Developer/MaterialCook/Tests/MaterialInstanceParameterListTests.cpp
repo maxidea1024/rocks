@@ -2,6 +2,8 @@
 
 #include <MaterialCook/MaterialInstanceParameterList.h>
 #include <MaterialCook/MaterialParameterDefaultGroup.h>
+#include <MaterialSchema/Nodes/Font/FontSampleParameterProperties.generated.h>
+#include <MaterialSchema/Nodes/Font/FontSampleParameterProperties.h>
 #include <MaterialSchema/ScalarParameterOverride.h>
 
 // 인스턴스 편집기의 파라미터 목록과 값 시험이다(Docs/Design/MaterialEditor 15.4절): 묶음과 순서,
@@ -15,6 +17,8 @@ constexpr Guid ListParameterBase{0x71, 0};
 constexpr Guid ListNodeBase{0x72, 0};
 constexpr Guid ListTextureParameter{0x71, 0x20};
 constexpr Guid ListSwitchParameter{0x71, 0x21};
+constexpr Guid ListFontParameter{0x71, 0x22};
+constexpr int32 ListFontPage = 3;
 constexpr float RootGloss = GlossDefault;
 constexpr float ParentGloss = 0.5f;
 
@@ -72,6 +76,39 @@ struct ListScene {
             });
     }
 
+    // 루트 그래프에 이어지지 않은 텍스처 파라미터 Albedo(기본값 Brick)를 더한다.
+    bool AddAlbedo() noexcept {
+        ObjectRegistry& registry = *scene.env.source;
+        return asset_test::WithBorrow<Material>(
+            registry, scene.material, [&](Material& value) noexcept {
+                material::TextureSampleParameter2DProperties sample(registry.ObjectAllocator());
+                sample.parameterName = registry.Names()->TryIntern("Albedo").Value();
+                sample.parameterId = ListTextureParameter;
+                sample.texture.assetId = asset_test::FixedId(BrickIdValue);
+                return scene.AddNode(value.graph, Guid{ListNodeBase.high, 1},
+                                     "Material.TextureSampleParameter2D", &sample);
+            });
+    }
+
+    // 인스턴스가 Albedo를 texture로 덮은 항목을 더한다(null이면 None이다).
+    bool AddAlbedoOverride(usize index, ObjectHandle texture) noexcept {
+        ObjectRegistry& registry = *scene.env.source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        return asset_test::WithBorrow<MaterialInstance>(
+            registry, instances[index], [&](MaterialInstance& value) noexcept {
+                auto at = registry.AddElement(access, instances[index], value.textureOverrides);
+                if (!at) {
+                    return false;
+                }
+
+                auto& item = value.textureOverrides[at.Value()];
+                item.key.ownerAssetId = asset_test::FixedId(MaterialIdValue);
+                item.key.parameterId = ListTextureParameter;
+                return texture.IsNull() ||
+                       registry.SetReference(access, instances[index], item.value, texture).IsOk();
+            });
+    }
+
     ProcessorScene scene;
     MaterialCookCatalog catalog;
     RootRef<Package> packages[4];
@@ -102,7 +139,7 @@ bool AddGlossOverride(ObjectRegistry& registry, MaterialInstance& value, AssetId
 } // namespace
 
 // 묶음은 이름 순이고 이름 없는 묶음(과 "Global")이 맨 뒤다. 묶음 안은 sortPriority, 이름 순이다.
-// 이어지지 않은 파라미터도 나오되 보이지 않음이다. custom primitive data를 쓰는 것은 없다.
+// 이어지지 않은 파라미터도 나오되 보이지 않음이다. custom primitive data를 쓰는 것은 표시가 있다.
 TEST(MaterialInstanceParameterList_Order) {
     ListScene list;
     REQUIRE(list.ready);
@@ -114,21 +151,23 @@ TEST(MaterialInstanceParameterList_Order) {
     REQUIRE(list.AddScalar(6, "From Primitive", "Color", 0, true));
     Array<MaterialInstanceParameter> found(list.scene.env.allocator);
     REQUIRE(list.List(list.scene.material, found));
-    const StringView names[] = {"Tone", "First", "alpha", "Zeta", "Amount", "Gloss"};
+    const StringView names[] = {"From Primitive", "Tone",   "First", "alpha",
+                                "Zeta",           "Amount", "Gloss"};
     constexpr usize NameCount = sizeof(names) / sizeof(names[0]);
     REQUIRE(found.Size() == NameCount);
     for (usize index = 0; index < NameCount; ++index) {
         CHECK(found[index].name.View() == names[index]);
         CHECK(found[index].isVisible == (names[index] == StringView("Gloss")));
+        CHECK(found[index].usesPrimitiveData == (names[index] == StringView("From Primitive")));
         CHECK(found[index].key.ownerAssetId == asset_test::FixedId(MaterialIdValue));
         CHECK(found[index].key.scope.kind == material::ParameterScopeKind::Global);
     }
 
-    CHECK(found[4].group.IsEmpty());
     CHECK(found[5].group.IsEmpty());
-    CHECK(found[5].node == ParameterNodeId);
-    CHECK(!found[5].properties.IsEmpty());
-    CHECK(found[5].defaultValue.numbers[0] == static_cast<double>(RootGloss));
+    CHECK(found[6].group.IsEmpty());
+    CHECK(found[6].node == ParameterNodeId);
+    CHECK(!found[6].properties.IsEmpty());
+    CHECK(found[6].defaultValue.numbers[0] == static_cast<double>(RootGloss));
 }
 
 // 값은 가까운 인스턴스의 override, 없으면 노드의 기본값이다. 소유 에셋이 다른 키는 다른
@@ -180,16 +219,7 @@ TEST(MaterialInstanceParameterList_ParentValue) {
 TEST(MaterialInstanceParameterList_UnnamedGroups) {
     ListScene list;
     REQUIRE(list.ready);
-    ObjectRegistry& registry = *list.scene.env.source;
-    REQUIRE(asset_test::WithBorrow<Material>(
-        registry, list.scene.material, [&](Material& value) noexcept {
-            material::TextureSampleParameter2DProperties sample(registry.ObjectAllocator());
-            sample.parameterName = registry.Names()->TryIntern("Albedo").Value();
-            sample.parameterId = ListTextureParameter;
-            sample.texture.assetId = asset_test::FixedId(BrickIdValue);
-            return list.scene.AddNode(value.graph, Guid{ListNodeBase.high, 1},
-                                      "Material.TextureSampleParameter2D", &sample);
-        }));
+    REQUIRE(list.AddAlbedo());
     Array<MaterialInstanceParameter> found(list.scene.env.allocator);
     REQUIRE(list.List(list.scene.material, found));
     REQUIRE(found.Size() == 2);
@@ -204,28 +234,10 @@ TEST(MaterialInstanceParameterList_TextureOverride) {
     REQUIRE(list.ready);
     ObjectRegistry& registry = *list.scene.env.source;
     const ObjectAccessContext access = registry.OwnerAccess();
-    REQUIRE(asset_test::WithBorrow<Material>(
-        registry, list.scene.material, [&](Material& value) noexcept {
-            material::TextureSampleParameter2DProperties sample(registry.ObjectAllocator());
-            sample.parameterName = registry.Names()->TryIntern("Albedo").Value();
-            sample.parameterId = ListTextureParameter;
-            sample.texture.assetId = asset_test::FixedId(BrickIdValue);
-            return list.scene.AddNode(value.graph, Guid{ListNodeBase.high, 1},
-                                      "Material.TextureSampleParameter2D", &sample);
-        }));
-    REQUIRE(list.MakeInstance(
-        0, list.scene.material, [&](ObjectRegistry& owner, MaterialInstance& value) noexcept {
-            auto at =
-                owner.AddElement(owner.OwnerAccess(), list.instances[0], value.textureOverrides);
-            if (!at) {
-                return false;
-            }
-
-            value.textureOverrides[at.Value()].key.ownerAssetId =
-                asset_test::FixedId(MaterialIdValue);
-            value.textureOverrides[at.Value()].key.parameterId = ListTextureParameter;
-            return true;
-        }));
+    REQUIRE(list.AddAlbedo());
+    REQUIRE(list.MakeInstance(0, list.scene.material,
+                              [](ObjectRegistry&, MaterialInstance&) noexcept { return true; }));
+    REQUIRE(list.AddAlbedoOverride(0, ObjectHandle{}));
     Array<MaterialInstanceParameter> found(list.scene.env.allocator);
     REQUIRE(list.List(list.instances[0], found));
     const MaterialInstanceParameter* albedo = FindListed(found, ListTextureParameter);
@@ -241,6 +253,50 @@ TEST(MaterialInstanceParameterList_TextureOverride) {
             auto read = FindMaterialParameterOverride(registry, access, instance, *albedo, own);
             return read && read.Value() && own.asset == Guid{};
         }));
+}
+
+// 같은 텍스처를 두 번 덮었으면 None이 아닌 것이 먼저다(실행이 None을 건너뛴다).
+TEST(MaterialInstanceParameterList_RepeatedTextureOverride) {
+    ListScene list;
+    REQUIRE(list.ready);
+    REQUIRE(list.AddAlbedo());
+    REQUIRE(list.MakeInstance(0, list.scene.material,
+                              [](ObjectRegistry&, MaterialInstance&) noexcept { return true; }));
+    REQUIRE(list.AddAlbedoOverride(0, ObjectHandle{}));
+    REQUIRE(list.AddAlbedoOverride(0, list.scene.brick));
+    Array<MaterialInstanceParameter> found(list.scene.env.allocator);
+    REQUIRE(list.List(list.instances[0], found));
+    const MaterialInstanceParameter* albedo = FindListed(found, ListTextureParameter);
+    REQUIRE(albedo != nullptr);
+    ObjectRegistry& registry = *list.scene.env.source;
+    CHECK(asset_test::WithBorrow<MaterialInstance>(
+        registry, list.instances[0], [&](MaterialInstance& instance) noexcept {
+            MaterialParameterValue own;
+            auto read = FindMaterialParameterOverride(registry, registry.OwnerAccess(), instance,
+                                                      *albedo, own);
+            return read && read.Value() && own.asset == asset_test::FixedId(BrickIdValue).value;
+        }));
+}
+
+// 글꼴 파라미터의 기본값에는 페이지도 든다.
+TEST(MaterialInstanceParameterList_FontPage) {
+    ListScene list;
+    REQUIRE(list.ready);
+    ObjectRegistry& registry = *list.scene.env.source;
+    REQUIRE(asset_test::WithBorrow<Material>(
+        registry, list.scene.material, [&](Material& value) noexcept {
+            material::FontSampleParameterProperties font;
+            font.parameterName = registry.Names()->TryIntern("Caption").Value();
+            font.parameterId = ListFontParameter;
+            font.fontTexturePage = ListFontPage;
+            return list.scene.AddNode(value.graph, Guid{ListNodeBase.high, 1},
+                                      "Material.FontSampleParameter", &font);
+        }));
+    Array<MaterialInstanceParameter> found(list.scene.env.allocator);
+    REQUIRE(list.List(list.scene.material, found));
+    const MaterialInstanceParameter* font = FindListed(found, ListFontParameter);
+    REQUIRE(font != nullptr);
+    CHECK(font->defaultValue.fontPage == ListFontPage);
 }
 
 // static 값은 키의 소유 에셋과 호출 경로를 가리지 않는다(쿠킹과 같다). 인스턴스의 값에 따라 닿는
