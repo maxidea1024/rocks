@@ -43,6 +43,8 @@ struct MaterialReferenceTables;
 namespace material {
 
 class MaterialAttributeTable;
+struct MaterialTranslation;
+struct MaterialTranslationInput;
 
 } // namespace material
 
@@ -88,6 +90,16 @@ struct MaterialNodePreview {
 ROCKS_MATERIALCOOK_API material::MaterialTraitsDesc
 MakeNodeViewTraits(const material::MaterialTraitsDesc& material,
                    material::MaterialPreviewRoot root) noexcept;
+
+// 뷰포트로 볼 노드를 쿠킹과 같게 번역한다(MED49). input.previewNode는 볼 노드이고 input의 traits는
+// 이 함수가 채우는 traits를 가리켜야 한다. material은 머티리얼 자신의 속성이다. 표면이나 속성
+// 묶음을 내는 노드는 조명을 받는 속성으로 한 번 더 번역한다. 그래프의 잘못은 out의 진단이다. 오류:
+// TranslateMaterial의 오류.
+ROCKS_MATERIALCOOK_API Result<void> TranslateNodeView(Allocator& allocator,
+                                                      const material::MaterialTraitsDesc& material,
+                                                      material::MaterialTranslationInput& input,
+                                                      material::MaterialTraitsDesc& traits,
+                                                      material::MaterialTranslation& out) noexcept;
 
 // node의 첫 출력을 색으로 그리는 머티리얼을 out에 만든다(out을 비우고 채운다). 그래프의 잘못은
 // 오류가 아니라 problem이다. 오류: node가 없거나 출력이 없거나 그래프에 출력 노드가 없음

@@ -174,7 +174,17 @@ bool ShellUnsavedEdits::IsEditing() const noexcept {
 }
 
 bool ShellUnsavedEdits::IsUpdating() const noexcept {
-    return !refresh_.IsEmpty() || host_.IsUpdating();
+    if (!refresh_.IsEmpty() || host_.IsUpdating()) {
+        return true;
+    }
+
+    for (const Held& held : held_) {
+        if (OwesPreview(held)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 bool ShellUnsavedEdits::HasPendingWork() const noexcept {

@@ -699,10 +699,7 @@ private:
                                 const material::MaterialTranslationTarget& target,
                                 MaterialTranslationValue& out) noexcept {
         NamePool& names = *context_.registry->Names();
-        material::MaterialTraitsDesc traitsDesc =
-            IsViewingNode()
-                ? MakeNodeViewTraits(Traits(material), material::MaterialPreviewRoot::Color)
-                : Traits(material);
+        material::MaterialTraitsDesc traitsDesc = Traits(material);
         material::MaterialTranslationInput input{material.graph,
                                                  catalog_.Catalog(),
                                                  names,
@@ -719,23 +716,12 @@ private:
         input.sparseVolumeTextures = sources_.SparseVolumeTextures();
         input.previewNode = viewedNode_;
         material::MaterialTranslation translation(allocator_);
-        if (auto translated = material::TranslateMaterial(allocator_, input, translation);
-            !translated) {
+        const Result<void> translated =
+            IsViewingNode()
+                ? TranslateNodeView(allocator_, Traits(material), input, traitsDesc, translation)
+                : material::TranslateMaterial(allocator_, input, translation);
+        if (!translated) {
             return CookFail(context_, AssetDiagnosticCode::None, translated.Error());
-        }
-
-        if (translation.succeeded && traitsDesc.domain == MaterialDomain::Surface &&
-            translation.previewRoot != material::MaterialPreviewRoot::Color) {
-            // 어디에 이을지도 대상에 따라 정해졌다.
-            const auto consulted = translation.consultedTarget;
-            input.previewRoot = translation.previewRoot;
-            traitsDesc = MakeNodeViewTraits(Traits(material), input.previewRoot);
-            if (auto translated = material::TranslateMaterial(allocator_, input, translation);
-                !translated) {
-                return CookFail(context_, AssetDiagnosticCode::None, translated.Error());
-            }
-
-            translation.consultedTarget |= consulted;
         }
 
         if (!translation.succeeded) {

@@ -143,7 +143,7 @@ void MaterialEditorWindow::Update() noexcept {
 }
 
 void MaterialEditorWindow::RefreshDiagnosis() noexcept {
-    if (IsDiagnosisStale()) {
+    if (IsDiagnosisStale() || diagnosis_->HasViewChange()) {
         // 실패해도 같은 문서를 프레임마다 다시 하지 않는다.
         diagnosedRevision_ = document_->Revision();
         ShowDiagnosis(diagnosis_->Update());
@@ -161,7 +161,9 @@ bool MaterialEditorWindow::CanDiagnose() const noexcept {
 }
 
 bool MaterialEditorWindow::WantsDiagnosis() const noexcept {
-    return (apply_->IsLive() || diagnosedRevision_ == 0) && IsDiagnosisStale();
+    // 볼 노드를 바꾸면 Live Update가 꺼져 있어도 지금 그래프가 사본에 간다.
+    return ((apply_->IsLive() || diagnosedRevision_ == 0) && IsDiagnosisStale()) ||
+           diagnosis_->HasViewChange();
 }
 
 bool MaterialEditorWindow::IsDiagnosisStale() const noexcept {
@@ -204,9 +206,8 @@ void MaterialEditorWindow::ShowDiagnosis(const Result<MaterialDiagnosisChange>& 
     stats_->Show(*diagnosis_);
     statsView_->Refresh();
     // 실패하면 표지를 뗐으므로 되돌린다.
-    if (change.diagnostics || restored) {
-        if (auto marked = canvas_->SetDiagnostics(diagnosis_->Diagnostics().items.View());
-            !marked) {
+    if (change.marks || restored) {
+        if (auto marked = canvas_->SetDiagnostics(diagnosis_->Marks().items.View()); !marked) {
             Log::Warning(LogEditorMaterial,
                          "The material diagnostics could not be shown on the nodes ({Error})",
                          ErrorCodeName(marked.Error()));

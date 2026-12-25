@@ -56,8 +56,9 @@ public:
         Delegate<uint64()> readRevision{};
         // 노드를 볼 수 있는 창인가다(읽기 전용 에셋에는 미리보기 사본이 없다).
         Delegate<bool()> isAvailable{};
-        // 볼 노드가 바뀌었다. 둘째 인자는 뷰포트의 띠에 쓸 글이다. 멈추면 0과 빈 글이다.
-        Delegate<void(Guid, const Text&)> show{};
+        // 볼 노드를 바꾼다. 둘째 인자는 뷰포트의 띠에 쓸 글이다. 멈추면 0과 빈 글이다. 거짓이면
+        // 바꾸지 못했고 앞에 보던 대로다. 멈추기는 늘 된다.
+        Delegate<bool(Guid, const Text&)> show{};
     };
 
     MaterialNodeViewing(Allocator& allocator, Args&& args) noexcept;
@@ -68,8 +69,8 @@ public:
     // 볼 수 있는 노드인가다: 출력이 있는 머티리얼 노드와 재경유 점이다. 결과 노드, 접힌 그래프와
     // 그 경계, 그래프에 없는 노드는 거짓이다.
     bool CanView(Guid node) const noexcept;
-    // 노드 메뉴에 항목을 두는가다. UE처럼 Static Bool과 Static Bool Parameter에는 두지 않는다(눈
-    // 단추와 단축키는 된다).
+    // 노드 메뉴에 항목을 두는가다. UE처럼 Static Bool과 Static Bool Parameter에는 두지
+    // 않는다(단축키는 된다).
     bool HasMenuEntry(Guid node) const noexcept;
     // 지금 고를 수 있는가다. 거짓이면 Toggle은 아무것도 하지 않는다.
     bool IsAvailable() const noexcept;
@@ -106,6 +107,8 @@ private:
     Guid viewed_{};
     String title_;
     uint64 seenRevision_ = 0;
+    // 읽지 못한 revision이다(같은 까닭을 프레임마다 남기지 않는다).
+    uint64 failedRevision_ = 0;
 };
 
 } // namespace rocks::editor

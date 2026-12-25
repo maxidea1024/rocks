@@ -281,14 +281,15 @@ private:
                                const GraphContextMenuContext& context,
                                ui::MenuBuilder& menu) noexcept;
     // node를 뷰포트와 그래프에 보인다(0이면 머티리얼로 돌아간다).
-    void ShowNode(Guid node, const Text& banner) noexcept;
+    bool ShowNode(Guid node, const Text& banner) noexcept;
     // Update의 노드 보기 부분이다. 볼 수 있는 창일 때만 제목에 눈 단추를 둔다.
     void UpdateNodeViewing() noexcept;
     // 끄거나 상자를 치는 중이 아니라 그래프를 읽어도 되는지다.
     bool CanReadGraph() const noexcept;
     // 지금 진단해도 되는지다(끄는 중이거나 놓은 창이면 거짓).
     bool CanDiagnose() const noexcept;
-    // Update가 그래프를 다시 진단할지다. Live Update가 꺼져 있으면 처음 한 번만 한다.
+    // Update가 그래프를 다시 진단할지다. Live Update가 꺼져 있으면 처음 한 번과 볼
+    // 노드를 바꾼 때만 한다.
     bool WantsDiagnosis() const noexcept;
     // 마지막 진단 뒤 문서나 의존 에셋이 바뀌었는지다.
     bool IsDiagnosisStale() const noexcept;

@@ -187,6 +187,25 @@ TEST(MaterialApplyFlow_AsksAboutErrors) {
     CHECK(bench.questions == 3 && !bench.flow->HasUnapplied());
 }
 
+// 사본에 쓰지 못한 노드는 보이지 않고 까닭을 알린다. 멈추기는 늘 된다.
+TEST(MaterialApplyFlow_ReportsNodesItCannotShow) {
+    constexpr Guid Node{0x4e, 1};
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    CHECK(bench.flow->SetViewedNode(Node) && bench.questions == 0);
+    CHECK(bench.flow->SetViewedNode({}));
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    bench.scene.rig.host.previewError = ErrorCode::IoError;
+    CHECK(!bench.flow->SetViewedNode(Node));
+    CHECK(bench.Asks(MaterialApplyQuestionKind::Refused, "could not be shown in the preview"));
+    // 물음이 떠 있는 동안에는 하나 더 열지 않는다.
+    CHECK(!bench.flow->SetViewedNode(Node) && bench.questions == 1);
+    CHECK(bench.flow->SetViewedNode({}));
+    REQUIRE(bench.Answer(ui::AppReturnType::Ok));
+    bench.scene.rig.host.previewError = ErrorCode::None;
+    CHECK(bench.flow->SetViewedNode(Node) && bench.questions == 1);
+}
+
 // 닫기: Cancel은 닫지 않고, No는 적용한 값으로 되돌리며(실행 취소 하나로 되살린다), Yes는 적용한다.
 TEST(MaterialApplyFlow_AsksBeforeClose) {
     FlowBench bench;

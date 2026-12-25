@@ -150,6 +150,13 @@ TEST(MaterialCook_ProcessorViewsNode) {
                                                  value.traits.twoSided = true;
                                                  return true;
                                              }));
+    // 결과 노드에 닿지 않는 노드도 본다. 속성 묶음은 Color로 번역한 뒤에야 조명을 받는 것을 안다.
+    constexpr Guid MakeNodeId{0x7e, 1};
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            return scene.AddNode<material::ScalarParameterProperties>(
+                value.graph, MakeNodeId, "Material.MakeAttributes", nullptr);
+        }));
     NuggetScene nuggets(scene.env.allocator);
     REQUIRE(nuggets.ready);
     CookOut whole(scene.env.allocator);
@@ -164,9 +171,13 @@ TEST(MaterialCook_ProcessorViewsNode) {
         Guid node;
         usize parameters;
         usize textures;
+        ShadingModel shadingModel = ShadingModel::Unlit;
     };
 
-    const Case cases[] = {{ParameterNodeId, 1, 0}, {SampleNodeId, 0, 1}, {UnlitNodeId, 0, 1}};
+    const Case cases[] = {{ParameterNodeId, 1, 0},
+                          {SampleNodeId, 0, 1},
+                          {UnlitNodeId, 0, 1},
+                          {MakeNodeId, 0, 0, ShadingModel::DefaultLit}};
     for (const Case& item : cases) {
         scene.entry.copyUse.previewNode = item.node;
         CookOut viewed(scene.env.allocator);
@@ -198,7 +209,7 @@ TEST(MaterialCook_ProcessorViewsNode) {
         REQUIRE(material::ReadMaterialShaderTraits(artifact.traits.View(), traits, consumed));
         CHECK(traits.blendMode == BlendMode::Opaque && !traits.twoSided);
         CHECK(traits.domain == MaterialDomain::Surface);
-        CHECK(traits.shadingModels == (1u << static_cast<uint32>(ShadingModel::Unlit)));
+        CHECK(traits.shadingModels == (1u << static_cast<uint32>(item.shadingModel)));
     }
 
     scene.entry.copyUse.previewNode = Guid{0x7f, 0x7f};

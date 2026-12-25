@@ -203,15 +203,20 @@ void MaterialNodeViewing::Update() noexcept {
         return;
     }
 
-    seenRevision_ = revision;
     String title(allocator_);
     const auto found = Find(viewed_, false, title);
     if (!found) {
-        Log::Warning(LogEditorMaterial, "The previewed node could not be read ({Error})",
-                     ErrorCodeName(found.Error()));
+        // 노드가 사라졌을 수 있으므로 다음 프레임에 다시 본다.
+        if (revision != failedRevision_) {
+            failedRevision_ = revision;
+            Log::Warning(LogEditorMaterial, "The previewed node could not be read ({Error})",
+                         ErrorCodeName(found.Error()));
+        }
+
         return;
     }
 
+    seenRevision_ = revision;
     if (found.Value().HasValue()) {
         Show(viewed_, Move(title));
     } else {
@@ -231,14 +236,16 @@ void MaterialNodeViewing::Show(Guid node, String&& title) noexcept {
         return;
     }
 
+    const Text banner =
+        node == Guid{} ? Text()
+                       : Text::Format(Text(NodeViewingBannerText),
+                                      {{"Name", ui::BlankIfEmpty(Text::FromValue(title.View()))}});
+    if (!args_.show.Execute(node, banner)) {
+        return;
+    }
+
     viewed_ = node;
     title_ = Move(title);
-    const Text banner =
-        viewed_ == Guid{}
-            ? Text()
-            : Text::Format(Text(NodeViewingBannerText),
-                           {{"Name", ui::BlankIfEmpty(Text::FromValue(title_.View()))}});
-    args_.show.ExecuteIfBound(viewed_, banner);
 }
 
 } // namespace rocks::editor

@@ -99,8 +99,8 @@ struct GraphNodeStyle {
     float titleButtonSize = 20.0f;
     float titleButtonGap = 8.0f;
     float titleButtonMargin = 6.0f;
-    // 미리보기로 보고 있는 노드의 제목 바탕과 글자색이다(11.4.17절 GD-V144 — UE
-    // PreviewNodeTitleColor, sRGB #1D5C8F).
+    // 미리보기로 보고 있는 노드의 제목 바탕(sRGB #1D5C8F)과 글자색이다(11.4.17절 GD-V144). UE
+    // PreviewNodeTitleColor는 순수한 파랑(0, 0, 1)이라 어두운 바탕에서 튀므로 옮기지 않았다.
     LinearColor previewedTitleColor{0.0123f, 0.1070f, 0.2747f, 1.0f};
     LinearColor previewedTitleTextColor{1.0f, 1.0f, 1.0f, 1.0f};
     // 근사(GD-V13 — UE 그림 값 미확인): 그림자 색, 고급 화살표 줄 높이.

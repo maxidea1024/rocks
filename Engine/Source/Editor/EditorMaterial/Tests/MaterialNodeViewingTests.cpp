@@ -70,11 +70,16 @@ struct ViewingBench {
                                           [this]() noexcept { return revision; }),
                                       .isAvailable = Delegate<bool()>::CreateLambda(
                                           [this]() noexcept { return available; }),
-                                      .show = Delegate<void(Guid, const Text&)>::CreateLambda(
+                                      .show = Delegate<bool(Guid, const Text&)>::CreateLambda(
                                           [this](Guid node, const Text& banner) noexcept {
+                                              if (refuses && !(node == Guid{})) {
+                                                  return false;
+                                              }
+
                                               ++shows;
                                               shown = node;
                                               bannerShown = !banner.IsEmpty();
+                                              return true;
                                           })});
         if (!viewer) {
             return false;
@@ -118,6 +123,7 @@ struct ViewingBench {
     Guid shown{};
     bool bannerShown = false;
     bool available = true;
+    bool refuses = false;
     bool ok = false;
 };
 
@@ -148,7 +154,8 @@ TEST(MaterialNodeViewing_Toggles) {
     }
 }
 
-// 결과 노드와 없는 노드는 볼 수 없다. 메뉴에는 Static Bool이 없지만 눈 단추로는 된다.
+// 결과 노드와 없는 노드는 볼 수 없다. 메뉴에는 Static Bool이 없지만 단축키로는
+// 된다.
 TEST(MaterialNodeViewing_Nodes) {
     ViewingBench bench;
     REQUIRE(bench.ok);
@@ -200,6 +207,24 @@ TEST(MaterialNodeViewing_RemovedNodeStops) {
     ++bench.revision;
     viewing.Update();
     CHECK(bench.shown == Guid{} && bench.shows == 2);
+}
+
+// 보이지 못한 노드는 보는 것이 아니다. 보던 노드가 있으면 그대로 두고, 다시 고르면 다시 해 본다.
+TEST(MaterialNodeViewing_RefusedNode) {
+    ViewingBench bench;
+    REQUIRE(bench.ok);
+    MaterialNodeViewing& viewing = *bench.viewing;
+    bench.refuses = true;
+    viewing.Toggle(ViewedSum);
+    CHECK(bench.shows == 0 && viewing.ViewedNode() == Guid{});
+    bench.refuses = false;
+    viewing.Toggle(ViewedSum);
+    CHECK(viewing.IsViewing(ViewedSum) && bench.shows == 1);
+    bench.refuses = true;
+    viewing.Toggle(ViewedDot);
+    CHECK(viewing.IsViewing(ViewedSum) && bench.shown == ViewedSum && bench.shows == 1);
+    viewing.Toggle(ViewedSum);
+    CHECK(viewing.ViewedNode() == Guid{} && bench.shown == Guid{});
 }
 
 // 볼 수 없는 창에서는 고를 수 없고, 보던 노드는 멈춘다. 놓은 뒤에는 아무것도 하지 않는다.

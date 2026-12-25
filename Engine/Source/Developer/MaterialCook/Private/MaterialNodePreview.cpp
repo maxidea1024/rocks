@@ -33,6 +33,27 @@ material::MaterialTraitsDesc MakeNodeViewTraits(const material::MaterialTraitsDe
     return traits;
 }
 
+Result<void> TranslateNodeView(Allocator& allocator, const material::MaterialTraitsDesc& material,
+                               material::MaterialTranslationInput& input,
+                               material::MaterialTraitsDesc& traits,
+                               material::MaterialTranslation& out) noexcept {
+    input.previewRoot = material::MaterialPreviewRoot::Color;
+    traits = MakeNodeViewTraits(material, input.previewRoot);
+    if (auto translated = material::TranslateMaterial(allocator, input, out);
+        !translated || !out.succeeded || traits.domain != MaterialDomain::Surface ||
+        out.previewRoot == material::MaterialPreviewRoot::Color) {
+        return translated;
+    }
+
+    // 어디에 이을지도 대상에 따라 정해졌다.
+    const auto consulted = out.consultedTarget;
+    input.previewRoot = out.previewRoot;
+    traits = MakeNodeViewTraits(material, input.previewRoot);
+    auto translated = material::TranslateMaterial(allocator, input, out);
+    out.consultedTarget |= consulted;
+    return translated;
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 namespace material_node_preview_file {
 

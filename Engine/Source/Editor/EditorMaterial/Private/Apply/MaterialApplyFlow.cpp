@@ -40,6 +40,9 @@ constexpr TextLiteral ApplyDefaultMaterialText =
 constexpr TextLiteral ApplyFailedText =
     Loc("MaterialEditor.Apply.Failed",
         "The changes could not be applied ({Error}). See the Output Log for details.");
+constexpr TextLiteral ViewNodeFailedText =
+    Loc("MaterialEditor.Apply.ViewNodeFailed",
+        "This node could not be shown in the preview ({Error}). See the Output Log for details.");
 constexpr TextLiteral DiscardFailedText =
     Loc("MaterialEditor.Apply.DiscardFailed",
         "The changes could not be discarded ({Error}). See the Output Log for details.");
@@ -147,12 +150,27 @@ void MaterialApplyFlow::SetLive(bool live) noexcept {
 
 void MaterialApplyFlow::SetShownOn(AssetId mesh) noexcept {
     use_.shownOn = mesh;
-    hold_.SetUse(use_);
+    // 못 넘긴 메시는 다음 사본이 넘긴다(까닭은 셸이 남긴다).
+    (void)hold_.SetUse(use_);
 }
 
-void MaterialApplyFlow::SetViewedNode(Guid node) noexcept {
-    use_.previewNode = node;
-    hold_.SetUse(use_);
+bool MaterialApplyFlow::SetViewedNode(Guid node) noexcept {
+    AssetCopyUse use = use_;
+    use.previewNode = node;
+    const Result<void> set = hold_.SetUse(use);
+    if (set || node == Guid{}) {
+        use_ = use;
+        return true;
+    }
+
+    // 다른 물음이 떠 있으면 로그만 남는다.
+    if (purpose_ == Purpose::None) {
+        (void)Ask(MaterialApplyQuestionKind::Refused,
+                  Text::Format(ViewNodeFailedText,
+                               {{"Error", Text::FromValue(ErrorCodeName(set.Error()))}}));
+    }
+
+    return false;
 }
 
 void MaterialApplyFlow::SetQuestionHook(QuestionHook&& hook) noexcept {

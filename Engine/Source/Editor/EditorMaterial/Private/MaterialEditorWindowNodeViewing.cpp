@@ -6,6 +6,7 @@
 
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
+#include "MaterialDiagnosis.h"
 #include "NodePreviews/MaterialNodeViewing.h"
 #include "Preview/MaterialPreview.h"
 
@@ -13,6 +14,7 @@
 #include <Core/Move.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorMaterial/MaterialEditorIds.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphContextMenuContext.h>
 #include <GraphView/GraphSessionModel.h>
@@ -40,23 +42,28 @@ constexpr TextLiteral NodeViewingStopToolTip =
 constexpr StringView NodeViewingCheckNode = "Texture Coordinate";
 constexpr Vec2 NodeViewingCheckPlace{-160, -160};
 constexpr StringView NodeViewingCapture = "MaterialPreviewingNode.ppm";
+// 되돌린 그림에 남아도 되는 차이다(노드를 볼 때 바뀐 넓이에 대한 몫 — 화면 떨림 정도).
+constexpr float NodeViewingCheckRest = 0.25f;
 
 } // namespace
 
 Result<void> MaterialEditorWindow::BuildNodeViewing(const MaterialEditorWindowArgs& args) noexcept {
     auto made = SharedPtr<MaterialNodeViewing>::TryMake(
         allocator_, allocator_,
-        MaterialNodeViewing::Args{
-            .model = SharedPtr<GraphViewModel>(model_),
-            .catalog = *args.nodes,
-            .readRevision = Delegate<uint64()>::CreateLambda(
-                [this]() noexcept { return document_->Revision(); }),
-            .isAvailable = Delegate<bool()>::CreateLambda([this]() noexcept {
-                // 사본이 없으면 머티리얼 자체가 보인다. 그때는 노드로 바꿀 수 없다.
-                return apply_->IsStarted() && !(apply_->ShownAsset() == asset_);
-            }),
-            .show = Delegate<void(Guid, const Text&)>::CreateLambda(
-                [this](Guid node, const Text& banner) noexcept { ShowNode(node, banner); })});
+        MaterialNodeViewing::Args{.model = SharedPtr<GraphViewModel>(model_),
+                                  .catalog = *args.nodes,
+                                  .readRevision = Delegate<uint64()>::CreateLambda(
+                                      [this]() noexcept { return document_->Revision(); }),
+                                  .isAvailable = Delegate<bool()>::CreateLambda([this]() noexcept {
+                                      // 사본이 없으면 머티리얼 자체가 보인다. 그때는 노드로 바꿀 수
+                                      // 없다.
+                                      return apply_->IsStarted() &&
+                                             !(apply_->ShownAsset() == asset_);
+                                  }),
+                                  .show = Delegate<bool(Guid, const Text&)>::CreateLambda(
+                                      [this](Guid node, const Text& banner) noexcept {
+                                          return ShowNode(node, banner);
+                                      })});
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
@@ -103,11 +110,19 @@ void MaterialEditorWindow::ExtendNodeMenu(const WeakPtr<GraphCanvas>& canvas,
     AddRealtimePreviewEntry(canvas, context, menu);
 }
 
-void MaterialEditorWindow::ShowNode(Guid node, const Text& banner) noexcept {
+bool MaterialEditorWindow::ShowNode(Guid node, const Text& banner) noexcept {
     // 미리보기가 사본의 갱신을 기다리므로 사본을 먼저 바꾼다.
-    apply_->SetViewedNode(node);
+    if (!apply_->SetViewedNode(node)) {
+        return false;
+    }
+
     preview_->SetViewedNode(node, banner);
     canvas_->SetPreviewedNode(node);
+    if (diagnosis_) {
+        diagnosis_->SetViewedNode(node);
+    }
+
+    return true;
 }
 
 void MaterialEditorWindow::UpdateNodeViewing() noexcept {
@@ -170,15 +185,22 @@ bool MaterialEditorWindow::SelfCheckNodeViewing(const PanelSelfCheckContext& con
     canvas_->ClearSelection();
     Update();
     if (expect(preview_->SelfCheckPicture(context, {}, false), "the preview shows the material")) {
+        const bool compares = context.keptImage.IsBound();
+        const bool kept = !compares || context.keptImage.Execute(true) >= 0.0f;
         viewing_->Toggle(node);
         expect(viewing_->ViewedNode() == node && canvas_->PreviewedNode() == node,
                "the node is marked");
         expect(preview_->SelfCheckPicture(context, NodeViewingCapture, true),
                "the preview shows the node");
-        viewing_->Toggle(node);
+        const float away = compares ? context.keptImage.Execute(false) : 0.0f;
+        // 숨은 데스크톱에는 마우스 아래의 노드가 없으므로 이 명령은 멈춘다.
+        expect(commands_->Execute(MaterialEditorPreviewHoveredNodeCommand),
+               "the hovered node command can run");
         expect(viewing_->ViewedNode() == Guid{} && canvas_->PreviewedNode() == Guid{},
                "the node can be stopped");
-        expect(preview_->SelfCheckPicture(context, {}, true),
+        expect(preview_->SelfCheckPicture(context, {}, true), "the preview changes again");
+        const float back = compares ? context.keptImage.Execute(false) : 0.0f;
+        expect(kept && back >= 0.0f && back <= away * NodeViewingCheckRest,
                "the preview goes back to the material");
     }
 
