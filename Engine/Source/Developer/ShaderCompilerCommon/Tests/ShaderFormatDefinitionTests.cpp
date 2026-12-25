@@ -206,6 +206,7 @@ TEST(ShaderFormat_WindowsFormatsCarryDecisionsAndMeasurements) {
     }
 
     CHECK(StringView(ImageFormatName(ImageFormatIndex("r11g11b10f"))) == "r11g11b10f");
+    CHECK(StringView(ImageFormatName(ImageFormatIndex("r64ui"))) == "r64ui");
     CHECK(StringView(ImageFormatName(IndexNone)) == "unknown");
 
     // 결정 2: HLSL 2021은 D3D12·Vulkan·Metal 켬, D3D11 끔(D3D11의 2021 셰이더는 SPIRV-Cross 경로).
@@ -237,12 +238,12 @@ TEST(ShaderFormat_WindowsFormatsCarryDecisionsAndMeasurements) {
     CHECK(pc->deviceRequirements == (DeviceRequiresOpenGLES3_2 | DeviceRequiresGlClipControl |
                                      DeviceRequiresGlBlendFuncExtended));
 
-    // 상한은 job 형식마다 따로다(7.2절 4항, 개정 13·14·17). 데스크톱 형식은 넓고 GLES·D3D11은
-    // 16이다.
+    // 상한은 job 형식마다 따로다(7.2절 4항, 개정 13·14·17·93). 데스크톱 형식은 128이고
+    // GLES는 16이다.
     const ShaderFormatDefinition* vulkan = Find(profile, "VULKAN_SM5");
     REQUIRE(vulkan != nullptr);
     CHECK(d3d12->limits.sampledTextures == 128u);
-    CHECK(d3d11->limits.sampledTextures == 16u);
+    CHECK(d3d11->limits.sampledTextures == 128u);
     CHECK(vulkan->limits.sampledTextures == 128u);
     CHECK(vulkan->limits.renderTargets == 8u);
     CHECK(pc->limits.sampledTextures == 16u && android->limits.sampledTextures == 16u);

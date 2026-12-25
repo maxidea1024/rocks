@@ -2,22 +2,14 @@
 
 #include <Core/Math/MathUtility.h>
 
+#include "PowerOfTwo.h"
+
 namespace rocks::render {
 namespace {
 
 // mip bias 상한이다(원 텍스처가 4096² atlas에도 안 들어가는 수 — 슬롯이 1 px이 되면 더 줄지
 // 않는다).
 constexpr uint32 RectLightAtlasMaxMipBias = 16;
-
-uint32 FloorLog2(uint32 value) noexcept {
-    uint32 result = 0;
-    while (value > 1) {
-        value >>= 1;
-        ++result;
-    }
-
-    return result;
-}
 
 int32 RectAtlasDivideRoundUp(int32 value, int32 divisor) noexcept {
     return (value + divisor - 1) / divisor;

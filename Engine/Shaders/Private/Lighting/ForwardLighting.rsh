@@ -29,7 +29,7 @@
 #define REFLECTION_CAPTURES_CUBE_ARRAY forwardLight_reflectionCubeArray
 #define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
-#include "/Engine/Private/Lighting/VoxelIndirectDiffuse.rsh"
+#include "/Engine/Private/Lighting/ScreenIndirectDiffuse.rsh"
 #include "/Engine/Private/Common/ViewMode.rsh"
 
 // 반사 capture face view의 표면 처리 배율이다(UE EnvBRDFApproxFullyRough — Renderer 30.3절 RS7b2).

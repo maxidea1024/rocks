@@ -15,6 +15,14 @@
 #define MATERIAL_SUPPLY_PRIMITIVE 1
 #define MATERIAL_SUPPLY_LIGHT 1
 #define MATERIAL_SUPPLY_SKY 1
+// 이 pass에는 물체 경계의 구 불투명도 함수(MaterialPassSphericalObjectOpacity)가 있다. 함수는 머티리얼 문맥 뒤에
+// 정의되므로 문맥의 생성 표가 이 표시를 보고 부른다. 표시가 없는 pass는 기본값 0을 쓴다.
+#define MATERIAL_PASS_HAS_OBJECT_SPHERE 1
+
+// 정점 입력이 더하는 공급 기능(입자)을 머티리얼 문맥보다 먼저 정한다(53.13절 4.2). 본문은 아래에서 다시 include한다.
+#define VERTEX_INPUT_DECLARE_SUPPLY 1
+#include "/Engine/Generated/VertexInput.rsh"
+#undef VERTEX_INPUT_DECLARE_SUPPLY
 
 #include "/Engine/Private/Material/MaterialContext.rsh"
 #include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
@@ -23,12 +31,23 @@
 #if MATERIAL_SUPPLY_SCENE
 #include "/Engine/Private/BasePass/MaterialPassSceneSupply.rsh"
 #endif
+#include "/Engine/Private/BasePass/MaterialPassSphericalOpacity.rsh"
+#if MATERIAL_SUPPLY_PARTICLE
+#include "/Engine/Private/BasePass/MaterialPassParticleSupply.rsh"
+#endif
 #include "/Engine/Private/Material/MaterialCommon.rsh"
 #include "/Engine/Private/Common/AlphaHoldout.rsh"
 
 #define VERTEX_INPUT_POSITION_ONLY 0
 #define VERTEX_INPUT_MATERIAL_PASS 1
 #include "/Engine/Generated/VertexInput.rsh"
+
+// PS가 깊이를 내는가다. Polyte는 래스터가 이미 옮긴 깊이를 남겼고 이 pass의 깊이 대상은 머티리얼 깊이라 내지 않는다.
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET && !defined(MESH_PASS_POLYTE)
+#define MESH_PASS_WRITES_DEPTH 1
+#else
+#define MESH_PASS_WRITES_DEPTH 0
+#endif
 
 #if MATERIAL_USES_WPO
 // 인스턴스의 WPO 끄기와 최대 변위를 적용한 오프셋이다(Renderer 53.5절 FU5 — UE GetMaterialWorldPositionOffset).
@@ -57,6 +76,21 @@ float3 MeshPassMaterialTranslatedPosition(VertexInputAttributes input, VertexInp
     return translated;
 }
 
+#if VERTEX_INPUT_PREVIOUS_POSITION
+// 이전 프레임의 카메라 상대 위치다: 이전 변환의 위치에 이전 프레임 WPO를 더한다. 끄기와 최대 변위는 현재
+// 프레임의 판정을 쓴다(UE도 판정은 하나다).
+float3 MeshPassPreviousTranslatedPosition(VertexInputAttributes input, VertexInputIntermediates intermediates) {
+    float3 translated = intermediates.previousTranslatedWorldPosition;
+#if MATERIAL_USES_WPO
+    const MaterialVertexInputs inputs = VertexInputGetMaterialVertexInputs(input, intermediates);
+    MaterialVertexResult previous = (MaterialVertexResult)0;
+    EvaluateMaterialVertexPrevious(inputs, previous);
+    translated += MeshPassLimitWorldOffset(intermediates.instance, previous.worldPositionOffset);
+#endif
+    return translated;
+}
+#endif
+
 // 머티리얼 VS의 clip 위치다. 하늘 재질은 직교 view에서 먼 평면보다 멀면 깊이를 먼 평면으로 막는다(53.6절 —
 // UE BasePassVertexShader.usf:66 MATERIAL_IS_SKY). 직교는 w가 1이고 reversed-Z라 z < 0이 먼 평면 밖이다.
 float4 MeshPassClipPosition(float3 translated) {
@@ -67,12 +101,19 @@ float4 MeshPassClipPosition(float3 translated) {
     return clipPosition;
 }
 
+// 정점 입력이 정한 래스터 위치의 clip 위치다(구 불투명도 sprite만 표면 위치와 다르다 — 53.13절, UE
+// VertexFactoryGetRasterizedWorldPosition).
+float4 MeshPassRasterClipPosition(VertexInputIntermediates intermediates, float3 translated) {
+    return MeshPassClipPosition(VertexInputGetRasterPosition(intermediates, translated));
+}
+
 // 머티리얼 VS의 픽셀 입력 전체다.
 VertexInputVaryings MeshPassMaterialVertex(VertexInputAttributes input, uint instanceId) {
     const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);
     MaterialVertexResult result;
     const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);
-    return VertexInputGetVaryings(input, intermediates, result, translated, MeshPassClipPosition(translated));
+    return VertexInputGetVaryings(input, intermediates, result, translated,
+                                  MeshPassRasterClipPosition(intermediates, translated));
 }
 
 // 머티리얼 VS의 픽셀 입력 전체와 정점 world 법선이다(UE VertexParameters.TangentToWorld[2] — 정점 조명, Renderer
@@ -83,14 +124,16 @@ VertexInputVaryings MeshPassMaterialVertexWithNormal(VertexInputAttributes input
     MaterialVertexResult result;
     const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);
     worldNormal = VertexInputGetWorldNormal(intermediates);
-    return VertexInputGetVaryings(input, intermediates, result, translated, MeshPassClipPosition(translated));
+    return VertexInputGetVaryings(input, intermediates, result, translated,
+                                  MeshPassRasterClipPosition(intermediates, translated));
 }
 
 // 머티리얼 VS의 clip 위치만이다(픽셀 셰이더가 머티리얼 값을 읽지 않는 depth — UE TDepthOnlyVS의 위치 전용 출력).
 float4 MeshPassMaterialClipPosition(VertexInputAttributes input, uint instanceId) {
     const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);
     MaterialVertexResult result;
-    return MeshPassClipPosition(MeshPassMaterialTranslatedPosition(input, intermediates, result));
+    return MeshPassRasterClipPosition(intermediates,
+                                      MeshPassMaterialTranslatedPosition(input, intermediates, result));
 }
 
 // 픽셀 문맥 구조체(노멀·반사 벡터까지)다.
@@ -101,9 +144,10 @@ MaterialInputs MeshPassMaterialPixelInputs(VertexInputVaryings varyings, bool is
 }
 
 // 마스크 머티리얼의 버림이다(UE clip(OpacityMask − ClipValue) — DepthOnlyPixelShader.usf·
-// BasePassPixelShader.usf). 마스크가 아니면 아무것도 하지 않는다.
+// BasePassPixelShader.usf). 마스크가 아니면 아무것도 하지 않는다. Polyte의 보이는 픽셀은 래스터가 이미 버리고 남긴
+// 것이라 다시 버리지 않는다.
 void MeshPassClipMask(MaterialInputs inputs) {
-#if MATERIAL_USES_OPACITY_MASK
+#if MATERIAL_USES_OPACITY_MASK && !defined(MESH_PASS_POLYTE)
     clip(EvaluateMaterialOpacityMask(inputs) - MATERIAL_OPACITY_MASK_CLIP);
 #endif
 }
@@ -187,3 +231,20 @@ float MeshPassApplyPixelDepthOffset(inout MaterialInputs inputs) {
 bool MeshPassPrimitiveAlphaHoldout() {
     return (MeshDraw.drawFlags & MESH_DRAW_FLAG_ALPHA_HOLDOUT) != 0u && ViewPrimitiveAlphaHoldout();
 }
+
+// ---- 단계의 입출력(base pass 진입 함수가 쓴다) ----
+// 정점 입력이 스스로 정하는 VS 입력, VS → PS 값과 그 함수다. Polyte만 다르다.
+#if defined(MESH_PASS_POLYTE)
+#include "/Engine/Private/BasePass/MeshPassPolyte.rsh"
+#else
+typedef VertexInputAttributes MeshPassVertexInput;
+typedef VertexInputVaryings MeshPassPixelInput;
+
+MeshPassPixelInput MeshPassStageVertex(MeshPassVertexInput input, uint instanceId) {
+    return MeshPassMaterialVertex(input, instanceId);
+}
+
+MaterialInputs MeshPassStagePixelInputs(MeshPassPixelInput varyings, bool isFrontFace) {
+    return MeshPassMaterialPixelInputs(varyings, isFrontFace);
+}
+#endif

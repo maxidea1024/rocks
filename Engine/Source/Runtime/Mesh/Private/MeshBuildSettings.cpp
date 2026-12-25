@@ -48,8 +48,8 @@ bool CommonFieldDiffers(const MeshBuildSettings& left, const MeshBuildSettings& 
         return left.generateDistanceFieldAsIfTwoSided != right.generateDistanceFieldAsIfTwoSided;
     case MeshBuildSettingField::DistanceFieldResolutionScale:
         return !SameBits(left.distanceFieldResolutionScale, right.distanceFieldResolutionScale);
-    case MeshBuildSettingField::MaxLumenMeshCards:
-        return left.maxLumenMeshCards != right.maxLumenMeshCards;
+    case MeshBuildSettingField::MaxRadiaMeshCards:
+        return left.maxRadiaMeshCards != right.maxRadiaMeshCards;
     case MeshBuildSettingField::SupportFaceRemap:
         return left.supportFaceRemap != right.supportFaceRemap;
     case MeshBuildSettingField::UseHighPrecisionSkinWeights:
@@ -98,8 +98,8 @@ const char* MeshBuildSettingFieldName(MeshBuildSettingField field) noexcept {
         return "generateDistanceFieldAsIfTwoSided";
     case MeshBuildSettingField::DistanceFieldResolutionScale:
         return "distanceFieldResolutionScale";
-    case MeshBuildSettingField::MaxLumenMeshCards:
-        return "maxLumenMeshCards";
+    case MeshBuildSettingField::MaxRadiaMeshCards:
+        return "maxRadiaMeshCards";
     case MeshBuildSettingField::SupportFaceRemap:
         return "supportFaceRemap";
     case MeshBuildSettingField::UseHighPrecisionSkinWeights:
@@ -122,11 +122,11 @@ const char* MeshBuildSettingFieldName(MeshBuildSettingField field) noexcept {
 bool IsPreservedMeshBuildSetting(MeshBuildSettingField field) noexcept {
     switch (field) {
     case MeshBuildSettingField::BuildReversedIndexBuffer:
-    case MeshBuildSettingField::GenerateDistanceFieldAsIfTwoSided:
-    case MeshBuildSettingField::DistanceFieldResolutionScale:
-    case MeshBuildSettingField::MaxLumenMeshCards:
     case MeshBuildSettingField::SupportFaceRemap:
         return true;
+    case MeshBuildSettingField::MaxRadiaMeshCards:
+    case MeshBuildSettingField::GenerateDistanceFieldAsIfTwoSided:
+    case MeshBuildSettingField::DistanceFieldResolutionScale:
     case MeshBuildSettingField::RecomputeNormals:
     case MeshBuildSettingField::RecomputeTangents:
     case MeshBuildSettingField::UseMikkTSpace:
@@ -153,6 +153,10 @@ bool IsPreservedMeshBuildSetting(MeshBuildSettingField field) noexcept {
 
 bool IsPreservedSkinnedMeshBuildSetting(MeshBuildSettingField field) noexcept {
     switch (field) {
+    // 거리장과 카드는 정적 메시만 만든다(Renderer 37.5a·37.5e절).
+    case MeshBuildSettingField::GenerateDistanceFieldAsIfTwoSided:
+    case MeshBuildSettingField::DistanceFieldResolutionScale:
+    case MeshBuildSettingField::MaxRadiaMeshCards:
     case MeshBuildSettingField::BuildScale:
     case MeshBuildSettingField::GenerateLightmapUVs:
     case MeshBuildSettingField::MinLightmapResolution:

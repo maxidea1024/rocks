@@ -1,0 +1,41 @@
+// Polyte 인스턴스 culling이다(엔진 셰이더 타입 PolyteInstanceCullCompute — Docs/Design/Polyte 5.4절, UE
+// NaniteInstanceCulling.usf). CPU 가시성이 고른 후보마다 thread 하나로 상자를 보고 뿌리 노드를 넣는다. Main에서 가려진
+// 것은 보류 목록에 두고 Post가 그 목록을 다시 본다.
+#include "/Engine/Private/Polyte/PolyteCull.rsh"
+
+[numthreads(64, 1, 1)]
+void PolyteInstanceCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, PolyteCullGroupSize);
+    const bool post = PolyteIsPost();
+    const uint count = post ? polyteState.Load(PolyteStatePostInstances * 4u) : PolyteCull.polyteControl.y;
+    if (index < count) {
+        const uint offset = index * (PolyteCandidateWords * 4u);
+        const uint2 candidate = post ? polytePostInstances.Load2(offset) : polyteCandidates.Load2(offset);
+        PolyteItem item;
+        item.row = candidate.x;
+        item.target = 0u;
+        item.view = candidate.y;
+        const uint base = (item.row & PolyteRowMask) * GpuSceneInstanceFloat4Count;
+        const uint meshRow = (uint)polyteScene[base + GpuSceneWorldOffsetFloat4].z;
+        const uint2 mesh = meshRow != 0u ? polyteMeshes[max(meshRow, 1u) - 1u].xy : uint2(0u, 0u);
+        // 깊이가 0이면 아직 올라오지 않았다.
+        if (mesh.y != 0u) {
+            const PolyteView view = LoadPolyteView(item.view);
+            const PolyteBoxTest box =
+                TestPolyteBox(item, view, LoadPolyteObject(item.row & PolyteRowMask, false),
+                              LoadPolyteCamera(item.view, view.flags, false),
+                              polyteScene[base + GpuSceneBoundsCenterFloat4].xyz,
+                              polyteScene[base + GpuSceneBoundsExtentFloat4].xyz);
+            if (box.visible && !box.occluded) {
+                uint instances = 0u;
+                polyteState.InterlockedAdd(PolyteStateInstances * 4u, 1u, instances);
+                item.target = mesh.x | (PolyteItemAllChildren << PolyteItemChildShift);
+                PushPolyteNode(item, post);
+            } else if (box.occluded && !post) {
+                uint at = 0u;
+                polyteState.InterlockedAdd(PolyteStatePostInstances * 4u, 1u, at);
+                polytePostInstances.Store2(at * (PolyteCandidateWords * 4u), candidate);
+            }
+        }
+    }
+}

@@ -239,6 +239,39 @@ TEST(MeshTypeHooks_StaticMeshComplexCollisionDependency) {
     CHECK(count == 0);
 }
 
+// 거리장 대체 메시(Renderer 37.5a절)도 다른 패키지면 Build 의존이고, 자신과 같은 패키지의 메시는
+// 아니다.
+TEST(MeshTypeHooks_StaticMeshDistanceFieldDependency) {
+    HookScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle mesh = scene.Make<StaticMesh>(2);
+    const ObjectHandle other = scene.Make<StaticMesh>(3);
+    REQUIRE(!mesh.IsNull() && !other.IsNull());
+    auto sibling = scene.registry->NewObject<StaticMesh>(scene.Access(), TypeIdOf<StaticMesh>(),
+                                                         mesh, "Replacement");
+    REQUIRE(sibling);
+    const struct {
+        ObjectHandle target;
+        usize count;
+    } cases[] = {{ObjectHandle{}, 0}, {other, 1}, {mesh, 0}, {sibling.Value().Handle(), 0}};
+    for (const auto& item : cases) {
+        {
+            auto borrowed = scene.registry->ResolveForWrite<StaticMesh>(scene.Access(), mesh);
+            REQUIRE(borrowed);
+            auto value = borrowed.Value().Get();
+            REQUIRE(value);
+            REQUIRE(scene.registry->SetReference(
+                scene.Access(), mesh, value.Value()->distanceFieldReplacementMesh, item.target));
+        }
+
+        AssetDependencySink sink(scene.allocator);
+        REQUIRE(scene.table.CollectBuildDependencies(*scene.registry, scene.Access(), mesh,
+                                                     TypeIdOf<StaticMesh>(), MeshId(2), sink));
+        REQUIRE(sink.Dependencies().Size() == item.count);
+        CHECK(item.count == 0 || sink.Dependencies()[0].asset == MeshId(3));
+    }
+}
+
 TEST(MeshTypeHooks_SkeletalMeshTags) {
     HookScene scene;
     REQUIRE(scene.ready);

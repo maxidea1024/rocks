@@ -29,6 +29,8 @@ constexpr double PushOffset = 10.0;
 // 끄기 거리 시험의 거리(cm — 모든 cube가 이보다 멀다)다.
 constexpr double FarDisableDistance = 200.0;
 constexpr double VelocityTolerance = 1.0e-4;
+// 깊이 비 허용이다(이동이 화면 평면 안이라 기대 값은 0이다).
+constexpr double DepthRatioTolerance = 1.0e-4;
 constexpr usize PixelChannels = 2;
 
 // 화소의 앞면 위치(y, z)다. 수평 화각 90°라 화면 가장자리가 거리와 같다.
@@ -80,6 +82,23 @@ double Error(const Sample& sample, double x, double y) noexcept {
     return sample.written ? math::Max(math::Abs(sample.x - x), math::Abs(sample.y - y)) : 1.0;
 }
 
+Mat4d VelocityObjectTransform(uint32 index, uint32 step) noexcept {
+    const VelocitySceneObject object = static_cast<VelocitySceneObject>(index);
+    const double moved = Moves(object) ? MoveStep * static_cast<double>(step) : 0.0;
+    return Mat4d::Translation(Vec3d(FaceDistance + CubeHalf, CenterY(object) + moved, 0.0));
+}
+
+void SetVelocityObjectOffset(uint32 index, render::RenderInstanceDesc& desc) noexcept {
+    const VelocitySceneObject object = static_cast<VelocitySceneObject>(index);
+    desc.evaluateWorldPositionOffset = object != VelocitySceneObject::WavingOff;
+    desc.worldPositionOffsetDisableDistance =
+        object == VelocitySceneObject::WavingFar ? FarDisableDistance : 0.0;
+}
+
+// velocity는 화면 이동, depth는 깊이 비와 화소 표시다(VelocitySceneReadback).
+void CheckVelocityScene(const Array<uint8>& velocity, const Array<uint8>& depth, bool limited,
+                        VelocitySceneCheck check) noexcept;
+
 } // namespace
 
 render::ViewDesc MakeVelocitySceneView(render::RenderPath path, uint32 step) noexcept {
@@ -102,18 +121,30 @@ render::ViewDesc MakeVelocitySceneView(render::RenderPath path, uint32 step) noe
     return view;
 }
 
-Mat4d VelocitySceneTransform(VelocitySceneObject object, uint32 step) noexcept {
-    const double moved = Moves(object) ? MoveStep * static_cast<double>(step) : 0.0;
-    return Mat4d::Translation(Vec3d(FaceDistance + CubeHalf, CenterY(object) + moved, 0.0));
+VelocitySceneCase MaterialVelocitySceneCase(bool limited) noexcept {
+    VelocitySceneCase result;
+    result.name = "scene WV";
+    result.id = render::RenderSceneId{59, 1, 0};
+    result.objectCount = VelocitySceneObjectCount;
+    result.transform = &VelocityObjectTransform;
+    result.setup = &SetVelocityObjectOffset;
+    result.offsetLimit = limited ? VelocitySceneOffsetLimit : 0.0f;
+    if (limited) {
+        result.check = [](const VelocitySceneReadback& read, VelocitySceneCheck check) noexcept {
+            CheckVelocityScene(read.velocity, read.velocityDepth, true, check);
+        };
+    } else {
+        result.check = [](const VelocitySceneReadback& read, VelocitySceneCheck check) noexcept {
+            CheckVelocityScene(read.velocity, read.velocityDepth, false, check);
+        };
+    }
+
+    return result;
 }
 
-void SetVelocitySceneOffset(VelocitySceneObject object, render::RenderInstanceDesc& desc) noexcept {
-    desc.evaluateWorldPositionOffset = object != VelocitySceneObject::WavingOff;
-    desc.worldPositionOffsetDisableDistance =
-        object == VelocitySceneObject::WavingFar ? FarDisableDistance : 0.0;
-}
+namespace {
 
-void CheckVelocityScene(const Array<uint8>& velocity, bool limited,
+void CheckVelocityScene(const Array<uint8>& velocity, const Array<uint8>& depth, bool limited,
                         VelocitySceneCheck check) noexcept {
     const usize bytes = static_cast<usize>(VelocitySceneSize.x) *
                         static_cast<usize>(VelocitySceneSize.y) * PixelChannels * sizeof(uint16);
@@ -196,6 +227,45 @@ void CheckVelocityScene(const Array<uint8>& velocity, bool limited,
     printf("    scene WV %s: depth offset error %.6f\n", run, pushedError);
     check(pushedError <= VelocityTolerance,
           "scene WV pixel depth offset moves both positions of the velocity");
+
+    // 화소 애니메이션: 서 있어도 velocity 0을 쓴다. 깊이 비는 모든 cube가 0이고(카메라와의 거리가
+    // 바뀌지 않는다) 표시는 이 cube에만 있다. 쓰지 않은 화소는 둘 다 0이다.
+    const IntVec2 animated = PixelAt(CenterY(VelocitySceneObject::Animated), 0.0);
+    const double animatedError = Error(VelocityAt(velocity, animated), 0.0, 0.0);
+    check(animatedError <= VelocityTolerance,
+          "scene WV a still mesh with pixel animation writes zero velocity");
+    if (depth.IsEmpty()) {
+        return;
+    }
+
+    check(depth.Size() == bytes, "scene WV velocity depth has the view size");
+    if (depth.Size() != bytes) {
+        return;
+    }
+
+    // 이 cube는 화면 오른쪽 끝이라 앞면보다 왼쪽에 옆면이 보인다. 바로 왼쪽 cube 앞면의 오른쪽
+    // 모서리부터가 이 cube다.
+    const double neighborRight = CenterY(VelocitySceneObject::MovingPushed) + MoveStep + CubeHalf;
+    double depthError = 0.0;
+    uint32 flagged = 0;
+    uint32 misplaced = 0;
+    for (int32 y = 0; y < VelocitySceneSize.y; ++y) {
+        for (int32 x = 0; x < VelocitySceneSize.x; ++x) {
+            const Sample motion = VelocityAt(velocity, IntVec2(x, y));
+            const Sample extra = VelocityAt(depth, IntVec2(x, y));
+            const bool expected = motion.written && FacePosition(x, y).x > neighborRight;
+            depthError = math::Max(depthError, math::Abs(extra.x));
+            flagged += expected ? 1u : 0u;
+            misplaced += extra.y != (expected ? 1.0 : 0.0) ? 1u : 0u;
+        }
+    }
+
+    printf("    scene WV %s: depth ratio error %.6f, animated pixels %u, misplaced flags %u\n", run,
+           depthError, flagged, misplaced);
+    check(depthError <= DepthRatioTolerance && flagged > 0 && misplaced == 0,
+          "scene WV only the animated mesh writes the pixel animation flag");
 }
+
+} // namespace
 
 } // namespace sandbox

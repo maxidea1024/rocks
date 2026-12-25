@@ -130,6 +130,9 @@ struct StaticMeshBuildResult {
     Array<uint32> indices;
     Array<MeshBuildSection> sections;
     MeshBuildBounds bounds;
+    // 축소가 만든 오차(cm)다(ReduceStaticMeshLod — UE FStaticMeshLODResources MaxDeviation). 줄이지
+    // 않은 LOD는 0이다.
+    float maxDeviation = 0.0f;
     // 경고다(값 정리 NonFiniteAttribute·UvOutOfRange, UnsupportedSetting, NegativeBuildScale,
     // MaterialSlotFallback — 이 순서로 붙는다).
     Array<MeshDiagnostic> warnings;

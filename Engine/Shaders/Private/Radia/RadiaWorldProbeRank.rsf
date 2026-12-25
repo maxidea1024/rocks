@@ -1,0 +1,15 @@
+// 이번 갱신에 쓰는 probe의 비용을 급한 정도마다 더한다(엔진 셰이더 타입 RadiaWorldProbeRankCompute — Docs/Design/Renderer
+// 37.5n절 5, UE LumenRadianceCache.usf의 우선순위 히스토그램). thread 하나가 칸 하나다.
+#include "/Engine/Private/Radia/RadiaWorldProbeRanking.rsh"
+
+[numthreads(64, 1, 1)]
+void RadiaWorldProbeRankCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint number = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (number < RadiaWorldProbeCellCount()) {
+        const RadiaWorldProbeRequest request = RadiaWorldProbeRequestOf(number, false);
+        if (request.wanted) {
+            radiaWorldProbeWorkTarget.InterlockedAdd((RadiaWorldProbeWorkCosts + request.rank) * 4u,
+                                                     RadiaWorldProbeCostOf(request));
+        }
+    }
+}

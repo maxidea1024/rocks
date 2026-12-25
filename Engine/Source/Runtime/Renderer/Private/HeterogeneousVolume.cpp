@@ -65,6 +65,20 @@ float ReferenceCacheBias(const Vec3& boundsExtent,
     return voxel.Length() * cache.voxelBias;
 }
 
+// 셰이더 DecodeEqualAreaOctahedral과 같은 구의 방향이다([0, 1]², 같은 넓이는 같은 입체각).
+Vec3 EqualAreaDirection(float u, float v) noexcept {
+    const float x = u * 2.0f - 1.0f;
+    const float y = v * 2.0f - 1.0f;
+    const float signedDistance = 1.0f - (math::Abs(x) + math::Abs(y));
+    const float radius = 1.0f - math::Abs(signedDistance);
+    const float turn = (math::Abs(y) - math::Abs(x)) / math::Max(radius, 1.0e-7f) + 1.0f;
+    const float phi = math::Pi<float> * 0.25f * turn;
+    const float planar = radius * math::Sqrt(math::Max(2.0f - radius * radius, 0.0f));
+    return Vec3(planar * PlatformMath::Cos(phi) * (x < 0.0f ? -1.0f : 1.0f),
+                planar * PlatformMath::Sin(phi) * (y < 0.0f ? -1.0f : 1.0f),
+                (signedDistance < 0.0f ? -1.0f : 1.0f) * (1.0f - radius * radius));
+}
+
 bool LightKindEnabled(const HeterogeneousVolumeSettings& settings, RenderLightKind kind) noexcept {
     switch (kind) {
     case RenderLightKind::Directional:
@@ -294,6 +308,8 @@ HeterogeneousVolumeReferenceResult EvaluateHeterogeneousVolumeBox(
                         stepSize;
         }
 
+        // 간접광은 방향이 고르므로 위상 함수를 곱한 뒤의 값이다(47.5h절 HV4).
+        radiance += medium.indirect * scattering * transmittance * stepSize;
         transmittance = transmittance * ExpNegative(medium.extinction * stepSize);
         if (BelowEpsilon(transmittance)) {
             transmittance = Vec3(0.0f, 0.0f, 0.0f);
@@ -346,6 +362,27 @@ Vec3 HeterogeneousVolumeReferenceShadowTransmittance(
     }
 
     return transmittance;
+}
+
+float HeterogeneousVolumeReferenceAmbientOcclusion(
+    const Vec3& position, const Vec3& boundsOrigin, const Vec3& boundsExtent,
+    const Vec3& extinction, const HeterogeneousVolumeReferenceShadow& shadow,
+    const HeterogeneousVolumeAmbientOcclusionRays& rays) noexcept {
+    HeterogeneousVolumeReferenceShadow march = shadow;
+    march.distance = rays.distance;
+    march.maxStepCount = rays.maxStepCount;
+    float sum = 0.0f;
+    for (int32 y = 0; y < rays.count.y; ++y) {
+        for (int32 x = 0; x < rays.count.x; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(rays.count.x);
+            const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(rays.count.y);
+            const Vec3 through = HeterogeneousVolumeReferenceShadowTransmittance(
+                position, EqualAreaDirection(u, v), boundsOrigin, boundsExtent, extinction, march);
+            sum += through.x * 0.2126f + through.y * 0.7152f + through.z * 0.0722f;
+        }
+    }
+
+    return sum / static_cast<float>(rays.count.x * rays.count.y);
 }
 
 Vec3 HeterogeneousVolumeReferenceCacheVoxel(
@@ -475,6 +512,21 @@ HeterogeneousVolumeLightingCacheMode(const HeterogeneousVolumeSettings& settings
         math::Clamp(settings.lightingCacheMode, 0, 2));
 }
 
+HeterogeneousVolumeIndirectLighting
+HeterogeneousVolumeIndirectLightingMode(const HeterogeneousVolumeSettings& settings) noexcept {
+    if (!(settings.indirectLighting > 0.0f) ||
+        settings.scalability < HeterogeneousVolumeScalabilityEpic) {
+        return HeterogeneousVolumeIndirectLighting::Off;
+    }
+
+    if (settings.scalability != HeterogeneousVolumeScalabilityCinematic) {
+        return HeterogeneousVolumeIndirectLighting::LightingCache;
+    }
+
+    return static_cast<HeterogeneousVolumeIndirectLighting>(
+        math::Clamp(settings.indirectLightingMode, 0, 2));
+}
+
 HeterogeneousVolumeFogInscattering
 HeterogeneousVolumeFogInscatteringMode(const HeterogeneousVolumeSettings& settings) noexcept {
     if (settings.scalability != HeterogeneousVolumeScalabilityCinematic) {
@@ -592,6 +644,23 @@ float HeterogeneousVolumeLodFactor(float lod, float bias) noexcept {
     return PlatformMath::Pow(2.0f, lod + bias);
 }
 
+namespace {
+
+// 해상도 ÷ 계수(0.125 이상)를 축마다 0 쪽으로 자르고(UE FIntVector(FVector ÷ 계수)) 조명 캐시의
+// 상한에서 자른다.
+IntVec3 DividedResolution(const IntVec3& resolution, float factor) noexcept {
+    const double divisor =
+        static_cast<double>(math::Max(factor, HeterogeneousVolumeLightingCacheMinDownsample));
+    const auto axis = [divisor](int32 size, int32 maximum) noexcept {
+        return math::Clamp(static_cast<int32>(static_cast<double>(size) / divisor), 1, maximum);
+    };
+    return IntVec3(axis(resolution.x, HeterogeneousVolumeLightingCacheMaxXY),
+                   axis(resolution.y, HeterogeneousVolumeLightingCacheMaxXY),
+                   axis(resolution.z, HeterogeneousVolumeLightingCacheMaxZ));
+}
+
+} // namespace
+
 IntVec3
 HeterogeneousVolumeLightingCacheResolution(const RenderHeterogeneousVolumeDesc& volume,
                                            const HeterogeneousVolumeSettings& settings) noexcept {
@@ -601,19 +670,32 @@ HeterogeneousVolumeLightingCacheResolution(const RenderHeterogeneousVolumeDesc& 
 IntVec3 HeterogeneousVolumeLightingCacheResolution(const RenderHeterogeneousVolumeDesc& volume,
                                                    const HeterogeneousVolumeSettings& settings,
                                                    float lod) noexcept {
-    float factor = settings.lightingCacheDownsampleFactor > 0.0f
-                       ? settings.lightingCacheDownsampleFactor
-                       : volume.lightingDownsampleFactor * HeterogeneousVolumeLodFactor(lod, 0.0f);
-    factor = math::Max(factor, HeterogeneousVolumeLightingCacheMinDownsample);
-    // UE FIntVector(FVector ÷ 계수)는 0 쪽으로 자른다.
-    const auto axis = [factor](int32 resolution, int32 maximum) noexcept {
-        const double size = static_cast<double>(resolution) / static_cast<double>(factor);
-        return math::Clamp(static_cast<int32>(size), 1, maximum);
-    };
-    const IntVec3 resolution = HeterogeneousVolumeResolution(volume, settings);
-    return IntVec3(axis(resolution.x, HeterogeneousVolumeLightingCacheMaxXY),
-                   axis(resolution.y, HeterogeneousVolumeLightingCacheMaxXY),
-                   axis(resolution.z, HeterogeneousVolumeLightingCacheMaxZ));
+    const float factor =
+        settings.lightingCacheDownsampleFactor > 0.0f
+            ? settings.lightingCacheDownsampleFactor
+            : volume.lightingDownsampleFactor * HeterogeneousVolumeLodFactor(lod, 0.0f);
+    return DividedResolution(HeterogeneousVolumeResolution(volume, settings), factor);
+}
+
+IntVec3 HeterogeneousVolumeAmbientOcclusionResolution(const RenderHeterogeneousVolumeDesc& volume,
+                                                      const HeterogeneousVolumeSettings& settings,
+                                                      float lod) noexcept {
+    const float factor = math::Clamp(settings.ambientOcclusionDownsampleFactor,
+                                     HeterogeneousVolumeLightingCacheMinDownsample, 32.0f);
+    return DividedResolution(HeterogeneousVolumeResolution(volume, settings),
+                             factor * HeterogeneousVolumeLodFactor(lod, 0.0f));
+}
+
+HeterogeneousVolumeAmbientOcclusionRays
+HeterogeneousVolumeAmbientOcclusionRaysOf(const HeterogeneousVolumeSettings& settings) noexcept {
+    HeterogeneousVolumeAmbientOcclusionRays rays;
+    rays.count = IntVec2(math::Clamp(settings.ambientOcclusionRayCountX, 1, 8),
+                         math::Clamp(settings.ambientOcclusionRayCountY, 1, 8));
+    rays.distance = math::Clamp(settings.ambientOcclusionMaxTraceDistance, 0.0f,
+                                math::Max(settings.maxShadowTraceDistance, 0.0f));
+    rays.maxStepCount =
+        math::Clamp(settings.ambientOcclusionMaxStepCount, 1, math::Max(settings.maxStepCount, 1));
+    return rays;
 }
 
 IntVec3 HeterogeneousVolumeResolution(const RenderHeterogeneousVolumeDesc& volume,

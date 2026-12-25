@@ -13,6 +13,9 @@
 #include <Mesh/Common/VirtualGeometrySettings.h>
 #include <PhysicsAssets/SimpleCollision.h>
 #include <Mesh/StaticMesh/StaticMeshCookedCollision.h>
+#include <Mesh/StaticMesh/StaticMeshCards.h>
+#include <Mesh/StaticMesh/StaticMeshDistanceField.h>
+#include <Mesh/StaticMesh/StaticMeshPolyte.h>
 #include <Mesh/StaticMesh/StaticMeshRenderData.h>
 #include <Mesh/StaticMesh/StaticMeshSourceLod.h>
 #include <Object/ObjectRefs.h>
@@ -57,7 +60,8 @@ public:
 #endif
           materialSlots(allocator), sockets(allocator), simpleCollision(allocator),
           defaultCollision(allocator), minLod(allocator), numStreamedLods(allocator),
-          renderData(allocator), cookedCollision(allocator) {
+          renderData(allocator), cookedCollision(allocator), distanceField(allocator),
+          cards(allocator), polyte(allocator) {
         numStreamedLods.defaultValue = StaticMeshGroupStreamedLods;
     }
 
@@ -81,9 +85,13 @@ public:
     // 복잡 충돌에 쓸 다른 메시다(UE ComplexCollisionMesh — 보존, 물리 쿠킹 단계에서 Build 의존).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Collision")
     ObjectRef<StaticMesh> complexCollisionMesh;
-    // distance field 대체 메시다(UE DistanceFieldReplacementMesh — 보존, GI 단계에서 Build 의존).
+    // 거리장을 만들 다른 메시다(UE DistanceFieldReplacementMesh — Build 의존, Docs/Design/Renderer
+    // 37.5a절). 섹션 값은 이 메시의 같은 번호 섹션을 쓴다. null이면 이 메시로 만든다.
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Build Settings")
     ObjectRef<StaticMesh> distanceFieldReplacementMesh;
+    // 대상 프로파일이 거리장을 끄더라도 이 메시는 만든다(UE bGenerateMeshDistanceField).
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "General Settings")
+    bool generateMeshDistanceField = false;
 #endif
 
     // ---- 저장(쿠킹에도 남음) ----
@@ -114,6 +122,10 @@ public:
     // bounds 확장이다(cm — 확장 bounds는 StaticMeshExtendedBounds가 계산한다).
     ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced) Vec3d positiveBoundsExtension {};
     ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced) Vec3d negativeBoundsExtension {};
+    // 이 거리(cm) 안의 자기 표면은 거리장 그림자를 드리우지 않는다(UE DistanceFieldSelfShadowBias).
+    // 정점을 움직이는 머티리얼의 표면이 움직이지 않는 거리장에 가려질 때 올린다.
+    ROCKS_PROPERTY(Edit, Category = "General Settings", Advanced, Min = 0, Units = "Centimeters")
+    float distanceFieldSelfShadowBias = 0.0f;
     // 최소 LOD·스트리밍 LOD 수다(쿠킹은 대상 프로파일 값 — 5.5.2절 9).
     ROCKS_PROPERTY(Edit, Category = "LOD Settings", DisplayName = "Minimum LOD")
     PerPlatformInt32 minLod;
@@ -124,6 +136,15 @@ public:
     ROCKS_PROPERTY() StaticMeshRenderData renderData;
     // 쿠킹 물리 형상이다(쿠킹 처리기가 채운다 — PhysicsModule 7.1.30절 PH6e3b).
     ROCKS_PROPERTY() StaticMeshCookedCollision cookedCollision;
+    // 표면까지의 부호 있는 거리다(쿠킹 처리기가 채운다 — Docs/Design/Renderer 37.5a절). 만들지
+    // 않았으면 비어 있다.
+    ROCKS_PROPERTY() StaticMeshDistanceField distanceField;
+    // 동적 간접광이 표면을 그려 두는 상자들이다(쿠킹 처리기가 채운다 — Docs/Design/Renderer
+    // 37.5e절). 거리장이 없으면 비어 있다.
+    ROCKS_PROPERTY() StaticMeshCards cards;
+    // 작은 삼각형 묶음의 계층이다(쿠킹 처리기가 채운다 — Docs/Design/Polyte 3장). 있으면
+    // renderData의 LOD 0이 대체 메시다.
+    ROCKS_PROPERTY() StaticMeshPolyte polyte;
 };
 
 // Mesh 모듈 리플렉션 타입 등록은 RegisterMeshTypes(Mesh/MeshBuildSettings.h)다.

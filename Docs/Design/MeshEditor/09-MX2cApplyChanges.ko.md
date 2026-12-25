@@ -68,7 +68,7 @@
 ### 9.5 빌드 묶음(정적 메시)
 
 1. **자리와 조건.** Screen Size 뒤다(S 4110행). 원본이 있는 LOD에만 있다(`hasSource` — UE `IsMeshDescriptionValid`). 이름은 "Build Settings", tag는 `BuildSettings`, 처음에는 접혀 있다.
-2. **행 차례**(S 584–943행): `recomputeNormals`, `recomputeTangents`, `useMikkTSpace`, `computeWeightedNormals`, `removeDegenerates`, `buildReversedIndexBuffer`, `useHighPrecisionTangentBasis`, `useFullPrecisionUVs`, `generateLightmapUVs`, `minLightmapResolution`, `srcLightmapIndex`, `dstLightmapIndex`, `buildScale`, `distanceFieldResolutionScale`, `generateDistanceFieldAsIfTwoSided`, `maxLumenMeshCards`, 그리고 "Apply Changes" 단추다. tag는 필드 도구 이름이다.
+2. **행 차례**(S 584–943행): `recomputeNormals`, `recomputeTangents`, `useMikkTSpace`, `computeWeightedNormals`, `removeDegenerates`, `buildReversedIndexBuffer`, `useHighPrecisionTangentBasis`, `useFullPrecisionUVs`, `generateLightmapUVs`, `minLightmapResolution`, `srcLightmapIndex`, `dstLightmapIndex`, `buildScale`, `distanceFieldResolutionScale`, `generateDistanceFieldAsIfTwoSided`, `maxRadiaMeshCards`, 그리고 "Apply Changes" 단추다. tag는 필드 도구 이름이다.
 3. **칸.** bool은 체크, 정수와 실수는 숫자 칸(필드의 `Min`·`Max`), `buildScale`은 벡터 칸이다.
    - 숫자 칸은 끄는 동안의 값도 모은 값에 바로 쓴다(UE `OnValueChanged`).
    - `buildScale` 성분이 0에 가깝거나(1e-8 이하 — S 1238행) 빌드가 거절할 값이면 받지 않고 칸을 앞 값으로 되돌린다. 빌드의 판정(float 범위, 유한한 역수)은 MeshTools `IsMeshBuildScaleAxisValid` 하나로 나눠 쓴다.
@@ -138,7 +138,7 @@
 
 ### 9.9 축소기 뒤에 할 일(MX2c4)
 
-축소기를 만드는 단계는 이 문서가 아니라 MeshAnimationAssets가 정한다. 담당은 아직 없다.
+정적 메시 축소기는 생겼고 쿠킹이 이미 쓴다([MeshAnimationAssets 5.7절](../MeshAnimationAssets/05-StaticMesh.ko.md), 렌더 세션). 스킨 메시 축소기는 뒤 단계다. 아래를 만드는 단계가 `IsMeshReductionAvailable()`을 참으로 바꾼다.
 
 1. **정적 축소 묶음**(S 1385–1740행): Termination, Percent Triangles, Max Triangles Count, Percent Vertices, Max Vertices Count, Welding Threshold, Base LOD, Apply Changes. 비율은 0–100으로 보인다. Base LOD 상한은 원본이 있으면 그 LOD 번호, 없으면 하나 앞이다.
 2. **LOD 더하기**(SM 5946행 `SetNumSourceModels`): 새 LOD의 `baseLod`는 바로 앞의 직접 만든 LOD이고, 삼각형 비율은 `0.5^(번호 − baseLod)`다. 줄이면 9.8절 3처럼 섹션 정보를 지운다.

@@ -79,7 +79,8 @@ Coverage(2026-11-20, clang source-based — Rocks.Build `Coverage` 구성, Swift
 | 5.2 8단계 buildScale(음수 성분 winding 유지·경고 홀짝, 비균일 역전치, 잘못된 값) | `StaticMeshBuild_NegativeBuildScale`, `StaticMeshBuild_NonUniformScaleNormals`, `StaticMeshBuild_RejectsInvalidInputs` |
 | 5.2 9단계 퇴화 on/off·UE 판정식(일직선 세 점 남김)·용접(속성 하나만 다르면 안 합침) | `StaticMeshBuild_DegenerateTriangles`, `StaticMeshBuild_WeldPositionThreshold`, `StaticMeshBuild_WeldRequiresEveryAttribute` |
 | 5.2 10단계 섹션(묶음 순서·빈 묶음)·슬롯 대응·대체 경고·섹션 정보 | `StaticMeshBuild_SectionsFollowGroups`, `StaticMeshBuild_SlotMatchingAndSectionInfo` |
-| 5.2 11단계 원본 순서 | `StaticMeshBuild_QuadBasics`, `StaticMeshBuild_NgonDiagonalsAreSoft`, `StaticMeshBuild_SectionsFollowGroups` |
+| 5.7절 LOD 축소·정점 순서 | `StaticMeshReduction_*`, `StaticMeshVertexOrder_*`, `StaticMeshCookReduction_*` |
+| 5.2 11단계 전의 빌드 결과는 원본 순서 | `StaticMeshBuild_QuadBasics`, `StaticMeshBuild_NgonDiagonalsAreSoft`, `StaticMeshBuild_SectionsFollowGroups` |
 | 5.2 12단계 bounds·확장 | `StaticMeshBuild_BoundsAndExtension`, `StaticMeshBuild_QuadBasics` |
 | 5.2 결정성(두 번, 호출 전 FTZ, 비정규 중간값) — 스레드 없음(5.4절 13) | `StaticMeshBuild_DeterministicBytes`, `StaticMeshBuild_FuzzSourceMeshes` |
 | n-gon·코너 공유·빈 메시·UV 채널·색 | `StaticMeshBuild_NgonDiagonalsAreSoft`, `StaticMeshBuild_EmptyMeshes`, `StaticMeshBuild_UvChannelsAndColors` |

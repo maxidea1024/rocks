@@ -273,6 +273,7 @@ Result<void> ResolvePipelineSlots(Span<const DeviceShaderCode* const> stages,
                       "that slot as a different kind";
                 break;
             }
+
             case ShaderResourceKind::Sampler: {
                 if (++samplers > MaxStageSamplers) {
                     why = "exceeds MaxStageSamplers samplers in one stage";
@@ -308,6 +309,7 @@ Result<void> ResolvePipelineSlots(Span<const DeviceShaderCode* const> stages,
                       "(<texture>Sampler)";
                 break;
             }
+
             case ShaderResourceKind::StorageBufferRead: {
                 const int32 slot = FindName(names.bufferViews, name);
                 if (slot < 0) {
@@ -324,6 +326,7 @@ Result<void> ResolvePipelineSlots(Span<const DeviceShaderCode* const> stages,
                 why = "is read as a different buffer kind by another stage";
                 break;
             }
+
             case ShaderResourceKind::StorageBufferReadWrite:
             case ShaderResourceKind::StorageImage: {
                 if (stage == ShaderStage::Pixel &&
@@ -483,6 +486,8 @@ PixelShaderType PixelShaderTypeOf(ShaderComponentType component) noexcept {
         return PixelShaderType::Int;
     case ShaderComponentType::Uint:
         return PixelShaderType::Uint;
+    case ShaderComponentType::Uint64:
+        return PixelShaderType::Uint64;
     case ShaderComponentType::None:
         break;
     }

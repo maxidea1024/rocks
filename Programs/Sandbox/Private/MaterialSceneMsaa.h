@@ -112,7 +112,7 @@ bool ExportMsaaSceneFrame(rocks::render::RenderGraph& graph, rocks::render::Pipe
                           const rocks::render::MsaaResolveShaders& unpack,
                           const rocks::render::RendererSceneOutput& forward,
                           const rocks::render::RendererSceneOutput& temporal,
-                          const rocks::IntVec2& size,
+                          const rocks::IntVec2& size, rocks::graphics::Backend backend,
                           rocks::render::RenderHandle (&exported)[MsaaSceneExportCount],
                           bool*& historyCopied) noexcept;
 

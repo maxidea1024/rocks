@@ -1,0 +1,44 @@
+// 이번에 추적할 probe를 고르고 광선 타일을 적는다(엔진 셰이더 타입 RadiaWorldProbeSelectCompute — Docs/Design/Renderer 37.5n절
+// 5, UE LumenRadianceCache.usf의 추적 할당). thread 하나가 칸 하나다. 고른 probe는 같은 갱신에서 추적하므로 칸 표에서 읽을
+// 수 있게 한다.
+#include "/Engine/Private/Radia/RadiaWorldProbeRanking.rsh"
+
+[numthreads(64, 1, 1)]
+void RadiaWorldProbeSelectCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint number = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (number < RadiaWorldProbeCellCount()) {
+        const bool coarseFirst = radiaWorldProbeWorkTarget.Load(RadiaWorldProbeWorkCoarse * 4u) != 0u;
+        const uint last = radiaWorldProbeWorkTarget.Load(RadiaWorldProbeWorkLastRank * 4u);
+        const RadiaWorldProbeRequest request = RadiaWorldProbeRequestOf(number, coarseFirst);
+        bool chosen = request.wanted && request.rank < last;
+        if (request.wanted && request.rank == last) {
+            const uint cost = RadiaWorldProbeCostOf(request);
+            uint spent = 0u;
+            radiaWorldProbeWorkTarget.InterlockedAdd(RadiaWorldProbeWorkLastSpent * 4u, cost, spent);
+            chosen = spent + cost <= radiaWorldProbeWorkTarget.Load(RadiaWorldProbeWorkLastBudget * 4u);
+        }
+
+        if (chosen) {
+            uint trace = 0u;
+            radiaWorldProbeWorkTarget.InterlockedAdd(RadiaWorldProbeWorkTraces * 4u, 1u, trace);
+            radiaWorldProbeTracesTarget.Store2(
+                trace * (RadiaWorldProbeTraceUints * 4u),
+                uint2(PackRadiaWorldProbeCell(request.place),
+                      request.probe | (request.coarse ? RadiaWorldProbeTraceCoarse : 0u)));
+            const uint rays = RadiaWorldProbeRoot.worldProbeGrid.w >> (request.coarse ? 1u : 0u);
+            const uint side = max(rays / RadiaWorldProbeTileRays, 1u);
+            uint firstTile = 0u;
+            radiaWorldProbeWorkTarget.InterlockedAdd(RadiaWorldProbeWorkTiles * 4u, side * side, firstTile);
+            [loop]
+            for (uint tile = 0u; tile < side * side; ++tile) {
+                radiaWorldProbeTilesTarget.Store((firstTile + tile) * 4u,
+                                                 trace | ((tile % side) << RadiaWorldProbeTileXShift) |
+                                                     ((tile / side) << RadiaWorldProbeTileYShift));
+            }
+
+            radiaWorldProbeStateTarget.Store(RadiaWorldProbeTracedAddress(request.probe),
+                                             RadiaWorldProbeRoot.worldProbeUpdate.x);
+            radiaWorldProbeCellsTarget.Store(number * 4u, request.probe);
+        }
+    }
+}

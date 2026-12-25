@@ -26,23 +26,23 @@
 #define GBUFFER_PASS_WRITES_D 0
 #endif
 
-VertexInputVaryings GBufferVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
-    return MeshPassMaterialVertex(input, instanceId);
+MeshPassPixelInput GBufferVertex(MeshPassVertexInput input, uint instanceId : SV_InstanceID) {
+    return MeshPassStageVertex(input, instanceId);
 }
 
-void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
+void GBufferPixel(MeshPassPixelInput varyings, bool isFrontFace : SV_IsFrontFace,
                   out float4 sceneColor : SV_Target0, out float4 gbufferA : SV_Target1,
                   out float4 gbufferB : SV_Target2, out float4 gbufferC : SV_Target3
 #if GBUFFER_PASS_WRITES_D
                   ,
                   out float4 gbufferD : SV_Target4
 #endif
-#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+#if MESH_PASS_WRITES_DEPTH
                   ,
                   out float depth : SV_Depth
 #endif
 ) {
-    MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    MaterialInputs inputs = MeshPassStagePixelInputs(varyings, isFrontFace);
     MeshPassClipMask(inputs);
     // shading model별 범위 규칙(UE SetGBufferForShadingModel — Forward+도 같은 값을 쓴다)이다.
     SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
@@ -52,7 +52,7 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
     surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
     // Eye IrisPlaneNormal 코드(32.10절 RS9b5a — Eye만 D yz에 쓴다)다.
     EvaluateMaterialEyeCodes(inputs, surface);
-#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+#if MESH_PASS_WRITES_DEPTH
     depth = MeshPassApplyPixelDepthOffset(inputs);
 #endif
     // alpha는 0이다(Forward+와 같다 — SSS 분리용 확산 세기는 SSS 모델이 생길 때).

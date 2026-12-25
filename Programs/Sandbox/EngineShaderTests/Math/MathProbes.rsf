@@ -18,6 +18,11 @@
 #include "/Engine/Private/Math/SphericalHarmonics.rsh"
 #include "/Engine/Private/Math/UnitVectorEncoding.rsh"
 #include "/Engine/Private/Math/VectorMath.rsh"
+#include "/Engine/Private/Lighting/RadiaSpecularOcclusion.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionMath.rsh"
+#include "/Engine/Private/Radia/RadiaShortRangeOcclusion.rsh"
+#include "/Engine/Private/Radia/RadiaTranslucencyMath.rsh"
+#include "/Engine/Private/Radia/RadiaWorldProbeMath.rsh"
 #include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
 
 float4 Bool4(bool value) {
@@ -322,6 +327,10 @@ float4 ProbeEncodingFloat(uint f, uint s, uint c) {
             result = float4(DecodeHemiOctahedral(EncodeHemiOctahedral(upper)), 0.0);
         } else if (s == 3u) {
             result = float4(ReconstructNormalZ(ProbeVector(c, 3u).xy * 0.75), 0.0);
+        } else if (s == 5u) {
+            result = float4(DecodeEqualAreaOctahedral(float2(ProbeUnit(c, 4u), ProbeUnit(c, 5u))), 0.0);
+        } else if (s == 6u) {
+            result = float4(DecodeEqualAreaOctahedral(EncodeEqualAreaOctahedral(n)), 0.0);
         } else {
             const uint quantizeBits = Probe.control.w & 0x1fu;
             const uint2 code = uint2(ProbeBits(c, 4u), ProbeBits(c, 5u)) & ((1u << quantizeBits) - 1u);
@@ -459,6 +468,113 @@ float4 ProbeRayFloat(uint s, uint c) {
     return result;
 }
 
+// 0은 칸의 번호와 되돌리기, 급한 정도이고, 1은 구 재투영이다(probe를 가운데에 둔 반지름 2의 구).
+float4 ProbeRadiaWorldProbeFloat(uint s, uint c) {
+    float4 result = float4(0.0, 0.0, 0.0, 0.0);
+    if (s == 0u) {
+        const uint grid = 8u + ProbeBits(c, 0u) % 57u;
+        RadiaWorldProbeCell place;
+        place.cell = uint3(ProbeBits(c, 1u), ProbeBits(c, 2u), ProbeBits(c, 3u)) % grid;
+        place.clipmap = ProbeBits(c, 4u) % RadiaWorldProbeMaxClipmaps;
+        const uint number = RadiaWorldProbeCellNumber(place, grid);
+        const RadiaWorldProbeCell found = RadiaWorldProbeCellOf(number, grid);
+        const RadiaWorldProbeCell unpacked = UnpackRadiaWorldProbeCell(PackRadiaWorldProbeCell(place));
+        const bool sameFound = all(found.cell == place.cell) && found.clipmap == place.clipmap;
+        const bool sameUnpacked = all(unpacked.cell == place.cell) && unpacked.clipmap == place.clipmap;
+        const uint updates = ProbeBits(c, 5u) >> (ProbeBits(c, 6u) & 31u);
+        result = float4(float(number), sameFound ? 1.0 : 0.0, sameUnpacked ? 1.0 : 0.0,
+                        float(RadiaWorldProbeRankOf(updates, place.clipmap)));
+    } else {
+        const RadiaWorldProbeRay ray = ReprojectRadiaWorldProbe(ProbeVector(c, 0u), ProbeDirection(c, 3u), 2.0);
+        result = float4(ray.direction, ray.scale);
+    }
+
+    return result;
+}
+
+// 0은 수평선 두 각의 열린 비율(나누기 전과 다 열린 값)과 방향, 1은 절반 해상도의 texel이 보는 자리다.
+float4 ProbeRadiaOcclusionFloat(uint s, uint c) {
+    float4 result = float4(0.0, 0.0, 0.0, 0.0);
+    if (s == 0u) {
+        const float normalAngle = (ProbeUnit(c, 0u) - 0.5) * Pi;
+        const float low = -ProbeUnit(c, 1u) * (HalfPi - normalAngle);
+        const float high = ProbeUnit(c, 2u) * (HalfPi + normalAngle);
+        result = float4(RadiaHorizonArcs(low, high, normalAngle), RadiaOpenArcs(normalAngle),
+                        RadiaHorizonDirection(low, high, normalAngle));
+    } else {
+        const uint2 texel = uint2(ProbeBits(c, 0u), ProbeBits(c, 1u)) & 0xFFFu;
+        const uint sequence = ProbeBits(c, 2u) & 0xFFFFu;
+        uint seen = 0u;
+        for (uint turn = 0u; turn < 4u; ++turn) {
+            const uint2 jitter = RadiaOcclusionJitter(texel, sequence + turn);
+            seen |= 1u << (jitter.x + jitter.y * 2u);
+        }
+
+        const uint2 first = RadiaOcclusionJitter(texel, sequence);
+        result = float4(float(first.x), float(first.y), float(seen), 0.0);
+    }
+
+    return result;
+}
+
+// 반사 원뿔과 열린 원뿔이 겹치는 정도(두 순서)와, 열린 방향이 반사를 남기는 비율이다.
+float4 ProbeRadiaSpecularConeFloat(uint c) {
+    const float first = ProbeUnit(c, 0u) * Pi;
+    const float second = ProbeUnit(c, 1u) * Pi;
+    const float apart = ProbeUnit(c, 2u) * Pi;
+    const float3 openDirection = ProbeDirection(c, 3u) * ProbeUnit(c, 6u);
+    return float4(RadiaConeOverlap(first, second, apart), RadiaConeOverlap(second, first, apart),
+                  RadiaSpecularVisibility(openDirection, ProbeDirection(c, 7u), ProbeUnit(c, 10u)), 0.0);
+}
+
+// 반사의 식이다: 잡음을 지우는 공간을 오간 빛의 비율, 표본이 맡는 입체각 × pdf, 원뿔의 반각, 네 프레임에 지난 픽셀.
+float4 ProbeRadiaReflectionFloat(uint c) {
+    const float3 radiance = float3(ProbeUnit(c, 0u), ProbeUnit(c, 1u), ProbeUnit(c, 2u)) * 50.0 + 0.01;
+    const float3 kept = FromRadiaDenoiser(ToRadiaDenoiser(radiance)) / radiance;
+    // 반구보다 좁은 원뿔이다.
+    const float pdf = exp2(ProbeUnit(c, 3u) * 16.0) / TwoPi;
+    const float coneAngle = RadiaConeAngleOfPdf(pdf);
+    const uint2 texel = uint2(c & 7u, (c >> 3u) & 7u);
+    uint visited = 0u;
+    [unroll] for (uint frame = 0u; frame < 4u; ++frame) {
+        const uint2 jitter = RadiaReflectionJitter(texel, frame + c);
+        visited |= 1u << (jitter.x + jitter.y * 2u);
+    }
+
+    return float4((kept.x + kept.y + kept.z) / 3.0, RadiaConeSolidAngle(coneAngle) * pdf, coneAngle,
+                  float(visited));
+}
+
+// 간접광 볼륨의 식이다. selector 0은 한쪽으로 치우친 빛과 고른 빛의 확산과 산란, 1은 칸의 배치와 slice의 왕복이다.
+float4 ProbeRadiaTranslucencyFloat(uint s, uint c) {
+    float4 result = float4(0.0, 0.0, 0.0, 0.0);
+    if (s == 0u) {
+        const float3 color = float3(ProbeUnit(c, 0u), ProbeUnit(c, 1u), ProbeUnit(c, 2u)) + 0.05;
+        const float phaseG = ProbeUnit(c, 3u) * 1.8 - 0.9;
+        const float3 toward = ProbeDirection(c, 7u);
+        RadiaTranslucencyLight light;
+        light.average = color;
+        light.moment = ProbeDirection(c, 4u) * (Luminance(color) * ProbeUnit(c, 10u));
+        light.valid = 1.0;
+        RadiaTranslucencyLight even = light;
+        even.moment = float3(0.0, 0.0, 0.0);
+        result = float4(RadiaTranslucencyDiffuse(light, toward).r, RadiaTranslucencyScattering(light, toward, phaseG).g,
+                        RadiaTranslucencyDiffuse(even, toward).b / color.b,
+                        RadiaTranslucencyScattering(even, toward, phaseG).r / color.r);
+    } else {
+        const uint3 cells = uint3(ProbeBits(c, 0u) & 63u, ProbeBits(c, 1u) & 63u, ProbeBits(c, 2u) & 31u) + 1u;
+        const uint3 cell = uint3(ProbeBits(c, 3u) % cells.x, ProbeBits(c, 4u) % cells.y, ProbeBits(c, 5u) % cells.z);
+        const uint2 texel = RadiaTranslucencyTexelOf(cell, cells);
+        const RadiaTranslucencySpot spot = FindRadiaTranslucencySpot(float3(cell) + 0.5, cells);
+        const float2 apart = abs(spot.lower - (float2(texel) + 0.5));
+        const float slice = ProbeUnit(c, 6u) * 32.0;
+        result = float4(all(RadiaTranslucencyCellOf(texel, cells) == cell) ? 1.0 : 0.0, apart.x + apart.y, spot.between,
+                        RadiaTranslucencySliceOf(RadiaTranslucencyDepthOf(slice)) - slice);
+    }
+
+    return result;
+}
+
 float4 MathFloatProbePixel(float4 position : SV_Position) : SV_Target0 {
     const uint f = ProbeFunction();
     const uint s = ProbeSelector();
@@ -495,11 +611,31 @@ float4 MathFloatProbePixel(float4 position : SV_Position) : SV_Target0 {
         return ProbeRandomFloat(f, s, c);
     }
 
+    if (f == ProbeRadiaTranslucency) {
+        return ProbeRadiaTranslucencyFloat(s, c);
+    }
+
     if (f < ProbeRayIntersection) {
         return ProbeSamplingFloat(f, s, c);
     }
 
-    return ProbeRayFloat(s, c);
+    if (f < ProbeRadiaWorldProbe) {
+        return ProbeRayFloat(s, c);
+    }
+
+    if (f < ProbeRadiaOcclusion) {
+        return ProbeRadiaWorldProbeFloat(s, c);
+    }
+
+    if (f < ProbeRadiaSpecularCone) {
+        return ProbeRadiaOcclusionFloat(s, c);
+    }
+
+    if (f < ProbeRadiaReflection) {
+        return ProbeRadiaSpecularConeFloat(c);
+    }
+
+    return ProbeRadiaReflectionFloat(c);
 }
 
 // 공유 모서리 watertight 시험이다: 삼각형 A(p0, p1, p2)와 B(p2, p1, p3)가 모서리 p1–p2를 나눈다. 광선은

@@ -3,6 +3,7 @@
 #include <AssetCooker/CookProcessor.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetKey.h>
+#include <AssetNugget/NuggetScc.h>
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -328,6 +329,38 @@ inline Result<void> ReportWarnings(const CookContext& context, uint32 lodCount,
 
 // 미적중 값을 Put한다(bucket — 기본 mesh, 구성원 하나). 충돌은 NuggetConflict 경고, Put 실패는
 // required일 때만 오류다.
+// 이 에셋 하나의 너겟을 localKey로 찾는다(context.nuggets가 있어야 한다). key는 저장·거부에 쓸 SCC
+// 키다. 못 찾은 것은 성공이고 got.status로 가린다. 오류: required 캐시의 실패, 할당 실패.
+inline Result<void> FindNugget(const CookContext& context, StringView bucket,
+                               const ContentHash& localKey, ContentHash& key,
+                               NuggetCacheGetResult& got) noexcept {
+    const NuggetSccMember member{context.entry->id, localKey};
+    auto made = NuggetSccKey(*context.allocator, Span<const NuggetSccMember>(&member, 1), {});
+    if (!made) {
+        return CookFail(context, AssetDiagnosticCode::None, made.Error());
+    }
+
+    key = made.Value();
+    got = context.nuggets->GetSccMember(bucket, key, context.entry->id);
+    if (got.failed && context.nuggets->IsRequired()) {
+        return CookFail(context, AssetDiagnosticCode::None,
+                        got.error != ErrorCode::None ? got.error : ErrorCode::IoError);
+    }
+
+    return Result<void>::Success();
+}
+
+// 받아들일 수 없는 적중 값을 버린다. 오류: required 캐시의 실패.
+inline Result<void> RejectNugget(const CookContext& context, StringView bucket,
+                                 const ContentHash& key, const NuggetCacheGetResult& got) noexcept {
+    auto rejected = context.nuggets->Reject(bucket, key, got.digest);
+    if (!rejected && context.nuggets->IsRequired()) {
+        return CookFail(context, AssetDiagnosticCode::None, rejected.Error());
+    }
+
+    return Result<void>::Success();
+}
+
 inline Result<void> PutNuggets(const CookContext& context, const ContentHash& key, AssetId asset,
                                Span<NuggetValue> values,
                                StringView bucket = NuggetBucketMesh) noexcept {

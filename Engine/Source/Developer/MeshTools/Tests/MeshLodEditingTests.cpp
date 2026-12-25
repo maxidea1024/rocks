@@ -50,7 +50,7 @@ TEST(MeshLodEditing_BuildSettingsEqual) {
     changed[12].buildScale.z = -1.0;
     changed[13].generateDistanceFieldAsIfTwoSided = true;
     changed[14].distanceFieldResolutionScale = 2.0f;
-    changed[15].maxLumenMeshCards = 13;
+    changed[15].maxRadiaMeshCards = 13;
     changed[16].supportFaceRemap = true;
     for (uint32 index = 0; index < MeshBuildSettingFieldCount; ++index) {
         CHECK(!AreMeshBuildSettingsEqual(changed[index], MeshBuildSettings{}));
@@ -72,12 +72,12 @@ TEST(MeshLodEditing_ApplyWritesOnlyTheGivenLods) {
     changes[0].lod = 2;
     changes[0].build.recomputeNormals = false;
     changes[1].lod = 0;
-    changes[1].build.maxLumenMeshCards = 4;
+    changes[1].build.maxRadiaMeshCards = 4;
     auto applied = ApplyStaticMeshLodSettings(mesh, changes);
     REQUIRE(applied);
     CHECK(applied.Value());
     CHECK(!mesh.sourceLods[2].build.recomputeNormals);
-    CHECK(mesh.sourceLods[0].build.maxLumenMeshCards == 4);
+    CHECK(mesh.sourceLods[0].build.maxRadiaMeshCards == 4);
     CHECK(AreMeshBuildSettingsEqual(mesh.sourceLods[1].build, MeshBuildSettings{}));
     CHECK(mesh.sourceLods[1].reduction.percentTriangles == 0.5f);
     CHECK(SizeOf(mesh, 0) == 1.0f && SizeOf(mesh, 1) == 0.5f && SizeOf(mesh, 2) == 0.25f);

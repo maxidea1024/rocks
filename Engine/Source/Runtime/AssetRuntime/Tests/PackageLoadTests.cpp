@@ -467,5 +467,8 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutUnsupportedFormat));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutDegenerateHull));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeMeshLodBindingUnresolved));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteTooManyMaterials));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteTooLarge));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteUnreducible));
 }
 } // namespace package_load_tests_file

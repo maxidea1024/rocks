@@ -7,6 +7,8 @@
 #include <RenderData/PostDepthOfFieldSettings.h>
 #include <RenderData/PostLensSettings.h>
 #include <RenderData/PostMotionBlurSettings.h>
+#include <RenderData/PostRadiaSettings.h>
+#include <RenderData/PostSuperResolutionSettings.h>
 #include <RenderData/RenderIds.h>
 
 // view 하나의 후처리 설정이다(Docs/Design/Renderer 29.2절 RS6a). 기본값은 UE 5.8
@@ -57,9 +59,19 @@ enum class AntiAliasingMethod : uint8 {
     // tone map 앞 HDR TAA(UE AAM_TemporalAA — Gen 4, r.TemporalAA.Quality 2, 기본
     // MainUpsampling)다. view projection에 jitter가 들어간다.
     TemporalAA = 2,
+    // tone map 앞 temporal super resolution(UE AAM_TSR — 54장)이다. 늘 출력 크기로 만들고 view
+    // projection에 jitter가 들어간다. 장치가 지원하지 않으면 TemporalAA로 그린다. 설정은
+    // PostSettings::superResolution이다.
+    TemporalSuperResolution = 4,
     // tone map 뒤 SMAA 1x(UE AAM_SMAA — 53.8절 FU8)다. 이력이 없다. 품질은 PostSettings::smaa다.
     Smaa = 5
 };
+
+// 이력을 쌓고 투영에 jitter를 넣는 방식인가다(UE IsTemporalAccumulationBasedMethod).
+constexpr bool IsTemporalAntiAliasing(AntiAliasingMethod method) noexcept {
+    return method == AntiAliasingMethod::TemporalAA ||
+           method == AntiAliasingMethod::TemporalSuperResolution;
+}
 
 // render 크기 ≠ 출력 크기일 때 내장 spatial upscale 필터다(값은 UE r.Upscale.Quality와 같다 —
 // 53.8절 FU8). 렌즈 왜곡의 재표본도 이 필터를 쓴다.
@@ -108,7 +120,8 @@ struct PostSmaaSettings {
 };
 
 // TemporalAA 자리의 temporal 업스케일러다(Docs/Design/Renderer 50.2절 D1 — UE plugin
-// r.FidelityFX.FSR3.Enabled·r.NGX.DLSS.Enable 대응). antiAliasing이 TemporalAA일 때만 뜻이 있다.
+// r.FidelityFX.FSR3.Enabled·r.NGX.DLSS.Enable 대응). antiAliasing이 temporal
+// 방식(IsTemporalAntiAliasing)일 때만 뜻이 있다.
 enum class TemporalUpscalerMethod : uint8 {
     // 내장 TAA·TAAU(29.9절)다.
     Builtin = 0,
@@ -117,7 +130,10 @@ enum class TemporalUpscalerMethod : uint8 {
     // NVIDIA DLSS Super Resolution(UP3)이다.
     Dlss = 2,
     // Intel XeSS Super Resolution(UP4)이다.
-    XeSS = 3
+    XeSS = 3,
+    // 엔진의 temporal super resolution(54장)이다. AA 방식이 고르는 값이라 PostSettings에는 쓰지
+    // 않는다(view 검사가 거부한다).
+    SuperResolution = 4
 };
 
 // 외부 업스케일러 품질 모드다(50.2절 D2). Custom이면 화면 비율(render.screen_percentage)이고 그
@@ -262,9 +278,9 @@ struct PostSettings {
     float vignetteIntensity = DefaultVignetteIntensity;
     // 렌즈·필름 효과(51.7절 PP4)다. 기본은 모두 꺼져 있다.
     PostLensSettings lens;
-    // anti-aliasing 방식이다(29.9절 RS6d — UE r.AntiAliasingMethod 2. UE 기본 TSR이 없으므로 TAA가
-    // 기본이고 FXAA는 29.8절 공간 방식이다).
-    AntiAliasingMethod antiAliasing = AntiAliasingMethod::TemporalAA;
+    // anti-aliasing 방식이다(54.10절 TS5e — UE r.AntiAliasingMethod 4). 이력을 쌓는 방식은
+    // ViewDesc::realtimeUpdate인 view만 쓰고, 아닌 view는 FXAA다.
+    AntiAliasingMethod antiAliasing = AntiAliasingMethod::TemporalSuperResolution;
     // TAA가 MainUpsampling인가(29.9절 RS6d2 — UE r.TemporalAA.Upsampling 1, 화면 비율과 무관하게
     // 출력 크기로 쓴다)다. 거짓이면 Main(render 크기, Gaussian jitter) 뒤 spatial upscale이다.
     // 호스트는 CVar render.temporal_aa.upsampling을 준다.
@@ -290,6 +306,9 @@ struct PostSettings {
     float upscaleSharpening = 0.0f;
     // antiAliasing이 Smaa일 때만 쓴다.
     PostSmaaSettings smaa;
+    // antiAliasing이 TemporalSuperResolution일 때만 쓴다(54.1절 — 호스트는 CVar render.tsr.*를
+    // 준다).
+    PostSuperResolutionSettings superResolution;
     // tone map sharpen 세기(UE Sharpen — 0 끔, 1 보통, [0, 10]으로 자른다)다.
     float sharpen = DefaultSharpen;
     // 표시 색 8 bit 양자화 dither(UE BackbufferQuantizationDithering — UE는 끌 수 없고 끄는 값은
@@ -419,6 +438,8 @@ struct PostSettings {
     // 세기 [0, ∞))다. 곱이 View 간접광 배율이다(정적 간접광·반사 capture 몫에 곱한다).
     float indirectLightingColor[3] = {1.0f, 1.0f, 1.0f};
     float indirectLightingIntensity = 1.0f;
+    // GI 방식이 Radia일 때의 설정이다(37.5m절 7).
+    PostRadiaSettings radia;
 
     // PathTracing 설정 기본값(UE FPostProcessSettings
     // PathTracingSamplesPerPixel·PathTracingMaxBounces — Scene.cpp:677–678)이다.

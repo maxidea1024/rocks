@@ -161,6 +161,13 @@
 - **정점.** 카메라 축은 view의 `clipToTranslatedWorld`로 (1, 0, 0)·(0, 1, 0)을 방향 변환한 단위 벡터다. 네 꼭짓점은 실제 3D 점이라 clip 좌표를 그대로 쓴다(근평면은 장치 clip — 화면 펼침 사각형과 달리 CPU 자르기가 없다). 위(카메라 위)가 v0다.
 - **시험.** 단위 시험은 항등 view에서 반 크기 0.1이 NDC ±0.1인지 본다. 장면 X sprite는 반 크기 25 cm(x 300 — 거리 200 cm, 90° 시야 256 픽셀에서 32 × 32 픽셀)로 같은 표본을 쓴다.
 
+#### 39.5c3 sprite 색 배율(개정 721, Strata 요청)
+
+- **근거.** UE `DrawSprite`는 색을 `FLinearColor`로 받아 1보다 큰 값도 그대로 텍스처에 곱한다. billboard의 선택 색이 그렇다: 흰색 + 선택 색 × 세기 × 10(UE/Private/Components/BillboardComponent.cpp의 `ColorToUse`). 8비트 sRGB 색만으로는 이 밝기를 낼 수 없다.
+- **API.** `RenderSimpleSprite::colorScale`(기본 1, 0 이상)은 선형으로 바꾼 색에 곱하는 배율이다. 보내는 쪽은 선형 색을 가장 큰 성분으로 나눈 값을 `color`에, 그 성분을 `colorScale`에 준다. 음수나 유한하지 않은 값이 있는 집합은 거부한다.
+- **범위.** 알파와 masked 판정에는 곱하지 않는다. hit proxy 그림도 쓰지 않는다. 값은 정점 texcoord의 네 번째 성분으로 가므로 정점 크기(36 byte)는 그대로다. 일반 PS와 합성 PS가 같은 식을 쓴다.
+- **표시.** 합성은 표시 대상에 바로 그리므로 SDR에서는 1에서 잘린다(UE와 같다).
+
 #### 39.5d RS13d 세부(개정 339)
 
 RS13d는 둘로 나눈다: **RS13d1** World 디버그 그리기(line batcher·`DebugDraw` 함수·packet 연결), **RS13d2** 시각화 컴포넌트(`ArrowComponent`·`BillboardComponent`·`DrawFrustumComponent` — 편집 수집).

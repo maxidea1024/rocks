@@ -1,0 +1,63 @@
+// 머티리얼 깊이에서 bin마다 셰이딩할 타일의 목록과 간접 인자를 만든다(엔진 셰이더 타입 PolyteTileCountCompute·
+// PolyteTileArgsCompute·PolyteTileListCompute — Docs/Design/Polyte 6.2.2절, UE NaniteShadeBinning.usf). 그룹 하나가 타일
+// 하나다.
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/Polyte/PolyteShading.rsh"
+
+groupshared uint polyteTileBins[PolyteShadingTilePixels];
+
+uint PolyteBinStateOffset(uint bin, uint field) {
+    return (bin * PolyteBinStateWords + field) * 4u;
+}
+
+// 타일의 픽셀을 모두 읽고, 이 thread가 맡을 bin을 준다. bin마다 타일에서 가장 앞선 픽셀 하나만 받는다.
+uint TakePolyteTileBin(uint3 threadId, uint groupIndex) {
+    polyteTileBins[groupIndex] =
+        all(threadId.xy < PolyteShading.polyteShadingRect.zw) ? LoadPolyteShadingBin(threadId.xy) : 0u;
+    GroupMemoryBarrierWithGroupSync();
+    uint bin = polyteTileBins[groupIndex];
+    for (uint earlier = 0u; earlier < groupIndex && bin != 0u; ++earlier) {
+        if (polyteTileBins[earlier] == bin) {
+            bin = 0u;
+        }
+    }
+
+    return bin;
+}
+
+[numthreads(PolyteShadingTileSize, PolyteShadingTileSize, 1)]
+void PolyteTileCountCompute(uint3 threadId : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex) {
+    const uint bin = TakePolyteTileBin(threadId, groupIndex);
+    if (bin != 0u) {
+        polyteBinState.InterlockedAdd(PolyteBinStateOffset(bin, PolyteBinStateCount), 1u);
+    }
+}
+
+[numthreads(PolyteBinArgsGroupSize, 1, 1)]
+void PolyteTileArgsCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint bin = UnwrapDispatchThreadId(groupId, groupIndex, PolyteBinArgsGroupSize);
+    if (bin >= PolyteShading.polyteShadingBins.x) {
+        return;
+    }
+
+    const uint tiles = bin != 0u ? polyteBinState.Load(PolyteBinStateOffset(bin, PolyteBinStateCount)) : 0u;
+    if (tiles != 0u) {
+        uint start = 0u;
+        polyteBinState.InterlockedAdd(PolyteBinStateOffset(0u, PolyteBinStateStart), tiles, start);
+        polyteBinState.Store(PolyteBinStateOffset(bin, PolyteBinStateStart), start);
+    }
+
+    polyteBinArguments.Store4(bin * PolyteBinArgumentWords * 4u, uint4(PolyteShadingTileVertices, tiles, 0u, 0u));
+}
+
+[numthreads(PolyteShadingTileSize, PolyteShadingTileSize, 1)]
+void PolyteTileListCompute(uint3 threadId : SV_DispatchThreadID, uint3 groupId : SV_GroupID,
+                           uint groupIndex : SV_GroupIndex) {
+    const uint bin = TakePolyteTileBin(threadId, groupIndex);
+    if (bin != 0u) {
+        uint written = 0u;
+        polyteBinState.InterlockedAdd(PolyteBinStateOffset(bin, PolyteBinStateWritten), 1u, written);
+        const uint start = polyteBinState.Load(PolyteBinStateOffset(bin, PolyteBinStateStart));
+        polyteTileList.Store((start + written) * 4u, groupId.x | groupId.y << PolyteShadingTileShift);
+    }
+}
