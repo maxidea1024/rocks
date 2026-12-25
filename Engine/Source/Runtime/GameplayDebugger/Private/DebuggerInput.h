@@ -48,7 +48,7 @@ struct DebuggerKeyBinding {
 //   keys.Read(input, now, holdSeconds, isActive, bindings);
 //   for (const DebuggerRequest& request : keys.Requests()) { ... }
 //   keys.ClearRequests();
-class DebuggerInput {
+class ROCKS_GAMEPLAYDEBUGGER_API DebuggerInput {
 public:
     explicit DebuggerInput(Allocator& allocator) noexcept;
 

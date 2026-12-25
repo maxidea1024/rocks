@@ -24,11 +24,15 @@
 
 - 켜졌는지, 대상 Actor, 줄 번호(항목이 열을 넘을 때), 항목 객체와 켠 항목, 보고서.
 
+모듈의 GameInstance Subsystem이 World가 열릴 때 디버거를 게임과 항목의 목록에 잇고, 닫힐 때 끊는다. 게임 없이 만든 World에서는 `Connect`를 직접 부른다. 키와 거리 같은 설정도 이을 때 읽는다.
+
+입력은 받는 대로 요청으로 모으고, 일은 LateUpdate에서 한다. 입력을 받는 동안에는 PlayerController를 빌려 쓰고 있어 읽을 수 없다.
+
 플레이어가 World에서 나가면 상태를 버린다. 대상이 사라지거나 파괴 대기가 되면 대상만 비운다. 마지막 대상의 이름은 머리 줄에 `(destroyed)`와 함께 남긴다.
 
 처음 켤 때 항목 객체를 만든다. 켜지 않는 게임은 키 하나를 보는 비용만 든다. 끄면 보고서를 비우고 객체는 남긴다. 다시 켜면 보던 상태로 돌아온다.
 
-**모으기**(1.4절)의 문맥 `GameplayDebuggerContext`는 World, 플레이어의 PlayerController, 대상(없을 수 있다), 시점(자리와 방향)이다. 항목은 World를 고치지 않는다. 값을 읽는 함수만 부른다.
+**모으기**(1.4절)의 문맥 `GameplayDebuggerContext`는 World, 플레이어의 PlayerController, 대상(없을 수 있다), 시점(자리와 방향)이다. 항목은 World를 고치지 않는다. 값을 읽는 함수만 부른다. 항목이 불리는 동안 디버거를 고치는 함수는 `WrongContext`다.
 
 ## 3.3 대상 고르기
 
@@ -68,7 +72,7 @@ Result<void> PlayerController::AddInputInterceptor(PlayerInputInterceptor& inter
 
 UI가 입력을 가진 동안(`InputModeUiOnly`)에는 PlayerController에 입력이 오지 않으므로 디버거도 받지 않는다. UE와 같다. 그때는 명령을 쓴다.
 
-항목이 받는 키가 본체의 키나 다른 항목의 키와 같으면 먼저 등록한 쪽이 받고, 처음 켤 때 Warning을 한 번 남긴다. Shift, Ctrl, Alt가 다르면 다른 키다.
+항목이 받는 키가 본체의 키와 같으면 본체가 받는다. 다른 항목의 키와 같으면 자리가 앞선 항목이 받는다. 받지 못한 키는 항목을 만들 때 Warning을 남긴다. 항목끼리는 Shift, Ctrl, Alt가 다르면 다른 키다.
 
 ## 3.5 화면
 
@@ -109,6 +113,8 @@ UI가 입력을 가진 동안(`InputModeUiOnly`)에는 PlayerController에 입�
 
 - 키는 이름으로 적는다(`ParseInputKey`). 모르는 이름이면 그 층을 얹지 않고 Warning이다.
 - 항목을 켜고 끄면 기본과 다른 것만 사용자 설정에 적고 저장한다. 설정 문맥이 없는 World(시험)는 적지 않는다.
+- 저장은 두 프레임에 걸친다. 설정 문맥은 프레임의 시작에 값을 맞추고, 파일에는 맞춘 값만 쓰기 때문이다. World가 끝나면 남은 것을 바로 쓴다.
+- 적재되지 않은 모듈의 항목도 이름을 그대로 남긴다.
 - 저장에 실패하면 Warning을 한 번 남기고 계속한다. 화면의 상태는 바뀐 대로다.
 
 ## 3.8 시험

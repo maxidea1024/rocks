@@ -75,6 +75,12 @@ TEST(GameplayDebuggerCatalog_RejectsBadNames) {
         MakeGameplayDebuggerCategoryType<PlainCategory>("new")};
     const GameplayDebuggerCategoryType unnamed[] = {
         MakeGameplayDebuggerCategoryType<PlainCategory>("")};
+    // 이름은 설정의 쉼표 목록에 적힌다.
+    const GameplayDebuggerCategoryType spaced[] = {
+        MakeGameplayDebuggerCategoryType<PlainCategory>("Two Words")};
+    GameplayDebuggerCategoryType outside[] = {
+        MakeGameplayDebuggerCategoryType<PlainCategory>("Outside")};
+    outside[0].slot = GameplayDebuggerMaxSlots;
     GameplayDebuggerCategoryType empty[1];
     empty[0].name = "Empty";
     SystemAllocator allocator;
@@ -83,6 +89,8 @@ TEST(GameplayDebuggerCatalog_RejectsBadNames) {
     CHECK(catalog.Add("Two", Types(same)).Error() == ErrorCode::AlreadyExists);
     CHECK(catalog.Add("Two", Types(twice)).Error() == ErrorCode::AlreadyExists);
     CHECK(catalog.Add("Two", Types(unnamed)).Error() == ErrorCode::InvalidArgument);
+    CHECK(catalog.Add("Two", Types(spaced)).Error() == ErrorCode::InvalidArgument);
+    CHECK(catalog.Add("Two", Types(outside)).Error() == ErrorCode::InvalidArgument);
     CHECK(catalog.Add("Two", Types(empty)).Error() == ErrorCode::InvalidArgument);
     Array<GameplayDebuggerCategoryType> types(allocator);
     REQUIRE(catalog.Collect(types));

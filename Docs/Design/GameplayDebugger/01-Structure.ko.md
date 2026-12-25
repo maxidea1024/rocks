@@ -51,8 +51,8 @@ class HealthCategory final : public GameplayDebuggerCategory {
 
 | 설명의 칸 | 뜻 | UE |
 |---|---|---|
-| `name` | 화면과 명령에 쓰는 이름 | `CategoryName` |
-| `slot` | 숫자 키 자리. 음수면 빈 자리를 준다 | `SlotIdx` |
+| `name` | 화면, 명령, 사용자 설정에 쓰는 이름. 영어 글자, 숫자, 밑줄만 쓴다 | `CategoryName` |
+| `slot` | 숫자 키 자리(0–99). 음수거나 다른 항목이 먼저 받았으면 빈 자리를 준다 | `SlotIdx` |
 | `enabledByDefault` | 처음부터 켜짐 | `EGameplayDebuggerCategoryState` |
 | `needsTarget` | 대상이 있을 때만 부르고 보인다(기본 참) | `bShowOnlyWithDebugActor` |
 | `showsName` | 이름 줄을 보인다(기본 참) | `bShowCategoryName` |
