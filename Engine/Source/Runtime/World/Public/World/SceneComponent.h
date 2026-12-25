@@ -224,6 +224,14 @@ public:
     // 회전)이면 성분마다 따로 구한 값이고 shear는 버린다. 실패하지 않는다.
     Transform WorldTransformOrComponents() const noexcept;
 
+    // 부모 socket 기준의 상대 변환이다. 앵커가 있으면 곱한 값이다(없으면 RelativeTransform()).
+    // 앵커를 모르는 쪽에 보낼 때 쓴다. 나눌 수 없으면 성분별 값이다.
+    Transform AttachedTransform() const noexcept;
+
+    // 이 component에 placement대로 붙은 것의 월드 변환이다(parent는 보지 않는다). 붙이지 않고
+    // 자리만 구한다. 나눌 수 없으면 성분별 값이다.
+    Transform WorldTransformOfAttached(const ReceivedPlacement& placement) const noexcept;
+
     // 월드 회전이다(UE GetComponentQuat): 부모 사슬의 상대 회전과 부착 socket 회전을 합성한다(부모
     // × socket × 상대 — UE FTransform 합성, scale·shear와 무관). absoluteRotation이면 상대
     // 회전이다. 행렬 분해(TryWorldTransform)와 달리 shear·0 scale·반사에서도 UE와 같은 값이다

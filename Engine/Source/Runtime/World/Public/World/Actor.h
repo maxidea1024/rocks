@@ -560,7 +560,8 @@ public:
     // --- 복제(Docs/Design/GameNetworking 6.23절) ---
     // 바꾸는 함수는 서버에서 부른다. 서버에서 받은 Actor에 부르면 InvalidArgument이고 경고를
     // 남긴다. 서버와 클라이언트가 함께 도는 코드에서는 HasAuthority로 가른다. World 밖이면
-    // SetReplicated만 되고 나머지는 InvalidArgument, 파괴 대기면 Destroyed다.
+    // SetReplicated와 SetReplicateTransform만 되고 나머지는 InvalidArgument, 파괴 대기면
+    // Destroyed다.
 
     // 복제 설정이다. 클래스 기본값은 생성자가 PrimaryReplication으로 정한다.
     const ActorReplication& Replication() const noexcept {
@@ -572,6 +573,18 @@ public:
     // 클라이언트에 남겨 둔 것이 있으면 둘이 된다. 변경을 듣는 쪽을 부르다 실패하면 값은 바뀐 채
     // 오류를 돌려준다.
     Result<void> SetReplicated(bool replicated) noexcept;
+
+    // 서버의 위치를 클라이언트가 따라가게 할지 정한다(UE AActor::SetReplicateMovement). 끄면
+    // 클라이언트는 그때의 자리를 받고 그 뒤로는 스스로 움직인다. 나중에 들어온 접속자도 지금 자리에
+    // 만든다. 클라이언트에서 저마다 도는 장식이나 발사체에 쓴다.
+    //
+    // 바꿀 때마다 이 Actor의 모든 복제 필드가 처음부터 다시 간다. 자주 바꾸지 않는다. 짧은 동안
+    // 되풀이하면 앞에 보낸 것이 확인될 때까지 이 Actor의 복제가 잠시 멈춘다. 오류는
+    // SetReplicated와 같다.
+    //
+    // 사용 예:
+    //   (void)SetReplicateTransform(false);
+    Result<void> SetReplicateTransform(bool replicated) noexcept;
 
     // 복제를 끝낸다(UE AActor::TearOff). keepOnClients가 참이면 클라이언트는 지금 모습의 Actor를
     // 갖고 있고 서버는 더 보내지 않는다. 거짓이면 클라이언트에서도 지운다. 복제하지 않는 Actor면

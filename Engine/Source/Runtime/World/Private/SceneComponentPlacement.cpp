@@ -13,6 +13,55 @@
 
 // 배치의 표시와 서버에서 받은 배치다(Docs/Design/EngineRuntime 44.15절, 게임 네트워킹 6d장).
 namespace rocks {
+namespace {
+
+// child 먼저, parent 나중에 적용하는 변환의 성분별 합성이다. 축에 맞지 않은 크기의 일그러짐은
+// 버린다.
+Transform ComposeByParts(const Transform& child, const Transform& parent) noexcept {
+    Transform world;
+    world.rotation = parent.rotation * child.rotation;
+    world.scale = child.scale * parent.scale;
+    world.translation =
+        parent.rotation.RotateVector(parent.scale * child.translation) + parent.translation;
+    return world;
+}
+
+Transform ComposeExactly(const Transform& child, const Mat4d& parent,
+                         const Transform& parentParts) noexcept {
+    auto exact = Transform::TryFromMatrix(child.ToMatrix() * parent);
+    return exact ? exact.Value() : ComposeByParts(child, parentParts);
+}
+
+} // namespace
+
+Transform SceneComponent::AttachedTransform() const noexcept {
+    if (!anchored_ || !HasWorld()) {
+        return relative_;
+    }
+
+    const ComponentAnchorFrame* frame = GetWorld().FindComponentAnchorFrame(Handle());
+    const Transform anchor = AnchorTransform();
+    const Mat4d matrix = frame != nullptr ? frame->matrix * anchor.ToMatrix() : anchor.ToMatrix();
+    Transform placed =
+        ComposeExactly(relative_, matrix, ComposeByParts(AnchorFrameComponents(), anchor));
+    placed.translation = absoluteLocation_ ? relative_.translation : placed.translation;
+    placed.rotation = absoluteRotation_ ? relative_.rotation : placed.rotation;
+    placed.scale = absoluteScale_ ? relative_.scale : placed.scale;
+    return placed;
+}
+
+Transform
+SceneComponent::WorldTransformOfAttached(const ReceivedPlacement& placement) const noexcept {
+    auto local = GetSocketTransform(placement.socket, TransformSpace::Component);
+    const Transform socket = local ? local.Value() : Transform::Identity();
+    Transform world = ComposeExactly(placement.transform, socket.ToMatrix() * WorldMatrix(),
+                                     ComposeByParts(socket, WorldTransformOrComponents()));
+    world.translation =
+        placement.absoluteLocation ? placement.transform.translation : world.translation;
+    world.rotation = placement.absoluteRotation ? placement.transform.rotation : world.rotation;
+    world.scale = placement.absoluteScale ? placement.transform.scale : world.scale;
+    return world;
+}
 
 void SceneComponent::OnPlacementMarked(bool fromParent) noexcept {
     if (!HasWorld()) {

@@ -91,6 +91,16 @@ Result<void> World::TakeMovedActors(Array<MovedActor>& out) noexcept {
     return Result<void>::Success();
 }
 
+bool World::TakeActorTeleport(ObjectHandle actor) noexcept {
+    ActorRecord* record = FindActorRecord(actor);
+    const bool teleported = record != nullptr && record->teleported;
+    if (teleported) {
+        record->teleported = false;
+    }
+
+    return teleported;
+}
+
 Result<void> World::TakeRerootedActors(Array<ObjectHandle>& out) noexcept {
     out.Clear();
     usize count = rerootedActors_.Size();

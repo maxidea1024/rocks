@@ -846,6 +846,9 @@ public:
     // 지난번 뒤로 움직인 Actor를 꺼내고 비운다. 파괴 대기인 것도 준다. 오류: OutOfMemory(적은 것은
     // 그대로 남는다).
     Result<void> TakeMovedActors(Array<MovedActor>& out) noexcept;
+    // 아직 꺼내지 않은 순간이동이 있었는지 돌려주고 그것만 지운다. actor 하나를 먼저 읽을 때
+    // 쓴다(복제를 끝낼 때).
+    bool TakeActorTeleport(ObjectHandle actor) noexcept;
 
     // 아직 끝내지 않은 actor(SpawnActorDeferred)의 Spawn 위치를 월드 값으로 정한다.
     // FinishSpawning이 루트에 쓴다. 루트를 나중에 만드는 Actor도 같다. 오류: 이 World에 없는
@@ -3676,6 +3679,8 @@ private:
     Result<ActorRecord*> FindReplicationRecord(ObjectHandle actor) noexcept;
     // 함께 복제할 객체의 목록에서 이미 없어진 것을 빼고 SubobjectRemoved를 알린다.
     void DropLostSubobjects(ObjectHandle actor) noexcept;
+    // 이쪽에서 actor의 복제 설정을 바꿔도 되는지다. 오류는 FindReplicationRecord와 같다.
+    Result<void> CheckActorReplicationChange(ObjectHandle actor) noexcept;
     // Actor의 같은 이름 함수가 부른다.
     Result<void> SetActorReplicated(ObjectHandle actor, bool replicated) noexcept;
     Result<void> StopActorReplication(ObjectHandle actor, bool keepOnClients) noexcept;
