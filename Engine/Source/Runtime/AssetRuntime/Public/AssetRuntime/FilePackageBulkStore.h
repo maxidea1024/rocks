@@ -4,6 +4,7 @@
 #include <AssetRuntime/BulkStore.h>
 #include <AssetRuntime/PackageReader.h>
 #include <AssetRuntime/PackageWriter.h>
+#include <AssetRuntime/UnsavedBulkSpill.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
@@ -135,7 +136,8 @@ private:
 
 // 에디터 패키지의 파일 bulk 저장소다(7.1절 15). 파일 핸들을 쥐지 않고 경로·로드 지문·entry 표를
 // 쥐며, entry를 처음 읽을 때 캐시로 파일을 열어(지문 대조) 저장 byte를 읽고 crc32·압축 해제·
-// SHA-256을 확인한 raw byte를 보관한다. 저장하지 않은 bulk(AddUnsaved)는 메모리에만 있다.
+// SHA-256을 확인한 raw byte를 보관한다. 저장하지 않은 bulk(AddUnsaved)는 메모리에 있고, 메모리
+// 상한을 넘으면 UnsavedBulkSpill의 임시 파일에 있다(7.1절 28).
 //
 // 저장(5.5절 7): writer의 bulk source로 쓴다(ReadBulk). 성공 뒤 Rebind로 새 파일 entry에 다시
 // 잇는다(객체의 BulkDataRef는 그대로).
@@ -144,8 +146,11 @@ private:
 class ROCKS_ASSETRUNTIME_API FilePackageBulkStore final : public PackageBulkStore,
                                                           public PackageBulkSource {
 public:
-    // cache는 이 저장소보다 오래 살아야 한다(소멸할 때 자기 경로의 캐시 핸들을 닫는다).
-    FilePackageBulkStore(Allocator& allocator, PackageFileCache& cache) noexcept;
+    // cache는 이 저장소보다 오래 살아야 한다(소멸할 때 자기 경로의 캐시 핸들을 닫는다). spill이
+    // 있으면 저장하지 않은 bulk를 거기에 세고 상한을 넘는 것은 임시 파일에 둔다(이 저장소보다 오래
+    // 살아야 한다). null이면 언제나 메모리에 둔다.
+    FilePackageBulkStore(Allocator& allocator, PackageFileCache& cache,
+                         UnsavedBulkSpill* spill = nullptr) noexcept;
     ~FilePackageBulkStore() override;
     FilePackageBulkStore(const FilePackageBulkStore&) = delete;
     FilePackageBulkStore& operator=(const FilePackageBulkStore&) = delete;
@@ -159,14 +164,20 @@ public:
     Result<Span<const uint8>> Read(const BulkDataRef& ref,
                                    AssetDiagnostic* failure = nullptr) noexcept override;
     Result<Span<const uint8>> ReadBulk(const BulkDataRef& ref) noexcept override;
+    // 이미 푼 raw가 있으면 그것을, 없으면 scratch에 풀어 준다(저장소에 남기지 않는다). 오류는
+    // Read와 같다.
+    Result<Span<const uint8>> ReadTransientBulk(const BulkDataRef& ref,
+                                                Array<uint8>& scratch) noexcept override;
     // 파일 entry나 실행 취소용으로 남긴 bulk(23장)의 저장 byte를 읽는다(12.12절 저장 byte 재사용 —
     // CRC 확인은 writer가 한다). span은 다음 ReadStoredBulk·Rebind까지 유효하다. 오류: 메모리에만
     // 있는 bulk·연결 없음 NotFound, 없는 id NotFound, 크기·SHA-256이 다른 ref TypeMismatch, 캐시
     // 열기·읽기 오류, 할당 실패.
     Result<PackageStoredBulk> ReadStoredBulk(const BulkDataRef& ref) noexcept override;
 
-    // 저장하지 않은 bulk를 더하고 그 ref(최상위 bit id)를 준다. SHA-256을 이때 계산한다. 오류:
-    // id 소진 CapacityExceeded, 할당 실패(raw는 실패해도 소비된다).
+    // 저장하지 않은 bulk를 더하고 그 ref(최상위 bit id)를 준다. SHA-256을 이때 계산한다. 메모리
+    // 합이 UnsavedBulkSpill의 상한을 넘으면 raw를 임시 파일에 쓰고 놓는다. 오류: id 소진
+    // CapacityExceeded, 임시 파일 쓰기 실패(UnsavedBulkSpill::Write — 메모리에 두는 것으로 바꾸지
+    // 않는다), 할당 실패(raw는 실패해도 소비된다).
     Result<BulkDataRef> AddUnsaved(Array<uint8>&& raw) noexcept;
 
     // 저장하지 않은 bulk(AddUnsaved·CopyFrom이 둔 것)를 표에서 빼고 raw를 놓는다(레벨 사본 모드가
@@ -212,8 +223,8 @@ public:
     void CommitRebind(BulkRebindPlan& plan) noexcept;
 
     // 아직 읽지 않은 entry를 모두 읽어 메모리로 두고 파일과의 연결(경로·캐시 핸들)을 끊는다(이동·
-    // 삭제 전 — 7.1절 6, UE ResetLoaders). 오류: Read의 오류(그때까지 읽은 것은 남고 연결은
-    // 그대로).
+    // 삭제 전 — 7.1절 6, UE ResetLoaders). 메모리 상한을 넘으면 AddUnsaved처럼 임시 파일로 옮긴다.
+    // 오류: Read의 오류, 임시 파일 쓰기 실패(그때까지 읽은 것은 남고 연결은 그대로).
     Result<void> Detach(AssetDiagnostic* failure = nullptr) noexcept;
 
     // ref가 가리키는 현재 파일 entry의 id다(메모리에만 있으면 0 — 진단용). 오류: 없는 id NotFound.
@@ -241,7 +252,16 @@ private:
     struct Slot;
 
     Result<Slot*> FindSlot(const BulkDataRef& ref) noexcept;
+    // slot의 raw를 out에 읽는다(임시 파일·쥔 저장 byte·패키지 파일 중 있는 곳에서 — 저장소는
+    // 그대로).
+    Result<void> Decode(const Slot& slot, Array<uint8>& out,
+                        AssetDiagnostic* failure) const noexcept;
     Result<void> Load(Slot& slot, AssetDiagnostic* failure) noexcept;
+    // raw를 slot에 둔다: 상한 안이면 메모리에, 넘으면 임시 파일에. 실패하면 slot은 그대로다.
+    Result<void> Keep(Slot& slot, Array<uint8>&& raw) noexcept;
+    // slot이 센 메모리 합과 임시 파일을 놓는다(raw 배열은 건드리지 않는다).
+    void ReleaseHeld(Slot& slot) noexcept;
+    void ReleaseSpilled(Slot& slot) noexcept;
     // 파일 entry slot의 저장 byte를 파일에서 out으로 읽는다(CRC는 보지 않는다).
     Result<void> ReadStored(const Slot& slot, Array<uint8>& out,
                             AssetDiagnostic* failure) const noexcept;
@@ -253,6 +273,7 @@ private:
 
     Allocator* allocator_;
     PackageFileCache* cache_;
+    UnsavedBulkSpill* spill_;
     String path_;
     PackageFingerprint fingerprint_{};
     AssetId asset_{};

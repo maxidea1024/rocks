@@ -151,14 +151,23 @@ struct FilePackageBulkStore::Slot {
     uint64 retainTag = 0;
     bool hasStored = false;
     Array<uint8> stored;
+    // raw가 있는 임시 파일의 번호(0 = 없음)와, UnsavedBulkSpill에 센 메모리 byte 수다(7.1절 28).
+    uint64 spilled = 0;
+    uint64 held = 0;
 };
 
-FilePackageBulkStore::FilePackageBulkStore(Allocator& allocator, PackageFileCache& cache) noexcept
-    : allocator_(&allocator), cache_(&cache), path_(allocator), slots_(allocator),
+FilePackageBulkStore::FilePackageBulkStore(Allocator& allocator, PackageFileCache& cache,
+                                           UnsavedBulkSpill* spill) noexcept
+    : allocator_(&allocator), cache_(&cache), spill_(spill), path_(allocator), slots_(allocator),
       stored_(allocator), table_(allocator) {
 }
 
 FilePackageBulkStore::~FilePackageBulkStore() {
+    for (UniquePtr<Slot>& slot : slots_) {
+        ReleaseHeld(*slot);
+        ReleaseSpilled(*slot);
+    }
+
     // 닫은 패키지의 핸들이 캐시에 남아 디렉터리 이동·삭제를 막지 않게 닫는다.
     if (!path_.IsEmpty()) {
         cache_->Close(path_.View());
@@ -256,7 +265,19 @@ Result<void> FilePackageBulkStore::ReadStored(const Slot& slot, Array<uint8>& ou
     return Result<void>::Success();
 }
 
-Result<void> FilePackageBulkStore::Load(Slot& slot, AssetDiagnostic* failure) noexcept {
+Result<void> FilePackageBulkStore::Decode(const Slot& slot, Array<uint8>& out,
+                                          AssetDiagnostic* failure) const noexcept {
+    if (slot.spilled != 0) {
+        auto read = spill_->Read(slot.spilled, slot.rawBytes, out);
+        if (read && !(ContentHasher::Hash(out.View()) == slot.hash)) {
+            read = Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        return read ? Result<void>::Success()
+                    : Fail(failure, AssetDiagnosticCode::None, read.Error(), asset_, BulkSection,
+                           slot.fileId);
+    }
+
     Array<uint8> read(*allocator_);
     if (!slot.hasStored) {
         if (auto done = ReadStored(slot, read, failure); !done) {
@@ -271,8 +292,7 @@ Result<void> FilePackageBulkStore::Load(Slot& slot, AssetDiagnostic* failure) no
     }
 
     // raw를 잡기 전에 Zstd 컨테이너 헤더의 rawSize를 대조한다(손상된 표로 큰 할당을 하지 않게).
-    Array<uint8> raw(*allocator_);
-    if (auto decoded = DecodePackageBulkEntry(slot.entry, stored.View(), raw, *allocator_);
+    if (auto decoded = DecodePackageBulkEntry(slot.entry, stored.View(), out, *allocator_);
         !decoded) {
         return decoded.Error() == ErrorCode::OutOfMemory
                    ? Fail(failure, AssetDiagnosticCode::None, decoded.Error(), asset_, BulkSection,
@@ -281,9 +301,55 @@ Result<void> FilePackageBulkStore::Load(Slot& slot, AssetDiagnostic* failure) no
                           asset_, BulkSection, slot.fileId);
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> FilePackageBulkStore::Load(Slot& slot, AssetDiagnostic* failure) noexcept {
+    Array<uint8> raw(*allocator_);
+    if (auto decoded = Decode(slot, raw, failure); !decoded) {
+        return decoded;
+    }
+
     slot.raw = Move(raw);
     slot.loaded = true;
     return Result<void>::Success();
+}
+
+Result<void> FilePackageBulkStore::Keep(Slot& slot, Array<uint8>&& raw) noexcept {
+    const uint64 bytes = raw.Size();
+    if (spill_ != nullptr && !spill_->Fits(bytes)) {
+        auto written = spill_->Write(raw.View());
+        if (!written) {
+            return Result<void>::Failure(written.Error());
+        }
+
+        slot.spilled = written.Value();
+        raw = Array<uint8>(*allocator_);
+        return Result<void>::Success();
+    }
+
+    if (spill_ != nullptr) {
+        spill_->Hold(bytes);
+        slot.held = bytes;
+    }
+
+    slot.raw = Move(raw);
+    slot.loaded = true;
+    return Result<void>::Success();
+}
+
+void FilePackageBulkStore::ReleaseHeld(Slot& slot) noexcept {
+    if (slot.held != 0) {
+        spill_->Unhold(slot.held);
+        slot.held = 0;
+    }
+}
+
+void FilePackageBulkStore::ReleaseSpilled(Slot& slot) noexcept {
+    if (slot.spilled != 0) {
+        spill_->Remove(slot.spilled);
+        slot.spilled = 0;
+    }
 }
 
 Result<Span<const uint8>> FilePackageBulkStore::Read(const BulkDataRef& ref,
@@ -305,6 +371,25 @@ Result<Span<const uint8>> FilePackageBulkStore::Read(const BulkDataRef& ref,
 
 Result<Span<const uint8>> FilePackageBulkStore::ReadBulk(const BulkDataRef& ref) noexcept {
     return Read(ref, nullptr);
+}
+
+Result<Span<const uint8>> FilePackageBulkStore::ReadTransientBulk(const BulkDataRef& ref,
+                                                                  Array<uint8>& scratch) noexcept {
+    using Out = Span<const uint8>;
+    auto slot = FindSlot(ref);
+    if (!slot) {
+        return Result<Out>::Failure(slot.Error());
+    }
+
+    if (slot.Value()->loaded) {
+        return Result<Out>::Success(slot.Value()->raw.View());
+    }
+
+    if (auto decoded = Decode(*slot.Value(), scratch, nullptr); !decoded) {
+        return Result<Out>::Failure(decoded.Error());
+    }
+
+    return Result<Out>::Success(scratch.View());
 }
 
 Result<PackageStoredBulk> FilePackageBulkStore::ReadStoredBulk(const BulkDataRef& ref) noexcept {
@@ -359,8 +444,11 @@ Result<BulkDataRef> FilePackageBulkStore::AddUnsaved(Array<uint8>&& raw) noexcep
 
     slot.Value()->rawBytes = ref.rawBytes;
     slot.Value()->hash = ref.hash;
-    slot.Value()->loaded = true;
-    slot.Value()->raw = Move(bytes);
+    if (auto kept = Keep(*slot.Value(), Move(bytes)); !kept) {
+        (void)table_.Erase(ref.bulkId);
+        return Result<BulkDataRef>::Failure(kept.Error());
+    }
+
     (void)slots_.TryPushBack(Move(slot.Value()));
     ++nextUnsaved_;
     ++revision_;
@@ -496,8 +584,8 @@ void FilePackageBulkStore::Retain(BulkRebindPlan& plan, uint32 id, usize index,
     }
 
     Result<void> ready = Result<void>::Success();
-    // 이미 푼 raw와 앞 저장이 읽어 둔 저장 byte는 저장소가 쥐고 있다.
-    if (!slot.loaded && !slot.hasStored) {
+    // 이미 푼 raw와 앞 저장이 읽어 둔 저장 byte, 임시 파일은 저장소가 쥐고 있다.
+    if (!slot.loaded && !slot.hasStored && slot.spilled == 0) {
         ready = ReadStored(slot, kept.stored, nullptr);
         if (ready && Crc32(kept.stored.View()) != slot.entry.crc32) {
             ready = Result<void>::Failure(ErrorCode::CorruptData);
@@ -531,15 +619,17 @@ void FilePackageBulkStore::CommitRebind(BulkRebindPlan& plan) noexcept {
         slot.entry = update.entry;
         slot.fileId = update.fileId;
         slot.fileOffset = update.fileOffset;
-        // 되살아난 bulk는 새 파일에서 읽는다(23.2절 5).
+        // 되살아난 bulk와 임시 파일에 있던 bulk는 새 파일에서 읽는다(23.2절 5, 7.1절 28).
         ReleaseStored(slot);
+        ReleaseSpilled(slot);
     }
 
-    // 표에서 빠진 id의 slot은 파일 연결과 쥔 저장 byte만 놓는다(이미 푼 raw는 남는다).
+    // 표에서 빠진 id의 slot은 파일 연결과 쥔 저장 byte·임시 파일만 놓는다(이미 푼 raw는 남는다).
     for (usize index = 0; index < plan.kept_.Size(); ++index) {
         if (!plan.kept_[index]) {
             slots_[index]->fileId = 0;
             ReleaseStored(*slots_[index]);
+            ReleaseSpilled(*slots_[index]);
         }
     }
 
@@ -569,10 +659,18 @@ void FilePackageBulkStore::CommitRebind(BulkRebindPlan& plan) noexcept {
 
 Result<void> FilePackageBulkStore::Detach(AssetDiagnostic* failure) noexcept {
     for (UniquePtr<Slot>& slot : slots_) {
-        if (!slot->loaded && slot->fileId != 0) {
-            if (auto loaded = Load(*slot, failure); !loaded) {
-                return loaded;
-            }
+        if (slot->loaded || slot->fileId == 0 || slot->spilled != 0) {
+            continue;
+        }
+
+        Array<uint8> raw(*allocator_);
+        if (auto decoded = Decode(*slot, raw, failure); !decoded) {
+            return decoded;
+        }
+
+        if (auto kept = Keep(*slot, Move(raw)); !kept) {
+            return Fail(failure, AssetDiagnosticCode::None, kept.Error(), asset_, BulkSection,
+                        slot->fileId);
         }
     }
 
@@ -622,6 +720,9 @@ Result<void> FilePackageBulkStore::RemoveUnsaved(const BulkDataRef& ref) noexcep
     // slot은 자리만 남긴다(표의 index가 slots_ 자리를 가리킨다) — raw는 놓는다.
     (void)table_.Erase(ref.bulkId);
     slot.raw = Array<uint8>(*allocator_);
+    slot.loaded = false;
+    ReleaseHeld(slot);
+    ReleaseSpilled(slot);
     slot.rawBytes = 0;
     slot.hash = ContentHash{};
     ReleaseStored(slot);
