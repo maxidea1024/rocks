@@ -146,6 +146,12 @@
     "AssetKind.StaticMesh": {
       "source": "Static Mesh"
     },
+    "ClothPaint.Viewport.NotApplicable": {
+      "source": "N/A"
+    },
+    "ClothPaint.Viewport.Value": {
+      "source": "Cloth Value: {Value}"
+    },
     "ClothPainter.Commands.ApplyGradient": {
       "source": "Apply gradient"
     },
@@ -2249,7 +2255,7 @@
       "source": "The UV channel could not be removed."
     },
     "StaticMeshEditor.Uv.RemoveOutdatedToolTip": {
-      "source": "The viewport still shows an older version of the static mesh. A UV channel can be removed once the viewport shows the saved mesh."
+      "source": "The viewport still shows an older version of the static mesh. A UV channel can be removed once the viewport shows the latest changes."
     },
     "StaticMeshEditor.Uv.RemoveQuestion": {
       "source": "Please confirm removal of UV Channel {Channel} from LOD {Lod} of {Name}?"
