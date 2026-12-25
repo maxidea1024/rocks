@@ -1,5 +1,6 @@
 #include "AbilityCommands.h"
 #include "AbilityConsoleSubsystem.h"
+#include "Debugger/AbilitiesDebuggerCategories.h"
 
 #include <Abilities/Abilities.module.generated.h>
 #include <Abilities/AbilitiesLog.h>
@@ -10,6 +11,7 @@
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Gameplay/GameInstanceSubsystemCatalog.h>
+#include <GameplayDebugger/GameplayDebuggerCategoryOffer.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <TraceCapture/TraceSession.h>
@@ -44,12 +46,19 @@ public:
             return offered;
         }
 
+        offered = debuggerOffer_.Offer(context.Services(), "Abilities",
+                                       detail::AbilitiesDebuggerCategories());
+        if (!offered) {
+            return offered;
+        }
+
         StartTracing(context);
         return Result<void>::Success();
     }
 
     void Shutdown() noexcept override {
         StopTracing();
+        debuggerOffer_.Withdraw();
         gameOffer_.Withdraw();
         worldOffer_.Withdraw();
     }
@@ -91,6 +100,7 @@ private:
     ModuleLease lease_;
     SubsystemCatalogOffer<WorldSubsystemCatalog> worldOffer_;
     SubsystemCatalogOffer<GameInstanceSubsystemCatalog> gameOffer_;
+    GameplayDebuggerCategoryOffer debuggerOffer_;
 };
 
 } // namespace

@@ -85,6 +85,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/ModularGameplay/Private/ActorExtensionCommands.h",
         // 시험이 설정과 콘솔 명령을 직접 등록한다(ModularGameplay MG6c — EngineModular 링크).
         "Engine/Source/Runtime/GameFeatures/Private/GameFeatureSettings.h",
+        // 시험이 게임플레이 디버거의 능력 항목을 모듈 로드 없이 만든다(GameplayDebugger 4.7절).
+        "Engine/Source/Runtime/Abilities/Private/Debugger/AbilitiesDebuggerCategories.h",
         // 시험이 콘솔 명령을 직접 등록하고 묶는다(Abilities AB10b — EngineModular 링크).
         "Engine/Source/Runtime/Abilities/Private/AbilityCommands.h",
         "Engine/Source/Runtime/Abilities/Private/AbilityConsole.h",
