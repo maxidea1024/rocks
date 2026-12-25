@@ -125,5 +125,24 @@ TEST(SkeletalMeshGraphLoad_Failures) {
     CHECK(IsPlaying(rig, rig.hero) && capture.Pumped().notPlayed == 1);
 }
 
+// 그래프를 기다리는 동안 시작한 컴포지션의 슬롯은 그래프가 정해진 뒤에 본다.
+TEST(SkeletalMeshGraphLoad_SlotWarningsWait) {
+    for (const uint64 asset : {HeroGraph, EmptyGraph, ForeignGraph}) {
+        GraphLogCapture capture;
+        LoadRig rig;
+        REQUIRE(capture.ready && rig.ready && rig.SpawnHero() && rig.Preload(Wave) &&
+                rig.Settle() && UseGraph(rig, rig.hero, asset));
+        const Handle wave = rig.Play(Wave);
+        REQUIRE(!wave.IsNull() && !rig.IsLoading(wave));
+        CHECK(IsWaiting(rig, rig.hero));
+        CHECK(capture.Pumped().noSlotNode == 0 && capture.Pumped().noSlotLayer == 0);
+        REQUIRE(rig.Settle());
+        const bool plays = asset == HeroGraph;
+        CHECK(IsPlaying(rig, rig.hero) == plays);
+        CHECK(capture.Pumped().noSlotNode == (plays ? 1u : 0u));
+        CHECK(capture.Pumped().noSlotLayer == (plays ? 0u : 1u));
+    }
+}
+
 } // namespace skeletal_mesh_animation_graph_load_tests_file
 } // namespace rocks::test

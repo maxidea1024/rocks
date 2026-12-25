@@ -585,19 +585,6 @@ TEST(AnimationGraphInertia_SlotLooksAtItsGroup) {
     CHECK(!scene.graph->HasCompositionInertia());
 }
 
-TEST(AnimationGraphInertia_RequestsAreReadOnlyWhenAsked) {
-    SlotInertiaScene scene(true);
-    REQUIRE(scene.started);
-    scene.Settle();
-    REQUIRE(!scene.Play(scene.MakeInertial(1)).IsNull());
-    scene.Frame(QuarterSecond);
-    AnimationGraphStep step = scene.SlotStep(QuarterSecond);
-    step.readsInertialRequests = false;
-    REQUIRE(scene.Update(step) && scene.Evaluate());
-    CHECK(scene.X() == 0.0f && !scene.graph->HasCompositionInertia());
-    CHECK(scene.player.InertialRequests().Size() == 1);
-}
-
 // 고르기가 부탁한 관성은 컴포지션의 것으로 세지 않는다.
 TEST(AnimationGraphInertia_SelectIsNotAComposition) {
     SwitchScene scene;

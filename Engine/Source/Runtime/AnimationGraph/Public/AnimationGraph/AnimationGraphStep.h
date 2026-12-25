@@ -12,10 +12,8 @@ struct AnimationGraphStep {
     // 흐른 시간(초)이다. 0 이상이고 유한하다.
     double deltaSeconds = 0.0;
     // 슬롯 노드가 읽을 컴포지션이다. 갱신이 끝나면 가리키지 않는다. nullptr이면 도는 재생이 없는
-    // 것으로 본다.
+    // 것으로 본다. 슬롯 노드가 관성 요청도 읽으므로, 갱신이 성공하면 부르는 쪽이 요청을 비운다.
     const AnimationCompositionPlayer* compositions = nullptr;
-    // 슬롯 노드가 compositions의 관성 요청을 읽는다. 갱신이 성공하면 부르는 쪽이 요청을 비운다.
-    bool readsInertialRequests = true;
     // 그래프의 재생에서 root motion을 뽑는다. 참이면 lockRoot도 참이어야 한다(ROCKS_ASSERT).
     bool extractRootMotion = false;
     // 평가할 때 root motion을 켠 클립의 root를 고정한다. lockSlotRoot는 슬롯의 재생에만 쓴다.

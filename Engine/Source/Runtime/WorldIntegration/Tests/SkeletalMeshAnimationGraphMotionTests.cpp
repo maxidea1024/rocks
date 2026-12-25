@@ -142,6 +142,16 @@ TEST(SkeletalMeshGraphMotion_HiddenCompositionOnly) {
     CHECK(rig.IsActorAt(PlayedSpeed * 0.75f));
 }
 
+// 숨은 뒤에 시작한 컴포지션도 움직인다. 앞의 갱신에는 그 슬롯에 도는 재생이 없었다.
+TEST(SkeletalMeshGraphMotion_HiddenBeforePlay) {
+    MotionRig rig;
+    REQUIRE(rig.UseMoving(Mode::Everything) && rig.Apply(Attack, rig.Moving()) &&
+            rig.Hide(Option::OnlyTickAnimationCompositionsWhenNotRendered) && rig.Tick(0.25));
+    CHECK(rig.IsActorAt(0.0f));
+    REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(Half));
+    CHECK(rig.IsActorAt(PlayedSpeed * 0.5f));
+}
+
 // 이동이 먼저 진행하면 움직임을 가져가고, 그 프레임의 Tick은 pose만 구한다.
 TEST(SkeletalMeshGraphMotion_AdvancedByMover) {
     MotionRig rig;

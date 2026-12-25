@@ -273,8 +273,11 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
     }
 
     const usize boneCount = mesh->bones.BoneCount();
-    if (auto sized = clipLocal_.TryResize(boneCount); !sized) {
-        return sized;
+    if (clipLocal_.Size() != boneCount) {
+        clipLocalShown_ = false;
+        if (auto sized = clipLocal_.TryResize(boneCount); !sized) {
+            return sized;
+        }
     }
 
     if (clipAllBones_.Size() != boneCount) {
@@ -313,6 +316,7 @@ Result<void> SkeletalMeshComponent::EnsureClipRequiredBones() noexcept {
 
     // 칸 계약(AnimationRuntime 3.5절 — Pose::Reset): 필요 본이 바뀌면 local을 기준 local로 다시
     // 채운다. 평가 목록에서 빠진 본(component 목록의 소켓 본 등)이 옛 애니메이션 local을 쓰지 않게.
+    clipLocalShown_ = false;
     const Span<const Transform3f> reference = mesh->bones.ReferenceLocal();
     for (usize bone = 0; bone < boneCount; ++bone) {
         clipLocal_[bone] = reference[bone];
@@ -356,7 +360,6 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
     }
 
     if (auto ensured = EnsureClipRequiredBones(); !ensured) {
-        clipLocalShown_ = false;
         Log::Warning(LogSkeletalMeshClipPlayback,
                      "Required bones of skinned mesh {Mesh} could not be built: {Error}",
                      GetSkinnedAsset().asset, ErrorCodeName(ensured.Error()));
@@ -374,8 +377,7 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
         if (auto evaluated = EvaluateAnimationGraph(*mesh, clipRequired_, IsQuery,
                                                     clipLocal_.View(), clipCurves_);
             !evaluated) {
-            // 화면에는 앞 pose가 남는다. clipLocal_은 필요 본이 바뀌면서 기준 pose가 됐을 수 있다.
-            clipLocalShown_ = false;
+            // 화면에는 앞 pose가 남는다.
             Log::Warning(LogSkeletalMeshClipPlayback,
                          "Animation graph {Asset} could not be evaluated: {Error}",
                          animationGraph_.asset, ErrorCodeName(evaluated.Error()));

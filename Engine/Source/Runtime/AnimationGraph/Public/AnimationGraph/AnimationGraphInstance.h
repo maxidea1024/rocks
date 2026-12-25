@@ -94,8 +94,9 @@ public:
         return rootMotion_;
     }
 
-    // 마지막으로 성공한 갱신에서 컴포지션을 보인 슬롯이다. 같은 슬롯이 여럿일 수 있고, 그때는
-    // 비율을 더한다. 그래프를 갱신하지 않고 컴포지션만 진행한 프레임에도 쓴다.
+    // 마지막으로 성공한 갱신에서 갱신한 슬롯 노드의 슬롯이다. 재생이 없는 슬롯도 들어 있다. 같은
+    // 슬롯이 여럿일 수 있고, 그때는 비율을 더한다. 그래프를 갱신하지 않고 컴포지션만 진행한
+    // 프레임에도 쓴다.
     Span<const AnimationGraphSlotShare> SlotShares() const noexcept {
         return slotShares_.View();
     }

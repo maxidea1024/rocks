@@ -22,6 +22,7 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "ComponentAssetRead.h"
+#include "SkeletalMeshAnimationCompositions.h"
 
 // 애니메이션 그래프의 로드다(Docs/Design/AnimationGraph 15.2절). 등록되어 있고 모드가
 // AnimationGraph인 동안 자리 하나를 쥔다.
@@ -107,6 +108,7 @@ void SkeletalMeshComponent::OnGraphReady(const ComponentAssetReady& ready) noexc
                 Log::Warning(skeletal_mesh_animation_graph_load::LogSkeletalMeshAnimationGraphLoad,
                              "Animation graph {Asset} failed to load: {Error}", ready.asset,
                              ErrorCodeName(error));
+                component.OnAnimationGraphLoadFailed();
                 return;
             }
 
@@ -115,8 +117,15 @@ void SkeletalMeshComponent::OnGraphReady(const ComponentAssetReady& ready) noexc
                 Log::Error(skeletal_mesh_animation_graph_load::LogSkeletalMeshAnimationGraphLoad,
                            "Animation graph {Asset} load copy was rejected: {Error}", ready.asset,
                            ErrorCodeName(applied.Error()));
+                component.OnAnimationGraphLoadFailed();
             }
         });
+}
+
+void SkeletalMeshComponent::OnAnimationGraphLoadFailed() noexcept {
+    if (animationCompositions_) {
+        animationCompositions_->CheckPlayingSlots(*this);
+    }
 }
 
 void SkeletalMeshComponent::RequestGraphLoad() noexcept {

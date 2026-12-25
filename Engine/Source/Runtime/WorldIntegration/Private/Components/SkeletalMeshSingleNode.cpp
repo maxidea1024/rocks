@@ -268,7 +268,8 @@ void SkeletalMeshComponent::RebuildClipBinding() noexcept {
     clipRequiredLod_ = NoClipRequiredLod;
     const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
     const SkeletalMeshAnimationSource source = AnimationSource();
-    if (mesh == nullptr || source.IsEmpty()) {
+    // 그래프의 연결은 그래프 재생이 갖는다.
+    if (mesh == nullptr || (!source.clip && !source.blend)) {
         return;
     }
 

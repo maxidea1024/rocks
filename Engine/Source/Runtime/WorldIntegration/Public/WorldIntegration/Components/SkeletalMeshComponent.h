@@ -1934,10 +1934,12 @@ private:
     // 로드 자리를 쥐었고 enableAnimation이 켜져 있고 자료와 메시가 있으면 인스턴스를 만들어 시간
     // 0으로 갱신한다. 이미 재생 중이거나 이 메시와 자료로 실패한 적이 있으면 무동작이다.
     void StartAnimationGraph() noexcept;
+    // 그래프를 로드하는 중이거나, 자료가 있고 아직 시작하지 않았는지다. 시작에 실패했으면 거짓이다.
+    bool WaitsForAnimationGraph() const noexcept;
     // 메시가 바뀌어 인스턴스를 지운 그래프의 구간 이벤트를 끝낸다.
     void EndStoppedGraphEvents() noexcept;
-    // seconds(globalAnimRateScale을 곱한 값)만큼 갱신한다. isStarting이면 관성 요청을 읽지 않고
-    // root motion을 뽑지 않는다. 오류: 할당 실패.
+    // seconds(globalAnimRateScale을 곱한 값)만큼 갱신한다. isStarting이면 root motion을
+    // 뽑지 않는다. 오류: 할당 실패.
     Result<void> UpdateAnimationGraph(double seconds, bool isStarting) noexcept;
     // 마지막 갱신의 이벤트를 낸다.
     void SendAnimationGraphEvents() noexcept;
@@ -1949,6 +1951,8 @@ private:
     // Everything일 때 그래프와 그 슬롯에 보이는 컴포지션의 움직임을 합친 것이다.
     Optional<Transform3f> CollectGraphRootMotion(bool compositionsAdvanced) noexcept;
     static void OnGraphReady(const ComponentAssetReady& ready) noexcept;
+    // 새 그래프를 로드하지 못했다. 미룬 슬롯 확인을 한다.
+    void OnAnimationGraphLoadFailed() noexcept;
     void RequestGraphLoad() noexcept;
     void ReleaseGraphLoad() noexcept;
 

@@ -49,12 +49,9 @@ public:
     // 컴포넌트의 컴포지션이다. 갱신하는 동안만 읽는다. 없으면 nullptr이다.
     const AnimationCompositionPlayer* Compositions() const noexcept;
 
-    // 이 노드가 slot의 컴포지션을 보인다고 알린다. 그 컴포지션의 root motion을 이 노드의 비율로
-    // 더하게 된다(AnimationGraphInstance::SlotShares). 오류: 할당 실패.
+    // 이 노드가 slot을 보인다고 알린다. 재생이 없어도 부른다. 그 슬롯의 root motion을 이 노드의
+    // 비율로 더하게 된다(AnimationGraphInstance::SlotShares). 오류: 할당 실패.
     Result<void> ShareSlot(Name slot) noexcept;
-
-    // compositions의 관성 요청을 이번 갱신에서 읽어도 되는지다(AnimationGraphStep).
-    bool ReadsInertialRequests() const noexcept;
 
     // 이 노드의 자세가 이번에 바로 바뀌므로 관성으로 이어 달라고 부탁한다. 뿌리 쪽으로 가장 가까운
     // 관성 노드가 받고, 없으면 컴포넌트가 받는다(AnimationGraphInstance::InertialRequests).

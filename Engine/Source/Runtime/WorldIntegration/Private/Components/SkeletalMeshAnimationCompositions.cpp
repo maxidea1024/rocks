@@ -653,7 +653,13 @@ void SkeletalMeshAnimationCompositions::CheckSlots(SkeletalMeshComponent& owner,
 void SkeletalMeshAnimationCompositions::OnAnimationGraphChanged(
     SkeletalMeshComponent& owner) noexcept {
     missingLayers_.Clear();
-    if (!owner.IsAnimationGraphPlaying() || player_.IsIdle()) {
+    if (owner.IsAnimationGraphPlaying()) {
+        CheckPlayingSlots(owner);
+    }
+}
+
+void SkeletalMeshAnimationCompositions::CheckPlayingSlots(SkeletalMeshComponent& owner) noexcept {
+    if (owner.LoadedSkinnedMesh() == nullptr || player_.IsIdle()) {
         return;
     }
 
@@ -1012,7 +1018,11 @@ Result<void> SkeletalMeshAnimationCompositions::Start(
         ROCKS_ASSERT(held.IsOk());
     }
 
-    CheckSlots(owner, entry.asset, *source.data);
+    // 기다리는 그래프가 있으면 시작하거나 실패할 때 CheckPlayingSlots가 본다.
+    if (!owner.WaitsForAnimationGraph()) {
+        CheckSlots(owner, entry.asset, *source.data);
+    }
+
     AnimationCompositionChange change;
     change.kind = AnimationCompositionChangeKind::Started;
     change.handle = handle;

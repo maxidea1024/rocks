@@ -144,6 +144,13 @@ TEST(SkeletalMeshGraphEvent_EndsOnce) {
     CHECK(rig.Swings(1, 1));
 }
 
+// World를 내리는 동안에는 구간의 끝을 알리지 않는다.
+TEST(SkeletalMeshGraphEvent_WorldShutdown) {
+    EventRig rig;
+    REQUIRE(rig.PlayToSwing() && rig.fixture.world->Shutdown());
+    CHECK(rig.Swings(1, 0));
+}
+
 // 처리기 안에서 재생을 바꾸거나 컴포넌트를 없앤다. 이번 목록은 옛 자료로 끝까지 나오고 끝은 한
 // 번이다.
 TEST(SkeletalMeshGraphEvent_ChangeInsideHandler) {
@@ -151,10 +158,11 @@ TEST(SkeletalMeshGraphEvent_ChangeInsideHandler) {
         Graph,
         SingleClip,
         NoMesh,
+        NewMesh,
         Destroy
     };
     for (const Change change :
-         {Change::Graph, Change::SingleClip, Change::NoMesh, Change::Destroy}) {
+         {Change::Graph, Change::SingleClip, Change::NoMesh, Change::NewMesh, Change::Destroy}) {
         EventRig rig;
         REQUIRE(rig.ready);
         const GraphData other = rig.NewGraph(Eventful());
@@ -162,7 +170,8 @@ TEST(SkeletalMeshGraphEvent_ChangeInsideHandler) {
         const auto clip = rig.EventClip();
         const auto clipReference = rig.Reference(mesh_fixture::ClipAsset);
         const SoftObjectRef<SkinnedAsset> noMesh(rig.fixture.allocator);
-        REQUIRE(other && clip);
+        const auto newMesh = rig.assets.ReadWithLods(rig.fixture.allocator, 1, 0, SkeletonAsset);
+        REQUIRE(other && clip && newMesh);
         uint32 changed = 0;
         auto act = [&](SkeletalMeshComponent& c, const SkeletalMeshClipEvent& event) noexcept {
             if (event.phase != Phase::Began || changed != 0) {
@@ -185,6 +194,9 @@ TEST(SkeletalMeshGraphEvent_ChangeInsideHandler) {
             case Change::NoMesh:
                 changed += c.SetSkinnedAsset(noMesh).IsOk() ? 1 : 0;
                 break;
+            case Change::NewMesh:
+                changed += c.ApplyLoadedSkinnedMesh(HeroAsset, newMesh).IsOk() ? 1 : 0;
+                break;
             case Change::Destroy:
                 changed += rig.fixture.world->DestroyComponent(rig.component).IsOk() ? 1 : 0;
                 break;
@@ -202,7 +214,7 @@ TEST(SkeletalMeshGraphEvent_ChangeInsideHandler) {
         CHECK(rig.recorder.Are({Fired({}, Phase::Triggered, rig.N("step")),
                                 Fired({}, Phase::Began, swing), Fired({}, Phase::Ticked, swing),
                                 Fired({}, Phase::Ended, swing)}));
-        CHECK(rig.IsGraphPlaying() == (change == Change::Graph));
+        CHECK(rig.IsGraphPlaying() == (change == Change::Graph || change == Change::NewMesh));
         CHECK(rig.IsPlaying() == (change == Change::SingleClip));
         CHECK(change != Change::Graph || rig.Loaded() == other.Get());
         // 새 재생은 처음부터다.

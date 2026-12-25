@@ -113,8 +113,7 @@ public:
 
         sourceWeight_ = weights.source;
         UpdateSource(context, settings, previous);
-        return snapshot_.playbacks.IsEmpty() ? Result<void>::Success()
-                                             : context.ShareSlot(settings.slot);
+        return context.ShareSlot(settings.slot);
     }
 
     Result<void> Evaluate(AnimationEvaluateContext& context, const Settings&,
@@ -174,7 +173,7 @@ private:
     static Result<void> PassInertialRequests(AnimationUpdateContext& context,
                                              const Shared& shared) noexcept {
         const AnimationCompositionPlayer* compositions = context.Compositions();
-        if (compositions == nullptr || !shared.Group() || !context.ReadsInertialRequests()) {
+        if (compositions == nullptr || !shared.Group()) {
             return Result<void>::Success();
         }
 

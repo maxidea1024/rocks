@@ -137,6 +137,46 @@ TEST(SkeletalMeshGraphInertia_GraphChangesWhileRequested) {
     }
 }
 
+// 바꾼 뒤 그래프를 갱신하기 전에 다시 평가해도 보이던 pose에서 잇는다. 새 그래프에 관성 노드가
+// 있어도 같다.
+TEST(SkeletalMeshGraphInertia_GraphChangesBeforeUpdate) {
+    const auto pause = [](InertiaRig& rig, bool value) noexcept {
+        return rig.With([&](SkeletalMeshComponent& c) noexcept {
+            c.SetPauseAnims(value);
+            c.RefreshBoneTransforms();
+            return true;
+        });
+    };
+    for (const bool inertializes : {false, true}) {
+        GraphSpec spec;
+        spec.inertializes = inertializes;
+
+        InertiaRig paused;
+        REQUIRE(paused.ready && paused.UseGraph(spec) && paused.Tick(HalfBlend) &&
+                paused.Tick(HalfBlend) && paused.Apply(Attack, paused.Inertial()) &&
+                !paused.Play(Attack).IsNull() &&
+                paused.UseGraph(paused.NewGraph(spec), OtherGraphAsset) && pause(paused, true) &&
+                paused.Tick(HalfBlend) && paused.Tick(HalfBlend));
+        CHECK(paused.IsArm(CalmArm));
+        REQUIRE(pause(paused, false) && paused.Tick(HalfBlend));
+        CHECK(paused.IsArm(Blended(CalmArm, PlayedArm)));
+        REQUIRE(paused.Tick(HalfBlend));
+        CHECK(paused.IsArm(PlayedArm));
+
+        // 이동이 먼저 진행한 시간은 관성의 첫 시간이 된다.
+        InertiaRig moved;
+        REQUIRE(moved.ready && moved.SetMode(RootMotionMode::Everything) && moved.UseGraph(spec) &&
+                moved.Tick(HalfBlend) && moved.Tick(HalfBlend) &&
+                moved.Apply(Attack, moved.Inertial()));
+        (void)moved.Advance(HalfBlend);
+        REQUIRE(!moved.Play(Attack).IsNull() &&
+                moved.UseGraph(moved.NewGraph(spec), OtherGraphAsset) && moved.Tick(HalfBlend));
+        CHECK(moved.IsArm(Blended(CalmArm, PlayedArm)));
+        REQUIRE(moved.Tick(HalfBlend));
+        CHECK(moved.IsArm(PlayedArm));
+    }
+}
+
 // 그래프를 로드하기 전이거나 시작하지 못했으면 컴포넌트가 참조 pose에서 잇는다.
 TEST(SkeletalMeshGraphInertia_WithoutInstance) {
     for (const bool fails : {false, true}) {

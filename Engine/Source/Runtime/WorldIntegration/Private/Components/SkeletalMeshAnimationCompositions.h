@@ -196,6 +196,9 @@ public:
     // 그래프가 재생을 시작했다. 진행 중인 재생의 슬롯이 그 그래프에 있는지 본다. 멈췄을 때도
     // 부른다. 그때는 다음 재생이 slotLayers를 본다.
     void OnAnimationGraphChanged(SkeletalMeshComponent& owner) noexcept;
+    // 진행 중인 재생마다 화면에 보일 곳이 없는 슬롯을 알린다. 기다리던 그래프를 재생하지 못하게
+    // 됐을 때 부른다. 메시가 없으면 무동작이다.
+    void CheckPlayingSlots(SkeletalMeshComponent& owner) noexcept;
 
 private:
     // 항목이 가리키는 에셋의 종류다.

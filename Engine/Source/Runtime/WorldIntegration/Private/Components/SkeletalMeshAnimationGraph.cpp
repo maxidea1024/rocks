@@ -315,6 +315,9 @@ void SkeletalMeshComponent::StartAnimationGraph() noexcept {
         return;
     }
 
+    // 새 인스턴스의 관성 노드는 이을 pose를 모르므로, 그래프를 바꾼 프레임에 시작한 컴포지션의
+    // 관성은 컴포넌트가 지금 보이는 pose에서 잇는다.
+    TakeCompositionInertialRequests();
     auto started = graphPlayback_->Start(mesh, initialParameters_.View());
     if (started) {
         constexpr double StartSeconds = 0.0;
@@ -327,6 +330,10 @@ void SkeletalMeshComponent::StartAnimationGraph() noexcept {
         Log::Error(skeletal_mesh_animation_graph::LogSkeletalMeshAnimationGraph,
                    "Animation graph {Asset} could not be played on skinned mesh {Mesh}: {Error}",
                    animationGraph_.asset, GetSkinnedAsset().asset, ErrorCodeName(started.Error()));
+        if (animationCompositions_) {
+            animationCompositions_->CheckPlayingSlots(*this);
+        }
+
         ShowRemainingPose();
         return;
     }
@@ -345,15 +352,20 @@ void SkeletalMeshComponent::StartAnimationGraph() noexcept {
         animationCompositions_->OnAnimationGraphChanged(*this);
     }
 
-    // 관성 요청이 기다리면 앞 pose를 남긴다. 지금 평가하면 새 재생이 덮은 pose가 기억되어 다음
-    // 갱신이 시작하는 관성에 이을 차이가 없다.
-    const bool waitsForInertia =
-        animationCompositions_ && !animationCompositions_->InertialRequests().IsEmpty();
     // UE InitAnim: 바로 진행 0으로 평가한다. useRefPoseOnInitAnim이면 다음 Tick부터 평가한다.
-    if (!useRefPoseOnInitAnim_ && !noSkeletonUpdate_ && !waitsForInertia &&
-        LeaderPoseComponent().IsNull()) {
+    if (!useRefPoseOnInitAnim_ && !noSkeletonUpdate_ && LeaderPoseComponent().IsNull()) {
         EvaluateAnimationPose();
     }
+}
+
+bool SkeletalMeshComponent::WaitsForAnimationGraph() const noexcept {
+    if (!holdsGraph_ || IsAnimationGraphPlaying()) {
+        return false;
+    }
+
+    const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
+    return IsAnimationGraphLoadPending() || (graphPlayback_ && graphPlayback_->Data() &&
+                                             (mesh == nullptr || graphPlayback_->CanStart(*mesh)));
 }
 
 void SkeletalMeshComponent::EndStoppedGraphEvents() noexcept {
@@ -370,8 +382,6 @@ Result<void> SkeletalMeshComponent::UpdateAnimationGraph(double seconds, bool is
     AnimationGraphStep step;
     step.deltaSeconds = seconds;
     step.compositions = animationCompositions_ ? &animationCompositions_->Player() : nullptr;
-    // 시작할 때 읽은 요청을 바로 이어지는 갱신이 한 번 더 읽지 않게 한다.
-    step.readsInertialRequests = !isStarting;
     step.extractRootMotion = isEverything && !isStarting;
     step.lockRoot = isEverything || rootMotionMode_ == rocks::RootMotionMode::Discard;
     step.lockSlotRoot = rootMotionMode_ != rocks::RootMotionMode::None;
@@ -381,7 +391,7 @@ Result<void> SkeletalMeshComponent::UpdateAnimationGraph(double seconds, bool is
     }
 
     // Slot 노드가 읽었거나, 그래프에 보이지 않아 섞을 것이 없는 요청이다.
-    if (!isStarting && animationCompositions_) {
+    if (animationCompositions_) {
         animationCompositions_->ClearInertialRequests();
     }
 

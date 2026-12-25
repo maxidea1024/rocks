@@ -46,7 +46,9 @@ TEST(AnimationGraphSlot_NothingPlayingIsTheSource) {
     scene.EvaluateClip(0, 0.5, expected);
     CHECK(scene.SameNormalized(expected));
     CHECK(scene.poseCurves.Get(scene.N("Smile")) == 1.0f);
-    CHECK(scene.graph->SlotShares().IsEmpty());
+    // 그래프를 갱신하지 않는 동안 시작할 재생을 위해 비율은 적어 둔다.
+    REQUIRE(scene.graph->SlotShares().Size() == 1);
+    CHECK(scene.graph->SlotShares()[0].rootMotion == 1.0f);
     // 다른 슬롯의 재생도 이 노드를 바꾸지 않는다.
     (void)scene.PlayInSlot(1, FaceSlot);
     CHECK(Near(scene.SlideAll(0.25), 6.0f, PlayTolerance));
@@ -204,9 +206,10 @@ TEST(AnimationGraphSlot_SharesFollowTheWeights) {
     CHECK(scene.binding->Slots().Size() == 2);
     (void)scene.PlayInSlot(1);
     (void)scene.SlideAll(0.125);
-    // 재생이 없는 슬롯은 적지 않는다. 재생의 가중은 비율에 넣지 않는다.
-    CHECK(scene.graph->SlotShares().Size() == 1);
+    // 재생이 없는 슬롯도 적는다. 재생의 가중은 비율에 넣지 않는다.
+    CHECK(scene.graph->SlotShares().Size() == 2);
     CHECK(Near(scene.ShareOf(BodySlot), 0.75f, PlayTolerance));
+    CHECK(Near(scene.ShareOf(FaceSlot), 0.25f, PlayTolerance));
     (void)scene.PlayInSlot(1, FaceSlot);
     (void)scene.SlideAll(0.125);
     CHECK(Near(scene.ShareOf(FaceSlot), 0.25f, PlayTolerance));

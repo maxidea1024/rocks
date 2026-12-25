@@ -54,10 +54,6 @@ Result<void> AnimationUpdateContext::ShareSlot(Name slot) noexcept {
     return instance_.nextSlotShares_.TryPushBack(AnimationGraphSlotShare{slot, RootMotionWeight()});
 }
 
-bool AnimationUpdateContext::ReadsInertialRequests() const noexcept {
-    return instance_.step_.readsInertialRequests;
-}
-
 Result<void>
 AnimationUpdateContext::RequestInertialBlend(const AnimationInertialRequest& request) noexcept {
     return instance_.RequestInertialBlend(node_, request);
