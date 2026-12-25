@@ -223,6 +223,10 @@ constexpr DefaultSetting SkyCarrierSettings[] = {
     // 2로는 표본이 몇 개뿐이고 갑판에 얼룩이 진다.
     {"--set=render.volumetric_cloud.sample_min_count=",
      "--set=render.volumetric_cloud.sample_min_count=64"},
+    // 앞의 구름에 가려진 표본은 햇빛 그림자를 덜 걷는다. 구름 바다를 가까이서 내려다보는 장면이
+    // 가장 비싸고, 그 비용의 대부분이 이 그림자다.
+    {"--set=render.volumetric_cloud.shadow.occluded_sample_reduction=",
+     "--set=render.volumetric_cloud.shadow.occluded_sample_reduction=0.8"},
     // 기본값(자동)은 1080p 화면을 73% 크기로 그려 늘린다. 이 데모는 가는 구조물이 많아 그대로
     // 그린다.
     {"--set=render.screen_percentage=", "--set=render.screen_percentage=100"},

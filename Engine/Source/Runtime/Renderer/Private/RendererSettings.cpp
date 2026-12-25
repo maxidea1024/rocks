@@ -953,6 +953,14 @@ constinit CVar<float> VolumetricCloudShadowViewRaySampleMaxCountVar =
               "r.VolumetricCloud.Shadow.ViewRaySampleMaxCount).")
         .Range(0.0f, 65536.0f);
 
+// 가려진 구름 표본의 그림자 표본 수를 줄이는 몫(Renderer 44.5g절 14항 — UE에 없음)이다.
+constinit CVar<float> VolumetricCloudShadowOccludedSampleReductionVar =
+    cvar::Var("render.volumetric_cloud.shadow.occluded_sample_reduction", 0.0f)
+        .Help("Share of the cloud volume shadow ray samples dropped where the cloud in front "
+              "already hides the lit sample: count * (1 - value * (1 - transmittance to the "
+              "view)). 0 always takes every sample.")
+        .Range(0.0f, 1.0f);
+
 // 반사·sky capture view의 구름 그림자 표본 수 최대(Renderer 44.5f절 VC6c2 — UE
 // r.VolumetricCloud.Shadow.ReflectionRaySampleMaxCount 기본값)다.
 constinit CVar<float> VolumetricCloudShadowReflectionRaySampleMaxCountVar =
@@ -2092,6 +2100,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudReflectionRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudStepSizeOnZeroConservativeDensityVar,
         renderer_settings_detail::VolumetricCloudShadowViewRaySampleMaxCountVar,
+        renderer_settings_detail::VolumetricCloudShadowOccludedSampleReductionVar,
         renderer_settings_detail::VolumetricCloudShadowReflectionRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudDistantSkyLightSamplingVar,
         renderer_settings_detail::VolumetricCloudAerialPerspectiveSamplingVar,
@@ -2447,6 +2456,7 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.stepSizeOnZeroConservativeDensity =
         static_cast<uint32>(VolumetricCloudStepSizeOnZeroConservativeDensityVar.Get());
     settings.shadowViewRaySampleMaxCount = VolumetricCloudShadowViewRaySampleMaxCountVar.Get();
+    settings.shadowOccludedSampleReduction = VolumetricCloudShadowOccludedSampleReductionVar.Get();
     settings.shadowReflectionRaySampleMaxCount =
         VolumetricCloudShadowReflectionRaySampleMaxCountVar.Get();
     settings.distantSkyLightSampling = VolumetricCloudDistantSkyLightSamplingVar.Get() != 0;

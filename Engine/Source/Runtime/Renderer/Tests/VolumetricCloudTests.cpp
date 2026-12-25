@@ -543,6 +543,7 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
         CHECK(cloud.viewRaySampleMaxCount == 768.0f && cloud.reflectionRaySampleMaxCount == 80.0f);
         // 반사 view 그림자 표본 수 최대(44.5f절 VC6c2 — UE 24)다.
         CHECK(cloud.shadowReflectionRaySampleMaxCount == 24.0f);
+        CHECK(cloud.shadowOccludedSampleReduction == 0.0f);
         CHECK(cloud.stepSizeOnZeroConservativeDensity == 1);
         // 반투명·물 정점 구름 그림자(44.5d절 VC4b3b — UE 기본 0)다.
         CHECK(!cloud.cloudShadowOnForwardLitTranslucent && !cloud.cloudShadowOnSingleLayerWater);
@@ -560,10 +561,14 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
                                   "0"));
     REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
                                   "render.volumetric_cloud.view_ray_sample_max_count", "256"));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.volumetric_cloud.shadow.occluded_sample_reduction",
+                                  "0.75"));
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
     const render::VolumetricCloudSettings cloud = render::VolumetricCloudSettingsFromCVars();
     CHECK(!cloud.enabled && cloud.viewRaySampleMaxCount == 256.0f);
+    CHECK(cloud.shadowOccludedSampleReduction == 0.75f);
     CHECK(cloud.shadowViewRaySampleMaxCount == 80.0f && cloud.distantSkyLightSampling &&
           cloud.atmosphericLightsSampling && cloud.aerialPerspectiveSampling);
     CHECK(cloud.renderTargetMode == 0 && cloud.minDistanceKmToEnableReprojection == 0.0f &&
@@ -859,6 +864,13 @@ TEST(Renderer_VolumetricCloudConstants) {
           constants.cloudEmptySpaceSkipping.y == 0.0f &&
           constants.cloudEmptySpaceSkipping.z == 1.0f &&
           constants.cloudEmptySpaceSkipping.w == 0.0f);
+    // 가려진 표본의 그림자 표본을 줄이는 몫(44.5g절 14항)은 기본 0이고 0–1로 자른다.
+    CHECK(constants.cloudGroundAlbedo.w == 0.0f);
+    render::VolumetricCloudSettings reduced = settings;
+    reduced.shadowOccludedSampleReduction = 1.5f;
+    CHECK(render::ComputeVolumetricCloudConstants(cloud, render::RenderSkyAtmosphereDesc{}, reduced,
+                                                  view)
+              .cloudGroundAlbedo.w == 1.0f);
     // 추적 출력 w는 local 광원 그림자 표본 수다(44.5h절 VC7b — 기본 12).
     CHECK(constants.cloudTraceOutput.x == 0.0f && constants.cloudTraceOutput.w == 12.0f);
     CHECK(CloudNear(constants.cloudLayerCenterKm.z, -6361.0, 1.0e-3) &&

@@ -15,13 +15,15 @@ namespace {
 
 constexpr rocks::LogCategory LogSkyCarrierTour{"Sandbox.Showcase"};
 
-// 구름 속을 나는 장면(조종석, 터널)의 구름 표본 간격이다(Docs/Design/SkyCarrierDemo.ko.md "구름 속
-// 조종석"). 표본 768개가 되는 거리(km)를 기본 15에서 줄여 간격을 20 m에서 4 m로 좁힌다. 옅은 구름을
-// 뚫고 나올 때 표본이 뜸하면 첫 표본을 흔드는 잡음이 알갱이로 보인다. 다른 장면은 구름이 멀어 필요
-// 없고, 거기까지 켜면 구름 추적이 두 배로 느리다.
+// 가까운 구름을 지나는 장면의 구름 표본 간격이다(Docs/Design/SkyCarrierDemo.ko.md "구름 속
+// 조종석"). 표본 768개가 되는 거리(km)를 기본 15에서 줄인다: 3이면 간격이 20 m에서 4 m가 된다. 옅은
+// 구름을 뚫고 나올 때 표본이 뜸하면 첫 표본을 흔드는 잡음이 알갱이로 보인다. 터널은 구름을 뚫지
+// 않고 곁을 지나는 데다 출구에서 구름 바다가 화면을 채우므로 조금만 줄인다(3이면 그 순간 구름
+// 추적이 두 배다). 다른 장면은 구름이 멀어 필요 없다.
 constexpr rocks::StringView CloudSampleSetting =
     "render.volumetric_cloud.distance_to_sample_max_count";
-constexpr rocks::StringView CloudSampleKilometers = "3";
+constexpr rocks::StringView CockpitCloudKilometers = "3";
+constexpr rocks::StringView TunnelCloudKilometers = "10";
 constexpr rocks::StringView CloudSampleTag = "sky-carrier-tour";
 
 struct TourKey {
@@ -240,26 +242,38 @@ void SkyCarrierTourCamera::OnTick(const rocks::TickContext& context) noexcept {
     ShowcaseTourCamera::OnTick(context);
     SkyCarrierSortieLeg leg = SkyCarrierSortieLeg::Launch;
     double legSeconds = 0.0;
-    SetFineClouds(IsActive() && SkyCarrierTourSortieAt(TourSeconds(), leg, legSeconds) &&
-                  (leg == SkyCarrierSortieLeg::Return || leg == SkyCarrierSortieLeg::Tunnel));
+    const bool flying = IsActive() && SkyCarrierTourSortieAt(TourSeconds(), leg, legSeconds);
+    if (flying && leg == SkyCarrierSortieLeg::Return) {
+        SetCloudSampling(CockpitCloudKilometers);
+    } else if (flying && leg == SkyCarrierSortieLeg::Tunnel) {
+        SetCloudSampling(TunnelCloudKilometers);
+    } else {
+        SetCloudSampling({});
+    }
 }
 
 void SkyCarrierTourCamera::OnDestroy(rocks::EndPlayReason) noexcept {
-    SetFineClouds(false);
+    SetCloudSampling({});
 }
 
-void SkyCarrierTourCamera::SetFineClouds(bool fine) noexcept {
+void SkyCarrierTourCamera::SetCloudSampling(rocks::StringView kilometers) noexcept {
     rocks::config::ConfigContext* settings = GetWorld().Settings();
-    if (fine == fineClouds_ || settings == nullptr) {
+    if (kilometers == cloudSampling_ || settings == nullptr) {
         return;
     }
 
     // 실패해도 상태를 바꾼다(장면마다 한 번만 알리고 매 프레임 되풀이하지 않는다).
-    fineClouds_ = fine;
-    const rocks::Result<void> changed =
-        fine ? settings->AddAssignment(rocks::config::ConfigLayer::Scoped, CloudSampleTag,
-                                       CloudSampleSetting, CloudSampleKilometers)
-             : settings->Unset(rocks::config::ConfigLayer::Scoped, CloudSampleTag);
+    rocks::Result<void> changed = rocks::Result<void>::Success();
+    if (!cloudSampling_.IsEmpty()) {
+        changed = settings->Unset(rocks::config::ConfigLayer::Scoped, CloudSampleTag);
+    }
+
+    cloudSampling_ = kilometers;
+    if (changed && !kilometers.IsEmpty()) {
+        changed = settings->AddAssignment(rocks::config::ConfigLayer::Scoped, CloudSampleTag,
+                                          CloudSampleSetting, kilometers);
+    }
+
     if (!changed) {
         rocks::Log::Error(LogSkyCarrierTour, "Sky carrier tour could not change {Setting}: {Error}",
                           CloudSampleSetting, rocks::ErrorCodeName(changed.Error()));

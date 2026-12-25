@@ -143,6 +143,9 @@ struct VolumetricCloudSettings {
     // Shadow.ReflectionRaySampleMaxCount)다.
     float shadowReflectionRaySampleMaxCount =
         VolumetricCloudDefaultShadowReflectionRaySampleMaxCount;
+    // 앞의 구름에 가려진 표본의 그림자 ray march 표본 수를 줄이는 몫이다(44.5g절 14항 — UE에 없음,
+    // 쓸 때 0–1). 표본 수 × (1 − 몫 × (1 − 그 표본까지의 투과율))이고, 0이면 늘 같은 수(UE)다.
+    float shadowOccludedSampleReduction = 0.0f;
     // 먼 sky light·대기 광원을 구름 조명에 쓰는가다(UE EnableDistantSkyLightSampling·
     // EnableAtmosphericLightsSampling — 기본 켬).
     bool distantSkyLightSampling = true;

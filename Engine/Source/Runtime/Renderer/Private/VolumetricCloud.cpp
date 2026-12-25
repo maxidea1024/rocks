@@ -572,7 +572,10 @@ VolumetricCloudConstants ComputeVolumetricCloudConstants(
     // 광원 그림자 표본 수다(44.5h절 VC7b — local 광원 퍼뮤테이션만 읽는다).
     constants.cloudTraceOutput = CloudFloat4(
         0.0, 0.0, 0.0, static_cast<double>(VolumetricCloudLocalLightsShadowSampleCount(settings)));
-    constants.cloudGroundAlbedo = CloudFloat4(cloud.groundAlbedo, 0.0);
+    // w는 가려진 표본의 그림자 표본 수를 줄이는 몫이다(44.5g절 14항).
+    constants.cloudGroundAlbedo = CloudFloat4(
+        cloud.groundAlbedo,
+        math::Clamp(static_cast<double>(settings.shadowOccludedSampleReduction), 0.0, 1.0));
     constants.cloudLight0Direction =
         CloudFloat4(view.lights[0].toLight, view.lights[0].enabled ? 1.0 : 0.0);
     constants.cloudLight1Direction =

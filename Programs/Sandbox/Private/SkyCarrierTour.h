@@ -57,12 +57,13 @@ protected:
     bool CutsOnStart(double seconds) const noexcept override;
 
 private:
-    // 구름 표본 간격 설정을 범위 임시 변경 층에 넣거나(fine) 뺀다. 이미 그 상태면 무동작이다.
-    void SetFineClouds(bool fine) noexcept;
+    // 구름 표본 간격 설정을 범위 임시 변경 층에 넣는다. 비었으면 뺀다. 이미 그 값이면 무동작이다.
+    void SetCloudSampling(rocks::StringView kilometers) noexcept;
 
     rocks::Vec3d origin_;
     rocks::ObjectHandle motion_;
-    bool fineClouds_ = false;
+    // 넣어 둔 표본 간격 값이다(상수를 가리킨다).
+    rocks::StringView cloudSampling_;
 };
 
 // tour가 가리키는 투어 카메라의 시각(초)이다. 투어가 꺼져 있거나, 시작을 기다리거나, 카메라가

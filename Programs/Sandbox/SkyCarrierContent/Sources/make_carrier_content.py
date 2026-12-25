@@ -420,7 +420,6 @@ def m_clouds(g):
     base = g.lerp(g.scalar_param("DeckAtShip", 950.0), base, beyond)
     base = g.add_(base, g.mul(g.mul(weather["G"], g.smoothstep(3500.0, 10000.0, away)), 1300.0))
     depth = g.sub(base, z)
-    coarse = g.saturate(g.div(g.add_(depth, 540.0), 40.0))
     lumps = g.mul(g.sub(sample("TV_CloudShape", g.mul(p, 1 / 3100))["R"], 0.5), g.scalar_param("LumpHeight", 620.0))
     heads = g.mul(g.sub(sample("TV_CloudErosion", g.mul(p, 1 / 1500))["R"], 0.55), g.scalar_param("HeadHeight", 330.0))
     puffs = g.mul(g.sub(sample("TV_CloudErosion", g.mul(g.add_(p, 311.0), 1 / 430))["R"], 0.55), g.scalar_param("PuffHeight", 95.0))
@@ -429,6 +428,9 @@ def m_clouds(g):
     lumps = g.mul(lumps, g.lerp(g.scalar_param("SwellAtShip", 0.15), 1.0, beyond))
     heads = g.mul(heads, g.lerp(0.5, 1.0, beyond))
     puffs = g.mul(puffs, g.lerp(1.6, 1.0, beyond))
+    # Empty air is told by the lumps alone: the heads and the puffs rise at most 220 m above them. Most samples on the way to
+    # the sun are such air, and they then cost three texture reads instead of all of them.
+    coarse = g.saturate(g.div(g.add_(g.add_(depth, lumps), 220.0), 40.0))
     surface = g.add_(depth, g.add_(lumps, g.add_(heads, puffs)))
     density = g.mul(g.saturate(g.div(surface, g.scalar_param("EdgeSoftness", 70.0))), g.smoothstep(0.0, 220.0, z))
     # Small clouds on their own round the flight through the tunnel, flat below and round above. The map keeps them off the tubes.
@@ -439,11 +441,13 @@ def m_clouds(g):
     allowed = g.mul(sample("T_CloudTunnel", at, "Texture2D")["R"], g.step(g.max_(g.mask(aside, "r"), g.mask(aside, "g")), 0.5))
     height = g.sub(z, g.scalar_param("SmallCloudBase", 1830.0))
     share = g.div(height, g.scalar_param("SmallCloudHeight", 230.0))
-    clump = g.add_(sample("TV_CloudErosion", g.mul(still, 1 / 1150))["R"], g.mul(g.sub(sample("TV_CloudErosion", g.mul(g.add_(still, 97.0), 1 / 260))["R"], 0.5), 0.30))
+    body = sample("TV_CloudErosion", g.mul(still, 1 / 1150))["R"]
+    clump = g.add_(body, g.mul(g.sub(sample("TV_CloudErosion", g.mul(g.add_(still, 97.0), 1 / 260))["R"], 0.5), 0.30))
     bar = g.add_(g.lerp(1.5, g.scalar_param("SmallCloudCover", 0.60), allowed), g.mul(g.power(g.saturate(share), 2.0), 0.45))
     small = g.mul(g.saturate(g.mul(g.sub(clump, bar), 5.0)), g.smoothstep(0.0, 45.0, height))
     density = g.max_(density, small)
-    coarse = g.max_(coarse, g.mul(g.step(0.004, allowed), g.mul(g.step(0.0, share), g.step(share, 1.0))))
+    # The fine noise adds at most 0.15.
+    coarse = g.max_(coarse, g.mul(g.saturate(g.mul(g.sub(g.add_(body, 0.155), bar), 100.0)), g.mul(g.step(0.0, share), g.step(share, 1.0))))
     extinction = g.mul(density, g.scalar_param("Extinction", 0.022))
 
     fog = g.add("Material.SurfaceVolumetricFogCloud", "SurfaceVolumetricFogCloudProperties", {"emissiveOnly": False})
