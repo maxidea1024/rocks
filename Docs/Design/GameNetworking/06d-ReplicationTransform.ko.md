@@ -84,6 +84,7 @@ struct NetPlacement {
 - Actor를 등록하거나 등록을 풀 때, 부분을 더하거나 뺄 때: 가리킬 수 있는지가 바뀐다.
 - 필터, 소유 연결, 그룹이 바뀔 때(`SetFilter`, 소유 트리의 `SetOwner`, `SetObjectGroup`): 받는 사람이 같은지가 바뀐다(6.30절).
 - `replicateTransform`이 바뀔 때.
+- 부모가 루트를 바꿀 때: 옛 루트와 새 루트에 붙은 Actor. World가 표시한다.
 
 `UpdatePlacements`는 `placement`를 새로 만들어 지금 필드와 견주고 다를 때만 쓴다. 양자화하면 같은 값은 상태 저장소가 거른다. 유한하지 않은 자리(NaN, 무한대)는 양자화가 거절하므로 앞의 자리를 그대로 두고 타입마다 한 번 오류를 남긴다. 모드와 부모까지 멈추지 않는다. 같은 때에 모드나 붙은 곳도 바뀌었으면 앞의 값은 다른 기준의 값이라 이어 쓸 수 없으므로 그 성분만 중립값(원점, 회전 없음, 크기 1)이다. 유한하지 않은 속도는 0이다.
 
@@ -91,12 +92,13 @@ struct NetPlacement {
 
 1. 루트가 없으면 `None`.
 2. 부모가 없거나 `replicateTransform`이 꺼졌으면 `World`.
-3. 부모 Actor가 복제 중이고, 자식을 받는 연결이 모두 부모도 받으며(6.30절), 붙은 component를 가리킬 수 있으면 `Attached`. 부모의 루트, 복제 부분(서버가 부분 번호를 준 것), 선언 subobject의 차례로 본다. 상대 값은 루트의 상대 transform 그대로다.
+3. 부모 Actor가 복제 중이고, 자식을 받는 연결이 모두 부모도 받으며(6.30절), 붙은 component를 가리킬 수 있으면 `Attached`. 복제 부분(서버가 부분 번호를 준 것), 선언 subobject, 부모의 루트의 차례로 본다. 앞의 둘은 component를 바로 가리키므로 부모가 루트를 바꿔도 뜻이 같다. `Root`는 실행 중에 만든, 복제하지 않는 루트에만 쓴다. 상대 값은 루트의 상대 transform 그대로다.
 4. 그 밖에는 `World`. 부모가 움직이는 동안 매 패스 나간다. 가리킬 수 없는 component(실행 중에 만든, 복제하지 않는 것)에 붙었으면 타입마다 한 번 경고한다. 부모 Actor가 복제하지 않거나 받는 연결이 달라서면 경고하지 않는다. 어느 쪽인지는 `net.object`가 보인다.
 
 - 월드 transform을 위치·회전·크기로 나눌 수 없으면(비균일 크기 아래의 회전) 위치와 회전은 `WorldLocation`·`WorldQuaternion`, 크기는 성분별 월드 크기다. 서버의 4번, 받는 쪽의 처음 위치(6.31절), 떼어 놓기(6.34절)가 같은 함수 `SceneComponent::WorldTransformOrComponents`를 쓴다. 서로 다르게 근사하면 붙고 떼는 순간에 튄다.
 - 자기 Actor의 다른 component에 붙은 루트는 `World`다. 받는 쪽은 자기를 기다릴 수 없다. 게임의 잘못이 아니므로 경고하지 않는다.
-- socket 이름을 이름 표에 넣을 수 없으면(이름으로 쓸 수 없는 글자나 길이) `World`로 보내고 타입마다 한 번 오류를 남긴다. 메모리가 없어서면 다음 패스에 다시 한다.
+- **서로 기다리지 않는다.** A의 루트가 B의 component에, B의 루트가 A의 다른 component(A의 루트 아래가 아닌 것)에 붙는 것은 World에서는 고리가 아니다. 하지만 받는 쪽은 서로 상대가 끝나기를 기다려 둘 다 나타나지 않는다. 이미 쓴 배치를 부모 쪽으로 따라가 자기가 나오면 `World`로 보낸다. 쓴 배치에는 고리가 생기지 않으므로 따라가기는 반드시 끝난다. 이런 Actor는 스스로 바뀌지 않아도 패스마다 다시 정한다. 다른 쪽이 떨어지면 붙은 값으로 돌아간다.
+- socket 이름을 보낼 수 없으면(`ValidateNameFieldText` — 길이, NUL, NFC가 아님) `World`로 보내고 타입마다 한 번 오류를 남긴다. 거르지 않으면 양자화가 배치 필드 전체를 거절해 그 뒤의 이동도 가지 않는다. 메모리가 없어서면 다음 패스에 다시 하고, 이름 표가 찼으면 `World`로 보내며 패스마다 다시 해 본다.
 - `absolute`는 모든 모드에서 싣고 받는 쪽이 쓴다. 뒤에 붙었을 때 뜻이 있다. `World`에서 위치를 정하는 데에는 쓰지 않는다.
 - 자기 루트가 실제로 시뮬레이션하면 붙어 있지 않다. 물리를 켤 때 떼기 때문이다. 시뮬레이션하는 부모에 용접된 자식은 붙은 채다. 3번으로 가고 `welded`가 참이다.
 - prefab의 앵커가 있는 루트는 앵커를 곱한 상대 값을 보낸다. prefab Actor는 NW6e부터 복제하므로 그때 시험한다.
@@ -194,7 +196,7 @@ struct NetPlacement {
 - 붙이기 바로 앞에서 대상이 자기 아래에 있으면(통지를 받은 코드가 붙임) 거짓을 돌려주고 표시를 남긴다. 끝난 것으로 치면 다시 맞출 때가 없다.
 - 그 밖의 메모리가 아닌 실패(붙일 수 없는 대상, 유한하지 않게 된 값)는 되풀이해도 같다. 타입마다 한 번 오류를 남기고, 받은 값의 월드 자리에 붙이지 않은 채 두고 끝난 것으로 친다.
 
-**루트가 바뀔 때.** 받은 Actor에서 `SetRootComponent`가 불리면 World가 목록에 적는다. `NetGame`의 수신 단계가 이 목록을 읽어 `NetClientReplication::RequestPlace(id)`를 부른다. 목록에 넣을 메모리가 없으면 6.29절처럼 레코드의 bit를 훑는다. 옛 루트와 새 루트의 body 운동 종류는 바꾸는 그 자리에서 다시 정한다. 배치를 잃는 다른 두 경우도 같은 목록에 적는다: Actor를 새 클래스로 다시 만들었을 때, 그리고 엔진이 부모의 파괴 때문에 받은 Actor를 떼거나 바깥 조상에 붙였을 때(6.34절).
+**루트가 바뀔 때.** 받은 Actor에서 `SetRootComponent`가 불리면 World가 목록에 적는다. `NetGame`의 수신 단계가 이 목록을 읽어 `NetClientReplication::RequestPlace(id)`를 부른다. 목록에 넣을 메모리가 없으면 6.29절처럼 레코드의 bit를 훑는다. 옛 루트와 새 루트의 body 운동 종류는 바꾸는 그 자리에서 다시 정한다. 배치를 잃는 다른 두 경우도 같은 목록에 적는다: Actor를 새 클래스로 다시 만들었을 때, 그리고 엔진이 부모의 파괴 때문에 받은 Actor를 떼거나 바깥 조상에 붙였을 때(6.34절). 루트가 바뀐 Actor에 붙은 받은 Actor에도 `RequestPlace`를 부른다. 대상이 `Root`면 새 루트로 옮겨 가야 한다.
 
 **한계.** 이동 통지를 받은 코드가 그 안에서 다른 Actor를 옮기면, 안의 이동이 바깥 이동의 순간이동 방식으로 적힌다. 순간이동하는 Actor의 통지에서 옮긴 것은 순간이동으로 나간다. 그 Actor의 보간이 한 번 끊길 뿐 자리는 맞다. 자식이 아직 오지 않은 새 부모로 옮겨 가는 값과 옛 부모의 이동이 한 묶음에 오면, 자식은 옛 부모를 한 번 따라간 뒤에 멈춘다. `Hold`가 되풀이의 마지막이기 때문이다. 새 부모가 오면 제자리로 간다.
 
@@ -289,59 +291,97 @@ struct NetPlacement {
 
 언리얼은 복제하는 `USceneComponent`의 상대 위치·회전·크기, 붙은 부모와 socket, 절대 플래그, `bVisible`을 복제한다(`SceneComponent.cpp:4019`). 앞 절까지는 Actor의 루트만 다룬다. 서버가 실행 중에 만들어 더한 component는 클라이언트에서 어디에 붙을지 알 수 없고, 서버가 돌린 포탑은 따라 돌지 않는다.
 
-**`SceneComponent`의 필드를 복제 필드로 만들지 않는다**(NWD79). 언리얼은 그렇게 하고, 받은 부모를 옛 부모와 맞바꿔 다시 붙이며(`PostRepNotifies`) 부모와 상대 값이 다른 레코드로 오는 문제는 남는다. Rocks에서는 받는 쪽이 `attachParent`를 직접 덮으면 World의 부착 장부와 어긋나고, 모든 mesh·조명·카메라가 복제 필드를 갖게 된다. 대신 루트와 같은 값(`NetPlacement`)을 담은 작은 복제 객체를 배치를 보낼 component마다 하나 둔다. 나눌 수 없는 필드 하나라는 규칙(NWD74), 부모를 기다리는 규칙, 서버만 옮기는 규칙이 그대로 쓰인다.
+**`SceneComponent`의 필드를 복제 필드로 만들지 않는다**(NWD79). 언리얼은 그렇게 하고, 받은 부모를 옛 부모와 맞바꿔 다시 붙이며(`PostRepNotifies`) 부모와 상대 값이 다른 레코드로 오는 문제는 남는다. Rocks에서는 받는 쪽이 `attachParent`를 직접 덮으면 World의 부착 장부와 어긋나고, 모든 mesh·조명·카메라가 복제 필드를 갖게 된다. 대신 루트와 같은 값(`NetPlacement`)을 담은 작은 복제 객체를 component마다 하나 둔다. 나눌 수 없는 필드 하나라는 규칙(NWD74), 부모를 기다리는 규칙, 서버만 옮기는 규칙이 그대로 쓰인다.
 
 ```cpp
-class NetComponentTransform final : public Object {
-    NetPlacementTarget target;            // Part나 Declared. 자기 Actor의 어느 component인가. Root면 루트다
-    WeakObjectRef<SceneComponent> part;
-    uint8 declared;
-    NetPlacement placement;               // velocity와 finalPlace는 없다
+class NetComponentState final : public Object {
+    // 자기 Actor의 어느 component인가. 부분이면 part, 아니면 선언 subobject의 자리다
+    WeakObjectRef<Component> part;
+    uint8 declared;                       // part를 쓰면 255
+    NetPlacement placement;               // SceneComponent가 아니면 None. velocity와 finalPlace는 없다
     bool visible;
     bool hiddenInGame;
+    bool enabled;                         // component가 부분이 아닐 때만 뜻이 있다. 부분이면 자기 필드로 간다
 };
 ```
 
-**어느 component인가.**
+### 어느 component인가
 
 - 복제하는 component는 둘이다: 클래스가 자기 복제 필드를 가졌거나, 게임이 `Component::SetReplicated(true)`(편집할 수 있는 필드 `replicated`, 기본 꺼짐)를 켠 것이다. 언리얼의 `SetIsReplicated`에 대응한다. 둘째는 필드가 없는 mesh를 서버가 움직이거나 실행 중에 더할 때 쓴다.
-- 복제하는 component가 `SceneComponent`면 배치도 보낸다. 끄려면 `SceneComponent::SetReplicateTransform(false)`(필드 `replicateTransform`, 기본 켜짐)다. 양쪽이 같은 규칙으로 돌리는 장식은 끈다. 켜 두면 도는 동안 매 패스 나가고 클라이언트의 이동 component는 멈춘다(6.33절).
-- 필드가 없는 component 클래스도 schema 표에 넣는다. 실행 중에 더한 것을 상대가 만들려면 타입 번호가 있어야 한다. 표에 있다고 부분이 되는 것은 아니다. `AddPart`는 표가 아니라 위의 규칙으로 고른다. 선언 subobject는 필드가 없으면 부분이 되지 않고 `Declared` 번호로만 가리킨다. 기본 부분의 모양은 클래스만으로 정해지므로 표지에 기대지 않는다.
-- `NetComponentTransform`은 실행 중에 더한 부분이다. 등록할 때 있는 것도 그렇다. 부분 상한(254)에 하나씩 더 든다. 넘으면 지금의 오류가 알린다.
-- **component와 그 배치는 같은 패스에 더한다.** 하나라도 더하지 못하면 둘 다 물리고 다음에 다시 한다. 배치 없이 먼저 온 component는 클래스의 기본 자리에 한 번 나타난다.
-- component를 빼면 배치도 뺀다.
+- **부분이 되는 것**: 자기 필드가 있는 것과, 표지를 켠 것 가운데 실행 중에 더한 것이다. 표지를 켠 선언 component는 자기 필드가 없으면 부분이 아니다. 기본 부분의 모양은 클래스만으로 정해져야 하고(받는 쪽이 같은 수를 만든다), 표지는 Actor마다 다를 수 있다.
+- **상태 객체(`NetComponentState`)를 갖는 것**: 복제하는 `SceneComponent` 모두와, 부분이 아닌 복제 component(표지를 켠 선언 component)다. 뒤의 것은 `SceneComponent`가 아니어도 `enabled`를 싣는다. 그래서 표지는 어떤 component에 켜도 같은 일을 한다. 상태 객체는 언제나 실행 중에 더한 부분이다. 부분 상한(254)에 하나씩 더 든다. 넘으면 지금의 오류가 알린다.
+- 배치를 끄려면 `SceneComponent::SetReplicateTransform(false)`(필드 `replicateTransform`, 기본 켜짐)다. 양쪽이 같은 규칙으로 돌리는 장식은 끈다. 켜 두면 도는 동안 매 패스 나가고 클라이언트의 이동 component는 멈춘다(6.33절).
+- **필드 없는 클래스는 schema 표에 넣지 않는다.** 넣으면 에디터에만 있거나 한쪽 모듈에만 있는 component 때문에 서버와 클라이언트의 표가 달라진다(NW6f부터 접속이 거절된다). 표에는 `Component` 자신 하나를 더한다. 실행 중에 더한, 필드 없는 부분은 그 번호를 쓰고 구성에 `TypeId`를 함께 싣는다. 상태에는 `Component`의 필드(`enabled`)만 있다. 받는 쪽에 그 타입이 없으면 만들지 못한 부분이다(오류 한 번).
+- 표에 있다는 것과 부분이라는 것을 가른다. `AddPart`와 `ReadBaseParts`는 표가 아니라 "클래스가 자기 필드를 가졌는가"로 고른다. 자기 필드가 있는데 표에 없으면 지금의 오류다.
+- **표지를 실행 중에 켜면** component(부분이 될 것이면)와 상태 객체를 더하고 거기에 붙은 것을 다시 표시한다. 끄면 둘 다 빼고 표시한다. 선언 component는 클라이언트에 지금 모습으로 남아 이쪽 것이 된다. 실행 중에 더한 것은 클라이언트에서 없어진다. 언리얼은 남긴다. 남겨도 서버의 것과 이어지지 않는 component가 되므로 없애고, 공개 주석에 적는다.
+- **component와 상태 객체는 같은 패스에 더한다.** 실행 중에 더한 것이면 하나라도 더하지 못하면 둘 다 물리고 다음에 다시 한다. 기본 부분의 상태 객체를 메모리가 없어 만들지 못하면 등록 전체를 다시 한다. `AddPart`는 이미 부분인 component도 상태 객체가 있는지 따로 본다.
+- component를 빼면 상태 객체도 뺀다.
 
-**서버: 바뀐 것 찾기.** `World::TrackComponentTransform(component, None / Visibility / Own / WithParent)`와 `TakeMovedComponents`를 더한다. 6.29절과 같은 규칙이다: 표시는 레코드의 bit이고 목록은 빨리 찾기 위한 것이며, 꺼낸 뒤 쓰지 못하면 다시 표시한다. 루트 추적(`TrackActorTransform`)과는 따로다. 한 component가 둘 다일 수 있다.
+### 서버: 바뀐 것 찾기
 
-- `visible`과 `hiddenInGame`이 바뀌어도 표시한다. 루트는 `Visibility`만 본다. 자리는 `NetTransform`이 맡는다.
-- 6.29절의 "이동 말고도 배치가 바뀌는 때"가 그대로 든다. 어떤 component에 붙은 것을 표시하는 함수는 다른 Actor의 루트와 자기·다른 Actor의 추적하는 component를 모두 표시한다.
-- 루트를 바꾸면 옛 루트와 새 루트를 모두 표시한다.
+`World::TrackComponentTransform(component, None / State / Own / WithParent)`와 `TakeMovedComponents`를 더한다. 6.29절과 같은 규칙이다: 표시는 레코드의 bit이고 목록은 빨리 찾기 위한 것이며, 꺼낸 뒤 쓰지 못하면 다시 표시한다. 루트의 추적(`TrackActorTransform`)과는 필드가 따로다. 한 component가 둘 다일 수 있다. 용접이 바뀐 표시(`MarkOwnerMoved`)도 둘을 모두 본다.
+
+- `visible`, `hiddenInGame`, `enabled`가 바뀌어도 표시한다(`State`부터). World 상태 되돌리기가 이 값들을 직접 쓰면 거기서도 표시한다. 루트는 `State`로만 본다. 자리는 `NetTransform`이 맡는다.
+- 6.29절의 "이동 말고도 배치가 바뀌는 때"가 그대로 든다. 어떤 component에 붙은 것을 표시하는 함수는 다른 Actor의 루트와, 자기·다른 Actor의 추적하는 component를 모두 표시한다.
+- 루트를 바꾸면 그 Actor의 추적하는 component를 모두 표시한다.
 
 **모드를 정하는 법.** 위에서부터 처음 맞는 것이다.
 
-1. Actor의 루트면 `None`이다. 보임만 간다.
+1. Actor의 루트이거나 `SceneComponent`가 아니면 `None`이다. 보임과 `enabled`만 간다.
 2. 부모가 없으면 `World`다. 시뮬레이션을 켜서 떨어져 나온 것이 여기에 든다.
-3. 부모가 같은 Actor의 것이고 가리킬 수 있으면(루트, 복제 부분, 선언 subobject) `Attached`다. 받는 연결은 볼 필요가 없다.
-4. 부모가 같은 Actor의 것인데 가리킬 수 없으면(실행 중에 만든, 복제하지 않는 것) 자기 Actor의 루트에 붙은 것으로 바꿔 보낸다. 월드 자리를 지키는 상대 값이다. `World`로 보내면 루트가 보간되는 동안(NW11) 어긋난다. `WithParent`로 추적하고 타입마다 한 번 경고한다. 루트의 크기가 0이라 나눌 수 없으면 `World`다.
-5. 부모가 다른 Actor의 것이면 6.29절의 3과 4다. `Attached`이거나 `World`다.
+3. 부모에서 위로 가며 처음 만나는, 가리킬 수 있는 component에 `Attached`다. 가리키는 차례는 6.29절과 같다(부분, 선언 subobject, 루트). 같은 Actor의 것이면 받는 연결은 볼 필요가 없고, 다른 Actor의 것이면 6.30절의 조건과 "서로 기다리지 않는다"를 함께 본다.
+4. 그런 것이 없으면 `World`다.
 
-- `replicateTransform`을 끈 것은 루트와 같다. `follows`를 짝수로 하고 끄는 순간의 배치가 한 번 간다. 처음 받는 연결에는 그때의 배치가 간다(`SetInitialOnlyFields`). 보임은 계속 간다. 끈 것의 부모가 다른 Actor면 `World`로 보낸다. 기다릴 부모가 없어야 한다.
-- 끝낼 때(`StopReplication`)는 배치마다 새로 만들어 담은 뒤 끝낸다.
+- 3에서 바로 위의 부모가 아니면 값은 사이의 상대 변환과 socket을 곱한 것이다. 사이에 절대 플래그가 있으면 월드 값으로 나눠 구하고, 나눌 수 없으면 다음 조상으로 간다. `WithParent`로 추적하고 월드 자리를 한 번 읽는다. 타입마다 한 번 경고한다. 루트 기준으로 통일하면 안 된다. 사이의 것이 루트 아래에 있지 않으면(떨어져 나왔거나 다른 Actor에 붙음) 루트가 움직여도 표시되지 않아 옛 값이 남는다.
+- 등록하는 동안에는 뒤의 component가 아직 부분이 아니다. 경고는 `Update`에서만 한다.
+- `replicateTransform`을 끈 것은 루트와 같다. `follows`를 짝수로 하고 끄는 순간의 배치가 한 번 간다. 처음 받는 연결에는 그때의 배치가 간다(`SetInitialOnlyFields`는 배치 필드만. 보임과 `enabled`는 계속 간다). 끈 것의 부모가 다른 Actor면 `World`로 보낸다. 기다릴 부모가 없어야 한다.
+- 끝낼 때(`StopReplication`)는 상태 객체마다 새로 만들어 담은 뒤 끝낸다.
 
-**받는 쪽.** `NetObjectHost`에 `PlaceParts(id, root) → bool`을 더한다. `NetClientReplicationDesc`가 이 타입의 `TypeId`도 받고, 그 부분의 필드를 쓰면 객체에 "부분을 옮길 것이 있다"는 표시를 세운다. 루트의 표시와 따로다. `PlacementOf`와 `IsPlacePending`은 루트만 본다. 한데 섞으면 A의 component가 B에 붙고 B의 루트가 A에 붙은 올바른 배치가 서로를 기다린다.
+### 받는 쪽
 
-- **새 객체는 끝내기 전에 옮긴다.** `FinishSpawn`의 첫머리에서 부모가 같은 Actor인 것을 모두 붙이고 값을 쓴다. `OnRegister`와 물리 body가 받은 자리를 본다. 실행 중에 더한 component는 `FinishSubobject`의 첫머리에서 한다.
-- **끝난 객체는 되풀이(6.32절)의 1보다 먼저 한다.** 포탑이 돈 것과 포탑에 새로 붙는 것이 한 묶음에 오면, 붙는 것은 돈 자리를 본다. 되풀이가 끝난 뒤 남은 것을 한 번 더 한다. 그사이 온 다른 Actor에 붙을 수 있다. 그래도 남으면 다음 수신 단계에 한다. 한 묶음에 객체마다 많아야 두 번이다.
-- 한 객체 안에서는 부모가 될 것부터 옮긴다. 가려는 곳이 자기 아래면, 사이의 것 가운데 받은 배치와 지금의 부모가 다른 것을 먼저 옮긴다. 배치를 받지 않는 것이 사이에 있으면 그것을 월드 자리에 두고 뗀다. 모두 받은 값대로면 레코드 하나를 잃은 것이므로 자기만 떼어 지금 자리에 두고 기다린다. 6.32절의 고리와 같다.
-- 붙을 곳이 아직 없으면 자기만 지금 자리에 두고 기다린다(`Hold`와 같다). Actor의 끝내기를 막지 않는다. component 하나 때문에 Actor 전체를 숨기지 않는다. 다만 새 component는 붙을 곳이 올 때까지 끝내지 않는다. 다른 Actor를 기다리는 것이 5 s를 넘으면 6.32절의 진단이 알린다. 놓을 때까지 오지 않으면 끝내지 않은 것은 없애고 끝낸 것은 지금 자리에 둔다. `finalPlace`는 두지 않는다. 다른 Actor에 붙인 component를 놓으면서 그 Actor를 잃는 것은 드물고, 틀려도 장식 하나다.
-- 가리킨 component를 이쪽에서 잃었으면 Actor의 루트에 붙이고 타입마다 한 번 오류를 남긴다. 옮길 component 자신이 없으면 할 일이 없다. 오류는 부분을 잃을 때 이미 남았다.
-- **지금 이쪽의 루트인 component에는 배치를 쓰지 않는다.** 서버에서 루트를 바꿨는데 이쪽 코드가 아직 바꾸지 않았으면 `NetTransform`과 다툰다. 보임만 쓴다. 이쪽의 루트가 바뀌면(`World::TakeRerootedActors`) 부분의 표시도 세운다.
+`NetClientReplicationDesc`가 이 타입의 `TypeId`도 받고, 그 부분의 필드를 쓰면 객체에 **부분 표시**(옮길 부분이 있다)를 세운다. 루트의 표시와 따로다. `NetObjectHost::PlaceParts(id, root) → { state, blocker }`가 표시된 객체의 배치를 모두 써 본다. `state`는 다 했음, 메모리가 없음, 붙을 곳을 기다림(`blocker`는 그 객체)이다. `PlacementOf`와 `IsPlacePending`은 루트만 본다. 한데 섞으면 A의 component가 B에 붙고 B의 루트가 A에 붙은 올바른 배치가 서로를 기다린다.
+
+**새 객체는 끝내기 전에 옮긴다.** `FinishSpawn`과 `FinishSubobject`의 첫머리에서 지금 할 수 있는 배치를 모두 한다. `World`인 것과 이미 끝난 다른 Actor에 붙은 것도 든다. `OnRegister`와 물리 body가 받은 자리를 본다. 같은 Actor의 대상은 끝나지 않았어도 자기 배치를 이미 썼으면 준비된 것이다.
+
+- 붙을 곳이 아직 없는 새 component는 끝내지 않는다. 클래스의 기본 자리에 나타나지 않게 한다. 같은 Actor에서 그 아래에 붙을 새 component도 함께 기다린다. 부르기 전에 묻는다(`FinishSubobject`가 "나중에"라고 답하면 되풀이가 끝나지 않는다).
+- 새 Actor의 `FinishSpawning`은 미룬 component까지 모두 시작하므로, 기다릴 것은 그 앞에 `World::HoldComponentStart(component)`로 빼 둔다. `FinishAddingComponent`가 푼다.
+- 선언 component는 미룰 수 없다. 서버가 옮기는 것으로 바꾸고 지금 자리에서 시작한다. component 하나 때문에 Actor 전체를 숨기지 않는다.
+- 상태 객체를 아직 만들지 못했거나 다 쓰지 못한 객체에서는 새 component를 끝내지 않는다. 상태 객체를 버렸으면 기다리지 않는다.
+- **끝내고 나면 부분 표시를 다시 세운다.** `OnAwake`가 덮은 자리를 받은 값으로 맞춘다. 루트와 같다.
+
+**되풀이(6.32절) 속의 차례.**
+
+- 묶음의 되풀이에 들어가기 앞에, 표시가 있는 끝난 객체마다 한 번 한다. 되풀이가 끝난 뒤 남은 것을 한 번 더 한다.
+- `Ready`인 것을 끝내거나 옮기기 바로 앞에, 붙을 곳에서 위로 가는 길에 부분 표시가 남은 객체가 있으면(`PlacementOf`가 함께 답한다) 그것부터 해 본다. 못 해도 기다리지 않는다. 포탑이 돈 것과 거기에 새로 붙는 것이 한 묶음에 오면, 붙는 것은 돈 자리를 본다.
+- 무엇이든 옮겼으면 진행한 것이다(`progress_`). 앞의 시도 뒤로 진행이 없었으면 다시 해 보지 않는다.
+- 부분 표시는 `HasWork`에 든다. 빠지면 객체가 대기열에서 나가 다시 하지 못한다.
+
+**한 객체 안에서는** 부모가 될 것부터 옮긴다. 가려는 곳이 자기 아래면 6.32절의 고리와 같다: 사이의 것 가운데 받은 배치와 지금의 부모가 다른 것을 먼저 옮기고, 배치를 받지 않는 것은 월드 자리에 두고 떼며, 모두 받은 값대로면 자기만 떼어 지금 자리에서 기다린다.
+
+- **여러 Actor에 걸친 고리.** 루트의 `Place`가 자리를 내려고 뗀 것이 배치를 받는 component일 수 있다. 서버의 값은 바뀌지 않으므로 다시 오지 않는다. host가 그 Actor를 적어 두었다가 다음 수신 단계의 첫머리에 부분 표시를 세운다. 받은 값대로 아직 고리면 떨어진 채 기다린다. host는 안에서 `RequestPlace`를 부를 수 없다.
+- 붙을 곳이 아직 없는 끝난 component는 다른 데 붙어 있으면 지금 자리에 두고 뗀 채 기다린다(`Hold`와 같다).
+- 가리킨 component를 이쪽에서 잃었으면 부모 Actor의 루트에 붙이고 타입마다 한 번 오류를 남긴다. 상태 객체에는 참조가 둘이므로(자기와 부모) 잃었는지는 부분 번호와 필드로 묻는다. 옮길 component 자신이 없으면 할 일이 없다. 오류는 부분을 잃을 때 이미 남았다.
+- **지금 이쪽의 루트인 component에는 배치를 쓰지 않는다.** 서버에서 루트를 바꿨는데 이쪽 코드가 아직 바꾸지 않았으면 `NetTransform`과 다툰다. 이쪽의 루트가 바뀌면(`World::TakeRerootedActors`) 부분 표시도 세운다.
 - 쓰는 함수는 같다(`SceneComponent::ApplyReceivedPlacement`). 순간이동은 횟수와 200 cm로만 정한다. 속도를 어림하지 않는다. 부모와 함께 멀리 간 것은 상대 값이 그대로라 여기에 오지 않는다.
-- 보임은 `SetVisibility`와 `SetHiddenInGame`으로 쓴다. 자식에게 내리지 않는다. 서버에서 함께 바뀐 복제 자식은 자기 값이 온다.
+- 끈 component(`follows`가 짝수)는 마지막으로 적용한 `follows`를 기억해 한 번만 옮긴다. 다른 component를 끄고 켜면 객체 전체가 처음부터 다시 오므로, 기억하지 않으면 이쪽이 옮긴 것이 튄다.
 
-**서버만 옮긴다.** `follows`가 홀수인 component는 `IsMovedByServer()`가 참이다. 6.33절의 문은 모두 component에 묻고 있으므로 그대로 맞다. 물리 body는 kinematic이고 그것을 옮기는 이동 component는 선다. 놓거나 끄면 푼다. 이쪽에서 옮긴 것의 경고는 component의 이름과 `SetReplicateTransform`을 말한다.
+**보임과 `enabled`는 배치와 따로 쓴다.** 붙을 곳을 기다리지 않는다. 서버가 숨긴 것이 기다리는 동안 보이면 안 된다. 그 필드를 받았을 때만 쓴다. 객체 단위로 다시 쓰면 이쪽이 일부러 숨긴 것(1인칭의 몸)이 다른 부분이 움직일 때마다 나타난다. `SetVisibility`와 `SetHiddenInGame`으로 쓰고 자식에게 내리지 않는다. 서버에서 함께 바뀐 복제 자식은 자기 값이 온다.
 
-**비용.** 복제하지 않는 component에는 아무것도 들지 않는다. 배치를 보내는 component마다 서버와 클라이언트에 객체 하나(약 200 byte)와 부분 하나이고, 처음 한 번 20 byte 안팎이 나간다. 자릿수는 NW9에서 잰다.
+**기다림의 진단과 놓기.** 남은 일이 붙을 곳을 기다리는 부분뿐이면 까닭은 부모다("쓰지 못함"이 아니다). `TraceWait`는 그런 객체에서 멈추지 않고 `blocker`를 따라간다. 떼어 낼 객체의 5 s와 고르는 법은 6.32절과 같다. 억지로 놓을 때 끝내지 않은 component는 없애고 끝낸 것은 지금 자리에 둔다. `finalPlace`는 두지 않는다. 다른 Actor에 붙인 component를 놓으면서 그 Actor를 잃는 것은 드물고, 틀려도 component 하나다.
+
+### 서버만 옮긴다
+
+- `IsMovedByServer()`의 까닭을 둘로 나눈다: Actor의 루트라서(`NetTransform`), component의 배치를 받아서(상태 객체). 하나라도 있으면 참이다. bit 하나면 루트를 바꿀 때 옛 루트의 것이 풀리고, 배치를 끈 Actor의 루트가 component 쪽 때문에 멈춘다. component의 까닭은 배치를 쓸 때 세우고, 모드가 `None`이거나 이쪽의 루트면 지운다.
+- 상태 객체가 빠질 때(표지를 끔)와 Actor를 놓을 때 모두 푼다. 하나라도 빠뜨리면 영영 kinematic이다.
+- 6.33절의 문은 모두 component에 묻고 있으므로 그대로 맞다. 다만 **뼈마다의 body(ragdoll)는 루트라서 선 때에만 막는다.** 루트가 아닌 mesh의 ragdoll은 화면만의 것이다.
+- 이쪽에서 옮긴 것의 경고는 component의 이름과 `SetReplicateTransform`을 말한다.
+- **받은 component는 이쪽이 스스로 없애지 않는다.** 재생이 끝나면 자기를 없애는 것(`DestroyFinishedComponent` — 소리, 데칼, 효과)은 지금 클래스가 복제 필드를 가졌는지로 막는다. 받은 component인가(레코드에 적는다. 상태 객체만 받는 선언 component도 든다)로 바꾼다.
+
+### 비용과 한계
+
+- 복제하지 않는 component에는 아무것도 들지 않는다. 상태 객체마다 서버와 클라이언트에 약 200 byte와 부분 하나이고, 처음 한 번 20 byte 안팎이 나간다(계산값). NW9에서 잰다.
+- 떨어져 나와 빠르게 나는 `World` component는 갱신마다 200 cm를 넘으면(20 Hz에서 40 m/s) 순간이동이 되어 닿은 것을 밀지 않는다. 밀어야 하는 것은 Actor로 만든다.
+- 표지를 켜지 않은 선언 component를 서버만 옮기고 거기에 무언가를 붙이면 클라이언트에서 자리가 다르다. 언리얼도 같다.
 
 ## 6.36 단계와 시험
 
@@ -350,9 +390,9 @@ class NetComponentTransform final : public Object {
 | NW6d5a | 6.34절, 표시와 움직인 Actor의 목록, `SetSpawnTransform`, 받은 용접을 기억하기, `ApplyReceivedPlacement`, `IsActorMovedByServer`와 6.33절의 두 표·용접·root motion·controller·용수철, `Actor::Velocity` | World·Physics·Gameplay |
 | NW6d5b | 양자화 `Scale`, `SetInitialOnlyFields`, `IsSeenWith`, `PlacementOf`·`Place`·`Hold`와 되풀이, 5 s 진단, 억지로 놓기 | `NetReplication` |
 | NW6d5c | `NetTransform`, 서버의 `UpdatePlacements`와 끝낼 때, 클라이언트의 `FinishSpawn`·`Place`, 끝에서 끝까지의 시험 | `NetGame` |
-| NW6d5d1 | 6.35절의 표지, component 추적과 목록, 보임의 표시 | World |
-| NW6d5d2 | 부분을 옮길 표시, `PlaceParts`와 두 번 부르기, 새 부분의 기다림 | `NetReplication` |
-| NW6d5d3 | `NetComponentTransform`, 표에 드는 타입, 서버의 쓰기와 클라이언트의 옮기기, 끝에서 끝까지의 시험 | `NetGame` |
+| NW6d5d1 | 6.35절의 표지, component 추적과 목록, 보임·`enabled`의 표시, 서버만 옮기는 까닭 둘, `HoldComponentStart`, 받은 component의 표시 | World·WorldIntegration |
+| NW6d5d2 | 필드 없는 타입의 구성, 부분 표시와 `PlaceParts`의 차례, 새 부분의 기다림, 진단과 놓기 | `NetReplication` |
+| NW6d5d3 | `NetComponentState`, 서버의 쓰기와 클라이언트의 옮기기, 끝에서 끝까지의 시험 | `NetGame` |
 
 시험(완료 조건):
 
@@ -371,4 +411,13 @@ class NetComponentTransform final : public Object {
 - 할당 실패: 서버의 등록과 `Prepare`, 클라이언트의 붙이기의 모든 자리에서 한 번씩.
 - 순간이동 판정: 범위에서 나갔다 온 것과 16번을 놓친 것이 닿은 body를 튕기지 않음. 빠르게 나는 것과, 속도 0으로 빠르게 옮겨지는 승강기는 순간이동으로 치지 않음.
 - 임의 시험: 손실·지연 아래에서 Actor 여럿을 아무렇게나 옮기고, 붙이고, 떼고, 없애고, 만들고, 끝내고, 소유와 필터와 `replicateTransform`을 바꾼다. 멈춘 뒤 모든 클라이언트의 부모·socket·상대 값·크기가 서버와 같다(정밀도 안에서).
-- component(NW6d5d): 표지를 켠 mesh와 복제 필드가 있는 것, 선언된 것과 실행 중에 더한 것을 각각 옮기고, 다른 component·socket·다른 Actor에 붙이고, 떼고, 보임을 바꿈. 복제하지 않는 component에 붙으면 루트 기준으로 맞고 경고가 한 번. 더한 component가 기본 자리에 나타나지 않음(`OnRegister`가 받은 자리를 봄). 한 묶음에서 포탑이 돌고 거기에 새 Actor가 붙음. A의 component가 B에, B의 루트가 A에 붙음(어느 쪽이 먼저 와도). 두 component의 위아래가 바뀌고 한쪽 레코드를 잃음. 서버와 이쪽의 루트를 다른 때에 바꿈. 끄고 켬, 끈 뒤 늦게 들어온 연결. component와 배치 가운데 하나만 더하지 못함. 부분 상한. 시뮬레이션을 켜서 떨어진 component. 서버가 돌리는 component의 이동 component가 이쪽에서 섬. 놓으면 다시 돎. 할당 실패의 모든 자리. 6.36절의 임의 시험에 component를 더함.
+- component(NW6d5d):
+  - 표지를 켠 mesh와 복제 필드가 있는 것, 선언된 것과 실행 중에 더한 것, `SceneComponent`가 아닌 것을 각각 옮기고, 다른 component·socket·다른 Actor에 붙이고, 떼고, 보임과 `enabled`를 바꿈. 표지를 실행 중에 켜고 끔(선언된 것은 남고 더한 것은 없어짐).
+  - 가리킬 수 없는 부모: 사이의 것이 루트 아래에 있을 때, 떨어져 나왔을 때, 다른 Actor에 붙었을 때, 절대 플래그가 있을 때. 경고가 한 번.
+  - 처음: 더한 component가 기본 자리에 나타나지 않음(`OnRegister`가 받은 자리를 봄). `OnAwake`가 자리를 덮음. 새 Actor의 더한 component가 아직 없는 다른 Actor를 기다림. 상태 객체만 메모리가 없어 늦음(서버와 클라이언트 각각).
+  - 순서: 한 묶음에서 포탑이 돌고 거기에 새 Actor가 붙음. 새 Actor B가 오고, 있던 component가 B로 옮겨 가고, 거기에 새 Actor가 붙음. A의 component가 B에, B의 루트가 A에 붙음(어느 쪽이 먼저 와도).
+  - 고리: 두 component의 위아래가 바뀌고 한쪽 레코드를 잃음. 여러 Actor에 걸쳐 옛 값의 루트가 component를 밀어냄(뗀 것이 돌아옴).
+  - 놓기: 오지 않을 부모를 기다리는 더한 component가 있는 객체를 끝냄. 그 component에 붙은 것도 놓임. 진단의 까닭이 부모임.
+  - 서버만 옮김: 서버가 돌리는 component의 이동 component가 이쪽에서 섬. 놓으면 다시 돎. 서버와 이쪽의 루트를 다른 때에 바꿈. 배치를 끈 Actor의 루트가 복제 component. 표지를 끄면 풀림. 루트가 아닌 mesh의 ragdoll은 돎. 재생이 끝나면 자기를 없애는 component가 남음.
+  - 이쪽이 숨긴 component가 다른 부분의 갱신에 다시 보이지 않음. 기다리는 동안에도 서버가 숨긴 것은 숨음. 끈 뒤 늦게 들어온 연결, 끈 것이 다른 것을 끄고 켜도 튀지 않음. 부분 상한. 할당 실패의 모든 자리.
+  - 6.36절의 임의 시험에 component를 더함. 필드 없는 component 클래스를 한쪽에만 등록해도 두 쪽의 표가 같음.
