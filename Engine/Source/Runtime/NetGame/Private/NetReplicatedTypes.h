@@ -22,7 +22,7 @@ public:
     NetReplicatedTypes& operator=(const NetReplicatedTypes&) = delete;
 
     // 등록된 클래스를 모은다. 복제할 수 없는 클래스는 까닭을 로그에 남기고 뺀다. 한 번 부른다.
-    // 오류: OutOfMemory, TypeRegistry의 오류.
+    // 오류: OutOfMemory, TypeRegistry의 오류, NetTransform이 등록되지 않았으면 NotFound.
     Result<void> TryBuild(TypeRegistry& types) noexcept;
 
     NetSchemaCache& Schemas() noexcept {
@@ -37,9 +37,10 @@ public:
         return table_.Find(type) != NetSchemaTable::NotFound;
     }
 
-    // Actor가 처음부터 갖는 복제 component다. 타입은 클래스가 정한 것이고, 순서는 클래스의 표
-    // 순서라 양쪽이 같다. 이미 없거나 게임이 다른 것으로 바꾼 자리는 객체가 null이다. 오류:
-    // Resolve의 오류(StaleHandle, Destroyed), OutOfMemory.
+    // Actor가 처음부터 갖는 복제 부분이다. 맨 앞은 위치를 나르는 NetTransform의 자리이고 객체는
+    // 부르는 쪽이 만들어 채운다. 나머지는 Actor가 처음부터 갖는 복제 component다. 타입은 클래스가
+    // 정한 것이고, 순서는 클래스의 표 순서라 양쪽이 같다. 이미 없거나 게임이 다른 것으로 바꾼
+    // 자리는 객체가 null이다. 오류: Resolve의 오류(StaleHandle, Destroyed), OutOfMemory.
     Result<void> ReadBaseParts(World& world, ObjectHandle actor,
                                Array<NetBasePart>& parts) const noexcept;
 

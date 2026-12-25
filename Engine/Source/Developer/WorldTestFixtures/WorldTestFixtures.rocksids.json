@@ -1452,6 +1452,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PlacedActor::arm",
+      "id": "ec102663f7304b5ba9aaff30e9e657f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedActor::base",
+      "id": "8d0abc1874a54fd0b43cdc49736b0b1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedActor::mount",
+      "id": "f06ac51630ad4026acc1b84d4c96ec44",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedActor::score",
+      "id": "beb2b1c4c11c44dbb88cf9fa835df791",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::PlacedMount::charge",
+      "id": "de4998c00dc548558e25882c6e5de2be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PrefabCacheActor::cached",
       "id": "0c413c845fd745e9973441ca0336a75a",
       "aliases": [],
@@ -2623,6 +2658,27 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::world_fixture::PlacedActor::arm",
+      "id": "ae53137d03d14916aae262f22a91b4c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::PlacedActor::base",
+      "id": "3817bfaeb0e143258b0be7b5955dcbb6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::world_fixture::PlacedActor::mount",
+      "id": "0d47876af7324bf39e19dc7d6bb9f533",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::world_fixture::ReplicatedPairActor::first",
       "id": "84a1c458f7bb4620b76535d6df462d46",
       "aliases": [],
@@ -3225,6 +3281,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::LateRootActor",
+      "id": "f353125c5cf74d22bab99384aa286201",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::LevelSavingActor",
       "id": "888b3c9985774d13bc5ce007774f9eb1",
       "aliases": [],
@@ -3290,6 +3353,34 @@
       "kind": "type",
       "name": "rocks::world_fixture::NeedyComponent",
       "id": "f9baff0c326a4661836c34668c854d16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacedActor",
+      "id": "56f5bf94cafc4d31b398c5f7c65e07f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacedArm",
+      "id": "c2a87e16a0d04bbeac4005fe6ddbbcd5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacedMount",
+      "id": "592f1c478ef043d680554203e4352750",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::PlacedRoot",
+      "id": "98e87d01825946a195b6543b2b5c15c2",
       "aliases": [],
       "retired": false
     },

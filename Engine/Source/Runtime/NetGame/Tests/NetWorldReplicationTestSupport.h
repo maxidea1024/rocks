@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/NamePool.h>
 #include <NetBase/NetMemory.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRefs.h>
@@ -93,9 +94,13 @@ struct ServerWorld {
     ScopedNetAllocatorOverride netMemory{failing};
     TypeRegistry types;
     ModuleRegistration modules;
+    // 클라이언트와 따로 갖는다. 이름은 글자로 건너간다.
+    NamePool names{allocator};
     NetServerReplicationDesc desc;
     UniquePtr<World> world;
     UniquePtr<NetWorldReplication> replication;
+    // Send마다 하나씩 간다.
+    uint32 tick = 0;
 
 private:
     uint32 itemCount_ = 0;

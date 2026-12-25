@@ -5,6 +5,7 @@
 
 #include <Core/Move.h>
 #include <NetBase/NetMemory.h>
+#include <NetGame/NetTransform.generated.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -23,7 +24,9 @@ NetValueContext ContextOf(NetStatBlock* stats) noexcept {
 
 NetWorldReceiver::NetWorldReceiver(World& world) noexcept
     : world_(world), received_(NetAllocator()), baseParts_(NetAllocator()),
-      components_(NetAllocator()), toldLocal_(NetAllocator()), toldDestroyed_(NetAllocator()) {
+      components_(NetAllocator()), rerooted_(NetAllocator()), toldLocal_(NetAllocator()),
+      toldDestroyed_(NetAllocator()), toldLostTarget_(NetAllocator()), toldSocket_(NetAllocator()),
+      toldUnplaced_(NetAllocator()) {
 }
 
 NetWorldReceiver::~NetWorldReceiver() noexcept {
@@ -32,7 +35,9 @@ NetWorldReceiver::~NetWorldReceiver() noexcept {
     }
 }
 
-Result<void> NetWorldReceiver::TryOpen(const NetClientReplicationDesc& desc) noexcept {
+Result<void> NetWorldReceiver::TryOpen(const NetClientReplicationDesc& options) noexcept {
+    NetClientReplicationDesc desc = options;
+    desc.placementType = ObjectTypeIdOf<NetTransform>();
     ObjectRegistry& objects = world_.Objects();
     if (auto built = types_.TryBuild(objects.Types()); !built) {
         return built;
@@ -64,6 +69,7 @@ Result<void> NetWorldReceiver::ReadMessage(Span<const uint8> message,
 }
 
 void NetWorldReceiver::Settle(NetStatBlock* stats, uint64 nowNs) noexcept {
+    RequestRerooted();
     (void)replication_->ApplyPending(ContextOf(stats), nowNs);
     if (releasing_) {
         releasing_ = false;
@@ -114,20 +120,29 @@ Result<void> NetWorldReceiver::Adopt(const NetSpawnRequest& request, ObjectHandl
         return marked;
     }
 
-    if (auto added = received_.InsertOrAssign(actor, Received{.id = request.id}); !added) {
-        return Result<void>::Failure(added.Error());
-    }
-
     if (auto read = types_.ReadBaseParts(world_, actor, baseParts_); !read) {
         return read;
     }
 
     if (baseParts_.Size() + 1 != parts.Size()) {
         Log::Error(LogNetGame,
-                   "{Type} has {Local} replicated components here and {Remote} on the server",
+                   "{Type} has {Local} replicated parts here and {Remote} on the server",
                    types_.Table().At(types_.Table().Find(request.type))->Type().Name(),
-                   baseParts_.Size(), parts.Size() - 1);
+                   baseParts_.Size() + 1, parts.Size());
         return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    auto transform = world_.NewNetObject(actor, ObjectTypeIdOf<NetTransform>());
+    if (!transform) {
+        return Result<void>::Failure(transform.Error());
+    }
+
+    baseParts_[0].object = transform.Value();
+    Received entry;
+    entry.id = request.id;
+    entry.transform = transform.Value();
+    if (auto added = received_.InsertOrAssign(actor, entry); !added) {
+        return Result<void>::Failure(added.Error());
     }
 
     parts[0] = actor;
@@ -150,6 +165,7 @@ Result<NetFinishResult> NetWorldReceiver::FinishSpawn(NetObjectId id, ObjectHand
     auto finished = Result<void>::Success();
     auto state = world_.GetActorState(root);
     if (state && state.Value() == ActorState::Constructed) {
+        PrepareSpawn(id, root);
         finished = world_.FinishSpawning(root);
     }
 
@@ -228,7 +244,16 @@ void NetWorldReceiver::Detach(NetObjectId, ObjectHandle root) noexcept {
 }
 
 void NetWorldReceiver::Release(ObjectHandle actor) noexcept {
+    // 놓으면 NetTransform도 없어진다.
+    ReceivedState state;
+    const Received* received = received_.Find(actor);
+    const bool moves = world_.IsActorMovedByServer(actor) && received != nullptr &&
+                       ReadPlacement(*received, state);
     auto released = world_.ReleaseReceivedActor(actor);
+    if (moves) {
+        world_.SetReceivedVelocity(actor, state.velocity); // 이제 이쪽이 이어서 움직인다
+    }
+
     if (released || released.Error() != ErrorCode::OutOfMemory) {
         (void)received_.Erase(actor);
         return;
@@ -266,23 +291,6 @@ NetObjectPhase NetWorldReceiver::PhaseOf(ObjectHandle root, ObjectHandle part) c
 
     return component.Value() == ComponentState::Playing ? NetObjectPhase::Playing
                                                         : NetObjectPhase::BeforePlay;
-}
-
-// 배치는 NW6d5c에서 받는다. 그때까지 placementType을 정하지 않으므로 아래 넷은 오지 않는다.
-NetPlacementAnswer NetWorldReceiver::PlacementOf(NetObjectId, ObjectHandle) const noexcept {
-    return NetPlacementAnswer{};
-}
-
-bool NetWorldReceiver::Place(NetObjectId, ObjectHandle) noexcept {
-    return true;
-}
-
-bool NetWorldReceiver::Hold(NetObjectId, ObjectHandle) noexcept {
-    return false;
-}
-
-bool NetWorldReceiver::UseFinalPlace(NetObjectId, ObjectHandle) noexcept {
-    return false;
 }
 
 bool NetWorldReceiver::IsReceivedPart(ObjectHandle actor, ObjectHandle object) const noexcept {

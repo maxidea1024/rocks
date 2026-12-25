@@ -44,14 +44,16 @@ Result<void> PointSecondAt(ServerWorld& server, ObjectHandle actor, ObjectHandle
     });
 }
 
-// 등록한 부분이 차례대로 이 객체들인지다. 앞의 base개가 기본 부분이다(루트 포함).
+// 등록한 부분이 차례대로 이 객체들인지다. 앞의 base개가 기본 부분이다(루트 포함). 루트 바로 뒤에
+// 언제나 있는 NetTransform은 여기서 보고 objects와 base에서는 뺀다.
 bool PartsAre(ServerWorld& server, ObjectHandle actor, Span<const ObjectHandle> objects,
               usize base) noexcept {
     const Span<const NetObjectPart> parts = server.Server().Parts(server.Find(actor));
-    bool same = parts.Size() == objects.Size();
-    for (usize index = 0; same && index < parts.Size(); ++index) {
-        same =
-            parts[index].object == objects[index] && (parts[index].serial == 0) == (index < base);
+    bool same = parts.Size() == objects.Size() + 1 && parts[0].object == objects[0] &&
+                parts[1].serial == 0 && server.world->HoldsNetObject(actor, parts[1].object);
+    for (usize index = 1; same && index < objects.Size(); ++index) {
+        same = parts[index + 1].object == objects[index] &&
+               (parts[index + 1].serial == 0) == (index < base);
     }
 
     return same;
@@ -95,7 +97,7 @@ TEST(NetWorldReplication_ActorsThatStartedEarlierAreFound) {
     CHECK(!server.Has(actor));
     server.Send();
     CHECK(server.Has(actor) && !server.Has(deferred) && !server.Has(leaving));
-    CHECK(server.Server().Parts(server.Find(actor)).Size() == 3);
+    CHECK(server.Server().Parts(server.Find(actor)).Size() == 4);
 }
 
 // 파괴를 요청한 Actor는 새로 등록하지 않고, 등록된 것은 정리될 때 푼다.
@@ -240,7 +242,7 @@ TEST(NetWorldReplication_PartsComeAndGo) {
     RootRef<Object> early = server.Item(actor);
     REQUIRE(server.AddItem(actor, early.Handle()));
     server.Frame();
-    REQUIRE(server.Server().Parts(server.Find(actor)).Size() == 2);
+    REQUIRE(server.Server().Parts(server.Find(actor)).Size() == 3);
 
     // 복제 필드가 enabled뿐인 component는 부분이 아니다.
     auto plain = world.AddComponent<SceneComponent>(actor);
@@ -268,7 +270,7 @@ TEST(NetWorldReplication_PartsComeAndGo) {
     CHECK(!server.Has(early.Handle()));
     REQUIRE(server.AddItem(actor, early.Handle()));
     CHECK(server.Has(early.Handle()));
-    CHECK(server.Server().Parts(server.Find(actor)).Size() == 2);
+    CHECK(server.Server().Parts(server.Find(actor)).Size() == 3);
 
     // 등록하지 않은 Actor에 더한 것은 등록할 때 읽는다.
     const ObjectHandle later = server.Spawn(ObjectTypeIdOf<Actor>(), false);
@@ -416,14 +418,15 @@ TEST(NetWorldReplication_PermanentFailuresAreReportedOnce) {
     REQUIRE(server.world->DestroyActor(refused));
     server.Frame();
 
-    constexpr usize Limit = 255;
+    // 부분은 루트와 NetTransform까지 256개다.
+    constexpr usize Limit = 254;
     Array<RootRef<Object>> items(server.allocator);
     for (usize index = 0; index < Limit + 2; ++index) {
         REQUIRE(items.TryPushBack(server.Item(actor)));
         REQUIRE(server.AddItem(actor, items.Last().Handle()));
     }
 
-    CHECK(server.Server().Parts(server.Find(actor)).Size() == Limit + 1);
+    CHECK(server.Server().Parts(server.Find(actor)).Size() == Limit + 2);
     CHECK(server.Has(items[Limit - 1].Handle()) && !server.Has(items[Limit].Handle()));
     CHECK(logs.errors == 3 && server.world->WantsActorReplication(actor));
     // 다시 맞춰도 또 알리지 않는다.

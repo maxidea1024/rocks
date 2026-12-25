@@ -1,6 +1,7 @@
 #include "NetOwnerTree.h"
 
 #include "NetGameLog.h"
+#include "NetPlacementWriter.h"
 
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetServerReplication.h>
@@ -10,9 +11,10 @@
 
 namespace rocks::net {
 
-NetOwnerTree::NetOwnerTree(World& world, NetServerReplication& replication) noexcept
-    : world_(world), replication_(replication), nodes_(NetAllocator()), index_(NetAllocator()),
-      unsettled_(NetAllocator()), pass_(NetAllocator()) {
+NetOwnerTree::NetOwnerTree(World& world, NetServerReplication& replication,
+                           NetPlacementWriter* placements) noexcept
+    : world_(world), replication_(replication), placements_(placements), nodes_(NetAllocator()),
+      index_(NetAllocator()), unsettled_(NetAllocator()), pass_(NetAllocator()) {
 }
 
 uint32 NetOwnerTree::Find(ObjectHandle actor) const noexcept {
@@ -231,9 +233,15 @@ void NetOwnerTree::Refresh(uint32 root) noexcept {
         if (!object.IsNull() && replication_.IsRegistered(object)) {
             const uint32 connection = ConnectionOf(index);
             // 넘어가면 앞 소유자에게 계속 간다.
-            if (replication_.OwnerOf(object) != connection &&
-                !replication_.SetOwner(object, connection)) {
-                platform::Fatal("NetOwnerTree holds a connection that replication has removed");
+            if (replication_.OwnerOf(object) != connection) {
+                if (!replication_.SetOwner(object, connection)) {
+                    platform::Fatal("NetOwnerTree holds a connection that replication has removed");
+                }
+
+                // 받는 연결이 달라져 부모에 붙은 채로 보낼 수 있는지가 바뀐다.
+                if (placements_ != nullptr) {
+                    placements_->MarkChanged(nodes_[index].actor);
+                }
             }
         }
 

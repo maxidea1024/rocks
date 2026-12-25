@@ -1,60 +1,114 @@
 #pragma once
 
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
 #include <Meta/Annotations.h>
+#include <Object/ObjectRefs.h>
+#include <Object/SubobjectDefaultsContext.h>
 #include <World/Actor.h>
-#include <World/Volume.h>
+#include <World/SceneComponent.h>
 
+// 위치와 붙이기의 복제를 시험하는 Actor다(Docs/Design/GameNetworking 6d장).
 namespace rocks::world_fixture {
 
-// 배치 목록 fixture다(Docs/Design/RocksStrata 36.3절 14·36.4절
-// PlacementCatalog 시험): 추상 기반과 그 보통 파생(아이콘이 없어 Actor 아이콘), 고르기 숨김·배치
-// 불가·Deprecated Actor(All에서 빠진다), 보통 볼륨(Volumes에 든다 — Volume 아이콘).
-ROCKS_CLASS(Abstract)
-class PlacementFixtureBaseActor : public Actor {
+// socket "Grip"을 가진 component다. 자기 복제 필드는 없다.
+ROCKS_CLASS()
+class PlacedArm : public SceneComponent {
     ROCKS_GENERATED_BODY()
 
 public:
-    using Actor::Actor;
+    using SceneComponent::SceneComponent;
+
+    // 이 component에서 본 Grip의 자리다: 위로 50 cm, Yaw 90도.
+    ROCKS_WORLDTESTFIXTURES_API static Transform Grip() noexcept;
+
+    ROCKS_WORLDTESTFIXTURES_API bool HasSocket(StringView socket) const noexcept override;
+    ROCKS_WORLDTESTFIXTURES_API Result<Transform>
+    GetSocketTransform(StringView socket, TransformSpace space) const noexcept override;
 };
 
-ROCKS_CLASS(DisplayName = "Placement Plain", Help = "A plain actor to place.")
-class PlacementFixturePlainActor final : public PlacementFixtureBaseActor {
+// 옮겨질 때마다 시험에 알리는 루트다.
+ROCKS_CLASS()
+class PlacedRoot final : public SceneComponent {
     ROCKS_GENERATED_BODY()
 
 public:
-    using PlacementFixtureBaseActor::PlacementFixtureBaseActor;
+    using SceneComponent::SceneComponent;
+
+    // 월드 자리가 바뀌면 부른다. 끝나면 null로 돌려놓는다.
+    using MovedHook = void (*)(PlacedRoot& root, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API static void SetMovedHook(MovedHook hook, void* user) noexcept;
+
+protected:
+    ROCKS_WORLDTESTFIXTURES_API void OnTransformUpdated() noexcept override;
 };
 
-ROCKS_CLASS(HiddenInPicker)
-class PlacementFixtureHiddenActor final : public Actor {
+// 부모와 함께 복제되는 component다.
+ROCKS_CLASS()
+class PlacedMount final : public PlacedArm {
     ROCKS_GENERATED_BODY()
 
 public:
-    using Actor::Actor;
+    using PlacedArm::PlacedArm;
+
+    // OnAwake가 부른다. 끝나면 null로 돌려놓는다.
+    using AwakeHook = Result<void> (*)(PlacedMount& mount, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API static void SetAwakeHook(AwakeHook hook, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API Result<void> OnAwake() noexcept override;
+
+    ROCKS_PROPERTY(Replicated) int32 charge = 0;
 };
 
-ROCKS_CLASS(NotPlaceable)
-class PlacementFixtureFixedActor final : public Actor {
+// 선언 subobject의 표는 base(루트), arm, mount의 차례다. 뒤의 둘은 base에 붙는다.
+ROCKS_CLASS()
+class PlacedActor : public Actor {
     ROCKS_GENERATED_BODY()
 
 public:
-    using Actor::Actor;
+    explicit PlacedActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+
+    // 아래의 때마다 부른다. Awake에서만 오류를 돌려줄 수 있다. 끝나면 null로 돌려놓는다.
+    enum class Moment : uint8 {
+        Registered, // component를 등록했다
+        Awake,
+        Score, // 받은 score를 알린다
+    };
+    using Hook = Result<void> (*)(PlacedActor& actor, Moment moment, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API static void SetHook(Hook hook, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API Result<void> OnAwake() noexcept override;
+
+    // arm을 앞으로 100 cm, mount를 옆으로 100 cm에 둔다.
+    ROCKS_WORLDTESTFIXTURES_API static Result<void>
+    InitSubobjectDefaults(SubobjectDefaultsContext& context) noexcept;
+
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<PlacedRoot> base;
+    ROCKS_PROPERTY(Subobject, AttachParent = "base") ObjectRef<PlacedArm> arm;
+    ROCKS_PROPERTY(Subobject, AttachParent = "base") ObjectRef<PlacedMount> mount;
+    ROCKS_PROPERTY(Replicated, OnReplicated = "OnScore") int32 score = 0;
+
+protected:
+    ROCKS_WORLDTESTFIXTURES_API void OnFrameworkComponentsRegistered() noexcept override;
+
+private:
+    ROCKS_WORLDTESTFIXTURES_API void OnScore() noexcept;
 };
 
-ROCKS_CLASS(Deprecated)
-class PlacementFixtureOldActor final : public Actor {
+// 루트를 스스로 만드는 Actor다.
+ROCKS_CLASS()
+class LateRootActor final : public Actor {
     ROCKS_GENERATED_BODY()
 
 public:
-    using Actor::Actor;
-};
+    explicit LateRootActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
 
-ROCKS_CLASS(DisplayName = "Placement Zone")
-class PlacementFixtureZoneVolume final : public Volume {
-    ROCKS_GENERATED_BODY()
+    // 거짓이면 OnAwake에서, 참이면 component를 등록할 때 만든다. 시험이 정한다.
+    ROCKS_WORLDTESTFIXTURES_API static void SetRootAtRegister(bool atRegister) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API Result<void> OnAwake() noexcept override;
 
-public:
-    using Volume::Volume;
+protected:
+    ROCKS_WORLDTESTFIXTURES_API void OnFrameworkComponentsRegistered() noexcept override;
 };
 
 } // namespace rocks::world_fixture

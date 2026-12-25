@@ -1,6 +1,7 @@
 #include "NetWorldReplicationTestSupport.h"
 
 #include <Core/Move.h>
+#include <NetGame/NetGame.module.generated.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetTransport/NetPacketWriter.h>
 #include <NetTransport/NetSendLedger.h>
@@ -42,11 +43,14 @@ ServerWorld::ServerWorld(const NetServerReplicationDesc& options, bool open) noe
     : types(allocator), modules(types, allocator), desc(options) {
     REQUIRE(TryRegisterNetReplicationStats());
     REQUIRE(RegisterWorldTypes(modules));
+    REQUIRE(generated::NetGame::RegisterModuleTypes(modules));
     REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(modules));
+    REQUIRE(names.Initialize());
     WorldDesc worldDesc;
     worldDesc.name = "Server";
     worldDesc.context = {0x4e57523100000000ull, 1};
     worldDesc.timeStep = {WorldStep, 0.25, 8};
+    worldDesc.objects.names = &names;
     auto made = UniquePtr<World>::TryMake(allocator, allocator, types, worldDesc);
     REQUIRE(made);
     world = Move(made.Value());
@@ -66,6 +70,7 @@ ServerWorld::~ServerWorld() {
 
     world.Reset();
     CHECK(modules.Unregister());
+    CHECK(names.Shutdown());
 }
 
 Result<void> ServerWorld::Open() noexcept {
@@ -88,7 +93,7 @@ void ServerWorld::Frame() noexcept {
 
 void ServerWorld::Send() noexcept {
     replication->Prepare();
-    replication->Capture(1);
+    replication->Capture(++tick);
 }
 
 void ServerWorld::Deliver(uint32 connection) noexcept {

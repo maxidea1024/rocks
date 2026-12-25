@@ -1,6 +1,7 @@
 #include "NetWorldReceiverTestSupport.h"
 
 #include <Core/Move.h>
+#include <NetGame/NetGame.module.generated.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetTransport/NetFrameReader.h>
 #include <Object/ObjectRegistry.h>
@@ -72,11 +73,14 @@ int32 ScoreOf(World& world, ObjectHandle actor) noexcept {
 
 ClientWorld::ClientWorld(bool playing) noexcept : types(allocator), modules(types, allocator) {
     REQUIRE(RegisterWorldTypes(modules));
+    REQUIRE(generated::NetGame::RegisterModuleTypes(modules));
     REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(modules));
+    REQUIRE(names.Initialize());
     WorldDesc desc;
     desc.name = "Client";
     desc.context = {0x4e57523200000000ull, 1};
     desc.timeStep = {ReceiverStep, 0.25, 8};
+    desc.objects.names = &names;
     auto made = UniquePtr<World>::TryMake(allocator, objects, types, desc);
     REQUIRE(made);
     world = Move(made.Value());
@@ -101,6 +105,7 @@ ClientWorld::~ClientWorld() {
 
     world.Reset();
     CHECK(modules.Unregister());
+    CHECK(names.Shutdown());
 }
 
 void ClientWorld::Frame() noexcept {
@@ -123,27 +128,10 @@ bool WorldLink::Exchange() noexcept {
     server.Send();
     bool complete = true;
     for (uint32 round = 0; round < 1'000; ++round) {
-        uint8 body[NetMaxBodyBytes]{};
-        NetPacketWriter packet(Span<uint8>(body), 64);
-        const bool more = server.replication->WriteState(connection, packet);
-        bool accepted = true;
-        NetFrameReader frames(packet.Body());
-        NetFrameView frame;
-        while (frames.Next(frame)) {
-            NetBitReader reader(frame.content);
-            if (auto read = client.receiver->ReadState(reader, nullptr); !read) {
-                accepted = false;
-                error = read.Error() != ErrorCode::OutOfMemory ? read.Error() : error;
-            }
-        }
-
-        CHECK(!frames.HasFailed());
-        NetPacketFate fate;
-        fate.number = ++packet_;
-        fate.delivered = accepted;
-        fate.eliciting = true;
-        fate.items = packet.Items();
-        server.Server().OnPacketFate(connection, fate);
+        HeldPacket packet;
+        const bool more = server.replication->WriteState(connection, packet.writer);
+        const bool lost = loss != nullptr && loss->NextUInt32Below(100) < lossPercent;
+        const bool accepted = Resolve(packet, !lost) || lost;
 
         DirectMessages messages(client, server.allocator);
         server.replication->SendLargeRecords(connection, messages);
@@ -159,6 +147,33 @@ bool WorldLink::Exchange() noexcept {
 
     client.receiver->Settle(nullptr, client.nowNs);
     return complete;
+}
+
+void WorldLink::Hold(HeldPacket& packet) noexcept {
+    server.Send();
+    CHECK(!server.replication->WriteState(connection, packet.writer));
+}
+
+bool WorldLink::Resolve(HeldPacket& packet, bool arrives) noexcept {
+    bool accepted = arrives;
+    NetFrameReader frames(packet.writer.Body());
+    NetFrameView frame;
+    while (arrives && frames.Next(frame)) {
+        NetBitReader reader(frame.content);
+        if (auto read = client.receiver->ReadState(reader, nullptr); !read) {
+            accepted = false;
+            error = read.Error() != ErrorCode::OutOfMemory ? read.Error() : error;
+        }
+    }
+
+    CHECK(!frames.HasFailed());
+    NetPacketFate fate;
+    fate.number = ++packet_;
+    fate.delivered = accepted;
+    fate.eliciting = true;
+    fate.items = packet.writer.Items();
+    server.Server().OnPacketFate(connection, fate);
+    return accepted;
 }
 
 bool WorldLink::Step() noexcept {

@@ -1,0 +1,189 @@
+#include "NetPlacementTestSupport.h"
+
+#include <NetGame/NetTransform.generated.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <WorldTestFixtures/PlacementFixture.generated.h>
+#include <stdio.h>
+
+namespace rocks::net::test {
+
+using world_fixture::PlacedActor;
+
+ObjectHandle RootOf(World& world, ObjectHandle actor) noexcept {
+    auto root =
+        world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
+    return root ? root.Value() : ObjectHandle{};
+}
+
+ObjectHandle ParentOf(World& world, ObjectHandle component) noexcept {
+    auto parent = world.With<SceneComponent>(
+        component, [](SceneComponent& scene) noexcept { return scene.Parent(); });
+    return parent ? parent.Value() : ObjectHandle{};
+}
+
+Transform RelativeOf(World& world, ObjectHandle component) noexcept {
+    auto relative = world.With<SceneComponent>(
+        component, [](SceneComponent& scene) noexcept { return scene.RelativeTransform(); });
+    CHECK(relative);
+    return relative ? relative.Value() : Transform::Identity();
+}
+
+Vec3d LocationOf(World& world, ObjectHandle actor) noexcept {
+    auto location =
+        world.With<Actor>(actor, [](Actor& value) noexcept { return value.ActorLocation(); });
+    CHECK(location);
+    return location ? location.Value() : Vec3d();
+}
+
+Vec3d VelocityOf(World& world, ObjectHandle actor) noexcept {
+    auto velocity =
+        world.With<SceneComponent>(RootOf(world, actor), [](SceneComponent& scene) noexcept {
+            return Vec3d(scene.ComponentVelocity());
+        });
+    CHECK(velocity);
+    return velocity ? velocity.Value() : Vec3d();
+}
+
+bool IsNear(const Vec3d& left, const Vec3d& right, double tolerance) noexcept {
+    return (left - right).IsNearlyZero(tolerance);
+}
+
+void MoveActor(World& world, ObjectHandle actor, const Vec3d& location) noexcept {
+    CHECK(world.With<SceneComponent>(RootOf(world, actor), [&](SceneComponent& scene) noexcept {
+        return scene.SetRelativeLocation(location);
+    }));
+}
+
+void AttachActor(World& world, ObjectHandle actor, ObjectHandle component,
+                 StringView socket) noexcept {
+    CHECK(world.With<SceneComponent>(RootOf(world, actor), [&](SceneComponent& scene) noexcept {
+        return scene.AttachTo(component, AttachmentRules::KeepRelativeTransform(), socket);
+    }));
+}
+
+void DetachActor(World& world, ObjectHandle actor) noexcept {
+    CHECK(world.With<SceneComponent>(RootOf(world, actor), [](SceneComponent& scene) noexcept {
+        return scene.Detach(AttachmentRule::KeepWorld);
+    }));
+}
+
+ObjectHandle ArmOf(World& world, ObjectHandle actor) noexcept {
+    auto arm = world.With<PlacedActor>(
+        actor, [](PlacedActor& value) noexcept { return value.arm.Handle(); });
+    return arm ? arm.Value() : ObjectHandle{};
+}
+
+ObjectHandle MountOf(World& world, ObjectHandle actor) noexcept {
+    auto mount = world.With<PlacedActor>(
+        actor, [](PlacedActor& value) noexcept { return value.mount.Handle(); });
+    return mount ? mount.Value() : ObjectHandle{};
+}
+
+NetPlacement PlacementOf(ServerWorld& server, ObjectHandle actor) noexcept {
+    const Span<const NetObjectPart> parts = server.Server().Parts(server.Find(actor));
+    CHECK(parts.Size() > 1);
+    if (parts.Size() < 2) {
+        return NetPlacement{};
+    }
+
+    auto placement = server.world->With<NetTransform>(
+        parts[1].object, [](NetTransform& value) noexcept { return value.Placement(); });
+    CHECK(placement);
+    return placement ? placement.Value() : NetPlacement{};
+}
+
+ObjectHandle PlacementLink::Add(TypeId type) noexcept {
+    return server.Spawn(type == TypeId{} ? ObjectTypeIdOf<PlacedActor>() : type, true);
+}
+
+Result<void> PlacementLink::SetFollows(ObjectHandle actor, bool follows) noexcept {
+    return Server().With<Actor>(
+        actor, [follows](Actor& value) noexcept { return value.SetReplicateTransform(follows); });
+}
+
+ObjectHandle PlacementLink::RemoteOf(ObjectHandle component) noexcept {
+    const ObjectHandle owner = Server().GetOwningActor(component);
+    const ObjectHandle remote = Remote(owner);
+    if (remote.IsNull()) {
+        return {};
+    }
+
+    if (component == RootOf(Server(), owner)) {
+        return RootOf(Client(), remote);
+    }
+
+    const NetObjectId id = server.Find(owner);
+    const Span<const NetObjectPart> parts = server.Server().Parts(id);
+    for (usize part = 1; part < parts.Size(); ++part) {
+        if (parts[part].object == component) {
+            return client.FindPart(id, static_cast<uint32>(part));
+        }
+    }
+
+    return component == ArmOf(Server(), owner) ? ArmOf(Client(), remote) : ObjectHandle{};
+}
+
+bool PlacementLink::Matches(ObjectHandle actor) noexcept {
+    const ObjectHandle mine = Remote(actor);
+    if (!client.IsLive(mine)) {
+        printf("  actor %u is missing\n", actor.slot);
+        return false;
+    }
+
+    const ObjectHandle root = RootOf(Server(), actor);
+    const ObjectHandle remoteRoot = RootOf(Client(), mine);
+    if (root.IsNull() || remoteRoot.IsNull()) {
+        return root.IsNull() && remoteRoot.IsNull();
+    }
+
+    const NetPlacement placement = PlacementOf(server, actor);
+    const bool attached = placement.mode == NetPlacementMode::Attached;
+    const ObjectHandle parent = attached ? RemoteOf(ParentOf(Server(), root)) : ObjectHandle{};
+    bool same = Client().IsActorMovedByServer(mine) && ParentOf(Client(), remoteRoot) == parent;
+    same = same && !(attached && parent.IsNull());
+    if (attached) {
+        const Transform expected = RelativeOf(Server(), root);
+        const Transform found = RelativeOf(Client(), remoteRoot);
+        auto socket = Server().With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
+            const StringView name = scene.AttachSocketName();
+            auto equal =
+                Client().With<SceneComponent>(remoteRoot, [name](SceneComponent& other) noexcept {
+                    return other.AttachSocketName() == name;
+                });
+            return equal && equal.Value();
+        });
+        same = same && socket && socket.Value() &&
+               IsNear(expected.translation, found.translation, LocalTolerance) &&
+               IsNear(expected.scale, found.scale, 1.0e-6) &&
+               AngularDistance(expected.rotation, found.rotation) < 0.01;
+    }
+
+    const Vec3d expected = LocationOf(Server(), actor);
+    const Vec3d found = LocationOf(Client(), mine);
+    auto velocity =
+        Server().With<Actor>(actor, [](Actor& value) noexcept { return value.Velocity(); });
+    same = same && IsNear(expected, found, WorldTolerance) && velocity &&
+           IsNear(velocity.Value(), VelocityOf(Client(), mine), 0.6);
+    if (!same) {
+        printf("  actor %u: mode %u, parent %u (expected %u), at (%g, %g, %g), expected (%g, %g, "
+               "%g)\n",
+               actor.slot, static_cast<uint32>(placement.mode), ParentOf(Client(), remoteRoot).slot,
+               parent.slot, found.x, found.y, found.z, expected.x, expected.y, expected.z);
+    }
+
+    return same;
+}
+
+void PlacementLink::Settle(uint32 steps) noexcept {
+    const uint32 percent = lossPercent;
+    lossPercent = 0;
+    for (uint32 step = 0; step < steps; ++step) {
+        CHECK(Step());
+    }
+
+    lossPercent = percent;
+}
+
+} // namespace rocks::net::test

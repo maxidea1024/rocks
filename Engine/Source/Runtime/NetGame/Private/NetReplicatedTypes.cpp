@@ -1,7 +1,10 @@
 #include "NetReplicatedTypes.h"
 
+#include "NetGameLog.h"
+
 #include <Core/Move.h>
 #include <NetBase/NetMemory.h>
+#include <NetGame/NetTransform.generated.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <World/Component.generated.h>
@@ -59,12 +62,22 @@ Result<void> NetReplicatedTypes::TryBuild(TypeRegistry& types) noexcept {
     }
 
     table_ = Move(table.Value());
+    if (!Contains(ObjectTypeIdOf<NetTransform>())) {
+        Log::Error(LogNetGame, "The types of the NetGame module are not registered");
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
     return Result<void>::Success();
 }
 
 Result<void> NetReplicatedTypes::ReadBaseParts(World& world, ObjectHandle actor,
                                                Array<NetBasePart>& parts) const noexcept {
     parts.Clear();
+    if (auto added = parts.TryPushBack(NetBasePart{.type = ObjectTypeIdOf<NetTransform>()});
+        !added) {
+        return added;
+    }
+
     ObjectRegistry& objects = world.Objects();
     auto type = objects.AcquireType(world.Access(), actor);
     if (!type) {

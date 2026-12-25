@@ -2,9 +2,177 @@
   "schema": 1,
   "entries": [
     {
+      "kind": "field",
+      "name": "rocks::net::NetFinalPlace::location",
+      "id": "17bf0bafef1344ceba067ad2fab903a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetFinalPlace::rotation",
+      "id": "a0bc941b85ac4d5b97cebe51440c0480",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetFinalPlace::scale",
+      "id": "3f544acee58f49aaa0730ef139332933",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetPlacement::absolute",
+      "id": "3c28c6e135db4855825c71e1d98e23db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetPlacement::declared",
+      "id": "b551ac68094a4472a0ab62c28aa5f28a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetPlacement::follows",
+      "id": "f11ca826422942b9b75e3931e8ddeea4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetPlacement::location",
+      "id": "b7ae84a2ce9d4a86a6e1400f07be563c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetPlacement::mode",
+      "id": "a438e103d8194668be4473ea6bb9e14b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetPlacement::parent",
+      "id": "a5074f945cc14f76bc2546f5c82bcfff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetPlacement::part",
+      "id": "121bef61813e49daba6e09e2805103cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetPlacement::rotation",
+      "id": "b20e53fc9be449429f426d22d7e82d84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetPlacement::scale",
+      "id": "d98715a55ae94355a09a6823ba6d22e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetPlacement::socket",
+      "id": "b2fb815305394095bff638614b3f62c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetPlacement::target",
+      "id": "661947458f654db2abb9d84d084e6b90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetPlacement::teleports",
+      "id": "8520b7cfae124d33b7c6872e7ee1f59a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetPlacement::welded",
+      "id": "a95b5cb136454737ba73fb41f9a11157",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetTransform::finalPlace",
+      "id": "62d216b1c4784eac9a186ba7ea243641",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetTransform::placement",
+      "id": "792598791330476ebd78b90821695fda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::net::NetTransform::velocity",
+      "id": "998c46e11a484681a37bb973ea5a60c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::net::NetFinalPlace",
+      "id": "6ad992fbbfb447b28142c7bef2fa23c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::net::NetPlacement",
+      "id": "6b7236b1ffe04126ad1c6109593903a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::net::NetPlacementMode",
+      "id": "e99a42ba8ceb40b5a065c8f82a7d5b2e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::net::NetPlacementTarget",
+      "id": "fb600446d004475f9c1f48e59db00480",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::net::NetPlayer",
       "id": "5cdc1b7fd02f46869660023c63632679",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::net::NetTransform",
+      "id": "06f2f6b9811b4f9c9fc9eacc0913dcaa",
       "aliases": [],
       "retired": false
     }

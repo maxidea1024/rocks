@@ -3,6 +3,7 @@
 #include "../Private/NetWorldReceiver.h"
 #include "NetWorldReplicationTestSupport.h"
 
+#include <Core/Math/RandomStream.h>
 #include <NetTransport/NetPacketWriter.h>
 
 // 세션 없이 서버 World와 클라이언트 World를 잇는 시험 도구다(Docs/Design/GameNetworking 6.24절).
@@ -41,10 +42,17 @@ struct ClientWorld {
     rocks::test::NFailAllocator objects{allocator};
     TypeRegistry types;
     ModuleRegistration modules;
+    NamePool names{allocator};
     UniquePtr<World> world;
     UniquePtr<NetWorldReceiver> receiver;
     // 이 클라이언트의 시각이다. Frame마다 한 frame만큼 간다.
     uint64 nowNs = 0;
+};
+
+// 도착할지 아직 모르는 패킷 하나다.
+struct HeldPacket {
+    uint8 body[NetMaxBodyBytes]{};
+    NetPacketWriter writer{Span<uint8>(body), 64};
 };
 
 // 서버와 클라이언트 World, 그 사이의 연결 하나다.
@@ -58,6 +66,12 @@ struct WorldLink {
     // 서버와 클라이언트가 frame 하나씩 돌고 옮긴다.
     bool Step() noexcept;
 
+    // 서버의 지금 상태를 패킷 하나에 담아 둔다. 서버는 간 것으로 안다.
+    void Hold(HeldPacket& packet) noexcept;
+    // 담아 둔 패킷이 도착하거나 사라진다. 메모리가 없어 읽지 못했으면 사라진 것으로 하고
+    // 거짓이다. 클라이언트의 수신 단계는 돌지 않는다.
+    bool Resolve(HeldPacket& packet, bool arrives) noexcept;
+
     ObjectHandle Remote(ObjectHandle actor) noexcept {
         return client.Find(server.Find(actor));
     }
@@ -67,6 +81,9 @@ struct WorldLink {
     uint32 connection = 0;
     // Exchange가 만난, 메모리가 아닌 오류다.
     ErrorCode error = ErrorCode::None;
+    // 정하면 Exchange의 패킷을 이 비율(%)로 잃는다.
+    RandomStream* loss = nullptr;
+    uint32 lossPercent = 0;
 
 private:
     uint64 packet_ = 0;

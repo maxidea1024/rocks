@@ -2,6 +2,7 @@
 
 #include "NetGameLog.h"
 #include "NetTold.h"
+#include "NetWorldErrors.h"
 
 #include <Core/Assert.h>
 #include <NetBase/NetMemory.h>
@@ -11,26 +12,19 @@
 #include <World/World.h>
 
 namespace rocks::net {
-namespace {
-
-// 이미 없어졌거나 없어지는 객체다. 실패가 아니다.
-bool IsGoneError(ErrorCode error) noexcept {
-    return error == ErrorCode::StaleHandle || error == ErrorCode::Destroyed;
-}
-
-} // namespace
-
 NetWorldReplication::NetWorldReplication(World& world, NetStatBlock* stats) noexcept
     : world_(world), stats_(stats),
       replication_(world.Objects(), world.Access(), types_.Schemas(), types_.Table()),
-      owners_(world, replication_), players_(NetAllocator()), baseParts_(NetAllocator()),
-      components_(NetAllocator()), toldPrefabs_(NetAllocator()), toldTypes_(NetAllocator()),
-      toldParts_(NetAllocator()) {
+      placements_(world, replication_), owners_(world, replication_, &placements_),
+      players_(NetAllocator()), baseParts_(NetAllocator()), components_(NetAllocator()),
+      toldPrefabs_(NetAllocator()), toldTypes_(NetAllocator()), toldParts_(NetAllocator()) {
 }
 
 NetWorldReplication::~NetWorldReplication() noexcept {
     if (observing_) {
         (void)world_.RemoveActorObserver(&OnActor, this);
+        // World는 남는다. 더 읽지 않을 추적과 NetTransform을 놓는다.
+        world_.ForEachActor([this](ObjectHandle actor) noexcept { EndObject(actor); });
     }
 }
 
@@ -114,6 +108,20 @@ void NetWorldReplication::SyncPlayer(uint32 connection, ObjectHandle controller,
     }
 }
 
+Result<void> NetWorldReplication::SetObjectGroup(ObjectHandle actor, NetGroupId group) noexcept {
+    const NetObjectId object = replication_.Find(actor);
+    if (object.IsNull()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto set = replication_.SetObjectGroup(object, group);
+    if (set) {
+        placements_.MarkChanged(actor);
+    }
+
+    return set;
+}
+
 void NetWorldReplication::Prepare() noexcept {
     if (sweep_) {
         Sweep();
@@ -123,6 +131,7 @@ void NetWorldReplication::Prepare() noexcept {
 }
 
 void NetWorldReplication::Capture(uint32 serverTick) noexcept {
+    placements_.Update();
     auto captured = replication_.BeginPass(serverTick, Context());
     // 이어지는 실패는 처음 한 번만 남긴다.
     if (!captured && !captureFailed_) {
@@ -170,8 +179,7 @@ void NetWorldReplication::OnActor(void* context, World&, const ActorNotice& noti
         break;
     case ActorNoticeKind::ReplicationStopped:
         if (notice.keepOnClients) {
-            self.replication_.StopReplication(self.replication_.Find(notice.actor), self.Context());
-            self.owners_.Untrack(notice.actor);
+            self.StopObject(notice.actor);
         } else {
             self.Unregister(notice.actor);
         }
@@ -207,6 +215,7 @@ void NetWorldReplication::SyncActor(ObjectHandle actor) noexcept {
                                      settings.Value().keepWhenOutOfScope);
     }
 
+    placements_.MarkChanged(actor);
     if (!owners_.Tracks(actor, object) && !owners_.TryTrack(actor, object)) {
         sweep_ = true;
     }
@@ -255,7 +264,15 @@ void NetWorldReplication::Register(ObjectHandle actor) noexcept {
     auto done = settings ? types_.ReadBaseParts(world_, actor, baseParts_)
                          : Result<void>::Failure(settings.Error());
     NetObjectId object;
+    ObjectHandle transform;
     if (done) {
+        auto created = placements_.TryCreate(actor);
+        done = created ? Result<void>::Success() : Result<void>::Failure(created.Error());
+        transform = created ? created.Value() : ObjectHandle{};
+    }
+
+    if (done) {
+        baseParts_[0].object = transform;
         NetObjectDesc desc;
         desc.root = actor;
         desc.subobjects = baseParts_.View();
@@ -267,10 +284,19 @@ void NetWorldReplication::Register(ObjectHandle actor) noexcept {
         } else {
             done = Result<void>::Failure(registered.Error());
         }
+
+        if (done) {
+            done = placements_.TryStart(actor, transform);
+        }
+
+        if (!done) {
+            replication_.Unregister(object); // 등록하지 못했으면 null이다
+            placements_.Drop(actor, transform);
+        }
     }
 
     if (!done) {
-        if (done.Error() == ErrorCode::OutOfMemory) {
+        if (IsTransientError(done.Error())) {
             sweep_ = true;
         } else if (!IsGoneError(done.Error())) {
             (void)world_.MarkActorReplicationRefused(actor);
@@ -290,13 +316,36 @@ void NetWorldReplication::Register(ObjectHandle actor) noexcept {
     SyncParts(actor, object);
 }
 
+void NetWorldReplication::EndObject(ObjectHandle actor) noexcept {
+    const NetObjectId object = replication_.Find(actor);
+    if (object.IsNull()) {
+        return;
+    }
+
+    const ObjectHandle transform = placements_.TransformOf(object);
+    replication_.Unregister(object);
+    placements_.Drop(actor, transform);
+}
+
+void NetWorldReplication::StopObject(ObjectHandle actor) noexcept {
+    const NetObjectId object = replication_.Find(actor);
+    if (!object.IsNull()) {
+        const ObjectHandle transform = placements_.TransformOf(object);
+        placements_.WriteLast(actor);
+        replication_.StopReplication(object, Context());
+        placements_.Drop(actor, transform);
+    }
+
+    owners_.Untrack(actor);
+}
+
 void NetWorldReplication::Unregister(ObjectHandle actor) noexcept {
-    replication_.Unregister(replication_.Find(actor));
+    EndObject(actor);
     owners_.Untrack(actor);
 }
 
 void NetWorldReplication::OnEnding(ObjectHandle actor) noexcept {
-    replication_.Unregister(replication_.Find(actor));
+    EndObject(actor);
     owners_.OnEnding(actor);
 }
 
@@ -351,11 +400,16 @@ void NetWorldReplication::AddPart(ObjectHandle actor, NetObjectId object,
     }
 
     auto added = replication_.AddSubobject(object, part, Context());
-    if (added || IsGoneError(added.Error())) {
+    if (added) {
+        placements_.MarkAttachedTo(part); // 이제 가리킬 수 있다
         return;
     }
 
-    if (added.Error() == ErrorCode::OutOfMemory) {
+    if (IsGoneError(added.Error())) {
+        return;
+    }
+
+    if (IsTransientError(added.Error())) {
         sweep_ = true;
     } else if (IsFirstRefusal(part)) {
         Log::Error(LogNetGame, "{Type} of actor #{Slot} cannot be replicated: {Error}",
@@ -365,7 +419,9 @@ void NetWorldReplication::AddPart(ObjectHandle actor, NetObjectId object,
 
 void NetWorldReplication::RemovePart(ObjectHandle part) noexcept {
     // 등록하지 않은 것이면 하는 일이 없다.
-    (void)replication_.RemoveSubobject(part);
+    if (replication_.RemoveSubobject(part)) {
+        placements_.MarkAttachedTo(part);
+    }
 
     // 다시 더하면 다시 알린다.
     if (const usize told = toldParts_.Find(part); told != Array<ObjectHandle>::NotFound) {

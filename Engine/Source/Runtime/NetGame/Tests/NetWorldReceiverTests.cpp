@@ -112,7 +112,7 @@ TEST(NetWorldReceiver_BuildsEveryPart) {
         first = value.first.Handle();
         second = value.second.Handle();
     });
-    CHECK((link.client.FindPart(id, 1) == first && link.client.FindPart(id, 2) == second));
+    CHECK((link.client.FindPart(id, 2) == first && link.client.FindPart(id, 3) == second));
 
     auto added = server.world->AddComponent<ReplicatedComponent>(actor);
     REQUIRE(added);
@@ -120,10 +120,10 @@ TEST(NetWorldReceiver_BuildsEveryPart) {
     RootRef<Object> other = server.Item(actor);
     REQUIRE((server.AddItem(actor, item.Handle()) && server.AddItem(actor, other.Handle())));
     REQUIRE(link.Step());
-    CHECK(link.client.receiver->Replication().PartCount(id) == 6);
-    const ObjectHandle component = link.client.FindPart(id, 3);
-    const ObjectHandle object = link.client.FindPart(id, 4);
-    const ObjectHandle another = link.client.FindPart(id, 5);
+    CHECK(link.client.receiver->Replication().PartCount(id) == 7);
+    const ObjectHandle component = link.client.FindPart(id, 4);
+    const ObjectHandle object = link.client.FindPart(id, 5);
+    const ObjectHandle another = link.client.FindPart(id, 6);
     REQUIRE((!component.IsNull() && !object.IsNull() && !another.IsNull()));
     CHECK(world.GetOwningActor(component) == mine);
     CHECK(world.GetComponentState(component).Value() != ComponentState::Constructed);
@@ -215,7 +215,7 @@ TEST(NetWorldReceiver_WarnsAboutLocalChanges) {
 
     // 부분 하나, 이어서 Actor 둘이다. 서버의 다음 값은 갈 곳이 없을 뿐이다.
     const NetObjectId id = link.server.Find(actors[0]);
-    REQUIRE((world.DestroyComponent(link.client.FindPart(id, 1)) && link.Step()));
+    REQUIRE((world.DestroyComponent(link.client.FindPart(id, 2)) && link.Step()));
     CHECK(logs.warnings == 3);
     REQUIRE(world.DestroyActor(link.Remote(actors[1])));
     REQUIRE((world.DestroyActor(link.Remote(actors[2])) && link.Step() && link.Step()));
@@ -240,7 +240,7 @@ TEST(NetWorldReceiver_WorldOutlivesTheReceiver) {
         REQUIRE(link.server.AddItem(actor, item.Handle()));
         REQUIRE((link.Step() && link.Step()));
         const ObjectHandle mine = link.Remote(actor);
-        REQUIRE(!link.client.FindPart(link.server.Find(actor), 1).IsNull());
+        REQUIRE(!link.client.FindPart(link.server.Find(actor), 2).IsNull());
         if (first) {
             link.client.receiver.Reset();
             link.client.Frame();
@@ -282,8 +282,8 @@ TEST(NetWorldReceiver_RecoversFromEveryFailedAllocation) {
             const NetObjectId id = server.Find(actor);
             const ObjectHandle mine = link.Remote(actor);
             REQUIRE((link.client.IsLive(mine) && link.client.IsLive(link.Remote(other))));
-            CHECK(link.client.receiver->Replication().PartCount(id) == 5);
-            for (uint32 part = 1; part < 5; ++part) {
+            CHECK(link.client.receiver->Replication().PartCount(id) == 6);
+            for (uint32 part = 1; part < 6; ++part) {
                 CHECK(!link.client.FindPart(id, part).IsNull());
             }
 
@@ -294,7 +294,7 @@ TEST(NetWorldReceiver_RecoversFromEveryFailedAllocation) {
             CHECK((count == expected && link.error == ErrorCode::None));
         }
 
-        // Actor 둘과 부분 다섯을 만드는 동안 여러 번 실패했다.
+        // Actor 둘과 부분 일곱을 만드는 동안 여러 번 실패했다.
         CHECK(failures > 10);
     }
 }
@@ -369,12 +369,12 @@ TEST(NetWorldReceiver_PartsThatFailToStartAreDropped) {
     const NetObjectId pairId = server.Find(pair);
     const NetObjectId plainId = server.Find(plain);
     CHECK((link.client.IsLive(link.Remote(pair)) && link.client.IsLive(link.Remote(plain))));
-    CHECK((link.client.FindPart(pairId, 1).IsNull() && link.client.FindPart(pairId, 2).IsNull()));
-    CHECK(link.client.FindPart(plainId, 1).IsNull());
+    CHECK((link.client.FindPart(pairId, 2).IsNull() && link.client.FindPart(pairId, 3).IsNull()));
+    CHECK(link.client.FindPart(plainId, 2).IsNull());
 
     REQUIRE(server.world->AddComponent<ReplicatedComponent>(plain));
     REQUIRE((link.Step() && link.Step()));
-    CHECK((hooks.calls == 4 && link.client.FindPart(plainId, 2).IsNull()));
+    CHECK((hooks.calls == 4 && link.client.FindPart(plainId, 3).IsNull()));
     // 다시 해도 같으므로 되풀이하지 않는다.
     REQUIRE((link.Step() && link.Step()));
     CHECK((hooks.calls == 4 && link.error == ErrorCode::None));
@@ -522,7 +522,7 @@ TEST(NetWorldReceiver_ReleasingIsRetried) {
         REQUIRE(link.server.AddItem(actor, item.Handle()));
         REQUIRE((link.Step() && link.Step()));
         const ObjectHandle mine = link.Remote(actor);
-        const ObjectHandle object = link.client.FindPart(link.server.Find(actor), 1);
+        const ObjectHandle object = link.client.FindPart(link.server.Find(actor), 2);
         World& world = *link.client.world;
         REQUIRE((!object.IsNull() && world.HoldsNetObject(mine, object)));
         REQUIRE(
@@ -657,7 +657,7 @@ TEST(NetWorldReceiver_DroppedObjectsAreCollected) {
         REQUIRE((link.Step() && link.Step()));
         World& world = *link.client.world;
         const ObjectHandle mine = link.Remote(actor);
-        const ObjectHandle object = link.client.FindPart(link.server.Find(actor), 1);
+        const ObjectHandle object = link.client.FindPart(link.server.Find(actor), 2);
         REQUIRE(world.HoldsNetObject(mine, object));
         // 받은 동안에는 아무도 가리키지 않아도 산다.
         CollectAll(link);
@@ -689,7 +689,7 @@ TEST(NetWorldReceiver_MissingBasePartsAreNotLocal) {
     REQUIRE((link.Step() && link.Step() && link.Step()));
     const NetObjectId id = link.server.Find(actor);
     CHECK(link.client.IsLive(link.Remote(actor)));
-    CHECK((!link.client.FindPart(id, 1).IsNull() && link.client.FindPart(id, 2).IsNull()));
+    CHECK((!link.client.FindPart(id, 2).IsNull() && link.client.FindPart(id, 3).IsNull()));
     CHECK((logs.warnings == 0 && logs.errors == 0 && link.error == ErrorCode::None));
 }
 
@@ -725,7 +725,7 @@ TEST(NetWorldReceiver_ReceivedObjectsAreRuntimeObjects) {
         REQUIRE((link.Step() && link.Step()));
         World& world = *link.client.world;
         const ObjectHandle mine = link.Remote(actor);
-        const ObjectHandle object = link.client.FindPart(link.server.Find(actor), 1);
+        const ObjectHandle object = link.client.FindPart(link.server.Find(actor), 2);
         CHECK(world.Objects().GetOrigin(world.Access(), mine).Value() == ObjectOrigin::Runtime);
         CHECK(world.Objects().GetOrigin(world.Access(), object).Value() == ObjectOrigin::Runtime);
         // 객체의 값도 온다.

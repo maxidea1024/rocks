@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NetOwnerTree.h"
+#include "NetPlacementWriter.h"
 #include "NetReplicatedTypes.h"
 
 #include <Core/Containers/Array.h>
@@ -48,9 +49,15 @@ public:
     // 메모리가 없어 못 적은 것은 다음에 다시 한다.
     void SyncPlayer(uint32 connection, ObjectHandle controller, ObjectHandle pawn) noexcept;
 
+    // 등록한 actor를 이 그룹에 든 연결에만 보낸다. 붙은 것의 배치도 다시 정하므로
+    // NetServerReplication의 것 대신 이것을 부른다. 오류: 등록한 Actor가 아니면 NotFound,
+    // NetServerReplication::SetObjectGroup의 오류.
+    Result<void> SetObjectGroup(ObjectHandle actor, NetGroupId group) noexcept;
+
     // 못 한 등록과 알림이 오지 않는 소유 변경을 처리한다. Capture 앞에 부른다.
     void Prepare() noexcept;
-    // 바뀐 상태를 읽는다. 실패해도 담긴 것은 보낼 수 있다.
+    // 움직인 Actor의 배치를 쓰고 바뀐 상태를 읽는다. 소유와 조종을 적은 뒤에 부른다. 실패해도 담긴
+    // 것은 보낼 수 있다.
     void Capture(uint32 serverTick) noexcept;
 
     void SendLargeRecords(uint32 connection, NetMessageSender& sender) noexcept;
@@ -82,6 +89,9 @@ private:
     void SyncActor(ObjectHandle actor) noexcept;
     void Register(ObjectHandle actor) noexcept;
     void Unregister(ObjectHandle actor) noexcept;
+    // 등록을 풀고 NetTransform을 놓는다. 등록하지 않은 것이면 아무것도 하지 않는다.
+    void EndObject(ObjectHandle actor) noexcept;
+    void StopObject(ObjectHandle actor) noexcept;
     void OnEnding(ObjectHandle actor) noexcept;
     // 기본 부분이 아닌 component와 게임이 더한 객체 가운데 아직 없는 것을 더한다.
     void SyncParts(ObjectHandle actor, NetObjectId object) noexcept;
@@ -99,6 +109,7 @@ private:
     NetStatBlock* stats_;
     NetReplicatedTypes types_;
     NetServerReplication replication_;
+    NetPlacementWriter placements_;
     NetOwnerTree owners_;
     // 연결 번호 - 1의 자리다.
     Array<PlayerLink> players_;

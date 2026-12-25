@@ -220,13 +220,13 @@ TEST(NetWorldSession_LargeObjectsArrive) {
     REQUIRE(game.Settle(20 * Second));
     const NetClientReplication& received = *game.table.Host().ClientReplication();
     const NetObjectId id = server.Find(actor);
-    REQUIRE(received.PartCount(id) == 251);
+    REQUIRE(received.PartCount(id) == 252);
     World& client = *game.table.Current();
-    for (uint32 part = 1; part <= 250; ++part) {
+    for (uint32 item = 0; item < 250; ++item) {
         auto borrow = client.Objects().Resolve<world_fixture::ReplicatedItem>(
-            client.Access(), received.Store().Object(received.StateOf(id, part)));
+            client.Access(), received.Store().Object(received.StateOf(id, item + 2)));
         REQUIRE(borrow);
-        CHECK(borrow.Value().Get().Value()->count == 0x40000000 + static_cast<int32>(part) - 1);
+        CHECK(borrow.Value().Get().Value()->count == 0x40000000 + static_cast<int32>(item));
     }
 
     items.Clear();
@@ -312,7 +312,7 @@ TEST(NetWorldSession_SurvivesFailedAllocations) {
         REQUIRE(game.Settle());
         const ObjectHandle mine = game.Remote(actor);
         REQUIRE(client.HasActor(mine));
-        CHECK(game.table.Host().ClientReplication()->PartCount(server.Find(actor)) == 4);
+        CHECK(game.table.Host().ClientReplication()->PartCount(server.Find(actor)) == 5);
         REQUIRE(server.world->DestroyActor(actor));
         REQUIRE(game.Settle());
         CHECK(!client.HasActor(mine));

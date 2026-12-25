@@ -12,6 +12,7 @@ class World;
 
 namespace rocks::net {
 
+class NetPlacementWriter;
 class NetServerReplication;
 
 // 등록한 객체의 소유 연결을 Owner 사슬에서 찾아 NetServerReplication에 적는다(Docs/Design/
@@ -26,7 +27,9 @@ public:
     // 사슬이 이보다 길면 소유 연결이 없는 것으로 친다.
     static constexpr uint32 MaxChain = 64;
 
-    NetOwnerTree(World& world, NetServerReplication& replication) noexcept;
+    // placements는 소유가 바뀐 Actor의 배치를 다시 정하게 한다. null이면 하지 않는다.
+    NetOwnerTree(World& world, NetServerReplication& replication,
+                 NetPlacementWriter* placements = nullptr) noexcept;
     NetOwnerTree(const NetOwnerTree&) = delete;
     NetOwnerTree& operator=(const NetOwnerTree&) = delete;
 
@@ -98,6 +101,7 @@ private:
 
     World& world_;
     NetServerReplication& replication_;
+    NetPlacementWriter* placements_;
     Array<Node> nodes_;
     HashMap<ObjectHandle, uint32> index_;
     // 둘 다 nodes_만큼 자리를 잡아 두므로 넣는 데 실패하지 않는다.

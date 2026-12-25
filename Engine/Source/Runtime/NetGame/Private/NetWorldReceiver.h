@@ -5,6 +5,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
+#include <NetGame/NetTransform.h>
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetObjectHost.h>
 #include <World/ActorObserver.h>
@@ -54,9 +55,55 @@ public:
 
 private:
     struct Received {
+        // follows의 처음 값이다. 받은 값과 언제나 다르다.
+        static constexpr uint8 NoFollows = 0xFF;
+
         NetObjectId id{};
         // 서버가 놓았지만 World에 적을 메모리가 없었다. 다음 Settle이 다시 한다.
         bool releasing = false;
+
+        // 아래는 배치다(NetWorldReceiverPlacement.cpp). 위치를 나르는 NetTransform이다.
+        ObjectHandle transform{};
+        // Place를 마친 적이 있다.
+        bool placed = false;
+        // 붙을 곳이 오지 않아 서버가 끝낼 때의 월드 자리를 쓴다.
+        bool usesFinalPlace = false;
+        // 마지막으로 적용한 NetPlacement의 값이다.
+        uint8 follows = NoFollows;
+        uint8 teleports = 0;
+        // 마지막으로 옮긴 루트와 그것을 붙인 component, 옮긴 뒤의 월드 자리, 그때의 서버 tick이다.
+        ObjectHandle root{};
+        ObjectHandle parent{};
+        Vec3d location{};
+        uint32 tick = 0;
+        // 앞의 두 자리로 어림한 빠르기다(cm/s). 속도를 보내지 않고 옮기는 승강기에 쓴다.
+        double speed = 0.0;
+    };
+
+    // NetTransform에서 읽은 것이다.
+    struct ReceivedState {
+        NetPlacement placement;
+        Vec3d velocity{};
+    };
+
+    // 받은 배치가 가리키는 붙을 곳이다.
+    struct Destination {
+        // 지금 붙일 수 있다. 붙지 않는 배치면 언제나 참이다.
+        bool ready = true;
+        // 가리킨 component가 이쪽에 없고 오지도 않는다. component는 부모의 루트이거나 null이다.
+        bool lost = false;
+        // ready가 아니어도 알면 있다.
+        ObjectHandle component{};
+        // 부모 Actor의 번호다. 모르면 null이다.
+        NetObjectId blocker{};
+    };
+
+    // 붙을 곳이 자기 아래에 있을 때, 그 사이에 있는 것이다.
+    struct CycleLink {
+        // 서버가 정하지 않은 붙임이다. 붙을 곳에서 가장 가까운 것이고, 떼면 고리가 풀린다.
+        ObjectHandle loose{};
+        // 받은 배치와 다른 데 붙어 있는 객체다.
+        NetObjectId misplaced{};
     };
 
     Result<void> Spawn(const NetSpawnRequest& request, Span<ObjectHandle> parts) noexcept override;
@@ -85,6 +132,28 @@ private:
     // 이쪽이 없앤다. 게임이 없앤 것으로 알리지 않는다.
     void Discard(ObjectHandle actor) noexcept;
     void Release(ObjectHandle actor) noexcept;
+
+    // 받은 배치를 읽는다. NetTransform을 잃었으면 거짓이다.
+    bool ReadPlacement(const Received& entry, ReceivedState& out) const noexcept;
+    Destination FindDestination(NetObjectId id, const NetPlacement& placement) const noexcept;
+    CycleLink InspectCycle(ObjectHandle component, ObjectHandle self) const noexcept;
+    // 끝내기 전에 처음 자리와, 서버가 옮기는지를 정한다.
+    void PrepareSpawn(NetObjectId id, ObjectHandle root) noexcept;
+    // 루트를 받은 자리로 옮긴다. speed는 옮기기 전의 빠르기다. 다음에 다시 해야 하면 거짓이다.
+    bool MoveRoot(NetObjectId id, ObjectHandle actor, Received& entry,
+                  const NetPlacement& placement, double speed) noexcept;
+    Result<Vec3d> LocationOf(ObjectHandle component) const noexcept;
+    // 옮긴 자리를 적는다. restarts면 앞의 자리와 이어지지 않는다.
+    void NoteSample(Received& entry, ObjectHandle root, ObjectHandle parent, const Vec3d& location,
+                    bool restarts) noexcept;
+    // 루트가 바뀐 Actor를 다시 옮기게 한다.
+    void RequestRerooted() noexcept;
+
+    StringView TypeNameOf(ObjectHandle object, TypeId& id) const noexcept;
+    void ReportLostTarget(ObjectHandle actor, ObjectHandle parent) noexcept;
+    void CheckSocket(ObjectHandle actor, ObjectHandle component, StringView socket) noexcept;
+    void ReportUnplaced(ObjectHandle actor, ErrorCode error) noexcept;
+
     // object가 서버가 만들게 한 actor의 부분인지다.
     bool IsReceivedPart(ObjectHandle actor, ObjectHandle object) const noexcept;
 
@@ -104,9 +173,14 @@ private:
     Array<NetBasePart> baseParts_;
     // CheckLocal이 쓰는 자리다.
     Array<ObjectHandle> components_;
+    // RequestRerooted가 쓰는 자리다.
+    Array<ObjectHandle> rerooted_;
     // 한 번 알린 타입이다.
     Array<TypeId> toldLocal_;
     Array<TypeId> toldDestroyed_;
+    Array<TypeId> toldLostTarget_;
+    Array<TypeId> toldSocket_;
+    Array<TypeId> toldUnplaced_;
     // 놓지 못한 Actor가 있다.
     bool releasing_ = false;
     bool observing_ = false;
