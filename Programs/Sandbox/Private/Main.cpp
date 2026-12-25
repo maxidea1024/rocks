@@ -101,7 +101,7 @@
 //                                  --showcase-focus <name>은 그 전시물(머티리얼 이름 — 예
 //                                  MI_WaterClear) 앞에서 자유 이동으로 시작한다(20.23절 — 투어와
 //                                  같이 줄 수 없다)
-//                                  --graphics-menu <1-6>은 공중 항모 데모의 그래픽스 옵션창을
+//                                  --graphics-menu <1-8>은 공중 항모 데모의 그래픽스 옵션창을
 //                                  그 탭으로 연 채 시작한다(capture에도 보인다)
 //                                  --graphics-choice "<option>=<value>"는 옵션창에 보이는 이름의
 //                                  값을 고른 채 시작한다(예 "Global Illumination=SVOTI Diffuse")
@@ -195,7 +195,7 @@ int Usage() noexcept {
             "[--camera-path rotate|fast|cut|cut-reference] "
             "[--showcase materials|sky-carrier [--showcase-tour "
             "[--showcase-tour-start <seconds>] [--showcase-wait-start] | --showcase-focus <name>] "
-            "[--graphics-menu <1-6>] [--graphics-options-check] "
+            "[--graphics-menu <1-8>] [--graphics-options-check] "
             "[--graphics-choice <option>=<value>]...] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
             "[--config <file>] [--culture=<tag>] "
@@ -230,6 +230,8 @@ constexpr DefaultSetting SkyCarrierSettings[] = {
     // 기본값(자동)은 1080p 화면을 73% 크기로 그려 늘린다. 이 데모는 가는 구조물이 많아 그대로
     // 그린다.
     {"--set=render.screen_percentage=", "--set=render.screen_percentage=100"},
+    // 터널에서는 한 프레임에 수 m를 지난다. 한 번만 거르면 모션 블러의 표본이 줄무늬로 보인다.
+    {"--set=render.motion_blur.separable=", "--set=render.motion_blur.separable=1"},
     // DLSS는 프로젝트 id가 있어야 켜진다. NVIDIA가 준 id가 없는 프로젝트는 GUID를 쓴다.
     {"--set=render.dlss.project_id=",
      "--set=render.dlss.project_id=5dc6edb9-d597-427b-93af-bfaeec28f3f2"},
@@ -849,6 +851,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     }
 
     options.arguments = Span<const StringView>(settingArguments, settingCount);
+    // 이 데모는 모니터의 해상도를 고른다. 화면 배율이 100 %가 아닌 모니터에서도 OS가 늘린 그림이
+    // 아니라 픽셀 그대로 그린다.
+    if (skyCarrier && options.window) {
+        (void)rocks::platform::EnableHighDpiAwareness();
+    }
+
     if (splashSelfTest) {
         return sandbox::RunSplashSelfTest(context.DefaultAllocator());
     }

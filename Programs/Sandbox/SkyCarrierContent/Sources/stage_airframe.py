@@ -411,17 +411,24 @@ def rail(p, a, b, z=0.0):
         p.cylinder((*a, z + h), (*b, z + h), .025, "PaintWhite", sides=4, caps=False)
 
 
+PAINT_LIFT = .004                                        # metres between the plates and the paint on them
+
+
 def deck():
     p, rng = lib.Part("SM_SkyCarrier_Deck"), random.Random(12)
     def stripe(x0, x1, y, w, mat):
-        p.box(((x0 + x1) / 2, y, .015), (x1 - x0, w, .03), mat)
+        """Paint has no thickness: one strip of faces just clear of the plates, short enough for the vertex grime."""
+        n = max(1, round(x1 - x0))
+        rows = [[p.bm.verts.new((x0 + (x1 - x0) * i / n, y + side * w / 2, PAINT_LIFT)) for side in (-1, 1)] for i in range(n + 1)]
+        for a, b in zip(rows, rows[1:]):
+            p.bm.faces.new((a[0], b[0], b[1], a[1])).material_index = p.slot(mat)
     for x in lib.spaced(-82, 50, 12)[:-1]:
         if abs(x + 3.5 - 40.5) > 9.5:                                   # the squadron emblem lies there (stage_emblem.py)
-            stripe(x, x + 7, 0, .5, "PaintWhite")
+            stripe(x, x + 7, 0, .5, "LineWhite")
     for s in (1, -1):
-        stripe(-86, 50, s * 5.4, .3, "PaintWhite")
+        stripe(-86, 50, s * 5.4, .3, "LineWhite")
         for x in lib.spaced(-50, 84, 5)[:-1]:
-            stripe(x, x + 3, s * 17.2, .4, "PaintAmber")
+            stripe(x, x + 3, s * 17.2, .4, "LineAmber")
         p.box((54, s * RAIL_Y, RAIL_TOP - .04), (112, RAIL_WIDTH, .08), "HullDark")   # launch rails run out along each prong
         p.box((54, s * 11, .06), (112, .22, .10), "BareMetal")
         p.box((-7, s * 11, 1.7), (.4, 9, 4.2), "HullDark", .1, Matrix.Rotation(-.72, 3, "Y"))
@@ -435,7 +442,7 @@ def deck():
     rail(p, (55, -5.2), (55, 5.2))
     for _ in range(26):
         x, y = rng.uniform(-44, 44), rng.choice((-1, 1)) * rng.uniform(24.4, 25.4)
-        if min(abs(x + 34), abs(x - 28)) > 5:
+        if min(abs(x + 34), abs(x - 28)) > 5 and clear_of_guns(x, y):
             p.box((x, y, .8), (rng.choice((2.2, 3.4)), 1.3, 1.6), rng.choice(("HullAccent", "HullDark", "PaintAmber")), .08)
     return p
 
@@ -484,7 +491,7 @@ def slab(p, corners, surface, thick, chamfer, mat):
             if inverted:
                 f.normal_flip()
             f.material_index = p.slot(mat)
-        if slab.count % 4 == 0:
+        if slab.count % (4 if sign > 0 else 14) == 0:    # the belly keeps few hatches
             z = surface(cx, cy) + thick + sign * .13
             p.box((cx, cy, z), (1.3, .95, .12), "HullDark", .04)
             for e in (-.36, .36):
@@ -545,13 +552,23 @@ def armour():
     return p
 
 
+PEDESTAL = .95                                           # the guns at the deck edge fire over the guard rail
+
+
+def clear_of_guns(x, y):
+    """Loose gear stays out of the way of the barrels at the deck edge."""
+    return all(math.dist((x, y), (gx, s * 24.4)) > 4.6 for gx in (40, -40) for s in (1, -1))
+
+
+# The belly slopes, so a gun below it hangs on a barbette low enough for the house to turn clear of the skin.
 # Twin rail guns: x, y, height, 1 on the deck or -1 under the belly, size, heading at rest. Scenes place and aim them.
 TURRETS = [spot for s in (1, -1) for spot in (
-    (20, s * 29.4, upper(29.4), 1, .66, s * .10), (-70, s * 27.6, upper(27.6), 1, .50, math.pi - s * .30),
-    (68, s * 11.4, under(68, 11.4) - .5, -1, .80, s * .06), (-8, s * 21, under(-8, 21) - .6, -1, .78, s * .35),
-    (-68, s * 11.4, under(-68, 11.4) - .5, -1, .66, math.pi - s * .25),
-    *((x, s * y, under(x, y) - .60, -1, .26, s * .8) for x, y in ((40, 23.0), (-36, 22), (-62, 22))),              # point defence, belly
-    *((x, s * y, upper(y), 1, .28, s * .9) for x, y in ((40, 24.4), (-40, 24.4), (-70, 40.5))))]                   # point defence, deck edge
+    (20, s * 30.1, upper(30.1), 1, .66, s * .10), (-70, s * 27.6, upper(27.6), 1, .50, math.pi - s * .30),
+    (68, s * 11.4, under(68, 11.4) - 1.0, -1, .80, s * .06), (-8, s * 21, under(-8, 21) - 2.55, -1, .78, s * 1.1),
+    (-68, s * 11.4, under(-68, 11.4) - 1.15, -1, .66, math.pi - s * .25),
+    *((x, s * y, under(x, y) - drop, -1, .26, s * a) for x, y, a, drop in ((40, 23.0, 1.5, 2.1), (-36, 22, 1.5, 1.55), (-62, 22, 1.1, 1.45))),
+    *((x, s * y, upper(y) + PEDESTAL, 1, .28, s * .9) for x, y in ((40, 24.4), (-40, 24.4))),                      # point defence, deck edge
+    (-70, s * 40.5, upper(40.5), 1, .28, s * .9))]
 TRUNNION = (3.4, 0, 2.15)                                # the barrels tilt about this point of the house
 
 
@@ -559,6 +576,14 @@ def turret_ring(p, at, up, size):
     """The part of a turret that stays with the hull: armoured collar, race and its bolts."""
     x, y, z = at
     on = lambda a, b, c: (x + a * size, y + b * size, z + c * size * up)
+    if up > 0 and z - upper(y) > .1:
+        p.cylinder((x, y, upper(y) - .1), on(0, 0, -.5), 5.0 * size, "HullLight", 4.5 * size, 48)
+        for k in range(8):
+            a = (k + .5) * math.tau / 8
+            p.box((x + 4.75 * size * math.cos(a), y + 4.75 * size * math.sin(a), z - PEDESTAL * .55), (.10, .34, PEDESTAL * .62), "HullDark", .02, Matrix.Rotation(a, 3, "Z"))
+    if up < 0:                                          # its root is buried in the hull, whose skin slopes across it
+        p.cylinder((x, y, z + 3.4), on(0, 0, -.15), 5.4 * size, "HullLight", 4.7 * size, 48)
+        p.cylinder(on(0, 0, -.55), on(0, 0, -.30), 5.0 * size, "HullDark", 5.0 * size, 48)
     p.cylinder(on(0, 0, -.6), on(0, 0, .7), 4.5 * size, "HullDark", 4.2 * size, 48)
     p.cylinder(on(0, 0, .7), on(0, 0, .98), 3.9 * size, "BareMetal", 3.9 * size, 48)
     for k in range(24):

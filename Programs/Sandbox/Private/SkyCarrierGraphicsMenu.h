@@ -9,6 +9,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/Image.h>
@@ -27,8 +28,8 @@ class ScreenHost;
 } // namespace screen
 
 // 오른쪽 아래의 톱니 단추와 그래픽스 옵션창이다(Docs/Design/SkyCarrierDemo.ko.md "그래픽스
-// 옵션"). 값은 SkyCarrierGraphics가 읽고 바꾼다: 고른 값은 APPLY를 누를 때 한꺼번에 적용하고, 그
-// 전에 창을 닫으면 버린다. 누른 일은 기록만 하고 Update가 처리한다: 창
+// 옵션"). 값은 SkyCarrierGraphics가 읽고 바꾼다: 고른 값은 APPLY를 누를 때 한꺼번에 적용하고,
+// CANCEL로 닫으면 버린다. 누른 일은 기록만 하고 Update가 처리한다: 창
 // 표면을 다시 만드는 값이 입력 처리 안에서 실행되지 않는다.
 //
 // 사용 예:
@@ -77,7 +78,8 @@ private:
         Tab,
         Step,
         Reset,
-        Apply
+        Apply,
+        Cancel
     };
 
     rocks::Result<void> BuildGear() noexcept;
@@ -100,13 +102,15 @@ private:
     void Execute() noexcept;
     void Step(rocks::usize row, rocks::int32 step) noexcept;
     void MeasureFrame() noexcept;
-    void WriteRate() noexcept;
+    // 화면 표시(OSD)와 창 위쪽의 수치를 쓴다.
+    void WriteStats() noexcept;
+    void WriteOsd(rocks::StringView sizes) noexcept;
     void WriteTabs() noexcept;
     void WriteRows() noexcept;
     void WriteHint() noexcept;
     void WriteApply() noexcept;
-    // 탭의 첫 옵션과 그 수다.
-    void FindTab() noexcept;
+    // 탭에서 지금 뜻을 갖는 옵션을 줄에 차례로 놓는다.
+    void FindRows() noexcept;
 
     rocks::Allocator& allocator_;
     SkyCarrierGraphics& graphics_;
@@ -117,7 +121,8 @@ private:
     rocks::SharedPtr<rocks::ui::Button> gear_;
     rocks::SharedPtr<rocks::ui::Image> gearIcon_;
     rocks::SharedPtr<rocks::ui::GlassSurface> gearGlass_;
-    SkyCarrierHudLine rate_;
+    SkyCarrierHudLine osdRate_;
+    SkyCarrierHudLine osdSizes_;
     rocks::SharedPtr<rocks::ui::AnchorCanvas> panel_;
     rocks::SharedPtr<rocks::ui::Image> tabMark_;
     SkyCarrierHudLine tabs_[SkyCarrierGraphicsTabCount];
@@ -127,7 +132,8 @@ private:
     rocks::SharedPtr<rocks::ui::Image> applyFill_;
     Row rows_[MaxRows];
     SkyCarrierGraphicsTab tab_ = SkyCarrierGraphicsTab::Display;
-    rocks::usize firstOption_ = 0;
+    // 줄마다 보이는 옵션(표의 자리)과 그 수다.
+    rocks::usize options_[MaxRows] = {};
     rocks::usize optionCount_ = 0;
     bool open_ = false;
     // 단추를 마지막으로 칠한 상태다.

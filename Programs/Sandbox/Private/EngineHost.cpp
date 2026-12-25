@@ -1044,6 +1044,15 @@ CreateSandboxWindow(Allocator& allocator, const EngineHostOptions& options, bool
                    StringView(report.call), ErrorCodeName(window.Error()), report.osError);
     }
 
+    // --window-size는 픽셀이다. 만들 때는 화면 배율을 곱한 크기가 된다.
+    if (window && window.Value()->DpiScale() != 1.0f) {
+        if (auto sized = window.Value()->SetClientPixels(
+                IntVec2(static_cast<int32>(desc.width), static_cast<int32>(desc.height)));
+            !sized) {
+            return Result<UniquePtr<platform::Window>>::Failure(sized.Error());
+        }
+    }
+
     return window;
 }
 

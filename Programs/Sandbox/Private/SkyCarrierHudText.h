@@ -48,6 +48,12 @@ public:
     rocks::Result<void> Build(rocks::Allocator& allocator, rocks::ui::AnchorCanvas& canvas,
                               rocks::AssetId letters, rocks::usize count, const rocks::Vec2& anchor,
                               float align) noexcept;
+    // 줄이 놓일 기준과 정렬을 바꾼다(뜻은 Build와 같다). 다음 Write부터 적용된다.
+    void SetAnchor(const rocks::Vec2& anchor, float align) noexcept {
+        anchor_ = anchor;
+        align_ = align;
+    }
+
     // 줄의 글자를 바꾼다. at은 anchor에서의 거리(UI 단위)다. dimFrom번째 글자부터는 흐리다. 같은
     // 조각·색·자리면 다시 놓지 않는다.
     void Write(rocks::StringView text, const rocks::Vec2& at, const SkyCarrierHudLook& look,

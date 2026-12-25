@@ -12,9 +12,11 @@ import tunnel_path as path
 
 SIDES, CLEAR = 12, 17.0                                 # flat sides, clear radius in metres
 LENGTH = path.SPEED * path.BEAT / path.STATIONS_PER_BEAT
+BAY = LENGTH / 2                                        # a module holds two bays of plates with a rib between them
 STEP = math.tau / SIDES
 FLOOR = -13.6                                           # height of the deck
 COLLAR = 2.7                                            # width of the collar over a joint
+RIB = .9                                                # width of the rib between the bays
 LAMPS = {"Amber": "LampAmber", "White": "LampWhite", "Red": "LampRed"}
 FAN_AT = 27.0                                           # lift fans stand this far to both sides
 
@@ -45,7 +47,7 @@ def ring(p, profile, mat, sides=48, across=None, turns=12):
 def pipe(p, a, r, off, size, mat="TunnelPipe"):
     m = frame(a); y = lambda x: m @ Vector((x, off, r))
     p.cylinder(y(-.5), y(LENGTH + .5), size, mat, sides=12, caps=False)
-    for x in (2.6, LENGTH / 2 + .4, LENGTH - 2.4):
+    for x in (2.6, BAY / 2 + .4, BAY - 2.4, BAY + 2.6, BAY * 1.5 + .4, LENGTH - 2.4):
         slab(p, a, x, r + size * .3, (.22, size * 3.2, size * 2.7), "TunnelRib", .03, off)
 
 
@@ -55,10 +57,10 @@ def deck(p):
     p.box((LENGTH / 2, 0, FLOOR - .5), (LENGTH + .8, wide, 1.0), "TunnelDeck", .04)
     for y in (-3.1, 3.1):
         p.box((LENGTH / 2, y, FLOOR + .06), (LENGTH + .8, .5, .22), "TunnelAmber", .05)
-    for k in range(3):
-        p.box((LENGTH * (k + .5) / 3, 0, FLOOR + .05), (LENGTH / 3 - .3, 4.6, .16), "TunnelRib", .05)
+    for k in range(6):
+        p.box((LENGTH * (k + .5) / 6, 0, FLOOR + .05), (LENGTH / 6 - .3, 4.6, .16), "TunnelRib", .05)
         for j in range(9):
-            p.box((LENGTH * (k + .5) / 3 - 1.5 + j * .375, 0, FLOOR + .16), (.10, 4.0, .10), "TunnelPipe", .02)
+            p.box((LENGTH * (k + .5) / 6 - 1.5 + j * .375, 0, FLOOR + .16), (.10, 4.0, .10), "TunnelPipe", .02)
     for s in (-1, 1):
         y, z = s * 12.1, -9.2
         p.box((LENGTH / 2, y, z), (LENGTH + .6, 1.9, .16), "TunnelDeck", .03)
@@ -67,7 +69,7 @@ def deck(p):
             p.box((x, y - s * .95, z + .62), (.07, .07, 1.2), "TunnelAmber", .012)
         for up, thick in ((1.2, .045), (.65, .03), (.22, .03)):
             p.cylinder((-.4, y - s * .95, z + up), (LENGTH + .4, y - s * .95, z + up), thick, "TunnelAmber", sides=8, caps=False)
-        for x in (2.2, LENGTH - 2.4):
+        for x in (2.2, BAY - 2.4, BAY + 2.2, LENGTH - 2.4):
             m = Matrix.Rotation(s * .85, 3, "X"); p.box((x, y + s * .55, z - 1.15), (.24, .24, 2.9), "TunnelRib", .04, m)
 
 
@@ -87,13 +89,19 @@ def boxes(p, a, x, off, rng):
 def outside(p, sides, rng):
     for i in sides:
         a = i * STEP; at = -.3
-        for part in ((.36, .64), (.55, .45), (.48, .52))[rng.randrange(3)]:
+        for part in [w / 2 for _ in range(2) for w in ((.36, .64), (.55, .45), (.48, .52))[rng.randrange(3)]]:
             long = (LENGTH + .6) * part
             slab(p, a, at + long / 2, CLEAR + 1.55, (long - .12, 9.35, rng.choice((.72, .86, 1.0))), rng.choice(("HullLight", "HullLight", "HullDark")), .10); at += long
         if rng.random() < .55:
             slab(p, a, LENGTH * rng.uniform(.35, .65), CLEAR + 2.2, (rng.uniform(2, 4), rng.uniform(1.6, 3.4), .7), "HullDark", .12, rng.uniform(-2, 2))
     for i in (1.5, 4.5, 7.5, 10.5):                     # keels along the four quarters
         slab(p, i * STEP, LENGTH / 2, CLEAR + 2.5, (LENGTH + .8, 1.7, 1.5), "HullDark", .16)
+
+
+def rib(p, mat="TunnelRib"):
+    """Slim ring between the two bays of a module."""
+    h, inner = RIB / 2, CLEAR - .45
+    ring(p, [(BAY + h, CLEAR + 1.2), (BAY + h, inner + .15), (BAY + h - .15, inner), (BAY - h + .15, inner), (BAY - h, inner + .15), (BAY - h, CLEAR + 1.2)], mat)
 
 
 def wall(name, seed):
@@ -104,9 +112,13 @@ def wall(name, seed):
         slab(p, a, LENGTH / 2, CLEAR + .72, (LENGTH + .5, 9.5, .9), "TunnelWall", 0)
         if i in (5, 6, 7):                              # under the deck
             continue
-        at = COLLAR / 2 + .05; free = LENGTH - COLLAR - .1
-        for part in ((.5, .5), (.34, .66), (.66, .34))[rng.randrange(3)]:
-            long = free * part; middle = at + long / 2; at += long; kind = rng.random()
+        plates = []
+        for start, end in ((COLLAR / 2 + .05, BAY - RIB / 2 - .05), (BAY + RIB / 2 + .05, LENGTH - COLLAR / 2 - .05)):
+            free = end - start
+            for part in ((.5, .5), (.34, .66), (.66, .34))[rng.randrange(3)]:
+                plates.append((start + free * part / 2, free * part)); start += free * part
+        for middle, long in plates:
+            kind = rng.random()
             if kind < .16 and long > 3:
                 louvres(p, a, middle, rng.uniform(-1.6, 1.6), rng)
             elif kind < .32:
@@ -117,6 +129,7 @@ def wall(name, seed):
                     slab(p, a, middle, CLEAR + .10, (long - .16, hi - lo - .16, rng.uniform(.38, .56)), mat, .07, (lo + hi) / 2)
                 if rng.random() < .3:
                     slab(p, a, middle, CLEAR - .14, (long * .5, 1.5, .18), "TunnelRib", .05, rng.uniform(-2, 2))
+    rib(p)
     for i, runs in ((2.5, ((-.7, .24), (0, .16), (.55, .20), (1.0, .10))), (9.5, ((-.6, .30), (.2, .18), (.75, .12))), (.5, ((-.4, .14), (0, .14), (.4, .14)))):
         for off, size in runs:
             pipe(p, i * STEP, CLEAR - .15, off, size)
@@ -134,11 +147,12 @@ def lattice(name):
         slab(p, a, LENGTH / 2, CLEAR + 1.1, (LENGTH + .8, 1.1, 1.1), "HullDark", .12)
         if i in (4, 5, 6, 7):
             continue
-        b = i * STEP; m = frame(b); half = 4.5; lean = math.atan2(2 * half, LENGTH - COLLAR); long = math.hypot(2 * half, LENGTH - COLLAR)
-        for turn in ((lean,) if i % 2 else (-lean,)):
-            p.box(m @ Vector((LENGTH / 2, 0, CLEAR + 1.1)), (long, .46, .46), "HullLight", .07, m @ Matrix.Rotation(turn, 3, "Z"))
-        if i in (2, 9, 0):
-            slab(p, b, LENGTH / 2, CLEAR + .9, (LENGTH - COLLAR - .3, 3.6, .5), "HullLight", .08, rng.uniform(-1.5, 1.5))
+        b = i * STEP; m = frame(b); half = 4.5; lean = math.atan2(2 * half, BAY - COLLAR); long = math.hypot(2 * half, BAY - COLLAR)
+        for k, middle in enumerate((BAY / 2, BAY * 1.5)):
+            p.box(m @ Vector((middle, 0, CLEAR + 1.1)), (long, .46, .46), "HullLight", .07, m @ Matrix.Rotation(lean if (i + k) % 2 else -lean, 3, "Z"))
+            if i in (2, 9, 0):
+                slab(p, b, middle, CLEAR + .9, (BAY - COLLAR - .3, 3.6, .5), "HullLight", .08, rng.uniform(-1.5, 1.5))
+    rib(p, "HullDark")
     for off, size in ((-.6, .24), (0, .16), (.5, .12)):
         pipe(p, 2.5 * STEP, CLEAR + .1, off, size)
     deck(p)

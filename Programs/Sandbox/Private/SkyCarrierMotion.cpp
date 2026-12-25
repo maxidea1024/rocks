@@ -4,6 +4,7 @@
 #include "SkyCarrierFlyby.h"
 #include "SkyCarrierSortie.h"
 #include "SkyCarrierTour.h"
+#include "SkyCarrierTunnel.h"
 #include "SkyCarrierTurrets.h"
 
 #include <Base/InitializerList.h>
@@ -311,6 +312,12 @@ void SkyCarrierMotion::UpdateSortie(bool touring, const SkyCarrierPose& ship) no
                     burner > 0.0 ? 1.0f
                                  : controls.throttle *
                                        static_cast<float>(1.0 - SkyCarrierGatherAt(legSeconds));
+            }
+
+            if (leg == SkyCarrierSortieLeg::Tunnel) {
+                const double burner = SkyCarrierTunnelBurnerAt(legSeconds);
+                controls.burner = static_cast<float>(burner);
+                controls.throttle = burner > 0.0 ? 1.0f : controls.throttle;
             }
 
             Place(visitor.rig.root, pose.location, pose.rotation);

@@ -61,9 +61,12 @@ bool SkyCarrierGraphicsCheck::Update() noexcept {
     }
 
     const auto options = SkyCarrierGraphicsOptions();
-    if (choice_ >= options[option_].choices.Size()) {
+    // 줄마다 처음 값에서 시작한다: 업스케일러가 켜져 있으면 안티에일리어싱을 고를 수 없다.
+    while (option_ < options.Size() &&
+           (choice_ >= options[option_].choices.Size() || !graphics_.IsOffered(option_, choice_))) {
         choice_ = 0;
         ++option_;
+        graphics_.StageReset();
     }
 
     frames_ = 0;

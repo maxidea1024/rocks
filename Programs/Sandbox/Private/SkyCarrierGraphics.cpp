@@ -40,6 +40,11 @@ constexpr StringView PostPrefix = "post.";
 constexpr StringView UpscalerName = "render.temporal_upscaler";
 constexpr StringView WindowModeName = "window.mode";
 constexpr StringView WindowSizeName = "window.size";
+constexpr StringView MonitorName = "window.monitor";
+constexpr StringView MonitorCountName = "window.monitors";
+constexpr StringView UpscalingName = "window.upscaling";
+constexpr StringView ScaleName = "render.screen_percentage";
+constexpr StringView AntiAliasingName = "render.anti_aliasing.method";
 constexpr StringView SaveFolder = "RocksSandbox";
 constexpr StringView SaveFile = "SkyCarrierGraphics.json";
 constexpr uint64 MaxSaveBytes = 64 * 1024;
@@ -57,6 +62,9 @@ enum PostValue : uint8 {
 };
 constexpr StringView PostNames[] = {"post.gi",    "post.ao",     "post.bloom",
                                     "post.grain", "post.fringe", "post.vignette"};
+constexpr StringView OsdNames[] = {"osd.frame_rate", "osd.frame_time", "osd.resolution",
+                                   "osd.corner"};
+static_assert(sizeof(OsdNames) / sizeof(OsdNames[0]) == SkyCarrierOsd::ItemCount);
 constexpr float PostStart[] = {0.0f, 0.7f, 0.675f, 0.0f, 0.0f, 0.4f};
 static_assert(sizeof(PostNames) / sizeof(PostNames[0]) == PostCount &&
               sizeof(PostStart) / sizeof(PostStart[0]) == PostCount);
@@ -64,8 +72,6 @@ static_assert(sizeof(PostNames) / sizeof(PostNames[0]) == PostCount &&
 constexpr float PostPriority = 100.0f;
 
 constexpr uint32 StartFrameLimit = 60;
-// 창 크기는 화면 배율로 나눴다 곱하므로 한두 픽셀 어긋날 수 있다.
-constexpr uint32 SizeTolerance = 2;
 constexpr double ValueTolerance = 1.0e-4;
 
 bool Same(StringView left, StringView right) noexcept {
@@ -117,10 +123,6 @@ void SizeOf(StringView text, uint32& width, uint32& height) noexcept {
                  : 0;
 }
 
-bool Near(uint32 left, uint32 right) noexcept {
-    return (left > right ? left - right : right - left) <= SizeTolerance;
-}
-
 Result<void> SaveDirectory(String& out) noexcept {
     if (auto found = UserDataDirectory(out); !found) {
         return found;
@@ -139,8 +141,8 @@ SkyCarrierGraphics::SkyCarrierGraphics(Allocator& allocator, Engine& engine,
                                        GameInstanceClient& client, platform::Window& window,
                                        screen::ScreenHost& screen) noexcept
     : allocator_(allocator), engine_(engine), client_(client), window_(window), screen_(screen),
-      startMode_(window.GetWindowMode()), startWidth_(window.Width()),
-      startHeight_(window.Height()), frameLimit_(StartFrameLimit) {
+      startMode_(window.GetWindowMode()), startMonitor_(window.MonitorIndex()),
+      startWidth_(window.Width()), startHeight_(window.Height()), frameLimit_(StartFrameLimit) {
     static_assert(PostValueCount == PostCount);
     for (usize option = 0; option < SkyCarrierGraphicsOptionCount; ++option) {
         chosen_[option] = Custom;
@@ -149,6 +151,12 @@ SkyCarrierGraphics::SkyCarrierGraphics(Allocator& allocator, Engine& engine,
 
     for (usize index = 0; index < PostValueCount; ++index) {
         post_[index] = PostStart[index];
+    }
+
+    upscaling_ = !Matches(UpscalerName, "0") || !Matches(ScaleName, "100");
+    startUpscaling_ = upscaling_;
+    for (usize option = 0; option < SkyCarrierGraphicsOptionCount; ++option) {
+        start_[option] = Selected(option);
     }
 }
 
@@ -166,18 +174,61 @@ void SkyCarrierGraphics::Stage(usize option, usize choice) noexcept {
     StringView name;
     StringView value;
     while (NextSkyCarrierAssignment(rest, name, value)) {
-        for (usize other = 0; other < SkyCarrierGraphicsOptionCount; ++other) {
-            const auto choices = SkyCarrierGraphicsOptions()[other].choices;
+        DraftSingle(name, value);
+    }
+
+    LinkScaling();
+}
+
+void SkyCarrierGraphics::DraftSingle(StringView name, StringView value) noexcept {
+    const auto options = SkyCarrierGraphicsOptions();
+    for (usize option = 0; option < options.Size(); ++option) {
+        const auto choices = options[option].choices;
+        for (usize index = 0; index < choices.Size(); ++index) {
+            StringView single(choices[index].assignments);
+            StringView otherName;
+            StringView otherValue;
+            if (NextSkyCarrierAssignment(single, otherName, otherValue) && single.IsEmpty() &&
+                Same(otherName, name) && Same(otherValue, value)) {
+                draft_[option] = static_cast<int32>(index);
+            }
+        }
+    }
+}
+
+// 창에서는 업스케일을 켜야 배율이, 꺼야 안티에일리어싱이 보인다. 저장한 파일과 시작 인자는 보이지
+// 않는 줄도 고를 수 있으므로 여기서 맞춘다: 배율만 고르면 내장 업스케일러를 켜고, 업스케일러를
+// 고르면 안티에일리어싱은 Temporal이다(다른 방식이면 렌더러가 업스케일러를 건너뛴다).
+void SkyCarrierGraphics::LinkScaling() noexcept {
+    StringView scale;
+    if (WillMatch(UpscalingName, "0")) {
+        if (!FindValue(draft_, ScaleName, scale) || SameValue(scale, "100")) {
+            return;
+        }
+
+        const auto options = SkyCarrierGraphicsOptions();
+        for (usize option = 0; option < options.Size(); ++option) {
+            const auto choices = options[option].choices;
             for (usize index = 0; index < choices.Size(); ++index) {
-                StringView single(choices[index].assignments);
-                StringView otherName;
-                StringView otherValue;
-                if (NextSkyCarrierAssignment(single, otherName, otherValue) && single.IsEmpty() &&
-                    Same(otherName, name) && Same(otherValue, value)) {
-                    draft_[other] = static_cast<int32>(index);
+                StringView rest(choices[index].assignments);
+                StringView name;
+                StringView value;
+                bool builtIn = false;
+                bool upscales = false;
+                while (NextSkyCarrierAssignment(rest, name, value)) {
+                    builtIn |= Same(name, UpscalerName) && Same(value, "0");
+                    upscales |= Same(name, UpscalingName) && Same(value, "1");
+                }
+
+                if (builtIn && upscales) {
+                    draft_[option] = static_cast<int32>(index);
                 }
             }
         }
+    }
+
+    if (!WillMatch(AntiAliasingName, "2")) {
+        DraftSingle(AntiAliasingName, "2");
     }
 }
 
@@ -222,7 +273,8 @@ void SkyCarrierGraphics::Commit() noexcept {
         StringView rest(choices[0].assignments);
         StringView name;
         while (changed[option] && NextSkyCarrierAssignment(rest, name, value)) {
-            display |= Same(name, WindowModeName) || Same(name, WindowSizeName);
+            movesMonitor_ |= Same(name, MonitorName);
+            display |= movesMonitor_ || Same(name, WindowModeName) || Same(name, WindowSizeName);
         }
     }
 
@@ -278,9 +330,23 @@ void SkyCarrierGraphics::LinkDisplay(usize option) noexcept {
             if (sized && Same(otherName, WindowModeName) &&
                 ModeOf(otherValue) == platform::WindowMode::Fullscreen) {
                 draft_[other] = static_cast<int32>(index);
-            } else if (!sized && Same(otherName, WindowSizeName)) {
-                draft_[other] = Custom;
             }
+        }
+    }
+
+    if (!sized) {
+        DropSize();
+    }
+}
+
+void SkyCarrierGraphics::DropSize() noexcept {
+    const auto options = SkyCarrierGraphicsOptions();
+    for (usize option = 0; option < options.Size(); ++option) {
+        StringView rest(options[option].choices[0].assignments);
+        StringView name;
+        StringView value;
+        if (NextSkyCarrierAssignment(rest, name, value) && Same(name, WindowSizeName)) {
+            draft_[option] = Custom;
         }
     }
 }
@@ -460,14 +526,25 @@ void SkyCarrierGraphics::ApplyWindow(StringView name, StringView value) noexcept
         screen_.SetVerticalSync(CountOf(value) != 0);
     } else if (Same(name, "window.frame_limit")) {
         frameLimit_ = CountOf(value);
-    } else if (Same(name, "window.show_rate")) {
-        showRate_ = CountOf(value) != 0;
+    } else if (Same(name, UpscalingName)) {
+        upscaling_ = CountOf(value) != 0;
+    }
+
+    for (usize item = 0; item < SkyCarrierOsd::ItemCount; ++item) {
+        if (Same(name, OsdNames[item])) {
+            osd_.values[item] = CountOf(value);
+        }
     }
 }
 
 // 창 모드와 크기는 함께 정해진다. 고르지 않은 것은 시작할 때의 값이다.
 void SkyCarrierGraphics::ApplyDisplay() noexcept {
     StringView value;
+    if (movesMonitor_) {
+        ApplyMonitor();
+        movesMonitor_ = false;
+    }
+
     const platform::WindowMode mode =
         FindValue(chosen_, WindowModeName, value) ? ModeOf(value) : startMode_;
     uint32 width = 0;
@@ -487,9 +564,15 @@ void SkyCarrierGraphics::ApplyDisplay() noexcept {
         applied = window_.SetWindowMode(mode);
     }
 
-    if (applied && mode == platform::WindowMode::Windowed &&
-        (sized || startMode_ == platform::WindowMode::Windowed)) {
-        applied = sized ? SetWindowSize(width, height) : SetWindowSize(startWidth_, startHeight_);
+    // 창으로 돌아오면 창이 기억한 자리와 크기 그대로다. 옵션이 바꿨던 크기만 되돌린다.
+    if (applied && mode == platform::WindowMode::Windowed) {
+        if (sized) {
+            applied = SetWindowSize(width, height);
+        } else if (sizedWindow_ && startMode_ == platform::WindowMode::Windowed) {
+            applied = SetWindowSize(startWidth_, startHeight_);
+        }
+
+        sizedWindow_ = sized;
     }
 
     if (!applied) {
@@ -502,11 +585,31 @@ void SkyCarrierGraphics::ApplyDisplay() noexcept {
     }
 }
 
+void SkyCarrierGraphics::ApplyMonitor() noexcept {
+    StringView value;
+    const uint32 monitor = FindValue(chosen_, MonitorName, value) ? CountOf(value) : startMonitor_;
+    // 옛 모니터의 해상도는 새 모니터에 없을 수 있다. 덮기만 한 채 옮기고 해상도는 그 뒤에 정한다.
+    Result<void> moved = Result<void>::Success();
+    if (window_.GetWindowMode() == platform::WindowMode::Fullscreen) {
+        moved = window_.SetWindowMode(platform::WindowMode::WindowedFullscreen);
+    }
+
+    if (moved) {
+        moved = window_.MoveToMonitor(monitor);
+    }
+
+    if (!moved) {
+        Log::Error(LogSkyCarrierGraphics, "The window could not move to monitor {Monitor}: {Error}",
+                   monitor + 1, ErrorCodeName(moved.Error()));
+    }
+}
+
 Result<void> SkyCarrierGraphics::SetWindowSize(uint32 width, uint32 height) noexcept {
-    // 창은 화면 배율을 곱하기 전의 크기를 받는다.
-    const float scale = math::Max(window_.DpiScale(), 0.01f);
-    return window_.SetClientSize(static_cast<uint32>(static_cast<float>(width) / scale + 0.5f),
-                                 static_cast<uint32>(static_cast<float>(height) / scale + 0.5f));
+    if (window_.IsMaximized()) {
+        window_.ToggleMaximize();
+    }
+
+    return window_.SetClientPixels(IntVec2(static_cast<int32>(width), static_cast<int32>(height)));
 }
 
 bool SkyCarrierGraphics::RestoreWindow() noexcept {
@@ -523,11 +626,18 @@ bool SkyCarrierGraphics::RestoreWindow() noexcept {
         frameLimit_ = StartFrameLimit;
     }
 
-    if (dropped("window.show_rate")) {
-        showRate_ = false;
+    for (usize item = 0; item < SkyCarrierOsd::ItemCount; ++item) {
+        if (dropped(OsdNames[item])) {
+            osd_.values[item] = SkyCarrierOsd().values[item];
+        }
     }
 
-    return dropped(WindowModeName) || dropped(WindowSizeName);
+    if (dropped(UpscalingName)) {
+        upscaling_ = startUpscaling_;
+    }
+
+    movesMonitor_ = dropped(MonitorName);
+    return movesMonitor_ || dropped(WindowModeName) || dropped(WindowSizeName);
 }
 
 bool SkyCarrierGraphics::FindValue(const int32 (&chosen)[SkyCarrierGraphicsOptionCount],
@@ -566,18 +676,21 @@ bool SkyCarrierGraphics::IsPending(StringView name) const noexcept {
 }
 
 bool SkyCarrierGraphics::IsPending(usize option) const noexcept {
-    for (const SkyCarrierGraphicsChoice& choice : SkyCarrierGraphicsOptions()[option].choices) {
+    bool pending = false;
+    const auto choices = SkyCarrierGraphicsOptions()[option].choices;
+    for (const SkyCarrierGraphicsChoice& choice : choices) {
         StringView rest(choice.assignments);
         StringView name;
         StringView value;
         while (NextSkyCarrierAssignment(rest, name, value)) {
-            if (IsPending(name)) {
-                return true;
-            }
+            pending |= IsPending(name);
         }
     }
 
-    return false;
+    // 다른 줄과 함께 쓰는 설정이 바뀌어도(내장 업스케일러의 렌더 배율) 이 줄의 값은 그대로일 수
+    // 있다.
+    const int32 selected = pending ? Selected(option) : Custom;
+    return pending && (selected == Custom || !WillMatch(choices[static_cast<usize>(selected)]));
 }
 
 bool SkyCarrierGraphics::HasPending() const noexcept {
@@ -626,14 +739,35 @@ bool SkyCarrierGraphics::WillMatch(const SkyCarrierGraphicsChoice& choice) const
     StringView name;
     StringView value;
     while (NextSkyCarrierAssignment(rest, name, value)) {
-        StringView staged;
-        StringView applied;
-        if (FindValue(draft_, name, staged)) {
-            if (!SameValue(staged, value)) {
-                return false;
-            }
-        } else if (FindValue(chosen_, name, applied) || !Matches(name, value)) {
-            // 지워질 값이 무엇으로 돌아갈지는 적용해야 안다.
+        if (!WillMatch(name, value)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool SkyCarrierGraphics::WillMatch(StringView name, StringView value) const noexcept {
+    StringView known;
+    if (FindValue(draft_, name, known)) {
+        return SameValue(known, value);
+    }
+
+    // 초안이 지운 값은 시작할 때의 값으로 돌아간다.
+    return FindValue(chosen_, name, known)
+               ? FindValue(start_, name, known) && SameValue(known, value)
+               : Matches(name, value);
+}
+
+bool SkyCarrierGraphics::IsShown(usize option) const noexcept {
+    StringView rest(SkyCarrierGraphicsOptions()[option].shownWhen);
+    StringView name;
+    StringView value;
+    while (NextSkyCarrierAssignment(rest, name, value)) {
+        // `이름!=값`은 이름 끝에 느낌표가 남는다.
+        const bool other = name.EndsWith("!", StringComparison::CaseSensitive);
+        const StringView setting = other ? name.SliceBytes(0, name.ByteCount() - 1) : name;
+        if (WillMatch(setting, value) == other) {
             return false;
         }
     }
@@ -700,7 +834,7 @@ bool SkyCarrierGraphics::Matches(StringView name, StringView value) const noexce
         uint32 width = 0;
         uint32 height = 0;
         SizeOf(value, width, height);
-        return Near(window_.Width(), width) && Near(window_.Height(), height);
+        return window_.Width() == width && window_.Height() == height;
     }
 
     if (Same(name, "window.vsync")) {
@@ -711,7 +845,33 @@ bool SkyCarrierGraphics::Matches(StringView name, StringView value) const noexce
         return frameLimit_ == CountOf(value);
     }
 
-    return Same(name, "window.show_rate") && showRate_ == (CountOf(value) != 0);
+    if (Same(name, UpscalingName)) {
+        return upscaling_ == (CountOf(value) != 0);
+    }
+
+    if (Same(name, MonitorName)) {
+        return window_.MonitorIndex() == CountOf(value);
+    }
+
+    if (Same(name, MonitorCountName)) {
+        return window_.MonitorCount() == CountOf(value);
+    }
+
+    for (usize item = 0; item < SkyCarrierOsd::ItemCount; ++item) {
+        if (Same(name, OsdNames[item])) {
+            return osd_.values[item] == CountOf(value);
+        }
+    }
+
+    return false;
+}
+
+bool SkyCarrierGraphics::IsOffered(usize option, usize choice) const noexcept {
+    StringView rest(SkyCarrierGraphicsOptions()[option].choices[choice].assignments);
+    StringView name;
+    StringView value;
+    return !NextSkyCarrierAssignment(rest, name, value) || !Same(name, MonitorName) ||
+           CountOf(value) < window_.MonitorCount();
 }
 
 const char* SkyCarrierGraphics::Blocked(usize option, usize choice) const noexcept {
@@ -723,8 +883,13 @@ const char* SkyCarrierGraphics::Blocked(usize option, usize choice) const noexce
             uint32 width = 0;
             uint32 height = 0;
             SizeOf(value, width, height);
+            // 모니터도 함께 바꾸려는 중이면 새 모니터의 해상도다.
+            StringView monitor;
+            const uint32 target = FindValue(draft_, MonitorName, monitor)
+                                      ? CountOf(monitor)
+                                      : platform::Window::CurrentMonitor;
             if (!window_.SupportsFullscreenSize(
-                    IntVec2(static_cast<int32>(width), static_cast<int32>(height)))) {
+                    IntVec2(static_cast<int32>(width), static_cast<int32>(height)), target)) {
                 return "Not a resolution of this monitor.";
             }
         }
@@ -794,12 +959,19 @@ void SkyCarrierGraphics::Load() noexcept {
 
         const auto choices = options[option].choices;
         for (usize index = 0; index < choices.Size(); ++index) {
-            if (saved.GetString() == StringView(choices[index].label)) {
+            // 뽑은 모니터는 고르지 않은 것으로 본다.
+            if (saved.GetString() == StringView(choices[index].label) && IsOffered(option, index)) {
                 draft_[option] = static_cast<int32>(index);
             }
         }
     }
 
+    // Borderless와 함께 저장된 해상도는 쓸 데가 없다.
+    if (DraftMode() == platform::WindowMode::WindowedFullscreen) {
+        DropSize();
+    }
+
+    LinkScaling();
     Commit();
     uint32 count = 0;
     for (const int32 choice : chosen_) {

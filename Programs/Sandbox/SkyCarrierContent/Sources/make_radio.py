@@ -22,7 +22,7 @@ from scipy.signal import butter, fftconvolve, resample_poly, sosfilt
 
 HERE = pathlib.Path(__file__).resolve().parent
 RATE = 48000
-LAP = 225.1325                                                       # one lap of the tour (SkyCarrierTourLapSeconds)
+LAP = 248.2650                                                       # one lap of the tour (SkyCarrierTourLapSeconds)
 BATTLE_END = 162.0                                                   # the tunnel and the rings belong to the music
 MAX_LETTERS = 72                                                     # SkyCarrierHudLine::MaxLetters
 VOICE, CHATTER, BATTLE = 1.05, 2.2, 1.7
@@ -62,19 +62,23 @@ LINES = (
     (111.0, "HAMMER SIX", "Hammer Six. Ramp is up, wings are spread. Ready to go!"),
     (117.4, "CITADEL", "Hammer Six, you are cleared for launch. Good hunting!"),
     (123.0, "HAMMER SIX", "Gear up! Hammer Six is away!"),
-    (130.4, "HAMMER SIX", "Diving for the clouds. They won't see us coming."),
+    (130.4, "HAMMER SIX", "Clear of the deck. Climbing out over the clouds."),
     (141.4, "CITADEL", "Hammer Six, bandits on your tail! Break right! Break right!"),
     (146.6, "HAMMER SIX", "I see them! Hang on back there!"),
     (151.4, "CORSAIR ONE", "Guns, guns, guns! Got him! You're clear, Hammer!"),
     (156.8, "HAMMER SIX", "I owe you one, Corsair!"),
-    (162.8, "CITADEL ACTUAL", "Corsair One, that tunnel is your way in. Full throttle!"),
-    (168.8, "CORSAIR ONE", "It's getting tight in here! Hold your line!"),
-    (174.4, "CORSAIR TWO", "Don't you dare slow down!"),
-    (180.4, "CORSAIR ONE", "I see daylight! We're through!"),
-    (187.6, "CITADEL", "Corsair One, follow the gates. Do not miss a single one!"),
-    (201.0, "CORSAIR TWO", "Look at him go!"),
-    (215.8, "CITADEL", "That's all of them! The way is open!"),
-    (218.7, "CORSAIR ONE", "Burners lit. See you on the other side."),
+    (162.3, "CITADEL ACTUAL", "Corsair One, that tunnel is your way in. Full throttle!"),
+    (168.4, "CORSAIR ONE", "Throttle's wide open! Hang on, Two!"),
+    (173.0, "CORSAIR TWO", "This is insane! I can't even see the walls!"),
+    (178.4, "CORSAIR ONE", "It's getting tight in here! Hold your line!"),
+    (183.6, "CITADEL", "Five hundred knots and climbing. Watch that next bend!"),
+    (189.2, "CORSAIR TWO", "Don't you dare slow down!"),
+    (194.2, "CORSAIR ONE", "Last stretch! Stay on me!"),
+    (204.6, "CORSAIR ONE", "I see daylight! We're through!"),
+    (210.7, "CITADEL", "Corsair One, follow the gates. Do not miss a single one!"),
+    (224.1, "CORSAIR TWO", "Look at him go!"),
+    (238.9, "CITADEL", "That's all of them! The way is open!"),
+    (241.8, "CORSAIR ONE", "Burners lit. See you on the other side."),
 )
 
 

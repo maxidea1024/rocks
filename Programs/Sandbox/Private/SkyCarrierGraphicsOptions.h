@@ -9,34 +9,39 @@ namespace sandbox {
 // 옵션창의 탭이다.
 enum class SkyCarrierGraphicsTab : rocks::uint8 {
     Display,
+    FrameRate,
     Scaling,
     Lighting,
     Sky,
     Effects,
-    Detail
+    Detail,
+    Osd
 };
-inline constexpr rocks::usize SkyCarrierGraphicsTabCount = 6;
+inline constexpr rocks::usize SkyCarrierGraphicsTabCount = 8;
 
-// 옵션의 값 하나다. assignments는 이 값이 바꿀 설정을 빈칸으로 이은 `이름=값` 목록이다. 이름은 셋
-// 중 하나다: `render.*`는 엔진 설정, `post.*`는 옵션 전용 후처리 볼륨의 값, `window.*`는 창의
-// 값이다. companions는 이 값을 고를 때 함께 고를 다른 줄의 값이다(같은 표기 — 업스케일러를 고르면
-// 품질 모드도 정한다).
+// 옵션의 값 하나다. assignments는 이 값이 바꿀 설정을 빈칸으로 이은 `이름=값` 목록이다. 이름은 넷
+// 중 하나다: `render.*`는 엔진 설정, `post.*`는 옵션 전용 후처리 볼륨의 값, `window.*`는 창의 값,
+// `osd.*`는 화면 표시의 값이다. companions는 이 값을 고를 때 함께 고를 다른 줄의 값이다(같은 표기 —
+// 업스케일러를 고르면 품질 모드도 정한다).
 struct SkyCarrierGraphicsChoice {
     const char* label;
     const char* assignments;
     const char* companions = "";
 };
 
-// 옵션 한 줄이다. hint는 창 아래에 보이는 설명이다.
+// 옵션 한 줄이다. hint는 창 아래에 보이는 설명이다. shownWhen은 이 줄이 뜻을 갖는 조건이다:
+// 빈칸으로 이은 `이름=값`과 `이름!=값`이 모두 맞을 때만 보인다(DLSS를 고르지 않았는데 업스케일러의
+// 품질이 보이지 않는다). 비었으면 늘 보인다.
 struct SkyCarrierGraphicsOption {
     SkyCarrierGraphicsTab tab;
     const char* label;
     const char* hint;
     rocks::Span<const SkyCarrierGraphicsChoice> choices;
+    const char* shownWhen = "";
 };
 
 // 옵션의 수다.
-inline constexpr rocks::usize SkyCarrierGraphicsOptionCount = 46;
+inline constexpr rocks::usize SkyCarrierGraphicsOptionCount = 49;
 
 // 옵션 전부다(Docs/Design/SkyCarrierDemo.ko.md "그래픽스 옵션"). 탭의 순서대로 이어져 있다. 엔진
 // 설정이 늘면 표에 줄을 더한다.

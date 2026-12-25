@@ -9,8 +9,12 @@ TEXTURES = SOURCE / "Textures"
 MATERIALS = {
     "HullLight":    ("Hull", 16, (0.42, 0.445, 0.47), 1, 1, None, 0),
     "HullDark":     ("Hull", 16, (0.150, 0.168, 0.188), 1, 1, None, 0),
+    "BellyPlate":   ("Hull", 16, (0.125, 0.134, 0.147), 1, 1, None, 0),          # Belly*: everything below the deck edge
+    "BellyBand":    ("Hull", 16, (0.082, 0.089, 0.099), 1, 1, None, 0),
     "HullAccent":   ("Hull", 16, (0.030, 0.170, 0.195), 1, 1, None, 0),
     "Deck":         ("Deck", 12, (0.50, 0.53, 0.55), 1, 1, None, 0),
+    "LineWhite":    ("Deck", 12, (4.5, 4.55, 4.35), 1, 1, None, 0),              # Line*: paint on the plates of the deck, whose set is dark
+    "LineAmber":    ("Deck", 12, (6.6, 2.7, 0.20), 1, 1, None, 0),
     "DuctRim":      ("Rim", None, (1.0, 1.0, 1.0), 1, 1, None, 0),            # unwrapped by Part.lathe
     "Mech":         ("Mech", 8, (0.30, 0.31, 0.33), 1, 1, None, 0),
     "PaintWhite":   (None, 1, (0.72, 0.73, 0.71), 0, 0.62, None, 0),

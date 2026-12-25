@@ -18,7 +18,8 @@ constexpr Choice Presets[] = {
             "render.volumetric_render_target.mode=0 render.volumetric_cloud.shadow_map=1 "
             "render.volumetric_cloud.shadow_map.max_resolution=512 render.light_shaft.quality=1 "
             "render.light_shaft.downsample_factor=4 render.lens_flare.quality=1 "
-            "render.motion_blur.quality=1 render.depth_of_field.quality=1 render.max_anisotropy=2 "
+            "render.motion_blur.quality=1 render.motion_blur.separable=0 "
+            "render.depth_of_field.quality=1 render.max_anisotropy=2 "
             "render.contact_shadows=0"},
     {"Medium", "render.ssr.quality=2 render.shadow.quality=3 render.shadow.csm.max_resolution=1024 "
                "render.shadow.max_resolution=1024 render.shadow.csm.max_cascades=3 "
@@ -27,7 +28,8 @@ constexpr Choice Presets[] = {
                "render.volumetric_render_target.mode=0 render.volumetric_cloud.shadow_map=1 "
                "render.volumetric_cloud.shadow_map.max_resolution=512 render.light_shaft.quality=1 "
                "render.light_shaft.downsample_factor=2 render.lens_flare.quality=2 "
-               "render.motion_blur.quality=3 render.depth_of_field.quality=2 "
+               "render.motion_blur.quality=3 render.motion_blur.separable=0 "
+               "render.depth_of_field.quality=2 "
                "render.max_anisotropy=4 render.contact_shadows=1"},
     {"High", "render.ssr.quality=3 render.shadow.quality=5 render.shadow.csm.max_resolution=2048 "
              "render.shadow.max_resolution=2048 render.shadow.csm.max_cascades=4 "
@@ -36,7 +38,8 @@ constexpr Choice Presets[] = {
              "render.volumetric_render_target.mode=0 render.volumetric_cloud.shadow_map=1 "
              "render.volumetric_cloud.shadow_map.max_resolution=2048 render.light_shaft.quality=1 "
              "render.light_shaft.downsample_factor=2 render.lens_flare.quality=2 "
-             "render.motion_blur.quality=4 render.depth_of_field.quality=2 render.max_anisotropy=4 "
+             "render.motion_blur.quality=4 render.motion_blur.separable=1 "
+             "render.depth_of_field.quality=2 render.max_anisotropy=8 "
              "render.contact_shadows=1"},
     {"Ultra", "render.ssr.quality=4 render.shadow.quality=5 render.shadow.csm.max_resolution=4096 "
               "render.shadow.max_resolution=4096 render.shadow.csm.max_cascades=4 "
@@ -45,7 +48,8 @@ constexpr Choice Presets[] = {
               "render.volumetric_render_target.mode=1 render.volumetric_cloud.shadow_map=1 "
               "render.volumetric_cloud.shadow_map.max_resolution=2048 render.light_shaft.quality=1 "
               "render.light_shaft.downsample_factor=1 render.lens_flare.quality=3 "
-              "render.motion_blur.quality=4 render.depth_of_field.quality=4 "
+              "render.motion_blur.quality=4 render.motion_blur.separable=1 "
+              "render.depth_of_field.quality=4 "
               "render.max_anisotropy=16 render.contact_shadows=1"}};
 
 // 화면이다. 크기는 Fullscreen에서 모니터의 해상도, Windowed에서 창의 크기다. Borderless는 늘
@@ -53,6 +57,12 @@ constexpr Choice Presets[] = {
 constexpr Choice WindowModes[] = {{"Fullscreen", "window.mode=2"},
                                   {"Borderless", "window.mode=1"},
                                   {"Windowed", "window.mode=0"}};
+// 번호는 platform::Window::MonitorIndex다. 연결되지 않은 모니터는 고를 수 없다
+// (SkyCarrierGraphics::IsOffered).
+constexpr Choice Monitors[] = {
+    {"Monitor 1", "window.monitor=0"}, {"Monitor 2", "window.monitor=1"},
+    {"Monitor 3", "window.monitor=2"}, {"Monitor 4", "window.monitor=3"},
+    {"Monitor 5", "window.monitor=4"}, {"Monitor 6", "window.monitor=5"}};
 constexpr Choice WindowSizes[] = {
     {"1280 x 720", "window.size=1280x720"},   {"1600 x 900", "window.size=1600x900"},
     {"1920 x 1080", "window.size=1920x1080"}, {"2560 x 1080", "window.size=2560x1080"},
@@ -63,7 +73,6 @@ constexpr Choice FrameLimits[] = {
     {"30", "window.frame_limit=30"},   {"60", "window.frame_limit=60"},
     {"120", "window.frame_limit=120"}, {"144", "window.frame_limit=144"},
     {"240", "window.frame_limit=240"}, {"Unlimited", "window.frame_limit=0"}};
-constexpr Choice FrameRateLabel[] = {{"Off", "window.show_rate=0"}, {"On", "window.show_rate=1"}};
 constexpr Choice HdrOutput[] = {{"Off", "render.hdr.enable=0"}, {"On", "render.hdr.enable=1"}};
 constexpr Choice Brightness[] = {
     {"-3", "render.display.gamma=1.9"}, {"-2", "render.display.gamma=2.0"},
@@ -71,14 +80,17 @@ constexpr Choice Brightness[] = {
     {"+1", "render.display.gamma=2.3"}, {"+2", "render.display.gamma=2.4"},
     {"+3", "render.display.gamma=2.5"}};
 
-// 배율과 안티에일리어싱이다.
+// 배율과 안티에일리어싱이다. window.upscaling은 업스케일을 고른 상태다: 끄면 출력 해상도로 그린다.
 constexpr const char* UpscalerCompanions =
     "render.upscaler_quality=2 render.anti_aliasing.method=2";
 constexpr Choice Upscalers[] = {
-    {"Built-in", "render.temporal_upscaler=0", "render.upscaler_quality=0"},
-    {"AMD FSR", "render.temporal_upscaler=1", UpscalerCompanions},
-    {"NVIDIA DLSS", "render.temporal_upscaler=2", UpscalerCompanions},
-    {"Intel XeSS", "render.temporal_upscaler=3", UpscalerCompanions}};
+    {"Off", "render.temporal_upscaler=0 render.screen_percentage=100 window.upscaling=0",
+     "render.upscaler_quality=0"},
+    {"Built-in", "render.temporal_upscaler=0 render.temporal_aa.upsampling=1 window.upscaling=1",
+     "render.upscaler_quality=0 render.screen_percentage=67 render.anti_aliasing.method=2"},
+    {"AMD FSR", "render.temporal_upscaler=1 window.upscaling=1", UpscalerCompanions},
+    {"NVIDIA DLSS", "render.temporal_upscaler=2 window.upscaling=1", UpscalerCompanions},
+    {"Intel XeSS", "render.temporal_upscaler=3 window.upscaling=1", UpscalerCompanions}};
 constexpr Choice UpscalerQualities[] = {{"Render Scale", "render.upscaler_quality=0"},
                                         {"Native AA", "render.upscaler_quality=1"},
                                         {"Quality", "render.upscaler_quality=2"},
@@ -104,8 +116,6 @@ constexpr Choice SmaaQualities[] = {{"Low", "render.smaa.quality=0"},
                                     {"Medium", "render.smaa.quality=1"},
                                     {"High", "render.smaa.quality=2"},
                                     {"Ultra", "render.smaa.quality=3"}};
-constexpr Choice TemporalUpsampling[] = {{"Off", "render.temporal_aa.upsampling=0"},
-                                         {"On", "render.temporal_aa.upsampling=1"}};
 
 // 빛이다. SVOTI의 integration mode는 1이 확산, 2가 확산과 반사다(0은 가려짐만 그린다). 이 장면의
 // 조명판은 광원을 따로 두었으므로 발광은 1배로 넣는다. 터널은 지름이 12 m보다 커서 확산 빛도 50
@@ -209,11 +219,12 @@ constexpr Choice LensFlares[] = {{"Off", "render.lens_flare.quality=0"},
                                  {"Low", "render.lens_flare.quality=1"},
                                  {"Medium", "render.lens_flare.quality=2"},
                                  {"High", "render.lens_flare.quality=3"}};
-constexpr Choice MotionBlur[] = {{"Off", "render.motion_blur.quality=0"},
-                                 {"Low", "render.motion_blur.quality=1"},
-                                 {"Medium", "render.motion_blur.quality=2"},
-                                 {"High", "render.motion_blur.quality=3"},
-                                 {"Ultra", "render.motion_blur.quality=4"}};
+constexpr Choice MotionBlur[] = {
+    {"Off", "render.motion_blur.quality=0 render.motion_blur.separable=0"},
+    {"Low", "render.motion_blur.quality=1 render.motion_blur.separable=0"},
+    {"Medium", "render.motion_blur.quality=2 render.motion_blur.separable=0"},
+    {"High", "render.motion_blur.quality=3 render.motion_blur.separable=0"},
+    {"Ultra", "render.motion_blur.quality=4 render.motion_blur.separable=1"}};
 constexpr Choice DepthOfField[] = {{"Off", "render.depth_of_field.quality=0"},
                                    {"Low", "render.depth_of_field.quality=1"},
                                    {"Medium", "render.depth_of_field.quality=2"},
@@ -247,37 +258,51 @@ constexpr Choice Subsurface[] = {
 constexpr Choice RoughRefraction[] = {{"Off", "render.refraction.blur=0"},
                                       {"On", "render.refraction.blur=1"}};
 
+// 화면 표시다.
+constexpr Choice OsdRate[] = {{"Off", "osd.frame_rate=0"}, {"On", "osd.frame_rate=1"}};
+constexpr Choice OsdTime[] = {{"Off", "osd.frame_time=0"}, {"On", "osd.frame_time=1"}};
+constexpr Choice OsdSize[] = {{"Off", "osd.resolution=0"}, {"On", "osd.resolution=1"}};
+constexpr Choice OsdCorners[] = {{"Top Left", "osd.corner=0"},
+                                 {"Top Right", "osd.corner=1"},
+                                 {"Bottom Left", "osd.corner=2"},
+                                 {"Bottom Right", "osd.corner=3"}};
+
 constexpr Option Options[] = {
     {Tab::Display, "Quality Preset", "Sets shadows, clouds, reflections and effects together.",
      Presets},
     {Tab::Display, "Window Mode",
      "Fullscreen switches the monitor to the resolution below. Borderless keeps it.", WindowModes},
+    {Tab::Display, "Monitor", "Shows the demo on another monitor.", Monitors, "window.monitors!=1"},
     {Tab::Display, "Resolution", "Of the monitor in Fullscreen, of the window in Windowed.",
      WindowSizes},
-    {Tab::Display, "Vertical Sync", "Waits for the monitor. Turn it off to measure speed.",
-     VerticalSync},
-    {Tab::Display, "Frame Rate Limit", "Highest number of frames per second.", FrameLimits},
-    {Tab::Display, "Show Frame Rate", "Keeps the frame rate on the screen.", FrameRateLabel},
     {Tab::Display, "HDR Output", "Needs a monitor with HDR turned on in Windows.", HdrOutput},
     {Tab::Display, "Brightness", "Brightness of the final picture.", Brightness},
 
-    {Tab::Scaling, "Upscaler", "Rebuilds the full picture from fewer pixels.", Upscalers},
-    {Tab::Scaling, "Upscaler Quality",
-     "For FSR, DLSS and XeSS. Render Scale uses the percentage below.", UpscalerQualities},
+    {Tab::FrameRate, "Vertical Sync", "Waits for the monitor. Turn it off to measure speed.",
+     VerticalSync},
+    {Tab::FrameRate, "Frame Rate Limit", "Highest number of frames per second.", FrameLimits},
+
+    {Tab::Scaling, "Upscaler",
+     "Rebuilds the full picture from fewer pixels. Off draws every pixel.", Upscalers},
+    {Tab::Scaling, "Upscaler Quality", "Render Scale uses a percentage of your own.",
+     UpscalerQualities, "render.temporal_upscaler!=0"},
     {Tab::Scaling, "Render Scale", "Size of the rendered picture. Auto follows the output size.",
-     RenderScales},
-    {Tab::Scaling, "FSR Sharpness", "Sharpening after AMD FSR.", FsrSharpness},
-    {Tab::Scaling, "Anti-Aliasing", "Smooths edges. Upscalers work with Temporal only.",
-     AntiAliasing},
-    {Tab::Scaling, "SMAA Quality", "Used when Anti-Aliasing is SMAA.", SmaaQualities},
-    {Tab::Scaling, "Temporal Upsampling", "Built-in upscaling inside Temporal AA.",
-     TemporalUpsampling},
+     RenderScales, "window.upscaling=1 render.upscaler_quality=0"},
+    {Tab::Scaling, "FSR Sharpness", "Sharpening after AMD FSR.", FsrSharpness,
+     "render.temporal_upscaler=1"},
+    {Tab::Scaling, "Anti-Aliasing", "Smooths edges. An upscaler brings its own.", AntiAliasing,
+     "window.upscaling=0"},
+    {Tab::Scaling, "SMAA Quality", "Smoothness of SMAA.", SmaaQualities,
+     "window.upscaling=0 render.anti_aliasing.method=5"},
 
     {Tab::Lighting, "Global Illumination",
      "Light that bounces between surfaces. Clearest inside the tunnel.", GlobalIllumination},
-    {Tab::Lighting, "SVOTI Voxels", "Smaller voxels are sharper and reach less far.", VoxelSizes},
-    {Tab::Lighting, "SVOTI Reach", "How far bounced light is searched for.", VoxelReach},
-    {Tab::Lighting, "SVOTI Bounces", "Number of times light bounces.", VoxelBounces},
+    {Tab::Lighting, "SVOTI Voxels", "Smaller voxels are sharper and reach less far.", VoxelSizes,
+     "post.gi=1"},
+    {Tab::Lighting, "SVOTI Reach", "How far bounced light is searched for.", VoxelReach,
+     "post.gi=1"},
+    {Tab::Lighting, "SVOTI Bounces", "Number of times light bounces.", VoxelBounces,
+     "post.gi=1 render.voxel_gi.integration_mode!=0"},
     {Tab::Lighting, "Reflections", "Screen space reflections.", Reflections},
     {Tab::Lighting, "Ambient Occlusion", "Darkens corners and gaps.", AmbientOcclusion},
     {Tab::Lighting, "Shadow Filter", "Softness of shadow edges.", ShadowFilters},
@@ -287,10 +312,12 @@ constexpr Option Options[] = {
     {Tab::Lighting, "Contact Shadows", "Fine shadows where things touch.", ContactShadows},
 
     {Tab::Sky, "Volumetric Clouds", "Turns the clouds on or off.", Clouds},
-    {Tab::Sky, "Cloud Samples", "Fewer samples are faster and grainier.", CloudSamples},
-    {Tab::Sky, "Cloud Resolution", "Full is the most expensive setting of this demo.",
-     CloudTargets},
-    {Tab::Sky, "Cloud Shadows", "Shadows that clouds cast.", CloudShadows},
+    {Tab::Sky, "Cloud Samples", "Fewer samples are faster and grainier.", CloudSamples,
+     "render.volumetric_cloud=1"},
+    {Tab::Sky, "Cloud Resolution", "Full is the most expensive setting of this demo.", CloudTargets,
+     "render.volumetric_cloud=1"},
+    {Tab::Sky, "Cloud Shadows", "Shadows that clouds cast.", CloudShadows,
+     "render.volumetric_cloud=1"},
     {Tab::Sky, "Volumetric Fog", "Fog that catches light.", VolumetricFog},
     {Tab::Sky, "Light Shafts", "Rays around the sun.", LightShafts},
     {Tab::Sky, "Translucent Lighting", "Light on glass and smoke.", TranslucentLight},
@@ -308,11 +335,17 @@ constexpr Option Options[] = {
     {Tab::Detail, "View Distance", "How far small things are drawn.", ViewDistances},
     {Tab::Detail, "Occlusion Culling", "Skips things that are hidden.", Occlusion},
     {Tab::Detail, "Subsurface Scattering", "Light inside skin and wax.", Subsurface},
-    {Tab::Detail, "Rough Refraction", "Blurs what is seen through rough glass.", RoughRefraction}};
+    {Tab::Detail, "Rough Refraction", "Blurs what is seen through rough glass.", RoughRefraction},
+
+    {Tab::Osd, "Show Frame Rate", "Frames per second, always on the screen.", OsdRate},
+    {Tab::Osd, "Show Frame Time", "Milliseconds that one frame takes.", OsdTime},
+    {Tab::Osd, "Show Resolution", "Rendered size and output size.", OsdSize},
+    {Tab::Osd, "Position", "Corner of the screen for the lines above.", OsdCorners}};
 
 static_assert(sizeof(Options) / sizeof(Options[0]) == SkyCarrierGraphicsOptionCount);
 
-constexpr const char* TabNames[] = {"DISPLAY", "SCALING", "LIGHTING", "SKY", "EFFECTS", "DETAIL"};
+constexpr const char* TabNames[] = {"DISPLAY", "FPS",     "SCALING", "LIGHTING",
+                                    "SKY",     "EFFECTS", "DETAIL",  "OSD"};
 static_assert(sizeof(TabNames) / sizeof(TabNames[0]) == SkyCarrierGraphicsTabCount);
 
 } // namespace

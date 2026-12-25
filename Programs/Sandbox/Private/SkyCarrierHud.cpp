@@ -45,17 +45,16 @@ constexpr float ProgressWidth = 540.0f;
 constexpr float RuleThickness = 1.5f;
 constexpr float ProgressThickness = 3.0f;
 
-constexpr float CardWidth = 520.0f;
-constexpr float CardHeight = 318.0f;
-constexpr float CardRadius = 44.0f;
-constexpr float CardAnchorY = 0.40f;
-// 가운데에서 왼쪽으로 비킨다: 화면 가운데로 떠나는 기체를 가리지 않는다.
-constexpr float CardLeft = -590.0f;
-constexpr float CardTitleY = 60.0f;
-constexpr float CardRuleY = 104.0f;
-constexpr float CardRowY = 148.0f;
-constexpr float CardRowStep = 54.0f;
-constexpr float CardHalf = 204.0f;
+// 결과 카드는 화면 한가운데에 크게 뜬다. 도약하기 전에 사라지므로 떠나는 기체를 가리지 않는다.
+constexpr float CardWidth = 760.0f;
+constexpr float CardHeight = 452.0f;
+constexpr float CardRadius = 56.0f;
+constexpr float CardAnchorY = 0.47f;
+constexpr float CardTitleY = 86.0f;
+constexpr float CardRuleY = 148.0f;
+constexpr float CardRowY = 212.0f;
+constexpr float CardRowStep = 78.0f;
+constexpr float CardHalf = 296.0f;
 
 constexpr float ComboWidth = 180.0f;
 constexpr float ComboHeight = 48.0f;
@@ -73,13 +72,17 @@ constexpr float JudgementRise = 14.0f;
 constexpr double GoSeconds = 1.4;
 constexpr double JudgementSeconds = 0.68;
 constexpr double EnterSeconds = 0.8;
-constexpr double DropSeconds = 0.5;
-// 마지막 링을 지난 뒤 이어서 지난 수가 띠로 돌아가고, 띠가 카드가 되고, 카드의 글자가 나온다.
-constexpr double DropBack = 0.35;
-constexpr double CardDelay = 1.0;
-constexpr double CardSeconds = 0.8;
-constexpr double CardTextDelay = 0.45;
-constexpr double CardTextSeconds = 0.4;
+constexpr double DropSeconds = 0.4;
+// 마지막 링을 지난 뒤 이어서 지난 수가 띠로 돌아가고, 띠가 가운데로 내려와 카드가 되고, 카드의
+// 글자가 나온다.
+constexpr double DropBack = 0.1;
+constexpr double CardDelay = 0.45;
+constexpr double CardSeconds = 0.6;
+constexpr double CardTextDelay = 0.3;
+constexpr double CardTextSeconds = 0.3;
+// 카드가 사라지기 시작해 다 사라지는 시각이다(도약하기 앞 초). 도약은 빈 화면에서 시작한다.
+constexpr double CardLeaveStart = 1.25;
+constexpr double CardLeaveEnd = 0.85;
 // 판정이 튀어나오며 줄어드는 몫과 시간, 점수가 올라가는 시간이다.
 constexpr double PopGrowth = 0.12;
 constexpr double PopSeconds = 0.07;
@@ -294,7 +297,7 @@ Result<void> SkyCarrierHud::BuildPlates() noexcept {
 
 Result<void> SkyCarrierHud::BuildLines() noexcept {
     const SkyCarrierHudLook label{&SkyCarrierSmallFace, 0.44f, Quiet, 1.6f};
-    const SkyCarrierHudLook rowLabel{&SkyCarrierSmallFace, 0.60f, Quiet, 2.0f};
+    const SkyCarrierHudLook rowLabel{&SkyCarrierSmallFace, 0.86f, Quiet, 3.0f};
     ui::AnchorCanvas& strip = *main_.content;
     const Vec2 top(0.5f, 0.0f);
     SharedPtr<ui::Image> rule;
@@ -342,7 +345,7 @@ Result<void> SkyCarrierHud::BuildLines() noexcept {
 
     if (made) {
         fixed.Write("COURSE CLEAR", Vec2(0.0f, CardTitleY),
-                    SkyCarrierHudLook{&SkyCarrierLargeFace, 0.54f, White, 5.0f});
+                    SkyCarrierHudLook{&SkyCarrierLargeFace, 0.80f, White, 7.0f});
         made = AddRule(*card_, Middle(0.0f, 0.5f, 0.0f, CardRuleY, 2.0f * CardHalf, RuleThickness),
                        Hairline, rule);
     }
@@ -424,15 +427,23 @@ void SkyCarrierHud::UpdatePlates(double seconds, double finish) noexcept {
     const ui::CanvasSlot strip =
         Middle(0.0f, 0.0f, 0.0f, math::Lerp(-StripHeight - StripTop, StripTop, enter), StripWidth,
                StripHeight);
-    const ui::CanvasSlot card = Middle(CardAnchorY, 0.5f, CardLeft, 0.0f, CardWidth, CardHeight);
+    const ui::CanvasSlot card = Middle(CardAnchorY, 0.5f, 0.0f, 0.0f, CardWidth, CardHeight);
     const ui::CanvasSlot main = Mix(strip, card, carded);
     Place(main_, main, math::Lerp(StripRadius, CardRadius, carded));
     (void)canvas_->SetSlot(*card_, main);
     (void)main_.content->SetRenderOpacity(1.0f - Ramp(seconds - finish - CardDelay, 0.25));
     const float written = Ramp(seconds - finish - CardDelay - CardTextDelay, CardTextSeconds);
-    (void)card_->SetRenderOpacity(written);
-    card_->SetVisibility(written > 0.0f ? ui::Visibility::HitTestInvisible
-                                        : ui::Visibility::Collapsed);
+    const float left =
+        1.0f - static_cast<float>(math::SmoothStep(SkyCarrierBoostSeconds - CardLeaveStart,
+                                                   SkyCarrierBoostSeconds - CardLeaveEnd, seconds));
+    (void)main_.shadow->SetRenderOpacity(left);
+    (void)main_.glass->SetRenderOpacity(left);
+    (void)card_->SetRenderOpacity(written * left);
+    const auto plate = left > 0.0f ? ui::Visibility::HitTestInvisible : ui::Visibility::Collapsed;
+    main_.shadow->SetVisibility(plate);
+    main_.glass->SetVisibility(plate);
+    card_->SetVisibility(written * left > 0.0f ? ui::Visibility::HitTestInvisible
+                                               : ui::Visibility::Collapsed);
 
     // 둘째 링부터 띠에서 떨어져 나오고, 끝나면 돌아간다. 다 들어가면 띠에 가려 보이지 않는다.
     const double second = SkyCarrierRingAt(Vec3d(), 1).seconds;
@@ -476,7 +487,7 @@ void SkyCarrierHud::UpdateResults(double seconds, double finish, uint32 passed) 
     }
 
     const SkyCarrierHudLook strip{&SkyCarrierLargeFace, 0.46f, White};
-    const SkyCarrierHudLook card{&SkyCarrierLargeFace, 0.54f, White};
+    const SkyCarrierHudLook card{&SkyCarrierLargeFace, 0.80f, White};
     char storage[24];
     FixedStringBuilder text{Span<char>(storage)};
     // 상수 서식과 자리수가 정해진 값이라 실패하지 않는다.

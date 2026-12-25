@@ -595,7 +595,7 @@ def project(ob, plan=False):
 
 
 # preview and layout: x, y, heading in degrees
-PARKED = [(-22.5, 16.8, -38), (-39.5, 16.2, -38), (-22.5, -16.8, 38), (-41.0, -16.4, -142)]
+PARKED = [(-22.5, 16.8, -38), (-41.0, 16.4, 142), (-22.5, -16.8, 38), (-41.0, -16.4, -142)]
 # channels of the pose the parked aircraft stands in
 STANDING = {"Fold": 1, "MainDoors": 1, "NoseDoors": 1}
 PLAN = ("Wing", "Aileron", "Flap")                       # parts painted from above and below only

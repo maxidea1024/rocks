@@ -38,7 +38,8 @@ constexpr LinearColor ButtonFill{1.0f, 1.0f, 1.0f, 0.10f};
 constexpr float Margin = 28.0f;
 constexpr float GearSize = 52.0f;
 constexpr float GearIconSize = 28.0f;
-constexpr float RateGap = 16.0f;
+constexpr float OsdGap = 16.0f;
+constexpr float OsdStep = 26.0f;
 constexpr float PanelWidth = 720.0f;
 constexpr float PanelHeight = 724.0f;
 constexpr float PanelRadius = 30.0f;
@@ -50,6 +51,9 @@ constexpr float StatsY = 29.0f;
 constexpr float SizesY = 57.0f;
 constexpr float TabY = 96.0f;
 constexpr float TabHeight = 38.0f;
+// 탭마다 글자 말고 차지하는 폭과 탭 사이의 틈이다.
+constexpr float TabSides = 24.0f;
+constexpr float TabGap = 4.0f;
 constexpr float RuleY = 126.0f;
 constexpr float RowTop = 156.0f;
 constexpr float RowStep = 42.0f;
@@ -73,8 +77,8 @@ constexpr usize SizesLetters = 44;
 constexpr uint64 RateNanoseconds = 400'000'000ull;
 constexpr double NanosecondsPerSecond = 1.0e9;
 
-constexpr const char* DefaultHint = "Click a line to change it, then press APPLY. Esc closes.";
-constexpr const char* WaitingHint = "Changes are waiting. Press APPLY to use them.";
+constexpr const char* DefaultHint = "Click a line to change it, then press APPLY.";
+constexpr const char* WaitingHint = "Changes are waiting. APPLY uses them, CANCEL drops them.";
 
 // 왼쪽 위에서 잰 가운데 자리다.
 ui::CanvasSlot At(float x, float y, float width, float height) noexcept {
@@ -103,10 +107,37 @@ ui::CanvasSlot PanelSlot() noexcept {
     return slot;
 }
 
-float TabX(usize tab) noexcept {
-    const float width =
-        (PanelWidth - 2.0f * Inset) / static_cast<float>(SkyCarrierGraphicsTabCount);
-    return Inset + width * (static_cast<float>(tab) + 0.5f);
+float LettersOf(usize tab) noexcept {
+    return static_cast<float>(
+        StringView(SkyCarrierGraphicsTabName(static_cast<SkyCarrierGraphicsTab>(tab))).ByteCount());
+}
+
+// 탭의 자리다. 이름이 길수록 넓어 글자 사이의 틈이 고르다.
+ui::CanvasSlot TabSlot(usize tab) noexcept {
+    float letters = 0.0f;
+    float before = 0.0f;
+    for (usize index = 0; index < SkyCarrierGraphicsTabCount; ++index) {
+        before += index < tab ? LettersOf(index) : 0.0f;
+        letters += LettersOf(index);
+    }
+
+    const float space =
+        PanelWidth - 2.0f * Inset - TabSides * static_cast<float>(SkyCarrierGraphicsTabCount);
+    const float letter = space / letters;
+    const float width = TabSides + letter * LettersOf(tab);
+    const float left = Inset + TabSides * static_cast<float>(tab) + letter * before;
+    return At(left + 0.5f * width, TabY, width - TabGap, TabHeight);
+}
+
+// 상수 서식과 자리수가 정해진 값이라 실패하지 않는다.
+void AppendRate(FixedStringBuilder& text, float framesPerSecond) noexcept {
+    (void)text.TryAppendFormat("{} fps", static_cast<uint32>(framesPerSecond + 0.5f));
+}
+
+void AppendTime(FixedStringBuilder& text, float framesPerSecond) noexcept {
+    const float milliseconds = framesPerSecond > 0.0f ? 1000.0f / framesPerSecond : 0.0f;
+    (void)text.TryAppendFormat("{}.{} ms", static_cast<uint32>(milliseconds),
+                               static_cast<uint32>(milliseconds * 10.0f) % 10);
 }
 
 } // namespace
@@ -180,7 +211,11 @@ Result<void> SkyCarrierGraphicsMenu::BuildGear() noexcept {
         made = AddIcon(*root_, slot, SkyCarrierGearIcon, gearIcon_);
     }
 
-    return made ? AddLine(*root_, StatsLetters, Vec2(1.0f, 1.0f), 1.0f, rate_) : Move(made);
+    if (made) {
+        made = AddLine(*root_, StatsLetters, Vec2(), 0.0f, osdRate_);
+    }
+
+    return made ? AddLine(*root_, SizesLetters, Vec2(), 0.0f, osdSizes_) : Move(made);
 }
 
 Result<void> SkyCarrierGraphicsMenu::BuildPanel() noexcept {
@@ -246,14 +281,10 @@ Result<void> SkyCarrierGraphicsMenu::BuildPanel() noexcept {
     }
 
     if (made) {
-        const float width =
-            (PanelWidth - 2.0f * Inset) / static_cast<float>(SkyCarrierGraphicsTabCount);
-        made = AddRule(*panel_, At(TabX(0), TabY, width - 6.0f, TabHeight), TabFill,
-                       0.5f * TabHeight, tabMark_);
+        made = AddRule(*panel_, TabSlot(0), TabFill, 0.5f * TabHeight, tabMark_);
         for (usize tab = 0; made && tab < SkyCarrierGraphicsTabCount; ++tab) {
             SharedPtr<ui::Button> button;
-            made = AddButton(*panel_, At(TabX(tab), TabY, width - 6.0f, TabHeight),
-                             0.5f * TabHeight, Command::Tab, tab, 0, button);
+            made = AddButton(*panel_, TabSlot(tab), 0.5f * TabHeight, Command::Tab, tab, 0, button);
             if (made) {
                 made = AddLine(*panel_, 10, corner, 0.5f, tabs_[tab]);
             }
@@ -276,7 +307,8 @@ Result<void> SkyCarrierGraphicsMenu::BuildPanel() noexcept {
         made = AddLine(*panel_, SkyCarrierHudLine::MaxLetters, corner, 0.0f, hint_);
     }
 
-    const float applyX = PanelWidth - Inset - 0.5f * FootWidth;
+    const float cancelX = PanelWidth - Inset - 0.5f * FootWidth;
+    const float applyX = cancelX - FootWidth - FootGap;
     const float resetX = applyX - FootWidth - FootGap;
     const struct {
         const char* text;
@@ -284,7 +316,8 @@ Result<void> SkyCarrierGraphicsMenu::BuildPanel() noexcept {
         Command command;
         SharedPtr<ui::Image>& fill;
     } feet[] = {{"RESET", resetX, Command::Reset, rule},
-                {"APPLY", applyX, Command::Apply, applyFill_}};
+                {"APPLY", applyX, Command::Apply, applyFill_},
+                {"CANCEL", cancelX, Command::Cancel, rule}};
     for (const auto& foot : feet) {
         const ui::CanvasSlot slot = At(foot.x, FootY, FootWidth, FootHeight);
         SharedPtr<ui::Button> button;
@@ -297,7 +330,7 @@ Result<void> SkyCarrierGraphicsMenu::BuildPanel() noexcept {
         }
 
         if (made) {
-            made = AddLine(*panel_, 5, corner, 0.5f, fixed);
+            made = AddLine(*panel_, 6, corner, 0.5f, fixed);
         }
 
         if (made) {
@@ -431,29 +464,27 @@ void SkyCarrierGraphicsMenu::SetGearShown(bool shown) noexcept {
 
 void SkyCarrierGraphicsMenu::ShowTab(SkyCarrierGraphicsTab tab) noexcept {
     tab_ = tab;
-    FindTab();
+    FindRows();
     WriteTabs();
 }
 
-void SkyCarrierGraphicsMenu::FindTab() noexcept {
+void SkyCarrierGraphicsMenu::FindRows() noexcept {
     const auto options = SkyCarrierGraphicsOptions();
-    firstOption_ = 0;
-    while (firstOption_ < options.Size() && options[firstOption_].tab != tab_) {
-        ++firstOption_;
-    }
-
     optionCount_ = 0;
-    while (firstOption_ + optionCount_ < options.Size() && optionCount_ < MaxRows &&
-           options[firstOption_ + optionCount_].tab == tab_) {
-        ++optionCount_;
+    for (usize option = 0; option < options.Size() && optionCount_ < MaxRows; ++option) {
+        if (options[option].tab == tab_ && graphics_.IsShown(option)) {
+            options_[optionCount_++] = option;
+        }
     }
 }
 
 void SkyCarrierGraphicsMenu::Update() noexcept {
     Execute();
     MeasureFrame();
-    WriteRate();
+    WriteStats();
     if (open_) {
+        // 고른 값에 따라 다른 줄이 생기거나 사라진다.
+        FindRows();
         WriteRows();
         WriteHint();
         WriteApply();
@@ -479,6 +510,9 @@ void SkyCarrierGraphicsMenu::Execute() noexcept {
     case Command::Apply:
         graphics_.Commit();
         break;
+    case Command::Cancel:
+        SetOpen(false);
+        break;
     case Command::None:
         break;
     }
@@ -489,12 +523,16 @@ void SkyCarrierGraphicsMenu::Step(usize row, int32 step) noexcept {
         return;
     }
 
-    const usize option = firstOption_ + row;
+    const usize option = options_[row];
     const int32 count = static_cast<int32>(SkyCarrierGraphicsOptions()[option].choices.Size());
     const int32 selected = graphics_.Shown(option);
     // Custom에서는 첫 값이나 마지막 값으로 간다. 끝에서는 반대쪽으로 돈다.
     const int32 from = selected == SkyCarrierGraphics::Custom ? (step > 0 ? -1 : count) : selected;
-    graphics_.Stage(option, static_cast<usize>((from + step + count) % count));
+    int32 choice = from;
+    do {
+        choice = (choice + step + count) % count;
+    } while (!graphics_.IsOffered(option, static_cast<usize>(choice)));
+    graphics_.Stage(option, static_cast<usize>(choice));
 }
 
 void SkyCarrierGraphicsMenu::MeasureFrame() noexcept {
@@ -513,45 +551,76 @@ void SkyCarrierGraphicsMenu::MeasureFrame() noexcept {
     }
 }
 
-void SkyCarrierGraphicsMenu::WriteRate() noexcept {
+void SkyCarrierGraphicsMenu::WriteStats() noexcept {
     // 상수 서식과 자리수가 정해진 값이라 실패하지 않는다.
-    char storage[StatsLetters + 8];
-    FixedStringBuilder text{Span<char>(storage)};
-    const float milliseconds = framesPerSecond_ > 0.0f ? 1000.0f / framesPerSecond_ : 0.0f;
-    (void)text.TryAppendFormat("{} fps   {}.{} ms", static_cast<uint32>(framesPerSecond_ + 0.5f),
-                               static_cast<uint32>(milliseconds),
-                               static_cast<uint32>(milliseconds * 10.0f) % 10);
-    const bool shown = graphics_.ShowsFrameRate() && !open_;
-    const SkyCarrierHudLook look{&SkyCarrierCaptionFace, 0.46f, White, 0.6f};
-    rate_.Write(shown ? text.View() : StringView(),
-                Vec2(-Margin - GearSize - RateGap, -Margin - 0.5f * GearSize), look);
+    char storage[SizesLetters + 8];
+    FixedStringBuilder sizes{Span<char>(storage)};
+    const IntVec2 render = screen_.SceneRenderSize();
+    const IntVec2 output = screen_.OutputSize();
+    (void)sizes.TryAppendFormat("render {}x{}   output {}x{}", render.x, render.y, output.x,
+                                output.y);
+    WriteOsd(sizes.View());
     (void)gearIcon_->SetRenderOpacity(open_ || gear_->IsHovered() ? 1.0f : 0.75f);
     if (!open_) {
         return;
     }
 
+    char rateStorage[StatsLetters + 8];
+    FixedStringBuilder rate{Span<char>(rateStorage)};
+    AppendRate(rate, framesPerSecond_);
+    (void)rate.TryAppend("   ");
+    AppendTime(rate, framesPerSecond_);
     const float right = PanelWidth - LabelX;
-    stats_.Write(text.View(), Vec2(right, StatsY),
+    stats_.Write(rate.View(), Vec2(right, StatsY),
                  SkyCarrierHudLook{&SkyCarrierCaptionFace, 0.42f, White, 0.6f});
-    char sizes[SizesLetters + 8];
-    FixedStringBuilder size{Span<char>(sizes)};
-    const IntVec2 render = screen_.SceneRenderSize();
-    const IntVec2 output = screen_.OutputSize();
-    (void)size.TryAppendFormat("render {}x{}   output {}x{}", render.x, render.y, output.x,
-                               output.y);
-    sizes_.Write(size.View(), Vec2(right, SizesY),
+    sizes_.Write(sizes.View(), Vec2(right, SizesY),
                  SkyCarrierHudLook{&SkyCarrierCaptionFace, 0.34f, Quiet, 0.5f});
+}
+
+void SkyCarrierGraphicsMenu::WriteOsd(StringView sizes) noexcept {
+    const SkyCarrierOsd& osd = graphics_.Osd();
+    const bool right = (osd.values[SkyCarrierOsd::Corner] & 1u) != 0;
+    const bool bottom = (osd.values[SkyCarrierOsd::Corner] & 2u) != 0;
+    // 오른쪽에는 옵션창이 열린다.
+    const bool covered = open_ && right;
+    const bool rate = !covered && osd.values[SkyCarrierOsd::FrameRate] != 0;
+    const bool time = !covered && osd.values[SkyCarrierOsd::FrameTime] != 0;
+    const bool size = !covered && osd.values[SkyCarrierOsd::Resolution] != 0;
+    char storage[StatsLetters + 8];
+    FixedStringBuilder text{Span<char>(storage)};
+    if (rate) {
+        AppendRate(text, framesPerSecond_);
+    }
+
+    if (rate && time) {
+        (void)text.TryAppend("   ");
+    }
+
+    if (time) {
+        AppendTime(text, framesPerSecond_);
+    }
+
+    // 오른쪽 아래에서는 톱니 단추의 왼쪽에 선다. 한 줄만 있으면 그 줄이 구석에 붙는다.
+    const Vec2 anchor(right ? 1.0f : 0.0f, bottom ? 1.0f : 0.0f);
+    const float aside = right && bottom ? Margin + GearSize + OsdGap : Margin;
+    const float x = right ? -aside : aside;
+    const float edge = Margin + 0.5f * OsdStep;
+    const float second = (rate || time) && size ? OsdStep : 0.0f;
+    osdRate_.SetAnchor(anchor, anchor.x);
+    osdRate_.Write(text.View(), Vec2(x, bottom ? -edge - second : edge),
+                   SkyCarrierHudLook{&SkyCarrierCaptionFace, 0.46f, White, 0.6f});
+    osdSizes_.SetAnchor(anchor, anchor.x);
+    osdSizes_.Write(size ? sizes : StringView(), Vec2(x, bottom ? -edge : edge + second),
+                    SkyCarrierHudLook{&SkyCarrierCaptionFace, 0.36f, Quiet, 0.5f});
 }
 
 void SkyCarrierGraphicsMenu::WriteTabs() noexcept {
     const usize selected = static_cast<usize>(tab_);
-    const float width =
-        (PanelWidth - 2.0f * Inset) / static_cast<float>(SkyCarrierGraphicsTabCount);
     // 붙어 있는 요소라 실패하지 않는다.
-    (void)panel_->SetSlot(*tabMark_, At(TabX(selected), TabY, width - 6.0f, TabHeight));
+    (void)panel_->SetSlot(*tabMark_, TabSlot(selected));
     for (usize tab = 0; tab < SkyCarrierGraphicsTabCount; ++tab) {
         tabs_[tab].Write(SkyCarrierGraphicsTabName(static_cast<SkyCarrierGraphicsTab>(tab)),
-                         Vec2(TabX(tab), TabY),
+                         Vec2(TabSlot(tab).offset.x, TabY),
                          SkyCarrierHudLook{&SkyCarrierCaptionFace, 0.36f,
                                            tab == selected ? White : Quiet, 1.0f});
     }
@@ -575,7 +644,7 @@ void SkyCarrierGraphicsMenu::WriteRows() noexcept {
             continue;
         }
 
-        const usize option = firstOption_ + index;
+        const usize option = options_[index];
         const SkyCarrierGraphicsOption& described = options[option];
         row.label.Write(described.label, Vec2(LabelX, y), look);
         const int32 selected = graphics_.Shown(option);
@@ -616,7 +685,7 @@ void SkyCarrierGraphicsMenu::WriteHint() noexcept {
     LinearColor color = Quiet;
     for (usize index = 0; index < optionCount_; ++index) {
         const Row& row = rows_[index];
-        const usize option = firstOption_ + index;
+        const usize option = options_[index];
         const int32 selected = graphics_.Shown(option);
         const char* const reason = selected != SkyCarrierGraphics::Custom
                                        ? graphics_.Blocked(option, static_cast<usize>(selected))

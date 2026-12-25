@@ -5,7 +5,7 @@
 
 namespace sandbox {
 
-// 공중 항모 데모의 카메라 투어 경로다(Docs/Design/SkyCarrierDemo.ko.md "카메라 투어"). 장면 아홉을
+// 공중 항모 데모의 카메라 투어 경로다(Docs/Design/SkyCarrierDemo.ko.md "카메라 투어"). 장면 열을
 // 차례로 돌고 장면이 바뀔 때 화면을 자른다. 마지막 넷은 출격이다(SkyCarrierSortie.h). 좌표는 항모
 // 원점 기준 cm다(+X 함수, +Y 우현).
 

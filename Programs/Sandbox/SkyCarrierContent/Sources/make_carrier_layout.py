@@ -21,7 +21,10 @@ import stage_emblem as emblem
 import stage_fighter as fighter
 import stage_lifter as lifter
 import stage_lifter_rig as lifter_rig
+import turret_limits
 
+# The flame starts this far inside the ring of petals: at the lip it would hang behind the engine.
+FLAME_INSET = .30
 # Wheels carry weight: the tyres sink this far into the deck, which hides the line of light under a round tyre.
 SETTLE = .015
 MAIN_WHEEL_X, NOSE_WHEEL_X = -1.9, 5.3
@@ -100,6 +103,12 @@ def main():
     lifters = [f"{point(x, y, -SETTLE)}, 0.0f, {number(-a)}" for x, y, a in lifter.PARKED]
     lifter_fans = [f"{point(x, side * y, lifter.FAN_UPPER)}, {number(lifter.FAN_LOWER * 100)}, {r / 7 * .985:.4f}f, {r / 7 * .985:.4f}f" for x, y, r in lifter.FANS for side in (1, -1)]
     turrets = [f"{point(x, y, z)}, {number(size)}, {number(-math.degrees(heading))}, {'true' if up < 0 else 'false'}" for x, y, z, up, size, heading in ship.TURRETS]
+    aircraft = [(mesh, x, y, 0, math.radians(a)) for mesh, spots in (
+        ("SM_CarrierFighter", fighter.PARKED), ("SM_AssaultLifter", lifter.PARKED),
+        ("SM_ReconDrone", [(x, y, a) for x, y, z, a in drones.RECON_AT if z == 0]),
+        ("SM_StrikeDrone", [(x, y, a) for x, y, z, a in drones.STRIKE_AT if z == 0])) for x, y, a in spots]
+    limits = turret_limits.limits(ship.TURRETS, aircraft)
+    turrets = [f"{row}, {number(low)}, {number(high)}, {{{', '.join(number(v) for v in lowest)}}}" for row, (low, high, lowest) in zip(turrets, limits)]
     emblems = [emblem_row(*place) for place in emblem.PLACES]
     nozzles = [point(x, side * y, z) for x, y, z in ship.main_nozzles() for side in (1, -1)]
     text = f"""#pragma once
@@ -130,7 +139,9 @@ struct SkyCarrierSpot {{
 }};
 
 // Twin gun turret: where its house turns, its uniform scale and its heading at rest in degrees. A hanging one is under
-// the belly, upside down.
+// the belly, upside down. It turns from its rest between turnFrom and turnTo degrees, and its barrels stay above lowest: one
+// elevation every ten degrees from -180, straight in between (turret_limits.py measures them against the hull, the parked
+// aircraft and the turrets next to it).
 struct SkyCarrierTurret {{
     float x;
     float y;
@@ -138,6 +149,9 @@ struct SkyCarrierTurret {{
     float scale;
     float yaw;
     bool hangs;
+    float turnFrom;
+    float turnTo;
+    float lowest[37];
 }};
 
 // Squadron emblem: a decal on a plate of the hull, its direction in degrees, half its size and half the depth of its box.
@@ -200,7 +214,7 @@ inline constexpr SkyCarrierOffset SkyCarrierTurretTrunnion = {{{point(*ship.TRUN
 {table("SkyCarrierOffset", "SkyCarrierFighterNozzles", [point(-7.15, y, 1.955) for y in (-.74, .74)])}
 // Lift fans and nozzles of an assault lifter, and the eyes of its left pilot, in its own space.
 {table("SkyCarrierFan", "SkyCarrierLifterFans", lifter_fans)}
-{table("SkyCarrierOffset", "SkyCarrierLifterNozzles", [point(lifter.NOZZLE_X, side * lifter.NACELLE_Y, lifter.NACELLE_Z) for side in (1, -1)])}
+{table("SkyCarrierOffset", "SkyCarrierLifterNozzles", [point(lifter.NOZZLE_X + FLAME_INSET, side * lifter.NACELLE_Y, lifter.NACELLE_Z) for side in (1, -1)])}
 {table("SkyCarrierJoint", "SkyCarrierLifterJoints", lifter_joints)}
 {table("SkyCarrierRam", "SkyCarrierLifterRams", lifter_rams)}
 {table("SkyCarrierJoint", "SkyCarrierFighterJoints", fighter_joints)}

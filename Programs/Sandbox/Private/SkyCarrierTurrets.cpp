@@ -28,8 +28,7 @@ constexpr double FarContact = 160000.0;
 constexpr double LowContact = 6.0;
 constexpr double HighContact = 38.0;
 
-// 쉬는 방향에서 좌우로 돌 수 있는 한도와 포신의 고각 범위(도)다. 자기 배를 겨누지 않는다.
-constexpr double MaxTraverse = 105.0;
+// 포신의 고각 범위(도)다. 방위마다의 한도는 배치 표에 있다.
 constexpr double MinElevation = -2.0;
 constexpr double MaxElevation = 62.0;
 
@@ -85,16 +84,28 @@ double WrapDegrees(double degrees) noexcept {
     return degrees - 360.0 * rocks::math::Floor((degrees + 180.0) / 360.0);
 }
 
-// 회전 한도 안의 방위(도)다. 한도 너머에서는 정반대쪽에서 0이 되게 되돌아온다: 그냥 자르면 표적이
-// 뒤를 지날 때 한쪽 끝에서 반대쪽 끝으로 한 frame에 뒤집힌다.
-double LimitTraverse(double yaw) noexcept {
-    const double turned = rocks::math::Abs(yaw);
-    if (turned <= MaxTraverse) {
+// 회전 한도 안의 방위(도)다. 한도 너머에서는 닫힌 쪽의 한가운데에서 0이 되게 되돌아온다: 그냥
+// 자르면 표적이 그쪽을 지날 때 한쪽 끝에서 반대쪽 끝으로 한 frame에 뒤집힌다.
+double LimitTraverse(const SkyCarrierTurret& turret, double yaw) noexcept {
+    const double from = turret.turnFrom;
+    const double to = turret.turnTo;
+    if (yaw >= from && yaw <= to) {
         return yaw;
     }
 
-    const double limited = MaxTraverse * (180.0 - turned) / (180.0 - MaxTraverse);
-    return yaw < 0.0 ? -limited : limited;
+    const double half = (360.0 - (to - from)) * 0.5;
+    const double pastTo = yaw > to ? yaw - to : yaw + 360.0 - to;
+    return pastTo <= half ? to * (1.0 - pastTo / half) : from * (pastTo - half) / half;
+}
+
+// 포신이 배와 둘레의 물체에 닿지 않는 가장 낮은 고각(도)이다. yaw는 쉬는 방향에서 잰다.
+double LowestElevation(const SkyCarrierTurret& turret, double yaw) noexcept {
+    constexpr rocks::int32 Steps =
+        static_cast<rocks::int32>(sizeof(turret.lowest) / sizeof(turret.lowest[0])) - 1;
+    const double at = rocks::math::Clamp((yaw + 180.0) * Steps / 360.0, 0.0, double{Steps});
+    const rocks::int32 index =
+        rocks::math::Min(static_cast<rocks::int32>(rocks::math::Floor(at)), Steps - 1);
+    return Between(turret.lowest[index], turret.lowest[index + 1], at - index);
 }
 
 // 포탑에서 본 표적의 각도다. yaw는 쉬는 방향에서 잰다.
@@ -105,7 +116,7 @@ Angles Toward(const SkyCarrierTurret& turret, const rocks::Vec3d& contact) noexc
     const double level = rocks::math::Sqrt(local.x * local.x + local.y * local.y);
     const double yaw = rocks::math::RadiansToDegrees(rocks::math::Atan2(local.y, local.x));
     const double pitch = rocks::math::RadiansToDegrees(rocks::math::Atan2(local.z, level));
-    return Angles{LimitTraverse(WrapDegrees(yaw - turret.yaw * side)),
+    return Angles{LimitTraverse(turret, WrapDegrees(yaw - turret.yaw * side)),
                   rocks::math::Clamp(pitch, MinElevation, MaxElevation), pitch, local.Length()};
 }
 
@@ -137,6 +148,7 @@ SkyCarrierAim SkyCarrierAimAt(rocks::uint32 index, double seconds,
         aim = Blend(aim, sight, near * held);
     }
 
+    aim.pitch = rocks::math::Max(aim.pitch, LowestElevation(turret, aim.yaw));
     const double side = turret.hangs ? -1.0 : 1.0;
     const rocks::Quatd mount =
         rocks::Rotator<double>(0.0, 0.0, turret.hangs ? 180.0 : 0.0).ToQuaternion();

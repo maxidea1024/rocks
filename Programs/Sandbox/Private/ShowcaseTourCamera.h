@@ -8,11 +8,22 @@
 
 namespace sandbox {
 
+// 투어 카메라가 초점을 맞추는 방식이다(DOF — PostProcessSettings의 Lens). focusDistance가 0이면
+// 화면 전체가 또렷하고 나머지 값은 쓰지 않는다.
+struct ShowcaseTourLens {
+    // 초점 거리(cm)다.
+    double focusDistance = 0.0;
+    // 조리개 값(f-stop)과 센서 폭(mm)이다. 시야가 같아도 값이 작거나 센서가 넓으면 더 흐리다.
+    double aperture = 2.8;
+    double sensorWidth = 36.0;
+};
+
 // 투어 카메라의 한 시점 자세다(위치 cm, 회전 도 — UE 좌표, 수평 시야 도).
 struct ShowcaseTourPose {
     rocks::Vec3d location;
     rocks::Rotator<double> rotation;
     double fieldOfView = 80.0;
+    ShowcaseTourLens lens;
 };
 
 // 쇼케이스 자동 투어 카메라의 공용 부분이다(MaterialSystem 20.24절·SkyCarrierDemo — UE ACameraActor

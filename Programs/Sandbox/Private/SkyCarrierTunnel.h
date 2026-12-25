@@ -13,9 +13,10 @@ namespace sandbox {
 // tunnel_path.py가 정하고(SkyCarrierTunnelPath.h) 터널은 그 경로를 따라 선다. 상태가 없어 같은
 // 시각이면 같은 자세다.
 //
-// 토막은 배경음악의 4분의 1박마다, 등은 반 박마다 있다. 장면의 길이가 16마디라 곡을 그만큼 되돌려도
-// 박자가 이어진다.
-inline constexpr double SkyCarrierTunnelSeconds = 64.0 * SkyCarrierBeatSeconds;
+// 토막은 배경음악의 4분의 1박마다, 등은 반 박마다 있다. 장면의 길이가 32마디라, 링 코스 앞의
+// 16마디를 두 번 되풀이해도 박자가 이어진다.
+inline constexpr double SkyCarrierTunnelLoopSeconds = 64.0 * SkyCarrierBeatSeconds;
+inline constexpr double SkyCarrierTunnelSeconds = 2.0 * SkyCarrierTunnelLoopSeconds;
 
 // 0번이 카메라가 따르는 전투기, 1번이 앞서 나는 전투기다.
 inline constexpr rocks::uint32 SkyCarrierTunnelAircraft = 2;
@@ -64,6 +65,9 @@ double SkyCarrierLampPulse(double seconds) noexcept;
 // seconds에서 index번 기체의 자세다(origin 기준 월드 cm).
 SkyCarrierPose SkyCarrierTunnelPoseAt(const rocks::Vec3d& origin, rocks::uint32 index,
                                       double seconds) noexcept;
+
+// 터널로 뛰어드는 전투기의 애프터버너 세기다(0은 끔, 불붙는 순간 1을 넘었다가 절반으로 가라앉는다).
+double SkyCarrierTunnelBurnerAt(double seconds) noexcept;
 
 // 뒤에서 쫓는 카메라다.
 ShowcaseTourPose SkyCarrierTunnelCameraAt(const rocks::Vec3d& origin, double seconds) noexcept;

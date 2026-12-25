@@ -43,7 +43,7 @@ constexpr double FanRate = 340.0;
 // 등 하나의 점광원이다. 고리의 등 막대는 스스로 빛나 보이기만 하고, 벽과 기체는 이 빛이 비춘다.
 // 가운데보다 위에 두어 기체 위로 빛이 훑고 지나간다.
 constexpr double LampHeight = 900.0;
-constexpr float LampRadius = 4200.0f;
+constexpr float LampRadius = 7500.0f;
 constexpr float LampSourceRadius = 250.0f;
 
 struct LampLight {
@@ -53,9 +53,9 @@ struct LampLight {
 };
 
 constexpr LampLight LampLights[] = {
-    {SkyCarrierTunnelMesh::LampAmber, {1.0f, 0.48f, 0.13f, 1.0f}, 60.0f},
-    {SkyCarrierTunnelMesh::LampWhite, {0.70f, 0.88f, 1.0f, 1.0f}, 60.0f},
-    {SkyCarrierTunnelMesh::LampRed, {1.0f, 0.075f, 0.045f, 1.0f}, 90.0f}};
+    {SkyCarrierTunnelMesh::LampAmber, {1.0f, 0.48f, 0.13f, 1.0f}, 130.0f},
+    {SkyCarrierTunnelMesh::LampWhite, {0.70f, 0.88f, 1.0f, 1.0f}, 130.0f},
+    {SkyCarrierTunnelMesh::LampRed, {1.0f, 0.075f, 0.045f, 1.0f}, 190.0f}};
 
 // 터널 장면의 자동 노출 범위(EV100)와 빠르기다(다른 장면의 값은 SkyCarrierShowcase.cpp). 어두운
 // 곳에 들어가면 빨리 밝아지고, 밝은 곳에 나오면 천천히 어두워져 눈부심이 보인다.

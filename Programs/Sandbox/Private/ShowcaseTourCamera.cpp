@@ -259,7 +259,23 @@ void ShowcaseTourCamera::MoveTo(const ShowcaseTourPose& pose) noexcept {
                 return turned;
             }
 
-            return camera.SetFieldOfView(pose.fieldOfView);
+            if (auto widened = camera.SetFieldOfView(pose.fieldOfView); !widened) {
+                return widened;
+            }
+
+            const bool focused = pose.lens.focusDistance > 0.0;
+            if (!focused && !camera.PostProcess().overrideDepthOfFieldFocalDistance) {
+                return rocks::Result<void>::Success();
+            }
+
+            rocks::PostProcessSettings settings = camera.PostProcess();
+            settings.overrideDepthOfFieldFocalDistance = focused;
+            settings.depthOfFieldFocalDistance = static_cast<float>(pose.lens.focusDistance);
+            settings.overrideDepthOfFieldFstop = focused;
+            settings.depthOfFieldFstop = static_cast<float>(pose.lens.aperture);
+            settings.overrideDepthOfFieldSensorWidth = focused;
+            settings.depthOfFieldSensorWidth = static_cast<float>(pose.lens.sensorWidth);
+            return camera.SetPostProcess(settings);
         });
     // 실패는 이어지는 동안 한 번만 남긴다(프레임마다 같은 줄을 쌓지 않는다).
     if (!result && !moveFailed_) {

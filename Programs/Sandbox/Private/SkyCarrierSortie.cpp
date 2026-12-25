@@ -18,12 +18,16 @@ constexpr double MaxBankDegrees = 62.0;
 // 이함: 항모 원점 기준의 강습기 자리다. 바퀴는 하중으로 1.5 cm 눌려 갑판에 닿아 있다. 옆에 선
 // 강습기와 날개 끝이 3 m 가까이 떨어지는 자리다.
 constexpr SkyCarrierKnot LaunchPath[] = {
-    {-20.0, 0.0, -0.015},    {-20.0, 0.0, -0.015},     {-20.0, 0.0, -0.015},
-    {-20.0, 0.0, -0.015},    {-20.0, 0.0, -0.015},     {-20.0, 0.0, -0.015},
-    {-20.0, 0.0, 1.3},       {-18.0, 0.0, 6.0},        {-8.0, 0.0, 11.0},
-    {22.0, 0.0, 13.0},       {84.0, 0.0, 11.0},        {186.0, 4.0, 3.0},
-    {330.0, 30.0, -32.0},    {530.0, 110.0, -150.0},   {760.0, 260.0, -380.0},
-    {1010.0, 490.0, -700.0}, {1290.0, 800.0, -1080.0}, {1590.0, 1180.0, -1480.0}};
+    {-20.0, 0.0, -0.015},  {-20.0, 0.0, -0.015},  {-20.0, 0.0, -0.015}, {-20.0, 0.0, -0.015},
+    {-20.0, 0.0, -0.015},  {-20.0, 0.0, -0.015},  {-20.0, 0.0, 1.3},    {-18.0, 0.0, 6.0},
+    {-8.0, 0.0, 11.0},     {22.0, 0.0, 13.0},     {84.0, 0.0, 11.0},    {188.0, 1.8, 9.2},
+    {335.7, 9.6, 14.4},    {517.9, 31.9, 27.2},   {724.9, 75.9, 38.3},  {949.4, 148.9, 34.2},
+    {1182.3, 252.6, 11.8}, {1417.9, 383.2, -26.0}};
+
+// 이함의 기울기는 이 시간(초) 앞뒤의 가속을 가운데가 무겁게 섞고 중력을 이 배로 셈해 정한다: 무거운
+// 기체가 굽이보다 먼저 천천히 눕고 30도를 넘지 않는다.
+constexpr double LaunchBankSpread = 1.4;
+constexpr double LaunchBankWeight = 1.6;
 
 // 이함을 보는 카메라의 강습기에 대한 자리다. 열린 뒷문 뒤에서 시작해 펴지는 날개 끝을 돌아 앞으로
 // 가고, 접히는 바퀴를 낮은 옆에서 올려다본 뒤 지나보내고 뒤를 따른다.
@@ -86,19 +90,39 @@ SkyCarrierSample ReturnAt(double seconds) noexcept {
                             FromRoute(route.velocity), FromRoute(route.acceleration)};
 }
 
-// 기수는 속도 방향이고 옆 가속만큼 안쪽으로 기운다. 떠 있는 동안(느릴 때)은 기수가 함수를 본다.
-rocks::Rotator<double> Facing(const SkyCarrierSample& sample) noexcept {
+// 기수는 속도 방향이고 느끼는 무게(load — 가속과 중력을 버티는 힘)의 옆 성분만큼 안쪽으로 기운다.
+// 떠 있는 동안(느릴 때)은 기수가 함수를 본다.
+rocks::Rotator<double> Facing(const SkyCarrierSample& sample, const rocks::Vec3d& load) noexcept {
     constexpr double Slow = 6000.0;
     const double hover = rocks::math::Max(0.0, 1.0 - sample.velocity.Length() / Slow);
     rocks::Rotator<double> rotation = rocks::Rotator<double>::FromDirection(
         sample.velocity + rocks::Vec3d(4000.0 * hover, 0.0, 0.0));
     const double yaw = rocks::math::DegreesToRadians(rotation.yaw);
-    const double lateral = sample.acceleration.y * rocks::math::Cos(yaw) -
-                           sample.acceleration.x * rocks::math::Sin(yaw);
-    rotation.roll = rocks::math::Clamp(
-        rocks::math::RadiansToDegrees(rocks::math::Atan2(lateral, SkyCarrierGravity)),
-        -MaxBankDegrees, MaxBankDegrees);
+    const double lateral = load.y * rocks::math::Cos(yaw) - load.x * rocks::math::Sin(yaw);
+    rotation.roll =
+        rocks::math::Clamp(rocks::math::RadiansToDegrees(rocks::math::Atan2(lateral, load.z)),
+                           -MaxBankDegrees, MaxBankDegrees);
     return rotation;
+}
+
+rocks::Rotator<double> Facing(const SkyCarrierSample& sample) noexcept {
+    return Facing(sample,
+                  rocks::Vec3d(sample.acceleration.x, sample.acceleration.y, SkyCarrierGravity));
+}
+
+rocks::Rotator<double> LaunchFacing(double seconds) noexcept {
+    rocks::Vec3d load;
+    double total = 0.0;
+    for (rocks::int32 step = -SkyCarrierBankSamples; step <= SkyCarrierBankSamples; ++step) {
+        const double at = seconds + LaunchBankSpread * step / SkyCarrierBankSamples;
+        const double weight = SkyCarrierBankWeight(step);
+        load = load + SkyCarrierAlong(LaunchPath, at).acceleration * weight;
+        total += weight;
+    }
+
+    load = load * (1.0 / total);
+    load.z = LaunchBankWeight * SkyCarrierGravity;
+    return Facing(SkyCarrierAlong(LaunchPath, seconds), load);
 }
 
 void Shake(double seconds, double z, rocks::Rotator<double>& rotation) noexcept {
@@ -155,7 +179,8 @@ bool SkyCarrierSortieAt(const rocks::Vec3d& origin, rocks::uint32 index, SkyCarr
         const SkyCarrierSample sample = leg == SkyCarrierSortieLeg::Launch
                                             ? SkyCarrierAlong(LaunchPath, seconds)
                                             : ReturnAt(seconds);
-        rocks::Rotator<double> rotation = Facing(sample);
+        rocks::Rotator<double> rotation =
+            leg == SkyCarrierSortieLeg::Launch ? LaunchFacing(seconds) : Facing(sample);
         if (leg == SkyCarrierSortieLeg::Return) {
             Shake(seconds, sample.location.z, rotation);
         }

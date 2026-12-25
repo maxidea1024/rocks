@@ -34,13 +34,31 @@ struct TourKey {
 
 constexpr rocks::uint32 KeyCount = 5;
 
+// 초점이 그 시각(초)에 맞는 점이다. 앞 점에서 이 점으로 옮기는 데 moveSeconds가 걸린다.
+struct TourFocus {
+    double seconds;
+    double moveSeconds;
+    TourKey at;
+};
+
 // 장면 하나다: 카메라와 바라보는 점이 저마다 다섯 점을 지나는 곡선(Catmull-Rom)이다.
 struct TourShot {
     double seconds;
     double fieldOfView;
     TourKey eye[KeyCount];
     TourKey target[KeyCount];
+    // 초점이 있으면 focusCount개를 차례로 옮겨 간다. 없으면 화면 전체가 또렷하다.
+    const TourFocus* focus = nullptr;
+    rocks::uint32 focusCount = 0;
 };
+
+// 주기장 장면의 렌즈다: 조리개를 활짝 연 중형 카메라의 망원이라 초점 밖이 크게 흐려진다.
+constexpr double ParkAperture = 1.2;
+constexpr double ParkSensorWidth = 50.0;
+// 전투기 기수에 맞췄다가 뒤의 강습기로 옮기고, 다시 앞의 조종석으로 돌아온다.
+constexpr TourFocus ParkFocus[] = {{0.0, 0.0, {1330.0, 1130.0, 215.0}},
+                                   {5.6, 1.6, {-1650.0, -1200.0, 260.0}},
+                                   {10.2, 1.3, {1000.0, 1120.0, 290.0}}};
 
 constexpr TourShot Shots[] = {
     // 구름 바다 위에서 기다린다. 불빛이 번지고 꼬리날개와 함교가 먼저 나오고, 배가 카메라보다 높이
@@ -85,18 +103,33 @@ constexpr TourShot Shots[] = {
       {-6000.0, 2600.0, 200.0}}},
     // 갑판 위를 사람 눈높이로 지나며 주기된 전투기와 드론을 본다. 해가 화면에 있으므로 시선은
     // 우현에서 함수 쪽으로 한 방향으로만 천천히 돈다(되돌면 해가 흔들려 보인다).
-    {24.0,
+    {12.0,
      75.0,
      {{-4300.0, 420.0, 330.0},
-      {-2600.0, 380.0, 230.0},
-      {-900.0, 260.0, 190.0},
-      {1000.0, 60.0, 185.0},
-      {3300.0, -120.0, 320.0}},
+      {-3020.0, 392.0, 250.0},
+      {-1750.0, 325.0, 207.0},
+      {-430.0, 215.0, 187.0},
+      {1000.0, 60.0, 185.0}},
      {{-1420.0, 3200.0, 150.0},
-      {640.0, 2730.0, 170.0},
-      {2700.0, 2010.0, 200.0},
-      {4900.0, 960.0, 210.0},
-      {7300.0, -50.0, 300.0}}},
+      {125.0, 2850.0, 165.0},
+      {1670.0, 2380.0, 185.0},
+      {3240.0, 1760.0, 203.0},
+      {4900.0, 960.0, 210.0}}},
+    // 주기장 근접 장면이다. 망원으로 전투기 기수 너머 강습기를 보며 초점을 앞뒤로 옮긴다(DOF).
+    {12.0,
+     22.0,
+     {{2270.0, 1600.0, 142.0},
+      {2240.0, 1573.0, 150.0},
+      {2205.0, 1543.0, 159.0},
+      {2170.0, 1512.0, 168.0},
+      {2140.0, 1485.0, 176.0}},
+     {{-500.0, 30.0, 250.0},
+      {-500.0, 8.0, 251.0},
+      {-500.0, -16.0, 253.0},
+      {-500.0, -40.0, 255.0},
+      {-500.0, -62.0, 257.0}},
+     ParkFocus,
+     sizeof(ParkFocus) / sizeof(ParkFocus[0])},
     // 편대 뒤에서 물러나며 분사구와 배 전체, 구름 바다를 한 화면에 담는다. 해가 옆에 있어야 구름의
     // 명암이 산다(해를 등지면 하얗게 뭉갠다).
     {16.0,
@@ -160,6 +193,24 @@ rocks::Vec3d Along(const TourKey (&keys)[KeyCount], double t) noexcept {
            0.5;
 }
 
+// seconds에 초점이 맞는 거리(cm)다: eye에서 forward 방향으로 잰 깊이다. 옮기는 동안은 거리의 역수를
+// 섞는다(렌즈의 초점 고리처럼 가까운 쪽에서 천천히 움직인다).
+double FocusAt(const TourShot& shot, double seconds, const rocks::Vec3d& eye,
+               const rocks::Vec3d& forward) noexcept {
+    const auto depth = [&](const TourFocus& focus) noexcept {
+        return rocks::math::Max(rocks::Dot(At(focus.at) - eye, forward), 1.0);
+    };
+    double inverse = 1.0 / depth(shot.focus[0]);
+    for (rocks::uint32 index = 1; index < shot.focusCount; ++index) {
+        const TourFocus& next = shot.focus[index];
+        const double t = rocks::math::Clamp(
+            (seconds - next.seconds + next.moveSeconds) / next.moveSeconds, 0.0, 1.0);
+        inverse += (1.0 / depth(next) - inverse) * (t * t * (3.0 - 2.0 * t));
+    }
+
+    return 1.0 / inverse;
+}
+
 // 한 바퀴 안의 시간과 장면이다.
 rocks::uint32 ShotOf(double& seconds) noexcept {
     seconds = rocks::math::Fmod(rocks::math::Max(seconds, 0.0), SkyCarrierTourLapSeconds());
@@ -183,7 +234,17 @@ double SkyCarrierTourLapSeconds() noexcept {
 double SkyCarrierMusicSecondsAt(double seconds) noexcept {
     const double lap =
         rocks::math::Fmod(rocks::math::Max(seconds, 0.0), SkyCarrierTourLapSeconds());
-    return lap < StartOf(SkyCarrierSortieLeg::Tunnel) ? lap : lap - SkyCarrierTunnelSeconds;
+    const double tunnel = lap - StartOf(SkyCarrierSortieLeg::Tunnel);
+    if (tunnel < 0.0) {
+        return lap;
+    }
+
+    // 터널에서는 링 코스 앞의 마디를 되풀이한다.
+    return SkyCarrierCourseMusicStart +
+           (tunnel < SkyCarrierTunnelSeconds
+                ? rocks::math::Fmod(tunnel, SkyCarrierTunnelLoopSeconds) -
+                      SkyCarrierTunnelLoopSeconds
+                : tunnel - SkyCarrierTunnelSeconds);
 }
 
 rocks::uint32 SkyCarrierTourShotAt(double seconds) noexcept {
@@ -215,8 +276,14 @@ ShowcaseTourPose SkyCarrierTourPoseAt(const rocks::Vec3d& origin, double seconds
     const rocks::Vec3d eye = Along(shot.eye, eased);
     ShowcaseTourPose pose;
     pose.location = origin + eye;
-    pose.rotation = rocks::Rotator<double>::FromDirection(Along(shot.target, eased) - eye);
+    const rocks::Vec3d look = Along(shot.target, eased) - eye;
+    pose.rotation = rocks::Rotator<double>::FromDirection(look);
     pose.fieldOfView = shot.fieldOfView;
+    if (shot.focusCount > 0) {
+        pose.lens = {FocusAt(shot, seconds, eye, look * (1.0 / look.Length())), ParkAperture,
+                     ParkSensorWidth};
+    }
+
     return pose;
 }
 

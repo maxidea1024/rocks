@@ -15,13 +15,11 @@ constexpr rocks::uint32 TubeCount = sizeof(SkyCarrierTubes) / sizeof(SkyCarrierT
 // 터널 토막 하나의 시간(초)이다(4분의 1박).
 constexpr double StationSeconds = SkyCarrierBeatSeconds / 4.0;
 // 토막 메시의 길이와 터널의 안쪽 반지름(cm)이다(stage_tunnel.py LENGTH·CLEAR).
-constexpr double ModuleLength = 130.0 * 100.0 * StationSeconds;
+constexpr double ModuleLength = SkyCarrierTunnelSpeed * StationSeconds;
 constexpr double ClearRadius = 1700.0;
 // 띄우는 덕트는 이 토막마다 한 쌍이다.
-constexpr rocks::int32 LiftSpacing = 10;
+constexpr rocks::int32 LiftSpacing = 12;
 constexpr rocks::int32 LiftFirst = 6;
-// 마지막 터널은 이 토막부터 격자다.
-constexpr rocks::int32 OpenFrom = 216;
 
 // 입구를 지나며 안으로 바뀌는 거리(cm)다. 음수는 입구 바깥이다.
 constexpr double ShadeStart = -2000.0;
@@ -30,20 +28,35 @@ constexpr double ShadeEnd = 2500.0;
 // 기울기는 이 시간(초) 앞뒤의 가속을 섞어 정한다: 굽이보다 먼저 천천히 눕는다. 중력은 이 배로
 // 셈해 덜 기운다.
 constexpr double BankSpread = 1.3;
-constexpr double BankWeight = 5.0;
+constexpr double BankWeight = 11.0;
 
 // 앞서 나는 기체는 이만큼(초) 앞서고 터널 안에서 이 거리(cm)로 빙글 돈다.
-constexpr double WingLead = 0.55;
+constexpr double WingLead = 0.24;
 constexpr double WingOffset = 560.0;
-constexpr double WingTurnSeconds = 6.7;
+constexpr double WingTurnSeconds = 4.6;
 
-// 쫓는 카메라다: 경로를 이만큼(초) 뒤에서 이만큼(cm) 위로 따르고 앞(초)을 본다. 기체가 기우는
-// 만큼의 일부만 함께 기운다.
-constexpr double ChaseLag = 0.165;
+// 쫓는 카메라다: 기체를 이만큼(cm) 뒤에서 이만큼(cm) 위로 따르고 앞(초)을 본다. 기체가 기우는
+// 만큼의 일부만 함께 기운다. 불이 붙으면 기체가 이만큼(cm) 더 달아났다가 되잡힌다.
+constexpr double ChaseBack = 2050.0;
+constexpr double ChaseSlip = 1500.0;
 constexpr double ChaseUp = 390.0;
-constexpr double ChaseAhead = 0.28;
+constexpr double ChaseAhead = 0.22;
 constexpr double ChaseBankShare = 0.45;
-constexpr double ChaseFieldOfView = 86.0;
+// 시야(도)는 빨라지면서 이만큼 넓어진다: 벽이 가장자리로 쏟아진다.
+constexpr double ChaseFieldOfView = 80.0;
+constexpr double RushFieldOfView = 22.0;
+// 제 속도로 나는 동안 화면이 잘게 떨리는 크기(도)와 빠르기(라디안/초)다.
+constexpr double ShakeDegrees = 0.10;
+constexpr double ShakePitchRate = 61.0;
+constexpr double ShakeYawRate = 47.0;
+
+// 애프터버너는 가속보다 이만큼(초) 먼저 붙고, 붙는 순간 커졌다가 이 시간(초)에 지키는 세기로
+// 가라앉는다.
+constexpr double BurnerLead = 0.1;
+constexpr double BurnerRise = 0.08;
+constexpr double BurnerHeld = 0.5;
+constexpr double BurnerSurge = 0.8;
+constexpr double BurnerSettle = 0.35;
 
 // 등이 지나가는 세기가 잦아드는 빠르기다(반 박에 e의 -4제곱).
 constexpr double LampDecay = 4.0;
@@ -73,6 +86,18 @@ constexpr rocks::int32 LiftsOf(const SkyCarrierTube& tube) noexcept {
 
 constexpr rocks::int32 PartsOf(const SkyCarrierTube& tube) noexcept {
     return 2 * (tube.last - tube.first) + 3 + LiftsOf(tube);
+}
+
+// 가속이 진행된 몫이다(0–1).
+double RushAt(double seconds) noexcept {
+    return rocks::math::SmoothStep(SkyCarrierTunnelBurnStart, SkyCarrierTunnelBurnEnd, seconds);
+}
+
+// 카메라가 기체를 뒤따르는 시간(초)이다. 거리로 정하므로 빨라져도 기체의 크기가 그대로다.
+double ChaseLagAt(double seconds) noexcept {
+    const double rush = RushAt(seconds);
+    const double back = ChaseBack + ChaseSlip * 4.0 * rush * (1.0 - rush);
+    return back / Along(seconds).velocity.Length();
 }
 
 struct Frame {
@@ -118,8 +143,10 @@ SkyCarrierPose JointPose(const rocks::Vec3d& origin, rocks::int32 station) noexc
 }
 
 SkyCarrierTunnelMesh WallAt(rocks::int32 station) noexcept {
-    if (station >= OpenFrom) {
-        return SkyCarrierTunnelMesh::Open;
+    for (const SkyCarrierTube& open : SkyCarrierOpenTubes) {
+        if (station >= open.first && station < open.last) {
+            return SkyCarrierTunnelMesh::Open;
+        }
     }
 
     // 두 벽이 규칙 없이 섞여 보이는 차례다.
@@ -229,7 +256,8 @@ SkyCarrierTunnelPlace SkyCarrierTunnelPlaceOf(const rocks::Vec3d& local) noexcep
 }
 
 double SkyCarrierLampPulse(double seconds) noexcept {
-    const double stations = (seconds - ChaseLag - SkyCarrierTunnelFirstBar) / StationSeconds;
+    const double stations =
+        (seconds - ChaseLagAt(seconds) - SkyCarrierTunnelFirstBar) / StationSeconds;
     for (const SkyCarrierTube& tube : SkyCarrierTubes) {
         if (stations >= tube.first && stations <= tube.last) {
             return rocks::platform::PlatformMath::Exp(-LampDecay *
@@ -258,8 +286,18 @@ SkyCarrierPose SkyCarrierTunnelPoseAt(const rocks::Vec3d& origin, rocks::uint32 
     return pose;
 }
 
+double SkyCarrierTunnelBurnerAt(double seconds) noexcept {
+    const double past = seconds - SkyCarrierTunnelBurnStart + BurnerLead;
+    if (past <= 0.0) {
+        return 0.0;
+    }
+
+    return rocks::math::SmoothStep(0.0, BurnerRise, past) *
+           (BurnerHeld + BurnerSurge * rocks::platform::PlatformMath::Exp(-past / BurnerSettle));
+}
+
 ShowcaseTourPose SkyCarrierTunnelCameraAt(const rocks::Vec3d& origin, double seconds) noexcept {
-    const Frame follow = FrameAt(seconds - ChaseLag);
+    const Frame follow = FrameAt(seconds - ChaseLagAt(seconds));
     const rocks::Vec3d up = SkyCarrierDirection(
         rocks::Vec3d(0.0, 0.0, 1.0) * (1.0 - ChaseBankShare) + follow.up * ChaseBankShare);
     const rocks::Vec3d eye = follow.location + up * ChaseUp;
@@ -273,7 +311,10 @@ ShowcaseTourPose SkyCarrierTunnelCameraAt(const rocks::Vec3d& origin, double sec
         camera.rotation = rotation.Value();
     }
 
-    camera.fieldOfView = ChaseFieldOfView;
+    const double rush = RushAt(seconds);
+    camera.rotation.pitch += ShakeDegrees * rush * rocks::math::Sin(seconds * ShakePitchRate);
+    camera.rotation.yaw += ShakeDegrees * rush * rocks::math::Sin(seconds * ShakeYawRate);
+    camera.fieldOfView = ChaseFieldOfView + RushFieldOfView * rush;
     return camera;
 }
 

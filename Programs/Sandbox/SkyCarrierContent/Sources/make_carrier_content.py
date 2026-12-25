@@ -41,7 +41,8 @@ MESHES = ("SM_SkyCarrier", "SM_LiftFan_Upper", "SM_LiftFan_Lower", "SM_CarrierTu
           *(p.stem for p in sorted((HERE / "Export").glob("SM_Tunnel_*.glb"))),
           *(p.stem for a in AIRCRAFT for p in sorted((HERE / "Export").glob(a + "*.glb"))))
 # Jet flames: one generated mesh, imported once per look. core and edge colour, brightness, shock diamonds per length.
-FLAMES = {"Ship": ((0.55, 0.85, 1.0), (0.05, 0.24, 1.0), 9.0, 5.0), "Fighter": ((1.0, 0.86, 0.66), (0.95, 0.26, 0.05), 11.0, 7.0)}
+FLAMES = {"Lifter": ((1.0, 0.86, 0.66), (0.95, 0.26, 0.05), 11.0, 7.0), "Ship": ((0.55, 0.85, 1.0), (0.05, 0.24, 1.0), 9.0, 5.0), "Fighter": ((1.0, 0.86, 0.66), (0.95, 0.26, 0.05), 11.0, 7.0)}
+ROUND_NOZZLES = {"JetFlame_Lifter": "JetFlameRound"}
 # Heat haze behind each nozzle: how far (metres) the strongest eddies shift what is behind them.
 HAZE = {"Ship": 4.0, "Fighter": 0.8}
 # Turning lift fans: the blades are smeared into a disc. pitch hand of each rotor, as in stage_airframe.py rotor().
@@ -53,6 +54,8 @@ ROTOR_RADIUS, ROTOR_HUB = 7.0, 7.0 * .28
 RINGS = {"Ahead": ((0.03, 0.42, 1.0), 5.0), "Next": ((1.0, 0.36, 0.02), 9.0), "Passed": ((0.05, 1.0, 0.22), 14.0)}
 # Paint lost at the edges and rust in the crevices, per texture set ("" is every one colour part); the rest is 0.
 WEAR = {"Hull": (1.0, 1.0), "Mech": (1.0, 1.0), "Deck": (0.6, 0.5), "Rim": (0.0, 0.5), "": (1.0, 1.0)}
+# The belly is coated against the sky: hardly worn, its plates close in tone, soot that does not turn brown.
+BELLY_LOOK = {"EdgeWear": 0.12, "Rust": 0.08, "BroadStrength": 0.25, "GrimeColor": 0.4}
 WEAR_TILE = 2.4                                         # metres (make_textures.py wear)
 SHAPE, EROSION, WEATHER = 128, 64, 512
 # The demo has no baked lighting, so the meshes carry no lightmap UV channel.
@@ -123,7 +126,7 @@ def cloud_textures():
 
 # --- generated meshes -------------------------------------------------------------------------------------------------
 
-def flame_mesh():
+def flame_mesh(name, round_nozzle):
     """Two nested open shells, one metre wide, high and long, that trail towards the stern. U runs along the flame."""
     positions, normals, uvs, indices = [], [], [], []
     around, along = 40, 28
@@ -134,7 +137,7 @@ def flame_mesh():
             t, a = i / along, math.tau * j / around
             r = (start + bulge * math.sin(math.pi * min(1, t * 3))) * (1 - t) ** .55
             c, d = math.cos(a), math.sin(a)
-            box = (abs(c) ** 4 + abs(d) ** 4) ** -.25                       # rounded box at the nozzle, round downstream
+            box = 1 if round_nozzle else (abs(c) ** 4 + abs(d) ** 4) ** -.25    # rounded box at the nozzle, round downstream
             r *= box + (1 - box) * min(1, t * 2.5)
             return np.array((r * c, r * d, t * length))
 
@@ -151,7 +154,7 @@ def flame_mesh():
                 a = first + i * (around + 1) + j
                 indices += [a, a + 1, a + around + 1, a + 1, a + around + 2, a + around + 1]
     (HERE / "Export").mkdir(exist_ok=True)
-    write_glb(HERE / "Export/SM_JetFlame.glb", "SM_JetFlame", positions, normals, uvs, indices)
+    write_glb(HERE / f"Export/{name}.glb", name, positions, normals, uvs, indices)
 
 
 def haze_mesh():
@@ -507,6 +510,8 @@ def m_haze(g):
     # The offset pin counts in 0.00023 screen widths per output pixel (UE), and the same air bends the picture less from farther
     # away. 2174 / output width turns metres at one metre distance into that unit at every resolution.
     metres = g.max_(g.mul(g.op("Material.PixelDepth"), 0.01), 1.0)
+    # The long plume of a burner reaches past the camera, whose near plane cuts the shell open: no push at the cut.
+    amount = g.mul(amount, g.smoothstep(6.0, 18.0, metres))
     shift = g.scalar_param("Shift", 0.45)
     unit = g.div(g.mul(view("ResolutionFraction"), 2174.0), g.mask(view("ViewSize"), "r"))
     reach = g.div(g.mul(shift, unit), metres)
@@ -681,7 +686,7 @@ def imports(only):
             continue
         fresh(f"{ROOT}/Materials/{name}")
         # The sky light knows no walls: what stands inside the tunnel says itself that it does not see the sky.
-        shade = {"Occlusion": 0.04} if slot.startswith("Tunnel") else {}
+        shade = {"Occlusion": 0.04} if slot.startswith("Tunnel") else BELLY_LOOK if slot.startswith("Belly") else {}
         if slot == "SmokedGlass":
             run(instance(name, "M_CarrierCanopy", {"Opacity": 0.28}, {"Tint": tint}, {}))
         elif texture_set:
@@ -737,7 +742,7 @@ def imports(only):
             run(instance(material, parent, scalars, vectors, {}))
         if wanted(path):
             fresh(path)
-            glb = HERE / f"Export/SM_{name.split('_')[0]}.glb"
+            glb = HERE / f"Export/SM_{ROUND_NOZZLES.get(name, name.split('_')[0])}.glb"
             run(["asset-import", path, glb.relative_to(REPO).as_posix(), f"--asset-id={asset_id(f'SM_{name}')}"])
             run(["asset-set", path, f"materialSlots[0].material={ROOT}/Materials/{material}", *MESH_SETTINGS])
             run(["asset-delete", f"{path}_Material_0"])               # the importer's own flat material
@@ -749,7 +754,8 @@ def main():
     only = next((a.removeprefix("--only=") for a in sys.argv[1:] if a.startswith("--only=")), "")
     if not only or "Cloud" in only:
         cloud_textures()
-    flame_mesh()
+    flame_mesh("SM_JetFlame", False)
+    flame_mesh("SM_JetFlameRound", True)
     haze_mesh()
     boost_meshes()
     for name, hand in SPINS.items():

@@ -116,7 +116,9 @@ def equipment():
         for x in lib.spaced(-50, 50, 5.0):                   # deck-edge lockers, bollards, hose reels
             y = s * 25.6
             kind = rng.random()
-            if kind < .4:
+            if not ship.clear_of_guns(x, y):
+                rng.choice((0, 1, 2)) if kind < .4 else None              # the other places keep what they had
+            elif kind < .4:
                 p.box((x, y, .45), (1.6, .7, .9), rng.choice(("HullDark", "HullLight", "HullAccent")), .06); p.box((x, y - s * .37, .5), (.3, .05, .12), "BareMetal", .01)
             elif kind < .7:
                 p.cylinder((x - .3, y, .55), (x + .3, y, .55), .5, "PaintRed", sides=24); p.cylinder((x - .34, y, .55), (x + .34, y, .55), .3, "Rubber", sides=18)
@@ -129,10 +131,12 @@ def equipment():
             for a in (-1, 1):
                 for b in (-1, 1):
                     p.box((x + a * w * .4, s * y + b * w * .3, .06), (.3, .12, .04), "BareMetal", .01)
-        for x in lib.spaced(-70, 48, 7.4):                   # belly: blade aerials, drain masts, sensor domes
+        for i, x in enumerate(lib.spaced(-70, 48, 7.4)):     # belly: a few aerials and lamps, the armour stays clean
             for y in (17.2, 22.6):
                 z = ship.under(x, y) - .70
                 kind = rng.random()
+                if (i + (y > 20)) % 4:
+                    continue
                 if kind < .35:
                     p.box((x, s * y, z - .55), (.9, .07, 1.2), "HullDark", .02, taper=(1.5, 1), shift=(.25, 0))
                 elif kind < .6:
@@ -151,6 +155,23 @@ def equipment():
             p.lathe((x, y, h + .5), [(.01, .62)] + [(.62 * math.sin(t), .62 * math.cos(t)) for t in (math.pi / 2 * j / 7 for j in range(1, 8))], "PaintWhite", 28)
         p.box((x + 7.0, y + 1.3, 13.0), (.5, .7, .4), "HullDark", .05); p.box((x + 7.27, y + 1.3, 13.0), (.04, .55, .28), "LightWarm")
     return p
+
+
+BELLY = {"HullLight": "BellyPlate", "HullDark": "BellyBand", "HullAccent": "BellyBand"}
+
+
+def paint_belly(objects):
+    """The hull below the deck edge wears one dark coat: two close tones, no light patches between the plates."""
+    for o in objects:
+        mesh = o.data
+        names = [m.name for m in mesh.materials]
+        swap = {i: BELLY[n] for i, n in enumerate(names) if n in BELLY}
+        below = [f for f in mesh.polygons if f.material_index in swap and all(mesh.vertices[v].co.z < -.9 for v in f.vertices)]
+        for name in dict.fromkeys(swap[f.material_index] for f in below):
+            mesh.materials.append(lib.material(name))
+        at = {m.name: i for i, m in enumerate(mesh.materials)}
+        for f in below:
+            f.material_index = at[swap[f.material_index]]
 
 
 def refine(ob):
@@ -230,6 +251,7 @@ def steps():
         make().build(smooth_deg=35)
         yield
     objects = list(bpy.data.collections["SkyCarrier"].objects)
+    paint_belly(objects)
     for o in objects:
         if o.name.rsplit("_", 1)[1] in ("Airframe", "Armour", "Bridge", "Edges"):
             refine(o); yield

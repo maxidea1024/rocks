@@ -108,7 +108,8 @@ constexpr double PropellerRate = 1100.0;
 // 1 m짜리 화염 메시를 늘리는 배율(길이, 너비, 높이 — m)이다.
 constexpr rocks::Vec3d ShipFlameScale(30.0, 5.0, 4.2);
 constexpr rocks::Vec3d FighterFlameScale(4.2, 1.0, 0.46);
-constexpr rocks::Vec3d LifterFlameScale(3.6, 0.92, 0.92);
+// 노즐 꽃잎 안쪽(반지름 47 cm)에 꼭 맞는 너비다.
+constexpr rocks::Vec3d LifterFlameScale(3.9, 0.88, 0.88);
 // 노즐에서 퍼져 나가며 뒤쪽 화면을 일그러뜨리는 아지랑이의 배율이다. 화염보다 훨씬 길다.
 constexpr rocks::Vec3d ShipHazeScale(80.0, 6.0, 5.2);
 constexpr rocks::Vec3d FighterHazeScale(17.0, 1.35, 0.95);
@@ -136,6 +137,7 @@ constexpr const char* StrikePath = "/Game/SkyCarrier/Meshes/SM_StrikeDrone";
 constexpr const char* RotorPath = "/Game/SkyCarrier/Meshes/SM_StrikeDrone_Rotor";
 constexpr const char* ShipFlamePath = "/Game/SkyCarrier/Meshes/SM_JetFlame_Ship";
 constexpr const char* FighterFlamePath = "/Game/SkyCarrier/Meshes/SM_JetFlame_Fighter";
+constexpr const char* LifterFlamePath = "/Game/SkyCarrier/Meshes/SM_JetFlame_Lifter";
 constexpr const char* ShipHazePath = "/Game/SkyCarrier/Meshes/SM_JetHaze_Ship";
 constexpr const char* FighterHazePath = "/Game/SkyCarrier/Meshes/SM_JetHaze_Fighter";
 constexpr const char* TurretPath = "/Game/SkyCarrier/Meshes/SM_CarrierTurret";
@@ -318,7 +320,8 @@ rocks::Result<void> SpawnEmblems(rocks::World& world, const rocks::AssetManager&
 }
 
 struct Fleet {
-    rocks::AssetId flame;
+    rocks::AssetId fighterFlame;
+    rocks::AssetId lifterFlame;
     rocks::AssetId haze;
     rocks::AssetId fighter;
     rocks::AssetId fighterFlight;
@@ -454,16 +457,15 @@ rocks::Result<void> SpawnFans(rocks::World& world, rocks::AssetId upper, rocks::
 
 // 노즐마다 화염과 아지랑이를 둔다.
 template <rocks::usize Count>
-rocks::Result<void> SpawnExhaust(rocks::World& world, const Fleet& fleet,
+rocks::Result<void> SpawnExhaust(rocks::World& world, rocks::AssetId flame, rocks::AssetId haze,
                                  const SkyCarrierOffset (&nozzles)[Count],
                                  const rocks::Vec3d& flameScale, const rocks::Vec3d& hazeScale,
                                  SkyCarrierRig& rig) noexcept {
-    if (auto burning = SpawnFlames(world, fleet.flame, nozzles, flameScale, rig.root, &rig);
-        !burning) {
+    if (auto burning = SpawnFlames(world, flame, nozzles, flameScale, rig.root, &rig); !burning) {
         return burning;
     }
 
-    return SpawnFlames(world, fleet.haze, nozzles, hazeScale, rig.root, &rig);
+    return SpawnFlames(world, haze, nozzles, hazeScale, rig.root, &rig);
 }
 
 // 기체 하나와 그 부품·프로펠러·로터·리프트 팬을 둔다. 메시가 없으면 root가 빈 rig다.
@@ -495,8 +497,8 @@ rocks::Result<SkyCarrierRig> SpawnAircraft(rocks::World& world, const Fleet& fle
         rig.airframe = SkyCarrierAirframe::Fighter;
         fitted = SpawnJoints(world, SkyCarrierFighterJoints, fleet.fighterJoints, rig);
         if (fitted) {
-            fitted = SpawnExhaust(world, fleet, SkyCarrierFighterNozzles, FighterFlameScale,
-                                  FighterHazeScale, rig);
+            fitted = SpawnExhaust(world, fleet.fighterFlame, fleet.haze, SkyCarrierFighterNozzles,
+                                  FighterFlameScale, FighterHazeScale, rig);
         }
     } else if (kind == AircraftKind::Lifter) {
         fitted = SpawnFans(world, flying ? fleet.upperFanSpin : fleet.upperFan,
@@ -511,8 +513,8 @@ rocks::Result<SkyCarrierRig> SpawnAircraft(rocks::World& world, const Fleet& fle
         }
 
         if (fitted && flying) {
-            fitted = SpawnExhaust(world, fleet, SkyCarrierLifterNozzles, LifterFlameScale,
-                                  LifterHazeScale, rig);
+            fitted = SpawnExhaust(world, fleet.lifterFlame, fleet.haze, SkyCarrierLifterNozzles,
+                                  LifterFlameScale, LifterHazeScale, rig);
         }
     } else if (kind == AircraftKind::Recon) {
         const SkyCarrierOffset& shaft = SkyCarrierReconPropeller;
@@ -798,6 +800,7 @@ rocks::Result<rocks::ObjectHandle> SpawnShipAndAircraft(rocks::World& world,
     }
 
     Fleet fleet{FindAsset(manager, FighterFlamePath),
+                FindAsset(manager, LifterFlamePath),
                 FindAsset(manager, FighterHazePath),
                 FindAsset(manager, FighterPath),
                 FindAsset(manager, FighterFlightPath),
