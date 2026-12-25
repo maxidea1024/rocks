@@ -946,6 +946,12 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         record->initial.classIndex = record->classIndex;
     }
 
+    // 소유 component 초안 대조는 모든 기록이 새 모듈을 가리키는 여기서 한다(c1-D2): Sparks 필드
+    // 인자는 그 필드를 선언한 component 클래스의 기록과 견준다.
+    for (const UniquePtr<detail::ScriptClassRecord>& record : classes_) {
+        MatchOwnedComponents(*record);
+    }
+
     // 재생성 끝(c4b-D3): 모듈 확정 뒤라 새 객체의 Awake·Enable이 만드는 객체도 새 revision으로
     // 붙는다. 보관 값의 옛 링크는 retired로 SettleReload까지 산다. 사슬 요청은 모든 runtime이
     // 확정한 뒤 ScriptTypeShare가 한다(c4c-D3).

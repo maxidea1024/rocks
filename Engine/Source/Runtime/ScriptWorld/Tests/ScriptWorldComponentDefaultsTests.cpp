@@ -399,7 +399,9 @@ TEST(ScriptWorld_DefaultRootWithoutSceneComponent) {
         });
         CHECK(exact && exact.Value());
         CHECK(IsActorAt(world, made.Value(), place));
-        CHECK(fixture.HasBaseline(root));
+        // Tagged는 Sparks 필드 인자가 있어 선언 component 기본값 레코드가 없는 클래스다
+        // (ScriptWorld_OwnedComponentDefaultsRecords).
+        CHECK(fixture.HasBaseline(root) == (type != TaggedType));
 #if ROCKS_WITH_EDITOR_DATA
         // 편집 화면에서는 빈 Actor처럼 보인다.
         auto sprite = world.With<SceneComponent>(root, [](SceneComponent& scene) noexcept {

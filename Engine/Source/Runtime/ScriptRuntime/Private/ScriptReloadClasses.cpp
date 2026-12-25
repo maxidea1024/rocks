@@ -1138,7 +1138,8 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
     }
 
     // 캡처를 새 revision으로 다시 만든다(b-D5 4 — 배치가 바뀌었다). 실패는 원인을 남기고 attach가
-    // `$init`을 돌린다.
+    // `$init`을 돌린다. 소유 component 초안의 대조는 모든 기록이 새 모듈로 옮겨진 뒤
+    // ReloadModulesIn이 한다(바뀌지 않은 component 클래스의 기록은 아직 옛 모듈이다).
     for (detail::ScriptClassRecord* record : fresh) {
         RecaptureInitialValues(*record);
     }
@@ -1208,10 +1209,6 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
 
 void ScriptRuntime::RecaptureInitialValues(detail::ScriptClassRecord& record) noexcept {
     session_.ReleaseInitialValues(record.initial);
-    for (detail::ScriptOwnedComponent& owned : record.owned) {
-        owned.draft = sparks::NoBytecodeIndex;
-    }
-
     auto captured =
         session_.CaptureInitialValues(*record.module, record.classIndex, record.initial);
     record.captured = captured && captured.Value() == sparks::VmCaptureOutcome::Captured;
@@ -1222,11 +1219,15 @@ void ScriptRuntime::RecaptureInitialValues(detail::ScriptClassRecord& record) no
                      "({Error}); new objects run its initializer",
                      record.name.View(), ErrorCodeName(captured.Error()));
     }
+}
 
-    // 소유 component 초안 대조(32.31절 c1-D2): 실패하면 그 클래스 spawn이 원인 로그 뒤
-    // 거부한다(인자 없이 만들지 않는다).
+void ScriptRuntime::MatchOwnedComponents(detail::ScriptClassRecord& record) noexcept {
     if (record.owned.IsEmpty()) {
         return;
+    }
+
+    for (detail::ScriptOwnedComponent& owned : record.owned) {
+        owned.draft = sparks::NoBytecodeIndex;
     }
 
     StringBuilder<256> why(*allocator_);
