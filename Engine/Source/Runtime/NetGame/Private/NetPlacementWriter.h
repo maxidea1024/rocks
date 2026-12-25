@@ -78,7 +78,11 @@ private:
     Result<void> SendOnlyFirst(ObjectHandle transform, bool first) noexcept;
     void MarkAttachedToActor(ObjectHandle actor) noexcept;
     // component에 붙은 것을 상대 값으로 보낼 수 있는지와 그 대상이다.
-    Attachment FindAttachment(NetObjectId object, ObjectHandle component) noexcept;
+    Attachment FindAttachment(ObjectHandle actor, NetObjectId object,
+                              ObjectHandle component) noexcept;
+    // 보낸 배치를 따라 parent에서 위로 가면 actor가 나오는지다. 서로의 다른 component에 붙은
+    // Actor는 World에서는 고리가 아니지만, 받는 쪽은 서로가 먼저 생기기를 기다린다.
+    bool WaitsFor(ObjectHandle parent, ObjectHandle actor) noexcept;
     // socket의 이름이다. 보낼 수 없으면 값이 없는 오류다.
     Result<Name> NameOf(StringView socket) const noexcept;
     TypeId TypeOf(ObjectHandle object) const noexcept;
@@ -86,6 +90,8 @@ private:
     World& world_;
     NetServerReplication& replication_;
     Array<MovedActor> moved_;
+    // 이 Actor가 바뀌지 않아도 다음 Update가 다시 정할 것이다.
+    Array<ObjectHandle> recheck_;
     // NetTransform의 placement와 velocity다.
     Guid firstFields_[2]{};
     // 한 번 알린 타입이다.

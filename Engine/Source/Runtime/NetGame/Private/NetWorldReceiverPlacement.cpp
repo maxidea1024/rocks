@@ -468,10 +468,26 @@ void NetWorldReceiver::RequestRerooted() noexcept {
         return; // 적힌 것은 World에 남아 있다
     }
 
-    for (const ObjectHandle actor : rerooted_) {
+    const auto request = [this](ObjectHandle actor) noexcept {
         if (const NetObjectId id = Find(actor); !id.IsNull()) {
             replication_->RequestPlace(id);
         }
+    };
+    for (const ObjectHandle actor : rerooted_) {
+        request(actor);
+        // 부모의 루트에 붙은 것은 새 루트로 옮겨 간다.
+        (void)world_.With<Actor>(actor, [&](Actor& value) noexcept {
+            for (const ObjectHandle component : value.Components()) {
+                (void)world_.With<SceneComponent>(component, [&](SceneComponent& scene) noexcept {
+                    for (const ObjectHandle child : scene.Children()) {
+                        if (const ObjectHandle other = world_.GetOwningActor(child);
+                            other != actor) {
+                            request(other);
+                        }
+                    }
+                });
+            }
+        });
     }
 }
 

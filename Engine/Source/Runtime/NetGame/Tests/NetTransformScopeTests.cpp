@@ -194,6 +194,50 @@ TEST(NetTransform_LastMoveBeforeReleaseIsKept) {
     CHECK(IsNear(LocationOf(link.Client(), mine), Vec3d(140.0, 0.0, 0.0), LocalTolerance));
 }
 
+// 서로의 component에 붙은 것도 늦게 들어온 연결에 모두 나타난다.
+TEST(NetTransform_MutualAttachmentsAppear) {
+    PlacementLink link;
+    World& server = link.Server();
+    const ObjectHandle first = link.Add();
+    const ObjectHandle second = link.Add();
+    auto left = server.AddComponent<PlacedMount>(first);
+    auto right = server.AddComponent<PlacedMount>(second);
+    REQUIRE((left && right));
+    AttachActor(server, first, right.Value());
+    AttachActor(server, second, left.Value());
+    MoveActor(server, first, Vec3d(10.0, 0.0, 0.0));
+    link.Settle();
+    CHECK((link.Matches(first) && link.Matches(second)));
+    DetachActor(server, first);
+    link.Settle();
+    CHECK((link.Matches(first) && link.Matches(second)));
+}
+
+// 이쪽 부모의 루트가 나중에 바뀌어도 루트에 붙은 자식은 새 루트로 옮겨 간다.
+TEST(NetTransform_ChildrenFollowALateRoot) {
+    PlacementLink link;
+    const ObjectHandle parent = link.Add(ObjectTypeIdOf<Actor>());
+    const ObjectHandle child = link.Add();
+    const auto addRoot = [](World& world, ObjectHandle actor) noexcept {
+        auto root = world.AddComponent<SceneComponent>(actor);
+        CHECK(root);
+        CHECK(world.With<Actor>(
+            actor, [&](Actor& value) noexcept { return value.SetRootComponent(root.Value()); }));
+    };
+    addRoot(link.Server(), parent);
+    link.Settle();
+    const ObjectHandle mine = link.Remote(parent);
+    addRoot(link.Client(), mine);
+    addRoot(link.Server(), parent);
+    AttachActor(link.Server(), child, RootOf(link.Server(), parent));
+    link.Settle();
+    const ObjectHandle old = RootOf(link.Client(), mine);
+    CHECK(ParentOf(link.Client(), RootOf(link.Client(), link.Remote(child))) == old);
+    addRoot(link.Client(), mine);
+    link.Settle();
+    CHECK((RootOf(link.Client(), mine) != old && link.Matches(child)));
+}
+
 // 실행 중에 더한 component에 붙은 자식은 그 component가 온 뒤에 붙는다.
 TEST(NetTransform_ChildrenWaitForNewParts) {
     PlacementLink link;

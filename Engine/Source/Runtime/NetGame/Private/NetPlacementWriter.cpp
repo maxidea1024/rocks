@@ -9,6 +9,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetGame/NetTransform.generated.h>
 #include <NetReplication/NetServerReplication.h>
+#include <Object/NameField.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
@@ -54,7 +55,7 @@ bool RepairPlace(Transform& place, const Transform& previous) noexcept {
 } // namespace
 
 NetPlacementWriter::NetPlacementWriter(World& world, NetServerReplication& replication) noexcept
-    : world_(world), replication_(replication), moved_(NetAllocator()),
+    : world_(world), replication_(replication), moved_(NetAllocator()), recheck_(NetAllocator()),
       toldUnreachable_(NetAllocator()), toldInvalid_(NetAllocator()), toldSocket_(NetAllocator()) {
 }
 
@@ -147,6 +148,11 @@ void NetPlacementWriter::MarkAttachedTo(ObjectHandle component) noexcept {
 }
 
 void NetPlacementWriter::Update() noexcept {
+    for (const ObjectHandle actor : recheck_) {
+        world_.MarkActorMoved(actor, false);
+    }
+
+    recheck_.Clear();
     if (!world_.TakeMovedActors(moved_)) {
         return; // 적힌 것은 World에 남아 있다
     }
@@ -308,7 +314,14 @@ Result<void> NetPlacementWriter::ReadRoot(ObjectHandle actor, NetObjectId object
     const ObjectHandle parent = read.Value().parent;
     Attachment attachment;
     if (follows && !parent.IsNull()) {
-        attachment = FindAttachment(object, parent);
+        attachment = FindAttachment(actor, object, parent);
+        if (attachment.found && WaitsFor(attachment.parent, actor)) {
+            // 다른 쪽이 떨어지면 붙은 값으로 돌아간다. 그때 이 Actor는 바뀌지 않는다.
+            attachment.found = false;
+            if (auto added = recheck_.TryPushBack(actor); !added) {
+                return added;
+            }
+        }
     }
 
     if (const Result<Name>& socket = read.Value().socket; attachment.found && !socket) {
@@ -317,6 +330,13 @@ Result<void> NetPlacementWriter::ReadRoot(ObjectHandle actor, NetObjectId object
         }
 
         attachment.found = false;
+        // 이름 표는 잠시 찬 것일 수 있다.
+        if (socket.Error() == ErrorCode::CapacityExceeded) {
+            if (auto added = recheck_.TryPushBack(actor); !added) {
+                return added;
+            }
+        }
+
         if (RememberFirst(toldSocket_, TypeOf(actor))) {
             Log::Error(LogNetGame,
                        "The name of the socket actor #{Slot} is attached to cannot be sent: "
@@ -369,24 +389,34 @@ Result<void> NetPlacementWriter::ReadRoot(ObjectHandle actor, NetObjectId object
     return Result<void>::Success();
 }
 
-NetPlacementWriter::Attachment NetPlacementWriter::FindAttachment(NetObjectId object,
+bool NetPlacementWriter::WaitsFor(ObjectHandle parent, ObjectHandle actor) noexcept {
+    // 고리가 되는 것은 쓰지 않으므로 쓴 배치를 따라가면 반드시 끝난다.
+    while (!parent.IsNull() && parent != actor) {
+        auto next = world_.With<NetTransform>(
+            TransformOf(replication_.Find(parent)), [](NetTransform& value) noexcept {
+                const NetPlacement placement = value.Placement();
+                return placement.mode == NetPlacementMode::Attached ? placement.parent.Handle()
+                                                                    : ObjectHandle{};
+            });
+        parent = next ? next.Value() : ObjectHandle{};
+    }
+
+    return parent == actor;
+}
+
+NetPlacementWriter::Attachment NetPlacementWriter::FindAttachment(ObjectHandle actor,
+                                                                  NetObjectId object,
                                                                   ObjectHandle component) noexcept {
     Attachment result;
     result.parent = world_.GetOwningActor(component);
     const NetObjectId parent = replication_.Find(result.parent);
     // 자기 Actor의 다른 component에 붙은 루트는 월드 값으로 보낸다. 받는 쪽은 자기를 기다릴 수
     // 없다.
-    if (parent.IsNull() || parent == object || !replication_.IsSeenWith(object, parent)) {
+    if (parent.IsNull() || result.parent == actor || !replication_.IsSeenWith(object, parent)) {
         return result;
     }
 
-    auto root = world_.With<Actor>(result.parent,
-                                   [](Actor& value) noexcept { return value.RootComponent(); });
-    if (root && root.Value() == component) {
-        result.found = true;
-        return result;
-    }
-
+    // component를 바로 가리키는 것이 먼저다. 부모가 루트를 바꿔도 뜻이 같다.
     for (const NetObjectPart& part : replication_.Parts(parent)) {
         if (part.object == component) {
             result.found = true;
@@ -410,6 +440,13 @@ NetPlacementWriter::Attachment NetPlacementWriter::FindAttachment(NetObjectId ob
         }
     }
 
+    auto root = world_.With<Actor>(result.parent,
+                                   [](Actor& value) noexcept { return value.RootComponent(); });
+    if (root && root.Value() == component) {
+        result.found = true;
+        return result;
+    }
+
     if (RememberFirst(toldUnreachable_, TypeOf(result.parent))) {
         auto attached = objects.AcquireType(world_.Access(), component);
         Log::Warning(LogNetGame,
@@ -426,6 +463,11 @@ NetPlacementWriter::Attachment NetPlacementWriter::FindAttachment(NetObjectId ob
 Result<Name> NetPlacementWriter::NameOf(StringView socket) const noexcept {
     if (socket.IsEmpty()) {
         return Result<Name>::Success(Name{});
+    }
+
+    // NamePool은 보낼 수 없는 이름도 받는다.
+    if (auto valid = ValidateNameFieldText(socket, NetAllocator()); !valid) {
+        return Result<Name>::Failure(valid.Error());
     }
 
     NamePool* names = world_.Objects().Names();

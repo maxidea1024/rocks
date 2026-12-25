@@ -21,12 +21,13 @@ ObjectHandle SpawnPlaced(ServerWorld& server, bool replicated = true) noexcept {
     return server.Spawn(ObjectTypeIdOf<PlacedActor>(), replicated);
 }
 
-// 등록한 Actor의 배치가 이 모드이고, 붙었으면 이 Actor에 이 종류로 붙었는지다.
+// 등록한 Actor의 배치가 이 모드이고, 붙었으면 이 Actor에 이 종류로 붙었는지다. PlacedActor의
+// 루트는 선언 subobject다.
 bool Is(ServerWorld& server, ObjectHandle actor, NetPlacementMode mode, ObjectHandle parent = {},
-        NetPlacementTarget target = NetPlacementTarget::Root) noexcept {
+        NetPlacementTarget target = NetPlacementTarget::Declared) noexcept {
     const NetPlacement placement = PlacementOf(server, actor);
     return placement.mode == mode && placement.parent.Handle() == parent &&
-           placement.target == target;
+           placement.target == (parent.IsNull() ? NetPlacementTarget::Root : target);
 }
 
 Result<void> SetFollows(ServerWorld& server, ObjectHandle actor, bool follows) noexcept {
@@ -87,6 +88,110 @@ TEST(NetPlacementWriter_EveryTargetIsNamed) {
     AttachActor(world, child, stand.Value());
     server.Send();
     CHECK((Is(server, child, NetPlacementMode::World) && logs.warnings == 1));
+}
+
+// 부모의 루트가 바뀌어도 붙은 component를 그대로 가리킨다. 루트로만 가리킬 수 있던 것은 다시
+// 정한다.
+TEST(NetPlacementWriter_ParentsMayChangeTheirRoot) {
+    ServerWorld server;
+    World& world = *server.world;
+    const auto setRoot = [&](ObjectHandle actor, ObjectHandle component) noexcept {
+        CHECK(world.With<Actor>(actor, [component](Actor& value) noexcept {
+            return value.SetRootComponent(component);
+        }));
+    };
+    const ObjectHandle parent = SpawnPlaced(server);
+    const ObjectHandle child = SpawnPlaced(server);
+    const ObjectHandle base = RootOf(world, parent);
+    AttachActor(world, child, base);
+    server.Frame();
+    server.Send();
+    CHECK((Is(server, child, NetPlacementMode::Attached, parent) &&
+           PlacementOf(server, child).declared == 0));
+    setRoot(parent, ArmOf(world, parent));
+    server.Send();
+    CHECK((Is(server, child, NetPlacementMode::Attached, parent) &&
+           PlacementOf(server, child).declared == 0));
+
+    // 실행 중에 만든, 복제하지 않는 루트다.
+    const ObjectHandle late = server.Spawn(ObjectTypeIdOf<Actor>(), true);
+    auto first = world.AddComponent<SceneComponent>(late);
+    auto second = world.AddComponent<SceneComponent>(late);
+    REQUIRE((first && second));
+    setRoot(late, first.Value());
+    AttachActor(world, child, first.Value());
+    server.Send();
+    CHECK(Is(server, child, NetPlacementMode::Attached, late, NetPlacementTarget::Root));
+    setRoot(late, second.Value());
+    server.Send();
+    CHECK(Is(server, child, NetPlacementMode::World));
+    setRoot(late, first.Value());
+    server.Send();
+    CHECK(Is(server, child, NetPlacementMode::Attached, late, NetPlacementTarget::Root));
+}
+
+// 서로의 다른 component에 붙으면 하나는 월드 값으로 간다. 둘 다 기다리면 나타나지 않는다. 한쪽이
+// 떨어지면 다른 쪽은 건드리지 않아도 붙은 값으로 돌아간다.
+TEST(NetPlacementWriter_ActorsNeverWaitForEachOther) {
+    for (const uint32 count : {2u, 3u}) {
+        ServerWorld server;
+        World& world = *server.world;
+        ObjectHandle actors[3];
+        ObjectHandle stands[3];
+        for (uint32 index = 0; index < count; ++index) {
+            actors[index] = SpawnPlaced(server);
+            auto stand = world.AddComponent<PlacedMount>(actors[index]);
+            REQUIRE(stand);
+            stands[index] = stand.Value();
+        }
+
+        for (uint32 index = 0; index < count; ++index) {
+            AttachActor(world, actors[index], stands[(index + 1) % count]);
+        }
+
+        server.Frame();
+        for (uint32 pass = 0; pass < 3; ++pass) {
+            server.Send();
+            uint32 attached = 0;
+            for (uint32 index = 0; index < count; ++index) {
+                attached += Is(server, actors[index], NetPlacementMode::Attached,
+                               actors[(index + 1) % count], NetPlacementTarget::Part);
+            }
+
+            CHECK(attached == count - 1);
+        }
+
+        DetachActor(world, actors[0]);
+        server.Send();
+        server.Send();
+        CHECK(Is(server, actors[0], NetPlacementMode::World));
+        for (uint32 index = 1; index < count; ++index) {
+            CHECK(Is(server, actors[index], NetPlacementMode::Attached, actors[(index + 1) % count],
+                     NetPlacementTarget::Part));
+        }
+    }
+}
+
+// 보낼 수 없는 socket 이름이 배치 전체를 막지 않는다.
+TEST(NetPlacementWriter_UnsendableSocketsUseTheWorld) {
+    ServerWorld server;
+    GameLogCounter logs(server.allocator);
+    World& world = *server.world;
+    const ObjectHandle parent = SpawnPlaced(server);
+    const ObjectHandle child = SpawnPlaced(server);
+    // 합치지 않은 글자(NFC가 아님)다.
+    AttachActor(world, child, ArmOf(world, parent), "e\xCC\x81");
+    MoveActor(world, child, Vec3d(5.0, 0.0, 0.0));
+    server.Frame();
+    server.Send();
+    CHECK((Is(server, child, NetPlacementMode::World) && logs.errors == 1));
+    MoveActor(world, parent, Vec3d(10.0, 0.0, 0.0));
+    server.Send();
+    CHECK(PlacementOf(server, child).location == LocationOf(world, child));
+    CHECK(logs.errors == 1);
+    AttachActor(world, child, ArmOf(world, parent), "Grip");
+    server.Send();
+    CHECK(Is(server, child, NetPlacementMode::Attached, parent));
 }
 
 // 부모가 복제되기 시작하거나 끝나면, 자식을 건드리지 않아도 자식의 배치가 바뀐다.
