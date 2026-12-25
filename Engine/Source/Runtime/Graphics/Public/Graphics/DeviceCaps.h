@@ -105,6 +105,9 @@ struct DeviceLimits {
     // 단계 사이 vec4 수다(형식 정의 interStageVectors. D3D 32 register, Vulkan
     // maxVertexOutputComponents / 4, OpenGL ES GL_MAX_VARYING_VECTORS).
     uint32 interStageVectors = 0;
+    // 래스터가 정점의 화면 위치를 반올림하는 픽셀 아래 bit 수다(D3D 8, Vulkan
+    // subPixelPrecisionBits, OpenGL ES GL_SUBPIXEL_BITS). Metal은 값을 알리지 않으므로 0이다.
+    uint32 subpixelBits = 0;
     // compute dispatch 그룹 수(축별)·그룹 크기(축별)·그룹 하나의 invocation 수·group shared 메모리
     // byte다.
     uint32 computeGroupCount[3] = {};

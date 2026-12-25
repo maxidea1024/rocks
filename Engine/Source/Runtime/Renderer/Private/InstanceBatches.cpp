@@ -1,7 +1,9 @@
 #include <Renderer/InstanceBatches.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Renderer/BasePassDrawState.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/ParticleDrawTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/TerrainLod.h>
@@ -75,11 +77,44 @@ bool Before(const BatchEntry& left, const BatchEntry& right) noexcept {
     return false;
 }
 
+// 그리기 passKey의 묶음 값을 채운다.
+void ApplyPassKey(MeshPass pass, uint32 passKey, InstanceBatch& batch) noexcept {
+    if (pass == MeshPass::CustomDepth) {
+        batch.customStencilValue = static_cast<uint8>(passKey & BatchStencilValueMask);
+        batch.customStencilMask = static_cast<RenderStencilMask>(passKey >> BatchStencilMaskShift);
+        return;
+    }
+
+    batch.receivesDecals = (passKey & BatchFlagNoDecals) == 0;
+    batch.castContactShadow = (passKey & BatchFlagCastContactShadow) != 0;
+    batch.alphaHoldout = (passKey & BatchFlagAlphaHoldout) != 0;
+    batch.selfShadowOnly = (passKey & BatchFlagSelfShadowOnly) != 0;
+}
+
+// 입자 항목 하나의 묶음이다(53.13절 — 정렬·컬링 색인은 표가 view마다 한 번 만든다). 그릴 입자가
+// 없으면 count가 0이다.
+Result<InstanceBatch> MakeParticleBatch(ParticleDrawTable& particles, const RenderScene& scene,
+                                        const DrawItemKey& key) noexcept {
+    auto range = particles.Indices(key.section, scene);
+    if (!range) {
+        return Result<InstanceBatch>::Failure(range.Error());
+    }
+
+    InstanceBatch batch;
+    batch.pass = key.pass;
+    batch.cull = key.cull;
+    batch.material = key.material;
+    batch.offset = range.Value().start;
+    batch.count = range.Value().count;
+    batch.particleDraw = key.section;
+    return Result<InstanceBatch>::Success(batch);
+}
+
 } // namespace
 
 bool IsInstanceMoving(const RenderScene& scene, uint32 row) noexcept {
-    // 이번 프레임에 pose가 바뀐 skinned 행도 움직인다(38.5b절 RS12b).
-    if (scene.IsSkinMoving(row)) {
+    // 이번 프레임에 pose가 바뀐 skinned 행도 움직인다(38.5b절 RS12b). 입자는 늘 움직인다.
+    if (scene.Kind(row) == RenderInstanceKind::Particles || scene.IsSkinMoving(row)) {
         return true;
     }
 
@@ -95,7 +130,8 @@ bool IsInstanceMoving(const RenderScene& scene, uint32 row) noexcept {
 }
 
 bool HasInstanceVelocity(const RenderScene& scene, uint32 row) noexcept {
-    return scene.WorldOffsetWritesVelocity(row) || IsInstanceMoving(scene, row);
+    return scene.WorldOffsetWritesVelocity(row) || scene.HasPixelAnimation(row) ||
+           IsInstanceMoving(scene, row);
 }
 
 Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene& gpuScene,
@@ -103,12 +139,14 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
                                         const Vec3d& cameraLocation, usize maxIndices,
                                         Allocator& scratch, Array<uint32>& indices,
                                         Array<InstanceBatch>& batches, Array<uint32>* candidates,
-                                        uint32 hiddenFlags,
+                                        uint32 hiddenFlags, ParticleDrawTable* particles,
+                                        bool castersOnly,
                                         const TerrainBatchSource& terrain) noexcept {
-    // 정렬 항목이다. 지형이면 row는 지형 행, item은 terrain.items 번호다.
+    // 정렬 항목(우선순위 오름차순, 거리 내림차순)이다. 지형이면 row는 지형 행, item은 terrain.items
+    // 번호다.
     struct TranslucentEntry {
-        double distanceSquared = 0.0;
         int32 priority = 0;
+        double distance = 0.0;
         uint32 row = 0;
         uint32 gpuRow = 0;
         uint32 item = 0;
@@ -126,14 +164,20 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
         }
 
         const Span<const DrawItemKey> items = scene.DrawItems(row);
+        const bool particleRow = scene.Kind(row) == RenderInstanceKind::Particles;
         const Vec3d offset = scene.WorldBounds(row).origin - cameraLocation;
+        const double distance =
+            math::Sqrt(Dot(offset, offset)) + scene.TranslucencySortDistanceOffset(row);
         for (usize item = 0; item < items.Size(); ++item) {
-            if (items[item].pass != pass) {
+            if (items[item].pass != pass ||
+                (particleRow &&
+                 (particles == nullptr ||
+                  (castersOnly && !particles->Draws()[items[item].section].castShadow)))) {
                 continue;
             }
 
-            if (auto added = add(TranslucentEntry{Dot(offset, offset), 0, row, gpuRow,
-                                                  static_cast<uint32>(item), false});
+            if (auto added = add(TranslucentEntry{scene.TranslucencySortPriority(row), distance,
+                                                  row, gpuRow, static_cast<uint32>(item), false});
                 !added) {
                 return Result<uint32>::Failure(added.Error());
             }
@@ -149,7 +193,7 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
         const TerrainRenderDesc& desc = terrain.table->Desc(row);
         const Vec3d offset = desc.bounds.origin - cameraLocation;
         if (auto added =
-                add(TranslucentEntry{Dot(offset, offset), desc.translucencySortPriority, row,
+                add(TranslucentEntry{desc.translucencySortPriority, offset.Length(), row,
                                      terrain.table->GpuRow(row), static_cast<uint32>(item), true});
             !added) {
             return Result<uint32>::Failure(added.Error());
@@ -161,8 +205,8 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
             return left.priority < right.priority;
         }
 
-        if (left.distanceSquared != right.distanceSquared) {
-            return left.distanceSquared > right.distanceSquared;
+        if (left.distance != right.distance) {
+            return left.distance > right.distance;
         }
 
         if (left.terrain != right.terrain) {
@@ -174,6 +218,25 @@ Result<uint32> AppendTranslucentBatches(const RenderScene& scene, const GpuScene
 
     uint32 skipped = 0;
     for (const TranslucentEntry& entry : entries) {
+        if (!entry.terrain && scene.Kind(entry.row) == RenderInstanceKind::Particles) {
+            auto made =
+                MakeParticleBatch(*particles, scene, scene.DrawItems(entry.row)[entry.item]);
+            if (!made) {
+                return Result<uint32>::Failure(made.Error());
+            }
+
+            InstanceBatch& batch = made.Value();
+            batch.cameraToBounds = scene.WorldBounds(entry.row).origin - cameraLocation;
+            batch.alphaHoldout = (scene.Flags(entry.row) & RenderInstanceAlphaHoldout) != 0;
+            if (batch.count != 0) {
+                if (auto pushed = batches.TryPushBack(batch); !pushed) {
+                    return Result<uint32>::Failure(pushed.Error());
+                }
+            }
+
+            continue;
+        }
+
         if (indices.Size() + 1 > maxIndices) {
             ++skipped;
             continue;
@@ -228,8 +291,8 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                                      usize maxIndices, Allocator& scratch, Array<uint32>& indices,
                                      Array<InstanceBatch>& batches, bool movingOnly,
                                      Array<uint32>* candidates, uint32 candidateGroup,
-                                     const InstanceScreenSizeLimit* sizeLimit,
-                                     uint32 hiddenFlags) noexcept {
+                                     const InstanceScreenSizeLimit* sizeLimit, uint32 hiddenFlags,
+                                     ParticleDrawTable* particles) noexcept {
     Array<BatchEntry> entries(scratch);
     for (usize candidate = 0; candidate < visibleRows.Size(); ++candidate) {
         const uint32 row = visibleRows[candidate];
@@ -265,16 +328,11 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
             const uint32 instanceFlags = scene.Flags(row);
             uint32 passKey = 0;
             if (pass == MeshPass::BasePass) {
-                passKey |= (instanceFlags & RenderInstanceNoDecals) != 0 ? BatchFlagNoDecals : 0u;
-                passKey |= (instanceFlags & RenderInstanceCastShadow) != 0 &&
-                                   (instanceFlags & RenderInstanceNoContactShadow) == 0
-                               ? BatchFlagCastContactShadow
-                               : 0u;
+                const BasePassDrawState state = BasePassDrawStateOf(instanceFlags);
+                passKey |= state.receivesDecals ? 0u : BatchFlagNoDecals;
+                passKey |= state.castContactShadow ? BatchFlagCastContactShadow : 0u;
                 // 자기 전용 그림자를 받는 표지(53.3절)도 그리기마다 하나다.
-                passKey |= (instanceFlags & RenderInstanceCastShadow) != 0 &&
-                                   (instanceFlags & RenderInstanceSelfShadowOnly) != 0
-                               ? BatchFlagSelfShadowOnly
-                               : 0u;
+                passKey |= state.selfShadowOnly ? BatchFlagSelfShadowOnly : 0u;
             }
 
             // 양면 시전(53.3절)은 그림자 묶음의 cull만 끈다.
@@ -296,6 +354,29 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                 const RenderCustomDepthDesc& customDepth = scene.CustomDepth(row);
                 passKey = customDepth.stencilValue |
                           (static_cast<uint32>(customDepth.stencilMask) << BatchStencilMaskShift);
+            }
+
+            // 입자(53.13절)는 묶음마다 그리기 하나다. InstanceIndices에 항목을 두지 않는다.
+            if (scene.Kind(row) == RenderInstanceKind::Particles) {
+                if (particles == nullptr) {
+                    continue;
+                }
+
+                DrawItemKey particleKey = key;
+                particleKey.cull = cull;
+                auto made = MakeParticleBatch(*particles, scene, particleKey);
+                if (!made) {
+                    return Result<uint32>::Failure(made.Error());
+                }
+
+                ApplyPassKey(pass, passKey, made.Value());
+                if (made.Value().count != 0) {
+                    if (auto pushed = batches.TryPushBack(made.Value()); !pushed) {
+                        return Result<uint32>::Failure(pushed.Error());
+                    }
+                }
+
+                continue;
             }
 
             const uint32 skinRow =
@@ -342,7 +423,6 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
         }
 
         const DrawItemKey& key = scene.DrawItems(entries[begin].sceneRow)[entries[begin].item];
-        const uint32 passKey = entries[begin].passKey;
         InstanceBatch batch{pass,
                             key.mesh,
                             static_cast<graphics::CullMode>(entries[begin].cull),
@@ -351,16 +431,7 @@ Result<uint32> AppendInstanceBatches(const RenderScene& scene, const GpuScene& g
                             static_cast<uint32>(indices.Size()),
                             static_cast<uint32>(count)};
         batch.skinRow = entries[begin].skinRow;
-        if (pass == MeshPass::CustomDepth) {
-            batch.customStencilValue = static_cast<uint8>(passKey & BatchStencilValueMask);
-            batch.customStencilMask =
-                static_cast<RenderStencilMask>(passKey >> BatchStencilMaskShift);
-        } else {
-            batch.receivesDecals = (passKey & BatchFlagNoDecals) == 0;
-            batch.castContactShadow = (passKey & BatchFlagCastContactShadow) != 0;
-            batch.alphaHoldout = (passKey & BatchFlagAlphaHoldout) != 0;
-            batch.selfShadowOnly = (passKey & BatchFlagSelfShadowOnly) != 0;
-        }
+        ApplyPassKey(pass, entries[begin].passKey, batch);
 
         if (auto pushed = batches.TryPushBack(batch); !pushed) {
             return Result<uint32>::Failure(pushed.Error());

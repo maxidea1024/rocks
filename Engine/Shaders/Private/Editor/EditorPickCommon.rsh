@@ -1,8 +1,9 @@
-// 편집 hit proxy·선택 깊이 pass의 출력 값이다(Docs/Design/Renderer 49.4·49.5절 SP-RN2). GpuSceneRead.rsh 뒤에
-// include한다(선택 코드가 GPU Scene 표시 비트를 읽는다).
+// 편집 hit proxy·선택 깊이 pass의 출력 값이다(Docs/Design/Renderer 49.4·49.5절 SP-RN2). instanceIndex는 GPU Scene
+// 행이고 flags는 그 행의 표시 비트(GpuSceneInstanceFlags)다.
 #pragma once
 
 #include "/Engine/Shared/EditorPickLayout.h"
+#include "/Engine/Shared/GpuSceneLayout.h"
 
 // hit proxy 색이다: GPU Scene 행 + 1의 byte 넷(R = 하위 byte — 0은 빈 픽셀)을 RGBA8Unorm으로 쓴다(UE
 // FHitProxyId::GetColor처럼 id를 색으로).
@@ -30,8 +31,6 @@ uint EditorSelectionCode(uint flags) {
 }
 
 // 선택 코드를 R8Unorm 값으로 쓴다(코드 ÷ 255).
-float4 EditorSelectionCodeColor(uint instanceIndex) {
-    const uint flags =
-        (uint)sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneCurrentPositionFloat4].w;
+float4 EditorSelectionCodeColor(uint flags) {
     return float4(float(EditorSelectionCode(flags)) / 255.0, 0.0, 0.0, 0.0);
 }

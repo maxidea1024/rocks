@@ -1,0 +1,45 @@
+// 간접광 볼륨을 지난 프레임의 볼륨과 섞는다(엔진 셰이더 타입 RadiaTranslucencyTemporalCompute — Docs/Design/Renderer 37.5p절
+// 4, UE LumenTranslucencyVolumeLighting.usf TranslucencyVolumeIntegrateCS). 결과가 반투명이 읽는 값이고 다음 프레임의
+// 이력이다. 지난 자리가 화면이나 격자 밖이면 이번 값만, 이번에 보이지 않는 칸은 지난 값만 쓴다.
+#include "/Engine/Private/Radia/RadiaTranslucencyPlace.rsh"
+
+RadiaTranslucencyLight ReadRadiaTranslucencyHistory(uint3 cell) {
+    const uint3 cells = RadiaTranslucencyCells();
+    const float3 cameraDelta =
+        (cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow);
+    const float4 past = float4(RadiaTranslucencyPositionAt(cell, float3(0.5, 0.5, 0.5)) + cameraDelta, 1.0);
+    // 볼륨은 화면을 흔든 채로 만들므로 지난 프레임도 흔든 행렬로 옮긴다.
+    const float4 clip = mul(past, prevTranslatedWorldToClip);
+    const float2 uv = clip.xy / clip.w * float2(0.5, -0.5) + 0.5;
+    const float slice = RadiaTranslucencySliceOf(mul(past, prevTranslatedWorldToView).z);
+    RadiaTranslucencyLight history;
+    history.average = float3(0.0, 0.0, 0.0);
+    history.moment = float3(0.0, 0.0, 0.0);
+    history.valid = 0.0;
+    if (clip.w > 0.0 && all(uv >= 0.0) && all(uv <= 1.0) && slice < float(cells.z)) {
+        const float2 at = uv * renderSize / float(RadiaTranslucencyRoot.translucencyControl.x);
+        history = SampleRadiaTranslucency(radiaPreviousTranslucency, radiaPreviousTranslucencySampler,
+                                          float3(at, slice), cells);
+    }
+
+    return history;
+}
+
+[numthreads(8, 8, 1)]
+void RadiaTranslucencyTemporalCompute(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    if (RadiaTranslucencyInGrid(dispatchThreadId.xy)) {
+        const uint3 cell = RadiaTranslucencyCellOf(dispatchThreadId.xy, RadiaTranslucencyCells());
+        RadiaTranslucencyLight light = LoadRadiaTranslucency(cell);
+        if (RadiaTranslucencyHas(RadiaTranslucencyFlagHistory)) {
+            const RadiaTranslucencyLight history = ReadRadiaTranslucencyHistory(cell);
+            if (history.valid > 0.0) {
+                const float weight = light.valid > 0.0 ? RadiaTranslucencyRoot.translucencyTrace.w : 1.0;
+                light.average = lerp(light.average, history.average, weight);
+                light.moment = lerp(light.moment, history.moment, weight);
+                light.valid = 1.0;
+            }
+        }
+
+        StoreRadiaTranslucency(cell, light.average, light.moment, light.valid);
+    }
+}

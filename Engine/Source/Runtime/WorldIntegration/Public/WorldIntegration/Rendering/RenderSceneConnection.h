@@ -471,8 +471,8 @@ private:
     // 세운다). 오류: arena 할당 실패.
     Result<Span<const render::RenderMaterialUpdate>>
     BuildMaterialUpdates(FrameArena& arena) noexcept;
-    // 이번 BuildFrame에 실은 SVT 추가의 소스 참조를 더한다(BuildFrame 성공 직전 — 제출 전).
-    void NoteSparseVolumeTextureAddsSent() noexcept;
+    // 이번 BuildFrame에 실은 메시·SVT 추가의 소스 참조를 더한다(BuildFrame 성공 직전 — 제출 전).
+    void NoteStreamedAddsSent() noexcept;
     // --- 새 판(Docs/Design/RocksStrata 49.4절) ---
     // 준비된 새 판을 보이는 판으로 바꾸고, 다시 보낼 머티리얼·광원·SVT에 표시를 남긴다(BuildFrame
     // 시작 — 월드 Prepare 전).

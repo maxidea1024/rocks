@@ -73,6 +73,8 @@ struct FakeResources final : public RenderSceneResources {
         // SVT 상태와 렌더러에 간·거부된 추가 수다(48.9절 10 — Ready면 svtDesc를 준다).
         SparseVolumeTextureRenderState svtState = SparseVolumeTextureRenderState::Loading;
         int32 svtAddsSent = 0;
+        int32 meshAddsSent = 0;
+        int32 meshAddsUnsent = 0;
         int32 svtAddsUnsent = 0;
         graphics::TextureDimension dimension = graphics::TextureDimension::TextureCube;
         // 쿠킹 mip 수와 건너뛴 선택 mip 수다(GPU mip 수 = 차).
@@ -117,6 +119,14 @@ struct FakeResources final : public RenderSceneResources {
 
     void ReleaseMesh(const RenderMeshKey& mesh) noexcept override {
         Release(mesh.asset);
+    }
+
+    void NoteMeshAddSent(const RenderMeshKey& mesh) noexcept override {
+        ++Ensure(mesh.asset).meshAddsSent;
+    }
+
+    void NoteMeshAddUnsent(const RenderMeshKey& mesh) noexcept override {
+        ++Ensure(mesh.asset).meshAddsUnsent;
     }
 
     bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept override {

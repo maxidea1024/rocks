@@ -36,12 +36,19 @@ inline constexpr StringView MeshVertexInputNames[] = {
 // Docs/Design/MaterialSystem 8.4절 개정 143·Renderer 45장). 렌더러가 같은 이름으로 정점 입력 타입을
 // 등록한다(TNR1b).
 inline constexpr StringView TerrainVertexInputName = "Terrain";
-// Plume 입자 정점 입력 타입 이름이다(UE bUsedWithNiagaraSprites·Ribbons·MeshParticles —
-// Docs/Design/MaterialSystem 8.4절 개정 127·160). 머티리얼을 Hard로 참조하는 Plume 에셋이 렌더러
-// 종류마다 이 이름을 VertexInputType 태그로 낸다. 정점 입력 타입 등록은 Plume이 한다(PU6).
+// 입자 sprite 정점 입력 타입 이름이다(UE bUsedWithNiagaraSprites·bUsedWithParticleSprites — sprite
+// 정점 팩토리, Docs/Design/Renderer 53.13절 FU13). 렌더러가 같은 이름으로 정점 입력 타입을
+// 등록한다.
 inline constexpr StringView PlumeSpriteVertexInputName = "PlumeSprite";
+// 입자 ribbon 정점 입력 타입 이름이다(UE bUsedWithNiagaraRibbons·bUsedWithBeamTrails — ribbon 정점
+// 팩토리, Docs/Design/Renderer 53.13b절 FU13b).
 inline constexpr StringView PlumeRibbonVertexInputName = "PlumeRibbon";
+// 입자 mesh 정점 입력 타입 이름이다(UE bUsedWithNiagaraMeshParticles·bUsedWithMeshParticles — mesh
+// 입자 정점 팩토리, Docs/Design/Renderer 53.13c절 FU13c).
 inline constexpr StringView PlumeMeshVertexInputName = "PlumeMesh";
+// Polyte 정점 입력 타입 이름이다(UE bUsedWithNanite, Docs/Design/Polyte 6.2.3절). 사람이 고르지
+// 않는다: 대상 profile이 Polyte를 켜면 쿠커가 StaticMesh를 쓰는 머티리얼에 더한다.
+inline constexpr StringView PolyteVertexInputName = "Polyte";
 
 ROCKS_STRUCT()
 struct VertexInputUsage {

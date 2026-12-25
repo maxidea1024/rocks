@@ -40,7 +40,8 @@ float4 ReflectionEnvironmentToonPixel(float4 svPosition : SV_Position) : SV_Targ
         DeferredSkyLighting(decoded.lit.shading, decoded.gbuffer.normal, decoded.cameraVector,
                             saturate(decoded.surface.roughness), decoded.gbuffer.ambientOcclusion, decoded.screenAo,
                             decoded.position, svPosition, viewDepth, ssr);
-    const float3 voxelDiffuse = ForwardVoxelIndirectDiffuse(
-        decoded.lit.shading.diffuseColor * SkyLightingDiffuseScale(decoded.lit.shading), svPosition);
-    return float4((LightingSplitSum(sky) + voxelDiffuse) * preExposure, 0.0);
+    const float3 indirectDiffuse =
+        ScreenIndirectDiffuse(decoded.lit.shading, decoded.gbuffer.normal, decoded.cameraVector,
+                              saturate(decoded.surface.roughness), decoded.gbuffer.ambientOcclusion, svPosition);
+    return float4((LightingSplitSum(sky) + indirectDiffuse) * preExposure, 0.0);
 }

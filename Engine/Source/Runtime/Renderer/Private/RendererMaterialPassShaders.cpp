@@ -24,10 +24,38 @@ RendererGpu::ChooseMaterialPassShaders(const graphics::DeviceFeatures& features,
 
         break;
     case MeshPass::MaterialVelocity:
-        // 머티리얼 velocity(53.5절 FU5)도 머티리얼 depth와 같은 규칙으로 뺀다.
+    case MeshPass::MotionVectorOffset:
+        // 머티리얼 velocity(53.5절 FU5·54.7절 TS5b)도 머티리얼 depth와 같은 규칙으로 뺀다.
         if (passes.hasVelocity && (!selection.gbuffer || selection.layered ||
                                    GBufferDrawFailure(passes, true, features) == 0)) {
             choice.shaders = &passes.velocity;
+        }
+
+        break;
+    case MeshPass::TranslucentVelocity:
+        choice.shaders = passes.hasVelocity ? &passes.velocity : nullptr;
+        break;
+    case MeshPass::RadiaCardCapture:
+        if (passes.hasRadia) {
+            choice.shaders = &passes.radia;
+        } else if (!passes.radiaMissingReported) {
+            passes.radiaMissingReported = true;
+            Log::Warning(LogRenderer,
+                         "Render material {Index}:{Generation} has no Radia card capture "
+                         "shaders (recook it); the Radia scene has no surface where it is used",
+                         owner.id.slot.index, owner.id.slot.generation);
+        }
+
+        break;
+    case MeshPass::RadiaFrontLayer:
+        if (passes.hasFrontLayer) {
+            choice.shaders = &passes.frontLayer;
+        } else if (!passes.frontLayerMissingReported) {
+            passes.frontLayerMissingReported = true;
+            Log::Warning(LogRenderer,
+                         "Render material {Index}:{Generation} has no Radia front layer "
+                         "shaders (recook it); it reflects only the indirect lighting probes",
+                         owner.id.slot.index, owner.id.slot.generation);
         }
 
         break;

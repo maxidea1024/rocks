@@ -414,17 +414,44 @@ private:
             }
         }
 
-        return AddImpliedStaticMeshInput();
+        if (auto added = AddImpliedStaticMeshInput(); !added) {
+            return added;
+        }
+
+        return AddImpliedPolyteInput();
     }
 
-    // 스킨 입력이 있으면 기본 StaticMesh 입력을 더한다(8.4절 개정 126 — UE LocalVertexFactory skin
-    // cache passthrough, 렌더러가 스킨 pass 전에 기본 pass 완전성을 본다). 최종 목록에서 판정한다.
+    // Polyte를 켠 대상은 정적 메시에 쓰는 머티리얼마다 Polyte 판을
+    // 더한다(Docs/Design/Polyte 6.2.3절). 어느 메시가 Polyte인지는 메시 설정이라, 머티리얼은 메시를
+    // 묻지 않고 늘 준비한다.
+    Result<void> AddImpliedPolyteInput() noexcept {
+        if (context_.profile == nullptr || !context_.profile->polyte) {
+            return Result<void>::Success();
+        }
+
+        const uint64 staticMesh = shader::ShaderTypeNameHash(material::StaticMeshVertexInputName);
+        for (const uint64 id : bundles.vertexInputTypes) {
+            if (id == staticMesh) {
+                return AddVertexInput(shader::ShaderTypeNameHash(material::PolyteVertexInputName));
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 스킨이나 입자 입력이 있으면 기본 StaticMesh 입력을 더한다(8.4절 개정 126·167 — UE
+    // LocalVertexFactory skin cache passthrough, 렌더러가 그 pass를 열기 전에 기본 pass 완전성을
+    // 본다). 최종 목록에서 판정한다.
     Result<void> AddImpliedStaticMeshInput() noexcept {
         const uint64 skinned = shader::ShaderTypeNameHash(material::SkinnedMeshVertexInputName);
         const uint64 morph = shader::ShaderTypeNameHash(material::SkinnedMeshMorphVertexInputName);
         const uint64 cloth = shader::ShaderTypeNameHash(material::SkinnedMeshClothVertexInputName);
+        const uint64 sprite = shader::ShaderTypeNameHash(material::PlumeSpriteVertexInputName);
+        const uint64 ribbon = shader::ShaderTypeNameHash(material::PlumeRibbonVertexInputName);
+        const uint64 mesh = shader::ShaderTypeNameHash(material::PlumeMeshVertexInputName);
         for (const uint64 id : bundles.vertexInputTypes) {
-            if (id == skinned || id == morph || id == cloth) {
+            if (id == skinned || id == morph || id == cloth || id == sprite || id == ribbon ||
+                id == mesh) {
                 return AddVertexInput(
                     shader::ShaderTypeNameHash(material::StaticMeshVertexInputName));
             }

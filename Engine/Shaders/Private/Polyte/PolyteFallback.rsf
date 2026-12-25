@@ -1,0 +1,102 @@
+// 보통 메시로 그린 인스턴스의 픽셀에 이유의 색을 칠한다(엔진 셰이더 타입 PolyteFallbackVertex·PolyteFallbackPixel —
+// Docs/Design/Polyte 6.5.2절). 인스턴스 하나가 경계 상자 하나다. PS는 장면 깊이에서 되찾은 자리가 상자 안인 픽셀만
+// 칠하므로 상자의 어느 면이 그리는지는 상관없다. 출력은 sRGB 부호 값이다.
+//
+// root 상수는 PolyteVisualize.rsf와 같은 PolyteVisualize이고 polyteVisualizeDepth와 polyteVisualizeTarget.xyz를
+// 쓴다. z가 0이면 Polyte가 그린 것이 없고, 그때 visibility는 빈 1×1 텍스처라 읽지 않는다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteFallbackParameters.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteVisualizeConstants.rsh"
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+#include "/Engine/Private/Polyte/PolyteTransform.rsh"
+#include "/Engine/Private/Polyte/PolyteVisibility.rsh"
+
+// 상자를 키우는 비율과 world 길이(cm)다. 두께가 없는 메시도 상자 안에 든다.
+static const float PolyteFallbackBoxScale = 1.01;
+static const float PolyteFallbackBoxPad = 1.0;
+// 원래 색 위에 섞는 이유 색의 비율이다.
+static const float PolyteFallbackTint = 0.65;
+// 면 하나의 두 삼각형이 쓰는 모서리다. bit 0과 1이 면 안의 두 축이다.
+static const uint PolyteFallbackCorners[6] = {0u, 1u, 2u, 2u, 1u, 3u};
+
+float4x4 LoadPolyteFallbackMatrix(uint first) {
+    return float4x4(polyteFallbackCamera[first], polyteFallbackCamera[first + 1u], polyteFallbackCamera[first + 2u],
+                    polyteFallbackCamera[first + 3u]);
+}
+
+PolyteTransform LoadPolyteFallbackTransform(uint row) {
+    return MakePolyteTransform(row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4,
+                               polyteFallbackCamera[PolyteFallbackCameraHigh].xyz,
+                               polyteFallbackCamera[PolyteFallbackCameraLow].xyz,
+                               LoadPolyteFallbackMatrix(PolyteFallbackClip));
+}
+
+// local 축이 world에서 가는 방향이다.
+float3x3 PolyteFallbackAxes(PolyteTransform transform) {
+    return float3x3(transform.column0.x, transform.column1.x, transform.column2.x, transform.column0.y,
+                    transform.column1.y, transform.column2.y, transform.column0.z, transform.column1.z,
+                    transform.column2.z);
+}
+
+// 키운 상자의 local 반 크기다. 축의 배율이 0에 가까우면 상자를 그리지 않으므로 나누기만 막는다.
+float3 PolyteFallbackExtent(uint row, float3x3 axes) {
+    const float3 scale = float3(length(axes[0]), length(axes[1]), length(axes[2]));
+    return polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneBoundsExtentFloat4].xyz * PolyteFallbackBoxScale +
+           PolyteFallbackBoxPad / max(scale, 1.0e-6);
+}
+
+// translated world 자리가 인스턴스의 상자 안인가다.
+bool IsInsidePolyteFallbackBox(uint row, float3 translated) {
+    const PolyteTransform transform = LoadPolyteFallbackTransform(row);
+    const float3 offset = translated - transform.offsetHigh + transform.cameraLow -
+                          float3(transform.column0.w, transform.column1.w, transform.column2.w);
+    const float3x3 axes = PolyteFallbackAxes(transform);
+    const float3 normalX = cross(axes[1], axes[2]);
+    const float volume = dot(axes[0], normalX);
+    const float3 local =
+        float3(dot(offset, normalX), dot(offset, cross(axes[2], axes[0])), dot(offset, cross(axes[0], axes[1])));
+    const float3 center = polyteScene[row * GpuSceneInstanceFloat4Count + GpuSceneBoundsCenterFloat4].xyz;
+    // 납작하게 눌린 인스턴스(volume 0)는 나누지 않고 견준다.
+    return volume != 0.0 && all(abs(local - center * volume) <= PolyteFallbackExtent(row, axes) * abs(volume));
+}
+
+void PolyteFallbackVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID,
+                          out float4 position : SV_Position, out nointerpolation uint2 box : TEXCOORD0) {
+    const uint place = instanceId * PolyteFallbackBoxWords;
+    box = uint2(polyteFallbackBoxes[place], polyteFallbackBoxes[place + 1u]);
+    const uint face = vertexId / 6u;
+    const uint corner = PolyteFallbackCorners[vertexId % 6u];
+    const uint axis = face >> 1u;
+    float3 side = 0.0;
+    side[axis] = (face & 1u) != 0u ? 1.0 : -1.0;
+    side[(axis + 1u) % 3u] = (corner & 1u) != 0u ? 1.0 : -1.0;
+    side[(axis + 2u) % 3u] = (corner & 2u) != 0u ? 1.0 : -1.0;
+    const PolyteTransform transform = LoadPolyteFallbackTransform(box.x);
+    const float3 local = polyteScene[box.x * GpuSceneInstanceFloat4Count + GpuSceneBoundsCenterFloat4].xyz +
+                         PolyteFallbackExtent(box.x, PolyteFallbackAxes(transform)) * side;
+    position = PolyteClipPosition(transform, local);
+}
+
+float4 PolyteFallbackPixel(float4 position : SV_Position, nointerpolation uint2 box : TEXCOORD0) : SV_Target0 {
+    const uint4 rect = PolyteVisualize.polyteVisualizeDepth;
+    const float2 size = float2(rect.zw);
+    const uint2 pixel =
+        min(uint2(position.xy * size / float2(PolyteVisualize.polyteVisualizeTarget.xy)), rect.zw - 1u);
+    const float depth = polyteSceneDepth.Load(int3(rect.xy + pixel, 0));
+    bool polyte = false;
+    if (PolyteVisualize.polyteVisualizeTarget.z != 0u) {
+        const PolyteSurface surface = DecodePolyteSurface(polyteVisibilityRead.Load(int3(pixel, 0)));
+        polyte = surface.covered && !IsPolyteSurfaceHidden(surface, depth);
+    }
+
+    const float2 ndc = ((float2(pixel) + 0.5) / size * 2.0 - 1.0) * float2(1.0, -1.0);
+    const float4 translated = mul(float4(ndc, depth, 1.0), LoadPolyteFallbackMatrix(PolyteFallbackInverseClip));
+    // 깊이 0은 하늘이다.
+    if (depth <= 0.0 || polyte || !IsInsidePolyteFallbackBox(box.x, translated.xyz / translated.w)) {
+        discard;
+    }
+
+    const float4 scene = polyteSceneColor.Load(int3(position.xy, 0));
+    const float3 color = float3((uint3(box.yyy) >> uint3(0u, 8u, 16u)) & 0xFFu) / 255.0;
+    return float4(lerp(scene.rgb, color, PolyteFallbackTint), scene.a);
+}

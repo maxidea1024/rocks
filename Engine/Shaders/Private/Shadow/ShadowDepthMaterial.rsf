@@ -18,5 +18,5 @@ VertexInputVaryings ShadowDepthVertex(VertexInputAttributes input, uint instance
 void ShadowDepthPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace, out float depth : SV_Depth) {
     const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
     MeshPassClipMask(inputs);
-    depth = ShadowDepthValue(varyings.translatedWorldPosition);
+    depth = ShadowDepthValue(varyings.translatedWorldPosition.xyz);
 }

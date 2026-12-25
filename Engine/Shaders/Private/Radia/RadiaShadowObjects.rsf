@@ -1,0 +1,58 @@
+// 거리장 객체가 걸치는 타일 묶음을 적는다(엔진 셰이더 타입 RadiaShadowObjectsCompute — Docs/Design/Renderer 37.5i절
+// 4, UE CullDistanceFieldObjectsForLightCS). 객체와 격자의 짝마다 thread 하나다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaShadowGridParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaShadowGridConstants.rsh"
+#include "/Engine/Private/DistanceField/DistanceFieldObjectBounds.rsh"
+#include "/Engine/Private/Radia/RadiaShadowGrid.rsh"
+
+// 그림자를 드리우고 첫 view에서 그리기 거리 안에 있는가다.
+bool RadiaShadowCasts(uint object) {
+    const DistanceFieldObjectBounds bounds = LoadDistanceFieldObjectBounds(object);
+    const float3 toObject = (bounds.centerHigh - radiaLightingViews.Load(RadiaLightingViewCameraHigh).xyz) +
+                            (bounds.centerLow - radiaLightingViews.Load(RadiaLightingViewCameraLow).xyz);
+    const float2 range =
+        distanceFieldObjects.Load(object * DistanceFieldObjectFloat4Count + DistanceFieldObjectDrawDistance).xy;
+    const float distanceSquared = dot(toObject, toObject);
+    return (bounds.flags & DistanceFieldObjectCastShadow) != 0u && distanceSquared >= range.x &&
+           distanceSquared <= range.y;
+}
+
+[numthreads(64, 1, 1)]
+void RadiaShadowObjectsCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint4 control = RadiaShadowRoot.shadowControl;
+    const uint pair = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    const uint object = pair / control.y;
+    const uint gridIndex = pair % control.y;
+    if (object < control.x && RadiaShadowCasts(object)) {
+        const RadiaShadowGrid grid = LoadRadiaShadowGrid(control.z, gridIndex);
+        const RadiaShadowBox box = LoadRadiaShadowBox(grid, object);
+        const float reach = grid.radius * (1.0 + RadiaShadowSlack);
+        // 가장 낮은 표면보다 아래에 있는 객체는 아무것도 가리지 않는다. 광원 쪽으로는 끝이 없다.
+        if (all(abs(box.center.xy) - box.halfSize.xy <= reach) && box.center.z + box.halfSize.z >= -reach) {
+            const float blockSize = RadiaShadowTileSize(grid) * float(RadiaShadowBlockTiles);
+            const float lastBlock = float(grid.tilesPerSide / RadiaShadowBlockTiles - 1u);
+            const uint2 first =
+                uint2(clamp(floor((box.center.xy - box.halfSize.xy + 2.0 * grid.radius - reach) / blockSize), 0.0,
+                            lastBlock));
+            const uint2 last =
+                uint2(clamp(floor((box.center.xy + box.halfSize.xy + reach) / blockSize), 0.0, lastBlock));
+            const uint2 size = last - first + 1u;
+            const uint count = size.x * size.y;
+            [loop]
+            for (uint index = 0u; index < count; ++index) {
+                const uint2 block = first + uint2(index % size.x, index / size.x);
+                if (RadiaShadowTilesTouch(grid, box, block * RadiaShadowBlockTiles, RadiaShadowBlockTiles)) {
+                    uint slot = 0u;
+                    radiaShadowState.InterlockedAdd(RadiaShadowStateBlocks * 4u, 1u, slot);
+                    if (slot < control.w) {
+                        const uint place =
+                            (gridIndex << RadiaShadowBlockGridShift) | (block.y << RadiaShadowBlockYShift) | block.x;
+                        radiaShadowBlocks.Store2(slot * RadiaShadowBlockUints * 4u, uint2(object, place));
+                    }
+                }
+            }
+        }
+    }
+}

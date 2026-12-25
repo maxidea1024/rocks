@@ -29,6 +29,8 @@ struct FlatPixel {
     // [−π, π]다.
     float angle = 0.0f;
     float depth = 0.0f;
+    // 렌즈 왜곡으로 고른 픽셀이 이웃과의 경계에 아주 가까운가다(장치마다 갈릴 수 있다).
+    bool edge = false;
 };
 
 struct FlattenSource {
@@ -38,6 +40,8 @@ struct FlattenSource {
     rocks::Vec4 depthTransform;
     rocks::Mat4d clipToPrevClip = rocks::Mat4d::Identity();
     const rocks::render::MotionBlurPlan* plan = nullptr;
+    // 색이 렌즈 왜곡한 화면이면 그 LUT다(54.8절 TS5c). 아니면 null이다.
+    const Image* lut = nullptr;
 };
 
 FlatPixel FlattenReference(const FlattenSource& source, rocks::int32 x, rocks::int32 y) noexcept;

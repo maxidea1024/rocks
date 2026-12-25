@@ -11,6 +11,7 @@
 #include <RenderData/PostSettings.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/PolyteVisualizeGpu.h>
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostConvolutionBloomGpu.h>
 #include <Renderer/PostCanvasText.h>
@@ -217,6 +218,15 @@ struct PostTemporalInputs {
     // 현재 → 이전 jitter 없는 clip 행렬(RenderViewResult::clipToPrevClip)과 jitter(render 픽셀)다.
     Mat4d clipToPrevClip = Mat4d::Identity();
     Vec2 jitter;
+    // 카메라 이동을 뺀 clipToPrevClip, view → clip 투영, 카메라 위치와 카메라 기준 세계 ↔ clip
+    // 행렬(UpscaleInputs 같은 이름 칸 — 엔진 super resolution만 읽는다)이다.
+    Mat4d rotationalClipToPrevClip = Mat4d::Identity();
+    Mat4d viewToClip = Mat4d::Identity();
+    // Deferred view의 GBuffer B다(가는 물체 판정이 shading model을 읽는다). Forward+는 null이다.
+    GraphTexture gbufferB{};
+    Vec3d cameraLocation;
+    Mat4d translatedWorldToClip = Mat4d::Identity();
+    Mat4d clipToTranslatedWorld = Mat4d::Identity();
     // 이력을 버리는가(RenderViewResult::historyReset)다.
     bool reset = true;
 };
@@ -254,6 +264,15 @@ struct PostMotionVisualizationInputs {
     // 이전 프레임의 PostChainOutputs::reprojectionColor와 그 크기다. null이면 지금 색을 쓴다.
     GraphTexture previousColor{};
     IntVec2 previousColorSize;
+};
+
+// Polyte 시각화 입력(Docs/Design/Polyte 6.5절)이다.
+struct PostPolyteVisualizationInputs {
+    // 연 것이어야 한다. frame의 그래프는 사슬의 그래프다.
+    const PolyteVisualizeGpu* pass = nullptr;
+    const SceneGpuFrame* frame = nullptr;
+    // color와 target·targetSize·targetFormat은 사슬이 채운다.
+    PolyteVisualizeInputs source;
 };
 
 struct PostChainInputs {
@@ -360,6 +379,20 @@ struct PostChainInputs {
     Vec2 tanHalfFov;
     float upscalerSharpness = 0.0f;
     GraphTexture preTranslucencyColor{};
+    // 업스케일러가 합성할 DOF 뒤 별도 반투명(54.3절 TS3 — UpscaleInputs와 같은 뜻)이다.
+    // temporalAdapter가 있는 view만 준다.
+    GraphTexture separateTranslucency{};
+    // 업스케일러가 하는 렌즈 왜곡(54.8절 TS5c — UpscaleInputs와 같은 뜻)이다. lut가 null이 아니면
+    // temporalAdapter가 있어야 하고 TAA 자리 뒤의 장면 색은 왜곡한 화면이다. 사슬이 motion blur의
+    // velocity와 AfterMotionBlur 분리 색을 거기에 맞춘다. 톤 매핑 뒤 단 가운데 깊이·velocity를 읽는
+    // 가시화와는 함께 쓰지 않는다(DistortsLensInUpscaler).
+    LensDistortionPlan lensDistortion;
+    GraphTexture lensDistortionLut{};
+    const LensDistortionShaders* lensDistortionShaders = nullptr;
+    // 업스케일러가 화면 대신 가시화(54.9절 TS5d)를 그리는가다. temporalAdapter가 엔진 super
+    // resolution인 view만 준다. bloom과 lens flare를 하지 않고, Overview면 톤 매핑 뒤에 칸 이름을
+    // 쓴다. motion blur는 부르는 쪽이 주지 않는다.
+    bool visualizeSuperResolution = false;
     // AfterMotionBlur 분리 색(28.4.2절 RS5c3 — sceneColor와 같은 extent·view 사각형, 1표본)이다.
     // null이면 없음이다. TAA나 motion blur가 있는 view만 받는다(그 뒤 새 텍스처에 합성 — history는
     // 그대로). 둘 다 없는 view에 주면 InvalidArgument다(렌더러가 AfterDOF 합성 뒤에 합성한다).
@@ -369,6 +402,8 @@ struct PostChainInputs {
     const PostMotionBlurInputs* motionBlur = nullptr;
     // 움직임 가시화(51.6.8절 PP3d·PP3e)다. null이면 둘 다 하지 않는다.
     const PostMotionVisualizationInputs* motionVisualization = nullptr;
+    // Polyte 시각화다. null이면 하지 않는다. gamma만 사슬도 그리지 않는다.
+    const PostPolyteVisualizationInputs* polyteVisualization = nullptr;
     // 렌즈·필름 텍스처와 셰이더(51.7절 PP4)다. null이면 텍스처나 셰이더가 필요한 효과(먼지 mask·
     // vignette 텍스처·film grain·lens flare)를 하지 않는다. 나머지는 settings->lens만으로 한다.
     const PostLensInputs* lens = nullptr;
@@ -383,8 +418,8 @@ struct PostChainInputs {
     // bloom 앞, tone map 대신, tone map 뒤 넷이다. gamma만 사슬은 부르지 않는다. tone map 자리의
     // 머티리얼이 있으면 크기가 같아도 마지막 단은 upscale이다.
     PostMaterialSource* materials = nullptr;
-    // AfterMotionBlur 합성이 장면 색 alpha를 그대로 두는가다(46.8절 HO5 — primitive alpha holdout
-    // view, UE bPassthroughAlpha).
+    // 별도 반투명과 AfterMotionBlur 합성이 장면 색 alpha를 그대로 두는가다(46.8절 HO5 — primitive
+    // alpha holdout view, UE bPassthroughAlpha).
     bool passthroughTranslucencyAlpha = false;
 };
 
@@ -394,6 +429,8 @@ enum class PostChainStage : uint8 {
     Tonemap,
     Fxaa,
     Smaa,
+    VisualizePolyte,
+    VisualizeSuperResolution,
     VisualizeMotionBlur,
     VisualizeDepthOfField,
     VisualizeColorGrading,
@@ -407,6 +444,9 @@ enum class PostChainStage : uint8 {
 struct PostChainStages {
     bool fxaa = false;
     bool smaa = false;
+    bool visualizePolyte = false;
+    // 칸 이름이 있는 Overview만 단이 있다.
+    bool visualizeSuperResolution = false;
     bool visualizeMotionBlur = false;
     bool visualizeDepthOfField = false;
     bool visualizeColorGrading = false;
@@ -421,16 +461,18 @@ struct PostChainStages {
 //   PostChainLastStage({}) == PostChainStage::Tonemap
 //   PostChainLastStage({.fxaa = true, .visualizeHdr = true}) == PostChainStage::VisualizeHdr
 constexpr PostChainStage PostChainLastStage(const PostChainStages& stages) noexcept {
-    return stages.upscale                  ? PostChainStage::Upscale
-           : stages.visualizeReprojection  ? PostChainStage::VisualizeReprojection
-           : stages.visualizeLocalExposure ? PostChainStage::VisualizeLocalExposure
-           : stages.visualizeHdr           ? PostChainStage::VisualizeHdr
-           : stages.visualizeColorGrading  ? PostChainStage::VisualizeColorGrading
-           : stages.visualizeDepthOfField  ? PostChainStage::VisualizeDepthOfField
-           : stages.visualizeMotionBlur    ? PostChainStage::VisualizeMotionBlur
-           : stages.smaa                   ? PostChainStage::Smaa
-           : stages.fxaa                   ? PostChainStage::Fxaa
-                                           : PostChainStage::Tonemap;
+    return stages.upscale                    ? PostChainStage::Upscale
+           : stages.visualizeReprojection    ? PostChainStage::VisualizeReprojection
+           : stages.visualizeLocalExposure   ? PostChainStage::VisualizeLocalExposure
+           : stages.visualizeHdr             ? PostChainStage::VisualizeHdr
+           : stages.visualizeColorGrading    ? PostChainStage::VisualizeColorGrading
+           : stages.visualizeDepthOfField    ? PostChainStage::VisualizeDepthOfField
+           : stages.visualizeMotionBlur      ? PostChainStage::VisualizeMotionBlur
+           : stages.visualizeSuperResolution ? PostChainStage::VisualizeSuperResolution
+           : stages.visualizePolyte          ? PostChainStage::VisualizePolyte
+           : stages.smaa                     ? PostChainStage::Smaa
+           : stages.fxaa                     ? PostChainStage::Fxaa
+                                             : PostChainStage::Tonemap;
 }
 
 // 사슬이 만든 중간 결과다(시험·진단 readback, 노출은 다음 프레임 이력으로 export한다).
@@ -527,6 +569,11 @@ struct PostChainOutputs {
     // motion blur 가시화·재투영 가시화(51.6.8절 PP3d·PP3e)도 같은 두 중간이다.
     GraphTexture visualizeMotionBlurPixels;
     GraphTexture visualizeMotionBlurLdr;
+    // Polyte 시각화도 같은 두 중간이다.
+    GraphTexture visualizePolytePixels;
+    GraphTexture visualizePolyteLdr;
+    GraphTexture visualizeSuperResolutionPixels;
+    GraphTexture visualizeSuperResolutionLdr;
     GraphTexture visualizeReprojectionPixels;
     GraphTexture visualizeReprojectionLdr;
     // 재투영 가시화가 읽은 지금 프레임 LDR(PostLdrFormat, reprojectionColorSize 원점 사각형)이다.

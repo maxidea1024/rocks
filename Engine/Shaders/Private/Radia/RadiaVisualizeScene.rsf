@@ -1,0 +1,198 @@
+// surface cache를 화면에 그리는 CS다(엔진 셰이더 타입 RadiaVisualizeSceneCompute — Docs/Design/Renderer 37.5j절 5, UE
+// LumenVisualize.usf). 픽셀마다 카메라 광선을 가까이는 객체마다의 거리장, 그 뒤는 전역 거리장으로 추적하고 맞은 자리를
+// surface cache에서 읽는다. 장면 색은 DistanceFieldVisualizeApply.rsf가 덮는다.
+//
+// root 상수 RadiaVisualizeSceneRoot: visualizeControl = (폭, 높이, 객체 수, 종류 RadiaVisualize*), visualizeOptions =
+// (1이면 고운 페이지부터, 지금 프레임 번호, 시간 누적에 셀 수 있는 수, 0), visualizeTrace = (객체마다의 거리장을 추적하는 거리, 전역 거리장까지
+// 추적하는 거리, atlas 한 변의 texel 수, atlas의 빛에 곱할 배율), visualizeFeedback = 되먹임의 자리(Radia/RadiaSurfaceFeedback.rsh의
+// control), visualizeFeedbackScale = (원하는 단계에 더하는 값, 0, 0, 0)이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaVisualizeSceneParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaVisualizeSceneConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SceneConstants.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/DistanceField/DistanceFieldObjectTrace.rsh"
+#include "/Engine/Private/DistanceField/DistanceFieldViewRay.rsh"
+#include "/Engine/Private/DistanceField/DistanceFieldVisualizeSky.rsh"
+#include "/Engine/Private/Radia/RadiaHitLighting.rsh"
+#include "/Engine/Private/Radia/RadiaSurfaceFeedback.rsh"
+#include "/Engine/Shared/RadiaLightingLayout.h"
+#include "/Engine/Shared/RadiaVisualizeLayout.h"
+
+#define RADIA_VISUALIZE_GROUP_SIDE 8u
+#define RADIA_VISUALIZE_GROUP_THREADS 64u
+// 묶음 하나의 객체 목록 크기다. 넘은 객체는 전역 거리장으로만 그린다.
+#define RADIA_VISUALIZE_OBJECTS 2048u
+
+// 카드가 없는 곳과, 카드는 있는데 읽지 못한 곳의 색이다.
+static const float3 RadiaVisualizeNoCards = float3(1.0, 1.0, 0.0);
+static const float3 RadiaVisualizeNoSample = float3(1.0, 0.0, 1.0);
+// 이만큼의 프레임이 지난 페이지가 가장 파랗다.
+static const float RadiaVisualizeOldestUpdate = 8.0;
+
+groupshared uint groupObjectCount;
+groupshared uint groupObjects[RADIA_VISUALIZE_OBJECTS];
+
+uint RadiaVisualizeEncoding(uint mode) {
+    uint encoding = RadiaSurfaceLinear;
+    if (mode == RadiaVisualizeAlbedo) {
+        encoding = RadiaSurfaceAlbedo;
+    } else if (mode == RadiaVisualizeNormals) {
+        encoding = RadiaSurfaceNormal;
+    } else if (mode == RadiaVisualizeCardWeights) {
+        encoding = RadiaSurfaceCardColor;
+    }
+
+    return encoding;
+}
+
+// 페이지를 마지막으로 비춘 때의 색이다: 이번이면 흰색, 오래될수록 빨강에서 파랑이다. 비춘 적이 없으면 검정이다.
+// column은 갱신 표에서 그 프레임이 있는 칸이다.
+float3 RadiaVisualizeUpdate(uint cardPage, uint column) {
+    const uint lit = radiaPageUpdateList.Load((cardPage * RadiaPageUpdateUints + column) * 4u);
+    const uint age = RadiaVisualizeSceneRoot.visualizeOptions.y - lit;
+    float3 color = float3(0.0, 0.0, 0.0);
+    if (lit != 0u) {
+        const float old = saturate((float(age) - 1.0) / (RadiaVisualizeOldestUpdate - 1.0));
+        color = lerp(float3(1.0, 0.0, 0.0), float3(0.0, 0.0, 1.0), old);
+        if (age == 0u) {
+            color = float3(1.0, 1.0, 1.0);
+        }
+    }
+
+    return color;
+}
+
+// 간접광의 시간 누적에 센 수다: 상한이면 흰색, 이력이 없으면 검정이다.
+float3 RadiaVisualizeHistory(uint cardPage) {
+    const uint counted = radiaPageUpdateList.Load((cardPage * RadiaPageUpdateUints + RadiaPageIndirectCount) * 4u);
+    return (float(counted >> RadiaPageHistoryShift) / float(RadiaVisualizeSceneRoot.visualizeOptions.z)).xxx;
+}
+
+float3 RadiaVisualizeSurface(uint mode, RadiaSurfaceSum sum, float3 normal, float fade) {
+    const float3 value = RadiaSurfaceValue(sum);
+    float3 color = value;
+    if (mode == RadiaVisualizeGeometryNormals) {
+        color = normal * 0.5 + 0.5;
+    } else if (sum.weight <= 0.0) {
+        color = float3(0.0, 0.0, 0.0);
+        if (mode == RadiaVisualizeSurfaceCache) {
+            color = sum.hasCards ? RadiaVisualizeNoSample : RadiaVisualizeNoCards;
+        }
+    } else if (mode == RadiaVisualizeNormals) {
+        color = value / max(length(value), 1.0e-6) * 0.5 + 0.5;
+    } else if (mode == RadiaVisualizeDirectLightingUpdates) {
+        color = RadiaVisualizeUpdate(sum.cardPage, RadiaPageDirectFrame);
+    } else if (mode == RadiaVisualizeIndirectLightingUpdates) {
+        color = RadiaVisualizeUpdate(sum.cardPage, RadiaPageIndirectFrame);
+    } else if (mode == RadiaVisualizeRadiosityFrames) {
+        color = RadiaVisualizeHistory(sum.cardPage);
+    } else if (mode != RadiaVisualizeAlbedo && mode != RadiaVisualizeCardWeights) {
+        color = value * (RadiaVisualizeSceneRoot.visualizeTrace.w * preExposure * fade);
+    }
+
+    return color;
+}
+
+[numthreads(8, 8, 1)]
+void RadiaVisualizeSceneCompute(uint3 groupId : SV_GroupID, uint3 threadId : SV_DispatchThreadID,
+                                uint threadIndex : SV_GroupIndex) {
+    if (threadIndex == 0u) {
+        groupObjectCount = 0u;
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    const float meshRange = RadiaVisualizeSceneRoot.visualizeTrace.x;
+    const DistanceFieldViewBeam beam = MakeDistanceFieldViewBeam(
+        float2(groupId.xy * RADIA_VISUALIZE_GROUP_SIDE), float(RADIA_VISUALIZE_GROUP_SIDE));
+    // 객체마다의 거리장을 추적하지 않으면 고르지 않는다.
+    const uint objectCount = meshRange > 0.0 ? RadiaVisualizeSceneRoot.visualizeControl.z : 0u;
+    [loop]
+    for (uint candidate = threadIndex; candidate < objectCount; candidate += RADIA_VISUALIZE_GROUP_THREADS) {
+        const DistanceFieldObjectBounds bounds = LoadDistanceFieldObjectBounds(candidate);
+        const float3 center = (bounds.centerHigh - cameraPositionHigh) + (bounds.centerLow - cameraPositionLow);
+        if ((bounds.flags & DistanceFieldObjectVisible) != 0u &&
+            length(center - beam.start) - bounds.radius < meshRange + beam.startRadius &&
+            DistanceFieldViewBeamTouches(beam, center, bounds.radius)) {
+            uint slot = 0u;
+            InterlockedAdd(groupObjectCount, 1u, slot);
+            if (slot < RADIA_VISUALIZE_OBJECTS) {
+                groupObjects[slot] = candidate;
+            }
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    if (all(threadId.xy < RadiaVisualizeSceneRoot.visualizeControl.xy)) {
+        const DistanceFieldViewRay view = MakeDistanceFieldViewRay(float2(threadId.xy) + 0.5);
+        const uint count = min(groupObjectCount, RADIA_VISUALIZE_OBJECTS);
+        float nearest = meshRange;
+        uint nearestObject = 0u;
+        bool found = false;
+        [loop]
+        for (uint index = 0u; index < count; ++index) {
+            const uint number = groupObjects[index];
+            const DistanceFieldObject object = LoadDistanceFieldObject(number);
+            const float3 start =
+                DistanceFieldRelativePosition(object, cameraPositionHigh, cameraPositionLow + view.start);
+            const DistanceFieldObjectHit hit = TraceDistanceFieldObject(object, start, view.direction, nearest);
+            if (hit.found && hit.distanceAlong < nearest) {
+                nearest = hit.distanceAlong;
+                nearestObject = number;
+                found = true;
+            }
+        }
+
+        const uint mode = RadiaVisualizeSceneRoot.visualizeControl.w;
+        RadiaSurfaceSampling sampling;
+        sampling.bias = RadiaMeshHitBias;
+        sampling.encoding = RadiaVisualizeEncoding(mode);
+        sampling.finest = RadiaVisualizeSceneRoot.visualizeOptions.x != 0u;
+        sampling.atlasSize = RadiaVisualizeSceneRoot.visualizeTrace.z;
+        uint4 objects = GlobalDistanceFieldNoObject.xxxx;
+        float3 normal = float3(0.0, 0.0, 1.0);
+        float fade = 1.0;
+        if (found) {
+            const DistanceFieldObject object = LoadDistanceFieldObject(nearestObject);
+            const float3 start =
+                DistanceFieldRelativePosition(object, cameraPositionHigh, cameraPositionLow + view.start);
+            normal = DistanceFieldObjectHitNormal(object, start + view.direction * nearest);
+            objects = RadiaMeshHitObjects(object.sceneRow);
+        } else {
+            const GlobalDistanceFieldRay ray = MakeGlobalDistanceFieldRay(
+                view.start, view.direction, meshRange, RadiaVisualizeSceneRoot.visualizeTrace.y);
+            const GlobalDistanceFieldHit hit = TraceGlobalDistanceField(ray);
+            if (hit.found) {
+                found = true;
+                nearest = hit.distanceAlong;
+                const float3 reached = view.start + view.direction * nearest;
+                normal = GlobalDistanceFieldNormal(reached, hit.clipmap);
+                objects = RadiaGlobalHitObjects(reached, normal, hit.clipmap);
+                sampling.bias = RadiaGlobalHitBias(hit.clipmap);
+                fade = RadiaGlobalHitFade(ray, hit);
+            }
+        }
+
+        float3 color = float3(0.0, 0.0, 0.0);
+        if (found) {
+            const RadiaSurfaceSum sum =
+                SampleRadiaObjects(objects, view.start + view.direction * nearest, normal, sampling);
+            color = RadiaVisualizeSurface(mode, sum, normal, fade);
+            if (RadiaWritesFeedback(threadId.xy, RadiaVisualizeSceneRoot.visualizeFeedback)) {
+                // 픽셀의 원뿔이 맞은 자리에서 덮는 반지름이다.
+                const DistanceFieldViewRay side = MakeDistanceFieldViewRay(float2(threadId.xy) + float2(1.5, 0.5));
+                const float radius =
+                    length((side.start - view.start) + (side.direction - view.direction) * nearest);
+                WriteRadiaFeedback(threadId.xy, RadiaVisualizeSceneRoot.visualizeFeedback, sum, radius,
+                                   RadiaVisualizeSceneRoot.visualizeFeedbackScale.x);
+            }
+        } else if (mode == RadiaVisualizeScene || mode == RadiaVisualizeSurfaceCache ||
+                   mode == RadiaVisualizeDirectLighting || mode == RadiaVisualizeIndirectLighting) {
+            color = DistanceFieldVisualizeMiss(view.direction);
+        }
+
+        radiaVisualizeOutput[threadId.xy] = float4(color, 0.0);
+    }
+}

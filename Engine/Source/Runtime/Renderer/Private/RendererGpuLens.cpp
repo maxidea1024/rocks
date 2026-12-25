@@ -122,4 +122,57 @@ RendererGpu::PrepareLensDistortion(RenderGraph& graph, PipelineCache& cache,
     return ResultType::Success(distortion);
 }
 
+Result<RendererGpu::TracedHistory> RendererGpu::StraightenHistory(RenderGraph& graph,
+                                                                  PipelineCache& cache,
+                                                                  const TemporalHistoryEntry& entry,
+                                                                  GraphTexture imported) noexcept {
+    using ResultType = Result<TracedHistory>;
+    TracedHistory history{imported, entry.size, entry.rectMin, entry.rectSize};
+    if (!entry.distortion.enabled) {
+        return ResultType::Success(history);
+    }
+
+    if (!lensDistortion_.IsOpen()) {
+        history.color = GraphTexture{};
+        return ResultType::Success(history);
+    }
+
+    auto lut = AddLensDistortionLutPass(graph, cache, *shaders_, lensDistortion_, entry.distortion);
+    if (!lut) {
+        return ResultType::Failure(lut.Error());
+    }
+
+    LensWarpInputs warp;
+    warp.color = imported;
+    warp.extent = entry.size;
+    warp.rectMin = entry.rectMin;
+    warp.rectSize = entry.rectSize;
+    warp.lut = lut.Value();
+    warp.lutSize = entry.distortion.lutSize;
+    warp.straighten = true;
+    auto straight = AddLensWarpPass(graph, cache, *shaders_, lensDistortion_, warp);
+    if (!straight) {
+        return ResultType::Failure(straight.Error());
+    }
+
+    history = TracedHistory{straight.Value(), entry.rectSize, IntVec2(0, 0), entry.rectSize};
+    return ResultType::Success(history);
+}
+
+Result<RendererGpu::TracedHistory>
+RendererGpu::TraceTemporalHistory(RenderGraph& graph, PipelineCache& cache,
+                                  const TemporalHistoryEntry& entry,
+                                  GraphTexture& imported) noexcept {
+    if (imported.IsNull()) {
+        auto history = graph.ImportTexture(entry.handle, "PostTemporalHistory");
+        if (!history) {
+            return Result<TracedHistory>::Failure(history.Error());
+        }
+
+        imported = history.Value();
+    }
+
+    return StraightenHistory(graph, cache, entry, imported);
+}
+
 } // namespace rocks::render

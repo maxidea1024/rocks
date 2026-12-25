@@ -1,6 +1,6 @@
 // 굽기 LOD 빌드와 LOD 공유 UV 대조 시험이다(Docs/Design/Ignis 14.8.4·14.8.7절 IG3d): 쿠킹과 같은
-// LOD 입력 선택(원본 없는 LOD 빼기), half UV 반올림(useFullPrecisionUVs 거짓), 쓸 LOD 없음 거부,
-// CompareSharedLodLightmapUvs의 같음·2% 비틀기·0.5% 비틀기와 인자 오류.
+// LOD 입력 선택(원본 없는 LOD는 기준 LOD에서 만들기), half UV 반올림(useFullPrecisionUVs 거짓), 쓸
+// LOD 없음 거부, CompareSharedLodLightmapUvs의 같음·2% 비틀기·0.5% 비틀기와 인자 오류.
 #include "MeshToolsTestSupport.h"
 #include "../../../Runtime/MeshSource/Tests/MeshSourceTestSupport.h"
 
@@ -154,7 +154,7 @@ StaticMeshBuildResult GridLod(Allocator& allocator, uint32 n) noexcept {
 
 } // namespace
 
-// 14.8.4절: 굽기 LOD는 쿠킹과 같은 입력 선택이다 — 원본 없는 LOD를 빼고 쿠킹 LOD 순서로 담는다.
+// 14.8.4절: 굽기 LOD는 쿠킹과 같은 입력 선택이다 — 만들 수 없는 LOD를 빼고 쿠킹 LOD 순서로 담는다.
 TEST(StaticMeshBakeLods_FollowCookLodSelection) {
     BakeLodScene scene;
     REQUIRE(scene.ready);
@@ -165,9 +165,18 @@ TEST(StaticMeshBakeLods_FollowCookLodSelection) {
     }));
     Array<StaticMeshBuildResult> lods(scene.allocator);
     REQUIRE(scene.Build(lods) == ErrorCode::None);
-    REQUIRE(lods.Size() == 2);
-    CHECK(lods[0].VertexCount() == 4 && lods[1].VertexCount() == 4);
-    CHECK(lods[0].indices.Size() == 6);
+    // 원본 없는 LOD 1은 LOD 0의 사본이다.
+    REQUIRE(lods.Size() == 3);
+    CHECK(lods[0].VertexCount() == 4 && lods[1].VertexCount() == 4 && lods[2].VertexCount() == 4);
+    CHECK(lods[0].indices.Size() == 6 && lods[1].indices.Size() == 6);
+
+    // LOD 0과 그것을 줄일 LOD 1을 뺀다.
+    REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
+        value.sourceLods[0].hasSource = false;
+        return true;
+    }));
+    REQUIRE(scene.Build(lods) == ErrorCode::None);
+    CHECK(lods.Size() == 1);
 
     // 쓸 LOD가 없으면 InvalidArgument이고 out은 그대로다.
     REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
@@ -178,7 +187,7 @@ TEST(StaticMeshBakeLods_FollowCookLodSelection) {
         return true;
     }));
     CHECK(scene.Build(lods) == ErrorCode::InvalidArgument);
-    CHECK(lods.Size() == 2);
+    CHECK(lods.Size() == 1);
 }
 
 // 14.8.4절: useFullPrecisionUVs 거짓이면 UV가 half 반올림 값이다(쿠킹 저장과 같다).

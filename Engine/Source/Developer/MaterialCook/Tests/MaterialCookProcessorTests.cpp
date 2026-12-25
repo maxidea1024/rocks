@@ -269,6 +269,87 @@ TEST(MaterialCook_SkinnedUsageImpliesStaticMesh) {
     CHECK(count(*clothRecord, skinned) == 0);
     CHECK(count(*clothRecord, cloth) == 1);
     CHECK(count(*clothRecord, staticMesh) == 1);
+
+    // 입자 입력도 같다(개정 168 — Renderer 53.13절 FU13).
+    const StringView particleInputs[] = {material::PlumeSpriteVertexInputName,
+                                         material::PlumeRibbonVertexInputName,
+                                         material::PlumeMeshVertexInputName};
+    for (usize index = 0; index < 3; ++index) {
+        const StringView particleName = particleInputs[index];
+        const usize slot = 2 + index;
+        REQUIRE(variants.Setup(
+            slot, scene.material, 1,
+            [particleName](ObjectRegistry& names, MaterialInstance& value) noexcept {
+                auto removedStatic = names.Names()->TryIntern(material::StaticMeshVertexInputName);
+                auto removedSkinned =
+                    names.Names()->TryIntern(material::SkinnedMeshVertexInputName);
+                auto added = names.Names()->TryIntern(particleName);
+                auto& traits = value.traitOverrides;
+                return removedStatic && removedSkinned && added &&
+                       traits.removedVertexInputs.TryPushBack(removedStatic.Value()).IsOk() &&
+                       traits.removedVertexInputs.TryPushBack(removedSkinned.Value()).IsOk() &&
+                       traits.addedVertexInputs.TryPushBack(added.Value()).IsOk();
+            }));
+        CookOut particleVariant(scene.env.allocator);
+        REQUIRE(variants.Cook(slot, particleVariant));
+        const MaterialShaderBundleRecord* particleRecord =
+            variants.Record(VariantScene::FirstIdValue + slot);
+        REQUIRE(particleRecord != nullptr);
+        CHECK(count(*particleRecord, skinned) == 0);
+        CHECK(count(*particleRecord, shader::ShaderTypeNameHash(particleName)) == 1);
+        CHECK(count(*particleRecord, staticMesh) == 1);
+    }
+}
+
+// Polyte를 켠 대상만 정적 메시 머티리얼의 Record에 Polyte 입력이 들어간다(Polyte 6.2.3절).
+TEST(MaterialCook_PolyteProfileAddsTheVertexInput) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    const uint64 polyte = shader::ShaderTypeNameHash(material::PolyteVertexInputName);
+    const auto cooked = [&](bool& hasPolyte, usize& inputs) noexcept {
+        // 같은 키로 두 번 넣지 않게 표를 따로 둔다.
+        MaterialShaderBundleTable table(scene.env.allocator);
+        CookOut out(scene.env.allocator);
+        if (!scene.Cook(out, nullptr, false, &table)) {
+            return false;
+        }
+
+        const MaterialShaderBundleRecord* record = table.Find(
+            asset_test::FixedId(MaterialIdValue), ContentHasher::Hash(Span<const uint8>()));
+        if (record == nullptr) {
+            return false;
+        }
+
+        hasPolyte = false;
+        inputs = record->vertexInputTypes.Size();
+        for (const uint64 id : record->vertexInputTypes) {
+            hasPolyte = hasPolyte || id == polyte;
+        }
+
+        return true;
+    };
+    bool hasPolyte = false;
+    usize inputs = 0;
+
+    // 정적 메시에 쓰지 않는 머티리얼에는 켜도 더하지 않는다.
+    scene.profile.polyte = true;
+    REQUIRE(cooked(hasPolyte, inputs));
+    CHECK(!hasPolyte);
+    const usize declared = inputs;
+
+    REQUIRE(asset_test::WithBorrow<Material>(
+        *scene.env.source, scene.material, [&](Material& value) noexcept {
+            auto name = scene.env.source->Names()->TryIntern(material::StaticMeshVertexInputName);
+            return name && material::AddVertexInput(value.usage, name.Value()).IsOk();
+        }));
+    REQUIRE(cooked(hasPolyte, inputs));
+    CHECK(hasPolyte);
+    CHECK(inputs == declared + 2);
+
+    scene.profile.polyte = false;
+    REQUIRE(cooked(hasPolyte, inputs));
+    CHECK(!hasPolyte);
+    CHECK(inputs == declared + 1);
 }
 
 // static 변형 인스턴스는 루트 그래프를 자기 static 값으로 번역해 staticPermutation·자기 Record를
@@ -2855,32 +2936,25 @@ TEST(MaterialCook_ShaderLibraryCompilesCookedMaterial) {
     REQUIRE(report.formats.Size() == 1);
     CHECK(report.formats[0].materialBundles == 1);
 
-    // 4. (묶음 id, pass 타입, StaticMesh, 0) 항목이 열셋이다(Renderer 21.4절 거르기 테이블 — depth
-    // pass 둘·Forward+ 둘, 53.5절 머티리얼 velocity 둘(depth pass와 같은 조건), 26.5절 그림자
+    // 4. (묶음 id, pass 타입, StaticMesh, 0) 항목이 열다섯이다(Renderer 21.4절 거르기 테이블 —
+    // depth pass 둘·Forward+ 둘, 53.5절 머티리얼 velocity 둘(depth pass와 같은 조건), 26.5절 그림자
     // 머티리얼 둘: depth pass 타입이 필요한 머티리얼은 그림자 pass도 머티리얼로 그린다 —
-    // ShadowDepthMaterialNeeded, 36.4b절 VC4a voxel 재질 둘 — 불투명, 49장 SP-RN2 hit proxy
-    // 머티리얼 셋 — 마스크·PDO면 HitProxyMaterialNeeded. 형식에 Deferred가 없어 GBuffer 타입은
-    // 없다. 사용 대상이 StaticMesh뿐이라 SkinnedMesh 조합은 없다 — 38.5a절 RS12a).
+    // ShadowDepthMaterialNeeded, 36.4b절 VC4a voxel 재질 둘과 37.5g절 Radia 카드 둘 — 불투명, 49장
+    // SP-RN2 hit proxy 머티리얼 셋 — 마스크·PDO면 HitProxyMaterialNeeded. 형식에 Deferred가 없어
+    // GBuffer 타입은 없다. 사용 대상이 StaticMesh뿐이라 SkinnedMesh 조합은 없다 — 38.5a절 RS12a).
     shader::ShaderLibraryView view;
     REQUIRE(view.Open(library.View()));
     CHECK(view.Kind() == shader::ShaderLibraryKind::Project);
-    CHECK(view.EntryCount() == 13);
-    // MS3e: 묶음 소스가 센 job 수가 라이브러리 단계가 컴파일한 항목 수와 같다.
+    CHECK(view.EntryCount() == 15);
+    // MS3e: 묶음 소스이 센 job 수가 라이브러리 단계가 컴파일한 항목 수와 같다.
     CHECK(jobs[0].jobs == view.EntryCount());
     const uint64 bundleId = shader::MaterialShaderBundleId(sink.bundles[0].shaderSetId);
-    const StringView passTypes[] = {"DepthPassVertex",
-                                    "DepthPassPixel",
-                                    "ForwardOpaqueVertex",
-                                    "ForwardOpaquePixel",
-                                    "VelocityMaterialVertex",
-                                    "VelocityMaterialPixel",
-                                    "ShadowDepthVertex",
-                                    "ShadowDepthPixel",
-                                    "VoxelMaterialVertex",
-                                    "VoxelMaterialPixel",
-                                    "HitProxyMaterialVertex",
-                                    "HitProxyMaterialPixel",
-                                    "EditorSelectionMaterialPixel"};
+    const StringView passTypes[] = {
+        "DepthPassVertex",        "DepthPassPixel",         "ForwardOpaqueVertex",
+        "ForwardOpaquePixel",     "VelocityMaterialVertex", "VelocityMaterialPixel",
+        "ShadowDepthVertex",      "ShadowDepthPixel",       "VoxelMaterialVertex",
+        "VoxelMaterialPixel",     "RadiaCardCaptureVertex", "RadiaCardCapturePixel",
+        "HitProxyMaterialVertex", "HitProxyMaterialPixel",  "EditorSelectionMaterialPixel"};
     for (const StringView name : passTypes) {
         shader::ShaderLibraryEntry found;
         CHECK(view.Find(shader::ShaderLibraryKey{bundleId, shader::ShaderTypeNameHash(name),
@@ -3706,10 +3780,10 @@ TEST(MaterialCook_UsageDerivationRealMeshes) {
 }
 
 // MS3f2(12.8절, MS-T10 — Renderer 7.4절): 공유 샘플러 텍스처 파라미터 17개를 쓰는 머티리얼은
-// 형식마다 번역을 지나고(자기 샘플러 상한 밖), SRV 상한이 넓은 형식(D3D12_SM6)에서는 컴파일되며
-// 상한 16 형식(D3D11_SM5)에서만 그 머티리얼의 텍스처를 쓰는 pixel pass job이 실패한다. 실패 줄에
-// 형식·pass·정점 입력·머티리얼이 있고 진단에 상한·사용 수 문구가 있다(셰이더 워커 형식별 상한
-// 검사).
+// 형식마다 번역을 지나고(자기 샘플러 상한 밖), SRV 상한이 넓은 형식(D3D12_SM6·D3D11_SM5)에서는
+// 컴파일되며 상한 16 형식(GLES31_PC)에서만 그 머티리얼의 텍스처를 쓰는 pixel pass job이 실패한다.
+// 실패 줄에 형식·pass·정점 입력·머티리얼이 있고 진단에 상한·사용 수 문구가 있다(셰이더 워커 형식별
+// 상한 검사).
 TEST(MaterialCook_TextureBudgetPerFormat) {
     constexpr uint32 BudgetTextures = 17;
     char worker[manager_test::ManagerPathBytes];
@@ -3731,7 +3805,8 @@ TEST(MaterialCook_TextureBudgetPerFormat) {
         StringView backend;
         bool fits;
     };
-    const Case cases[] = {{"D3D12_SM6", "D3D12", true}, {"D3D11_SM5", "D3D11", false}};
+    const Case cases[] = {
+        {"D3D12_SM6", "D3D12", true}, {"D3D11_SM5", "D3D11", true}, {"GLES31_PC", "OpenGL", false}};
     Allocator& allocator = manager_test::TestAllocator();
     for (const Case& one : cases) {
         shader::ShaderFormatSnapshot snapshot(allocator);
@@ -3797,7 +3872,8 @@ TEST(MaterialCook_TextureBudgetPerFormat) {
             CHECK(failure.asset == asset_test::FixedId(MaterialIdValue));
             CHECK(failure.vertexInputType == render::StaticMeshVertexInputName.hash);
             CHECK(type == "ForwardOpaquePixel" || type == "DepthPassPixel" ||
-                  type == "VoxelMaterialPixel" || type == "VelocityMaterialPixel");
+                  type == "VoxelMaterialPixel" || type == "VelocityMaterialPixel" ||
+                  type == "RadiaCardCapturePixel");
             CHECK(mentions(failure.diagnostics.View(), "sampled texture count"));
         }
 

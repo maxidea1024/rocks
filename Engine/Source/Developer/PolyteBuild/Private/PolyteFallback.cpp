@@ -1,0 +1,249 @@
+#include <PolyteBuild/PolyteFallback.h>
+
+#include <Core/Math/MathUtility.h>
+#include <MeshReduction/MeshSimplify.h>
+#include <Platform/FloatingPointEnvironment.h>
+#include <PolyteBuild/PolyteCut.h>
+
+#include "PolyteAreaKeeping.h"
+#include "PolyteMergedReduction.h"
+#include "PolyteWorkMesh.h"
+
+namespace rocks {
+
+namespace {
+
+namespace polyte_fallback {
+
+using namespace polyte_build;
+
+// 목표보다 이만큼 자세한 절단면에서 줄이기 시작한다(UE).
+constexpr uint32 ExtraTriangles = 4096;
+// 오차 목표만 있을 때 이보다 적게 줄이지 않는다(UE).
+constexpr uint32 ErrorModeMinTriangles = 256;
+constexpr uint32 NoVertex = ~0u;
+
+struct Targets {
+    uint32 triangles = 0;
+    float error = 0.0f;
+};
+
+// 줄이는 중인 메시다.
+struct Reduced {
+    explicit Reduced(Allocator& allocator) noexcept
+        : positions(allocator), attributes(allocator), indices(allocator) {
+    }
+
+    Array<Vec3> positions;
+    Array<float> attributes;
+    Array<uint32> indices;
+    float error = 0.0f;
+};
+
+Result<void> SimplifyOnce(const WorkMesh& work, const ReductionWeights& weights, uint32 target,
+                          float maxError, Reduced& out) noexcept {
+    out.positions.Clear();
+    out.attributes.Clear();
+    out.indices.Clear();
+    out.error = 0.0f;
+    if (!out.positions.TryAppend(work.positions.View()) ||
+        !out.attributes.TryAppend(work.attributes.View()) ||
+        !out.indices.TryAppend(work.indices.View())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (target >= work.TriangleCount()) {
+        return Result<void>::Success();
+    }
+
+    MeshSimplifyInput input;
+    input.positions = out.positions.View();
+    input.attributes = out.attributes.View();
+    input.attributeWeights = Span<const float>(weights.values, work.format.AttributeCount());
+    input.vertexFlags = work.flags.View();
+    input.indices = out.indices.View();
+    input.targetTriangles = target;
+    input.maxError = maxError;
+    input.mode = MeshSimplifyMode::CrossSeams;
+    // 잎사귀 카드처럼 떨어진 조각은 접어서는 줄지 않는다.
+    input.removeSmallParts = true;
+    auto reduced = SimplifyMesh(input);
+    if (!reduced) {
+        return Result<void>::Failure(reduced.Error());
+    }
+
+    out.error = reduced.Value().error;
+    return out.indices.TryResize(static_cast<usize>(reduced.Value().triangleCount) * 3);
+}
+
+// 두 목표를 모두 채울 때까지 줄인다.
+Result<void> SimplifyToTargets(const WorkMesh& work, const ReductionWeights& weights,
+                               const Targets& targets, Reduced& out) noexcept {
+    const uint32 minimum = math::Min(targets.triangles, ErrorModeMinTriangles);
+    const bool byError = targets.error > 0.0f && minimum < work.TriangleCount();
+    if (auto done = SimplifyOnce(work, weights, byError ? minimum : work.TriangleCount(),
+                                 byError ? targets.error : NumericLimits<float>::Max(), out);
+        !done) {
+        return done;
+    }
+
+    return out.indices.Size() / 3 <= targets.triangles
+               ? Result<void>::Success()
+               : SimplifyOnce(work, weights, targets.triangles, NumericLimits<float>::Max(), out);
+}
+
+// 줄인 메시를 섹션 차례로 옮긴다. 쓰이지 않는 정점은 뺀다.
+Result<void> WriteSections(const WorkMesh& work, uint32 sectionCount, const Reduced& reduced,
+                           Allocator& scratch, PolyteFallbackMesh& out) noexcept {
+    const usize triangles = reduced.indices.Size() / 3;
+    const usize stride = work.format.AttributeCount();
+    // 섹션마다 모은 삼각형이다. 차례는 축소 결과 그대로다.
+    Array<uint32> starts(scratch);
+    Array<uint32> ordered(scratch);
+    Array<uint32> mapped(scratch);
+    Array<uint32> mappedSection(scratch);
+    if (!FillArray(starts, static_cast<usize>(sectionCount) + 2, 0u) ||
+        !FillArray(ordered, triangles, 0u) || !FillArray(mapped, work.VertexCount(), NoVertex) ||
+        !FillArray(mappedSection, work.VertexCount(), NoVertex) ||
+        !out.indices.TryReserve(reduced.indices.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 두 칸 뒤에 세어 두면 나눠 담은 뒤 starts[섹션]이 그 섹션의 처음이 된다.
+    for (usize triangle = 0; triangle < triangles; ++triangle) {
+        ++starts[TriangleSection(work, &reduced.indices[triangle * 3]) + 2];
+    }
+
+    for (usize section = 2; section < starts.Size(); ++section) {
+        starts[section] += starts[section - 1];
+    }
+
+    for (usize triangle = 0; triangle < triangles; ++triangle) {
+        ordered[starts[TriangleSection(work, &reduced.indices[triangle * 3]) + 1]++] =
+            static_cast<uint32>(triangle);
+    }
+
+    for (uint32 section = 0; section < sectionCount; ++section) {
+        PolyteFallbackSection written;
+        written.section = section;
+        written.firstIndex = static_cast<uint32>(out.indices.Size());
+        written.triangleCount = starts[section + 1] - starts[section];
+        if (written.triangleCount == 0) {
+            continue;
+        }
+
+        for (uint32 at = starts[section]; at < starts[section + 1]; ++at) {
+            for (uint32 corner = 0; corner < 3; ++corner) {
+                const uint32 vertex = reduced.indices[static_cast<usize>(ordered[at]) * 3 + corner];
+                if (mappedSection[vertex] != section) {
+                    mappedSection[vertex] = section;
+                    mapped[vertex] = static_cast<uint32>(out.positions.Size());
+                    if (!out.positions.TryPushBack(reduced.positions[vertex]) ||
+                        !out.attributes.TryAppend(
+                            reduced.attributes.View().Slice(vertex * stride, stride))) {
+                        return Result<void>::Failure(ErrorCode::OutOfMemory);
+                    }
+                }
+
+                (void)out.indices.TryPushBack(mapped[vertex]);
+            }
+        }
+
+        if (auto added = out.sections.TryPushBack(written); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Build(const PolyteDag& dag, const PolyteFallbackSettings& settings, Allocator& scratch,
+                   PolyteFallbackMesh& out) noexcept {
+    out.format = dag.set.format;
+    Targets targets;
+    targets.triangles = math::Max(settings.targetTriangles, PolyteFallbackMinTriangles);
+    targets.error = settings.targetError;
+    PolyteCutTarget cutTarget;
+    cutTarget.triangles = targets.triangles;
+    cutTarget.error = targets.error;
+    cutTarget.extraTriangles = ExtraTriangles;
+    PolyteCut cut(scratch);
+    if (auto found = FindPolyteCut(dag, cutTarget, cut); !found) {
+        return found;
+    }
+
+    WorkMesh work(scratch);
+    if (auto merged = MergePolyteClusters(dag.set, cut.clusters.View(), {}, work); !merged) {
+        return merged;
+    }
+
+    if (work.indices.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    uint32 sectionCount = 0;
+    for (uint32 vertex = 0; vertex < work.VertexCount(); ++vertex) {
+        sectionCount = math::Max(sectionCount, work.Section(vertex) + 1);
+    }
+
+    Reduced reduced(scratch);
+    const ReductionWeights weights = ChooseReductionWeights(work, settings.lerpUvs);
+    if (auto done = SimplifyToTargets(work, weights, targets, reduced); !done) {
+        return done;
+    }
+
+    if (settings.preserveArea) {
+        Array<double> areas(scratch);
+        if (auto filled = FillArray(areas, sectionCount, 0.0); !filled) {
+            return filled;
+        }
+
+        AddSectionAreas(work, work.positions.View(), work.indices.View(), areas.View());
+        if (auto widened = WidenOpenBorders(work, areas.View(), reduced.positions.View(),
+                                            reduced.indices.View());
+            !widened) {
+            return widened;
+        }
+    }
+
+    CorrectReducedAttributes(work, reduced.attributes.View());
+    out.error = math::Max(cut.error, reduced.error);
+    return WriteSections(work, sectionCount, reduced, scratch, out);
+}
+
+struct Job {
+    const PolyteDag* dag = nullptr;
+    const PolyteFallbackSettings* settings = nullptr;
+    PolyteFallbackMesh* out = nullptr;
+    Result<void> status = Result<void>::Success();
+};
+
+} // namespace polyte_fallback
+
+} // namespace
+
+Result<void> BuildPolyteFallback(const PolyteDag& dag, const PolyteFallbackSettings& settings,
+                                 PolyteFallbackMesh& out) noexcept {
+    Allocator& allocator = out.positions.GetAllocator();
+    PolyteFallbackMesh result(allocator);
+    polyte_fallback::Job job;
+    job.dag = &dag;
+    job.settings = &settings;
+    job.out = &result;
+    platform::RunWithDeterministicFloatingPoint(
+        [](void* context) noexcept {
+            auto& build = *static_cast<polyte_fallback::Job*>(context);
+            Allocator& scratch = build.settings->scratch != nullptr
+                                     ? *build.settings->scratch
+                                     : build.out->positions.GetAllocator();
+            build.status = polyte_fallback::Build(*build.dag, *build.settings, scratch, *build.out);
+        },
+        &job);
+    if (job.status) {
+        out = Move(result);
+    }
+
+    return job.status ? Result<void>::Success() : Result<void>::Failure(job.status.Error());
+}
+
+} // namespace rocks

@@ -163,6 +163,7 @@ struct RenderLaneConfig {
     // 프레임 slot마다 하나씩 만드는 프레임 arena 설정이다.
     FrameArenaConfig frameArena;
     // 대기 진단 상한이다(위 DefaultHangTimeoutMs). 넘으면 hang 계수를 올리고 그 대기가 실패한다.
+    // 시작 작업이 끝나기 전에는 Warning만 남기고 계속 기다린다(처음 실행은 셰이더를 컴파일한다).
     uint32 hangTimeoutMs = DefaultHangTimeoutMs;
     // lane 쪽 처리기다(선택). RenderLane보다 오래 살아야 한다.
     RenderLaneProcessor* processor = nullptr;
@@ -219,6 +220,8 @@ struct RenderLaneStats {
     // 대기 중 메시지 펌프를 부른 횟수다.
     uint64 pumpCalls = 0;
     uint64 hangReports = 0;
+    // 시작 작업(OnLaneStart)을 기다리다 대기 진단 상한을 넘긴 횟수다. 실패가 아니며 계속 기다린다.
+    uint64 startupWaitReports = 0;
     uint64 drains[RenderDrainReasonCount] = {};
     // Retire를 받았고 아직 GPU 완료·회수를 마치지 않은 handle 수다.
     uint64 retiresPending = 0;

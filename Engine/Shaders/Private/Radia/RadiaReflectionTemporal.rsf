@@ -1,0 +1,251 @@
+// 모은 반사를 지난 프레임과 섞는다(엔진 셰이더 타입 RadiaReflectionTemporalCompute — Docs/Design/Renderer 37.5o절 6.2, UE
+// LumenReflectionDenoiserTemporal.usf). 매끈한 면은 비친 물체가 있던 자리를, 거친 면은 표면이 있던 자리를 찾는다. 묶음 하나가 타일
+// 하나다. 결과는 잡음을 지우는 공간의 빛과 밝기의 제곱, 센 프레임 수(0은 값이 없음)이고 다음 프레임의 이력이다.
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Radia/RadiaProbeReprojection.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionCommon.rsh"
+
+// 묶음의 픽셀과 그 둘레의 폭이다.
+#define RADIA_REFLECTION_BORDER 2
+#define RADIA_REFLECTION_WINDOW 12
+
+static const float2 RadiaReflectionToleranceRange = float2(0.5, 1.5);
+static const float RadiaReflectionGrazingScale = 0.1;
+// 비친 이력을 볼 만큼 거울에 가까운 정도다.
+static const float RadiaReflectionMinMirror = 0.5;
+// 비친 이력이 표면의 것보다 이만큼 더 틀리면 표면의 것을 이 비율로 쓴다.
+static const float RadiaReflectionErrorMargin = 0.01;
+static const float RadiaReflectionSurfaceShare = 0.8;
+// 이력이 다 잘려도 남는 믿음이다.
+static const float RadiaReflectionMinTrust = 0.25;
+static const float RadiaReflectionMinExtent = 0.1;
+// 이웃을 모은 픽셀은 이미 부드러우므로 이력을 더 믿고, 자르는 폭도 넓힌다.
+static const float RadiaReflectionGatheredTrust = 4.0;
+static const float RadiaReflectionGatheredExtent = 2.0;
+
+// YCoCg의 빛이고, a는 값이 있으면 1이다.
+groupshared float4 radiaReflectionWindow[RADIA_REFLECTION_WINDOW * RADIA_REFLECTION_WINDOW];
+
+struct RadiaReflectionStats {
+    float3 mean;
+    float3 deviation;
+};
+
+struct RadiaReflectionPast {
+    bool found;
+    // YCoCg의 빛과 밝기의 제곱이다.
+    float3 color;
+    float moment;
+    float frames;
+};
+
+uint RadiaReflectionWindowAt(int2 place) {
+    return uint(place.y * RADIA_REFLECTION_WINDOW + place.x);
+}
+
+// 모서리를 뺀 5 × 5 이웃의 평균과 표준편차다.
+RadiaReflectionStats GatherRadiaReflectionStats(int2 thread) {
+    float3 first = float3(0.0, 0.0, 0.0);
+    float3 second = float3(0.0, 0.0, 0.0);
+    float sum = 0.0;
+    [unroll]
+    for (int y = -2; y <= 2; ++y) {
+        [unroll]
+        for (int x = -2; x <= 2; ++x) {
+            if (abs(x) + abs(y) < 4) {
+                const float4 value = radiaReflectionWindow[RadiaReflectionWindowAt(
+                    thread + int2(x, y) + int2(RADIA_REFLECTION_BORDER, RADIA_REFLECTION_BORDER))];
+                first += value.rgb * value.a;
+                second += value.rgb * value.rgb * value.a;
+                sum += value.a;
+            }
+        }
+    }
+
+    const float scale = 1.0 / max(sum, 1.0);
+    RadiaReflectionStats stats;
+    stats.mean = first * scale;
+    stats.deviation = sqrt(max(second * scale - stats.mean * stats.mean, 0.0));
+    return stats;
+}
+
+// 지난 화면의 uv에서, 깊이가 맞는 네 texel을 섞는다.
+RadiaReflectionPast ReadRadiaReflectionPast(float2 uv, float depth, float tolerance) {
+    RadiaReflectionPast past;
+    past.found = false;
+    past.color = float3(0.0, 0.0, 0.0);
+    past.moment = 0.0;
+    past.frames = 0.0;
+    if (RadiaProbeHas(RadiaReflectionFlagHistory) && all(uv >= 0.0) && all(uv < 1.0)) {
+        uint width = 0u;
+        uint height = 0u;
+        radiaPreviousSceneDepth.GetDimensions(width, height);
+        const int2 size = int2(int(width), int(height));
+        const float2 at = uv * float2(size) - 0.5;
+        const int2 corner = int2(floor(at));
+        const float2 fraction = at - floor(at);
+        float4 mixed = float4(0.0, 0.0, 0.0, 0.0);
+        float sum = 0.0;
+        [unroll]
+        for (uint tap = 0u; tap < 4u; ++tap) {
+            const uint2 bits = uint2(tap & 1u, tap >> 1u);
+            const int2 texel = corner + int2(bits);
+            const bool inside = all(texel >= 0) && all(texel < size);
+            const int3 safe = int3(clamp(texel, int2(0, 0), size - 1), 0);
+            const float stored = radiaPreviousSceneDepth.Load(safe);
+            const float frames = radiaPreviousReflectionFrames.Load(safe);
+            const bool same = inside && stored > 0.0 && frames > 0.0 && abs(stored - depth) < tolerance;
+            const float across = bits.x != 0u ? fraction.x : 1.0 - fraction.x;
+            const float down = bits.y != 0u ? fraction.y : 1.0 - fraction.y;
+            const float weight = same ? across * down : 0.0;
+            mixed += radiaPreviousReflection.Load(safe) * weight;
+            past.frames += frames * weight;
+            sum += weight;
+        }
+
+        const float scale = 1.0 / max(sum, 0.01);
+        past.found = sum > 0.01;
+        past.frames *= scale;
+        // 지난 노출의 값을 이번 노출의 값으로 바꾼다.
+        const float3 before = mixed.rgb * scale;
+        const float3 encoded = ToRadiaDenoiser(FromRadiaDenoiser(before) * RadiaProbeRoot.probeScreen.w);
+        const float ratio = Luminance(encoded) / max(Luminance(before), 1.0e-4);
+        past.color = RgbToYCoCg(encoded);
+        past.moment = mixed.a * scale * ratio * ratio;
+    }
+
+    return past;
+}
+
+// 지난 화면의 uv로 본 표면(평면으로 본다)의 깊이다. 평면과 만나지 않으면 fallback이다.
+float PastRadiaPlaneDepth(float2 uv, float3 moved, float3 normal, float fallback) {
+    const float3 right = float3(prevTranslatedWorldToView[0].x, prevTranslatedWorldToView[1].x,
+                                prevTranslatedWorldToView[2].x);
+    const float3 up = float3(prevTranslatedWorldToView[0].y, prevTranslatedWorldToView[1].y,
+                             prevTranslatedWorldToView[2].y);
+    const float3 forward = float3(prevTranslatedWorldToView[0].z, prevTranslatedWorldToView[1].z,
+                                  prevTranslatedWorldToView[2].z);
+    const float2 screen = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    const float3 aside = right * (screen.x / viewToClip[0][0]) + up * (screen.y / viewToClip[1][1]);
+    const bool orthographic = viewToClip[3][3] >= 1.0;
+    const float3 direction = orthographic ? forward : forward + aside;
+    const float3 origin = orthographic ? aside : float3(0.0, 0.0, 0.0);
+    const float slope = dot(direction, normal);
+    const float along = dot(moved - origin, normal) / (abs(slope) > 1.0e-4 ? slope : 1.0e-4);
+    return along > 0.0 ? along : fallback;
+}
+
+// 비친 물체가 지난 화면에 비치던 자리의 이력이다.
+RadiaReflectionPast ReadRadiaMirroredPast(RadiaProbeSurface surface, float distanceAlong, float surfaceDepth,
+                                          float tolerance) {
+    const float3 cameraMove =
+        (cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow);
+    // 거울 속의 물체는 표면 뒤로 맞은 거리만큼 떨어져 있는 것과 같다.
+    const float3 mirrored = surface.position - RadiaTowardCamera(surface.position) * distanceAlong + cameraMove;
+    const float4 clip = mul(float4(mirrored, 1.0), prevTranslatedWorldToClipNoJitter);
+    const float2 uv = clip.w > 0.0 ? RadiaScreenUv(clip) : float2(-1.0, -1.0);
+    const float depth = PastRadiaPlaneDepth(uv, surface.position + cameraMove, surface.normal, surfaceDepth);
+    return ReadRadiaReflectionPast(uv, depth, tolerance);
+}
+
+struct RadiaReflectionMix {
+    float3 color;
+    float moment;
+    float frames;
+};
+
+RadiaReflectionMix MixRadiaReflection(uint2 pixel, int2 thread, RadiaProbeSurface surface, float roughness) {
+    const float4 resolved = radiaReflectionResolved.Load(int3(int2(pixel), 0));
+    const bool present = resolved.a >= 0.0;
+    const bool gathered = RadiaReflectionGathers(roughness);
+    const float4 limits = RadiaProbeRoot.probeScreen;
+    const float noise = BlueNoiseScalar(radiaProbeNoise, pixel, RadiaProbeRoot.probeTrace.w);
+    const RadiaReprojection moved = ReprojectRadiaSurface(float2(pixel), surface.position, surface.depth);
+    const float facing = saturate(dot(surface.normal, RadiaTowardCamera(surface.position)));
+    const float tolerance = moved.depth * limits.z *
+                            lerp(RadiaReflectionToleranceRange.x, RadiaReflectionToleranceRange.y, noise) /
+                            max(facing, RadiaReflectionGrazingScale);
+    const RadiaReflectionStats stats = GatherRadiaReflectionStats(thread);
+    const RadiaReflectionPast onSurface = ReadRadiaReflectionPast(moved.uv, moved.depth, tolerance);
+    RadiaReflectionPast past = onSurface;
+    [branch] if (present && RadiaMirrorShare(roughness) > RadiaReflectionMinMirror) {
+        const RadiaReflectionPast mirrored = ReadRadiaMirroredPast(surface, resolved.a, moved.depth, tolerance);
+        if (mirrored.found) {
+            const bool worse = length(mirrored.color - stats.mean) >
+                               length(onSurface.color - stats.mean) + RadiaReflectionErrorMargin;
+            const float share = onSurface.found && worse ? RadiaReflectionSurfaceShare : 0.0;
+            past.found = true;
+            past.color = lerp(mirrored.color, onSurface.color, share);
+            past.moment = lerp(mirrored.moment, onSurface.moment, share);
+            past.frames = lerp(mirrored.frames, onSurface.frames, share);
+        }
+    }
+
+    RadiaReflectionMix mix;
+    mix.color = RgbToYCoCg(resolved.rgb);
+    mix.moment = Square(Luminance(resolved.rgb));
+    mix.frames = present ? 1.0 : 0.0;
+    if (past.found) {
+        const float3 extent = stats.deviation * limits.y * (gathered ? RadiaReflectionGatheredExtent : 1.0);
+        const float3 clipped = clamp(past.color, stats.mean - extent, stats.mean + extent);
+        const float3 cut = abs(clipped - past.color) / max(extent, RadiaReflectionMinExtent);
+        const float trust = lerp(RadiaReflectionMinTrust, 1.0, saturate(1.0 - max(cut.x, max(cut.y, cut.z))));
+        const float limit = RadiaReflectionFrameLimit(roughness, limits.x, RadiaReflectionIsFull());
+        if (present) {
+            mix.frames = min(past.frames * trust + 1.0, limit);
+            const float share = 1.0 / (mix.frames + (gathered ? RadiaReflectionGatheredTrust : 0.0));
+            mix.color = lerp(clipped, mix.color, share);
+            mix.moment = lerp(past.moment, mix.moment, share);
+        } else {
+            // 이번에 읽지 못한 픽셀은 지난 값을 그대로 둔다.
+            mix.frames = past.frames;
+            mix.color = past.color;
+            mix.moment = past.moment;
+        }
+    }
+
+    return mix;
+}
+
+[numthreads(8, 8, 1)]
+void RadiaReflectionTemporalCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID,
+                                    uint groupIndex : SV_GroupIndex) {
+    const uint2 tilePixel = RadiaReflectionTilePixel(groupId);
+    // thread 64개가 144칸을 나눠 읽는다.
+    [unroll]
+    for (uint turn = 0u; turn < 3u; ++turn) {
+        const uint place = groupIndex + turn * 64u;
+        if (place < uint(RADIA_REFLECTION_WINDOW * RADIA_REFLECTION_WINDOW)) {
+            const uint width = uint(RADIA_REFLECTION_WINDOW);
+            const int2 offset = int2(int(place % width), int(place / width));
+            const int2 at = int2(tilePixel) + offset - RADIA_REFLECTION_BORDER;
+            float4 value = float4(0.0, 0.0, 0.0, 0.0);
+            if (all(at >= 0) && RadiaReflectionInside(uint2(max(at, 0)))) {
+                const float4 resolved = radiaReflectionResolved.Load(int3(at, 0));
+                value = resolved.a >= 0.0 ? float4(RgbToYCoCg(resolved.rgb), 1.0) : value;
+            }
+
+            radiaReflectionWindow[place] = value;
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    const uint2 pixel = tilePixel + thread.xy;
+    if (RadiaReflectionInside(pixel)) {
+        const RadiaProbeSurface surface = LoadRadiaProbeSurface(pixel);
+        const RadiaReflectionSurface material = LoadRadiaReflectionSurface(pixel, surface.normal);
+        float4 history = float4(0.0, 0.0, 0.0, 0.0);
+        float frames = 0.0;
+        if (surface.valid && RadiaReflectionFade(material) > 0.0) {
+            const RadiaReflectionMix mixed =
+                MixRadiaReflection(pixel, int2(thread.xy), surface, material.topRoughness);
+            // 유한하지 않은 값과 음수는 0이다.
+            history = -min(-float4(YCoCgToRgb(mixed.color), mixed.moment), 0.0);
+            frames = mixed.frames;
+        }
+
+        radiaReflectionAccumulatedTarget[pixel] = history;
+        radiaReflectionFramesTarget[pixel] = frames;
+    }
+}

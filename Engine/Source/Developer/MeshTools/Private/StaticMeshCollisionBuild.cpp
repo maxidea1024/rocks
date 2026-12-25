@@ -8,11 +8,13 @@
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <MeshTools/StaticMeshBuilder.h>
 #include <MeshTools/StaticMeshCook.h>
+#include <MeshTools/StaticMeshReduction.h>
+#include <MeshTools/StaticMeshVertexOrder.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 
 #include "MeshCookCommon.h"
-#include "StaticMeshCollisionInputs.h"
+#include "StaticMeshCookReference.h"
 
 // 쿠킹 중 정적 메시 충돌 소스(Docs/Design/EngineRuntime 46.6절).
 namespace rocks {
@@ -34,14 +36,26 @@ Result<void> Fail(const CookContext& context, AssetId mesh, AssetDiagnosticCode 
 
 // 한 번의 빌드가 메시에서 읽은 값이다.
 struct Inputs {
-    explicit Inputs(Allocator& allocator) noexcept : lods(allocator) {
-    }
-
-    Array<mesh_cook::LodInput> lods;
     ObjectHandle complexMesh{};
-    int32 lodForCollision = 0;
     bool usesTriangles = false;
 };
+
+// 빌드하고 쿠킹 형식으로 패킹한 LOD 하나다.
+struct PackedLod {
+    explicit PackedLod(Allocator& allocator) noexcept : lod(allocator), bytes(allocator) {
+    }
+
+    StaticMeshRenderLod lod;
+    Array<uint8> bytes;
+    MeshBuildBounds bounds;
+};
+
+Result<void> BuildLod(CookContext& context, NamePool& names,
+                      const mesh_cook::ReferencedMeshInput& input, MeshColorFormat color,
+                      PackedLod& out) noexcept {
+    return mesh_cook::BuildReferencedMesh(context, names, input, color, out.lod, out.bytes,
+                                          out.bounds);
+}
 
 Result<void> CopyCollision(const SimpleCollision& from, SimpleCollision& to) noexcept {
     if (auto copied = to.spheres.TryAppend(from.spheres.View()); !copied) {
@@ -68,8 +82,8 @@ Result<void> CopyCollision(const SimpleCollision& from, SimpleCollision& to) noe
 }
 
 // 메시 객체의 값을 읽기 Borrow 안에서 옮긴다.
-Result<void> ReadMesh(CookContext& context, AssetId id, ObjectHandle asset, Name profileName,
-                      Inputs& inputs, StaticMeshCollisionBuild& out) noexcept {
+Result<void> ReadMesh(CookContext& context, AssetId id, ObjectHandle asset, Inputs& inputs,
+                      StaticMeshCollisionBuild& out) noexcept {
     auto borrowed = context.registry->Resolve<StaticMesh>(context.access, asset);
     auto value = borrowed ? borrowed.Value().Get() : Result<StaticMesh*>::Failure(borrowed.Error());
     if (!value) {
@@ -80,26 +94,6 @@ Result<void> ReadMesh(CookContext& context, AssetId id, ObjectHandle asset, Name
     }
 
     const StaticMesh& mesh = *value.Value();
-    if (mesh.sourceLods.Size() > StaticMeshMaxLods) {
-        return Fail(context, id, AssetDiagnosticCode::InvalidSetting, ErrorCode::InvalidArgument,
-                    mesh.sourceLods.Size());
-    }
-
-    if (auto selected = mesh_cook::SelectLodInputs(mesh, profileName, inputs.lods, nullptr);
-        !selected) {
-        return Fail(context, id, AssetDiagnosticCode::None, selected.Error());
-    }
-
-    if (inputs.lods.IsEmpty()) {
-        return Fail(context, id, AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument);
-    }
-
-    // 충돌에는 라이트맵 UV가 필요 없다(Docs/Design/Ignis 14.7.2절).
-    for (mesh_cook::LodInput& lod : inputs.lods) {
-        lod.build.generateLightmapUVs = false;
-    }
-
-    inputs.lodForCollision = mesh.lodForCollision;
     inputs.usesTriangles = StaticMeshUsesComplexTriangles(mesh.complexity, mesh.simpleCollision);
     inputs.complexMesh = mesh.complexCollisionMesh.Handle();
     if (auto copied = CopyCollision(mesh.simpleCollision, out.simpleCollision); !copied) {
@@ -145,8 +139,7 @@ Result<void> LoadConvexes(CookContext& context, AssetId id, PackageBulkSource& b
     return Result<void>::Success();
 }
 
-Result<void> ExtractTriangles(CookContext& context, AssetId id,
-                              const mesh_cook::PackedMeshLod& packed,
+Result<void> ExtractTriangles(CookContext& context, AssetId id, const PackedLod& packed,
                               StaticMeshCollisionBuild& out) noexcept {
     if (StaticMeshCollisionTriangleCount(packed.lod) == 0) {
         return Result<void>::Success();
@@ -186,8 +179,8 @@ Result<void> Build(CookContext& mesh, AssetId id, StaticMeshCollisionBuild& out)
     auto found = names->TryFind(mesh.profile->id.View());
     const Name profileName = found ? found.Value() : Name{};
     const MeshColorFormat color = StaticMeshColorFormat(*mesh.profile);
-    Inputs inputs(allocator);
-    if (auto read = ReadMesh(mesh, id, asset.Value(), profileName, inputs, out); !read) {
+    Inputs inputs;
+    if (auto read = ReadMesh(mesh, id, asset.Value(), inputs, out); !read) {
         return read;
     }
 
@@ -195,40 +188,44 @@ Result<void> Build(CookContext& mesh, AssetId id, StaticMeshCollisionBuild& out)
         return loaded;
     }
 
-    mesh_cook::PackedMeshLod base(allocator);
-    if (auto built = mesh_cook::BuildPackedMeshLod(mesh, *names, id, asset.Value(),
-                                                   *mesh.bulkSource, inputs.lods[0], color, base);
-        !built) {
-        return built;
-    }
-
-    out.box = base.box;
-    out.sphereRadius = base.sphereRadius;
-    if (!inputs.usesTriangles) {
-        return Result<void>::Success();
-    }
-
-    mesh_cook::ComplexMeshInput complex;
-    if (auto resolved = mesh_cook::ResolveComplexMesh(mesh, *names, profileName, asset.Value(),
-                                                      inputs.complexMesh, complex);
+    // 자기 자신도 대상으로 풀려고 self에 null을 준다. 정적 메시 쿠킹과 같은 LOD(축소 LOD 포함)다.
+    mesh_cook::ReferencedMeshInput baseInput;
+    if (auto resolved = mesh_cook::ResolveReferencedMesh(
+            mesh, *names, profileName, ObjectHandle{}, asset.Value(),
+            mesh_cook::ReferencedMeshLod::First, baseInput);
         !resolved) {
         return resolved;
     }
 
-    const uint32 collisionLod = StaticMeshCollisionLod(
-        mesh_cook::MapLod(inputs.lods.View(), inputs.lodForCollision), inputs.lods.Size());
-    const bool hasComplexMesh = !complex.mesh.IsNull();
-    if (!hasComplexMesh && collisionLod == 0) {
+    PackedLod base(allocator);
+    if (auto built = BuildLod(mesh, *names, baseInput, color, base); !built) {
+        return built;
+    }
+
+    out.box = Box<double>(base.bounds.boxMin, base.bounds.boxMax);
+    out.sphereRadius = base.bounds.sphereRadius;
+    if (!inputs.usesTriangles) {
+        return Result<void>::Success();
+    }
+
+    // 복잡 충돌 메시가 비었거나 이 메시 자신이면 이 메시의 충돌 LOD다.
+    const ObjectHandle collisionMesh =
+        inputs.complexMesh.IsNull() ? asset.Value() : inputs.complexMesh;
+    mesh_cook::ReferencedMeshInput collisionInput;
+    if (auto resolved = mesh_cook::ResolveReferencedMesh(
+            mesh, *names, profileName, ObjectHandle{}, collisionMesh,
+            mesh_cook::ReferencedMeshLod::Collision, collisionInput);
+        !resolved) {
+        return resolved;
+    }
+
+    // 키가 같으면 같은 메시의 같은 LOD다.
+    if (collisionInput.key == baseInput.key) {
         return ExtractTriangles(mesh, id, base, out);
     }
 
-    mesh_cook::PackedMeshLod collision(allocator);
-    auto built =
-        hasComplexMesh
-            ? mesh_cook::BuildPackedMeshLod(mesh, *names, complex.asset, complex.mesh,
-                                            *complex.bulk, complex.input, color, collision)
-            : mesh_cook::BuildPackedMeshLod(mesh, *names, id, asset.Value(), *mesh.bulkSource,
-                                            inputs.lods[collisionLod], color, collision);
+    PackedLod collision(allocator);
+    auto built = BuildLod(mesh, *names, collisionInput, color, collision);
     return built ? ExtractTriangles(mesh, id, collision, out) : Move(built);
 }
 
@@ -268,6 +265,8 @@ void WriteStaticMeshCollisionBuildKey(NuggetKeyWriter& writer) noexcept {
     writer.WriteU32(StaticMeshBuildVersion);
     writer.WriteU32(MeshMikkTSpacePatchVersion);
     writer.WriteU32(MeshBuildThresholdVersion);
+    writer.WriteU32(StaticMeshReductionVersion);
+    writer.WriteU32(StaticMeshVertexOrderVersion);
 }
 
 } // namespace rocks

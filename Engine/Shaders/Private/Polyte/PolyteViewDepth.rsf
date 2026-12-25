@@ -1,0 +1,50 @@
+// Polyte의 custom depth, 집기, 선택 깊이의 고정 기능 칸이다(엔진 셰이더 타입 PolyteViewDepthVertex·
+// PolyteViewDepthPixel·PolyteHitProxyPixel·PolyteEditorSelectionPixel — Docs/Design/Polyte 5.8.3절). 그리기의 뜻은
+// PolyteListCorner.rsh에 있다. 보통 메시의 짝은 PositionOnlyDepth.rsf와 Editor/HitProxyPass.rsf다.
+//
+// View 상수는 pass의 카메라다: custom depth는 1표본 View 블록, 집기와 선택은 jitter 없는 편집 View 블록이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteListDrawConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteListDrawParameters.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/Editor/EditorPickCommon.rsh"
+#include "/Engine/Private/Polyte/PolyteListCorner.rsh"
+
+struct PolyteViewDepthVaryings {
+    precise float4 position : SV_Position;
+    nointerpolation uint row : TEXCOORD0;
+    nointerpolation uint side : TEXCOORD1;
+};
+
+PolyteViewDepthVaryings PolyteViewDepthVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    const PolyteListCorner corner = LoadPolyteListCorner(vertexId, instanceId);
+    PolyteViewDepthVaryings varyings = (PolyteViewDepthVaryings)0;
+    varyings.position = PolyteListNoPosition();
+    if (corner.visible) {
+        varyings.position = mul(float4(corner.translatedWorldPosition, 1.0), translatedWorldToClip);
+        varyings.row = corner.row;
+        varyings.side = corner.side;
+    }
+
+    return varyings;
+}
+
+void PolyteViewDepthDiscard(PolyteViewDepthVaryings varyings, bool isFrontFace) {
+    if (PolyteIsCulledSide(varyings.side, isFrontFace)) {
+        discard;
+    }
+}
+
+void PolyteViewDepthPixel(PolyteViewDepthVaryings varyings, bool isFrontFace : SV_IsFrontFace) {
+    PolyteViewDepthDiscard(varyings, isFrontFace);
+}
+
+float4 PolyteHitProxyPixel(PolyteViewDepthVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+    PolyteViewDepthDiscard(varyings, isFrontFace);
+    return EditorHitProxyColor(varyings.row);
+}
+
+float4 PolyteEditorSelectionPixel(PolyteViewDepthVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+    PolyteViewDepthDiscard(varyings, isFrontFace);
+    return EditorSelectionCodeColor(PolyteInstanceFlags(varyings.row));
+}

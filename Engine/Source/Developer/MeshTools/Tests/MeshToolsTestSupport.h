@@ -312,8 +312,8 @@ inline void ChangeSetting(SkinnedMeshBuildSettings& settings,
     case MeshBuildSettingField::DistanceFieldResolutionScale:
         settings.distanceFieldResolutionScale = -0.0f;
         break;
-    case MeshBuildSettingField::MaxLumenMeshCards:
-        settings.maxLumenMeshCards = 4;
+    case MeshBuildSettingField::MaxRadiaMeshCards:
+        settings.maxRadiaMeshCards = 4;
         break;
     case MeshBuildSettingField::SupportFaceRemap:
         settings.supportFaceRemap = true;

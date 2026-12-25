@@ -65,6 +65,7 @@ DeviceCaps QueryDeviceCaps(ID3D11Device* device, IDXGIAdapter1* adapter) noexcep
     limits.vertexAttributes = D3D11_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT;
     limits.vertexStreams = D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT;
     limits.interStageVectors = D3D11_VS_OUTPUT_REGISTER_COUNT;
+    limits.subpixelBits = D3D11_SUBPIXEL_FRACTIONAL_BIT_COUNT;
     for (uint32& count : limits.computeGroupCount) {
         count = D3D11_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
     }

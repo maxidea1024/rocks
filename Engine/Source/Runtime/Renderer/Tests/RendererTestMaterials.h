@@ -40,6 +40,17 @@ struct TestMaterialOptions {
     bool alwaysEvaluatesWpo = false;
     // 반투명이 responsive AA bit를 쓴다(53.8절 FU8).
     bool responsiveAntialiasing = false;
+    // 화면에서 움직이는 무늬를 가진다(54.1절 TS1).
+    bool hasPixelAnimation = false;
+    // 반투명이 깊이와 velocity를 쓴다(54.6절 TS5a).
+    bool writesVelocity = false;
+    bool velocityFromDepth = false;
+    // 화소마다의 temporal 반응성을 낸다(54.6절 TS5a).
+    bool usesTemporalResponsiveness = false;
+    // 화소마다의 motion vector offset을 낸다(54.7절 TS5b).
+    bool usesMotionVectorOffset = false;
+    // Radia의 앞층 반사를 받는 반투명이다(37.5r절 RD9c).
+    bool frontLayerTranslucency = false;
     // 최대 WPO 변위(cm)다(0 = 제한 없음).
     float maxWorldPositionOffset = 0.0f;
     // 반투명이 custom depth에도 그린다(51.9.5절 PP6b).
@@ -93,6 +104,12 @@ struct TestMaterial {
         traits.usesDistortion = options.usesDistortion;
         traits.alwaysEvaluatesWpo = options.alwaysEvaluatesWpo;
         traits.responsiveAntialiasing = options.responsiveAntialiasing;
+        traits.hasPixelAnimation = options.hasPixelAnimation;
+        traits.writesVelocity = options.writesVelocity;
+        traits.velocityFromDepth = options.velocityFromDepth;
+        traits.usesTemporalResponsiveness = options.usesTemporalResponsiveness;
+        traits.usesMotionVectorOffset = options.usesMotionVectorOffset;
+        traits.frontLayerTranslucency = options.frontLayerTranslucency;
         maxWorldPositionOffset = options.maxWorldPositionOffset;
         traits.translucentCustomDepthWrites = options.translucentCustomDepthWrites;
         ready = artifacts.TryEmplaceBack(allocator).IsOk();
@@ -245,6 +262,10 @@ struct TestMaterialContext {
         context.bundleProvision = [](void* user, uint64) noexcept {
             return static_cast<TestMaterialContext*>(user)->provision;
         };
+        context.polyteShaders = [](void* user, uint64,
+                                   const material::MaterialShaderTraitsFixed&) noexcept {
+            return static_cast<TestMaterialContext*>(user)->polyteShaders;
+        };
         context.textureState = [](void* user, render::RenderTextureRef) noexcept {
             return static_cast<TestMaterialContext*>(user)->texture;
         };
@@ -264,6 +285,8 @@ struct TestMaterialContext {
     // 묶음 불완전일 때 공급자 상태다(MaterialSystem 11.6절 MDS-3 세부 — 기본 Unknown).
     render::MaterialBundleProvision provision = render::MaterialBundleProvision::Unknown;
     render::RenderResourceState texture = render::RenderResourceState::Ready;
+    // 묶음에 Polyte 셰이더가 있는가다.
+    bool polyteShaders = true;
 };
 
 // 시험이 쓰는 Draw 머티리얼 id와 section 한 개짜리 목록이다(ReadyMaterials가 넣는다).
@@ -271,6 +294,14 @@ inline constexpr render::RenderMaterialId DrawMaterialId{SlotHandle{0, 1}};
 inline constexpr render::RenderMaterialId DrawSectionMaterials[1] = {DrawMaterialId};
 // 머티리얼 없는 section 하나다(판정 Skip — 그리기 항목이 없다, 장면 표만 보는 시험).
 inline constexpr render::RenderMaterialId NullSectionMaterials[1] = {render::RenderMaterialId{}};
+
+// 볼륨 안개에 더하는 Volume 머티리얼의 옵션이다(53.13d절 FU13d).
+inline TestMaterialOptions VolumeMaterialOptions() noexcept {
+    TestMaterialOptions options;
+    options.domain = MaterialDomain::Volume;
+    options.blendMode = BlendMode::Additive;
+    return options;
+}
 
 // 판정 문맥을 둔 머티리얼 표와 Draw 머티리얼(DrawMaterialId — Unlit·Opaque·단면) 하나다. 장면을
 // 직접 적용하는 시험이 쓴다(옮기지 않는다 — 문맥이 이 객체 칸을 가리킨다).

@@ -4,6 +4,15 @@
 
 namespace rocks::render {
 
+namespace {
+
+// InstanceIndices에 있는 항목 수다. 입자 묶음은 항목이 없다(53.13절 FU13).
+uint32 ListEntryCount(const InstanceBatch& batch) noexcept {
+    return batch.particleDraw == NoParticleDraw ? batch.count : 0u;
+}
+
+} // namespace
+
 InstanceCullRange FindInstanceCullRange(Span<const Span<const InstanceBatch>> lists,
                                         Span<const TerrainDrawItem> terrainItems) noexcept {
     InstanceCullRange range;
@@ -19,7 +28,7 @@ InstanceCullRange FindInstanceCullRange(Span<const Span<const InstanceBatch>> li
     };
     for (const Span<const InstanceBatch>& list : lists) {
         for (const InstanceBatch& batch : list) {
-            add(batch.offset, batch.count);
+            add(batch.offset, ListEntryCount(batch));
         }
     }
 
@@ -39,7 +48,8 @@ void FillInstanceCullStarts(const InstanceCullRange& range,
                             Span<uint32> starts) noexcept {
     for (const Span<const InstanceBatch>& list : lists) {
         for (const InstanceBatch& batch : list) {
-            for (uint32 index = 0; index < batch.count; ++index) {
+            const uint32 entries = ListEntryCount(batch);
+            for (uint32 index = 0; index < entries; ++index) {
                 starts[batch.offset - range.begin + index] = batch.offset;
             }
         }

@@ -33,6 +33,7 @@ class Device;
 
 namespace rocks::render {
 
+class PolyteSectionTable;
 class RenderMeshTable;
 class RenderScene;
 
@@ -82,9 +83,16 @@ public:
     // 증가 — 22.7절은 lane 프레임 번호, lane에 붙기 전 RS0a2c는 렌더러 적용 번호). 필요한 용량을
     // 먼저 모두 확보한다. 오류: InvalidArgument(frame이 지난 번호 이하), 할당 실패(매핑은
     // 그대로이고 이번 프레임의 제거·변경 목록을 잃었으므로 다음 Update가 전체 행을 다시 맞춘다 —
-    // 재동기화).
-    Result<void> Update(const RenderScene& scene, const RenderMeshTable& meshes,
-                        uint64 frame) noexcept;
+    // 재동기화). sections는 이 장면의 Polyte 섹션 상태 표다(이번 프레임의 갱신을 마친 것 — 없으면
+    // 항목에 0을 적는다).
+    Result<void> Update(const RenderScene& scene, const RenderMeshTable& meshes, uint64 frame,
+                        const PolyteSectionTable* sections = nullptr) noexcept;
+
+    // 다음 Update가 전체 행을 다시 맞추게 한다. 장면 적용 뒤 Update에 이르지 못한 프레임에
+    // 부른다(그 프레임의 제거·변경 목록을 잃는다).
+    void RequestResync() noexcept {
+        resync_ = true;
+    }
 
     // 장면 밖 테이블(지형 — 45.2.3절 TNR1)의 GPU 행을 잡는다. 같은 GPU 배열·같은 항목 모양이고 다음
     // Update가 올린다. 장면 행처럼 놓은 행은 격리 뒤에만 다시 준다. 오류: 값이 유한하지 않음
@@ -165,7 +173,8 @@ private:
     void ReleaseQuarantine(uint64 frame) noexcept;
     uint32 TakeFreeRow() noexcept;
     void Quarantine(uint32 gpuRow, uint64 frame) noexcept;
-    void BuildUpload(const RenderScene& scene, const RenderMeshTable& meshes) noexcept;
+    void BuildUpload(const RenderScene& scene, const RenderMeshTable& meshes,
+                     const PolyteSectionTable* sections) noexcept;
 
     // 바깥 행 하나다(sceneRowOf_ 값 ExternalGpuSceneRowBit | 번호가 가리킨다).
     struct ExternalRow {
@@ -213,10 +222,15 @@ private:
     bool uploaded_ = true;
 };
 
+// 행을 Polyte로 그릴 수 있으면 그 메시의 PolytePageStreaming 행이고, 아니면 NoPolyteMesh다. 메시,
+// 인스턴스 플래그, 머티리얼 구성만 본다(Docs/Design/Polyte 1.3절 1·3·5).
+ROCKS_RENDERER_API uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
+                                      const RenderMeshTable& meshes) noexcept;
+
 // GPU Scene 항목 하나(float4 12개 — 21.7절)를 채운다. out은 GpuSceneInstanceFloat4Count개다.
 ROCKS_RENDERER_API void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow,
-                                          const RenderMeshTable& meshes,
-                                          shader::ShaderFloat4* out) noexcept;
+                                          const RenderMeshTable& meshes, shader::ShaderFloat4* out,
+                                          const PolyteSectionTable* sections = nullptr) noexcept;
 
 // 업로드 구간마다 buffer에 Device::UpdateBuffer를 부르고 성공하면 scene.MarkUploaded()다(offset =
 // 첫 행 × 12 × 16 byte). 오류: 장치 오류(앞 구간은 이미 올라갔다 — 마커를 세우지 않아 다음 Update가

@@ -1,0 +1,570 @@
+#include "MaterialScenePolyte.h"
+
+#include <Core/Math/MathUtility.h>
+#include <Core/Math/MatrixFactory.h>
+#include <Core/Math/Quaternion.h>
+#include <Core/Math/Vector3.h>
+#include <Platform/Memory.h>
+#include <Platform/PlatformMath.h>
+#include <RenderData/SceneChangeList.h>
+#include <Renderer/RendererGpu.h>
+#include <stdio.h>
+
+using namespace rocks;
+
+namespace sandbox {
+
+namespace {
+
+// 두 삼각형의 경계가 1/256 픽셀까지 달라 가장자리 픽셀은 한쪽에만 있을 수 있다.
+constexpr double MaxEdgeRatio = 0.02;
+// 값이 크게 다른 픽셀이다. 섹션의 경계와 가장자리에서만 난다.
+constexpr double OutlierRatio = 0.02;
+// motion vector offset이 가리키는 자리도 가장자리일 수 있다.
+constexpr double VelocityOutlierRatio = 0.04;
+// 왼쪽 구의 한 프레임 이동(cm)이다.
+constexpr double SceneMoveStep = 4.0;
+constexpr float SceneFrameTime = 0.1f;
+// 한쪽만 velocity를 쓴 픽셀의 차이다.
+constexpr double MissingVelocity = 10.0;
+
+// 값 하나(또는 셋)의 견주는 방법이다.
+struct ValueRule {
+    const char* what = "";
+    // 이보다 큰 차이는 outlierRatio만큼의 픽셀에서만 난다.
+    double outlier = 0.0;
+    // outlier를 넘지 않은 픽셀의 평균이다.
+    double mean = 0.0;
+    double outlierRatio = OutlierRatio;
+};
+
+enum class PolyteSceneValue : uint8 {
+    Normal,
+    Material,
+    BaseColor,
+    Emissive,
+    Velocity,
+    VelocityFlags,
+    Count
+};
+
+constexpr uint32 PolyteSceneValueCount = static_cast<uint32>(PolyteSceneValue::Count);
+
+// 법선은 두 쪽의 저장 정밀도(8 bit)가 다르다. 자체발광은 화면 미분이라 한쪽이 앞쪽 픽셀, 다른 쪽이
+// 2 × 2 묶음의 차이다. velocity는 화면 UV의 이동과 깊이 비다.
+constexpr ValueRule ValueRules[PolyteSceneValueCount] = {
+    {"scene PY Polyte writes the normals of the ordinary mesh", 0.03, 0.006},
+    {"scene PY Polyte writes the material values of the ordinary mesh", 0.02, 0.004},
+    {"scene PY Polyte writes the base color of the ordinary mesh", 0.03, 0.005},
+    {"scene PY Polyte writes the emissive derivatives of the ordinary mesh", 0.05, 0.01},
+    {"scene PY Polyte writes the velocity of the ordinary mesh", 0.001, 0.0002,
+     VelocityOutlierRatio},
+    {"scene PY Polyte writes the velocity flags of the ordinary mesh", 0.5, 0.001}};
+
+// 광원이 있는 그림에서 자체발광 대신 보는 값이다. 그림자의 경계에서만 크게 다를 수 있다.
+constexpr ValueRule ShadowedColorRule = {"scene PY Polyte casts the shadows of the ordinary mesh",
+                                         0.15, 0.02, 0.03};
+// 편집 그림의 장치 깊이다. 큰 쪽에 대한 비로 견준다.
+constexpr ValueRule CustomDepthRule = {
+    "scene PY Polyte writes the custom depth of the ordinary mesh", 0.002, 0.0005};
+// 카드 atlas의 값이다. 구의 가장자리에서는 깊이와 법선이 가파르다.
+constexpr ValueRule CardRules[] = {
+    {"scene PY Polyte writes the card depth of the ordinary mesh", 0.01, 0.001},
+    {"scene PY Polyte writes the card color of the ordinary mesh", 0.03, 0.005},
+    {"scene PY Polyte writes the card normals of the ordinary mesh", 0.03, 0.006},
+    {"scene PY Polyte writes the card emissive of the ordinary mesh", 0.01, 0.001}};
+constexpr uint32 CardRuleCount = sizeof(CardRules) / sizeof(CardRules[0]);
+// 구의 반지름, 카드의 평면 반 폭, 앞면까지의 거리, 깊이 반 크기(cm)다. 깊이는 앞쪽 반구의
+// 대부분이고 카드의 모서리에는 표면이 없다.
+constexpr float CardSphereRadius = 100.0f;
+constexpr float CardPlaneHalf = 90.0f;
+constexpr float CardFront = 105.0f;
+constexpr float CardDepthHalf = 45.0f;
+// 스텐실이 mask로 남기는 bit다.
+constexpr uint8 PolyteSceneStencils[PolyteSceneObjects] = {37, 255};
+constexpr uint8 PolyteSceneStencilKept[PolyteSceneObjects] = {37, 16};
+// 그림자가 이보다 많은 픽셀을 어둡게 해야 한다.
+constexpr double MinShadowRatio = 0.05;
+
+struct ValueSum {
+    double total = 0.0;
+    double largest = 0.0;
+    uint32 outliers = 0;
+};
+
+double ByteOf(const Array<uint8>& image, usize index) noexcept {
+    return static_cast<double>(image[index]) / 255.0;
+}
+
+Vec3d ByteColor(const Array<uint8>& image, usize pixel) noexcept {
+    return Vec3d(ByteOf(image, pixel * 4), ByteOf(image, pixel * 4 + 1),
+                 ByteOf(image, pixel * 4 + 2));
+}
+
+Vec3d PackedNormal(const Array<uint8>& image, usize pixel) noexcept {
+    uint32 word = 0;
+    platform::MemoryCopy(&word, image.Data() + pixel * sizeof(word), sizeof(word));
+    constexpr uint32 Mask = 1023u;
+    return Vec3d(static_cast<double>(word & Mask), static_cast<double>((word >> 10) & Mask),
+                 static_cast<double>((word >> 20) & Mask)) /
+           static_cast<double>(Mask);
+}
+
+double HalfOf(const Array<uint8>& image, usize pixel, usize channel) noexcept {
+    uint16 half = 0;
+    platform::MemoryCopy(&half, image.Data() + (pixel * 4 + channel) * sizeof(half), sizeof(half));
+    return static_cast<double>(platform::PlatformMath::HalfToFloat(half));
+}
+
+Vec3d HalfColor(const Array<uint8>& image, usize pixel) noexcept {
+    return Vec3d(HalfOf(image, pixel, 0), HalfOf(image, pixel, 1), HalfOf(image, pixel, 2));
+}
+
+bool WritesVelocityAt(const PolyteSceneImages& images, usize pixel) noexcept {
+    return HalfOf(images.velocity, pixel, 0) <
+           static_cast<double>(render::RendererVelocityNotWrittenMarker);
+}
+
+Vec3d ValueOf(const PolyteSceneImages& images, PolyteSceneValue value, usize pixel) noexcept {
+    switch (value) {
+    case PolyteSceneValue::Normal:
+        return PackedNormal(images.gbufferA, pixel);
+    case PolyteSceneValue::Material:
+        return ByteColor(images.gbufferB, pixel);
+    case PolyteSceneValue::BaseColor:
+        return ByteColor(images.gbufferC, pixel);
+    case PolyteSceneValue::Emissive:
+        return HalfColor(images.sceneColor, pixel);
+    case PolyteSceneValue::Velocity:
+        return WritesVelocityAt(images, pixel) ? HalfColor(images.velocity, pixel)
+                                               : Vec3d(MissingVelocity, 0.0, 0.0);
+    default:
+        return Vec3d(HalfOf(images.velocity, pixel, 3), 0.0, 0.0);
+    }
+}
+
+double LargestValueDifference(const Vec3d& left, const Vec3d& right) noexcept {
+    const Vec3d difference = left - right;
+    return math::Max(math::Abs(difference.x),
+                     math::Max(math::Abs(difference.y), math::Abs(difference.z)));
+}
+
+// 표면이 있는 픽셀이다(shading model이 0이 아니다).
+bool IsCovered(const PolyteSceneImages& images, usize pixel) noexcept {
+    return images.gbufferB[pixel * 4 + 3] != 0;
+}
+
+const ValueRule& RuleOf(PolyteSceneCase scene, uint32 value) noexcept {
+    return scene == PolyteSceneCase::Shadowed &&
+                   value == static_cast<uint32>(PolyteSceneValue::Emissive)
+               ? ShadowedColorRule
+               : ValueRules[value];
+}
+
+uint32 ProxyWordOf(const Array<uint8>& image, usize pixel) noexcept {
+    uint32 word = 0;
+    platform::MemoryCopy(&word, image.Data() + pixel * sizeof(word), sizeof(word));
+    return word;
+}
+
+// WPO 머티리얼을 쓰고 움직이지 않는 그림이다.
+bool HasStillOffsets(PolyteSceneCase scene) noexcept {
+    return scene == PolyteSceneCase::Shadowed || scene == PolyteSceneCase::Editor ||
+           scene == PolyteSceneCase::Cards;
+}
+
+Vec3d DirectionToLight(const Vec3d& position, const Vec3d& target) noexcept {
+    return (position - target).TryNormalize().Value();
+}
+
+bool HasSize(const PolyteSceneImages& images, usize pixels) noexcept {
+    return images.gbufferA.Size() == pixels * 4 && images.gbufferB.Size() == pixels * 4 &&
+           images.gbufferC.Size() == pixels * 4 && images.sceneColor.Size() == pixels * 8 &&
+           images.velocity.Size() == pixels * 8;
+}
+
+} // namespace
+
+Mat4d PolyteSceneTransform(PolyteSceneCase scene, uint32 object, uint32 phase) noexcept {
+    if (object >= PolyteSceneObjects) {
+        return Mat4d::Scale(Vec3d(0.05, 7.0, 4.0)) * Mat4d::Translation(Vec3d(520.0, 0.0, 0.0));
+    }
+
+    const Quatd turn = Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.6, 0.8), object == 0 ? 0.7 : -1.1);
+    const Vec3d scale = object == 0 ? Vec3d(1.0, 1.0, 1.0) : Vec3d(-1.0, 1.2, 0.8);
+    const double moved =
+        scene == PolyteSceneCase::Moving && object == 0 ? SceneMoveStep * phase : 0.0;
+    const Vec3d place(320.0, object == 0 ? moved - 140.0 : 140.0, moved * 0.5);
+    return Mat4d::Scale(scale) * MakeRotation(turn) * Mat4d::Translation(place);
+}
+
+render::RenderLightDesc PolyteSceneLight(uint32 index, bool shadows) noexcept {
+    const Vec3d target(420.0, 0.0, 0.0);
+    render::RenderLightDesc light;
+    light.castShadows = shadows;
+    switch (index) {
+    case 0:
+        light.kind = render::RenderLightKind::Directional;
+        light.direction = DirectionToLight(Vec3d(-0.8, 0.4, 0.35), Vec3d());
+        light.color = Vec3d(2.0, 1.8, 1.6);
+        light.dynamicShadowDistance = 2000.0;
+        break;
+    case 1:
+        light.kind = render::RenderLightKind::Spot;
+        light.position = Vec3d(60.0, 320.0, 160.0);
+        light.direction = DirectionToLight(light.position, target);
+        light.attenuationRadius = 1200.0;
+        light.cosOuterCone = 0.76f;
+        light.invCosConeDifference = 10.0f;
+        light.color = Vec3d(300000.0, 360000.0, 300000.0);
+        break;
+    default:
+        light.kind = render::RenderLightKind::Point;
+        light.position = Vec3d(180.0, 0.0, 60.0);
+        light.attenuationRadius = 900.0;
+        light.color = Vec3d(120000.0, 120000.0, 160000.0);
+        break;
+    }
+
+    if (light.kind != render::RenderLightKind::Point) {
+        const Vec3d up(0.0, 0.0, 1.0);
+        light.tangent = (up - light.direction * Dot(up, light.direction)).TryNormalize().Value();
+    }
+
+    return light;
+}
+
+render::RenderCustomDepthDesc PolyteSceneCustomDepth(PolyteSceneCase scene,
+                                                     uint32 object) noexcept {
+    render::RenderCustomDepthDesc desc;
+    if (scene == PolyteSceneCase::Editor && object < PolyteSceneObjects) {
+        desc.enabled = true;
+        desc.stencilValue = PolyteSceneStencils[object];
+        desc.stencilMask =
+            object == 0 ? render::RenderStencilMask::Default : render::RenderStencilMask::Mask16;
+    }
+
+    return desc;
+}
+
+uint32 PolyteSceneEditorFlags(PolyteSceneCase scene, uint32 object) noexcept {
+    if (scene != PolyteSceneCase::Editor) {
+        return 0;
+    }
+
+    return object == 0 ? render::RenderInstanceEditorSelected
+                       : render::RenderInstanceEditorSelected | render::RenderInstanceEditorSubdued;
+}
+
+render::ViewDesc MakePolyteSceneView(PolyteSceneCase scene, uint32 phase) noexcept {
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.renderSize = PolyteSceneSize;
+    view.bufferSize = view.renderSize;
+    view.outputSize = view.renderSize;
+    view.renderPath = render::RenderPath::Deferred;
+    view.realtimeUpdate = true;
+    view.time = SceneFrameTime * static_cast<float>(phase + 1);
+    view.realTime = view.time;
+    view.deltaTime = SceneFrameTime;
+    view.realDeltaTime = SceneFrameTime;
+    view.motionBlur = false;
+    if (scene == PolyteSceneCase::Editor) {
+        view.editorView = true;
+        // 스텐실도 쓴다.
+        view.customDepthSettings.mode = 3;
+    }
+
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.post.screenSpaceReflectionIntensity = 0.0f;
+    view.post.exposureMethod = render::AutoExposureMethod::Manual;
+    view.post.applyPhysicalCameraExposure = false;
+    return view;
+}
+
+render::RendererSystemSettings PolyteSceneSettings(const PolyteSceneRun& run,
+                                                   bool polyte) noexcept {
+    render::RendererSystemSettings settings;
+    settings.polyte.enabled = polyte;
+    settings.polyte.maxPixelsPerEdge = 0.01f;
+    settings.polyte.loadAllPages = !run.streamed;
+    if (run.scene == PolyteSceneCase::Cards) {
+        settings.radia.keepScene = true;
+        settings.radia.atlasSize = 2048;
+        // page가 다 올라온 뒤의 카드를 읽는다.
+        settings.radia.recaptureEveryFrame = true;
+        // 카드 크기 1 cm마다 1 texel이라 카드 하나가 페이지 넷을 쓴다.
+        settings.radia.texelDensityScale = 1000.0f;
+        settings.radia.maxTexelDensity = 1.0f;
+        settings.radia.dilation = render::RadiaDilation::None;
+    }
+
+    return settings;
+}
+
+PolyteSceneCards::PolyteSceneCards() noexcept
+    : RadiaCardSceneCards(CardSphereRadius, CardPlaneHalf, CardFront, CardDepthHalf) {
+}
+
+void CheckPolyteScene(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
+                      const PolyteSceneRun& run, PolyteSceneCheck check) noexcept {
+    const usize pixels =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
+    const bool sized = HasSize(polyte, pixels) && HasSize(meshes, pixels);
+    check(sized, "scene PY images have the view size");
+    if (!sized) {
+        return;
+    }
+
+    uint32 covered = 0;
+    uint32 edges = 0;
+    uint32 moving = 0;
+    ValueSum sums[PolyteSceneValueCount];
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        const bool drawn = IsCovered(meshes, pixel);
+        if (drawn != IsCovered(polyte, pixel)) {
+            ++edges;
+            continue;
+        }
+
+        if (!drawn) {
+            continue;
+        }
+
+        ++covered;
+        moving += WritesVelocityAt(meshes, pixel) ? 1u : 0u;
+        for (uint32 index = 0; index < PolyteSceneValueCount; ++index) {
+            const PolyteSceneValue value = static_cast<PolyteSceneValue>(index);
+            const double difference = LargestValueDifference(ValueOf(polyte, value, pixel),
+                                                             ValueOf(meshes, value, pixel));
+            ValueSum& sum = sums[index];
+            const bool outlier = difference > RuleOf(run.scene, index).outlier;
+            sum.total += outlier ? 0.0 : difference;
+            sum.largest = math::Max(sum.largest, difference);
+            sum.outliers += outlier ? 1u : 0u;
+        }
+    }
+
+    printf("    scene PY %s: %u pixels compared, %u edge pixels, %u with velocity\n", run.name,
+           covered, edges, moving);
+    check(covered > pixels / 8 && edges <= covered * MaxEdgeRatio,
+          "scene PY Polyte covers the pixels of the ordinary mesh");
+    // 서 있는 그림에서는 WPO 머티리얼만 velocity를 쓴다.
+    check(HasStillOffsets(run.scene)
+              ? moving != 0 && moving < covered
+              : moving == (run.scene == PolyteSceneCase::Moving ? covered : 0u),
+          "scene PY only the moving surfaces have a velocity");
+    const double count = static_cast<double>(math::Max(covered, 1u));
+    for (uint32 index = 0; index < PolyteSceneValueCount; ++index) {
+        const ValueSum& sum = sums[index];
+        const ValueRule& rule = RuleOf(run.scene, index);
+        printf("    scene PY %s value %u: mean %.5f, largest %.4f, outliers %u\n", run.name, index,
+               sum.total / count, sum.largest, sum.outliers);
+        check(sum.total / count <= rule.mean && sum.outliers <= count * rule.outlierRatio,
+              rule.what);
+    }
+}
+
+void CheckPolyteSceneEditor(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
+                            PolyteSceneCheck check) noexcept {
+    const usize pixels =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
+    const PolyteSceneImages* const both[] = {&polyte, &meshes};
+    for (const PolyteSceneImages* const images : both) {
+        if (images->customDepth.Size() != pixels || images->customStencil.Size() != pixels ||
+            images->hitProxy.Size() != pixels * 4 || images->selection.Size() != pixels) {
+            check(false, "scene PY editor images have the view size");
+            return;
+        }
+    }
+
+    struct Coverage {
+        const char* name = "";
+        const char* what = "";
+        uint32 covered = 0;
+        // 두 그림이 다른 픽셀이다. 가장자리에서만 난다.
+        uint32 different = 0;
+    };
+    Coverage stencil{"stencil", "scene PY Polyte writes the custom stencil of the ordinary mesh"};
+    Coverage proxy{"hit proxy", "scene PY Polyte writes the hit proxies of the ordinary mesh"};
+    Coverage selection{"selection", "scene PY Polyte writes the selection of the ordinary mesh"};
+    const auto count = [](Coverage& coverage, uint32 left, uint32 right) noexcept {
+        coverage.covered += right != 0 ? 1u : 0u;
+        coverage.different += left != right ? 1u : 0u;
+    };
+    uint32 objects[PolyteSceneObjects] = {};
+    uint32 depthPixels = 0;
+    uint32 depthEdges = 0;
+    ValueSum depth;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        count(stencil, polyte.customStencil[pixel], meshes.customStencil[pixel]);
+        count(proxy, ProxyWordOf(polyte.hitProxy, pixel), ProxyWordOf(meshes.hitProxy, pixel));
+        count(selection, polyte.selection[pixel], meshes.selection[pixel]);
+        for (uint32 object = 0; object < PolyteSceneObjects; ++object) {
+            objects[object] +=
+                polyte.customStencil[pixel] == PolyteSceneStencilKept[object] ? 1u : 0u;
+        }
+
+        const double left = static_cast<double>(polyte.customDepth[pixel]);
+        const double right = static_cast<double>(meshes.customDepth[pixel]);
+        // reversed-Z에서 0은 빈 자리다.
+        if ((left > 0.0) != (right > 0.0)) {
+            ++depthEdges;
+            continue;
+        }
+
+        if (right <= 0.0) {
+            continue;
+        }
+
+        ++depthPixels;
+        const double difference = math::Abs(left - right) / math::Max(left, right);
+        const bool outlier = difference > CustomDepthRule.outlier;
+        depth.total += outlier ? 0.0 : difference;
+        depth.largest = math::Max(depth.largest, difference);
+        depth.outliers += outlier ? 1u : 0u;
+    }
+
+    const Coverage* const coverages[] = {&stencil, &proxy, &selection};
+    for (const Coverage* const coverage : coverages) {
+        printf("    scene PY %s: %u pixels, %u differ\n", coverage->name, coverage->covered,
+               coverage->different);
+        check(coverage->covered > pixels / 8 &&
+                  coverage->different <= coverage->covered * MaxEdgeRatio,
+              coverage->what);
+    }
+
+    check(objects[0] > pixels / 32 && objects[1] > pixels / 32,
+          "scene PY both objects write their own custom stencil");
+    const double drawn = static_cast<double>(math::Max(depthPixels, 1u));
+    printf("    scene PY custom depth: %u pixels, %u edge pixels, mean %.6f, largest %.4f, "
+           "outliers %u\n",
+           depthPixels, depthEdges, depth.total / drawn, depth.largest, depth.outliers);
+    check(depthPixels > pixels / 8 && depthEdges <= depthPixels * MaxEdgeRatio &&
+              depth.total / drawn <= CustomDepthRule.mean &&
+              depth.outliers <= drawn * CustomDepthRule.outlierRatio,
+          CustomDepthRule.what);
+}
+
+bool CollectPolyteSceneCards(const render::RadiaScene& radia, const RadiaCardSceneReadback& read,
+                             PolyteSceneImages& images) noexcept {
+    const render::RadiaSurfaceCache& surface = radia.SurfaceCache();
+    images.cards.Clear();
+    for (uint32 object = 0; object < PolyteSceneObjects; ++object) {
+        const uint32 placed = radia.MeshCardsOf(object);
+        if (placed == render::NoRadiaMeshCards) {
+            return false;
+        }
+
+        const render::RadiaMeshCards& owner = radia.MeshCards(placed);
+        for (uint32 card = owner.firstCard; card < owner.firstCard + owner.cardCount; ++card) {
+            const uint32 level = surface.BaseLevel(card);
+            if (level == 0) {
+                return false;
+            }
+
+            const render::RadiaResidentLevel& resident = surface.Level(card, level);
+            for (uint32 index = 0; index < resident.pageCount; ++index) {
+                const render::RadiaSurfacePage& page = surface.Page(resident.firstPage + index);
+                if (!page.mapped || page.atlas.x + page.atlas.width > read.size ||
+                    page.atlas.y + page.atlas.height > read.size) {
+                    return false;
+                }
+
+                const usize first =
+                    static_cast<usize>(page.atlas.y) * read.size + static_cast<usize>(page.atlas.x);
+                for (uint32 texel = 0; texel < page.atlas.width * page.atlas.height; ++texel) {
+                    const usize row = texel / page.atlas.width;
+                    const usize place = first + row * read.size + texel % page.atlas.width;
+                    if (!images.cards.TryPushBack(RadiaCardTexelAt(read, place))) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+void CheckPolyteSceneCards(const PolyteSceneImages& polyte, const PolyteSceneImages& meshes,
+                           PolyteSceneCheck check) noexcept {
+    const usize texels = meshes.cards.Size();
+    check(texels != 0 && polyte.cards.Size() == texels, "scene PY both images have the same cards");
+    if (texels == 0 || polyte.cards.Size() != texels) {
+        return;
+    }
+
+    uint32 surface = 0;
+    uint32 edges = 0;
+    ValueSum sums[CardRuleCount];
+    for (usize index = 0; index < texels; ++index) {
+        const RadiaCardTexelValue& left = polyte.cards[index];
+        const RadiaCardTexelValue& right = meshes.cards[index];
+        if (left.valid != right.valid) {
+            ++edges;
+            continue;
+        }
+
+        if (!left.valid) {
+            continue;
+        }
+
+        ++surface;
+        const double differences[CardRuleCount] = {
+            math::Abs(left.depth - right.depth), LargestValueDifference(left.color, right.color),
+            math::Max(math::Abs(left.normalX - right.normalX),
+                      math::Abs(left.normalY - right.normalY)),
+            LargestValueDifference(left.emissive, right.emissive)};
+        for (uint32 rule = 0; rule < CardRuleCount; ++rule) {
+            const bool outlier = differences[rule] > CardRules[rule].outlier;
+            sums[rule].total += outlier ? 0.0 : differences[rule];
+            sums[rule].largest = math::Max(sums[rule].largest, differences[rule]);
+            sums[rule].outliers += outlier ? 1u : 0u;
+        }
+    }
+
+    printf("    scene PY cards: %u of %u texels have a surface, %u edge texels\n", surface,
+           static_cast<uint32>(texels), edges);
+    check(surface > texels / 2 && surface < texels && edges <= surface * MaxEdgeRatio,
+          "scene PY Polyte covers the card texels of the ordinary mesh");
+    const double count = static_cast<double>(math::Max(surface, 1u));
+    for (uint32 rule = 0; rule < CardRuleCount; ++rule) {
+        printf("    scene PY card value %u: mean %.5f, largest %.4f, outliers %u\n", rule,
+               sums[rule].total / count, sums[rule].largest, sums[rule].outliers);
+        check(sums[rule].total / count <= CardRules[rule].mean &&
+                  sums[rule].outliers <= count * CardRules[rule].outlierRatio,
+              CardRules[rule].what);
+    }
+}
+
+void CheckPolyteSceneShadows(const PolyteSceneImages& shadowed, const PolyteSceneImages& unshadowed,
+                             PolyteSceneCheck check) noexcept {
+    const usize pixels =
+        static_cast<usize>(PolyteSceneSize.x) * static_cast<usize>(PolyteSceneSize.y);
+    if (!HasSize(shadowed, pixels) || !HasSize(unshadowed, pixels)) {
+        check(false, "scene PY images have the view size");
+        return;
+    }
+
+    uint32 covered = 0;
+    uint32 darker = 0;
+    for (usize pixel = 0; pixel < pixels; ++pixel) {
+        if (!IsCovered(shadowed, pixel) || !IsCovered(unshadowed, pixel)) {
+            continue;
+        }
+
+        ++covered;
+        const Vec3d lost =
+            HalfColor(unshadowed.sceneColor, pixel) - HalfColor(shadowed.sceneColor, pixel);
+        darker += lost.y > ShadowedColorRule.outlier ? 1u : 0u;
+    }
+
+    printf("    scene PY with shadows: %u of %u pixels are darker than without shadows\n", darker,
+           covered);
+    check(covered != 0 && darker >= covered * MinShadowRatio,
+          "scene PY the shadows cover a visible part of the image");
+}
+
+} // namespace sandbox

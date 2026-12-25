@@ -59,7 +59,7 @@ struct ReadRecord {
     ErrorCode error = ErrorCode::None;
 };
 
-void RecordComplete(render::RenderSparseVolumeTextureStreamRead& read, ErrorCode error) noexcept {
+void RecordComplete(render::RenderStreamRead& read, ErrorCode error) noexcept {
     auto& record = *static_cast<ReadRecord*>(read.owner);
     ++record.calls;
     record.error = error;
@@ -411,11 +411,10 @@ bool StartReady(SvtCacheRig& rig) noexcept {
 }
 
 // source의 streaming tile을 읽어 첫 byte를 준다(실패면 0).
-uint8 ReadFirstByte(SvtCacheRig& rig,
-                    render::RenderSparseVolumeTextureStreamSource& source) noexcept {
+uint8 ReadFirstByte(SvtCacheRig& rig, render::RenderStreamSource& source) noexcept {
     Array<uint8> buffer(rig.allocator);
     ReadRecord record;
-    render::RenderSparseVolumeTextureStreamRead read;
+    render::RenderStreamRead read;
     if (!buffer.TryResize(TileBytes)) {
         return 0;
     }
@@ -481,8 +480,7 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
     CHECK(SameCacheBytes(frame.rootData, rig.root.View()));
     CHECK(frame.streamableBytes == TileBytes && frame.streamable.IsEmpty());
     REQUIRE(desc.streamSource != nullptr);
-    const StreamedBulkSparseVolumeTextureStreamSource* owned =
-        rig.cache->SourceOf(FixedId(StreamingSvt));
+    const StreamedBulkRenderStreamSource* owned = rig.cache->SourceOf(FixedId(StreamingSvt));
     REQUIRE(owned != nullptr);
     CHECK(owned->References() == 1);
 
@@ -490,8 +488,8 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
     Array<uint8> buffer(rig.allocator);
     REQUIRE(buffer.TryResize(TileBytes));
     ReadRecord record;
-    render::RenderSparseVolumeTextureStreamRead read;
-    read.frame = 0;
+    render::RenderStreamRead read;
+    read.part = 0;
     read.offset = 0;
     read.destination = buffer.View();
     read.complete = &RecordComplete;
@@ -507,7 +505,7 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
     // worker가 쥐면 Drain이 끝낸다(blocking 읽기 — Critical, 범위 일부).
     rig.worker.hold = true;
     ReadRecord held;
-    render::RenderSparseVolumeTextureStreamRead part = read;
+    render::RenderStreamRead part = read;
     part.offset = 10;
     part.destination = buffer.View().Slice(0, 20);
     part.owner = &held;
@@ -521,8 +519,8 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
 
     // 없는 프레임은 즉시 실패이고 complete가 없다.
     ReadRecord rejected;
-    render::RenderSparseVolumeTextureStreamRead missing = read;
-    missing.frame = 1;
+    render::RenderStreamRead missing = read;
+    missing.part = 1;
     missing.owner = &rejected;
     CHECK(desc.streamSource->Read(missing, false).Error() == ErrorCode::InvalidArgument);
     CHECK(rejected.calls == 0);
@@ -556,9 +554,8 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheSourceLifetime) {
     REQUIRE(rig.cache->Update() == 1);
     const SparseVolumeTextureRenderInfo info = rig.InfoOf(StreamingSvt);
     REQUIRE(info.desc != nullptr && info.desc->streamSource != nullptr);
-    render::RenderSparseVolumeTextureStreamSource& source = *info.desc->streamSource;
-    const StreamedBulkSparseVolumeTextureStreamSource* owned =
-        rig.cache->SourceOf(FixedId(StreamingSvt));
+    render::RenderStreamSource& source = *info.desc->streamSource;
+    const StreamedBulkRenderStreamSource* owned = rig.cache->SourceOf(FixedId(StreamingSvt));
     REQUIRE(owned != nullptr);
 
     rig.cache->NoteAddSent(FixedId(StreamingSvt));
@@ -570,7 +567,7 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheSourceLifetime) {
 
     Array<uint8> buffer(rig.allocator);
     REQUIRE(buffer.TryResize(TileBytes));
-    render::RenderSparseVolumeTextureStreamRead read;
+    render::RenderStreamRead read;
     read.destination = buffer.View();
     read.complete = &RecordComplete;
 

@@ -1,0 +1,7 @@
+// Polyte visibility buffer를 빈 픽셀로 지운다(엔진 셰이더 타입 PolyteClearCompute — Docs/Design/Polyte 5.5.4절).
+#include "/Engine/Private/Polyte/PolyteRaster.rsh"
+
+[numthreads(8, 8, 1)]
+void PolyteClearCompute(uint3 pixel : SV_DispatchThreadID) {
+    polyteVisibility[pixel.xy] = 0;
+}

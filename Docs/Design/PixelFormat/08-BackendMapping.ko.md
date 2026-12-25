@@ -60,7 +60,7 @@ uint32 Device::GetPixelFormatSampleCounts(PixelFormat format) const noexcept;
 | 35–36 | `RG32Uint`·`RG32Float` | `R32G32_UINT`·`R32G32_FLOAT` | D12S:931, 897 |
 | 37–39 | `RGB32Uint`·`Sint`·`Float` | `R32G32B32_UINT`·`_SINT`·`_FLOAT` | D12S:942–944 |
 | 40–41 | `RGBA32Uint`·`RGBA32Float` | `R32G32B32A32_UINT`·`_FLOAT` | D12S:928, 861 |
-| 42 | `R64Uint` | 없음(UE도 대응 없음. UE 렌더러는 `R32G32_UINT`로 대체한다, `Renderer/Private/Nanite/NaniteCullRaster.cpp:6604`) | — |
+| 42 | `R64Uint` | `R32G32_UINT`(셰이더 선언은 `uint64_t`, 렌더 타깃 없음, 원자 연산 능력은 OPTIONS9 `AtomicInt64OnTypedResourceSupported`). UE 형식 표에는 대응이 없고 UE 렌더러가 같은 형식으로 대체한다(`Renderer/Private/Nanite/NaniteCullRaster.cpp:6604`) | — |
 | 43 | `R5G6B5Unorm` | `B5G6R5_UNORM`(비트 배치 같음, 5.1절) | D12S:920 |
 | 44 | `B5G5R5A1Unorm` | `B5G5R5A1_UNORM` | D12S:922 |
 | 45 | `RGB10A2Unorm` | `R10G10B10A2_UNORM` | D12S:898 |
@@ -103,7 +103,7 @@ D3D11 표는 D3D12와 같다. `RGB9E5Ufloat`은 UE D3D11이 대응하지 않았�
 | 35·36 | `RG32Uint`·`RG32Float` | `R32G32_UINT`·`R32G32_SFLOAT` | VK:797, 771 |
 | 37–39 | RGB32 3종 | `R32G32B32_UINT`·`_SINT`·`_SFLOAT` | VK:807–809 |
 | 40·41 | `RGBA32Uint`·`RGBA32Float` | `R32G32B32A32_UINT`·`_SFLOAT` | VK:798, 772 |
-| 42 | `R64Uint` | `R64_UINT`(storage 전용, `shaderImageInt64Atomics` 기능 필요 여부 미확인) | VK:822–829 |
+| 42 | `R64Uint` | `R64_UINT`(원자 연산은 `shaderImageInt64Atomics`가 필요하다. 장치가 켜면 `DeviceFeatures::atomic64`다) | VK:822–829 |
 | 43 | `R5G6B5Unorm` | `R5G6B5_UNORM_PACK16` | VK:788 |
 | 44 | `B5G5R5A1Unorm` | `A1R5G5B5_UNORM_PACK16`(비트 배치가 DXGI B5G5R5A1과 같음) | VK:789 첫 후보 |
 | 45 | `RGB10A2Unorm` | `A2B10G10R10_UNORM_PACK32` | VK:785 |

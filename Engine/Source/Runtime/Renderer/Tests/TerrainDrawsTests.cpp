@@ -708,6 +708,22 @@ TEST(Renderer_InstanceCullLists) {
     const render::InstanceCullRange broken = render::FindInstanceCullRange(lists, terrain);
     CHECK(broken.count == 8 && broken.covered == 7 && !broken.IsContiguous());
 
+    // 입자 묶음은 목록에 항목이 없다. offset은 입자 색인 자리라 범위에도 시작에도 들지 않는다.
+    terrain[1].listEntry = First + 6;
+    render::InstanceBatch particles;
+    particles.particleDraw = 0;
+    particles.offset = 0;
+    particles.count = 100;
+    const render::InstanceBatch mixedList[] = {particles, depth, particles};
+    const Span<const render::InstanceBatch> mixedLists[] = {mixedList, baseList};
+    const render::InstanceCullRange mixed = render::FindInstanceCullRange(mixedLists, terrain);
+    CHECK(mixed.begin == First && mixed.count == 7 && mixed.covered == 7 && mixed.IsContiguous());
+    uint32 mixedStarts[7] = {};
+    render::FillInstanceCullStarts(mixed, mixedLists, terrain, mixedStarts);
+    for (uint32 index = 0; index < 7; ++index) {
+        CHECK(mixedStarts[index] == expected[index]);
+    }
+
     // 지형만 있는 view와 빈 view다.
     const Span<const Span<const render::InstanceBatch>> none;
     terrain[1].listEntry = First + 6;
