@@ -120,7 +120,7 @@
 |---|---|---|
 | MRD1 | WPO를 정점 함수 결과로 분리(D1) | 반영. 14.1절 함수 표, `SurfaceAttributes`에서 뺐다 |
 | MRD2 | 번호표 정의 위치(D2) | 반영. C++ `RenderData`, HLSL `/Engine/Shared/`(3.2·14.2절) |
-| MRD3 | RN13 재검토 조건(D3) | 반영. RN13을 사용자 결정으로 형식별 상한으로 개정(7.4절, 19.1절). 측정 MM5는 GLES·D3D11 형식의 오류 비율을 보는 데 쓴다 |
+| MRD3 | RN13 재검토 조건(D3) | 반영. RN13을 사용자 결정으로 형식별 상한으로 개정(7.4절, 19.1절). 측정 MM5는 GLES 형식의 오류 비율을 보는 데 쓴다 |
 | MRD4 | `AlphaHoldout` 처리(D4) | 반영. 목록에 두고 후속, 그 전에는 `Unsupported`(14.2절) |
 | MRD5 | 거르기 인자 `MaterialShaderTraits`(D5) | 반영(14.3·14.5·15.3절) |
 | MRD6 | view 상수의 translated world 기준과 절대 위치 표현 | 셰이더 기본 위치는 카메라 상대 world(translated world)다. 절대 위치는 상위(큰 격자 위치 float3)·하위(float3) 두 부분이고 view 상수에 카메라 이동 보정 상위·하위를 둔다(5.1절, `View` slot 15.2절). 머티리얼 `WorldPosition` 타입(`Float3` 둘)은 이 두 부분과 같은 표현이다. 격자 크기는 RS0 완료 기준 (e)에서 정한다 |

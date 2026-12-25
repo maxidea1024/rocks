@@ -173,6 +173,10 @@ Result<void> RendererGpu::PrepareShadowCache(RenderHandleTable& handles, RenderG
                 query.castersSame = entry.casters[caster] == casters[caster];
             }
 
+            // 목록이 자라거나 허용 오차가 바뀌면 같은 물체도 다르게 그려진다.
+            query.castersSame =
+                query.castersSame && (range.polyteStaticCount == 0 ||
+                                      entry.polyteRevision == polyteShadowLists_.Revision());
             query.materialRevisionSame = entry.materialRevision == materialRevision;
             const auto state = entry.depth.IsNull()
                                    ? Result<RenderResourceState>::Failure(ErrorCode::NotFound)
@@ -288,6 +292,7 @@ Result<void> RendererGpu::ExportShadowCacheEntry(RenderGraph& graph, SceneBuffer
 
     entry.depth = exported.Value();
     entry.materialRevision = renderer_->MaterialRevision();
+    entry.polyteRevision = range.polyteStaticCount != 0 ? polyteShadowLists_.Revision() : 0u;
     return Result<void>::Success();
 }
 

@@ -392,6 +392,7 @@ TEST(ShaderBindings_ResolvesTextureAndSamplerSlots) {
     CHECK(!TextureShapeAccepts(ShaderResourceShape::Texture1D, TextureDimension::Texture2D, 1));
     CHECK(!TextureShapeAccepts(ShaderResourceShape::TypedBuffer, TextureDimension::Texture2D, 1));
     CHECK(PixelShaderTypeOf(ShaderComponentType::Uint) == PixelShaderType::Uint &&
+          PixelShaderTypeOf(ShaderComponentType::Uint64) == PixelShaderType::Uint64 &&
           PixelShaderTypeOf(ShaderComponentType::None) == PixelShaderType::None);
 
     // 음성: 짝 텍스처가 없는 샘플러, 다른 단계의 텍스처와 짝인 샘플러.

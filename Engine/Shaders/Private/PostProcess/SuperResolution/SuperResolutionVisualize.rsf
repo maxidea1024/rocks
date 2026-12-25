@@ -1,0 +1,284 @@
+// TSR 가시화 pass다(엔진 셰이더 타입 SuperResolutionVisualizeCompute — Docs/Design/Renderer 54.9절, UE 5.8
+// TSRVisualize.usf): 안쪽 텍스처의 값을 출력 색의 밝기에 색으로 곱해 보인다. Overview는 4 × 4 칸에 출력 가운데 절반을
+// 줄여 넣고 빈 칸에는 장면 색을 둔다.
+// 순열: SUPER_RESOLUTION_FLICKER(깜박임만 그린다 — 읽는 텍스처가 셰이더 stage의 한도 16개를 넘어 나눴다).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionField.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionFlicker.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionThinGeometry.rsh"
+#include "/Engine/Private/PostProcess/Lens/LensDistortionCommon.rsh"
+#include "/Engine/Private/PostProcess/VisualizeBufferTile.rsh"
+#include "/Engine/Generated/RendererShaders/SuperResolutionVisualizeParameters.rsh"
+#include "/Engine/Generated/RendererShaders/SuperResolutionVisualizeConstants.rsh"
+
+// 값을 나타내는 색이다. 흰색은 "해당 없음"이라 어둡게 둔다.
+static const float3 ViewWhite = float3(0.33, 0.33, 0.33);
+static const float3 ViewYellow = float3(1.0, 1.0, 0.1);
+static const float3 ViewRed = float3(1.0, 0.1, 0.1);
+static const float3 ViewOrange = float3(1.0, 0.75, 0.1);
+static const float3 ViewGreen = float3(0.1, 1.0, 0.1);
+static const float3 ViewCyan = float3(0.1, 1.0, 1.0);
+static const float3 ViewPink = float3(1.0, 0.1, 0.5);
+
+static const uint ViewTilesPerSide = 4u;
+
+// 그릴 화소다: 출력 화소, 그 화면 UV, 거기 보이는 곧은 화면의 UV, 그 자리의 render 화소.
+struct SuperResolutionViewSite {
+    int2 outputPixel;
+    float2 uv;
+    float2 sourceUv;
+    int2 pixel;
+};
+
+SuperResolutionViewSite ViewSite(int2 outputPixel) {
+    SuperResolutionViewSite site;
+    site.outputPixel = clamp(outputPixel, int2(0, 0), tsrHistorySize.zw - 1);
+    site.uv = (float2(site.outputPixel) + 0.5) / float2(tsrHistorySize.zw);
+    site.sourceUv = site.uv;
+    if (SuperResolutionHas(SUPER_RESOLUTION_FLAG_LENS)) {
+        site.sourceUv = saturate(LensUndistortUv(tsrLensLut, tsrLensSizes.xy, site.uv));
+    }
+
+    site.pixel = SuperResolutionClamp(int2(floor(site.sourceUv * tsrRenderSize.xy)));
+    return site;
+}
+
+float3 ViewOutput(SuperResolutionViewSite site) {
+    return tsrOutput.Load(int3(site.outputPixel, 0)).rgb;
+}
+
+float3 ViewGray(float3 color) {
+    const float gray = dot(color, float3(1.0, 1.0, 1.0) / 3.0);
+    return float3(gray, gray, gray);
+}
+
+bool ViewCut() {
+    return SuperResolutionHas(SUPER_RESOLUTION_FLAG_CAMERA_CUT);
+}
+
+#if SUPER_RESOLUTION_FLICKER
+
+// 뒤집힌 횟수가 쌓인 화소는 진폭에 따라 녹색 → 노랑 → 빨강, 판정하지 않는 화소는 분홍이다.
+float3 ViewColor(SuperResolutionViewSite site, int view) {
+    float3 tint = ViewPink;
+    if ((SuperResolutionVisualize.frame.y & SUPER_RESOLUTION_VIEW_HAS_FLICKER) != 0 && !ViewCut()) {
+        const int3 texel = int3(tsrInputRect.xy + site.pixel, 0);
+        const float luma = SuperResolutionMeasureLuma(tsrOpaqueColor.Load(texel).rgb);
+        float4 translucency = float4(0.0, 0.0, 0.0, 1.0);
+        if (SuperResolutionHas(SUPER_RESOLUTION_FLAG_TRANSLUCENCY)) {
+            translucency = tsrTranslucency.Load(texel);
+        }
+
+        const float covered = SuperResolutionFlickerCovered(luma, sceneColor.Load(texel), translucency);
+        const float still = 1.0 - tsrDilateMask.Load(int3(site.pixel, 0)).w;
+        const float4 history = tsrFlickerHistory.Load(int3(site.pixel, 0));
+        const float variation = history.z * FlickerDecay;
+        const float count = history.w * FlickerMaxCount * FlickerDecay;
+        const float size = 16.0 * SuperResolutionFlickerSize(variation, count);
+        tint = lerp(lerp(ViewGreen, ViewYellow, saturate(size)), ViewRed, saturate(size - 1.0));
+        tint = lerp(ViewWhite, tint, SuperResolutionFlickerCounted(count, tsrFlicker.y));
+        tint = lerp(ViewPink, tint, min(still, 1.0 - saturate(16.0 * covered)));
+    }
+
+    return ViewGray(ViewOutput(site)) * tint;
+}
+
+#else
+
+// 버림 마스크 한 칸(0 버림 – 1 이어 씀)의 색이다: 빨강 → 주황 → 흰색.
+float3 ViewKeepTint(float keep) {
+    const float3 upper = lerp(ViewOrange, ViewWhite, saturate(2.0 * keep - 1.0));
+    return ViewCut() ? ViewPink : lerp(ViewRed, upper, saturate(2.0 * keep));
+}
+
+float3 ViewDisocclusionTint(int2 pixel) {
+    const uint bits = uint(round(tsrDecimateMask.Load(int3(pixel, 0)).x * 255.0));
+    float3 tint = ViewWhite;
+    if ((bits & SUPER_RESOLUTION_MASK_OFFSCREEN) != 0u) {
+        tint = ViewPink;
+    } else if ((bits & SUPER_RESOLUTION_MASK_DISOCCLUDED) != 0u) {
+        tint = (bits & SUPER_RESOLUTION_MASK_HOLE_FILLED) != 0u ? ViewOrange : ViewRed;
+    }
+
+    return tint;
+}
+
+// 되살린 자리는 빨강(많이 버림) → 녹색, 되살릴 자리가 화면 밖이면 분홍이다. uv는 되살릴 이력의 자리다.
+float3 ViewResurrectionTint(SuperResolutionViewSite site, float2 uv) {
+    const float4 rejection = tsrRejection.Load(int3(site.pixel, 0));
+    const bool resurrected =
+        (uint(round(rejection.w * 255.0)) & SUPER_RESOLUTION_REJECTION_RESURRECTED) != 0u;
+    const bool outside = any(uv < float2(0.0, 0.0)) || any(uv > float2(1.0, 1.0));
+    return resurrected ? lerp(ViewRed, ViewGreen, rejection.x) : (outside ? ViewPink : ViewWhite);
+}
+
+float2 ViewResurrectedUv(SuperResolutionViewSite site) {
+    const float closestZ = tsrClosestDepth.Load(int3(site.pixel, 0)).y;
+    const float2 uv = SuperResolutionResurrectedUv(site.sourceUv, closestZ);
+    const bool inside = all(uv >= float2(0.0, 0.0)) && all(uv <= float2(1.0, 1.0));
+    return SuperResolutionHas(SUPER_RESOLUTION_FLAG_LENS) && inside
+               ? LensDistortUv(tsrResurrectedLensLut, tsrLensResurrected.xy, uv)
+               : uv;
+}
+
+// 재투영 field다. 끄면 모두 분홍이다.
+float3 ViewFieldTint(SuperResolutionViewSite site, int view) {
+    const uint bits = tsrBoundary.Load(int3(site.pixel, 0));
+    const int2 offset = SuperResolutionBoundaryOffset(bits);
+    const float2 boundary = SuperResolutionBoundaryVector(bits);
+    const float2 fullAway = abs(boundary - SuperResolutionFullBoundary);
+    const bool full = max(fullAway.x, fullAway.y) < 0.5 / SuperResolutionBoundaryScale;
+    const bool moved = offset.x != 0 || offset.y != 0;
+    const int3 texel = int3(SuperResolutionClamp(site.pixel + offset), 0);
+    const float2 motion = SuperResolutionDecodeVector(tsrFilledReprojection.Load(texel));
+    const float4 jacobian = SuperResolutionDecodeJacobian(tsrJacobian.Load(texel));
+    const float2 previousUv = site.sourceUv + motion;
+    const bool offscreen = ViewCut() || any(previousUv <= float2(0.0, 0.0)) || any(previousUv >= float2(1.0, 1.0));
+    const float alongX = max(abs(jacobian.x), abs(jacobian.y));
+    const float alongY = max(abs(jacobian.z), abs(jacobian.w));
+    const float largest = max(alongX, alongY);
+    float3 tint = offscreen ? ViewPink : ViewWhite;
+    if (view == SUPER_RESOLUTION_VIEW_FIELD) {
+        // 가로로 바뀌는 만큼 녹색, 세로로 바뀌는 만큼 파랑이 는다.
+        const float3 bent = float3(ViewWhite.r, lerp(ViewWhite.g, 1.0, saturate(64.0 * alongX)),
+                                   lerp(ViewWhite.b, 1.0, saturate(64.0 * alongY)));
+        tint = offscreen ? ViewPink : bent;
+    } else if (view == SUPER_RESOLUTION_VIEW_FIELD_OFFSET) {
+        const float2 side = (float2(offset) * 0.5 + 0.5) * 0.67 + 0.33;
+        tint = moved ? float3(ViewWhite.r, side) : tint;
+    } else if (view == SUPER_RESOLUTION_VIEW_FIELD_COVERAGE) {
+        const float3 covered = full ? ViewCyan : lerp(ViewRed, ViewGreen, saturate(length(boundary)));
+        tint = moved ? covered : tint;
+    } else if (view == SUPER_RESOLUTION_VIEW_FIELD_ANTI_ALIASING) {
+        tint = moved && !full ? ViewGreen : tint;
+    } else if (view == SUPER_RESOLUTION_VIEW_FIELD_NULL_JACOBIAN) {
+        const bool still = max(abs(motion.x), abs(motion.y)) < 0.25 / 65535.0;
+        const bool unbent = largest < 1.0 / 65536.0;
+        tint = !offscreen && unbent && !still ? ViewOrange : tint;
+    } else if (view == SUPER_RESOLUTION_VIEW_FIELD_CLAMPED_JACOBIAN) {
+        tint = largest > 2.0 - 1.0 / 256.0 ? ViewRed : tint;
+    } else {
+        // 다가가는 면이 이력을 늘이는 배율이다. 두 배에서 빨강이다.
+        const float grown = 1.0 / SuperResolutionMagnifyShare(jacobian);
+        tint = offscreen ? tint : lerp(tint, ViewRed, saturate(log2(max(grown, 1.0))));
+    }
+
+    return SuperResolutionHas(SUPER_RESOLUTION_FLAG_FIELD) ? tint : ViewPink;
+}
+
+// 이력을 푸는 정도다: 덮임에서 나온 화소는 녹색, 밝기 선에서 나온 화소는 빨강이 는다.
+float3 ViewThinTint(int2 pixel) {
+    const uint bits = uint(round(tsrThinGeometry.Load(int3(pixel, 0)) * 255.0));
+    const bool cluster = (bits & 1u) != 0u;
+    const uint steps = bits >> 1u;
+    const float relaxation = float(steps) / SuperResolutionThinSteps;
+    float3 tint = lerp(ViewWhite, cluster ? ViewWhite : ViewRed, saturate(2.0 * relaxation));
+    if (cluster) {
+        tint = lerp(tint, steps > 1u ? ViewGreen : ViewYellow, 0.5);
+    }
+
+    const bool measured = (SuperResolutionVisualize.frame.y & SUPER_RESOLUTION_VIEW_HAS_THIN) != 0;
+    return measured && !ViewCut() ? tint : ViewPink;
+}
+
+float3 ViewColor(SuperResolutionViewSite site, int view) {
+    const float3 drawn = ViewOutput(site);
+    const float3 gray = ViewGray(drawn);
+    float3 color = drawn;
+    if (view == SUPER_RESOLUTION_VIEW_SAMPLE_COUNT) {
+        const float4 size = float4(float2(tsrHistorySize.xy), 1.0 / float2(tsrHistorySize.xy));
+        const float validity = SuperResolutionSampleValidity(tsrHistoryValidity, size, site.uv);
+        color = gray * lerp(ViewRed, ViewGreen, saturate(validity));
+    } else if (view == SUPER_RESOLUTION_VIEW_DISOCCLUSION) {
+        color = gray * ViewDisocclusionTint(site.pixel);
+    } else if (view == SUPER_RESOLUTION_VIEW_REJECTION) {
+        color = gray * ViewKeepTint(tsrRejection.Load(int3(site.pixel, 0)).x);
+    } else if (view == SUPER_RESOLUTION_VIEW_CLAMP) {
+        color = gray * ViewKeepTint(tsrRejection.Load(int3(site.pixel, 0)).y);
+    } else if (view == SUPER_RESOLUTION_VIEW_RESURRECTION || view == SUPER_RESOLUTION_VIEW_RESURRECTED_COLOR) {
+        color = gray * ViewPink;
+        if (SuperResolutionHas(SUPER_RESOLUTION_FLAG_RESURRECTION)) {
+            const float2 uv = ViewResurrectedUv(site);
+            const float3 kept = PostSampleClamped(tsrResurrectedHistoryColor, tsrResurrectedHistory.xy, uv).rgb;
+            const float3 shown =
+                view == SUPER_RESOLUTION_VIEW_RESURRECTION ? gray : ViewGray(kept * tsrResurrectedGuide.z);
+            color = shown * ViewResurrectionTint(site, uv);
+        }
+    } else if (view == SUPER_RESOLUTION_VIEW_ANTI_ALIASING) {
+        const float2 moved = SuperResolutionDecodeOffset(tsrEdgeOffset.Load(int3(site.pixel, 0)).xy);
+        const float3 tint = moved.x != 0.0 || moved.y != 0.0 ? ViewGreen : ViewWhite;
+        color = gray * (SuperResolutionHas(SUPER_RESOLUTION_FLAG_ANTI_ALIASING) ? tint : ViewPink);
+    } else if (view == SUPER_RESOLUTION_VIEW_THIN_GEOMETRY) {
+        // 가는 물체가 제 색으로 보여야 알아보기 쉽다.
+        color = drawn * ViewThinTint(site.pixel);
+    } else if (view >= SUPER_RESOLUTION_VIEW_FIELD && view <= SUPER_RESOLUTION_VIEW_FIELD_DILATED_JACOBIAN) {
+        color = gray * ViewFieldTint(site, view);
+    }
+
+    return color;
+}
+
+#endif
+
+int ViewOfTile(uint2 tile) {
+    int4 row = SuperResolutionVisualize.row0;
+    if (tile.y == 1u) {
+        row = SuperResolutionVisualize.row1;
+    } else if (tile.y == 2u) {
+        row = SuperResolutionVisualize.row2;
+    } else if (tile.y == 3u) {
+        row = SuperResolutionVisualize.row3;
+    }
+
+    int view = row.x;
+    if (tile.x == 1u) {
+        view = row.y;
+    } else if (tile.x == 2u) {
+        view = row.z;
+    } else if (tile.x == 3u) {
+        view = row.w;
+    }
+
+    return tile.x < ViewTilesPerSide && tile.y < ViewTilesPerSide ? view : SUPER_RESOLUTION_VIEW_NONE;
+}
+
+[numthreads(SUPER_RESOLUTION_GROUP_SIZE, SUPER_RESOLUTION_GROUP_SIZE, 1)]
+void SuperResolutionVisualizeCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 pixel = int2(id.xy);
+    const float4 scene = tsrOutput.Load(int3(clamp(pixel, int2(0, 0), tsrHistorySize.zw - 1), 0));
+    int view = SuperResolutionVisualize.frame.x;
+    // 칸은 출력 가운데 절반을 칸 크기로 줄인다.
+    float2 position = float2(pixel) + 0.5;
+    float2 blend = float2(1.0, 1.0);
+    const bool overview = view < 0;
+    if (overview) {
+        const uint2 tileSize = uint2(max(SuperResolutionVisualize.frame.zw, int2(1, 1)));
+        const uint2 tile = id.xy / tileSize;
+        const int2 inside = int2(id.xy - tile * tileSize);
+        const float2 size = float2(tsrHistorySize.zw);
+        view = ViewOfTile(tile);
+        position = 0.25 * size + (float2(inside) + 0.5) / float2(tileSize) * 0.5 * size;
+        blend = VisualizeBufferTileBlend(inside, int2(tileSize));
+    }
+
+    const SuperResolutionBilinear at = SuperResolutionBilinearAt(position);
+    const uint taps = overview ? 4u : 1u;
+    float3 color = float3(0.0, 0.0, 0.0);
+    [loop] for (uint index = 0u; index < taps; ++index) {
+        const int2 source = overview ? SuperResolutionBilinearPixel(at, index) : pixel;
+        const float weight = overview ? SuperResolutionBilinearWeight(at, index) : 1.0;
+        color += ViewColor(ViewSite(source), view) * weight;
+    }
+
+#if SUPER_RESOLUTION_FLICKER
+    const bool draws = view == SUPER_RESOLUTION_VIEW_FLICKERING;
+#else
+    // 깜박임 칸은 다른 순열이 덮어 그린다.
+    const bool draws = true;
+    blend.y = view == SUPER_RESOLUTION_VIEW_NONE || view == SUPER_RESOLUTION_VIEW_FLICKERING ? 0.0 : blend.y;
+#endif
+    if (draws && SuperResolutionInside(pixel, tsrHistorySize.zw)) {
+        const float3 shown = lerp(scene.rgb, min(color, SuperResolutionMaxColor) * blend.x, blend.y);
+        tsrOutputTarget[id.xy] = float4(shown, scene.a);
+    }
+}

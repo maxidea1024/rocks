@@ -56,6 +56,9 @@ struct LightShaftInputs {
     // 1표본 장면 깊이(reversed-Z)다. bloom은 1표본 장면 색도 읽고 그 색에 더한다.
     GraphTexture sceneDepth;
     GraphTexture sceneColor;
+    // bloom을 더할 색(RGBA16Float, sceneColor와 같은 사각형)이다. null이면 sceneColor에 더한다.
+    // 업스케일러가 합성할 별도 반투명이 있으면 그 색을 준다(54.3절 — alpha는 그대로 둔다).
+    GraphTexture bloomTarget{};
     // 장면 view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;

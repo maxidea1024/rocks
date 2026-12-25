@@ -662,6 +662,86 @@ public:
 
 } // namespace
 
+namespace {
+
+// 시작 작업을 gate가 열릴 때까지 붙잡는 처리기다.
+class SlowStartProcessor final : public RenderLaneProcessor {
+public:
+    Result<void> OnLaneStart(RenderLaneContext& context) noexcept override {
+        (void)context;
+        (void)gate.Wait();
+        return Result<void>::Success();
+    }
+
+    // 상한을 두 번 넘긴 뒤에 시작 작업을 놓는다.
+    static void Pump(void* context) noexcept {
+        auto& self = *static_cast<SlowStartProcessor*>(context);
+        if (self.lane->Stats().startupWaitReports >= 2) {
+            self.gate.Signal();
+        }
+    }
+
+    RenderLane* lane = nullptr;
+    platform::ManualResetEvent gate;
+};
+
+} // namespace
+
+// 시작 작업이 대기 진단 상한보다 오래 걸려도 첫 BeginFrame은 실패하지 않고 끝까지 기다린다.
+TEST(RenderLane_SlowStartIsNotAHang) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    SlowStartProcessor processor;
+    RenderLane lane(allocator, device);
+    processor.lane = &lane;
+    RenderLaneConfig config;
+    config.mode = RenderLaneMode::Thread;
+    config.processor = &processor;
+    config.pump = {&SlowStartProcessor::Pump, &processor};
+    config.hangTimeoutMs = 1;
+    REQUIRE(lane.Start(config));
+    auto ticket = lane.BeginFrame();
+    CHECK(ticket);
+    if (ticket) {
+        lane.AbandonFrame(Move(ticket.Value()));
+    }
+
+    const RenderLaneStats stats = lane.Stats();
+    CHECK(stats.startupWaitReports >= 2);
+    CHECK(stats.hangReports == 0);
+    // 상한이 1 ms라 종료 대기는 hang으로 끝날 수 있다. 그래도 lane은 닫힌다.
+    (void)lane.Shutdown();
+    CHECK(!lane.Stats().running);
+}
+
+// WaitReady도 느린 시작을 끝까지 기다리고, 끝난 뒤에는 바로 돌아온다. 시작 전·종료 뒤에는 기다릴
+// 것이 없다.
+TEST(RenderLane_WaitReadyOutlastsSlowStart) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    SlowStartProcessor processor;
+    RenderLane lane(allocator, device);
+    processor.lane = &lane;
+    CHECK(lane.WaitReady().Error() == ErrorCode::ShuttingDown);
+    CHECK(lane.BeginFrame().Error() == ErrorCode::ShuttingDown);
+    RenderLaneConfig config;
+    config.mode = RenderLaneMode::Thread;
+    config.processor = &processor;
+    config.pump = {&SlowStartProcessor::Pump, &processor};
+    config.hangTimeoutMs = 1;
+    REQUIRE(lane.Start(config));
+    CHECK(lane.WaitReady());
+    CHECK(lane.IsReady());
+    const RenderLaneStats started = lane.Stats();
+    CHECK(started.startupWaitReports >= 2);
+    CHECK(started.hangReports == 0);
+    CHECK(lane.WaitReady());
+    CHECK(lane.Stats().pumpCalls == started.pumpCalls);
+    // 상한이 1 ms라 종료 대기는 hang으로 끝날 수 있다. 그래도 lane은 닫힌다.
+    (void)lane.Shutdown();
+    CHECK(lane.WaitReady().Error() == ErrorCode::ShuttingDown);
+}
+
 // 종료 작업(OnLaneStop)이 lane 안에서 게시한 Retire는 게임 lane이 앞서 게시한 마커보다 뒤에 선다.
 // Shutdown은 그 Retire까지 끝내고 남은 handle이 없다고 답해야 한다.
 TEST(RenderLane_ShutdownWaitsForRetiresPostedByLaneStop) {
@@ -717,65 +797,6 @@ TEST(RenderLane_ResizeDuringOwnershipTransferRunsAsSurfaceTask) {
     CHECK(lane.Stats().drains[static_cast<uint32>(RenderDrainReason::Test)] == 1);
     CHECK(lane.Shutdown());
     CHECK(device.IsOwnerThread());
-}
-
-namespace {
-
-// 붙든 시작 작업을, 기다린 시간이 대기 진단 상한을 넘은 뒤에 펌프 안에서 푼다.
-struct SlowStart {
-    RecordingDevice* device = nullptr;
-    uint64 openAt = 0;
-
-    static void Pump(void* raw) noexcept {
-        auto* self = static_cast<SlowStart*>(raw);
-        if (self->openAt != 0 && platform::MonotonicNanoseconds() >= self->openAt) {
-            self->device->OpenAcquire();
-            self->openAt = 0;
-        }
-    }
-};
-
-} // namespace
-
-// 시작 작업(셰이더 컴파일)이 대기 진단 상한보다 오래 걸려도 WaitReady와 첫 BeginFrame은 끝까지
-// 기다린다. 다른 대기에는 상한이 그대로 걸린다.
-TEST(RenderLane_SlowStartIsNotAHang) {
-    constexpr uint32 LimitMs = 1;
-    for (uint32 round = 0; round < 2; ++round) {
-        SystemAllocator allocator;
-        RecordingDevice device(allocator);
-        SlowStart start{&device};
-        RenderLane lane(allocator, device);
-        CHECK(lane.WaitReady().Error() == ErrorCode::ShuttingDown);
-        CHECK(lane.BeginFrame().Error() == ErrorCode::ShuttingDown);
-        RenderLaneConfig config;
-        config.mode = RenderLaneMode::Thread;
-        config.hangTimeoutMs = LimitMs;
-        config.pump = {&SlowStart::Pump, &start};
-        device.GateAcquire();
-        REQUIRE(lane.Start(config));
-
-        // 시작 작업이 붙들려 있으므로 표지는 상한에 걸린다.
-        auto marker = lane.PostMarker();
-        CHECK(marker && lane.WaitMarker(marker.Value()).Error() == ErrorCode::DependencyFailed);
-        CHECK(lane.Stats().hangReports == 1 && !lane.IsReady());
-
-        start.openAt = platform::MonotonicNanoseconds() + uint64{LimitMs} * 2 * 1000000u;
-        if (round == 0) {
-            CHECK(lane.WaitReady());
-        } else {
-            auto ticket = lane.BeginFrame();
-            CHECK(ticket);
-            if (ticket) {
-                lane.AbandonFrame(Move(ticket.Value()));
-            }
-        }
-
-        CHECK(lane.IsReady() && start.openAt == 0);
-        CHECK(lane.Stats().hangReports == 1);
-        // 종료 대기에도 1 ms 상한이 걸리므로 결과는 보지 않는다(실패해도 lane은 닫힌다).
-        (void)lane.Shutdown();
-    }
 }
 
 namespace {

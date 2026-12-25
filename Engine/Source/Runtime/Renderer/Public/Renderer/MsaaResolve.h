@@ -78,7 +78,7 @@ ROCKS_RENDERER_API MsaaSampleCountChoice ChooseMsaaSampleCount(
     uint32 requested, Span<const MsaaFormatSampleCounts> formats, bool sampleRateShading) noexcept;
 
 // 장치의 MSAA 표본 수다: 장면 색(RendererSceneColorFormat)·sceneDepthFormat·velocity
-// (RendererSceneVelocityFormat)·굴절(RendererDistortionFormat) 형식과 장치 표본 빈도 shading으로
+// (RendererSceneVelocityFormatOf)·굴절(RendererDistortionFormat) 형식과 장치 표본 빈도 shading으로
 // ChooseMsaaSampleCount를 부른다. 요청보다 낮추면 이유(막은 형식 또는 표본 빈도 shading 없음)와
 // 함께 Log Warning, 요청이 1·2·4가 아니면 Log Error 뒤 1이다. 렌더러가 장면 깊이 형식을 고른 뒤
 // 한 번 부른다.
@@ -98,7 +98,7 @@ constexpr float MsaaResolveLuma(const LinearColor& color) noexcept {
 // 비었거나 RendererMaxMsaaSampleCount보다 많으면 0이다.
 ROCKS_RENDERER_API LinearColor ResolveMsaaColor(Span<const LinearColor> samples) noexcept;
 
-// velocity 표본 하나다(RG16Float 값 — Renderer/RendererGpu.h RendererSceneVelocityFormat).
+// velocity 표본 하나의 화면 이동(xy)이다(Renderer/RendererGpu.h RendererSceneVelocityFormatOf).
 struct MsaaVelocity {
     float x = 0.0f;
     float y = 0.0f;

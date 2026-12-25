@@ -1,0 +1,85 @@
+// 갱신하는 page마다 표면이 가까운지 보고 page를 잡거나 놓는 CS다(엔진 셰이더 타입
+// GlobalDistanceFieldPagesCompute — Docs/Design/Renderer 37.5c절 3.3, UE AllocatePagesCS). 스레드 하나가 page
+// 하나다(간접, 64개씩).
+//   - globalFieldPageTableOutput: 층마다의 표와 읽는 표. coverage bit는 지우고 합치기가 다시 쓴다(RDD21),
+//   - globalFieldFreePagesOutput: 빈 page의 수(word 0)와 번호. 여기서는 꺼내기만 한다,
+//   - globalFieldReturnedOutput: 놓은 page의 수(word 0)와 번호,
+//   - globalFieldCompositeOutput: 합칠 page(묶은 좌표),
+//   - globalFieldArgumentsOutput: 합치기(page 수, 8, 1)와 객체 격자(page 수, 1, 1)의 간접 인자.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldPagesParameters.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldUpdateConstants.rsh"
+#include "/Engine/Private/DistanceField/DistanceFieldObjectBounds.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldObjectDistance.rsh"
+
+// page의 중심에서 가장 가까운 객체 표면까지의 거리다. 영향 반경 안에 page와 닿는 객체가 없으면 farthest다.
+float NearestSurfaceToPage(uint3 page, float3 center, float pageExtent, float farthest) {
+    const uint2 cell = globalFieldCellObjects.Load2(GlobalFieldCellHeaderAddress(page / GlobalDistanceFieldCellPages));
+    const float influence = GlobalFieldInfluenceRadius();
+    float nearest = farthest;
+    [loop]
+    for (uint index = 0u; index < cell.x; ++index) {
+        const uint object = globalFieldCellObjects.Load(GlobalFieldCellObjectAddress(cell.y + index));
+        const DistanceFieldObjectBounds bounds = LoadDistanceFieldObjectBounds(object);
+        const float3 objectCenter = GlobalFieldRelativePosition(bounds.centerHigh, bounds.centerLow);
+        if (GlobalFieldBoxDistanceSquared(objectCenter, bounds.extent, center, pageExtent.xxx) <
+            influence * influence) {
+            nearest = min(nearest, GlobalFieldDistanceToObject(object, center, nearest));
+        }
+    }
+
+    return nearest;
+}
+
+[numthreads(64, 1, 1)]
+void GlobalDistanceFieldPagesCompute(uint3 threadId : SV_DispatchThreadID) {
+    if (threadId.x < globalFieldPages.Load(0u)) {
+        const uint packedPage = globalFieldPages.Load(4u + threadId.x * 4u);
+        const uint3 page = UnpackGlobalFieldCoord(packedPage);
+        const float influence = GlobalFieldInfluenceRadius();
+        const float pageExtent = 0.5 * GlobalFieldPageLength();
+        const float pageRadius = pageExtent * sqrt(3.0);
+        const float3 center = GlobalFieldPageCorner(page) + pageExtent;
+        const float nearest =
+            NearestSurfaceToPage(page, center, pageExtent, influence + pageRadius + GlobalFieldVoxelLength());
+        const bool needed = nearest - pageRadius <= influence && nearest + pageRadius >= -influence;
+
+        const uint slot = GlobalFieldPageSlot(page);
+        const uint4 tables = GlobalDistanceFieldUpdateRoot.pageTables;
+        const uint existing = globalFieldPageTableOutput.Load((tables.x + slot) * 4u);
+        uint number =
+            existing == GlobalDistanceFieldNoPage ? existing : existing & GlobalDistanceFieldPageIndexMask;
+        if (needed && number == GlobalDistanceFieldNoPage) {
+            uint remaining = 0u;
+            globalFieldFreePagesOutput.InterlockedAdd(0u, ~0u, remaining);
+            // 빈 page가 없으면 수가 음수로 내려간다. 돌려주기 앞에서 0으로 되돌린다.
+            if (int(remaining) > 0) {
+                number = globalFieldFreePagesOutput.Load(remaining * 4u);
+            }
+        } else if (!needed && number != GlobalDistanceFieldNoPage) {
+            uint returned = 0u;
+            globalFieldReturnedOutput.InterlockedAdd(0u, 1u, returned);
+            globalFieldReturnedOutput.Store(4u + returned * 4u, number);
+            number = GlobalDistanceFieldNoPage;
+        }
+
+        globalFieldPageTableOutput.Store((tables.x + slot) * 4u, number);
+        if (tables.w == GlobalDistanceFieldLayerMoving) {
+            // 움직이는 객체가 가깝지 않으면 움직이지 않는 층의 page를 그대로 읽는다.
+            const uint resting = globalFieldPageTableOutput.Load((tables.y + slot) * 4u);
+            globalFieldPageTableOutput.Store((tables.z + slot) * 4u,
+                                             number != GlobalDistanceFieldNoPage ? number : resting);
+        }
+
+        if (number != GlobalDistanceFieldNoPage) {
+            uint composite = 0u;
+            globalFieldArgumentsOutput.InterlockedAdd(GlobalDistanceFieldCompositeArguments, 1u, composite);
+            globalFieldArgumentsOutput.Store2(GlobalDistanceFieldCompositeArguments + 4u,
+                                              uint2(GlobalDistanceFieldGroupsPerPage, 1u));
+            uint previous = 0u;
+            globalFieldArgumentsOutput.InterlockedAdd(GlobalDistanceFieldPageObjectArguments, 1u, previous);
+            globalFieldArgumentsOutput.Store2(GlobalDistanceFieldPageObjectArguments + 4u, uint2(1u, 1u));
+            globalFieldCompositeOutput.Store(composite * 4u, packedPage);
+        }
+    }
+}

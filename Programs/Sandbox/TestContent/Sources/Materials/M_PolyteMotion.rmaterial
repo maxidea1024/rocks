@@ -1,0 +1,136 @@
+// Polyte PY8b self-test material (Docs/Design/Polyte 6.1.2, scene PY): DefaultLit opaque, base color = (0.75, 0.5, 0.25), motion vector world offset = (0, 10, 0) cm, temporal responsiveness = 0.75.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh,Polyte"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06ed-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06ed-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06ed-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06ed-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ed-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.75,
+                  "g": 0.5,
+                  "b": 0.25,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ed-0001-000000000004",
+            "type": "Material.MotionVectorWorldOffsetOutput",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06ed-0001-000000000005",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 10.0,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ed-0001-000000000006",
+            "type": "Material.TemporalResponsivenessOutput",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06ed-0001-000000000007",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.75
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06ed-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ed-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ed-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ed-0001-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ed-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ed-0001-000000000004",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ed-0001-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ed-0001-000000000006",
+              "Input"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

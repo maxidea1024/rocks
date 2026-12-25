@@ -1,5 +1,6 @@
 #include <RenderBase/RenderLane.h>
 
+#include <Core/Diagnostics/Log.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
@@ -7,6 +8,8 @@
 namespace rocks::render {
 
 namespace {
+
+constexpr LogCategory LogRenderLane{"RenderLane"};
 
 // lane 스레드 이름이 비어 있을 때 쓰는 이름이다.
 constexpr char DefaultThreadName[] = "RenderLane";
@@ -318,13 +321,20 @@ void RenderLane::RecordFailure(ErrorCode error) noexcept {
 }
 
 template <class Ready>
-Result<void> RenderLane::WaitUntil(uint32 limitMs, Ready&& ready) noexcept {
+Result<void> RenderLane::WaitUntil(Ready&& ready) noexcept {
     if (!IsGameThread()) {
         return Result<void>::Failure(ErrorCode::WrongThread);
     }
 
-    const uint64 start = platform::MonotonicNanoseconds();
+    uint64 start = platform::MonotonicNanoseconds();
+    bool startupReported = false;
     for (;;) {
+        if (startupReported) {
+            startupReported = false;
+            Log::Warning(LogRenderLane, "The render lane is still starting (engine shaders may be "
+                                        "compiling for the first time); waiting for it to finish");
+        }
+
         // 이미 만족했으면 펌프하지 않고 돌아온다(대기한 경우에만 펌프한다).
         {
             platform::LockGuard lock(gate_);
@@ -352,14 +362,23 @@ Result<void> RenderLane::WaitUntil(uint32 limitMs, Ready&& ready) noexcept {
 
         uint32 slice =
             config_.pump.pump != nullptr ? FrameWaitPumpIntervalMs : platform::InfiniteTimeout;
-        if (limitMs != 0) {
+        if (config_.hangTimeoutMs != 0) {
             const uint64 elapsedMs = (platform::MonotonicNanoseconds() - start) / 1000000u;
-            if (elapsedMs >= limitMs) {
-                ++stats_.hangReports;
-                return Result<void>::Failure(ErrorCode::DependencyFailed);
+            if (elapsedMs >= config_.hangTimeoutMs) {
+                if (startupDone_) {
+                    ++stats_.hangReports;
+                    return Result<void>::Failure(ErrorCode::DependencyFailed);
+                }
+
+                // 시작 작업은 셰이더 캐시가 비었으면 엔진 셰이더를 모두 컴파일한다. 상한을 넘겨도
+                // 멈춘 것이 아니므로 알리고 처음부터 다시 잰다.
+                ++stats_.startupWaitReports;
+                startupReported = true;
+                start = platform::MonotonicNanoseconds();
+                continue;
             }
 
-            const uint64 remaining = limitMs - elapsedMs;
+            const uint64 remaining = config_.hangTimeoutMs - elapsedMs;
             if (remaining < slice) {
                 slice = static_cast<uint32>(remaining);
             }
@@ -382,11 +401,9 @@ Result<void> RenderLane::WaitReady() noexcept {
         return Result<void>::Failure(ErrorCode::WrongThread);
     }
 
-    // 시작 작업은 엔진 셰이더를 컴파일할 수 있어 진단 상한을 걸지 않는다(5.5절).
-    constexpr uint32 NoLimit = 0;
-    if (auto waited = WaitUntil(
-            NoLimit, [this]() noexcept { return startupDone_ || failure_ != ErrorCode::None; });
-        !waited) {
+    auto waited =
+        WaitUntil([this]() noexcept { return startupDone_ || failure_ != ErrorCode::None; });
+    if (!waited) {
         return waited;
     }
 
@@ -434,7 +451,7 @@ Result<FrameTicket> RenderLane::BeginFrame() noexcept {
     }
 
     // 빈 slot이 없으면 가장 오래된 slot(다음 차례)의 GPU 완료를 기다린다.
-    auto freed = WaitUntil(config_.hangTimeoutMs, [this, slot]() noexcept {
+    auto freed = WaitUntil([this, slot]() noexcept {
         return slots_[slot].phase == SlotPhase::Free || failure_ != ErrorCode::None;
     });
     if (!freed) {
@@ -1068,8 +1085,7 @@ bool RenderLane::IsReached(LaneMarker marker) const noexcept {
 }
 
 Result<void> RenderLane::WaitMarker(LaneMarker marker) noexcept {
-    return WaitUntil(config_.hangTimeoutMs,
-                     [this, marker]() noexcept { return markerReached_ >= marker.sequence; });
+    return WaitUntil([this, marker]() noexcept { return markerReached_ >= marker.sequence; });
 }
 
 Result<void> RenderLane::Drain(RenderDrainReason reason) noexcept {
@@ -1134,7 +1150,7 @@ Result<void> RenderLane::WaitFramesIdle() noexcept {
         return Result<void>::Success();
     }
 
-    auto idle = WaitUntil(config_.hangTimeoutMs, [this]() noexcept {
+    auto idle = WaitUntil([this]() noexcept {
         for (uint32 index = 0; index < config_.frameSlots; ++index) {
             if (slots_[index].phase == SlotPhase::Queued ||
                 slots_[index].phase == SlotPhase::Processed) {
@@ -1173,8 +1189,7 @@ Result<uint64> RenderLane::DrainRetires() noexcept {
         return Result<uint64>::Failure(reached.Error());
     }
 
-    auto drained =
-        WaitUntil(config_.hangTimeoutMs, [this]() noexcept { return stats_.retiresPending == 0; });
+    auto drained = WaitUntil([this]() noexcept { return stats_.retiresPending == 0; });
     if (!drained) {
         return Result<uint64>::Failure(drained.Error());
     }
@@ -1258,8 +1273,7 @@ Result<void> RenderLane::Stop() noexcept {
 
     // 6단계: 남은 lane 작업과 장치 fence 통지를 모두 끝낸다.
     Result<void> outcome = Drain(RenderDrainReason::Shutdown);
-    auto settled =
-        WaitUntil(config_.hangTimeoutMs, [this]() noexcept { return outstandingNotifies_ == 0; });
+    auto settled = WaitUntil([this]() noexcept { return outstandingNotifies_ == 0; });
     if (!settled && outcome) {
         outcome = Move(settled);
     }

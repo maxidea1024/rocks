@@ -123,6 +123,16 @@ struct VolumetricFogVolumeBox {
     Vec3d emissive;
 };
 
+// Volume 머티리얼을 쓰는 sprite 입자 하나다(53.13d절 FU13d CPU 참조 — world 구, 구 안 froxel 중심에
+// 상자와 같은 매질을 더한다).
+struct VolumetricFogVolumeSphere {
+    Vec3d center;
+    double radius = 0.0;
+    Vec3d albedo;
+    double extinction = 0.0;
+    Vec3d emissive;
+};
+
 struct VolumetricFogColumnInputs {
     Vec3d cameraLocation;
     Vec3d rayDirection;
@@ -136,6 +146,8 @@ struct VolumetricFogColumnInputs {
     const LocalFogVolumeView* localFogVolumes = nullptr;
     // 볼륨 머티리얼 상자(40.5i절 VF5 — 없으면 빈 목록, 발광은 emissive를 따른다)다.
     Span<const VolumetricFogVolumeBox> volumeBoxes;
+    // Volume 머티리얼 입자의 구(53.13d절 — 없으면 빈 목록, 발광은 emissive를 따른다)다.
+    Span<const VolumetricFogVolumeSphere> volumeSpheres;
 };
 
 // 한 열의 (내산란 rgb, 투과율)을 원평면까지 적분한다(UE FinalIntegrationCS — froxel 중심 표본, 노출

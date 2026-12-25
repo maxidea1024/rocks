@@ -15,8 +15,9 @@ public sealed class RenderData : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    // Curves provides the key type of the fixed-capacity post-process curve PostCurve (Docs/Design/Renderer section 51.3).
-    protected override string[] PublicDependencies => ["ObjectRuntime", "GraphicsTypes", "MetaSchema", "Curves"];
+    // Curves provides the key type of the fixed-capacity post-process curve PostCurve (Docs/Design/Renderer section 51.3). PolyteData
+    // provides the table counts of a cooked Polyte mesh (RenderMeshPolyteDesc, Docs/Design/Polyte section 4.1).
+    protected override string[] PublicDependencies => ["ObjectRuntime", "GraphicsTypes", "MetaSchema", "Curves", "PolyteData"];
 
     // C++ and HLSL shared layout headers (Engine/Shaders/Shared): the editor picking result layout (Docs/Design/Renderer section
     // 49.4) is decoded here and written by the picking compute shaders, included as <Shared/EditorPickLayout.h>.

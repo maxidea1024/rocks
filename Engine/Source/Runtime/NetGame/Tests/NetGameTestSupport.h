@@ -1,0 +1,618 @@
+#pragma once
+
+#include <Config/Tests/ConfigTestSupport.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
+#include <Crypto/KeyId.h>
+#include <Gameplay/Controller.generated.h>
+#include <Gameplay/GameDirector.generated.h>
+#include <Gameplay/GameDirector.h>
+#include <Gameplay/GameInstance.generated.h>
+#include <Gameplay/GameInstanceClient.h>
+#include <Gameplay/GameState.generated.h>
+#include <Gameplay/GameState.h>
+#include <Gameplay/GameplayWorldSubsystem.h>
+#include <Gameplay/LocalPlayer.generated.h>
+#include <Gameplay/Pawn.generated.h>
+#include <Gameplay/Player.generated.h>
+#include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/PlayerController.h>
+#include <Input/InputSettings.h>
+#include <NetDiagnostics/NetDiagnostics.h>
+#include <NetGame/NetGameSettings.h>
+#include <NetGame/NetGameStats.h>
+#include <NetGame/NetInstanceSubsystem.h>
+#include <NetGame/NetPlayer.generated.h>
+#include <NetGame/NetPlayer.h>
+#include <NetSession/NetServerBrowser.h>
+#include <NetSession/NetSessionClient.h>
+#include <NetSession/NetSessionServer.h>
+#include <NetSession/NetSessionSettings.h>
+#include <NetSession/NetSessionStats.h>
+#include <NetSocket/NetMemoryNetwork.h>
+#include <NetSocket/NetSocket.h>
+#include <NetTransport/NetTransportSettings.h>
+#include <NetTransport/NetTransportStats.h>
+#include <Platform/Thread.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+
+// 시험 실행기(Programs/FoundationTests/Private/Main.cpp)가 정의한다.
+namespace rocks::test {
+ModuleLoader& ProcessModules() noexcept;
+} // namespace rocks::test
+
+// GameInstance와 세션을 잇는 시험의 도구다(Docs/Design/GameNetworking 5.11절). 엔진 하나와 엔진
+// 없는 상대 세션을 메모리 망으로 잇는다. 시각은 Step으로만 흐른다.
+namespace rocks::net::test::net_game {
+
+inline constexpr uint64 FrameNs = 1'000'000'000 / 60;
+inline constexpr uint32 Second = 60;
+inline constexpr uint16 GamePort = 7777;
+
+// 시험이 게임 규칙에 시키는 일이다. Table이 만들 때 처음으로 돌린다.
+struct Rules {
+    StringView refusal;
+    bool failLogin = false;
+    bool kickInPostLogin = false;
+    void (*onPostLogin)(World& world, ObjectHandle controller) noexcept = nullptr;
+    uint32 logins = 0;
+    uint32 logouts = 0;
+    // 그 가운데 서버의 복제가 살아 있을 때 불린 수다.
+    uint32 replicatingLogouts = 0;
+    String options{NetAllocator()};
+    GameInstanceClient* client = nullptr;
+    // OnPostInit에서 NetHost에 준다.
+    NetHostDesc host;
+    ErrorCode configured = ErrorCode::None;
+};
+
+inline Rules* rules = nullptr;
+
+class NetTestDirector final : public GameDirector {
+    ROCKS_NATIVE_TYPE(NetTestDirector, GameDirector, 0x35c1f8a07be4926dull, 0xd20e49b7613fa85cull)
+
+public:
+    explicit NetTestDirector(Allocator& allocator) noexcept : GameDirector(allocator) {
+    }
+
+    Result<void> ApproveJoin(const PlayerJoinInfo& info,
+                             StringBuilderBase& reason) noexcept override {
+        CHECK(rules->options.TryAssign(info.options));
+        CHECK(!info.address.IsEmpty());
+        if (rules->refusal.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        CHECK(reason.TryAppend(rules->refusal));
+        return Result<void>::Failure(ErrorCode::PermissionDenied);
+    }
+
+    Result<void> InitNewPlayer(ObjectHandle controller) noexcept override {
+        return rules->failLogin ? Result<void>::Failure(ErrorCode::DependencyFailed)
+                                : GameDirector::InitNewPlayer(controller);
+    }
+
+    void PostLogin(ObjectHandle controller) noexcept override {
+        ++rules->logins;
+        GameDirector::PostLogin(controller);
+        if (rules->onPostLogin != nullptr) {
+            rules->onPostLogin(GetWorld(), controller);
+        }
+
+        if (!rules->kickInPostLogin) {
+            return;
+        }
+
+        auto player = GetWorld().With<PlayerController>(
+            controller, [](PlayerController& value) noexcept { return value.PlayerHandle(); });
+        auto left = rules->client->WithInstance([&](GameInstance& game) noexcept {
+            return game.LogoutPlayer(player ? player.Value() : ObjectHandle{});
+        });
+        CHECK(left);
+    }
+
+    void Logout(ObjectHandle controller) noexcept override {
+        ++rules->logouts;
+        CHECK(rules->client->WithInstance([](GameInstance& game) noexcept {
+            NetHost& host = game.GetSubsystem<NetInstanceSubsystem>()->Host();
+            rules->replicatingLogouts += host.ServerReplication() != nullptr;
+        }));
+        GameDirector::Logout(controller);
+    }
+};
+
+class NetTestGame final : public GameInstance {
+    ROCKS_NATIVE_TYPE(NetTestGame, GameInstance, 0x8a4d71e60cf2b359ull, 0x4fb903d68e17ca25ull)
+
+public:
+    explicit NetTestGame(Allocator& allocator) noexcept : GameInstance(allocator) {
+    }
+
+protected:
+    Result<void> OnPostInit() noexcept override {
+        auto configured =
+            GetSubsystem<NetInstanceSubsystem>()->Host().TryConfigure(Move(rules->host));
+        rules->configured = configured ? ErrorCode::None : configured.Error();
+        return configured;
+    }
+};
+
+inline Result<void> RegisterTestTypes(TypeRegistry& types) noexcept {
+    if (auto game = RegisterNativeClass<NetTestGame>(types); !game) {
+        return Result<void>::Failure(game.Error());
+    }
+
+    auto director = RegisterNativeClass<NetTestDirector>(types);
+    return director ? Result<void>::Success() : Result<void>::Failure(director.Error());
+}
+
+inline Result<void> FailPopulate(World&, PreparedLevel*, void*) noexcept {
+    return Result<void>::Failure(ErrorCode::DependencyFailed);
+}
+
+// "Broken"은 여는 데 실패하고 "Editing"은 게임 World가 아니다.
+inline Result<MapDesc> FindTestMap(StringView name, void*) noexcept {
+    static constexpr StringView names[] = {"Menu", "Arena", "Harbor", "Broken", "Editing"};
+    for (StringView known : names) {
+        if (known == name) {
+            MapDesc map;
+            map.name = known;
+            map.populate = known == StringView("Broken") ? &FailPopulate : nullptr;
+            map.kind = known == StringView("Editing") ? WorldKind::Editor : WorldKind::Game;
+            return Result<MapDesc>::Success(map);
+        }
+    }
+
+    return Result<MapDesc>::Failure(ErrorCode::NotFound);
+}
+
+// 엔진 없는 클라이언트다.
+struct PeerClient final : public NetSessionClientHandler {
+    void OnJoinAccepted(const NetJoinAccepted& message) noexcept override {
+        ++accepted;
+        worldNumber = message.worldNumber;
+        serverTick = message.serverTick;
+        CHECK(worldName.TryAssign(message.worldName));
+        CHECK(session.TryReportWorldReady());
+    }
+
+    void OnPlayerStart() noexcept override {
+        ++started;
+    }
+
+    void OnSessionClosed(const NetSessionEnd& end) noexcept override {
+        ++closed;
+        reason = end.reason;
+        CHECK(text.TryAssign(end.text));
+    }
+
+    // 엔진이 없으므로 받은 상태를 읽지 않고 받았다고만 한다.
+    NetFrameOutcome OnFrame(NetConnection&, NetFrameKind kind, NetBitReader&) noexcept override {
+        if (refusesFrames) {
+            ++refused;
+            return NetFrameOutcome::Retry;
+        }
+
+        frames += kind == NetFrameKind::State;
+        return NetFrameOutcome::Accepted;
+    }
+
+    NetFrameOutcome OnMessage(NetConnection&, Span<const uint8>) noexcept override {
+        ++messages;
+        return NetFrameOutcome::Accepted;
+    }
+
+    String worldName{NetAllocator()};
+    String text{NetAllocator()};
+    NetCloseReason reason = NetCloseReason::None;
+    uint32 accepted = 0;
+    uint32 started = 0;
+    uint32 closed = 0;
+    uint32 worldNumber = 0;
+    uint32 serverTick = 0;
+    uint32 frames = 0;
+    uint32 messages = 0;
+    uint32 refused = 0;
+    // 받지 못한 것으로 한다. 서버는 그 패킷을 잃은 것으로 안다.
+    bool refusesFrames = false;
+    bool connected = false;
+    bool stalled = false;
+    NetSessionClient session;
+};
+
+// 엔진 없는 서버다.
+struct PeerServer final : public NetSessionServerHandler {
+    Result<void> ApproveJoin(NetSessionPlayer& player,
+                             StringBuilderBase& reason) noexcept override {
+        CHECK(playerName.TryAssign(player.Name()));
+        CHECK(team.TryAssign(player.Request().options.Find("team")));
+        if (refusal.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        CHECK(reason.TryAppend(refusal));
+        return Result<void>::Failure(ErrorCode::PermissionDenied);
+    }
+
+    void OnPlayerReady(NetSessionPlayer& player) noexcept override {
+        ++ready;
+        if (startPlayers) {
+            CHECK(session.TryStartPlayer(player));
+        }
+    }
+
+    // 내용 없는 State frame이다.
+    bool WriteFrames(NetSessionPlayer&, NetPacketWriter& packet) noexcept override {
+        if (stateFrames > 0) {
+            --stateFrames;
+            packet.BeginFrame(NetFrameKind::State).WriteBits(1, 8);
+            CHECK(packet.EndFrame());
+        }
+
+        return false;
+    }
+
+    void OnPlayerLeft(NetSessionPlayer& player) noexcept override {
+        ++left;
+        leftReason = player.Connection().CloseReason();
+    }
+
+    StringView refusal;
+    String playerName{NetAllocator()};
+    String team{NetAllocator()};
+    NetCloseReason leftReason = NetCloseReason::None;
+    uint32 ready = 0;
+    uint32 left = 0;
+    uint32 stateFrames = 0;
+    bool startPlayers = true;
+    bool running = false;
+    NetAuthNone openAuth;
+    NetSessionServer session;
+};
+
+// 상태 알림을 남긴다. onState가 있으면 그 안에서 부른다.
+struct StateLog final : public NetHostHandler {
+    void OnHostStateChanged(NetHost& host, NetHostState state) noexcept override {
+        CHECK(host.State() == state);
+        if (count < MaxStates) {
+            states[count++] = state;
+        }
+
+        if (state == NetHostState::Closing && openOnClosing != nullptr) {
+            MapDesc map;
+            map.name = openOnClosing;
+            openOnClosing = nullptr;
+            CHECK(rules->client->WithInstance(
+                [&](GameInstance& game) noexcept { return game.OpenWorld(map); }));
+        }
+
+        if (state == NetHostState::Offline && reconnect != nullptr) {
+            CHECK(host.TryConnect(*reconnect));
+            reconnect = nullptr;
+        }
+    }
+
+    void DescribeServer(NetServerStatus& status) noexcept override {
+        CHECK(status.attributes.TryAdd("mode", "ctf"));
+    }
+
+    bool Saw(NetHostState state) const noexcept {
+        for (uint32 index = 0; index < count; ++index) {
+            if (states[index] == state) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    static constexpr uint32 MaxStates = 32;
+    NetHostState states[MaxStates] = {};
+    uint32 count = 0;
+    const NetConnectDesc* reconnect = nullptr;
+    // Closing 알림 안에서 열 World다.
+    const char* openOnClosing = nullptr;
+};
+
+inline crypto::ChannelServerKey MakeServerKey() noexcept {
+    auto id = crypto::TryNewKeyId();
+    CHECK(id);
+    auto key = crypto::ChannelServerKey::TryGenerate(id.Value());
+    CHECK(key);
+    return Move(key.Value());
+}
+
+inline const GameInstanceSubsystemType netSubsystems[] = {NetInstanceSubsystem::Type()};
+
+// WorldTestFixtures의 타입을 등록한다.
+Result<void> RegisterTestModules(ModuleRegistration& modules) noexcept;
+
+// 엔진 하나와 상대들이다. 시험은 game·config·rules.host를 고치고 Start한다.
+struct Table {
+    explicit Table(NetMode mode) noexcept {
+        rules = &state;
+        REQUIRE(TryRegisterNetTransportStats());
+        REQUIRE(TryRegisterNetSessionStats());
+        REQUIRE(network.TryInitialize({}));
+        game.timeStep = {1.0 / 60.0, 0.25, 8};
+        game.netMode = mode;
+        game.gameInstanceType = ObjectTypeIdOf<NetTestGame>();
+        game.defaultDirectorType = ObjectTypeIdOf<NetTestDirector>();
+        game.defaultMap.name = mode == NetMode::DedicatedServer ? "Arena" : "Menu";
+        game.resolveMap = &FindTestMap;
+        game.subsystems = netSubsystems;
+        config.modules = &rocks::test::ProcessModules();
+        config.fixedFrameDeltaSeconds = 1.0 / 60.0;
+        config.registerTypes = &RegisterTestTypes;
+        config.registerModuleTypes = &RegisterTestModules;
+        state.host.memoryNetwork = &network;
+        state.host.auth = &openAuth;
+        state.host.handler = &log;
+        state.host.port = GamePort;
+    }
+
+    ~Table() {
+        Stop();
+        rules = nullptr;
+    }
+
+    Result<void> Start() noexcept {
+        auto madeClient = UniquePtr<GameInstanceClient>::TryMake(allocator, allocator, game);
+        auto madeEngine = UniquePtr<Engine>::TryMake(allocator, allocator);
+        if (!madeClient || !madeEngine) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        client = Move(madeClient.Value());
+        engine = Move(madeEngine.Value());
+        state.client = client.Get();
+        config.client = client.Get();
+        return engine->Initialize(config);
+    }
+
+    void Stop() noexcept {
+        if (engine) {
+            CHECK(engine->Shutdown().IsOk());
+        }
+
+        engine.Reset();
+        client.Reset();
+    }
+
+    template <class Function>
+    auto With(Function&& function) noexcept {
+        return client->WithInstance(static_cast<Function&&>(function));
+    }
+
+    NetHost& Host() noexcept {
+        NetHost* host = nullptr;
+        CHECK(With([&](GameInstance& instance) noexcept {
+            host = &instance.GetSubsystem<NetInstanceSubsystem>()->Host();
+        }));
+        return *host;
+    }
+
+    World* Current() noexcept {
+        World* world = nullptr;
+        CHECK(With([&](GameInstance& instance) noexcept { world = instance.CurrentWorld(); }));
+        return world;
+    }
+
+    NetMode Mode() noexcept {
+        NetMode mode = NetMode::Standalone;
+        CHECK(With([&](GameInstance& instance) noexcept { mode = instance.GetNetMode(); }));
+        return mode;
+    }
+
+    Result<void> Open(StringView name) noexcept {
+        MapDesc map;
+        map.name = name;
+        return With([&](GameInstance& instance) noexcept { return instance.OpenWorld(map); });
+    }
+
+    // 프레임 하나를 돈다: 엔진, 상대들, 그리고 시각.
+    void Step() noexcept {
+        CHECK(engine->RunFrame().IsOk());
+        StepPeers();
+    }
+
+    void StepPeers() noexcept {
+        ++tick;
+        if (server.running) {
+            CHECK(server.session.Receive(tick));
+            CHECK(server.session.Send(tick));
+        }
+
+        for (PeerClient& peer : peers) {
+            StepPeer(peer);
+        }
+
+        if (extra != nullptr) {
+            StepPeer(*extra);
+        }
+
+        network.Advance(FrameNs);
+    }
+
+    void StepPeer(PeerClient& peer) noexcept {
+        if (peer.connected && !peer.stalled) {
+            CHECK(peer.session.Receive(tick));
+            CHECK(peer.session.Send(tick));
+        }
+    }
+
+    void Run(uint32 frames) noexcept {
+        for (uint32 frame = 0; frame < frames; ++frame) {
+            Step();
+        }
+    }
+
+    template <class Done>
+    bool RunUntil(Done&& done, uint32 maxFrames = 3 * Second) noexcept {
+        for (uint32 frame = 0; frame < maxFrames && !done(); ++frame) {
+            Step();
+        }
+
+        return done();
+    }
+
+    bool RunUntilState(NetHostState wanted, uint32 maxFrames = 3 * Second) noexcept {
+        return RunUntil([&]() noexcept { return Host().State() == wanted; }, maxFrames);
+    }
+
+    // 상대 클라이언트가 이 엔진의 서버에 접속을 시작한다.
+    PeerClient& Join(uint32 index, NetSessionClientDesc desc = {}) noexcept {
+        Connect(peers[index], Move(desc));
+        return peers[index];
+    }
+
+    void Connect(PeerClient& peer, NetSessionClientDesc desc = {}) noexcept {
+        NetSessionServer* session = Host().ServerSession();
+        CHECK(session != nullptr);
+        desc.endpoint.socket.memoryNetwork = &network;
+        desc.endpoint.stats.role = NetStatRole::Client;
+        desc.address = session->Endpoint().LocalAddress();
+        desc.serverPublicKey = session->Endpoint().PublicKey();
+        if (desc.request.playerName.IsEmpty()) {
+            desc.request.playerName = "Kim";
+        }
+
+        CHECK(peer.session.TryConnect(Move(desc), peer));
+        peer.connected = true;
+    }
+
+    // 상대 서버를 띄운다.
+    void Serve(StringView world, uint16 tickRate = 30) noexcept {
+        NetSessionServerDesc desc;
+        desc.endpoint.serverKey = MakeServerKey();
+        desc.endpoint.socket.memoryNetwork = &network;
+        desc.endpoint.socket.port = GamePort;
+        desc.endpoint.stats.role = NetStatRole::Server;
+        desc.worldName = world;
+        desc.worldOptions = "?mode=ctf";
+        desc.tickRate = tickRate;
+        desc.auth = &server.openAuth;
+        REQUIRE(server.session.TryInitialize(Move(desc), server));
+        server.running = true;
+        connect.address = server.session.Endpoint().LocalAddress();
+        connect.serverKey = server.session.Endpoint().PublicKey();
+        connect.playerName = "Mina";
+    }
+
+    template <class Function>
+    void WithNetPlayer(uint32 index, Function&& function) noexcept {
+        const ObjectHandle player = Host().PlayerAt(index);
+        REQUIRE(With([&](GameInstance& instance) noexcept {
+            return instance.WithPlayer<NetPlayer>(player, function);
+        }));
+    }
+
+    usize ControllerCount() noexcept {
+        World* world = Current();
+        return world != nullptr
+                   ? world->GetSubsystem<GameplayWorldSubsystem>()->Controllers().Size()
+                   : 0;
+    }
+
+    SystemAllocator allocator;
+    NetMemoryNetwork network;
+    NetAuthNone openAuth;
+    Rules state;
+    StateLog log;
+    GameInstanceConfig game;
+    EngineConfig config;
+    UniquePtr<GameInstanceClient> client;
+    UniquePtr<Engine> engine;
+    PeerServer server;
+    PeerClient peers[3];
+    // 셋보다 많이 접속하는 시험이 채운다.
+    PeerClient* extra = nullptr;
+    // Serve가 채운다.
+    NetConnectDesc connect;
+    NetTick tick{1};
+};
+
+// 누구든 같은 계정으로 확인한다.
+struct AccountAuth final : public NetAuthProvider {
+    void BeginVerify(uint64 request, Span<const uint8>, const NetAuthContext&,
+                     NetAuthSink& sink) noexcept override {
+        NetAuthResult result;
+        CHECK(result.account.TryAssign("acct-7"));
+        CHECK(result.displayName.TryAssign("Verified Kim"));
+        result.flags = NetAuthAdmin;
+        sink.OnVerified(request, Result<NetAuthResult>::Success(Move(result)));
+    }
+};
+
+struct ServerQuery final : public NetServerBrowserHandler {
+    void OnServerFound(uint32, const NetFoundServer& server) noexcept override {
+        ++found;
+        CHECK(name.TryAssign(server.status.name));
+        CHECK(world.TryAssign(server.status.worldName));
+        CHECK(mode.TryAssign(server.status.attributes.Find("mode")));
+    }
+
+    void OnQueryFinished(uint32, uint32) noexcept override {
+    }
+
+    String name{NetAllocator()};
+    String world{NetAllocator()};
+    String mode{NetAllocator()};
+    uint32 found = 0;
+    NetServerBrowser browser;
+};
+
+// 세션이 끝난 것을 안 frame에 World Tick 안에서 다른 World를 청한다.
+struct OpenOnReceive {
+    static Result<void> Run(World&, const TickContext&, void* user) noexcept {
+        OpenOnReceive& hook = *static_cast<OpenOnReceive*>(user);
+        if (!hook.asked && hook.host->State() == NetHostState::Closing) {
+            hook.asked = true;
+            CHECK(hook.client->WithInstance([](GameInstance& game) noexcept {
+                MapDesc map;
+                map.name = "Harbor";
+                return game.OpenWorld(map);
+            }));
+        }
+
+        return Result<void>::Success();
+    }
+
+    GameInstanceClient* client = nullptr;
+    NetHost* host = nullptr;
+    bool asked = false;
+};
+
+// 콘솔 명령이 쓴 글이다.
+struct ConsoleText final : public config::ConsoleSink {
+    Result<void> Write(StringView value) noexcept override {
+        return text.TryAppend(value);
+    }
+
+    String text{NetAllocator()};
+};
+
+// 엔진에 줄 설정 문맥이다.
+struct SettingsTable {
+    SettingsTable() noexcept : fixture(rocks::test::config::DevelopmentRules()) {
+        config::ConfigContext& settings = fixture.Context();
+        REQUIRE(input::RegisterInputSettings(settings));
+        REQUIRE(RegisterNetTransportSettings(settings));
+        REQUIRE(RegisterNetSessionSettings(settings));
+        REQUIRE(RegisterNetDiagnosticsSettings(settings));
+        REQUIRE(RegisterNetGameSettings(settings));
+        // 배포 구성의 기본값은 거짓이다.
+        Set("net.dev.trust_any_key", "true");
+    }
+
+    void Set(StringView name, StringView value) noexcept {
+        REQUIRE(fixture.Context().AddAssignment(config::ConfigLayer::Session, "test", name, value));
+        REQUIRE(fixture.Context().Sync());
+    }
+
+    rocks::test::config::ConfigFixture fixture;
+};
+
+} // namespace rocks::net::test::net_game

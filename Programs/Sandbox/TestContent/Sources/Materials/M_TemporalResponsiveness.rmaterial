@@ -1,0 +1,121 @@
+// Renderer TS5a self-test material (Docs/Design/Renderer 54.6, scene TV): Unlit, opaque, temporal responsiveness = texture coordinate U, emissive = constant (0.25, 0.5, 0.75).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06e7-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06e7-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06e7-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e7-0001-000000000002",
+            "type": "Material.SurfaceUnlit",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e7-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.25,
+                  "g": 0.5,
+                  "b": 0.75,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06e7-0001-000000000004",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {}
+            }
+          },
+          {
+            "id": "00000000-0000-06e7-0001-000000000005",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": true,
+                "g": false,
+                "b": false,
+                "a": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06e7-0001-000000000006",
+            "type": "Material.TemporalResponsivenessOutput",
+            "typeVersion": 1
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06e7-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e7-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e7-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e7-0001-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e7-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e7-0001-000000000005",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e7-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e7-0001-000000000006",
+              "Input"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

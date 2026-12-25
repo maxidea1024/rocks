@@ -21,6 +21,8 @@
 #include <Cloth/ClothTeleportCheck.h>
 #include <World/Physics/PhysicsScene.h>
 
+#include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshBoneQuery.h"
 #include "SkeletalMeshClothHitch.h"
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSettings.h"

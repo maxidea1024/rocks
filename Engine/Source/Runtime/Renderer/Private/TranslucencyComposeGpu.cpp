@@ -19,6 +19,7 @@ namespace {
 
 TraceScopeName TranslucencyComposePassName("Renderer.TranslucencyCompose");
 TraceScopeName TranslucencyWhitePassName("Renderer.TranslucencyWhite");
+TraceScopeName TranslucencyEmptyPassName("Renderer.TranslucencyEmpty");
 
 // pass 람다가 값으로 잡는 기록이다.
 struct TranslucencyComposeRecord {
@@ -31,6 +32,36 @@ struct TranslucencyComposeRecord {
     graphics::PipelineHandle pipeline;
     uint32* failures = nullptr;
 };
+
+// clear만 하는 1×1 RGBA16Float 텍스처다.
+Result<GraphTexture> CreateClearedTexel(RenderGraph& graph, uint32 sampleCount,
+                                        const graphics::ClearColor& clear, TraceScopeName& pass,
+                                        const char* name) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = 1;
+    desc.height = 1;
+    desc.format = RendererSceneColorFormat;
+    desc.usage = graphics::TextureUsage::RenderTarget;
+    desc.sampleCount = sampleCount;
+    auto texture = graph.CreateTexture(desc, name);
+    if (!texture) {
+        return texture;
+    }
+
+    GraphColorTarget color;
+    color.texture = texture.Value();
+    color.load = GraphLoadAction::Clear;
+    color.clear = clear;
+    GraphPassAccesses accesses(graph);
+    accesses.ColorTarget(color);
+    auto added = graph.AddPass(pass, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+                               [](GraphPassContext&) noexcept {});
+    if (!added) {
+        return Result<GraphTexture>::Failure(added.Error());
+    }
+
+    return texture;
+}
 
 } // namespace
 
@@ -82,14 +113,12 @@ Result<GraphTexture> AddTranslucencyComposePass(RenderGraph& graph, PipelineCach
                                                 const TranslucencyComposeShaders& opened,
                                                 const TranslucencyComposeInputs& inputs) noexcept {
     if (!opened.pixel.single.IsOpen() || !opened.passthrough.single.IsOpen() ||
-        inputs.sceneColor.IsNull() ||
-        inputs.translucentColor.IsNull() || inputs.translucentTransmittance.IsNull()) {
+        inputs.sceneColor.IsNull() || inputs.translucentTransmittance.IsNull()) {
         Log::Error(LogRenderer,
                    "Renderer translucency composition got unopened shaders or a null input "
-                   "(scene color {Scene}, color {Color}, transmittance {Transmittance}); the "
+                   "(scene color {Scene}, transmittance {Transmittance}); the "
                    "separated translucency is lost",
-                   !inputs.sceneColor.IsNull(), !inputs.translucentColor.IsNull(),
-                   !inputs.translucentTransmittance.IsNull());
+                   !inputs.sceneColor.IsNull(), !inputs.translucentTransmittance.IsNull());
         return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -123,6 +152,19 @@ Result<GraphTexture> AddTranslucencyComposePass(RenderGraph& graph, PipelineCach
         return Result<GraphTexture>::Failure(handle.Error());
     }
 
+    // 분리 색이 없으면 아무것도 가리지 않는 색이다. 셰이더가 좌표를 텍스처 크기로 자른다.
+    GraphTexture translucentColor = inputs.translucentColor;
+    if (translucentColor.IsNull()) {
+        auto empty = CreateClearedTexel(graph, inputs.sampleCount,
+                                        graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f},
+                                        TranslucencyEmptyPassName, "TranslucencyEmpty");
+        if (!empty) {
+            return empty;
+        }
+
+        translucentColor = empty.Value();
+    }
+
     // UE ComposeToNewSceneColor처럼 새 장면 색에 쓴다(입력은 읽기만 한다).
     graphics::TextureDesc desc;
     desc.width = static_cast<uint32>(inputs.bufferSize.x);
@@ -140,7 +182,7 @@ Result<GraphTexture> AddTranslucencyComposePass(RenderGraph& graph, PipelineCach
         auto* single = graph.AllocateParameters<TranslucencyComposeParameters>();
         if (single != nullptr) {
             single->sceneColorInput.texture = inputs.sceneColor;
-            single->translucentColor.texture = inputs.translucentColor;
+            single->translucentColor.texture = translucentColor;
             single->translucentTransmittance.texture = inputs.translucentTransmittance;
         }
 
@@ -149,7 +191,7 @@ Result<GraphTexture> AddTranslucencyComposePass(RenderGraph& graph, PipelineCach
         auto* msaa = graph.AllocateParameters<TranslucencyComposeMsaaParameters>();
         if (msaa != nullptr) {
             msaa->sceneColorInput.texture = inputs.sceneColor;
-            msaa->translucentColor.texture = inputs.translucentColor;
+            msaa->translucentColor.texture = translucentColor;
             msaa->translucentTransmittance.texture = inputs.translucentTransmittance;
         }
 
@@ -169,7 +211,7 @@ Result<GraphTexture> AddTranslucencyComposePass(RenderGraph& graph, PipelineCach
     GraphPassAccesses accesses(graph);
     accesses.ColorTarget(color)
         .Texture(inputs.sceneColor, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.translucentColor, graphics::ResourceAccess::SrvGraphics)
+        .Texture(translucentColor, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.translucentTransmittance, graphics::ResourceAccess::SrvGraphics);
     TranslucencyComposeRecord record{
         pixel->resourceMap.Get(),
@@ -213,30 +255,8 @@ Result<GraphTexture> AddTranslucencyComposePass(RenderGraph& graph, PipelineCach
 
 Result<GraphTexture> CreateTranslucencyWhiteTexture(RenderGraph& graph,
                                                     uint32 sampleCount) noexcept {
-    graphics::TextureDesc desc;
-    desc.width = 1;
-    desc.height = 1;
-    desc.format = RendererSceneColorFormat;
-    desc.usage = graphics::TextureUsage::RenderTarget;
-    desc.sampleCount = sampleCount;
-    auto texture = graph.CreateTexture(desc, "TranslucencyWhite");
-    if (!texture) {
-        return texture;
-    }
-
-    GraphColorTarget color;
-    color.texture = texture.Value();
-    color.load = GraphLoadAction::Clear;
-    color.clear = graphics::ClearColor{1.0f, 1.0f, 1.0f, 1.0f};
-    GraphPassAccesses accesses(graph);
-    accesses.ColorTarget(color);
-    auto added = graph.AddPass(TranslucencyWhitePassName, GraphPassKind::Raster,
-                               GraphPassFlags::None, accesses, [](GraphPassContext&) noexcept {});
-    if (!added) {
-        return Result<GraphTexture>::Failure(added.Error());
-    }
-
-    return texture;
+    return CreateClearedTexel(graph, sampleCount, graphics::ClearColor{1.0f, 1.0f, 1.0f, 1.0f},
+                              TranslucencyWhitePassName, "TranslucencyWhite");
 }
 
 } // namespace rocks::render

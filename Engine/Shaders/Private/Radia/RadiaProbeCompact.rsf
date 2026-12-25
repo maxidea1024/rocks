@@ -1,0 +1,24 @@
+// 화면에서 끝나지 않은 광선을 모은다(엔진 셰이더 타입 RadiaProbeCompactCompute — Docs/Design/Renderer 37.5m절 4, UE
+// LumenScreenProbeTracing.usf ScreenProbeCompactTracesCS). thread 하나가 광선 하나다. 목록의 수는
+// radiaRemainingCountsTarget의 첫 칸이고, 간접 인자는 RadiaLightingArguments가 쓴다.
+#include "/Engine/Private/Radia/RadiaProbeCommon.rsh"
+
+[numthreads(64, 1, 1)]
+void RadiaProbeCompactCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint side = RadiaProbeRoot.probeTrace.x;
+    const uint number = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    const uint index = number / (side * side);
+    const uint count = min(radiaProbeCounts.Load(0u), RadiaProbeRoot.probeControl.x);
+    if (index < count) {
+        const uint slot = number % (side * side);
+        const uint2 texel = RadiaProbeAtlasOf(index) * side + uint2(slot % side, slot / side);
+        const uint packed = radiaProbeHits.Load(int3(int2(texel), 0));
+        const RadiaProbeHit hit = UnpackRadiaProbeHit(packed);
+        if (!hit.found) {
+            uint place = 0u;
+            radiaRemainingCountsTarget.InterlockedAdd(0u, 1u, place);
+            radiaRemainingRaysTarget.Store2(place * RadiaProbeRemainingBytes,
+                                            uint2(PackRadiaProbePair(texel), asuint(hit.distanceAlong)));
+        }
+    }
+}

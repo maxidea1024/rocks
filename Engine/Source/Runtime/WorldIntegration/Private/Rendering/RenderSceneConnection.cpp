@@ -600,7 +600,12 @@ bool RenderSceneConnection::FindSendableSparseVolumeTexture(
     return true;
 }
 
-void RenderSceneConnection::NoteSparseVolumeTextureAddsSent() noexcept {
+void RenderSceneConnection::NoteStreamedAddsSent() noexcept {
+    meshes_.ForEach([this](const RenderMeshKey& mesh, const Shared& shared) noexcept {
+        if (shared.addInFlight) {
+            resources_.NoteMeshAddSent(mesh);
+        }
+    });
     sparseVolumeTextures_.ForEach([this](const AssetId& asset, const Shared& shared) noexcept {
         if (shared.addInFlight) {
             resources_.NoteSparseVolumeTextureAddSent(asset);
@@ -1027,8 +1032,12 @@ void RenderSceneConnection::Update() noexcept {
         shaderFatalReported_ = true;
         Log::Fatal(LogRenderSceneConnection,
                    "The shader bundle of the engine default material {Asset} cannot be provided "
-                   "({Readiness}); render scenes would wait forever",
-                   EngineDefaultSurfaceMaterialId, RenderSceneShaderReadinessName(readiness));
+                   "({Readiness}: {Reason}); render scenes would wait forever",
+                   EngineDefaultSurfaceMaterialId, RenderSceneShaderReadinessName(readiness),
+                   StringView(readiness == RenderSceneShaderReadiness::NoArtifact
+                                  ? "the content was not cooked for the shader format of this "
+                                    "graphics backend"
+                                  : "the shader provider does not have it"));
     }
 }
 
@@ -1612,7 +1621,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
         packet.scene = render::RenderSceneId{};
         if (replacing) {
             carryAdds(packet.changes);
-            NoteSparseVolumeTextureAddsSent();
+            NoteStreamedAddsSent();
         } else {
             // 제거만 보내는 관리용 packet은 추가를 싣지 않는다.
             ClearInFlight();
@@ -1738,7 +1747,7 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
     }
 
     out.packets = Span<const render::RendererFramePacket>(packets.Value().Data(), worlds_.Size());
-    NoteSparseVolumeTextureAddsSent();
+    NoteStreamedAddsSent();
     buildOpen_ = true;
     return Result<void>::Success();
 }
@@ -1780,7 +1789,12 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
         world->Commit(accepted);
     }
 
-    meshes_.ForEach([accepted](const RenderMeshKey&, Shared& shared) noexcept {
+    // 거부된 packet에 실은 메시·SVT 추가는 소스 참조를 되돌린다(렌더러가 받지 않았다).
+    meshes_.ForEach([this, accepted](const RenderMeshKey& mesh, Shared& shared) noexcept {
+        if (!accepted && shared.addInFlight) {
+            resources_.NoteMeshAddUnsent(mesh);
+        }
+
         shared.added = shared.added || (accepted && shared.addInFlight);
         shared.addInFlight = false;
     });
@@ -1798,7 +1812,6 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
     };
     subsurfaceProfiles_.ForEach(commitProfile);
     toonProfiles_.ForEach(commitProfile);
-    // 거부된 packet에 실은 SVT 추가는 소스 참조를 되돌린다(렌더러가 받지 않았다).
     sparseVolumeTextures_.ForEach([this, accepted](const AssetId& asset, Shared& shared) noexcept {
         if (!accepted && shared.addInFlight) {
             resources_.NoteSparseVolumeTextureAddUnsent(asset);

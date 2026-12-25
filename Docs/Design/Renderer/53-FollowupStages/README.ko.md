@@ -2,7 +2,7 @@
 
 [목차](../README.ko.md)
 
-상태: 렌더러 개정 660(2026-12-23 — FU1–FU10·FU12 구현, FU13 설계. 빌드·시험은 묶음 끝).
+상태: 렌더러 개정 664(2026-12-23 — FU1–FU10·FU12·FU13 구현. 빌드·시험은 묶음 끝).
 
 앞 장들이 "후속(RS-T번호)"으로 남긴 일을 기능별로 묶어 순서대로 끝낸다. 각 단계의 세부는 구현 직전에 이 장의 절로 적는다. 빌드와 시험은 묶음 끝에 한 번이다.
 
@@ -21,3 +21,6 @@
 - [53.10 FU10 — 거친 굴절과 coverage 합성(개정 657)](53.10-FU10-RoughRefraction.ko.md)
 - [53.12 FU12 — 남은 GPU 시험(개정 658)](53.12-FU12-RemainingTests.ko.md)
 - [53.13 FU13 — 입자 그리기(개정 659·660, 설계)](53.13-FU13-ParticleDraws.ko.md)
+- [53.13b FU13b — ribbon 입자(개정 662)](53.13b-FU13b-RibbonDraws.ko.md)
+- [53.13c FU13c — mesh 입자(개정 663)](53.13c-FU13c-MeshDraws.ko.md)
+- [53.13d FU13d — 입자의 Volume 머티리얼(개정 664)](53.13d-FU13d-VolumeMaterials.ko.md)

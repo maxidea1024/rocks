@@ -30,6 +30,8 @@ bool IsTranslucentOnlyBlend(BlendMode mode) noexcept {
 constexpr uint32 SingleLayerWaterModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
 // first person custom 출력 이름이다(6.11절 MS2d3 표 — UE HasFirstPersonOutput).
 constexpr StringView FirstPersonOutputName = "FirstPersonOutput";
+constexpr StringView TemporalResponsivenessOutputName = "TemporalResponsivenessOutput";
+constexpr StringView MotionVectorOffsetOutputName = "MotionVectorWorldOffsetOutput";
 // usedSceneTextures 비트 수다(UE UsedSceneTextures u32 — 그 위 id는 사용자 scene texture).
 constexpr uint64 SceneTextureMaskBits = 32;
 
@@ -138,13 +140,22 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     // 메시 위치를 바꿀 수 있는가다(UE MaterialMayModifyMeshPosition — WPO·PDO·first person 출력,
     // displacement는 아직 lowering하지 않는다).
     bool firstPerson = false;
+    out.usesTemporalResponsiveness = false;
+    out.usesMotionVectorOffset = false;
     for (StringView name : translation.customOutputs) {
         firstPerson = firstPerson || name == FirstPersonOutputName;
+        out.usesTemporalResponsiveness =
+            out.usesTemporalResponsiveness || name == TemporalResponsivenessOutputName;
+        out.usesMotionVectorOffset =
+            out.usesMotionVectorOffset || name == MotionVectorOffsetOutputName;
     }
 
     const bool movesMesh = out.usesWpo || out.usesPdo || firstPerson;
-    out.writesVelocity =
-        translucent ? desc.outputTranslucentVelocity : movesMesh || desc.hasPixelAnimation;
+    out.writesVelocity = translucent
+                             ? desc.outputTranslucentVelocity
+                             : movesMesh || desc.hasPixelAnimation ||
+                                   out.usesTemporalResponsiveness || out.usesMotionVectorOffset;
+    out.velocityFromDepth = translucent && out.writesVelocity && desc.translucencyVelocityFromDepth;
     // UE ShouldCastDynamicShadows다.
     out.castsShadow = translation.shadingModels != SingleLayerWaterModels &&
                       (!translucent ||
@@ -175,6 +186,9 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
     // UE FMaterialResource::IsTranslucencyWritingCustomDepth다.
     out.translucentCustomDepthWrites = translucent && desc.translucentCustomDepthWrites;
     out.responsiveAntialiasing = translucent && desc.responsiveAntialiasing;
+    out.frontLayerTranslucency = translucent && desc.frontLayerTranslucency;
+    out.hasPixelAnimation =
+        desc.domain == MaterialDomain::Surface && !translucent && desc.hasPixelAnimation;
     // UE PostProcessMaterialShaders.usf: tone map 뒤 자리와 tone map 대체의 출력은 장치 색이다.
     const BlendableLocation location = desc.postProcess.location;
     out.postPreExposedOutput = desc.domain == MaterialDomain::PostProcess &&

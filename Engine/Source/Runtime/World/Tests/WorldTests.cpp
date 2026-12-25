@@ -1645,11 +1645,11 @@ TEST(World_NativeDerivedTypesInheritReflectedBase) {
         // WorldSettings 3.4.1절 포함).
         {NativeTypeIdOf<LoggingComponent>(), ObjectTypeIdOf<Component>(),
          3 + ComponentEditorFields},
-        {NativeTypeIdOf<LoggingActor>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields},
-        {NativeTypeIdOf<PhaseActor>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields},
-        {NativeTypeIdOf<PausedTicker>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields},
-        {NativeTypeIdOf<BuilderActor>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields},
-        {NativeTypeIdOf<BadTickActor>(), ObjectTypeIdOf<Actor>(), 15 + ActorEditorFields},
+        {NativeTypeIdOf<LoggingActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
+        {NativeTypeIdOf<PhaseActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
+        {NativeTypeIdOf<PausedTicker>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
+        {NativeTypeIdOf<BuilderActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
+        {NativeTypeIdOf<BadTickActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
         {NativeTypeIdOf<TickingScene>(), ObjectTypeIdOf<SceneComponent>(),
          15 + ComponentEditorFields},
     };

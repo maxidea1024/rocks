@@ -1,0 +1,74 @@
+// 갱신 상자와 겹치는 cull 칸과 page를 고르는 CS다(엔진 셰이더 타입 GlobalDistanceFieldPageTilesCompute —
+// Docs/Design/Renderer 37.5c절 3.3, UE BuildGridTilesCS). 그룹 하나가 cull 칸 하나이고 스레드 하나가 page 하나다.
+//   - globalFieldCellsOutput: 고른 칸(묶은 좌표),
+//   - globalFieldPagesOutput: 고른 page의 수(word 0)와 묶은 좌표,
+//   - globalFieldArgumentsOutput: 칸마다 그룹 하나와, page 64개마다 그룹 하나인 간접 인자.
+// 뒤의 둘은 앞에서 0으로 지운다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldPageTilesParameters.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldUpdateConstants.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldUpdate.rsh"
+
+groupshared uint cellBoxCount;
+groupshared uint cellBoxes[GlobalDistanceFieldMaxUpdateBoxes];
+
+bool TouchesUpdateBox(uint index, float3 center, float extent) {
+    const uint address = index * GlobalDistanceFieldUpdateBoxFloat4Count * 16u;
+    const float3 boxCenter = asfloat(globalFieldUpdateBoxes.Load3(address));
+    const float3 boxExtent = asfloat(globalFieldUpdateBoxes.Load3(address + 16u));
+    return all(abs(center - boxCenter) < boxExtent + extent);
+}
+
+[numthreads(4, 4, 4)]
+void GlobalDistanceFieldPageTilesCompute(uint3 cell : SV_GroupID, uint3 threadId : SV_GroupThreadID,
+                                         uint threadIndex : SV_GroupIndex) {
+    if (threadIndex == 0u) {
+        cellBoxCount = 0u;
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    // 칸과 겹치는 상자를 먼저 거른다. 상자는 GlobalDistanceFieldMaxUpdateBoxes개까지라 목록이 넘치지 않는다.
+    const float pageLength = GlobalFieldPageLength();
+    const float cellExtent = 0.5 * float(GlobalDistanceFieldCellPages) * pageLength;
+    const float3 cellCenter = GlobalFieldPageCorner(cell * GlobalDistanceFieldCellPages) + cellExtent;
+    [loop]
+    for (uint box = threadIndex; box < GlobalDistanceFieldUpdateRoot.counts.y;
+         box += GlobalDistanceFieldPageGroupSize) {
+        if (TouchesUpdateBox(box, cellCenter, cellExtent)) {
+            uint slot = 0u;
+            InterlockedAdd(cellBoxCount, 1u, slot);
+            cellBoxes[min(slot, GlobalDistanceFieldMaxUpdateBoxes - 1u)] = box;
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    const uint count = min(cellBoxCount, GlobalDistanceFieldMaxUpdateBoxes);
+    const uint3 page = cell * GlobalDistanceFieldCellPages + threadId;
+    const float3 pageCenter = GlobalFieldPageCorner(page) + 0.5 * pageLength;
+    bool touched = false;
+    [loop]
+    for (uint index = 0u; index < count && !touched; ++index) {
+        touched = TouchesUpdateBox(cellBoxes[index], pageCenter, 0.5 * pageLength);
+    }
+
+    if (touched) {
+        uint slot = 0u;
+        globalFieldPagesOutput.InterlockedAdd(0u, 1u, slot);
+        globalFieldPagesOutput.Store(4u + slot * 4u, PackGlobalFieldCoord(page));
+        uint previous = 0u;
+        globalFieldArgumentsOutput.InterlockedMax(GlobalDistanceFieldPageArguments,
+                                                  slot / GlobalDistanceFieldPageGroupSize + 1u, previous);
+    }
+
+    if (threadIndex == 0u) {
+        globalFieldArgumentsOutput.Store2(GlobalDistanceFieldCellArguments + 4u, uint2(1u, 1u));
+        globalFieldArgumentsOutput.Store2(GlobalDistanceFieldPageArguments + 4u, uint2(1u, 1u));
+        if (count != 0u) {
+            uint slot = 0u;
+            globalFieldArgumentsOutput.InterlockedAdd(GlobalDistanceFieldCellArguments, 1u, slot);
+            globalFieldCellsOutput.Store(slot * 4u, PackGlobalFieldCoord(cell));
+        }
+    }
+}

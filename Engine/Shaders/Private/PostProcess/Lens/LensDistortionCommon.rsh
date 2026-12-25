@@ -7,6 +7,11 @@ float2 LensUndistortUv(Texture2D<float4> lut, float2 lutSize, float2 uv) {
     return uv + PostSampleClamped(lut, lutSize, uv).zw;
 }
 
+// 곧은 화면의 UV가 왜곡한 화면에서 보이는 UV다(위의 역).
+float2 LensDistortUv(Texture2D<float4> lut, float2 lutSize, float2 uv) {
+    return uv + PostSampleClamped(lut, lutSize, uv).xy;
+}
+
 // UV가 화면 안이면 1, 밖이면 0이다.
 float LensInsideScreen(float2 uv) {
     const float2 inside = step(float2(0.0, 0.0), uv) * step(uv, float2(1.0, 1.0));

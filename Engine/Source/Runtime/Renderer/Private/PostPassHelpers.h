@@ -81,6 +81,10 @@ Result<GraphTexture> AddEmptyTexture(
 GraphicsPipelineRequest WithColorFormat(const GraphicsPipelineRequest& request,
                                         graphics::PixelFormat format) noexcept;
 
+// 대상의 일부 사각형에만 그린다.
+graphics::Viewport RectViewport(IntVec2 min, IntVec2 size) noexcept;
+graphics::ScissorRect RectScissor(IntVec2 min, IntVec2 size) noexcept;
+
 // 밉 하나를 보간하는 샘플러다.
 SamplerOverride BilinearSampler(graphics::AddressMode address) noexcept;
 

@@ -26,4 +26,12 @@ struct ProjectShaderSettings {
 ROCKS_RENDERBASE_API ProjectShaderSettings
 ProjectShaderSettingsFrom(uint32 manifestShaderSettings) noexcept;
 
+// 프로젝트가 정적 메시 거리장을 쿠킹했는지다(대상 프로필 meshDistanceFields — Docs/Design/Renderer
+// 37.5a절). 셰이더 설정이 아니므로 ProjectShaderSettings에 두지 않는다. 거짓이면 Radia를 쓸 수
+// 없다.
+//
+// 사용 예:
+//   const bool fields = render::MeshDistanceFieldsCooked(assets.Manifest().shaderSettings);
+ROCKS_RENDERBASE_API bool MeshDistanceFieldsCooked(uint32 manifestShaderSettings) noexcept;
+
 } // namespace rocks::render

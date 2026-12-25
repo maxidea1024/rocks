@@ -1,0 +1,78 @@
+// visibility buffer를 장면 깊이와 velocity로 옮긴다(엔진 셰이더 타입 PolyteDepthExportPixel·PolyteVelocityExportPixel —
+// Docs/Design/Polyte 6.1절, UE NaniteExportGBuffer.usf EmitSceneDepthPS·EmitVelocityPS). 전체 화면 삼각형이고 깊이
+// 시험은 GreaterEqual이다.
+//
+// root 상수 PolyteExport: polyteExportRect = (view 사각형의 시작 xy, 크기 zw)이다. polyteExportCamera의 행은
+// Shared/PolyteVisibilityLayout.h다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteExportConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteExportParameters.rsh"
+#include "/Engine/Private/BasePass/VelocityEncoding.rsh"
+#include "/Engine/Private/Polyte/PolyteBarycentrics.rsh"
+#include "/Engine/Private/Polyte/PolyteInstance.rsh"
+#include "/Engine/Private/Polyte/PolytePage.rsh"
+#include "/Engine/Private/Polyte/PolyteVisibility.rsh"
+
+PolyteSurface LoadPolyteSurface(float2 pixel) {
+    const uint2 place = uint2(pixel) - PolyteExport.polyteExportRect.xy;
+    return DecodePolyteSurface(polyteVisibilityRead.Load(int3(place, 0)));
+}
+
+float4x4 LoadPolyteExportClip(uint row) {
+    return float4x4(polyteExportCamera[row], polyteExportCamera[row + 1u], polyteExportCamera[row + 2u],
+                    polyteExportCamera[row + 3u]);
+}
+
+void PolyteDepthExportPixel(float4 position : SV_Position, out float depth : SV_Depth) {
+    const PolyteSurface surface = LoadPolyteSurface(position.xy);
+    if (!surface.covered) {
+        discard;
+    }
+
+    depth = surface.depth;
+}
+
+void PolyteVelocityExportPixel(float4 position : SV_Position, out float4 velocity : SV_Target0,
+                               out float depth : SV_Depth) {
+    const PolyteSurface surface = LoadPolyteSurface(position.xy);
+    velocity = 0.0.xxxx;
+    depth = 0.0;
+    if (!surface.covered) {
+        discard;
+        return;
+    }
+
+    const PolyteDrawCluster draw = LoadPolyteDrawCluster(surface.visible);
+    if ((draw.flags & PolyteWritesVelocity) == 0u) {
+        discard;
+        return;
+    }
+
+    const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
+    const uint3 corners = LoadPolyteTriangle(polytePages, cluster, surface.triangleIndex);
+    const float3 local0 = LoadPolytePosition(polytePages, cluster, corners.x);
+    const float3 local1 = LoadPolytePosition(polytePages, cluster, corners.y);
+    const float3 local2 = LoadPolytePosition(polytePages, cluster, corners.z);
+    PolyteTransform current =
+        MakePolyteTransform(draw.row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4,
+                            polyteExportCamera[PolyteExportCameraHigh].xyz,
+                            polyteExportCamera[PolyteExportCameraLow].xyz, LoadPolyteExportClip(PolyteExportClip));
+    const float2 ndc = ((position.xy - float2(PolyteExport.polyteExportRect.xy)) /
+                            float2(PolyteExport.polyteExportRect.zw) * 2.0 -
+                        1.0) *
+                       float2(1.0, -1.0);
+    const float3 weights =
+        PolyteBarycentrics(PolyteClipPosition(current, local0), PolyteClipPosition(current, local1),
+                           PolyteClipPosition(current, local2), ndc);
+    const float3 local = local0 * weights.x + local1 * weights.y + local2 * weights.z;
+    const PolyteTransform previous = MakePolyteTransform(
+        draw.row, GpuScenePreviousPositionFloat4, GpuScenePreviousMatrixFloat4,
+        polyteExportCamera[PolyteExportPreviousCameraHigh].xyz, polyteExportCamera[PolyteExportPreviousCameraLow].xyz,
+        LoadPolyteExportClip(PolyteExportPreviousClip));
+    current.toClip = LoadPolyteExportClip(PolyteExportClipNoJitter);
+    const uint state =
+        PolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, surface.triangleIndex));
+    velocity = EncodeSceneVelocity(PolyteClipPosition(current, local), PolyteClipPosition(previous, local),
+                                   (state & PolyteSectionPixelAnimation) != 0u ? VelocityPixelAnimation : 0.0);
+    depth = surface.depth;
+}

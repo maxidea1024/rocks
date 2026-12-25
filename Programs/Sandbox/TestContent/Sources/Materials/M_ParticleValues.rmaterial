@@ -1,0 +1,358 @@
+// Renderer FU13 self-test material (Docs/Design/Renderer 53.13, scenes PT, PB and PX): Unlit opaque, emissive = particle color + Tint parameter + one group of particle values picked by dynamic parameter 0 (age, random, speed / 1000; size / 100, rotation; radius / 100, SubUV blend, dynamic parameter 1 alpha with default 0.75; UV 0) + dynamic parameter 1 red * the SubUV coordinates of both frames.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "PlumeSprite,PlumeRibbon,PlumeMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06e0-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06e0-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06e0-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e0-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06e0-0001-000000000003",
+            "type": "Material.VectorParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "VectorParameterProperties",
+              "value": {
+                "parameterName": "Tint",
+                "parameterId": "00000000-0000-06e0-0002-000000000001",
+                "defaultValue": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0,
+                  "a": 0.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06e0-0001-000000000004",
+            "type": "Material.ParticleSpriteRotation",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e0-0001-000000000005",
+            "type": "Material.ParticleSubUvProperties",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e0-0001-000000000006",
+            "type": "Material.ParticleColor",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e0-0001-000000000007",
+            "type": "Material.DynamicParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "DynamicParameterProperties",
+              "value": {
+                "parameterIndex": 0,
+                "defaultValue": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0,
+                  "a": 0.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06e0-0001-000000000008",
+            "type": "Material.DynamicParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "DynamicParameterProperties",
+              "value": {
+                "parameterIndex": 1,
+                "defaultValue": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0,
+                  "a": 0.75
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06e0-0001-000000000009",
+            "type": "Material.ParticleRelativeTime",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e0-0001-00000000000a",
+            "type": "Material.ParticleRandom",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e0-0001-00000000000b",
+            "type": "Material.ParticleSpeed",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e0-0001-00000000000c",
+            "type": "Material.ParticleSize",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e0-0001-00000000000d",
+            "type": "Material.ParticleRadius",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e0-0001-00000000000e",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {"type": "TextureCoordinateProperties", "value": {}}
+          },
+          {
+            "id": "00000000-0000-06e0-0001-00000000000f",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return Color.rgb + Tint.rgb + Select.x * float3(Age, Random, Speed / 1000.0) + Select.y * float3(Size / 100.0, Rotation) + Select.z * float3(Radius / 100.0, Blend, Fallback.w) + Select.w * float3(UV, 0.0) + Fallback.x * float3(SubUvA, SubUvB.x);",
+                "outputType": "Float3",
+                "description": "Particle values as color",
+                "inputs": [
+                  {
+                    "inputName": "Color"
+                  },
+                  {
+                    "inputName": "Tint"
+                  },
+                  {
+                    "inputName": "Select"
+                  },
+                  {
+                    "inputName": "Fallback"
+                  },
+                  {
+                    "inputName": "Age"
+                  },
+                  {
+                    "inputName": "Random"
+                  },
+                  {
+                    "inputName": "Speed"
+                  },
+                  {
+                    "inputName": "Size"
+                  },
+                  {
+                    "inputName": "Rotation"
+                  },
+                  {
+                    "inputName": "Radius"
+                  },
+                  {
+                    "inputName": "Blend"
+                  },
+                  {
+                    "inputName": "UV"
+                  },
+                  {
+                    "inputName": "SubUvA"
+                  },
+                  {
+                    "inputName": "SubUvB"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06e0-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-000000000006",
+              "RGBA"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "Color"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-000000000003",
+              "RGBA"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "Tint"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-000000000007",
+              "RGBA"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "Select"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-000000000008",
+              "RGBA"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "Fallback"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-000000000009",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "Age"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-00000000000a",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "Random"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-00000000000b",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "Speed"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-00000000000c",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "Size"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-000000000004",
+              "Rad"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "Rotation"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-00000000000d",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "Radius"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-000000000005",
+              "Blend"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "Blend"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-000000000005",
+              "TextureCoordinate0"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "SubUvA"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-000000000005",
+              "TextureCoordinate1"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "SubUvB"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-00000000000e",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "UV"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e0-0001-00000000000f",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e0-0001-000000000002",
+              "EmissiveColor"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

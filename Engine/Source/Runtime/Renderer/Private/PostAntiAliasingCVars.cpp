@@ -1,5 +1,7 @@
 #include "PostAntiAliasingCVars.h"
 
+#include "PostSuperResolutionCVars.h"
+
 #include <Config/CVar.h>
 #include <Renderer/RendererSettings.h>
 
@@ -13,18 +15,19 @@ constexpr PostSettings Defaults;
 
 constinit CVar<int32> MethodVar =
     cvar::Var("render.anti_aliasing.method", static_cast<int32>(Defaults.antiAliasing))
-        .Help("Anti-aliasing method: 0 none, 1 FXAA, 2 temporal AA, 5 SMAA (UE "
-              "r.AntiAliasingMethod). Multisampling is render.msaa_count.")
+        .Help("Anti-aliasing method: 0 none, 1 FXAA, 2 temporal AA, 4 temporal super resolution, 5 "
+              "SMAA (UE r.AntiAliasingMethod). Multisampling is render.msaa_count.")
         .Validate([](const int32& value) noexcept -> StringView {
             switch (static_cast<AntiAliasingMethod>(value)) {
             case AntiAliasingMethod::None:
             case AntiAliasingMethod::Fxaa:
             case AntiAliasingMethod::TemporalAA:
+            case AntiAliasingMethod::TemporalSuperResolution:
             case AntiAliasingMethod::Smaa:
                 return StringView();
             }
 
-            return "must be 0, 1, 2 or 5";
+            return "must be 0, 1, 2, 4 or 5";
         });
 
 constinit CVar<int32> UpscaleQualityVar =
@@ -65,6 +68,10 @@ constinit CVar<int32> SmaaVisualizationVar =
 
 Result<void> RegisterAntiAliasingCVars(config::ConfigContext& context) noexcept {
     namespace cvars = post_anti_aliasing_cvars_detail;
+    if (auto registered = RegisterSuperResolutionCVars(context); !registered) {
+        return registered;
+    }
+
     return context.Register(cvars::MethodVar, cvars::UpscaleQualityVar, cvars::UpscaleSoftnessVar,
                             cvars::UpscaleSharpeningVar, cvars::SmaaQualityVar,
                             cvars::SmaaEdgeModeVar, cvars::SmaaVisualizationVar);
@@ -76,6 +83,7 @@ void FillPostAntiAliasingSettings(PostSettings& out) noexcept {
     out.upscaleMethod = static_cast<UpscaleMethod>(cvars::UpscaleQualityVar.Get());
     out.upscaleSoftness = cvars::UpscaleSoftnessVar.Get();
     out.upscaleSharpening = cvars::UpscaleSharpeningVar.Get();
+    FillSuperResolutionSettings(out.superResolution);
     out.smaa.quality = static_cast<uint32>(cvars::SmaaQualityVar.Get());
     out.smaa.edgeMode = static_cast<SmaaEdgeMode>(cvars::SmaaEdgeModeVar.Get());
     out.smaa.visualization = static_cast<SmaaVisualization>(cvars::SmaaVisualizationVar.Get());

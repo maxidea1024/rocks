@@ -479,6 +479,47 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     }));
     REQUIRE(addedFlags(flags));
 
+    // 거리장·간접 조명 기여 셋(Renderer 37.5b절 RD2a)과 발광 광원(37.5f절 RD3b)이다.
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetEmissiveLightSource(true);
+        value.SetAffectDistanceFieldLighting(false);
+        value.SetAffectDynamicIndirectLighting(false);
+        value.SetAffectIndirectLightingWhileHidden(true);
+    }));
+    REQUIRE(addedFlags(flags));
+    CHECK(flags ==
+          (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
+           render::RenderInstanceNoDistanceField | render::RenderInstanceNoDynamicIndirect |
+           render::RenderInstanceIndirectWhileHidden | render::RenderInstanceEmissiveLightSource));
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetEmissiveLightSource(false);
+        value.SetAffectDistanceFieldLighting(true);
+        value.SetAffectIndirectLightingWhileHidden(false);
+    }));
+    REQUIRE(addedFlags(flags));
+    REQUIRE(edit(
+        [](StaticMeshComponent& value) noexcept { value.SetAffectDynamicIndirectLighting(true); }));
+    REQUIRE(addedFlags(flags));
+
+    // Polyte 플래그 둘(Docs/Design/Polyte 1.3절)이다. 끄는 두 설정은 같은 플래그다.
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetDisallowNanite(true);
+        value.SetForceNaniteForMasked(true);
+    }));
+    REQUIRE(addedFlags(flags));
+    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
+                    render::RenderInstanceNoPolyte | render::RenderInstancePolyteForceMasked));
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetDisallowNanite(false);
+        value.SetForceNaniteForMasked(false);
+        value.SetForceDisableNanite(true);
+    }));
+    REQUIRE(addedFlags(flags));
+    CHECK(flags == (render::RenderInstanceVisible | render::RenderInstanceCastShadow |
+                    render::RenderInstanceNoPolyte));
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetForceDisableNanite(false); }));
+    REQUIRE(addedFlags(flags));
+
     REQUIRE(edit([](StaticMeshComponent& value) noexcept { value.SetVisibility(false); }));
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
@@ -492,6 +533,44 @@ TEST(WorldIntegration_RenderSceneFillsInstanceFlags) {
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.adds.IsEmpty() && frame.packets[0].changes.removes.Size() == 1);
     rig.connection->Commit(true);
+    // 숨어도 간접 조명에 기여하면 그리지 않고 장면에만 남고, 동적 간접 조명을 끄면 빠진다.
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetAffectIndirectLightingWhileHidden(true);
+    }));
+    REQUIRE(addedFlags(flags));
+    CHECK(flags == render::RenderInstanceIndirectWhileHidden);
+    REQUIRE(edit([](StaticMeshComponent& value) noexcept {
+        value.SetAffectDynamicIndirectLighting(false);
+    }));
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.adds.IsEmpty() && frame.packets[0].changes.removes.Size() == 1);
+    rig.connection->Commit(true);
+}
+
+// 메시 추가를 실은 packet마다 캐시에 알리고, 거부되면 되돌린다(Renderer 37.5b절 — 거리장 소스의
+// 참조). 받아들여진 뒤에는 다시 알리지 않는다.
+TEST(WorldIntegration_RenderSceneCountsMeshAdds) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    rig.resources.meshReady = true;
+    ObjectHandle actor;
+    REQUIRE(!rig.AddMesh(actor).IsNull());
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets.Size() == 1 && frame.packets[0].changes.meshAdds.Size() == 1);
+    CHECK(rig.resources.Find(MeshAsset)->meshAddsSent == 1 &&
+          rig.resources.Find(MeshAsset)->meshAddsUnsent == 0);
+    rig.connection->Commit(false);
+    CHECK(rig.resources.Find(MeshAsset)->meshAddsUnsent == 1);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.meshAdds.Size() == 1);
+    rig.connection->Commit(true);
+    REQUIRE(rig.Frame(frame));
+    CHECK(frame.packets[0].changes.meshAdds.IsEmpty());
+    rig.connection->Commit(true);
+    CHECK(rig.resources.Find(MeshAsset)->meshAddsSent == 2 &&
+          rig.resources.Find(MeshAsset)->meshAddsUnsent == 1);
 }
 
 // 그리기 거리와 WPO 값(Renderer 53.5절 FU5)이 추가에 실리고, 바꾸면 인스턴스를 다시 추가한다.
@@ -519,6 +598,7 @@ TEST(WorldIntegration_RenderSceneSendsDrawDistanceAndWorldOffset) {
     CHECK(desc.minDrawDistance == 0.0 && desc.maxDrawDistance == 0.0);
     CHECK(desc.evaluateWorldPositionOffset && desc.worldPositionOffsetWritesVelocity &&
           desc.worldPositionOffsetDisableDistance == 0.0);
+    CHECK(desc.distanceFieldSelfShadowBias == 0.0f);
 
     REQUIRE(
         rig.world->With<StaticMeshComponent>(component, [](StaticMeshComponent& value) noexcept {
@@ -526,11 +606,14 @@ TEST(WorldIntegration_RenderSceneSendsDrawDistanceAndWorldOffset) {
                   value.SetWorldPositionOffsetDisableDistance(2500));
             value.SetEvaluateWorldPositionOffset(false);
             value.SetWorldPositionOffsetWritesVelocity(false);
+            value.SetOverrideDistanceFieldSelfShadowBias(true);
+            CHECK(value.SetDistanceFieldSelfShadowBias(15.0f));
         }));
     REQUIRE(added());
     CHECK(desc.minDrawDistance == 50.0 && desc.maxDrawDistance == 4000.0);
     CHECK(!desc.evaluateWorldPositionOffset && !desc.worldPositionOffsetWritesVelocity &&
           desc.worldPositionOffsetDisableDistance == 2500.0);
+    CHECK(desc.distanceFieldSelfShadowBias == 15.0f);
 }
 
 // custom depth 값(Renderer 51.9.5절 PP6b)이 추가에 실리고, 바꾸면 인스턴스를 다시 추가한다.

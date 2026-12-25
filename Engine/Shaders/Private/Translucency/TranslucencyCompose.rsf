@@ -3,7 +3,8 @@
 // FullscreenTriangleVertex와 짝이고 대상은 새 장면 색(RGBA16Float, view 사각형 — 블렌드 없음)이다.
 // rgb = S.rgb·a·T + C, α = S.a·a·평균(T)이다. alpha 통과 판(TranslucencyComposePassthrough*Pixel —
 // 46.8절 HO5, primitive alpha holdout view, UE bPassthroughAlpha)은 α = S.a다. S는 합성 앞 장면 색, (C, a)는 분리 색, T는 Modulate
-// 투과(없으면 흰 1×1 — 텍스처 크기로 자른 좌표로 같은 식을 읽는다)다.
+// 투과(없으면 흰 1×1 — 텍스처 크기로 자른 좌표로 같은 식을 읽는다)다. 분리 색도 없으면
+// (0, 0, 0, 1) 1×1이어서 투과만 곱한다(54.3절).
 // MSAA 판(퍼뮤테이션 MSAA_SAMPLE_COUNT 2·4)은 표본별 PS(SV_SampleIndex)이고 셋 모두 같은 표본을
 // Load한다(UE는 분리 버퍼를 resolve한 뒤 합성한다 — 28.4.2절 UE와 다름).
 
@@ -28,9 +29,11 @@ float4 TranslucencyComposeMsaaSample(float4 svPosition, uint sampleIndex, bool p
     uint samples;
     translucentTransmittance.GetDimensions(width, height, samples);
     const int2 transmittanceTexel = min(pixel, int2(width, height) - 1);
+    translucentColor.GetDimensions(width, height, samples);
+    const int2 colorTexel = min(pixel, int2(width, height) - 1);
     const int index = int(sampleIndex);
     return TranslucencyComposeShade(sceneColorInput.Load(pixel, index),
-                                    translucentColor.Load(pixel, index),
+                                    translucentColor.Load(colorTexel, index),
                                     translucentTransmittance.Load(transmittanceTexel, index).rgb,
                                     passthroughAlpha);
 }
@@ -53,8 +56,10 @@ float4 TranslucencyComposeSingle(float4 svPosition, bool passthroughAlpha) {
     uint height;
     translucentTransmittance.GetDimensions(width, height);
     const int2 transmittanceTexel = min(pixel, int2(width, height) - 1);
+    translucentColor.GetDimensions(width, height);
+    const int2 colorTexel = min(pixel, int2(width, height) - 1);
     return TranslucencyComposeShade(sceneColorInput.Load(int3(pixel, 0)),
-                                    translucentColor.Load(int3(pixel, 0)),
+                                    translucentColor.Load(int3(colorTexel, 0)),
                                     translucentTransmittance.Load(int3(transmittanceTexel, 0)).rgb,
                                     passthroughAlpha);
 }

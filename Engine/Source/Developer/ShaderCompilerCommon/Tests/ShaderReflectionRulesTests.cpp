@@ -288,9 +288,20 @@ TEST(ShaderBindingRules_LimitsUseTheJobFormat) {
     textures.Resource(ShaderResourceKind::Sampler, "SharedWrapSampler", 0);
     CHECK(Expect(formats.d3d12, textures, nullptr));
     CHECK(Expect(formats.vulkan, textures, nullptr));
+    CHECK(Expect(formats.d3d11, textures, nullptr));
     CHECK(
-        Expect(formats.d3d11, textures, "sampled texture count 17 exceeds the D3D11_SM5 limit 16"));
-    CHECK(Expect(formats.gles, textures, "exceeds the GLES31_PC limit"));
+        Expect(formats.gles, textures, "sampled texture count 17 exceeds the GLES31_PC limit 16"));
+
+    // D3D11은 텍스처와 버퍼가 t register 128개를 함께 쓴다.
+    Case sharedRegisters(ShaderStagePixel);
+    sharedRegisters.Out("SV_Target");
+    sharedRegisters.Resource(ShaderResourceKind::SampledTexture, "Albedo", 0);
+    sharedRegisters.Resource(ShaderResourceKind::Sampler, "AlbedoSampler", 0);
+    sharedRegisters.Resource(ShaderResourceKind::StorageBufferRead, "Values", 127);
+    CHECK(Expect(formats.d3d11, sharedRegisters, nullptr));
+    sharedRegisters.Resource(ShaderResourceKind::StorageBufferRead, "MoreValues", 128);
+    CHECK(Expect(formats.d3d12, sharedRegisters, nullptr));
+    CHECK(Expect(formats.d3d11, sharedRegisters, "shader resource register end 129"));
 
     // render target 5개: GLES 형식(4)만 오류.
     Case targets(ShaderStagePixel);

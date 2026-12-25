@@ -1,0 +1,86 @@
+// 간접광 볼륨의 칸마다 광선을 쏘아 밝기의 평균과 밝기 × 방향의 평균을 구한다(엔진 셰이더 타입
+// RadiaTranslucencyTraceCompute — Docs/Design/Renderer 37.5p절 4, UE LumenTranslucencyVolumeLighting.usf
+// TranslucencyVolumeTraceVoxelsCS). thread 하나가 칸 하나다. 전역 거리장만 보고, 맞으면 surface cache의 최종 조명, 빗나가면
+// world probe나 하늘이다.
+#include "/Engine/Private/Radia/RadiaTranslucencyPlace.rsh"
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Math/UnitVectorEncoding.rsh"
+#include "/Engine/Private/Radia/RadiaHitLighting.rsh"
+#include "/Engine/Private/Radia/RadiaSkyRadiance.rsh"
+#include "/Engine/Private/Radia/RadiaWorldProbeSampling.rsh"
+
+// 광선이 받는 빛이다. 노출을 뺀 값이다.
+float3 TraceRadiaTranslucencyRay(float3 start, float3 direction, RadiaWorldProbeCoverage coverage) {
+    const float furthest = RadiaTranslucencyRoot.translucencyTrace.x;
+    GlobalDistanceFieldRay ray = MakeGlobalDistanceFieldRay(
+        start, direction, 0.0, coverage.covered ? min(furthest, coverage.shortDistance) : furthest);
+    // 시작이 표면에 있지 않으므로 자기를 맞는 것을 지우지 않는다.
+    ray.expandsByRayDistance = false;
+    // 가장 먼 거리가 0이면 추적하지 않는 설정이다(37.5q절).
+    GlobalDistanceFieldHit field = (GlobalDistanceFieldHit)0;
+    if (furthest > 0.0) {
+        field = TraceGlobalDistanceField(ray);
+    }
+
+    const float3 leak = RadiaTranslucencyRoot.translucencyLeak.rgb;
+    const float leakDistance = RadiaTranslucencyRoot.translucencyLeak.w;
+    float3 radiance = float3(0.0, 0.0, 0.0);
+    if (field.found) {
+        // 표면 안에서 시작한 광선은 검정이다.
+        if (field.distanceAlong > 0.0) {
+            const float3 position = start + direction * field.distanceAlong;
+            const float3 normal = GlobalDistanceFieldNormal(position, field.clipmap);
+            RadiaSurfaceSampling sampling;
+            sampling.bias = RadiaGlobalHitBias(field.clipmap);
+            sampling.encoding = RadiaSurfaceLinear;
+            sampling.finest = true;
+            sampling.atlasSize = float(RadiaTranslucencyRoot.translucencyControl.w);
+            const RadiaSurfaceSum sum = SampleRadiaObjects(
+                RadiaGlobalHitObjects(position, normal, field.clipmap), position, normal, sampling);
+            radiance = RadiaSurfaceValue(sum) * RadiaTranslucencyRoot.translucencyFilter.w +
+                       RadiaSkyLeak(direction, field.distanceAlong, leak, leakDistance);
+        }
+    } else if (coverage.covered) {
+        const RadiaWorldProbeSample light = SampleRadiaWorldProbes(coverage, start, direction);
+        radiance = light.radiance;
+        if (light.distanceAlong <= RadiaWorldProbeMaxHitDistance) {
+            radiance += RadiaSkyLeak(direction, light.distanceAlong, leak, leakDistance);
+        }
+    } else {
+        radiance = RadiaSkyRadiance(direction, 0.0);
+    }
+
+    return radiance;
+}
+
+[numthreads(8, 8, 1)]
+void RadiaTranslucencyTraceCompute(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    const uint2 texel = dispatchThreadId.xy;
+    if (RadiaTranslucencyInGrid(texel)) {
+        const uint3 cell = RadiaTranslucencyCellOf(texel, RadiaTranslucencyCells());
+        const bool visible = RadiaTranslucencyVisible(cell);
+        float3 average = float3(0.0, 0.0, 0.0);
+        float3 moment = float3(0.0, 0.0, 0.0);
+        if (visible) {
+            const float3 start = RadiaTranslucencyPositionAt(cell, RadiaTranslucencyOffset(cell));
+            const RadiaWorldProbeCoverage coverage = RadiaWorldProbeCoverageAt(start);
+            const uint noiseFrame = RadiaTranslucencyRoot.translucencyControl.y;
+            const float2 noise = float2(BlueNoiseScalar(radiaProbeNoise, texel, noiseFrame),
+                                        BlueNoiseScalar(radiaProbeNoise, texel + uint2(64u, 64u), noiseFrame));
+            const uint side = RadiaTranslucencyRoot.translucencyGrid.w;
+            const float share = 1.0 / float(side * side);
+            [loop]
+            for (uint index = 0u; index < side * side; ++index) {
+                const float2 at = float2(float(index % side), float(index / side)) + noise;
+                const float3 direction = DecodeEqualAreaOctahedral(at / float(side));
+                float3 radiance = TraceRadiaTranslucencyRay(start, direction, coverage);
+                const float brightest = max(radiance.r, max(radiance.g, radiance.b)) * preExposure;
+                radiance *= min(1.0, RadiaTranslucencyRoot.translucencyTrace.y / max(brightest, 1.0e-6)) * share;
+                average += radiance;
+                moment += Luminance(radiance) * direction;
+            }
+        }
+
+        StoreRadiaTranslucency(cell, average, moment, visible ? 1.0 : 0.0);
+    }
+}

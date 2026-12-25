@@ -1,0 +1,52 @@
+// clipmap의 거친 거리장을 page에서 만드는 CS다(엔진 셰이더 타입 GlobalDistanceFieldMipCompute — Docs/Design/Renderer
+// 37.5c절 3.3, UE PropagateMipDistanceCS의 READ_PAGES). 첫 단계이고, 뒤 단계는 GlobalDistanceFieldMipPropagate.rsf다.
+// root 상수 GlobalDistanceFieldMipRoot는 C++ GlobalDistanceFieldMipConstants다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldMipParameters.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldMipConstants.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldMipPropagation.rsh"
+
+// 거친 texel의 중심에서 읽은 값이다. page가 없거나 폭의 끝이면 1이다.
+float LoadGlobalFieldMipSource(int3 texel) {
+    const uint resolution = GlobalDistanceFieldMipRoot.mipControl.x;
+    const uint pages = GlobalDistanceFieldMipRoot.mipScroll.w;
+    const float3 clamped = float3(clamp(texel, 0, int(resolution) - 1));
+    const float3 pagePosition = (clamped + 0.5) * (float(pages) / float(resolution));
+    const uint3 page = min(uint3(pagePosition), pages - 1u);
+    const uint3 wrapped = (page + GlobalDistanceFieldMipRoot.mipScroll.xyz) % pages;
+    const uint slot = (wrapped.z * pages + wrapped.y) * pages + wrapped.x;
+    const uint entry = globalDistanceFieldPageTable.Load((GlobalDistanceFieldMipRoot.mipControl.w + slot) * 4u);
+    float value = 1.0;
+    if (entry != GlobalDistanceFieldNoPage) {
+        const uint number = entry & GlobalDistanceFieldPageIndexMask;
+        const uint3 atlasPage =
+            uint3(number % GlobalDistanceFieldAtlasPagesPerAxis,
+                  number / GlobalDistanceFieldAtlasPagesPerAxis % GlobalDistanceFieldAtlasPagesPerAxis,
+                  number / (GlobalDistanceFieldAtlasPagesPerAxis * GlobalDistanceFieldAtlasPagesPerAxis));
+        const float3 voxel = (pagePosition - float3(page)) * float(GlobalDistanceFieldUniquePageSize);
+        const float3 position = float3(atlasPage * GlobalDistanceFieldPageSize) + voxel + 0.5;
+        const float encoded = globalDistanceFieldPageAtlas.SampleLevel(
+            globalDistanceFieldPageAtlasSampler, position * GlobalDistanceFieldMipRoot.mipPageAtlas.xyz, 0.0);
+        // 넓은 폭의 부호화로 바꾼다. 폭의 끝은 그대로 끝이다.
+        const float scale = GlobalDistanceFieldMipRoot.mipPageAtlas.w;
+        value = encoded < 1.0 ? encoded * scale + (0.5 - 0.5 * scale) : 1.0;
+    }
+
+    return value;
+}
+
+[numthreads(4, 4, 4)]
+void GlobalDistanceFieldMipCompute(uint3 threadId : SV_DispatchThreadID) {
+    const uint resolution = GlobalDistanceFieldMipRoot.mipControl.x;
+    if (all(threadId < resolution)) {
+        const int3 texel = int3(threadId);
+        const float3 nearest = float3(min(LoadGlobalFieldMipSource(texel - int3(1, 0, 0)),
+                                          LoadGlobalFieldMipSource(texel + int3(1, 0, 0))),
+                                      min(LoadGlobalFieldMipSource(texel - int3(0, 1, 0)),
+                                          LoadGlobalFieldMipSource(texel + int3(0, 1, 0))),
+                                      min(LoadGlobalFieldMipSource(texel - int3(0, 0, 1)),
+                                          LoadGlobalFieldMipSource(texel + int3(0, 0, 1))));
+        const float value = PropagateGlobalFieldDistance(LoadGlobalFieldMipSource(texel), nearest);
+        globalFieldMipOutput[threadId + uint3(0u, 0u, GlobalDistanceFieldMipRoot.mipControl.z)] = value;
+    }
+}

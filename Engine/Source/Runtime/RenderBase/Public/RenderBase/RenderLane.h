@@ -163,7 +163,7 @@ struct RenderLaneConfig {
     // 프레임 slot마다 하나씩 만드는 프레임 arena 설정이다.
     FrameArenaConfig frameArena;
     // 대기 진단 상한이다(위 DefaultHangTimeoutMs). 넘으면 hang 계수를 올리고 그 대기가 실패한다.
-    // 시작 작업을 기다리는 WaitReady·첫 BeginFrame에는 걸지 않는다.
+    // 시작 작업이 끝나기 전에는 Warning만 남기고 계속 기다린다(처음 실행은 셰이더를 컴파일한다).
     uint32 hangTimeoutMs = DefaultHangTimeoutMs;
     // lane 쪽 처리기다(선택). RenderLane보다 오래 살아야 한다.
     RenderLaneProcessor* processor = nullptr;
@@ -220,6 +220,8 @@ struct RenderLaneStats {
     // 대기 중 메시지 펌프를 부른 횟수다.
     uint64 pumpCalls = 0;
     uint64 hangReports = 0;
+    // 시작 작업(OnLaneStart)을 기다리다 대기 진단 상한을 넘긴 횟수다. 실패가 아니며 계속 기다린다.
+    uint64 startupWaitReports = 0;
     uint64 drains[RenderDrainReasonCount] = {};
     // Retire를 받았고 아직 GPU 완료·회수를 마치지 않은 handle 수다.
     uint64 retiresPending = 0;
@@ -288,10 +290,10 @@ public:
     Result<void> Start(const RenderLaneConfig& config) noexcept;
 
     // 시작 작업이 끝날 때까지 기다린다(펌프하며, 게임 lane 전용). 시작 작업은 엔진 셰이더를
-    // 컴파일할 수 있으므로 대기 진단 상한(hangTimeoutMs)을 걸지 않는다. 시작한 뒤 처리기가
-    // 열렸는지 확인하고 첫 화면을 만드는 호스트가 부른다. 이미 끝났으면 바로 돌아온다. 실패: 시작
-    // 전·종료 뒤 ShuttingDown, 시작(OnLaneStart) 실패·장치 손실(Destroyed)·lane 실패는 그 오류,
-    // 다른 스레드 WrongThread.
+    // 컴파일할 수 있으므로 대기 진단 상한(hangTimeoutMs)을 넘겨도 Warning만 남긴다. 시작한 뒤
+    // 처리기가 열렸는지 확인하고 첫 화면을 만드는 호스트가 부른다. 이미 끝났으면 바로 돌아온다.
+    // 실패: 시작 전·종료 뒤 ShuttingDown, 시작(OnLaneStart) 실패·장치 손실(Destroyed)·lane 실패는
+    // 그 오류, 다른 스레드 WrongThread.
     //
     //   lane.Start(config);
     //   if (auto ready = lane.WaitReady(); !ready) { ... } // 처리기가 원인을 로그에 남겼다
@@ -535,10 +537,11 @@ private:
     bool IsGameThread() const noexcept;
     void RecordFailure(ErrorCode error) noexcept;
     // 펌프하며 ready()(gate_ 안에서 부른다)가 참이 될 때까지 기다린다. Inline 모드면 기다리는 동안
-    // fence 완료 통지를 lane 작업으로 처리한다. limitMs를 넘으면 hang 계수를 올리고
-    // DependencyFailed다(0이면 끝까지 기다린다). 게임 lane 전용이다.
+    // fence 완료 통지를 lane 작업으로 처리한다. hangTimeoutMs를 넘으면 시작 작업이 끝나기
+    // 전에는 Warning을 남기고 다시 재고, 끝난 뒤에는 hang 계수를 올리고 DependencyFailed다.
+    // 게임 lane 전용이다.
     template <class Ready>
-    Result<void> WaitUntil(uint32 limitMs, Ready&& ready) noexcept;
+    Result<void> WaitUntil(Ready&& ready) noexcept;
     // 쌓인 fence 완료 통지를 처리한다: 장치 회수 → 렌더 통지 게시. 장치를 가진 실행 흐름에서만
     // 한다.
     void ProcessInbox() noexcept;

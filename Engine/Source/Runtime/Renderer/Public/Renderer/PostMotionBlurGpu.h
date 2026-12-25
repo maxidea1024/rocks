@@ -71,6 +71,10 @@ struct MotionBlurInputs {
     Vec4 depthTransform;
     // 현재 → 이전 clip 행렬(RenderViewResult::clipToPrevClip)이다.
     Mat4d clipToPrevClip = Mat4d::Identity();
+    // 색이 렌즈 왜곡한 화면이면(54.8절 TS5c) 그 LUT와 크기다. 깊이·velocity는 곧은 화면이다.
+    // null이면 색도 곧은 화면이다.
+    GraphTexture lensDistortionLut{};
+    IntVec2 lensDistortionLutSize;
     // 결과의 알파를 화면 밖으로 보내는가다. 참이면 0·1에 아주 가까운 알파를 맞춘다.
     bool propagateAlpha = false;
     const MotionBlurPlan* plan = nullptr;

@@ -24,7 +24,7 @@ constexpr StringView ActionSourceExtension = ".json5";
 
 // 글자 저장소 오프셋·번호가 uint32라서 두는 상한이다.
 constexpr usize MaxActionNameStoreBytes = NumericLimits<uint32>::Max();
-constexpr usize MaxActionNames = 0xfffffffeu;
+constexpr usize MaxActionNames = NumericLimits<uint32>::Max() - 1;
 
 // 빌드 중 이름 순으로 늘어놓은 선언이다.
 struct ActionBuildEntry {
