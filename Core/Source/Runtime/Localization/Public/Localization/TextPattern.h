@@ -4,6 +4,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
+#include <Localization/TextDateTimeSkeleton.h>
 #include <Platform/Memory.h>
 
 // 화면 문구의 서식 문법이다(Docs/Design/Localization 5.2절 — ICU MessageFormat 부분집합 + josa).
@@ -14,11 +15,12 @@
 //   argument := '{' Name '}'
 //             | '{' Name ',' 'number' [ ',' ( '::group-off' | 'percent' | 'currency' ) ]
 //               '}'
-//             | '{' Name ',' 'date' [ ',' ( 'short' | 'medium' | 'long' | 'full' ) ] '}'
-//             | '{' Name ',' 'time' [ ',' ( 'short' | 'medium' ) ] '}'
+//             | '{' Name ',' ( 'date' | 'time' ) [ ',' dateStyle ] '}'
 //             | '{' Name ',' 'duration' '}'
 //             | '{' Name ',' choice ',' ( selector '{' message '}' )+ '}'
 //             | '{' Name ',' 'josa' ',' particle '}'
+//   dateStyle := 'short' | 'medium' | 'long' | 'full'
+//             | '::' skeleton (TextDateTimeSkeleton.h — date와 time의 이름이 다르다)
 //   choice   := 'plural' | 'selectordinal' | 'select'
 //   Name     := [A-Z][A-Za-z0-9]*   (PascalCase, MaxTextArgumentNameBytes 이하)
 //
@@ -159,6 +161,9 @@ enum class TextPatternValueStyle : uint8 {
     DateFull,        // {Name, date, full}
     TimeShort,       // {Name, time, short}
     TimeMedium,      // {Name, time, medium}·{Name, time}
+    TimeLong,        // {Name, time, long}
+    TimeFull,        // {Name, time, full}
+    Skeleton,        // {Name, date, ::yMMMd}·{Name, time, ::Hm}
     Duration         // {Name, duration}
 };
 
@@ -238,7 +243,8 @@ constexpr bool IsTextPluralKeyword(StringView word) noexcept {
 // 부른다).
 //   constexpr TextPatternError OnArgument(StringView name, TextArgumentUse use);
 //   bool OnLiteral(StringView bytes);
-//   bool OnValue(StringView name, TextPatternValueStyle style, usize josaPair, StringView raw);
+//   bool OnValue(StringView name, TextPatternValueStyle style, usize detail, StringView raw);
+//     detail은 Josa면 TextJosaPairs 번호, Skeleton이면 TextDateTimeSkeleton 번호, 그 밖은 IndexNone
 //   bool OnChoiceTarget(StringView name, TextPatternChoice kind, StringView raw,
 //                       TextPatternChoiceTarget& target);
 //   bool OnPluralNumber(StringView name);
@@ -565,7 +571,7 @@ private:
         if (type == StringView("duration")) {
             return ValueArgument(start, name, nameBegin, TextArgumentUse::Duration,
                                  TextPatternValueStyle::Duration,
-                                 TextPatternError::InvalidArgumentSyntax, emit);
+                                 TextPatternError::InvalidArgumentSyntax, emit, IndexNone);
         }
 
         TextPatternChoice kind = TextPatternChoice::Select;
@@ -831,20 +837,20 @@ private:
                                         ? TextArgumentUse::Currency
                                         : TextArgumentUse::Number;
         return ValueArgument(start, name, nameBegin, use, style,
-                             TextPatternError::InvalidNumberStyle, emit);
+                             TextPatternError::InvalidNumberStyle, emit, IndexNone);
     }
 
     // 형식과 스타일을 읽은 값 자리를 끝낸다: 닫는 } , 인자 쓰임, 출력. unclosed는 } 자리에 다른
-    // 것이 있을 때의 오류다.
+    // 것이 있을 때의 오류다. detail은 OnValue로 넘기는 값이다.
     constexpr bool ValueArgument(usize start, StringView name, usize nameBegin, TextArgumentUse use,
-                                 TextPatternValueStyle style, TextPatternError unclosed,
-                                 bool emit) noexcept {
+                                 TextPatternValueStyle style, TextPatternError unclosed, bool emit,
+                                 usize detail) noexcept {
         if (!Expect('}', unclosed) || !Note(name, use, nameBegin) ||
             !NoteValue(name, style, start)) {
             return false;
         }
 
-        return !(render_ && emit) || handler_.OnValue(name, style, IndexNone, Slice(start, pos_)) ||
+        return !(render_ && emit) || handler_.OnValue(name, style, detail, Slice(start, pos_)) ||
                Fail(TextPatternError::Stopped, start);
     }
 
@@ -853,25 +859,47 @@ private:
                                     bool emit) noexcept {
         TextPatternValueStyle style =
             time ? TextPatternValueStyle::TimeMedium : TextPatternValueStyle::DateMedium;
+        usize skeleton = IndexNone;
         SkipSpaces();
         if (pos_ < size_ && data_[pos_] == ',') {
             ++pos_;
             SkipSpaces();
             const usize styleBegin = pos_;
+            const bool named = size_ - pos_ >= 2 && Slice(pos_, pos_ + 2) == StringView("::");
+            pos_ += named ? 2 : 0;
             const StringView word = Word();
-            if (word == StringView("short")) {
+            if (named) {
+                style = TextPatternValueStyle::Skeleton;
+                skeleton = FindSkeleton(word, time);
+                if (skeleton == IndexNone) {
+                    return Fail(TextPatternError::InvalidDateTimeStyle, styleBegin);
+                }
+            } else if (word == StringView("short")) {
                 style = time ? TextPatternValueStyle::TimeShort : TextPatternValueStyle::DateShort;
-            } else if (word == StringView("long") && !time) {
-                style = TextPatternValueStyle::DateLong;
-            } else if (word == StringView("full") && !time) {
-                style = TextPatternValueStyle::DateFull;
+            } else if (word == StringView("long")) {
+                style = time ? TextPatternValueStyle::TimeLong : TextPatternValueStyle::DateLong;
+            } else if (word == StringView("full")) {
+                style = time ? TextPatternValueStyle::TimeFull : TextPatternValueStyle::DateFull;
             } else if (word != StringView("medium")) {
                 return Fail(TextPatternError::InvalidDateTimeStyle, styleBegin);
             }
         }
 
         return ValueArgument(start, name, nameBegin, TextArgumentUse::DateTime, style,
-                             TextPatternError::InvalidDateTimeStyle, emit);
+                             TextPatternError::InvalidDateTimeStyle, emit, skeleton);
+    }
+
+    // date(time이 거짓)나 time 자리에서 쓰는 skeleton의 번호다. 없으면 IndexNone이다.
+    static constexpr usize FindSkeleton(StringView word, bool time) noexcept {
+        constexpr usize FirstTime = static_cast<usize>(FirstTimeSkeleton);
+        const usize end = time ? TextDateTimeSkeletonCount : FirstTime;
+        for (usize index = time ? FirstTime : 0; index < end; ++index) {
+            if (word == TextDateTimeSkeletonNames[index]) {
+                return index;
+            }
+        }
+
+        return IndexNone;
     }
 
     constexpr bool JosaArgument(usize start, StringView name, usize nameBegin, bool emit) noexcept {

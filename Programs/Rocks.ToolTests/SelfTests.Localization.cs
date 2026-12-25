@@ -118,18 +118,52 @@ internal static partial class SelfTests
                 "letters and punctuation need a space, currency signs do not");
 
             Verify.Equal("d|MMMM|y", string.Join('|', CldrTables.DatePatternFields("d 'de' MMMM 'd''y' y")), "quoted letters are not fields");
-            Verify.Equal("EEEE", CldrTables.CheckDatePattern("EEEE, d MMMM y", time: false, full: true), "a full date may name the weekday");
-            Verify.Equal("", CldrTables.CheckDatePattern("h:mm:ss a", time: true, full: false), "a time has no weekday");
-            foreach ((string pattern, bool time, bool full) in new[]
+            CldrTables.CheckDatePattern("EEEE, d MMMM y", CldrTables.DatePatternKind.FullDate);
+            CldrTables.CheckDatePattern("h:mm:ss a", CldrTables.DatePatternKind.Time);
+            CldrTables.CheckDatePattern("HH:mm:ss (z)", CldrTables.DatePatternKind.ZonedTime);
+            foreach ((string pattern, CldrTables.DatePatternKind kind) in new[]
                      {
-                         ("EEEE d", false, false), ("EEEE EEE d", false, true), ("LLLL y", false, false), ("yyyy", false, false), ("h:mm", false, false),
-                         ("HH:mm z", true, false), ("d H", true, false), ("mmm", true, false),
+                         ("EEEE d", CldrTables.DatePatternKind.Date), ("EEEE EEE d", CldrTables.DatePatternKind.FullDate),
+                         ("LLLL y", CldrTables.DatePatternKind.Date), ("yyyy", CldrTables.DatePatternKind.Date),
+                         ("h:mm", CldrTables.DatePatternKind.Date), ("HH:mm z", CldrTables.DatePatternKind.Time),
+                         ("d H", CldrTables.DatePatternKind.Time), ("mmm", CldrTables.DatePatternKind.Time),
+                         ("HH:mm z zzzz", CldrTables.DatePatternKind.ZonedTime), ("HH:mm v", CldrTables.DatePatternKind.ZonedTime),
                      })
             {
-                ExpectCldrFailure(() => CldrTables.CheckDatePattern(pattern, time, full), "not supported there", pattern);
+                ExpectCldrFailure(() => CldrTables.CheckDatePattern(pattern, kind), "not supported there", pattern);
             }
 
-            ExpectCldrFailure(() => CldrTables.CheckDatePattern("d 'de MMMM", time: false, full: false), "open quote", "an open quote");
+            ExpectCldrFailure(() => CldrTables.CheckDatePattern("HH:mm", CldrTables.DatePatternKind.ZonedTime), "no time zone field", "no zone");
+            ExpectCldrFailure(() => CldrTables.CheckDatePattern("d 'de MMMM", CldrTables.DatePatternKind.Date), "open quote", "an open quote");
+
+            CldrTables.CheckSkeletonPattern("yMMMEd", "ccc, d 'de' LLL y");
+            CldrTables.CheckSkeletonPattern("hm", "aK:mm");
+            CldrTables.CheckSkeletonPattern("Hms", "H:mm:ss");
+            foreach ((string skeleton, string pattern) in new[]
+                     {
+                         ("yMMMd", "d MMM"), ("yMMMd", "d MMM y d"), ("hm", "h:mm"), ("Hm", "HH:mm a"), ("Hm", "h:mm a"), ("E", "d"),
+                     })
+            {
+                ExpectCldrFailure(() => CldrTables.CheckSkeletonPattern(skeleton, pattern), "once each", pattern);
+            }
+
+            ExpectCldrFailure(() => CldrTables.CheckSkeletonPattern("yMMM", "LLL Y"), "uses field Y", "a week year");
+            Verify.Equal("d. MMMM 'MMM' y, E", CldrTables.WidenPatternNames("d. MMM 'MMM' y, E", 'M'), "only month names widen");
+            Verify.Equal("LLLL/M", CldrTables.WidenPatternNames("LLL/M", 'M'), "numeric months stay");
+            Verify.Equal("cccc MMM EEEE", CldrTables.WidenPatternNames("cccccc MMM E", 'E'), "only weekday names widen");
+
+            Verify.Equal(new CldrTables.ZoneFormat("GMT ", "", "GMT", "+", " -", ".", "", "\u200E"),
+                CldrTables.ParseZoneFormat("GMT {0}", "+H.mm; -HH.mm\u200E"), "a time zone format");
+            foreach ((string gmt, string hour) in new[]
+                     {
+                         ("GMT", "+HH:mm;-HH:mm"), ("{0}{0}", "+HH:mm;-HH:mm"), ("{0}", "+HH:mm;-HH:mm"), ("'GMT'{0}", "+HH:mm;-HH:mm"),
+                         ("GMT{0}", "+HH:mm"), ("GMT{0}", "+HH:mm;-HH.mm"), ("GMT{0}", "+HH:mm;+HH:mm"), ("GMT{0}", "HH:mm;-HH:mm"),
+                         ("GMT{0}", "+HHH:mm;-HHH:mm"), ("GMT{0}", "+HH:mm:ss;-HH:mm:ss"), ("GMT{0}", "+mm:HH;-mm:HH"),
+                     })
+            {
+                ExpectCldrFailure(() => CldrTables.ParseZoneFormat(gmt, hour), "is not supported", $"{gmt} with {hour}");
+            }
+
             string[] hours = CldrTables.ExpandDayPeriods([("night", "21:00", "06:00"), ("day", "06:00", "21:00")], "test");
             Verify.That(hours[0] == "night" && hours[5] == "night" && hours[6] == "day" && hours[20] == "day" && hours[23] == "night",
                 "a period may cross midnight");
@@ -161,19 +195,24 @@ internal static partial class SelfTests
                     $"{what} must fail with '{expected}' but gave: {string.Join(" | ", failures.Select(failure => failure.Message))}");
             }
 
+            // 라이브러리는 100MB가 넘어 복사본 하나를 함께 쓴다. 고친 두 파일은 확인한 뒤 되돌린다.
+            using TemporaryDirectory shared = new();
+            CopyLibrary(shared);
             void Mutated(string relative, string from, string to, string expected)
             {
-                using TemporaryDirectory temporary = new();
-                CopyLibrary(temporary);
-                string manifest = temporary.FilePath(Path.Combine(library, "ThirdParty.json"));
-                string target = temporary.FilePath(Path.Combine(upstream, relative));
-                string oldHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(target)));
+                string manifest = shared.FilePath(Path.Combine(library, "ThirdParty.json"));
+                string target = shared.FilePath(Path.Combine(upstream, relative));
+                byte[] targetBytes = File.ReadAllBytes(target);
+                byte[] manifestBytes = File.ReadAllBytes(manifest);
+                string oldHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(targetBytes));
                 string content = File.ReadAllText(target);
                 Verify.That(content.Contains(from, StringComparison.Ordinal), $"{relative} has no '{from}' to change");
                 File.WriteAllText(target, content.Replace(from, to, StringComparison.Ordinal));
                 string newHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(target)));
                 File.WriteAllText(manifest, File.ReadAllText(manifest).Replace(oldHash, newHash, StringComparison.Ordinal));
-                ExpectSingleFailure(temporary, expected, $"changed {relative}");
+                ExpectSingleFailure(shared, expected, $"changed {relative}");
+                File.WriteAllBytes(target, targetBytes);
+                File.WriteAllBytes(manifest, manifestBytes);
             }
 
             Mutated("cldr-core/supplemental/plurals.json", "\"i = 1 and v = 0 @integer 1\"", "\"i = 2 and v = 0 @integer 1\"",
@@ -184,6 +223,11 @@ internal static partial class SelfTests
                 "number pattern");
             Mutated("cldr-numbers-full/main/de/numbers.json", "\"standard\": \"#,##0\u00A0%\"", "\"standard\": \"#,##0\"", "percent pattern");
             Mutated("cldr-dates-full/main/de/ca-gregorian.json", "\"dd.MM.yy\"", "\"dd.LL.yy\"", "uses field LL");
+            Mutated("cldr-dates-full/main/de/ca-gregorian.json", "\"yMMMd\": \"d. MMM y\"", "\"yMMMd\": \"d. MMM\"",
+                "does not show the fields of yMMMd once each");
+            Mutated("cldr-dates-full/main/gd/ca-gregorian.json", "\"yMMM\": \"LLL Y\"", "\"yMMM\": \"LLL y\"", "review its entry in SkeletonFixes");
+            Mutated("cldr-dates-full/main/de/timeZoneNames.json", "\"hourFormat\": \"+HH:mm;-HH:mm\"", "\"hourFormat\": \"+HH:mm\"",
+                "is not supported");
             Mutated("cldr-core/availableLocales.json", "\"pt-PT\",", "\"pt-PT\", \"pt-XX\",", "missing: cldr-numbers-full/main/pt-XX/currencies.json, cldr-numbers-full/main/pt-XX/numbers.json");
             // 언어 이름 테이블(LZ5e5b1, Docs/Design/Localization 8.4절): 패턴·구분자 자리표시 계약, 빈 이름.
             Mutated("cldr-localenames-full/main/en/localeDisplayNames.json", "\"localePattern\": \"{0} ({1})\"",

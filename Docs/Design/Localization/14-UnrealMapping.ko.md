@@ -15,7 +15,8 @@
 | `FText::AsPercent` | `{N, number, percent}` | 값은 비율(5.7절) |
 | `FText::AsCurrency`·`AsCurrencyBase` | `{N, number, currency}` + `TextCurrency` | 통화 코드는 늘 값이 가진다(5.8절) |
 | `FText::AsTimespan` | `{N, duration}` | 인자 `TimeSpan`(5.8절) |
-| `FText::AsDate`·`AsTime`·`AsDateTime`(`EDateTimeStyle`) | `{When, date, medium}`·`{When, time, short}` | 인자 `DateTime`(UTC)·`TextWallClock`, 그레고리력(5.7절) |
+| `FText::AsDate`·`AsTime`·`AsDateTime`(`EDateTimeStyle`) | `{When, date, medium}`·`{When, time, short}` | 인자 `DateTime`(UTC)·`TextWallClock`, 그레고리력(5.7절). `long`·`full` 시각은 시간대 이름이 아니라 GMT 표기(5.9절) |
+| `FText::AsDateTime(DateTime, CustomPattern)` | `{When, date, ::yMMMd}`·`{When, time, ::Hm}` | 칸만 고르고 순서는 언어가 정한다(5.9절) |
 | ICU(Core 전체) | CLDR 생성 표(Localization 안) | ICU 의존 없음 |
 | `FTextLocalizationManager` | `TextService`(TextCatalog) | |
 | `OnTextRevisionChangedEvent`(TLM 353행) | `TextService::OnTextRevisionChanged` | 언어 전환과 같은 언어 재게시 모두 |

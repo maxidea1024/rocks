@@ -23,7 +23,7 @@ TEST(TextExport_ValueArgumentsAreDescribed) {
     scratch.Write("Core/Source/Runtime/Alpha/Alpha.Build.cs", "// rules\n");
     scratch.Write(
         "Core/Source/Runtime/Alpha/Private/Alpha.cpp",
-        "auto a = Loc(\"Alpha.Saved\", \"Saved {When, date} {Ratio, number, percent}\");\n"
+        "auto a = Loc(\"Alpha.Saved\", \"Saved {When, date, ::MMMd} {Ratio, number, percent}\");\n"
         "auto b = Loc(\"Alpha.Took\", \"{Took, duration} {Price, number, currency}\");\n");
     Sync(root);
 

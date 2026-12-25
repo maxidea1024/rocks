@@ -10,8 +10,8 @@
 message    := ( literal | argument )*
 argument   := '{' name '}'
             | '{' name ',' 'number' [ ',' ( '::group-off' | 'percent' | 'currency' ) ] '}'
-            | '{' name ',' 'date' [ ',' ( 'short' | 'medium' | 'long' | 'full' ) ] '}'
-            | '{' name ',' 'time' [ ',' ( 'short' | 'medium' ) ] '}'
+            | '{' name ',' 'date' [ ',' ( 'short' | 'medium' | 'long' | 'full' | '::' dateFields ) ] '}'
+            | '{' name ',' 'time' [ ',' ( 'short' | 'medium' | 'long' | 'full' | '::' timeFields ) ] '}'
             | '{' name ',' 'duration' '}'
             | '{' name ',' 'plural' ',' cases '}'
             | '{' name ',' 'selectordinal' ',' cases '}'
@@ -20,6 +20,7 @@ argument   := '{' name '}'
 cases      := ( selector '{' message '}' )+          ; 'other'가 반드시 있어야 한다
 selector   := 'zero' | 'one' | 'two' | 'few' | 'many' | 'other' | '=' digits   ; plural·selectordinal
             | identifier                                                      ; select
+dateFields, timeFields := 5.9절 표의 이름          ; 예: yMMMd, hm
 name       := [A-Z][A-Za-z0-9]*                      ; PascalCase, 64바이트 이하
 ```
 
@@ -35,7 +36,7 @@ name       := [A-Z][A-Za-z0-9]*                      ; PascalCase, 64바이트 �
 - **구조 꺼내기(LZ3c2a)**: 번역문 항목 검사(7.9절)는 원문과 번역문의 구조를 비교한다. 검사 모드 파서는 처리기에 선택 hook 둘을 부른다 — 값 자리마다(`{Name}`·`number`·`josa`의 표기와 원문 위치), 선택 인자마다(종류와 case 배열 — selector·`=N`·본문 위치). 처리기가 hook을 정의하지 않으면 부르지 않는다(`if constexpr` — `Loc` 컴파일 때 검사와 intern의 비용·코드가 그대로). `TextPatternOutline`(공개, 문구 allocator)이 hook으로 인자(이름·사용)·값 자리·선택 인자와 selector·서식 밖 글자 수를 모은다. 보는 뷰는 읽은 문구를 빌린다.
 - 인자 이름은 PascalCase다. Sparks의 이름 있는 인자 라벨(PascalCase)과 같은 표기여서 원문의 `{Current}`와 스크립트의 `Current: hp`가 글자 그대로 맞는다(6.3절). C++도 같은 규칙이다.
 - `{N, number, ::group-off}`는 묶음 기호 없이 쓴다(연도, ID). ICU 숫자 skeleton 가운데 이것만 받는다.
-- 중첩은 `MaxTextFormatDepth`(8)까지다. `plural`의 `offset:`과 ICU의 `spellout`, `date`·`time`의 skeleton(`::yMMMd`)과 `time`의 `long`·`full`(시간대 이름)은 받지 않는다(5.7절).
+- 중첩은 `MaxTextFormatDepth`(8)까지다. `plural`의 `offset:`과 ICU의 `spellout`은 받지 않는다. `date`·`time`의 skeleton은 정한 목록만 받는다(5.9절).
 - 코드 원문 문법은 `Loc`이 컴파일 때(4.5절), 에셋 원문은 입력할 때(위), 번역문은 들어오는 문(7.9절)이 검사한다. 이진 catalog에는 검사를 통과한 번역문만 있다. 개발 중 JSON5를 바로 읽을 때의 처리는 7.8절이다.
 
 ### 5.3 인자 형식과 값
@@ -213,7 +214,7 @@ Text saved = SavedText.Format({{"When", DateTime::UtcNow()}}); // en "Dec 24, 20
   - `TextWallClock{시각}`은 바꾸지 않고 쓴다(UE `GetInvariantTimeZone` — 이미 지역 시각인 값, 게임 안 달력).
   - 지역 시각으로 바꾸지 못하면(OS 실패·범위 밖) UTC로 쓰고 시각 자리 뒤에 ` UTC`를 붙이며, 프로세스에서 한 번 Warning을 남긴다. 조용히 다른 시각을 보이지 않는다.
   - 다시 풀기: 언어를 바꾸면 다시 쓴다. OS 시간대가 바뀐 것은 알리지 않는다(UE와 같다 — 다음 해석부터 맞다).
-- **날짜·시각 자리**: `date`는 `short`·`medium`·`long`·`full`, `time`은 `short`·`medium`이고 스타일이 없으면 `medium`이다(ICU 기본). 그 밖은 `InvalidDateTimeStyle` 오류다. `time`의 `long`·`full`은 시간대 이름이 필요해 받지 않는다.
+- **날짜·시각 자리**: `date`는 `short`·`medium`·`long`·`full`, `time`은 `short`·`medium`이고 스타일이 없으면 `medium`이다(ICU 기본). 그 밖은 `InvalidDateTimeStyle` 오류다. `time`의 `long`·`full`과 skeleton은 5.9절이다.
   - 인자 쓰임 `TextArgumentUse::DateTime`: 날짜·시각 값만 받는다. `number`·`plural`·`select` 자리와 섞으면 `ConflictingArgumentKinds`다. 코드 문구가 다른 값을 넘기면 지금처럼 계약 위반이다(4.6절).
   - 번역·데이터 때문에 종류가 어긋나면 그 값의 `{Name}` 표기를 쓴다(숫자 자리에 온 날짜, 날짜 자리에 온 숫자·Text). `plural`·`select`는 `other`다.
   - ICU의 날짜·시각 합침 패턴(`dateTimeFormats`)은 쓰지 않는다. 합치는 순서와 글자는 문구에 있다.
@@ -230,7 +231,7 @@ Text saved = SavedText.Format({{"When", DateTime::UtcNow()}}); // en "Dec 24, 20
 - **번역 파일과 도구**: `args` 선언에 `"date"`를 더한다(`"number"`·`"text"` 옆). 번역문 검사는 날짜 인자를 숫자·select 자리에 쓴 것과 그 반대를 `ArgumentKind`로 알린다. PO·CSV 내보내기의 인자 설명에도 나온다.
 - **Sparks**: 언어에 날짜·시각 값 타입이 없어 `date`·`time` 자리가 있는 `Loc`은 인자를 채울 수 없다(컴파일 오류 S0431과 실행 쪽 검사). 백분율은 숫자라 그대로 쓴다.
 - **쓰는 곳**(LZ8d): 진행 창과 오디오 인스펙터의 백분율(원문의 `%` 글자를 없앤다), 최근 프로젝트와 자동 저장 복원 창의 시각(셸 문구 `Shell.TimeFormat` 하나 — `MakeShellTimeText`, 숫자를 직접 이어 붙이던 코드를 지운다). 진행 창은 끝나기 전에 100%가 보이지 않게 정수 백분율로 내린 비율을 넘긴다(UE와 같다).
-- **하지 않는 것**: 시간대 이름, 날짜 skeleton(LZ9c·LZ9d — 11장). 통화와 기간은 5.8절이다.
+- 통화와 기간은 5.8절, 시간대와 날짜 skeleton은 5.9절이다.
 
 ### 5.8 기간과 통화
 
@@ -264,3 +265,36 @@ Text label = PriceText.Format({{"Price", price.Value()}});                  // e
 - **번역 파일과 도구**: `args` 선언에 `"duration"`과 `"currency"`를 더한다.
 - **Sparks**: 두 값의 타입이 언어에 없어 S0431로 거부한다(날짜와 같다).
 - **쓰는 곳**: 조명 빌드 알림의 걸린 시간(`Shell.Lighting.Time` — 손으로 이어 붙이던 코드를 지운다). 통화는 아직 쓰는 곳이 없다.
+
+### 5.9 시간대와 날짜 skeleton
+
+**LZ9c·LZ9d 구현 규칙**(2026-12-26). UE `AsTime`·`AsDateTime`의 `Long`·`Full` 시각 스타일과, `AsDateTime(DateTime, CustomPattern)`이 하던 "필요한 칸만 보이기"의 자리다.
+
+```cpp
+constexpr TextLiteral StartText = Loc("Example.Start", "{When, date, ::MMMEd} {When, time, long}");
+constexpr TextLiteral DayText = Loc("Example.Day", "{When, date, ::EEEE}");
+Text start = StartText.Format({{"When", startsAt}});  // en "Thu, Dec 24 7:17:05 PM GMT+9"
+```
+
+- **시간대 표시**(LZ9c): `time, long`은 짧은 꼴(`GMT+9`, `GMT+5:30`), `time, full`은 긴 꼴(`GMT+09:00`)이다.
+  - 패턴은 CLDR `timeFormats`의 `long`·`full`이다. 시간대 필드 `z`·`zzzz`를 지역화한 GMT 표기(UTS #35 `O`·`OOOO`)로 쓴다: `gmtFormat`과 `hourFormat`(부호·구분자)과 그 언어의 숫자를 쓰고, 시는 짧은 꼴이 한 자리·긴 꼴이 두 자리, 짧은 꼴은 분이 0이면 뺀다(ICU와 같다). 차이가 0이면 `gmtFormat`에서 자리를 뺀 글자(`GMT`·`UTC`)다. 초 단위 차이(옛 지방시)는 버린다.
+  - **시간대 이름**(`PST`, `Korean Standard Time`)은 넣지 않는다. ICU·UE는 이름이 있으면 이름을 쓴다(차이 기록). 근거: 이름은 언어 묶음 154개·항목 48,651개·글자 1.1MB라(CLDR 49 측정) 모든 게임의 실행 파일이 그만큼 커지고, OS 시간대를 CLDR metazone으로 바꾸는 표(`windowsZones`·`metaZones`)도 따라온다. GMT 표기는 ICU가 이름이 없을 때 쓰는 바로 그 표기라 뜻이 빠지지 않고, 지역마다 뜻이 다른 약자(`CST`)보다 분명하다. 이름이 꼭 필요한 화면이 생기면 다시 정한다.
+  - 차이는 그 시각의 것이다(일광 절약 시간 반영 — 지역 벽시계에서 UTC를 뺀다).
+  - `TextWallClock`은 시간대가 없는 값이다. `long`·`full`도 `medium`으로 쓴다(없는 시간대를 지어내지 않는다).
+  - 지역 시각으로 바꾸지 못하면 UTC 시각에 `GMT` 표기가 붙는다. 이미 시간대가 보이므로 ` UTC`는 더하지 않는다.
+- **skeleton**(LZ9d): `{When, date, ::<칸>}`·`{When, time, ::<칸>}`. 칸의 순서와 글자는 언어가 정한다(CLDR `availableFormats`). 직접 쓴 패턴(`dd/MM/yyyy`)은 받지 않는다 — 언어마다 순서가 달라 번역문마다 다시 써야 한다. UE의 `CustomPattern`은 strftime 꼴이라 이 문제가 있다(차이 기록).
+  - 받는 이름은 아래 목록뿐이고 글자가 같아야 한다. 나머지는 `InvalidDateTimeStyle`이다. ICU는 아무 조합이나 받아 가까운 것으로 맞추지만(`DateTimePatternGenerator`), Rocks는 모든 언어에 데이터가 있는 것만 받아 결과를 예측할 수 있게 한다.
+
+  | 자리 | 이름 |
+  |---|---|
+  | `date` | `y` `yM` `yMd` `yMEd` `yMMM` `yMMMd` `yMMMEd` `yMMMM` `yMMMMd` `yMMMMEd` `Md` `MEd` `MMM` `MMMd` `MMMEd` `MMMM` `MMMMd` `MMMMEd` `Ed` `E` `EEEE` |
+  | `time` | `h` `hm` `hms` `H` `Hm` `Hms` `ms` |
+
+  - `h`는 12시간, `H`는 24시간이다. 그 언어의 버릇을 따르려면 skeleton이 아니라 `short`·`medium`을 쓴다.
+  - 데이터에 없는 것은 ICU처럼 만든다: `EEEE`는 `E`, `MMMM`은 `MMM` 패턴의 글자 이름을 긴 이름으로 바꾼 것이고(숫자 칸은 그대로 — ja `12月`), `yMMMMd`·`yMMMMEd`가 없는 일곱 언어는 `yMMMd`·`yMMMEd`에서 같은 방법으로 만든다.
+  - 더 받는 필드: `L`·`LL`·`LLL`·`LLLL`(홀로 쓰는 달 이름), `MMMMM`·`LLLLL`(좁은 이름 — mn), `E`·`ccc`·`cccccc`, `K`(0–11시).
+  - 생성기는 패턴이 그 이름의 칸을 꼭 한 번씩 담는지(12시간이면 오전·오후도) 본다. CLDR 49에서 다섯이 어겨 생성기의 `SkeletonFixes` 표로 고친다: gd `yMMM`(주 기준 해 `Y` — 연말에 해가 틀린다)은 `y`로, es-AR `hms`와 fr-CM `h`·`hm`·`hms`(오전·오후 없음 — 7시와 19시가 같은 글자)는 부모 언어의 패턴으로. 원본이 바뀌거나 새로 어기는 언어가 나오면 생성 실패다.
+  - 시각 skeleton이 UTC로 물러날 때(위 5.7절) 뒤에 ` UTC`가 붙는다. 날짜는 붙지 않는다.
+- **API**: `TextTimeStyle::Long`·`Full`, `CultureRules::FormatTime(wall, utcOffset, style, out)`(시간대를 아는 벽시계), `TextDateTimeSkeleton`과 `CultureRules::FormatSkeleton(wall, skeleton, out)`.
+- **데이터**: `cldr-dates-full/main/<locale>/timeZoneNames.json`(428 locale)을 더한다. 쓰는 값은 `hourFormat`·`gmtFormat`뿐이다. 패턴과 이름은 언어끼리 많이 겹치므로 `CldrDates.generated.h`를 글자 표 하나와 번호로 바꾼다(profile마다 포인터를 두지 않는다).
+- **이력·인자 쓰임·josa·Sparks**는 날짜와 같다(5.7절). 이력은 값만 저장하므로 바뀌지 않는다.

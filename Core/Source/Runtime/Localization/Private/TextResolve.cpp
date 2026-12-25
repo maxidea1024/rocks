@@ -32,33 +32,46 @@ TextNumber ResolveTextNumber(const TextNode& number) noexcept {
 // 지역 시각으로 바꾸지 못한 것을 이미 알렸는지다(프로세스에서 한 번만 알린다).
 constinit platform::Atomic<uint32> localTimeFailureReported{0};
 
-// 날짜·시각 인자의 벽시계 값이다(5.7절). UTC를 지역 시각으로 바꾸지 못하면 UTC 그대로이고
-// shownInUtc가 참이다(시각 표기 뒤에 " UTC"를 붙인다).
-DateTime ResolveWallClock(const TextNode& node, bool& shownInUtc) noexcept {
-    shownInUtc = false;
+// 보일 시각이다.
+struct ShownTime {
+    // 벽시계 값이다. 지역 시각으로 바꾸지 못했으면 UTC 그대로다.
+    DateTime wall;
+    // wall에서 UTC를 뺀 값이다(시간대 표시 — 5.9절). TextWallClock은 0이고 쓰지 않는다.
+    TimeSpan utcOffset;
+    // 시간대가 없는 값(TextWallClock)인지다.
+    bool wallClock = false;
+    // 지역 시각으로 바꾸지 못해 UTC로 보이는지다. 시간대가 없는 시각 표기 뒤에 " UTC"를 붙인다.
+    bool shownInUtc = false;
+};
+
+// 날짜·시각 인자가 보일 시각이다(5.7절). UTC 인자를 지역 시각으로 바꾸지 못하면 한 번 알리고 UTC로
+// 보인다.
+ShownTime ResolveShownTime(const TextNode& node) noexcept {
     auto time = DateTime::TryFromTicks(node.signedValue);
     if (!time) {
         platform::Fatal("A Text time argument is out of the DateTime range");
     }
 
+    ShownTime shown;
+    shown.wall = time.Value();
+    shown.wallClock = node.wallClock;
     if (node.wallClock) {
-        return time.Value();
+        return shown;
     }
 
-    auto local = time.Value().TryToLocal();
-    if (local) {
-        return local.Value();
-    }
-
-    shownInUtc = true;
-    if (localTimeFailureReported.Exchange<platform::MemoryOrder::Relaxed>(1) == 0) {
+    if (auto local = time.Value().TryToLocal(); local) {
+        shown.wall = local.Value();
+        shown.utcOffset = TimeSpan::FromTicks(local.Value().Ticks() - node.signedValue);
+        return shown;
+    } else if (localTimeFailureReported.Exchange<platform::MemoryOrder::Relaxed>(1) == 0) {
         Log::Warning(LogLocalization,
                      "A time in a text could not be converted to local time ({Error}); it is shown "
                      "in UTC. Later failures are not reported",
                      ErrorCodeName(local.Error()));
     }
 
-    return time.Value();
+    shown.shownInUtc = true;
+    return shown;
 }
 
 } // namespace
@@ -107,7 +120,7 @@ private:
             return Keep(resolver_.Append(output_, bytes));
         }
 
-        bool OnValue(StringView name, TextPatternValueStyle style, usize josaPair,
+        bool OnValue(StringView name, TextPatternValueStyle style, usize detail,
                      StringView raw) noexcept {
             auto argument = Find(name);
             if (!argument) {
@@ -125,7 +138,7 @@ private:
                     return false;
                 }
 
-                return Inserted(Josa(josaPair, sound));
+                return Inserted(Josa(detail, sound));
             }
 
             if (value.kind == TextKind::Number) {
@@ -143,7 +156,7 @@ private:
             if (value.kind == TextKind::DateTime || value.kind == TextKind::Duration ||
                 value.kind == TextKind::Currency) {
                 const usize shown = output_.ByteCount();
-                if (!Keep(resolver_.AppendMeasure(value, style, output_))) {
+                if (!Keep(resolver_.AppendMeasure(value, style, detail, output_))) {
                     return false;
                 }
 
@@ -409,11 +422,11 @@ private:
     }
 
     // 날짜·시각·기간·금액 인자를 문맥 언어 표기로 붙인다. 기간과 금액은 표기가 하나라 자리의
-    // style을 보지 않는다(5.8절).
-    Result<void> AppendMeasure(const TextNode& node, TextPatternValueStyle style,
+    // style을 보지 않는다(5.8절). skeleton은 style이 Skeleton일 때의 TextDateTimeSkeleton 번호다.
+    Result<void> AppendMeasure(const TextNode& node, TextPatternValueStyle style, usize skeleton,
                                String& output) noexcept {
         if (node.kind == TextKind::DateTime) {
-            return AppendDateTime(node, style, output);
+            return AppendDateTime(node, style, skeleton, output);
         }
 
         String shown(DefaultTextAllocator());
@@ -426,13 +439,23 @@ private:
         return Append(output, shown.View());
     }
 
+    // 시간대까지 보이는 시각이다. 시간대가 없는 값은 그 표기가 스스로 Medium으로 쓴다(5.9절).
+    void AppendZonedTime(const ShownTime& time, TextTimeStyle style, String& shown) noexcept {
+        if (time.wallClock) {
+            rules_.FormatTime(time.wall, style, shown);
+        } else {
+            rules_.FormatTime(time.wall, time.utcOffset, style, shown);
+        }
+    }
+
     // 날짜·시각 인자를 문맥 언어 표기로 붙인다(5.7절). 날짜·시각이 아닌 자리(plain·숫자)는 짧은
     // 날짜와 시각이다.
-    Result<void> AppendDateTime(const TextNode& node, TextPatternValueStyle style,
+    Result<void> AppendDateTime(const TextNode& node, TextPatternValueStyle style, usize skeleton,
                                 String& output) noexcept {
-        bool shownInUtc = false;
-        const DateTime wall = ResolveWallClock(node, shownInUtc);
+        const ShownTime time = ResolveShownTime(node);
+        const DateTime wall = time.wall;
         String shown(DefaultTextAllocator());
+        // 시간대를 말하지 않는 시각이 보이는지다(UTC로 물러났을 때 뒤에 " UTC"를 붙인다).
         bool timeShown = true;
         switch (style) {
         case TextPatternValueStyle::DateShort:
@@ -457,6 +480,18 @@ private:
         case TextPatternValueStyle::TimeMedium:
             rules_.FormatTime(wall, TextTimeStyle::Medium, shown);
             break;
+        case TextPatternValueStyle::TimeLong:
+            AppendZonedTime(time, TextTimeStyle::Long, shown);
+            timeShown = false;
+            break;
+        case TextPatternValueStyle::TimeFull:
+            AppendZonedTime(time, TextTimeStyle::Full, shown);
+            timeShown = false;
+            break;
+        case TextPatternValueStyle::Skeleton:
+            rules_.FormatSkeleton(wall, static_cast<TextDateTimeSkeleton>(skeleton), shown);
+            timeShown = skeleton >= static_cast<usize>(FirstTimeSkeleton);
+            break;
         case TextPatternValueStyle::Plain:
         case TextPatternValueStyle::Number:
         case TextPatternValueStyle::NumberUngrouped:
@@ -477,7 +512,7 @@ private:
             return appended;
         }
 
-        return shownInUtc && timeShown ? Append(output, " UTC") : Result<void>::Success();
+        return time.shownInUtc && timeShown ? Append(output, " UTC") : Result<void>::Success();
     }
 
     // 사슬 앞에서부터 보며 revision이 맞는 첫 번역을 고른다(Docs/Design/Localization 8.2절 — 앞
@@ -727,7 +762,7 @@ private:
         case TextKind::DateTime:
         case TextKind::Duration:
         case TextKind::Currency:
-            return AppendMeasure(*node, TextPatternValueStyle::Plain, output);
+            return AppendMeasure(*node, TextPatternValueStyle::Plain, IndexNone, output);
         case TextKind::Localized:
             if (node->patternSyntax) {
                 return AppendPattern(*node, nullptr, output, depth);

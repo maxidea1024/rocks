@@ -4,6 +4,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Localization/TextDateTimeSkeleton.h>
 
 // 언어 규칙이다(Docs/Design/Localization 5.5절 "LZ4a 구현 규칙"·5.7절): 기수·서수 복수 범주와
 // 숫자·백분율·통화·날짜·시각·기간 표기. 표는 CLDR 49에서 생성했다(CldrRules.generated.h·
@@ -58,10 +59,13 @@ enum class TextDateStyle : uint8 {
 };
 
 // 시각 표기 길이다(CLDR timeFormats — 서식 문구 {When, time, short}). Short는 분까지, Medium은
-// 초까지다. 시간대 이름이 드는 long·full은 없다(5.7절).
+// 초까지, Long·Full은 초와 시간대까지다. 시간대는 이름이 아니라 GMT 표기다(5.9절). en의 19:17:05는
+// 순서대로 "7:17 PM", "7:17:05 PM", "7:17:05 PM GMT+9", "7:17:05 PM GMT+09:00"이다.
 enum class TextTimeStyle : uint8 {
     Short,
-    Medium
+    Medium,
+    Long,
+    Full
 };
 
 // 실수의 표시 소수 자리 기본 최댓값과 받는 최댓값이다.
@@ -192,7 +196,16 @@ public:
     //   rules.FormatDate(local, TextDateStyle::Medium, out);  // en "Dec 24, 2026"
     //   rules.FormatTime(local, TextTimeStyle::Short, out);   // ko "오후 7:17"
     void FormatDate(DateTime wall, TextDateStyle style, String& out) const noexcept;
+    // 시간대를 모르는 시각이라 Long·Full도 Medium으로 쓴다.
     void FormatTime(DateTime wall, TextTimeStyle style, String& out) const noexcept;
+
+    // 시간대를 아는 벽시계 시각이다. utcOffset은 벽시계에서 UTC를 뺀 값이고 Long·Full이 분까지
+    // 보인다(초는 버린다). 예: utcOffset이 9시간이면 en Long "7:17:05 PM GMT+9".
+    void FormatTime(DateTime wall, TimeSpan utcOffset, TextTimeStyle style,
+                    String& out) const noexcept;
+
+    // 고른 칸만 이 언어의 순서로 쓴다(5.9절). 예: ShortMonthDay는 en "Dec 24", ko "12월 24일".
+    void FormatSkeleton(DateTime wall, TextDateTimeSkeleton skeleton, String& out) const noexcept;
 
     // 그 묶음에 있는 범주다(Zero → Other 순, Other는 늘 있다). 정적 표를 가리킨다.
     Span<const PluralCategory> CardinalCategories() const noexcept;
