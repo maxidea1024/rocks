@@ -83,9 +83,13 @@
 | 지형을 옮겨도 grass map을 다시 만들지 않는다 | 다시 만든다(TND30) | 머티리얼이 world 위치를 읽으면 옛 값이 남는다 |
 | grass map의 생성 해시에 법선이 없다 | 든다(TND29) | 이웃을 고치면 가장자리의 기울기가 바뀐다 |
 | 쿠킹 heightmap delta 저장 형식 | 예측 차이 + 공용 무손실 codec(TND17) | 실제 지형으로 재어 고른 전처리 |
-| 패치 높이에도 edit layer의 높이 alpha를 곱한다(원 패치는 world 높이에) | alpha로 앞 높이와 섞기만 한다(15.6절) | 0.5면 앞 높이와 패치 높이의 가운데다. world 0에서 떨어진 지형에서도 맞는다 |
+| 패치 높이에 edit layer의 높이 alpha를 곱하고 섞기 alpha는 1이다(원 패치는 world 높이에 곱한다) | alpha로 앞 높이와 섞기만 한다(15.6절) | 0.5면 앞 높이와 패치 높이의 가운데다. world 0에서 떨어진 지형에서도 맞는다 |
 | 패치가 바뀌면 지형 전체를 다시 병합한다 | 적용한 패치의 행이 달라진 component만(TND37) | 비용 |
 | 같은 우선순위의 패치는 이름 해시 순서다 | Actor GUID에서 만든 키의 순서다(15.4절) | 이름과 레벨 이름을 바꿔도 결과가 같다 |
+| 패치 layer를 지우면 패치의 layer GUID를 비운다 | 남긴다(15.8절) | undo가 다시 붙인다 |
+| 패치 layer를 저절로 만들 때 자리를 창으로 묻는다 | 맨 위에 만든다(15.7절) | Transaction을 닫는 중에는 창을 열 수 없다 |
+| 지형 proxy를 로드하면 겹친 패치 Actor도 로드한다 | 빠진 패치를 행에 남기고 쿠킹이 거절한다(15.7절) | 레벨이 저마다의 단위로 오르내린다 |
+| Reinitialize Height가 컴포넌트의 scale.Z를 무시한다 | 나눠 담는다(15.9절) | 담은 뒤 땅이 그대로다 |
 | 패치를 끄는 내내 지형이 따라온다 | 놓을 때 바뀐다. `updateEditLayersDuringInteractiveChanges`면 끄는 동안에도(15.7절) | 다른 edit layer 값과 같은 규칙 |
 | Blueprint brush·Blueprint 사용자 도구 | Sparks 스크립트 brush·사용자 도구(TN15) | Blueprint 없음 |
 | spline 메시의 단면 자리를 roll만큼 돌리는 곳에 radian을 도로 넘긴다(`GetRotated` — SP:3447) | 바르게 돌린다(8.13.4절) | UE의 실수로 본다. 가운데 맞춤이 기운 길에서도 맞는다 |
