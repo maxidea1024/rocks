@@ -103,11 +103,13 @@ struct FakeResources final : public RenderSceneResources {
         // Ready 머티리얼의 SVT 표 칸이다(MaterialSystem 6.14절 8항).
         AssetId volumes[MaxVolumeSlots] = {};
         usize volumeCount = 0;
+        // 이 머티리얼만의 기술이다(null이면 공용 materialDesc).
+        const render::RenderMaterialDesc* desc = nullptr;
         // Ready 머티리얼의 첫 SVT 파라미터 값이다(Renderer 47.5g절 6).
         AssetId firstVolume{};
     };
 
-    Result<void> AcquireMesh(const RenderMeshKey& mesh) noexcept override {
+    Result<void> AcquireMesh(const RenderMeshKey& mesh, const AssetLease*) noexcept override {
         lastMeshKey = mesh;
         return Acquire(mesh.asset);
     }
@@ -122,12 +124,14 @@ struct FakeResources final : public RenderSceneResources {
             return entry != nullptr;
         }
 
+        // 장치 버퍼를 만들지 못한 메시도 기술은 있다(MeshRenderCache와 같다).
+        out.state = meshFailed ? MeshRenderState::Failed : MeshRenderState::Ready;
+        // 실패한 LOD는 기술도 없다.
         if (mesh.lod == waitingLod) {
             out.state = MeshRenderState::Failed;
             return true;
         }
 
-        out.state = MeshRenderState::Ready;
         out.desc = &meshDesc;
         // skinned 메시는 그 LOD 기술이다(본 skinnedBoneCount, morph LOD + 1 — Renderer 38.5d절
         // RS12d2).
@@ -167,7 +171,9 @@ struct FakeResources final : public RenderSceneResources {
         }
 
         out.state = entry->state;
-        out.desc = ready ? &materialDesc : nullptr;
+        const render::RenderMaterialDesc* desc =
+            entry->desc != nullptr ? entry->desc : &materialDesc;
+        out.desc = ready ? desc : nullptr;
         out.subsurfaceProfileAssets =
             Span<const AssetId>(entry->profiles, ready ? entry->profileCount : 0);
         out.subsurfaceProfileSettings = Span<const material::SubsurfaceProfileSettings>(
@@ -250,6 +256,71 @@ struct FakeResources final : public RenderSceneResources {
         ++Ensure(svt).svtAddsUnsent;
     }
 
+    // 시험이 listed에 적은 에셋을 새 판으로 알린다(값은 시험이 항목에 미리 바꿔 둔다). 머티리얼은
+    // judge가 Wait면 남고 Drop이면 지운다. 텍스처만 바뀐 머티리얼은 refilled에 적는다.
+    void PublishNext(MaterialNextJudge judge, void* context,
+                     RenderResourceSwap& out) noexcept override {
+        out.Clear();
+        out.retired.textures = MoveListed(listedTextures, out.textures);
+        out.retired.sparseVolumeTextures = MoveListed(listedVolumes, out.sparseVolumeTextures);
+        (void)MoveListed(refilledMaterials, out.refilledMaterials);
+        for (AssetId& material : listedMaterials) {
+            MaterialRenderInfo info;
+            if (material.IsNull() || !FindMaterial(material, info)) {
+                continue;
+            }
+
+            lastVerdict = judge(context, material, info);
+            if (lastVerdict == MaterialNextVerdict::Publish) {
+                (void)out.materials.TryPushBack(material);
+                ++out.retired.materials;
+            }
+
+            if (lastVerdict != MaterialNextVerdict::Wait) {
+                material = AssetId{};
+            }
+        }
+    }
+
+    void ReleaseRetired(const RenderResourceRetired& count) noexcept override {
+        released.textures += count.textures;
+        released.sparseVolumeTextures += count.sparseVolumeTextures;
+        released.materials += count.materials;
+    }
+
+    bool HasReadyNext() const noexcept override {
+        bool ready = false;
+        for (usize index = 0; index < MaxListed; ++index) {
+            ready = ready || !listedTextures[index].IsNull() || !listedVolumes[index].IsNull() ||
+                    !listedMaterials[index].IsNull();
+        }
+
+        return ready;
+    }
+
+    // 적힌 에셋을 out으로 옮기고 그 수를 돌려준다.
+    static uint32 MoveListed(Span<AssetId> list, Array<AssetId>& out) noexcept {
+        uint32 moved = 0;
+        for (AssetId& asset : list) {
+            if (!asset.IsNull()) {
+                (void)out.TryPushBack(asset);
+                asset = AssetId{};
+                ++moved;
+            }
+        }
+
+        return moved;
+    }
+
+    static constexpr usize MaxListed = 4;
+    AssetId listedTextures[MaxListed] = {};
+    AssetId listedVolumes[MaxListed] = {};
+    AssetId listedMaterials[MaxListed] = {};
+    AssetId refilledMaterials[MaxListed] = {};
+    // 마지막 판정과 지금까지 놓인 옛 판 수다.
+    MaterialNextVerdict lastVerdict = MaterialNextVerdict::Wait;
+    RenderResourceRetired released{};
+
     // 텍스처 항목의 가짜 lane handle이다(항목 index + 1).
     SlotHandle TextureSlot(AssetId texture) const noexcept {
         const Entry* entry = Find(texture);
@@ -301,6 +372,8 @@ struct FakeResources final : public RenderSceneResources {
     // 요청을 거부할 SVT다(null이면 없음).
     AssetId refusedVolume{};
     bool meshReady = true;
+    // 메시의 장치 버퍼를 만들지 못했다(meshReady일 때).
+    bool meshFailed = false;
     uint32 sectionSlots[2] = {0, 1};
     // 이 LOD만 아직 준비되지 않았다(waitingLodFailed면 실패다).
     uint32 waitingLod = NumericLimits<uint32>::Max();

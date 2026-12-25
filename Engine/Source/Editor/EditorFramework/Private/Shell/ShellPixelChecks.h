@@ -39,6 +39,11 @@ PixelRect ToPixelRect(const Box2<float>& bounds, uint32 width, uint32 height) no
 // 채널마다 ShellPixelTolerance 안이면 같은 색이다(알파는 보지 않는다).
 bool SameShellColor(Color a, Color b) noexcept;
 
+// 어느 색 채널이든 tolerance보다 크게 다른 픽셀 수다(알파는 보지 않는다). 크기가 다르면 right의
+// 모든 픽셀이다.
+uint32 CountChangedPixels(const ShellImageView& left, const ShellImageView& right,
+                          int32 tolerance) noexcept;
+
 // rect 가운데 화소가 background와 다른지다(그 영역을 그렸다). 빈 rect는 거짓이다.
 bool IsPaintedOver(const ShellImageView& image, const PixelRect& rect, Color background) noexcept;
 

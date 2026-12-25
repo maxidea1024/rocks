@@ -33,9 +33,9 @@
 // Inspector 패널 self-test다(Docs/Design/RocksStrata 29장 29.5절): 레벨 상태와 보기가 맞는지 보고,
 // self-test 프로젝트면 레벨을 만들어 열고 Actor 하나를 Spawn해 root SceneComponent를 붙여 고른
 // 뒤 Inspector가 그 Actor를 보이고(Transform 구획 행·Enabled 행), 값 칸 handle로 값을 바꾸면 Actor
-// 값·Transaction 제목("Edit Enabled")이 맞고, 캡처(Inspector.ppm)한 프레임의 Scale 행 이름 뒤에
-// 배율 잠금이 있고, Undo로 돌아가 값 칸이 다시 읽는지, 잠그면 다른 선택(label 붙은 Actor)에도 첫
-// Actor를 보이고 풀면 지금 선택을 따르는지, 컴포넌트 트리에서 고르면 선택·속성·이름 줄이
+// 값·Transaction 제목("Edit Actor Enabled")이 맞고, 캡처(Inspector.ppm)한 프레임의 Scale 행 이름
+// 뒤에 배율 잠금이 있고, Undo로 돌아가 값 칸이 다시 읽는지, 잠그면 다른 선택(label 붙은 Actor)에도
+// 첫 Actor를 보이고 풀면 지금 선택을 따르는지, 컴포넌트 트리에서 고르면 선택·속성·이름 줄이
 // 맞는지(47장 — InspectorComponents.ppm), 더하기 목록이 열리고(InspectorAddComponent.ppm)
 // 도형을 더하면 이름 편집이 열리는지(InspectorRenameComponent.ppm), 점 광원을 고르면 컴포넌트 행이
 // 함께 보이는지 (InspectorActorFields.ppm), 선택을 비우면 대상 없음 안내인지 확인하고 레벨을 닫는다
@@ -48,7 +48,7 @@ namespace {
 constexpr StringView SelfTestLevelPath = "/Game/Maps/InspectorSelfTest";
 // 바꿀 행이다(Actor의 Activation 범주 enabled — Edit bool).
 constexpr StringView EnabledRow = "Actor/Activation/enabled";
-constexpr StringView EnabledEditTitle = "Edit Enabled";
+constexpr StringView EnabledEditTitle = "Edit Actor Enabled";
 // Actor 배치의 Transform 구획 행이다(root SceneComponent의 relativeTransform 멤버).
 constexpr StringView TransformRows[] = {"Actor/Transform/relativeTransform.translation",
                                         "Actor/Transform/relativeTransform.rotation",
@@ -233,7 +233,7 @@ bool InspectorPanel::CheckLevelFlow(const PanelSelfCheckContext& context) noexce
             expect(enabled.Read(written).IsOk() && !written.boolean,
                    "the actor shows the written value");
             expect(history.NextUndoTitle() == EnabledEditTitle,
-                   "the Inspector edit is one transaction titled Edit Enabled");
+                   "the Inspector edit is one transaction titled Edit Actor Enabled");
             // 캡처는 프레임을 그린다 — 행과 값 칸이 생긴다(그 뒤 Undo가 칸을 다시 보인다).
             const bool captured = context.capture.IsBound() &&
                                   expect(context.capture.Execute(InspectorCaptureFileName),

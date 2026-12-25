@@ -51,6 +51,36 @@ private:
 
 } // namespace
 
+bool LevelViewportPanel::ClickUntilPicked(const PanelSelfCheckContext& context, IntVec2 pixel,
+                                          ObjectHandle wanted) noexcept {
+    const WorldDocument* document = session_.Document();
+    if (document == nullptr) {
+        return false;
+    }
+
+    const PickCheckDeadline deadline;
+    const SelectionSet& selection = document->Selection();
+    EditorViewportClick request;
+    request.pointer.pixel = Vec2d(static_cast<double>(pixel.x), static_cast<double>(pixel.y));
+    bool picked = false;
+    while (!picked) {
+        const uint64 target = picking_.AppliedResults() + 1;
+        interaction_->OnClick(request);
+        while (picking_.AppliedResults() < target) {
+            if (deadline.Passed() || !context.drawFrames.Execute()) {
+                return false;
+            }
+        }
+
+        picked = selection.Count() == 1 && selection.Contains(wanted);
+        if (!picked && deadline.Passed()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool LevelViewportPanel::CheckPicking(const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
@@ -114,12 +144,7 @@ bool LevelViewportPanel::CheckPicking(const PanelSelfCheckContext& context) noex
            "clicking an empty spot clears the selection and its outline");
 
     // 메시가 아직 올라오지 않았으면 결과가 빈 곳이다 — 그려질 때까지 다시 누른다.
-    bool answered = click(center, deadline);
-    while (answered && !cubeSelected() && !deadline.Passed()) {
-        answered = click(center, deadline);
-    }
-
-    expect(answered && cubeSelected(), "clicking the cube in the viewport selects it");
+    expect(ClickUntilPicked(context, center, cube), "clicking the cube in the viewport selects it");
     expect(outline_.Marked().Size() == 1, "the selected cube is marked for the outline");
     if (context.capture.IsBound()) {
         expect(context.capture.Execute(PickCheckCaptureFileName),
@@ -193,17 +218,10 @@ bool LevelViewportPanel::CheckPicking(const PanelSelfCheckContext& context) noex
     }
 
     const ObjectHandle light = selection.Elements()[0];
-    const auto lightSelected = [&selection, light]() noexcept {
-        return selection.Count() == 1 && selection.Contains(light);
-    };
     expect(click(empty, deadline) && selection.Count() == 0,
            "clicking an empty spot clears the point light selection");
-    answered = click(center, deadline);
-    while (answered && !lightSelected() && !deadline.Passed()) {
-        answered = click(center, deadline);
-    }
-
-    expect(answered && lightSelected(), "clicking the point light icon selects the light");
+    expect(ClickUntilPicked(context, center, light),
+           "clicking the point light icon selects the light");
     if (context.capture.IsBound()) {
         expect(context.capture.Execute(PickCheckIconCaptureFileName),
                "the picked point light icon is captured");

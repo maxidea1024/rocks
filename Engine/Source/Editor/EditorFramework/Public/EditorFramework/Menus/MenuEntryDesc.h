@@ -49,6 +49,8 @@ struct MenuEntryDesc {
     // 툴바 칸 스타일 이름이다(Docs/Design/RocksStrata 44.4.1 1 — UE FToolMenuEntry::
     // StyleNameOverride). 비면 툴바 스타일이고 메뉴 채우기는 무시한다. 등록부가 복제해 쥔다.
     StringView styleName{};
+    // SubMenu의 툴바 콤보가 아래 화살표를 보이는가다(Docs/Design/RocksStrata 44.4.5절).
+    bool downArrow = true;
     // SubMenu를 툴바에서 바로 앞 단추의 선택지 콤보로 그린다(Docs/Design/RocksStrata 44.4.1 1 — UE
     // InitComboButton의 bSimpleComboBox). 툴바에는 앞 단추에 맞닿은 세로 말줄임만 보이고, label은
     // 접근 이름과 넘침 메뉴의 하위 메뉴 이름이다. icon은 쓰지 않는다. Slim 툴바 전용이고, 메뉴

@@ -115,14 +115,16 @@ Result<void> ClothListRow::BuildColumns() noexcept {
         ready = TryAddChild(target.Value());
     }
 
+    if (ready) {
+        ready = ui::EnableEllipsis(*target.Value(), allocator_, list_.Shaper(), ui::NormalFontSize);
+    }
+
     if (!ready) {
         return ready;
     }
 
     check_ = check.Value();
     target_ = target.Value();
-    target_->SetVisibility(ui::Visibility::HitTestInvisible);
-    target_->SetClipping(ui::ElementClipping::OnDemand);
     return Result<void>::Success();
 }
 

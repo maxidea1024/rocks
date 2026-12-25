@@ -164,9 +164,8 @@ struct TextureScene : Scene {
 
 ui::ComboButton* TexturesOf(const SharedPtr<ui::Element>& value) noexcept {
     ui::Element* content = value ? value->ChildAt(EntryContentChild) : nullptr;
-    ui::Element* line = content != nullptr ? content->ChildAt(SlotLineChild) : nullptr;
-    return line != nullptr ? ui::ElementCast<ui::ComboButton>(line->ChildAt(TexturesChild))
-                           : nullptr;
+    return content != nullptr ? ui::ElementCast<ui::ComboButton>(content->ChildAt(TexturesChild))
+                              : nullptr;
 }
 
 } // namespace

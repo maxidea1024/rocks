@@ -791,6 +791,24 @@ TEST(ToolElements_PropertyGridShowsCategoriesAdvancedRowsAndArrays) {
     CHECK(grid.SetAdvancedExpanded(TransformKey | PropertyGridAdvancedKeyBit, true).Error() ==
           ErrorCode::NotFound);
 
+    // 고급 행의 화살표와 이름은 범주 행과 왼쪽이 같다.
+    {
+        const auto partLeft = [&](uint64 key, usize part) noexcept {
+            const Element* row = grid.RowElement(key);
+            const Element* stack =
+                row != nullptr && row->ChildCount() != 0 ? row->ChildAt(0) : nullptr;
+            return stack != nullptr && part < stack->ChildCount()
+                       ? stack->ChildAt(part)->GetGeometry().render.Apply({}).x
+                       : -1.0f;
+        };
+        constexpr usize ArrowPart = 0;
+        constexpr usize NamePart = 1;
+        const uint64 advanced = TransformKey | PropertyGridAdvancedKeyBit;
+        CHECK(partLeft(TransformKey, ArrowPart) >= 0.0f);
+        CHECK(partLeft(advanced, ArrowPart) == partLeft(TransformKey, ArrowPart));
+        CHECK(partLeft(advanced, NamePart) == partLeft(TransformKey, NamePart));
+    }
+
     // 고급 펼침 행을 누르면 고급 항목이 나오고 원본에 알린다.
     bench.source.expansions.Clear();
     bench.Click(bench.RowCenter(TransformKey | PropertyGridAdvancedKeyBit));

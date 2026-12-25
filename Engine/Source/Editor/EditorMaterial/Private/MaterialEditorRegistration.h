@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Preview/MaterialEditorPreferences.h"
+
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/AssetCreateArgs.h>
@@ -11,8 +13,10 @@
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
 #include <EditorBackend/AssetEditing/AssetPreSaveHook.h>
+#include <MaterialCompiler/MaterialTranslationTarget.h>
 #include <Object/AssetId.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -27,7 +31,10 @@ class AssetKindRegistry;
 class EditorNotifications;
 class GraphVisualRegistry;
 class MaterialEditorWindow;
+class MenuFillContext;
 class ShellExtensions;
+class ShellHostProfile;
+struct PanelSelfCheckContext;
 
 // 편집기 catalog의 deleter다(allocator에 직접 할당한다 — 그래프 세션을 닫지 못하면 Release로
 // 소유를 놓아 등록부를 남길 수 있게, Docs/Design/MaterialEditor 5.8절 ME1c 세부 8).
@@ -102,13 +109,23 @@ private:
     // 만들기 실패 알림을 띄운다(알림 서비스가 없으면 아무것도 하지 않는다 — 로그는 부르는 쪽).
     void NotifyCreateFailed(ErrorCode error) noexcept;
     // self-test 내용 검사다(content가 이 등록이 만든 창 내용이면 그 창 검사 — 아니면 Error와 거짓).
-    bool SelfCheck(ui::Element& content) noexcept;
-    // 명령 셋을 정의하고 셸에 올린다(ME1c2 세부 2 — 부모 GraphEditor 셋).
+    bool SelfCheck(ui::Element& content, const PanelSelfCheckContext& context) noexcept;
+    // 명령 셋을 정의하고 셸에 올린다(ME1c2 세부 2 — 부모 GraphEditor 셋, 노드 키 셋은 부모 없음).
     Result<void> RegisterCommands(const Shell& shell, const ModuleLease& lease) noexcept;
+    // 셸 프레임마다 열린 창을 갱신한다(Docs/Design/MaterialEditor 11.2절 MES2).
+    void Tick() noexcept;
+    bool NeedsFrames() const noexcept;
+    // 진단이 쓸 번역 대상을 읽는다(11.2절 MES1). 읽지 못하면 비었다(Error 로그).
+    Optional<material::MaterialTranslationTarget> ReadTarget(ShellHostProfile* host) noexcept;
     // 셋 등록을 놓고 부모를 끊는다(Release·등록 실패 되감기 — 셋 정의는 남는다).
     void ReleaseCommands() noexcept;
     // 편집기 툴바 묶음 둘과 연결선 하위 메뉴를 더한다(ME1c2 세부 7).
     Result<void> RegisterToolBar(const Shell& shell, const ModuleLease& lease) noexcept;
+    // 미리보기 툴바(AssetEditor.PreviewToolbar)의 View 묶음 앞에 도형 묶음을 더한다(6.3절 6).
+    Result<void> RegisterPreviewToolBar(const Shell& shell, const MenuOwnerToken& owner) noexcept;
+    // 문맥의 viewport가 이 등록이 만든 창의 것이면 도형 콤보를 채운다(다른 편집기면 빈 묶음).
+    Result<void> FillPreviewToolBar(ui::ToolBarBuilder& bar,
+                                    const MenuFillContext& context) noexcept;
     // 첫 창이나 첫 만들기에서 편집기 catalog를 만든다(names는 에셋 Registry의 Name pool — 그래프
     // 세션 Open이 같은 pool을 요구한다). 오류: names null NotReady, catalog·색 테이블의 오류.
     Result<void> EnsureCatalog(NamePool* names) noexcept;
@@ -118,10 +135,14 @@ private:
     ShellExtensions* extensions_ = nullptr;
     EditorCommands* commands_ = nullptr;
     EditorNotifications* notifications_ = nullptr;
+    // 미리보기 사용자 설정이다(창들이 나눠 쓴다 — 등록 토큰보다 먼저 선언해 창보다 오래 산다).
+    MaterialEditorPreferences preferences_;
     // 명령 셋 정의다(첫 Register가 만든다 — 다시 시작하면 같은 정의를 올린다, ME1c2 세부 2). 열린
     // 창 명령 목록이 공유 소유로 쥔다(목록은 셋을 참조로 쥐고, host 메뉴 문맥이 창이 닫힐 때까지
     // 목록을 쥔다 — 이 등록이 먼저 부서져도 셋은 남는다).
     SharedPtr<ui::CommandSet> commandSet_;
+    // 키로 노드를 만드는 셋이다(9.2절 MEN4 — 수명은 commandSet_과 같다).
+    SharedPtr<ui::CommandSet> nodeCommandSet_;
     // 편집기 catalog는 등록 토큰보다 먼저 선언된다(토큰을 먼저 놓아 창 내용이 catalog를 놓은 뒤
     // 부서진다).
     UniquePtr<MaterialCookCatalog, MaterialEditorCatalogDeleter> catalog_;
@@ -133,7 +154,10 @@ private:
     AssetKindToken kind_;
     ShellExtensionToken editor_;
     ShellExtensionToken preSave_;
+    ShellExtensionToken thumbnail_;
+    ShellExtensionToken frame_;
     CommandSetToken commandsToken_;
+    CommandSetToken nodeCommandsToken_;
     MenuOwnerToken menuOwner_;
 };
 

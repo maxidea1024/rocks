@@ -195,6 +195,17 @@ TEST(EnginePlume_EffectObjectLoadFlow) {
     }));
     CHECK(StoreObject(fixture, component, ObjectMeshName) == ObjectLoadedA);
 
+    // 에디터가 에셋을 저장해 새 판이 왔다. 끝난 자리도 새 객체로 바뀐다.
+    const ObjectHandle refreshed = scene.mesh;
+    REQUIRE(fixture.On(component, [&](EffectComponent& effect) noexcept {
+        CHECK(effect.ApplyLoadedObject(ObjectFirst, assetB, refreshed, ErrorCode::None, true)
+                  .Error() == ErrorCode::InvalidArgument);
+        REQUIRE(effect.ApplyLoadedObject(ObjectFirst, assetA, refreshed, ErrorCode::None, true));
+        CHECK(effect.ObjectLoadState(ObjectFirst) == EffectObjectLoad::Ready);
+        CHECK(effect.GetObject("Mesh").Value() == refreshed);
+    }));
+    CHECK(StoreObject(fixture, component, ObjectMeshName) == refreshed);
+
     REQUIRE(fixture.On(component, [&](EffectComponent& effect) noexcept {
         REQUIRE(effect.SetStaticMesh("Mesh", SoftRefTo<StaticMesh>(allocator, ObjectAssetLowB)));
         CHECK(effect.ParameterOverrideObjects().Size() == 1);

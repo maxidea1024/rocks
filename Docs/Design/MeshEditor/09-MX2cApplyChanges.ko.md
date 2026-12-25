@@ -175,6 +175,6 @@
   - 치던 칸: 실행 취소·다시 짓기·LOD 수 바뀜 뒤 초점을 잃어도 옛 값이 모이지 않음.
   - `buildScale` 0 거부, Polyte 켜면 `removeDegenerates` 꺼짐, 읽기 전용이면 모두 꺼짐, 창을 닫은 뒤 부르면 아무 일 없음.
   - Remove LOD(MX2c3): 행은 LOD 1부터 맨 끝, 스킨 메시에는 없음, 물음 글·No·Yes, 제목, 실행 취소·다시 하기(섹션 정보 포함), LOD 0과 없는 번호 거부, 묻는 동안 문서가 바뀌거나 읽기 전용이 됨, Release 뒤 답, 모은 값 버림, LOD 체크 옮기기, 옛 단추, 물음 창.
-- **닫기 물음**(MX2c2): 셸 쪽 시험은 RocksStrata 33.15절 6이다. 메시 편집기 쪽은 모은 값이 없거나 읽기 전용이면 `hasUnapplied`가 거짓, Yes → 적용과 참, Yes인데 적용 실패 → 거짓과 모은 값 유지, No → 참과 모은 값 유지, Cancel → 거짓, 물음 중 두 번째 호출은 Busy, 물음 중 `Release` → 답 없음이다.
+- **닫기 물음**(MX2c2): 셸 쪽 시험은 RocksStrata 33.15절 7이다. 메시 편집기 쪽은 모은 값이 없거나 읽기 전용이면 `hasUnapplied`가 거짓, Yes → 적용과 참, Yes인데 적용 실패 → 거짓과 모은 값 유지, No → 참과 모은 값 유지, Cancel → 거짓, 물음 중 두 번째 호출은 Busy, 물음 중 `Release` → 답 없음이다.
 - **bulk**(MX2c3): 지우기 → 저장 → 실행 취소 → 원본 읽기 → 저장 → 다시 열기. 두 번 저장한 뒤 실행 취소, 저장 뒤 다시 하기, 임포트 → 실행 취소 → 저장 → 다시 하기, 다른 패키지 저장, 기록이 비거나 밀려나면 놓음. 실행 취소 기록이 없으면 지금처럼 빠짐. `sourceLods` 길이 실행 취소가 bulk 참조까지 되돌리는지도 본다.
 - **self-test**: 정적 메시 창 내용 검사가 빈 메시에 원본 LOD를 하나 넣고, 펼친 Build Settings를 `StaticMeshBuildSettings.ppm`에 쓴 뒤 설정 하나를 모아 둔다. 셸 검사가 이어서 끝내기 물음(`MeshCloseQuestion.ppm`)의 Cancel, No → Save Content → Don't Save, 창 닫기 요청의 Yes를 본다. LOD Settings 범주와 두 캡처는 사람이 하듯 직접 본다.

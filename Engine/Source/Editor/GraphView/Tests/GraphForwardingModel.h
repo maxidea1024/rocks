@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Delegate.h>
 #include <GraphView/GraphMutatorModel.h>
 #include <GraphView/GraphViewModel.h>
 #include <GraphView/GraphViewModelListener.h>
@@ -33,6 +34,10 @@ public:
     }
 
     Result<GraphViewRead> Read() noexcept override {
+        if (failReads) {
+            return Result<GraphViewRead>::Failure(ErrorCode::NotReady);
+        }
+
         return inner_->Read();
     }
 
@@ -50,12 +55,18 @@ public:
 
     GraphEditResult BeginInteraction(const Text& title,
                                      GraphInteractionOwner owner) noexcept override {
+        lastTitle.Clear();
+        (void)lastTitle.TryAppend(title.SourcePattern());
         return inner_->BeginInteraction(title, owner);
     }
 
     GraphEditResult
     UpdateInteraction(GraphInteractionOwner owner,
                       const nodegraph::GraphCommandList& commands) noexcept override {
+        if (refuseUpdates) {
+            return RejectedResult(CommandIssue::NotPermitted);
+        }
+
         return inner_->UpdateInteraction(owner, commands);
     }
 
@@ -65,7 +76,9 @@ public:
             return RejectedResult(CommandIssue::NotPermitted);
         }
 
-        return inner_->CommitInteraction(owner);
+        const GraphEditResult result = inner_->CommitInteraction(owner);
+        onCommit.ExecuteIfBound();
+        return result;
     }
 
     GraphEditResult CancelInteraction(GraphInteractionOwner owner) noexcept override {
@@ -108,9 +121,15 @@ public:
         NotifyClosed();
     }
 
+    // 읽기가 실패한다(다시 읽을 수 있을 때 화면이 따라잡는지 보는 시험).
+    bool failReads = false;
     // commit을 거부한다(bracket은 열어 둔다).
     bool refuseCommits = false;
+    // 참이면 UpdateInteraction이 NotPermitted 거부다.
+    bool refuseUpdates = false;
     uint32 commits = 0;
+    // commit이 끝난 직후 부른다(통지 안에서 화면을 바꾸는 호스트 대역).
+    Delegate<void()> onCommit;
     // Execute를 거부한다(NotPermitted — 노드 생성 메뉴 실행 실패 시험).
     bool refuseExecutes = false;
     uint32 executes = 0;

@@ -98,6 +98,20 @@ constexpr shader::ShaderTypeDesc TextureInspector2DArrayIntDesc =
 constexpr shader::ShaderTypeDesc TextureInspectorVolumeIntDesc =
     MakeTextureInspector(TextureInspectorVolumeIntPixelType, "TextureInspectorVolumeIntPixel");
 
+// TexturePreviewBackgroundConstants의 생성 표다.
+constexpr shader::ShaderParameterLayout TexturePreviewBackgroundLayouts[] = {
+    shader::ShaderParameterLayoutOf<TexturePreviewBackgroundConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeTexturePreviewBackground() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        TexturePreviewBackgroundPixelType, "/Engine/Private/Debug/TexturePreviewBackground.rsf",
+        "TexturePreviewBackgroundPixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = TexturePreviewBackgroundLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc TexturePreviewBackgroundDesc = MakeTexturePreviewBackground();
+
 // --- SL1 유틸리티(Docs/Design/EngineShaders 14.4절, RenderBase/UtilityShaderTypes.h) ---
 
 // storage image 형식 퍼뮤테이션 이름이다(StorageImageFormat 순서).
@@ -295,6 +309,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&FullscreenTriangleVertexDesc
                                                    &TextureInspector2DIntDesc,
                                                    &TextureInspector2DArrayIntDesc,
                                                    &TextureInspectorVolumeIntDesc,
+                                                   &TexturePreviewBackgroundDesc,
                                                    &GenerateMipsComputeDesc,
                                                    &GenerateMipsPixelDesc,
                                                    &ClearWritableComputeDesc,

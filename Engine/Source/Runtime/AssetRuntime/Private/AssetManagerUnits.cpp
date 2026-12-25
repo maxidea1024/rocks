@@ -548,6 +548,11 @@ uint64 AssetManager::Impl::LoaderHolds(uint32 unit) const noexcept {
     uint64 holds = 0;
     for (uint32 member = units[unit].firstPackage; member != ManagerNoIndex;
          member = packages[member].nextInUnit) {
+        // 지난 판은 로더 공개에서 빠졌다 — 같은 id의 보유는 새 판의 것이다.
+        if (packages[member].superseded) {
+            continue;
+        }
+
         auto held = loader->PublishedHolds(packages[member].asset);
         holds += held ? held.Value() : 0;
     }
@@ -589,10 +594,19 @@ uint32 AssetManager::Impl::ProcessClosing(uint32 maxDiscards) noexcept {
             ++discarded;
             packages[unit.firstPackage].discarded = true;
             scratchAssets.Clear();
+            const bool isObserved = discardObserverCount != 0;
             for (uint32 member = unit.firstPackage; member != ManagerNoIndex;
                  member = packages[member].nextInUnit) {
-                (void)scratchAssets.TryPushBack(packages[member].asset);
-                entryPackage[packages[member].entry] = ManagerNoIndex;
+                const ManagerPackage& package = packages[member];
+                if (isObserved) {
+                    (void)discardedAssets.TryPushBack(package.asset);
+                }
+
+                // 지난 판은 이미 퇴출했다(그 칸은 새 판의 것이다 — AS 22.9절).
+                if (!package.superseded) {
+                    (void)scratchAssets.TryPushBack(package.asset);
+                    entryPackage[package.entry] = ManagerNoIndex;
+                }
             }
 
             if (!loader->RetirePublished(scratchAssets.View())) {
@@ -601,11 +615,7 @@ uint32 AssetManager::Impl::ProcessClosing(uint32 maxDiscards) noexcept {
 
             // Discard 통지(11.7절 15)는 단위 표를 다 돈 뒤 NotifyDiscards가 한다(용량은 Pump가
             // 패키지·단위 표 크기로 잡았다).
-            if (discardObserverCount != 0) {
-                for (const AssetId asset : scratchAssets) {
-                    (void)discardedAssets.TryPushBack(asset);
-                }
-
+            if (isObserved) {
                 (void)discardedUnitEnds.TryPushBack(static_cast<uint32>(discardedAssets.Size()));
             }
 
@@ -665,6 +675,14 @@ void AssetManager::Impl::EndUnit(uint32 index) noexcept {
     while (member != ManagerNoIndex) {
         const uint32 next = packages[member].nextInUnit;
         (void)packageOf.Erase(packages[member].handle);
+        if (const ManagerSupersededFiles* old = supersededFiles.Find(member)) {
+            const ContentHash cookKey = old->cookKey;
+            (void)supersededFiles.Erase(member);
+            inCallback = true;
+            preparer->ReleaseSuperseded(packages[member].asset, cookKey);
+            inCallback = false;
+        }
+
         packages[member] = ManagerPackage{};
         packages[member].nextFree = freePackage;
         freePackage = member;

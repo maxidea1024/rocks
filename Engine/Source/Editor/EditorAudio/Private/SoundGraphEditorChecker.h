@@ -1,7 +1,6 @@
 #pragma once
 
-#include "EditorPackageStamp.h"
-
+#include <AssetDatabase/EditorPackageStamp.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>

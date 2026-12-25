@@ -79,6 +79,10 @@ public:
         return edgeCount_;
     }
 
+    usize CommentCount() const noexcept {
+        return commentCount_;
+    }
+
     // 갤러리가 처음 선택해 보이는 노드다(Multiply — 선택 그림 표본).
     Guid SelectedNode() const noexcept;
     // 갤러리 self-test가 핀 문맥 메뉴를 여는 핀이다(ConstantB Value 출력 — 연결 셋).
@@ -134,6 +138,7 @@ private:
     UniquePtr<nodegraph::GraphTextContext> text_;
     usize nodeCount_ = 0;
     usize edgeCount_ = 0;
+    usize commentCount_ = 0;
     bool initialized_ = false;
 };
 

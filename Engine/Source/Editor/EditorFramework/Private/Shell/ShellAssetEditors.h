@@ -49,17 +49,22 @@ class UiWindowSet;
 
 namespace rocks::editor {
 
+class AssetThumbnailService;
 class AssetDocument;
 class AssetKindRegistry;
 class MenuRegistry;
 class PanelRegistry;
 class ShellAssetBrowsing;
 class ShellAssetEditing;
+class ShellAssetEvents;
+class ShellAppliedEdits;
+class ShellHostProfile;
+class ShellConsole;
 class ShellExtensions;
 class ShellProgress;
 
 // 기본 공장 창 크기다(논리 픽셀 — Details 하나라 세로로 길다, Strata 33.10절 4).
-inline constexpr uint32 GenericAssetEditorWidth = 480;
+inline constexpr uint32 GenericAssetEditorWidth = 760;
 inline constexpr uint32 GenericAssetEditorHeight = 640;
 
 // 공개 에셋 편집기 host다(Docs/Design/MaterialEditor 5.7절 ME1b2 — UE FAssetEditorToolkit·
@@ -111,13 +116,39 @@ public:
     ShellAssetEditors(Allocator& allocator, ShellAssetEditing& editing, ShellExtensions& extensions,
                       MenuRegistry& menus, const PanelLabelFactory& makeLabel,
                       const ui::CommandSet& generic, const ui::CommandSet& assetEditor,
-                      const ui::BindingManager& bindings, SharedPtr<ui::TextShaper> shaper,
+                      ui::BindingManager& bindings, SharedPtr<ui::TextShaper> shaper,
                       ShellAssetBrowsing* browsing, bool hidden,
                       const AssetEditorPreviewArgs& preview = {}) noexcept;
     ~ShellAssetEditors() noexcept override;
 
     ShellAssetEditors(const ShellAssetEditors&) = delete;
     ShellAssetEditors& operator=(const ShellAssetEditors&) = delete;
+
+    // 창 내용의 에셋 칸이 쓰는 썸네일이다(이 객체보다 오래 산다). 창을 열기 전에 준다.
+    void SetThumbnails(AssetThumbnailService* thumbnails) noexcept {
+        thumbnails_ = thumbnails;
+    }
+
+    // 건 썸네일 서비스다(없으면 null).
+    AssetThumbnailService* Thumbnails() const noexcept {
+        return thumbnails_;
+    }
+
+    // 창 내용이 구독할 에셋 색인 알림이다(이 객체보다 오래 산다). 창을 열기 전에 준다.
+    void SetAssetEvents(ShellAssetEvents* events) noexcept {
+        assetEvents_ = events;
+    }
+
+    // 창 내용이 번역 대상을 고를 때 읽는 호스트 프로필이다(이 객체보다 오래 산다). 창을 열기 전에
+    // 준다.
+    void SetHostProfile(ShellHostProfile* profile) noexcept {
+        hostProfile_ = profile;
+    }
+
+    // 적용해야 레벨에 보이는 편집기가 쓰는 서비스다(이 객체보다 오래 산다). 창을 열기 전에 준다.
+    void SetAppliedEdits(ShellAppliedEdits* edits) noexcept {
+        appliedEdits_ = edits;
+    }
 
     // OS 창 공장을 바꾼다(Attach 전 — 비우면 platform::Window::Create).
     void SetWindowMaker(WindowMaker&& maker) noexcept {
@@ -147,6 +178,8 @@ public:
         ShellProgress* progress = nullptr;
         PanelRegistry* panels = nullptr;
         const ui::CommandSet* mainFrame = nullptr;
+        // 상태 표시줄 콘솔이다(null이면 창에 콘솔 입력이 없다 — RocksStrata 44.4.3 2).
+        ShellConsole* console = nullptr;
     };
 
     // 창 집합·owner 주 창·대화상자 기준(주 창 내용)·창 틀 재료를 달고 대체 여는 쪽을 건다. 상태
@@ -251,6 +284,12 @@ private:
             closing = true;
         }
 
+        void RequestToolBarRebuild() noexcept override {
+            if (toolBarRow) {
+                toolBarRow->RequestRebuild();
+            }
+        }
+
         void ShowError(const Text& errorTitle, const Text& message) noexcept override;
         void Notify(ui::NotificationInfo&& notice, bool showLog) noexcept override;
 
@@ -316,7 +355,7 @@ private:
 
     void OnDocumentClosing(AssetDocument& document) noexcept override;
     void OnAssetDetailsReleasing() noexcept override;
-    void OnAssetEditorReleasing(TypeId type) noexcept override;
+    void OnAssetEditorReleasing(Span<const TypeId> types) noexcept override;
 
     // 창을 만들어 entry를 채운다(Open 몫).
     Result<void> OpenNew(AssetId id) noexcept;
@@ -380,7 +419,10 @@ private:
     void SyncTitle(Entry& entry) noexcept;
     void Step(AssetId id, bool undo) noexcept;
     bool CanStep(AssetId id, bool undo) const noexcept;
+    // id 창의 Save다. 내용이 저장을 물으면 참을 답한 뒤 저장한다.
     void Save(AssetId id) noexcept;
+    void AnswerSave(uint64 ticket, bool save) noexcept;
+    void SaveNow(AssetId id) noexcept;
     bool CanSave(AssetId id) const noexcept;
     void FindInAssetBrowser(AssetId id) noexcept;
     bool CanFindInAssetBrowser(AssetId id) const noexcept;
@@ -395,9 +437,13 @@ private:
     const PanelLabelFactory& makeLabel_;
     const ui::CommandSet& generic_;
     const ui::CommandSet& assetEditor_;
-    const ui::BindingManager& bindings_;
+    ui::BindingManager& bindings_;
     SharedPtr<ui::TextShaper> shaper_;
     ShellAssetBrowsing* browsing_ = nullptr;
+    AssetThumbnailService* thumbnails_ = nullptr;
+    ShellAssetEvents* assetEvents_ = nullptr;
+    ShellHostProfile* hostProfile_ = nullptr;
+    ShellAppliedEdits* appliedEdits_ = nullptr;
     AssetEditorPreviewArgs preview_{};
     WindowMaker makeWindow_;
     // 공통 메뉴 소유자다(RegisterMenus).
@@ -421,6 +467,9 @@ private:
     // 닫기 물음의 답을 기다리는 창과 물음 번호다(늦게 온 옛 답을 가린다).
     Entry* asking_ = nullptr;
     uint64 askTicket_ = 0;
+    // 저장 물음의 답을 기다리는 창과 물음 번호다.
+    Entry* askingSave_ = nullptr;
+    uint64 saveTicket_ = 0;
     // 끝내기 사슬이다(열림, 다음 할 일, 번호).
     bool chainOpen_ = false;
     Continuation chainNext_;

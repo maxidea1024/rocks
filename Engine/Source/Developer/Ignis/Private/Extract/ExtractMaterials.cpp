@@ -13,6 +13,7 @@
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
 #include <MaterialCompiler/MaterialTranslator.h>
 #include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialCook/MaterialCookFormats.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookReference.h>
 #include <MaterialCook/MaterialCookTarget.h>
@@ -112,39 +113,16 @@ Result<void> CollectMaterials(ExtractState& state) noexcept {
     return Result<void>::Success();
 }
 
-// 호스트 에디터 프로필의 첫 backend 첫 형식 사실이다(IGD42). 없으면 null이다.
-const shader::ShaderFormatFacts* HostFormatFacts(const ExtractState& state) noexcept {
-    if (ShaderCookBackendCount(state.profile) == 0) {
-        return nullptr;
-    }
-
-    const ShaderFormatList* list =
-        state.profile.shaderFormats.Find(ShaderCookBackendAt(state.profile, 0));
-    if (list == nullptr || list->formats.IsEmpty()) {
-        return nullptr;
-    }
-
-    for (const shader::ShaderFormatFacts& facts : state.formats) {
-        if (facts.FormatId() == list->formats[0].View()) {
-            return &facts;
-        }
-    }
-
-    return nullptr;
-}
-
-// 굽기 번역 대상이다: 품질 None, 프로젝트 셰이더 설정은 쿠킹과 같이 프로필에서. lightBake는
+// 굽기 번역 대상이다: 품질 None, 프로젝트 셰이더 설정은 쿠킹과 같이 프로필에서. 표면 값만 읽으므로
+// 다층 표면을 화소에 담는 방식(렌더 경로 DeferredLayered)은 쓰지 않는다. lightBake는
 // 표면만 참이다. 구름과 하늘에 찍는 sky 재질은 보이는 그대로 찍으므로 보통 셰이더의 갈래를
 // 쓴다(14.13.3·14.14.4절).
 material::MaterialTranslationTarget BakeTarget(const ExtractState& state,
                                                const shader::ShaderFormatFacts& facts,
                                                BakeMaterialUse use) noexcept {
     material::MaterialTranslationTarget target =
-        MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, facts);
-    target.clearCoatBottomNormal = state.profile.shaderSettings.clearCoatBottomNormal;
-    target.irisNormal = state.profile.shaderSettings.irisNormal;
-    target.forwardScreenSpaceReflections =
-        state.profile.shaderSettings.forwardScreenSpaceReflections;
+        MakeMaterialCookTarget(material::MaterialQualityLevel::None, facts,
+                               state.profile.shaderSettings, shader::ShaderRenderPathForwardPlus);
     target.lightBake = use == BakeMaterialUse::Surface;
     return target;
 }
@@ -511,7 +489,7 @@ Result<void> ResolveMaterials(ExtractState& state) noexcept {
     }
 
     // 형식 사실이 없으면 어느 조합도 번역하지 않는다(조합과 무관한 진단 하나 — 14.9.8절).
-    const shader::ShaderFormatFacts* facts = extract_materials::HostFormatFacts(state);
+    const shader::ShaderFormatFacts* facts = FindHostMaterialFormat(state.profile, state.formats);
     if (facts == nullptr) {
         return AddDiagnostic(state, IgnisDiagnosticCode::MaterialTranslationFailed,
                              IgnisDiagnosticSeverity::Error, ObjectHandle{}, LightBakeKey{},

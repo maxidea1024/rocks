@@ -15,6 +15,7 @@
 #include <AssetRuntime/PackageWriter.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ConstructionContext.h>
 #include <Object/ObjectRegistry.h>
@@ -538,6 +539,19 @@ public:
                            Array<EditorWarning>* warnings = nullptr,
                            AssetDiagnostic* failure = nullptr) noexcept;
 
+    // 열린 패키지 id의 지금 내용을 다른 에셋 id alias로 쓴다(AssetSystem 22.10절 EPS19 — 편집기
+    // 미리 보기). 쓰기는 WriteCopy와 같고, 내용은 에셋 복제와 같다(writer duplicateId — 자기를
+    // 가리키는 Soft 참조가 alias가 되고 문구 id를 alias에서 만든다). 임포트 기록은 쓰지 않는다.
+    // 내용이 같으면 사본도 같은 byte다. alias가 색인에 있는지는 보지 않는다. 오류: alias가
+    // null이거나 id와 같음 InvalidArgument, 나머지는 WriteCopy와 같다.
+    //
+    // 사용 예:
+    //   (void)set.WriteAliasCopy(material, preview, previewPath.View());
+    //   (void)source.SetPreviewCopy(preview, material, previewPath.View());
+    Result<void> WriteAliasCopy(AssetId id, AssetId alias, StringView absolutePath,
+                                Array<EditorWarning>* warnings = nullptr,
+                                AssetDiagnostic* failure = nullptr) noexcept;
+
     // 사본 파일 copyPath(WriteCopy가 쓴 것)의 내용으로 id 패키지를 연다(19.9절 7 — 자동 저장 복구).
     // original은 자동 저장 때의 원래 파일 지문이다(null = 그때 새 패키지). 색인에 id가 있고 그 파일
     // 지문이 *original과 같으면 그 파일에 이어 연다(파일 이름·마운트·지문은 원래 파일). original이
@@ -736,6 +750,17 @@ public:
     // 메모리 bulk는 동작이 같다).
     Result<void> DetachUnder(AssetMount mount, StringView fromFile,
                              AssetDiagnostic* failure = nullptr) noexcept;
+
+    // 집합 밖에서 패키지 파일을 읽는 쪽(ReadPackageBulkFile을 부르는 워커)을 멈출 함수를 건다(비면
+    // 뗀다). DetachUnder가 먼저 부른다. Windows는 안의 파일이 하나라도 열려 있으면 폴더의 이름을
+    // 바꾸지 못하기 때문이다. 받는 쪽은 돌아가기 전에 연 파일을 모두 닫는다. 하나만 건다(덮어쓴다).
+    // 거는 쪽이 자기 수명이 끝나기 전에 뗀다.
+    //
+    // 사용 예:
+    //   set.SetOutsideReadStop(Delegate<void()>::CreateLambda([this]() noexcept { StopWork(); }));
+    void SetOutsideReadStop(Delegate<void()>&& stop) noexcept {
+        outsideReadStop_ = Move(stop);
+    }
 
     // `/Engine` 쓰기 구간을 연다·닫는다(4.7절 5 "EC1b 구현 세부" 1). 바깥 구간이 엔진 쓰기 잠금을
     // 잡고(config.engineWriteWaitMilliseconds 대기 — 못 잡으면 Busy) 안쪽은 깊이만 센다. 엔진 전용
@@ -1027,6 +1052,10 @@ private:
                                  Span<const PackageDependencyEntry> importOwner,
                                  Span<const uint8> importRecord, SavePlan& plan,
                                  AssetDiagnostic& diagnostic) noexcept;
+    // WriteCopy·WriteAliasCopy의 본문이다(alias가 null이면 같은 id 사본).
+    Result<void> WriteCopyAs(AssetId id, AssetId alias, StringView absolutePath,
+                             EditorCopyFields* fields, Array<EditorWarning>* warnings,
+                             AssetDiagnostic* failure) noexcept;
     // 저장·사본 공용 쓰기 옵션(종류·codec·엔진 버전·bulk source·Tags·추가 의존·ImportRecord)을
     // 채운다.
     void FillWriteOptions(const EditorPackageInfo& info, const SavePlan& plan,
@@ -1065,6 +1094,8 @@ private:
     bool creating_ = false;
     // 공개 닫기의 guard다(SetCloseGuard — 없으면 null).
     EditorPackageCloseGuard* closeGuard_ = nullptr;
+    // 파일을 옮기기 전에 집합 밖의 읽기를 멈춘다(SetOutsideReadStop — 없으면 빈다).
+    Delegate<void()> outsideReadStop_;
     // 저장이 실행 취소 기록을 물을 곳이다(SetUndoRetention — 없으면 null).
     const EditorPackageUndoRetention* undoRetention_ = nullptr;
 };

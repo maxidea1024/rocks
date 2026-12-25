@@ -42,6 +42,8 @@ constexpr TextLiteral TextUnlinkToolTip =
     Loc("Inspector.Text.UnlinkToolTip",
         "Turns the code text into an asset text with the same source, so the source can be edited");
 constexpr TextLiteral TextInlineHeading = Loc("Inspector.Text.InlineText", "Inline Text");
+// 코드 문구를 쓰지 않는 값의 콤보 글이다.
+constexpr TextLiteral TextNoCodeSelected = Loc("Inspector.Text.NoCodeSelected", "None");
 constexpr TextLiteral TextSourceLabel = Loc("Inspector.Text.Source", "Source");
 constexpr TextLiteral TextShownLabel = Loc("Inspector.Text.Shown", "Shown");
 
@@ -212,7 +214,8 @@ Result<SharedPtr<ui::Element>> InspectorTextOptions::MakeMenu() noexcept {
                      if (const SharedPtr<ui::MenuContext> open = weakMenu.Lock()) {
                          open->CloseAll();
                      }
-                 })});
+                 }),
+             .emptyText = Text(TextNoCodeSelected)});
         if (!made) {
             return Result<SharedPtr<ui::Element>>::Failure(made.Error());
         }

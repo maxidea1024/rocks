@@ -1,6 +1,7 @@
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Shell/ShellStartupLevel.h"
 
+#include <Base/Compiler.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 
 #include <Config/ConfigContext.h>

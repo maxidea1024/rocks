@@ -13,6 +13,8 @@
 //   if (SameConsultedTarget(earlier, target, value.consultedTarget)) { /* 결과 공유 */ }
 namespace rocks {
 
+struct TargetProfile;
+
 // (품질, 형식 사실)의 번역 대상이다: isMobile·isPc·isConsole = 형식 platformClasses 비트(셋이 서로
 // 독립 — MSR18), maxSamplers = limits.samplers(0이면 기본값), 프로필 기능·굽기·모바일 흉내는 UE
 // 기본값(끔)이다(프로필 필드가 생길 때까지). 프로젝트 셰이더

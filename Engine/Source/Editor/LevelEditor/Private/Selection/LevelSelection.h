@@ -13,17 +13,17 @@ class WorldDocument;
 // 레벨 선택 명령 종류다(Docs/Design/RocksStrata 36.3절 18 — UE
 // FLevelEditorCommands Select 계열).
 enum class LevelSelectionKind : uint8 {
-    // 대상 레벨 Actor 전부(UE edactSelectAll).
+    // 지금 선택 + 보이는 대상 레벨 Actor 전부(UE edactSelectAll — 숨긴 것은 새로 고르지 않는다).
     All,
     // 비운다(UE SelectNone "Unselect All").
     None,
-    // 고르지 않은 것만(UE edactSelectInvert).
+    // 고르지 않은 것만(UE edactSelectInvert — 숨긴 것의 고름은 그대로다).
     Invert,
     // 지금 선택 + 붙은 자식(UE edactSelectAllChildren(false)).
     ImmediateChildren,
     // 지금 선택 + 자손 전부(UE edactSelectAllChildren(true)).
     AllDescendants,
-    // 지금 선택 + 고른 Actor와 정확히 같은 타입(UE edactSelectOfClass — 하위 타입 제외).
+    // 지금 선택 + 고른 Actor와 정확히 같은 타입(UE edactSelectOfClass — 하위 타입·숨긴 것 제외).
     SameClass
 };
 

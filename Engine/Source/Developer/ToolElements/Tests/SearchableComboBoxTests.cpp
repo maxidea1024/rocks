@@ -1,6 +1,7 @@
 #include "ToolElementsTestShaper.h"
 
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Controls/SearchableComboBox.h>
 #include <UiFramework/Application/Application.h>
@@ -9,6 +10,7 @@
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Text/TextLabel.h>
 
 // 검색 콤보 시험이다(Docs/Design/UiToolkit 41.1절 — UE SSearchableComboBox): 펼치면 검색 상자에
 // 초점, 친 글자로 거르기(대소문자 무시), 거른 첫 항목 강조, ↓·Enter로 원본 번호 고름, 다시 펼치면
@@ -77,6 +79,33 @@ TEST(ToolElements_SearchableComboBoxTypingFiltersAndKeysChoose) {
     REQUIRE(app.UpdatePaintCache(area, 1));
     CHECK(combo.FilterText().IsEmpty() && list.IsOptionVisible(0) && list.IsOptionVisible(2));
     app.SetRoot({});
+}
+
+// 고름이 없으면 머리에 emptyText를 보이고, 고르면 항목 글자로 바뀐다(TextComboBox와 같다).
+TEST(ToolElements_SearchableComboBoxShowsEmptyTextWithoutASelection) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made =
+        SharedPtr<SearchableComboBox>::TryMake(allocator, allocator, shaper.Value(), Platform{});
+    REQUIRE(made);
+    SearchableComboBox& combo = *made.Value();
+    CHECK(combo.SetEmptyText(Invariant("Early")).Error() == ErrorCode::NotReady);
+    const StringView names[] = {"Box", "Capsule"};
+    REQUIRE(combo.Construct({.options = names, .emptyText = Invariant("Multiple Values")}));
+    const auto header = [&combo]() noexcept {
+        const auto* label = combo.Combo()->ChildCount() > 0
+                                ? ElementCast<TextLabel>(combo.Combo()->ChildAt(0))
+                                : nullptr;
+        return label != nullptr ? label->GetText() : StringView{};
+    };
+    CHECK(header() == "Multiple Values");
+    REQUIRE(combo.SetEmptyText(Invariant("English")));
+    CHECK(header() == "English");
+    REQUIRE(combo.SetOptions(names, 1));
+    CHECK(header() == "Capsule");
+    REQUIRE(combo.SetOptions(names, -1));
+    CHECK(header() == "English");
 }
 
 TEST(ToolElements_SearchableComboBoxMouseOpenFocusesSearchAndMatchesWords) {
