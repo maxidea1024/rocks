@@ -230,6 +230,60 @@ TEST(NetPartPlace_RidersWaitForWhatBlocksTheirPiece) {
     CHECK((rig.IsPiecePlaced(piece) && rig.Apply() == 1));
 }
 
+// 앞의 승객을 보내는 것이 뒤의 답을 바꾸지 않는다. 대기열의 순서와 무관하게, 옮겨질 조각의 승객은
+// 제자리에서 시작한다.
+TEST(NetPartPlace_RidersWaitWhateverTheOrder) {
+    ReplicationTypes types;
+    for (const bool blockerFirst : {false, true}) {
+        PlaceRig rig(types);
+        AddPlaced(rig, 2);
+        const uint32 missing = AddDiscarded(rig);
+        const uint32 piece = AddPlacedPiece(rig, 1, {.parent = 1, .value = 5});
+        const uint32 stuck = AddPlacedPiece(rig, 2, {.parent = 2, .value = 6});
+        const uint32 first = rig.Add();
+        const uint32 second = rig.Add();
+        const uint32 next = blockerFirst ? first : second; // stuck의 승객이고 piece가 기다린다
+        const uint32 rider = blockerFirst ? second : first;
+        rig.MovePiece(piece, {.parent = next, .value = 7});
+        rig.MovePiece(stuck, {.parent = missing, .value = 8});
+        rig.MoveTo(rider, {.parent = 1, .value = 9, .piece = piece});
+        rig.MoveTo(next, {.parent = 2, .value = 10, .piece = stuck});
+        uint32 early = 0;
+        rig.onEvent = PlaceRig::Hook::CreateLambda([&](const PlaceEvent& event) noexcept {
+            early += event.Is("finish", rider) && !rig.IsPiecePlaced(piece) ? 1 : 0;
+        });
+        CHECK(rig.Exchange() == ErrorCode::None);
+        CHECK((early == 0 && rig.IsPlaced(rider) && rig.IsPlaced(next)));
+        CHECK((rig.IsPiecePlaced(piece) && rig.Apply() == 1));
+    }
+}
+
+// 붙을 곳 위에 막힌 조각이 둘이다. 가까운 것은 끝내 옮겨지지 않아도, 더 위의 것이 곧 옮겨지면
+// 기다린다.
+TEST(NetPartPlace_RidersWaitForEveryPieceAbove) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    AddPlaced(rig, 3);
+    const uint32 missing = AddDiscarded(rig);
+    const uint32 upper = AddPlacedPiece(rig, 2, {.parent = 2, .value = 5});
+    const uint32 lower = AddPlacedPiece(rig, 1, {.parent = 2, .value = 6, .piece = upper});
+    const uint32 stuck = AddPlacedPiece(rig, 3, {.parent = 3, .value = 7});
+    const uint32 rider = rig.Add();
+    const uint32 next = rig.Add();
+    rig.MovePiece(lower, {.parent = missing, .value = 8});
+    rig.MovePiece(stuck, {.parent = missing, .value = 9});
+    rig.MovePiece(upper, {.parent = next, .value = 10});
+    rig.MoveTo(rider, {.parent = 1, .value = 11, .piece = lower});
+    rig.MoveTo(next, {.parent = 3, .value = 12, .piece = stuck});
+    uint32 early = 0;
+    rig.onEvent = PlaceRig::Hook::CreateLambda([&](const PlaceEvent& event) noexcept {
+        early += event.Is("finish", rider) && !rig.IsPiecePlaced(upper) ? 1 : 0;
+    });
+    CHECK(rig.Exchange() == ErrorCode::None);
+    CHECK((early == 0 && rig.IsPlaced(rider) && rig.IsPlaced(next)));
+    CHECK((rig.IsPiecePlaced(upper) && rig.Apply() == 2)); // lower와 stuck은 계속 기다린다
+}
+
 // 두 새 객체가 막힌 조각을 거쳐 서로를 기다린다: 조각마다 상대의 승객인 새 객체의 새 조각에 붙는다.
 // 하나만 옛 자리에서 시작한다.
 TEST(NetPartPlace_RidersOfPiecesWaitingForEachOtherStart) {
@@ -312,6 +366,67 @@ TEST(NetPartPlace_QuestionsGrowWithTheObjects) {
 
         CHECK((asked[0] != 0 && asked[1] < 6 * asked[0]));
     }
+}
+
+// 막힌 조각을 거쳐 서로를 기다리는 것도 짝마다 한 번에 푼다. 짝마다 하나만 옛 자리에서 시작한다.
+TEST(NetPartPlace_QuestionsGrowWithTheBlockedPieces) {
+    ReplicationTypes types;
+    uint32 asked[2]{};
+    usize run = 0;
+    for (const uint32 count : {4u, 16u}) {
+        PlaceRig rig(types);
+        AddPlaced(rig, 1);
+        struct Pair {
+            uint32 left = 0; // 조각이고 다른 둘은 새 객체다
+            uint32 right = 0;
+            uint32 one = 0;
+            uint32 two = 0;
+        };
+        Array<Pair> pairs(types.allocator);
+        for (uint32 made = 0; made < count; ++made) {
+            const uint32 leftOwner = rig.Add();
+            const uint32 rightOwner = rig.Add();
+            CHECK(pairs.TryPushBack(
+                Pair{.left = rig.AddPiece(leftOwner, {.parent = 1, .value = 5}),
+                     .right = rig.AddPiece(rightOwner, {.parent = 1, .value = 6})}));
+        }
+
+        rig.Settle();
+        CHECK(rig.Apply() == 0);
+        rig.client.host.spawnError = ErrorCode::Busy; // 모두 온 뒤에 함께 만든다
+        for (Pair& pair : pairs) {
+            pair.one = rig.Add();
+            pair.two = rig.Add();
+            const uint32 onePiece = rig.AddPiece(pair.one, {.parent = 1, .value = 7});
+            const uint32 twoPiece = rig.AddPiece(pair.two, {.parent = 1, .value = 8});
+            const uint32 rightOwner = rig.NodeOf(pair.right).label;
+            const uint32 leftOwner = rig.NodeOf(pair.left).label;
+            rig.MovePiece(pair.left, {.parent = pair.one, .value = 9, .piece = onePiece});
+            rig.MovePiece(pair.right, {.parent = pair.two, .value = 10, .piece = twoPiece});
+            rig.MoveTo(pair.one, {.parent = rightOwner, .value = 11, .piece = pair.right});
+            rig.MoveTo(pair.two, {.parent = leftOwner, .value = 12, .piece = pair.left});
+        }
+
+        rig.Settle();
+        rig.client.host.spawnError = ErrorCode::None;
+        uint32 early = 0;
+        rig.onEvent = PlaceRig::Hook::CreateLambda([&](const PlaceEvent& event) noexcept {
+            for (const Pair& pair : pairs) {
+                early += event.Is("finish", pair.one) && !rig.IsPiecePlaced(pair.right) ? 1 : 0;
+                early += event.Is("finish", pair.two) && !rig.IsPiecePlaced(pair.left) ? 1 : 0;
+            }
+        });
+        rig.asked = 0;
+        rig.askedParts = 0;
+        CHECK((rig.Apply() == 0 && early == count));
+        asked[run++] = rig.asked + rig.askedParts;
+        for (const Pair& pair : pairs) {
+            CHECK((rig.IsPlaced(pair.one) && rig.IsPlaced(pair.two)));
+            CHECK((rig.IsPiecePlaced(pair.left) && rig.IsPiecePlaced(pair.right)));
+        }
+    }
+
+    CHECK((asked[0] != 0 && asked[1] < 6 * asked[0]));
 }
 
 // 이쪽 게임이 거꾸로 붙인 것이 막으면 그것을 받은 대로 되돌리고 옮긴다.

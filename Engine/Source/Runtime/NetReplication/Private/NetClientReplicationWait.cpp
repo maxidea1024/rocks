@@ -180,6 +180,7 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
         uint64& mark = FindSlot(object)->parts[part].waitMark;
         const uint64 wanted = waitSerial_ + (late ? 1 : 0);
         if (mark < wanted) {
+            trace.reached += mark < waitSerial_ ? 1 : 0;
             mark = wanted;
             fits = waitStack_.TryPushBack(WaitNode{
                        .object = object, .part = static_cast<uint32>(part), .flag = late}) &&
@@ -221,9 +222,7 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
         }
 
         if (object != start) {
-            Slot& reached = *FindSlot(object);
-            trace.reached += reached.reachedIn != waitSerial_ ? 1 : 0;
-            reached.reachedIn = waitSerial_;
+            trace.meetsChosen = trace.meetsChosen || slot->chosen;
             const bool forced = slot->forced && IsUnsettled(*slot);
             trace.meetsForced = trace.meetsForced || forced;
             trace.meetsUnforced = trace.meetsUnforced || (slot->detaching && !slot->forced);
@@ -236,6 +235,12 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
         if (!slot->spawned) {
             busy = object;
             return nullptr;
+        }
+
+        // 함께 놓을 객체는 통째로 놓는다. 닿은 자리만 따라가면 거기에 매달린 것이 그 객체보다
+        // 적은 자리를 지날 수 있다.
+        if (object != start && from == WaitFrom::Object && slot->forced) {
+            (void)visitUnsettled(object, *slot, WaitFrom::Object, late);
         }
 
         return slot;
@@ -279,10 +284,22 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
 
             busy = node.object; // 옮기거나 끝낼 메모리가 없었거나, 위의 부분을 기다린다
             const Part& part = slot.parts[node.part];
-            if (part.heldAt == progress_ && !part.passesAbove) {
-                trace.held = node;
-                if (const Slot* above = arrive(part.heldUnder, late); above != nullptr) {
-                    (void)visitUnsettled(part.heldUnder, *above, WaitFrom::PartPlaces, late);
+            if (part.heldAt != progress_) {
+                continue;
+            }
+
+            if (part.passesAbove) {
+                trace.meetsPassed = true;
+                continue;
+            }
+
+            trace.held = node;
+            for (uint32 index = NextPartsAbove(node, true); index != EverySlot;
+                 index = NextPartsAbove(node, false)) {
+                const NetObjectId above(index, FindSlot(index)->generation);
+                bool aboveLate = node.flag;
+                if (const Slot* other = arrive(above, aboveLate); other != nullptr) {
+                    (void)visitUnsettled(above, *other, WaitFrom::PartPlaces, aboveLate);
                 }
             }
 
@@ -336,6 +353,8 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
         trace.meetsForced = true;
         trace.meetsUnforced = true;
         trace.waitsForNext = true;
+        trace.meetsPassed = true;
+        trace.meetsChosen = true;
         trace.reached = EverySlot;
         trace.held = WaitNode{};
         trace.last = start;
@@ -349,6 +368,23 @@ NetClientReplication::WaitTrace NetClientReplication::TraceWait(uint32 index,
                  : trace.end == WaitEnd::Never ? never
                                                : last;
     return trace;
+}
+
+void NetClientReplication::AddCandidate(uint32 index, uint32 reached) noexcept {
+    (void)candidates_.TryPushBack(WaitCandidate{.index = index, .reached = reached});
+}
+
+// 고리 안의 것은 모두 같은 자리를 지나고, 고리에 매달린 것은 그 자리 모두에 자기까지 지난다. 그래서
+// 가장 적은 것은 고리 안의 것이다. 이미 고른 것을 기다리지 않는 것 가운데 가장 적은 것도 그렇다.
+// 다른 고리다. 하나씩 고르면 무관한 고리의 수의 제곱만큼 묻는다.
+bool NetClientReplication::ChooseFromCycles(WaitFrom from) noexcept {
+    candidates_.Sort();
+    for (usize order = 0; order < candidates_.Size(); ++order) {
+        const uint32 index = candidates_[order].index;
+        FindSlot(index)->chosen = order == 0 || !TraceWait(index, from).meetsChosen;
+    }
+
+    return !candidates_.IsEmpty();
 }
 
 NetClientReplication::WaitReason NetClientReplication::ReasonOf(uint32 index, Slot& slot) noexcept {

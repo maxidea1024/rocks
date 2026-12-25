@@ -257,6 +257,66 @@ TEST(NetPlace_FollowersOfLiveCyclesAreReleasedLater) {
     CHECK(rig.Apply() == 1);
 }
 
+// 무관한 고리가 많아도 한 번에 고리마다 하나씩 놓고, 묻는 횟수는 수에 비례한다.
+TEST(NetPlace_ManyReleasedCyclesOpenTogether) {
+    ReplicationTypes types;
+    for (const bool throughLive : {false, true}) {
+        uint32 asked[2]{};
+        usize run = 0;
+        for (const uint32 count : {8u, 32u}) {
+            PlaceRig rig(types);
+            rig.client.host.spawnError = ErrorCode::Busy;
+            // 고리마다 번호가 셋이다: first, live, second. live는 끼지 않을 수도 있다.
+            for (uint32 made = 0; made < count; ++made) {
+                const uint32 first = rig.Add(0, 1);
+                (void)rig.Add(0, 2);
+                (void)rig.Add(first, 3);
+            }
+
+            const auto forEach = [&](auto&& visit) noexcept {
+                for (uint32 made = 0; made < count; ++made) {
+                    visit(3 * made + 1, 3 * made + 2, 3 * made + 3);
+                }
+
+                rig.Settle();
+            };
+            // 범위 밖이 된 것의 새 값은 오지 않는다. 그래서 받은 값만 고리다.
+            forEach([](uint32, uint32, uint32) noexcept {});
+            forEach([&](uint32, uint32, uint32 second) noexcept { rig.Pause(second); });
+            forEach([&](uint32, uint32 live, uint32 second) noexcept {
+                rig.Move(second, 0, 4);
+                rig.Move(live, throughLive ? second : 0, 5);
+            });
+            if (throughLive) {
+                forEach([&](uint32, uint32 live, uint32) noexcept { rig.Pause(live); });
+            }
+
+            forEach([&](uint32 first, uint32 live, uint32 second) noexcept {
+                if (throughLive) {
+                    rig.Move(live, 0, 6);
+                }
+
+                rig.Move(first, throughLive ? live : second, 7);
+            });
+            forEach([&](uint32 first, uint32, uint32) noexcept { rig.Stop(first); });
+            forEach([&](uint32, uint32, uint32 second) noexcept { rig.Stop(second); });
+            rig.client.host.spawnError = ErrorCode::None;
+            CHECK(rig.Apply() == (throughLive ? 3 : 2) * count);
+            rig.asked = 0;
+            (void)rig.Apply(PlaceRig::LimitMs);
+            asked[run++] = rig.asked;
+            forEach([&](uint32 first, uint32 live, uint32 second) noexcept {
+                CHECK((rig.IsReleased(first) && rig.Local(first) == Final(7)));
+                CHECK((throughLive || rig.IsReleased(second)));
+                CHECK((throughLive || rig.Local(second) == PlaceSpot{.parent = first, .value = 3}));
+                CHECK((throughLive || rig.IsPlaced(live)));
+            });
+        }
+
+        CHECK((asked[0] != 0 && asked[1] < 6 * asked[0]));
+    }
+}
+
 // 무엇을 놓을지 따라가다 메모리가 떨어지면 놓지 않고 다음에 다시 한다.
 TEST(NetPlace_ReleaseSurvivesFailedAllocations) {
     SystemAllocator network;

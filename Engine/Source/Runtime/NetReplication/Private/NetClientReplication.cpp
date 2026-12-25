@@ -56,9 +56,9 @@ NetClientReplication::NetClientReplication(ObjectRegistry& registry,
       pages_(NetAllocator()), queue_(NetAllocator()), removals_(NetAllocator()),
       reportedOverwrites_(NetAllocator()), reportedSuppressions_(NetAllocator()),
       reportedCopies_(NetAllocator()), mismatches_(NetAllocator()), sumScratch_(NetAllocator()),
-      waitStack_(NetAllocator()), waitVisited_(NetAllocator()), placementType_(desc.placementType),
-      partPlacementType_(desc.partPlacementType), maxObjects_(desc.maxObjects),
-      maxNewNames_(desc.maxNewNames), worldEpoch_(desc.worldEpoch),
+      waitStack_(NetAllocator()), waitVisited_(NetAllocator()), candidates_(NetAllocator()),
+      placementType_(desc.placementType), partPlacementType_(desc.partPlacementType),
+      maxObjects_(desc.maxObjects), maxNewNames_(desc.maxNewNames), worldEpoch_(desc.worldEpoch),
       recordGuards_(desc.recordGuards), checksum_(desc.checksum) {
     if (desc.warnClientWrites) {
         AttachWriteGuard();
@@ -374,6 +374,10 @@ Result<void> NetClientReplication::ReadObject(NetBitReader& reader, uint32 index
                                               const NetValueContext& context) noexcept {
     // 상태에 쓴 것과 없앤 것을 잊지 않도록 자리를 먼저 잡는다.
     if (auto reserved = queue_.TryEnsureCapacity(liveCount_ + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = candidates_.TryEnsureCapacity(liveCount_ + 1); !reserved) {
         return reserved;
     }
 

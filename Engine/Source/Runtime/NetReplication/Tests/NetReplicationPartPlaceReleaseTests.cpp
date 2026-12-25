@@ -223,26 +223,34 @@ TEST(NetPartPlace_HalfReadPiecesDoNotHoldTheOthers) {
     CHECK(failures > 0);
 }
 
-// 조각의 자리를 받지 못한 채 놓을 때, 자리를 갖지 않는 부분은 없애지 않는다.
+// 다른 조각의 자리를 받지 못한 채 복제가 끝나도, 앞서 받은 자리 없는 부분은 시작한다. 조각과 함께
+// 포기하지 않는다.
 TEST(NetPartPlace_PlainPartsOutliveHalfReadPieces) {
     SystemAllocator network;
     rocks::test::NFailAllocator failing(network);
     ScopedNetAllocatorOverride scope(failing);
     ReplicationTypes types;
-    uint32 kept = 0; // 조각은 없애고 그런 부분은 남긴 수
+    uint32 kept = 0; // 조각을 덜 받은 채 부분을 시작한 수
     bool failed = true;
     for (uint32 attempt = 1; failed; ++attempt) {
         PlaceRig rig(types);
         AddPlaced(rig, 1);
         ObjectHandle plain;
+        Optional<EncodePin> pin; // 값을 쓰지 못해 조각을 읽을 때까지 시작하지 않는다
         rig.onEvent = PlaceRig::Hook::CreateLambda([&](const PlaceEvent& event) noexcept {
             const ObjectHandle made = rig.client.host.lastMade;
-            if (event.name == "made" &&
+            if (event.name == "made" && plain.IsNull() &&
                 rig.client.registry.Resolve<PlaceRig::Writer>(rig.client.host.access, made)) {
                 plain = made;
+                auto held = rig.client.registry.PinForEncode(rig.client.host.access, made);
+                CHECK(held);
+                pin.Emplace(rocks::Move(held.Value()));
             }
         });
         rig.AddPlain(1);
+        CHECK((rig.Exchange() == ErrorCode::None && pin.HasValue()));
+        const NetObjectId id = rig.IdOf(1);
+        const usize before = rig.client.replication.PartCount(id);
         (void)rig.AddPiece(1, {.parent = 1, .value = 4});
         TestPacket packet;
         rig.Write(packet);
@@ -250,20 +258,62 @@ TEST(NetPartPlace_PlainPartsOutliveHalfReadPieces) {
         const ErrorCode error = ReadPacket(rig.client, packet.Body());
         failed = failing.Attempts() >= attempt;
         failing.DisableFailure();
+        const bool half =
+            error != ErrorCode::None && rig.client.replication.PartCount(id) == before + 2;
         Resolve(rig.server, rig.connection, packet, error == ErrorCode::None);
         rig.Pause(1);
         rig.Settle();
         rig.Stop(1);
         rig.Settle();
+        pin.Reset();
         (void)rig.Apply();
         CHECK((rig.Apply(PlaceRig::LimitMs) == 0 && rig.IsReleased(1)));
-        if (!plain.IsNull()) {
-            CHECK(rig.client.registry.Resolve<PlaceRig::Writer>(rig.client.host.access, plain));
-            kept += rig.Count("gone:1") == 1 ? 1 : 0;
-        }
+        CHECK(rig.client.registry.Resolve<PlaceRig::Writer>(rig.client.host.access, plain));
+        kept += half ? 1 : 0;
     }
 
     CHECK(kept > 0);
+}
+
+// 고리 안의 객체마다 오지 않을 것을 기다리는 조각이 따로 있다. 그래서 고리에 매달린 것보다 많은
+// 객체를 지난다. 그래도 고리 안의 것을 먼저 놓고, 매달린 것은 거기에 붙는다.
+TEST(NetPartPlace_FollowersOfBusyCyclesStayAttached) {
+    ReplicationTypes types;
+    PlaceRig rig(types);
+    rig.client.host.spawnError = ErrorCode::InvalidArgument;
+    const uint32 missing = rig.Add();
+    CHECK((rig.Exchange() == ErrorCode::None && !rig.IsLive(missing)));
+    rig.client.host.spawnError = ErrorCode::Busy;
+    const uint32 follower = rig.Add(0, 1);
+    const uint32 first = rig.Add(0, 2);
+    const uint32 second = rig.Add(first, 3);
+    // 조각이 기다리는 것도 두 단이다.
+    const uint32 firstTop = rig.Add(missing, 4);
+    const uint32 firstNext = rig.Add(firstTop, 5);
+    const uint32 secondTop = rig.Add(missing, 6);
+    const uint32 secondNext = rig.Add(secondTop, 7);
+    const uint32 firstPiece = rig.AddPiece(first, {.parent = firstNext, .value = 8});
+    const uint32 secondPiece = rig.AddPiece(second, {.parent = secondNext, .value = 9});
+    rig.Move(follower, first, 10);
+    rig.Settle();
+    // 범위 밖이 된 것의 새 값은 오지 않는다. 그래서 받은 값만 고리다.
+    rig.Pause(second);
+    rig.Settle();
+    rig.Move(second, 0, 11);
+    rig.Move(first, second, 12);
+    rig.Settle();
+    rig.Stop(follower);
+    rig.Stop(first);
+    rig.Stop(second);
+    rig.Settle();
+    rig.client.host.spawnError = ErrorCode::None;
+    CHECK((rig.Apply() == 7 && rig.Traced("")));
+    CHECK(rig.Apply(PlaceRig::LimitMs) == 4);
+    CHECK((rig.IsReleased(follower) && rig.IsReleased(first) && rig.IsReleased(second)));
+    CHECK((rig.Local(follower) == PlaceSpot{.parent = first, .value = 10}));
+    CHECK((rig.Local(first) == Final(12)));
+    CHECK((rig.Local(second) == PlaceSpot{.parent = first, .value = 3}));
+    CHECK((!rig.IsPieceLive(firstPiece) && !rig.IsPieceLive(secondPiece)));
 }
 
 // 곧 올 부모면 아무리 오래여도 기다린다. 값을 잃지 않는다.

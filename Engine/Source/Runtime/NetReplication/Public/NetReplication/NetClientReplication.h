@@ -133,9 +133,13 @@ public:
     ROCKS_NETREPLICATION_API bool WantsPartPlaces(NetObjectId id) const noexcept;
 
     // 이 배치 부분(StateOf의 번호)에 아직 하지 못한 옮기기가 남았는지다. 해 볼 것이 달라졌는지는
-    // 보지 않는다. part가 0이면 그런 부분이 하나라도 있는지다. NetPlacementAnswer::partsAbove를
-    // 정할 때 묻는다.
+    // 보지 않는다. part가 0이면 그런 부분이 하나라도 있는지다.
     ROCKS_NETREPLICATION_API bool IsPartPlacePending(NetObjectId id, usize part = 0) const noexcept;
+
+    // NetPlacementAnswer::partsAbove를 찾을 때 조상마다 묻는다. 참이면 그 객체에서 옮기지 못한
+    // 부분(IsPartPlacePending)이 길에 있는지 본다. 위의 것을 모두 찾으려고 되풀이해 물을 때는 이미
+    // 답으로 준 객체에 거짓이다.
+    ROCKS_NETREPLICATION_API bool AwaitsPartPlaces(NetObjectId id) const noexcept;
 
     // part(StateOf의 번호)의 field가 가리키는 subobject를 이쪽에서 버렸는지다(만들거나 끝내지
     // 못함). 기다려도 오지 않는다. part가 0이면 루트의 배치 부분이고, field가 null이면 모든 필드를
@@ -254,14 +258,13 @@ private:
         bool passesAbove = false;
         // 놓은 객체다(Slot::kept). 상태는 이미 버렸다.
         ObjectHandle kept{};
-        // 아래 넷에서 루트의 것은 부분 0에 있다.
+        // 아래 셋에서 루트의 것은 부분 0에 있다.
         // 기다림을 따라가며 지난 표시다(waitSerial_).
         uint64 waitMark = 0;
         // 새 객체를 먼저 시작해도 풀리지 않는 것을 기다린다고 안 때의 progress_다(StartUnblocks).
         uint64 stuckAt = 0;
-        // 위의 부분이 옮겨지기를 기다린 때의 progress_와 그 부분의 객체다(WaitsForPartsAbove).
+        // 위의 부분이 옮겨지기를 기다린 때의 progress_다(WaitsForPartsAbove).
         uint64 heldAt = 0;
-        NetObjectId heldUnder{};
     };
 
     // 처음 상태까지 받았지만 아직 만들지 못한 부분이다.
@@ -309,11 +312,15 @@ private:
 
     struct WaitTrace {
         WaitEnd end = WaitEnd::Busy;
-        // 지나온 다른 객체의 수다. 고리에 매달린 것은 고리 안의 것보다 언제나 많다. 서로 기다리는
-        // 것들 가운데 가장 적은 것을 고르면 고리 안의 것이다.
+        // 지나온 자리(객체의 루트나 부분)의 수다. 출발한 것도 센다. 고리에 매달린 것은 고리 안의
+        // 것보다 언제나 많다(ChooseFromCycles).
         uint32 reached = 0;
         // 위의 부분이 옮겨지기를 기다리는 새 것을 지났으면 그 하나다. 아니면 object가 null이다.
         WaitNode held{};
+        // 그런 것 가운데 더 기다리지 않기로 한 것을 지났다(Part::passesAbove).
+        bool meetsPassed = false;
+        // 이미 고른 다른 객체를 지났다(Slot::chosen).
+        bool meetsChosen = false;
         // 옮기지 않은 조상을 기다리는 걸음이 있었다.
         bool behind = false;
         // 다른 forced 객체를 지났다.
@@ -399,11 +406,11 @@ private:
         // Hold와 HoldParts가 할 일이 없었던 때의 progress_다.
         uint64 heldAt = 0;
         uint64 partsHeldAt = 0;
-        // 이 객체를 세었던 따라가기다(waitSerial_, WaitTrace::reached).
-        uint64 reachedIn = 0;
-        // 이 객체의 부분이 옮겨지기를 기다리는 것들을 더 미룰지 정한 때의 progress_와 그
-        // 답이다(PassPartsAbove).
-        uint64 aboveAskedAt = 0;
+        // 후보로 넣은 고르기다(chooseSerial_). 여럿이 한 객체를 기다려도 한 번만 따라간다.
+        uint64 candidateIn = 0;
+        // 위의 막힌 부분으로 알려 준 물음이다(chooseSerial_, NextPartsAbove).
+        uint64 listedIn = 0;
+        // 이 객체의 옮기지 못한 부분이, 미룬 새 것을 기다린다(PassPartsAbove).
         bool aboveWaits = false;
         // 이 객체의 생성이 마지막으로 실린 frame이다(frame_).
         uint32 createdIn = 0;
@@ -459,22 +466,15 @@ private:
     static constexpr uint32 PageSlots = 256;
     static constexpr uint32 EverySlot = 0xFFFF'FFFF;
 
-    // 서로 기다리는 것들 가운데 먼저 놓을 것이다(WaitTrace::reached). 수가 같으면 번호가 작은
-    // 것이다.
-    struct LeastReached {
+    // 서로 기다리는 것들 가운데 먼저 보낼 후보다(WaitTrace::reached). 수가 같으면 번호가 작은 것이
+    // 먼저다.
+    struct WaitCandidate {
         uint32 index = EverySlot;
         uint32 reached = 0;
 
-        // 바뀌었으면 참이다.
-        bool Add(uint32 candidate, uint32 count) noexcept {
-            if (index != EverySlot &&
-                (count > reached || (count == reached && candidate > index))) {
-                return false;
-            }
-
-            index = candidate;
-            reached = count;
-            return true;
+        friend bool operator<(const WaitCandidate& left, const WaitCandidate& right) noexcept {
+            return left.reached != right.reached ? left.reached < right.reached
+                                                 : left.index < right.index;
         }
     };
 
@@ -656,6 +656,9 @@ private:
     bool WaitsForPartsAbove(Part& part, const NetPlacementAnswer& answer) noexcept;
     // 그렇게 미룬 것 가운데 더 기다릴 까닭이 없는 것을 이제 보낸다.
     void PassPartsAbove() noexcept;
+    // 이것이 붙을 곳 위에 옮기지 못한 부분을 둔 객체를 하나씩 준다. first면 처음부터다. 더 없으면
+    // EverySlot이다.
+    uint32 NextPartsAbove(const WaitNode& rider, bool first) noexcept;
     // 새 부분을 지금 끝낼 수 있는지다. 옮길 수 있으면 먼저 옮긴다. 게임 코드가 돌 수 있다.
     bool IsPartReady(Reach reach, uint32 index, Slot& slot, usize number) noexcept;
     // Missing의 blocker를 받은 참조에서 찾는다. 자기 객체는 아니다.
@@ -683,6 +686,10 @@ private:
     StartHelp StartUnblocks(uint32 index) noexcept;
     // 메모리가 없으면 아직 놓지 말라는 답이다.
     WaitTrace TraceWait(uint32 index, WaitFrom from = WaitFrom::Object) noexcept;
+    void AddCandidate(uint32 index, uint32 reached) noexcept;
+    // 후보에서 고리마다 하나를 골라 chosen을 세운다. 후보가 아닌 것의 chosen은 모두 거짓이어야
+    // 한다. 후보가 없으면 거짓이다.
+    bool ChooseFromCycles(WaitFrom from) noexcept;
     WaitReason ReasonOf(uint32 index, Slot& slot) noexcept;
     // 이만큼 이어서 기다린 객체를 알리고, 떼어 낼 객체면 놓는다.
     static constexpr uint64 WaitLimitNs = 5'000'000'000;
@@ -785,6 +792,9 @@ private:
     Array<WaitNode> waitStack_;
     Array<WaitNode> waitVisited_;
     uint64 waitSerial_ = 0;
+    // 서로 기다리는 것들에서 고를 때의 후보다. 용량은 queue_처럼 미리 잡는다.
+    Array<WaitCandidate> candidates_;
+    uint64 chooseSerial_ = 0; // 늘기만 한다
     // 배치의 답이 달라질 수 있는 일을 할 때마다 는다.
     uint64 progress_ = 1;
     TypeId placementType_;
@@ -801,6 +811,7 @@ private:
     bool working_ = false;
     // 되풀이의 이번 바퀴에 위의 부분을 기다리느라 미룬 것이 있다(FinishQueued).
     bool partsAboveLeft_ = false;
+    bool listsPartsAbove_ = false; // NextPartsAbove가 묻고 있다
     // None이 아니면 실패 상태다.
     ErrorCode failure_ = ErrorCode::None;
     bool typeMismatch_ = false;

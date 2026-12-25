@@ -369,7 +369,8 @@ void NetClientReplication::PassBlockers(Reach reach) noexcept {
         FindSlot(index)->chosen = false;
     }
 
-    LeastReached first;
+    const uint64 round = ++chooseSerial_;
+    candidates_.Clear();
     bool any = false;
     for (usize entry = 0; entry < queue_.Size(); ++entry) {
         const uint32 index = queue_[entry];
@@ -381,12 +382,13 @@ void NetClientReplication::PassBlockers(Reach reach) noexcept {
 
         const uint32 number = slot.answer.blocker.Index();
         Slot& blocker = *FindSlot(number);
-        if (blocker.chosen) {
+        if (blocker.candidateIn == round) {
             continue;
         }
 
+        blocker.candidateIn = round;
         const WaitTrace trace = TraceWait(number, WaitFrom::Root);
-        first.Add(number, trace.reached);
+        AddCandidate(number, trace.reached);
         if (trace.behind) {
             continue; // 위의 것이 먼저다
         }
@@ -411,12 +413,9 @@ void NetClientReplication::PassBlockers(Reach reach) noexcept {
         any = true;
     }
 
-    if (first.index == EverySlot) {
+    // 모두 위의 것을 기다리면 서로 기다리는 것이다.
+    if (!any && !ChooseFromCycles(WaitFrom::Root)) {
         return;
-    }
-
-    if (!any) {
-        FindSlot(first.index)->chosen = true; // 서로 기다린다
     }
 
     for (const uint32 index : queue_) {
@@ -503,14 +502,16 @@ void NetClientReplication::ReleaseOverdue(uint64 nowNs, const NetValueContext& c
     }
 }
 
-// 고른 것들이 끝나지 않은 다른 객체를 사이에 두고 서로를 기다리면 모두 미룬다. 하나를 먼저 놓는다.
+// 고른 것들이 끝나지 않은 다른 객체를 사이에 두고 서로를 기다리면 모두 미룬다. 고리마다 하나를 먼저
+// 놓는다.
 bool NetClientReplication::ForceOneOfCycle() noexcept {
     for (const uint32 index : queue_) {
         Slot& slot = *FindSlot(index);
         slot.forced = slot.chosen;
+        slot.chosen = false;
     }
 
-    LeastReached first;
+    candidates_.Clear();
     for (const uint32 index : queue_) {
         if (!FindSlot(index)->forced) {
             continue;
@@ -518,15 +519,17 @@ bool NetClientReplication::ForceOneOfCycle() noexcept {
 
         // 고르지 않은 떼어 낼 것을 기다리면 그것의 때가 온다.
         if (const WaitTrace trace = TraceWait(index); !trace.meetsUnforced) {
-            first.Add(index, trace.reached);
+            AddCandidate(index, trace.reached);
         }
     }
 
+    const bool any = ChooseFromCycles(WaitFrom::Object);
     for (const uint32 index : queue_) {
-        FindSlot(index)->forced = index == first.index;
+        Slot& slot = *FindSlot(index);
+        slot.forced = slot.chosen;
     }
 
-    return first.index != EverySlot;
+    return any;
 }
 
 void NetClientReplication::MarkForced(uint32 index) noexcept {
@@ -607,7 +610,7 @@ bool NetClientReplication::FinishForced(const NetValueContext& context) noexcept
 bool NetClientReplication::PlaceForced(const NetValueContext& context) noexcept {
     bool failed = FinishForced(context);
     for (;;) {
-        LeastReached first;
+        candidates_.Clear();
         bool any = false;
         for (const uint32 index : queue_) {
             Slot& slot = *FindSlot(index);
@@ -618,17 +621,16 @@ bool NetClientReplication::PlaceForced(const NetValueContext& context) noexcept 
 
             // 함께 놓는 것을 기다리면 그것부터다. 그것이 자리를 잡으면 거기에 붙을 수 있다.
             const WaitTrace trace = TraceWait(index);
-            first.Add(index, trace.reached);
+            AddCandidate(index, trace.reached);
             slot.chosen = !trace.meetsForced;
             any = any || slot.chosen;
         }
 
-        if (first.index == EverySlot) {
+        // 서로 기다리면 고리마다 하나다. 거기에 매달린 것을 고르면 붙을 곳을 잃는다.
+        if (!any && !ChooseFromCycles(WaitFrom::Object)) {
             return failed;
         }
 
-        // 서로 기다리면 고리 안의 것 하나다. 거기에 매달린 것을 고르면 붙을 곳을 잃는다.
-        FindSlot(first.index)->chosen = FindSlot(first.index)->chosen || !any;
         bool removed = false;
         for (usize entry = 0; entry < queue_.Size();) {
             const uint32 index = queue_[entry];

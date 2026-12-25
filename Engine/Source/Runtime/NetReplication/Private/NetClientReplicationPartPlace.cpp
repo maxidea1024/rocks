@@ -37,6 +37,11 @@ bool NetClientReplication::IsPartPlacePending(NetObjectId id, usize part) const 
     return part != 0 ? slot->parts[part].placePending : HasPendingParts(*slot);
 }
 
+bool NetClientReplication::AwaitsPartPlaces(NetObjectId id) const noexcept {
+    return IsPartPlacePending(id) &&
+           !(listsPartsAbove_ && FindSlot(id.Index())->listedIn == chooseSerial_);
+}
+
 bool NetClientReplication::HasPendingParts(const Slot& slot) const noexcept {
     for (usize number = slot.baseParts; number < slot.parts.Size(); ++number) {
         if (slot.parts[number].placePending) {
@@ -237,42 +242,87 @@ bool NetClientReplication::WaitsForPartsAbove(Part& part,
     }
 
     part.heldAt = progress_;
-    part.heldUnder = answer.partsAbove;
     partsAboveLeft_ = true;
     return true;
 }
 
-// 막힌 부분이 미룬 새 것을 기다리면 그 새 것이 먼저다. 그것이 시작하면 부분이 옮겨지고, 거기에 붙을
-// 것은 제자리에서 시작한다. 나머지는 더 기다릴 것이 없으므로 한꺼번에 보낸다. 하나씩이면 승객 수의
-// 제곱만큼 묻는다. 모두 서로 기다리면 고리 안의 것 하나만 보낸다.
-void NetClientReplication::PassPartsAbove() noexcept {
-    LeastReached first;
-    WaitNode held;
-    bool any = false;
-    for (const uint32 index : queue_) {
-        for (Part& part : FindSlot(index)->parts) {
-            Slot* above = part.heldAt == progress_ ? FindSlot(part.heldUnder) : nullptr;
-            if (above == nullptr) {
-                continue;
-            }
-
-            // 여럿이 한 객체를 기다린다. 한 번만 따라간다.
-            if (above->aboveAskedAt != progress_) {
-                const WaitTrace trace = TraceWait(part.heldUnder.Index(), WaitFrom::PartPlaces);
-                above->aboveAskedAt = progress_;
-                above->aboveWaits = !trace.held.object.IsNull();
-                if (above->aboveWaits && first.Add(part.heldUnder.Index(), trace.reached)) {
-                    held = trace.held;
-                }
-            }
-
-            part.passesAbove = !above->aboveWaits;
-            any = any || part.passesAbove;
-        }
+uint32 NetClientReplication::NextPartsAbove(const WaitNode& rider, bool first) noexcept {
+    chooseSerial_ += first ? 1 : 0;
+    const Slot& slot = *FindSlot(rider.object);
+    const ObjectHandle root = store_.Object(slot.parts[0].ref);
+    listsPartsAbove_ = true;
+    const NetPlacementAnswer answer =
+        rider.part == 0
+            ? host_->PlacementOf(rider.object, root)
+            : host_->PartPlacementOf(rider.object, root, store_.Object(slot.parts[rider.part].ref));
+    listsPartsAbove_ = false;
+    Slot* above = FindSlot(answer.partsAbove);
+    if (above == nullptr || above->listedIn == chooseSerial_) {
+        return EverySlot;
     }
 
-    if (!any && !held.object.IsNull()) {
-        FindSlot(held.object)->parts[held.part].passesAbove = true;
+    above->listedIn = chooseSerial_;
+    return answer.partsAbove.Index();
+}
+
+// 막힌 부분이 미룬 새 것을 기다리면 그 새 것이 먼저다. 그것이 시작하면 부분이 옮겨지고, 거기에 붙을
+// 것은 제자리에서 시작한다. 나머지는 더 기다릴 것이 없으므로 한꺼번에 보낸다. 하나씩이면 승객 수의
+// 제곱만큼 묻는다. 모두 서로 기다리면 고리마다 하나를 보낸다.
+void NetClientReplication::PassPartsAbove() noexcept {
+    const auto visitHeld = [this](auto&& visit) noexcept {
+        for (const uint32 index : queue_) {
+            Slot& slot = *FindSlot(index);
+            for (usize number = 0; number < slot.parts.Size(); ++number) {
+                Part& part = slot.parts[number];
+                if (part.heldAt == progress_ && !part.passesAbove) {
+                    visit(WaitNode{.object = NetObjectId(index, slot.generation),
+                                   .part = static_cast<uint32>(number)},
+                          part);
+                }
+            }
+        }
+    };
+    const uint64 round = ++chooseSerial_;
+    candidates_.Clear();
+    visitHeld([&](const WaitNode& rider, Part&) noexcept {
+        for (uint32 above = NextPartsAbove(rider, true); above != EverySlot;
+             above = NextPartsAbove(rider, false)) {
+            Slot& slot = *FindSlot(above);
+            if (slot.candidateIn != round) {
+                slot.candidateIn = round;
+                AddCandidate(above, 0);
+            }
+        }
+    });
+    for (WaitCandidate& candidate : candidates_) {
+        const WaitTrace trace = TraceWait(candidate.index, WaitFrom::PartPlaces);
+        candidate.reached = trace.reached;
+        FindSlot(candidate.index)->aboveWaits = !trace.held.object.IsNull();
+    }
+
+    // 모두 따라가 본 다음에 보낸다. 보내면서 따라가면 앞에서 보낸 것을 기다리던 것까지 보낸다.
+    bool any = false;
+    visitHeld([&](const WaitNode& rider, Part& part) noexcept {
+        bool waits = false;
+        for (uint32 above = NextPartsAbove(rider, true); above != EverySlot;
+             above = NextPartsAbove(rider, false)) {
+            waits = waits || FindSlot(above)->aboveWaits;
+        }
+
+        part.passesAbove = !waits;
+        any = any || !waits;
+    });
+    if (any) {
+        return;
+    }
+
+    // 고르는 법은 ChooseFromCycles와 같다. 고르는 것이 막힌 객체가 아니라 거기서 만난 승객이다.
+    candidates_.Sort();
+    for (const WaitCandidate& candidate : candidates_) {
+        const WaitTrace trace = TraceWait(candidate.index, WaitFrom::PartPlaces);
+        if (!trace.held.object.IsNull() && !trace.meetsPassed) {
+            FindSlot(trace.held.object)->parts[trace.held.part].passesAbove = true;
+        }
     }
 }
 

@@ -358,7 +358,7 @@ NetPlacementAnswer PlaceRig::Ask(PlaceNode node, const Received& received, usize
         }
 
         const usize place = at.piece != 0 ? PlacePartOf(at.piece) : 0;
-        if (answer.partsAbove.IsNull() && place != 0 &&
+        if (answer.partsAbove.IsNull() && place != 0 && client.replication.AwaitsPartPlaces(id) &&
             client.replication.IsPartPlacePending(id, place)) {
             answer.partsAbove = id;
         }

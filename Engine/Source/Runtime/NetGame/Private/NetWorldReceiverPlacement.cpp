@@ -275,7 +275,7 @@ NetPlacementAnswer NetWorldReceiver::AskAbove(ObjectHandle component, ObjectHand
 
         // 부분을 찾는 것은 비싸다. 남은 것이 있는 객체에서만 찾는다.
         if (answer.partsAbove.IsNull() && !object.IsNull() &&
-            replication_->IsPartPlacePending(object)) {
+            replication_->AwaitsPartPlaces(object)) {
             const usize part = FindPlacePart(object, actor, component);
             const bool pending = part != 0 && replication_->IsPartPlacePending(object, part);
             answer.partsAbove = pending ? object : NetObjectId{};

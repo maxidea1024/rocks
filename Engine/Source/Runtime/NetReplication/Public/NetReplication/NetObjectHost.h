@@ -73,8 +73,8 @@ struct NetPlacementAnswer {
     // null이다.
     NetObjectId placeFirst{};
     // Ready일 때만 본다. 붙을 곳에서 위로 가며 처음 만나는, 아직 받은 자리로 옮기지 못한 부분의
-    // 객체다(NetClientReplication::IsPartPlacePending). 새 것은 옮길 수 있는 것이 다 옮겨진 뒤에
-    // 끝낸다. 없으면 null이다.
+    // 객체다. NetClientReplication::AwaitsPartPlaces가 거짓인 객체는 건너뛴다. 이미 답한 것이다. 새
+    // 것은 옮길 수 있는 것이 다 옮겨진 뒤에 끝낸다. 없으면 null이다.
     NetObjectId partsAbove{};
 };
 
