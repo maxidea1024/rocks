@@ -35,10 +35,10 @@ PF9c는 레벨 하나에 놓인 정적 메시들을 모아, 같은 메시끼리 
 | MB7 | 원본이 온전히 열리지 않으면 묶지 않는다. 건너뛴 객체, 정리된 원소, 실패한 Actor, 펼치지 못한 배치, 되살리지 못한 참조(`orphanedReferences`), 보관하지 못한 배치(`unkeptPlacements`), 읽지 못한 componentData, 형이 바뀐 필드, 지금보다 새 스키마 중 하나라도 있으면 `DependencyFailed`와 Error 로그다. | 빠진 채로 구우면 게임에서만 메시가 사라지고 원인을 찾기 어렵다. |
 | MB8 | 묶는 컴포넌트는 형이 정확히 `StaticMeshComponent` 또는 `InstancedStaticMeshComponent`인 것이다. 그 파생(예: spline mesh)은 묶지 않고 보고한다. **UE와 다르다**(UE는 파생도 묶는다). | 파생 클래스는 모양이나 동작이 다르다. 기본 형으로 바꾸면 조용히 다른 모양이 된다. |
 | MB9 | 묶는 기준은 리플렉션 필드 전부다. 아래 16.43.3절의 제외 목록만 뺀다. **UE와 다르다**(UE는 고른 필드만 본다). | 새 필드가 생겨도 값이 조용히 사라지지 않는다. 기준이 더 엄격해 묶음이 UE보다 나뉠 수 있지만, 결과는 원본과 같다. |
-| MB10 | 다음 컴포넌트는 묶지 않고 이유와 함께 보고한다: 메시가 비었음, 월드 행렬에 shear가 있음, 물리 시뮬레이션이 켜짐, 다른 객체를 가리키는 참조 값이나 이벤트 바인딩이 있음, 변환이 유한하지 않거나 scale 축이 0, 인스턴스 custom data가 유한하지 않음, 소유 Actor가 그대로 남을 수 없는 상태(`enabled` 꺼짐, `initialLifeSpan` > 0, `savesWithWorld` 켜짐). | 인스턴스로는 같은 결과를 낼 수 없는 경우다. 인스턴스 body는 시뮬레이션하지 않고, 인스턴스 변환은 shear를 담지 못한다. 꺼진 Actor, 시간이 지나면 사라지는 Actor, 저장 게임에 드는 Actor는 묶으면 그 동작을 잃는다. UE는 shear를 버린다(컴포넌트도 원래 shear를 버리므로 UE에서는 차이가 없다). |
+| MB10 | 다음 컴포넌트는 묶지 않고 이유와 함께 보고한다: 메시가 비었음, 월드 행렬에 shear가 있음, 물리 시뮬레이션이 켜짐, 다른 객체를 가리키는 참조 값이나 이벤트 바인딩이 있음, 변환이 유한하지 않거나 scale 축이 0, 인스턴스 custom data가 유한하지 않음, 소유 Actor가 그대로 남을 수 없는 상태(`enabled` 꺼짐, `initialLifeSpan` > 0, `savesWithWorld` 켜짐). 수명이 있는 `LevelInstanceActor`가 놓은 레벨은 통째로 빼고 Actor 이름으로 보고한다. 게임에서는 수명이 끝나면 그 레벨도 내려간다. 꺼진 것은 레벨이 그대로 있으므로 묶는다. | 인스턴스로는 같은 결과를 낼 수 없는 경우다. 인스턴스 body는 시뮬레이션하지 않고, 인스턴스 변환은 shear를 담지 못한다. 꺼진 Actor, 시간이 지나면 사라지는 Actor, 저장 게임에 드는 Actor는 묶으면 그 동작을 잃는다. UE는 shear를 버린다(컴포넌트도 원래 shear를 버리므로 UE에서는 차이가 없다). |
 | MB11 | 묶지 않은 것은 셋으로 보고한다. (1) 묶지 못한 컴포넌트: Warning, 이유. (2) 메시를 묶었지만 Actor가 가진 것을 잃는 Actor: Warning. 이유는 셋이다: 클래스 동작(`Actor`·`StaticMeshActor`·`LevelInstanceActor`·`LevelMeshBatchActor`가 아닌 클래스), Actor `tags`, 스트리밍 값(`worldLayers`, `runtimeGrid`, `spatiallyLoaded`가 기본값과 다름). (3) 버려도 되는 것(WorldSettings, 레벨 스크립트, 빈 `SceneComponent`): 세지 않는다. 편집기 전용 클래스의 Actor와 컴포넌트는 게임에 없으므로 묶지 않고 세지도 않는다(UE는 `bIsEditorOnly`를 기준 필드로 둔다. Rocks에서는 클래스 단위 표시라 값으로 옮길 수 없다). 경고가 있어도 저장은 성공한다. | (1)은 UE와 같다. (2)는 UE가 알리지 않는 손실이다. 결과를 쓸지는 사용자가 정한다. |
 | MB12 | HISM은 만들지 않는다. | Rocks에는 ISM 하나뿐이고, 인스턴스 컬링은 렌더러가 GPU에서 한다(EngineRuntime 43장). |
-| MB13 | `batchKey`는 묶음 내용의 해시에서 유도한 Guid다. 저장된 값과 같고 원본 레벨도 같으면 prefab을 쓰지 않는다. 원본만 다르면 다시 쓴다(그러지 않으면 새 원본의 편집을 놓친다). 패키지가 저장되지 않은 상태면 같다고 보지 않는다. 묶는 규칙을 바꾸면 규칙 버전 상수를 올려 모든 key를 바꾼다. | 원본을 다시 저장만 해도 prefab 파일이 바뀌는 일을 막는다. UE `PackedHash`와 같은 목적이다. |
+| MB13 | `batchKey`는 묶음 내용의 해시에서 유도한 Guid다. 저장된 값과 같고 원본 레벨도 같으면 prefab을 쓰지 않는다. 원본만 다르면 다시 쓴다(그러지 않으면 새 원본의 편집을 놓친다). 패키지가 저장되지 않은 상태면 같다고 보지 않는다. 묶는 규칙을 바꾸면 규칙 버전 상수를 올려 모든 key를 바꾼다. 쓰는 에셋이 색인에는 있는데 저장된 의존 목록에 없으면 같은 내용이어도 다시 쓴다. 묶을 때 없던 메시가 뒤에 생긴 경우이고, 그대로 두면 쿠킹이 다시 저장하라며 실패한다. 묶은 prefab을 손으로 고친 것은 알아보지 못한다. `force`(명령은 `--force`)가 같아도 다시 쓴다. | 원본을 다시 저장만 해도 prefab 파일이 바뀌는 일을 막는다. UE `PackedHash`와 같은 목적이다. |
 | MB14 | pivot은 원본 레벨의 원점이다. | `LevelInstancePivotOffset`에 해당하는 칸이 Rocks에 없다(16.42.3절 I8). |
 | MB15 | 코드는 새 Developer 모듈 `LevelMeshBatching`에 둔다(의존: PrefabEditor, LevelAssetsEditor, WorldIntegration). 편집기 메뉴("Batch Level Meshes…", 다시 묶기)는 Strata가 이 API로 붙인다. | PrefabEditor가 WorldIntegration에 기대지 않게 한다. |
 | MB16 | 대상 prefab은 비었거나 이 도구가 만든 것이어야 한다: 본문이 `LevelMeshBatchActor` 하나와 그 root, `MeshBatch_` 이름의 ISM뿐이고, variant·중첩·별칭이 없으며, Actor와 root에 이벤트 바인딩이나 다른 객체를 가리키는 값이 없다. 아니면 `InvalidArgument`다. 대상 패키지가 dirty면 `Busy`다. 두 경우 모두 Error 로그를 남기고 아무것도 쓰지 않는다. | 다른 prefab이나 사용자가 더한 내용, 저장하지 않은 편집을 덮어쓰지 않는다. |
@@ -152,17 +152,17 @@ PF9c1a의 의존·태그 시험은 prefab 저장을 보므로 `PrefabEditor/Test
 UE 5.8에는 이런 commandlet이 없다. 편집기 메뉴(`PackedLevelActorUtils`)와 레벨 인스턴스 편집을 확정할 때만 다시 묶는다. Rocks는 편집기 없이 묶고, 빌드에서 낡은 묶음을 찾을 수 있게 명령을 더한다.
 
 ```
-level-mesh-batch --level=<레벨> --prefab=<prefab> [--check] [--project=<dir>] [--wait=<초>]
-level-mesh-batch --update-of=<레벨이나 prefab> [--check] [--project=<dir>] [--wait=<초>]
+level-mesh-batch --level=<레벨> --prefab=<prefab> [--check|--force] [--project=<dir>] [--wait=<초>]
+level-mesh-batch --update-of=<레벨이나 prefab> [--check|--force] [--project=<dir>] [--wait=<초>]
 ```
 
 1. **모듈**: Developer 모듈 `LevelMeshBatchingCommandlets`. `AssetCommandlets`에 넣으면 그 모듈이 `WorldIntegration`과 레벨 타입 모듈까지 끌고 오므로 나눈다(`IgnisCommandlets`와 같은 구조). `RocksCommandlet`이 등록하고 `EngineTests`가 같은 프로세스에서 부른다.
-2. **인수**: 레벨과 prefab은 논리 경로나 AssetId다. `--level`과 `--prefab`은 짝이고 `--update-of`와 함께 쓰지 못한다. 같은 옵션 두 번, 빈 값, 모르는 옵션은 사용법 오류다.
+2. **인수**: 레벨과 prefab은 논리 경로나 AssetId다. `--level`과 `--prefab`은 짝이고 `--update-of`와 함께 쓰지 못한다. `--check`와 `--force`도 함께 쓰지 못한다. 같은 옵션 두 번, 빈 값, 모르는 옵션은 사용법 오류다.
 3. **에셋 이름 풀기**: `level-data-drop`이 혼자 갖고 있던 풀이를 `AssetCommandletSupport`의 `ResolveAssetArgument`로 옮겨 함께 쓴다. 줄 문구와 종료 코드는 그대로다. AssetId는 색인에 있는지 보지 않는다(여는 쪽이 `NotFound`를 낸다). `bake-lighting`에도 같은 풀이가 있고, 바꾸는 일은 Ignis 세션 몫이다.
 4. **새 prefab**: `--prefab`이 비어 있는 경로면 `PrefabAsset`을 만들어 묶는다. 묶기에 실패하면 파일이 생기지 않는다(첫 저장이 파일을 만든다). `--check`에서는 만들지 않고 낡은 것으로 센다.
 5. **잠금**: `--check`가 아니면 프로젝트 쓰기 잠금을 잡는다. `--check`는 읽기로만 연다.
-6. **타입과 설정**: 레벨에 놓을 수 있지만 에셋 타입 모듈의 의존에 없는 모듈(`Ai`, `ScriptWorld`)을 올린다. 모르는 타입이 있는 레벨은 온전히 열리지 않아 묶이지 않는다(MB7). 편집기와 같은 값을 읽도록 프로젝트의 `Engine.json5`도 적용한다.
-7. **`--update-of`**: `CollectMeshBatchesOf`가 찾은 prefab마다 `FindMeshBatchSource`의 레벨로 묶는다. 하나가 실패해도 나머지를 계속하고, 하나라도 실패하면 종료 코드는 1이다. 메모리 부족은 바로 끝낸다. 찾은 것이 없으면 그렇다고 쓰고 0이다.
+6. **타입과 설정**: 레벨에 놓을 수 있지만 에셋 타입 모듈의 의존에 없는 모듈(`Ai`, `EnginePlume`, `ScriptWorld`)을 올린다. 모르는 타입이 있는 레벨은 온전히 열리지 않아 묶이지 않는다(MB7). Sparks 프로그램은 올리지 않으므로 Sparks 클래스의 Actor가 있는 레벨도 이 명령으로는 묶지 못한다(`bake-lighting`과 같다). 편집기에서는 된다. 편집기와 같은 값을 읽도록 프로젝트의 `Engine.json5`도 적용한다.
+7. **`--update-of`**: `CollectMeshBatchesOf`가 찾은 prefab마다 `FindMeshBatchSource`의 레벨로 묶는다. 하나가 실패해도 나머지를 계속하고, 하나라도 실패하면 종료 코드는 1이다. 메모리 부족은 바로 끝낸다. 찾은 것이 없으면 그렇다고 쓰고 0이다. 찾은 것이 없고 그 AssetId도 색인에 없으면 `NotFound`로 실패한다(잘못 적은 id가 빌드 확인을 지나가지 않게).
 8. **출력**: prefab마다 표준 출력에 한 줄을 쓴다. 묶지 못한 컴포넌트와 Actor가 잃은 것은 묶기 함수가 Warning 로그로 이미 쓰므로 되풀이하지 않는다. 실패는 다른 에셋 명령처럼 표준 오류에 `level-mesh-batch: <코드>: <prefab>: <설명>` 한 줄이다.
 
 | 경우 | 줄 |
@@ -174,7 +174,7 @@ level-mesh-batch --update-of=<레벨이나 prefab> [--check] [--project=<dir>] [
 | `--update-of`가 찾은 것이 없음 | `no level mesh batches use <에셋>` |
 
 9. **종료 코드**: 0은 저장했거나 이미 같음, 1은 실패이거나 `--check`에서 하나라도 낡음, 2는 사용법 오류다(AssetSystem 13절과 같다).
-10. **시험**: `LevelMeshBatchingCommandlets/Tests`에서 디스크 프로젝트로 본다. 인수 표(양성과 음성), 새 prefab 만들기, 두 번째 실행이 파일을 바꾸지 않음, `--check`의 세 결과와 파일이 그대로임, `--update-of`가 레벨과 그 안에 놓인 레벨에서 묶음을 찾음(prefab은 `CollectMeshBatchesOf`의 시험이 본다), 하나가 실패해도 나머지를 갱신함, 묶을 메시가 없으면 파일이 생기지 않음, 없는 레벨과 잘못된 이름, 다른 내용의 prefab 거부. `ResolveAssetArgument`는 `AssetCommandlets/Tests`에 시험을 더한다.
+10. **시험**: `LevelMeshBatchingCommandlets/Tests`에서 디스크 프로젝트로 본다. 인수 표(양성과 음성), 새 prefab 만들기, 두 번째 실행이 파일을 바꾸지 않음, `--check`의 세 결과와 파일이 그대로임, `--update-of`가 레벨과 그 안에 놓인 레벨에서 묶음을 찾음(prefab은 `CollectMeshBatchesOf`의 시험이 본다), 하나가 실패해도 나머지를 갱신함, 묶을 메시가 없으면 파일이 생기지 않음, 없는 레벨과 잘못된 이름, 다른 내용의 prefab 거부, `--check`의 실패와 잠금 없이 되는 것, `--force`. `ResolveAssetArgument`는 `AssetCommandlets/Tests`에 시험을 더한다.
 
 #### 16.43.9 PF9c3 — 놓인 Actor를 제자리에서 다시 묶기
 
@@ -185,9 +185,10 @@ prefab이 아니라 레벨에 직접 있는 `LevelMeshBatchActor`를 원본에�
 | MR1 | 기능은 둘로 나눈다. `LevelMeshBatching`은 원본을 읽어 내용을 만들고(`ReadLevelMeshBatch`), 편집 World에 넣는 일은 `EditorBackend`의 `MeshBatchActions::Rebuild`가 한다. | 되돌리기 기록은 EditorBackend의 구조 편집(`AddComponentRecorded`, `DestroyComponentsRecorded`)에만 있다. Developer 모듈은 Editor 모듈에 기댈 수 없다. |
 | MR2 | Transaction 하나다("Rebuild Mesh Batch"). 순서: 구운 컴포넌트 지우기 → 묶음마다 컴포넌트 더하기 → root에 붙이기 → 인스턴스 넣기 → `batchKey` 쓰기. 하나라도 실패하면 모두 취소한다. | undo 한 번에 옛 컴포넌트가 같은 handle로 돌아온다. |
 | MR3 | 원본은 Transaction을 열기 전에 읽는다. 읽지 못하면 아무것도 바꾸지 않는다. | 레벨을 여는 일은 오래 걸리고 실패할 수 있다. |
-| MR4 | 내용의 key가 `batchKey`와 같으면 바꾸지 않고 기록도 남기지 않는다. | MB13과 같다. |
+| MR4 | 내용의 key가 `batchKey`와 같으면 바꾸지 않고 기록도 남기지 않는다. `force`면 같아도 다시 만든다. | MB13과 같다. 구운 컴포넌트를 손으로 고친 것은 key로 알 수 없다. |
 | MR5 | prefab 인스턴스에 속한 Actor는 거부한다(`InvalidTarget`). | 그 값은 prefab이 정한다. prefab을 다시 묶으면 모든 인스턴스가 바뀐다(PF9c1b). UE도 Blueprint가 있으면 Blueprint를 갱신한다. |
 | MR6 | Actor가 있는 레벨을 원본의 바깥 레벨로 본다. 원본이 그 레벨을 담으면 고리로 실패한다. | 레벨을 저장한 뒤에야 고리가 드러나면 그때는 어느 쪽도 다시 묶을 수 없다. |
+| MR8 | root가 Static이 아니면 거부한다(`InvalidTarget`). | 묶음은 Static이라 움직이는 부모에 붙일 수 없다(MB14). prefab 경로는 root를 되돌리지만, 놓인 Actor의 값은 사람이 정한 것이라 바꾸지 않는다. |
 | MR7 | `World::AddComponent`에 이름과 공개 전 채우기를 받는 함수를 더한다. 이름이 이미 쓰이면 `AlreadyExists`다. | 묶음 컴포넌트의 이름(`MeshBatch_`)은 도구가 만든 것을 알아보는 표시이고 prefab 경로의 열쇠다. record는 공개 전 객체에만 쓸 수 있다(`ApplyPartialRecord`). |
 
 ```cpp
@@ -197,7 +198,7 @@ class LevelMeshBatchContents;   // Key(), Count(), Name(i), Stage(ConstructionCo
 Result<void> ReadLevelMeshBatch(Allocator&, EditorPackageSet&, const LevelMeshBatchSource&,
                                 LevelMeshBatchContents& out, MeshBatchReport&, AssetDiagnostic*) noexcept;
 // 구운 묶음 컴포넌트인지다(형과 이름).
-Result<bool> IsBakedMeshBatchComponent(World&, ObjectHandle component) noexcept;
+Result<bool> IsBakedMeshBatchComponent(Allocator&, World&, ObjectHandle component) noexcept;
 
 // World
 struct ComponentCreateOptions {
@@ -211,7 +212,8 @@ Result<ObjectHandle> AddComponent(ObjectHandle actor, TypeId type, const Compone
 Result<ObjectHandle> AddComponentRecorded(TransactionHistory&, World&, ObjectHandle actor, TypeId type,
                                           const ComponentCreateOptions&) noexcept;
 CommandResult MeshBatchActions::Rebuild(const ComponentEditTarget&, uint64 revision, ObjectHandle actor,
-                                        const MeshBatchRebuildInput&, MeshBatchReport& out) noexcept;
+                                        const MeshBatchRebuildInput&, MeshBatchReport& out,
+                                        AssetDiagnostic* failure) noexcept;
 ```
 
 - `prepare`는 생성 트랜잭션 안에서 불린다. 게임 hook을 부르기 전이고, 실패하면 컴포넌트가 생기지 않는다.
