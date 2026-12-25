@@ -230,7 +230,7 @@ void SkeletalMeshComponent::AdvanceAnimation(double deltaSeconds) noexcept {
             // 컴포지션을 진행했으면 그때 이미 셌다.
             secondsSincePose_ += compositionsAdvanced ? 0.0 : seconds;
             constexpr bool IsStarting = false;
-            auto updated = UpdateAnimationGraph(seconds, IsStarting);
+            auto updated = UpdateAnimationGraph(deltaSeconds, IsStarting);
             advance.movesGraph = updated.IsOk();
             if (!updated) {
                 Log::Warning(skeletal_mesh_root_motion::LogSkeletalMeshRootMotion,

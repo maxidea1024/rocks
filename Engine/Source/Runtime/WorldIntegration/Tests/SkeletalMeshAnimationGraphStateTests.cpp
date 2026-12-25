@@ -488,6 +488,38 @@ TEST(SkeletalMeshGraphState_TransitionRequest) {
     CHECK(rig.IsIn("Calm"));
 }
 
+// 요청의 유지 시간(0.2초)은 월드의 시간으로 잰다. globalAnimRateScale이 바꾸지 않는다.
+TEST(SkeletalMeshGraphState_RequestLifetimeIgnoresTheRate) {
+    struct Case {
+        float rate;
+        double frame;
+        bool seen;
+    };
+    // 요청한 지 0.5초 뒤에 끝나는 프레임이다. 0.4초 프레임만 요청이 살아 있던 때를 다룬다.
+    const Case cases[] = {{4.0f, 0.25, false}, {0.25f, 0.4, true}};
+    for (const Case& each : cases) {
+        constexpr uint32 WorldFrames = 16;
+        StateRig rig;
+        StateGraphSpec spec;
+        spec.takesRequests = true;
+        REQUIRE(rig.PlayStates(spec) && rig.Tick(ShortFrame));
+        REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+            c.SetPauseAnims(true);
+            return c.SetGlobalAnimRateScale(each.rate).IsOk();
+        }));
+        REQUIRE(rig.Request("Go"));
+        for (uint32 frame = 0; frame < WorldFrames; ++frame) {
+            REQUIRE(rig.fixture.world->Tick(1.0 / 32.0));
+        }
+
+        REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept {
+            c.SetPauseAnims(false);
+            return true;
+        }) && rig.Tick(each.frame));
+        CHECK(rig.IsIn(each.seen ? "Fast" : "Calm"));
+    }
+}
+
 TEST(SkeletalMeshGraphState_TransitionRequestErrors) {
     StateRig rig;
     REQUIRE(rig.ready);

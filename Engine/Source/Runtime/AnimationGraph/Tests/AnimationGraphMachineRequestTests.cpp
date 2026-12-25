@@ -247,7 +247,7 @@ TEST(AnimationGraphMachineRequests_NoCapacity) {
 
 // 갱신하지 않는 동안 유지 시간이 끝난 요청은 자리를 차지하지 않고, Ignore도 그것을 보지 않는다.
 TEST(AnimationGraphMachineRequests_ExpiredMakesRoom) {
-    for (const Overwrite overwrite : {Overwrite::Append, Overwrite::Ignore}) {
+    for (const Overwrite overwrite : {Overwrite::Append, Overwrite::Ignore, Overwrite::Overwrite}) {
         RequestScene scene;
         scene.AddPair();
         REQUIRE(scene.Begin(1));
@@ -255,6 +255,45 @@ TEST(AnimationGraphMachineRequests_ExpiredMakesRoom) {
         scene.worldSeconds += 0.25;
         scene.Request("Go", Queue::Shared, overwrite, 0.5f);
         CHECK(scene.Changes() == 1 && scene.graph->StateWarnings().IsEmpty());
+    }
+}
+
+// 가장 새것이 먼저 끝나도 그 앞에 남은 것을 본다.
+TEST(AnimationGraphMachineRequests_ExpiredNewestHidesNothing) {
+    struct Case {
+        Overwrite overwrite;
+        usize changes;
+    };
+    const Case cases[] = {
+        {Overwrite::Append, 2}, {Overwrite::Ignore, 1}, {Overwrite::Overwrite, 1}};
+    for (const Case& entry : cases) {
+        RequestScene scene;
+        scene.AddPair();
+        REQUIRE(scene.Begin());
+        scene.Request("Go");
+        scene.Request("Go", Queue::Shared, Overwrite::Append, 0.25f);
+        scene.worldSeconds += 0.25;
+        scene.Request("Go", Queue::Shared, entry.overwrite);
+        CHECK(scene.Changes() == entry.changes);
+        CHECK(scene.Changes() == 0);
+    }
+}
+
+// 유지 시간은 월드의 시간으로 잰다. 재생이 빠르거나 느려도 같다.
+TEST(AnimationGraphMachineRequests_LifetimeIgnoresThePlaybackSpeed) {
+    for (const double speed : {0.0, 0.25, 1.0, 4.0}) {
+        for (const bool expires : {false, true}) {
+            RequestScene scene;
+            scene.AddPair();
+            REQUIRE(scene.Begin());
+            scene.Request("Go", Queue::Shared, Overwrite::Append, 0.5f);
+            // 갱신이 다루지 않는 시간이 0.25초나 0.5초 흘렀다.
+            scene.worldSeconds += expires ? 0.5 : 0.25;
+            AnimationGraphStep step = scene.NextStep(Frame);
+            step.deltaSeconds = Frame * speed;
+            REQUIRE(scene.Update(step));
+            CHECK(scene.IsIn(expires ? "A" : "B"));
+        }
     }
 }
 
@@ -452,6 +491,63 @@ TEST(AnimationGraphMachineRequests_WhileNotRelevant) {
         scene.Set(weight, 1.0f);
         CHECK(scene.Changes() == 1 && scene.IsIn(resets ? "A" : "B"));
     }
+}
+
+// 바깥 상태 기계는 Away와 Inside이고, Inside에 A와 B를 요청으로 오가는 상태 기계가 있다.
+struct NestedRequestScene : RequestScene {
+    explicit NestedRequestScene(bool startsInside) noexcept : outer(t) {
+        AddPair();
+        const uint32 away = outer.State("Away");
+        const uint32 inside = outer.State("Inside");
+        TransitionOptions cut;
+        cut.seconds = 0.0f;
+        enters = Switch("Enters");
+        (void)outer.Go(away, inside, enters, cut);
+        (void)t.Pose(AnimationOutputNodeKey, {1});
+        MachineOptions options;
+        options.name = "Outer";
+        const uint32 inputs[] = {5, 2};
+        (void)outer.Add(startsInside ? inside : away, inputs, options);
+        (void)AddMachine();
+        (void)PlayClip(0);
+        started = Start();
+        CHECK(started);
+    }
+
+    MachineBuilder outer;
+    AnimationValueRef enters;
+    bool started = false;
+};
+
+// 처음 상태에 들어가며 안쪽을 되돌리지만, 첫 갱신 앞에 온 요청은 남는다.
+TEST(AnimationGraphMachineRequests_NestedMachineOnTheFirstUpdate) {
+    NestedRequestScene scene(true);
+    REQUIRE(scene.started);
+    scene.Request("Go");
+    REQUIRE(scene.Advance(0.0));
+    CHECK(scene.IsIn("Inside", "Outer") && scene.IsIn("B"));
+    // 인스턴스를 되돌린 뒤도 첫 갱신이다. 되돌리기 앞의 요청은 버린다.
+    scene.Request("Go");
+    scene.graph->Reset();
+    REQUIRE(scene.Advance(Frame));
+    CHECK(scene.IsIn("A"));
+    scene.graph->Reset();
+    scene.Request("Go");
+    REQUIRE(scene.Advance(Frame));
+    CHECK(scene.IsIn("B"));
+}
+
+// 뒤에 상태에 들어가며 되돌린 안쪽 상태 기계는 그 앞에 온 요청을 버린다.
+TEST(AnimationGraphMachineRequests_EnteringDropsTheInnerRequests) {
+    NestedRequestScene scene(false);
+    REQUIRE(scene.started && scene.Advance(Frame));
+    scene.Request("Go");
+    scene.On(scene.enters);
+    REQUIRE(scene.Advance(Frame));
+    CHECK(scene.IsIn("Inside", "Outer") && scene.IsIn("A"));
+    scene.Request("Go");
+    REQUIRE(scene.Advance(Frame));
+    CHECK(scene.IsIn("B"));
 }
 
 // 상태 기계의 조건이 아니면 요청이 없다.

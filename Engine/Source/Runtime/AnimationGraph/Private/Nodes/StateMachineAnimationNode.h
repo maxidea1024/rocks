@@ -63,6 +63,7 @@ public:
 
     Result<void> Create(const AnimationGraphBinding& binding, const Settings& machine,
                         const Shared& shared) noexcept;
+    // 지금까지 온 요청은 다음 갱신이 버린다. 인스턴스의 첫 갱신이면 남긴다(17.2절).
     void Reset() noexcept;
     Result<void> Update(AnimationUpdateContext& update, const Settings& machine,
                         const Shared& shared) noexcept;

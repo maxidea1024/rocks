@@ -1994,9 +1994,9 @@ private:
     bool WaitsForAnimationGraph() const noexcept;
     // 메시가 바뀌어 인스턴스를 지운 그래프의 구간 이벤트를 끝낸다.
     void EndStoppedGraphEvents() noexcept;
-    // seconds(globalAnimRateScale을 곱한 값)만큼 갱신한다. isStarting이면 root motion을
+    // deltaSeconds에 globalAnimRateScale을 곱한 만큼 갱신한다. isStarting이면 root motion을
     // 뽑지 않는다. 오류: 할당 실패.
-    Result<void> UpdateAnimationGraph(double seconds, bool isStarting) noexcept;
+    Result<void> UpdateAnimationGraph(double deltaSeconds, bool isStarting) noexcept;
     // 마지막 갱신에서 상태가 바뀐 것을 내고, sendsClipEvents면 이벤트를 낸다.
     void SendAnimationGraphEvents(bool sendsClipEvents) noexcept;
     void BroadcastStateChanges(Span<const AnimationStateChange> changes) noexcept;

@@ -1,12 +1,16 @@
 #include "AnimationGraphMachineTestScene.h"
 
 #include <AnimationGraph/AnimationInertialRequest.h>
+#include <AnimationGraph/AnimationValueContext.h>
 #include <AnimationGraph/Nodes/AnimationInertializeNodeProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationInertializeNodeProperties.h>
 #include <AnimationGraph/Nodes/AnimationSelectBlend.generated.h>
 #include <AnimationGraph/Nodes/AnimationSelectBlend.h>
 #include <AnimationGraph/Nodes/AnimationSelectByBoolProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationSelectByBoolProperties.h>
+#include <AnimationGraph/Nodes/AnimationStateSecondsProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationStateSecondsProperties.h>
+#include <Core/Math/MathUtility.h>
 
 // 전이 그래프로 두 상태를 섞는 재생이다(Docs/Design/AnimationGraph 17.6절). 섞는 모양이 고르므로
 // 값을 손으로 계산한다.
@@ -45,21 +49,24 @@ struct PairScene : MachineScene {
 
 // --- 두 pose를 섞기 ---
 
-constexpr uint32 ChainLinks = 4;
-constexpr StringView ChainNames[ChainLinks + 1] = {"S0", "S1", "S2", "S3", "S4"};
-constexpr float ChainPlaces[ChainLinks + 1] = {0.0f, 8.0f, -4.0f, 16.0f, 2.0f};
+constexpr uint32 MaxChainLinks = 10;
+constexpr StringView ChainNames[MaxChainLinks + 1] = {"S0", "S1", "S2", "S3", "S4", "S5",
+                                                      "S6", "S7", "S8", "S9", "S10"};
+constexpr float ChainPlaces[MaxChainLinks + 1] = {0.0f, 8.0f,  -4.0f, 16.0f, 2.0f, -8.0f,
+                                                  4.0f, 12.0f, -2.0f, 6.0f,  1.0f};
 
-// 차례로 이어진 다섯 상태다. customs의 bit마다 그 전이가 전이 그래프로 섞는다.
+// 전이 links개로 차례로 이어진 상태들이다. customs의 bit마다 그 전이가 전이 그래프로 섞는다.
 struct ChainScene : MachineScene {
-    explicit ChainScene(uint32 customs) noexcept {
-        for (uint32 state = 0; state <= ChainLinks; ++state) {
+    ChainScene(uint32 links, uint32 customs) noexcept : linkCount(links) {
+        for (uint32 state = 0; state <= links; ++state) {
             const float place = ChainPlaces[state];
             (void)Hold(ChainNames[state], place);
             CHECK(clips.AddCurve(LastClip(), "Smile", place, place));
         }
 
-        constexpr StringView Switches[ChainLinks] = {"Go0", "Go1", "Go2", "Go3"};
-        for (uint32 link = 0; link < ChainLinks; ++link) {
+        constexpr StringView Switches[MaxChainLinks] = {"Go0", "Go1", "Go2", "Go3", "Go4",
+                                                        "Go5", "Go6", "Go7", "Go8", "Go9"};
+        for (uint32 link = 0; link < links; ++link) {
             go[link] = Switch(Switches[link]);
             TransitionOptions options = WithGraph(1.0f, BlendEasing::Hermite);
             if (!IsCustom(customs, link)) {
@@ -70,7 +77,7 @@ struct ChainScene : MachineScene {
         }
 
         AddStates();
-        for (uint32 link = 0; link < ChainLinks; ++link) {
+        for (uint32 link = 0; link < links; ++link) {
             if (IsCustom(customs, link)) {
                 Crossfade(link);
             }
@@ -84,38 +91,53 @@ struct ChainScene : MachineScene {
         return (customs >> link & 1u) != 0;
     }
 
-    AnimationValueRef go[ChainLinks];
+    // delta마다 갱신하며 갱신 둘에 하나씩 전이를 시작한다. 끝까지 expected와 같은지다.
+    void MatchesWhileStacking(ChainScene& expected, double delta, uint32 updates) noexcept {
+        REQUIRE(expected.started && started);
+        for (uint32 update = 0; update < updates; ++update) {
+            if (update % 2 == 1 && update / 2 < linkCount) {
+                expected.On(expected.go[update / 2]);
+                On(go[update / 2]);
+            }
+
+            const float x = expected.Step(delta);
+            CHECK(Near(Step(delta), x, PlayTolerance));
+            CHECK(Near(poseCurves.Get(N("Smile")), x, PlayTolerance));
+            for (uint32 state = 0; state <= linkCount; ++state) {
+                const StringView name = ChainNames[state];
+                CHECK(Near(Weight(name), expected.Weight(name), PlayTolerance));
+            }
+
+            // 다시 평가해도 같다.
+            CHECK(Evaluate() && BuffersAreFree());
+            CHECK(Near(X(), x, PlayTolerance));
+        }
+
+        CHECK(IsIn(ChainNames[linkCount]) && Weight(ChainNames[linkCount]) == 1.0f);
+    }
+
+    AnimationValueRef go[MaxChainLinks];
+    uint32 linkCount = 0;
     bool started = false;
 };
 
 // 두 상태를 TransitionAlpha로 섞는 그래프는 Standard와 같다. 쌓인 전이에서 둘이 섞여 있어도 같다.
 TEST(AnimationGraphMachineTransition_CrossfadeMatchesStandard) {
-    constexpr uint32 Updates = 20;
-    for (uint32 customs = 1; customs < 1u << ChainLinks; ++customs) {
-        ChainScene expected(0);
-        ChainScene scene(customs);
-        REQUIRE(expected.started && scene.started);
-        for (uint32 update = 0; update < Updates; ++update) {
-            // 갱신 둘마다 다음 전이를 시작한다. 넷이 모두 쌓인다.
-            if (update % 2 == 1 && update / 2 < ChainLinks) {
-                expected.On(expected.go[update / 2]);
-                scene.On(scene.go[update / 2]);
-            }
+    constexpr uint32 Links = 4;
+    for (uint32 customs = 1; customs < 1u << Links; ++customs) {
+        ChainScene expected(Links, 0);
+        ChainScene scene(Links, customs);
+        // 섞는 시간은 1초다. 넷이 모두 쌓인다.
+        scene.MatchesWhileStacking(expected, 0.125, 20);
+    }
+}
 
-            const float x = expected.Step(0.125);
-            CHECK(Near(scene.Step(0.125), x, PlayTolerance));
-            const Name smile = scene.N("Smile");
-            CHECK(Near(scene.poseCurves.Get(smile), x, PlayTolerance));
-            for (const StringView state : ChainNames) {
-                CHECK(Near(scene.Weight(state), expected.Weight(state), PlayTolerance));
-            }
-
-            // 다시 평가해도 같다.
-            CHECK(scene.Evaluate() && scene.BuffersAreFree());
-            CHECK(Near(scene.X(), x, PlayTolerance));
-        }
-
-        CHECK(scene.IsIn("S4") && scene.Weight("S4") == 1.0f);
+// 진행 중인 전이가 상한(8)을 넘어 오래된 것을 버려도 같다. 버린 뒤에는 뒤의 전이가 첫째가 된다.
+TEST(AnimationGraphMachineTransition_FullStackMatchesStandard) {
+    for (const uint32 customs : {0x3ffu, 0x155u, 0x2aau, 0x001u, 0x004u, 0x200u}) {
+        ChainScene expected(MaxChainLinks, 0);
+        ChainScene scene(MaxChainLinks, customs);
+        scene.MatchesWhileStacking(expected, 1.0 / 32.0, 56);
     }
 }
 
@@ -167,22 +189,58 @@ TEST(AnimationGraphMachineTransition_NoBlendTimeFinishesAtOnce) {
     CHECK(scene.Step(0.25) == 8.0f);
 }
 
-// 상태가 자기 자신으로 가면 두 pose가 같다.
+// A(x = 0)에서 B(1초에 0에서 8)로 1초에 섞어 가고, B는 전이 그래프로 자기 자신에게 간다. 한 갱신에
+// 한 번만 바뀐다. 상태의 가중이 1이면 섞는 시간이 0이므로 가는 도중에 다시 간다.
+struct AgainScene : MachineScene {
+    explicit AgainScene(const StateOptions& state = {}) noexcept {
+        toB = Switch("ToB");
+        again = Switch("Again");
+        const uint32 a = Hold("A", 0.0f);
+        const uint32 b = Slider("B", state);
+        (void)machine.Go(a, b, toB);
+        TransitionOptions options = WithGraph(2.0f);
+        options.allowSelf = true;
+        go = machine.Go(b, b, again, options);
+        MachineOptions once;
+        once.maxTransitions = 1;
+        AddStates(0, once);
+    }
+
+    // B로 1/4만큼 간다.
+    void GoPartWay() noexcept {
+        CHECK(Step(0.25) == 0.0f);
+        On(toB);
+        CHECK(Near(Step(0.25), 0.5f, PlayTolerance));
+    }
+
+    // seconds만큼 갱신하는 동안 자기 자신으로 가는 전이를 시작한다.
+    float GoAgain(double seconds) noexcept {
+        On(again);
+        const float x = Step(seconds);
+        Off(again);
+        return x;
+    }
+
+    AnimationValueRef toB;
+    AnimationValueRef again;
+    uint32 go = 0;
+};
+
+// 상태가 자기 자신으로 가면 두 pose가 한 상태의 것이다.
 TEST(AnimationGraphMachineTransition_SelfTransition) {
-    MachineScene scene;
-    const AnimationValueRef again = scene.Switch("Again");
-    const uint32 a = scene.Slider("A");
-    TransitionOptions options = WithGraph();
-    options.allowSelf = true;
-    const uint32 go = scene.machine.Go(a, a, again, options);
-    MachineOptions once;
-    once.maxTransitions = 1;
-    scene.AddStates(0, once);
-    scene.Crossfade(go);
+    AgainScene scene;
+    scene.Crossfade(scene.go);
     REQUIRE(scene.Start());
-    CHECK(Near(scene.Step(0.25), 2.0f, PlayTolerance));
-    scene.On(again);
-    CHECK(Near(scene.Step(0.25), 4.0f, PlayTolerance) && scene.Weight("A") == 1.0f);
+    scene.GoPartWay();
+    // 섞는 시간은 2초의 3/4이다. 앞의 결과 2와 B의 4를 1/6로 섞는다.
+    CHECK(Near(scene.GoAgain(0.25), 2.0f + 2.0f / 6.0f, PlayTolerance));
+    // 4.5와 6을 1/3로 섞는다.
+    CHECK(Near(scene.Step(0.25), 5.0f, PlayTolerance) && scene.BuffersAreFree());
+    // 앞의 전이가 끝나 출발과 목적이 모두 B다.
+    CHECK(Near(scene.Step(0.25), 8.0f, PlayTolerance) && scene.BuffersAreFree());
+    CHECK(scene.Weight("B") == 1.0f && scene.Weight("A") == 0.0f);
+    // 가중이 1이면 섞지 않는다.
+    CHECK(Near(scene.GoAgain(0.25), 2.0f, PlayTolerance) && scene.BuffersAreFree());
 }
 
 // 상태가 모두 가산이면 전이 그래프의 pose도 가산이다.
@@ -345,7 +403,50 @@ TEST(AnimationGraphMachineTransition_DurationIsTheShortenedOne) {
     CHECK(Near(scene.Step(0.125), 3.0f * 0.75f, PlayTolerance));
 }
 
+// 상태 값 노드의 상태 기계 이름을 비우면 이 전이의 상태 기계다.
+TEST(AnimationGraphMachineTransition_StateValuesUseItsMachine) {
+    PairScene scene;
+    scene.AddStates();
+    const uint32 command = scene.t.Command(AnimationStateSecondsNodeKey, {});
+    scene.CommandProperties<AnimationStateSecondsProperties>(
+        [](NodePropertyWriter& writer) noexcept { return writer.WriteText("machine", "").IsOk(); });
+    scene.machine.SetGraph(scene.goThere, scene.AddCrossfade(command));
+    REQUIRE(scene.Start());
+    CHECK(scene.Step(0.5) == 0.0f);
+    scene.GoToB();
+    // B에 머문 시간이다.
+    CHECK(Near(scene.Step(0.125), 1.0f, PlayTolerance));
+    CHECK(Near(scene.Step(0.25), 3.0f, PlayTolerance));
+}
+
+// 진행 중인 전이가 없으면 다 끝난 것으로 본다.
+TEST(AnimationGraphMachineTransition_ValuesWithoutATransition) {
+    const AnimationValueContext context;
+    CHECK(context.TransitionSeconds() == 0.0f && context.TransitionDuration() == 0.0f);
+    CHECK(context.TransitionFraction() == 1.0f && context.TransitionAlpha() == 1.0f);
+}
+
 // --- 되풀이와 초기화 ---
+
+// 같은 전이가 두 번 쌓이면 값 노드는 둘 모두에서 가장 새것을 읽는다.
+TEST(AnimationGraphMachineTransition_RepeatedReadsTheNewest) {
+    PairScene scene;
+    scene.AddStates();
+    scene.Crossfade(scene.goThere);
+    REQUIRE(scene.Start());
+    CHECK(scene.Step(0.25) == 0.0f);
+    scene.GoToB();
+    CHECK(Near(scene.Step(0.25), 2.0f, PlayTolerance));
+    scene.GoToA();
+    // 0.25초에 걸쳐 돌아가는 전이가 반 지났다. 앞의 전이는 3까지 갔다.
+    CHECK(Near(scene.Step(0.125), 1.5f, PlayTolerance));
+    scene.GoToB();
+    // B의 남은 가중이 0.375의 반이라 섞는 시간은 0.8125초다. 돌아가는 전이는 3/4 지났다.
+    const float alpha = 0.0625f / 0.8125f;
+    const float before = 8.0f * alpha * 0.25f;
+    CHECK(Near(scene.Step(0.0625), math::Lerp(before, 8.0f, alpha), PlayTolerance));
+    CHECK(scene.BuffersAreFree());
+}
 
 // 같은 전이가 두 번 쌓이면 그래프를 두 번 평가한다. 바깥의 저장한 pose도 두 번 읽는다.
 TEST(AnimationGraphMachineTransition_RepeatedReadsTheSavedPoseAgain) {
@@ -486,24 +587,74 @@ TEST(AnimationGraphMachineTransition_StateRequestsGoOutside) {
     CHECK(requests.Size() == 1 && requests[0].seconds == 1.0f);
 }
 
+// 같은 전이가 두 번 쌓여도 그래프 안의 관성은 한 번만 진행한다. 앞의 평가는 기록을 바꾸지 않는다.
+TEST(AnimationGraphMachineTransition_RepeatedKeepsTheInertia) {
+    constexpr uint32 Updates = 10;
+    constexpr uint32 EntersAt = 2;
+    // 돌아오는 전이가 시험하는 동안 끝나지 않는다.
+    TransitionOptions slow;
+    slow.seconds = 64.0f;
+    float once[Updates] = {};
+    for (const bool repeats : {false, true}) {
+        PairScene scene(WithGraph(4.0f), slow);
+        const AnimationValueRef enters = scene.Switch("Enters");
+        REQUIRE(scene.AddSlide(0.0f, 8.0f) && scene.AddHold(4.0f));
+        const uint32 held = scene.LastClip();
+        // 그래프는 두 상태를 읽지 않으므로 가장 새것의 결과만 보인다.
+        scene.AddStates();
+        const auto first = static_cast<uint32>(scene.t.tables.poses.Size());
+        AddInertialize(scene, first + 1);
+        AddInertialSwitch(scene, enters, first + 2, first + 3);
+        (void)scene.PlayClip(held);
+        (void)scene.PlayClip(held - 1);
+        scene.machine.SetGraph(scene.goThere, first);
+        REQUIRE(scene.Start());
+        (void)scene.Step(0.25);
+        if (repeats) {
+            scene.GoToB();
+        }
+
+        (void)scene.Step(0.125);
+        if (repeats) {
+            scene.GoToA();
+        }
+
+        (void)scene.Step(0.03125);
+        scene.GoToB();
+        for (uint32 update = 0; update < Updates; ++update) {
+            if (update == EntersAt) {
+                scene.On(enters);
+            }
+
+            const float x = scene.Step(0.0625);
+            CHECK(scene.BuffersAreFree());
+            if (repeats) {
+                CHECK(Near(x, once[update], PlayTolerance));
+            } else {
+                once[update] = x;
+            }
+        }
+    }
+
+    // 관성으로 이어졌다. 바로 바뀌었으면 4다.
+    CHECK(!Near(once[EntersAt], 4.0f, 0.1f));
+}
+
 // 보이던 상태를 다시 시작해도 관성을 부탁하지 않는다. 튀지 않게 하는 것은 그래프의 몫이다.
 TEST(AnimationGraphMachineTransition_RestartsWithoutInertia) {
-    MachineScene scene;
-    const AnimationValueRef again = scene.Switch("Again");
     StateOptions state;
     state.alwaysReset = true;
-    const uint32 a = scene.Slider("A", state);
-    TransitionOptions options = WithGraph();
-    options.allowSelf = true;
-    const uint32 go = scene.machine.Go(a, a, again, options);
-    MachineOptions once;
-    once.maxTransitions = 1;
-    scene.AddStates(0, once);
-    scene.ShowOnly(go, AnimationTransitionTargetNodeKey);
+    AgainScene scene(state);
+    scene.ShowOnly(scene.go, AnimationTransitionTargetNodeKey);
     REQUIRE(scene.Start() && !scene.data->program->UsesComponentInertia());
-    CHECK(Near(scene.Step(0.25), 2.0f, PlayTolerance));
-    scene.On(again);
-    CHECK(Near(scene.Step(0.125), 1.0f, PlayTolerance));
+    scene.GoPartWay();
+    // 그래프가 처음부터 재생하는 B만 보인다.
+    CHECK(Near(scene.GoAgain(0.125), 1.0f, PlayTolerance));
+    CHECK(scene.graph->InertialRequests().IsEmpty());
+    CHECK(Near(scene.Step(0.25), 3.0f, PlayTolerance));
+    // 앞의 전이가 끝나 가중이 1이다. 섞을 시간이 없어 바로 바뀐다.
+    CHECK(Near(scene.Step(0.375), 6.0f, PlayTolerance) && scene.Weight("B") == 1.0f);
+    CHECK(Near(scene.GoAgain(0.125), 1.0f, PlayTolerance));
     CHECK(scene.graph->InertialRequests().IsEmpty());
 }
 
@@ -545,6 +696,50 @@ TEST(AnimationGraphMachineTransition_GraphPlaybackIsNotTheState) {
     // A는 0.25초, 그래프의 클립은 0.75초 남았다. 바깥은 앞 갱신의 것을 본다.
     (void)scene.Step(0.25);
     CHECK(scene.IsIn("Inside", "Outer") && scene.IsIn("B"));
+    (void)scene.Step(0.0625);
+    CHECK(scene.IsIn("After", "Outer"));
+}
+
+// 그 그래프가 읽는 바깥 상태의 저장한 pose는 바깥 상태의 재생이다.
+TEST(AnimationGraphMachineTransition_SavedPoseBelongsToTheState) {
+    MachineScene scene;
+    const AnimationValueRef toB = scene.Switch("ToB");
+    MachineBuilder outer(scene.t);
+    const uint32 inside = outer.State("Inside");
+    const uint32 after = outer.State("After");
+    TransitionOptions leaves;
+    leaves.seconds = 0.0f;
+    leaves.triggerTime = 0.3125f;
+    (void)outer.GoAtEnd(inside, after, leaves);
+    const uint32 a = scene.Hold("A", 0.0f);
+    const uint32 b = scene.Hold("B", 0.0f);
+    const uint32 go = scene.machine.Go(a, b, toB, WithGraph(4.0f));
+    REQUIRE(scene.AddHold(8.0f));
+    const uint32 held = scene.LastClip();
+    // 출력, 바깥, 안쪽과 두 상태 뒤에 그래프, 저장 노드와 그 클립, After의 클립이 온다.
+    constexpr uint32 Graph = 5;
+    constexpr uint32 Save = Graph + 1;
+    (void)scene.t.Pose(AnimationOutputNodeKey, {1});
+    MachineOptions outerOptions;
+    outerOptions.name = "Outer";
+    const uint32 inputs[] = {2, Save + 2};
+    (void)outer.Add(inside, inputs, outerOptions);
+    (void)scene.AddMachine();
+    CHECK(scene.UsePose(Save) == Graph && scene.SavePose(Save + 1) == Save);
+    PlayOptions once;
+    once.loop = false;
+    (void)scene.PlayClip(held, once);
+    (void)scene.PlayClip(held);
+    scene.machine.SetGraph(go, Graph, 1);
+    REQUIRE(scene.Start());
+    CHECK(scene.Step(0.5) == 0.0f);
+    scene.On(toB);
+    for (uint32 update = 0; update < 3; ++update) {
+        CHECK(scene.Step(0.25) == 8.0f);
+        CHECK(scene.IsIn("Inside", "Outer") && scene.IsIn("B"));
+    }
+
+    // 저장한 클립이 0.25초 남았다. 바깥은 앞 갱신의 것을 본다.
     (void)scene.Step(0.0625);
     CHECK(scene.IsIn("After", "Outer"));
 }

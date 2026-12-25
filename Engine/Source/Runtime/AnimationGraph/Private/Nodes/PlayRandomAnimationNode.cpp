@@ -171,8 +171,8 @@ public:
             const bool passesEnd = remaining < delta || (remaining <= 0.0 && delta > 0.0);
             if (Next().entry != Current().entry) {
                 // 섞지 않는 것은 시간이 흘러야 바뀐다.
-                startsBlend =
-                    passesEnd || (next.blendSeconds > 0.0f && remaining <= next.blendSeconds);
+                startsBlend = passesEnd || (Current().plays <= 1 && next.blendSeconds > 0.0f &&
+                                            remaining <= next.blendSeconds);
             } else if (passesEnd) {
                 Continue(settings);
             }
@@ -190,7 +190,8 @@ public:
 
         elapsed_ += delta;
         if (elapsed_ >= next.blendSeconds) {
-            if (startsBlend) {
+            // 이미 끝을 넘었으면 남은 이벤트가 없다.
+            if (startsBlend && Current().plays > 0) {
                 if (auto finished = Finish(context, settings, Current()); !finished) {
                     return finished;
                 }
@@ -223,8 +224,10 @@ private:
         AnimationClipPlayback playback;
         uint32 entry = 0;
         float rate = 1.0f;
-        // 지금 하는 것까지 센 남은 재생 수다. 늘 1 이상이다.
+        // 지금 하는 것까지 센 남은 재생 수다. 0이면 다 재생했고 다음 갱신에 바꾼다.
         uint32 plays = 1;
+        // 재생 수에 센 마지막 진행이다(AnimationClipPlayback::AdvanceCount).
+        uint64 counted = 0;
     };
 
     Track& Current() noexcept {
@@ -267,20 +270,23 @@ private:
     }
 
     static void CountPlays(Track& track) noexcept {
-        if (!track.playback.HasStarted()) {
+        // 앞의 갱신이 실패했으면 진행하지 않았다. 이미 센 구간이다.
+        if (!track.playback.HasStarted() || track.counted == track.playback.AdvanceCount()) {
             return;
         }
 
+        track.counted = track.playback.AdvanceCount();
         const int32 loops = track.playback.Travel().loops;
         const uint32 passed = static_cast<uint32>(loops < 0 ? -loops : loops);
-        track.plays = passed < track.plays ? track.plays - passed : 1;
+        track.plays = passed < track.plays ? track.plays - passed : 0;
     }
 
     // 다음 것이 같은 원소다. 섞지 않고 배율과 횟수만 바꾸어 이어서 재생한다.
     void Continue(const Settings& settings) noexcept {
         Current().rate = Next().rate;
-        // 이번 갱신에 끝을 넘으므로 다음 갱신이 하나를 뺀다.
-        Current().plays = Next().plays + 1;
+        // 남은 것도 이번 갱신에 모두 끝나고, 다음 갱신이 함께 뺀다. 길이가 없는 클립은 끝을 넘은
+        // 것으로 세지 않아 계속 늘지만, 이 수를 보지도 않는다.
+        Current().plays += Next().plays;
         Choose(settings, Next());
     }
 
@@ -290,7 +296,7 @@ private:
         const AnimationClipData& clip =
             *binding.Data().clips[settings.entries[track.entry].clip].data;
         const double length = clip.playLength;
-        if (!(length > 0.0)) {
+        if (!(length > 0.0) || track.plays == 0) {
             return 0.0;
         }
 

@@ -369,7 +369,7 @@ TEST(AnimationMachineCompile_TransitionGraphUsesEveryFeature) {
     CHECK(count == 7 && scene.Load());
 }
 
-// 쓰지 않는 전이 그래프는 보지 않는다. 안에 오류가 있어도 된다.
+// 쓰지 않는 전이 그래프는 컴파일하지 않는다. 결과가 이어지지 않아도 된다.
 TEST(AnimationMachineCompile_UnusedTransitionGraphs) {
     ToolsEnv env;
     REQUIRE(env.ready);

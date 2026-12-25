@@ -7,6 +7,13 @@
 // 인스턴스의 수명과 갱신이다(Docs/Design/AnimationGraph 14.4·14.5절).
 namespace rocks {
 
+namespace animation_graph_instance {
+
+// 재생 목록에서 노드마다 잡아 두는 자리다. 섞는 노드는 한 갱신에 재생 둘을 부른다.
+constexpr usize PlaybacksPerNode = 2;
+
+} // namespace animation_graph_instance
+
 AnimationGraphInstance::AnimationGraphInstance(Allocator& allocator) noexcept
     : allocator_(allocator), states_(allocator), values_(allocator), records_(allocator),
       playbacks_(allocator), events_(allocator), stateChanges_(allocator),
@@ -41,7 +48,9 @@ Result<void> AnimationGraphInstance::Initialize(SharedPtr<const AnimationGraphBi
         return sized;
     }
 
-    if (auto reserved = playbacks_.TryReserve(poses.Size()); !reserved) {
+    if (auto reserved =
+            playbacks_.TryReserve(poses.Size() * animation_graph_instance::PlaybacksPerNode);
+        !reserved) {
         return reserved;
     }
 
@@ -72,6 +81,7 @@ void AnimationGraphInstance::Reset() noexcept {
         records_[node] = AnimationPoseRecord();
     }
 
+    ResetTransitionRequests();
     values_.Reset();
     playbacks_.Clear();
     events_.Clear();
@@ -84,12 +94,14 @@ void AnimationGraphInstance::Reset() noexcept {
     poseCurves_.Clear();
     // 갱신 번호는 이어서 센다. 재생이 적어 둔 번호와 겹치지 않게 하기 위해서다.
     status_ = Status::NeverUpdated;
+    hasSucceeded_ = false;
 }
 
 Result<void> AnimationGraphInstance::Update(const AnimationGraphStep& step) noexcept {
     ROCKS_ASSERT(binding_);
     ROCKS_ASSERT(math::IsFinite(step.deltaSeconds) && step.deltaSeconds >= 0.0);
     ROCKS_ASSERT(math::IsFinite(step.worldSeconds));
+    ROCKS_ASSERT(math::IsFinite(step.worldDeltaSeconds) && step.worldDeltaSeconds >= 0.0);
     ROCKS_ASSERT(step.lockRoot || !step.extractRootMotion);
     step_ = step;
     ++update_;
@@ -111,6 +123,7 @@ Result<void> AnimationGraphInstance::Update(const AnimationGraphStep& step) noex
     step_.compositions = nullptr;
     if (updated) {
         succeeded_ = update_;
+        hasSucceeded_ = true;
         status_ = Status::Ready;
         // 앞 배열의 메모리를 다음 갱신에서 다시 쓴다.
         Array<AnimationGraphSlotShare> previous = Move(slotShares_);

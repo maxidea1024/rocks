@@ -428,12 +428,14 @@ void SkeletalMeshComponent::EndStoppedGraphEvents() noexcept {
 
 // --- 갱신(15.6절) ---
 
-Result<void> SkeletalMeshComponent::UpdateAnimationGraph(double seconds, bool isStarting) noexcept {
+Result<void> SkeletalMeshComponent::UpdateAnimationGraph(double deltaSeconds,
+                                                         bool isStarting) noexcept {
     const AnimationGraphEventStep events{clipEventRandom_, IsOnDedicatedServer(), PredictedLod()};
     const bool isEverything = rootMotionMode_ == rocks::RootMotionMode::Everything;
     AnimationGraphStep step;
-    step.deltaSeconds = seconds;
+    step.deltaSeconds = deltaSeconds * static_cast<double>(globalAnimRateScale_);
     step.worldSeconds = GetWorld().Clock().GameTimeSeconds();
+    step.worldDeltaSeconds = deltaSeconds;
     step.lod = PredictedLod();
     step.compositions = animationCompositions_ ? &animationCompositions_->Player() : nullptr;
     step.extractRootMotion = isEverything && !isStarting;

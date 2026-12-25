@@ -205,6 +205,8 @@ private:
     Result<void> UpdateGraph() noexcept;
     Result<void> UpdateNode(uint32 node) noexcept;
     void ResetNode(uint32 node) noexcept;
+    // 상태 기계마다의 전이 요청을 만든 때로 되돌린다.
+    void ResetTransitionRequests() noexcept;
     // from의 가중에 비율을 곱해 node를 갱신하게 한다.
     void RequestPose(uint32 from, uint32 node, float weight,
                      const AnimationPoseUpdate& options) noexcept;
@@ -270,6 +272,8 @@ private:
     // 이번 갱신과 마지막으로 성공한 갱신의 번호다. 64 bit라 돌지 않는다.
     uint64 update_ = 0;
     uint64 succeeded_ = 0;
+    // 만들거나 되돌린 뒤로 성공한 갱신이 있는지다.
+    bool hasSucceeded_ = false;
     Status status_ = Status::NeverUpdated;
     Array<AnimationPlaybackRecord> playbacks_;
     Array<QueuedClipEvent> events_;

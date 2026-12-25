@@ -37,6 +37,12 @@ public:
         return started_;
     }
 
+    // 지금까지 진행한 횟수다. 갱신이 실패해 진행하지 못했으면 늘지 않는다. Travel이 이미 본
+    // 구간인지 알 때 쓴다.
+    uint64 AdvanceCount() const noexcept {
+        return advances_;
+    }
+
     // 재생하는 클립이다(AnimationGraphData::clips의 번호).
     uint32 Clip() const noexcept {
         return clip_;
@@ -64,6 +70,7 @@ private:
     AnimationRemainingTime RemainingTime(const AnimationClipData& clip) const noexcept;
 
     ClipTravel travel_;
+    uint64 advances_ = 0;
     uint32 clip_ = 0;
     bool started_ = false;
 

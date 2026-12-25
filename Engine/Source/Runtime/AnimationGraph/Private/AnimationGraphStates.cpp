@@ -110,6 +110,12 @@ Result<void> AnimationGraphInstance::RequestTransition(
     return Result<void>::Success();
 }
 
+void AnimationGraphInstance::ResetTransitionRequests() noexcept {
+    for (const AnimationMachineNode& machine : Program().Machines()) {
+        MachineState(machine).Requests().Clear();
+    }
+}
+
 void AnimationGraphInstance::ClearTransitionRequests(Name name) noexcept {
     ROCKS_ASSERT(binding_);
     for (const AnimationMachineNode& machine : Program().Machines()) {
@@ -159,8 +165,16 @@ uint64 AnimationStateMachineContext::LastSucceededUpdate() const noexcept {
     return instance_.succeeded_;
 }
 
+bool AnimationStateMachineContext::IsFirstUpdate() const noexcept {
+    return !instance_.hasSucceeded_;
+}
+
 double AnimationStateMachineContext::WorldSeconds() const noexcept {
     return instance_.step_.worldSeconds;
+}
+
+double AnimationStateMachineContext::WorldDeltaSeconds() const noexcept {
+    return instance_.step_.worldDeltaSeconds;
 }
 
 bool AnimationStateMachineContext::IsTrue(const AnimationCondition& condition,

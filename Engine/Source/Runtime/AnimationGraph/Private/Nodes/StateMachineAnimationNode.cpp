@@ -110,7 +110,7 @@ void StateMachineNode::Reset() noexcept {
         state.searched = searched;
     }
 
-    requests_.Clear();
+    requests_.Restart();
     activeCount_ = 0;
     current_ = 0;
     seconds_ = 0.0;
@@ -140,8 +140,10 @@ Result<void> StateMachineNode::Update(AnimationUpdateContext& update, const Sett
         Reset();
     }
 
+    // 첫 갱신에서는 처음 상태에 들어가며 안쪽을 되돌린다. 그 앞에 온 요청을 지우지 않는다.
     // 이번에 다루는 시간에 한순간이라도 남아 있던 요청은 본다. 긴 프레임이 요청을 삼키지 않는다.
-    requests_.RemoveExpired(context.WorldSeconds() - update.DeltaSeconds());
+    requests_.BeginUpdate(context.WorldSeconds() - context.WorldDeltaSeconds(),
+                          context.IsFirstUpdate());
     if (requests_.HasDropped() && !warnedRequests_) {
         if (auto warned = context.Warn(AnimationStateWarningKind::TooManyRequests); !warned) {
             return warned;

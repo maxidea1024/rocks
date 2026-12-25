@@ -273,6 +273,47 @@ TEST(AnimationGraphRandom_LongFrames) {
     CHECK(Near(scene.Slide(2.25), 2.0f, PlayTolerance));
 }
 
+// 섞는 시간이 한 번 재생보다 길어도 앞의 재생을 모두 하고, 마지막 재생을 시작하며 섞는다.
+TEST(AnimationGraphRandom_LongBlendsWaitForTheLastPlay) {
+    RandomEntry entry;
+    entry.minLoops = 1;
+    entry.maxLoops = 1;
+    entry.blendSeconds = 1.5f;
+    RandomPlayScene scene;
+    REQUIRE(scene.ready && scene.AddSlide(0.0f, 8.0f) && scene.BuildPair(entry, entry));
+    for (const float x : {2.0f, 4.0f, 6.0f, 8.0f, 2.0f}) {
+        CHECK(Near(scene.Slide(0.25), x, PlayTolerance));
+    }
+
+    // 4와 2를 1/6로, 6과 4를 1/3로 섞는다.
+    CHECK(Near(scene.Slide(0.25), 4.0f - 2.0f / 6.0f, PlayTolerance));
+    CHECK(Near(scene.Slide(0.25), 6.0f - 2.0f / 3.0f, PlayTolerance));
+}
+
+// 계산 오차로 끝을 조금 넘거나 조금 못 미쳐도 한 번 더 재생하지 않는다.
+TEST(AnimationGraphRandom_RoundingDoesNotAddAPlay) {
+    constexpr uint32 Rates = 64;
+    constexpr uint32 Steps = 7;
+    for (uint32 index = 0; index < Rates; ++index) {
+        RandomEntry first;
+        first.minRate = 0.7f + 0.013f * static_cast<float>(index);
+        first.maxRate = first.minRate;
+        RandomEntry second = first;
+        second.clip = 1;
+        RandomPlayScene scene;
+        REQUIRE(scene.ready && scene.AddHolds(2) && scene.BuildPair(first, second));
+        // Steps번에 거의 끝에 닿는다.
+        const double delta = 1.0 / static_cast<double>(first.minRate) / Steps;
+        const float start = scene.Slide(delta);
+        for (uint32 step = 2; step < Steps; ++step) {
+            CHECK(scene.Slide(delta) == start);
+        }
+
+        (void)scene.Slide(delta);
+        CHECK(scene.Slide(delta) != start);
+    }
+}
+
 TEST(AnimationGraphRandom_NegativeSpeedStartsAtTheEnd) {
     SlidePairScene scene(0.0f);
     REQUIRE(scene.started);
@@ -542,6 +583,107 @@ TEST(AnimationGraphRandom_FailedEvaluationReturnsTheBuffers) {
     }
 
     CHECK(evaluated && failures > 0);
+}
+
+// 진행하지 못한 갱신 뒤에 같은 재생을 두 번 세지 않는다.
+TEST(AnimationGraphRandom_FailedUpdateCountsOnce) {
+    constexpr double Delta = 0.375;
+    RandomEntry entries[2];
+    for (uint32 index = 0; index < 2; ++index) {
+        entries[index].clip = index;
+        entries[index].minLoops = 2;
+        entries[index].maxLoops = 2;
+    }
+
+    // 먼저 진행하는 클립의 이벤트를 담지 못해 무작위 재생이 진행하지 못한다.
+    constexpr uint32 EventClip = 2;
+    RandomPlayScene scene;
+    REQUIRE(scene.ready && scene.AddHolds(2) && scene.AddHold(0.0f) &&
+            scene.clips.AddEvent(EventClip, 0.25f));
+    RandomPlayOptions options;
+    options.shuffle = true;
+    (void)scene.t.Pose(AnimationOutputNodeKey, {1});
+    (void)scene.Blend(2, 3, scene.t.Constant(0.5f));
+    (void)scene.PlayClip(EventClip);
+    (void)PlayRandom(scene, entries, options);
+    REQUIRE(scene.Start());
+    NFailAllocator failing(scene.Memory());
+    failing.DisableFailure();
+    AnimationGraphInstance instance(failing);
+    REQUIRE(instance.Initialize(scene.binding));
+    AnimationGraphStep step;
+    step.deltaSeconds = Delta;
+    const auto show = [&]() noexcept {
+        CHECK(instance.Update(step) &&
+              instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves));
+        return scene.X();
+    };
+    const float first = show();
+    CHECK(show() == first && show() == first);
+    // 이제 1.125초다. 실패한 갱신은 이 바퀴를 한 번 센다.
+    AnimationGraphEventStep events{scene.random};
+    AnimationGraphStep eventful = step;
+    eventful.events = &events;
+    failing.FailFromAttempt(1);
+    CHECK(!instance.Update(eventful));
+    failing.DisableFailure();
+    // 3초까지 같은 것을 재생한다.
+    for (double seconds = 1.5; seconds <= 3.0; seconds += Delta) {
+        CHECK(show() == first);
+    }
+
+    CHECK(show() != first);
+}
+
+// 처음 섞을 때도 할당하지 않는다. 한 갱신에 노드의 수보다 많은 재생이 있어도 같다.
+TEST(AnimationGraphRandom_TheFirstBlendDoesNotAllocate) {
+    constexpr uint32 States = 4;
+    constexpr uint32 WarmUpdates = 4;
+    constexpr uint32 Updates = 16;
+    constexpr StringView Names[States] = {"S0", "S1", "S2", "S3"};
+    MachineScene scene;
+    REQUIRE(scene.AddSlide(0.0f, 8.0f));
+    TransitionOptions slow;
+    slow.seconds = 1000.0f;
+    uint32 inputs[States] = {};
+    for (uint32 state = 0; state < States; ++state) {
+        inputs[state] = scene.machine.State(Names[state]) + 2;
+        if (state > 0) {
+            (void)scene.machine.Go(state - 1, state, scene.always, slow);
+        }
+    }
+
+    // 첫 갱신에 네 상태가 모두 보인다.
+    MachineOptions options;
+    options.maxTransitions = States - 1;
+    options.skipFirstTransition = false;
+    (void)scene.t.Pose(AnimationOutputNodeKey, {1});
+    (void)scene.machine.Add(0, inputs, options);
+    RandomEntry entry;
+    entry.blendSeconds = 0.25f;
+    const RandomEntry entries[] = {entry, entry};
+    RandomPlayOptions play;
+    play.shuffle = true;
+    for (uint32 state = 0; state < States; ++state) {
+        (void)PlayRandom(scene, entries, play);
+    }
+
+    REQUIRE(scene.Start());
+    NFailAllocator failing(scene.Memory());
+    failing.DisableFailure();
+    AnimationGraphInstance instance(failing);
+    REQUIRE(instance.Initialize(scene.binding));
+    for (uint32 update = 0; update < WarmUpdates; ++update) {
+        REQUIRE(instance.Update(scene.NextStep(0.125)));
+    }
+
+    failing.FailFromAttempt(1);
+    for (uint32 update = 0; update < Updates; ++update) {
+        CHECK(instance.Update(scene.NextStep(0.125)));
+    }
+
+    CHECK(failing.Attempts() == 0);
+    failing.DisableFailure();
 }
 
 TEST(AnimationGraphRandom_StopsAllocatingAfterAWhile) {

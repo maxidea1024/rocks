@@ -110,6 +110,7 @@ instance.Evaluate(requiredBones, pose, curves);
 | `AnimationGraphStep` | 뜻 |
 |---|---|
 | `deltaSeconds` | 0 이상. UE처럼 만든 뒤 0으로 한 번 갱신하는 것은 부르는 쪽(AG3)이 한다 |
+| `worldSeconds`, `worldDeltaSeconds` | 지금의 월드 시간과, 이번 갱신이 다루는 월드 시간. 재생 배율을 곱하지 않는다. 전이 요청과 다시 들어가기의 시간에 쓴다 |
 | `extractRootMotion` | 참이면 root motion을 뽑고, 평가할 때 클립의 root를 고정한다 |
 | `events` | 이벤트를 모을지와 거르는 조건: 전용 서버, 예측 LOD, 난수. 비우면 모으지 않는다 |
 

@@ -133,6 +133,7 @@ struct MachineScene : PlayScene {
         AnimationGraphStep step;
         step.deltaSeconds = seconds;
         step.worldSeconds = worldSeconds;
+        step.worldDeltaSeconds = seconds;
         return step;
     }
 

@@ -25,7 +25,11 @@ public:
     uint64 UpdateNumber() const noexcept;
     // 마지막으로 성공한 갱신의 번호다. 0은 없음이다.
     uint64 LastSucceededUpdate() const noexcept;
+    // 인스턴스를 만들거나 되돌린 뒤로 성공한 갱신이 없는지다.
+    bool IsFirstUpdate() const noexcept;
     double WorldSeconds() const noexcept;
+    // 이번 갱신이 다루는 월드 시간(초)이다.
+    double WorldDeltaSeconds() const noexcept;
 
     // 조건을 새로 계산한다. 조건이 전이 요청을 물으면 requests에서 찾는다.
     bool IsTrue(const AnimationCondition& condition,

@@ -493,6 +493,21 @@ TEST(AnimationMachineDiagnostics_TransitionGraphs) {
         CHECK(scene.FailsOnlyWith(Code::NodeNotAllowed, value, condition));
     }
 
+    {
+        // 쓰지 않는 전이 그래프도 구조와 저장한 자세의 이름은 본다.
+        TwoStateDocument scene(env);
+        const auto graph = scene.AddEmptyTransitionGraph(scene.go.node);
+        const Guid second = scene.AddTo(graph.graph, AnimationOutputNodeKey, scene.NoProperties());
+        CHECK(scene.FailsOnlyWith(Code::DuplicateOutput, second, graph.graph));
+    }
+
+    {
+        TwoStateDocument scene(env);
+        const auto graph = scene.AddEmptyTransitionGraph(scene.go.node);
+        const Guid save = scene.AddTo(graph.graph, AnimationSavePoseNodeKey, env.SavedPoseName(""));
+        CHECK(scene.FailsOnlyWith(Code::EmptySavedPoseName, save, graph.graph));
+    }
+
     // 안에 저장한 자세는 바깥에서 읽지 못한다.
     TwoStateDocument scene(env, BlendsWithGraph());
     const auto graph = scene.AddCrossfade(scene.go.node);

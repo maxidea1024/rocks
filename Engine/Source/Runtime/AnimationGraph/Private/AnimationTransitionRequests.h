@@ -28,16 +28,23 @@ public:
     // 할당 실패.
     Result<void> Create(uint32 capacity, uint32 transitionCount) noexcept;
 
-    // 남은 요청을 모두 버린다.
+    // 만든 때로 되돌린다.
     void Clear() noexcept;
+    // 상태 기계를 되돌렸다. 지금까지 온 요청은 다음 갱신의 BeginUpdate가 버린다.
+    void Restart() noexcept {
+        restarted_ = true;
+    }
 
-    // 요청을 더한다. 자리가 없으면 유지 시간이 끝난 것을, 없으면 가장 오래된 것을 버린다.
+    // 갱신을 시작한다. 되돌린 상태 기계면 요청을 버리되 keepsRequests면 남긴다. 유지 시간이
+    // worldSeconds까지 끝난 것도 지운다.
+    void BeginUpdate(double worldSeconds, bool keepsRequests) noexcept;
+
+    // 요청을 더한다. 덮어쓰는 방식은 같은 이름 가운데 유지 시간이 남은 것을 먼저 본다. 자리가
+    // 없으면 유지 시간이 끝난 것을, 없으면 가장 오래된 것을 버린다.
     void Add(Name name, const AnimationTransitionRequestOptions& options,
              double worldSeconds) noexcept;
     // 그 이름의 요청을 모두 지운다. 빈 이름이면 전부다.
     void Remove(Name name) noexcept;
-    // 유지 시간이 worldSeconds까지 끝난 것을 지운다.
-    void RemoveExpired(double worldSeconds) noexcept;
 
     // 자리가 모자라 유지 시간이 남은 것을 버린 적이 있는지다. Clear가 지운다.
     bool HasDropped() const noexcept {
@@ -74,6 +81,11 @@ private:
     };
 
     bool IsUsedBy(uint32 request, uint32 transition) const noexcept;
+    // 유지 시간이 worldSeconds까지 끝난 것을 지운다.
+    void RemoveExpired(double worldSeconds) noexcept;
+    // 같은 이름의 가장 새것이다. onlyLive면 유지 시간이 worldSeconds 뒤까지 남은 것만 본다. 없으면
+    // 요청의 수다.
+    uint32 FindNewest(Name name, double worldSeconds, bool onlyLive) const noexcept;
     template <typename Predicate>
     void RemoveWhere(const Predicate& removes) noexcept;
 
@@ -86,6 +98,7 @@ private:
     uint32 transition_ = 0;
     uint64 asked_ = 0;
     bool dropped_ = false;
+    bool restarted_ = false;
 };
 
 } // namespace rocks

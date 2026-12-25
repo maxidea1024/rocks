@@ -249,6 +249,11 @@ AnimationProgramLinker::FindPoseAssets(const AnimationNodeType& type,
             return Assets::Failure(ErrorCode::CorruptData);
         }
 
+        // 무작위 재생은 같은 클립을 여러 번 넣을 수 있다.
+        if (found.Contains(index)) {
+            continue;
+        }
+
         if (auto added = found.TryPushBack(index); !added) {
             return Assets::Failure(added.Error());
         }

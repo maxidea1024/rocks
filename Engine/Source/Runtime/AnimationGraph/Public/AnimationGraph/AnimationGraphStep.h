@@ -9,10 +9,13 @@ class AnimationCompositionPlayer;
 
 // 그래프 갱신 하나의 인자다(AnimationGraphInstance::Update — Docs/Design/AnimationGraph 14.4절).
 struct AnimationGraphStep {
-    // 흐른 시간(초)이다. 0 이상이고 유한하다.
+    // 재생이 갈 시간(초)이다. 0 이상이고 유한하다.
     double deltaSeconds = 0.0;
     // 지금의 월드 시간(초)이다. 상태 기계의 minTimeBeforeReentry가 쓴다. 유한하다.
     double worldSeconds = 0.0;
+    // 이번 갱신이 다루는 월드 시간(초)이다. deltaSeconds와 달리 재생 배율을 곱하지 않는다. 이 동안
+    // 한순간이라도 살아 있던 전이 요청을 본다. 0 이상이고 유한하다.
+    double worldDeltaSeconds = 0.0;
     // 지금의 LOD 번호다. maxLod를 넘은 노드는 입력을 그대로 넘긴다(17.8절).
     int32 lod = 0;
     // 슬롯 노드가 읽을 컴포지션이다. 갱신이 끝나면 가리키지 않는다. nullptr이면 도는 재생이 없는

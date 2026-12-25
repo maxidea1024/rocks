@@ -35,6 +35,16 @@ void AnimationTransitionRequests::Clear() noexcept {
     requests_.Clear();
     asked_ = 0;
     dropped_ = false;
+    restarted_ = false;
+}
+
+void AnimationTransitionRequests::BeginUpdate(double worldSeconds, bool keepsRequests) noexcept {
+    if (restarted_ && !keepsRequests) {
+        Clear();
+    }
+
+    restarted_ = false;
+    RemoveExpired(worldSeconds);
 }
 
 template <typename Predicate>
@@ -67,25 +77,17 @@ void AnimationTransitionRequests::Add(Name name, const AnimationTransitionReques
         return;
     }
 
-    // 같은 이름의 가장 새것이다.
+    // 가장 새것이 먼저 끝났을 수 있으므로 남은 것을 먼저 찾는다. 끝났지만 아직 지우지 않은 것
+    // 때문에 새 요청을 버리지 않는다.
     const uint32 count = static_cast<uint32>(requests_.Size());
-    uint32 newest = count;
-    for (uint32 index = 0; index < count; ++index) {
-        if (requests_[index].name == name) {
-            newest = index;
-        }
+    uint32 newest = FindNewest(name, worldSeconds, true);
+    if (options.overwrite == AnimationTransitionOverwrite::Ignore && newest != count) {
+        return;
     }
 
-    if (newest != count) {
-        // 유지 시간이 끝났지만 아직 지우지 않은 것 때문에 새 요청을 버리지 않는다.
-        if (options.overwrite == AnimationTransitionOverwrite::Ignore &&
-            requests_[newest].expires > worldSeconds) {
-            return;
-        }
-
-        if (options.overwrite == AnimationTransitionOverwrite::Overwrite) {
-            RemoveWhere([newest](uint32 index) noexcept { return index == newest; });
-        }
+    if (options.overwrite == AnimationTransitionOverwrite::Overwrite) {
+        newest = newest != count ? newest : FindNewest(name, worldSeconds, false);
+        RemoveWhere([newest](uint32 index) noexcept { return index == newest; });
     }
 
     if (requests_.Size() == capacity_) {
@@ -119,6 +121,19 @@ void AnimationTransitionRequests::RemoveExpired(double worldSeconds) noexcept {
     RemoveWhere([this, worldSeconds](uint32 index) noexcept {
         return requests_[index].expires <= worldSeconds;
     });
+}
+
+uint32 AnimationTransitionRequests::FindNewest(Name name, double worldSeconds,
+                                               bool onlyLive) const noexcept {
+    const uint32 count = static_cast<uint32>(requests_.Size());
+    for (uint32 index = count; index-- > 0;) {
+        const Request& request = requests_[index];
+        if (request.name == name && (!onlyLive || request.expires > worldSeconds)) {
+            return index;
+        }
+    }
+
+    return count;
 }
 
 // --- 조건 ---

@@ -33,6 +33,7 @@ void AnimationClipPlayback::Advance(const AnimationGraphData& data, double delta
     const bool starts = !started_ || clip_ != nextClip_;
     clip_ = nextClip_;
     started_ = true;
+    ++advances_;
     if (sample_) {
         const double from = starts || !passes_ ? target : travel_.endSeconds;
         travel_ = TravelClipTo(from, target, length, loop_);
