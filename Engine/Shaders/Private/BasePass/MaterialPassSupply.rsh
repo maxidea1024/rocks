@@ -58,17 +58,18 @@ void MaterialPassSetInstanceGroup(uint row) {
 #else
 #define MaterialPassObject MaterialPassInstance
 #endif
-// Local 공간과 Instance 공간(ISM 인스턴스)의 변환이다. 인스턴스 묶음의 Local 공간은 물체다. mesh 입자의 Instance
-// 공간은 입자이고, Local 공간은 정점 단계가 입자, 픽셀 단계가 물체다(Renderer 53.13c절 5.2 — UE
-// MaterialTemplate.ush:1715–1728).
+// Instance 공간(인스턴스, mesh 입자는 입자)과 Local → World 변환이 쓰는 공간이다. World → Local은 단계와 상관없이
+// 물체(MaterialPassObject)를 쓴다. Local → World는 픽셀 단계가 물체, 정점 단계가 인스턴스나 입자다. 두 방향이 서로
+// 역이 아닌 것은 UE의 규칙이다(MaterialTemplate.ush:1616–1770, HLSLMaterialTranslator.cpp:11225 — 바꾸면 있는
+// 머티리얼이 달라진다). 정점 입력이 단계마다 MaterialPassLocalToWorldSpace를 채운다.
 #if MATERIAL_SUPPLY_INSTANCE_GROUP
-#define MaterialPassLocalSpace MaterialPassObject
+static GpuSceneInstance MaterialPassLocalToWorldSpace;
 #define MaterialPassInstanceSpace MaterialPassInstance
 #elif MATERIAL_SUPPLY_PARTICLE_MESH
-static GpuSceneInstance MaterialPassLocalSpace;
+static GpuSceneInstance MaterialPassLocalToWorldSpace;
 static GpuSceneInstance MaterialPassInstanceSpace;
 #else
-#define MaterialPassLocalSpace MaterialPassInstance
+#define MaterialPassLocalToWorldSpace MaterialPassInstance
 #define MaterialPassInstanceSpace MaterialPassInstance
 #endif
 static float2 MaterialPassTexCoords[MATERIAL_MAX_TEXCOORDS];
@@ -315,12 +316,12 @@ float4x4 MaterialPassPreviousWorldToLocalMatrix(GpuSceneInstance instance) {
 #define MaterialPassPreviousInstanceToWorld(c) MaterialPassPreviousLocalToWorldMatrix(MaterialPassInstanceSpace)
 #define MaterialPassInstanceToWorldDouble(c) MaterialPassInstanceToWorld(c)
 #define MaterialPassPreviousInstanceToWorldDouble(c) MaterialPassPreviousInstanceToWorld(c)
-#define MaterialPassLocalToWorldDouble(c) MaterialPassLocalToWorldMatrix(MaterialPassLocalSpace)
-#define MaterialPassPreviousLocalToWorldDouble(c) MaterialPassPreviousLocalToWorldMatrix(MaterialPassLocalSpace)
+#define MaterialPassLocalToWorldDouble(c) MaterialPassLocalToWorldMatrix(MaterialPassLocalToWorldSpace)
+#define MaterialPassPreviousLocalToWorldDouble(c) MaterialPassPreviousLocalToWorldMatrix(MaterialPassLocalToWorldSpace)
 #define MaterialPassWorldToInstance(c) MaterialPassWorldToLocalMatrix(MaterialPassInstanceSpace)
 #define MaterialPassWorldToInstanceDouble(c) MaterialPassWorldToInstance(c)
-#define MaterialPassWorldToLocal(c) MaterialPassWorldToLocalMatrix(MaterialPassLocalSpace)
-#define MaterialPassPreviousWorldToLocal(c) MaterialPassPreviousWorldToLocalMatrix(MaterialPassLocalSpace)
+#define MaterialPassWorldToLocal(c) MaterialPassWorldToLocalMatrix(MaterialPassObject)
+#define MaterialPassPreviousWorldToLocal(c) MaterialPassPreviousWorldToLocalMatrix(MaterialPassObject)
 #define MaterialPassWorldToLocalDouble(c) MaterialPassWorldToLocal(c)
 #define MaterialPassPreviousWorldToLocalDouble(c) MaterialPassPreviousWorldToLocal(c)
 
@@ -378,30 +379,30 @@ float3 MaterialPassPreviousWorldPositionToLocal(GpuSceneInstance instance, Mater
     return MaterialPassPreviousWorldVectorToLocal(instance, relative - GpuScenePreviousRelativeOrigin(instance));
 }
 
-#define MaterialPassTransformLocalPositionToWorld(c, a0) MaterialPassLocalPositionToWorld(MaterialPassLocalSpace, (a0))
+#define MaterialPassTransformLocalPositionToWorld(c, a0) MaterialPassLocalPositionToWorld(MaterialPassLocalToWorldSpace, (a0))
 #define MaterialPassPreviousTransformLocalPositionToWorld(c, a0)                                             \
-    MaterialPassPreviousLocalPositionToWorld(MaterialPassLocalSpace, (a0))
-#define MaterialPassTransformLocalVectorToWorld(c, a0) MaterialPassLocalVectorToWorld(MaterialPassLocalSpace, (a0))
+    MaterialPassPreviousLocalPositionToWorld(MaterialPassLocalToWorldSpace, (a0))
+#define MaterialPassTransformLocalVectorToWorld(c, a0) MaterialPassLocalVectorToWorld(MaterialPassLocalToWorldSpace, (a0))
 #define MaterialPassPreviousTransformLocalVectorToWorld(c, a0)                                               \
-    MaterialPassPreviousLocalVectorToWorld(MaterialPassLocalSpace, (a0))
+    MaterialPassPreviousLocalVectorToWorld(MaterialPassLocalToWorldSpace, (a0))
 #define MaterialPassTransformLocalPositionToTranslatedWorld(c, a0)                                           \
-    GpuSceneTranslatedWorldPosition(MaterialPassLocalSpace, (a0))
+    GpuSceneTranslatedWorldPosition(MaterialPassLocalToWorldSpace, (a0))
 #define MaterialPassPreviousTransformLocalPositionToTranslatedWorld(c, a0)                                   \
-    GpuScenePreviousTranslatedWorldPosition(MaterialPassLocalSpace, (a0))
+    GpuScenePreviousTranslatedWorldPosition(MaterialPassLocalToWorldSpace, (a0))
 #define MaterialPassTransformTranslatedWorldPositionToLocal(c, a0)                                           \
-    MaterialPassTranslatedWorldPositionToLocal(MaterialPassLocalSpace, (a0))
+    MaterialPassTranslatedWorldPositionToLocal(MaterialPassObject, (a0))
 #define MaterialPassPreviousTransformTranslatedWorldPositionToLocal(c, a0)                                   \
-    MaterialPassPreviousTranslatedWorldPositionToLocal(MaterialPassLocalSpace, (a0))
+    MaterialPassPreviousTranslatedWorldPositionToLocal(MaterialPassObject, (a0))
 #define MaterialPassTransformTranslatedWorldVectorToLocal(c, a0)                                             \
-    MaterialPassWorldVectorToLocal(MaterialPassLocalSpace, (a0))
+    MaterialPassWorldVectorToLocal(MaterialPassObject, (a0))
 #define MaterialPassPreviousTransformTranslatedWorldVectorToLocal(c, a0)                                     \
-    MaterialPassPreviousWorldVectorToLocal(MaterialPassLocalSpace, (a0))
-#define MaterialPassTransformWorldPositionToLocal(c, a0) MaterialPassWorldPositionToLocal(MaterialPassLocalSpace, (a0))
+    MaterialPassPreviousWorldVectorToLocal(MaterialPassObject, (a0))
+#define MaterialPassTransformWorldPositionToLocal(c, a0) MaterialPassWorldPositionToLocal(MaterialPassObject, (a0))
 #define MaterialPassPreviousTransformWorldPositionToLocal(c, a0)                                             \
-    MaterialPassPreviousWorldPositionToLocal(MaterialPassLocalSpace, (a0))
-#define MaterialPassTransformWorldVectorToLocal(c, a0) MaterialPassWorldVectorToLocal(MaterialPassLocalSpace, (a0))
+    MaterialPassPreviousWorldPositionToLocal(MaterialPassObject, (a0))
+#define MaterialPassTransformWorldVectorToLocal(c, a0) MaterialPassWorldVectorToLocal(MaterialPassObject, (a0))
 #define MaterialPassPreviousTransformWorldVectorToLocal(c, a0)                                               \
-    MaterialPassPreviousWorldVectorToLocal(MaterialPassLocalSpace, (a0))
+    MaterialPassPreviousWorldVectorToLocal(MaterialPassObject, (a0))
 
 // 인스턴스 공간이다. mesh 입자와 인스턴스 묶음이 아니면 local 공간과 같다(21.6.1절).
 #define MaterialPassTransformInstancePositionToWorld(c, a0)                                                  \

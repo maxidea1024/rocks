@@ -234,6 +234,12 @@ MaterialVertexInputs VertexInputGetMaterialVertexInputs(VertexInputAttributes in
     MaterialPassInstance = intermediates.instance;
 #if MATERIAL_SUPPLY_INSTANCE_GROUP
     MaterialPassSetInstanceGroup(intermediates.instanceIndex);
+#if STATIC_MESH_POLYTE
+    // UE Nanite의 정점 평가는 primitive 행렬을 쓴다(USE_INSTANCE_CULLING이 0이다).
+    MaterialPassLocalToWorldSpace = MaterialPassObject;
+#else
+    MaterialPassLocalToWorldSpace = MaterialPassInstance;
+#endif
 #endif
     [unroll] for (uint channel = 0; channel < MATERIAL_MAX_TEXCOORDS; ++channel) {
         MaterialPassTexCoords[channel] = GetVertexInputTexCoord(input, channel);
@@ -268,7 +274,7 @@ MaterialVertexInputs VertexInputGetMaterialVertexInputs(VertexInputAttributes in
     inputs.localPosition = intermediates.localPosition;
     inputs.previousLocalPosition = intermediates.previousLocalPosition;
 #if STATIC_MESH_PARTICLE
-    MaterialPassLocalSpace = transform;
+    MaterialPassLocalToWorldSpace = transform;
     const float4 subUvs = MaterialPassParticleMeshSubUvs(GetVertexInputTexCoord(input, 0u));
     MATERIAL_PASS_FILL_PARTICLE_FIELDS(inputs, MaterialPassParticleColorValue(), subUvs);
     inputs.previousParticlePositionTranslated = MaterialPassPreviousParticleCenter();
@@ -282,6 +288,11 @@ MaterialVertexInputs VertexInputGetMaterialVertexInputs(VertexInputAttributes in
 #if MATERIAL_SUPPLY_INSTANCE_GROUP
     // 묶음의 primitive 공간은 메시 공간이 아니다.
     if (instance.group != 0u) {
+#if !STATIC_MESH_POLYTE
+        // 정점 단계의 물체 위치는 인스턴스의 원점이다(UE MaterialTemplate.ush:1878–1899, ISM은
+        // EnableObjectWorldPositionFix가 꺼진다). translated 값과 픽셀 단계는 묶음의 경계 중심이다.
+        inputs.objectPosition = MaterialPassDoubleFromParts(instance.positionHigh, GpuSceneRelativeOrigin(instance));
+#endif
         inputs.primitivePosition =
             MaterialPassTranslatedWorldPositionToLocal(MaterialPassObject, intermediates.translatedWorldPosition);
         inputs.previousPrimitivePosition = MaterialPassPreviousTranslatedWorldPositionToLocal(
@@ -435,10 +446,11 @@ MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool i
     MaterialPassInstance = LoadGpuSceneInstance(VertexInputGetInstanceIndex(varyings));
 #if STATIC_MESH_PARTICLE
     LoadMaterialPassParticle(varyings.instanceIndex & ~ParticleMeshNegativeBasisBit);
-    MaterialPassLocalSpace = MaterialPassInstance;
+    MaterialPassLocalToWorldSpace = MaterialPassInstance;
 #endif
 #if MATERIAL_SUPPLY_INSTANCE_GROUP
     MaterialPassSetInstanceGroup(varyings.instanceIndex);
+    MaterialPassLocalToWorldSpace = MaterialPassObject;
 #endif
     [unroll] for (uint channel = 0; channel < MATERIAL_MAX_TEXCOORDS; ++channel) {
         MaterialPassTexCoords[channel] = float2(0.0, 0.0);

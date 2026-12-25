@@ -61,6 +61,9 @@ bool InstanceCullVisible(uint row) {
     return !testable || HzbRectVisible(InstanceCullHzb, rect, camera.hzbSize, camera.hzbMips);
 }
 
+// 거리 제곱의 상대 여유다(CPU chunk 판정의 거리 여유 1e-4와 같다).
+static const float InstanceCullDistanceSquaredSlack = 2.0e-4;
+
 // 그리기 거리 안의 인스턴스인가다(Renderer 55.5절). 지금 카메라와 지금 변환으로 재므로 두 단계의 답이 같다. 화면을
 // 정하는 것은 정점 셰이더의 같은 판정이고, 여기서는 버릴 인스턴스의 정점 일을 줄인다.
 bool InstanceCullInRange(uint row) {
@@ -77,7 +80,10 @@ bool InstanceCullInRange(uint row) {
                                        dot(center, InstanceCullSceneData[matrixBase + 2u]));
         const float3 high = InstanceCullSceneData[base + GpuSceneCurrentPositionFloat4].xyz;
         const float3 offset = (high - InstanceCullView[6].xyz) + (relative - InstanceCullView[7].xyz);
-        inRange = InstanceInDrawDistance(limits, dot(offset, offset));
+        // 정점 셰이더와 반올림이 달라도 그릴 인스턴스를 버리지 않게 두 끝을 넓힌다.
+        const float4 slack =
+            float4(1.0, 1.0, 1.0 - InstanceCullDistanceSquaredSlack, 1.0 + InstanceCullDistanceSquaredSlack);
+        inRange = InstanceInDrawDistance(limits * slack, dot(offset, offset));
     }
 
     return inRange;
