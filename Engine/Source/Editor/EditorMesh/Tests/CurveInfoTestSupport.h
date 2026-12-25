@@ -6,6 +6,7 @@
 
 #include "../Private/Curves/CurveDetailsPanel.h"
 #include "../Private/Curves/CurveInfoCommands.h"
+#include "../Private/Skeleton/SkeletonCommands.h"
 #include "../Private/Curves/CurveInfoList.h"
 #include "../Private/Curves/CurveInfoPanel.h"
 #include "../Private/Curves/CurveInfoRow.h"
@@ -209,7 +210,8 @@ struct CurveBench {
     }
 
     bool AddMeshCommands() noexcept {
-        if (!editor::DefineCurveInfoCommands(meshSet, Loc("Test.Category", "Test"))) {
+        if (!editor::DefineSkeletonCommands(meshSet, Loc("Test.Category", "Test")) ||
+            !editor::DefineCurveInfoCommands(meshSet, Loc("Test.Category", "Test"))) {
             return false;
         }
 

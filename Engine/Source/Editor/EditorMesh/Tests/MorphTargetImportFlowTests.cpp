@@ -32,10 +32,10 @@ using editor::MorphTargetImport;
 
 namespace {
 
-constexpr StringView ShapeExtensions[] = {"tshape"};
-constexpr StringView SmileFile = "Smile.tshape";
-constexpr StringView FrownFile = "Frown.tshape";
-constexpr StringView OtherFile = "Other.tshape";
+constexpr StringView ShapeExtensions[] = {"trock"};
+constexpr StringView SmileFile = "Smile.trock";
+constexpr StringView FrownFile = "Frown.trock";
+constexpr StringView OtherFile = "Other.trock";
 constexpr StringView ByFile = "(Imported by File)";
 
 // 시험 형식의 읽는 함수다. Body와 같은 두 삼각형이고, 파일 글이 다른 점이다: "up"은 정점 3을 위로
@@ -400,7 +400,7 @@ TEST(MorphTargetImportFlow_NewMorph) {
 TEST(MorphTargetImportFlow_SameNameAndSearch) {
     ImportBench bench;
     REQUIRE(bench.ready && bench.ImportNew(SmileFile, "up"));
-    REQUIRE(bench.ImportNew("SMILE.tshape", "wide"));
+    REQUIRE(bench.ImportNew("SMILE.trock", "wide"));
     CHECK(bench.List().RootCount() == 1u && bench.window.notices == 2u);
     CHECK(ShowsAs(bench.Row("Smile")->NameLabel()->BoundText(), "Smile") &&
           bench.Delta("Smile", 0, 1) == Vec3(50, 0, 0) &&
@@ -489,7 +489,7 @@ TEST(MorphTargetImportFlow_BadFiles) {
 
     REQUIRE(bench.ImportNew(SmileFile, "broken"));
     CHECK(bench.window.errors == 3u);
-    REQUIRE(bench.ImportNew("None.tshape", "up"));
+    REQUIRE(bench.ImportNew("None.trock", "up"));
     CHECK(bench.window.errors == 4u &&
           bench.window.message.View() == "Failed to import a morph target for LOD0: the file name "
                                          "cannot be used as a morph target name.");
@@ -610,15 +610,10 @@ TEST(MorphTargetImportFlow_LodImportCarriesFromBaked) {
     REQUIRE(mesh.Visit(true, editor::MeshVisitor::CreateLambda(
                                  [&](const editor::MeshView& view) noexcept -> Result<bool> {
                                      SkeletalMeshSourceLod& lod = view.skeletalMesh->sourceLods[1];
-                                     MeshSourceData refs(bench.scene.allocator);
-                                     if (auto copied = editor::CopyMeshSourceRefs(lod.source, refs);
-                                         !copied) {
-                                         return Result<bool>::Failure(copied.Error());
-                                     }
-
-                                     lod.bakedSource = Move(refs);
+                                     lod.bakedSource = Move(lod.source);
                                      lod.hasBakedSource = true;
-                                     lod.source = MeshSourceData(bench.scene.allocator);
+                                     lod.source =
+                                         MeshSourceData(bench.scene.Registry().ObjectAllocator());
                                      lod.hasSource = false;
                                      return Result<bool>::Success(true);
                                  })));

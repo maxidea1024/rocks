@@ -336,12 +336,10 @@ TEST(NameReplacer_ChangesNothingWhenCancelled) {
 TEST(NameReplacer_ChangesSharedMaterialsOnce) {
     ReplacerRig rig;
     Scene& scene = rig.assets.Base();
-    REQUIRE(
-        rig.assets.ready &&
-        rig.assets.morphs.assets.Change<SkeletalMesh>(scene.rig, [&](SkeletalMesh& mesh) noexcept {
-            return !mesh.materialSlots.IsEmpty() &&
-                   rig.assets.Link(scene.rig, mesh.materialSlots[0].material, scene.red);
-        }));
+    REQUIRE(rig.assets.ready && rig.assets.morphs.assets.Change<SkeletalMesh>(
+                                    scene.rig, [&](SkeletalMesh& mesh) noexcept {
+                                        return rig.assets.LinkFirstSlot(scene.rig, mesh, scene.red);
+                                    }));
     rig.state.SetMaterials(true);
     REQUIRE(rig.Find("smile", "Grin"));
     CHECK(ShowResults(rig.state.Texts(), rig.state.Results(),

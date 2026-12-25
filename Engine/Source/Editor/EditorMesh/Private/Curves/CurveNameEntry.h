@@ -13,6 +13,7 @@ namespace rocks::ui {
 
 class EditableTextBox;
 class TextShaper;
+class UiTimer;
 enum class TextCommitReason : uint8;
 
 } // namespace rocks::ui
@@ -20,7 +21,8 @@ enum class TextCommitReason : uint8;
 namespace rocks::editor {
 
 // 메뉴 안에서 새 커브의 이름을 받는 칸이다(Docs/Design/MeshEditor 17.11절 MX9g2 4 — UE
-// STextEntryPopup). 치는 동안 쓸 수 없는 이름이면 칸에 까닭을 보인다. 소유 스레드 전용이다.
+// STextEntryPopup). 치는 동안 쓸 수 없는 이름이면 칸에 까닭을 보인다. 열리면 바로 칠 수 있게
+// 칸이 초점을 받는다(UE와 같이 다음 프레임). 소유 스레드 전용이다.
 //
 // 사용 예:
 //   auto entry = SharedPtr<CurveNameEntry>::TryMake(allocator, allocator);
@@ -55,11 +57,15 @@ public:
 private:
     // 까닭을 칸에 보이고, 쓸 수 있으면 참이다.
     bool Check(StringView text) noexcept;
+    void RequestFocus() noexcept;
+    void FocusBox() noexcept;
     void HandleCommitted(StringView text, ui::TextCommitReason reason) noexcept;
 
     Allocator& allocator_;
     Args args_{};
     SharedPtr<ui::EditableTextBox> box_;
+    SharedPtr<ui::UiTimer> focusTimer_;
+    bool focusRequested_ = false;
 };
 
 } // namespace rocks::editor

@@ -108,6 +108,11 @@ CurveInfoRows::~CurveInfoRows() noexcept = default;
 
 void CurveInfoRows::Release() noexcept {
     args_ = {};
+    // 격자가 미룬 다시 짓기가 남아 있어도 지을 행이 없다.
+    curves_ = {};
+    bones_.Clear();
+    boneButtons_.Clear();
+    countsDiffer_ = false;
 }
 
 uint64 CurveInfoRows::KeyOf(CurveInfoField field) noexcept {
@@ -318,7 +323,6 @@ bool CurveInfoRows::Describe(uint64 key, ui::PropertyGridItem& out) const noexce
 
 CurveInfoRows::ElementResult CurveInfoRows::MakeValueElement(const ui::PropertyGridItem& item,
                                                              Allocator& allocator) noexcept {
-    // 놓은 뒤에 격자가 미룬 다시 짓기를 할 수 있다.
     if (!args_.shaper) {
         return ElementResult::Failure(ErrorCode::NotReady);
     }

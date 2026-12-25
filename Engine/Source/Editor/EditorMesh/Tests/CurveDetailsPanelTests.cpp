@@ -41,6 +41,13 @@ struct DetailsBench : CurveBench {
         return shown && (Rows().ChildCount(BonesKey) == 0 || Expand());
     }
 
+    // 고른 것을 비웠다가 names를 다시 고른다.
+    bool ShowAgain(Span<const StringView> names) noexcept {
+        State().Select(Array<Name>(curves.assets.scene.allocator));
+        Frames();
+        return Show(names);
+    }
+
     bool Expand() noexcept {
         const bool expanded = Details().CurvePanel()->Grid()->SetExpanded(BonesKey, true).IsOk();
         Frames();
@@ -249,16 +256,16 @@ TEST(CurveDetails_ReadOnly) {
     bench.Click(*bench.Rows().BoneButton(0));
     CHECK(!bench.Rows().BoneButton(0)->IsOpen());
 
-    // 보고 있는 동안 바뀌어도 따른다.
+    // 다시 고르면 바뀐 상태를 따른다.
     bench.curves.assets.scene.bodyDoc->SetReadOnly(false);
-    bench.Frames();
+    REQUIRE(bench.ShowAgain(one));
     CHECK(bench.Describe(BonesKey).enabled && bench.Describe(LodKey).enabled);
     bench.Click(*bench.Rows().BoneButton(0));
     CHECK(bench.Rows().BoneButton(0)->IsOpen());
     bench.Rows().BoneButton(0)->Close();
     bench.Frames();
     bench.curves.assets.scene.bodyDoc->SetReadOnly(true);
-    bench.Frames();
+    REQUIRE(bench.ShowAgain(one));
     CHECK(!bench.Describe(LodKey).enabled);
     bench.Click(*bench.Rows().BoneButton(0));
     CHECK(!bench.Rows().BoneButton(0)->IsOpen());

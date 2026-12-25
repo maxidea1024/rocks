@@ -341,7 +341,7 @@ TEST(SkeletonEditing_Clipboard) {
     const StringView broken[] = {"{\"rocksBoneSockets\":2,\"sockets\":[]}",
                                  "{\"rocksBoneSockets\":1,\"sockets\":[{\"name\":\"A\"}]}",
                                  "{\"rocksBoneSockets\":1,\"sockets\":[{\"skeleton\":false,"
-                                 "\"name\":\" A\",\"bone\":\"root\",\"location\":[1,2,3],"
+                                 "\"name\":\"None\",\"bone\":\"root\",\"location\":[1,2,3],"
                                  "\"rotation\":[0,0,0],\"scale\":[1,1,1],"
                                  "\"alwaysAnimated\":true}]}",
                                  "{\"rocksBoneSockets\":1,"};

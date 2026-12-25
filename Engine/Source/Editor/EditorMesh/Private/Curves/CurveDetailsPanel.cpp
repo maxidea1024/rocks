@@ -115,6 +115,8 @@ void CurveDetailsPanel::Disconnect() noexcept {
         (void)state_->OnCurvesChanged().RemoveAll(this);
         (void)state_->OnPicked().RemoveAll(this);
         state_.Reset();
+        // 놓은 뒤에도 화면에 남을 수 있는 행을 비운다.
+        WarnDetails(grid_->Refresh(), "be cleared");
     }
 }
 
