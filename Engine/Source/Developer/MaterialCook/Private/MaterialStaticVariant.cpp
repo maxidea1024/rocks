@@ -88,6 +88,7 @@ void ApplyTraitOverrides(const material::MaterialTraitOverrides& from,
     apply(from.displacementFadeEndSizePixels, to.displacement.fadeEndSizePixels);
     apply(from.maxWorldPositionOffset, to.maxWorldPositionOffset);
     apply(from.surfaceCacheSharing, to.surfaceCacheSharing);
+    apply(from.refractionDepthBias, to.refractionDepthBias);
     apply(from.blendableLocation, to.postProcess.location);
     apply(from.blendablePriority, to.postProcess.priority);
 }

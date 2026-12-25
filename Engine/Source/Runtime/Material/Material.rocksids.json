@@ -472,6 +472,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MaterialInstance::preview",
+      "id": "0f6841f2a431461e923257aa933d5392",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MaterialInstance::scalarOverrides",
       "id": "81f24e3b582a43899e519d76c63534b6",
       "aliases": [],

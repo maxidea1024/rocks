@@ -1,8 +1,11 @@
+#include "MaterialInstanceParameterKey.h"
 #include "MaterialTranslationGather.h"
 
 #include <Base/Compiler.h>
 #include <Core/Algorithms.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialInstance.generated.h>
@@ -12,9 +15,12 @@
 #include <MaterialCompiler/MaterialParameterQuery.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialCook/MaterialCookCatalog.h>
+#include <MaterialCook/MaterialInstanceGraphFacts.h>
 #include <MaterialCook/MaterialInstanceParameterList.h>
 #include <MaterialCook/MaterialParameterDefaultGroup.h>
 #include <MaterialCook/MaterialTranslationPrepared.h>
+#include <MaterialSchema/Nodes/Texture/UserSceneTextureProperties.generated.h>
+#include <MaterialSchema/Nodes/Texture/UserSceneTextureProperties.h>
 #include <NodeGraph/GraphNameOrder.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <Object/ObjectRegistry.h>
@@ -50,32 +56,11 @@ bool IsAssetParameter(material::MaterialParameterType type) noexcept {
     return false;
 }
 
-// override의 키가 parameter를 가리키는가다. static 값은 호출 위치와 소유 에셋을 가리지 않는다
-// (MaterialStaticParameterValue::scope).
-bool IsKeyOf(const material::ParameterKey& key,
-             const MaterialInstanceParameter& parameter) noexcept {
-    const bool isStatic = parameter.type == material::MaterialParameterType::StaticSwitch ||
-                          parameter.type == material::MaterialParameterType::StaticComponentMask ||
-                          parameter.type == material::MaterialParameterType::StaticEnum;
-    if (!isStatic) {
-        return material::CompareParameterKeys(key, parameter.key) == 0;
-    }
-
-    const bool isLayered = material::IsLayerStaticScope(parameter.key.scope.kind);
-    if (!(key.parameterId == parameter.key.parameterId) ||
-        material::IsLayerStaticScope(key.scope.kind) != isLayered) {
-        return false;
-    }
-
-    return !isLayered || (key.scope.kind == parameter.key.scope.kind &&
-                          key.scope.layer == parameter.key.scope.layer);
-}
-
 template <typename List>
 auto FindOverride(const List& overrides, const MaterialInstanceParameter& parameter) noexcept {
     decltype(&overrides[0]) found = nullptr;
     for (usize index = 0; index < overrides.Size() && found == nullptr; ++index) {
-        found = IsKeyOf(overrides[index].key, parameter) ? &overrides[index] : nullptr;
+        found = detail::IsOverrideOf(overrides[index].key, parameter) ? &overrides[index] : nullptr;
     }
 
     return found;
@@ -86,7 +71,8 @@ template <typename List>
 auto FindTextureOverride(const List& overrides,
                          const MaterialInstanceParameter& parameter) noexcept {
     for (usize index = 0; index < overrides.Size(); ++index) {
-        if (!overrides[index].value.Handle().IsNull() && IsKeyOf(overrides[index].key, parameter)) {
+        if (!overrides[index].value.Handle().IsNull() &&
+            detail::IsOverrideOf(overrides[index].key, parameter)) {
             return &overrides[index];
         }
     }
@@ -392,15 +378,145 @@ Result<void> AppendInstanceParameter(const material::MaterialListedParameter& li
     return out.TryPushBack(Move(parameter));
 }
 
+// asset의 부모 사슬(자기는 빼고)을 out에 더한다. 끊기거나 도는 사슬이면 거기서 멈춘다.
+Result<void> CollectParentAssets(const MaterialCookGatherContext& context, ObjectHandle asset,
+                                 Array<AssetId>& out) noexcept {
+    ObjectHandle current = asset;
+    for (usize step = 0; step < MaxMaterialInstanceChain; ++step) {
+        auto lease = context.registry->Resolve<MaterialInstance>(context.access, current);
+        if (!lease) {
+            break;
+        }
+
+        auto instance = lease.Value().Get();
+        if (!instance || instance.Value()->parent.Handle().IsNull()) {
+            break;
+        }
+
+        current = instance.Value()->parent.Handle();
+        auto id = detail::MaterialPackageAssetId(*context.registry, context.access, current);
+        if (!id) {
+            break;
+        }
+
+        if (auto added = out.TryPushBack(id.Value()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool SceneTextureBefore(StringView left, StringView right) noexcept {
+    return nodegraph::CompareNameText(left, right) < 0;
+}
+
+// graph가 읽는 사용자 scene texture의 이름을 out에 더한다(이름 순, 중복 없음).
+Result<void> CollectSceneTextures(NamePool& names, const nodegraph::GraphDocument& document,
+                                  Array<Name>& out) noexcept {
+    auto type = names.TryIntern("Material.UserSceneTexture");
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    SystemAllocator scratch;
+    for (const nodegraph::Graph& graph : document.graphs) {
+        for (const nodegraph::GraphNode& node : graph.nodes) {
+            if (node.type != type.Value()) {
+                continue;
+            }
+
+            auto reader = nodegraph::NodePropertyReader::Open(
+                scratch, node.properties.bytes.View(),
+                GeneratedType<material::UserSceneTextureProperties>::Schema());
+            // 읽지 못하는 노드는 번역이 진단한다.
+            auto text = reader ? reader.Value().ReadText("userSceneTexture")
+                               : Result<StringView>::Failure(reader.Error());
+            if (!text || text.Value().IsEmpty()) {
+                continue;
+            }
+
+            auto name = names.TryIntern(text.Value());
+            if (!name) {
+                return Result<void>::Failure(name.Error());
+            }
+
+            if (out.Contains(name.Value())) {
+                continue;
+            }
+
+            usize at = 0;
+            while (at < out.Size()) {
+                const auto other = names.Acquire(out[at]);
+                if (other && SceneTextureBefore(text.Value(), other.Value().View())) {
+                    break;
+                }
+
+                ++at;
+            }
+
+            if (auto added = out.TryInsert(name.Value(), at); !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> CollectGraphFacts(const MaterialCookGatherContext& context,
+                               const MaterialTranslationPrepared& prepared,
+                               MaterialInstanceGraphFacts& facts) noexcept {
+    const MaterialCookSources& sources = prepared.Sources();
+    for (const MaterialCookReference& reference : sources.References()) {
+        if (auto added = facts.assets.TryPushBack(reference.asset); !added) {
+            return added;
+        }
+    }
+
+    if (auto added = facts.assets.TryAppend(sources.BaseAssets()); !added) {
+        return added;
+    }
+
+    NamePool& names = *context.registry->Names();
+    if (auto collected = CollectSceneTextures(names, prepared.Root()->graph, facts.sceneTextures);
+        !collected) {
+        return collected;
+    }
+
+    for (usize index = 0; index < sources.GraphCount(); ++index) {
+        if (const nodegraph::GraphDocument* graph = sources.Graph(index).document) {
+            if (auto collected = CollectSceneTextures(names, *graph, facts.sceneTextures);
+                !collected) {
+                return collected;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> CollectInstanceParameters(const MaterialCookGatherContext& context,
                                        const MaterialCookCatalog& catalog,
                                        const material::MaterialAttributeTable* attributes,
-                                       ObjectHandle asset,
-                                       Array<MaterialInstanceParameter>& out) noexcept {
+                                       ObjectHandle asset, Array<MaterialInstanceParameter>& out,
+                                       MaterialInstanceGraphFacts* facts) noexcept {
+    if (facts != nullptr) {
+        if (auto parents = CollectParentAssets(context, asset, facts->assets); !parents) {
+            return parents;
+        }
+    }
+
     SystemAllocator scratch;
     MaterialTranslationPrepared prepared(scratch);
     if (auto done = prepared.Prepare(context, catalog, asset); !done) {
         return done;
+    }
+
+    if (facts != nullptr) {
+        if (auto collected = CollectGraphFacts(context, prepared, *facts); !collected) {
+            return collected;
+        }
     }
 
     // 품질과 기능 스위치는 모든 쪽을 따라간다. static 값을 고르는 스위치만 기본 대상의 쪽이다(UE도
@@ -432,8 +548,14 @@ Result<void> ListMaterialInstanceParameters(const MaterialCookGatherContext& con
                                             const MaterialCookCatalog& catalog,
                                             const material::MaterialAttributeTable* attributes,
                                             ObjectHandle asset,
-                                            Array<MaterialInstanceParameter>& out) noexcept {
+                                            Array<MaterialInstanceParameter>& out,
+                                            MaterialInstanceGraphFacts* facts) noexcept {
     out.Clear();
+    if (facts != nullptr) {
+        facts->assets.Clear();
+        facts->sceneTextures.Clear();
+    }
+
 #if !ROCKS_WITH_EDITOR_DATA
     (void)context;
     (void)catalog;
@@ -441,7 +563,7 @@ Result<void> ListMaterialInstanceParameters(const MaterialCookGatherContext& con
     (void)asset;
     return Result<void>::Failure(ErrorCode::Unsupported);
 #else
-    auto collected = CollectInstanceParameters(context, catalog, attributes, asset, out);
+    auto collected = CollectInstanceParameters(context, catalog, attributes, asset, out, facts);
     if (!collected) {
         out.Clear();
     }

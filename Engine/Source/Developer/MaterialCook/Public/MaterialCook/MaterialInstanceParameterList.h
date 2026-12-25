@@ -12,6 +12,7 @@ namespace rocks {
 
 class MaterialCookCatalog;
 class MaterialInstance;
+struct MaterialInstanceGraphFacts;
 
 // asset(MaterialInstance 또는 Material)이 가진 파라미터를 보일 순서로 out에 담는다(out을 비우고
 // 채운다). 묶음 이름 순이고 이름 없는 것은 맨 뒤에 종류로 나눈 묶음(DefaultGroupOf)이다. 묶음
@@ -27,12 +28,12 @@ class MaterialInstance;
 //
 // 수명: 부르는 동안만 에셋을 빌린다. 스레드: Registry 소유 스레드 전용이다. 오류: 부모가 없으면
 // NotFound, 사슬이 돌거나 너무 길면 CorruptData, Material·MaterialInstance가 아니면 TypeMismatch,
-// 할당 실패. 에디터 데이터 없는 빌드에서는 Unsupported다. 실패하면 out은 빈다.
-ROCKS_MATERIALCOOK_API Result<void>
-ListMaterialInstanceParameters(const MaterialCookGatherContext& context,
-                               const MaterialCookCatalog& catalog,
-                               const material::MaterialAttributeTable* attributes,
-                               ObjectHandle asset, Array<MaterialInstanceParameter>& out) noexcept;
+// 할당 실패. 에디터 데이터 없는 빌드에서는 Unsupported다. 실패하면 out은 빈다. facts를 주면 비우고
+// 목록을 정한 에셋과 사용자 scene texture를 채운다(실패해도 그때까지 읽은 것이 남는다).
+ROCKS_MATERIALCOOK_API Result<void> ListMaterialInstanceParameters(
+    const MaterialCookGatherContext& context, const MaterialCookCatalog& catalog,
+    const material::MaterialAttributeTable* attributes, ObjectHandle asset,
+    Array<MaterialInstanceParameter>& out, MaterialInstanceGraphFacts* facts = nullptr) noexcept;
 
 // instance가 스스로 덮은 parameter의 값이다. 덮었으면 out을 채우고 true다. 같은 키가 둘이면 앞의
 // 것이다. 텍스처는 None이 아닌 것 가운데 앞의 것이다(ApplyMaterialInstanceOverrides와 같다).

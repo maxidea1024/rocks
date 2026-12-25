@@ -1970,6 +1970,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::material::MaterialTraitOverrides::refractionDepthBias",
+      "id": "04840c01b0624a9696bf4f2ed9ba46ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::material::MaterialTraitOverrides::removedVertexInputs",
       "id": "bf20fa1d9c554ddcaef961d6e66e0fb8",
       "aliases": [],

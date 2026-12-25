@@ -1,9 +1,13 @@
 #include "MaterialCookProcessorTestSupport.h"
 
+#include <MaterialCook/MaterialInstanceGraphFacts.h>
 #include <MaterialCook/MaterialInstanceParameterList.h>
+#include <MaterialCook/MaterialInstanceParameterWrite.h>
 #include <MaterialCook/MaterialParameterDefaultGroup.h>
 #include <MaterialSchema/Nodes/Font/FontSampleParameterProperties.generated.h>
 #include <MaterialSchema/Nodes/Font/FontSampleParameterProperties.h>
+#include <MaterialSchema/Nodes/Texture/UserSceneTextureProperties.generated.h>
+#include <MaterialSchema/Nodes/Texture/UserSceneTextureProperties.h>
 #include <MaterialSchema/ScalarParameterOverride.h>
 
 // 인스턴스 편집기의 파라미터 목록과 값 시험이다(Docs/Design/MaterialEditor 15.4절): 묶음과 순서,
@@ -354,6 +358,167 @@ TEST(MaterialInstanceParameterList_StaticSwitch) {
         REQUIRE(
             ReadMaterialParameterValue(registry, registry.OwnerAccess(), item.asset, *flag, value));
         CHECK(value.numbers[0] == (item.isOn ? 1.0 : 0.0));
+    }
+}
+
+// 목록을 정한 에셋과 사용자 scene texture를 함께 준다. 부모가 끊긴 인스턴스는 그때까지의 부모를
+// 준다.
+TEST(MaterialInstanceParameterList_GraphFacts) {
+    ListScene list;
+    REQUIRE(list.ready);
+    ObjectRegistry& registry = *list.scene.env.source;
+    REQUIRE(list.AddAlbedo());
+    const StringView inputs[] = {"Glow", "Blur", "Glow"};
+    REQUIRE(asset_test::WithBorrow<Material>(
+        registry, list.scene.material, [&](Material& value) noexcept {
+            uint64 node = 0x30;
+            for (const StringView input : inputs) {
+                material::UserSceneTextureProperties properties;
+                properties.userSceneTexture = registry.Names()->TryIntern(input).Value();
+                if (!list.scene.AddNode(value.graph, Guid{ListNodeBase.high, ++node},
+                                        "Material.UserSceneTexture", &properties)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }));
+    REQUIRE(list.MakeInstance(0, list.scene.material,
+                              [](ObjectRegistry&, MaterialInstance&) noexcept { return true; }));
+    REQUIRE(list.MakeInstance(1, list.instances[0],
+                              [](ObjectRegistry&, MaterialInstance&) noexcept { return true; }));
+    Array<MaterialInstanceParameter> found(list.scene.env.allocator);
+    MaterialInstanceGraphFacts facts(list.scene.env.allocator);
+    REQUIRE(ListMaterialInstanceParameters(list.Gather(), list.catalog, nullptr, list.instances[1],
+                                           found, &facts));
+    CHECK(facts.assets.Contains(asset_test::FixedId(ListInstanceBase)));
+    CHECK(facts.assets.Contains(asset_test::FixedId(MaterialIdValue)));
+    CHECK(facts.assets.Contains(asset_test::FixedId(BrickIdValue)));
+    REQUIRE(facts.sceneTextures.Size() == 2);
+    CHECK(facts.sceneTextures[0] == registry.Names()->TryIntern("Blur").Value());
+    CHECK(facts.sceneTextures[1] == registry.Names()->TryIntern("Glow").Value());
+    // 가운데 인스턴스의 부모가 사라졌다.
+    REQUIRE(asset_test::WithBorrow<MaterialInstance>(
+        registry, list.instances[0], [&](MaterialInstance& value) noexcept {
+            return registry
+                .SetReference(registry.OwnerAccess(), list.instances[0], value.parent,
+                              ObjectHandle{})
+                .IsOk();
+        }));
+    CHECK(!ListMaterialInstanceParameters(list.Gather(), list.catalog, nullptr, list.instances[1],
+                                          found, &facts));
+    CHECK(facts.assets.Size() == 1);
+    CHECK(facts.assets.Contains(asset_test::FixedId(ListInstanceBase)));
+}
+
+// 덮으면 키 순서의 자리에 한 항목이 서고, 다시 덮으면 값만 바뀐다. 지우면 다른 파라미터의 것만
+// 남는다.
+TEST(MaterialInstanceParameterWrite_Scalar) {
+    ListScene list;
+    REQUIRE(list.ready);
+    REQUIRE(list.AddScalar(1, "First", "", 0));
+    REQUIRE(list.AddScalar(2, "Second", "", 0));
+    REQUIRE(list.MakeInstance(0, list.scene.material,
+                              [](ObjectRegistry&, MaterialInstance&) noexcept { return true; }));
+    Array<MaterialInstanceParameter> found(list.scene.env.allocator);
+    REQUIRE(list.List(list.instances[0], found));
+    const MaterialInstanceParameter* first = FindListed(found, Guid{ListParameterBase.high, 1});
+    const MaterialInstanceParameter* second = FindListed(found, Guid{ListParameterBase.high, 2});
+    REQUIRE(first != nullptr);
+    REQUIRE(second != nullptr);
+    ObjectRegistry& registry = *list.scene.env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    const auto set = [&](const MaterialInstanceParameter& parameter, double value) noexcept {
+        MaterialParameterValue wanted;
+        wanted.numbers[0] = value;
+        return SetMaterialParameterOverride(registry, access, list.instances[0], parameter, wanted,
+                                            ObjectHandle{});
+    };
+    // 뒤의 키를 먼저 넣는다.
+    auto changed = set(*second, 0.5);
+    CHECK((changed && changed.Value()));
+    changed = set(*first, 0.25);
+    CHECK((changed && changed.Value()));
+    changed = set(*first, 0.25);
+    CHECK((changed && !changed.Value()));
+    changed = set(*first, 0.75);
+    CHECK((changed && changed.Value()));
+    CHECK(asset_test::WithBorrow<MaterialInstance>(
+        registry, list.instances[0], [&](MaterialInstance& value) noexcept {
+            return value.scalarOverrides.Size() == 2 &&
+                   value.scalarOverrides[0].key.parameterId == first->key.parameterId &&
+                   value.scalarOverrides[0].value == 0.75f &&
+                   value.scalarOverrides[1].value == 0.5f;
+        }));
+    changed = ClearMaterialParameterOverride(registry, access, list.instances[0], *first);
+    CHECK((changed && changed.Value()));
+    changed = ClearMaterialParameterOverride(registry, access, list.instances[0], *first);
+    CHECK((changed && !changed.Value()));
+    CHECK(asset_test::WithBorrow<MaterialInstance>(
+        registry, list.instances[0], [&](MaterialInstance& value) noexcept {
+            return value.scalarOverrides.Size() == 1 &&
+                   value.scalarOverrides[0].key.parameterId == second->key.parameterId;
+        }));
+}
+
+// 텍스처 override는 에셋 객체를 쥔다. 되풀이된 항목은 하나가 되고, 연 객체 없이 id만 주면
+// 거절하고, 다른 형의 에셋은 아무것도 넣지 않는다.
+TEST(MaterialInstanceParameterWrite_Texture) {
+    ListScene list;
+    REQUIRE(list.ready);
+    REQUIRE(list.AddAlbedo());
+    REQUIRE(list.MakeInstance(0, list.scene.material,
+                              [](ObjectRegistry&, MaterialInstance&) noexcept { return true; }));
+    Array<MaterialInstanceParameter> found(list.scene.env.allocator);
+    REQUIRE(list.List(list.instances[0], found));
+    const MaterialInstanceParameter* albedo = FindListed(found, ListTextureParameter);
+    REQUIRE(albedo != nullptr);
+    ObjectRegistry& registry = *list.scene.env.source;
+    const ObjectAccessContext access = registry.OwnerAccess();
+    const auto count = [&]() noexcept {
+        usize items = 0;
+        (void)asset_test::WithBorrow<MaterialInstance>(registry, list.instances[0],
+                                                       [&](MaterialInstance& value) noexcept {
+                                                           items = value.textureOverrides.Size();
+                                                           return true;
+                                                       });
+        return items;
+    };
+    MaterialParameterValue brick;
+    brick.asset = asset_test::FixedId(BrickIdValue).value;
+    auto changed = SetMaterialParameterOverride(registry, access, list.instances[0], *albedo, brick,
+                                                ObjectHandle{});
+    CHECK((!changed && changed.Error() == ErrorCode::InvalidArgument));
+    changed = SetMaterialParameterOverride(registry, access, list.instances[0], *albedo, brick,
+                                           list.scene.material);
+    CHECK((!changed && changed.Error() == ErrorCode::TypeMismatch));
+    CHECK(count() == 0);
+    REQUIRE(list.AddAlbedoOverride(0, ObjectHandle{}));
+    REQUIRE(list.AddAlbedoOverride(0, ObjectHandle{}));
+    changed = SetMaterialParameterOverride(registry, access, list.instances[0], *albedo, brick,
+                                           list.scene.brick);
+    CHECK((changed && changed.Value()));
+    CHECK(count() == 1);
+    MaterialParameterValue value;
+    REQUIRE(ReadMaterialParameterValue(registry, access, list.instances[0], *albedo, value));
+    CHECK(value.asset == brick.asset);
+    changed = ClearMaterialParameterOverride(registry, access, list.instances[0], *albedo);
+    CHECK((changed && changed.Value()));
+    CHECK(count() == 0);
+}
+
+// 모든 종류의 필드 이름이 MaterialInstance에 있다.
+TEST(MaterialInstanceParameterWrite_Fields) {
+    for (uint32 type = 0; type <= static_cast<uint32>(material::MaterialParameterType::DynamicBool);
+         ++type) {
+        const StringView name =
+            MaterialParameterOverrideField(static_cast<material::MaterialParameterType>(type));
+        bool isField = false;
+        for (const FieldSchema& field : GeneratedType<MaterialInstance>::Schema().fields) {
+            isField |= StringView(field.name.Data(), field.name.Size()) == name;
+        }
+
+        CHECK(isField);
     }
 }
 

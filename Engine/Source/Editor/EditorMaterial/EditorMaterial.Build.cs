@@ -17,7 +17,8 @@ public sealed class EditorMaterial : EngineModuleRules
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
     // ObjectRuntime and MetaSchema: the material editor user settings (their generated Settings reflection). CoreTypeBindings: their colors.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "MetaSchema", "CoreTypeBindings"];
+    // MaterialSchema, RenderData: the values of the instance editor (section 15.5).
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "MetaSchema", "CoreTypeBindings", "MaterialSchema", "RenderData"];
 
     // ModuleLoader: the module entry. EditorShellApi: finding the shell. EditorFramework: the shell extensions (asset kind, asset editor,
     // pre-save hook) and the command sets. EditorBackend: graph editing sessions and the pre-save hook arguments. GraphView: the graph
@@ -37,8 +38,8 @@ public sealed class EditorMaterial : EngineModuleRules
     protected override string[] PrivateDependencies =>
     [
         "ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "GraphView", "AssetDatabase",
-        "AssetCooker", "MaterialCook", "MaterialCompiler", "Material", "MaterialSchema", "NodeGraph", "NodeGraphTools", "ToolElements", "UiFramework", "UiCore",
-        "Localization", "EditorViewport", "World", "WorldIntegration", "EngineAssets", "AssetRuntime", "Mesh", "RenderData", "Config", "PlatformBase",
+        "AssetCooker", "MaterialCook", "MaterialCompiler", "Material", "NodeGraph", "NodeGraphTools", "ToolElements", "UiFramework", "UiCore",
+        "Localization", "EditorViewport", "World", "WorldIntegration", "EngineAssets", "AssetRuntime", "Mesh", "Config", "PlatformBase",
         "Inspector", "CurveAssets", "CurveAtlas", "Texture", "PhysicsAssets", "TargetProfiles", "ShaderCore", "PlatformWindow",
         "ShaderCompiler", "ContentHashing", "RenderBase", "MaterialRuntime", "RendererShaders", "UiRender",
         "SettingsEditor"

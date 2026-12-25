@@ -1,0 +1,47 @@
+#pragma once
+
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <MaterialCook/MaterialInstanceParameter.h>
+#include <Object/ObjectHandle.h>
+
+// 인스턴스의 파라미터 override 쓰기다(Docs/Design/MaterialEditor 15.5절). 읽기는
+// MaterialInstanceParameterList.h다.
+namespace rocks {
+
+struct ObjectAccessContext;
+class ObjectRegistry;
+
+// type의 override를 담는 MaterialInstance 필드의 이름이다. 편집 명령(EditCommands::EditFields)에 줄
+// 필드를 찾을 때 쓴다.
+ROCKS_MATERIALCOOK_API StringView
+MaterialParameterOverrideField(material::MaterialParameterType type) noexcept;
+
+// instance가 parameter를 value로 덮게 한다. 이미 덮었으면 값만 바꾼다. 배열은 키 순서를 지키고,
+// 같은 파라미터를 가리키는 나머지 override는 지운다. 바뀐 것이 있으면 참이다. 기록·통지는 하지
+// 않으므로 편집 명령 안에서 부른다.
+//
+// asset은 value.asset을 연 에셋 객체다. Texture·SparseVolumeTexture만 쓰고(둘은 Hard 참조다),
+// 나머지 종류는 id만 저장한다.
+//
+// 사용 예:
+//   MaterialParameterValue value;
+//   value.numbers[0] = 0.4;
+//   auto changed = SetMaterialParameterOverride(registry, access, instance, roughness, value, {});
+//
+// 스레드: Registry 소유 스레드 전용이다. 오류: instance가 MaterialInstance가 아니면 TypeMismatch,
+// asset이 그 종류의 텍스처가 아니면 TypeMismatch, asset이 value.asset과 달리 비었으면
+// InvalidArgument, 할당 실패.
+ROCKS_MATERIALCOOK_API Result<bool>
+SetMaterialParameterOverride(ObjectRegistry& registry, const ObjectAccessContext& access,
+                             ObjectHandle instance, const MaterialInstanceParameter& parameter,
+                             const MaterialParameterValue& value, ObjectHandle asset) noexcept;
+
+// instance가 parameter를 덮지 않게 한다(같은 파라미터의 override를 모두 지운다). 지운 것이 있으면
+// 참이다. 스레드와 오류는 SetMaterialParameterOverride와 같다.
+ROCKS_MATERIALCOOK_API Result<bool>
+ClearMaterialParameterOverride(ObjectRegistry& registry, const ObjectAccessContext& access,
+                               ObjectHandle instance,
+                               const MaterialInstanceParameter& parameter) noexcept;
+
+} // namespace rocks
