@@ -112,6 +112,8 @@ struct InspectorBuildCustom {
     const InspectorCustomRow* row = nullptr;
     uint32 targets = 0;
     const TypeLease* type = nullptr;
+    // 필드 경로 행의 자식 행 이름이다.
+    Span<const Text> childNames{};
 };
 
 // 원본이 확인한 객체 필드 묶음이다(47장 CT2 — Actor 속성에 넣는 컴포넌트 하나): group은 대상 묶음
@@ -308,6 +310,9 @@ private:
     Result<void> AddCustoms(StringView top, uint32 parent) noexcept;
     // 지금 source의 범주 자리 이름 "{기준 타입}/{범주}[/{instance}]"를 out에 둔다.
     Result<void> AssignCategoryPath(String& out, StringView category) const noexcept;
+    // 사용자 정의 기록 하나와 그 자식을 짓는다. 마디 상한에 닿았으면 거짓이다(그만 짓는다).
+    Result<bool> AddCustomTree(uint32 custom, uint32 parent, StringView top,
+                               StringView groupTag) noexcept;
     // 사용자 정의 마디 하나를 짓는다(묶음 자식이면 groupTag가 persistId·키에 섞인다).
     Result<uint32> AddCustomNode(uint32 custom, uint32 parent, StringView top,
                                  StringView groupTag) noexcept;

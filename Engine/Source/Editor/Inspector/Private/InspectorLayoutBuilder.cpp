@@ -350,6 +350,19 @@ Result<void> InspectorLayoutBuilder::CheckFieldRow(const InspectorCustomRow& row
     return Result<void>::Success();
 }
 
+Result<void>
+InspectorLayoutBuilder::CheckMenuItems(Span<const InspectorRowMenuItem> items) noexcept {
+    for (const InspectorRowMenuItem& item : items) {
+        if (!item.label.IsValid() || !item.execute.IsBound()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return items.Size() > InspectorMaxRowMenuItems
+               ? Result<void>::Failure(ErrorCode::CapacityExceeded)
+               : Result<void>::Success();
+}
+
 Result<void> InspectorLayoutBuilder::CheckCustomRow(const InspectorCustomRow& row,
                                                     bool needsFactory) noexcept {
     // '/'는 persistId 구분자다.
@@ -366,8 +379,8 @@ Result<void> InspectorLayoutBuilder::CheckCustomRow(const InspectorCustomRow& ro
         return CheckFieldRow(row);
     }
 
-    // 값을 배치가 대는 행에는 대상이 뜻이 없다.
-    if (!row.objects.IsEmpty()) {
+    // 값을 배치가 대는 행에는 대상도, 필드 칸의 모양도 뜻이 없다.
+    if (!row.objects.IsEmpty() || row.slider || !row.childNames.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -380,17 +393,7 @@ Result<void> InspectorLayoutBuilder::CheckCustomRow(const InspectorCustomRow& ro
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (const InspectorRowMenuItem& item : row.menuItems) {
-        if (!item.label.IsValid() || !item.execute.IsBound()) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-    }
-
-    if (row.menuItems.Size() > InspectorMaxRowMenuItems) {
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
-    }
-
-    return Result<void>::Success();
+    return CheckMenuItems(row.menuItems);
 }
 
 Result<void> InspectorLayoutBuilder::CheckCustomCategory(StringView category) noexcept {
@@ -416,10 +419,31 @@ Result<void> InspectorLayoutBuilder::TakeCustoms(Array<Custom>& out) noexcept {
     return Result<void>::Success();
 }
 
-bool InspectorLayoutBuilder::HasTopCustom(StringView category, StringView tag) const noexcept {
+bool InspectorLayoutBuilder::HasCustomTag(StringView category, StringView tag) const noexcept {
     for (const Custom& custom : customs_) {
-        if (custom.parent == NoCustomParent && custom.category.View() == category &&
-            custom.tag.View() == tag) {
+        if ((custom.group || custom.parent == NoCustomParent) &&
+            custom.category.View() == category && custom.tag.View() == tag) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+uint32 InspectorLayoutBuilder::FindCustomGroup(StringView category, StringView tag) const noexcept {
+    for (usize index = 0; index < customs_.Size(); ++index) {
+        const Custom& custom = customs_[index];
+        if (custom.group && custom.category.View() == category && custom.tag.View() == tag) {
+            return static_cast<uint32>(index);
+        }
+    }
+
+    return NoCustomParent;
+}
+
+bool InspectorLayoutBuilder::HasChildTag(uint32 parent, StringView tag) const noexcept {
+    for (const Custom& custom : customs_) {
+        if (custom.parent == parent && custom.tag.View() == tag) {
             return true;
         }
     }
@@ -446,6 +470,10 @@ void InspectorLayoutBuilder::MoveRow(InspectorCustomRow&& from, Custom& to) noex
         (void)to.menuItems.TryPushBack(Move(item));
     }
 
+    for (Text& name : from.childNames) {
+        (void)to.childNames.TryPushBack(Move(name));
+    }
+
     // tag·field는 기록의 String이, 객체와 메뉴 항목은 기록의 배열이 쥔다(호출자 저장소를 가리키지
     // 않는다).
     to.row = Move(from);
@@ -453,6 +481,7 @@ void InspectorLayoutBuilder::MoveRow(InspectorCustomRow&& from, Custom& to) noex
     to.row.field = StringView{};
     to.row.objects = {};
     to.row.menuItems = {};
+    to.row.childNames = {};
 }
 
 Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
@@ -465,7 +494,7 @@ Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
         return checked;
     }
 
-    if (HasTopCustom(category, row.tag)) {
+    if (HasCustomTag(category, row.tag)) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
@@ -477,7 +506,8 @@ Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
                   .tag = String(allocator_),
                   .field = String(allocator_),
                   .menuItems = Array<InspectorRowMenuItem>(allocator_),
-                  .objects = Array<ObjectHandle>(allocator_)};
+                  .objects = Array<ObjectHandle>(allocator_),
+                  .childNames = Array<Text>(allocator_)};
     if (auto named = custom.category.TryAssign(category); !named) {
         return named;
     }
@@ -496,6 +526,10 @@ Result<void> InspectorLayoutBuilder::AddCustomRow(StringView category,
 
     if (auto copied = custom.objects.TryAppend(row.objects); !copied) {
         return copied;
+    }
+
+    if (auto reserved = custom.childNames.TryReserve(row.childNames.Size()); !reserved) {
+        return reserved;
     }
 
     if (auto reserved = customs_.TryReserve(customs_.Size() + 1); !reserved) {
@@ -521,6 +555,10 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
         return checked;
     }
 
+    if (auto checked = CheckMenuItems(group.menuItems); !checked) {
+        return checked;
+    }
+
     for (usize index = 0; index < group.rows.Size(); ++index) {
         if (auto checked = CheckCustomRow(group.rows[index], true); !checked) {
             return checked;
@@ -533,7 +571,14 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
         }
     }
 
-    if (HasTopCustom(category, group.tag)) {
+    const uint32 outer =
+        group.parent.IsEmpty() ? NoCustomParent : FindCustomGroup(category, group.parent);
+    if (!group.parent.IsEmpty() && outer == NoCustomParent) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (HasCustomTag(category, group.tag) ||
+        (outer != NoCustomParent && HasChildTag(outer, group.tag))) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
@@ -554,7 +599,8 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
                       .tag = String(allocator_),
                       .field = String(allocator_),
                       .menuItems = Array<InspectorRowMenuItem>(allocator_),
-                      .objects = Array<ObjectHandle>(allocator_)};
+                      .objects = Array<ObjectHandle>(allocator_),
+                      .childNames = Array<Text>(allocator_)};
         if (auto named = custom.category.TryAssign(category); !named) {
             return named;
         }
@@ -572,9 +618,15 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
             if (auto copied = custom.objects.TryAppend(group.rows[index - 1].objects); !copied) {
                 return copied;
             }
+
+            const usize childNames = group.rows[index - 1].childNames.Size();
+            if (auto reserved = custom.childNames.TryReserve(childNames); !reserved) {
+                return reserved;
+            }
         }
 
-        const usize menuItems = index == 0 ? 0 : group.rows[index - 1].menuItems.Size();
+        const usize menuItems =
+            index == 0 ? group.menuItems.Size() : group.rows[index - 1].menuItems.Size();
         if (auto reserved = custom.menuItems.TryReserve(menuItems); !reserved) {
             return reserved;
         }
@@ -590,6 +642,7 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
 
     const auto groupIndex = static_cast<uint32>(customs_.Size());
     made[0].group = true;
+    made[0].parent = outer;
     made[0].initiallyCollapsed = group.initiallyCollapsed;
     made[0].row.name = Move(group.name);
     made[0].row.filterText = Move(group.filterText);
@@ -599,6 +652,11 @@ Result<void> InspectorLayoutBuilder::AddCustomGroup(StringView category,
     made[0].row.canCopy = Move(group.canCopy);
     made[0].row.paste = Move(group.paste);
     made[0].row.canPaste = Move(group.canPaste);
+    for (InspectorRowMenuItem& item : group.menuItems) {
+        // 예약했으므로 실패하지 않는다.
+        (void)made[0].menuItems.TryPushBack(Move(item));
+    }
+
     for (usize index = 0; index < group.rows.Size(); ++index) {
         Custom& child = made[index + 1];
         child.parent = groupIndex;

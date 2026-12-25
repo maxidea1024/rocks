@@ -124,7 +124,8 @@ Result<void> InspectorSource::TakeCustoms(Span<InspectorLayoutBuilder* const> la
                                                    .group = custom.group,
                                                    .initiallyCollapsed = custom.initiallyCollapsed,
                                                    .shown = shown,
-                                                   .row = &custom.row});
+                                                   .row = &custom.row,
+                                                   .childNames = custom.childNames.View()});
     }
 
     return ResolveRowTargets(out);
@@ -323,6 +324,16 @@ const InspectorLayoutBuilder::Custom* InspectorSource::CustomOf(uint64 key) cons
     }
 
     return &Customs()[node->custom];
+}
+
+Optional<InspectorSliderRange> InspectorSource::RowSliderRange(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr || node->pathCustom == InspectorNoCustom ||
+        node->pathCustom >= Customs().Size()) {
+        return {};
+    }
+
+    return Customs()[node->pathCustom].row.slider;
 }
 
 void InspectorSource::DescribeCustom(const InspectorNode& node,

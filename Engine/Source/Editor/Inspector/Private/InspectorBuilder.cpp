@@ -1294,37 +1294,43 @@ Result<void> InspectorBuilder::AddCustoms(StringView top, uint32 parent) noexcep
             continue;
         }
 
-        auto added = AddCustomNode(index, parent, top, StringView());
-        if (!added) {
-            return Result<void>::Failure(added.Error());
-        }
-
-        if (added.Value() == InspectorNoNode) {
-            return Result<void>::Success();
-        }
-
-        if (!custom.group) {
-            continue;
-        }
-
-        for (uint32 child = index + 1; child < customs_.Size() && customs_[child].parent == index;
-             ++child) {
-            if (!CustomVisible(child)) {
-                continue;
-            }
-
-            auto made = AddCustomNode(child, added.Value(), top, custom.tag);
-            if (!made) {
-                return Result<void>::Failure(made.Error());
-            }
-
-            if (made.Value() == InspectorNoNode) {
-                return Result<void>::Success();
-            }
+        auto added = AddCustomTree(index, parent, top, StringView());
+        if (!added || !added.Value()) {
+            return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<bool> InspectorBuilder::AddCustomTree(uint32 custom, uint32 parent, StringView top,
+                                             StringView groupTag) noexcept {
+    auto added = AddCustomNode(custom, parent, top, groupTag);
+    if (!added) {
+        return Result<bool>::Failure(added.Error());
+    }
+
+    if (added.Value() == InspectorNoNode) {
+        return Result<bool>::Success(false);
+    }
+
+    if (!customs_[custom].group) {
+        return Result<bool>::Success(true);
+    }
+
+    // 묶음의 자식은 늘 뒤 번호다. 묶음 수가 InspectorMaxCustomGroups로 막혀 있어 깊이도 그 안이다.
+    for (uint32 child = custom + 1; child < customs_.Size(); ++child) {
+        if (customs_[child].parent != custom || !CustomVisible(child)) {
+            continue;
+        }
+
+        auto made = AddCustomTree(child, added.Value(), top, customs_[custom].tag);
+        if (!made || !made.Value()) {
+            return made;
+        }
+    }
+
+    return Result<bool>::Success(true);
 }
 
 Result<uint32> InspectorBuilder::AddCustomNode(uint32 custom, uint32 parent, StringView top,
@@ -1682,6 +1688,13 @@ Result<uint32> InspectorBuilder::AddPathNode(uint32 custom, uint32 parent, Strin
     node.advanced = record.advanced;
     if (record.name.IsValid()) {
         node.nameText = record.name.Clone();
+    }
+
+    const Span<const Text> childNames = customs_[custom].childNames;
+    for (usize index = 0; index < childNames.Size() && index < node.children.Size(); ++index) {
+        if (childNames[index].IsValid()) {
+            table_.nodes[node.children[index]].nameText = childNames[index].Clone();
+        }
     }
 
     return Result<uint32>::Success(static_cast<uint32>(first));

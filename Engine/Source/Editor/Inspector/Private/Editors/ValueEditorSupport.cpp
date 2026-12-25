@@ -138,6 +138,12 @@ InspectorNumberLimits NumberLimitsOf(const FieldHandle& handle, ValueKind kind,
         }
     }
 
+    // 배치가 준 범위가 필드의 것보다 앞선다.
+    if (const auto slider = handle.RowSliderRange()) {
+        limits.sliderMinimum = slider->low;
+        limits.sliderMaximum = slider->high;
+    }
+
     // 끌기 범위는 겹친 강제 범위 안이다. 남는 폭이 없으면 범위 없는 끌기다.
     if (limits.sliderMinimum && limits.sliderMaximum) {
         double low = limits.sliderMinimum.Value();

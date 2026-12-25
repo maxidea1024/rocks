@@ -153,6 +153,7 @@ public:
     const FieldSchema* FieldOf(uint64 key) const noexcept;
     Result<void> PathMetasOf(uint64 key, Array<const FieldEditorMeta*>& out) const noexcept;
     ValueType TypeOf(uint64 key) const noexcept;
+    Optional<InspectorSliderRange> RowSliderRange(uint64 key) const noexcept;
     Result<CommandResult> EditContainer(uint64 key, ContainerOp op) noexcept;
     Result<InspectorShape> ShapeOf(uint64 key) const noexcept;
     Result<uint32> PropertyBagCountOf(uint64 key) const noexcept;

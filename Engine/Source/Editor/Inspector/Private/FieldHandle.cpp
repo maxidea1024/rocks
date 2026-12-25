@@ -26,6 +26,10 @@ Result<void> FieldHandle::PathMetas(Array<const FieldEditorMeta*>& out) const no
                               : Result<void>::Failure(ErrorCode::NotFound);
 }
 
+Optional<InspectorSliderRange> FieldHandle::RowSliderRange() const noexcept {
+    return source_ != nullptr ? source_->RowSliderRange(key_) : Optional<InspectorSliderRange>{};
+}
+
 ValueType FieldHandle::Type() const noexcept {
     return source_ != nullptr ? source_->TypeOf(key_) : ValueType{};
 }

@@ -389,6 +389,7 @@ struct MenuState {
     ErrorCode emptyExecute = ErrorCode::None;
     ErrorCode tooMany = ErrorCode::None;
     ErrorCode groupChildEmptyLabel = ErrorCode::None;
+    ErrorCode groupEmptyLabel = ErrorCode::None;
     bool itemsKeptOnFailure = false;
 
     Result<SharedPtr<ui::Element>> OldHeader(Allocator& allocator) noexcept {
@@ -491,6 +492,11 @@ struct MenuState {
         group.name = Text::FromValue("BrokenGroup");
         group.rows = children;
         groupChildEmptyLabel = errorOf(layout.AddCustomGroup("LOD0", Move(group)));
+        InspectorCustomGroup itemless;
+        itemless.tag = "BrokenItems";
+        itemless.name = Text::FromValue("BrokenItems");
+        itemless.menuItems = nameless;
+        groupEmptyLabel = errorOf(layout.AddCustomGroup("LOD0", Move(itemless)));
         CHECK(layout.Customs().Size() == recorded);
     }
 
@@ -541,6 +547,8 @@ struct MenuState {
         group.paste = Delegate<void()>::CreateRaw(this, &MenuState::Paste);
         group.canPaste = Delegate<bool()>::CreateRaw(this, &MenuState::GroupAllowed);
         group.rows = children;
+        InspectorRowMenuItem groupItems[] = {Item("Group Action")};
+        group.menuItems = groupItems;
         if (auto added = layout.AddCustomGroup("LOD0", Move(group)); !added) {
             return added;
         }
@@ -871,6 +879,7 @@ TEST(InspectorCustomRow_CategoryHeaderAndRules) {
     CHECK(state.emptyLabel == ErrorCode::InvalidArgument);
     CHECK(state.emptyExecute == ErrorCode::InvalidArgument);
     CHECK(state.groupChildEmptyLabel == ErrorCode::InvalidArgument);
+    CHECK(state.groupEmptyLabel == ErrorCode::InvalidArgument);
     CHECK(state.tooMany == ErrorCode::CapacityExceeded);
     CHECK(state.itemsKeptOnFailure);
 
@@ -1053,6 +1062,17 @@ TEST(InspectorCustomRow_RowMenuItems) {
     REQUIRE(frame());
     CHECK(FindMenuRow(*overlay.Value(), "Child Action") != nullptr);
     CHECK(FindMenuRow(*overlay.Value(), "First Action") == nullptr);
+
+    // 묶음 머리 행도 자기 항목을 가진다(29장 ST6d12).
+    const uint64 group = view.FindField("InspectorProbeComponent/LOD0/Sections").Key();
+    REQUIRE(grid.OpenRowMenu(group).IsOk());
+    REQUIRE(frame());
+    ui::MenuRow* groupAction = FindMenuRow(*overlay.Value(), "Group Action");
+    REQUIRE(groupAction != nullptr);
+    CHECK(groupAction->IsEnabled());
+    const uint32 before = state.firsts;
+    groupAction->Invoke();
+    CHECK(state.firsts == before + 1);
     app.Shutdown();
 }
 
