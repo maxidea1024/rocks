@@ -5,6 +5,8 @@
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
+#include <Animation/Composition/AnimationComposition.generated.h>
+#include <Animation/Composition/AnimationComposition.h>
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
 #include <Core/Diagnostics/Log.h>
@@ -84,6 +86,15 @@ Result<void> NamedAssetEdit::Plan(ObjectRegistry& registry, const ObjectAccessCo
                                                   return CollectClipNames(clip, rule.kind, source);
                                               });
         // 커브만 이름마다 하나다.
+        return read ? PlanNames(pool, source.View(), rule, rule.kind != AnimationNameKind::Curve)
+                    : Move(read);
+    }
+
+    if (type_ == ObjectTypeIdOf<AnimationComposition>()) {
+        auto read = ReadObject<AnimationComposition>(
+            registry, access, object, [&](const AnimationComposition& composition) noexcept {
+                return CollectCompositionNames(composition, rule.kind, source);
+            });
         return read ? PlanNames(pool, source.View(), rule, rule.kind != AnimationNameKind::Curve)
                     : Move(read);
     }
@@ -197,6 +208,19 @@ Result<void> NamedAssetEdit::Apply(ObjectRegistry& registry,
                     RemoveClipNames(clip, kind_, removedNames_.View());
                 } else {
                     ReplaceClipNames(clip, kind_, names_);
+                }
+
+                return Result<void>::Success();
+            });
+    }
+
+    if (type_ == ObjectTypeIdOf<AnimationComposition>()) {
+        return WriteObject<AnimationComposition>(
+            registry, access, object_, [this](AnimationComposition& composition) noexcept {
+                if (remove_) {
+                    RemoveCompositionNames(composition, kind_, removedNames_.View());
+                } else {
+                    ReplaceCompositionNames(composition, kind_, names_);
                 }
 
                 return Result<void>::Success();

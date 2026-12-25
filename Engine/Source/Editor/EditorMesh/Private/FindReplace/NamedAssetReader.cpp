@@ -3,6 +3,8 @@
 #include "../ObjectValue.h"
 
 #include <Animation/AnimationClip.generated.h>
+#include <Animation/Composition/AnimationComposition.generated.h>
+#include <Animation/Composition/AnimationComposition.h>
 #include <Animation/Skeleton.generated.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -29,6 +31,7 @@ constexpr uint32 MaxMaterialParents = 64;
 
 bool HoldsNames(TypeId type, AnimationNameKind kind) noexcept {
     return type == TypeIdOf<AnimationClip>() ||
+           (type == TypeIdOf<AnimationComposition>() && kind != AnimationNameKind::SyncMarker) ||
            (kind == AnimationNameKind::Curve &&
             (type == TypeIdOf<Skeleton>() || type == TypeIdOf<SkeletalMesh>()));
 }
@@ -164,7 +167,7 @@ Result<void> NamedAssetReader::ReadOpen(const EditorPackageInfo& info, Animation
     out.id = info.id;
     auto read = type == TypeIdOf<Skeleton>()       ? ReadSkeleton(object.Value(), out)
                 : type == TypeIdOf<SkeletalMesh>() ? ReadMesh(object.Value(), out)
-                                                   : ReadClip(object.Value(), kind, out);
+                                                   : ReadAnimation(object.Value(), type, kind, out);
     if (read) {
         out.type = type;
     }
@@ -233,15 +236,22 @@ Result<void> NamedAssetReader::ReadMesh(ObjectHandle object, NamedAsset& out) no
     return Result<void>::Success();
 }
 
-Result<void> NamedAssetReader::ReadClip(ObjectHandle object, AnimationNameKind kind,
-                                        NamedAsset& out) noexcept {
+Result<void> NamedAssetReader::ReadAnimation(ObjectHandle object, TypeId type,
+                                             AnimationNameKind kind, NamedAsset& out) noexcept {
     ObjectHandle skeleton{};
     Array<Name> names(allocator_);
-    auto read = ReadObject<AnimationClip>(packages_.Registry(), packages_.Access(), object,
-                                          [&](const AnimationClip& clip) noexcept {
-                                              skeleton = clip.skeleton.Handle();
-                                              return CollectClipNames(clip, kind, names);
-                                          });
+    auto read = type == TypeIdOf<AnimationComposition>()
+                    ? ReadObject<AnimationComposition>(
+                          packages_.Registry(), packages_.Access(), object,
+                          [&](const AnimationComposition& composition) noexcept {
+                              skeleton = composition.skeleton.Handle();
+                              return CollectCompositionNames(composition, kind, names);
+                          })
+                    : ReadObject<AnimationClip>(packages_.Registry(), packages_.Access(), object,
+                                                [&](const AnimationClip& clip) noexcept {
+                                                    skeleton = clip.skeleton.Handle();
+                                                    return CollectClipNames(clip, kind, names);
+                                                });
     if (read) {
         read = AddTexts(names.View(), out.names);
     }

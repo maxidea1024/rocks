@@ -269,7 +269,7 @@ TEST(CurveInfoEdits_EditsSkeletons) {
     const auto document = scene.assets.scene.editing->OpenDocument(FixedId(BodySkeletonId));
     REQUIRE(document);
     args.document = document.Value();
-    REQUIRE(tools.Start(args));
+    REQUIRE(tools.Start(Move(args)));
     CHECK(tools.State()->Curves().IsEmpty());
     REQUIRE(tools.Edits()->Add("Blink") &&
             tools.Edits()->SetFlag(scene.Of("Blink"), CurveInfoFlag::MorphTarget, true));

@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Private/Curves/CurveDetailsPanel.h"
+#include "../Private/Curves/CurveInfoCommands.h"
 #include "../Private/Curves/CurveInfoList.h"
 #include "../Private/Curves/CurveInfoPanel.h"
 #include "../Private/Curves/CurveInfoRow.h"
@@ -22,6 +23,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
+#include <EditorMesh/MeshEditorIds.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/ManualClock.h>
@@ -151,18 +153,26 @@ inline bool PicksCurves(const CurveInfoState& state, StringView expected) noexce
     return text.View() == expected;
 }
 
-// 왼쪽에 Anim Curves 탭, 오른쪽에 Details 탭을 놓은 창이다.
+// 왼쪽에 Anim Curves 탭, 오른쪽에 Details 탭을 놓은 창이다. findsUses면 커브를 쓰는 곳을 찾는 길을
+// 잇고, 부른 이름을 uses에 적는다.
 struct CurveBench {
-    CurveBench() noexcept
-        : generic(curves.assets.scene.allocator), app(curves.assets.scene.allocator),
+    explicit CurveBench(bool findsUses = false) noexcept
+        : generic(curves.assets.scene.allocator), meshSet(curves.assets.scene.allocator),
+          uses(curves.assets.scene.allocator), app(curves.assets.scene.allocator),
           tools(curves.assets.scene.allocator), skeleton(curves.assets.scene.allocator) {
         Scene& scene = curves.assets.scene;
         app.SetClock(clock.Function());
         auto root = SharedPtr<ui::Overlay>::TryMake(scene.allocator, scene.allocator);
         auto columns = SharedPtr<ui::StackPanel>::TryMake(scene.allocator, scene.allocator,
                                                           ui::StackDirection::Horizontal);
-        if (!curves.ready || !generic.ready || !root || !columns ||
-            !TestClipboard().TryAssign("") || !tools.Start(curves.ToolArgs(&generic.commands)) ||
+        MeshCurveTools::StartArgs args = curves.ToolArgs(&generic.commands);
+        if (findsUses) {
+            args.findUses = Delegate<void(Name)>::CreateLambda(
+                [this](Name curve) noexcept { CHECK(uses.TryPushBack(curve)); });
+        }
+
+        if (!curves.ready || !generic.ready || (findsUses && !AddMeshCommands()) || !root ||
+            !columns || !TestClipboard().TryAssign("") || !tools.Start(Move(args)) ||
             !skeleton.Start({.document = scene.bodyDoc,
                              .mesh = scene.body,
                              .shaper = scene.shaper,
@@ -196,6 +206,20 @@ struct CurveBench {
         skeleton.Release();
         tools.Release();
         app.Shutdown();
+    }
+
+    bool AddMeshCommands() noexcept {
+        if (!editor::DefineCurveInfoCommands(meshSet, Loc("Test.Category", "Test"))) {
+            return false;
+        }
+
+        auto registered =
+            generic.commands.RegisterSet(editor::SkeletalMeshEditorCommandSetName, meshSet);
+        if (registered) {
+            meshToken = Move(registered.Value());
+        }
+
+        return registered.IsOk();
     }
 
     void Frames() noexcept {
@@ -336,6 +360,9 @@ struct CurveBench {
 
     CurveScene curves;
     mesh_editor_window_test::GenericCommands generic;
+    ui::CommandSet meshSet;
+    editor::CommandSetToken meshToken;
+    Array<Name> uses;
     ui::ManualClock clock;
     ui::Application app;
     MeshCurveTools tools;

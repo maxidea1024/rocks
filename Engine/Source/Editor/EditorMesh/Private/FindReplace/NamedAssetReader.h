@@ -10,6 +10,7 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
+#include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
@@ -64,7 +65,9 @@ private:
     Result<void> AddTexts(Span<const Name> names, Array<NameTextId>& out) noexcept;
     Result<void> ReadSkeleton(ObjectHandle object, NamedAsset& out) noexcept;
     Result<void> ReadMesh(ObjectHandle object, NamedAsset& out) noexcept;
-    Result<void> ReadClip(ObjectHandle object, AnimationNameKind kind, NamedAsset& out) noexcept;
+    // 클립이나 컴포지션을 읽는다.
+    Result<void> ReadAnimation(ObjectHandle object, TypeId type, AnimationNameKind kind,
+                               NamedAsset& out) noexcept;
     // object를 가진 패키지의 id다. null 객체면 null이다.
     Result<AssetId> PackageOf(ObjectHandle object) noexcept;
 

@@ -2,6 +2,7 @@
 
 #include <AnimationTools/AnimationClipCook.h>
 #include <AnimationTools/AnimationCompositionCook.h>
+#include <AnimationTools/AnimationNameEditing.h>
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/PackageWriter.h>
@@ -142,6 +143,36 @@ TEST(AnimationCompositionCook_Failures) {
     CHECK(missing.failure.code == AssetDiagnosticCode::MissingDependency);
 }
 
+// 커브와 이벤트의 이름이 태그가 된다. 가리키는 커브가 없는 timeStretchCurve도 커브로 센다.
+TEST(AnimationCompositionCook_TagsNames) {
+    CookFixture fixture;
+    REQUIRE(fixture.ready);
+    ObjectRegistry& registry = *fixture.env.source;
+    NamePool& names = *registry.Names();
+    AssetTypeHookTable table(fixture.env.allocator, fixture.env.types);
+    Array<AssetTypeHookRegistration> tokens(fixture.env.allocator);
+    REQUIRE(RegisterAnimationTypeHooks(nullptr, table, tokens));
+    AnimationComposition& value = *fixture.scene.Value();
+    value.events.Clear();
+    value.curves.Clear();
+    ClipEvent event;
+    event.name = Intern(names, "Hit");
+    ClipCurve curve(registry.ObjectAllocator());
+    curve.name = Intern(names, "Smile");
+    REQUIRE(value.events.TryPushBack(event) && value.curves.TryPushBack(Move(curve)));
+    value.timeStretchCurve = Intern(names, "Stretch");
+    AssetTagSink sink(fixture.env.allocator);
+    REQUIRE(table.CollectTags(registry, registry.OwnerAccess(), fixture.scene.composition.object,
+                              GeneratedType<AnimationComposition>::Id(),
+                              asset_test::FixedId(CompositionPackageId), sink));
+    REQUIRE(sink.Tags().Size() == 3u);
+    CHECK(sink.Tags()[0].key.View() == AnimationNameTagKey(AnimationNameKind::Curve) &&
+          sink.Tags()[0].value.View() == "Smile" && sink.Tags()[1].value.View() == "Stretch");
+    CHECK(sink.Tags()[2].key.View() == AnimationNameTagKey(AnimationNameKind::Notify) &&
+          sink.Tags()[2].value.View() == "Hit");
+    tokens.Clear();
+}
+
 // Build 의존: 컴포지션은 스켈레톤, 두 클립, Custom 블렌드 커브다. 비어 있는 클립과 커브는
 // 건너뛴다(만들다 만 에셋도 저장해야 한다). 클립은 스켈레톤과 가산 기준 클립이다.
 TEST(AnimationCompositionCook_BuildDependencies) {
@@ -153,7 +184,7 @@ TEST(AnimationCompositionCook_BuildDependencies) {
     AssetTypeHookTable table(fixture.env.allocator, fixture.env.types);
     Array<AssetTypeHookRegistration> tokens(fixture.env.allocator);
     REQUIRE(RegisterAnimationTypeHooks(nullptr, table, tokens));
-    CHECK(tokens.Size() == 3);
+    CHECK(tokens.Size() == 4);
     const TypeId type = GeneratedType<AnimationComposition>::Id();
     const AssetId id = asset_test::FixedId(CompositionPackageId);
     AssetDependencySink full(fixture.env.allocator);

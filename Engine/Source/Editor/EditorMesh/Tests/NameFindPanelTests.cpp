@@ -6,10 +6,12 @@
 #include "../Private/FindReplace/NameFindPanel.h"
 #include "../Private/FindReplace/NameFindRow.h"
 #include "../Private/FindReplace/NameFindTab.h"
+#include "MeshImportFlowTestSupport.h"
 #include "NameFindTestSupport.h"
 
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <Inspector/InspectorAssetEntryBox.h>
+#include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
@@ -23,7 +25,7 @@
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Menus/MenuRow.h>
 
-// Find/Replace 탭의 화면 시험이다(Docs/Design/MeshEditor 17.12절 MX9h2 1–5).
+// Find/Replace 탭의 화면 시험이다(Docs/Design/MeshEditor 17.12절 MX9h2 1–5, MX9h3 1).
 namespace name_find_panel_tests_file {
 
 using namespace name_find_test;
@@ -47,7 +49,8 @@ constexpr usize MaterialsBlock = 8;
 struct PanelBench {
     PanelBench() noexcept
         : kinds(assets.Base().allocator, &assets.Base().env.types), tokens(assets.Base().allocator),
-          app(assets.Base().allocator), tab(assets.Base().allocator) {
+          window(assets.Base().allocator, "Names"), app(assets.Base().allocator),
+          tab(assets.Base().allocator) {
         Scene& scene = assets.Base();
         app.SetClock(clock.Function());
         root = SharedPtr<ui::Overlay>::TryMake(scene.allocator, scene.allocator).Value();
@@ -57,7 +60,9 @@ struct PanelBench {
             !tab.Start({.packages = &assets.Packages(),
                         .ui = {.shaper = scene.shaper,
                                .fontSize = 13,
-                               .assets = {.assets = &scene.assets.session, .kinds = &kinds}}})) {
+                               .assets = {.assets = &scene.assets.session, .kinds = &kinds}},
+                        .history = &scene.bodyDoc->History(),
+                        .window = &window})) {
             return;
         }
 
@@ -105,7 +110,7 @@ struct PanelBench {
     }
 
     bool Find(StringView text) noexcept {
-        const bool set = Panel().Find(State().Kind(), text).IsOk();
+        const bool set = Panel().Find(State().Kind(), text, false).IsOk();
         Frames();
         return set;
     }
@@ -168,6 +173,7 @@ struct PanelBench {
     NameScene assets;
     editor::AssetKindRegistry kinds;
     Array<editor::AssetKindToken> tokens;
+    mesh_import_flow_test::RecordingWindow window;
     ui::ManualClock clock;
     ui::Application app;
     NameFindTab tab;
@@ -278,7 +284,7 @@ TEST(NameFindPanel_ChangesKind) {
     CHECK(bench.State().Kind() == AnimationNameKind::Notify &&
           bench.Panel().FindBox()->GetText().IsEmpty() && bench.Lists("") &&
           !bench.IsBlockShown(MorphsBlock) && !bench.IsBlockShown(MaterialsBlock));
-    REQUIRE(bench.Panel().Find(AnimationNameKind::Curve, "walk"));
+    REQUIRE(bench.Panel().Find(AnimationNameKind::Curve, "walk", false));
     bench.Frames();
     CHECK(bench.Panel().KindCombo()->SelectedIndex() == 0 &&
           bench.Panel().FindBox()->GetText() == "walk" && bench.Lists("Wave") &&
@@ -333,14 +339,84 @@ TEST(NameFindPanel_ShowsReplaceProblem) {
     CHECK(!box.HasError());
 }
 
+// 단추는 할 일이 있을 때만 켜진다. 바꾸는 단추는 바꿀 글도 있어야 한다.
+TEST(NameFindPanel_EnablesButtons) {
+    PanelBench bench;
+    REQUIRE(bench.ready);
+    // Remove, Remove All, Replace, Replace All의 차례다.
+    const auto enabled = [&bench](bool remove, bool removeAll, bool replace,
+                                  bool replaceAll) noexcept {
+        NameFindPanel& panel = bench.Panel();
+        return panel.Button({.remove = true})->IsEnabled() == remove &&
+               panel.Button({.remove = true, .all = true})->IsEnabled() == removeAll &&
+               panel.Button({})->IsEnabled() == replace &&
+               panel.Button({.all = true})->IsEnabled() == replaceAll;
+    };
+    CHECK(enabled(false, false, false, false));
+    REQUIRE(bench.Find("smile"));
+    CHECK(enabled(false, true, false, false));
+    REQUIRE(bench.app.SetFocus(SectionTestUser, *bench.Panel().ReplaceBox()->Box()));
+    bench.Type("Grin");
+    CHECK(enabled(false, true, false, true));
+    REQUIRE(bench.List().FindRow(FixedId(WaveId)) != nullptr);
+    bench.Click(*bench.List().FindRow(FixedId(WaveId)));
+    CHECK(enabled(true, true, true, true));
+    // 이름이 될 수 없는 글로는 바꾸지 못한다.
+    REQUIRE(bench.Panel().ReplaceBox()->SetText("None"));
+    bench.Click(*bench.Panel().Tools()->BlockElement(WholeWordBlock));
+    CHECK(!bench.Panel().CanRun({.all = true}) && bench.Panel().CanRun({.remove = true}));
+}
+
+// 고른 것만 바꾸는 단추와 모두 바꾸는 단추다. 목록은 다시 찾은 것을 보인다.
+TEST(NameFindPanel_ReplacesFromButtons) {
+    PanelBench bench;
+    REQUIRE(bench.ready && bench.Find("smile") && bench.Panel().ReplaceBox()->SetText("Grin"));
+    bench.Click(*bench.List().FindRow(FixedId(WaveId)));
+    bench.Click(*bench.Panel().Button({}));
+    CHECK(bench.Lists("Body BodySkeleton"));
+    bench.Click(*bench.Panel().Button({.all = true}));
+    CHECK(bench.Lists("") && bench.window.notices == 0);
+    REQUIRE(bench.Find("grin"));
+    CHECK(bench.Lists("Body BodySkeleton Wave"));
+    bench.Click(*bench.Panel().Button({.remove = true, .all = true}));
+    CHECK(bench.Lists(""));
+    REQUIRE(bench.assets.morphs.assets.Undo());
+    bench.Frames();
+    CHECK(bench.Lists("Body BodySkeleton Wave"));
+}
+
+// 고치지 못한 것이 있으면 창에 알린다.
+TEST(NameFindPanel_NotifiesFailures) {
+    PanelBench bench;
+    REQUIRE(bench.ready && bench.Find("smile") && bench.Panel().ReplaceBox()->SetText("Walk"));
+    bench.Click(*bench.Panel().Button({.all = true}));
+    CHECK(bench.window.notices == 1 && bench.window.logLink &&
+          bench.window.notice.View() == "1 name in 1 asset could not be replaced.");
+    CHECK(bench.Lists("Wave"));
+}
+
+// 쓰는 곳 찾기는 이름 전체를 찾고, 이름이 없으면 종류만 보인다.
+TEST(NameFindPanel_FindsUses) {
+    PanelBench bench;
+    REQUIRE(bench.ready && bench.tab.FindUses(AnimationNameKind::Curve, "Smile"));
+    bench.Frames();
+    CHECK(bench.State().Settings().wholeWord && bench.Lists("BodySkeleton Wave"));
+    REQUIRE(bench.tab.FindUses(AnimationNameKind::Notify, {}));
+    bench.Frames();
+    CHECK(bench.State().Kind() == AnimationNameKind::Notify && bench.Lists(""));
+    REQUIRE(bench.tab.FindUses(AnimationNameKind::Curve, {}));
+    bench.Frames();
+    CHECK(bench.Panel().FindBox()->GetText() == "Smile" && bench.Lists("BodySkeleton Wave"));
+}
+
 // 창이 놓은 뒤에도 남은 요소가 배치되고 다시 찾지 않는다.
 TEST(NameFindPanel_SurvivesRelease) {
     PanelBench bench;
     REQUIRE(bench.ready && bench.Find("smile"));
     bench.tab.Release();
     bench.Frames();
-    CHECK(bench.Lists("") &&
-          bench.Panel().Find(AnimationNameKind::Curve, "walk").Error() == ErrorCode::NotReady);
+    CHECK(bench.Lists("") && bench.Panel().Find(AnimationNameKind::Curve, "walk", false).Error() ==
+                                 ErrorCode::NotReady);
     CHECK(bench.tab.Content().Error() == ErrorCode::NotReady);
 }
 

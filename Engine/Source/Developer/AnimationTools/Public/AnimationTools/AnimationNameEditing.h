@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Animation/AnimationClip.h>
+#include <Animation/Composition/AnimationComposition.h>
 #include <Animation/Skeleton.h>
 #include <Base/Compiler.h>
 #include <Base/Types.h>
@@ -51,6 +52,21 @@ ROCKS_ANIMATIONTOOLS_API void ReplaceClipNames(AnimationClip& clip, AnimationNam
 ROCKS_ANIMATIONTOOLS_API void RemoveClipNames(AnimationClip& clip, AnimationNameKind kind,
                                               Span<const Name> names) noexcept;
 #endif
+
+// composition에 든 kind의 이름을 out 끝에 더한다. 규칙은 CollectClipNames와 같다. 커브에는
+// timeStretchCurve가 들고(그 이름의 커브가 없을 때만 따로 더한다), 동기 마커는 없다. 오류: 할당
+// 실패.
+ROCKS_ANIMATIONTOOLS_API Result<void>
+CollectCompositionNames(const AnimationComposition& composition, AnimationNameKind kind,
+                        Array<Name>& out) noexcept;
+// ReplaceClipNames와 같다. timeStretchCurve는 가리키던 커브의 새 이름을 따라간다.
+ROCKS_ANIMATIONTOOLS_API void ReplaceCompositionNames(AnimationComposition& composition,
+                                                      AnimationNameKind kind,
+                                                      const NameReplacePlan& plan) noexcept;
+// RemoveClipNames와 같다. 지운 커브를 가리키던 timeStretchCurve는 비운다.
+ROCKS_ANIMATIONTOOLS_API void RemoveCompositionNames(AnimationComposition& composition,
+                                                     AnimationNameKind kind,
+                                                     Span<const Name> names) noexcept;
 
 // 커브 정보의 이름을 out 끝에 더한다. 빈 이름과 앞의 것에 가린 겹친 이름은 뺀다. 오류: 할당 실패.
 ROCKS_ANIMATIONTOOLS_API Result<void> CollectCurveInfoNames(Span<const SkeletonCurveInfo> curves,

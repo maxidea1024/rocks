@@ -54,6 +54,46 @@ void RemoveItems(Array<Item>& items, const Match& match) noexcept {
     }
 }
 
+bool HasNameText(Span<const Name> names, Name name) noexcept {
+    for (const Name item : names) {
+        if (IsSameNameText(item, name)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+template <class Item>
+Result<void> CollectItemNames(const Array<Item>& items, Array<Name>& out) noexcept {
+    return CollectFirst<Item, NameTextHash, NameTextEqual>(items.View(), out);
+}
+
+template <class Item>
+void ReplaceItemNames(Array<Item>& items, const NameReplacePlan& plan) noexcept {
+    for (Item& item : items) {
+        item.name = plan.Resolve(item.name);
+    }
+}
+
+template <class Item>
+void RemoveItemNames(Array<Item>& items, Span<const Name> names) noexcept {
+    RemoveItems(items,
+                [names](const Item& item) noexcept { return HasNameText(names, item.name); });
+}
+
+// timeStretchCurve가 가리키는 커브의 이름이다(대소문자 무시). 그런 커브가 없으면
+// timeStretchCurve 그대로다.
+Name TimeStretchCurveText(const AnimationComposition& composition) noexcept {
+    for (const ClipCurve& curve : composition.curves) {
+        if (curve.name == composition.timeStretchCurve) {
+            return curve.name;
+        }
+    }
+
+    return composition.timeStretchCurve;
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 // clip에서 kind의 이름을 가진 배열에 fn을 부른다.
 template <class Clip, class Fn>
@@ -119,34 +159,63 @@ using namespace animation_name_editing_file;
 #if ROCKS_WITH_EDITOR_DATA
 Result<void> CollectClipNames(const AnimationClip& clip, AnimationNameKind kind,
                               Array<Name>& out) noexcept {
-    return WithItems(clip, kind, [&out]<class Item>(const Array<Item>& items) noexcept {
-        return CollectFirst<Item, NameTextHash, NameTextEqual>(items.View(), out);
-    });
+    return WithItems(clip, kind,
+                     [&out](const auto& items) noexcept { return CollectItemNames(items, out); });
 }
 
 void ReplaceClipNames(AnimationClip& clip, AnimationNameKind kind,
                       const NameReplacePlan& plan) noexcept {
-    WithItems(clip, kind, [&plan](auto& items) noexcept {
-        for (auto& item : items) {
-            item.name = plan.Resolve(item.name);
-        }
-    });
+    WithItems(clip, kind, [&plan](auto& items) noexcept { ReplaceItemNames(items, plan); });
 }
 
 void RemoveClipNames(AnimationClip& clip, AnimationNameKind kind, Span<const Name> names) noexcept {
-    WithItems(clip, kind, [names](auto& items) noexcept {
-        RemoveItems(items, [names](const auto& item) noexcept {
-            for (const Name name : names) {
-                if (IsSameNameText(name, item.name)) {
-                    return true;
-                }
-            }
-
-            return false;
-        });
-    });
+    WithItems(clip, kind, [names](auto& items) noexcept { RemoveItemNames(items, names); });
 }
 #endif
+
+Result<void> CollectCompositionNames(const AnimationComposition& composition,
+                                     AnimationNameKind kind, Array<Name>& out) noexcept {
+    if (kind == AnimationNameKind::Notify) {
+        return CollectItemNames(composition.events, out);
+    }
+
+    if (kind == AnimationNameKind::SyncMarker) {
+        return Result<void>::Success();
+    }
+
+    const usize first = out.Size();
+    auto done = CollectItemNames(composition.curves, out);
+    if (!done || composition.timeStretchCurve.IsNone()) {
+        return done;
+    }
+
+    const Name stretch = TimeStretchCurveText(composition);
+    const Span<const Name> added(out.Data() + first, out.Size() - first);
+    return HasNameText(added, stretch) ? Result<void>::Success() : out.TryPushBack(stretch);
+}
+
+void ReplaceCompositionNames(AnimationComposition& composition, AnimationNameKind kind,
+                             const NameReplacePlan& plan) noexcept {
+    if (kind == AnimationNameKind::Notify) {
+        ReplaceItemNames(composition.events, plan);
+    } else if (kind == AnimationNameKind::Curve) {
+        composition.timeStretchCurve = plan.Resolve(TimeStretchCurveText(composition));
+        ReplaceItemNames(composition.curves, plan);
+    }
+}
+
+void RemoveCompositionNames(AnimationComposition& composition, AnimationNameKind kind,
+                            Span<const Name> names) noexcept {
+    if (kind == AnimationNameKind::Notify) {
+        RemoveItemNames(composition.events, names);
+    } else if (kind == AnimationNameKind::Curve) {
+        if (HasNameText(names, TimeStretchCurveText(composition))) {
+            composition.timeStretchCurve = Name();
+        }
+
+        RemoveItemNames(composition.curves, names);
+    }
+}
 
 Result<void> CollectCurveInfoNames(Span<const SkeletonCurveInfo> curves,
                                    Array<Name>& out) noexcept {

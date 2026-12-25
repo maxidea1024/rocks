@@ -262,6 +262,37 @@ TEST(CurveInfoList_Keys) {
     CHECK(ListsCurves(*state, "Blink Glow Smile Speed"));
 }
 
+// 찾는 곳이 없는 창에는 단추와 메뉴 항목이 없다.
+TEST(CurveInfoList_HidesFindWithoutTarget) {
+    CurveBench bench;
+    REQUIRE(bench.ready && bench.Panel().FindButton() == nullptr && bench.ClickRow("Smile"));
+    bench.Click(*bench.Row("Smile"), input::MouseButton::Right);
+    CHECK(bench.Entry(*bench.List().ContextMenu(), "Find Curve Uses") == nullptr);
+}
+
+// 쓰는 곳 찾기: 메뉴와 키는 고른 커브 하나, 단추는 이름 없이 연다.
+TEST(CurveInfoList_FindsUses) {
+    CurveBench bench(true);
+    REQUIRE(bench.ready && bench.Panel().FindButton() != nullptr);
+    bench.Click(*bench.Panel().FindButton());
+    REQUIRE(bench.uses.Size() == 1u);
+    CHECK(bench.uses[0].IsNone());
+    bench.Key(input::Key::F3);
+    CHECK(bench.uses.Size() == 1u);
+    REQUIRE(bench.ClickRow("Smile"));
+    bench.Key(input::Key::F3);
+    REQUIRE(bench.uses.Size() == 2u);
+    CHECK(bench.uses[1] == bench.curves.Of("Smile"));
+    REQUIRE(bench.ClickRow("Blink", input::MouseButton::Right));
+    REQUIRE(bench.Choose(*bench.List().ContextMenu(), "Find Curve Uses"));
+    REQUIRE(bench.uses.Size() == 3u);
+    CHECK(bench.uses[2] == bench.curves.Of("Blink"));
+    // 여럿을 고르면 꺼진다.
+    REQUIRE(bench.ClickRow("Smile", input::MouseButton::Left, input::Key::LeftControl));
+    bench.Key(input::Key::F3);
+    CHECK(bench.uses.Size() == 3u);
+}
+
 // 고칠 수 없는 창에서는 더하기 단추, 표시, 이름이 꺼진다.
 TEST(CurveInfoList_ReadOnly) {
     CurveBench bench;

@@ -180,6 +180,49 @@ Result<void> SkeletonTags(const AssetTypeHookContext& context, AssetTagSink& sin
                  : Result<void>::Failure(value.Error());
 }
 
+// 종류마다 collect(kind, names)가 모은 이름의 태그를 쓴다.
+template <class Collect>
+Result<void> AddKindTags(const AssetTypeHookContext& context, AssetTagSink& sink,
+                         const Collect& collect) noexcept {
+    for (const AnimationNameKind kind :
+         {AnimationNameKind::Curve, AnimationNameKind::Notify, AnimationNameKind::SyncMarker}) {
+        Array<Name> names(context.registry.ObjectAllocator());
+        auto done = collect(kind, names);
+        if (done) {
+            done = AddNameTags(context.registry.Names(), names.View(), kind, sink);
+        }
+
+        if (!done) {
+            return done;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 컴포지션의 커브와 이벤트 이름이다.
+Result<void> CompositionTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
+    if (auto base = context.CallBaseTags(sink); !base) {
+        return base;
+    }
+
+    auto borrowed = context.registry.Resolve<AnimationComposition>(context.access, context.object);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    const AnimationComposition& composition = *value.Value();
+    return AddKindTags(context, sink,
+                       [&composition](AnimationNameKind kind, Array<Name>& names) noexcept {
+                           return CollectCompositionNames(composition, kind, names);
+                       });
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 // 클립의 커브·이벤트·동기 마커 이름이다.
 Result<void> ClipTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
@@ -197,20 +240,10 @@ Result<void> ClipTags(const AssetTypeHookContext& context, AssetTagSink& sink) n
         return Result<void>::Failure(value.Error());
     }
 
-    for (const AnimationNameKind kind :
-         {AnimationNameKind::Curve, AnimationNameKind::Notify, AnimationNameKind::SyncMarker}) {
-        Array<Name> names(context.registry.ObjectAllocator());
-        auto done = CollectClipNames(*value.Value(), kind, names);
-        if (done) {
-            done = AddNameTags(context.registry.Names(), names.View(), kind, sink);
-        }
-
-        if (!done) {
-            return done;
-        }
-    }
-
-    return Result<void>::Success();
+    const AnimationClip& clip = *value.Value();
+    return AddKindTags(context, sink, [&clip](AnimationNameKind kind, Array<Name>& names) noexcept {
+        return CollectClipNames(clip, kind, names);
+    });
 }
 #endif
 
@@ -243,7 +276,8 @@ Result<void> RegisterAnimationTypeHooks(void* state, AssetTypeHookTable& table,
         {TypeIdOf<AnimationAsset>(), &AnimationBuildDependencies, nullptr},
         {TypeIdOf<Skeleton>(), nullptr, &SkeletonTags},
         {TypeIdOf<AnimationClip>(), &AnimationClipBuildDependencies, clipTags},
-        {TypeIdOf<AnimationComposition>(), &AnimationCompositionBuildDependencies, nullptr}};
+        {TypeIdOf<AnimationComposition>(), &AnimationCompositionBuildDependencies,
+         &CompositionTags}};
     constexpr usize TypeCount = sizeof(types) / sizeof(types[0]);
     if (auto reserved = tokens.TryReserve(tokens.Size() + TypeCount); !reserved) {
         return reserved;

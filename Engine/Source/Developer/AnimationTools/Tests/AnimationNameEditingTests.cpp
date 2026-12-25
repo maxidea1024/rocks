@@ -156,6 +156,69 @@ TEST(AnimationNameEditing_RemovesClipNames) {
     CHECK(rig.Lists(rig.clip.source.curves, "Blink"));
 }
 
+// 컴포지션의 이벤트와 커브를 모으고 바꾼다. timeStretchCurve는 대소문자가 달라도 가리키던 커브를
+// 따라간다.
+TEST(AnimationNameEditing_ReplacesCompositionNames) {
+    NameRig rig;
+    AnimationComposition composition(rig.allocator);
+    REQUIRE(rig.Fill());
+    for (const ClipEvent& event : rig.clip.events) {
+        REQUIRE(composition.events.TryPushBack(event));
+    }
+
+    for (ClipCurve& curve : rig.clip.source.curves) {
+        REQUIRE(composition.curves.TryPushBack(Move(curve)));
+    }
+
+    composition.timeStretchCurve = Intern(rig.names, "blink");
+    REQUIRE(CollectCompositionNames(composition, AnimationNameKind::SyncMarker, rig.found));
+    CHECK(rig.found.IsEmpty());
+    REQUIRE(CollectCompositionNames(composition, AnimationNameKind::Notify, rig.found));
+    REQUIRE(rig.found.Size() == 3u);
+    REQUIRE(rig.plan.Make(rig.names, rig.found.View(),
+                          {.match = {.find = "Jump"}, .replace = "Land", .allowsUsed = true}));
+    ReplaceCompositionNames(composition, AnimationNameKind::Notify, rig.plan);
+    CHECK(rig.Lists(composition.events, "Step,Land,step,Step"));
+    CHECK(rig.Lists(composition.curves, "Smile,Blink"));
+
+    rig.found.Clear();
+    REQUIRE(CollectCompositionNames(composition, AnimationNameKind::Curve, rig.found));
+    REQUIRE(rig.found.Size() == 2u);
+    REQUIRE(rig.plan.Make(rig.names, rig.found.View(),
+                          {.match = {.find = "Blink"}, .replace = "Wink"}));
+    ReplaceCompositionNames(composition, AnimationNameKind::Curve, rig.plan);
+    CHECK(rig.Lists(composition.curves, "Smile,Wink"));
+    CHECK(composition.timeStretchCurve == Intern(rig.names, "Wink"));
+}
+
+// 지운 커브를 가리키던 timeStretchCurve는 비고, 가리키는 커브가 없는 것은 이름으로 다룬다.
+TEST(AnimationNameEditing_RemovesCompositionNames) {
+    NameRig rig;
+    AnimationComposition composition(rig.allocator);
+    REQUIRE(rig.Fill());
+    for (ClipCurve& curve : rig.clip.source.curves) {
+        REQUIRE(composition.curves.TryPushBack(Move(curve)));
+    }
+
+    composition.timeStretchCurve = Intern(rig.names, "smile");
+    const Name blink[] = {Intern(rig.names, "Blink")};
+    RemoveCompositionNames(composition, AnimationNameKind::Curve, blink);
+    CHECK(rig.Lists(composition.curves, "Smile") && !composition.timeStretchCurve.IsNone());
+    const Name smile[] = {Intern(rig.names, "Smile")};
+    RemoveCompositionNames(composition, AnimationNameKind::Curve, smile);
+    CHECK(composition.curves.IsEmpty() && composition.timeStretchCurve.IsNone());
+
+    composition.timeStretchCurve = Intern(rig.names, "Lost");
+    REQUIRE(CollectCompositionNames(composition, AnimationNameKind::Curve, rig.found));
+    CHECK(rig.found.Size() == 1u && rig.found[0] == Intern(rig.names, "Lost"));
+    RemoveCompositionNames(composition, AnimationNameKind::Curve, rig.found.View());
+    CHECK(composition.timeStretchCurve.IsNone());
+    REQUIRE(composition.events.TryPushBack(rig.clip.events[0]));
+    const Name step[] = {Intern(rig.names, "Step")};
+    RemoveCompositionNames(composition, AnimationNameKind::Notify, step);
+    CHECK(composition.events.IsEmpty());
+}
+
 // 새 이름을 쓰던 커브 정보에 표시만 더하고, 바뀐 것끼리는 앞의 것에 더한다.
 TEST(AnimationNameEditing_MergesCurveInfos) {
     NameRig rig;
