@@ -58,6 +58,8 @@ constexpr double BoxFloor = 0.05;
 constexpr double ReflectionAverageTolerance = 0.4;
 constexpr double FrontLayerAverageTolerance = 0.25;
 constexpr double FrontLayerPixelTolerance = 0.7;
+// 두 프레임의 차이라, 상자 뒤에 비치는 바닥의 간접광이 흔들리는 만큼(표준 편차 0.0015쯤)이 섞인다.
+constexpr double FrontLayerPixelFloor = 0.008;
 constexpr double FogAverageTolerance = 0.15;
 constexpr double FogPixelTolerance = 0.4;
 constexpr uint32 TranslucencyWrongShare = 10;
@@ -250,7 +252,10 @@ void CheckFrontLayer(const render::ViewDesc& view, const RadiaTranslucencyImages
             const Vec3d value = PixelColor(images.color, index) - before;
             const double error = LargestRelativeError(value, expected, 0.004);
             sum.Add(value, expected);
-            wrong += error > FrontLayerPixelTolerance ? 1u : 0u;
+            wrong += LargestRelativeError(value, expected, FrontLayerPixelFloor) >
+                             FrontLayerPixelTolerance
+                         ? 1u
+                         : 0u;
             tracedError += error;
             probeError +=
                 LargestRelativeError(PixelColor(images.probes, index) - before, expected, 0.004);
