@@ -10,6 +10,7 @@
 #include <Abilities/Ability.generated.h>
 #include <Abilities/Ability.h>
 #include <Abilities/AbilitySystemComponent.h>
+#include <Core/Math/MathUtility.h>
 #include <Tags/TagQuery.h>
 #include <World/World.h>
 
@@ -18,6 +19,9 @@
 namespace rocks::detail {
 
 namespace {
+
+// 비용에서 모자란 몫이 이보다 작으면 유효 숫자 여섯으로는 같은 수로 보일 수 있다.
+constexpr float RoundedShare = 1.0e-4f;
 
 // candidates 가운데 counts에 있는(present가 거짓이면 없는) 태그의 이름을 적는다. 반환: 적은 것이
 // 있는지다.
@@ -56,7 +60,7 @@ public:
         ExplainCooldown();
         // 능력의 함수는 몸 Actor가 있다고 본다.
         if (hasAvatar) {
-            if (auto explained = ExplainCosts(); !explained) {
+            if (auto explained = ExplainCosts(); !explained || lost_) {
                 return explained;
             }
         }
@@ -112,8 +116,8 @@ private:
 
     // 능력에 묻지 못했다. 이미 막혔으면 CanActivate는 여기까지 오지 않으므로 그 까닭을 답한다.
     Result<void> Unasked(StringView what, AbilityFailure failure, ErrorCode error) noexcept {
-        if (grant_.gone || grant_.IsLeaving()) {
-            return Result<void>::Failure(ErrorCode::NotFound);
+        if (grant_.IsLost()) {
+            return CheckKept();
         }
 
         if (failure_ == AbilityFailure::None) {
@@ -125,10 +129,20 @@ private:
         return Result<void>::Success();
     }
 
-    // 묻는 동안 능력이 빠졌으면 더 볼 것이 없다.
-    Result<void> CheckKept() const noexcept {
-        return grant_.gone || grant_.IsLeaving() ? Result<void>::Failure(ErrorCode::NotFound)
-                                                 : Result<void>::Success();
+    // 능력에 물은 바로 뒤, 그 답을 적기 전에 부른다. 묻는 동안 능력이 빠졌으면 더 볼 것이 없다.
+    // 이미 막혔으면 CanActivate는 여기까지 묻지 않았으므로 lost_를 켜고 그 까닭을 답한다.
+    Result<void> CheckKept() noexcept {
+        if (!grant_.IsLost()) {
+            return Result<void>::Success();
+        }
+
+        if (failure_ == AbilityFailure::None) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        lost_ = true;
+        StartLine("  the ability was removed while it was asked, so the rest is not checked\n");
+        return Result<void>::Success();
     }
 
     // 반환: 몸 Actor가 있는지다.
@@ -191,13 +205,17 @@ private:
             return Result<void>::Success();
         }
 
-        if (auto explained = ExplainCostEffect(); !explained) {
+        if (auto explained = ExplainCostEffect(); !explained || lost_) {
             return explained;
         }
 
         const auto extra = list_.CanPayExtra(*grant_.primary);
         if (!extra) {
             return Unasked("extra cost", AbilityFailure::Cost, extra.Error());
+        }
+
+        if (auto kept = CheckKept(); !kept || lost_) {
+            return kept;
         }
 
         if (extra.Value()) {
@@ -207,7 +225,7 @@ private:
         }
 
         EndLine();
-        return CheckKept();
+        return Result<void>::Success();
     }
 
     Result<void> ExplainCostEffect() noexcept {
@@ -228,12 +246,22 @@ private:
             return Unasked("cost", AbilityFailure::Cost, payable.Error());
         }
 
+        if (auto kept = CheckKept(); !kept || lost_) {
+            return kept;
+        }
+
         if (state.Modifiers().Size() != state.Effect().modifiers.Size()) {
             // 크기를 셈하지 못했다.
             Blocked(AbilityFailure::Cost).AppendFormat("cost: {} ", state.Effect().name);
+            const usize described = lines_.ByteCount();
             state.DescribeModifierProblem(owner_, lines_);
-            AttributeSolver::FlushWaiting();
+            if (lines_.ByteCount() == described) {
+                // 게임의 계산이 이번에는 값을 냈다.
+                lines_.Append("could not be calculated");
+            }
+
             EndLine();
+            AttributeSolver::FlushWaiting();
             return CheckKept();
         }
 
@@ -247,12 +275,15 @@ private:
 
             return true;
         });
-        if (!isExplained) {
+        if (!isExplained && payable.Value()) {
             // 태그 조건이 맞는 변경이 없다.
             Passed().Append("cost: free now\n");
+        } else if (!isExplained) {
+            Blocked(AbilityFailure::Cost)
+                .AppendFormat("cost: {} can't be paid\n", state.Effect().name);
         }
 
-        return CheckKept();
+        return Result<void>::Success();
     }
 
     void ExplainPrice(const EffectSpecState& cost, const AbilityPrice& price) noexcept {
@@ -278,7 +309,14 @@ private:
 
         const AttributeNode& node = *price.attribute;
         AppendAttributeName(node, lines_);
-        lines_.AppendFormat(", has {:.6g}\n", node.value.currentValue);
+        lines_.AppendFormat(", has {:.6g}", node.value.currentValue);
+        const float missing = 0.0f - (node.value.currentValue + price.total);
+        if (missing > 0.0f && missing < math::Abs(price.total) * RoundedShare) {
+            // 위의 두 수가 같게 적혔을 수 있다.
+            lines_.AppendFormat(" ({:.6g} too little)", missing);
+        }
+
+        EndLine();
     }
 
     void ExplainTags() noexcept {
@@ -343,6 +381,10 @@ private:
             return Unasked("CanActivate", AbilityFailure::Rejected, asked.Error());
         }
 
+        if (auto kept = CheckKept(); !kept || lost_) {
+            return kept;
+        }
+
         if (asked.Value() == AbilityFailure::None) {
             Passed().Append("CanActivate");
         } else {
@@ -351,7 +393,7 @@ private:
         }
 
         EndLine();
-        return CheckKept();
+        return Result<void>::Success();
     }
 
     AbilityList& list_;
@@ -359,6 +401,8 @@ private:
     const AbilityGrant& grant_;
     StringBuilder<> lines_;
     AbilityFailure failure_ = AbilityFailure::None;
+    // 막힌 뒤에 묻다가 능력이 빠졌다. 지금까지 본 것만 적는다.
+    bool lost_ = false;
 };
 
 Result<AbilityFailure> AbilityList::Explain(uint64 serial, StringBuilderBase& out) noexcept {

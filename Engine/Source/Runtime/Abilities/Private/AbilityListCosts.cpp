@@ -154,18 +154,18 @@ Result<AbilityFailure> AbilityList::CheckPrices(const AbilityGrant& grant, bool 
         return Checked::Success(AbilityFailure::None);
     }
 
-    // 묻는 동안 미룬 알림이 능력을 뺄 수 있다.
+    // 묻는 동안 미룬 알림이 능력을 빼거나 빼기로 할 수 있다.
     const auto failed = [&](ErrorCode error) noexcept {
-        return Checked::Failure(grant.gone ? ErrorCode::NotFound : error);
+        return Checked::Failure(grant.IsLost() ? ErrorCode::NotFound : error);
     };
     if (const Optional<uint32>& cost = grant.Definition().cost; cost.HasValue()) {
         auto spec = MakePrice(grant, *grant.primary, cost.Value(), &Ability::PrepareCost);
-        if (!spec || grant.gone) {
+        if (!spec || grant.IsLost()) {
             return failed(spec.Error());
         }
 
         const auto payable = CanPay(EffectSpecAccess::State(spec.Value()), report);
-        if (!payable || grant.gone) {
+        if (!payable || grant.IsLost()) {
             return failed(payable.Error());
         }
 
@@ -175,7 +175,7 @@ Result<AbilityFailure> AbilityList::CheckPrices(const AbilityGrant& grant, bool 
     }
 
     const auto extra = CanPayExtra(*grant.primary);
-    if (!extra || grant.gone) {
+    if (!extra || grant.IsLost()) {
         return failed(extra.Error());
     }
 

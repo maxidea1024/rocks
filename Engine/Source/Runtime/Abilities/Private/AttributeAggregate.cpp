@@ -137,6 +137,10 @@ usize AttributeAggregate::MostNegative(float base, const Counts& counts) const n
     return found;
 }
 
+bool AttributeAggregate::Lowers(const Contribution& contribution, float base) noexcept {
+    return ApplyAttributeOp(contribution.op, base, contribution.magnitude) < base;
+}
+
 bool AttributeAggregate::Qualifies(const Contribution& contribution,
                                    const AttributeQuery& query) noexcept {
     if (contribution.modifier != nullptr &&
@@ -171,6 +175,40 @@ AttributeAggregate::Evaluate(float base, AttributeStackRule rule,
                          });
 }
 
+bool AttributeAggregate::IsCounted(uint64 id, float base, AttributeStackRule rule) const noexcept {
+    const auto isActive = [](const Contribution& contribution) noexcept {
+        return contribution.active;
+    };
+    const bool keepsOne = rule == AttributeStackRule::MostNegativeAndAllPositive;
+    const usize kept = keepsOne ? MostNegative(base, isActive) : IndexNone;
+    const auto counts = [&](usize index) noexcept {
+        const Contribution& contribution = entries_[index].contribution;
+        return isActive(contribution) &&
+               (!keepsOne || index == kept || !Lowers(contribution, base));
+    };
+    const usize index = IndexOf(id);
+    if (index == IndexNone || !counts(index)) {
+        return false;
+    }
+
+    const Contribution& own = entries_[index].contribution;
+    for (usize other = 0; other < entries_.Size(); ++other) {
+        const Contribution& replacement = entries_[other].contribution;
+        if (replacement.op != AttributeOp::Override || !counts(other)) {
+            continue;
+        }
+
+        // 한 단계에서는 처음 Override가 나머지를 모두 덮고, 뒤 단계의 것은 앞 단계를 덮는다.
+        const bool comesFirst = own.op != AttributeOp::Override || other < index;
+        if (replacement.channel > own.channel ||
+            (replacement.channel == own.channel && comesFirst)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 template <class Counts>
 AttributeAggregate::Evaluation
 AttributeAggregate::EvaluateWhere(float base, AttributeStackRule rule, uint8 lastChannel,
@@ -202,9 +240,7 @@ AttributeAggregate::EvaluateWhere(float base, AttributeStackRule rule, uint8 las
                 continue;
             }
 
-            const bool lowers =
-                keepsOne && ApplyAttributeOp(contribution.op, base, contribution.magnitude) < base;
-            if (lowers && index != kept) {
+            if (keepsOne && index != kept && Lowers(contribution, base)) {
                 continue;
             }
 

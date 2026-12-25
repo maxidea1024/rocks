@@ -1,6 +1,8 @@
 #include "AbilityGrantPreloadTestSupport.h"
 #include "AbilityListTestSupport.h"
 
+#include <AbilitiesTestFixtures/TestPowerSet.generated.h>
+#include <AbilitiesTestFixtures/TestPowerSet.h>
 #include <Abilities/AbilityEffectApplied.h>
 #include <Abilities/AbilityEffectSpec.h>
 #include <Abilities/AbilityFailure.h>
@@ -17,7 +19,9 @@
 #include <Abilities/EffectGrantedTags.h>
 #include <Abilities/EffectTagConditions.generated.h>
 #include <Abilities/EffectTagConditions.h>
+#include <Abilities/TagWatchKind.h>
 #include <Base/InitializerList.h>
+#include <Tags/TagQuery.h>
 
 #include <cstdio>
 
@@ -28,11 +32,13 @@ namespace ability_describe_tests_file {
 
 namespace {
 
+using abilities_fixture::TestPowerSet;
 using ability_test::AbilityListScene;
 using ability_test::AbilityLogs;
 using ability_test::GrantPreloadScene;
 using ability_test::PreloadScene;
 using ability_test::TestAbility;
+using ability_test::TestAbilityCall;
 using ability_test::TestVitalsSet;
 
 constexpr usize TextBytes = 2048;
@@ -111,6 +117,16 @@ struct DescribeScene : AbilityListScene {
         StringBuilder<> wanted(world.system);
         wanted.Append("\n").Append(line).Append("\n");
         const bool found = whole.View().Find(wanted.View()) != IndexNone;
+        if (!found) {
+            printf("  the text is\n%s", text.CString());
+        }
+
+        return found;
+    }
+
+    // text에 word가 있는지다. 없으면 text를 출력한다.
+    bool Mentions(StringView word) noexcept {
+        const bool found = !Lacks(word);
         if (!found) {
             printf("  the text is\n%s", text.CString());
         }
@@ -226,6 +242,66 @@ TEST(AbilityDescribe_TellsEveryChangeOfAnAttribute) {
     CHECK(scene.Says("  TestVitalsSet.health 57.5 (base 100)") && scene.Lacks("(off)"));
 }
 
+// 켜져 있어도 값에 들지 않는 변경이 있다.
+TEST(AbilityDescribe_MarksTheChangesThatAreNotCounted) {
+    DescribeScene scene;
+    REQUIRE(scene.Abilities().AddAttributeSet<TestPowerSet>());
+    const auto slow = [&](float amount) noexcept {
+        const ObjectHandle effect = scene.Endless(scene.assets.Effect());
+        const ObjectHandle change = scene.assets.Modifier(effect, "moveSpeed", AttributeOp::Add,
+                                                          scene.assets.Leveled(effect, amount));
+        scene.assets.Get<EffectModifier>(change).attribute.set =
+            ClassRef<AttributeSet>::Of<TestPowerSet>();
+        return scene.Apply(effect).serial;
+    };
+    const uint64 strong = slow(-30.0f);
+    const uint64 weak = slow(-20.0f);
+    (void)scene.Apply(scene.Endless(scene.Change("health", AttributeOp::Add, -25.0f)));
+    (void)scene.Apply(scene.Endless(scene.Change("health", AttributeOp::Override, 40.0f)));
+    scene.Describe();
+    CHECK(scene.Says("  TestPowerSet.moveSpeed 570 (base 600)"));
+    CHECK(scene.Says("  TestVitalsSet.health 40 (base 100)"));
+    const auto ends = [&](StringView start, uint64 effect, StringView end) noexcept {
+        StringBuilder<> tail(scene.world.system);
+        tail.AppendFormat("(effect {}){}", effect, end);
+        StringView rest = scene.text.View();
+        StringView line;
+        StringView after;
+        while (rest.Split("\n", line, after)) {
+            if (line.StartsWith(start) && line.Contains(tail.View()) &&
+                line.Contains("(not counted)") != end.IsEmpty()) {
+                return true;
+            }
+
+            rest = after;
+        }
+
+        printf("  the text is\n%s", scene.text.CString());
+        return false;
+    };
+    CHECK(ends("    Add -30 from ", strong, {}));
+    CHECK(ends("    Add -20 from ", weak, " (not counted)"));
+    CHECK(ends("    Add -25 from ", weak + 1, " (not counted)"));
+    CHECK(ends("    Override 40 from ", weak + 2, {}));
+}
+
+// 빼는 가운데의 능력은 읽고 있는 것이 아니다.
+TEST(AbilityDescribe_TellsAnAbilityBeingRemoved) {
+    DescribeScene scene;
+    const AbilityHandle ability = scene.Give(scene.Definition());
+    StringBuilder<> expected(scene.world.system);
+    expected.AppendFormat("  {} {}: level 1, being removed", ability.serial,
+                          scene.Abilities().AbilityData(ability)->name);
+    scene.OnCall([&](TestAbilityCall call, TestAbility&) noexcept {
+        if (call == TestAbilityCall::Removed) {
+            scene.Describe();
+        }
+    });
+    REQUIRE(scene.Abilities().RemoveAbility(ability));
+    CHECK(scene.Says(expected.View()));
+    scene.probe.hook.Reset();
+}
+
 TEST(AbilityDescribe_TellsTheTimeAndTheInhibitionOfAnEffect) {
     DescribeScene scene;
     const ObjectHandle timed = scene.Change("mana", AttributeOp::Add, 1.0f);
@@ -245,6 +321,11 @@ TEST(AbilityDescribe_TellsTheTimeAndTheInhibitionOfAnEffect) {
     CHECK(scene.SaysFormat("  {} {}: level 1, 4.0 of 5.0 s left, next period in 1.0 s, inhibited "
                            "by its tag conditions",
                            effect.serial, name.View()));
+
+    // 다음 주기는 6초인데 효과는 5초에 끝난다.
+    REQUIRE(scene.world.Frame(3.5));
+    scene.Describe();
+    CHECK(scene.Lacks("next period") && scene.Mentions(" 0.5 of 5.0 s left"));
 }
 
 // 능력마다 레벨, 도는 수, 대기, 입력, 준 효과를 적는다.
@@ -591,6 +672,126 @@ TEST(AbilityExplain_KeepsTheErrorOfTheAbility) {
     CHECK(scene.Says("  BLOCKED cost: can't be checked (Unsupported)"));
 }
 
+// 묻는 동안 능력이 빠져도 CanActivate와 같은 답이다.
+TEST(AbilityExplain_AnswersWhenTheAbilityLeaves) {
+    enum class Asker : uint8 {
+        Cost,
+        ExtraCost,
+        CanActivate,
+    };
+    for (const Asker asker : {Asker::Cost, Asker::ExtraCost, Asker::CanActivate}) {
+        for (const bool inhibited : {false, true}) {
+            for (const bool explains : {false, true}) {
+                DescribeScene scene;
+                const ObjectHandle definition = scene.Definition();
+                scene.assets.SetCost(definition, scene.Change("mana", AttributeOp::Add, -20.0f));
+                const AbilityHandle ability = scene.Give(definition);
+                REQUIRE(scene.Abilities().SetActivationInhibited(inhibited));
+                auto watcher = AbilitySystemComponent::TagWatcher::TryCreate(
+                    scene.world.system, [&](const TagCountChange&) noexcept {
+                        CHECK(scene.Abilities().RemoveAbility(ability));
+                    });
+                REQUIRE(watcher);
+                const auto watch = scene.Abilities().WatchTag(
+                    scene.world.Tag("Team"), TagWatchKind::Presence, Move(watcher.Value()));
+                REQUIRE(watch);
+                const auto leave = [&]() noexcept { scene.AddOwned("Team"); };
+                SetProbe(scene, scene.probe.prepareCost,
+                         [&](const TestAbility&, AbilityEffectSpec&) noexcept {
+                             if (asker == Asker::Cost) {
+                                 leave();
+                             }
+
+                             return Result<void>::Success();
+                         });
+                SetProbe(scene, scene.probe.affordsExtra, [&](const TestAbility&) noexcept {
+                    if (asker == Asker::ExtraCost) {
+                        leave();
+                    }
+
+                    return true;
+                });
+                SetProbe(scene, scene.probe.whileAsked, [&](const TestAbility&) noexcept {
+                    if (asker == Asker::CanActivate) {
+                        leave();
+                    }
+                });
+                const auto answer = explains
+                                        ? scene.Abilities().ExplainActivation(ability, scene.text)
+                                        : scene.Abilities().CanActivate(ability);
+                // 막혔으면 CanActivate는 능력에 묻지 않으므로 능력이 남는다.
+                CHECK(scene.Abilities().HasAbility(ability) == (inhibited && !explains));
+                if (inhibited) {
+                    CHECK(answer && answer.Value() == AbilityFailure::Inhibited);
+                    CHECK(!explains ||
+                          scene.Mentions("the ability was removed while it was asked"));
+                } else {
+                    CHECK(answer.Error() == ErrorCode::NotFound && scene.text.View().IsEmpty());
+                }
+
+                scene.probe.prepareCost.Reset();
+                scene.probe.affordsExtra.Reset();
+                scene.probe.whileAsked.Reset();
+            }
+        }
+    }
+}
+
+// 같은 수치의 비용은 모두 더해 한 줄이고, 수치마다 한 줄이다. 막혔으면 막은 것만 적는다.
+TEST(AbilityExplain_AddsUpTheCostOfAnAttribute) {
+    DescribeScene scene;
+    const ObjectHandle cost = scene.Change("mana", AttributeOp::Add, -20.0f);
+    (void)scene.assets.Modifier(cost, "health", AttributeOp::Add,
+                                scene.assets.Leveled(cost, -5.0f));
+    (void)scene.assets.Modifier(cost, "mana", AttributeOp::Add, scene.assets.Leveled(cost, -10.0f));
+    const ObjectHandle definition = scene.Definition();
+    scene.assets.SetCost(definition, cost);
+    const AbilityHandle ability = scene.Give(definition);
+    CHECK(scene.Explain(ability) == AbilityFailure::None);
+    CHECK(scene.Says("  ok      cost: needs 30 of TestVitalsSet.mana, has 50\n"
+                     "  ok      cost: needs 5 of TestVitalsSet.health, has 100"));
+    REQUIRE(scene.Abilities().SetAttributeBase(scene.keys.mana, 25.0f));
+    CHECK(scene.Explain(ability) == AbilityFailure::Cost);
+    CHECK(scene.Says("  BLOCKED cost: needs 30 of TestVitalsSet.mana, has 25"));
+    CHECK(scene.Lacks("health"));
+
+    // 여섯 자리로는 같아 보이는 수다.
+    REQUIRE(scene.Abilities().SetAttributeBase(scene.keys.mana, 29.99999f));
+    CHECK(scene.Explain(ability) == AbilityFailure::Cost);
+    CHECK(scene.Mentions("needs 30 of TestVitalsSet.mana, has 30 (") &&
+          scene.Mentions(" too little)\n"));
+}
+
+// 태그 조건이 맞는 변경이 없으면 지금은 공짜다.
+TEST(AbilityExplain_TellsACostThatIsFreeNow) {
+    DescribeScene scene;
+    const ObjectHandle cost = scene.assets.Effect();
+    const ObjectHandle change =
+        scene.assets.Modifier(cost, "mana", AttributeOp::Add, scene.assets.Leveled(cost, -20.0f));
+    scene.assets.AddTag(scene.assets.Get<EffectModifier>(change).targetTags.required, "Team");
+    const ObjectHandle definition = scene.Definition();
+    scene.assets.SetCost(definition, cost);
+    const AbilityHandle ability = scene.Give(definition);
+    REQUIRE(scene.Abilities().SetAttributeBase(scene.keys.mana, 5.0f));
+    CHECK(scene.Explain(ability) == AbilityFailure::None && scene.Says("  ok      cost: free now"));
+    scene.AddOwned("Team");
+    CHECK(scene.Explain(ability) == AbilityFailure::Cost);
+}
+
+TEST(AbilityExplain_TellsATagQueryThatDoesNotMatch) {
+    DescribeScene scene;
+    const ObjectHandle definition = scene.Definition();
+    const tags::Tag team = scene.assets.Tag("Team");
+    REQUIRE(tags::TryMakeTagQuery(tags::TagQueryExpressionType::NoTagsMatch,
+                                  Span<const tags::Tag>(&team, 1),
+                                  scene.Edit(definition).activation.query));
+    const AbilityHandle ability = scene.Give(definition);
+    CHECK(scene.Explain(ability) == AbilityFailure::None && scene.Says("  ok      owner tags"));
+    scene.AddOwned("Team");
+    CHECK(scene.Explain(ability) == AbilityFailure::TagsMissing);
+    CHECK(scene.Says("  BLOCKED owner tags: the tag query doesn't match"));
+}
+
 TEST(AbilityExplain_IsRefusedLikeCanActivate) {
     DescribeScene scene;
     const AbilityHandle ability = scene.Give(scene.Definition());
@@ -607,30 +808,38 @@ TEST(AbilityExplain_IsRefusedLikeCanActivate) {
     CHECK(scene.text.View() == Before);
 }
 
+// 막는 것이 없을 때와 비용이 막을 때다. 성공이면 글도 온전하다.
 TEST(AbilityExplain_SurvivesOutOfMemory) {
-    DescribeScene scene;
-    const ObjectHandle definition = scene.Definition();
-    scene.assets.SetCost(definition, scene.Change("mana", AttributeOp::Add, -20.0f));
-    const AbilityHandle ability = scene.Give(definition);
-    REQUIRE(scene.Abilities().SetAttributeBase(scene.keys.mana, 5.0f));
-    uint32 failures = 0;
-    bool finished = false;
-    for (uint32 attempt = 1; !finished; ++attempt) {
-        scene.text.Clear();
-        scene.text.Append(Before);
-        scene.world.memory.FailOnAttempt(attempt);
-        const auto explained = scene.Abilities().ExplainActivation(ability, scene.text);
-        finished = scene.world.memory.Attempts() < attempt;
-        scene.world.memory.DisableFailure();
-        if (explained) {
-            CHECK(explained.Value() == AbilityFailure::Cost);
-        } else {
-            CHECK(explained.Error() == ErrorCode::OutOfMemory && scene.text.View() == Before);
-            ++failures;
+    for (const float mana : {50.0f, 5.0f}) {
+        DescribeScene scene;
+        const ObjectHandle definition = scene.Definition();
+        scene.assets.SetCost(definition, scene.Change("mana", AttributeOp::Add, -20.0f));
+        const AbilityHandle ability = scene.Give(definition);
+        REQUIRE(scene.Abilities().SetAttributeBase(scene.keys.mana, mana));
+        const AbilityFailure failure = scene.Explain(ability);
+        CHECK(failure == (mana < 20.0f ? AbilityFailure::Cost : AbilityFailure::None));
+        StringBuilder<TextBytes> whole(scene.world.system);
+        whole.Append(Before).Append(scene.text.View());
+        uint32 failures = 0;
+        bool finished = false;
+        for (uint32 attempt = 1; !finished; ++attempt) {
+            scene.text.Clear();
+            scene.text.Append(Before);
+            scene.world.memory.FailOnAttempt(attempt);
+            const auto explained = scene.Abilities().ExplainActivation(ability, scene.text);
+            finished = scene.world.memory.Attempts() < attempt;
+            scene.world.memory.DisableFailure();
+            if (explained && explained.Value() == failure) {
+                // 앞에서 막힌 뒤의 실패는 묻지 못했다는 줄이 된다.
+                CHECK(scene.text.View() == whole.View() || scene.Mentions("(OutOfMemory)\n"));
+            } else {
+                CHECK(explained.Error() == ErrorCode::OutOfMemory && scene.text.View() == Before);
+                ++failures;
+            }
         }
-    }
 
-    CHECK(failures != 0);
+        CHECK(failures != 0 && scene.text.View() == whole.View());
+    }
 }
 
 TEST(AbilityExplain_WaitsForTheAsset) {

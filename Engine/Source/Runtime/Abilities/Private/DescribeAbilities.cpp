@@ -81,10 +81,25 @@ void DescribeAttributes(const AbilitySystemState& state, StringBuilderBase& out)
                                      giver->serial);
                 }
 
-                out.Append(change.active ? "\n" : " (off)\n");
+                if (!change.active) {
+                    out.Append(" (off)");
+                } else if (!node.aggregate.IsCounted(id, value.baseValue, node.rule)) {
+                    out.Append(" (not counted)");
+                }
+
+                out.Append("\n");
             });
         return Result<void>::Success();
     });
+}
+
+// 다음 주기가 효과가 끝나기 전에 오는지다. 끝날 때 기간을 다시 세는 효과면 언제나 온다.
+bool RunsNextPeriod(const ActiveEffect& effect) noexcept {
+    const AbilityEffectTemplate& data = effect.Spec().Effect();
+    const bool refreshes = data.stacking != EffectStacking::None &&
+                           data.stackExpiration != EffectStackExpiration::Clear;
+    return !effect.HasDuration() || refreshes ||
+           effect.NextPeriodTime() <= effect.EndTime() + ActiveEffect::SameTimeSeconds;
 }
 
 // 효과가 억제된 까닭을 적는다.
@@ -122,7 +137,7 @@ void DescribeEffects(World& world, const AbilitySystemState& state,
             out.Append(", endless");
         }
 
-        if (effect.HasPeriod()) {
+        if (effect.HasPeriod() && RunsNextPeriod(effect)) {
             out.AppendFormat(", next period in {:.1f} s",
                              math::Max(effect.NextPeriodTime() - now, 0.0));
         }
@@ -162,7 +177,8 @@ void DescribeAbility(const AbilityList& abilities, const AbilityGrant& grant,
     out.AppendFormat("  {} ", grant.serial);
     detail::AppendAbilityName(grant, out);
     out.AppendFormat(": level {:.6g}", grant.level);
-    if (!grant.prepared) {
+    // 빼는 가운데의 능력도 prepared가 꺼져 있다.
+    if (!grant.prepared && !grant.IsLeaving()) {
         out.Append(", loading");
     }
 

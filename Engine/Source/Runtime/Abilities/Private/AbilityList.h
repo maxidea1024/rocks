@@ -187,7 +187,8 @@ public:
     Result<AbilityFailure> CanActivate(uint64 serial) noexcept;
 
     // CanActivate와 같은 조건을 끝까지 보고 조건마다 한 줄을 out 뒤에 더한다(11.1.1절). 반환과
-    // 오류는 CanActivate와 같다. 묻는 동안 능력이 빠지면 언제나 NotFound다. 오류면 out은 그대로다.
+    // 오류는 CanActivate와 같다. 막힌 것이 없는데 묻는 동안 능력이 빠지면 NotFound다. 오류면 out은
+    // 그대로다.
     Result<AbilityFailure> Explain(uint64 serial, StringBuilderBase& out) noexcept;
 
     // 도는 것을 취소한다. 반환: 취소한 수. 오류: NotReady, NotFound, Busy, 할당 실패.

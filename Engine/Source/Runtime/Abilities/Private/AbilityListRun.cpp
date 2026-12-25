@@ -300,8 +300,7 @@ Result<AbilityFailure> AbilityList::CheckConditions(const AbilityGrant& grant,
 
     auto asked = Ask(grant, request.event, reasons);
     // 묻는 동안 미룬 알림이 능력을 빼거나 빼기로 할 수 있다.
-    return asked && (grant.gone || grant.IsLeaving()) ? Checked::Failure(ErrorCode::NotFound)
-                                                      : Move(asked);
+    return asked && grant.IsLost() ? Checked::Failure(ErrorCode::NotFound) : Move(asked);
 }
 
 Result<AbilityFailure> AbilityList::CanActivate(uint64 serial) noexcept {

@@ -544,7 +544,8 @@ public:
     // CanActivate와 같은 조건을 막혀도 끝까지 보고, 조건마다 영어 한 줄을 out 뒤에 더한다
     // (Docs/Design/Abilities 11.1.1절). 까닭이 여럿이면 한 번에 다 보인다. 진단용이고 글의 모양은
     // 바뀔 수 있다. 반환: 막는 첫 까닭이고 CanActivate의 답과 같다. 오류는 위와 같고 그때 out은
-    // 그대로다. 능력의 PrepareCost, CanPayExtraCost, CanActivate를 부른다.
+    // 그대로다. 능력의 PrepareCost, CanPayExtraCost, CanActivate를 부른다. 이미 돌고 있는 능력이면
+    // 도는 객체의 것을 부를 수 있다.
     //
     // 사용 예:
     //   StringBuilder<> text(allocator);

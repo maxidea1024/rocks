@@ -1,5 +1,6 @@
 #include "../Private/AttributeAggregate.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/NFailAllocator.h>
@@ -33,6 +34,42 @@ float Slowest(const AttributeAggregate& aggregate, float base) noexcept {
 }
 
 } // namespace
+
+// 값에 드는 변경만 안다. 하나를 뺀 값이 그대로면 들지 않은 것이다.
+TEST(AttributeAggregate_KnowsWhatIsCounted) {
+    SystemAllocator allocator;
+    constexpr float Base = 100.0f;
+    constexpr AttributeStackRule Every = AttributeStackRule::All;
+    constexpr AttributeStackRule OneLoss = AttributeStackRule::MostNegativeAndAllPositive;
+    {
+        AttributeAggregate aggregate(allocator);
+        const uint64 small = Put(aggregate, AttributeOp::Add, -10.0f);
+        const uint64 off = Put(aggregate, AttributeOp::Add, -50.0f, 0, false);
+        const uint64 large = Put(aggregate, AttributeOp::Multiply, 0.5f, 1);
+        const uint64 gain = Put(aggregate, AttributeOp::Add, 5.0f);
+        CHECK(aggregate.IsCounted(small, Base, Every) && aggregate.IsCounted(large, Base, Every));
+        CHECK(aggregate.IsCounted(gain, Base, Every) && !aggregate.IsCounted(off, Base, Every));
+        CHECK(!aggregate.IsCounted(small, Base, OneLoss) &&
+              !aggregate.IsCounted(off, Base, OneLoss));
+        CHECK(aggregate.IsCounted(large, Base, OneLoss) &&
+              aggregate.IsCounted(gain, Base, OneLoss));
+        CHECK(!aggregate.IsCounted(0, Base, Every) && !aggregate.IsCounted(gain + 1, Base, Every));
+    }
+
+    AttributeAggregate aggregate(allocator);
+    const uint64 early = Put(aggregate, AttributeOp::Add, 5.0f);
+    const uint64 beside = Put(aggregate, AttributeOp::Add, 5.0f, 1);
+    const uint64 off = Put(aggregate, AttributeOp::Override, 1.0f, 2, false);
+    const uint64 first = Put(aggregate, AttributeOp::Override, 40.0f, 1);
+    const uint64 second = Put(aggregate, AttributeOp::Override, 70.0f, 1);
+    const uint64 covered = Put(aggregate, AttributeOp::Override, 9.0f);
+    const uint64 late = Put(aggregate, AttributeOp::Add, 2.0f, 3);
+    CHECK(All(aggregate, Base) == 42.0f);
+    CHECK(aggregate.IsCounted(first, Base, Every) && aggregate.IsCounted(late, Base, Every));
+    for (const uint64 unused : {early, beside, off, second, covered}) {
+        CHECK(!aggregate.IsCounted(unused, Base, Every));
+    }
+}
 
 TEST(AttributeAggregate_OneChannel) {
     SystemAllocator allocator;

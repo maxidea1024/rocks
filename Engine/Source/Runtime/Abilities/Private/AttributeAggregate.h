@@ -87,6 +87,10 @@ public:
     // base에 듣는 변경을 모두 더한 값이다. 유한하지 않을 수 있다.
     Evaluation Evaluate(float base, AttributeStackRule rule) const noexcept;
 
+    // id의 변경이 위의 Evaluate가 낸 값에 드는지다. 진단에 쓴다. 꺼져 있거나, rule이 더 센 감소
+    // 하나만 세거나, 뒤의 Override가 덮으면 거짓이다. 없는 id도 거짓이다.
+    bool IsCounted(uint64 id, float base, AttributeStackRule rule) const noexcept;
+
     // 다른 효과가 잡은 수치로 읽는 값이다. active 대신 query로 변경의 태그 조건과 태그 필터를 본다.
     Evaluation Evaluate(float base, AttributeStackRule rule,
                         const AttributeQuery& query) const noexcept;
@@ -105,6 +109,8 @@ private:
     // 가장 많이 줄이는 변경의 자리다. 줄이는 것이 없으면 IndexNone이다.
     template <class Counts>
     usize MostNegative(float base, const Counts& counts) const noexcept;
+    // 이 변경 하나만 하면 base보다 작아지는지다.
+    static bool Lowers(const Contribution& contribution, float base) noexcept;
     static bool Qualifies(const Contribution& contribution, const AttributeQuery& query) noexcept;
 
     // 붙은 순서다.
