@@ -331,7 +331,7 @@ NW6d3이 더하는 알림은 다음과 같다. `ActorNotice`의 `component`는 `
 | `World::TrackActorTransform(actor, ActorTransformTracking)` | `None`·`Own`·`WithParent`. 루트의 배치가 바뀌면 표시한다. `WithParent`는 부모에서 전해진 것도 표시한다. 루트를 바꾸면 따라간다 |
 | `World::TakeMovedActors(out)` | 지난번 뒤로 움직인 Actor를 꺼내고 비운다. 각 항목은 명시한 순간이동이 있었는지를 함께 준다. 표시는 Actor 레코드의 bit이고, 목록에 넣지 못한 것이 있었으면 레코드를 훑어 꺼낸다 |
 | `World::SetSpawnTransform(actor, transform)` | `FinishSpawning` 전에 루트의 월드 위치를 정한다. 끝낸 Actor면 `InvalidArgument` |
-| `World::PlacementTransformOf(component)` | 월드 transform이다. 행렬을 나눌 수 없으면 성분별 근사다. 실패하지 않는다 |
+| `SceneComponent::WorldTransformOrComponents()` | 월드 transform이다. 행렬을 나눌 수 없으면 성분별 근사다. 실패하지 않는다 |
 | `World::SetActorMovedByServer(actor, bool)`·`IsActorMovedByServer(actor)` | 위치를 서버에서 받는다. 끄면 body의 운동 종류를 다시 정한다 |
 | `SceneComponent::ApplyReceivedPlacement(parent, socket, relative, teleport)` | 떼기·붙이기·상대 값을 한 번에 쓴다. Mobility를 검사하지 않고 통지와 겹침 갱신은 한 번이다. 실패하면 아무것도 바뀌지 않는다 |
 | `World::NewNetObject`·`DropNetObject`·`HoldsNetObject` | 44.14절의 `NewReceivedObject` 등을 고친 이름. 서버도 `NetTransform`에 쓴다 |

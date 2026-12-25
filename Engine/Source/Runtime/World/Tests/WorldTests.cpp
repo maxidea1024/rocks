@@ -754,14 +754,14 @@ TEST(World_TransformHierarchyComposesAndRejectsCycles) {
     auto plain = world.AddComponent<Component>(actor.Value());
     REQUIRE(plain);
     CHECK(attach(child.Value(), plain.Value()).Error() == ErrorCode::TypeMismatch);
-    // 중간 노드를 파괴하면 자식은 루트가 되고 상대 위치를 유지한다.
+    // 중간 노드를 파괴하면 자식은 월드 자리를 지키며 그 위의 노드에 붙는다(ERD210).
     REQUIRE(world.FinishSpawning(actor.Value()));
     REQUIRE(world.DestroyComponent(child.Value()));
     REQUIRE(world.Tick(0.016));
-    CHECK(location(grandchild.Value()) == Vec3d(0.0, 0.0, 1.0));
+    CHECK(location(grandchild.Value()) == Vec3d(20.0, 5.0, 1.0));
     auto parent = world.With<SceneComponent>(
         grandchild.Value(), [](SceneComponent& scene) noexcept { return scene.Parent(); });
-    CHECK(parent && parent.Value().IsNull());
+    CHECK(parent && parent.Value() == root.Value());
     REQUIRE(world.Shutdown());
 }
 
@@ -1097,7 +1097,7 @@ TEST(World_UnregisteredSceneParentDestructionOrphansChildren) {
     REQUIRE(world.DestroyComponent(parent.Value()));
     REQUIRE(world.Tick(0.016));
     auto after = world.With<SceneComponent>(child.Value(), [](SceneComponent& scene) noexcept {
-        return scene.Parent().IsNull() && scene.WorldLocation() == Vec3d(0.0, 0.0, 0.0);
+        return scene.Parent().IsNull() && scene.WorldLocation() == Vec3d(5.0, 0.0, 0.0);
     });
     CHECK(after && after.Value());
     REQUIRE(world.Shutdown());

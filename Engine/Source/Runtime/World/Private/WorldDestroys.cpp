@@ -41,6 +41,81 @@ void World::ClearComponentFields(ObjectHandle actor, Actor& owner,
     }
 }
 
+void World::CloseToChildren(ObjectHandle component) noexcept {
+    (void)With<SceneComponent>(
+        component, [](SceneComponent& scene) noexcept { scene.closedToChildren_ = true; });
+}
+
+ObjectHandle World::SurvivingAncestor(ObjectHandle component) noexcept {
+    ObjectHandle current = component;
+    for (;;) {
+        // 순환은 LinkParent가 막는다.
+        auto parent = With<SceneComponent>(
+            current, [](SceneComponent& scene) noexcept { return scene.Parent(); });
+        if (!parent || parent.Value().IsNull()) {
+            return ObjectHandle{};
+        }
+
+        current = parent.Value();
+        auto survives = With<SceneComponent>(current, [this](SceneComponent& scene) noexcept {
+            const ActorRecord* owner = FindActorRecord(scene.GetOwner());
+            return !scene.closedToChildren_ && scene.GetState() != ComponentState::PendingDestroy &&
+                   owner != nullptr && owner->state != ActorState::PendingDestroy;
+        });
+        if (survives && survives.Value()) {
+            return current;
+        }
+    }
+}
+
+void World::RehomeChildren(ObjectHandle component, ObjectHandle actor) noexcept {
+    // World를 닫을 때는 모두 없어진다.
+    if (state_ == WorldState::TearingDown) {
+        return;
+    }
+
+    CloseToChildren(component);
+    ObjectHandle newParent;
+    bool searched = false;
+    // 하나를 옮기면 목록이 줄고, 이동 통지를 받은 코드가 다른 자식도 떼거나 없앨 수 있다. 새로
+    // 붙지는 못하므로 옮길 것이 없을 때까지 다시 훑으면 반드시 끝난다.
+    for (usize index = 0;;) {
+        auto next = With<SceneComponent>(component, [index](SceneComponent& scene) noexcept {
+            return index < scene.Children().Size() ? scene.Children()[index] : ObjectHandle{};
+        });
+        if (!next || next.Value().IsNull()) {
+            return;
+        }
+
+        const ObjectHandle child = next.Value();
+        auto owner =
+            With<Component>(child, [](Component& value) noexcept { return value.GetOwner(); });
+        // World API 밖에서 파괴돼 빌릴 수 없으면 옮길 것도 없다.
+        if (!owner || owner.Value() == actor) {
+            ++index;
+            continue;
+        }
+
+        if (!searched) {
+            searched = true;
+            newParent = SurvivingAncestor(component);
+        }
+
+        // 옮긴 자식은 목록에서 반드시 빠진다. 자식의 부모가 이 component가 아니면(장부 어긋남)
+        // 그대로 두고 지나간다.
+        auto left =
+            With<SceneComponent>(child, [component, newParent](SceneComponent& scene) noexcept {
+                const bool mine = scene.Parent() == component;
+                if (mine) {
+                    scene.LeaveDestroyedParent(newParent);
+                }
+
+                return mine;
+            });
+        index = left && left.Value() ? 0 : index + 1;
+    }
+}
+
 void World::DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
                                 bool ownerDestroyed) noexcept {
     if (!ownerDestroyed) {
@@ -48,6 +123,8 @@ void World::DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
         EnableComponent(component, false);
         // 외부 통로 Destroy(파생) → C++ OnDestroy(기반) 순이다(EI3b1a).
         RunComponentDestroyHooks(component);
+        // 등록을 풀기 전에 옮긴다. socket의 자리는 등록된 동안만 맞다.
+        RehomeChildren(component, ObjectHandle{});
     }
 
     UnregisterTickFunctions(component);
@@ -196,6 +273,19 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
         auto called =
             With<Actor>(actor, [reason](Actor& value) noexcept { value.OnDestroy(reason); });
         (void)called;
+    }
+
+    // 여기 붙어 있던 다른 Actor를 월드 자리에 남긴다(ERD210). 끝 hook을 모두 부른 뒤라 그 hook은
+    // 붙은 것을 찾을 수 있다. component를 하나라도 정리하면 그 아래의 월드 자리를 알 수 없으므로
+    // 먼저 한다.
+    for (usize index = recordedCount(); index > 0; --index) {
+        CloseToChildren(recordedAt(index - 1));
+    }
+
+    for (usize index = recordedCount(); index > 0; --index) {
+        if (const ObjectHandle component = recordedAt(index - 1); !component.IsNull()) {
+            RehomeChildren(component, actor);
+        }
     }
 
     // Component 등록 해제 hook(17.8절 — UE UnregisterAllComponents의 Super 전 부분). 등록 hook을

@@ -3651,6 +3651,14 @@ private:
     void DestroyComponentNow(ObjectHandle actor, ObjectHandle component,
                              bool ownerDestroyed) noexcept;
     void DestroyActorNow(ObjectHandle actor) noexcept;
+    // 없어질 component에 붙어 살아남을 자식을 월드 자리를 지키며 옮긴다(ERD210). 없어지지 않을 가장
+    // 가까운 바깥 조상에 붙이고, 없으면 루트로 만든다. actor가 null이 아니면 그 Actor의 자식은
+    // 함께 없어지므로 두고, 다른 Actor의 자식만 옮긴다. 이 뒤로 component는 자식을 받지 않는다.
+    void RehomeChildren(ObjectHandle component, ObjectHandle actor) noexcept;
+    // component의 조상 가운데 없어지지 않을 가장 가까운 것이다. 없으면 null이다.
+    ObjectHandle SurvivingAncestor(ObjectHandle component) noexcept;
+    // 더 자식을 받지 않게 한다. Actor의 component를 하나씩 옮기는 동안 앞의 것에 새로 붙지 않는다.
+    void CloseToChildren(ObjectHandle component) noexcept;
     // 미룬 편집 효과가 있는 객체를 대기열에 넣는다(Actor·Component::DeferEditEffect — WorldEditing
     // 3.1절 3항). 메모리가 없어 넣지 못하면 다음 flush가 World의 객체를 모두 훑게 한다.
     void QueueEditEffect(ObjectHandle object) noexcept;

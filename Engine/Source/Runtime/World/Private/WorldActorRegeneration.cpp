@@ -998,7 +998,6 @@ Result<void> World::EndActorsNow(Span<const ObjectHandle> actors) noexcept {
     // 정리 hook의 활성 전환은 끝에 적용한다(프레임 끝 정리 round와 같다 — 7.4절 ERD104).
     HookScope hooks(*this);
     ChangeWindow window(*this);
-    Array<ObjectHandle> children(allocator_);
     for (const ObjectHandle actor : actors) {
         // 목록의 중복이나 앞 Actor의 hook이 이미 끝낸 Actor는 건너뛴다(hook의 파괴 요청은 대기일 뿐
         // 끝내지 않으므로 중복만 해당한다).
@@ -1006,62 +1005,7 @@ Result<void> World::EndActorsNow(Span<const ObjectHandle> actors) noexcept {
             continue;
         }
 
-        // 다른 Actor의 component가 붙은 자식은 월드 transform을 지키며 뗀다(UE
-        // FActorReplacementHelper — DetachFromComponent KeepWorld). 정리의 DetachForDestroy는 상대
-        // 값을 월드 값으로 두므로 그 전에 뗀다.
-        const usize componentCount = FindActorRecord(actor)->components.Size();
-        for (usize index = 0; index < componentCount; ++index) {
-            const ActorRecord* current = FindActorRecord(actor);
-            if (current == nullptr || index >= current->components.Size()) {
-                break;
-            }
-
-            const ObjectHandle component = current->components[index];
-            children.Clear();
-            auto listed =
-                With<SceneComponent>(component, [&children](SceneComponent& scene) noexcept {
-                    for (const ObjectHandle child : scene.Children()) {
-                        if (auto pushed = children.TryPushBack(child); !pushed) {
-                            return pushed;
-                        }
-                    }
-
-                    return Result<void>::Success();
-                });
-            if (!listed) {
-                if (listed.Error() != ErrorCode::TypeMismatch) {
-                    LogContextScope context("World", Name());
-                    Log::Warning(LogWorld,
-                                 "Regeneration could not list the children of component #{Slot}; "
-                                 "attached components of other Actors keep their relative "
-                                 "transform as world transform ({Error})",
-                                 component.slot, ErrorCodeName(listed.Error()));
-                }
-
-                continue;
-            }
-
-            for (const ObjectHandle child : children) {
-                auto owner = With<Component>(
-                    child, [](Component& value) noexcept { return value.GetOwner(); });
-                if (!owner || owner.Value() == actor) {
-                    continue;
-                }
-
-                auto detached = With<SceneComponent>(child, [](SceneComponent& scene) noexcept {
-                    return scene.Detach(AttachmentRule::KeepWorld);
-                });
-                if (!detached) {
-                    LogContextScope context("World", Name());
-                    Log::Warning(LogWorld,
-                                 "Regeneration could not detach component #{Child} from #{Parent} "
-                                 "keeping its world transform; it keeps its relative transform "
-                                 "as world transform ({Error})",
-                                 child.slot, component.slot, ErrorCodeName(detached.Error()));
-                }
-            }
-        }
-
+        // 다른 Actor의 붙은 자식은 정리가 월드 자리를 지키며 옮긴다(ERD210).
         // Level의 WorldSettings·레벨 스크립트도 끝낸다(재생성 자리가 새 Actor로 잇는다 — Docs/
         // Design/WorldSettings 2.5절, LevelScript 11.7절 — 레벨 스크립트 간선은 여기서 끊긴다).
         const bool teardown = levelActorTeardown_;
@@ -1503,7 +1447,6 @@ Result<void> World::EndComponentsNow(Span<const ObjectHandle> components) noexce
     HookScope hooks(*this);
     ChangeWindow window(*this);
     ObjectAccessScope scope(Access());
-    Array<ObjectHandle> children(allocator_);
     for (const ObjectHandle component : components) {
         // 목록의 중복이나 앞 component의 hook이 이미 끝낸 component는 건너뛴다.
         const ComponentRecord* entry = componentRecords_.Find(component.slot);
@@ -1512,45 +1455,8 @@ Result<void> World::EndComponentsNow(Span<const ObjectHandle> components) noexce
         }
 
         const ObjectHandle actor = entry->actor;
-        // 붙은 component는 모두(같은 Actor 것도 — 이 component만 끝난다) 월드 transform을 지키며
-        // 뗀다(UE FActorReplacementHelper와 같은 KeepWorld — 정리의 DetachForDestroy는 상대 값을
-        // 월드 값으로 둔다).
-        children.Clear();
-        auto listed = With<SceneComponent>(component, [&children](SceneComponent& scene) noexcept {
-            for (const ObjectHandle child : scene.Children()) {
-                if (auto pushed = children.TryPushBack(child); !pushed) {
-                    return pushed;
-                }
-            }
-
-            return Result<void>::Success();
-        });
-        if (!listed && listed.Error() != ErrorCode::TypeMismatch) {
-            LogContextScope context("World", Name());
-            Log::Warning(LogWorld,
-                         "Regeneration could not list the children of component #{Slot}; attached "
-                         "components keep their relative transform as world transform ({Error})",
-                         component.slot, ErrorCodeName(listed.Error()));
-        }
-
-        if (!listed) {
-            children.Clear();
-        }
-
-        for (const ObjectHandle child : children) {
-            auto detached = With<SceneComponent>(child, [](SceneComponent& scene) noexcept {
-                return scene.Detach(AttachmentRule::KeepWorld);
-            });
-            if (!detached) {
-                LogContextScope context("World", Name());
-                Log::Warning(LogWorld,
-                             "Regeneration could not detach component #{Child} from #{Parent} "
-                             "keeping its world transform; it keeps its relative transform as "
-                             "world transform ({Error})",
-                             child.slot, component.slot, ErrorCodeName(detached.Error()));
-            }
-        }
-
+        // 붙은 component는 모두(같은 Actor 것도 — 이 component만 끝난다) 정리가 월드 자리를 지키며
+        // 옮긴다(ERD210).
         if (auto requested = MarkComponentDestroy(component); !requested) {
             // 큐 용량은 AddComponent에서 확보했으므로 실패하지 않는다.
             platform::Fatal("World could not request a component regeneration destroy");

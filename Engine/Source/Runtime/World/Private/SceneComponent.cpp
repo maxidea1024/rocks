@@ -973,6 +973,11 @@ Vec3d SceneComponent::WorldLocation() const noexcept {
     return WorldMatrix().GetTranslation();
 }
 
+Transform SceneComponent::WorldTransformOrComponents() const noexcept {
+    auto exact = TryWorldTransform();
+    return exact ? exact.Value() : WorldTransformComponents();
+}
+
 Result<void> SceneComponent::AddChild(ObjectHandle child) noexcept {
     return children_.TryPushBack(child);
 }
@@ -985,6 +990,52 @@ void SceneComponent::RemoveChild(ObjectHandle child) noexcept {
             return;
         }
     }
+}
+
+Result<Transform> SceneComponent::KeepWorldRelative(const Transform& current,
+                                                    const Transform& target,
+                                                    const AttachmentRules& rules) const noexcept {
+    // 정확한 역변환(Rocks 월드 행렬과 짝 — 월드 Transform을 그대로 지킨다)을 먼저 쓰고, 상대 값이
+    // TRS로 표현되지 않으면(축에 맞지 않은 비균일 부모 — shear) UE GetRelativeTransform 식으로
+    // 계산한다(23.3절).
+    Result<Transform> exact = Result<Transform>::Failure(ErrorCode::InvalidArgument);
+    if (auto inverse = target.TryInverse()) {
+        exact = Transform::TryMultiply(current, inverse.Value());
+    }
+
+    const bool useExact = exact.IsOk();
+    auto local = useExact ? Move(exact) : RelativeTrs(current, target);
+    if (!local) {
+        return Result<Transform>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 절대 성분은 부모를 보지 않으므로 현재 월드 값이 곧 상대 값이다(UE rule switch).
+    Transform relative = relative_;
+    if (rules.location == AttachmentRule::KeepWorld) {
+        relative.translation = absoluteLocation_ ? current.translation : local.Value().translation;
+    }
+
+    if (rules.rotation == AttachmentRule::KeepWorld) {
+        relative.rotation = absoluteRotation_ ? current.rotation : local.Value().rotation;
+    }
+
+    // 분해한 상대 scale은 그 분해의 회전과 짝일 때만 월드 scale을 지킨다. 회전도 KeepWorld이고
+    // 정확한 역변환이면 그 값을, 아니면 성분별로 월드 scale ÷ 부모 scale이다(UE).
+    if (rules.scale == AttachmentRule::KeepWorld) {
+        if (absoluteScale_) {
+            relative.scale = current.scale;
+        } else if (useExact && rules.rotation == AttachmentRule::KeepWorld) {
+            relative.scale = local.Value().scale;
+        } else {
+            if (HasZeroComponent(target.scale)) {
+                return Result<Transform>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            relative.scale = current.scale / target.scale;
+        }
+    }
+
+    return Result<Transform>::Success(relative);
 }
 
 Result<void> SceneComponent::AttachTo(ObjectHandle parent) noexcept {
@@ -1032,46 +1083,12 @@ Result<void> SceneComponent::AttachTo(ObjectHandle parent, const AttachmentRules
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        // 정확한 역변환(Rocks 월드 행렬과 짝 — 월드 Transform을 그대로 지킨다)을 먼저 쓰고, 상대
-        // 값이 TRS로 표현되지 않으면(축에 맞지 않은 비균일 부모 — shear) UE GetRelativeTransform
-        // 식으로 계산한다(23.3절).
-        Result<Transform> exact = Result<Transform>::Failure(ErrorCode::InvalidArgument);
-        if (auto inverse = target.Value().TryInverse()) {
-            exact = Transform::TryMultiply(current.Value(), inverse.Value());
+        auto kept = KeepWorldRelative(current.Value(), target.Value(), rules);
+        if (!kept) {
+            return Result<void>::Failure(kept.Error());
         }
 
-        const bool useExact = exact.IsOk();
-        auto local = useExact ? Move(exact) : RelativeTrs(current.Value(), target.Value());
-        if (!local) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        // 절대 성분은 부모를 보지 않으므로 현재 월드 값이 곧 상대 값이다(UE rule switch).
-        if (rules.location == AttachmentRule::KeepWorld) {
-            relative.translation =
-                absoluteLocation_ ? current.Value().translation : local.Value().translation;
-        }
-
-        if (rules.rotation == AttachmentRule::KeepWorld) {
-            relative.rotation =
-                absoluteRotation_ ? current.Value().rotation : local.Value().rotation;
-        }
-
-        // 분해한 상대 scale은 그 분해의 회전과 짝일 때만 월드 scale을 지킨다. 회전도 KeepWorld이고
-        // 정확한 역변환이면 그 값을, 아니면 성분별로 월드 scale ÷ 부모 scale이다(UE).
-        if (rules.scale == AttachmentRule::KeepWorld) {
-            if (absoluteScale_) {
-                relative.scale = current.Value().scale;
-            } else if (useExact && rules.rotation == AttachmentRule::KeepWorld) {
-                relative.scale = local.Value().scale;
-            } else {
-                if (HasZeroComponent(target.Value().scale)) {
-                    return Result<void>::Failure(ErrorCode::InvalidArgument);
-                }
-
-                relative.scale = current.Value().scale / target.Value().scale;
-            }
-        }
+        relative = kept.Value();
     }
 
     if (rules.location == AttachmentRule::SnapToTarget) {
@@ -1154,9 +1171,12 @@ Result<void> SceneComponent::LinkParent(ObjectHandle parent, StringView socket) 
         return Result<void>::Success();
     }
 
-    // 새 부모의 자식 목록에 먼저 넣는다(할당 실패 시 기존 계층 유지).
-    auto added = world.With<SceneComponent>(
-        parent, [self](SceneComponent& component) noexcept { return component.AddChild(self); });
+    // 새 부모의 자식 목록에 먼저 넣는다(할당 실패 시 기존 계층 유지). 정리가 시작된 부모에 붙으면
+    // 옮겨 줄 때가 지났으므로 거부한다.
+    auto added = world.With<SceneComponent>(parent, [self](SceneComponent& component) noexcept {
+        return component.closedToChildren_ ? Result<void>::Failure(ErrorCode::Destroyed)
+                                           : component.AddChild(self);
+    });
     if (!added) {
         return added;
     }
@@ -1306,6 +1326,46 @@ Result<void> SceneComponent::ReorderChild(ObjectHandle child, usize index) noexc
 
     children_[to] = child;
     return Result<void>::Success();
+}
+
+void SceneComponent::LeaveDestroyedParent(ObjectHandle newParent) noexcept {
+    if (!HasWorld() || parent_.IsNull()) {
+        return;
+    }
+
+    const Transform current = WorldTransformOrComponents();
+    const AttachmentRules rules = AttachmentRules::KeepWorldTransform();
+    World& world = GetWorld();
+    if (!newParent.IsNull()) {
+        auto target = world.With<SceneComponent>(newParent, [](SceneComponent& component) noexcept {
+            return component.GetSocketTransform(StringView(), TransformSpace::World);
+        });
+        auto relative = target ? KeepWorldRelative(current, target.Value(), rules)
+                               : Result<Transform>::Failure(target.Error());
+        if (relative && relative.Value().IsValid() && LinkParent(newParent, StringView())) {
+            DropAnchor();
+            relative_ = relative.Value();
+            worldDirty_ = false;
+            MarkDirty();
+            NotifyTransformUpdated();
+            OnAttachedToParent(rules);
+            return;
+        }
+    }
+
+    OnDetachingFromParent();
+    const ObjectHandle self = Handle();
+    (void)world.With<SceneComponent>(
+        parent_, [self](SceneComponent& component) noexcept { component.RemoveChild(self); });
+    world.UpdateAttachmentTicks(self, parent_, {});
+    parent_ = {};
+    attachParent_ = {};
+    attachSocket_.Clear();
+    DropAnchor();
+    relative_ = current;
+    worldDirty_ = false;
+    MarkDirty();
+    NotifyTransformUpdated();
 }
 
 void SceneComponent::DetachForDestroy() noexcept {

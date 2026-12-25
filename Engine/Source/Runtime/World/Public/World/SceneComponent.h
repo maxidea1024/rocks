@@ -219,6 +219,10 @@ public:
     // 축에 남는다(Docs/Design/EngineRuntime 24.3.6절).
     Vec3d WorldScale3D() const noexcept;
 
+    // 월드 위치·회전·scale이다. TryWorldTransform이 나눌 수 없는 월드 행렬(비균일 scale 아래의
+    // 회전)이면 성분마다 따로 구한 값이고 shear는 버린다. 실패하지 않는다.
+    Transform WorldTransformOrComponents() const noexcept;
+
     // 월드 회전이다(UE GetComponentQuat): 부모 사슬의 상대 회전과 부착 socket 회전을 합성한다(부모
     // × socket × 상대 — UE FTransform 합성, scale·shear와 무관). absoluteRotation이면 상대
     // 회전이다. 행렬 분해(TryWorldTransform)와 달리 shear·0 scale·반사에서도 UE와 같은 값이다
@@ -505,9 +509,13 @@ private:
     // 레벨 쿠커가 편입하지 않은 사본의 자리와 부착을 고친다(World/LevelEmbed.h).
     friend struct detail::LevelStripAccess;
 
-    // 파괴 직전에 World가 부른다(등록 여부·파생 재정의와 무관). 부모에서 떼고 자식들을 루트로
-    // 만든다(자식의 상대 Transform 유지, 월드 행렬은 다시 계산).
+    // 파괴 직전에 World가 부른다(등록 여부·파생 재정의와 무관). 부모에서 떼고, 남아 있는 자식들을
+    // 루트로 만든다(자식의 상대 Transform 유지, 월드 행렬은 다시 계산). 살아남을 자식은
+    // World::RehomeChildren이 먼저 옮겼으므로 여기 남은 것은 함께 없어진다.
     void DetachForDestroy() noexcept;
+    // 부모가 없어진다. 월드 자리를 지키며 newParent에(null이거나 붙일 수 없으면 루트로) 옮긴다.
+    // Mobility를 검사하지 않는다. 떼기는 메모리가 들지 않으므로 언제나 옛 부모에서 떨어진다.
+    void LeaveDestroyedParent(ObjectHandle newParent) noexcept;
 
 protected:
     // 재생성 뒤 native handle 옮기기(ScriptRuntime 31장 32.65절 c5d2-D2 표).
@@ -673,6 +681,10 @@ private:
     void PropagateTransformUpdated() noexcept;
     // 링크만 바꾼다(검사·규칙 계산 뒤).
     Result<void> LinkParent(ObjectHandle parent, StringView socket) noexcept;
+    // current(월드 값)를 지키는, target(새 부모 socket의 월드 값) 아래의 상대 값이다. rules가
+    // KeepWorld인 성분만 바꾼다. 부모 scale에 0이 있어 나타낼 수 없으면 InvalidArgument다.
+    Result<Transform> KeepWorldRelative(const Transform& current, const Transform& target,
+                                        const AttachmentRules& rules) const noexcept;
     void ApplyVisibility(bool visible, bool hidden, bool setVisible, bool propagate) noexcept;
     // 가시성이 바뀐 뒤의 효과(Render 상태 dirty·OnVisibilityChanged)다.
     void NotifyVisibilityChanged() noexcept;
@@ -802,6 +814,9 @@ private:
     ROCKS_NATIVE() Array<ScopedMovementRecord> scopedMovements_;
     // 마지막으로 연 범위 번호다(11.3.2절).
     ROCKS_NATIVE() uint64 scopedMovementSerial_ = 0;
+    // 정리가 시작돼 자식을 더 받지 않는다(World::RehomeChildren). LinkParent가 Destroyed로
+    // 거부한다.
+    ROCKS_NATIVE() bool closedToChildren_ = false;
 };
 
 } // namespace rocks
