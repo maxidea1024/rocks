@@ -198,7 +198,7 @@ bool Ran(const Tool& tool, int32 code, StringView expected) noexcept {
         return true;
     }
 
-    tool.Print("montage import");
+    tool.Print("AnimMontage import");
     return false;
 }
 
