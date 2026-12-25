@@ -24,7 +24,9 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 | MX9g1 | 메시의 커브 정보 데이터와 런타임(17.11절) | MX9a |
 | MX9g2 | Anim Curves 탭과 고른 커브의 Details(17.11절) | MX9g1, MX9c2 |
 | MX9g3 | 메시 커브 정보의 Unreal 교환(17.11절) | MX9g1 |
-| MX9h | Find/Replace(소켓·커브 이름) | MX9c, MX9g2 |
+| MX9h1 | Find/Replace의 이름 태그와 데이터 함수(17.12절) | MX9g1, MX9f2 |
+| MX9h2 | Find/Replace 탭과 찾기(17.12절) | MX9h1 |
+| MX9h3 | 여러 에셋의 바꾸기와 지우기(17.12절) | MX9h2, MX9g2 |
 | MX9i | 에셋 가족 줄, Toolbox | 스켈레톤·애니메이션 편집기(EditorAnimation) |
 
 만들지 않고 미루는 것과 까닭이다.
@@ -310,7 +312,7 @@ UE 근거는 `PE/SAnimCurveMetadataEditor.cpp`, `AnimCurveMetadata.h`, `EditorAn
 
 ### MX9g2 — 탭과 Details
 
-1. **탭.** 오른쪽 위 묶음에서 Morph Target Previewer 뒤의 "Anim Curves"다. 위에서부터 단추 줄("Add Curve", 도움말 "Add a new curve metadata entry"), 거르기 단추와 찾기 칸, 목록이다. 스킨 메시의 배치 판을 6으로 올린다. 처음에는 Skeleton Tree가 앞에 있다. "Find/Replace Curves..."와 메뉴의 "Find Curve Uses"(F3)는 MX9h가 더한다.
+1. **탭.** 오른쪽 위 묶음에서 Morph Target Previewer 뒤의 "Anim Curves"다. 위에서부터 단추 줄("Add Curve", 도움말 "Add a new curve metadata entry"), 거르기 단추와 찾기 칸, 목록이다. 스킨 메시의 배치 판을 6으로 올린다. 처음에는 Skeleton Tree가 앞에 있다. "Find/Replace Curves..."와 메뉴의 "Find Curve Uses"(F3)는 MX9h3이 더한다.
 2. **목록.** 이름 차례(대소문자 무시)다. 여럿을 고를 수 있고, 고른 것은 이름으로 남는다. 열은 다음과 같다.
    - "Curve Name": 이름을 칸 안에서 고친다. 찾는 글을 강조한다.
    - "Type": 켜고 끄는 아이콘 둘("MorphTarget", "Material")이다. 열의 도움말은 "The type of the curve (e.g. morph target, material)."이다. 누른 행만 바꾼다(UE와 같다).
@@ -337,3 +339,63 @@ RocksExport가 메시의 `UAnimCurveMetaData`를 스켈레톤의 `curves`와 같
 - Details: 소켓과 커브를 번갈아 고르기(이미 고른 것 다시 누르기까지), 본 고르기, 늦은 확정, 배열의 다섯 동작, 여럿의 다른 값.
 - 교환: 메시의 `data.curves` 읽기와 형식 거부, 옮긴 것과 옮기지 못한 `AssetUserData`의 경고, 임포트·합치기·교체, 겹친 이름과 빈 이름, Unreal 쪽 자기 시험.
 - self-test 캡처: `SkeletalMeshAnimCurves.ppm`(표시와 고른 커브의 Details).
+
+## 17.12 MX9h — Find/Replace
+
+UE Persona의 "Find/Replace" 탭이다(`Persona/Private/SAnimAssetFindReplace.cpp`, `AnimAssetFindReplace*.cpp`). 여러 에셋에서 커브·이벤트·동기 마커의 이름을 찾아 한 번에 바꾸거나 지운다. 소켓은 찾지 않는다(UE도 없다). 단계는 셋이다.
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| MX9h1 | 이름 태그와 이름을 모으고 바꾸고 지우는 함수 | MX9g1, MX9f2 |
+| MX9h2 | 탭과 찾기 | MX9h1 |
+| MX9h3 | 여러 에셋의 바꾸기와 지우기, Anim Curves 탭의 진입점 | MX9h2, MX9g2 |
+
+### MX9h1 — 태그와 데이터 함수
+
+1. **종류와 에셋.** 찾는 종류는 셋이고 에셋은 다음과 같다.
+
+   | 종류 | 스켈레톤 | 스킨 메시 | 클립 | 컴포지션 |
+   |---|---|---|---|---|
+   | Curves | 커브 정보 | 커브 정보. 켜면 morph target, 머티리얼 파라미터 | 원본 커브 | 커브, `timeStretchCurve` |
+   | Notifies | — | — | 이벤트 이름 | 이벤트 이름 |
+   | Sync Markers | — | — | 동기 마커 | — |
+
+   UE의 스켈레톤은 알림과 마커의 이름 목록도 갖지만 Rocks의 `Skeleton`에는 그 목록이 없다. 뼈대마다 쓰는 이름은 태그에서 모은다. PoseAsset은 생기면 더한다. 클립의 transform 커브는 본의 이름이라 다루지 않는다(UE는 Float 커브만 다룬다).
+2. **태그.** 저장할 때 이름마다 태그 하나를 쓴다. 키는 `Animation.Curve`, `Animation.Notify`, `Animation.SyncMarker`, `Mesh.MorphTarget`이다. 이름이 하나도 없으면 태그도 없다. 스켈레톤으로 거르는 것은 색인의 의존을 쓴다.
+3. **머티리얼 파라미터.** UE는 스킨 메시의 태그에 머티리얼의 스칼라 파라미터 이름을 넣는다. 머티리얼을 고치고 메시를 다시 저장하지 않으면 낡는다. Rocks는 머티리얼이 자기 그래프의 스칼라 파라미터 이름을 `Material.ScalarParameter`로 쓰고, 찾을 때 색인의 의존을 따라 메시 → 머티리얼(인스턴스면 부모의 끝)로 잇는다. 스칼라 파라미터는 ScalarParameter와 CurveAtlasRowParameter 노드다. 머티리얼 함수 안의 파라미터는 다루지 않는다: 함수는 여러 머티리얼이 함께 쓴다(UE는 찾기만 하고 바꾸지 못한다).
+4. **이름 바꾸기 계획.** 에셋 하나의 이름들과 찾는 글·바꿀 글·조건을 받아 (앞 이름, 새 이름)의 목록과 거절한 것의 목록을 만드는 순수 함수다. 에셋마다 다음 규칙을 쓴다.
+   - 전체 일치면 이름을 바꿀 글로 바꾼다. 부분 일치면 이름 안의 찾는 글을 모두 바꾼다. 대소문자를 가리지 않으면 ASCII 대소문자를 무시한다(`Name`과 같다).
+   - 새 이름은 앞 이름들에서 한 번에 정한다. UE는 하나씩 차례로 바꾸므로 "Smile"과 "SmileX"에서 "Smile"을 "SmileX"로 바꾸면 결과가 차례에 달려 있다.
+   - 이름이 될 수 없거나 저장할 수 없으면 거절한다.
+   - 같은 에셋의 다른 이름과 겹치면 거절한다. 그 다른 이름도 함께 바뀌어 자리가 비면 거절하지 않는다. 커브 정보만은 겹치면 합친다: 있던 것의 연결 본과 Max LOD를 두고 표시만 더한다(메시·애니메이션 에셋 6.7.3절 5와 같은 규칙). UE는 있던 것을 덮어쓴다. 이벤트와 동기 마커는 같은 이름이 여럿일 수 있어 겹침을 보지 않는다.
+5. **고치는 함수.** 클립과 컴포지션은 `AnimationTools`의 `AnimationNameEditing`이, morph target은 `MeshTools`의 `MorphTargetEditing`이, 커브 정보는 `CurveInfoImport`의 합치기 규칙이 맡는다. 파라미터는 노드의 `parameterName`을 고치고, 지우기는 노드를 지우며 연결도 끊는다. 이름이 그대로인 값(키, 이벤트의 시각, 본)은 바꾸지 않는다. 컴포지션의 `timeStretchCurve`는 가리키는 커브를 따라 바뀌고, 그 커브를 지우면 빈다. UE는 두고 가므로 시간 늘이기가 조용히 꺼진다.
+
+### MX9h2 — 탭과 찾기
+
+1. **자리.** 뷰포트 아래 묶음의 "Find/Replace"다("This tab lets you search and replace curve and notify names across multiple assets"). 처음에는 닫혀 있고 Window 메뉴로 연다. 열면 찾는 칸에 초점을 둔다. 스킨 메시의 배치 판을 7로 올린다.
+2. **도구 줄.** 왼쪽부터 "Find:"와 종류 콤보(Curves·Notifies·Sync Markers), "Refresh"("Refresh search results."), "Match Case"("Whether to match case when searching."), "Match Whole Word"("Whether to match the whole word or just part of the word when searching."), "Skeleton"과 에셋 칸("Choose a Skeleton asset to filter results by.")이다. Curves일 때만 "Morph Targets"("Whether to search morph targets in skeletal meshes while searching for curves.")와 "Materials"("Whether to search material parameters in skeletal meshes while searching for curves.")가 이어진다. 종류를 바꿔도 종류마다의 설정은 남는다.
+3. **글 칸.** "Find"와 "Replace With"다. 둘 다 그 종류의 이름을 모두 모은 목록에서 고를 수 있다(이름 차례). 바꿀 글이 이름이 될 수 없으면 칸에 까닭을 보인다.
+4. **결과.** 찾는 글이 비면 없다. 있으면 이름이 맞는 에셋의 목록이고, 열은 "Name", "Results"("The matching results that are in each asset"), 형식, 경로다. Results는 맞은 이름을 쉼표로 잇고, morph는 "Morph targets: ", 파라미터는 "Material parameters: "를 앞에 붙인다. 여럿을 고를 수 있고 두 번 누르면 그 에셋의 편집기를 연다.
+   - 목록은 에셋 선택기(`AssetPickerConfig`)다. 선택기에 더할 열, 다시 모으기, 지금 고른 것을 묻는 통로를 더한다. `/Engine` 에셋은 고칠 수 없으면 뺀다.
+   - 열린 패키지는 지금 객체의 이름을 읽고, 닫힌 패키지는 태그를 읽는다. 저장하지 않은 편집도 결과에 나온다. 머티리얼 파라미터도 같다.
+   - 태그가 없던 때 저장한 에셋은 다시 저장해야 나온다. UE의 "could not be indexed" 링크는 만들지 않는다(옛 에셋을 고려하지 않는다).
+5. **갱신.** 글과 조건을 바꾸거나 Refresh를 누르거나 색인이나 열린 에셋이 바뀌면 다음 프레임에 한 번 다시 찾는다.
+
+### MX9h3 — 바꾸기와 지우기
+
+1. **단추.** 아래 오른쪽에 "Remove"("Remove selected items"), "Remove All"("Remove all matching items"), "Replace"("Replace selected items"), "Replace All"("Replace all matching items")이다. 앞의 것은 고른 에셋, All은 찾은 에셋 모두다. Replace는 바꿀 글이 비어 있거나 이름이 될 수 없으면 꺼진다. 대상이 없으면 모두 꺼진다.
+2. **흐름.** 대상 패키지를 열고(메시면 파라미터를 켰을 때 머티리얼까지), 에셋마다 계획을 만들고, 바뀌는 객체를 모두 실행 취소 기록 하나로 고친다("Replace {종류}", "Remove {종류}"). 여는 동안 진행 창 "Replacing {종류} in {수} Assets..."("Removing …")이 뜨고 취소할 수 있다. UE는 취소하면 앞의 에셋만 바뀐 채로 끝난다. Rocks는 고치기 전에 모두 열므로 취소하면 아무것도 바뀌지 않는다.
+3. **열린 패키지.** 바뀐 패키지는 열린 채 dirty로 남아 Save All이 저장한다(UE와 같다). 바뀌지 않은 패키지는 이 동작이 연 것만 닫는다.
+4. **못 고친 것.** 열지 못한 에셋, 읽기 전용 에셋, 거절한 이름이 있으면 나머지를 고치고 알림 하나로 센다: "{수} names in {수} assets could not be replaced." 까닭은 에셋마다 로그의 Warning에 남긴다. 기록이 실패하면 모두 되돌린다.
+5. **머티리얼.** 여러 메시가 한 머티리얼을 쓰면 한 번만 고친다. 머티리얼을 고치면 그 머티리얼을 쓰는 다른 메시에도 미친다. 인스턴스가 앞 이름으로 덮어쓴 값은 옮기지 않는다(UE와 같다 — 머티리얼 편집기에서 이름을 바꿀 때도 같다). UE는 부분 일치로 지울 때 파라미터 이름 대신 morph 이름을 쓴다. 결함으로 보고 따르지 않는다.
+6. **진입점.** Anim Curves 탭의 단추 줄에 "Find/Replace Curves..."("Find and replace curves across multiple assets")를, 문맥 메뉴에 "Find Curve Uses"("Open the find/replace tab to find all uses of this curve", F3, 하나일 때)를 더한다. 앞의 것은 탭을 Curves로 연다. 뒤의 것은 고른 커브를 찾는 글로 넣고 전체 일치를 켠다.
+
+### 시험
+
+- 태그: 종류마다의 이름, 겹친 이름은 하나, 이름이 없으면 태그 없음, 저장하고 색인에서 읽기.
+- 계획: 전체·부분·대소문자, 이름 여럿이 이어 바뀌기, 겹침의 거절과 합치기, 거절이 다른 거절을 부르는 때, 대소문자만 바꾸기, 이름이 될 수 없는 글.
+- 데이터: 종류마다 바꾸기와 지우기, 나머지 값이 그대로, `timeStretchCurve`.
+- 찾기: 열린 에셋과 닫힌 에셋, 스켈레톤 거르기, morph와 파라미터의 켜고 끄기, 인스턴스를 거친 머티리얼, 빈 글.
+- 바꾸기: 여러 에셋의 실행 취소 하나, 읽기 전용이 섞인 것, 취소, 같은 머티리얼을 쓰는 두 메시, 바뀌지 않은 패키지를 닫음.
+- 탭: 단추의 켜짐, 고른 것과 모두, 진입점 둘, 종류마다 남는 설정.
+- self-test 캡처: `SkeletalMeshFindReplace.ppm`.
