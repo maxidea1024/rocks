@@ -3817,7 +3817,13 @@ TEST(MaterialCook_TextureBudgetPerFormat) {
             CHECK(failure.vertexInputType == render::StaticMeshVertexInputName.hash);
             CHECK(type == "ForwardOpaquePixel" || type == "DepthPassPixel" ||
                   type == "VoxelMaterialPixel" || type == "VelocityMaterialPixel");
-            CHECK(mentions(failure.diagnostics.View(), "sampled texture count"));
+            const bool overLimit = mentions(failure.diagnostics.View(), "sampled texture count");
+            CHECK(overLimit);
+            if (!overLimit) {
+                fprintf(stderr, "%s %s: %.*s\n", failure.formatId, failure.typeName,
+                        static_cast<int>(failure.diagnostics.ByteCount()),
+                        failure.diagnostics.Data());
+            }
         }
 
         CHECK(forwardPixel);
