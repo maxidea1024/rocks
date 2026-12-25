@@ -1,6 +1,7 @@
 #include "ShellUnsavedEditsView.h"
 
 #include "../Rendering/ShellSceneConnection.h"
+#include "ShellAssetRefresh.h"
 #include "ShellAssetSource.h"
 
 #include <AssetRuntime/AssetManager.h>
@@ -24,6 +25,11 @@ bool ShellUnsavedEditsView::IsUpdating() const noexcept {
     const AssetManager* manager = scene_.Manager();
     return source_.HasPendingWork() || (manager != nullptr && manager->PendingRefreshes() != 0) ||
            scene_.HasPendingWork();
+}
+
+bool ShellUnsavedEditsView::HasShownSaved(AssetId asset,
+                                          const PackageFingerprint& fingerprint) const noexcept {
+    return refresh_ != nullptr && refresh_->HasSent(asset, fingerprint);
 }
 
 Result<void> ShellUnsavedEditsView::PrepareCopy(AssetId asset) noexcept {

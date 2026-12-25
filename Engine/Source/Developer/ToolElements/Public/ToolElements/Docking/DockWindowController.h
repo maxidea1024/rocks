@@ -66,7 +66,8 @@ public:
     // 집합에서 빠질 때는 스스로 한다).
     void Detach(UiWindow& home) noexcept;
     // home 집의 떠 있는 창을 모두 닫는다: 탭은 바로 닫힌 채 집 등록으로 돌아가고 빈 창은 다음
-    // Step에 빠진다. 집 창의 내용을 놓기 전에 부른다.
+    // Step에 빠진다. 기억한 창(닫은 창, 아직 열지 않은 창)도 잊는다. 집 창의 내용을 놓을 때
+    // 부르며, 배치는 그 앞에 저장한다.
     void CloseFloatingWindows(UiWindow& home) noexcept;
     // home 집의 떠 있는 창들이다(index는 띄운 순서 — 범위 밖이면 null).
     usize FloatingWindowCount(const UiWindow& home) const noexcept;
@@ -101,6 +102,7 @@ public:
     // 오류: 독 영역 CloseTab 오류.
     Result<bool> CloseTab(UiWindow& home, StringView id) noexcept;
 
+    void OnStepBegin() noexcept override;
     void OnWindowFrame(UiWindow& window, bool visible) noexcept override;
     bool ShouldCloseWindow(UiWindow& window) noexcept override;
     Result<void> OnWindowClosing(UiWindow& window, bool closeRequested) noexcept override;
@@ -167,7 +169,7 @@ private:
         UniquePtr<platform::DragImage> dragImage;
         uint64 previewGesture = 0;
         IntVec2 previewPosition{};
-        // 집만 쓴다: 기록한 창들과, 배치를 되살리는 동안 문서에서 읽어 둔 창들이다.
+        // 집만 쓴다: 기록한 창들(새 기록이 앞)과, 배치를 되살리는 동안 문서에서 읽어 둔 창들이다.
         Array<UniquePtr<WindowRecord>> records;
         Array<UniquePtr<WindowRecord>> staged;
     };

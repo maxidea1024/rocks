@@ -1,6 +1,6 @@
 # Rocks Strata — 50. 저장하지 않은 변경을 화면에 보이기(AP3b 상세 설계)
 
-개정 5(2026-12-25 — 화면이 문서와 같은지 묻기). [48장](48-AssetPreview.ko.md) 48.5절 2항의 상세 설계다. 원천이 편집본을 쿠킹하는 계약은 [AssetSystem 22.10절](../AssetSystem/22-EditorPackageSource/22.10-EditedCopies.ko.md), 새 판으로 옮기는 규칙은 [49장](49-AssetRefresh.ko.md)이다. 이 장은 편집본을 언제 쓰고 지우는지를 정한다.
+개정 6(2026-12-25 — 화면이 문서와 같은지 묻기, 저장한 직후의 답). [48장](48-AssetPreview.ko.md) 48.5절 2항의 상세 설계다. 원천이 편집본을 쿠킹하는 계약은 [AssetSystem 22.10절](../AssetSystem/22-EditorPackageSource/22.10-EditedCopies.ko.md), 새 판으로 옮기는 규칙은 [49장](49-AssetRefresh.ko.md)이다. 이 장은 편집본을 언제 쓰고 지우는지를 정한다.
 
 ## 50. 저장하지 않은 변경을 화면에 보이기
 
@@ -38,7 +38,7 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 - 원천이 없으면(프로젝트 없음, 시작 실패) 켜지지 않는다.
 - `앞의 것이 끝났다`는 셋이 모두 참일 때다: 원천에 남은 준비가 없다, `AssetManager::PendingRefreshes()`가 0이다, viewport에 남은 로드·새 판이 없다(`ShellSceneConnection::HasPendingWork` — 49장이 이미 센다). 에셋마다 따로 묻지 않는다. 한 에셋을 고치면 그것을 쓰는 다른 에셋도 새 판이 되므로 모두 끝나야 화면에 다 나온 것이다. 처음 고친 에셋은 앞의 것이 없으므로 기다리지 않는다.
 
-- **화면이 문서와 같은가**(`ShellAppliedEdits::ShownState`, 개정 5). 화면의 번호로 문서를 고치는 명령이 묻는다(메시 편집기의 UV 채널 지우기 — MeshEditor 16.8절). 답은 셋이다. `Current`는 마지막에 보낸 상태가 문서이고 남은 일이 없다. `Outdated`는 준비 중이거나, 마지막 변경을 쓰지 못했거나, 적용하지 않은 변경이 있다. `SavedOnly`는 변경을 보일 수 없는 에셋이고 화면은 저장된 파일이다. 쿠킹 실패는 답에 들지 않으므로(그때도 `Current`), 묻는 쪽이 그린 메시의 개수를 함께 본다.
+- **화면이 문서와 같은가**(`ShellAppliedEdits::ShownState`, 개정 5·6). 화면의 번호로 문서를 고치는 명령이 묻는다(메시 편집기의 UV 채널 지우기 — MeshEditor 16.8절). 답은 셋이다. `Current`는 마지막에 보낸 상태가 문서이고 남은 일이 없다. `Outdated`는 준비 중이거나, 마지막 변경을 쓰지 못했거나, 적용하지 않은 변경이 있거나, 저장한 파일을 viewport에 아직 알리지 못했다(`ShellAssetRefresh::HasSent` — 열린 패키지의 파일 지문을 마지막에 알린 지문과 비교한다. id가 겹친 에셋은 알리지 않으므로 언제나 이 답이다). `SavedOnly`는 변경을 보일 수 없는 에셋이고 화면은 저장된 파일이다. 쿠킹 실패는 답에 들지 않으므로(그때도 `Current`), 묻는 쪽이 그린 메시의 개수를 함께 본다.
 
 ### 50.4 머티리얼 창
 
@@ -77,3 +77,4 @@ EditorFramework 비공개다. 셸 갱신마다 `Tick()`을 부른다. 자리는 
 | 4 | 2026-12-25 | STD318을 뒤집음: 머티리얼 창의 편집은 적용할 때 레벨에 보인다(MaterialEditor ME6a) |
 | 3 | 2026-12-23 | 리뷰 반영: 사본을 쓰기 전에 저장 전 hook으로 맞춘다. 되돌릴 편집본이 남으면 유휴 대기를 줄인다. self-test는 그래프 명령으로 연결을 옮긴다 |
 | 5 | 2026-12-25 | 화면이 문서와 같은지 묻는 `ShownState`(MeshEditor 개정 107) |
+| 6 | 2026-12-25 | `ShownState`: 저장한 파일을 viewport에 알릴 때까지 `Outdated` |

@@ -50,6 +50,10 @@ public:
         return isUpdating;
     }
 
+    bool HasShownSaved(AssetId, const PackageFingerprint&) const noexcept override {
+        return hasShownSaved;
+    }
+
     Result<void> PrepareCopy(AssetId asset) noexcept override {
         ++prepareCalls;
         if (prepareError != ErrorCode::None) {
@@ -142,6 +146,7 @@ public:
     uint32 refreshCalls = 0;
     bool isEditing = false;
     bool isUpdating = false;
+    bool hasShownSaved = true;
     bool holdsFiles = false;
     ErrorCode prepareError = ErrorCode::None;
     ErrorCode useError = ErrorCode::None;

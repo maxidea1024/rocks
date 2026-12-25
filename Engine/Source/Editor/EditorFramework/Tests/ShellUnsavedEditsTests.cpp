@@ -113,6 +113,15 @@ TEST(ShellUnsavedEdits_ShownStateFollowsTheScreen) {
     CHECK(edits.ShownState(hero) == AssetShownState::SavedOnly);
     rig.host.useError = ErrorCode::None;
 
+    // 그대로 저장하면 저장한 파일을 viewport에 알릴 때까지 옛 모습이다.
+    rig.host.hasShownSaved = false;
+    REQUIRE(rig.Save(HeroEditId));
+    CHECK(edits.ShownState(hero) == AssetShownState::Outdated);
+    edits.Tick();
+    CHECK(edits.ShownState(hero) == AssetShownState::Outdated);
+    rig.host.hasShownSaved = true;
+    CHECK(edits.ShownState(hero) == AssetShownState::Current);
+
     REQUIRE(rig.Edit(HeroEditId, 6));
     CHECK(edits.ShownState(hero) == AssetShownState::Outdated);
     rig.host.isUpdating = true;

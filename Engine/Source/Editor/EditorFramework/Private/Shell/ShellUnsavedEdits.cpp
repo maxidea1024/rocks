@@ -132,6 +132,9 @@ AssetShownState ShellUnsavedEdits::ShownState(AssetId asset) const noexcept {
                                edits_[at].generation == package->generation;
         return isRefused || !CanCopy(*package) ? AssetShownState::SavedOnly
                                                : AssetShownState::Outdated;
+    } else if (!host_.HasShownSaved(asset, package->fingerprint)) {
+        // 방금 저장한 파일을 viewport에 아직 알리지 못했다.
+        return AssetShownState::Outdated;
     }
 
     // 이 에셋의 새 모습만 따로 셀 수 없다(50.3절). 남은 일이 모두 끝나야 화면에 나온 것이다.

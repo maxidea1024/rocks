@@ -677,7 +677,8 @@ Result<void> DockManager::RestoreLayout(uint32 version, Span<const uint8> bytes)
 
     // 보이던 탭이 하나도 남지 않으면 빈 창으로 굳히지 않고 기존 배치를 둔다(6.2절 — UE도 주 영역을
     // 비우지 않는다). 닫힌 탭의 자리만 남아도 같다. 호출자는 저장 배치를 거부한 것처럼 다룬다.
-    if (WouldBeEmpty(state, root)) {
+    // 떠 있는 창은 부른 탭을 바로 이어서 열므로 닫힌 자리만 남아도 된다(33.25절 2).
+    if (!IsFloatingWindow() && WouldBeEmpty(state, root)) {
         ReportUnknownTabs(allocator_, state.unknown.View(), false);
         return Result<void>::Failure(ErrorCode::NotFound);
     }

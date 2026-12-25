@@ -133,7 +133,9 @@ DockWindowController::MakeRecord(const Entry& entry) const noexcept {
     for (const bool open : {true, false}) {
         for (usize index = 0; index < area.RegisteredCount(); ++index) {
             const auto info = area.TabInfo(index);
-            if (!info || info.Value().open != open) {
+            // 자리를 잃은 닫힌 탭은 이 창의 탭이 아니다(배치 문서에도 없다).
+            if (!info || info.Value().open != open ||
+                (!open && !area.KeepsPlace(info.Value().id))) {
                 continue;
             }
 
@@ -156,7 +158,14 @@ DockWindowController::MakeRecord(const Entry& entry) const noexcept {
         record.placement.desktop = placed.Value().desktopPosition;
         record.placement.maximized = placed.Value().maximized;
     } else {
-        // 창 자리를 모르는 플랫폼이다. 크기만 지키고 가운데에 연다.
+        if (placed.Error() != ErrorCode::Unsupported) {
+            Log::Warning(LogToolElements,
+                         "The place of a floating window could not be read ({Error}); the window "
+                         "opens in the middle next time",
+                         ErrorCodeName(placed.Error()));
+        }
+
+        // 창 자리를 모르는 플랫폼도 이 길이다. 크기만 지키고 가운데에 연다.
         record.placement.size =
             Vec2(static_cast<float>(window.Width()), static_cast<float>(window.Height())) /
             window.DpiScale();
@@ -176,6 +185,11 @@ Result<void> DockWindowController::RecordWindow(Entry& entry) noexcept {
     auto made = MakeRecord(entry);
     if (!made) {
         return Result<void>::Failure(made.Error());
+    }
+
+    // 되살릴 탭이 없는 창은 기록하지 않는다.
+    if (made.Value()->tabs.IsEmpty()) {
+        return Result<void>::Success();
     }
 
     // 탭 하나는 기록 하나에만 있다.
@@ -198,7 +212,9 @@ Result<void> DockWindowController::RecordWindow(Entry& entry) noexcept {
         }
     }
 
-    return home.records.TryPushBack(Move(made.Value()));
+    // 새 기록이 앞이다. 앞 기록의 배치 문서에는 방금 뺀 탭이 남아 있으므로, 저장한 문서를 읽을 때
+    // 앞에 적힌 창이 이겨야 한다(EndRestore).
+    return home.records.TryInsert(Move(made.Value()), 0);
 }
 
 bool DockWindowController::IsAwayFromHome(const Entry& home, StringView id) noexcept {
@@ -280,7 +296,9 @@ Result<void> DockWindowController::OpenRecord(Entry& home, usize index, StringVi
         tab.open = false;
     }
 
-    if (auto kept = home.records.TryPushBack(Move(record)); !kept) {
+    // 기록의 차례(새것이 앞)를 지킨다.
+    const usize place = math::Min(index, home.records.Size());
+    if (auto kept = home.records.TryInsert(Move(record), place); !kept) {
         Log::Warning(LogToolElements,
                      "The place of a floating window could not be kept ({Error}); its tabs open in "
                      "a new window next time",
@@ -303,7 +321,7 @@ void DockWindowController::OpenRestoredWindows(Entry& home) noexcept {
             continue;
         }
 
-        // 연 기록은 목록에서 빠지고, 열지 못한 기록은 닫은 창이 되어 끝으로 간다.
+        // 연 기록은 목록에서 빠지고, 열지 못한 기록은 닫은 창이 되어 다시 고르지 않는다.
         if (auto restored = OpenRecord(home, at, {}); restored) {
             opened = true;
         } else {
@@ -429,9 +447,15 @@ Result<void> DockWindowController::Entry::WriteFloatingWindows(const DockManager
         }
 
         auto record = owner.MakeRecord(*entry);
-        Result<void> written =
-            record ? write(*record.Value()) : Result<void>::Failure(record.Error());
-        if (!written) {
+        if (!record) {
+            return Result<void>::Failure(record.Error());
+        }
+
+        if (record.Value()->tabs.IsEmpty()) {
+            continue;
+        }
+
+        if (auto written = write(*record.Value()); !written) {
             return written;
         }
     }
@@ -478,22 +502,26 @@ Result<void> DockWindowController::Entry::BeginRestore(DockManager& restoring,
     // 확정하는 값이 창을 열거나 닫을 수 있어 자리 index로 걷는다.
     for (usize index = 0; index < owner.entries_.Size(); ++index) {
         Entry* entry = owner.entries_[index].Get();
-        if (entry->home != this || entry->IsHome()) {
+        if (entry->home != this || entry->IsHome() || entry->area->RegisteredCount() == 0) {
             continue;
         }
 
         UiWindow& floatingWindow = *entry->window;
+        const usize count = owner.entries_.Size();
         (void)floatingWindow.App().SetFocus(0, {});
         entry = owner.Find(floatingWindow);
-        if (entry == nullptr) {
-            continue;
+        if (entry != nullptr) {
+            if (auto recorded = owner.RecordWindow(*entry); !recorded) {
+                return recorded;
+            }
+
+            owner.CloseTabsOf(*entry);
         }
 
-        if (auto recorded = owner.RecordWindow(*entry); !recorded) {
-            return recorded;
+        // 항목이 빠졌으면 뒤 항목이 앞으로 당겨졌다. 처음부터 다시 본다(거둔 창은 탭이 없다).
+        if (owner.entries_.Size() < count) {
+            index = MaxSize;
         }
-
-        owner.CloseTabsOf(*entry);
     }
 
     return Result<void>::Success();

@@ -1450,6 +1450,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         unsavedEdits.Start();
     }
 
+    unsavedEditsView.SetAssetRefresh(&assetRefresh);
+    ROCKS_ON_SCOPE_EXIT {
+        unsavedEditsView.SetAssetRefresh(nullptr);
+    };
+
     // 편집 World의 Sparks 프로그램은 Tryout과 같은 목록이다(32.128절 b-D1). viewport AssetManager가
     // 선 뒤이고 첫 레벨이 열리기 전이다(시작 레벨·자동 저장 복구는 프레임 루프). 알림 서비스가 붙은
     // 뒤라 프로그램 읽기 실패도 알림으로 보인다(51장 ea-D5). 레벨 사본의 임시 Registry는 셸 hook

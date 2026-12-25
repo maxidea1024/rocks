@@ -164,7 +164,7 @@ void DockWindowController::CloseTabsOf(Entry& entry) noexcept {
 }
 
 void DockWindowController::CloseFloatingWindows(UiWindow& home) noexcept {
-    const Entry* owner = Find(home);
+    Entry* owner = Find(home);
     if (owner == nullptr) {
         return;
     }
@@ -176,6 +176,9 @@ void DockWindowController::CloseFloatingWindows(UiWindow& home) noexcept {
             CloseTabsOf(entry);
         }
     }
+
+    // 아직 열지 않은 창도 열지 않는다(놓은 내용의 탭을 만들게 된다).
+    owner->home->records.Clear();
 }
 
 usize DockWindowController::FloatingWindowCount(const UiWindow& home) const noexcept {
@@ -529,8 +532,6 @@ DockWindowController::OpenAreaWindow(Entry& source, StringView id,
     desc.height = static_cast<uint32>(content.y + frame.y);
     desc.positionClientOrigin = true;
     desc.useDesktopPosition = true;
-    desc.desktopPosition = {desktop.x - static_cast<int32>(inset.x * scale),
-                            desktop.y - static_cast<int32>((inset.y + barHeight) * scale)};
     // 있던 자리에 다시 여는 창은 창 전체의 자리와 크기를 그대로 쓴다(33.25절).
     const bool inPlace = placement.wholeWindow && !placement.centered;
     if (inPlace) {
@@ -539,6 +540,9 @@ DockWindowController::OpenAreaWindow(Entry& source, StringView id,
         desc.desktopPosition = placement.desktop;
         desc.requireOnScreen = true;
         desc.centerOnOwner = true;
+    } else {
+        desc.desktopPosition = {desktop.x - static_cast<int32>(inset.x * scale),
+                                desktop.y - static_cast<int32>((inset.y + barHeight) * scale)};
     }
 
     desc.initiallyMaximized = placement.maximized;
@@ -745,12 +749,20 @@ void DockWindowController::OnWindowFrame(UiWindow& window, bool visible) noexcep
         Log::Warning(LogToolElements, "The floating tab preview could not be drawn: {Error}",
                      ErrorCodeName(previewed.Error()));
     }
+}
 
+void DockWindowController::OnStepBegin() noexcept {
     // 되살린 창들은 집 창이 화면에 나온 뒤에 연다(33.25절 4). 모달이 떠 있으면 물음을 가리지 않게
-    // 닫힐 때까지 기다린다.
-    if (entry->IsHome() && windows_.ActiveModalWindow() == nullptr &&
-        (windows_.AreWindowsHidden() || window.NativeWindow().IsShown())) {
-        OpenRestoredWindows(*entry);
+    // 닫힐 때까지 기다린다. 창을 여는 동안 항목이 바뀌므로 자리 index로 걷는다.
+    for (usize index = 0; index < entries_.Size() && windows_.ActiveModalWindow() == nullptr;
+         ++index) {
+        Entry& entry = *entries_[index];
+        const platform::Window& window = entry.window->NativeWindow();
+        const bool ready =
+            windows_.AreWindowsHidden() || (window.IsShown() && !window.IsMinimized());
+        if (entry.IsHome() && ready && !window.IsCloseRequested()) {
+            OpenRestoredWindows(entry);
+        }
     }
 }
 

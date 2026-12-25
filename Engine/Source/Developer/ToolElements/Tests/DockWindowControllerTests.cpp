@@ -841,6 +841,173 @@ TEST(ToolElements_DockWindowReopenFailureKeepsTheRecord) {
     CHECK(bench.desktop.made == 2 && bench.LastIsMoved());
 }
 
+// 저장한 문서에서도 탭 하나는 마지막에 있던 창의 것이다. 옛 창의 배치에는 그 탭이 남아 있다.
+TEST(ToolElements_DockWindowSavedTabBelongsToTheLatestWindow) {
+    WindowBench bench;
+    DockHome& home = bench.second;
+    DockManager* const area = bench.FloatMoved(home, "Clothing");
+    REQUIRE(area != nullptr);
+    REQUIRE(home.area->TransferTabTo("Outliner", *area, "Clothing", DockSide::Right));
+    bench.CloseLast();
+    constexpr IntVec2 Later{1700, 900};
+    REQUIRE(bench.docks->OpenTabInNewWindow(*home.window, "Outliner", TabWindowSize));
+    bench.desktop.last->Place(Later, MovedWidth, MovedHeight);
+    // Run 끝까지 열려 있던 창이다: 주 창이 닫히면 남은 창을 그 모습으로 기록한다.
+    bench.first.native->closeRequested = true;
+    REQUIRE(bench.windows.Run());
+    bench.first.native->closeRequested = false;
+    const Array<uint8> opened = bench.Save(*home.area);
+
+    DockHome third;
+    bench.AddHome(third, {0, 1000});
+    REQUIRE(third.area->RestoreLayout(TestLayoutVersion, opened.View()));
+    REQUIRE(bench.windows.Step());
+    REQUIRE(bench.Floating(third) == 1 && third.area->IsOpenInGroup("Outliner"));
+    UiWindow* const floating = bench.docks->FloatingWindow(*third.window, 0);
+    CHECK(static_cast<FakeDockWindow&>(floating->NativeWindow())
+              .IsPlacedAt(Later, MovedWidth, MovedHeight));
+
+    // 닫은 뒤에 저장해도 같다. 읽은 문서를 다시 저장해도 차례가 바뀌지 않는다.
+    static_cast<FakeDockWindow&>(floating->NativeWindow()).closeRequested = true;
+    REQUIRE(bench.windows.Step());
+    Array<uint8> closed = bench.Save(*third.area);
+    for (int pass = 0; pass < 2; ++pass) {
+        REQUIRE(third.area->RestoreLayout(TestLayoutVersion, closed.View()));
+        closed = bench.Save(*third.area);
+    }
+
+    REQUIRE(third.area->InvokeTab("Outliner"));
+    CHECK(bench.desktop.last->IsPlacedAt(Later, MovedWidth, MovedHeight));
+    REQUIRE(third.area->InvokeTab("Clothing"));
+    CHECK(bench.LastIsMoved() && bench.Floating(third) == 2);
+}
+
+// 열려 있던 탭을 모두 모르는 창도 아는 닫힌 탭을 부르면 그 자리에 열리고, 함께 있던 탭은 자리를
+// 지킨다. 그 창을 비운 뒤 저장한 배치도 되살아난다.
+TEST(ToolElements_DockWindowReopensWithoutItsOpenTab) {
+    WindowBench bench;
+    DockHome& home = bench.first;
+    bench.RegisterTab(*home.area, "Plugin");
+    DockManager* area = bench.FloatMoved(home, "Plugin");
+    REQUIRE(area != nullptr);
+    REQUIRE(home.area->TransferTabTo("Clothing", *area));
+    REQUIRE(area->Dock("Clothing", "Plugin", DockSide::Right));
+    REQUIRE(home.area->TransferTabTo("Outliner", *area, "Plugin", DockSide::Bottom));
+    REQUIRE(home.area->CloseInGroup("Clothing"));
+    REQUIRE(home.area->CloseInGroup("Outliner"));
+    const Array<uint8> saved = bench.Save(*home.area);
+
+    DockHome& other = bench.second;
+    REQUIRE(other.area->RestoreLayout(TestLayoutVersion, saved.View()));
+    REQUIRE(bench.windows.Step());
+    REQUIRE(bench.Floating(other) == 0);
+    REQUIRE(other.area->InvokeTab("Clothing"));
+    CHECK(bench.Floating(other) == 1 && bench.LastIsMoved());
+    area = bench.docks->FindTabArea(*other.window, "Clothing");
+    REQUIRE(area != nullptr && area != other.area.Get());
+    CHECK(area->IsOpen("Clothing") && !area->IsOpen("Outliner") && area->KeepsPlace("Outliner"));
+
+    REQUIRE(area->TransferTabTo("Clothing", *other.area, "Details", DockSide::Right));
+    REQUIRE(bench.windows.Step());
+    REQUIRE(bench.Floating(other) == 0);
+    const Array<uint8> emptied = bench.Save(*other.area);
+    REQUIRE(other.area->RestoreLayout(TestLayoutVersion, emptied.View()));
+    CHECK(other.area->IsOpen("Clothing"));
+    REQUIRE(other.area->InvokeTab("Outliner"));
+    CHECK(bench.Floating(other) == 1 && bench.LastIsMoved());
+}
+
+// 배치를 되살리지 못해 부른 탭만 연 창은 나머지 탭의 자리를 모른다. 비운 뒤에는 기록하지 않아
+// 저장한 배치가 깨지지 않는다.
+TEST(ToolElements_DockWindowWithoutPlacesIsNotRecorded) {
+    WindowBench bench;
+    DockHome& home = bench.first;
+    bool fails = false;
+    REQUIRE(home.area->RegisterSpawner(
+        "Broken", Invariant("Broken"), {}, DockRole::Panel, true, true,
+        DockTabSpawner::CreateLambda([&bench,
+                                      &fails](Allocator& owner) noexcept -> Result<DockTabViews> {
+            auto header = SharedPtr<Frame>::TryMake(owner, bench.allocator);
+            auto content = SharedPtr<Frame>::TryMake(owner, bench.allocator);
+            if (fails || !header || !content) {
+                return Result<DockTabViews>::Failure(ErrorCode::DependencyFailed);
+            }
+
+            header.Value()->SetDesiredSize(TabTitleSize);
+            return Result<DockTabViews>::Success({.header = SharedPtr<Element>(header.Value()),
+                                                  .content = SharedPtr<Element>(content.Value())});
+        })));
+    DockManager* area = bench.FloatMoved(home, "Clothing");
+    REQUIRE(area != nullptr);
+    REQUIRE(home.area->TransferTabTo("Broken", *area));
+    REQUIRE(area->Dock("Broken", "Clothing", DockSide::Right));
+    const Array<uint8> saved = bench.Save(*home.area);
+    REQUIRE(home.area->RestoreLayout(TestLayoutVersion, saved.View()));
+    fails = true;
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.Floating(home) == 0);
+
+    REQUIRE(home.area->InvokeTab("Clothing"));
+    REQUIRE(bench.Floating(home) == 1);
+    CHECK(bench.LastIsMoved());
+    area = bench.docks->FindTabArea(*home.window, "Clothing");
+    REQUIRE(area != nullptr && area != home.area.Get());
+    CHECK(area->IsOpen("Clothing") && !area->KeepsPlace("Broken"));
+    REQUIRE(area->TransferTabTo("Clothing", *home.area, "Details", DockSide::Right));
+    CHECK(!LayoutText(bench.Save(*home.area)).Contains("floating"));
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.Floating(home) == 0 && WindowBench::Registers(*home.area, "Broken"));
+    const Array<uint8> emptied = bench.Save(*home.area);
+    CHECK(!LayoutText(emptied).Contains("floating"));
+    REQUIRE(home.area->RestoreLayout(TestLayoutVersion, emptied.View()));
+}
+
+// 되살릴 창은 모달이 떠 있는 동안 기다리고, 창을 숨기는 실행은 집 창이 보이기를 기다리지 않는다.
+// 아직 열지 않은 창은 집의 떠 있는 창을 모두 닫을 때 함께 잊는다.
+TEST(ToolElements_DockWindowRestoreWaits) {
+    WindowBench bench;
+    DockHome& home = bench.second;
+    REQUIRE(bench.FloatMoved(home, "Clothing") != nullptr);
+    const Array<uint8> saved = bench.Save(*home.area);
+    bench.windows.SetWindowFactory(UiWindowSet::WindowFactory::CreateLambda(
+        [&bench](const platform::WindowDesc& desc) noexcept -> Result<UniquePtr<platform::Window>> {
+            auto window = UniquePtr<FakeDockWindow>::TryMake(
+                bench.allocator, bench.desktop, EmptyDesktop, desc.width, desc.height, desc.owner);
+            return window ? Result<UniquePtr<platform::Window>>::Success(
+                                UniquePtr<platform::Window>(Move(window.Value())))
+                          : Result<UniquePtr<platform::Window>>::Failure(window.Error());
+        }));
+    auto question = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(question);
+    auto modal = bench.windows.AddModalWindow({.title = Invariant("Ask"), .size = {200, 120}},
+                                              question.Value(), *bench.first.window);
+    REQUIRE(modal);
+    REQUIRE(home.area->RestoreLayout(TestLayoutVersion, saved.View()));
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.Floating(home) == 0 && !home.area->IsOpenInGroup("Clothing"));
+    REQUIRE(bench.windows.CloseModalWindow(modal.Value()));
+    REQUIRE(bench.windows.Step());
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.Floating(home) == 1 && home.area->IsOpenInGroup("Clothing"));
+
+    const int made = bench.desktop.made;
+    home.native->shown = false;
+    REQUIRE(home.area->RestoreLayout(TestLayoutVersion, saved.View()));
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.Floating(home) == 0);
+    bench.windows.SetWindowsHidden(true);
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.Floating(home) == 1 && bench.desktop.made == made + 1);
+    bench.windows.SetWindowsHidden(false);
+
+    REQUIRE(home.area->RestoreLayout(TestLayoutVersion, saved.View()));
+    bench.docks->CloseFloatingWindows(*home.window);
+    home.native->shown = true;
+    REQUIRE(bench.windows.Step());
+    CHECK(bench.Floating(home) == 0 && bench.desktop.made == made + 1);
+    CHECK(WindowBench::Registers(*home.area, "Clothing"));
+}
+
 } // namespace dock_window_controller_tests_file
 
 } // namespace rocks::ui

@@ -1390,6 +1390,10 @@ Result<bool> UiWindowSet::Step() noexcept {
     PumpFontDistanceFields();
     // 창 집합을 바꿔도 되는 자리다(33.16절 — 아직 창을 돌지 않는다).
     frameUpdate_.ExecuteIfBound();
+    for (usize index = 0; index < listeners_.Size(); ++index) {
+        listeners_[index]->OnStepBegin();
+    }
+
     bool painted = false;
     // 앞 Step이 오류로 끝났으면 쌓인 대상이 남아 있다(지금은 없을 수 있는 창의 batch를 가리킨다).
     frame_.Clear();
