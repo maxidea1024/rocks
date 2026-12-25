@@ -64,7 +64,7 @@ Result<void> AddCheckChoices(AssetImportOptionPreview& preview,
 }
 
 Result<void> FillCheckPreview(AssetImportOptionPreview& preview) noexcept {
-    preview.title = Text::FromValue("Import Options");
+    preview.title = Invariant("Import Options");
     auto filled = AddCheckChoices(preview, OptionsCheckFormats);
     if (filled) {
         filled = AddCheckChoices(preview, OptionsCheckSources);
@@ -93,7 +93,7 @@ Result<void> FillCheckPreview(AssetImportOptionPreview& preview) noexcept {
         }
     }
 
-    preview.table.title = Text::FromValue("Source File Grid Info");
+    preview.table.title = Invariant("Source File Grid Info");
     for (const StringView column : OptionsCheckColumns) {
         if (filled) {
             filled = preview.table.columns.TryPushBack(Text::FromValue(column));
@@ -131,8 +131,8 @@ bool AssetBrowserView::CheckImportOptions(const PanelSelfCheckContext& context) 
     question.options = &preview;
     question.singlePath = OptionsCheckSinglePath;
     question.sequencePath = OptionsCheckSequencePath;
-    question.singleHeading = Text::FromValue("Import static volume");
-    question.sequenceHeading = Text::FromValue("Import volume animation");
+    question.singleHeading = Invariant("Import static volume");
+    question.sequenceHeading = Invariant("Import volume animation");
     question.fileCount = OptionsCheckFileCount;
     question.canSequence = true;
     question.sequence = true;

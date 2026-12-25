@@ -10,13 +10,13 @@
 #include <VdbCodec/VdbFile.h>
 
 // VDB 파일의 grid 성분에 이름을 붙이고, 옵션이 가리키는 성분을 텍스처 속성의 칸에
-// 잇는다(Docs/Design/ Renderer 48.11절 5).
+// 잇는다(Docs/Design/Renderer 48.11절 5).
 namespace rocks::vdb_import {
 
 // 속성 하나의 성분 칸 수와 두 속성의 칸 수다(칸 번호 = 속성 × 4 + 성분).
 inline constexpr usize ComponentSlots = 4;
 inline constexpr usize SlotCount = usize(graphics::SparseVolumeAttributeCount) * ComponentSlots;
-inline constexpr usize NoSource = ~usize{0};
+inline constexpr usize NoSource = IndexNone;
 // 칸 번호의 옵션 경로다.
 inline constexpr StringView SlotOptionNames[SlotCount] = {
     "attributesA.x", "attributesA.y", "attributesA.z", "attributesA.w",

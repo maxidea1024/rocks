@@ -1,6 +1,7 @@
 #include "../../../Developer/AssetDatabase/Tests/AssetImportSequenceTestSupport.h"
 #include "AssetBrowserActionsTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <TestSupport/Test.h>
 
 // 임포트 창 흐름 시험이다(Docs/Design/RocksStrata 23.10절 9): 끌어 놓은 시퀀스 파일 묶기와 이름, 창

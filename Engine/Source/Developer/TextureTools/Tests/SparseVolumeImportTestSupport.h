@@ -6,7 +6,6 @@
 #include "VdbTestWriter.h"
 
 #include <AssetDatabase/AssetReimportObserver.h>
-#include <AssetCooker/AssetCooker.module.generated.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -51,16 +50,18 @@ public:
     usize writes = 0;
 };
 
+// 장면이 쓰는 에셋 쿠커 모듈의 타입을 등록한다.
+bool RegisterSceneTypes(ModuleRegistration& registration) noexcept;
+
 struct ImportScene {
     explicit ImportScene(const char* tag) noexcept
         : types(allocator), registration(types, allocator), names(allocator), root(tag),
           layout(allocator), files(allocator, Initialized(layout, root)), hooks(allocator, types),
           importers(allocator, types), tokens(allocator), clock(SceneStartTicks),
           diagnostics(allocator), result(allocator), warnings(allocator) {
-        ready = static_cast<bool>(generated::AssetCooker::RegisterModuleTypes(registration)) &&
-                static_cast<bool>(names.Initialize()) && root.made && files.Ready() &&
-                files.AddDirectory("Content") && files.AddDirectory("Config") &&
-                files.AddDirectory("SourceArt") &&
+        ready = RegisterSceneTypes(registration) && static_cast<bool>(names.Initialize()) &&
+                root.made && files.Ready() && files.AddDirectory("Content") &&
+                files.AddDirectory("Config") && files.AddDirectory("SourceArt") &&
                 static_cast<bool>(
                     RegisterSparseVolumeTextureImporters(&importerSet, importers, tokens)) &&
                 static_cast<bool>(lock.Acquire(layout, 0));
