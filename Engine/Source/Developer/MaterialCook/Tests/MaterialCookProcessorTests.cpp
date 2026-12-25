@@ -1135,6 +1135,7 @@ TEST(MaterialCook_ProcessorSettingsKeyFollowsNodes) {
 
     NuggetKeyWriter expected;
     expected.WriteU32(MaterialTranslationKeyLayoutVersion);
+    expected.WriteGuid(MaterialTranslationNuggetId.version);
     expected.WriteU32(material::MaterialTranslationRuleVersion);
     expected.WriteU32(MaterialCommonContractVersion);
     expected.WriteU32(material::MaterialConstantProgramVersion);
