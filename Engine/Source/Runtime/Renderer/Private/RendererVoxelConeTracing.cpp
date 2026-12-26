@@ -287,6 +287,20 @@ void RetireVoxelRadiance(VoxelConeTracingViewState& state, Array<RenderHandle>& 
 
 } // namespace
 
+bool MakeVoxelRowPose(const RenderScene& scene, uint32 row, const RenderMaterialTable* materials,
+                      VoxelRowPose& pose) noexcept {
+    if (row >= scene.RowCount() || !IsVoxelizedRow(scene, row)) {
+        return false;
+    }
+
+    pose.localToWorld = scene.LocalToWorld(row);
+    pose.bounds = VoxelRowBounds(scene, row);
+    pose.mesh = scene.Mesh(row);
+    FillVoxelRowKeys(scene, row, materials, pose);
+    pose.layer = VoxelRowLayer(scene, row);
+    return true;
+}
+
 void RendererGpu::ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept {
     for (UniquePtr<VoxelConeTracingViewState>& state : buffers.voxelViews) {
         RetireVoxelHandle(state->atlas, retired);
@@ -601,8 +615,8 @@ Result<void> RendererGpu::AddVoxelViewPasses(
     // 때만이다(36.7.3절 VC8c).
     state.rows.BeginFrame();
     const RenderMaterialTable* materialTable = materialVoxels ? &renderer_->Materials() : nullptr;
-    const bool materialsChanged =
-        materialTable != nullptr && materialTable->Revision() != state.seenMaterialRevision;
+    // 재질을 voxel화하지 않아도 본다: 셰이더 컴파일이 끝나면 그 section이 opacity에 들어온다.
+    const bool materialsChanged = renderer_->Materials().Revision() != state.seenMaterialRevision;
     state.seenMaterialRevision = renderer_->Materials().Revision();
     const uint32 trackedCount = math::Max(rowCount, state.rows.RowCount());
     usize occupant = 0;
@@ -616,19 +630,13 @@ Result<void> RendererGpu::AddVoxelViewPasses(
             continue;
         }
 
-        const VoxelOccupant& entry = state.occupants[occupant++];
-        if (state.rows.IsTracked(row) && !state.rows.MaterialPending(row) && !materialsChanged &&
-            scene.DirtyFrame(row) <= state.seenSceneFrame &&
-            scene.ShapeFrame(row) <= state.seenSceneFrame) {
+        ++occupant;
+        if (!state.rows.NeedsTrack(scene, row, state.seenSceneFrame, materialsChanged)) {
             continue;
         }
 
         VoxelRowPose pose;
-        pose.localToWorld = scene.LocalToWorld(row);
-        pose.bounds = entry.bounds;
-        pose.mesh = scene.Mesh(row);
-        FillVoxelRowKeys(scene, row, materialTable, pose);
-        pose.layer = entry.layer;
+        (void)MakeVoxelRowPose(scene, row, materialTable, pose);
         if (const RenderMesh* mesh = meshes.Find(pose.mesh); mesh != nullptr) {
             pose.local = mesh->bounds;
         }

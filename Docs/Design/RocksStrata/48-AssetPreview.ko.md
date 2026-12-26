@@ -6,7 +6,7 @@
 
 에셋 편집기(정적 메시·스킨 메시·머티리얼·Plume·Prefab)의 미리보기 viewport가 함께 쓰는 바탕의 기준이다. 미리보기 World와 빛·하늘·바닥, viewport 요소, 고친 에셋을 다시 보이는 길을 정한다. 썸네일(ST8b)도 이 장면을 쓴다. 텍스처 편집기 미리보기는 World가 없으므로 이 장에서는 그리는 길만 정하고(48.6절), 화면은 텍스처 편집기 스펙이 정한다.
 
-상태: 개정 8(2026-12-25 — 공용 미리보기 메시, 에셋 끌어 놓기, 조명 끌기의 화살표와 저장). 개정 7(2026-12-24 — 편집기별 처음 방향, 림 조명 자리). 개정 6(2026-12-23 — 처음 카메라 yaw 정정). 개정 4(2026-12-23 — 하늘 회전 기본값). 개정 1(2026-12-22 — 첫 판). 사용자 지시(2026-12-22 "매터리얼, 텍스쳐 에디터에서 미리보기가 아직 구현이 안되어 있음", "스테이틱 메시도 없고", "권장안대로 하시오").
+상태: 개정 12(2026-12-26 — 천을 돌리는 스킨 메시 미리보기의 Tick, STD304). 개정 8(2026-12-25 — 공용 미리보기 메시, 에셋 끌어 놓기, 조명 끌기의 화살표와 저장). 개정 7(2026-12-24 — 편집기별 처음 방향, 림 조명 자리). 개정 6(2026-12-23 — 처음 카메라 yaw 정정). 개정 4(2026-12-23 — 하늘 회전 기본값). 개정 1(2026-12-22 — 첫 판). 사용자 지시(2026-12-22 "매터리얼, 텍스쳐 에디터에서 미리보기가 아직 구현이 안되어 있음", "스테이틱 메시도 없고", "권장안대로 하시오").
 
 순서: AP1(엔진 콘텐츠) → AP2(장면·viewport) → 텍스처 편집기 → AP4(정적 메시) → AP5(머티리얼) → AP3(저장 전 편집본). AP3의 "저장하면 다시 보이기"는 AP4보다 먼저 한다(48.5절).
 
@@ -45,7 +45,7 @@
 
 - **STD302 자리와 소유.** 미리보기 장면 `EditorPreviewScene`과 그 viewport 패널 `EditorPreviewViewport`는 `EditorViewport` 모듈에 둔다(MeshEditor MXR4). 창마다 장면 하나를 갖는다. 편집 레벨의 World와 섞지 않는다.
 - **STD303 World 재료는 셸이 준다.** 셸이 `PreviewWorldHost`를 host 서비스로 내준다. 편집기는 형 등록부·이름 pool·태그·바깥 subsystem 표를 모르고 `host.MakeWorld(name)`만 부른다. 렌더 재료가 서지 않았으면 만들지 않고 `NotReady`이며, viewport는 막힌 까닭을 글로 보인다.
-- **STD304 World 종류와 시간.** `WorldKind::Preview`, `BeginPlay`를 부르지 않는다. 프레임마다 `UpdateEditorFrame`으로 시간과 렌더 상태만 진행한다. 움직임을 틀어야 하는 편집기(스킨 메시·Plume)는 자기 컴포넌트를 직접 진행한다.
+- **STD304 World 종류와 시간.** `WorldKind::Preview`, `BeginPlay`를 부르지 않는다. 프레임마다 `UpdateEditorFrame`으로 시간과 렌더 상태만 진행한다. 움직임을 틀어야 하는 편집기는 자기 컴포넌트를 직접 진행하거나, 컴포넌트의 Tick 순서가 필요하면(스킨 메시의 천) `EditorPreviewScene::SetTicking`으로 World를 시작해 Tick한다([MeshEditor 15.5절](../MeshEditor/15-MX7ClothPreview.ko.md)).
 - **STD305 하늘·바닥은 우리 콘텐츠다.** 하늘은 스튜디오 조명 그림을 스크립트로 만든다(HDR, 위·아래로 부드럽게 바뀌는 회색 바탕과 큰 면광원 셋). 사진 HDRI보다 물체 색을 물들이지 않고 반사에 면광원이 또렷하다. 외부 자료를 쓰지 않으므로 라이선스가 걸리지 않는다. 바닥은 격자 텍스처다. 셰이더로 선을 긋지 않고 mip이 있는 텍스처를 써서 멀리서 어른거리지 않는다.
 - **STD306 빛 값.** 48.1절 기본 프로필 값을 그대로 쓴다. 하늘 그림이 다르므로 sky light 세기만 화면으로 맞춰 AP1에서 확정한다. 회색 18% 구의 밝기가 레벨 viewport 기본 조명과 비슷한 것을 기준으로 삼는다.
 - **STD307 저장 전 변경도 보인다.** UE처럼 고친 값이 저장 전에 미리보기와 레벨 viewport에 함께 보인다. 에셋마다 미리보기용 객체를 따로 만들지 않고, 에셋 원천이 저장된 파일 대신 편집본을 쿠킹하게 한다(48.5절). 메시·텍스처·머티리얼·스킨 메시가 한 길을 쓴다. MeshEditor MXR3의 답이다.
@@ -77,7 +77,7 @@
    - `ApplyProfile(profile)`, `SetSkyRotation(degrees)`, `SetLightDirection(pitch, yaw)`, `SetEnvironmentVisible`, `SetFloorVisible`. 하늘 회전은 하늘 메시와 sky light의 cube 각을 함께 돌린다.
    - `UpdateFrame(seconds)`: host의 프레임 갱신이다. 장면이 `Create`에서 등록하고 소멸자에서 뺀다. 편집기가 부르지 않는다.
 4. **`EditorPreviewViewport`.** `EditorViewportView`와 등록 토큰, 안내 글을 묶은 요소다.
-   - `SetTargetBounds(delegate)`·`RequestFrame()`: 편집기가 대상 경계를 답하는 함수를 준다. 로드 전에는 빈 값이다. 크기가 정해지고 경계가 나오는 첫 장면 프레임에 바닥과 카메라를 한 번 맞춘다(시간으로 기다리지 않는다).
+   - `SetTargetBounds(delegate)`·`RequestFrame()`: 편집기가 대상 경계를 답하는 함수를 준다. 로드 전에는 빈 값이다. 크기가 정해지고 경계가 나오는 첫 장면 프레임에 바닥과 카메라를 한 번 맞춘다(시간으로 기다리지 않는다). 움직이는 대상은 `SetStageBounds`로 바닥과 하늘을 맞출 경계를 따로 준다(천이 도는 스킨 메시).
    - 재료: `EditorPreviewViewportArgs`(scenes·views·commands·menus)다. `SetScene(scene)`이 view 등록 토큰을 걸고 `SetScene(nullptr)`이 놓는다. 장면은 viewport보다 오래 산다.
    - 처음 방향은 UE 썸네일 궤도 기본값(Pitch −11.25°, Yaw −157.5°)이다. 궤도 yaw는 물체를 돌리는 각이므로 카메라 yaw는 `90 − (−157.5)` = −112.5°다. 편집기는 `EditorPreviewViewportArgs::initialPitch`·`initialYaw`로 자기 값을 준다. 머티리얼 편집기는 −15°·−90°다(UE `SMaterialEditorViewport.cpp`). 에셋마다 저장하는 궤도 값은 ST8b가 더한다.
    - 키: 레벨 viewport와 같은 카메라 조작, F(대상 맞추기).
@@ -145,7 +145,7 @@ ShaderBall 도형은 직접 만든 메시가 있어야 하므로 AP5 뒤로 둔�
 
 1. 하늘 그림이 다르다(STD305). 빛의 방향·색·노출은 같다. 하늘 회전 기본값은 0°다. UE의 109.389°는 UE 그림에 맞춘 값이고, 우리 그림은 0°에서 주 조명(key)이 directional이 오는 쪽(yaw 112.5°)에 있다. 109.389°를 쓰면 주 조명이 기본 카메라 정면(yaw 202.5°)에 와서 화면을 하얗게 덮고 그림자 방향과도 어긋난다. 림 조명은 yaw 320°에 둔다. 처음 카메라가 보는 쪽(247.5°, 머티리얼 270°)에 두면 물체 바로 뒤에서 빛나 색이 바래 보인다.
 2. 저장 전 변경이 메모리 객체 공유가 아니라 편집본 쿠킹으로 보인다. 쿠킹 시간만큼 늦고, 그동안 옛 모습을 보인다.
-3. 미리보기 World는 `BeginPlay`하지 않는다(UE도 편집 미리보기는 같다). 움직임은 편집기가 진행한다.
+3. 미리보기 World는 `BeginPlay`하지 않는다(UE도 편집 미리보기는 같다). 움직임은 편집기가 진행한다. 예외는 천을 돌리는 스킨 메시 미리보기다(STD304).
 
 4. 프로필의 Sky Light Intensity는 빛에만 적용되고 배경 그림의 밝기는 0.88에 머문다. UE는 둘을 함께 바꾼다. 컴포넌트마다 머티리얼 파라미터를 바꾸는 길이 생기면 맞춘다.
 5. 조명 끌기는 놓을 때 한 번 저장하고 실행 취소 하나("Change Preview Lighting")로 되돌린다. 실행 취소는 Preview Scene Settings 탭과 Editor Preferences의 기록에 있다. 둘 다 닫혀 있어도 기록이 남게 모듈이 설정 편집 창구를 처음 저장할 때부터 쥔다(`PreviewProfileStore`). 저장한 값이 설정에 나타나지 않으면 Warning을 남긴다. 돌리지 않은 각은 프로필에 범위 밖의 값이 적혀 있어도 쓰지 않는다. UE는 끄는 동안 메모리의 프로필을 바로 고치고 디스크에는 설정을 저장할 때 쓴다.
@@ -188,6 +188,7 @@ ShaderBall 도형은 직접 만든 메시가 있어야 하므로 AP5 뒤로 둔�
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 13 | 2026-12-26 | STD304: 천을 돌리는 스킨 메시 미리보기는 World를 시작해 Tick한다(`EditorPreviewScene::SetTicking` — MeshEditor MX7d). `EditorPreviewMesh::Update`는 World의 프레임 번호로 skinning을 고친다 |
 | 12 | 2026-12-26 | Realtime이 꺼진 미리보기도 후처리를 켜고 끄면 다시 그림(37장 STD358). self-test는 Realtime을 끄고 견줌 |
 | 11 | 2026-12-25 | `SetReplacement`: 3D 화면 자리에 편집기의 다른 화면(MaterialEditor ME6e 요청) |
 | 10 | 2026-12-25 | ME6c 리뷰 반영: 켜고 끄기는 프로필의 그 값만 바꿈, 적용 실패 때 돌지 않음, 프로필 수 바뀜, 하늘빛 갱신 간격, Realtime 꺼짐에서도 프레임 유지, 화면 공간 반사 끄기, UE 기본 프로필 셋과의 차이(48.9절 8) |

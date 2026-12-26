@@ -310,6 +310,7 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
         spec.slots = mesh.slots_.View();
         spec.sockets = mesh.sockets_.View();
         spec.skinWeightProfiles = mesh.profiles_.View();
+        spec.curves = mesh.curves_.Link();
         spec.clothing = mesh.clothSpecs_.View();
         spec.replaceSettingsOnReimport = true;
     }
@@ -319,8 +320,8 @@ ExchangeSkeletalMesh::ExchangeSkeletalMesh(Allocator& allocator) noexcept
     : allocator_(&allocator), translated_(allocator), translatedData_(allocator),
       meshes_(allocator), lodParts_(allocator), lods_(allocator), materialMaps_(allocator),
       boneNames_(allocator), bones_(allocator), slots_(allocator), sockets_(allocator),
-      profiles_(allocator), cloths_(allocator), clothSpecs_(allocator), clothBindings_(allocator),
-      warnings_(allocator) {
+      profiles_(allocator), curves_(allocator), cloths_(allocator), clothSpecs_(allocator),
+      clothBindings_(allocator), warnings_(allocator) {
 }
 
 const MeshSource* ExchangeSkeletalMesh::LodSource(usize lod) const noexcept {
@@ -400,6 +401,26 @@ Result<void> ExchangeSkeletalMesh::Build(const ExchangeSkeletalMeshInput& input,
     }
 
     if (auto done = builder.ReadAssetSettings(); !done) {
+        return done;
+    }
+
+    // MX9g3 전 플러그인의 묶음에는 data.curves가 없다. 그때 커브 메타데이터가 있으면 알린다.
+    const JsonValue curves = Member(input.asset->data, "curves");
+    if (auto done = builder.ReadCurves(curves, curves_); !done) {
+        return done;
+    }
+
+    if (auto done =
+            builder.CheckAssetUserData(input.asset->settings, "AssetUserData", curves.IsValid(),
+                                       static_cast<uint64>(SettingRow::AssetUserData));
+        !done) {
+        return done;
+    }
+
+    if (auto done = builder.CheckAssetUserData(
+            input.asset->settings, "AssetUserDataEditorOnly", curves.IsValid(),
+            static_cast<uint64>(SettingRow::AssetUserDataEditorOnly));
+        !done) {
         return done;
     }
 

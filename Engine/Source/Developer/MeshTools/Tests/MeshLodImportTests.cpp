@@ -9,6 +9,7 @@
 #include <MeshTools/Clothing/ClothingEditing.h>
 #include <MeshTools/Import/MeshFileReaderRegistry.h>
 #include <MeshTools/Import/MeshLodImport.h>
+#include <MeshTools/Import/SkeletalContentImport.h>
 #include <MeshTools/Import/SkeletalMeshLodImport.h>
 #include <MeshTools/MeshSectionEditing.h>
 #include <TestSupport/Test.h>
@@ -202,6 +203,45 @@ TEST(MeshLodImport_SkeletalLodStopsReducing) {
     }));
 }
 
+// 새 원본으로 옮긴 morph target의 파일 기록만 남는다(Docs/Design/MeshEditor 17.10절 MX9f3 4). LOD
+// 임포트와 형상만 바꾸기가 같다.
+TEST(MeshLodImport_KeepsCarriedMorphFiles) {
+    LodScene<SkeletalMesh> scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Edit([&](SkeletalMesh& mesh, const MeshLodImportContext& context) noexcept {
+        REQUIRE(ChainBones(scene.names, SceneBones, mesh.bones));
+        MeshSource quad(scene.allocator);
+        REQUIRE(mesh_source_test::BuildQuad(quad) && RigidWeights(quad, 1) != MeshNoAttribute);
+        const Name smile = scene.Intern("Smile");
+        for (uint32 index = 0; index < 2; ++index) {
+            SkeletalMeshSourceLod lod(scene.allocator);
+            lod.hasSource = true;
+            for (const Name name : {smile, scene.Intern("Blink")}) {
+                SkeletalMeshMorphFile file(scene.allocator);
+                file.morph = name;
+                REQUIRE(lod.morphFiles.TryPushBack(Move(file)));
+            }
+
+            REQUIRE(mesh.sourceLods.TryPushBack(Move(lod)));
+        }
+
+        const StringView groups[] = {"A"};
+        Array<uint32> unbound(scene.allocator);
+        for (uint32 lod = 0; lod < 2; ++lod) {
+            MeshLodImportInput input = scene.Input(quad, groups, {});
+            input.keptMorphs = Span<const Name>(&smile, 1);
+            REQUIRE(lod == 0 ? ImportSkeletalGeometry(mesh, context, Move(input), unbound)
+                             : ImportSkeletalMeshLod(mesh, context, lod, Move(input), unbound));
+            const auto& files = mesh.sourceLods[lod].morphFiles;
+            CHECK(files.Size() == 1u && files[0].morph == smile);
+        }
+
+        // 옮긴 것을 말하지 않으면 모두 지운다.
+        REQUIRE(ImportSkeletalMeshLod(mesh, context, 1, scene.Input(quad, groups, {}), unbound));
+        CHECK(mesh.sourceLods[1].morphFiles.IsEmpty());
+    }));
+}
+
 // 거부: LOD 0·끝을 넘는 번호·LOD 수 상한. 메시는 그대로다.
 TEST(MeshLodImport_RejectsLodNumbers) {
     LodScene<StaticMesh> scene;
@@ -273,6 +313,9 @@ TEST(MeshLodImport_ChecksAndRemapsBones) {
         CHECK(!prepare(partial) && problem.issue == SkeletalLodIssue::SocketBone &&
               problem.bone == scene.Intern("bc") && problem.found == scene.Intern("Grip"));
         CHECK(quad.Influences(weights, 0)[0].boneIndex == 1);
+        // 스켈레톤의 가상 본에 붙은 소켓은 막지 않는다.
+        mesh.sockets[0].boneName = scene.Intern("VB bc");
+        CHECK(prepare(partial));
         mesh.sockets.Clear();
 
         // 이름 비교는 대소문자를 가리지 않는다. 파일 1번 본이 메시 1번이 되게 뿌리만 앞에 둔다.

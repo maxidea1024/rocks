@@ -4,7 +4,7 @@
 
 #include "MeshDetailsLayout.h"
 
-#include "Clothing/ClothNotice.h"
+#include "MeshNotice.h"
 #include "EditorMeshLog.h"
 #include "MeshFileImport.h"
 
@@ -281,10 +281,10 @@ void MeshDetailsLayout::SetSectionCloth(uint32 lod, uint32 section, uint32 cloth
                  MeshNameForLog(names, shape_.cloths[cloth].name, logged), clothLod, section, lod,
                  ErrorCodeName(request.error));
     if (request.problem == BindProblem::LodMissing) {
-        ShowClothNotice(allocator_, window_,
-                        ClothLodMissingText.Format({{"Name", name}, {"ClothLod", clothLod}}));
+        ShowMeshNotice(allocator_, window_,
+                       ClothLodMissingText.Format({{"Name", name}, {"ClothLod", clothLod}}));
     } else if (request.problem == BindProblem::LodMapped) {
-        ShowClothNotice(
+        ShowMeshNotice(
             allocator_, window_,
             ClothLodMappedText.Format(
                 {{"Name", name}, {"ClothLod", clothLod}, {"MeshLod", request.mappedLod}}));

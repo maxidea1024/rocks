@@ -6,6 +6,12 @@
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 
+namespace rocks {
+
+struct PackageFingerprint;
+
+} // namespace rocks
+
 namespace rocks::editor {
 
 // ShellUnsavedEdits가 셸에 묻고 시키는 것이다(Docs/Design/RocksStrata 50.3절). 실제 구현은
@@ -18,6 +24,10 @@ public:
     virtual bool IsEditing() const noexcept = 0;
     // 앞서 알린 바뀜이 아직 화면에 다 나오지 않았는가다(쿠킹·로드·셰이더 대기).
     virtual bool IsUpdating() const noexcept = 0;
+    // 저장된 파일이 fingerprint인 asset을 viewport에 이미 알렸는가다. 저장한 직후와 알리기에 실패한
+    // 동안은 거짓이다.
+    virtual bool HasShownSaved(AssetId asset,
+                               const PackageFingerprint& fingerprint) const noexcept = 0;
     // asset을 쓰기 전에 맞춘다(저장 전 hook — 머티리얼의 텍스처 참조 목록처럼 저장할 때 맞추는 값).
     // 의존 패키지를 열 수 있으므로 앞서 얻은 패키지 정보 참조는 무효가 된다.
     virtual Result<void> PrepareCopy(AssetId asset) noexcept = 0;

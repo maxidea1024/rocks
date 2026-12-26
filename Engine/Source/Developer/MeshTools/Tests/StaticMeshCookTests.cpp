@@ -12,6 +12,7 @@
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/PackageLoad.h>
 #include <AssetRuntime/PackageReader.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
@@ -1097,6 +1098,64 @@ constexpr double ComplexLod0Scale = 2.0;
 constexpr double ComplexLod1Scale = 4.0;
 
 } // namespace
+
+// 빈 메시(원본 LOD 0개 — 5.5.2절 5): 쿠킹 LOD 없이 성공하고 EmptyMesh 경고 하나다. 단순 충돌은
+// 그대로 쿠킹한다. 적중도 같은 byte·같은 경고이고, LOD가 생기면 키가 바뀐다. 다른 메시의 complex
+// 충돌 원천으로는 쓸 수 없다(InvalidSource, related = 빈 메시).
+TEST(StaticMeshCook_EmptyMesh) {
+    CookScene scene;
+    REQUIRE(scene.ready);
+    StaticMeshCookProcessor processor;
+    REQUIRE(scene.Make(23, 0));
+    // LOD가 없으면 라이트맵 설정을 조정하지 않는다(경고가 하나로 남는다).
+    constexpr int32 LightmapChannel = 3;
+    REQUIRE(scene.Edit([&](StaticMesh& value) noexcept {
+        value.lightMapCoordinateIndex = LightmapChannel;
+        return true;
+    }));
+    const Vec3d corners[] = {Vec3d(-10.0, -10.0, -10.0), Vec3d(10.0, -10.0, -10.0),
+                             Vec3d(0.0, 10.0, -10.0), Vec3d(0.0, 0.0, 10.0)};
+    REQUIRE(scene.AddConvex(Span<const Vec3d>(corners, 4), Transform::Identity()));
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    const StaticMesh* mesh = CookAndLoad(scene, processor, out, loaded);
+    REQUIRE(mesh != nullptr);
+    CHECK(processor.Builds() == 0 && mesh->renderData.lods.IsEmpty());
+    CHECK(mesh->renderData.box.min == Vec3d::Zero() && mesh->renderData.box.max == Vec3d::Zero());
+    CHECK(mesh->renderData.sphereRadius == 0.0);
+    CHECK(mesh->lightMapCoordinateIndex == LightmapChannel);
+    CHECK(out.warnings.Size() == 1 && CountWarnings(out, AssetDiagnosticCode::EmptyMesh) == 1);
+    REQUIRE(mesh->cookedCollision.IsPresent() && mesh->cookedCollision.convexes.Size() == 1);
+    CHECK(!mesh->cookedCollision.convexes[0].IsEmpty() &&
+          mesh->cookedCollision.triangles.IsEmpty());
+
+    NuggetScene nuggets(scene.allocator, "static-mesh-cook-empty");
+    REQUIRE(nuggets.ready);
+    CookOut miss(scene.allocator);
+    REQUIRE(scene.Cook(processor, miss, nuggets.cache.Get()));
+    const ContentHash emptyKey = processor.LastNuggetKey();
+    for (const bool verify : {false, true}) {
+        CookOut hit(scene.allocator);
+        REQUIRE(scene.Cook(processor, hit, nuggets.cache.Get(), verify));
+        CHECK(SameBytes(hit.sink.Bytes(), miss.sink.Bytes()));
+        CHECK(hit.warnings.Size() == 1 && CountWarnings(hit, AssetDiagnosticCode::EmptyMesh) == 1);
+    }
+
+    CHECK(processor.LastNuggetKey() == emptyKey);
+    REQUIRE(scene.Make(23, 1));
+    CookOut filled(scene.allocator);
+    REQUIRE(scene.Cook(processor, filled, nuggets.cache.Get()));
+    CHECK(processor.LastNuggetKey() != emptyKey);
+    CHECK(CountWarnings(filled, AssetDiagnosticCode::EmptyMesh) == 0);
+
+    REQUIRE(scene.MakeOther(24, Span<const double>{}));
+    REQUIRE(scene.SetComplex(scene.otherMesh));
+    SceneDependencies dependencies(scene);
+    CookOut complex(scene.allocator);
+    CHECK(!scene.Cook(processor, complex, nullptr, false, &dependencies));
+    CHECK(complex.failure.code == AssetDiagnosticCode::InvalidSource &&
+          complex.failure.related == scene.otherAsset);
+}
 
 // PhysicsModule 7.1.30절 PH6e5a(UE ComplexCollisionMesh): 다른 패키지 메시를 가리키면 쿠킹 삼각형은
 // 그 메시 충돌 LOD의 삼각형이다(buildScale 2 — 이 메시 LOD가 아니다). 대상의 lodForCollision을

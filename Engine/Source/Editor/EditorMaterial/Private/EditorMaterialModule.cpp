@@ -5,11 +5,13 @@
 
 #include "EditorMaterialLog.h"
 #include "MaterialEditorRegistration.h"
+#include "MaterialParameterEdits.h"
 #include "MaterialReferenceCell.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorMaterial/EditorMaterialModuleApi.h>
 #include <EditorMaterial/MaterialEditorSettings.generated.h>
 #include <EditorShellApi/EditorShell.h>
 #include <EditorViewport/EditorViewportModuleApi.h>
@@ -26,14 +28,20 @@ namespace {
 // 머티리얼 편집기 모듈 객체다(Docs/Design/MaterialEditor 5.8절 ME1c): Startup이 셸에 Material
 // 종류·머티리얼 편집기·저장 전 참조 맞춤을 올리고 Shutdown이 놓는다(셸이 살아 있으면 편집기 그래프
 // 세션도 닫는다). 셸 뒤에 싣는 에디터 기능 모듈이다(Inspector·GraphView 뒤 — StrataFeatureModules).
-class EditorMaterialModule final : public ModuleImplementation {
+class EditorMaterialModule final : public EditorMaterialModuleApi {
 public:
     // 머티리얼 편집기 사용자 설정(Editor branch MaterialEditor 절)을 등록한다.
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
         return context.RegisterSettings<MaterialEditorSettings>();
     }
 
-    EditorMaterialModule() noexcept : registration_(allocator_) {
+    EditorMaterialModule() noexcept
+        : registration_(allocator_),
+          parameters_(allocator_,
+                      {.graphs = Delegate<GraphEditing*()>::CreateLambda(
+                           [this]() noexcept { return registration_.Graphs(); }),
+                       .nodeTypes = Delegate<Result<nodegraph::NodeTypeRegistry*>()>::CreateLambda(
+                           [this]() noexcept { return registration_.NodeTypes(); })}) {
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
@@ -95,6 +103,10 @@ public:
         ReleaseCell();
     }
 
+    MaterialParameterEditor& ParameterEditor() noexcept override {
+        return parameters_;
+    }
+
 private:
     // Editor Preferences의 Material Editor 절을 연다. 설정 화면 모듈은 이 모듈 뒤에 실릴 수 있어
     // 누를 때 찾는다.
@@ -123,6 +135,7 @@ private:
     MaterialSettingsOpener openSettings_{};
     InspectorModuleApi* inspector_ = nullptr;
     MaterialEditorRegistration registration_;
+    MaterialParameterEdits parameters_;
 };
 
 } // namespace

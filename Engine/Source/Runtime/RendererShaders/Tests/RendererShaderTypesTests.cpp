@@ -163,10 +163,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Radia 간접광 볼륨 CS 다섯(37.5p절 RD9a)이 더해졌다.
     // Polyte culling CS 다섯(Polyte 5.4.3절 PY5)과 래스터 타입 다섯(5.5절 PY6a)이 더해졌다.
     // Polyte 셰이딩 준비 타입 다섯(6.2.2절 PY7b)과 Overdraw·Fallback 타입 넷(6.5절 PY10b)이
-    // 더해졌다.
+    // 더해졌다. 단순 요소 묶음의 깊이 pass PS(39.5f절)가 더해졌다.
     // 광선 축 미리 흐림 PS와 voxel AO 키우기 CS(36.7.6절 VC8d)가 더해졌다.
     // 지형 voxel화 CS(머티리얼 — 45.2.12절 TNR1d3c)가 더해졌다.
-    REQUIRE(types.Size() == 450);
+    REQUIRE(types.Size() == 451);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -738,8 +738,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 볼륨 안개 CS 셋(40.5b절 VF2 — 모든 경로)이다.
         constexpr usize VolumetricFogTypeCount = 4;
         // 단순 요소 VS 하나, PS 퍼뮤테이션 여섯(출력 부호화 둘·hit proxy 하나 × sprite — 39.5a절
-        // RS13a·39.5c절 RS13c·49.8절 SP-RN2c), 합성 PS 퍼뮤테이션 둘(sprite — 모든 경로)이다.
-        constexpr usize SimpleElementTypeCount = 9;
+        // RS13a·39.5c절 RS13c·49.8절 SP-RN2c), 합성 PS 퍼뮤테이션 넷(sprite × 그룹
+        // 깊이)과 그룹 깊이 pass의 빈 PS 하나(39.5f절, 모든 경로)다.
+        constexpr usize SimpleElementTypeCount = 12;
         // 그림자 캐시 복사 PS 하나(43.5c절 BW3a — 모든 경로)다.
         constexpr usize ShadowCacheCopyTypeCount = 1;
         // 광선 축 PS 다섯(40.5g절 LS1b — 모든 경로)과 미리 흐림 PS 하나다.

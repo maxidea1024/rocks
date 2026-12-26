@@ -66,6 +66,9 @@ struct RenderIndexBufferDesc {
 struct RenderMeshSection {
     uint32 firstIndex = 0;
     uint32 indexCount = 0;
+    // 어떤 pass도 그리지 않는 섹션이다(쿠킹 MeshRenderSection::disabled — UE
+    // FSkelMeshRenderSection::bDisabled). 섹션 번호와 머티리얼 자리는 그대로 있다.
+    bool disabled = false;
 };
 
 // 삼각형 묶음 하나의 삼각형 수다(section의 마지막 묶음만 적을 수 있다 — Renderer 36.7.2절 VC8b).

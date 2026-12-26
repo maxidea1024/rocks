@@ -93,6 +93,7 @@
 - **`Window::DpiScale()`(유효 DPI / 96).**
   - `WindowDesc` 크기는 96 DPI 논리 크기다. 생성은 `AdjustWindowRectExForDpi`로 한다. 위치를 모르는 생성(`CW_USEDEFAULT`)은 숨긴 채 만들고 `GetDpiForWindow`로 크기를 다시 맞춘 뒤 보인다. `WindowDesc::centerInWorkArea`(26.2절 — 외부 작업 2026-11-30, UiDemo가 켬)면 OS가 고른 모니터 작업 영역 가운데에 창 전체를 놓고 작업 영역보다 크면 그 축만 줄인다(`useDesktopPosition`이 우선, `GetMonitorInfoW`·`SetWindowPos` 실패는 생성 실패). `GetDpiForWindow`가 0이면 96으로 본다. 다른 플랫폼은 무시한다.
   - `desktopPosition`은 물리 픽셀이다. 떠 있는 탭 창 크기는 원래 창 배율로 논리 크기로 바꾼다.
+  - 창 자리를 저장하는 쪽은 `Window::RestoredPlacement()`를 쓴다. 최대화·최소화·전체 화면이어도 복원했을 때의 client 자리(물리 픽셀)와 크기(논리 크기)를 준다(UE `GetRestoredDimensions`). 그 자리에 다시 여는 창은 `WindowDesc::requireOnScreen`을 켠다. 화면 밖 자리면 `centerOnOwner`·`centerInWorkArea`로 놓는다(33.25절).
 - **`WM_DPICHANGED`(크기·이동 modal 루프 안 포함).** backend가 배율을 먼저 바꾸고, OS가 제안한 사각형으로 `SetWindowPos`한다(UE WindowsApplication.cpp 4001–4021행). 그 `WM_SIZE`는 live resize로 새 배율로 그린다. `ConsumeDpiChange(float&)`는 글꼴 cache 비우기 같은 부수 처리용이다.
 - **UI 좌표 모델: 루트 변환으로 배율을 준다(UE 창 루트 변환 `AppScale × DPI`와 같다).**
   - 호스트는 `PrepareLayout(Geometry::Root(viewport / s, Scale(s)), s)`로 그린다. s = `DpiScale × 앱 배율`이고, 매 Render에서 읽는다(live resize 포함).

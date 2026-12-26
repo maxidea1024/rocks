@@ -1,5 +1,6 @@
 #include <Renderer/VoxelRowTracker.h>
 
+#include <Renderer/RenderScene.h>
 #include <Renderer/VoxelRowMotion.h>
 
 namespace rocks::render {
@@ -22,6 +23,12 @@ void VoxelRowTracker::Reset() noexcept {
     rows_.Clear();
     anchors_.Clear();
     freeAnchors_.Clear();
+}
+
+bool VoxelRowTracker::NeedsTrack(const RenderScene& scene, uint32 row, uint64 seenSceneFrame,
+                                 bool materialsChanged) const noexcept {
+    return materialsChanged || !IsTracked(row) || MaterialPending(row) ||
+           scene.DirtyFrame(row) > seenSceneFrame || scene.ShapeFrame(row) > seenSceneFrame;
 }
 
 void VoxelRowTracker::MarkAll(const Row& row, VoxelClipmap& clipmap) const noexcept {

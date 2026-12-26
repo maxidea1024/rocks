@@ -23,6 +23,9 @@
 //   }
 namespace rocks::render {
 
+class RenderMaterialTable;
+class RenderScene;
+
 // 이만큼(그 단계 voxel에 대한 비) 넘게 움직이면 다시 만든다.
 inline constexpr double VoxelRowMoveThreshold = 0.25;
 // 머티리얼 값이 프레임마다 바뀌는 행을 다시 만드는 간격(프레임)이다.
@@ -48,6 +51,14 @@ struct VoxelRowPose {
     uint64 materialKey = 0;
     VoxelLayer layer = VoxelLayer::Static;
 };
+
+// 장면 행의 지금 상태를 pose에 적는다. local 상자는 메시를 아는 쪽이 따로 적는다. materials가
+// 있으면 재질도 voxel화하는 것으로 보고 그리는 머티리얼을 sectionKey와 materialKey에 더한다.
+// voxel화하지 않는 행(없음, 숨김, 모든 섹션을 숨김, 간접 조명에 기여하지 않음)이면 거짓이고 pose를
+// 바꾸지 않는다.
+ROCKS_RENDERER_API bool MakeVoxelRowPose(const RenderScene& scene, uint32 row,
+                                         const RenderMaterialTable* materials,
+                                         VoxelRowPose& pose) noexcept;
 
 class ROCKS_RENDERER_API VoxelRowTracker {
 public:
@@ -75,6 +86,14 @@ public:
     bool MaterialPending(uint32 row) const noexcept {
         return row < rows_.Size() && rows_[row].materialPending;
     }
+
+    // voxel화하는 행을 Track해야 하는가다. 거짓이면 seenSceneFrame 뒤로 바뀐 것이 없다.
+    // seenSceneFrame은 지난번에 본 RenderScene::LastFrame이고, materialsChanged는 그 뒤
+    // RenderMaterialTable::Revision이 바뀌었는가다. 섹션 숨김과 머티리얼 배정은 ShapeFrame을
+    // 올린다. 머티리얼 자신의 상태(컴파일이 끝남, 블렌드 바뀜)는 행의 프레임을 올리지 않을 수 있어
+    // materialsChanged로만 안다.
+    bool NeedsTrack(const RenderScene& scene, uint32 row, uint64 seenSceneFrame,
+                    bool materialsChanged) const noexcept;
 
     // 행의 지금 상태를 지난 상태와 비교해 바뀐 만큼 clipmap 페이지를 dirty로 둔다. pose가 null이면
     // 이제 voxel화하지 않는 행이다. 오류: 할당 실패(행 상태는 그대로다 — 다음 프레임에 다시 본다).

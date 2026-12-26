@@ -65,7 +65,7 @@ public:
     // World를 잊는다. 액터는 World와 함께 사라진다.
     void Forget() noexcept;
 
-    // LOD를 고르고 스킨 메시의 자세를 맞춘다. 미리보기 World는 Tick하지 않으므로 프레임마다
+    // LOD를 고르고 스킨 메시의 자세를 맞춘다. World를 Tick하든 하지 않든 프레임마다
     // 부른다. forcedLodModel은 0이면 자동, n + 1이면 LOD n이다(UE ForcedLodModel). 오류: 메시가
     // 없으면 NotReady, 음수면 InvalidArgument, skinning 할당 실패.
     Result<void> Update(int32 forcedLodModel) noexcept;
@@ -94,8 +94,6 @@ private:
     EditorPreviewMeshKind kind_ = EditorPreviewMeshKind::Static;
     ObjectHandle actor_{};
     ObjectHandle component_{};
-    // World가 Tick하지 않으므로 skinning 갱신 번호를 스스로 센다.
-    uint64 skinningFrame_ = 0;
 };
 
 } // namespace rocks::editor

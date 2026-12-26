@@ -375,6 +375,7 @@
 
 - 모음 CS가 읽는 "GPU Scene 행 → id" 버퍼에 지형 행도 채운다. 지형 행의 index에는 `EditorPickTerrainMarker`(bit 31)를 더한다. 셰이더는 그대로이고 형식 번호만 오른다.
 - 해석은 요소 generation을 먼저 본다. 요소가 아니고 index의 bit 31이 서 있으면 지형이다.
+- 지금 형식은 4다. 메시 섹션 번호 texel이 더해졌고, 지형 항목에서는 0이다(49.10절 5).
 - `EditorPickResult::terrains`(`Array<RenderTerrainId>`)를 더한다. 규칙은 `elements`와 같다: 점은 `instances`와 같은 칸 수의 지도(비었으면 지형 없음), 사각형은 중복 없는 집합이다. 한 칸에 둘 이상이 차 있으면 `EncodeEditorPickResult`가 거부한다.
 
 **항목.** `AppendTerrainEditorBatches`가 보이는 지형 행마다 `InstanceBatch` 하나를 만든다(`terrainRow`·LOD·LOD 블록). 머티리얼은 화면이 고른 것과 같다(`ChooseMaterial` — 기다리는 행은 화면에도 없으므로 뺀다).

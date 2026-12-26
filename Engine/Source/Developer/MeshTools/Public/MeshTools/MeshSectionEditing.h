@@ -51,8 +51,9 @@ ROCKS_MESHTOOLS_API MeshSectionChoice ChooseSectionInfo(Span<const MeshSectionIn
                                                         uint32 lod, uint32 section) noexcept;
 
 // 원본 LOD lod의 섹션이 읽는 원본 자료다(쿠킹 입력 고르기와 같다 — 생성 LOD에 baked가 있으면
-// bakedSource, 아니면 원본이 있으면 source, 원본이 없으면 null). 섹션 수는 그 자료의
-// polygonGroupCount다. 반환 포인터는 mesh가 살아 있고 그 LOD가 바뀌지 않는 동안 유효하다.
+// bakedSource, 정적 메시의 앞 LOD를 줄이는 LOD면 그 기준의 자료, 아니면 source). 쿠킹에서 빠지는
+// LOD면 null이다. 섹션 수는 그 자료의 polygonGroupCount다. 반환 포인터는 mesh가 살아 있고 그 LOD가
+// 바뀌지 않는 동안 유효하다.
 //
 // 사용 예:
 //   if (const MeshSourceData* data = SectionSourceOf(mesh, lod)) {

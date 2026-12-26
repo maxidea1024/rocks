@@ -143,7 +143,8 @@ Result<void> VisualizerAppendArrow(const VisualizerArrow& arrow, const Mat4d& to
     }
 
     const auto push = [&](const Vec3d& a, const Vec3d& b, const Vec3d& c) noexcept {
-        (void)out.TryPushBack(render::RenderSimpleTriangle{world(a), world(b), world(c), color});
+        (void)out.TryPushBack(
+            render::RenderSimpleTriangle::Solid(world(a), world(b), world(c), color));
     };
     // 머리: 꼭짓점 (totalLength, 0, 0), 단위 원뿔 × (−headLength) + offset.
     const Vec3d apex(totalLength, 0.0, 0.0);
@@ -832,8 +833,8 @@ Result<void> RenderSceneSubsystem::BuildSimpleElements(
 
         for (const BatchedTriangle& triangle : batcher.Triangles()) {
             const uint32 group = groupOf(triangle.depthGroup);
-            triangleItems[group][triangleFill[group]++] = render::RenderSimpleTriangle{
-                triangle.a, triangle.b, triangle.c, packed(triangle.color)};
+            triangleItems[group][triangleFill[group]++] = render::RenderSimpleTriangle::Solid(
+                triangle.a, triangle.b, triangle.c, packed(triangle.color));
         }
     }
 

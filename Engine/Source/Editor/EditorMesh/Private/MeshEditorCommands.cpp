@@ -4,10 +4,17 @@
 
 #include "MeshEditorCommands.h"
 
+#include "Clothing/Paint/ClothPaintCommands.h"
+#include "Collision/MeshCollisionCommands.h"
+#include "Curves/CurveInfoCommands.h"
+#include "Sockets/MeshSocketMenus.h"
 #include "EditorMeshLog.h"
 #include "MeshEditorRegistration.h"
 #include "MeshReimportMenu.h"
 #include "Preview/MeshPreviewToolBar.h"
+#include "Skeleton/SkeletalMeshViewCommands.h"
+#include "Skeleton/SkeletonCommands.h"
+#include "Viewport/StaticMeshViewCommands.h"
 
 #include <EditorFramework/Menus/MenuEntryDesc.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
@@ -255,7 +262,51 @@ Result<void> DefineMeshEditorCommands(MeshEditorKind kind, ui::CommandSet& set) 
         }
     }
 
-    return Result<void>::Success();
+    if (kind != MeshEditorKind::Skeletal) {
+        auto collision = DefineMeshCollisionCommands(set, names.category);
+        if (!collision) {
+            Log::Error(LogEditorMesh, "The collision commands could not be defined ({Error})",
+                       ErrorCodeName(collision.Error()));
+            return collision;
+        }
+
+        auto views = DefineStaticMeshViewCommands(set, names.category);
+        if (!views) {
+            Log::Error(LogEditorMesh, "The viewport commands could not be defined ({Error})",
+                       ErrorCodeName(views.Error()));
+        }
+
+        return views;
+    }
+
+    auto painting = DefineClothPaintCommands(set);
+    if (!painting) {
+        Log::Error(LogEditorMesh, "The cloth paint commands could not be defined ({Error})",
+                   ErrorCodeName(painting.Error()));
+        return painting;
+    }
+
+    auto sockets = DefineSkeletonCommands(set, names.category);
+    if (!sockets) {
+        Log::Error(LogEditorMesh, "The socket commands could not be defined ({Error})",
+                   ErrorCodeName(sockets.Error()));
+        return sockets;
+    }
+
+    auto curves = DefineCurveInfoCommands(set, names.category);
+    if (!curves) {
+        Log::Error(LogEditorMesh, "The curve commands could not be defined ({Error})",
+                   ErrorCodeName(curves.Error()));
+        return curves;
+    }
+
+    auto views = DefineSkeletalMeshViewCommands(set, names.category);
+    if (!views) {
+        Log::Error(LogEditorMesh, "The viewport commands could not be defined ({Error})",
+                   ErrorCodeName(views.Error()));
+    }
+
+    return views;
 }
 
 Result<MenuOwnerToken> RegisterMeshEditorToolBars(MenuRegistry& menus, const ModuleLease& lease,
@@ -266,6 +317,14 @@ Result<MenuOwnerToken> RegisterMeshEditorToolBars(MenuRegistry& menus, const Mod
               : Result<void>::Failure(owner.Error());
     if (added) {
         added = RegisterToolBar(menus, owner.Value(), MeshEditorKind::Skeletal, windows);
+    }
+
+    if (added) {
+        added = RegisterMeshCollisionMenus(menus, owner.Value(), windows);
+    }
+
+    if (added) {
+        added = RegisterMeshSocketMenus(menus, owner.Value());
     }
 
     if (added) {
@@ -330,8 +389,20 @@ MakeMeshEditorCommandList(Allocator& allocator, MeshEditorKind kind, SharedPtr<u
                  })});
     }
 
-    if (mapped && kind == MeshEditorKind::Skeletal) {
-        mapped = MapClothPaint(*made.Value(), set, weak);
+    if (mapped) {
+        mapped = kind == MeshEditorKind::Skeletal
+                     ? MapClothPaint(*made.Value(), set, weak)
+                     : MapMeshCollisionCommands(*made.Value(), set, weak);
+    }
+
+    if (mapped) {
+        mapped = kind == MeshEditorKind::Skeletal
+                     ? MapSkeletalMeshViewCommands(*made.Value(), set, weak)
+                     : MapStaticMeshViewCommands(*made.Value(), set, weak);
+    }
+
+    if (mapped) {
+        window->SetViewCommands(window, made.Value());
     }
 
     return mapped ? Result<SharedPtr<ui::CommandList>>::Success(Move(made.Value()))

@@ -483,6 +483,18 @@ Result<void> EditorPreviewScene::PlaceFloor(double top, double diameter) noexcep
         });
 }
 
+Result<void> EditorPreviewScene::SetTicking(bool ticking) noexcept {
+    // Tick은 시작한 Actor와 컴포넌트만 부른다.
+    if (ticking && world_->State() == WorldState::Initialized) {
+        if (auto begun = world_->BeginPlay(); !begun) {
+            return begun;
+        }
+    }
+
+    ticking_ = ticking;
+    return Result<void>::Success();
+}
+
 Result<void> EditorPreviewScene::RotateLighting(double seconds) noexcept {
     // 하늘의 각은 World에서 반대로 도므로 빛의 yaw를 빼야 함께 돈다(SetSkyRotation).
     const double turned = rotationSpeed_ * seconds;
@@ -502,7 +514,7 @@ Result<void> EditorPreviewScene::RotateLighting(double seconds) noexcept {
 void EditorPreviewScene::UpdateFrame(double seconds) noexcept {
     Result<void> updated = IsLightingRotating() ? RotateLighting(seconds) : Result<void>::Success();
     if (updated) {
-        updated = world_->UpdateEditorFrame(seconds);
+        updated = ticking_ ? world_->Tick(seconds) : world_->UpdateEditorFrame(seconds);
     }
 
     NoteFrameError(updated);
