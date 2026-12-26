@@ -84,8 +84,9 @@ inline constexpr usize MaxImportRoleBytes = 128;
 inline constexpr usize MaxImportRootBytes = 256;
 inline constexpr usize MaxImportRelativePathBytes = 1024;
 inline constexpr usize MaxImportOutputKeyBytes = 64;
-// 소유 기록의 원본·출력 개수 상한이다(하한은 원본 0, 출력 1).
-inline constexpr usize MaxImportSources = 256;
+// 소유 기록의 원본·출력 개수 상한이다(하한은 원본 0, 출력 1). 원본 상한은 프레임마다 파일 하나인
+// 시퀀스를 담는다. 임포터 하나의 상한은 AssetImporterInfo::maxSources다(7.1절 28 A2m 4항).
+inline constexpr usize MaxImportSources = 8192;
 // 출력 상한은 큰 레벨의 라이트맵 텍스처 수로 정했다(Docs/Design/Ignis 14.16.2절).
 inline constexpr usize MaxImportOutputs = 8192;
 // 임포터 하나가 한 번에 만드는 출력의 상한이다(주 출력 포함). 임포트는 출력마다 앞의 출력을 모두
