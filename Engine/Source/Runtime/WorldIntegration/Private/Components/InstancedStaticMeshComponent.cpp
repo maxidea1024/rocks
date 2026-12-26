@@ -515,13 +515,12 @@ Result<void> InstancedStaticMeshComponent::SetLodDistanceScale(float scale) noex
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    Change(instanceLodDistanceScale_, scale);
-    return Result<void>::Success();
+    return AssignInstanceLodDistanceScale(scale);
 }
 
 void InstancedStaticMeshComponent::SetCullDistances(int32 start, int32 end) noexcept {
-    Change(instanceStartCullDistance_, start);
-    Change(instanceEndCullDistance_, end);
+    ChangeField(&InstancedStaticMeshComponent::AssignInstanceStartCullDistance, start);
+    ChangeField(&InstancedStaticMeshComponent::AssignInstanceEndCullDistance, end);
 }
 
 // --- bounds ---

@@ -184,7 +184,7 @@ bool AssetBrowserView::CheckBrowsing() noexcept {
     const auto inEngine = [this](uint32 folder) noexcept {
         const AssetBrowserFolder* found =
             folder != AssetBrowserNoFolder ? model_.Folder(folder) : nullptr;
-        return found != nullptr && found->mount == AssetMount::Engine;
+        return found != nullptr && found->engineOwned;
     };
     AssetId asset{};
     usize assetAt = 0;

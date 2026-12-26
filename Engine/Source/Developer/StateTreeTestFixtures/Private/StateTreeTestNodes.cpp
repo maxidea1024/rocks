@@ -7,7 +7,7 @@
 #include <StateTreeTestFixtures/ProbeExecutionRuntimeData.generated.h>
 #include <StateTreeTestFixtures/TestStrongInstanceData.generated.h>
 #include <StateTreeTestFixtures/TestStrongTask.h>
-#include <StateTreeTestFixtures/TestTask.h>
+#include <StateTreeTestFixtures/TestStateTask.h>
 #include <StateTreeTestFixtures/TestTaskInstanceData.generated.h>
 #include <StateTreeTestFixtures/TestTaskNoInstance.h>
 #include <StateTreeTestFixtures/TestTaskRuntime.h>
@@ -40,15 +40,15 @@ MakeStateTreeTestRuntime(const Node& node, StateTreeBuildContext& context, Args.
 } // namespace
 
 Result<UniquePtr<StateTreeRuntimeNode>>
-TestTask::CreateRuntimeNode(StateTreeBuildContext& context) const noexcept {
+TestStateTask::CreateRuntimeNode(StateTreeBuildContext& context) const noexcept {
     return MakeStateTreeTestRuntime<TestTaskRuntime, TestEvaluatorRuntime>(*this, context);
 }
 
-StateTreeInstanceDefaults TestTask::InstanceDefaults() const noexcept {
+StateTreeInstanceDefaults TestStateTask::InstanceDefaults() const noexcept {
     return StateTreeInstanceDefaults::Of(instance);
 }
 
-StateTreeInstanceDefaults TestTask::ExecutionRuntimeDefaults() const noexcept {
+StateTreeInstanceDefaults TestStateTask::ExecutionRuntimeDefaults() const noexcept {
     return hasRuntime ? StateTreeInstanceDefaults::Of(runtime) : StateTreeInstanceDefaults{};
 }
 

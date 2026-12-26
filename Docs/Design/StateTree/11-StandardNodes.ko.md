@@ -18,9 +18,9 @@
 
 | 항목 | 단계 |
 |---|---|
-| Actor property function, DebugText task(World가 필요하다) | SR6 |
+| Actor property function, DebugText task(World가 필요하다) | SR6(12.5절), 12.12절 |
 | 노드 설명 글(UE `GetDescription`)과 노드 표시 이름 | Rocks Strata |
-| 노드가 남기는 debugger 글(UE `SET_NODE_CUSTOM_TRACE_TEXT`) | SR8 |
+| 노드가 남기는 debugger 글(UE `SET_NODE_CUSTOM_TRACE_TEXT`) | 두지 않는다. 노드 사건에 instance의 값이 실린다(14.5절). 글은 `LogStateTree`에 남긴다(SRD139) |
 
 ### 11.2 자리와 모양
 
@@ -157,7 +157,7 @@ binding 규칙(7.6·7.7절에 더한다):
   - `StateTreeObjectAccess(ObjectRegistry&, const ObjectAccessContext&)`. `Inspect(handle)`은 상태(`StateTreeObjectState` — Alive·Missing·Denied)다. virtual이다 — SR6의 World 구현이 파괴를 기다리는 Actor를 빼도록(UE `IsValid`). `IsValid`(Alive인지)·`IsA`(살아 있고 클래스가 그 파생인지)·`AreSame`은 그 답으로 정한다.
   - 접근이 거부되면(다른 스레드·다른 문맥·Registry 종료·GC 중) Denied이고 세 판정이 모두 거짓이며 Error `State Tree object access failed ({Code})`를 남긴다. 죽은 객체는 오류가 아니다.
   - 부모 문맥에서 만드는 문맥과 약한 문맥도 이어받는다. 문맥보다 오래 살아야 한다.
-- 노드가 `StateTreeBuildContext::RequireObjectAccess()`를 부르면 template의 `NeedsObjectAccess()`가 참이 된다. 없이 Start·Tick·Stop하거나 그런 에셋을 부르거나 약한 문맥으로 `Run`하면 Error `State Tree ({Asset}) needs object access to test objects ({Code})` 뒤 실패한다(NotReady).
+- 노드가 `StateTreeBuildContext::RequireObjectAccess()`를 부르면 template의 `NeedsObjectAccess()`가 참이 된다. 없이 Start·Tick·Stop하거나 그런 에셋을 부르거나 약한 문맥으로 `Run`하면 Error `State Tree ({Asset}) needs object access ({Code})` 뒤 실패한다(NotReady).
 - `Equals`에서 "없다"는 null이거나 살아 있지 않은 것이다. UE의 객체 참조는 객체가 사라지면 null이 되기 때문이다. 같은 handle이면 죽었어도 같다. 거부된 쪽은 있는지 모르므로 다른 handle과 같지 않다.
 - `classType`은 클래스 id다. `ClassRef<Object>`는 리플렉션이 받지 않는다. 비면 늘 거짓이다(UE). 비지 않았는데 등록된 클래스가 아니면 컴파일 Error `... node ({Node}) class ({Id}) is not a registered class`다. `ClassRef<T>` 소스를 `Guid` 대상에 이을 수 있게 `Plain` 복사를 더한다(7.7절).
 

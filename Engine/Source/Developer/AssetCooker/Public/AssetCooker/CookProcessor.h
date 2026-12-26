@@ -170,6 +170,15 @@ public:
         return CookDependencyRule::Default;
     }
 
+    // 이 타입과 그 파생의 에셋이 cook 설정의 규칙 없이도 PrimaryAsset인지다(Docs/Design/AssetSystem
+    // 10.2절 "AB6a 개정"). 아무도 참조하지 않고 실행 때 목록에서 찾아 쓰는 타입이 참으로 답한다(예:
+    // 능력의 연출 에셋 — Docs/Design/Abilities 8.5절). 전체 쿠킹에서 뿌리가 된다. 제외 폴더와 꺼진
+    // 플러그인은 규칙으로 고른 것과 같이 빠진다. 기본은 거짓이다. 할당하지 않고 profile만 본다.
+    virtual bool AlwaysPrimary(const TargetProfile& profile) const noexcept {
+        (void)profile;
+        return false;
+    }
+
     // 이 타입의 에셋이 언어별 에셋 판(`/<마운트>/Localized/<언어>/…` —
     // Docs/Design/Localization 6.5절)을 가질 수 있는지다. 거짓이면 대상 계산이 그 타입의 판을 쿠킹
     // 오류 LocalizedVariantTypeNotSupported로 거부한다(LZ5d2c — 원본 AssetId로 다른 자료와 맞물리는
@@ -226,6 +235,11 @@ public:
     // 타입 조회 오류(미등록 NotFound·클래스 아님 TypeMismatch·종료 뒤 ShuttingDown 등 —
     // TypeRegistry Acquire 그대로), 0 type InvalidArgument.
     Result<const CookProcessor*> Find(TypeId type) const noexcept;
+
+    // AlwaysPrimary가 profile에서 참인 처리기의 등록 타입을 out에 등록 순서로 붙인다. 파생은 넣지
+    // 않는다(쓰는 쪽이 파생까지 고른다). 오류: 할당 실패.
+    Result<void> AppendAlwaysPrimaryTypes(const TargetProfile& profile,
+                                          Array<TypeId>& out) const noexcept;
 
     usize Count() const noexcept {
         return entries_.Size();

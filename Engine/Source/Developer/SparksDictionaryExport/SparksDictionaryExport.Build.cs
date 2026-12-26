@@ -15,4 +15,7 @@ public sealed class SparksDictionaryExport : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     protected override string[] PublicDependencies => ["Core", "Config", "Tags", "InputActions", "AssetRuntime"];
+
+    // Projects: the enabled plugins whose Config folders hold tag and input action sources (Docs/Design/ModularGameplay section 6.1).
+    protected override string[] PrivateDependencies => ["Projects"];
 }

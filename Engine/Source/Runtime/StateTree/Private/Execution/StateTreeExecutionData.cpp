@@ -165,6 +165,10 @@ void StateTreeExecutionContext::SetObjectAccess(const StateTreeObjectAccess* obj
     objects_ = objects;
 }
 
+Allocator& StateTreeExecutionContext::InstanceAllocator() const noexcept {
+    return data_.allocator_;
+}
+
 const StateTreeTemplate* StateTreeExecutionContext::CurrentTemplate() const noexcept {
     const StateTreeExecutionCore* const core = CallbackCore();
     return core != nullptr ? &core->CurrentTemplate() : data_.Template();

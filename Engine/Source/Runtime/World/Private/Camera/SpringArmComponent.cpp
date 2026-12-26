@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Collision/CollisionShape.h>
 #include <Core/Math/InterpTo.h>
 #include <Core/Math/MathUtility.h>
@@ -43,8 +44,7 @@ Result<void> SpringArmComponent::SetTargetArmLength(double length) noexcept {
         return InvalidArmValue();
     }
 
-    targetArmLength_ = length;
-    return Result<void>::Success();
+    return ChangeArm(&SpringArmComponent::AssignTargetArmLength, length);
 }
 
 Result<void> SpringArmComponent::SetSocketOffset(const Vec3d& offset) noexcept {
@@ -52,8 +52,7 @@ Result<void> SpringArmComponent::SetSocketOffset(const Vec3d& offset) noexcept {
         return InvalidArmValue();
     }
 
-    socketOffset_ = offset;
-    return Result<void>::Success();
+    return ChangeArm(&SpringArmComponent::AssignSocketOffset, offset);
 }
 
 Result<void> SpringArmComponent::SetTargetOffset(const Vec3d& offset) noexcept {
@@ -61,8 +60,7 @@ Result<void> SpringArmComponent::SetTargetOffset(const Vec3d& offset) noexcept {
         return InvalidArmValue();
     }
 
-    targetOffset_ = offset;
-    return Result<void>::Success();
+    return ChangeArm(&SpringArmComponent::AssignTargetOffset, offset);
 }
 
 Result<void> SpringArmComponent::SetCameraLagSpeed(double speed) noexcept {
@@ -70,8 +68,7 @@ Result<void> SpringArmComponent::SetCameraLagSpeed(double speed) noexcept {
         return InvalidArmValue();
     }
 
-    cameraLagSpeed_ = speed;
-    return Result<void>::Success();
+    return ChangeArm(&SpringArmComponent::AssignCameraLagSpeed, speed);
 }
 
 Result<void> SpringArmComponent::SetCameraRotationLagSpeed(double speed) noexcept {
@@ -79,8 +76,7 @@ Result<void> SpringArmComponent::SetCameraRotationLagSpeed(double speed) noexcep
         return InvalidArmValue();
     }
 
-    cameraRotationLagSpeed_ = speed;
-    return Result<void>::Success();
+    return ChangeArm(&SpringArmComponent::AssignCameraRotationLagSpeed, speed);
 }
 
 Result<void> SpringArmComponent::SetCameraLagMaxTimeStep(double seconds) noexcept {
@@ -88,8 +84,7 @@ Result<void> SpringArmComponent::SetCameraLagMaxTimeStep(double seconds) noexcep
         return InvalidArmValue();
     }
 
-    cameraLagMaxTimeStep_ = seconds;
-    return Result<void>::Success();
+    return ChangeArm(&SpringArmComponent::AssignCameraLagMaxTimeStep, seconds);
 }
 
 Result<void> SpringArmComponent::SetCameraLagMaxDistance(double distance) noexcept {
@@ -97,8 +92,7 @@ Result<void> SpringArmComponent::SetCameraLagMaxDistance(double distance) noexce
         return InvalidArmValue();
     }
 
-    cameraLagMaxDistance_ = distance;
-    return Result<void>::Success();
+    return ChangeArm(&SpringArmComponent::AssignCameraLagMaxDistance, distance);
 }
 
 Rotator<double> SpringArmComponent::TargetRotation() noexcept {
@@ -136,8 +130,7 @@ Result<void> SpringArmComponent::SetProbeSize(double radius) noexcept {
         return InvalidArmValue();
     }
 
-    probeSize_ = radius;
-    return Result<void>::Success();
+    return ChangeArm(&SpringArmComponent::AssignProbeSize, radius);
 }
 
 Result<void> SpringArmComponent::SetProbeChannel(CollisionChannel channel) noexcept {
@@ -145,8 +138,7 @@ Result<void> SpringArmComponent::SetProbeChannel(CollisionChannel channel) noexc
         return InvalidArmValue();
     }
 
-    probeChannel_ = channel;
-    return Result<void>::Success();
+    return ChangeArm(&SpringArmComponent::AssignProbeChannel, channel);
 }
 
 Vec3d SpringArmComponent::BlendLocations(const Vec3d& desiredArmLocation,
@@ -282,10 +274,22 @@ Result<void> SpringArmComponent::OnRegister() noexcept {
     }
 
     // UE OnRegister(:239–249): 하한을 걸고 이전 값을 지연 없이 채운다.
-    cameraLagMaxTimeStep_ = math::Max(cameraLagMaxTimeStep_, MinLagMaxTimeStep);
-    cameraLagSpeed_ = math::Max(cameraLagSpeed_, 0.0);
+    (void)ChangeArm(&SpringArmComponent::AssignCameraLagMaxTimeStep,
+                    math::Max(cameraLagMaxTimeStep_, MinLagMaxTimeStep));
+    (void)ChangeArm(&SpringArmComponent::AssignCameraLagSpeed, math::Max(cameraLagSpeed_, 0.0));
     UpdateDesiredArmLocation(false, false, false, 0.0);
     return Result<void>::Success();
+}
+
+void SpringArmComponent::OnArmFieldAssigned() noexcept {
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void SpringArmComponent::ApplyEditEffects(uint16 effects) noexcept {
+    SceneComponent::ApplyEditEffects(effects);
+    if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0 && IsRegistered()) {
+        UpdateDesiredArmLocation(false, false, false, 0.0);
+    }
 }
 
 void SpringArmComponent::OnStart() noexcept {
@@ -299,5 +303,33 @@ void SpringArmComponent::OnTick(const TickContext& context) noexcept {
     UpdateDesiredArmLocation(doCollisionTest_, enableCameraLag_, enableCameraRotationLag_,
                              context.deltaSeconds);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> SpringArmComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<SpringArmComponent>;
+    if (field == Type::NotifyId<&SpringArmComponent::probeSize_>()) {
+        return AssignProbeSize(math::Max(probeSize_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&SpringArmComponent::cameraLagSpeed_>()) {
+        return AssignCameraLagSpeed(math::Clamp(cameraLagSpeed_, 0.0, MaxLagSpeed));
+    }
+
+    if (field == Type::NotifyId<&SpringArmComponent::cameraRotationLagSpeed_>()) {
+        return AssignCameraRotationLagSpeed(math::Clamp(cameraRotationLagSpeed_, 0.0, MaxLagSpeed));
+    }
+
+    if (field == Type::NotifyId<&SpringArmComponent::cameraLagMaxTimeStep_>()) {
+        return AssignCameraLagMaxTimeStep(
+            math::Clamp(cameraLagMaxTimeStep_, MinLagMaxTimeStep, MaxLagMaxTimeStep));
+    }
+
+    if (field == Type::NotifyId<&SpringArmComponent::cameraLagMaxDistance_>()) {
+        return AssignCameraLagMaxDistance(math::Max(cameraLagMaxDistance_, 0.0));
+    }
+
+    return SceneComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

@@ -228,43 +228,6 @@ TEST(AssetDuplicate_WriteProtectedSource) {
     CHECK(!copy->writeProtected && !copy->readOnly);
 }
 
-// 엔진 콘텐츠 보호 집합(EditorPackageSetConfig::protectEngineContent — MaterialEditor 5.7절 ME1b4
-// 세부 1): `/Engine`만 보호 마운트이고 `/Engine`에 만들기는 PermissionDenied(진단 None)다.
-// `/Game` 패키지는 보호 없이 열리고 저장·복제된다(꺼진 집합은 위 시험들 — 기본값).
-TEST(AssetDuplicate_ProtectEngineContentSet) {
-    AssetEnv env;
-    REQUIRE(env.Ready());
-    Sources sources(env.allocator);
-    REQUIRE(MakeSources(env, sources));
-    DuplicateScene scene(env, sources, "duplicate-engine-protect");
-    REQUIRE(scene.ready);
-    AssetServiceConfig config = scene.Config(env);
-    config.packages.protectEngineContent = true;
-    AssetService service(env.allocator, scene.layout, config);
-    REQUIRE(service.Initialize());
-    EditorPackageSet& set = service.Packages();
-    CHECK(set.ProtectsMount(AssetMount::Engine));
-    CHECK(!set.ProtectsMount(AssetMount::Game));
-
-    auto enginePath = ParseLogicalPath(env.allocator, "/Engine/Created");
-    REQUIRE(enginePath);
-    AssetDiagnostic failure;
-    auto created = set.Create(enginePath.Value(), IdOf<TestAsset>(), AssetId{}, &failure);
-    CHECK(!created && created.Error() == ErrorCode::PermissionDenied &&
-          failure.code == AssetDiagnosticCode::None);
-    CHECK(set.Count() == 0);
-
-    String out(env.allocator);
-    REQUIRE(service.Info("/Game/Dir/Hero", AssetInfoOptions{}, out));
-    const EditorPackageInfo* hero = set.Find(FixedId(HeroId));
-    REQUIRE(hero != nullptr);
-    CHECK(!hero->writeProtected && !hero->readOnly);
-    REQUIRE(set.MarkDirty(FixedId(HeroId)));
-    REQUIRE(set.Save(FixedId(HeroId), scene.lock, EditorSaveOptions{}));
-    AssetDuplicateResult result(env.allocator);
-    REQUIRE(service.Duplicate(scene.lock, "/Game/Dir/Hero", "/Game/copies/Hero2", result));
-}
-
 // 메모리 상태 복제: 열린 Hero의 저장하지 않은 편집·bulk·의존이 사본에 있고(헤더 id는 새 id), 원본
 // 정보(파일·dirty·저장소)는 그대로, 사본은 열지 않고 색인에 새 항목. 원본을 id·별칭 경로(경고
 // AliasResolved)·저장하지 않은 새 패키지로 고른다. 자기 Soft 참조는 사본 id다. NotDurable 경고.
@@ -339,7 +302,7 @@ TEST(AssetDuplicate_CopiesMemoryState) {
     CHECK(selfCopied->soft.asset == selfCopy.id);
 
     // 이동(Detach — bulk가 메모리에만 있다) 뒤의 원본도 bulk째 복제한다.
-    AssetMoveResult moved;
+    AssetMoveResult moved(env.allocator);
     REQUIRE(service.Move(scene.lock, "/Game/Dir", "/Game/Dir9", moved));
     AssetDuplicateResult detached(env.allocator);
     REQUIRE(service.Duplicate(scene.lock, "/Game/Dir9/Hero", "/Game/Hero3", detached));

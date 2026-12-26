@@ -6,6 +6,7 @@
 #include <AssetCooker/CookConfig.h>
 #include <AssetCooker/CookHeaderHashes.h>
 #include <AssetCooker/CookProject.h>
+#include <AssetDatabase/ProjectCookPluginMounts.h>
 #include <AssetRuntime/LocalizedAssetCulture.h>
 #include <Base/NumericLimits.h>
 #include <Config/ConfigContext.h>
@@ -530,7 +531,8 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
                              packages.Access(),
                              &session.types.Types(),
                              engineConfig.View(),
-                             session.layout.ConfigDirectory()};
+                             session.layout.ConfigDirectory(),
+                             &session.layout};
     CookConfigContext profileConfig = config;
     if (parsed.engine) {
         profileConfig.projectConfigDirectory = StringView();
@@ -595,10 +597,18 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
     DefaultCookProcessor processor;
     CookProcessorTable processors(allocator, session.types.Types(), processor);
     processors.SetSettings(&settings);
-    if (command.cookProcessors.registerProcessors != nullptr) {
-        if (auto registered =
-                command.cookProcessors.registerProcessors(command.cookProcessors.state, processors);
-            !registered) {
+    const AssetCookProcessorSetup& setup = command.cookProcessors;
+    if (setup.prepare != nullptr) {
+        if (auto prepared = setup.prepare(setup.state, session); !prepared) {
+            return prepared.Error() == ErrorCode::OutOfMemory
+                       ? Result<int32>::Failure(prepared.Error())
+                       : Fail(output, allocator, CookName, 1, "{}: cannot prepare cook processors",
+                              ErrorCodeName(prepared.Error()));
+        }
+    }
+
+    if (setup.registerProcessors != nullptr) {
+        if (auto registered = setup.registerProcessors(setup.state, processors); !registered) {
             return registered.Error() == ErrorCode::OutOfMemory
                        ? Result<int32>::Failure(registered.Error())
                        : Fail(output, allocator, CookName, 1, "{}: cannot register cook processors",
@@ -637,7 +647,17 @@ Result<int32> RunAssetCookCommand(void* context, Span<const StringView> args,
         scriptsBegun = true;
     }
 
+    // 대상에서 꺼지는 플러그인의 콘텐츠는 쿠킹하지 않는다(4.8절 8).
+    ProjectCookPluginMounts pluginMounts(allocator);
+    if (auto collected = pluginMounts.Collect(session.layout, profile.id.View()); !collected) {
+        return collected.Error() == ErrorCode::OutOfMemory
+                   ? Result<int32>::Failure(collected.Error())
+                   : Fail(output, allocator, CookName, 1, "{}: {}",
+                          ErrorCodeName(collected.Error()), pluginMounts.ErrorText());
+    }
+
     CookProjectRequest request;
+    request.disabledMounts = pluginMounts.Disabled();
     request.files = &files;
     request.layout = &session.layout;
     request.lock = &session.lock;

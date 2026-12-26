@@ -38,7 +38,7 @@ inline constexpr uint32 StateTreeMaxContextDataViews = 128;
 inline constexpr uint32 StateTreeMaxExternalDataSets = 16;
 
 // 실행 결과다(UE EStateTreeRunStatus).
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class StateTreeRunStatus : uint8 {
     Running,
     Stopped,
@@ -138,7 +138,7 @@ enum class StateTreeTransitionType : uint8 {
 };
 
 // 전환 우선순위다(UE EStateTreeTransitionPriority — 값 비교가 우선순위다).
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class StateTreeTransitionPriority : uint8 {
     None,
     Low,
@@ -183,7 +183,7 @@ enum class StateTreeTransitionChangeTypeRules : uint8 {
 };
 
 // 상태 변화 종류다(UE EStateTreeStateChangeType).
-ROCKS_ENUM()
+ROCKS_ENUM(ScriptType)
 enum class StateTreeStateChangeType : uint8 {
     None,
     Changed,

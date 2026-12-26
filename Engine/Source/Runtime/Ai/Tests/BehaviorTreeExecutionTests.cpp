@@ -825,6 +825,51 @@ TEST(BehaviorTreeRun_BranchActionsDeferred) {
     CHECK(world.Started(asker));
 }
 
+// AID111: 탐색 중 부르는 조건과 탐색 시작에서 트리를 멈추거나 정리해도 탐색이 끝난 뒤에 한다. 뿌리
+// service는 시작 때 바로 부르므로 task를 실행하기 전에 멈춘다.
+TEST(BehaviorTreeRun_SearchCallbackStopDeferred) {
+    struct Case {
+        StringView node;
+        bool cleanup;
+        StringView trace;
+    };
+
+    constexpr Case Cases[] = {{"D", false, "T! Tx"}, {"D", true, "T! Tx"}, {"BS", false, "T! Tx"},
+                              {"BS", true, "T! Tx"}, {"RS", false, ""},    {"RS", true, ""}};
+    for (const Case& entry : Cases) {
+        ai_bt_test::TreeLogs logs;
+        LogInstallScope installed(logs.logs);
+        ai_bt_test::TreeEnv scene;
+        REQUIRE(scene.registered);
+
+        // Root(sequence, RS) [D → Branch(sequence, BS) [T(latent)]]
+        const ObjectHandle tree = scene.Tree(1);
+        const ObjectHandle root = scene.Node<BtSequence>(tree, "Root");
+        const ObjectHandle branch = scene.Node<BtSequence>(tree, "Branch");
+        REQUIRE(scene.SetRoot(tree, root));
+        REQUIRE(
+            scene.AddService<BtCompositeNode>(root, MakeService(scene, tree, "RS", 0.5f, 0.0f)));
+        REQUIRE(
+            scene.AddService<BtCompositeNode>(branch, MakeService(scene, tree, "BS", 0.5f, 0.0f)));
+        REQUIRE(scene.AddDecorator<BtCompositeNode>(branch, MakeDecorator(scene, tree, "D")));
+        REQUIRE(scene.AddChild(root, branch));
+        REQUIRE(scene.AddChild(branch, MakeTask(scene, tree, "T")));
+        scene.control.For("T").result = BtNodeResult::InProgress;
+        scene.control.For(entry.node).stopInSearch = !entry.cleanup;
+        scene.control.For(entry.node).cleanupInSearch = entry.cleanup;
+        auto built = scene.Build(tree);
+        REQUIRE(built);
+
+        BtWorld world;
+        REQUIRE(world.Start());
+        const ObjectHandle brain = world.SpawnBrain();
+        REQUIRE(world.StartTree(brain, built.Value()));
+        world.Frames(3);
+        ExpectTrace(scene.events, ExecuteBit | AbortBit, entry.trace, __LINE__);
+        CHECK(!world.Started(brain));
+    }
+}
+
 // 4.13절: 메시지는 brain·AiController·Pawn(그 Controller의 brain)으로 가고, 관찰자는 이름과 id로
 // 거르며 처리 중 해제하면 그 뒤로 부르지 않는다. task의 WaitForMessage는 기본 OnMessage로 끝나고
 // (Active면 결과, Aborting이면 중단 끝), 다른 이름·id는 무시한다.

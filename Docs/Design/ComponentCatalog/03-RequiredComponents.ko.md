@@ -102,7 +102,7 @@ UE 근거: `UActorComponent`의 tick·태그·AssetUserData·자동 활성·Edit
 | `USplineComponent` | `SplineComponent` | Core 스플라인 수학(`InterpCurve` 있음) | CM5 |
 | `UInterpToMovementComponent` | `PathMoverComponent` | `MovementComponent`(8.4절)·CR16(sweep) | CM12(개정 4에서 CM5에서 옮김) |
 | `UTextRenderComponent` | `TextRenderComponent` | CR18(글꼴), CM1a(PrimitiveComponent 렌더 경로)·CR14(글자 머티리얼 — `EC/TextRenderComponent.h:44, 54`) | CM5 |
-| `UWorldPartitionStreamingSourceComponent` | `StreamingSourceComponent` | CR22(World Partition) | CM11 |
+| `UWorldPartitionStreamingSourceComponent` | `StreamingSourceComponent` | CR22(World Partition) | CM11(구현 — [WorldStreaming](../WorldStreaming/02-DataModel.ko.md) 2.6.4절) |
 
 ### 3.10 충돌 형상
 

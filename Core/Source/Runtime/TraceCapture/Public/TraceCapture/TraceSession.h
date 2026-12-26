@@ -227,6 +227,14 @@ public:
     Result<void> SetChannelEnabled(TraceChannel& channel, bool enabled) noexcept;
     Result<void> SetChannelEnabled(StringView name, bool enabled) noexcept;
 
+    // 이름이 name인 채널을 바꾼다. 아직 등록되지 않았으면 기억했다가 RegisterChannel이 등록할 때 그
+    // 상태로 시작시킨다(RegisterChannel의 enabled보다 앞선다). 명령줄처럼 모듈이 채널을 올리기 전에
+    // 정하는 곳이 쓴다. 같은 이름을 다시 부르면 나중 것이 남고, 한 번 쓴 기억은 없어진다. 읽기 전용
+    // 채널에는 쓰지 않는다. 반환: 지금 바꿨으면 true, 등록을 기다리면 false다.
+    // 실패: 실행 중 아님 WrongContext, 이름 문법 오류 InvalidArgument, 이미 등록된 읽기 전용 채널
+    // Unsupported, 메모리 OutOfMemory.
+    Result<bool> SetChannelEnabledWhenRegistered(StringView name, bool enabled) noexcept;
+
     // 이벤트 형을 등록하고 형 id를 발급한다. 이름·필드 표는 스키마로 복사되어 다음 펌프에 스키마
     // 스트림으로 나간다. 형 id는 재사용하지 않는다.
     // 실패: 실행 중 아님 WrongContext, 채널이 이 세션에 등록되지 않음 NotFound, 이름·필드 표 오류

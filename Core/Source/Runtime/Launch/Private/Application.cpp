@@ -67,12 +67,8 @@ constexpr StringView ProjectEditorTargetSuffix = "editor";
 // 연 프로젝트의 플러그인 해석 문맥이다(Docs/Design/RocksStrata 30.4절 5 ST7b2d): Editor 타깃,
 // 호스트 플랫폼, 이 빌드의 구성(Asan·Coverage는 ROCKS_BUILD_DEBUG라 Debug). Editor 타깃 이름은
 // `<프로젝트>Editor`다(STD121).
-constexpr PluginResolveContext ProjectPluginContext{
-    .targetType = DescriptorTargetType::Editor,
-    .platform = ROCKS_PLATFORM_WINDOWS ? DescriptorPlatform::Windows : DescriptorPlatform::MacOS,
-    .configuration = ROCKS_BUILD_DEBUG         ? DescriptorConfiguration::Debug
-                     : ROCKS_BUILD_DEVELOPMENT ? DescriptorConfiguration::Development
-                                               : DescriptorConfiguration::Release};
+constexpr PluginResolveContext ProjectPluginContext =
+    MakePluginContext(DescriptorTargetType::Editor);
 constexpr StringView ProjectEditorTargetName = "Editor";
 // 엔진·프로젝트 플러그인 폴더 이름과 엔진 폴더 경로 칸이다.
 constexpr StringView PluginsFolder = "/Plugins";

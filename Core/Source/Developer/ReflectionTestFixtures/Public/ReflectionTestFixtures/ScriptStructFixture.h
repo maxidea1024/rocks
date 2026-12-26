@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Error.h>
+#include <Core/Guid.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
@@ -31,7 +32,7 @@ struct ScriptInner {
 class StructTarget;
 
 // 멤버 종류마다 하나씩 담은 struct다(기본값 count 3, weight 0.5, offset (1, 2, 3), label "point").
-// note는 Sparks에 대응이 없는 멤버(Name — 배치에서 빠진다)다.
+// note는 Sparks에 보이지 않지만 값은 지나가는 멤버(Name — ScriptRuntime 39절)다.
 ROCKS_STRUCT(ScriptType)
 struct ScriptPoint {
     ROCKS_GENERATED_BODY()
@@ -119,6 +120,16 @@ struct ScriptMarker {
 
     ROCKS_PROPERTY(ScriptWritable) Optional<Vec3> spot;
     ROCKS_PROPERTY(ScriptWritable) int32 count = 1;
+};
+
+// Sparks에 칸이 없는 멤버(Guid)를 담은 struct다. 스크립트 필드로 쓰면 값이 사라지므로 등록이
+// 거부한다.
+ROCKS_STRUCT(ScriptType)
+struct ScriptSealed {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY(ScriptWritable) int32 count = 0;
+    ROCKS_PROPERTY() Guid token;
 };
 
 } // namespace rocks::reflection_fixture

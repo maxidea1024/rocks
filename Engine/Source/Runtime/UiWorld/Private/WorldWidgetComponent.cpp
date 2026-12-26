@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <UiWorld/WorldWidgetComponent.generated.h>
 #include <UiWorld/UiWorld.module.generated.h>
 #include <UiWidget/Core/UserWidget.generated.h>
@@ -24,6 +25,10 @@ constexpr double WidgetBodyCenterX = 0.5;
 constexpr double WidgetBoundsHalfDepth = 1.0;
 constexpr float MinimumArcAngle = 1.0f;
 constexpr float MaximumArcAngle = 180.0f;
+#if ROCKS_WITH_EDITOR_DATA
+// 편집한 창 크기의 상한이다(픽셀 — GPU 텍스처 한 변의 상한).
+constexpr float MaxDrawSize = 16384.0f;
+#endif
 
 // 원통 조각의 값이다. 원의 중심은 로컬 x = apothem이고 호는 x ≤ 0 쪽으로 휜다.
 struct CylinderArc {
@@ -114,7 +119,7 @@ Result<void> WorldWidgetComponent::SetDrawSize(Vec2 pixels) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    drawSize_ = pixels;
+    ChangeFieldNow(EditEffect::Rebuild, &WorldWidgetComponent::AssignDrawSize, pixels);
     if (!drawAtDesiredSize_) {
         ApplyDrawSize(drawSize_);
     }
@@ -131,7 +136,7 @@ void WorldWidgetComponent::SetDrawAtDesiredSize(bool enabled) noexcept {
         return;
     }
 
-    drawAtDesiredSize_ = enabled;
+    ChangeFieldNow(EditEffect::Rebuild, &WorldWidgetComponent::AssignDrawAtDesiredSize, enabled);
     // 켜면 다음 배치가 크기를 정한다.
     if (!enabled) {
         ApplyDrawSize(drawSize_);
@@ -144,7 +149,7 @@ bool WorldWidgetComponent::DrawsAtDesiredSize() const noexcept {
 
 void WorldWidgetComponent::SetGeometryMode(WidgetGeometryMode mode) noexcept {
     if (geometryMode_ != mode) {
-        geometryMode_ = mode;
+        ChangeFieldNow(EditEffect::Rebuild, &WorldWidgetComponent::AssignGeometryMode, mode);
         RefreshShape();
     }
 }
@@ -159,7 +164,7 @@ Result<void> WorldWidgetComponent::SetCylinderArcAngle(float degrees) noexcept {
     }
 
     if (cylinderArcAngle_ != degrees) {
-        cylinderArcAngle_ = degrees;
+        ChangeFieldNow(EditEffect::Rebuild, &WorldWidgetComponent::AssignCylinderArcAngle, degrees);
         if (geometryMode_ == WidgetGeometryMode::Cylinder) {
             RefreshShape();
         }
@@ -287,7 +292,7 @@ Result<void> WorldWidgetComponent::SetWidgetClass(ClassRef<UserWidget> type) noe
         return Result<void>::Success();
     }
 
-    widgetClass_ = type;
+    ChangeField(&WorldWidgetComponent::AssignWidgetClass, type);
     // 위젯 에셋이 있으면 클래스는 쓰이지 않는다.
     if (!started_ || !widgetAsset_.asset.IsNull()) {
         return Result<void>::Success();
@@ -311,7 +316,12 @@ WorldWidgetComponent::SetWidgetAsset(const SoftObjectRef<WidgetAsset>& asset) no
         return Result<void>::Success();
     }
 
-    if (auto assigned = widgetAsset_.TryAssign(asset); !assigned) {
+    // 통지를 낼 수 없으면 아무것도 바꾸지 않는다.
+    if (auto ready = CheckNotifyAccess(); !ready) {
+        return ready;
+    }
+
+    if (auto assigned = AssignWidgetAsset(asset); !assigned) {
         return assigned;
     }
 
@@ -409,7 +419,7 @@ Result<void> WorldWidgetComponent::SetPivot(Vec2 pivot) noexcept {
     }
 
     if (pivot_ != pivot) {
-        pivot_ = pivot;
+        ChangeFieldNow(EditEffect::Rebuild, &WorldWidgetComponent::AssignPivot, pivot);
         RefreshShape();
     }
 
@@ -426,17 +436,63 @@ void WorldWidgetComponent::DetachLayer() noexcept {
 
 void WorldWidgetComponent::SetScreenSpace(bool enabled, uint32 playerId) noexcept {
     if (IsScreenSpace() != enabled || playerId_ != playerId) {
-        DetachLayer();
-        window_.SetRoot({});
-        space_ = enabled ? WidgetSpace::Screen : WidgetSpace::World;
-        playerId_ = playerId;
-        if (!enabled && root_) {
-            window_.SetRoot(root_);
-        }
-
+        ChangeFieldNow(EditEffect::Rebuild, &WorldWidgetComponent::AssignSpace,
+                       enabled ? WidgetSpace::Screen : WidgetSpace::World);
+        ChangeFieldNow(EditEffect::Rebuild, &WorldWidgetComponent::AssignPlayerId, playerId);
+        RefreshLayer();
         RefreshShape();
     }
 }
+
+void WorldWidgetComponent::RefreshLayer() noexcept {
+    DetachLayer();
+    window_.SetRoot({});
+    if (!IsScreenSpace() && root_) {
+        window_.SetRoot(root_);
+    }
+}
+
+void WorldWidgetComponent::OnLayoutFieldAssigned() noexcept {
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void WorldWidgetComponent::ApplyEditEffects(uint16 effects) noexcept {
+    if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0) {
+        // 원하는 크기를 쓰면 다음 배치가 크기를 정한다. 충돌은 기반이 새 크기로 다시 만든다.
+        if (!drawAtDesiredSize_) {
+            currentDrawSize_ = drawSize_;
+        }
+
+        InvalidateBounds();
+        MarkRenderStateDirtyIfPresent();
+        RefreshLayer();
+    }
+
+    MeshComponent::ApplyEditEffects(effects);
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> WorldWidgetComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<WorldWidgetComponent>;
+    if (field == Type::NotifyId<&WorldWidgetComponent::drawSize_>()) {
+        // 창 크기는 1 이상인 정수 픽셀이다.
+        return AssignDrawSize(Vec2(math::Clamp(math::Floor(drawSize_.x), 1.0f, MaxDrawSize),
+                                   math::Clamp(math::Floor(drawSize_.y), 1.0f, MaxDrawSize)));
+    }
+
+    if (field == Type::NotifyId<&WorldWidgetComponent::pivot_>()) {
+        return AssignPivot(
+            Vec2(math::Clamp(pivot_.x, 0.0f, 1.0f), math::Clamp(pivot_.y, 0.0f, 1.0f)));
+    }
+
+    if (field == Type::NotifyId<&WorldWidgetComponent::cylinderArcAngle_>()) {
+        return AssignCylinderArcAngle(
+            math::Clamp(cylinderArcAngle_, MinimumArcAngle, MaximumArcAngle));
+    }
+
+    return MeshComponent::SettleEditedField(field);
+}
+#endif
 
 bool WorldWidgetComponent::IsWidgetActive() const noexcept {
     if (!IsEnabled() || !HasWorld()) {
@@ -755,7 +811,7 @@ uint32 WorldWidgetComponent::PlayerId() const noexcept {
 }
 
 void WorldWidgetComponent::SetReceiveHardwareInput(bool enabled) noexcept {
-    receiveHardwareInput_ = enabled;
+    ChangeField(&WorldWidgetComponent::AssignReceiveHardwareInput, enabled);
 }
 
 bool WorldWidgetComponent::ReceivesHardwareInput() const noexcept {
@@ -763,7 +819,7 @@ bool WorldWidgetComponent::ReceivesHardwareInput() const noexcept {
 }
 
 void WorldWidgetComponent::SetWindowFocusable(bool focusable) noexcept {
-    windowFocusable_ = focusable;
+    ChangeField(&WorldWidgetComponent::AssignWindowFocusable, focusable);
 }
 
 bool WorldWidgetComponent::IsWindowFocusable() const noexcept {
@@ -771,7 +827,7 @@ bool WorldWidgetComponent::IsWindowFocusable() const noexcept {
 }
 
 void WorldWidgetComponent::SetRedrawInterval(uint32 milliseconds) noexcept {
-    redrawInterval_ = milliseconds;
+    ChangeField(&WorldWidgetComponent::AssignRedrawInterval, milliseconds);
 }
 
 uint32 WorldWidgetComponent::RedrawInterval() const noexcept {
@@ -779,7 +835,7 @@ uint32 WorldWidgetComponent::RedrawInterval() const noexcept {
 }
 
 void WorldWidgetComponent::SetManualRedraw(bool enabled) noexcept {
-    manualRedraw_ = enabled;
+    ChangeField(&WorldWidgetComponent::AssignManualRedraw, enabled);
 }
 
 bool WorldWidgetComponent::IsManualRedraw() const noexcept {
@@ -787,7 +843,7 @@ bool WorldWidgetComponent::IsManualRedraw() const noexcept {
 }
 
 void WorldWidgetComponent::SetTickWhenOffscreen(bool enabled) noexcept {
-    tickWhenOffscreen_ = enabled;
+    ChangeField(&WorldWidgetComponent::AssignTickWhenOffscreen, enabled);
 }
 
 bool WorldWidgetComponent::TicksWhenOffscreen() const noexcept {
@@ -795,7 +851,7 @@ bool WorldWidgetComponent::TicksWhenOffscreen() const noexcept {
 }
 
 void WorldWidgetComponent::SetTimingPolicy(WidgetTimingPolicy policy) noexcept {
-    timingPolicy_ = policy;
+    ChangeField(&WorldWidgetComponent::AssignTimingPolicy, policy);
 }
 
 WidgetTimingPolicy WorldWidgetComponent::TimingPolicy() const noexcept {

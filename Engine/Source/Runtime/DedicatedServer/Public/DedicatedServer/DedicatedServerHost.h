@@ -62,8 +62,9 @@ ParseDedicatedServerArguments(Span<const StringView> arguments, StringView& reje
 struct DedicatedServerDesc {
     // 로그 파일 이름과 시작·종료 로그에 쓰는 실행 파일 이름이다(필수).
     const char* name = nullptr;
-    // 엔진 Subsystem 목록이다. 예를 들어 쿠킹한 레벨을 읽는 게임은 EngineAssetsSubsystemType()을
-    // 넣는다.
+    // 엔진 Subsystem 목록이다. 예를 들어 쿠킹한 레벨을 읽는 게임은 EngineAssetsSubsystemType()을,
+    // 게임 기능(Docs/Design/ModularGameplay 5장)을 쓰는 게임은 그 뒤에
+    // GameFeatureSubsystem::Type()을 넣는다.
     Span<const EngineSubsystemType> engineSubsystems;
     // EngineConfig의 같은 이름 칸이다.
     Result<void> (*registerModuleTypes)(ModuleRegistration&) noexcept = nullptr;

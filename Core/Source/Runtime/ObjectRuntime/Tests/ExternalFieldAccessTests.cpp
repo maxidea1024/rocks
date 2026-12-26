@@ -3,9 +3,13 @@
 #include <Object/FieldNotifications.h>
 #include <Object/FunctionCall.h>
 #include <Object/GeneratedDetachedPathAccess.h>
+#include <Object/GeneratedFieldCodec.h>
+#include <Object/ObjectFieldShape.h>
+#include <Object/ObjectFieldView.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
+#include <Object/ValueLocation.h>
 #include <Platform/Memory.h>
 #include <TestSupport/Test.h>
 
@@ -317,6 +321,62 @@ TEST(ExternalFieldAccess_ReadWritePublished) {
 
         REQUIRE(registry.Shutdown(access));
         CHECK(world.store.count == 0);
+    }
+}
+
+// 객체 밖 필드의 값 자리(Docs/Design/StateTree 13.2절): 값 자리 표가 있는 host 상자만 풀고, 읽는
+// 쪽은 host 값의 사본을 본다. 사본을 보는 동안에도 host에 쓸 수 있다.
+TEST(ExternalFieldAccess_ReadsThroughFieldView) {
+    SystemAllocator allocator;
+    {
+        World world(allocator);
+        world.external.member = &detail::ClassMemberValueOps<int32>();
+        REQUIRE(world.Register());
+        ObjectRegistry registry(allocator, world.types, {0x584651, 9});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        {
+            auto object = registry.NewObject<Scripted>(access, ScriptedType);
+            REQUIRE(object);
+            const ObjectHandle handle = object.Value().Handle();
+            auto type = world.types.Acquire(ScriptedType);
+            REQUIRE(type);
+
+            ValueLocation location;
+            const PathStep count[] = {PathStep{CountId}};
+            REQUIRE(ResolveObjectValueLocation(registry, access, type.Value(),
+                                               PropertyPath{Span<const PathStep>(count)}, {},
+                                               location));
+            CHECK(location.Kind() == ValueKind::Int32 && location.Steps().IsEmpty());
+            CHECK(location.CanCopy() && location.SlotAccess() == nullptr);
+
+            // 표가 없는 host 상자는 C++ 형식을 알 수 없다.
+            PropertyPathFailure failure;
+            const PathStep target[] = {PathStep{TargetId}};
+            auto refused = ResolveObjectValueLocation(registry, access, type.Value(),
+                                                      PropertyPath{Span<const PathStep>(target)},
+                                                      {}, location, &failure);
+            CHECK(!refused && refused.Error() == ErrorCode::Unsupported);
+            CHECK(failure.reason == PropertyPathError::NoPathAccess && failure.step == 0);
+
+            ObjectFieldView view(allocator);
+            REQUIRE(view.Open(registry, access, handle, ScriptedType, CountId));
+            CHECK(*static_cast<const int32*>(view.Value()) == InitialCount);
+            REQUIRE(world.bound->write(registry, access, handle, IntValue(allocator, 9)));
+            CHECK(*static_cast<const int32*>(view.Value()) == InitialCount);
+            const ObjectFieldShape shape =
+                ObjectFieldShape::Of(type.Value(), type.Value().FieldIndex(CountId));
+            REQUIRE(view.Open(registry, access, handle, ScriptedType, CountId, &shape));
+            CHECK(*static_cast<const int32*>(view.Value()) == 9);
+
+            // 같은 id라도 풀 때와 형식이 다르면 열지 않는다.
+            const ObjectFieldShape other =
+                ObjectFieldShape::Of(type.Value(), type.Value().FieldIndex(TargetId));
+            auto opened = view.Open(registry, access, handle, ScriptedType, CountId, &other);
+            CHECK(!opened && opened.Error() == ErrorCode::Unsupported);
+            CHECK(view.Value() == nullptr);
+        }
+
+        REQUIRE(registry.Shutdown(access));
     }
 }
 

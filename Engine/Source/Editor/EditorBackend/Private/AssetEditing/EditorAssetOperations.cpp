@@ -4,6 +4,7 @@
 #include <Core/FileError.h>
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/DuplicateNameSequence.h>
+#include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <LevelAssets/LevelAsset.generated.h>
@@ -16,10 +17,10 @@ namespace rocks::editor {
 
 namespace {
 
-// text를 논리 경로로 푼다. 규칙 위반은 report 진단 InvalidPath다.
-Result<LogicalPath> ParsePath(Allocator& allocator, StringView text,
+// text를 layout의 논리 경로로 푼다. 규칙 위반과 없는 마운트는 report 진단 InvalidPath다.
+Result<LogicalPath> ParsePath(const ProjectLayout& layout, StringView text,
                               AssetOperationReport& report) noexcept {
-    auto path = ParseLogicalPath(allocator, text);
+    auto path = layout.ParsePath(text);
     if (!path && path.Error() == ErrorCode::InvalidArgument) {
         report.diagnostic.code = AssetDiagnosticCode::InvalidPath;
     }
@@ -63,7 +64,7 @@ StringView CreatedKindName(AssetOperationKind kind) noexcept {
 Result<void> EditorAssetSession::Rename(StringView path, StringView newName,
                                         AssetOperationReport& report) noexcept {
     report.Clear();
-    auto from = ParsePath(*allocator_, path, report);
+    auto from = ParsePath(layout_, path, report);
     if (!from) {
         return Result<void>::Failure(from.Error());
     }
@@ -82,13 +83,74 @@ Result<void> EditorAssetSession::Rename(StringView path, StringView newName,
 }
 
 Result<void> EditorAssetSession::Move(StringView source, StringView target,
-                                      AssetOperationReport& report) noexcept {
-    auto moved = MoveCore(source, target, report);
+                                      AssetOperationReport& report,
+                                      Span<const AssetMovePeer> peers) noexcept {
+    auto moved = MoveCore(source, target, peers, report);
     if (moved) {
         Record(AssetOperationKind::Move, source, false, report);
     }
 
     return moved;
+}
+
+Result<void> EditorAssetSession::CollectMovePeers(StringView path, AssetMount arrival,
+                                                  Array<AssetMovePeer>& out) noexcept {
+    if (!open_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto parsed = layout_.ParsePath(path);
+    if (!parsed) {
+        return Result<void>::Failure(parsed.Error());
+    }
+
+    if (layout_.MountOf(parsed.Value()) == arrival) {
+        return Result<void>::Success();
+    }
+
+    const AssetIndex& index = service_->Index();
+    if (auto entry = index.FindByPath(parsed.Value()); entry) {
+        return out.TryPushBack({.id = entry.Value()->id, .arrival = arrival});
+    }
+
+    // 같은 경로 키 둘은 이동이 진단한다. 그 밖은 폴더이거나 저장하지 않은 새 패키지다.
+    Array<const AssetIndexEntry*> under(*allocator_);
+    if (auto listed = index.ListUnder(parsed.Value().Text(), true, under); !listed) {
+        return listed;
+    }
+
+    for (const AssetIndexEntry* entry : under) {
+        if (auto pushed = out.TryPushBack({.id = entry->id, .arrival = arrival}); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EditorAssetSession::CollectReplayPeers(const AssetOperationRecord& record, bool undo,
+                                                    Array<AssetMovePeer>& out) noexcept {
+    const usize first = undo ? 0 : record.applied;
+    const usize last = undo ? record.applied : record.steps.Size();
+    for (usize at = first; at < last; ++at) {
+        const AssetOperationStep& step = record.steps[undo ? last - 1 - at : at];
+        if (step.kind != AssetOperationKind::Move) {
+            continue;
+        }
+
+        auto arrival = layout_.ParsePath(undo ? step.before.View() : step.after.View());
+        if (!arrival) {
+            return Result<void>::Failure(arrival.Error());
+        }
+
+        if (auto collected = CollectMovePeers(undo ? step.after.View() : step.before.View(),
+                                              layout_.MountOf(arrival.Value()), out);
+            !collected) {
+            return collected;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> EditorAssetSession::Delete(StringView path, AssetDeleteMode mode,
@@ -123,24 +185,28 @@ Result<void> EditorAssetSession::Copy(StringView source, StringView targetDirect
 }
 
 Result<void> EditorAssetSession::MoveCore(StringView source, StringView target,
+                                          Span<const AssetMovePeer> peers,
                                           AssetOperationReport& report) noexcept {
     report.Clear();
     if (!open_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto from = ParsePath(*allocator_, source, report);
+    auto from = ParsePath(layout_, source, report);
     if (!from) {
         return Result<void>::Failure(from.Error());
     }
 
-    auto to = ParsePath(*allocator_, target, report);
+    auto to = ParsePath(layout_, target, report);
     if (!to) {
         return Result<void>::Failure(to.Error());
     }
 
-    // 마운트를 넘는 이동은 하지 않는다(휴지통·잠금·별칭 표가 마운트마다다 — STD48).
-    if (from.Value().GetMount() != to.Value().GetMount()) {
+    // 마운트를 넘는 이동은 프로젝트 소유 마운트끼리만 한다(AssetSystem 4.8절 7).
+    const AssetMount fromMount = layout_.MountOf(from.Value());
+    const AssetMount toMount = layout_.MountOf(to.Value());
+    if (fromMount != toMount &&
+        (layout_.IsEngineOwned(fromMount) || layout_.IsEngineOwned(toMount))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -156,11 +222,12 @@ Result<void> EditorAssetSession::MoveCore(StringView source, StringView target,
         return Result<void>::Failure(scope.Error());
     }
 
-    AssetMoveResult result;
+    AssetMoveResult result(*allocator_);
     if (auto moved = service_->Move(scope.Value().Lock(), from.Value().Text(), to.Value().Text(),
-                                    result, &report.warnings, &report.diagnostic);
+                                    result, &report.warnings, &report.diagnostic, peers);
         !moved) {
         report.path.Clear();
+        report.moveConflicts = rocks::Move(result.conflicts);
         return moved;
     }
 
@@ -205,7 +272,7 @@ Result<void> EditorAssetSession::CloseForDelete(const LogicalPath& path, AssetDe
 
     // 닫기 전에 휴지통 자리를 본다 — 서비스가 AlreadyExists로 거부할 삭제 때문에 닫지 않는다.
     if (indexed) {
-        if (auto free = CheckTrashSlot(path.GetMount(), id, report); !free) {
+        if (auto free = CheckTrashSlot(layout_.MountOf(path), id, report); !free) {
             return free;
         }
     }
@@ -241,9 +308,9 @@ Result<void> EditorAssetSession::CloseForDelete(const LogicalPath& path, AssetDe
     // missing 표지는 파일이 돌아와도 남는다(19.6절) — 색인 항목이 있으면 파일이 있으므로 서비스가
     // 지운다(정말 없으면 서비스가 색인을 확정한다).
     const bool fileless = info->unsaved || (info->missing && !indexed);
-    // 서비스 규칙을 닫기 전에 본다: `/Engine` 패키지는 다른 프로젝트의 참조자를 볼 수 없어 늘
-    // Force가 있어야 한다.
-    if (!fileless && path.GetMount() == AssetMount::Engine && !ForcesDelete(mode)) {
+    // 서비스 규칙을 닫기 전에 본다: 엔진 소유 마운트의 패키지는 다른 프로젝트의 참조자를 볼 수 없어
+    // 늘 Force가 있어야 한다.
+    if (!fileless && layout_.IsEngineOwned(layout_.MountOf(path)) && !ForcesDelete(mode)) {
         report.id = id;
         report.diagnostic.code = AssetDiagnosticCode::ReferencedBy;
         report.diagnostic.asset = id;
@@ -419,8 +486,8 @@ Result<void> EditorAssetSession::CheckImportUndo(const AssetOperationRecord& rec
 Result<AssetDeleteMode> EditorAssetSession::ResolvePeers(const LogicalPath& target,
                                                          AssetDeleteMode mode,
                                                          Span<const AssetId> peers) noexcept {
-    // `/Engine`은 다른 프로젝트의 참조자를 볼 수 없어 peers로 force를 얻지 않는다.
-    if (ForcesDelete(mode) || peers.IsEmpty() || target.GetMount() == AssetMount::Engine) {
+    // 엔진 콘텐츠는 다른 프로젝트의 참조자를 볼 수 없어 peers로 force를 얻지 않는다.
+    if (ForcesDelete(mode) || peers.IsEmpty() || layout_.IsEngineOwned(layout_.MountOf(target))) {
         return Result<AssetDeleteMode>::Success(mode);
     }
 
@@ -468,13 +535,14 @@ Result<void> EditorAssetSession::DeleteCore(StringView path, AssetDeleteMode req
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto target = ParsePath(*allocator_, path, report);
+    auto target = ParsePath(layout_, path, report);
     if (!target) {
         return Result<void>::Failure(target.Error());
     }
 
     // 휴지통이 없는 마운트(준비 실패 — Open의 Warning)는 되돌릴 수 없으므로 지우지 않는다.
-    if (!HasTrash(target.Value().GetMount())) {
+    const AssetMount mount = layout_.MountOf(target.Value());
+    if (!HasTrash(mount)) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
@@ -506,9 +574,9 @@ Result<void> EditorAssetSession::DeleteCore(StringView path, AssetDeleteMode req
     }
 
     AssetDeleteResult result(*allocator_);
-    auto deleted = service_->DeleteToTrash(
-        scope.Value().Lock(), target.Value().Text(), ForcesDelete(mode),
-        TrashDirectory(target.Value().GetMount()), result, &report.warnings, &report.diagnostic);
+    auto deleted = service_->DeleteToTrash(scope.Value().Lock(), target.Value().Text(),
+                                           ForcesDelete(mode), TrashDirectory(mount), result,
+                                           &report.warnings, &report.diagnostic);
     if (!result.id.IsNull()) {
         report.id = result.id;
     }
@@ -531,7 +599,7 @@ Result<bool> EditorAssetSession::IsPathFree(const LogicalPath& candidate) noexce
         return Result<bool>::Failure(entry.Error());
     }
 
-    auto aliases = service_->Aliases(candidate.GetMount());
+    auto aliases = service_->Aliases(layout_.MountOf(candidate));
     if (!aliases) {
         return Result<bool>::Failure(aliases.Error());
     }
@@ -576,7 +644,7 @@ Result<void> EditorAssetSession::FindFreePath(StringView path, Span<const String
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto from = ParsePath(*allocator_, path, report);
+    auto from = ParsePath(layout_, path, report);
     if (!from) {
         return Result<void>::Failure(from.Error());
     }
@@ -593,7 +661,7 @@ Result<void> EditorAssetSession::FindFreePath(StringView path, Span<const String
             return joined;
         }
 
-        auto candidate = ParsePath(*allocator_, text.View(), report);
+        auto candidate = ParsePath(layout_, text.View(), report);
         if (!candidate) {
             return Result<void>::Failure(candidate.Error());
         }
@@ -627,7 +695,7 @@ Result<bool> EditorAssetSession::IsPathAvailable(StringView path,
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto parsed = ParsePath(*allocator_, path, report);
+    auto parsed = ParsePath(layout_, path, report);
     if (!parsed) {
         return Result<bool>::Failure(parsed.Error());
     }
@@ -642,7 +710,7 @@ Result<void> EditorAssetSession::CopyCore(StringView source, StringView targetDi
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto from = ParsePath(*allocator_, source, report);
+    auto from = ParsePath(layout_, source, report);
     if (!from) {
         return Result<void>::Failure(from.Error());
     }
@@ -691,7 +759,7 @@ Result<void> EditorAssetSession::CopyCore(StringView source, StringView targetDi
             break;
         }
 
-        auto candidate = ParsePath(*allocator_, text.View(), report);
+        auto candidate = ParsePath(layout_, text.View(), report);
         if (!candidate) {
             outcome = Result<void>::Failure(candidate.Error());
             break;
@@ -747,12 +815,12 @@ Result<void> EditorAssetSession::CreateAsset(StringView path, TypeId type,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto target = ParsePath(*allocator_, path, report);
+    auto target = ParsePath(layout_, path, report);
     if (!target) {
         return Result<void>::Failure(target.Error());
     }
 
-    if (target.Value().GetMount() != AssetMount::Game) {
+    if (!IsEditableContentMount(layout_, layout_.MountOf(target.Value()))) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -774,7 +842,7 @@ Result<void> EditorAssetSession::CreateAsset(StringView path, TypeId type,
             return joined;
         }
 
-        auto candidate = ParsePath(*allocator_, text.View(), report);
+        auto candidate = ParsePath(layout_, text.View(), report);
         if (!candidate) {
             return Result<void>::Failure(candidate.Error());
         }
@@ -948,7 +1016,13 @@ Result<void> EditorAssetSession::RevertGroupStep(AssetOperationReport& report,
     // 실패하면 단계는 대기 기록에 그대로 남는다(묶음이 끝나면 기록된다 — 사용자가 undo로 다시 할 수
     // 있다).
     AssetOperationStep& step = pending_.steps[pending_.steps.Size() - 1];
-    if (auto reverted = UndoStep(step, AssetDeleteMode::Normal, peers, report); !reverted) {
+    Array<AssetMovePeer> moves(*allocator_);
+    if (auto collected = CollectReplayPeers(pending_, true, moves); !collected) {
+        return collected;
+    }
+
+    if (auto reverted = UndoStep(step, AssetDeleteMode::Normal, peers, moves.View(), report);
+        !reverted) {
         return reverted;
     }
 
@@ -981,7 +1055,7 @@ void EditorAssetSession::EndGroup(uint64 generation) noexcept {
 Result<void> EditorAssetSession::RestoreCore(StringView trashFile, StringView path,
                                              AssetOperationReport& report) noexcept {
     report.Clear();
-    auto target = ParsePath(*allocator_, path, report);
+    auto target = ParsePath(layout_, path, report);
     if (!target) {
         return Result<void>::Failure(target.Error());
     }
@@ -1016,7 +1090,7 @@ Result<void> EditorAssetSession::CheckStepId(StringView path, AssetId expected,
     }
 
     report.Clear();
-    auto parsed = ParsePath(*allocator_, path, report);
+    auto parsed = ParsePath(layout_, path, report);
     if (!parsed) {
         return Result<void>::Failure(parsed.Error());
     }
@@ -1074,6 +1148,7 @@ Result<void> EditorAssetSession::RestoreStep(StringView trashFile, StringView pa
 
 Result<void> EditorAssetSession::UndoStep(AssetOperationStep& step, AssetDeleteMode mode,
                                           Span<const AssetId> peers,
+                                          Span<const AssetMovePeer> moves,
                                           AssetOperationReport& report) noexcept {
     switch (step.kind) {
     case AssetOperationKind::Move:
@@ -1081,7 +1156,7 @@ Result<void> EditorAssetSession::UndoStep(AssetOperationStep& step, AssetDeleteM
             return checked;
         }
 
-        return MoveCore(step.after.View(), step.before.View(), report);
+        return MoveCore(step.after.View(), step.before.View(), moves, report);
     case AssetOperationKind::Duplicate:
     case AssetOperationKind::Import:
     case AssetOperationKind::Create: {
@@ -1113,6 +1188,7 @@ Result<void> EditorAssetSession::UndoStep(AssetOperationStep& step, AssetDeleteM
 
 Result<void> EditorAssetSession::RedoStep(AssetOperationStep& step, AssetDeleteMode mode,
                                           Span<const AssetId> peers,
+                                          Span<const AssetMovePeer> moves,
                                           AssetOperationReport& report) noexcept {
     switch (step.kind) {
     case AssetOperationKind::Move:
@@ -1120,7 +1196,7 @@ Result<void> EditorAssetSession::RedoStep(AssetOperationStep& step, AssetDeleteM
             return checked;
         }
 
-        return MoveCore(step.before.View(), step.after.View(), report);
+        return MoveCore(step.before.View(), step.after.View(), moves, report);
     case AssetOperationKind::Duplicate:
     case AssetOperationKind::Import:
     case AssetOperationKind::Create: {
@@ -1259,6 +1335,11 @@ Result<void> EditorAssetSession::Undo(AssetOperationReport& report, AssetDeleteM
         return Result<void>::Failure(scope.Error());
     }
 
+    Array<AssetMovePeer> moves(*allocator_);
+    if (auto collected = CollectReplayPeers(*record, true, moves); !collected) {
+        return collected;
+    }
+
     // 아직 되돌리지 않은 임포트 출력 중 열린 것을 먼저 모두 닫는다(23장 STD51 — 열린 주 출력이
     // 추가 출력을 메모리로 참조하면 서비스 삭제가 force여도 거부한다). 거부면 아무 단계도 하지
     // 않았다. 복제 사본은 서로 참조하지 않으므로 단계마다 닫는다(22.5절).
@@ -1290,7 +1371,7 @@ Result<void> EditorAssetSession::Undo(AssetOperationReport& report, AssetDeleteM
     while (record->applied != 0) {
         const usize index = record->applied - 1;
         AssetOperationStep& step = record->steps[index];
-        if (auto done = UndoStep(step, mode, peers.View(), report); !done) {
+        if (auto done = UndoStep(step, mode, peers.View(), moves.View(), report); !done) {
             FinishFailedReplay(*record, index, done, true, inRedo, report);
             return done;
         }
@@ -1350,10 +1431,15 @@ Result<void> EditorAssetSession::Redo(AssetOperationReport& report, AssetDeleteM
         return Result<void>::Failure(scope.Error());
     }
 
+    Array<AssetMovePeer> moves(*allocator_);
+    if (auto collected = CollectReplayPeers(*record, false, moves); !collected) {
+        return collected;
+    }
+
     while (record->applied < record->steps.Size()) {
         const usize index = record->applied;
         AssetOperationStep& step = record->steps[index];
-        if (auto done = RedoStep(step, mode, peers.View(), report); !done) {
+        if (auto done = RedoStep(step, mode, peers.View(), moves.View(), report); !done) {
             FinishFailedReplay(*record, index, done, false, inUndo, report);
             return done;
         }

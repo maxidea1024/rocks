@@ -49,45 +49,17 @@ Result<LogicalPath> FailResource(LogicalPathFailure* failure, ErrorCode error) n
     return Result<LogicalPath>::Failure(error);
 }
 
-// component(앞 '/' 없는 마운트 이름)가 등록된 마운트인지 caseless 키로 맞춘다. 잘못된 UTF-8은
-// 거짓(등록된 마운트는 ASCII다)이고 할당 실패는 오류다.
-Result<bool> MatchMount(Allocator& allocator, StringView component, AssetMount& out) noexcept {
-    StringBuilder<PathScratchBytes> key(allocator);
-    if (auto made = TryMakeCaselessKey(component, key); !made) {
-        if (made.Error() != ErrorCode::InvalidArgument) {
-            return Result<bool>::Failure(made.Error());
-        }
-
-        return Result<bool>::Success(false);
+// 마운트 구성 요소의 철자다: 키가 `/Game`·`/Engine`이면 그 철자, 아니면 준 그대로다.
+StringView MountSpelling(StringView key, StringView component) noexcept {
+    if (key == GameMountKey) {
+        return GameMount.SliceBytes(1, GameMount.ByteCount() - 1);
     }
 
-    for (usize index = 0; index < AssetMountCount; ++index) {
-        const AssetMount candidate = static_cast<AssetMount>(index);
-        const StringView name = AssetMountName(candidate);
-        StringBuilder<PathScratchBytes> candidateKey(allocator);
-        if (auto made = TryMakeCaselessKey(name.SliceBytes(1, name.ByteCount() - 1), candidateKey);
-            !made) {
-            return Result<bool>::Failure(made.Error());
-        }
-
-        if (candidateKey.View() == key.View()) {
-            out = candidate;
-            return Result<bool>::Success(true);
-        }
-    }
-
-    return Result<bool>::Success(false);
+    return key == EngineMountKey ? EngineMount.SliceBytes(1, EngineMount.ByteCount() - 1)
+                                 : component;
 }
 
 } // namespace
-
-Result<bool> TryParseAssetMount(Allocator& allocator, StringView text, AssetMount& out) noexcept {
-    if (text.ByteCount() < 2 || text.Data()[0] != Separator) {
-        return Result<bool>::Success(false);
-    }
-
-    return MatchMount(allocator, text.SliceBytes(1, text.ByteCount() - 1), out);
-}
 
 const char* LogicalPathErrorName(LogicalPathError error) noexcept {
     switch (error) {
@@ -131,7 +103,6 @@ Result<LogicalPath> LogicalPath::TryClone() const noexcept {
     }
 
     copy.mountBytes_ = mountBytes_;
-    copy.mount_ = mount_;
     return Result<LogicalPath>::Success(Move(copy));
 }
 
@@ -142,6 +113,10 @@ StringView LogicalPath::Mount() const noexcept {
     }
 
     return StringView(text_.View().Data(), mountBytes_);
+}
+
+StringView LogicalPath::MountKey() const noexcept {
+    return ComponentAt(key_.View(), 0);
 }
 
 StringView LogicalPath::Relative() const noexcept {
@@ -213,32 +188,14 @@ Result<LogicalPath> ParseLogicalPath(Allocator& allocator, StringView text,
         return Fail(failure, LogicalPathError::MissingName);
     }
 
-    // 3. 마운트(대소문자 무시, 표기는 마운트 철자 — 4.7절 `/Game`·`/Engine`).
-    const StringView mount = ComponentAt(text, 1);
-    AssetMount which = AssetMount::Game;
-    auto known = MatchMount(allocator, mount, which);
-    if (!known) {
-        return FailResource(failure, known.Error());
-    }
-
-    if (!known.Value()) {
-        return Fail(failure, LogicalPathError::UnknownMount);
-    }
-
-    const StringView mountName = AssetMountName(which);
-    StringBuilder<PathScratchBytes> mountKey(allocator);
-    if (auto made =
-            TryMakeCaselessKey(mountName.SliceBytes(1, mountName.ByteCount() - 1), mountKey);
-        !made) {
-        return FailResource(failure, made.Error());
-    }
-
-    // 4. 구성 요소마다 NFC로 정규화하고 규칙을 본다. 정규화 결과를 이어 붙여 정규 경로를 만든다.
+    // 3·4. 구성 요소마다(마운트 포함) NFC로 정규화하고 규칙을 본다. 정규화 결과를 이어 붙여 정규
+    // 경로를 만든다.
     LogicalPath path(allocator);
     StringBuilder<PathScratchBytes> normalized(allocator);
     StringBuilder<PathScratchBytes> key(allocator);
-    usize begin = 1 + mount.ByteCount() + 1;
-    for (uint32 index = 1; index < components; ++index) {
+    usize mountBytes = 0;
+    usize begin = 1;
+    for (uint32 index = 0; index < components; ++index) {
         const StringView component = ComponentAt(text, begin);
         begin += component.ByteCount() + 1;
         StringBuilder<PathScratchBytes> nfc(allocator);
@@ -275,9 +232,11 @@ Result<LogicalPath> ParseLogicalPath(Allocator& allocator, StringView text,
             return FailResource(failure, made.Error());
         }
 
-        // 첫 구성 요소 앞에는 마운트(표기는 마운트 철자, 키는 그 caseless 키)를 둔다.
-        const StringView pathPieces[] = {index == 1 ? mountName : StringView(), "/", nfc.View()};
-        const StringView keyPieces[] = {index == 1 ? mountKey.View() : StringView(), "/",
+        // 마운트는 알려진 철자로 쓴다. 키에는 앞 '/'가 없다.
+        const bool isMount = index == 0;
+        const StringView pathPieces[] = {
+            "/", isMount ? MountSpelling(componentKey.View(), nfc.View()) : nfc.View()};
+        const StringView keyPieces[] = {isMount ? StringView() : StringView("/"),
                                         componentKey.View()};
         if (auto appended = AppendAll(normalized, pathPieces); !appended) {
             return FailResource(failure, appended.Error());
@@ -285,6 +244,10 @@ Result<LogicalPath> ParseLogicalPath(Allocator& allocator, StringView text,
 
         if (auto appended = AppendAll(key, keyPieces); !appended) {
             return FailResource(failure, appended.Error());
+        }
+
+        if (isMount) {
+            mountBytes = normalized.View().ByteCount();
         }
     }
 
@@ -301,8 +264,7 @@ Result<LogicalPath> ParseLogicalPath(Allocator& allocator, StringView text,
         return FailResource(failure, assigned.Error());
     }
 
-    path.mountBytes_ = mountName.ByteCount();
-    path.mount_ = which;
+    path.mountBytes_ = mountBytes;
     if (failure != nullptr) {
         *failure = LogicalPathFailure{};
     }

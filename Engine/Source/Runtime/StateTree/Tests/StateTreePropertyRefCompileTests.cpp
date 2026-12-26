@@ -195,7 +195,7 @@ TEST(StateTreePropertyRef_CompileTypes) {
         {"Byte", Type::UInt8}};
     REQUIRE(MakeBag(exec.scene.registry.Types(), exec.scene.env.allocator, members,
                     exec.Get<StateTree>(exec.tree)->parameters));
-    using Kind = StateTreeCopyKind;
+    using Kind = PropertyCopyKind;
     struct Case {
         usize member;
         StringView target;
@@ -279,7 +279,7 @@ TEST(StateTreePropertyRef_CompileSharing) {
     CHECK(condition.count.index == task.count.index);
     CHECK(condition.flag.index.value == 3);
     REQUIRE(templ.PropertyReferences().Size() == 4);
-    CHECK(templ.PropertyReferences()[0].kind == StateTreeCopyKind::Bit);
+    CHECK(templ.PropertyReferences()[0].kind == PropertyCopyKind::Bit);
     CHECK(templ.PropertyReferences()[2].sourceHandle.source ==
           StateTreeDataSourceType::GlobalParameterData);
     CHECK(templ.PropertyReferences()[2].source.slotAccess != nullptr);
