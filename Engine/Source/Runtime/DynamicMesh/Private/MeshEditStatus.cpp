@@ -18,6 +18,8 @@ const char* MeshEditStatusName(MeshEditStatus status) noexcept {
         return "NotAnEdge";
     case MeshEditStatus::NotATriangle:
         return "NotATriangle";
+    case MeshEditStatus::NotAnElement:
+        return "NotAnElement";
     case MeshEditStatus::AlreadyExists:
         return "AlreadyExists";
     case MeshEditStatus::RepeatedVertex:
@@ -38,6 +40,8 @@ const char* MeshEditStatusName(MeshEditStatus status) noexcept {
         return "CollapsesComponent";
     case MeshEditStatus::CreatesBowtie:
         return "CreatesBowtie";
+    case MeshEditStatus::ElementOfOtherVertex:
+        return "ElementOfOtherVertex";
     case MeshEditStatus::AttributeSeam:
         return "AttributeSeam";
     }
@@ -56,6 +60,7 @@ ErrorCode ToErrorCode(MeshEditStatus status) noexcept {
     case MeshEditStatus::NotAVertex:
     case MeshEditStatus::NotAnEdge:
     case MeshEditStatus::NotATriangle:
+    case MeshEditStatus::NotAnElement:
         return ErrorCode::NotFound;
     case MeshEditStatus::AlreadyExists:
     case MeshEditStatus::EdgeExists:
@@ -71,6 +76,7 @@ ErrorCode ToErrorCode(MeshEditStatus status) noexcept {
     case MeshEditStatus::IsBoundaryEdge:
     case MeshEditStatus::NotABoundaryEdge:
     case MeshEditStatus::OrientationMismatch:
+    case MeshEditStatus::ElementOfOtherVertex:
         return ErrorCode::InvalidArgument;
     }
 

@@ -8,46 +8,15 @@ namespace rocks {
 
 using detail::AddReserved;
 using detail::RemoveExisting;
+using detail::ReserveIds;
+using detail::ReserveItems;
 
 namespace {
-
-MeshEditStatus StatusOf(ErrorCode error) noexcept {
-    return error == ErrorCode::Overflow || error == ErrorCode::CapacityExceeded
-               ? MeshEditStatus::TooManyElements
-               : MeshEditStatus::OutOfMemory;
-}
-
-// 번호가 limit 미만인 자리를 모두 잡는다. 되풀이해 조금씩 늘려도 할당 횟수가 로그로 는다.
-template <typename Item>
-MeshEditStatus ReserveIds(SparseArray<Item>& items, usize limit) noexcept {
-    constexpr usize MaxIds = SparseArray<Item>::MaxSlots;
-    if (limit <= items.Capacity()) {
-        return MeshEditStatus::Ok;
-    }
-
-    if (limit > MaxIds) {
-        return MeshEditStatus::TooManyElements;
-    }
-
-    const usize grown = ArrayGrowthCapacity(items.Capacity(), limit, sizeof(Item));
-    auto reserved = items.TryReserve(grown < MaxIds ? grown : MaxIds);
-    return reserved ? MeshEditStatus::Ok : StatusOf(reserved.Error());
-}
-
-// count개를 더할 자리를 잡는다. 빈 번호를 먼저 쓴다.
-template <typename Item>
-MeshEditStatus ReserveItems(SparseArray<Item>& items, usize count) noexcept {
-    const usize reusable = items.MaxIndex() - items.Size();
-    return count <= reusable ? MeshEditStatus::Ok
-                             : ReserveIds(items, items.MaxIndex() + (count - reusable));
-}
 
 // 정확히 capacity개의 자리를 잡는다.
 template <typename Item>
 Result<void> ReserveExactly(SparseArray<Item>& items, usize capacity) noexcept {
-    auto reserved = items.TryReserve(capacity);
-    return reserved ? Result<void>::Success()
-                    : Result<void>::Failure(ToErrorCode(StatusOf(reserved.Error())));
+    return detail::ToResult(detail::ReserveStatus(items.TryReserve(capacity)));
 }
 
 void SwapIds(uint32& left, uint32& right) noexcept {
@@ -59,14 +28,19 @@ void SwapIds(uint32& left, uint32& right) noexcept {
 } // namespace
 
 DynamicMesh::DynamicMesh(Allocator& allocator) noexcept
-    : vertices_(allocator), edges_(allocator), triangles_(allocator) {
+    : vertices_(allocator), edges_(allocator), triangles_(allocator), attributes_(allocator) {
+    attributes_.SetMesh(this);
 }
 
 DynamicMesh::DynamicMesh(DynamicMesh&& other) noexcept
     : vertices_(Move(other.vertices_)), edges_(Move(other.edges_)),
       triangles_(Move(other.triangles_)), shapeVersion_(other.shapeVersion_),
-      topologyVersion_(other.topologyVersion_) {
+      topologyVersion_(other.topologyVersion_), attributes_(Move(other.attributes_)),
+      attributeVersionBase_(other.attributeVersionBase_) {
+    attributes_.SetMesh(this);
     other.MarkTopologyChanged();
+    // 층이 넘어가 합에서 빠진 만큼을 채우고 하나 더 센다.
+    other.attributeVersionBase_ = AttributeVersion() + 1 - other.attributes_.Version();
 }
 
 DynamicMesh& DynamicMesh::operator=(DynamicMesh&& other) noexcept {
@@ -74,6 +48,12 @@ DynamicMesh& DynamicMesh::operator=(DynamicMesh&& other) noexcept {
         vertices_ = Move(other.vertices_);
         edges_ = Move(other.edges_);
         triangles_ = Move(other.triangles_);
+        const uint64 version = AttributeVersion();
+        const uint64 otherVersion = other.AttributeVersion();
+        attributes_ = Move(other.attributes_);
+        attributes_.SetMesh(this);
+        attributeVersionBase_ = version + 1 - attributes_.Version();
+        other.attributeVersionBase_ = otherVersion + 1 - other.attributes_.Version();
         MarkTopologyChanged();
         other.MarkTopologyChanged();
     }
@@ -94,6 +74,7 @@ Result<uint32> DynamicMesh::AddVertex(const Vec3d& position) noexcept {
     }
 
     const uint32 id = AddReserved(vertices_, vertex);
+    attributes_.OnAddVertex(id);
     MarkTopologyChanged();
     return Result<uint32>::Success(id);
 }
@@ -109,13 +90,14 @@ MeshEditStatus DynamicMesh::InsertVertex(uint32 vertex, const Vec3d& position) n
         return MeshEditStatus::AlreadyExists;
     }
 
-    if (const MeshEditStatus reserved = ReserveIds(vertices_, usize{vertex} + 1);
+    if (const MeshEditStatus reserved = ReserveLimits(usize{vertex} + 1, 0, 0);
         reserved != MeshEditStatus::Ok) {
         return reserved;
     }
 
     const bool inserted = vertices_.TryEmplaceAt(vertex, item).IsOk();
     ROCKS_ASSERT(inserted);
+    attributes_.OnAddVertex(vertex);
     MarkTopologyChanged();
     return MeshEditStatus::Ok;
 }
@@ -135,6 +117,7 @@ MeshEditStatus DynamicMesh::AddTriangle(const MeshIndexTriple& vertices,
 
     const uint32 id = AddReserved(triangles_, Triangle{});
     AttachTriangle(id, vertices);
+    attributes_.OnAddTriangle(id);
     MarkTopologyChanged();
     triangle = id;
     return MeshEditStatus::Ok;
@@ -161,7 +144,7 @@ MeshEditStatus DynamicMesh::InsertTriangle(uint32 triangle,
         return reserved;
     }
 
-    if (const MeshEditStatus reserved = ReserveIds(triangles_, usize{triangle} + 1);
+    if (const MeshEditStatus reserved = ReserveLimits(0, 0, usize{triangle} + 1);
         reserved != MeshEditStatus::Ok) {
         return reserved;
     }
@@ -169,6 +152,7 @@ MeshEditStatus DynamicMesh::InsertTriangle(uint32 triangle,
     const bool inserted = triangles_.TryEmplaceAt(triangle, Triangle{}).IsOk();
     ROCKS_ASSERT(inserted);
     AttachTriangle(triangle, vertices);
+    attributes_.OnAddTriangle(triangle);
     MarkTopologyChanged();
     return MeshEditStatus::Ok;
 }
@@ -179,6 +163,7 @@ MeshEditStatus DynamicMesh::RemoveTriangle(uint32 triangle, IsolatedVertices iso
     }
 
     const MeshIndexTriple vertices = triangles_[triangle].vertices;
+    attributes_.OnRemoveTriangle(triangle);
     DetachTriangle(triangle);
     RemoveExisting(triangles_, triangle);
     if (isolated == IsolatedVertices::Remove) {
@@ -198,6 +183,7 @@ MeshEditStatus DynamicMesh::RemoveVertex(uint32 vertex) noexcept {
 
     while (vertices_[vertex].firstEdge != InvalidMeshId) {
         const uint32 triangle = edges_[vertices_[vertex].firstEdge].triangles[0];
+        attributes_.OnRemoveTriangle(triangle);
         DetachTriangle(triangle);
         RemoveExisting(triangles_, triangle);
     }
@@ -241,6 +227,7 @@ MeshEditStatus DynamicMesh::SetTriangle(uint32 triangle, const MeshIndexTriple& 
     }
 
     const MeshIndexTriple before = triangles_[triangle].vertices;
+    attributes_.OnSetTriangle(triangle);
     DetachTriangle(triangle, vertices);
     AttachTriangle(triangle, vertices);
     if (isolated == IsolatedVertices::Remove) {
@@ -258,6 +245,7 @@ MeshEditStatus DynamicMesh::ReverseTriangle(uint32 triangle) noexcept {
         return MeshEditStatus::NotATriangle;
     }
 
+    attributes_.OnReverseTriangle(triangle);
     Triangle& item = triangles_[triangle];
     // (a, b, c)가 (b, a, c)가 되면 bc와 ca 모서리의 자리가 서로 바뀐다.
     SwapIds(item.vertices[0], item.vertices[1]);
@@ -269,6 +257,10 @@ MeshEditStatus DynamicMesh::ReverseTriangle(uint32 triangle) noexcept {
 void DynamicMesh::ReverseOrientation() noexcept {
     if (TriangleCount() == 0) {
         return;
+    }
+
+    for (const uint32 triangle : Triangles()) {
+        attributes_.OnReverseTriangle(triangle);
     }
 
     for (Triangle& item : triangles_) {
@@ -302,10 +294,17 @@ Result<void> DynamicMesh::Reserve(uint32 vertexCount, uint32 triangleCount) noex
         return reserved;
     }
 
-    return ReserveExactly(edges_, usize{triangleCount} + usize{triangleCount} / 2);
+    if (auto reserved = ReserveExactly(edges_, usize{triangleCount} + usize{triangleCount} / 2);
+        !reserved) {
+        return reserved;
+    }
+
+    return detail::ToResult(ReserveAttributes());
 }
 
 void DynamicMesh::Clear() noexcept {
+    // 정점이 없어도 아직 쓰지 않은 원소는 있을 수 있다.
+    attributes_.OnClear();
     if (vertices_.MaxIndex() == 0) {
         return;
     }
@@ -327,7 +326,7 @@ MeshEditStatus DynamicMesh::ReserveMore(uint32 vertexCount, uint32 edgeCount,
         status = ReserveItems(triangles_, triangleCount);
     }
 
-    return status;
+    return status == MeshEditStatus::Ok ? ReserveAttributes() : status;
 }
 
 MeshEditStatus DynamicMesh::ReserveLimits(usize vertexLimit, usize edgeLimit,
@@ -341,7 +340,11 @@ MeshEditStatus DynamicMesh::ReserveLimits(usize vertexLimit, usize edgeLimit,
         status = ReserveIds(triangles_, triangleLimit);
     }
 
-    return status;
+    return status == MeshEditStatus::Ok ? ReserveAttributes() : status;
+}
+
+MeshEditStatus DynamicMesh::ReserveAttributes() noexcept {
+    return attributes_.Reserve(vertices_.Capacity(), triangles_.Capacity());
 }
 
 MeshEditStatus DynamicMesh::CheckTriangle(const MeshIndexTriple& vertices, uint32 replaced,

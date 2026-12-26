@@ -6,6 +6,7 @@
 #include <Core/Math/Vector3.h>
 #include <DynamicMesh/IsolatedVertices.h>
 #include <DynamicMesh/MeshAppendOffsets.h>
+#include <DynamicMesh/MeshAttributes.h>
 #include <DynamicMesh/MeshCollapseOptions.h>
 #include <DynamicMesh/MeshCompactMap.h>
 #include <DynamicMesh/MeshEdgeCollapse.h>
@@ -15,6 +16,7 @@
 #include <DynamicMesh/MeshEdgeSplit.h>
 #include <DynamicMesh/MeshEditStatus.h>
 #include <DynamicMesh/MeshFan.h>
+#include <DynamicMesh/MeshIdRange.h>
 #include <DynamicMesh/MeshIndexPair.h>
 #include <DynamicMesh/MeshIndexTriple.h>
 #include <DynamicMesh/MeshTrianglePoke.h>
@@ -80,48 +82,6 @@ class ROCKS_DYNAMICMESH_API DynamicMesh {
         MeshIndexTriple vertices;
         // i번 모서리는 정점 i와 i + 1을 잇는다.
         MeshIndexTriple edges;
-    };
-
-    // 사용 중인 번호를 오름차순으로 돈다.
-    template <typename Item>
-    class IdRange {
-    public:
-        class Iterator {
-        public:
-            explicit Iterator(typename SparseArray<Item>::ConstIterator item) noexcept
-                : item_(item) {
-            }
-
-            uint32 operator*() const noexcept {
-                return static_cast<uint32>(item_.Index());
-            }
-
-            Iterator& operator++() noexcept {
-                ++item_;
-                return *this;
-            }
-
-            friend bool operator==(const Iterator& left, const Iterator& right) noexcept {
-                return left.item_ == right.item_;
-            }
-
-        private:
-            typename SparseArray<Item>::ConstIterator item_;
-        };
-
-        explicit IdRange(const SparseArray<Item>& items) noexcept : items_(&items) {
-        }
-
-        Iterator begin() const noexcept {
-            return Iterator(items_->begin());
-        }
-
-        Iterator end() const noexcept {
-            return Iterator(items_->end());
-        }
-
-    private:
-        const SparseArray<Item>* items_;
     };
 
 public:
@@ -292,14 +252,14 @@ public:
         uint32 vertex_;
     };
 
-    using VertexIdRange = IdRange<Vertex>;
-    using EdgeIdRange = IdRange<Edge>;
-    using TriangleIdRange = IdRange<Triangle>;
+    using VertexIdRange = MeshIdRange<Vertex>;
+    using EdgeIdRange = MeshIdRange<Edge>;
+    using TriangleIdRange = MeshIdRange<Triangle>;
 
     explicit DynamicMesh(Allocator& allocator) noexcept;
 
-    // 내용을 넘긴다. other는 빈 메시로 남는다. 받는 쪽과 other의 버전은 저마다 늘기만 한다.
-    // 대입하면 allocator도 other의 것이 된다.
+    // 내용과 속성 층을 넘긴다. other는 층도 없는 빈 메시로 남는다. 받는 쪽과 other의 버전은 저마다
+    // 늘기만 한다. 대입하면 allocator도 other의 것이 된다.
     DynamicMesh(DynamicMesh&& other) noexcept;
     DynamicMesh& operator=(DynamicMesh&& other) noexcept;
     DynamicMesh(const DynamicMesh&) = delete;
@@ -373,6 +333,24 @@ public:
         return topologyVersion_;
     }
 
+    // 속성 층을 켜고 끄거나 층의 값을 바꿀 때마다 는다. 메시를 고치면서 함께 바뀐 값은 세지 않는다
+    // (그때는 TopologyVersion이 는다).
+    uint64 AttributeVersion() const noexcept {
+        return attributeVersionBase_ + attributes_.Version();
+    }
+
+    // ---- 속성 ----
+
+    // UV·법선·접선·색·머티리얼 번호 같은 층이다(UE FDynamicMeshAttributeSet). 처음에는 비어 있다.
+    // 모든 편집이 켜 둔 층을 함께 고친다(Docs/Design/DynamicMesh 5.5절).
+    MeshAttributes& Attributes() noexcept {
+        return attributes_;
+    }
+
+    const MeshAttributes& Attributes() const noexcept {
+        return attributes_;
+    }
+
     // ---- 편집(DynamicMeshEdit.cpp) ----
 
     // 정점을 더하고 번호를 돌려준다. 오류: 유한하지 않은 위치는 InvalidArgument, 그 밖은
@@ -400,12 +378,13 @@ public:
     // 삼각형이 없는 정점을 지우고 그 수를 준다.
     uint32 RemoveIsolatedVertices() noexcept;
 
-    // 삼각형의 번호를 두고 정점을 바꾼다. 두 정점이 그대로인 모서리는 번호도 그대로다. 거부:
+    // 삼각형의 번호를 두고 정점을 바꾼다. 두 정점이 그대로인 모서리는 번호도 그대로다.
+    // 코너 값은 없어지고 삼각형 층의 값은 남는다. 거부:
     // NotATriangle과 AddTriangle의 것(이 삼각형이 지금 차지한 모서리 자리는 비어 있는 것으로 본다).
     MeshEditStatus SetTriangle(uint32 triangle, const MeshIndexTriple& vertices,
                                IsolatedVertices isolated = IsolatedVertices::Remove) noexcept;
 
-    // 도는 방향을 뒤집는다. 정점 0과 1을 바꾼다. 거부: NotATriangle.
+    // 도는 방향을 뒤집는다. 정점 0과 1을 바꾼다. 법선 층의 값은 뒤집지 않는다. 거부: NotATriangle.
     MeshEditStatus ReverseTriangle(uint32 triangle) noexcept;
     void ReverseOrientation() noexcept;
 
@@ -417,7 +396,7 @@ public:
     // 오류다.
     Result<void> Reserve(uint32 vertexCount, uint32 triangleCount) noexcept;
 
-    // 요소를 모두 지운다. 잡아 둔 자리는 남긴다.
+    // 요소를 모두 지운다. 잡아 둔 자리와 켜 둔 속성 층은 남긴다.
     void Clear() noexcept;
 
     // ---- 모서리 연산(DynamicMeshEdgeEdit.cpp, DynamicMeshCollapse.cpp, DynamicMeshMerge.cpp) ----
@@ -440,7 +419,8 @@ public:
     MeshEditStatus SplitEdge(uint32 edge, double t, MeshEdgeSplit& split) noexcept;
 
     // 안쪽 모서리를 두 건너편 정점을 잇는 모서리로 바꾼다. 거부: NotAnEdge, IsBoundaryEdge,
-    // OrientationMismatch, EdgeExists, InvalidNeighborhood(앞뒤로 포갠 두 삼각형).
+    // OrientationMismatch, EdgeExists, InvalidNeighborhood(앞뒤로 포갠 두 삼각형),
+    // AttributeSeam(코너 값의 이음매다).
     MeshEditStatus FlipEdge(uint32 edge, MeshEdgeFlip& flip) noexcept;
 
     // 삼각형 안에 정점을 넣어 셋으로 나눈다. weights는 세 정점의 무게다. 성분마다 0–1이고 합이
@@ -449,7 +429,8 @@ public:
                                 MeshTrianglePoke& poke) noexcept;
 
     // remove를 keep으로 옮기고 그 사이의 모서리와 양쪽 삼각형을 없앤다. 거부: NotAVertex, NotAnEdge
-    // (두 정점이 이어져 있지 않다), InvalidValue, InvalidNeighborhood, CollapsesComponent.
+    // (두 정점이 이어져 있지 않다), InvalidValue, InvalidNeighborhood, CollapsesComponent,
+    // AttributeSeam(이음매가 끝나는 모서리다. MeshOverlayBase::IsSeamEndEdge).
     MeshEditStatus CollapseEdge(uint32 keep, uint32 remove, double t,
                                 const MeshCollapseOptions& options,
                                 MeshEdgeCollapse& collapse) noexcept;
@@ -484,13 +465,14 @@ public:
     // 그대로다).
     Result<void> CopyFrom(const DynamicMesh& other) noexcept;
 
-    // other를 뒤에 붙인다. 정점을 합치지 않는다. other가 이 메시여도 된다. 성공할 때만 offsets를
-    // 채운다. 오류: 번호가 넘치면 CapacityExceeded, 그 밖은 allocator 오류다.
+    // other를 뒤에 붙인다. 정점을 합치지 않는다. 한쪽에만 있는 속성 층은 켜고, 없던 쪽의 요소는
+    // 값이 없거나 0이다. other가 이 메시여도 된다. 성공할 때만 offsets를 채운다. 오류: 번호가
+    // 넘치면 CapacityExceeded, 그 밖은 allocator 오류다.
     Result<void> Append(const DynamicMesh& other, MeshAppendOffsets& offsets) noexcept;
 
-    // 빈 번호를 없앤다. 요소의 차례는 그대로다. map을 주면 옛 번호에서 새 번호로 가는 표를 채운다
-    // (빈 번호가 없었으면 같은 번호로 가는 표다). 오류: 표를 만들 메모리가 모자라면 allocator
-    // 오류다(메시는 그대로이고 map의 내용은 정해지지 않는다).
+    // 빈 번호를 없앤다. 요소의 차례는 그대로다. 코너 값 층의 원소 번호는 바뀌지 않는다. map을 주면
+    // 옛 번호에서 새 번호로 가는 표를 채운다 (빈 번호가 없었으면 같은 번호로 가는 표다). 오류: 표를
+    // 만들 메모리가 모자라면 allocator 오류다(메시는 그대로이고 map의 내용은 정해지지 않는다).
     Result<void> Compact(MeshCompactMap* map = nullptr) noexcept;
 
     // ---- 조회(DynamicMeshQueries.cpp) ----
@@ -604,8 +586,11 @@ private:
         return item.next[item.vertices[0] == vertex ? 0 : 1];
     }
 
-    // 정점·모서리·삼각형을 이만큼 더할 자리를 잡는다. 성공하면 그만큼 더하는 동안 할당이 없다.
+    // 정점·모서리·삼각형을 이만큼 더할 자리를 속성 층까지 잡는다. 성공하면 그만큼 더하는 동안
+    // 할당이 없다. 코너 값의 원소는 attributes_.ReserveElements로 따로 잡는다.
     MeshEditStatus ReserveMore(uint32 vertexCount, uint32 edgeCount, uint32 triangleCount) noexcept;
+    // 속성 층이 정점과 삼각형의 용량을 따라가게 한다.
+    MeshEditStatus ReserveAttributes() noexcept;
 
     // 번호가 이 값 미만인 자리를 모두 잡는다.
     MeshEditStatus ReserveLimits(usize vertexLimit, usize edgeLimit, usize triangleLimit) noexcept;
@@ -648,6 +633,9 @@ private:
     SparseArray<Triangle> triangles_;
     uint64 shapeVersion_ = 0;
     uint64 topologyVersion_ = 0;
+    MeshAttributes attributes_;
+    // 메시를 대입해도 AttributeVersion이 되돌아가지 않게 더하는 값이다. 넘칠 때는 한 바퀴 돈다.
+    uint64 attributeVersionBase_ = 0;
 };
 
 } // namespace rocks

@@ -96,6 +96,7 @@ MeshEditStatus DynamicMesh::MergeEdges(uint32 keep, uint32 discard, double t,
             const Vec3d position =
                 Lerp(vertices_[kept[end]].position, vertices_[removed[end]].position, t);
             MoveVertexInto(removed[end], kept[end]);
+            attributes_.OnMergeVertex(kept[end], removed[end], t);
             vertices_[kept[end]].position = position;
         }
     }
@@ -166,6 +167,7 @@ MeshEditStatus DynamicMesh::MergeVertices(uint32 keep, uint32 remove, double t,
 
     const Vec3d position = Lerp(vertices_[keep].position, vertices_[remove].position, t);
     MoveVertexInto(remove, keep);
+    attributes_.OnMergeVertex(keep, remove, t);
     vertices_[keep].position = position;
     MarkTopologyChanged();
     merge = result;
@@ -190,6 +192,15 @@ MeshEditStatus DynamicMesh::SplitVertex(uint32 vertex, Span<const uint32> triang
         if (!triangles_[triangle].vertices.Contains(vertex)) {
             return MeshEditStatus::InvalidValue;
         }
+    }
+
+    // 옮길 원소는 옮길 삼각형보다 많지 않다. 두 번 준 삼각형은 셀 필요가 없다.
+    const uint32 cornerCount = triangles.Size() < vertices_[vertex].triangleCount
+                                   ? static_cast<uint32>(triangles.Size())
+                                   : vertices_[vertex].triangleCount;
+    if (const MeshEditStatus reserved = attributes_.ReserveElements(cornerCount);
+        reserved != MeshEditStatus::Ok) {
+        return reserved;
     }
 
     // 갈라지는 모서리는 이 정점의 모서리 가운데 있다.
@@ -232,6 +243,7 @@ MeshEditStatus DynamicMesh::SplitVertex(uint32 vertex, Span<const uint32> triang
         edge = next;
     }
 
+    attributes_.OnSplitVertex(vertex, added);
     MarkTopologyChanged();
     split.vertex = vertex;
     split.newVertex = added;

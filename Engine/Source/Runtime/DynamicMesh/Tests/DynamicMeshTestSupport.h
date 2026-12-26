@@ -16,6 +16,9 @@ bool IsSound(const DynamicMesh& mesh) noexcept;
 // 번호, 위치, 이웃이 모두 같은지다. 고리의 차례는 보지 않는다.
 bool IsSameMesh(const DynamicMesh& left, const DynamicMesh& right) noexcept;
 
+// 켜 둔 층과 값, 원소 번호가 모두 같은지다. 두 메시의 요소가 같을 때만 부른다.
+bool IsSameAttributes(const DynamicMesh& left, const DynamicMesh& right) noexcept;
+
 // 정점을 더한다. 실패하면 시험 실패로 남긴다.
 uint32 AddPoint(DynamicMesh& mesh, double x, double y, double z) noexcept;
 // 삼각형을 더한다. 실패하면 시험 실패로 남기고 InvalidMeshId다.

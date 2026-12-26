@@ -36,16 +36,20 @@ void CheckFailures(uint32 minimumFailures, Build&& build, Edit&& edit) noexcept 
         DynamicMesh before(system);
         REQUIRE(before.CopyFrom(mesh));
         const uint64 version = mesh.ShapeVersion();
+        const uint64 topology = mesh.TopologyVersion();
+        const uint64 attributes = mesh.AttributeVersion();
         allocator.FailOnAttempt(attempt);
         const ErrorCode error = edit(mesh);
         allocator.DisableFailure();
         if (error == ErrorCode::None) {
             finished = true;
-            CHECK(mesh.ShapeVersion() != version);
+            CHECK(mesh.ShapeVersion() != version || mesh.AttributeVersion() != attributes);
         } else {
             ++failures;
             CHECK(error == ErrorCode::OutOfMemory);
-            CHECK(IsSameMesh(mesh, before) && mesh.ShapeVersion() == version);
+            CHECK(IsSameMesh(mesh, before) && IsSameAttributes(mesh, before));
+            CHECK(mesh.ShapeVersion() == version && mesh.TopologyVersion() == topology);
+            CHECK(mesh.AttributeVersion() == attributes);
         }
 
         CHECK(IsSound(mesh));

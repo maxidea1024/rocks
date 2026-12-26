@@ -92,6 +92,43 @@ TEST(DynamicMeshCheck_FindsBrokenRings) {
     });
 }
 
+TEST(DynamicMeshCheck_FindsBrokenLayers) {
+    const auto check = [](MeshCheckRule rule, uint32 element, auto&& breakLayer) noexcept {
+        CheckBroken(rule, element, [&](DynamicMesh& mesh) noexcept {
+            REQUIRE(mesh.Attributes().EnableColors());
+            MeshColorOverlay& colors = *mesh.Attributes().Colors();
+            REQUIRE(colors.CreatePerVertex());
+            REQUIRE(IsSound(mesh));
+            breakLayer(mesh, colors);
+        });
+    };
+    check(MeshCheckRule::LayerElements, 4, [](DynamicMesh&, MeshColorOverlay& colors) noexcept {
+        ++MeshAccess::Elements(colors)[4].useCount;
+    });
+    check(MeshCheckRule::LayerElements, 9, [](DynamicMesh&, MeshColorOverlay& colors) noexcept {
+        const auto added = colors.AddElement(Vec4(0, 0, 0, 0));
+        REQUIRE(added && added.Value() == 9);
+        MeshAccess::Elements(colors)[9].vertex = 0;
+    });
+    check(MeshCheckRule::LayerCorners, 3, [](DynamicMesh&, MeshColorOverlay& colors) noexcept {
+        MeshIndexTriple corners = colors.TriangleElements(3);
+        corners[1] = InvalidMeshId;
+        MeshAccess::Corners(colors).Set(3, corners);
+    });
+    check(MeshCheckRule::LayerCorners, 3, [](DynamicMesh&, MeshColorOverlay& colors) noexcept {
+        MeshIndexTriple corners = colors.TriangleElements(3);
+        const uint32 first = corners[0];
+        corners[0] = corners[1];
+        corners[1] = first;
+        MeshAccess::Corners(colors).Set(3, corners);
+    });
+    check(MeshCheckRule::LayerCorners, 3, [](DynamicMesh& mesh, MeshColorOverlay& colors) noexcept {
+        const MeshIndexTriple corners = colors.TriangleElements(3);
+        REQUIRE(mesh.RemoveTriangle(3) == MeshEditStatus::Ok);
+        MeshAccess::Corners(colors).Set(3, corners);
+    });
+}
+
 // 두 모서리가 같은 두 정점을 잇는다. 고리와 개수는 모두 맞는다.
 TEST(DynamicMeshCheck_FindsDuplicateEdges) {
     SystemAllocator allocator;

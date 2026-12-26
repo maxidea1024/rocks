@@ -199,6 +199,71 @@ bool IsOrientationMatched(const DynamicMesh& mesh, uint32 edge) noexcept {
     return starts[0] != starts[1];
 }
 
+// 코너 값 층 하나를 본다. uses는 작업 배열이다.
+Result<bool> CheckOverlay(const DynamicMesh& mesh, const MeshOverlayBase& overlay,
+                          Array<uint32>& uses, MeshCheckIssue& issue) noexcept {
+    uses.Clear();
+    if (auto resized = uses.TryResize(overlay.ElementIdLimit()); !resized) {
+        return Result<bool>::Failure(resized.Error());
+    }
+
+    for (uint32 triangle = 0; triangle < mesh.TriangleIdLimit(); ++triangle) {
+        const MeshIndexTriple elements = overlay.TriangleElements(triangle);
+        if (elements == MeshIndexTriple{}) {
+            continue;
+        }
+
+        if (!mesh.IsTriangle(triangle)) {
+            return Result<bool>::Success(Report(issue, MeshCheckRule::LayerCorners, triangle));
+        }
+
+        const MeshIndexTriple vertices = mesh.TriangleVertices(triangle);
+        for (uint32 corner = 0; corner < 3; ++corner) {
+            const uint32 element = elements[corner];
+            if (!overlay.IsElement(element) || overlay.ElementVertex(element) != vertices[corner]) {
+                return Result<bool>::Success(Report(issue, MeshCheckRule::LayerCorners, triangle));
+            }
+
+            ++uses[element];
+        }
+    }
+
+    for (const uint32 element : overlay.Elements()) {
+        const bool used = overlay.ElementVertex(element) != InvalidMeshId;
+        if (overlay.ElementUseCount(element) != uses[element] || used != (uses[element] != 0)) {
+            return Result<bool>::Success(Report(issue, MeshCheckRule::LayerElements, element));
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
+Result<bool> CheckAttributes(const DynamicMesh& mesh, MeshCheckIssue& issue) noexcept {
+    const MeshAttributes& attributes = mesh.Attributes();
+    Array<uint32> uses(mesh.GetAllocator());
+    for (uint32 layer = 0; layer < attributes.UvLayerCount(); ++layer) {
+        auto checked = CheckOverlay(mesh, *attributes.UvLayer(layer), uses, issue);
+        if (!checked || !checked.Value()) {
+            return checked;
+        }
+    }
+
+    const MeshOverlayBase* const others[] = {attributes.Normals(), attributes.Tangents(),
+                                             attributes.Colors()};
+    for (const MeshOverlayBase* const overlay : others) {
+        if (overlay == nullptr) {
+            continue;
+        }
+
+        auto checked = CheckOverlay(mesh, *overlay, uses, issue);
+        if (!checked || !checked.Value()) {
+            return checked;
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
 bool CheckShape(const DynamicMesh& mesh, const MeshCheckOptions& options,
                 MeshCheckIssue& issue) noexcept {
     if (!options.allowBowties) {
@@ -237,6 +302,11 @@ Result<bool> CheckMesh(const DynamicMesh& mesh, const MeshCheckOptions& options,
     auto edges = CheckDuplicateEdges(mesh, issue);
     if (!edges || !edges.Value()) {
         return edges;
+    }
+
+    auto attributes = CheckAttributes(mesh, issue);
+    if (!attributes || !attributes.Value()) {
+        return attributes;
     }
 
     return Result<bool>::Success(CheckShape(mesh, options, issue));

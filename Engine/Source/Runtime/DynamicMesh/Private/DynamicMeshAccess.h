@@ -29,6 +29,14 @@ struct DynamicMeshAccess {
     static const auto& Triangles(const DynamicMesh& mesh) noexcept {
         return mesh.triangles_;
     }
+
+    static auto& Elements(MeshOverlayBase& overlay) noexcept {
+        return overlay.elements_;
+    }
+
+    static auto& Corners(MeshOverlayBase& overlay) noexcept {
+        return overlay.corners_;
+    }
 };
 
 } // namespace rocks::detail

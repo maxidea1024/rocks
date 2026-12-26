@@ -78,7 +78,8 @@ MeshEditStatus DynamicMesh::CanCollapseEdge(uint32 keep, uint32 remove,
     for (uint32 side = 0; side < (boundary ? 1u : 2u); ++side) {
         for (const uint32 rim : triangles_[sides[side]].edges.ids) {
             if (rim != edge && !IsBoundaryEdge(rim)) {
-                return MeshEditStatus::Ok;
+                return attributes_.CanCollapse(edge) ? MeshEditStatus::Ok
+                                                     : MeshEditStatus::AttributeSeam;
             }
         }
     }
@@ -126,6 +127,7 @@ MeshEditStatus DynamicMesh::CollapseEdge(uint32 keep, uint32 remove, double t,
         RemoveIfIsolated(opposing);
     }
 
+    attributes_.OnCollapseEdge(result);
     MarkTopologyChanged();
     collapse = result;
     return MeshEditStatus::Ok;

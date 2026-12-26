@@ -4,6 +4,7 @@
 #include "DynamicMeshTestSupport.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
 #include <TestSupport/Test.h>
 
@@ -28,7 +29,10 @@ enum class StartShape : uint8 {
 class RandomEdgeEditor {
 public:
     RandomEdgeEditor(uint64 seed, StartShape shape, Allocator& allocator) noexcept
-        : random_(seed), shape_(shape), mesh_(allocator), model_(allocator) {
+        : random_(seed), shape_(shape), mesh_(allocator), model_(allocator), materials_(allocator) {
+        MeshAttributes& attributes = mesh_.Attributes();
+        REQUIRE(attributes.SetUvLayerCount(1) && attributes.EnableNormals());
+        REQUIRE(attributes.EnableMaterialIds() && attributes.SetWeightLayerCount(1));
         Restart();
     }
 
@@ -42,8 +46,8 @@ public:
             const uint32 accepted = accepted_;
             Edit();
             CHECK((mesh_.TopologyVersion() != version) == (accepted_ != accepted));
-            const bool matched =
-                model_.Matches(mesh_) && (step % AroundEvery != 0 || model_.MatchesAround(mesh_));
+            const bool matched = model_.Matches(mesh_) && LayersMatch() &&
+                                 (step % AroundEvery != 0 || model_.MatchesAround(mesh_));
             CHECK(matched);
             if (!matched || !IsSound(mesh_)) {
                 return;
@@ -78,6 +82,98 @@ private:
         }
 
         REQUIRE(model_.Read(mesh_));
+        FillLayers();
+    }
+
+    // UV에는 이음매를 아무 데나 두고, 법선은 일부 삼각형에만 준다.
+    void FillLayers() noexcept {
+        MeshAttributes& attributes = mesh_.Attributes();
+        const uint64 salt = random_.NextUInt32Below(1000);
+        REQUIRE(attributes.UvLayer(0)->CreateFromPredicate(
+            [salt](uint32 vertex, uint32 first, uint32 second) noexcept {
+                return (vertex * 7 + (first + second) * 3 + salt) % 5 != 0;
+            }));
+        REQUIRE(attributes.Normals()->CreatePerVertex());
+        materials_.Clear();
+        REQUIRE(materials_.TryResize(mesh_.TriangleIdLimit()));
+        for (const uint32 triangle : mesh_.Triangles()) {
+            materials_[triangle] = triangle + 1;
+            REQUIRE(attributes.MaterialIds()->Set(triangle, triangle + 1) == MeshEditStatus::Ok);
+            if (triangle % 4 == 0) {
+                REQUIRE(attributes.Normals()->UnsetTriangle(triangle) == MeshEditStatus::Ok);
+            }
+        }
+
+        for (const uint32 vertex : mesh_.Vertices()) {
+            const float weight = WeightAt(mesh_.Position(vertex));
+            REQUIRE(attributes.WeightLayer(0)->Set(vertex, weight) == MeshEditStatus::Ok);
+        }
+    }
+
+    // 위치에서 정한 가중치다. 모든 연산이 위치와 같은 비율로 섞으므로 언제나 맞아야 한다.
+    static float WeightAt(const Vec3d& position) noexcept {
+        return static_cast<float>(position.x * 2.0 - position.y + position.z * 0.5);
+    }
+
+    bool LayersMatch() const noexcept {
+        const MeshAttributes& attributes = mesh_.Attributes();
+        for (const uint32 vertex : mesh_.Vertices()) {
+            const float expected = WeightAt(mesh_.Position(vertex));
+            if (math::Abs(attributes.WeightLayer(0)->Get(vertex) - expected) > 1.0e-4f) {
+                return false;
+            }
+        }
+
+        for (const uint32 triangle : mesh_.Triangles()) {
+            if (attributes.MaterialIds()->Get(triangle) != materials_[triangle]) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    void InheritMaterial(uint32 triangle, uint32 from) noexcept {
+        if (triangle >= materials_.Size()) {
+            REQUIRE(materials_.TryResize(usize{triangle} + 1));
+        }
+
+        materials_[triangle] = materials_[from];
+    }
+
+    // 모서리의 두 끝 가운데 두 삼각형이 다른 원소를 쓰는 끝의 수다. 한쪽에만 값이 있으면 3이다.
+    uint32 CountSplitEnds(const MeshOverlayBase& overlay, uint32 edge) const noexcept {
+        const MeshIndexPair ends = mesh_.EdgeVertices(edge);
+        const MeshIndexPair sides = mesh_.EdgeTriangles(edge);
+        if (sides[1] == InvalidMeshId) {
+            return 0;
+        }
+
+        const MeshIndexTriple first = overlay.TriangleElements(sides[0]);
+        const MeshIndexTriple second = overlay.TriangleElements(sides[1]);
+        if ((first[0] == InvalidMeshId) != (second[0] == InvalidMeshId)) {
+            return 3;
+        }
+
+        uint32 split = 0;
+        for (const uint32 end : ends.ids) {
+            split += first[model_.Triangle(sides[0]).IndexOf(end)] !=
+                             second[model_.Triangle(sides[1]).IndexOf(end)]
+                         ? 1
+                         : 0;
+        }
+
+        return split;
+    }
+
+    bool AllowsFlip(uint32 edge) const noexcept {
+        return CountSplitEnds(*mesh_.Attributes().UvLayer(0), edge) == 0 &&
+               CountSplitEnds(*mesh_.Attributes().Normals(), edge) == 0;
+    }
+
+    bool AllowsCollapse(uint32 edge) const noexcept {
+        return CountSplitEnds(*mesh_.Attributes().UvLayer(0), edge) != 1 &&
+               CountSplitEnds(*mesh_.Attributes().Normals(), edge) != 1;
     }
 
     void Edit() noexcept {
@@ -267,6 +363,7 @@ private:
             const MeshIndexTriple before = model_.Triangle(triangle);
             model_.SetTriangle(triangle, Renamed(before, ends[1], split.newVertex));
             model_.SetTriangle(split.newTriangles[side], Renamed(before, ends[0], split.newVertex));
+            InheritMaterial(split.newTriangles[side], triangle);
         }
     }
 
@@ -290,7 +387,8 @@ private:
                        : other[(other.IndexOf(d) + 1) % 3] != b
                            ? MeshEditStatus::OrientationMismatch
                        : model_.CountEdgeUses(c, d, InvalidMeshId) != 0 ? MeshEditStatus::EdgeExists
-                                                                        : MeshEditStatus::Ok;
+                       : AllowsFlip(edge)                               ? MeshEditStatus::Ok
+                                          : MeshEditStatus::AttributeSeam;
             first = {{c, d, b}};
             second = {{d, c, a}};
         }
@@ -314,6 +412,8 @@ private:
         const uint32 center = poke.newVertex;
         CHECK(!model_.IsVertex(center));
         model_.SetVertex(center, true);
+        InheritMaterial(poke.newTriangles[0], triangle);
+        InheritMaterial(poke.newTriangles[1], triangle);
         model_.SetTriangle(triangle, {{corners[0], corners[1], center}});
         model_.SetTriangle(poke.newTriangles[0], {{corners[1], corners[2], center}});
         model_.SetTriangle(poke.newTriangles[1], {{corners[2], corners[0], center}});
@@ -362,7 +462,12 @@ private:
 
         const bool firstLoose = IsBoundary(keep, c) && IsBoundary(remove, c);
         const bool secondLoose = !inner || (IsBoundary(keep, d) && IsBoundary(remove, d));
-        return firstLoose && secondLoose ? MeshEditStatus::CollapsesComponent : MeshEditStatus::Ok;
+        if (firstLoose && secondLoose) {
+            return MeshEditStatus::CollapsesComponent;
+        }
+
+        return AllowsCollapse(mesh_.FindEdge(keep, remove)) ? MeshEditStatus::Ok
+                                                            : MeshEditStatus::AttributeSeam;
     }
 
     bool HasTriangle(uint32 a, uint32 b, uint32 c) const noexcept {
@@ -490,20 +595,25 @@ private:
         MeshVertexMergeOptions options;
         options.allowInteriorBowties = random_.NextBool();
         MeshVertexMerge merge;
-        const MeshEditStatus status = mesh_.MergeVertices(keep, remove, 0.5, options, merge);
-        MeshEditStatus expected = MeshEditStatus::Ok;
+        // 판정은 메시가 바뀌기 전의 층을 본다.
+        MeshEditStatus connected = MeshEditStatus::Ok;
         if (sides[0] != InvalidMeshId) {
             MeshCollapseOptions everything;
             everything.allowHoleCollapse = true;
             everything.allowBoundaryBridge = true;
             everything.allowTetrahedronCollapse = true;
-            expected = ExpectCollapse(keep, remove, everything, renaming);
-        } else if (shares) {
+            connected = ExpectCollapse(keep, remove, everything, renaming);
+        }
+
+        const MeshEditStatus status = mesh_.MergeVertices(keep, remove, 0.5, options, merge);
+        MeshEditStatus expected = connected;
+        if (sides[0] == InvalidMeshId && shares) {
             // 도는 방향이 같은 두 모서리는 붙일 수 없으므로, 규칙을 지키는 결과도 거부할 수 있다.
             expected = status;
             CHECK(status == MeshEditStatus::Ok || status == MeshEditStatus::InvalidNeighborhood);
             CHECK(status != MeshEditStatus::Ok || IsManifold(renaming.model));
-        } else if (bothUsed && !bothBoundary && !options.allowInteriorBowties) {
+        } else if (sides[0] == InvalidMeshId && bothUsed && !bothBoundary &&
+                   !options.allowInteriorBowties) {
             expected = MeshEditStatus::CreatesBowtie;
         }
 
@@ -548,6 +658,8 @@ private:
     StartShape shape_;
     DynamicMesh mesh_;
     DynamicMeshModel model_;
+    // 삼각형마다 있어야 할 머티리얼 번호다.
+    Array<uint32> materials_;
     uint32 accepted_ = 0;
     uint32 succeeded_[OperationCount] = {};
 };

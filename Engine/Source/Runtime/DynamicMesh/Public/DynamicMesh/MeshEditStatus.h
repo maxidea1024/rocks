@@ -24,6 +24,8 @@ enum class [[nodiscard]] MeshEditStatus : uint8 {
     NotAVertex,
     NotAnEdge,
     NotATriangle,
+    // 코너 값 층에 없는 원소다.
+    NotAnElement,
     // 지정한 번호를 이미 쓴다.
     AlreadyExists,
     // 한 삼각형이 같은 정점을 두 번 쓴다.
@@ -44,6 +46,8 @@ enum class [[nodiscard]] MeshEditStatus : uint8 {
     CollapsesComponent,
     // 고치면 두 부채꼴이 한 정점에서만 만난다.
     CreatesBowtie,
+    // 코너 값의 원소가 다른 정점의 것이다.
+    ElementOfOtherVertex,
     // 속성의 이음매 때문에 값을 정할 수 없다.
     AttributeSeam
 };

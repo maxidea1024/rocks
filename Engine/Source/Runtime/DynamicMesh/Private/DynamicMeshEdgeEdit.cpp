@@ -45,6 +45,12 @@ MeshEditStatus DynamicMesh::SplitEdge(uint32 edge, double t, MeshEdgeSplit& spli
         return reserved;
     }
 
+    // 이음매면 양쪽에 원소를 하나씩 만든다.
+    if (const MeshEditStatus reserved = attributes_.ReserveElements(sideCount);
+        reserved != MeshEditStatus::Ok) {
+        return reserved;
+    }
+
     const uint32 a = result.vertices[0];
     const uint32 b = result.vertices[1];
     Vertex middle;
@@ -82,6 +88,7 @@ MeshEditStatus DynamicMesh::SplitEdge(uint32 edge, double t, MeshEdgeSplit& spli
         result.newSpokes[side] = spoke;
     }
 
+    attributes_.OnSplitEdge(result);
     MarkTopologyChanged();
     split = result;
     return MeshEditStatus::Ok;
@@ -118,6 +125,10 @@ MeshEditStatus DynamicMesh::FlipEdge(uint32 edge, MeshEdgeFlip& flip) noexcept {
         return MeshEditStatus::EdgeExists;
     }
 
+    if (!attributes_.CanFlip(edge)) {
+        return MeshEditStatus::AttributeSeam;
+    }
+
     const uint32 edgeBc = first.edges[(slot0 + 1) % 3];
     const uint32 edgeCa = first.edges[(slot0 + 2) % 3];
     const uint32 edgeAd = second.edges[(slot1 + 1) % 3];
@@ -133,11 +144,12 @@ MeshEditStatus DynamicMesh::FlipEdge(uint32 edge, MeshEdgeFlip& flip) noexcept {
     ++vertices_[c].triangleCount;
     ++vertices_[d].triangleCount;
 
-    MarkTopologyChanged();
     flip.edge = edge;
     flip.oldVertices = {{a, b}};
     flip.newVertices = {{c, d}};
     flip.triangles = sides;
+    attributes_.OnFlipEdge(flip);
+    MarkTopologyChanged();
     return MeshEditStatus::Ok;
 }
 
@@ -153,6 +165,11 @@ MeshEditStatus DynamicMesh::PokeTriangle(uint32 triangle, const Vec3d& weights,
     }
 
     if (const MeshEditStatus reserved = ReserveMore(1, 3, 2); reserved != MeshEditStatus::Ok) {
+        return reserved;
+    }
+
+    if (const MeshEditStatus reserved = attributes_.ReserveElements(1);
+        reserved != MeshEditStatus::Ok) {
         return reserved;
     }
 
@@ -190,6 +207,7 @@ MeshEditStatus DynamicMesh::PokeTriangle(uint32 triangle, const Vec3d& weights,
         AddEdgeTriangle(result.newEdges[next], pieces[side]);
     }
 
+    attributes_.OnPokeTriangle(result);
     MarkTopologyChanged();
     poke = result;
     return MeshEditStatus::Ok;

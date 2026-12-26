@@ -24,6 +24,11 @@ enum class MeshCheckRule : uint8 {
     DuplicateEdge,
     // 위치가 유한하지 않다(정점).
     Position,
+    // 코너 값 층에서 원소 셋이 모두 있거나 없지 않거나, 다른 정점의 원소를 쓰거나, 지운 삼각형에
+    // 값이 남았다(삼각형).
+    LayerCorners,
+    // 원소에 적힌 삼각형 수가 실제와 다르거나, 쓰지 않는 원소에 정점이 남았다(원소).
+    LayerElements,
     // allowBowties를 껐는데 두 부채꼴이 나눠 쓰는 정점이 있다(정점).
     Bowtie,
     // allowOppositeOrientation을 껐는데 두 삼각형의 도는 방향이 다르다(모서리).

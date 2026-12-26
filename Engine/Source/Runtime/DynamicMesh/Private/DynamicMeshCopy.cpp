@@ -65,6 +65,14 @@ Result<void> DynamicMesh::Append(const DynamicMesh& other, MeshAppendOffsets& of
         return Result<void>::Failure(ToErrorCode(reserved));
     }
 
+    MeshAttributes added(GetAllocator());
+    if (const MeshEditStatus prepared = attributes_.PrepareAppend(other.attributes_, added);
+        prepared != MeshEditStatus::Ok) {
+        return Result<void>::Failure(ToErrorCode(prepared));
+    }
+
+    attributes_.AdoptLayers(added);
+    attributes_.OnAppend(other.attributes_, start, vertexLimit, triangleLimit);
     if (vertexLimit == 0) {
         offsets = start;
         return Result<void>::Success();
@@ -144,6 +152,7 @@ Result<void> DynamicMesh::Compact(MeshCompactMap* map) noexcept {
     (void)vertices_.CompactStable();
     (void)edges_.CompactStable();
     (void)triangles_.CompactStable();
+    attributes_.OnCompact(ids);
     for (Vertex& vertex : vertices_) {
         Remap(vertex.firstEdge, ids.edges);
     }

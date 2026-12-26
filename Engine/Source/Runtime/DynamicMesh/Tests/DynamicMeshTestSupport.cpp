@@ -46,6 +46,78 @@ bool IsSameMesh(const DynamicMesh& left, const DynamicMesh& right) noexcept {
     return true;
 }
 
+namespace {
+
+template <typename Value>
+bool IsSameOverlay(const DynamicMesh& mesh, const MeshOverlay<Value>* left,
+                   const MeshOverlay<Value>* right) noexcept {
+    if (left == nullptr || right == nullptr) {
+        return left == right;
+    }
+
+    if (left->ElementCount() != right->ElementCount()) {
+        return false;
+    }
+
+    for (const uint32 element : left->Elements()) {
+        if (!right->IsElement(element) || left->GetValue(element) != right->GetValue(element) ||
+            left->ElementVertex(element) != right->ElementVertex(element) ||
+            left->ElementUseCount(element) != right->ElementUseCount(element)) {
+            return false;
+        }
+    }
+
+    for (const uint32 triangle : mesh.Triangles()) {
+        if (left->TriangleElements(triangle) != right->TriangleElements(triangle)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+template <typename Layer, typename Ids>
+bool IsSameLayer(const Ids& ids, const Layer* left, const Layer* right) noexcept {
+    if (left == nullptr || right == nullptr) {
+        return left == right;
+    }
+
+    for (const uint32 id : ids) {
+        if (left->Get(id) != right->Get(id)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+} // namespace
+
+bool IsSameAttributes(const DynamicMesh& left, const DynamicMesh& right) noexcept {
+    const MeshAttributes& mine = left.Attributes();
+    const MeshAttributes& theirs = right.Attributes();
+    bool same = mine.UvLayerCount() == theirs.UvLayerCount() &&
+                mine.GroupLayerCount() == theirs.GroupLayerCount() &&
+                mine.WeightLayerCount() == theirs.WeightLayerCount() &&
+                IsSameOverlay(left, mine.Normals(), theirs.Normals()) &&
+                IsSameOverlay(left, mine.Tangents(), theirs.Tangents()) &&
+                IsSameOverlay(left, mine.Colors(), theirs.Colors()) &&
+                IsSameLayer(left.Triangles(), mine.MaterialIds(), theirs.MaterialIds());
+    for (uint32 layer = 0; same && layer < mine.UvLayerCount(); ++layer) {
+        same = IsSameOverlay(left, mine.UvLayer(layer), theirs.UvLayer(layer));
+    }
+
+    for (uint32 layer = 0; same && layer < mine.GroupLayerCount(); ++layer) {
+        same = IsSameLayer(left.Triangles(), mine.GroupLayer(layer), theirs.GroupLayer(layer));
+    }
+
+    for (uint32 layer = 0; same && layer < mine.WeightLayerCount(); ++layer) {
+        same = IsSameLayer(left.Vertices(), mine.WeightLayer(layer), theirs.WeightLayer(layer));
+    }
+
+    return same;
+}
+
 uint32 AddPoint(DynamicMesh& mesh, double x, double y, double z) noexcept {
     auto added = mesh.AddVertex(Vec3d(x, y, z));
     CHECK(added);

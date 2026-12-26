@@ -19,7 +19,7 @@ UE도 `GeometryCore`와 `GeometryFramework`로 나눈다. 작업 스레드나 �
 |---|---|
 | DM8a(구현, 빌드 전) | 저장, 번호, 더하기·지우기·뒤집기, 이웃 조회, 검사, 번호 당기기 |
 | DM8b(구현, 빌드 전) | 모서리 연산: 나누기, 돌리기, 접기, 삼각형 찌르기, 모서리·정점 합치기, 정점 나누기 |
-| DM8c | 속성: 코너 값(UV, 법선, 접선, 색)과 이음매, 삼각형 값(머티리얼, 묶음), 정점 가중치 |
+| DM8c(구현, 빌드 전) | 속성: 코너 값(UV, 법선, 접선, 색)과 이음매, 삼각형 값(머티리얼, 묶음), 정점 가중치 |
 | DM8d | 법선과 접선 계산, 두 메시 형식과의 변환 |
 | DM8e | 변경 기록(되돌리기). 세부는 DM8d 뒤에 이 장에 더한다 |
 
@@ -64,6 +64,8 @@ UE도 `GeometryCore`와 `GeometryFramework`로 나눈다. 작업 스레드나 �
 | `InvalidNeighborhood` | 고치면 두 모서리나 두 삼각형이 겹친다 | `Failed_InvalidNeighbourhood` | `Unsupported` |
 | `CollapsesComponent` | 접으면 그 덩어리가 없어지거나(삼각형 하나, 앞뒤 두 장, 사각형) 앞뒤 두 장으로 납작해진다(사면체) | `Failed_Collapse*`, `Failed_FoundDuplicateTriangle` | `Unsupported` |
 | `CreatesBowtie` | 고치면 두 부채꼴이 한 정점에서만 만난다 | `Failed_WouldCreateBowtie` | `Unsupported` |
+| `NotAnElement` | 코너 값 층에 없는 원소 | — | `NotFound` |
+| `ElementOfOtherVertex` | 원소가 다른 정점의 것이다 | `Failed_InvalidNeighbourhood` | `InvalidArgument` |
 | `AttributeSeam` | 속성의 이음매 때문에 값을 정할 수 없다(5.5절) | — (부르는 쪽이 막는다) | `Unsupported` |
 
 `ToErrorCode(status)`가 마지막 열로 바꾸고, `MeshEditStatusName(status)`가 이름을 준다. 거절을 가리는 차례는 표의 차례와 상관없다. 까닭이 둘이면 먼저 본 것 하나를 준다.
@@ -139,6 +141,8 @@ for (uint32 edge : mesh.VertexEdges(vertex)) { ... }
 
 ## 5.5 속성(DM8c)
 
+`mesh.Attributes()`가 `MeshAttributes`를 준다. 처음에는 층이 하나도 없고, 쓸 것만 켠다(`SetUvLayerCount`, `EnableNormals` 등). 켜는 함수는 실패하면 아무것도 바꾸지 않는다. 층의 포인터는 그 층을 끄거나 메시를 대입·파괴할 때까지 유효하다. 층을 켜고 끄거나 값을 정하면 `AttributeVersion()`이 는다. 편집 연산이 함께 바꾼 값은 `TopologyVersion()`이 알린다.
+
 ### 5.5.1 코너 값
 
 UV처럼 한 정점에서 삼각형마다 다를 수 있는 값이다. 값은 원소에 담고, 삼각형마다 원소 번호 셋을 둔다. 한 모서리의 두 삼각형이 다른 원소를 쓰면 그 모서리가 이음매다. UE의 overlay와 같다.
@@ -150,20 +154,26 @@ UV처럼 한 정점에서 삼각형마다 다를 수 있는 값이다. 값은 �
 | 접선 | `Vec4`. `w`는 종법선의 부호(±1) | `PrimaryTangents`와 `PrimaryBiTangents` |
 | 색 | 선형 `Vec4` | `PrimaryColors` |
 
-원소는 정점 하나에만 속한다. 삼각형은 원소 셋을 모두 갖거나 하나도 갖지 않는다. 쓰는 삼각형이 없어진 원소는 없앤다. 더하기만 하고 아직 쓰지 않은 원소는 `RemoveUnusedElements()`까지 남는다.
+원소는 쓰이는 동안 정점 하나에만 속한다. 처음 쓰는 삼각형이 그 정점을 정한다. 다른 정점에서 쓰려 하면 `ElementOfOtherVertex`다. 삼각형은 원소 셋을 모두 갖거나 하나도 갖지 않는다. 쓰는 삼각형이 없어진 원소는 없앤다. `AddElement`로 더하고 아직 쓰지 않은 원소는 `RemoveUnusedElements()`까지 남는다.
 
 편집 연산이 값을 맞춘다:
 
 - 나누기는 새 정점의 값을 보간한다. 이음매면 양쪽에 하나씩 만든다.
 - 접기는 남는 정점의 값을 같은 비율로 보간한다. 이음매를 따라 접으면 양쪽을 따로 보간한다.
 - 모서리와 정점 합치기는 원소를 합치지 않는다. 붙인 자리가 이음매가 된다.
-- 삼각형을 새로 더하면 값이 없다.
+- 삼각형을 새로 더하거나 `SetTriangle`로 정점을 바꾸면 값이 없다.
+- 정점을 나누면 옮긴 쪽이 원소의 사본을 갖는다. 그 원소를 쓰는 삼각형이 모두 옮겨 갔으면 원소도 옮겨 간다.
+- 뒤집기는 코너의 차례만 맞춘다. 법선의 방향은 그대로이므로 필요하면 다시 센다(5.6절).
+- 번호 당기기(`Compact`)는 원소의 번호를 바꾸지 않는다.
+- 붙이기(`Append`)는 한쪽에만 있는 층을 켠다. 값을 조용히 버리지 않는다.
 
-보간한 법선과 접선은 길이를 1로 맞춘다. 반대 방향이라 길이가 0이면 남는 쪽 값을 둔다. UE는 맞추지 않는다.
+보간한 법선과 접선은 길이를 1로 맞춘다. 반대 방향이라 길이가 0이면 비율이 큰 쪽 값을 둔다. 종법선의 부호는 섞지 않고 비율이 큰 쪽을 쓴다. 비율이 정확히 1이면 값을 그대로 옮긴다. UE는 맞추지 않는다.
 
 `AttributeSeam`으로 거부하는 것: 이음매 모서리를 돌리기, 한쪽 삼각형에만 값이 있는 모서리를 돌리기, 이음매의 끝(두 정점 가운데 한쪽에서만 원소가 갈린 모서리)을 접기. UE는 이 경우를 부르는 쪽이 막아야 하고, 그러지 않으면 값이 틀어진다. 값을 버려도 되는 도구는 그 층을 먼저 비운다.
 
-조회: `IsSeamEdge`, `IsSeamEndEdge`, `IsSeamVertex`, `ElementAt(triangle, vertex)`, `VertexElements(v, out)`. 만들기: `SetPerVertex(value)`(정점마다 하나), `SetFromPredicate(canShare, value)`(이웃한 두 삼각형이 그 정점을 함께 쓰는지 묻는다), `SplitElement`, `MergeElements`, `SplitBowties()`.
+`IsSeamEdge`는 경계 모서리를 이음매로 보지 않는다. UE는 이음매로 본다.
+
+조회: `IsSeamEdge`, `IsSeamEndEdge`, `IsSeamVertex`, `ElementAt(triangle, vertex)`, `VertexElements(v, out)`. 만들기: `CreatePerVertex()`(정점마다 하나), `CreateFromPredicate(canShare)`(정점 둘레에서 이웃한 두 삼각형이 원소를 함께 쓰는지 묻는다). 둘 다 값은 0으로 만들고, 부르는 쪽이 `SetValue`로 채운다. 나누고 합치기: `SplitElement`, `MergeElements`, `SplitBowties()`.
 
 ### 5.5.2 삼각형 값과 정점 값
 
@@ -171,7 +181,7 @@ UV처럼 한 정점에서 삼각형마다 다를 수 있는 값이다. 값은 �
 - `GroupLayer(i)`: 삼각형마다 `uint32`. 다각형이나 고른 면을 묶는다. UE의 `TriangleGroups`와 polygroup 층을 하나로 본다.
 - `WeightLayer(i)`: 정점마다 `float`. 붓의 세기 같은 값이다.
 
-나눈 삼각형은 원래 삼각형의 값을 물려받는다. 나눈 정점은 보간한다. 새로 더한 요소는 0이다.
+나눈 삼각형은 원래 삼각형의 값을 물려받는다. 나누고 접고 합친 정점은 위치와 같은 비율로 보간한다. 새로 더한 요소는 0이다.
 
 스킨 가중치, 모프 타깃, 본, 조각 층은 두지 않는다. 스킨 메시의 실행 중 편집은 이 문서의 범위 밖이다(1.1절).
 
@@ -202,4 +212,6 @@ UV처럼 한 정점에서 삼각형마다 다를 수 있는 값이다. 값은 �
 - 속성의 이음매를 망가뜨리는 돌리기와 접기를 거부한다(5.5.1절).
 - 정점마다 하나뿐인 법선·UV·색(`EnableVertexNormals` 등)이 없다. 코너 값 층 하나로 쓴다.
 - 접선은 층 하나이고 종법선은 부호로 둔다. 정적 메시의 정점과 같은 꼴이다.
+- 경계 모서리는 이음매가 아니다(5.5.1절).
+- 메시를 붙일 때 한쪽에만 있는 속성 층을 켠다.
 - 한 정점에 붙는 모서리 수의 상한(UE는 65,535에서 `Failed_HitValenceLimit`)이 없다.
