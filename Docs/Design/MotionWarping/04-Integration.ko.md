@@ -11,6 +11,7 @@ struct RootMotionModifierContext {
     double deltaSeconds = 0.0;
     double translationScale = 1.0;  // Character::RootMotionTranslationScale
     Vec3d up;                       // 높이의 방향(World, 단위 벡터)
+    bool appliesHeight = true;      // 거짓이면 이 이동은 높이 방향의 움직임을 쓰지 않는다
 };
 
 ROCKS_INTERFACE(NativeOnly)
@@ -33,9 +34,20 @@ Transform3f ModifyRootMotion(World& world, ObjectHandle actor,
 1. `CharacterMovementComponent::PrepareRootMotion`: `AdvanceRootMotion`이 움직임을 준 뒤, World 공간으로 바꾸기 전이다. UE `ProcessRootMotionPreConvertToWorld`와 같은 자리다.
 2. `SkeletalMeshComponent::ApplyOwnRootMotion`: 메시가 Actor를 직접 옮기기 전이다(AnimationComposition 8.3.3절).
 
-- 움직임을 버리는 경우(`DiscardRootMotion`)에는 부르지 않는다. 다음에 움직임을 쓸 때 재생 위치가 구간 안이면 그 자리에서 시작한다.
-- `translationScale`은 구간 밖의 이동에만 곱한다. 구간 안에서는 목표까지의 거리가 이동을 정한다. UE도 구간 안에서는 애니메이션에서 다시 뽑은 값을 쓰므로 배율이 들어가지 않는다.
-- 안에서 게임의 처리기를 부르므로(4.3절) 돌아온 뒤에 이동 컴포넌트와 Actor가 남아 있는지 다시 본다. `PrepareRootMotion`은 지금도 `AdvanceRootMotion` 뒤에 `HasValidData`를 본다.
+- 움직임이 없으면(재생이 끊기거나 블렌드 아웃을 시작함) 부르지 않는다. 움직임을 버리는 경우(`DiscardRootMotion`)와 서버가 옮기는 메시(`IsMovedByServer`)에서도 부르지 않는다. 구간의 끝은 컴포넌트의 Tick이 알아챈다(4.3절). 버리던 움직임을 다시 쓸 때 재생 위치가 같은 구간 안이면 이어 간다.
+- `translationScale`은 이동을 목표에 맞춘 조각에만 곱하지 않는다. 그 조각에서는 목표까지의 거리가 이동을 정한다. 회전만 맞추는 구간, 목표가 없는 구간, 구간 밖의 이동에는 곱한다. UE도 그렇다.
+- 안에서 게임의 처리기를 부르므로(4.3절) 돌아온 뒤에 이동 컴포넌트와 Actor가 남아 있는지 다시 본다. `PrepareRootMotion`은 지금도 `AdvanceRootMotion` 뒤에 `HasValidData`를 본다. 메시가 스스로 옮기는 경로는 `HasWorld`와 `IsRegistered`를 다시 본다.
+
+**이동 모드.** 고친 움직임을 이동 컴포넌트가 다 쓰는 것은 아니다.
+
+| 경로 | 수평 이동과 회전 | 높이 |
+|---|---|---|
+| 걷기(`Walking`, `NavWalking`) | 쓴다 | 버린다. 바닥을 따라간다 |
+| 떨어짐(`Falling`) | 쓴다 | 버린다. 중력 방향의 속도를 지킨다 |
+| 날기, 헤엄(`Flying`, `Swimming`) | 쓴다 | 쓴다 |
+| 메시가 스스로 옮김 | 쓴다 | 쓴다 |
+
+담 넘기처럼 높이를 맞추는 동작은 재생하는 동안 `Flying`으로 바꾼다(UE와 같다). `ignoreHeight`가 거짓인 구간을 `appliesHeight`가 거짓인 이동으로 지나고 목표의 높이가 1cm 넘게 다르면 구간마다 한 번 Warning을 낸다.
 
 ## 4.2 재생에서 읽는 것
 
@@ -45,9 +57,10 @@ Transform3f ModifyRootMotion(World& world, ObjectHandle actor,
 // AnimationRuntime/Composition/AnimationCompositionRootMotionSource.h
 struct AnimationCompositionRootMotionSource {
     AnimationCompositionHandle handle;
-    const AnimationCompositionData* data = nullptr;
-    const AnimationCompositionBinding* binding = nullptr;
+    SharedRef<const AnimationCompositionData> data;         // 소유 참조
+    SharedRef<const AnimationCompositionBinding> binding;
     Span<const AnimationCompositionRange> ranges;   // 지나간 순서
+    bool isActive = true;                           // 거짓이면 블렌드 아웃 중이다
     Transform3f motion;                             // 이 재생의 움직임(component 공간, 가중을 곱하지 않음)
 };
 
@@ -55,10 +68,11 @@ struct AnimationCompositionRootMotionSource {
 Span<const AnimationCompositionRootMotionSource> RootMotionSources() const noexcept;
 ```
 
-- 유효한 동안은 이 컴포넌트의 다음 진행이나 조작 함수까지다. 처리기를 부르기 전에 계산을 마친다.
+- 목록과 `ranges`는 이 컴포넌트의 다음 진행이나 조작 함수까지만 유효하다. 자료와 연결은 소유 참조라 재생이 지워져도 남는다. `MotionWarpingComponent`는 처리기를 부르기 전에 목록을 자기 버퍼로 옮긴다.
+- 한 번의 진행이 조각 여럿으로 나뉘어도 범위를 모두 담는다. 블렌드 아웃을 시작한 뒤의 범위처럼 움직임을 내지 않은 부분은 뺀다. `ranges`에서 다시 뽑은 움직임이 `motion`과 같아야 한다.
 - 컴포넌트가 스스로 진행해 갖고 있던 움직임(8.3.2절의 `keptRootMotion_`)을 돌려줄 때는 그 진행의 범위가 앞에 온다. 범위를 함께 갖고 있어야 한다.
 - `rootMotionMode`가 `AnimationCompositionsOnly`면 재생들의 움직임을 이어 붙인 것이 전체 움직임이다. 재생마다 고쳐서 다시 이어 붙인다.
-- `Everything`이면 여러 움직임을 가중으로 섞은 값이다. 구간을 지나는 재생이 있으면 그 재생을 고친 움직임이 전체를 대신하고, 없으면 섞은 값을 그대로 쓴다. UE와 같다. 애니메이션 그래프를 지나 나온 움직임도 이 경로다. 블렌드 인 중에 구간을 지나면 섞은 값에서 갑자기 바뀔 수 있으므로, 구간은 블렌드 인이 끝난 뒤에 두는 것이 좋다.
+- `Everything`이면 여러 움직임을 가중으로 섞은 값이다. 구간을 지나는 활성 재생이 있으면 그 재생을 고친 움직임이 전체를 대신하고, 없으면 섞은 값을 그대로 쓴다. 그런 재생이 여럿이면 가장 늦게 시작한 것을 쓴다. 블렌드 아웃 중인 재생은 보지 않는다. UE도 멈춘 montage는 보지 않는다. 애니메이션 그래프를 지나 나온 움직임도 이 경로다. 블렌드 인 중에 구간을 지나면 섞은 값에서 갑자기 바뀔 수 있으므로, 구간은 블렌드 인이 끝난 뒤에 두는 것이 좋다.
 - 기준점이 본이면(2.3절) 타임라인의 한 순간에서 본 하나의 변환이 필요하다. 재생 자료, 연결, 타임라인 위치, 본 번호를 받아 첫 트랙의 클립에서 본과 조상만 계산하는 순수 함수가 필요하다. 겹친 레이어와 단일 클립은 넣지 않는다(UE도 첫 트랙만 본다).
 
 ## 4.3 컴포넌트
@@ -75,8 +89,8 @@ class MotionWarpingComponent : public Component, public IRootMotionModifier;
 | 목표를 없앤다 | `RemoveTarget(name)`, `RemoveAllTargets()` | `RemoveWarpTarget`, `RemoveAllWarpTargets` |
 | 목표를 찾는다 | `FindTarget(name)`, `Targets()` | `FindWarpTarget`, `GetWarpTargets` |
 | 지나는 구간을 본다 | `ActiveWindows()` | `GetModifiers` |
-| 지나는 구간을 끈다 | `DisableActiveWindows()` | `DisableAllRootMotionModifiers` |
-| 코드로 구간을 더한다 | `AddWindow(handle, start, end, settings)` | `AddModifier`, `AddRootMotionModifierSkewWarp` |
+| 지나는 구간을 끈다. 벗어날 때까지 다시 켜지지 않는다 | `DisableActiveWindows()` | `DisableAllRootMotionModifiers` |
+| 코드로 구간을 더한다 | `AddWindow(handle, start, end, settings)` | `AddModifier`, `AddRootMotionModifierSkewWarp`, `AddRootMotionModifierScale` |
 
 ```cpp
 // 사용 예: 담을 넘는다.
@@ -93,15 +107,28 @@ auto vault = mesh.PlayAnimationComposition(vaultAsset);
 
 | 알림 | 언제 | UE |
 |---|---|---|
-| `beforeUpdate` | 구간을 찾기 전. 목표를 이번 진행에 맞춰 고칠 마지막 기회다. 지나가는 구간이 있는 진행에서만 낸다 | `OnPreUpdate` |
+| `beforeUpdate` | 이번 진행이 지나는 구간을 찾은 뒤, 목표를 읽고 계산하기 전. 지나는 구간의 목록과 이번에 시작하는지를 준다. 지나는 구간이 없으면 내지 않는다 | `OnPreUpdate`(구간이 없어도 낸다) |
 | `windowBegan` | 구간이 시작됨 | `OnWarpBegin` |
-| `windowEnded` | 구간이 끝나거나 꺼짐. 까닭(끝에 닿음, 벗어남, 목표 없음, 게임이 끔)을 함께 준다 | `OnWarpEnd` |
+| `windowEnded` | 구간이 끝남. 까닭(끝에 닿음, 벗어남, 재생이 끊김, 게임이 끔)을 함께 준다 | `OnWarpEnd` |
 
-`windowBegan`과 `windowEnded`는 계산을 마친 뒤에 한꺼번에 부른다. UE의 `OnWarpUpdate`는 두지 않는다. 매 프레임 할 일은 `beforeUpdate`에서 한다.
+한 번의 진행은 이 차례다.
+
+1. `RootMotionSources`를 자기 버퍼로 옮기고, 지나는 구간을 찾는다.
+2. `beforeUpdate`를 부른다. 이번 진행의 목표를 정할 마지막 기회다. 처리기가 재생을 멈추거나 옮기거나 새로 시작해도 된다. 이미 지나간 시간의 움직임은 옮겨 둔 값으로 계산하고, 바뀐 재생은 다음 진행부터 본다.
+3. 컴포넌트와 Actor가 남아 있는지 다시 보고, 목표를 읽어 계산한다.
+4. `windowBegan`과 `windowEnded`를 차례대로 부른다.
+
+처리기 안에서 이 컴포넌트의 움직임을 또 고치려 하면 고치지 않고 Warning을 낸다. UE의 `OnWarpUpdate`는 두지 않는다. 매 프레임 할 일은 `beforeUpdate`에서 한다.
+
+UE의 `OnWarpBegin`은 목표를 찾기 전에 불려서 그 안에서 준 목표를 같은 프레임에 쓴다. 여기서 `windowBegan`은 계산이 끝난 뒤라 한 진행 늦다. 시작할 때 목표를 정하는 게임은 `beforeUpdate`의 "이번에 시작함"을 본다.
+
+**끊긴 재생.** 상태가 있는 구간이 하나라도 있으면 컴포넌트가 Tick한다. 메시와 이동 컴포넌트 뒤에 Tick하도록 간선을 건다. Tick에서는 구간의 재생이 아직 활성인지와 위치가 구간 안인지를 본다. 맞아서 재생이 끊긴 프레임에 바로 `windowEnded`(재생이 끊김)가 나온다. 움직임을 버리는 동안 구간을 벗어난 것도 여기서 끝난다. 상태가 모두 없어지면 Tick을 끈다.
 
 ## 4.4 네트워크
 
-- 목표의 목록을 서버가 다른 클라이언트의 화면용 캐릭터에 복제한다(UE `COND_SimulatedOnly`). 조종하는 클라이언트는 자기 목표를 스스로 준다. 서버와 다르게 주면 위치가 어긋나 교정이 일어난다. 게임이 같은 입력에서 같은 목표를 주어야 한다.
+- 예측 이동의 `NetStep`은 재생 기록과 로드 때 만든 불변 값에서 움직임을 바로 뽑는다(네트워킹 9.15절). 컴포넌트를 부르는 접점(4.1절)이 아니라 3장의 함수를 부른다. 그래서 3장은 World를 모르게 만든다.
+- 조종하는 클라이언트와 서버가 저마다 목표를 준다. 다르게 주면 위치가 어긋나 교정이 일어난다. 게임이 같은 입력에서 같은 목표를 주어야 한다.
+- 관찰 클라이언트에는 목표가 필요 없다. root motion을 이동에 쓰지 않고 보간한 위치를 따르기 때문이다(MWD10). UE는 관찰 쪽도 root motion을 재생하므로 목표를 복제한다(`COND_SimulatedOnly`).
 - 되감아 다시 계산할 때는 그 스텝의 범위, 목표, 구간 상태가 필요하다. `MotionWarpWindowState`와 목표의 자리를 예측 스텝의 상태에 넣는다. UE는 저장한 이동에서 재생 위치만 되돌리고 목표와 수정자의 상태는 지금 값을 쓴다.
 - `follows`인 목표는 되감는 스텝에서 그때의 자리를 알 수 없다. 스텝마다 읽은 자리를 상태에 적어 두고 다시 쓴다.
 - 이 절은 예측 이동(네트워킹 NW7)과 재생 동기화(NW20)의 구조가 정해진 뒤 MW6에서 확정한다.
@@ -129,9 +156,9 @@ auto vault = mesh.PlayAnimationComposition(vaultAsset);
 
 ## 4.7 시험
 
-- 계산(MW1, World 없이): 이동과 회전이 구간의 끝에서 목표에 닿는지를 무작위 애니메이션, 무작위 자리, 여러 프레임 길이로 본다. 한 번에 지나기, 구간의 시작과 끝에 걸친 진행, 섹션 건너뛰기, 구간 안에서 자리 옮기기, 역재생, 반복. 목표가 직각이거나 뒤에 있는 경우, 이동이 0인 구간, 갔다가 돌아오는 구간, 회전 방법 넷과 속도 제한, 크기를 바꾼 메시, 기울어진 중력.
-- 상태: 진행 도중의 상태를 복사해 되감고 다시 계산하면 비트까지 같다.
+- 계산(MW1, World 없이): 어떤 입력에서도 경로가 애니메이션의 경로에서 처음 오차보다 멀리 벗어나지 않고, 한 조각의 이동이 `|d| + 처음 오차`를 넘지 않는다. 끝점만 보면 도중에 멀리 갔다가 돌아오는 결함을 놓친다. 이동과 회전이 구간의 끝에서 목표에 닿는지를 무작위 애니메이션, 무작위 자리, 여러 프레임 길이로 본다. 한 번에 지나기, 구간의 시작과 끝에 걸친 진행, 섹션 건너뛰기, 구간 안에서 자리 옮기기, 역재생, 반복. 목표가 직각이거나 뒤에 있는 경우, 이동이 0인 구간, 갔다가 돌아오는 구간, 위로만 뛰는 애니메이션과 `ignoreHeight`, 먼저 멈추는 애니메이션과 움직이는 목표, 회전 방법 넷과 속도 제한, 늦게 준 목표와 `rotationTimeRatio`, −90도 돌아 있는 메시와 `Target`·`Facing`·기준점, 크기를 바꾼 메시(축마다 다른 scale 포함), 기울어진 중력.
+- 상태: 끊김, 벗어남, 다시 들어옴, 구간 안에서 뒤로 옮김, 게임이 끈 구간에 목표를 줌. 진행 도중의 상태를 복사해 되감고 다시 계산하면 비트까지 같다.
 - UE 비교: `WarpTranslation`과 `WarpRotation`을 옮긴 시험용 함수와 견준다. 의도적으로 다르게 한 입력(3장)은 따로 적은 기대값을 쓴다.
-- 접점(MW3): 구현이 없을 때 결과가 지금과 비트까지 같다. 수정자가 캐릭터를 없애거나 재생을 멈추는 경우.
-- 컴포넌트(MW4): 캐릭터가 담 위, 문 앞, 움직이는 상대 앞에 닿는다. 벽에 막혔을 때 남은 거리를 나눠 움직인다. 움직이는 목표의 Tick 간선, 목표가 사라짐, 알림의 차례, Sparks 예제.
+- 접점(MW3): 구현이 없을 때 결과가 지금과 비트까지 같다. 수정자가 캐릭터를 없애거나 재생을 멈추는 경우. 먼저 Tick한 프레임과 갖고 있던 움직임.
+- 컴포넌트(MW4): 이동 모드 넷에서 캐릭터가 담 위(`Flying`), 문 앞, 움직이는 상대 앞에 닿는다. 벽에 막혔을 때 남은 거리를 나눠 움직인다. 움직이는 목표의 Tick 간선, 서로를 목표로 한 두 캐릭터, 목표가 사라짐, 재생이 끊긴 프레임의 `windowEnded`, 블렌드 아웃과 버리는 동안의 끝, `beforeUpdate`에서 재생을 멈추거나 옮기거나 컴포넌트를 없앰, 회전만 맞추는 구간과 이동 배율, 목표의 모드 셋, 알림의 차례, Sparks 예제.
 - 검증(MW2): 잘못된 설정마다 저장과 쿠킹이 거부된다. 모르는 설정 형식의 로드가 실패한다.
