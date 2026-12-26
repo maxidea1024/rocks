@@ -1,9 +1,24 @@
+#include <Config/ConfigContext.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/NamePool.h>
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <Object/ModuleRegistration.h>
+#include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/PostProcess/PostProcessAssets.generated.h>
+#include <World/PostProcess/PostProcessComponent.generated.h>
+#include <World/PostProcess/PostProcessComponent.h>
+#include <World/PostProcess/PostProcessSettings.generated.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/ShapeComponent.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
 // 셸 장면 view 등록부 시험이다(Docs/Design/RocksStrata 37장 37.12절 2·10): 등록 순 채우기, view id
@@ -12,7 +27,8 @@
 // 장면 바뀜 알림은 그 장면 id를 적은 공급자만·이번 프레임에 그린 공급자는 건너뜀·장면 subsystem
 // 없는 World는 적지 않음(37.13절 4). 레벨 내용 대기 cut(37.16절 STD236): 로드 중이면 없음, 끝난 첫
 // 채우기에 켬, 받아들인 뒤·대기 없는 등록은 질의 없이 끔, 버린 프레임 뒤 다시 켬, 질의 없으면 첫
-// 채우기에 켬, 다시 걸면 다시 대기.
+// 채우기에 켬, 다시 걸면 다시 대기. 후처리 볼륨이나 설정이 바뀌면 Realtime과 관계없이 다시 그리게
+// 함 (37.13절 STD358).
 
 using namespace rocks;
 
@@ -67,6 +83,14 @@ public:
 private:
     double mark_;
     bool fills_;
+};
+
+// 콘솔 출력을 버린다.
+class SilentSink final : public config::ConsoleSink {
+public:
+    Result<void> Write(StringView) noexcept override {
+        return Result<void>::Success();
+    }
 };
 
 // 로드 질의 대역이다(부른 수를 센다).
@@ -388,6 +412,164 @@ TEST(EditorFramework_SceneViewRegistryContentChanged) {
     registry.NotifyContentChanged();
     CHECK(first.changed == 2);
     CHECK(second.changed == 1);
+}
+
+// 후처리 볼륨은 렌더 packet에 실리지 않는다. 값이 바뀌면 다음 채우기가 그 World의 공급자에만 한 번
+// 알린다(STD358). 그대로면 알리지 않는다.
+TEST(EditorFramework_SceneViewRegistryPostProcessChanged) {
+    WorldPair worlds;
+    REQUIRE(worlds.ok);
+    World& world = *worlds.a;
+    REQUIRE(world.Initialize() && worlds.b->Initialize());
+    SystemAllocator allocator;
+    SceneViewRegistry registry(allocator);
+    // Realtime이 꺼져 그릴 것이 없는 view처럼 채우지 않는다.
+    CountingProvider provider(1.0, false);
+    CountingProvider other(2.0, false);
+    auto token = registry.Add(world, provider);
+    auto otherToken = registry.Add(*worlds.b, other);
+    REQUIRE(token && otherToken);
+    const auto fill = [&registry](World& target) noexcept {
+        render::ViewDesc views[ViewSlots];
+        (void)registry.FillViews(target, Span<render::ViewDesc>(views, ViewSlots));
+        registry.DiscardFrame();
+    };
+    // 바꾼 뒤 한 번만 알리는가다.
+    const auto notifies = [&]() noexcept {
+        const uint32 before = provider.changed;
+        fill(world);
+        const uint32 once = provider.changed;
+        fill(world);
+        return once == before + 1 && provider.changed == once;
+    };
+    fill(world);
+    fill(*worlds.b);
+    CHECK(provider.changed == 0);
+
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto added = world.AddComponent<PostProcessComponent>(actor.Value());
+    REQUIRE(added);
+    const ObjectHandle volume = added.Value();
+    CHECK(notifies());
+
+    const auto edit = [&](auto&& change) noexcept {
+        return world.With<PostProcessComponent>(volume, change).IsOk() && notifies();
+    };
+    CHECK(edit([](PostProcessComponent& post) noexcept {
+        PostProcessSettings settings = post.Settings();
+        settings.overrideVignetteIntensity = true;
+        settings.vignetteIntensity = 0.8f;
+        return post.SetSettings(settings);
+    }));
+    CHECK(edit([&allocator](PostProcessComponent& post) noexcept {
+        PostProcessAssets assets(allocator);
+        assets.overrideAmbientCubemapIntensity = true;
+        assets.ambientCubemapIntensity = 2.0f;
+        return post.SetAssets(assets);
+    }));
+    CHECK(edit([](PostProcessComponent& post) noexcept { return post.SetBlendWeight(0.5f); }));
+    CHECK(edit([](PostProcessComponent& post) noexcept { post.SetPostProcessEnabled(false); }));
+    REQUIRE(world.DestroyActor(actor.Value()));
+    CHECK(notifies());
+
+    // 다른 World의 공급자는 듣지 않는다.
+    fill(*worlds.b);
+    CHECK(other.changed == 0);
+}
+
+// 경계 있는 볼륨은 옮기면 섞이는 자리가 바뀐다. 경계 없는 볼륨은 어디 있든 같다.
+TEST(EditorFramework_SceneViewRegistryPostProcessVolumeMoves) {
+    WorldPair worlds;
+    REQUIRE(worlds.ok);
+    World& world = *worlds.a;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto box = world.AddComponent<BoxComponent>(actor.Value());
+    auto volume = world.AddComponent<PostProcessComponent>(actor.Value());
+    REQUIRE(box && volume);
+    const ObjectHandle parent = box.Value();
+    REQUIRE(world.With<PostProcessComponent>(volume.Value(),
+                                             [parent](PostProcessComponent& post) noexcept {
+                                                 post.SetUnbound(false);
+                                                 return post.AttachTo(parent);
+                                             }));
+    SystemAllocator allocator;
+    SceneViewRegistry registry(allocator);
+    CountingProvider provider(1.0, false);
+    auto token = registry.Add(world, provider);
+    REQUIRE(token);
+    const auto changesAfterMove = [&](double x) noexcept {
+        const auto moved = world.With<BoxComponent>(parent, [x](BoxComponent& shape) noexcept {
+            return shape.SetRelativeLocation(Vec3d(x, 0.0, 0.0));
+        });
+        CHECK(moved);
+        const uint32 before = provider.changed;
+        render::ViewDesc views[ViewSlots];
+        (void)registry.FillViews(world, Span<render::ViewDesc>(views, ViewSlots));
+        registry.DiscardFrame();
+        return provider.changed - before;
+    };
+    (void)changesAfterMove(0.0);
+    CHECK(changesAfterMove(50.0) == 1);
+    CHECK(changesAfterMove(50.0) == 0);
+    REQUIRE(world.With<PostProcessComponent>(
+        volume.Value(), [](PostProcessComponent& post) noexcept { post.SetUnbound(true); }));
+    CHECK(changesAfterMove(50.0) == 1);
+    CHECK(changesAfterMove(100.0) == 0);
+}
+
+// 콘솔 변수나 설정이 바뀐 Sync만 모든 공급자에 알린다(STD358). 등록부가 먼저 없어져도 된다.
+TEST(EditorFramework_SceneViewRegistryFollowsSettings) {
+    WorldPair worlds;
+    REQUIRE(worlds.ok);
+    SystemAllocator allocator;
+    NamePool names(allocator);
+    REQUIRE(names.Initialize());
+    RegistryOptions options;
+    options.names = &names;
+    {
+        ObjectRegistry objects(allocator, worlds.types, {0x53565233ull, 1}, options);
+        {
+            config::ConfigContext settings(allocator, objects, config::ConfigContextOptions{});
+            REQUIRE(settings.Initialize());
+            config::DynamicVarDefinition definition;
+            definition.name = "test.scene_view.amount";
+            definition.help = "Scene view registry test value";
+            definition.type = config::ConsoleValueType::Int32;
+            definition.defaultValue = "1";
+            REQUIRE(settings.RegisterDynamic(definition));
+            REQUIRE(settings.Sync());
+
+            auto madeSink = SharedPtr<SilentSink>::TryMake(allocator);
+            REQUIRE(madeSink);
+            const SharedPtr<config::ConsoleSink> sink = Move(madeSink.Value());
+            CountingProvider provider(1.0, false);
+            {
+                SceneViewRegistry registry(allocator);
+                auto token = registry.Add(*worlds.a, provider);
+                REQUIRE(token);
+                REQUIRE(registry.FollowSettings(settings));
+                CHECK(registry.FollowSettings(settings).Error() == ErrorCode::AlreadyExists);
+                REQUIRE(settings.Sync());
+                CHECK(provider.changed == 0);
+                REQUIRE(settings.ExecuteConsoleLine("test.scene_view.amount 2", sink));
+                REQUIRE(settings.Sync());
+                CHECK(provider.changed == 1);
+                REQUIRE(settings.Sync());
+                CHECK(provider.changed == 1);
+            }
+
+            REQUIRE(settings.ExecuteConsoleLine("test.scene_view.amount 3", sink));
+            CHECK(settings.Sync());
+            CHECK(provider.changed == 1);
+        }
+
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+
+    CHECK(names.Shutdown());
 }
 
 // view 함수(ViewSource)는 렌더 장면 subsystem이 없는 World의 장면 id를 적지 않는다(바뀜 알림이

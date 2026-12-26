@@ -174,6 +174,7 @@ bool LevelViewportPanel::SelfCheck(const PanelSelfCheckContext& context) noexcep
     if (context.scratchProject && context.drawFrames.IsBound() && session_.IsOpen() &&
         args_.assets != nullptr && !hinted) {
         passed = CheckPicking(context) && passed;
+        passed = CheckAssetDrop(context) && passed;
         passed = CheckGizmoGuides(context) && passed;
         if (context.capture.IsBound() && toolBar_ && toolBar_->Current() != nullptr) {
             bool captured = true;

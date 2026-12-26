@@ -65,7 +65,7 @@ struct GraphLayout {
     Array<Bookmark> bookmarks;          // 번호 순, 번호 중복 없음
 };
 
-struct NodeLayout { NodeId node; Vec2 position; Vec2 size; bool collapsed; bool showAdvanced; String bubble; bool bubbleVisible; };
+struct NodeLayout { NodeId node; Vec2 position; Vec2 size; bool collapsed; bool bodyLive; bool showAdvanced; String bubble; bool bubbleVisible; };
 struct CommentBox { CommentId id; Vec2 position; Vec2 size; String text; LinearColor color; uint32 fontSize; };
 struct Bookmark   { uint32 number; Vec2 viewCenter; float zoom; };
 

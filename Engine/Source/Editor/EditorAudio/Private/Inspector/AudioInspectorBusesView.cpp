@@ -95,7 +95,8 @@ Result<void> AudioInspectorBusesView::Initialize() noexcept {
     }
 
     auto ready =
-        table.Value()->Initialize({.columns = BusColumns,
+        table.Value()->Initialize({.name = "Buses",
+                                   .columns = BusColumns,
                                    .format = Delegate<Text(usize, int64)>::CreateStatic(&CellText),
                                    .emptyText = NoBusesText,
                                    .searchHint = SearchHintText});

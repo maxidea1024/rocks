@@ -3,7 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Private/MeshEditorWindow.h"
-#include "../Private/Preview/PreviewSceneTab.h"
+#include "../Private/Preview/MeshPreview.h"
 #include "MeshDetailsTestSupport.h"
 #include "MeshEditorWindowTestSupport.h"
 
@@ -11,8 +11,10 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMesh/MeshEditorIds.h>
 #include <EditorViewport/EditorPreviewScene.h>
+#include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorViewportModuleApi.h>
 #include <EditorViewport/PreviewSceneSettings.h>
+#include <EditorViewport/PreviewSceneTab.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Platform.h>
 
@@ -46,6 +48,15 @@ struct FakeViewports final : editor::EditorViewportModuleApi {
         scene = sceneBound ? args.scene.Execute() : nullptr;
         return SharedPtr<PreviewSceneSettings>::TryMake(allocator, allocator, args.shaper,
                                                         ui::Platform{});
+    }
+
+    Result<void> StorePreviewRig(config::ConfigContext&,
+                                 const editor::PreviewRigState&) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    Result<void> SelectPreviewProfile(config::ConfigContext&, usize) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     Allocator& allocator;
@@ -137,6 +148,14 @@ TEST(MeshPreviewSceneTab_StaticOpensBesideDetails) {
     REQUIRE(docks.OpenTab(id));
     CHECK(docks.IsActive(id) && !docks.IsActive(details));
     CHECK(viewports.asked == 1u);
+
+    // 툴바 메뉴의 마지막 줄도 같은 탭을 연다.
+    REQUIRE(docks.CloseTab(id));
+    REQUIRE(bench.window.Preview() != nullptr && bench.window.Preview()->Viewport());
+    CHECK(bench.window.Preview()->Viewport()->CanOpenSettings());
+    bench.window.Preview()->Viewport()->OpenSettings();
+    CHECK(docks.IsActive(id));
+    CHECK(viewports.asked == 1u);
 }
 
 // 뷰포트 모듈이 없으면 탭이 없고 창은 그대로 열린다.
@@ -159,9 +178,9 @@ TEST(MeshPreviewSceneTab_ContentLifetime) {
     CHECK(tab.Content().Error() == ErrorCode::NotReady);
     CHECK(tab.Start({.shaper = scene.shaper}).Error() == ErrorCode::InvalidArgument);
     CHECK(tab.Start({.viewports = &viewports}).Error() == ErrorCode::InvalidArgument);
-    const PreviewSceneTab::StartArgs args{.viewports = &viewports, .shaper = scene.shaper};
-    REQUIRE(tab.Start(args));
-    CHECK(tab.Start(args).Error() == ErrorCode::AlreadyExists);
+    REQUIRE(tab.Start({.viewports = &viewports, .shaper = scene.shaper}));
+    CHECK(tab.Start({.viewports = &viewports, .shaper = scene.shaper}).Error() ==
+          ErrorCode::AlreadyExists);
     viewports.fail = true;
     CHECK(tab.Content().Error() == ErrorCode::OutOfMemory);
     CHECK(tab.Settings() == nullptr);

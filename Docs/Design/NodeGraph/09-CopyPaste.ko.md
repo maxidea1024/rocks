@@ -61,7 +61,7 @@
 - 텍스트 형식은 바이트 일치를 약속하지 않는다(마이그레이션·리플렉션 텍스트 정규화). 현재 버전 Record는 `SaveStructRecord`가 결정적이므로 텍스트 왕복이 같은 바이트다(시험한다).
 
 **조각 형식(`rocks.graph-fragment`, formatVersion 1).** 최상위 키는 이 순서로 쓴다: `format`, `formatVersion`, `domain`, `sourceAsset`(있을 때), `sourceGraph`, `nodes`, `edges`, `externalEdges`, `comments`. 고른 노드가 하위 그래프를 가지면 끝에 `graphs`가 온다(10.2절). 항목은 아래 문서 형식의 그래프와 같은 키(`ownerNode`, `inputs`, `outputs` 포함)를 쓰고, 노드는 조각의 노드 형식이다. 비어 있으면 키를 쓰지 않는다.
-- 노드: `id`, `type`, `typeVersion`, `properties`(레코드 값, 비면 없음), `enableState`(`Disabled`일 때만, 값은 enum 이름), `inputDefaults`(핀 이름 → 레코드 값 객체, 정규 순서, 비면 없음), `retainedPins`(배열 — `key`, `direction`, `lastType`(0이 아니면), `value`(있으면)), `layout`(`x`·`y`는 늘, `width`·`height`·`collapsed`·`showAdvanced`·`bubble`·`bubbleVisible`은 기본값이 아닐 때만).
+- 노드: `id`, `type`, `typeVersion`, `properties`(레코드 값, 비면 없음), `enableState`(`Disabled`일 때만, 값은 enum 이름), `inputDefaults`(핀 이름 → 레코드 값 객체, 정규 순서, 비면 없음), `retainedPins`(배열 — `key`, `direction`, `lastType`(0이 아니면), `value`(있으면)), `layout`(`x`·`y`는 늘, `width`·`height`·`collapsed`·`bodyLive`·`showAdvanced`·`bubble`·`bubbleVisible`은 기본값이 아닐 때만).
 - 간선: `{"from": ["<NodeId>", "<핀>"], "to": ["<NodeId>", "<핀>"], "order": n}`(`order`는 0이 아닐 때만). `edges`는 조각 노드끼리, `externalEdges`는 조각 노드와 밖 노드 사이 간선(원래 끝 그대로)이다.
 - 주석: `id`, `x`, `y`, `width`, `height`, `text`, `color`(`[r, g, b, a]`), `fontSize`.
 - Guid는 36자 소문자 표기(`{}` 서식), Name은 표시 문자열(NamePool 원문 + 번호 접미)이다. 실수는 `Float`(단정밀도 최단 표기)다.

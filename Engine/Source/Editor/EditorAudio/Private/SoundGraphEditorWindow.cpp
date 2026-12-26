@@ -109,9 +109,9 @@ bool IsMisplacedType(const soundgraph::SoundGraphCatalog& catalog, Name type, bo
 } // namespace
 
 SoundGraphEditorWindow::SoundGraphEditorWindow(Allocator& allocator) noexcept
-    : allocator_(allocator), outputTypes_(allocator), checker_(allocator), values_(allocator),
-      analyzerFeed_(allocator), analyzersPanel_(allocator), assetDrop_(allocator),
-      promoteNodes_(allocator) {
+    : allocator_(allocator), nodeDetails_(allocator), outputTypes_(allocator), checker_(allocator),
+      values_(allocator), analyzerFeed_(allocator), analyzersPanel_(allocator),
+      assetDrop_(allocator), promoteNodes_(allocator) {
 }
 
 SoundGraphEditorWindow::~SoundGraphEditorWindow() noexcept {
@@ -149,13 +149,11 @@ Result<void> SoundGraphEditorWindow::Build(const SoundGraphEditorWindowArgs& arg
     assetContext_ = {.assets = editor.details.assets,
                      .browsing = editor.details.browsing,
                      .kinds = editor.details.kinds};
-    auto details = args.extensions->MakeAssetDetails(editor.details);
-    if (!details) {
-        return Result<void>::Failure(details.Error());
+    Result<void> built = BuildDetails(args);
+    if (built) {
+        built = BuildGraph(args);
     }
 
-    details_ = Move(details.Value());
-    Result<void> built = BuildGraph(args);
     if (built) {
         built = BuildMembers(args);
     }
@@ -173,6 +171,10 @@ Result<void> SoundGraphEditorWindow::Build(const SoundGraphEditorWindowArgs& arg
     }
 
     if (built) {
+        built = FollowSelection(args);
+    }
+
+    if (built) {
         built = BuildCommands(args);
     }
 
@@ -181,6 +183,22 @@ Result<void> SoundGraphEditorWindow::Build(const SoundGraphEditorWindowArgs& arg
     }
 
     return built;
+}
+
+Result<void> SoundGraphEditorWindow::BuildDetails(const SoundGraphEditorWindowArgs& args) noexcept {
+    if (auto made = nodeDetails_.Initialize(*nodes_, kind_ == SoundGraphEditorKind::Patch); !made) {
+        return made;
+    }
+
+    AssetDetailsArgs detailsArgs = args.editor->details;
+    detailsArgs.instanceLayouts = nodeDetails_.Layouts();
+    auto details = args.extensions->MakeAssetDetails(detailsArgs);
+    if (!details) {
+        return Result<void>::Failure(details.Error());
+    }
+
+    details_ = Move(details.Value());
+    return Result<void>::Success();
 }
 
 Result<void> SoundGraphEditorWindow::BuildGraph(const SoundGraphEditorWindowArgs& args) noexcept {
@@ -293,9 +311,33 @@ Result<void> SoundGraphEditorWindow::BuildMembers(const SoundGraphEditorWindowAr
         return started;
     }
 
-    canvas_->SetOnSelectionChanged(GraphCanvas::SelectionChangedHandler::CreateLambda(
-        [this]() noexcept { members_->OnGraphSelectionChanged(); }));
+    canvas_->SetOnSelectionChanged(
+        GraphCanvas::SelectionChangedHandler::CreateLambda([this]() noexcept {
+            members_->OnGraphSelectionChanged();
+            nodeDetails_.OnGraphSelectionChanged();
+        }));
+    members_->SetOnSelectionChanged(
+        Delegate<void()>::CreateLambda([this]() noexcept { nodeDetails_.OnMembersChanged(); }));
     return Result<void>::Success();
+}
+
+Result<void>
+SoundGraphEditorWindow::FollowSelection(const SoundGraphEditorWindowArgs& args) noexcept {
+    if (!details_.retarget.IsBound()) {
+        // 대상을 바꾸지 못하는 세부 내용이면 늘 에셋을 보인다.
+        Log::Warning(LogEditorAudio,
+                     "The asset details cannot change their target; the sound graph editor shows "
+                     "no node properties");
+        return Result<void>::Success();
+    }
+
+    return nodeDetails_.Start({.target = EditTarget(),
+                               .asset = asset_,
+                               .editor = args.editor,
+                               .canvas = canvas_,
+                               .docks = docks_,
+                               .members = members_,
+                               .content = &details_});
 }
 
 Result<void>
@@ -401,6 +443,7 @@ void SoundGraphEditorWindow::Update() noexcept {
         members_->Update();
     }
 
+    nodeDetails_.Update();
     if (analyzers_ && docks_) {
         const SoundGraphEditorUserSettings& settings = preferences_->Values();
         analyzerFeed_.Update(docks_->IsActive(SoundGraphEditorAnalyzersTab) &&
@@ -633,6 +676,19 @@ void SoundGraphEditorWindow::Release() noexcept {
         player_->Stop();
     }
 
+    // 세부 내용이 열린 끌기를 닫으며 문서에 쓸 수 있어 다른 것보다 먼저 놓는다.
+    if (canvas_) {
+        canvas_->SetOnSelectionChanged({});
+    }
+
+    nodeDetails_.Stop();
+    if (details_.release.IsBound()) {
+        const Delegate<void()> release = Move(details_.release);
+        release.Execute();
+    }
+
+    details_.retarget = {};
+    nodeDetails_.Release();
     analyzerFeed_.Stop();
     analyzersPanel_.Release();
     values_.Stop();
@@ -647,7 +703,6 @@ void SoundGraphEditorWindow::Release() noexcept {
     if (canvas_) {
         canvas_->SetClipboard({});
         canvas_->SetOnNodeDoubleClicked({});
-        canvas_->SetOnSelectionChanged({});
         canvas_->SetMenuTypeFilter({});
         canvas_->SetOnPreparePaste({});
         canvas_->SetOnExtendContextMenu({});
@@ -658,10 +713,6 @@ void SoundGraphEditorWindow::Release() noexcept {
 
     clipboardText_.Reset();
     model_.Reset();
-    if (details_.release.IsBound()) {
-        const Delegate<void()> release = Move(details_.release);
-        release.Execute();
-    }
 }
 
 } // namespace rocks::editor

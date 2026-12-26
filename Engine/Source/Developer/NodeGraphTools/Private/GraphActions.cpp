@@ -598,14 +598,16 @@ Result<GraphWireInsert> InsertOnWire(const GraphReadView& view, const Graph& gra
 }
 
 // 새 노드를 query의 자리에 더하고, 종류가 함께 만들라고 적은 하위 그래프를 만들고(10.2절), 끈 핀에
-// 잇는다. displayName은 로그에 쓴다.
+// 잇는다. descriptor는 그 노드의 종류다.
 Result<void> AddNewNode(const GraphMenuQuery& query, const Graph& graph, const GraphNode& node,
-                        StringView displayName, GraphIdSource& ids, Allocator& scratch,
-                        GraphCommandList& out) noexcept {
+                        const NodeTypeDescriptor& descriptor, GraphIdSource& ids,
+                        Allocator& scratch, GraphCommandList& out) noexcept {
     const GraphReadView& view = *query.view;
+    const StringView displayName = descriptor.menu.displayName;
     NodeLayout layout(scratch);
     layout.node = node.id;
     layout.position = NewNodePosition(query);
+    layout.collapsed = !descriptor.bodyExpanded;
     if (auto added = out.AddNode(query.graph, node, layout); !added) {
         return added;
     }
@@ -887,7 +889,7 @@ Result<void> BuildGraphActionCommands(const GraphMenuQuery& query, const GraphAc
         return prepared;
     }
 
-    return AddNewNode(query, *graph, node, entry.displayName, ids, scratch, out);
+    return AddNewNode(query, *graph, node, type->descriptor, ids, scratch, out);
 }
 
 const NodeLayout* FindNodeLayout(const GraphDocumentLayout& layout, Guid graph,
@@ -930,8 +932,7 @@ Result<Guid> BuildPlaceNodeCommands(const GraphMenuQuery& query, Name type,
         return Result<Guid>::Failure(copied.Error());
     }
 
-    auto added =
-        AddNewNode(query, *graph, node, registered->descriptor.menu.displayName, ids, scratch, out);
+    auto added = AddNewNode(query, *graph, node, registered->descriptor, ids, scratch, out);
     return added ? Result<Guid>::Success(id.Value()) : Result<Guid>::Failure(added.Error());
 }
 

@@ -24,6 +24,8 @@ TEST(ShellAppliedEdits_RevertsUnappliedChanges) {
     REQUIRE(held);
     AppliedEditsHold hold = Move(held.Value());
     CHECK(hold.IsActive() && hold.HasPreview() && !hold.HasUnapplied());
+    REQUIRE(hold.SetUse({.shownOn = FixedId(OtherEditId)}));
+    CHECK(scene.rig.host.ShownOn(PreviewEditId) == FixedId(OtherEditId));
     REQUIRE(hold.Revert(DiscardTitle));
     CHECK(scene.editing->History().UndoCount() == 0);
 
@@ -44,6 +46,7 @@ TEST(ShellAppliedEdits_RevertsUnappliedChanges) {
     hold.Reset();
     CHECK(!hold.IsActive() && hold.Apply().Error() == ErrorCode::NotReady);
     CHECK(hold.Revert(DiscardTitle).Error() == ErrorCode::NotReady);
+    CHECK(hold.SetUse({}).Error() == ErrorCode::NotReady);
 }
 
 // 적용하면 되돌릴 자리가 적용한 값이다. 저장하지 않았으므로 되돌려도 dirty다.

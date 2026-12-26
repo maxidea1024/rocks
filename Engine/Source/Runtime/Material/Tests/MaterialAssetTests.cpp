@@ -38,6 +38,7 @@
 #include <Material/ToonProfile.generated.h>
 #include <Material/ToonProfile.h>
 #include <MaterialSchema/MaterialNodeLibrary.h>
+#include <MaterialSchema/MaterialTraitsDesc.generated.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.generated.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
@@ -263,6 +264,20 @@ TEST(Material_RegistersAllAssetClasses) {
     // 추상 기반은 만들 수 없다.
     RootRef<Package> package;
     CHECK(MakeAsset<MaterialFunctionBase>(env, 0x620, package).IsNull());
+}
+
+// 엔진 기본 머티리얼의 사본은 보통 머티리얼이다(UE duplicatetransient). 표시가 남으면 사본을 UI
+// 같은 다른 도메인으로 바꾸어도 쿠킹되지 않는다.
+TEST(Material_CopiesAreNotTheEngineDefault) {
+    const TypeSchema& traits = GeneratedType<material::MaterialTraitsDesc>::Schema();
+    bool found = false;
+    for (const FieldSchema& field : traits.fields) {
+        if (StringView(field.name.Data(), field.name.Size()) == "engineDefaultMaterial") {
+            found = HasFlag(field.flags, FieldFlags::DuplicateTransient);
+        }
+    }
+
+    CHECK(found);
 }
 
 // traits 기본값이 UE UMaterial 생성자(RE/Private/Materials/Material.cpp:1137–)·헤더 초기값과 같다.

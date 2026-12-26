@@ -1,21 +1,18 @@
 #include "../Private/SoundGraphEditorPreferences.h"
 #include "../Private/SoundGraphPinText.h"
 #include "../Private/SoundGraphPinValues.h"
+#include "EditorAudioPreferencesTestSupport.h"
 #include "SoundGraphLiveTestSupport.h"
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
 #include <Config/UserConfig.h>
-#include <Core/FileRead.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
-#include <EditorAudio/EditorAudio.module.generated.h>
 #include <EditorAudio/SoundGraphEditorUserSettings.generated.h>
 #include <GraphView/GraphNodeElement.h>
 #include <Localization/TextContext.h>
-#include <Platform/File.h>
-#include <Platform/Process.h>
 
 // 재생 중인 그래프의 값을 핀 툴팁과 연결선에 보이는 시험이다(Docs/Design/AudioSystem 3.60b.5절):
 // 타입 이름과 값의 글, 소리 크기, 재생 앞뒤의 툴팁, 연결선 띠와 토글, 화면 밖 핀, 설정 저장. 장치는
@@ -26,6 +23,7 @@ namespace sound_graph_pin_values_tests_file {
 
 using namespace rocks;
 using namespace rocks::sound_graph_editor_test;
+using editor_audio_preferences_test::PreferencesConfig;
 using soundgraph::SoundGraphProbeReading;
 using soundgraph::SoundPinType;
 
@@ -35,8 +33,6 @@ constexpr double FrameSeconds = 1.0 / 60.0;
 // 조건을 기다리는 프레임 상한과, 울림 사이의 조용한 때 안에 드는 프레임 수다.
 constexpr uint32 TriggerFrameLimit = 2000;
 constexpr uint32 TriggerQuietFrames = SettleFrames;
-constexpr uint32 PinRegistryTag = 0x53475056;
-constexpr StringView PinProjectName = "Game";
 
 bool Shows(const Text& text, StringView expected) noexcept {
     SourceTextContextProvider source;
@@ -153,57 +149,6 @@ struct ValueScene : LiveScene {
     bool ToggleWires() noexcept {
         return content.commands->Execute(editor::SoundGraphEditorAnimateWiresCommand);
     }
-};
-
-// EditorAudio의 설정을 등록한 config 문맥이다. 사용자 폴더는 현재 폴더 아래고 끝나면 지운다.
-struct PreferencesConfig {
-    explicit PreferencesConfig(Allocator& allocator) noexcept
-        : types(allocator), registration(types, allocator), names(allocator),
-          objects(allocator, types, {PinRegistryTag, 1}, OptionsOf(names)), root(allocator) {
-        config::ConfigContextOptions options;
-        options.mode = config::ConfigMode::Standard;
-        options.projectName = PinProjectName;
-        made = root.TryAppendFormat("rocks-sound-graph-preferences-{}",
-                                    static_cast<uint64>(platform::CurrentProcessId())) &&
-               platform::MakeDirectoryTree(platform::PhysicalFileSystem(), root.View().Data(),
-                                           root.View().ByteCount());
-        options.userDataDir = root.View();
-        REQUIRE(made && names.Initialize());
-        REQUIRE(generated::EditorAudio::RegisterModuleTypes(registration));
-        auto context =
-            UniquePtr<config::ConfigContext>::TryMake(allocator, allocator, objects, options);
-        REQUIRE(context);
-        config = Move(context.Value());
-        REQUIRE(config->Initialize());
-        REQUIRE(config->RegisterSettings<editor::SoundGraphEditorUserSettings>());
-        REQUIRE(config->Sync());
-    }
-
-    ~PreferencesConfig() noexcept {
-        config = nullptr;
-        CHECK(objects.Shutdown(objects.OwnerAccess()));
-        CHECK(registration.Unregister());
-        CHECK(names.Shutdown());
-        CHECK(types.Shutdown());
-        if (made) {
-            CHECK(platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), root.View().Data(),
-                                                root.View().ByteCount()));
-        }
-    }
-
-    static RegistryOptions OptionsOf(NamePool& pool) noexcept {
-        RegistryOptions options;
-        options.names = &pool;
-        return options;
-    }
-
-    TypeRegistry types;
-    ModuleRegistration registration;
-    NamePool names;
-    ObjectRegistry objects;
-    StringBuilder<> root;
-    UniquePtr<config::ConfigContext> config;
-    bool made = false;
 };
 
 } // namespace
@@ -402,7 +347,7 @@ TEST(EditorAudio_SoundGraphClipPinName) {
     const Guid constant{SoundNodeHigh, 5};
     nodegraph::GraphCommandList add(scene.allocator);
     soundgraph::SoundConstantProperties clip(scene.preview.sounds.ObjectAllocator());
-    clip.clipAsset = FixedId(RampId).value;
+    clip.clipAsset = FixedId(RampId);
     nodegraph::GraphNode node(scene.allocator);
     node.id = constant;
     node.type = scene.preview.sounds.Intern("Sound.Constant.Clip");
@@ -497,14 +442,7 @@ TEST(EditorAudio_SoundGraphEditorPreferences) {
     preferences.SetAnimatesWires(false);
     CHECK(!preferences.AnimatesWires());
     CHECK(!fixture.config->Get<editor::SoundGraphEditorUserSettings>().animateWires);
-    StringBuilder<> path(allocator);
-    Array<uint8> bytes(allocator);
-    bool existed = false;
-    REQUIRE(path.TryAppendFormat("{}/{}/Config/Editor.json", fixture.root.View(), PinProjectName));
-    REQUIRE(ReadWholeFile(platform::PhysicalFileSystem(), path.View(), uint64{1} << 20, bytes,
-                          existed));
-    CHECK(existed && StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size())
-                         .Contains("\"animateWires\""));
+    CHECK(fixture.IsSaved("\"animateWires\""));
     // 바깥에서 바꾼 값(설정 화면)도 보인다.
     REQUIRE(config::SetUserValue(*fixture.config, "Editor.SoundGraphEditor.animateWires", "true"));
     REQUIRE(fixture.config->Sync());

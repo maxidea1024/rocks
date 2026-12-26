@@ -194,6 +194,7 @@ TEST(BasicShapeImporter_ImportsEveryShape) {
         {R"({format: "rocks.basic-shape", formatVersion: 1, shape: "Sphere"})", "Sphere"},
         {R"({format: "rocks.basic-shape", formatVersion: 1, shape: "Cylinder"})", "Cylinder"},
         {R"({format: "rocks.basic-shape", formatVersion: 1, shape: "Cone"})", "Cone"},
+        {R"({format: "rocks.basic-shape", formatVersion: 1, shape: "ShaderBall"})", "ShaderBall"},
         // JSON5 주석·끝 쉼표를 받는다.
         {"// Plane\n{format: \"rocks.basic-shape\", formatVersion: 1, shape: \"Plane\",}",
          "Plane"}};
@@ -213,7 +214,9 @@ TEST(BasicShapeImporter_ImportsEveryShape) {
         CHECK(mesh->lightMapCoordinateIndex == 1);
         CHECK(mesh->lightMapResolution == StaticMeshDefaultLightMapResolution);
         CHECK(mesh->simpleCollision.ElementCount() == 1);
-        const bool round = item.shape == StringView("Cylinder") || item.shape == StringView("Cone");
+        const bool round = item.shape == StringView("Cylinder") ||
+                           item.shape == StringView("Cone") ||
+                           item.shape == StringView("ShaderBall");
         CHECK((mesh->simpleCollision.convexes.Size() == 1) == round);
         CHECK((mesh->simpleCollision.spheres.Size() == 1) == (item.shape == StringView("Sphere")));
     }
