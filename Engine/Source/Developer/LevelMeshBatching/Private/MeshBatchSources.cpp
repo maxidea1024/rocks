@@ -12,12 +12,12 @@
 #include <LevelAssets/LevelMeshBatchActor.generated.h>
 #include <LevelAssets/LevelMeshBatchActor.h>
 #include <LevelMeshBatching/LevelMeshBatchContents.h>
+#include <Object/TypeRegistry.h>
 #include <Prefab/PrefabLimits.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/Level.h>
 #include <World/LevelTransform.h>
-#include <World/ObjectName.h>
 #include <World/SceneComponent.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
