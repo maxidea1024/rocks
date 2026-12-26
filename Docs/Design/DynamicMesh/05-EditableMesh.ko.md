@@ -11,7 +11,7 @@
 | 모듈 | 내용 | 의존 |
 |---|---|---|
 | `DynamicMesh`(`Engine/Source/Runtime/DynamicMesh`) | 메시, 편집 연산, 속성, 법선과 접선 | 공개: `Core`. World도 리플렉션도 쓰지 않는다 |
-| `DynamicMeshFramework`(DM8d에서 만든다) | `MeshSource`·`ProceduralMeshSection`과의 변환, DM9의 컴포넌트 | `DynamicMesh`, `MeshSource`, `ProceduralMesh`, `WorldIntegration` |
+| `DynamicMeshFramework`(DM8d2에서 만든다) | `MeshSource`·`ProceduralMeshSection`과의 변환, DM9의 컴포넌트 | `DynamicMesh`, `MeshSource`, `ProceduralMesh`, `WorldIntegration` |
 
 UE도 `GeometryCore`와 `GeometryFramework`로 나눈다. 작업 스레드나 명령행 도구가 World 없이 메시를 고칠 수 있다.
 
@@ -20,8 +20,9 @@ UE도 `GeometryCore`와 `GeometryFramework`로 나눈다. 작업 스레드나 �
 | DM8a(구현, 빌드 전) | 저장, 번호, 더하기·지우기·뒤집기, 이웃 조회, 검사, 번호 당기기 |
 | DM8b(구현, 빌드 전) | 모서리 연산: 나누기, 돌리기, 접기, 삼각형 찌르기, 모서리·정점 합치기, 정점 나누기 |
 | DM8c(구현, 빌드 전) | 속성: 코너 값(UV, 법선, 접선, 색)과 이음매, 삼각형 값(머티리얼, 묶음), 정점 가중치 |
-| DM8d | 법선과 접선 계산, 두 메시 형식과의 변환 |
-| DM8e | 변경 기록(되돌리기). 세부는 DM8d 뒤에 이 장에 더한다 |
+| DM8d1(구현, 빌드 전) | 법선과 접선 계산 |
+| DM8d2 | 두 메시 형식과의 변환 |
+| DM8e | 변경 기록(되돌리기). 세부는 DM8d2 뒤에 이 장에 더한다 |
 
 ## 5.2 저장
 
@@ -178,7 +179,7 @@ UV처럼 한 정점에서 삼각형마다 다를 수 있는 값이다. 값은 �
 
 `IsSeamEdge`는 경계 모서리를 이음매로 보지 않는다. UE는 이음매로 본다.
 
-조회: `IsSeamEdge`, `IsSeamEndEdge`, `IsSeamVertex`, `ElementAt(triangle, vertex)`, `VertexElements(v, out)`. 만들기: `CreatePerVertex()`(정점마다 하나), `CreateFromPredicate(canShare)`(정점 둘레에서 이웃한 두 삼각형이 원소를 함께 쓰는지 묻는다). 둘 다 값은 0으로 만들고, 부르는 쪽이 `SetValue`로 채운다. 나누고 합치기: `SplitElement`, `MergeElements`, `SplitBowties()`.
+조회: `IsSeamEdge`, `IsSeamEndEdge`, `IsSeamVertex`, `ElementAt(triangle, vertex)`, `VertexElements(v, out)`. 만들기: `CreatePerVertex()`(정점마다 하나), `CreateFromPredicate(canShare)`(정점 둘레에서 이웃한 두 삼각형이 원소를 함께 쓰는지 묻는다), `CreateFromCorners(groups, count)`(삼각형의 코너마다 쓸 원소의 번호를 준다). 셋 다 값은 0으로 만들고, 부르는 쪽이 `SetValue`로 채운다. 나누고 합치기: `SplitElement`, `MergeElements`, `SplitBowties()`.
 
 ### 5.5.2 삼각형 값과 정점 값
 
@@ -192,10 +193,29 @@ UV처럼 한 정점에서 삼각형마다 다를 수 있는 값이다. 값은 �
 
 ## 5.6 법선·접선과 변환(DM8d)
 
-- `ComputeVertexNormals(mesh)`: 법선 층을 정점마다 하나로 다시 만든다. 넓이와 꼭짓점 각을 곱해 섞는다(UE `FMeshNormals`의 기본값).
-- `ComputeNormalsByAngle(mesh, degrees)`: 이웃한 두 면의 각이 이보다 크면 이음매를 둔다(UE `InitializeOverlayTopologyFromOpeningAngle`).
+### 5.6.1 법선과 접선(DM8d1)
+
+- `ComputeVertexNormals(mesh)`: 법선 층을 정점마다 하나로 다시 만든다. 넓이와 꼭짓점 각을 곱해 섞는다(UE `FMeshNormals`의 기본값). `MeshNormalWeights`로 하나씩 끌 수 있다. 다른 법선 함수도 같다.
+- `ComputeNormalsByAngle(mesh, degrees)`: 이웃한 두 면의 각이 이보다 작을 때만 원소를 나눠 쓴다(UE `InitializeOverlayTopologyFromOpeningAngle`).
+- `ComputeNormalsByGroup(mesh, groupLayer)`: 묶음 층의 값이 같은 삼각형끼리만 원소를 나눠 쓴다(UE `InitializeOverlayTopologyFromFaceGroups`).
 - `RecomputeNormals(mesh)`: 지금의 이음매를 두고 값만 다시 센다.
-- `ComputeTangents(mesh, uvLayer)`: 이음매는 UV와 법선의 이음매를 합친 것에, 종법선의 부호가 바뀌는 자리를 더한 것이다.
+- `RecomputeNormalsOf(mesh, triangles)`: 준 삼각형이 쓰는 원소만 다시 센다. 할당하지 않는다. 붓으로 일부만 옮길 때 쓴다.
+- `ComputeTangents(mesh, uvLayer)`: 이음매는 UV와 법선의 이음매를 합친 것에, 종법선의 부호가 바뀌는 자리를 더한 것이다. 면의 접선을 법선에 수직인 평면에 눕혀 꼭짓점 각을 무게로 섞는다.
+
+메모리가 모자라 실패하면 층의 내용이 그대로이고, 없던 층을 켜 두지도 않는다. 섞은 값이 서로 지워지면(섞기 전 길이의 1e-6배보다 짧으면) 무게가 가장 큰 면의 값을 쓴다. 넓이가 있는 면이 하나도 없으면 법선은 +Z다.
+
+접선을 셀 수 없는 자리:
+
+| 삼각형 | 접선 |
+|---|---|
+| UV가 점이나 선으로 눌렸다 | UV와 법선의 원소가 같은 이웃의 원소를 함께 쓴다. 이웃이 없으면 법선에 수직인 아무 방향이다 |
+| 법선이 없다 | 면의 법선으로 세고 이웃과 나눠 쓰지 않는다 |
+| UV가 없다 | 접선도 없다 |
+
+종법선은 `Cross(법선, 접선) * w`다. 정적 메시의 정점과 같다.
+
+### 5.6.2 변환(DM8d2)
+
 - `ReadMeshSource(source, options, DynamicMesh&, DynamicMeshReadReport&)`: 셋째 삼각형이 붙는 모서리에서는 정점을 복제해 붙인다. 복제한 정점, 버린 삼각형(같은 정점을 두 번 쓴다)의 수를 보고에 적는다. 다각형 번호는 옵션으로 묶음 층에 담는다.
 - `WriteMeshSource(mesh, options, MeshSource&)`: 정적 메시 에셋으로 저장하는 길이다. 이음매는 코너로 나뉜다.
 - `BuildProceduralSections(mesh, Array<ProceduralMeshSection>&)`: 머티리얼 번호마다 구간 하나다. 렌더(DM9)와 디버그가 쓴다.
@@ -207,6 +227,7 @@ UV처럼 한 정점에서 삼각형마다 다를 수 있는 값이다. 값은 �
 - 할당 실패 시험: 연산마다 n번째 할당을 실패시키고(`NFailAllocator`), 메시가 부르기 전과 같은지 본다.
 - 거부하는 까닭마다 가장 작은 메시 하나(삼각형 하나, 앞뒤 두 장, 사면체, 사각형, 나비 넥타이).
 - 속성: 이음매를 가로질러·따라·끝에서 나누고 접기, 값이 일부 삼각형에만 있는 층, 층이 없을 때.
+- 법선과 접선: 정육면체의 모서리(각·묶음), 넓이와 각의 무게, 뒤집힌 UV가 만나는 자리, 눌린 UV, 일부만 다시 센 값과 모두 다시 센 값.
 - 변환: `MeshSource`를 읽고 다시 쓰면 위치·UV·법선·머티리얼이 같다. 셋이 나눠 쓰는 모서리는 정점을 복제한다.
 
 이 모듈은 `Core`만 쓰므로 시험을 엔진 빌드 없이 따로 돌릴 수 있다.
@@ -218,6 +239,7 @@ UV처럼 한 정점에서 삼각형마다 다를 수 있는 값이다. 값은 �
 - 정점마다 하나뿐인 법선·UV·색(`EnableVertexNormals` 등)이 없다. 코너 값 층 하나로 쓴다.
 - 접선은 층 하나이고 종법선은 부호로 둔다. 정적 메시의 정점과 같은 꼴이다.
 - 경계 모서리는 이음매가 아니다(5.5.1절).
+- 접선은 종법선의 부호가 같은 삼각형끼리만 묶는다. UE는 부호에 더해 접선이나 종법선이 거의 반대(내적 −0.99 이하)인 이웃도 나눈다. Rocks는 이음매를 더하지 않고 지워지는 값만 따로 다룬다(5.6.1절).
 - 메시를 붙일 때 한쪽에만 있는 속성 층을 켠다.
 - 두 정점을 합칠 때 함께 붙는 모서리도 방향과 포개짐을 본다. UE는 경계인지만 보고 붙인다(5.4절).
 - 한 정점에 붙는 모서리 수의 상한(UE는 65,535에서 `Failed_HitValenceLimit`)이 없다.

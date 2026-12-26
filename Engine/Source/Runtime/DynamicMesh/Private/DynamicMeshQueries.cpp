@@ -180,6 +180,13 @@ Result<void> DynamicMesh::VertexFans(uint32 vertex, Array<uint32>& triangles,
     return Result<void>::Success();
 }
 
+void DynamicMesh::TrianglePositions(uint32 triangle, Vec3d (&positions)[3]) const noexcept {
+    const MeshIndexTriple corners = TriangleVertices(triangle);
+    for (uint32 corner = 0; corner < 3; ++corner) {
+        positions[corner] = Position(corners[corner]);
+    }
+}
+
 Vec3d DynamicMesh::TriangleNormal(uint32 triangle) const noexcept {
     const MeshIndexTriple corners = TriangleVertices(triangle);
     const Vec3d& a = Position(corners[0]);

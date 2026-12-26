@@ -150,6 +150,13 @@ public:
             });
     }
 
+    // 모든 원소를 버리고 코너마다 준 묶음대로 다시 만든다. 다른 층이나 파일에서 이음매를 옮길 때
+    // 쓴다. groups[triangle * 3 + corner]가 원소의 번호가 된다. 값을 주지 않을 삼각형은 셋 모두
+    // InvalidMeshId다. 값은 모두 0이다. 오류: groups의 크기가 삼각형 끝 번호의 세 배가 아니거나,
+    // 없는 삼각형이나 세 코너의 일부에만 묶음이 있거나, 묶음 번호가 groupCount 이상이거나, 한
+    // 묶음을 두 정점이 쓰거나, 쓰지 않는 묶음이 있으면 InvalidArgument, 그 밖은 allocator 오류다.
+    Result<void> CreateFromCorners(Span<const uint32> groups, uint32 groupCount) noexcept;
+
     // element를 쓰는 삼각형 가운데 준 것만 값이 같은 새 원소로 옮긴다. 모두 옮기면 element는
     // 없어진다. 거부: NotAnElement, NotATriangle, InvalidValue(비어 있거나 element를 쓰지 않는
     // 삼각형이 있다).

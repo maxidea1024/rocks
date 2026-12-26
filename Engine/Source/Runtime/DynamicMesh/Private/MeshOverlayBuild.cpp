@@ -88,6 +88,66 @@ Result<void> MeshOverlayBase::CreatePerVertex() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> MeshOverlayBase::CreateFromCorners(Span<const uint32> groups,
+                                                uint32 groupCount) noexcept {
+    const uint32 limit = mesh_->TriangleIdLimit();
+    if (groups.Size() != usize{limit} * 3 || groupCount > groups.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    MeshOverlayBase built(elements_.GetAllocator(), componentCount_, blend_);
+    if (auto reserved = built.ReserveTriangles(triangleCapacity_); !reserved) {
+        return reserved;
+    }
+
+    if (const MeshEditStatus reserved = built.ReserveElements(groupCount);
+        reserved != MeshEditStatus::Ok) {
+        return detail::ToResult(reserved);
+    }
+
+    for (uint32 group = 0; group < groupCount; ++group) {
+        (void)built.AddReservedElement(InvalidMeshId);
+    }
+
+    for (uint32 triangle = 0; triangle < limit; ++triangle) {
+        const usize first = usize{triangle} * 3;
+        const MeshIndexTriple corners{{groups[first], groups[first + 1], groups[first + 2]}};
+        if (corners == MeshIndexTriple{}) {
+            continue;
+        }
+
+        if (!mesh_->IsTriangle(triangle)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const MeshIndexTriple vertices = mesh_->TriangleVertices(triangle);
+        for (uint32 corner = 0; corner < 3; ++corner) {
+            if (corners[corner] >= groupCount) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            Element& element = built.elements_[corners[corner]];
+            if (element.vertex != InvalidMeshId && element.vertex != vertices[corner]) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            element.vertex = vertices[corner];
+            ++element.useCount;
+        }
+
+        built.corners_.Set(triangle, corners);
+    }
+
+    for (const Element& element : built.elements_) {
+        if (element.useCount == 0) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    Adopt(built);
+    return Result<void>::Success();
+}
+
 Result<void> MeshOverlayBase::CreateShared(const void* context, ShareTest canShare) noexcept {
     Allocator& allocator = elements_.GetAllocator();
     MeshOverlayBase built(allocator, componentCount_, blend_);

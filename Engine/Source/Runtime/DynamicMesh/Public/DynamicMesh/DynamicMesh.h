@@ -577,6 +577,9 @@ public:
     Result<void> VertexFans(uint32 vertex, Array<uint32>& triangles,
                             Array<MeshFan>& fans) const noexcept;
 
+    // 세 정점의 위치를 TriangleVertices의 차례로 준다.
+    void TrianglePositions(uint32 triangle, Vec3d (&positions)[3]) const noexcept;
+
     // 앞면 단위 법선이다. 넓이가 없으면 0 벡터다.
     Vec3d TriangleNormal(uint32 triangle) const noexcept;
     double TriangleArea(uint32 triangle) const noexcept;
