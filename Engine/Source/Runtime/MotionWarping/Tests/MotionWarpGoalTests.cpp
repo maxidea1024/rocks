@@ -124,9 +124,14 @@ TEST(MotionWarp_PointsFollowTheTurnOfAnotherWindow) {
             scene.animation.Add(0.0f, Vec3d());
             scene.animation.Add(0.8f, Vec3d(100.0, 0.0, 0.0), Rotator<double>(0.0, 25.0, 0.0));
             scene.animation.Add(1.0f, Vec3d(110.0, 0.0, 0.0), Rotator<double>(0.0, 50.0, 0.0));
-            scene.AddWindow(0.0f, 0.8f, move, target);
+            const MotionWarpStep& step = scene.AddWindow(0.0f, 0.8f, move, target);
             scene.AddWindow(0.1f, turnEnd, turn, Vec3d(), Yaw(-70.0));
-            scene.PlayInFrames(0.0f, 0.8f, frames);
+            scene.PlayInFrames(0.0f, 0.2f, frames);
+            REQUIRE(step.goal.HasValue());
+            const Quatd expected = step.goal->rotation;
+            scene.PlayInFrames(0.2f, 0.8f, frames);
+            // 다 돌고 나면 미리 본 방향에 선다. 늦게 끝나는 회전은 도중이라 고르게 돌 때만 같다.
+            CHECK(turnEnd > 0.8f || DegreesBetween(scene.ActorRotation(), expected) < 0.05);
             CHECK(Distance(PlacedPoint(scene, move, 0.8f), target) < 1.0e-2);
         }
     }
@@ -171,6 +176,7 @@ TEST(MotionWarp_FacingWalksStraightToTheSpot) {
     close.actor = Transform(Yaw(30.0), Vec3d(), Vec3d::One());
     close.PlaceMesh(Vec3d(), Yaw(-90.0));
     close.animation.Add(0.0f, Vec3d(0.0, 100.0, 0.0));
+    close.animation.Add(0.3f, Vec3d(0.0, 100.0, 0.0), Rotator<double>(0.0, 40.0, 0.0));
     close.animation.Add(1.0f, Vec3d(0.0, 100.0, 0.0), Rotator<double>(0.0, 45.0, 0.0));
     close.AddWindow(0.0f, 1.0f, settings, Vec3d(40.0, 0.0, 0.0));
     close.PlayInFrames(0.0f, 1.0f, 8);
@@ -205,7 +211,8 @@ TEST(MotionWarp_ActorHeightUsesTheArrivedTilt) {
     settings.alignFeet = false;
     Scene scene;
     scene.actor = Transform(Quatd::Identity(), Vec3d(0.0, 0.0, 90.0), Vec3d::One());
-    scene.PlaceMesh(Vec3d(0.0, 0.0, -90.0), Yaw(-90.0));
+    // 메시가 옆으로도 떨어져 있으면 기울기의 축이 높이에 드러난다.
+    scene.PlaceMesh(Vec3d(30.0, 20.0, -90.0), Yaw(-90.0));
     scene.animation.Add(0.0f, Vec3d());
     scene.animation.Add(1.0f, Vec3d(0.0, 100.0, 50.0));
     const Quatd tilted = Rotator<double>(50.0, 20.0, 0.0).ToQuaternion();

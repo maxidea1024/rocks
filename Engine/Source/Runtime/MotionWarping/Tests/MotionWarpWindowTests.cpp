@@ -251,7 +251,8 @@ TEST(MotionWarp_OverlappingWindowsUseTheAnimatedMotion) {
     turn.warpTranslation = false;
     Scene scene;
     AddWalk(scene.animation);
-    // 이동과 회전을 저마다 맞추고, 이동이 둘이면 뒤의 것이 이긴다.
+    // 이동과 회전을 저마다 맞추고, 같은 것을 맞추는 구간이 둘이면 뒤의 것이 이긴다.
+    scene.AddWindow(0.0f, 1.0f, turn, Vec3d(), Yaw(-30.0));
     scene.AddWindow(0.0f, 1.0f, move, Vec3d(-900.0, 0.0, 0.0));
     scene.AddWindow(0.0f, 1.0f, move, Vec3d(150.0, 60.0, 0.0));
     scene.AddWindow(0.0f, 1.0f, turn, Vec3d(), Yaw(70.0));
