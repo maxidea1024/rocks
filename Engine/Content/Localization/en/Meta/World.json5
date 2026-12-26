@@ -80,6 +80,10 @@
       "source": "Trace Complex on Move",
       "context": "rocks::PrimitiveComponent::traceComplexOnMove_ DisplayName"
     },
+    "01bee3a9-e375-cdc2-cb4a-6d0b3b56280f": {
+      "source": "Actor Pointer Pressed",
+      "context": "rocks::Actor::actorPointerPressed DisplayName"
+    },
     "01d5a6bc-34bc-ed41-6cc9-48e21b329858": {
       "source": "Volume material that defines the medium.",
       "context": "rocks::HeterogeneousVolumeComponent::material_ Help"
@@ -500,6 +504,10 @@
       "source": "Maximum Aperture (min F-stop)",
       "context": "rocks::PostProcessSettings::depthOfFieldMinFstop DisplayName"
     },
+    "10ea3db7-0e60-8511-0913-bae10ba086d5": {
+      "source": "Actor Pointer Released",
+      "context": "rocks::Actor::actorPointerReleased DisplayName"
+    },
     "113aaaa7-d248-8f43-dee0-e23c1ac4a8f3": {
       "source": "None",
       "context": "rocks::NavAvoidanceMask::None DisplayName"
@@ -840,6 +848,10 @@
       "source": "Mobility",
       "context": "Category Mobility"
     },
+    "1a8cdb14-2194-a50f-ce7c-44676b4207a6": {
+      "source": "Touch",
+      "context": "rocks::PointerHitSource::Touch DisplayName"
+    },
     "1aaca4b9-0419-3616-0a47-2f68089a77e6": {
       "source": "Radia",
       "context": "Category Reflections|Radia"
@@ -968,6 +980,10 @@
       "source": "End Frame",
       "context": "rocks::HeterogeneousVolumeComponent::endFrame_ DisplayName"
     },
+    "1ef52e95-99bf-19d0-fb3b-a39d49a9223d": {
+      "source": "Mouse",
+      "context": "rocks::PointerHitSource::Mouse DisplayName"
+    },
     "1ef7b4c9-f10f-ce73-beec-b1c366dba5b0": {
       "source": "Layer Bottom Altitude",
       "context": "rocks::VolumetricCloudComponent::layerBottomAltitude_ DisplayName"
@@ -1003,6 +1019,10 @@
     "1f930e7f-2b8a-a288-d381-22a2ea8043d3": {
       "source": "Loop Position Override",
       "context": "rocks::SplineComponent::loopPositionOverride_ DisplayName"
+    },
+    "1fc0d3ef-f840-d8e4-a39a-68ea9cfe6734": {
+      "source": "Component Pointer Left",
+      "context": "rocks::PrimitiveComponent::componentPointerLeft DisplayName"
     },
     "1fc481cf-5b8e-d309-6e75-ff8e9e46674a": {
       "source": "Albedo",
@@ -1135,6 +1155,10 @@
     "236a2da0-0077-eadc-8dc6-c2ba93187937": {
       "source": "Camera Filmback Settings",
       "context": "rocks::CameraFilmbackSettings DisplayName"
+    },
+    "238899f3-65a4-26fb-f220-b0ab7ca2584d": {
+      "source": "Actor Pointer Entered",
+      "context": "rocks::Actor::actorPointerEntered DisplayName"
     },
     "23aa1d98-0f20-d66d-edcf-42ecc5369e83": {
       "source": "Shape",
@@ -1331,6 +1355,10 @@
     "28ed66d5-ccbc-4a30-95ae-3c89959c09dd": {
       "source": "Override Depth Of Field Far Transition Region",
       "context": "rocks::PostProcessSettings::overrideDepthOfFieldFarTransitionRegion DisplayName"
+    },
+    "293e5b43-21b0-fb81-f686-fa2647e18ab4": {
+      "source": "Source",
+      "context": "rocks::PointerHit::source DisplayName"
     },
     "293fe8d8-e7df-6188-370f-e5d16aa0e074": {
       "source": "Group 21",
@@ -2916,6 +2944,10 @@
       "source": "Movement Component",
       "context": "Category Movement Component"
     },
+    "5cd1a5d0-4ee9-16f0-1670-c7a60b9b4859": {
+      "source": "Component Pointer Pressed",
+      "context": "rocks::PrimitiveComponent::componentPointerPressed DisplayName"
+    },
     "5cd71b93-f90a-cf4e-65a2-4a7cb6059cbb": {
       "source": "Is Sector",
       "context": "rocks::StreamingSourceShape::isSector DisplayName"
@@ -3063,6 +3095,10 @@
     "6118b2d9-f993-701b-11ec-c741476923fa": {
       "source": "Streaming Grid",
       "context": "rocks::StreamingGrid DisplayName"
+    },
+    "6193a941-c38c-cea8-f599-a277e794c294": {
+      "source": "Pointer Hit Source",
+      "context": "rocks::PointerHitSource DisplayName"
     },
     "61babd30-e095-90c6-2d73-7ecb5d2e8da4": {
       "source": "Portal",
@@ -3271,6 +3307,10 @@
     "675805cf-2f6e-8518-f1e8-6ef09d968b31": {
       "source": "Rotate to face the direction of travel.",
       "context": "rocks::ProjectileMovementComponent::rotationFollowsVelocity_ Help"
+    },
+    "675f1336-4aa9-2b36-1502-084d8ce03b41": {
+      "source": "Actor Pointer Left",
+      "context": "rocks::Actor::actorPointerLeft DisplayName"
     },
     "67bb4fab-7b54-a2c9-0876-946d912bb9dd": {
       "source": "Sky Light Source Type",
@@ -4196,6 +4236,10 @@
       "source": "Height",
       "context": "rocks::NavAgentProperties::height DisplayName"
     },
+    "853e82f0-1a67-bbf7-707a-20780c8b9595": {
+      "source": "Key",
+      "context": "rocks::PointerHit::key DisplayName"
+    },
     "8582c0ad-7fd6-b9c4-8c8e-398c6579e0d2": {
       "source": "Point scales.",
       "context": "rocks::SplineComponent::scale_ Help"
@@ -4239,6 +4283,10 @@
     "870a2ec1-2f31-6827-f873-d68a47d6438c": {
       "source": "Visible in Real Time Sky Captures",
       "context": "rocks::VolumetricCloudComponent::visibleInRealTimeSkyCaptures_ DisplayName"
+    },
+    "87101c82-5ec8-963d-3d22-92bf49fdad5b": {
+      "source": "Component Pointer Released",
+      "context": "rocks::PrimitiveComponent::componentPointerReleased DisplayName"
     },
     "872a5731-34bf-e8e4-1010-8729effe0869": {
       "source": "Group 26",
@@ -5620,6 +5668,10 @@
       "source": "Bounds Scale",
       "context": "rocks::PrimitiveComponent::boundsScale_ DisplayName"
     },
+    "b2308f0a-55d0-dff1-7a11-a4f792ff63a9": {
+      "source": "Finger",
+      "context": "rocks::PointerHit::finger DisplayName"
+    },
     "b23a15e7-8619-87f5-7b40-cfc7228ebc42": {
       "source": "Color Grading",
       "context": "Category Color Grading"
@@ -6267,6 +6319,10 @@
     "c70c5ec9-eccd-8070-3722-beb5c22ca8dd": {
       "source": "Focal length a new cinematic camera starts with, in mm.",
       "context": "rocks::CinematicCameraSettings::defaultLensFocalLength Help"
+    },
+    "c717816e-52c1-3d04-e920-7ebd684bbcee": {
+      "source": "Hit",
+      "context": "rocks::PointerHit::hit DisplayName"
     },
     "c71cf0a9-ffa1-7cba-655e-ac935f7cb380": {
       "source": "Start Frame",
@@ -7360,6 +7416,10 @@
       "source": "Max Roughness to Trace",
       "context": "rocks::PostProcessSettings::radiaReflectionMaxRoughness DisplayName"
     },
+    "e65755b7-3f39-d266-d60f-bd0ef3902d0c": {
+      "source": "Component Pointer Entered",
+      "context": "rocks::PrimitiveComponent::componentPointerEntered DisplayName"
+    },
     "e6632cd3-000a-96ba-35af-e851f8989352": {
       "source": "Trace channel of the spring sweep.",
       "context": "rocks::PhysicsSpringComponent::springChannel_ Help"
@@ -7671,6 +7731,10 @@
     "f0bf6616-c885-e7ac-ccd7-c90d11efb2df": {
       "source": "Cast Cloud Shadows",
       "context": "rocks::DirectionalLightComponent::castCloudShadows_ DisplayName"
+    },
+    "f0c2eb1d-1372-7a5f-b81b-aef33e1f0cfc": {
+      "source": "Pointer Hit",
+      "context": "rocks::PointerHit DisplayName"
     },
     "f1132d6b-d9f0-9efb-28e7-1e1a20e57bbc": {
       "source": "Mip Threshold",
@@ -8187,6 +8251,10 @@
     "ff6875a1-a4f6-3a5c-5a30-afa6c7f672a6": {
       "source": "Color used to draw the shape.",
       "context": "rocks::ShapeComponent::shapeColor_ Help"
+    },
+    "ff952a2e-989e-cebf-4604-f374144b1d6b": {
+      "source": "Cancelled",
+      "context": "rocks::PointerHit::cancelled DisplayName"
     },
     "ffb048fd-9d8b-31d0-97aa-bdba789a6fce": {
       "source": "Nav Movement Component",
