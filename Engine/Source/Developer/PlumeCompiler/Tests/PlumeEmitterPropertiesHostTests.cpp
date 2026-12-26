@@ -92,6 +92,15 @@ PlumeTypeId PortTypeId() noexcept {
     return found.Value();
 }
 
+// 시스템 그래프의 포트 Input 노드 하나다(이름 → 노드).
+struct SystemPortNode {
+    StringView input;
+    Guid node;
+};
+
+// 시스템 그래프 포트 Input 이름 수 상한이다(읽기 넷 — ReadPorts).
+constexpr usize MaxSystemPorts = ReadCount;
+
 // 이미터 셋과 시스템 그래프다. 시스템 갱신은 EmitterRef 앞에서 A·B·C·없는 이름을 읽고, A 이미터
 // 갱신은 Self 포트로 SetFixedBounds(User.Execute·User.Valid·User.Min·User.Max)를 부른다.
 struct PropertiesScene {
@@ -139,8 +148,23 @@ struct PropertiesScene {
         front = RuntimeFront{set, "Dest"};
     }
 
+    // 시스템 갱신의 input 이름 포트 Input 노드다. 이름마다 하나만 만든다: Input 노드마다 근원이
+    // 따로라(PUD251 — 둘째부터 이름 끝에 #2) 같은 이름을 다시 만들면 근원이 늘고 이름이 바뀐다.
+    Guid SystemPort(StringView input) noexcept {
+        for (usize index = 0; index < systemPortCount; ++index) {
+            if (systemPorts[index].input == input) {
+                return systemPorts[index].node;
+            }
+        }
+
+        Need(systemPortCount < MaxSystemPorts, "too many system port inputs");
+        const Guid node = PortInput(doc, input, PortType);
+        systemPorts[systemPortCount++] = SystemPortNode{input, node};
+        return node;
+    }
+
     void ReadLocalSpace(StringView input, StringView target) noexcept {
-        const Guid port = PortInput(doc, input, PortType);
+        const Guid port = SystemPort(input);
         Read(doc, updateFront, port, "GetLocalSpace", {{target, "bool"}}, {"IsLocalSpace"});
     }
 
@@ -158,7 +182,7 @@ struct PropertiesScene {
     // function(GetBounds·GetFixedBounds) → System.{prefix}Valid·Min·Max.
     void ReadBounds(StringView input, StringView function, StringView valid, StringView minimum,
                     StringView maximum) noexcept {
-        const Guid port = PortInput(doc, input, PortType);
+        const Guid port = SystemPort(input);
         Read(doc, updateFront, port, function,
              {{valid, "bool"}, {minimum, "vec3"}, {maximum, "vec3"}},
              {"Valid", "Local Min", "Local Max"});
@@ -188,7 +212,7 @@ struct PropertiesScene {
 
     // 시스템 갱신: get{User.*} → input 포트의 SetFixedBounds(exec)(Other 결합 — 꺼진 C 칸 쓰기).
     void WriteOtherBounds(StringView input) noexcept {
-        const Guid port = PortInput(doc, input, PortType);
+        const Guid port = SystemPort(input);
         const Guid get = doc.MapGet({{"User.Execute", "bool"},
                                      {"User.Valid", "bool"},
                                      {"User.Min", "vec3"},
@@ -259,6 +283,8 @@ struct PropertiesScene {
     RuntimeFront spawnFront;
     RuntimeFront updateFront;
     bool selfWritten = false;
+    SystemPortNode systemPorts[MaxSystemPorts];
+    usize systemPortCount = 0;
 };
 
 // 시험 Registry의 포트 객체 하나와 그 실행 객체다(객체는 Registry가 가진다 — 끝에 지운다).
