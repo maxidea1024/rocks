@@ -1067,7 +1067,8 @@ constexpr StringView ParticleResultNodes[] = {
     "Material.ParticleRandom",    "Material.ParticleRelativeTime",   "Material.ParticleSize",
     "Material.ParticleSpeed"};
 
-// 입자 머티리얼의 판이다. 투명은 불투명도, 마스크는 마스크 핀에 구형 불투명도를 잇는다.
+// 입자 머티리얼의 판이다. 투명은 불투명도에 구형 불투명도를 잇는다. 마스크는 장면 깊이를 읽을 수
+// 없어(UE도 같다) 마스크 핀에 ParticleRandom을 잇는다.
 struct ParticleRecipeState {
     bool vertex = false;
     BlendMode blendMode = BlendMode::Translucent;
@@ -1146,11 +1147,14 @@ bool BuildParticle(GraphFixture& fixture, StringView code, Guid& sink, bool& has
     if (!vertex) {
         (void)outputs.Add(fixture, fixture.Add("Material.ParticleMacroUv"), "Result",
                           MaterialPinType::Numeric);
-        const Guid sphere = fixture.Add("Material.SphericalParticleOpacity");
-        (void)outputs.Add(fixture, sphere, "Result", MaterialPinType::Numeric);
-        fixture.Connect(sphere, "Result", OutputNodeId,
-                        recipe.blendMode == BlendMode::Masked ? StringView("OpacityMask")
-                                                              : StringView("Opacity"));
+        if (recipe.blendMode == BlendMode::Masked) {
+            fixture.Connect(fixture.Add("Material.ParticleRandom"), "Result", OutputNodeId,
+                            "OpacityMask");
+        } else {
+            const Guid sphere = fixture.Add("Material.SphericalParticleOpacity");
+            (void)outputs.Add(fixture, sphere, "Result", MaterialPinType::Numeric);
+            fixture.Connect(sphere, "Result", OutputNodeId, "Opacity");
+        }
     }
 
     sink = outputs.Connect(fixture, code, vertex);
@@ -1824,7 +1828,8 @@ TEST(MaterialParticleSupply_Compile) {
         CHECK(
             pixelText.Contains("MaterialContextParticleMacroUv(", StringComparison::CaseSensitive));
         CHECK(pixelText.Contains("MaterialContextSphericalParticleOpacity(",
-                                 StringComparison::CaseSensitive));
+                                 StringComparison::CaseSensitive) ==
+              (Blends[blend] == BlendMode::Translucent));
         for (StringView name :
              {StringView("MaterialContextPreviousParticlePositionAbsolute("),
               StringView("MaterialContextPreviousTransformTranslatedWorldPositionToParticle("),
@@ -1845,6 +1850,8 @@ TEST(MaterialParticleSupply_Compile) {
         const shader::ShaderTypeDesc* type;
         const shader::ShaderVertexInputType* input;
         const CorpusMaterial* material;
+        // 구형 불투명도를 부르는 머티리얼(투명의 픽셀 판)인가다.
+        bool sphere;
     };
 
     Allocator& allocator = shader_source_test::TestAllocator();
@@ -1886,7 +1893,9 @@ TEST(MaterialParticleSupply_Compile) {
                         job.vertexInputSource = input->sourcePath;
                         job.materialSource = material.supplied.View();
                         REQUIRE(jobs.TryPushBack(job));
-                        REQUIRE(infos.TryPushBack(ParticleJob{type, input, &material}));
+                        const bool sphere =
+                            pass.blendMode == BlendMode::Translucent && !material.vertex;
+                        REQUIRE(infos.TryPushBack(ParticleJob{type, input, &material, sphere}));
                     }
                 }
             }
@@ -1930,12 +1939,11 @@ TEST(MaterialParticleSupply_Compile) {
 
             CHECK(result.status == shader::ShaderCompileStatus::Success);
             ++compiled;
-            // 픽셀 판만 구형 불투명도를 부른다. 정의가 아닌 호출이 있는지로 가린다.
+            // 투명의 픽셀 판만 구형 불투명도를 부른다. 정의가 아닌 호출이 있는지로 가린다.
             const StringView text = result.preprocessed.text.View();
             const bool mesh = info.input->id == render::StaticMeshVertexInputName.hash;
-            const bool pixel = !info.material->vertex;
-            CHECK((CountText(text, ObjectSphereFunction) > 1) == (mesh && pixel));
-            CHECK((CountText(text, ParticleSphereFunction) > 1) == (!mesh && pixel));
+            CHECK((CountText(text, ObjectSphereFunction) > 1) == (mesh && info.sphere));
+            CHECK((CountText(text, ParticleSphereFunction) > 1) == (!mesh && info.sphere));
         }
 
         // 한 형식 안에서 일부만 만들 수 없으면 원문 문제다.
