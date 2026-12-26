@@ -1,0 +1,130 @@
+# 4. ProceduralMeshComponent
+
+[목차](README.ko.md)
+
+## 4.1 데이터와 함수(DM3)
+
+`ProceduralMeshComponent : MeshComponent`다. `sections_`(구간 배열)와 `collisionConvexes_`(볼록 충돌 배열, 원소는 점 배열을 가진 구조체)를 저장한다.
+
+| 함수 | 내용 |
+|---|---|
+| `CreateMeshSection(index, streams, indices, collision)` | 구간을 만들거나 바꾼다. 배열이 짧으면 빈 구간으로 늘린다 |
+| `UpdateMeshSection(index, streams)` | 정점만 바꾼다. 삼각형은 그대로다 |
+| `ClearMeshSection(index)`, `ClearAllMeshSections()` | 구간을 비운다(번호는 그대로), 모두 지운다 |
+| `SetMeshSectionVisible(index, visible)`, `IsMeshSectionVisible(index)` | 그리기만 끈다. 충돌은 그대로다(UE와 같다) |
+| `NumSections()`, `MeshSection(index)`, `SetMeshSection(index, section)` | 구간 읽기와 통째로 넣기 |
+| `AddCollisionConvexMesh(points)`, `ClearCollisionConvexMeshes()`, `SetCollisionConvexMeshes(list)` | 볼록 충돌 |
+| `useComplexAsSimpleCollision`(기본 참) | 삼각형을 단순 충돌로도 쓴다. 이 컴포넌트를 물리로 움직이려면 끄고 볼록 충돌을 넣는다 |
+| `useAsyncCooking`(기본 거짓) | 4.6절. DM6에서 더한다 |
+
+규칙:
+
+- `index`가 음수이거나 `MaxMaterialSlots` 이상이면 `InvalidArgument`다. 갱신·비우기·보이기는 없는 번호면 `NotFound`다(UE는 조용히 넘어간다). 묻는 함수는 없는 번호에 거짓이나 null을 준다.
+- 점이 넷보다 적은 볼록은 `InvalidArgument`다(UE `AddCollisionConvexMesh`는 조용히 버리고 `SetCollisionConvexMeshes`는 그대로 넣는다).
+- 버린 삼각형이 있으면 함수마다 Warning 하나다.
+- 선형 색 입력은 스크립트 함수(4.5절)가 `Color`로 바꾼다. sRGB로 바꿀지는 인자다. UE의 기본값은 만들기가 거짓, 갱신이 참이다. 같은 색을 만들고 갱신하면 화면이 달라지므로 Rocks는 둘 다 거짓이다.
+- 모든 변경은 실패하면 앞 상태를 지킨다. 저장한 값이 바뀌면 필드 변경을 알린다.
+- 구간마다 상자를 저장하지 않는 필드로 둔다(DMD10). 등록할 때와 편집·되돌리기 뒤에 다시 센다.
+- 읽어 온 데이터는 등록할 때 검사한다. 범위 밖 번호나 3의 배수가 아닌 번호 수가 있는 구간은 Error를 남기고 그리기와 충돌에서 뺀다. 값은 지우지 않는다.
+
+## 4.2 경계와 재질
+
+- 경계(`TryLocalBounds`)는 모든 구간 상자의 합이다. 숨긴 구간도 넣는다(UE와 같다). 볼록 충돌은 넣지 않는다. 구간이 없으면 원점의 크기 0 상자다.
+- 재질 슬롯 수는 구간 수다. 슬롯 재질은 `MeshComponent`의 override뿐이다. 없으면 엔진 기본 머티리얼이다.
+- 슬롯의 물리 재질은 override 머티리얼의 값이다. 없으면 기본 물리 재질이다. 단순 충돌은 슬롯 0의 값을 쓴다(UE `GetSimplePhysicalMaterial` → `GetMaterial(0)`).
+- `MaterialFromCollisionFace(face)`는 충돌이 켜진 구간의 삼각형만 차례로 세어 구간과 머티리얼을 준다(DMD9).
+
+## 4.3 충돌
+
+`BuildBodyGeometry`는 이렇게 만든다.
+
+1. 볼록마다 `BodyShapeElement::RuntimeConvex`.
+2. 충돌이 켜진 구간의 삼각형을 이은 `DeformableTriangleMesh` 하나. 번호는 구간의 첫 정점만큼 옮기고, 두 정점을 바꿔 기하 앞면 차례로 만든다(UE `bFlipNormals`). `materialSlots`는 구간 번호다. `doubleSided`는 참이다(UE `bDoubleSidedGeometry`).
+
+원소의 역할은 정적 메시와 같다.
+
+| `useComplexAsSimpleCollision` | 볼록 | 삼각형 |
+|---|---|---|
+| 참 | 단순 질의, 동적 body에서만 | 단순·복합 질의, 동적 body에서는 단순 역할 없음 |
+| 거짓 | 단순 질의 | 복합 질의 |
+
+삼각형이 없으면 참이어도 볼록을 그대로 쓴다. UE는 참이면 볼록을 버린다. 삼각형 메시는 동적 body에서 시뮬레이션하지 않으므로, 정적 메시와 같은 규칙으로 맞춘다.
+
+갱신:
+
+- 구간을 만들거나 비우거나 볼록을 바꾸면 `UpdateBodyGeometry`를 부른다. 충돌 형상이 생기거나 없어지면 물리 상태를 만들거나 지운다. UE는 늘 body를 다시 만든다. Rocks는 형상만 바꾸므로 속도와 접촉 설정이 남는다.
+- 충돌이 켜진 구간의 위치를 갱신하면 `ReplaceDeformableVertices`로 정점만 보낸다. body가 weld된 부분이면 `UpdateBodyGeometry`다. 위치가 없는 갱신은 물리를 건드리지 않는다.
+- 정점 교체가 실패하면(그 자세에서 모든 삼각형이 넓이 0) 앞 형상을 두고 Warning을 남긴다. 이어지는 실패는 다시 성공할 때까지 알리지 않는다.
+- navmesh에 알린다(`NotifyNavigationDataChanged`). 정점 갱신도 알린다. 프레임마다 바꾸는 메시는 `canEverAffectNavigation`을 끄라고 주석에 적는다.
+- 겹침과 이벤트는 `PrimitiveComponent`의 규칙 그대로다.
+
+## 4.4 렌더(DM4)
+
+`feature/ui-next`의 `SceneMesh`(UiToolkit 53.11.7절 UH6e2)를 넓힌다. 그 가지가 engine-runtime에 들어온 뒤에 한다.
+
+**DM4a 장면 메시**
+
+- UV 채널을 1–4개로 한다. `SceneMeshVertex`는 그대로 두고, `SceneMeshDesc`에 나머지 UV를 따로 받는 `Span<const Vec2> extraUvs[3]`을 둔다. 쓰지 않는 채널은 버퍼에 넣지 않는다.
+- 삼각형이 없는 구간을 받는다. 번호가 곧 슬롯이라 빈 구간의 자리가 있어야 한다.
+- `SceneMesh::UpdateVertices(firstVertex, vertices, extraUvs)`를 더한다. 게임 스레드에서만 부른다. byte 사본을 고치고, 바뀐 구간과 판 번호(`Revision`)를 올린다. 정점 수와 삼각형은 바뀌지 않는다.
+
+**DM4b 장면 연결**
+
+- 연결은 프레임을 만들 때 메시의 판 번호를 자기 기록과 견준다. 다르면 바뀐 범위만, 놓친 판이 있으면 전체를 `RenderLane::UpdateBuffer`로 올린다. 명령은 순서대로 처리되므로 그 프레임의 그리기는 새 정점을 본다.
+- 정점이 바뀌면 경계도 바뀐다. 장면 인스턴스의 `localBounds`를 바꾸는 명령(`RenderInstanceBoundsUpdate`)을 입자 행 말고 이 메시의 행도 받게 한다.
+- 정점 이동의 velocity는 쓰지 않는다(UE와 같다). 빠르게 출렁이는 면은 시간 누적에 옅은 잔상이 생긴다. 컴포넌트의 이동은 velocity에 들어간다.
+- 구간 숨기기는 렌더 상태를 다시 만들지 않고 그 구간의 그리기만 뺀다.
+
+**DM4c 컴포넌트**
+
+- `RuntimeMesh()`가 모든 구간을 이은 `SceneMesh`를 준다. 구간을 만들거나 비우면 새로 만들고 렌더 상태를 다시 만든다. 정점 갱신은 `UpdateVertices`다.
+- 메시 사본은 처음 그릴 때 만든다. 그리지 않는 서버는 만들지 않는다.
+- Wireframe 색은 UE와 같은 선형 `(0, 0.5, 1)`이다.
+- 화면 시험(Sandbox 자체 시험): 구간 셋과 머티리얼 셋, 정점을 프레임마다 바꾼 물결, 숨긴 구간, UV1을 읽는 머티리얼, 갱신으로 화면 밖에서 안으로 들어오는 메시가 컬링되지 않는 것.
+
+## 4.5 라이브러리와 스크립트(DM5)
+
+`ProceduralMeshLibrary`는 정적 함수를 가진 클래스다. 3장의 도형 함수와 `CalculateMeshTangents`를 스크립트에 그대로 내놓고, 다음을 더한다.
+
+- `SectionFromStaticMesh(mesh, lod, section, out)`: 정적 메시 LOD의 한 구간을 꺼낸다. 쓰인 정점만 담는다. 렌더 데이터의 CPU 사본이 있어야 한다. 쿠킹된 게임에서 사본이 없으면 `NotReady`가 아니라 `Unsupported`이고, 에셋의 "CPU 접근 허용"을 켜라는 Warning을 남긴다. 이 설정이 정적 메시에 없으면 DM5에서 먼저 더한다.
+- `CopyFromStaticMeshComponent(source, lod, target, collision)`: 모든 구간, 볼록 충돌, 머티리얼을 복사한다. UE는 대상에 남은 뒤쪽 구간을 지우지 않는다. Rocks는 지운다(복사한 결과가 원본과 같아야 한다).
+- `SectionFromProceduralMesh(component, section, out)`.
+- `SliceProceduralMesh(component, planePosition, planeNormal, createOtherHalf, cap, capMaterial)`: 반쪽 컴포넌트의 handle을 돌려준다(만들지 않았으면 null).
+
+자르기의 차례:
+
+1. 월드 평면을 컴포넌트 공간으로 옮긴다. 법선은 회전을 되돌린 뒤 축척을 곱하고 단위로 만든다. 법선이 0이거나 축척에 0이 있으면 `InvalidArgument`다.
+2. 구간마다 상자로 먼저 거른다. 앞면 쪽에 통째로 있으면 그대로, 뒤쪽이면 다른 조각으로, 걸치면 `SliceSection`이다.
+3. 자른 면을 만든다: `NoCap`, `CreateNewSection`(새 구간과 `capMaterial`), `UseLastSection`(마지막 구간에 붙인다). `UseLastSection`인데 다른 조각에 구간이 하나도 없으면 새 구간을 만든다(UE는 빈 배열의 마지막 원소를 읽는다).
+4. 볼록마다 같은 평면으로 자른다.
+5. 계산이 모두 끝난 뒤에 컴포넌트를 바꾼다. 도중에 실패하면 아무것도 바뀌지 않는다.
+6. 다른 조각은 같은 Actor에 새 `ProceduralMeshComponent`로 만든다. 월드 변환, 구간과 머티리얼, 충돌 profile과 충돌 켬, `useComplexAsSimpleCollision`을 옮기고 등록한다. 조각이 비면 만들지 않는다. 부모에는 붙이지 않는다(UE와 같다). 잘린 조각을 물리로 떨어뜨리는 것이 흔한 쓰임이다.
+
+네트워크로 보내지 않는다(UE와 같다). 서버와 클라이언트가 같은 결과를 원하면 자르는 평면을 보내 각자 자른다.
+
+## 4.6 비동기 충돌(DM6)
+
+`useAsyncCooking`이고 게임 World면, 삼각형과 볼록의 쿠킹(`CookTriangleMeshShape`, `CookConvexShape`)을 작업 스레드에서 한다.
+
+- 요청마다 번호를 올린다. 끝난 결과가 가장 최근 요청의 것이면 형상을 바꾸고, 앞선 요청의 결과는 버린다. UE는 앞선 것이 먼저 끝나면 적용하고 뒤의 것을 기다린다. 그러면 오래된 모양이 잠깐 보이는 대신 끊임없이 바뀌는 메시도 충돌이 따라온다. Rocks도 그렇게 한다: 지금 적용된 것보다 새 결과면 적용한다.
+- 쿠킹이 끝날 때까지 앞 형상으로 충돌한다. 처음 만들 때는 형상이 없다.
+- `BodyShapeElement`의 `deformable`과 쿠킹 형상을 함께 받게 한다. 형식이 맞으면 복원하고, 정점을 바꾸면 쿠킹 형상을 버리고 소스로 만든다.
+- 정점 갱신(`UpdateMeshSection`)은 비동기가 아니다(UE와 같다). 쿠킹 중에 정점을 바꾸면 새 위치로 다시 요청한다.
+- 실패하면 앞 형상을 두고 Warning을 남긴다.
+- 해제된 컴포넌트의 결과는 버린다. World가 닫힐 때 남은 작업을 기다린다.
+
+## 4.7 편집기 변환(DM7)
+
+Strata의 Details에 "정적 메시로 저장" 단추를 둔다(UE `ProceduralMeshComponentDetails`). 구간을 `MeshSource`로 옮겨 정적 메시 에셋을 만든다. UV 넷, 색, 법선·접선, 구간마다 머티리얼 슬롯, 볼록 충돌을 옮긴다. 법선과 접선은 다시 계산하지 않는다. 이름과 폴더는 에셋 저장 대화 상자에서 고른다.
+
+## 4.8 시험
+
+- 구간: 만들기·바꾸기·비우기·모두 지우기 뒤의 수와 값, 배열을 넘는 번호로 만들 때 생기는 빈 구간, 없는 번호의 오류, 실패한 만들기 뒤의 앞 상태.
+- 경계: 만들기와 갱신 뒤의 월드 경계, 숨긴 구간, 빈 컴포넌트.
+- 충돌: 두 구간의 삼각형에 ray를 쏘면 맞은 재질 슬롯이 구간 번호다. 충돌이 꺼진 구간은 지나간다. 뒷면에서 쏜 ray도 맞는다. 갱신한 자리에 맞고 옛 자리는 지나간다.
+- 물리: `useComplexAsSimpleCollision`을 끄고 볼록을 넣은 컴포넌트가 바닥에 떨어진다. 참인 채로 움직이는 body는 볼록으로 부딪친다. 볼록과 삼각형이 함께 있을 때 정점을 갱신한다. 구간을 바꿔도 속도가 남는다.
+- 재질: 슬롯 재질이 면마다 다르게 나온다. 충돌이 꺼진 구간이 앞에 있어도 `MaterialFromCollisionFace`가 맞다.
+- 저장: 저장하고 읽은 World에서 같은 자리에 충돌한다. 번호가 깨진 구간은 Error를 남기고 나머지 구간은 살아 있다.
+- navmesh: 만든 메시 위에 길이 생기고, 비우면 사라진다.
+- 자르기: 두 조각의 부피와 충돌, `cap` 셋, 머티리얼, 축척과 회전이 있는 컴포넌트, 빈 조각, 도중 할당 실패 뒤에 원본이 그대로인 것.
+- 비동기: 작업을 문으로 붙잡아 끝나는 차례를 정하고, 최신 결과가 남는 것·해제 뒤에 버리는 것·앞 형상으로 충돌하는 것을 본다.

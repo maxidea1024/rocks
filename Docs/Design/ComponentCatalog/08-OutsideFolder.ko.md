@@ -181,7 +181,7 @@
 | CR34 | 절차 오디오 source: 게임 코드가 PCM을 생성해 voice로 넣는 경로(`SoundGenerator`) — `USynthComponent` 대체 | 설계(AU10 단계) | AU 9.1절 "`USynthComponent`(procedural은 `SoundGenerator` source 입력으로 — AU10)" | AU |
 | CR35 | 지형·식생: heightfield·tile LOD·지형 머티리얼 layer·지형 충돌(Jolt heightfield)·spline, 식생 인스턴스·grass 자동 배치·절차 배치·바람 | 없음 | EIP 21절 "terrain heightfield/tile LOD, foliage instancing·wind … P2" | 지형: [지형](../Terrain/README.ko.md)(TN0 스펙), 식생: 문서 없음 |
 | CR36 | HLOD 생성·쿠킹(World Partition, CR22), 텍스처 스트리밍 빌드 데이터 | 없음 | — | EIP 10.2절, TextureStreaming |
-| CR37 | 동적 메시 자료 구조(UE `FDynamicMesh3`)와 실행 중 메시 갱신 렌더 경로(동적 인스턴스 종류) | 없음 | — | 메시 문서(MA)·RN 4.2절 인스턴스 종류 |
+| CR37 | 동적 메시 자료 구조(UE `FDynamicMesh3`)와 실행 중 메시 갱신 렌더 경로(동적 인스턴스 종류) | 없음 | — | 메시 문서(MA)·RN 4.2절 인스턴스 종류. 상세 설계는 [동적 메시](../DynamicMesh/README.ko.md) |
 | CR38 | VFX 시스템(System·Emitter·Module, CPU → GPU 시뮬레이션) | [Plume](../Plume/README.ko.md) 스펙(UE Niagara 대응) | EIP 21절 | [Plume](../Plume/README.ko.md) |
 | CR39 | AI 컨트롤러: AI 판단 컴포넌트(brain·path following·perception)를 소유하고 Pawn을 조종하는 Controller(UE `AAIController`) | ER [39장](../EngineRuntime/39-AiController.ko.md) 설계(CR39a–d — 경로 추종·brain 기반 포함, perception은 CR31), CR39a 구현 | ER 3절 `Gameplay` 행(Controller·Pawn, S10–S12). CR26은 PlayerController·LocalPlayer만 다룬다 | ER 1절 S12, EIP 19·20.4절 |
 

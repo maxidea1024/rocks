@@ -1,0 +1,69 @@
+# 1. 범위·모듈·단계·결정
+
+[목차](README.ko.md)
+
+## 1.1 범위
+
+한다:
+
+- UE `UProceduralMeshComponent`의 공개 기능 전부와 `UKismetProceduralMeshLibrary`의 함수 전부.
+- 실행 중 바뀌는 정점을 프레임마다 GPU로 보내는 길(DM4). 케이블(CM28)도 이 길을 쓴다.
+- UE `FDynamicMesh3`에 해당하는 편집용 메시와 `UDynamicMeshComponent`(DM8·DM9).
+
+하지 않는다:
+
+- Geometry Script 플러그인의 연산 묶음(불리언, 다시 나누기 등). DM8의 메시 위에 따로 올린다.
+- 스킨 메시의 실행 중 편집.
+
+## 1.2 모듈
+
+| 모듈 | 내용 | 의존 |
+|---|---|---|
+| `ProceduralMesh`(`Engine/Source/Runtime/ProceduralMesh`) | 구간 구조체, 계산 함수, `ProceduralMeshComponent`, 라이브러리 | 공개: `World`, `WorldIntegration`. 비공개: `Physics`(DM6 — 충돌 쿠킹 함수) |
+| `Physics`(있음) | 실행 중 만든 볼록 원소(DM1) | |
+| `WorldIntegration`·`Renderer`(있음) | 장면 메시의 정점 갱신(DM4) | |
+
+UE도 플러그인 하나로 나눴다. 쓰지 않는 게임은 이 모듈을 빼면 된다.
+
+## 1.3 이름 대응
+
+| UE | Rocks |
+|---|---|
+| `UProceduralMeshComponent` | `ProceduralMeshComponent` |
+| `FProcMeshTangent` | `ProceduralMeshTangent` |
+| `FProcMeshVertex` | `ProceduralMeshVertex` |
+| `FProcMeshSection` | `ProceduralMeshSection` |
+| `UKismetProceduralMeshLibrary` | 계산 함수는 이름공간 함수(3장), 컴포넌트를 받는 함수와 스크립트용 정적 함수는 `ProceduralMeshLibrary` |
+| `EProcMeshSliceCapOption` | `ProceduralMeshCapOption` |
+| `FDynamicMesh3`, `UDynamicMesh`, `UDynamicMeshComponent` | DM8에서 정한다 |
+
+## 1.4 단계
+
+| 단계 | 내용 | 선행 | 상태 |
+|---|---|---|---|
+| DM1 | 물리: 실행 중 만든 볼록 원소를 모든 구성에서 만들기, 다른 원소와 함께 있는 삼각형 메시의 정점 교체 | — | 설계 |
+| DM2 | 모듈, 구간 구조체, 계산 함수(상자·격자·접선·자르기·자른 면·볼록 자르기) | — | 설계 |
+| DM3 | `ProceduralMeshComponent`의 데이터·경계·충돌·재질·저장 | DM1, DM2 | 설계 |
+| DM4 | 렌더: DM4a `SceneMesh`의 UV 넷·빈 구간·정점 갱신, DM4b 장면 연결과 경계 갱신, DM4c 컴포넌트 연결과 화면 시험 | DM3, UH6e(UI 세션의 push) | 설계 |
+| DM5 | 라이브러리: 정적 메시에서 구간 꺼내기·복사, 컴포넌트 자르기, 스크립트 함수 | DM3 | 설계 |
+| DM6 | 비동기 충돌 쿠킹(`useAsyncCooking`) | DM3 | 설계 |
+| DM7 | 편집기: 정적 메시 에셋으로 바꾸기 | DM5 | 설계 |
+| DM8 | 편집할 수 있는 메시(UE `FDynamicMesh3`) | — | 설계 전 |
+| DM9 | `DynamicMeshComponent` | DM4, DM8 | 설계 전 |
+
+DM5·DM6은 DM4를 기다리지 않는다. DM4가 막혀 있는 동안 DM3의 컴포넌트는 충돌과 데이터만 있고 화면에 나오지 않는다. 이때 컴포넌트를 등록하면 "아직 그리지 않는다"는 Warning을 World마다 한 번 남기고, 컴포넌트 도입 목록에서도 CM20을 구현으로 적지 않는다.
+
+## 1.5 결정
+
+| 번호 | 결정 | 이유 |
+|---|---|---|
+| DMD1 | 정점 위치는 단정밀도(`Vec3`)로 저장한다 | 컴포넌트 공간 값이라 범위가 좁다. UE는 배정밀도로 들고 있다가 렌더와 물리에 단정밀도로 넘긴다 |
+| DMD2 | 길이가 맞지 않는 배열, 범위 밖 정점 번호, 3의 배수가 아닌 번호 수는 `InvalidArgument`로 거부한다. 비어 있는 선택 배열은 기본값이다 | UE는 길이가 다르면 조용히 기본값을 쓰고 번호를 마지막 정점으로 자른다. 잘못된 입력이 화면에서야 드러난다 |
+| DMD3 | 같은 정점을 두 번 쓰는 삼각형은 버리고 Warning 하나에 개수를 적는다 | UE와 같다 |
+| DMD4 | 계산 함수는 컴포넌트와 떨어진 자유 함수다. 입력은 `Span`, 출력은 `Array`나 구간이다 | World 없이 시험하고 작업 스레드에서 부를 수 있다 |
+| DMD5 | 볼록 충돌은 평면이 아니라 점으로 자른다: 남는 쪽 점과, 남는 점–빠지는 점 선분이 평면과 만나는 점들의 볼록 껍질이 곧 자른 볼록체다 | UE는 껍질의 평면들을 구해 다시 껍질을 만든다. 점만으로도 같은 볼록체가 나오고 평면 계산의 오차가 없다 |
+| DMD6 | 자른 면은 겹친 다각형을 구멍으로 본다(짝홀 규칙). 관을 자르면 고리가 나온다 | UE는 다각형마다 따로 채워 관의 속까지 막는다 |
+| DMD7 | 자른 모서리의 새 정점은 늘 남는 쪽에서 빠지는 쪽으로 보간한다 | 이웃한 두 삼각형이 비트까지 같은 점을 만든다. 자른 면의 선을 이을 때 오차로 끊기지 않는다 |
+| DMD8 | 자르기는 UV 넷을 모두 보간한다 | UE는 UV0만 보간하고 나머지는 0이 된다 |
+| DMD9 | 면 번호에서 구간을 찾을 때 충돌이 켜진 구간만 센다 | UE는 모든 구간을 세어, 충돌이 꺼진 구간이 앞에 있으면 다른 구간의 재질을 준다 |
+| DMD10 | 구간 경계 상자는 저장하지 않고 정점에서 다시 센다 | 저장한 값과 정점이 어긋날 수 없다 |

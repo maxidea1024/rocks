@@ -1,0 +1,28 @@
+# Rocks 동적 메시 상세 설계
+
+기준일: 2026-12-26, 개정 1. 상태: 설계.
+
+이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/08-OutsideFolder.ko.md) 선행 CR37(동적 메시 자료 구조와 실행 중 메시 갱신)과 묶음 CM20의 상세 설계다. 실행 중에 정점과 삼각형을 만들어 그리고 충돌시키는 컴포넌트 둘을 다룬다.
+
+- `ProceduralMeshComponent`: 게임 코드가 정점 배열을 넣으면 그대로 그리고 충돌시킨다. 예: 갱도를 파면 벽 메시를 다시 만들어 넣는다. 통나무를 칼로 자르면 메시가 둘로 나뉘고 자른 면이 생긴다.
+- `DynamicMeshComponent`: 삼각형의 이웃 관계를 아는 메시를 가진다. 삼각형 하나를 나누거나 모서리를 뒤집는 편집을 메시 전체를 다시 만들지 않고 한다.
+
+근거 문서:
+
+- [전체 구현 계획](../EngineImplementationPlan.ko.md)의 메시·컴포넌트 단계, [컴포넌트 도입](../ComponentCatalog/09-Plugins.ko.md) 9.3절(`ProceduralMeshComponent`)·9.7절(CM20, CM28).
+- [UI 툴킷](../UiToolkit/53-Ut6Completion/README.ko.md) 53.11.7절(UH6e — 장면 메시 `SceneMesh`, `MeshComponent::RuntimeMesh`). 렌더 단계 DM4는 이 위에 선다.
+- [물리 모듈](../PhysicsModule/README.ko.md) 7.1.27절(볼록 원소)·7.1.29절(삼각형 메시)·9.9.1절(정점이 바뀌는 삼각형 메시).
+- UE 5.8 원본(로컬 클론). 경로 약어: `PMC/` = `Engine/Plugins/Runtime/ProceduralMeshComponent/Source/ProceduralMeshComponent/`, `GF/` = `Engine/Source/Runtime/GeometryFramework/`, `GC/` = `Engine/Source/Runtime/GeometryCore/`, `GT/` = `Engine/Source/Runtime/Engine/Private/GeomTools.cpp`.
+
+| 장 | 내용 |
+|---|---|
+| [1. 범위·모듈·단계·결정](01-ScopeStages.ko.md) | 범위, 모듈, 이름 대응, 단계 DM1–DM9, 결정 DMD1– |
+| [2. 물리](02-Physics.ko.md) | DM1 — 실행 중 만든 볼록 원소, 정점 교체 조건, 시험 |
+| [3. 구간 값과 계산 함수](03-SectionMath.ko.md) | DM2 — 정점·구간 구조체, 상자·격자·접선, 자르기와 자른 면, 시험 |
+| [4. ProceduralMeshComponent](04-ProceduralMeshComponent.ko.md) | DM3–DM7 — 데이터와 충돌, 렌더, 라이브러리, 비동기 충돌, 편집기 변환, 시험 |
+
+DM8·DM9(편집할 수 있는 메시와 `DynamicMeshComponent`)의 장은 그 단계에 들어갈 때 쓴다.
+
+## 개정 이력
+
+- 개정 1(2026-12-26): 첫 설계(1–4장, DM1–DM7 세부).
