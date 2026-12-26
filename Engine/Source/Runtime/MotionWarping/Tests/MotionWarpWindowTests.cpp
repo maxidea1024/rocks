@@ -94,35 +94,58 @@ TEST(MotionWarp_SectionsLeaveAndReenterWindows) {
     CHECK(scene.events.IsDone());
 }
 
+// 움직임을 쓰지 않은 진행이 같은 범위를 지나면 WarpRootMotion과 같은 까닭으로 끝난다.
 TEST(MotionWarp_SettlingEndsWindowsWithoutMotion) {
     SystemAllocator allocator;
     const MotionWarpEventSettings settings = MoveSettings(allocator);
     struct Case {
-        bool isPlaying;
-        float position;
+        AnimationCompositionRange ranges[2];
         bool ends;
         MotionWarpWindowEnd reason;
     };
-    const Case cases[] = {{true, 0.5f, false, MotionWarpWindowEnd::Left},
-                          {true, 0.6f, true, MotionWarpWindowEnd::Reached},
-                          {true, 0.1f, true, MotionWarpWindowEnd::Left},
-                          {false, 0.5f, true, MotionWarpWindowEnd::Interrupted},
-                          {false, 0.7f, true, MotionWarpWindowEnd::Interrupted}};
+    const Case cases[] = {
+        {{Range(0.4f, 0.5f), Range(0.3f, 0.5f)}, false, MotionWarpWindowEnd::Left},
+        {{Range(0.4f, 0.45f), Range(0.45f, 0.6f)}, true, MotionWarpWindowEnd::Reached},
+        // 끝을 지난 뒤 다른 섹션으로 갔다.
+        {{Range(0.4f, 0.7f), Range(0.0f, 0.1f)}, true, MotionWarpWindowEnd::Reached},
+        // 끝에 닿지 않고 뒤의 섹션으로 갔다.
+        {{Range(0.4f, 0.5f), Range(0.8f, 0.9f)}, true, MotionWarpWindowEnd::Left},
+        {{Range(0.4f, 0.3f), Range(0.3f, 0.1f)}, true, MotionWarpWindowEnd::Left}};
     for (const Case& entry : cases) {
-        Scene scene;
-        AddWalk(scene.animation);
-        scene.AddWindow(0.2f, 0.6f, settings, Vec3d(200.0, 0.0, 0.0));
-        scene.AddWindow(0.8f, 0.9f, settings, Vec3d(200.0, 0.0, 0.0));
-        (void)scene.Play(0.0f, 0.4f);
-        CHECK(scene.events.Began(0));
-        SettleMotionWarpWindows(scene.Steps(), entry.isPlaying, entry.position, scene.events);
-        CHECK(!entry.ends || scene.events.Ended(0, entry.reason));
-        CHECK(scene.events.IsDone());
-        CHECK((scene.Steps()[0].state.phase == MotionWarpWindowPhase::Waiting) == entry.ends);
+        Scene settled;
+        Scene played;
+        for (Scene* scene : {&settled, &played}) {
+            AddWalk(scene->animation);
+            scene->AddWindow(0.2f, 0.6f, settings, Vec3d(200.0, 0.0, 0.0));
+            (void)scene->Play(0.0f, 0.4f);
+            CHECK(scene->events.Began(0));
+        }
+
+        const Span<const AnimationCompositionRange> ranges(entry.ranges);
+        SettleMotionWarpWindows(settled.Steps(), ranges, settled.events);
+        (void)played.PlayRanges(ranges);
+        for (Scene* scene : {&settled, &played}) {
+            CHECK(!entry.ends || scene->events.Ended(0, entry.reason));
+            CHECK(scene->events.IsDone());
+            const MotionWarpWindowPhase phase = scene->Steps()[0].state.phase;
+            CHECK((phase == MotionWarpWindowPhase::Waiting) == entry.ends);
+        }
+
         // 이미 끝난 것은 다시 알리지 않는다.
-        SettleMotionWarpWindows(scene.Steps(), true, 0.5f, scene.events);
-        CHECK(scene.events.IsDone());
+        InterruptMotionWarpWindows(settled.Steps(), settled.events);
+        CHECK(entry.ends || settled.events.Ended(0, MotionWarpWindowEnd::Interrupted));
+        InterruptMotionWarpWindows(settled.Steps(), settled.events);
+        CHECK(settled.events.IsDone());
     }
+
+    // 지나지 않던 구간을 시작하지 않는다.
+    Scene waiting;
+    AddWalk(waiting.animation);
+    waiting.AddWindow(0.2f, 0.6f, settings, Vec3d(200.0, 0.0, 0.0));
+    const AnimationCompositionRange range = Range(0.0f, 0.4f);
+    SettleMotionWarpWindows(waiting.Steps(), Span<const AnimationCompositionRange>(&range, 1),
+                            waiting.events);
+    CHECK(waiting.events.IsDone());
 }
 
 TEST(MotionWarp_DisabledWindowsStayOffUntilTheyEnd) {
@@ -151,7 +174,7 @@ TEST(MotionWarp_DisabledWindowsStayOffUntilTheyEnd) {
 
     DisableMotionWarpWindow(scene.Steps(), 0, scene.events);
     CHECK(scene.events.Ended(0, MotionWarpWindowEnd::Disabled));
-    SettleMotionWarpWindows(scene.Steps(), false, 0.3f, scene.events);
+    InterruptMotionWarpWindows(scene.Steps(), scene.events);
     CHECK(scene.events.IsDone() && step.state.phase == MotionWarpWindowPhase::Waiting);
 }
 
@@ -182,6 +205,24 @@ TEST(MotionWarp_TargetsComeGoAndPause) {
     (void)scene.Play(0.75f, 1.0f);
     CHECK(Distance(scene.ActorLocation(), Vec3d(300.0, 0.0, 0.0)) < 1.0e-2);
     CHECK(scene.events.Ended(0, MotionWarpWindowEnd::Reached) && scene.events.IsDone());
+
+    // 멈춘 구간은 맞추는 성분만 멈춘다.
+    for (const bool movesOnly : {true, false}) {
+        MotionWarpEventSettings part(allocator);
+        part.warpTranslation = movesOnly;
+        part.warpRotation = !movesOnly;
+        Scene held;
+        held.animation.Add(0.0f, Vec3d());
+        held.animation.Add(1.0f, Vec3d(100.0, 0.0, 0.0), Rotator<double>(0.0, 40.0, 0.0));
+        MotionWarpStep& hold = held.AddWindow(0.0f, 1.0f, part, Vec3d(300.0, 0.0, 0.0), Yaw(80.0));
+        hold.target.mode = MotionWarpTargetMode::Hold;
+        (void)held.Play(0.0f, 0.5f);
+        CHECK(DegreesBetween(held.ActorRotation(), Yaw(movesOnly ? 20.0 : 0.0)) < 0.02);
+        CHECK(math::Abs(X(held) - (movesOnly ? 0.0 : 50.0)) < 1.0e-2);
+        // 역재생은 멈춘 구간에서도 애니메이션 그대로다.
+        (void)held.Play(0.5f, 0.0f);
+        CHECK(DegreesBetween(held.ActorRotation(), Yaw(movesOnly ? 0.0 : -20.0)) < 0.02);
+    }
 
     // 목표가 한 번에 옮겨지면 다시 시작하고, 조금씩 움직이거나 따라가는 목표면 이어 간다.
     for (const bool follows : {false, true}) {
@@ -219,6 +260,23 @@ TEST(MotionWarp_OverlappingWindowsUseTheAnimatedMotion) {
     CHECK(DegreesBetween(scene.ActorRotation(), Yaw(70.0)) < 0.02);
 }
 
+// 구간 안의 섹션을 한 진행에 여러 번 돌아도 한 번 시작한 구간이고, 끝까지 가면 닿는다.
+TEST(MotionWarp_LoopingInsideAWindowKeepsGoing) {
+    SystemAllocator allocator;
+    const MotionWarpEventSettings settings = MoveSettings(allocator);
+    Scene scene;
+    AddWalk(scene.animation);
+    MotionWarpStep& step = scene.AddWindow(0.2f, 0.8f, settings, Vec3d(400.0, 0.0, 0.0));
+    const AnimationCompositionRange loop[] = {Range(0.25f, 0.6f), Range(0.3f, 0.6f),
+                                              Range(0.3f, 0.6f), Range(0.3f, 0.5f)};
+    (void)scene.PlayRanges(Span<const AnimationCompositionRange>(loop));
+    CHECK(scene.events.Began(0) && scene.events.IsDone() && step.state.startedAt == 0.25f);
+    CHECK(X(scene) < 400.0);
+    (void)scene.Play(0.5f, 0.8f);
+    CHECK(math::Abs(X(scene) - 400.0) < 1.0e-2);
+    CHECK(scene.events.Ended(0, MotionWarpWindowEnd::Reached) && scene.events.IsDone());
+}
+
 TEST(MotionWarp_ScalesApplyWhereNothingIsWarped) {
     SystemAllocator allocator;
     const MotionWarpEventSettings move = MoveSettings(allocator);
@@ -243,6 +301,18 @@ TEST(MotionWarp_ScalesApplyWhereNothingIsWarped) {
     (void)scene.Play(0.6f, 1.0f);
     CHECK(math::Abs(X(scene) - 500.0) < 1.0e-2);
 
+    // 겹치면 앞의 결과에 곱한다. 맞춘 이동에도 뒤의 배율을 곱한다.
+    Scene twice;
+    AddWalk(twice.animation);
+    twice.AddScale(0.0f, 0.5f, scale);
+    twice.AddScale(0.0f, 0.5f, scale);
+    twice.AddWindow(0.5f, 1.0f, move, Vec3d(500.0, 0.0, 0.0));
+    twice.AddScale(0.5f, 1.0f, scale);
+    (void)twice.Play(0.0f, 0.5f);
+    CHECK(math::Abs(X(twice) - 450.0) < 1.0e-2);
+    (void)twice.Play(0.5f, 1.0f);
+    CHECK(math::Abs(X(twice) - 600.0) < 1.0e-2);
+
     // 끈 배율 구간은 곱하지 않고, 역재생에도 이동 배율은 곱한다.
     Scene off;
     AddWalk(off.animation);
@@ -257,12 +327,13 @@ TEST(MotionWarp_ScalesApplyWhereNothingIsWarped) {
     CHECK(math::Abs(X(off) - 60.0) < 1.0e-2);
 }
 
-// 구간을 지나지 않으면 애니메이션의 움직임이 비트까지 그대로다. 상태를 되감아 다시 계산하면 같은
-// 값이 나온다.
+// 구간을 지나지 않으면 애니메이션의 이동이 비트까지 그대로다. 회전은 길이를 1로 맞추는 오차만
+// 다르다. 구간을 다 지난 뒤에도 상태를 되돌리면 비트까지 같은 값이 다시 나온다.
 TEST(MotionWarp_IsExactAndRepeatable) {
     SystemAllocator allocator;
     MotionWarpEventSettings settings(allocator);
     settings.rotationType = MotionWarpRotationType::Facing;
+    settings.rotationTimeRatio = 0.7f;
     Scene scene;
     scene.animation.Add(0.0f, Vec3d());
     scene.animation.Add(0.6f, Vec3d(70.0, 12.0, 3.0), Rotator<double>(5.0, 33.0, 0.0));
@@ -278,11 +349,18 @@ TEST(MotionWarp_IsExactAndRepeatable) {
     const Transform actor = scene.actor;
     const Transform component = scene.component;
     const Transform3f first = scene.Play(0.7f, 0.85f);
-    (void)scene.Play(0.85f, 0.95f);
+    const auto playAgain = [&]() noexcept {
+        scene.actor = actor;
+        scene.component = component;
+        return scene.Play(0.7f, 0.85f);
+    };
+    (void)scene.Play(0.85f, 1.0f);
+    // 상태를 되돌리지 않으면 여기서 새로 시작한 구간이라 다르게 나눈다.
+    const Transform3f fresh = playAgain();
+    CHECK(!fresh.rotation.Equals(first.rotation, 1.0e-3f));
+    (void)scene.Play(0.85f, 1.0f);
     scene.Steps()[0].state = saved;
-    scene.actor = actor;
-    scene.component = component;
-    const Transform3f again = scene.Play(0.7f, 0.85f);
+    const Transform3f again = playAgain();
     CHECK(first.translation == again.translation && first.rotation == again.rotation);
 }
 

@@ -25,6 +25,44 @@ MotionWarpEventSettings RotationOnly(Allocator& allocator,
     return settings;
 }
 
+// UE URootMotionModifier_Warp::WarpRotation이다(RootMotionModifier.cpp:550–622). total은 구간의
+// 끝까지 남은 애니메이션 회전, target은 남은 시간에 돌아야 할 회전, seconds는 조각의 길이다.
+Quatd UeWarpRotation(MotionWarpRotationMethod method, const Quatd& delta, const Quatd& total,
+                     const Quatd& target, double seconds, double left, double rate) noexcept {
+    using Angles = Rotator<double>;
+    if (method == MotionWarpRotationMethod::Scale) {
+        const auto from = Angles::TryFromQuaternion(total);
+        const auto to = Angles::TryFromQuaternion(target);
+        auto moved = Angles::TryFromQuaternion(delta);
+        CHECK(from && to && moved);
+        const auto scale = [](double rest, double wanted) noexcept {
+            return (rest + Angles::NormalizeAxis(wanted - rest)) / rest;
+        };
+        const double limit = rate * seconds;
+        Angles scaled = moved.Value();
+        scaled.yaw =
+            math::Clamp(scaled.yaw * scale(from.Value().yaw, to.Value().yaw), -limit, limit);
+        scaled.pitch =
+            math::Clamp(scaled.pitch * scale(from.Value().pitch, to.Value().pitch), -limit, limit);
+        return scaled.ToQuaternion();
+    }
+
+    Quatd turned = Slerp(total, target, math::Clamp(seconds / left, 0.0, 1.0));
+    if (method != MotionWarpRotationMethod::Slerp) {
+        const double allowed = math::DegreesToRadians(seconds * rate);
+        const bool isConstant = method == MotionWarpRotationMethod::ConstantRate;
+        if (isConstant && AngularDistance(total, target) <= allowed) {
+            turned = target;
+        } else if (isConstant || AngularDistance(total, turned) > allowed) {
+            const Vec3d cross = Cross(total.GetAxisX(), target.GetAxisX());
+            turned =
+                Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.0, 1.0), cross.z > 0.0 ? allowed : -allowed);
+        }
+    }
+
+    return turned * total.Conjugate() * delta;
+}
+
 double YawOf(const Quatd& rotation) noexcept {
     const auto rotator = Rotator<double>::TryFromQuaternion(rotation);
     CHECK(rotator);
@@ -65,6 +103,52 @@ TEST(MotionWarp_ActorEndsAtTheTargetPose) {
     }
 }
 
+// 뜻을 다르게 하지 않은 입력에서는 네 방법 모두 UE와 같다.
+TEST(MotionWarp_RotationMatchesUe) {
+    SystemAllocator allocator;
+    RandomStream random(17);
+    uint32 compared[4] = {};
+    for (uint32 round = 0; round < 12000; ++round) {
+        const uint32 index = round % 4;
+        const auto method = static_cast<MotionWarpRotationMethod>(index);
+        // 속도를 제한하는 두 방법은 애니메이션이 돌지 않고 수평으로만 돌 때 같다.
+        const bool isLimited = method == MotionWarpRotationMethod::ClampedSlerp ||
+                               method == MotionWarpRotationMethod::ConstantRate;
+        const double turn = isLimited ? 0.0 : 1.0;
+        const Rotator<double> half(turn * Between(random, -40.0, 40.0),
+                                   turn * Between(random, -80.0, 80.0), 0.0);
+        const Rotator<double> total(turn * Between(random, -40.0, 40.0),
+                                    turn * Between(random, -80.0, 80.0), 0.0);
+        const Rotator<double> wanted(turn * Between(random, -40.0, 40.0),
+                                     Between(random, -170.0, 170.0), 0.0);
+        const auto isShare = [](double part, double whole) noexcept {
+            return math::Abs(whole) > 1.0 && part / whole > 0.0 && part / whole < 1.0;
+        };
+        if (method == MotionWarpRotationMethod::Scale &&
+            !(isShare(half.yaw, total.yaw) && isShare(half.pitch, total.pitch))) {
+            continue;
+        }
+
+        Scene scene;
+        scene.animation.Add(0.0f, Vec3d());
+        scene.animation.Add(0.4f, Vec3d(), half);
+        scene.animation.Add(1.0f, Vec3d(), total);
+        MotionWarpEventSettings settings = RotationOnly(allocator, method);
+        settings.maxRotationRate = static_cast<float>(Between(random, 10.0, 300.0));
+        scene.AddWindow(0.0f, 1.0f, settings, Vec3d(), wanted.ToQuaternion());
+        const Quatd warped(scene.Play(0.0f, 0.4f).rotation);
+        const Quatd expected =
+            UeWarpRotation(method, half.ToQuaternion(), total.ToQuaternion(), wanted.ToQuaternion(),
+                           double{0.4f}, 1.0, double{settings.maxRotationRate});
+        CHECK(DegreesBetween(warped, expected) < 1.0e-3);
+        ++compared[index];
+    }
+
+    for (const uint32 count : compared) {
+        CHECK(count > 100);
+    }
+}
+
 TEST(MotionWarp_SlerpSpreadsTheTurnEvenly) {
     SystemAllocator allocator;
     MotionWarpEventSettings settings = RotationOnly(allocator, MotionWarpRotationMethod::Slerp);
@@ -102,6 +186,51 @@ TEST(MotionWarp_SlerpSpreadsTheTurnEvenly) {
     CHECK(math::Abs(YawOf(late.ActorRotation()) - 40.0) < 1.0e-2);
     late.PlayInFrames(0.7f, 0.8f, 3);
     CHECK(math::Abs(YawOf(late.ActorRotation()) - 80.0) < 1.0e-2);
+}
+
+// 회전을 마친 뒤에 목표의 방향만 바뀌면 남은 구간에서 다시 나눈다. 한 프레임에 돌지 않는다.
+TEST(MotionWarp_TargetTurnRestartsTheWarp) {
+    SystemAllocator allocator;
+    MotionWarpEventSettings settings = RotationOnly(allocator, MotionWarpRotationMethod::Slerp);
+    settings.rotationTimeRatio = 0.5f;
+    for (const bool follows : {false, true}) {
+        Scene scene;
+        scene.animation.Add(0.0f, Vec3d());
+        MotionWarpStep& step = scene.AddWindow(0.0f, 1.0f, settings, Vec3d(), Yaw(20.0));
+        step.target.follows = follows;
+        scene.PlayInFrames(0.0f, 0.6f, 6);
+        CHECK(math::Abs(YawOf(scene.ActorRotation()) - 20.0) < 1.0e-2);
+        // 조금 도는 것은 다시 시작할 만큼이 아니다.
+        step.target.rotation = Yaw(20.9);
+        (void)scene.Play(0.6f, 0.7f);
+        CHECK(step.state.startedAt == 0.0f);
+        CHECK(math::Abs(YawOf(scene.ActorRotation()) - 20.9) < 1.0e-2);
+        step.target.rotation = Yaw(80.9);
+        (void)scene.Play(0.7f, 0.775f);
+        // 따라가는 목표는 늘 곧바로 향한다.
+        const double expected = follows ? 80.9 : 50.9;
+        CHECK(math::Abs(YawOf(scene.ActorRotation()) - expected) < 1.0e-2);
+        (void)scene.Play(0.775f, 1.0f);
+        CHECK(math::Abs(YawOf(scene.ActorRotation()) - 80.9) < 1.0e-2);
+    }
+}
+
+// 정반대를 보는 목표에도 어느 한쪽으로 고르게 돌아 닿는다.
+TEST(MotionWarp_OppositeTargetsAreReached) {
+    SystemAllocator allocator;
+    for (const MotionWarpRotationMethod method :
+         {MotionWarpRotationMethod::Slerp, MotionWarpRotationMethod::ClampedSlerp,
+          MotionWarpRotationMethod::ConstantRate}) {
+        MotionWarpEventSettings settings = RotationOnly(allocator, method);
+        settings.maxRotationRate = 181.0f;
+        Scene scene;
+        scene.animation.Add(0.0f, Vec3d());
+        scene.AddWindow(0.0f, 1.0f, settings, Vec3d(), Yaw(180.0));
+        scene.PlayInFrames(0.0f, 0.5f, 5);
+        CHECK(math::Abs(DegreesBetween(scene.ActorRotation(), Yaw(180.0)) - 90.0) < 1.0);
+        scene.PlayInFrames(0.5f, 1.0f, 5);
+        CHECK(DegreesBetween(scene.ActorRotation(), Yaw(180.0)) < 0.02);
+    }
 }
 
 // 회전을 마치는 자리에서 나누므로, 한 프레임에 지나가도 그 뒤의 이동은 마친 방향으로 간다.
@@ -186,6 +315,40 @@ TEST(MotionWarp_ScaleMultipliesTheAnimatedTurn) {
     limited.AddWindow(0.0f, 1.0f, settings, Vec3d(), Yaw(-90.0));
     limited.PlayInFrames(0.0f, 1.0f, 4);
     CHECK(math::Abs(YawOf(limited.ActorRotation()) + 45.0) < 1.0e-2);
+}
+
+// 돌았다가 거의 돌아오는 애니메이션에서도 남은 차이보다 크게 벗어나지 않는다.
+TEST(MotionWarp_ScaleStaysNearWhenTheTurnComesBack) {
+    SystemAllocator allocator;
+    const MotionWarpEventSettings settings =
+        RotationOnly(allocator, MotionWarpRotationMethod::Scale);
+    for (const double net : {0.0, 0.5, -0.5}) {
+        Scene scene;
+        scene.animation.Add(0.0f, Vec3d());
+        scene.animation.Add(0.5f, Vec3d(), Rotator<double>(0.0, 60.0, 0.0));
+        scene.animation.Add(1.0f, Vec3d(), Rotator<double>(0.0, net, 0.0));
+        scene.AddWindow(0.0f, 1.0f, settings, Vec3d(), Yaw(30.0));
+        for (uint32 frame = 0; frame < 30; ++frame) {
+            (void)scene.Play(static_cast<float>(frame) / 30.0f,
+                             static_cast<float>(frame + 1) / 30.0f);
+            const double yaw = YawOf(scene.ActorRotation());
+            CHECK(yaw > -0.1 && yaw < 90.1);
+        }
+
+        CHECK(math::Abs(YawOf(scene.ActorRotation()) - 30.0) < 1.0e-2);
+    }
+
+    // 도는 축에만 배율을 곱한다. 거의 돌지 않는 축은 그대로다.
+    Scene pitching;
+    pitching.animation.Add(0.0f, Vec3d());
+    pitching.animation.Add(1.0f, Vec3d(), Rotator<double>(20.0, 5.0e-4, 0.0));
+    pitching.AddWindow(0.0f, 1.0f, settings, Vec3d(),
+                       Rotator<double>(35.0, 40.0, 0.0).ToQuaternion());
+    pitching.PlayInFrames(0.0f, 1.0f, 1);
+    const auto turned = Rotator<double>::TryFromQuaternion(pitching.ActorRotation());
+    REQUIRE(turned);
+    CHECK(math::Abs(turned.Value().pitch - 35.0) < 1.0e-2);
+    CHECK(math::Abs(turned.Value().yaw) < 1.0e-2);
 }
 
 TEST(MotionWarp_FacingLooksAtTheTarget) {

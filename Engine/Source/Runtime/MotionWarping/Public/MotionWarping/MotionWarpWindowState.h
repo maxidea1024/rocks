@@ -18,12 +18,13 @@ struct MotionWarpWindowState {
     bool hasFacing = false;
     // 맞추기 시작한 자리다(타임라인 초).
     float startedAt = 0.0f;
-    // 마지막으로 본 목표의 자리다(World).
+    // 마지막으로 본 목표의 자리와 방향이다(World).
     Vec3d targetLocation;
+    Quatd targetRotation = Quatd::Identity();
     // 마지막으로 구한, 목표를 바라보는 Actor의 World 방향이다.
     Quatd facing = Quatd::Identity();
-    // 구간의 끝에서 기준점에 대한 root의 변환이다(2.3절의 K). scale을 곱하기 전이다.
-    Transform3f rootFromPoint = Transform3f::Identity();
+    // 구간의 끝에서 root에서 본 기준점이다(2.3절의 P). 메시의 scale을 곱하기 전이다.
+    Transform3f pointInRoot = Transform3f::Identity();
 };
 
 } // namespace rocks

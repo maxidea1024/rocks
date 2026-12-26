@@ -17,6 +17,9 @@ struct MotionWarpInput {
     Transform actor;
     // 높이의 방향이다(World, 단위 벡터).
     Vec3d up = Vec3d(0.0, 0.0, 1.0);
+    // 거짓이면 이 이동은 높이 방향의 움직임을 쓰지 않는다(걷기, 떨어짐). 모든 구간을 ignoreHeight로
+    // 계산한다.
+    bool appliesHeight = true;
     // 이동을 목표에 맞추지 않은 부분에 곱하는 배율이다(Character::RootMotionTranslationScale).
     double translationScale = 1.0;
 };

@@ -11,6 +11,8 @@ namespace motion_warp_evaluation {
 
 // 목표가 한 번에 이보다 멀리 옮겨지면 그 자리에서 다시 맞추기 시작한다(cm).
 constexpr double TargetJump = 1.0;
+// 목표가 한 번에 이보다 크게 돌아도 그렇다(도).
+constexpr double TargetTurn = 1.0;
 
 bool IsInside(const MotionWarpWindow& window, float time) noexcept {
     return time >= window.start && time < window.end;
@@ -18,6 +20,56 @@ bool IsInside(const MotionWarpWindow& window, float time) noexcept {
 
 bool IsPassing(const MotionWarpStep& step) noexcept {
     return step.state.phase != MotionWarpWindowPhase::Waiting;
+}
+
+void End(Span<MotionWarpStep> steps, uint32 index, MotionWarpWindowEnd reason,
+         MotionWarpObserver& observer) noexcept {
+    const bool wasDisabled = steps[index].state.phase == MotionWarpWindowPhase::Disabled;
+    steps[index].state = MotionWarpWindowState();
+    if (!wasDisabled) {
+        observer.OnWindowEnded(index, reason);
+    }
+}
+
+// 재생이 time으로 옮겨 갔다. 벗어난 구간을 끝낸다.
+void LeaveWindows(Span<MotionWarpStep> steps, float time, MotionWarpObserver& observer) noexcept {
+    for (uint32 index = 0; index < steps.Size(); ++index) {
+        if (IsPassing(steps[index]) && !IsInside(steps[index].window, time)) {
+            End(steps, index, MotionWarpWindowEnd::Left, observer);
+        }
+    }
+}
+
+// time까지 앞으로 재생했다. 끝에 닿은 구간을 끝낸다.
+void ReachEnds(Span<MotionWarpStep> steps, float time, MotionWarpObserver& observer) noexcept {
+    for (uint32 index = 0; index < steps.Size(); ++index) {
+        if (IsPassing(steps[index]) && time >= steps[index].window.end) {
+            End(steps, index, MotionWarpWindowEnd::Reached, observer);
+        }
+    }
+}
+
+// 이 구간이 지금 회전을 정하는지다.
+bool ControlsRotation(const MotionWarpStep& step, float time) noexcept {
+    if (step.window.warp == nullptr || !step.window.warp->warpRotation || !IsPassing(step) ||
+        !IsInside(step.window, time)) {
+        return false;
+    }
+
+    return step.state.phase == MotionWarpWindowPhase::Active ||
+           (step.state.phase == MotionWarpWindowPhase::Paused &&
+            step.target.mode == MotionWarpTargetMode::Hold);
+}
+
+// 목표가 한 번에 옮겨지거나 돌았는지다. 따라가는 목표는 매 진행 바뀌므로 보지 않는다.
+bool HasTargetJumped(const MotionWarpStep& step) noexcept {
+    if (step.target.follows) {
+        return false;
+    }
+
+    return Distance(step.target.location, step.state.targetLocation) > TargetJump ||
+           math::RadiansToDegrees(
+               AngularDistance(step.target.rotation, step.state.targetRotation)) > TargetTurn;
 }
 
 // 한 번의 진행이다.
@@ -41,59 +93,28 @@ public:
     }
 
 private:
-    void End(uint32 index, MotionWarpWindowEnd reason) noexcept {
-        MotionWarpWindowState& state = steps_[index].state;
-        const bool wasDisabled = state.phase == MotionWarpWindowPhase::Disabled;
-        state = MotionWarpWindowState();
-        if (!wasDisabled) {
-            observer_.OnWindowEnded(index, reason);
-        }
-    }
-
     // time에서 맞추기 시작한다. 이동을 나누는 방법도 여기서 정한다.
     void Restart(MotionWarpStep& step, float time) noexcept {
         step.state.startedAt = time;
-        step.state.targetLocation = step.target.location;
-        if (step.window.warp != nullptr && step.window.warp->warpTranslation) {
+        if (step.window.warp->warpTranslation) {
             step.state.followsMotion = FollowsMotion(step, input_.animation, frame_, time);
         }
     }
 
-    // 재생이 time으로 옮겨 갔다. 벗어난 구간을 끝내고, 뒤로 갔으면 거기서 다시 시작한다.
-    void MoveTo(float time) noexcept {
-        for (uint32 index = 0; index < steps_.Size(); ++index) {
-            MotionWarpStep& step = steps_[index];
-            if (!IsPassing(step)) {
-                continue;
-            }
-
-            if (!IsInside(step.window, time)) {
-                End(index, MotionWarpWindowEnd::Left);
-            } else if (time < step.state.startedAt) {
-                Restart(step, time);
-            }
-        }
-    }
-
     void PlayBackward(float begin, float end) noexcept {
-        MoveTo(begin);
+        LeaveWindows(steps_, begin, observer_);
         Transform3f motion = input_.animation.ExtractMotion(begin, end);
         motion.translation = motion.translation * static_cast<float>(input_.translationScale);
         frame_.Advance(motion);
-        MoveTo(end);
+        LeaveWindows(steps_, end, observer_);
     }
 
     void PlayForward(float begin, float end) noexcept {
-        MoveTo(begin);
+        LeaveWindows(steps_, begin, observer_);
         for (float time = begin; time < end;) {
             const float next = PreparePiece(time, end);
             frame_.Advance(Warp(time, next));
-            for (uint32 index = 0; index < steps_.Size(); ++index) {
-                if (IsPassing(steps_[index]) && next >= steps_[index].window.end) {
-                    End(index, MotionWarpWindowEnd::Reached);
-                }
-            }
-
+            ReachEnds(steps_, next, observer_);
             time = next;
         }
     }
@@ -135,7 +156,7 @@ private:
             observer_.OnWindowBegan(index);
             step.state = MotionWarpWindowState();
             step.state.startedAt = time;
-            step.state.rootFromPoint = FindRootFromPoint(index);
+            step.state.pointInRoot = FindPointInRoot(index);
         }
 
         step.state.phase = PhaseOf(step);
@@ -143,13 +164,14 @@ private:
             return;
         }
 
-        const bool jumped = !step.target.follows &&
-                            Distance(step.target.location, step.state.targetLocation) > TargetJump;
-        if (before != MotionWarpWindowPhase::Active || jumped) {
+        // 시작한 자리보다 앞으로 돌아왔으면 거기서 다시 시작한다.
+        if (before != MotionWarpWindowPhase::Active || time < step.state.startedAt ||
+            HasTargetJumped(step)) {
             Restart(step, time);
         }
 
         step.state.targetLocation = step.target.location;
+        step.state.targetRotation = step.target.rotation;
     }
 
     static MotionWarpWindowPhase PhaseOf(const MotionWarpStep& step) noexcept {
@@ -165,7 +187,7 @@ private:
                                                               : MotionWarpWindowPhase::Paused;
     }
 
-    Transform3f FindRootFromPoint(uint32 index) noexcept {
+    Transform3f FindPointInRoot(uint32 index) noexcept {
         const MotionWarpWindow& window = steps_[index].window;
         if (window.warp == nullptr || window.warp->pointSource == MotionWarpPointSource::None) {
             return Transform3f::Identity();
@@ -185,17 +207,44 @@ private:
 
         // scale은 쓰지 않는다. 메시의 World scale은 자리를 구할 때 곱한다.
         const Transform3f root = input_.animation.RootTransform(window.end);
-        const Quatd pointRotation = NormalizedRotation(Quatd(point.rotation));
-        const Quatd rotation = pointRotation.Conjugate() * Quatd(root.rotation);
-        const Vec3d offset = Vec3d(root.translation) - Vec3d(point.translation);
+        const Quatd rootRotation = NormalizedRotation(Quatd(root.rotation));
+        const Quatd rotation = rootRotation.Conjugate() * Quatd(point.rotation);
+        const Vec3d offset = Vec3d(point.translation) - Vec3d(root.translation);
         return Transform3f(Quat(NormalizedRotation(rotation)),
-                           Vec3(pointRotation.UnrotateVector(offset)), Vec3::One());
+                           Vec3(rootRotation.UnrotateVector(offset)), Vec3::One());
+    }
+
+    // begin에서 end까지 도는 회전이다. 회전을 정하는 구간 가운데 뒤의 것이 이긴다. 그 구간이 끝난
+    // 뒤에는 애니메이션을 따른다. 조각은 구간에 걸치지 않으므로, end가 조각의 끝이면 이 조각의
+    // 회전이고 구간의 끝이면 그때까지 돌 회전을 미리 본 것이다. 마지막 조각에서는 둘이 같다.
+    Quat TurnBetween(float begin, float end) noexcept {
+        MotionWarpStep* controller = nullptr;
+        for (MotionWarpStep& step : steps_) {
+            controller = ControlsRotation(step, begin) ? &step : controller;
+        }
+
+        if (controller == nullptr) {
+            return input_.animation.ExtractMotion(begin, end).rotation;
+        }
+
+        const float windowEnd = controller->window.end;
+        const float stop = math::Min(end, windowEnd);
+        Quat turned = Quat::Identity();
+        if (controller->state.phase == MotionWarpWindowPhase::Active) {
+            const MotionWarpPiece piece{frame_, begin, stop,
+                                        input_.animation.ExtractMotion(begin, stop),
+                                        input_.animation.ExtractMotion(begin, windowEnd)};
+            turned =
+                WarpRotation(*controller, FindWantedRotation(*controller, input_, frame_), piece);
+        }
+
+        return stop < end ? turned * input_.animation.ExtractMotion(stop, end).rotation : turned;
     }
 
     // 한 조각의 애니메이션 움직임을 지나는 구간의 차례대로 고친다.
     Transform3f Warp(float begin, float end) noexcept {
         const Transform3f motion = input_.animation.ExtractMotion(begin, end);
-        Transform3f result(motion.rotation, motion.translation, Vec3::One());
+        Transform3f result(TurnBetween(begin, end), motion.translation, Vec3::One());
         bool isTranslationWarped = false;
         for (MotionWarpStep& step : steps_) {
             if (!IsPassing(step) || !IsInside(step.window, begin)) {
@@ -214,7 +263,6 @@ private:
             if (step.state.phase == MotionWarpWindowPhase::Paused &&
                 step.target.mode == MotionWarpTargetMode::Hold) {
                 result.translation = settings.warpTranslation ? Vec3() : result.translation;
-                result.rotation = settings.warpRotation ? Quat::Identity() : result.rotation;
                 continue;
             }
 
@@ -222,20 +270,13 @@ private:
                 continue;
             }
 
-            const MotionWarpPiece piece{input_.animation,
-                                        frame_,
-                                        begin,
-                                        end,
-                                        motion,
-                                        input_.animation.ExtractMotion(begin, step.window.end)};
-            const MotionWarpGoal goal = FindMotionWarpGoal(step, input_.animation, frame_);
+            step.goal =
+                FindMotionWarpGoal(step, input_, frame_, TurnBetween(begin, step.window.end));
             if (settings.warpTranslation) {
-                result.translation = WarpTranslation(step, goal, piece);
+                const MotionWarpPiece piece{frame_, begin, end, motion,
+                                            input_.animation.ExtractMotion(begin, step.window.end)};
+                result.translation = WarpTranslation(step, step.goal->location, piece);
                 isTranslationWarped = true;
-            }
-
-            if (settings.warpRotation) {
-                result.rotation = WarpRotation(step, goal, piece);
             }
         }
 
@@ -256,7 +297,10 @@ private:
 
 Transform3f WarpRootMotion(const MotionWarpInput& input, Span<MotionWarpStep> steps,
                            MotionWarpObserver& observer) noexcept {
-    for (const MotionWarpStep& step : steps) {
+    for (MotionWarpStep& step : steps) {
+        step.goal.Reset();
+        ROCKS_ASSERT(!step.target.exists ||
+                     (step.target.location.IsFinite() && step.target.rotation.IsFinite()));
         ROCKS_ASSERT(step.window.start < step.window.end);
         ROCKS_ASSERT((step.window.warp != nullptr) != (step.window.scale != nullptr));
     }
@@ -264,27 +308,23 @@ Transform3f WarpRootMotion(const MotionWarpInput& input, Span<MotionWarpStep> st
     return motion_warp_evaluation::Evaluation(input, steps, observer).Run();
 }
 
-void SettleMotionWarpWindows(Span<MotionWarpStep> steps, bool isPlaying, float position,
+void SettleMotionWarpWindows(Span<MotionWarpStep> steps,
+                             Span<const AnimationCompositionRange> ranges,
                              MotionWarpObserver& observer) noexcept {
-    for (uint32 index = 0; index < steps.Size(); ++index) {
-        MotionWarpStep& step = steps[index];
-        if (!motion_warp_evaluation::IsPassing(step) ||
-            (isPlaying && motion_warp_evaluation::IsInside(step.window, position))) {
-            continue;
-        }
-
-        const bool wasDisabled = step.state.phase == MotionWarpWindowPhase::Disabled;
-        step.state = MotionWarpWindowState();
-        if (wasDisabled) {
-            continue;
-        }
-
-        if (!isPlaying) {
-            observer.OnWindowEnded(index, MotionWarpWindowEnd::Interrupted);
+    for (const AnimationCompositionRange& range : ranges) {
+        motion_warp_evaluation::LeaveWindows(steps, range.begin, observer);
+        if (range.end < range.begin) {
+            motion_warp_evaluation::LeaveWindows(steps, range.end, observer);
         } else {
-            observer.OnWindowEnded(index, position < step.window.start
-                                              ? MotionWarpWindowEnd::Left
-                                              : MotionWarpWindowEnd::Reached);
+            motion_warp_evaluation::ReachEnds(steps, range.end, observer);
+        }
+    }
+}
+
+void InterruptMotionWarpWindows(Span<MotionWarpStep> steps, MotionWarpObserver& observer) noexcept {
+    for (uint32 index = 0; index < steps.Size(); ++index) {
+        if (motion_warp_evaluation::IsPassing(steps[index])) {
+            motion_warp_evaluation::End(steps, index, MotionWarpWindowEnd::Interrupted, observer);
         }
     }
 }

@@ -75,7 +75,7 @@ TEST(MotionWarp_TranslationMatchesUeSkewWarp) {
         const Vec3d warped(scene.Play(0.0f, 0.5f).translation);
         const Vec3d expected = UeWarpTranslation(first, total, target);
         CHECK(scene.Steps()[0].state.followsMotion);
-        CHECK(Distance(warped, expected) < 1.0e-3 * (1.0 + expected.Length()));
+        CHECK(Distance(warped, expected) < 1.0e-5 * (1.0 + expected.Length()));
         ++compared;
     }
 
@@ -320,6 +320,67 @@ TEST(MotionWarp_ScaledAndTiltedMeshesArrive) {
         scene.AddWindow(0.1f, 0.9f, settings, target);
         scene.PlayInFrames(0.0f, 0.9f, random.NextUInt32Below(20) + 1);
         CHECK(Distance(scene.MeshLocation(), target) < 0.05);
+    }
+}
+
+// 속도 제한은 애니메이션이 멈춘 조각에서 움직이지 않게 하고, 곡선을 따라가는 구간에는 쓰지 않는다.
+TEST(MotionWarp_SpeedLimitNeedsAnimatedMotion) {
+    SystemAllocator allocator;
+    MotionWarpEventSettings settings = TranslationOnly(allocator, true);
+    settings.maxSpeedRatio = 2.0f;
+    Scene stopping;
+    stopping.animation.Add(0.0f, Vec3d());
+    stopping.animation.Add(0.5f, Vec3d(100.0, 0.0, 0.0));
+    stopping.AddWindow(0.0f, 1.0f, settings, Vec3d(500.0, 0.0, 0.0));
+    stopping.PlayInFrames(0.0f, 0.5f, 5);
+    CHECK(math::Abs(stopping.ActorLocation().x - 200.0) < 1.0e-2);
+    stopping.PlayInFrames(0.5f, 1.0f, 5);
+    CHECK(math::Abs(stopping.ActorLocation().x - 200.0) < 1.0e-2);
+
+    Scene standing;
+    standing.animation.Add(0.0f, Vec3d());
+    standing.AddWindow(0.0f, 1.0f, settings, Vec3d(500.0, 0.0, 0.0));
+    standing.PlayInFrames(0.0f, 1.0f, 5);
+    CHECK(math::Abs(standing.ActorLocation().x - 500.0) < 1.0e-2);
+}
+
+// 회전도 맞추면 남은 이동의 방향이 함께 돌아 오차가 다시 생긴다. 그래도 처음 오차에, 남은 길이만큼
+// 돈 호를 더한 것보다 멀리 벗어나지 않고 끝에서 닿는다.
+TEST(MotionWarp_TurningWhileMovingStaysBounded) {
+    SystemAllocator allocator;
+    RandomStream random(31);
+    for (uint32 round = 0; round < 1500; ++round) {
+        Scene scene;
+        double length = 0.0;
+        Vec3d last;
+        for (uint32 key = 0; key <= 6; ++key) {
+            const Vec3d position =
+                key == 0 ? Vec3d() : Vec3d(50.0 * key, 0.0, 0.0) + RandomVector(random, 60.0);
+            scene.animation.Add(static_cast<float>(key) / 6.0f, position);
+            length += Distance(position, last);
+            last = position;
+        }
+
+        MotionWarpEventSettings settings(allocator);
+        settings.ignoreHeight = false;
+        const Vec3d target = RandomVector(random, 400.0);
+        const double turn = Between(random, -180.0, 180.0);
+        scene.AddWindow(0.0f, 1.0f, settings, target, Yaw(turn));
+        const double bound =
+            Distance(target, last) + length * math::DegreesToRadians(math::Abs(turn));
+        const uint32 frames = random.NextUInt32Below(40) + 1;
+        for (uint32 frame = 0; frame < frames; ++frame) {
+            const float end = frame + 1 == frames
+                                  ? 1.0f
+                                  : static_cast<float>(frame + 1) / static_cast<float>(frames);
+            (void)scene.Play(static_cast<float>(frame) / static_cast<float>(frames), end);
+            const Vec3d left(scene.animation.ExtractMotion(end, 1.0f).translation);
+            const Vec3d plain = scene.ActorLocation() + scene.ActorRotation().RotateVector(left);
+            CHECK(Distance(target, plain) <= bound + 1.0e-2);
+        }
+
+        CHECK(Distance(scene.ActorLocation(), target) < 1.0e-2);
+        CHECK(DegreesBetween(scene.ActorRotation(), Yaw(turn)) < 0.02);
     }
 }
 
