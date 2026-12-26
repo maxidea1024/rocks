@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::PropertyBindingSegment::arrayIndex",
+      "id": "ffc2a82c815a4979bba4413cbc97cb45",
+      "aliases": [
+        "rocks::StateTreeBindingSegment::arrayIndex"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PropertyBindingSegment::field",
+      "id": "63afb0a0f8d54bde994437c5f2e0f37c",
+      "aliases": [
+        "rocks::StateTreeBindingSegment::field"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PropertyBindingSegment::instancedType",
+      "id": "8d956c7209b64bdebb110318a1f6ccd6",
+      "aliases": [
+        "rocks::StateTreeBindingSegment::instancedType"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PropertyBindingSegment",
+      "id": "808980a80df941eaa65f1ed6a2f63f04",
+      "aliases": [
+        "rocks::StateTreeBindingSegment"
+      ],
+      "retired": false
+    }
+  ]
+}

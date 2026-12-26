@@ -94,4 +94,19 @@ bool PostProcessAssets::IsValid() const noexcept {
            component_checks::NonNegative(ambientCubemapIntensity) && ambientCubemapTint.IsFinite();
 }
 
+bool PostProcessAssets::ClampValues() noexcept {
+    bool changed = false;
+    const auto move = [&changed](float& value, float settled) noexcept {
+        changed = changed || value != settled;
+        value = settled;
+    };
+    move(colorGradingIntensity, math::Clamp(colorGradingIntensity, 0.0f, 1.0f));
+    move(ambientCubemapIntensity, math::Max(ambientCubemapIntensity, 0.0f));
+    for (WeightedBlendable& blendable : weightedBlendables) {
+        move(blendable.weight, math::Clamp(blendable.weight, 0.0f, 1.0f));
+    }
+
+    return changed;
+}
+
 } // namespace rocks

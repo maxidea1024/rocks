@@ -10,6 +10,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/Path.h>
 #include <Core/Text/StringBuilder.h>
+#include <Projects/ProjectPluginSet.h>
 #include <Tags/NativeTag.h>
 #include <Tags/TagDictionary.h>
 #include <Tags/TagDictionaryBuilder.h>
@@ -87,6 +88,9 @@ public:
     uint32 errors = 0;
 };
 
+// 켜진 플러그인이 없는 목록이다(읽지 않은 목록은 비어 있다).
+const ProjectPluginSet ShellTagsNoPlugins;
+
 // 시험 동안 Manual 로그 체계에 sink를 붙인다.
 struct ShellTagsLogs {
     explicit ShellTagsLogs(Allocator& allocator) noexcept : logs(allocator, MakeConfig()) {
@@ -133,8 +137,8 @@ TEST(ShellTags_BuildsFromShellSourcesLikeSparks) {
 
     ShellTags shellTags(allocator);
     CHECK(shellTags.Dictionary() == nullptr);
-    REQUIRE(shellTags.Start(layout));
-    CHECK(shellTags.Start(layout).Error() == ErrorCode::AlreadyExists);
+    REQUIRE(shellTags.Start(layout, ShellTagsNoPlugins));
+    CHECK(shellTags.Start(layout, ShellTagsNoPlugins).Error() == ErrorCode::AlreadyExists);
     const tags::TagDictionary* dictionary = shellTags.Dictionary();
     REQUIRE(dictionary != nullptr);
     CHECK(dictionary->Find("Engine.Base").IsValid());
@@ -150,14 +154,14 @@ TEST(ShellTags_BuildsFromShellSourcesLikeSparks) {
     // 번호)이고, Sparks 사전 글자에도 원천 태그와 C++ 선언이 모두 있다.
     Array<String> configs(allocator);
     REQUIRE(CollectSparksConfigDirectories(allocator, layout.EngineDirectory(),
-                                           layout.ConfigDirectory(), configs));
+                                           layout.ConfigDirectory(), ShellTagsNoPlugins, configs));
     CHECK(configs.Size() == 2);
     tags::TagDictionary again(allocator);
     StringBuilder<256> report(allocator);
     REQUIRE(BuildSparksTagDictionary(allocator, configs.View(), again, report));
     CHECK(again.Hash() == dictionary->Hash());
 
-    ShellSparksDictionary sparks(allocator, layout, nullptr);
+    ShellSparksDictionary sparks(allocator, layout, ShellTagsNoPlugins, nullptr);
     REQUIRE(sparks.Start(SparksDictionaryOutput::Text));
     StringBuilder<1024> text(allocator);
     REQUIRE(sparks.WriteText(text));
@@ -180,7 +184,7 @@ TEST(ShellTags_SourceErrorsLeaveNoDictionary) {
     REQUIRE(logs.ready);
     LogInstallScope installed(logs.logs);
     ShellTags shellTags(allocator);
-    CHECK(shellTags.Start(layout).Error() == ErrorCode::InvalidArgument);
+    CHECK(shellTags.Start(layout, ShellTagsNoPlugins).Error() == ErrorCode::InvalidArgument);
     CHECK(shellTags.Dictionary() == nullptr);
     CHECK(logs.Errors() == 1);
 }
@@ -208,7 +212,7 @@ TEST(ShellTags_BindFailureLeavesNoDictionary) {
     REQUIRE(logs.ready);
     LogInstallScope installed(logs.logs);
     ShellTags shellTags(allocator);
-    CHECK(shellTags.Start(layout).Error() == ErrorCode::InvalidArgument);
+    CHECK(shellTags.Start(layout, ShellTagsNoPlugins).Error() == ErrorCode::InvalidArgument);
     CHECK(shellTags.Dictionary() == nullptr);
     // 셸의 원인 Error 하나(태그마다 번호 불일치 Error는 Tags 범주다).
     CHECK(logs.Errors() == 1);

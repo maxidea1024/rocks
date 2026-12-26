@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Collision/CollisionShape.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
@@ -48,8 +49,7 @@ Result<void> CapsuleComponent::SetCapsuleSize(float radius, float halfHeight) no
         return Result<void>::Success();
     }
 
-    // 두 필드의 Apply가 서로를 넘지 않게 자르므로, 늘 반지름 ≤ 반 높이인 순서로 쓴다: 반지름이 지금
-    // 반 높이보다 커지면 반 높이를 먼저 올린다.
+    // 필드마다 통지하므로 통지를 듣는 쪽이 늘 반지름 ≤ 반 높이를 보는 순서로 쓴다.
     const auto assign = [&]() noexcept {
         if (radius > capsuleHalfHeight_) {
             auto raised = AssignCapsuleHalfHeight(raisedHalfHeight);
@@ -74,15 +74,23 @@ Result<void> CapsuleComponent::SetCapsuleSize(float radius, float halfHeight) no
     });
 }
 
-void CapsuleComponent::OnCapsuleRadiusAssigned() noexcept {
-    capsuleRadius_ = math::Min(capsuleRadius_, capsuleHalfHeight_);
-    OnShapeSizeAssigned();
-}
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> CapsuleComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<CapsuleComponent>;
+    // UE UCapsuleComponent::PostEditChangeProperty: 편집한 쪽만 맞춘다.
+    if (field == Type::NotifyId<&CapsuleComponent::capsuleRadius_>()) {
+        return AssignCapsuleRadius(
+            math::Clamp(capsuleRadius_, 0.0f, math::Max(capsuleHalfHeight_, 0.0f)));
+    }
 
-void CapsuleComponent::OnCapsuleHalfHeightAssigned() noexcept {
-    capsuleHalfHeight_ = math::Max(capsuleHalfHeight_, capsuleRadius_);
-    OnShapeSizeAssigned();
+    if (field == Type::NotifyId<&CapsuleComponent::capsuleHalfHeight_>()) {
+        return AssignCapsuleHalfHeight(
+            math::Max(capsuleHalfHeight_, math::Max(capsuleRadius_, 0.0f)));
+    }
+
+    return ShapeComponent::SettleEditedField(field);
 }
+#endif
 
 bool CapsuleComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
     const double radius = static_cast<double>(capsuleRadius_);

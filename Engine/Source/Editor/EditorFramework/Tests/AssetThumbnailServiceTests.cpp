@@ -543,7 +543,7 @@ struct EndlessWork {
 // Kit 폴더를 to로 옮긴다.
 bool MoveKit(ThumbnailRig& rig, StringView to) noexcept {
     auto scope = rig.scene.session.BeginWrite();
-    AssetMoveResult moved;
+    AssetMoveResult moved(rig.env.allocator);
     return scope && rig.scene.session.Service().Move(scope.Value().Lock(), "/Game/Kit", to, moved);
 }
 

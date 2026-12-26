@@ -58,7 +58,8 @@ public:
     void RemovePlayerState(ObjectHandle playerState) noexcept;
 
     // World BeginPlay를 시작한다(UE HandleBeginPlay): HasBegunPlay →
-    // World::DispatchBeginPlay(BeginPlay 전에 Spawn한 Actor 시작) → HasMatchStarted.
+    // World::DispatchBeginPlay(BeginPlay 전에 Spawn한 Actor 시작) → HasMatchStarted → 붙은
+    // GameStateComponent의 OnGameStarted.
     // GameDirector::StartPlay가 부른다. 파생은 재정의해도 GameState::HandleBeginPlay를 불러야
     // 한다(아니면 World BeginPlay가 NotReady로 실패한다). 실패하면 HasBegunPlay를 되돌리고 그
     // 오류를 돌려준다. 이미 시작했으면 WrongContext다(상태 불변).
@@ -75,6 +76,9 @@ protected:
 
 private:
     friend class GameDirector;
+
+    // 붙은 GameStateComponent에 OnGameStarted를 부른다(Docs/Design/ModularGameplay 2.3절).
+    void NotifyGameStarted() noexcept;
 
     ROCKS_NATIVE() TypeId directorType_;
     ROCKS_NATIVE() Array<ObjectHandle> playerStates_;

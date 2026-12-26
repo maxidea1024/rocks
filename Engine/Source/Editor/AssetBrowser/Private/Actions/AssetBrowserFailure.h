@@ -3,7 +3,9 @@
 #include "AssetBrowserActionKind.h"
 #include "AssetBrowserFailureKind.h"
 
+#include <AssetDatabase/AssetService.h>
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <Core/Containers/Span.h>
 #include <Core/Error.h>
 #include <Core/Text/String.h>
 
@@ -17,6 +19,8 @@ struct AssetBrowserFailure {
     StringView path{};
     ErrorCode error = ErrorCode::None;
     AssetDiagnosticCode diagnostic = AssetDiagnosticCode::None;
+    // CrossMountReference의 금지된 참조 모두다(그 밖은 빈다, 알릴 동안만 산다).
+    Span<const AssetMoveConflict> conflicts{};
 };
 
 } // namespace rocks::editor

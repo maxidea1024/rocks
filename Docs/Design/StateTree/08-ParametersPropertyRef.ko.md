@@ -96,9 +96,9 @@ struct ValueSlotAccess {
 - 끝 값 정보에 `SlotAccess()`·`ElementSlotAccess()`와 `ErasedCopy()`(형식 지움 상자 사이의 복사 함수 — 그 밖은 null)를 더한다. `ErasedCopy()`가 있는지가 "형식 지움 컨테이너" 표시도 겸한다(`EndType::erased`). `BagContainer` 복사는 대상 끝의 이 함수를 부른다.
 - 배치 사이 상자 복사(`CopyErasedArrayValue`·`CopyErasedMapValue`)는 묶음 옮기기(2.13절)의 것을 파일로 떼어 같이 쓴다. 값 자리 쪽은 struct 연산을 배치에서 찾지 않고 대상 상자가 쥔 것(`ErasedArray::Inner()`·`ErasedMapShape::valueInner`)을 넘긴다. 묶음의 상자는 늘 자기 배치의 연산을 쥐므로 같은 것이다.
 - `String`·Soft 원소 `Array`(생성 상자)는 길이 함수가 없다. 원소가 allocator 없이 만들어지지 않아서이며 C++ 멤버의 `resize`와 같은 규칙이다. 같은 형식끼리는 상자 복사(`Complex`)라 필요 없고, 파생 대상 Soft 배열 복사는 7.7절에도 없다.
-- 묶음 멤버를 고르는 단계는 root가 묶음일 때의 첫 단계와 `Bag` 단계 다음이다(`ValueLocationBag::ResolveStep`). 그 뒤 struct 안 경로는 보통 길을 탄다. 묶음 필드에는 용도 플래그가 없어 root가 묶음이면 `Flags()`의 시작 값은 0이다.
+- 묶음 멤버를 고르는 단계는 root가 묶음일 때의 첫 단계와 `Bag` 단계 다음이다. 13.2절부터는 모든 런타임 struct의 멤버를 같은 규칙으로 푼다(`DescribeRuntimeMember`). 그 뒤 struct 안 경로는 보통 길을 탄다. 묶음 필드에는 용도 플래그가 없어 root가 묶음이면 `Flags()`의 시작 값은 0이다.
 - 객체 소스 → 묶음 weak 멤버(`ObjectHandle`)도 칸 접근 표로 쓴다.
-- 끝 값의 형식 정보를 만드는 함수는 `StateTreeCopyRules::EndTypeOf`로 옮겼다(컴파일과 시험이 같은 것을 쓴다).
+- 끝 값의 형식 정보를 만드는 함수는 `PropertyCopyRules::EndTypeOf`로 옮겼다(컴파일과 시험이 같은 것을 쓴다).
 
 **수명**
 
@@ -246,7 +246,7 @@ binding 컴파일이 대상 경로의 끝 값 형식이 `StateTreePropertyRef`�
 | 대상 경로가 기본값에 없는 자리를 지난다(빈 InstancedStruct·짧은 배열) | Error `... property reference {Path} is not in the default value` |
 | 소스 값에 값 복사 연산이 없다(노드 instance와 묶음이 될 수 있는 형식은 모두 copy가 있어 지금은 닿지 않는다 — 7.10절) | 7.7절 `can't be copied` Error(Unsupported) |
 
-- 참조 하나는 template 표 `PropertyReferences()`의 칸 {소스 handle, 소스 root 형식, 끝 값 정보(`StateTreeCopyEnd`), 형식 칸, 복사 종류}이다. 단계는 공용 단계 pool을 쓴다. 같은 소스 자리를 가리키는 ref는 번호를 같이 쓴다(handle·단계·bit 읽기 함수가 같은지로 판정 — 이웃한 bit 멤버는 단계가 같다). 표 상한은 uint16 번호 범위이고 넘으면 복사 표와 같은 Error다. 복사 종류는 소스 값과 같은 형식의 C++ 값 사이의 종류다(7.7절 규칙 — 묶음의 형식 지움 배열이면 `PromoteArray`).
+- 참조 하나는 template 표 `PropertyReferences()`의 칸 {소스 handle, 소스 root 형식, 끝 값 정보(`PropertyCopyEnd`), 형식 칸, 복사 종류}이다. 단계는 공용 단계 pool을 쓴다. 같은 소스 자리를 가리키는 ref는 번호를 같이 쓴다(handle·단계·bit 읽기 함수가 같은지로 판정 — 이웃한 bit 멤버는 단계가 같다). 표 상한은 uint16 번호 범위이고 넘으면 복사 표와 같은 Error다. 복사 종류는 소스 값과 같은 형식의 C++ 값 사이의 종류다(7.7절 규칙 — 묶음의 형식 지움 배열이면 `PromoteArray`).
 - 컴파일은 번호를 instance 기본값(template 자리)의 ref 값에 써 넣는다. instance 자리는 기본값의 사본이라 실행 중 따로 할 일이 없다. 묶이지 않은 Optional ref는 번호가 무효다. 첫 단계 ref와 묶는 ref는 번호를 먼저 지우므로, 실행 중 값을 에셋 기본값에 대입해 옛 번호가 남아 있어도 된다. 묶지 않은 안쪽 ref는 지우지 않으므로 그런 값을 기본값으로 쓰지 않는다.
 - **연쇄**: 소스가 ref면 새 칸을 만들지 않고 소스 ref가 받은 번호를 쓴다. 참조는 노드 번호 순으로 푼다. 노드 번호는 evaluator → 전역 task → 상태 task(깊이 우선) → condition 순(3.7절)이고 소스는 evaluator·task뿐이므로, 볼 수 있는 소스 ref는 늘 먼저 풀려 있다. 아니면 Fatal(내부 오류)이다. 소스 ref가 묶이지 않았으면 대상이 Optional일 때 대상도 무효로 두고, 아니면 Error `... referenced {Source} is not bound`다. 소스 ref의 binding이 오류로 풀리지 않은 때도 같은 Error가 이어서 나온다(UE는 첫 오류에서 멈춘다).
 - 연쇄의 형식 비교는 UE와 다르다. UE `ArePropertyRefsCompatible`은 pin 형식 하나로 비교해 여러 형식을 받는 ref끼리는 늘 맞다고 본다. Rocks는 소스 ref가 받는 형식을 대상이 모두 받아야 하므로 실행 중 형식이 어긋나지 않는다.
@@ -266,7 +266,7 @@ StateTreeParameterRef health = StateTreeParameterRef::To<float>();
 ```
 
 - `StateTreeParameterRef`(UE `FStateTreeBlueprintPropertyRef`)는 가리킬 형식을 값으로 저장한다: `valueType`(`StateTreeRefValueType` — 묶음 값 종류와 같은 목록), `typeId`(enum·struct·대상 클래스), `isArray`, `optional`. 번호는 저장하지 않는다. 형식은 하나뿐이다. 여러 형식을 받는 것은 노드의 `StateTreePropertyRef`만 한다(UE와 같다).
-- 매개변수 묶음에만 둔다(struct 멤버 안에 있어도 된다. 묶였는지는 최상위 멤버만 본다 — 노드 ref와 같다). 노드 instance에 두고 묶으면 Error `... parameter reference {Path} can only be used in parameters`다. 묶음에 `StateTreePropertyRef`를 두면 형식이 저장되지 않으므로 지금처럼 Unsupported Error다.
+- 매개변수 묶음과 노드 instance에 둔다(struct 멤버 안에 있어도 된다. 묶였는지는 최상위 멤버만 본다). 노드에서는 받는 형식이 하나인 `StateTreePropertyRef`와 같게 컴파일하고(SR7d — SRD137), 간접 참조는 소스가 매개변수일 때만이다. C++ 노드는 `StateTreePropertyRef`를 쓰고, 형식을 에셋이 정하는 스크립트 노드가 이것을 쓴다. 묶음에 `StateTreePropertyRef`를 두면 형식이 저장되지 않으므로 지금처럼 Unsupported Error다.
 - 전역 매개변수에 든 ref는 이 에셋을 부르는 LinkedAsset 상태가 채운다(SR4d2 — 10.11절). 직접 시작한 tree에서는 묶이지 않은 것이다.
 
 | 대상 | 소스 | 결과 |
@@ -326,7 +326,7 @@ StateTreeParameterRef health = StateTreeParameterRef::To<float>();
 | `StateTreeParameters_Failure*`(SR2c2) | 전역 사본·상태마다 임시 자리 만들기 실패, 선택 때 문자열 복사의 할당 하나만 실패(enter condition을 부르지 않고 뒤 형제로 감, tree는 Failed), Tick 복사 실패 |
 | `StateTreePropertyRef_Compile*`(SR2c3) | 소스 종류마다 양성·음성(전역·상태 매개변수, evaluator·전역 task·상태 task의 출력·출력 아닌 멤버, 문맥 data, condition, 앞서 갱신되지 않는 노드), 형식(정확히 같음·파생·승격·enum·배열·여러 형식), 같은 자리의 번호 공유와 다른 배열 원소, 연쇄(형식 일부만 겹침 포함)와 묶이지 않은 연쇄(Optional·필수), 남은 옛 번호 지우기, 안쪽 struct·배열 원소의 ref(필수 검사 없음·기본값에 없는 원소·플래그), 필수 ref 누락, 기대 형식 없음, 용도 플래그, 출력 binding의 소스가 ref, 결정적 결과 |
 | `StateTreePropertyRef_Exec*`(SR2c3) | 자리마다 읽기·쓰기(매개변수 수·enum·weak·String·struct·Array와 allocator로만 만드는 struct의 Array, 출력 멤버, bit, InstancedStruct 안), 자기 값 쓰기, 쓴 값이 같은 tick 뒤 노드 입력에 보임, enter condition이 임시 자리를 봄, 소스 상태가 아직 활성이 아님(`NotFound`), 실행 밖(`NotReady`), 형식 틀림, 배열 범위 밖, 쓰기 할당 실패 때 대상 그대로(struct 배열은 앞 원소만 바뀜), 담긴 InstancedStruct 형식이 다름, 주소 없는 값의 `GetMutablePtr`는 null, 다시 시작한 뒤 번호 유지 |
-| `StateTreeParameterRef_Types`·`_Compile*`(SR4c2b) | 형식마다 `To<T>`가 저장하는 값, 연결 상태에 묶는 소스 표의 줄마다 양성·음성, 간접 참조와 번호 나눔(노드·상태·연결 상태), 묶지 않은 필수·선택 ref(연결·일반·Subtree), override 건너뜀, ref를 담은 struct의 override(Warning), 여러 형식을 받는 노드 ref(소스로 쓰면 Error, 대상이면 받음), 노드에 둔 매개변수 ref(대상·소스)·전역 매개변수·보통 복사·출력·형식 없음·다른 형식 Error |
+| `StateTreeParameterRef_Types`·`_Compile*`(SR4c2b) | 형식마다 `To<T>`가 저장하는 값, 연결 상태에 묶는 소스 표의 줄마다 양성·음성, 간접 참조와 번호 나눔(노드·상태·연결 상태), 묶지 않은 필수·선택 ref(연결·일반·Subtree), override 건너뜀, ref를 담은 struct의 override(Warning), 여러 형식을 받는 노드 ref(소스로 쓰면 Error, 대상이면 받음), 노드에 둔 매개변수 ref를 소스로 쓰기·전역 매개변수·보통 복사·출력·형식 없음·다른 형식 Error |
 | `StateTreeParameterRef_*`(SR4c2b 실행) | 같은 Subtree를 부르는 두 상태의 서로 다른 자리, 세 frame과 일반 상태를 거친 자리, 고르는 동안(전역은 닿고 아직 없는 task는 NotFound), 묶이지 않은 ref와 연결 없이 들어간 Subtree(NotReady, 에셋에 남은 옛 번호 포함), event는 읽기만, struct·String을 가리키는 ref, struct 안쪽 ref와 통째 복사로 생긴 순환. 저장 왕복은 `StateTreeAsset_PackageRoundTrip` |
 | `StateTreeCompile_Deterministic`·`StateTreeAsset_PackageRoundTrip`(SR2c2) | 표본 트리에 전역·상태 매개변수, 그 사이 binding, Tick 복사 마커를 넣어 결정적 결과와 저장·복원을 본다. SR2c3은 묶인 필수 ref를 가진 task를 더해, 읽어 온 노드에서도 기대 형식과 번호가 그대로인지 본다 |
 

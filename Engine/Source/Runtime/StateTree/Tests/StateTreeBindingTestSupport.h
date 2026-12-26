@@ -19,9 +19,13 @@ using state_tree_fixture::BindingEvaluator;
 using state_tree_fixture::BindingTask;
 using state_tree_fixture::BindingValues;
 
-// struct type의 name 멤버 필드 id다(없으면 빈 값).
+// struct나 클래스 type의 필드 name의 id다(없으면 빈 값).
 inline Guid FieldOf(state_tree_test::TreeScene& scene, TypeId type, StringView name) noexcept {
     auto lease = scene.registry.Types().AcquireValueType(type, TypeKind::Struct);
+    if (!lease) {
+        lease = scene.registry.Types().Acquire(type);
+    }
+
     if (!lease) {
         return Guid{};
     }

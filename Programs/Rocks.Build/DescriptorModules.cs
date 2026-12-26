@@ -84,7 +84,7 @@ public sealed record DescriptorOwner(ProjectDescriptor? Project, IReadOnlyList<P
 /// <item>platforms에 이번 플랫폼이 없는 모듈.</item>
 /// </list>
 /// 오류(DescriptorException): 프로젝트가 이번 플랫폼을 targetPlatforms에 두지 않음, 여러 기술자가 같은 모듈 이름을
-/// 선언, 규칙은 있는데 기술자가 없는 모듈(게임 빌드), 기술자는 있는데 규칙이 없는 모듈, 빠진 모듈을 타깃이나 남은 모듈이 참조(링크
+/// 선언, 게임 기능이거나 Content·Config 폴더가 있는 플러그인을 타깃 규칙만으로 켜거나 끔, 규칙은 있는데 기술자가 없는 모듈(게임 빌드), 기술자는 있는데 규칙이 없는 모듈, 빠진 모듈을 타깃이나 남은 모듈이 참조(링크
 /// 의존·DynamicModules).
 ///
 /// 규칙 계약: 규칙 로더는 이름을 알기 위해 모든 모듈 규칙의 Configure를 먼저 실행한 뒤 이 필터를 적용한다.
@@ -146,6 +146,11 @@ public sealed class DescriptorModuleSet
         IReadOnlyList<PluginDescriptor> enabled = PluginCatalog.ResolveEnabled(owner.Plugins, owner.Referrer, available,
             applyDefaults: target.Type != TargetType.Program && (project is not null || owner.AllowEnginePluginsEnabledByDefault),
             new PluginContext(target.Type, platform, configuration));
+        if (project is not null && target.Type != TargetType.Program)
+        {
+            RequireProjectChoice(owner, project, available, enabled, new PluginContext(target.Type, platform, configuration));
+        }
+
         var enabledNames = enabled.Select(plugin => plugin.Name).ToHashSet(StringComparer.Ordinal);
         var result = new Dictionary<string, DescribedModule>(StringComparer.OrdinalIgnoreCase);
 
@@ -178,6 +183,36 @@ public sealed class DescriptorModuleSet
         }
 
         return new(owner, result, enabled, available);
+    }
+
+    // 실행 중에는 타깃 규칙이 보이지 않는다. 게임 기능이거나 콘텐츠·설정이 있는 플러그인을 타깃 규칙만으로 켜거나 끄면 실행 파일이 여는
+    // 플러그인이 빌드와 달라지므로 막는다(Docs/Design/ModularGameplay 6.1절). 코드 모듈만 있는 플러그인은 된다.
+    private static void RequireProjectChoice(DescriptorOwner owner, ProjectDescriptor project, IReadOnlyList<PluginDescriptor> available,
+        IReadOnlyList<PluginDescriptor> enabled, PluginContext context)
+    {
+        if (owner.Plugins.SequenceEqual(project.Plugins))
+        {
+            return;
+        }
+
+        IReadOnlyList<PluginDescriptor> atRunTime = PluginCatalog.ResolveEnabled(project.Plugins, PluginReferrer.Of(project), available,
+            applyDefaults: true, context);
+        foreach (PluginDescriptor plugin in enabled.Except(atRunTime).Concat(atRunTime.Except(enabled)))
+        {
+            string? reason = plugin.GameFeature is not null ? "is a game feature"
+                : Directory.Exists(Path.Combine(plugin.RootDirectory, "Content")) ? "has a Content folder"
+                : Directory.Exists(Path.Combine(plugin.RootDirectory, "Config")) ? "has a Config folder"
+                : null;
+            if (reason is null)
+            {
+                continue;
+            }
+
+            string choice = enabled.Contains(plugin) ? "enable" : "disable";
+            throw new DescriptorException(project.FilePath,
+                $"the target rules {choice} plugin '{plugin.Name}', which {reason}; {choice} it in \"plugins\" of " +
+                $"{Path.GetFileName(project.FilePath)} instead, because a running game reads only the project descriptor.");
+        }
     }
 
     /// <summary>

@@ -1,6 +1,6 @@
 # 계층 태그 사전(TagDictionary)
 
-기준일: 2026-12-22 · 개정 8 · 상태: TD1–TD3 구현(11절), TD4 설계
+기준일: 2026-12-24 · 개정 9 · 상태: TD1–TD3 구현(11절), TD4 설계
 
 게임 규칙용 계층 태그다(UE GameplayTags 대응). `Character.Enemy.Boss`가 `Character.Enemy`와 `Character`의 하위 태그인지 조회하고, 태그 집합으로 상태·분류를 판정한다. [엔진 구현 계획](EngineImplementationPlan.ko.md) 20.1절(`TagId`·`TagSet`·`TagQuery`, 표시 이름과 안정 TagGuid 분리)과 [엔진 런타임](EngineRuntime/31-Tags.ko.md) 31장("계층 사전은 따로")이 남긴 항목이고, Sparks `Tag`·`TagSet`([SparksLanguage](SparksLanguage/03-Grammar/03.05-ValidatedLiterals.ko.md) 3.5절 — ScriptRuntime 17장 EI5a)의 엔진 쪽이다.
 
@@ -90,6 +90,13 @@ EI5a(Sparks `Tag`·`TagSet`)는 TD1·TD2 뒤에 한다. 그래프 왕복 시험�
 - **만들기:** `TagQueryBuilder(query).Begin(type).Add(tag).End().Finish()`와, 식 하나짜리 `TryMakeTagQuery(type, tags, query)`다. 첫 오류를 기억하고 `Finish`가 돌려준다. 오류면 질의는 비어 있다.
 - **저장 값 판정:** `HasTagExact`·`HasAnyTag`·`HasAllTags`(`Tags/TagValues.h`)를 `HasTag` 옆에 둔다. `TagIdSet`의 같은 뜻 함수와 결과가 같다. 단 `other`에 사전에 없는 태그가 있으면 `HasAllTags`는 거짓이다.
 
+### 8.1 태그 조건
+
+"이 태그는 모두 있고, 이 태그는 하나도 없고, 이 질의에 맞는다"를 한 값으로 둔다(UE `FGameplayTagRequirements`). 능력 체계의 효과가 원본과 대상의 태그를 볼 때 쓴다([능력 체계](Abilities/03-EffectAsset.ko.md) 3.1절).
+
+- **저장:** `TagRequirements{TagSet required, TagSet ignored, TagQuery query}`다. 하위 태그를 가져도 맞는다. 셋 다 비면 늘 맞는다. 빈 질의만 따로 판정하면 거짓이지만, 조건 안에서 빈 질의는 "질의가 없다"는 뜻이다.
+- **실행:** `ResolvedTagRequirements`가 `required`와 `ignored`를 사전의 번호로 풀어 둔다. 질의는 저장 값으로 두고 견줄 때 태그를 찾는다. `Read(source)`는 사전에 없는 태그의 수를 돌려준다. 그 수가 0이 아니면 부르는 쪽이 알리거나 쓰지 않는다. 모양이 깨진 질의는 `InvalidArgument`다. `Matches(tags)`는 할당하지 않는다.
+
 ## 9. 결정
 
 | 번호 | 결정 | 근거 |
@@ -110,6 +117,7 @@ EI5a(Sparks `Tag`·`TagSet`)는 TD1·TD2 뒤에 한다. 그래프 왕복 시험�
 - 개정 5(2026-12-12): 7절 여러 Engine의 사전 결합(결합 목록·번호 일치 확인·남은 사전으로 다시 결합).
 - 개정 6(2026-12-14): 5절 태그 소유 interface `ITagOwner`·`TagMatchType`(AI 런타임 AI4c1).
 - 개정 8(2026-12-22): TD3 질의 설계와 구현(8절, TDD9, 11.4절), 저장 값 판정 `HasTagExact`·`HasAnyTag`·`HasAllTags`.
+- 개정 9(2026-12-24): 태그 조건 `TagRequirements`·`ResolvedTagRequirements`(8.1절, 11.5절. 능력 체계 AB2a).
 - 개정 7(2026-12-16): 7절 바깥 사전 `EngineConfig::sharedTags`(RocksStrata 40.12절 SN1b)와 결합 여부 조회 `IsNativeTagsBound(dictionary)`.
 - 개정 4(2026-12-11): TD2b 구현(11.3절) — 폴더 읽기 `TryAddDirectory`, `UnbindNativeTags(dictionary)`, Engine·World 연결.
 - 개정 3(2026-12-11): TD2를 TD2a(저장 값·변환)·TD2b(Engine·World)로 나누고 TD2a 구현(11.2절).
@@ -141,3 +149,8 @@ EI5a(Sparks `Tag`·`TagSet`)는 TD1·TD2 뒤에 한다. 그래프 왕복 시험�
 
 - `Tags/TagQueryExpressionType.h`·`TagQueryExpression.h`(Atomic)·`TagQuery.h`·`TagQueryBuilder.h`, 구현 `TagQuery.cpp`·`TagQueryBuilder.cpp`, 식 종류 판정 `TagQueryRules.h`(비공개).
 - 시험(`TagQueryTests.cpp`, 10개 `TagQuery_*`): 식마다 양성·음성, 겹친 식, 빈 질의와 빈 식, 모르는 태그, 두 판정(`TagIdSet`·`TagSet`)의 일치, 저장 값 판정, builder의 잘못 쓴 순서와 깊이 상한, 깨진 모양, 할당 실패, 스키마 모양.
+
+### 11.5 태그 조건
+
+- `Tags/TagRequirements.h`(저장), `Tags/ResolvedTagRequirements.h`(실행), 구현 `ResolvedTagRequirements.cpp`.
+- 시험(`TagRequirementsTests.cpp`, `TagRequirements_*`): 빈 조건, 셋을 따로와 함께, 하위 태그, 모르는 태그의 수, 깨진 질의, 다시 읽기, 할당 실패.

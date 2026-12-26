@@ -35,4 +35,8 @@ struct ROCKS_GAMEPLAY_API CameraShakeDefinition {
     Array<CameraShakePatternSettings> patterns;
 };
 
+// definition으로 shake를 시작할 수 있는지다: 패턴이 하나 이상이고 모든 값이 유한하다. 에셋을 검사할
+// 때 쓴다. 거짓인 것을 시작하면 InvalidArgument다.
+ROCKS_GAMEPLAY_API bool CanStartCameraShake(const CameraShakeDefinition& definition) noexcept;
+
 } // namespace rocks

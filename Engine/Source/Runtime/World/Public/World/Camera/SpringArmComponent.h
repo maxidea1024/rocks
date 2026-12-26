@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Collision/CollisionTypes.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Rotator.h>
@@ -70,7 +71,7 @@ public:
     }
 
     void SetUsePawnControlRotation(bool use) noexcept {
-        usePawnControlRotation_ = use;
+        (void)ChangeArm(&SpringArmComponent::AssignUsePawnControlRotation, use);
     }
 
     bool InheritsPitch() const noexcept {
@@ -86,9 +87,9 @@ public:
     }
 
     void SetInherit(bool pitch, bool yaw, bool roll) noexcept {
-        inheritPitch_ = pitch;
-        inheritYaw_ = yaw;
-        inheritRoll_ = roll;
+        (void)ChangeArm(&SpringArmComponent::AssignInheritPitch, pitch);
+        (void)ChangeArm(&SpringArmComponent::AssignInheritYaw, yaw);
+        (void)ChangeArm(&SpringArmComponent::AssignInheritRoll, roll);
     }
 
     bool HasCameraLag() const noexcept {
@@ -96,7 +97,7 @@ public:
     }
 
     void SetEnableCameraLag(bool enable) noexcept {
-        enableCameraLag_ = enable;
+        (void)ChangeArm(&SpringArmComponent::AssignEnableCameraLag, enable);
     }
 
     bool HasCameraRotationLag() const noexcept {
@@ -104,7 +105,7 @@ public:
     }
 
     void SetEnableCameraRotationLag(bool enable) noexcept {
-        enableCameraRotationLag_ = enable;
+        (void)ChangeArm(&SpringArmComponent::AssignEnableCameraRotationLag, enable);
     }
 
     bool UsesCameraLagSubstepping() const noexcept {
@@ -112,7 +113,7 @@ public:
     }
 
     void SetUseCameraLagSubstepping(bool use) noexcept {
-        useCameraLagSubstepping_ = use;
+        (void)ChangeArm(&SpringArmComponent::AssignUseCameraLagSubstepping, use);
     }
 
     double CameraLagSpeed() const noexcept {
@@ -147,7 +148,7 @@ public:
     }
 
     void SetDoCollisionTest(bool test) noexcept {
-        doCollisionTest_ = test;
+        (void)ChangeArm(&SpringArmComponent::AssignDoCollisionTest, test);
     }
 
     // probe 구 반경(cm)이다.
@@ -211,61 +212,113 @@ protected:
     virtual Vec3d BlendLocations(const Vec3d& desiredArmLocation, const Vec3d& traceHitLocation,
                                  bool hitSomething, double deltaSeconds) noexcept;
 
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
+    // 편집된 팔 값으로 팔 끝을 다시 계산한다(UE는 편집 뒤 다시 등록한다).
+    void ApplyEditEffects(uint16 effects) noexcept override;
+
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "targetArmLength", Edit, Category = "Camera",
-                   Units = "Centimeters",
+    // 팔 필드의 Apply다. 팔 끝 계산은 자식을 부르므로 미룬다.
+    void OnArmFieldAssigned() noexcept;
+
+    // 실행 중 API의 쓰기다. 팔 끝은 다음 Tick이 계산하므로 효과를 미루지 않는다.
+    template <typename Param, typename Value>
+    Result<void> ChangeArm(Result<void> (SpringArmComponent::*assign)(Param) noexcept,
+                           const Value& value) noexcept {
+        const bool held = HoldEditEffect(EditEffect::Rebuild);
+        auto assigned = (this->*assign)(value);
+        if (!held) {
+            ReleaseEditEffect(EditEffect::Rebuild);
+        }
+
+        return assigned;
+    }
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "targetArmLength", Edit,
+                   Category = "Camera", Units = "Centimeters",
                    Help = "Natural length of the arm when there is no collision.")
     double targetArmLength_ = DefaultTargetArmLength;
-    ROCKS_PROPERTY(ReadOnly, Name = "socketOffset", Edit, Category = "Camera",
-                   Units = "Centimeters", Help = "Offset at the end of the arm.")
+    ROCKS_SETTER(AssignTargetArmLength, targetArmLength_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "socketOffset", Edit,
+                   Category = "Camera", Units = "Centimeters",
+                   Help = "Offset at the end of the arm.")
     Vec3d socketOffset_;
-    ROCKS_PROPERTY(ReadOnly, Name = "targetOffset", Edit, Category = "Camera",
-                   Units = "Centimeters", Help = "Offset at the start of the arm in world space.")
+    ROCKS_SETTER(AssignSocketOffset, socketOffset_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "targetOffset", Edit,
+                   Category = "Camera", Units = "Centimeters",
+                   Help = "Offset at the start of the arm in world space.")
     Vec3d targetOffset_;
-    ROCKS_PROPERTY(ReadOnly, Name = "probeSize", Edit, Category = "Camera Collision", Min = 0,
-                   EnableIf = "doCollisionTest", Units = "Centimeters",
-                   Help = "Radius of the sphere used to test for collision.")
+    ROCKS_SETTER(AssignTargetOffset, targetOffset_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "probeSize", Edit,
+                   Category = "Camera Collision", Min = 0, EnableIf = "doCollisionTest",
+                   Units = "Centimeters", Help = "Radius of the sphere used to test for collision.")
     double probeSize_ = DefaultProbeSize;
-    ROCKS_PROPERTY(ReadOnly, Name = "doCollisionTest", Edit, Category = "Camera Collision",
+    ROCKS_SETTER(AssignProbeSize, probeSize_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "doCollisionTest", Edit,
+                   Category = "Camera Collision",
                    Help = "Pull the arm in when it collides with the world.")
     bool doCollisionTest_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "probeChannel", Edit, Category = "Camera Collision",
-                   EnableIf = "doCollisionTest", Help = "Collision channel of the probe.")
+    ROCKS_SETTER(AssignDoCollisionTest, doCollisionTest_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "probeChannel", Edit,
+                   Category = "Camera Collision", EnableIf = "doCollisionTest",
+                   Help = "Collision channel of the probe.")
     CollisionChannel probeChannel_ = CollisionChannel::Camera;
-    ROCKS_PROPERTY(ReadOnly, Name = "usePawnControlRotation", Edit, Category = "Camera Settings",
+    ROCKS_SETTER(AssignProbeChannel, probeChannel_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "usePawnControlRotation",
+                   Edit, Category = "Camera Settings",
                    Help = "Use the view rotation of the controlling pawn.")
     bool usePawnControlRotation_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "inheritPitch", Edit, Category = "Camera Settings")
+    ROCKS_SETTER(AssignUsePawnControlRotation, usePawnControlRotation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "inheritPitch", Edit,
+                   Category = "Camera Settings")
     bool inheritPitch_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "inheritYaw", Edit, Category = "Camera Settings")
+    ROCKS_SETTER(AssignInheritPitch, inheritPitch_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "inheritYaw", Edit,
+                   Category = "Camera Settings")
     bool inheritYaw_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "inheritRoll", Edit, Category = "Camera Settings")
+    ROCKS_SETTER(AssignInheritYaw, inheritYaw_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "inheritRoll", Edit,
+                   Category = "Camera Settings")
     bool inheritRoll_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "enableCameraLag", Edit, Category = "Lag",
-                   Help = "Make the camera lag behind the target position.")
+    ROCKS_SETTER(AssignInheritRoll, inheritRoll_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "enableCameraLag", Edit,
+                   Category = "Lag", Help = "Make the camera lag behind the target position.")
     bool enableCameraLag_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "enableCameraRotationLag", Edit, Category = "Lag",
-                   Help = "Make the camera lag behind the target rotation.")
+    ROCKS_SETTER(AssignEnableCameraLag, enableCameraLag_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "enableCameraRotationLag",
+                   Edit, Category = "Lag", Help = "Make the camera lag behind the target rotation.")
     bool enableCameraRotationLag_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "useCameraLagSubstepping", Edit, Advanced, Category = "Lag",
+    ROCKS_SETTER(AssignEnableCameraRotationLag, enableCameraRotationLag_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "useCameraLagSubstepping",
+                   Edit, Advanced, Category = "Lag",
                    Help = "Split large frames into fixed steps for stable lag.")
     bool useCameraLagSubstepping_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "cameraLagSpeed", Edit, Category = "Lag", Min = 0, Max = 1000,
-                   EnableIf = "enableCameraLag",
+    ROCKS_SETTER(AssignUseCameraLagSubstepping, useCameraLagSubstepping_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "cameraLagSpeed", Edit,
+                   Category = "Lag", Min = 0, Max = 1000, EnableIf = "enableCameraLag",
                    Help = "How quickly the camera reaches the target position.")
     double cameraLagSpeed_ = DefaultLagSpeed;
-    ROCKS_PROPERTY(ReadOnly, Name = "cameraRotationLagSpeed", Edit, Category = "Lag", Min = 0,
-                   Max = 1000, EnableIf = "enableCameraRotationLag",
+    ROCKS_SETTER(AssignCameraLagSpeed, cameraLagSpeed_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "cameraRotationLagSpeed",
+                   Edit, Category = "Lag", Min = 0, Max = 1000,
+                   EnableIf = "enableCameraRotationLag",
                    Help = "How quickly the camera reaches the target rotation.")
     double cameraRotationLagSpeed_ = DefaultLagSpeed;
-    ROCKS_PROPERTY(ReadOnly, Name = "cameraLagMaxTimeStep", Edit, Advanced, Category = "Lag",
-                   Min = 0.005, Max = 0.5, EnableIf = "useCameraLagSubstepping", Units = "Seconds",
+    ROCKS_SETTER(AssignCameraRotationLagSpeed, cameraRotationLagSpeed_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "cameraLagMaxTimeStep",
+                   Edit, Advanced, Category = "Lag", Min = 0.005, Max = 0.5,
+                   EnableIf = "useCameraLagSubstepping", Units = "Seconds",
                    Help = "Largest step used for lag substepping.")
     double cameraLagMaxTimeStep_ = DefaultLagMaxTimeStep;
-    ROCKS_PROPERTY(ReadOnly, Name = "cameraLagMaxDistance", Edit, Category = "Lag", Min = 0,
-                   EnableIf = "enableCameraLag", Units = "Centimeters",
+    ROCKS_SETTER(AssignCameraLagMaxTimeStep, cameraLagMaxTimeStep_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnArmFieldAssigned", Name = "cameraLagMaxDistance",
+                   Edit, Category = "Lag", Min = 0, EnableIf = "enableCameraLag",
+                   Units = "Centimeters",
                    Help = "Largest distance the camera may lag behind. Zero means no limit.")
     double cameraLagMaxDistance_ = 0.0;
+    ROCKS_SETTER(AssignCameraLagMaxDistance, cameraLagMaxDistance_)
     ROCKS_NATIVE() Vec3d previousDesiredLocation_;
     ROCKS_NATIVE() Vec3d previousArmOrigin_;
     ROCKS_NATIVE() Rotator<double> previousDesiredRotation_;

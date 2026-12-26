@@ -329,6 +329,14 @@ void ScriptWorldSubsystem::ForgetScriptObject(ObjectHandle object) noexcept {
     }
 }
 
+uint32 ScriptWorldSubsystem::ScriptRevision() const noexcept {
+    return session_->Runtime()->ReloadCount() + 1;
+}
+
+bool ScriptWorldSubsystem::IsScriptObjectIsolated(ObjectHandle object) const noexcept {
+    return session_->Runtime()->RefusesCalls(object);
+}
+
 void ScriptWorldSubsystem::OnSavedValuesRestored(ObjectHandle object) noexcept {
     ScriptRuntime* const runtime = session_ != nullptr ? session_->Runtime() : nullptr;
     if (runtime == nullptr) {
@@ -340,6 +348,27 @@ void ScriptWorldSubsystem::OnSavedValuesRestored(ObjectHandle object) noexcept {
                    "The saved values of object #{Slot} could not be moved into their '@edit' "
                    "ranges ({Error})",
                    object.slot, ErrorCodeName(clamped.Error()));
+    }
+}
+
+Result<uint64> ScriptWorldSubsystem::BeginCreation() noexcept {
+    ScriptRuntime* const runtime = session_ != nullptr ? session_->Runtime() : nullptr;
+    return runtime != nullptr ? runtime->BeginEngineSpawn()
+                              : Result<uint64>::Success(ScriptRuntime::NoSpawnScope);
+}
+
+void ScriptWorldSubsystem::EndCreation(uint64 creation) noexcept {
+    ScriptRuntime* const runtime = session_ != nullptr ? session_->Runtime() : nullptr;
+    if (runtime == nullptr || creation == ScriptRuntime::NoSpawnScope) {
+        return;
+    }
+
+    if (auto ended = runtime->EndSpawnScope(creation); !ended) {
+        // 범위는 짝을 맞춰 열고 닫았다: 실패는 runtime 계약 위반이다.
+        Log::Error(LogScriptWorld,
+                   "World {World} could not close the spawn scope of a creation "
+                   "({Error})",
+                   world_->Name(), ErrorCodeName(ended.Error()));
     }
 }
 

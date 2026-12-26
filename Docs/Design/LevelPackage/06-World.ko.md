@@ -93,7 +93,13 @@ bool World::IsSettled() const noexcept;
 ```
 
 - `Settle`는 Tick의 정리 단계와 같은 함수를 부른다(따로 만들지 않는다). 파괴 hook은 그 World 종류의 규칙대로 돈다(편집 World 모드 — 6.6절).
-- 저장(3.2절 1단계)은 `IsSettled`가 거짓이면 `Busy`이고, 편집기(Strata)가 `Settle` 뒤 다시 부른다. 저장 자체는 World를 바꾸지 않는다.
+- 저장(3.2절 1단계)은 `IsSettled`가 거짓이면 `Busy`이고, 편집기(Strata)가 `Settle` 뒤 다시 부른다. 저장이 World에서 바꾸는 것은 배치 기록(Prefab 14.7절)과 아래의 저장 알림이 채우는 값뿐이다.
+- **저장 알림**(개정 14 — UE `PreSave`): 다른 객체에서 계산해 저장하는 값을 Component가 채우는 자리다. 에디터 데이터가 있는 빌드에만 있다.
+  - `World::NotifyLevelSaving(level)`이 그 Level의 Component마다 `Component::OnLevelSaving()`을 부른다. 펼친 prefab의 것도 부른다. 순서는 정하지 않는다.
+  - `SaveLevel`·`SaveLevelCopy`·`SyncLevelsForTryout`·`EncodeLevelForTryout`이 배치 기록을 다시 만들기 앞에 부른다.
+  - 알림을 받은 쪽은 자기 필드만 고친다. Actor나 Component를 만들거나 없앴으면(파괴 대기도) `Busy`다. 만든 것은 되돌리지 않는다. 부착 변경은 찾지 않는다.
+  - `OnLevelSaving`의 오류는 저장의 실패다. 앞서 바뀐 필드는 되돌리지 않는다.
+  - 쓰는 곳: `SmartObjectCollectionComponent`([SmartObject 7.4절](../SmartObject/07-EqsScriptCollection.ko.md)).
 
 ## 6.4 레벨 저장 검증
 
@@ -351,6 +357,7 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 13 | 2026-12-24 | 6.6절 `LevelAdoptOptions::lightingPayload`·`GetLevelLightingPayload`(Ignis 14.17.6절 IG13c — 셀이 자기 조명을 가지고 편입) |
+| 14 | 2026-12-23 | 6.3절 저장 알림 `World::NotifyLevelSaving`·`Component::OnLevelSaving`(SmartObject SMO8b) |
 | 12 | 2026-12-18 | 6.6절 `World::IsLevelPendingDestroy`(Ignis 14.6.8절 IG1b2 — 등록부 훑기), 레벨 listener 정정(IG1b1 리뷰): `Removing`은 `Adopted`를 받은 Level만, 알림 안 `DestroyLevel` Busy, 두 알림 안에서 주 Level이 `MainLevel()`(IG1b2 리뷰) |
 | 11 | 2026-12-18 | 6.6절 `LevelAdoptOptions::lightingData`·`GetLevelLightingData`·레벨 listener(Ignis 14.6.6절 IG1b) |
 | 10 | 2026-12-18 | 6.4절 레벨 스크립트 규칙 구현(LevelScript LS2 — 11.8절): 진단 `LevelScriptCollider`(LD18 행), LD5 CookedLoad 오류는 `CorruptData`(로더 진단 자리 전), 레벨 스크립트 `SoftEntityId` 문단을 구현 상태로 |

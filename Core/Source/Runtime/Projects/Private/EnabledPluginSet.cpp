@@ -355,6 +355,13 @@ private:
                                plugin.Name(), name);
             }
 
+            // 실행 중에 꺼질 수 있는 게임 기능에 늘 켜진 플러그인이 기댈 수 없다.
+            if (!plugin.IsGameFeature() && catalog_.At(target).IsGameFeature()) {
+                return Corrupt("{}: plugin '{}' depends on game feature '{}', but it is not a game "
+                               "feature itself; only a game feature can depend on a game feature.",
+                               plugin.FilePath(), plugin.Name(), name);
+            }
+
             if (!Visit(target, index)) {
                 return false;
             }

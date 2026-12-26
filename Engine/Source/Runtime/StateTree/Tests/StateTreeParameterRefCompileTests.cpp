@@ -247,13 +247,45 @@ TEST(StateTreeParameterRef_CompileOverrideHolder) {
     CHECK(held->reference.valueType == StateTreeRefValueType::Int32);
 }
 
-// 그 밖의 오류: 노드에 둔 매개변수 ref(대상·소스), 보통 복사, 출력, 형식 없는
+// 노드에 둔 매개변수 ref는 노드의 property ref처럼 번호를 나눈다. 매개변수의 ref를 소스로 하면
+// 간접 참조다.
+TEST(StateTreeParameterRef_CompileInNodes) {
+    ReferenceTree tree;
+    REQUIRE(tree.ready);
+    const ParameterRefNodeData held;
+    const Guid first = AddRefTask(tree, tree.root, "First", held);
+    const Guid second = AddRefTask(tree, tree.root, "Second", held);
+    const Guid native = AddRefTask(tree, tree.root, "Native", tree.target);
+    const Guid indirect = AddRefTask(tree, tree.sub, "Indirect", held);
+    REQUIRE(first != Guid{} && second != Guid{} && native != Guid{} && indirect != Guid{});
+    const StateTreeBindingSegment bag[] = {BagValue()};
+    const StateTreeBindingSegment reference[] = {HeldReference(tree)};
+    const StateTreeBindingSegment count[] = {FieldSegment<PropertyRefData>(tree, "count")};
+    REQUIRE(BindPath(tree, tree.globals, Segments(bag), first, Segments(reference)));
+    REQUIRE(BindPath(tree, first, Segments(reference), second, Segments(reference)));
+    REQUIRE(BindPath(tree, second, Segments(reference), native, Segments(count)));
+    REQUIRE(tree.Point(second, reference[0], tree.own));
+    REQUIRE(BindPath(tree, tree.inner, Segments(bag), indirect, Segments(reference)));
+    const SharedPtr<const StateTreeTemplate> templ = tree.Build();
+    REQUIRE(templ.Get() != nullptr);
+    const auto indexOf = [&templ](const Guid& node) noexcept {
+        return DefaultsOf<ParameterRefNodeData>(*templ, node).reference.index;
+    };
+    const StateTreeIndex16 global = indexOf(first);
+    REQUIRE(global.IsValid() && indexOf(indirect).IsValid());
+    CHECK(indexOf(second) == global && ReferenceOf(*templ, "Call").index == global);
+    CHECK(DefaultsOf<PropertyRefData>(*templ, native).count.index == global);
+    CHECK(templ->PropertyReferences().Size() == 2);
+    CHECK(!templ->PropertyReferences()[global.value].indirect);
+    CHECK(templ->PropertyReferences()[indexOf(indirect).value].indirect);
+}
+
+// 그 밖의 오류: 노드의 ref와 다른 형식, 묶지 않은 노드의 필수 ref, 보통 복사, 출력, 형식 없는
 // ref, 노드 ref와 다른 형식, 여러 형식을 받는 노드 ref를 소스로 하는 ref.
 TEST(StateTreeParameterRef_CompileErrors) {
     enum class Case : uint8 {
-        NodeTarget,
-        NodeSource,
-        NodeSourceToParameters,
+        NodeOtherType,
+        NodeRequired,
         Copy,
         Output,
         NoType,
@@ -266,9 +298,8 @@ TEST(StateTreeParameterRef_CompileErrors) {
         const char* error;
     };
 
-    const Row rows[] = {{Case::NodeTarget, ParameterReferencePlaceTemplate},
-                        {Case::NodeSource, ParameterReferencePlaceTemplate},
-                        {Case::NodeSourceToParameters, ParameterReferencePlaceTemplate},
+    const Row rows[] = {{Case::NodeOtherType, ReferenceTypeTemplate},
+                        {Case::NodeRequired, ReferenceExpectedTemplate},
                         {Case::Copy, IncompatibleTemplate},
                         {Case::Output, OutputToReferenceTemplate},
                         {Case::NoType, ReferenceNoTypeTemplate},
@@ -280,30 +311,30 @@ TEST(StateTreeParameterRef_CompileErrors) {
         ReferenceTree tree(row.item == Case::NoType ? StateTreeParameterRef{}
                                                     : StateTreeParameterRef::To<int32>());
         REQUIRE(tree.ready);
-        const ParameterRefNodeData misplaced;
-        const Guid holder = AddRefTask(tree, tree.root, "Holder", misplaced);
+        ParameterRefNodeData holding;
+        if (row.item == Case::NodeOtherType) {
+            holding.reference = StateTreeParameterRef::To<float>();
+        } else if (row.item == Case::NodeRequired) {
+            holding.reference = StateTreeParameterRef::To<int32>();
+        }
+
+        const Guid holder = AddRefTask(tree, tree.root, "Holder", holding);
         const Guid node = AddRefTask(tree, tree.x, "Writer", tree.target);
-        const Guid outer = AddRefTask(tree, tree.b, "Outer", tree.target);
         const Guid output = AddRefTask(tree, tree.x, "Output", tree.source);
-        REQUIRE(holder != Guid{} && node != Guid{} && outer != Guid{} && output != Guid{});
+        REQUIRE(holder != Guid{} && node != Guid{} && output != Guid{});
         const StateTreeBindingSegment held = FieldSegment<ParameterRefNodeData>(tree, "reference");
         const StateTreeBindingSegment heldPath[] = {held};
         const StateTreeBindingSegment bag[] = {BagValue()};
-        const StateTreeBindingSegment count[] = {FieldSegment<PropertyRefData>(tree, "count")};
         const StateTreeBindingSegment result[] = {tree.SourceField("result")};
-        if (row.item != Case::NodeSourceToParameters && row.item != Case::ManyTypes) {
+        if (row.item != Case::ManyTypes) {
             REQUIRE(tree.Point(tree.sourceTask, tree.SourceField("result"), tree.own));
         }
 
         switch (row.item) {
-        case Case::NodeTarget:
+        case Case::NodeOtherType:
             REQUIRE(BindPath(tree, tree.globals, Segments(bag), holder, Segments(heldPath)));
             break;
-        case Case::NodeSource:
-            REQUIRE(BindPath(tree, holder, Segments(heldPath), outer, Segments(count)));
-            break;
-        case Case::NodeSourceToParameters:
-            REQUIRE(tree.Point(holder, held, tree.own));
+        case Case::NodeRequired:
             break;
         case Case::Copy:
             REQUIRE(FeedNode(tree, tree.inner, IdOf<ProbeTask>(tree, tree.xt)));

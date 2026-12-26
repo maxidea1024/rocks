@@ -112,6 +112,11 @@ public:
     Event<GameplayResourceSet, GameplayResourceSet> claimedResourcesChanged;
 
 protected:
+    // 앞으로 count개의 task를 활성화해도 목록에 넣다가 실패하지 않게 자리를 잡는다. 활성화는
+    // 실패를 돌려주지 못하고 task를 끝내므로, 시작의 성공을 약속하는 쪽이 먼저 부른다. 오류: 할당
+    // 실패.
+    Result<void> ReserveTaskLists(usize count) noexcept;
+
     // Tick 목록 사본의 task를 Tick한다(UE TickComponent).
     void OnTick(const TickContext& context) noexcept override;
     // 남은 task를 끝내고 연결을 끊는다.

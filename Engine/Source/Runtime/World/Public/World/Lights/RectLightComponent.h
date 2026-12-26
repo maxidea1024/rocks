@@ -111,32 +111,52 @@ public:
     Result<void> SetSourceTextureOffset(Vec2 offset) noexcept;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "sourceWidth", Edit, Category = "Light", Min = 1, Max = 100000,
-                   SliderMax = 1000, Units = "Centimeters")
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "sourceWidth", Edit,
+                   Category = "Light", Min = 1, Max = 100000, SliderMax = 1000,
+                   Units = "Centimeters")
     float sourceWidth_ = DefaultSourceSize;
-    ROCKS_PROPERTY(ReadOnly, Name = "sourceHeight", Edit, Category = "Light", Min = 1, Max = 100000,
-                   SliderMax = 1000, Units = "Centimeters")
+    ROCKS_SETTER(AssignSourceWidth, sourceWidth_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "sourceHeight", Edit,
+                   Category = "Light", Min = 1, Max = 100000, SliderMax = 1000,
+                   Units = "Centimeters")
     float sourceHeight_ = DefaultSourceSize;
-    ROCKS_PROPERTY(ReadOnly, Name = "barnDoorAngle", Edit, Category = "Light", Min = 0, Max = 88,
-                   Units = "Degrees", Help = "Angle of the barn doors around the light.")
+    ROCKS_SETTER(AssignSourceHeight, sourceHeight_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "barnDoorAngle", Edit,
+                   Category = "Light", Min = 0, Max = 88, Units = "Degrees",
+                   Help = "Angle of the barn doors around the light.")
     float barnDoorAngle_ = MaxBarnDoorAngle;
-    ROCKS_PROPERTY(ReadOnly, Name = "barnDoorLength", Edit, Category = "Light", Min = 0.1,
-                   Units = "Centimeters", Help = "Length of the barn doors.")
+    ROCKS_SETTER(AssignBarnDoorAngle, barnDoorAngle_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "barnDoorLength", Edit,
+                   Category = "Light", Min = 0.1, Units = "Centimeters",
+                   Help = "Length of the barn doors.")
     float barnDoorLength_ = DefaultBarnDoorLength;
-    ROCKS_PROPERTY(ReadOnly, Name = "sourceTexture", Edit, Category = "Light",
+    ROCKS_SETTER(AssignBarnDoorLength, barnDoorLength_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "sourceTexture", Edit,
+                   Category = "Light",
                    Help = "Texture that modulates the light emitted by the rect.")
     SoftObjectRef<Object> sourceTexture_;
-    ROCKS_PROPERTY(ReadOnly, Name = "sourceTextureScale", Edit, Advanced, Category = "Light",
+    ROCKS_SETTER(AssignSourceTexture, sourceTexture_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "sourceTextureScale",
+                   Edit, Advanced, Category = "Light",
                    Help = "Scale applied to the source texture coordinates.")
     Vec2 sourceTextureScale_{1.0f, 1.0f};
-    ROCKS_PROPERTY(ReadOnly, Name = "sourceTextureOffset", Edit, Advanced, Category = "Light",
+    ROCKS_SETTER(AssignSourceTextureScale, sourceTextureScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "sourceTextureOffset",
+                   Edit, Advanced, Category = "Light",
                    Help = "Offset applied to the source texture coordinates.")
     Vec2 sourceTextureOffset_{0.0f, 0.0f};
-    ROCKS_PROPERTY(ReadOnly, Name = "lightFunctionConeAngle", Edit, Category = "Light Function",
-                   Min = 0, Max = 89,
+    ROCKS_SETTER(AssignSourceTextureOffset, sourceTextureOffset_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "lightFunctionConeAngle", Edit, Category = "Light Function", Min = 0,
+                   Max = 89,
                    Help = "Cone angle of the perspective light function projection. Zero uses "
                           "an orthographic projection.")
     float lightFunctionConeAngle_ = 0.0f;
+    ROCKS_SETTER(AssignLightFunctionConeAngle, lightFunctionConeAngle_)
 };
 
 } // namespace rocks

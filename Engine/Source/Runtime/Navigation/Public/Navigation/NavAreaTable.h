@@ -72,6 +72,8 @@ public:
     float TravelCost(usize area) const noexcept;
     float EnteringCost(usize area) const noexcept;
     uint16 Flags(usize area) const noexcept;
+    // 디버그 표시의 색이다. 없는 번호는 빨강이다.
+    Color DrawColor(usize area) const noexcept;
 
 private:
     NavAreaDefinition areas_[NavMaxAreas];

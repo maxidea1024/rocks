@@ -99,6 +99,8 @@ private:
     uint32 LowerIdentifier(uint32 node) noexcept;
     uint32 LowerBinary(uint32 node, uint32 expected) noexcept;
     uint32 LowerBinaryStep(uint32 node, uint32 left, uint32 expected) noexcept;
+    // 괄호를 벗긴 식이 `null`인지다.
+    bool IsNullLiteral(uint32 node) const noexcept;
     uint32 LowerLogical(uint32 node) noexcept;
     uint32 LowerCoalesce(uint32 node, uint32 expected) noexcept;
     uint32 LowerUnary(uint32 node, uint32 expected) noexcept;

@@ -27,10 +27,10 @@ AI8(1.5절)이다. UE 5.8 원본은 아래와 같다(`AI/` = `Engine/Source/Runt
   - 비동기 노드(`bCanRunAsync`·`IsCurrentlyRunningAsync` — Mass 생성기만 쓴다, AID70)
   - Composite의 `bAllowDifferentItemTypes`·`ForcedItemType`(UE도 "use at own risk" 메모리 배치 우회 — 형식이 다른 자식은 만들기 오류, AID65)
   - `EnvQueryTest_Random`(UE 5.8 `DeprecatedNode` — run mode의 무작위 고르기가 대신한다)
-  - 이름으로 template 찾기(`FindQueryTemplate` — 콘솔 `RunEQS`용, AI9), `UEnvQueryInstanceBlueprintWrapper`·`RunEQSQuery`(스크립트 노출 — EI5), 디버그 자료(`USE_EQS_DEBUGGER`의 `DebugData`·`FEQSDebugger`·통계 저장·`GetBoundingBox`·`EQSRenderingComponent`·`EQSTestingPawn` — AI9), 시각 로그
+  - 이름으로 template 찾기(`FindQueryTemplate` — 콘솔 `RunEQS`용, AI9), `UEnvQueryInstanceBlueprintWrapper`·`RunEQSQuery`(스크립트 노출 — EI5), 디버그 자료(`USE_EQS_DEBUGGER`의 `DebugData`·`FEQSDebugger` — AI9, [15.7절](15-GameplayDebugger.ko.md)의 `EnvQueryRecord`), 통계 저장·`GetBoundingBox`·`EQSRenderingComponent`·`EQSTestingPawn`(AI9), 시각 로그
   - 노드 판(`VerNum`·`UpdateNodeVersion`)과 옛 에셋 고침(`ReferenceValueFix`·`TestOrder` 다시 채우기·`EEnvQueryParam` 이름 바꿈 — 하위호환)
   - blackboard key에 담긴 질의 template(`bUseBBKeyForQueryTemplate` — Object key 값은 World handle이라 에셋을 담지 못한다, AID4)
-- **기다리는 것**: `EnvQueryTest_GameplayTags`는 태그 질의(TagDictionary TD3 `TagQuery`)를 기다린다. 스크립트 노드(`EnvQueryGenerator_BlueprintBase`·`EnvQueryContext_BlueprintBase`)는 AI7과 같이 함수 리플렉션 FR3을 기다린다(AID63).
+- **기다리는 것**: `EnvQueryTest_GameplayTags`는 태그 질의(TagDictionary TD3 `TagQuery`)를 기다린다. 스크립트 노드(`EnvQueryGenerator_BlueprintBase`·`EnvQueryContext_BlueprintBase`)는 AI7d에서 들였다(14.15절).
 
 ### 11.2 형식(AI8a)
 
@@ -155,7 +155,7 @@ UE `FEnvQueryInstance`. Rocks `EnvQueryInstance : EnvQueryResult`(C++, `SharedPt
 
 ### 11.9 `EnvQueryManager`(AI8a)
 
-UE `UEnvQueryManager : UAISubsystem`. Rocks는 따로 WorldSubsystem이다(AID52 선례). 생성 정보 이름 `EnvQueryManager`, Game·Tryout·Preview World(AiSystem과 같다).
+UE `UEnvQueryManager : UAISubsystem`. Rocks는 따로 WorldSubsystem이다(AID52 선례). 생성 정보 이름 `EnvQueryManager`, Game·Editor·Tryout·Preview World(AiSystem과 같다). 편집 World에서도 프레임마다 돈다(16.1절).
 
 - **요청** `EnvQueryRequest`: `SharedPtr<const EnvQueryTemplate>`, 주인 handle, 이름 있는 매개변수(`SetFloatParam`·`SetIntParam`·`SetBoolParam`·`SetNamedParam(EnvNamedValue)`·`SetNamedParams` — 형식 있는 값 `EnvQueryParamValue`, AID68). `Execute(world, runMode, delegate) → int32`: 주인이 무효면 Warning `Unknown owner of request: {Query}`, manager가 없으면 Warning `Missing EQS manager!` 뒤 무효 id.
 - **`RunQuery(request, runMode, delegate) → int32`**: instance를 만들어(template 없음은 Warning `Error creating query instance for QueryTemplate: NONE - Owner: {Owner}` 뒤 무효 id) 실행 목록에 넣고 id를 돌려준다. `RunQuery(instance, delegate)`도 있다.

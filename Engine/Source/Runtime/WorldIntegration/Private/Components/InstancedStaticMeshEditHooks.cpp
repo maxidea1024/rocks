@@ -74,7 +74,8 @@ Result<void> InstancedStaticMeshComponent::BeforeEdit(const EditChange& change) 
     return Result<void>::Success();
 }
 
-void InstancedStaticMeshComponent::AfterEdit(const EditChange&) noexcept {
+void InstancedStaticMeshComponent::AfterEdit(const EditChange& change) noexcept {
+    StaticMeshComponent::AfterEdit(change);
     // 쓰지 않았거나 취소된 편집은 Apply가 둔 번호를 쓰지 않았다.
     pendingElementKind_ = EditChangeKind::General;
     pendingElementIndex_ = NoEditElement;
@@ -82,6 +83,10 @@ void InstancedStaticMeshComponent::AfterEdit(const EditChange&) noexcept {
 
 Result<void>
 InstancedStaticMeshComponent::CollectEditCompanions(EditCompanions& out) const noexcept {
+    if (auto collected = StaticMeshComponent::CollectEditCompanions(out); !collected) {
+        return collected;
+    }
+
     const InstancedStaticMeshFieldIds& ids = InstancedStaticMeshFields();
     const Guid member = out.Change().memberField;
     if (member != ids.instances && member != ids.floatCount) {

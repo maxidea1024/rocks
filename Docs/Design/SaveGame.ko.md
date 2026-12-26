@@ -1,6 +1,6 @@
 # 세이브 게임
 
-상태: 개정 6(2026-12-23) — SV1–SV5 구현.
+상태: 개정 7(2026-12-25) — SV1–SV5 구현.
 
 게임 진행을 슬롯 파일에 저장하고 읽는 엔진 계층이다. Sparks의 `@save`([SL 15장](SparksLanguage/15-SaveAndData.ko.md), 연동 단계 EI7)와 C++ 게임이 함께 쓴다. [전체 계획](EngineImplementationPlan.ko.md) 10.3절의 SaveGame 항목을 구체화하며, 다르면 이 문서가 이긴다.
 
@@ -146,12 +146,12 @@ Sparks에서는 `Saves.CaptureWorld(hero)`와 `await Saves.RestoreWorld(hero)`�
 - **SV-D26 식별.** Actor는 `World::GetEntityId`, Component는 Actor에서부터의 이름 경로다. 배치 Actor, 배치 prefab, 레벨 인스턴스, 스트리밍 셀 모두 다시 열면 같은 값이다. 이름이 같은데 타입이 다르면 적용하지 않고 Warning을 남긴다. 게임이 지운 Component는 기록하지 않으므로 레벨과 함께 돌아오고, 게임이 붙인 Component는 담지 않는다.
 - **SV-D27 적용 자리.** 객체를 공개하기 전이다. 그래서 `OnRegister`, `OnAwake`, `on Enable`이 모두 저장된 값을 본다(SL 15장의 예). 이미 있는 세 자리에서 부른다: 레벨 본문의 Commit 전, prefab 생성의 override 적용 뒤, `World::SpawnActor`의 Commit 전. 변경 통지(`on X.Changed`)는 부르지 않는다. 로드와 같다.
 - **SV-D28 파괴.** 게임이 레벨이 준 Actor의 파괴를 요청하면(`DestroyActor`, 수명 만료) 그 식별자를 적는다. 레벨을 내리거나 World를 옮겨서 끝난 것은 적지 않는다. 다시 열 때는 깨우기 직전에 지우므로 그 Actor의 `OnAwake`도 `OnDestroy`도 돌지 않는다. 저장 표시가 있는 필드가 없는 Actor도 해당한다(부순 상자가 되살아나지 않는다). 레벨이 준 Actor인지는 World가 편입할 때 표시한다. 깨우거나 켜다가 실패해 되돌린 Actor와 그 때문에 함께 지워진 배치의 형제는 적지 않는다(다음에 다시 만든다). `OnAwake`에서 스스로를 파괴한 것은 게임이 지운 것이다. 스크립트가 요청해 단계 끝에 적용할 파괴(ERD104)도 담을 때는 이미 지운 것으로 본다(`World::CollectRequestedDestroys`).
-- **SV-D29 위치.** 레벨이 준 Actor는 루트가 Movable이고 저장 표시가 있는 필드가 하나라도 있을 때, 위치가 달라졌으면 루트의 World Transform을 담는다. 그래서 레벨 인스턴스를 옮긴 새 빌드에서도 옛 World 자리로 돌아온다. prefab 배치의 앵커는 지킬 수 있으면 지킨다. 부착 관계는 담지 않는다. 게임 중에 붙이거나 뗀 루트는 위치를 담지 않고 Warning을 남긴다(부착을 되살리지 않으므로 그 위치도 뜻이 없다). 새 빌드의 레벨이 루트를 붙이거나 Static으로 바꿔 자리를 되돌리지 못했으면 담은 자리를 그대로 이어 간다.
+- **SV-D29 위치.** 레벨이 준 Actor는 루트가 Movable이고 지금 저장할 필드가 하나라도 있을 때(SV-D39), 위치가 달라졌으면 루트의 World Transform을 담는다. 그래서 레벨 인스턴스를 옮긴 새 빌드에서도 옛 World 자리로 돌아온다. prefab 배치의 앵커는 지킬 수 있으면 지킨다. 부착 관계는 담지 않는다. 게임 중에 붙이거나 뗀 루트는 위치를 담지 않고 Warning을 남긴다(부착을 되살리지 않으므로 그 위치도 뜻이 없다). 새 빌드의 레벨이 루트를 붙이거나 Static으로 바꿔 자리를 되돌리지 못했으면 담은 자리를 그대로 이어 간다.
 - **SV-D30 게임 중에 만든 Actor.** Actor의 새 필드 `savesWithWorld`(기본 거짓)가 참인 것만 담는다. UE의 클래스 목록 설정 대신 Actor가 스스로 정한다. 표시 필드가 있다고 자동으로 담지 않는 까닭은 PlayerController나 Pawn처럼 게임 틀이 다시 만드는 Actor가 둘이 되기 때문이다. prefab으로 만든 것은 원형 에셋 ID, 인스턴스 Guid, 위치를, 클래스로 만든 것은 타입 ID, Entity ID, 위치를 담는다. 같은 Guid로 다시 만들면 Entity ID가 같으므로 값은 SV-D27과 같은 길로 들어간다.
   - **prefab은 인스턴스째 다룬다.** 살아 있는 Actor 가운데 하나라도 켜져 있으면 인스턴스 전부를 담고, 게임이 지운 Actor는 지운 것으로 적는다. 어느 prefab의 인스턴스인지는 만들 때만 알 수 있으므로(`WorldSaveSource::OnPrefabSpawned`, 그 인스턴스의 hook보다 먼저) prefab 안에서 켜 두어야 한다. 만든 뒤에 켠 것은 Warning을 남기고 담지 않는다. 만들 때 준 override는 담지 않고 Warning을 남긴다.
   - **맵 코드가 만든 것은 담지 않는다.** Play 전에 `MapDesc::populate`가 만든 Actor(출처가 Runtime이 아닌 것)와 prefab(`SpawnedPrefabInstance::byMapCode`)은 맵을 열 때마다 그 코드가 다시 만들므로, 담으면 둘이 된다. `savesWithWorld`를 켜 두었으면 담을 때 Warning을 한 번 남긴다.
   - **되살린 것은 다시 담긴다.** 주 레벨의 것은 Play 전에 되살아나지만 맵 코드가 만든 것이 아니다. 클래스로 만든 것은 `SpawnParams::spawnedDuringPlay`로 원래의 출처(Runtime)와 목록(`Level::SpawnedActors`)에 돌려놓고, prefab은 되살리는 중(`IsRespawning`)이면 맵 코드의 것으로 보지 않는다. 그래서 불러온 게임을 다시 저장해도 빠지지 않는다.
-  - **값은 모두 담는다.** 비교할 레벨 값이 없으므로 저장 표시 필드 전부를 담는다. 게임이 붙인 Component(출처가 Runtime)는 뺀다.
+  - **값은 모두 담는다.** 비교할 레벨 값이 없으므로 지금 저장할 필드(SV-D39) 전부를 담는다. 게임이 붙인 Component(출처가 Runtime)는 뺀다.
   - **위치는 루트마다 World 값이다.** 다시 만든 루트에 부모가 있으면 원형의 상대 값을 그대로 둔다. 클래스로 만든 것은 루트의 클래스 기본 자리를 곱하지 않는다(`SpawnParams::replacesRootTransform`). 부착과 소유자는 담지 않는다.
   - **레벨.** 에셋 ID, 레벨 인스턴스 Guid, 셀 번호로 찾는다. 영구 레벨의 것은 주 레벨이 올라왔을 때 만든다. 에셋이 아닌 레벨의 것은 다시 찾을 수 없으므로 Warning을 남기고 담지 않는다. 셀 번호는 맵을 다시 쿠킹하면 바뀔 수 있다. 그러면 다른 셀이 올라올 때 저장된 자리에 나타난다. 늘 있어야 하는 것은 영구 레벨에 만든다(`SpawnParams`의 기본값이다).
   - **다시 만드는 때.** 레벨의 본문과 배치가 모두 올라온 뒤, 레벨 스크립트보다 먼저다(`OnLevelReady`). 만드는 순서는 정하지 않는다. 만들지 못한 것은 Error를 남기고 상태에 그대로 두어 다음에 레벨이 올라올 때 다시 해 본다. 같은 ID의 Actor가 이미 있으면 있는 것을 두고 저장된 것을 버린다. 되살아나는 `OnAwake`가 스스로를 파괴하면 끝난 것으로 본다. 되살아나는 hook 안에서 담아도 그것이 빠지지 않고, 자리는 곧 놓일 자리다(`World::GetPendingRootWorld`). 되살아나다가 레벨을 내려 새로 담겼으면 옛 기록은 버린다.
@@ -166,6 +166,18 @@ Sparks에서는 `Saves.CaptureWorld(hero)`와 `await Saves.RestoreWorld(hero)`�
 - **SV-D35 호환성.** 필드 하나하나는 5절의 정책을 따른다(모르는 필드 건너뛰기, 형 변환, `@formerly`). 클래스가 없거나 레벨에서 사라진 Actor의 기록은 버리지 않고 다음 `Capture`에 그대로 다시 담는다. 콘텐츠를 잠시 뺀 빌드로 저장해도 잃지 않는다. 기록이 계속 쌓이는 것을 막는 정리는 게임의 몫이고 `SaveData::RemoveWorldState(레벨 에셋 ID)`를 준다. 게임 중에 새 Guid로 올린 레벨 인스턴스는 다시 찾을 수 없는 기록을 남긴다. 상태를 이어 갈 인스턴스에는 늘 같은 Guid를 준다. 형이 바뀌어 쓰지 못한 필드는 되돌린 값으로 치지 않는다. 그래서 다음에 담을 때 레벨 값과 견준다.
 - **SV-D36 실패의 범위.** 객체 하나의 값이 틀리면 그 객체만 레벨이 준 값으로 남고 Error 로그 한 줄을 남긴다. 쓸 수 없는 그 값은 담아 둔 상태에서도 버린다. 레벨은 열린다. 상태 전체의 형식이 깨졌으면 `Restore`가 `CorruptData`, 더 새로운 형식이면 `Unsupported`다. 저장 표시 필드에 강한 객체 참조가 있으면 `Capture`가 그 객체를 건너뛰고 Error 로그를 남긴다(SV2의 거부와 같은 규칙). World 안의 객체는 `SoftEntityId`로 담는다.
 - **SV-D37 범위 보정.** SV-D20의 보정을 이 값에도 한다. Sparks 필드의 범위 밖 값은 `on Awake` 전에 가까운 경계로 고친다. World에 들어온 뒤 깨우기 전에(`OnActorArriving`) 되돌린 객체마다 `World::NotifySavedValuesRestored`로 알리고(클래스로 다시 만드는 Actor도 같다), ScriptWorld가 스크립트 host 접점(`ScriptObjectHost::OnSavedValuesRestored`)으로 받아 고친다. WorldSave는 스크립트를 모른다.
+- **SV-D39 Component가 정하는 저장.** 값의 주인이 필드가 아니라 실행 중의 상태인 Component가 있다(능력 체계의 효과). 이런 Component는 세 함수를 재정의한다. 기본 구현은 표시가 있는 필드를 늘 담고 아무 일도 하지 않는다.
+
+  | `Component`의 함수 | 부르는 때 |
+  |---|---|
+  | `SavesField(field)` | 저장 표시가 있는 필드마다 묻는다. 거짓이면 그 필드가 지금은 없는 것처럼 다룬다 |
+  | `OnSavingWorldState()` | 저장할 필드가 하나라도 있으면, 값을 읽기 바로 앞에 부른다. 저장 필드를 채운다. 자기 필드만 고치고 게임 코드를 부르지 않는다 |
+  | `OnWorldStateSaved()` | 읽은 뒤에 부른다. 읽지 못했거나 `OnSavingWorldState`가 실패했어도 부른다. 채운 것을 비운다 |
+
+  - 지금 저장할 필드가 없는 Component는 담지 않고, 앞서 담은 값도 버린다. Actor와 다른 Component에도 저장할 필드가 없으면 위치도 담지 않는다(SV-D29).
+  - `OnSavingWorldState`가 실패하면 읽지 못한 것과 같다. Error를 남기고, 레벨이 준 Actor면 앞서 담은 값을 그대로 둔다.
+  - 게임이 지운 Component는 마지막으로 물었을 때의 답을 쓴다. 레벨이 올라올 때와 담을 때마다 묻는다. 저장할 것이 있다고 했으면 앞의 기록을 이어 가고, 없다고 했으면 버린다.
+  - 레벨이 준 값의 해시(SV-D25)는 묻거나 부르지 않고 모든 표시 필드로 구한다.
 
 ### 7.2 형식
 
@@ -291,6 +303,7 @@ SV1–SV4가 EI7의 `@save`를 끝낸다. SV5는 그 다음이다.
 
 ## 10. 개정
 
+- 개정 7(2026-12-25): SV-D39 — Component가 저장할 필드를 그때그때 정하고, 읽기 바로 앞에 값을 채운다. SV-D29의 위치는 지금 저장할 필드가 있는 Actor만 담는다.
 - 개정 6(2026-12-23): SV5 구현 — 큰 상태를 조각으로 나눔, `RemoveWorldState`, prefab은 인스턴스째 담음, 받는 때는 주 레벨을 준비할 때, 끝나는 World는 담지 않음, 형식 세부, Sparks `CaptureWorld`·`RestoreWorld`(SV-D38), 범위 보정의 접점. 리뷰 반영 — 만들기 되돌림은 파괴로 적지 않음, 미룬 파괴도 지운 것으로 담음, hook 안에서 담기, 형이 바뀐 필드, 되돌리지 못한 자리.
 - 개정 5(2026-12-23): SV5 확정 — 새 모듈 WorldSave, 달라진 값만 담기, 공개 전 적용, 파괴 기록, 게임 중 만든 Actor, 스트리밍(SV-D24–D37).
 - 개정 4(2026-12-23): SV4 확정 — `Saves`의 함수 여덟 개와 규칙(SV-D15–D23), 저장 객체의 수명, 범위 보정의 자리.

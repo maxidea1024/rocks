@@ -26,6 +26,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | `GameplayTasks` | `Engine/Source/Runtime/GameplayTasks/` | `ObjectRuntime`, `World` | gameplay task·component·자원·owner interface(AI3a — 7장). `Gameplay`가 public으로 의존한다(AID35) |
 
 - 이름공간은 `rocks`다(Gameplay·Navigation과 같다). 로그 범주는 `LogBlackboard`·`LogBehaviorTree`·`LogAiPerception`·`LogGameplayTasks`(UE 이름 — AI1a는 `LogBlackboard`만 쓴다)다. 모듈 할당기는 두지 않는다(값·사본은 component와 사본을 만든 쪽 allocator를 쓴다 — 개정 3).
+- `BehaviorTreeDebug`(`Engine/Source/Developer/BehaviorTreeDebug/`, `Ai`에 의존)는 behavior tree 실행 기록과 디버거 모델이다(17장). 게임에는 링크하지 않는다.
 - `Gameplay`(AiController·BrainComponent·PathFollowingComponent)는 `Ai`를 모른다(ERD122). 그래서 AiController가 blackboard·behavior tree를 부르는 UE 함수(`RunBehaviorTree`·`UseBlackboard`·`ShouldSyncBlackboardWith`)는 둘로 나뉜다: Gameplay에 남는 virtual 자리(인자는 Gameplay의 `AiBlackboardBase` — AID10)와 Ai 모듈의 함수(AI2). UE `AAIController`가 직접 하던 일을 결과가 같게 나눈다.
 - `GameplayTasks`는 UE처럼 AI와 따로다. 능력 체계(CR45 — UE GAS)가 그 위에 선다.
 
@@ -52,6 +53,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | `FAISystem::InvalidLocation`·`InvalidRotation` | `AiInvalidLocation`·`AiInvalidRotation` |
 | `UBehaviorTree`·`UBTNode`·`UBTCompositeNode`·`UBTTaskNode`·`UBTDecorator`·`UBTService`·`UBTAuxiliaryNode` | `BehaviorTree`·`BtNode`·`BtCompositeNode`·`BtTaskNode`·`BtDecorator`·`BtService`·`BtAuxiliaryNode` |
 | `UBehaviorTreeComponent` | `BehaviorTreeComponent` |
+| `FBehaviorTreeExecutionStep`·`FBehaviorTreeDebuggerInstance`·`FBehaviorTreeDebugger` | `BehaviorTreeStep`·`BehaviorTreeStepTree`·`BehaviorTreeDebugger`(17장) |
 | `UBehaviorTreeManager` | 없음 — template 공유는 33장 공유 값 `BehaviorTreeTemplateSetShared`(AID28) |
 | `EAIRequestPriority`·`FAIResourceLock`·`EAILogicResuming` | `AiRequestPriority`·`AiResourceLock`·`AiLogicResuming`(Gameplay — 6.4·6.5절) |
 | `UBTComposite_Selector` 등 | `BtSelector`·`BtSequence`·`BtSimpleParallel`, `BtDecoratorBlackboard`·…, `BtTaskMoveTo`·…, `BtServiceDefaultFocus`(접두 `Bt` + 종류 이름) |
@@ -95,7 +97,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AI6 | smart link(`NavLinkCustomComponent`), RVO 회피(`AvoidanceManager`) | NV6, CM13 |
 | AI7 | 스크립트 노드(Sparks — UE `BTTask_BlueprintBase`·`BTDecorator_BlueprintBase`·`BTService_BlueprintBase`)와 노드 인스턴스(UE `bCreateNodeInstance`). FR3은 EI10d로 끝났다(5fc0f8ccf). 상세 설계 [14장](14-ScriptNodes.ko.md) — AI7a 기반·task, AI7b decorator·service, AI7c 노드별 값·blackboard key·함수 모음, AI7d EQS·smart link 스크립트 진입. **Sparks 세션 선행 S1–S3을 기다린다**(14.2절 — 재정의 판정 공개판, World 범위 스크립트 객체 만들기·파괴, 대기 중 비동기 취소) | AI4, Sparks 엔진 연동(EI10d), 14.2절 S1–S3 |
 | AI8 | EQS(질의 에셋·관리자·생성기·시험·문맥, `BtServiceRunEqs`·`BtTaskRunEqsQuery`). AI8a(핵심·내비 없는 노드), AI8b(내비·물리, 12장), AI8c(behavior tree·AI task 연결, 13장 — AI8c1·AI8c2)로 나눈다(11장, AID72) | AI4 |
-| AI9 | gameplay debugger·디버그 표시(`GameplayDebugDrawComponent`·`EqsDrawComponent`), behavior tree 실행 기록 | CR23(렌더 RS13) |
+| AI9 | gameplay debugger의 AI 항목·디버그 표시(`EqsDrawComponent`), behavior tree 실행 기록(17장). 디버거 본체는 [게임플레이 디버거](../GameplayDebugger/README.ko.md)의 GD1·GD2 | CR23(끝) |
 
 - 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push다. 세부는 그 단계 장에 쓴다(AI1 = 2장).
 - AI2는 AI2a(에셋·노드·template — 3장), AI2b(실행기 핵심·AI 메시지 — 4장), AI2c(관찰자 중단·병렬 — 5장), AI2d(하위 트리·일시 정지·자원 잠금·AiController — 6장)로 나눈다(UE `BehaviorTreeComponent.cpp` 3600줄). AI2d는 다시 AI2d1(하위 트리·동적 하위 트리·일시 정지·자원 잠금)과 AI2d2(기본 트리 에셋·AiController 함수)로 나눈다(AID24).
@@ -181,7 +183,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 | AID74 | batch 투영·여러 높이 투영·경로 거리 검색은 `NavigationSystem` virtual(Navigation ND52–ND54, 12.8절) | Ai는 Detour를 모른다 |
 | AID75 | 경로 거리 검색 결과는 UE node pool과 같은 집합, 펼치지 않은 node 거리는 거절된 가장 작은 거리(12.8절) | UE `HasPath`를 지키고 0 비용 결함은 따르지 않는다 |
 | AID76 | AI8b를 AI8b1(내비)·AI8b2(물리·Volume·PerceivedActors)로 나눈다(12.1절) | 선행과 시험 장면이 다르다 |
-| AID77 | nav agent 풀기는 Ai Private `EqsNavAgentOf`(12.3절) | Pawn·Controller 두 경우, World interface는 쓰는 곳이 늘면 |
+| AID77 | nav agent 풀기는 Ai 공개 `FindActorNavAgent`(12.3절) | Pawn·Controller 두 경우다. EQS와 Smart Object 입구 찾기가 같이 쓴다 |
 | AID78 | 뜻이 분명한 UE 결함은 따르지 않고 차이로 적는다(12.9절) | 결함을 옮기면 같은 오작동이다 |
 | AID79 | behavior tree 노드의 질의 template은 묶음을 만들 때 함께 만들어 실행 노드가 쥔다(13.4절) | 묶음은 World 밖에서 만들고 실행 중 에셋 접근이 없다 |
 | AID80 | 질의 완료 delegate는 owner component handle과 실행 노드를 담는다(13.7절) | 공유 실행 노드는 component를 모른다. 주인 Pawn에서 찾으면 Controller가 바뀔 때 틀린다 |
@@ -208,6 +210,22 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 - 개정 63(2026-12-16): AI8c 남은 시험 끝(13.16절) — 재귀 시험에 두 질의 동시 진행 확인, 질의 중 World 끝내기 Error 없음. manager 정리 때 살아 있는 component는 World 끝에서 생기지 않음(Actor 정리가 앞).
 - 개정 64(2026-12-18): AI7 상세 설계(14장) — 단계 AI7a–AI7d, Sparks 세션 선행 S1–S3(재정의 판정 공개판·World 범위 스크립트 객체·비동기 취소), 스크립트 기반 셋, 노드 instance 수명, 호출 규칙(호출마다 판정·빈 본문 표지·AI 버전), task·decorator·service 실행, 노드별 값·함수 모음, 결정 AID82–AID92. 설계 리뷰 반영(같은 날).
 - 개정 65(2026-12-18): AI7a 구현 세부(14.12절) — 받은 Sparks 기반 S1–S3·EI10f와 요청의 차이, 파일, 호출 상태·주인·목록 넣기·두 번 정리·자기 instance 상태(AID93–AID97), 로그 문구, 시험 장면, 비동기 취소 시험 미룸.
+- 개정 83(2026-12-26): AI9 실행 기록 리뷰 반영(17장) — 끝난 task는 요청으로 적지 않음, 단계 메모리의 수명, 떠나는 중에 멈춘 단계, UE와의 차이 셋 더함.
+- 개정 82(2026-12-26): AI9 behavior tree 실행 기록(17장, AID128–AID131) — 단계, `BehaviorTreeDebugSubsystem`, 새 모듈 `BehaviorTreeDebug`의 기록기와 중단점과 디버거 모델.
+- 개정 81(2026-12-26): GD4b 리뷰 반영 — 편집 World에서도 `EnvQueryManager`가 돈다, 고른 것을 아는 법의 제한, UE와의 차이, 16장.
+- 개정 80(2026-12-26): GD4b 구현(16장) — `EqsTestPawn`, `EqsDrawComponent`, `EqsTestSubsystem`, 단계의 기록. 그리는 차례, 고른 상태를 아는 법, 하위 객체 경로를 고쳐 적음.
+- 개정 79(2026-12-26): GD4a 리뷰 반영(15.7절) — 시간이 모자라 고르지 못한 질의도 기록, 기록을 주인과 에셋으로 가름, 사라진 주인의 기록 버리기, 점을 꽉 찬 구로 그리기, 월드 표시의 색과 흰 글자.
+- 개정 78(2026-12-26): GD4b 설계(16장, AID125–AID127) — `EqsTestPawn`, `EqsDrawComponent`, 단계의 기록, 편집 World의 `EnvQueryManager`와 `AiSystem`.
+- 개정 77(2026-12-26): GD4a 구현(15.7절) — 질의의 기록, 시험의 설명, EQS 항목. 목록에 남는 질의, 점수의 합, 참거짓 시험의 `prefer`를 더 적음.
+- 개정 76(2026-12-26): GD3 리뷰 반영(15장) — CVar 등록, `dot`의 색, 글을 표시보다 먼저, 사라진 perception component 건너뛰기, UE와 다른 점 셋 더 적음.
+- 개정 75(2026-12-26): GD4 EQS 항목 설계(15.7절, AID122–AID124) — 끝난 질의의 기록 `EnvQueryRecord`와 `ai.eqs.recorded_queries`, 실행 시험의 설명 `DescribeTo`·`DescribeDetailsTo`, 항목의 화면.
+- 개정 74(2026-12-26): GD3 구현(15장) — 없는 부분의 글(`none`), 통로의 면과 둘레, 상태의 꼬리말, 이름은 World의 이름 풀로 돌려준다.
+- 개정 73(2026-12-26): AI9 게임플레이 디버거 항목 설계(15장, AID118–AID121) — 항목 넷, `ReachTest`, `DescribeLogic`, `AgentNameFor`, `PolyOutline`, 감각과 설정의 `DescribeTo`.
+- 개정 72(2026-12-23): `EqsNavAgentOf`를 공개 함수 `FindActorNavAgent`(`Ai/ActorNavAgent.h`)로 올림(12.3절) — Smart Object 입구 찾기가 같이 쓴다.
+- 개정 71(2026-12-23): AI7d EQS 스크립트 context·생성기와 smart link 설계(14.15절, AID113–AID117) — context 필드가 Sparks 클래스 id도 받음, 생성기 노드 `EnvQueryGeneratorScript`, `NavLinkProxy` 스크립트 노출.
+- 개정 70(2026-12-23): AI7c 노드별 값·blackboard key·함수(14.9절·14.14절, AID107–AID112) — 공용 모듈 `PropertyBinding`, `scriptValues`, `BlackboardScriptKey`와 decorator 관찰 key, `BtScriptNode`의 blackboard 함수, `BlackboardComponent`의 이름 함수.
+- 개정 69(2026-12-23): AI7b 스크립트 decorator·service(14.13절 AID103–AID106) — 공통 기반 `BtScriptNode`와 실행 노드 공통 몫 `BtScriptBinding`, 조건 Error 표지는 객체에, 조건 tick은 tick마다 판정, `NotifyParentActivation` virtual, `checkConditionOnlyBlackboardChanges`는 AI7c로.
+- 개정 68(2026-12-23): 노드 실행 객체(4.7절 AID101), 중단 중의 멈춤 미루기(AID102), `ForEachChildTask` 공개(6.3절) — StateTree SR6e가 쓴다. 시험 `BtNodeInstance_KeysAreNotReused`·`BtForEachChildTask_Order`.
 - 개정 67(2026-12-19): 4.2절 `BtSearchData`를 값 `BtSearchState`(component 저장)와 stack 전용 view `BtSearchData`(owner·state 참조)로 나눔 — ROCKS_NATIVE 멤버의 owner 날 포인터가 RMC2205(Clang 22 정규 형식 수정 뒤 드러남)였다. 콜백 시그니처는 그대로다.
 - 개정 66(2026-12-19): AI7a 리뷰 반영(14.12절 AID98–AID100) — 구현 없음 판정을 생성 호출 helper 결과로(`base.` 호출 오판 수정), 처리기 Borrow 유지, `IsTaskAborting`·tick Reset 순서·메시지 id int32·`customDescription` EditorOnly를 UE 그대로, 시험 장면을 트리 완료와 판정 분리 꼴로 바꾸고 11개로 늘림.
 - 개정 57(2026-12-15): AI8c 리뷰 반영(13.15절) — service 완료는 id를 먼저 비움, 바깥 Aborted도 비움, 수집 원자성, 실행 중 할당은 manager 할당기(`GetAllocator`), 묶음 못 찾음 Error, 저장 중 component 끝남, 시험 더함.

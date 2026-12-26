@@ -104,6 +104,23 @@ Result<GameplayTaskId> GameplayTasksComponent::AttachTask(GameplayTask& task) no
     return Result<GameplayTaskId>::Success(nextTaskId_++);
 }
 
+Result<void> GameplayTasksComponent::ReserveTaskLists(usize count) noexcept {
+    if (auto reserved = knownTasks_.TryEnsureCapacity(knownTasks_.Size() + count); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = tickingTasks_.TryEnsureCapacity(tickingTasks_.Size() + count); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = priorityQueue_.TryEnsureCapacity(priorityQueue_.Size() + count);
+        !reserved) {
+        return reserved;
+    }
+
+    return taskEvents_.TryEnsureCapacity(taskEvents_.Size() + count);
+}
+
 void GameplayTasksComponent::FailTaskInsert(GameplayTask& task, StringView what,
                                             ErrorCode error) noexcept {
     Log::Error(LogGameplayTasks, "Gameplay tasks could not {What} ({Task}): {Error}", what,

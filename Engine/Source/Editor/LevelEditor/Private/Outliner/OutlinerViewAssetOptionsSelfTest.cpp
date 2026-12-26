@@ -262,9 +262,8 @@ bool OutlinerView::CheckAssetOptions(ObjectHandle child,
                                  [&root](Actor& actor) noexcept { root = actor.RootComponent(); });
     }
 
-    // 광원 Soft 참조(lightFunctionMaterial·iesTexture)는 아직 setter가 묶이지 않아 편집 명령이
-    // 받지 않는다(WorldEditing 3.2절 — 파생 컴포넌트 setter는 카탈로그 순서). 그래서 Component
-    // setter로 직접 쓴다. 되돌리기는 배치 취소가 광원째 지운다.
+    // 참조는 Component setter로 직접 쓴다(편집 기록을 배치 하나로 둔다 — 되돌리기는 배치 취소가
+    // 광원째 지운다).
     const auto setReference = [&](bool lightFunction, AssetId asset) noexcept {
         SoftObjectRef<Object> reference(allocator_);
         if (root.IsNull() || !reference.TryAssign(asset, StringView())) {

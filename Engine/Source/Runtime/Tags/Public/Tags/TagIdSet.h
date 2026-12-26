@@ -40,6 +40,10 @@ public:
     // 오류: 할당 실패(OutOfMemory) — 실패하면 집합은 바뀌지 않는다.
     Result<bool> TryAdd(TagId tag) noexcept;
 
+    // other와 같은 집합으로 바꾼다. 같은 사전이어야 한다(아니면 Fatal). 오류: 할당 실패 — 집합은
+    // 바뀌지 않는다.
+    Result<void> TryCopyFrom(const TagIdSet& other) noexcept;
+
     // 명시 태그를 뺀다(닫힘은 남은 명시 태그로 줄인다 — 할당 없음). 뺐으면 true다.
     bool Remove(TagId tag) noexcept;
 

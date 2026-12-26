@@ -78,6 +78,10 @@ public:
         return ownerController_;
     }
 
+    const AiTask* AsAiTask() const noexcept override {
+        return this;
+    }
+
     StringView DebugName() const noexcept override {
         return "AiTask";
     }

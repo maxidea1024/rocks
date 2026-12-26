@@ -65,9 +65,14 @@ Result<void> World::CollectStreamingSources(Array<StreamingSource>& out) noexcep
     auto restore = MakeScopeExit([this]() noexcept { collectingStreamingSources_ = false; });
     const usize start = out.Size();
     for (const StreamingProviderEntry& entry : streamingProviders_) {
+        const usize first = out.Size();
         if (auto appended = entry.provider->AppendStreamingSources(out); !appended) {
             (void)out.TryRemoveAt(start, out.Size() - start);
             return appended;
+        }
+
+        for (usize index = first; index < out.Size(); ++index) {
+            out[index].owner = entry.provider->StreamingSourceOwner();
         }
     }
 

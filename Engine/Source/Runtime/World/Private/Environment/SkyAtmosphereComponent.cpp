@@ -23,12 +23,7 @@ Result<void> SkyAtmosphereComponent::SetSettings(const SkyAtmosphereSettings& se
         return allowed;
     }
 
-    if (!(settings_ == settings)) {
-        settings_ = settings;
-        MarkRenderStateDirtyIfPresent();
-    }
-
-    return Result<void>::Success();
+    return AssignSettings(settings);
 }
 
 Vec3d SkyAtmosphereComponent::PlanetCenterKm() const noexcept {
@@ -102,6 +97,19 @@ void SkyAtmosphereComponent::OnTransformUpdated() noexcept {
 #if ROCKS_WITH_EDITOR_DATA
 AssetId SkyAtmosphereComponent::EditorSprite() const noexcept {
     return editor_sprites::SkyAtmosphere;
+}
+#endif
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> SkyAtmosphereComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<SkyAtmosphereComponent>;
+    if (field == Type::NotifyId<&SkyAtmosphereComponent::settings_>()) {
+        SkyAtmosphereSettings settings = settings_;
+        ClampSkyAtmosphereSettings(settings);
+        return AssignSettings(settings);
+    }
+
+    return SceneComponent::SettleEditedField(field);
 }
 #endif
 

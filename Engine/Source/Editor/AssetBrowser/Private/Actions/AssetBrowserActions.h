@@ -94,19 +94,19 @@ public:
     // paths(에셋)를 하나씩 복제한다. 결과 select는 사본들이고, 하나면 renameFirst다. 오류는
     // Rename과 같다.
     Result<void> Duplicate(Span<const StringView> paths, DoneCallback&& onDone) noexcept;
-    // 빈 폴더 path(`/Game` 아래 논리 경로 — 이름은 New Folder 임시 항목에서 사람이 지은 것)를
-    // 만든다(Docs/Design/RocksStrata 36장 STD183 — 세션 AddFolder). 결과 select는 만든 폴더다
+    // 빈 폴더 path(쓸 수 있는 콘텐츠 아래 논리 경로 — 이름은 New Folder 임시 항목에서 사람이 지은
+    // 것)를 만든다(Docs/Design/RocksStrata 36장 STD183 — 세션 AddFolder). 결과 select는 만든 폴더다
     // (이름 편집은 이미 끝났다 — renameFirst 거짓, 되돌리기 기록 없음 — UE와 같다). 오류는
-    // Rename과 같다 — `/Game` 밖·마운트 뿌리는 InvalidArgument, 같은 이름이 있으면 AlreadyExists
-    // 실패 알림이다.
+    // Rename과 같다 — 쓸 수 있는 콘텐츠 밖·마운트 뿌리는 InvalidArgument, 같은 이름이 있으면
+    // AlreadyExists 실패 알림이다.
     Result<void> CreateFolder(StringView path, DoneCallback&& onDone) noexcept;
     // paths(에셋)를 지운다(22.5절 ST8a5b 4): 열린 dirty가 있으면 편집 버리기를 한 번 묻고, 고른 것
     // 밖 참조자 목록과 함께 삭제를 확인한 뒤, 참조자 먼저 순서로 하나씩 세션 Delete(peers = 고른
     // id)를 부른다. 오류는 Rename과 같다.
     Result<void> Delete(Span<const StringView> paths, DoneCallback&& onDone) noexcept;
-    // folders(`/Game` 아래 논리 폴더 — 마운트 뿌리 아님)를 그 안 에셋·하위 폴더와 함께 지운다
-    // (Docs/Design/RocksStrata 36장 36.3절 12 — UE AssetViewUtils::DeleteFolders). 다른 대상의
-    // 자손인 대상은 뺀다. 안에 에셋이 있으면 ConfirmDeleteFolders로 묻고, 이어 Delete와 같은
+    // folders(쓸 수 있는 콘텐츠 아래 논리 폴더 — 마운트 뿌리 아님)를 그 안 에셋·하위 폴더와 함께
+    // 지운다 (Docs/Design/RocksStrata 36장 36.3절 12 — UE AssetViewUtils::DeleteFolders). 다른
+    // 대상의 자손인 대상은 뺀다. 안에 에셋이 있으면 ConfirmDeleteFolders로 묻고, 이어 Delete와 같은
     // 물음(편집 버리기·삭제 확인)을 거쳐 묶음 하나 안에서 에셋을 지운 뒤 폴더를 깊은 것부터 세션
     // RemoveFolder로 지운다. 에셋이 없으면 묻지 않는다. 에셋 지우기가 실패하면 폴더는 그대로다.
     // 패키지가 아닌 파일이나 저장하지 않은 새 에셋이 남은 폴더(와 그 조상)는 남기고 Warning이다.
@@ -116,9 +116,9 @@ public:
     //   StringView folders[] = {"/Game/Props"};
     //   (void)actions.DeleteFolders(folders, DoneCallback::CreateRaw(this, &View::OnDone));
     //
-    // 오류는 Rename과 같다. 대상이 비었거나 `/Game` 밖·마운트 뿌리면 실패 알림(InvalidArgument),
-    // 색인 폴더 기록에 없으면 실패 알림(NotFound)이다. folders는 부르는 동안만 읽는다(경로는
-    // 복사한다).
+    // 오류는 Rename과 같다. 대상이 비었거나 쓸 수 있는 콘텐츠 밖·마운트 뿌리면 실패
+    // 알림(InvalidArgument), 색인 폴더 기록에 없으면 실패 알림(NotFound)이다. folders는 부르는
+    // 동안만 읽는다(경로는 복사한다).
     Result<void> DeleteFolders(Span<const StringView> folders, DoneCallback&& onDone) noexcept;
     // path(에셋·폴더 카드 논리 경로) 하나를 targetFolder 안으로 옮길 수 있는지다(36장 36.3절 21 —
     // UE CanMoveItem, 끌어 놓기는 항목마다 따로 본다): 대상이 모르는 폴더(All 포함)·임시 폴더·다른
@@ -127,18 +127,20 @@ public:
     static bool CanMoveItem(const AssetBrowserModel& model, StringView path,
                             uint32 targetFolder) noexcept;
     // path 하나를 targetFolder 안으로 복사할 수 있는지다(36.3절 21 — UE CanCopyItem): 대상이
-    // `/Game` 아래 폴더여야 하고(임시 폴더 아님), 에셋은 지금 폴더로도 되며(고유 이름), 폴더는
-    // 마운트 뿌리·대상 자신·대상의 조상·대상의 바로 아래(제 부모로 복사 — 36.6절 24)면 거짓이다.
+    // 쓸 수 있는 콘텐츠 아래 폴더여야 하고(임시 폴더 아님), 에셋은 지금 폴더로도 되며(고유 이름),
+    // 폴더는 마운트 뿌리·대상 자신·대상의 조상·대상의 바로 아래(제 부모로 복사 — 36.6절 24)면
+    // 거짓이다.
     static bool CanCopyItem(const AssetBrowserModel& model, StringView path,
                             uint32 targetFolder) noexcept;
     // paths를 targetFolder(논리 경로) 안 같은 이름으로 하나씩 옮긴다(22.5절 ST8a5c 3 — 묶음 하나,
-    // 실패하면 멈춤). 결과 select는 옮긴 경로들이다. 오류는 Rename과 같다.
+    // 실패하면 멈춤). 마운트를 넘으면 고른 것끼리의 참조는 옮긴 뒤 위치로 보고, 실패하면 앞의
+    // 이동도 되돌린다(AssetSystem 4.8절 7). 결과 select는 옮긴 경로들이다. 오류는 Rename과 같다.
     Result<void> MoveTo(Span<const StringView> paths, StringView targetFolder,
                         DoneCallback&& onDone) noexcept;
-    // paths(에셋·폴더 논리 경로)를 targetFolder(`/Game` 아래 논리 폴더) 안으로 하나씩 복사한다
-    // (36장 36.3절 21 — 끌어 놓기 Copy Here, UE BulkCopyItems): 에셋은 세션 Copy(원래 이름부터 첫
-    // 빈 이름, 새 id), 폴더는 `<대상>/<이름>` 아래 하위 폴더를 빈 것까지 만들고(있으면 그 기록
-    // 철자 그대로 — 기록 없음) 에셋(색인 에셋과 그 아래 저장 안 한 새 패키지)마다 같은 상대
+    // paths(에셋·폴더 논리 경로)를 targetFolder(쓸 수 있는 콘텐츠 아래 논리 폴더) 안으로 하나씩
+    // 복사한다 (36장 36.3절 21 — 끌어 놓기 Copy Here, UE BulkCopyItems): 에셋은 세션 Copy(원래
+    // 이름부터 첫 빈 이름, 새 id), 폴더는 `<대상>/<이름>` 아래 하위 폴더를 빈 것까지 만들고(있으면
+    // 그 기록 철자 그대로 — 기록 없음) 에셋(색인 에셋과 그 아래 저장 안 한 새 패키지)마다 같은 상대
     // 디렉터리로 Copy한다. 참조는 고치지 않는다. 묶음 하나이고 실패하면 멈춘다(앞의 사본은 남고
     // 기록에 있다). 결과 select는 사본 에셋·복사한 폴더 뿌리다(뿌리는 정하자마자 — 중간 실패에도).
     //
@@ -146,13 +148,13 @@ public:
     //   StringView paths[] = {"/Engine/Rocks/Granite", "/Game/Props"};
     //   (void)actions.CopyTo(paths, "/Game/Kit", DoneCallback::CreateRaw(this, &View::OnDone));
     //
-    // 오류는 Rename과 같다. paths가 비었거나 targetFolder가 `/Game` 밖이면 실패 알림
+    // 오류는 Rename과 같다. paths가 비었거나 targetFolder가 쓸 수 있는 콘텐츠 밖이면 실패 알림
     // (InvalidArgument), 폴더가 자기 자신·자기 아래·제 부모로 가면 실패 알림(InvalidArgument),
     // 색인 폴더 기록에 없으면 실패 알림(NotFound)이다.
     Result<void> CopyTo(Span<const StringView> paths, StringView targetFolder,
                         DoneCallback&& onDone) noexcept;
-    // paths(에셋·폴더 논리 경로 — 끌어 놓기 Filter를 통과한 것)를 targetFolder(`/Game` 아래 논리
-    // 폴더)로 Advanced Copy한다(36장 36.3절 23 — 끌어 놓기 Advanced Copy Here, UE
+    // paths(에셋·폴더 논리 경로 — 끌어 놓기 Filter를 통과한 것)를 targetFolder(쓸 수 있는 콘텐츠
+    // 아래 논리 폴더)로 Advanced Copy한다(36장 36.3절 23 — 끌어 놓기 Advanced Copy Here, UE
     // BeginAdvancedCopyPackages 뒤쪽 — 저장 물음은 부르는 쪽이 먼저 한다): 계획을 만들고(Generate
     // Dependencies 켬) prompter ReviewAdvancedCopy로 보고 대화상자를 연다(열린 동안 Busy). OK면 켠
     // 행의 대상을 풀고(AssetAdvancedCopyPlan::ResolveRequests — 빈 이름·앞 행 대상 예약) 세션
@@ -164,10 +166,10 @@ public:
     //   (void)actions.AdvancedCopy(paths, "/Game/Kit", DoneCallback::CreateRaw(this,
     //   &View::OnDone));
     //
-    // 오류(동작을 시작하지 못함)는 Rename과 같다. paths가 비었거나 targetFolder가 `/Game` 밖이면
-    // 실패 알림(InvalidArgument), 계획을 만들지 못하면 실패 알림(첫 경로), 대상이 경로 규칙을
-    // 어기면 실패 알림(그 대상 — InvalidPath 진단), 세션 AdvancedCopy 실패는 실패 알림(실패한 원본
-    // — 사본은 남지 않는다)이다.
+    // 오류(동작을 시작하지 못함)는 Rename과 같다. paths가 비었거나 targetFolder가 쓸 수 있는 콘텐츠
+    // 밖이면 실패 알림(InvalidArgument), 계획을 만들지 못하면 실패 알림(첫 경로), 대상이 경로
+    // 규칙을 어기면 실패 알림(그 대상 — InvalidPath 진단), 세션 AdvancedCopy 실패는 실패
+    // 알림(실패한 원본 — 사본은 남지 않는다)이다.
     Result<void> AdvancedCopy(Span<const StringView> paths, StringView targetFolder,
                               DoneCallback&& onDone) noexcept;
     // 세션 Undo·Redo다(삭제 단계가 열린 dirty로 멈추면 편집 버리기를 묻고 다시 한다). 결과 select는
@@ -176,23 +178,23 @@ public:
     Result<void> Undo(DoneCallback&& onDone) noexcept;
     Result<void> Redo(DoneCallback&& onDone) noexcept;
 
-    // files(절대 OS 경로)를 targetFolder(`/Game` 아래 논리 폴더) 안에 임포트한다(23장 23.4절 세부
-    // 2–6): 처음에 파일마다 임포터·정리한 이름·같은 일괄 고유 이름을 정하고(기본 임포터 없음
-    // NoImporter, 이름을 만들 수 없음 InvalidName 줄), 세션 묶음 하나 안에서 하나씩 임포트한다.
-    // 대상에 색인 에셋이 있으면 prompter ResolveImportConflict로 묻고(applyToAll 답은 같은
-    // 갈래에만), 색인 밖 점유(별칭·디스크·새 패키지)면 묻지 않고 Keep Both다(Info). 세션이 열린
-    // dirty로 거부하면 편집 버리기를 한 번만 묻는다. 고를 것을 답하는 임포터면(previewsOptions —
-    // VDB) 파일마다 먼저 prompter ChooseImportOptions로 묻고, 이어지는 번호의 파일들을 시퀀스
-    // 하나로 가져가면 files에 함께 든 그 파일들은 따로 가져오지 않는다(23.10절). 한 파일 실패는
-    // 줄로 모으고 다음 파일로 가며, 끝에 줄이 있으면 ShowImportFailures 한 번이다. 결과 select는
-    // 성공한 주 출력들이다.
+    // files(절대 OS 경로)를 targetFolder(쓸 수 있는 콘텐츠 아래 논리 폴더) 안에
+    // 임포트한다(23장 23.4절 세부 2–6): 처음에 파일마다 임포터·정리한 이름·같은 일괄 고유 이름을
+    // 정하고(기본 임포터 없음 NoImporter, 이름을 만들 수 없음 InvalidName 줄), 세션 묶음 하나
+    // 안에서 하나씩 임포트한다. 대상에 색인 에셋이 있으면 prompter ResolveImportConflict로
+    // 묻고(applyToAll 답은 같은 갈래에만), 색인 밖 점유(별칭·디스크·새 패키지)면 묻지 않고 Keep
+    // Both다(Info). 세션이 열린 dirty로 거부하면 편집 버리기를 한 번만 묻는다. 고를 것을 답하는
+    // 임포터면(previewsOptions — VDB) 파일마다 먼저 prompter ChooseImportOptions로 묻고, 이어지는
+    // 번호의 파일들을 시퀀스 하나로 가져가면 files에 함께 든 그 파일들은 따로 가져오지
+    // 않는다(23.10절). 한 파일 실패는 줄로 모으고 다음 파일로 가며, 끝에 줄이 있으면
+    // ShowImportFailures 한 번이다. 결과 select는 성공한 주 출력들이다.
     //
     // 사용 예(끌어 놓기):
     //   StringView files[] = {"D:/Art/Rock.png", "D:/Art/Tree.png"};
     //   (void)actions.Import(files, "/Game/Props", DoneCallback::CreateRaw(this, &View::OnDone));
     //
-    // 오류(동작을 시작하지 못함)는 Rename과 같다. targetFolder가 `/Game` 아래가 아니거나 세션이
-    // 임포트를 못 하면(CanImport 거짓) 실패 알림(InvalidArgument)으로 끝난다.
+    // 오류(동작을 시작하지 못함)는 Rename과 같다. targetFolder가 쓸 수 있는 콘텐츠 아래가 아니거나
+    // 세션이 임포트를 못 하면(CanImport 거짓) 실패 알림(InvalidArgument)으로 끝난다.
     Result<void> Import(Span<const StringView> files, StringView targetFolder,
                         DoneCallback&& onDone) noexcept;
     // paths(소유 기록 에셋)를 기록 원본으로 하나씩 다시 임포트한다(23.4절 세부 7 — 기록 없음,
@@ -231,8 +233,8 @@ private:
     void AskDelete() noexcept;
     void RunDelete() noexcept;
     // 폴더 대상을 모은다: 조상 대상만 targets에, 그 아래 에셋 경로는 paths_에, 폴더 기록 경로는
-    // folders_에(깊은 것부터) 둔다. 오류: 경로 규칙·`/Game` 밖·마운트 뿌리 InvalidArgument, 할당
-    // 실패.
+    // folders_에(깊은 것부터) 둔다. 오류: 경로 규칙·쓸 수 있는 콘텐츠 밖·마운트 뿌리
+    // InvalidArgument, 할당 실패.
     Result<void> CollectFolderDelete(Span<const StringView> folders,
                                      Array<StringView>& targets) noexcept;
     // folders_를 차례로 세션 RemoveFolder로 지운다(남은 폴더의 조상은 건너뛴다).
@@ -244,6 +246,12 @@ private:
                             String& failed) noexcept;
     // path(논리 폴더)의 색인 폴더 기록(비교 키)이 있는지다. 있으면 spelled에 기록 철자를 둔다.
     Result<bool> FindFolderRecord(StringView path, String& spelled) noexcept;
+    // 마운트를 넘어 targetFolder로 옮기는 에셋을 out에 모은다(MoveTo).
+    Result<void> CollectMovePeers(Span<const StringView> paths, StringView targetFolder,
+                                  Array<AssetMovePeer>& out) noexcept;
+    // 마운트를 넘는 옮기기가 실패하면 기록된 앞의 이동 count개를 되돌린다(peers가 비면 하지
+    // 않는다).
+    void RevertCrossMountMoves(Span<const AssetMovePeer> peers, usize count) noexcept;
     Result<void> CollectReplaySelect(bool undo) noexcept;
     void RunReplay() noexcept;
 

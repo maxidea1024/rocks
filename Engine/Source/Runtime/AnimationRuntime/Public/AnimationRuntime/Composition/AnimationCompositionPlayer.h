@@ -90,7 +90,8 @@ public:
     // 재생 중에 바꾼 연결을 섹션 순서로 out에 담는다. 에셋과 같아진 연결은 빠진다.
     Result<void> CopyLinkOverrides(AnimationCompositionHandle handle,
                                    Array<AnimationCompositionLink>& out) const noexcept;
-    // slotGroup에서 활성인 재생 가운데 가장 나중에 시작한 것이다. 없으면 null이다.
+    // slotGroup에서 활성인 재생 가운데 가장 나중에 시작한 것이다. slotGroup이 None이면 모든 슬롯
+    // 그룹에서 찾는다(UE GetCurrentActiveMontage). 없으면 null이다.
     AnimationCompositionHandle Active(Name slotGroup) const noexcept;
     // 끝나지 않은 재생이 하나도 없는지다.
     bool IsIdle() const noexcept;

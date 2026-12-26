@@ -122,27 +122,6 @@
     },
     {
       "kind": "field",
-      "name": "rocks::StateTreeBindingSegment::arrayIndex",
-      "id": "ffc2a82c815a4979bba4413cbc97cb45",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::StateTreeBindingSegment::field",
-      "id": "63afb0a0f8d54bde994437c5f2e0f37c",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::StateTreeBindingSegment::instancedType",
-      "id": "8d956c7209b64bdebb110318a1f6ccd6",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
       "name": "rocks::StateTreeBooleanAndPropertyFunction::instance",
       "id": "ffff14bba5da4d9f86d2b23363d46ec7",
       "aliases": [],
@@ -1496,13 +1475,6 @@
       "kind": "type",
       "name": "rocks::StateTreeBindingPath",
       "id": "872a7eca525047c3bde16efcbdf6818c",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "type",
-      "name": "rocks::StateTreeBindingSegment",
-      "id": "808980a80df941eaa65f1ed6a2f63f04",
       "aliases": [],
       "retired": false
     },

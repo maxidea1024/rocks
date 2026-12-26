@@ -258,12 +258,13 @@ Result<void> SkeletalMeshComponent::SetSlotLayers(Span<const AnimationSlotLayer>
         (void)copy.TryPushBack(Move(value));
     }
 
-    slotLayers_ = Move(copy);
+    return AssignSlotLayers(copy);
+}
+
+void SkeletalMeshComponent::OnSlotLayersAssigned() noexcept {
     if (animationCompositions_) {
         animationCompositions_->OnSlotLayersChanged();
     }
-
-    return Result<void>::Success();
 }
 
 void SkeletalMeshComponent::OnSkinnedMeshSettled() noexcept {

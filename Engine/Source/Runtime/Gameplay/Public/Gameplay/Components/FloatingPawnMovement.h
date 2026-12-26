@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Gameplay/Components/PawnMovementComponent.h>
 #include <Meta/Annotations.h>
 
@@ -84,19 +85,29 @@ protected:
     // 2)이고 참, 아니면 거짓이다. 입력 적용 뒤·이동 전에 부른다.
     virtual bool LimitWorldBounds() noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "deceleration", Edit, Category = "Floating Pawn Movement")
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "deceleration", Edit,
+                   Category = "Floating Pawn Movement")
     double deceleration_ = DefaultDeceleration;
+    ROCKS_SETTER(AssignDeceleration, deceleration_)
+
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "maxSpeed", Edit, Category = "Floating Pawn Movement", Min = 0,
-                   Units = "CentimetersPerSecond")
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "maxSpeed", Edit, Category = "Floating Pawn Movement",
+                   Min = 0, Units = "CentimetersPerSecond")
     double maxSpeed_ = DefaultMaxSpeed;
-    ROCKS_PROPERTY(ReadOnly, Name = "acceleration", Edit, Category = "Floating Pawn Movement")
+    ROCKS_SETTER(AssignMaxSpeed, maxSpeed_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "acceleration", Edit,
+                   Category = "Floating Pawn Movement")
     double acceleration_ = DefaultAcceleration;
-    ROCKS_PROPERTY(ReadOnly, Name = "turningBoost", Edit, Category = "Floating Pawn Movement",
-                   Min = 0,
+    ROCKS_SETTER(AssignAcceleration, acceleration_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "turningBoost", Edit,
+                   Category = "Floating Pawn Movement", Min = 0,
                    Help = "Extra acceleration when turning away from the current velocity.")
     double turningBoost_ = DefaultTurningBoost;
+    ROCKS_SETTER(AssignTurningBoost, turningBoost_)
     // 이번 Tick에 침투 해소로 위치가 보정됐는지다(UE bPositionCorrected — 영속하지 않음).
     ROCKS_NATIVE() bool positionCorrected_ = false;
 };

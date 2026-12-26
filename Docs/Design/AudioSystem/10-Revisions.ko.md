@@ -1,5 +1,6 @@
 ## 10. 개정 이력
 
+- 개정 222(2026-12-25): 3.35.8절 — `SpawnSoundAttached`에 소켓, 월드 자리, 음량, 음높이(`SoundAttachOptions`)를 더한다. 초를 mix frame으로 바꾸는 `AudioEngineSubsystem::MixFramesOf`를 더한다. 능력 연출(Abilities 8.4절)이 쓴다.
 - 개정 221(2026-12-25): 3.61.8절 AU8b5 설계 — 월드 표시의 글자. 디버그 글자의 공급자(엔진 런타임 45.4절)로 소리 이름과 값을 띄운다. `AssetManager::PathOf` 추가. 7장의 월드 표시 차이 정정.
 - 개정 220(2026-12-24): AU11a–e 묶음 시험에서 나온 것을 고친다. 3.43.5절 — 엔진 기본 믹스가 없으면 World가 끝날 때 World가 건 base 믹스를 푼다. 3.48.5절 — 리버브 영역의 값을 고치면 나고 있는 소리도 새 안팎 설정과 send를 바로 받는다. 7장에 그 차이 둘과 AU11g의 차이 넷. AU11f 리뷰 반영 — 3.63.13절 `AmbientSound`는 동시 발음에 밀려도 활성으로 남고(`remainActiveIfDropped`), `AudioVolume`의 형상 크기를 고치면 영역이 따라 바뀐다(WorldEditing 개정 10).
 - 개정 219(2026-12-24): 3.63.15–3.63.16절 AU11g 설계 — 무작위 음량과 피치 범위, 저장되는 SoundGraph 파라미터와 설정 함수, 모듈레이션 대상의 소프트 참조, Sparks 함수. AU11g1–g4로 나눔. 3.63.13절의 아이콘과 감쇠 선 규칙 정정.

@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -274,36 +275,50 @@ void PhysicsHandleComponent::GetTargetLocationAndRotation(
 
 // --- 설정 ---
 
-Result<void> PhysicsHandleComponent::ApplyDriveValue(double& field, double value) noexcept {
-    if (!component_checks::NonNegative(value)) {
-        return component_checks::Invalid();
+void PhysicsHandleComponent::OnDriveFieldAssigned() noexcept {
+    // 실행 중 setter는 장면에 먼저 넘기고 비트를 쥔 채 쓴다.
+    if (IsEditEffectHeld(EditEffect::Rebuild)) {
+        return;
     }
 
-    const double previous = field;
-    field = value;
     if (auto applied = UpdateDriveSettings(); !applied) {
-        field = previous;
-        (void)UpdateDriveSettings();
-        return applied;
+        Log::Warning(LogWorld, "Physics handle #{Slot} could not apply its edited drive ({Error})",
+                     Handle().slot, ErrorCodeName(applied.Error()));
     }
-
-    return Result<void>::Success();
 }
 
 Result<void> PhysicsHandleComponent::SetLinearStiffness(double stiffness) noexcept {
-    return ApplyDriveValue(linearStiffness_, stiffness);
+    if (!component_checks::NonNegative(stiffness)) {
+        return component_checks::Invalid();
+    }
+
+    return ApplyDriveField(linearStiffness_, &PhysicsHandleComponent::AssignLinearStiffness,
+                           stiffness);
 }
 
 Result<void> PhysicsHandleComponent::SetLinearDamping(double damping) noexcept {
-    return ApplyDriveValue(linearDamping_, damping);
+    if (!component_checks::NonNegative(damping)) {
+        return component_checks::Invalid();
+    }
+
+    return ApplyDriveField(linearDamping_, &PhysicsHandleComponent::AssignLinearDamping, damping);
 }
 
 Result<void> PhysicsHandleComponent::SetAngularStiffness(double stiffness) noexcept {
-    return ApplyDriveValue(angularStiffness_, stiffness);
+    if (!component_checks::NonNegative(stiffness)) {
+        return component_checks::Invalid();
+    }
+
+    return ApplyDriveField(angularStiffness_, &PhysicsHandleComponent::AssignAngularStiffness,
+                           stiffness);
 }
 
 Result<void> PhysicsHandleComponent::SetAngularDamping(double damping) noexcept {
-    return ApplyDriveValue(angularDamping_, damping);
+    if (!component_checks::NonNegative(damping)) {
+        return component_checks::Invalid();
+    }
+
+    return ApplyDriveField(angularDamping_, &PhysicsHandleComponent::AssignAngularDamping, damping);
 }
 
 Result<void> PhysicsHandleComponent::SetInterpolationSpeed(double speed) noexcept {
@@ -311,30 +326,17 @@ Result<void> PhysicsHandleComponent::SetInterpolationSpeed(double speed) noexcep
         return component_checks::Invalid();
     }
 
-    interpolationSpeed_ = speed;
-    return Result<void>::Success();
+    return AssignInterpolationSpeed(speed);
 }
 
 Result<void> PhysicsHandleComponent::SetSoftLinearConstraint(bool soft) noexcept {
-    return ApplySoftChange(softLinearConstraint_, soft);
+    return ApplyDriveField(softLinearConstraint_,
+                           &PhysicsHandleComponent::AssignSoftLinearConstraint, soft);
 }
 
 Result<void> PhysicsHandleComponent::SetSoftAngularConstraint(bool soft) noexcept {
-    return ApplySoftChange(softAngularConstraint_, soft);
-}
-
-Result<void> PhysicsHandleComponent::ApplySoftChange(bool& field, bool soft) noexcept {
-    // 한계·drive를 함께 다시 넘긴다. 장면이 거부하면 값을 되돌리고 이전 설정을 다시 넘긴다(한계만
-    // 바뀌고 drive가 빠진 상태로 두지 않는다).
-    const bool previous = field;
-    field = soft;
-    if (auto applied = UpdateDriveSettings(); !applied) {
-        field = previous;
-        (void)UpdateDriveSettings();
-        return applied;
-    }
-
-    return Result<void>::Success();
+    return ApplyDriveField(softAngularConstraint_,
+                           &PhysicsHandleComponent::AssignSoftAngularConstraint, soft);
 }
 
 // --- Tick ---
@@ -408,5 +410,32 @@ uint32 PhysicsHandleComponent::RemapRegenerationHandles(ActorRegenerationRemap r
     ReleaseComponent();
     return changed + 1;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> PhysicsHandleComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<PhysicsHandleComponent>;
+    if (field == Type::NotifyId<&PhysicsHandleComponent::linearDamping_>()) {
+        return AssignLinearDamping(math::Max(linearDamping_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&PhysicsHandleComponent::linearStiffness_>()) {
+        return AssignLinearStiffness(math::Max(linearStiffness_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&PhysicsHandleComponent::angularDamping_>()) {
+        return AssignAngularDamping(math::Max(angularDamping_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&PhysicsHandleComponent::angularStiffness_>()) {
+        return AssignAngularStiffness(math::Max(angularStiffness_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&PhysicsHandleComponent::interpolationSpeed_>()) {
+        return AssignInterpolationSpeed(math::Max(interpolationSpeed_, 0.0));
+    }
+
+    return Component::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

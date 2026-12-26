@@ -20,6 +20,8 @@
 #include <Ai/Eqs/EnvQueryParamValue.h>
 #include <Ai/Eqs/Items/EnvQueryItemTypeActor.h>
 #include <Ai/Eqs/Items/EnvQueryItemTypeDirection.h>
+#include <Ai/Eqs/Script/EnvQueryScriptContext.generated.h>
+#include <Ai/Eqs/Script/EnvQueryScriptContext.h>
 #include <AiTestFixtures/TestEqsContext.generated.h>
 #include <AiTestFixtures/TestEqsContext.h>
 #include <AiTestFixtures/TestEqsUnregisteredContext.generated.h>
@@ -275,11 +277,15 @@ TEST(Eqs_TemplateChecksContextTypes) {
     CHECK(buildWith(11, GeneratedType<EnvQueryContextQuerier>::Id()));
     CHECK(buildWith(12, GeneratedType<EnvQueryContextItem>::Id()));
     CHECK(logs.Count(LogLevel::Error, InvalidNodeField) == 0);
-    // context가 아닌 struct·등록 안 된 context·없는 형식은 만들기 오류다.
+    // context가 아닌 struct·표에 없는 context struct·스크립트 기반 자신은 만들기 오류다.
     CHECK(buildWith(13, GeneratedType<EnvNamedValue>::Id()).Error() == ErrorCode::InvalidArgument);
     CHECK(buildWith(14, GeneratedType<ai_fixture::TestEqsUnregisteredContext>::Id()).Error() ==
           ErrorCode::InvalidArgument);
-    CHECK(buildWith(15, Guid{0x1234, 0x5678}).Error() == ErrorCode::InvalidArgument);
+    CHECK(buildWith(15, GeneratedType<EnvQueryScriptContext>::Id()).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(logs.Count(LogLevel::Error, InvalidNodeField) == 3);
+    // 모르는 id는 나중에 등록될 Sparks 클래스일 수 있다(AID114).
+    CHECK(buildWith(16, Guid{0x1234, 0x5678}));
     CHECK(logs.Count(LogLevel::Error, InvalidNodeField) == 3);
 }
 

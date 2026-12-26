@@ -48,6 +48,12 @@ public:
         return Optional<ScriptInner>(Move(made));
     }
 
+    // x가 음수면 없음, 아니면 (x, 2, 3)이다(Optional<수학 값> 반환 —
+    // Docs/Design/ScriptRuntime/27-EI5i.ko.md 31.5절).
+    ROCKS_FUNCTION(ScriptCallable) Optional<Vec3> MakePoint(float x) noexcept {
+        return x < 0.0f ? Optional<Vec3>() : Optional<Vec3>(Vec3(x, 2.0f, 3.0f));
+    }
+
     ROCKS_NATIVE() int32 calls = 0;
     ROCKS_NATIVE() Allocator* allocator_;
 };

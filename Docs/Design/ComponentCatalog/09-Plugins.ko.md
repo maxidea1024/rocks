@@ -48,7 +48,7 @@
 |---|---|---|---|
 | `UGameFrameworkComponent`(`PL/Runtime/ModularGameplay`, 베타) | 같은 이름 | CR48 | CM24 |
 | `UControllerComponent`·`UPawnComponent`·`UPlayerStateComponent`·`UGameStateComponent` | 같은 이름 | CR26·CR48(`ControllerComponent`는 CR39도) | CM24 |
-| `UAbilitySystemComponent`(`PL/Runtime/GameplayAbilities`, 부모 `UGameplayTasksComponent`) | 같은 이름 | CR45, CM16 | CM25 |
+| `UAbilitySystemComponent`(`PL/Runtime/GameplayAbilities`, 부모 `UGameplayTasksComponent`) | 같은 이름([능력 체계](../Abilities/README.ko.md) — 수치와 태그까지 구현) | CR45, CM16 | CM25 |
 | `UStateTreeComponent`(부모 `UBrainComponent`)·`UStateTreeAIComponent`(`PL/Runtime/GameplayStateTree`) | `StateTreeComponent`·`StateTreeAiComponent` | CR46, CM16 | CM26 |
 | `USmartObjectComponent`·`USmartObjectUserComponent`(`PL/Runtime/SmartObjects`) | 같은 이름 | CR47 | CM26 |
 | `USmartObjectRenderingComponent`·`USmartObjectContainerRenderingComponent`·`USmartObjectDebugRenderingComponent`·`USmartObjectSubsystemRenderingComponent` | `SmartObjectDrawComponent`·`SmartObjectContainerDrawComponent`·`SmartObjectDebugDrawComponent`·`SmartObjectSubsystemDrawComponent` | CR47·CR23 | CM26 |
@@ -174,10 +174,10 @@ UE에서 실험 플러그인(`IsExperimentalVersion: true`)이지만 계획이 �
 | CR42 | Motion Warping: warp target·애니메이션 notify window·root motion 수정자, 애니메이션 속성 기반 root motion | 없음 | EIP 15절 "Motion Warping·stride/orientation warping·foot placement" | EIP 15절 |
 | CR43 | 물리 기반 애니메이션 제어: body별 constraint drive·control 집합(UE Physics Control) | 없음 | EIP 15절 "ragdoll은 physics result를 bone별 blend weight로 합성". 2부 `PhysicalAnimationComponent`(CM14, 필수)와 같은 역할의 UE 정식 플러그인(표지 없음)이다 | 물리 문서, CR16·CR19 위 |
 | CR44 | 애니메이션 tick 예산: significance에 따라 skeletal mesh tick 빈도를 낮추고 보간(UE AnimationBudgetAllocator) | 없음 | EIP 15절 "animation budget allocator는 거리·가시성·중요도별 update rate를 조절" | 애니메이션 문서 |
-| CR45 | 능력 체계: attribute·effect·stack·duration·ability·cue·prediction key(UE GAS 대응). CR31의 gameplay task 위 | 없음 | EIP 24.2절 "능력 체계는 attribute base/current value, modifier aggregation, …" | EIP 24.2절 |
+| CR45 | 능력 체계: attribute·effect·stack·duration·ability·cue(UE GAS 대응, [Abilities](../Abilities/README.ko.md) 단계 AB0–AB10). 예측은 prediction key가 아니라 네트워킹의 예측 스텝을 쓴다(ABD12). CR31의 gameplay task 위 | 없음 | EIP 24.2절 "능력 체계는 attribute base/current value, modifier aggregation, …" | EIP 24.2절 |
 | CR46 | StateTree 런타임: 에셋·평가기·task·조건, AI 확장(brain 컴포넌트로 실행) | 설계 착수(2026-12-16 — 단계 SR0–SR8) | EIP 19절 "State Tree·EQS·utility AI를 확장한다", 24.1절 표 P2 · M6–M7 | [StateTree](../StateTree/README.ko.md) |
-| CR47 | Smart Object: interaction definition·slot·예약 token·접근 경로·중단 사유, subsystem | 없음 | EIP 24.2절 "SmartObject는 interaction definition·slot·예약 token·접근 경로·중단 사유를 …" | EIP 24.2절 |
-| CR48 | 모듈식 게임플레이: 게임 프레임워크 Actor에 component·extension을 등록하는 관리자(UE `UGameFrameworkComponentManager` — receiver Actor, init state), Game Feature 수명. `PlayerStateComponent`의 소유 클래스 PlayerState(EIP 20.5절, ER 2절 명칭 — 개정 7에서 ER에 더함) | 없음 | EIP 24.1절 표 "Game Features / Plugins — component/input/data 등록 token P2 · M6", 24.2절 "GameFeature는 Installed → Registered → Loaded → Active" | EIP 24.2절 |
+| CR47 | Smart Object: interaction definition·slot·예약 token·접근 경로·중단 사유, subsystem | 구현(2026-12-23 — 단계 SMO1–SMO8) | EIP 24.3절 "SmartObject는 interaction definition·slot·예약 token·접근 경로·중단 사유를 …" | [Smart Object](../SmartObject/README.ko.md) |
+| CR48 | 모듈식 게임플레이: 게임 프레임워크 Actor에 component·extension을 등록하는 관리자(UE `UGameFrameworkComponentManager` — receiver Actor, init state), Game Feature 수명. `PlayerStateComponent`의 소유 클래스 PlayerState(EIP 20.5절, ER 2절 명칭 — 개정 7에서 ER에 더함) | 설계(2026-12-23 — 단계 MG0–MG7), MG1 구현(2026-12-24 — CM24 컴포넌트 다섯) | EIP 24.1절 표 "Game Features / Plugins — component/input/data 등록 token P2 · M6", 24.2절 "GameFeature는 Installed → Registered → Loaded → Active" | [Modular Gameplay](../ModularGameplay/README.ko.md) |
 | CR49 | PCG 런타임: 그래프·point/attribute 데이터·실행·incremental rebuild, 런타임 생성(생성 원천 주변), GPU scene 인스턴스 직접 기록(RN 4.2절 인스턴스 종류) | 없음 | EIP 24.1절 표 "PCG 계열 P2/P3 · M7–M8" | PCG 문서(없음) |
 | CR50 | Geometry cache: 정점 애니메이션 track 에셋·재생·스트리밍, Alembic 가져오기(선택 importer) | 없음 | EIP 15절 "geometry cache/Alembic 계열 … M7 이후 편입" | MA·가져오기 문서 |
 | CR51 | 케이블 시뮬레이션: verlet 입자·길이 제약·충돌 질의(CR16). 렌더는 동적 메시(CR37) | 없음 | EIP 16.2절 "rope … 기본 이동과 joint 안정화 이후 개별 모듈로 추가", 16.3절 "fracture·vehicle·cloth·rope·buoyancy는 지원표와 sample을 갖고". 33.2절 표의 P3 목록은 "파괴/softbody/vehicle"뿐이라 rope는 물리 필수(M4–M7) 안에 남는다 — 그래서 케이블은 필수, vehicle은 후속이다 | 물리 문서 |
