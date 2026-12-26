@@ -63,10 +63,10 @@ UE 근거: `UActorComponent`의 tick·태그·AssetUserData·자동 활성·Edit
 | `UBoxReflectionCaptureComponent` | `BoxReflectionCaptureComponent` | RN RS7 | CM9 |
 | `USphereReflectionCaptureComponent` | `SphereReflectionCaptureComponent` | RN RS7 | CM9 |
 | `UPlaneReflectionCaptureComponent` | `PlaneReflectionCaptureComponent` | RN RS7 | CM9 |
-| `USceneCaptureComponent` | `SceneCaptureComponent` | CR15(추가 view·render target 에셋) | CM9 |
-| `USceneCaptureComponent2D` | `SceneCaptureComponent2D` | CR15 | CM9 |
-| `USceneCaptureComponentCube` | `SceneCaptureComponentCube` | CR15 | CM9 |
-| `UPlanarReflectionComponent` | `PlanarReflectionComponent` | CR15, RN RS10 | CM9 |
+| `USceneCaptureComponent` | `SceneCaptureComponent` | CR15a(render target 에셋)·CR15b(추가 view) | CM9 |
+| `USceneCaptureComponent2D` | `SceneCaptureComponent2D` | CR15a·CR15b | CM9 |
+| `USceneCaptureComponentCube` | `SceneCaptureComponentCube` | CR15a·CR15b | CM9 |
+| `UPlanarReflectionComponent` | `PlanarReflectionComponent` | CR15a·CR15b, RN RS10 | CM9 |
 
 ### 3.6 표면·후처리·가상 텍스처
 
