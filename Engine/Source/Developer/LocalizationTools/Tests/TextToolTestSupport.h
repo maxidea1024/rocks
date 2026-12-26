@@ -155,6 +155,10 @@ public:
         return inner_.DirectoryExists(path, pathBytes, exists);
     }
 
+    platform::FileStatus MakeDirectory(const char* path, usize pathBytes) noexcept override {
+        return inner_.MakeDirectory(path, pathBytes);
+    }
+
     platform::FileStatus EnumerateDirectory(const char* path, usize pathBytes,
                                             platform::DirectoryVisitor visitor,
                                             void* context) noexcept override {
