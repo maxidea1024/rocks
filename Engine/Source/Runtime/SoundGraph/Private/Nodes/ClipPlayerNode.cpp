@@ -10,10 +10,10 @@
 
 // Clip Player 노드다(Docs/Design/AudioSystem 3.57.9절 Clip Player 계약·3.57.33절 2판 — UE Wave
 // Player Mono·Stereo·Quad·5.1·7.1). Play·Stop trigger(frame 정확), 시작 시각, pitch(반음),
-// loop·loop 구간. clip rate·pitch는 노드 안 LinearResampler가 바꾸고(mixer와 같은 선형 보간), clip
-// 채널은 2D 채널 맵으로 출력 형식에 맞춘다. 출력은 UE 순서(On Play·On Finished·On Nearly
-// Finished·On Looped·On Cue Point·Cue Point ID·Label·Loop Ratio·Playback Location·Playback Time)와
-// 채널이다. 설정 ints[0] = 출력 채널 수(1·2·4·6·8).
+// loop·loop 구간, 늦은 청크를 건너뛰기(3.65.2절). clip rate·pitch는 노드 안 LinearResampler가
+// 바꾸고(mixer와 같은 선형 보간), clip 채널은 2D 채널 맵으로 출력 형식에 맞춘다. 출력은 UE 순서(On
+// Play·On Finished·On Nearly Finished·On Looped·On Cue Point·Cue Point ID·Label·Loop Ratio·Playback
+// Location·Playback Time)와 채널이다. 설정 ints[0] = 출력 채널 수(1·2·4·6·8).
 namespace rocks::soundgraph::nodes {
 
 namespace {
@@ -27,6 +27,7 @@ constexpr uint32 PlayerPitchPin = 4;
 constexpr uint32 PlayerLoopPin = 5;
 constexpr uint32 PlayerLoopStartPin = 6;
 constexpr uint32 PlayerLoopDurationPin = 7;
+constexpr uint32 PlayerSyncPin = 8;
 // 출력 핀 번호(채널은 PlayerFirstAudioPin부터)다.
 constexpr uint32 PlayerOnPlayPin = 0;
 constexpr uint32 PlayerOnFinishedPin = 1;
@@ -72,6 +73,10 @@ struct ClipPlayerState {
     uint32 loopEnd = 0;
     bool loop = false;
     bool playing = false;
+    // 청크가 늦어도 위치를 멈추지 않는다(Maintain Audio Sync — 3.65.2절).
+    bool sync = false;
+    // 이미 지나간 자리라 링에 오면 버릴 원본 frame 수다.
+    uint64 syncDebt = 0;
     // Play마다 한 번 내는 On Nearly Finished가 아직 남았다.
     bool nearlyArmed = false;
     // 블록 끝에서 끝나 다음 블록 frame 0에 낼 OnFinished다.
@@ -102,6 +107,7 @@ Result<void> DescribeClipPlayer(const SoundNodeSettings& settings,
     layout.AddInput("Loop", SoundPinType::Bool, SoundValue::Bool(false));
     layout.AddInput("Loop Start", SoundPinType::Time, SoundValue::Time(0.0));
     layout.AddInput("Loop Duration", SoundPinType::Time, SoundValue::Time(-1.0));
+    layout.AddAdvancedInput("Maintain Audio Sync", SoundPinType::Bool, SoundValue::Bool(false));
     layout.AddOutput("On Play", SoundPinType::Trigger);
     layout.AddOutput("On Finished", SoundPinType::Trigger);
     layout.AddOutput("On Nearly Finished", SoundPinType::Trigger);
@@ -143,7 +149,7 @@ uint64 SecondsToClipFrames(double seconds, uint32 rate, uint32 frames) noexcept 
     return position >= static_cast<double>(frames) ? frames : static_cast<uint64>(position);
 }
 
-// 블록 값(pitch·loop)으로 비율·loop 구간을 정한다.
+// 블록 값(pitch·loop·sync)으로 비율·loop 구간·늦은 청크의 처리를 정한다.
 void UpdatePlayerRate(ClipPlayerState& player, const SoundNodeContext& context) noexcept {
     const SoundGraphClipShape& clip = player.shape;
     const double pitch = platform::PlatformMath::Pow(
@@ -154,6 +160,7 @@ void UpdatePlayerRate(ClipPlayerState& player, const SoundNodeContext& context) 
     ratio = ratio > audio::MaxFrameRatio ? audio::MaxFrameRatio : ratio;
     (void)player.resampler.SetFrameRatio(ratio, 0);
     player.loop = context.BoolIn(PlayerLoopPin);
+    player.sync = context.BoolIn(PlayerSyncPin);
     const uint32 frames = clip.frames;
     const uint64 begin = SecondsToClipFrames(context.TimeIn(PlayerLoopStartPin), clip.sampleRate,
                                              frames > 0 ? frames - 1 : 0);
@@ -181,6 +188,8 @@ bool RestartPlayerStream(ClipPlayerState& player) noexcept {
         return false;
     }
 
+    // 위치에서 새로 디코드하므로 버릴 것이 없다.
+    player.syncDebt = 0;
     stream.ring->Reset(player.shape.channels);
     player.streamLoop = player.loop;
     player.streamLoopBegin = player.loopBegin;
@@ -297,12 +306,33 @@ struct PlayerStreamSupply {
     bool failed = false;
 };
 
+// 링에서 이미 지나간 자리의 표본을 버린다. 버렸으면 빈 자리를 다시 채운다. 버릴 수가 링보다 크면
+// 남은 것은 다음 조각에서 버린다. 링은 디코더가 loop를 감은 순서라 수만 세면 된다(3.65.2절).
+void DropLateFrames(ClipPlayerState& player) noexcept {
+    if (player.syncDebt == 0) {
+        return;
+    }
+
+    audio::AudioStreamRing& ring = *player.stream->ring;
+    const uint32 readable = ring.ReadableFrames();
+    const uint32 dropped =
+        player.syncDebt < readable ? static_cast<uint32>(player.syncDebt) : readable;
+    if (dropped == 0) {
+        return;
+    }
+
+    ring.Consume(dropped);
+    player.syncDebt -= dropped;
+    player.stream->decoder->Pump(ring);
+}
+
 // 링을 가득 채우고 출력 chunk 가운데 낼 수 있는 만큼을 돌려준다. 청크가 아직 없으면(sidecar)
 // chunk보다 적다. 실패해도 그 앞까지 디코드한 것은 낸다(믹서 스트림 voice와 같다).
 PlayerStreamSupply PumpPlayerStream(ClipPlayerState& player, uint32 chunk) noexcept {
     // 조각마다 채워 다음 청크를 링 길이만큼 먼저 청한다(3.60.4a절).
     audio::AudioStreamRing& ring = *player.stream->ring;
     player.stream->decoder->Pump(ring);
+    DropLateFrames(player);
     const audio::AudioStreamSnapshot snapshot = ring.Snapshot();
     // clip 끝 뒤는 0 꼬리라 링을 기다리지 않는다.
     const uint32 needed = player.resampler.InputFramesNeeded(chunk).Value();
@@ -390,20 +420,23 @@ uint32 RenderPlayer(ClipPlayerState& player, const SoundNodeContext& context, ui
         }
 
         // 청크를 기다리면 낼 수 있는 만큼만 내고 나머지는 무음이다. 위치는 소비한 만큼만 간다
-        // (UE FSoundWaveProxyReader::PopAudio — 다음 조각에서 다시 읽는다).
+        // (UE FSoundWaveProxyReader::PopAudio — 다음 조각에서 다시 읽는다). sync면 조각을 줄이지
+        // 않는다. 모자란 입력은 0이고 위치·cue·끝이 제시각에 간다(UE bMaintainAudioSync).
         bool starved = false;
         if (chunk > 0 && player.stream != nullptr) {
             const PlayerStreamSupply supply = PumpPlayerStream(player, chunk);
             if (supply.failed) {
                 CountPlayerStream(player, 0, 1);
                 finishing = true;
+                chunk = supply.frames;
+            } else if (supply.frames < chunk && player.sync) {
+                CountPlayerStream(player, chunk - supply.frames, 0);
             } else if (supply.frames < chunk) {
                 CountPlayerStream(player, to - from - supply.frames, 0);
                 starved = true;
                 finishing = false;
+                chunk = supply.frames;
             }
-
-            chunk = supply.frames;
         }
 
         if (chunk > 0) {
@@ -445,7 +478,9 @@ uint32 RenderPlayer(ClipPlayerState& player, const SoundNodeContext& context, ui
             const uint32 consumed = player.resampler.Process(input, output).Value();
             if (player.stream != nullptr) {
                 const uint32 readable = player.stream->ring->ReadableFrames();
-                player.stream->ring->Consume(consumed < readable ? consumed : readable);
+                const uint32 taken = consumed < readable ? consumed : readable;
+                player.stream->ring->Consume(taken);
+                player.syncDebt += player.sync ? consumed - taken : 0u;
             }
 
             for (uint32 out = 0; out < outputs; ++out) {

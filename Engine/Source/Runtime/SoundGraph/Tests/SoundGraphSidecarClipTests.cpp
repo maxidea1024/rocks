@@ -4,6 +4,7 @@
 #include <AudioAssets/SoundStreamData.h>
 #include <AudioTools/AudioEncoder.h>
 #include <AudioTools/AudioPlatformDataWriter.h>
+#include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
@@ -15,8 +16,9 @@
 
 // AU10h1b sidecar clip 재생 시험이다(Docs/Design/AudioSystem 3.60.4a절): 청크 0만 상주하는 clip을
 // 쓰는 Clip Player가 청크를 기다리는 동안 무음이고 위치를 멈췄다가 한 frame도 빠뜨리지 않고 이어
-// 내는지, loop 이음매·재생 중 loop 변경·중간 시작·청크 실패·Stop 뒤 청크 놓기, 호스트가 없을 때의
-// 오류를 본다. 청크는 시험이 문을 열어 내보낸다(시간 대기 없음).
+// 내는지, Maintain Audio Sync(3.65.2절)가 늦은 만큼 건너뛰어 제자리를 지키는지, loop 이음매·재생 중
+// loop 변경·중간 시작·청크 실패·Stop 뒤 청크 놓기, 호스트가 없을 때의 오류를 본다. 청크는 시험이
+// 문을 열어 내보낸다(시간 대기 없음).
 namespace sound_graph_sidecar_clip_tests_file {
 
 using namespace rocks;
@@ -145,7 +147,8 @@ public:
     }
 
     // OnPlay → Clip Player(시작 시각 startSeconds, loop 구간 loopStart·loopSeconds) → mono
-    // 출력이다. 입력 "Loop"·"Stop"을 둔다.
+    // 출력이다. 입력 "Loop"·"Stop"·"Sync"를 둔다. sync·pitch·cueFrame·finishedPin은 부르기 전에
+    // 정한다.
     bool Start(bool loop, double startSeconds = 0.0, double loopStart = 0.0,
                double loopSeconds = -1.0) noexcept {
         SoundGraphBuilder builder(allocator);
@@ -156,7 +159,8 @@ public:
         auto loopInput = builder.AddInput("Loop", SoundPinType::Bool, SoundValue::Bool(loop));
         auto stopInput =
             builder.AddInput("Stop", SoundPinType::Trigger, SoundValue::Of(SoundPinType::Trigger));
-        if (!ready_ || !player || !slot || !loopInput || !stopInput) {
+        auto syncInput = builder.AddInput("Sync", SoundPinType::Bool, SoundValue::Bool(sync));
+        if (!ready_ || !player || !slot || !loopInput || !stopInput || !syncInput) {
             return false;
         }
 
@@ -167,12 +171,15 @@ public:
                         builder.ConnectInput(stopInput.Value(), node, 1).IsOk() &&
                         builder.SetDefault(node, 2, clip).IsOk() &&
                         builder.SetDefault(node, 3, SoundValue::Time(startSeconds)).IsOk() &&
+                        builder.SetDefault(node, 4, SoundValue::Float(pitch)).IsOk() &&
                         builder.ConnectInput(loopInput.Value(), node, 5).IsOk() &&
                         builder.SetDefault(node, 6, SoundValue::Time(loopStart)).IsOk() &&
                         builder.SetDefault(node, 7, SoundValue::Time(loopSeconds)).IsOk() &&
+                        builder.ConnectInput(syncInput.Value(), node, 8).IsOk() &&
+                        builder.SetNodeKey(node, Guid{1, 1}).IsOk() &&
                         builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
                         builder.ConnectOutput(0, node, 10).IsOk() &&
-                        builder.ConnectFinished(node, 1).IsOk();
+                        builder.ConnectFinished(node, finishedPin).IsOk();
         SoundGraphBuildError error;
         auto built = builder.Build(allocator, error);
         Array<uint8> bytes(allocator);
@@ -180,21 +187,63 @@ public:
             return false;
         }
 
-        const SoundGraphClip table[] = {SoundGraphClip{
-            SharedPtr<const SoundPcm>(), SharedPtr<const SoundGraphClipInfo>(), stream_}};
+        SharedPtr<const SoundGraphClipInfo> info;
+        if (cueFrame != 0) {
+            auto cues = SharedPtr<SoundGraphClipInfo>::TryMake(allocator, allocator);
+            SoundGraphClipCue cue;
+            cue.frame = cueFrame;
+            if (!cues || !cues.Value()->cues.TryPushBack(cue)) {
+                return false;
+            }
+
+            info = SharedPtr<const SoundGraphClipInfo>(Move(cues.Value()));
+        }
+
+        const SoundGraphClip table[] = {
+            SoundGraphClip{SharedPtr<const SoundPcm>(), Move(info), stream_}};
         auto read =
             ReadSoundGraphProgram(bytes.View(), Span<const SoundGraphClip>(table), allocator);
         if (!read) {
             return false;
         }
 
-        auto made = SoundGraphInstance::TryCreate(read.Value(), SoundNodeEnvironment{}, allocator);
+        program_ = read.Value();
+        return MakeInstance(instance);
+    }
+
+    // Start가 만든 프로그램의 새 인스턴스다.
+    bool MakeInstance(UniquePtr<SoundGraphInstance>& out) noexcept {
+        auto made = SoundGraphInstance::TryCreate(program_, SoundNodeEnvironment{}, allocator);
         if (!made) {
             return false;
         }
 
-        instance = Move(made.Value());
+        out = Move(made.Value());
         return true;
+    }
+
+    // 재생 중인 인스턴스를 같은 프로그램의 새 인스턴스로 바꾼다(실시간 편집 — 3.60b절).
+    bool Replace() noexcept {
+        UniquePtr<SoundGraphInstance> next;
+        if (!MakeInstance(next)) {
+            return false;
+        }
+
+        UniquePtr<SoundGraphInstance> old = Move(instance);
+        instance = Move(next);
+        if (!PrepareClip(this) || !instance->PrepareCarry(*old)) {
+            return false;
+        }
+
+        instance->CarryFrom(*old);
+        return true;
+    }
+
+    // 도는 중에 Sync 입력을 바꾼다. 기대 위치의 규칙도 함께 바뀐다.
+    bool SetSync(bool value) noexcept {
+        sync = value;
+        return instance->SetValue(instance->Program().FindInput("Sync"), SoundValue::Bool(value))
+            .IsOk();
     }
 
     Result<void> PrepareClip(SoundGraphClipStreamingHost* host) noexcept {
@@ -206,8 +255,8 @@ public:
         return instance->PrepareClipStream(instance->Program().Clips()[0], decoders, host);
     }
 
-    // 블록 하나를 내고 소리가 난 표본이 position부터 이어지는지 본다. 무음 표본 수를 더한다. 그 뒤
-    // 서비스를 한 번 돌린다.
+    // 블록 하나를 내고 소리가 난 표본이 position부터 이어지는지 본다. 무음 표본 수를 더한다.
+    // sync면 무음인 동안에도 position이 간다. 그 뒤 서비스를 한 번 돌린다.
     void Block() noexcept {
         instance->RenderBlock();
         const uint32 end = instance->FinishedFrame() != NoSoundSlot ? instance->FinishedFrame()
@@ -216,13 +265,13 @@ public:
             const float sample = instance->Output(0)[frame];
             if (sample == 0.0f) {
                 silent += frame < end ? 1u : 0u;
+                Advance(sync && frame < end);
                 continue;
             }
 
             wrong += math::Abs(sample - SidecarSignal(position)) <= SidecarTolerance ? 0u : 1u;
             ++heard;
-            ++position;
-            position = loopEnd != 0 && position == loopEnd ? loopBegin : position;
+            Advance(true);
         }
 
         finished = finished || instance->FinishedFrame() != NoSoundSlot;
@@ -247,8 +296,18 @@ public:
     uint32 silent = 0;
     uint32 wrong = 0;
     bool finished = false;
+    // Start가 쓰는 그래프 설정이다. finishedPin은 그래프의 On Finished에 이을 노드 출력이다.
+    bool sync = false;
+    float pitch = 0.0f;
+    uint32 cueFrame = 0;
+    uint32 finishedPin = 1;
 
 private:
+    void Advance(bool moves) noexcept {
+        position += moves ? 1u : 0u;
+        position = loopEnd != 0 && position == loopEnd ? loopBegin : position;
+    }
+
     bool Author() noexcept {
         Array<float> samples(allocator);
         if (!samples.TryResize(SidecarFrames)) {
@@ -304,6 +363,7 @@ private:
     audio::AudioPlatformDataView view_;
     SharedPtr<const SoundStreamData> stream_;
     UniquePtr<audio::AudioStreamService> service_;
+    SharedPtr<const SoundGraphProgram> program_;
 
 public:
     // 서비스보다 먼저 부서진다(전달기를 서비스에서 뺀다).
@@ -442,6 +502,182 @@ TEST(SoundGraph_SidecarClipNeedsHost) {
     CHECK(scene.PrepareClip(nullptr).Error() == ErrorCode::Unsupported);
     scene.Block();
     CHECK(scene.finished && scene.heard == 0);
+}
+
+// Maintain Audio Sync면 기다리는 동안에도 위치가 간다. 링(8192 frame)보다 오래 기다려도 온 뒤의
+// 소리는 처음부터 끊기지 않은 재생과 같은 자리이고, 끝나는 시각도 같다.
+TEST(SoundGraph_SidecarClipSyncSkipsLateFrames) {
+    constexpr uint32 LateBlocks = 12000 / SoundGraphBlockFrames;
+    SidecarScene scene;
+    scene.sync = true;
+    REQUIRE(scene.Start(false));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.gate.closed = true;
+    scene.Blocks(LateBlocks);
+    CHECK(!scene.finished && scene.wrong == 0);
+    const uint32 before = scene.heard;
+    CHECK(before > 0 && before <= SidecarChunkFrames);
+    CHECK(scene.position == LateBlocks * SoundGraphBlockFrames);
+
+    scene.gate.closed = false;
+    scene.Blocks(MaxSidecarBlocks);
+    CHECK(scene.finished && scene.wrong == 0);
+    CHECK(scene.heard > before);
+    CHECK(scene.heard + scene.silent == SidecarFrames);
+    CHECK(scene.counters.starvedFrames == scene.silent && scene.counters.failures == 0);
+    CHECK(scene.gate.pins == 0);
+}
+
+// 끝까지 오지 않아도 clip 길이에서 끝난다. 실패가 아니다.
+TEST(SoundGraph_SidecarClipSyncEndsOnTime) {
+    SidecarScene scene;
+    scene.sync = true;
+    REQUIRE(scene.Start(false));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.gate.closed = true;
+    scene.Blocks(MaxSidecarBlocks);
+    CHECK(scene.finished && scene.wrong == 0);
+    CHECK(scene.heard + scene.silent == SidecarFrames);
+    CHECK(scene.counters.failures == 0);
+    CHECK(scene.gate.pins == 0);
+}
+
+// 기다리는 사이 loop를 여러 번 감아도 온 뒤의 자리가 맞다.
+TEST(SoundGraph_SidecarClipSyncLoops) {
+    constexpr uint32 Begin = 3000;
+    constexpr uint32 Length = 5000;
+    constexpr uint32 LateBlocks = (Begin + Length * 3) / SoundGraphBlockFrames;
+    SidecarScene scene;
+    scene.sync = true;
+    const double rate = static_cast<double>(audio::DefaultMixSampleRate);
+    REQUIRE(scene.Start(true, 0.0, Begin / rate, Length / rate));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.loopBegin = Begin;
+    scene.loopEnd = Begin + Length;
+    scene.gate.closed = true;
+    scene.Blocks(LateBlocks);
+    const uint32 before = scene.heard;
+    scene.gate.closed = false;
+    scene.Blocks(100);
+    CHECK(!scene.finished && scene.wrong == 0);
+    CHECK(scene.heard > before + Length);
+}
+
+// 기다리는 중에 끄면 위치가 그 자리에서 멈춘다. 지나간 자리로 되돌아가지 않는다.
+TEST(SoundGraph_SidecarClipSyncTurnsOff) {
+    constexpr uint32 SyncBlocks = 20;
+    SidecarScene scene;
+    scene.sync = true;
+    REQUIRE(scene.Start(false));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.gate.closed = true;
+    scene.Blocks(SyncBlocks);
+    REQUIRE(scene.SetSync(false));
+    scene.Blocks(10);
+    CHECK(scene.position == SyncBlocks * SoundGraphBlockFrames);
+
+    const uint32 before = scene.heard;
+    scene.gate.closed = false;
+    scene.Blocks(MaxSidecarBlocks);
+    CHECK(scene.finished && scene.wrong == 0);
+    CHECK(scene.heard - before == SidecarFrames - SyncBlocks * SoundGraphBlockFrames);
+}
+
+// 기다리는 중에 그래프를 바꿔도 버릴 수를 이어받아 자리가 맞다.
+TEST(SoundGraph_SidecarClipSyncCarries) {
+    SidecarScene scene;
+    scene.sync = true;
+    REQUIRE(scene.Start(false));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.gate.closed = true;
+    scene.Blocks(20);
+    REQUIRE(scene.Replace());
+    scene.Blocks(5);
+    const uint32 before = scene.heard;
+    scene.gate.closed = false;
+    scene.Blocks(MaxSidecarBlocks);
+    CHECK(scene.finished && scene.wrong == 0);
+    CHECK(scene.heard > before);
+    CHECK(scene.heard + scene.silent == SidecarFrames);
+}
+
+// 기다리는 중에 처음으로 되돌리면 앞 재생이 버리려던 수가 남지 않는다.
+TEST(SoundGraph_SidecarClipSyncResets) {
+    SidecarScene scene;
+    scene.sync = true;
+    REQUIRE(scene.Start(false));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.gate.closed = true;
+    scene.Blocks(20);
+    scene.gate.closed = false;
+    scene.instance->Reset();
+    scene.ClipStreamService()->PumpAll();
+    scene.position = 0;
+    scene.heard = 0;
+    scene.silent = 0;
+    scene.Blocks(MaxSidecarBlocks);
+    CHECK(scene.finished && scene.wrong == 0);
+    CHECK(scene.heard + scene.silent == SidecarFrames);
+}
+
+// 소리가 나지 않는 자리의 cue도 제시각에 난다.
+TEST(SoundGraph_SidecarClipSyncCues) {
+    constexpr uint32 CueFrame = 5000;
+    SidecarScene scene;
+    scene.sync = true;
+    scene.cueFrame = CueFrame;
+    scene.finishedPin = 4;
+    REQUIRE(scene.Start(false));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.gate.closed = true;
+    scene.Blocks(CueFrame / SoundGraphBlockFrames);
+    CHECK(!scene.finished);
+    scene.Block();
+    CHECK(scene.finished);
+    CHECK(scene.instance->FinishedFrame() == CueFrame % SoundGraphBlockFrames);
+}
+
+// 음높이를 올려도 온 뒤의 표본이 끊기지 않은 재생과 같다. 무음과 맞닿은 표본은 0과 섞이므로 뺀다.
+TEST(SoundGraph_SidecarClipSyncPitched) {
+    constexpr uint32 Blocks = 45;
+    constexpr uint32 LateBlocks = 20;
+    constexpr usize Total = usize{Blocks} * SoundGraphBlockFrames;
+    SystemAllocator allocator;
+    Array<float> outputs[2] = {Array<float>(allocator), Array<float>(allocator)};
+    for (uint32 run = 0; run < 2; ++run) {
+        SidecarScene scene;
+        scene.sync = true;
+        scene.pitch = 7.0f;
+        REQUIRE(scene.Start(false));
+        REQUIRE(scene.PrepareClip(&scene));
+        REQUIRE(outputs[run].TryReserve(Total));
+        scene.gate.closed = run == 1;
+        for (uint32 block = 0; block < Blocks; ++block) {
+            scene.gate.closed = scene.gate.closed && block < LateBlocks;
+            scene.Block();
+            REQUIRE(outputs[run].TryAppend(
+                Span<const float>(scene.instance->Output(0), SoundGraphBlockFrames)));
+        }
+    }
+
+    const Array<float>& steady = outputs[0];
+    const Array<float>& late = outputs[1];
+    usize silent = 0;
+    usize compared = 0;
+    usize wrong = 0;
+    for (usize frame = 1; frame + 1 < Total; ++frame) {
+        silent += late[frame] == 0.0f ? 1u : 0u;
+        if (late[frame - 1] == 0.0f || late[frame] == 0.0f || late[frame + 1] == 0.0f) {
+            continue;
+        }
+
+        ++compared;
+        wrong += math::Abs(late[frame] - steady[frame]) <= SidecarTolerance ? 0u : 1u;
+    }
+
+    CHECK(silent > 0 && wrong == 0);
+    // 온 뒤에도 견준 표본이 있다(청크 0만으로는 이만큼 나오지 않는다).
+    CHECK(compared > SidecarChunkFrames);
 }
 
 } // namespace sound_graph_sidecar_clip_tests_file
