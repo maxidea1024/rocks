@@ -24,7 +24,7 @@ struct ActorReplication {                  // Actor::replication. 편집 가능�
 
 - `NetObjectId`는 32 bit다: slot index 24 bit + generation 8 bit. 내부 64 bit 형식의 상위 bit는 서버 식별자 자리로 비워 둔다(1.2절). wire에서 index는 `ceil(log2(net.repl.max_objects))` bit 고정 길이다(기본 17 bit). generation은 생성 레코드와 **객체 참조**(필드 값, RPC 인자, 클라이언트 → 서버 `Rpc` frame의 대상)에 싣는다. 갱신·파괴 레코드의 대상 지정은 index만 싣는다(연결별 상태 기계가 대상을 보장한다 — 6.6절).
 - slot은 파괴가 그 객체를 알던 모든 연결에서 확정된 뒤에만, 가장 오래 비어 있던 것부터 다시 쓴다. 그래도 그 객체를 범위에 둔 적이 없는 연결이 옛 index를 미해결 참조로 쥐고 있을 수 있고, 클라이언트가 보낸 RPC가 날아오는 중일 수 있다. 그래서 참조는 generation을 함께 싣고, 받는 쪽은 generation이 다르면 "그 객체가 아니다"로 처리한다(참조는 미해결로 두고, RPC는 버린다 — 위반이 아니다). generation은 월드 전환에서도 0으로 돌아가지 않는다(5.5절).
-- **레벨 배치 객체는 생성 레코드 없이 묶는다.** 레벨 패키지(또는 스트리밍 셀)마다 복제되는 배치 객체를 안정 ID 순으로 늘어놓는다. 쿠킹한 표는 없고, 양쪽이 레벨을 로드한 뒤 저마다 같은 순서로 만든다(6.17절). 서버는 패키지를 로드하면 연속한 slot 구간을 배정하고, 클라이언트가 그 패키지를 로드했다고 알리면 `LevelBlock`(패키지 ID, 패키지 해시, 시작 index, 개수, generation, 이미 파괴된 배치 객체의 bitmap)을 제어 흐름으로 보낸다. 클라이언트는 자기가 로드한 객체를 같은 순서로 그 구간에 묶고 bitmap에 든 것은 파괴한다.
+- **레벨 배치 객체는 생성 레코드 없이 묶는다.** 레벨 패키지(또는 스트리밍 셀)마다 복제되는 배치 객체를 안정 ID 순으로 늘어놓는다. 쿠킹한 표는 없고, 양쪽이 레벨을 로드한 뒤 저마다 같은 순서로 만든다. 서버는 레벨을 로드하면 slot을 배정하고, 클라이언트가 그 레벨을 로드했다고 알리면(`LevelReport`) 명단의 수와 해시를 견준 뒤 `LevelBlock`(번호의 구간, 이미 끝난 객체)을 제어 흐름으로 보낸다. 클라이언트는 자기가 로드한 객체를 같은 순서로 묶고 끝난 것은 없애거나 놓는다. 정확한 규칙은 6.49–6.60절이다.
   - 서버는 `LevelBlock` 메시지가 **확정된 뒤에만** 그 block의 객체를 그 연결의 범위 후보로 푼다. 그 전에는 그 객체의 레코드가 나가지 않는다(schema를 모르는 레코드가 먼저 도착하는 일이 없다).
   - block의 slot은 block이 내려갈 때까지 다시 쓰지 않는다. 파괴된 배치 객체의 slot은 비워 둔다.
   - block을 연 뒤의 파괴는 그 block을 연 모든 연결에 파괴 레코드로 간다. 범위에 든 적이 없는 연결도 받는다(클라이언트는 레벨을 로드하면서 그 객체를 이미 갖고 있다).
@@ -45,7 +45,7 @@ struct ActorReplication {                  // Actor::replication. 편집 가능�
 | `NetGroup = "이름"` | 그 그룹에 든 연결에만 보낸다(6.10절) | 없음(UE `COND_NetGroup`은 subobject 전용이고 필드에는 쓸 수 없다 — `CoreNetTypes.h:34`) |
 | `NetRange = "min..max"` | 정수·실수의 범위. bit 수와 수신 검증에 쓴다 | 없음(손으로 쓴 NetSerialize) |
 | `NetPrecision = 값` | 실수·벡터의 양자화 단위 | `FVector_NetQuantize*` |
-| `NetQuantize = "Full" \| "Direction"` | 타입별 방식 선택(6.3절) | 타입별 NetSerializer |
+| `NetQuantize = "Full" \| "Direction" \| "Scale"` | 타입별 방식 선택(6.3절) | 타입별 NetSerializer |
 | `NetBits = N` | 회전 성분(4–20)과 방향 성분(4–20)의 bit 수 | 없음 |
 | `Predicted` | 예측 대상 필드(9.4절). 예측 정밀도로 저장한다(6.3절) | NetworkPrediction sync state |
 | `NetMaxCount = N` | 컨테이너의 원소 수, 문자열의 byte 수 상한 | 없음 |
@@ -90,7 +90,7 @@ schema 내용:
 | 정수 | 타입 폭의 가변 길이(8 bit 타입은 8 bit 그대로) | `NetRange`가 있으면 `ceil(log2(max − min + 1))` bit |
 | enum | 최대 값의 bit 수(음수 열거자가 있으면 가장 작은 값부터의 폭). 선언하지 않은 값은 받지 않는다 | |
 | `float`·`double` | 그대로(32·64 bit) | `NetRange` + `NetPrecision`이면 고정 소수, `NetPrecision`만 있으면 그 단위 정수의 가변 길이 |
-| `Vec3`·`Vec3d` | 그대로(성분마다 32·64 bit) | `NetPrecision = 1`(위치·속도의 권장값 — 1 cm, 1 cm/s)이면 성분마다 그 단위 정수의 가변 길이. `NetQuantize = Direction`이면 octahedral 2 × 12 bit(`NetBits`로 바꾼다) |
+| `Vec3`·`Vec3d` | 그대로(성분마다 32·64 bit) | `NetPrecision = 1`(위치·속도의 권장값 — 1 cm, 1 cm/s)이면 성분마다 그 단위 정수의 가변 길이. `NetQuantize = Direction`이면 octahedral 2 × 12 bit(`NetBits`로 바꾼다). `NetQuantize = Scale`이면 모두 1일 때 1 bit(6.28절) |
 | `Quat`·`Quatd` | smallest-three, 성분 10 bit(32 bit) | `NetBits`(4–20), `NetQuantize = Full` |
 | `Rotator` | 축마다 16 bit(0인 축은 1 bit) | `NetQuantize = Full` |
 | `Transform` | 멤버마다 위 규칙(회전 32 bit, 위치·크기 그대로). 필드의 `NetPrecision`은 위치에, `NetBits`는 회전에 적용한다 | |
@@ -101,12 +101,12 @@ schema 내용:
 | `Text` | 푼 글자가 아니라 이력(아래). 기본 상한 1,024 byte | `NetMaxCount` |
 | 컨테이너 | 6.12절 | |
 
-- **벡터는 지정하지 않으면 줄이지 않는다**(NWD63). 1 cm 단위를 기본으로 하면 크기·정규화된 방향·색처럼 1보다 작은 값이 뜻인 `Vec3`가 조용히 0이나 1이 된다. 위치·속도는 `NetPrecision = 1`을 달고, 표준 타입 `NetTransform`은 스스로 1 cm를 쓴다. `net.schema`는 필드마다 최대 bit 수를 보여 주고, 줄이지 않은 벡터에 표시를 단다.
+- **벡터는 지정하지 않으면 줄이지 않는다**(NWD63). 1 cm 단위를 기본으로 하면 크기·정규화된 방향·색처럼 1보다 작은 값이 뜻인 `Vec3`가 조용히 0이나 1이 된다. 위치·속도는 `NetPrecision = 1`을 달고, 표준 타입 `NetTransform`은 스스로 0.1 cm를 쓴다(NWD73). `net.schema`는 필드마다 최대 bit 수를 보여 주고, 줄이지 않은 벡터에 표시를 단다.
 - 유한하지 않은 실수(무한대·NaN)는 어느 방식에서도 보내지 않는다. 권한 측은 0(무한대는 가장 큰 유한 값, 범위에 0이 없으면 가까운 끝)으로 자르고, 받는 쪽은 위반으로 본다. -0은 0으로 싣는다.
 - **되돌린 값을 다시 양자화하면 같은 상태다.** 예측은 매 스텝 상태로 되돌린 값에서 이어 가므로(9.4절), 이것이 깨지면 멈춘 객체가 계속 바뀐 것으로 보인다. 크기가 같은 성분이 있는 회전(90° 회전 등)은 표기가 둘 이상이라 하나로 모은다. 방향은 정팔면체 바깥 변의 두 점을 하나로 모으고 다른 쪽은 위반이다.
 - 회전은 `NetQuantize = Full`이어도 단위 quaternion이다. 권한 측은 정규화하고(안 되면 항등 회전), 받는 쪽은 길이가 1에서 벗어난 값을 위반으로 본다.
 - `Predicted`와 `NetRange`를 함께 쓰면 상태에는 줄이지 않고 담지만 범위는 똑같이 지킨다. `float` 필드의 끝은 그 값을 `float`로 반올림한 값까지다(`0.1f`는 0.1보다 크다).
-- 새 상태는 `NetSchema::InitializeState`가 채운다: 0, 항등 회전, +X 방향, 첫 열거자, 빈 문자열·컨테이너, 0이 범위에 없으면 가까운 끝. 한 번도 양자화하지 못한 필드를 실어도 받는 쪽이 위반으로 보지 않는다.
+- 새 상태는 `NetSchema::InitializeState`가 채운다: 0, 항등 회전, +X 방향, 크기 1, 첫 열거자, 빈 문자열·컨테이너, 0이 범위에 없으면 가까운 끝. 한 번도 양자화하지 못한 필드를 실어도 받는 쪽이 위반으로 보지 않는다.
 - 상한을 넘은 `String`·`Text`·컨테이너는 자르지 않는다. 그 필드의 양자화가 `CapacityExceeded`로 실패하고 상태는 이전 값에 머문다(`net.quantize.rejected`, 개발 빌드 경고).
 - 범위를 벗어난 값을 권한 측이 쓰면 범위로 자르고 개발 빌드에서 경고한다(`net.quantize.clamped`). 수신 측은 범위 밖 bit 패턴을 위반으로 처리한다(2.8절).
 - **`Text`는 이력째 보낸다.** 푼 글자를 보내면 받는 쪽이 자기 언어로 다시 풀 수 없다. 내용은 리플렉션 codec이 쓰는 wire `Text`(18, `<Serialization/TextWire.h>`)와 같다: 잎 문구는 비어 있음·Invariant·Localized·코드 문구(키 + 원문), 조합 문구(Format·Integer)는 `WriteTextHistory`의 byte다(Localization 4.9절 "LZ7 구현 규칙").
@@ -128,8 +128,8 @@ schema 내용:
 - Sparks는 `@net` 필드에 쓰는 자리마다 컴파일러가 표시를 넣는다.
 - dirty 표시의 빠른 경로: 객체 hot 레코드의 `netWatched` bit 검사(꺼져 있으면 끝) → handle → 저장소 칸 배열 → chunk의 dirty 객체 bit와 그 객체의 필드 dirty mask에 OR. 잠금이 없고 게임 스레드에서만 부른다.
 - worker에서 많은 객체를 고치는 시스템(군중·대량 이동)은 `NetDirtyBatch`(worker별 목록)에 모았다가 `NetSend` 단계 첫머리에 합친다.
-- 권한이 없는 쪽의 쓰기는 dirty를 세우지 않는다. `Predicted`가 아닌 복제 필드를 클라이언트가 쓰면 개발 빌드에서 경고한다(다음 복제로 덮인다).
-- 위치: Actor의 월드 transform이 바뀌면 씬의 transform 변경 전파가 복제 dirty와 공간 dirty를 함께 세운다. 권한 측 이동 코드는 따로 할 일이 없다.
+- 권한이 없는 쪽의 쓰기는 dirty를 세우지 않는다. `Predicted`가 아닌 복제 필드를 클라이언트가 쓰는 것은 `net.debug.warn_client_write`가 찾는다(6.45절).
+- 위치: 루트의 배치(상대 값·부모·socket·절대 플래그)를 쓰는 자리가 움직인 Actor의 표시를 세우고 송신 패스가 그것만 읽는다(6.29절). 권한 측 이동 코드는 따로 할 일이 없다. 공간 dirty는 7장이 정한다.
 - 클라이언트가 받은 값을 객체에 쓰는 경로는 7.11절이 정한다(setter의 검증과 dirty 표시를 거치지 않는다).
 
 **놓친 통지 찾기**(개발 도구, 10.11절): `net.debug.verify_dirty N`을 켜면 tick마다 등록 객체의 1/N을 돌아가며 다시 양자화해서 상태 저장소와 비교한다. dirty 표시 없이 값이 달라진 필드를 찾으면 타입·필드·객체와 함께 오류를 낸다(같은 타입의 같은 필드는 한 번, 횟수는 `net.repl.missed_dirty`가 센다). 이 검사는 복제를 구동하지 않고 진단만 한다. 값도 dirty도 바꾸지 않는다.
@@ -160,11 +160,11 @@ schema 내용:
 
 연결마다 객체의 상태는 `없음 → 생성 전송 중 → 있음 → 파괴 전송 중 → 없음`이다. `keepWhenOutOfScope` 객체는 `있음 ⇄ 멈춤`을 오간다.
 
-- **생성 레코드**: `NetObjectId`(index + generation), schema 번호, 만들 것(타입 토큰 또는 prefab 에셋 토큰), 부모·붙은 대상(있으면), 소유 연결 여부, 역할(6.14절), 전체 초기 상태(`InitialOnly` 필드 포함), 기본 subobject의 초기 상태.
+- **생성 레코드**: `NetObjectId`(index + generation), schema 번호, 만들 것(타입 토큰 또는 prefab 에셋 토큰), 소유 연결 여부, 역할(6.14절), 전체 초기 상태(`InitialOnly` 필드 포함), 기본 subobject의 초기 상태.
 - 생성은 상태처럼 다룬다: 레코드가 실린 패킷이 손실되면 다시 싣고, 확정되면 "있음"이 된다. 확정 전에는 그 객체의 갱신 레코드를 보내지 않는다(생성 레코드가 늘 최신 전체 상태를 싣는다).
 - 받는 쪽은 생성을 멱등으로 처리한다: 같은 index·generation의 생성 레코드가 다시 오면 spawn하지 않고 전체 상태 갱신으로 적용한다(손실로 판정된 패킷과 다시 보낸 패킷이 둘 다 도착한 경우). generation이 다르면 옛 객체를 파괴하고 새로 만든다(`net.repl.create_replaced` — 정상 흐름에서는 나지 않는다).
 - **생성 전송 중에 권한 측에서 파괴되면**: 생성 레코드가 한 번이라도 나갔으면 "파괴 전송 중"으로 넘어가 파괴 레코드를 확정될 때까지 보낸다(나간 생성이 도착했을 수 있다). 한 번도 나가지 않았으면 바로 "없음"이다.
-- 순서: 부모가 자식보다 먼저다. 한 패킷 안에서도, 패킷 사이에서도 부모가 "있음"이 아니면 자식의 생성을 싣지 않는다.
+- 순서: 보내는 쪽은 부모와 자식의 순서를 맞추지 않는다. 받는 쪽이 자식을 만들어 두고 부모가 끝난 뒤에 끝낸다(NWD75, 6.31절).
 - 클라이언트 처리: 지연 spawn → 초기 상태 적용 → spawn 완료 → 초기 통지 → (World가 BeginPlay를 지났으면) BeginPlay. **초기 통지**는 기본값과 다른 필드의 `OnReplicated`만 부른다(UE와 같은 순서다 — `EN/Private/DataChannel.cpp:3518, 3537`). 반영 hook과 변경 통지는 내지 않는다: 값이 spawn 완료 전에 들어가 있어 컴포넌트가 그 값으로 초기화되고, 새 객체에는 구독자가 없다. Sparks의 `Changed`도 그래서 초기 상태에는 가지 않는다(Sparks 14.3절). 정확한 자리는 7.11절 3단계다. 만들기를 끝내지 못한 객체(`OnAwake` 실패)는 버리고 다시 만들지 않는다. 레코드는 읽어서 버린다. `OnAwake`가 받은 값을 덮으면 다시 쓰고 통지까지 낸다(6.19절 "첫 값").
 - **파괴 레코드**: index, 사유(`Destroyed`·`OutOfScope`·`Detached`). 확정될 때까지 다시 싣는다. 받는 쪽은 모르는 index의 파괴 레코드를 무시한다(멱등 — 생성이 끝내 도착하지 않았거나 파괴가 두 번 온 경우. `net.repl.destroy_unknown`). 파괴 레코드는 길이가 고정이라 대상을 몰라도 건너뛸 수 있다.
   - `Destroyed`: 클라이언트도 파괴한다.
@@ -181,7 +181,7 @@ schema 내용:
 - 실행 중에 더하고 빼는 것은 **구성**으로 싣는다: 남은 기본 subobject의 mask와, 더한 것의 목록(16 bit 직렬 번호, schema)이다. 받는 쪽은 자기 목록과 견주어 없는 것을 만들고 남는 것을 없앤다. 더함과 뺌을 따로 보내지 않으므로 레코드를 잃거나 겹쳐 받아도 마지막 구성과 같아진다(NWD66).
 - 뺀 기본 subobject의 자리는 비워 두고 다시 쓰지 않는다. 다시 붙이면 더한 것으로 간다. 한 타입의 부분이 모두 빠지면 그 타입에만 있던 필드 그룹 설정(6.10절)도 지운다. 부분(루트 포함)은 256개까지다.
 - 상태 저장소에서는 subobject도 자기 schema의 chunk에 칸을 갖고 루트가 목록을 든다. dirty는 루트로 전파된다(루트가 "바뀐 객체" 목록에 든다).
-- 붙은 Actor(attachment)는 subobject가 아니라 별도 루트다. 부모 참조와 상대 transform을 복제하고, 관심 격자에서는 부모를 따라간다(7.2절).
+- 붙은 Actor(attachment)는 subobject가 아니라 별도 루트다. 부모 참조와 상대 transform을 복제한다(6.28절). 부모를 받지 않는 연결이 있으면 월드 위치로 보낸다(6.30절). 관심 격자에서는 부모를 따라간다(7.2절).
 
 ## 6.8 소유
 
@@ -227,7 +227,7 @@ schema 내용:
   - 양자화 패스: dirty 객체만 돈다. 0.
   - 연결 작업: 연결은 "보낼 것이 있는 객체" 목록만 본다(7.6절). 바뀌지 않은 객체는 목록에 없다. 0.
   - 범위 유지: 움직이지 않는 객체는 격자 칸이 바뀌지 않는다. 연결의 시점이 칸을 옮길 때만 후보 계산에 든다.
-- UE에서 휴면이 하던 "초기 상태를 다시 보내지 않기"는 변경 순번이 한다: 레벨 배치 객체의 필드가 쿠킹된 값 그대로면 변경 순번이 0이고 보낼 것이 없다.
+- UE에서 휴면이 하던 "초기 상태를 다시 보내지 않기"는 변경 순번이 한다: 레벨 배치 객체가 저장된 값 그대로면 변경 순번이 0이고 보낼 것이 없다(6.55절. 단위는 객체다).
 - 게임 코드의 `FlushNetDormancy` 같은 호출이 없다. 값을 바꾸면 간다.
 - 범위를 드나드는 `keepWhenOutOfScope` 객체는 멈춤 상태가 보낸 위치를 기억하므로(6.6절) 다시 들어올 때 전체 상태를 다시 받지 않는다.
 
@@ -240,7 +240,7 @@ schema 내용:
 | `NetMap<K, V>`·`NetSet<T>` | 키가 곧 ID다 | FishNet SyncDictionary·SyncHashSet |
 | `NetTimer` | 시작 tick·길이·멈춤 여부만 복제한다. 남은 시간은 양쪽이 tick 시계로 계산한다 | FishNet SyncTimer |
 | `NetStopwatch` | 시작 tick·멈춘 시점 | FishNet SyncStopwatch |
-| `NetTransform` | 위치·회전·(선택) 속도·붙은 부모와 상대 transform. Actor의 `replicateTransform`이 켜지면 루트에 자동으로 붙는다 | UE ReplicatedMovement |
+| `NetTransform` | 위치·회전·크기·속도와 붙은 부모. 복제하는 Actor마다 엔진이 붙인다. `replicateTransform`을 끄면 처음 자리만 보낸다(6.28절) | UE `ReplicatedMovement`·`AttachmentReplication` |
 
 - 컨테이너의 변경 bit는 필드 하나지만 상태 저장소가 원소마다 변경 순번을 두어 연결마다 `sentRev` 뒤에 바뀐 원소만 보낸다. 원소 상한은 `NetMaxCount`(기본 1,024)다. 구조와 규칙은 6.16절에 있다.
 - **보통 컨테이너 필드**(`Array<T>`·`Map<K, V>`·`Set<T>`에 `Replicated`를 단 것)는 필드 전체 직렬화기를 쓴다: 원소 수 + 원소들. 원소 하나만 바뀌어도 필드 전체를 다시 보낸다. `Map`·`Set`은 키의 양자화 값 순서로 정렬해서 쓴다(양쪽의 양자화 상태가 같은 byte가 되어 비교와 `checksum` 검사가 성립한다). 받는 쪽 컨테이너의 순회 순서는 그 컨테이너의 규칙을 따른다. 원소 상한의 기본은 64다(`NetMaxCount`로 바꾼다). 원소에는 필드의 `NetRange`·`NetPrecision`·`NetQuantize`·`NetBits`가 적용되고, 원소가 문자열이면 그 상한은 문자열의 기본값이다(다르게 하려면 struct 멤버로 감싼다). 필드의 최대 직렬화 크기(`NetMaxCount` × 원소 최대 bit. 토큰은 번호 크기로 센다)가 16,384 bit(2 KiB, 고정)를 넘으면 schema 생성이 오류를 낸다(상한을 줄이거나 위 표의 타입을 쓴다). 여러 필드가 함께 바뀌어 레코드가 패킷을 넘으면 3.7절의 길로 간다. 제자리에서 고친 뒤에는 `ROCKS_NET_DIRTY`가 필요하다(6.4절). 작은 목록에 쓰고, 크거나 자주 바뀌는 목록은 위 표의 타입을 쓴다.
@@ -248,7 +248,7 @@ schema 내용:
 
 ## 6.13 초기 동기화
 
-- 새 연결(또는 새로 범위에 든 객체)은 `sentRev = 0`에서 시작한다. 동적 객체는 생성 레코드(전체 상태)를, 레벨 배치 객체는 변경 순번이 0보다 큰 필드만 받는다.
+- 새 연결(또는 새로 범위에 든 객체)은 `sentRev = 0`에서 시작한다. 동적 객체는 생성 레코드(전체 상태)를, 레벨 배치 객체는 손댄 것만 전체 상태를 갱신 레코드로 받는다(6.55절).
 - 한꺼번에 보내지 않고 우선순위와 예산을 그대로 따른다(7.6절). 초기 동기화 중인 연결은 `rate`의 상한을 `net.rate.initial_boost`배(기본 2 — 128,000 byte/s)로 본다.
 - 순서 보장: GameState → 그 연결의 PlayerController·PlayerState → 나머지. 앞의 셋은 우선순위와 무관하게 먼저 싣는다.
 - 완료 판정과 `PlayerStart`는 5.6절.
@@ -272,7 +272,7 @@ enum class NetRole : uint8 {
 
 | 항목 | 기본값 | CVar |
 | --- | --- | --- |
-| 복제 객체 수(루트 + subobject) | 131,072 | `net.repl.max_objects`(세션 시작 때 고정. bitmap 크기가 여기서 나온다) |
+| 복제 객체 수(루트 + subobject) | 131,072 | `net.repl.max_objects`(World를 열 때 고정. 1,048,576까지 — 6.40절. bitmap 크기가 여기서 나온다) |
 | schema당 필드 | 256 | 고정 |
 | 루트당 subobject | 255 | 고정 |
 | 복제 그룹 | 4,096 | `net.repl.max_groups` |

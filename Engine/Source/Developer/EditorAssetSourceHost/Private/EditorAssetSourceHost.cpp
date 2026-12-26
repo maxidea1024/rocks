@@ -1,4 +1,5 @@
 #include "EditorAssetSourceHostInternal.h"
+#include "EditorSourceScripts.h"
 
 #include <AssetCooker/CookConfig.h>
 #include <AssetCooker/CookProcessor.h>
@@ -14,6 +15,8 @@
 #include <EditorAssetSourceHost/EditorAssetSourceHost.h>
 #include <MaterialCook/EditorSourceMaterialBundles.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <Object/ModuleTypeRegistrations.h>
+#include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
 #include <Platform/File.h>
 #include <Platform/Thread.h>
@@ -32,9 +35,11 @@ namespace {
 constexpr StringView HostStageArguments = "arguments";
 constexpr StringView HostStageCookerModule = "cooker module";
 constexpr StringView HostStageConfiguration = "configuration";
+constexpr StringView HostStageTypes = "types";
 constexpr StringView HostStageNuggetCache = "nugget cache";
 constexpr StringView HostStageTypeHooks = "type hooks";
 constexpr StringView HostStageCookProcessors = "cook processors";
+constexpr StringView HostStageScripts = "scripts";
 constexpr StringView HostStageSource = "source";
 constexpr StringView HostStageMaterialBundles = "material bundles";
 constexpr StringView HostStageService = "service";
@@ -191,6 +196,43 @@ bool HostProfileHasBackend(const TargetProfile& profile, StringView backend) noe
     return false;
 }
 
+// 원천 전용 TypeRegistry와 ModuleLoader 등록기다(ScriptRuntime 54.6절 11b-D1). 이것을 쓰는 표보다
+// 먼저 선언해 나중에 부순다.
+struct HostTypes {
+    explicit HostTypes(Allocator& allocator) noexcept
+        : types(allocator), registrations(types, allocator) {
+    }
+
+    ~HostTypes() {
+        if (modules != nullptr) {
+            modules->DetachTypeRegistrar(registrations);
+        }
+
+        // 남은 lease가 있으면 TypeRegistry 소멸이 Fatal이다.
+        (void)types.Shutdown();
+    }
+
+    HostTypes(const HostTypes&) = delete;
+    HostTypes& operator=(const HostTypes&) = delete;
+
+    // 이미 시작한 모듈의 타입을 등록하고, 뒤에 시작하는 모듈도 따라가게 한다.
+    Result<void> Attach(ModuleLoader& loader) noexcept {
+        const auto attached = loader.AttachTypeRegistrar(registrations);
+        if (!attached.IsOk()) {
+            return Result<void>::Failure(
+                attached.error != ErrorCode::None ? attached.error : ErrorCode::Unsupported);
+        }
+
+        modules = &loader;
+        return Result<void>::Success();
+    }
+
+    TypeRegistry types;
+    ModuleTypeRegistrations registrations;
+    // 붙인 loader다(붙이기 전이면 null).
+    ModuleLoader* modules = nullptr;
+};
+
 } // namespace
 
 struct EditorAssetSourceHost::Impl {
@@ -198,9 +240,9 @@ struct EditorAssetSourceHost::Impl {
          platform::FileSystem& fileSystem) noexcept
         : allocator(owner), desc(hostDesc), files(fileSystem), engineConfig(owner),
           deviceBackend(owner), deviceFormat(owner), profile(owner), cookSettings(owner),
-          engineContent(owner), diagnostics(owner), nuggets(owner, fileSystem, clock),
-          hooks(owner, *hostDesc.types), hookTokens(owner),
-          processors(owner, *hostDesc.types, fallback), scheduler(owner) {
+          engineContent(owner), diagnostics(owner), nuggets(owner, fileSystem, clock), types(owner),
+          hooks(owner, types.types), hookTokens(owner), processors(owner, types.types, fallback),
+          scripts(owner), scheduler(owner) {
     }
 
     Allocator& allocator;
@@ -219,6 +261,8 @@ struct EditorAssetSourceHost::Impl {
     NuggetSystemClock clock;
     NuggetCache nuggets;
     bool nuggetsOpened = false;
+    // 원천이 쿠킹에 쓰는 타입이다(표·원천·Sparks 프로그램보다 오래 산다 — 선언 순서).
+    HostTypes types;
     // 원천 전용 hook 표와 등록 토큰이다(토큰이 표보다 먼저 사라진다 — 선언 순서).
     AssetTypeHookTable hooks;
     Array<AssetTypeHookRegistration> hookTokens;
@@ -226,6 +270,9 @@ struct EditorAssetSourceHost::Impl {
     UniquePtr<ProductCookProcessors> product;
     DefaultCookProcessor fallback;
     CookProcessorTable processors;
+    // Sparks 프로그램이다(scriptProgram이 비었으면 쓰지 않는다). 처리기보다 먼저, 원천보다 나중에
+    // 부서진다.
+    EditorSourceScripts scripts;
     EditorSourceMaterialParts materialParts{};
     WorkerScheduler scheduler;
     bool schedulerStarted = false;
@@ -258,6 +305,8 @@ void HostRelease(EditorAssetSourceHost::Impl& impl) noexcept {
 
     impl.bundles.Reset();
     impl.source.Reset();
+    // 원천이 준비 스레드를 멈춘 뒤 닫는다(실패 원인은 Error로 남고 Impl 소멸이 Fatal이다).
+    (void)impl.scripts.Close();
     if (impl.nuggetsOpened) {
         impl.nuggets.Shutdown(HostNuggetDrainMilliseconds);
         impl.nuggetsOpened = false;
@@ -305,6 +354,21 @@ Result<void> HostCheckArguments(const EditorAssetSourceHostDesc& desc) noexcept 
         Log::Error(detail::LogEditorAssetSourceHost,
                    "The editor asset source has a shader type registry but the cook processor "
                    "setup gives no material parts");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!desc.scriptProgram.IsEmpty() && desc.plugins == nullptr) {
+        Log::Error(detail::LogEditorAssetSourceHost,
+                   "The editor asset source has a Sparks program but no plugin list");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!desc.scriptProgram.IsEmpty() && desc.cookProcessors.registerProcessors != nullptr &&
+        desc.cookProcessors.scriptClasses == nullptr) {
+        Log::Error(
+            detail::LogEditorAssetSourceHost,
+            "The editor asset source has a Sparks program but the cook processor setup takes "
+            "no script classes");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -453,6 +517,30 @@ Result<void> HostRegisterProcessors(EditorAssetSourceHost::Impl& impl) noexcept 
     return Result<void>::Success();
 }
 
+void HostSetProductScriptClasses(void* state, const ScriptClassCookSource* source) noexcept {
+    SetProductScriptClassCookSource(*static_cast<ProductCookProcessors*>(state), source);
+}
+
+// Sparks 프로그램 재료를 건다(프로그램은 첫 쿠킹 일을 넘길 때 연다).
+Result<void> HostPrepareScripts(EditorAssetSourceHost::Impl& impl) noexcept {
+    const EditorAssetSourceHostDesc& desc = impl.desc;
+    if (desc.scriptProgram.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const bool product = desc.cookProcessors.registerProcessors == nullptr;
+    EditorSourceScriptsDesc scripts;
+    scripts.types = &impl.types.types;
+    scripts.programFile = desc.scriptProgram;
+    scripts.layout = desc.layout;
+    scripts.plugins = desc.plugins;
+    scripts.settings = desc.settings;
+    scripts.setClassSource =
+        product ? &HostSetProductScriptClasses : desc.cookProcessors.scriptClasses;
+    scripts.state = product ? impl.product.Get() : desc.cookProcessors.state;
+    return impl.scripts.Initialize(scripts);
+}
+
 // worker를 띄운다(실패는 경고 뒤 직렬 — 결과는 같다).
 void HostStartWorkers(EditorAssetSourceHost::Impl& impl) noexcept {
     const uint32 processors = platform::LogicalProcessorCount();
@@ -498,7 +586,8 @@ Result<void> HostInitializeSource(EditorAssetSourceHost::Impl& impl) noexcept {
 
     impl.source = Move(made.Value());
     EditorAssetSourceConfig config;
-    config.types = desc.types;
+    config.types = &impl.types.types;
+    config.typeUpdater = desc.scriptProgram.IsEmpty() ? nullptr : &impl.scripts;
     config.names = desc.names;
     config.files = &impl.files;
     config.layout = desc.layout;
@@ -645,6 +734,10 @@ Result<void> EditorAssetSourceHost::Start(const EditorAssetSourceHostDesc& desc)
         return step;
     }
 
+    if (auto step = HostStep(impl_, HostStageTypes, impl_->types.Attach(*desc.modules)); !step) {
+        return step;
+    }
+
     if (auto step = HostStep(impl_, HostStageNuggetCache, HostOpenNuggets(*impl_)); !step) {
         return step;
     }
@@ -660,6 +753,10 @@ Result<void> EditorAssetSourceHost::Start(const EditorAssetSourceHostDesc& desc)
 
     if (auto step = HostStep(impl_, HostStageCookProcessors, HostRegisterProcessors(*impl_));
         !step) {
+        return step;
+    }
+
+    if (auto step = HostStep(impl_, HostStageScripts, HostPrepareScripts(*impl_)); !step) {
         return step;
     }
 

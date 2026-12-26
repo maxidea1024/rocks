@@ -10,6 +10,7 @@
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <Object/AssetId.h>
+#include <Object/ClassRef.h>
 #include <Object/Event.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRefArray.h>
@@ -246,7 +247,9 @@ public:
     // LateUpdate 시작 엔진 단계 Timers에서 판정한다(pause 중에는 게임 시계가 멈춰 흐르지 않는다).
     // 편집 World에서 부르면 영속 필드가 transaction 없이 바뀐다(실행 중 API 공통). 비유한 값은
     // InvalidArgument(아무것도 바꾸지 않음)다. World에 들기 전(생성자 — 클래스 기본값)에는
-    // initialLifeSpan만 쓴다. setter 통지가 실패해도(Busy) 값이 쓰였으면 타이머를 맞춘다.
+    // initialLifeSpan만 쓴다. setter 통지가 실패해도(Busy) 값이 쓰였으면 타이머를 맞춘다. 서버에서
+    // 받은 Actor는 서버가 없애므로 값만 쓰고, 서버가 복제를 끝내고 남기면(StopReplication) 그때부터
+    // 센다.
     //
     // 사용 예:
     //   MyProjectile() noexcept { (void)SetLifeSpan(3.0); }   // 시작하고 3초 뒤 파괴
@@ -391,6 +394,12 @@ public:
     //   actor.SetTemporarilyHiddenInEditor(true);   // 편집 viewport에서 사라진다
     void SetTemporarilyHiddenInEditor(bool hidden) noexcept;
 
+    // 편집기가 잠시 보이는 Actor인지다(UE bIsEditorPreviewActor — SpawnParams::editorPreview로만
+    // 정한다, Docs/Design/RocksStrata 42.10절 6). 저장과 World::ForEachActor에서 빠진다.
+    bool IsEditorPreview() const noexcept {
+        return editorPreview_;
+    }
+
     // 표시 이름이다(UE ActorLabel — 편집 전용, LevelPackage 6.1절 LP-W2). 정체성이 아니고 유일하지
     // 않아도 된다. 비어 있으면 편집기가 타입 도구 이름을 보인다. 쿠킹 본문·에디터 데이터 없는
     // 빌드에는 없다.
@@ -476,14 +485,59 @@ public:
     void SimpleCollisionCylinder(double& radius, double& halfHeight) const noexcept;
 
     // 뿌리 SceneComponent의 월드 위치다(UE AActor::GetActorLocation — 뿌리가 없거나 World 밖이면
-    // 0 벡터, cm).
-    Vec3d ActorLocation() const noexcept;
+    // 0 벡터, cm). Sparks에는 아래 setter와 함께 쓰기 가능한 계산 속성 Location으로 보인다
+    // (Docs/Design/ScriptRuntime 53장 b-D3).
+    ROCKS_FUNCTION(Pure, ScriptGetter = "Location") Vec3d ActorLocation() const noexcept;
+
+    // 뿌리 SceneComponent를 월드 위치(cm)로 옮긴다(UE AActor::SetActorLocation — sweep 없음).
+    // 회전과 scale은 그대로다. 오류: World 밖 InvalidArgument, 뿌리가 없음 NotFound, 그 밖은
+    // SceneComponent::SetWorldLocationAndRotation과 같다(비유한 값·Mobility 위반). 실패하면
+    // 그대로다.
+    //
+    // 사용 예:
+    //   (void)actor.SetActorLocation(actor.ActorLocation() + Vec3d(0.0, 0.0, 100.0));   // 1 m 위로
+    ROCKS_FUNCTION(ScriptSetter = "Location")
+    Result<void> SetActorLocation(const Vec3d& location) noexcept;
+
+    // 뿌리 SceneComponent의 월드 회전(도)이다(UE AActor::GetActorRotation). 뿌리가 없거나 World
+    // 밖이면 0이다. 저장 값은 quaternion이라 Pitch는 −90–90, Yaw·Roll은 −180–180으로 정규화된
+    // 값이 나온다. Sparks 계산 속성 Rotation이다.
+    ROCKS_FUNCTION(Pure, ScriptGetter = "Rotation") Rotator<double> ActorRotation() const noexcept;
+
+    // 뿌리 SceneComponent의 월드 회전(도)을 정한다(UE AActor::SetActorRotation). 위치와 scale은
+    // 그대로다. 오류는 SetActorLocation과 같다.
+    ROCKS_FUNCTION(ScriptSetter = "Rotation")
+    Result<void> SetActorRotation(const Rotator<double>& rotation) noexcept;
+
+    // 뿌리 SceneComponent의 월드 축(단위 벡터)이다(UE GetActorForwardVector·RightVector·UpVector —
+    // 앞 +X, 오른쪽 +Y, 위 +Z). 뿌리가 없으면 월드 축이다(UE와 같다 — 방향으로 바로 쓸 수 있다).
+    //
+    // 사용 예(Sparks):
+    //   Location += GetForwardVector() * (Speed * dt);
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "GetForwardVector")
+    Vec3d ActorForwardVector() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "GetRightVector")
+    Vec3d ActorRightVector() const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "GetUpVector")
+    Vec3d ActorUpVector() const noexcept;
+
+    // 이 Actor의 Component 중 type(또는 파생)인 첫 번째다(UE AActor::FindComponentByClass). 파괴
+    // 대기 Component는 뺀다. 없거나 World 밖이면 null이다. C++에서 형식을 알면
+    // World::FindComponent<T>를 쓴다.
+    //
+    // 사용 예(Sparks):
+    //   if (let health = other.Find<Health>()) { health.Damage(10); }
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptName = "Find")
+    WeakObjectRef<Component> FindComponentByClass(ClassRef<Component> type) const noexcept;
 
     // Actor를 location(cm)과 rotation으로 바로 옮긴다(UE AActor::TeleportTo —
     // Docs/Design/PhysicsModule 5.6절). 그 자리가 막혔으면 가까운 빈자리에 놓는다. 반환:
     // 놓았는지다. 거짓이면 놓을 자리나 루트가 없는 것이고 Actor는 그대로다. 속도는 바뀌지 않는다.
     // 검사 없이 옮기려면 루트의 SetWorldLocationAndRotation을, 옮기지 않고 물으려면
     // FindTeleportSpot을 쓴다.
+    //
+    // 스트리밍하는 맵의 먼 곳이면 목적지 셀이 준비된 뒤에 부른다. Sparks의 `await
+    // Owner.Teleport(...)`가 그것까지 한다(ScriptStreamingBridge).
     //
     // 사용 예:
     //   const auto moved = actor.TeleportTo(exit, Quatd::Identity());
@@ -506,7 +560,8 @@ public:
     // --- 복제(Docs/Design/GameNetworking 6.23절) ---
     // 바꾸는 함수는 서버에서 부른다. 서버에서 받은 Actor에 부르면 InvalidArgument이고 경고를
     // 남긴다. 서버와 클라이언트가 함께 도는 코드에서는 HasAuthority로 가른다. World 밖이면
-    // SetReplicated만 되고 나머지는 InvalidArgument, 파괴 대기면 Destroyed다.
+    // SetReplicated와 SetReplicateTransform만 되고 나머지는 InvalidArgument, 파괴 대기면
+    // Destroyed다.
 
     // 복제 설정이다. 클래스 기본값은 생성자가 PrimaryReplication으로 정한다.
     const ActorReplication& Replication() const noexcept {
@@ -518,6 +573,18 @@ public:
     // 클라이언트에 남겨 둔 것이 있으면 둘이 된다. 변경을 듣는 쪽을 부르다 실패하면 값은 바뀐 채
     // 오류를 돌려준다.
     Result<void> SetReplicated(bool replicated) noexcept;
+
+    // 서버의 위치를 클라이언트가 따라가게 할지 정한다(UE AActor::SetReplicateMovement). 끄면
+    // 클라이언트는 그때의 자리를 받고 그 뒤로는 스스로 움직인다. 나중에 들어온 접속자도 지금 자리에
+    // 만든다. 클라이언트에서 저마다 도는 장식이나 발사체에 쓴다.
+    //
+    // 바꿀 때마다 이 Actor의 모든 복제 필드가 처음부터 다시 간다. 자주 바꾸지 않는다. 짧은 동안
+    // 되풀이하면 앞에 보낸 것이 확인될 때까지 이 Actor의 복제가 잠시 멈춘다. 오류는
+    // SetReplicated와 같다.
+    //
+    // 사용 예:
+    //   (void)SetReplicateTransform(false);
+    Result<void> SetReplicateTransform(bool replicated) noexcept;
 
     // 복제를 끝낸다(UE AActor::TearOff). keepOnClients가 참이면 클라이언트는 지금 모습의 Actor를
     // 갖고 있고 서버는 더 보내지 않는다. 거짓이면 클라이언트에서도 지운다. 복제하지 않는 Actor면
@@ -561,7 +628,8 @@ public:
     }
 
     // 속도(cm/s)다(UE AActor::GetVelocity — 9.3절). 기본은 뿌리 SceneComponent의
-    // ComponentVelocity, 뿌리가 없으면 0이다.
+    // ComponentVelocity이고, 뿌리가 물리로 움직이면 body의 선속도다. 뿌리가 다른 것에 용접돼 있으면
+    // 그 용접 루트의 속도다. 뿌리가 없으면 0이다.
     virtual Vec3d Velocity() const noexcept;
 
     // 이 Actor를 움직이는 경로 추종 컴포넌트(PathFollowingAgentComponent handle)다(Docs/Design/
@@ -821,6 +889,9 @@ protected:
     }
 
 private:
+    // 뿌리 SceneComponent의 월드 회전이다. 뿌리가 없거나 World 밖이면 단위 회전이다.
+    Quatd RootQuaternion() const noexcept;
+
     // 미룬 편집 효과(Docs/Design/WorldEditing.ko.md 3.1절 3항 — Component::DeferEditEffect와 같은
     // 규칙)다.
     void DeferEditEffect(EditEffect effect) noexcept;
@@ -951,6 +1022,9 @@ private:
     // 모든 빌드에 있고 쿠킹 빌드에서는 늘 거짓이다(리플렉션 선언은 조건 블록 안에 둘 수 없다 —
     // RMC2501).
     ROCKS_NATIVE() bool temporarilyHiddenInEditor_ = false;
+    // 편집기가 잠시 보이는 Actor다(42.10절 6 — World가 Spawn 때 정한다). 위와 같은 까닭으로 자리는
+    // 모든 빌드에 있다.
+    ROCKS_NATIVE() bool editorPreview_ = false;
     // 미룬 편집 효과 비트다(EditEffect — World::FlushDeferredEditEffects가 꺼낸다).
     ROCKS_NATIVE() uint16 pendingEditEffects_ = 0;
     ROCKS_NATIVE() bool tickEnabled_ = true;

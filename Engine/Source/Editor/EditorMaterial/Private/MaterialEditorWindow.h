@@ -64,6 +64,7 @@ class EditorAssetSession;
 class EditorNotifications;
 class EditorViewportModuleApi;
 class GraphCanvas;
+class GraphDetails;
 class GraphFindResults;
 class GraphNodeEditing;
 struct GraphNodePropertyChange;
@@ -225,14 +226,10 @@ public:
     }
 
     // Details가 보이는 노드의 대리 편집이다(시험 — 세부 공장이 대상을 바꾸지 못하면 null).
-    GraphNodeEditing* NodeDetails() const noexcept {
-        return nodes_.Get();
-    }
+    GraphNodeEditing* NodeDetails() const noexcept;
 
     // Details가 고른 노드를 보이는지다(거짓이면 머티리얼).
-    bool IsShowingNodes() const noexcept {
-        return showingNodes_;
-    }
+    bool IsShowingNodes() const noexcept;
 
     // 미룬 Details 바꾸기와 다시 읽기를 지금 한다(프레임 없는 시험·self-test).
     void FlushDetails() noexcept;
@@ -513,19 +510,8 @@ private:
     bool PlatformStatsNeedFrames() const noexcept;
     // 필요하면 그래프를 진단하거나 셰이더 오류를 다시 고른다.
     void UpdateDiagnosis() noexcept;
-    // Details가 보이던 노드(detailsNode_)가 사라졌으면 선택으로 돌아간다.
+    // ShowNodeInDetails로 보인 노드가 사라졌으면 선택으로 돌아간다.
     void DropMissingDetailsNode() noexcept;
-    // 다음 프레임에 FlushDetails를 부른다.
-    void ScheduleDetails() noexcept;
-    // graph의 items(노드나 주석)를 Details에 보인다. 문서에 하나도 없으면 머티리얼을 보이고
-    // 거짓이다.
-    Result<bool> ShowInDetails(Guid graph, Span<const Guid> items, bool comments) noexcept;
-    // 지금 선택을 Details에 보인다. 오류: 대리 값을 끄는 중이거나 문서를 다른 쪽이 잡음 Busy, 그
-    // 밖은 읽기·대상 바꾸기의 오류.
-    Result<void> ShowSelection() noexcept;
-    Result<void> ShowMaterial() noexcept;
-    // Details 탭이 뒤에 있으면 앞으로 가져와 깜빡인다.
-    void RevealDetails() noexcept;
     // 선택 통지와 예약을 끊는다.
     void StopDetails() noexcept;
     // 클립보드 self-check다(ME1c2b2 — 5.10절). 실패는 Error 로그와 거짓이다.
@@ -748,9 +734,8 @@ private:
     // 미리보기 장면을 빌린다(Release가 미리보기보다 먼저 놓는다).
     SharedPtr<PreviewSceneTab> previewScene_;
     SharedPtr<ui::DockManager> docks_;
-    // 고른 노드의 대리 편집이다(Details가 놓은 뒤 부순다).
-    UniquePtr<GraphNodeEditing> nodes_;
-    SharedPtr<ui::UiTimer> detailsTimer_;
+    // Details가 고른 노드를 따라가게 한다(세부 내용이 놓은 뒤 부순다).
+    UniquePtr<GraphDetails> nodeDetails_;
     // 파라미터 노드의 묶음 이름 제안이다(두 대리 편집이 빌린다 — 뒤에 부순다).
     UniquePtr<MaterialParameterGroups> parameterGroups_;
     // Parameters 탭이다(nodeAssets_를 쓴다 — Release가 모델을 놓기 전에 멈춘다).
@@ -764,13 +749,8 @@ private:
     UniquePtr<MaterialOverviewTab> overview_;
     // Named Reroutes 탭이다(Release가 모델을 놓기 전에 멈춘다).
     UniquePtr<MaterialRerouteTab> reroutes_;
-    // 선택 대신 Details에 보이는 노드와, 그 노드가 있음을 확인한 문서 revision이다.
-    Optional<GraphNodePlace> detailsNode_;
+    // ShowNodeInDetails로 보인 노드가 있는지 마지막으로 본 문서 판이다.
     uint64 detailsNodeRevision_ = 0;
-    // 선택이 바뀌었는데 Details가 아직 따라가지 않았다.
-    bool selectionPending_ = false;
-    // Details의 대상이 노드다.
-    bool showingNodes_ = false;
     // 창 명령 목록이다(캔버스를 약하게 잡는다 — 이 창보다 오래 산다,
     // MakeMaterialEditorCommandList).
     SharedPtr<ui::CommandList> commands_;

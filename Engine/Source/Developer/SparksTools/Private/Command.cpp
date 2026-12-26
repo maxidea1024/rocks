@@ -81,9 +81,9 @@ int32 LoadContext(CommandContext& context) noexcept {
 }
 
 Result<void> CompileContext(CommandContext& context, CompilationStage stage) noexcept {
-    if (auto added =
-            context.workspace.AddTo(context.sources, context.compilation, context.diagnostics,
-                                    context.modules, context.packages);
+    if (auto added = context.workspace.AddTo(context.sources, context.compilation,
+                                             context.diagnostics, context.modules, context.packages,
+                                             Span<const Workspace::IdsOverride>(), &context.inputs);
         !added) {
         return added;
     }
@@ -94,6 +94,10 @@ Result<void> CompileContext(CommandContext& context, CompilationStage stage) noe
 
     if (auto stripped = context.compilation.SetCodeStrip(context.arguments.strip); !stripped) {
         return stripped;
+    }
+
+    if (auto kept = context.compilation.SetKeepLocals(context.arguments.keepLocals); !kept) {
+        return kept;
     }
 
     if (auto checked = context.compilation.Check(context.diagnostics); !checked) {
@@ -125,13 +129,17 @@ commands:
   fmt      rewrite each module in the official format (--check: only list the files that differ)
   test     run the @test functions of the modules on the headless test host
 options:
-  --schema <folder>   engine binding schemas (*.sparkbind.json) and literal dictionaries
+  --schema <folder>   engine binding schemas (*.sparkbind.json, *.sparkbind.json5) and literal dictionaries
                       (*.sparkdict.json); may repeat
   --out <folder>      the output folder of 'build'
   --program <file>    'build' also writes the program list (load order and hashes) and removes
                       the .sparkc files of --out that are not in it
   --strip <side>      'build' and 'dump' leave out the code a target does not run: server (for a
                       Client target) or client (for a Server target)
+  --keep-locals       'build' and 'dump' keep local variables until the end of their block, so the
+                      debugger can show them after their last use
+  --declarations      'build --program' also writes what the game needs to compile statements sent to
+                      it while it runs (the declarations without function bodies)
   --issue-ids         'build' first issues the pending stable IDs (like 'ids')
   --check             'fmt' writes nothing and fails when a file is not formatted
   --max-frames <N>    'test' lets a waiting test run N frames (1 to 1000000, default 600)
@@ -280,6 +288,29 @@ bool Parse(Span<const StringView> input, CommandArguments& out, StringView& mess
             continue;
         }
 
+        if (argument == "--keep-locals") {
+            const bool allowed = out.command == "build" || out.command == "dump";
+            if (!allowed || out.keepLocals) {
+                message = !allowed ? "'--keep-locals' is only for 'build' and 'dump'"
+                                   : "'--keep-locals' is given twice";
+                return false;
+            }
+
+            out.keepLocals = true;
+            continue;
+        }
+
+        if (argument == "--declarations") {
+            if (out.command != "build" || out.declarations) {
+                message = out.command != "build" ? "'--declarations' is only for 'build'"
+                                                 : "'--declarations' is given twice";
+                return false;
+            }
+
+            out.declarations = true;
+            continue;
+        }
+
         if (argument == "--issue-ids") {
             if (out.command != "build" || out.issueIds) {
                 message = out.command != "build" ? "'--issue-ids' is only for 'build'"
@@ -376,6 +407,11 @@ bool Parse(Span<const StringView> input, CommandArguments& out, StringView& mess
 
     if (out.command == "build" && !out.hasOut) {
         message = "'build' needs --out <folder>";
+        return false;
+    }
+
+    if (out.declarations && !out.hasProgram) {
+        message = "'--declarations' needs --program <file>";
         return false;
     }
 

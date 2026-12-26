@@ -278,6 +278,9 @@
     "MaterialEditor.Preview.MeshFailed": {
       "source": "The preview mesh could not be shown. See the Output Log for details."
     },
+    "MaterialEditor.Preview.MeshMenu": {
+      "source": "Preview Mesh"
+    },
     "MaterialEditor.Preview.MeshOptions": {
       "source": "Preview Mesh Options"
     },

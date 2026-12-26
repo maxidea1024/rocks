@@ -149,14 +149,15 @@ bool PrepareOneVoice(config::ConfigContext& context) noexcept {
 }
 
 struct SubtitleWorld {
-    explicit SubtitleWorld(AudioEngine& fixture) noexcept : engine(fixture) {
+    explicit SubtitleWorld(AudioEngine& fixture, WorldKind kind = WorldKind::Game) noexcept
+        : engine(fixture) {
         // 순서는 선택 의존이 정한다(목록 순서와 무관).
         subsystems[0] = SubtitleWorldSubsystem::Type();
         subsystems[1] = AudioWorldSubsystem::Type();
         WorldCreateDesc desc;
         desc.name = "AudioSubtitleTest";
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, 2);
-        desc.kind = WorldKind::Game;
+        desc.kind = kind;
         desc.beginPlay = true;
         auto created = fixture.engine.CreateWorld(desc);
         world = created ? created.Value() : nullptr;
@@ -622,6 +623,46 @@ TEST(EngineAudio_SubtitleKeepsSilentPlayback) {
     CHECK(fixture.audio->ControlStats().virtualPlaybacks == 0);
     CHECK(scope.Shows("Loop"));
     REQUIRE(scope.audio->Stop(loop, 0));
+    REQUIRE(fixture.RunUntilIdle());
+}
+
+// 임시 마스터 볼륨이 0이라 아무 소리도 나지 않아도 자막은 제때 뜨고 진다(실제 Tryout 세션은
+// EditorAudio_TryoutSessionShowsSubtitles가 본다). 볼륨을 돌리면 같은 대사가 들린다.
+TEST(EngineAudio_SubtitleWhileMuted) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    REQUIRE(fixture.audio->SetTransientMasterVolume(0.0f));
+    SubtitleWorld scope(fixture, WorldKind::Tryout);
+    REQUIRE(scope.Ready());
+    Array<float> chunk(fixture.allocator);
+    REQUIRE(chunk.TryResize(PumpFrames * 2 * StartFrames));
+    const auto peak = [&]() noexcept {
+        fixture.audio->Device()->NullOutput()->CaptureTo(Span<float>(chunk.Data(), chunk.Size()));
+        CHECK(fixture.Frames(StartFrames));
+        return MaxAbs(Span<const float>(chunk.Data(), chunk.Size()));
+    };
+    EventLog log(fixture.allocator);
+    PlayOptions options;
+    options.onEvent = log.Callback(fixture.allocator);
+    REQUIRE(scope.Play(Line(fixture.allocator, {{"Who goes there?"}}, OneSecond / 4), Move(options))
+                .IsValid());
+    CHECK(peak() == 0.0f);
+    CHECK(scope.Shows("Who goes there?"));
+    REQUIRE(fixture.RunUntilIdle());
+    REQUIRE(fixture.Frames(2));
+    CHECK(scope.Shows(nullptr));
+    REQUIRE(!log.events.IsEmpty());
+    CHECK(log.events[log.events.Size() - 1].reason == PlaybackEndReason::NaturalEnd);
+
+    const PlaybackHandle line =
+        scope.Play(Line(fixture.allocator, {{"Still here"}}, OneSecond, true));
+    REQUIRE(line.IsValid());
+    CHECK(peak() == 0.0f);
+    CHECK(scope.Shows("Still here"));
+    REQUIRE(fixture.audio->SetTransientMasterVolume(1.0f));
+    CHECK(peak() > 0.0f);
+    CHECK(scope.Shows("Still here"));
+    REQUIRE(scope.audio->Stop(line, 0));
     REQUIRE(fixture.RunUntilIdle());
 }
 

@@ -21,8 +21,9 @@ using PanelSelfCheckDrawFrames = Delegate<bool()>;
 // 그림을 기억한다. 처음 부르면 0이다. 그림을 찍지 못하면 음수다.
 using PanelSelfCheckImageChange = Delegate<float()>;
 // 간직한 창 그림과 견주는 함수다. keeps가 참이면 지금 그림을 간직하고 0을 준다. 거짓이면 간직한
-// 그림과 색이 뚜렷이 다른 픽셀의 몫(0–1)이다. 그림을 찍지 못하면 음수다.
-using PanelSelfCheckKeptImage = Delegate<float(bool keeps)>;
+// 그림과 어느 색 채널이든 tolerance(sRGB 8bit)보다 크게 다른 픽셀의 몫(0–1)이다. tolerance가 0이면
+// 눈에 뚜렷한 차이만 센다. 그림을 찍지 못하면 음수다.
+using PanelSelfCheckKeptImage = Delegate<float(bool keeps, int32 tolerance)>;
 
 // 셸 self-test가 확장 패널 검사(PanelSelfCheck)에 넘기는 문맥이다(Docs/Design/RocksStrata
 // 23-AssetImport.ko.md 23.5절 세부 6).

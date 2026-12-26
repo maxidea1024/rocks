@@ -209,6 +209,9 @@
     "EditorViewport.PreviewScene.Floor": {
       "source": "Floor"
     },
+    "EditorViewport.PreviewScene.MenuLabel": {
+      "source": "Preview Scene"
+    },
     "EditorViewport.PreviewScene.OptionsHeading": {
       "source": "Preview Scene Options"
     },
@@ -307,6 +310,9 @@
     },
     "EditorViewport.Toolbar.Settings": {
       "source": "Settings"
+    },
+    "EditorViewport.Toolbar.Show": {
+      "source": "Show"
     },
     "EditorViewport.Toolbar.ShowToolTip": {
       "source": "Show flags related to the current viewport"

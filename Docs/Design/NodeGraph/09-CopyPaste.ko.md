@@ -93,7 +93,7 @@
 
 **schema 추가(NG2c).** `CanPasteNode(view, node) -> PasteDecision{Allow, Deny}`(기본 Allow), `AllowExternalEdgeReconnect()`(기본 거짓).
 
-**GD-V147 붙인 노드 고치기(개정 71).** 붙여넣기는 새 id를 준 노드를 문서에 넣기 전에 `GraphSchema::AdjustPastedNodes(view, ids, source, allocator, nodes)`에 한 번 보인다(UE `PostCopyNode`). 겹치면 안 되는 이름과 식별자를 새로 주고, 함께 붙인 노드를 가리키는 필드를 새 id로 옮기는 자리다.
+**GD-V147 붙인 노드 고치기(개정 73).** 붙여넣기는 새 id를 준 노드를 문서에 넣기 전에 `GraphSchema::AdjustPastedNodes(view, ids, source, allocator, nodes)`에 한 번 보인다(UE `PostCopyNode`). 겹치면 안 되는 이름과 식별자를 새로 주고, 함께 붙인 노드를 가리키는 필드를 새 id로 옮기는 자리다.
 - 노드를 하나씩이 아니라 함께 보인다. 붙는 노드끼리도 이름이 겹치거나 서로를 가리킬 수 있기 때문이다. `ids`는 옛 id → 새 id 표이고 `nodes`와 순서가 같다.
 - 고칠 수 있는 것은 속성 바이트뿐이다. 속성을 읽지 못한 노드는 그대로 둔다.
 - 실패하면 붙여넣기 전체가 실패한다. 기본 구현은 아무것도 고치지 않는다.

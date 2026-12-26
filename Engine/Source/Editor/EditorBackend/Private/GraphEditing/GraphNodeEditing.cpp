@@ -293,8 +293,8 @@ EditDocument& GraphNodeEditing::Document() const noexcept {
     return *document_;
 }
 
-bool GraphNodeEditing::IsShowing(Span<const GraphNodePlace> items, bool comments) const noexcept {
-    if (nodes_.Size() != items.Size() || (!items.IsEmpty() && comments_ != comments)) {
+bool GraphNodeEditing::IsShowing(Span<const GraphNodePlace> items, ItemKind kind) const noexcept {
+    if (nodes_.Size() != items.Size() || (!items.IsEmpty() && kind_ != kind)) {
         return false;
     }
 
@@ -308,10 +308,12 @@ bool GraphNodeEditing::IsShowing(Span<const GraphNodePlace> items, bool comments
 }
 
 Result<bool> GraphNodeEditing::ReadItem(const GraphSessionRead& read, const GraphNodePlace& item,
-                                        bool comments, Array<uint8>& storage,
+                                        ItemKind kind, Array<uint8>& storage,
                                         detail::GraphNodeValue& out) const noexcept {
-    if (!comments) {
-        return Result<bool>::Success(ReadGraphNodeValue(read, item, out));
+    if (kind != ItemKind::Comments) {
+        const bool found = ReadGraphNodeValue(read, item, out);
+        out.hasDescription = kind == ItemKind::Nodes;
+        return Result<bool>::Success(found);
     }
 
     const nodegraph::CommentBox* comment = FindGraphComment(read.Layout(), item.graph, item.node);
@@ -337,14 +339,14 @@ Result<bool> GraphNodeEditing::ReadItem(const GraphSessionRead& read, const Grap
                                  .type = GeneratedType<nodegraph::CommentBox>::Id(),
                                  .properties = storage.View(),
                                  .description = {},
-                                 .isComment = true};
+                                 .hasDescription = false};
     return Result<bool>::Success(true);
 }
 
 Result<void> GraphNodeEditing::WriteDefaults(const GraphSessionRead& read, Name nodeType,
                                              Array<uint8>& out,
                                              Span<const StringView>& identity) const noexcept {
-    if (!comments_) {
+    if (kind_ != ItemKind::Comments) {
         return WriteGraphNodeDefaults(read, nodeType, allocator_, out, identity);
     }
 
@@ -361,7 +363,7 @@ Result<void> GraphNodeEditing::AppendEdits(const GraphSessionRead& read,
                                            nodegraph::GraphCommandList& list,
                                            Array<GraphNodePropertyEdit>& edits,
                                            Array<GraphNodeDescriptionEdit>& descriptions) noexcept {
-    if (comments_) {
+    if (kind_ == ItemKind::Comments) {
         for (const GraphNodePropertyEdit& edit : edits) {
             if (auto added = AppendComment(read, list, edit.place, edit.properties.View());
                 !added) {
@@ -442,18 +444,22 @@ Result<void> GraphNodeEditing::AppendComment(const GraphSessionRead& read,
 }
 
 Result<void> GraphNodeEditing::Show(Guid graph, Span<const Guid> nodes) noexcept {
-    return ShowIn(graph, nodes, false);
+    return ShowIn(graph, nodes, ItemKind::Nodes);
 }
 
 Result<void> GraphNodeEditing::ShowNodes(Span<const GraphNodePlace> nodes) noexcept {
-    return ShowItems(nodes, false);
+    return ShowItems(nodes, ItemKind::Nodes);
+}
+
+Result<void> GraphNodeEditing::ShowProperties(Guid graph, Span<const Guid> nodes) noexcept {
+    return ShowIn(graph, nodes, ItemKind::NodeProperties);
 }
 
 Result<void> GraphNodeEditing::ShowComments(Guid graph, Span<const Guid> comments) noexcept {
-    return ShowIn(graph, comments, true);
+    return ShowIn(graph, comments, ItemKind::Comments);
 }
 
-Result<void> GraphNodeEditing::ShowIn(Guid graph, Span<const Guid> items, bool comments) noexcept {
+Result<void> GraphNodeEditing::ShowIn(Guid graph, Span<const Guid> items, ItemKind kind) noexcept {
     Array<GraphNodePlace> places(allocator_);
     if (auto reserved = places.TryReserve(items.Size()); !reserved) {
         return reserved;
@@ -463,7 +469,7 @@ Result<void> GraphNodeEditing::ShowIn(Guid graph, Span<const Guid> items, bool c
         (void)places.TryPushBack(GraphNodePlace{.graph = graph, .node = item});
     }
 
-    return ShowItems(places.View(), comments);
+    return ShowItems(places.View(), kind);
 }
 
 void GraphNodeEditing::SetSuggestions(const FieldSuggestions* suggestions) noexcept {
@@ -473,12 +479,12 @@ void GraphNodeEditing::SetSuggestions(const FieldSuggestions* suggestions) noexc
     }
 }
 
-Result<void> GraphNodeEditing::ShowItems(Span<const GraphNodePlace> nodes, bool comments) noexcept {
+Result<void> GraphNodeEditing::ShowItems(Span<const GraphNodePlace> nodes, ItemKind kind) noexcept {
     if (!IsOpen()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (IsShowing(nodes, comments)) {
+    if (IsShowing(nodes, kind)) {
         return Result<void>::Success();
     }
 
@@ -506,7 +512,7 @@ Result<void> GraphNodeEditing::ShowItems(Span<const GraphNodePlace> nodes, bool 
     for (const GraphNodePlace& node : nodes) {
         (void)storage.TryPushBack(Array<uint8>(allocator_));
         detail::GraphNodeValue value;
-        auto found = ReadItem(read.Value(), node, comments, storage[storage.Size() - 1], value);
+        auto found = ReadItem(read.Value(), node, kind, storage[storage.Size() - 1], value);
         if (!found) {
             return Result<void>::Failure(found.Error());
         }
@@ -520,7 +526,7 @@ Result<void> GraphNodeEditing::ShowItems(Span<const GraphNodePlace> nodes, bool 
         return replaced;
     }
 
-    comments_ = comments;
+    kind_ = kind;
     ReadBaselines(read.Value());
     nodes_ = Move(shown);
     // 모두 방금 읽은 값이다.
@@ -766,7 +772,7 @@ bool GraphNodeEditing::CollectWrites(StringView title, bool live,
 
         detail::GraphNodeValue current;
         Array<uint8> storage(allocator_);
-        const auto found = ReadItem(read.Value(), entry.place, comments_, storage, current);
+        const auto found = ReadItem(read.Value(), entry.place, kind_, storage, current);
         if (!found) {
             if (!abandon(found.Error())) {
                 return false;
@@ -825,9 +831,12 @@ bool GraphNodeEditing::CollectWrites(StringView title, bool live,
     failure = failure == ErrorCode::None ? appended.Error() : failure;
     list.Clear();
     if (!live) {
+        // 까닭은 부르는 쪽이 편집에 한 번 남긴다(Reject). 노드마다 되풀이하지 않는다.
         for (const detail::GraphNodeWrite& write : writes) {
-            Abandon(title, write.entry, appended.Error());
+            document_->Entries()[write.entry].stale = true;
         }
+
+        MarkPending();
     }
 
     writes.Clear();
@@ -1107,14 +1116,14 @@ bool GraphNodeEditing::Concerns(const nodegraph::GraphChangeBatch& batch) const 
         case nodegraph::GraphChangeKind::NodeAdded:
         case nodegraph::GraphChangeKind::NodePropertiesChanged:
         case nodegraph::GraphChangeKind::NodeLayoutChanged:
-            if (!comments_ &&
+            if (kind_ != ItemKind::Comments &&
                 nodes_.Contains(GraphNodePlace{.graph = change.graph, .node = change.node})) {
                 return true;
             }
 
             break;
         case nodegraph::GraphChangeKind::CommentChanged:
-            if (comments_ &&
+            if (kind_ == ItemKind::Comments &&
                 nodes_.Contains(GraphNodePlace{.graph = change.graph, .node = change.node})) {
                 return true;
             }
@@ -1178,7 +1187,7 @@ void GraphNodeEditing::Flush() noexcept {
     for (detail::GraphNodeDocument::Entry& entry : document_->Entries()) {
         detail::GraphNodeValue value;
         Array<uint8> storage(allocator_);
-        const auto found = ReadItem(read.Value(), entry.place, comments_, storage, value);
+        const auto found = ReadItem(read.Value(), entry.place, kind_, storage, value);
         if (!found) {
             Log::Error(LogEditorBackend, "A graph comment could not be read again ({Error})",
                        ErrorCodeName(found.Error()));
@@ -1190,6 +1199,7 @@ void GraphNodeEditing::Flush() noexcept {
             continue;
         }
 
+        const bool retyped = entry.nodeType != value.nodeType;
         if (auto loaded = document_->Reload(entry, value); !loaded) {
             Log::Error(LogEditorBackend, "A graph node could not be read again ({Error})",
                        ErrorCodeName(loaded.Error()));
@@ -1197,6 +1207,7 @@ void GraphNodeEditing::Flush() noexcept {
         }
 
         reloaded = true;
+        typeRevision_ += retyped ? 1u : 0u;
     }
 
     ReadBaselines(read.Value());

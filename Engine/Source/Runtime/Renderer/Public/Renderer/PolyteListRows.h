@@ -66,7 +66,8 @@ struct PolyteListRows {
 };
 
 // rows에서 use를 Polyte로 그리는 행을 out에 더하고, 나머지를 meshRows에 차례대로 적는다(앞의 것은
-// 지운다). CustomDepth는 custom depth를 켠 행만 더한다. 오류: 할당 실패.
+// 지운다). CustomDepth는 custom depth를 켠 행만 더하고, HitProxy는 RenderInstanceEditorUnpickable인
+// 행을 양쪽 모두에서 뺀다. 오류: 할당 실패.
 //
 // 사용 예:
 //   const PolyteRowSource source(scene, gpuScene, meshes, rendererPolyte);

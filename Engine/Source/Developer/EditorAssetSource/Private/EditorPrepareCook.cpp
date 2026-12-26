@@ -403,6 +403,36 @@ void BreakEditorSource(EditorAssetSource::Impl& impl, ErrorCode error) noexcept 
     }
 }
 
+// 원천의 타입을 맞춘다(ScriptRuntime 54.6절 11b-D2): 갱신하는 쪽이 있으면 부르고, 타입이 바뀌었으면
+// 클래스 기본값 표를 다시 만든다. 준비 스레드가 쉬고 원천 집합이 비어 있을 때만 부른다.
+Result<void> UpdateEditorSourceTypes(EditorAssetSource::Impl& impl) noexcept {
+    if (impl.config.typeUpdater == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const uint64 prepareThread =
+        detail::EditorPrepareThreaded(impl) ? impl.worker.threadId : platform::CurrentThreadId();
+    const Result<bool> updated =
+        impl.config.typeUpdater->UpdateTypes(*impl.cookIndex, prepareThread);
+    // 실패해도 타입은 바뀌었을 수 있다.
+    impl.classDefaultsStale = impl.classDefaultsStale || !updated || updated.Value();
+    if (!updated) {
+        return Result<void>::Failure(updated.Error());
+    }
+
+    if (impl.classDefaultsStale) {
+        if (auto built =
+                BuildCookClassDefaults(impl.allocator, *impl.config.types, impl.classDefaults);
+            !built) {
+            return built;
+        }
+
+        impl.classDefaultsStale = false;
+    }
+
+    return Result<void>::Success();
+}
+
 // 일 칸을 기록 하나로 채운다(넘기기 — Game, 쿠킹 1단계는 셸 색인). 준비 쪽에 넘길 일이면 기록에
 // cooking을 세우고 true다. 뿌리가 없거나 1단계가 함수 오류면 결과를 Failed로 적고 false다(그
 // 자리에서 거둔다 — 22.4.2 9).
@@ -452,17 +482,6 @@ bool PrepareEditorJob(EditorAssetSource::Impl& impl, uint32 recordIndex) noexcep
         return false;
     }
 
-    // 타입 테이블 지문은 Game이 구해 넘긴다(TypeRegistry 전체 목록은 소유 스레드 전용 — 22.4.2 2).
-    auto typeTable = HashTypeTable(impl.allocator, *impl.config.types);
-    if (!typeTable) {
-        Log::Error(detail::LogEditorAssetSource,
-                   "Editor source preparation of {Root} failed: {Error}", job.root,
-                   ErrorCodeName(typeTable.Error()));
-        FailEditorJob(job, typeTable.Error(), AssetDiagnosticCode::None, job.root, {});
-        return false;
-    }
-
-    job.typeTable = typeTable.Value();
     // 스냅숏(Thread): 셸 색인이나 파생 항목, 편집본이 바뀌었으면 넘기기 전에 다시 만든다. 준비
     // 스레드가 쉬고 소스 집합은 CloseOpened 뒤라 스냅숏 항목을 쥐지 않는다(22.4.2 4, 22.10절).
     // 실패하면 옛 스냅숏으로 쿠킹하지 않고 그 기록이 실패다.
@@ -476,6 +495,20 @@ bool PrepareEditorJob(EditorAssetSource::Impl& impl, uint32 recordIndex) noexcep
         }
     }
 
+    // 타입과 타입 표 지문이다(스냅숏 뒤 — 타입을 맞추는 쪽이 쿠킹할 색인을 읽는다). 지문은 Game이
+    // 구해 넘긴다(TypeRegistry 전체 목록은 소유 스레드 전용 — 22.4.2 2).
+    const Result<void> typed = UpdateEditorSourceTypes(impl);
+    auto typeTable = typed ? HashTypeTable(impl.allocator, *impl.config.types)
+                           : Result<ContentHash>::Failure(typed.Error());
+    if (!typeTable) {
+        Log::Error(detail::LogEditorAssetSource,
+                   "Editor source preparation of {Root} failed: {Error}", job.root,
+                   ErrorCodeName(typeTable.Error()));
+        FailEditorJob(job, typeTable.Error(), AssetDiagnosticCode::None, job.root, {});
+        return false;
+    }
+
+    job.typeTable = typeTable.Value();
     // 용량은 AddListener가 잡았다(listener는 첫 client 전에만 더해진다).
     for (const uint32 slot : impl.listenerOrder) {
         (void)job.listeners.TryPushBack(impl.listeners[slot].listener);

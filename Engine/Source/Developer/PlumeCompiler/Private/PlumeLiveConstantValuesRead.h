@@ -13,9 +13,9 @@
 // 한다). 모듈 밖에 보이지 않는다.
 namespace rocks::detail {
 
-Result<void> ApplyPlumeLiveConstantValuesRead(Span<uint8> format,
-                                              Span<const PlumeCompileConstant> values,
-                                              const PlumeCompiledSystemData* compiled,
-                                              Array<PlumeCompileMessage>& messages) noexcept;
+ROCKS_PLUMECOMPILER_API Result<void>
+ApplyPlumeLiveConstantValuesRead(Span<uint8> format, Span<const PlumeCompileConstant> values,
+                                 const PlumeCompiledSystemData* compiled,
+                                 Array<PlumeCompileMessage>& messages) noexcept;
 
 } // namespace rocks::detail

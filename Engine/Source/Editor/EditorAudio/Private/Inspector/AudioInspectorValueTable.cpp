@@ -144,8 +144,9 @@ private:
 
 AudioInspectorValueTable::AudioInspectorValueTable(Allocator& allocator,
                                                    const AudioInspectorViewArgs& args) noexcept
-    : Element(allocator), allocator_(allocator), shaper_(args.shaper), assets_(allocator, args),
-      rows_(allocator), visible_(allocator), filter_(allocator) {
+    : Element(allocator), allocator_(allocator), preferences_(args.preferences),
+      shaper_(args.shaper), assets_(allocator, args), rows_(allocator), visible_(allocator),
+      filter_(allocator) {
 }
 
 AudioInspectorValueTable::~AudioInspectorValueTable() noexcept = default;
@@ -220,6 +221,7 @@ Result<void> AudioInspectorValueTable::BuildTable() noexcept {
     source_ = source.Value();
     hint_ = hint.Value();
     hint_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
+    const AudioInspectorColumnStore store{.preferences = preferences_, .table = args_->name};
     Result<void> built = header_->Initialize(ui::NormalFontSize);
     for (usize column = 0; column < args_->columns.Size() && built; ++column) {
         const AudioInspectorValueColumn& look = args_->columns[column];
@@ -230,7 +232,8 @@ Result<void> AudioInspectorValueTable::BuildTable() noexcept {
                                          .minWidth = MinValueColumnWidth,
                                          .sortable = args_->sortable,
                                          .sortMode = SortModeOf(column),
-                                         .hideable = column != 0});
+                                         .hideable = column != 0,
+                                         .visible = store.Shows(column, look.id)});
         built = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
     }
 
@@ -247,7 +250,10 @@ Result<void> AudioInspectorValueTable::BuildTable() noexcept {
     list_ = list.Value();
     list_->SetSelectionMode(ui::ListSelectionMode::Multi);
     list_->SetHeaderRow(header_);
-    LinkAudioInspectorColumns(*header_, *list_);
+    if (auto linked = LinkAudioInspectorColumns(allocator_, *header_, *list_, store); !linked) {
+        return linked;
+    }
+
     AudioInspectorValueTable* self = this;
     header_->SetOnSort(ui::HeaderRow::SortRequest::CreateLambda(
         [self](usize column, ui::ColumnSortMode mode) noexcept { self->SortBy(column, mode); }));

@@ -8,6 +8,7 @@
 #include "SkeletalMeshPerPolyTestSupport.h"
 
 #include <Collision/CollisionShape.h>
+#include <World/ActorPlacement.h>
 #include <World/Physics/HitResult.h>
 #include <World/Physics/MtdResult.h>
 #include <World/Physics/OverlapResult.h>
@@ -289,6 +290,45 @@ TEST(SkeletalPerPoly_DoesNotWeld) {
         CHECK(!box.IsWelded());
         CHECK(!box.BodyHandle().IsNull());
     }));
+}
+
+// 서버에서 용접됐다고 받아도 합칠 수 없으면 자기 body로 남는다. 놓아도 붙은 채다(게임 네트워킹
+// 6.33절).
+TEST(SkeletalPerPoly_ReceivedWeldIsRefused) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    World& world = *rig.fixture.world;
+    auto holder = world.SpawnActor<EmptyActor>(SpawnParams{});
+    auto actor = world.SpawnActorDeferred<EmptyActor>();
+    REQUIRE(holder && actor && world.MarkActorReceived(actor.Value()));
+    auto carrier = world.AddComponent<BoxComponent>(holder.Value());
+    auto added = world.AddComponent<SkeletalMeshComponent>(actor.Value());
+    REQUIRE(carrier && added);
+    CHECK(world.With<BoxComponent>(
+        carrier.Value(), [](BoxComponent& box) noexcept { CHECK(ConfigurePerPolyBox(box)); }));
+    const ObjectHandle mesh = added.Value();
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [](SkeletalMeshComponent& component) noexcept {
+        component.SetEnablePerPolyCollision(true);
+        component.SetSimulatePhysics(true);
+    }));
+    REQUIRE(world.With<Actor>(actor.Value(),
+                              [&](Actor& value) noexcept { return value.SetRootComponent(mesh); }));
+    REQUIRE(world.SetActorMovedByServer(actor.Value(), true));
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    REQUIRE(ApplyPerPolyMesh(rig, mesh, true, {}));
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        ReceivedPlacement placement;
+        placement.parent = carrier.Value();
+        placement.welded = true;
+        CHECK(component.ApplyReceivedPlacement(placement));
+        CHECK(!component.IsWelded() && !component.BodyHandle().IsNull());
+        CHECK(component.Parent() == carrier.Value() && !component.IsSimulatingPhysics());
+    });
+    REQUIRE(world.ReleaseReceivedActor(actor.Value()));
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        CHECK(!component.IsMovedByServer() && !component.IsWelded());
+        CHECK(component.Parent() == carrier.Value() && !component.BodyHandle().IsNull());
+    });
 }
 
 // 9.9.1절 PH9e2b2·PH9e2c: 시뮬레이션을 켠 채 만들면 body는 Dynamic이지만 컴포넌트는 그 자리다(UE

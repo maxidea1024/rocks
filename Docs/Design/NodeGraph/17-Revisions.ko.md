@@ -127,13 +127,14 @@
 - 개정 65(2026-12-25): 노드별 실시간 표시 `NodeLayout::bodyLive`(11.4.17절 GD-V142).
 - 개정 66(2026-12-25): 노드 메뉴의 `NodeActionsStart` 자리, `GraphCanvas::IsNodeInView`(11.4.17절).
 - 개정 67(2026-12-25): 제목 줄의 눈 버튼과 보는 노드의 제목 색(11.4.17절 GD-V144). `GraphNodeFold`를 `GraphNodeButton`으로 바꿈.
-- 개정 68(2026-12-25): 캔버스가 여는 호스트 팝업(11.4.7절 GD-V145).
-- 개정 69(2026-12-25): 핀 모양 처리기의 노드 제목색 `TitleColor`(11.4.2절). MaterialEditor MED74에서 나옴.
-- 개정 70(2026-12-25): 노드 제목의 설명 줄(11.4.2절 GD-V146). `DescribeNodeTitle`과 `ReadGraphNodeTitle`이 문서 view를 받고 `GraphNodeTitle`에 쓴다(07장). 핀 모양 처리기의 `AdjustTitle`. MaterialEditor MED76–MED78에서 나옴.
-- 개정 71(2026-12-25): 찾기의 줄을 "제목 - 종류의 이름"으로 바꾸고 종류의 이름도 찾음(11.4.14절 GD-V114·GD-V115). 호스트는 찾는 글만 준다.
-- 개정 72(2026-12-26): 붙인 노드를 도메인이 고치는 `AdjustPastedNodes`(9.4절 GD-V147), 팔레트의 색 견본·두 번 누르기·항목 메뉴·빈 목록의 글(11.4.13절 GD-V148). MaterialEditor MED79–MED81에서 나옴.
-- 개정 73(2026-12-26): 지우기 전에 호스트가 묻는 `SetOnConfirmDelete`(11.4.8절 GD-V149), 그래프 모서리의 글 `SetCornerText`(11.4.17절 GD-V150). MaterialEditor 15.6절에서 나옴.
-- 개정 74(2026-12-26): 끈 핀에 맞춘 새 노드 `FitNewNodeToPin`과 도는 항목의 까닭 `GraphActionBlock::CircularDependency`(11.4.7절 GD-V151), 도메인이 다른 조각의 붙여넣기(11.4.8절 GD-V64). MaterialEditor 15.6절에서 나옴.
-- 개정 75(2026-12-26): 노드 몸통에 놓기 `GraphDropHandler::takesNodes`와 `GraphDropSpot::node`(11.4.3절). MaterialEditor 15.9절에서 나옴.
-- 개정 76(2026-12-26): 도메인이 노드에 두는 단추 `SetNodeControls`(11.4.18절 GD-V152). MaterialEditor 15.9절에서 나옴.
-- 개정 77(2026-12-26): 노드 안에서 성분을 잇는 안쪽 핀 `SetNodeInnerPins`(11.4.19절 GD-V153). MaterialEditor 15.9절에서 나옴.
+- 개정 68(2026-12-25): 창의 Details 연결을 GraphView의 `GraphDetails`로 옮김(11.4.13절 GD-V110a). 머티리얼 창과 SoundGraph 창이 함께 쓴다.
+- 개정 69(2026-12-25): 캔버스가 여는 호스트 팝업(11.4.7절 GD-V145).
+- 개정 70(2026-12-25): 핀 모양 처리기의 노드 제목색 `TitleColor`(11.4.2절). MaterialEditor MED74에서 나옴.
+- 개정 71(2026-12-25): 노드 제목의 설명 줄(11.4.2절 GD-V146). `DescribeNodeTitle`과 `ReadGraphNodeTitle`이 문서 view를 받고 `GraphNodeTitle`에 쓴다(07장). 핀 모양 처리기의 `AdjustTitle`. MaterialEditor MED76–MED78에서 나옴.
+- 개정 72(2026-12-25): 찾기의 줄을 "제목 - 종류의 이름"으로 바꾸고 종류의 이름도 찾음(11.4.14절 GD-V114·GD-V115). 호스트는 찾는 글만 준다.
+- 개정 73(2026-12-26): 붙인 노드를 도메인이 고치는 `AdjustPastedNodes`(9.4절 GD-V147), 팔레트의 색 견본·두 번 누르기·항목 메뉴·빈 목록의 글(11.4.13절 GD-V148). MaterialEditor MED79–MED81에서 나옴.
+- 개정 74(2026-12-26): 지우기 전에 호스트가 묻는 `SetOnConfirmDelete`(11.4.8절 GD-V149), 그래프 모서리의 글 `SetCornerText`(11.4.17절 GD-V150). MaterialEditor 15.6절에서 나옴.
+- 개정 75(2026-12-26): 끈 핀에 맞춘 새 노드 `FitNewNodeToPin`과 도는 항목의 까닭 `GraphActionBlock::CircularDependency`(11.4.7절 GD-V151), 도메인이 다른 조각의 붙여넣기(11.4.8절 GD-V64). MaterialEditor 15.6절에서 나옴.
+- 개정 76(2026-12-26): 노드 몸통에 놓기 `GraphDropHandler::takesNodes`와 `GraphDropSpot::node`(11.4.3절). MaterialEditor 15.9절에서 나옴.
+- 개정 77(2026-12-26): 도메인이 노드에 두는 단추 `SetNodeControls`(11.4.18절 GD-V152). MaterialEditor 15.9절에서 나옴.
+- 개정 78(2026-12-26): 노드 안에서 성분을 잇는 안쪽 핀 `SetNodeInnerPins`(11.4.19절 GD-V153). MaterialEditor 15.9절에서 나옴.

@@ -4,12 +4,12 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringBuilder.h>
 #include <LevelAssets/LevelBody.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <Localization/Text.h>
 #include <Localization/TextMemory.h>
 #include <LocalizationTools/TextSync.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectAccessContext.h>
+#include <Object/TemporaryRegistryBinder.h>
 #include <Object/TypeRegistry.h>
 #include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabModule.h>
@@ -257,7 +257,7 @@ bool Gathered(const TextSyncText* text, StringView source, StringView field) noe
 }
 
 // binder 묶음·풀기를 센다(failure가 있으면 Bind가 그 오류다).
-class CountingBinder final : public LevelScriptRegistryBinder {
+class CountingBinder final : public TemporaryRegistryBinder {
 public:
     Result<void> Bind(ObjectRegistry&) const noexcept override {
         ++binds;
@@ -331,9 +331,10 @@ TEST(WorldBodyTextGather_LevelBody) {
     REQUIRE(gathered.texts.TryPushBack(Move(kept)));
 
     CountingBinder binder;
-    WorldBodyTextInput input = scene.Input();
-    input.binder = &binder;
+    REQUIRE(scene.types.SetTemporaryRegistryBinder(&binder));
+    const WorldBodyTextInput input = scene.Input();
     REQUIRE(GatherWorldBodyTexts(input, gathered));
+    REQUIRE(scene.types.SetTemporaryRegistryBinder(nullptr));
     CHECK(binder.binds == 1);
     CHECK(binder.releases == 1);
 
@@ -406,7 +407,7 @@ TEST(WorldBodyTextGather_PrefabBody) {
     CHECK(stray.Error() == ErrorCode::CorruptData);
 }
 
-// 오류: types null·asset·file 빔·레벨의 prefabNodes·Prefab의 binder는 InvalidArgument(binder를
+// 오류: types null·asset·file 빔·레벨의 prefabNodes는 InvalidArgument(걸린 binder를
 // 부르지 않는다), Prefab 본문을 레벨로 넘기면(노드 0이 Level 아님) InvalidArgument, binder 실패는
 // 그 오류(풀기를 부르지 않는다), 잘린 본문 CorruptData, 모르는 형 NotFound(Fixture 형을 등록하지
 // 않은 등록부 — 건너뛰지 않고 실패한다).
@@ -415,14 +416,12 @@ TEST(WorldBodyTextGather_Errors) {
     REQUIRE(scene.ready);
     const Guid oneNode[] = {StrayNode};
     CountingBinder binder;
-    WorldBodyTextInput inputs[5] = {scene.Input(), scene.Input(), scene.Input(), scene.Input(),
-                                    scene.Input()};
+    REQUIRE(scene.types.SetTemporaryRegistryBinder(&binder));
+    WorldBodyTextInput inputs[4] = {scene.Input(), scene.Input(), scene.Input(), scene.Input()};
     inputs[0].types = nullptr;
     inputs[1].asset = StringView();
     inputs[2].file = StringView();
     inputs[3].prefabNodes = Span<const Guid>(oneNode);
-    inputs[4].kind = WorldBodyTextKind::Prefab;
-    inputs[4].binder = &binder;
     for (const WorldBodyTextInput& input : inputs) {
         AssetTextGatherResult gathered;
         auto failed = GatherWorldBodyTexts(input, gathered);
@@ -431,6 +430,7 @@ TEST(WorldBodyTextGather_Errors) {
     }
 
     CHECK(binder.binds == 0);
+    REQUIRE(scene.types.SetTemporaryRegistryBinder(nullptr));
 
     WorldBodyTextInput prefabAsLevel = scene.PrefabInput();
     prefabAsLevel.kind = WorldBodyTextKind::Level;
@@ -442,10 +442,10 @@ TEST(WorldBodyTextGather_Errors) {
 
     CountingBinder refusing;
     refusing.failure = ErrorCode::Unsupported;
-    WorldBodyTextInput bound = scene.Input();
-    bound.binder = &refusing;
+    REQUIRE(scene.types.SetTemporaryRegistryBinder(&refusing));
     AssetTextGatherResult gathered;
-    auto refused = GatherWorldBodyTexts(bound, gathered);
+    auto refused = GatherWorldBodyTexts(scene.Input(), gathered);
+    REQUIRE(scene.types.SetTemporaryRegistryBinder(nullptr));
     REQUIRE(!refused);
     CHECK(refused.Error() == ErrorCode::Unsupported);
     CHECK(refusing.binds == 1);

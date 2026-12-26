@@ -1,0 +1,7 @@
+// 예제가 쓰는 입력 액션 이름이다.
+{
+    actions: [
+        { name: "Gameplay.Move", id: "e9de6c4e47ce44378a99ba61df3feba5" },
+        { name: "Gameplay.Jump", id: "dc24af9de5194bb398c5b7e4e0c70ac6" },
+    ],
+}

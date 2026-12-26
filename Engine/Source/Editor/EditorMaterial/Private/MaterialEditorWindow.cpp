@@ -67,6 +67,7 @@
 #include <EditorViewport/PreviewSceneTab.h>
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphDetails.h>
 #include <GraphView/GraphEditorCommandIds.h>
 #include <GraphView/GraphFindResults.h>
 #include <GraphView/GraphSessionModel.h>
@@ -1446,7 +1447,7 @@ void MaterialEditorWindow::Release() noexcept {
     model_.Reset();
     // 세부 내용이 대리 문서에서 손을 뗀 뒤 부순다.
     details_.retarget = {};
-    nodes_ = nullptr;
+    nodeDetails_ = nullptr;
     parameterGroups_ = nullptr;
     callPins_ = nullptr;
     drop_ = nullptr;

@@ -272,6 +272,10 @@ LogSystem::LogSystem(Allocator& allocator, const LogSystemConfig& config) noexce
                                                  : platform::MonotonicTickFrequency()) {
 }
 
+LogSystem* LogSystem::Installed() noexcept {
+    return platform::AtomicLoad<MemoryOrder::SequentiallyConsistent>(&installedSystem);
+}
+
 LogSystem::~LogSystem() noexcept {
     Stop();
     if (writerLeaked_) {

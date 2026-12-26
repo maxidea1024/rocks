@@ -98,6 +98,9 @@ public:
 
     // 여러 그래프의 노드를 함께 보인다(목록에 겹친 노드를 넣지 않는다). 나머지는 Show와 같다.
     Result<void> ShowNodes(Span<const GraphNodePlace> nodes) noexcept;
+    // 설명 행 없이 속성만 보인다(그래프가 아니라 노드가 뜻하는 것을 고른 화면 — 예: 사운드 그래프의
+    // 멤버 목록). 나머지는 Show와 같다.
+    Result<void> ShowProperties(Guid graph, Span<const Guid> nodes) noexcept;
 
     // graph의 주석 상자를 보인다(노드 대신 — NodeGraph 11.4.12절 GD-V100). 값은 CommentBox의 편집
     // 필드이고 되돌리기 기준은 새 주석의 값이다. 나머지는 Show와 같다. 비운 목록은 Show의 빈
@@ -106,6 +109,12 @@ public:
 
     // 보이는 노드의 대리 객체다(Show 순서). 다음 Show까지 유효하다.
     Span<const ObjectHandle> Targets() const noexcept;
+
+    // 보이는 노드의 종류가 Show 없이 바뀐 횟수다(같은 id로 다시 만든 노드 — Flush가 센다). 바뀌면
+    // 대상을 다시 준다: 종류마다 보이는 행이 다를 수 있다.
+    uint32 TypeRevision() const noexcept {
+        return typeRevision_;
+    }
 
     // 대리 객체의 문서다(Start 성공 뒤).
     EditDocument& Document() const noexcept;
@@ -167,6 +176,14 @@ public:
                        const PropertyPath& path) noexcept override;
 
 private:
+    // 보이는 것의 종류다.
+    enum class ItemKind : uint8 {
+        Nodes,
+        // 설명 행이 없는 노드다.
+        NodeProperties,
+        Comments
+    };
+
     void OnTransactionEvent(const TransactionEvent& event) noexcept override;
     void OnGraphEdited(const GraphEditSession& session,
                        const nodegraph::GraphChangeBatch& batch) noexcept override;
@@ -200,13 +217,13 @@ private:
     void MarkPending() noexcept;
     // batch가 보이는 노드의 값이나 종류를 바꿨는지다.
     bool Concerns(const nodegraph::GraphChangeBatch& batch) const noexcept;
-    bool IsShowing(Span<const GraphNodePlace> items, bool comments) const noexcept;
-    // Show와 ShowComments의 공통이다.
-    Result<void> ShowIn(Guid graph, Span<const Guid> items, bool comments) noexcept;
-    Result<void> ShowItems(Span<const GraphNodePlace> items, bool comments) noexcept;
+    bool IsShowing(Span<const GraphNodePlace> items, ItemKind kind) const noexcept;
+    // Show, ShowProperties, ShowComments의 공통이다.
+    Result<void> ShowIn(Guid graph, Span<const Guid> items, ItemKind kind) noexcept;
+    Result<void> ShowItems(Span<const GraphNodePlace> items, ItemKind kind) noexcept;
     // 문서에서 item(노드나 주석)의 보일 값을 읽는다. 주석의 바이트는 storage에 만든다(out이
     // 빌린다). 없으면 거짓이다. 오류: 주석 Record 쓰기 실패.
-    Result<bool> ReadItem(const GraphSessionRead& read, const GraphNodePlace& item, bool comments,
+    Result<bool> ReadItem(const GraphSessionRead& read, const GraphNodePlace& item, ItemKind kind,
                           Array<uint8>& storage, detail::GraphNodeValue& out) const noexcept;
     // 새 노드나 새 주석의 속성 바이트와, 하나마다 따로 정하는 필드다.
     Result<void> WriteDefaults(const GraphSessionRead& read, Name nodeType, Array<uint8>& out,
@@ -240,8 +257,9 @@ private:
     UniquePtr<EditCommands> editCommands_;
     // 부른 쪽이 준 노드 목록이다.
     Array<GraphNodePlace> nodes_;
-    // nodes_가 주석 id다.
-    bool comments_ = false;
+    // nodes_가 무엇인지다(Comments면 주석 id다).
+    ItemKind kind_ = ItemKind::Nodes;
+    uint32 typeRevision_ = 0;
     // 자기 그래프 명령을 실행하는 중이다(그 통지는 다시 읽을 까닭이 아니다).
     bool writing_ = false;
     bool pending_ = false;

@@ -178,7 +178,7 @@ bool MaterialEditorWindow::SelfCheckParameterTabs(const PanelSelfCheckContext& c
         Update();
         return context.drawFrames.Execute();
     };
-    if (!expect(parameters_ && overview_ && nodes_ && docks_->IsOpen(MaterialEditorParametersTab) &&
+    if (!expect(parameters_ && overview_ && nodeDetails_ && docks_->IsOpen(MaterialEditorParametersTab) &&
                     docks_->IsOpen(MaterialEditorOverviewTab),
                 "the Parameters and Nodes Overview tabs are open")) {
         return false;
@@ -242,7 +242,7 @@ bool MaterialEditorWindow::SelfCheckParameterTabs(const PanelSelfCheckContext& c
             const uint32 count = use->count;
             ShowNodeInDetails(*use->node);
             FlushDetails();
-            expect(count != 0 && showingNodes_ && nodes_->Targets().Size() == 1 &&
+            expect(count != 0 && IsShowingNodes() && NodeDetails()->Targets().Size() == 1 &&
                        canvas_->Selection().IsEmpty() &&
                        docks_->IsActive(MaterialEditorOverviewTab),
                    "Details shows the node of the chosen texture");

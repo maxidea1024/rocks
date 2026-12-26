@@ -173,6 +173,18 @@ Result<void> Actor::SetReplicated(bool replicated) noexcept {
     return AssignReplication(next);
 }
 
+Result<void> Actor::SetReplicateTransform(bool replicated) noexcept {
+    if (world_ != nullptr) {
+        if (auto allowed = world_->CheckActorReplicationChange(Handle()); !allowed) {
+            return allowed;
+        }
+    }
+
+    ActorReplication next = replication_;
+    next.replicateTransform = replicated;
+    return AssignReplication(next);
+}
+
 Result<void> Actor::StopReplication(bool keepOnClients) noexcept {
     if (world_ == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -316,9 +328,14 @@ void Actor::DisableComponentsSimulatePhysics() noexcept {
 }
 
 bool Actor::CheckStillInWorld() noexcept {
-    // UE AActor::CheckStillInWorld(Actor.cpp:2300–2350 — 권한 판정은 네트워크 단계).
+    // UE AActor::CheckStillInWorld(Actor.cpp:2300–2350).
     if (world_ == nullptr || world_->IsPendingDestroy(Handle())) {
         return false;
+    }
+
+    // 예측이 틀려 벗어났을 수 있다. 서버가 살려 둔 Actor는 서버가 없앤다(UE :2312 권한 검사).
+    if (world_->IsActorHeldByServer(Handle())) {
+        return true;
     }
 
     World& world = *world_;
@@ -454,6 +471,41 @@ Vec3d Actor::ActorLocation() const noexcept {
     return location ? location.Value() : Vec3d();
 }
 
+Result<void> Actor::SetActorLocation(const Vec3d& location) noexcept {
+    if (world_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const ObjectHandle root = RootComponent();
+    if (root.IsNull()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return world_->With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
+        return scene.SetWorldLocationAndRotation(location, scene.WorldQuaternion());
+    });
+}
+
+Rotator<double> Actor::ActorRotation() const noexcept {
+    auto rotator = Rotator<double>::TryFromQuaternion(RootQuaternion());
+    return rotator ? rotator.Value() : Rotator<double>();
+}
+
+Result<void> Actor::SetActorRotation(const Rotator<double>& rotation) noexcept {
+    if (world_ == nullptr || !rotation.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const ObjectHandle root = RootComponent();
+    if (root.IsNull()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return world_->With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
+        return scene.SetWorldLocationAndRotation(scene.WorldLocation(), rotation.ToQuaternion());
+    });
+}
+
 Result<bool> Actor::TeleportTo(const Vec3d& location, const Quatd& rotation) noexcept {
     if (world_ == nullptr) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
@@ -493,40 +545,68 @@ Result<bool> Actor::TeleportTo(const Vec3d& location, const Quatd& rotation) noe
     });
 }
 
+Quatd Actor::RootQuaternion() const noexcept {
+    const ObjectHandle root = RootComponent();
+    if (world_ == nullptr || root.IsNull()) {
+        return Quatd::Identity();
+    }
+
+    auto quaternion = world_->With<SceneComponent>(
+        root, [](SceneComponent& scene) noexcept { return scene.WorldQuaternion(); });
+    return quaternion ? quaternion.Value() : Quatd::Identity();
+}
+
+Vec3d Actor::ActorForwardVector() const noexcept {
+    return RootQuaternion().GetForwardVector();
+}
+
+Vec3d Actor::ActorRightVector() const noexcept {
+    return RootQuaternion().GetRightVector();
+}
+
+Vec3d Actor::ActorUpVector() const noexcept {
+    return RootQuaternion().GetUpVector();
+}
+
 bool Actor::HasAuthority() const noexcept {
     return world_ == nullptr || world_->HasActorAuthority(Handle());
+}
+
+WeakObjectRef<Component> Actor::FindComponentByClass(ClassRef<Component> type) const noexcept {
+    if (world_ == nullptr) {
+        return WeakObjectRef<Component>();
+    }
+
+    return WeakObjectRef<Component>(world_->FindComponent(Handle(), type.Id()));
 }
 
 bool Actor::ActorEyesViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept {
     // UE AActor::GetActorEyesViewPoint: Actor 위치·회전.
     location = ActorLocation();
-    rotation = Rotator<double>();
-    const ObjectHandle root = RootComponent();
-    if (world_ == nullptr || root.IsNull()) {
-        return true;
-    }
-
-    auto quaternion = world_->With<SceneComponent>(
-        root, [](SceneComponent& scene) noexcept { return scene.WorldQuaternion(); });
-    if (quaternion) {
-        auto rotator = Rotator<double>::TryFromQuaternion(quaternion.Value());
-        if (rotator) {
-            rotation = rotator.Value();
-        }
-    }
-
+    rotation = ActorRotation();
     return true;
 }
 
 Vec3d Actor::Velocity() const noexcept {
-    // UE AActor::GetVelocity: 뿌리의 ComponentVelocity.
+    // UE AActor::GetVelocity: 뿌리의 GetComponentVelocity. 시뮬레이션하면 body의 선속도다.
     const ObjectHandle root = RootComponent();
     if (world_ == nullptr || root.IsNull()) {
         return Vec3d();
     }
 
+    // 합친 body의 속도는 weld 루트가 안다. 그 루트를 서버나 게임이 옮기면 시뮬레이션하지 않는다.
+    ObjectHandle source = root;
+    auto simulated = world_->With<PrimitiveComponent>(root, [&](PrimitiveComponent& body) noexcept {
+        source = body.IsWelded() ? body.WeldRoot() : root;
+        return body.IsSimulatingPhysics() ? Optional<Vec3d>(body.GetPhysicsLinearVelocity())
+                                          : Optional<Vec3d>();
+    });
+    if (simulated && simulated.Value()) {
+        return *simulated.Value();
+    }
+
     auto velocity = world_->With<SceneComponent>(
-        root, [](SceneComponent& scene) noexcept { return scene.ComponentVelocity(); });
+        source, [](SceneComponent& scene) noexcept { return scene.ComponentVelocity(); });
     return velocity ? velocity.Value() : Vec3d();
 }
 
@@ -577,12 +657,14 @@ Result<void> Actor::SetRootComponent(ObjectHandle component) noexcept {
     // 강한 참조 필드는 Registry로만 쓴다: 대상 생존·타입(SceneComponent) 검사와 Marking 중 삽입
     // 장벽을 거친다. root는 늘 components_ 안의 객체라 새 생존 경로를 만들지 않는다.
     World& world = *world_;
-    [[maybe_unused]] const ObjectHandle previous = rootComponent_.Handle();
+    const ObjectHandle previous = rootComponent_.Handle();
     auto set = world.Objects().SetReference(world.Access(), Handle(), rootComponent_, component);
     if (!set) {
         return Result<void>::Failure(
             set.Error() == ErrorCode::TypeMismatch ? ErrorCode::InvalidArgument : set.Error());
     }
+
+    world.OnActorRootChanged(Handle(), previous, component);
 
 #if ROCKS_WITH_EDITOR_DATA
     // Actor가 준 아이콘은 루트를 따라간다(45.3절). 실패는 RecreateSystemStateNow가 Warning으로
@@ -601,14 +683,31 @@ Result<void> Actor::SetRootComponent(ObjectHandle component) noexcept {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+// 등록이 기본 뿌리를 넣은 스크립트 클래스(파생 포함)인지다(ScriptRuntime 08장 f9-D2).
+bool HasDefaultRoot(const TypeSchema& schema) noexcept {
+    for (const SubobjectSchema& entry : schema.subobjects) {
+        if (entry.id == DefaultSceneRootId) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
 AssetId Actor::RootEditorSprite() const noexcept {
     if (world_ == nullptr) {
         return AssetId{};
     }
 
-    // 파괴 요청된 객체는 타입을 조회할 수 없다 — 아이콘도 없다.
+    // 파괴 요청된 객체는 타입을 조회할 수 없다 — 아이콘도 없다. 스크립트 클래스의 기본 뿌리도 빈
+    // Actor처럼 보인다(UE DefaultSceneRoot의 bVisualizeComponent).
     const auto type = TryGetType();
-    if (!type || type.Value().Id() != ObjectTypeIdOf<Actor>()) {
+    if (!type ||
+        (type.Value().Id() != ObjectTypeIdOf<Actor>() && !HasDefaultRoot(type.Value().Schema()))) {
         return AssetId{};
     }
 

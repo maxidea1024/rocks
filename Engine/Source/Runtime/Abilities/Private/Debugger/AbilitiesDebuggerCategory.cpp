@@ -16,6 +16,7 @@
 #include <Core/Math/MathUtility.h>
 #include <GameplayDebugger/GameplayDebuggerContext.h>
 #include <GameplayDebugger/GameplayDebuggerReport.h>
+#include <Object/TypeRegistry.h>
 #include <World/ObjectName.h>
 #include <World/World.h>
 

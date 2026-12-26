@@ -117,7 +117,7 @@ internal static class GeneratedBodyReviewTests
 
             arguments.AddRange(MetaCompilerArguments.FrontEndArguments());
             return await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment,
-                Timeout: TimeSpan.FromSeconds(60)));
+                Timeout: MetaTests.ProbeTimeout));
         }
 
         public async Task Reject(string source, string location, string reason)

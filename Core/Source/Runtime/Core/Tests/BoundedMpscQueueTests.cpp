@@ -170,10 +170,15 @@ TEST(BoundedMpscQueueStuckProducerBlocksOnlyConsumer) {
 namespace {
 
 constexpr uint32 PoolThreads = 4;
-constexpr uint32 PoolRounds = 20000;
+// 네 스레드가 함께 채우는 대여 수다. 스레드마다 몫을 정하지 않으므로, 바쁜 기계에서 한 스레드가
+// CPU를 받지 못해도 나머지가 채우고 끝난다.
+constexpr uint32 PoolBorrows = 80000;
+// 이 횟수마다 한 번만 블록을 쥔 채 양보한다(CPU가 찬 기계에서는 양보 한 번이 수십 ms다).
+constexpr uint32 PoolHeldYieldInterval = 64;
 
 struct PoolContext {
     LogBlockPool* pool = nullptr;
+    platform::Atomic<uint32>* claimed = nullptr;
     uint8 marker = 0;
     bool exclusive = true;
     uint32 borrowed = 0;
@@ -183,11 +188,11 @@ struct PoolContext {
 // 깨진다).
 void UsePool(void* raw) noexcept {
     auto& context = *static_cast<PoolContext*>(raw);
-    for (uint32 round = 0; round < PoolRounds; ++round) {
+    while (context.claimed->FetchAdd<platform::MemoryOrder::Relaxed>(1) < PoolBorrows) {
         LogBlock block;
-        if (!context.pool->TryBorrow(block)) {
+        // 블록이 스레드보다 적다. 쥔 스레드가 돌려줄 때까지 양보한다.
+        while (!context.pool->TryBorrow(block)) {
             platform::YieldThread();
-            continue;
         }
 
         ++context.borrowed;
@@ -195,7 +200,10 @@ void UsePool(void* raw) noexcept {
             block.bytes[index] = context.marker;
         }
 
-        platform::YieldThread();
+        if (context.borrowed % PoolHeldYieldInterval == 0) {
+            platform::YieldThread();
+        }
+
         for (usize index = 0; index < block.bytes.Size(); ++index) {
             context.exclusive = context.exclusive && block.bytes[index] == context.marker;
         }
@@ -240,10 +248,12 @@ TEST(LogBlockPoolConcurrentBorrowIsExclusive) {
     SystemAllocator allocator;
     LogBlockPool pool;
     REQUIRE(pool.Initialize(allocator, 3, 32).IsOk());
+    platform::Atomic<uint32> claimed{0};
     PoolContext contexts[PoolThreads];
     platform::Thread threads[PoolThreads];
     for (uint32 index = 0; index < PoolThreads; ++index) {
         contexts[index].pool = &pool;
+        contexts[index].claimed = &claimed;
         contexts[index].marker = static_cast<uint8>(index + 1);
         if (threads[index].Start(UsePool, &contexts[index]) != platform::ThreadStatus::Success) {
             platform::Fatal("pool test thread start failed");
@@ -260,7 +270,7 @@ TEST(LogBlockPoolConcurrentBorrowIsExclusive) {
         borrowed += context.borrowed;
     }
 
-    CHECK(borrowed != 0);
+    CHECK(borrowed == PoolBorrows);
     CHECK(pool.ApproximateAvailable() == 3);
     LogBlock all[3];
     for (LogBlock& block : all) {

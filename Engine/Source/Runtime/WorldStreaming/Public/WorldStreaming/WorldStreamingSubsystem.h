@@ -21,6 +21,7 @@
 #include <WorldStreaming/StreamingCellState.h>
 #include <WorldStreaming/StreamingCellTarget.h>
 #include <WorldStreaming/StreamingPerformance.h>
+#include <WorldStreaming/StreamingReadiness.h>
 #include <WorldStreaming/WorldLayerChange.h>
 #include <WorldStreaming/WorldLayerStates.h>
 #include <WorldStreaming/WorldStreamingState.h>
@@ -73,6 +74,17 @@ public:
     Result<void> Initialize(World& world) noexcept override;
     // 걸린 준비를 거두고 준비한 셀을 놓는다. 편입한 셀은 World 종료가 정리한다.
     void Deinitialize(World& world) noexcept override;
+    // 편입해 둔 맵의 셀 표와 층을 Actor의 BeginPlay보다 먼저 연다. 그래서 Actor는 시작할 때 층을
+    // 바꿀 수 있다. 셀은 첫 판정부터 읽는다.
+    void OnWorldBeginPlay(World& world) noexcept override;
+    // 편입해 둔 맵의 셀 표와 층을 지금 연다. 이미 열었거나 스트리밍을 시작할 맵이 없으면 아무 일도
+    // 없다. 앞 맵의 셀을 아직 내리는 중이면 다음 판정이 연다. Subsystem의 BeginPlay 순서는 정해져
+    // 있지 않으므로, 자기 OnWorldBeginPlay에서 층을 쓰는 Subsystem이 먼저 부른다.
+    //
+    // 사용 예:
+    //   streaming->OpenMap(world);
+    //   auto set = streaming->SetLayerState(nightLayer, WorldLayerState::Activated);
+    void OpenMap(World& world) noexcept;
 
     // 다음에 시작하는 맵 하나의 셀을 source에서 읽는다(쿠킹한 맵이 아닌 것을 스트리밍하는
     // Tryout·시험). 주 Level을 편입하기 전에 준다. 다시 부르면 앞의 것을 바꾼다. 오류: 빈 source
@@ -107,9 +119,9 @@ public:
 
     // layer의 실행 상태를 정한다(UE UDataLayerManager::SetDataLayerRuntimeState). recursive면 자손
     // 층도 모두 바꾼다. 셀은 다음 판정부터 따른다. 층의 실효 상태(자기와 조상 가운데 가장 낮은
-    // 상태)가 바뀌면 listener에 알린다. 오류: 스트리밍하는 맵이 없으면 Unsupported, 맵을 편입했지만
-    // 첫 판정 전이면 NotReady(State가 Starting), 맵에 없는 층 NotFound, Editor 종류의 층이나 범위
-    // 밖 상태 InvalidArgument, 할당 실패. 실패하면 상태는 그대로다.
+    // 상태)가 바뀌면 listener에 알린다. 오류: 스트리밍하는 맵이 없으면 Unsupported, World가
+    // BeginPlay하기 전이면 NotReady(State가 Starting), 맵에 없는 층 NotFound, Editor 종류의 층이나
+    // 범위 밖 상태 InvalidArgument, 할당 실패. 실패하면 상태는 그대로다.
     //
     // 사용 예(밤 층 켜기):
     //   auto* streaming = world.GetSubsystem<WorldStreamingSubsystem>();
@@ -146,6 +158,21 @@ public:
     //   auto ready = streaming->IsStreamingCompleted(Span<const StreamingSource>(&target, 1));
     //   if (ready && ready.Value()) { ... }
     Result<bool> IsStreamingCompleted(Span<const StreamingSource> sources) const noexcept;
+    // IsStreamingCompleted와 같은 것을 셀 수로 준다: 진행률을 보이거나, 실패한 셀 때문에 더
+    // 기다려도 소용없는지 가른다. 오류는 IsStreamingCompleted와 같다.
+    //
+    // 사용 예:
+    //   auto ready = streaming->QueryStreaming(Span<const StreamingSource>(&target, 1));
+    //   if (ready && ready.Value().failedCells != 0) { ... 목적지를 포기한다 ... }
+    Result<StreamingReadiness> QueryStreaming(Span<const StreamingSource> sources) const noexcept;
+    // layer에 든 셀이 지금 바라는 상태에 이르렀는지다. 소스가 고르지 않은 셀은 다 내려갔는지만
+    // 본다. 층이나 스트리밍 방식을 바꾼 뒤 다음 판정까지는 기다리는 것으로 답한다. 실패한 셀은
+    // 위치와 무관한 셀도 failedCells에 센다. 오류는 SetLayerState와 같다(할당 없음).
+    //
+    // 사용 예(밤 층이 다 들어온 뒤 화면을 밝힌다):
+    //   auto night = streaming->QueryLayer(nightLayer);
+    //   if (night && night.Value().IsCompleted()) { ... }
+    Result<StreamingReadiness> QueryLayer(AssetId layer) const noexcept;
     // 지금 스트리밍 방식(World::StreamingMode)과 등록된 제공자의 소스로 같은 것을 본다(UE
     // IsAllStreamingCompleted). 잘못된 소스는 판정과 같이 뺀다. 방식을 바꾼 뒤
     // 다음 판정까지는 거짓이다. 소스를 보지 않는 방식에서는 제공자를 부르지 않는다. 오류: 소스를
@@ -204,6 +231,8 @@ private:
     void NotifyLayerChanges() noexcept;
     // selection이 바라는 셀이 모두 그 상태인지다.
     bool HasReached(const StreamingCellSelection& selection) const noexcept;
+    // selection이 바라는 셀 하나가 그 상태인지다.
+    bool HasReached(const StreamingCellSelection& selection, uint32 cell) const noexcept;
     Result<void> Choose(StreamingCellSelection& selection,
                         Span<const StreamingSource> sources) const noexcept;
     // 셀과 판정 결과를 비운다. 편입한 셀은 table_이 먼저 내린다.

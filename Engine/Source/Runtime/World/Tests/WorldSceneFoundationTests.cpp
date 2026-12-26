@@ -751,6 +751,76 @@ TEST(SceneFoundation_ActorTemporarilyHiddenInEditor) {
         REQUIRE(world.Shutdown());
     }
 }
+
+// 편집기가 잠시 보이는 Actor(RocksStrata 42.10절 6 — UE bIsEditorPreviewActor): 편집 World에서만
+// 만들고, Level의 저장하지 않는 목록에 들며, 기본 순회에서 빠진다. 찾기와 파괴는 여느 Actor와 같다.
+TEST(SceneFoundation_EditorPreviewActor) {
+    SpawnParams preview;
+    preview.editorPreview = true;
+    {
+        Fixture game;
+        REQUIRE(game.registered);
+        REQUIRE(game.world->Initialize());
+        CHECK(game.world->SpawnActor<EmptyActor>(preview).Error() == ErrorCode::InvalidArgument);
+        REQUIRE(game.world->Shutdown());
+    }
+
+    Fixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto placed = world.SpawnActor<EmptyActor>();
+    auto shown = world.SpawnActor<EmptyActor>(preview);
+    REQUIRE(placed && shown);
+    CHECK(world.IsEditorPreviewActor(shown.Value()));
+    CHECK(!world.IsEditorPreviewActor(placed.Value()));
+    CHECK(!world.IsEditorPreviewActor({}));
+    auto marked = [&world](ObjectHandle actor) noexcept {
+        return world
+            .With<Actor>(actor, [](Actor& value) noexcept { return value.IsEditorPreview(); })
+            .Value();
+    };
+    CHECK(marked(shown.Value()) && !marked(placed.Value()));
+
+    // persistent Level에는 WorldSettings Actor도 있다.
+    usize kept = 0;
+    usize previews = 0;
+    usize all = 0;
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        ++kept;
+        previews += actor == shown.Value() ? 1 : 0;
+    });
+    CHECK(kept == 2 && previews == 0);
+    world.ForEachActorWithPreviews([&](ObjectHandle actor) noexcept {
+        ++all;
+        previews += actor == shown.Value() ? 1 : 0;
+    });
+    CHECK(all == 3 && previews == 1);
+
+    auto listed = world.With<Level>(world.PersistentLevel(), [&](Level& level) noexcept {
+        const auto count = [](const auto& actors, ObjectHandle actor) noexcept {
+            usize found = 0;
+            for (const ObjectHandle each : actors) {
+                found += each == actor ? 1 : 0;
+            }
+
+            return found;
+        };
+        return count(level.Actors(), placed.Value()) == 1 &&
+               count(level.Actors(), shown.Value()) == 0 &&
+               count(level.SpawnedActors(), placed.Value()) == 0 &&
+               count(level.SpawnedActors(), shown.Value()) == 1;
+    });
+    REQUIRE(listed);
+    CHECK(listed.Value());
+
+    CHECK(world.FindActorByEntityId(world.GetEntityId(shown.Value())) == shown.Value());
+    REQUIRE(world.DestroyActor(shown.Value()));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(!world.IsEditorPreviewActor(shown.Value()));
+    CHECK(!world.HasActor(shown.Value()) && world.HasActor(placed.Value()));
+    REQUIRE(world.Shutdown());
+}
 #endif
 
 // WorldSettings 3.4.1절 LifeSpan(UE InitialLifeSpan·SetLifeSpan): SetLifeSpan은 initialLifeSpan에
