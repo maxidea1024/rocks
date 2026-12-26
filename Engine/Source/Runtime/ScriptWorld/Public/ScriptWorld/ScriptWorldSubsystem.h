@@ -7,6 +7,7 @@
 #include <Object/RuntimeTypeOps.h>
 #include <ScriptWorld/ScriptInputSystem.h>
 #include <ScriptWorld/ScriptWorldContext.h>
+#include <ScriptWorld/ScriptWorldSystem.h>
 #include <World/ScriptObjectHost.h>
 #include <World/World.h>
 
@@ -14,6 +15,7 @@ namespace rocks {
 
 class ScriptRuntime;
 class ScriptSession;
+struct ScriptServiceClass;
 
 // Sparks를 World에 잇는 WorldSubsystem이다(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절
 // EI3b1c). Initialize에서 바깥 계층 창의 키 `SubsystemKeyOf<ScriptSession>()`로 session을 찾아
@@ -111,6 +113,10 @@ public:
         return inputContext_.Handle();
     }
 
+    // `World.System<T>()`의 객체다(15-EI3f 19.16절). 처음이면 만든다. 묶이지 않았거나 만들지 못하면
+    // null이다(만들기 실패는 Error 로그). World가 끝나 객체를 놓기 시작하면 새로 만들지 않는다.
+    ObjectHandle FindOrCreateSystem(TypeId type) noexcept;
+
     // 묶은 session이다(Initialize 전·Deinitialize 뒤 nullptr).
     ScriptSession* Session() const noexcept {
         return session_;
@@ -132,7 +138,26 @@ public:
                        const ScriptObjectPrepare& prepare) noexcept override;
     void DestroyScriptObject(ObjectHandle object) noexcept override;
     void CancelPendingScriptCalls(ObjectHandle object) noexcept override;
+    uint32 ScriptRevision() const noexcept override;
+    bool IsScriptObjectIsolated(ObjectHandle object) const noexcept override;
     void OnSavedValuesRestored(ObjectHandle object) noexcept override;
+    Result<uint64> BeginCreation() noexcept override;
+    void EndCreation(uint64 creation) noexcept override;
+
+    bool MaySaveWithWorld(ObjectHandle object) const noexcept override;
+
+    // 경로가 modules에 든 모듈의 클래스로 만든 객체를
+    // 끝낸다(Docs/Design/SparksRelease.ko.md 7.6절). 순서는 World가 끝날 때와 같다: Actor와 다른
+    // Actor에 붙은 Component의 파괴를 먼저 요청하고, 그것이 모두 정리된 뒤의 호출이 스크립트 객체와
+    // WorldService를 끝낸다. 결과는 아직 붙어 있는 instance 수다. 0이 아니면 다음 프레임에 다시
+    // 부른다. 스크립트 호출 밖에서 부른다. 오류: 묶인 session 없음 NotReady, 스크립트 호출 안 Busy,
+    // 할당 OutOfMemory.
+    //
+    // 사용 예(프레임 사이에):
+    //   const StringView modules[] = {"Rain", "RainEffects"};
+    //   auto left = scripts.EndModuleInstances(modules);
+    //   if (left && left.Value() == 0) { /* 모듈을 뺀 reload를 요청한다 */ }
+    Result<usize> EndModuleInstances(Span<const StringView> modules) noexcept;
 
     // 이 host가 만들어 아직 끝내지 않은 스크립트 객체 수다(파괴 대기 포함 — 시험·진단).
     usize ScriptObjectCount() const noexcept {
@@ -156,6 +181,18 @@ private:
         // Enable이 끝났고 Disable 전인지, Start가 끝났는지(Tick 계열을 부른다)다.
         bool enabled = false;
         bool started = false;
+        // Start를 이미 불렀는지다(정지한 Start를 다시 부르지 않는다).
+        bool startAsked = false;
+    };
+
+    // `World.System<T>()`로 만든 객체 하나다.
+    struct SystemState {
+        SystemState(TypeId systemType, RootRef<ScriptWorldSystem>&& system) noexcept
+            : type(systemType), object(Move(system)) {
+        }
+
+        TypeId type;
+        RootRef<ScriptWorldSystem> object;
     };
 
     // host가 만든 스크립트 객체 하나다(so-D7 — 함수표는 캐시하지 않는다). pin은 미룬 파괴 동안의
@@ -178,6 +215,12 @@ private:
     void ClearStages(World& world) noexcept;
     // runtime 문맥을 비우고 문맥 객체를 놓는다.
     void ReleaseContext() noexcept;
+    // 만든 순으로 ScriptWorldSystem::OnFrame을 부른다(19.16절).
+    void RunSystemFrames(World& world) noexcept;
+    // 묶지 못한 객체를 목록에서 뺀다.
+    void DropSystem(TypeId type) noexcept;
+    // 만든 역순으로 ScriptWorldSystem을 놓는다. 문맥 객체를 놓기 전에 부른다.
+    void ReleaseSystems() noexcept;
     // Initialize 실패를 되돌린다: 만든 service를 끝내고 문맥·관찰자를 비우고 session을
     // 놓는다(묶음은 소유 계층이 EndWorld로 푼다).
     void Unwind(World& world) noexcept;
@@ -185,6 +228,11 @@ private:
     // runtime의 service 클래스를 검사하고(f2b-D2) 만들어 Awake·Enable을 부른다(f2b-D3). 실패는
     // 원인 Error 로그 뒤 그 오류다(만든 것은 services_에 남아 되돌림이 끝낸다).
     Result<void> CreateServices(World& world) noexcept;
+    // service 하나를 만들어 문맥과 services_에 넣고 Awake·Enable을 부른다. 자리는 부르기 전에
+    // 잡는다. 실패는 원인 Error 로그 뒤 그 오류다. services_에 넣은 뒤의 실패면 그 항목이 남는다.
+    Result<void> CreateService(World& world, const ScriptServiceClass& entry) noexcept;
+    // reload가 더한 service를 만든다(SparksRelease 7.5절). 실패한 것은 그것만 끝내고 이어 간다.
+    void AddMissingServices(World& world) noexcept;
     // `World.Audio` 객체를 만들어 문맥 `audio`에 넣는다(26장 30.1절 f-D1).
     Result<void> PlaceAudio(World& world) noexcept;
     // `World.Physics` 객체를 만들어 world를 채우고 문맥 `physics`에 넣는다(27장 31.1절 i-D1).
@@ -198,11 +246,17 @@ private:
                       const TickContext& context) noexcept;
     // 역순으로 Disable(Enable된 것)·Destroy를 부르고 목록과 문맥 배열을 비운다(f2b-D7).
     void EndServices(World& world) noexcept;
+    // 그 가운데 only에 든 service만 끝내고 목록과 문맥 배열에서 뺀다(EndServices와 같은 순서).
+    void EndServices(World& world, Span<const ObjectHandle> only) noexcept;
     // service 하나의 hook이다(오류는 Warning 로그 — 생성 hook은 호출자가 실패로 본다).
     Result<ExternalLifecycleOutcome> RunServiceHook(World& world, const ServiceState& state,
                                                     const ExternalLifecycleCall& call) noexcept;
     // handle의 service 상태다(없으면 nullptr).
     ServiceState* FindService(ObjectHandle handle) noexcept;
+    // 클래스가 type인 service가 있는지다.
+    bool HasService(World& world, TypeId type) noexcept;
+    // 클래스가 type인 service의 모듈을 내리는 중인지다.
+    bool IsClosing(TypeId type) const noexcept;
 
     // --- 스크립트 객체 host(ScriptWorldObjects.cpp — 33.12절) ---
 
@@ -255,11 +309,17 @@ private:
     World* world_ = nullptr;
     // 만든 순의 WorldService다(instance 수명은 문맥 `services`가 쥔다).
     Array<ServiceState> services_;
+    // 만든 순의 World 객체다(19.16절).
+    Array<SystemState> systems_;
+    // 놓기 시작했다. 다시 묶일 때까지 새로 만들지 않는다.
+    bool systemsClosed_ = false;
     // host가 만든 스크립트 객체(빼면 끝 원소가 채운다 — so-D6), handle → 표 번호 색인, 미룬 파괴
     // 요청(요청 순 — 용량은 표 용량 이상)이다.
     Array<ScriptObjectState> scriptObjects_;
     HashMap<ObjectHandle, uint32> scriptObjectIndex_;
     Array<ObjectHandle> deferredDestroys_;
+    // reload를 적용해 service 목록을 다시 볼 차례다(다음 프레임 첫 단계가 본다).
+    bool servicesStale_ = false;
     // 미룬 파괴를 적용하는 중이다(진입 끝 재진입 막기).
     bool applyingDestroys_ = false;
     // 스크립트 객체 자동 이름의 다음 번호다(`<Class>_<n>` — so-D4).

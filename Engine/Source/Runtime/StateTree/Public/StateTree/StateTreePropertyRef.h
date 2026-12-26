@@ -4,7 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Meta/Annotations.h>
-#include <StateTree/StateTreeCopyEnd.h>
+#include <PropertyBinding/PropertyCopyEnd.h>
 #include <StateTree/StateTreePropertyRefType.h>
 #include <StateTree/StateTreeTypes.h>
 
@@ -110,8 +110,8 @@ struct ROCKS_STATETREE_API StateTreePropertyRef final {
 private:
     // C++ 값 T의 복사 끝이다(값 연산 표와, 배열이면 원소 함수).
     template <class T>
-    static StateTreeCopyEnd ValueEndOf() noexcept {
-        StateTreeCopyEnd end;
+    static PropertyCopyEnd ValueEndOf() noexcept {
+        PropertyCopyEnd end;
         end.ops = &detail::ValueOpsOf<T>();
         if constexpr (detail::ArrayField<T>::Supported) {
             using Element = typename detail::ArrayField<T>::Element;
@@ -152,9 +152,9 @@ private:
     }
 
     Result<void> Read(StateTreeExecutionContext& context, const StateTreePropertyRefType& type,
-                      const StateTreeCopyEnd& end, void* value) const noexcept;
+                      const PropertyCopyEnd& end, void* value) const noexcept;
     Result<void> Write(StateTreeExecutionContext& context, const StateTreePropertyRefType& type,
-                       const StateTreeCopyEnd& end, const void* value) const noexcept;
+                       const PropertyCopyEnd& end, const void* value) const noexcept;
     void* Address(StateTreeExecutionContext& context,
                   const StateTreePropertyRefType& type) const noexcept;
 };

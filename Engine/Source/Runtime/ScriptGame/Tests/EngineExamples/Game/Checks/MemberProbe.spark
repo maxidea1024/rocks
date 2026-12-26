@@ -1,0 +1,65 @@
+// 엔진 멤버를 게임 World에서 써 보고 틀린 수를 센다. 시험이 Steps와 Failures를 읽는다.
+class MemberProbe : Actor {
+    let Ball = SphereComponent(SphereRadius: 50.0);
+    let Crate = BoxComponent(BoxExtent: vec3(1.0, 2.0, 3.0));
+    let Pill = CapsuleComponent(CapsuleRadius: 10.0, CapsuleHalfHeight: 40.0);
+    let Reporter = OwnerReporter();
+    var Steps: int = 0;
+    var Failures: int = 0;
+
+    on Start() {
+        Location = vec3(100.0, 200.0, 300.0);
+        Check("Location", Near(Location, vec3(100.0, 200.0, 300.0)));
+        Location.Z += 50.0;
+        Check("Location.Z", Near(Location, vec3(100.0, 200.0, 350.0)));
+
+        Rotation = Rotator(Pitch: 0.0, Yaw: 90.0, Roll: 0.0);
+        Check("Rotation", Math.Abs(Rotation.Yaw - 90.0) < 0.001);
+        Check("Rotation keeps Location", Near(Location, vec3(100.0, 200.0, 350.0)));
+        Check("GetForwardVector", Near(GetForwardVector(), vec3(0.0, 1.0, 0.0)));
+        Check("GetRightVector", Near(GetRightVector(), vec3(-1.0, 0.0, 0.0)));
+        Check("GetUpVector", Near(GetUpVector(), vec3(0.0, 0.0, 1.0)));
+
+        Crate.RelativeRotation.Yaw = 270.0;
+        Check("RelativeRotation is normalized", Math.Abs(Crate.RelativeRotation.Yaw + 90.0) < 0.001);
+        Crate.RelativeScale = vec3(2.0, 2.0, 2.0);
+        Check("RelativeScale", Near(Crate.RelativeScale, vec3(2.0, 2.0, 2.0)));
+
+        Check("SphereRadius argument", Same(float(Ball.SphereRadius), 50.0));
+        Ball.SphereRadius = 75.0;
+        Check("SphereRadius", Same(float(Ball.SphereRadius), 75.0));
+        Check("BoxExtent", Near(Crate.BoxExtent, vec3(1.0, 2.0, 3.0)));
+        Check("CapsuleRadius", Same(float(Pill.CapsuleRadius), 10.0));
+        Check("CapsuleHalfHeight", Same(float(Pill.CapsuleHalfHeight), 40.0));
+
+        Check("HasAuthority", HasAuthority);
+        Check("Find", Find<BoxComponent>() == Crate);
+        Check("Find by script class", Find<OwnerReporter>() == Reporter);
+        Check("Find without a match", Find<CharacterMovementComponent>() == null);
+        Check("Owner", Reporter.OwnerIs(this));
+    }
+
+    on Tick() {
+        Steps += 1;
+    }
+
+    fn Same(left: float, right: float): bool {
+        return Math.Abs(left - right) < 0.001;
+    }
+
+    fn Near(left: vec3, right: vec3): bool {
+        return (left - right).Length() < 0.001;
+    }
+
+    fn Check(what: string, passed: bool) {
+        if (passed) { return; }
+        Failures += 1;
+        Log.Error("Engine member check failed: ${what}");
+    }
+}
+
+class OwnerReporter : ScriptableComponent {
+    fn OwnerIs(actor: Actor): bool {
+        return Owner == actor && Owner.HasAuthority;
+    }
+}

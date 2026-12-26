@@ -125,7 +125,8 @@ Result<void> AudioInspectorDeviceView::Initialize() noexcept {
     }
 
     auto ready =
-        table.Value()->Initialize({.columns = DeviceColumns,
+        table.Value()->Initialize({.name = "Device",
+                                   .columns = DeviceColumns,
                                    .format = Delegate<Text(usize, int64)>::CreateStatic(&ValueText),
                                    .emptyText = NoDeviceText,
                                    .sortable = false});

@@ -477,11 +477,25 @@ Result<StateTreeRuntimeNode*> StateTreeCompiler::CreateNode(ObjectHandle handle,
         return Created::Success(nullptr);
     }
 
+    // 다른 도메인의 문맥이 있어야 도는 노드다(6.2절).
+    const TypeId requiredSchema = node.RequiredSchema();
+    const TypeLease schemaType = schema_.object->GetType();
+    if (requiredSchema != TypeId{} && !schemaType.IsA(requiredSchema)) {
+        Log::Error(LogStateTree,
+                   "State Tree ({Asset}) node ({Node}) type {Type} can't be used with schema "
+                   "{Schema}",
+                   AssetName(), nodeName, type.Value().Name(), schemaType.Name());
+        Fail(ErrorCode::InvalidArgument);
+        return Created::Success(nullptr);
+    }
+
     // 연결 실패는 노드 단위로 판정한다(앞 노드의 실패가 이 노드의 Error가 되지 않는다 — 6.4절).
     const uint32 failuresBefore = linker_.FailureCount();
     linkError_ = ErrorCode::None;
     context_.nodeName_ = nodeName;
+    context_.node_ = &node;
     auto made = node.CreateRuntimeNode(context_);
+    context_.node_ = nullptr;
     context_.nodeName_ = StringView();
     // 이어 갈 수 없는 연결 오류면 노드가 무엇을 돌려줬든 바로 멈춘다(6.4절 규칙 1).
     if (linkFatal_ != ErrorCode::None) {
@@ -584,7 +598,9 @@ Result<void> StateTreeCompiler::CopyInstanceDefaults(const StateTreeNode& node,
     const uint32 failuresBefore = linker_.FailureCount();
     linkError_ = ErrorCode::None;
     context_.nodeName_ = nodeName;
+    context_.node_ = &node;
     auto compiled = node.CompileInstance(context_, value.Data());
+    context_.node_ = nullptr;
     context_.nodeName_ = StringView();
     if (linkFatal_ != ErrorCode::None) {
         return Result<void>::Failure(linkFatal_);

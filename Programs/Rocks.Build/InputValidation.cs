@@ -159,6 +159,11 @@ internal static class InputValidation
                     "starting with a digit) — it names ROCKS_<MODULE>_API.");
             }
 
+            if (module.ShaderParameterModule is { } shaderModule && !ModuleTables.IsIdentifier(shaderModule))
+            {
+                throw new ArgumentException($"Module {module.Name}: ShaderParameterModule must be a C identifier: '{shaderModule}'.");
+            }
+
             // RTTI는 엔진 모듈에서 금지다. 서드파티 C++ 라이브러리만 ThirdParty.json rtti로 켤 수 있다(Docs/Design/Compression.ko.md
             // 3.3절 C++ 서드파티).
             if (module.RuntimeTypeInformation && !module.ThirdParty)
@@ -318,6 +323,7 @@ internal static class InputValidation
         }
 
         ModuleTypeRules.ValidateReach(request.Target, request.Configuration, request.Modules, request.Targets);
+        request.ScriptPolicies.ValidateReach(request.Target, request.Configuration, request.Modules, request.Targets);
     }
 
     // 링크 방식(Docs/Design/BuildTargets 3.8절 BD17). Modular는 Android(UE도 모바일에서 거부)와 Asan·Coverage·Release 구성에서 쓰지

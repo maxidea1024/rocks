@@ -476,6 +476,10 @@
       "source": "The volume contains a fluid like water. Characters swim in it.",
       "context": "rocks::PhysicsVolume::waterVolume_ Help"
     },
+    "0f9325c3-e31e-01de-2de7-aac9b03459a9": {
+      "source": "Level Entity Link",
+      "context": "rocks::LevelEntityLink DisplayName"
+    },
     "0fb39937-e790-ff11-0fba-cc7edd33125d": {
       "source": "Main Grid",
       "context": "rocks::WorldStreamingSettings::mainGrid DisplayName"
@@ -1880,6 +1884,10 @@
       "source": "Run the projectile simulation.",
       "context": "rocks::ProjectileMovementComponent::simulationEnabled_ Help"
     },
+    "3b799371-8fd4-6588-c8fc-a967e5f5061c": {
+      "source": "Keeps the component up to date on clients while its actor replicates.",
+      "context": "rocks::Component::replicated_ Help"
+    },
     "3b7d471f-2870-f967-e02b-35a8f9942ff3": {
       "source": "#2 Size",
       "context": "rocks::PostProcessSettings::bloom2Size DisplayName"
@@ -2011,6 +2019,10 @@
     "3e004e65-66b5-9d83-1e40-5bf3c818098f": {
       "source": "Element Index",
       "context": "rocks::HitResult::elementIndex DisplayName"
+    },
+    "3eb0aa54-e99f-fd02-0802-62c89f344a98": {
+      "source": "Replicate Component Movement",
+      "context": "rocks::SceneComponent::replicateTransform_ DisplayName"
     },
     "3ebbee52-3049-a926-f2dc-636fc48d9ee5": {
       "source": "Override User Flags",
@@ -2207,6 +2219,10 @@
     "4434dfbd-d408-8c2b-5261-7074ca66d218": {
       "source": "Group 3",
       "context": "rocks::NavAvoidanceMask::Group3 DisplayName"
+    },
+    "44467ab6-cf22-d208-0fee-701bbda03dc6": {
+      "source": "Path",
+      "context": "rocks::LevelEntityLink::path DisplayName"
     },
     "445ca1d0-72ca-d8e4-d17e-34517ca10bb2": {
       "source": "Late Tick",
@@ -2932,6 +2948,10 @@
       "source": "One Shot",
       "context": "rocks::PathMoverBehaviour::OneShot DisplayName"
     },
+    "5d158245-283e-8dac-4652-3c1386eefe38": {
+      "source": "Referrer",
+      "context": "rocks::LevelEntityLink::referrer DisplayName"
+    },
     "5d4ce004-0fb8-50cd-ee91-63d5e9943e4c": {
       "source": "Override Ambient Cubemap Intensity",
       "context": "rocks::PostProcessAssets::overrideAmbientCubemapIntensity DisplayName"
@@ -3203,6 +3223,10 @@
     "6551f902-f63e-6e7f-36e9-96bef51aa2b1": {
       "source": "Method",
       "context": "rocks::PostProcessSettings::localExposureMethod DisplayName"
+    },
+    "655c344a-2467-6778-190e-fe116426bb76": {
+      "source": "Entity Links",
+      "context": "rocks::Level::entityLinks_ DisplayName"
     },
     "656c1776-9eda-23ac-3b26-10d33132c4a3": {
       "source": "Covers a sector of the sphere instead of the whole sphere.",
@@ -5028,6 +5052,10 @@
       "source": "Tracing starts this far from the camera.",
       "context": "rocks::VolumetricCloudComponent::tracingStartDistanceFromCamera_ Help"
     },
+    "9fb1e468-a81e-ed49-9fc8-c1d720f5a2db": {
+      "source": "Target",
+      "context": "rocks::LevelEntityLink::target DisplayName"
+    },
     "9fb8ee98-775a-6935-e95b-bb4d0446c448": {
       "source": "Override Histogram Log Min",
       "context": "rocks::PostProcessSettings::overrideHistogramLogMin DisplayName"
@@ -5100,6 +5128,10 @@
       "source": "#6 Size",
       "context": "rocks::PostProcessSettings::bloom6Size DisplayName"
     },
+    "a164d9ef-18ae-0467-d1c2-52b4d24c4e74": {
+      "source": "Counts",
+      "context": "rocks::LevelEntityLink::counts DisplayName"
+    },
     "a1885641-aa31-7ad1-1ad2-bc93978999a1": {
       "source": "Share of the bandwidth compared with other actors.",
       "context": "rocks::ActorReplication::priority Help"
@@ -5135,6 +5167,10 @@
     "a26bf3d4-861c-6ad1-5e7b-0a56a652a19b": {
       "source": "Cull Distance",
       "context": "rocks::ActorReplication::cullDistance DisplayName"
+    },
+    "a286699d-6662-f5d1-d169-6d00248fbf52": {
+      "source": "Component Replicates",
+      "context": "rocks::Component::replicated_ DisplayName"
     },
     "a2a29146-7157-9a3f-8c93-eb61b9b57a9c": {
       "source": "Scene Lighting Update Speed",
@@ -5263,10 +5299,6 @@
     "a5aed9ff-6ad3-cbd7-9b42-922d46fc4b96": {
       "source": "Affect components that only touch the volume. Otherwise the component origin must be inside.",
       "context": "rocks::PhysicsVolume::physicsOnContact_ Help"
-    },
-    "a5d1a00c-f40f-9947-7233-299cee7f071b": {
-      "source": "Layer",
-      "context": "Category Layer"
     },
     "a5d4d003-5e24-5f0e-160f-2b3316798cab": {
       "source": "Line Thickness",
@@ -5968,6 +6000,10 @@
       "source": "Inherit Pitch",
       "context": "rocks::SpringArmComponent::inheritPitch_ DisplayName"
     },
+    "bd23af1e-e062-9719-8173-fd8f87fc80e6": {
+      "source": "Sends the location and rotation of the component while it replicates.",
+      "context": "rocks::SceneComponent::replicateTransform_ Help"
+    },
     "bd60ed68-7f84-e621-1ef1-0e2bc6c395e9": {
       "source": "Order within the same phase. Lower values run first.",
       "context": "rocks::TickSettings::priority Help"
@@ -6243,10 +6279,6 @@
     "c5b9a94f-38ac-1e46-5f7b-70453829553d": {
       "source": "Kill Z",
       "context": "rocks::WorldSettings::killZ DisplayName"
-    },
-    "c5dff63d-7547-4f02-71ce-559e0650d9e5": {
-      "source": "Actor",
-      "context": "Category Actor"
     },
     "c5e08e16-5b47-7ef8-217e-16bb917fa600": {
       "source": "Largest step used for lag substepping.",
@@ -7104,10 +7136,6 @@
       "source": "Apply Physical Camera Exposure",
       "context": "rocks::PostProcessSettings::autoExposureApplyPhysicalCameraExposure DisplayName"
     },
-    "df205a56-0613-6e4c-68f0-764b372dcda8": {
-      "source": "Saving",
-      "context": "Category Saving"
-    },
     "df92517b-a03b-f781-1200-3e51aedc56a0": {
       "source": "Stiffness of the linear drive.",
       "context": "rocks::PhysicsHandleComponent::linearStiffness_ Help"
@@ -7415,10 +7443,6 @@
     "e7800d99-643f-1f13-2707-b0e0da090e96": {
       "source": "Group 1",
       "context": "rocks::NavAvoidanceMask::Group1 DisplayName"
-    },
-    "e7a38342-f5ae-bb7a-a0eb-7838fd3ab0b5": {
-      "source": "Component",
-      "context": "Category Component"
     },
     "e7a93a07-794b-7d39-9913-61aa877c8e50": {
       "source": "Override Screen Space Reflection Intensity",

@@ -25,15 +25,16 @@ Result<void> ResetTerrainRecords(uint32 rows, Array<uint32>& recordOfRow) noexce
     return Result<void>::Success();
 }
 
+// LOD 블록 blockCount개의 float4 원소 수다.
+uint64 TerrainLodElementCount(const RenderTerrainTable& table, usize blockCount) noexcept {
+    const uint64 floats = static_cast<uint64>(table.LodCellCount()) * blockCount;
+    return (floats + TerrainLodCellsPerElement - 1) / TerrainLodCellsPerElement;
+}
+
 } // namespace
 
-Result<void> BuildTerrainFrame(const RenderTerrainTable& table,
-                               Span<const Span<const float>> viewBlocks, uint32 maxElements,
-                               TerrainFrame& out) noexcept {
-    out.Clear();
-    const uint32 cells = table.LodCellCount();
-    out.lodCellCount = cells;
-    uint32 recordCount = 0;
+uint64 TerrainFrameElementCount(const RenderTerrainTable& table, usize blockCount) noexcept {
+    uint64 recordCount = 0;
     for (uint32 row = 0; row < table.RowCount(); ++row) {
         recordCount += table.IsRowAlive(row) && table.GpuRow(row) != NoTerrainGpuRow &&
                                table.LodCell(row) != NoTerrainLodCell
@@ -42,15 +43,22 @@ Result<void> BuildTerrainFrame(const RenderTerrainTable& table,
     }
 
     // 그릴 행이 없으면 LOD 영역도 없다.
-    if (recordCount == 0) {
+    return recordCount == 0
+               ? 0
+               : TerrainLodElementCount(table, blockCount) + recordCount * TerrainRecordFloat4Count;
+}
+
+Result<void> BuildTerrainFrame(const RenderTerrainTable& table,
+                               Span<const Span<const float>> lodBlocks, uint32 maxElements,
+                               TerrainFrame& out) noexcept {
+    out.Clear();
+    const uint32 cells = table.LodCellCount();
+    out.lodCellCount = cells;
+    const uint64 elements = TerrainFrameElementCount(table, lodBlocks.Size());
+    if (elements == 0) {
         return ResetTerrainRecords(table.RowCount(), out.recordOfRow);
     }
 
-    const uint64 lodFloats = static_cast<uint64>(cells) * viewBlocks.Size();
-    const uint64 lodElements =
-        (lodFloats + TerrainLodCellsPerElement - 1) / TerrainLodCellsPerElement;
-    const uint64 elements =
-        lodElements + static_cast<uint64>(recordCount) * TerrainRecordFloat4Count;
     if (elements > maxElements) {
         out.overLimit = true;
         return ResetTerrainRecords(table.RowCount(), out.recordOfRow);
@@ -66,17 +74,17 @@ Result<void> BuildTerrainFrame(const RenderTerrainTable& table,
         return sized;
     }
 
-    out.lodElementCount = static_cast<uint32>(lodElements);
+    out.lodElementCount = static_cast<uint32>(TerrainLodElementCount(table, lodBlocks.Size()));
     for (uint32 element = 0; element < out.lodElementCount; ++element) {
         out.data[element] = {TerrainMissingLod, TerrainMissingLod, TerrainMissingLod,
                              TerrainMissingLod};
     }
 
-    for (usize view = 0; view < viewBlocks.Size(); ++view) {
-        const Span<const float> block = viewBlocks[view];
+    for (usize number = 0; number < lodBlocks.Size(); ++number) {
+        const Span<const float> block = lodBlocks[number];
         const usize copied = block.Size() < cells ? block.Size() : cells;
         for (usize cell = 0; cell < copied; ++cell) {
-            const usize index = view * cells + cell;
+            const usize index = number * cells + cell;
             out.data[index / TerrainLodCellsPerElement][index % TerrainLodCellsPerElement] =
                 block[cell];
         }

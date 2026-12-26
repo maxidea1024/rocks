@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
@@ -56,6 +57,7 @@
 #include <World/Primitives/ShapeComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 #include <string.h>
 
 // 시험 실행기(Programs/FoundationTests/Private/Main.cpp)가 정의한다.
@@ -1860,5 +1862,79 @@ TEST(CrowdAiController_PossessMovesThroughCrowd) {
     logs.Pump();
     CHECK(counter.warnings == 0);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 35.17절: 편집과 undo는 다음 편집 효과에서 crowd 등록을 옮기고, 움직이는 동안에는 막힌다.
+TEST(CrowdFollowing_EditedStateMovesTheRegistration) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    NavigationWorldSubsystem* const navigation = BuildFloorNavmesh(world);
+    REQUIRE(navigation != nullptr);
+    fixture.Frames(SettleFrames);
+    const Walker walker = SpawnWalker(world, Vec3d(-300.0, LineY, 0.0));
+    REQUIRE(!walker.crowd.IsNull());
+    Initialize(world, walker);
+    component_edit_test_support::ComponentEditTarget target{
+        &world, &world.Objects().Types(), &fixture.allocator, walker.crowd,
+        GeneratedType<CrowdFollowingComponent>::Id()};
+    const auto registered = [&]() noexcept {
+        return WithCrowd(world, walker,
+                         [](CrowdFollowingComponent& value) noexcept {
+                             return value.IsCrowdRegistered();
+                         })
+            .Value();
+    };
+    CHECK(registered());
+    component_edit_test_support::EditRecorder recorder(target);
+    REQUIRE(target.EditEnum("simulationState", CrowdSimulationState::Disabled));
+    CHECK(registered());
+    world.FlushDeferredEditEffects();
+    CHECK(!registered());
+    REQUIRE(recorder.ready && recorder.Undo());
+    world.FlushDeferredEditEffects();
+    CHECK(registered());
+
+    REQUIRE(target.Edit("separationWeight", -4.0f));
+    CHECK(WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+        CHECK(value.CrowdSeparationWeight() == 0.0f);
+    }));
+
+    fixture.Frames(1);
+    NavPath path = FindCrowdPath(world, *navigation, walker, Vec3d(-300.0, LineY, 0.0),
+                                 Vec3d(300.0, LineY, 0.0));
+    REQUIRE(Request(world, walker, Vec3d(300.0, LineY, 0.0), Move(path)).IsValid());
+    CHECK(!target.CanEdit("simulationState"));
+    CHECK(target.CanEdit("separation"));
+
+    // 움직이는 동안의 undo는 이동이 끝날 때 등록을 옮긴다.
+    CHECK(WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+        value.AbortMove({}, PathFollowingResultFlags::None);
+        CHECK(value.SetCrowdSimulationState(CrowdSimulationState::Disabled));
+    }));
+    REQUIRE(target.EditEnum("simulationState", CrowdSimulationState::Enabled));
+    world.FlushDeferredEditEffects();
+    REQUIRE(registered());
+    fixture.Frames(1);
+    path = FindCrowdPath(world, *navigation, walker, Vec3d(-300.0, LineY, 0.0),
+                         Vec3d(300.0, LineY, 0.0));
+    REQUIRE(Request(world, walker, Vec3d(300.0, LineY, 0.0), Move(path)).IsValid());
+    REQUIRE(recorder.ready && recorder.Undo());
+    world.FlushDeferredEditEffects();
+    CHECK(WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+        CHECK(value.CrowdSimulation() == CrowdSimulationState::Disabled);
+        CHECK(value.EffectiveSimulationState() == CrowdSimulationState::Enabled);
+        CHECK(value.CrowdParams().simulation == NavCrowdSimulation::Enabled);
+        CHECK(value.IsCrowdRegistered());
+        // 다음 이동은 crowd 밖에서 걷는다. 그 경로는 점 최적화를 한다.
+        NavPathQuery next;
+        value.OnPathfindingQuery(next);
+        CHECK(!next.skipStringPulling);
+        value.AbortMove({}, PathFollowingResultFlags::None);
+        CHECK(value.EffectiveSimulationState() == CrowdSimulationState::Disabled);
+        CHECK(!value.IsCrowdRegistered());
+    }));
+}
+#endif
 
 } // namespace gameplay_crowd_following_tests_file

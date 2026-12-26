@@ -6,6 +6,7 @@
 #include <GraphView/GraphAdvancedArrowState.h>
 #include <GraphView/GraphHit.h>
 #include <GraphView/GraphNodeContent.h>
+#include <GraphView/GraphNodeButton.h>
 #include <GraphView/GraphNodeLayout.h>
 #include <GraphView/GraphNodeStyle.h>
 #include <GraphView/GraphZoomLevels.h>
@@ -89,6 +90,39 @@ public:
 
     GraphAdvancedArrowState AdvancedArrowState() const noexcept {
         return arrowState_;
+    }
+
+    // 제목의 접는 화살표 바탕이다(11.4.17절 — 규칙은 SetAdvancedArrowState와 같다).
+    void SetBodyArrowState(GraphAdvancedArrowState state) noexcept;
+
+    GraphAdvancedArrowState BodyArrowState() const noexcept {
+        return bodyArrowState_;
+    }
+
+    // 제목의 눈 단추 바탕이다(11.4.17절 GD-V144 — 규칙은 SetAdvancedArrowState와 같다).
+    void SetPreviewButtonState(GraphAdvancedArrowState state) noexcept;
+
+    // button의 바탕이다.
+    void SetButtonState(GraphNodeButton button, GraphAdvancedArrowState state) noexcept;
+    GraphAdvancedArrowState ButtonState(GraphNodeButton button) const noexcept;
+
+    // 편집기의 미리보기로 이 노드를 보고 있는가다(GD-V144). 켜면 제목이 강조색이다. 크기는
+    // 그대로다. 내용을 다시 채워도 남는다.
+    void SetPreviewed(bool previewed) noexcept;
+
+    bool IsPreviewed() const noexcept {
+        return previewed_;
+    }
+
+    // 본문 Element를 넣는다(null이면 뗀다). 내용의 bodyShown이 참일 때 Layout().body 자리에 놓는다.
+    // 내용을 다시 채워도 남는다. 오류: 자식으로 넣지 못함(본문 없이 남는다).
+    //
+    // 사용 예:
+    //   (void)element->SetBody(source->MakeBody(node).Value());
+    Result<void> SetBody(const SharedPtr<ui::Element>& body) noexcept;
+
+    ui::Element* Body() const noexcept {
+        return body_.Get();
     }
 
     // 핀 하나를 흐리게 그린다(연결 drag의 이을 수 없는 핀 — GD-V29, 핀 색에
@@ -218,6 +252,15 @@ private:
     // 오류 줄 바탕과 앞 아이콘이다(글자는 자식 레이블이다).
     Result<void> PaintIssueRow(ui::PaintList& list, int32 layer,
                                const ui::Geometry& geometry) const noexcept;
+    LinearColor TitleTextColor() const noexcept;
+    // 단추 하나다(바탕과 아이콘). 바탕이 있거나 lit이면 아이콘이 흰색이다.
+    Result<void> PaintButton(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
+                             const Box2<float>& box, const ui::VectorImageKey& icon, bool lit,
+                             GraphAdvancedArrowState state) const noexcept;
+    // 화살표 단추다(open이면 chevron이 위를 가리킨다).
+    Result<void> PaintArrowButton(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
+                                  const Box2<float>& box, bool open,
+                                  GraphAdvancedArrowState state) const noexcept;
     // 흐림 표의 칸 번호다(입력 다음 출력 — 범위 밖이면 비었다).
     Optional<usize> PinDimSlot(nodegraph::PinDirection direction, usize index) const noexcept;
 
@@ -229,6 +272,9 @@ private:
     bool selected_ = false;
     bool hovered_ = false;
     GraphAdvancedArrowState arrowState_ = GraphAdvancedArrowState::Normal;
+    GraphAdvancedArrowState bodyArrowState_ = GraphAdvancedArrowState::Normal;
+    GraphAdvancedArrowState previewButtonState_ = GraphAdvancedArrowState::Normal;
+    bool previewed_ = false;
     // 흐린 핀 표다(입력 다음 출력 — 처음 흐릴 때 핀 수만큼 늘린다).
     Array<bool> pinDims_;
     Optional<GraphPinRef> hoveredPinCue_;
@@ -248,6 +294,8 @@ private:
     // 입력 핀 줄마다의 값 편집기다(없으면 빈 칸 — 입력 핀 수만큼).
     Array<SharedPtr<GraphPinValueEditor>> editors_;
     bool editorsShown_ = true;
+    // 도메인 본문이다(펼치지 않았거나 만들지 못했으면 비었다).
+    SharedPtr<ui::Element> body_;
     GraphPinValueSink* pinValueSink_ = nullptr;
     ui::Platform platform_{};
     GraphNodeBoundsSink* boundsSink_ = nullptr;

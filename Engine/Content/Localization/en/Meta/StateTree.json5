@@ -96,10 +96,6 @@
       "source": "Instance",
       "context": "rocks::StateTreeObjectEqualsCondition::instance DisplayName"
     },
-    "117c7152-c4bb-7388-190b-c92d9738c645": {
-      "source": "Array Index",
-      "context": "rocks::StateTreeBindingSegment::arrayIndex DisplayName"
-    },
     "11e9ae82-63e4-e660-6b28-882460651fa1": {
       "source": "State Tree Compare Bool Condition",
       "context": "rocks::StateTreeCompareBoolCondition DisplayName"
@@ -720,10 +716,6 @@
       "source": "State Tree Compare Bool Condition Instance Data",
       "context": "rocks::StateTreeCompareBoolConditionInstanceData DisplayName"
     },
-    "783a6acd-afec-9529-800c-08d24d531312": {
-      "source": "State Tree Binding Segment",
-      "context": "rocks::StateTreeBindingSegment DisplayName"
-    },
     "7854dba8-a686-91ac-11fe-f1f7d9ca2a7a": {
       "source": "State Tree Property Binding",
       "context": "rocks::StateTreePropertyBinding DisplayName"
@@ -759,10 +751,6 @@
     "82dc8fa9-f233-02ef-24ce-b5d26abe6e32": {
       "source": "State Tree Reference",
       "context": "rocks::StateTreeReference DisplayName"
-    },
-    "82dddfdd-d7ee-7e0c-2d72-cd11243ba984": {
-      "source": "Binding",
-      "context": "Category Binding"
     },
     "82fd2f47-7da7-e891-c82a-7c063b2151bf": {
       "source": "Match Type",
@@ -968,17 +956,9 @@
       "source": "State Tree Subtract Int Property Function",
       "context": "rocks::StateTreeSubtractIntPropertyFunction DisplayName"
     },
-    "a248a1ec-c4a9-06fc-2cde-0c62eab37231": {
-      "source": "Field",
-      "context": "rocks::StateTreeBindingSegment::field DisplayName"
-    },
     "a257e139-cbbd-6cd7-9415-54aaadabaeab": {
       "source": "State Tree Divide Float Property Function",
       "context": "rocks::StateTreeDivideFloatPropertyFunction DisplayName"
-    },
-    "a40b187a-f3af-fa2d-6233-45575e957c20": {
-      "source": "StateTree",
-      "context": "Category StateTree"
     },
     "a48c69c3-9912-aa48-60cc-3537b3a20db4": {
       "source": "Linked Subtree",
@@ -1304,10 +1284,6 @@
       "source": "State Tree Tag Single Match Condition",
       "context": "rocks::StateTreeTagSingleMatchCondition DisplayName"
     },
-    "d5f676a5-8388-2e5e-17ba-1bd3bcc2742d": {
-      "source": "Event",
-      "context": "Category Event"
-    },
     "d7a1e172-1508-f95f-1762-2aa016d73910": {
       "source": "High",
       "context": "rocks::StateTreeTransitionPriority::High DisplayName"
@@ -1488,10 +1464,6 @@
       "source": "Expression Operand",
       "context": "rocks::StateTreeCondition::expressionOperand DisplayName"
     },
-    "ed5a7c80-bad0-326d-3642-999677c28355": {
-      "source": "Instanced Type",
-      "context": "rocks::StateTreeBindingSegment::instancedType DisplayName"
-    },
     "edb6ca79-5715-9999-b947-2289774f1471": {
       "source": "On State Succeeded",
       "context": "rocks::StateTreeTransitionTrigger::OnStateSucceeded DisplayName"
@@ -1603,10 +1575,6 @@
     "fa865d11-4155-e4e5-430e-d4bc669ce3cf": {
       "source": "Input",
       "context": "rocks::StateTreeEnumInputConsiderationInstanceData::input DisplayName"
-    },
-    "fac6c0d3-fc25-d4b5-fd83-d9a6d11388f6": {
-      "source": "Transition",
-      "context": "Category Transition"
     },
     "fb15fb7e-2b27-a8f9-e245-9ab38cc65ae2": {
       "source": "Instance",

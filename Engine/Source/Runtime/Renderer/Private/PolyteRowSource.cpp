@@ -67,8 +67,12 @@ PolyteFallbackReason PolyteRowSource::UnusableReasonOf(uint32 sceneRow) const no
 
     // 메시에 데이터가 없으면 머티리얼을 고쳐도 소용없다.
     const RenderMesh* const mesh = meshes_->Find(scene_->Mesh(sceneRow));
-    return mesh == nullptr || mesh->polyteRow == NoPolyteMesh ? PolyteFallbackReason::NoData
-                                                              : PolyteFallbackReason::Material;
+    if (mesh == nullptr || mesh->polyteRow == NoPolyteMesh) {
+        return PolyteFallbackReason::NoData;
+    }
+
+    return scene_->HasLightmap(sceneRow) ? PolyteFallbackReason::Lightmap
+                                         : PolyteFallbackReason::Material;
 }
 
 uint64 PolyteRowSource::PageRevisionOf(uint32 sceneRow) const noexcept {

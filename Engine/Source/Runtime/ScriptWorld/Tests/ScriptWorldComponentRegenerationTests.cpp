@@ -687,7 +687,8 @@ TEST(ScriptWorld_RegenerationAddsOwnedComponent) {
     CHECK(result.report.regenerated == 1);
     CHECK(result.report.regenerationLost == 0);
     CHECK(result.report.regeneratedParts == 1);
-    CHECK(result.report.regenerationDroppedParts == 0);
+    // Lamp가 root가 되어 옛 기본 root(08장 f9-D2)는 짝이 없다.
+    CHECK(result.report.regenerationDroppedParts == 1);
     // 쓴 필드: Rig Hits·Seen, Gear Value.
     CHECK(result.report.regenerationValues.moved == 3);
 
@@ -959,7 +960,7 @@ TEST(ScriptWorld_RegenerationWorldAllocationFailures) {
     CHECK(lostParts > 0);
 }
 
-// 소유 component를 지우면 Rig을 새로 만들고 옛 Gear는 짝이 없어 버린다.
+// 소유 component를 지우면 Rig을 새로 만들고 옛 Gear는 짝이 없어 버린다. 기본 root는 짝이 있다.
 TEST(ScriptWorld_RegenerationDropsRemovedComponent) {
     Logs logs;
     Fixture fixture;
@@ -974,12 +975,13 @@ TEST(ScriptWorld_RegenerationDropsRemovedComponent) {
     REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
     CHECK(result.report.regenerated == 1);
     CHECK(result.report.regenerationLost == 0);
-    CHECK(result.report.regeneratedParts == 0);
+    CHECK(result.report.regeneratedParts == 1);
     CHECK(result.report.regenerationDroppedParts == 1);
     const ObjectHandle rig = fixture.world->FindActorByEntityId(scene.entity);
     REQUIRE(!rig.IsNull());
     CHECK(rig != scene.rig);
-    CHECK(fixture.DeclaredCount(rig) == 0);
+    CHECK(fixture.DeclaredCount(rig) == 1);
+    CHECK(!fixture.Declared(rig, DefaultSceneRootId).IsNull());
     CHECK(fixture.Int(rig, HitsId) == 4);
     // Watcher는 끝난 옛 Gear를 가리킨다(짝이 없다 — stale).
     CHECK(fixture.Ref(scene.watcher, TargetId) != scene.rig);
@@ -1001,7 +1003,8 @@ TEST(ScriptWorld_RegenerationRebasesComponentClass) {
     REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
     CHECK(result.report.regenerated == 1);
     CHECK(result.report.regenerationLost == 0);
-    CHECK(result.report.regeneratedParts == 1);
+    // Gear와 기본 root다.
+    CHECK(result.report.regeneratedParts == 2);
     CHECK(result.report.regenerationDroppedParts == 0);
     const ObjectHandle rig = fixture.world->FindActorByEntityId(scene.entity);
     REQUIRE(!rig.IsNull());
@@ -1084,7 +1087,8 @@ TEST(ScriptWorld_RegenerationDropsEngineFieldsOfRemovedComponent) {
 }
 
 // 재생성 쌍 보고(32장 32.80절 c6c-D1·D3): Grow reload의 관찰자가 (옛 Rig→새 Rig), (옛 Gear→새
-// Gear)를 이 순서로 받고 ended는 비었다. LastReload·runtime LastRegeneration도 같다. 같은
+// Gear)를 이 순서로 받고 ended는 Lamp에 자리를 내준 옛 기본 root다. LastReload·runtime
+// LastRegeneration도 같다. 같은
 // 프로그램을 다시 요청하면(할 일 없음) 빈 결과다.
 TEST(ScriptWorld_RegenerationReportsPairs) {
     Logs logs;
@@ -1093,6 +1097,8 @@ TEST(ScriptWorld_RegenerationReportsPairs) {
     REQUIRE(fixture.Open());
     Scene scene;
     REQUIRE(Populate(fixture, scene));
+    const ObjectHandle defaultRoot = fixture.Declared(scene.rig, DefaultSceneRootId);
+    REQUIRE(!defaultRoot.IsNull());
     OutcomeSeen seen(fixture.allocator);
     fixture.session->SetReloadObserver(&OutcomeObserve, &seen);
 
@@ -1111,12 +1117,15 @@ TEST(ScriptWorld_RegenerationReportsPairs) {
     CHECK(seen.pairs[0].fresh == rig);
     CHECK(seen.pairs[1].old == scene.gear);
     CHECK(seen.pairs[1].fresh == gear);
-    CHECK(seen.ended.IsEmpty());
+    REQUIRE(seen.ended.Size() == 1);
+    CHECK(seen.ended[0] == defaultRoot);
     CHECK(OutcomeSamePairs(result.regeneration.pairs, seen.pairs.View()));
-    CHECK(result.regeneration.ended.IsEmpty());
+    REQUIRE(result.regeneration.ended.Size() == 1);
+    CHECK(result.regeneration.ended[0] == defaultRoot);
     const ScriptRegenerationOutcome kept = fixture.session->Runtime()->LastRegeneration();
     CHECK(OutcomeSamePairs(kept.pairs, seen.pairs.View()));
-    CHECK(kept.ended.IsEmpty());
+    REQUIRE(kept.ended.Size() == 1);
+    CHECK(kept.ended[0] == defaultRoot);
     CHECK(!kept.incomplete);
     // R3 재생성 클래스도 revision을 바꾼 목록에 든다(35-EI6f.ko.md 32.102절 f3-D6).
     CHECK(RevisedHas(result.revisedTypes, RigType));
@@ -1152,6 +1161,8 @@ TEST(ScriptWorld_RegenerationSessionKeepsOutcome) {
     REQUIRE(result.regeneration.pairs.Size() == 2);
     const ScriptRegenerationPair rigPair = result.regeneration.pairs[0];
     const ScriptRegenerationPair gearPair = result.regeneration.pairs[1];
+    REQUIRE(result.regeneration.ended.Size() == 1);
+    const ObjectHandle ended = result.regeneration.ended[0];
 
     const sparks::BytecodeModule* const program[] = {
         fixture.revisions[static_cast<uint32>(Revision::Shrink)]};
@@ -1168,12 +1179,14 @@ TEST(ScriptWorld_RegenerationSessionKeepsOutcome) {
     CHECK(kept.regeneration.pairs[0].fresh == rigPair.fresh);
     CHECK(kept.regeneration.pairs[1].old == gearPair.old);
     CHECK(kept.regeneration.pairs[1].fresh == gearPair.fresh);
-    CHECK(kept.regeneration.ended.IsEmpty());
+    REQUIRE(kept.regeneration.ended.Size() == 1);
+    CHECK(kept.regeneration.ended[0] == ended);
     // revision 목록도 session 사본이다(f3-D6).
     CHECK(RevisedHas(kept.revisedTypes, RigType));
 }
 
-// 짝 없이 끝난 부분(c6c-D1): Shrink reload는 (옛 Rig→새 Rig) 하나와 ended {옛 Gear}다.
+// 짝 없이 끝난 부분(c6c-D1): Shrink reload는 (옛 Rig→새 Rig), (옛 기본 root→새 기본 root)와 ended
+// {옛 Gear}다.
 TEST(ScriptWorld_RegenerationReportsEndedPart) {
     Logs logs;
     Fixture fixture;
@@ -1189,9 +1202,10 @@ TEST(ScriptWorld_RegenerationReportsEndedPart) {
     REQUIRE(result.report.regenerationDroppedParts == 1);
     const ObjectHandle rig = fixture.world->FindActorByEntityId(scene.entity);
     REQUIRE(!rig.IsNull());
-    REQUIRE(result.regeneration.pairs.Size() == 1);
+    REQUIRE(result.regeneration.pairs.Size() == 2);
     CHECK(result.regeneration.pairs[0].old == scene.rig);
     CHECK(result.regeneration.pairs[0].fresh == rig);
+    CHECK(result.regeneration.pairs[1].fresh == fixture.Declared(rig, DefaultSceneRootId));
     REQUIRE(result.regeneration.ended.Size() == 1);
     CHECK(result.regeneration.ended[0] == scene.gear);
     CHECK(!result.regeneration.incomplete);

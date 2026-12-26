@@ -481,8 +481,8 @@ inline Vector AppearanceMul(const Vector& a, const Vector& b) noexcept {
     return out;
 }
 
-// Scale Color `Scale Mode` 정수 경우다(UE 정수 static switch — 2 RGBA Linear Color Curve는 PU8 전
-// 막힘).
+// Scale Color `Scale Mode` 정수 경우다(UE 정수 static switch — 2 RGBA Linear Color Curve의 값
+// golden은 PU8e3b, 여기 식은 커브 아닌 경우만).
 inline constexpr int32 ScaleColorSeparate = 0;
 inline constexpr int32 ScaleColorTogether = 1;
 inline constexpr int32 ScaleColorCurve = 2;
@@ -548,7 +548,8 @@ inline ScaleColorResult ScaleColorOf(const ScaleColorCall& call, const VmVec4& f
     return out;
 }
 
-// Scale Sprite Size `Scale Sprite Size Mode`(PlumeScaleSpriteSize) 값이다(1·3 커브는 PU8 전 막힘).
+// Scale Sprite Size `Scale Sprite Size Mode`(PlumeScaleSpriteSize) 값이다(1·3 커브의 값 golden은
+// PU8e3b).
 inline constexpr int32 SpriteSizeUniform = 0;
 inline constexpr int32 SpriteSizeUniformCurve = 1;
 inline constexpr int32 SpriteSizeNonUniform = 2;
@@ -556,8 +557,8 @@ inline constexpr int32 SpriteSizeNonUniformCurve = 3;
 // 배율 핀 기본값(Transient.SpriteSizeScaleFactor)이다.
 inline constexpr VmVec2 SpriteSizeUnit{{1.0f, 1.0f}};
 
-// Scale Sprite Size 호출 하나의 static과 입력이다(모듈 기본 모드는 Uniform Curve지만 PU8 전 막혀
-// 시험 기본값은 Uniform이다).
+// Scale Sprite Size 호출 하나의 static과 입력이다(모듈 기본 모드는 Uniform Curve지만 커브 값은
+// 포트 실행이 필요해 — PU8e3b — 이 식의 시험 기본값은 Uniform이다).
 struct ScaleSpriteSizeCall {
     int32 mode = SpriteSizeUniform;
     float uniform = 1.0f;

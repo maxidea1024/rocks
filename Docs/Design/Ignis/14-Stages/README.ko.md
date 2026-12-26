@@ -54,7 +54,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | 레벨 패키지 | `LevelAsset.lightingData`(Soft 참조 — IGD25), `_LightingData` 패키지 규칙, Level 인스턴스 결과 저장 위치(9.6절) | — | IG1 |
 | 컴포넌트 카탈로그 | `LightBakeImportanceVolume`·`VolumeLightmapDensityVolume`(VolumeShape, CD1), `LightBakePortalComponent` 구현 단계, primitive `lightBakeSettings`·`lightmapType`, 광원 `lightBakeSettings`(4.2절) | — | IG3 |
 | Polyte | Polyte 대체 메시를 굽기 가림 대상으로 넣는 추출(14.8절 IG3e 규칙) — Polyte가 생기는 단계가 더함 | RQ-IG7 | Polyte |
-| 메시·애니메이션 에셋(축소 LOD) | 축소 LOD 빌드가 생기면 Ignis 추출 경로의 IGN009 시험(공유 LOD UV 대조 — 14.8.4절)을 더함 | RQ-IG8 | 축소 LOD 단계 |
+| 메시·애니메이션 에셋(축소 LOD) | 축소 LOD 빌드가 생겨 Ignis 추출 경로의 IGN009 시험(공유 LOD UV 대조 — 14.8.4절)을 더함 | RQ-IG8(닫음 — 개정 125) | — |
 | 지형(Terrain) TN5·TNR1c | 지형 component 조합 머티리얼 instance(weightmap·layer 정적 파라미터)가 생기면 Ignis IG3e2(Terrain 가림 추출 — 14.8.4절)를 시작함. 지형 세션에 알림 | RQ-IG9 | IG3e2 |
 | 컴포넌트·렌더 CM6a4(ISM 렌더) | ISM 인스턴스 렌더 행렬을 굽기와 같은 규칙(인스턴스 × 컴포넌트 → 행 Gram-Schmidt — UE `ISMInstanceDataSceneProxy`)으로 만듦(14.8.4절 IG3e1) | RQ-IG10 | CM6a4 |
 | 메시·애니메이션 에셋 | 라이트맵 UV 설정 "보존" → "구현(IG2)"(스킨은 보존 유지), 경고 `LightmapUvPackFailed`·`LightmapSettingAdjusted`, 라이트맵 설정 제약(임포트·쿠킹·추출 — 14.7.3절), 빌드 입력 scheduler(14.7.2절), LOD별 원본 여부(4.1절 LOD 규칙) | — | IG2 |

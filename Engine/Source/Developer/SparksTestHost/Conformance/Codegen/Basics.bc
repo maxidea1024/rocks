@@ -6,17 +6,38 @@ interface 189e9e421de6bd5528a5f1cad7295394cb13a76091b9c16e8289157a6a04ee9a
 k0 = 0x0000000000000000
 k1 = 0x3ff0000000000000
 t0 = "Add"
-t1 = "Scale"
-t2 = "Count"
-t3 = "Pick"
-t4 = "Greet"
-t5 = "Hello "
-t6 = " x"
-t7 = "sparks 0.4.0"
-t8 = "Main"
+t1 = "a"
+t2 = "int"
+t3 = "b"
+t4 = "Scale"
+t5 = "v"
+t6 = "vec3"
+t7 = "k"
+t8 = "float"
+t9 = "w"
+t10 = "Count"
+t11 = "limit"
+t12 = "total"
+t13 = "i"
+t14 = "Pick"
+t15 = "flag"
+t16 = "bool"
+t17 = "int?"
+t18 = "value"
+t19 = "Greet"
+t20 = "Hello "
+t21 = " x"
+t22 = "name"
+t23 = "string"
+t24 = "n"
+t25 = "sparks 0.4.0"
+t26 = "Main"
 
 function Add  scalar=3/3 ref=0/0 buf=0/0 params=2/0/0 returns sx1
   body 384b893065e5ff03bb288ba6e8931cbfebdfb3db3f08b47b55cb6365e48d073c
+  param a: int  s0  0000..0004
+  param b: int  s1  0000..0004
+  @2:5
   0000  LOADI  s2, 2    ; 2:20
   0001  MUL.I64  s2, s1, s2    ; 2:16
   0002  ADD.I64  s2, s0, s2    ; 2:12
@@ -24,12 +45,17 @@ function Add  scalar=3/3 ref=0/0 buf=0/0 params=2/0/0 returns sx1
 
 function Scale  scalar=13/13 ref=0/0 buf=0/0 params=4/0/0 returns sx3
   body 17b329b2376a024d56cceab6c872926c9e08dc7eab4e43e787552cfb74052b23
+  param v: vec3  s0..s2  0000..0019
+  param k: float  s3  0000..0019
+  local w: vec3  s7..s9  0006..0018
+  @6:5
   0000  MUL.F64  s4, s0, s3    ; 6:13
   0001  MUL.F64  s5, s1, s3    ; 6:13
   0002  MUL.F64  s6, s2, s3    ; 6:13
   0003  MOV.S  s7, s4    ; 6:5
   0004  MOV.S  s8, s5    ; 6:5
   0005  MOV.S  s9, s6    ; 6:5
+  @7:5
   0006  LOADK  s4, k0    ; 7:16
   0007  LOADK  s5, k0    ; 7:16
   0008  LOADK  s6, k0    ; 7:16
@@ -46,12 +72,19 @@ function Scale  scalar=13/13 ref=0/0 buf=0/0 params=4/0/0 returns sx3
 
 function Count  scalar=7/7 ref=0/0 buf=0/0 params=1/0/0 returns sx1
   body 2c8c94d8d1ffb799023df567796c22b6a9a678139cd09abda197f42572a12783
+  param limit: int  s0  0000..0020
+  local total: int  s1  0001..0020
+  local i: int  s4  0006..0015
+  local i: int  s4  0016..0018
+  @11:5
   0000  LOADI  s1, 0    ; 11:17
+  @12:5
   0001  LOADI  s2, 0    ; 12:15
   0002  MOV.S  s3, s0    ; 12:5
   0003  LT.I  s4, s2, s3    ; 12:5
   0004  BRF  s4, 0015    ; 12:5
   0005  MOV.S  s4, s2    ; 12:5
+  @13:9
   0006  LOADI  s5, 2    ; 13:17
   0007  MOD.I64  s5, s4, s5    ; 13:13
   0008  LOADI  s6, 0    ; 13:22
@@ -61,19 +94,29 @@ function Count  scalar=7/7 ref=0/0 buf=0/0 params=1/0/0 returns sx1
   0012  LOADI  s5, 1    ; 12:5
   0013  ADD.I64  s2, s2, s5    ; 12:5
   0014  JMP  0003    ; 12:5
+  @20:5
   0015  RET  s1 x1    ; 20:5
+  @14:13
   0016  JMP  0012    ; 14:13
+  @17:9
   0017  ADD.I64  s4, s1, s4    ; 17:9
   0018  MOV.S  s1, s4    ; 17:9
   0019  JMP  0012    ; 12:5
 
 function Pick  scalar=5/5 ref=0/0 buf=0/0 params=4/0/0 returns sx1
   body e6a9e2a439914a07e3ccd4a2216473623c85e3551544b11d731c30786c2efb12
+  param flag: bool  s0  0000..0020
+  param a: int?  s1..s2  0000..0020
+  param b: int  s3  0000..0020
+  local value: int  s4  0017..0018
+  @24:5
   0000  BRT  s0, 0008    ; 24:9
   0001  JMP  0005    ; 24:9
+  @25:9
   0002  MOV.S  s4, s1    ; 25:16
   0003  BRT  s4, 0012    ; 25:16
   0004  JMP  0014    ; 25:16
+  @28:5
   0005  MOV.S  s4, s1    ; 28:9
   0006  BRT  s4, 0016    ; 28:9
   0007  JMP  0018    ; 28:9
@@ -86,15 +129,20 @@ function Pick  scalar=5/5 ref=0/0 buf=0/0 params=4/0/0 returns sx1
   0014  MOV.S  s4, s3    ; 25:16
   0015  RET  s4 x1    ; 25:9
   0016  MOV.S  s4, s2    ; 28:9
+  @29:9
   0017  RET  s4 x1    ; 29:9
+  @32:5
   0018  NEG.I64  s4, s3    ; 32:12
   0019  RET  s4 x1    ; 32:5
 
 function Greet  scalar=1/1 ref=0/0 buf=5/9 params=1/0/1 returns bx1
   body d59a538861d807bf33cc675c07158ada46abc88dd2914a33d42a48b87d8b774c
-  0000  LOADSTR  b1, t5    ; 36:13
+  param n: int  s0  0000..0011
+  param name: string  b0  0000..0011
+  @36:5
+  0000  LOADSTR  b1, t20    ; 36:13
   0001  MOV.B  b2, b0    ; 36:19
-  0002  LOADSTR  b3, t6    ; 36:26
+  0002  LOADSTR  b3, t21    ; 36:26
   0003  TOSTR  b4, s0, display 4    ; 36:28
   0005  MOV.B  b5, b1    ; 36:12
   0006  MOV.B  b6, b2    ; 36:12

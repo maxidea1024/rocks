@@ -143,6 +143,11 @@ private:
 
     void DeclareLanguageNames() noexcept;
     void DeclareEngine() noexcept;
+    void DeclareEngineMembers(uint32 schemaIndex, uint32 owner, uint32 firstFunction,
+                              uint32 functionCount, uint32 firstEvent, uint32 eventCount) noexcept;
+    void DeclareEngineExtensions() noexcept;
+    // 더한 멤버의 이름이 대상의 기반이나 파생 타입에 이미 있으면 S1120을 낸다(기반 해석 뒤).
+    void CheckExtensionOverlaps() noexcept;
     void ResolveEngine() noexcept;
 
     // ---- 부록 B 멤버(BindPrelude.cpp) ----
@@ -167,6 +172,8 @@ private:
     void ReportSchema(uint32 schema, SourceSpan span, StringView message) noexcept;
     // 엔진 기반 체인이 그 핵심 엔진 타입을 지나는지다.
     bool EngineChainHas(uint32 type, uint32 target) const noexcept;
+    // 엔진 기반 체인에 worldAccess 타입(SL 10.2절)이 있는지다.
+    bool EngineChainHasWorldAccess(uint32 type) const noexcept;
 
     // ---- 선언(BindDeclarations.cpp) ----
     void CollectModuleStates() noexcept;
@@ -268,6 +275,9 @@ private:
     Allocator& allocator_;
     HashMap<NameKey, uint32, NameKeyHash, NameKeyEqual> names_;
     HashMap<NameKey, uint32, FoldedKeyHash, FoldedKeyEqual> foldedNames_;
+    // `extends`로 더한 엔진 멤버의 심볼 구간이다(DeclareEngineExtensions).
+    uint32 firstExtensionMember_ = 0;
+    uint32 endExtensionMember_ = 0;
     Array<ModuleState> moduleStates_;
     // 패키지마다 최상위 선언 이름 → 심볼(같은 이름이 둘 이상이면 NoSymbol — import 제안용)이다.
     HashMap<NameKey, uint32, NameKeyHash, NameKeyEqual> packageNames_;
@@ -291,6 +301,8 @@ private:
     uint32 placeholders_[PlaceholderCount] = {NoSymbol, NoSymbol, NoSymbol, NoSymbol, NoSymbol};
     uint32 timeType_ = NoSymbol;
     uint32 firstContextSymbol_ = NoSymbol; // ContextNames 순서로 이어진다
+    // 타입 검사부터의 단계인지다(TypeChecker::Run이 세운다 — Report).
+    bool checkingTypes_ = false;
     ErrorCode error_ = ErrorCode::None;
 };
 

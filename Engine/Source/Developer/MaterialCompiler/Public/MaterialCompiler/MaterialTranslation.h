@@ -1,5 +1,6 @@
 #pragma once
 
+#include <MaterialCompiler/MaterialPreviewRoot.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
@@ -22,8 +23,7 @@ namespace rocks::material {
 struct MaterialTranslation {
     explicit MaterialTranslation(Allocator& allocator) noexcept
         : module(allocator), diagnostics(allocator), userSceneTextures(allocator),
-          customOutputs(allocator), dependencies(allocator), reachedUnknownNodes(allocator),
-          expandedSites(allocator) {
+          dependencies(allocator), reachedUnknownNodes(allocator), expandedSites(allocator) {
     }
 
     MaterialTranslation(const MaterialTranslation&) = delete;
@@ -40,9 +40,6 @@ struct MaterialTranslation {
     uint32 shadingModels = 0;
     // 표면 저장 배치다(6.11절 LS-G3 — 예산 루프 결과, traits.surface로 간다).
     MaterialSurfaceLayout surfaceLayout{};
-    // 결과가 있는 custom 출력 이름이다(6.11절 MS2d3 표 순서 — 8.3절 MaterialShaderTraits 거르기).
-    // 정적 원문이다.
-    Array<StringView> customOutputs;
     // RVT 출력 노드의 연결된 속성 비트다(UE RuntimeVirtualTextureOutputAttributeMask —
     // ERuntimeVirtualTextureAttributeType 순서 BaseColor 0·Normal 1·Roughness 2·Specular 3·Mask 4·
     // Mask4 5·WorldHeight 6·Displacement 7, 6.11절 MS2d3). 0이면 RVT 출력이 없다.
@@ -57,7 +54,7 @@ struct MaterialTranslation {
     // false). 생성 원문 IRIS_NORMAL·traits와 같은 값이다.
     bool irisNormal = false;
     // texcoord를 조작할 수 있는 노드를 번역했다(UE bPotentiallyManipulateTexCoords —
-    // TextureCoordinate 노드, Coordinates를 이은 이름 있는 텍스처 parameter 표본. 광원 함수 atlas
+    // TextureCoordinate 노드, Coordinates를 이은 이름 있는 텍스처 parameter 샘플. 광원 함수 atlas
     // 호환 판정 재료 — Renderer 32.14.7절 RS9e4).
     bool manipulatesTexCoords = false;
     // Forward+ screen-space 반사 설정을 읽었는가와 그 값이다(Renderer 34.2절 RS10d — 읽으면 생성
@@ -84,6 +81,12 @@ struct MaterialTranslation {
     uint32 samplers = 0;
     // 정점에서 픽셀로 보내는 scalar 수다. 텍스처 좌표(채널마다 둘)와 사용자 보간을 합친다.
     uint32 interpolants = 0;
+    // 미리보는 노드의 첫 출력이 색으로 바뀌기 전에 가진 채널 수(1–4)다. 색으로 바뀌는 값(속성 집합,
+    // 표면)은 3이다. 노드 미리보기 번역이 아니면 0이다.
+    uint8 previewComponents = 0;
+    // 미리보는 노드의 값을 바꾸지 않고 이을 수 있는 자리다. 조명을 받은 모습으로 보려면 이 자리로
+    // 다시 번역한다. 노드 미리보기 번역이 아니면 Color다.
+    MaterialPreviewRoot previewRoot = MaterialPreviewRoot::Color;
     bool succeeded = false;
 };
 

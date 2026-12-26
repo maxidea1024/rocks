@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <Core/Text/NamePool.h>
 #include <MaterialCompiler/MaterialLayerOverride.h>
+#include <MaterialCompiler/MaterialStaticLayerWeight.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialCompiler/MaterialTranslationInput.h>
 #include <MaterialCompiler/MaterialTranslationTarget.h>
@@ -90,6 +91,9 @@ public:
         return instance_ && variant_.overridesLayers;
     }
 
+    // 유효 칠 layer weight다(인스턴스만 — Docs/Design/Terrain 14.6.2절).
+    Span<const material::MaterialStaticLayerWeight> LayerWeights() const noexcept;
+
     const MaterialCookSources& Sources() const noexcept {
         return sources_;
     }
@@ -106,6 +110,13 @@ public:
     Input(const MaterialCookCatalog& catalog, NamePool& names,
           const material::MaterialAttributeTable* attributes,
           const material::MaterialTranslationTarget& target) const noexcept;
+
+    // 위와 같되 traits로 번역한다(노드 미리보기 — BuildMaterialNodePreview). traits는 번역이 끝날
+    // 때까지 살아 있어야 한다.
+    material::MaterialTranslationInput
+    InputWithTraits(const material::MaterialTraitsDesc& traits, const MaterialCookCatalog& catalog,
+                    NamePool& names, const material::MaterialAttributeTable* attributes,
+                    const material::MaterialTranslationTarget& target) const noexcept;
 
     // 이 입력·target의 번역 너겟 키다(ComputeMaterialTranslationKey — 같은 키면 같은 번역이다,
     // Ignis 14.9.1절 variantHash). 오류: ComputeMaterialTranslationKey와 같다, Prepare 전이면

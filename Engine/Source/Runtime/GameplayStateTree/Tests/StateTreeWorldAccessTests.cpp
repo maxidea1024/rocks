@@ -20,8 +20,7 @@ using LocationData = StateTreeGetActorLocationPropertyFunctionInstanceData;
 using DistanceNode = StateTreeCompareDistanceCondition;
 using DistanceData = StateTreeCompareDistanceConditionInstanceData;
 
-constexpr const char* NoAccessError =
-    "State Tree ({Asset}) needs object access to test objects ({Code})";
+constexpr const char* NoAccessError = "State Tree ({Asset}) needs object access ({Code})";
 constexpr const char* NoServiceError =
     "State Tree ({Asset}) needs {Service} from its object access ({Code})";
 constexpr Vec3d ActorPlace(100.0, -200.0, 300.0);

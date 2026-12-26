@@ -8,6 +8,8 @@
 #include <Plume/PlumeModuleDependencyType.h>
 #include <Plume/PlumeModuleDependencyUsage.h>
 #include <Plume/PlumeScriptVersion.h>
+#include <Plume/PlumePortSourceKind.h>
+#include <Plume/PlumeTypeRegistry.h>
 #include <TestSupport/Test.h>
 
 #include <stdio.h>
@@ -17,7 +19,8 @@
 // Size/ScaleSpriteSize·Orientation/SpriteRotationRate를 입자 갱신에 부르고 여러 프레임(BenchFrames)
 // 돌려, 프레임마다 행의 Particles.Color·SpriteSize·SpriteRotation과 Transient 배율(시험이
 // Particles. probe로 옮김)을 판독 식 차례로 계산한 값과 bit로 비교한다. 입자 생성은 행마다 다른
-// 값을 쓴다(Engine.ExecIndex Select). 커브 모드는 PU8 전 UnsupportedFeature다.
+// 값을 쓴다(Engine.ExecIndex Select). 커브 모드는 PU8e3부터 컴파일된다(값 golden은 PU8e3b
+// PlumeCurveModule_* — 포트 실행 객체가 필요해 호스트로 돈다).
 namespace rocks::plume_cook_test {
 
 namespace {
@@ -387,12 +390,12 @@ void ApRotationCheck(const ApRotationCase& test) noexcept {
     CHECK(visited == ApFrames);
 }
 
-// ---- 막힌 커브 모드 ----
+// ---- 커브 모드 ----
 
 // 모드 핀에 저장 값을 두지 않는다는 표지다.
 constexpr int32 ApModeUnset = -1;
 
-struct ApBlockedCase {
+struct ApCurveCase {
     AssetId script;
     StringView call;
     // 모드 static 핀과 저장 값이다(ApModeUnset이면 핀만 두고 저장 값이 없다 — 피호출 static
@@ -400,8 +403,8 @@ struct ApBlockedCase {
     StringView modePin;
     StringView modeType;
     int32 mode;
-    // 메시지 subject(낮춘 포트 호출의 함수 이름)다.
-    StringView function;
+    // 포트 근원의 타입(포트 class) 이름이다.
+    StringView portClass;
 };
 
 } // namespace
@@ -541,26 +544,26 @@ TEST(PlumeCook_SpriteRotationRate) {
     ApRotationCheck(negative);
 }
 
-// 커브 모드는 PU8 전 막힌다(PUO15): 메시지는 모드마다 낮춘 포트 호출 노드 하나이고(Scale Color
-// 포트 호출 하나가 두 MapSet에 이어져도 하나), subject는 포트 함수 이름, callPath 첫 원소는 갱신
-// 단계의 모듈 호출 노드다(어느 모듈이 막혔는지). Scale Sprite Size는 기본 모드가 Uniform Curve라
-// 모드 핀에 저장 값이 없는 호출도 막힌다. 생성은 색·크기를 써 둔다(갱신의 Initial 읽기 —
-// 6.12.9절).
-TEST(PlumeCook_AppearanceCurveBlocked) {
-    const ApBlockedCase cases[] = {
+// 커브 모드는 PU8e3부터 컴파일된다(09.11.12절 — 엔진 원본 portType이 등록된 포트 class다): 메시지가
+// 없고, 포트 근원은 모드마다 하나(Scale Color 포트 호출 하나가 두 MapSet에 이어져도 하나)이며 그
+// 타입은 원본 portDefaults 원소의 class다. Scale Sprite Size는 기본 모드가 Uniform Curve라 모드
+// 핀에 저장 값이 없는 호출도 커브 포트를 쓴다. 생성은 색·크기를 써 둔다(갱신의 Initial 읽기
+// — 6.12.9절).
+TEST(PlumeCook_AppearanceCurveCompiles) {
+    const ApCurveCase cases[] = {
         {PlumeEngineScriptScaleColorId, ApColorCalls[0], ApColorModePin, "int", ScaleColorCurve,
-         "SampleColorCurve"},
+         "ColorCurvePort"},
         {PlumeEngineScriptScaleSpriteSizeId, ApSizeCalls[0], ApSizeModePin,
-         PlumeScaleSpriteSizeTypeName, ApModeUnset, "SampleCurve"},
+         PlumeScaleSpriteSizeTypeName, ApModeUnset, "CurvePort"},
         {PlumeEngineScriptScaleSpriteSizeId, ApSizeCalls[0], ApSizeModePin,
-         PlumeScaleSpriteSizeTypeName, SpriteSizeUniformCurve, "SampleCurve"},
+         PlumeScaleSpriteSizeTypeName, SpriteSizeUniformCurve, "CurvePort"},
         {PlumeEngineScriptScaleSpriteSizeId, ApSizeCalls[0], ApSizeModePin,
-         PlumeScaleSpriteSizeTypeName, SpriteSizeNonUniformCurve, "SampleVector2DCurve"},
+         PlumeScaleSpriteSizeTypeName, SpriteSizeNonUniformCurve, "Vector2CurvePort"},
     };
     ModuleBench bench;
     REQUIRE(bench.ready);
     REQUIRE(bench.ImportAll());
-    for (const ApBlockedCase& test : cases) {
+    for (const ApCurveCase& test : cases) {
         BenchFunctionEmitter function(bench);
         BenchWriteRows(function, ApColorName, "color", ApColors, VmVector4);
         BenchWriteRows(function, ApSizeName, "vec2", ApSizes, VmVector2);
@@ -574,16 +577,11 @@ TEST(PlumeCook_AppearanceCurveBlocked) {
 
         function.update.Then(call);
         BenchFunctionCompile compiled(function, false);
-        CHECK(!compiled.compiled.succeeded);
-        if (compiled.compiled.messages.Size() != 1) {
-            compiled.compiled.PrintMessages();
-        }
-
-        REQUIRE(compiled.compiled.messages.Size() == 1);
-        CHECK(compiled.compiled.messages[0] == PlumeCompileMessageCode::UnsupportedFeature);
-        CHECK(compiled.compiled.subjects[0].View() == test.function);
-        CHECK(compiled.compiled.callHeads[0] == call);
-        CHECK(compiled.compiled.nodes[0] != Guid{});
+        REQUIRE(compiled.Clean());
+        const PlumeCompiledSystemData& data = compiled.compiled.data;
+        REQUIRE(data.portSources.Size() == 1);
+        CHECK(data.portSources[0].kind == PlumePortSourceKind::Object);
+        CHECK(PlumeTypeRegistry::Name(data.portSources[0].type) == test.portClass);
     }
 }
 

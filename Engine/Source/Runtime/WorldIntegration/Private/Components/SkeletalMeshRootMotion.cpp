@@ -157,7 +157,8 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
     // 애니메이션을 돌리지 않는다(외부 체계가 pose를 쓴다 — 38.9절). 단일 클립이 없어도 컴포지션을
     // 재생했으면 평가한다. 마지막 재생이 끝나면 참조 pose로 돌아간다. 즉시 이벤트 처리기가 leader
     // pose를 걸었으면 그 pose를 덮어쓰지 않는다. 일시정지면 지금 시간으로 평가한다.
-    if (evaluatesPose && CanAnimate() && (singleNodeActive_ || animationCompositions_)) {
+    if (evaluatesPose && CanAnimate() &&
+        (singleNodeActive_ || animationCompositions_ || HasPreviewPose())) {
         EvaluateAnimationPose();
     }
 
@@ -388,6 +389,10 @@ void SkeletalMeshComponent::MoveOwner(const Transform3f& motion) noexcept {
 
 void SkeletalMeshComponent::MoveOwnerRoot(SceneComponent& root,
                                           const Transform3f& motion) noexcept {
+    if (root.IsMovedByServer()) {
+        return; // 뽑은 양은 버린다. 서버의 애니메이션이 옮긴 자리가 온다
+    }
+
     if (root.Mobility() != ComponentMobility::Movable) {
         if (!rootMotionBlockedReported_) {
             rootMotionBlockedReported_ = true;

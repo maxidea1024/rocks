@@ -116,7 +116,7 @@ struct StreamedTryout {
         World& world = *editor.levels->GetWorld();
         const ObjectHandle level = editor.levels->Level();
         if (!SyncLevelsForTryout(world) ||
-            !EncodeLevelForTryout(editor.allocator, world, level, nullptr, body)) {
+            !EncodeLevelForTryout(editor.allocator, world, level, body)) {
             return false;
         }
 
@@ -322,8 +322,7 @@ TEST(TryoutStreaming_RecapturesCellsOnlyAfterReload) {
     World& world = *tryout.GameWorld();
     TryoutLevelCells cells(env.allocator);
     TryoutLevelAdoption report;
-    REQUIRE(PrepareTryoutStreamingLevel(env.allocator, world, tryout.body, nullptr, cells, report,
-                                        nullptr));
+    REQUIRE(PrepareTryoutStreamingLevel(env.allocator, world, tryout.body, cells, report, nullptr));
     auto made = editor::TryoutCellSource::Create(env.allocator, world, tryout.body, Move(cells));
     REQUIRE(made);
     StreamingCellSource& source = *made.Value();

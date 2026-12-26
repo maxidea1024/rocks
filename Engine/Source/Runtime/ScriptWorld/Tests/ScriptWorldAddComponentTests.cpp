@@ -110,6 +110,7 @@ constexpr StringView WrongProgram = R"(class Holder : Actor {
 constexpr TypeId CounterType{0, 0xF01};
 constexpr TypeId BrokenType{0, 0xF02};
 constexpr TypeId HolderType{0, 0xF03};
+constexpr Guid ValueId{0, 0xF11};
 constexpr Guid KindId{0, 0xF31};
 constexpr Guid MadeId{0, 0xF32};
 constexpr Guid SeenId{0, 0xF33};
@@ -273,6 +274,28 @@ TEST(ScriptWorldAddComponent_ScriptClassRunsNested) {
     const ObjectHandle made = fixture.RefOf(holder, MadeId);
     REQUIRE(!made.IsNull());
     CHECK(fixture.OwnerOf(made) == holder);
+    CHECK(fixture.Faults() == 0);
+}
+
+// 시작을 미룬 스크립트 component는 소유 Actor를 끝내고 프레임이 지나도 hook이 돌지 않는다. 끝내면
+// 돈다.
+TEST(ScriptWorldAddComponent_HeldStartsWait) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.Prepare());
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    auto actor = world.SpawnActorDeferred(ObjectTypeIdOf<Actor>());
+    REQUIRE(actor);
+    auto held = world.AddComponentDeferred(actor.Value(), CounterType);
+    REQUIRE(held && world.HoldComponentStart(held.Value()));
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    REQUIRE(world.Tick(Frame));
+    CHECK(fixture.IntOf(held.Value(), ValueId) == 1);
+    REQUIRE(world.FinishAddingComponent(held.Value()));
+    CHECK(fixture.IntOf(held.Value(), ValueId) == 11);
+    REQUIRE(world.Tick(Frame));
+    CHECK(fixture.IntOf(held.Value(), ValueId) == 11);
     CHECK(fixture.Faults() == 0);
 }
 

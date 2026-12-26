@@ -16,6 +16,7 @@
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainSizing.h>
@@ -550,8 +551,18 @@ TEST(Terrain_InfoFollowsLaterComponentsAndUnregistration) {
     CHECK(info->FindComponent(IntVec2{0, 0}) == later.Value());
     REQUIRE(info->ComponentBounds(minimum, maximum));
     CHECK((minimum == IntVec2{0, 0} && maximum == IntVec2{2, 0}));
+#if ROCKS_WITH_EDITOR_DATA
+    // 색인에서 빠진 component는 편집 선택에서도 빠진다.
+    TerrainSelection* selection = subsystem->FindSelection(ownerDesc.guid);
+    REQUIRE(selection != nullptr && selection == &info->Selection());
+    const ObjectHandle picked[] = {later.Value(), info->FindComponent(IntVec2{1, 0})};
+    REQUIRE(selection->SetComponents(picked));
+#endif
     REQUIRE(world.DestroyComponent(later.Value()));
     REQUIRE(world.Tick(TerrainIndexStep));
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK(selection->ComponentCount() == 1u && selection->IsComponentSelected(picked[1]));
+#endif
     CHECK(info->ComponentCount() == 2u);
     CHECK(info->FindComponent(IntVec2{0, 0}).IsNull());
     REQUIRE(info->ComponentBounds(minimum, maximum));
@@ -923,6 +934,78 @@ TEST(Terrain_InfoMergeRequests) {
     CHECK(!subsystem->HasMergeRequests(desc.guid));
     CHECK(subsystem->TakeMergeRequests(desc.guid, batch).Error() == ErrorCode::NotFound);
     CHECK(batch.IsEmpty());
+    CHECK(logs.Errors() == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// 색인의 번호 셋이다(7.8.4절): 다시 만든 색인, 칸 테이블, 편집 소스.
+TEST(Terrain_InfoRevisions) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    TerrainWorldSubsystem* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem != nullptr);
+
+    TerrainIndexActor desc;
+    desc.guid = TerrainIndexGuid(TerrainIndexFirstGuidLow);
+    const IntVec2 bases[] = {IntVec2{0, 0}, IntVec2{TerrainIndexQuads, 0}};
+    Array<ObjectHandle> components(TerrainAllocator());
+    auto owner = TerrainIndexSpawn<Terrain>(world, desc, bases, &components);
+    REQUIRE(owner);
+    REQUIRE(components.Size() == 2u);
+
+    const TerrainInfo* info = subsystem->FindInfo(desc.guid);
+    REQUIRE(info != nullptr);
+    const uint64 serial = info->Serial();
+    const uint64 componentsBefore = info->ComponentsRevision();
+    CHECK(serial != 0u);
+    CHECK(info->EditRevision(components[0]) == 0u);
+
+    // 예약한 component만 오르고, 같은 예약을 다시 해도 또 오른다.
+    REQUIRE(subsystem->RequestMerge(desc.guid, components[0], TerrainMergeKind::Heightmap));
+    const uint64 first = info->EditRevision(components[0]);
+    CHECK(first != 0u);
+    CHECK(info->EditRevision(components[1]) == 0u);
+    REQUIRE(subsystem->RequestMerge(desc.guid, components[0], TerrainMergeKind::Heightmap));
+    const uint64 second = info->EditRevision(components[0]);
+    CHECK(second > first);
+
+    // 예약을 꺼내도 번호는 그대로고, 전체 예약은 모두를 올린다.
+    TerrainMergeBatch batch;
+    REQUIRE(subsystem->TakeMergeRequests(desc.guid, batch));
+    CHECK(info->EditRevision(components[0]) == second);
+    REQUIRE(subsystem->RequestFullMerge(desc.guid, TerrainMergeKind::Weightmap));
+    CHECK(info->EditRevision(components[0]) > second);
+    CHECK(info->EditRevision(components[0]) == info->EditRevision(components[1]));
+    CHECK(info->ComponentsRevision() == componentsBefore);
+
+    // 편집 소스를 통째로 바꾸면 병합 예약 없이도 그 component가 오른다.
+    const uint64 beforeData = info->EditRevision(components[1]);
+    auto data = TerrainComponentEditData::TryCreate(TerrainIndexQuads);
+    REQUIRE(data);
+    auto replaced =
+        world.With<TerrainComponent>(components[0], [&](TerrainComponent& component) noexcept {
+            return component.SetEditData(Move(data.Value()));
+        });
+    REQUIRE(replaced);
+    CHECK(info->EditRevision(components[0]) > beforeData);
+    CHECK(info->EditRevision(components[1]) == beforeData);
+
+    REQUIRE(world.DestroyComponent(components[1]));
+    REQUIRE(world.Tick(TerrainIndexStep));
+    CHECK(info->ComponentsRevision() > componentsBefore);
+
+    // 같은 GUID로 다시 만든 색인은 다른 번호다.
+    REQUIRE(world.DestroyActor(owner.Value()));
+    REQUIRE(world.Tick(TerrainIndexStep));
+    REQUIRE(subsystem->FindInfo(desc.guid) == nullptr);
+    auto again = TerrainIndexSpawn<Terrain>(world, desc, bases);
+    REQUIRE(again);
+    info = subsystem->FindInfo(desc.guid);
+    REQUIRE(info != nullptr);
+    CHECK(info->Serial() != serial);
+    CHECK(info->EditRevision(components[0]) == 0u);
     CHECK(logs.Errors() == 0);
     REQUIRE(world.Shutdown());
 }

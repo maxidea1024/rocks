@@ -2,6 +2,7 @@
 
 #include "ScriptMath.h"
 #include "ScriptTagValues.h"
+#include "ScriptOverrideFlags.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
@@ -19,6 +20,7 @@
 #include <Platform/Memory.h>
 #include <SparksVm/Vm.h>
 #include <SparksVm/VmSession.h>
+#include <Tags/Tag.h>
 
 // Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime/README.ko.md SR-D2·SR-D4–SR-D6): handle
 // 변환·생존, 엔진 함수·필드·타입을 안정 ID로 묶고 서술자를 대조하며, 창의 값과 FieldValue를 오가며
@@ -32,8 +34,16 @@ constexpr LogCategory LogScriptHost{"ScriptHost"};
 constexpr LogCategory LogSparks{"Sparks"};
 // 스크립트 로그 한 줄의 템플릿이다(lg-D3 — 스크립트 문자열은 인자 Message로만 들어간다).
 constexpr char SparksLogTemplate[] = "{Message} ({Module}:{Line}:{Column} in {Function})";
+// fault와 실행을 끝낸 `try` 실패의 템플릿이다(48장 35.4절 lg-D6·lg-D7).
+constexpr char SparksFaultTemplate[] =
+    "Script fault {Fault} ({Module}:{Line}:{Column} in {Function}, object #{Object}). Later "
+    "faults here are counted, not logged";
+constexpr char SparksTryTemplate[] =
+    "'try' failed with Error.{Error} and ended the execution ({Module}:{Line}:{Column} in "
+    "{Function}, object #{Object}). Later failures here are counted, not logged";
 
-// 기록 위치의 모듈 원문 경로와 함수 이름이다(없으면 빈 값 — OnIgnored·OnScriptLog).
+// 기록 위치의 모듈 원문 경로와 함수 이름이다(없으면 빈 값 — OnIgnored·OnFault·OnTryFailed·
+// OnScriptLog).
 void SiteNames(const sparks::VmLinkedModule* link, uint32 functionIndex, StringView& module,
                StringView& function) noexcept {
     module = StringView();
@@ -542,6 +552,20 @@ void ScriptHost::TruncateBindings(usize count) noexcept {
     }
 }
 
+void ScriptHost::ReleaseBindings(usize begin, usize end) noexcept {
+    for (usize at = begin; at < end && at < bindings_.Size(); ++at) {
+        bindings_[at] = Binding{};
+        bindings_[at].released = true;
+    }
+
+    usize live = bindings_.Size();
+    while (live > 0 && bindings_[live - 1].released) {
+        --live;
+    }
+
+    TruncateBindings(live);
+}
+
 // name의 마지막 '.' 자리다(없으면 NotFound — 가상 호출 묶음 이름 `Owner.Method`, 33.8.14).
 usize VirtualMemberDot(StringView name) noexcept {
     for (usize at = name.ByteCount(); at > 0; --at) {
@@ -648,12 +672,12 @@ Result<usize> ScriptHost::EngineDescriptor(const FunctionSchema& schema,
     if (schema.result.value.kind == ValueKind::Opaque) {
         expected.Append("void");
     } else if (schema.result.value.kind == ValueKind::Optional) {
-        // 엔진 struct 내부는 버퍼(없으면 null)로 읽기만 한다(27장 31.1절 i-D5).
-        if (!IsOptionalInner(schema.result.element) ||
-            script_math::FindMathMirror(schema.result.element.type) != nullptr) {
+        // 엔진 struct 내부는 버퍼(없으면 null)로, 수학 값은 [있음, 성분…]으로 읽기만 한다(27장
+        // 31.1절 i-D5·31.5절).
+        if (!IsOptionalInner(schema.result.element)) {
             return refuse(ErrorCode::Unsupported,
-                          "an Optional result must hold a number, enum, string or engine "
-                          "struct");
+                          "an Optional result must hold a number, enum, string, math value or "
+                          "engine struct");
         }
 
         if (IsEngineStruct(schema.result.element) &&
@@ -818,23 +842,9 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         binding.flags = schema.flags;
         exposure = schema.flags;
         // IR-D14 재정의(ScriptRuntime 41장 33.8.7): 클래스 C의 항목은 interface 함수 ID를 싣고,
-        // ID로 찾으면 interface 함수다. 노출은 C의 같은 C++ 이름 리플렉션
-        // override(ScriptOverridable — 노출 포함)로만 더한다. 이름 조회는 대소문자를 무시하고
-        // 기반 사슬도 보므로, 이름이 정확히 같고 ScriptOverridable인 것만 받는다(같은 이름의 다른
-        // ScriptCallable 함수가 노출을 빌려주지 않는다 — 33.8.10 리뷰 S2). interface 함수 handle로
-        // 부르는 것은 그대로다(thunk가 C의 구현에 닿는다).
-        if (lease.Value().Kind() == TypeKind::Interface &&
-            lease.Value().Id() != GuidOf(request.owner)) {
-            const StringView name(schema.name.Data(), schema.name.Size());
-            auto own = types.FindFunctionByName(GuidOf(request.owner), name);
-            if (own && own.Value().Owner().Kind() != TypeKind::Interface &&
-                StringView(own.Value().Schema().name.Data(), own.Value().Schema().name.Size()) ==
-                    name &&
-                HasFunctionFlag(own.Value().Schema().flags, FunctionFlags::ScriptOverridable)) {
-                exposure |= own.Value().Schema().flags;
-            }
-        }
-
+        // ID로 찾으면 interface 함수다. 노출은 C의 리플렉션 override가 더한다. interface 함수
+        // handle로 부르는 것은 그대로다(thunk가 C의 구현에 닿는다).
+        exposure |= ScriptOverrideFlags(types, GuidOf(request.owner), function.Value());
         binding.functionOwner = Move(lease.Value());
         binding.function = &schema;
         binding.functionOps = &function.Value().Ops();
@@ -1123,7 +1133,8 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         }
 
         const StructMember* member = FindStructMember(layout.Value(), GuidOf(request.id));
-        if (member == nullptr) {
+        // Name 멤버는 칸이 있어도 Sparks에 보이지 않는다(39절).
+        if (member == nullptr || member->value.kind == ValueKind::Name) {
             return refuse(ErrorCode::Unsupported,
                           "the struct member has no script value mapping yet (EI2f)");
         }
@@ -1222,11 +1233,6 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         // 인자 형식 테이블은 함수 매개변수와 같다(13장 d1b2).
         for (const ParameterSchema& parameter : field.eventParameters) {
             const char* why = nullptr;
-            // 엔진 이벤트의 태그 인자는 소비자가 생길 때 연다(18장 22.5절 — frame 변환이 없다).
-            if (IsTagValue(parameter.value)) {
-                return refuse(ErrorCode::Unsupported, "tag event arguments are not supported yet");
-            }
-
             if (!AppendParameterLetter(parameter, false, expected, why)) {
                 return refuse(ErrorCode::Unsupported, why);
             }
@@ -1542,6 +1548,7 @@ Result<void> ScriptHost::DefineHostFunction(const ScriptHostFunctionDesc& desc) 
     entry.context = desc.context;
     entry.bind = desc.bind;
     entry.call = desc.call;
+    entry.access = desc.access;
     return hostFunctions_.TryPushBack(Move(entry));
 }
 
@@ -1853,6 +1860,43 @@ Result<void> ScriptHost::FrameArgumentsToVm(Span<const ParameterSchema> paramete
                 if (!scalars.TryPushBack(slots[at])) {
                     return Result<void>::Failure(ErrorCode::OutOfMemory);
                 }
+            }
+
+            continue;
+        }
+
+        // 태그는 struct 버퍼가 아니라 언어 값이다(18장 22.6절 — 필드 읽기와 같은 변환).
+        if (const script_tags::TagValueKind tag = script_tags::TagValueOf(parameter.value);
+            tag == script_tags::TagValueKind::Tag) {
+            uint64 slots[script_tags::TagSlots] = {};
+            TagSlotsOf(static_cast<const tags::Tag*>(static_cast<const void*>(slot))->id,
+                       StringView(parameter.name.Data(), parameter.name.Size()), slots);
+            for (const uint64 item : slots) {
+                if (!scalars.TryPushBack(item)) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+            }
+
+            continue;
+        } else if (tag == script_tags::TagValueKind::TagSet) {
+            const auto& set = *static_cast<const tags::TagSet*>(static_cast<const void*>(slot));
+            Array<Guid> ids(*allocator_);
+            if (auto reserved = ids.TryReserve(set.tags.Size()); !reserved) {
+                return reserved;
+            }
+
+            for (const tags::Tag& item : set.tags) {
+                static_cast<void>(ids.TryPushBack(item.id)); // 예약 안
+            }
+
+            auto made = TagSetOf(execution, ids.View(),
+                                 StringView(parameter.name.Data(), parameter.name.Size()));
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            if (!pushBuffer(made.Value())) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
 
             continue;
@@ -2672,7 +2716,8 @@ Result<void> ScriptHost::CheckReplayableField(uint64 binding, TypeId component) 
     }
 
     const Binding& field = bindings_[binding];
-    if (field.computed) {
+    if (field.computed &&
+        (field.setterOps == nullptr || field.setterOps->invokeUnpublished == nullptr)) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
@@ -2695,23 +2740,14 @@ bool ScriptHost::IsConstructionTarget(const PathTarget& target) noexcept {
            target.GetKind() == PathTarget::Kind::Raw;
 }
 
-Result<void> ScriptHost::ReplayFieldWrite(sparks::VmHostCall& call,
-                                          const PathTarget& target) noexcept {
+Result<void> ScriptHost::ReplayFieldWrite(sparks::VmHostCall& call, const PathTarget& target,
+                                          Object& object, const TypeLease& type) noexcept {
     if (call.Binding() >= bindings_.Size() ||
         bindings_[call.Binding()].kind != sparks::BytecodeRefKind::Field) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const Binding& binding = bindings_[call.Binding()];
-    // 계산 속성은 엔진 함수(setter)를 부른다 — 공개 전 객체에는 부르지 않는다.
-    if (binding.computed) {
-        Log::Error(LogScriptHost,
-                   "Script component argument '{Member}' is a computed property; component "
-                   "construction arguments take stored fields only",
-                   binding.name);
-        return Result<void>::Failure(ErrorCode::Unsupported);
-    }
-
     // 기록 모드 기본값은 참조를 담지 못한다(PathTarget::Raw — 32.57절 c5b3-D3).
     lastFault_ = ErrorCode::None;
     const auto reference = [](const ValueType& type) noexcept {
@@ -2738,6 +2774,10 @@ Result<void> ScriptHost::ReplayFieldWrite(sparks::VmHostCall& call,
                                         : Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    if (binding.computed) {
+        return ReplayComputedWrite(call, binding, object, type);
+    }
+
     const sparks::VmFaultKind fault = WriteField(call, binding, target);
     if (call.Error() != ErrorCode::None) {
         return Result<void>::Failure(call.Error());
@@ -2747,6 +2787,46 @@ Result<void> ScriptHost::ReplayFieldWrite(sparks::VmHostCall& call,
         // 원인은 Fault·변환 실패가 남겼다.
         return Result<void>::Failure(lastFault_ != ErrorCode::None ? lastFault_
                                                                    : ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ScriptHost::ReplayComputedWrite(sparks::VmHostCall& call, const Binding& binding,
+                                             Object& object, const TypeLease& type) noexcept {
+    if (binding.setter == nullptr) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto owner = binding.functionOwner.Clone();
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    FunctionCall invocation(
+        *allocator_, FunctionHandle(Move(owner.Value()), *binding.setter, *binding.setterOps));
+    WindowCursor cursor;
+    const sparks::VmFaultKind prepared = PrepareFromWindow(call, binding, invocation, cursor);
+    if (call.Error() != ErrorCode::None) {
+        return Result<void>::Failure(call.Error());
+    }
+
+    if (prepared != sparks::VmFaultKind::None) {
+        // 원인은 Fault·변환 실패가 남겼다.
+        return Result<void>::Failure(lastFault_ != ErrorCode::None ? lastFault_
+                                                                   : ErrorCode::InvalidArgument);
+    }
+
+    if (auto invoked = invocation.InvokeUnpublished(object, type); !invoked) {
+        return invoked;
+    }
+
+    // 값 거부는 실패다(기본값은 계약 — 저장 필드의 생성 인자와 같다).
+    const ErrorCode rejected = invocation.FunctionError();
+    if (rejected != ErrorCode::None) {
+        Log::Error(LogScriptHost, "Script component argument '{Member}' was rejected ({Error})",
+                   binding.name, ErrorCodeName(rejected));
+        return Result<void>::Failure(rejected);
     }
 
     return Result<void>::Success();
@@ -2913,6 +2993,25 @@ void ScriptHost::OnIgnored(const sparks::VmIgnoredSite& site) noexcept {
     ignoredFunction_ = StringView();
 }
 
+void ScriptHost::OnFault(const sparks::VmFault& fault, uint64 instance) noexcept {
+    StringView module;
+    StringView function;
+    SiteNames(fault.module, fault.function, module, function);
+    Log::Error(LogSparks, SparksFaultTemplate, StringView(sparks::VmFaultKindName(fault.kind)),
+               module, fault.location.line, fault.location.column, function, FromVm(instance).slot);
+}
+
+void ScriptHost::OnTryFailed(const sparks::VmFailedTrySite& site) noexcept {
+    StringView module;
+    StringView function;
+    SiteNames(site.module, site.function, module, function);
+    // 오류 코드는 case 번호 + 1이다(0은 성공이라 여기 오지 않는다).
+    const StringView error =
+        sparks::VmScriptErrorName(static_cast<sparks::VmScriptError>(site.errorCode - 1));
+    Log::Warning(LogSparks, SparksTryTemplate, error, module, site.location.line,
+                 site.location.column, function, FromVm(site.instance).slot);
+}
+
 bool ScriptHost::OnScriptLog(const sparks::VmLogSite& site, sparks::VmLogLevel level,
                              StringView message) noexcept {
     StringView module;
@@ -2941,9 +3040,9 @@ bool ScriptHost::OnScriptLog(const sparks::VmLogSite& site, sparks::VmLogLevel l
     return true;
 }
 
-sparks::VmFaultKind ScriptHost::InvokeFromWindow(sparks::VmHostCall& call, const Binding& binding,
-                                                 FunctionCall& invocation, ObjectHandle self,
-                                                 WindowCursor& cursor) noexcept {
+sparks::VmFaultKind ScriptHost::PrepareFromWindow(sparks::VmHostCall& call, const Binding& binding,
+                                                  FunctionCall& invocation,
+                                                  WindowCursor& cursor) noexcept {
     const FunctionSchema& schema = invocation.Function().Schema();
     if (auto prepared = invocation.Prepare(); !prepared) {
         return Fault(call, binding, "prepare the call", prepared.Error());
@@ -3031,6 +3130,17 @@ sparks::VmFaultKind ScriptHost::InvokeFromWindow(sparks::VmHostCall& call, const
         if (auto set = invocation.SetArgument(*registry_, access_, index, argument); !set) {
             return Fault(call, binding, "set an argument", set.Error());
         }
+    }
+
+    return sparks::VmFaultKind::None;
+}
+
+sparks::VmFaultKind ScriptHost::InvokeFromWindow(sparks::VmHostCall& call, const Binding& binding,
+                                                 FunctionCall& invocation, ObjectHandle self,
+                                                 WindowCursor& cursor) noexcept {
+    const sparks::VmFaultKind prepared = PrepareFromWindow(call, binding, invocation, cursor);
+    if (prepared != sparks::VmFaultKind::None || call.Error() != ErrorCode::None) {
+        return prepared;
     }
 
     // 기반 구현 호출(`base.F(...)`)은 대상 실제 타입의 대리 기반 호출 표로 가장 가까운 C++ 구현을
@@ -3131,6 +3241,10 @@ sparks::VmFaultKind ScriptHost::WriteFunctionResult(sparks::VmHostCall& call,
     if (schema.result.value.kind == ValueKind::Optional) {
         if (IsEngineStruct(schema.result.element)) {
             return WriteOptionalStructResult(call, binding, invocation);
+        }
+
+        if (MirrorOf(schema.result.element) != nullptr) {
+            return WriteOptionalMathResult(call, binding, invocation);
         }
 
         FieldValue result(*allocator_);

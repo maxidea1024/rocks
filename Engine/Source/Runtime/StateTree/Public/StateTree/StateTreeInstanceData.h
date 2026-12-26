@@ -32,6 +32,8 @@
 
 namespace rocks {
 
+class StateTreeDebugObserver;
+class StateTreeDebugPhaseScope;
 class StateTreeExecutionContext;
 class StateTreeTickScheduler;
 
@@ -96,6 +98,14 @@ public:
     //       if (auto added = data.AddLinkedTemplate(FindTemplate(asset)); !added) { return added; }
     //   }
     Result<void> AddLinkedTemplate(SharedPtr<const StateTreeTemplate> templ) noexcept;
+    // 넣어 둔 목록 전체를 templates로 바꾼다. 빠진 에셋의 template은 놓는다. 부를 에셋이 자주
+    // 바뀌는 쪽이 옛것을 쌓지 않으려고 쓴다. 같은 에셋이 둘이면 뒤의 것이다. 오류(앞의 목록
+    // 그대로)와 이미 도는 것의 뜻은 위와 같다.
+    //
+    // 사용 예:
+    //   if (auto set = data.SetLinkedTemplates(templates.View()); !set) { return set; }
+    Result<void>
+    SetLinkedTemplates(Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept;
 
     // LinkedAsset 상태가 부를 에셋을 상태 태그로 바꾼다(UE SetLinkedStateTreeOverrides —
     // Docs/Design/ StateTree 10.11절). 표 전체를 overrides의 사본으로 바꾸고, 목록에서 처음 맞는
@@ -153,6 +163,22 @@ public:
         tickScheduler_ = scheduler;
     }
 
+    // 실행 사건을 받을 쪽이다(Docs/Design/StateTree 14.2절 — nullptr이면 사건을 만들지 않는다). 이
+    // data보다 오래 살아야 한다. 도는 중에 걸면 다음 사건 앞에 Instance Push와 지금 활성 경로를
+    // 먼저 낸다. host가 있는 실행의 사건은 맨 위 host의 관찰자가 받으므로 여기 건 것은 쓰지
+    // 않는다. 노드 콜백이나 관찰자 안에서 부르지 않는다. Initialize·Reset 뒤에도 그대로다.
+    void SetDebugObserver(StateTreeDebugObserver* observer) noexcept;
+
+    // 뒤 사건에 실을 World 시각이다(초). 갱신을 부르기 전에 둔다. 실행 결과에는 영향이 없다.
+    void SetDebugWorldTime(double seconds) noexcept {
+        debugWorldTime_ = seconds;
+    }
+
+    // 지금 실행의 번호다(StateTreeDebugEvent::instance). 돌고 있지 않거나 Release면 0이다.
+    uint64 DebugId() const noexcept {
+        return debugId_;
+    }
+
     // 도는 모든 tree의 전역 자리 수다(실행 중이 아니면 0).
     usize GlobalSlotCount() const noexcept;
 
@@ -184,6 +210,7 @@ public:
     TypeId TypeOf(StateTreeDataHandle handle) const noexcept;
 
 private:
+    friend class StateTreeDebugPhaseScope;
     friend class StateTreeExecutionContext;
     friend class StateTreeExecutionCore;
     friend class StateTreeParallelRun;
@@ -233,6 +260,8 @@ private:
     // 없앤다. id가 없으면 아무 일도 없다.
     void RemoveTree(uint32 id) noexcept;
 
+    // 연결 template으로 넣을 수 있는지다.
+    Result<void> CanLink(const SharedPtr<const StateTreeTemplate>& templ) const noexcept;
     // 넣어 둔 asset의 template이다(없으면 nullptr — 다음 AddLinkedTemplate까지 유효하다).
     const SharedPtr<const StateTreeTemplate>* FindLinkedTemplate(ObjectHandle asset) const noexcept;
     // asset의 template이 없음을 이번 실행에서 처음 알리는지다.
@@ -292,6 +321,18 @@ private:
     // 약한 실행 문맥이 이 data를 찾는 연결점이다(template이 있는 동안 있다).
     SharedPtr<StateTreeInstanceAnchor> anchor_;
     StateTreeTickScheduler* tickScheduler_ = nullptr;
+    // 14.2절. 관찰자를 바꿀 때마다 process 안에서 새 번호를 받는다. 실행은 알린 관찰자의 번호를
+    // 적어 두고, 다르면 자신을 먼저 알린다.
+    StateTreeDebugObserver* debugObserver_ = nullptr;
+    uint64 debugObserverId_ = 0;
+    uint64 debugAnnounced_ = 0;
+    // 갱신 중인 실행의 가장 안쪽 단계 범위다.
+    StateTreeDebugPhaseScope* debugPhase_ = nullptr;
+    uint64 debugId_ = 0;
+    double debugWorldTime_ = 0.0;
+    // 시작할 때의 주인이다(14.4절).
+    ObjectHandle debugOwner_;
+    bool debugOwnerReported_ = false;
     // 지금(또는 마지막) 실행의 번호다. frame을 만들 때마다 바뀌고 Stop이 되돌리지 않는다. 0은 아직
     // 없음이다.
     uint32 executionId_ = 0;

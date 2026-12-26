@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Core/Optional.h>
 #include <Core/Text/Name.h>
+#include <GraphView/GraphNodeButton.h>
 #include <NodeGraph/GraphDocument.h>
 
 namespace rocks::editor {
@@ -15,6 +17,10 @@ enum class GraphHitKind : uint8 {
     // 노드의 고급 핀 화살표 줄이다(11.4.11절 ME0c — 클릭이 펼치기·접기, 문맥 메뉴·hover 테두리는
     // 노드와 같다).
     AdvancedArrow,
+    // 제목의 본문 접는 화살표다(11.4.17절 — 나머지는 AdvancedArrow와 같다).
+    BodyArrow,
+    // 제목의 눈 단추다(11.4.17절 GD-V144 — 나머지는 BodyArrow와 같다).
+    PreviewButton,
     // 주석 상자의 제목이나 가장자리다(11.4.12절 GD-V91 — 몸통은 적중이 없다).
     Comment
 };
@@ -43,6 +49,23 @@ struct GraphPinRef {
     bool operator==(const GraphPinRef&) const noexcept = default;
 };
 
+// 적중이 노드의 단추면 그 단추다.
+constexpr Optional<GraphNodeButton> ButtonOfHit(GraphHitKind kind) noexcept {
+    if (kind == GraphHitKind::AdvancedArrow) {
+        return GraphNodeButton::AdvancedPins;
+    }
+
+    if (kind == GraphHitKind::BodyArrow) {
+        return GraphNodeButton::Body;
+    }
+
+    if (kind == GraphHitKind::PreviewButton) {
+        return GraphNodeButton::Preview;
+    }
+
+    return {};
+}
+
 // 두 간선의 양 끝(노드·핀)이 같은지다(순번 order는 보지 않는다 — 같은 두 핀 사이 간선은 하나다).
 // 연결선 표·hover 연결선 비교에 쓴다.
 inline bool SameGraphEdgeEnds(const nodegraph::GraphEdge& left,
@@ -51,7 +74,7 @@ inline bool SameGraphEdgeEnds(const nodegraph::GraphEdge& left,
            left.toNode == right.toNode && left.toPin == right.toPin;
 }
 
-// 캔버스 적중 결과다(GraphCanvas::HitTestGraph). Node·Pin·AdvancedArrow면 node, Pin이면
+// 캔버스 적중 결과다(GraphCanvas::HitTestGraph). Node·Pin·단추면 node, Pin이면
 // pin·direction, Wire면 edge와 direction(커서에 가장 가까운 선 위 점이 더 가까운 끝 — 출력 끝이면
 // Output, 같으면 Output, NG5d2 GD-V40), Comment면 comment·zone이 뜻이 있다.
 struct GraphHit {

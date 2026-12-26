@@ -24,7 +24,7 @@ StringView SessionReloadPath(const sparks::BytecodeModule& module) noexcept {
 
 Result<void> ScriptSession::RequestReload(Span<const sparks::BytecodeModule* const> modules,
                                           sparks::VmReloadExecutions executions) noexcept {
-    bool valid = !modules.IsEmpty();
+    bool valid = true;
     for (const sparks::BytecodeModule* module : modules) {
         valid = valid && module != nullptr;
     }

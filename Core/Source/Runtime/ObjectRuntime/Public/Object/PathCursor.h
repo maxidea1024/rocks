@@ -58,7 +58,10 @@ enum class PathOperation : uint8 {
     // PropertyBag 값의 배치 조회(PathReadPropertyBagDescs — 결과는 QueryInstanced와 같은 출력
     // lease)와 서술 바꾸기(PathSetPropertyBagDescs)다(리플렉션 B9n).
     QueryPropertyBag,
-    SetPropertyBagDescs
+    SetPropertyBagDescs,
+    // 클래스 필드의 값 자리 찾기다(ObjectFieldView·ResolveObjectValueLocation —
+    // Docs/Design/StateTree 12.10절). 최상위 필드의 thunk만 받고 값은 읽지도 바꾸지도 않는다.
+    Locate
 };
 
 // 해석한 경로 단계 하나다: 필드(스키마 안 위치), 바깥 필드에서 누적한 유효 플래그, 대상
@@ -282,6 +285,18 @@ public:
     // ReadKeys의 out이다(리플렉션 B9i4 — 그 밖의 연산은 nullptr).
     Array<FieldValue>* KeysOutput() const noexcept {
         return keys_;
+    }
+
+    // Locate thunk가 멤버 형식의 값 자리 표를 알린다. ops는 정적 수명이다. 참이면 객체가 있으니
+    // SetMemberAddress까지 부른다. 거짓이면 형식만 묻는 것이라 바로 성공을 돌려준다.
+    bool DescribeMember(const RuntimeStructFieldOps& ops) noexcept {
+        memberOps_ = &ops;
+        return object_ != nullptr;
+    }
+
+    // Locate thunk가 멤버의 주소를 알린다. bit 멤버면 그것을 담은 객체의 주소다.
+    void SetMemberAddress(const void* address) noexcept {
+        memberAddress_ = address;
     }
 
     // 클래스 필드 thunk가 소유 객체 주소를 얻는다. 실제 객체 타입이
@@ -595,6 +610,9 @@ private:
     // PathRunner::Run이 최상위 값을 host load로 상자에 받아 같은 연산을 상자에 한다(getter 경유와
     // 같은 흐름).
     bool externalRead_ = false;
+    // Locate의 결과다.
+    const RuntimeStructFieldOps* memberOps_ = nullptr;
+    const void* memberAddress_ = nullptr;
 };
 
 } // namespace rocks::detail

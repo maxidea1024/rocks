@@ -47,14 +47,27 @@ struct WorkspaceFile {
     bool selected = false; // 인자로 고른 모듈(파일 인자 그 자신, 폴더 인자 아래 — dump·fmt의 대상)
 };
 
+// AddTo가 compilation에 넣은 입력 하나다(넣은 순서 — WorkspaceFileKind 순).
+struct WorkspaceInput {
+    WorkspaceFileKind kind = WorkspaceFileKind::Schema;
+    uint32 package = 0;       // Manifest·Ids·Module의 compilation 패키지 번호
+    uint32 module = NoModule; // Module의 번호
+    SourceId source;
+};
+
+// 파일의 byte를 text에 읽는다(MaxWorkspaceFileBytes까지). 읽지 못하면 false이고 reason이 까닭(정적
+// 글자)이다. 실패: 할당 실패.
+Result<bool> ReadWorkspaceText(platform::FileSystem& files, StringView full, Array<char>& text,
+                               StringView& reason) noexcept;
+
 class Workspace final {
 public:
     explicit Workspace(Allocator& allocator) noexcept;
 
     // paths(폴더 또는 `.spark` 파일 — 그 자신이나 조상 폴더에 `SparksPackage.json5`가 있으면 그
-    // 패키지 뿌리를, 없으면 그 폴더 아래 패키지들을)와 schemaFolders의 `*.sparkbind.json`을 읽는다.
-    // 배치·입출력 문제는 problem에 한 문장을 쓰고 false(read는 입출력 문제면 true), 할당 실패는
-    // Result 실패다.
+    // 패키지 뿌리를, 없으면 그 폴더 아래 패키지들을)와 schemaFolders의
+    // `*.sparkbind.json`·`*.sparkbind.json5`를 읽는다. 배치·입출력 문제는 problem에 한 문장을 쓰고
+    // false(read는 입출력 문제면 true), 할당 실패는 Result 실패다.
     Result<bool> Load(platform::FileSystem& files, Span<const StringView> paths,
                       Span<const StringView> schemaFolders, StringBuilderBase& problem,
                       bool& ioFailure) noexcept;
@@ -63,6 +76,7 @@ public:
     // packages는 작업 공간 패키지마다 compilation 패키지 번호다. ids가 비어 있지 않으면 작업 공간
     // 패키지마다 ID manifest 원문을 바꿔 넣는다(IdsOverride::text가 빈 패키지는 그대로 — 파일이
     // 없던 패키지는 IdsOverride::path를 진단 경로로 새로 더한다 — `sparks ids`의 쓰기 전 확인).
+    // inputs가 있으면 넣은 원문을 차례로 적는다(선언 묶음 — SparksRelease 8.1절).
     struct IdsOverride {
         StringView text;
         StringView path;
@@ -70,7 +84,8 @@ public:
 
     Result<void> AddTo(SourceSet& sources, Compilation& compilation, DiagnosticList& diagnostics,
                        Array<uint32>& modules, Array<uint32>& packages,
-                       Span<const IdsOverride> ids = Span<const IdsOverride>()) noexcept;
+                       Span<const IdsOverride> ids = Span<const IdsOverride>(),
+                       Array<WorkspaceInput>* inputs = nullptr) noexcept;
 
     Span<const WorkspaceFile> Files() const noexcept {
         return files_.View();

@@ -21,6 +21,10 @@ bool IrBuilder::Build() noexcept {
         return BuildStructDefault();
     }
 
+    if (entry.kind == SyntaxKind::ExpressionStatement) {
+        return BuildProbe();
+    }
+
     const bool handler = entry.kind == SyntaxKind::Handler;
     const uint32 block = tree_->Child(function_.node, handler ? 4 : 5);
     if (function_.symbol != NoSymbol) {
@@ -34,6 +38,7 @@ bool IrBuilder::Build() noexcept {
                               c_.symbols_[owner].kind == SymbolKind::Struct)) {
         this_ = NewValue(checker_.TypeOfSymbol(owner), "this");
         function_.self = this_;
+        BindLocal(NoSymbol, this_);
     }
 
     const uint32 parameters = tree_->Child(function_.node, 3);
@@ -61,10 +66,11 @@ bool IrBuilder::Build() noexcept {
     }
 
     StartBlock(NewBlock());
+    body_ = block;
     LowerStatement(block);
     if (!Terminated()) {
         // 끝에 도달하는 경로: void(또는 Result<void>)는 반환, 그 밖은 도달하지 않는다(S0409가
-        // 막았다). 위치는 본문의 닫는 `}`다.
+        // 막았다). 위치는 본문의 닫는 `}`다(문장의 시작은 LowerBlock이 두었다).
         LowerReturn(NoNode, NoNode);
         if (!function_.instructions.IsEmpty() && block != NoNode) {
             const SourceSpan body = tree_->Node(block).span;
@@ -80,6 +86,7 @@ bool IrBuilder::Build() noexcept {
         }
     }
 
+    EndLocals(0);
     return !Failed();
 }
 
@@ -89,6 +96,7 @@ bool IrBuilder::BuildInitializer() noexcept {
     const uint32 owner = function_.owner;
     this_ = NewValue(checker_.TypeOfSymbol(owner), "this");
     function_.self = this_;
+    BindLocal(NoSymbol, this_);
     StartBlock(NewBlock());
     const uint32 members = tree_->Child(function_.node, 4);
     for (const uint32 member :
@@ -102,12 +110,18 @@ bool IrBuilder::BuildInitializer() noexcept {
             continue;
         }
 
+        // 초기값이 있는 필드는 문장처럼 멈출 수 있다(SparksDebugger 3절). 자리는 이름이다 — 선언의
+        // 시작은 문서 주석이나 attribute의 줄일 수 있다.
+        statement_ = tree_->Child(member, 4) == NoNode
+                         ? NoIrStatement
+                         : tree_->Node(tree_->Child(member, 2)).span.begin;
         const uint32 value = LowerFieldDefault(field, member);
         if (value != NoIrRegister) {
             Add(IrOp::SetField, this_, value, NoIrRegister, field, member);
         }
     }
 
+    statement_ = NoIrStatement;
     LowerReturn(NoNode, NoNode);
     // 반환의 위치는 class 본문의 닫는 `}`다.
     const SourceSpan body = tree_->Node(function_.node).span;
@@ -121,6 +135,7 @@ bool IrBuilder::BuildInitializer() noexcept {
         instruction.span = closing;
     }
 
+    EndLocals(0);
     return !Failed();
 }
 
@@ -134,6 +149,69 @@ bool IrBuilder::BuildStructDefault() noexcept {
     StartBlock(NewBlock());
     const uint32 value = LowerConstruct(function_.node, owner, Span<const uint32>(), type);
     Add(IrOp::Return, NoIrRegister, value, NoIrRegister, 0, function_.node);
+    return !Failed();
+}
+
+bool IrBuilder::BuildProbe() noexcept {
+    const uint32 valueNode = tree_->Child(function_.node, 0);
+    const uint32 owner = function_.owner;
+    if (owner != NoSymbol) {
+        this_ = NewValue(checker_.TypeOfSymbol(owner), "this");
+        function_.self = this_;
+        BindLocal(NoSymbol, this_);
+    }
+
+    // 식이 읽는 지역 이름이 매개변수다. 호출하는 쪽은 이름과 타입으로 멈춘 frame의 값을 찾는다.
+    Array<uint32> pending(checker_.allocator_);
+    if (auto pushed = pending.TryPushBack(valueNode); !pushed) {
+        Fail(pushed.Error());
+    }
+
+    while (!pending.IsEmpty() && !Failed()) {
+        const uint32 node = pending.TryPopBack().Value(); // 비어 있지 않다
+        const uint32 symbol = tree_->Node(node).kind == SyntaxKind::Identifier
+                                  ? c_.NodeSymbol(module_, node)
+                                  : NoSymbol;
+        const SymbolKind kind =
+            symbol == NoSymbol ? SymbolKind::BuiltinType : c_.symbols_[symbol].kind;
+        if ((kind == SymbolKind::Local || kind == SymbolKind::Parameter) &&
+            LocalRegister(symbol) == NoIrRegister) {
+            const uint32 first = NewValue(c_.symbols_[symbol].type, c_.symbols_[symbol].name);
+            if (auto pushed = function_.parameters.TryPushBack(first); !pushed) {
+                Fail(pushed.Error());
+            }
+
+            BindLocal(symbol, first);
+        }
+
+        for (const uint32 child : tree_->Children(node)) {
+            if (child == NoNode) {
+                continue;
+            }
+
+            if (auto pushed = pending.TryPushBack(child); !pushed) {
+                Fail(pushed.Error());
+            }
+        }
+    }
+
+    if (Failed()) {
+        return false;
+    }
+
+    const uint32 type = c_.probeKind_ == ProbeKind::Condition ? checker_.boolType_
+                        : c_.probeKind_ == ProbeKind::Text    ? checker_.stringType_
+                                                           : c_.ExpressionType(module_, valueNode);
+    returnType_ = type;
+    function_.returnType = type;
+    StartBlock(NewBlock());
+    // 결과를 이름 있는 자리에 둔다. 지역 변수 표가 그 타입을 알린다.
+    const uint32 value = Coerce(Lower(valueNode, type), type, valueNode);
+    const uint32 result = NewValue(type, "$result");
+    MoveValue(result, value, function_.node);
+    BindLocal(NoSymbol, result);
+    Add(IrOp::Return, NoIrRegister, result, NoIrRegister, 0, function_.node);
+    EndLocals(0);
     return !Failed();
 }
 
@@ -621,6 +699,14 @@ uint32 IrBuilder::LowerBinary(uint32 node, uint32 expected) noexcept {
     return value;
 }
 
+bool IrBuilder::IsNullLiteral(uint32 node) const noexcept {
+    while (node != NoNode && tree_->Node(node).kind == SyntaxKind::Parenthesized) {
+        node = tree_->Child(node, 0);
+    }
+
+    return node != NoNode && tree_->Node(node).kind == SyntaxKind::NullLiteral;
+}
+
 uint32 IrBuilder::LowerBinaryStep(uint32 node, uint32 left, uint32 expected) noexcept {
     // left가 NoIrRegister면 왼쪽 피연산자를 여기서 내린다(척추의 가장 안쪽).
     const StringView op = checker_.TokenText(module_, node);
@@ -645,6 +731,23 @@ uint32 IrBuilder::LowerBinaryStep(uint32 node, uint32 left, uint32 expected) noe
     }
 
     uint32 right = Lower(rightNode, rightType);
+    // struct·컨테이너는 값끼리 비교하지 않는다(SparksVm 2.2절). null과의 비교는 있음만 본다.
+    if ((op == "==" || op == "!=") && (IsNullLiteral(leftNode) || IsNullLiteral(rightNode))) {
+        const uint32 value = IsNullLiteral(leftNode) ? right : left;
+        if (value != NoIrRegister && function_.registers[value].bank == IrBank::Buf &&
+            checker_.NonOptional(function_.registers[value].type) != checker_.stringType_) {
+            const uint32 some = NewValue(checker_.boolType_);
+            Add(IrOp::IsSome, some, value, NoIrRegister, 0, node);
+            if (op == "!=" || some == NoIrRegister) {
+                return some;
+            }
+
+            const uint32 none = NewValue(checker_.boolType_);
+            Add(IrOp::Unary, none, some, NoIrRegister, 0, node, static_cast<uint8>(IrArith::Not));
+            return none;
+        }
+    }
+
     // `T? == T`: optional이 아닌 쪽을 `T?`로 올려 묶음 크기를 맞춘다(Scalar `T?`는 slot이 하나 더
     // 많다).
     if (comparison && left != NoIrRegister && right != NoIrRegister &&

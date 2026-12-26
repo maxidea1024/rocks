@@ -21,6 +21,7 @@ namespace rocks {
 
 class ModuleLoader;
 class ProjectLayout;
+class ProjectPluginSet;
 class TextLiteral;
 class TextService;
 
@@ -45,6 +46,7 @@ class EditorNotifications;
 class ShellAssetSource;
 class ShellExtensions;
 class ShellLevels;
+class ShellSparksDebug;
 class ShellSparksSave;
 
 // 셸 Tryout 재료다(Docs/Design/RocksStrata 35.13절 — ST10b3, UE PlayLevel.cpp
@@ -63,7 +65,7 @@ class ShellSparksSave;
 //
 // 사용(셸 RunWindows):
 //   ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings, layout,
-//                      &assetSource, {args.bootTryoutSettings, args.bootTryoutState},
+//                      plugins, &assetSource, {args.bootTryoutSettings, args.bootTryoutState},
 //                      extensions);
 //   extensions.AttachTryout(&tryout);
 //   (void)tryout.Initialize(shellCommands.PlayWorld(), commands.Bindings());
@@ -78,7 +80,8 @@ class ShellTryout final : public EditorLevelSessionListener,
                           public ShellTryoutHost {
 public:
     // settings는 게임 시작 설명을 읽는 셸 설정 문맥이고(없으면 null — 기본 클래스·설정 없는 맵),
-    // layout은 액션 이름 폴더의 엔진·프로젝트 뿌리다(35장 35.15절 ST10f — BuildGameStartConfig).
+    // layout과 plugins(켜진 플러그인)는 액션 이름 폴더의 뿌리다(35장 35.15절 ST10f —
+    // BuildGameStartConfig).
     // preview는 게임 미리보기 번역 서비스다(없으면 null — Tryout 게임 글은 에디터 UI 언어). 있으면
     // 시작 때 settings의 RegionAndLanguageSettings 미리보기 게임 언어로 언어를 고르고(settings가
     // 없거나 그 절이 등록되지 않았으면 원문 언어 — RunShell은 preview가 있으면 settings도 준다)
@@ -89,9 +92,10 @@ public:
     // 35장 32.93절 f-D1 — 비면 스크립트 없음). 모두 이 객체보다 오래 산다.
     ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
                 EditorNotifications& notifications, const config::ConfigContext* settings,
-                const ProjectLayout& layout, const ShellAssetSource* assetSource,
-                ShellTryoutSettingsBoot settingsBoot, ShellExtensions& extensions,
-                ShellTryoutScripts scripts = {}, TextService* preview = nullptr) noexcept;
+                const ProjectLayout& layout, const ProjectPluginSet& plugins,
+                const ShellAssetSource* assetSource, ShellTryoutSettingsBoot settingsBoot,
+                ShellExtensions& extensions, ShellTryoutScripts scripts = {},
+                TextService* preview = nullptr) noexcept;
     ~ShellTryout() noexcept;
 
     ShellTryout(const ShellTryout&) = delete;
@@ -100,6 +104,18 @@ public:
     // Sparks 저장 compile을 단다(없으면 null — Play가 원천을 훑는다). 이 객체보다 오래 살거나 먼저
     // null로 뗀다(ScriptRuntime 35장 32.97절 b-D8·b-D9, 32.98절 — compile 결과 반영·Play 대기).
     void SetSparksSave(ShellSparksSave* save) noexcept;
+
+    // Sparks 디버거 채널을 단다(없으면 null). 스크립트가 멈춰 있는 동안 Resume·Stop이 멈춘 실행에
+    // 닿고, 채널 알림의 Stop이 이 Stop이다(Docs/Design/SparksDebugger.ko.md 7절 DB-D18). 이
+    // 객체보다 오래 산다.
+    void SetSparksDebug(ShellSparksDebug* debug) noexcept;
+    // 단 채널이다(없으면 null — self-test).
+    ShellSparksDebug* SparksDebug() const noexcept {
+        return sparksDebug_;
+    }
+
+    // 세션의 스크립트가 디버거에 멈춰 있는지다. 이 사이 셸 프레임은 돌지 않고 Resume·Stop만 눌린다.
+    bool IsScriptStopped() const noexcept;
 
     // 재시작이다(ScriptRuntime 35장 32.98절 c-D4 — Sparks 재시작 알림의 단추): 세션이 있으면
     // Stop하고 세션을 놓은 다음 Tick에 Play를 요청한다. 없으면 바로 Play다. 열린 재시작 알림은
@@ -126,9 +142,9 @@ public:
     // 세션이 Running일 때 참이다.
     bool CanStop() const noexcept;
     // Stop 명령이 켜지는지다: 세션이 Running이거나 Play가 저장 compile을 기다린다(32.101절 S1 —
-    // 기다림도 Stop으로 끝낸다).
+    // 기다림도 Stop으로 끝낸다). 스크립트가 멈춰 있으면 시작하는 중에도 켜진다(첫 Awake의 정지).
     bool CanStopOrCancelWait() const noexcept {
-        return CanStop() || playRequests_.IsWaiting();
+        return CanStop() || playRequests_.IsWaiting() || IsScriptStopped();
     }
     // 세션이 Running이고 pause인지다.
     bool IsPaused() const noexcept;
@@ -226,6 +242,7 @@ private:
     TextService* preview_ = nullptr;
     const config::ConfigContext* settings_ = nullptr;
     const ProjectLayout& layout_;
+    const ProjectPluginSet& plugins_;
     const ShellAssetSource* assetSource_ = nullptr;
     SharedPtr<ui::CommandList> commands_;
     WeakPtr<ui::Application*> app_;
@@ -236,6 +253,8 @@ private:
     ShellTryoutScripts scripts_;
     // Sparks 저장 compile이다(없으면 null — b-D8).
     ShellSparksSave* sparksSave_ = nullptr;
+    // Sparks 디버거 채널이다(없으면 null).
+    ShellSparksDebug* sparksDebug_ = nullptr;
     // 저장 compile 반영·표시다(32.98절 — 세션 ScriptSession의 관찰자가 가리키므로 session_보다
     // 먼저 선언해 나중에 부순다).
     ShellSparksReload sparksReload_;

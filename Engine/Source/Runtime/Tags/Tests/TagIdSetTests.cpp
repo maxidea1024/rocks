@@ -153,6 +153,39 @@ TEST(Tags_SetAnyAll) {
     CHECK(!empty.HasAll(state));
 }
 
+TEST(Tags_SetCopyReplacesTheOldTags) {
+    SystemAllocator system;
+    SetFixture fixture(system);
+    TagIdSet source(fixture.dictionary, system);
+    REQUIRE(source.TryAdd(fixture.abc));
+    REQUIRE(source.TryAdd(fixture.ae));
+
+    test::NFailAllocator failing(system);
+    TagIdSet copy(fixture.dictionary, failing);
+    REQUIRE(copy.TryAdd(fixture.f));
+    bool copied = false;
+    for (uint64 attempt = 1; !copied; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        copied = copy.TryCopyFrom(source).IsOk();
+        failing.DisableFailure();
+        // 실패하면 앞의 집합이 그대로다.
+        CHECK(copy.Has(fixture.f) != copied);
+        CHECK(copy.Has(fixture.ae) == copied);
+        CHECK(copied == (attempt > 2));
+    }
+
+    CHECK(SameTags(copy.TagsWithParents(), source.TagsWithParents()));
+    // 베낀 뒤에는 서로 남남이다.
+    CHECK(source.Remove(fixture.abc));
+    CHECK(copy.Has(fixture.abc));
+    CHECK(copy.Has(fixture.ab));
+
+    const TagIdSet empty(fixture.dictionary, system);
+    REQUIRE(copy.TryCopyFrom(empty));
+    CHECK(copy.IsEmpty());
+    CHECK(copy.TagsWithParents().IsEmpty());
+}
+
 TEST(Tags_SetAllocationFailureLeavesSetUnchanged) {
     SystemAllocator system;
     SetFixture fixture(system);

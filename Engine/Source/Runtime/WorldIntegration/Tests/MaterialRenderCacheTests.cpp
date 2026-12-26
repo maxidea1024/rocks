@@ -916,6 +916,7 @@ TEST(WorldIntegration_MaterialRenderCacheRefresh) {
     CHECK(cache.HasReadyNext() && rig.InfoOf(RootMaterial).desc == old.desc);
     CHECK(rig.PublishAll(MaterialNextVerdict::Wait) == 0 && rig.changed.IsEmpty());
     CHECK(cache.HasReadyNext() && rig.InfoOf(RootMaterial).desc == old.desc);
+    CHECK(old.version != 0 && rig.InfoOf(RootMaterial).version == old.version);
 
     CHECK(rig.PublishAll() == 1);
     REQUIRE(rig.changed.Size() == 1);
@@ -923,9 +924,8 @@ TEST(WorldIntegration_MaterialRenderCacheRefresh) {
     const MaterialRenderInfo fresh = rig.InfoOf(RootMaterial);
     REQUIRE(fresh.state == MaterialRenderState::Ready && fresh.desc != nullptr);
     REQUIRE(fresh.subsurfaceProfileAssets.Size() == 2 && old.subsurfaceProfileAssets.Size() == 2);
-    // 이름으로 넣은 동적 머티리얼 값은 이 pool에서 자리를 찾는다(판마다 있어야 한다).
-    CHECK(old.names != nullptr && fresh.names == old.names);
     CHECK(fresh.desc != old.desc && fresh.subsurfaceProfileAssets[0] == FixedId(ProfileB));
+    CHECK(fresh.version != 0 && fresh.version != old.version);
     CHECK(fresh.subsurfaceProfileSettings[0].meanFreePathDistance == DistanceB);
     CHECK(!old.refreshFailed && !fresh.refreshFailed);
     CHECK(old.subsurfaceProfileAssets[0] == FixedId(ProfileA) &&
@@ -973,7 +973,7 @@ TEST(WorldIntegration_MaterialRenderCacheRefreshFailure) {
 
         CHECK(cache.NextCount() == 0 && cache.RetiredCount() == 0);
         CHECK(rig.InfoOf(RootMaterial).desc == old.desc);
-        CHECK(rig.InfoOf(RootMaterial).refreshFailed);
+        CHECK(rig.InfoOf(RootMaterial).refreshFailed && !rig.InfoOf(RootMaterial).isRefreshing);
         REQUIRE(rig.RunFrame());
         CHECK(cache.NextCount() == 0);
 
@@ -982,8 +982,9 @@ TEST(WorldIntegration_MaterialRenderCacheRefreshFailure) {
         REQUIRE(rig.RunFrame());
         REQUIRE(rig.RunFrame());
         CHECK(cache.HasReadyNext() && rig.InfoOf(RootMaterial).refreshFailed);
+        CHECK(rig.InfoOf(RootMaterial).isRefreshing);
         CHECK(rig.PublishAll() == 1);
-        CHECK(!rig.InfoOf(RootMaterial).refreshFailed);
+        CHECK(!rig.InfoOf(RootMaterial).refreshFailed && !rig.InfoOf(RootMaterial).isRefreshing);
         CHECK(rig.InfoOf(RootMaterial).subsurfaceProfileAssets[1] == FixedId(ProfileA));
         rig.ReleaseRetired();
     }

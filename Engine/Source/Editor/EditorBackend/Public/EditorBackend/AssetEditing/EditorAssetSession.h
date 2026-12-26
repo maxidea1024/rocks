@@ -7,6 +7,8 @@
 #include <AssetDatabase/ProjectLayout.h>
 #include <Base/NumericLimits.h>
 #include <Core/Build/EngineVersion.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
 #include <EditorBackend/AssetEditing/AssetOperationGroup.h>
@@ -58,7 +60,8 @@ inline constexpr uint32 MaxTrashRunAttempts = 4;
 
 // AdvancedCopy 항목 하나다(Docs/Design/AssetSystem 7.1절 26 A2k). source는 원본 논리 경로(열린
 // 패키지·저장하지 않은 새 패키지·색인 항목 — 별칭은 따르지 않는다), target은 사본의 정확한 새
-// 논리 경로(`/Game` 아래, 비어 있어야 한다)다. 문자열은 부르는 동안만 읽는다.
+// 논리 경로(프로젝트 소유 마운트 아래 — 4.8절 4, 비어 있어야 한다)다. 문자열은 부르는 동안만
+// 읽는다.
 struct AssetCopyRequest {
     StringView source{};
     StringView target{};
@@ -77,8 +80,10 @@ struct EditorAssetSessionConfig {
     const AssetTypeHookTable* hooks = nullptr;
     // 파일 시스템은 언제나 실제 파일 시스템이다(휴지통 실행 잠금이 OS 파일 잠금이라 같은 디스크를
     // 봐야 한다 — 시험은 디스크 임시 프로젝트를 쓴다).
-    // 마운트별 변경 원천이다(null이면 세션이 PlatformAssetChangeSource를 쓴다 — 시험은 가짜).
-    AssetChangeSource* sources[AssetMountCount] = {};
+    // 마운트별 변경 원천이다(자리는 AssetMountIndex — 플러그인은 이름 키 순서로 2부터). 짧거나 그
+    // 자리가 null이면 세션이 PlatformAssetChangeSource를 만들어 쓴다(시험은 가짜). 배열은 Open
+    // 동안만 읽고 원천은 세션보다 오래 산다.
+    Span<AssetChangeSource* const> sources{};
     // 별칭·감시 시계다(null이면 시스템 시계).
     AssetClock* clock = nullptr;
     // 색인 검색의 파일 읽기를 나눌 scheduler다(null이면 직렬).
@@ -95,9 +100,10 @@ struct EditorAssetSessionConfig {
     // 새 레벨(CreateLevel — NewLevelAsset)에 둘 WorldSettings 클래스다(Docs/Design/WorldSettings
     // 4.1절 — 프로젝트 설정 클래스, types에 등록된 것). 비면 WorldSettings다.
     TypeId worldSettingsType{};
-    // 참이면 패키지 집합이 `/Engine` 패키지를 쓰기 보호로 열고 `/Engine`에 새 패키지를 만들지
-    // 않는다(EditorPackageSetConfig::protectEngineContent — Docs/Design/MaterialEditor 5.7절 ME1b4
-    // 세부 1). 편집기 창(ShellAssets)이 켠다. 엔진 콘텐츠를 쓰는 도구·시험은 끈 채로 둔다.
+    // 참이면 패키지 집합이 엔진 소유 마운트(`/Engine`과 엔진 플러그인)의 패키지를 쓰기 보호로 열고
+    // 거기에 새 패키지를 만들지 않는다(EditorPackageSetConfig::protectEngineContent —
+    // Docs/Design/MaterialEditor 5.7절 ME1b4 세부 1). 편집기 창(ShellAssets)이 켠다. 엔진 콘텐츠를
+    // 쓰는 도구·시험은 끈 채로 둔다.
     bool protectEngineContent = false;
 };
 
@@ -109,14 +115,15 @@ public:
     EditorAssetSession(const EditorAssetSession&) = delete;
     EditorAssetSession& operator=(const EditorAssetSession&) = delete;
 
-    // 배치 → 서비스(색인 캐시 사용, 설정의 임포터 표 — 23장 STD51) → Initialize → 실행별 휴지통(옛
-    // 실행 폴더 정리 — 잠금 파일이 있고 그 잠금을 잡을 수 있는 것만) → 색인 캐시 쓰기(쓰기 잠금을
-    // 기다리지 않고 잡을 수 있을 때만 — 감시 시작이 바뀌지 않은 파일을 다시 읽지 않게) → 마운트마다
-    // 감시 Start 순서로 연다. 감시 시작 실패는 Warning이고 그 마운트는 자동 갱신 없이
-    // 남는다(IsWatching이 거짓). `/Engine` 휴지통 준비 실패도 Warning이고 그 마운트 삭제는
-    // 거부된다(HasTrash가 거짓 — 읽기 전용 엔진 설치). 오류: 이미 열림·types·names·hooks 중
-    // 하나라도 없음 InvalidArgument, 엔진 폴더 찾기·배치·서비스 Initialize·`/Game`(엔진 전용이면
-    // `/Engine`) 휴지통 준비의 오류(Error 로그 — 실패하면 열지 않은 상태로 남는다).
+    // 배치 → 켜진 플러그인의 콘텐츠 마운트(AssetSystem 4.8절 1) → 서비스(색인 캐시 사용, 설정의
+    // 임포터 표 — 23장 STD51) → Initialize → 실행별 휴지통(옛 실행 폴더 정리 — 잠금 파일이 있고 그
+    // 잠금을 잡을 수 있는 것만) → 색인 캐시 쓰기(쓰기 잠금을 기다리지 않고 잡을 수 있을 때만 — 감시
+    // 시작이 바뀌지 않은 파일을 다시 읽지 않게) → 마운트마다 감시 Start 순서로 연다. 감시 시작
+    // 실패는 Warning이고 그 마운트는 자동 갱신 없이 남는다(IsWatching이 거짓). 엔진 휴지통 준비
+    // 실패도 Warning이고 엔진 소유 마운트의 삭제는 거부된다(HasTrash가 거짓 — 읽기 전용 엔진 설치).
+    // 오류: 이미 열림·types·names·hooks 중 하나라도 없음 InvalidArgument, 엔진 폴더
+    // 찾기·배치·플러그인 해석(MountProjectPlugins)·서비스 Initialize·프로젝트(엔진 전용이면 엔진)
+    // 휴지통 준비의 오류(Error 로그 — 실패하면 열지 않은 상태로 남는다).
     Result<void> Open(const EditorAssetSessionConfig& config) noexcept;
 
     bool IsOpen() const noexcept {
@@ -151,9 +158,11 @@ public:
         return service_->Packages();
     }
 
-    // mount의 이 실행 휴지통 폴더(절대 경로)다(마운트가 없거나 열리지 않았으면 빈 view).
+    // mount의 이 실행 휴지통 폴더(절대 경로)다(마운트가 없거나 열리지 않았으면 빈 view). 소유자가
+    // 같은 마운트는 폴더 하나를 같이 쓴다(파일 이름이 에셋 id라 겹치지 않는다).
     StringView TrashDirectory(AssetMount mount) const noexcept {
-        return trash_[static_cast<usize>(mount)].directory.View();
+        return layout_.HasMount(mount) ? TrashOf(layout_.MountOwner(mount)).directory.View()
+                                       : StringView();
     }
 
     // mount에 이 실행 휴지통이 있는지다(없으면 그 마운트 삭제는 NotReady로 거부된다).
@@ -185,9 +194,21 @@ public:
     // newName이 비었거나 '/'를 담음·새 경로 규칙 위반 InvalidPath / InvalidArgument, Move의 오류.
     Result<void> Rename(StringView path, StringView newName, AssetOperationReport& report) noexcept;
     // Move: source를 target으로 옮긴다(AssetService::Move — 옛 경로 별칭, 열린 패키지는 열린 채 새
-    // 경로). 오류: 마운트를 넘음 InvalidArgument(진단 None), 경로 규칙 InvalidPath, BeginWrite·
-    // 서비스의 오류.
-    Result<void> Move(StringView source, StringView target, AssetOperationReport& report) noexcept;
+    // 경로). 프로젝트 소유 마운트끼리는 마운트를 넘을 수 있다(AssetSystem 4.8절 7). 오류: 엔진 소유
+    // 마운트가 끼는데 마운트를 넘음 InvalidArgument(진단 None), 옮긴 뒤의 참조 방향이 금지됨
+    // CrossMountReference / InvalidArgument(report.moveConflicts에 어긴 참조 모두), 경로 규칙
+    // InvalidPath, BeginWrite·서비스의 오류.
+    //
+    // peers는 같은 동작에서 함께 옮기는 에셋이다(여러 개 옮기기 — AssetSystem 4.8절 7,
+    // CollectMovePeers로 만든다). 참조 방향을 볼 때 도착한 것으로 본다. 묶음 안에서 부르고, 하나가
+    // 실패하면 RevertGroupStep으로 앞의 이동을 되돌린다.
+    Result<void> Move(StringView source, StringView target, AssetOperationReport& report,
+                      Span<const AssetMovePeer> peers = {}) noexcept;
+    // path(패키지 또는 논리 디렉터리)를 arrival 마운트로 옮길 때의 peers를 out에 붙인다(디스크에
+    // 있는 패키지만 — 저장하지 않은 새 패키지의 참조는 첫 저장이 본다). 마운트를 넘지 않으면
+    // 아무것도 붙이지 않는다. 오류: 열리지 않음·경로 규칙 위반 InvalidArgument, 할당 실패.
+    Result<void> CollectMovePeers(StringView path, AssetMount arrival,
+                                  Array<AssetMovePeer>& out) noexcept;
     // Delete: path의 패키지를 이 실행 휴지통으로 옮긴다(AssetService::DeleteToTrash). 열려 있으면
     // 먼저 닫는다 — closer가 있으면 그것으로(discard = DiscardsChanges(mode)), 없으면 dirty일 때
     // DiscardChanges 계열만 진행하고 집합 Close로 닫는다. 저장하지 않은 새 패키지와 색인 항목이
@@ -492,7 +513,17 @@ private:
     friend class AssetWriteScope;
     friend class AssetOperationGroup;
 
-    // 마운트 하나의 실행 휴지통이다.
+    // 마운트 하나의 감시다(원천 주소가 바뀌지 않게 하나씩 할당한다).
+    struct ContentWatch {
+        // 설정이 원천을 주지 않은 마운트가 쓴다.
+        PlatformAssetChangeSource platformSource;
+        AssetChangeSource* source = nullptr;
+        UniquePtr<AssetIndexWatch> watch;
+        // 마지막 Pump 오류다(같은 오류를 되풀이해 알리지 않는다).
+        ErrorCode pumpError = ErrorCode::None;
+    };
+
+    // 소유자 하나의 실행 휴지통이다.
     struct TrashRun {
         explicit TrashRun(Allocator& allocator) noexcept : directory(allocator) {
         }
@@ -503,12 +534,20 @@ private:
 
     // generation은 구간을 연 세션 세대다(Close 뒤 다시 연 세션의 깊이를 옛 구간이 줄이지 않게).
     void EndWrite(uint64 generation) noexcept;
+    TrashRun& TrashOf(AssetMountOwner owner) noexcept {
+        return owner == AssetMountOwner::Engine ? engineTrash_ : projectTrash_;
+    }
+    const TrashRun& TrashOf(AssetMountOwner owner) const noexcept {
+        return owner == AssetMountOwner::Engine ? engineTrash_ : projectTrash_;
+    }
+    // 배치의 마운트마다 ContentWatch 자리를 만든다.
+    Result<void> PrepareWatches(Span<AssetChangeSource* const> sources) noexcept;
     void PumpWatches() noexcept;
     // 쓰기 잠금을 쥔 채 색인 캐시를 쓴다(마지막으로 쓴 revision과 같으면 건너뛴다).
     void FlushCache() noexcept;
-    Result<void> PrepareTrash(AssetMount mount) noexcept;
-    Result<void> MakeTrashRun(AssetMount mount, StringView root) noexcept;
-    void RemoveTrash(AssetMount mount) noexcept;
+    Result<void> PrepareTrash(AssetMountOwner owner) noexcept;
+    Result<void> MakeTrashRun(AssetMountOwner owner, StringView root) noexcept;
+    void RemoveTrash(AssetMountOwner owner) noexcept;
     Result<void> StartWatches() noexcept;
     // path(정규화한 텍스트)의 열린 패키지를 삭제 전에 닫는다(열려 있지 않으면 아무것도 안 한다).
     // closedAll은 닫은 것이 저장하지 않은 새 패키지·missing이라 서비스 삭제가 필요 없음이다.
@@ -517,8 +556,12 @@ private:
     // 복제 후보 candidate가 비어 있는지다(색인·별칭·집합·디스크).
     Result<bool> IsPathFree(const LogicalPath& candidate) noexcept;
     // 조작 넷의 본체다(기록하지 않는다 — 공개 조작 = Core + Record, 되돌리기는 Core만 부른다).
-    Result<void> MoveCore(StringView source, StringView target,
+    Result<void> MoveCore(StringView source, StringView target, Span<const AssetMovePeer> peers,
                           AssetOperationReport& report) noexcept;
+    // record의 이동 단계를 되돌릴 때(undo — 적용된 단계) 또는 다시 할 때(남은 단계) 서로의 peers를
+    // out에 붙인다. 같은 에셋이 두 번 나오면 마지막 것이 끝 위치다.
+    Result<void> CollectReplayPeers(const AssetOperationRecord& record, bool undo,
+                                    Array<AssetMovePeer>& out) noexcept;
     Result<void> DeleteCore(StringView path, AssetDeleteMode mode, AssetOperationReport& report,
                             Span<const AssetId> peers) noexcept;
     // targetDirectory가 비면 source의 디렉터리다(Duplicate).
@@ -573,11 +616,12 @@ private:
                                AssetOperationReport& report) noexcept;
     // 묶음 하나를 닫는다(가장 바깥이면 대기 기록을 기록부에 넣는다). 옛 세대 묶음은 무시한다.
     void EndGroup(uint64 generation) noexcept;
-    // 되돌리기·다시 하기 단계 하나다(undo는 역연산, redo는 재연산). peers는 휴지통 삭제에 넘긴다.
+    // 되돌리기·다시 하기 단계 하나다(undo는 역연산, redo는 재연산). peers는 휴지통 삭제에, moves는
+    // 이동에 넘긴다.
     Result<void> UndoStep(AssetOperationStep& step, AssetDeleteMode mode, Span<const AssetId> peers,
-                          AssetOperationReport& report) noexcept;
+                          Span<const AssetMovePeer> moves, AssetOperationReport& report) noexcept;
     Result<void> RedoStep(AssetOperationStep& step, AssetDeleteMode mode, Span<const AssetId> peers,
-                          AssetOperationReport& report) noexcept;
+                          Span<const AssetMovePeer> moves, AssetOperationReport& report) noexcept;
     // 휴지통 파일이 있는지 먼저 보고(없으면 report.staleRecord와 NotFound — 영구 실패)
     // RestoreCore를 부른다.
     Result<void> RestoreStep(StringView trashFile, StringView path,
@@ -598,11 +642,10 @@ private:
     platform::FileSystem* files_ = nullptr;
     SystemAssetClock systemClock_;
     AssetClock* clock_ = nullptr;
-    PlatformAssetChangeSource platformSources_[AssetMountCount];
-    AssetChangeSource* sources_[AssetMountCount] = {};
-    UniquePtr<AssetIndexWatch> watches_[AssetMountCount];
-    ErrorCode pumpErrors_[AssetMountCount] = {};
-    TrashRun trash_[AssetMountCount];
+    // 마운트 번호 순서다(없는 마운트의 자리는 감시가 비어 있다).
+    Array<UniquePtr<ContentWatch>> watches_;
+    TrashRun projectTrash_;
+    TrashRun engineTrash_;
     PackageReadOptions read_;
     AssetDatabaseLock lock_;
     AssetPackageCloser* closer_ = nullptr;

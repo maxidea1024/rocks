@@ -18,6 +18,7 @@
 namespace rocks {
 
 class AiPerceptionComponent;
+class GameplayDebuggerReport;
 
 // World 하나의 AI perception이다(UE UAIPerceptionSystem — Docs/Design/AiRuntime 9.10절). 감각 종류
 // 표와 감각 instance, listener(perception component), 자극 원천(Actor)을 쥐고 매 Tick 감각을 갱신해
@@ -75,6 +76,11 @@ public:
     // config의 공통 부분이다(sense 종류의 설정이 아니면 null).
     const AiSenseConfig* ConfigBase(AiSenseId sense,
                                     const InstancedStruct<AiSenseConfig>& config) const noexcept;
+    // config를 게임플레이 디버거의 보고서에 쓴다. perception은 config를 가진 component다. 감각
+    // 종류의 설정이 아니면 아무것도 쓰지 않는다.
+    void DescribeConfigTo(const InstancedStruct<AiSenseConfig>& config,
+                          const AiPerceptionComponent& perception,
+                          GameplayDebuggerReport& out) const noexcept;
     // 감각 종류 수다(AiActorPerceptionInfo 자극 자리 수).
     usize SenseTypeCount() const noexcept {
         return senseTypes_.Size();

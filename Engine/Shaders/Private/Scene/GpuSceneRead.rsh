@@ -87,6 +87,58 @@ GpuSceneInstance LoadGpuSceneInstance(uint instanceIndex) {
     return instance;
 }
 
+// 라이트맵 행의 값이다(30.6.3절 RS7e1).
+struct GpuSceneLightmap {
+    // 인스턴스에 라이트맵이 있는가다(거짓이면 나머지는 0이다).
+    bool present;
+    // 고품질(HQ) 인코딩인가다(거짓이면 LQ).
+    bool highQuality;
+    uint shadowChannelBits;
+    float4 coordinateScaleBias;
+    float4 scale[2];
+    float4 add[2];
+    float4 invUniformPenumbraSize;
+};
+
+// 인스턴스의 라이트맵 행 번호 + 1이다(0이면 라이트맵이 없다).
+uint GpuSceneLightmapRowPlusOne(uint instanceIndex) {
+    return (uint)sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneBoundsExtentFloat4]
+        .w;
+}
+
+// 인스턴스의 메시 라이트맵 UV 채널이다(라이트맵이 없으면 0).
+uint GpuSceneLightmapTexCoordIndex(uint instanceIndex) {
+    const uint rowPlusOne = GpuSceneLightmapRowPlusOne(instanceIndex);
+    uint texCoordIndex = 0u;
+    if (rowPlusOne != 0u) {
+        const uint base = (rowPlusOne - 1u) * GpuSceneInstanceFloat4Count;
+        texCoordIndex = (uint)sceneResources_instanceData[base + GpuSceneLightmapMeshFloat4].x;
+    }
+
+    return texCoordIndex;
+}
+
+// 인스턴스의 라이트맵 자료다. 인스턴스 항목이 라이트맵 행 번호 + 1을 갖는다(UE GetLightmapData).
+GpuSceneLightmap LoadGpuSceneLightmap(uint instanceIndex) {
+    GpuSceneLightmap lightmap = (GpuSceneLightmap)0;
+    const uint rowPlusOne = GpuSceneLightmapRowPlusOne(instanceIndex);
+    if (rowPlusOne != 0u) {
+        const uint base = (rowPlusOne - 1u) * GpuSceneInstanceFloat4Count;
+        lightmap.present = true;
+        const uint header = (uint)sceneResources_instanceData[base + GpuSceneLightmapHeaderFloat4].x;
+        lightmap.shadowChannelBits = header & GpuSceneLightmapShadowChannelMask;
+        lightmap.highQuality = (header & GpuSceneLightmapHighQualityBit) != 0u;
+        lightmap.coordinateScaleBias = sceneResources_instanceData[base + GpuSceneLightmapCoordinateFloat4];
+        lightmap.scale[0] = sceneResources_instanceData[base + GpuSceneLightmapScaleFloat4];
+        lightmap.scale[1] = sceneResources_instanceData[base + GpuSceneLightmapScaleFloat4 + 1u];
+        lightmap.add[0] = sceneResources_instanceData[base + GpuSceneLightmapAddFloat4];
+        lightmap.add[1] = sceneResources_instanceData[base + GpuSceneLightmapAddFloat4 + 1u];
+        lightmap.invUniformPenumbraSize = sceneResources_instanceData[base + GpuSceneLightmapPenumbraFloat4];
+    }
+
+    return lightmap;
+}
+
 // 편집 Wireframe 색(sRGB 0–1 — Renderer 42.5c절 RN6c)이다. actor float4 w의 정수값 float
 // r + g·256 + b·65536을 푼다.
 float3 GpuSceneWireframeColorSrgb(uint instanceIndex) {

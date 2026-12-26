@@ -53,7 +53,15 @@ enum class TypeFlags : uint32 {
     // struct만: 매개변수 묶음 배치 테이블이 등록한 묶음 struct다(Docs/Design/StateTree/
     // 02-PropertyBag.ko.md 2.5절 SRD13). 숨김 — 타입 도구 이름이 없어야 하고(색인에 넣지 않는다)
     // AcquireValueType·ListTypeVersions가 보지 않는다. 배치 테이블만 연다.
-    PropertyBag = 128
+    PropertyBag = 128,
+    // 클래스·struct만: 스크립트 프로그램(Sparks)이 등록한 타입이다. native 코드와 함께 바뀌지 않아
+    // 쿠킹 키의 타입 표 지문에서 빠진다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.6절 11b-D7).
+    // enum은 EnumFlags::Script다.
+    Script = 256,
+    // 클래스만: 이 클래스의 스크립트 파생은 뿌리 subobject가 없어도 기본 뿌리(DefaultSceneRootId)를
+    // 받지 않는다(ROCKS_CLASS(NoDefaultRoot) — 상속된다, Docs/Design/ScriptRuntime/08-EI2f9.ko.md
+    // f9-D2). 위치가 없는 Actor(LevelScript)용이다.
+    NoDefaultRoot = 512
 };
 
 // 저장 불가 클래스 비트(Transient·Deprecated — 리플렉션 B9h2)다.
@@ -61,9 +69,9 @@ inline constexpr uint32 UnsaveableTypeFlags =
     static_cast<uint32>(TypeFlags::Transient) | static_cast<uint32>(TypeFlags::Deprecated);
 
 // 상속되는 클래스 비트다(base에 있으면 파생에도 있어야 한다 — 등록 InvalidArgument).
-inline constexpr uint32 InheritedTypeFlags = static_cast<uint32>(TypeFlags::WorldOnly) |
-                                             UnsaveableTypeFlags |
-                                             static_cast<uint32>(TypeFlags::EditorOnly);
+inline constexpr uint32 InheritedTypeFlags =
+    static_cast<uint32>(TypeFlags::WorldOnly) | UnsaveableTypeFlags |
+    static_cast<uint32>(TypeFlags::EditorOnly) | static_cast<uint32>(TypeFlags::NoDefaultRoot);
 
 // FieldFlags:
 //   Transient  — GC 추적은 하되 저장 그래프에서 뺀다.
@@ -122,7 +130,13 @@ enum class FieldFlags : uint32 {
     BindInput = 16384,
     BindOutput = 32768,
     BindContext = 65536,
-    BindOptional = 131072
+    BindOptional = 131072,
+    // weak 객체 참조가 대상과 함께 상주하지 않아도 된다는 마커다(Docs/Design/ScriptRuntime/
+    // 52-EI4e.ko.md e1-D2). 월드 스트리밍은 이 자리를 셀 묶음의 간선으로 보지 않고, 대상이 다른
+    // 셀이면 Entity ID 행으로 저장해 상주할 때마다 채운다. 스크립트 클래스 등록이 Sparks `T?`·
+    // `Array<T>` 객체 필드에 단다 — C++ 필드에는 지정자가 없다(셀 사이 참조는 SoftEntityId로
+    // 적는다). weak 참조나 그 배열에만 올 수 있고 안쪽으로 전파하지 않는다.
+    LooseReference = 262144
 };
 
 constexpr bool HasFlag(uint32 flags, TypeFlags flag) noexcept {
@@ -831,10 +845,14 @@ enum class FunctionFlags : uint32 {
     // 서버 권한 치트다(ROCKS_FUNCTION(Cheat, Authority) — 24.4절). Cheat와 함께만 쓴다. 네트워크
     // 단계 전에는 Client 역할에서 거부한다.
     Authority = 1u << 12,
+    // 파일·장치 등 World 밖의 상태에 닿는 Sparks 노출 함수다(ScriptEffects의 `io`에서 나온다 —
+    // Docs/Design/SparksRelease.ko.md 7.3절). 외부 모듈은 Storage 권한이 있어야 부른다. Sparks에
+    // 노출한 함수만이고 Pure와 함께 쓸 수 없다.
+    ScriptIo = 1u << 13,
 };
 
 // FunctionFlags의 알려진 비트 전부다(등록 검사).
-inline constexpr uint32 KnownFunctionFlags = (1u << 13) - 1;
+inline constexpr uint32 KnownFunctionFlags = (1u << 14) - 1;
 
 // 타입 체인 하나의 변경 통지 대상(Notify 필드·함수) 수
 // 상한이다(Docs/Design/ChangeNotification.ko.md CN-D2 — 넘으면 등록 InvalidArgument). 통지 번호는
@@ -907,6 +925,12 @@ enum class SubobjectFlags : uint32 {
 
 // SubobjectFlags의 알려진 비트 전부다(등록 검사).
 inline constexpr uint32 KnownSubobjectFlags = (1u << 1) - 1;
+
+// 스크립트 클래스의 기본 뿌리 subobject(UE DefaultSceneRoot 대응)의 소유 필드 ID다. 기반에도 자기
+// 선언에도 뿌리가 될 component가 없는 스크립트 클래스에 등록이 넣는다(Docs/Design/ScriptRuntime/
+// 08-EI2f9.ko.md f9-D2). 한 클래스 사슬에 많아야 하나라 모든 클래스가 같은 ID를 쓴다 — 저장한
+// 레벨과 프리팹이 다시 찾는다.
+inline constexpr Guid DefaultSceneRootId{0xf89f4424b629c6b7ull, 0xc31afa073c82cf59ull};
 
 // 클래스 하나(base 포함)의 선언 subobject 수 상한이다(Docs/Design/Prefab 3.8·10.2절 — 펼친 테이블
 // 크기, MetaCompiler 오류·등록 CapacityExceeded).
@@ -1069,9 +1093,11 @@ constexpr bool IsTypeToolName(Span<const char> name) noexcept {
 // EnumFlags:
 //   Flags — 비트 플래그 enum이다(ROCKS_ENUM(Flags)). 값은 선언 값들의 OR(0 포함)이면 유효하다.
 //           열거자 값은 음수일 수 없다(uint64 Flags enum은 비트 0–62 — 값이 int64이기 때문이다).
+//   Script — 스크립트 프로그램(Sparks)이 등록한 enum이다(TypeFlags::Script와 같은 뜻).
 enum class EnumFlags : uint32 {
     None = 0,
-    Flags = 1
+    Flags = 1,
+    Script = 2
 };
 
 // EnumeratorFlags:

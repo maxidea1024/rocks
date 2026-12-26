@@ -2,6 +2,7 @@
 
 #include "ShellAssetSource.h"
 #include "ShellLevels.h"
+#include "ShellSparksDebug.h"
 #include "ShellSparksSave.h"
 #include "ShellPreviewText.h"
 
@@ -18,15 +19,16 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <Engine/PendingWorkRegistry.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <GameFeatures/GameFeatureSubsystem.h>
 #include <LevelAssetsEditor/LevelEditing.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <LevelAssetsEditor/TryoutLevelCells.h>
 #include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <Localization/Loc.h>
 #include <Localization/TextContext.h>
 #include <ModuleLoader/ModuleLoader.h>
-#include <SaveGame/SaveGameSubsystem.h>
 #include <PlatformWindow/Window.h>
+#include <Projects/ProjectPluginSet.h>
+#include <SaveGame/SaveGameSubsystem.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <WorldSave/WorldSaveEngineSubsystem.h>
@@ -59,13 +61,14 @@ bool StreamsTryoutWorld(const config::ConfigContext* settings) noexcept {
 
 ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
                          EditorNotifications& notifications, const config::ConfigContext* settings,
-                         const ProjectLayout& layout, const ShellAssetSource* assetSource,
-                         ShellTryoutSettingsBoot settingsBoot, ShellExtensions& extensions,
-                         ShellTryoutScripts scripts, TextService* preview) noexcept
+                         const ProjectLayout& layout, const ProjectPluginSet& plugins,
+                         const ShellAssetSource* assetSource, ShellTryoutSettingsBoot settingsBoot,
+                         ShellExtensions& extensions, ShellTryoutScripts scripts,
+                         TextService* preview) noexcept
     : allocator_(allocator), modules_(modules), levels_(levels), notifications_(notifications),
-      preview_(preview), settings_(settings), layout_(layout), assetSource_(assetSource),
-      tryoutSettings_(allocator, settings, settingsBoot), scripts_(scripts),
-      sparksReload_(allocator, &ShellTryout::NotifySparksReload, this),
+      preview_(preview), settings_(settings), layout_(layout), plugins_(plugins),
+      assetSource_(assetSource), tryoutSettings_(allocator, settings, settingsBoot),
+      scripts_(scripts), sparksReload_(allocator, &ShellTryout::NotifySparksReload, this),
       engineSubsystems_(allocator), sessionExtensions_(allocator, extensions) {
     // 레벨 재료의 New Level·Open Level 켜짐이 Tryout 상태를 본다(38장 세부 4).
     levels_.SetTryout(this);
@@ -73,6 +76,7 @@ ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevel
 
 ShellTryout::~ShellTryout() noexcept {
     levels_.SetTryout(nullptr);
+    SetSparksDebug(nullptr);
     if (listening_) {
         levels_.Session().RemoveListener(*this);
     }
@@ -158,9 +162,15 @@ Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
 
     // 보임·켜짐은 UE DebuggerCommands.cpp MapAction(392–513행)과 같다(35.14절 4).
     ShellTryout* self = this;
-    const auto running = [self]() noexcept { return self->CanStop(); };
-    const auto paused = [self]() noexcept { return self->IsPaused(); };
-    const auto playing = [self]() noexcept { return self->CanStop() && !self->IsPaused(); };
+    // 스크립트가 멈춰 있으면(DB-D18) Resume과 Stop만 남는다.
+    const auto running = [self]() noexcept { return self->CanStop() && !self->IsScriptStopped(); };
+    const auto paused = [self]() noexcept { return self->IsPaused() && !self->IsScriptStopped(); };
+    const auto playing = [self]() noexcept {
+        return self->CanStop() && !self->IsPaused() && !self->IsScriptStopped();
+    };
+    const auto resumable = [self]() noexcept {
+        return self->IsPaused() || self->IsScriptStopped();
+    };
     auto mapped = list.Value()->Map(
         PlayWorldPlayCommand,
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RequestPlay(); }),
@@ -196,8 +206,8 @@ Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
         mapped = list.Value()->Map(
             PlayWorldResumeCommand,
             {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->Resume(); }),
-             .canExecute = Delegate<bool()>::CreateLambda(paused),
-             .isVisible = Delegate<bool()>::CreateLambda(paused)});
+             .canExecute = Delegate<bool()>::CreateLambda(resumable),
+             .isVisible = Delegate<bool()>::CreateLambda(resumable)});
     }
 
     if (mapped) {
@@ -259,7 +269,30 @@ void ShellTryout::Pause() noexcept {
 }
 
 void ShellTryout::Resume() noexcept {
+    // 멈춘 스크립트를 먼저 이어 간다. pause는 그대로다(pause 중 Skip한 프레임에서 멈췄을 수 있다).
+    if (IsScriptStopped()) {
+        sparksDebug_->Continue();
+        return;
+    }
+
     SetPaused(false);
+}
+
+bool ShellTryout::IsScriptStopped() const noexcept {
+    return sparksDebug_ != nullptr && sparksDebug_->IsStopped();
+}
+
+void ShellTryout::SetSparksDebug(ShellSparksDebug* debug) noexcept {
+    if (sparksDebug_ != nullptr) {
+        sparksDebug_->SetStopAction({});
+    }
+
+    sparksDebug_ = debug;
+    if (sparksDebug_ != nullptr) {
+        ShellTryout* const self = this;
+        sparksDebug_->SetStopAction(
+            Delegate<void()>::CreateLambda([self]() noexcept { self->RequestStop(); }));
+    }
 }
 
 void ShellTryout::TogglePause() noexcept {
@@ -345,6 +378,11 @@ void ShellTryout::RequestStop() noexcept {
     CloseWaitNotice();
     if (session_) {
         session_->RequestStop();
+    }
+
+    // 멈춘 실행을 가운데서 버리지 않는다. 이어 간 뒤 다음 Tick이 세션을 끝낸다.
+    if (IsScriptStopped()) {
+        sparksDebug_->Abandon();
     }
 }
 
@@ -475,9 +513,8 @@ void ShellTryout::StartSession() noexcept {
         return;
     }
 
-    // 편집 쪽 binder는 셸 hook 표의 것이다(LevelPackage 3.7절 LP8b — 걸지 않았으면 nullptr).
-    const LevelScriptRegistryBinder* binder = FindLevelScriptRegistryBinder(&levels_.Hooks());
-    if (auto encoded = EncodeLevelForTryout(allocator_, *edit, level.Level(), binder, body);
+    if (auto encoded =
+            EncodeLevelForTryout(allocator_, *edit, level.Level(), body, &levels_.Hooks());
         !encoded) {
         NotifyStartFailed(encoded.Error());
         return;
@@ -562,16 +599,26 @@ void ShellTryout::StartSession() noexcept {
         layout_.HasMount(AssetMount::Game) ? layout_.Root() : StringView();
     // 실패는 BuildGameStartConfig가 단계 이름과 함께 Error로 남긴다(엔진 런타임 40장 ERD136 —
     // 호출자는 다시 기록하지 않는다, 35.15절 4). Tryout 설정 묶음 안에서 읽는다(39.3절 4 세부 5).
+    Array<StringView> pluginDirectories(allocator_);
+    if (auto listed = plugins_.AppendDirectories(pluginDirectories); !listed) {
+        Log::Error(LogEditorFramework,
+                   "The plugin folders for the Tryout game could not be listed ({Error})",
+                   ErrorCodeName(listed.Error()));
+        ReleaseSession();
+        NotifyStartFailed(listed.Error());
+        return;
+    }
+
     Result<void> built = Result<void>::Success();
-    tryoutSettings_.Run([this, &built, startSettings, projectDirectory]() noexcept {
-        built = BuildGameStartConfig({.settings = startSettings,
-                                      .netMode = NetMode::Standalone,
-                                      .engineDirectory = layout_.EngineDirectory(),
-                                      .projectDirectory = projectDirectory,
-                                      // 플러그인 폴더는 아직 없다(35.15절 1).
-                                      .pluginDirectories = {}},
-                                     *start_);
-    });
+    tryoutSettings_.Run(
+        [this, &built, &pluginDirectories, startSettings, projectDirectory]() noexcept {
+            built = BuildGameStartConfig({.settings = startSettings,
+                                          .netMode = NetMode::Standalone,
+                                          .engineDirectory = layout_.EngineDirectory(),
+                                          .projectDirectory = projectDirectory,
+                                          .pluginDirectories = pluginDirectories.View()},
+                                         *start_);
+        });
     if (!built) {
         ReleaseSession();
         NotifyStartFailed(built.Error());
@@ -645,6 +692,11 @@ Result<void> ShellTryout::CollectSubsystems(const ShellTryoutSparks& sparks) noe
     // 실패한다).
     if (TryoutSettings() != nullptr && assetSource_ != nullptr && assetSource_->IsRunning()) {
         added = engineSubsystems_.TryPushBack(EngineAssetsSubsystemType());
+        // 게임 기능은 에셋으로 켜진다(Docs/Design/ModularGameplay 6.7절). 목록은 셸이 호스트
+        // 서비스에 올린 것이다.
+        if (added) {
+            added = engineSubsystems_.TryPushBack(GameFeatureSubsystem::Type());
+        }
     }
 
     // 저장은 프로젝트의 Saved/SaveGames에 쓴다(SaveGame SV-D8). 설정 문맥이 필수다.

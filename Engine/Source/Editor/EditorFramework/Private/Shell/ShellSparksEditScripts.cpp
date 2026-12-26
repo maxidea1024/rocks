@@ -19,9 +19,8 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <InputActions/ActionNameDictionary.h>
 #include <LevelAssets/LevelAsset.generated.h>
-#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <ScriptGame/ScriptProgramHost.h>
-#include <ScriptLevelHooks/ScriptWorldRegistryBinder.h>
+#include <ScriptGame/ScriptRegistryBinder.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptWorld/ScriptSession.h>
 #include <UiFramework/Notifications/NotificationItem.h>
@@ -92,7 +91,6 @@ ShellSparksEditScripts::~ShellSparksEditScripts() noexcept {
         (void)binder_->SetHost(nullptr);
     }
 
-    binderToken_.Release();
     binder_.Reset();
     RemoveFromTable();
     CloseSparksEditHostAtShutdown(closingHost_);
@@ -104,6 +102,7 @@ EditorWorldEndHook ShellSparksEditScripts::WorldEndHook() noexcept {
 }
 
 void ShellSparksEditScripts::Start(const ShellTryoutScripts& scripts, const ProjectLayout& layout,
+                                   const ProjectPluginSet& plugins,
                                    const ShellSparksEditAssets& assets,
                                    const ShellSparksLevelContext& level) noexcept {
     if (started_) {
@@ -136,10 +135,11 @@ void ShellSparksEditScripts::Start(const ShellTryoutScripts& scripts, const Proj
         return;
     }
 
-    StartProgram(path.View(), layout, assets, level);
+    StartProgram(path.View(), layout, plugins, assets, level);
 }
 
 void ShellSparksEditScripts::StartProgram(StringView programFile, const ProjectLayout& layout,
+                                          const ProjectPluginSet& plugins,
                                           const ShellSparksEditAssets& assets,
                                           const ShellSparksLevelContext& level) noexcept {
     if (started_) {
@@ -151,6 +151,7 @@ void ShellSparksEditScripts::StartProgram(StringView programFile, const ProjectL
 
     started_ = true;
     layout_ = &layout;
+    plugins_ = &plugins;
     assets_ = assets;
     if (auto assigned = programFile_.TryAssign(programFile); !assigned) {
         Log::Warning(LogSparksEdit,
@@ -166,38 +167,31 @@ void ShellSparksEditScripts::StartProgram(StringView programFile, const ProjectL
 }
 
 void ShellSparksEditScripts::StartLevelBinder(const ShellSparksLevelContext& level) noexcept {
-    if (level.hooks == nullptr || level.types == nullptr) {
+    if (level.types == nullptr) {
         return;
     }
 
     ScriptRegistryContext context;
     context.tags = level.tags;
     context.settings = level.settings;
-    auto binder = UniquePtr<ScriptWorldRegistryBinder>::TryMake(allocator_, allocator_, host_.Get(),
-                                                                *level.types, context);
-    if (!binder) {
-        Log::Error(LogSparksEdit,
-                   "The level editor could not offer Sparks classes to level copies ({Error}); "
-                   "copying levels with Sparks actors fails",
-                   ErrorCodeName(binder.Error()));
-        return;
+    auto binder =
+        UniquePtr<ScriptRegistryBinder>::TryMake(allocator_, allocator_, *level.types, context);
+    // host가 없어도 건다(다시 세우기가 SetHost로 붙인다).
+    Result<void> installed =
+        binder ? binder.Value()->SetHost(host_.Get()) : Result<void>::Failure(binder.Error());
+    if (installed) {
+        installed = binder.Value()->Install();
     }
 
-    AssetTypeHooks extension;
-    // 객체 자체를 건다(Get()은 host가 없으면 null — 다시 세우기가 SetHost로 붙인다).
-    extension.extension = static_cast<const LevelScriptRegistryBinder*>(binder.Value().Get());
-    extension.extensionKind = LevelScriptRegistryBinderExtension;
-    auto registered = level.hooks->Register(GeneratedType<LevelAsset>::Id(), extension);
-    if (!registered) {
+    if (!installed) {
         Log::Error(LogSparksEdit,
-                   "The level editor could not offer Sparks classes to level copies ({Error}); "
-                   "copying levels with Sparks actors fails",
-                   ErrorCodeName(registered.Error()));
+                   "The level editor could not offer Sparks classes to copies of levels and "
+                   "prefabs ({Error}); copying the ones with Sparks classes fails",
+                   ErrorCodeName(installed.Error()));
         return;
     }
 
     binder_ = Move(binder.Value());
-    binderToken_ = Move(registered.Value());
 }
 
 ScriptSession* ShellSparksEditScripts::Session() const noexcept {
@@ -211,7 +205,7 @@ void ShellSparksEditScripts::Tick(EditorLevelSession* level, const ShellSparksSa
     }
 
     // 레벨 사본 binder가 묶여 있으면(Release 실패로 남은 합류) 적용 구간 전체를 건너뛴다(R4).
-    if (host_ && (!binder_ || !binder_->IsBound())) {
+    if (host_ && (!binder_ || binder_->BoundCount() == 0)) {
         ApplyChanges(level);
     }
 
@@ -303,8 +297,8 @@ bool ShellSparksEditScripts::OpenHost() noexcept {
     // 액션 리터럴을 쓰는 모듈은 빈 사전이면 링크가 거부되고 그 사유가 로그에 남는다(b-D2).
     StringBuilder<SparksEditReportBytes> report(allocator_);
     Array<String> configs(allocator_);
-    Result<void> built = CollectSparksConfigDirectories(allocator_, layout_->EngineDirectory(),
-                                                        layout_->ConfigDirectory(), configs);
+    Result<void> built = CollectSparksConfigDirectories(
+        allocator_, layout_->EngineDirectory(), layout_->ConfigDirectory(), *plugins_, configs);
     if (built) {
         built = BuildSparksActionDictionary(allocator_, configs.View(), *actions.Value(), report);
     }

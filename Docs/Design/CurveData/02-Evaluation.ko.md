@@ -4,7 +4,7 @@
 
 ## 5. 평가 의미
 
-`TangentCurve::Evaluate(float time, float fallback = 0) const`가 UE `FRichCurve::Eval(InTime, InDefaultValue)`다. 아래 식의 연산 순서와 정밀도를 그대로 지킨다(`-ffp-contract=off` — InterpCurve와 같은 빌드 규칙). 기본은 float이고, UE가 double을 섞는 곳(5.4절 가중 접선의 시간 칸, 3차 방정식)은 같은 자리에서 double이다.
+`TangentCurve::Evaluate(float time, float fallback = 0) const`가 UE `FRichCurve::Eval(InTime, InDefaultValue)`다. 아래 식의 연산 순서와 정밀도를 그대로 지킨다(`-ffp-contract=off` — InterpCurve와 같은 빌드 규칙). 기본은 float이고, UE가 double을 섞는 곳(5.4절 가중 접선의 시간 칸, 3차 방정식)은 같은 자리에서 double이다. `Evaluate`의 결과가 바뀌는 변경은 Plume 커브 포트 LUT의 굽기 판 `PlumeCurveLutBakeVersion`도 함께 올린다(쿠킹된 LUT를 다시 굽게 — Plume 9.11.6절).
 
 ### 5.1 시간 재배치(외삽 순환) — UE `RemapTimeValue`(RC 1104–1161)·`CycleTime`(`RealCurve.cpp` 7–34), D16
 

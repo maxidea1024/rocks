@@ -8,6 +8,10 @@
       "source": "Do not warn when a controller is used as the query owner.",
       "context": "rocks::AiSettings::allowControllersAsEqsQuerier Help"
     },
+    "00e9a5e1-65f3-ffd2-1735-52538f398074": {
+      "source": "Query Template",
+      "context": "rocks::EqsTestPawn::queryTemplate DisplayName"
+    },
     "018b3bf9-bb37-d06c-e747-365b189501e6": {
       "source": "Ai Sense Config Damage",
       "context": "rocks::AiSenseConfigDamage DisplayName"
@@ -47,6 +51,10 @@
     "03e9eda9-b7fd-26b5-f3bf-3df1fcba7ea9": {
       "source": "Pathfinding",
       "context": "Category Pathfinding"
+    },
+    "041254e8-f91c-6ac7-77cc-76f659d0cda6": {
+      "source": "Step to Draw",
+      "context": "rocks::EqsTestPawn::stepToDraw DisplayName"
     },
     "04fd0eff-0ed8-9395-521c-f94957c4b880": {
       "source": "Bt Simple Parallel",
@@ -204,6 +212,10 @@
       "source": "3D dot product or XY heading dot product.",
       "context": "rocks::EnvQueryTestDot::testMode Help"
     },
+    "10cc93c2-972b-a5dc-3b6f-9a42777b8e3f": {
+      "source": "Draw Failed Items",
+      "context": "rocks::EqsTestPawn::drawFailedItems DisplayName"
+    },
     "10fc6b6f-0676-a966-f75d-248c4787d71a": {
       "source": "Param Type",
       "context": "rocks::EnvNamedValue::paramType DisplayName"
@@ -244,6 +256,14 @@
       "source": "Injection Tag",
       "context": "rocks::BtTaskRunBehaviorDynamic::injectionTag DisplayName"
     },
+    "1285a636-54da-b753-9f12-c249dc407b84": {
+      "source": "Rerun on Selection Change",
+      "context": "rocks::EqsTestPawn::rerunOnSelectionChange DisplayName"
+    },
+    "12ae3627-dec1-0b7b-4265-d233f2d8e8db": {
+      "source": "Env Query Script Context",
+      "context": "rocks::EnvQueryScriptContext DisplayName"
+    },
     "12b209e5-fd61-5fb1-aa1b-7aaa9b08f6c0": {
       "source": "Space Between",
       "context": "rocks::EnvQueryGeneratorSimpleGrid::spaceBetween DisplayName"
@@ -255,6 +275,10 @@
     "13d167da-5ce4-8077-5050-b780c0bca1d8": {
       "source": "The float value is rounded to an integer.",
       "context": "rocks::AiDataProviderRandom::integer Help"
+    },
+    "1464ccb2-ef9d-0929-5519-c2690f9a1f7a": {
+      "source": "Values for the query parameters. A parameter that is not listed here uses its default.",
+      "context": "rocks::EqsTestPawn::queryConfig Help"
     },
     "14812947-731e-be7f-e497-cb0fc217dff9": {
       "source": "Bt Decorator Force Success",
@@ -275,6 +299,10 @@
     "1574c830-1690-0128-3a04-3c6815da1393": {
       "source": "Range",
       "context": "rocks::EnvTestFilterType::Range DisplayName"
+    },
+    "1578e9b0-646c-43a9-acc2-5a74ed4d828f": {
+      "source": "Custom Description",
+      "context": "rocks::BtServiceScriptNode::customDescription DisplayName"
     },
     "15ed39a3-7a95-f8c2-4f0d-27a8a179255e": {
       "source": "None Is Allowed Value",
@@ -311,6 +339,10 @@
     "17419350-3418-306d-7a2b-bd03f0bafc13": {
       "source": "Distance 2D",
       "context": "rocks::AiDistanceType::Distance2D DisplayName"
+    },
+    "17f802a1-8554-fe66-68ec-b5f67131df58": {
+      "source": "Generated Item Type",
+      "context": "rocks::EnvQueryGeneratorScript::generatedItemType DisplayName"
     },
     "180af33a-0b7d-5fff-7e03-16a29c2f56db": {
       "source": "Class",
@@ -428,9 +460,9 @@
       "source": "Skip the test when there are no volumes.",
       "context": "rocks::EnvQueryTestVolume::skipTestIfNoVolumes Help"
     },
-    "1fb01068-b61f-defd-e2b3-87da8098c27f": {
-      "source": "Condition",
-      "context": "Category Condition"
+    "1ffdc3a3-f90b-716c-aabe-8ad1c6ba77ff": {
+      "source": "Draw items that a test filtered out.",
+      "context": "rocks::EqsTestPawn::drawFailedItems Help"
     },
     "200d3feb-7ac8-f628-c4b2-095a3088e5e2": {
       "source": "Script Node Objects",
@@ -552,6 +584,14 @@
       "source": "IAi Sight Target",
       "context": "rocks::IAiSightTarget DisplayName"
     },
+    "26f505df-3185-9fd7-1c61-3ce9490f3e2e": {
+      "source": "Script Values",
+      "context": "rocks::BtTaskScriptNode::scriptValues DisplayName"
+    },
+    "274dbac0-feec-486d-bb90-627bbb1db54d": {
+      "source": "Best 25Pct",
+      "context": "rocks::EqsHighlightMode::Best25Pct DisplayName"
+    },
     "281568ff-52d1-b0a1-03f8-9274235196fc": {
       "source": "Less or Equal",
       "context": "rocks::ArithmeticKeyOperation::LessOrEqual DisplayName"
@@ -628,6 +668,10 @@
       "source": "Center",
       "context": "rocks::EnvQueryGeneratorDonut::center DisplayName"
     },
+    "2c432bcf-1dbf-995d-c426-763cc7d284bf": {
+      "source": "Eqs Draw Component",
+      "context": "rocks::EqsDrawComponent DisplayName"
+    },
     "2c6feba5-39d4-004c-55bc-c3f6b4a3a660": {
       "source": "Radius around the listener; <= 0 is any.",
       "context": "rocks::EnvQueryGeneratorPerceivedActors::searchRadius Help"
@@ -639,6 +683,10 @@
     "2cfb9af5-de0d-0ef2-6402-d397c468cca7": {
       "source": "Ai Data Provider Random",
       "context": "rocks::AiDataProviderRandom DisplayName"
+    },
+    "2dd273b5-4231-697b-8b55-e45fb7878292": {
+      "source": "Actor",
+      "context": "rocks::EnvQueryScriptItemType::Actor DisplayName"
     },
     "2dd63dcd-6f7b-22ae-6f0d-76c5e6e60f2d": {
       "source": "Geometric Distance Type",
@@ -752,9 +800,21 @@
       "source": "Value used when no provider is bound.",
       "context": "rocks::AiDataProviderFloatValue::defaultValue Help"
     },
+    "3582c1b0-9930-34be-e2f9-347ca71be349": {
+      "source": "Highlight Mode",
+      "context": "rocks::EqsTestPawn::highlightMode DisplayName"
+    },
     "37291146-ee9c-4231-df38-cb441664f1a1": {
       "source": "Context at the search center.",
       "context": "rocks::EnvQueryGeneratorActorsOfClass::searchCenter Help"
+    },
+    "37398f46-105f-5481-e2e6-1a710afe7080": {
+      "source": "Step Time Limit Ms",
+      "context": "rocks::EqsTestPawn::stepTimeLimitMs DisplayName"
+    },
+    "37a84407-80cf-deef-bc10-659544715b15": {
+      "source": "Env Query Generator Script",
+      "context": "rocks::EnvQueryGeneratorScript DisplayName"
     },
     "37a88f23-8e9a-ce7f-e5e9-ae7aaf0e708a": {
       "source": "Num Loops",
@@ -771,6 +831,10 @@
     "37e3fd9b-b57c-838f-b6a8-9060619e1db9": {
       "source": "Default Value",
       "context": "rocks::AiDataProviderBoolValue::defaultValue DisplayName"
+    },
+    "37f3edca-3ff1-41b9-0bda-71c2d89be3da": {
+      "source": "Env Query Script Object",
+      "context": "rocks::EnvQueryScriptObject DisplayName"
     },
     "38af734b-95bf-10f1-dfad-81aebf7dc4d6": {
       "source": "Trace Complex",
@@ -876,6 +940,10 @@
       "source": "Search height below the point.",
       "context": "rocks::EnvTraceData::projectDown Help"
     },
+    "3ee3712a-addd-d2f6-355e-4301c5298af5": {
+      "source": "Run the query again only after a move ends, not while dragging.",
+      "context": "rocks::EqsTestPawn::rerunOnlyOnFinishedMove Help"
+    },
     "3eff9b48-55c8-a251-d710-41fd93511005": {
       "source": "Eqs Execution Time Warning Seconds",
       "context": "rocks::AiSettings::eqsExecutionTimeWarningSeconds DisplayName"
@@ -923,6 +991,10 @@
     "42002370-19dc-1edb-638f-e51953128564": {
       "source": "Inner Radius",
       "context": "rocks::EnvQueryGeneratorDonut::innerRadius DisplayName"
+    },
+    "4244a9da-9009-2e98-73ed-84d094338297": {
+      "source": "Rerun Only on Finished Move",
+      "context": "rocks::EqsTestPawn::rerunOnlyOnFinishedMove DisplayName"
     },
     "4252b136-f287-5fc8-0379-b371dbcaf907": {
       "source": "Env Test Score Operator",
@@ -976,9 +1048,17 @@
       "source": "How the raw value is filtered.",
       "context": "rocks::EnvQueryTest::filterType Help"
     },
+    "456923ee-1dc1-acc3-db59-aea5f3cf1161": {
+      "source": "Run the query again whenever the editor selection changes, and draw it even when this pawn is not selected.",
+      "context": "rocks::EqsTestPawn::rerunOnSelectionChange Help"
+    },
     "4571df2c-888c-a598-392c-043537b4e2d2": {
       "source": "Text Key Operation",
       "context": "rocks::TextKeyOperation DisplayName"
+    },
+    "45d6cf43-5855-f28a-0bec-93196ac10e8c": {
+      "source": "Script Class",
+      "context": "rocks::BtServiceScriptNode::scriptClass DisplayName"
     },
     "45ec05e1-dcd2-084a-5e2e-b7d5dfa95976": {
       "source": "Env Query Test Clamping",
@@ -1136,6 +1216,10 @@
       "source": "Sight Radius",
       "context": "rocks::AiSenseConfigSight::sightRadius DisplayName"
     },
+    "4e90d25d-1b45-962b-f8b4-cdce5318ac7a": {
+      "source": "Draw Only when Selected",
+      "context": "rocks::EqsDrawComponent::drawOnlyWhenSelected DisplayName"
+    },
     "4ec9029a-a202-c2ab-38da-b1269a378b1a": {
       "source": "Generator",
       "context": "rocks::EnvQueryOption::generator DisplayName"
@@ -1147,6 +1231,10 @@
     "4f1d5642-7454-b432-dc57-5a2cee56aa93": {
       "source": "Query Config",
       "context": "rocks::EnvQueryParametrizedRequest::queryConfig DisplayName"
+    },
+    "4f47364b-c66f-2c13-0a63-67e8fbb15253": {
+      "source": "Eqs Test Pawn",
+      "context": "rocks::EqsTestPawn DisplayName"
     },
     "4fe02710-a178-a8ab-9388-a95948f68a25": {
       "source": "Absolute Value",
@@ -1176,6 +1264,10 @@
       "source": "Mode",
       "context": "rocks::EnvDirection::mode DisplayName"
     },
+    "52c189fb-529c-d2a5-078a-1c2c88058224": {
+      "source": "Check Condition Only Blackboard Changes",
+      "context": "rocks::BtDecoratorScriptNode::checkConditionOnlyBlackboardChanges DisplayName"
+    },
     "52c80502-7f52-a516-6872-c11e176e5e2e": {
       "source": "Value",
       "context": "rocks::BtTaskSetKeyValueString::value DisplayName"
@@ -1187,6 +1279,10 @@
     "53f15c1b-c897-2ac7-d4d4-ea17185de86b": {
       "source": "Basic Key Operation",
       "context": "rocks::BasicKeyOperation DisplayName"
+    },
+    "5451c743-ebaf-d511-832f-6e63c8f9fe4e": {
+      "source": "Context the script generates around.",
+      "context": "rocks::EnvQueryGeneratorScript::context Help"
     },
     "548872ea-ffa5-4157-5a93-e4f13980ea24": {
       "source": "Env Test Purpose",
@@ -1267,6 +1363,10 @@
     "5a838143-06b0-caa9-751e-434ae0402612": {
       "source": "Enable",
       "context": "rocks::AiOptionFlag::Enable DisplayName"
+    },
+    "5ab36c48-0149-6c3f-35fa-653a6e62ee19": {
+      "source": "Best 5Pct",
+      "context": "rocks::EqsHighlightMode::Best5Pct DisplayName"
     },
     "5ad87312-9bf6-67d4-6159-0dfd3026285a": {
       "source": "Max Score",
@@ -1352,6 +1452,10 @@
       "source": "Env Query Trace",
       "context": "rocks::EnvQueryTrace DisplayName"
     },
+    "61826de5-173d-f8bf-88ff-a97937960764": {
+      "source": "Blackboard Script Key",
+      "context": "rocks::BlackboardScriptKey DisplayName"
+    },
     "619dec30-3a91-2f35-3d4c-6446b1d4f935": {
       "source": "Not Equal",
       "context": "rocks::TextKeyOperation::NotEqual DisplayName"
@@ -1423,6 +1527,10 @@
     "65464ac4-4831-456c-fdea-6e23a3645183": {
       "source": "Distance between generated points.",
       "context": "rocks::EnvQueryGeneratorSimpleGrid::spaceBetween Help"
+    },
+    "655964a3-a037-3abc-b15f-90675754bf4e": {
+      "source": "Script Values",
+      "context": "rocks::BtServiceScriptNode::scriptValues DisplayName"
     },
     "65f6fb2a-7af3-5dbb-60f4-7b3c64ffc846": {
       "source": "Operation",
@@ -1516,6 +1624,10 @@
       "source": "Clear the blackboard key when the query fails.",
       "context": "rocks::BtServiceRunEqs::updateBlackboardOnFail Help"
     },
+    "6c0c761d-68f4-59ee-839c-7ce1d47df6a8": {
+      "source": "Query to run.",
+      "context": "rocks::EqsTestPawn::queryTemplate Help"
+    },
     "6c41cd70-a210-42f1-4200-070a88655299": {
       "source": "Filter",
       "context": "rocks::BtDecoratorDoesPathExist::filter DisplayName"
@@ -1539,6 +1651,10 @@
     "6fc341a4-4e78-2a59-c544-642340a4d1f8": {
       "source": "Default Value",
       "context": "rocks::ValueOrBlackboardKeyVector::defaultValue DisplayName"
+    },
+    "701ddbb9-8468-0880-a821-9b6977eccbb3": {
+      "source": "Context",
+      "context": "rocks::EnvQueryGeneratorScript::context DisplayName"
     },
     "709a6148-5130-b59b-06f7-804f79bb3faa": {
       "source": "Aborted",
@@ -1608,6 +1724,10 @@
       "source": "Filter items, score them, or both.",
       "context": "rocks::EnvQueryTest::testPurpose Help"
     },
+    "74a9e760-d3f2-8bf1-bddd-61907b5b635c": {
+      "source": "Step to draw. 0 is the generator, and each test adds one. -1 draws the last step.",
+      "context": "rocks::EqsTestPawn::stepToDraw Help"
+    },
     "74b6d166-d8ab-c9b0-a0a6-5bb690587310": {
       "source": "Env Test Filter Type",
       "context": "rocks::EnvTestFilterType DisplayName"
@@ -1655,6 +1775,10 @@
     "76fb3f78-1335-7ca1-c48e-c5915b6b10c0": {
       "source": "Acceptable radius supplied by a data provider.",
       "context": "rocks::BtDecoratorIsAtLocation::parametrizedAcceptableRadius Help"
+    },
+    "771416cb-ee28-b033-25b1-e41d91886c0c": {
+      "source": "Key Name",
+      "context": "rocks::BlackboardScriptKey::keyName DisplayName"
     },
     "773e8289-898d-d98b-230c-ae1ca34e4c3c": {
       "source": "Ai Distance Type",
@@ -1720,10 +1844,6 @@
       "source": "Cone Origin",
       "context": "rocks::BtDecoratorKeepInCone::coneOrigin DisplayName"
     },
-    "7baf7b2c-9d8b-acb7-7480-dfade78b8377": {
-      "source": "Filter",
-      "context": "Category Filter"
-    },
     "7c2fa3f6-9f3a-9555-d410-92c9de028460": {
       "source": "Cooldown Tag",
       "context": "rocks::BtDecoratorSetTagCooldown::cooldownTag DisplayName"
@@ -1763,10 +1883,6 @@
     "7f72e458-7c16-a12b-585d-b12b170bde94": {
       "source": "Angle of the arc.",
       "context": "rocks::EnvQueryGeneratorDonut::arcAngle Help"
-    },
-    "7fa482d8-9b0a-aad9-d072-5d1b7eb3fbe3": {
-      "source": "Query",
-      "context": "Category Query"
     },
     "8026eb74-9e54-f972-eb33-33a45e01333e": {
       "source": "Start from Previous Path",
@@ -1824,6 +1940,10 @@
       "source": "Sight High Importance Query Distance Threshold",
       "context": "rocks::AiSettings::sightHighImportanceQueryDistanceThreshold DisplayName"
     },
+    "850b5ed1-6796-e149-3d6d-b10c556c1a05": {
+      "source": "Draw Component",
+      "context": "rocks::EqsTestPawn::drawComponent DisplayName"
+    },
     "855e5a77-a5b5-3198-d520-e3132f3ecdcf": {
       "source": "Scoring Equation",
       "context": "rocks::EnvQueryTest::scoringEquation DisplayName"
@@ -1856,9 +1976,21 @@
       "source": "Context that picks the navigation data; empty uses the querier.",
       "context": "rocks::EnvQueryGeneratorProjectedPoints::navDataOverrideContext Help"
     },
+    "8801dcef-75ad-93a9-b1dd-972b54046cf8": {
+      "source": "Draw in the level editor only while the owning actor is selected.",
+      "context": "rocks::EqsDrawComponent::drawOnlyWhenSelected Help"
+    },
+    "881a93e8-8397-ea0f-c9a6-b0a9bb8f4459": {
+      "source": "Bt Service Script Node",
+      "context": "rocks::BtServiceScriptNode DisplayName"
+    },
     "88c7d8b2-43a3-effd-2b3d-9faaabdfc1bc": {
       "source": "And",
       "context": "rocks::BtDecoratorLogicOp::And DisplayName"
+    },
+    "8915cf1e-2046-c3a4-46b8-e7ab61d170b6": {
+      "source": "Query Config",
+      "context": "rocks::EqsTestPawn::queryConfig DisplayName"
     },
     "89c77711-1629-4dfb-0cd7-e204e60f3097": {
       "source": "Precision",
@@ -1867,6 +1999,10 @@
     "8a6ca952-5c0a-34ac-2e5c-5ff09f058c85": {
       "source": "Min",
       "context": "rocks::AiDataProviderRandom::min DisplayName"
+    },
+    "8aa8b9e4-0152-a36f-c5a3-f0a607ee4f87": {
+      "source": "Eqs Highlight Mode",
+      "context": "rocks::EqsHighlightMode DisplayName"
     },
     "8aac9786-a2a6-efa4-8f9f-fabe6fa1041a": {
       "source": "Bt Auxiliary Node",
@@ -1887,6 +2023,10 @@
     "8c37db82-bc0d-7d3a-fcbe-f094c21f927b": {
       "source": "Bt Task Wait Blackboard Time",
       "context": "rocks::BtTaskWaitBlackboardTime DisplayName"
+    },
+    "8ccace95-05f0-0ba1-adf7-fe7cecc32f41": {
+      "source": "Which items are drawn at full size.",
+      "context": "rocks::EqsTestPawn::highlightMode Help"
     },
     "8d056867-c5d2-ae06-fb2e-0a460bc82f83": {
       "source": "Kind",
@@ -2132,6 +2272,10 @@
       "source": "Generators",
       "context": "rocks::EnvQueryGeneratorComposite::generators DisplayName"
     },
+    "9f687f3e-8911-cadb-6a1b-5ab8db3c52b0": {
+      "source": "Querying Mode",
+      "context": "rocks::EqsTestPawn::queryingMode DisplayName"
+    },
     "9f88d512-9ad4-e3cd-4a08-b828c98d44ca": {
       "source": "Circle Center ZOffset",
       "context": "rocks::EnvQueryGeneratorOnCircle::circleCenterZOffset DisplayName"
@@ -2184,6 +2328,10 @@
       "source": "Decorators",
       "context": "rocks::BtTaskNode::decorators DisplayName"
     },
+    "a146fc25-e761-d6be-4312-e4fcb80b0de5": {
+      "source": "Sparks class that generates the items.",
+      "context": "rocks::EnvQueryGeneratorScript::scriptClass Help"
+    },
     "a16c0f33-182b-4f42-a61b-3a1c7eeb216b": {
       "source": "How the lower normalization bound is chosen.",
       "context": "rocks::EnvQueryTest::clampMinType Help"
@@ -2220,9 +2368,9 @@
       "source": "Forget Stale Actors",
       "context": "rocks::AiSettings::forgetStaleActors DisplayName"
     },
-    "a3d3abbd-0ea7-90f1-7707-4b11aae15d4d": {
-      "source": "Trace",
-      "context": "Category Trace"
+    "a392abee-c52d-823c-58c6-dbeaaca3f4b1": {
+      "source": "Bt Script Service",
+      "context": "rocks::BtScriptService DisplayName"
     },
     "a41a57d6-3075-9092-319b-bf0e7950e92f": {
       "source": "Env Query Generator Pathing Grid",
@@ -2243,6 +2391,10 @@
     "a55e3e47-5369-532d-33af-524d9630c003": {
       "source": "Wait",
       "context": "Category Wait"
+    },
+    "a564ff4d-4d9d-5bf6-5a5d-6d7d8013b70f": {
+      "source": "Bt Decorator Script Node",
+      "context": "rocks::BtDecoratorScriptNode DisplayName"
     },
     "a586abca-6178-63da-c060-a0bf437fb43b": {
       "source": "Gameplay Tags",
@@ -2412,6 +2564,10 @@
       "source": "Clear the blackboard key when the query fails.",
       "context": "rocks::BtTaskRunEqsQuery::updateBlackboardOnFail Help"
     },
+    "b2a433c6-8c2f-ec7d-529f-461702b4220a": {
+      "source": "Script Class",
+      "context": "rocks::BtDecoratorScriptNode::scriptClass DisplayName"
+    },
     "b2b99132-da2c-aa94-6be6-eab569e52813": {
       "source": "Env Test Cost",
       "context": "rocks::EnvTestCost DisplayName"
@@ -2484,6 +2640,10 @@
       "source": "Sort the tests for best performance before running the query.",
       "context": "rocks::EnvQueryGenerator::autoSortTests Help"
     },
+    "b642e82b-8196-a36c-353a-1e13b952c1d9": {
+      "source": "How the query picks its result.",
+      "context": "rocks::EqsTestPawn::queryingMode Help"
+    },
     "b66d75cc-cd9b-dc17-6c35-58f7b7fe1fd9": {
       "source": "Branch",
       "context": "Category Branch"
@@ -2536,9 +2696,17 @@
       "source": "Test",
       "context": "Category Test"
     },
+    "b9f44a90-0c94-f6bf-d55a-aa9dde9e4f53": {
+      "source": "Kind of the generated items.",
+      "context": "rocks::EnvQueryGeneratorScript::generatedItemType Help"
+    },
     "b9f4ae88-3ec2-b253-a67b-2e5e627caa93": {
       "source": "Targets closer than this distance get the highest sight priority.",
       "context": "rocks::AiSettings::sightHighImportanceQueryDistanceThreshold Help"
+    },
+    "ba25ac61-eb1f-46c4-3fe4-7d9a43f949ee": {
+      "source": "Point",
+      "context": "rocks::EnvQueryScriptItemType::Point DisplayName"
     },
     "ba90b42f-3a55-f829-5932-211b43ae50f7": {
       "source": "Optional provider that supplies the value.",
@@ -2568,6 +2736,10 @@
       "source": "Distance 3D",
       "context": "rocks::AiDistanceType::Distance3D DisplayName"
     },
+    "bd2bbcaf-89ac-1ffc-7667-cb450304b5e0": {
+      "source": "Script Values",
+      "context": "rocks::BtDecoratorScriptNode::scriptValues DisplayName"
+    },
     "bd5ab651-5fcd-81b6-55b9-9d63d8eefee3": {
       "source": "Detect hostile actors.",
       "context": "rocks::AiSenseAffiliationFilter::detectEnemies Help"
@@ -2596,9 +2768,17 @@
       "source": "Name",
       "context": "rocks::BlackboardKeyKind::Name DisplayName"
     },
+    "bf7714ca-0240-6916-0a7d-f59f3dfdff55": {
+      "source": "Bt Script Decorator",
+      "context": "rocks::BtScriptDecorator DisplayName"
+    },
     "bfd7ec2c-2552-5579-8b04-f5cae74c30a4": {
       "source": "How the query picks its result.",
       "context": "rocks::EnvQueryParametrizedRequest::runMode Help"
+    },
+    "c029c6bf-d657-b0a7-f520-3aab3db4c69a": {
+      "source": "Run in Game",
+      "context": "rocks::EqsTestPawn::runInGame DisplayName"
     },
     "c0d415ac-609a-3079-581d-10dd37ecf822": {
       "source": "Parameter type.",
@@ -2615,6 +2795,10 @@
     "c19b4ed2-7b37-3171-82c3-17efde31d486": {
       "source": "Env Query Test Pathfinding",
       "context": "rocks::EnvQueryTestPathfinding DisplayName"
+    },
+    "c27a3e6f-aeea-8e4b-dec1-11e94a9a0fe9": {
+      "source": "Custom Description",
+      "context": "rocks::BtDecoratorScriptNode::customDescription DisplayName"
     },
     "c29a0531-f684-2154-5337-fb0a184a8278": {
       "source": "Env Direction",
@@ -2643,6 +2827,10 @@
     "c40b52f3-c9e6-9c11-01e4-86d121b08a55": {
       "source": "Observed",
       "context": "rocks::BtDecoratorKeepInCone::observed DisplayName"
+    },
+    "c4110c0d-2255-f39c-46c2-b1d79e57269c": {
+      "source": "All",
+      "context": "rocks::EqsHighlightMode::All DisplayName"
     },
     "c4348e01-8dcc-8726-5215-d7c06e4fcf10": {
       "source": "Look only for blocking hits.",
@@ -2679,6 +2867,10 @@
     "c6243f6e-ae11-2a33-f748-1a5804f913a4": {
       "source": "Self",
       "context": "rocks::BtFlowAbortMode::Self DisplayName"
+    },
+    "c626c8b0-038c-53f3-3721-a1faed326a42": {
+      "source": "Also run the query while the game is running.",
+      "context": "rocks::EqsTestPawn::runInGame Help"
     },
     "c652d09b-6868-1c83-fd2b-0cdee6fb73cd": {
       "source": "Shape Offset",
@@ -2788,6 +2980,10 @@
       "source": "Required Result",
       "context": "rocks::BtDecoratorLoopUntil::requiredResult DisplayName"
     },
+    "cf3dbb29-b16b-4109-99dd-3c9a8657b44d": {
+      "source": "Bt Script Node",
+      "context": "rocks::BtScriptNode DisplayName"
+    },
     "cf503d5a-b3ba-142e-4b01-8b1725d9af86": {
       "source": "Test Comment",
       "context": "rocks::EnvQueryTest::testComment DisplayName"
@@ -2815,6 +3011,10 @@
     "d0bf4fc4-b21d-13ec-36fe-dfc73e8b7791": {
       "source": "Value",
       "context": "rocks::BtTaskSetKeyValueBool::value DisplayName"
+    },
+    "d0d3abb7-af49-a190-fe96-8f392cdb4358": {
+      "source": "Script Values",
+      "context": "rocks::EnvQueryGeneratorScript::scriptValues DisplayName"
     },
     "d17a5be4-df45-7706-8a0e-b4f3ec27413d": {
       "source": "Clear Blackboard Entry on Bt Eqs Fail",
@@ -2912,6 +3112,10 @@
       "source": "Default",
       "context": "rocks::EnvQueryResultNormalization::Default DisplayName"
     },
+    "d80dbbe3-4216-113b-9b2a-363e37850ef8": {
+      "source": "None Is Allowed",
+      "context": "rocks::BlackboardScriptKey::noneIsAllowed DisplayName"
+    },
     "d8aceb28-9385-b443-9cd9-a29cfa9cebfa": {
       "source": "Blackboard Asset",
       "context": "rocks::BehaviorTree::blackboardAsset DisplayName"
@@ -2944,10 +3148,6 @@
       "source": "Dot 2D",
       "context": "rocks::EnvTestDotMode::Dot2D DisplayName"
     },
-    "db9bcf80-bacb-79e7-c20f-6e2ea634e685": {
-      "source": "Script",
-      "context": "Category Script"
-    },
     "dc5d1433-c465-b100-aec9-0cd090d534a7": {
       "source": "Lose Sight Radius",
       "context": "rocks::AiSenseConfigSight::loseSightRadius DisplayName"
@@ -2971,6 +3171,10 @@
     "ddb9826a-dd16-6dff-a099-eec8ec04be51": {
       "source": "Linear",
       "context": "rocks::EnvTestScoreEquation::Linear DisplayName"
+    },
+    "de177057-c989-fc28-269d-fcc19d3834db": {
+      "source": "Script Class",
+      "context": "rocks::EnvQueryGeneratorScript::scriptClass DisplayName"
     },
     "dea94eff-2446-c2cc-a119-509d61c61e6d": {
       "source": "Query parameters.",
@@ -3232,6 +3436,10 @@
       "source": "Ai Data Provider",
       "context": "rocks::AiDataProvider DisplayName"
     },
+    "ebf72317-b3ad-fa3d-72a5-3dddc619cc63": {
+      "source": "Env Query Script Item Type",
+      "context": "rocks::EnvQueryScriptItemType DisplayName"
+    },
     "ec01c338-c4ca-64de-0a01-e238ad896379": {
       "source": "Blackboard Key B",
       "context": "rocks::BtDecoratorCompareBlackboardEntries::blackboardKeyB DisplayName"
@@ -3336,6 +3544,10 @@
       "source": "All Pass",
       "context": "rocks::EnvTestFilterOperator::AllPass DisplayName"
     },
+    "f4b0a93c-8ecf-d862-3952-4190e6791146": {
+      "source": "Draw the score next to each item.",
+      "context": "rocks::EqsTestPawn::drawLabels Help"
+    },
     "f4cba289-3602-4741-d89f-cac19c8a9d5a": {
       "source": "Navigation",
       "context": "rocks::EnvQueryTrace::Navigation DisplayName"
@@ -3359,6 +3571,10 @@
     "f64e5ab6-b180-fac6-32a9-a239583816c4": {
       "source": "Equal",
       "context": "rocks::ArithmeticKeyOperation::Equal DisplayName"
+    },
+    "f64ed7af-acf1-c6b4-db97-d7306e4eca73": {
+      "source": "Field values for this generator only. Names match the script fields.",
+      "context": "rocks::EnvQueryGeneratorScript::scriptValues Help"
     },
     "f66ad664-baeb-6586-fa89-e7079c4a82e1": {
       "source": "Add to Existing Duration",
@@ -3407,6 +3623,10 @@
     "f8a023da-daa2-d9f4-13ea-2d95882ad098": {
       "source": "Distance",
       "context": "Category Distance"
+    },
+    "f950f766-ae5c-ef81-436d-d21a4e57697a": {
+      "source": "Draw Labels",
+      "context": "rocks::EqsTestPawn::drawLabels DisplayName"
     },
     "f98eca10-63c4-79b0-bec8-47ee10f51965": {
       "source": "Multiplier on the farthest point distance for the path search.",
@@ -3460,9 +3680,17 @@
       "source": "None",
       "context": "rocks::BtFlowAbortMode::None DisplayName"
     },
+    "fca8b038-fa8d-28a4-f366-48d03dff506f": {
+      "source": "Time the query may use each frame. 0 runs the whole query at once.",
+      "context": "rocks::EqsTestPawn::stepTimeLimitMs Help"
+    },
     "fcf6aa89-162a-7d41-5d8e-df89d5a4b52e": {
       "source": "Ai Data Provider Query Params",
       "context": "rocks::AiDataProviderQueryParams DisplayName"
+    },
+    "fd0eee37-298b-5381-b0d3-cfd80831afcd": {
+      "source": "Env Query Script Generator",
+      "context": "rocks::EnvQueryScriptGenerator DisplayName"
     },
     "fdda966c-3615-2292-555f-2e614f3423b1": {
       "source": "Axis the distance is measured on.",

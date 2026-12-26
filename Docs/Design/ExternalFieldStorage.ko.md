@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-12 · 개정 33 · 상태: XF1–XF9·XF9b·XF10a·XF10b·XF10c·XF10d·XF10e·XF10f·XF11 구현
+기준일: 2026-12-23 · 개정 34 · 상태: XF1–XF9·XF9b·XF10a·XF10b·XF10c·XF10d·XF10e·XF10f·XF11 구현
 
 ## 개정 이력
 
+- 개정 34(2026-12-23): 상자의 값 자리 표 `RuntimeExternalFieldOps::member`(32절 — StateTree 13.2절).
 - 개정 33(2026-12-12): XF10f 구현(31절 — `GuidKind` 칸 변환, Core 시험 Links·Marks).
 - 개정 32(2026-12-12): XF10f 형식 지움 칸의 Guid 키·값·멤버 설계(31절 — ScriptRuntime EI5g5b).
 - 개정 31(2026-12-12): XF10e 형식 지움 Set·Map의 ClassRef 키·값(30절 — ScriptRuntime EI5g4d).
@@ -480,3 +481,9 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
   - 런타임 struct 단일 값 Guid 멤버도 같은 칸 변환을 쓴다.
   - 대상 검증은 없다(ClassRef의 `CheckClassTarget`에 해당하는 것이 없다). codec은 생성 Guid 필드와 같은 wire(`EncodeFieldWire`·`ParseFieldValue`)다.
 - **시험(구현 — 개정 33):** `ErasedExternalMap_SetAndMapFields`에 `Links: Map<Guid, Guid>`·`Marks: Set<Guid>` 상자 — 없는 키 쓰기·읽기, 넣기·지우기, 그래프 왕복. 런타임 struct Guid 멤버는 ScriptRuntime `ScriptHostValue_InputActionElementsAndMembers`(27.16절)가 본다.
+
+## 32. 상자의 값 자리 표(StateTree SR7a)
+
+- **배경:** 경로를 미리 풀어 두고 값을 거듭 읽는 쪽(StateTree binding)은 상자 값 안의 주소가 필요하다. 경로 연산(`enter`)은 한 번에 값 하나를 옮기므로 맞지 않는다.
+- **XF-D39 `member`:** 함수표에 `const RuntimeStructFieldOps* member`를 더한다. 상자가 C++ 형식 T면 `MakeExternalFieldOps<T, Target>`가 T의 정적 표(`detail::ClassMemberValueOps<T>`)를 넣는다. 형식 지움 상자는 null이고 `enter`로 종류를 가린다. 손으로 만든 함수표가 비워 두면 그 필드의 값 자리는 `Unsupported`다. 저장·로드·경로 연산은 이 칸을 보지 않는다.
+- **읽기 규칙과 시험:** [StateTree 13.2절](StateTree/13-ScriptNodes.ko.md)·13.10절.

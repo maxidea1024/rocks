@@ -1,5 +1,6 @@
 #include "ScriptLevelPackageScene.h"
 
+#include <Projects/ProjectPluginSet.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
 #include <ScriptWorld/Tests/RecordingRegeneration.h>
@@ -356,29 +357,29 @@ struct StageBench {
     // Stage 프로그램으로 Sparks 레벨을 쿠킹한다.
     bool Cook(CookedLevel& out) noexcept {
         ScriptCookScripts scripts(Alloc());
-        if (!scripts.Start(program.ListPath(), noEngine.View(), StringView(), scene.project.index,
-                           types.env.types, nullptr, scene.hooks)) {
+        if (!scripts.Start(program.ListPath(), noEngine.View(), StringView(), ProjectPluginSet(),
+                           scene.project.index, types.env.types, nullptr)) {
             return FailWith("cook", "scripts");
         }
 
-        cook.processor.SetScriptClassKeySource(scripts.KeySource());
+        cook.processor.SetScriptClassCookSource(scripts.KeySource());
         auto cooked = scene.Cook(cook.processor, SparksLevelId, out);
-        cook.processor.SetScriptClassKeySource(nullptr);
+        cook.processor.SetScriptClassCookSource(nullptr);
         return cooked.IsOk() || FailWith("cook", ErrorCodeName(cooked.Error()));
     }
 
     // listPath 프로그램의 키 공급으로 Sparks 레벨의 cookKey digest를 out에 둔다.
     bool KeyWith(StringView listPath, ContentHash& out) noexcept {
         ScriptCookScripts scripts(Alloc());
-        if (!scripts.Start(listPath, noEngine.View(), StringView(), scene.project.index,
-                           types.env.types, nullptr, scene.hooks) ||
+        if (!scripts.Start(listPath, noEngine.View(), StringView(), ProjectPluginSet(),
+                           scene.project.index, types.env.types, nullptr) ||
             scripts.KeySource() == nullptr) {
             return FailWith("keys", "cook scripts");
         }
 
-        cook.processor.SetScriptClassKeySource(scripts.KeySource());
+        cook.processor.SetScriptClassCookSource(scripts.KeySource());
         auto key = scene.DerivedKey(cook.processor, SparksLevelId);
-        cook.processor.SetScriptClassKeySource(nullptr);
+        cook.processor.SetScriptClassCookSource(nullptr);
         if (!key) {
             return FailWith("keys", ErrorCodeName(key.Error()));
         }
@@ -468,6 +469,10 @@ TEST(ScriptLevelScript_SaveCookLoad) {
     const ObjectHandle stage = world.GetLevelScript(loaded.record.level.Level());
     REQUIRE(!stage.IsNull());
     CHECK(world.GetEntityId(stage) == bench.stageEntity);
+    // LevelScript 파생은 기본 뿌리를 받지 않는다(NoDefaultRoot — ScriptRuntime 08장 f9-D2).
+    auto root =
+        world.With<Actor>(stage, [](Actor& value) noexcept { return value.RootComponent(); });
+    CHECK(root && root.Value().IsNull());
     const Guid fields[GateCount] = {StageTargetId, StageSecondId, StageThirdId};
     for (int64 index = 0; index < GateCount; ++index) {
         const ObjectHandle gate = world.FindActorByEntityId(bench.gateEntities[index]);

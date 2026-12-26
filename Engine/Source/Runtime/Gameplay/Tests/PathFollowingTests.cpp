@@ -1085,6 +1085,77 @@ TEST(PathFollowing_ReachTests) {
         }));
 }
 
+// 진단용 도착 값은 실제 판정과 같은 목표와 여유를 쓴다(Docs/Design/AiRuntime 15.2절).
+TEST(PathFollowing_ReachTestExplainsTheDecision) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    const Agent agent = SpawnAgent(world, Vec3d());
+    REQUIRE(!agent.pathFollowing.IsNull());
+    const auto read = [&]() noexcept {
+        const auto test = world.With<PathFollowingComponent>(
+            agent.pathFollowing,
+            [](PathFollowingComponent& value) noexcept { return value.ReachTest(); });
+        return test ? test.Value() : Optional<PathFollowingReachTest>();
+    };
+    CHECK(!read().HasValue());
+
+    const Vec3d corner(400.0, 0.0, 0.0);
+    const Vec3d end(400.0, 300.0, 0.0);
+    AiMoveRequest request = AiMoveRequest::ToLocation(end);
+    REQUIRE(Request(world, agent, request, MakePath(fixture.allocator, {Vec3d(), corner, end}))
+                .IsValid());
+    // 가운데 구간: 구간의 끝을 기본 반경 + agent 몫으로 본다.
+    Optional<PathFollowingReachTest> test = read();
+    REQUIRE(test.HasValue());
+    CHECK(Near(test.Value().dot, 1.0) && Near(test.Value().distance, 400.0));
+    CHECK(Near(test.Value().height, 0.0));
+    CHECK(!test.Value().hasPassed && test.Value().isTooFar && !test.Value().isHeightTooFar);
+
+    // 구간의 끝을 지나쳤다. 높이의 여유는 88 × 1.05다.
+    TeleportFeet(world, agent, Vec3d(500.0, 0.0, 95.0));
+    test = read();
+    REQUIRE(test.HasValue());
+    CHECK(test.Value().dot < 0.0 && test.Value().hasPassed);
+    CHECK(Near(test.Value().distance, 100.0) && Near(test.Value().height, 95.0));
+    CHECK(test.Value().isHeightTooFar);
+    TeleportFeet(world, agent, Vec3d());
+
+    // 마지막 구간: 요청의 반경과 표지를 쓴다. 값은 HasReached와 같은 답을 낸다.
+    CHECK(world.With<PathFollowingComponent>(
+        agent.pathFollowing, [](PathFollowingComponent& value) noexcept {
+            value.AbortMove(ObjectHandle(), PathFollowingResultFlags::ForcedScript);
+        }));
+    request.acceptanceRadius = 50.0;
+    REQUIRE(Request(world, agent, request, MakePath(fixture.allocator, {Vec3d(), end})).IsValid());
+    struct Sample {
+        double distance = 0.0;
+        bool includesAgent = false;
+    };
+    // agent 몫은 34 × 1.1 = 37.4다.
+    for (const Sample& sample :
+         {Sample{49.0, false}, Sample{51.0, false}, Sample{87.0, true}, Sample{88.0, true}}) {
+        request.reachTestIncludesAgentRadius = sample.includesAgent;
+        TeleportFeet(world, agent, Vec3d());
+        REQUIRE(
+            Request(world, agent, request, MakePath(fixture.allocator, {Vec3d(), end})).IsValid());
+        TeleportFeet(world, agent, end - Vec3d(0.0, sample.distance, 0.0));
+        test = read();
+        REQUIRE(test.HasValue());
+        CHECK(Near(test.Value().distance, sample.distance));
+        const auto reached = world.With<PathFollowingComponent>(
+            agent.pathFollowing,
+            [&](PathFollowingComponent& value) noexcept { return value.HasReached(request); });
+        REQUIRE(reached);
+        CHECK(reached.Value() == !test.Value().isTooFar);
+    }
+
+    // 멈추면 비었다.
+    CHECK(world.With<PathFollowingComponent>(
+        agent.pathFollowing, [](PathFollowingComponent& value) noexcept { value.PauseMove(); }));
+    CHECK(!read().HasValue());
+}
+
 // 39.4절: 설정 setter는 음수·비유한을 거절하고 값은 그대로다.
 TEST(PathFollowing_SettersValidate) {
     Fixture fixture;

@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringView.h>
 #include <Input/InputState.h>
@@ -332,6 +333,125 @@ TEST(Input_MouseTouchEmulation) {
     Frame(state, {InputEvent::MouseDown(MouseButton::Left)});
     CHECK(state.WasTouchEnded(0) && state.WasTouchCancelled(0) &&
           state.WasPressed(MouseButton::Left));
+}
+
+// 숨긴 키는 눌림도 edge도 없고 다른 키는 그대로다. 원본은 바뀌지 않는다.
+TEST(Input_HideKey) {
+    InputState state;
+    Frame(state, {InputEvent::KeyDown(Key::A), InputEvent::KeyDown(Key::B)});
+    InputState copy = state;
+    copy.Hide(Key::A);
+    CHECK(!copy.IsDown(Key::A) && !copy.WasPressed(Key::A));
+    CHECK(copy.IsDown(Key::B) && copy.WasPressed(Key::B));
+    CHECK(state.IsDown(Key::A) && state.WasPressed(Key::A));
+    Frame(state, {InputEvent::KeyUp(Key::A)});
+    copy = state;
+    copy.Hide(Key::A);
+    CHECK(!copy.WasReleased(Key::A) && state.WasReleased(Key::A));
+    copy.Hide(static_cast<Key>(255));
+    CHECK(copy.IsDown(Key::B));
+}
+
+// 가로채기 시작하는 프레임이다. 누르고 있던 것은 떼이고, 이번에 처음 누른 것은 없던 일이 된다.
+TEST(Input_ReleaseHeld) {
+    InputState state;
+    GamepadSnapshot pad;
+    pad.connected = true;
+    pad.buttons = 1u << static_cast<uint32>(GamepadButton::South);
+    pad.axes[static_cast<uint32>(GamepadAxis::LeftX)] = 1.0f;
+    Frame(state, {InputEvent::KeyDown(Key::W), InputEvent::KeyDown(Key::A),
+                  InputEvent::KeyDown(Key::D), InputEvent::MouseDown(MouseButton::Left),
+                  InputEvent::Gamepad(0, pad), InputEvent::TouchBegan(0, 1.0f, 1.0f),
+                  InputEvent::TouchBegan(1, 2.0f, 2.0f), InputEvent::MouseMove(10.0f, 20.0f)});
+    pad.buttons |= 1u << static_cast<uint32>(GamepadButton::North);
+    // W는 누른 채, A는 뗌, D는 뗐다가 다시 누름, S는 새로 누름, E는 눌렀다 뗌이다.
+    Frame(state,
+          {InputEvent::KeyUp(Key::A), InputEvent::KeyUp(Key::D), InputEvent::KeyDown(Key::D),
+           InputEvent::KeyDown(Key::S), InputEvent::KeyDown(Key::E), InputEvent::KeyUp(Key::E),
+           InputEvent::Gamepad(0, pad), InputEvent::TouchEnded(1, 2.0f, 2.0f),
+           InputEvent::TouchBegan(2, 3.0f, 3.0f), InputEvent::MouseMove(15.0f, 20.0f),
+           InputEvent::MouseWheel(1.0f), InputEvent::Text('s')});
+    state.ReleaseHeld();
+    CHECK(state.WasReleased(Key::W) && state.WasReleased(Key::A) && state.WasReleased(Key::D));
+    CHECK(!state.WasReleased(Key::S) && !state.WasReleased(Key::E));
+    for (const Key key : {Key::W, Key::A, Key::D, Key::S, Key::E}) {
+        CHECK(!state.IsDown(key) && !state.WasPressed(key));
+    }
+
+    CHECK(state.WasReleased(MouseButton::Left) && !state.IsDown(MouseButton::Left));
+    CHECK(state.WasReleased(0, GamepadButton::South));
+    CHECK(!state.IsDown(0, GamepadButton::South) && !state.IsDown(0, GamepadButton::North));
+    CHECK(!state.WasPressed(0, GamepadButton::North) &&
+          !state.WasReleased(0, GamepadButton::North));
+    CHECK(state.IsGamepadConnected(0) && state.GamepadAxisValue(0, GamepadAxis::LeftX) == 0.0f);
+    CHECK(state.GamepadAxisRawValue(0, GamepadAxis::LeftX) == 0.0f);
+    CHECK(state.WasTouchEnded(0) && state.WasTouchCancelled(0));
+    CHECK(state.WasTouchEnded(1) && !state.WasTouchCancelled(1));
+    CHECK(!state.WasTouchBegan(2) && !state.WasTouchEnded(2) && state.TouchCount() == 0);
+    CHECK(state.MouseX() == 15.0f && state.MouseDeltaX() == 0.0f && state.MouseWheel() == 0.0f);
+    CHECK(state.Text().IsEmpty());
+}
+
+// 비운 사본에는 장치의 상태만 남는다. 원본은 다음 프레임에 이어진다.
+TEST(Input_HideAll) {
+    InputState state;
+    GamepadSnapshot pad;
+    pad.connected = true;
+    pad.buttons = 1u << static_cast<uint32>(GamepadButton::South);
+    Frame(state, {InputEvent::KeyDown(Key::W), InputEvent::MouseDown(MouseButton::Right),
+                  InputEvent::Gamepad(1, pad), InputEvent::TouchBegan(0, 1.0f, 1.0f),
+                  InputEvent::MouseMove(10.0f, 20.0f), InputEvent::Text('w')});
+    InputState copy = state;
+    copy.HideAll();
+    CHECK(!copy.IsDown(Key::W) && !copy.WasPressed(Key::W) && !copy.WasReleased(Key::W));
+    CHECK(!copy.IsDown(MouseButton::Right) && !copy.WasReleased(MouseButton::Right));
+    CHECK(!copy.IsDown(1, GamepadButton::South) && copy.IsGamepadConnected(1));
+    CHECK(!copy.WasTouchBegan(0) && !copy.WasTouchEnded(0) && copy.Text().IsEmpty());
+    CHECK(copy.HasMousePosition() && copy.MouseY() == 20.0f);
+    CHECK(state.IsDown(Key::W) && state.IsTouchDown(0));
+}
+
+// 끈 뒤에는 누르고 있던 것만 뗄 때까지 숨긴다.
+TEST(Input_HideHeld) {
+    InputState state;
+    GamepadSnapshot pad;
+    pad.connected = true;
+    pad.buttons = 1u << static_cast<uint32>(GamepadButton::South);
+    Frame(state,
+          {InputEvent::KeyDown(Key::W), InputEvent::KeyDown(Key::A), InputEvent::KeyDown(Key::D),
+           InputEvent::MouseDown(MouseButton::Left), InputEvent::Gamepad(0, pad),
+           InputEvent::TouchBegan(0, 1.0f, 1.0f), InputEvent::TouchBegan(1, 1.0f, 1.0f)});
+    InputState held = state;
+    // A는 뗐다가 다시 누르고 D는 뗐다가 눌렀다 뗀다. S는 처음 누른다. 손가락 1은 다시 닿는다.
+    Frame(state,
+          {InputEvent::KeyUp(Key::A), InputEvent::KeyDown(Key::A), InputEvent::KeyUp(Key::D),
+           InputEvent::KeyDown(Key::D), InputEvent::KeyUp(Key::D), InputEvent::KeyDown(Key::S),
+           InputEvent::TouchEnded(1, 1.0f, 1.0f), InputEvent::TouchBegan(1, 5.0f, 5.0f)});
+    InputState game = state;
+    game.HideHeld(held);
+    CHECK(!game.IsDown(Key::W) && !game.WasReleased(Key::W));
+    CHECK(game.IsDown(Key::A) && game.WasPressed(Key::A) && !game.WasReleased(Key::A));
+    CHECK(!game.IsDown(Key::D) && game.WasPressed(Key::D) && game.WasReleased(Key::D));
+    CHECK(game.IsDown(Key::S) && game.WasPressed(Key::S));
+    CHECK(!game.IsDown(MouseButton::Left) && !game.IsDown(0, GamepadButton::South));
+    CHECK(!game.IsTouchDown(0) && !game.WasTouchEnded(0));
+    CHECK(game.IsTouchDown(1) && game.WasTouchBegan(1) && !game.WasTouchEnded(1));
+
+    // 떼는 프레임의 뗌도 숨긴다. A의 뗌은 게임이 본 눌림의 짝이므로 보인다.
+    pad.buttons = 0;
+    Frame(state, {InputEvent::KeyUp(Key::W), InputEvent::KeyUp(Key::A),
+                  InputEvent::MouseUp(MouseButton::Left), InputEvent::Gamepad(0, pad),
+                  InputEvent::TouchEnded(0, 1.0f, 1.0f)});
+    game = state;
+    game.HideHeld(held);
+    CHECK(!game.WasReleased(Key::W) && game.WasReleased(Key::A));
+    CHECK(!game.WasReleased(MouseButton::Left) && !game.WasReleased(0, GamepadButton::South));
+    CHECK(!game.WasTouchEnded(0));
+
+    Frame(state, {InputEvent::KeyDown(Key::W), InputEvent::MouseDown(MouseButton::Left)});
+    game = state;
+    game.HideHeld(held);
+    CHECK(game.IsDown(Key::W) && game.WasPressed(Key::W) && game.WasPressed(MouseButton::Left));
 }
 
 // 손가락 번호 배정: 가장 작은 빈 번호, 끝난 번호는 EndFrame까지 잡아 둠, 11번째는 버림.

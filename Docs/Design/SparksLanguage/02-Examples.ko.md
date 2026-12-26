@@ -1,5 +1,7 @@
 ## 2. 예시와 표기 반영
 
+아래 두 예시에서 네트워크 attribute를 뺀 것이 `Engine/Source/Runtime/ScriptGame/Tests/EngineExamples`에 있고, 빌드가 만든 엔진 schema로 컴파일해 실제 엔진에 링크하는 시험이 돈다(ScriptRuntime 53장). 예시를 고치면 그 파일도 고친다.
+
 ### 2.1 플레이어 캐릭터
 
 `Characters/PlayerCharacter.spark`:
@@ -9,7 +11,7 @@ import Weapons.Sword;
 import Items.Pickup;
 import Characters.Enemy;
 
-class PlayerCharacter : Character {                  // Pawn 파생(Character는 자리표시): 자기 자신은 this
+class PlayerCharacter : Character {                  // Pawn 파생: 자기 자신은 this
     @edit @net var MoveSpeed: float = 600.0;         // 초당 600 cm
     @edit let MaxHealth: float = 100.0;              // 생성 후 바뀌지 않는다
 
@@ -25,21 +27,23 @@ class PlayerCharacter : Character {                  // Pawn 파생(Character는
 
     on Start() {
         PickupRange.RelativeLocation = vec3(0.0, 0.0, 80.0);   // cm
+        if (let walk = Find<CharacterMovementComponent>()) { walk.MaxWalkSpeed = MoveSpeed; }
         Log.Info("Rocks Engine & Sparks Ready!");   // 카테고리 Script.Characters
     }
 
     on JumpAction.Triggered() {                      // 입력 phase 이름 그대로(SD35)
-        AddImpulse(vec3(0.0, 0.0, 500.0));          // kg·cm/s(PhysicsJoltAdapter 3절 U1)
+        Jump();
     }
 
     on Tick() {                                      // 인자 dt는 필요할 때만 선언
         let moveInput = MoveAction.Value;            // vec3(2축 action은 X·Y)
         if (moveInput.Length() > 0.0) {
             let dir = GetForwardVector() * moveInput.Y + GetRightVector() * moveInput.X;
-            AddMovement(dir.Normalize() * MoveSpeed); // 초당 속도. dt는 엔진이 적용
+            AddMovement(dir);                        // 길이 1이 최대 속도. dt는 엔진이 적용
         }
         if (let target = CurrentTarget) {
-            LookAt(target.Location);
+            let to = target.Location - Location;
+            Rotation.Yaw = Math.Degrees(Math.Atan2(to.Y, to.X)); // 도
         }
     }
 
@@ -69,7 +73,7 @@ class DoorLogic : ScriptableComponent {
     @edit var Hinge: SceneComponent;               // ? 없음: 같은 prefab 안에서 반드시 지정
     @edit @save var RequiredKey = Tag("Item.Key.Iron");
     @edit(Min: 0.05) var SwingSeconds: float = 0.6;     // 0으로 나누기 방지
-    @edit var OpenSound: SoundAsset = Asset("/Game/Audio/DoorOpen");
+    @edit var OpenSound: SoundSource = Asset("/Game/Audio/DoorOpen");
     @net var State = DoorState.Closed;
     var ShownState = DoorState.Closed;                 // 이 기기에 마지막으로 반영한 상태(복제하지 않음)
     var Swing = 0.0;                                   // 이 기기의 회전 진행률 0–1(복제하지 않음)
@@ -115,7 +119,6 @@ class DoorLogic : ScriptableComponent {
     }
 
     fn HasKey(actor: Actor): bool {
-        if (actor.Tags.Has(RequiredKey)) { return true; }
         let bag = actor.Find<Inventory>() ?? return false;
         return bag.Contains(RequiredKey);
     }

@@ -322,30 +322,4 @@ TEST(MaterialRuntime_DynamicInstanceCreateAndMove) {
     CHECK(created.Value().TextureCount() == 0);
 }
 
-// 복제본은 원본의 값·부모 텍스처·칸 수를 가지고, 그 뒤의 변경은 서로 섞이지 않는다.
-TEST(MaterialRuntime_DynamicInstanceClone) {
-    Fixture fixture;
-    REQUIRE(fixture.ready);
-    auto created = DynamicMaterialInstance::TryCreate(fixture.table.View(), Textures, Volumes,
-                                                      fixture.allocator);
-    REQUIRE(created);
-    DynamicMaterialInstance& source = created.Value();
-    REQUIRE(source.SetTextureCount(Textures + 1));
-    REQUIRE(source.SetScalar(GlowSlot, 2.0f));
-    REQUIRE(source.SetTexture(MaskSlot, Textures));
-    auto cloned = source.TryClone(fixture.allocator);
-    REQUIRE(cloned);
-    DynamicMaterialInstance& clone = cloned.Value();
-    CHECK(clone.ParameterCount() == SlotCount && clone.Version() == 0);
-    CHECK(clone.Parameters().Data() != source.Parameters().Data());
-    CHECK(clone.Parameters()[GlowSlot].defaults[0] == 2.0);
-    CHECK(clone.Parameters()[MaskSlot].texture == static_cast<int32>(Textures));
-    CHECK(clone.BaseTextureCount() == Textures && clone.TextureCount() == Textures + 1);
-    CHECK(clone.SparseVolumeTextureCount() == Volumes);
-    CHECK(clone.ParentTexture(MaskSlot).Value() == source.ParentTexture(MaskSlot).Value());
-
-    REQUIRE(clone.SetScalar(GlowSlot, 3.0f));
-    CHECK(source.Parameters()[GlowSlot].defaults[0] == 2.0);
-}
-
 } // namespace dynamic_material_instance_tests_file

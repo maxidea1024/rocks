@@ -6,7 +6,9 @@
 #include <Plume/PlumeLibraryVisibility.h>
 #include <Plume/PlumeModuleDependency.h>
 #include <Plume/PlumeModuleDependencyUsage.h>
+#include <Plume/PlumePortSourceKind.h>
 #include <Plume/PlumeScriptVersion.h>
+#include <Plume/PlumeTypeRegistry.h>
 #include <TestSupport/Test.h>
 
 #include <stdio.h>
@@ -969,9 +971,10 @@ TEST(PlumeCook_EmitterStateAwaken) {
     CHECK(trace.ages[4] != 0.0f);
 }
 
-// Scale Spawn Count 참(거리 판정 켬): 커브 포트 호출이 들어가 PU8 전 UnsupportedFeature 하나다
-// (subject SampleCurve, callPath는 바깥부터 EmitterRef·모듈 호출 노드 — 6.12.11).
-TEST(PlumeCook_EmitterStateScaleSpawnCountBlocked) {
+// Scale Spawn Count 참(거리 판정 켬)은 PU8e3부터 컴파일된다(09.11.12절 — 엔진 원본 portType이
+// 등록된 포트 class다): 메시지가 없고 포트 근원은 ScaleSpawnCountCurve의 CurvePort 하나다(값
+// golden은 PU8e3b PlumeCurveModule_*).
+TEST(PlumeCook_EmitterStateScaleSpawnCountCompiles) {
     ModuleBench bench;
     REQUIRE(EstReady(bench));
     EmitterStateCall call = EstDistanceCall();
@@ -981,15 +984,19 @@ TEST(PlumeCook_EmitterStateScaleSpawnCountBlocked) {
     pct::SystemDoc system = EstSystem(bench);
     auto compiled = CompilePlumeSystem(BenchCompile::BenchRequest(bench, system, es.Emitters()));
     REQUIRE(static_cast<bool>(compiled));
-    CHECK(!compiled.Value().succeeded);
-    const Array<PlumeCompileMessage>& messages = compiled.Value().messages;
-    REQUIRE(messages.Size() == 1);
-    CHECK(messages[0].code == PlumeCompileMessageCode::UnsupportedFeature);
-    CHECK(messages[0].subject.View() == "SampleCurve");
-    // 포트 호출은 Emitter State 그래프에 바로 있어 경로는 둘이다.
-    REQUIRE(messages[0].callPath.Size() == 2);
-    CHECK(messages[0].callPath[0] == system.updateEmitterRef);
-    CHECK(messages[0].callPath[1] == es.call);
+    if (!compiled.Value().succeeded || !compiled.Value().messages.IsEmpty()) {
+        for (const PlumeCompileMessage& message : compiled.Value().messages) {
+            fprintf(stderr, "emitter state message %u: %.*s\n", static_cast<uint32>(message.code),
+                    static_cast<int>(message.subject.View().ByteCount()),
+                    message.subject.View().Data());
+        }
+    }
+
+    CHECK(compiled.Value().succeeded);
+    CHECK(compiled.Value().messages.IsEmpty());
+    REQUIRE(compiled.Value().portSources.Size() == 1);
+    CHECK(compiled.Value().portSources[0].kind == PlumePortSourceKind::Object);
+    CHECK(PlumeTypeRegistry::Name(compiled.Value().portSources[0].type) == "CurvePort");
 }
 
 // 자산: 버전·노출·분류·설명·mask·의존(UE 그대로 — Emitter State는 제공 셋·필요 SystemState).

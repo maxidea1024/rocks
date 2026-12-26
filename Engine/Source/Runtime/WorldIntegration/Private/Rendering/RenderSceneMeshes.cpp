@@ -9,7 +9,7 @@
 #include "SceneMeshRecord.h"
 
 // 장면 연결의 실행 중 메시다(Docs/Design/UiToolkit 53.11.7절 UH6e2): 첫 사용자 때 버퍼를 올리고,
-// 마지막 사용자가 놓으면 제거가 받아들여진 뒤의 lane 표지에서 버퍼를 놓는다.
+// 마지막 사용자가 놓으면 제거가 받아들여진 뒤의 lane 마커에서 버퍼를 놓는다.
 namespace rocks {
 
 namespace {

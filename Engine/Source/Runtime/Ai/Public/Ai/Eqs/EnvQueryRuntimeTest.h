@@ -8,6 +8,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <Object/ObjectHandle.h>
 
@@ -15,6 +16,7 @@ namespace rocks {
 
 class EnvQueryInstance;
 class EnvQueryItemType;
+struct EnvQueryDescribeContext;
 
 // 실행 시험 기반이다(UE UEnvQueryTest의 동작 몫 — Docs/Design/AiRuntime 11.6절). 에셋 시험이
 // 만들고 template이 가진다(불변·공유). 비용과 받는 item 형식은 파생 생성자가 정하고, 거르기·점수
@@ -47,6 +49,15 @@ public:
 
     // query의 item을 거르고 점수를 매긴다(UE RunTest — EnvQueryItemIterator로 돈다).
     virtual void RunTest(EnvQueryInstance& query) const noexcept = 0;
+
+    // 디버거가 보이는 제목 한 줄이다(UE GetDescriptionTitle — 15.7.2절). 기본은 노드 이름이다.
+    virtual void DescribeTo(const EnvQueryDescribeContext& context,
+                            StringBuilderBase& out) const noexcept;
+
+    // 거르기와 점수의 조건 한 줄이다(UE GetDescriptionDetails). 기본은 AppendRules다. 참거짓 시험은
+    // 재정의해서 조건의 이름을 준다.
+    virtual void DescribeDetailsTo(const EnvQueryDescribeContext& context,
+                                   StringBuilderBase& out) const noexcept;
 
     // type의 item을 받는지다(UE IsSupportedItem — type이 있고 ValidItemType이거나 그 파생).
     bool IsSupportedItem(const EnvQueryItemType* type) const noexcept;
@@ -126,7 +137,17 @@ protected:
         : cost_(cost), validItemType_(&validItemType), nodeName_(allocator) {
     }
 
+    // 거르기와 점수의 설정을 "at least 100.00, prefer greater [x1.00]"처럼 붙인다. condition은
+    // 참거짓 시험이 참일 때의 뜻이다("hit"이면 "require not hit").
+    void AppendRules(const EnvQueryDescribeContext& context, StringView condition,
+                     StringBuilderBase& out) const noexcept;
+
 private:
+    void AppendFilterRule(const EnvQueryDescribeContext& context, StringView condition,
+                          StringBuilderBase& out) const noexcept;
+    void AppendScoreRule(const EnvQueryDescribeContext& context, StringView condition,
+                         StringBuilderBase& out) const noexcept;
+
     // template 만들기가 에셋 설정을 복사한다(Private/Eqs/EnvQueryTemplateBuild.cpp).
     friend class EnvQueryTemplateBuilder;
 

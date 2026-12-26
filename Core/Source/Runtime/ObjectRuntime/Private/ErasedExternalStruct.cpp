@@ -455,6 +455,12 @@ uint32 ErasedValueDataDepth(ValueKind kind, const RuntimeValueOps& ops, const vo
     return 0;
 }
 
+const ErasedStructLayout* RuntimeStructLayoutOf(const RuntimeStructOps& ops) noexcept {
+    return ops.constructWith == &ConstructStruct
+               ? static_cast<const ErasedStructLayout*>(ops.constructContext)
+               : nullptr;
+}
+
 uint32 ErasedStructDataDepth(const RuntimeStructOps& ops, const void* value,
                              uint32 limit) noexcept {
     return value != nullptr && ops.constructWith == &ConstructStruct ? StructDepth(value, limit)

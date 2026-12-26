@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 
 namespace rocks::editor {
@@ -14,6 +16,10 @@ ROCKS_STRUCT(Settings(Branch = "Editor", Section = "AudioInspector"),
 struct AudioInspectorUserSettings {
     ROCKS_GENERATED_BODY()
 
+    explicit AudioInspectorUserSettings(Allocator& allocator) noexcept
+        : hiddenColumns(allocator), shownColumns(allocator) {
+    }
+
     // 멈춘 재생을 테이블에 남기는 시간이다.
     ROCKS_PROPERTY(Edit, UserConfig, Category = "Playbacks",
                    DisplayName = "Keep Ended Sounds in Milliseconds", Min = 0, Max = 60000,
@@ -24,6 +30,14 @@ struct AudioInspectorUserSettings {
     ROCKS_PROPERTY(Edit, UserConfig, Category = "Playbacks", DisplayName = "Show Decibels",
                    Help = "Shows volume and amplitude in decibels instead of linear values.")
     bool showDecibels = true;
+
+    // 처음에 보이지만 사용자가 숨긴 열이다("<테이블>.<열>" — 예: "Playbacks.Pitch"). 헤더의 메뉴가
+    // 바꾼다. 모르는 이름은 그대로 둔다. 설정 화면에는 나오지 않는다.
+    ROCKS_PROPERTY(UserConfig) Array<String> hiddenColumns;
+
+    // 처음에 숨지만 사용자가 보이게 한 열이다(예: "Playbacks.LowPass"). 나머지는 hiddenColumns와
+    // 같다.
+    ROCKS_PROPERTY(UserConfig) Array<String> shownColumns;
 };
 
 } // namespace rocks::editor

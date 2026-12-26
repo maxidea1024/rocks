@@ -20,6 +20,7 @@
 #include <World/Actor.generated.h>
 #include <World/LevelSaveChecks.h>
 #include <World/LevelStrip.h>
+#include <WorldBody/WorldBodyRegistryBinding.h>
 
 namespace rocks {
 
@@ -81,7 +82,7 @@ public:
         : allocator_(allocator), types_(types), editor_(editor), out_(out), failure_(failure),
           keep_(allocator), kept_(allocator), keptInfo_(allocator), keptEntities_(allocator),
           omittedHandles_(allocator), omittedEntities_(allocator), graphs_(allocator),
-          softUses_(allocator) {
+          softUses_(allocator), classUses_(allocator) {
     }
 
     // 본문을 올리고 검증·빼기·Cooked 인코딩까지 한다(registry가 살아 있는 동안). checkOnly면
@@ -153,6 +154,7 @@ public:
 
         out_.archetype = Move(finished.Value());
         out_.softUses = Move(softUses_);
+        out_.classUses = Move(classUses_);
         return Result<void>::Success();
     }
 
@@ -222,7 +224,7 @@ private:
         if (auto made = EncodePrefabGraphs(allocator_, registry, types_, access,
                                            ClassDefaultsConfiguration::Cooked, kept_.View(),
                                            keptInfo_.View(), keptEntities_.View(), starts.View(),
-                                           graphs_, failure_, &omitted, &softUses_);
+                                           graphs_, failure_, &omitted, &softUses_, &classUses_);
             !made) {
             if (failure_ != nullptr) {
                 failure_->asset = Asset();
@@ -498,6 +500,8 @@ private:
     // 남은 노드의 Cooked 부분 그래프와 그 Soft 쓰임(그래프마다 합침)이다.
     Array<PrefabArchetypeGraph> graphs_;
     Array<WorldBodySoftUse> softUses_;
+    // 남은 본문 값이 고른 클래스다(그래프마다 합침).
+    Array<TypeId> classUses_;
 };
 
 // flattener의 본문 단계를 정책 없는 임시 Registry 안에서 한다(names pool — 닫기 실패는 Error
@@ -516,8 +520,22 @@ Result<void> RunPrefabCookStaged(Allocator& allocator, TypeRegistry& types, Name
     // 호출자가 다른 Registry의 접근 scope 안(예: 레벨 쿠킹 재인코드의 임시 Registry)에서 불러도
     // 임시 Registry 접근은 그 Registry 문맥으로 한다 — 바깥 scope가 남으면 WrongContext다.
     ObjectAccessScope scope(access);
-    auto rewritten = flattener.Rewrite(registry, access, checkOnly);
-    if (auto closed = registry.Shutdown(access); !closed) {
+    WorldBodyRegistryBinding binding("Prefab", asset.value, "cooking");
+    Result<void> rewritten = Result<void>::Success();
+    for (const PrefabArchetypeGraph& graph : editor.Graphs()) {
+        if (WorldBodyNeedsBinding(types, graph.types.View())) {
+            rewritten = binding.Bind(registry);
+            break;
+        }
+    }
+
+    if (rewritten) {
+        rewritten = flattener.Rewrite(registry, access, checkOnly);
+    }
+
+    const auto closed = registry.Shutdown(access);
+    binding.Release(closed.IsOk());
+    if (!closed) {
         Log::Error(LogPrefabCook,
                    "Prefab {Prefab} cook flatten could not close its temporary registry: "
                    "{Error}",
@@ -574,6 +592,7 @@ Result<void> CookPrefabArchetype(Allocator& allocator, TypeRegistry& types, Name
 
     out.archetype = SharedPtr<const PrefabArchetype>();
     out.softUses.Clear();
+    out.classUses.Clear();
     out.omitted = 0;
     const AssetId asset = editor.Asset();
     if (names == nullptr || editor.Configuration() != ClassDefaultsConfiguration::Editor ||
@@ -598,6 +617,7 @@ Result<void> CookPrefabArchetype(Allocator& allocator, TypeRegistry& types, Name
     if (!finished) {
         out.archetype = SharedPtr<const PrefabArchetype>();
         out.softUses.Clear();
+        out.classUses.Clear();
         if (failure != nullptr && failure->error == ErrorCode::None) {
             failure->error = finished.Error();
             failure->asset = asset;

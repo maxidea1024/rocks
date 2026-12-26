@@ -255,6 +255,10 @@ uint32 AssetManager::AssetRevision(AssetId asset) const noexcept {
     return revision != nullptr ? *revision : 0;
 }
 
+bool AssetManager::CanRefreshAssets() const noexcept {
+    return impl_ != nullptr && impl_->preparer != nullptr;
+}
+
 uint64 AssetManager::CompletedRefreshes() const noexcept {
     return impl_ != nullptr && impl_->OnOwnerThread() ? impl_->completedRefreshes : 0;
 }

@@ -30,5 +30,6 @@ public sealed class WorldIntegration : EngineModuleRules
 
     // MaterialRuntime: the shared material artifact selection the render scene connection uses to find the engine default material bundle
     // while the project shaders come from the provider (Docs/Design/MaterialSystem section 11.6, MDS-3c). Not used by the public headers.
-    protected override string[] PrivateDependencies => ["MaterialRuntime", "Task"];
+    // StaticLightingWorld: the per-World baked lighting registry the render scene reads its lightmaps from (Docs/Design/Renderer section 30.6.11).
+    protected override string[] PrivateDependencies => ["MaterialRuntime", "StaticLightingWorld", "Task"];
 }
