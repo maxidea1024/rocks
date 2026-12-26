@@ -8,18 +8,24 @@
 #include <Core/Math/RandomStream.h>
 #include <EnginePlume/PlumeSystemRuntimeData.h>
 #include <EnginePlume/PlumeSystemRuntimeInput.h>
+#include <Plume/ParticleBuffer.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeCompiledPortData.h>
 #include <Plume/PlumeCompiledScriptData.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeDataPort.generated.h>
+#include <Plume/PlumeEmitterInstance.h>
 #include <Plume/PlumeGraphPortDefault.generated.h>
 #include <Plume/PlumeGraphPortDefault.h>
+#include <Plume/PlumeInstanceDataRow.h>
 #include <Plume/PlumeInstanceSimSettings.h>
 #include <Plume/PlumePortDefaultObjects.h>
 #include <Plume/PlumePortSourceKind.h>
 #include <Plume/PlumeSimSeeds.h>
+#include <Plume/PlumeSimulationHost.h>
+#include <Plume/PlumeSimulationHostSettings.h>
 #include <Plume/PlumeSystemBatch.h>
+#include <Plume/PlumeSystemInstance.h>
 #include <Plume/PlumeTypeId.h>
 #include <PlumeCook/PlumeMakePortObjects.h>
 #include <PlumeCook/PlumePortObjects.h>
@@ -40,7 +46,8 @@
 // 근원), 쿠킹 사본(시스템·이미터·스크립트 주인 값, holder 제외, 에디터 되돌리기, 같은 byte, 같은
 // Registry 두 번), 진단 분류 표의 칸, User 포트 매개변수 검사, 예약 이름 겹침, 쓰기 실패 뒤 사본
 // Discard. PU8d2 실행 설정 포트 테이블(Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md
-// 9.10.7절 — 쿠킹 패키지의 portObjects·기본 User 객체로 만든 실행 객체, 손상 CorruptData)도 본다.
+// 9.10.7절 — 쿠킹 패키지의 portObjects·기본 User 객체로 만든 실행 객체, 손상 CorruptData)와 그
+// 설정으로 호스트에서 도는 쿠킹 값(PU8d2b — 9.10.9절)도 본다.
 namespace rocks::plume_port_objects_cook_test {
 
 using namespace plume_compiler_test;
@@ -76,6 +83,12 @@ constexpr StringView PortRuntimeSystemName = "PortSystem";
 constexpr int32 PortRuntimeSeed = 9;
 constexpr StringView PortRuntimeEmitterName = "A";
 constexpr StringView PortRuntimeVersionName = "V1";
+// 쿠킹 실행 시험(PU8d2b)의 프레임 수·dt·프레임마다 생성 수와 시험 포트 Scale 입력 기본값
+// (PlumeFixturePorts.cpp ScaleDefault)이다.
+constexpr int32 PortRunFrames = 3;
+constexpr float PortRunDelta = 0.25f;
+constexpr int32 PortRunSpawnCount = 2;
+constexpr float PortRunScaleInput = 2.0f;
 // User 근원 이름을 바꿔 매개변수를 찾지 못하게 하는 이름이다.
 constexpr StringView PortRuntimeMissingUser = "User.Missing";
 constexpr StringView PortRuntimeCountError =
@@ -419,6 +432,37 @@ Result<SharedPtr<PlumeSystemRuntimeData>> PortRuntimeMake(PortCookScene& scene, 
     input.registry = withRegistry ? &registry : nullptr;
     input.access = &access;
     return MakePlumeSystemRuntimeData(Move(data), input, scene.env.allocator);
+}
+
+// 인스턴스 System 값(float)이다.
+float PortRunSystemFloat(const PlumeCompiledSystemData& data, const PlumeSystemInstance& instance,
+                         StringView name) noexcept {
+    auto found = data.instanceLayout.FindVariable(name);
+    Need(static_cast<bool>(found), "port run system float is missing");
+    const PlumeInstanceDataRow at = instance.InstanceDataRow();
+    Need(at.buffer != nullptr, "port run instance has no data row");
+    return at.buffer->FloatComponent(
+        data.instanceLayout.Variable(found.Value()).floatStart)[at.row];
+}
+
+// slot 0 이미터 입자 중 name(float) 값이 value인 수다(속성이 없으면 0).
+int32 PortRunCount(const PlumeCompiledSystemData& data, const PlumeSystemInstance& instance,
+                   StringView name, float value) noexcept {
+    const PlumeEmitterInstance& emitter = instance.Emitter(0);
+    const PlumeDataSetLayout& layout = data.emitters[0].particleLayout;
+    auto found = layout.FindVariable(name);
+    const ParticleBuffer* buffer = emitter.Particles().CurrentData();
+    if (!found || buffer == nullptr) {
+        return 0;
+    }
+
+    const float* column = buffer->FloatComponent(layout.Variable(found.Value()).floatStart);
+    int32 count = 0;
+    for (int32 row = 0; row < emitter.NumParticles(); ++row) {
+        count += column[row] == value ? 1 : 0;
+    }
+
+    return count;
 }
 
 } // namespace
@@ -787,6 +831,57 @@ TEST(EnginePlume_PortRuntimeData) {
     PlumeInstanceSimSettings instanceSettings;
     instanceSettings.userPorts = runtime.userPorts.View();
     CHECK(static_cast<bool>(batch.Value()->AddInstance(instanceSettings, stream)));
+}
+
+// 쿠킹 값으로 도는 포트(PU8d2b — 9.10.9절): 모든 포트 모양 + 생성 정보를 쿠킹·로드해 실행 설정으로
+// 호스트에서 돈다. Scale 입력 기본값(PortRunScaleInput)에 쿠킹 사본 값을 곱한 값이 나온다 — 시스템
+// 갱신 System.F0(시스템 사본), 입자 갱신 PortA(이미터 사본)·PortB(원소 없는 노드의 새 객체)·
+// PortUser(기본 User 객체), 입자 생성 모듈 호출의 Particles.Age(스크립트 주인 사본). 입자 갱신은 앞
+// 프레임에 생긴 입자만 돈다(이번 프레임 생성은 갱신 앞이 아니다).
+TEST(EnginePlume_PortRuntimeRuns) {
+    PortCookScene scene;
+    REQUIRE(scene.ready);
+    SystemCookShape shape = PortCookAllShape();
+    shape.spawnCount = PortRunSpawnCount;
+    scene.Build(shape);
+    PortCookFillDefaults(scene);
+    SystemCookOut out(scene.env.allocator);
+    REQUIRE(PortCookCook(scene, out).IsOk());
+    const ObjectHandle loaded = scene.Load(out.sink.Bytes());
+    PlumeCompiledSystemData data;
+    PortCookLoadedData(scene, loaded, data);
+    auto made = PortRuntimeMake(scene, loaded, Move(data), true);
+    REQUIRE(made);
+    const PlumeSystemRuntimeData& runtime = *made.Value();
+    const PlumeCompiledSystemData& compiled = runtime.compiled;
+    PlumeSimulationHostSettings hostSettings;
+    hostSettings.seed = static_cast<uint64>(PortRuntimeSeed);
+    hostSettings.limitDeltaTime = false;
+    PlumeSimulationHost host(hostSettings);
+    auto batch = host.AddSystem(runtime.settings);
+    REQUIRE(batch);
+    PlumeInstanceSimSettings instanceSettings;
+    instanceSettings.userPorts = runtime.userPorts.View();
+    auto added = batch.Value()->AddInstance(instanceSettings);
+    REQUIRE(added);
+    const PlumeSystemInstance& instance = *added.Value();
+    for (int32 frame = 1; frame <= PortRunFrames; ++frame) {
+        REQUIRE(host.Tick(PortRunDelta).IsOk());
+    }
+
+    const int32 total = PortRunSpawnCount * PortRunFrames;
+    const int32 updated = PortRunSpawnCount * (PortRunFrames - 1);
+    REQUIRE(instance.Emitter(0).NumParticles() == total);
+    CHECK(PortRunSystemFloat(compiled, instance, "System.F0") ==
+          PortRunScaleInput * PortCookSystemScale);
+    CHECK(PortRunCount(compiled, instance, "Particles.Age",
+                       PortRunScaleInput * PortCookModuleScale) == total);
+    CHECK(PortRunCount(compiled, instance, "Particles.PortA",
+                       PortRunScaleInput * PortCookEmitterScale) == updated);
+    CHECK(PortRunCount(compiled, instance, "Particles.PortB",
+                       PortRunScaleInput * PortCookFreshScale) == updated);
+    CHECK(PortRunCount(compiled, instance, "Particles.PortUser",
+                       PortRunScaleInput * PortCookUserScale) == updated);
 }
 
 // 손상된 포트 자료는 실행 설정을 만들지 않는다(Error 로그 하나씩): 근원 수가 portObjects 수와 다름·
