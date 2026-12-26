@@ -43,6 +43,22 @@ bool Window::IsMaximized() const noexcept {
     return false;
 }
 
+Result<WindowPlacement> Window::RestoredPlacement() const noexcept {
+    const auto origin = ClientToDesktop({});
+    if (!origin) {
+        return Result<WindowPlacement>::Failure(origin.Error());
+    }
+
+    return Result<WindowPlacement>::Success(
+        {.desktopPosition = origin.Value(),
+         .size = Vec2(static_cast<float>(Width()), static_cast<float>(Height())) / DpiScale(),
+         .maximized = IsMaximized()});
+}
+
+bool Window::IsShown() const noexcept {
+    return true;
+}
+
 void Window::PumpEvents(input::InputQueue& queue) noexcept {
     PumpMessages();
     TakeEvents(queue);

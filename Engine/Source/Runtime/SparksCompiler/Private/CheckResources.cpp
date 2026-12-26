@@ -45,6 +45,21 @@ bool TypeChecker::IsSavesFunction(uint32 symbol) const noexcept {
            compilation_.symbols_[entry.owner].name == SavesName;
 }
 
+// 버린 저장 요청(S0901)의 수정 예다. 결과 없이 부르는 짝(`SaveAndForget`)은 `Save`에만 있다.
+static StringView SavesDiscardFix(StringView function) noexcept {
+    if (function == "Save") {
+        return "Wait for it, as in 'await Saves.Save(...)', keep it in a 'let', or use "
+               "'Saves.SaveAndForget'.";
+    }
+
+    if (function == "RestoreWorld") {
+        return "Wait for it before you open the level, as in 'await Saves.RestoreWorld(...)', or "
+               "keep it in a 'let'.";
+    }
+
+    return "Wait for it, as in 'let result = await ...;', or keep it in a 'let'.";
+}
+
 void TypeChecker::CheckResources(uint32 module) noexcept {
     Compilation& c = compilation_;
     const SyntaxTree& tree = c.trees_[module];
@@ -235,13 +250,12 @@ void TypeChecker::CheckResources(uint32 module) noexcept {
 
             if (upEntry.kind == SyntaxKind::ExpressionStatement ||
                 upEntry.kind == SyntaxKind::DiscardAssignment) {
-                if (entry.kind == SyntaxKind::Call &&
-                    IsSavesFunction(c.NodeSymbol(module, tree.Child(node, 0)))) {
+                const uint32 callee = c.NodeSymbol(module, tree.Child(node, 0));
+                if (IsSavesFunction(callee)) {
                     Report(context, DiagnosticCode::DiscardedResource, node,
                            "The result of this save request is dropped.",
                            "A save request holds the result until something waits for it.",
-                           "Wait for it, as in 'await Saves.Save(...)', keep it in a 'let', or use "
-                           "'Saves.SaveAndForget'.");
+                           SavesDiscardFix(c.symbols_[callee].name));
                     continue;
                 }
 

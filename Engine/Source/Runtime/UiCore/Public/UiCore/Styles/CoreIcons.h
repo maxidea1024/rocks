@@ -103,6 +103,9 @@ inline constexpr VectorImageKey Console = VectorImageKey::FromPath("Common/Conso
 // "AssetEditor.SaveAsset"·"PlayWorld.PlayInViewport"·"LevelEditor.GameSettings" — 주 툴바
 // Save·Play·Settings, Docs/Design/RocksStrata 20.11절 STD166).
 inline constexpr VectorImageKey Save = VectorImageKey::FromPath("Common/Save");
+// 고치기와 다시 읽기다(UE "Icons.Edit"·"Icons.Refresh").
+inline constexpr VectorImageKey Edit = VectorImageKey::FromPath("Common/Edit");
+inline constexpr VectorImageKey Refresh = VectorImageKey::FromPath("Common/Refresh");
 inline constexpr VectorImageKey Play = VectorImageKey::FromPath("Common/Play");
 // Tryout 끝내기다(UE "PlayWorld.StopPlaySession" — 주 툴바 Stop, Docs/Design/RocksStrata
 // 35.13절 5, Rocks가 그린 둥근 사각형 SVG).

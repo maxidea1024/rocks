@@ -6,6 +6,7 @@
 
 namespace rocks {
 
+class CookDependencyOpener;
 struct ObjectAccessContext;
 class ObjectRegistry;
 

@@ -82,8 +82,10 @@ struct MeshAsset {
     bool skyOnly = false;
     // 굽기 모양 키다(빌드했으면 있다 — 인스턴스 지문의 재료, 14.9.10절).
     ContentHash shapeKey{};
-    // 빌드했다. 거짓이면 failure가 IGN032 detail이다(1 열기, 2 빌드).
+    // 빌드했다. 거짓이면 failure가 IGN032 detail이다(1 열기, 2 빌드 — empty면 0).
     bool usable = false;
+    // LOD가 하나도 없는 메시다(막 만든 메시). 그릴 것도 구울 것도 없어 진단 없이 뺀다.
+    bool empty = false;
     uint64 failure = 0;
     // 쿠킹 LOD 순서의 굽기 LOD 빌드 결과다.
     Array<StaticMeshBuildResult> lods;

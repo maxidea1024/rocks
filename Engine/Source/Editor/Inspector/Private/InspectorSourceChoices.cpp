@@ -9,6 +9,7 @@
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorBackend/WorldEditing/WorldSettingsActorCheck.h>
+#include <Localization/TextSort.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/EditCondition.h>
 #include <Object/EditOptions.h>
@@ -27,27 +28,29 @@ namespace {
 // Component 후보 표시 이름의 이음표다("{Actor}.{Component 타입}").
 constexpr StringView ComponentChoiceSeparator = ".";
 
-// 객체 후보 순서다(표시 이름 byte 순, 같으면 handle 순 — 결정적).
-bool ObjectChoiceBefore(const InspectorObjectChoice& left,
-                        const InspectorObjectChoice& right) noexcept {
-    const int order = StringView::CompareBytes(left.displayName.View(), right.displayName.View());
-    if (order != 0) {
-        return order < 0;
+// 후보 순서다: 보이는 이름(화면 언어 순) → TypeId.
+Result<void> AppendTypeChoiceKey(const InspectorTypeChoice& choice, ShownTextKey& key) noexcept {
+    auto added = key.Append(choice.displayName);
+    if (added) {
+        added = key.AppendNumber(choice.type.high);
     }
 
-    return ObjectHandleLess(left.object, right.object);
+    return added ? key.AppendNumber(choice.type.low) : Move(added);
 }
 
-// 후보 순서다(원문 표시 이름 byte 순, 같으면 TypeId 순 — 결정적, 번역 글자로 정렬하지 않는다).
-bool TypeChoiceBefore(const InspectorTypeChoice& left, const InspectorTypeChoice& right) noexcept {
-    const int order = StringView::CompareBytes(left.displayName.SourcePattern(),
-                                               right.displayName.SourcePattern());
-    if (order != 0) {
-        return order < 0;
+// 후보 순서다: 이름(화면 언어 순) → handle. 이름이 같은 Actor도 늘 같은 차례로 보인다.
+Result<void> AppendObjectChoiceKey(const InspectorObjectChoice& choice,
+                                   ShownTextKey& key) noexcept {
+    auto added = key.Append(choice.displayName.View());
+    if (added) {
+        added = key.AppendNumber(choice.object.registry);
     }
 
-    return left.type.high != right.type.high ? left.type.high < right.type.high
-                                             : left.type.low < right.type.low;
+    if (added) {
+        added = key.AppendNumber(choice.object.slot);
+    }
+
+    return added ? key.AppendNumber(choice.object.generation) : Move(added);
 }
 
 // 클래스 후보 표지 조건이다(Abstract는 AllowAbstract일 때만, Deprecated·HiddenInPicker는 빠진다 —
@@ -389,8 +392,12 @@ Result<void> InspectorSource::TypeChoices(uint64 key, ValueKind kind,
         }
     }
 
-    out.Sort(&TypeChoiceBefore);
-    return Result<void>::Success();
+    auto sorted = SortByShownText(out.View(), CurrentTextContext(), &AppendTypeChoiceKey);
+    if (!sorted) {
+        out.Clear();
+    }
+
+    return sorted;
 }
 
 Result<const InspectorNode*> InspectorSource::ReferenceNode(uint64 key) const noexcept {
@@ -450,8 +457,12 @@ Result<void> InspectorSource::ObjectChoices(uint64 key,
                      InspectorMaxObjectChoices, node.persistId.View());
     }
 
-    out.Sort(&ObjectChoiceBefore);
-    return Result<void>::Success();
+    auto sorted = SortByShownText(out.View(), CurrentTextContext(), &AppendObjectChoiceKey);
+    if (!sorted) {
+        out.Clear();
+    }
+
+    return sorted;
 }
 
 Result<ObjectHandle> InspectorSource::SelectedObject(uint64 key) const noexcept {

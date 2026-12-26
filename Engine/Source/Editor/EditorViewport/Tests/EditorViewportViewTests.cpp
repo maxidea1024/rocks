@@ -938,6 +938,10 @@ struct KeyInteraction final : public editor::EditorViewportInteraction {
     void OnPressLost() noexcept override {
         ++losts;
     }
+    void OnOtherButtonDown(EditorViewportButton other) noexcept override {
+        ++otherButtons;
+        lastOther = other;
+    }
     void OnHover(const Optional<editor::EditorViewportPointer>&) noexcept override {
     }
 
@@ -959,6 +963,8 @@ struct KeyInteraction final : public editor::EditorViewportInteraction {
     EditorViewportButton button = EditorViewportButton::Middle;
     int32 drags = 0;
     int32 releases = 0;
+    int32 otherButtons = 0;
+    EditorViewportButton lastOther = EditorViewportButton::Middle;
     Optional<input::MouseCursor> cursor{};
     editor::EditorViewportKey last{};
 };
@@ -1066,12 +1072,16 @@ TEST(EditorViewportView_HookTakesAnyButton) {
     hook.takeLeft = true;
     view.SetInteraction(&hook);
 
-    // 받은 오른쪽 누름은 카메라를 돌리지 않는다. 다른 단추의 뗌은 누름을 끝내지 않는다.
+    // 받은 오른쪽 누름은 카메라를 돌리지 않는다. 다른 단추의 누름은 알리기만 하고, 그 뗌은 받은
+    // 누름을 끝내지 않는다.
     const uint64 revision = view.Navigation().Revision();
     REQUIRE(bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Right));
     CHECK(hook.button == EditorViewportButton::Right);
     CHECK(bench.MoveBy(ViewTestCenter + Vec2{30, 0}, Vec2{30, 0}));
     CHECK(hook.drags == 1);
+    (void)bench.Pointer(ui::PointerEventType::Down, ViewTestCenter, input::MouseButton::Left);
+    CHECK(hook.otherButtons == 1 && hook.lastOther == EditorViewportButton::Left);
+    CHECK(hook.button == EditorViewportButton::Right);
     (void)bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Left);
     CHECK(hook.releases == 0);
     CHECK(bench.Pointer(ui::PointerEventType::Up, ViewTestCenter, input::MouseButton::Right));

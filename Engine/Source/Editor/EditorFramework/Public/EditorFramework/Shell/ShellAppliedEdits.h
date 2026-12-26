@@ -8,6 +8,7 @@
 #include <EditorFramework/Shell/AppliedAssetReader.h>
 #include <EditorFramework/Shell/AppliedEditsHold.h>
 #include <EditorFramework/Shell/AssetPreviewWriter.h>
+#include <EditorFramework/Shell/AssetShownState.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRefs.h>
@@ -71,6 +72,11 @@ public:
     // 인스턴스)이면 끄는 도중의 값이 미리보기에만 보인다. 사본을 하나씩 쿠킹하므로 쿠킹이 빠른
     // 에셋에만 쓴다. 오류: 할당 실패(끄기는 실패하지 않는다).
     Result<void> SetShownWhileEditing(AssetId asset, bool isShown) noexcept;
+
+    // viewport가 보이는 asset이 지금 문서와 같은가다. 붙잡지 않은 에셋도 묻는다(메시 편집기 등).
+    // 화면의 번호로 문서를 고치는 명령이 부른다:
+    //   if (args.appliedEdits->ShownState(mesh) == AssetShownState::Current) { ... }
+    AssetShownState ShownState(AssetId asset) const noexcept;
 
     // 저장된 에셋의 적용한 상태를 저장한 상태로 옮긴다. 셸이 프레임마다 ShellUnsavedEdits::Tick
     // 앞에서 부른다.

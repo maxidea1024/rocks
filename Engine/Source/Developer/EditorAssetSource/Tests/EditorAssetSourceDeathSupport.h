@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
+
 #include <Base/Types.h>
 #include <Platform/Process.h>
 #include <string.h>
@@ -17,11 +19,17 @@ namespace rocks::editor_source_test {
 constexpr const char* OtherThreadFatal = "EditorAssetSource used from another thread";
 
 // probe mode의 scenario를 자식 프로세스로 돌린다. 정상 종료(0)가 아니고 stderr에 message가 있으면
-// 참이다(실행 파일 경로·프로세스 시작 실패·시간 초과는 거짓).
+// 참이다(실행 파일 경로·프로세스 시작 실패·시간 초과는 거짓). Fatal로 끝난 자식은 자기 시험 폴더를
+// 지우지 못하므로 부모의 임시 폴더 안에서 돌리고 부모가 지운다.
 inline bool ProbeFails(const char* mode, const char* scenario, const char* message) noexcept {
     char executable[4096];
     usize executableBytes = 0;
     if (!platform::GetExecutablePath(executable, sizeof(executable), executableBytes)) {
+        return false;
+    }
+
+    const asset_database_test::TempProject home("death-home");
+    if (!home.made) {
         return false;
     }
 
@@ -32,6 +40,8 @@ inline bool ProbeFails(const char* mode, const char* scenario, const char* messa
     info.executableBytes = executableBytes;
     info.arguments = arguments;
     info.argumentCount = 3;
+    info.workingDirectory = home.root;
+    info.workingDirectoryBytes = home.rootBytes;
     info.output = platform::ProcessStreamMode::Null;
     info.error = platform::ProcessStreamMode::Pipe;
     // Fatal 앞 로그가 길어도 문구가 잘리지 않을 만큼이다.

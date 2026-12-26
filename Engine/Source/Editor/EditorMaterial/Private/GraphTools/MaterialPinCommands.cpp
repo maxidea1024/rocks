@@ -139,7 +139,8 @@ struct PinArray {
     StringView mapping = {};
 };
 
-constexpr PinArray PinArrays[] = {
+// 다른 모듈(DLL)의 함수 주소는 상수식이 아니다.
+const PinArray PinArrays[] = {
     {MaterialConvertNodeType, PinDirection::Input, "convertInputs",
      &GeneratedType<material::ConvertInput>::Schema, "inputIndex"},
     {MaterialConvertNodeType, PinDirection::Output, "convertOutputs",

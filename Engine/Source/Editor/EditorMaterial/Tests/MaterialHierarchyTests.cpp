@@ -26,6 +26,12 @@ constexpr StringView FirstPath = "/Game/Rocks/MI_Alpha";
 constexpr StringView SecondPath = "/Game/Rocks/MI_beta";
 constexpr StringView InnerPath = "/Game/Rocks/Deep/MI_Inner";
 
+// 만들고 저장한 에셋은 이미 닫혀 있을 수 있다. 열려 있으면 닫는다.
+bool CloseAsset(InstanceAssetBench& bench, AssetId asset) noexcept {
+    return bench.Packages().Find(asset) == nullptr ||
+           static_cast<bool>(bench.Packages().Close(asset));
+}
+
 struct HierarchyRig {
     HierarchyRig() noexcept : found(bench.env.allocator) {
         // 이름의 대소문자와 만든 순서가 결과의 순서를 바꾸지 않는다.
@@ -156,9 +162,8 @@ TEST(MaterialHierarchy_StopsAtACycle) {
 TEST(MaterialHierarchy_ReadsClosedInstancesFromTheIndex) {
     HierarchyRig rig;
     REQUIRE(rig.ok);
-    REQUIRE(rig.bench.Packages().Close(rig.inner));
-    REQUIRE(rig.bench.Packages().Close(rig.first));
-    REQUIRE(rig.bench.Packages().Close(rig.second));
+    REQUIRE(CloseAsset(rig.bench, rig.inner) && CloseAsset(rig.bench, rig.first) &&
+            CloseAsset(rig.bench, rig.second));
     REQUIRE(rig.Read(rig.bench.rock));
     CHECK(HierarchyRig::Holds(rig.found.instances, {rig.first, rig.second}));
     REQUIRE(rig.Read(rig.inner));
@@ -192,12 +197,8 @@ TEST(MaterialHierarchy_FindsClosedInstancesWithTheirOwnShaders) {
     const Result<AssetId> copy = editor::CopyMaterialInstance(
         rig.bench.Session(), rig.second, "/Game/Rocks/MI_Copy", rig.bench.report);
     REQUIRE(copy);
-    if (rig.bench.Packages().Find(copy.Value()) != nullptr) {
-        REQUIRE(rig.bench.Packages().Close(copy.Value()));
-    }
-
-    REQUIRE(rig.bench.Packages().Close(rig.inner));
-    REQUIRE(rig.bench.Packages().Close(rig.first));
+    REQUIRE(CloseAsset(rig.bench, copy.Value()) && CloseAsset(rig.bench, rig.inner) &&
+            CloseAsset(rig.bench, rig.first));
     CHECK(rig.Derives({rig.second, copy.Value()}));
     CHECK(rig.bench.Packages().Find(copy.Value()) == nullptr);
     CHECK(rig.bench.Packages().Find(rig.first) == nullptr);
@@ -225,7 +226,7 @@ TEST(MaterialHierarchy_ListsFunctionInstances) {
     CHECK(HierarchyRig::Holds(found.parents, {function}));
     CHECK(HierarchyRig::Holds(found.instances, {inner}));
 
-    REQUIRE(bench.Packages().Close(inner) && bench.Packages().Close(first));
+    REQUIRE(CloseAsset(bench, inner) && CloseAsset(bench, first));
     REQUIRE(read(function));
     REQUIRE(HierarchyRig::Holds(found.instances, {first}));
     CHECK(found.instances[0].type == ObjectTypeIdOf<MaterialFunctionInstance>());

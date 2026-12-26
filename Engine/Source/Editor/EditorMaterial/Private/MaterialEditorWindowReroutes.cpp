@@ -94,7 +94,7 @@ void MaterialEditorWindow::ReleaseReroutes() noexcept {
 }
 
 bool MaterialEditorWindow::IsShowingReroutes() const noexcept {
-    return reroutes_ && docks_ && docks_->IsActive(MaterialEditorNamedReroutesTab);
+    return reroutes_ && docks_ && docks_->IsActiveInGroup(MaterialEditorNamedReroutesTab);
 }
 
 bool MaterialEditorWindow::SelfCheckReroutes(const PanelSelfCheckContext& context) noexcept {

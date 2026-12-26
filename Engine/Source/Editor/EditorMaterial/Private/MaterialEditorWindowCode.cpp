@@ -110,7 +110,7 @@ void MaterialEditorWindow::ReleaseCode() noexcept {
 }
 
 bool MaterialEditorWindow::IsShowingCode() const noexcept {
-    return code_ && docks_ && docks_->IsActive(MaterialEditorHlslCodeTab);
+    return code_ && docks_ && docks_->IsActiveInGroup(MaterialEditorHlslCodeTab);
 }
 
 void MaterialEditorWindow::UpdateCode() noexcept {

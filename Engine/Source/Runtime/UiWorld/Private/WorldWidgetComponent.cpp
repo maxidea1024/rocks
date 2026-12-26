@@ -14,6 +14,9 @@
 #include <World/Actor.generated.h>
 #include <World/World.h>
 
+#include "WidgetSurfaceMaterials.h"
+#include "WidgetSurfaceShape.h"
+
 namespace rocks::ui {
 
 namespace {
@@ -32,23 +35,6 @@ constexpr float MaximumArcAngle = 180.0f;
 constexpr float MaxDrawSize = 16384.0f;
 #endif
 
-// 원통 조각의 값이다. 원의 중심은 로컬 x = apothem이고 호는 x ≤ 0 쪽으로 휜다.
-struct CylinderArc {
-    double angle = 0.0;
-    double radius = 0.0;
-    double apothem = 0.0;
-    double chord = 0.0;
-};
-
-CylinderArc MakeCylinderArc(double arcLength, double degrees) noexcept {
-    CylinderArc arc;
-    arc.angle = math::DegreesToRadians(degrees);
-    arc.radius = arcLength / arc.angle;
-    arc.apothem = arc.radius * math::Cos(arc.angle * 0.5);
-    arc.chord = 2.0 * arc.radius * math::Sin(arc.angle * 0.5);
-    return arc;
-}
-
 } // namespace
 
 Result<void> RegisterUiWorldTypes(ModuleRegistration& registration) noexcept {
@@ -56,7 +42,8 @@ Result<void> RegisterUiWorldTypes(ModuleRegistration& registration) noexcept {
 }
 
 WorldWidgetComponent::WorldWidgetComponent(Allocator& allocator) noexcept
-    : MeshComponent(allocator), widgetAsset_(allocator), window_(allocator) {
+    : MeshComponent(allocator), widgetAsset_(allocator), window_(allocator),
+      replacedMaterials_(allocator) {
 }
 
 ObjectHandle WorldWidgetComponent::GetWidget() const noexcept {
@@ -152,7 +139,7 @@ bool WorldWidgetComponent::DrawsAtDesiredSize() const noexcept {
 void WorldWidgetComponent::SetGeometryMode(WidgetGeometryMode mode) noexcept {
     if (geometryMode_ != mode) {
         ChangeFieldNow(EditEffect::Rebuild, &WorldWidgetComponent::AssignGeometryMode, mode);
-        RefreshShape();
+        RefreshShape(true);
     }
 }
 
@@ -168,7 +155,7 @@ Result<void> WorldWidgetComponent::SetCylinderArcAngle(float degrees) noexcept {
     if (cylinderArcAngle_ != degrees) {
         ChangeFieldNow(EditEffect::Rebuild, &WorldWidgetComponent::AssignCylinderArcAngle, degrees);
         if (geometryMode_ == WidgetGeometryMode::Cylinder) {
-            RefreshShape();
+            RefreshShape(true);
         }
     }
 
@@ -182,17 +169,31 @@ float WorldWidgetComponent::CylinderArcAngle() const noexcept {
 void WorldWidgetComponent::ApplyDrawSize(Vec2 size) noexcept {
     if (currentDrawSize_ != size) {
         currentDrawSize_ = size;
-        RefreshShape();
+        RefreshShape(false);
     }
 }
 
-void WorldWidgetComponent::RefreshShape() noexcept {
+void WorldWidgetComponent::RefreshSurfaceShape(bool reshaped) noexcept {
     InvalidateBounds();
+    surfaceMeshStale_ = surfaceMeshStale_ || reshaped;
     if (!IsRegistered()) {
         return;
     }
 
-    MarkRenderStateDirtyIfPresent();
+    // 크기가 0이 되거나 생기면 면을 바로 지우거나 만든다. 만들지 못하면 다음 그리기가 다시 한다.
+    if (WantsSystemState(SystemStateKind::Render) != HasSystemState(SystemStateKind::Render)) {
+        (void)RecreateSystemStateNow(SystemStateKind::Render);
+    } else if (reshaped) {
+        MarkRenderStateDirtyIfPresent();
+    }
+}
+
+void WorldWidgetComponent::RefreshShape(bool reshaped) noexcept {
+    RefreshSurfaceShape(reshaped);
+    if (!IsRegistered()) {
+        return;
+    }
+
     // 상자가 생기거나 없어지면 물리 상태를 만들거나 지운다(실패는 그 함수가 Warning으로 남긴다).
     if (WantsSystemState(SystemStateKind::Physics) != HasSystemState(SystemStateKind::Physics)) {
         (void)RecreateSystemStateNow(SystemStateKind::Physics);
@@ -251,6 +252,7 @@ bool WorldWidgetComponent::TryLocalBounds(ComponentBounds& local) const noexcept
 Result<void> WorldWidgetComponent::OnRegister() noexcept {
     // 역직렬화는 setter를 거치지 않는다. 물리 상태를 만들기 전에 크기를 맞춘다.
     currentDrawSize_ = drawAtDesiredSize_ ? Vec2{} : drawSize_;
+    surfaceMeshStale_ = true;
     InvalidateBounds();
     if (auto registered = MeshComponent::OnRegister(); !registered) {
         return registered;
@@ -271,6 +273,9 @@ Result<void> WorldWidgetComponent::OnRegister() noexcept {
 }
 
 void WorldWidgetComponent::OnUnregister() noexcept {
+    // 보관 타깃은 아래에서 사라진다.
+    HideSurface();
+    ReleaseSurfaceMaterial();
     if (auto* widgets = GetWorld().GetSubsystem<WorldWidgetSubsystem>()) {
         widgets->RemoveComponent(Handle());
     }
@@ -340,6 +345,7 @@ const SoftObjectRef<WidgetAsset>& WorldWidgetComponent::GetWidgetAsset() const n
 }
 
 void WorldWidgetComponent::NotifyWidgetChanged() noexcept {
+    HideSurface();
     if (auto* widgets = GetWorld().GetSubsystem<WorldWidgetSubsystem>()) {
         widgets->OnWidgetChanged(Handle());
     }
@@ -407,7 +413,7 @@ Result<void> WorldWidgetComponent::SetPivot(Vec2 pivot) noexcept {
 
     if (pivot_ != pivot) {
         ChangeFieldNow(EditEffect::Rebuild, &WorldWidgetComponent::AssignPivot, pivot);
-        RefreshShape();
+        RefreshShape(true);
     }
 
     return Result<void>::Success();
@@ -427,14 +433,16 @@ void WorldWidgetComponent::SetScreenSpace(bool enabled, uint32 playerId) noexcep
                        enabled ? WidgetSpace::Screen : WidgetSpace::World);
         ChangeFieldNow(EditEffect::Rebuild, &WorldWidgetComponent::AssignPlayerId, playerId);
         RefreshLayer();
-        RefreshShape();
+        RefreshShape(true);
     }
 }
 
 void WorldWidgetComponent::RefreshLayer() noexcept {
     DetachLayer();
     window_.SetRoot({});
-    if (!IsScreenSpace() && root_) {
+    if (IsScreenSpace()) {
+        HideSurface();
+    } else if (root_) {
         window_.SetRoot(root_);
     }
 }
@@ -450,9 +458,8 @@ void WorldWidgetComponent::ApplyEditEffects(uint16 effects) noexcept {
             currentDrawSize_ = drawSize_;
         }
 
-        InvalidateBounds();
-        MarkRenderStateDirtyIfPresent();
         RefreshLayer();
+        RefreshSurfaceShape(true);
     }
 
     MeshComponent::ApplyEditEffects(effects);
@@ -475,6 +482,10 @@ Result<void> WorldWidgetComponent::SettleEditedField(Guid field) noexcept {
     if (field == Type::NotifyId<&WorldWidgetComponent::cylinderArcAngle_>()) {
         return AssignCylinderArcAngle(
             math::Clamp(cylinderArcAngle_, MinimumArcAngle, MaximumArcAngle));
+    }
+
+    if (field == Type::NotifyId<&WorldWidgetComponent::opacityFromTexture_>()) {
+        return AssignOpacityFromTexture(math::Clamp(opacityFromTexture_, 0.0f, 1.0f));
     }
 
     return MeshComponent::SettleEditedField(field);
@@ -576,6 +587,7 @@ void WorldWidgetComponent::ReleaseElements() noexcept {
 }
 
 void WorldWidgetComponent::OnDisable() noexcept {
+    HideSurface();
     ReleaseElements();
 }
 
@@ -584,16 +596,6 @@ void WorldWidgetComponent::OnDestroy(EndPlayReason reason) noexcept {
     window_.Shutdown();
     started_ = false;
     MeshComponent::OnDestroy(reason);
-}
-
-void WorldWidgetComponent::PlaneCorners(Vec3d& topLeft, Vec3d& topRight,
-                                        Vec3d& bottomLeft) const noexcept {
-    const Mat4d transform = WorldMatrix();
-    const Vec2 size = currentDrawSize_;
-    const double y = double(pivot_.x) * size.x, z = double(pivot_.y) * size.y;
-    topLeft = transform.TransformPoint({0, y, z});
-    topRight = transform.TransformPoint({0, y - size.x, z});
-    bottomLeft = transform.TransformPoint({0, y, z - size.y});
 }
 
 Result<Vec2> WorldWidgetComponent::RayToLocal(Vec3d origin, Vec3d direction,

@@ -131,7 +131,7 @@ void MaterialEditorWindow::ReleaseParameters() noexcept {
 }
 
 bool MaterialEditorWindow::IsShowingParameters() const noexcept {
-    return parameters_ && docks_ && docks_->IsActive(MaterialEditorParametersTab);
+    return parameters_ && docks_ && docks_->IsActiveInGroup(MaterialEditorParametersTab);
 }
 
 } // namespace rocks::editor

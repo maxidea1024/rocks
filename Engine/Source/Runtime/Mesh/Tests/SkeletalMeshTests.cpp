@@ -27,7 +27,7 @@ TEST(SkeletalMesh_DefaultsMatchUe) {
     CHECK(mesh.skeleton.Handle() == ObjectHandle{} && mesh.bones.bones.IsEmpty());
     CHECK(mesh.physicsAsset.Handle().IsNull());
     CHECK(mesh.sourceLods.IsEmpty() && mesh.materialSlots.Size() == 0 && mesh.sockets.IsEmpty() &&
-          mesh.skinWeightProfiles.IsEmpty());
+          mesh.curves.IsEmpty() && mesh.skinWeightProfiles.IsEmpty());
     CHECK(mesh.minLod.defaultValue == 0 && mesh.minLod.perPlatform.IsEmpty());
     CHECK(mesh.positiveBoundsExtension.x == 0.0 && mesh.renderData.lods.IsEmpty() &&
           mesh.renderData.inverseBindMatrices.IsEmpty());
@@ -193,6 +193,12 @@ TEST(SkeletalMesh_PackageRoundTripResaveIdentical) {
         socket.boneName = name("spine");
         socket.relativeLocation = Vec3d(1.0, 2.0, 3.0);
         REQUIRE(mesh->sockets.TryPushBack(socket));
+        SkeletonCurveInfo curve(env.allocator);
+        curve.name = name("Smile");
+        curve.isMorphTarget = true;
+        curve.maxLod = 2;
+        REQUIRE(curve.linkedBones.TryPushBack(name("spine")));
+        REQUIRE(mesh->curves.TryPushBack(Move(curve)));
         SkinWeightProfileInfo profile(env.allocator);
         profile.name = name("Bulky");
         profile.defaultProfile.defaultValue = true;
@@ -276,6 +282,10 @@ TEST(SkeletalMesh_PackageRoundTripResaveIdentical) {
         REQUIRE(loaded->sockets.Size() == 1 && loaded->skinWeightProfiles.Size() == 1);
         CHECK(loaded->sockets[0].boneName == name("spine") &&
               loaded->sockets[0].relativeLocation.z == 3.0);
+        REQUIRE(loaded->curves.Size() == 1 && loaded->curves[0].linkedBones.Size() == 1);
+        CHECK(loaded->curves[0].name == name("Smile") && loaded->curves[0].isMorphTarget &&
+              !loaded->curves[0].isMaterial && loaded->curves[0].maxLod == 2 &&
+              loaded->curves[0].linkedBones[0] == name("spine"));
         CHECK(loaded->skinWeightProfiles[0].defaultProfile.defaultValue &&
               loaded->skinWeightProfiles[0].defaultProfile.perPlatform.Count() ==
                   (editor ? 1u : 0u));

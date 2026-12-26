@@ -63,8 +63,8 @@ public:
     Result<void> Release(const RenderMeshKey& key) noexcept;
     // lease가 온 Loading 항목을 올린다: LOD 덩어리를 읽어 버퍼 handle을 예약하고 기술을 만든 뒤
     // byte를 복사해 PostResource(CreateRenderBufferOnLane) — Uploading이다. 실패하면 Failed(예약한
-    // handle은 Retire)이고 Warning이다(LOD 없음·덩어리 크기 불일치·빈 LOD CorruptData, 기술 계약
-    // 위반 InvalidArgument). 처리한 항목 수를 돌려준다.
+    // handle은 Retire)이고 Warning이다(범위 밖 LOD·덩어리 크기 불일치·빈 LOD CorruptData, 기술 계약
+    // 위반 InvalidArgument). LOD가 하나도 없는 메시는 로그 없이 Empty다. 처리한 항목 수를 돌려준다.
     uint32 Update() noexcept;
     // 캐시 handle의 ResourceReady는 Ready, ResourceFailed는 Failed로 바꾼다. 바뀐 항목 수다.
     uint32 HandleNotices(Span<const render::RenderNotice> notices) noexcept;

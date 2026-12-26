@@ -77,7 +77,7 @@ void MaterialEditorWindow::ReleaseOverview() noexcept {
 }
 
 bool MaterialEditorWindow::IsShowingOverview() const noexcept {
-    return overview_ && docks_ && docks_->IsActive(MaterialEditorOverviewTab);
+    return overview_ && docks_ && docks_->IsActiveInGroup(MaterialEditorOverviewTab);
 }
 
 } // namespace rocks::editor

@@ -114,7 +114,8 @@ TEST(MaterialParameterListing_OrderAndGroups) {
     REQUIRE(bench.Open());
 
     const Array<MaterialParameterRow> rows = bench.Rows();
-    const Guid expected[] = {GlobalNamed, RoughA, Alpha, Early, Tint};
+    // 이름이 같은 노드 가운데서는 먼저 놓인 그래프(id의 차례)의 것이 대표다.
+    const Guid expected[] = {GlobalNamed, RoughInside, Alpha, Early, Tint};
     REQUIRE(rows.Size() == 5u);
     for (usize index = 0; index < rows.Size(); ++index) {
         CHECK(rows[index].place.node == expected[index]);
@@ -222,7 +223,8 @@ TEST(MaterialParameterGroups_ListsNames) {
     REQUIRE(groups.List(group, names));
     REQUIRE(names.Size() == 2u);
     CHECK(names[0].View() == StringView("Detail"));
-    CHECK(names[1].View() == StringView("Surface"));
+    // 대소문자만 다른 묶음은 하나다. 먼저 놓인 노드의 글자를 쓴다.
+    CHECK(names[1].View() == StringView("surface"));
 }
 
 // 이름과 종류가 같은 파라미터 노드가 둘 이상이면 접은 그래프 안까지 색이 바뀐다. 하나가 남으면

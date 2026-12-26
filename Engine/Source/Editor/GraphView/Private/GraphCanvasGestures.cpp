@@ -429,7 +429,8 @@ GraphEditResult GraphCanvas::DeleteSelection() noexcept {
         return {};
     }
 
-    if (AsksBeforeDelete(DeleteKind::Selection, doomed.View())) {
+    // 읽기 전용이면 묻지 않는다. 아래의 실행을 모델이 거부한다.
+    if (!model_->IsReadOnly() && AsksBeforeDelete(DeleteKind::Selection, doomed.View())) {
         return {};
     }
 

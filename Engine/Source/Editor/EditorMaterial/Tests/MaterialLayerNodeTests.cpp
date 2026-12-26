@@ -28,9 +28,62 @@ bool ReadBaseStack(LayerInstanceBench& bench, MaterialLayerStackView& out) noexc
     return read && read.Value();
 }
 
+// record의 레이어가 stack과 같은지다.
+bool HasSameLayers(Allocator& allocator, Span<const uint8> record, const TypeSchema& schema,
+                   const MaterialLayerStackView& stack) noexcept {
+    auto reader = NodePropertyReader::Open(allocator, record, schema);
+    if (!reader) {
+        return false;
+    }
+
+    auto defaults = reader.Value().OpenStruct(
+        "defaultLayers", GeneratedType<material::LayerStackDefaults>::Schema());
+    if (!defaults) {
+        return false;
+    }
+
+    auto layers = defaults.Value().OpenStructArray(
+        "layers", GeneratedType<material::LayerStackLayer>::Schema());
+    if (!(layers && layers.Value().Count() == stack.layers.Size())) {
+        return false;
+    }
+
+    const TypeSchema& referenceSchema = GeneratedType<material::MaterialAssetReference>::Schema();
+    for (usize index = 0; index < stack.layers.Size(); ++index) {
+        const MaterialLayerView& expected = stack.layers[index];
+        auto layer = layers.Value().Element(index);
+        if (!layer) {
+            return false;
+        }
+
+        const auto id = layer.Value().ReadGuid("layerId", Guid{});
+        const auto isVisible = layer.Value().ReadBool("visible", true);
+        auto function = layer.Value().OpenStruct("layer", referenceSchema);
+        auto blend = layer.Value().OpenStruct("blend", referenceSchema);
+        if (!(id && isVisible && function && blend)) {
+            return false;
+        }
+
+        const auto functionId = function.Value().ReadGuid("assetId", Guid{});
+        const auto blendId = blend.Value().ReadGuid("assetId", Guid{});
+        if (!(functionId && blendId)) {
+            return false;
+        }
+
+        if (!(id.Value() == expected.value.layerId && isVisible.Value() == expected.value.visible &&
+              functionId.Value() == expected.value.layer &&
+              blendId.Value() == expected.value.blend)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
-// 읽은 스택을 그대로 쓰면 저장된 record와 byte가 같다.
+// 읽은 스택을 그대로 쓰면 레이어가 같고, 다시 써도 byte가 그대로다. 저장된 record와는 기본값을
+// 적는 방식이 달라 byte로 견주지 않는다.
 TEST(MaterialLayerNode_WritesWhatItReads) {
     LayerInstanceBench bench;
     REQUIRE(bench.ok);
@@ -49,7 +102,16 @@ TEST(MaterialLayerNode_WritesWhatItReads) {
                 const auto written = editor::ReplaceMaterialNodeLayers(
                     bench.env.allocator, node.properties.bytes.View(),
                     GeneratedType<material::AttributeLayersProperties>::Schema(), stack);
-                isSame = written && written.Value() == node.properties.bytes;
+                if (!written) {
+                    continue;
+                }
+
+                const TypeSchema& schema =
+                    GeneratedType<material::AttributeLayersProperties>::Schema();
+                const auto again = editor::ReplaceMaterialNodeLayers(
+                    bench.env.allocator, written.Value().View(), schema, stack);
+                isSame = again && again.Value() == written.Value() &&
+                         HasSameLayers(bench.env.allocator, written.Value().View(), schema, stack);
             }
 
             return true;

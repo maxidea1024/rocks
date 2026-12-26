@@ -11,6 +11,7 @@ namespace shell_unsaved_edits_tests_file {
 
 using namespace rocks;
 using namespace rocks::shell_unsaved_edits_test;
+using editor::AssetShownState;
 using editor::UnshownEditsReason;
 
 bool CopyPath(StringView path, String& out) noexcept {
@@ -91,6 +92,62 @@ TEST(ShellUnsavedEdits_NumbersShownVersions) {
     edits.Tick();
     CHECK(edits.VersionOf(FixedId(HeroEditId)) == 0);
     CHECK(edits.Revision() != revision);
+}
+
+// 화면이 지금 문서와 같은지 답한다: 고친 뒤와 준비하는 동안은 옛 모습이고, 다 나오면 같다. 처음부터
+// 쓰지 못한 변경은 저장된 모습이다.
+TEST(ShellUnsavedEdits_ShownStateFollowsTheScreen) {
+    EditsScene rig;
+    REQUIRE(rig.Prepare());
+    const AssetId hero = FixedId(HeroEditId);
+    ShellUnsavedEdits edits(rig.env.allocator, rig.Packages(), platform::PhysicalFileSystem(),
+                            rig.SavedDirectory(), rig.host);
+    CHECK(edits.ShownState(hero) == AssetShownState::SavedOnly);
+    edits.Start();
+    CHECK(edits.ShownState(hero) == AssetShownState::Current);
+    CHECK(edits.ShownState(AssetId{}) == AssetShownState::SavedOnly);
+
+    // 첫 편집본을 쓰지 못하면 화면은 저장된 모습으로 남는다.
+    rig.host.useError = ErrorCode::OutOfMemory;
+    REQUIRE(rig.Edit(HeroEditId, 5));
+    CHECK(edits.ShownState(hero) == AssetShownState::Outdated);
+    edits.Tick();
+    CHECK(edits.ShownState(hero) == AssetShownState::SavedOnly);
+    rig.host.useError = ErrorCode::None;
+
+    // 그대로 저장하면 저장한 파일을 viewport에 알릴 때까지 옛 모습이다.
+    rig.host.hasShownSaved = false;
+    REQUIRE(rig.Save(HeroEditId));
+    CHECK(edits.ShownState(hero) == AssetShownState::Outdated);
+    edits.Tick();
+    CHECK(edits.ShownState(hero) == AssetShownState::Outdated);
+    rig.host.hasShownSaved = true;
+    CHECK(edits.ShownState(hero) == AssetShownState::Current);
+
+    REQUIRE(rig.Edit(HeroEditId, 6));
+    CHECK(edits.ShownState(hero) == AssetShownState::Outdated);
+    rig.host.isUpdating = true;
+    edits.Tick();
+    CHECK(edits.ShownState(hero) == AssetShownState::Outdated);
+    rig.host.isUpdating = false;
+    CHECK(edits.ShownState(hero) == AssetShownState::Current);
+
+    // 앞의 편집본이 보이는 동안 쓰지 못한 변경은 보이지 않는다.
+    rig.host.useError = ErrorCode::OutOfMemory;
+    REQUIRE(rig.Edit(HeroEditId, 7));
+    edits.Tick();
+    CHECK(edits.ShownState(hero) == AssetShownState::Outdated);
+    rig.host.useError = ErrorCode::None;
+
+    // 저장하면 저장된 모습으로 돌아갈 때까지 옛 모습이다. 알리지 못한 동안도 같다.
+    REQUIRE(rig.Save(HeroEditId));
+    CHECK(edits.ShownState(hero) == AssetShownState::Outdated);
+    rig.host.refreshError = ErrorCode::OutOfMemory;
+    edits.Tick();
+    CHECK(edits.ShownState(hero) == AssetShownState::Outdated);
+    rig.host.refreshError = ErrorCode::None;
+    edits.Tick();
+    CHECK(edits.ShownState(hero) == AssetShownState::Current);
 }
 
 // 고치는 도중에는 쓰지 않는다. 앞의 편집본이 나올 때까지의 변경은 마지막 상태 하나로 합쳐진다. 다른
@@ -592,11 +649,14 @@ TEST(ShellUnsavedEdits_HeldPreviewFollowsTheDrag) {
     REQUIRE(edits.SetShownWhileEditing(hero, true));
     edits.Tick();
     REQUIRE(rig.host.previewCalls == 1);
+    // 처음 모습도 맞춰서 썼다(만들고 저장한 에셋이라 연 뒤로 바뀌었다).
+    const uint32 prepared = rig.host.prepareCalls;
     rig.host.isEditing = true;
     REQUIRE(rig.Edit(HeroEditId, 5));
     CHECK(edits.HasPendingWork());
     edits.Tick();
-    CHECK(rig.host.previewCalls == 2 && rig.host.useCalls == 0 && rig.host.prepareCalls == 0);
+    CHECK(rig.host.previewCalls == 2 && rig.host.useCalls == 0);
+    CHECK(rig.host.prepareCalls == prepared);
     CHECK(!edits.HasPendingWork());
 
     // 앞의 모습이 나오기 전에는 다음 것을 쓰지 않는다.
@@ -611,7 +671,8 @@ TEST(ShellUnsavedEdits_HeldPreviewFollowsTheDrag) {
     rig.host.isEditing = false;
     CHECK(edits.HasPendingWork());
     edits.Tick();
-    CHECK(rig.host.previewCalls == 4 && rig.host.prepareCalls == 1 && rig.host.useCalls == 0);
+    CHECK(rig.host.previewCalls == 4 && rig.host.useCalls == 0);
+    CHECK(rig.host.prepareCalls == prepared + 1);
     CHECK(!edits.HasPendingWork() && edits.HasUnapplied(hero));
 }
 

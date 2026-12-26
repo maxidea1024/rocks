@@ -1,4 +1,5 @@
 #include "MaterialNodeNames.h"
+#include "MaterialRerouteFields.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
@@ -42,10 +43,6 @@ constexpr StringView ParameterDefaultName = "Param";
 // 함수 입출력 노드의 식별 필드다(UE FunctionInput·FunctionOutput Id — ConditionallyGenerateId).
 constexpr StringView FunctionIdField = "id";
 constexpr StringView FunctionInputTypeField = "inputType";
-
-// 재경유 선언의 이름과 색 필드다(UE Name·NodeColor).
-constexpr StringView RerouteNameField = "name";
-constexpr StringView RerouteColorField = "nodeColor";
 
 // UE가 "가장 흔한 쓰임"으로 새 노드에서 켜는 bool 칸이다(기본값은 기존 콘텐츠 때문에 바꾸지 않는다
 // — MaterialEditingLibrary.cpp ComponentMask R·G, StaticComponentMaskParameter DefaultR).

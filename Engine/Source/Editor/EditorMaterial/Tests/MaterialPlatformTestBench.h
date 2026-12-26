@@ -37,9 +37,13 @@ inline constexpr StringView PlatformIos = "METAL_IOS";
 inline constexpr StringView PlatformConsole = "MY_CONSOLE";
 inline constexpr uint32 PlatformRenderPaths = shader::ShaderRenderPathDeferred;
 
-// 글을 화면에 보이는 대로 푼다. 실패하면 비었다.
+// 글을 화면에 보이는 대로 푼다. 빈 글이거나 실패하면 비었다.
 inline String ShownText(Allocator& allocator, const Text& text) noexcept {
     String shown(allocator);
+    if (text.IsEmpty()) {
+        return shown;
+    }
+
     auto resolved = ResolveText(text, TextContextSnapshot::Source());
     CHECK(resolved && shown.TryAssign(resolved.Value().value.View()));
     return shown;

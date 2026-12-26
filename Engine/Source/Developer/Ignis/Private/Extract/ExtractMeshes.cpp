@@ -56,6 +56,11 @@ Result<void> ReadMesh(MeshAsset& asset, const StaticMesh& mesh, const Package& p
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (mesh.sourceLods.IsEmpty()) {
+        asset.empty = true;
+        return Result<void>::Success();
+    }
+
     if (auto built = BuildStaticMeshBakeLods(mesh, package, *names, asset.lods); !built) {
         if (IsHardFailure(built.Error())) {
             return built;
@@ -228,8 +233,8 @@ uint32 LodCountOf(const MeshAsset& mesh) noexcept {
 Result<void> AddMeshDiagnostics(ExtractState& state) noexcept {
     for (const MeshAsset& mesh : state.meshes) {
         if (!mesh.usable) {
-            // 하늘 전용이면 컴포넌트마다 IGN036이다(DecideComponent).
-            if (mesh.skyOnly) {
+            // 하늘 전용이면 컴포넌트마다 IGN036이다(DecideComponent). 빈 메시는 진단이 없다.
+            if (mesh.skyOnly || mesh.empty) {
                 continue;
             }
 
@@ -352,10 +357,11 @@ Result<void> DecideComponent(ExtractState& state, uint32 componentNumber, Array<
     const MeshAsset& mesh = state.meshes[component.mesh];
     if (!mesh.usable) {
         // 굽는 사용자도 있으면 메시의 Error가 이미 있다.
-        return mesh.skyOnly ? AddDiagnostic(state, IgnisDiagnosticCode::SkyCapturePrimitiveSkipped,
-                                            IgnisDiagnosticSeverity::Warning, component.component,
-                                            component.key, SkyMeshUnavailable)
-                            : Result<void>::Success();
+        return mesh.skyOnly && !mesh.empty
+                   ? AddDiagnostic(state, IgnisDiagnosticCode::SkyCapturePrimitiveSkipped,
+                                   IgnisDiagnosticSeverity::Warning, component.component,
+                                   component.key, SkyMeshUnavailable)
+                   : Result<void>::Success();
     }
 
     if (component.skyOnly) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Input/TouchGestureRecognizer.h>
 
 namespace rocks::input {
 
@@ -16,6 +17,9 @@ struct ActionEvalContext {
     bool hasPlayer = false;
     // 이 플레이어의 패드 번호다.
     uint32 gamepad = 0;
+    // 이 플레이어의 제스처 인식기다(이번 프레임 Update 뒤). null이면 제스처 키는 늘 작동하지
+    // 않는다. Evaluate 동안만 빌린다.
+    const TouchGestureRecognizer* gestures = nullptr;
 };
 
 } // namespace rocks::input

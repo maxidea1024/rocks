@@ -463,7 +463,7 @@ void MaterialCodeTab::ShowLine(uint32 line, uint64 revision) noexcept {
         return;
     }
 
-    if (auto opened = docks->OpenTab(MaterialEditorHlslCodeTab); !opened) {
+    if (auto opened = docks->InvokeTab(MaterialEditorHlslCodeTab); !opened) {
         Log::Warning(LogEditorMaterial, "The HLSL Code tab could not be opened ({Error})",
                      ErrorCodeName(opened.Error()));
         return;

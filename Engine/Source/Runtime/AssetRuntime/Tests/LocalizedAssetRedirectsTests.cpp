@@ -119,6 +119,72 @@ TEST(LocalizedAssetRedirects_ChainOrder) {
     CHECK(redirects.Entries().IsEmpty());
 }
 
+// 타입별 언어(LZ11): 1·2는 음성, 3–6은 그림이다.
+constexpr TypeId VoiceType{0x4C5A3131564F4943, 1};
+constexpr TypeId ImageType{0x4C5A3131494D4147, 2};
+
+// 짝 장면에 원본 항목을 더한다(1·2 음성, 3–6 그림).
+bool AddTypedScene(CookedManifest& manifest) noexcept {
+    if (!AddScene(manifest)) {
+        return false;
+    }
+
+    const StringView names[] = {"A", "B", "C", "D", "E", "F"};
+    for (uint64 low = 1; low <= 6; ++low) {
+        CookedManifestEntry* entry = AddEntry(manifest, low, names[low - 1]);
+        if (entry == nullptr) {
+            return false;
+        }
+
+        entry->type = low <= 2 ? VoiceType : ImageType;
+    }
+
+    return true;
+}
+
+// 음성만 다른 언어를 쓴다. 그 언어의 판이 없으면 원본이고 화면 언어의 판으로 가지 않는다.
+TEST(LocalizedAssetRedirects_TypeCultures) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookedManifest manifest(env.allocator);
+    REQUIRE(AddTypedScene(manifest));
+    const Span<const CookedManifestLocalizedVariant> pairs = manifest.localizedVariants.View();
+    const Span<const CookedManifestEntry> entries = manifest.entries.View();
+    LocalizedAssetRedirects redirects(env.allocator);
+    const auto build = [&](StringView culture, StringView voice) noexcept {
+        const AssetTypeCulture voices[] = {{VoiceType, Culture(voice)}};
+        return redirects.Build(pairs, Culture(culture), Span<const AssetTypeCulture>(voices),
+                               entries);
+    };
+
+    // 화면 ko, 음성 en: 음성 1·2는 원본, 그림 5는 ko 판이다.
+    REQUIRE(build("ko", "en"));
+    CHECK(SameTable(redirects, {Row(5, 51)}));
+    // 화면 ja, 음성 ko: 음성은 ko 판, 그림 3은 ja 판이다.
+    REQUIRE(build("ja", "ko"));
+    CHECK(SameTable(redirects, {Row(1, 12), Row(2, 21), Row(3, 31)}));
+    // 음성에 ja 판이 없으면 ko 판이 아니라 원본이다.
+    REQUIRE(build("ko", "ja"));
+    CHECK(SameTable(redirects, {Row(5, 51)}));
+    // pseudo 화면 언어에서도 음성 언어는 그대로 쓴다. 음성이 pseudo면 음성만 원본이다.
+    REQUIRE(build("en-XA", "ko"));
+    CHECK(SameTable(redirects, {Row(1, 12), Row(2, 21)}));
+    REQUIRE(build("ko", "en-XA"));
+    CHECK(SameTable(redirects, {Row(5, 51)}));
+
+    // 오류는 앞 내용 그대로다.
+    CHECK(build("ko", "qaa").Error() == ErrorCode::Unsupported);
+    CHECK(build("ko", "").Error() == ErrorCode::InvalidArgument);
+    CHECK(build("qaa", "ko").Error() == ErrorCode::Unsupported);
+    const AssetTypeCulture twice[] = {{VoiceType, Culture("ko")}, {VoiceType, Culture("ja")}};
+    CHECK(redirects.Build(pairs, Culture("ko"), Span<const AssetTypeCulture>(twice), entries)
+              .Error() == ErrorCode::InvalidArgument);
+    const AssetTypeCulture voices[] = {{VoiceType, Culture("ko")}};
+    CHECK(redirects.Build(pairs, Culture("ko"), Span<const AssetTypeCulture>(voices), {}).Error() ==
+          ErrorCode::CorruptData);
+    CHECK(SameTable(redirects, {Row(5, 51)}));
+}
+
 // 오류는 앞 내용을 그대로 둔다: 모르는 언어 Unsupported·빈 태그 InvalidArgument(짝이 없어도), 손상
 // 행(매니페스트 검증과 같은 판정 — 정규화 안 됨·표에 없는 언어·원문 언어·pseudo, 원본 역순·같은
 // 원본의 언어 역순·같은 언어 둘) CorruptData, 한 원본에서 사슬에 맞는 폴더 아홉 CapacityExceeded.
@@ -216,6 +282,39 @@ TEST(LocalizedAssetRedirects_AllocationFailure) {
         REQUIRE(!built);
         CHECK(built.Error() == ErrorCode::OutOfMemory);
         CHECK(SameTable(redirects, {Row(3, 31)}));
+        ++failures;
+    }
+
+    failing.DisableFailure();
+    CHECK(failures > 0);
+}
+
+// 타입별 언어(LZ11)의 할당 실패도 앞 내용 그대로다.
+TEST(LocalizedAssetRedirects_TypeCulturesAllocationFailure) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookedManifest manifest(env.allocator);
+    REQUIRE(AddTypedScene(manifest));
+    const Span<const CookedManifestLocalizedVariant> pairs = manifest.localizedVariants.View();
+    const AssetTypeCulture voices[] = {{VoiceType, Culture("ko")}};
+    test::NFailAllocator failing(env.allocator);
+    LocalizedAssetRedirects redirects(failing);
+    REQUIRE(redirects.Build(pairs, Culture("zh-CN")));
+
+    uint32 failures = 0;
+    for (uint64 attempt = 1;; ++attempt) {
+        failing.FailOnAttempt(attempt);
+        auto built = redirects.Build(pairs, Culture("ja"), Span<const AssetTypeCulture>(voices),
+                                     manifest.entries.View());
+        if (failing.Attempts() < attempt) {
+            REQUIRE(built);
+            CHECK(SameTable(redirects, {Row(1, 12), Row(2, 21), Row(3, 31)}));
+            break;
+        }
+
+        REQUIRE(!built);
+        CHECK(built.Error() == ErrorCode::OutOfMemory);
+        CHECK(SameTable(redirects, {Row(4, 41)}));
         ++failures;
     }
 

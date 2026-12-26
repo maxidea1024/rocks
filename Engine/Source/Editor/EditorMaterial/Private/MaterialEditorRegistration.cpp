@@ -1365,7 +1365,7 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
     AssetEditorContent content{.element = SharedPtr<ui::Element>(docks),
                                .commands = window.Value()->Commands(),
                                .elementCommands = window.Value()->ElementCommands(),
-                               .docks = docks.Get(),
+                               .docks = docks,
                                .layoutVariant = IsFunctionSubject(window.Value()->SubjectKind())
                                                     ? MaterialFunctionLayoutVariant
                                                     : StringView(),
@@ -1383,6 +1383,24 @@ bool MaterialEditorRegistration::RevealNode(AssetId asset, Guid node) noexcept {
     }
 
     return false;
+}
+
+GraphEditing* MaterialEditorRegistration::Graphs() const noexcept {
+    return extensions_ != nullptr ? extensions_->Graphs() : nullptr;
+}
+
+Result<nodegraph::NodeTypeRegistry*> MaterialEditorRegistration::NodeTypes() noexcept {
+    EditorAssetSession* const session =
+        extensions_ != nullptr ? extensions_->AssetSession() : nullptr;
+    if (session == nullptr || !session->IsOpen()) {
+        return Result<nodegraph::NodeTypeRegistry*>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto ready = catalog_.Ensure(session->Packages().Registry().Names()); !ready) {
+        return Result<nodegraph::NodeTypeRegistry*>::Failure(ready.Error());
+    }
+
+    return Result<nodegraph::NodeTypeRegistry*>::Success(&catalog_.Get()->MutableRegistry());
 }
 
 Result<AssetId> MaterialEditorRegistration::Create(const AssetCreateArgs& args) noexcept {
@@ -1494,7 +1512,7 @@ Result<usize>
 MaterialEditorRegistration::CloseSessions(void* context,
                                           const nodegraph::NodeTypeRegistry& registry) noexcept {
     const auto& self = *static_cast<const MaterialEditorRegistration*>(context);
-    GraphEditing* graphs = self.extensions_ != nullptr ? self.extensions_->Graphs() : nullptr;
+    GraphEditing* const graphs = self.Graphs();
     return graphs != nullptr ? graphs->CloseSessions(registry) : Result<usize>::Success(0);
 }
 

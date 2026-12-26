@@ -114,7 +114,7 @@ void MaterialPlatformStatsPanel::Release() noexcept {
 }
 
 bool MaterialPlatformStatsPanel::IsShown() const noexcept {
-    return docks_ && docks_->IsActive(name_);
+    return docks_ && docks_->IsActiveInGroup(name_);
 }
 
 void MaterialPlatformStatsPanel::Update(const Input& input) noexcept {

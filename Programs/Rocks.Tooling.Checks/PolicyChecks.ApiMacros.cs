@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Tooling.Checks;
 
@@ -7,7 +8,7 @@ public static partial class PolicyChecks
     private const string ModuleApiMacroRule = "module-api-macro";
 
     // 주석·리터럴을 지운 텍스트의 모듈 API 매크로 토큰이다(ROCKS_<MODULE>_API).
-    private static readonly Regex ModuleApiMacroToken = new(@"\bROCKS_([A-Z0-9]+)_API\b", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(10));
+    private static readonly Regex ModuleApiMacroToken = new(@"\bROCKS_([A-Z0-9]+)_API\b", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     /// <summary>
     /// 비공개 헤더지만 선언에 API 매크로를 붙이는 내부 헤더다(Docs/Design/BuildTargets 3.8절 BS8d2 규칙 5의 예외). 둘이다:
@@ -54,6 +55,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/AssetRuntime/Private/PackageInternal.h",
         "Engine/Source/Runtime/AudioMiniaudio/Private/MiniaudioSupport.h",
         "Engine/Source/Runtime/EngineAssets/Private/EngineAssetsInternal.h",
+        // 시험이 명령줄 언어의 그룹 규칙을 직접 본다(Localization LZ11).
+        "Engine/Source/Runtime/EngineAssets/Private/AssetCultureGroups.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabArchetypeFinish.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabBodyNodes.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabOverrideApply.h",
@@ -180,6 +183,8 @@ public static partial class PolicyChecks
         // 시험이 객체 배열 필드 읽기와 접근성 형식 옮기기를 직접 부른다(UiToolkit 53.7.4·53.14.5절).
         "Engine/Source/Runtime/UiWidget/Private/Core/ObjectArrayField.h",
         "Engine/Source/Runtime/UiWindowHost/Private/Services/AccessibilityConversion.h",
+        // 시험이 월드 위젯 면의 정점을 직접 본다(UiToolkit 53.11.7절 UH6e3).
+        "Engine/Source/Runtime/UiWorld/Private/WidgetSurfaceShape.h",
         // 시험이 부채꼴 소스의 선과 상태별 셀 계수를 직접 본다(WorldStreaming 4.13절).
         "Engine/Source/Runtime/WorldStreaming/Private/StreamingDebugDraw.h",
         "Engine/Source/Runtime/WorldStreaming/Private/WorldStreamingTrace.h"
@@ -223,7 +228,7 @@ public static partial class PolicyChecks
             string code = WithoutCommentsAndLiterals(File.ReadAllText(path, StrictUtf8));
             string macro = "ROCKS_" + owner.ToUpperInvariant() + "_API";
             if (!Regex.IsMatch(code, @"\bclass\s+" + macro + @"\s+" + Regex.Escape(className) + @"\b", RegexOptions.CultureInvariant,
-                TimeSpan.FromSeconds(10)))
+                RegexLimits.MatchTimeout))
             {
                 failures.Add(new(required, 1, ModuleApiMacroRule,
                     $"class {className} must be exported as a whole (class {macro} {className}): every module's reflected classes derive from it"));

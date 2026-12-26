@@ -13,13 +13,13 @@ namespace {
 using editor::MaterialLayerSlot;
 using material::ParameterScopeKind;
 
-constexpr usize MossLayer = 1;
+constexpr usize InstanceMossLayer = 1;
 
 LayerInstanceBench::LayerChange Show(bool isVisible) noexcept {
     return LayerInstanceBench::LayerChange::CreateLambda(
         [isVisible](MaterialLayerStackView& stack) noexcept {
             return Result<bool>::Success(
-                editor::SetMaterialLayerVisible(stack, MossLayer, isVisible));
+                editor::SetMaterialLayerVisible(stack, InstanceMossLayer, isVisible));
         });
 }
 
@@ -27,7 +27,7 @@ LayerInstanceBench::LayerChange SetMossFunction(uint64 function) noexcept {
     return LayerInstanceBench::LayerChange::CreateLambda(
         [function](MaterialLayerStackView& stack) noexcept {
             return Result<bool>::Success(editor::SetMaterialLayerFunction(
-                stack, MossLayer, MaterialLayerSlot::Layer, FixedId(function).value));
+                stack, InstanceMossLayer, MaterialLayerSlot::Layer, FixedId(function).value));
         });
 }
 
@@ -40,8 +40,9 @@ TEST(MaterialInstanceLayers_OneUndoPerEdit) {
     REQUIRE(bench.ok && bench.Start());
     CHECK(bench.instances->Layers().hasStack && !bench.instances->Layers().isOverridden);
     REQUIRE(bench.Stack().layers.Size() == 2);
-    CHECK(bench.Stack().layers[MossLayer].displayName.View() == "Moss");
-    CHECK(bench.Stack().layers[MossLayer].linkState == MaterialLayerLinkState::LinkedToParent);
+    CHECK(bench.Stack().layers[InstanceMossLayer].displayName.View() == "Moss");
+    CHECK(bench.Stack().layers[InstanceMossLayer].linkState ==
+          MaterialLayerLinkState::LinkedToParent);
 
     uint32 rebuilt = 0;
     bench.instances->SetOnRowsChanged(
@@ -64,7 +65,7 @@ TEST(MaterialInstanceLayers_OneUndoPerEdit) {
     REQUIRE(bench.Redo());
     REQUIRE(bench.OverridesStack() && bench.Stack().layers.Size() == 3);
     CHECK(bench.Stack().layers[2].value.layerId == NewLayerId);
-    CHECK(bench.Stack().layers[MossLayer].value.layer == FixedId(NextFunctionId).value);
+    CHECK(bench.Stack().layers[InstanceMossLayer].value.layer == FixedId(NextFunctionId).value);
 
     // 바꾼 것이 없으면 기록도 없다.
     edited = bench.instances->EditLayers("Show Layer", Show(true));
@@ -77,11 +78,11 @@ TEST(MaterialInstanceLayers_DropsAStackLikeItsParent) {
     LayerInstanceBench bench;
     REQUIRE(bench.ok && bench.Start());
     REQUIRE(bench.instances->EditLayers("Hide", Show(false)));
-    CHECK(bench.OverridesStack() && !bench.Stack().layers[MossLayer].value.visible);
+    CHECK(bench.OverridesStack() && !bench.Stack().layers[InstanceMossLayer].value.visible);
     REQUIRE(bench.instances->EditLayers("Show", Show(true)));
-    CHECK(!bench.OverridesStack() && bench.Stack().layers[MossLayer].value.visible);
+    CHECK(!bench.OverridesStack() && bench.Stack().layers[InstanceMossLayer].value.visible);
     REQUIRE(bench.Undo());
-    CHECK(bench.OverridesStack() && !bench.Stack().layers[MossLayer].value.visible);
+    CHECK(bench.OverridesStack() && !bench.Stack().layers[InstanceMossLayer].value.visible);
 }
 
 // 함수를 바꾼 자리의 override만 사라지고, 같은 undo가 돌려놓는다.
@@ -106,7 +107,8 @@ TEST(MaterialInstanceLayers_ClearsTheChangedSlot) {
     const usize undos = bench.UndoCount();
     REQUIRE(bench.instances->EditLayers("Set Layer Asset", SetMossFunction(BaseFunctionId)));
     CHECK(bench.UndoCount() == undos + 1);
-    CHECK(bench.Stack().layers[MossLayer].linkState == MaterialLayerLinkState::UnlinkedFromParent);
+    CHECK(bench.Stack().layers[InstanceMossLayer].linkState ==
+          MaterialLayerLinkState::UnlinkedFromParent);
     CHECK(!bench.Stored(NextGlossParameter).HasValue());
     CHECK(bench.Stored(MixParameter) == Optional<float>(EditedGloss));
     CHECK(bench.Stored(GlossParameter) == Optional<float>(EditedGloss));
@@ -124,7 +126,7 @@ TEST(MaterialInstanceLayers_ClearsTheChangedSlot) {
     auto relinked = bench.instances->EditLayers("Relink", relink);
     REQUIRE(relinked && relinked.Value());
     CHECK(!bench.OverridesStack());
-    CHECK(bench.Stack().layers[MossLayer].value.layer == FixedId(NextFunctionId).value);
+    CHECK(bench.Stack().layers[InstanceMossLayer].value.layer == FixedId(NextFunctionId).value);
 }
 
 // 되돌리면 스택과 레이어의 override가 모두 사라지고 전역 파라미터는 남는다.

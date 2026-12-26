@@ -43,6 +43,7 @@ UE `AssetGuid`는 두지 않는다(2.1절). UE 옛 칸(`*_DEPRECATED`·`ClothCon
 | `indices` `Array<uint32>` | `Indices` | 삼각형 |
 | `weightMaps` `Array<ClothTargetWeights>`(대상, 값 배열) | `WeightMaps`(`TMap<uint32, FPointWeightMap>`) | 대상 오름차순 |
 | `inverseMasses` `Array<float>` | `InverseMasses` | 쿠킹이 계산하지 않는다 — UE Chaos도 질량 방식으로 시뮬레이션 때 계산한다(`NeedsInverseMasses() false`). 칸은 두지 않는다 |
+| `colors` `Array<Color>`(EditorOnly) | `VertexColors` | 원본 렌더 정점의 색(8비트 sRGB). 비거나 정점 수와 같다. 마스크 만들기만 쓴다(메시 편집기 15.3절) |
 | `boneData` `Array<ClothVertexBones>` | `BoneData` | 정점마다 영향 수·본 번호(`usedBoneIndices` 안 번호)·가중치. UE 상한 12(`FClothVertBoneData::MaxTotalInfluences`) |
 | `selfCollisionVertices` `Array<int32>` | `SelfCollisionVertexSet`·`SelfCollisionIndices` | 쿠킹 계산(자기 충돌 구 반경 × cull 배수 — UE `BuildSelfCollisionData`). 정렬 |
 | `euclideanTethers`·`geodesicTethers` `ClothTethers` | `EuclideanTethers`·`GeodesicTethers` | 쿠킹 계산(`CalculateTethers`) — 설정 `useGeodesicDistance`가 고른 쪽만 굽는다(다른 쪽 빈 값) |

@@ -3,6 +3,7 @@
 #include <UiFramework/Text/TextLabel.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/CultureRules.h>
 #include <Platform/Fatal.h>
 #include <TextLayout/IdentifierBreaks.h>
 #include <UiCore/UiHostServices.h>
@@ -1299,19 +1300,18 @@ Result<void> TextLabel::ShapeBound(const TextContextSnapshot& context, bool forc
         }
     }
 
-    // 대소문자 변환은 푼 결과에 적용한다(언어가 바뀌어도 유지 — TextTransformPolicy).
+    // 대소문자 변환은 푼 결과에 문맥 언어의 규칙으로 적용한다(언어가 바뀌어도 유지 —
+    // TextTransformPolicy, Localization 5.10절).
     String transformed(allocator_);
     if (transformPolicy_ != TextTransformPolicy::None) {
-        if (auto copied = transformed.TryAssign(text); !copied) {
+        const CultureRules rules = context.Rules();
+        auto mapped = transformPolicy_ == TextTransformPolicy::ToUpper
+                          ? rules.TryToUpper(text, transformed)
+                          : rules.TryToLower(text, transformed);
+        if (!mapped) {
             Log::Error(LogTextLabel, "A bound text label could not be transformed: {Error}",
-                       ErrorCodeName(copied.Error()));
-            return copied;
-        }
-
-        if (transformPolicy_ == TextTransformPolicy::ToUpper) {
-            transformed.ToUpperAscii();
-        } else {
-            transformed.ToLowerAscii();
+                       ErrorCodeName(mapped.Error()));
+            return mapped;
         }
 
         text = transformed.View();

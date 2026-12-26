@@ -211,12 +211,18 @@ Result<void> ValidateClothBones(const ClothingData& data, uint32 dataIndex, usiz
     return Result<void>::Success();
 }
 
-// 시뮬레이션 메시 길이·index 수·두 int 칸이다.
+// 시뮬레이션 메시 길이·index 수·두 int 칸이다. 편집 데이터의 정점 색은 없거나 정점 수만큼이다.
 bool IsValidClothLayout(const ClothSimMesh& mesh) noexcept {
     constexpr usize MinVertices = 3;
     constexpr usize TriangleCorners = 3;
     const usize vertices = mesh.positions.Size();
     const usize indices = mesh.indices.Size();
+#if ROCKS_WITH_EDITOR_DATA
+    if (!mesh.colors.IsEmpty() && mesh.colors.Size() != vertices) {
+        return false;
+    }
+#endif
+
     return vertices >= MinVertices && vertices <= ClothMaxSimVertices &&
            mesh.normals.Size() == vertices && mesh.boneData.Size() == vertices && indices > 0 &&
            indices % TriangleCorners == 0 && mesh.maxBoneWeights >= 0 &&
@@ -443,8 +449,8 @@ Result<void> ValidateClothingData(const ClothingData& data, uint32 dataIndex, us
 
 Result<void> ValidateSkeletalMeshClothing(const SkeletalMesh& mesh,
                                           MeshDiagnostic* failure) noexcept {
-    // lodMap 길이 기준이다. 쿠킹 패키지는 늘 쿠킹 LOD가 있다(쿠킹 LOD가 없는 것은 에디터 패키지 —
-    // 원본 LOD 수를 쓴다). 렌더 LOD 수가 상한을 넘는 손상은 렌더 검증(RenderLodCount)에 맡기려고
+    // lodMap 길이 기준이다. 쿠킹 LOD가 없는 것은 에디터 패키지(원본 LOD 수를 쓴다)이거나 쿠킹한 빈
+    // 메시(원본 LOD도 0개)다. 렌더 LOD 수가 상한을 넘는 손상은 렌더 검증(RenderLodCount)에 맡기려고
     // 여기서는 길이를 보지 않는다.
     usize meshLodCount = mesh.renderData.lods.Size();
     if (meshLodCount > SkeletalMeshMaxLods) {

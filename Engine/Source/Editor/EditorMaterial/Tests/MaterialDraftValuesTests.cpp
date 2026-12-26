@@ -26,6 +26,10 @@ constexpr Guid GlossNode = ToolNode(1);
 constexpr Guid TintNode = ToolNode(2);
 constexpr Guid RowNode = ToolNode(3);
 constexpr Guid SwitchNode = ToolNode(4);
+constexpr StringView RowType = "Material.CurveAtlasRowParameter";
+// 행을 고르는 노드가 가리키는 커브와 아틀라스다. 에셋은 없어도 된다.
+constexpr AssetId RowCurve{Guid{0x5344, 2}};
+constexpr AssetId RowAtlas{Guid{0x5344, 3}};
 constexpr StringView GlossType = "Material.ScalarParameter";
 constexpr float FirstGloss = 0.5f;
 constexpr float SecondGloss = 0.75f;
@@ -33,8 +37,7 @@ constexpr float SecondGloss = 0.75f;
 struct DraftBench : GraphToolsBench {
     DraftBench() noexcept : shown(nodes.env.allocator), values(nodes.env.allocator) {
         ok = ok && AddParameter(GlossNode, GlossType) &&
-             AddParameter(TintNode, "Material.VectorParameter") &&
-             AddParameter(RowNode, "Material.CurveAtlasRowParameter") &&
+             AddParameter(TintNode, "Material.VectorParameter") && AddRow() &&
              AddParameter(SwitchNode, "Material.StaticSwitchParameter") && Open();
     }
 
@@ -53,6 +56,17 @@ struct DraftBench : GraphToolsBench {
 
     bool AddParameter(Guid id, StringView type) noexcept {
         return Add(0, id, nodes.Intern(type), Properties(id, type, FirstGloss).View());
+    }
+
+    // 커브와 아틀라스가 모두 있어야 값이 행 번호다.
+    bool AddRow() noexcept {
+        const Name type = nodes.Intern(RowType);
+        const Array<uint8> plain = Properties(RowNode, RowType, FirstGloss);
+        Array<uint8> withCurve(nodes.env.allocator);
+        Array<uint8> withBoth(nodes.env.allocator);
+        return nodes.WithReference(type, plain.View(), "curve", RowCurve, withCurve) &&
+               nodes.WithReference(type, withCurve.View(), "atlas", RowAtlas, withBoth) &&
+               Add(0, RowNode, type, withBoth.View());
     }
 
     bool SetGloss(float value) noexcept {

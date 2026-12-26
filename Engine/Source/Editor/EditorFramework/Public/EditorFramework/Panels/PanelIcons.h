@@ -32,6 +32,16 @@ inline constexpr ui::VectorImageKey PlatformStats =
 inline constexpr ui::VectorImageKey Clothing = ui::VectorImageKey::FromPath("Tabs/Clothing");
 inline constexpr ui::VectorImageKey PreviewScene =
     ui::VectorImageKey::FromPath("Tabs/PreviewScene");
+inline constexpr ui::VectorImageKey SkeletonTree =
+    ui::VectorImageKey::FromPath("Tabs/SkeletonTree");
+inline constexpr ui::VectorImageKey MorphTargets =
+    ui::VectorImageKey::FromPath("Tabs/MorphTargets");
+inline constexpr ui::VectorImageKey AnimCurves = ui::VectorImageKey::FromPath("Tabs/AnimCurves");
+inline constexpr ui::VectorImageKey ConvexDecomposition =
+    ui::VectorImageKey::FromPath("Tabs/ConvexDecomposition");
+// 정적 메시 viewport의 소켓 그림과 같다.
+inline constexpr ui::VectorImageKey SocketManager =
+    ui::VectorImageKey::FromPath("MeshEditor/MeshSocket");
 // 검색 칸의 돋보기와 같은 그림이다.
 inline constexpr ui::VectorImageKey FindResults = ui::VectorImageKey::FromPath("Common/Search");
 // SoundGraph 편집기 툴바의 Analyzers 단추와 같은 그림이다.

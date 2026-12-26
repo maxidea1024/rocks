@@ -536,8 +536,19 @@ TEST(ObjectIdentityGc_CreateAllocationFailureSweepLeavesNoTrace) {
 
         const ObjectStats before = registry.Stats();
         const uint64 liveBefore = system.Stats().liveAllocations;
-        // q + U+0307은 NFC 빠른 검사가 애매해 정규화로 판정하고, 비ASCII라 비교 키도 할당한다.
-        const StringView name("q\xCC\x87x");
+        // 분해하면 정규화기의 스택 자리(32글자)를 넘는 이름이라 NFC 판정과 비교 키가 할당한다.
+        const StringView name("\xE1\xBE\x82"
+                              "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                              "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                              "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                              "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                              "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87");
+        const StringView upperName("\xE1\xBE\x8A"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87"
+                                   "\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87\xCC\x87");
         uint32 failures = 0;
         bool created = false;
         for (uint64 attempt = 1; attempt < 128 && !created; ++attempt) {
@@ -571,7 +582,7 @@ TEST(ObjectIdentityGc_CreateAllocationFailureSweepLeavesNoTrace) {
         // 저널·NFC 판정·비교 키(NFD·NFC 조각)·이름 기록·색인 표·객체 저장소.
         CHECK(failures >= 6);
         CHECK(registry.Stats().namedObjects == before.namedObjects + 1);
-        auto found = registry.FindChild(access, outer.Value(), "Q\xCC\x87X");
+        auto found = registry.FindChild(access, outer.Value(), upperName);
         CHECK(found && found.Value() == fill[8].Handle());
         for (uint32 index = 0; index < 8; ++index) {
             char lower[16];

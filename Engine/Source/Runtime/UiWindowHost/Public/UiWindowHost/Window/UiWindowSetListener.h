@@ -26,6 +26,11 @@ public:
     virtual void OnWindowAdded(UiWindow&) noexcept {
     }
 
+    // Step의 맨 앞, 프레임 갱신 hook 바로 뒤에 불린다. 아직 창을 돌지 않으므로 창을 열거나 뺄 수
+    // 있다(Docs/Design/UiToolkit 33.16절). 모달 프레임과 크기 조절 중 그리기에는 부르지 않는다.
+    virtual void OnStepBegin() noexcept {
+    }
+
     // 이 창의 배치가 끝났고 그리기 목록은 아직 만들지 않았다(크기 조절 중 그리기 포함, 최소화한
     // 창은 부르지 않는다). 창 안의 요소가 보일 텍스처를 배치된 크기로 여기서 buffer에 쌓으면 이
     // 창보다 먼저 그려진다. 다른 Application의 화면을 텍스처로 끼우는 데 쓴다(Strata의 게임 화면 —

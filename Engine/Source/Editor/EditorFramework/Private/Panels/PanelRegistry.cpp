@@ -208,6 +208,7 @@ Result<SharedPtr<ui::Element>> PanelRegistry::Build(Entry& entry, Allocator& all
                                .levelKeys = services_.levelKeys,
                                .tryoutViewports = services_.tryoutViewports,
                                .thumbnails = services_.thumbnails,
+                               .renderer = services_.renderer,
                                .host = host,
                                .panel = panel,
                                .barEnd = barEnd};

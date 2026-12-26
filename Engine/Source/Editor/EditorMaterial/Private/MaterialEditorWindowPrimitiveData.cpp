@@ -147,7 +147,8 @@ void MaterialEditorWindow::ReleasePrimitiveData() noexcept {
 }
 
 bool MaterialEditorWindow::IsShowingPrimitiveData() const noexcept {
-    return primitiveData_ && docks_ && docks_->IsActive(MaterialEditorCustomPrimitiveDataTab);
+    return primitiveData_ && docks_ &&
+           docks_->IsActiveInGroup(MaterialEditorCustomPrimitiveDataTab);
 }
 
 bool MaterialEditorWindow::AddPrimitiveDataNodes() noexcept {

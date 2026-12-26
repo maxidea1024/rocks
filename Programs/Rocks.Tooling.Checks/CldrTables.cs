@@ -8,7 +8,7 @@ namespace Rocks.Tooling.Checks;
 
 /// <summary>
 /// CLDR 데이터(<c>Core/Source/ThirdParty/CldrData</c>)에서 Localization의 생성 표 둘을 만든다. 언어 태그 표(<see cref="OutputPath"/>):
-/// likely subtags, parentLocales, 한 subtag 언어 별칭, 대체가 하나인 지역 별칭. 태그는 32-bit 하나로 묶는다(언어 15 bit,
+/// likely subtags, parentLocales, 언어·문자 체계·지역·변이형 별칭(여러 subtag 별칭은 CldrTables.Aliases.cs). 태그는 32-bit 하나로 묶는다(언어 15 bit,
 /// 문자 체계 번호 8 bit, 지역 번호 9 bit). 언어 규칙 표(<see cref="RulesOutputPath"/>, CldrTables.Rules.cs): 복수 규칙 함수와
 /// 숫자 profile. 결과는 결정적이다(정렬된 순회·고정 서식·LF). 정책 검사 <c>cldr-tables</c>는 저장소의 두 파일이 지금 원본으로
 /// 만든 결과와 byte 단위로 같은지 본다. 설계: Docs/Design/Localization/05-Formatting.ko.md 5.5절, 08-Runtime.ko.md 8.2절.
@@ -17,7 +17,7 @@ public static partial class CldrTables
 {
     public const string LibraryName = "CldrData";
     public const string OutputPath = "Core/Source/Runtime/Localization/Private/CldrTables.generated.h";
-    public const int GeneratorVersion = 1;
+    public const int GeneratorVersion = 2;
 
     private const string RuleId = "cldr-tables";
     private const string LikelyInput = "cldr-core/supplemental/likelySubtags.json";
@@ -216,6 +216,11 @@ public static partial class CldrTables
         public readonly SortedDictionary<string, Tag> Parents = new(StringComparer.Ordinal);
         public readonly SortedDictionary<string, Tag> LanguageAliases = new(StringComparer.Ordinal);
         public readonly SortedDictionary<string, string> TerritoryAliases = new(StringComparer.Ordinal);
+        public readonly SortedDictionary<string, string[]> TerritoryChoices = new(StringComparer.Ordinal);
+        public readonly SortedDictionary<string, string> PrefixAliases = new(StringComparer.Ordinal);
+        public readonly SortedDictionary<string, string> ScriptAliases = new(StringComparer.Ordinal);
+        public readonly SortedDictionary<string, string> VariantAliases = new(StringComparer.Ordinal);
+        public readonly List<LanguageRule> LanguageRules = [];
         public string[] Scripts = [];
         public string[] Regions = [];
         public int MaxParentDepth;
@@ -256,7 +261,7 @@ public static partial class CldrTables
         data.MaxParentDepth = ParentDepth(data.Parents);
         foreach (JsonProperty entry in aliases.GetProperty("languageAlias").EnumerateObject())
         {
-            // 한 subtag 키만 쓴다(여러 subtag 별칭은 8.2절에서 제외).
+            // 여러 subtag 키는 LoadExtraAliases가 읽는다.
             if (entry.Name.Contains('-', StringComparison.Ordinal))
             {
                 continue;
@@ -274,12 +279,6 @@ public static partial class CldrTables
 
         foreach (JsonProperty entry in aliases.GetProperty("territoryAlias").EnumerateObject())
         {
-            string replacement = Text(entry.Value.GetProperty("_replacement"));
-            if (replacement.Contains(' ', StringComparison.Ordinal))
-            {
-                continue; // 대체가 여럿인 지역(갈라진 나라)은 고를 수 없어 쓰지 않는다.
-            }
-
             // ISO alpha-3 키(USA)는 BCP 47 지역 문법(2 글자·3 숫자)이 아니라 태그에 나올 수 없다.
             if (entry.Name.Length == 3 && entry.Name.All(char.IsAsciiLetterUpper))
             {
@@ -287,9 +286,24 @@ public static partial class CldrTables
             }
 
             CheckRegion(entry.Name, AliasInput);
-            CheckRegion(replacement, AliasInput);
-            data.TerritoryAliases.Add(entry.Name, replacement);
+            string[] replacements = Text(entry.Value.GetProperty("_replacement")).Split(' ');
+            foreach (string replacement in replacements)
+            {
+                CheckRegion(replacement, AliasInput);
+            }
+
+            // 갈라진 나라(YU)는 대체가 여럿이다. 태그의 언어로 고른다.
+            if (replacements.Length > 1)
+            {
+                data.TerritoryChoices.Add(entry.Name, replacements);
+            }
+            else
+            {
+                data.TerritoryAliases.Add(entry.Name, replacements[0]);
+            }
         }
+
+        LoadExtraAliases(data, aliases);
 
         var scripts = new SortedSet<string>(StringComparer.Ordinal);
         var regions = new SortedSet<string>(StringComparer.Ordinal);
@@ -492,6 +506,29 @@ public static partial class CldrTables
         Line("    uint32 value;");
         Line("};");
         Line();
+        Line("struct TextPair {");
+        Line("    const char* from;");
+        Line("    const char* to;");
+        Line("};");
+        Line();
+        Line($"inline constexpr usize LanguageRuleVariants = {MaxRuleVariants};");
+        Line();
+        Line("struct LanguageRule {");
+        Line("    const char* language;");
+        Line("    const char* region;");
+        Line("    const char* variants[LanguageRuleVariants];");
+        Line("    const char* toLanguage;");
+        Line("    const char* toScript;");
+        Line("    const char* toRegion;");
+        Line("    const char* toVariant;");
+        Line("};");
+        Line();
+        Line("struct TerritoryChoice {");
+        Line("    uint32 key;");
+        Line("    uint16 first;");
+        Line("    uint16 count;");
+        Line("};");
+        Line();
         Line("// clang-format off");
         Line("// Script codes (4 ASCII bytes, first letter in the high byte), sorted.");
         EmitArray(text, "uint32", "ScriptCodes", data.Scripts.Select(code => Hex(PackCode(code))), 8);
@@ -509,6 +546,7 @@ public static partial class CldrTables
         Line("// Territory aliases with one replacement: region code (as RegionCodes) -> region number, sorted by key.");
         EmitArray(text, "TagPair", "TerritoryAliases",
             Pairs(data.TerritoryAliases.Select(pair => (PackCode(pair.Key), CodeNumber(data.Regions, pair.Value)))), 4);
+        EmitExtraAliases(text, data);
         Line("// clang-format on");
         Line();
         Line("} // namespace rocks::detail::cldr");

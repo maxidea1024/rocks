@@ -431,8 +431,11 @@ TEST(MaterialRerouteEntries_MakesUsages) {
     Array<GraphActionEntry> entries(allocator);
     REQUIRE(reroutes.AppendTo("Named Reroutes", entries));
     REQUIRE(entries.Size() == 2);
-    CHECK(entries[0].displayName == "Glow" && entries[0].category == "Named Reroutes");
-    CHECK(entries[0].tooltip == "Add a usage of Glow here" && entries[0].hostItem == Glow);
+    // 접은 그래프의 id가 앞이라 Mask가 먼저다. 메뉴는 이름으로 다시 정렬한다.
+    CHECK(entries[0].displayName == "Mask" && entries[0].hostItem == Mask);
+    const GraphActionEntry& glow = entries[1];
+    CHECK(glow.displayName == "Glow" && glow.category == "Named Reroutes");
+    CHECK(glow.tooltip == "Add a usage of Glow here" && glow.hostItem == Glow);
 
     // 노드 메뉴와 끌어 놓기가 같은 처리기로 Record를 만든다.
     const RegisteredNodeType* usage =

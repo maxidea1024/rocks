@@ -639,6 +639,67 @@ TEST(ControllerPawn_InputActionsDispatchFromPlayerTick) {
     }
 }
 
+// TouchInput 5.2절: PlayerController가 인식한 제스처가 같은 틱의 액션 평가에 들어간다. 인식을 끄면
+// 진행 중이던 액션이 끝난다.
+TEST(ControllerPawn_GesturesDriveInputActions) {
+    SystemAllocator allocator;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    input::InputState touches;
+    const ObjectHandle player = fixture.Player(0);
+    REQUIRE(fixture.client->WithInstance([&](GameInstance& instance) noexcept {
+        return instance.SetLocalPlayerInput(player, &touches);
+    }));
+    const ObjectHandle controller = fixture.PlayerControllerOf(0);
+    REQUIRE(!controller.IsNull());
+    constexpr Guid ZoomId{0x4941, 3};
+    input::InputContextBundle bundle(allocator);
+    bundle.id = Guid{0x4941, 101};
+    input::InputActionData action(allocator);
+    action.id = ZoomId;
+    action.settings.valueType = input::InputValueType::Axis1D;
+    REQUIRE(bundle.actions.TryPushBack(Move(action)));
+    input::InputBinding binding(allocator);
+    binding.action = ZoomId;
+    REQUIRE(binding.key.TryAssign("Gesture_Pinch"));
+    REQUIRE(bundle.data.bindings.TryPushBack(Move(binding)));
+    REQUIRE(world.With<PlayerController>(controller, [&](PlayerController& value) noexcept {
+        value.SetGestureRecognizerEnabled(true);
+        CHECK(value.ActionInput().AddContext(Move(bundle), 0).IsOk());
+    }));
+    REQUIRE(fixture.engine->RunFrame());
+
+    input::ActionStateView zoom;
+    const auto tick = [&]() noexcept {
+        return fixture.engine->RunFrame() &&
+               world.With<PlayerController>(controller, [&](PlayerController& value) noexcept {
+                   zoom = value.ActionInput().ActionState(ZoomId);
+               });
+    };
+    const input::InputEvent began[] = {input::InputEvent::TouchBegan(0, 0.0f, 0.0f),
+                                       input::InputEvent::TouchBegan(1, 100.0f, 0.0f)};
+    touches.BeginFrame(Span<const input::InputEvent>(began, 2));
+    REQUIRE(tick());
+    CHECK(zoom.state == input::TriggerState::Triggered && zoom.value.value.x == 1.0);
+    const input::InputEvent moved[] = {input::InputEvent::TouchMoved(1, 200.0f, 0.0f)};
+    touches.BeginFrame(Span<const input::InputEvent>(moved, 1));
+    REQUIRE(tick());
+    CHECK(zoom.state == input::TriggerState::Triggered && zoom.value.value.x == 4.0);
+
+    REQUIRE(world.With<PlayerController>(controller, [](PlayerController& value) noexcept {
+        value.SetGestureRecognizerEnabled(false);
+    }));
+    touches.BeginFrame({});
+    REQUIRE(tick());
+    CHECK(zoom.state == input::TriggerState::None && zoom.value.value.x == 0.0);
+    CHECK(fixture.client
+              ->WithInstance([&](GameInstance& instance) noexcept {
+                  return instance.SetLocalPlayerInput(player, nullptr);
+              })
+              .IsOk());
+}
+
 // InputActions 5.2절 Gameplay 연결: LocalPlayer의 키 설정이 PlayerController 평가기에 붙고, 그
 // 설정의 리바인딩이 다음 틱 전달에 반영된다. 연결을 끊으면(ClearPlayer —
 // RemoveLocalPlayer·EndPlay가 부른다) 평가기에서 떨어진다.

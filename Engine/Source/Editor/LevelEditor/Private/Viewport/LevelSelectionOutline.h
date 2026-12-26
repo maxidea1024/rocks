@@ -44,8 +44,8 @@ struct LevelSelectionMark {
 // 사용 예(레벨 viewport 패널 — 레벨이 바뀔 때):
 //   (void)outline_.Bind(session_.GetWorld(), session_.Document());
 //
-// 셸 UI 스레드 전용이다. Bind한 World·문서는 다음 Bind까지 산다(레벨이 바뀌면 옛 문서는 이미
-// 부서졌다 — Bind는 그 구독을 풀지 않고 잊는다). 부수기 전에 Unbind하지 않으면 소멸자가 한다.
+// 셸 UI 스레드 전용이다. Bind한 World·문서는 Unbind나 다음 Bind까지 살아 있어야 한다(둘 다 옛
+// 문서의 구독을 푼다). 레벨을 닫는 쪽이 부수기 전에 Unbind한다. 소멸자도 Unbind한다.
 class LevelSelectionOutline final : private SelectionListener, private DocumentListener {
 public:
     explicit LevelSelectionOutline(Allocator& allocator) noexcept;

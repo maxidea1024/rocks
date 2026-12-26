@@ -13,7 +13,7 @@ namespace rocks::ui {
 // 사용 예:
 //   input::PlayerActionInput actions(allocator);
 //   (void)actions.AddContext(Move(bundle), 0);
-//   (void)actions.ApplyPendingChanges(state, 0);
+//   (void)actions.ApplyPendingChanges(state, 0, nullptr);
 //   PlayerActionInputKeys keys(actions);
 //   router.SetActionKeys(&keys);
 class ROCKS_UISCREENS_API PlayerActionInputKeys final : public ScreenActionKeys {

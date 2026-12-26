@@ -3,6 +3,7 @@
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Localization/Text.h>
 #include <UiCore/Element.h>
@@ -23,19 +24,22 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class ClothAddMenu;
 class ClothDataList;
 class ClothDeformerSettings;
 class ClothMaskList;
 class ClothingState;
 class ClothPaintMode;
 class ClothPaintPanel;
+class EditorAssetSession;
 class EditorCommands;
+class ShellAssetBrowsing;
 
 // Clothing 탭의 내용이다(Docs/Design/MeshEditor 12.5절 — UE SClothPaintTab·SClothAssetSelector):
-// 위에는 펼침 영역 셋(천 목록과 LOD 콤보, 마스크 목록과 더하기 단추, Mesh Proxy Deformer), 아래에는
-// 고른 천의 Details다. 천을 고르지 않았으면 뒤의 두 영역이 접혀 없어지고 Details 자리에는 안내 글이
-// 있다. 칠하기가 켜진 동안에는 맨 아래에 칠하기 설정(ClothPaintPanel)이 더 있다. 소유 스레드
-// 전용이다.
+// 위에는 펼침 영역 셋(천 목록과 천 더하기 단추·LOD 콤보, 마스크 목록과 더하기 단추, Mesh Proxy
+// Deformer), 아래에는 고른 천의 Details다. 천을 고르지 않았으면 뒤의 두 영역이 접혀 없어지고
+// Details 자리에는 안내 글이 있다. 칠하기가 켜진 동안에는 맨 아래에 칠하기 설정(ClothPaintPanel)이
+// 더 있다. 소유 스레드 전용이다.
 class ClothingPanel final : public ui::Element {
     ROCKS_UI_ELEMENT(ClothingPanel, ui::Element)
 
@@ -53,6 +57,9 @@ public:
         Delegate<void()> onSynced{};
         ClothPaintMode* paint = nullptr;
         Delegate<Result<SharedPtr<ClothPaintPanel>>()> makePaint{};
+        // 다른 메시의 천을 고르는 곳이다. Disconnect까지 산다. 없으면 Add Clothing이 꺼진다.
+        EditorAssetSession* assets = nullptr;
+        ShellAssetBrowsing* browsing = nullptr;
     };
 
     explicit ClothingPanel(Allocator& allocator) noexcept;
@@ -67,6 +74,7 @@ public:
     ClothDataList* DataList() const noexcept;
     ClothMaskList* MaskList() const noexcept;
     ClothDeformerSettings* Deformer() const noexcept;
+    ClothAddMenu* AddMenu() const noexcept;
     ui::ComboButton* LodCombo() const noexcept;
     ui::Button* AddMaskButton() const noexcept;
     ui::ExpandableArea* MaskArea() const noexcept;
@@ -87,6 +95,8 @@ private:
     Result<SharedPtr<ui::ExpandableArea>> MakeArea(const Text& title,
                                                    const SharedPtr<ui::Element>& control,
                                                    const SharedPtr<ui::Element>& body) noexcept;
+    // Clothing Data 머리의 단추 줄(천 더하기와 LOD 콤보)이다.
+    Result<SharedPtr<ui::Element>> BuildDataControls() noexcept;
     Result<void> BuildLodCombo() noexcept;
     Result<void> BuildAddMaskButton() noexcept;
     Result<void> BuildDetails(const SharedPtr<ui::Element>& details) noexcept;
@@ -103,6 +113,7 @@ private:
     SharedPtr<ClothPaintPanel> paintPanel_;
     // 칠하기 설정을 만들지 못했다(다음에 켤 때 다시 한다).
     bool paintFailed_ = false;
+    UniquePtr<ClothAddMenu> addMenu_;
     SharedPtr<ClothDataList> dataList_;
     SharedPtr<ClothMaskList> maskList_;
     SharedPtr<ClothDeformerSettings> deformer_;

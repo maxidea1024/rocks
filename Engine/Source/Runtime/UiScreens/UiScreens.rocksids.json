@@ -310,6 +310,132 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::altKey",
+      "id": "7e76f683bb01462d8aa845f8c3f6e6f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::backgroundImage",
+      "id": "4234710d92994515a9ee733014fa0ace",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::center",
+      "id": "b2f6d693d4ab4c589731653af41207ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::inputScale",
+      "id": "3c9d3a3c33bc4a3eb2f6f2003ef53438",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::interactionSize",
+      "id": "267d4cba77614509b6f90510a5bc4d30",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::mainKey",
+      "id": "c1aaf0296a5e4f4fb32da17dbbcfdc47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::thumbImage",
+      "id": "07b6f51b5bd84cf7a1564dc1c3cd5571",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::thumbSize",
+      "id": "ba19de1da53f4f929c7feff4a1c570fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::treatAsButton",
+      "id": "dcc06d214b644d75a35d9ec0b1ffd4f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::visualSize",
+      "id": "5f6764dc68814e5b869d0b2020842063",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControlsAsset::activationDelayMs",
+      "id": "9dcc325bc0e840d08afa44db9bb53380",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControlsAsset::activeOpacity",
+      "id": "8b09544bc49a45cd8a21c1e01ba0ed9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControlsAsset::controls",
+      "id": "5b97913940534d74b4d99633a262b56d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControlsAsset::inactiveOpacity",
+      "id": "979cd33aa9154546bea68bcbf3cdf232",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControlsAsset::preventRecenter",
+      "id": "cc958272815b46afa0885da209ed16cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControlsAsset::startupDelayMs",
+      "id": "48f8f28f911347b2b6fa2b023d99de92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControlsAsset::timeUntilDeactiveMs",
+      "id": "49b5d7aa4bff407883e41b9e195113a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControlsAsset::timeUntilResetMs",
+      "id": "e27dd63b55c4459486e72b4e37abf0d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::ui::HardwareVisibilityWidget",
       "id": "209eacc2fb2d436ca15444a527a69df3",
@@ -432,6 +558,20 @@
       "kind": "type",
       "name": "rocks::ui::ScreenTabListWidget",
       "id": "75d6fd3ef5d54bf1bb739277d5afd56d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::TouchControl",
+      "id": "ca8204998ec14b7cae01bdbc993221f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::TouchControlsAsset",
+      "id": "cd080c10440246729f5830dcbf11c987",
       "aliases": [],
       "retired": false
     },

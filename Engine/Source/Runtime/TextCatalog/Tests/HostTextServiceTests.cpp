@@ -143,6 +143,28 @@ TEST(HostTextService_SettingAndSourceFallback) {
     CHECK(bare.Value()->Culture() == "en");
 }
 
+// 서식 언어(8.8절): 설정 문맥이 없는 호스트의 formatSetting과 명령줄 --format-culture=를 넘긴다.
+TEST(HostTextService_ChoosesTheFormatCulture) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteHostCatalogs(folder));
+    const String engine = CatalogRootPath(folder, "Engine");
+    HostTextServiceDesc desc = FixedDesc(engine.View(), {});
+    desc.setting = "ko";
+    desc.formatSetting = "de";
+    auto fromSetting = StartHostTextService(desc);
+    REQUIRE(fromSetting);
+    CHECK(fromSetting.Value()->Culture() == "ko");
+    CHECK(fromSetting.Value()->FormatCulture() == "de");
+
+    const StringView arguments[] = {"--format-culture=fr"};
+    desc.arguments = Span<const StringView>(arguments);
+    auto fromArgument = StartHostTextService(desc);
+    REQUIRE(fromArgument);
+    CHECK(fromArgument.Value()->Culture() == "ko");
+    CHECK(fromArgument.Value()->FormatCulture() == "fr");
+}
+
 // OS 목록을 쓰는 실행도 어떤 OS 언어에서든 뜬다(번역 없는 언어는 다음으로 간다).
 TEST(HostTextService_UsesOsLanguages) {
     CatalogScratchDirectory folder;
@@ -463,6 +485,7 @@ TEST(HostTextService_CookedTextsFollowTheSettingUnwatched) {
     desc.cookedTexts = Span<const CookedTextFile>(files);
     desc.cookedRootConfigured = true;
     desc.cultureSettingName = CultureSettingName;
+    desc.formatCultureSettingName = FormatCultureSettingName;
     desc.config = &settings;
     auto started = StartHostTextService(desc);
     REQUIRE(started);

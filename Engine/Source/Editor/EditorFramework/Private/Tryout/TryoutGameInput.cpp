@@ -291,7 +291,9 @@ void TryoutGameInput::StopMotors() noexcept {
 
 void TryoutGameInput::Defer(const input::InputEvent& event) noexcept {
     if (!deferred_.TryPushBack(event)) {
+        // 버린 이벤트가 손을 뗀 것일 수 있다.
         lost_ = true;
+        filter_.NoteEventsLost();
     }
 }
 
@@ -395,9 +397,11 @@ void TryoutGameInput::SyncPlayers() noexcept {
     }
 
     filtering_ = true;
-    const auto synced = filter_.SyncPlayers(*client_);
+    const auto synced = filter_.SyncPlayers(*client_, *ui_, toGame_);
     filtering_ = false;
     if (!synced) {
+        // 거르개가 다음 프레임에 터치 조작을 놓는다.
+        lost_ = true;
         Log::Warning(LogEditorFramework, "The Tryout player screens could not be updated ({Error})",
                      ErrorCodeName(synced.Error()));
     }

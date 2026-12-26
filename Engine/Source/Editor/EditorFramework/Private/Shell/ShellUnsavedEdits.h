@@ -9,6 +9,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <EditorFramework/Shell/AssetPreviewWriter.h>
+#include <EditorFramework/Shell/AssetShownState.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
@@ -129,6 +130,8 @@ public:
     // 않는다 — 52장 STD345).
     static constexpr uint64 ReturningVersion = NumericLimits<uint64>::Max();
     uint64 VersionOf(AssetId asset) const noexcept;
+    // viewport가 보이는 asset이 지금 문서와 같은가다. 열리지 않은 에셋은 SavedOnly다.
+    AssetShownState ShownState(AssetId asset) const noexcept;
     // VersionOf의 답이 바뀔 때마다 오른다.
     uint64 Revision() const noexcept {
         return revision_;
@@ -150,6 +153,8 @@ private:
         uint64 version = 0;
         // 고치는 도중에 맞추지 않고 쓴 사본이다. 끝나면 맞춰서 다시 쓴다.
         bool isUnprepared = false;
+        // path가 package·generation의 상태인가다(마지막 쓰기가 실패했으면 거짓이다).
+        bool isCurrent = false;
     };
 
     // 편집 창이 붙잡은 에셋 하나다.

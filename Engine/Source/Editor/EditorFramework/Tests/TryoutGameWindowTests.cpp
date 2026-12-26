@@ -32,6 +32,16 @@ using editor::TryoutWindowPlacement;
 namespace {
 
 // 셸 Tryout처럼 창 집합의 갱신과 listener를 게임 창에 넘기는 시험대다.
+// 직접 그린 제목 막대의 그림이다(UiCore/Styles/CoreIcons.h와 같은 경로). 엔진의 아이콘 폴더에
+// 기대지 않게 작은 사각형을 넣는다.
+constexpr StringView GameWindowIconPaths[] = {
+    "CoreWidgets/Window/Minimize",       "CoreWidgets/Window/Maximize",
+    "CoreWidgets/Window/Restore",        "CoreWidgets/Window/Close",
+    "CoreWidgets/Window/ExitFullscreen", "Common/RocksLogo"};
+constexpr StringView GameWindowIconSvg =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\">"
+    "<rect x=\"0\" y=\"0\" width=\"16\" height=\"16\" fill=\"#FFFFFF\"/></svg>";
+
 struct GameWindowBench final : ui::UiWindowSetListener {
     GameWindowBench() noexcept
         : renderer(allocator), icons(allocator, renderer),
@@ -45,6 +55,11 @@ struct GameWindowBench final : ui::UiWindowSetListener {
         REQUIRE(windows.Add(UniquePtr<platform::Window>(Move(native.Value())), root.Value(),
                             Invariant("Primary")));
         REQUIRE(windows.AddListener(*this));
+        for (const StringView path : GameWindowIconPaths) {
+            REQUIRE(icons.Register(path, {reinterpret_cast<const uint8*>(GameWindowIconSvg.Data()),
+                                          GameWindowIconSvg.ByteCount()}));
+        }
+
         windows.SetFrameUpdate(Delegate<void()>::CreateLambda([this]() noexcept { game.Tick(); }));
         game.SetWindowMaker(TryoutGameWindow::WindowMaker::CreateLambda(
             [this](Allocator& from, const platform::WindowDesc& desc) noexcept

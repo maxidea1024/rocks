@@ -286,6 +286,13 @@ public:
     // 때까지 살아 있어야 한다(null이면 뗀다). 없는 handle은 NotFound다.
     Result<void> SetLocalPlayerInput(ObjectHandle player, const input::InputState* input) noexcept;
 
+    // LocalPlayer의 화면에 그린 장면의 시점을 넣는다(Docs/Design/TouchInput.ko.md 5.5절). 호스트가
+    // 장면을 그릴 때마다 부르고, 다음 엔진 프레임에 PlayerController가 받는다. 그리지 않는
+    // 프레임에는 ClearLocalPlayerView로 비운다. 오류: 없는 handle NotFound, 유한하지 않거나 크기가
+    // 0인 값 InvalidArgument(앞 값이 비워진다).
+    Result<void> SetLocalPlayerView(ObjectHandle player, const PlayerSceneView& view) noexcept;
+    Result<void> ClearLocalPlayerView(ObjectHandle player) noexcept;
+
     // LocalPlayer를 목록에서 빼고 LocalPlayer Subsystem을 역순으로 정리한다(UE RemoveLocalPlayer →
     // PlayerRemoved). 뒤 LocalPlayer의 Index가 앞당겨진다. 없는 handle은 NotFound다.
     Result<void> RemoveLocalPlayer(ObjectHandle player) noexcept;

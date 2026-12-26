@@ -1,4 +1,5 @@
 #include <EditorViewport/EditorPreviewViewport.h>
+#include <EditorViewport/EditorPreviewViewportTool.h>
 
 #include "EditorViewportLog.h"
 #include "PreviewAlertStrip.h"
@@ -17,6 +18,7 @@
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorViewportCommandIds.h>
 #include <EditorViewport/EditorViewportCommands.h>
+#include <EditorViewport/EditorViewportGizmoModes.h>
 #include <EditorViewport/EditorViewportGrid.h>
 #include <EditorViewport/EditorViewportModuleApi.h>
 #include <EditorViewport/EditorViewportProjection.h>
@@ -31,6 +33,7 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
@@ -79,6 +82,10 @@ EditorPreviewViewport::~EditorPreviewViewport() noexcept {
     // view 토큰 → 툴바 → 요소(렌더 타깃) 순서로 놓는다(37.12절 5와 같다).
     registration_.Reset();
     toolBar_.Reset();
+    if (contextMenu_) {
+        contextMenu_->DisconnectMenu();
+    }
+
     if (view_) {
         // 요소는 트리가 더 쥘 수 있다 — 이 객체를 가리키는 것을 먼저 푼다.
         view_->SetInteraction(nullptr);
@@ -98,8 +105,9 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
     auto view = SharedPtr<EditorViewportView>::TryMake(allocator_, allocator_, args_.scenes,
                                                        EditorViewportType::Perspective);
     auto host = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
-    if (!view || !host) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    auto menu = ui::MenuAnchor::MakeContextAnchor(allocator_);
+    if (!view || !host || !menu) {
+        return Result<void>::Failure(!menu ? menu.Error() : ErrorCode::OutOfMemory);
     }
 
     auto hint =
@@ -127,6 +135,7 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
     view_ = Move(view.Value());
     toolBarHost_ = Move(host.Value());
     hint_ = Move(hint.Value());
+    contextMenu_ = Move(menu.Value());
     hint_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     hint_->SetVisibility(ui::Visibility::Collapsed);
 
@@ -146,7 +155,10 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
         built = BuildCommands();
     }
 
-    toolbarTarget_ = {.view = view_.Get(), .commands = commands_.Get(), .shaper = shaper_};
+    toolbarTarget_ = {.view = view_.Get(),
+                      .commands = commands_.Get(),
+                      .shaper = shaper_,
+                      .showMenu = &showMenu_};
     if (built) {
         built = TryAddChild(view_);
     }
@@ -175,6 +187,10 @@ Result<void> EditorPreviewViewport::Initialize() noexcept {
         built = TryAddChild(alert_->Root());
     }
 
+    if (built) {
+        built = TryAddChild(contextMenu_);
+    }
+
     if (!built) {
         return built;
     }
@@ -190,6 +206,7 @@ void EditorPreviewViewport::SetScene(EditorPreviewScene* scene) noexcept {
     }
 
     EndRigDrag();
+    pickState_ = PickState::None;
     registration_.Reset();
     scene_ = scene;
     if (view_) {
@@ -223,6 +240,14 @@ void EditorPreviewViewport::SetTargetBounds(TargetBounds&& bounds) noexcept {
     targetBounds_ = Move(bounds);
 }
 
+void EditorPreviewViewport::SetStageBounds(TargetBounds&& bounds) noexcept {
+    stageBounds_ = Move(bounds);
+}
+
+void EditorPreviewViewport::SetOnFocus(FocusHandler&& handler) noexcept {
+    onFocus_ = Move(handler);
+}
+
 void EditorPreviewViewport::RequestFrame() noexcept {
     if (scene_ == nullptr) {
         return;
@@ -240,6 +265,33 @@ void EditorPreviewViewport::SetProblem(Text&& problem) noexcept {
     // 글이 바뀌었을 수 있다 — 다시 묶는다.
     hintShown_ = EditorPreviewHint::None;
     UpdateHint();
+}
+
+Result<void> EditorPreviewViewport::SetOverlay(const SharedPtr<ui::Element>& overlay) noexcept {
+    if (!initialized_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (overlay_) {
+        (void)RemoveChild(*overlay_);
+        overlay_.Reset();
+    }
+
+    if (!overlay) {
+        return Result<void>::Success();
+    }
+
+    // 그림(첫 자식) 바로 위다.
+    auto added = TryInsertChild(1, overlay);
+    if (added) {
+        overlay_ = overlay;
+    }
+
+    return added;
+}
+
+void EditorPreviewViewport::SetShowMenu(ui::MenuFill&& fill) noexcept {
+    showMenu_ = Move(fill);
 }
 
 void EditorPreviewViewport::SetPreparing(bool preparing) noexcept {
@@ -514,15 +566,51 @@ Result<void> EditorPreviewViewport::BuildCommands() noexcept {
     EditorPreviewViewport* self = this;
     Result<void> mapped = MapEditorViewportViewCommands(*list.Value(), *view_);
     if (mapped) {
-        mapped = list.Value()->Map(
-            EditorViewportFrameSelectedCommand,
-            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RequestFrame(); }),
-             .canExecute = Delegate<bool()>::CreateLambda(
-                 [self]() noexcept { return self->scene_ != nullptr; })});
+        mapped =
+            list.Value()->Map(EditorViewportFrameSelectedCommand,
+                              {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                                   if (!self->onFocus_.IsBound() || !self->onFocus_.Execute()) {
+                                       self->RequestFrame();
+                                   }
+                               }),
+                               .canExecute = Delegate<bool()>::CreateLambda(
+                                   [self]() noexcept { return self->scene_ != nullptr; })});
     }
 
     if (mapped) {
         mapped = MapSceneCommands(*list.Value());
+    }
+
+    // 도구의 gizmo다(MeshEditor 16.7절 6 — UE FEditorViewportClient의 widget 모드 명령).
+    const auto modes = [self]() noexcept {
+        return self->tool_ != nullptr ? self->tool_->GizmoModes() : nullptr;
+    };
+    for (const EditorViewportGizmoModeCommand& command : EditorViewportGizmoModeCommands) {
+        const EditorViewportGizmoMode mode = command.mode;
+        if (mapped) {
+            mapped = list.Value()->Map(
+                command.id, {.execute = Delegate<void()>::CreateLambda(
+                                 [modes, mode]() noexcept { modes()->SetMode(mode); }),
+                             .canExecute = Delegate<bool()>::CreateLambda([modes, mode]() noexcept {
+                                 const EditorViewportGizmoModes* const now = modes();
+                                 return now != nullptr && now->CanSetMode(mode);
+                             }),
+                             .isChecked = Delegate<bool()>::CreateLambda([modes, mode]() noexcept {
+                                 const EditorViewportGizmoModes* const now = modes();
+                                 return now != nullptr && now->IsModeActive(mode);
+                             })});
+        }
+    }
+
+    if (mapped) {
+        mapped =
+            list.Value()->Map(EditorViewportCycleGizmoModeCommand,
+                              {.execute = Delegate<void()>::CreateLambda(
+                                   [modes]() noexcept { modes()->CycleMode(); }),
+                               .canExecute = Delegate<bool()>::CreateLambda([modes]() noexcept {
+                                   const EditorViewportGizmoModes* const now = modes();
+                                   return now != nullptr && now->CanCycleMode();
+                               })});
     }
 
     if (!mapped) {
@@ -721,6 +809,16 @@ Result<void> EditorPreviewViewport::Arrange(const ui::Geometry& geometry) noexce
             geometry.MakeChild({width, below}, PreviewOffset(0, bar), {}, {}));
     }
 
+    if (arranged && overlay_) {
+        arranged = overlay_->ArrangeIfNeeded(
+            geometry.MakeChild({width, below}, PreviewOffset(0, bar), {}, {}));
+    }
+
+    if (arranged) {
+        arranged =
+            contextMenu_->ArrangeIfNeeded(geometry.MakeChild({}, PreviewOffset(0, bar), {}, {}));
+    }
+
     if (arranged && hint_->GetVisibility() != ui::Visibility::Collapsed) {
         const Vec2 size = hint_->GetDesiredSize();
         arranged = hint_->ArrangeIfNeeded(geometry.MakeChild(
@@ -820,7 +918,9 @@ bool EditorPreviewViewport::TryFrame() noexcept {
     }
 
     const Box<double>& box = bounds.Value();
-    Result<void> framed = scene_->FitToTarget(box);
+    const Optional<Box<double>> stage =
+        stageBounds_.IsBound() ? stageBounds_.Execute() : Optional<Box<double>>();
+    Result<void> framed = scene_->FitToTarget(stage.HasValue() ? stage.Value() : box);
     if (framed) {
         framed = view_->FrameBox(box.Center(), box.HalfExtents());
     }
@@ -835,9 +935,13 @@ bool EditorPreviewViewport::TryFrame() noexcept {
     return true;
 }
 
+bool EditorPreviewViewport::IsOnScreen() const noexcept {
+    return ui::Application::Find(*this) != nullptr;
+}
+
 bool EditorPreviewViewport::FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept {
-    // 가린 탭은 트리에서 빠져 있다 — 그리지 않는다(STD308).
-    if (scene_ == nullptr || isReplaced_ || ui::Application::Find(*this) == nullptr) {
+    // 가린 탭은 그리지 않는다(STD308).
+    if (scene_ == nullptr || isReplaced_ || !IsOnScreen()) {
         return false;
     }
 
@@ -878,7 +982,16 @@ bool EditorPreviewViewport::FillSceneView(render::ViewDesc& view, render::ViewId
 }
 
 void EditorPreviewViewport::OnSceneViewDrawn() noexcept {
+    if (pickState_ == PickState::Loaded) {
+        pickState_ = PickState::Sent;
+    }
+
     view_->NotifySceneFrame();
+    if (IsPickPending()) {
+        // 답은 뒤 프레임이 거둔다. Realtime이 꺼져 있어도 올 때까지 그린다.
+        view_->RequestRedraw();
+    }
+
     UpdateHint();
 }
 
@@ -886,7 +999,7 @@ void EditorPreviewViewport::OnSceneChanged() noexcept {
     view_->RequestRedraw();
 }
 
-Result<void> EditorPreviewViewport::DrawSceneViewElements(const render::ViewDesc&,
+Result<void> EditorPreviewViewport::DrawSceneViewElements(const render::ViewDesc& view,
                                                           SceneViewElements& out) noexcept {
     lastGridLines_ = 0;
     if (drag_ == RigDrag::Light) {
@@ -895,23 +1008,38 @@ Result<void> EditorPreviewViewport::DrawSceneViewElements(const render::ViewDesc
         }
     }
 
-    if (!view_->IsGridVisible()) {
-        return Result<void>::Success();
+    if (view_->IsGridVisible()) {
+        const auto lineCount = [&out]() noexcept {
+            return out.Lines(render::RenderDepthGroup::World).Size() +
+                   out.Lines(render::RenderDepthGroup::Foreground).Size();
+        };
+        const usize before = lineCount();
+        if (auto added =
+                AppendEditorViewportGrid(view_->Navigation().Camera(), view_->PixelSize(), out);
+            !added) {
+            return added;
+        }
+
+        lastGridLines_ = lineCount() - before;
     }
 
-    const auto lineCount = [&out]() noexcept {
-        return out.Lines(render::RenderDepthGroup::World).Size() +
-               out.Lines(render::RenderDepthGroup::Foreground).Size();
-    };
-    const usize before = lineCount();
-    if (auto added =
-            AppendEditorViewportGrid(view_->Navigation().Camera(), view_->PixelSize(), out);
-        !added) {
-        return added;
+    return tool_ != nullptr ? tool_->DrawElements(view, out) : Result<void>::Success();
+}
+
+void EditorPreviewViewport::SetTool(EditorPreviewViewportTool* tool) noexcept {
+    if (tool_ == tool) {
+        return;
     }
 
-    lastGridLines_ = lineCount() - before;
-    return Result<void>::Success();
+    if (toolPress_) {
+        toolPress_ = false;
+        tool_->OnPressLost();
+    }
+
+    tool_ = tool;
+    if (view_) {
+        view_->RequestRedraw();
+    }
 }
 
 ui::KeyReply EditorPreviewViewport::OnKeyEvent(const ui::KeyEvent& key) noexcept {
@@ -942,6 +1070,10 @@ ui::KeyReply EditorPreviewViewport::OnKeyEvent(const ui::KeyEvent& key) noexcept
         return ui::KeyReply::Handled();
     }
 
+    if (tool_ != nullptr && (down || up) && tool_->OnKeyEvent(key)) {
+        return ui::KeyReply::Handled();
+    }
+
     if (down && commands_ && commands_->Process(key.chord, key.input.repeat)) {
         return ui::KeyReply::Handled();
     }
@@ -953,11 +1085,31 @@ void EditorPreviewViewport::OnViewFocusLost() noexcept {
     // 뗌이 오지 않는다. 눌린 채로 두면 돌아온 뒤의 왼쪽 끌기가 카메라 대신 하늘·빛을 돌린다.
     skyKeyDown_ = false;
     lightKeyDown_ = false;
+    if (tool_ != nullptr) {
+        tool_->OnViewFocusLost();
+    }
+}
+
+bool EditorPreviewViewport::OnKey(const EditorViewportKey& key) noexcept {
+    return tool_ != nullptr && tool_->OnKey(key);
 }
 
 bool EditorPreviewViewport::OnPress(const EditorViewportPointer& pointer) noexcept {
-    if (scene_ == nullptr || (!skyKeyDown_ && !lightKeyDown_)) {
+    if (scene_ == nullptr) {
         return false;
+    }
+
+    if (!skyKeyDown_ && !lightKeyDown_) {
+        if (tool_ == nullptr || pointer.button != EditorViewportButton::Left) {
+            return false;
+        }
+
+        // 받는 동안 초점을 옮기면 그 자리에서 OnPressLost가 와 toolPress_를 끈다. 그래서 부르기
+        // 전에 켠다.
+        toolPress_ = true;
+        const bool taken = tool_->OnPress(pointer);
+        toolPress_ = toolPress_ && taken;
+        return taken;
     }
 
     drag_ = skyKeyDown_ ? RigDrag::Sky : RigDrag::Light;
@@ -969,6 +1121,11 @@ bool EditorPreviewViewport::OnPress(const EditorViewportPointer& pointer) noexce
 }
 
 void EditorPreviewViewport::OnDrag(const EditorViewportPointer& pointer) noexcept {
+    if (toolPress_) {
+        tool_->OnDrag(pointer);
+        return;
+    }
+
     if (scene_ == nullptr || drag_ == RigDrag::None) {
         return;
     }
@@ -990,12 +1147,20 @@ void EditorPreviewViewport::OnDrag(const EditorViewportPointer& pointer) noexcep
     view_->RequestRedraw();
 }
 
-void EditorPreviewViewport::OnRelease(const EditorViewportPointer&) noexcept {
+void EditorPreviewViewport::OnRelease(const EditorViewportPointer& pointer) noexcept {
     EndRigDrag();
+    if (toolPress_) {
+        toolPress_ = false;
+        tool_->OnRelease(pointer);
+    }
 }
 
 void EditorPreviewViewport::OnPressLost() noexcept {
     EndRigDrag();
+    if (toolPress_) {
+        toolPress_ = false;
+        tool_->OnPressLost();
+    }
 }
 
 void EditorPreviewViewport::EndRigDrag() noexcept {
@@ -1118,7 +1283,35 @@ Result<void> EditorPreviewViewport::OnPaintOverlay(ui::PaintList& list,
     return dropHint_.Paint(list, layer, GetGeometry());
 }
 
-void EditorPreviewViewport::OnHover(const Optional<EditorViewportPointer>&) noexcept {
+void EditorPreviewViewport::OnOtherButtonDown(EditorViewportButton button) noexcept {
+    if (toolPress_) {
+        tool_->OnOtherButtonDown(button);
+    }
+}
+
+void EditorPreviewViewport::OnHover(const Optional<EditorViewportPointer>& pointer) noexcept {
+    if (tool_ != nullptr) {
+        tool_->OnHover(pointer);
+    }
+}
+
+Optional<input::MouseCursor>
+EditorPreviewViewport::Cursor(const EditorViewportPointer& pointer) const noexcept {
+    return tool_ != nullptr ? tool_->Cursor(pointer) : Optional<input::MouseCursor>();
+}
+
+void EditorPreviewViewport::OnClick(const EditorViewportClick& click) noexcept {
+    if (tool_ != nullptr) {
+        tool_->OnClick(click);
+    }
+
+    RequestPick(click);
+}
+
+void EditorPreviewViewport::OnMarquee(const EditorViewportMarquee& marquee) noexcept {
+    if (tool_ != nullptr) {
+        tool_->OnMarquee(marquee);
+    }
 }
 
 } // namespace rocks::editor

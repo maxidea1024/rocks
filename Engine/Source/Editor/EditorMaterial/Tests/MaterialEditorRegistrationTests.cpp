@@ -447,6 +447,9 @@ TEST(MaterialEditor_RegistersInstances) {
     MaterialEditorRegistration registration(allocator);
     REQUIRE(registration.Register(
         {.extensions = extensions, .kinds = kinds, .commands = commands, .menus = menus}, {}));
+    // 종류의 메뉴 자체는 셸의 종류 등록부가 만든다. 이 등록은 항목만 더한다.
+    auto menuOwner = menus.CreateOwner("Test Menus");
+    REQUIRE(menuOwner);
     const struct {
         TypeId type;
         StringView name;
@@ -462,6 +465,7 @@ TEST(MaterialEditor_RegistersInstances) {
         CHECK(kinds.CanCreate(item.type));
         CHECK(extensions.AssetEditorName(item.type) == "MaterialInstanceEditor");
         Array<MenuOutlineItem> outline(allocator);
+        REQUIRE(menus.RegisterMenu(menuOwner.Value(), item.menu));
         CHECK(menus.Outline(item.menu, outline) && !outline.IsEmpty());
     }
 

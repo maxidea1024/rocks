@@ -108,7 +108,13 @@ struct PlatformCodeBench {
         tab->SetDocks(docks);
         constexpr TextLiteral Title = Invariant("Code");
         auto spawner = ui::MakeDockTabSpawner(allocator, shaper, Title, tab->Content());
-        app.SetRoot(docks);
+        // 메뉴는 위에 있는 Overlay에 뜬다.
+        auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+        if (!overlay || !overlay.Value()->TryAddChild(docks)) {
+            return false;
+        }
+
+        app.SetRoot(overlay.Value());
         return spawner &&
                docks->RegisterSpawner(editor::MaterialEditorHlslCodeTab, Text(Title), {},
                                       ui::DockRole::Panel, true, true, Move(spawner.Value()));

@@ -25,7 +25,10 @@ enum class TextKind : uint8 {
     // Format에 넘긴 기간 인자다(5.8절). signedValue가 TimeSpan tick이다. source는 비어 있다.
     Duration,
     // Format에 넘긴 금액 인자다(5.8절). currency가 값이다. source는 비어 있다.
-    Currency
+    Currency,
+    // 대소문자를 바꾼 문구다(Text::ToUpper·ToLower — 5.10절). pattern이 원본이고 upperCase가
+    // 방향이다. source는 비어 있다.
+    CaseMap
 };
 
 // 숫자 인자의 값 종류다.
@@ -76,7 +79,10 @@ struct TextNode {
     String source;
     TextId id;
     uint64 sourceRevision = 0;
+    // Format의 pattern이나 CaseMap의 원본이다.
     TextNode* pattern = nullptr;
+    // CaseMap이 대문자로 바꾸는지다(거짓이면 소문자).
+    bool upperCase = false;
     Array<TextArgumentData> arguments;
     // 숫자 인자의 값이다(Number). 언어 규칙의 표기와 복수형이 쓴다.
     TextNumberKind numberKind = TextNumberKind::Signed;
@@ -142,11 +148,13 @@ struct TextContextData {
     uint64 revision = 0;
     // 이 문맥이 보이는 언어다(Create가 받은 태그, 원문 문맥은 SourceTextCulture).
     CultureTag culture;
+    // 표기를 정한 언어다(8.8절 — 따로 고르지 않았으면 culture, 그 pseudo 문맥은 SourceTextCulture).
+    CultureTag formatCulture;
     // pseudo 언어 문맥이다(8.5절 — 사슬이 비어 있고 해석이 Localized 글자를 바꾼다).
     bool pseudo = false;
     // 숫자 표기·복수형 규칙이다(5.6절 "LZ4b 구현 규칙" — Create가 정한다. pseudo는 원문 언어 규칙).
     CultureRules rules = CultureRules::Root();
-    // 언어에 CLDR 숫자 데이터가 없어 rules의 숫자가 root 표기다(TextService가 경고한다).
+    // 서식 언어에 CLDR 숫자 데이터가 없어 rules의 숫자가 root 표기다(TextService가 경고한다).
     bool rootNumbers = false;
     usize count = 0;
     CatalogSnapshot chain[MaxTextCultureChain];
@@ -235,6 +243,8 @@ Result<TextNode*> NewDateTimeTextNode(int64 ticks, bool wallClock) noexcept;
 // 기간 인자(Duration)와 금액 인자(Currency)다. ticks는 TimeSpan tick이라 모든 값이 맞다.
 Result<TextNode*> NewDurationTextNode(int64 ticks) noexcept;
 Result<TextNode*> NewCurrencyTextNode(const TextCurrency& amount) noexcept;
+// source의 대소문자를 바꾼 문구(CaseMap)다. source의 참조를 하나 더한다.
+Result<TextNode*> NewCaseMapTextNode(TextNode& source, bool upperCase) noexcept;
 
 Result<void> RetainText(TextNode*) noexcept;
 void ReleaseText(TextNode*) noexcept;

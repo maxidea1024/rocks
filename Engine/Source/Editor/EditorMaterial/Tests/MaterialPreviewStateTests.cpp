@@ -243,21 +243,24 @@ TEST(MaterialPreviewState_FollowsPinsOfCollapsedNodes) {
     GraphBoundaryPin second;
     second.key = bench.nodes.Intern("Second");
     second.type = bench.nodes.Intern("Float3");
+    // 경계 핀의 이름은 입력과 출력을 통틀어 하나뿐이어야 한다.
+    GraphBoundaryPin straight = second;
+    straight.key = bench.nodes.Intern("Straight");
     REQUIRE(bench.document.graphs[1].inputs.TryPushBack(second) &&
-            bench.document.graphs[1].outputs.TryPushBack(second));
-    // 안의 스위치는 In과 Second 가운데 하나를 Out으로 내고, 출력 Second는 입력 Second 그대로다.
+            bench.document.graphs[1].outputs.TryPushBack(straight));
+    // 안의 스위치는 In과 Second 가운데 하나를 Out으로 내고, 출력 Straight는 입력 Second 그대로다.
     REQUIRE(bench.Add(1, inside, QualityType) && bench.Wire(1, input, "In", inside, "Default") &&
             bench.Wire(1, input, "Second", inside, "Low") &&
             bench.Wire(1, inside, "Result", output, "Out") &&
-            bench.Wire(1, input, "Second", output, "Second"));
+            bench.Wire(1, input, "Second", output, "Straight"));
     REQUIRE(bench.Add(0, FirstNode, ScalarType) && bench.Add(0, SecondNode, ScalarType) &&
             bench.Wire(0, FirstNode, "Result", holder, "In") &&
             bench.Wire(0, SecondNode, "Result", holder, "Second") &&
             bench.Wire(0, holder, "Out", SwitchNode, "Default") &&
-            bench.Wire(0, holder, "Second", SwitchNode, "High") && bench.Open());
+            bench.Wire(0, holder, "Straight", SwitchNode, "High") && bench.Open());
     CHECK(bench.Unused(Quality(MaterialQualityLevel::Epic), {SecondNode, LooseNode}));
     CHECK(bench.Unused(Quality(MaterialQualityLevel::Low), {FirstNode, LooseNode}));
-    // High는 출력 Second만 쓴다. 안의 스위치는 쓰이지 않는다.
+    // High는 출력 Straight만 쓴다. 안의 스위치는 쓰이지 않는다.
     CHECK(bench.Unused(Quality(MaterialQualityLevel::High), {FirstNode, inside, LooseNode}));
     CHECK(bench.Unused(Tier(MaterialPreviewTier::Sm6), {LooseNode}));
     // Clean Up은 접은 노드를 통째로 본다.

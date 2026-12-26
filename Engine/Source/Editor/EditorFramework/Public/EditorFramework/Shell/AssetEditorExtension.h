@@ -125,7 +125,9 @@ using AssetEditorCloseReply = Delegate<void(bool)>;
 
 // 공장이 만든 창 내용이다. element는 창 틀의 내용 칸에 들어간다(창이 쥐므로 문서보다 오래 살 수
 // 있다). commands는 공장이 만든 창 명령 목록이다(없어도 된다 — host가 그 창 Application·메뉴·툴바
-// 채우기 문맥에 단다). docks는 내용 안 독 영역이다(없으면 null — ME1b3 탭 목록·배치). release는
+// 채우기 문맥에 단다). docks는 내용 안 독 영역이다(없으면 null — ME1b3 탭 목록·배치). 셸은 그 탭을
+// 창 밖에 띄울 수 있게 하므로, 탭을 보이거나 보이는지 묻는 편집기 코드는 InvokeTab·IsActiveInGroup
+// 등을 쓴다(UiToolkit 33.24절). release는
 // host가 문서를 닫기 전에 한 번 부른다(창 닫기·패키지 닫기·편집기 등록 놓기·셸 끝 — 그 뒤 내용은
 // 문서·명령·객체를 쓰지 않는다). release 때 host는 commands를 창 Application에서 떼지만(단축키),
 // 창이 닫히는 다음 Step까지 메뉴 막대 문맥에는 남는다 — 모듈은 release 뒤 명령의 canExecute를
@@ -163,7 +165,7 @@ struct AssetEditorContent {
     SharedPtr<ui::Element> element{};
     SharedPtr<ui::CommandList> commands{};
     SharedPtr<ui::CommandList> elementCommands{};
-    ui::DockManager* docks = nullptr;
+    SharedPtr<ui::DockManager> docks{};
     StringView layoutVariant{};
     Delegate<void()> release{};
     Delegate<bool()> hasUnapplied{};

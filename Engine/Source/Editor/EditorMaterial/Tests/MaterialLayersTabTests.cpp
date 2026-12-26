@@ -30,11 +30,11 @@ namespace {
 using editor::MaterialLayerHeader;
 using editor::MaterialLayersTab;
 
-constexpr StringView LayersRoot = "Material Layers";
-constexpr StringView Moss = "Moss";
-constexpr StringView Background = "Background";
+constexpr StringView LayersTabRoot = "Material Layers";
+constexpr StringView LayersTabMoss = "Moss";
+constexpr StringView LayersTabBackground = "Background";
 constexpr StringView NewLayerName = "Layer 2";
-constexpr usize MossLayer = 1;
+constexpr usize LayersTabMossLayer = 1;
 
 // 바탕 머티리얼을 연 문서와 그래프 모델, 그 위의 탭이다. 소멸: 탭 → 모델 → 그래프 명령·표 → 보기.
 struct LayersTabBench : LayerInstanceBench {
@@ -91,10 +91,24 @@ struct LayersTabBench : LayerInstanceBench {
         return tab.Start(Move(args)).IsOk();
     }
 
-    // 시험대는 노드를 더한 차례로 둔다. 문서는 저장할 수 있는 차례여야 한다.
+    // 시험대는 노드를 더한 차례로 두고 자리를 주지 않는다. 문서는 노드마다 자리가 있고 저장할 수
+    // 있는 차례여야 한다.
     bool MakeCanonical(uint64 id) noexcept {
         return WithBorrow<Material>(
             set->Registry(), RepresentativeOf(*set, id), [&](Material& material) noexcept {
+                for (const GraphNode& node : material.graph.graphs[0].nodes) {
+                    if (nodegraph::FindNodeLayout(material.layout, material.graph.graphs[0].id,
+                                                  node.id) != nullptr) {
+                        continue;
+                    }
+
+                    nodegraph::NodeLayout place(set->Registry().ObjectAllocator());
+                    place.node = node.id;
+                    if (!material.layout.graphs[0].nodes.TryPushBack(Move(place))) {
+                        return false;
+                    }
+                }
+
                 editor::MaterialCheckGraph graph(env.allocator, catalog, env.names, material.graph,
                                                  material.layout);
                 return graph.Finish().IsOk();
@@ -113,7 +127,7 @@ struct LayersTabBench : LayerInstanceBench {
         listed.assetId = FixedId(BaseFunctionId);
         auto lease = env.types.AcquireValueType(GeneratedType<material::LayerStackProperties>::Id(),
                                                 TypeKind::Struct);
-        if (!lease || !layer.displayName.TryAssign(Background) ||
+        if (!lease || !layer.displayName.TryAssign(LayersTabBackground) ||
             !properties.defaultLayers.layers.TryPushBack(Move(layer)) ||
             !properties.availableLayers.TryPushBack(listed)) {
             return false;
@@ -154,7 +168,7 @@ struct LayersTabBench : LayerInstanceBench {
     }
 
     bool PressAdd() noexcept {
-        ui::Button* add = panel.FindInRow<ui::Button>({LayersRoot, LayersRoot});
+        ui::Button* add = panel.FindInRow<ui::Button>({LayersTabRoot, LayersTabRoot});
         return add != nullptr && add->PerformAccessibleAction(ui::AccessibleAction::Invoke, {});
     }
 
@@ -182,7 +196,8 @@ TEST(MaterialLayersTab_OpensWhenShown) {
     REQUIRE(bench.Draw());
     CHECK(bench.tab.Panel()->ChildCount() == 1);
     CHECK(!bench.tab.NeedsFrames(true, true));
-    CHECK(bench.panel.Lists(bench.panel.Find({LayersRoot}), {LayersRoot, Moss, Background}));
+    CHECK(bench.panel.Lists(bench.panel.Find({LayersTabRoot}),
+                            {LayersTabRoot, LayersTabMoss, LayersTabBackground}));
     CHECK(bench.UndoCount() == 0);
 }
 
@@ -191,8 +206,8 @@ TEST(MaterialLayersTab_WritesTheNode) {
     LayersTabBench bench;
     REQUIRE(bench.Open() && bench.Draw());
     REQUIRE(bench.PressAdd() && bench.Draw());
-    CHECK(bench.panel.Lists(bench.panel.Find({LayersRoot}),
-                            {LayersRoot, NewLayerName, Moss, Background}));
+    CHECK(bench.panel.Lists(bench.panel.Find({LayersTabRoot}),
+                            {LayersTabRoot, NewLayerName, LayersTabMoss, LayersTabBackground}));
     CHECK(bench.NodeLayerCount() == 3 && bench.UndoCount() == 1);
     CHECK(bench.editing->History().NextUndoTitle() == "Add a new Layer and a Blend into it");
     for (const MaterialLayerView& layer : bench.tab.Editing()->Layers().own.layers) {
@@ -202,13 +217,14 @@ TEST(MaterialLayersTab_WritesTheNode) {
     REQUIRE(bench.commands.Undo(bench.Header(*bench.document)).IsSuccess());
     CHECK(bench.tab.NeedsFrames(true, true));
     REQUIRE(bench.Draw());
-    CHECK(bench.panel.Lists(bench.panel.Find({LayersRoot}), {LayersRoot, Moss, Background}));
+    CHECK(bench.panel.Lists(bench.panel.Find({LayersTabRoot}),
+                            {LayersTabRoot, LayersTabMoss, LayersTabBackground}));
     CHECK(bench.NodeLayerCount() == 2);
     REQUIRE(bench.commands.Redo(bench.Header(*bench.document)).IsSuccess());
     REQUIRE(bench.Draw());
     CHECK(bench.tab.Editing()->Layers().own.layers.Size() == 3);
 
-    auto* header = bench.panel.FindInRow<MaterialLayerHeader>({LayersRoot, Moss});
+    auto* header = bench.panel.FindInRow<MaterialLayerHeader>({LayersTabRoot, LayersTabMoss});
     REQUIRE(header != nullptr && header->RemoveButton());
     REQUIRE(header->RemoveButton()->PerformAccessibleAction(ui::AccessibleAction::Invoke, {}));
     CHECK(bench.NodeLayerCount() == 2 && bench.rejections == 0);
@@ -221,16 +237,18 @@ TEST(MaterialLayersTab_ValuesAreOnlyShown) {
     InspectorPanel& panel = bench.panel;
     CHECK(bench.tab.Editing()->Document().IsReadOnly() && !panel.filter);
     ui::PropertyGridItem item;
-    REQUIRE(panel.Source().Describe(
-        panel.Find({LayersRoot, Moss, "Layer Parameters", "Scalar Parameter Values", "gloss"}),
-        item));
+    REQUIRE(panel.Source().Describe(panel.Find({LayersTabRoot, LayersTabMoss, "Layer Parameters",
+                                                "Scalar Parameter Values", "gloss"}),
+                                    item));
     CHECK(!item.enabled && !item.editConditionToggle.HasValue());
-    REQUIRE(panel.Source().Describe(panel.Find({LayersRoot, Moss, "Layer Asset"}), item));
+    REQUIRE(
+        panel.Source().Describe(panel.Find({LayersTabRoot, LayersTabMoss, "Layer Asset"}), item));
     CHECK(!item.customResetVisible);
-    CHECK(panel.FindInValue<ui::ActionButton>({LayersRoot, Moss, "Layer Asset"}) == nullptr);
-    CHECK(panel.FindInRow<ui::ResetToDefaultButton>({LayersRoot, LayersRoot}) == nullptr);
-    CHECK(panel.FindInRow<ui::ActionButton>({LayersRoot, LayersRoot}) == nullptr);
-    CHECK(panel.FindInRow<ui::ActionButton>({LayersRoot, Moss}) == nullptr);
+    CHECK(panel.FindInValue<ui::ActionButton>({LayersTabRoot, LayersTabMoss, "Layer Asset"}) ==
+          nullptr);
+    CHECK(panel.FindInRow<ui::ResetToDefaultButton>({LayersTabRoot, LayersTabRoot}) == nullptr);
+    CHECK(panel.FindInRow<ui::ActionButton>({LayersTabRoot, LayersTabRoot}) == nullptr);
+    CHECK(panel.FindInRow<ui::ActionButton>({LayersTabRoot, LayersTabMoss}) == nullptr);
 }
 
 // Layer Stack 노드는 자기 목록에 든 함수만 고르게 한다. 레이어를 고쳐도 목록은 남는다.
@@ -243,7 +261,8 @@ TEST(MaterialLayersTab_LayerStackLimitsTheChoices) {
                choices.layers[0] == FixedId(BaseFunctionId).value;
     };
     CHECK(isLimited());
-    CHECK(bench.panel.Lists(bench.panel.Find({LayersRoot}), {LayersRoot, Background}));
+    CHECK(
+        bench.panel.Lists(bench.panel.Find({LayersTabRoot}), {LayersTabRoot, LayersTabBackground}));
     REQUIRE(bench.PressAdd() && bench.Draw());
     CHECK(bench.NodeLayerCount() == 2 && isLimited());
 }
@@ -255,11 +274,11 @@ TEST(MaterialLayersTab_ReadOnlyMaterial) {
     REQUIRE(bench.Draw());
     const auto hide =
         LayerInstanceBench::LayerChange::CreateLambda([](MaterialLayerStackView& stack) noexcept {
-            stack.layers[MossLayer].value.visible = false;
+            stack.layers[LayersTabMossLayer].value.visible = false;
             return Result<bool>::Success(true);
         });
     CHECK(bench.tab.Editing()->EditLayers("Hide", hide).Error() == ErrorCode::PermissionDenied);
-    ui::Button* add = bench.panel.FindInRow<ui::Button>({LayersRoot, LayersRoot});
+    ui::Button* add = bench.panel.FindInRow<ui::Button>({LayersTabRoot, LayersTabRoot});
     REQUIRE(add != nullptr);
     CHECK(!add->IsEnabled() && bench.UndoCount() == 0);
 }
@@ -268,7 +287,7 @@ TEST(MaterialLayersTab_ReadOnlyMaterial) {
 TEST(MaterialLayersTab_WithoutALayerNode) {
     LayersTabBench bench;
     REQUIRE(bench.Open(NextMaterialId) && bench.Draw());
-    CHECK(bench.panel.Lists(bench.panel.Find({LayersRoot}),
+    CHECK(bench.panel.Lists(bench.panel.Find({LayersTabRoot}),
                             {"Add a Material Attribute Layers parameter to see it here."}));
     bench.tab.Stop();
     CHECK(bench.tab.Editing() == nullptr && !bench.panel.shown);

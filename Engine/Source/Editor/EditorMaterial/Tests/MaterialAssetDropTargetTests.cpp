@@ -26,7 +26,8 @@ using editor::MaterialCallGuard;
 namespace {
 
 constexpr StringView DropCallType = "Material.FunctionCall";
-constexpr Vec2 DropPoint{100.0f, 60.0f};
+// 새 노드는 격자에 맞춰 놓인다. 놓은 점도 격자 위에 둔다.
+constexpr Vec2 DropPoint{96.0f, 64.0f};
 
 struct DropBench {
     DropBench() noexcept

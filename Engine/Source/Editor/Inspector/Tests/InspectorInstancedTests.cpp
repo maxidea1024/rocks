@@ -5,6 +5,7 @@
 #include <Inspector/InspectorValueEditors.h>
 #include <Localization/CodeTextId.h>
 #include <Localization/MetadataTextId.h>
+#include <Localization/TextCollator.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
@@ -214,8 +215,9 @@ TEST(InspectorInstanced_ChoicesAndRestriction) {
     CHECK(ChoiceIndex(choices, base) >= 0 && ChoiceIndex(choices, derived) >= 0 &&
           ChoiceIndex(choices, settings) >= 0);
     for (usize index = 1; index < choices.Size(); ++index) {
-        CHECK(StringView::CompareBytes(choices[index - 1].displayName.SourcePattern(),
-                                       choices[index].displayName.SourcePattern()) <= 0);
+        CHECK(TextCollator::Root().Compare(choices[index - 1].displayName.SourcePattern(),
+                                           choices[index].displayName.SourcePattern(),
+                                           TextCompareLevel::Identical) <= 0);
     }
 
     const uint64 restricted = source.FindKey(RestrictedRow);
@@ -227,8 +229,8 @@ TEST(InspectorInstanced_ChoicesAndRestriction) {
           choices[0].displayName.SourcePattern() == StringView("Command Shape Base"));
     CHECK(choices[1].type == derived &&
           choices[1].displayName.SourcePattern() == StringView("Command Shape Derived"));
-    // 후보 이름은 타입 표시 이름 Text이고 순서는 원문 순이다(Docs/Design/Localization 6.2절
-    // LZ5a3b2 — 번역이 순서를 뒤집어도 그대로).
+    // 후보 이름은 타입 표시 이름 Text이고 순서는 화면 언어로 보이는 글자 순이다(Docs/Design/
+    // Localization 5.11절 LZ13c — 번역이 순서를 뒤집으면 따라 뒤집힌다).
     {
         const CatalogEntry entries[] = {
             {MetadataTextId(base, Guid{}, MetadataTextKind::TypeDisplayName),
@@ -240,6 +242,12 @@ TEST(InspectorInstanced_ChoicesAndRestriction) {
               StringView("Zeta-Form"));
         CHECK(ShownText(choices[1].displayName, german, fixture.allocator).View() ==
               StringView("Alpha-Form"));
+
+        FixedTextContextProvider provider(german);
+        const TextContextProviderScope installed(&provider);
+        REQUIRE(source.Handle(restricted).StructChoices(choices).IsOk());
+        REQUIRE(choices.Size() == 2u);
+        CHECK(choices[0].type == derived && choices[1].type == base);
     }
 
     CHECK(source.Handle(source.FindKey(PayloadsRow)).StructChoices(choices).Error() ==

@@ -112,7 +112,7 @@ internal static partial class ModuleMetaTests
 
     // 공백을 모두 지운 텍스트다(clang-format 줄바꿈과 무관하게 생성 코드 조각을 찾는다).
     private static string Compact(string text) => System.Text.RegularExpressions.Regex.Replace(text, @"\s+", "",
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(10));
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     private static JsonElement Type(JsonDocument descriptor, string name) =>
         descriptor.RootElement.GetProperty("types").EnumerateArray().Single(type => type.GetProperty("name").GetString() == name);
@@ -266,7 +266,7 @@ internal static partial class ModuleMetaTests
             {
                 string text = File.ReadAllText(header);
                 string retargeted = System.Text.RegularExpressions.Regex.Replace(text, @"\bROCKS_[A-Z0-9]+_API\b", ownMacro,
-                    System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(10));
+                    System.Text.RegularExpressions.RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
                 if (retargeted != text)
                 {
                     File.WriteAllText(header, retargeted);
@@ -410,7 +410,7 @@ internal static partial class ModuleMetaTests
             // 정의한다(Monolithic과 같다).
             foreach (string macro in Directory.EnumerateFiles(temporary.Root, "*.h", SearchOption.AllDirectories)
                 .SelectMany(file => System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(file), @"\bROCKS_[A-Z0-9]+_API\b",
-                    System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(10)).Select(match => match.Value))
+                    System.Text.RegularExpressions.RegexOptions.CultureInvariant, RegexLimits.MatchTimeout).Select(match => match.Value))
                 .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
                 .Where(macro => !options.ClangArguments.Any(argument => argument.StartsWith("-D" + macro + "=", StringComparison.Ordinal))))
             {

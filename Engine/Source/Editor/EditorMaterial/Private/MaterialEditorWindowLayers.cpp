@@ -122,7 +122,7 @@ void MaterialEditorWindow::ReleaseLayers() noexcept {
 }
 
 bool MaterialEditorWindow::IsShowingLayers() const noexcept {
-    return layers_ && docks_ && docks_->IsActive(MaterialEditorLayersTab);
+    return layers_ && docks_ && docks_->IsActiveInGroup(MaterialEditorLayersTab);
 }
 
 bool MaterialEditorWindow::SelfCheckLayers(const PanelSelfCheckContext& context) noexcept {

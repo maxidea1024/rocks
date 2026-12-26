@@ -199,7 +199,9 @@ TEST(MaterialCallPins_FixesOnOpen) {
     REQUIRE(bench.OpenCall(FunctionInstanceId, SecondA, SecondC));
     REQUIRE(bench.ChangeFunction(SecondFunctionId, SecondA, "A", SecondResult));
     CHECK(bench.Update() == 1);
-    CHECK(bench.IsCurrent(FunctionInstanceId) && !bench.pins.HasWork(bench.revision));
+    CHECK(bench.IsCurrent(FunctionInstanceId));
+    // 고친 것도 문서의 변경이라 한 번 더 본다.
+    CHECK(bench.Update() == 0 && !bench.pins.HasWork(bench.revision));
 
     // 인스턴스의 부모가 바뀌어도 안다.
     REQUIRE(bench.ChangeFunction(SecondFunctionId, SecondC, "C", SecondResult));
