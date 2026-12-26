@@ -68,7 +68,7 @@ constexpr StringView ShieldText =
         }
     }
 
-    async fn Sleep() {
+    async fn Nap() {
         await Delay(0.05, Clock.Game);
         Woke = Woke + 1;
     }
@@ -92,7 +92,7 @@ constexpr StringView ShieldText =
     override fn ReceiveCueStarted(target: Actor?, cue: AbilityScriptCue) {
         Note(1);
         Take(target, cue);
-        Launch(Sleep());
+        Launch(Nap());
     }
 
     override fn ReceiveCueActive(target: Actor?, cue: AbilityScriptCue) {
@@ -108,7 +108,7 @@ constexpr StringView ShieldText =
         }
 
         if (Naps) {
-            Launch(Sleep());
+            Launch(Nap());
         }
 
         Assert(!Breaks, "the shield is broken");
@@ -141,7 +141,7 @@ constexpr StringView ShieldNames[] = {
 
 constexpr StringView Heavy = "Ability.Attack.Heavy";
 
-// Sleep이 기다리는 시간만 다른 Shield다.
+// Nap이 기다리는 시간만 다른 Shield다.
 String SleepingFor(Allocator& allocator, StringView seconds) noexcept {
     constexpr StringView Before = "Delay(0.05";
     const usize at = ShieldText.Find(Before);

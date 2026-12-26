@@ -3,6 +3,7 @@
 #include <AbilitiesTestFixtures/TestPowerSet.generated.h>
 #include <AbilitiesTestFixtures/TestPowerSet.h>
 #include <Abilities/AttributeSet.generated.h>
+#include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 
 // Sparks로 만든 수치 묶음의 시험이다(Docs/Design/Abilities 9.6절).

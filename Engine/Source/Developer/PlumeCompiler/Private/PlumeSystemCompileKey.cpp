@@ -10,8 +10,12 @@
 #include <Core/Text/NamePool.h>
 #include <NodeGraph/GraphSemantic.h>
 #include <NodeGraph/NodePropertyReader.h>
+#include <Platform/Memory.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeEngineConstants.h>
+#include <Plume/PlumePortClassDesc.h>
+#include <Plume/PlumePortFunction.h>
+#include <Plume/PlumePortRegistry.h>
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeCompiler/PlumeCompileMessageBytes.h>
@@ -35,8 +39,6 @@ constexpr uint32 CompileKeyCompressBit = 1u << 3;
 // 활성 이미터 문서 있음·없음 마커다.
 constexpr uint32 CompileKeyDocumentMissing = 0;
 constexpr uint32 CompileKeyDocumentPresent = 1;
-// 외부 함수 표 수다(PU7 데이터 인터페이스 노드 전까지 비어 있다).
-constexpr uint32 CompileKeyExternalFunctionCount = 0;
 // 이름 기록의 이름 길이 칸 크기다(기록은 이름 문자열로 시작한다).
 constexpr usize CompileKeyLengthBytes = sizeof(uint32);
 
@@ -203,7 +205,7 @@ public:
         if (!writer.Text(CompileKeyMagic) || !writer.U32(PlumeCompilerVersion) ||
             !writer.U32(PlumeCompiledFormatVersion) || !writer.U32(PlumeVmFormatVersion) ||
             !writer.U32(PlumeCompileMessagesVersion) || !writer.U32(Flags()) ||
-            !WriteEngineConstants(writer) || !writer.U32(CompileKeyExternalFunctionCount)) {
+            !WriteEngineConstants(writer)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -227,6 +229,11 @@ public:
 
         if (auto collected = CollectRequestTypes(); !collected) {
             return collected;
+        }
+
+        // 환경 테이블의 포트 class 테이블(09.8.9절 — 지금까지의 빈 외부 함수 표 자리)이다.
+        if (auto ported = WritePortClasses(writer); !ported) {
+            return ported;
         }
 
         if (auto typed = WriteTypes(writer); !typed) {
@@ -343,6 +350,21 @@ private:
                              : Result<Guid>::Failure(reader.Error());
         auto version = reader ? reader.Value().ReadGuid("scriptVersion", Guid{})
                               : Result<Guid>::Failure(reader.Error());
+        auto portType = reader ? reader.Value().ReadText("portType")
+                               : Result<StringView>::Failure(reader.Error());
+        if (!portType && portType.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        // 포트 함수 호출의 포트 타입은 연결이 없어도 포트 class 테이블에 든다(09.8.9절).
+        if (portType && !portType.Value().IsEmpty()) {
+            auto found = PlumeTypeRegistry::Find(portType.Value());
+            if (found && PlumePortRegistry::Find(found.Value()) != nullptr &&
+                !AddType(found.Value())) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
         if (!script || !version) {
             // 속성을 읽을 수 없는 호출은 의미 해시가 담는다(할당 실패만 함수 실패).
             const bool outOfMemory = (!script && script.Error() == ErrorCode::OutOfMemory) ||
@@ -353,6 +375,9 @@ private:
 
         ContentHash hash;
         Span<const PlumeCompileVariable> variables;
+        // 키는 해석기가 푼 판을 쓴다(09.8.9절 — 노출 판을 바꾸면 키가 바뀐다). 풀지 못하면 노드가
+        // 요청한 판이다.
+        Guid keyVersion = version.Value();
         if (request_.scripts != nullptr) {
             auto resolved =
                 request_.scripts->ResolveScript(AssetId{script.Value()}, version.Value());
@@ -360,7 +385,9 @@ private:
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
 
-            if (resolved && resolved.Value().document != nullptr) {
+            // 판 없는 결과는 찾지 못한 것과 같다(번역기 OpenCallFrame과 같은 규칙 — 9.8.6절).
+            if (resolved && resolved.Value().document != nullptr &&
+                resolved.Value().version != Guid{}) {
                 auto called = DocumentHash(*resolved.Value().document);
                 if (!called) {
                     return Result<void>::Failure(called.Error());
@@ -368,6 +395,7 @@ private:
 
                 hash = called.Value();
                 variables = resolved.Value().variables;
+                keyVersion = resolved.Value().version;
             }
         }
 
@@ -377,7 +405,7 @@ private:
         }
 
         CompileKeyWriter writer(*record);
-        if (!writer.Id(script.Value()) || !writer.Id(version.Value()) || !writer.Hash(hash) ||
+        if (!writer.Id(script.Value()) || !writer.Id(keyVersion) || !writer.Hash(hash) ||
             !WriteVariables(writer, variables)) {
             // 쓰기 실패는 할당 실패, 이름·타입 글을 얻지 못하면 NameText·TypeText가 정한 오류다.
             return Result<void>::Failure(failure_);
@@ -526,6 +554,103 @@ private:
 
         // clearEachFrame은 갱신 입력 읽기를 바꾸므로 타입 정의에 든다(06.12.23절 PUD124).
         return writer.Bool(PlumeTypeRegistry::ClearsEachFrame(type));
+    }
+
+    // 포트 함수 서술 하나다(설명 글·갱신 함수는 결과를 바꾸지 않아 넣지 않는다).
+    static bool WritePortFunction(CompileKeyWriter& writer,
+                                  const PlumePortFunction& function) noexcept {
+        if (!writer.Text(function.name) || !writer.U32(function.version) ||
+            !writer.U32(static_cast<uint32>(function.targets)) || !writer.U32(function.roles) ||
+            !writer.U32(static_cast<uint32>(function.flags)) ||
+            !writer.U32(static_cast<uint32>(function.inputs.Size()))) {
+            return false;
+        }
+
+        for (const PlumePortArgument& input : function.inputs) {
+            if (!writer.Text(input.name) || !writer.Text(input.type) ||
+                !writer.U32(static_cast<uint32>(input.defaultFloats.Size()))) {
+                return false;
+            }
+
+            for (const float value : input.defaultFloats) {
+                if (!writer.U32(platform::BitCast<uint32>(value))) {
+                    return false;
+                }
+            }
+
+            if (!writer.U32(static_cast<uint32>(input.defaultInts.Size()))) {
+                return false;
+            }
+
+            for (const int32 value : input.defaultInts) {
+                if (!writer.I32(value)) {
+                    return false;
+                }
+            }
+        }
+
+        if (!writer.U32(static_cast<uint32>(function.outputs.Size()))) {
+            return false;
+        }
+
+        for (const PlumePortArgument& output : function.outputs) {
+            if (!writer.Text(output.name) || !writer.Text(output.type)) {
+                return false;
+            }
+        }
+
+        if (!writer.U32(static_cast<uint32>(function.specifiers.Size()))) {
+            return false;
+        }
+
+        for (const PlumePortSpecifier& specifier : function.specifiers) {
+            if (!writer.Text(specifier.key) || !writer.Text(specifier.defaultValue)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // 포트 class 테이블이다(09.8.9절 — 모은 타입 가운데 포트 타입, 타입 이름 순). 포트 타입 번호는
+    // 프로세스마다 달라 넣지 않는다.
+    Result<void> WritePortClasses(CompileKeyWriter& writer) noexcept {
+        CompileKeyRecords records;
+        for (const PlumeTypeId type : types_) {
+            const PlumePortClassDesc* described = PlumePortRegistry::Find(type);
+            if (described == nullptr) {
+                continue;
+            }
+
+            StringView name;
+            if (!TypeText(type, name)) {
+                return Result<void>::Failure(failure_);
+            }
+
+            Array<uint8>* record = records.Open();
+            if (record == nullptr) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            CompileKeyWriter classWriter(*record);
+            if (!classWriter.Text(name) || !classWriter.Text(described->memberPinName) ||
+                !classWriter.U32(static_cast<uint32>(described->targets)) ||
+                !classWriter.U32(static_cast<uint32>(described->functions.Size()))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            for (const PlumePortFunction& function : described->functions) {
+                if (!WritePortFunction(classWriter, function)) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+            }
+        }
+
+        if (!records.Write(writer, true, true)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return Result<void>::Success();
     }
 
     Result<void> WriteTypes(CompileKeyWriter& writer) noexcept {

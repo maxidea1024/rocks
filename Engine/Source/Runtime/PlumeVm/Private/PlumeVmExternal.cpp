@@ -3,6 +3,8 @@
 
 #include <Platform/Memory.h>
 
+#include "PlumeVmExternalContextAccess.h"
+
 // 외부 함수 맥락 접근자와 7.13절 해시·난수 기준 식이다(Docs/Design/Plume/07-PlumeVm.ko.md).
 
 namespace rocks {
@@ -48,6 +50,36 @@ void PlumeVmExternalContext::SetOutputInt(uint32 output, int32 row, int32 value)
 float PlumeVmExternalContext::Random01(int32 row, uint32 stream) const noexcept {
     return PlumeVmRandom01(seed_, static_cast<uint32>(startRow_ + row),
                            site_ + (stream << ExternalStreamShift));
+}
+
+ErrorCode PlumeVmCallRows(const PlumeVmExternalContext& context, int32 firstRow, int32 rowCount,
+                          const PlumeVmBoundExternal& bound) noexcept {
+    PlumeVmExternalContextAccess::Fields fields = PlumeVmExternalContextAccess::Read(context);
+    if (bound.function == nullptr || rowCount <= 0 || firstRow < 0 ||
+        firstRow > fields.rowCount - rowCount) {
+        return ErrorCode::InvalidArgument;
+    }
+
+    // 입력은 행마다 step(상수 0·register 1) slot씩 나아가고 출력은 1 slot씩 나아간다.
+    const uint32* inputs[PlumeVmMaxExternalOperands];
+    uint32* outputs[PlumeVmMaxExternalOperands];
+    for (uint32 input = 0; input < fields.inputCount; ++input) {
+        inputs[input] =
+            fields.inputs[input] + static_cast<usize>(firstRow) * fields.inputSteps[input];
+    }
+
+    for (uint32 output = 0; output < fields.outputCount; ++output) {
+        outputs[output] = fields.outputs[output] + firstRow;
+    }
+
+    fields.inputs = inputs;
+    fields.outputs = outputs;
+    fields.userData = bound.userData;
+    fields.rowCount = rowCount;
+    fields.startRow += firstRow;
+    PlumeVmExternalContext rows;
+    PlumeVmExternalContextAccess::Fill(rows, fields);
+    return bound.function(rows);
 }
 
 } // namespace rocks

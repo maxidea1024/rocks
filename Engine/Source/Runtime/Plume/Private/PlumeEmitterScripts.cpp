@@ -1,4 +1,5 @@
 #include "PlumeAllocator.h"
+#include "PlumePortChecks.h"
 #include "PlumeProgramChecks.h"
 
 #include <Core/Error.h>
@@ -119,8 +120,9 @@ Result<void> LoadParticleProgram(const PlumeCompiledSystemData& data,
                                          : ErrorCode::CorruptData);
     }
 
-    if (out.ExternalCount() != 0) {
-        return Result<void>::Failure(ErrorCode::Unsupported);
+    // 외부 함수 선언은 컴파일 externals와 같아야 한다(09.10.5절 대조 — 결합이 번호로 묶는다).
+    if (!detail::PlumeExternalsMatch(out, script, data)) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
     const bool eventsMatch = kind == ParticleProgramKind::Handler
@@ -290,6 +292,34 @@ const PlumeScriptInputPlan& PlumeEmitterScripts::HandlerPlan(usize index) const 
 
 bool PlumeEmitterScripts::HandlerReadsEvent(usize index) const noexcept {
     return handlerPrograms_[index].DataSetCount() > ScriptDataSetCount;
+}
+
+usize PlumeEmitterScripts::ScriptCount() const noexcept {
+    return PlumeEmitterFirstHandlerScript + handlerPrograms_.Size();
+}
+
+const PlumeCompiledScriptData& PlumeEmitterScripts::Script(usize script) const noexcept {
+    if (script == PlumeEmitterSpawnScript) {
+        return compiled_->particleSpawn;
+    }
+
+    if (script == PlumeEmitterUpdateScript) {
+        return compiled_->particleUpdate;
+    }
+
+    return compiled_->eventHandlerScripts[script - PlumeEmitterFirstHandlerScript];
+}
+
+const PlumeVmProgram& PlumeEmitterScripts::Program(usize script) const noexcept {
+    if (script == PlumeEmitterSpawnScript) {
+        return spawnProgram_;
+    }
+
+    if (script == PlumeEmitterUpdateScript) {
+        return updateProgram_;
+    }
+
+    return handlerPrograms_[script - PlumeEmitterFirstHandlerScript];
 }
 
 int32 PlumeEmitterScripts::IdColumn() const noexcept {
