@@ -246,8 +246,8 @@ const Name layers[] = {grass, rock};
 패치의 Texture Asset 칸에 render target 에셋을 고른다. 그리는 쪽은 여느 render target처럼 쓰고 `FinishWrite`를 부른다. 몇 프레임 뒤에 지형이 따라온다.
 
 - 결과는 지형에 저장된다. 레벨을 다시 열면 render target이 비어 있어도 지형은 그대로다. 다시 그리면 다시 병합한다. 내용이 같으면 병합하지 않는다.
-- 비어 있는 동안 그 패치를 옮기면 닿는 component의 병합이 막히고 한 번 알린다(15.7절). 다시 그리거나 소스를 Internal로 바꿔 두면 된다.
-- 화면을 그리지 않는 명령줄에서는 읽을 수 없다. 저장된 결과를 쓴다.
+- 비어 있는 동안 그 패치가 닿는 땅을 고치면 그 component의 병합이 막히고 한 번 알린다(15.7절). 다시 그리면 이어진다. 저장된 것과 같은 그림이어도 그렇다.
+- 셸이 붙지 않는 명령줄에서는 읽을 수 없다(`Unsupported`). 저장된 결과를 쓰고 한 번 알린다. 셸이 붙어 있는데 아직 그릴 준비가 안 됐으면 `NotReady`다.
 - 채널, 부호화, 감쇠, 텍스처 변환은 `Texture2D`와 같다. NativePackedHeight는 `RGBA8`만 된다. 정수 형식은 `Unsupported`다.
 - `RGBA8Srgb`는 선형으로 푼 값이다. 회색 형식(`R8`, `R16Float`, `R32Float`)은 세 색이 같고 alpha가 1이다. `RG8` 계열의 파랑은 0이고 alpha는 1이다.
 
@@ -258,7 +258,7 @@ const Name layers[] = {grass, rock};
 | Terrain | `heightTexture`, `TerrainWeightPatch::texture`, `TerrainPatchAlphaSettings::texture` | `SoftObjectRef<Texture>`와 `AllowedTypes` |
 | Terrain | `TerrainPatchImageSource::BeginReview`, `EndReview` | 모든 패치를 다시 모으는 동안 묻지 않은 텍스처를 놓게 한다 |
 | WorldIntegration | `RenderTargetWriteTarget::contentRevision` | 읽은 뒤에 바뀌었는지 본다 |
-| TerrainEditor | `TerrainEditorPatchTargets` | 물어 온 render target을 잡고, 번호가 바뀌면 읽고, 읽어 온 픽셀과 해시를 쥔다 |
+| TerrainEditor | `TerrainPatchTargets` | 물어 온 render target을 잡고, 번호가 바뀌면 읽고, 읽어 온 픽셀과 해시를 쥔다 |
 | TerrainEditor | `TerrainEditorPatchImages` | 에셋이 render target이면 위에 묻는다 |
 | TerrainEditor | `TerrainTargetShell` | 프레임마다 위를 진행시키고, 읽는 동안 프레임을 요청한다 |
 
@@ -266,9 +266,9 @@ const Name layers[] = {grass, rock};
 - **읽기.** render target마다 한 번에 하나다. 읽는 동안 다시 그렸으면 끝난 뒤에 한 번 더 읽는다. 그래서 프레임마다 그려도 요청이 쌓이지 않는다. 새 값이 올 때까지는 앞 값을 준다.
 - **번호.** 해시가 달라졌을 때만 `Serial()`이 오른다. 다음 Tick의 판정이 바뀐 component만 예약한다.
 - **크기를 바꾸면** 내용이 사라진다. 쥔 값도 버리고 다시 그릴 때까지 `NotFound`다. 저장된 지형은 그대로다.
-- **놓기.** 모든 패치를 다시 모은 뒤 아무 패치도 묻지 않은 것을 놓는다. 하나라도 모으지 못했으면 놓지 않는다. World가 끝나거나 셸이 떨어지면 모두 놓는다.
-- **실패.** 읽기가 실패하면 그 오류를 준다. 다음에 그릴 때 다시 읽는다. 장치를 잃었으면 셸이 다시 붙을 때 처음부터 한다.
-- **알림.** 쓴 적이 없으면 다른 읽지 못한 텍스처와 같은 Warning이 그것을 말한다. 바뀔 때까지 한 번이다. 읽는 중(`NotReady`)이면 알리지 않는다.
+- **놓기.** 모든 패치를 다시 모은 뒤 아무 패치도 묻지 않은 것은 더 읽지 않는다. 그린 적이 없는 것은 놓는다. 그린 것은 GPU 텍스처를 잡고 있는다. 놓으면 내용이 사라져, 소스를 바꿨다가 undo한 패치가 빈 render target을 보기 때문이다(UE는 undo 기록이 에셋을 잡는다). 하나라도 모으지 못했으면 그대로 둔다. World가 끝나거나 셸이 떨어지면 모두 놓는다.
+- **실패.** 읽기가 실패하면 그 오류를 준다. 다음에 그리거나 에셋이 바뀔 때 다시 읽는다. 장치를 잃었으면 셸이 다시 붙을 때 처음부터 한다.
+- **알림.** 쓴 적이 없으면 다른 읽지 못한 텍스처와 같은 Warning이 그것을 말한다. 바뀔 때까지 한 번이다. 읽는 중(`NotReady`)이면 알리지 않는다. 읽었지만 풀지 못하는 것(packed 높이를 다른 형식에서 읽음)은 까닭이 같으면 다시 그려도 되풀이하지 않는다.
 
 ### 17.10.5 시험
 
@@ -276,6 +276,7 @@ const Name layers[] = {grass, rock};
 | --- | --- |
 | 값 | 형식마다 채널의 값, sRGB, 회색, `RG8`, packed 높이, 거절하는 정수 형식 |
 | 읽기 | 쓴 적 없음, 읽는 중, 읽은 뒤, 읽는 동안 다시 씀, 같은 내용을 다시 씀(병합 없음), 크기 바꿈, 읽기 실패 뒤 다시 씀, 셸이 떨어짐 |
-| 병합 | 그린 높이와 weight가 지형에 닿음, 닿는 component만 예약됨, 저장하고 다시 열면 병합이 없음, 비어 있는 동안 옮기면 막힘 |
+| 병합 | 그린 높이와 weight가 지형에 닿음, 닿는 component만 예약됨, 저장하고 다시 열면 병합이 없음(비어 있어도) |
 | 소스 바꾸기 | Internal로 바꾸면 읽은 내용이 담기고 undo가 되돌림. 읽기 전이면 소스가 그대로고 알림 |
-| 놓기 | 패치를 지우거나 끄거나 다른 텍스처를 고르면 사용자가 빠짐 |
+| 놓기 | 묻지 않는 것은 읽지 않음, 그린 것은 레벨을 닫을 때까지 잡음, 소스를 바꿨다가 undo하면 그림이 돌아옴 |
+| 알림 | 프레임마다 그려도 풀지 못한 까닭은 한 번, 셸이 없으면 한 번, 막힌 병합은 같은 그림을 다시 그리면 이어짐 |

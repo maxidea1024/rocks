@@ -57,8 +57,10 @@ void TerrainTargetShell::Update() noexcept {
     }
 
     Bind(services->settings);
-    if (patchTargets_.Update()) {
-        // 다음 Tick이 패치를 다시 견준다.
+    const bool isNew = !isAttached_;
+    isAttached_ = true;
+    if (patchTargets_.Update() || isNew) {
+        // 다음 Tick이 패치를 다시 견준다. 붙기 전에는 읽을 수 없다고 답했다.
         service_.PatchImages().TargetsChanged();
     }
 
@@ -74,6 +76,7 @@ void TerrainTargetShell::Detach() noexcept {
         settings_ = nullptr;
     }
 
+    isAttached_ = false;
     transfer_.Detach();
     patchTargets_.Clear();
     // 다시 붙으면 처음부터 묻게 한다.

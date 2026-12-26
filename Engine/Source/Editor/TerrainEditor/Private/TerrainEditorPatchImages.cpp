@@ -122,6 +122,21 @@ bool PatchImageIsRenderTarget(editor::EditorWorldServices& services,
 
 Result<TerrainPatchImageSource::Description>
 TerrainEditorPatchImages::Describe(const AssetId& texture) noexcept {
+    auto described = DescribeTexture(texture);
+    if (!described && described.Error() != ErrorCode::NotReady) {
+        // 풀지 못한 까닭보다 묻지 못한 까닭이 새것이다.
+        for (usize index = failures_.Size(); index > 0; --index) {
+            if (failures_[index - 1].texture == texture) {
+                (void)failures_.TryRemoveAtSwap(index - 1);
+            }
+        }
+    }
+
+    return described;
+}
+
+Result<TerrainPatchImageSource::Description>
+TerrainEditorPatchImages::DescribeTexture(const AssetId& texture) noexcept {
     using Described = Result<Description>;
     auto described = VisitTerrainEditorTexture<Described>(
         services_, texture, [](const Texture2D& value, const Package&) noexcept -> Described {
@@ -139,11 +154,13 @@ TerrainEditorPatchImages::Describe(const AssetId& texture) noexcept {
 
 void TerrainEditorPatchImages::SetTargets(TerrainPatchTargets* targets) noexcept {
     targets_ = targets;
+    ForgetFailures();
     TargetsChanged();
 }
 
 void TerrainEditorPatchImages::PackagesChanged() noexcept {
     ++serial_;
+    ForgetFailures();
     if (targets_ != nullptr) {
         targets_->RetryFailed();
     }
@@ -163,18 +180,56 @@ void TerrainEditorPatchImages::EndReview() noexcept {
 
 void TerrainEditorPatchImages::Clear() noexcept {
     entries_.Clear();
-    failures_.Clear();
-    reported_.Clear();
+    ForgetFailures();
     if (targets_ != nullptr) {
         targets_->Clear();
     }
 }
 
-void TerrainEditorPatchImages::ForgetOldFailures() noexcept {
-    if (failureSerial_ != serial_) {
-        failures_.Clear();
-        reported_.Clear();
-        failureSerial_ = serial_;
+void TerrainEditorPatchImages::ForgetFailures() noexcept {
+    failures_.Clear();
+    reported_.Clear();
+}
+
+usize TerrainEditorPatchImages::FindFailure(const AssetId& texture,
+                                            TerrainPatchImageChannel channel) const noexcept {
+    usize index = 0;
+    while (index < failures_.Size() &&
+           (failures_[index].texture != texture || failures_[index].channel != channel)) {
+        ++index;
+    }
+
+    return index;
+}
+
+void TerrainEditorPatchImages::NoteFailure(const AssetId& texture, TerrainPatchImageChannel channel,
+                                           const ContentHash& state, ErrorCode error) noexcept {
+    const usize index = FindFailure(texture, channel);
+    if (index == failures_.Size()) {
+        // 기억하지 못하면 다음에 다시 풀고 다시 알린다.
+        (void)failures_.TryPushBack(
+            Failure{.texture = texture, .channel = channel, .state = state, .error = error});
+        return;
+    }
+
+    Failure& failure = failures_[index];
+    // 까닭이 같으면 내용이 바뀌어도 다시 알리지 않는다. 프레임마다 그리는 render target이 있다.
+    failure.isReported = failure.isReported && failure.error == error;
+    failure.state = state;
+    failure.error = error;
+}
+
+void TerrainEditorPatchImages::NoteSuccess(const AssetId& texture,
+                                           TerrainPatchImageChannel channel) noexcept {
+    if (const usize index = FindFailure(texture, channel); index < failures_.Size()) {
+        (void)failures_.TryRemoveAtSwap(index);
+    }
+
+    for (usize index = 0; index < reported_.Size(); ++index) {
+        if (reported_[index] == texture) {
+            (void)reported_.TryRemoveAtSwap(index);
+            return;
+        }
     }
 }
 
@@ -184,7 +239,21 @@ bool TerrainEditorPatchImages::ShouldReport(const AssetId& texture) noexcept {
         return false;
     }
 
-    ForgetOldFailures();
+    bool isKnown = false;
+    bool isNews = false;
+    for (Failure& failure : failures_) {
+        if (failure.texture == texture) {
+            isKnown = true;
+            isNews = isNews || !failure.isReported;
+            failure.isReported = true;
+        }
+    }
+
+    if (isKnown) {
+        return isNews;
+    }
+
+    // 묻지 못한 텍스처다.
     if (reported_.Contains(texture)) {
         return false;
     }
@@ -202,11 +271,10 @@ TerrainEditorPatchImages::Find(const AssetId& texture, TerrainPatchImageChannel 
         return Found::Failure(described.Error());
     }
 
-    ForgetOldFailures();
-    for (const Failure& failure : failures_) {
-        if (failure.texture == texture && failure.channel == channel) {
-            return Found::Failure(failure.error);
-        }
+    const ContentHash state = described.Value().state;
+    if (const usize known = FindFailure(texture, channel);
+        known < failures_.Size() && failures_[known].state == state) {
+        return Found::Failure(failures_[known].error);
     }
 
     ++uses_;
@@ -216,8 +284,9 @@ TerrainEditorPatchImages::Find(const AssetId& texture, TerrainPatchImageChannel 
         ++index;
     }
 
-    if (index < entries_.Size() && entries_[index].state == described.Value().state) {
+    if (index < entries_.Size() && entries_[index].state == state) {
         entries_[index].lastUse = uses_;
+        NoteSuccess(texture, channel);
         return Found::Success(entries_[index].image);
     }
 
@@ -225,16 +294,18 @@ TerrainEditorPatchImages::Find(const AssetId& texture, TerrainPatchImageChannel 
     if (!image) {
         // 메모리가 모자란 것은 텍스처의 탓이 아니므로 다음에 다시 푼다.
         if (image.Error() != ErrorCode::OutOfMemory) {
-            (void)failures_.TryPushBack(Failure{texture, channel, image.Error()});
+            NoteFailure(texture, channel, state, image.Error());
         }
 
         return image;
     }
 
+    NoteSuccess(texture, channel);
+
     Entry entry;
     entry.texture = texture;
     entry.channel = channel;
-    entry.state = described.Value().state;
+    entry.state = state;
     entry.image = image.Value();
     entry.lastUse = uses_;
     if (index < entries_.Size()) {

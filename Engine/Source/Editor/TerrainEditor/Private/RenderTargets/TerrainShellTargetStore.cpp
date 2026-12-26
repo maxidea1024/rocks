@@ -21,6 +21,10 @@ TextureRenderCache* TerrainShellTargetStore::Textures() const noexcept {
     return textures != nullptr && !textures->IsShutDown() ? textures : nullptr;
 }
 
+bool TerrainShellTargetStore::IsAttached() const noexcept {
+    return extensions_.Services() != nullptr;
+}
+
 bool TerrainShellTargetStore::IsReady() const noexcept {
     return Textures() != nullptr;
 }

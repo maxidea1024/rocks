@@ -22,6 +22,7 @@ public:
         : extensions_(extensions) {
     }
 
+    bool IsAttached() const noexcept override;
     bool IsReady() const noexcept override;
     Result<void> Acquire(const AssetId& target) noexcept override;
     void Release(const AssetId& target) noexcept override;

@@ -72,6 +72,10 @@ public:
         return nullptr;
     }
 
+    bool IsAttached() const noexcept override {
+        return isAttached;
+    }
+
     bool IsReady() const noexcept override {
         return isReady;
     }
@@ -192,6 +196,7 @@ public:
     }
 
     Array<MemoryTarget> targets{TerrainAllocator()};
+    bool isAttached = true;
     bool isReady = true;
     // Describe와 Take가 NotReady를 낼 횟수다.
     int32 loadFrames = 0;

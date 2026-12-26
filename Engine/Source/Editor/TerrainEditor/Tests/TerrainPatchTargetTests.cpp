@@ -6,8 +6,10 @@
 #include <Base/InitializerList.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Float16.h>
+#include <EditorBackend/Transactions/TransactionScope.h>
 #include <Platform/PlatformMath.h>
 #include <Terrain/Patches/TerrainPatchData.h>
+#include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorPatchImages.h>
 #include <TestSupport/Test.h>
 #include <Texture/RenderTargetTexture.generated.h>
@@ -211,6 +213,19 @@ TEST(TerrainEditor_PatchTargetLosesContents) {
     CHECK(rig.targets.Update() && rig.targets.Update());
     CHECK(rig.State() == state);
 
+    // 한 번만 그린 것은 에셋이 바뀔 때 다시 읽는다.
+    rig.store.readError = ErrorCode::OutOfMemory;
+    rig.Draw<uint8>(values);
+    CHECK(!rig.targets.Update() && rig.targets.Update());
+    CHECK(rig.Error() == ErrorCode::OutOfMemory);
+    rig.store.readError.Reset();
+    rig.targets.RetryFailed();
+    CHECK(rig.targets.IsPending(PatchTargetId));
+    CHECK(!rig.targets.Update() && rig.targets.Update());
+    CHECK(rig.State() == state);
+    rig.targets.RetryFailed();
+    CHECK(rig.State() == state);
+
     // 텍스처를 다시 만드는 동안에는 쥔 내용을 쓴다. 그릴 준비가 없으면 프레임을 잇지 않는다.
     rig.store.loadFrames = 1;
     CHECK(!rig.targets.Update() && rig.State() == state);
@@ -223,8 +238,9 @@ TEST(TerrainEditor_PatchTargetLosesContents) {
     CHECK(rig.store.Users() == 0 && !rig.store.pending && rig.targets.Count() == 0);
 }
 
-// 다시 모으는 동안 묻지 않은 것을 놓는다. 없는 에셋은 에셋이 바뀔 때까지 다시 잡지 않는다.
-TEST(TerrainEditor_PatchTargetReleasesUnused) {
+// 다시 모으는 동안 묻지 않은 것은 읽지 않고, 그린 것이 없으면 놓는다. 그린 것은 잡고 있어 다시
+// 물으면 돌아온다. 없는 에셋은 에셋이 바뀔 때까지 다시 잡지 않는다.
+TEST(TerrainEditor_PatchTargetKeepsUnusedDrawings) {
     PatchTargetRig rig;
     CHECK(rig.Error() == ErrorCode::NotReady);
     CHECK(rig.targets.Describe(OtherPatchTargetId).Error() == ErrorCode::NotReady);
@@ -241,10 +257,22 @@ TEST(TerrainEditor_PatchTargetReleasesUnused) {
     rig.targets.BeginReview();
     CHECK(rig.Error() == ErrorCode::NotFound);
     rig.targets.EndReview();
-    CHECK(rig.targets.Count() == 1 && rig.store.Users() == 1 && !rig.store.pending);
+    CHECK(rig.targets.Count() == 2 && rig.store.Users() == 2 && !rig.store.pending);
+    const uint64 reads = rig.store.lastNumber;
+    CHECK(!rig.targets.IsBusy() && !rig.targets.Update() && rig.store.lastNumber == reads);
+    CHECK(rig.targets.Describe(OtherPatchTargetId).Error() == ErrorCode::NotReady);
+    CHECK(rig.targets.IsBusy());
+    CHECK(!rig.targets.Update() && rig.targets.Update());
+    CHECK(rig.targets.Describe(OtherPatchTargetId) && rig.store.lastNumber == reads + 1);
+
+    // 끝내지 못한 다시 모으기는 아무것도 놓지 않는다.
     rig.targets.BeginReview();
-    // 끝내지 못한 다시 모으기는 놓지 않는다.
-    CHECK(rig.targets.Count() == 1);
+    CHECK(rig.targets.Count() == 2);
+    rig.targets.BeginReview();
+    rig.targets.EndReview();
+    CHECK(rig.targets.Count() == 1 && rig.store.Users() == 1);
+    // 잡고 있던 것의 내용이 사라졌다.
+    rig.store.Find(OtherPatchTargetId)->shape.isWritten = false;
     rig.targets.BeginReview();
     rig.targets.EndReview();
     CHECK(rig.targets.Count() == 0 && rig.store.Users() == 0);
@@ -293,6 +321,13 @@ struct PatchTargetLevel : TexturePatchLevel {
 
         target.shape.isWritten = true;
         ++target.shape.contentRevision;
+    }
+
+    // 내용이 사라졌다. 레벨을 다시 열거나 모양을 바꾼 것과 같다.
+    void Erase() noexcept {
+        RenderTargetWriteTarget& shape = store.Find(PatchTargetId)->shape;
+        shape.isWritten = false;
+        ++shape.version;
     }
 
     // 셸의 프레임과 편집 World의 Tick이다.
@@ -349,8 +384,7 @@ TEST(TerrainEditor_PatchFollowsRenderTarget) {
     CHECK(scene.HasHeight(153) && scene.setup.LevelDirty());
 
     // 내용이 사라져도 땅은 그대로다.
-    scene.store.Find(PatchTargetId)->shape.isWritten = false;
-    ++scene.store.Find(PatchTargetId)->shape.version;
+    scene.Erase();
     scene.Frames(3);
     CHECK(scene.HasHeight(153));
     scene.Draw(102);
@@ -363,8 +397,196 @@ TEST(TerrainEditor_PatchFollowsRenderTarget) {
     });
     scene.Frames(2);
     CHECK(scene.HasHeight(102));
-    CHECK(scene.targets.Count() == 0 && scene.store.Users() == 0);
+    // undo가 다시 고를 수 있어 레벨을 닫을 때까지 잡고 있는다.
+    CHECK(scene.store.Users() == 1 && !scene.targets.IsBusy());
     CHECK(scene.setup.EditorErrors() == 0);
+    REQUIRE(scene.setup.level.SaveSettled());
+    REQUIRE(scene.setup.level.levels->Close());
+    CHECK(scene.targets.Count() == 0 && scene.store.Users() == 0);
+}
+
+// 소스를 바꿨다가 undo하면 그린 것이 다시 땅이 된다. 읽기 전에는 Internal로 바꿀 수 없다.
+TEST(TerrainEditor_PatchTargetSourceUndo) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PatchTargetLevel scene(env);
+    REQUIRE(scene.StartTarget(env));
+    scene.Draw(51);
+    scene.Edit([](TerrainTexturePatch& value) noexcept {
+        CHECK(value.SetHeightTexture(PatchTextureRef(PatchTargetId)));
+        CHECK(value.SetHeightSource(TerrainPatchSourceKind::Internal).Error() ==
+              ErrorCode::NotReady);
+        CHECK(value.HeightSource() == TerrainPatchSourceKind::TextureAsset &&
+              value.HeightTexture().asset == PatchTargetId);
+    });
+    scene.Frames(3);
+    REQUIRE(scene.HasHeight(51));
+
+    editor::TransactionHistory& history = scene.setup.History();
+    {
+        editor::TransactionScope scope(history, "Clear Patch");
+        SystemAllocator allocator;
+        FieldValue none(allocator);
+        none.kind = ValueKind::Enum;
+        none.type = GeneratedType<TerrainPatchSourceKind>::Id();
+        none.signedInteger = static_cast<int64>(TerrainPatchSourceKind::None);
+        CHECK(terrain_group::GroupEditField(scene.setup.GetWorld(),
+                                            ObjectTypeIdOf<TerrainTexturePatch>(), scene.patch,
+                                            "heightSource", none));
+    }
+
+    scene.Frames(2);
+    CHECK(!scene.HasHeight(51) && scene.store.Users() == 1);
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(history.Undo());
+        scene.Frames(3);
+        CHECK(scene.HasHeight(51) && !scene.setup.HasMerge());
+        REQUIRE(history.Redo());
+        scene.Frames(3);
+        CHECK(!scene.HasHeight(51) && !scene.setup.HasMerge());
+    }
+}
+
+// 비어 있는 동안 막힌 병합은 저장된 것과 같은 그림을 다시 그려도 이어진다.
+TEST(TerrainEditor_PatchTargetResumesBlockedMerge) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PatchTargetLevel scene(env);
+    REQUIRE(scene.StartTarget(env));
+    scene.Draw(51);
+    scene.Choose(PatchTargetId);
+    scene.Frames(3);
+    REQUIRE(scene.HasHeight(51) && !scene.setup.HasMerge());
+    REQUIRE(scene.setup.level.SaveSettled());
+
+    scene.Erase();
+    scene.Frames(3);
+    CHECK(!scene.setup.HasMerge() && !scene.setup.LevelDirty());
+    {
+        auto unrecorded = scene.setup.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        REQUIRE(scene.setup.Subsystem().RequestFullMerge(OpsTerrainGuid(),
+                                                         TerrainMergeKind::Heightmap));
+    }
+
+    TerrainEditorMerge* const merge = scene.setup.service.Find(scene.setup.GetWorld());
+    REQUIRE(merge != nullptr);
+    CHECK(merge->ProcessPending());
+    scene.Frames(2);
+    CHECK(scene.setup.HasMerge() && scene.HasHeight(51));
+    scene.Draw(51);
+    scene.Frames(3);
+    CHECK(!scene.setup.HasMerge() && scene.HasHeight(51));
+    CHECK(scene.setup.EditorErrors() == 0);
+}
+
+// 저장하고 다시 열면 병합할 것이 없다. render target에 같은 그림이 있어도, 비었어도 그렇다.
+TEST(TerrainEditor_PatchTargetReopen) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PatchTargetLevel scene(env);
+    REQUIRE(scene.StartTarget(env));
+    scene.Draw(51);
+    scene.Choose(PatchTargetId);
+    scene.Frames(3);
+    REQUIRE(scene.HasHeight(51));
+    REQUIRE(scene.setup.level.SaveSettled());
+    for (const bool isEmpty : {false, true}) {
+        REQUIRE(scene.setup.level.levels->Close());
+        if (isEmpty) {
+            scene.Erase();
+        }
+
+        REQUIRE(scene.setup.OpenLevel());
+        scene.Frames(3);
+        CHECK(scene.store.Users() == 1);
+        CHECK(!scene.setup.HasMerge() && !scene.setup.LevelDirty());
+    }
+
+    CHECK(scene.setup.EditorErrors() == 0);
+}
+
+// 그릴 때마다 풀지 못해도 한 번만 알린다. 풀 수 있게 하면 마지막 그림을 따라간다.
+TEST(TerrainEditor_PatchTargetWarnsOnce) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PatchTargetLevel scene(env);
+    REQUIRE(scene.StartTarget(env));
+    const auto countWarnings = [&]() noexcept {
+        return usize{scene.setup.EditorWarnings()} + scene.setup.logs.ToolWarnings();
+    };
+    const usize warnings = countWarnings();
+    scene.Draw(10);
+    scene.Edit([](TerrainTexturePatch& value) noexcept {
+        CHECK(value.SetHeightTexture(PatchTextureRef(PatchTargetId)));
+        CHECK(value.SetHeightEncoding(TerrainPatchHeightEncoding::NativePackedHeight));
+    });
+    scene.Frames(3);
+    CHECK(countWarnings() == warnings + 1);
+    for (const uint8 value : {uint8{20}, uint8{30}, uint8{51}}) {
+        scene.Draw(value);
+        scene.Frames(3);
+    }
+
+    CHECK(countWarnings() == warnings + 1);
+    CHECK(scene.HasHeight(204) && !scene.setup.HasMerge());
+    scene.Edit([](TerrainTexturePatch& value) noexcept {
+        CHECK(value.SetHeightEncoding(TerrainPatchHeightEncoding::ZeroToOne));
+    });
+    scene.Frames(2);
+    CHECK(scene.HasHeight(51) && !scene.setup.HasMerge());
+}
+
+// weight도 render target에서 온다. 다시 그리면 따라간다.
+TEST(TerrainEditor_PatchTargetPaintsWeights) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PatchTargetLevel scene(env);
+    REQUIRE(scene.StartTarget(env));
+    REQUIRE(
+        scene.setup.MakeLayerInfo("/Game/Terrain/LI_Snow", OpsSand, TerrainLayerBlendMethod::None));
+    auto snow = scene.setup.names.TryIntern("Snow");
+    REQUIRE(snow);
+    World& world = scene.setup.GetWorld();
+    {
+        auto unrecorded = scene.setup.History().BeginUnrecorded();
+        REQUIRE(unrecorded);
+        const TerrainCreateTargetLayer added[] = {{snow.Value(), OpsSand}};
+        REQUIRE(AddTerrainTargetLayers(world, scene.setup.spawned.owner, added));
+    }
+
+    scene.Edit([&snow](TerrainTexturePatch& value) noexcept {
+        TerrainWeightPatch made(TerrainAllocator());
+        made.layerName = snow.Value();
+        made.source = TerrainPatchSourceKind::TextureAsset;
+        made.texture = PatchTextureRef(PatchTargetId);
+        Array<TerrainWeightPatch> list(TerrainAllocator());
+        REQUIRE(list.TryPushBack(Move(made)));
+        CHECK(value.SetWeightPatches(list));
+    });
+    const auto snowAtCenter = [&]() noexcept {
+        int32 found = 0;
+        CHECK(world.With<TerrainComponent>(
+            scene.setup.spawned.component, [&](TerrainComponent& value) noexcept {
+                REQUIRE(value.EditData() != nullptr);
+                for (const TerrainMergedWeights& weights : value.EditData()->merged.weights) {
+                    if (weights.layerInfo == OpsSand) {
+                        found =
+                            weights
+                                .weights[static_cast<usize>(PatchCenter) * OpsSide + PatchCenter];
+                    }
+                }
+            }));
+        return found;
+    };
+    scene.Frames(3);
+    CHECK(snowAtCenter() == 0);
+    scene.Draw(255);
+    scene.Frames(3);
+    CHECK(snowAtCenter() == 255 && scene.HasHeight(204));
+    scene.Draw(102);
+    scene.Frames(3);
+    CHECK(math::Abs(snowAtCenter() - 102) <= 1 && !scene.setup.HasMerge());
 }
 
 // 읽는 곳이 없으면(화면 없는 명령줄) 저장된 땅을 그대로 두고 알린다.
@@ -373,7 +595,9 @@ TEST(TerrainEditor_PatchKeepsUnreadableRenderTarget) {
     REQUIRE(env.Ready());
     PatchTargetLevel scene(env);
     REQUIRE(scene.StartTarget(env));
-    scene.setup.service.PatchImages().SetTargets(nullptr);
+    // 셸이 붙지 않은 모듈이다.
+    scene.store.isAttached = false;
+    scene.Draw(51);
     CHECK(scene.setup.service.PatchImages().Describe(PatchTargetId).Error() ==
           ErrorCode::Unsupported);
     const uint32 warnings = scene.setup.EditorWarnings();
@@ -381,6 +605,17 @@ TEST(TerrainEditor_PatchKeepsUnreadableRenderTarget) {
     scene.setup.services.Tick();
     scene.setup.services.Tick();
     CHECK(scene.HasHeight(204) && scene.setup.EditorWarnings() == warnings + 1);
+    CHECK(scene.targets.Count() == 0);
+
+    // 붙으면 읽는다.
+    scene.store.isAttached = true;
+    scene.setup.service.PatchImages().TargetsChanged();
+    scene.Frames(3);
+    CHECK(scene.HasHeight(51) && !scene.setup.HasMerge());
+
+    scene.setup.service.PatchImages().SetTargets(nullptr);
+    CHECK(scene.setup.service.PatchImages().Describe(PatchTargetId).Error() ==
+          ErrorCode::Unsupported);
 }
 
 } // namespace rocks::test::terrain_editor::patch_target_tests_file

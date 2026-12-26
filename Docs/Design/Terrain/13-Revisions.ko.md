@@ -506,3 +506,4 @@
 - 개정 285(2026-12-27): TN15r3의 세부를 정했다(17.10절, TND55–TND58). 텍스처 패치가 render target 에셋을 읽는다. 구현은 아직 없다.
 - 개정 286(2026-12-27): TN15r3을 구현했다(미빌드). `TerrainPatchTargets`가 render target을 읽고 `TerrainEditorPatchImages`가 텍스처 에셋과 같은 창구로 준다. 그린 적이 없는 render target은 `NotFound`, 읽는 중은 `NotReady`로 갈랐다.
 - 개정 287(2026-12-27): TN15r2 리뷰를 반영했다(미빌드). 범위에 닿지 않는 component의 텍스처를 묻지 않는다. `RGBA16Float`의 R을 65504에서 자른다. 비율이 1인 자리의 weight가 정점의 값과 byte까지 같다. 기록하다가 실패해도 대상이 읽는 상태로 돌아온다.
+- 개정 288(2026-12-27): TN15r3 리뷰를 반영했다(미빌드). 막힌 병합이 같은 그림을 다시 그려도 이어진다. 그린 render target은 패치가 쓰지 않게 돼도 레벨을 닫을 때까지 잡는다. 셸이 없으면 `Unsupported`다. 풀지 못한 까닭은 그릴 때마다 되풀이하지 않는다.

@@ -86,7 +86,10 @@ TEST(TerrainTargetShell_StoreUsesSceneTextures) {
     CHECK(store.Upload(target, wide, wideBytes, Span<const uint8>(bytes, wideBytes)).Error() ==
           ErrorCode::InvalidArgument);
     REQUIRE(store.Finish(target));
-    CHECK(store.Describe(target).Value().isWritten);
+    const auto drawn = store.Describe(target);
+    REQUIRE(drawn);
+    CHECK(drawn.Value().isWritten && drawn.Value().version == made.Value().version &&
+          drawn.Value().contentRevision > made.Value().contentRevision);
     (void)bench.assets.DeliverNotices();
     CHECK(bench.assets.CountOps(RecordingDevice::Op::UpdateTextureRegion) == 1);
 
@@ -140,8 +143,12 @@ TEST(TerrainTargetShell_FollowsShell) {
         return answer.View().Contains("started");
     };
     CHECK(!isRunning());
+    // 셸이 붙지 않은 명령줄에서는 패치의 render target을 읽을 수 없다고 바로 답한다.
+    const TerrainShellTargetStore store(extensions);
+    CHECK(!store.IsAttached());
     for (int32 round = 0; round < 2; ++round) {
         extensions.Attach(panels);
+        CHECK(store.IsAttached());
         extensions.TickFrameExtensions();
         CHECK(!extensions.FrameExtensionsNeedFrames());
         REQUIRE(isRunning());
@@ -153,6 +160,7 @@ TEST(TerrainTargetShell_FollowsShell) {
         // 도는 중에 떨어지면 그만둔다.
         REQUIRE(isRunning());
         extensions.Detach();
+        CHECK(!store.IsAttached());
         CHECK(!extensions.FrameExtensionsNeedFrames() && !isRunning());
         CHECK(answer.View().Contains("the terrain editor is not running"));
     }

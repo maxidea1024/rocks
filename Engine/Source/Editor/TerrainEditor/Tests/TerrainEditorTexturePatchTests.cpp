@@ -118,8 +118,8 @@ TEST(TerrainEditor_PatchImagesReadAssets) {
     CHECK(setup.EditorErrors() == 0);
 }
 
-// 한도를 넘으면 오래 쓰지 않은 것부터 놓고, 넘겨준 값은 그대로 산다. 풀지 못한 것은 에셋이 바뀔
-// 때까지 기억하고 한 번만 알린다.
+// 한도를 넘으면 오래 쓰지 않은 것부터 놓고, 넘겨준 값은 그대로 산다. 풀지 못한 것은 한 번만
+// 알리고, 내용이 바뀌면 다시 푼다.
 TEST(TerrainEditor_PatchImagesForgetTheOldest) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -161,10 +161,20 @@ TEST(TerrainEditor_PatchImagesForgetTheOldest) {
     CHECK(images.ShouldReport(OpsRock));
     REQUIRE(
         setup.WriteTexture(PatchTextureId, PatchTextureSize, texels, TextureSourceFormat::RGBA8));
-    CHECK(packed().Error() == ErrorCode::Unsupported);
-    images.PackagesChanged();
     CHECK(packed());
+    CHECK(images.ShouldReport(PatchTextureId) && !images.ShouldReport(PatchTextureId));
+    images.PackagesChanged();
     CHECK(images.ShouldReport(PatchTextureId));
+
+    // 다른 내용도 같은 까닭으로 풀지 못하면 다시 알리지 않는다. 다른 channel이 풀려도 그렇다.
+    const uint8 others[] = {1, 2};
+    for (const Span<const uint8> values : {Span<const uint8>(grays), Span<const uint8>(others)}) {
+        REQUIRE(
+            setup.WriteTexture(PatchTextureId, PatchTextureSize, values, TextureSourceFormat::G8));
+        CHECK(find(TerrainPatchImageChannel::Red));
+        CHECK(packed().Error() == ErrorCode::Unsupported);
+        CHECK(images.ShouldReport(PatchTextureId) == (values.Data() == grays));
+    }
 }
 
 // 서비스가 패치의 텍스처를 읽어 병합하고, 텍스처를 다시 가져오면 다음 Tick에 다시 병합한다. 저장할

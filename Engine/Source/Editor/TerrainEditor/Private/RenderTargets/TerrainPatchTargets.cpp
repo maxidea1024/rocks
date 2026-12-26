@@ -131,8 +131,13 @@ TerrainPatchTargets::Entry* TerrainPatchTargets::Find(const AssetId& target) noe
 
 Result<TerrainPatchTargets::Entry*> TerrainPatchTargets::Ask(const AssetId& target) noexcept {
     using Asked = Result<Entry*>;
+    if (!store_.IsAttached()) {
+        return Asked::Failure(ErrorCode::Unsupported);
+    }
+
     if (Entry* const found = Find(target)) {
         found->isAsked = true;
+        found->isKept = false;
         return Asked::Success(found);
     }
 
@@ -210,11 +215,34 @@ void TerrainPatchTargets::BeginReview() noexcept {
 void TerrainPatchTargets::EndReview() noexcept {
     for (usize index = entries_.Size(); index > 0; --index) {
         Entry& entry = entries_[index - 1];
-        if (!entry.isAsked) {
+        if (entry.isAsked) {
+            continue;
+        }
+
+        if (!HasContents(entry)) {
             Release(entry);
             (void)entries_.TryRemoveAtSwap(index - 1);
+            continue;
+        }
+
+        if (!entry.isKept) {
+            // 다시 물으면 GPU에서 읽는다.
+            CancelRead(entry);
+            (void)Fail(entry, ErrorCode::NotReady);
+            entry.hasRead = false;
+            entry.isKept = true;
         }
     }
+}
+
+bool TerrainPatchTargets::HasContents(const Entry& entry) const noexcept {
+    if (!entry.isAcquired) {
+        return false;
+    }
+
+    const auto target = store_.Describe(entry.target);
+    // 텍스처를 다시 만드는 중이면 아직 모른다.
+    return target ? target.Value().isWritten : target.Error() == ErrorCode::NotReady;
 }
 
 bool TerrainPatchTargets::Update() noexcept {
@@ -231,6 +259,10 @@ bool TerrainPatchTargets::Update() noexcept {
 }
 
 bool TerrainPatchTargets::Advance(Entry& entry) noexcept {
+    if (entry.isKept) {
+        return false;
+    }
+
     if (!entry.isAcquired) {
         if (entry.error != ErrorCode::NotReady) {
             // 에셋이 바뀔 때까지 되풀이하지 않는다.
@@ -254,11 +286,7 @@ bool TerrainPatchTargets::Advance(Entry& entry) noexcept {
     const RenderTargetWriteTarget& now = target.Value();
     if (!now.isWritten) {
         // 그린 적이 없거나, 모양을 바꿔 내용이 사라졌다.
-        if (entry.read != 0) {
-            store_.Cancel(entry.read);
-            entry.read = 0;
-        }
-
+        CancelRead(entry);
         entry.hasRead = false;
         return Fail(entry, ErrorCode::NotFound) || isChanged;
     }
@@ -269,10 +297,12 @@ bool TerrainPatchTargets::Advance(Entry& entry) noexcept {
     }
 
     entry.hasRead = true;
+    entry.hasReadFailed = false;
     entry.version = now.version;
     entry.revision = now.contentRevision;
     auto number = store_.Read(entry.target);
     if (!number) {
+        entry.hasReadFailed = true;
         return Fail(entry, number.Error()) || isChanged;
     }
 
@@ -288,8 +318,9 @@ bool TerrainPatchTargets::Take(Entry& entry) noexcept {
             return false;
         }
 
-        // 다음에 그릴 때 다시 읽는다.
+        // 다음에 그리거나 에셋이 바뀔 때 다시 읽는다.
         entry.read = 0;
+        entry.hasReadFailed = true;
         return Fail(entry, taken.Error());
     }
 
@@ -310,11 +341,15 @@ bool TerrainPatchTargets::Fail(Entry& entry, ErrorCode error) noexcept {
     return isChanged;
 }
 
-void TerrainPatchTargets::Release(Entry& entry) noexcept {
+void TerrainPatchTargets::CancelRead(Entry& entry) noexcept {
     if (entry.read != 0) {
         store_.Cancel(entry.read);
         entry.read = 0;
     }
+}
+
+void TerrainPatchTargets::Release(Entry& entry) noexcept {
+    CancelRead(entry);
 
     if (entry.isAcquired) {
         store_.Release(entry.target);
@@ -324,8 +359,10 @@ void TerrainPatchTargets::Release(Entry& entry) noexcept {
 
 void TerrainPatchTargets::RetryFailed() noexcept {
     for (Entry& entry : entries_) {
-        if (!entry.isAcquired) {
+        if (!entry.isAcquired || entry.hasReadFailed) {
             entry.error = ErrorCode::NotReady;
+            entry.hasRead = false;
+            entry.hasReadFailed = false;
         }
     }
 }
@@ -338,7 +375,7 @@ bool TerrainPatchTargets::IsBusy() const noexcept {
 
     for (const Entry& entry : entries_) {
         // NotReady는 텍스처나 결과를 기다리는 것이다.
-        if (entry.read != 0 || entry.error == ErrorCode::NotReady) {
+        if (!entry.isKept && (entry.read != 0 || entry.error == ErrorCode::NotReady)) {
             return true;
         }
     }

@@ -29,6 +29,9 @@ class TerrainTargetStore {
 public:
     virtual ~TerrainTargetStore() = default;
 
+    // 셸이 붙어 있는지다. 거짓이면(명령줄) 기다려도 준비되지 않는다.
+    virtual bool IsAttached() const noexcept = 0;
+
     // 텍스처를 가진 쪽이 있는지다. 거짓이면 아래 함수는 NotReady다.
     virtual bool IsReady() const noexcept = 0;
 

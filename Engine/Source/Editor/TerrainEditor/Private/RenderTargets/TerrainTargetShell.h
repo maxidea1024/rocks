@@ -62,6 +62,7 @@ private:
     TerrainEditorWorldService& service_;
     // 텍스처 패치가 읽는 render target이다(17.10절).
     TerrainPatchTargets patchTargets_;
+    bool isAttached_ = false;
     // 명령을 묶은 설정이다. 묶지 못했어도 남겨 프레임마다 다시 하지 않는다.
     config::ConfigContext* settings_ = nullptr;
     editor::ShellExtensionToken token_;
