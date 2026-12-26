@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Rocks.Tooling.Common;
 
 namespace Rocks.Tooling.Checks;
 
@@ -7,7 +8,7 @@ public static partial class PolicyChecks
     private const string PublicHeaderStaticStorageRule = "public-header-static-storage";
 
     // 주석·리터럴을 지운 텍스트의 thread_local 토큰이다.
-    private static readonly Regex ThreadLocalToken = new(@"\bthread_local\b", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(10));
+    private static readonly Regex ThreadLocalToken = new(@"\bthread_local\b", RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     /// <summary>
     /// 엔진 소유 모듈의 공개 헤더(<c>&lt;루트&gt;/Source/&lt;그룹&gt;/&lt;모듈&gt;/Public/</c>와 엔진 플러그인 모듈의 <c>Public/</c>, 서드파티 제외)에서
@@ -49,7 +50,7 @@ public static partial class PolicyChecks
     // 변수 템플릿 선언이다: template <...> inline [constexpr|constinit] [const] 타입(여러 낱말 — unsigned char) 이름 = | { | ;
     private static readonly Regex VariableTemplateDeclaration = new(
         @"\btemplate\s*<[^;{}()]*>\s*inline\s+(?:constexpr\s+|constinit\s+)?(?:const\s+)?(?:[\w:]+\s+)+?(?<name>\w+)\s*(?:=|\{|;)",
-        RegexOptions.CultureInvariant, TimeSpan.FromSeconds(10));
+        RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     /// <summary>
     /// 엔진 소유 모듈의 공개 헤더에서 변수 템플릿의 주소를 타입 표지로 쓰는 곳을 찾는다(Docs/Design/BuildTargets 3.8절 BD29·BS8e, 규칙
@@ -76,7 +77,7 @@ public static partial class PolicyChecks
                 string name = match.Groups["name"].Value;
                 // 단항 주소 연산자만 본다: 앞이 대입·비교·괄호·쉼표·중괄호·세미콜론·조건 기호이거나 return이다(`X<T> && Y`의 &&나 이항 &는 아니다).
                 if (!Regex.IsMatch(code, @"(?:[=(,{;?:!]|\breturn)\s*&\s*(?:[\w:]+::)?" + Regex.Escape(name) + @"\s*<", RegexOptions.CultureInvariant,
-                    TimeSpan.FromSeconds(10)))
+                    RegexLimits.MatchTimeout))
                 {
                     continue;
                 }

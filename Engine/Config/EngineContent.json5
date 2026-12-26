@@ -36,6 +36,11 @@
       "type": "StaticMesh"
     },
     {
+      "path": "/Engine/Input/DefaultTouchControls",
+      "id": "ec398a6f-7e4a-4be9-be53-302966dfcf3d",
+      "type": "TouchControlsAsset"
+    },
+    {
       "path": "/Engine/Materials/Widgets/M_WidgetOpaque",
       "id": "37eeaf7a-4f5a-484d-a3c5-49a0a1d85f16",
       "type": "Material"

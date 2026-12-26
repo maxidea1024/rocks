@@ -26,6 +26,7 @@ namespace {
 constexpr StringView LevelTypeModules[] = {"Ignis", "Ai", "ScriptWorld"};
 // 세션을 부르는 간격이다. 한 번에 atlas 하나나 Level 하나를 저장하므로 저장에 비해 짧다.
 constexpr uint32 UpdateIntervalMilliseconds = 5;
+constexpr ContextId BakeWorldContext{0x42414b454c49544eull, 1};
 
 int32 ExitCodeOf(LightBakeResult result) noexcept {
     switch (result) {
@@ -177,8 +178,16 @@ Result<int32> BakeLightingRun::ReadProfile() noexcept {
 }
 
 Result<int32> BakeLightingRun::OpenLevels() noexcept {
-    if (auto opened = world_.Open(session_, command_.assets->settings, worldSettingsType_);
-        !opened) {
+    using namespace BakeLightingRun_cpp;
+    EditorLevelWorldDesc desc;
+    desc.packages = &session_.service->Packages();
+    desc.types = &session_.types.Types();
+    desc.names = &session_.types.Names();
+    desc.settings = command_.assets->settings;
+    desc.worldSettingsType = worldSettingsType_;
+    desc.name = "BakeLighting";
+    desc.context = BakeWorldContext;
+    if (auto opened = world_.Open(desc); !opened) {
         return Refuse(opened.Error(), session_.layout.Root(), "cannot create the bake World");
     }
 
@@ -228,7 +237,7 @@ Result<int32> BakeLightingRun::OpenLevel(StringView name, bool isMain) noexcept 
     }
 
     AssetDiagnostic diagnostic;
-    auto opened = world_.OpenLevel(id, isMain, diagnostic);
+    auto opened = world_.OpenLevel(id, isMain, &diagnostic);
     if (!opened) {
         return diagnostic.code == AssetDiagnosticCode::None ||
                        opened.Error() == ErrorCode::OutOfMemory

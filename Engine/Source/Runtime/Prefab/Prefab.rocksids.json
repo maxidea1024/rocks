@@ -178,6 +178,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrefabAsset::meshBatchSource",
+      "id": "273e85f2f45b4285806fd6f1c47a238b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrefabAsset::nested",
       "id": "d558dae73d1b4e1fb0e59fabbcb4cf59",
       "aliases": [],
