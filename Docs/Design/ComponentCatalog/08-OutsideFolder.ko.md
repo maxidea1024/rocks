@@ -124,9 +124,9 @@
 | `UNavLinkComponent` | `NavLinkComponent` | CR30 | CM16 |
 | `UNavLinkCustomComponent` | `NavLinkCustomComponent` | CR30 | CM16 |
 | `UNavigationInvokerComponent` | `NavigationInvokerComponent` | CR30(invoker 기반 동적 생성) | CM16 |
-| `UNavMeshRenderingComponent`·`UNavLinkRenderingComponent`·`UNavTestRenderingComponent` | `NavMeshDrawComponent`·`NavLinkDrawComponent`·`NavTestDrawComponent`(디버그 표시, CD24) | CR30·CR23 | CM16 |
-| `UGameplayDebuggerRenderingComponent` | `GameplayDebugDrawComponent` | CR31(gameplay debugger)·CR23 | CM16 |
-| `UEQSRenderingComponent` | `EqsDrawComponent` | CR31(EQS — 계획상 AI 확장 단계)·CR23 | CM16(EQS 도입 때) |
+| `UNavMeshRenderingComponent`·`UNavLinkRenderingComponent`·`UNavTestRenderingComponent` | 컴포넌트가 아니다. navmesh와 링크 정의는 `NavigationWorldSubsystem`이, 시험용 Actor는 `NavTestSubsystem`이 그린다([내비게이션 9장](../Navigation/09-DebugDrawing.ko.md), [10장](../Navigation/10-TestActorLinkDrawing.ko.md)) | CR30·CR23 | CM16 |
+| `UGameplayDebuggerRenderingComponent` | 컴포넌트가 아니다. 항목마다 그린다([게임플레이 디버거](../GameplayDebugger/README.ko.md)) | CR31(gameplay debugger)·CR23 | CM16 |
+| `UEQSRenderingComponent` | `EqsDrawComponent` | CR31(EQS)·CR23 | CM16. 구현([AI 런타임 16장](../AiRuntime/README.ko.md)) |
 
 **UI·미디어**
 
