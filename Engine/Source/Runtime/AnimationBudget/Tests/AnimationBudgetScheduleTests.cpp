@@ -77,6 +77,9 @@ TEST(AnimationBudgetSchedule_BlendsAreEvenSteps) {
 TEST(AnimationBudgetSchedule_RatesDoNotFlicker) {
     Crowd crowd;
     crowd.AddMany(120);
+    // 비용이 바뀔 때마다 원하는 간격도 바뀌도록 상한을 멀리 둔다.
+    crowd.parameters.maxInterpolatedComponents = 0;
+    crowd.parameters.maxSkipRate = 60;
     crowd.Step(300);
     CHECK(crowd.stats.pressure > 4.0f);
 
