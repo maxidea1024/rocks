@@ -124,6 +124,7 @@ struct InstancePreviewScene {
         parameter.key.ownerAssetId = owner;
         parameter.key.parameterId = id;
         if (!(call == Guid{})) {
+            parameter.key.scope.kind = material::ParameterScopeKind::FunctionCall;
             CHECK(parameter.key.scope.callPath.TryPushBack(call));
         }
 

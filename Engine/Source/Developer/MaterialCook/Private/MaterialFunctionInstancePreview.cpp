@@ -134,7 +134,7 @@ private:
 
     Result<void> AddCall(const material::ParameterKey& key) noexcept {
         const Span<const Guid> path = key.scope.callPath.View();
-        if (key.scope.kind != material::ParameterScopeKind::Global || path.IsEmpty() ||
+        if (key.scope.kind != material::ParameterScopeKind::FunctionCall || path.IsEmpty() ||
             FindCall(path) != nullptr) {
             return Result<void>::Success();
         }
@@ -215,16 +215,14 @@ private:
             return Result<void>::Success();
         }
 
-        // 부른 노드가 없는 키는 함수에 바로 든 파라미터다. 임시 머티리얼에서는 그 머티리얼의
-        // 것이다. 호출 안의 것은 그 호출이 지금 부르는 함수의 것이다.
+        // Global은 함수에 바로 든 파라미터다. 임시 머티리얼에서는 그 머티리얼의 것이다.
+        // FunctionCall은 그 호출이 지금 부르는 함수의 것이다.
         if (parameter.key.scope.kind == material::ParameterScopeKind::Global) {
-            const Span<const Guid> path = parameter.key.scope.callPath.View();
-            const CallOwner* call = FindCall(path);
-            if (path.IsEmpty()) {
-                parameter.key.ownerAssetId = desc_.root;
-            } else if (call != nullptr && !call->owner.IsNull()) {
-                parameter.key.ownerAssetId = call->owner;
-            }
+            parameter.key.ownerAssetId = desc_.root;
+        } else if (const CallOwner* call = FindCall(parameter.key.scope.callPath.View());
+                   parameter.key.scope.kind == material::ParameterScopeKind::FunctionCall &&
+                   call != nullptr && !call->owner.IsNull()) {
+            parameter.key.ownerAssetId = call->owner;
         }
 
         auto needed = Needs(parameter, isObject && !object.IsNull());
