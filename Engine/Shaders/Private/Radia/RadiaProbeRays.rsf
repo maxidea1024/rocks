@@ -1,6 +1,7 @@
 // probe마다 어느 칸으로 광선을 쏠지 정한다(엔진 셰이더 타입 RadiaProbeRaysCompute — Docs/Design/Renderer 37.5m절 4, UE
-// LumenScreenProbeImportanceSampling.usf). 묶음 하나가 probe 하나다. 칸의 확률은 둘레 표면의 cosine과 지난 프레임에 그
-// 칸에서 온 밝기(지난 프레임을 모르면 world probe의 밝기)의 곱이다. 확률이 작은 칸 셋을 버릴 때마다 가장 큰 칸 하나를 넷으로 쪼갠다.
+// LumenScreenProbeImportanceSampling.usf). 묶음 하나가 probe 하나다. 칸의 확률은 둘레 표면이 그쪽에서 받는 비율과 지난
+// 프레임에 그 칸에서 온 밝기(지난 프레임을 모르면 world probe의 밝기) ÷ 평균 밝기의 곱이다. 확률이 작은 칸 셋을 버릴 때마다 가장
+// 큰 칸 하나를 넷으로 쪼갠다.
 #include "/Engine/Private/Color/ColorSpaces.rsh"
 #include "/Engine/Private/Radia/RadiaProbeInterpolation.rsh"
 #include "/Engine/Private/Radia/RadiaProbeSurface.rsh"
@@ -13,9 +14,18 @@
 // 지난 프레임의 probe가 같은 표면이라고 볼 무게다.
 static const float RadiaProbePreviousMinWeight = 0.1;
 
+// 빛이 뒤에서도 오는 표면이 한 방향에서 받는 비율이다(UE HasSphericalVisibility — 상수 1인 SH의 값).
+static const float RadiaProbeSphereShare = 0.282095;
+
+// 표면이 cosine 쪽에서 받는 비율이다. 받는 양을 3차 SH로 편 값이다(UE CalcDiffuseTransferSH3). 잘라 낸 cosine과 달리
+// 지평선에서 0이 아니다. 칸은 넓어서 가운데가 지평선에 걸려도 절반은 표면의 위쪽이고, 해 질 녘처럼 그곳이 가장 밝을 수 있다.
+float RadiaProbeSurfaceShare(float cosine) {
+    return 0.09375 + cosine * (0.5 + cosine * 0.46875);
+}
+
 // xyz는 법선, w는 무게다.
 groupshared float4 groupNormals[RADIA_PROBE_RAY_THREADS];
-// 칸마다의 cosine 평균과 지난 밝기, 그 둘로 구한 확률(평균 1)과 확률의 순서로 놓은 칸이다.
+// 칸마다의 받는 비율과 지난 밝기, 그 둘로 구한 확률과 확률의 순서로 놓은 칸이다.
 groupshared float2 groupFactors[RadiaProbeMaxRays];
 groupshared float groupChance[RadiaProbeMaxRays];
 groupshared uint groupOrder[RadiaProbeMaxRays];
@@ -99,12 +109,13 @@ void RadiaProbeRaysCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Grou
         whole.cell = uint2(ray % side, ray / side);
         whole.level = 0u;
         const float3 direction = RadiaProbeRayDirection(whole, float2(0.5, 0.5));
-        float2 cosine = float2(0.0, 0.0);
+        float2 share = float2(0.0, 0.0);
         [loop]
         for (uint neighbor = 0u; neighbor < RADIA_PROBE_RAY_THREADS; ++neighbor) {
             const float4 surface = groupNormals[neighbor];
-            const float along = dot(surface.xyz, direction);
-            cosine += float2(facing.foliage ? abs(along) : saturate(along), 1.0) * surface.w;
+            const float received =
+                facing.foliage ? RadiaProbeSphereShare : RadiaProbeSurfaceShare(dot(surface.xyz, direction));
+            share += float2(received, 1.0) * surface.w;
         }
 
         float lighting = 1.0;
@@ -120,25 +131,27 @@ void RadiaProbeRaysCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Grou
             lighting = Luminance(SampleRadiaWorldProbes(coverage, probe.xyz, direction).radiance) * preExposure;
         }
 
-        groupFactors[ray] = float2(cosine.x / max(cosine.y, 1.0e-6), lighting);
+        groupFactors[ray] = float2(max(share.x / max(share.y, 1.0e-6), 0.0), lighting);
     }
 
     GroupMemoryBarrierWithGroupSync();
 
-    // 지난 밝기가 모두 0이면 cosine만 쓴다.
-    float2 total = float2(0.0, 0.0);
+    // 지난 밝기가 모두 0이면 받는 비율만 쓴다.
+    float total = 0.0;
     [loop]
     for (ray = 0u; ray < rayCount; ++ray) {
-        const float2 factors = groupFactors[ray];
-        total += float2(factors.x * factors.y, factors.x);
+        total += groupFactors[ray].y;
     }
 
-    const bool lit = total.x > 1.0e-8 * total.y;
-    const float average = max(lit ? total.x : total.y, 1.0e-20) / float(rayCount);
+    const float average = total / float(rayCount);
+    const float smallest = RadiaProbeRoot.probeScreen.w;
     [loop]
     for (ray = groupIndex; ray < rayCount; ray += RADIA_PROBE_RAY_THREADS) {
         const float2 factors = groupFactors[ray];
-        groupChance[ray] = factors.x * (lit ? factors.y : 1.0) / average;
+        const float chance = factors.x * (average > 1.0e-20 ? factors.y / average : 1.0);
+        // 표면이 받는 방향은 지난 프레임에 어두웠다는 이유로 버리지 않는다(UE bNotCulledByBRDF). 광선이 없는 칸은 다음
+        // 프레임에도 어둡게 읽히므로, 한 번 버리면 그쪽의 빛을 다시 보지 못한다.
+        groupChance[ray] = factors.x >= smallest ? max(chance, smallest) : chance;
     }
 
     GroupMemoryBarrierWithGroupSync();
@@ -162,7 +175,7 @@ void RadiaProbeRaysCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Grou
     if (RadiaProbeHas(RadiaProbeFlagImportance)) {
         [loop]
         for (ray = 0u; ray < rayCount; ++ray) {
-            dropped += groupChance[ray] < RadiaProbeRoot.probeScreen.w ? 1u : 0u;
+            dropped += groupChance[ray] < smallest ? 1u : 0u;
         }
     }
 
