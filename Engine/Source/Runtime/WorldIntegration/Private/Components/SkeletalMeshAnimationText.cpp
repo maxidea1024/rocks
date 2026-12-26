@@ -122,8 +122,9 @@ private:
 void SkeletalMeshAnimationText::EndLine(LineKind kind) noexcept {
     const usize end = out_.ByteCount();
     out_.Append("\n");
-    // 하나를 잃으면 더 붙이지 않는다. 남은 줄은 앞에서부터의 것이다.
-    if (lines_ != nullptr && !losesLines_ &&
+    // 하나를 잃으면 더 붙이지 않는다. 남은 줄은 앞에서부터의 것이다. 글이 넘쳤거나 메모리가 모자라
+    // 한 글자도 쓰지 못한 줄도 붙이지 않는다.
+    if (lines_ != nullptr && !losesLines_ && end > lineBegin_ &&
         !lines_->TryPushBack(SkeletalMeshAnimationLine{lineBegin_, end - lineBegin_, kind})) {
         losesLines_ = true;
     }
@@ -609,7 +610,6 @@ void SkeletalMeshComponent::DescribeSingleAnimation(SkeletalMeshAnimationText& t
 Result<void> SkeletalMeshComponent::DescribeLeader(SkeletalMeshAnimationText& text,
                                                    ObjectHandle leader,
                                                    StringBuilderBase& out) const noexcept {
-    out.Append("Follows: ");
     // 처리기 안에서 부르면 leader가 이미 사라졌을 수 있다.
     World* const world = HasWorld() ? &GetWorld() : nullptr;
     String path(clipLocal_.GetAllocator());
@@ -620,6 +620,7 @@ Result<void> SkeletalMeshComponent::DescribeLeader(SkeletalMeshAnimationText& te
         }
     }
 
+    out.Append("Follows: ");
     if (path.IsEmpty()) {
         out.AppendFormat("component #{}", leader.slot);
     } else {

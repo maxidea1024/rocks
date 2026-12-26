@@ -121,7 +121,8 @@ bool AnimationDebuggerCategory::FindMeshes(World& world, ObjectHandle actor) noe
 
     usize kept = 0;
     for (const ObjectHandle component : meshes_) {
-        if (world.With<SkeletalMeshComponent>(component,
+        if (!world.IsPendingDestroy(component) &&
+            world.With<SkeletalMeshComponent>(component,
                                               [](const SkeletalMeshComponent&) noexcept {})) {
             meshes_[kept++] = component;
         }

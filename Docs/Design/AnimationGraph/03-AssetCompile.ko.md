@@ -94,4 +94,5 @@ pose 출력 핀은 한 곳에만 잇는다. 같은 pose를 여러 곳에 쓰려�
 |---|---|
 | `AnimationGraph`(Runtime) | 에셋, 프로그램 형식, 실행기. `AnimationRuntime`과 `NodeGraph`에 기댄다 |
 | `AnimationGraphTools`(Developer) | 문서 노드의 등록, 컴파일러, 쿠킹 처리기 |
+| `AnimationDebug`(Runtime) | 게임플레이 디버거의 `Animation` 항목([20.5절](20-ScriptDebugDetail.ko.md)) |
 | `WorldIntegration` | 컴포넌트 연결 |

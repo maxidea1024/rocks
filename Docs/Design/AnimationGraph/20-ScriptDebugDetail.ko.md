@@ -101,7 +101,8 @@ struct SkeletalMeshAnimationDescription {
 };
 
 Result<void> SkeletalMeshComponent::DescribeAnimation(
-    StringBuilderBase& out, const SkeletalMeshAnimationDescription& parts = {}) const noexcept;
+    StringBuilderBase& out, const SkeletalMeshAnimationDescription& parts = {},
+    Array<SkeletalMeshAnimationLine>* lines = nullptr) const noexcept;
 ```
 
 사람이 읽을 여러 줄의 글을 붙인다. 언어는 영어다. 로그, 콘솔, 시험이 쓴다.
@@ -144,7 +145,7 @@ Parameters:
 - 노드의 이름은 등록표의 표시 이름이고 상태 기계, 부르는 노드, 입력 pose는 자기 이름을 붙인다. 출력에서 입력으로 내려가며 두 칸씩 들여 쓴다. 마지막 갱신에 돌지 않은 것은 쓰지 않는다. 저장한 pose처럼 여러 곳에서 읽는 노드는 처음 나온 곳에만 입력을 펴고, 다음부터는 뒤에 `(above)`를 쓴다. 부르는 노드의 안쪽은 그 노드 아래에, 바깥에서 준 자세는 입력 pose 아래에 편다. 들여쓰기는 32단에서 멈춘다. 그보다 깊은 것도 줄은 나온다.
 - 도는 컴포지션은 시작한 순서로 에셋, 섹션, 시간, 가중을 쓴다. 뒤에 `paused`, `blending out`, `at end`를 `[ ]` 안에 붙인다. 로드를 기다리는 것은 에셋 뒤에 `(loading)`만 붙여 그다음에 쓴다. 그래프가 없어도 쓴다.
 - 커브는 맨 끝에 쓴다. 마지막 평가의 이름과 값이다. pose를 계산하지 않았으면 비어 있다.
-- 셋째 인자로 `Array<SkeletalMeshAnimationLine>`을 주면 줄마다 글 안의 자리(`begin`, `size` — 줄 바꿈은 빼고)와 종류를 붙인다. 화면이 줄의 색을 정할 때 쓴다. 글을 다시 읽어 뜻을 찾지 않게 한다. 종류는 제목(`Title`), 내용(`Item`), 동기 그룹을 이끄는 재생(`Leading`), 가중이 0%로 보이는 재생·노드·컴포지션(`Idle`), 마지막 갱신이 실패한 그래프의 제목(`Failed`)이다.
+- 셋째 인자로 `Array<SkeletalMeshAnimationLine>`을 주면 줄마다 글 안의 자리(`begin`, `size` — 줄 바꿈은 빼고)와 종류를 붙인다. 화면이 줄의 색을 정할 때 쓴다. 글을 다시 읽어 뜻을 찾지 않게 한다. 종류는 제목(`Title`), 내용(`Item`), 동기 그룹을 이끄는 재생(`Leading`), 가중이 0%로 보이는 재생·노드·컴포지션(`Idle`), 마지막 갱신이 실패한 그래프의 제목(`Failed`)이다. 넘치거나 메모리가 모자라 한 글자도 쓰지 못한 줄은 붙이지 않는다. 쓰다가 끊긴 줄은 쓴 데까지가 줄이다.
 - 오류는 할당 실패와 이름 pool의 오류뿐이다. 그때까지 붙인 글은 남고, 그것은 늘 전체 글의 앞부분이다. 길이가 정해진 builder(`FixedStringBuilder`)는 Core의 규칙대로 넘친 글을 버리고 성공한다. 잘렸는지는 `out.Truncated()`로 안다.
 - 컴포넌트를 바꾸지 않는다. 이벤트 처리기 안에서도 부를 수 있다. 스레드는 게임 스레드다.
 

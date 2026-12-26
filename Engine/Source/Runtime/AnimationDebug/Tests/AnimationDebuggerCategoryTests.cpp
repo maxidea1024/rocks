@@ -164,20 +164,18 @@ TEST(AnimationDebugger_IdleNodesAreGray) {
 
 TEST(AnimationDebugger_CurvesStartHidden) {
     PostRig rig;
-    REQUIRE(rig.ready && rig.UseGraph());
-    REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept {
-        c.SetAnimationMode(AnimationMode::AnimationSingleNode);
-        return true;
-    }));
+    REQUIRE(rig.ready && rig.HoldClip() && rig.Tick(0.0));
     World& world = *rig.fixture.world;
     const ObjectHandle actor = OwnerOf(rig);
     AnimationPanel panel;
     panel.Collect(world, actor);
-    CHECK(panel.RunColor(0, "Curves") == OffColor);
-    CHECK(panel.LineColor("Single animation: none") == Color::White());
+    CHECK(panel.RunColor(0, "Curves") == OffColor && !panel.Has("Curves:"));
+    CHECK(panel.LineColor("Single animation: ") == Color::White());
     panel.Press(world, actor, CurvesKey);
     panel.Collect(world, actor);
     CHECK(panel.RunColor(0, "Curves") == Color::Green());
+    CHECK(panel.LineColor("Curves:") == Color::White());
+    CHECK(panel.LineColor("  m0: ") == Color::Yellow());
 }
 
 // 컴포넌트가 둘이면 이름을 앞에 쓴다. 따르는 것은 따르는 대상만 쓴다.
@@ -203,6 +201,11 @@ TEST(AnimationDebugger_SeveralMeshes) {
     const usize follower = panel.FindLine("Follows: ");
     REQUIRE(follower + 1 == panel.LineCount());
     CHECK(isNamed(second.Value(), follower - 1));
+
+    // 파괴를 기다리는 것은 세지 않는다.
+    REQUIRE(world.DestroyComponent(second.Value()));
+    panel.Collect(world, actor);
+    CHECK(panel.FindLine("Animation graph: ") == 1 && !panel.Has("Skeletal mesh: "));
 }
 
 TEST(AnimationDebugger_TargetWithoutAMesh) {
@@ -212,6 +215,10 @@ TEST(AnimationDebugger_TargetWithoutAMesh) {
     const auto actor = world.SpawnActor<mesh_fixture::EmptyActor>();
     REQUIRE(actor);
     AnimationPanel panel;
+    panel.Collect(world, actor.Value());
+    CHECK(panel.LineCount() == 1 && panel.Says(0, "Skeletal mesh: none"));
+    // 사라진 대상도 같다.
+    REQUIRE(world.DestroyActor(actor.Value()) && world.Settle());
     panel.Collect(world, actor.Value());
     CHECK(panel.LineCount() == 1 && panel.Says(0, "Skeletal mesh: none"));
 }
@@ -237,7 +244,18 @@ TEST(AnimationDebugger_AllocationFailures) {
         finished = failing.Attempts() < attempt;
         failing.DisableFailure();
         CHECK(report.IsIncomplete() == !finished);
-        CHECK(report.Texts().Lines().Size() <= whole.LineCount());
+        // 남은 줄은 전체의 앞부분이다. 끊긴 마지막 줄만 짧을 수 있다.
+        const usize count = report.Texts().Lines().Size();
+        REQUIRE(count <= whole.LineCount());
+        for (usize line = 0; line < count; ++line) {
+            StringBuilder<> found(rig.fixture.allocator);
+            StringBuilder<> expected(rig.fixture.allocator);
+            gameplay_debugger_test::ReadLine(report.Texts(), line, found);
+            gameplay_debugger_test::ReadLine(whole.report.Texts(), line, expected);
+            CHECK(!found.IsEmpty() && expected.View().StartsWith(found.View()));
+            CHECK(line + 1 == count || found.View() == expected.View());
+        }
+
         CHECK(!finished || report.Texts().Lines().Size() == whole.LineCount());
         failures += finished ? 0 : 1;
     }

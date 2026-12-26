@@ -614,8 +614,11 @@ TEST(SkeletalMeshAnimationText_LineKinds) {
         CHECK(LineSummary(rig, OnlyPlaybacks).summary.View() == StringView("TTIZ"));
         CHECK(LineSummary(rig, OnlyNodes).summary.View() == StringView("TTIIIIZ"));
         CHECK(LineSummary(rig, OnlyStates).summary.View() == StringView("TTIIIIII"));
-        REQUIRE(rig.SetGraph(AssetId{}));
-        CHECK(LineSummary(rig, Parts{}).summary.View() == StringView("T"));
+        // 막 시작해 가중이 0인 컴포지션과 로드를 기다리는 컴포지션이다.
+        REQUIRE(rig.Apply(Attack, rig.Make()) && !rig.Play(Attack).IsNull());
+        CHECK(LineSummary(rig, OnlyCompositions).summary.View() == StringView("TTZ"));
+        REQUIRE(rig.SetGraph(AssetId{}) && rig.Tick(Quarter));
+        CHECK(LineSummary(rig, NoParts).summary.View() == StringView("T"));
     }
 }
 
@@ -633,9 +636,21 @@ TEST(SkeletalMeshAnimationText_BoundedBuilder) {
     for (usize bytes = 1; bytes < whole.View().ByteCount(); ++bytes) {
         FixedStringBuilder out(Span<char>(buffer, bytes));
         out.Append("> ");
-        CHECK(rig.With(
-            [&](SkeletalMeshComponent& c) noexcept { return c.DescribeAnimation(out).IsOk(); }));
+        const usize start = out.ByteCount();
+        Array<Line> lines(rig.fixture.allocator);
+        CHECK(rig.With([&](SkeletalMeshComponent& c) noexcept {
+            return c.DescribeAnimation(out, {}, &lines).IsOk();
+        }));
         CHECK(out.Truncated());
+        // 줄은 담긴 글만 덮고, 한 글자도 담지 못한 줄은 없다.
+        usize next = start;
+        for (const Line& line : lines) {
+            CHECK(line.begin == next && line.size > 0);
+            next = line.begin + line.size + 1;
+        }
+
+        CHECK(lines.IsEmpty() ? start == out.ByteCount()
+                              : next == out.ByteCount() || next == out.ByteCount() + 1);
         CHECK(whole.View().StartsWith(out.View(), StringComparison::CaseSensitive));
     }
 }
