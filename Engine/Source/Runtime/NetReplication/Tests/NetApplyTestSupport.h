@@ -77,7 +77,8 @@ public:
     using Hook = Delegate<void(const ApplyEvent&)>;
 
     explicit ApplyRig(ReplicationTypes& types, Allocator* objects = nullptr,
-                      const NetServerReplicationDesc& desc = {}) noexcept;
+                      const NetServerReplicationDesc& desc = {},
+                      const NetClientReplicationDesc& clientDesc = {}) noexcept;
     ~ApplyRig();
 
     // 만들고 등록한다. 번호는 1부터다.

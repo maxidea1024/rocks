@@ -4,6 +4,7 @@
 #include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetStateCapture.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
 
 namespace rocks::net {
@@ -59,17 +60,37 @@ bool NetStateCapture::IsSlotUsed(uint32 slot) const noexcept {
     return slot < refs_.Size() && refs_[slot].IsValid();
 }
 
-Result<SharedPtr<const NetTypeSchema>> NetStateCapture::SchemaOf(ObjectHandle object) noexcept {
+Result<SharedPtr<const NetTypeSchema>> NetStateCapture::SchemaOf(ObjectHandle object,
+                                                                 TypeId as) noexcept {
+    using Found = Result<SharedPtr<const NetTypeSchema>>;
     auto type = registry_->AcquireType(access_, object);
     if (!type) {
-        return Result<SharedPtr<const NetTypeSchema>>::Failure(type.Error());
+        return Found::Failure(type.Error());
     }
 
-    return schemas_->Find(type.Value());
+    if (as == TypeId{} || as == type.Value().Id()) {
+        return schemas_->Find(type.Value());
+    }
+
+    if (!type.Value().IsA(as)) {
+        return Found::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto base = registry_->Types().Acquire(as);
+    if (!base) {
+        return Found::Failure(base.Error());
+    }
+
+    // 더한 필드가 조용히 빠지지 않게 한다. 같으면 필드의 번호도 같다.
+    if (base.Value().NetFieldCount() != type.Value().NetFieldCount()) {
+        return Found::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return schemas_->Find(base.Value());
 }
 
 Result<NetStateRef> NetStateCapture::Add(ObjectHandle object, NetStateOrigin origin,
-                                         const NetValueContext& context) noexcept {
+                                         const NetValueContext& context, TypeId as) noexcept {
     if (!IsAttached()) {
         return Result<NetStateRef>::Failure(ErrorCode::InvalidArgument);
     }
@@ -78,7 +99,7 @@ Result<NetStateRef> NetStateCapture::Add(ObjectHandle object, NetStateOrigin ori
         return Result<NetStateRef>::Failure(ErrorCode::AlreadyExists);
     }
 
-    auto schema = SchemaOf(object);
+    auto schema = SchemaOf(object, as);
     if (!schema) {
         return Result<NetStateRef>::Failure(schema.Error());
     }
@@ -382,7 +403,7 @@ bool NetStateCapture::CaptureNow(ObjectHandle object, uint32 revision,
 }
 
 NetStateRef NetStateCapture::Finish(ObjectHandle object, uint32 revision,
-                                    const NetValueContext& context) noexcept {
+                                    const NetValueContext& context, NetFieldMask* unread) noexcept {
     const NetStateRef ref = Find(object);
     if (!ref.IsValid()) {
         return ref;
@@ -391,6 +412,10 @@ NetStateRef NetStateCapture::Finish(ObjectHandle object, uint32 revision,
     if (!Reread(ref, revision, context)) {
         Log::Error(LogNetRepl, "Some last values of a {Type} could not be read",
                    store_->Type(ref)->Schema().Name());
+    }
+
+    if (unread != nullptr) {
+        *unread = store_->DirtyFields(ref);
     }
 
     if (IsAttached()) {
@@ -445,12 +470,12 @@ Result<uint32> NetStateCapture::VerifyDirty(uint32 portion,
     return Result<uint32>::Success(missed);
 }
 
-uint32 NetStateCapture::VerifyObject(NetStateRef ref, const Object& object,
-                                     const NetValueContext& context) noexcept {
+NetFieldMask NetStateCapture::FindUnmarked(NetStateRef ref, const Object& object,
+                                           const NetValueContext& context) const noexcept {
     const NetTypeSchema& type = *store_->Type(ref);
     const NetSchema& schema = type.Schema();
     const NetFieldMask& dirty = store_->DirtyFields(ref);
-    uint32 missed = 0;
+    NetFieldMask unmarked;
     for (usize field = 0; field < schema.Fields().Size(); ++field) {
         if (dirty.Test(field)) {
             continue;
@@ -459,7 +484,21 @@ uint32 NetStateCapture::VerifyObject(NetStateRef ref, const Object& object,
         // 지금 값을 양자화할 수 없으면 비교할 것이 없다. 거절은 양자화 패스가 이미 셌다.
         const auto same =
             schema.Matches(field, type.Value(object, field), store_->State(ref), context);
-        if (!same || same.Value()) {
+        if (same && !same.Value()) {
+            unmarked.Set(field);
+        }
+    }
+
+    return unmarked;
+}
+
+uint32 NetStateCapture::VerifyObject(NetStateRef ref, const Object& object,
+                                     const NetValueContext& context) noexcept {
+    const NetSchema& schema = store_->Type(ref)->Schema();
+    const NetFieldMask unmarked = FindUnmarked(ref, object, context);
+    uint32 missed = 0;
+    for (usize field = 0; field < schema.Fields().Size(); ++field) {
+        if (!unmarked.Test(field)) {
             continue;
         }
 
@@ -474,6 +513,27 @@ uint32 NetStateCapture::VerifyObject(NetStateRef ref, const Object& object,
     }
 
     return missed;
+}
+
+NetFieldMask NetStateCapture::UnmarkedFields(NetStateRef ref,
+                                             const NetValueContext& context) const noexcept {
+    if (store_->Creation(ref) == NetRevisionPending) {
+        return NetFieldMask{};
+    }
+
+    auto borrowed = registry_->Resolve<Object>(access_, store_->Object(ref));
+    auto object = borrowed ? borrowed.Value().Get() : Result<Object*>::Failure(borrowed.Error());
+    return object ? FindUnmarked(ref, *object.Value(), context) : NetFieldMask{};
+}
+
+NetFieldMask NetStateCapture::FieldsWithoutTarget(NetStateRef ref) const noexcept {
+    NetFieldMask fields;
+    uses_.VisitTargets(ref, [&fields](uint32 field, const NetReferenceTarget& target) noexcept {
+        if (target.missing) {
+            fields.Set(field);
+        }
+    });
+    return fields;
 }
 
 void NetStateCapture::OnNetFieldDirty(ObjectHandle object, uint32 field) noexcept {
@@ -495,7 +555,7 @@ void NetStateCapture::OnNetTypeReplaced(ObjectHandle object) noexcept {
         return;
     }
 
-    auto schema = SchemaOf(object);
+    auto schema = SchemaOf(object, store_->Type(old)->Type().Id());
     auto added =
         schema ? store_->Add(schema.Value(), object) : Result<NetStateRef>::Failure(schema.Error());
     if (!added) {

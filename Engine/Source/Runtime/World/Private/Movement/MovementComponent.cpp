@@ -231,9 +231,12 @@ void MovementComponent::UpdateComponentVelocity() noexcept {
     }
 
     const Vec3d velocity = velocity_;
-    (void)GetWorld().With<SceneComponent>(
-        updatedComponent_,
-        [velocity](SceneComponent& scene) noexcept { scene.SetComponentVelocity(velocity); });
+    (void)GetWorld().With<SceneComponent>(updatedComponent_,
+                                          [velocity](SceneComponent& scene) noexcept {
+                                              if (!scene.IsMovedByServer()) {
+                                                  scene.SetComponentVelocity(velocity);
+                                              }
+                                          });
 }
 
 void MovementComponent::StopMovementImmediately() noexcept {
@@ -314,7 +317,8 @@ Vec3d MovementComponent::ConstrainNormalToPlane(const Vec3d& normal) const noexc
 }
 
 Result<void> MovementComponent::SnapUpdatedComponentToPlane() noexcept {
-    if (!constrainToPlane_ || updatedComponent_.IsNull() || !HasWorld()) {
+    if (!constrainToPlane_ || updatedComponent_.IsNull() || !HasWorld() ||
+        IsUpdatedMovedByServer()) {
         return Result<void>::Success();
     }
 
@@ -363,7 +367,8 @@ MovementComponent::UpdatedInWorld(bool checkPosition) noexcept {
         return UpdatedWorldPresence::Gone;
     }
 
-    if (!checkPosition) {
+    // 서버가 살려 둔 Actor는 서버가 없앤다(Actor::CheckStillInWorld와 같다).
+    if (!checkPosition || world.IsActorHeldByServer(owner)) {
         return UpdatedWorldPresence::Inside;
     }
 
@@ -554,6 +559,16 @@ Result<bool> MovementComponent::MoveUpdatedComponentWith(const Vec3d& delta, con
                                                          const MoveOptions& options) noexcept {
     if (updatedComponent_.IsNull() || !HasWorld() || !component_checks::FiniteVector(delta)) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (IsUpdatedMovedByServer()) {
+        if (outHit != nullptr) {
+            *outHit = HitResult{};
+            outHit->traceStart = UpdatedLocation();
+            outHit->traceEnd = outHit->traceStart;
+        }
+
+        return Result<bool>::Success(false);
     }
 
     // UE MoveUpdatedComponentImpl: 평면 제약한 delta로 대상의 MoveComponent를 부른다.
@@ -748,6 +763,16 @@ Result<bool> MovementComponent::SafeMoveUpdatedComponent(const Vec3d& delta, con
     return MoveUpdatedComponent(delta, rotation, sweep, &outHit, teleport);
 }
 
+bool MovementComponent::IsUpdatedMovedByServer() const noexcept {
+    if (updatedComponent_.IsNull() || !HasWorld()) {
+        return false;
+    }
+
+    auto held = GetWorld().With<SceneComponent>(
+        updatedComponent_, [](SceneComponent& scene) noexcept { return scene.IsMovedByServer(); });
+    return held && held.Value();
+}
+
 bool MovementComponent::ShouldSkipUpdate() const noexcept {
     if (updatedComponent_.IsNull() || !HasWorld()) {
         return true;
@@ -755,7 +780,7 @@ bool MovementComponent::ShouldSkipUpdate() const noexcept {
 
     auto movable =
         GetWorld().With<SceneComponent>(updatedComponent_, [](SceneComponent& scene) noexcept {
-            return scene.Mobility() == ComponentMobility::Movable;
+            return scene.Mobility() == ComponentMobility::Movable && !scene.IsMovedByServer();
         });
     return !movable || !movable.Value();
 }
