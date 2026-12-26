@@ -23,6 +23,8 @@ void World::EndScriptEntry() noexcept {
     if (--scriptEntryDepth_ == 0 && changeWindowDepth_ == 0) {
         ApplyDeferredChangesAtBoundary();
     }
+
+    RunAfterScriptCalls();
 }
 
 Result<void> World::DeferChange(ObjectHandle object, DeferredChangeKind kind, bool actor) noexcept {

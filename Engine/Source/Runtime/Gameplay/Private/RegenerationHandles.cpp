@@ -66,7 +66,21 @@ uint32 Pawn::RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) 
 }
 
 uint32 GameState::RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept {
-    const uint32 changed = RemapGameplayHandles(playerStates_, remap, user);
+    uint32 changed = RemapGameplayHandles(playerStates_, remap, user);
+    // 이 객체가 재생성된 것이면 옛 객체가 남긴 값을 가져온다. 시작한 게임은 새 객체에서도 시작한
+    // 것이다.
+    if (auto* gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>()) {
+        detail::GameStateRecord& record = gameplay->regeneratedGameState_;
+        ObjectHandle moved = record.object;
+        if (RemapRegenerationHandle(moved, remap, user) != 0 && moved == Handle()) {
+            directorType_ = record.directorType;
+            hasBegunPlay_ = record.hasBegunPlay;
+            matchStarted_ = record.matchStarted;
+            record = {};
+            ++changed;
+        }
+    }
+
     return changed + Actor::RemapRegenerationHandles(remap, user);
 }
 
@@ -107,7 +121,8 @@ uint32 PlayerController::RemapRegenerationHandles(ActorRegenerationRemap remap,
     const uint32 changed = RemapRegenerationHandle(player_, remap, user) +
                            RemapRegenerationHandle(cameraDirector_, remap, user) +
                            RemapGameplayHandles(inputStack_, remap, user) +
-                           RemapGameplayHandles(actorComponents_, remap, user);
+                           RemapGameplayHandles(actorComponents_, remap, user) +
+                           RemapGameplayHandles(controllerComponents_, remap, user);
     return changed + Controller::RemapRegenerationHandles(remap, user);
 }
 

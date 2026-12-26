@@ -28,6 +28,8 @@
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::World)
+
 namespace rocks {
 
 namespace {
@@ -790,7 +792,7 @@ ObjectHandle World::FindComponent(ObjectHandle actor, TypeId type) noexcept {
         }
 
         const auto lease = objects_.AcquireType(Access(), slot.component);
-        if (lease && lease.Value().IsA(type)) {
+        if (lease && (lease.Value().IsA(type) || lease.Value().Implements(type))) {
             return slot.component;
         }
     }
@@ -837,6 +839,21 @@ bool World::IsPendingDestroy(ObjectHandle object) const noexcept {
     }
 
     return IsPendingDestroyRecord(object);
+}
+
+bool World::IsDestroyRequested(ObjectHandle object) const noexcept {
+    if (IsPendingDestroy(object)) {
+        return true;
+    }
+
+    constexpr uint8 destroyBit = ChangeQueuedBit(DeferredChangeKind::Destroy);
+    if (const ActorRecord* record = FindActorRecord(object)) {
+        return (record->changeQueued & destroyBit) != 0;
+    }
+
+    const ComponentRecord* entry = componentRecords_.Find(object.slot);
+    return entry != nullptr && entry->component == object &&
+           (entry->changeQueued & destroyBit) != 0;
 }
 
 bool World::IsPendingDestroyRecord(ObjectHandle object) const noexcept {

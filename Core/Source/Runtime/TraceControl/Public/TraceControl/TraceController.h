@@ -39,6 +39,8 @@ struct TraceChannelChange {
     // 등록되지 않은 채널 이름 수다. 묶음에서 온 이름(아직 등록되지 않은 모듈의 채널)은 세지만
     // 경고하지 않고, 직접 적은 이름은 경고 로그를 한 번 남긴다.
     uint32 unknown = 0;
+    // 아직 등록되지 않아 등록될 때 바꾸기로 한 채널 이름 수다. 명령줄에서 온 것만 기다린다.
+    uint32 awaited = 0;
     // 읽기 전용이라 바꾸지 못한 채널 수다.
     uint32 readOnly = 0;
 };
@@ -53,8 +55,8 @@ struct TraceChannelChange {
 //   session.Start(MakeTraceSessionSettings(ReadTraceCaptureSettings(config).Value(), allocator));
 //   TraceController trace(allocator, session, config);
 //   trace.RegisterConsoleCommands();
-//   ... 모듈이 채널 등록 ...
 //   trace.ApplyCommandLine(arguments);              // --trace=default,-log 등
+//   ... 모듈이 채널 등록(명령줄에 적힌 채널은 이때 켜진다) ...
 //
 // 이름 목록: 쉼표로 나눈 채널 이름 또는 묶음 이름이다. 앞에 `-`를 붙이면 그 이름(묶음이면 묶음의
 // 채널 전부)을 끈다(`--trace=default,-log`). 앞뒤 공백은 무시한다.
@@ -86,7 +88,9 @@ public:
     Result<TraceChannelChange> SetChannels(StringView list, bool enabled) noexcept;
 
     // 명령줄 인자 가운데 `--trace=<목록>`을 모두 적용한다(나온 순서대로). 다른 인자는 무시한다.
-    // 실패: SetChannels와 같다.
+    // 호스트는 엔진 모듈이 채널을 올리기 전에 부르므로, 아직 없는 채널은 세션이 기억했다가 등록될
+    // 때 바꾼다(결과의 awaited). 직접 적은 이름이면 그렇게 했다고 로그에 남긴다. 잘못 쓴 이름은
+    // 끝까지 등록되지 않으므로 이 로그로 찾는다. 실패: SetChannels와 같다.
     Result<TraceChannelChange> ApplyCommandLine(Span<const StringView> arguments) noexcept;
 
     // 파일 출력을 붙인다. 이 객체가 붙인 파일 출력이 있으면 먼저 뗀다. 실패: 빈 경로
@@ -101,9 +105,19 @@ public:
     Result<TraceSnapshotInfo> WriteSnapshot(StringView path) noexcept;
 
 private:
+    // 등록되지 않은 채널을 다루는 방법이다.
+    enum class Missing : uint8 {
+        // unknown으로 센다.
+        Count,
+        // 등록되기를 기다린다.
+        Await,
+    };
+
+    Result<TraceChannelChange> ApplyList(StringView list, bool enabled, Missing missing) noexcept;
     // 이름 하나(채널 또는 묶음)를 적용한다.
-    Result<void> ApplyName(StringView name, bool enabled, TraceChannelChange& change) noexcept;
-    Result<void> SetChannel(StringView name, bool enabled, bool fromPreset,
+    Result<void> ApplyName(StringView name, bool enabled, Missing missing,
+                           TraceChannelChange& change) noexcept;
+    Result<void> SetChannel(StringView name, bool enabled, bool fromPreset, Missing missing,
                             TraceChannelChange& change) noexcept;
 
     Allocator& allocator_;

@@ -42,9 +42,6 @@ private:
     ObjectHandle asset_{};
 };
 
-// 사본 경로를 볼 마운트다(Content 아래 사본은 색인·열기에 섞인다).
-constexpr AssetMount CopyCheckedMounts[] = {AssetMount::Game, AssetMount::Engine};
-
 } // namespace
 
 Result<void> EditorPackageSet::WriteCopy(AssetId id, StringView absolutePath,
@@ -83,8 +80,9 @@ Result<void> EditorPackageSet::WriteCopyAs(AssetId id, AssetId alias, StringView
     }
 
     bool underContent = false;
-    for (AssetMount mount : CopyCheckedMounts) {
-        const StringView content = config_.layout->ContentDirectory(mount);
+    // Content 아래 사본은 색인·열기에 섞인다.
+    for (usize index = 0; index < config_.layout->MountCount(); ++index) {
+        const StringView content = config_.layout->ContentDirectory(AssetMountAt(index));
         underContent =
             underContent ||
             (!content.IsEmpty() && asset_database_detail::IsSameOrUnder(absolutePath, content));
@@ -308,7 +306,7 @@ Result<ObjectHandle> EditorPackageSet::OpenFromCopy(AssetId id, StringView copyP
                         made.Error());
         }
 
-        copy.mount = path.GetMount();
+        copy.mount = config_.layout->MountOf(path);
         copy.logicalPath = path.Text();
         copy.unsaved = true;
     }

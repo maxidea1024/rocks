@@ -309,6 +309,13 @@ uint32 PlumeScriptTranslator::ReadStaticParameter(uint32 node, Name name, PlumeT
 
 uint32 PlumeScriptTranslator::ReadExternal(StringView text, PlumeTypeId type, Guid node,
                                            Name pin) noexcept {
+    // 같은 외부 이름을 포트로 읽었으면 숫자 읽기는 TypeMismatch다(9.8.3절 같은 근원 — 포트 읽기는
+    // uniform 테이블을 지나지 않는다).
+    if (PortParameterNamed(text)) {
+        Report(PlumeCompileMessageCode::TypeMismatch, node, pin, text);
+        return ErrorValue();
+    }
+
     // 표 타입 검사는 별칭 전 이름으로 한다(Engine.<이름>.X → Engine.Emitter.X — PU4e1).
     const PlumeEngineConstant* constant = FindPlumeEngineConstant(text);
     StringBuilder<> tableName(allocator_);
@@ -1103,6 +1110,13 @@ uint32 PlumeScriptTranslator::WriteParameter(uint32 at, uint32 head, Name name, 
         return head;
     }
 
+    // 입자 스크립트의 Particles. 포트 쓰기는 막는다(포트는 데이터셋 열이 될 수 없고 그 이름을 읽는
+    // 길도 없다 — PUD256).
+    if (!instance_ && values_[value].IsPort() && IsDataSetName(text)) {
+        ReportType(PlumeCompileMessageCode::UnsupportedType, node, pin, values_[value].type);
+        return head;
+    }
+
     Name source;
     const bool modified =
         MapIsAttribute(text) && ModifierOf(text, source, node, pin) != FrontModifier::None;
@@ -1191,7 +1205,7 @@ bool PlumeScriptTranslator::CommitStatics(uint32 head, Guid node) noexcept {
 }
 
 bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
-    if (!CommitStatics(head, node)) {
+    if (!CommitStatics(head, node) || !NotePortWrites(head)) {
         outOfMemory_ = true;
         return true;
     }
@@ -1200,7 +1214,9 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
     for (uint32 entry = head; entry != FrontNone; entry = entries_[entry].parent) {
         NameLease lease;
         const FrontMapEntry& write = entries_[entry];
-        if (!IsDataSetName(NameText(write.name, lease)) || values_[write.value].IsError()) {
+        // 포트 쓰기는 사슬에만 남는다(layout 열·사슬 쓰기 기록이 아니다 — 9.8.4절 쓰기).
+        if (!IsDataSetName(NameText(write.name, lease)) || values_[write.value].IsError() ||
+            values_[write.value].IsPort()) {
             continue;
         }
 

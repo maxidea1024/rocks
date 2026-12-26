@@ -133,6 +133,9 @@ TEST(CompositionPlayer_GroupRules) {
     CHECK(fixture.NoticesAre({{first.id, Kind::BlendingOut, {}, true}}));
     CHECK(fixture.IsIn(first, BlendPhase::Stopped) && fixture.IsIn(other, BlendPhase::In));
     CHECK(fixture.player.Active(fixture.N("Body")) == second);
+    // None이면 그룹을 가리지 않고 가장 나중 것이다.
+    CHECK(fixture.player.Active(Name()) == second);
+    CHECK(fixture.player.Active(fixture.N("Face")) == other);
     REQUIRE(fixture.Frame(0.25));
     CHECK(fixture.HasWeight(first, 0.5f) && fixture.HasWeight(second, 0.5f));
 

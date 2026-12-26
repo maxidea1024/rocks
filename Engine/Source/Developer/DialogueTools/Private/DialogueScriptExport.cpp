@@ -506,7 +506,8 @@ private:
                 continue;
             }
 
-            auto variant = LocalizedClipPath(allocator_, clip.Value(), culture_.tag);
+            auto variant =
+                LocalizedClipPath(session_.layout, allocator_, clip.Value(), culture_.tag);
             if (!variant) {
                 if (variant.Error() == ErrorCode::OutOfMemory) {
                     return Result<bool>::Failure(variant.Error());

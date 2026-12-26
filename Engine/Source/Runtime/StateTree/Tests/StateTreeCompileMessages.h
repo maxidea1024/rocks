@@ -36,6 +36,8 @@ inline constexpr const char* TransitionTwiceTemplate =
     "State Tree ({Asset}) transition ({Transition}) is used twice";
 inline constexpr const char* CantCreateTemplate =
     "State Tree ({Asset}) node ({Node}) can't be created: {Error}";
+inline constexpr const char* OtherSchemaTemplate =
+    "State Tree ({Asset}) node ({Node}) type {Type} can't be used with schema {Schema}";
 inline constexpr const char* OtherKindTemplate =
     "State Tree ({Asset}) node ({Node}) created a runtime node of another kind";
 inline constexpr const char* CantCopyTemplate =
@@ -185,17 +187,11 @@ inline constexpr const char* BoundDirectlyTemplate =
 inline constexpr const char* SourceNotUpdatedTemplate =
     "State Tree ({Asset}) {Owner}: property {Target} cannot be bound to {Source} because the "
     "binding source is not updated before the {Kind}";
-inline constexpr const char* ObjectMembersTemplate =
-    "State Tree ({Asset}) {Owner}: binding into object members is not supported yet "
-    "({Source})";
 inline constexpr const char* OutputOnEvaluationTemplate =
     "State Tree ({Asset}) {Owner}: output binding on {Kind} is not supported";
 inline constexpr const char* OutputToObjectTemplate =
     "State Tree ({Asset}) {Owner}: output property {Target} cannot be bound to object "
     "{Source}";
-inline constexpr const char* ObjectToSoftTemplate =
-    "State Tree ({Asset}) {Owner}: binding object {Source} to the soft reference {Target} is "
-    "not supported yet";
 inline constexpr const char* IncompatibleTemplate =
     "State Tree ({Asset}) {Owner}: cannot copy properties between {Source} and {Target}, "
     "properties are incompatible";
@@ -260,8 +256,6 @@ inline constexpr const char* ReferenceNotBoundTemplate =
 inline constexpr const char* ReferenceInParametersTemplate =
     "State Tree ({Asset}) {Owner}: property reference in parameters or an event is not supported "
     "yet";
-inline constexpr const char* ParameterReferencePlaceTemplate =
-    "State Tree ({Asset}) {Owner}: parameter reference {Path} can only be used in parameters";
 inline constexpr const char* OutputToReferenceTemplate =
     "State Tree ({Asset}) {Owner}: output binding can not write to property reference {Source}";
 inline constexpr const char* DelegateSourceTemplate =
@@ -298,8 +292,7 @@ inline constexpr const char* SubtreeParametersBoundTemplate =
 
 // 다른 에셋을 부르는 상태의 진단이다(Docs/Design/StateTree 10.10절, SR4d1b).
 inline constexpr const char* GlobalReferenceCopyTemplate =
-    "State Tree ({Asset}) {Owner}: global parameter {Source} holds a property reference and can't "
-    "be copied";
+    "State Tree ({Asset}) {Owner}: {Kind} {Source} holds a property reference and can't be copied";
 inline constexpr const char* NoLinkedAssetBoundTemplate =
     "State Tree ({Asset}) state ({State}) has no linked asset and can't be overridden because its "
     "parameters have bindings, it can never be entered";

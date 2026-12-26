@@ -46,6 +46,8 @@ constexpr uint8 SystemCookOtherByte = 0x22;
 constexpr uint8 SystemCookKeySeed = 0x5A;
 // 쿠킹 전 에디터 compiled byte다(되돌림 확인 — 빈 ref가 아닌 실제 값).
 constexpr uint8 SystemCookEditorBytes[] = {0x31, 0x32, 0x33};
+// 직접 해석기가 돌려주는 판이다(해석기 판 계약 — 빈 판이 아니어야 한다, 09.8.6절).
+constexpr Guid SystemCookDirectVersion{0x504c554d45435644ull, 1};
 
 // 쓰기를 늘 거절하는 출력이다(쓰기 실패 뒤 되돌림).
 class SystemCookFailingSink final : public PackageSink {
@@ -76,8 +78,8 @@ public:
             return Result<PlumeResolvedScript>::Failure(ErrorCode::NotFound);
         }
 
-        return Result<PlumeResolvedScript>::Success(
-            PlumeResolvedScript{graph_, Span<const PlumeCompileVariable>()});
+        return Result<PlumeResolvedScript>::Success(PlumeResolvedScript{
+            graph_, Span<const PlumeCompileVariable>(), SystemCookDirectVersion});
     }
 
 private:

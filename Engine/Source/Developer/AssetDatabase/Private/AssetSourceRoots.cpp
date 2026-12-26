@@ -280,6 +280,48 @@ Result<void> AssetSourceRoots::Load(platform::FileSystem& files,
         }
     }
 
+    // 프로젝트 플러그인의 내장 루트(4.8절 7 — 엔진 플러그인의 원본은 `Engine` 루트다).
+    for (usize mountIndex = AssetMountIndex(AssetMount::FirstPlugin);
+         mountIndex < layout_->MountCount(); ++mountIndex) {
+        const AssetMount mount = AssetMountAt(mountIndex);
+        if (layout_->IsEngineOwned(mount)) {
+            continue;
+        }
+
+        AssetSourceRoot plugin(allocator);
+        plugin.plugin = true;
+        const StringView mountName = layout_->MountName(mount);
+        const StringView pluginName = mountName.SliceBytes(1, mountName.ByteCount() - 1);
+        if (!IsRootName(pluginName)) {
+            return FailSource<void>(failure, ErrorCode::InvalidArgument);
+        }
+
+        Result<void> step = plugin.name.TryAssign(pluginName);
+        if (step) {
+            step = plugin.path.TryAssign(layout_->PluginDirectory(mount));
+        }
+
+        if (step) {
+            step = FillKey(allocator, plugin);
+        }
+
+        if (!step) {
+            return FailSource<void>(failure, step.Error());
+        }
+
+        // 같은 이름과 플러그인 폴더 안을 가리키는 표 항목은 쓸 수 없다(진단은 그 항목 번호다).
+        for (usize index = 0; index < fileRoots; ++index) {
+            if (EqualsIgnoringAsciiCase(pluginName, roots[index].name.View()) ||
+                IsAtOrUnder(plugin.key.View(), roots[index].key.View())) {
+                return FailSource<void>(failure, ErrorCode::InvalidArgument, index + 1);
+            }
+        }
+
+        if (auto pushed = roots.TryPushBack(rocks::Move(plugin)); !pushed) {
+            return FailSource<void>(failure, pushed.Error());
+        }
+    }
+
     // 이름은 byte 그대로 기록·비교하므로 대소문자만 다른 두 이름(기본 Project 포함)은 모호하다.
     for (usize index = 0; index < roots.Size(); ++index) {
         for (usize other = 0; other < index; ++other) {
@@ -327,7 +369,9 @@ Result<void> AssetSourceRoots::Locate(StringView osPath, AssetSourceLocation& ou
             break;
         }
 
-        if (best == nullptr || root.components > best->components) {
+        // 플러그인 루트가 먼저고, 그다음은 더 긴 루트다.
+        if (best == nullptr || (root.plugin && !best->plugin) ||
+            (root.plugin == best->plugin && root.components > best->components)) {
             best = &root;
         }
     }

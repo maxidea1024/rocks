@@ -720,10 +720,6 @@
       "source": "Name",
       "context": "rocks::NavAgentConfig::name DisplayName"
     },
-    "f402591c-0e83-51fc-c05f-feab0b5c54ff": {
-      "source": "Link",
-      "context": "Category Link"
-    },
     "f58fddff-6972-95ad-0be4-efaad3f13319": {
       "source": "Generate Only Around Invokers",
       "context": "rocks::NavigationSettings::generateOnlyAroundInvokers DisplayName"

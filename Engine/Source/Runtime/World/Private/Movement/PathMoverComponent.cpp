@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Component.generated.h>
 #include <World/Movement/MovementComponent.generated.h>
@@ -52,8 +53,7 @@ Result<void> PathMoverComponent::SetDuration(float seconds) noexcept {
         return InvalidPathValue();
     }
 
-    duration_ = seconds;
-    return Result<void>::Success();
+    return AssignDuration(seconds);
 }
 
 Result<void> PathMoverComponent::SetBehaviour(PathMoverBehaviour behaviour) noexcept {
@@ -61,8 +61,7 @@ Result<void> PathMoverComponent::SetBehaviour(PathMoverBehaviour behaviour) noex
         return InvalidPathValue();
     }
 
-    behaviour_ = behaviour;
-    return Result<void>::Success();
+    return AssignBehaviour(behaviour);
 }
 
 Result<void> PathMoverComponent::SetTeleportType(TeleportMode mode) noexcept {
@@ -70,8 +69,7 @@ Result<void> PathMoverComponent::SetTeleportType(TeleportMode mode) noexcept {
         return InvalidPathValue();
     }
 
-    teleportType_ = mode;
-    return Result<void>::Success();
+    return AssignTeleportType(mode);
 }
 
 Result<void> PathMoverComponent::SetSpeedMultiplier(float multiplier) noexcept {
@@ -89,8 +87,7 @@ Result<void> PathMoverComponent::SetMaxSimulationTimeStep(double seconds) noexce
         return InvalidPathValue();
     }
 
-    maxSimulationTimeStep_ = seconds;
-    return Result<void>::Success();
+    return AssignMaxSimulationTimeStep(seconds);
 }
 
 Result<void> PathMoverComponent::SetMaxSimulationIterations(int32 iterations) noexcept {
@@ -98,8 +95,7 @@ Result<void> PathMoverComponent::SetMaxSimulationIterations(int32 iterations) no
         return InvalidPathValue();
     }
 
-    maxSimulationIterations_ = iterations;
-    return Result<void>::Success();
+    return AssignMaxSimulationIterations(iterations);
 }
 
 void PathMoverComponent::RestartMovement(float initialDirection) noexcept {
@@ -412,6 +408,15 @@ void PathMoverComponent::OnTick(const TickContext& context) noexcept {
         return;
     }
 
+    if (controlPointsEdited_) {
+        controlPointsEdited_ = false;
+        if (pointsFinalized_) {
+            UpdateControlPoints();
+        } else {
+            FinaliseControlPoints();
+        }
+    }
+
     double remaining = context.deltaSeconds;
     if (speedMultiplier_ > 0.0f) {
         remaining *= static_cast<double>(speedMultiplier_);
@@ -500,5 +505,26 @@ void PathMoverComponent::OnTick(const TickContext& context) noexcept {
 
     UpdateComponentVelocity();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> PathMoverComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<PathMoverComponent>;
+    if (field == Type::NotifyId<&PathMoverComponent::duration_>()) {
+        return AssignDuration(math::Max(duration_, MinDuration));
+    }
+
+    if (field == Type::NotifyId<&PathMoverComponent::maxSimulationTimeStep_>()) {
+        return AssignMaxSimulationTimeStep(
+            math::Clamp(maxSimulationTimeStep_, MinSimulationTimeStep, MaxSimulationTimeStepLimit));
+    }
+
+    if (field == Type::NotifyId<&PathMoverComponent::maxSimulationIterations_>()) {
+        return AssignMaxSimulationIterations(
+            math::Clamp(maxSimulationIterations_, 1, MaxSimulationIterationsLimit));
+    }
+
+    return MovementComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

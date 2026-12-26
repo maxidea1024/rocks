@@ -91,7 +91,18 @@ internal static class DescriptorTests
         Check(water.Name == "Water" && water.Version == 3 && water.EnabledByDefault && water.Plugins.Count == 1,
             "plugin fields");
         Check(water.RootDirectory.EndsWith("Water", StringComparison.Ordinal), "plugin root directory");
+
+        // 게임 기능(Docs/Design/ModularGameplay 5.1절): 네 상태를 읽고, 없으면 게임 기능이 아니다.
+        Check(water.GameFeature is null, "a plugin without gameFeature is not a game feature");
+        foreach (GameFeatureState state in Enum.GetValues<GameFeatureState>())
+        {
+            Check(DescriptorReader.ReadPlugin(WriteFeature(directory, $$"""{ "initialState": "{{state}}" }""")).GameFeature == state, $"game feature state {state}");
+        }
     }
+
+    // gameFeature 값이 feature인 플러그인 기술자를 쓴다.
+    private static string WriteFeature(string directory, string feature) => Write(directory, "Plugins/Fishing/Fishing.rocksplugin",
+        "{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1\", \"friendlyName\": \"Fishing\", \"gameFeature\": " + feature + " }");
 
     private static void RejectsMalformedDescriptors(string directory)
     {
@@ -154,6 +165,33 @@ internal static class DescriptorTests
             "disabled plugin dependency");
         ExpectFailure(() => DescriptorReader.ReadPlugin(Write(directory, "Plugins/Zero/Zero.rocksplugin",
             """{ "fileVersion": 1, "version": 0, "versionName": "0", "friendlyName": "Zero" }""")), "plugin version 0");
+
+        // 게임 기능 오류(문장은 C++ PluginDescriptor_GameFeature와 같다).
+        foreach ((string feature, string expected) in new[]
+                 {
+                     ("true", "gameFeature must be a JSON object."),
+                     ("{}", "'initialState' is required and must be a non-empty string."),
+                     ("{ \"initialState\": \"active\" }", "'initialState' value 'active' is not one of: Installed, Registered, Loaded, Active."),
+                     ("{ \"initialState\": \"Active\", \"autoLoad\": true }", "unknown gameFeature field 'autoLoad'.")
+                 })
+        {
+            ExpectFailure(() => DescriptorReader.ReadPlugin(WriteFeature(directory, feature)), "game feature " + feature, expected);
+        }
+
+        // 콘텐츠 마운트와 원본 루트의 이름은 플러그인 이름이 될 수 없다(문장은 C++ PluginCatalog_ReservedNames와 같다).
+        foreach ((string name, string use, string folder) in new[]
+                 {
+                     ("Game", "the '/Game' content mount", "Upper"),
+                     ("Engine", "the '/Engine' content mount", "Engine"),
+                     ("gAME", "the '/Game' content mount", "Mixed"),
+                     ("project", "the 'Project' asset source root", "Project")
+                 })
+        {
+            string root = Path.Combine(directory, "Reserved" + folder);
+            Write(root, $"{name}/{name}.rocksplugin", $"{{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1\", \"friendlyName\": \"{name}\" }}");
+            ExpectFailure(() => PluginCatalog.Discover([root]), "reserved plugin name " + name,
+                $"plugin name '{name}' is reserved for {use}.");
+        }
     }
 
     private static void ResolvesEnabledPlugins(string directory)
@@ -364,6 +402,8 @@ internal static class DescriptorTests
         var targetDisables = DescriptorModuleSet.Resolve(DescriptorOwner.ForProject(project, "Game", [new("Water", false)]), available,
             NativePlatform.Windows, NativeConfiguration.Development, new TargetKind(TargetType.Game));
         Check(targetDisables.EnabledPlugins.Count == 0, "a target reference overrides the project reference");
+
+        CheckTargetOnlyPlugins(root);
 
         // 미리 빌드한 플러그인(게임 Editor 빌드의 SDK 엔진 플러그인 — Docs/Design/RocksStrata 30.4절 4): 기본 활성으로 켜지고, 그 모듈은 규칙
         // 없이 대조를 지나며 빌드 대상(IncludedPluginModules)이 아니라 IncludedPrebuiltModules로 나온다. 끈 엔진 플러그인 모듈을 쓰면 "켜지지
@@ -661,6 +701,43 @@ internal static class DescriptorTests
         Check(PluginCatalog.ResolveEnabled(TargetPluginReferences.Combine([new PluginReference("Steam", true) { Targets = [TargetType.Editor] }], []),
             PluginReferrer.OfTarget("Tool"), all, applyDefaults: false, new PluginContext(TargetType.Program, NativePlatform.Windows,
                 NativeConfiguration.Debug)).Count == 0, "a target rule reference condition");
+    }
+
+    // 실행 중에 보이지 않는 타깃 규칙만의 선택(Docs/Design/ModularGameplay 6.1절): 게임 기능, Content, Config가 있는 플러그인은 켜기도 끄기도
+    // 오류이고, 코드만 있는 플러그인과 Program 타깃은 된다. 의존으로 딸려 켜진 것도 본다.
+    private static void CheckTargetOnlyPlugins(string root)
+    {
+        string game = Path.Combine(root, "TargetOnly");
+        string plugins = Path.Combine(game, "Plugins");
+        ProjectDescriptor project = DescriptorReader.ReadProject(Write(game, "Shop.rocksproject", """
+            { "fileVersion": 1, "engineVersion": "0.1", "targetPlatforms": ["Windows"],
+              "plugins": [ { "name": "Settings", "enabled": true } ] }
+            """));
+        void Plugin(string name, string extra) => Write(plugins, $"{name}/{name}.rocksplugin",
+            "{ \"fileVersion\": 1, \"version\": 1, \"versionName\": \"1\", \"friendlyName\": \"" + name + "\"" + extra + " }");
+        Plugin("Settings", "");
+        Directory.CreateDirectory(Path.Combine(plugins, "Settings", "Config"));
+        Plugin("Art", "");
+        Directory.CreateDirectory(Path.Combine(plugins, "Art", "Content"));
+        Plugin("Fishing", ", \"gameFeature\": { \"initialState\": \"Registered\" }");
+        Plugin("Code", "");
+        Plugin("Bundle", ", \"plugins\": [ { \"name\": \"Art\", \"enabled\": true } ]");
+        IReadOnlyList<PluginDescriptor> available = PluginCatalog.Discover([plugins]);
+        DescriptorModuleSet Resolve(TargetType type, params PluginReference[] references) => DescriptorModuleSet.Resolve(
+            DescriptorOwner.ForProject(project, "Shop", references), available, NativePlatform.Windows, NativeConfiguration.Development,
+            new TargetKind(type));
+
+        ExpectFailure(() => Resolve(TargetType.Game, new PluginReference("Fishing", true)), "a game feature enabled only by the target",
+            "the target rules enable plugin 'Fishing', which is a game feature; enable it in \"plugins\" of Shop.rocksproject");
+        ExpectFailure(() => Resolve(TargetType.Server, new PluginReference("Art", true)), "a content plugin enabled only by the target",
+            "the target rules enable plugin 'Art', which has a Content folder");
+        ExpectFailure(() => Resolve(TargetType.Game, new PluginReference("Settings", false)), "a config plugin disabled only by the target",
+            "the target rules disable plugin 'Settings', which has a Config folder; disable it");
+        ExpectFailure(() => Resolve(TargetType.Game, new PluginReference("Bundle", true)), "a content plugin enabled through a target reference",
+            "enable plugin 'Art'");
+        Check(Resolve(TargetType.Game, new PluginReference("Code", true)).EnabledPlugins.Count == 2, "a code plugin enabled only by the target");
+        Check(Resolve(TargetType.Game, new PluginReference("Settings", true)).EnabledPlugins.Count == 1, "a target reference that changes nothing");
+        Check(Resolve(TargetType.Program, new PluginReference("Art", true)).EnabledPlugins.Count == 2, "a Program target may choose any plugin");
     }
 
     // C++ Projects 시험과 함께 읽는 플러그인 해석 fixture다(Docs/Design/RocksStrata 30.4절 5): 엔진 플러그인 묶음과 경우별 프로젝트를

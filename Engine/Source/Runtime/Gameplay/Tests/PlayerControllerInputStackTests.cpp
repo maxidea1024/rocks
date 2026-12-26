@@ -632,6 +632,65 @@ TEST(InputStack_PawnLayersAndPossession) {
     CHECK(calls.Is("qw"));
 }
 
+namespace {
+
+// Space를 숨기고, 가로채는 동안 목록을 고쳐 보는 쪽이다.
+class HidingInterceptor final : public PlayerInputInterceptor {
+public:
+    void OnPlayerInput(PlayerController& player, input::InputState& input) noexcept override {
+        ++calls;
+        sawPress = input.WasPressed(input::Key::Space);
+        input.Hide(input::Key::Space);
+        changeError = player.RemoveInputInterceptor(*this).Error();
+    }
+
+    uint32 calls = 0;
+    bool sawPress = false;
+    ErrorCode changeError = ErrorCode::None;
+};
+
+} // namespace
+
+// 가로채는 쪽은 게임보다 먼저 입력을 본다. 숨긴 키는 액션도 PlayerInput도 보지 못한다. World가 멈춰
+// 있어도 불린다.
+TEST(InputStack_InterceptorHidesKeys) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle actor = fixture.Spawn();
+    REQUIRE(fixture.RecordOn(fixture.Enable(actor), 'a'));
+    REQUIRE(fixture.Tap());
+    CHECK(calls.Is("a"));
+
+    HidingInterceptor interceptor;
+    REQUIRE(fixture.Controller([&](PlayerController& controller) noexcept {
+        CHECK(controller.RemoveInputInterceptor(interceptor).Error() == ErrorCode::NotFound);
+        CHECK(controller.AddInputInterceptor(interceptor).IsOk());
+        CHECK(controller.AddInputInterceptor(interceptor).Error() == ErrorCode::AlreadyExists);
+    }));
+    REQUIRE(fixture.Down());
+    CHECK(calls.Is(""));
+    CHECK(interceptor.calls == 1 && interceptor.sawPress);
+    CHECK(interceptor.changeError == ErrorCode::WrongContext);
+    REQUIRE(fixture.Controller([](PlayerController& controller) noexcept {
+        CHECK(!controller.PlayerInput().IsDown(input::Key::Space));
+        CHECK(!controller.PlayerInput().WasPressed(input::Key::Space));
+    }));
+    REQUIRE(fixture.Up());
+
+    fixture.Current().SetPaused(true);
+    REQUIRE(fixture.Down());
+    CHECK(interceptor.calls == 3 && interceptor.sawPress);
+    REQUIRE(fixture.Up());
+    fixture.Current().SetPaused(false);
+
+    REQUIRE(fixture.Controller([&](PlayerController& controller) noexcept {
+        CHECK(controller.RemoveInputInterceptor(interceptor).IsOk());
+    }));
+    REQUIRE(fixture.Tap());
+    CHECK(calls.Is("a"));
+    CHECK(interceptor.calls == 4);
+}
+
 // Possess 때 플레이어 입력 컴포넌트와 OnSetupPlayerInput, Pawn 입력 끄기·켜기, 다른 Controller의
 // Pawn 거부, UnPossess 때 파괴.
 TEST(InputStack_PawnPlayerInput) {

@@ -135,7 +135,7 @@ bool StateTreeExecutionCore::OpenTreeOf(StateTreeStateHandle linked,
                    "State Tree ({Asset}) state '{State}' can't enter linked asset '{Target}': its "
                    "global tasks completed ({Status})",
                    templ_->AssetName(), StateNameOf(linked), templ->AssetName(),
-                   RunStatusName(started));
+                   StateTreeRunStatusName(started));
         DiscardTree(tree, started);
         return false;
     }
@@ -406,7 +406,7 @@ void StateTreeExecutionCore::CompleteCallers() noexcept {
             StateTasksStatus(active.Frames()[frame].statesBegin - 1u);
         if (status != StateTreeTaskStatus::Running && !caller.IsCompleted()) {
             Log::Debug(LogStateTree, "Global tasks of linked asset '{Target}' completed ({Status})",
-                       templ_->AssetName(), RunStatusName(StateTreeToRunStatus(status)));
+                       templ_->AssetName(), StateTreeRunStatusName(StateTreeToRunStatus(status)));
             caller.SetCompletionStatus(status);
         }
     }

@@ -1,4 +1,5 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/ClassDefaultInstance.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <TestSupport/Test.h>
@@ -704,5 +705,87 @@ TEST(NativeClass_TraceChainVisitsBaseEdgesWithoutSuperCall) {
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+namespace {
+
+constexpr TypeId AbstractNativeId{0x3d1f0a57c2e94b68ull, 0x9b7e54d0a1c36f28ull};
+
+struct AbstractNative : Object {};
+
+// 메모리를 주지 않는 allocator다.
+class EmptyAllocator final : public Allocator {
+public:
+    Result<void*> Allocate(usize, usize, uint32) noexcept override {
+        return Result<void*>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Result<void> Deallocate(void*) noexcept override {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+};
+
+} // namespace
+
+// 생성자가 정한 값을 객체를 게시하지 않고 읽는다.
+TEST(ClassDefaultInstance_HoldsTheConstructorValues) {
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        REQUIRE(RegisterAll(types));
+        auto derived = types.Acquire(NativeTypeIdOf<NativeDerived>());
+        auto holder = types.Acquire(NativeTypeIdOf<NativeHolder>());
+        REQUIRE(derived && holder);
+        const uint32 before = nativeDestructions;
+        {
+            ClassDefaultInstance defaults;
+            CHECK(defaults.IsEmpty());
+            REQUIRE(defaults.Create(allocator, derived.Value()));
+            REQUIRE(!defaults.IsEmpty());
+            const auto& read = static_cast<const NativeDerived&>(defaults.Get());
+            CHECK(read.Value() == 2 && read.baseField == 7 && read.extra == 3.0);
+            CHECK(read.Handle().IsNull());
+            static_cast<NativeDerived&>(defaults.GetMutable()).baseField = 9;
+            CHECK(read.baseField == 9);
+
+            // 다시 만들면 앞의 것을 없앤다.
+            REQUIRE(defaults.Create(allocator, derived.Value()));
+            CHECK(nativeDestructions == before + 1);
+            CHECK(static_cast<const NativeDerived&>(defaults.Get()).baseField == 7);
+            REQUIRE(defaults.Create(allocator, holder.Value()));
+            CHECK(nativeDestructions == before + 2);
+            CHECK(static_cast<const NativeHolder&>(defaults.Get()).items.IsEmpty());
+            defaults.Reset();
+            CHECK(defaults.IsEmpty());
+            defaults.Reset();
+            REQUIRE(defaults.Create(allocator, derived.Value()));
+        }
+
+        CHECK(nativeDestructions == before + 3);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+TEST(ClassDefaultInstance_FailuresLeaveItEmpty) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterAll(types));
+    TypeSchema schema;
+    schema.id = AbstractNativeId;
+    schema.name = Span<const char>("AbstractNative", 14);
+    schema.flags = static_cast<uint32>(TypeFlags::Abstract);
+    REQUIRE(types.Register(schema, MakeRuntimeTypeOps<AbstractNative, true>()));
+    auto concrete = types.Acquire(NativeTypeIdOf<NativeDerived>());
+    auto abstract = types.Acquire(AbstractNativeId);
+    REQUIRE(concrete && abstract);
+    ClassDefaultInstance defaults;
+    REQUIRE(defaults.Create(allocator, concrete.Value()));
+    CHECK(defaults.Create(allocator, abstract.Value()).Error() == ErrorCode::Unsupported);
+    CHECK(defaults.IsEmpty());
+    REQUIRE(defaults.Create(allocator, concrete.Value()));
+    EmptyAllocator empty;
+    CHECK(defaults.Create(empty, concrete.Value()).Error() == ErrorCode::OutOfMemory);
+    CHECK(defaults.IsEmpty());
 }
 } // namespace native_class_tests_file

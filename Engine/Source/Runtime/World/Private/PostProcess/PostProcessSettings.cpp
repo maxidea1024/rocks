@@ -9,11 +9,11 @@ namespace rocks {
 
 namespace {
 
+constexpr float MaxMatteBoxPitch = 90.0f;
+constexpr float MaxMatteBoxRoll = 360.0f;
+
 // 모든 필드가 표의 범위 안인지 본다. 표지가 꺼진 값도 본다.
 struct PostProcessRangeVisitor {
-    static constexpr float MaxMatteBoxPitch = 90.0f;
-    static constexpr float MaxMatteBoxRoll = 360.0f;
-
     const PostProcessSettings& settings;
     bool valid = true;
 
@@ -83,12 +83,92 @@ struct PostProcessRangeVisitor {
     }
 };
 
+// 표의 범위를 벗어난 유한한 숫자를 가까운 끝으로 옮긴다. 편집 경로가 비유한 값과 모르는 enum 값을
+// 이미 거부하므로 그 둘은 그대로 둔다.
+struct PostProcessClampVisitor {
+    PostProcessSettings& settings;
+
+    static void Move(float& value, PostProcessRange range) noexcept {
+        value = math::Clamp(value, range.minimum, range.maximum);
+    }
+
+    static void Move(double& value, PostProcessRange range) noexcept {
+        value = math::Clamp(value, static_cast<double>(range.minimum),
+                            static_cast<double>(range.maximum));
+    }
+
+    static void Move(Vec2d& value, PostProcessRange range) noexcept {
+        Move(value.x, range);
+        Move(value.y, range);
+    }
+
+    static void Move(Vec4d& value, PostProcessRange range) noexcept {
+        Move(value.x, range);
+        Move(value.y, range);
+        Move(value.z, range);
+        Move(value.w, range);
+    }
+
+    static void Move(LinearColor& value, PostProcessRange range) noexcept {
+        Move(value.r, range);
+        Move(value.g, range);
+        Move(value.b, range);
+        Move(value.a, range);
+    }
+
+    static void Move(PostProcessMatteBoxFlag& flag, PostProcessRange) noexcept {
+        flag.pitch = math::Clamp(flag.pitch, -MaxMatteBoxPitch, MaxMatteBoxPitch);
+        flag.roll = math::Clamp(flag.roll, 0.0f, MaxMatteBoxRoll);
+        flag.length = math::Max(flag.length, 0.0f);
+    }
+
+    template <class T>
+    void Lerp(bool PostProcessSettings::*, T PostProcessSettings::* value,
+              PostProcessRange range = {}) noexcept {
+        Move(settings.*value, range);
+    }
+
+    template <class T, usize Count>
+    void Lerp(bool PostProcessSettings::*, T (PostProcessSettings::*values)[Count]) noexcept {
+        for (T& value : settings.*values) {
+            Move(value, PostProcessRange{});
+        }
+    }
+
+    void FocalDistance(bool PostProcessSettings::*, float PostProcessSettings::* value,
+                       PostProcessRange range) noexcept {
+        Move(settings.*value, range);
+    }
+
+    void Set(bool PostProcessSettings::*, bool PostProcessSettings::*) noexcept {
+    }
+
+    void SetNumber(bool PostProcessSettings::*, float PostProcessSettings::* value,
+                   PostProcessRange range) noexcept {
+        Move(settings.*value, range);
+    }
+
+    void Integer(bool PostProcessSettings::*, int32 PostProcessSettings::* value, int32 minimum,
+                 int32 maximum) noexcept {
+        settings.*value = math::Clamp(settings.*value, minimum, maximum);
+    }
+
+    template <class T>
+    void Enum(bool PostProcessSettings::*, T PostProcessSettings::*, T) noexcept {
+    }
+};
+
 } // namespace
 
 bool IsValidPostProcessSettings(const PostProcessSettings& settings) noexcept {
     PostProcessRangeVisitor visitor{settings};
     VisitPostProcessFields(visitor);
     return visitor.valid;
+}
+
+void ClampPostProcessSettings(PostProcessSettings& settings) noexcept {
+    PostProcessClampVisitor visitor{settings};
+    VisitPostProcessFields(visitor);
 }
 
 } // namespace rocks

@@ -688,7 +688,10 @@ uint32 IrBuilder::LowerZero(uint32 type, uint32 node) noexcept {
     const bool identity =
         (entry.kind == SymbolKind::BuiltinType || entry.kind == SymbolKind::PreludeType) &&
         (entry.name == "quat" || entry.name == "mat4" || entry.name == "Transform");
-    if (entry.kind == SymbolKind::Struct || identity) {
+    // 엔진 struct의 필드 기본값은 실행 중 host가 채운다(NEWS). 기본값이 없는 엔진 struct는
+    // `@edit`로 지정할 때까지 비어 있다(SL 3.2절 SD19).
+    const bool engineDefault = checker_.IsEngineStruct(symbol) && checker_.HasDefault(type);
+    if (entry.kind == SymbolKind::Struct || identity || engineDefault) {
         return LowerConstruct(node, symbol, Span<const uint32>(), type);
     }
 

@@ -52,11 +52,14 @@ internal static partial class MetaTests
                 "ROCKS_ENUM()\nenum class Secret : rocks::uint8 { A };\n" +
                 "ROCKS_STRUCT(ScriptType)\nstruct Base {\nROCKS_PROPERTY(ScriptReadOnly) rocks::int32 count = 0;\nROCKS_PROPERTY() rocks::int32 hidden = 0;\n};\n" +
                 "ROCKS_STRUCT()\nstruct Leaf : public Base {\nROCKS_PROPERTY(ScriptWritable) float weight = 0;\n};\n" +
+                "ROCKS_STRUCT(ScriptType)\nstruct Order {\nROCKS_PROPERTY(ScriptWritable) rocks::int32 amount = 1;\nROCKS_PROPERTY() rocks::int32 hidden = 0;\n};\n" +
+                "ROCKS_STRUCT()\nstruct Rush : public Order {\nROCKS_PROPERTY(ScriptWritable) float hurry = 0;\n};\n" +
+                "ROCKS_STRUCT(ScriptType)\nstruct Ticket {\nROCKS_PROPERTY() rocks::int32 number = 0;\n};\n" +
                 "ROCKS_STRUCT(NotScriptType)\nstruct Cut : public Base {\nROCKS_PROPERTY() rocks::int32 extra = 0;\n};\n" +
                 "ROCKS_CLASS(ScriptType)\nstruct Sound : public rocks::Asset {\n" +
                 "explicit Sound(rocks::Allocator& a) noexcept : variant(a) {}\n" +
                 "ROCKS_PROPERTY(ScriptReadOnly) rocks::SoftObjectRef<Sound> variant;\n};\n" +
-                "ROCKS_CLASS(ScriptExtensible)\nstruct Thing : public rocks::Object {\n" +
+                "ROCKS_CLASS(ScriptExtensible, ScriptWorldAccess)\nstruct Thing : public rocks::Object {\n" +
                 "explicit Thing(rocks::Allocator& a) noexcept : label_(a), sound(a), others(a), names(a), scores(a), tags(a), byMood(a), sounds(a), leaves(a) {}\n" +
                 "ROCKS_PROPERTY(ScriptReadOnly) bool alive_ = true;\n" +
                 "ROCKS_PROPERTY(ScriptWritable) rocks::int64 score = 0;\n" +
@@ -96,13 +99,14 @@ internal static partial class MetaTests
             Verify.Equal("Rocks", schema.RootElement.GetProperty("package").GetString(), "package");
             Verify.Equal("Probe", schema.RootElement.GetProperty("module").GetString(), "module");
             string[] names = schema.RootElement.GetProperty("types").EnumerateArray().Select(type => type.GetProperty("name").GetString() ?? "").ToArray();
-            Verify.That(names.SequenceEqual(["Again", "Base", "Child", "Leaf", "Mood", "Sealed", "Sound", "Thing"]),
+            Verify.That(names.SequenceEqual(["Again", "Base", "Child", "Leaf", "Mood", "Order", "Rush", "Sealed", "Sound", "Thing", "Ticket"]),
                 "exposed types by name (Asset, Cut, Internal, Plain, Secret and the EditorOnly Tool are hidden): " + string.Join(",", names));
 
             JsonElement thing = BindingType(schema, "Thing");
             Verify.Equal("object", thing.GetProperty("kind").GetString(), "object kind");
             Verify.That(!thing.TryGetProperty("base", out _), "rocks::Object is not a Sparks base");
             Verify.That(thing.GetProperty("scriptExtensible").GetBoolean(), "extensible");
+            Verify.That(thing.GetProperty("worldAccess").GetBoolean(), "world access");
             Verify.That(BindingFields(thing).SequenceEqual([("Alive", "bool", ""), ("Score", "int64", "readWrite"), ("Title", "string", ""),
                 ("Mood", "Mood", ""), ("Next", "Thing?", ""), ("Anything", "Object?", ""), ("Owner", "Thing?", ""), ("Sound", "Soft<Sound>?", ""), ("Others", "Array<Thing>", ""),
                 ("Names", "Array<string>", ""), ("Scores", "Map<string, int32>", ""), ("Tags", "Set<int32>", ""), ("Limit", "int32?", ""),
@@ -130,6 +134,7 @@ internal static partial class MetaTests
             JsonElement child = BindingType(schema, "Child");
             Verify.Equal("Thing", child.GetProperty("base").GetString(), "exposed base");
             Verify.That(child.GetProperty("scriptExtensible").GetBoolean(), "inherited extensible");
+            Verify.That(!child.TryGetProperty("worldAccess", out _), "world access is written on the declaring class only");
             Verify.That(BindingFields(child).SequenceEqual([("Level", "uint8", "")]), "own fields only");
             JsonElement sealedType = BindingType(schema, "Sealed");
             Verify.That(!sealedType.TryGetProperty("scriptExtensible", out _) && sealedType.GetProperty("base").GetString() == "Thing", "sealed");
@@ -141,7 +146,11 @@ internal static partial class MetaTests
             Verify.That(!sound.TryGetProperty("base", out _), "rocks::Asset is not a Sparks base");
             JsonElement baseStruct = BindingType(schema, "Base");
             Verify.Equal("struct", baseStruct.GetProperty("kind").GetString(), "struct kind");
-            Verify.That(!baseStruct.GetProperty("constructible").GetBoolean(), "engine structs are not constructible yet");
+            Verify.That(!baseStruct.GetProperty("constructible").GetBoolean(), "a struct with a read only field is not constructible");
+            Verify.That(!BindingType(schema, "Leaf").GetProperty("constructible").GetBoolean(), "a read only field of the base counts");
+            Verify.That(!BindingType(schema, "Ticket").GetProperty("constructible").GetBoolean(), "a struct without exposed fields is not constructible");
+            Verify.That(BindingType(schema, "Order").GetProperty("constructible").GetBoolean(), "a struct with only writable fields is constructible");
+            Verify.That(BindingType(schema, "Rush").GetProperty("constructible").GetBoolean(), "so is one that adds a writable field to it");
             Verify.That(BindingFields(baseStruct).SequenceEqual([("Count", "int32", "")]), "struct fields");
             JsonElement leaf = BindingType(schema, "Leaf");
             Verify.Equal("Base", leaf.GetProperty("base").GetString(), "struct base");
@@ -298,7 +307,8 @@ internal static partial class MetaTests
             BindingThing("ROCKS_PROPERTY(ScriptName = \"Total\") rocks::int32 count = 0;"),
             BindingThing("", "ROCKS_CLASS(ScriptType, NotScriptType)\nstruct Both : public rocks::Object {};\n"),
             BindingThing("", "ROCKS_CLASS(ScriptExtensible, NotScriptExtensible)\nstruct Both : public rocks::Object {};\n"),
-            BindingThing("", "ROCKS_CLASS(ScriptExtensible, NotScriptType)\nstruct Both : public rocks::Object {};\n")],
+            BindingThing("", "ROCKS_CLASS(ScriptExtensible, NotScriptType)\nstruct Both : public rocks::Object {};\n"),
+            BindingThing("", "ROCKS_CLASS(ScriptWorldAccess, NotScriptType)\nstruct Both : public rocks::Object {};\n")],
             "RMC2603", "");
         // RMC2604: Sparks 이름 형식(필드의 `_`·ScriptName·enum case·점이 든 타입 도구 이름)이다.
         AddRejectGroup(context, "Meta.SparksBindingRejectsBadNames", [
@@ -326,6 +336,8 @@ internal static partial class MetaTests
         AddRejectGroup(context, "Meta.SparksBindingRejectsUnexposableTypes", [
             BindingPreamble + "ROCKS_CLASS(EditorOnly)\nstruct Tool : public rocks::Object {\nROCKS_PROPERTY(ScriptReadOnly) rocks::int32 count = 0;\n};\n}\n",
             BindingThing("", "ROCKS_CLASS(EditorOnly, ScriptType)\nstruct Tool : public rocks::Object {};\n"),
+            BindingThing("", "ROCKS_CLASS(EditorOnly, ScriptWorldAccess)\nstruct Tool : public rocks::Object {};\n"),
+            BindingThing("", "ROCKS_CLASS(ScriptType, ScriptWorldAccess)\nstruct Sheet : public rocks::Asset {};\n"),
             BindingThing("#if ROCKS_WITH_EDITOR_DATA\nROCKS_PROPERTY(EditorOnly, ScriptReadOnly) rocks::int32 note = 0;\n#endif"),
             BindingThing("", "ROCKS_ENUM(Flags, ScriptType)\nenum class Bits : rocks::uint8 { A = 1, B = 2 };\n"),
             BindingThing("", "ROCKS_ENUM(ScriptType)\nenum class Empty : rocks::uint8 { Count ROCKS_ENUMERATOR(Hidden) };\n")],
@@ -333,7 +345,8 @@ internal static partial class MetaTests
         // RMC2608: 노출하지 않은 타입의 노출 필드다.
         AddRejectGroup(context, "Meta.SparksBindingRejectsFieldOnHiddenType", [
             BindingPreamble + "ROCKS_CLASS()\nstruct Plain : public rocks::Object {\nROCKS_PROPERTY(ScriptReadOnly) rocks::int32 count = 0;\n};\n}\n",
-            BindingPreamble + "ROCKS_STRUCT()\nstruct Point {\nROCKS_PROPERTY(ScriptReadOnly) rocks::int32 x = 0;\n};\n}\n"],
+            BindingPreamble + "ROCKS_STRUCT()\nstruct Point {\nROCKS_PROPERTY(ScriptReadOnly) rocks::int32 x = 0;\n};\n}\n",
+            BindingThing("", "ROCKS_CLASS(ScriptWorldAccess)\nstruct Lone : public rocks::Object {};\n")],
             "RMC2608", "not a Sparks type");
     }
 }

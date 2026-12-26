@@ -72,7 +72,7 @@ Result<void> ShowDebugTexts(World* world, GameViewportUi& viewport,
         view.rectMin = camera->rectMin;
         view.rectSize = camera->rectSize;
         view.uiScale = viewport.Scale();
-        const DebugDrawView drawView{camera->origin};
+        const DebugDrawView drawView{camera->origin, player};
         const auto screen = viewport.PlayerLayerAt(player);
         texts->DrawSources(&drawView);
         if (viewport.PlayerLayerAt(player).Get() != screen.Get()) {

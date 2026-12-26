@@ -4,7 +4,6 @@
   "formatVersion": 1,
   "properties": {
     "traits.blendMode": "Translucent",
-    "traits.usesDistortion": true,
     "traits.refractionMethod": "IndexOfRefraction",
     "usage.vertexInputs": "StaticMesh"
   },

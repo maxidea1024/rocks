@@ -26,7 +26,7 @@ SR1b가 하지 않는 것과 그 단계:
 | delegate, 약한 문맥과 일정 tick(`cachedRequestTick` 소비) | SR3c, SR3d(전환 지연은 SR3b — 9.11절) |
 | 여러 frame(Linked·Subtree — 10.9절, LinkedAsset — 10.10절), 스키마의 선택 규칙(10.12절) | SR4c–SR4e |
 | utility·무작위 선택 | SR4a(10장) |
-| 기록 전환·debugger trace·실행 확장 | SR5·SR8 |
+| 기록 전환·debugger trace | SR5·SR8 |
 
 컴파일이 위 값을 `Unsupported`로 막으므로(SRD18) SR1b 실행기가 만나는 상태 종류는 State·Group, 선택 방식은 None·TryEnterState·TrySelectChildrenInOrder·TryFollowTransitions, trigger는 완료 계열·OnTick이다.
 

@@ -347,7 +347,7 @@ TEST(AssetMove_MovesPackagesAndDirectories) {
     REQUIRE(scene.files.AddFile("Content/DirX.rasset", sources.cycleA.View()));
     AssetService service(env.allocator, scene.layout, scene.Config(env));
     REQUIRE(service.Initialize());
-    AssetMoveResult result;
+    AssetMoveResult result(env.allocator);
     Array<EditorWarning> warnings(env.allocator);
 
     // 파일.
@@ -454,7 +454,7 @@ TEST(AssetMove_RejectsAndRestores) {
     REQUIRE(scene.files.AddFile("Content/Split/Dup.rasset", sources.cycleA.View()));
     REQUIRE(scene.files.AddFile("Content/split/dup.rasset", sources.cycleB.View()));
     AssetService service(env.allocator, scene.layout, scene.Config(env));
-    AssetMoveResult result;
+    AssetMoveResult result(env.allocator);
     AssetDiagnostic failure;
     auto early = service.Move(scene.lock, "/Game/Base", "/Game/X", result, nullptr, &failure);
     CHECK(!early && early.Error() == ErrorCode::InvalidArgument);
@@ -761,7 +761,7 @@ void RunAllocationCase(AssetEnv& env, Sources& sources, const AllocationCase& te
     if (!testCase.prefixFrom.IsEmpty()) {
         AssetService prepared(env.allocator, scene.layout, scene.Config(env));
         REQUIRE(prepared.Initialize());
-        AssetMoveResult prefix;
+        AssetMoveResult prefix(env.allocator);
         REQUIRE(prepared.Move(scene.lock, testCase.prefixFrom, testCase.prefixTo, prefix));
     }
 
@@ -786,7 +786,7 @@ void RunAllocationCase(AssetEnv& env, Sources& sources, const AllocationCase& te
             REQUIRE(CreateUnsaved(env, service, testCase.unsavedPath, AllocationUnsavedId));
         }
 
-        AssetMoveResult result;
+        AssetMoveResult result(env.allocator);
         Array<EditorWarning> warnings(env.allocator);
         failing.FailOnAttempt(attempt);
         auto moved = service.Move(scene.lock, testCase.from, testCase.to, result, &warnings);
@@ -936,7 +936,7 @@ TEST(AssetMove_NativePathLimit) {
     config.packages.registryOptions.names = &env.names;
     AssetService service(env.allocator, layout, config);
     REQUIRE(service.Initialize());
-    AssetMoveResult result;
+    AssetMoveResult result(env.allocator);
     AssetDiagnostic failure;
     auto longTarget = service.Move(lock, "/Game/Base", longPath.View(), result, nullptr, &failure);
     CHECK(!longTarget && longTarget.Error() == ErrorCode::CapacityExceeded &&
@@ -985,7 +985,7 @@ TEST(AssetMove_RealDisk) {
     REQUIRE(value != nullptr);
     auto read = hero->store->Read(value->pixels);
     REQUIRE(read && read.Value().Size() == PixelBytes);
-    AssetMoveResult result;
+    AssetMoveResult result(env.allocator);
     REQUIRE(service.Move(lock, "/Game/Dir", "/Game/Moved", result));
     CHECK(result.packages == 1 && result.aliases == 1 && !hero->store->IsAttached());
     auto again = hero->store->Read(value->pixels);

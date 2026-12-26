@@ -77,6 +77,8 @@
 | `OnWorldClosing(GameInstance&, World&)` | 21.3절 정리와 `EndPlay` 뒤, World 파괴 앞. 열기에 실패해 정리할 때와 게임 코드가 World를 직접 파괴할 때도 부른다 | 등록을 풀고 World 참조를 놓는다 |
 | `OnInstanceTick(GameInstance&)` | `OnEngineTick`에서, 미룬 `OpenWorld` 처리 앞 | 붙은 World가 없으면 수신·세션 처리·송신을 직접 한다 |
 
+넷째 hook `OnPlayerJoined(GameInstance&, World&, ObjectHandle playerController)`은 네트워크가 아니라 게임 기능([Modular Gameplay](../ModularGameplay/07-OtherActions.ko.md) 7.2절)이 쓴다. 로컬이든 접속한 사람이든 Player·PlayerController·PlayerState가 이어지고 컴포넌트가 `OnReceivedPlayer`를 받은 바로 뒤, `PostLogin`이 Pawn을 만들기 전에 초기화 순서로 부른다. 나갈 때의 짝은 없다.
+
 - `OnInstanceTick`이 필요한 까닭: 엔진 단계는 World에 있는데, 클라이언트는 세션 World를 열기 전에 접속 승인을 받아야 한다. 메뉴 World가 떠 있어도 그 World에는 `NetHost`가 붙지 않는다. `OpenWorld`가 실패해 World가 없을 때도 이 길로 접속을 닫는다.
 - 동기 `prepare`가 오래 걸리는 동안의 keep-alive는 송신 lane이 한다(게임 네트워킹 3.9절).
 

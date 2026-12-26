@@ -18,15 +18,21 @@
 #include <Plume/PlumeInstanceSimSettings.h>
 #include <Plume/PlumeLwcTileUpdateMode.h>
 #include <Plume/PlumeParameterColumns.h>
+#include <Plume/PlumePortInstanceContext.h>
+#include <Plume/PlumePortRuntimeFlags.h>
+#include <Plume/PlumePortTickGroups.h>
 #include <Plume/PlumeResetMode.h>
 #include <Plume/PlumeScriptInputPlan.h>
 #include <Plume/PlumeSystemInstance.h>
 #include <Plume/PlumeSystemSimSettings.h>
 #include <Plume/PlumeTimeSource.h>
+#include <PlumeVm/PlumeVmExternal.h>
 #include <PlumeVm/PlumeVmProgram.h>
 
 namespace rocks {
 
+class PlumePortRuntime;
+struct PlumeCompiledScriptData;
 struct PlumeCompiledSystemData;
 
 // 같은 컴파일 결과의 시스템 인스턴스 묶음이다(UE FNiagaraSystemSimulation — Docs/Design/Plume/
@@ -48,9 +54,15 @@ struct PlumeCompiledSystemData;
 // 오류(Create): compiled 없음·이미터 설정 수가 다름·User 선언 객체 칸이 타입 등급과 맞지
 // 않음(PU7d3a) InvalidArgument, 프로그램 적재 실패·데이터셋 수·uniform 수·매개변수 layout·인스턴스
 // 열을 다 쓰지 않는 시스템 스크립트·제어 열이 어긋남·emitterOrder가 켜진 이미터의 순열이
-// 아님(08.21.4절) CorruptData, 외부 함수가 있는 프로그램 Unsupported(PU7), 입력 계획
-// 오류(PlumeScriptInputPlan), 입자 스크립트 오류(PlumeEmitterScripts::Load — Active로 시작하는
-// 이미터만 읽는다), OutOfMemory. GPU·보간 생성 이미터는 Disabled로 두고 경고 로그를 한 번 낸다.
+// 아님(08.21.4절)·외부 함수 선언이 컴파일 externals와 어긋남·포트 근원 타입이 등록표에 없음
+// (09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.5절) CorruptData, 포트 테이블(settings.ports)의
+// 수·자리가 틀림 InvalidArgument, 시스템 스크립트 공유 포트 결합 실패(Bind 오류 — Error 로그),
+// 입력 계획 오류(PlumeScriptInputPlan), 입자 스크립트 오류(PlumeEmitterScripts::Load — Active로
+// 시작하는 이미터만 읽는다), OutOfMemory.
+//
+// 포트(9.10절): 인스턴스마다 포트 데이터 블록을 두고 결합 재설정(활성)에서 초기화·결합, 완료·꺼짐·
+// 제거·묶음 파괴에서 해제한다. 초기화·결합·tick 재초기화 실패는 Error 로그와 인스턴스 완료다
+// (PUD269). GPU·보간 생성 이미터는 Disabled로 두고 경고 로그를 한 번 낸다.
 // 이미터 실행 실패는 그 이미터만 Disabled와 경고 한 번이다(PlumeEmitterInstance).
 //
 // 실행 중 실패는 묶음 Disabled(모든 인스턴스 실제 Disabled·요청 Complete·이미터 강제 완료·묶음
@@ -77,10 +89,10 @@ public:
     // Running·나이 0·tick 수 0이다(08.20-Pu5fTimeAndDeterminism.ko.md 8.20.3절).
     // 오류: 묶음 Disabled·solo 묶음 WrongContext, 호스트 없는 묶음에 쓸 warmup이 있음
     // WrongContext, 인스턴스 설정(User 이름·형식·크기, warmup 수 −1 미만·간격 비유한, 변환
-    // 비유한)이 틀림 InvalidArgument, 처음 값의 Object 원소에 값 byte가 있음·DataPort 원소(PU15
-    // 전)·값 타입 원소에 object가 있음 InvalidArgument(PU7d3a), User 기본값 크기가 타입과 다름
-    // InvalidArgument,
-    // OutOfMemory, warmup 옮기기 오류(모두 인스턴스를 만들지 않는다).
+    // 비유한, userPorts 수·null — 9.10.3절)이 틀림 InvalidArgument, 처음 값의 Object 원소에 값
+    // byte가 있음·DataPort 원소(PU15 전)·값 타입 원소에 object가 있음 InvalidArgument(PU7d3a), User
+    // 기본값 크기가 타입과 다름 InvalidArgument, OutOfMemory, warmup 옮기기 오류(모두 인스턴스를
+    // 만들지 않는다).
     Result<PlumeSystemInstance*> AddInstance(const PlumeInstanceSimSettings& instanceSettings,
                                              RandomStream& stream) noexcept;
 
@@ -241,6 +253,78 @@ private:
     // CreateSolo가 같이 쓴다).
     Result<void> InitializeSystemScripts() noexcept;
 
+    // 포트(PlumeSystemBatchPorts.cpp — Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md).
+    // User 차례가 없는 근원(Object — 묶음 포트 테이블의 실행 객체를 쓴다)이다.
+    static constexpr int32 NoUserIndex = -1;
+    // 근원 하나의 인스턴스 데이터 자리(블록 안 offset·크기)·실행 bit·User 차례(Object면
+    // NoUserIndex)다.
+    struct PortSource {
+        uint32 offset = 0;
+        uint32 size = 0;
+        PlumePortRuntimeFlags runtime = PlumePortRuntimeFlags::None;
+        int32 userIndex = NoUserIndex;
+    };
+    // 시스템 스크립트 인스턴스별 포트 함수 하나의 서술이다(감싸기 CallInstancePort의 userData —
+    // 9.10.5절). rows·firstRow는 실행마다 Execute가 둔다(실행 행 r의 인스턴스 = rows[firstRow +
+    // r]).
+    struct PortCall {
+        bool spawn = false;
+        uint32 decl = 0;
+        PlumeSystemInstance* const* rows = nullptr;
+        int32 firstRow = 0;
+    };
+    // settings.ports를 검사·복사하고 근원 자리·시스템 스크립트 결합 테이블(공유 결합·인스턴스별
+    // 서술)을 만든다(Initialize·CreateSolo). 오류: Create 오류 목록의 포트 항목.
+    Result<void> InitializePorts(Span<const PlumePortRuntime* const> ports) noexcept;
+    // 시스템 스크립트 하나의 결합 테이블을 만든다(공유 결합은 Bind(info, nullptr) — 9.10.5절).
+    Result<void> InitializeSystemPortCalls(const PlumeCompiledScriptData& script,
+                                           const PlumeVmProgram& program, bool spawn,
+                                           Array<PlumeVmBoundExternal>& externals,
+                                           Array<PortCall>& calls) noexcept;
+    // userPorts의 수·null을 본다(InvalidArgument).
+    Result<void> CheckUserPorts(Span<const PlumePortRuntime* const> userPorts) const noexcept;
+    // AddInstance가 인스턴스 포트 칸을 잡는다(User 실행 객체 복사·블록·결합 테이블 크기).
+    Result<void> PrepareInstancePorts(PlumeSystemInstance& instance,
+                                      Span<const PlumePortRuntime* const> userPorts) noexcept;
+    // 근원 source의 실행 객체다(Object는 묶음 테이블, User는 users의 그 차례).
+    const PlumePortRuntime* PortRuntime(uint32 source,
+                                        Span<const PlumePortRuntime* const> users) const noexcept;
+    // 근원 source의 인스턴스 데이터다(크기 0이면 null).
+    void* PortData(const PlumeSystemInstance& instance, uint32 source) const noexcept;
+    PlumePortInstanceContext PortContext(const PlumeSystemInstance& instance,
+                                         uint32 source) const noexcept;
+    // 포트 데이터를 초기화하고 결합한다(9.10.4절 — 해제된 인스턴스에만). 실패면 Error 로그를
+    // 남기고 초기화한 근원을 역순으로 해제한 뒤 거짓이다(인스턴스를 끝내는 것은 부르는 쪽).
+    bool InitInstancePorts(PlumeSystemInstance& instance) noexcept;
+    // 근원 하나를 0으로 채우고 초기화한다(실패면 Error 로그·거짓, 그 근원은 초기화 안 됨).
+    bool InitPortSource(PlumeSystemInstance& instance, uint32 source) noexcept;
+    // 인스턴스의 결합(이미터 스크립트·시스템 인스턴스별)을 다시 만든다(실패면 Error 로그·거짓).
+    bool BindInstancePorts(PlumeSystemInstance& instance) noexcept;
+    Result<PlumeVmBoundExternal> BindPortExternal(PlumeSystemInstance& instance,
+                                                  const PlumeCompiledScriptData& script,
+                                                  const PlumeVmProgram& program,
+                                                  uint32 decl) noexcept;
+    // 초기화한 근원을 역순으로 해제하고(User는 초기화 기록의 객체로) 결합을 비운다. 데이터가
+    // 없으면 아무것도 하지 않는다.
+    void ReleaseInstancePorts(PlumeSystemInstance& instance) noexcept;
+    // 인스턴스 하나의 앞·뒤 tick(재초기화 요청 처리 포함 — 9.10.6절). 실패면 Error 로그·거짓.
+    bool TickInstancePorts(PlumeSystemInstance& instance, float deltaTime, bool post) noexcept;
+    // 앞 tick(실행·생성 대기) 또는 뒤 tick(실행) 한 번이다. 실패한 인스턴스는 모았다가 반복 뒤
+    // 목록에서 빼고 끝낸다(external 참). 묶음이 꺼지면 거짓이다.
+    bool TickPorts(float deltaTime, bool post) noexcept;
+    // 실행마다 인스턴스별 포트 함수 서술의 행 표를 둔다.
+    void SetPortCallRows(bool spawn, int32 firstRow) noexcept;
+    // 시스템 스크립트 인스턴스별 포트 함수 감싸기다(UE PerInsFn — 행마다 그 인스턴스 결합으로
+    // PlumeVmCallRows).
+    static ErrorCode CallInstancePort(const PlumeVmExternalContext& context) noexcept;
+    // PlumeSystemInstance::SetUserPorts·PortTickGroups의 본체다(instance.batch_가 부른다).
+    Result<void> SetInstanceUserPorts(PlumeSystemInstance& instance,
+                                      Span<const PlumePortRuntime* const> userPorts) noexcept;
+    PlumePortTickGroups InstancePortTickGroups(const PlumeSystemInstance& instance) const noexcept;
+    // 포트 실패로 인스턴스를 끝낸다(목록에서 빼고 FinishInstance(external 참)). 행 지우기가
+    // 실패하면 묶음이 꺼지고 거짓이다.
+    bool FinishPortFailure(PlumeSystemInstance& instance) noexcept;
+
     // 묶음 시간(PlumeSystemBatchTime.cpp — 08.20-Pu5fTimeAndDeterminism.ko.md 8.20.2절). step
     // 하나의 엔진 dt·시스템 dt·번호·수·비율이다(UE FNiagaraTickInfo).
     struct TickStepInfo {
@@ -353,6 +437,21 @@ private:
     // TickFrame 깊이와 프레임 표지다(8.20.3절 — 깊이 동안 Tick 거절, 알림·소멸은 미룬다).
     int32 frameDepth_ = 0;
     uint32 frameStamp_ = 0;
+    // 포트(9.10.3–9.10.5절): 근원마다 실행 객체(User 자리 null), 근원 자리, 인스턴스 블록 크기,
+    // User 근원 수, 앞·뒤 tick 근원이 있음, 시스템 생성·갱신 스크립트 결합 테이블(외부 함수 선언
+    // 차례 — 공유 결합 또는 감싸기), 인스턴스별 포트 함수 서술(주소가 결합 userData라 만든 뒤
+    // 크기를 바꾸지 않는다), tick 실패 인스턴스 모음.
+    Array<const PlumePortRuntime*> ports_;
+    Array<PortSource> portSources_;
+    uint32 portBlockSize_ = 0;
+    usize userPortCount_ = 0;
+    bool portPreTick_ = false;
+    bool portPostTick_ = false;
+    Array<PlumeVmBoundExternal> spawnExternals_;
+    Array<PlumeVmBoundExternal> updateExternals_;
+    Array<PortCall> spawnPortCalls_;
+    Array<PortCall> updatePortCalls_;
+    Array<PlumeSystemInstance*> portFailed_;
 };
 
 } // namespace rocks

@@ -428,7 +428,9 @@ TEST(SkeletalMeshCompositionScript_Query) {
     CHECK(rig.Active("Body").IsNull() && !rig.HasStatus({}));
     const Handle handle = rig.Play(Attack);
     REQUIRE(!handle.IsNull() && rig.Tick(SmallStep));
-    CHECK(rig.Active("Body") == handle && rig.Active("Face").IsNull() && rig.Active({}).IsNull());
+    CHECK(rig.Active("Body") == handle && rig.Active("Face").IsNull());
+    // 그룹을 고르지 않으면 어느 그룹의 것이든 찾는다.
+    CHECK(rig.Active({}) == handle);
     CHECK(rig.Find(handle, [](const ScriptStatus& status) noexcept {
         CHECK(!status.loading && status.section.View() == StringView("A") &&
               status.position == 0.125f && status.playRate == 1.0f && !status.paused &&

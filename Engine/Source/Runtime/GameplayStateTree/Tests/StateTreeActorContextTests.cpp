@@ -250,6 +250,27 @@ TEST(StateTreeActorContext_ExternalData) {
     }
 }
 
+// 이름으로 문맥 객체를 바꾸거나 지운다.
+TEST(StateTreeActorContext_SetObject) {
+    GameWorld game;
+    REQUIRE(game.Start());
+    const ActorsUnderTest actors(game);
+    REQUIRE(actors.ready);
+    ActorTree tree(TypeIdOf<StateTreeAiComponentSchema>());
+    REQUIRE(tree.ready && !tree.Task(tree.root, "T").IsNull());
+    ActorRun run(tree.Build(), game, actors.pawn, actors.controller);
+    REQUIRE(run.Apply());
+    StateTreeExecutionContext& context = run.run.context;
+    const StringView name = StateTreeAiComponentSchema::AiControllerName;
+    CHECK(run.Context(name) == actors.controller && context.AreContextDataViewsValid());
+    CHECK(run.actor.SetObject(context, name, {}));
+    CHECK(run.Context(name).IsNull() && !context.AreContextDataViewsValid());
+    CHECK(run.actor.SetObject(context, name, actors.idle) && run.Context(name) == actors.idle);
+    CHECK(context.AreContextDataViewsValid());
+    CHECK(!run.actor.SetObject(context, "Nothing", actors.idle));
+    CHECK(run.Context(name) == actors.idle);
+}
+
 } // namespace state_tree_actor_context_tests_file
 
 } // namespace rocks::test

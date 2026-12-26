@@ -11,7 +11,9 @@
 // PU1 실행 시험이다(Docs/Design/Plume/07-PlumeVm.ko.md 7.5·7.6·7.14·7.15절, 22-Testing VM 줄):
 // - chunk 크기·폭·병렬 여부와 무관하게 출력 값·행 순서·출력 수·영속 ID 표가 같고, 7.6절 배정 규칙과
 // 같다.
-// - 외부 함수(입력·상수 입력·버림 출력·난수·인스턴스 데이터·오류·직렬 flag), half·noadvance 입출력,
+// - 외부 함수(입력·상수 입력·버림 출력·난수·인스턴스 데이터·오류·직렬 flag, 행 나누기
+// PlumeVmCallRows),
+//   half·noadvance 입출력,
 //   uniform, NaN 보고(가장 작은 행·앞 명령), 통계, 바인딩 검사 음성,
 //   update_id 범위 밖·free 용량 부족.
 namespace plume_vm_execution_tests_file {
@@ -314,15 +316,19 @@ struct ExternalLog {
     int32 rowCounts[64] = {};
 };
 
-// out0 = in0 + in1, out1 = Random01(row, 1). 호출마다 시작 행·행 수를 적는다.
+// out0 = in0 + in1, out1 = Random01(row, 1). 호출마다 시작 행·행 수를 적는다(userData가 null이면
+// 적지 않는다 — 병렬 호출).
 ErrorCode AddAndRandom(const PlumeVmExternalContext& context) noexcept {
-    ExternalLog& log = *static_cast<ExternalLog*>(context.UserData());
-    if (log.calls < 64) {
-        log.startRows[log.calls] = context.StartRow();
-        log.rowCounts[log.calls] = context.RowCount();
+    ExternalLog* log = static_cast<ExternalLog*>(context.UserData());
+    if (log != nullptr) {
+        if (log->calls < 64) {
+            log->startRows[log->calls] = context.StartRow();
+            log->rowCounts[log->calls] = context.RowCount();
+        }
+
+        ++log->calls;
     }
 
-    ++log.calls;
     if (context.InputCount() != 2 || context.OutputCount() != 2) {
         return ErrorCode::NotReady;
     }
@@ -462,6 +468,150 @@ TEST(PlumeVm_ExternalFunctionsSeeChunkRowsAndConstants) {
         auto ran = ExecutePlumeVm(failing.program, args);
         REQUIRE(!ran);
         CHECK(ran.Error() == ErrorCode::NotReady);
+    }
+}
+
+namespace {
+
+// 행 나누기 감싸기 함수의 상태다. 짝수 행은 logs[0], 홀수 행은 logs[1]로 부르고(행마다 다른 결합),
+// 범위 밖·null 함수 호출의 결과를 적는다.
+struct SplitRows {
+    ExternalLog* logs[2] = {};
+    int32 splitAt = 0;
+    ErrorCode pastEnd = ErrorCode::None;
+    ErrorCode negative = ErrorCode::None;
+    ErrorCode empty = ErrorCode::None;
+    ErrorCode nullFunction = ErrorCode::None;
+};
+
+// 행마다 한 번씩 PlumeVmCallRows로 AddAndRandom을 부른다(시스템 스크립트 인스턴스별 결합과 같은
+// 꼴).
+ErrorCode CallEachRow(const PlumeVmExternalContext& context) noexcept {
+    SplitRows& split = *static_cast<SplitRows*>(context.UserData());
+    for (int32 row = 0; row < context.RowCount(); ++row) {
+        const PlumeVmBoundExternal bound = {&AddAndRandom, split.logs[row % 2]};
+        if (ErrorCode error = PlumeVmCallRows(context, row, 1, bound); error != ErrorCode::None) {
+            return error;
+        }
+    }
+
+    // 결과 칸은 직렬 실행에서만 적는다(병렬이면 log가 null — 쓰기가 겹친다).
+    if (split.logs[0] == nullptr) {
+        return ErrorCode::None;
+    }
+
+    const PlumeVmBoundExternal bound = {&AddAndRandom, split.logs[0]};
+    split.pastEnd = PlumeVmCallRows(context, context.RowCount(), 1, bound);
+    split.negative = PlumeVmCallRows(context, -1, 1, bound);
+    split.empty = PlumeVmCallRows(context, 0, 0, bound);
+    split.nullFunction = PlumeVmCallRows(context, 0, 1, PlumeVmBoundExternal{nullptr, nullptr});
+    return ErrorCode::None;
+}
+
+// chunk를 [0, splitAt)·[splitAt, 끝) 두 조각으로 부른다(조각이 chunk보다 크면 한 조각).
+ErrorCode CallTwoPieces(const PlumeVmExternalContext& context) noexcept {
+    SplitRows& split = *static_cast<SplitRows*>(context.UserData());
+    const int32 at = split.splitAt < context.RowCount() ? split.splitAt : context.RowCount();
+    const PlumeVmBoundExternal bound = {&AddAndRandom, split.logs[0]};
+    if (at > 0) {
+        if (ErrorCode error = PlumeVmCallRows(context, 0, at, bound); error != ErrorCode::None) {
+            return error;
+        }
+    }
+
+    if (at < context.RowCount()) {
+        return PlumeVmCallRows(context, at, context.RowCount() - at, bound);
+    }
+
+    return ErrorCode::None;
+}
+
+} // namespace
+
+// PlumeVmCallRows(09.10.5절): 행마다·두 조각으로 나눠 불러도 나누지 않은 호출과 같은 출력(register
+// 입력·상수 입력·버림 출력·Random01)이고, userData는 결합 값, 시작 행은 실행 행 번호다. 범위 밖·빈
+// 범위·null 함수는 InvalidArgument다. 직렬·병렬 실행 모두 같다.
+TEST(PlumeVm_CallRows) {
+    constexpr int32 Rows = 150;
+    constexpr int32 ChunkRows = 64;
+    constexpr int32 SplitAt = 20;
+    float input[Rows];
+    for (int32 row = 0; row < Rows; ++row) {
+        input[row] = static_cast<float>(row) * 0.5f;
+    }
+
+    TestScheduler workers;
+    for (const bool discard : {false, true}) {
+        for (const bool parallel : {false, true}) {
+            for (const bool eachRow : {true, false}) {
+                const ExternalProgram external = BuildExternalProgram(0, discard);
+                ExternalLog even;
+                ExternalLog odd;
+                SplitRows split;
+                // 병렬이면 log 쓰기가 겹치므로 결합 userData를 비우고 호출 기록은 직렬에서만 본다.
+                split.logs[0] = parallel ? nullptr : &even;
+                split.logs[1] = parallel ? nullptr : &odd;
+                split.splitAt = SplitAt;
+                float sums[Rows];
+                float randoms[Rows];
+                const float* inputs[] = {input};
+                float* outputs[] = {sums, randoms};
+                PlumeVmDataSetBinding binding;
+                binding.inputFloat = inputs;
+                binding.inputRowCount = Rows;
+                binding.outputFloat = outputs;
+                binding.outputCapacity = Rows;
+                const PlumeVmBoundExternal bound[] = {
+                    {eachRow ? &CallEachRow : &CallTwoPieces, &split}};
+                PlumeVmExecuteArgs args;
+                args.rowCount = Rows;
+                args.dataSets = Span<const PlumeVmDataSetBinding>(&binding, 1);
+                args.externals = bound;
+                args.randomSeed = 5;
+                args.options.chunkRows = ChunkRows;
+                args.options.parallelThreshold = 0;
+                args.scheduler = parallel ? &workers.scheduler : nullptr;
+                auto ran = ExecutePlumeVm(external.program, args);
+                REQUIRE(static_cast<bool>(ran));
+                CHECK(ran.Value().outputCount[0] == Rows);
+                for (int32 row = 0; row < Rows; ++row) {
+                    CHECK(sums[row] == input[row] + 10.0f);
+                    if (!discard) {
+                        CHECK(FloatBits(randoms[row]) ==
+                              FloatBits(PlumeVmRandom01(5, static_cast<uint32>(row),
+                                                        external.site + (1u << 20))));
+                    }
+                }
+
+                if (parallel) {
+                    continue;
+                }
+
+                if (eachRow) {
+                    // 행마다 한 호출이고 짝·홀 결합이 번갈아 받는다(시작 행 = 실행 행 번호).
+                    CHECK(even.calls + odd.calls == Rows);
+                    CHECK(even.calls == Rows / 2);
+                    CHECK(even.startRows[0] == 0);
+                    CHECK(even.startRows[1] == 2);
+                    CHECK(odd.startRows[0] == 1);
+                    CHECK(even.rowCounts[0] == 1);
+                    CHECK(split.pastEnd == ErrorCode::InvalidArgument);
+                    CHECK(split.negative == ErrorCode::InvalidArgument);
+                    CHECK(split.empty == ErrorCode::InvalidArgument);
+                    CHECK(split.nullFunction == ErrorCode::InvalidArgument);
+                } else {
+                    // chunk 64·64·22가 각각 20 + 나머지(마지막 chunk는 20 + 2)로 나뉜다.
+                    REQUIRE(even.calls == 6);
+                    CHECK(even.startRows[0] == 0);
+                    CHECK(even.rowCounts[0] == SplitAt);
+                    CHECK(even.startRows[1] == SplitAt);
+                    CHECK(even.rowCounts[1] == ChunkRows - SplitAt);
+                    CHECK(even.startRows[4] == 2 * ChunkRows);
+                    CHECK(even.startRows[5] == 2 * ChunkRows + SplitAt);
+                    CHECK(even.rowCounts[5] == Rows - 2 * ChunkRows - SplitAt);
+                }
+            }
+        }
     }
 }
 

@@ -18,12 +18,15 @@
 #include <Meta/Annotations.h>
 #include <Meta/GeneratedType.h>
 #include <Meta/TypeSchema.h>
+#include <Object/ClassRef.h>
 #include <Object/ObjectHandle.h>
+#include <Object/ObjectRefs.h>
 #include <Object/SoftObjectRef.h>
 #include <Gameplay/Ai/AiBlackboardBase.h>
 
 namespace rocks {
 
+class Actor;
 class BlackboardComponent;
 struct ComponentAssetReady;
 
@@ -129,6 +132,8 @@ public:
     // --- key 정보(UE 같은 이름 — 에셋 없음이면 무효·0·null) ---
 
     BlackboardKey KeyId(Name name) const noexcept;
+    // 문자열 이름의 key 번호다. 스크립트가 준 이름처럼 Name이 아닌 것에 쓴다.
+    BlackboardKey KeyIdByText(StringView name) const noexcept;
     Name KeyName(BlackboardKey key) const noexcept;
     const BlackboardKeyType* KeyType(BlackboardKey key) const noexcept;
     uint32 NumKeys() const noexcept;
@@ -320,6 +325,76 @@ public:
     // 전체 설명을 out 끝에 붙인다(UE GetDebugInfoString): 머리 줄 `Blackboard (asset: 이름)`,
     // 대소문자 무시 정렬한 key 줄, Full이면 관찰 key 목록 또는 `NONE`. 오류: 할당 실패.
     Result<void> DebugInfoString(BlackboardDescription mode, String& out) const noexcept;
+
+    // --- Sparks(UE BlueprintCallable — Docs/Design/AiRuntime 14.9절 AI7c4) ---
+    //
+    // key를 문자열 이름으로 고른다(대소문자를 가리지 않는다). 읽기는 위 읽기와 같은 무효 값을 준다.
+    // 쓰기 오류도 위와 같다. Sparks 이름은 Script를 뺀 것이다.
+    //
+    // 사용 예(Sparks — board는 BlackboardComponent):
+    //   if (let enemy = board.ValueAsActor("Target")) { ... }
+    //   try board.SetValueAsInt("Ammo", 12);
+
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ValueAsObject")
+    WeakObjectRef<Object> ScriptValueAsObject(StringView key) const noexcept;
+    // Actor가 아닌 객체면 비었다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ValueAsActor")
+    WeakObjectRef<Actor> ScriptValueAsActor(StringView key) const noexcept;
+    // Actor 파생 클래스가 아니면 비었다(Sparks에 모든 클래스를 뜻하는 형식이 없다 — AID112).
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ValueAsClass")
+    ClassRef<Actor> ScriptValueAsClass(StringView key) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ValueAsEnum")
+    uint8 ScriptValueAsEnum(StringView key) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ValueAsInt")
+    int32 ScriptValueAsInt(StringView key) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ValueAsFloat")
+    float ScriptValueAsFloat(StringView key) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ValueAsBool")
+    bool ScriptValueAsBool(StringView key) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ValueAsVector")
+    Vec3d ScriptValueAsVector(StringView key) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ValueAsRotator")
+    Rotator<double> ScriptValueAsRotator(StringView key) const noexcept;
+    // 값의 사본이다. 오류: 할당 실패.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ValueAsString")
+    Result<String> ScriptValueAsString(StringView key) const noexcept;
+    // Name 값의 글자다(None은 빈 문자열). 오류: 할당 실패.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ValueAsName")
+    Result<String> ScriptValueAsName(StringView key) const noexcept;
+
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetValueAsObject")
+    Result<void> ScriptSetValueAsObject(StringView key, WeakObjectRef<Object> value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetValueAsClass")
+    Result<void> ScriptSetValueAsClass(StringView key, ClassRef<Actor> value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetValueAsEnum")
+    Result<void> ScriptSetValueAsEnum(StringView key, uint8 value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetValueAsInt")
+    Result<void> ScriptSetValueAsInt(StringView key, int32 value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetValueAsFloat")
+    Result<void> ScriptSetValueAsFloat(StringView key, float value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetValueAsBool")
+    Result<void> ScriptSetValueAsBool(StringView key, bool value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetValueAsVector")
+    Result<void> ScriptSetValueAsVector(StringView key, Vec3d value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetValueAsRotator")
+    Result<void> ScriptSetValueAsRotator(StringView key, Rotator<double> value) noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetValueAsString")
+    Result<void> ScriptSetValueAsString(StringView key, StringView value) noexcept;
+    // 빈 문자열은 None이다. 오류에 이름 pool의 것이 더해진다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "SetValueAsName")
+    Result<void> ScriptSetValueAsName(StringView key, StringView value) noexcept;
+
+    // Vector key에 유효한 위치가 있는지다(UE IsVectorValueSet).
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "IsVectorValueSet")
+    bool ScriptIsVectorValueSet(StringView key) const noexcept;
+    // key 값에서 뽑은 위치·회전이다(UE GetLocationFromEntry·GetRotationFromEntry). 뽑을 수 없으면
+    // NotFound다.
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "LocationFromEntry")
+    Result<Vec3d> ScriptLocationFromEntry(StringView key) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "RotationFromEntry")
+    Result<Rotator<double>> ScriptRotationFromEntry(StringView key) const noexcept;
+    ROCKS_FUNCTION(ScriptCallable, ScriptName = "ClearValue")
+    void ScriptClearValue(StringView key) noexcept;
 
 protected:
     // 재생성 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/EngineRuntime 41장).

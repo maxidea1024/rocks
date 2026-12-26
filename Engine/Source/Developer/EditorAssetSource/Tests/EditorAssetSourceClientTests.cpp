@@ -1,5 +1,6 @@
 #include "EditorAssetSourceTestSupport.h"
 
+#include <AssetRuntime/Package.generated.h>
 #include <AssetTestFixtures/BundleAssets.generated.h>
 #include <AssetTestFixtures/BundleAssets.h>
 #include <Base/InitializerList.h>
@@ -467,6 +468,98 @@ TEST(EditorAssetSource_ClientQueries) {
     source.DestroyClient(*made.Value());
 }
 
+// 규칙이 없어도 PrimaryAsset인 타입이다(AssetSystem 10.2절 "AB6a 개정").
+class ClientAlwaysPrimaryProcessor final : public CookProcessor {
+public:
+    NuggetProcessorId Identity() const noexcept override {
+        return DefaultCookProcessorId;
+    }
+
+    bool AlwaysPrimary(const TargetProfile& profile) const noexcept override {
+        return !profile.graphicsBackends.IsEmpty();
+    }
+};
+
+bool SameIds(const Array<AssetId>& found, Span<const uint64> expected) noexcept {
+    if (found.Size() != expected.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < expected.Size(); ++index) {
+        if (found[index] != FixedId(expected[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 목록은 규칙에 맞는 것을 id 순으로 앞 내용 뒤에 붙인다. 기반 타입으로 물으면 파생도 준다.
+TEST(EditorAssetSource_ClientListsPrimaryAssets) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SourceScene scene(env, "source-client-list");
+    REQUIRE(scene.ready && AddPrimaryScene(scene));
+    EditorAssetSource source;
+    REQUIRE(source.Initialize(scene.Config()));
+    auto made = source.CreateClient();
+    REQUIRE(made);
+    const EditorAssetSourceClient& client = *made.Value();
+    Array<AssetId> found(env.allocator);
+    REQUIRE(found.TryPushBack(FixedId(1)));
+    REQUIRE(client.ListPrimaryAssets(IdOf<TestAsset>(), found));
+    const uint64 expected[] = {1, LevelId, BadId};
+    CHECK(SameIds(found, expected));
+    REQUIRE(client.ListPrimaryAssets(IdOf<asset_fixture::EditorToolAsset>(), found));
+    CHECK(SameIds(found, expected));
+    CHECK(client.ListPrimaryAssets(TypeId{}, found).Error() == ErrorCode::InvalidArgument);
+
+    Array<AssetId> derived(env.allocator);
+    REQUIRE(client.ListPrimaryAssets(TypeIdOf<Asset>(), derived));
+    const uint64 both[] = {LevelId, BadId};
+    CHECK(SameIds(derived, both));
+
+    test::NFailAllocator failing(env.allocator);
+    Array<AssetId> none(failing);
+    failing.FailOnAttempt(1);
+    CHECK(client.ListPrimaryAssets(IdOf<TestAsset>(), none).Error() == ErrorCode::OutOfMemory);
+    CHECK(none.IsEmpty());
+    source.DestroyClient(*made.Value());
+}
+
+// 처리기가 늘 PrimaryAsset이라고 답한 타입은 규칙 밖에서도 나온다. 같은 id의 파일이 둘이면 뺀다.
+TEST(EditorAssetSource_ClientListsAlwaysPrimaryTypes) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SourceScene scene(env, "source-client-list-always");
+    REQUIRE(scene.ready && AddPrimaryScene(scene));
+    REQUIRE(scene.project.files.AddFile("Content/TwinCopy.rasset",
+                                        scene.project.Copy("Content/Twin.rasset").View()) &&
+            scene.Reindex());
+    ClientAlwaysPrimaryProcessor always;
+    REQUIRE(scene.project.processors.Register(IdOf<TestAsset>(), always));
+    EditorAssetSource source;
+    REQUIRE(source.Initialize(scene.Config()));
+    auto made = source.CreateClient();
+    REQUIRE(made);
+    Array<AssetId> found(env.allocator);
+    REQUIRE(made.Value()->ListPrimaryAssets(IdOf<TestAsset>(), found));
+    bool sorted = true;
+    bool hasPlain = false;
+    bool hasTwin = false;
+    for (usize index = 0; index < found.Size(); ++index) {
+        sorted = sorted && (index == 0 || GuidLess(found[index - 1].value, found[index].value));
+        hasPlain = hasPlain || found[index] == FixedId(PlainId);
+        hasTwin = hasTwin || found[index] == FixedId(TwinId);
+    }
+
+    CHECK(sorted && hasPlain && !hasTwin && found.Size() > 2);
+    AssetPrimaryInfo info(env.allocator);
+    REQUIRE(made.Value()->PrimaryInfo(FixedId(PlainId), info));
+    CHECK(info.primary);
+    source.DestroyClient(*made.Value());
+}
+
 // 다른 스레드: Result를 돌려주는 원천·client 함수는 WrongThread다(PrimaryInfo는 out을 비운다). 표는
 // 그대로다.
 TEST(EditorAssetSource_ClientWrongThread) {
@@ -489,6 +582,8 @@ TEST(EditorAssetSource_ClientWrongThread) {
         ErrorCode find = ErrorCode::None;
         ErrorCode type = ErrorCode::None;
         ErrorCode primary = ErrorCode::None;
+        ErrorCode list = ErrorCode::None;
+        Array<AssetId>* listed = nullptr;
     };
 
     AssetPrimaryInfo info(env.allocator);
@@ -498,6 +593,8 @@ TEST(EditorAssetSource_ClientWrongThread) {
     off.source = &source;
     off.client = made.Value();
     off.info = &info;
+    Array<AssetId> listed(env.allocator);
+    off.listed = &listed;
     platform::Thread thread;
     REQUIRE(thread.Start(
                 [](void* context) noexcept {
@@ -511,15 +608,17 @@ TEST(EditorAssetSource_ClientWrongThread) {
                     state.type = state.client->AssetType(FixedId(LeafId)).Error();
                     state.primary =
                         state.client->PrimaryInfo(FixedId(LevelId), *state.info).Error();
+                    state.list =
+                        state.client->ListPrimaryAssets(IdOf<TestAsset>(), *state.listed).Error();
                 },
                 &off) == platform::ThreadStatus::Success);
     REQUIRE(thread.Join() == platform::ThreadStatus::Success);
     for (const ErrorCode error :
-         {off.create, off.describe, off.begin, off.find, off.type, off.primary}) {
+         {off.create, off.describe, off.begin, off.find, off.type, off.primary, off.list}) {
         CHECK(error == ErrorCode::WrongThread);
     }
 
-    CHECK(!info.primary && info.bundles.IsEmpty());
+    CHECK(!info.primary && info.bundles.IsEmpty() && listed.IsEmpty());
     CHECK(Stats(source).clients == 1);
     CHECK(Tables(source, 0, 0));
     source.DestroyClient(*made.Value());

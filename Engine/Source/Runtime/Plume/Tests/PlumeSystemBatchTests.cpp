@@ -66,13 +66,13 @@ TEST(Plume_SystemBatchCreateErrors) {
         CHECK(PlumeSystemBatch::Create(hand.settings).Error() == ErrorCode::CorruptData);
     }
 
-    // 외부 함수가 있는 시스템 스크립트는 아직 받지 않는다(PU7).
+    // 컴파일 결과 externals에 없는 외부 함수 선언은 결합 대조 실패다(PU8d1 — 09.10.5절).
     HandOptions external;
     external.spawnExternal = true;
     PlumeCompiledSystemData data;
     MakeSystem(data, external);
     HandSettings hand(data);
-    CHECK(PlumeSystemBatch::Create(hand.settings).Error() == ErrorCode::Unsupported);
+    CHECK(PlumeSystemBatch::Create(hand.settings).Error() == ErrorCode::CorruptData);
 }
 
 // 인스턴스 넷 → 프레임 0(생성 + 짧은 갱신 dt 0.0001, tick 0, 나이 0, 인스턴스 수 0) → 프레임 1(dt,

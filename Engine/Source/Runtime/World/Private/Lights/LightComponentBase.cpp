@@ -1,3 +1,5 @@
+#include <Base/Compiler.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -10,6 +12,7 @@
 #include "LightUnitMath.h"
 #include <World/Lights/RenderLightScene.h>
 #include <World/World.h>
+#include <World/WorldLog.h>
 
 // 광원 컴포넌트다(Docs/Design/EngineRuntime 24.2절, D1). 데이터·순수 계산만 있고 렌더 연결은 RS
 // 단계다.
@@ -21,7 +24,7 @@ Result<void> LightComponentBase::SetIntensity(float intensity) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(intensity_, intensity, "intensity");
+    return ChangeLightData(&LightComponentBase::AssignIntensity, intensity, "intensity");
 }
 
 LinearColor LightComponentBase::LinearLightColor() const noexcept {
@@ -29,7 +32,7 @@ LinearColor LightComponentBase::LinearLightColor() const noexcept {
 }
 
 Result<void> LightComponentBase::SetLightColor(Color color) noexcept {
-    return ChangeLightData(lightColor_, color, "lightColor");
+    return ChangeLightData(&LightComponentBase::AssignLightColor, color, "lightColor");
 }
 
 Result<void> LightComponentBase::SetLightColor(const LinearColor& color, bool srgb) noexcept {
@@ -38,7 +41,7 @@ Result<void> LightComponentBase::SetLightColor(const LinearColor& color, bool sr
     }
 
     const Color encoded = srgb ? color.ToSRGB() : color.QuantizeRound();
-    return ChangeLightData(lightColor_, encoded, "lightColor");
+    return ChangeLightData(&LightComponentBase::AssignLightColor, encoded, "lightColor");
 }
 
 Result<void> LightComponentBase::SetAffectsWorld(bool affects) noexcept {
@@ -46,36 +49,34 @@ Result<void> LightComponentBase::SetAffectsWorld(bool affects) noexcept {
         return allowed;
     }
 
-    if (affectsWorld_ != affects) {
-        affectsWorld_ = affects;
-        MarkRenderStateDirtyIfPresent();
-    }
-
-    return Result<void>::Success();
+    return AssignAffectsWorld(affects);
 }
 
 Result<void> LightComponentBase::SetCastShadows(bool cast) noexcept {
-    return ChangeLightData(castShadows_, cast, "castShadows");
+    return ChangeLightData(&LightComponentBase::AssignCastShadows, cast, "castShadows");
 }
 
 Result<void> LightComponentBase::SetCastStaticShadows(bool cast) noexcept {
-    return ChangeLightData(castStaticShadows_, cast, "castStaticShadows");
+    return ChangeLightData(&LightComponentBase::AssignCastStaticShadows, cast, "castStaticShadows");
 }
 
 Result<void> LightComponentBase::SetCastDynamicShadows(bool cast) noexcept {
-    return ChangeLightData(castDynamicShadows_, cast, "castDynamicShadows");
+    return ChangeLightData(&LightComponentBase::AssignCastDynamicShadows, cast,
+                           "castDynamicShadows");
 }
 
 Result<void> LightComponentBase::SetAffectTranslucentLighting(bool affects) noexcept {
-    return ChangeLightData(affectTranslucentLighting_, affects, "affectTranslucentLighting");
+    return ChangeLightData(&LightComponentBase::AssignAffectTranslucentLighting, affects,
+                           "affectTranslucentLighting");
 }
 
 Result<void> LightComponentBase::SetTransmission(bool transmission) noexcept {
-    return ChangeLightData(transmission_, transmission, "transmission");
+    return ChangeLightData(&LightComponentBase::AssignTransmission, transmission, "transmission");
 }
 
 Result<void> LightComponentBase::SetCastVolumetricShadow(bool cast) noexcept {
-    return ChangeLightData(castVolumetricShadow_, cast, "castVolumetricShadow");
+    return ChangeLightData(&LightComponentBase::AssignCastVolumetricShadow, cast,
+                           "castVolumetricShadow");
 }
 
 Result<void> LightComponentBase::SetIndirectLightingIntensity(float intensity) noexcept {
@@ -83,7 +84,8 @@ Result<void> LightComponentBase::SetIndirectLightingIntensity(float intensity) n
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(indirectLightingIntensity_, intensity, "indirectLightingIntensity");
+    return ChangeLightData(&LightComponentBase::AssignIndirectLightingIntensity, intensity,
+                           "indirectLightingIntensity");
 }
 
 Result<void> LightComponentBase::SetVolumetricScatteringIntensity(float intensity) noexcept {
@@ -91,7 +93,7 @@ Result<void> LightComponentBase::SetVolumetricScatteringIntensity(float intensit
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(volumetricScatteringIntensity_, intensity,
+    return ChangeLightData(&LightComponentBase::AssignVolumetricScatteringIntensity, intensity,
                            "volumetricScatteringIntensity");
 }
 
@@ -167,6 +169,19 @@ void LightComponentBase::MarkLightDataChanged() noexcept {
         }
     }
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> LightComponentBase::SettleEditedField(Guid field) noexcept {
+    // UE는 EV가 아니면 세기를 0 이상으로 둔다(LightComponent.cpp:781).
+    using Type = GeneratedType<LightComponentBase>;
+    if (field == Type::NotifyId<&LightComponentBase::intensity_>() &&
+        IntensityUnits() != LightUnits::EV && intensity_ < 0.0f) {
+        return AssignIntensity(0.0f);
+    }
+
+    return SceneComponent::SettleEditedField(field);
+}
+#endif
 
 bool LightComponentBase::HasStaticLighting() const noexcept {
     return Mobility() == ComponentMobility::Static && !GetOwner().IsNull();

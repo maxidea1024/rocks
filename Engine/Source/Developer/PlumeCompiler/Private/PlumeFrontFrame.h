@@ -2,10 +2,12 @@
 
 #include "PlumeFrontNone.h"
 
+#include <Base/Guid.h>
 #include <Core/Containers/Span.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
 #include <NodeGraph/GraphDocument.h>
+#include <Object/AssetId.h>
 #include <Plume/PlumeScriptContext.h>
 #include <Plume/PlumeScriptRole.h>
 #include <PlumeCompiler/PlumeCompileVariable.h>
@@ -53,6 +55,10 @@ struct FrontFrame {
     uint32 mapRoot = FrontNone;
     // 이미터 틀을 열 때의 만난 모듈 이름 수다(닫을 때 그 뒤 이름이 이 틀 안에서 만난 모듈이다).
     uint32 calledStart = 0;
+    // 호출 틀이 부른 스크립트와 해석기가 푼 판이다(빈 판 요청이면 노출 판 — 9.8.6절 해석기 판).
+    // 포트 원소 owner Script의 근원이다. 단계·이미터 틀은 비어 있다.
+    AssetId script;
+    Guid scriptVersion;
 };
 
 } // namespace rocks::plume_compiler_detail

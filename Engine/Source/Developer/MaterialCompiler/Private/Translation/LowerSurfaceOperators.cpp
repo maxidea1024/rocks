@@ -119,6 +119,31 @@ Result<IrValueId> OperatorOperand(LoweringContext& context, StringView key,
     return context.CoerceToWidth(input.Value(), 1, key);
 }
 
+// 읽은 자식들의 종류를 이 연산이 받는가다. 받지 않으면 그 까닭을 진단하고 거짓이다.
+Result<bool> OperatorAcceptsFlow(LoweringContext& context, const SurfaceOperatorShape& shape,
+                                 uint16 flow, uint16 dedicated) noexcept {
+    const uint16 refused = static_cast<uint16>((flow & ~shape.allowed) | dedicated);
+    if (refused == 0) {
+        return Result<bool>::Success(true);
+    }
+
+    // Decal은 뿌리여야 하고(MES:1931–1950), SingleLayerWater는 섞지 못한다(MES:2368–2375).
+    auto reported = Result<void>::Success();
+    if ((flow & SurfaceFlowBit(SurfaceFlow::Decal)) != 0) {
+        reported = OperatorReport(context,
+                                  "Surface To Decal node must be the root of a parameter blending "
+                                  "sub tree: no more surface operations can be applied over its "
+                                  "output.");
+    } else if ((flow & SurfaceFlowBit(SurfaceFlow::SingleLayerWater)) != 0) {
+        reported = OperatorReport(
+            context, "Surface Single Layer Water node cannot be used with parameter blending.");
+    } else {
+        reported = OperatorNotAllowed(context, shape.name, refused);
+    }
+
+    return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
+}
+
 Result<void> LowerSurfaceOperator(LoweringContext& context,
                                   const SurfaceOperatorShape& shape) noexcept {
     SurfaceRecord record;
@@ -127,26 +152,40 @@ Result<void> LowerSurfaceOperator(LoweringContext& context,
     const StringView keys[] = {shape.first, shape.second};
     uint16 flow = 0;
     uint16 dedicated = 0;
+    // 피연산자 하나가 실패해도 나머지를 읽어 오류를 모두 진단한다(5.6.1절 "오류 모으기").
+    bool complete = true;
+    IrValueId pending = NoIrValue;
     for (usize index = 0; index < 2; ++index) {
         if (keys[index].IsEmpty()) {
             continue;
         }
 
         auto child = context.Input(keys[index]);
-        if (!child || child.Value() == NoIrValue) {
-            // 필수 입력 오류나 위쪽 오류가 이미 진단했다.
-            return child ? Result<void>::Success() : Result<void>::Failure(child.Error());
+        if (!child) {
+            return Result<void>::Failure(child.Error());
         }
 
-        // 선행 없는 표면(늦은 진단 자리 값)은 그대로 지나간다(결과에 닿으면 그 노드가 진단된다).
+        if (child.Value() == NoIrValue) {
+            // 필수 입력 오류나 위쪽 오류가 이미 진단했다.
+            complete = false;
+            continue;
+        }
+
         if (context.Builder().Value(child.Value()).op == IrOp::Pending) {
-            return context.Output("Result", child.Value());
+            pending = pending == NoIrValue ? child.Value() : pending;
+            continue;
         }
 
         const SurfaceRecord* inner = context.SurfaceOf(child.Value());
         if (inner == nullptr) {
-            return context.Error(MaterialDiagnosticCode::TypeMismatch, keys[index],
-                                 "Surface input requires a surface value");
+            if (auto reported = context.Error(MaterialDiagnosticCode::TypeMismatch, keys[index],
+                                              "Surface input requires a surface value");
+                !reported) {
+                return reported;
+            }
+
+            complete = false;
+            continue;
         }
 
         flow |= inner->flow;
@@ -159,27 +198,24 @@ Result<void> LowerSurfaceOperator(LoweringContext& context,
         record.children[index] = child.Value();
     }
 
-    // Decal은 뿌리여야 하고(MES:1931–1950), SingleLayerWater는 섞지 못한다(MES:2368–2375).
-    if ((flow & SurfaceFlowBit(SurfaceFlow::Decal)) != 0) {
-        return OperatorReport(context,
-                              "Surface To Decal node must be the root of a parameter blending "
-                              "sub tree: no more surface operations can be applied over its "
-                              "output.");
-    }
-
-    if ((flow & SurfaceFlowBit(SurfaceFlow::SingleLayerWater)) != 0) {
-        return OperatorReport(
-            context, "Surface Single Layer Water node cannot be used with parameter blending.");
-    }
-
-    const uint16 refused = static_cast<uint16>((flow & ~shape.allowed) | dedicated);
-    if (refused != 0) {
-        return OperatorNotAllowed(context, shape.name, refused);
-    }
-
     auto operand = OperatorOperand(context, shape.operandKey, shape.operandDefault);
-    if (!operand || operand.Value() == NoIrValue) {
-        return operand ? Result<void>::Success() : Result<void>::Failure(operand.Error());
+    if (!operand) {
+        return Result<void>::Failure(operand.Error());
+    }
+
+    auto accepted = OperatorAcceptsFlow(context, shape, flow, dedicated);
+    if (!accepted) {
+        return Result<void>::Failure(accepted.Error());
+    }
+
+    // 선행 없는 표면(늦은 진단 자리 값)은 그대로 지나간다. 결과에 닿아야 그 노드가 진단되므로,
+    // 다른 입력이 실패했어도 넘긴다.
+    if (pending != NoIrValue) {
+        return context.Output("Result", pending);
+    }
+
+    if (!complete || !accepted.Value() || operand.Value() == NoIrValue) {
+        return Result<void>::Success();
     }
 
     record.operand = operand.Value();

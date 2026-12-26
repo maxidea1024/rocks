@@ -6,12 +6,14 @@
 #include <Ai/BehaviorTree/Runtime/BtInstance.h>
 #include <Ai/BehaviorTree/Runtime/BtInstanceId.h>
 #include <Ai/BehaviorTree/Runtime/BtNodeIndex.h>
+#include <Ai/BehaviorTree/Runtime/BtNodeInstance.h>
 #include <Ai/BehaviorTree/Runtime/BtSearchData.h>
 #include <Base/TypeTraits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <GameplayTasks/GameplayTaskTypes.h>
@@ -35,6 +37,11 @@ class BtRuntimeDecorator;
 class BtRuntimeRunBehaviorDynamic;
 class BtRuntimeNode;
 class BtRuntimeTask;
+struct BehaviorTreeNodeValue;
+
+namespace detail {
+class BehaviorTreeStepWriter;
+} // namespace detail
 
 // behavior tree 실행기다(UE UBehaviorTreeComponent — Docs/Design/AiRuntime 4장). template 묶음
 // (BuildBehaviorTreeTemplates)의 0번 트리를 돌린다: 실행 요청을 모아 다음 Tick에 탐색하고(자식
@@ -115,6 +122,23 @@ public:
                                    SharedPtr<const BehaviorTreeTemplateSet> subtree,
                                    const BtRuntimeComposite* startingNode = nullptr) noexcept;
 
+    // stack의 task마다 visitor(const BtRuntimeTask& task, int32 instanceIndex)를 부른다(UE
+    // ForEachChildTask). 실행 순번 순이고, startingNode가 있으면 그 composite 아래만 본다. 부르는
+    // 동안 stack을 바꾸면 안 된다(실행 요청은 다음 Tick에 처리하므로 된다).
+    //
+    // 사용 예:
+    //   owner.ForEachChildTask([&](const BtRuntimeTask& task, int32) noexcept { ++count; });
+    template <class Visitor>
+    void ForEachChildTask(Visitor&& visitor,
+                          const BtRuntimeComposite* startingNode = nullptr) const noexcept {
+        using Target = RemoveReferenceT<Visitor>;
+        VisitChildTasks(
+            [](void* target, const BtRuntimeTask& task, int32 instanceIndex) noexcept {
+                (*static_cast<Target*>(target))(task, instanceIndex);
+            },
+            const_cast<void*>(static_cast<const void*>(&visitor)), startingNode);
+    }
+
     // instance의 동적 하위 트리 task가 지금 쓸 트리다: 할당이 있으면 그 묶음 0번(null 묶음은 없음),
     // 없으면 자기 묶음의 기본 번호다. 쓸 트리가 없으면 templates가 null이거나 index가 범위 밖이다.
     void DynamicSubtree(const BtRuntimeRunBehaviorDynamic& node, int32 instanceIndex,
@@ -166,10 +190,11 @@ public:
     void RequestExecution(BtNodeResult continueWithResult) noexcept;
 
     // 실행 요청 본체다(UE RequestExecution). requestedByChildIndex가 0 이상이고 Aborted면 그 가지로
-    // 범위를 좁혀 높은 우선순위로 바꾼다.
+    // 범위를 좁혀 높은 우선순위로 바꾼다. isRecorded가 거짓이면 실행 기록에 요청으로 적지 않는다(UE
+    // bStoreForDebugger).
     void RequestExecution(const BtRuntimeComposite& requestedOn, int32 instanceIndex,
                           const BtRuntimeNode& requestedBy, int32 requestedByChildIndex,
-                          BtNodeResult continueWithResult) noexcept;
+                          BtNodeResult continueWithResult, bool isRecorded = true) noexcept;
 
     // task가 끝났다(UE OnTaskFinished — latent 끝·latent 중단 끝도 이것).
     void OnTaskFinished(const BtRuntimeTask& task, BtNodeResult result) noexcept;
@@ -355,6 +380,18 @@ public:
         return scriptNodeObjects_.View();
     }
 
+    // --- 노드 실행 객체(4.7절 — UE NodeInstances) ---
+
+    // 노드의 실행 객체를 맡고 번호를 준다. 노드가 CleanupMemory(Destroy)에서 뺀다. 오류: 빈 객체
+    // InvalidArgument, 할당 실패 OutOfMemory.
+    Result<BtNodeInstanceKey> AddNodeInstance(SharedPtr<BtNodeInstance> instance) noexcept;
+
+    // 번호의 객체다(없으면 null). 부르는 동안 노드가 빠질 수 있으면 받은 것을 쥐고 부른다.
+    SharedPtr<BtNodeInstance> FindNodeInstance(BtNodeInstanceKey key) const noexcept;
+
+    // 번호의 객체를 놓는다. 있었으면 참이다 — 보관한 memory 사본이 같은 번호를 가질 수 있다.
+    bool RemoveNodeInstance(BtNodeInstanceKey key) noexcept;
+
     // 활성 보조 노드인지다(UE IsAuxNodeActive).
     bool IsAuxNodeActive(const BtRuntimeAuxiliary& node) const noexcept;
     bool IsAuxNodeActive(const BtRuntimeAuxiliary& node, int32 instanceIndex) const noexcept;
@@ -427,6 +464,14 @@ public:
     // 할당 실패.
     Result<void> DescribeActiveTasks(String& out) const noexcept;
     Result<void> DescribeActiveTrees(String& out) const noexcept;
+    // 쌓인 트리마다 뿌리에서 활성 노드까지, 그 뒤에 활성 decorator와 service를 한 줄씩 붙인다(UE
+    // GetDebugInfoString — Docs/Design/AiRuntime 15.4절). 돌지 않으면 아무것도 붙이지 않는다.
+    Result<void> DescribeLogic(String& out) const noexcept override;
+    // instanceIndex번 트리의 노드마다 지금 실행 값의 글을 실행 순번 순으로 out에 붙인다(UE
+    // StoreDebuggerRuntimeValues). 값이 없는 노드는 빼고, 범위 밖이면 아무것도 붙이지 않는다.
+    // BehaviorTreeNodeValue.h를 포함해서 쓴다. 오류: 할당 실패.
+    Result<void> DescribeNodeValues(usize instanceIndex,
+                                    Array<BehaviorTreeNodeValue>& out) const noexcept;
 
     // node memory 블록을 persistent 사본과 주고받는다(UE CopyInstanceMemoryToPersistent·
     // FromPersistent — 탐색 되돌림).
@@ -446,6 +491,17 @@ protected:
     bool IsReadyToStart() const noexcept override;
 
 private:
+    // DescribeLogic의 줄이다. 앞의 것은 뿌리에서 node까지의 줄을 차례로 붙인다.
+    Result<void> DescribeNodesFromRoot(const BtInstance& instance, const BtRuntimeNode& node,
+                                       String& out) const noexcept;
+    Result<void> DescribeNode(const BtInstance& instance, const BtRuntimeNode& node,
+                              StringView indent, String& out) const noexcept;
+
+    // 듣는 쪽이 있으면 단계를 모으고 없으면 그만둔다(17.2절).
+    void UpdateStepWriter() noexcept;
+    // 지금 상태의 단계를 시작한다. 모으지 않으면 아무 일도 없다.
+    void BeginStep(bool hasActiveNodes) noexcept;
+
     // 기본 트리 로드(6.6절).
     static void OnDefaultTreeReady(const ComponentAssetReady& ready) noexcept;
     void RequestDefaultTree() noexcept;
@@ -531,6 +587,17 @@ private:
         double endTime = 0.0;
     };
 
+    // 노드가 맡긴 실행 객체 한 칸이다(4.7절).
+    struct NodeInstanceEntry {
+        BtNodeInstanceKey key = InvalidBtNodeInstanceKey;
+        SharedPtr<BtNodeInstance> instance;
+    };
+
+    using TaskVisitor = void (*)(void* target, const BtRuntimeTask& task,
+                                 int32 instanceIndex) noexcept;
+    void VisitChildTasks(TaskVisitor visitor, void* target,
+                         const BtRuntimeComposite* startingNode) const noexcept;
+
     // 남은 task를 모두 TaskOwnerEnded로 끝내고 표를 비운다(instance stack이 빌 때).
     void EndAllGameplayTasks() noexcept;
     // AI controller의 GameplayTasksComponent handle이다(없으면 null).
@@ -588,6 +655,8 @@ private:
     void ReceivedTaskMessage(const BtRuntimeTask& task, const AiMessage& message) noexcept;
     void SuspendBranchActions(BtBranchAction actions) noexcept;
     void ResumeBranchActions() noexcept;
+    // 미뤄 둔 branch action을 처리한다. 아직 미루는 중이면 그대로 둔다.
+    void RunPendingBranchActions() noexcept;
     bool IsSuspended(BtBranchAction action) const noexcept;
     void QueueBranchAction(const BtRuntimeNode* node, BtNodeResult result,
                            BtBranchAction action) noexcept;
@@ -611,6 +680,25 @@ private:
 
         ~SuspendScope() noexcept {
             owner_.ResumeBranchActions();
+        }
+
+    private:
+        BehaviorTreeComponent& owner_;
+    };
+
+    // 탐색 중 decorator와 service를 부르는 범위다(AID111). 그 안에서 부른 StopTree·Cleanup·다시
+    // 시작은 탐색이 쓰는 instance를 없애므로, 탐색이 끝난 뒤(또는 다음 Tick)로 미룬다.
+    class SearchCallbackScope {
+    public:
+        explicit SearchCallbackScope(BehaviorTreeComponent& owner) noexcept : owner_(owner) {
+            ++owner_.searchCallbackDepth_;
+        }
+
+        SearchCallbackScope(const SearchCallbackScope&) = delete;
+        SearchCallbackScope& operator=(const SearchCallbackScope&) = delete;
+
+        ~SearchCallbackScope() noexcept {
+            --owner_.searchCallbackDepth_;
         }
 
     private:
@@ -646,11 +734,21 @@ private:
     ROCKS_NATIVE() Array<GameplayTaskEntry> gameplayTasks_;
     ROCKS_NATIVE() Array<DynamicSubtreeEntry> dynamicSubtrees_;
     ROCKS_NATIVE() Array<TagCooldownEntry> tagCooldowns_;
+    ROCKS_NATIVE() Array<NodeInstanceEntry> nodeInstances_;
+    ROCKS_NATIVE() BtNodeInstanceKey lastNodeInstanceKey_ = InvalidBtNodeInstanceKey;
     // InstanceTemplates의 범위 밖 결과다(빈 묶음 — 참조를 돌려주려고 둔다).
     ROCKS_NATIVE() SharedPtr<const BehaviorTreeTemplateSet> noTemplates_;
+    // 듣는 쪽이 있는 동안만 있다(17.2절).
+    ROCKS_NATIVE() UniquePtr<detail::BehaviorTreeStepWriter> stepWriter_;
+    // stepWriter_를 만들지 못했다고 이미 알렸다.
+    ROCKS_NATIVE() bool hasReportedStepWriter_ = false;
+    // 낸 단계의 수와 트리를 시작한 횟수다.
+    ROCKS_NATIVE() uint64 stepNumber_ = 0;
+    ROCKS_NATIVE() uint64 stepRun_ = 0;
     ROCKS_NATIVE() RandomStream random_;
     ROCKS_NATIVE() ObjectHandle blackboard_;
     ROCKS_NATIVE() BtBranchAction suspendedBranchActions_ = BtBranchAction::None;
+    ROCKS_NATIVE() uint16 searchCallbackDepth_ = 0;
     ROCKS_NATIVE() uint16 activeInstanceIndex_ = 0;
     ROCKS_NATIVE() float nextTickDeltaTime_ = 0.0f;
     ROCKS_NATIVE() float accumulatedTickDeltaTime_ = 0.0f;

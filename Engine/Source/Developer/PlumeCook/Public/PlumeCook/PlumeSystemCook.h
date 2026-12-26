@@ -14,6 +14,10 @@
 // MissingDependency(related = 이미터 id), 컴파일 Error PlumeSystemCompileFailed(detail = 첫 Error
 // 메시지 code 번호, 오류 InvalidArgument), 컴파일 Warning마다 처리기 경고 PlumeSystemCompileWarning
 // (setting = 메시지 code 번호), verify 불일치 NuggetMismatch, required 너겟 실패는 그 오류다.
+// 포트 객체(9.9.6절): 실행이 쓰는 기본값 표 원소의 규칙 위반 PlumePortDefaultInvalid(detail =
+// PlumePortDefaultIssueKind 값, related = 주인 에셋 — 이미터 사본이면 slot id), User 포트 매개변수
+// 객체 없음·class 다름 PlumeUserPortParameterInvalid(detail 1·2), 쓰지 않는 시스템·이미터 원소의
+// 규칙 위반은 처리기 경고 PlumePortDefaultUnused(setting = 진단 종류 값)다.
 // 메시지 문구는 영어 로그로 남는다.
 //
 // 사용 예(호스트 — 명령 동안 처리기를 쥔다):
@@ -24,11 +28,13 @@
 // 전용이다.
 namespace rocks {
 
-// 처리기 정체성이다(버전 1: PU5h3b2 첫 판). 출력 배치가 바뀌면 버전을 올린다(컴파일러·형식 버전은
-// 설정 키가 담는다 — PlumeSystemCookVersions).
+// 처리기 정체성이다(버전 1: PU5h3b2 첫 판, 2: PU6b cutout 교환, 3: PU8c2 포트 객체 사본
+// portObjects — Docs/Design/Plume/09-DataPorts/09.9-Pu8cPortCook.ko.md 9.9.6절, 4: PU8d2 포트
+// 이미터 의존으로 다시 컴파일 — 09.10-Pu8dPortRuntime.ko.md 9.10.8절). 출력 배치가 바뀌면 버전을
+// 올린다(컴파일러·형식 버전은 설정 키가 담는다 — PlumeSystemCookVersions).
 inline constexpr NuggetProcessorId PlumeSystemCookProcessorId{
     Guid{0x524f434b504c5359ull, 0x0000000000000001ull},
-    Guid{0x524f434b504c5356ull, 0x0000000000000002ull}};
+    Guid{0x524f434b504c5356ull, 0x0000000000000004ull}};
 
 class ROCKS_PLUMECOOK_API PlumeSystemCookProcessor final : public CookProcessor {
 public:

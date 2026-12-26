@@ -29,7 +29,7 @@ class ROCKS_AI_API AiSystem final : public WorldSubsystem {
 public:
     explicit AiSystem(Allocator& allocator) noexcept;
 
-    // World Subsystem 목록에 넣을 생성 정보다(이름 "AiSystem", Game·Tryout·Preview World).
+    // World Subsystem 목록에 넣을 생성 정보다(이름 "AiSystem", Game·Tryout·Preview·Editor World).
     static WorldSubsystemType Type() noexcept;
 
     // World가 닫힐 때 남은 등록을 비운다.

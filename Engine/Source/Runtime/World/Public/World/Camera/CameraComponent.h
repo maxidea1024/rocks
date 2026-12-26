@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
@@ -77,6 +78,11 @@ public:
     // 시야 허용 범위다(UE FieldOfView ClampMin 5·ClampMax 170 — 그 밖은 거부한다).
     static constexpr double MinFieldOfView = 5.0;
     static constexpr double MaxFieldOfView = 170.0;
+    // 편집한 값이 범위를 벗어나면 옮기는 끝이다(직교 폭은 0보다 커야 한다. 종횡비는 UE ClampMin·
+    // ClampMax다 — 실행 중 setter는 0보다 큰 값을 모두 받는다).
+    static constexpr double MinOrthoWidth = 0.001;
+    static constexpr double MinEditedAspectRatio = 0.1;
+    static constexpr double MaxEditedAspectRatio = 100.0;
 
     explicit CameraComponent(Allocator& allocator) noexcept
         : SceneComponent(allocator), postProcessAssets_(allocator) {
@@ -95,7 +101,7 @@ public:
     }
 
     void SetProjection(CameraProjection projection) noexcept {
-        projection_ = projection;
+        ChangeField(&CameraComponent::AssignProjection, projection);
     }
 
     double OrthoWidth() const noexcept {
@@ -117,7 +123,7 @@ public:
     }
 
     void SetConstrainAspectRatio(bool constrain) noexcept {
-        constrainAspectRatio_ = constrain;
+        ChangeField(&CameraComponent::AssignConstrainAspectRatio, constrain);
     }
 
     bool UsesPawnControlRotation() const noexcept {
@@ -125,7 +131,7 @@ public:
     }
 
     void SetUsePawnControlRotation(bool use) noexcept {
-        usePawnControlRotation_ = use;
+        ChangeField(&CameraComponent::AssignUsePawnControlRotation, use);
     }
 
     // 이 카메라로 볼 때 볼륨 위에 섞는 후처리 숫자 설정이다(UE PostProcessSettings — Renderer
@@ -171,42 +177,61 @@ public:
     }
 
 protected:
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+
+    // 파생이 편집을 막거나 맞출 때 쓰는 필드 id다.
+    static Guid FieldOfViewField() noexcept;
+    static Guid AspectRatioField() noexcept;
+#endif
     // Render 상태는 World 후처리 원천 목록에 있는 것이다(에셋을 미리 준비한다 — Renderer 51.9.4절).
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "fieldOfView", Edit, Category = "Camera Settings", Min = 5,
-                   Max = 170, Units = "Degrees",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "fieldOfView", Edit, Category = "Camera Settings",
+                   Min = 5, Max = 170, Units = "Degrees",
                    Help = "Horizontal field of view in perspective mode.")
     double fieldOfView_ = DefaultFieldOfView;
-    ROCKS_PROPERTY(ReadOnly, Name = "projection", Edit, Category = "Camera Settings",
+    ROCKS_SETTER(AssignFieldOfView, fieldOfView_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "projection", Edit, Category = "Camera Settings",
                    DisplayName = "Projection Mode")
     CameraProjection projection_ = CameraProjection::Perspective;
-    ROCKS_PROPERTY(ReadOnly, Name = "orthoWidth", Edit, Category = "Camera Settings", Min = 0,
-                   ExclusiveMin, Units = "Centimeters",
+    ROCKS_SETTER(AssignProjection, projection_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "orthoWidth", Edit, Category = "Camera Settings",
+                   Min = 0, ExclusiveMin, Units = "Centimeters",
                    Help = "Width of the view in orthographic mode.")
     double orthoWidth_ = DefaultOrthoWidth;
-    ROCKS_PROPERTY(ReadOnly, Name = "aspectRatio", Edit, Category = "Camera Settings", Min = 0.1,
-                   Max = 100, EnableIf = "constrainAspectRatio", Help = "Width divided by height.")
+    ROCKS_SETTER(AssignOrthoWidth, orthoWidth_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "aspectRatio", Edit, Category = "Camera Settings",
+                   Min = 0.1, Max = 100, EnableIf = "constrainAspectRatio",
+                   Help = "Width divided by height.")
     double aspectRatio_ = DefaultAspectRatio;
-    ROCKS_PROPERTY(ReadOnly, Name = "constrainAspectRatio", Edit, Category = "Camera Options",
+    ROCKS_SETTER(AssignAspectRatio, aspectRatio_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "constrainAspectRatio", Edit,
+                   Category = "Camera Options",
                    Help = "Add black bars when the view does not match the aspect ratio.")
     bool constrainAspectRatio_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "usePawnControlRotation", Edit, Category = "Camera Options",
+    ROCKS_SETTER(AssignConstrainAspectRatio, constrainAspectRatio_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "usePawnControlRotation", Edit,
+                   Category = "Camera Options",
                    Help = "Use the view rotation of the controlling pawn.")
     bool usePawnControlRotation_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "postProcessSettings", Edit, Category = "Post Process",
+    ROCKS_SETTER(AssignUsePawnControlRotation, usePawnControlRotation_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "postProcessSettings", Edit, Category = "Post Process",
                    FlattenStruct)
     PostProcessSettings postProcessSettings_;
-    ROCKS_PROPERTY(ReadOnly, Name = "postProcessAssets", Edit, Category = "Post Process",
+    ROCKS_SETTER(AssignPostProcessSettings, postProcessSettings_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "postProcessAssets", Edit, Category = "Post Process",
                    FlattenStruct)
     PostProcessAssets postProcessAssets_;
-    ROCKS_PROPERTY(ReadOnly, Name = "postProcessBlendWeight", Edit, Category = "Post Process",
-                   SliderMin = 0, SliderMax = 1,
+    ROCKS_SETTER(AssignPostProcessAssets, postProcessAssets_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "postProcessBlendWeight", Edit,
+                   Category = "Post Process", SliderMin = 0, SliderMax = 1,
                    Help = "Weight of the camera post process settings. One is full.")
     float postProcessBlendWeight_ = 1.0f;
+    ROCKS_SETTER(AssignPostProcessBlendWeight, postProcessBlendWeight_)
 };
 
 } // namespace rocks
