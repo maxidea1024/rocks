@@ -14,6 +14,10 @@ struct ProjectShaderSettings {
     bool irisNormal = false;
     // Forward+ base pass가 screen-space 반사를 읽는다(UE r.Mobile.ScreenSpaceReflections).
     bool forwardScreenSpaceReflections = false;
+    // 구운 조명을 읽는다(UE r.AllowStaticLighting — Renderer 30.6.4절). 거짓이면 라이트맵 셰이더가
+    // 쿠킹되지 않았으므로 장면 연결이 구운 조명을 쓰지 않는다
+    // (RenderSceneConnection::SetStaticLighting).
+    bool allowStaticLighting = true;
 
     bool operator==(const ProjectShaderSettings&) const noexcept = default;
 };

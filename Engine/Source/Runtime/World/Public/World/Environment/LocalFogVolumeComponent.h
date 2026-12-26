@@ -103,45 +103,60 @@ protected:
     void DestroySystemState(SystemStateKind kind) noexcept override;
     void OnTransformUpdated() noexcept override;
 
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
     // 값이 바뀌면 렌더 장면에 다시 보낸다.
     void MarkFogValuesDirty() noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "radialFogExtinction", Edit,
-                   Category = "Radial Fog Distribution", Min = 0, Max = 2,
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkFogValuesDirty", Name = "radialFogExtinction",
+                   Edit, Category = "Radial Fog Distribution", Min = 0, Max = 2,
                    Help = "Density of the radial fog at the center of the unit sphere.")
     float radialFogExtinction_ = DefaultRadialFogExtinction;
-    ROCKS_PROPERTY(ReadOnly, Name = "heightFogExtinction", Edit,
-                   Category = "Height Fog Distribution", Min = 0, Max = 2,
+    ROCKS_SETTER(AssignRadialFogExtinction, radialFogExtinction_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkFogValuesDirty", Name = "heightFogExtinction",
+                   Edit, Category = "Height Fog Distribution", Min = 0, Max = 2,
                    Help =
                        "Density of the height fog at height 0 of the unit sphere. Its coverage is "
                        "combined with the radial fog coverage.")
     float heightFogExtinction_ = DefaultHeightFogExtinction;
-    ROCKS_PROPERTY(ReadOnly, Name = "heightFogFalloff", Edit, Category = "Height Fog Distribution",
-                   Min = 1, Max = 5000,
+    ROCKS_SETTER(AssignHeightFogExtinction, heightFogExtinction_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkFogValuesDirty", Name = "heightFogFalloff", Edit,
+                   Category = "Height Fog Distribution", Min = 1, Max = 5000,
                    Help = "How fast the height fog density decreases with height.")
     float heightFogFalloff_ = DefaultHeightFogFalloff;
-    ROCKS_PROPERTY(ReadOnly, Name = "heightFogOffset", Edit, Category = "Height Fog Distribution",
-                   Min = -2, Max = 2, Help = "Height offset in unit sphere space.")
+    ROCKS_SETTER(AssignHeightFogFalloff, heightFogFalloff_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkFogValuesDirty", Name = "heightFogOffset", Edit,
+                   Category = "Height Fog Distribution", Min = -2, Max = 2,
+                   Help = "Height offset in unit sphere space.")
     float heightFogOffset_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "fogPhaseG", Edit, Category = "Shading", Min = 0, Max = 0.999,
+    ROCKS_SETTER(AssignHeightFogOffset, heightFogOffset_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkFogValuesDirty", Name = "fogPhaseG", Edit,
+                   Category = "Shading", Min = 0, Max = 0.999,
                    Help = "Directionality of the scattering inside the volume.")
     float fogPhaseG_ = DefaultFogPhaseG;
-    ROCKS_PROPERTY(ReadOnly, Name = "fogAlbedo", Edit, Category = "Shading",
-                   Help = "Albedo of the fog medium.")
+    ROCKS_SETTER(AssignFogPhaseG, fogPhaseG_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkFogValuesDirty", Name = "fogAlbedo", Edit,
+                   Category = "Shading", Help = "Albedo of the fog medium.")
     LinearColor fogAlbedo_ = LinearColor::White();
-    ROCKS_PROPERTY(ReadOnly, Name = "fogEmissive", Edit, Category = "Shading",
-                   Help = "Emissive luminance of the fog medium.")
+    ROCKS_SETTER(AssignFogAlbedo, fogAlbedo_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkFogValuesDirty", Name = "fogEmissive", Edit,
+                   Category = "Shading", Help = "Emissive luminance of the fog medium.")
     LinearColor fogEmissive_ = LinearColor::Black();
-    ROCKS_PROPERTY(ReadOnly, Name = "fogStartDistance", Edit, Category = "Shading",
-                   Units = "Centimeters", Min = 0,
+    ROCKS_SETTER(AssignFogEmissive, fogEmissive_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkFogValuesDirty", Name = "fogStartDistance", Edit,
+                   Category = "Shading", Units = "Centimeters", Min = 0,
                    Help = "Distance from the camera where the volume starts to appear.")
     float fogStartDistance_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "fogSortPriority", Edit, Category = "Sorting", Min = -127,
-                   Max = 127,
+    ROCKS_SETTER(AssignFogStartDistance, fogStartDistance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkFogValuesDirty", Name = "fogSortPriority", Edit,
+                   Category = "Sorting", Min = -127, Max = 127,
                    Help = "Lower priorities draw behind higher ones; equal priorities sort by "
                           "distance.")
     int32 fogSortPriority_ = 0;
+    ROCKS_SETTER(AssignFogSortPriority, fogSortPriority_)
     // 렌더 장면 항목(RenderLightScene — generation 0이면 없음)이다.
     ROCKS_NATIVE() uint32 renderFogIndex_ = 0;
     ROCKS_NATIVE() uint32 renderFogGeneration_ = 0;

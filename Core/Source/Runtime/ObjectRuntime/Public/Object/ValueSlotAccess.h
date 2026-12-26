@@ -13,8 +13,8 @@ struct RuntimeValueOps;
 // 만들어 load로 읽고 store로 쓴다.
 //
 // slot은 멤버 값이면 detail::ErasedSlot 주소, 형식 지움 배열(detail::ErasedArray)의 enum 원소면
-// int64 주소다. 어느 쪽인지는 표가 정하며(MemberValueSlotAccess·EnumElementSlotAccess) 서로 바꿔
-// 쓰지 않는다.
+// int64 주소, 객체 밖 enum 필드의 상자면 FieldValue 주소다. 어느 쪽인지는 표가 정하며
+// (MemberValueSlotAccess·EnumElementSlotAccess·EnumBoxSlotAccess) 서로 바꿔 쓰지 않는다.
 //
 // 사용 예:
 //   const ValueSlotAccess& access = *location.SlotAccess();
@@ -43,6 +43,10 @@ MemberValueSlotAccess(ValueKind kind, ValueKind enumUnderlying) noexcept;
 // 형식 지움 배열의 enum 원소(int64)의 접근 표다. underlying이 정수 8종이 아니면 null이다.
 ROCKS_OBJECTRUNTIME_API const ValueSlotAccess*
 EnumElementSlotAccess(ValueKind enumUnderlying) noexcept;
+
+// 형식 지움 단일 값 상자(MakeErasedExternalFieldOps(false) — FieldValue)에 든 enum의 접근 표다.
+// store는 상자의 kind·type을 그대로 둔다. underlying이 정수 8종이 아니면 null이다.
+ROCKS_OBJECTRUNTIME_API const ValueSlotAccess* EnumBoxSlotAccess(ValueKind enumUnderlying) noexcept;
 
 } // namespace detail
 

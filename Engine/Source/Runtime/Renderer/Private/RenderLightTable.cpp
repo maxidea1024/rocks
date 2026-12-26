@@ -98,6 +98,11 @@ const char* RenderLightTable::ValidateDesc(const RenderLightDesc& desc) noexcept
         return "light shadow values are out of range";
     }
 
+    if (desc.shadowMapChannel < RenderNoShadowMapChannel ||
+        desc.shadowMapChannel >= RenderShadowMapChannelCount) {
+        return "light shadow map channel is out of range";
+    }
+
     if (desc.kind == RenderLightKind::Spot &&
         (desc.cosOuterCone < -1.0f || desc.cosOuterCone > 1.0f ||
          desc.invCosConeDifference <= 0.0f)) {
@@ -422,7 +427,7 @@ const RenderLightDesc* RenderLightTable::FirstDirectionalLight() const noexcept 
     const RenderLightDesc* first = nullptr;
     for (uint32 row = 0; row < alive_.Size(); ++row) {
         const RenderLightDesc& desc = descs_[row];
-        if (!alive_[row] || desc.kind != RenderLightKind::Directional) {
+        if (!alive_[row] || desc.kind != RenderLightKind::Directional || desc.directLightingBaked) {
             continue;
         }
 
@@ -547,6 +552,11 @@ RenderLightTable::GatherViewLights(const RenderView& view, ViewLights& out,
         }
 
         const RenderLightDesc& desc = descs_[row];
+        // 구운 직접광은 라이트맵에 있다(30.6.6절 RS7e1).
+        if (desc.directLightingBaked) {
+            continue;
+        }
+
         if (desc.kind == RenderLightKind::Directional) {
             if (auto pushed = out.directional.TryPushBack(row); !pushed) {
                 return pushed;

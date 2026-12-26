@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Result.h>
+#include <Core/Text/NamePool.h>
 #include <Plume/PlumeInterpolatedSpawnMode.h>
 #include <PlumeCompiler/PlumeCompiledScript.h>
 
@@ -25,11 +26,15 @@ namespace rocks::plume_compiler_detail {
 // - mode: Interpolation 또는 RunUpdateScript(NoInterpolation이면 InvalidArgument).
 // - emitter: slot 번호(link가 더하는 엔진 uniform 근원의 이미터).
 // - optimize: 결과 IR 최적화 여부(요청 optimize).
-// 오류: OutOfMemory, CapacityExceeded(IR·VM 한도·이벤트 데이터셋 합이 PlumeVmMaxDataSets 넘음 —
-// ScriptTooLarge), 그 밖(InvalidArgument 등 — link 입력 결함, InternalError로 알린다).
+// - names: 두 결과의 Name이 사는 등록표 pool이다(갱신 쪽 포트 원소의 "#n" 이름을 만든다).
+// 성공하면 ports·externals도 합친 테이블이다(생성 쪽 그대로 + 갱신 쪽에만 있는 원소·선언 — 9.8.7절,
+// 갱신 쪽 mapWrites는 버림).
+// 오류: OutOfMemory, CapacityExceeded(IR·VM 한도·이벤트 데이터셋 합이 PlumeVmMaxDataSets 넘음·
+// 합친 포트가 PlumeMaxScriptPorts·선언이 PlumeVmMaxExternals 넘음 — ScriptTooLarge), 그 밖
+// (InvalidArgument 등 — link 입력 결함, InternalError로 알린다).
 Result<void> PlumeLinkInterpolatedSpawn(PlumeCompiledScript& spawn,
                                         const PlumeCompiledScript& update,
                                         PlumeInterpolatedSpawnMode mode, int32 emitter,
-                                        bool optimize) noexcept;
+                                        bool optimize, NamePool& names) noexcept;
 
 } // namespace rocks::plume_compiler_detail

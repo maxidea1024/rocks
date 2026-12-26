@@ -19,6 +19,7 @@
 #include <Platform/Clock.h>
 #include <Progress/ProgressBinding.h>
 #include <Progress/ProgressScope.h>
+#include <TargetProfiles/TargetProfile.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
@@ -177,6 +178,13 @@ Result<void> LightBakeSession::Run::Start(World& world, const LightBakeRequest& 
 
     cancelSource = Move(source.Value());
     cancel = progress.BeginExtract(cancelSource.Token());
+    // 바로 앞의 편집이 변환이나 파괴를 미뤄 두었으면 추출이 옛 값을 읽는다.
+    if (!world.IsSettled()) {
+        if (auto settled = world.Settle(); !settled) {
+            return settled;
+        }
+    }
+
     Array<BakeDiagnostic> checks(detail::IgnisAllocator());
     if (auto checked = Check(world, request, checks); !checked) {
         return checked;
@@ -269,6 +277,15 @@ Result<void> LightBakeSession::Run::Check(World& world, const LightBakeRequest& 
     memoryBudgetMiB = static_cast<uint32>(math::Max(settings.cpuMemoryBudgetMiB, 0));
     if (!isDisabled && settings.backend == LightBakeBackend::Gpu) {
         if (auto added = AddGpuUnavailable(checks); !added) {
+            return added;
+        }
+    }
+
+    // 굽지 않는 World는 옛 결과를 비우므로 막지 않는다.
+    if (!isDisabled && !request.profile->shaderSettings.allowStaticLighting) {
+        if (auto added = bake_session::AddRefusal(
+                bake_session::BakeRefusal::StaticLightingNotAllowed, AssetId{}, 0, checks);
+            !added) {
             return added;
         }
     }

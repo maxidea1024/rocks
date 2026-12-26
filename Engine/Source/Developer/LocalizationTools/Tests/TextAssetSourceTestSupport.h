@@ -39,7 +39,7 @@ struct FakeCode {
 // 가짜 공급의 에셋 하나다. file은 시험 폴더 기준 상대 경로다. failure가 None이 아니면 모으기가 그
 // 오류(이유 reason)로 실패한다.
 struct FakeAsset {
-    TextSyncAssetMount mount;
+    StringView mount;
     StringView path;
     StringView id;
     StringView file;
@@ -53,13 +53,28 @@ struct FakeAsset {
 // 기록한다.
 class FakeAssetSource final : public TextSyncAssetSource {
 public:
+    // 시험 저장소의 엔진 플러그인이다. 따로 정하지 않으면 프로젝트가 이것만 켰다.
+    static constexpr StringView DefaultPluginMounts[] = {"/Zed"};
+
     FakeAssetSource(const texttooltest::CommandScratch& scratch,
                     Span<const FakeAsset> assets) noexcept
         : contentFolders(TextAllocator()), gathered(TextAllocator()), scratch_(scratch),
           assets_(assets) {
     }
 
-    Result<void> ListAssets(TextSyncAssetMount mount, StringView contentFolder,
+    // `/Engine`·`/Game`이 아닌 마운트(플러그인)는 pluginMounts에 있을 때만 있다.
+    Result<bool> HasMount(StringView mount) noexcept override {
+        ++mountQueries;
+        for (const StringView plugin : pluginMounts) {
+            if (plugin == mount) {
+                return Result<bool>::Success(true);
+            }
+        }
+
+        return Result<bool>::Success(false);
+    }
+
+    Result<void> ListAssets(StringView mount, StringView contentFolder,
                             Array<TextSyncAssetEntry>& out) noexcept override {
         ++lists;
         String folder(TextAllocator());
@@ -131,9 +146,11 @@ public:
     }
 
     usize lists = 0;
+    usize mountQueries = 0;
+    Span<const StringView> pluginMounts{DefaultPluginMounts};
     // listFailureMount의 열거가 이 오류로 실패한다(None이면 실패하지 않는다).
     ErrorCode listFailure = ErrorCode::None;
-    TextSyncAssetMount listFailureMount = TextSyncAssetMount::Engine;
+    StringView listFailureMount = "/Engine";
     // 문구의 asset·file을 받은 값과 다르게 채운다(공급 계약 위반).
     bool wrongAsset = false;
     bool wrongFile = false;

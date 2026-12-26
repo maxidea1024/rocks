@@ -17,7 +17,7 @@
 | CR5 | EditorOnly 컴포넌트와 쿠킹 제외, 태그(`TagSet`) | 일부(런타임 EditorOnly — CM0, Name 태그 — ER 31장) | 런타임 EditorOnly 규칙은 CM0(ER 23.2절), Name 배열 태그(UE `Tags`·`ComponentTags`)는 ER 31장이다. 계층 태그 사전과 쿠킹 쪽이 남는다. 처음 조사: `World/Component.h`에 없었다. A0-B `EditorOnly` 지정자는 필드 단위다. 객체 단위 EditorOnly는 패키지 Exports 플래그로 예약만 됐고 클래스 지정자가 없으며 reader는 그 비트를 `CorruptPackage`로 거부한다(AssetSystem 243행 — 켜려면 schemaVersion을 올린다). 태그 사전은 계획만 있다 | EIP 20.1절(태그), AssetSystem 패키지 형식 개정, MetaCompiler 클래스 지정자 |
 | CR6 | 컴포넌트 타입 규칙(Actor당 하나·필수 동반·상호 배타)을 타입 메타로 | 구현(CM0a — `Component::TypeRules`, ER 23.2절) | — | EIP 20.2절 |
 | CR7 | 이벤트 slot 표(overlap·hit·타임라인·재생 끝 등 컴포넌트 이벤트를 구독이 있을 때만 저장) | 해소(2026-11-28) — 컴포넌트 이벤트는 리플렉션 `Event` 필드다(16 byte, 상태는 구독이 생길 때 할당 — EventReflection ED13). 물리 PH4e가 hit·overlap을 그렇게 넣었다(`Actor::actorHit` 등). 이벤트 필드가 없는 이벤트(Sparks 확장 이벤트·native `Changed`·World 이벤트)의 slot 표는 SE-W8(Sparks EI3) 몫으로 남는다 | `World/Actor.h`·`PrimitiveComponent.h`의 `Event` 필드 | EventReflection ED13, SE-W8 |
-| CR8 | World 필드 편집 setter·통지(CU5) — 속성을 바꾸면 CR1의 "다시 보내기" 표시 | 없음 | ER 14절 "World 필드는 ReadOnly" | ReflectionExtensions CU5 |
+| CR8 | World 필드 편집 setter·통지(CU5) — 속성을 바꾸면 CR1의 "다시 보내기" 표시 | 광원 끝(EngineRuntime 24.2.9절). 다음은 PrimitiveComponent·StaticMeshComponent, 그다음 나머지 | ER 14절 "World 필드는 ReadOnly" | ReflectionExtensions CU5 |
 | CR8a | Tick 단계 UE 대응: Rocks 단계(PrePhysics·Physics·PostPhysics·LateUpdate·PreRender)와 UE `ETickingGroup`(`EE/EngineBaseTypes.h:86–104`) 대응, 물리 결과 반영·skeletal mesh 물리 마무리 지점 | 결정(CD11) — 구현은 물리·애니메이션 컴포넌트와 함께 | ER 8절 대응표 | ER 8절 |
 
 ### 4.2 에셋·데이터

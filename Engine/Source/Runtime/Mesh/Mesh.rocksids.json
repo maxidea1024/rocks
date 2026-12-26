@@ -2581,6 +2581,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::lightmapLod",
+      "id": "305312a0a4c74696b8dcd4950143fadc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMeshRenderLod::positions",
       "id": "43db4d1704084b70b0e36f19827bb0a8",
       "aliases": [],

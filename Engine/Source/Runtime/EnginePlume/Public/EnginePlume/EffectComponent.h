@@ -2,6 +2,7 @@
 
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/Quaternion.h>
@@ -10,6 +11,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/Name.h>
 #include <EnginePlume/EffectEmitterBounds.h>
@@ -21,11 +23,15 @@
 #include <EnginePlume/PlumeEffectHandle.h>
 #include <EnginePlume/PlumeSystemRuntimeData.h>
 #include <Meta/Annotations.h>
+#include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
 #include <Object/Event.h>
+#include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
 #include <Plume/PlumeAgeDriver.h>
 #include <Plume/PlumeAgeUpdateMode.h>
+#include <Plume/PlumeDataPort.h>
+#include <Plume/PlumePortRuntime.h>
 #include <Plume/PlumeStoredParameter.h>
 #include <Plume/PlumeSystem.h>
 #include <Plume/PlumeTypeId.h>
@@ -97,6 +103,18 @@ private:
                    Category = "Parameters",
                    Help = "Assets of object user parameter overrides, in override order.")
     Array<SoftObjectRef<Object>> parameterOverrideObjects_;
+    // User 포트 override다(Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.7절 개정
+    // 150 — UE OverrideParameters의 DI 사본). k번째 이름(World name pool 이름, 대소문자 무시로
+    // 유일) ↔ k번째 객체(이 컴포넌트의 하위 객체). 이름 표의 리플렉션 쓰기는 setter를 지나 Apply가
+    // 실행 객체를 다시 만든다. 객체 표는 Registry 참조 필드라 setter·Apply를 둘 수 없어(RMC2903)
+    // 리플렉션 쓰기가 다음 다시 맞추기(시스템 준비·등록 해제·RefreshUserPort)에 반영된다.
+    ROCKS_PROPERTY(ReadOnly, Apply = "RestartUserPorts", Name = "userPortOverrideNames", Edit,
+                   Category = "Parameters",
+                   Help = "Names of the data port user parameters this component overrides.")
+    Array<Name> userPortOverrideNames_;
+    ROCKS_PROPERTY(ReadOnly, Name = "userPortOverrideObjects", Edit, Category = "Parameters",
+                   Help = "Data port objects used instead of the system defaults, in name order.")
+    ObjectRefArray<PlumeDataPort> userPortOverrideObjects_;
 
 public:
     // 저장된 override 목록 전체를 바꾼다(Details·undo의 리플렉션 쓰기와 같은 길 — 같은 값이면
@@ -110,6 +128,13 @@ public:
     // 객체 override 참조 목록 전체를 바꾼다(위와 같다 — 차례는 객체 override 차례).
     ROCKS_SETTER(AssignParameterOverrideObjects, parameterOverrideObjects_)
     ROCKS_GETTER(ParameterOverrideObjects, parameterOverrideObjects_)
+    // User 포트 override 이름 표 전체를 바꾼다(Details·undo의 리플렉션 쓰기와 같은 길 — 바뀌면 모든
+    // override 실행 객체를 다시 만든다). 보통은 UserPortOverride·ClearUserPortOverride를 쓴다(객체
+    // 표와 함께 바꾼다). 객체 표와 길이가 다르면 짧은 쪽까지만 쓰고 Warning 한 번이다.
+    // 사용 예(이름만 비우기 — 객체 표가 남아 어긋난다):
+    //   (void)effect.AssignUserPortOverrideNames(Array<Name>(allocator));
+    // 오류: 할당 실패(필드는 그대로).
+    ROCKS_SETTER(AssignUserPortOverrideNames, userPortOverrideNames_)
     // 시스템 warmup 대신 쓸 값이다.
     ROCKS_PROPERTY(Edit, Category = "Warmup", Help = "Warmup used instead of the system warmup.")
     Optional<EffectWarmupOverride> warmupOverride;
@@ -204,8 +229,8 @@ public:
     }
 
     // 활성한다(UE Activate·ActivateInternal 단계 — 8.22.5절). reset이면 이미 돌고 있어도 처음부터
-    // 다시 돈다. 준비 전이면 준비 뒤로 미룬다. 시스템 없음·로드 실패는 경고·무동작, subsystem
-    // 없음은 무동작(autoDestroy면 파괴 요청), 인스턴스를 더하지 못하면 경고 뒤 완료 처리다.
+    // 다시 돈다. 준비 전이면 준비 뒤로 미룬다. 로드 실패는 경고·무동작, subsystem 없음은
+    // 무동작(둘 다 autoDestroy면 파괴 요청), 인스턴스를 더하지 못하면 경고 뒤 완료 처리다.
     void Activate(bool reset = false) noexcept;
     // 새 입자를 멈추고 남은 입자가 끝나면 완료한다(UE Deactivate). 완료까지 활성으로 남는다.
     void Deactivate() noexcept;
@@ -288,10 +313,11 @@ public:
     //   auto handle = effect.GetObject("RockMesh");             // 에셋 Registry handle
     //
     // 오류(값·override 그대로, Warning): World 밖 WrongContext, 하위 객체 경로가 있는 참조
-    // InvalidArgument, 시스템에 없는 이름 NotFound, 선언 등급이 Object가 아님(DataPort 포함)·
-    // SetStaticMesh는 staticMesh·SetMaterial은 material 선언이 아님·renderTarget 선언에 빈 참조가
-    // 아닌 값 TypeMismatch, 이름 intern·할당 실패는 그 오류. 33번째 객체 override부터는 남기지만
-    // 열지 않는다(Warning). 로드 실패(기대 타입 어긋남 포함)는 준비 통지 때 Warning이다.
+    // InvalidArgument, 시스템에 없는 이름 NotFound, 선언 등급이 Object가 아님(DataPort 선언도 —
+    // User 포트는 UserPortOverride)·SetStaticMesh는 staticMesh·SetMaterial은 material 선언이
+    // 아님·renderTarget 선언에 빈 참조가 아닌 값 TypeMismatch, 이름 intern·할당 실패는 그 오류.
+    // 33번째 객체 override부터는 남기지만 열지 않는다(Warning). 로드 실패(기대 타입 어긋남 포함)는
+    // 준비 통지 때 Warning이다.
     //
     // 수명: 등록 전 Set은 참조만 남기고 등록 때 연다. 연 에셋은 컴포넌트가 쥔 lease가 붙잡는다.
     // SetSystem(…, resetOverrides=true)·등록 해제·바뀐 자리 다시 열기가 놓고, 놓기 전에 인스턴스
@@ -301,7 +327,8 @@ public:
     Result<void> SetMaterial(StringView name, const SoftObjectRef<MaterialBase>& material) noexcept;
     // 인스턴스 저장소 값 → 준비된 override → 시스템 기본 객체 차례다(경고 없음). 에셋 Registry
     // handle이다(빈 handle은 객체 없음). 오류: 시스템에 없는 이름·준비 전 모르는 이름 NotFound,
-    // 선언 등급이 Object가 아님 TypeMismatch.
+    // 선언 등급이 Object가 아님 TypeMismatch(DataPort 매개변수도 — 포트 값은 객체가 아니라 실행
+    // 객체 테이블이다, UserPorts).
     Result<ObjectHandle> GetObject(StringView name) const noexcept;
     // index번째 객체 override의 준비 통지를 넣는다(로더 통지가 부르고 시험이 바로 부른다 —
     // ApplyLoadedSystem과 같다). error가 None이 아니면 Warning 뒤 기본 객체를 쓴다.
@@ -312,6 +339,44 @@ public:
                                    ErrorCode error, bool refreshed = false) noexcept;
     // index번째 객체 override의 로드 상태다(범위 밖이면 Idle — 시험·진단).
     EffectObjectLoad ObjectLoadState(uint32 index) const noexcept;
+    // ---- User 포트 override(EffectComponentUserPorts.cpp — Docs/Design/Plume/09-DataPorts/
+    // 09.10-Pu8dPortRuntime.ko.md 9.10.7절 개정 150, UE GetDataInterface) ----
+    // name(User. 앞부분은 있어도 없어도 된다, 대소문자 무시)의 DataPort User 매개변수 override
+    // 객체다. 없으면 시스템 기본 User 포트 객체를 이 컴포넌트 아래 같은 class 새
+    // 객체(UserPort_<번호>)로 복사해 더하고, 그 객체로 만든 실행 객체를 User 포트 테이블에
+    // 넣는다(도는 인스턴스는 SetUserPorts로 바꾼다). 값을 바꾼 뒤에는 RefreshUserPort를 부른다(실행
+    // 객체는 객체 값의 사본이다). override는 userPortOverrideNames·userPortOverrideObjects로 레벨에
+    // 남는다.
+    //
+    // 사용 예:
+    //   auto port = effect.UserPortOverride("Px");
+    //   if (!port) { return Result<void>::Failure(port.Error()); }
+    //   auto curve = world.Objects().ResolveForWrite<CurvePort>(world.Access(), port.Value());
+    //   // curve로 커브를 바꾼다
+    //   (void)effect.RefreshUserPort("Px");
+    //
+    // 오류(표·테이블 그대로, Warning "Effect user port {Name} could not be overridden ({Error})"):
+    // World 밖 WrongContext, 시스템이 준비 전(실행 설정·시스템 lease 없음) InvalidArgument,
+    // 시스템에 없는 이름·스크립트가 쓰지 않는 DataPort 매개변수 NotFound, DataPort 선언이 아님·있는
+    // 사본의 class가 지금 선언의 포트 class와 다름(시스템이 바뀜 — ClearUserPortOverride 뒤 다시)
+    // TypeMismatch, 기본 User 포트 객체가 없음·이름 표와 객체 표의 길이가 다름 CorruptData, 이름
+    // intern·만들기· 복사·실행 객체 만들기 오류는 그 오류(만든 객체는 Discard). 수명: 돌려준
+    // handle은 World Registry의 이 컴포넌트 하위 객체이고 ClearUserPortOverride·
+    // SetSystem(resetOverrides=true)까지 산다.
+    Result<ObjectHandle> UserPortOverride(StringView name) noexcept;
+    // name override 객체로 실행 객체를 다시 만들어 User 포트 테이블을 바꾼다(옛 실행 객체는 도는
+    // 인스턴스가 새 테이블로 바꾼 뒤 놓는다). 오류(경고 없음): World 밖 WrongContext, 실행 설정
+    // 없음(준비 전·다시 로드 대기) InvalidArgument, override 없음 NotFound. 실행 객체 만들기 오류는
+    // 그 오류(옛 실행 객체 그대로, Warning "Effect user port {Name} could not be
+    // refreshed ({Error})").
+    Result<void> RefreshUserPort(StringView name) noexcept;
+    // name override를 지운다(객체 Discard — 기본 User 포트로 돌아간다). 오류: override 없음
+    // NotFound, World 밖 WrongContext, 참조 지우기 오류는 그 오류(표 그대로).
+    Result<void> ClearUserPortOverride(StringView name) noexcept;
+    // 인스턴스에 준(다음 활성이 줄) User 포트 테이블이다(User 근원 차례 — Docs/Design/Plume/
+    // 09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.7절, 시험·진단). 활성하기 전이면 비어 있다.
+    // 수명: 다음 override 변경·해제까지 유효하다.
+    Span<const PlumePortRuntime* const> UserPorts() const noexcept;
 
     // 뒤 단계 setter다(PUD170 — PU6·PU12에서 동작). 지금은 Unsupported이고 필드를 바꾸지 않는다.
     Result<void> SetRenderingEnabled(bool enabled) noexcept;
@@ -319,7 +384,8 @@ public:
 
     // 실효 phase다(8.22.6절 표 — 0 PrePhysics … 3 PreRender). 부착 부모 tick 설정을 못 읽으면
     // 경고하고 PrePhysics다(활성·SetTickBehavior·부착이 부른다 — 프레임마다 다시 보는 계산은
-    // 경고하지 않는다, 8.23절).
+    // 경고하지 않는다, 8.23절). UsePrerequisites면 현재 인스턴스 포트의 tick 그룹 요구가 phase를
+    // 올리고, 요구가 서로 어긋나면 경고한다(9.10.8절).
     uint32 CalculatePhase() const noexcept;
 
     // ---- 실효 phase·solo·시간·경계(08.23-Pu5h3cPhaseSoloTime.ko.md — UE 같은 이름) ----
@@ -448,6 +514,9 @@ private:
     // 이 컴포넌트만 파괴될 때 이 컴포넌트를 root로 둔 효과 Actor(EffectActor — SpawnEffectAt)도
     // 파괴를 요청한다(PUD192 — 해제가 부른다).
     void DestroyEffectActor() noexcept;
+    // 켜지 못하는 컴포넌트가 autoDestroy면 파괴를 요청한다. 완료가 오지 않아 스스로 사라지지
+    // 못한다.
+    void DestroyIfUnplayable() noexcept;
     void RequestSystem() noexcept;
     void ReleaseSystem() noexcept;
     // system 필드 Apply다(옛 요청 놓기·인스턴스 지우기·새 요청 — 33.3절 1 ERD168).
@@ -508,11 +577,42 @@ private:
     void ResetObjectUsers() noexcept;
     // k번째 객체 override의 지금 값(준비면 handle, 아니면 기본 객체)을 도는 인스턴스에 넣는다.
     void PushObjectOverride(usize order) noexcept;
+    // User 포트(9.10.7절): 이름(대소문자 무시)의 User 근원 차례다(스크립트가 쓰지 않으면
+    // IndexNone).
+    usize UserPortIndex(StringView name) const noexcept;
+    // ---- User 포트 override(EffectComponentUserPorts.cpp — 9.10.7절) ----
+    // name(대소문자 무시, User. 앞부분 무시)의 override 차례다(없으면 IndexNone).
+    usize FindUserPortOverride(StringView name) const noexcept;
+    // 이름 표·객체 표 중 짧은 쪽 길이다(어긋나면 Warning 한 번).
+    usize UserPortOverrideCount() noexcept;
+    // name의 User 근원 타입이다(실행 설정이 없거나 User 근원이 아니면 무효 번호).
+    PlumeTypeId UserPortSourceType(StringView name) const noexcept;
+    // k번째 override 객체로 실행 객체를 만든다(그 이름의 User 근원이 없으면 NotFound, class가
+    // 다르면 TypeMismatch).
+    Result<UniquePtr<PlumePortRuntime>> MakeUserPortRuntime(usize order) const noexcept;
+    // 시스템 기본 User 포트 객체를 이 컴포넌트 아래 새 객체로 복사한다(실패하면 만든 객체를
+    // 버린다).
+    Result<RootRef<PlumeDataPort>> CopyDefaultUserPort(const PlumeSimUserParameter& declared,
+                                                       TypeId objectType) noexcept;
+    // 모든 override 실행 객체를 다시 만든다(실행 설정이 없으면 모두 뗀다 — 맞지 않는 override는
+    // Warning 뒤 기본값). 그 뒤 테이블을 다시 만든다.
+    void RebuildUserPortRuntimes() noexcept;
+    // 리플렉션 쓰기 Apply다(RebuildUserPortRuntimes).
+    void RestartUserPorts() noexcept;
+    // 모든 override를 지운다(SetSystem resetOverrides — 객체 Discard).
+    void ClearUserPortOverrides() noexcept;
+    // 자리에서 뗀 실행 객체를 보류 목록에 둔다(인스턴스가 없으면 바로 놓는다). 보류할 자리를 잡지
+    // 못하면 Warning 뒤 인스턴스를 지우고 놓는다(해제 뒤 사용 막기).
+    void RetirePortRuntime(UniquePtr<PlumePortRuntime> runtime) noexcept;
+    // User 포트 테이블을 지금 실행 설정으로 다시 만든다: User 근원마다 같은 이름(대소문자 무시)의
+    // override 실행 객체, 없으면 실행 설정 기본값이다. 바뀌었으면 현재 인스턴스에 주고,
+    // 그 뒤 보류 목록을 놓는다. 옛 실행 설정의 인스턴스가 남아 있으면 아무것도 하지 않는다.
+    void ApplyUserPorts() noexcept;
     static void OnObjectReady(const ComponentAssetReady& ready) noexcept;
     // 활성 때 소유 Actor 속도다(못 읽으면 경고 뒤 0 — warmup 첫 tick용, PUD176).
     Vec3d ActivationOwnerVelocity() const noexcept;
     void WarnDeferredFields() noexcept;
-    // 실효 phase 계산이다(warn이면 부모 tick 설정을 못 읽을 때 경고).
+    // 실효 phase 계산이다(warn이면 부모 tick 설정을 못 읽을 때·포트 요구가 어긋날 때 경고).
     uint32 ComputePhase(bool warn) const noexcept;
     // tickBehavior Apply다(인스턴스가 없거나 solo면 아무것도 하지 않는다 — PUD184).
     void RecalculatePhase() noexcept;
@@ -590,6 +690,16 @@ private:
     ROCKS_NATIVE() Array<EffectObjectSlot> objectSlots_;
     // 객체 override 수와 참조 수의 어긋남을 이미 알렸는가다(새로 어긋날 때만 Warning).
     ROCKS_NATIVE() bool objectCountWarned_ = false;
+    // User 포트 override 실행 객체다(override 차례 — 맞지 않는 override는 null).
+    ROCKS_NATIVE() Array<UniquePtr<PlumePortRuntime>> userPortOverrideRuntimes_;
+    // 이름 표와 객체 표 길이 어긋남을 이미 알렸는가다(새로 어긋날 때만 Warning).
+    ROCKS_NATIVE() bool userPortCountWarned_ = false;
+    // 인스턴스에 준(줄) User 포트 테이블이다(9.10.7절 — User 근원 차례, override 실행 객체 또는
+    // 실행 설정 기본값을 가리킨다).
+    ROCKS_NATIVE() Array<const PlumePortRuntime*> userPortTable_;
+    // 뗐지만 도는 인스턴스(옛 실행 설정의 인스턴스 포함)가 아직 쓸 수 있는 실행 객체다
+    // (테이블을 바꾼 뒤·그 인스턴스가 없어진 뒤 ApplyUserPorts가 놓는다).
+    ROCKS_NATIVE() Array<UniquePtr<PlumePortRuntime>> retiredUserPorts_;
     // 보조 tick이 마지막으로 돈 World 프레임 번호 + 1이다(0은 아직 — 한 프레임 두 번 막기).
     ROCKS_NATIVE() uint64 soloTickFrame_ = 0;
     // 보조 tick을 건 Plume phase다(World에 걸려 있을 때만 뜻이 있다 — 걸림은

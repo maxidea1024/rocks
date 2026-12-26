@@ -571,6 +571,38 @@ TEST(SparksNames_ContextWithoutSchemaType) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// worldAccess 엔진 타입(SL 10.2절)과 그 파생에서 온 class는 World·Session·Time을 쓰고 Input은 쓰지
+// 못한다. Sparks 기반 class를 거쳐도 같고, 적지 않은 엔진 타입의 파생에는 문맥 이름이 없다.
+TEST(SparksNames_ContextOfWorldAccessTypes) {
+    constexpr StringView NodeSchema =
+        R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
+{ "name": "World", "id": "5a7e0000000000000000000000000001", "kind": "object" },
+{ "name": "PlaySession", "id": "5a7e0000000000000000000000000002", "kind": "object" },
+{ "name": "InputSystem", "id": "5a7e0000000000000000000000000003", "kind": "object" },
+{ "name": "NodeBase", "id": "5a7e0000000000000000000000000004", "kind": "object", "worldAccess": true },
+{ "name": "NodeTask", "id": "5a7e0000000000000000000000000005", "kind": "object", "base": "NodeBase", "scriptExtensible": true },
+{ "name": "Plain", "id": "5a7e0000000000000000000000000006", "kind": "object", "scriptExtensible": true }
+] })";
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Schema("Schema/Engine.sparkbind.json", NodeSchema));
+        const uint32 game =
+            fixture.Package("Game", "{ name: \"Game\", sparks: 1, profile: \"full\" }");
+        fixture.Module(game, "Game", "Main.spark",
+                       "open class A : NodeTask { fn F() { _ = World; _ = Session; } }\n"
+                       "class B : A { fn G(): float { _ = World; return Time.Delta; } }\n"
+                       "class C : NodeTask { fn H() { _ = Input; } }\n" // 3 S0321
+                       "class D : Plain { fn I() { _ = World; } }\n");  // 4 S0321
+        REQUIRE(fixture.Check());
+        constexpr StringView Path = "Game/Main.spark";
+        const Expected expected[] = {{C::ContextNameUnavailable, Path, 3, 35},
+                                     {C::ContextNameUnavailable, Path, 4, 32}};
+        REQUIRE(fixture.Reports(expected));
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // Check의 마지막 단계(13.1절 `stage`): Syntax는 import·이름 해석을, Imports는 이름 해석을 하지
 // 않는다. Check 뒤에는 바꿀 수 없다.
 TEST(SparksNames_Stages) {

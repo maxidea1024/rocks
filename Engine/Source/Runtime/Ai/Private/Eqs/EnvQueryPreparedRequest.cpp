@@ -1,6 +1,7 @@
 // 질의 매개변수 요청 준비·실행이다(Docs/Design/AiRuntime 13.2–13.3절).
 #include "../AiLog.h"
 #include "../Blackboard/BlackboardKeyRules.h"
+#include "EnvQueryParamSource.h"
 #include <Ai/Blackboard/BlackboardComponent.h>
 #include <Ai/Blackboard/BlackboardKeySelector.h>
 #include <Ai/BehaviorTree/BtBuildContext.h>
@@ -19,19 +20,6 @@
 namespace rocks {
 
 namespace {
-
-// 매개변수 형식이 받는 key 종류다(UE ConfigureBBKey의 filter와 같다).
-bool EqsParamAcceptsKey(AiParamType type, BlackboardKeyKind kind) noexcept {
-    switch (type) {
-    case AiParamType::Float:
-    case AiParamType::Int:
-        return kind == BlackboardKeyKind::Float || kind == BlackboardKeyKind::Int;
-    case AiParamType::Bool:
-        return kind == BlackboardKeyKind::Bool;
-    }
-
-    return false;
-}
 
 // 선택자의 filter를 형식대로 다시 넣는다(13.2절).
 Result<void> ConfigureEqsParamKey(BlackboardKeySelector& selector, AiParamType type) noexcept {
@@ -61,21 +49,6 @@ String EqsParamNameText(BtBuildContext& context, Name name) noexcept {
     }
 
     return text;
-}
-
-// key 값을 key 종류의 형식 있는 값으로 읽는다.
-EnvQueryParamValue ReadEqsParamKey(const BlackboardComponent& blackboard, BlackboardKey key,
-                                   BlackboardKeyKind kind) noexcept {
-    switch (kind) {
-    case BlackboardKeyKind::Int:
-        return EnvQueryParamValue::FromInt(blackboard.GetValueAsInt(key));
-    case BlackboardKeyKind::Bool:
-        return EnvQueryParamValue::FromBool(blackboard.GetValueAsBool(key));
-    default:
-        break;
-    }
-
-    return EnvQueryParamValue::FromFloat(blackboard.GetValueAsFloat(key));
 }
 
 // 질의 template 이름 pool에서 매개변수 이름 글자를 얻는다(로그).
@@ -149,7 +122,7 @@ PrepareEnvQueryRequest(BtBuildContext& context,
                 }
 
                 if (resolved.IsSet() &&
-                    EqsParamAcceptsKey(source.paramType, resolved.SelectedKeyKind())) {
+                    eqs_param::AcceptsKey(source.paramType, resolved.SelectedKeyKind())) {
                     param.key = resolved.SelectedKeyId();
                     param.keyKind = resolved.SelectedKeyKind();
                 } else if (resolved.IsSet()) {
@@ -192,7 +165,7 @@ int32 EnvQueryPreparedRequest::Execute(World& world, ObjectHandle querier,
     for (const Param& param : params_) {
         EnvQueryParamValue value = EnvQueryParamValue::FromFloat(param.value);
         if (param.key != InvalidBlackboardKey && blackboard != nullptr) {
-            value = ReadEqsParamKey(*blackboard, param.key, param.keyKind);
+            value = eqs_param::ReadKey(*blackboard, param.key, param.keyKind);
         } else if (param.key != InvalidBlackboardKey) {
             Result<NameLease> lease = Result<NameLease>::Failure(ErrorCode::NotFound);
             Log::Warning(LogEqs,
@@ -201,20 +174,7 @@ int32 EnvQueryPreparedRequest::Execute(World& world, ObjectHandle querier,
                          query_->Name(), EqsPreparedParamName(*query_, param.name, lease));
         }
 
-        Result<void> set = Result<void>::Success();
-        switch (param.type) {
-        case AiParamType::Float:
-            set = request.SetFloatParam(param.name, value.AsFloat());
-            break;
-        case AiParamType::Int:
-            set = request.SetIntParam(param.name, value.AsInt());
-            break;
-        case AiParamType::Bool:
-            set = request.SetBoolParam(param.name, value.AsBool());
-            break;
-        }
-
-        if (!set) {
+        if (auto set = eqs_param::Set(request, param.name, param.type, value); !set) {
             Log::Error(LogEqs, "Query [{Query}]: dynamic params can't be set: {Error}",
                        query_->Name(), ErrorCodeName(set.Error()));
             return EnvQueryInvalidId;

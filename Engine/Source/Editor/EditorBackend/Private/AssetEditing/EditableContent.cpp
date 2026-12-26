@@ -13,7 +13,7 @@ Result<bool> MarkReadOnlyContent(EditorPackageSet& set, AssetId id) noexcept {
         return Result<bool>::Failure(ErrorCode::NotFound);
     }
 
-    if (IsEditableContentMount(info->mount)) {
+    if (IsEditableContentMount(set.Layout(), info->mount)) {
         return Result<bool>::Success(false);
     }
 

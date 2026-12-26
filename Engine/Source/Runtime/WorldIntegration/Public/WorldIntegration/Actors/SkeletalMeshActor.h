@@ -40,7 +40,7 @@ public:
     }
 
     void SetShouldDoAnimNotifies(bool notify) noexcept {
-        shouldDoAnimNotifies_ = notify;
+        (void)AssignShouldDoAnimNotifies(notify);
     }
 
     // 선언 root의 기본값을 정한다(Docs/Design/Prefab 10.2절 — SpawnActor·로드 instancing이 부른다).
@@ -50,8 +50,10 @@ protected:
     ROCKS_PROPERTY(Subobject, Root) ObjectRef<SkeletalMeshComponent> skeletalMeshComponent;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "shouldDoAnimNotifies", Edit, Advanced, Category = "Animation")
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "shouldDoAnimNotifies", Edit, Advanced,
+                   Category = "Animation")
     bool shouldDoAnimNotifies_ = true;
+    ROCKS_SETTER(AssignShouldDoAnimNotifies, shouldDoAnimNotifies_)
 };
 
 } // namespace rocks

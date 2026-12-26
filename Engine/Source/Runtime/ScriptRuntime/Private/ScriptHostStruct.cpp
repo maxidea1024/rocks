@@ -6,6 +6,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Text/Name.h>
 #include <Object/FunctionCall.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PathTarget.h>
@@ -32,6 +33,31 @@ constexpr StringView HostValueMemberLabel = "a script struct member";
 // Soft·Class 멤버 slot 변환의 원인 로그 이름이다.
 constexpr StringView StructMemberLabel = "a struct member";
 constexpr uint8 StructBufBank = 2;
+// Name 멤버는 Sparks에 보이지 않고 값만 지나간다(39절): domain, id, displayId, 번호와 종류.
+constexpr uint8 StructNameSlots = 4;
+constexpr uint32 NameKindShift = 32;
+
+void SlotsFromName(const Name& name, uint64* slots) noexcept {
+    slots[0] = name.domain;
+    slots[1] = name.id;
+    slots[2] = name.displayId;
+    slots[3] = uint64(name.number) | (uint64(name.kind) << NameKindShift);
+}
+
+// 이름의 꼴이 아니면 거짓이다. 어느 pool의 것인지는 엔진의 필드 쓰기가 본다.
+bool NameFromSlots(const uint64* slots, Name& out) noexcept {
+    const uint64 kind = slots[3] >> NameKindShift;
+    if (kind > uint64(NameKind::NoneDisplay)) {
+        return false;
+    }
+
+    out.domain = slots[0];
+    out.id = slots[1];
+    out.displayId = slots[2];
+    out.number = static_cast<uint32>(slots[3]);
+    out.kind = static_cast<NameKind>(kind);
+    return out.IsValid();
+}
 
 // 멤버 값 형식의 VM bank·slot 수다(컴파일러 IrBuilder Layout과 같다 — 링크가 대조한다). 대응이
 // 없으면 거짓이다(배치에서 뺀다).
@@ -61,7 +87,8 @@ bool OptionalMemberShape(const ValueType& element, uint8& bank, uint8& slots) no
     uint8 innerBank = 0;
     uint8 innerSlots = 0;
     if (element.kind == ValueKind::SoftObjectReference || element.kind == ValueKind::Optional ||
-        !MemberShape(element, innerBank, innerSlots) || innerBank != StructScalarBank) {
+        element.kind == ValueKind::Name || !MemberShape(element, innerBank, innerSlots) ||
+        innerBank != StructScalarBank) {
         return false;
     }
 
@@ -121,6 +148,10 @@ bool MemberShape(const ValueType& value, uint8& bank, uint8& slots) noexcept {
     case ValueKind::SoftObjectReference:
         bank = StructScalarBank;
         slots = 3;
+        return true;
+    case ValueKind::Name:
+        bank = StructScalarBank;
+        slots = StructNameSlots;
         return true;
     case ValueKind::ObjectReference:
     case ValueKind::WeakObjectReference:
@@ -770,6 +801,11 @@ Result<uint32> ScriptHost::BuildImage(const PathTarget& target, PathStep* steps,
                 return Out::Failure(numbered.Error());
             }
 
+            continue;
+        }
+
+        if (member.value.kind == ValueKind::Name) {
+            SlotsFromName(value.name, slots);
             continue;
         }
 
@@ -1960,6 +1996,11 @@ bool ScriptHost::MemberFromScalars(const StructMember& member, const uint64* slo
         out.kind = ValueKind::SoftObjectReference;
         out.string.Clear();
         return SoftOfSlots(slots, member.slots, StructMemberLabel, out.guid);
+    }
+
+    if (member.value.kind == ValueKind::Name) {
+        out.kind = ValueKind::Name;
+        return NameFromSlots(slots, out.name);
     }
 
     return FromScalars(member.value, slots, out);

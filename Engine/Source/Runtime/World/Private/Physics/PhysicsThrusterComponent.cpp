@@ -24,8 +24,7 @@ Result<void> PhysicsThrusterComponent::SetThrustStrength(float strength) noexcep
         return component_checks::Invalid();
     }
 
-    thrustStrength_ = strength;
-    return Result<void>::Success();
+    return AssignThrustStrength(strength);
 }
 
 void PhysicsThrusterComponent::OnTick(const TickContext&) noexcept {

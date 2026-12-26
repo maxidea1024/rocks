@@ -11,6 +11,7 @@
 
 namespace rocks {
 
+class PlumePortRuntime;
 struct PlumeCompiledSystemData;
 
 // 시스템 하나의 실행 설정이다(Docs/Design/Plume/08-Simulation/08.16-Pu5bSimulationCore.ko.md
@@ -40,6 +41,10 @@ struct PlumeCompiledSystemData;
 // - tickGroup: 호스트 무리 번호(08.22-Pu5hWorldAndComponent.ko.md 8.22.2절 — 기본 0). 호스트는
 //   해석하지 않고 PlumeSimulationHost::TickGroup이 같은 번호 묶음만 돈다. World 연결은 Plume
 //   phase 번호를 넣는다.
+// - ports: 포트 근원마다 실행 객체다(compiled->portSources 차례 — Docs/Design/Plume/09-DataPorts/
+//   09.10-Pu8dPortRuntime.ko.md 9.10.3절). Object 근원은 실행 객체, User 근원 자리는
+//   null이다(인스턴스 userPorts가 준다). 수가 portSources와 다르거나, Object 자리가 null이거나 User
+//   자리가 null이 아니면 InvalidArgument다. 근원 타입이 포트 등록표에 없으면 CorruptData다.
 //
 // 사용 예:
 //   const PlumeEmitterSimSettings emitters[] = {PlumeEmitterSimSettings{}};
@@ -47,8 +52,9 @@ struct PlumeCompiledSystemData;
 //   settings.compiled = &data;
 //   settings.emitters = emitters;
 //
-// 수명: compiled와 emitters의 estimate는 이 설정으로 만든 묶음보다 오래 살아야 한다. 나머지
-// Span(userParameters·emitters 배열 자체)은 묶음을 만드는 동안만 유효하면 된다(묶음이 복사한다).
+// 수명: compiled와 emitters의 estimate, ports가 가리키는 실행 객체는 이 설정으로 만든 묶음보다 오래
+// 살아야 한다. 나머지 Span(userParameters·emitters·ports 배열 자체)은 묶음을 만드는 동안만 유효하면
+// 된다(묶음이 복사한다).
 struct PlumeSystemSimSettings {
     const PlumeCompiledSystemData* compiled = nullptr;
     bool determinism = false;
@@ -64,6 +70,7 @@ struct PlumeSystemSimSettings {
     int32 warmupTickCount = 0;
     float warmupTickDelta = 0.0f;
     uint32 tickGroup = 0;
+    Span<const PlumePortRuntime* const> ports;
 };
 
 } // namespace rocks

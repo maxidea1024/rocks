@@ -127,6 +127,7 @@ public:
 | `ScriptType` | CLASS·STRUCT·ENUM | Sparks 타입으로 보인다. 클래스·struct는 **상속된다**(UE `BlueprintType`), enum은 자기 것만. `EditorOnly` 타입은 상속으로 노출되지 않고 직접 쓰면 RMC2607이다 |
 | `NotScriptType` | CLASS·STRUCT | 그 타입과 파생에서 노출 상속을 끊는다(파생이 다시 `ScriptType`을 쓰면 노출 — 그 `base`는 쓰지 않는다). 확장 가능 상속은 끊지 않는다(UE `NotBlueprintType`) |
 | `ScriptExtensible`·`NotScriptExtensible` | CLASS | Sparks class가 상속할 수 있다(`ScriptType`을 함께 뜻한다, 상속된다) / 그 상속을 끊는다 |
+| `ScriptWorldAccess` | CLASS | 객체가 World 안에만 있다. 파생 Sparks class가 문맥 이름 `World`·`Session`·`Time`을 쓴다(노출된 object 클래스만, schema `worldAccess`) |
 | `ScriptReadOnly`·`ScriptWritable` | PROPERTY | 필드가 Sparks에 읽기 전용·읽기 쓰기로 보인다(둘 중 하나, `ReadOnly` 필드에 `ScriptWritable`은 RMC2603) |
 | `Notify` | PROPERTY·FUNCTION | 실행 중 변경 통지 대상(UE `FieldNotify` — [변경 통지](../Design/ChangeNotification.ko.md) CN-D1). 필드는 클래스의 이벤트·EditorOnly 아닌 필드만(RMC2901), 함수는 매개변수 없이 값을 돌려주는 `Pure` const 멤버만(RMC2902) |
 | `Subobject`·`Root`·`AttachParent="…"` | PROPERTY | 선언 default subobject(UE `CreateDefaultSubobject` — [Prefab](../Design/Prefab/07-Pf1ClassSubobjects.ko.md) 10.2절). `ObjectRef<T>` 필드, protected 이상, 암묵 ReadOnly, ID kind `subobject`. 조합 위반 RMC3001, 소유·타입·상속·이름 규칙 RMC3002 |

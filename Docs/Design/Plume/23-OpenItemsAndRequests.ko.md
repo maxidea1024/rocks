@@ -63,6 +63,8 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO23 | 컴포넌트 풀(UE `UNiagaraComponentPool`·`ENCPoolMethod`) | PU12 규모 | 그 전엔 `AutoRelease`는 경고 한 번 뒤 None, `ManualRelease`는 `Unsupported`(8.22.8절 PUD165) |
 | PUO24 | 마지막 phase 뒤(PreRender·완료 알림) 활성한 인스턴스의 같은 프레임 생성(UE `PostActorTick` `Spawn_GameThread`, WM 1455–1463) — 묶음 안 새 인스턴스만 도는 spawn pass 필요 | PUO22와 함께 | 그 전엔 다음 프레임 `PrePhysics`에 처음 돈다(한 프레임 늦음, 8.22.3절) |
 | PUO25 | 컴파일러 static 쓰기 정리: UE는 static 변수를 데이터셋 속성(`AttributesWritten`)에 넣지 않고 시스템 단위로 스크립트 사이에 전파한다. Plume은 static 쓰기가 데이터셋 이름이면 속성으로도 커밋하고 전파는 한 사슬 안뿐이다 | PU16 기본 콘텐츠 확인 전 컴파일러 세부 | 그 전엔 지금 규칙(입자 갱신이 읽는 static 속성 값이 바뀌는 의미 변경이라 PU7d1에서 바꾸지 않음 — 10.17.2절) |
+| PUO26 | 코드 노드 안 포트 함수 호출(UE Custom HLSL의 DI 함수 호출 — `NiagaraHlslTranslator.cpp:8954–9070`) | 코드 노드로 포트를 쓰는 콘텐츠가 생길 때(PU9 GPU 함수와 함께 검토) | 그 전엔 코드 노드의 포트 타입 핀은 `UnsupportedType`(09.8.2절) |
+| PUO27 | 단독 스크립트 컴파일의 쓰지 않은 포트(UE CDO 자리 표시 — `NiagaraHlslTranslator.cpp:7866–7877`) | 단독 컴파일(PUD84)을 열 때 | 그 전엔 단독 역할이 `UnsupportedRole`이라 닿지 않음(09.8.1절) |
 
 ## 23.3 미확인 목록
 

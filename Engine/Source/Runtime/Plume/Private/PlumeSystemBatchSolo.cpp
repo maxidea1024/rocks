@@ -108,6 +108,13 @@ Result<UniquePtr<PlumeSystemBatch>> PlumeSystemBatch::CreateSolo(PlumeSystemBatc
         return BatchResult::Failure(scripts.Error());
     }
 
+    // 포트 테이블을 복사하고 시스템 스크립트 결합을 다시 만든다(인스턴스별 함수 서술은 이 묶음 행
+    // 표를 가리킨다 — 09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.3절). 옮겨 오는 인스턴스의
+    // 포트 데이터·결합은 그대로 쓴다(같은 프로그램·실행 객체).
+    if (auto ports = solo.InitializePorts(home.ports_.View()); !ports) {
+        return BatchResult::Failure(ports.Error());
+    }
+
     return BatchResult::Success(Move(made.Value()));
 }
 

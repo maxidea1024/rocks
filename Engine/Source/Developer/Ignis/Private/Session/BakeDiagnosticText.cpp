@@ -341,6 +341,10 @@ Text RefusedText(const BakeDiagnostic& diagnostic) noexcept {
     case bake_session::BakeRefusal::AlreadyBaking:
         return Loc("Ignis.Diagnostic.LevelBusy",
                    "Another program is building lighting for the level.");
+    case bake_session::BakeRefusal::StaticLightingNotAllowed:
+        return Loc("Ignis.Diagnostic.StaticLightingNotAllowed",
+                   "The project does not use static lighting. Turn on "
+                   "shaderSettings.allowStaticLighting in its target profile to build lighting.");
     }
 
     return Loc("Ignis.Diagnostic.BakeRefused", "Lighting cannot be built for the level.");

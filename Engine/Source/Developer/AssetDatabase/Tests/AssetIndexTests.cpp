@@ -1226,6 +1226,8 @@ TEST(AssetIndex_RebuildFailures) {
 // 그 오류다.
 TEST(AssetIndex_DiagnosticLines) {
     SystemAllocator allocator;
+    ProjectLayout layout(allocator);
+    REQUIRE(layout.Initialize("DiagnosticLines", StringView()));
     struct LineCase {
         AssetDiagnosticCode code;
         ErrorCode error;
@@ -1271,7 +1273,7 @@ TEST(AssetIndex_DiagnosticLines) {
 
                 // 채우기의 할당은 세지 않는다(FailOnAttempt가 시도 수를 0으로 되돌린다).
                 failing.FailOnAttempt(attempt);
-                auto appended = AppendAssetIndexDiagnosticLine(small, diagnostic);
+                auto appended = AppendAssetIndexDiagnosticLine(small, layout, diagnostic);
                 const bool failed = failing.Attempts() >= attempt;
                 failing.DisableFailure();
                 if (!failed) {
@@ -1299,7 +1301,7 @@ TEST(AssetIndex_DiagnosticLines) {
         REQUIRE(diagnostic.fileName.TryAssign("Dir/A.rasset"));
         REQUIRE(diagnostic.related.TryAssign("Other.rasset"));
         StringBuilder<LineInlineBytes> line(allocator);
-        REQUIRE(AppendAssetIndexDiagnosticLine(line, diagnostic));
+        REQUIRE(AppendAssetIndexDiagnosticLine(line, layout, diagnostic));
         if (line.View() != one.expected) {
             printf("  line: %.*s", static_cast<int>(line.View().ByteCount()), line.View().Data());
         }
@@ -1314,7 +1316,7 @@ TEST(AssetIndex_DiagnosticLines) {
     anonymous.error = ErrorCode::CorruptData;
     REQUIRE(anonymous.fileName.TryAssign("Junk.rasset"));
     StringBuilder<LineInlineBytes> line(allocator);
-    REQUIRE(AppendAssetIndexDiagnosticLine(line, anonymous));
+    REQUIRE(AppendAssetIndexDiagnosticLine(line, layout, anonymous));
     CHECK(line.View() ==
           "CorruptPackage: Content/Junk.rasset: package check failed (section 0, detail 0, "
           "CorruptData)\n");
