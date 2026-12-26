@@ -9,10 +9,10 @@
 // 머티리얼 추가 명령으로 넘긴다. RenderData는 MaterialSchema에 의존할 수 없으므로(MaterialSchema가
 // RenderData에 의존한다) 머티리얼 타입은 전방 선언으로만 받는다 — 정의는 렌더러가 include한다.
 //
-// 수명: parameters·artifacts·formatArtifacts는 쿠킹 Material 데이터를 빌린다. 게임 lane의 머티리얼
-// lease가 그 머티리얼의 materialRemoves가 적용되고 그 프레임 GPU가 끝날 때까지 살린다(메시 bulk와
-// 같은 규칙 — 22.2절). textures는 packet arena이고 렌더러가 복사한다.
-// RenderMaterialUpdate::parameters도 같은 lease 규칙이다(다음 갱신이 적용되고 GPU가 끝날 때까지).
+// 수명: artifacts·formatArtifacts는 쿠킹 Material 데이터를 빌린다. 게임 lane의 머티리얼 lease가 그
+// 머티리얼의 materialRemoves가 적용되고 그 프레임 GPU가 끝날 때까지 살린다(메시 bulk와 같은 규칙
+// — 22.2절). textures는 packet arena이고 렌더러가 복사한다. parameters(RenderMaterialUpdate 것
+// 포함)는 packet이 적용될 때까지만 살면 된다. 렌더러가 복사한다.
 //
 // 사용 예(게임 lane):
 //   render::RenderMaterialDesc desc;
@@ -59,12 +59,14 @@ struct RenderUserSceneTextureOverride {
 };
 
 struct RenderMaterialDesc {
-    // 파라미터 값 표다(Material::parameters 순 — RS0b는 머티리얼 기본값, 인스턴스 재정의는 MS6).
+    // 파라미터 값 테이블이다(Material::parameters 순 — RS0b는 머티리얼 기본값, 인스턴스 재정의는
+    // MS6).
     Span<const material::MaterialParameterInfo> parameters;
-    // 번역 결과 표다(Material::artifacts). 렌더러가 formatArtifacts에서 (장치 형식, 품질)로 고른다.
+    // 번역 결과 테이블이다(Material::artifacts). 렌더러가 formatArtifacts에서 (장치 형식, 품질)로
+    // 고른다.
     Span<const material::MaterialArtifact> artifacts;
     Span<const material::MaterialFormatArtifact> formatArtifacts;
-    // 쿠킹 데이터 검증의 표 크기다(Material::referencedTextures·parameterCollections 수).
+    // 쿠킹 데이터 검증의 테이블 크기다(Material::referencedTextures·parameterCollections 수).
     uint32 referencedTextureCount = 0;
     uint32 parameterCollectionCount = 0;
     // Material::referencedTextures 순 텍스처다(수가 referencedTextureCount와 같아야 한다 — 없는
@@ -73,7 +75,7 @@ struct RenderMaterialDesc {
     // textures와 같은 순서의 크기다(수가 같아야 한다). packet arena이고 렌더러가 복사한다.
     Span<const RenderTextureExtent> textureExtents;
     // artifact 주인 번호 공간 순 subsurface profile이다(ResolveMaterialReferenceTables의
-    // subsurfaceProfiles — 32.6.5절). 수가 subsurfaceProfileCount(쿠킹 데이터 검증의 profile 표
+    // subsurfaceProfiles — 32.6.5절). 수가 subsurfaceProfileCount(쿠킹 데이터 검증의 profile 테이블
     // 크기)와 같아야 하고, 모두 같은 packet까지 추가된 profile이어야 한다(아니면 그 머티리얼 추가
     // 실패). packet arena이고 렌더러가 복사한다.
     Span<const RenderSubsurfaceProfileId> subsurfaceProfiles;
@@ -89,10 +91,13 @@ struct RenderMaterialDesc {
     RenderToonProfileId toonProfileOverride;
     // Material::referencedSparseVolumeTextures 순 SVT다(48.10절 3 — SparseVolumeTexture slot의
     // texture 번호 공간). 수가 referencedSparseVolumeTextureCount와 같아야 하고, null이 아닌 id는
-    // 같은 packet까지 추가된 SVT여야 한다(아니면 그 머티리얼 추가 실패). null은 0 표본(없음
+    // 같은 packet까지 추가된 SVT여야 한다(아니면 그 머티리얼 추가 실패). null은 0 샘플(없음
     // binding)이다. packet arena이고 렌더러가 복사한다.
     Span<const RenderSparseVolumeTextureId> sparseVolumeTextures;
     uint32 referencedSparseVolumeTextureCount = 0;
+    // textures가 가리키는 삽입 텍스처의 내용이 바뀐 번호다(45.2.12절 개정 650). 텍스처 id는
+    // 그대로인데 그림이 달라졌음을 알린다. 추가 뒤의 갱신에서 값이 다르면 텍스처를 바꾼 것과 같다.
+    uint64 textureContentRevision = 0;
     // 후처리 머티리얼 속성이다(51.9.6절 PP6c). 인스턴스가 바꾼 자리와 priority는 이미 적용한
     // 값이다. null이면 후처리로 그릴 수 없다. 렌더러가 복사한다.
     const material::MaterialPostProcessTraits* postProcess = nullptr;
@@ -112,14 +117,15 @@ struct RenderMaterialAdd {
 };
 
 // 파라미터·텍스처 교체다(artifact가 바뀌면 SceneChangeList::materialReplaces). 빈 span은 "바꾸지
-// 않음"이 아니라 그대로 새 값이다(파라미터 표가 비어 있는 머티리얼). 수는 추가 때와 같아야 한다.
+// 않음"이 아니라 그대로 새 값이다(파라미터 테이블이 비어 있는 머티리얼). 수는 추가 때와 같아야
+// 한다.
 struct RenderMaterialUpdate {
     RenderMaterialId id;
     Span<const material::MaterialParameterInfo> parameters;
     Span<const RenderTextureRef> textures;
     // textures와 같은 순서·수의 크기다.
     Span<const RenderTextureExtent> textureExtents;
-    // profile 표·override 교체다(RenderMaterialDesc와 같은 규칙 — 수는 추가 때의
+    // profile 테이블·override 교체다(RenderMaterialDesc와 같은 규칙 — 수는 추가 때의
     // subsurfaceProfileCount와 같아야 한다).
     Span<const RenderSubsurfaceProfileId> subsurfaceProfiles;
     RenderSubsurfaceProfileId subsurfaceProfileOverride;
@@ -128,6 +134,8 @@ struct RenderMaterialUpdate {
     // SVT 교체다(RenderMaterialDesc와 같은 규칙 — 수는 추가 때의
     // referencedSparseVolumeTextureCount와 같아야 한다).
     Span<const RenderSparseVolumeTextureId> sparseVolumeTextures;
+    // 삽입 텍스처 내용의 번호다(RenderMaterialDesc와 같다).
+    uint64 textureContentRevision = 0;
     // 후처리 속성과 이름 바꾸기 교체다(RenderMaterialDesc와 같은 규칙 — 수는 달라도 된다).
     const material::MaterialPostProcessTraits* postProcess = nullptr;
     Span<const RenderUserSceneTextureOverride> userSceneTextureOverrides;

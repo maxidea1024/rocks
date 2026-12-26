@@ -35,6 +35,10 @@ struct TerrainSizing {
     static constexpr int32 MaxNumSubsections = 2;
     static constexpr int32 MaxComponentsPerSide = 256;
 
+    // 새 지형과 component 더하기가 허용하는 한 변 quad 수다(UE ClampLandscapeSize — 8192 정점
+    // 아래의 온전한 component).
+    static constexpr int32 MaxQuadsPerSide = 8191;
+
     int32 subsectionSizeQuads = DefaultSubsectionSizeQuads;
     int32 numSubsections = DefaultNumSubsections;
     int32 componentCountX = DefaultComponentCount;
@@ -64,6 +68,15 @@ struct TerrainSizing {
 
         return quads % MaxNumSubsections == 0 &&
                IsValidSubsectionSizeQuads(quads / MaxNumSubsections);
+    }
+
+    // component 한 변 quad 수가 componentSizeQuads(1 이상)인 지형의 한 변 component 수 상한이다(UE
+    // ClampLandscapeSize — min(256, ⌊8191 / quad 수⌋)).
+    //
+    // 예: TerrainSizing::MaxComponentCount(63) == 130, MaxComponentCount(7) == 256.
+    static constexpr int32 MaxComponentCount(int32 componentSizeQuads) noexcept {
+        const int32 fit = MaxQuadsPerSide / componentSizeQuads;
+        return fit < MaxComponentsPerSide ? fit : MaxComponentsPerSide;
     }
 
     // 네 값이 모두 허용 범위면 성공, 아니면 InvalidArgument다.

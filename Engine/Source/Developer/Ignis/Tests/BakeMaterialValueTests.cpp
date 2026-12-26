@@ -108,7 +108,8 @@ struct ValueScene {
     }
 
     MaterialCookGatherContext Gather() noexcept {
-        return MaterialCookGatherContext{&Registry(), fixture.set.Access(), &opener};
+        return MaterialCookGatherContext{&Registry(), fixture.set.Access(), &opener,
+                                         &catalog.Nodes()};
     }
 
     ObjectHandle Representative(AssetId id) noexcept {

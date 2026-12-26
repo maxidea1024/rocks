@@ -26,5 +26,5 @@ float4 EditorSelectionMaterialPixel(VertexInputVaryings varyings, bool isFrontFa
     MeshPassClipMask(MeshPassMaterialPixelInputs(varyings, isFrontFace));
 #endif
     const uint instanceIndex = VertexInputGetInstanceIndex(varyings);
-    return EditorSelectionCodeColor(instanceIndex, GpuSceneInstanceFlags(instanceIndex));
+    return EditorSelectionCodeColor(GpuSceneInstanceFlags(instanceIndex));
 }

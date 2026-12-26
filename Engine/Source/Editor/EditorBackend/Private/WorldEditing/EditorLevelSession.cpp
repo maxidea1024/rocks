@@ -395,6 +395,14 @@ Result<void> EditorLevelSession::SetAutosave(AutosaveService* autosave) noexcept
 }
 
 Result<void> EditorLevelSession::Teardown() noexcept {
+    // 서비스보다 먼저 알린다 — 편집 모드가 서비스(예: 지형 병합)가 살아 있을 때 끝난다.
+    closing_ = true;
+    for (usize at = 0; at < listeners_.Size(); ++at) {
+        listeners_[at]->OnLevelClosing(*this);
+    }
+
+    closing_ = false;
+
     // 서비스는 문서·기록부·World가 살아 있을 때 끝낸다(40.16절 4).
     if (config_.worldServices != nullptr) {
         config_.worldServices->EndWorld();
@@ -456,6 +464,11 @@ void EditorLevelSession::CheckNotInWorldEndHook(StringView call) const noexcept 
     if (inWorldEndHook_) {
         Log::Fatal(LogEditorBackend,
                    "EditorLevelSession::{Call} was called from the editor World end hook", call);
+    }
+
+    if (closing_) {
+        Log::Fatal(LogEditorBackend,
+                   "EditorLevelSession::{Call} was called from a level closing notification", call);
     }
 
     if (config_.worldServices != nullptr && config_.worldServices->IsCalling()) {

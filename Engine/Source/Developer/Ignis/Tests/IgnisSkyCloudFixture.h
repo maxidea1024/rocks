@@ -5,6 +5,7 @@
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialReferenceSync.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialSchema/Nodes/Constants/ConstantProperties.generated.h>
 #include <MaterialSchema/Nodes/Constants/ConstantProperties.h>
 #include <MaterialSchema/Nodes/Outputs/VolumetricAdvancedOutputProperties.generated.h>
@@ -156,9 +157,15 @@ inline bool SyncReferences(Fixture& fixture, AssetId id) noexcept {
         return false;
     }
 
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    if (!nodes) {
+        return false;
+    }
+
     uint64 opens = 0;
     EditorDependencyOpener opener(fixture.set, opens);
-    const MaterialCookGatherContext gather{&fixture.set.Registry(), fixture.set.Access(), &opener};
+    const MaterialCookGatherContext gather{&fixture.set.Registry(), fixture.set.Access(), &opener,
+                                           nodes.Value().Get()};
     bool changed = false;
     return SyncMaterialReferences(gather, root.Value(), changed).IsOk();
 }

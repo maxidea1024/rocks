@@ -252,6 +252,61 @@ TEST(NodeGraph_PinValueWriterFieldKinds) {
     CHECK(layoutReader.Value().ReadText("bubble").Value() == "note");
 }
 
+// struct 배열: 원소의 Record가 순서대로 읽히고, 리플렉션 codec이 쓴 원소 형식과 같다. 원소 타입이나
+// 원소의 Record가 다르면 담기지 않는다.
+TEST(NodeGraph_PropertyWriterRecordArray) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    const TypeSchema& element = GeneratedType<PinValueEntry>::Schema();
+    const StringView names[] = {"A", "B"};
+    Array<Array<uint8>> records(env.allocator);
+    for (const StringView name : names) {
+        NodePropertyWriter entry(env.allocator, element);
+        REQUIRE(entry.WriteText("pin", name));
+        auto bytes = entry.Finish();
+        REQUIRE(bytes);
+        REQUIRE(records.TryPushBack(Move(bytes.Value())));
+    }
+
+    NodePropertyWriter node(env.allocator, GeneratedType<GraphNode>::Schema());
+    CHECK(node.WriteRecordArray("missing", element, records.View()).Error() == ErrorCode::NotFound);
+    CHECK(node.WriteRecordArray("id", element, records.View()).Error() == ErrorCode::TypeMismatch);
+    CHECK(node.WriteRecordArray("inputDefaults", GeneratedType<Vec4>::Schema(), records.View())
+              .Error() == ErrorCode::TypeMismatch);
+    Array<Array<uint8>> foreign(env.allocator);
+    REQUIRE(foreign.TryPushBack(PinValueTestRecord(env.allocator, 1.0f, true)));
+    CHECK(node.WriteRecordArray("inputDefaults", element, foreign.View()).Error() ==
+          ErrorCode::InvalidArgument);
+    // 실패한 쓰기는 필드를 담지 않으므로 다시 쓸 수 있다.
+    REQUIRE(node.WriteRecordArray("inputDefaults", element, records.View()));
+    CHECK(node.WriteRecordArray("inputDefaults", element, records.View()).Error() ==
+          ErrorCode::AlreadyExists);
+    auto bytes = node.Finish();
+    REQUIRE(bytes);
+    auto reader = NodePropertyReader::Open(env.allocator, bytes.Value().View(),
+                                           GeneratedType<GraphNode>::Schema());
+    REQUIRE(reader);
+    auto list = reader.Value().OpenStructArray("inputDefaults", element);
+    REQUIRE(list);
+    REQUIRE(list.Value().Count() == 2);
+    for (usize index = 0; index < 2; ++index) {
+        auto entry = list.Value().Element(index);
+        REQUIRE(entry);
+        CHECK(entry.Value().ReadText("pin").Value() == names[index]);
+    }
+
+    NodePropertyWriter empty(env.allocator, GeneratedType<GraphNode>::Schema());
+    REQUIRE(empty.WriteRecordArray("inputDefaults", element, {}));
+    auto emptyBytes = empty.Finish();
+    REQUIRE(emptyBytes);
+    auto emptyReader = NodePropertyReader::Open(env.allocator, emptyBytes.Value().View(),
+                                                GeneratedType<GraphNode>::Schema());
+    REQUIRE(emptyReader);
+    auto emptyList = emptyReader.Value().OpenStructArray("inputDefaults", element);
+    REQUIRE(emptyList);
+    CHECK(emptyList.Value().Count() == 0);
+}
+
 // enum은 필드의 enum 타입으로만, struct 배열은 필드의 원소 타입으로만 쓴다. 다른 Record의 필드를
 // 그대로 옮길 수 있다.
 TEST(NodeGraph_PinValueWriterEnumArrayCopy) {

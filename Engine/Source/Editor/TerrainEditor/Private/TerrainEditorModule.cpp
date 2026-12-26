@@ -3,8 +3,10 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainEditorHoleNotice.h"
 #include "TerrainEditorLog.h"
 
+#include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Memory/UniquePtr.h>
@@ -19,8 +21,8 @@
 
 // TerrainEditor 모듈의 수명 객체다(Docs/Design/Terrain 5.7절 TN2d4c3): Startup이 셸의 편집 World
 // 서비스 목록에 지형 병합 서비스(TerrainEditorWorldService)를 등록하고, Shutdown이 등록 토큰을
-// 놓는다. 셸 뒤에 싣는 에디터 기능 모듈이다(LoadingPhase PostEngineInit — Rocks Strata
-// StrataFeatureModules).
+// 놓는다. 칠한 구멍이 보이지 않으면 셸 알림을 띄운다(14.7.4절). 셸 뒤에 싣는 에디터 기능
+// 모듈이다(LoadingPhase PostEngineInit — Rocks Strata StrataFeatureModules).
 namespace rocks {
 
 namespace {
@@ -43,6 +45,17 @@ public:
             return Result<void>::Failure(made.Error());
         }
 
+        auto notice =
+            UniquePtr<TerrainEditorHoleNotice>::TryMake(TerrainAllocator(), shell->Notifications());
+        if (!notice) {
+            Log::Error(LogTerrainEditor, "The terrain hole notice could not be made: {Error}",
+                       ErrorCodeName(notice.Error()));
+            return Result<void>::Failure(notice.Error());
+        }
+
+        TerrainEditorHoleNotice* shown = notice.Value().Get();
+        made.Value()->SetOnInvisibleHoles(
+            Delegate<void()>::CreateLambda([shown]() noexcept { shown->Show(); }));
         auto token = made.Value()->Register(context.Lease());
         if (!token) {
             Log::Error(LogTerrainEditor,
@@ -51,6 +64,7 @@ public:
             return Result<void>::Failure(token.Error());
         }
 
+        notice_ = Move(notice.Value());
         service_ = Move(made.Value());
         token_ = Move(token.Value());
         return Result<void>::Success();
@@ -60,9 +74,12 @@ public:
         // 토큰을 먼저 놓는다(열린 World의 처리기를 뗀다) — 그 뒤 서비스를 부순다.
         token_.Reset();
         service_.Reset();
+        notice_.Reset();
     }
 
 private:
+    // 서비스의 콜백이 부르므로 서비스보다 먼저 선언된다.
+    UniquePtr<TerrainEditorHoleNotice> notice_;
     // 서비스가 토큰보다 먼저 선언된다(소멸은 거꾸로 — 토큰이 등록을 푼 뒤 서비스가 부서진다).
     UniquePtr<TerrainEditorWorldService> service_;
     editor::EditorWorldServiceToken token_;

@@ -62,6 +62,10 @@ void LevelViewportPicking::SetElementResolver(LevelViewportElementResolver&& res
     elementResolver_ = Move(resolver);
 }
 
+void LevelViewportPicking::SetTerrainResolver(LevelViewportTerrainResolver&& resolver) noexcept {
+    terrainResolver_ = Move(resolver);
+}
+
 Result<void> LevelViewportPicking::RequestClick(const EditorViewportClick& click,
                                                 IntVec2 viewSize) noexcept {
     if (!IsBound() || viewSize.x <= 0 || viewSize.y <= 0) {
@@ -261,6 +265,21 @@ LevelViewportPickHit LevelViewportPicking::HitOfElement(uint64 frame,
 }
 
 LevelViewportPickHit
+LevelViewportPicking::HitOfTerrain(render::RenderTerrainId terrain) const noexcept {
+    if (terrain.IsNull()) {
+        return {};
+    }
+
+    if (terrainResolver_.IsBound()) {
+        return HitOfComponent(terrainResolver_.Execute(terrain));
+    }
+
+    const auto* scene = world_->GetSubsystem<RenderSceneSubsystem>();
+    return scene != nullptr ? HitOfComponent(scene->FindTerrainComponent(terrain))
+                            : LevelViewportPickHit{};
+}
+
+LevelViewportPickHit
 LevelViewportPicking::HitOfComponent(const Optional<ObjectHandle>& component) const noexcept {
     if (!component.HasValue() || component.Value().IsNull()) {
         return {};
@@ -280,6 +299,11 @@ LevelViewportPickHit LevelViewportPicking::HitAt(const render::EditorPickResult&
     // 편집 요소 칸은 인스턴스가 null이고 elements에 id가 있다(Renderer 49.8절 5).
     if (!result.instances[cell].IsNull()) {
         return HitOf(result.instances[cell]);
+    }
+
+    // 지형 칸도 인스턴스가 null이다(Renderer 45.2.13절).
+    if (cell < result.terrains.Size() && !result.terrains[cell].IsNull()) {
+        return HitOfTerrain(result.terrains[cell]);
     }
 
     return cell < result.elements.Size() ? HitOfElement(result.frame, result.elements[cell])
@@ -330,6 +354,12 @@ Result<void> LevelViewportPicking::PickRect(const render::EditorPickResult& resu
 
     for (const uint32 element : result.elements) {
         if (auto added = add(HitOfElement(result.frame, element).actor); !added) {
+            return added;
+        }
+    }
+
+    for (const render::RenderTerrainId terrain : result.terrains) {
+        if (auto added = add(HitOfTerrain(terrain).actor); !added) {
             return added;
         }
     }

@@ -254,9 +254,10 @@ void LevelViewportGizmo::UpdateGuide(const EditorViewportProjection& projection,
     }
 }
 
-bool LevelViewportGizmo::OnLeftDown(const EditorViewportPointer& pointer) noexcept {
+bool LevelViewportGizmo::OnPress(const EditorViewportPointer& pointer) noexcept {
     // Alt 누름은 카메라 궤도다(Alt 복제 끌기는 ST9c3 — 42.8절 5).
-    if (pointer.modifiers.alt || drag_.IsActive() || listened_ == nullptr) {
+    if (pointer.button != EditorViewportButton::Left || pointer.modifiers.alt || drag_.IsActive() ||
+        listened_ == nullptr) {
         return false;
     }
 
@@ -319,7 +320,7 @@ void LevelViewportGizmo::StepDrag(const Vec2d& pixel) noexcept {
     viewport_.RequestRedraw();
 }
 
-void LevelViewportGizmo::OnLeftDrag(const EditorViewportPointer& pointer) noexcept {
+void LevelViewportGizmo::OnDrag(const EditorViewportPointer& pointer) noexcept {
     if (!drag_.IsActive()) {
         return;
     }
@@ -327,7 +328,7 @@ void LevelViewportGizmo::OnLeftDrag(const EditorViewportPointer& pointer) noexce
     StepDrag(pointer.pixel);
 }
 
-void LevelViewportGizmo::OnLeftUp(const EditorViewportPointer& pointer) noexcept {
+void LevelViewportGizmo::OnRelease(const EditorViewportPointer& pointer) noexcept {
     if (!drag_.IsActive()) {
         return;
     }
@@ -337,7 +338,7 @@ void LevelViewportGizmo::OnLeftUp(const EditorViewportPointer& pointer) noexcept
     UpdateHover(pointer);
 }
 
-void LevelViewportGizmo::OnLeftLost() noexcept {
+void LevelViewportGizmo::OnPressLost() noexcept {
     // capture를 잃으면 뗌과 같다(지금 값으로 끝낸다 — 42.8절 5).
     FinishDrag();
     SetHovered(EditorViewportGizmoPart::None);

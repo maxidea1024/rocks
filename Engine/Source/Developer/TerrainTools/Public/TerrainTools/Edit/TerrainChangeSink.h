@@ -8,6 +8,7 @@
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
 #include <TerrainTools/Edit/TerrainChangeRecord.h>
+#include <TerrainTools/Edit/TerrainComponentPrepare.h>
 #include <TerrainTools/Edit/TerrainLayerEntryRecord.h>
 #include <TerrainTools/Edit/TerrainSpawnPrepare.h>
 
@@ -26,8 +27,9 @@ struct SpawnParams;
 //       Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept override;
 //   };
 //
-// 구조 함수 넷(CreateSubobject·DestroySubobjects — 5.5절 TN2d2a3, SpawnActor — 8.5절 TN2d3,
-// DestroyActor — 5.7절 TN2d4d)은 기록하지 않는 기본 구현이 있다. 실행 취소가 있는 sink만 바꾼다.
+// 구조 함수 여섯(CreateSubobject·DestroySubobjects — 5.5절 TN2d2a3, SpawnActor — 8.5절 TN2d3,
+// DestroyActor — 5.7절 TN2d4d, AddComponent·DestroyComponents — 7.9.3절)은 기록하지 않는 기본
+// 구현이 있다. 실행 취소가 있는 sink만 바꾼다.
 //
 // 수명: TerrainEditData가 사는 동안 빌린다. 같은 스레드에서만 불린다.
 class ROCKS_TERRAINTOOLS_API TerrainChangeSink {
@@ -94,6 +96,25 @@ public:
     // 원인을 적은 Error를 남긴다). 예:
     //   auto destroyed = sink.DestroyActor(world, terrain);
     virtual Result<void> DestroyActor(World& world, ObjectHandle actor) noexcept;
+
+    // component 더하기가 actor에 component 하나를 만든다(7.9.3절 — 구조 함수). type component를
+    // 미뤄 추가하고 prepare.Prepare(world, component)로 채운 뒤 등록한다. 기본 구현은 기록하지
+    // 않는다. 에디터 sink는 Strata AddComponentRecorded(준비 단계 — TNR24)로 만들어 undo가
+    // component를 없애고 redo가 같은 handle로 되살리게 한다. 실패: AddComponentDeferred,
+    // prepare, FinishAddingComponent의 오류이고 만든 component는 파괴 요청한다. 조작이 원인을 적은
+    // Error를 남긴다. prepare는 이 호출 동안만 쓴다. 예:
+    //   auto added = sink.AddComponent(world, terrain, ObjectTypeIdOf<TerrainComponent>(), tile);
+    virtual Result<ObjectHandle> AddComponent(World& world, ObjectHandle actor, TypeId type,
+                                              TerrainComponentPrepare& prepare) noexcept;
+
+    // component 지우기가 component들을 없앤다(7.9.3절 — 구조 함수). 성공하면 색인에서도 빠져 있다.
+    // 기본 구현은 기록하지 않고, 정리할 수 있는지 먼저 본 뒤(World::CheckSettle의 오류면 아무것도
+    // 바꾸지 않는다) DestroyComponent와 World::Settle을 부른다. 에디터 sink는 Strata
+    // DestroyComponentsRecorded로 없애 undo가 같은 handle로 되살리게 한다. 실패는 처음 실패한
+    // 일의 오류이고 앞의 component는 이미 없앴을 수 있다. 예:
+    //   auto destroyed = sink.DestroyComponents(world, doomed.View());
+    virtual Result<void> DestroyComponents(World& world,
+                                           Span<const ObjectHandle> components) noexcept;
 };
 
 } // namespace rocks

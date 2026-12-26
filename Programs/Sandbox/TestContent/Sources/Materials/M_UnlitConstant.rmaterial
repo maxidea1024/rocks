@@ -3,7 +3,7 @@
   "format": "rocks.material-source",
   "formatVersion": 1,
   "properties": {
-    "usage.vertexInputs": "StaticMesh"
+    "usage.vertexInputs": "StaticMesh,Terrain"
   },
   "graph": {
     "format": "rocks.graph-document",

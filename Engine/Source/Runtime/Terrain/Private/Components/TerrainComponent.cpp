@@ -1,8 +1,10 @@
-// 지형 component의 등록 규칙과 편집 원천 소유(Docs/Design/Terrain 2.2절 TN2b 세부·2.3절 — UE
+// 지형 component의 등록 규칙과 편집 소스 소유(Docs/Design/Terrain 2.2절 TN2b 세부·2.3절 — UE
 // ULandscapeComponent 생성자 L/Private/Landscape.cpp:302–347, 위치 검사 PostLoad :1353–1395).
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainEditDataFormat.h>
+#include <Terrain/Render/TerrainPendingRenderData.h>
+#include <Terrain/Render/TerrainWeightmaps.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainSizing.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
@@ -14,6 +16,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Object/NativeEditData.h>
 #include <World/World.h>
 
@@ -32,13 +35,41 @@ struct TerrainComponentOwnerValues {
     int32 subsectionSizeQuads = 0;
     int32 numSubsections = 0;
     TerrainSharedRenderSettings renderSettings;
+    // 주인이 들고 있던 이 component의 렌더 자료다(Tryout 복제 — 없으면 heightmap이 null).
+    TerrainPendingRenderData renderData;
 };
+
+// 글로 온 layer 이름을 names의 이름으로 바꿔 weightmap 묶음을 만든다(없으면 null). 오류: 이름을
+// 만들지 못함, TerrainWeightmaps::Create의 오류.
+Result<SharedPtr<const TerrainWeightmaps>>
+TerrainComponentPendingWeightmaps(NamePool& names, TerrainPendingRenderData& data) noexcept {
+    using Out = Result<SharedPtr<const TerrainWeightmaps>>;
+    if (!data.hasWeightmaps) {
+        return Out::Success(nullptr);
+    }
+
+    for (usize index = 0; index < data.allocations.Size(); ++index) {
+        if (data.layerNames[index].IsEmpty()) {
+            continue;
+        }
+
+        auto name = names.TryIntern(data.layerNames[index].View());
+        if (!name) {
+            return Out::Failure(name.Error());
+        }
+
+        data.allocations[index].layerName = name.Value();
+    }
+
+    return TerrainWeightmaps::Create(data.allocations.View(), Move(data.weightmapTextures));
+}
 
 } // namespace
 
 TerrainComponent::TerrainComponent(Allocator& allocator) noexcept
     : PrimitiveComponent(allocator), weightmapLayerAllocations(allocator),
-      mipToMipMaxDeltas(allocator) {
+      mipToMipMaxDeltas(allocator), overrideMaterial(allocator), overrideHoleMaterial(allocator),
+      perLodOverrideMaterials(allocator) {
     // UE 생성자와 같다(충돌 profile NoCollision — DefaultCollisionProfileName, 충돌은 짝
     // TerrainCollisionComponent가 맡는다).
     SetMobility(ComponentMobility::Static);
@@ -57,7 +88,7 @@ Vec3d TerrainComponent::ExpectedRelativeLocation(IntVec2 sectionBase,
 
 Result<void> TerrainComponent::OnRegister() noexcept {
     World& world = GetWorld();
-    auto owner = world.With<TerrainProxy>(GetOwner(), [](TerrainProxy& proxy) noexcept {
+    auto owner = world.With<TerrainProxy>(GetOwner(), [this](TerrainProxy& proxy) noexcept {
         TerrainComponentOwnerValues values;
         values.root = proxy.SceneRootHandle();
         values.sectionBase = proxy.sectionBase;
@@ -65,6 +96,7 @@ Result<void> TerrainComponent::OnRegister() noexcept {
         values.subsectionSizeQuads = proxy.subsectionSizeQuads;
         values.numSubsections = proxy.numSubsections;
         values.renderSettings = proxy.SharedRenderSettings();
+        (void)proxy.TakePendingRenderData(sectionBase, values.renderData);
         return values;
     });
     if (!owner) {
@@ -83,7 +115,7 @@ Result<void> TerrainComponent::OnRegister() noexcept {
         return Result<void>::Failure(owner.Error());
     }
 
-    const TerrainComponentOwnerValues& values = owner.Value();
+    TerrainComponentOwnerValues& values = owner.Value();
     const bool validSize = TerrainSizing::IsValidSubsectionSizeQuads(subsectionSizeQuads) &&
                            TerrainSizing::IsValidNumSubsections(numSubsections) &&
                            componentSizeQuads == subsectionSizeQuads * numSubsections;
@@ -116,6 +148,27 @@ Result<void> TerrainComponent::OnRegister() noexcept {
                    sectionBase.x, sectionBase.y, ErrorCodeName(applied.Error()));
     }
 #endif
+
+    // Render 상태를 만들기 전에 넣어 첫 상태가 바로 보낸다(3.10.3절 "Tryout").
+    if (values.renderData.slot.heightmap) {
+        auto weightmaps =
+            TerrainComponentPendingWeightmaps(*world.Objects().Names(), values.renderData);
+        auto valid = weightmaps ? ValidateHeightmapSlot(values.renderData.slot)
+                                : Result<void>::Failure(weightmaps.Error());
+        if (valid) {
+            valid = ValidateWeightmaps(weightmaps.Value().Get());
+        }
+
+        if (valid) {
+            heightmapSlot_ = Move(values.renderData.slot);
+            weightmaps_ = Move(weightmaps.Value());
+        } else {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain component at section ({X}, {Y}) is not drawn: the copied render "
+                       "data does not fit it: {Error}",
+                       sectionBase.x, sectionBase.y, ErrorCodeName(valid.Error()));
+        }
+    }
 
     auto registered = PrimitiveComponent::OnRegister();
     if (!registered) {

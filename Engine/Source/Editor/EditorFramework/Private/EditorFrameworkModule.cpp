@@ -1586,6 +1586,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 기능 모듈의 확장 패널을 올리고 기본 배치 자리에 연다(셸 패널 뒤 — 22.4절 3). 확장 서랍은
     // 상태 표시줄에 단다. 등록부·서랍보다 먼저 끊는다.
     extensions.Attach(panels, &drawers);
+    extensions.AttachWindowCommands(primary.Value()->App());
     // 편집기 모듈이 Shutdown에서 자기 그래프 세션을 닫을 기반이다(MaterialEditor 5.8절 ME1c 세부 8
     // — 확장 Detach가 비운다, 셸 그래프 편집 기반이 부서지기 전).
     extensions.AttachGraphEditing(assetEditing.Graphs());
@@ -1616,6 +1617,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // Save Layout이 열린 채 저장한 transient 패널(편집 모드)은 처음 상태로 닫는다(51장 51.7절).
+    extensions.CloseTransientPanels();
     panels.SetWindowHost(&panelWindows);
 
     if (headless && !args.startupLevel.IsEmpty()) {
@@ -1687,6 +1690,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // Run 끝에 떠 있는 창의 탭이 주 창으로 돌아왔다 — 주 독 영역이 모든 패널을 가진다(20.1절). 저장
     // 실패 원인은 LayoutFile이 남긴다. 읽지 못한 파일로 막힌 저장은 건너뛴다(덮어쓰지 않는 것이
     // 의도다 — 원인은 복원 때 Error로 남았다).
+    extensions.CloseTransientPanels();
     if (layout.CanSave()) {
         if (auto saved = layout.Save(); !saved) {
             return ExitCode(ShellExit::LayoutSaveFailed);

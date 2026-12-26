@@ -2,6 +2,8 @@
 
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <AssetRuntime/BulkData.h>
+#include <AssetRuntime/DerivedAsset.h>
+#include <AssetRuntime/PackageAssetRemap.h>
 #include <AssetRuntime/PackageReader.h>
 #include <AssetRuntime/PackageTags.h>
 #include <Core/Containers/Array.h>
@@ -40,8 +42,36 @@ public:
     explicit AssetTagSink(Allocator& allocator) noexcept : tags_(allocator) {
     }
 
-    // 오류: 빈 키·키 256 byte 초과·값 4 KiB 초과·잘못된 UTF-8 InvalidArgument, 할당 실패.
+    // 복제 저장의 태그다: AddAsset이 source(원본 id)를 self(사본 id)로, remap(from 오름차순 —
+    // PackageAssetRemap.h)에 있는 id를 그 사본 id로 바꿔 낸다(writer가 import·Soft 값을 바꾸는
+    // 규칙과 같다 — 태그는 쓰기 전에 원본 필드에서 모으므로 여기서 바꾼다). remap은 sink보다 오래
+    // 산다.
+    AssetTagSink(Allocator& allocator, AssetId source, AssetId self,
+                 Span<const PackageAssetRemap> remap) noexcept
+        : tags_(allocator), source_(source), self_(self), remap_(remap) {
+    }
+
+    // 오류: 빈 키·키 256 byte 초과·값 4 KiB 초과·잘못된 UTF-8 InvalidArgument, 할당 실패. 파생 에셋
+    // 태그의 접두사(DerivedAssetTagPrefix)로 시작하는 키도 InvalidArgument다(AddDerivedAsset을
+    // 쓴다).
     Result<void> Add(StringView key, StringView value) noexcept;
+
+    // 값이 에셋인 태그를 더한다(값 = 36자 소문자 id). 에셋 id를 값으로 내는 hook은 Add가 아니라
+    // 이것을 쓴다 — 묶음 복제에서 함께 복사한 에셋의 사본 id로 바뀐다.
+    //
+    // 사용 예: sink.AddAsset("PreviewMesh", asset.previewMesh.asset);
+    //
+    // 오류: null id InvalidArgument, Add의 오류.
+    Result<void> AddAsset(StringView key, AssetId asset) noexcept;
+
+    // 이 패키지가 쓰는 파생 에셋의 레시피를 태그로 더한다(Docs/Design/AssetSystem 24.2절). 쿠커가
+    // 이 태그를 읽어 그 에셋을 만들고 이 패키지와 함께 쿠킹한다. 원본 id는 AddAsset과 같은
+    // 규칙으로 사본 id가 된다. 같은 레시피는 하나로 합친다.
+    //
+    // 사용 예: sink.AddDerivedAsset({"TerrainMaterial", material, "0:grass,1:rock"});
+    //
+    // 오류: CheckDerivedAssetRecipe의 오류, 태그 값 상한 초과 InvalidArgument, 할당 실패.
+    Result<void> AddDerivedAsset(const DerivedAssetRecipeView& recipe) noexcept;
 
     Span<const PackageTag> Tags() const noexcept {
         return tags_.View();
@@ -51,7 +81,14 @@ public:
     Result<Array<uint8>> Write(Allocator& allocator) const noexcept;
 
 private:
+    // 태그에 적을 id다: 원본 자신은 사본 id, 함께 복제한 에셋은 그 사본 id.
+    AssetId Shown(AssetId asset) const noexcept;
+    Result<void> Insert(StringView key, StringView value) noexcept;
+
     Array<PackageTag> tags_;
+    AssetId source_{};
+    AssetId self_{};
+    Span<const PackageAssetRemap> remap_;
 };
 
 // Build 의존을 모은다. AssetId 순으로 정렬하고 같은 id는 하나로 합친다.

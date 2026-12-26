@@ -14,11 +14,14 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/Query/TerrainHeightfieldSource.h>
+#include <Terrain/Render/TerrainLodConsoleValues.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/World/TerrainInfo.h>
+#include <Terrain/World/TerrainLodGroups.h>
 #if ROCKS_WITH_EDITOR_DATA
 #include <Terrain/World/TerrainMergeBatch.h>
 #include <Terrain/World/TerrainMergeKind.h>
+#include <Terrain/World/TerrainRenderRequests.h>
 #include <Terrain/World/TerrainWorldRayHit.h>
 #endif
 #include <World/World.h>
@@ -55,8 +58,27 @@ public:
     Result<void> Initialize(World& world) noexcept override;
     void Deinitialize(World& world) noexcept override;
 
+    // LOD 콘솔 변수와 품질 수준(TerrainLodConsoleValues)이 바뀌었으면 모든 지형의 렌더 값을 다시
+    // 보낸다(UE OnCVarNeedingRenderStateInvalidationChanged). 멈춘 World에서도 본다. 렌더 연결이
+    // 없으면 콘솔 변수를 읽지 않는다(보낸 지형이 없다 — 설정 문맥이 없는 World도 있다).
+    bool IsTickable() const noexcept override {
+        return true;
+    }
+
+    bool TickWhenPaused() const noexcept override {
+        return true;
+    }
+
+    void OnTick(World& world, const TickContext& context) noexcept override;
+
     // GUID의 색인이다. 없으면 nullptr이다.
     const TerrainInfo* FindInfo(const Guid& guid) const noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // GUID 지형의 편집 선택이다(7.8.2절). 없으면 nullptr이다. 포인터는 FindInfo의 것과 같은 동안
+    // 유효하다.
+    TerrainSelection* FindSelection(const Guid& guid) noexcept;
+#endif
 
     // 색인 수와 GUID 순 index의 색인이다. index는 InfoCount()보다 작아야 한다(계약).
     usize InfoCount() const noexcept {
@@ -93,7 +115,7 @@ public:
     //       foot.z = *z;   // world Z(cm)
     //   }
     //
-    // 높이: component 로컬 (x, y)를 형상 격자 좌표(÷ 표본 간격 CSQ / 형상 칸 수)로 바꿔 격자 안으로
+    // 높이: component 로컬 (x, y)를 형상 격자 좌표(÷ 샘플 간격 CSQ / 형상 칸 수)로 바꿔 격자 안으로
     // clamp하고, 칸 삼각형 보간한 로컬 높이(cm)를 지형 frame으로 world 점 (x, y, h)로 돌린 Z다.
     // 대각선·식은 TerrainHeightQuery::SampleHeightAt과 같고 구멍 칸도 값을 준다. mip 0 복잡 형상은
     // 에디터 HeightAtLocation과 같은 값이다(UE는 mip > 0이면 격자가 어긋난다 — 4.6절 6).
@@ -140,6 +162,48 @@ public:
     // 예: history.MarkPackages(info.ModifiedProxies());
     //     (void)subsystem->ClearModifiedProxies(info.TerrainGuid());
     Result<void> ClearModifiedProxies(const Guid& terrainGuid) noexcept;
+
+    // 렌더 자료 예약이다(3.10.3절 TN4c — 병합 예약과 따로 둔다). 처리는 TerrainTools
+    // TerrainWorldRenderData::Process다. subsystem이 스스로 예약하는 곳: component가 칸 테이블에
+    // 들고 나거나 편집 소스가 바뀌면 그 proxy 전체, NotifyMergedDataChanged면 그 component의
+    // heightmap이나 weight다. proxy나 component가 색인에서 빠지면 그 예약도 지운다.
+    //
+    // 사용 예(병합 바로 뒤):
+    //   if (subsystem->HasRenderRequests(guid)) {
+    //       auto built = TerrainWorldRenderData::Process(world, guid);
+    //   }
+
+    // proxy의 heightmap과 weightmap을 모두 다시 만들게 예약한다. 오류(예약은 그대로다): 지형이
+    // 없거나 proxy가 그 지형에 등록돼 있지 않음 NotFound, 할당 실패 OutOfMemory.
+    Result<void> RequestRenderData(const Guid& terrainGuid, ObjectHandle proxy) noexcept;
+
+    // component의 heightmap 영역만 갱신하게 예약한다. 오류(예약은 그대로다): 지형이 없거나
+    // component가 칸 테이블에 없음 NotFound, 할당 실패 OutOfMemory.
+    Result<void> RequestRenderHeightmap(const Guid& terrainGuid, ObjectHandle component) noexcept;
+
+    // component의 weight를 다시 올리게 예약한다(14.7.2절). 배치가 그대로면 내용만 올리고,
+    // 바뀌었으면 그 proxy의 weightmap을 다시 만든다. 오류는 RequestRenderHeightmap과 같다.
+    Result<void> RequestRenderWeightmap(const Guid& terrainGuid, ObjectHandle component) noexcept;
+
+    // 지형의 렌더 예약을 out에 담고(먼저 비운다) 비운다. proxy 전체 예약이 있으면 그 proxy의
+    // component 예약은 버린다. 오류: 지형이 없으면 NotFound, 할당 실패 OutOfMemory(예약은
+    // 그대로다).
+    Result<void> TakeRenderRequests(const Guid& terrainGuid, TerrainRenderRequests& out) noexcept;
+
+    // 처리하지 못한 예약을 되돌린다. RenderRequestSerial은 올리지 않는다(프레임마다 다시 하지
+    // 않고 다음 처리 지점이 한다). 그새 색인에서 빠진 항목은 건너뛴다. 오류: 지형이 없으면
+    // NotFound, 할당 실패는 나머지를 되돌린 뒤 OutOfMemory.
+    Result<void> RestoreRenderRequests(const Guid& terrainGuid,
+                                       const TerrainRenderRequests& requests) noexcept;
+
+    // 지형에 남은 렌더 예약이 있는지다(없는 지형은 거짓). 할당하지 않는다.
+    bool HasRenderRequests(const Guid& terrainGuid) const noexcept;
+
+    // 새 렌더 예약이 생길 때마다 커지는 번호다(처음 0). 프레임 처리 지점이 마지막에 처리한 번호와
+    // 비교해 새 예약이 있을 때만 처리한다.
+    uint64 RenderRequestSerial() const noexcept {
+        return renderRequestSerial_;
+    }
 
     // World 질의다(2.7절 TN2c2b·4.4절 — UE ULandscapeInfo·ALandscapeProxy 질의). 지금 높이 소스는
     // component 편집 소스의 병합 높이라 에디터 데이터 빌드에만 있다(쿠킹 소스와 게임 빌드는 TN3).
@@ -285,6 +349,17 @@ private:
     // 참조로, 나머지는 handle로 빌린다. 값이 바뀌면 region을 info의 재저장 목록에 넣는다.
     void SyncRegion(TerrainInfo& info, Terrain* borrowedOwner, ObjectHandle owner,
                     TerrainRegion* borrowedRegion, ObjectHandle region) noexcept;
+    // proxy 전체 예약을 넣는다(있으면 무동작). 번호는 올리지 않는다.
+    static Result<void> AddRenderProxy(TerrainInfo& info, ObjectHandle proxy) noexcept;
+    // component가 칸 테이블에 있으면 requests에 넣고 번호를 올린다. requests는 그 info의 component
+    // 예약 집합(renderComponents_·renderWeights_)이다.
+    Result<void> RequestRenderComponent(const Guid& terrainGuid, ObjectHandle component,
+                                        HashSet<ObjectHandle> TerrainInfo::* requests) noexcept;
+    // subsystem 안에서 거는 예약이다(번호를 올린다). 할당에 실패하면 Error다.
+    void ReserveRenderData(TerrainInfo& info, ObjectHandle proxy) noexcept;
+    void ReserveRenderComponent(TerrainInfo& info, HashSet<ObjectHandle>& requests,
+                                ObjectHandle component) noexcept;
+    void FinishRenderReserve(const TerrainInfo& info, const Result<void>& added) noexcept;
     // 칠 layer 사용 테이블을 주인 targetLayers로 다시 만든다(owner가 null이면 비운다).
     void RebuildLayers(TerrainInfo& info, const TerrainProxy* owner) noexcept;
 
@@ -304,9 +379,21 @@ private:
 #endif
 
     World* world_ = nullptr;
+    // 마지막으로 본 LOD 콘솔 변수 값이다.
+    TerrainLodConsoleValues lodConsole_;
+    // LOD 그룹의 공동 격자다. 지형 색인과 따로 둔다: component Render 상태는 proxy 등록보다 먼저
+    // 생기고 proxy 해제보다 늦게 사라진다(3.10.2절).
+    TerrainLodGroups lodGroups_;
+#if ROCKS_WITH_EDITOR_DATA
+    uint64 renderRequestSerial_ = 0;
+#endif
     // GUID 순이다(GuidLess — 순회가 결정적).
     Array<UniquePtr<TerrainInfo>> infos_{TerrainAllocator()};
     HashMap<ObjectHandle, ProxyEntry> proxies_{TerrainAllocator()};
+#if ROCKS_WITH_EDITOR_DATA
+    // 마지막으로 만든 색인의 번호다(TerrainInfo::Serial).
+    uint64 lastInfoSerial_ = 0;
+#endif
 };
 
 } // namespace rocks

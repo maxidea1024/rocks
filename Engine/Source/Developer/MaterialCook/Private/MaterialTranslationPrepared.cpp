@@ -39,6 +39,12 @@ Span<const material::MaterialLayerOverride> MaterialTranslationPrepared::Layers(
                              : Span<const material::MaterialLayerOverride>();
 }
 
+Span<const material::MaterialStaticLayerWeight>
+MaterialTranslationPrepared::LayerWeights() const noexcept {
+    return instance_ ? variant_.layerWeights.View()
+                     : Span<const material::MaterialStaticLayerWeight>();
+}
+
 Result<void> MaterialTranslationPrepared::Prepare(const MaterialCookGatherContext& context,
                                                   const MaterialCookCatalog& catalog,
                                                   ObjectHandle asset) noexcept {
@@ -128,6 +134,8 @@ material::MaterialTranslationInput MaterialTranslationPrepared::Input(
                                              &sources_};
     input.layers = Layers();
     input.overridesLayers = OverridesLayers();
+    input.layerWeights = LayerWeights();
+    input.nodes = &catalog.Nodes();
     input.sparseVolumeTextures = sources_.SparseVolumeTextures();
     return input;
 }
@@ -151,6 +159,7 @@ Result<ContentHash> MaterialTranslationPrepared::TranslationKey(
     desc.statics = statics_.View();
     desc.layers = Layers();
     desc.overridesLayers = OverridesLayers();
+    desc.layerWeights = LayerWeights();
     desc.target = target;
     desc.sources = &sources_;
     desc.attributes = attributes;

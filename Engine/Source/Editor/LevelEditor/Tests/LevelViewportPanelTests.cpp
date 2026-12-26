@@ -926,7 +926,7 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     EditorViewportPointer pointer;
     pointer.dpiScale = panel.Viewport().DpiScale();
     pointer.pixel = Vec2d(10.0, 10.0);
-    CHECK(!gizmo->OnLeftDown(pointer));
+    CHECK(!gizmo->OnPress(pointer));
 
     REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
     World* world = scene.levels->GetWorld();
@@ -992,10 +992,10 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
                                          .chord = ui::KeyChord{.key = key}})
                 .IsHandled();
         };
-        CHECK(gizmo->OnLeftDown(pointer));
+        CHECK(gizmo->OnPress(pointer));
         CHECK(gizmo->IsDragging());
         CHECK(!press(input::Key::H) && !press(input::Key::Escape) && !press(input::Key::Delete));
-        gizmo->OnLeftUp(pointer);
+        gizmo->OnRelease(pointer);
         CHECK(!world->IsActorTemporarilyHiddenInEditor(child.created));
         CHECK(scene.levels->Document()->Selection().Contains(child.created));
     }
@@ -1004,7 +1004,7 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     TransactionHistory& history = scene.levels->Document()->History();
     const usize undoStart = history.UndoCount();
     pointer.modifiers.alt = true;
-    CHECK(!gizmo->OnLeftDown(pointer));
+    CHECK(!gizmo->OnPress(pointer));
     pointer.modifiers.alt = false;
 
     // Select 모드는 손잡이 자리도 잡지 않고 hover도 없다(42.8절 5 개정 9 — 누름은 클릭 선택으로
@@ -1012,15 +1012,15 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     gizmo->SetMode(EditorViewportGizmoMode::Select);
     gizmo->OnHover(Optional<EditorViewportPointer>(pointer));
     CHECK(gizmo->Hovered() == EditorViewportGizmoPart::None);
-    CHECK(!gizmo->OnLeftDown(pointer));
+    CHECK(!gizmo->OnPress(pointer));
     CHECK(!gizmo->IsDragging());
     CHECK(history.UndoCount() == undoStart);
     gizmo->SetMode(EditorViewportGizmoMode::Translate);
 
     // 제자리 놓기는 기록이 없다.
-    REQUIRE(gizmo->OnLeftDown(pointer));
+    REQUIRE(gizmo->OnPress(pointer));
     CHECK(gizmo->IsDragging());
-    gizmo->OnLeftUp(pointer);
+    gizmo->OnRelease(pointer);
     CHECK(!gizmo->IsDragging());
     CHECK(history.UndoCount() == undoStart);
 
@@ -1029,13 +1029,13 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     const EditorViewportGizmoGuideView* guide = panel.GizmoGuide();
     REQUIRE(guide != nullptr);
     CHECK(!guide->Guide());
-    REQUIRE(gizmo->OnLeftDown(pointer));
+    REQUIRE(gizmo->OnPress(pointer));
     REQUIRE(guide->Guide());
     CHECK(guide->LabelText() == "0.0 cm");
     CHECK(guide->Guide()->lineCount == 0);
     for (uint32 step = 0; step < 3; ++step) {
         pointer.pixel.x += 15.0;
-        gizmo->OnLeftDrag(pointer);
+        gizmo->OnDrag(pointer);
         // 에디터처럼 걸음 사이에 편집 World가 새 자리를 반영한다(점선은 지금 자리까지다).
         world->FlushDeferredEditEffects();
     }
@@ -1048,7 +1048,7 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     app.BeginFrame();
     REQUIRE(app.PrepareLayout(ui::Geometry::Root(ViewportPanelFrameSize, {}), 1));
     CHECK(!guide->LabelText().IsEmpty());
-    gizmo->OnLeftUp(pointer);
+    gizmo->OnRelease(pointer);
     CHECK(!guide->Guide());
     CHECK(guide->LabelText().IsEmpty());
     world->FlushDeferredEditEffects();
@@ -1076,10 +1076,10 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
                                 ViewportPanelTranslateHandleUnits, pointer.dpiScale);
     REQUIRE(parentHandle);
     pointer.pixel = *parentHandle;
-    REQUIRE(gizmo->OnLeftDown(pointer));
+    REQUIRE(gizmo->OnPress(pointer));
     pointer.pixel.x += 30.0;
-    gizmo->OnLeftDrag(pointer);
-    gizmo->OnLeftUp(pointer);
+    gizmo->OnDrag(pointer);
+    gizmo->OnRelease(pointer);
     world->FlushDeferredEditEffects();
     CHECK(ViewportPanelRelative(*world, parentRoot).translation.x > ViewportPanelGizmoParentX);
     CHECK(ViewportPanelRelative(*world, childRoot).translation == childStart.translation);
@@ -1100,10 +1100,10 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
                                 ViewportPanelTranslateHandleUnits, pointer.dpiScale);
     REQUIRE(partHandle);
     pointer.pixel = *partHandle;
-    REQUIRE(gizmo->OnLeftDown(pointer));
+    REQUIRE(gizmo->OnPress(pointer));
     pointer.pixel.x += 30.0;
-    gizmo->OnLeftDrag(pointer);
-    gizmo->OnLeftUp(pointer);
+    gizmo->OnDrag(pointer);
+    gizmo->OnRelease(pointer);
     world->FlushDeferredEditEffects();
     CHECK(ViewportPanelWorldLocation(*world, part.created).x > partWorld.x);
     CHECK(ViewportPanelRelative(*world, childRoot).translation == childStart.translation);
@@ -1119,10 +1119,10 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     REQUIRE(originPixel);
     const Vec2d upRight = Vec2d(1.0, -1.0) / math::Sqrt(2.0);
     pointer.pixel = *originPixel + Vec2d(4.0, 3.0);
-    REQUIRE(gizmo->OnLeftDown(pointer));
+    REQUIRE(gizmo->OnPress(pointer));
     pointer.pixel += upRight * ViewportPanelScaleDivisor;
-    gizmo->OnLeftDrag(pointer);
-    gizmo->OnLeftUp(pointer);
+    gizmo->OnDrag(pointer);
+    gizmo->OnRelease(pointer);
     world->FlushDeferredEditEffects();
     CHECK(history.NextUndoTitle() == "Scale Actors");
     const Transform scaled = ViewportPanelRelative(*world, childRoot);
@@ -1152,10 +1152,10 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     pointer.pixel = *ring;
     gizmo->OnHover(Optional<EditorViewportPointer>(pointer));
     REQUIRE(gizmo->Hovered() == EditorViewportGizmoPart::RotateZ);
-    REQUIRE(gizmo->OnLeftDown(pointer));
+    REQUIRE(gizmo->OnPress(pointer));
     pointer.pixel.x += 20.0;
-    gizmo->OnLeftDrag(pointer);
-    gizmo->OnLeftUp(pointer);
+    gizmo->OnDrag(pointer);
+    gizmo->OnRelease(pointer);
     world->FlushDeferredEditEffects();
     CHECK(history.NextUndoTitle() == "Rotate Actors");
     auto turned = world->With<SceneComponent>(
@@ -1182,10 +1182,10 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     world->FlushDeferredEditEffects();
     CHECK(commands->Execute(EditorViewportScaleModeCommand));
     pointer.pixel = *originPixel + Vec2d(4.0, 3.0);
-    REQUIRE(gizmo->OnLeftDown(pointer));
+    REQUIRE(gizmo->OnPress(pointer));
     pointer.pixel += upRight * ViewportPanelScaleDivisor;
-    gizmo->OnLeftDrag(pointer);
-    gizmo->OnLeftUp(pointer);
+    gizmo->OnDrag(pointer);
+    gizmo->OnRelease(pointer);
     world->FlushDeferredEditEffects();
     const Transform offset = ViewportPanelRelative(*world, childRoot);
     CHECK(math::Abs(offset.scale.x - 1.0) <= ViewportPanelGizmoTolerance);
@@ -1221,10 +1221,10 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     pointer.pixel = *parentAxis;
     gizmo->OnHover(Optional<EditorViewportPointer>(pointer));
     REQUIRE(gizmo->Hovered() == EditorViewportGizmoPart::TranslateX);
-    REQUIRE(gizmo->OnLeftDown(pointer));
+    REQUIRE(gizmo->OnPress(pointer));
     pointer.pixel += (*parentAxis - *originPixel);
-    gizmo->OnLeftDrag(pointer);
-    gizmo->OnLeftUp(pointer);
+    gizmo->OnDrag(pointer);
+    gizmo->OnRelease(pointer);
     world->FlushDeferredEditEffects();
     const Vec3d alongParent = ViewportPanelRelative(*world, childRoot).translation;
     CHECK(alongParent.x > childStart.translation.x + ViewportPanelGizmoTolerance);
@@ -1276,10 +1276,10 @@ TEST(LevelViewportPanel_GizmoDragIsOneUndo) {
     CHECK(ViewportPanelNear(ViewportPanelWorldLocation(*world, childRoot), childWorld));
     CHECK(commands->Execute(EditorViewportTranslateModeCommand));
     pointer.pixel = *handle;
-    REQUIRE(gizmo->OnLeftDown(pointer));
+    REQUIRE(gizmo->OnPress(pointer));
     pointer.pixel.x += 30.0;
-    gizmo->OnLeftDrag(pointer);
-    gizmo->OnLeftUp(pointer);
+    gizmo->OnDrag(pointer);
+    gizmo->OnRelease(pointer);
     world->FlushDeferredEditEffects();
     const Vec3d absoluteMoved = ViewportPanelRelative(*world, childRoot).translation;
     CHECK(absoluteMoved.x > ViewportPanelGizmoChildX);

@@ -11,6 +11,7 @@
 #include <Material/MaterialBase.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <RenderBase/RenderLane.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -184,9 +185,9 @@ struct FakeResources final : public RenderSceneResources {
             return true;
         }
 
-        out.state = entry->state;
-        const render::RenderMaterialDesc* desc =
+        const render::RenderMaterialDesc* const desc =
             entry->desc != nullptr ? entry->desc : &materialDesc;
+        out.state = entry->state;
         out.desc = ready ? desc : nullptr;
         out.subsurfaceProfileAssets =
             Span<const AssetId>(entry->profiles, ready ? entry->profileCount : 0);
@@ -607,7 +608,9 @@ struct SceneRig {
     TypeRegistrationToken actorToken{};
     bool registered = false;
     render::testing::RecordingDevice device{allocator};
-    render::RenderLane lane{allocator, device};
+    // lane 작업을 올리지 못하는 상황을 만든다(평소에는 그대로 통과한다).
+    NFailAllocator laneGate{allocator};
+    render::RenderLane lane{laneGate, device};
     bool laneStarted = false;
     FakeResources resources;
     FrameArena arena{allocator};

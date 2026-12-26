@@ -32,7 +32,7 @@ constexpr ExchangeSettingRow UsageValues[] = {
     exchange_detail::EnumValue("MaterialLayerBlend", "LayerBlend"),
 };
 
-// 값 이름 대응 표를 쓰는 enum 행이다.
+// 값 이름 대응 테이블을 쓰는 enum 행이다.
 template <usize Count>
 constexpr ExchangeSettingRow EnumMapRow(StringView key, const ExchangeSettingRow (&values)[Count],
                                         StringView rocksKey) noexcept {
@@ -45,7 +45,7 @@ constexpr ExchangeSettingRow IgnoreRow(StringView key) noexcept {
     return exchange_detail::Row(key, ExchangeSettingKind::Ignore);
 }
 
-// 설정 행 표다(UX4b1b3a 4).
+// 설정 행 테이블이다(UX4b1b3a 4).
 constexpr ExchangeSettingRow FunctionRows[] = {
     EnumMapRow(UsageKey, UsageValues, "usage"),
     exchange_detail::Row("Description"),
@@ -119,6 +119,7 @@ Result<void> UnrealMaterialFunctionImporter::Import(AssetImportContext& context)
     graph.traits = &traits;
     graph.nodeTypes = &catalog.Registry();
     graph.catalog = &catalog.Catalog();
+    graph.nodes = &catalog.Nodes();
     graph.registry = &registry;
     graph.access = context.Access();
     graph.references = &options->references;

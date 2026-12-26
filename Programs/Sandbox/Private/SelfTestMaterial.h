@@ -30,7 +30,7 @@ struct SelfTestMaterial {
                 formatArtifacts.TryEmplaceBack(allocator).IsOk() &&
                 formatArtifacts[0].formatId.TryAppend(SelfTestMaterialFormat).IsOk();
         (void)shader::SetShaderFormatFactsId(context.format, SelfTestMaterialFormat);
-        context.bundleState = [](void*, uint64,
+        context.bundleState = [](void*, uint64, shader::VertexInputTypeId,
                                  const material::MaterialShaderTraitsFixed&) noexcept {
             return render::MaterialBundleState::Complete;
         };

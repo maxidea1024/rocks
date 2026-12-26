@@ -147,6 +147,31 @@ constexpr EnumValueAlias EnumValueAliases[] = {
     {FunctionInputClass, "InputType", "Substrate", "Surface"},
 };
 
+// 지형 노드다(8.7절 15번).
+constexpr StringView TerrainLayerBlendClass = "MaterialExpressionLandscapeLayerBlend";
+constexpr StringView TerrainLayerWeightClass = "MaterialExpressionLandscapeLayerWeight";
+constexpr StringView TerrainLayerSampleClass = "MaterialExpressionLandscapeLayerSample";
+constexpr StringView TerrainLayerSwitchClass = "MaterialExpressionLandscapeLayerSwitch";
+constexpr StringView TerrainGrassOutputClass = "MaterialExpressionLandscapeGrassOutput";
+constexpr StringView TerrainPhysicalMaterialOutputClass =
+    "MaterialExpressionLandscapePhysicalMaterialOutput";
+
+// 칠 layer 이름을 담는 칸이다. 구멍 layer의 이름이 UE와 Rocks에서 다르다.
+struct PaintLayerNameKey {
+    StringView ueClass;
+    StringView ueKey;
+};
+
+constexpr PaintLayerNameKey PaintLayerNameKeys[] = {
+    {TerrainLayerBlendClass, "LayerName"},
+    {TerrainLayerWeightClass, ParameterNameKey},
+    {TerrainLayerSampleClass, ParameterNameKey},
+    {TerrainLayerSwitchClass, ParameterNameKey},
+};
+
+constexpr StringView UnrealHoleLayerName = "__LANDSCAPE_VISIBILITY__";
+constexpr StringView RocksHoleLayerName = "Hole";
+
 // 속성 규칙의 종류다.
 enum class KeyRuleKind : uint8 {
     // 이름만 바꾼다.
@@ -164,7 +189,9 @@ enum class KeyRuleKind : uint8 {
     UnrealGuid,
     // 함수 호출 FunctionInputs·FunctionOutputs → inputs·outputs(UX4b1b3a 1).
     FunctionInputs,
-    FunctionOutputs
+    FunctionOutputs,
+    // 원소마다 입력 핀을 만드는 struct 배열이다. 원소에 결정적 id를 넣는다(8.7절 15번).
+    PinElements
 };
 
 // 이름·모양이 다른 속성 하나다(ueClass가 비면 모든 클래스).
@@ -186,6 +213,9 @@ constexpr KeyRule KeyRules[] = {
     {FunctionOutputClass, "bLastPreviewed", {}, KeyRuleKind::Ignore},
     {FunctionCallClass, FunctionInputsKey, "inputs", KeyRuleKind::FunctionInputs},
     {FunctionCallClass, FunctionOutputsKey, "outputs", KeyRuleKind::FunctionOutputs},
+    {TerrainLayerBlendClass, "Layers", "layers", KeyRuleKind::PinElements},
+    {TerrainGrassOutputClass, "GrassTypes", "grassTypes", KeyRuleKind::PinElements},
+    {TerrainPhysicalMaterialOutputClass, "Inputs", "inputs", KeyRuleKind::PinElements},
     {{}, ExpressionGuidKey, "parameterId", KeyRuleKind::Guid},
     {NamedRerouteUsageClass, DeclarationKey, "declaration", KeyRuleKind::Declaration},
     {NamedRerouteUsageClass, "DeclarationGuid", {}, KeyRuleKind::Ignore},

@@ -118,6 +118,52 @@ TEST(NodeGraph_PinListRules) {
     CHECK(full.Size() == MaxPinsPerNode);
 }
 
+// 이은 표시 이름은 목록이 갖는다: 소스 글자가 바뀌거나 목록이 자라고 옮겨도 그대로다. 실패한
+// 추가는 목록을 바꾸지 않는다.
+TEST(NodeGraph_PinListOwnedNames) {
+    TestEnv env;
+    REQUIRE(env.ready);
+    char layer[] = {'G', 'r', 'a', 's', 's'};
+    PinList pins(env.allocator);
+    const StringView parts[] = {"Layer ", StringView(layer, sizeof(layer))};
+    PinDescriptor first = InputPin(env.pinA, TestFloatType, "Ignored");
+    first.valuePolicy = PinValuePolicy::Hidden;
+    REQUIRE(pins.AddWithName(first, parts));
+    for (char& letter : layer) {
+        letter = '#';
+    }
+
+    constexpr uint32 MoreNames = 40;
+    char text[] = {'P', '_', '0', '0'};
+    for (uint32 index = 0; index < MoreNames; ++index) {
+        text[2] = static_cast<char>('0' + index / 10);
+        text[3] = static_cast<char>('0' + index % 10);
+        const StringView name(text, sizeof(text));
+        const StringView numbered[] = {"Input ", name};
+        REQUIRE(
+            pins.AddWithName(InputPin(env.Intern(name), TestFloatType, StringView()), numbered));
+    }
+
+    const StringView other[] = {"Other"};
+    CHECK(pins.AddWithName(first, other).Error() == ErrorCode::InvalidArgument);
+    CHECK(pins.AddWithName(InputPin(Name(), TestFloatType, StringView()), other).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(pins.Size() == MoreNames + 1);
+
+    PinList moved(Move(pins));
+    const PinDescriptor* pin = moved.Find(env.pinA);
+    REQUIRE(pin != nullptr);
+    CHECK(pin->displayName == StringView("Layer Grass"));
+    CHECK(pin->valuePolicy == PinValuePolicy::Hidden);
+    CHECK(moved.View()[MoreNames].displayName == StringView("Input P_39"));
+
+    // 비운 목록은 다시 쓸 수 있고 이름이 없는 핀도 된다.
+    moved.Clear();
+    CHECK(moved.Size() == 0);
+    REQUIRE(moved.AddWithName(first, {}));
+    CHECK(moved.View()[0].displayName.IsEmpty());
+}
+
 TEST(NodeGraph_RegistryInitializeAndReroute) {
     SystemAllocator allocator;
     NamePool names(allocator);

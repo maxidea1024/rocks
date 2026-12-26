@@ -1,3 +1,5 @@
+#include "MaterialCookLog.h"
+
 #include <Base/Compiler.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -5,24 +7,27 @@
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialReferenceTables.h>
+#include <Material/MaterialUnknownNodes.h>
 #include <Material/ParameterCollection.generated.h>
 #include <Material/SubsurfaceProfile.generated.h>
 #include <Material/ToonProfile.generated.h>
+#include <MaterialCompiler/MaterialGraphSnapshot.h>
 #include <MaterialCook/MaterialLayerResolve.h>
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialCook/MaterialStaticVariant.h>
+#include <MaterialSchema/StaticLayerWeightParameters.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/Texture.generated.h>
 
 // 참조 동기화다(Docs/Design/MaterialSystem 12.8절 MS3c·6.14절 1항, Renderer 32.6.5절 — subsurface
-// profile 표).
+// profile 테이블).
 namespace rocks {
 
 namespace {
 
 using material::MaterialAssetReferenceRole;
 
-// Material 참조 표 종류다(표마다 번호 공간이 따로다).
+// Material 참조 테이블 종류다(테이블마다 번호 공간이 따로다).
 enum class ReferenceTable : uint8 {
     Textures,
     Collections,
@@ -74,7 +79,7 @@ Result<void> HandlesOf(const MaterialCookSources& sources, ReferenceTable table,
     return Result<void>::Success();
 }
 
-// sources의 다섯 표 handle이다.
+// sources의 다섯 테이블 handle이다.
 Result<void> HandlesOf(const MaterialCookSources& sources, MaterialReferenceTables& out) noexcept {
     if (auto collected = HandlesOf(sources, ReferenceTable::Textures, out.textures); !collected) {
         return collected;
@@ -116,15 +121,21 @@ bool SameHandles(const ObjectRefArray<T>& field, const Array<ObjectHandle>& want
 }
 
 template <typename T>
+bool ReferenceFieldContains(const ObjectRefArray<T>& field, ObjectHandle handle) noexcept {
+    for (usize index = 0; index < field.Size(); ++index) {
+        if (field[index] == handle) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+template <typename T>
 bool ContainsAll(const ObjectRefArray<T>& field, const Array<ObjectHandle>& wanted,
                  ObjectHandle& missing) noexcept {
     for (ObjectHandle handle : wanted) {
-        bool found = false;
-        for (usize index = 0; index < field.Size(); ++index) {
-            found = found || field[index] == handle;
-        }
-
-        if (!found) {
+        if (!ReferenceFieldContains(field, handle)) {
             missing = handle;
             return false;
         }
@@ -133,11 +144,46 @@ bool ContainsAll(const ObjectRefArray<T>& field, const Array<ObjectHandle>& want
     return true;
 }
 
-// field가 wanted와 다르면 wanted로 바꾸고 changed를 켠다.
+// root와 모은 그래프 가운데 등록되지 않은 종류의 노드가 있는가다. 그 노드가 무엇을 참조하는지 알 수
+// 없으므로 있던 참조를 지우면 안 된다(지형 14.6.1절). 오류: 이름 조회 오류, 할당 실패.
+Result<bool> HasUnknownNodes(const MaterialCookGatherContext& context,
+                             const nodegraph::GraphDocument& root,
+                             const MaterialCookSources& sources) noexcept {
+    NamePool& names = *context.registry->Names();
+    auto unknown = FindUnknownMaterialNodes(*context.nodes, names, root);
+    for (usize index = 0; unknown && unknown.Value().count == 0 && index < sources.GraphCount();
+         ++index) {
+        if (const nodegraph::GraphDocument* document = sources.Graph(index).document) {
+            unknown = FindUnknownMaterialNodes(*context.nodes, names, *document);
+        }
+    }
+
+    return unknown ? Result<bool>::Success(unknown.Value().count != 0)
+                   : Result<bool>::Failure(unknown.Error());
+}
+
+// field를 wanted로 바꾼다. addOnly면 없는 것만 끝에 더하고 지우지 않는다. 바뀌면 changed를 켠다.
 template <typename T>
 Result<void> SyncField(const MaterialCookGatherContext& context, ObjectHandle owner,
-                       ObjectRefArray<T>& field, const Array<ObjectHandle>& wanted,
+                       ObjectRefArray<T>& field, const Array<ObjectHandle>& wanted, bool addOnly,
                        bool& changed) noexcept {
+    if (addOnly) {
+        for (ObjectHandle handle : wanted) {
+            if (ReferenceFieldContains(field, handle)) {
+                continue;
+            }
+
+            if (auto added = context.registry->AddReference(context.access, owner, field, handle);
+                !added) {
+                return added;
+            }
+
+            changed = true;
+        }
+
+        return Result<void>::Success();
+    }
+
     if (SameHandles(field, wanted)) {
         return Result<void>::Success();
     }
@@ -159,6 +205,33 @@ Result<void> SyncField(const MaterialCookGatherContext& context, ObjectHandle ow
 
 } // namespace
 
+Result<void>
+AddMaterialVariantReferences(Span<const material::MaterialLayerOverride> layers,
+                             Span<const material::MaterialStaticLayerWeight> layerWeights,
+                             Array<MaterialCookReference>& out) noexcept {
+    for (const material::MaterialLayerOverride& layer : layers) {
+        const Guid functions[] = {layer.layer, layer.blend};
+        for (const Guid function : functions) {
+            if (function == Guid{}) {
+                continue;
+            }
+
+            if (auto pushed = out.TryPushBack(MaterialCookReference{
+                    MaterialAssetReferenceRole::Function, AssetId{function}, {}});
+                !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    if (layerWeights.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    return out.TryPushBack(MaterialCookReference{
+        MaterialAssetReferenceRole::Texture, material::EmptyWeightmapTextureId, {}});
+}
+
 Result<void> SyncMaterialReferences(const MaterialCookGatherContext& context, ObjectHandle material,
                                     bool& changed) noexcept {
     changed = false;
@@ -169,6 +242,7 @@ Result<void> SyncMaterialReferences(const MaterialCookGatherContext& context, Ob
 
     Allocator& allocator = context.registry->ObjectAllocator();
     MaterialCookSources sources(allocator);
+    bool addOnly = false;
     {
         auto borrow = context.registry->Resolve<Material>(context.access, material);
         auto pointer = borrow ? borrow.Value().Get() : Result<Material*>::Failure(borrow.Error());
@@ -179,6 +253,13 @@ Result<void> SyncMaterialReferences(const MaterialCookGatherContext& context, Ob
         if (auto gathered = sources.Gather(context, pointer.Value()->graph); !gathered) {
             return gathered;
         }
+
+        auto unknown = HasUnknownNodes(context, pointer.Value()->graph, sources);
+        if (!unknown) {
+            return Result<void>::Failure(unknown.Error());
+        }
+
+        addOnly = unknown.Value();
     }
 
     MaterialReferenceTables wanted(allocator);
@@ -193,31 +274,31 @@ Result<void> SyncMaterialReferences(const MaterialCookGatherContext& context, Ob
     }
 
     Material& value = *pointer.Value();
-    if (auto synced =
-            SyncField(context, material, value.referencedTextures, wanted.textures, changed);
+    if (auto synced = SyncField(context, material, value.referencedTextures, wanted.textures,
+                                addOnly, changed);
         !synced) {
         return synced;
     }
 
-    if (auto synced =
-            SyncField(context, material, value.parameterCollections, wanted.collections, changed);
+    if (auto synced = SyncField(context, material, value.parameterCollections, wanted.collections,
+                                addOnly, changed);
         !synced) {
         return synced;
     }
 
     if (auto synced = SyncField(context, material, value.subsurfaceProfiles,
-                                wanted.subsurfaceProfiles, changed);
+                                wanted.subsurfaceProfiles, addOnly, changed);
         !synced) {
         return synced;
     }
 
     if (auto synced = SyncField(context, material, value.referencedSparseVolumeTextures,
-                                wanted.sparseVolumeTextures, changed);
+                                wanted.sparseVolumeTextures, addOnly, changed);
         !synced) {
         return synced;
     }
 
-    return SyncField(context, material, value.toonProfiles, wanted.toonProfiles, changed);
+    return SyncField(context, material, value.toonProfiles, wanted.toonProfiles, addOnly, changed);
 #else
     (void)context;
     (void)material;
@@ -273,7 +354,7 @@ bool HasHandle(Span<const ObjectHandle> list, ObjectHandle handle) noexcept {
     return false;
 }
 
-// table 종류의 표다(Tables는 MaterialReferenceTables — const 여부를 따른다).
+// table 종류의 테이블이다(Tables는 MaterialReferenceTables — const 여부를 따른다).
 template <typename Tables>
 auto TableOf(Tables& tables, ReferenceTable table) noexcept -> decltype((tables.textures)) {
     switch (table) {
@@ -315,6 +396,24 @@ AssetId FirstMissing(const MaterialCookSources& sources,
     return AssetId{};
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+// 칠 layer weight가 쓰는 엔진 텍스처가 열렸는가다. 열리지 않았는데 동기화하면 있던 참조를 지우고
+// 성공해 버린다.
+Result<void> CheckEmptyWeightmap(const MaterialCookSources& sources) noexcept {
+    for (const MaterialCookReference& reference : sources.References()) {
+        if (reference.asset == material::EmptyWeightmapTextureId && !reference.object.IsNull()) {
+            return Result<void>::Success();
+        }
+    }
+
+    Log::Error(LogMaterialCook,
+               "The engine texture /Engine/Materials/T_EmptyWeightmap ({Asset}) could not be "
+               "opened; a material instance with layer weights needs it",
+               material::EmptyWeightmapTextureId);
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+#endif
+
 } // namespace
 
 Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& context,
@@ -328,7 +427,8 @@ Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& con
     ObjectRegistry& registry = *context.registry;
     Allocator& allocator = registry.ObjectAllocator();
     ObjectHandle parent{};
-    bool layered = false;
+    bool variant = false;
+    bool addOnly = false;
     {
         auto borrow = registry.Resolve<MaterialInstance>(context.access, instance);
         auto pointer =
@@ -338,13 +438,14 @@ Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& con
         }
 
         parent = pointer.Value()->parent.Handle();
-        layered = pointer.Value()->overridesLayerStack;
+        variant =
+            pointer.Value()->overridesLayerStack || !pointer.Value()->staticLayerWeights.IsEmpty();
     }
 
     MaterialReferenceTables wanted(allocator);
-    // 유효 입력(레이어 스택·루트)은 한 번 푼다(덮지 않으면 표를 비운다).
+    // 유효 입력(레이어 스택·칠 layer weight·루트)은 한 번 푼다(덮지 않으면 테이블을 비운다).
     MaterialStaticVariantInputs inputs(allocator);
-    if (layered) {
+    if (variant) {
         if (auto resolved =
                 ResolveMaterialStaticVariantInputs(registry, context.access, instance, inputs);
             !resolved) {
@@ -352,8 +453,8 @@ Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& con
         }
     }
 
-    if (!inputs.layers.IsEmpty()) {
-        // 조상 번호 공간(루트 표 ++ 부모까지의 레이어 표)이다.
+    if (!inputs.layers.IsEmpty() || !inputs.layerWeights.IsEmpty()) {
+        // 조상 번호 공간(루트 테이블 ++ 부모까지의 레이어 테이블)이다.
         MaterialReferenceTables ancestor(allocator);
         if (auto tables =
                 ResolveMaterialReferenceTables(registry, context.access, parent, ancestor);
@@ -362,17 +463,10 @@ Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& con
         }
 
         Array<MaterialCookReference> extra(allocator);
-        for (const material::MaterialLayerOverride& layer : inputs.layers) {
-            const Guid functions[] = {layer.layer, layer.blend};
-            for (const Guid function : functions) {
-                if (!(function == Guid{})) {
-                    if (auto pushed = extra.TryPushBack(MaterialCookReference{
-                            material::MaterialAssetReferenceRole::Function, AssetId{function}, {}});
-                        !pushed) {
-                        return pushed;
-                    }
-                }
-            }
+        if (auto added = AddMaterialVariantReferences(inputs.layers.View(),
+                                                      inputs.layerWeights.View(), extra);
+            !added) {
+            return added;
         }
 
         MaterialCookSources sources(allocator);
@@ -387,6 +481,19 @@ Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& con
             if (auto gathered = sources.Gather(context, pointer.Value()->graph, extra.View());
                 !gathered) {
                 return gathered;
+            }
+
+            auto unknown = HasUnknownNodes(context, pointer.Value()->graph, sources);
+            if (!unknown) {
+                return Result<void>::Failure(unknown.Error());
+            }
+
+            addOnly = unknown.Value();
+        }
+
+        if (!inputs.layerWeights.IsEmpty()) {
+            if (auto checked = CheckEmptyWeightmap(sources); !checked) {
+                return checked;
             }
         }
 
@@ -415,30 +522,32 @@ Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& con
     }
 
     MaterialInstance& value = *pointer.Value();
-    if (auto synced = SyncField(context, instance, value.layerTextures, wanted.textures, changed);
+    if (auto synced =
+            SyncField(context, instance, value.layerTextures, wanted.textures, addOnly, changed);
         !synced) {
         return synced;
     }
 
-    if (auto synced =
-            SyncField(context, instance, value.layerCollections, wanted.collections, changed);
+    if (auto synced = SyncField(context, instance, value.layerCollections, wanted.collections,
+                                addOnly, changed);
         !synced) {
         return synced;
     }
 
     if (auto synced = SyncField(context, instance, value.layerSubsurfaceProfiles,
-                                wanted.subsurfaceProfiles, changed);
+                                wanted.subsurfaceProfiles, addOnly, changed);
         !synced) {
         return synced;
     }
 
     if (auto synced = SyncField(context, instance, value.layerSparseVolumeTextures,
-                                wanted.sparseVolumeTextures, changed);
+                                wanted.sparseVolumeTextures, addOnly, changed);
         !synced) {
         return synced;
     }
 
-    return SyncField(context, instance, value.layerToonProfiles, wanted.toonProfiles, changed);
+    return SyncField(context, instance, value.layerToonProfiles, wanted.toonProfiles, addOnly,
+                     changed);
 #else
     (void)context;
     (void)instance;

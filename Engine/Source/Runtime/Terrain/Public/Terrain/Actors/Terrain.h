@@ -28,6 +28,12 @@ public:
         return this;
     }
 
+    // 공유 속성의 원본이라 늘 읽는다. 셀로 나뉘어 읽히는 것은 TerrainRegion이다(UE ALandscape의
+    // CanChangeIsSpatiallyLoadedFlag — Docs/Design/WorldStreaming 2.3절).
+    bool CanBeSpatiallyLoaded() const noexcept override {
+        return false;
+    }
+
 #if ROCKS_WITH_EDITOR_DATA
     // edit layer 하위 객체 목록이다(UE LandscapeEditLayers — 아래가 0번, 에디터 전용, 5.2절).
     // 조작은 TerrainTools TerrainEditLayerOps(TN2d)가 EditObjects로 한다.

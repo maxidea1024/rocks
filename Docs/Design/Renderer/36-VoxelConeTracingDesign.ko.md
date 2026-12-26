@@ -96,7 +96,7 @@
 **VC1(2026-12-13, 개정 298).**
 
 - **설정**: `Renderer/VoxelConeTracing.h` `VoxelConeTracingSettings`·`ValidateVoxelConeTracingSettings`(단계 1–8, 페이지 2–32 짝수, pool 128·256, 크기·길이 양수, 모드 0–2, bounce 0–3), CVar `render.voxel_gi.*` 14개(`VoxelConeTracingSettingsFromCVars`), `VoxelBrickCapacity`·`VoxelSizeOfLevel`·`VoxelPageSizeOfLevel`·`VoxelPageOf`.
-- **clipmap**: `VoxelClipmap` — 단계마다 카메라 페이지 중심 P³ 창(toroidal 슬롯), 점유 경계와 겹친 페이지만 점유(새 점유는 dirty, 점유가 풀리면 brick 반환), 창을 떠난 페이지는 brick 반환, `MarkDirty`(인스턴스 변경 영역), `TakeUpdates`(단계·체비셰프 거리·좌표 순, brick free list — 모자라면 `BrickOverflow`).
+- **clipmap**: `VoxelClipmap` — 단계마다 카메라 페이지 중심 P³ 창(toroidal 슬롯), 점유 경계와 겹친 페이지만 점유(새 점유는 dirty, 점유가 풀리면 brick 반환), 창을 떠난 페이지는 brick 반환, `MarkDirty`(인스턴스 변경 영역), `TakeUpdates`(단계·체비셰프 거리·좌표 순, brick free list — 모자라면 순서가 가장 뒤인 페이지의 brick을 옮겨 받고, 옮길 것도 없는 페이지는 건너뛰며 `BrickOverflow`가 오른다 — 45.2.12절 TNR1d3b).
 - **방식 결정**: `IndirectLightingCaps`에 `voxelConeTracingImplemented`(VC3부터 참)·`voxelConeTracingDevice`, 사유 `NoDeviceSupport`, GI 낮춤이 계획 14.3절 순서(RayTraced → Radia → VoxelConeTracing → None)를 따른다(지금은 구현 전이라 결과가 RS11a와 같다).
 - **시험**: `VoxelConeTracingTests` 5(설정·크기, 점유·예산 순서·MarkDirty·점유 해제, scroll, brick 부족, 낮춤 순서), `IndirectLighting` 5·`RendererSettings` 11·`CVar` 88 그대로. GPU 변경 없음(self-test 없음).
 
@@ -107,7 +107,7 @@
 
 **VC2b(2026-12-13, 개정 301).**
 
-- **셰이더**: `/Engine/Private/VoxelConeTracing/Voxelize.rsf` CS 둘(엔진 타입, 퍼뮤테이션 없음, 모든 형식) — `VoxelClearBrickCompute`(그룹 4³, brick 16³을 0으로), `VoxelizeOpacityCompute`(그룹 64, 스레드마다 삼각형 하나: raw index(16·32 bit)·위치(float3) 읽기, local → brick voxel 행렬 세 행, 삼각형 AABB를 brick 안으로 자른 voxel마다 13축 분리축 판정 — 닿음은 겹침, 겹치면 r = 1). 파라미터 `VoxelizePass`(루트 상수 96 byte — 행렬 세 행, 위치 offset·stride·index offset·크기, 첫 index·삼각형 수, brick 원점 texel)·`VoxelizeResources`(위치·index `ByteAddressBuffer`, brick atlas `RWTexture3D<float4>` rgba8).
+- **셰이더**: `/Engine/Private/VoxelConeTracing/Voxelize.rsf` CS 둘(엔진 타입, 퍼뮤테이션 없음, 모든 형식) — `VoxelClearBrickCompute`(그룹 4³, brick 16³을 0으로), `VoxelizeOpacityCompute`(그룹 64, 스레드마다 삼각형 하나: raw index(16·32 bit)·위치(float3) 읽기, local → brick voxel 행렬 세 행, 삼각형 AABB를 brick 안으로 자른 voxel마다 13축 분리축 판정 — 닿음은 겹침, 겹치면 r = 1). 판정 함수는 `VoxelTriangle.rsh`에 있고 지형 voxel화(45.2.12절)와 같이 쓴다. 파라미터 `VoxelizePass`(루트 상수 96 byte — 행렬 세 행, 위치 offset·stride·index offset·크기, 첫 index·삼각형 수, brick 원점 texel)·`VoxelizeResources`(위치·index `ByteAddressBuffer`, brick atlas `RWTexture3D<float4>` rgba8).
 - **CPU 짝**: `VoxelTriangleOverlapsBox`(같은 13축 — 축 간격이 margin × (1 + 상자 반지름) 안이면 ambiguous), `ComputeVoxelizeReference`(brick 하나 — AABB를 ±1 넓혀 경계 판정을 ambiguous로 남긴다), `ComputeVoxelLocalToVoxel`(double — world 변환을 페이지 최소 모서리 기준·voxel 크기 단위로 옮긴 세 행; GPU는 float로 반올림), `VoxelBrickOrigin`(brick 번호 → atlas texel — x 먼저), `VoxelClipmap::FillPageTable`(toroidal 칸마다 brick 또는 `VoxelNoBrick`)·`MarkPageDirty`.
 - **렌더러**: `RendererGpuDesc::voxelConeTracing`(설정 — 호스트가 `VoxelConeTracingSettingsFromCVars`로 채운다). view가 요청한 GI(`post.dynamicGlobalIlluminationMethod`)가 VoxelConeTracing이고 장치가 compute·RGBA8 storage 쓰기·표본·R32Uint 표본을 갖추면(`VoxelConeTracingDeviceSupported`) 장면·view마다 상태(clipmap, brick atlas handle, 페이지 표 handle, 행마다 기억한 상자·변환·메시·voxel화 section 해시)를 두고 프레임마다:
   1. atlas가 없거나 Ready가 아니거나 배치(최소 voxel·단계·페이지·pool)가 바뀌면 atlas를 새로 만들고(RGBA8 3D pool³, Storage — 읽기 포함, voxel화할 페이지가 없으면 만들지 않는다) clipmap을 다시 설정한다(점유 페이지가 모두 dirty — 정해지지 않은 atlas 내용은 voxel화 전에 읽히지 않는다).

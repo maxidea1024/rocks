@@ -26,8 +26,8 @@
 #include <TestSupport/Test.h>
 
 // 머티리얼 편집기 등록 시험이다(Docs/Design/MaterialEditor 5.8절 ME1c1·5.10절): Material 종류·
-// 편집기·저장 전 hook을 올리고, 두 번이면 AlreadyExists, 셸 표 줄과 같은 종류가 이미 있으면 종류
-// 등록이 AlreadyExists다. 놓으면 모두 빠진다.
+// 편집기·저장 전 hook을 올리고, 두 번이면 AlreadyExists, 셸 테이블 줄과 같은 종류가 이미 있으면
+// 종류 등록이 AlreadyExists다. 놓으면 모두 빠진다.
 namespace material_editor_registration_tests_file {
 
 using namespace rocks;
@@ -239,7 +239,7 @@ TEST(MaterialEditor_CommandSetAndToolBar) {
     registration.Release();
 }
 
-// 등록 실패 되감기(ME1c2 세부 2): 셸 표에 Material 종류가 남아 있어 종류 등록이 AlreadyExists면
+// 등록 실패 되감기(ME1c2 세부 2): 셸 테이블에 Material 종류가 남아 있어 종류 등록이 AlreadyExists면
 // 먼저 올린 명령 셋 등록·툴바 항목을 놓고 셋의 부모(GraphEditor)를 끊는다. 그 종류가 빠지면 다시
 // 올릴 수 있다.
 TEST(MaterialEditor_RegisterRollsBackOnKindClash) {

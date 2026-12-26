@@ -121,4 +121,5 @@
 - 개정 59(2026-12-25): NG6f 큰 그래프의 화면 비용 설계(11.4.16절). 결정 GD-V133–GD-V140.
 - 개정 60(2026-12-25): 노드 하나의 진단이 여럿이면 표지 tooltip에 모두 적음(GD-V19), `ReadGraphNodeTitle`과 `SameGraphDiagnostics`를 공용으로 둠.
 - 개정 61(2026-12-25): 진단 목록을 바꿀 때 표지가 달라지는 노드만 다시 만들고 실패하면 앞 표지를 둠(GD-V19).
-- 개정 62(2026-12-25): 창의 Details 연결을 GraphView의 `GraphDetails`로 옮김(11.4.13절 GD-V110a). 머티리얼 창과 SoundGraph 창이 함께 쓴다.
+- 개정 62(2026-12-25): 핀 목록이 갖는 표시 이름과 struct 배열 쓰기(6.2절, 11.4.7절). 지형 TN5c1(Terrain 14.6.3절)에서 나옴. `PinList::AddWithName(pin, nameParts)`는 이어 붙인 글자를 목록이 갖는다: 지형 layer 핀 이름 "Layer <이름>"은 속성 바이트에도 모듈 data에도 없는 글자다. 새 노드가 배열 원소 하나로 시작하는 종류는 `NodePropertyWriter::WriteRecordArray`로 그 원소를 쓴다.
+- 개정 63(2026-12-25): 창의 Details 연결을 GraphView의 `GraphDetails`로 옮김(11.4.13절 GD-V110a). 머티리얼 창과 SoundGraph 창이 함께 쓴다.

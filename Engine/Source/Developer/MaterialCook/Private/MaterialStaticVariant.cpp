@@ -1,6 +1,7 @@
 #include "MaterialCookLog.h"
 #include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/NamePool.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
 #include <Material/MaterialInstance.generated.h>
@@ -10,6 +11,7 @@
 #include <MaterialCook/MaterialLayerResolve.h>
 #include <MaterialCook/MaterialStaticVariant.h>
 #include <MaterialSchema/ParameterKey.h>
+#include <MaterialSchema/StaticLayerWeightOverride.h>
 #include <MaterialSchema/VertexInputUsage.h>
 #include <Object/ObjectRegistry.h>
 
@@ -177,6 +179,34 @@ Result<void> AddStatics(const MaterialInstance& from,
     return Result<void>::Success();
 }
 
+// 인스턴스 하나의 칠 layer weight 목록을 정규형으로 담는다. 이름마다 합치지 않는다: 조합의 일부만
+// 부모에서 오면 weightmap 번호가 서로 맞지 않는다(지형 14.6.2절).
+Result<void> TakeLayerWeights(NamePool& names, const MaterialInstance& from,
+                              Array<material::MaterialStaticLayerWeight>& out) noexcept {
+    for (usize index = 0; index < from.staticLayerWeights.Size(); ++index) {
+        const material::StaticLayerWeightOverride& item = from.staticLayerWeights[index];
+        if (item.layerName.IsNone()) {
+            Log::Error(LogMaterialCook,
+                       "Material instance {Asset}: static layer weight {Index} has no layer name",
+                       from.Id(), static_cast<uint64>(index));
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto name = names.Acquire(item.layerName);
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        if (auto added =
+                material::AddStaticLayerWeight(name.Value().View(), item.weightmapIndex, out);
+            !added) {
+            return added;
+        }
+    }
+
+    return material::NormalizeStaticLayerWeights(out);
+}
+
 } // namespace
 
 Result<void> ResolveMaterialStaticVariantInputs(ObjectRegistry& registry,
@@ -190,6 +220,7 @@ Result<void> ResolveMaterialStaticVariantInputs(ObjectRegistry& registry,
     out.removedVertexInputs.Clear();
     out.layers.Clear();
     out.overridesLayers = false;
+    out.layerWeights.Clear();
     if (instance.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -254,6 +285,13 @@ Result<void> ResolveMaterialStaticVariantInputs(ObjectRegistry& registry,
 
         if (auto decided = AddUsageDecisions(value.Value()->traitOverrides, out); !decided) {
             return decided;
+        }
+
+        if (out.layerWeights.IsEmpty() && !value.Value()->staticLayerWeights.IsEmpty()) {
+            if (auto taken = TakeLayerWeights(*registry.Names(), *value.Value(), out.layerWeights);
+                !taken) {
+                return taken;
+            }
         }
     }
 

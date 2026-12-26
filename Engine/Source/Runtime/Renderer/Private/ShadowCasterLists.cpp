@@ -48,6 +48,7 @@ Result<void> ShadowCasterLists::Add(uint32 row, Array<ShadowStaticCaster>& signa
     }
 
     return signatures.TryPushBack(ShadowStaticCaster{row, scene_->ShapeFrame(row),
+                                                     scene_->MaterialRevision(row),
                                                      polyte ? source_->PageRevisionOf(row) : 0});
 }
 

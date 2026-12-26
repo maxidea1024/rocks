@@ -3,6 +3,7 @@
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetReimportObserver.h>
+#include <AssetDatabase/DerivedAssetGeneratorTable.h>
 #include <AssetDatabase/EditorCopyFields.h>
 #include <AssetDatabase/EditorPackageCloseGuard.h>
 #include <AssetDatabase/EditorPackageUndoRetention.h>
@@ -299,6 +300,9 @@ struct EditorPackageInfo {
     // 파일이 사라졌다고 표시했다(MarkMissing — 19.6절): 늘 dirty이고 다음 저장이 같은 파일 이름으로
     // 새로 쓴다(대상이 다시 생겼으면 ExternalModification). 저장이 성공하면 꺼진다.
     bool missing = false;
+    // 색인의 가상 항목에서 만든 패키지다(파일이 없다 — Docs/Design/AssetSystem 24.6절). dirty가
+    // 되지 않고, 저장·복제·사본 쓰기는 PermissionDenied다. fileName과 logicalPath는 비어 있다.
+    bool derived = false;
     // 저장 수다: Save가 성공할 때마다 1 오른다(사본 쓰기는 올리지 않는다). 편집 기록부의 dirty
     // fence다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절 — 기록 뒤 저장했으면 undo한
     // 상태는 디스크와 다르다. UE FTransactionPackageDirtyFenceCounter).
@@ -396,6 +400,12 @@ public:
     // Dependencies), 묶음 인스턴스의 오류(InstantiatePackages — 트랜잭션 전체 실패, 아무것도 열리지
     // 않는다), 열 때 원본 재구성 hook의 오류(hook 진단 — 이번에 연 패키지를 모두 닫고 이번 호출의
     // 경고를 되돌린다), 할당 실패(진단 None). 의존 패키지의 같은 실패는 경고다.
+    //
+    // id가 색인의 가상 항목(파생 에셋)이면 파일을 읽는 대신 생성기가 만든다(Docs/Design/AssetSystem
+    // 24.6절). 의존을 먼저 열고, 어디서 실패하든 이번에 연 패키지를 모두 닫고 이번 호출의 경고를
+    // 되돌린다. 오류: 생성기 테이블이 없음(SetDerivedGenerators) PermissionDenied, 테이블에 그
+    // 생성기가 없음 UnsupportedVersion / NotFound, 색인에 없는 의존 MissingDependency / NotFound,
+    // 그 밖의 의존 열기 실패는 그 진단, 생성기의 오류(진단 None).
     Result<ObjectHandle> Open(AssetId id, Array<EditorWarning>* warnings = nullptr,
                               AssetDiagnostic* failure = nullptr) noexcept;
     // 논리 경로로 연다(색인 FindByPath — 같은 경로 키 둘은 DuplicatePath / AlreadyExists, 없음은
@@ -419,6 +429,16 @@ public:
     Result<ObjectHandle> Create(const LogicalPath& path, TypeId type, AssetId id = {},
                                 AssetDiagnostic* failure = nullptr,
                                 EditorAssetInitializer* initializer = nullptr) noexcept;
+
+    // 색인의 가상 항목(파생 에셋)을 만드는 생성기를 정하고 앞의 것을 돌려준다(빌림 —
+    // Docs/Design/AssetSystem 24.6절). null이면 가상 항목의 Open은 PermissionDenied이고, 처음 값이
+    // null이다. 쿠킹은 DerivedGeneratorScope로 처리기 테이블의 생성기를 걸고 끝나면 되돌린다.
+    const DerivedAssetGeneratorTable*
+    SetDerivedGenerators(const DerivedAssetGeneratorTable* generators) noexcept {
+        const DerivedAssetGeneratorTable* previous = derivedGenerators_;
+        derivedGenerators_ = generators;
+        return previous;
+    }
 
     // 열린 패키지가 바뀌었음을 알린다(세대를 올리고 dirty를 켠다). 오류: 열리지 않음 NotFound.
     Result<void> MarkDirty(AssetId id) noexcept;
@@ -521,7 +541,8 @@ public:
     // DuplicatePath / AlreadyExists, 외부 변경(대상의 지문이 열 때와 다름·대상 없음·대상 헤더 손상)
     // ExternalModification / StaleHandle, 대표 에셋 찾기·타입 조회·hook 오류(진단 None),
     // Create의 초기화 안에서 부르면 Busy(related 없음), 먼저 저장해야 하는 패키지가 남음 Busy(진단
-    // None, related = 그 패키지 — PendingSaves), WritePackage의 진단, 파일
+    // None, related = 그 패키지 — PendingSaves), 파생 에셋 패키지 PermissionDenied, 파생 에셋을
+    // 의존으로 갖게 됨 InvalidArgument(related = 그 id, Error 로그), WritePackage의 진단, 파일
     // 만들기·쓰기·Flush·Close·Replace·디렉터리 만들기의 IO(진단 None과 그 오류 — 임시 파일을
     // 지운다), 재검증 실패(그 진단 — writer·sink 결함), 할당 실패. 교체 뒤의 일(저장소 다시
     // 잇기·색인 갱신)은 교체 전에 준비하므로 교체가 끝나면 실패하지 않는다(7.1절 15).
@@ -828,7 +849,7 @@ public:
     Result<void> References(AssetId id, Array<AssetId>& out) noexcept;
 
     // 열린 패키지를 닫는다(7.1절 17 A2e3 — 삭제): 그 패키지를 Discard하고(되돌릴 수 없다 —
-    // 저장하지 않은 편집도 버린다) 파일 캐시 핸들을 닫고 표에서 뺀다. 오류(failure 진단):
+    // 저장하지 않은 편집도 버린다) 파일 캐시 핸들을 닫고 테이블에서 뺀다. 오류(failure 진단):
     // Initialize 전 InvalidArgument, Create의 초기화 안 Busy, 열리지 않음 NotFound(진단 None), 다른
     // 열린 패키지가 참조함 ReferencedBy / Busy(related = 첫 참조자 — 끊긴 참조가 남지 않게, 그
     // 패키지를 먼저 닫거나 참조를 고친다), SyncReferences·Discard의 오류(진단 None — 아무것도
@@ -1019,13 +1040,21 @@ private:
                                    AssetDiagnostic* failure, StringView rootFile = {},
                                    const CopySource* copy = nullptr,
                                    AssetMount rootMount = AssetMount::Game) noexcept;
+    // 색인의 가상 항목 entry를 만들어 연다(Open의 설명 — EditorPackageDerived.cpp).
+    Result<ObjectHandle> OpenDerived(const AssetIndexEntry& entry, Array<EditorWarning>* warnings,
+                                     AssetDiagnostic* failure) noexcept;
+    // 파일에서 읽지 않은 새 패키지를 공개하고 테이블에 넣는다(Create·OpenDerived 공용). info.id를
+    // 뺀 package·store 칸은 여기서 채운다. 실패하면 아무것도 공개하지 않는다(transaction은 부른
+    // 쪽이 되돌린다).
+    Result<void> PublishNew(ConstructionContext& transaction, ObjectHandle package,
+                            EditorPackageInfo&& info) noexcept;
     // 열린 저장된 패키지의 캐시 핸들 경로(Content/fileName — 저장하지 않은 새 패키지는 빈
     // 문자열)다.
     Result<void> OpenCachePath(const EditorPackageInfo& info, String& out) const noexcept;
     // before에 없는 열린 패키지를 모두 닫는다(CloseOpened 본문). guarded면 닫기 guard에 묻고
     // 알린다(공개 경로) — 한 호출 안의 되돌리기 닫기는 묻지 않는다.
     Result<void> CloseNotIn(Span<const AssetId> before, bool guarded) noexcept;
-    // 열린 패키지 at을 Discard하고 캐시 핸들(cachePath — 비면 없음)을 닫고 표에서 뺀다.
+    // 열린 패키지 at을 Discard하고 캐시 핸들(cachePath — 비면 없음)을 닫고 테이블에서 뺀다.
     Result<void> DiscardOpen(usize at, StringView cachePath) noexcept;
     // before(id 순)에 없는 열린 패키지마다 원본 재구성 hook을 까닭 Open으로 부른다(A5j2c — Open의
     // 설명). 오류: hook·RebuildSource의 오류(진단은 failure — hook이 진단을 남기지 않았으면 None과
@@ -1069,10 +1098,12 @@ private:
                                AssetDiagnostic& diagnostic) noexcept;
     // 대표 에셋 타입 hook의 Tags·Build 의존과 importOwner를 plan에 모은다(asset은 저장할 id — hook
     // 문맥에 준다). Tags에는 bundle 태그(A4e2b)와, importRecord(이번에 쓸 기록 byte — self =
-    // asset)가 소유 기록이면 그 임포터 태그(A2f3a)도 더한다.
+    // asset)가 소유 기록이면 그 임포터 태그(A2f3a)도 더한다. 에셋 id 값 태그는 info.id를 asset으로,
+    // remap(복제 쓰기의 참조 바꾸기 테이블 — 복제가 아니면 비운다)의 id를 사본 id로 바꾼다.
     Result<void> PlanHookOutputs(const EditorPackageInfo& info, AssetId asset,
                                  Span<const PackageDependencyEntry> importOwner,
-                                 Span<const uint8> importRecord, SavePlan& plan,
+                                 Span<const uint8> importRecord,
+                                 Span<const PackageAssetRemap> remap, SavePlan& plan,
                                  AssetDiagnostic& diagnostic) noexcept;
     // WriteCopy·WriteAliasCopy의 본문이다(alias가 null이면 같은 id 사본).
     Result<void> WriteCopyAs(AssetId id, AssetId alias, StringView absolutePath,
@@ -1098,6 +1129,8 @@ private:
 
     Allocator* allocator_;
     EditorPackageSetConfig config_;
+    // 파생 에셋 생성기다(SetDerivedGenerators — 없으면 null).
+    const DerivedAssetGeneratorTable* derivedGenerators_ = nullptr;
     UniquePtr<ReferenceObserver> observer_;
     UniquePtr<PackageFileCache> cache_;
     // 모든 패키지 저장소가 함께 쓰는 저장하지 않은 bulk의 메모리 상한과 임시 파일이다(7.1절 28).
@@ -1114,7 +1147,7 @@ private:
     // 패키지 사이 강한 간선 다중도 테이블과 꺼냈지만 아직 적용하지 못한 관찰자 묶음이다.
     HashMap<EditorEdgeKey, int64> edges_;
     Array<ReferenceEdgeDelta> pendingEdges_;
-    // Create가 초기화를 부르는 동안이다(그 안의 Create·Save는 Busy).
+    // Create의 초기화나 파생 에셋의 생성기를 부르는 동안이다(그 안의 Create·Save는 Busy).
     bool creating_ = false;
     // 공개 닫기의 guard다(SetCloseGuard — 없으면 null).
     EditorPackageCloseGuard* closeGuard_ = nullptr;

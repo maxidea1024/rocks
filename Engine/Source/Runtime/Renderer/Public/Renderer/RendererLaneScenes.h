@@ -149,6 +149,12 @@ public:
         return renderer_;
     }
 
+    // 마지막으로 그린 장면의 지형 그리기 기록이다(시험·진단 —
+    // RendererGpu::LastFrameTerrainDraws). 다음 Record 전까지만 쓴다.
+    Span<const TerrainDrawRecord> LastFrameTerrainDraws() const noexcept {
+        return gpu_.LastFrameTerrainDraws();
+    }
+
 private:
     // 플러그인 업스케일러 공장을 칸마다 불러 등록한다(Open — 실패는 로그만).
     void RegisterPluginUpscalers(graphics::Device& device) noexcept;

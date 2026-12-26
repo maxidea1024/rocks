@@ -1,6 +1,7 @@
 #include "../../../../Shaders/Shared/GpuSceneLayout.h"
 #include "RendererTestMaterials.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/Matrix4.h>
@@ -50,6 +51,8 @@ constexpr uint32 FrameSlots = 2;
 constexpr uint32 SubsectionQuads = 63;
 constexpr uint32 Subsections = 2;
 constexpr int32 MaxLod = 5;
+// 126칸을 8칸 묶음으로 나눈 수다(한 변 16).
+constexpr usize HeightBlocks = 16 * 16;
 
 const char ViolationTemplate[] =
     "Render terrain {Command} ignored for terrain {Index}:{Generation}: {Reason}";
@@ -228,6 +231,7 @@ TEST(Renderer_TerrainTableApplies) {
     // 값 사본은 테이블이 갖는다(호출자 배열과 다른 메모리).
     CHECK(bench.table.Desc(0).materials.Data() != TerrainMaterials &&
           bench.table.Desc(0).lodToMaterial.Size() == MaxLod + 1);
+    CHECK(bench.table.Desc(0).heightBlocks.IsEmpty());
 
     // 바깥 행 항목: 이전 = 현재 변환, bounds는 local, actor는 상위 기준 상대다.
     const shader::ShaderFloat4* entry = UploadedEntry(bench.gpu, 1);
@@ -238,13 +242,23 @@ TEST(Renderer_TerrainTableApplies) {
           entry[GpuSceneBoundsCenterFloat4].x == 63.0f &&
           entry[GpuSceneBoundsExtentFloat4].z == 10.0f && entry[GpuSceneActorFloat4].x == 0.0f);
 
-    const RenderTerrainUpdate updates[] = {{Terrain(0), TerrainAt(500.0)}};
+    // 높이 묶음도 사본이다(126칸은 한 변 16묶음).
+    Array<Vec2> blocks(bench.allocator);
+    REQUIRE(blocks.TryResize(HeightBlocks));
+    blocks[HeightBlocks - 1] = Vec2(-3.0f, 4.0f);
+    TerrainRenderDesc moved = TerrainAt(500.0);
+    moved.heightBlocks = blocks.View();
+    const RenderTerrainUpdate updates[] = {{Terrain(0), moved}};
     SceneChangeList second;
     second.terrainUpdates = updates;
     REQUIRE(bench.Apply(second));
     CHECK(bench.table.Find(Terrain(0)) != nullptr &&
           bench.table.Find(Terrain(0))->localToWorld.At(3, 0) == 500.0);
     CHECK(bench.Users() == 2 && bench.table.GpuRow(0) == 0);
+    const Span<const Vec2> kept = bench.table.Desc(0).heightBlocks;
+    REQUIRE(kept.Size() == HeightBlocks);
+    CHECK(kept.Data() != blocks.Data() && kept[HeightBlocks - 1].x == -3.0f &&
+          kept[HeightBlocks - 1].y == 4.0f);
     entry = UploadedEntry(bench.gpu, 0);
     REQUIRE(entry != nullptr);
     CHECK(entry[GpuSceneCurrentPositionFloat4].x == 500.0f);
@@ -306,6 +320,16 @@ TEST(Renderer_TerrainTableRejects) {
     farGrid.gridCoord = IntVec2(render::TerrainMaxGridCoord + 1, 0);
     TerrainRenderDesc farBase = TerrainAt(0.0);
     farBase.sectionBase = IntVec2(0, -render::TerrainMaxGridCoord - 1);
+    // 높이 묶음: 수가 배치와 다르거나 최소가 최대보다 크다.
+    Array<Vec2> flatBlocks(bench.allocator);
+    REQUIRE(flatBlocks.TryResize(HeightBlocks));
+    TerrainRenderDesc shortBlocks = TerrainAt(0.0);
+    shortBlocks.heightBlocks = flatBlocks.View().Slice(0, HeightBlocks - 1);
+    CHECK(RenderTerrainTable::ValidateDesc(shortBlocks) != nullptr);
+    shortBlocks.heightBlocks = flatBlocks.View();
+    CHECK(RenderTerrainTable::ValidateDesc(shortBlocks) == nullptr);
+    flatBlocks[1] = Vec2(2.0f, 1.0f);
+    CHECK(RenderTerrainTable::ValidateDesc(shortBlocks) != nullptr);
     const RenderTerrainAdd bad[] = {
         {Terrain(0, 2), TerrainAt(0.0)}, {Terrain(1, 0), TerrainAt(0.0)},
         {Terrain(2), noTexture},         {Terrain(3), outOfRange},
