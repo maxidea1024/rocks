@@ -1,4 +1,4 @@
-// component 편집 소스의 byte 형식(Docs/Design/Terrain 2.3절 "byte 형식(판 6)").
+// component 편집 소스의 byte 형식(Docs/Design/Terrain 2.3절 "byte 형식(판 7)").
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -37,6 +37,9 @@ constexpr uint16 EditAppliedPatchVersion = 5;
 
 // grass map 뒤에 충돌 map을 적기 시작한 판이다.
 constexpr uint16 EditCollisionMapVersion = 6;
+
+// 앞에 주인(지형 GUID와 sectionBase)을 적기 시작한 판이다.
+constexpr uint16 EditOwnerVersion = 7;
 
 // 충돌 map의 마커 bit다.
 constexpr uint8 EditCollisionHasOffsets = 1u << 0;
@@ -422,11 +425,63 @@ Result<void> ReadEditPatches(ByteReader& reader, Array<TerrainAppliedPatch>& pat
     return Result<void>::Success();
 }
 
+// 편집 소스의 앞부분이다.
+struct EditDataHeader {
+    uint16 version = 0;
+    TerrainMergeKind pending = TerrainMergeKind::None;
+    int32 componentSizeQuads = 0;
+    TerrainEditDataOwner owner;
+};
+
+// 앞부분을 읽고 검사한다. 앞선 판에는 주인이 없다(빈 값).
+Result<EditDataHeader> ReadEditHeader(ByteReader& reader) noexcept {
+    using HeaderResult = Result<EditDataHeader>;
+    const Span<const uint8> magic = reader.Take(EditDataMagicSize);
+    if (reader.Failed()) {
+        return HeaderResult::Failure(ErrorCode::CorruptData);
+    }
+
+    for (usize index = 0; index < EditDataMagicSize; ++index) {
+        if (magic[index] != EditDataMagic[index]) {
+            return HeaderResult::Failure(ErrorCode::CorruptData);
+        }
+    }
+
+    EditDataHeader header;
+    header.version = reader.ReadU16LE();
+    const uint16 pending = reader.ReadU16LE();
+    header.componentSizeQuads = static_cast<int32>(reader.ReadU32LE());
+    if (reader.Failed() || header.version == 0) {
+        return HeaderResult::Failure(ErrorCode::CorruptData);
+    }
+
+    if (header.version > TerrainEditDataFormat::Version) {
+        return HeaderResult::Failure(ErrorCode::Unsupported);
+    }
+
+    if (!IsKnownTerrainMergeKind(pending) ||
+        !TerrainSizing::IsValidComponentSizeQuads(header.componentSizeQuads)) {
+        return HeaderResult::Failure(ErrorCode::CorruptData);
+    }
+
+    header.pending = static_cast<TerrainMergeKind>(pending);
+    if (header.version >= EditOwnerVersion) {
+        header.owner.terrainGuid = ReadEditDataGuid(reader);
+        header.owner.sectionBase.x = static_cast<int32>(reader.ReadU32LE());
+        header.owner.sectionBase.y = static_cast<int32>(reader.ReadU32LE());
+        if (reader.Failed()) {
+            return HeaderResult::Failure(ErrorCode::CorruptData);
+        }
+    }
+
+    return HeaderResult::Success(header);
+}
+
 } // namespace
 
 Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& data,
-                                             Array<uint8>& output,
-                                             TerrainMergeKind pending) noexcept {
+                                             Array<uint8>& output, TerrainMergeKind pending,
+                                             const TerrainEditDataOwner& owner) noexcept {
     const uint16 pendingBits = static_cast<uint16>(data.merged.pending | pending);
     if (!IsKnownTerrainMergeKind(pendingBits)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -470,6 +525,9 @@ Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& dat
     writer.WriteU16LE(Version);
     writer.WriteU16LE(pendingBits);
     writer.WriteU32LE(static_cast<uint32>(data.componentSizeQuads));
+    WriteEditDataGuid(writer, owner.terrainGuid);
+    writer.WriteU32LE(static_cast<uint32>(owner.sectionBase.x));
+    writer.WriteU32LE(static_cast<uint32>(owner.sectionBase.y));
     writer.WriteU32LE(static_cast<uint32>(data.layers.Size()));
     for (const TerrainEditLayerData& layer : data.layers) {
         WriteEditDataGuid(writer, layer.layerGuid);
@@ -527,33 +585,13 @@ Result<void> TerrainEditDataFormat::TryWrite(const TerrainComponentEditData& dat
 Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8> bytes) noexcept {
     using ReadResult = Result<TerrainComponentEditData>;
     ByteReader reader(bytes);
-    const Span<const uint8> magic = reader.Take(EditDataMagicSize);
-    if (reader.Failed()) {
-        return ReadResult::Failure(ErrorCode::CorruptData);
+    auto header = ReadEditHeader(reader);
+    if (!header) {
+        return ReadResult::Failure(header.Error());
     }
 
-    for (usize index = 0; index < EditDataMagicSize; ++index) {
-        if (magic[index] != EditDataMagic[index]) {
-            return ReadResult::Failure(ErrorCode::CorruptData);
-        }
-    }
-
-    const uint16 version = reader.ReadU16LE();
-    const uint16 pending = reader.ReadU16LE();
-    const int32 componentSizeQuads = static_cast<int32>(reader.ReadU32LE());
-    if (reader.Failed() || version == 0) {
-        return ReadResult::Failure(ErrorCode::CorruptData);
-    }
-
-    if (version > Version) {
-        return ReadResult::Failure(ErrorCode::Unsupported);
-    }
-
-    if (!IsKnownTerrainMergeKind(pending) ||
-        !TerrainSizing::IsValidComponentSizeQuads(componentSizeQuads)) {
-        return ReadResult::Failure(ErrorCode::CorruptData);
-    }
-
+    const uint16 version = header.Value().version;
+    const int32 componentSizeQuads = header.Value().componentSizeQuads;
     TerrainComponentEditData data;
     data.componentSizeQuads = componentSizeQuads;
     const usize vertexCount = data.VertexCount();
@@ -586,7 +624,7 @@ Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8
         return ReadResult::Failure(ErrorCode::CorruptData);
     }
 
-    data.merged.pending = static_cast<TerrainMergeKind>(pending);
+    data.merged.pending = header.Value().pending;
     // 길이는 위에서 맞췄으므로 남는 위반은 null·겹친 GUID·layerInfo다. 겹침 검사의 할당 실패는
     // 데이터 손상이 아니므로 OutOfMemory 그대로 낸다.
     if (auto valid = data.Validate(); !valid) {
@@ -596,6 +634,13 @@ Result<TerrainComponentEditData> TerrainEditDataFormat::TryRead(Span<const uint8
     }
 
     return ReadResult::Success(Move(data));
+}
+
+Result<TerrainEditDataOwner> TerrainEditDataFormat::TryReadOwner(Span<const uint8> bytes) noexcept {
+    ByteReader reader(bytes);
+    auto header = ReadEditHeader(reader);
+    return header ? Result<TerrainEditDataOwner>::Success(header.Value().owner)
+                  : Result<TerrainEditDataOwner>::Failure(header.Error());
 }
 
 } // namespace rocks

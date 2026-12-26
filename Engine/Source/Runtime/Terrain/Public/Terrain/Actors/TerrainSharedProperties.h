@@ -29,8 +29,8 @@ class World;
 // 빌드에만 있다(UE WITH_EDITOR — 게임은 저장된 값과 transform을 그대로 쓴다).
 
 // 공유 속성 테이블이다(2.5절 테이블 중 TN2b가 들인 필드 — 정적 수명). 순서는 TerrainProxy 선언
-// 순서다. maxPaintedLayersPerComponent와 bakeMaterialPositionOffsetIntoCollision은 에디터 데이터
-// 빌드에만 있다(UE WITH_EDITORONLY_DATA). 예:
+// 순서다. maxPaintedLayersPerComponent, bakeMaterialPositionOffsetIntoCollision과 Polyte 메시의
+// 모양(enablePolyte가 아닌 polyte 값)은 에디터 데이터 빌드에만 있다(UE WITH_EDITORONLY_DATA). 예:
 // usize count = TerrainSharedProperties().Size();
 ROCKS_TERRAIN_API Span<const TerrainSharedProperty> TerrainSharedProperties() noexcept;
 

@@ -41,7 +41,7 @@
 
 ## 16.3 설정과 묶음
 
-공유 속성(2.5절, 범주 "Polyte")이다. 이름과 기본값은 UE와 대응한다.
+공유 속성(2.5절, 범주 "Polyte")이다. 이름과 기본값은 UE와 대응하고, UE와 같이 모두 상속이다(region은 주인을 따른다). `enablePolyte`만 게임에도 있고 나머지는 에디터 전용이다: 게임은 묶음에 적힌 값을 읽는다.
 
 | Rocks | UE | 기본 |
 | --- | --- | --- |
@@ -52,10 +52,10 @@
 | `polyteMaxEdgeLengthFactor` | `NaniteMaxEdgeLengthFactor` | 16 |
 
 - **묶음 나누기**(`TerrainPolyteGroups`, 모듈 Terrain). 칸은 지형의 절대 칸 번호다: (x ÷ 8, y ÷ 8)을 내림한 값이 같은 component가 한 묶음이다. proxy마다 따로 자른다. 같은 지형의 region 둘이 같은 8 × 8칸에 걸쳐도 묶음은 둘이다(따로 스트리밍된다). proxy의 가장 작은 칸에서 자르면 작은 쪽에 component를 더할 때 모든 묶음이 밀린다. UE는 component 수만 64로 자른다(이름 있는 차이).
-- component의 quad 수가 127을 넘으면 한 변을 4칸으로 한다. 묶음의 삼각형은 LOD 0에서 많아야 약 206만 개다. 8칸 그대로면 254 quad component에서 830만 개가 되어 만들 때의 메모리가 네 배다.
+- component의 quad 수가 127을 넘으면 한 변을 4칸, 255를 넘으면 2칸으로 한다. 묶음의 삼각형은 LOD 0에서 많아야 약 208만 개다. 8칸 그대로면 254 quad component에서 830만 개가 되어 만들 때의 메모리가 네 배다.
 - 구멍뿐인 묶음은 목록에 넣지 않는다. 그릴 삼각형이 없다.
 - 한 묶음의 component끼리 그리기 설정(보임, 그림자, 그리기 거리, view 목록)이 다르면 메시 인스턴스 하나로 나타낼 수 없다. 그 묶음은 메시를 만들되 heightmap으로 그리고, 상세 패널의 상태 줄에 까닭을 적는다.
-- **묶음의 내용 해시.** BLAKE3에 다음을 차례로 넣는다: 형식 번호, 레시피에 적는 설정, component 크기 셋, component마다 칸 번호, 병합된 높이와 법선, 구멍 plane. 위치 정밀도는 Actor의 scale에서 나오므로 속성 값이 아니라 **정한 값**을 넣는다. weight와 머티리얼은 넣지 않는다. 모양이 바뀌지 않기 때문이다.
+- **묶음의 내용 해시.** BLAKE3에 다음을 차례로 넣는다: 형식 번호, 레시피에 적는 설정, component 크기 셋, component마다 칸 번호, 병합된 높이와 법선, 구멍 plane. 속성 값이 아니라 `TerrainPolyteSettings::Decide`가 **정한 값**을 넣는다: 위치 정밀도는 Actor의 가장 큰 축 scale에서 `trunc(log2(scale) + 속성)`으로 정해 Polyte 빌드가 받는 범위(−20–43)로 자르고, LOD는 subsection이 허락하는 데까지(UE `MakeAsyncNaniteBuildData`의 clamp), skirt를 끄면 깊이는 0이다. 같은 메시가 되는 설정은 같은 해시다. weight와 머티리얼은 넣지 않는다. 모양이 바뀌지 않기 때문이다.
 - **레시피 값.** `<지형 GUID>|<첫 component의 칸 x>,<y>|<subsection 수>,<LOD>,<위치 정밀도>,<모서리 길이 배수>,<skirt 깊이나 ->|<해시 64자>`다. 첫 component는 묶음에서 (y, x)가 가장 작은 것이다. 만드는 데 드는 설정이 모두 값에 있으므로 생성기는 proxy의 속성을 읽지 않는다. 생성기는 해시를 다시 구하고 다르면 `CorruptData`로 실패한다. 저장된 높이와 다른 메시가 조용히 나가지 않는다.
 - **레벨에서 읽는 것은 편집 데이터 행뿐이다.** component의 칸과 지형 GUID는 레벨 본문의 리플렉션 값이라 지금 행에는 없다. 본문을 푸는 공개 함수가 없고 쿠커는 다른 본문을 열 수 없으므로, 행의 앞에 **지형 GUID와 `sectionBase`**를 적는다(`TerrainEditDataFormat` 판 7, `TryReadOwner`가 앞만 읽는다). 저장이 component에서 받아 적고, 편집용으로 읽을 때는 쓰지 않는다. 생성기는 첫 component의 행에서 `entity`(주인 proxy)를 얻고, 같은 `entity`이면서 같은 묶음 자리의 행을 모두 읽는다. 병합이 남은 채 저장된 행이 있으면 `NotReady`다(component 쿠커와 같다).
 - `polyteGroups`는 저장 전에 채운다(16.7절). 쿠킹한 게임은 이 목록만으로 파생 id를 계산한다.

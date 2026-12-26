@@ -675,6 +675,76 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainPolyteGroup::contentHash",
+      "id": "3aa2f2d75dd44ef3a453a4c505dfc4b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPolyteGroup::firstCell",
+      "id": "d330c6e1be4e44d48f7ccd057ed0b098",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPolyteGroup::level",
+      "id": "3635288312534dc78a8720c26a545183",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPolyteGroup::settings",
+      "id": "77da29ce76f8400483774c8549dd4815",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPolyteSettings::hasSkirt",
+      "id": "10077d482a0a48c18b10a29e15352499",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPolyteSettings::lodIndex",
+      "id": "20e4ee914c314bd2af76331e2a1ce50e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPolyteSettings::maxEdgeLengthFactor",
+      "id": "55a310488a4446228df1a9a7e141105b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPolyteSettings::numSubsections",
+      "id": "8342b1b82f864952b9ef32c4be035681",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPolyteSettings::positionPrecision",
+      "id": "c0519fe9ccba4a8aac75354458ef876d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainPolyteSettings::skirtDepth",
+      "id": "2304e0d327c244e9a0a4a26b65022ed0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainProxy::affectDistanceFieldLighting",
       "id": "4cd405a804de4755875560adc6c0c967",
       "aliases": [],
@@ -787,6 +857,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainProxy::enablePolyte",
+      "id": "6f557cfdaf26411ca931d710f990a3a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainProxy::fillCollisionUnderTerrainForNavmesh",
       "id": "01c5cea232354365b198bfe4748ad6e5",
       "aliases": [],
@@ -894,6 +971,48 @@
       "kind": "field",
       "name": "rocks::TerrainProxy::perLodOverrideMaterials",
       "id": "8a009cc9d8ac403cb2ba70a82e20c5eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::polyteGroups",
+      "id": "c1fc6371f55a40d48933194f3b9ed1ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::polyteLodIndex",
+      "id": "88d782eb90cc4bbcb3686f04237c2c42",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::polyteMaxEdgeLengthFactor",
+      "id": "d9962d807b3445828547c801bf721c72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::polytePositionPrecision",
+      "id": "62fe5af05f584b989f87337d60c862c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::polyteSkirtDepth",
+      "id": "422613f0c8d54c528c192ed1045b6309",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainProxy::polyteSkirtEnabled",
+      "id": "251e141b34a14140a71a51b712e0118c",
       "aliases": [],
       "retired": false
     },
@@ -2056,6 +2175,20 @@
       "kind": "type",
       "name": "rocks::TerrainPerQualityFloat",
       "id": "c20749e240624a57bcf9b01b3d2f10d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainPolyteGroup",
+      "id": "bd879617f9ee4517b615f09667ba1e8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainPolyteSettings",
+      "id": "98f0694f08a94cafad634501355b5c2a",
       "aliases": [],
       "retired": false
     },

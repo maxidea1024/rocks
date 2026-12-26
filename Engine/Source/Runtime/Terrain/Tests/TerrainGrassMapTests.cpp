@@ -14,6 +14,7 @@
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <TestSupport/Test.h>
 
+#include "TerrainEditDataOlderVersion.h"
 #include "TerrainGrassMapTestSupport.h"
 #include "TerrainWorldTestSupport.h"
 
@@ -422,9 +423,8 @@ TEST(Terrain_GrassMapStoredWithEditData) {
     // 판 3은 끝에 grass map과 패치 수의 자리가 없다.
     constexpr usize PatchCountSize = 4;
     Array<uint8> older(allocator);
-    REQUIRE(
-        older.TryAppend(Span<const uint8>(without.Data(), without.Size() - PatchCountSize - 1)));
-    older[GrassMapVersionOffset] = 3;
+    REQUIRE(MakeOlderTerrainEditData(
+        Span<const uint8>(without.Data(), without.Size() - PatchCountSize - 1), 3, older));
     auto olderRead = TerrainEditDataFormat::TryRead(older.View());
     REQUIRE(olderRead);
     CHECK(!olderRead.Value().grass.map);

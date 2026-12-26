@@ -35,9 +35,9 @@ namespace rocks::test::terrain_shared_properties_tests_file {
 
 namespace {
 
-// 공유 속성이 아닌 TerrainProxy 자기 필드다(2.5절 — sectionBase는 proxy마다, sceneRoot는 선언
-// root).
-constexpr const char* TerrainSharedNotShared[] = {"sectionBase", "sceneRoot"};
+// 공유 속성이 아닌 TerrainProxy 자기 필드다(2.5절 — sectionBase와 polyteGroups는 proxy마다,
+// sceneRoot는 선언 root).
+constexpr const char* TerrainSharedNotShared[] = {"sectionBase", "polyteGroups", "sceneRoot"};
 
 // 상속 필드다(2.5절 테이블 중 TN2b가 들인 것 — 순서는 TerrainProxy 선언 순서).
 constexpr const char* TerrainSharedExpectedInherited[] = {
@@ -56,6 +56,13 @@ constexpr const char* TerrainSharedExpectedInherited[] = {
     "scalableLod0DistributionSetting",
     "scalableLodDistributionSetting",
     "targetLayers",
+    "enablePolyte",
+    "bakeMaterialPositionOffsetIntoCollision",
+    "polyteLodIndex",
+    "polyteSkirtEnabled",
+    "polyteSkirtDepth",
+    "polytePositionPrecision",
+    "polyteMaxEdgeLengthFactor",
 };
 
 bool TerrainSharedNameIs(Span<const char> name, const char* expected) noexcept {
@@ -134,7 +141,7 @@ bool TerrainSharedNear(double left, double right) noexcept {
 }
 
 // 공유 속성 수다(에디터 데이터 빌드 — 에디터 전용 둘 포함).
-constexpr usize TerrainSharedFieldCount = 45;
+constexpr usize TerrainSharedFieldCount = 51;
 
 // 주인에 둘 값이다(모두 TerrainProxy 기본과 다르다).
 constexpr uint64 TerrainSharedGuidHigh = 0x11;
@@ -165,6 +172,10 @@ constexpr int32 TerrainSharedMaterialLod = 2;
 constexpr int32 TerrainSharedQuality = 1;
 constexpr int32 TerrainSharedCollisionMip = 1;
 constexpr int32 TerrainSharedSimpleCollisionMip = 2;
+constexpr int32 TerrainSharedPolyteLod = 1;
+constexpr float TerrainSharedPolyteSkirt = 0.5f;
+constexpr int32 TerrainSharedPolytePrecision = 2;
+constexpr float TerrainSharedPolyteEdge = 8.0f;
 // 덮어쓴 region에서 주인과 다른 채 남는 필드 수다(castShadow·holdout·stencil·castFarShadow).
 constexpr usize TerrainSharedKeptOverrides = 4;
 
@@ -230,6 +241,12 @@ Result<void> TerrainSharedSetEveryOwnerValue(TerrainProxy& proxy, Name layer,
     proxy.positiveZBoundsExtension = TerrainSharedPositiveZ;
     proxy.maxPaintedLayersPerComponent = TerrainSharedPaintedLayers;
     proxy.bakeMaterialPositionOffsetIntoCollision = true;
+    proxy.enablePolyte = true;
+    proxy.polyteLodIndex = TerrainSharedPolyteLod;
+    proxy.polyteSkirtEnabled = true;
+    proxy.polyteSkirtDepth = TerrainSharedPolyteSkirt;
+    proxy.polytePositionPrecision = TerrainSharedPolytePrecision;
+    proxy.polyteMaxEdgeLengthFactor = TerrainSharedPolyteEdge;
     proxy.collisionMipLevel = TerrainSharedCollisionMip;
     proxy.simpleCollisionMipLevel = TerrainSharedSimpleCollisionMip;
     proxy.generateOverlapEvents = true;
@@ -360,6 +377,13 @@ void TerrainSharedCompare(const TerrainProxy& region, const TerrainProxy& owner,
     put("bakeMaterialPositionOffsetIntoCollision",
         region.bakeMaterialPositionOffsetIntoCollision ==
             owner.bakeMaterialPositionOffsetIntoCollision);
+    put("enablePolyte", region.enablePolyte == owner.enablePolyte);
+    put("polyteLodIndex", region.polyteLodIndex == owner.polyteLodIndex);
+    put("polyteSkirtEnabled", region.polyteSkirtEnabled == owner.polyteSkirtEnabled);
+    put("polyteSkirtDepth", region.polyteSkirtDepth == owner.polyteSkirtDepth);
+    put("polytePositionPrecision", region.polytePositionPrecision == owner.polytePositionPrecision);
+    put("polyteMaxEdgeLengthFactor",
+        region.polyteMaxEdgeLengthFactor == owner.polyteMaxEdgeLengthFactor);
     put("defaultPhysicalMaterial",
         detail::SameValue(region.defaultPhysicalMaterial, owner.defaultPhysicalMaterial));
     put("collisionMipLevel", region.collisionMipLevel == owner.collisionMipLevel);

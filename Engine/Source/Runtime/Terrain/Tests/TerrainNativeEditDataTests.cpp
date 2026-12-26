@@ -108,9 +108,10 @@ TerrainComponentEditData NativeSampleEditData(uint16 seed) noexcept {
     return data;
 }
 
-Array<uint8> NativeFormatBytes(const TerrainComponentEditData& data) noexcept {
+Array<uint8> NativeFormatBytes(const TerrainComponentEditData& data,
+                               const TerrainEditDataOwner& owner = {}) noexcept {
     Array<uint8> bytes(TerrainAllocator());
-    if (!TerrainEditDataFormat::TryWrite(data, bytes)) {
+    if (!TerrainEditDataFormat::TryWrite(data, bytes, TerrainMergeKind::None, owner)) {
         platform::Fatal("Terrain native test bytes could not be written");
     }
 
@@ -258,12 +259,28 @@ TEST(Terrain_NativeEditDataHookRoundTrip) {
                         NativeFirstSeed, components));
     const Array<uint8> expected = NativeFormatBytes(NativeSampleEditData(NativeFirstSeed));
 
-    // 용도와 관계없이 2.3절 byte 형식 그대로다.
+    // 용도와 관계없이 2.3절 byte 형식 그대로이고 앞에 주인이 있다.
+    TerrainEditDataOwner owner;
+    owner.terrainGuid = NativeGuid(NativeTerrainGuidHigh, NativeHookTerrain);
+    owner.sectionBase = NativeBases[NativeWithData];
+    const Array<uint8> owned = NativeFormatBytes(NativeSampleEditData(NativeFirstSeed), owner);
     Array<uint8> bytes(env.allocator);
     for (const NativeEditDataPurpose purpose : NativePurposes) {
         REQUIRE(NativeWrite(world, components[NativeWithData], purpose, bytes));
-        CHECK(NativeSameBytes(bytes.View(), expected.View()));
+        CHECK(NativeSameBytes(bytes.View(), owned.View()));
     }
+
+    // 주인은 읽은 component의 값을 바꾸지 않고, 다시 적으면 그 component의 것이다.
+    REQUIRE(NativeRead(world, components[NativeWithoutData], owned.View(),
+                       NativeEditDataPurpose::Duplicate) == ErrorCode::None);
+    REQUIRE(
+        NativeWrite(world, components[NativeWithoutData], NativeEditDataPurpose::LevelSave, bytes));
+    auto rewritten = TerrainEditDataFormat::TryReadOwner(bytes.View());
+    REQUIRE(rewritten);
+    CHECK(rewritten.Value().terrainGuid == owner.terrainGuid);
+    CHECK(rewritten.Value().sectionBase == NativeBases[NativeWithoutData]);
+    REQUIRE(NativeRead(world, components[NativeWithoutData], Span<const uint8>(),
+                       NativeEditDataPurpose::Undo) == ErrorCode::None);
 
     // 편집 소스가 없으면 아무것도 쓰지 않는다.
     REQUIRE(NativeWrite(world, components[NativeWithoutData], NativeEditDataPurpose::Undo, bytes));

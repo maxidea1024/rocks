@@ -443,3 +443,7 @@
   - 레벨 쿠킹은 파생 메시를 만들지 않고 참조만 한다. Polyte를 끈 프로필과 서버는 선언을 건너뛴다.
   - Polyte의 조합 머티리얼을 heightmap 조합과 나눈다. `StaticMesh` 셰이더가 없는 머티리얼을 렌더러가 받는다.
   - 묶음은 절대 자리로 자르고, 그림자는 그림자 view마다 정한다.
+- 개정 266(2026-12-26): TN15f1 구현(미빌드).
+  - 편집 데이터 판 7: 앞부분에 지형 GUID와 `sectionBase`를 적고 `TryReadOwner`가 앞 36 byte만 읽는다. 앞 판은 주인 모름이다.
+  - 공유 속성 여섯, `TerrainProxy::polyteGroups`(proxy마다), `TerrainPolyteSettings`·`TerrainPolyteGroup`·`TerrainPolyteGroups`·`TerrainPolyteContentHash`·`TerrainPolyteRecipe`. 원본 레벨의 타입 때문에 Terrain이 LevelAssets에 의존한다.
+  - 설계를 고친 것: 510 quad component는 묶음 한 변을 2칸으로 한다(4칸이면 832만 개). 설정은 정한 값만 레시피와 해시에 넣는다.

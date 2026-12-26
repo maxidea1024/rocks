@@ -27,7 +27,8 @@ public sealed class Terrain : EngineModuleRules
     // box fields. World: the Actor and PrimitiveComponent bases of the terrain actors and component. Material: the terrain material and
     // its per LOD overrides. Mesh: the static mesh a grass variety places (Docs/Design/Terrain section 6.8.1).
     // WorldIntegration: the instance batch the grass placement makes and the instanced mesh component that draws it (section 6.8.3).
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "PhysicsAssets", "Texture", "CoreTypeBindings", "World", "Material", "Mesh", "WorldIntegration"];
+    // LevelAssets: the level a Polyte mesh group reads its heights from (TerrainPolyteGroup, section 16.2).
+    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "AssetRuntime", "PhysicsAssets", "Texture", "CoreTypeBindings", "World", "Material", "Mesh", "WorldIntegration", "LevelAssets"];
 
     // Compression: the lossless storage of the cooked terrain textures (TerrainTextureCodec, Docs/Design/Terrain section 9.7.2).
     // Config: the settings registration of the module object (TerrainSettings). ContentHashing: the engine content hash that picks the

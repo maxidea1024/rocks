@@ -13,6 +13,8 @@
 #include <Terrain/TerrainHeightCodec.h>
 #include <TestSupport/Test.h>
 
+#include "TerrainEditDataOlderVersion.h"
+
 namespace rocks::test::terrain_edit_data_format_tests_file {
 
 namespace {
@@ -20,11 +22,13 @@ namespace {
 // 가장 작은 component(7 quad × subsection 1 — 정점 64개)다. 형식 시험은 이 크기로 모든 잘림을 본다.
 constexpr int32 SmallComponentQuads = 7;
 constexpr usize SmallVertexCount = 64;
-// 헤더 12 byte(마커 4·판 2·남은 병합 2·CSQ 4)다.
-constexpr usize HeaderSize = 12;
+// 앞부분 36 byte(마커 4·판 2·남은 병합 2·CSQ 4·지형 GUID 16·sectionBase 8)다.
+constexpr usize HeaderSize = 36;
+static_assert(HeaderSize == TerrainEditDataFormat::HeaderBytes);
 constexpr usize VersionOffset = 4;
 constexpr usize PendingOffset = 6;
 constexpr usize ComponentQuadsOffset = 8;
+constexpr usize OwnerOffset = 12;
 constexpr usize FirstLayerOffset = HeaderSize + 4;
 // edit layer 하나(height alpha·칠 layer 없음)의 byte 수다: GUID 16 + 마커 1 + 높이 2V + 칠 layer
 // 수 4.
@@ -483,7 +487,7 @@ TEST(Terrain_EditDataFormatRoundTrip) {
     }
 }
 
-// 판 6의 byte 배치: 헤더·빈 layer 목록·병합 평면·칠 layer 수·이웃 마커·grass map 마커·패치 수.
+// 판 7의 byte 배치: 헤더·빈 layer 목록·병합 평면·칠 layer 수·이웃 마커·grass map 마커·패치 수.
 TEST(Terrain_EditDataFormatLayout) {
     SystemAllocator allocator;
     auto created = TerrainComponentEditData::TryCreate(SmallComponentQuads);
@@ -493,7 +497,7 @@ TEST(Terrain_EditDataFormatLayout) {
     constexpr usize MergedSize = 2 * SmallVertexCount + SmallVertexCount + SmallVertexCount;
     REQUIRE(bytes.Size() == HeaderSize + 4 + MergedSize + 4 + 1 + 1 + 4);
     CHECK(bytes[0] == 'T' && bytes[1] == 'N' && bytes[2] == 'E' && bytes[3] == 'D');
-    CHECK(bytes[VersionOffset] == 6 && bytes[VersionOffset + 1] == 0);
+    CHECK(bytes[VersionOffset] == 7 && bytes[VersionOffset + 1] == 0);
     CHECK(bytes[PendingOffset] == 0 && bytes[PendingOffset + 1] == 0);
     CHECK(bytes[ComponentQuadsOffset] == SmallComponentQuads &&
           bytes[ComponentQuadsOffset + 1] == 0);
@@ -628,8 +632,7 @@ TEST(Terrain_EditDataFormatPatches) {
     }
 
     Array<uint8> older(allocator);
-    REQUIRE(older.TryAppend(Span<const uint8>(bytes.Data(), PatchCountOffset)));
-    older[VersionOffset] = 4;
+    REQUIRE(MakeOlderTerrainEditData(Span<const uint8>(bytes.Data(), PatchCountOffset), 4, older));
     auto old = TerrainEditDataFormat::TryRead(older.View());
     REQUIRE(old);
     CHECK(old.Value().merged.patches.IsEmpty());
@@ -646,17 +649,16 @@ TEST(Terrain_EditDataFormatReadsVersion2Edges) {
     REQUIRE(WriteBytes(data, bytes));
     REQUIRE(bytes.Size() == FullSize);
 
+    Array<uint8> cut(allocator);
+    REQUIRE(cut.TryAppend(Span<const uint8>(bytes.Data(), FirstEdgeOffset)));
+    REQUIRE(cut.TryAppend(Span<const uint8>(bytes.Data() + FirstEdgeOffset + GuidSize, EdgeSize)));
+    REQUIRE(cut.TryAppend(Span<const uint8>(bytes.Data() + SecondEdgeOffset + GuidSize, EdgeSize)));
+    REQUIRE(cut.TryAppend(Span<const uint8>(bytes.Data() + CornerEdgeOffset + GuidSize, 2)));
+    // 이웃의 GUID를 남긴 byte는 길이가 맞지 않는다.
     Array<uint8> older(allocator);
-    REQUIRE(older.TryAppend(Span<const uint8>(bytes.Data(), FirstEdgeOffset)));
-    REQUIRE(
-        older.TryAppend(Span<const uint8>(bytes.Data() + FirstEdgeOffset + GuidSize, EdgeSize)));
-    REQUIRE(
-        older.TryAppend(Span<const uint8>(bytes.Data() + SecondEdgeOffset + GuidSize, EdgeSize)));
-    REQUIRE(older.TryAppend(Span<const uint8>(bytes.Data() + CornerEdgeOffset + GuidSize, 2)));
-    // 판만 낮추고 GUID를 남긴 byte는 길이가 맞지 않는다.
-    bytes[VersionOffset] = 2;
-    CHECK(ReadError(bytes) == ErrorCode::CorruptData);
-    older[VersionOffset] = 2;
+    REQUIRE(MakeOlderTerrainEditData(Span<const uint8>(bytes.Data(), GrassFlagOffset), 2, older));
+    CHECK(ReadError(older) == ErrorCode::CorruptData);
+    REQUIRE(MakeOlderTerrainEditData(cut.View(), 2, older));
     auto read = TerrainEditDataFormat::TryRead(older.View());
     REQUIRE(read);
     CHECK(!SameEditData(data, read.Value()));
@@ -665,6 +667,70 @@ TEST(Terrain_EditDataFormatReadsVersion2Edges) {
     }
 
     CHECK(SameEditData(data, read.Value()));
+}
+
+// 주인은 앞에 있고 앞부분만으로 읽는다. 편집 소스의 값에는 들지 않는다.
+TEST(Terrain_EditDataFormatOwner) {
+    SystemAllocator allocator;
+    TerrainComponentEditData data;
+    REQUIRE(BuildFullEditData(SmallComponentQuads, data));
+    TerrainEditDataOwner owner;
+    owner.terrainGuid = MakeGuid(61, 62);
+    owner.sectionBase = IntVec2(-14, 7);
+    Array<uint8> bytes(allocator);
+    REQUIRE(TerrainEditDataFormat::TryWrite(data, bytes, TerrainMergeKind::Heightmap, owner));
+    REQUIRE(bytes.Size() == FullSize);
+    CHECK(GuidAt(bytes, OwnerOffset, 61, 62));
+    CHECK(ReadU32At(bytes, OwnerOffset + GuidSize) == static_cast<uint32>(-14));
+    CHECK(ReadU32At(bytes, OwnerOffset + GuidSize + 4) == 7);
+
+    auto read = TerrainEditDataFormat::TryReadOwner(Span<const uint8>(bytes.Data(), HeaderSize));
+    REQUIRE(read);
+    CHECK(read.Value() == owner);
+    auto whole = TerrainEditDataFormat::TryRead(bytes.View());
+    REQUIRE(whole);
+    CHECK(SameEditData(data, whole.Value()));
+
+    // 주인을 주지 않은 byte는 앞의 주인만 다르다.
+    Array<uint8> unowned(allocator);
+    REQUIRE(TerrainEditDataFormat::TryWrite(data, unowned, TerrainMergeKind::Heightmap));
+    REQUIRE(unowned.Size() == bytes.Size());
+    auto none = TerrainEditDataFormat::TryReadOwner(unowned.View());
+    REQUIRE(none);
+    CHECK(none.Value() == TerrainEditDataOwner{});
+    bool isSameBody = true;
+    for (usize index = 0; index < bytes.Size(); ++index) {
+        const bool isOwner = index >= OwnerOffset && index < HeaderSize;
+        isSameBody = isSameBody && (isOwner || bytes[index] == unowned[index]);
+    }
+
+    CHECK(isSameBody);
+
+    // 앞선 판에는 주인이 없다. 뒤는 보지 않는다.
+    Array<uint8> older(allocator);
+    REQUIRE(MakeOlderTerrainEditData(Span<const uint8>(bytes.Data(), HeaderSize), 6, older));
+    auto unknown = TerrainEditDataFormat::TryReadOwner(older.View());
+    REQUIRE(unknown);
+    CHECK(unknown.Value() == TerrainEditDataOwner{});
+    REQUIRE(MakeOlderTerrainEditData(bytes.View(), 6, older));
+    auto olderRead = TerrainEditDataFormat::TryRead(older.View());
+    REQUIRE(olderRead);
+    CHECK(SameEditData(data, olderRead.Value()));
+    CHECK(olderRead.Value().merged.pending == TerrainMergeKind::Heightmap);
+
+    const auto ownerError = [&](usize length) noexcept {
+        auto result = TerrainEditDataFormat::TryReadOwner(Span<const uint8>(bytes.Data(), length));
+        return result ? ErrorCode::None : result.Error();
+    };
+    for (usize length = 0; length < HeaderSize; ++length) {
+        CHECK(ownerError(length) == ErrorCode::CorruptData);
+    }
+
+    bytes[VersionOffset] = static_cast<uint8>(TerrainEditDataFormat::Version + 1);
+    CHECK(ownerError(HeaderSize) == ErrorCode::Unsupported);
+    bytes[VersionOffset] = static_cast<uint8>(TerrainEditDataFormat::Version);
+    bytes[0] = 'X';
+    CHECK(ownerError(HeaderSize) == ErrorCode::CorruptData);
 }
 
 TEST(Terrain_EditDataFormatWriteAppendsAndRejectsInvalid) {

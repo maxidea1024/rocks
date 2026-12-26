@@ -71,7 +71,7 @@ TerrainProxy::TerrainProxy(Allocator& allocator) noexcept
       scalableLodDistributionSetting(allocator, TerrainLodInput{}.lodDistribution),
       targetLayers(allocator), terrainMaterial(allocator), terrainHoleMaterial(allocator),
       perLodOverrideMaterials(allocator), defaultPhysicalMaterial(allocator),
-      bodyCollision(allocator), grassTypeOverrides(allocator),
+      bodyCollision(allocator), grassTypeOverrides(allocator), polyteGroups(allocator),
       pendingRenderData_(TerrainAllocator()), materialParameters_(TerrainAllocator()) {
 }
 

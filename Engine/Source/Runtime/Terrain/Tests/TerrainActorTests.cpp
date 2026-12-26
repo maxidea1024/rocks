@@ -268,9 +268,13 @@ TEST(Terrain_ActorClassesAndDefaultsMatchUe) {
         CHECK(proxy.customDepthStencilValue == 0);
         CHECK(proxy.maxDrawDistance == 0.0f);
         CHECK(proxy.negativeZBoundsExtension == 0.0f && proxy.positiveZBoundsExtension == 0.0f);
+        CHECK(!proxy.enablePolyte && proxy.polyteGroups.IsEmpty());
 #if ROCKS_WITH_EDITOR_DATA
         CHECK(proxy.maxPaintedLayersPerComponent == 0);
         CHECK(!proxy.bakeMaterialPositionOffsetIntoCollision);
+        CHECK(proxy.polyteLodIndex == 0 && proxy.polytePositionPrecision == 0);
+        CHECK(!proxy.polyteSkirtEnabled && proxy.polyteSkirtDepth == 0.1f);
+        CHECK(proxy.polyteMaxEdgeLengthFactor == 16.0f);
 #endif
         CHECK(!proxy.SceneRootHandle().IsNull());
     }));

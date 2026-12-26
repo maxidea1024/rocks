@@ -310,14 +310,18 @@ Result<void> TerrainComponent::WriteNativeEditData(NativeEditDataWriter& out) co
     }
 
     TerrainMergeKind pending = TerrainMergeKind::None;
+    TerrainEditDataOwner owner;
+    owner.sectionBase = sectionBase;
     if (HasWorld()) {
         if (const auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
             pending = subsystem->PendingMergeOf(*this);
+            owner.terrainGuid = subsystem->TerrainGuidOf(*this);
         }
     }
 
     Array<uint8> bytes(TerrainAllocator());
-    if (auto written = TerrainEditDataFormat::TryWrite(*editData_, bytes, pending); !written) {
+    if (auto written = TerrainEditDataFormat::TryWrite(*editData_, bytes, pending, owner);
+        !written) {
         return written;
     }
 

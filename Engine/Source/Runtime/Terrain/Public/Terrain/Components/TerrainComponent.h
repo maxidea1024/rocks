@@ -346,7 +346,8 @@ public:
     // 복제·복제 명령이 싣게 한다(UE ULandscapeComponent::Serialize 대응). 직접 부르지 않는다 —
     // AppendNativeEditData·ApplyNativeEditData가 부른다.
     //
-    // 쓰기: 편집 소스를 TerrainEditDataFormat byte 그대로 붙인다. 용도(Undo·Tryout·Duplicate)와
+    // 쓰기: 편집 소스를 TerrainEditDataFormat byte 그대로 붙인다. 앞부분의 주인은 이 component의
+    // 지형 GUID와 sectionBase다. 용도(Undo·Tryout·Duplicate)와
     // 관계없이 같은 byte이고, 편집 소스가 없으면 아무것도 붙이지 않는다. 오류(아무것도 붙이지
     // 않는다): TryWrite의 오류(Validate 실패 InvalidArgument, uint32를 넘는 항목 수 Overflow,
     // 할당 OutOfMemory)와 writer의 할당 실패.

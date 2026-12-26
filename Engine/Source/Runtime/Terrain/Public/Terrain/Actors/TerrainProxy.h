@@ -24,6 +24,7 @@
 #include <Terrain/Actors/TerrainSharedRenderSettings.h>
 #include <Terrain/Actors/TerrainTargetLayerSettings.h>
 #include <Terrain/Grass/TerrainGrassTypeOverride.h>
+#include <Terrain/Polyte/TerrainPolyteGroup.h>
 #include <Terrain/Query/TerrainHeightfieldSource.h>
 #include <Terrain/Render/TerrainLodInput.h>
 #include <Terrain/Render/TerrainMaterialParameterValue.h>
@@ -331,6 +332,18 @@ public:
                    Help = "Replaces the grass types of the terrain material by grass name.")
     Array<TerrainGrassTypeOverride> grassTypeOverrides;
 
+    // Polyte를 그릴 수 있는 곳에서 지형을 Polyte 메시로 그린다(UE bEnableNanite — 상속,
+    // Docs/Design/Terrain 16장). 메시는 레벨을 저장할 때 만든다. 그 밖에서는 heightmap으로 그린다.
+    ROCKS_PROPERTY(Edit, Category = "Polyte", DisplayName = "Enable Polyte",
+                   Help = "Render the terrain as Polyte meshes where Polyte is supported. The "
+                          "meshes are built when the level is saved.")
+    bool enablePolyte = false;
+
+    // Polyte 메시의 묶음이다(공유 속성 아님 — proxy마다). 저장 전 처리가 채우고, 게임은 이것으로
+    // 메시를 찾는다. 직접 고치지 않는다.
+    ROCKS_PROPERTY()
+    Array<TerrainPolyteGroup> polyteGroups;
+
 #if ROCKS_WITH_EDITOR_DATA
     // component 하나에 칠할 수 있는 칠 layer 수 상한이다(UE MaxPaintedLayersPerComponent — 0은 상한
     // 없음, 덮어쓰기 가능, 에디터 전용).
@@ -347,6 +360,40 @@ public:
                        "Bake the vertical world position offset of the terrain material into the "
                        "collision heightfield. Only vertical (Z) offsets are supported.")
     bool bakeMaterialPositionOffsetIntoCollision = false;
+
+    // Polyte 메시의 모양이다(UE NaniteLODIndex, bNaniteSkirtEnabled, NaniteSkirtDepth,
+    // NanitePositionPrecision, NaniteMaxEdgeLengthFactor — 상속, 에디터 전용: 게임은 만든 메시를
+    // 읽는다). TerrainPolyteSettings::Decide가 범위를 맞춘다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte", Advanced,
+                   DisplayName = "Polyte LOD Index", EnableIf = "enablePolyte", Min = 0,
+                   Help = "Terrain LOD level the Polyte meshes are built from. 0 is the full "
+                          "resolution.")
+    int32 polyteLodIndex = 0;
+
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte", Advanced, DisplayName = "Polyte Skirt",
+                   EnableIf = "enablePolyte",
+                   Help = "Add a skirt that hangs down from the borders of the Polyte meshes.")
+    bool polyteSkirtEnabled = false;
+
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte", Advanced,
+                   DisplayName = "Polyte Skirt Depth",
+                   EnableIf = "enablePolyte && polyteSkirtEnabled", Min = 0,
+                   Help = "Depth of the skirt, in the local units of the terrain (before its "
+                          "scale).")
+    float polyteSkirtDepth = 0.1f;
+
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte", Advanced,
+                   DisplayName = "Polyte Position Precision", EnableIf = "enablePolyte",
+                   Help =
+                       "Added to the position precision chosen from the terrain scale. Each step "
+                       "halves the position grid spacing of the Polyte meshes.")
+    int32 polytePositionPrecision = 0;
+
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte", Advanced,
+                   DisplayName = "Polyte Max Edge Length Factor", EnableIf = "enablePolyte",
+                   Min = 0,
+                   Help = "Limits how long the edges of the simplified Polyte triangles become.")
+    float polyteMaxEdgeLengthFactor = TerrainPolyteSettings::DefaultMaxEdgeLengthFactor;
 #endif
 
     // 선언 root(UE RootComponent)의 handle이다. SpawnActor부터 있고 파괴되면 null이다.

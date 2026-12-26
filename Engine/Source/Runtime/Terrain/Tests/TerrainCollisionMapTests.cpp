@@ -22,6 +22,7 @@
 #include <World/Physics/HeightfieldData.h>
 #include <World/World.h>
 
+#include "TerrainEditDataOlderVersion.h"
 #include "TerrainGrassMapTestSupport.h"
 #include "TerrainWorldTestSupport.h"
 
@@ -33,8 +34,7 @@ constexpr int32 MapQuads = 7;
 constexpr usize MapVertices = 64;
 constexpr AssetId MapRock{Guid{0x4d415031, 1}};
 constexpr AssetId MapMud{Guid{0x4d415031, 2}};
-// 편집 소스 형식의 자리다: 판 번호, 끝의 패치 수, 충돌 map의 byte 수.
-constexpr usize MapEditVersionOffset = 4;
+// 편집 소스 형식의 자리다: 끝의 패치 수, 충돌 map의 byte 수.
 constexpr usize MapPatchCountBytes = 4;
 constexpr usize MapSizeBytes = 4;
 // 충돌 map을 적기 전의 판이다.
@@ -304,8 +304,9 @@ TEST(Terrain_CollisionMapStoredWithEditData) {
 
     // 앞 판에는 충돌 map의 byte 수가 없다.
     Array<uint8> older(TerrainAllocator());
-    REQUIRE(older.TryAppend(Span<const uint8>(without.Data(), without.Size() - MapSizeBytes)));
-    older[MapEditVersionOffset] = MapEditVersionBefore;
+    REQUIRE(
+        MakeOlderTerrainEditData(Span<const uint8>(without.Data(), without.Size() - MapSizeBytes),
+                                 MapEditVersionBefore, older));
     auto olderRead = TerrainEditDataFormat::TryRead(older.View());
     REQUIRE(olderRead);
     CHECK(olderRead.Value().grass.map && !olderRead.Value().grass.collision);
