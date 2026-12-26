@@ -81,7 +81,7 @@ UE는 slot을 하드웨어 장치 ID별로 둔다. 그런데 기본 구현이 In
 - **`UnmapPlayerKey(mappingName, slot, profile = 현재)`**: 기본 키로 되돌린다(UE cpp:1252-). 매핑이 없으면 `NotFound`다. 이미 기본 키면 수가 늘지 않는다.
 - **프로필**: `CreateProfile(id, displayName)`(같은 id는 `AlreadyExists`), `SetCurrentProfile(id)`(없으면 `NotFound`, 바꾸면 수가 는다), `ResetProfileToDefault(id = 현재)`(모든 매핑을 기본 키로). UE `CreateNewKeyProfile`·`SetActiveKeyProfile`·`ResetKeyProfileToDefault`다.
 - **적용**: 다시 만들기(4.2절 2)에서 리바인딩 가능한 바인딩의 키를 바꾼다(UE `EnhancedInputSubsystemInterface.cpp:1004-1020`, UserSettings :479-500·535-546).
-  - 활성 프로필의 같은 이름 행에서, 기본 키와 **같은 종류**(게임패드 키인지·터치인지 — UE `bMatchBasicKeyTypes`, 제스처는 Rocks 키에 없다)인 currentKey들로 바꾼다(`KeysForBinding`). 무효 키(slot을 비운 것)는 넣지 않는다.
+  - 활성 프로필의 같은 이름 행에서, 기본 키와 **같은 종류**(게임패드 키인지·터치인지·제스처인지 — UE `bMatchBasicKeyTypes`)인 currentKey들로 바꾼다(`KeysForBinding`). 무효 키(slot을 비운 것)는 넣지 않는다.
   - 키 하나에 바인딩 하나를 만든다. 고를 키가 없으면 바인딩의 기본 키 그대로다(UE :1012-1016).
 - **충돌**: 다른 이름이 이미 쓰는 키로 바꾸는 요청은 막지 않는다(UE와 같다). `FindMappingsUsingKey(key, out)`로 UI가 알린다(현재 프로필에서 그 키를 쓰는 이름 — UE `GetMappingNamesForKey`).
 

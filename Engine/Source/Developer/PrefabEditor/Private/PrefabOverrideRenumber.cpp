@@ -215,6 +215,29 @@ Result<TypeLease> AcquirePrefabAddedNodeType(TypeRegistry& types, const PrefabAd
     return lease;
 }
 
+bool IsPrefabEditorOnlyPath(const TypeLease& lease, Span<const Guid> path) noexcept {
+    StructView view{};
+    for (usize step = 0; step < path.Size(); ++step) {
+        const bool top = step == 0;
+        const TypeSchema& owner = top ? lease.Schema() : view.Schema();
+        const usize index = top ? lease.FieldIndex(path[step]) : view.FieldIndex(path[step]);
+        if (index == TypeLease::NoField) {
+            return IsEditorOnlyFieldId(owner, path[step]);
+        }
+
+        if (HasFlag(owner.fields[index].flags, FieldFlags::EditorOnly)) {
+            return true;
+        }
+
+        view = top ? lease.FieldStruct(index) : view.FieldStruct(index);
+        if (view.IsEmpty()) {
+            return false;
+        }
+    }
+
+    return false;
+}
+
 const PrefabTypeVersion* FindPrefabTypeVersion(Span<const PrefabTypeVersion> rows,
                                                const Guid& type) noexcept {
     for (const PrefabTypeVersion& row : rows) {

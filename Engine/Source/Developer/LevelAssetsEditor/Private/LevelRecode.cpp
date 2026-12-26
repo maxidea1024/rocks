@@ -19,8 +19,8 @@ namespace {
 
 constexpr LogCategory LogLevelRecode{"LevelAssets"};
 
-// level(임시 Registry의 Strip한 Level)의 배치 원소 payload 안 Soft 값·Entity 값을 placements가
-// 준 배열 끝에 모은다(null 배열은 건너뛴다).
+// level(임시 Registry의 Strip한 Level)의 배치 원소 payload 안 Soft 쓰임·Entity 값을 placements가
+// 준 배열에 모은다(null 배열은 건너뛴다).
 Result<void> CollectRecodedPlacementValues(Allocator& allocator, ObjectRegistry& registry,
                                            const ObjectAccessContext& access, ObjectHandle level,
                                            const LevelRecodePlacements& placements) noexcept {
@@ -35,9 +35,9 @@ Result<void> CollectRecodedPlacementValues(Allocator& allocator, ObjectRegistry&
     }
 
     const Span<const InstancedStruct<>> held = owner.Value()->Placements();
-    if (placements.softValues != nullptr) {
-        if (auto collected = CollectLevelPlacementSoftValues(allocator, placements.hooks, held,
-                                                             *placements.softValues);
+    if (placements.softUses != nullptr) {
+        if (auto collected = CollectLevelPlacementSoftValues(
+                allocator, registry.Types(), placements.hooks, held, *placements.softUses);
             !collected) {
             return collected;
         }
@@ -134,7 +134,7 @@ Result<void> EncodeRecodedLevel(Allocator& allocator, ObjectRegistry& registry,
     }
 
     if (placements == nullptr ||
-        (placements->softValues == nullptr && placements->entityValues == nullptr &&
+        (placements->softUses == nullptr && placements->entityValues == nullptr &&
          placements->classTypes == nullptr)) {
         return Result<void>::Success();
     }
@@ -201,7 +201,7 @@ Result<void> EncodeRecodedCell(Allocator& allocator, ObjectRegistry& registry,
     LevelRecodePlacements own;
     if (placements != nullptr) {
         own = *placements;
-        own.softValues = placements->softValues != nullptr ? &part.placementSoft : nullptr;
+        own.softUses = placements->softUses != nullptr ? &part.placementSoft : nullptr;
         own.classTypes = placements->classTypes != nullptr ? &part.placementTypes : nullptr;
     }
 

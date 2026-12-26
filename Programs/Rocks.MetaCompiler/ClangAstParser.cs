@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
+using Rocks.Tooling.Common;
 
 namespace Rocks.MetaCompiler;
 
@@ -456,12 +457,12 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
     // struct 검증 hook 선언의 Clang 함수 형식 철자다: `Result<void> (const S &) noexcept`(이름공간 한정은 선택).
     private static readonly System.Text.RegularExpressions.Regex ValidateSignature = new(
         @"^(?:::)?(?:[A-Za-z_][\w]*::)*Result<void> \(const (?:struct |class )?(?:::)?(?:[A-Za-z_][\w]*::)*(?<type>[A-Za-z_][\w]*) &\) noexcept$",
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     // subobject 기본값 덮기 hook 선언의 Clang 함수 형식 철자다: `Result<void> (SubobjectDefaultsContext &) noexcept`(이름공간 한정은 선택).
     private static readonly System.Text.RegularExpressions.Regex SubobjectDefaultsSignature = new(
         @"^(?:::)?(?:[A-Za-z_][\w]*::)*Result<void> \((?:class )?(?:::)?(?:[A-Za-z_][\w]*::)*SubobjectDefaultsContext &\) noexcept$",
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant, RegexLimits.MatchTimeout);
 
     // struct의 Validate 멤버 하나를 검증 hook으로 받는다(RMC2309): 함수 템플릿·두 번째 선언(overload)·비정적·시그니처가 다른 선언과
     // GENERATED_BODY 없는 private·protected 선언을 거부한다.
@@ -590,7 +591,7 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
 
         string prefix = System.Text.Encoding.UTF8.GetString(bytes, start, end - start);
         return System.Text.RegularExpressions.Regex.IsMatch(prefix, $@"\b{word}\b", System.Text.RegularExpressions.RegexOptions.CultureInvariant,
-            TimeSpan.FromSeconds(1));
+            RegexLimits.MatchTimeout);
     }
 
     // C++ 원문에서 주석(`//`·`/* */`)을 공백으로 바꾼 사본이다(줄바꿈과 byte 위치는 그대로). 문자열·문자 상수 안의 `//`는 주석이 아니다

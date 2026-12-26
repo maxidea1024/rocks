@@ -1,4 +1,5 @@
 #include "PlayerScreenCVars.h"
+#include "PlayerTouchControlsCVars.h"
 #include "WorldWidgetCVars.h"
 
 #include <AssetRuntime/AssetManager.h>
@@ -166,6 +167,10 @@ Result<void> RegisterInputIconSettings(config::ConfigContext& context) noexcept 
     }
 
     if (auto registered = RegisterPlayerScreenCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterPlayerTouchControlsCVars(context); !registered) {
         return registered;
     }
 

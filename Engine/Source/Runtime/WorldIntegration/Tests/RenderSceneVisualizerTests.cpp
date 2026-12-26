@@ -57,6 +57,9 @@ TEST(WorldIntegration_RenderSceneSendsVisualizers) {
     auto frustum = world.AddComponent<DrawFrustumComponent>(actor.Value());
     REQUIRE(arrow && frustum);
     REQUIRE(rig.scene->LiveVisualizers() == 2);
+    // 들고 난 것은 한 번만 알려 준다.
+    CHECK(rig.scene->TakeVisualizersChanged());
+    CHECK(!rig.scene->TakeVisualizersChanged());
 
     // 기본은 게임에서 숨는다.
     RenderSceneFrame frame;
@@ -138,6 +141,14 @@ TEST(WorldIntegration_RenderSceneSendsVisualizers) {
     CHECK(frame.packets[0].simpleElements.IsEmpty());
     CHECK(rig.scene->LiveVisualizers() == 1);
     rig.connection->Commit(true);
+    CHECK(rig.scene->TakeVisualizersChanged());
+    CHECK(!rig.scene->TakeVisualizersChanged());
+    REQUIRE(rig.connection->WorldCount() == 1);
+    CHECK(&rig.connection->WorldAt(0) == rig.scene);
+    // 그림만 달라졌다는 알림도 같다.
+    rig.scene->NotifyVisualizersChanged();
+    CHECK(rig.scene->TakeVisualizersChanged());
+    CHECK(!rig.scene->TakeVisualizersChanged());
 }
 
 // Billboard(39.5e절 RS13d2b): sprite 텍스처를 연결 사용자로 잡고 Ready일 때만 sprite 하나(반 크기

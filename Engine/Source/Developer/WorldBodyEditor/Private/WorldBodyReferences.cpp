@@ -24,8 +24,8 @@ Result<T> ReferenceFail(AssetDiagnostic* failure, AssetDiagnosticCode code, Erro
     return Result<T>::Failure(error);
 }
 
-bool IsSoftRepresentative(const WorldBodyReferenceRules& rules, TypeId type) noexcept {
-    for (const TypeId candidate : rules.softRepresentatives) {
+bool IsListedRepresentative(Span<const TypeId> list, TypeId type) noexcept {
+    for (const TypeId candidate : list) {
         if (candidate == type) {
             return true;
         }
@@ -91,13 +91,15 @@ Result<void> ClassifyWorldBodyReferences(Allocator& allocator, const AssetIndex&
             continue;
         }
 
-        if (IsSoftRepresentative(rules, entry.Value()->type)) {
+        if (IsListedRepresentative(rules.softRepresentatives, entry.Value()->type)) {
             row.kind =
                 use.plain || use.lazy ? WorldBodyReferenceKind::Soft : WorldBodyReferenceKind::None;
         } else if (use.plain) {
             row.kind = WorldBodyReferenceKind::Hard;
         } else if (use.lazy) {
             row.kind = WorldBodyReferenceKind::Soft;
+        } else if (IsListedRepresentative(rules.editorOnlyIgnored, entry.Value()->type)) {
+            row.kind = WorldBodyReferenceKind::None;
         } else {
             row.kind = WorldBodyReferenceKind::EditorOnly;
         }
