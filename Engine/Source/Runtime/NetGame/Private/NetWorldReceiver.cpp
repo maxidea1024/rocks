@@ -3,6 +3,7 @@
 #include "NetDeclared.h"
 #include "NetGameLog.h"
 #include "NetTold.h"
+#include "NetWorldErrors.h"
 
 #include <Core/Move.h>
 #include <Core/Optional.h>

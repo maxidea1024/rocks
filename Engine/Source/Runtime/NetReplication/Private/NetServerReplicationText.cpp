@@ -4,6 +4,7 @@
 #include "NetSumReferences.h"
 #include "NetTrafficMeter.h"
 
+#include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
 #include <Object/ObjectRegistry.h>
 

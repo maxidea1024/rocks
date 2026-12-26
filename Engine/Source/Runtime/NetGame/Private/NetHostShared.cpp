@@ -57,9 +57,10 @@ Result<void> NetHostShared::TryWriteStateFile(StringView kind, StringView conten
         return named;
     }
 
-    return WriteFileAtomically(
+    auto written = WriteFileAtomically(
         platform::PhysicalFileSystem(), NetAllocator(), desc.stateDirectory, name.View(),
         Span<const uint8>(reinterpret_cast<const uint8*>(content.Data()), content.ByteCount()));
+    return written ? Result<void>::Success() : Result<void>::Failure(written.Error());
 }
 
 } // namespace rocks::net

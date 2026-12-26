@@ -568,7 +568,7 @@ TEST(NetWorldUntouched_EveryStateFieldIsCompared) {
         for (const FieldSchema& field : type.Value().Schema().fields) {
             bool listed = false;
             for (const StringView name : entry.fields) {
-                listed = listed || field.name == name;
+                listed = listed || StringView(field.name.Data(), field.name.Size()) == name;
             }
 
             const bool sent = entry.type == TypeIdOf<NetPlacement>() || field.net != nullptr;
