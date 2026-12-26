@@ -48,6 +48,8 @@ inline constexpr uint32 InstanceCandidateUnculledGroup = 0;
 inline constexpr uint32 NoSkinRow = 0xFFFF'FFFFu;
 // 입자가 아닌 묶음의 particleDraw 값이다(53.13절 FU13).
 inline constexpr uint32 NoParticleDraw = 0xFFFF'FFFFu;
+// 입자 묶음의 section 값이다(입자는 섹션이 없다 — 집기도 섹션 없음을 쓴다, 49.10절).
+inline constexpr uint32 NoBatchSection = 0xFFFF'FFFFu;
 
 struct InstanceBatch {
     MeshPass pass = MeshPass::PositionDepth;
@@ -119,15 +121,17 @@ struct InstanceScreenSizeLimit {
 // candidateGroup)을 나란히 붙인다(27.4절 — 둘의 길이가 같게 유지된다). sizeLimit이 있으면 화면에서
 // 그보다 작은 행을 뺀다. hiddenFlags의 RenderInstanceFlag 하나라도 켠 행은 넣지 않는다(주 pass
 // 묶음이 RenderInstanceNoMainPass를 준다 — Renderer 53.2절). particles가 있으면 Particles 행의
-// 항목도 그 표의 색인으로 묶음을 만든다(그 표의 BeginView 뒤 — 없으면 입자 행은 빠진다). 오류: 할당
-// 실패.
+// 항목도 그 표의 색인으로 묶음을 만든다(그 표의 BeginView 뒤 — 없으면 입자 행은 빠진다).
+// skippedSectionStates의 RenderSectionStateFlag 하나라도 켠 섹션의 항목은 넣지 않는다(선택 외곽선
+// 묶음이 RenderSectionNotOutlined를 준다 — 49.10절). 오류: 할당 실패.
 ROCKS_RENDERER_API Result<uint32>
 AppendInstanceBatches(const RenderScene& scene, const GpuScene& gpuScene,
                       Span<const uint32> visibleRows, MeshPass pass, usize maxIndices,
                       Allocator& scratch, Array<uint32>& indices, Array<InstanceBatch>& batches,
                       bool movingOnly = false, Array<uint32>* candidates = nullptr,
                       uint32 candidateGroup = 0, const InstanceScreenSizeLimit* sizeLimit = nullptr,
-                      uint32 hiddenFlags = 0, ParticleDrawTable* particles = nullptr) noexcept;
+                      uint32 hiddenFlags = 0, ParticleDrawTable* particles = nullptr,
+                      uint32 skippedSectionStates = 0) noexcept;
 
 // 투명 묶음을 붙인다(28.3절 RS5b): visibleRows의 pass(Translucent·Distortion — 28.4절) 항목마다
 // 묶음 하나(인스턴스 1)를 정렬해 indices·batches 끝에 붙인다. 지형 항목(terrain — 같은 pass만)을 한

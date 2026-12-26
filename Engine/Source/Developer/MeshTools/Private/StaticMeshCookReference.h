@@ -50,7 +50,8 @@ Result<void> ReferencedMeshFail(const CookContext& context, AssetId target,
 // 패키지 bulk 원본, 다른 패키지면 그 bulk 원본(Build 의존 — 없으면 Open)과 LOD 입력·키 조각을
 // 채운다. 오류(진단은 context.failure, related = 대상 패키지 id): 의존을 열 수 없음·dependencies
 // 없음·대상이 StaticMesh가 아님·패키지 밖 객체 MissingDependency, 대상 원본 LOD 수 상한 초과
-// InvalidSetting, 대상 LOD 입력 없음 InvalidSource, Registry·할당 오류.
+// InvalidSetting, 대상 LOD 입력 없음(빈 메시 포함 — 이 메시로 조용히 바꾸지 않는다) InvalidSource,
+// Registry·할당 오류.
 Result<void> ResolveReferencedMesh(CookContext& context, NamePool& names, Name profileName,
                                    ObjectHandle self, ObjectHandle target, ReferencedMeshLod lod,
                                    ReferencedMeshInput& out) noexcept;

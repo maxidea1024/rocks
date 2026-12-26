@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
+#include <Core/Math/Color.h>
 #include <Core/Math/Vector3.h>
 
 namespace rocks {
@@ -192,12 +193,13 @@ Result<void> ExtractClothSection(const SkinnedMeshBuildResult& built, uint32 sec
     Array<Vec3> positions(allocator);
     Array<Vec3> normals(out.normals.GetAllocator());
     Array<uint32> indices(out.indices.GetAllocator());
+    Array<Color> colors(out.colors.GetAllocator());
     Array<ClothVertexBones> boneData(out.boneData.GetAllocator());
     Array<Name> names(usedBoneNames.GetAllocator());
     const usize indexCount = usize{range.triangleCount} * 3;
     if (!positions.TryReserve(vertices) || !normals.TryReserve(vertices) ||
         !indices.TryReserve(indexCount) || !boneData.TryReserve(vertices) ||
-        !names.TryAppend(usedBoneNames.View())) {
+        !colors.TryReserve(vertices) || !names.TryAppend(usedBoneNames.View())) {
         return FailMemory(failure, ErrorCode::OutOfMemory);
     }
 
@@ -207,6 +209,14 @@ Result<void> ExtractClothSection(const SkinnedMeshBuildResult& built, uint32 sec
         const uint32 vertex = first + local;
         (void)positions.TryPushBack(mesh.positions[vertex]);
         (void)normals.TryPushBack(mesh.normals[vertex]);
+        // 원본에 색이 없으면 흰색이다(UE FSoftSkinVertex::Color의 기본값).
+        Color color = Color::White();
+        if (!mesh.colors.IsEmpty()) {
+            const Vec4& linear = mesh.colors[vertex];
+            color = LinearColor(linear.x, linear.y, linear.z, linear.w).ToSRGB();
+        }
+
+        (void)colors.TryPushBack(color);
         ClothVertexBones influences;
         for (uint32 slot = 0; slot < slots; ++slot) {
             const BoneInfluence& influence = built.influences[usize{vertex} * slots + slot];
@@ -280,6 +290,7 @@ Result<void> ExtractClothSection(const SkinnedMeshBuildResult& built, uint32 sec
     out.positions = Move(positions);
     out.normals = Move(normals);
     out.indices = Move(indices);
+    out.colors = Move(colors);
     out.boneData = Move(boneData);
     out.maxBoneWeights = maxBoneWeights;
     out.weightMaps.Clear();

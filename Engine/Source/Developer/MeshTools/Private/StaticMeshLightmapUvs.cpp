@@ -27,9 +27,8 @@ LightmapChannels ApplyChannelRules(const MeshBuildSettings& settings, uint32 sou
     }
 
     channels.destination = static_cast<uint32>(settings.dstLightmapIndex);
-    channelCount = sourceChannels;
+    channelCount = LightmapUvChannelCount(settings, sourceChannels);
     if (channels.destination >= sourceChannels) {
-        channelCount = math::Min(channels.destination, MeshMaxTexCoords - 1) + 1;
         channels.destination = math::Min(sourceChannels, MeshMaxTexCoords - 1);
     }
 
@@ -88,6 +87,12 @@ Result<void> GatherWedges(const MeshSource& work, const CornerBasis& basis,
 }
 
 } // namespace
+
+uint32 LightmapUvChannelCount(const MeshBuildSettings& settings, uint32 sourceChannels) noexcept {
+    const auto destination = static_cast<uint32>(settings.dstLightmapIndex);
+    return destination >= sourceChannels ? math::Min(destination, MeshMaxTexCoords - 1) + 1
+                                         : sourceChannels;
+}
 
 bool ValidateLightmapSettings(const MeshBuildSettings& settings,
                               MeshBuildSettingField& field) noexcept {

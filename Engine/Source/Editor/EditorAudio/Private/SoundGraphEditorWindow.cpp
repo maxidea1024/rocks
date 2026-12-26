@@ -446,7 +446,7 @@ void SoundGraphEditorWindow::Update() noexcept {
     nodeDetails_.Update();
     if (analyzers_ && docks_) {
         const SoundGraphEditorUserSettings& settings = preferences_->Values();
-        analyzerFeed_.Update(docks_->IsActive(SoundGraphEditorAnalyzersTab) &&
+        analyzerFeed_.Update(docks_->IsActiveInGroup(SoundGraphEditorAnalyzersTab) &&
                              preferences_->ShowsAnyAnalyzer());
         analyzersPanel_.Update(settings);
     }

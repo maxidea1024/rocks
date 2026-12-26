@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 class FRocksJsonWriter;
+class UAnimCurveMetaData;
 class USkeleton;
 struct FReferenceSkeleton;
 struct FRocksAssetBody;
@@ -22,4 +23,7 @@ public:
 
 	// 원본 본 계층을 JSON 배열로 쓴다(6.3절 1번). RetargetSource가 있으면 본마다 retargetMode를 더한다.
 	static void WriteBones(const FReferenceSkeleton& Bones, const USkeleton* RetargetSource, FRocksJsonWriter& Writer);
+
+	// 커브 정보를 JSON 배열로 쓴다(6.3절 2번 — 이름 UTF-8 byte 순). MetaData가 null이면 빈 배열이다.
+	static void WriteCurves(const UAnimCurveMetaData* MetaData, FRocksJsonWriter& Writer);
 };

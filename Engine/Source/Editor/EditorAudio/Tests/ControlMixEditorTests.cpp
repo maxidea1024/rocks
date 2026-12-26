@@ -70,7 +70,7 @@ TEST(EditorAudio_ControlMixEditorCommands) {
     const AssetId mix = FixedId(MixId);
     auto content = scene.MakeContent(mix, type);
     REQUIRE(content && content.Value().element && content.Value().commands);
-    CHECK(content.Value().docks == nullptr && scene.detailsMade == 1);
+    CHECK(!content.Value().docks && scene.detailsMade == 1);
     const SharedPtr<ui::CommandList> commands = content.Value().commands;
     CHECK(commands->IsEnabled(editor::ControlMixEditorActivateCommand));
     CHECK(commands->IsEnabled(editor::ControlMixEditorSoloCommand));
