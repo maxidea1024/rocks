@@ -76,6 +76,14 @@ struct UntouchedLink : LevelLink {
 
 constexpr uint32 NoMember = LevelMemberCount;
 
+// PlacedActor의 score다. SetScore는 ReplicatedActor의 것이다.
+void SetPlainScore(UntouchedLink& link, int32 score) noexcept {
+    const ObjectHandle actor = link.There(LevelPlain);
+    CHECK(link.Server().With<PlacedActor>(
+        actor, [&](PlacedActor& value) noexcept { value.score = score; }));
+    MarkField(link.Server(), actor, "score");
+}
+
 } // namespace
 
 TEST(NetWorldUntouched_ActorsAsSavedAreNotSent) {
@@ -102,7 +110,7 @@ TEST(NetWorldUntouched_ActorsAsSavedAreNotSent) {
     CHECK(ScoreOf(*late.client.world, scored) == SkewedScore);
 
     // 바뀌면 모두에게 그 Actor의 전체가 간다.
-    SetScore(link.Server(), link.There(LevelPlain), 8);
+    SetPlainScore(link, 8);
     link.Settle();
     CHECK((link.TouchOf(LevelPlain) == NetTouch::Value && link.SentOnly(LevelPlain)));
     CHECK(link.MatchesPart(MountOf(link.Server(), link.There(LevelPlain))));
@@ -227,6 +235,17 @@ TEST(NetWorldUntouched_ChangesInOnAwakeAreSent) {
          [](PlacedHook&, World& world, PlacedActor& actor) noexcept {
              CHECK(world.DestroyComponent(actor.mount.Handle()));
          }},
+        {NetTouch::Component,
+         [](PlacedHook&, World& world, PlacedActor& actor) noexcept {
+             FlagComponent(world, actor.mount.Handle(), false);
+         }},
+        {NetTouch::Place,
+         [](PlacedHook&, World& world, PlacedActor& actor) noexcept {
+             CHECK(world.With<SceneComponent>(actor.mount.Handle(),
+                                              [](SceneComponent& mount) noexcept {
+                                                  return mount.SetReplicateTransform(false);
+                                              }));
+         }},
     };
     uint32 number = 0;
     for (const Case& entry : cases) {
@@ -287,6 +306,152 @@ TEST(NetWorldUntouched_TheSettingSendsEverything) {
     for (const uint32 member : {LevelPlain, LevelFlagged, LevelScored}) {
         CHECK((link.TouchOf(member) == NetTouch::Disabled && link.HasArrived(member)));
     }
+}
+
+ObjectHandle DoorOf(World& world, ObjectHandle actor) noexcept {
+    auto door = world.With<PlacedActor>(
+        actor, [](PlacedActor& value) noexcept { return value.door.Handle(); });
+    return door ? door.Value() : ObjectHandle{};
+}
+
+void SetDoor(World& world, ObjectHandle actor, ObjectHandle door) noexcept {
+    CHECK(world.With<PlacedActor>(
+        actor, [&](PlacedActor& value) noexcept { value.door = WeakObjectRef<Actor>(door); }));
+    MarkField(world, actor, "door");
+}
+
+// 서버가 번호로 가리키지 못하는 것을 가리킨 채 저장되었으면 보낸다. 그대로라고 하면 서버가 나중에
+// 지워도 가지 않아, 이쪽은 저장된 것을 계속 가리킨다.
+TEST(NetWorldUntouched_ReferencesToActorsWithoutNumbersAreSent) {
+    const SavedLevel::Edit edits[] = {
+        [](World& author, SavedLevel& saved, ObjectHandle) noexcept {
+            SetDoor(author, author.FindActorByEntityId(saved.entities[LevelPlain]),
+                    author.FindActorByEntityId(saved.entities[LevelFlagged]));
+        },
+        [](World& author, SavedLevel& saved, ObjectHandle) noexcept {
+            SetDoor(author, author.FindActorByEntityId(saved.entities[LevelPlain]),
+                    author.FindActorByEntityId(saved.entities[LevelDormant]));
+        },
+    };
+    for (const bool skips : {true, false}) {
+        NetServerReplicationDesc desc;
+        desc.skipUntouched = skips;
+        // 복제하는 것이면 그대로다. 바뀌면 간다.
+        UntouchedLink named(edits[0], nullptr, desc);
+        named.OpenBoth();
+        CHECK(!DoorOf(named.Client(), named.Here(LevelPlain)).IsNull()); // 저장된 값이다
+        named.Settle();
+        CHECK((named.TouchOf(LevelPlain) == NetTouch::None) == skips);
+        CHECK(DoorOf(named.Client(), named.Here(LevelPlain)) == named.Here(LevelFlagged));
+        SetDoor(named.Server(), named.There(LevelPlain), {});
+        named.Settle();
+        CHECK(DoorOf(named.Client(), named.Here(LevelPlain)).IsNull());
+
+        UntouchedLink unnamed(edits[1], nullptr, desc);
+        unnamed.OpenBoth();
+        unnamed.Settle();
+        CHECK(unnamed.TouchOf(LevelPlain) == (skips ? NetTouch::Value : NetTouch::Disabled));
+        CHECK(unnamed.HasArrived(LevelPlain));
+        CHECK(DoorOf(unnamed.Client(), unnamed.Here(LevelPlain)).IsNull());
+    }
+
+    // 견주기 전에 서버가 없앤 것이다. 약한 참조의 handle은 그대로 남는다.
+    UntouchedLink gone(edits[0]);
+    PlacedHook hook(PlacedActor::Moment::Awake, gone.saved.entities[LevelFlagged],
+                    [](PlacedHook&, World& world, PlacedActor& actor) noexcept {
+                        CHECK(world.DestroyActor(actor.Handle()));
+                    });
+    gone.OpenBoth();
+    gone.Settle(4);
+    CHECK((hook.calls == 1 && gone.TouchOf(LevelPlain) == NetTouch::Value));
+    CHECK(gone.HasArrived(LevelPlain));
+}
+
+// 레벨 listener도 게임 코드다. 거기서 바꾼 값을 저장된 값으로 담으면 가지 않는다.
+TEST(NetWorldUntouched_ChangesInLevelListenersAreSent) {
+    struct Listener {
+        static void OnLevel(void* owner, World& world, ObjectHandle, LevelChange change) noexcept {
+            auto& self = *static_cast<Listener*>(owner);
+            if (change == LevelChange::Adopted) {
+                ++self.calls;
+                SetScore(world, world.FindActorByEntityId(self.entity), 7);
+            }
+        }
+
+        Guid entity;
+        uint32 calls = 0;
+    };
+    UntouchedLink link;
+    Listener listener{link.saved.entities[LevelScored]};
+    REQUIRE(link.Server().AddLevelListener(&Listener::OnLevel, &listener));
+    link.OpenBoth();
+    link.Settle();
+    CHECK((listener.calls == 1 && link.SentOnly(LevelScored)));
+    CHECK(ScoreOf(link.Client(), link.Here(LevelScored)) == 7);
+    REQUIRE(link.Server().RemoveLevelListener(&Listener::OnLevel, &listener));
+}
+
+// 자리를 복제하지 않도록 저장된 component는 이쪽이 옮긴다. 다른 값이 뒤늦게 와도 서버의 자리로
+// 튀지 않는다. 자리를 복제하게 켜면 따라간다.
+TEST(NetWorldUntouched_ComponentsThatKeepTheirOwnPlaceDoNotJump) {
+    UntouchedLink link([](World& author, SavedLevel& saved, ObjectHandle) noexcept {
+        const ObjectHandle plain = author.FindActorByEntityId(saved.entities[LevelPlain]);
+        CHECK(
+            author.With<SceneComponent>(MountOf(author, plain), [](SceneComponent& mount) noexcept {
+                return mount.SetReplicateTransform(false);
+            }));
+    });
+    link.OpenBoth();
+    link.Settle();
+    REQUIRE(link.SentOnly(NoMember));
+    const ObjectHandle here = MountOf(link.Client(), link.Here(LevelPlain));
+    const ObjectHandle there = MountOf(link.Server(), link.There(LevelPlain));
+    const auto offsetOf = [](World& world, ObjectHandle mount) noexcept {
+        auto offset = world.With<SceneComponent>(
+            mount, [](SceneComponent& scene) noexcept { return scene.RelativeLocation(); });
+        CHECK(offset);
+        return offset ? offset.Value() : Vec3d();
+    };
+    const Vec3d own(12.0, 34.0, 56.0);
+    MoveComponent(link.Client(), here, own);
+    SetPlainScore(link, 8);
+    CHECK(link.Server().With<SceneComponent>(
+        there, [](SceneComponent& mount) noexcept { mount.SetVisibility(false); }));
+    link.Settle(4);
+    REQUIRE(link.SentOnly(LevelPlain));
+    CHECK(IsNear(offsetOf(link.Client(), here), own, LocalTolerance));
+    auto shown = link.Client().With<SceneComponent>(
+        here, [](SceneComponent& mount) noexcept { return mount.IsVisible(); });
+    CHECK((shown && !shown.Value())); // 보임은 온다
+
+    CHECK(link.Server().With<SceneComponent>(
+        there, [](SceneComponent& mount) noexcept { return mount.SetReplicateTransform(true); }));
+    link.Settle(4);
+    CHECK(link.MatchesPart(there));
+    MoveComponent(link.Server(), there, Vec3d(3.0, 2.0, 1.0));
+    link.Settle(4);
+    CHECK(link.MatchesPart(there));
+    CHECK(IsQuiet(link.logs));
+}
+
+// 두 쪽이 내렸다가 같은 레벨을 다시 올려도 새로 견준다.
+TEST(NetWorldUntouched_LevelsLoadedAgainAreJudgedAgain) {
+    UntouchedLink link;
+    link.OpenBoth();
+    link.Settle();
+    SetScore(link.Server(), link.There(LevelScored), 9);
+    link.Settle();
+    REQUIRE(link.SentOnly(LevelScored));
+    REQUIRE((link.Server().DestroyLevel(link.serverLevel) &&
+             link.Client().DestroyLevel(link.clientLevel)));
+    link.Settle();
+    CHECK(link.server.Server().UntouchedCount() == 0);
+    link.OpenBoth();
+    link.Settle();
+    CHECK((link.SentOnly(NoMember) && link.server.Server().UntouchedCount() == 3));
+    MoveActor(link.Server(), link.There(LevelPlain), Vec3d(5.0, 0.0, 0.0));
+    link.Settle();
+    CHECK(link.SentOnly(LevelPlain));
 }
 
 // 다른 구성원에 붙은 채 저장된 것도 그대로다. 등록하는 차례와 무관하다. 보내지 않는 것에 붙었으면

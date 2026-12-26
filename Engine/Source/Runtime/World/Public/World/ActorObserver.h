@@ -15,9 +15,10 @@ class World;
 enum class ActorNoticeKind : uint8 {
     // 레벨에 복제를 켠 채 놓인 Actor를 World에 넣고 묶음의 간선을 고친 뒤다. 저장한 자리와 파괴를
     // 반영하거나 hook을 부르기 전이라, 디스크에서 읽은 그대로의 값을 볼 마지막 때다(저장한 필드
-    // 값은 이미 쓰였다). 명단을 적는 World(World::SetKeepsPlacedNetActors)에서 Actor마다 한 번
-    // 오고, 다시 만든 Actor(재생성)에는 오지 않는다. Starting은 그 뒤에 따로 온다. 이때부터 아래의
-    // 변화도 알린다.
+    // 값은 이미 쓰였다). 레벨 listener의 LevelChange::Adopted보다도 앞이다. 받은 쪽은 읽기만 한다.
+    // 레벨을 넣고 없애는 것은 Busy다. 명단을 적는 World(World::SetKeepsPlacedNetActors)에서
+    // Actor마다 한 번 오고, 다시 만든 Actor(재생성)에는 오지 않는다. Starting은 그 뒤에 따로 온다.
+    // 이때부터 아래의 변화도 알린다.
     Placed,
     // Actor가 시작하기 직전이다. Actor와 그 Component의 OnStart보다 앞이라, 여기서 등록한 관찰자는
     // OnStart가 쓴 값을 모두 본다. Actor마다 한 번이다. 꺼진 Actor는 켜질 때까지 시작하지 않지만

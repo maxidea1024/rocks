@@ -319,26 +319,31 @@ TEST(PlacedNetActors_KeepsTheCompositionOfDormantActors) {
     }
 }
 
-// Placed를 받은 쪽이 그 Level을 없애면 남은 Actor의 Placed는 오지 않고 hook도 돌지 않는다.
-TEST(PlacedNetActors_StopsAnnouncingARemovedLevel) {
-    struct Remover {
+// Placed는 레벨 listener의 Adopted보다 앞이다. 받은 쪽은 그 Level을 없애지 못한다. 없애면
+// listener가 온 적도 간 적도 모른다.
+TEST(PlacedNetActors_AreAnnouncedBeforeLevelListeners) {
+    struct Order {
         static void Hear(void* context, World& world, const ActorNotice& notice) noexcept {
-            auto& self = *static_cast<Remover*>(context);
+            auto& self = *static_cast<Order*>(context);
             if (notice.kind != ActorNoticeKind::Placed) {
                 return;
             }
 
             ++self.placed;
-            CHECK(self.removed == 0);
+            CHECK(self.adopted == 0);
             auto level = world.GetActorLevel(notice.actor);
-            CHECK(level && world.DestroyLevel(level.Value()));
+            REQUIRE(level);
+            CHECK(world.DestroyLevel(level.Value()).Error() == ErrorCode::Busy);
         }
 
         static void OnLevel(void* owner, World&, ObjectHandle, LevelChange change) noexcept {
-            static_cast<Remover*>(owner)->removed += change == LevelChange::Removing ? 1u : 0u;
+            auto& self = *static_cast<Order*>(owner);
+            self.adopted += change == LevelChange::Adopted ? 1u : 0u;
+            self.removed += change == LevelChange::Removing ? 1u : 0u;
         }
 
         uint32 placed = 0;
+        uint32 adopted = 0;
         uint32 removed = 0;
     };
     RosterScene scene;
@@ -346,21 +351,19 @@ TEST(PlacedNetActors_StopsAnnouncingARemovedLevel) {
     UniquePtr<World> world = scene.MakeWorld(true);
     REQUIRE(world);
     world->SetKeepsPlacedNetActors(true);
-    Remover remover;
-    RosterLog log;
-    REQUIRE(world->AddActorObserver(&Remover::Hear, &remover));
-    REQUIRE(world->AddLevelListener(&Remover::OnLevel, &remover));
-    PlacedActor::SetHook(&RosterLog::OnMoment, &log);
+    Order order;
+    REQUIRE(world->AddActorObserver(&Order::Hear, &order));
+    REQUIRE(world->AddLevelListener(&Order::OnLevel, &order));
     auto level = scene.Adopt(*world);
-    PlacedActor::SetHook(nullptr, nullptr);
     REQUIRE(level);
-    CHECK(remover.placed == 1 && remover.removed == 1);
-    CHECK(log.count == 0);
+    CHECK((order.placed == 2 && order.adopted == 1 && order.removed == 0));
+    // 알림이 끝나면 없앨 수 있다.
+    REQUIRE(world->DestroyLevel(level.Value()));
+    CHECK(order.removed == 1);
     REQUIRE(world->Settle());
     CHECK(!world->HasLevel(level.Value()));
-    CHECK(remover.placed == 1);
-    REQUIRE(world->RemoveLevelListener(&Remover::OnLevel, &remover));
-    REQUIRE(world->RemoveActorObserver(&Remover::Hear, &remover));
+    REQUIRE(world->RemoveLevelListener(&Order::OnLevel, &order));
+    REQUIRE(world->RemoveActorObserver(&Order::Hear, &order));
     REQUIRE(world->Shutdown());
 }
 

@@ -372,7 +372,7 @@ void NetWorldReplication::JudgePlaced() noexcept {
         // 담지 못했거나, 놓인 뒤에 다시 만든 Actor다.
         NetPlacedJudgement now{.touch = lostKept_ ? NetTouch::Memory : NetTouch::Structure};
         if (saved != nullptr && saved->restored) {
-            // 저장이 되살린 것이다. 견주지 않는 것도 되살렸을 수 있다.
+            // 저장한 필드 값은 담기 전에 쓰였으므로 견주면 언제나 같다.
             now.touch = NetTouch::Saved;
         } else if (values != nullptr) {
             now = (*values)->Judge(world_, types_, replication_, componentStates_, object);

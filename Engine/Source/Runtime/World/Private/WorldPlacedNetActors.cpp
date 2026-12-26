@@ -202,14 +202,15 @@ void World::ForgetPlacedNetActors(detail::ActorBatch& batch) noexcept {
 }
 
 void World::AnnouncePlacedNetActors(const detail::ActorBatch& batch) noexcept {
-    // 알림을 받은 쪽이 그 Level을 없앨 수 있다. 그 뒤의 Placed는 Removing보다 늦다.
-    const auto leaving = [&]() noexcept {
-        const LevelRecord* level = FindLevelRecord(batch.level);
-        return level == nullptr || level->pendingDestroy;
-    };
-    if (!batch.inRoster || leaving()) {
+    const LevelRecord* level = FindLevelRecord(batch.level);
+    if (!batch.inRoster || level == nullptr || level->pendingDestroy) {
         return;
     }
+
+    // 레벨 listener에 아직 알리지 않은 Level이다. 받은 쪽이 여기서 없애면 listener는 온 적도 간
+    // 적도 모른다. 레벨 listener 안과 같이 Level을 넣고 없애지 못한다(Busy).
+    const bool outer = notifyingLevels_;
+    notifyingLevels_ = true;
 
     for (const detail::BatchActor& actor : batch.actors) {
         if (ActorRecord* record = FindActorRecord(actor.handle);
@@ -223,14 +224,12 @@ void World::AnnouncePlacedNetActors(const detail::ActorBatch& batch) noexcept {
     }
 
     for (const detail::BatchActor& actor : batch.actors) {
-        if (leaving()) {
-            return;
-        }
-
         if (IsPlacedNetActor(actor.handle)) {
             NotifyActorObservers(ActorNotice{ActorNoticeKind::Placed, actor.handle, {}});
         }
     }
+
+    notifyingLevels_ = outer;
 }
 
 void World::HoldPlacedNetActors(const detail::ActorBatch& batch) noexcept {

@@ -294,4 +294,48 @@ TEST(NetKeptValues_FindTheFirstFieldThatDiffers) {
     CHECK(small.FindChange(server.registry, server.access, types.schemas).found);
 }
 
+// 복제하지 않는 객체와 null은 보내는 상태가 같다. 그대로라고 하면 나중에 지워도 가지 않는다.
+TEST(NetKeptValues_ReferencesTheServerCannotNameDiffer) {
+    using Point = void (*)(ReplicatedReferences& value, ObjectHandle to) noexcept;
+    const Point points[] = {
+        [](ReplicatedReferences& value, ObjectHandle to) noexcept {
+            value.target = WeakObjectRef<Object>(to);
+        },
+        [](ReplicatedReferences& value, ObjectHandle to) noexcept {
+            REQUIRE(value.members.TryPushBack(WeakObjectRef<Object>(to)));
+        },
+        [](ReplicatedReferences& value, ObjectHandle to) noexcept {
+            REQUIRE(value.named.InsertOrAssign(3, WeakObjectRef<Object>(to)));
+        },
+    };
+    ReplicationTypes types;
+    for (const Point point : points) {
+        ServerSide server(types);
+        const RootRef<ReplicatedReferences> from = server.Make<ReplicatedReferences>();
+        RootRef<ReplicatedWriter> to = server.Make<ReplicatedWriter>();
+        const ObjectHandle target = to.Handle();
+        point(server.Get(from), target);
+        NetKeptValues kept;
+        REQUIRE(kept.TryKeep(server.registry, server.access, types.schemas, from.Handle()));
+        const auto find = [&](const NetServerReplication* sender) noexcept {
+            return kept.FindChange(server.registry, server.access, types.schemas, sender);
+        };
+        CHECK(!find(nullptr).found);
+        const NetKeptValues::Change unnamed = find(&server.replication);
+        CHECK((unnamed.found && !unnamed.outOfMemory && unnamed.field != NetKeptValues::AnyField));
+
+        // 번호가 있으면 그대로다. 등록을 풀면 다시 가리키지 못한다.
+        auto id = server.replication.Register({.root = target}, server.context);
+        REQUIRE(id);
+        CHECK(!find(&server.replication).found);
+        server.replication.Unregister(id.Value());
+        CHECK(find(&server.replication).found);
+
+        // 없어진 객체의 handle은 그대로 남는다.
+        to = RootRef<ReplicatedWriter>();
+        REQUIRE(server.registry.Collect(server.access));
+        CHECK((!find(nullptr).found && find(&server.replication).found));
+    }
+}
+
 } // namespace rocks::net::test::net_level_untouched_tests_file

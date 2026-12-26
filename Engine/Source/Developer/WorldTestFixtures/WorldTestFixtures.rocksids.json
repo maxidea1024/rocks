@@ -1452,6 +1452,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::PlacedActor::door",
+      "id": "8b008778e46841c2869e82ddae953d45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::PlacedActor::score",
       "id": "beb2b1c4c11c44dbb88cf9fa835df791",
       "aliases": [],
