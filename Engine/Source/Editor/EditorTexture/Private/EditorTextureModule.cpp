@@ -5,11 +5,13 @@
 
 #include "EditorTextureLog.h"
 #include "RenderTargetKinds.h"
+#include "RenderTargetOutputs.h"
 #include "TextureEditorRegistration.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Move.h>
 #include <EditorShellApi/EditorShell.h>
 #include <EditorTexture/TextureEditorSettings.generated.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -29,7 +31,8 @@ public:
         return context.RegisterSettings<TextureEditorSettings>();
     }
 
-    EditorTextureModule() noexcept : registration_(allocator_), renderTargets_(allocator_) {
+    EditorTextureModule() noexcept
+        : registration_(allocator_), renderTargets_(allocator_), outputs_(allocator_) {
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
@@ -51,14 +54,21 @@ public:
 
         auto kinds = renderTargets_.Register(shell->AssetKinds(), shell->Extensions(),
                                              &shell->Notifications(), context.Lease());
-        if (!kinds) {
+        auto outputs = kinds ? outputs_.Register({.extensions = shell->Extensions(),
+                                                  .menus = shell->Menus(),
+                                                  .notifications = shell->Notifications()},
+                                                 context.Lease())
+                             : Move(kinds);
+        if (!outputs) {
+            renderTargets_.Release();
             registration_.Release();
         }
 
-        return kinds;
+        return outputs;
     }
 
     void Shutdown() noexcept override {
+        outputs_.Release();
         renderTargets_.Release();
         registration_.Release();
     }
@@ -67,6 +77,7 @@ private:
     SystemAllocator allocator_;
     TextureEditorRegistration registration_;
     RenderTargetKinds renderTargets_;
+    RenderTargetOutputs outputs_;
 };
 
 } // namespace

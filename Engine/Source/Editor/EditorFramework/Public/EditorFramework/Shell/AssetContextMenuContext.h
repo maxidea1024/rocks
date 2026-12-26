@@ -1,8 +1,10 @@
 #pragma once
 
 #include <Core/Containers/Span.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
+#include <UiCore/Element.h>
 
 namespace rocks::editor {
 
@@ -19,6 +21,9 @@ struct AssetContextMenuContext {
     // 보기 순서다. 메뉴를 연 브라우저가 쥐며 다음 메뉴를 열기 전까지 산다. 항목 동작은 id를
     // 복사해 쥔다.
     Span<const AssetId> assets{};
+    // 메뉴를 연 브라우저의 요소다. 대화상자를 여는 항목이 창과 언어를 이것으로 찾는다. 브라우저가
+    // 닫히면 풀린다.
+    WeakPtr<ui::Element> anchor{};
 };
 
 } // namespace rocks::editor

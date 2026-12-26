@@ -2,7 +2,7 @@
 
 GPU가 그린 결과를 담고, 머티리얼과 도구가 보통 텍스처처럼 읽는 에셋이다(UE `UTextureRenderTarget`과 그 파생). 지형의 가져오기·내보내기, Plume의 RenderTarget 포트, 뒤에 올 scene capture가 함께 쓴다.
 
-상태: 개정 14(2026-12-27, RT1–RT5a 코드 작성 — 아직 빌드하지 않음). 담당은 Terrain 세션이다. 구현은 브랜치 `terrain-rt`에서 하고, Terrain 둘째 묶음이 본선에 들어간 뒤에 합친다.
+상태: 개정 15(2026-12-27, RT1–RT5a와 RT5b의 정적 텍스처·파일 코드 작성 — 아직 빌드하지 않음). 담당은 Terrain 세션이다. 구현은 브랜치 `terrain-rt`에서 하고, Terrain 둘째 묶음이 본선에 들어간 뒤에 합친다.
 
 ## 1. 범위
 
@@ -269,8 +269,54 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 - 창을 열 때 알파 채널은 끈다. 장면을 담은 대상의 알파는 덮은 정도가 아니라서 그림이 투명하게 보인다(UE `InitTextureEditor`).
 - 세부의 정보 행에는 가져온 크기와 원본 형식이 없다(원본이 없다).
 - 콘텐츠 브라우저의 미리 보기 그림은 텍스처와 같은 길로 그린다(UE `UTextureThumbnailRenderer`도 같다). 에디터의 GPU 텍스처이므로 보통은 clear 색이다. 크기는 글로 쓰지 않는다.
-- **정적 텍스처로 바꾸기.** 메뉴 "Create Static Texture"가 읽어 온 값으로 새 텍스처 에셋을 만든다(2D → `Texture2D`, 배열 → `Texture2DArray`, cube → `TextureCube`, volume → `VolumeTexture`). 원본 형식은 정밀도를 잃지 않는 것으로 고른다. `R16Float`은 R16F, `RG16Float`은 RGBA16F, `RG32Float`은 RGBA32F다. RGB10A2는 RGBA16이다. 정수 형식은 받지 않는다. mip 0만 옮기고 나머지 mip은 텍스처 빌드가 만든다. 압축 설정은 UE처럼 R16Float과 R32Float이 HalfFloat, 그 밖의 float가 HDR, 나머지가 Default다.
-- **파일로 내보내기.** 8 bit 형식과 RGB10A2는 PNG(RGB10A2는 16 bit PNG), float는 EXR이다. UE는 RGBA16f와 RGBA32f만 EXR로 쓰고 나머지 float를 8 bit PNG로 줄인다. Rocks는 줄이지 않는다. UE의 `.hdr` 출력은 Rocks에 HDR 인코더가 없으므로 넣지 않는다. 정수 형식은 받지 않는다.
+- **정적 텍스처로 바꾸기.** 8.1절.
+- **파일로 내보내기.** 8.2절.
+
+### 8.1 정적 텍스처로 바꾸기
+
+콘텐츠 브라우저에서 render target을 고르고 오른쪽 단추 메뉴의 "Create Static Texture"를 누르면 같은 폴더에 `<이름>_Tex`를 만든다. 이름이 차 있으면 다음 빈 이름을 쓴다. 여럿을 골랐으면 하나씩 만든다. 되돌리기 한 번에 하나가 없어진다(에셋 만들기의 규칙 그대로다).
+
+- 타입은 2D → `Texture2D`, 배열 → `Texture2DArray`, cube → `TextureCube`, volume → `VolumeTexture`다.
+- 내용은 그 순간 GPU에 있는 값이다. 에셋을 고친 뒤 저장하지 않았으면 고친 모양의 것이고, 아무도 그리지 않았으면 clear 색이다.
+- 이미지(층, 면, 깊이)는 한 틱에 모두 요청한다. 프레임을 나누면 레벨이 프레임마다 그리는 대상에서 층마다 다른 때의 값이 섞인다. 그래서 읽는 동안 텍스처 하나 크기의 CPU 메모리를 더 쓴다.
+- 요청은 몇 프레임 뒤에 끝난다. 그동안 셸이 프레임을 계속 돌리게 하고, 끝나면 에셋을 만든다. 프로젝트를 바꾸거나 에디터를 끝내면 남은 요청은 버린다.
+- mip 0만 옮기고 나머지 mip은 텍스처 빌드가 만든다. 필터, 주소, 텍스처 그룹은 옮기지 않고 새 텍스처의 기본값이다(UE `ConstructTexture`도 같다).
+
+원본 형식은 값을 잃지 않는 것으로 고른다. 압축 설정은 UE와 같다(`UTextureRenderTarget::UpdateTexture`: R16f와 R32f는 HalfFloat, 그 밖의 float는 HDR, 나머지는 Default).
+
+| render target | 원본 형식 | 압축 | sRGB |
+| --- | --- | --- | --- |
+| R8 | G8 | Default | 끔 |
+| RG8 | RGBA8(B 0, A 255) | Default | 끔 |
+| RGBA8 | RGBA8 | Default | 끔 |
+| RGBA8Srgb | RGBA8 | Default | 켬 |
+| R16Float | R16F | HalfFloat | 끔 |
+| RG16Float | RGBA16F(B 0, A 1) | HDR | 끔 |
+| RGBA16Float | RGBA16F | HDR | 끔 |
+| R32Float | R32F | HalfFloat | 끔 |
+| RG32Float | RGBA32F(B 0, A 1) | HDR | 끔 |
+| RGBA32Float | RGBA32F | HDR | 끔 |
+| RGB10A2 | RGBA16 | Default | 끔 |
+| R32Sint, R32Uint | 받지 않는다 | | |
+
+R8은 원본이 회색 하나라서 텍스처의 네 채널이 모두 R이다. render target은 R에만 값이 있다. UE도 같다.
+RGB10A2는 채널을 `round(v * 65535 / 1023)`(알파는 `v * 21845`)으로 넓힌다.
+
+### 8.2 파일로 내보내기
+
+같은 메뉴의 "Export to File..."이다. 하나를 골랐을 때 켜진다. 2D render target에만 있다. UE는 cube를 `.hdr`로도 쓰는데, Rocks에는 HDR 인코더가 없다. 배열, cube, volume은 정적 텍스처로 바꾼다.
+
+- R8, RG8, RGBA8, RGBA8Srgb는 8 bit PNG, RGB10A2는 16 bit PNG다. R8은 회색 PNG이고 RG8은 B 0, A 255를 채운다. 값은 그대로 쓴다: sRGB 형식은 이미 인코딩된 byte이고, 선형 형식은 선형 값이 그대로 들어간다(UE의 파일 내보내기도 감마를 바꾸지 않는다).
+- float는 EXR이다. 채널은 있는 것만 쓴다(R, RG, RGBA). 16 bit는 half, 32 bit는 float이고 압축은 Zip이다. UE는 RGBA16f와 RGBA32f만 EXR로 쓰고 나머지 float를 8 bit PNG로 줄인다. Rocks는 줄이지 않는다.
+- 파일 형식은 render target의 형식이 정하고 사용자는 고르지 않는다. 대화상자의 필터는 그 하나다. 다른 확장자를 써도 확장자를 바꾸지 않고 그 이름에 쓴다.
+- 먼저 읽고 나서 대화상자를 연다. 형식을 알아야 필터를 정할 수 있고, 항목을 누른 때의 내용이 파일이 된다. 파일은 다 쓴 뒤에 이름을 바꿔 넣으므로 실패해도 있던 파일이 남는다.
+- 대화상자의 부모 창은 메뉴를 연 브라우저의 창이다. 그 창을 알도록 에셋 문맥 메뉴의 문맥(`AssetContextMenuContext`)에 메뉴를 연 요소를 더한다.
+
+### 8.3 막힌 경우와 알림
+
+- 정수 형식은 받지 않는다고 알린다. 메뉴를 열 때는 에셋을 읽지 않으므로 항목은 켜져 있다.
+- 끝나면 만든 에셋 이름이나 파일 이름을 알린다. 실패하면 까닭과 Output Log 링크를 알린다. 실패는 셸이 장면을 그리지 않음(`NotReady`), 렌더 캐시가 만들지 못함(그 오류), 에셋 만들기와 파일 쓰기의 오류다.
+- 전용 서버와 명령줄 도구에는 이 메뉴가 없다.
 
 ## 9. 지형(TN15의 render target 몫)
 
@@ -292,11 +338,12 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 | RT3 | 쓰기, 올리기, 끝내기(내용 번호), 읽어 오기 | 네 백엔드: 사각형, mip, 층, 면, 깊이마다 올린 값이 그대로 돌아옴, volume 한 장의 크기. 한 틱에 그래프 쓰기·끝내기·읽기, 크기를 바꾼 틱의 쓰기, 내용 번호가 두 가지 머티리얼에 닿음, 취소, 읽는 중의 종료와 장치 손실 |
 | RT4 | `AddGenerateMipsPass`, 필터, 그래프 밖 쓰기의 mip 작업, 같은 handle의 import를 하나로 묶기 | 짝수 크기는 UE 식의 값, 홀수 크기는 면적 평균, Nearest, 같은 프레임의 뒤 pass가 새 mip을 읽음, `UpToDate`면 그대로. 따로 import한 쓰는 쪽(compute queue와 graphics queue)과 읽는 쪽 사이의 전이와 기다림, 한 pass가 읽으면서 쓰면 거절 |
 | RT5a | 실행 중 저장소, 런타임 머티리얼 연결 | 사용자 수, 다른 저장소의 번호, World 없는 저장소, 크기와 형식을 바꾸기 앞뒤의 머티리얼, 전용 서버의 `Unsupported` |
-| RT5b | UI, 정적 텍스처와 파일 | 크기 바꾸기 앞뒤의 UI 브러시, 원본 형식마다 왕복 |
+| RT5b1 | 정적 텍스처와 파일(8.1–8.3절) | 형식마다 texel 값과 원본 설정, PNG와 EXR을 다시 읽은 값, 차원마다 이미지 순서, 요청이 한 틱에 모두 나감, 읽는 중에 닫음, 같은 이름, 정수 형식 |
+| RT5b2 | UI 브러시 | 크기 바꾸기 앞뒤의 UI 브러시 |
 | RT6 | 머티리얼로 그리기 | 상수·UV·텍스처 머티리얼의 픽셀 값, 있는 내용 위에 블렌드마다, 자기를 읽는 머티리얼, 받지 않는 영역 |
 | TN15r1–r3 | 9장: 에디터 가져오기·내보내기, 실행 중 그리기, 패치 소스 | 내보내고 가져오면 높이가 같음(R·G에 나눈 형식과 R32Float, RGBA32Float), R만 쓴 RGBA16f의 경고, 최소 좌표가 0이 아닌 지형, 회전한 영역 |
 
-순서는 RT1 → RT2 → RT3 → TN15r1 → RT4 → RT5a → TN15r2 → TN15r3 → RT5b → RT6이다. Plume(PU10)은 RT1–RT5a를(UE처럼 포트의 기본 대상이 실행 중에 만든 render target이다), scene capture(CM9)는 RT1–RT2를 기다린다.
+순서는 RT1 → RT2 → RT3 → TN15r1 → RT4 → RT5a → TN15r2 → TN15r3 → RT5b1 → RT5b2 → RT6이다. Plume(PU10)은 RT1–RT5a를(UE처럼 포트의 기본 대상이 실행 중에 만든 render target이다), scene capture(CM9)는 RT1–RT2를 기다린다.
 
 ## 11. 리뷰에서 정한 것
 
@@ -320,3 +367,4 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 - 개정 12(2026-12-27): RT5a의 설계를 정했다. 실행 중 render target의 GPU 텍스처는 따로 두지 않고 `TextureRenderCache`의 항목으로 한다. 5장의 규칙이 한 벌로 끝난다. World의 창구 `RenderTargetScene`을 더했고, 머티리얼의 값이 저장소의 사용자가 된다. UE 소스를 확인해 샘플러의 기본 주소를 Clamp에서 Wrap으로 고쳤다(2D와 배열).
 - 개정 13(2026-12-27): RT4 리뷰 반영. GPU 쪽 결함은 없었다. 그래프 밖의 mip 만들기가 전이를 장치의 암묵 전이에 맡기던 것을 명시로 바꿨다. import를 묶으면서 자기 출력을 읽는 후처리 머티리얼과 sprite가 view 전체를 실패시키게 된 것을 막았다(5.3절). mip이 있는 render target도 view의 출력이 된다. 실패를 대상마다 따로 기억한다.
 - 개정 14(2026-12-27): RT5a 리뷰 반영. 수명 결함은 없었다. World의 창구가 같은 캐시를 쓰는 다른 World의 번호를 받던 것을 막았다. 떼었다가 곧바로 다시 붙이면 옛 내용이 남을 수 있던 것을 clear 색으로 되돌린다. 쓰기 전에 모양을 바꾸면 GPU 텍스처를 만들지 않고 장치가 할 수 있는지만 본다. 캐시가 닫힌 뒤의 번호는 `NotFound`가 아니라 `ShuttingDown`이다. 할당에 실패해 만들지 못한 것은 에셋처럼 모양이 바뀔 때까지 다시 하지 않는다(그대로 둠).
+- 개정 15(2026-12-27): RT5b를 둘로 나눴다. UI 브러시는 UI의 코드와 닿아서 뒤로 둔다. 정적 텍스처와 파일 내보내기의 세부를 8.1–8.3절에 정했다. 이미지는 한 틱에 모두 요청한다. 파일 내보내기는 2D만이다.
