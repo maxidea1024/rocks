@@ -2,6 +2,9 @@
 
 #include "InspectorSource.h"
 
+#include <ToolElements/PropertyGrid/PropertyGridItem.h>
+#include <UiCore/Element.h>
+
 namespace rocks::editor {
 
 namespace {
@@ -254,6 +257,15 @@ Result<void> FieldHandle::ReadEach(Array<FieldValue>& out) const noexcept {
     return source_->ReadEachField(key_, out);
 }
 
+Result<InspectorValueState> FieldHandle::ReadTarget(StringView path,
+                                                    FieldValue& out) const noexcept {
+    if (source_ == nullptr) {
+        return Result<InspectorValueState>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->ReadTarget(key_, path, out);
+}
+
 Result<CommandResult> FieldHandle::SetText(Span<const TextEditRequest> requests) const noexcept {
     return source_ != nullptr ? source_->WriteText(key_, requests) : NoSource();
 }
@@ -314,6 +326,15 @@ FieldHandle FieldHandle::Child(StringView member) const noexcept {
 
     const uint64 key = source_->MemberKey(key_, member);
     return key != 0 ? FieldHandle(*source_, key) : FieldHandle{};
+}
+
+Result<SharedPtr<ui::Element>> FieldHandle::MakeCell(Allocator& allocator) const noexcept {
+    ui::PropertyGridItem item;
+    if (source_ == nullptr || !source_->Describe(key_, item)) {
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->MakeValueElement(item, allocator);
 }
 
 Result<CommandResult>

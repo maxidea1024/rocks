@@ -42,6 +42,7 @@
 #include <EditorViewport/PreviewSceneTab.h>
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphDetails.h>
 #include <GraphView/GraphEditorCommandIds.h>
 #include <GraphView/GraphFindResults.h>
 #include <GraphView/GraphSessionModel.h>
@@ -1129,7 +1130,7 @@ void MaterialEditorWindow::Release() noexcept {
 
     // 세부 내용이 대리 문서에서 손을 뗀 뒤 부순다.
     details_.retarget = {};
-    nodes_ = nullptr;
+    nodeDetails_ = nullptr;
     nodeAssets_ = nullptr;
     // 노드 메뉴가 닫힌 뒤(모델을 뗀 뒤) 글을 놓는다.
     paletteFeed_ = nullptr;

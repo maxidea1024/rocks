@@ -5,6 +5,7 @@
 #include "Analyzers/SoundAnalyzers.h"
 #include "Analyzers/SoundSpectrogramView.h"
 #include "SoundGraphEditorPreferences.h"
+#include "SoundGraphEditorSelfCheck.h"
 #include "SoundGraphEditorWindow.h"
 
 #include "EditorAudioLog.h"
@@ -15,6 +16,8 @@
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Audio/AudioFormat.h>
+#include <AudioAssets/AttenuationSettings.generated.h>
+#include <AudioAssets/AttenuationSettings.h>
 #include <AudioAssets/SoundClip.generated.h>
 #include <AudioAssets/SoundClip.h>
 #include <Base/InitializerList.h>
@@ -62,6 +65,11 @@ constexpr StringView SelfCheckErrorCapture = "SoundGraphErrorWindow.ppm";
 constexpr StringView SelfCheckMembersCapture = "SoundGraphMembersWindow.ppm";
 // 끌어 놓을 clip과 놓을 노드다.
 constexpr StringView SelfCheckClipPath = "/Game/SelfTest/SC_SelfTestClip";
+// clip이 쓰는 감쇠와 그 안쪽 반경, 바깥까지의 거리(cm)다. 레벨 viewport 검사가 이 clip을 놓아 화면
+// 안에 드는 감쇠 선을 본다(RocksStrata 42.10절 8).
+constexpr StringView SelfCheckAttenuationPath = "/Game/SelfTest/AT_SelfTestAttenuation";
+constexpr float SelfCheckAttenuationRadius = 60.0f;
+constexpr float SelfCheckAttenuationFalloff = 90.0f;
 constexpr StringView SelfCheckClipNode = "Clip Player (Mono)";
 constexpr StringView SelfCheckDropMenuCapture = "SoundGraphDropMenuWindow.ppm";
 constexpr StringView SelfCheckDropCapture = "SoundGraphDropWindow.ppm";
@@ -100,16 +108,27 @@ Result<void> WriteSelfCheckClipboard(StringView text) noexcept {
                                          : Result<void>::Failure(ErrorCode::NotReady);
 }
 
-bool Expect(bool condition, StringView what) noexcept {
-    if (!condition) {
-        Log::Error(LogEditorAudio, "Sound graph editor self check failed: {Check}", what);
+Result<void> FillSelfCheckAttenuation(const AssetCreateInitArgs& args) noexcept {
+    auto borrowed = args.packages.Registry().ResolveForWrite<AttenuationSettings>(
+        args.packages.Access(), args.object);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
     }
 
-    return condition;
+    auto settings = borrowed.Value().Get();
+    if (!settings) {
+        return Result<void>::Failure(settings.Error());
+    }
+
+    settings.Value()->shapeExtents = Vec3(SelfCheckAttenuationRadius, 0.0f, 0.0f);
+    settings.Value()->falloffDistance = SelfCheckAttenuationFalloff;
+    return Result<void>::Success();
 }
 
-// 소리 없는 짧은 모노 clip을 채운다.
-Result<void> FillSelfCheckClip(const AssetCreateInitArgs& args, Allocator& allocator) noexcept {
+// 감쇠 에셋 attenuation을 쓰는 소리 없는 짧은 모노 clip을 채운다. 만든 에셋은 닫히므로 감쇠를
+// 여기서 다시 열고, 부르는 쪽이 clip을 저장한 뒤 닫는다.
+Result<void> FillSelfCheckClip(const AssetCreateInitArgs& args, AssetId attenuation,
+                               Allocator& allocator) noexcept {
     Array<uint8> bytes(allocator);
     if (auto sized = bytes.TryResize(usize{SelfCheckClipFrames} * sizeof(int16)); !sized) {
         return sized;
@@ -122,6 +141,17 @@ Result<void> FillSelfCheckClip(const AssetCreateInitArgs& args, Allocator& alloc
     auto bulk = args.packages.StageBulk(args.asset, Move(bytes));
     if (!bulk) {
         return Result<void>::Failure(bulk.Error());
+    }
+
+    auto opened = args.packages.Open(attenuation);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    auto settings =
+        args.packages.Registry().FindChild(args.packages.Access(), opened.Value(), StringView());
+    if (!settings) {
+        return Result<void>::Failure(settings.Error());
     }
 
     auto borrowed =
@@ -140,7 +170,8 @@ Result<void> FillSelfCheckClip(const AssetCreateInitArgs& args, Allocator& alloc
     clip.Value()->channelCount = 1;
     clip.Value()->sampleRate = audio::DefaultMixSampleRate;
     clip.Value()->frameCount = SelfCheckClipFrames;
-    return Result<void>::Success();
+    return args.packages.Registry().SetReference(args.packages.Access(), args.object,
+                                                 clip.Value()->attenuation, settings.Value());
 }
 
 bool SamePositions(const Array<Vec2>& left, const Array<Vec2>& right) noexcept {
@@ -253,47 +284,65 @@ bool SoundGraphEditorWindow::SelfCheckDrop(const PanelSelfCheckContext& context)
         return true;
     }
 
+    EditorPackageSet* packages = nullptr;
+    AssetOperationReport settings(allocator_);
     AssetOperationReport report(allocator_);
-    const bool made = assetContext_.assets != nullptr &&
-                      assetContext_.assets
-                          ->CreateAsset(SelfCheckClipPath, ObjectTypeIdOf<SoundClip>(),
-                                        AssetCreateInitializer::CreateLambda(
-                                            [this](const AssetCreateInitArgs& args) noexcept {
-                                                return FillSelfCheckClip(args, allocator_);
-                                            }),
-                                        report)
-                          .IsOk();
+    bool made =
+        assetContext_.assets != nullptr &&
+        assetContext_.assets
+            ->CreateAsset(
+                SelfCheckAttenuationPath, ObjectTypeIdOf<AttenuationSettings>(),
+                AssetCreateInitializer::CreateLambda([](const AssetCreateInitArgs& args) noexcept {
+                    return FillSelfCheckAttenuation(args);
+                }),
+                settings)
+            .IsOk() &&
+        assetContext_.assets
+            ->CreateAsset(
+                SelfCheckClipPath, ObjectTypeIdOf<SoundClip>(),
+                AssetCreateInitializer::CreateLambda([&](const AssetCreateInitArgs& args) noexcept {
+                    packages = &args.packages;
+                    return FillSelfCheckClip(args, settings.id, allocator_);
+                }),
+                report)
+            .IsOk();
+    if (packages != nullptr && packages->Find(settings.id) != nullptr) {
+        made = packages->Close(settings.id).IsOk() && made;
+    }
+
     usize before = 0;
     usize nodes = 0;
-    if (!Expect(made && CountNodes(before), "a sound clip is made for the drop check")) {
+    if (!ExpectSoundGraphCheck(made && CountNodes(before),
+                               "a sound clip is made for the drop check")) {
         return false;
     }
 
     // 이어진 입력과 함께 놓기다.
-    bool passed = Expect(canvas_->FitAll() && SelfCheckDropClip(report.id, false),
-                         "a dropped sound clip opens the node menu");
-    passed = Expect(passed && context.capture.Execute(SelfCheckDropMenuCapture),
-                    "the node menu of the dropped clip is captured") &&
+    bool passed = ExpectSoundGraphCheck(canvas_->FitAll() && SelfCheckDropClip(report.id, false),
+                                        "a dropped sound clip opens the node menu");
+    passed = ExpectSoundGraphCheck(passed && context.capture.Execute(SelfCheckDropMenuCapture),
+                                   "the node menu of the dropped clip is captured") &&
              passed;
     const bool placed = ChooseMenuNode(SelfCheckClipNode);
-    passed = Expect(placed && CountNodes(nodes) && nodes == before + 2,
-                    "the chosen node is placed with a connected input") &&
+    passed = ExpectSoundGraphCheck(placed && CountNodes(nodes) && nodes == before + 2,
+                                   "the chosen node is placed with a connected input") &&
              passed;
     // 핀 값으로 놓기다. 방금 놓은 노드의 크기를 재야 겹치지 않는다.
     const bool drawn = context.capture.Execute(SelfCheckDropCapture);
     const bool valued = SelfCheckDropClip(report.id, true) && ChooseMenuNode(SelfCheckClipNode);
-    passed = Expect(drawn && valued && CountNodes(nodes) && nodes == before + 3,
-                    "Shift places the chosen node with the clip set on it") &&
+    passed = ExpectSoundGraphCheck(drawn && valued && CountNodes(nodes) && nodes == before + 3,
+                                   "Shift places the chosen node with the clip set on it") &&
              passed;
-    passed = Expect(context.capture.Execute(SelfCheckDropCapture) && canvas_->FitAll() &&
-                        context.capture.Execute(SelfCheckDropCapture),
-                    "the dropped clips are captured") &&
-             passed;
+    passed =
+        ExpectSoundGraphCheck(context.capture.Execute(SelfCheckDropCapture) && canvas_->FitAll() &&
+                                  context.capture.Execute(SelfCheckDropCapture),
+                              "the dropped clips are captured") &&
+        passed;
     bool undone = !valued || canvas_->UndoEdit();
     undone = (!placed || canvas_->UndoEdit()) && undone;
     canvas_->ClearSelection();
-    return Expect(undone && CountNodes(nodes) && nodes == before,
-                  "undo removes the dropped clips") &&
+    return ExpectSoundGraphCheck(undone && CountNodes(nodes) && nodes == before,
+                                 "undo removes the dropped clips") &&
            passed;
 }
 
@@ -309,18 +358,18 @@ bool SoundGraphEditorWindow::SelfCheckView() noexcept {
     }
 
     const Vec2 center = canvas_->View().Center(canvas_->GetGeometry().size);
-    bool passed = Expect(went && canvas_->View().zoomLevel == zoom &&
-                             (center - target).Length() < CenterTolerance,
-                         "Home centres the output node, or the origin without one, and keeps the "
-                         "zoom");
+    bool passed = ExpectSoundGraphCheck(
+        went && canvas_->View().zoomLevel == zoom && (center - target).Length() < CenterTolerance,
+        "Home centres the output node, or the origin without one, and keeps the "
+        "zoom");
     canvas_->ClearSelection();
-    passed = Expect(commands.Execute(SoundGraphEditorLineWiresCommand) &&
-                        canvas_->WireShape() == GraphWireShape::Line &&
-                        commands.IsChecked(SoundGraphEditorLineWiresCommand) &&
-                        commands.Execute(SoundGraphEditorCurveWiresCommand) &&
-                        canvas_->WireShape() == GraphWireShape::Curve &&
-                        commands.IsChecked(SoundGraphEditorCurveWiresCommand),
-                    "the wire commands change and check the wire shape") &&
+    passed = ExpectSoundGraphCheck(commands.Execute(SoundGraphEditorLineWiresCommand) &&
+                                       canvas_->WireShape() == GraphWireShape::Line &&
+                                       commands.IsChecked(SoundGraphEditorLineWiresCommand) &&
+                                       commands.Execute(SoundGraphEditorCurveWiresCommand) &&
+                                       canvas_->WireShape() == GraphWireShape::Curve &&
+                                       commands.IsChecked(SoundGraphEditorCurveWiresCommand),
+                                   "the wire commands change and check the wire shape") &&
              passed;
     return passed;
 }
@@ -330,16 +379,16 @@ bool SoundGraphEditorWindow::SelfCheckEdits() noexcept {
     const SharedPtr<ui::CommandList> graph = ElementCommands();
     usize before = 0;
     usize nodes = 0;
-    if (!Expect(generic != nullptr && graph && CountNodes(before),
-                "the sound graph and its canvas commands can be used")) {
+    if (!ExpectSoundGraphCheck(generic != nullptr && graph && CountNodes(before),
+                               "the sound graph and its canvas commands can be used")) {
         return false;
     }
 
     // 메뉴로 노드 하나를 더하고, 그 노드를 복사해 붙인다.
     canvas_->ClearSelection();
-    if (!Expect(AddNodeFromMenu(SelfCheckNode) && CountNodes(nodes) && nodes == before + 1 &&
-                    canvas_->Selection().Count() == 1,
-                "the node menu adds one selected node")) {
+    if (!ExpectSoundGraphCheck(AddNodeFromMenu(SelfCheckNode) && CountNodes(nodes) &&
+                                   nodes == before + 1 && canvas_->Selection().Count() == 1,
+                               "the node menu adds one selected node")) {
         return false;
     }
 
@@ -355,34 +404,35 @@ bool SoundGraphEditorWindow::SelfCheckEdits() noexcept {
                         nodes == before + 2;
     canvas_->SetClipboard(original);
     selfCheckClipboard = nullptr;
-    bool passed = Expect(pasted, "Copy and Paste add a copy of the selected node");
+    bool passed = ExpectSoundGraphCheck(pasted, "Copy and Paste add a copy of the selected node");
 
     // 겹쳐 놓인 두 노드를 정렬하고 되돌린다. 정렬은 잰 크기를 쓰므로 새 노드를 먼저 배치한다.
     canvas_->ClearSelection();
-    passed = Expect(canvas_->Arrange(canvas_->GetGeometry()).IsOk(),
-                    "the canvas lays out the new nodes") &&
+    passed = ExpectSoundGraphCheck(canvas_->Arrange(canvas_->GetGeometry()).IsOk(),
+                                   "the canvas lays out the new nodes") &&
              passed;
     Array<Vec2> placed(allocator_);
     Array<Vec2> arranged(allocator_);
     Array<Vec2> restored(allocator_);
     const bool moved = ReadPositions(placed) && graph->Execute(GraphAutoArrangeCommand) &&
                        ReadPositions(arranged) && !SamePositions(placed, arranged);
-    passed = Expect(moved, "Auto Arrange moves the sound graph nodes") && passed;
+    passed = ExpectSoundGraphCheck(moved, "Auto Arrange moves the sound graph nodes") && passed;
     if (moved) {
-        passed = Expect(canvas_->UndoEdit() && ReadPositions(restored) &&
-                            SamePositions(placed, restored),
-                        "one undo restores the arrangement") &&
+        passed = ExpectSoundGraphCheck(canvas_->UndoEdit() && ReadPositions(restored) &&
+                                           SamePositions(placed, restored),
+                                       "one undo restores the arrangement") &&
                  passed;
     }
 
     if (pasted) {
-        passed = Expect(canvas_->UndoEdit() && CountNodes(nodes) && nodes == before + 1,
-                        "one undo removes the pasted node") &&
-                 passed;
+        passed =
+            ExpectSoundGraphCheck(canvas_->UndoEdit() && CountNodes(nodes) && nodes == before + 1,
+                                  "one undo removes the pasted node") &&
+            passed;
     }
 
-    passed = Expect(canvas_->UndoEdit() && CountNodes(nodes) && nodes == before,
-                    "one undo removes the node made from the menu") &&
+    passed = ExpectSoundGraphCheck(canvas_->UndoEdit() && CountNodes(nodes) && nodes == before,
+                                   "one undo removes the node made from the menu") &&
              passed;
     canvas_->ClearSelection();
     return passed;
@@ -392,7 +442,7 @@ bool SoundGraphEditorWindow::SelfCheckMembers(const PanelSelfCheckContext& conte
     using soundgraph::SoundGraphMemberKind;
     usize before = 0;
     usize nodes = 0;
-    if (!Expect(members_ && CountNodes(before), "the window has its Members tab")) {
+    if (!ExpectSoundGraphCheck(members_ && CountNodes(before), "the window has its Members tab")) {
         return false;
     }
 
@@ -410,16 +460,18 @@ bool SoundGraphEditorWindow::SelfCheckMembers(const PanelSelfCheckContext& conte
         listed = listed && added;
     }
 
-    bool passed = Expect(listed && CountNodes(nodes) && nodes == before + made,
-                         "each section of the Members tab adds one member with its node");
+    bool passed =
+        ExpectSoundGraphCheck(listed && CountNodes(nodes) && nodes == before + made,
+                              "each section of the Members tab adds one member with its node");
     // 화면을 그리는 동안 마지막 멤버의 이름 편집이 열린다.
     if (listed && context.capture.IsBound()) {
         const uint64 last = members_->SelectedKey();
         const bool captured = canvas_->FitAll() && context.capture.Execute(SelfCheckMembersCapture);
         SoundGraphMemberRow* row = members_->RowFor(last);
         const bool renaming = row != nullptr && row->Label()->IsInEditMode();
-        passed = Expect(captured && renaming, "the new members are captured, the last one with "
-                                              "its name being edited") &&
+        passed = ExpectSoundGraphCheck(captured && renaming,
+                                       "the new members are captured, the last one with "
+                                       "its name being edited") &&
                  passed;
         if (renaming) {
             row->Label()->CancelEditMode();
@@ -433,21 +485,22 @@ bool SoundGraphEditorWindow::SelfCheckMembers(const PanelSelfCheckContext& conte
 
     members_->Update();
     // 화면을 그리는 동안 돈 검사는 잇지 않은 출력을 오류로 본다. 되돌린 그래프로 다시 검사한다.
-    passed = Expect(checker_.CheckNow() == SoundGraphCheckState::Valid,
-                    "the sound graph has no errors after the new members are removed") &&
-             passed;
-    return Expect(undone && CountNodes(nodes) && nodes == before &&
-                      members_->SelectedKey() == NoSoundGraphMemberKey,
-                  "undo removes the new members") &&
+    passed =
+        ExpectSoundGraphCheck(checker_.CheckNow() == SoundGraphCheckState::Valid,
+                              "the sound graph has no errors after the new members are removed") &&
+        passed;
+    return ExpectSoundGraphCheck(undone && CountNodes(nodes) && nodes == before &&
+                                     members_->SelectedKey() == NoSoundGraphMemberKey,
+                                 "undo removes the new members") &&
            passed;
 }
 
 bool SoundGraphEditorWindow::SelfCheckPlayback(const PanelSelfCheckContext& context) noexcept {
     const ui::CommandList& commands = *commands_;
     if (kind_ == SoundGraphEditorKind::Patch) {
-        return Expect(!commands.IsEnabled(SoundGraphEditorPlayCommand) &&
-                          !commands.IsEnabled(SoundGraphEditorTogglePlaybackCommand),
-                      "a sound graph patch cannot be played");
+        return ExpectSoundGraphCheck(!commands.IsEnabled(SoundGraphEditorPlayCommand) &&
+                                         !commands.IsEnabled(SoundGraphEditorTogglePlaybackCommand),
+                                     "a sound graph patch cannot be played");
     }
 
     const bool played = commands.Execute(SoundGraphEditorPlayCommand) &&
@@ -456,8 +509,9 @@ bool SoundGraphEditorWindow::SelfCheckPlayback(const PanelSelfCheckContext& cont
     const bool stopped = commands.Execute(SoundGraphEditorTogglePlaybackCommand) &&
                          !player_->IsPlaying(asset_) &&
                          !commands.IsEnabled(SoundGraphEditorStopCommand);
-    const bool passed = Expect(played, "Play starts the sound graph") &&
-                        Expect(stopped, "Toggle Playback stops the playing sound graph");
+    const bool passed =
+        ExpectSoundGraphCheck(played, "Play starts the sound graph") &&
+        ExpectSoundGraphCheck(stopped, "Toggle Playback stops the playing sound graph");
     if (!passed || canvas_->Model()->IsReadOnly() || !context.capture.IsBound() ||
         !context.drawFrames.IsBound()) {
         return passed;
@@ -467,17 +521,17 @@ bool SoundGraphEditorWindow::SelfCheckPlayback(const PanelSelfCheckContext& cont
 }
 
 bool SoundGraphEditorWindow::SelfCheckAnalyzers(const PanelSelfCheckContext& context) noexcept {
-    if (!Expect(analyzers_ && docks_->IsActive(SoundGraphEditorAnalyzersTab),
-                "the Analyzers tab is shown")) {
+    if (!ExpectSoundGraphCheck(analyzers_ && docks_->IsActive(SoundGraphEditorAnalyzersTab),
+                               "the Analyzers tab is shown")) {
         return false;
     }
 
     // 듣던 소리가 직접 넣는 소리에 섞이지 않게 놓는다. 다음 재생은 새로 듣는다.
     analyzerFeed_.Update(false);
     Array<float> samples(allocator_);
-    if (!Expect(samples.TryResize(usize{SelfCheckAnalyzerFrames} * 2).IsOk() &&
-                    analyzers_->Reset(2, SelfCheckAnalyzerRate).IsOk(),
-                "the analyzers are ready")) {
+    if (!ExpectSoundGraphCheck(samples.TryResize(usize{SelfCheckAnalyzerFrames} * 2).IsOk() &&
+                                   analyzers_->Reset(2, SelfCheckAnalyzerRate).IsOk(),
+                               "the analyzers are ready")) {
         return false;
     }
 
@@ -518,9 +572,9 @@ bool SoundGraphEditorWindow::SelfCheckAnalyzers(const PanelSelfCheckContext& con
     }
 
     analyzers_->Clear();
-    return Expect(captured, "the analyzers are captured") &&
-           Expect(drawn && shown, "the other analyzers are shown") &&
-           Expect(capturedMore, "the other analyzers are captured");
+    return ExpectSoundGraphCheck(captured, "the analyzers are captured") &&
+           ExpectSoundGraphCheck(drawn && shown, "the other analyzers are shown") &&
+           ExpectSoundGraphCheck(capturedMore, "the other analyzers are captured");
 }
 
 bool SoundGraphEditorWindow::AddSelfCheckNode(StringView displayName, Guid& node) noexcept {
@@ -630,13 +684,14 @@ bool SoundGraphEditorWindow::AddSelfCheckTone(nodegraph::GraphEdge& wire) noexce
 bool SoundGraphEditorWindow::SelfCheckPlayingWires(const PanelSelfCheckContext& context) noexcept {
     nodegraph::GraphEdge wire;
     usize before = 0;
-    if (!Expect(CountNodes(before), "the sound graph can be read before the playback check")) {
+    if (!ExpectSoundGraphCheck(CountNodes(before),
+                               "the sound graph can be read before the playback check")) {
         return false;
     }
 
     if (!AddSelfCheckTone(wire)) {
         (void)UndoToNodeCount(before);
-        return Expect(false, "a sine is connected to the output for playback");
+        return ExpectSoundGraphCheck(false, "a sine is connected to the output for playback");
     }
 
     // 노드를 펴고 다 보이게 해야 연결선이 그려진다. 정렬은 고른 노드만 옮기고 잰 크기를 쓰므로,
@@ -644,13 +699,14 @@ bool SoundGraphEditorWindow::SelfCheckPlayingWires(const PanelSelfCheckContext& 
     canvas_->ClearSelection();
     const SharedPtr<ui::CommandList> graph = ElementCommands();
     const ui::CommandList& commands = *commands_;
-    bool passed =
-        Expect(context.drawFrames.Execute() && graph && graph->Execute(GraphAutoArrangeCommand),
-               "the self check tone is arranged") &&
-        Expect(context.drawFrames.Execute() && canvas_->FitAll(),
-               "the arranged sound graph fits the view") &&
-        Expect(commands.Execute(SoundGraphEditorPlayCommand) && player_->IsPlaying(asset_),
-               "the connected sound graph plays");
+    bool passed = ExpectSoundGraphCheck(context.drawFrames.Execute() && graph &&
+                                            graph->Execute(GraphAutoArrangeCommand),
+                                        "the self check tone is arranged") &&
+                  ExpectSoundGraphCheck(context.drawFrames.Execute() && canvas_->FitAll(),
+                                        "the arranged sound graph fits the view") &&
+                  ExpectSoundGraphCheck(commands.Execute(SoundGraphEditorPlayCommand) &&
+                                            player_->IsPlaying(asset_),
+                                        "the connected sound graph plays");
     if (passed) {
         const uint64 start = platform::MonotonicTicks();
         const double limit =
@@ -669,23 +725,25 @@ bool SoundGraphEditorWindow::SelfCheckPlayingWires(const PanelSelfCheckContext& 
             Log::Warning(LogEditorAudio, "The playing sound graph was not checked because there is "
                                          "no audio output device");
         } else {
-            passed = Expect(canvas_->PaintedWireSignal(wire) > 0.0f,
-                            "the wires of a playing sound graph show its signal") &&
-                     Expect(analyzed(), "the analyzers hear the playing sound graph") &&
-                     Expect(context.capture.Execute(SelfCheckPlayingCapture),
-                            "the playing sound graph is captured");
+            passed =
+                ExpectSoundGraphCheck(canvas_->PaintedWireSignal(wire) > 0.0f,
+                                      "the wires of a playing sound graph show its signal") &&
+                ExpectSoundGraphCheck(analyzed(), "the analyzers hear the playing sound graph") &&
+                ExpectSoundGraphCheck(context.capture.Execute(SelfCheckPlayingCapture),
+                                      "the playing sound graph is captured");
         }
 
         player_->Stop();
-        passed = Expect(context.drawFrames.Execute() && canvas_->PaintedWireSignal(wire) == 0.0f,
-                        "the wires show no signal after the playback stops") &&
+        passed = ExpectSoundGraphCheck(context.drawFrames.Execute() &&
+                                           canvas_->PaintedWireSignal(wire) == 0.0f,
+                                       "the wires show no signal after the playback stops") &&
                  passed;
     }
 
     // 노드 둘을 더한 것이 첫 편집이라, 노드 수가 돌아오면 뒤의 편집도 모두 되돌려졌다.
     const bool undone = UndoToNodeCount(before);
     canvas_->ClearSelection();
-    return Expect(undone, "undo removes the self check tone") && passed;
+    return ExpectSoundGraphCheck(undone, "undo removes the self check tone") && passed;
 }
 
 bool SoundGraphEditorWindow::SelfCheckDiagnostics(const PanelSelfCheckContext& context) noexcept {
@@ -694,17 +752,18 @@ bool SoundGraphEditorWindow::SelfCheckDiagnostics(const PanelSelfCheckContext& c
     }
 
     const ui::CommandList& commands = *commands_;
-    bool passed = Expect(checker_.CheckNow() == SoundGraphCheckState::Valid &&
-                             commands.IsEnabled(SoundGraphEditorPlayCommand),
-                         "the sound graph has no errors before the check");
-    if (!Expect(AddNodeFromMenu(SelfCheckErrorNode), "the node menu adds a second output node")) {
+    bool passed = ExpectSoundGraphCheck(checker_.CheckNow() == SoundGraphCheckState::Valid &&
+                                            commands.IsEnabled(SoundGraphEditorPlayCommand),
+                                        "the sound graph has no errors before the check");
+    if (!ExpectSoundGraphCheck(AddNodeFromMenu(SelfCheckErrorNode),
+                               "the node menu adds a second output node")) {
         return false;
     }
 
-    passed = Expect(checker_.CheckNow() == SoundGraphCheckState::Errors &&
-                        !commands.IsEnabled(SoundGraphEditorPlayCommand) &&
-                        !commands.Describe(SoundGraphEditorPlayCommand).IsEmpty(),
-                    "a second output node is an error that turns Play off") &&
+    passed = ExpectSoundGraphCheck(checker_.CheckNow() == SoundGraphCheckState::Errors &&
+                                       !commands.IsEnabled(SoundGraphEditorPlayCommand) &&
+                                       !commands.Describe(SoundGraphEditorPlayCommand).IsEmpty(),
+                                   "a second output node is an error that turns Play off") &&
              passed;
     // 겹친 노드를 펴서 마커가 보이게 남긴다.
     const SharedPtr<ui::CommandList> graph = ElementCommands();
@@ -715,23 +774,24 @@ bool SoundGraphEditorWindow::SelfCheckDiagnostics(const PanelSelfCheckContext& c
                           graph->Execute(GraphAutoArrangeCommand);
     const bool fitted = canvas_->FitAll();
     if (context.capture.IsBound()) {
-        passed = Expect(arranged && fitted && context.capture.Execute(SelfCheckErrorCapture),
-                        "the error marker is captured") &&
+        passed = ExpectSoundGraphCheck(arranged && fitted &&
+                                           context.capture.Execute(SelfCheckErrorCapture),
+                                       "the error marker is captured") &&
                  passed;
     }
 
-    passed = Expect((!arranged || canvas_->UndoEdit()) && canvas_->UndoEdit() &&
-                        checker_.CheckNow() == SoundGraphCheckState::Valid &&
-                        commands.IsEnabled(SoundGraphEditorPlayCommand),
-                    "undo removes the error and turns Play on") &&
+    passed = ExpectSoundGraphCheck((!arranged || canvas_->UndoEdit()) && canvas_->UndoEdit() &&
+                                       checker_.CheckNow() == SoundGraphCheckState::Valid &&
+                                       commands.IsEnabled(SoundGraphEditorPlayCommand),
+                                   "undo removes the error and turns Play on") &&
              passed;
     canvas_->ClearSelection();
     return passed;
 }
 
 bool SoundGraphEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexcept {
-    if (!Expect(canvas_ && canvas_->Model() && commands_,
-                "the sound graph editor window has its graph and commands")) {
+    if (!ExpectSoundGraphCheck(canvas_ && canvas_->Model() && commands_,
+                               "the sound graph editor window has its graph and commands")) {
         return false;
     }
 
@@ -739,6 +799,7 @@ bool SoundGraphEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noe
     if (!canvas_->Model()->IsReadOnly()) {
         passed = SelfCheckEdits() && passed;
         passed = SelfCheckMembers(context) && passed;
+        passed = SelfCheckDetails(context) && passed;
         passed = SelfCheckDrop(context) && passed;
     }
 

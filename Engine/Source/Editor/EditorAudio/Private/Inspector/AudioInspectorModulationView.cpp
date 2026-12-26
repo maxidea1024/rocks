@@ -227,13 +227,15 @@ Result<void> AudioInspectorModulationView::Initialize() noexcept {
 
     splitter.Value()->SetOrientation(ui::StackDirection::Vertical);
     Result<void> ready = modulators.Value()->Initialize(
-        {.columns = ModulatorColumns,
+        {.name = "Modulators",
+         .columns = ModulatorColumns,
          .format = Delegate<Text(usize, int64)>::CreateStatic(&ModulatorCellText),
          .emptyText = NoModulatorsText,
          .searchHint = ModulatorSearchText});
     if (ready) {
         ready = mixes.Value()->Initialize(
-            {.columns = MixColumns,
+            {.name = "ControlMixes",
+             .columns = MixColumns,
              .format = Delegate<Text(usize, int64)>::CreateStatic(&MixCellText),
              .emptyText = NoMixesText,
              .searchHint = MixSearchText});

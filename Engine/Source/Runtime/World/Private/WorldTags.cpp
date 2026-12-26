@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Text/NamePool.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
@@ -116,6 +117,12 @@ Result<void> World::FindActorsWithTag(rocks::Name tag, Array<ObjectHandle>& out)
         if (record.state == ActorState::PendingDestroy) {
             continue;
         }
+
+#if ROCKS_WITH_EDITOR_DATA
+        if (record.editorPreview) {
+            continue;
+        }
+#endif
 
         auto borrowed = objects_.Resolve<Actor>(Access(), record.handle);
         if (!borrowed) {

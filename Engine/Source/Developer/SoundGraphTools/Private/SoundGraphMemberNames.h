@@ -10,6 +10,7 @@
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodePropertyReader.h>
 #include <SoundGraphTools/SoundGraphCatalog.h>
+#include <SoundGraphTools/SoundGraphMembers.h>
 
 // 이름이 있는 노드(입력·값 출력·변수)를 찾는 내부
 // 도구다(Docs/Design/AudioSystem 3.60a.6–3.60a.7절). 새 노드 이름, 제목, 멤버 목록과 편집이 같은
@@ -28,6 +29,12 @@ enum class SoundNameScope : uint8 {
 };
 
 SoundNameScope SoundNameScopeOf(SoundDocumentRole role) noexcept;
+
+// 이름이 있는 역할(입력·값 출력·변수 셋)의 멤버 종류다.
+SoundGraphMemberKind SoundMemberKindOf(SoundDocumentRole role) noexcept;
+
+// kind의 새 멤버가 쓰는 역할이다(변수는 읽기 노드다).
+SoundDocumentRole SoundMemberRoleOf(SoundGraphMemberKind kind) noexcept;
 
 // 새 멤버의 바탕 이름이다(Input·Output·Variable).
 StringView SoundMemberBaseName(SoundDocumentRole role) noexcept;

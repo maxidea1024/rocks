@@ -55,6 +55,7 @@ class EditDocument;
 class EditorAssetSession;
 class EditorViewportModuleApi;
 class GraphCanvas;
+class GraphDetails;
 class GraphFindResults;
 class GraphNodeEditing;
 class GraphSessionModel;
@@ -180,14 +181,10 @@ public:
     }
 
     // Details가 보이는 노드의 대리 편집이다(시험 — 세부 공장이 대상을 바꾸지 못하면 null).
-    GraphNodeEditing* NodeDetails() const noexcept {
-        return nodes_.Get();
-    }
+    GraphNodeEditing* NodeDetails() const noexcept;
 
     // Details가 고른 노드를 보이는지다(거짓이면 머티리얼).
-    bool IsShowingNodes() const noexcept {
-        return showingNodes_;
-    }
+    bool IsShowingNodes() const noexcept;
 
     // 미룬 Details 바꾸기와 다시 읽기를 지금 한다(프레임 없는 시험·self-test).
     void FlushDetails() noexcept;
@@ -322,14 +319,6 @@ private:
     Result<void> BuildCommands(const MaterialEditorWindowArgs& args) noexcept;
     // 고른 노드를 Details에 잇는다(MaterialEditorWindowDetails.cpp — 결과 노드 종류를 정한 뒤).
     Result<void> BuildNodeDetails(const MaterialEditorWindowArgs& args) noexcept;
-    // 다음 프레임에 FlushDetails를 부른다.
-    void ScheduleDetails() noexcept;
-    // 지금 선택을 Details에 보인다. 오류: 대리 값을 끄는 중이거나 문서를 다른 쪽이 잡음 Busy, 그
-    // 밖은 읽기·대상 바꾸기의 오류.
-    Result<void> ShowSelection() noexcept;
-    Result<void> ShowMaterial() noexcept;
-    // Details 탭이 뒤에 있으면 앞으로 가져와 깜빡인다.
-    void RevealDetails() noexcept;
     // 선택 통지와 예약을 끊는다.
     void StopDetails() noexcept;
     // 클립보드 self-check다(ME1c2b2 — 5.10절). 실패는 Error 로그와 거짓이다.
@@ -452,13 +441,8 @@ private:
     // 미리보기 장면을 빌린다(Release가 미리보기보다 먼저 놓는다).
     SharedPtr<PreviewSceneTab> previewScene_;
     SharedPtr<ui::DockManager> docks_;
-    // 고른 노드의 대리 편집이다(Details가 놓은 뒤 부순다).
-    UniquePtr<GraphNodeEditing> nodes_;
-    SharedPtr<ui::UiTimer> detailsTimer_;
-    // 선택이 바뀌었는데 Details가 아직 따라가지 않았다.
-    bool selectionPending_ = false;
-    // Details의 대상이 노드다.
-    bool showingNodes_ = false;
+    // Details가 고른 노드를 따라가게 한다(세부 내용이 놓은 뒤 부순다).
+    UniquePtr<GraphDetails> nodeDetails_;
     // 창 명령 목록이다(캔버스를 약하게 잡는다 — 이 창보다 오래 산다,
     // MakeMaterialEditorCommandList).
     SharedPtr<ui::CommandList> commands_;

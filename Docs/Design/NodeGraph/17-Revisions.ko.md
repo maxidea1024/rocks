@@ -127,3 +127,4 @@
 - 개정 65(2026-12-25): 노드별 실시간 표시 `NodeLayout::bodyLive`(11.4.17절 GD-V142).
 - 개정 66(2026-12-25): 노드 메뉴의 `NodeActionsStart` 자리, `GraphCanvas::IsNodeInView`(11.4.17절).
 - 개정 67(2026-12-25): 제목 줄의 눈 버튼과 보는 노드의 제목 색(11.4.17절 GD-V144). `GraphNodeFold`를 `GraphNodeButton`으로 바꿈.
+- 개정 68(2026-12-25): 창의 Details 연결을 GraphView의 `GraphDetails`로 옮김(11.4.13절 GD-V110a). 머티리얼 창과 SoundGraph 창이 함께 쓴다.

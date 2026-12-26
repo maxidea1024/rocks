@@ -273,6 +273,63 @@ TEST(EditorSprite_RenderSceneDrawsSelectionLines) {
     CHECK(sprites.rig.types.Unregister(token.Value()).IsOk());
 }
 
+// 편집기가 잠시 보이는 Actor(SpawnParams::editorPreview)는 그리되 고르지 않는다: 아이콘은 요소 id가
+// 없고 메시는 고를 수 없는 플래그를 갖는다. 연결이 늦어도 그린다(다시 훑기가 넘긴다).
+TEST(EditorSprite_RenderSceneDrawsPreviewUnpickable) {
+    EditorSpriteRig sprites;
+    REQUIRE(sprites.Begin());
+    World& world = *sprites.rig.secondWorld;
+    SpawnParams params;
+    params.editorPreview = true;
+    REQUIRE(world.SpawnActor<PointLight>(params));
+    sprites.rig.resources.meshReady = true;
+    sprites.rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    ObjectHandle previewActor;
+    ObjectHandle placedActor;
+    const ObjectHandle previewMesh =
+        sprites.rig.AddMeshTo(world, previewActor, MaterialAsset, params);
+    const ObjectHandle placedMesh = sprites.rig.AddMeshTo(world, placedActor, MaterialAsset);
+    REQUIRE(!previewMesh.IsNull() && !placedMesh.IsNull());
+    REQUIRE(sprites.Attach());
+    sprites.icon->textureState = TextureRenderState::Ready;
+
+    uint32 icons = 0;
+    uint32 pickable = 0;
+    uint32 unpickable = 0;
+    for (uint32 frameIndex = 0; frameIndex < 3 && unpickable == 0; ++frameIndex) {
+        (void)sprites.rig.arena.Reset();
+        REQUIRE(world.Tick(1.0 / 60.0));
+        sprites.rig.connection->Update();
+        RenderSceneFrame frame;
+        REQUIRE(sprites.rig.connection->BuildFrame(sprites.rig.arena, nullptr, nullptr, frame));
+        for (const render::RendererFramePacket& packet : frame.packets) {
+            if (packet.scene != sprites.scene->SceneId()) {
+                continue;
+            }
+
+            for (const render::RenderInstanceAdd& add : packet.changes.adds) {
+                const bool excluded =
+                    (add.desc.flags & render::RenderInstanceEditorUnpickable) != 0;
+                CHECK((add.desc.flags & render::RenderInstanceVisible) != 0);
+                ++(excluded ? unpickable : pickable);
+            }
+
+            for (const render::RenderSimpleElementSet& set : packet.simpleElements) {
+                for (const render::RenderSimpleSprite& sprite : set.sprites) {
+                    CHECK(sprite.hitProxy == 0);
+                    ++icons;
+                }
+            }
+        }
+
+        sprites.rig.connection->Commit(true);
+    }
+
+    CHECK(icons != 0);
+    CHECK(unpickable == 1 && pickable == 1);
+    REQUIRE(sprites.scene->AttachConnection(nullptr));
+}
+
 // Directional Light의 화살표: 텍스처가 없어도 그리고, 라이트가 보는 쪽으로 80 cm이며, 라이트
 // 색이고, 액터 scale을 따르지 않는다. 요소 id는 아이콘과 같다(라이트 컴포넌트).
 TEST(EditorSprite_RenderSceneDrawsDirectionArrow) {

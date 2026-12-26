@@ -569,29 +569,19 @@ Result<void> OutlinerActions::MakeUniqueLabel(World& world, StringView base, Obj
 
 namespace {
 
-// 놓은 Actor 루트 컴포넌트의 정적 메시 필드 이름이다(StaticMeshComponent — 36.3절 24 STD230).
-constexpr StringView OutlinerStaticMeshFieldName = "staticMesh";
-
-// 놓은 Actor 루트 컴포넌트의 staticMesh에 mesh를 쓴다(같은 범위). 루트가 없거나 그 필드가 없으면
-// 계약 위반이라 Error 뒤 Rejected·UnknownField다.
-CommandResult WritePlacedStaticMesh(const OutlinerEditTarget& target, uint64 transactionId,
-                                    const CommandResult& previous, ObjectHandle actor,
-                                    const AssetId& mesh) noexcept {
-    ObjectHandle root{};
-    if (auto resolved = target.world->Objects().Resolve<Actor>(target.world->Access(), actor);
-        resolved) {
-        if (auto value = resolved.Value().Get(); value) {
-            root = value.Value()->RootComponent();
-        }
-    }
-
+// 놓은 Actor 루트 컴포넌트의 item.rootField에 item.asset을 쓴다(같은 범위). 루트가 없거나 그 필드가
+// 없으면 계약 위반이라 Error 뒤 Rejected·UnknownField다.
+CommandResult WritePlacedAsset(const OutlinerEditTarget& target, uint64 transactionId,
+                               const CommandResult& previous, ObjectHandle actor,
+                               const OutlinerAssetPlacement& item) noexcept {
+    const ObjectHandle root = OutlinerRootOf(*target.world, actor);
     PropertyPathBuffer path;
     if (root.IsNull() || !ParsePropertyPath(target.world->Objects(), target.world->Access(), root,
-                                            OutlinerStaticMeshFieldName, path)) {
+                                            item.rootField, path)) {
         Log::Error(LogLevelEditor,
                    "The placed actor has no root component with a '{Field}' field; the "
                    "placement is cancelled",
-                   OutlinerStaticMeshFieldName);
+                   item.rootField);
         CommandResult unknown;
         unknown.status = CommandStatus::Rejected;
         unknown.issue = CommandIssue::UnknownField;
@@ -601,7 +591,7 @@ CommandResult WritePlacedStaticMesh(const OutlinerEditTarget& target, uint64 tra
 
     FieldValue value(*target.allocator);
     value.kind = ValueKind::SoftObjectReference;
-    value.guid = mesh.value;
+    value.guid = item.asset.value;
     const ObjectHandle targets[] = {root};
     return target.commands->SetProperty(OutlinerHeader(target, previous.revision, transactionId),
                                         targets, path.View(), value);
@@ -637,44 +627,17 @@ CommandResult PutInCurrentFolder(const OutlinerEditTarget& target, const Command
     return ActorFolders::MoveTo(folders, previous.revision, current, actors, {});
 }
 
-} // namespace
-
-CommandResult OutlinerActions::PlaceActor(const OutlinerEditTarget& target, uint64 revision,
-                                          TypeId type, StringView typeName, const Vec3d& location,
-                                          bool tryoutRunning) noexcept {
-    return PlaceActorWith(target, revision, type, typeName, AssetId{}, location, tryoutRunning);
-}
-
-CommandResult OutlinerActions::PlaceMeshActor(const OutlinerEditTarget& target, uint64 revision,
-                                              TypeId type, StringView labelBase,
-                                              const AssetId& mesh, const Vec3d& location,
-                                              bool tryoutRunning) noexcept {
-    if (mesh.IsNull()) {
-        return OutlinerRejected(target, CommandIssue::InvalidValue);
-    }
-
-    return PlaceActorWith(target, revision, type, labelBase, mesh, location, tryoutRunning);
-}
-
-CommandResult OutlinerActions::PlaceActorWith(const OutlinerEditTarget& target, uint64 revision,
-                                              TypeId type, StringView typeName, const AssetId& mesh,
-                                              const Vec3d& location, bool tryoutRunning) noexcept {
-    if (!target.IsValid()) {
-        return OutlinerRejected(target, CommandIssue::UnknownDocument);
-    }
-
-    if (tryoutRunning) {
-        return OutlinerRejected(target, CommandIssue::NotPermitted);
-    }
-
-    if (!location.IsFinite()) {
-        return OutlinerRejected(target, CommandIssue::InvalidValue);
-    }
-
+// item의 Actor 하나를 열린 범위 transactionId 안에서 놓는다(label·에셋·현재 폴더까지). 성공하면
+// 결과의 created가 새 Actor다. 실패는 그 단계의 결과다(범위는 부른 쪽이 닫는다).
+CommandResult PlaceOne(const OutlinerEditTarget& target, uint64 transactionId,
+                       const CommandResult& previous, const OutlinerAssetPlacement& item,
+                       const Vec3d& location) noexcept {
     // label은 Spawn 전에 정한다(새 Actor는 아직 World에 없다 — UE는 새 Actor를 ignore로 준다).
-    FieldValue value(*target.allocator);
-    value.kind = ValueKind::Utf8String;
-    if (auto made = MakeUniqueLabel(*target.world, typeName, {}, value.string); !made) {
+    FieldValue label(*target.allocator);
+    label.kind = ValueKind::Utf8String;
+    if (auto made =
+            OutlinerActions::MakeUniqueLabel(*target.world, item.labelBase, {}, label.string);
+        !made) {
         if (made.Error() == ErrorCode::InvalidArgument) {
             return OutlinerRejected(target, CommandIssue::InvalidValue);
         }
@@ -684,45 +647,35 @@ CommandResult OutlinerActions::PlaceActorWith(const OutlinerEditTarget& target, 
         return OutlinerFailed(target, made.Error());
     }
 
-    const CommandResult begun =
-        target.commands->BeginTransaction(OutlinerHeader(target, revision), PlaceTitle);
-    if (!begun.IsSuccess()) {
-        return begun;
-    }
-
     // 편집 중인 레벨의 location에 둔다(비면 영구 Level — Outliner는 열린 레벨만 보인다).
     Transform at;
     at.translation = location;
     const SpawnParams params = SpawnParams::At(at, target.level);
-    const CommandResult spawned = target.structure->SpawnActor(
-        OutlinerHeader(target, begun.revision, begun.transactionId), type, params, true);
-    if (!spawned.IsSuccess()) {
-        return OutlinerFinishScope(target, begun.transactionId, spawned);
+    CommandResult last = target.structure->SpawnActor(
+        OutlinerHeader(target, previous.revision, transactionId), item.actor, params, false);
+    if (!last.IsSuccess()) {
+        return last;
     }
 
-    const ObjectHandle actor = spawned.created;
-    CommandResult last = spawned;
+    const ObjectHandle actor = last.created;
     // Empty Actor는 루트 SceneComponent와 함께 만든다(UE UActorFactoryEmptyActor). 루트가 Spawn
     // 뒤에 생기므로 위치는 루트 상대 위치로 쓴다(37.12절 8).
-    if (type == ObjectTypeIdOf<Actor>()) {
-        last = target.structure->AddComponent(
-            OutlinerHeader(target, last.revision, begun.transactionId), actor,
-            ObjectTypeIdOf<SceneComponent>());
-        if (!last.IsSuccess()) {
-            return OutlinerFinishScope(target, begun.transactionId, last);
+    if (item.actor == ObjectTypeIdOf<Actor>()) {
+        last = target.structure->AddComponent(OutlinerHeader(target, last.revision, transactionId),
+                                              actor, ObjectTypeIdOf<SceneComponent>());
+        if (last.IsSuccess()) {
+            last = WriteRootLocation(target, transactionId, last, last.created, location);
         }
 
-        last = WriteRootLocation(target, begun.transactionId, last, last.created, location);
         if (!last.IsSuccess()) {
-            return OutlinerFinishScope(target, begun.transactionId, last);
+            return last;
         }
     }
 
-    // 메시 Actor는 루트 컴포넌트에 메시를 쓴다(UE UActorFactoryBasicShape — 같은 범위).
-    if (!mesh.IsNull()) {
-        last = WritePlacedStaticMesh(target, begun.transactionId, last, actor, mesh);
+    if (!item.asset.IsNull()) {
+        last = WritePlacedAsset(target, transactionId, last, actor, item);
         if (!last.IsSuccess()) {
-            return OutlinerFinishScope(target, begun.transactionId, last);
+            return last;
         }
     }
 
@@ -738,22 +691,91 @@ CommandResult OutlinerActions::PlaceActorWith(const OutlinerEditTarget& target, 
         unknown.status = CommandStatus::Rejected;
         unknown.issue = CommandIssue::UnknownField;
         unknown.revision = last.revision;
-        return OutlinerFinishScope(target, begun.transactionId, unknown);
+        return unknown;
     }
 
     const ObjectHandle targets[] = {actor};
-    last = target.commands->SetProperty(OutlinerHeader(target, last.revision, begun.transactionId),
-                                        targets, path.View(), value);
-    if (!last.IsSuccess()) {
-        return OutlinerFinishScope(target, begun.transactionId, last);
+    last = target.commands->SetProperty(OutlinerHeader(target, last.revision, transactionId),
+                                        targets, path.View(), label);
+    if (last.IsSuccess()) {
+        last = PutInCurrentFolder(target, last, actor);
     }
 
-    last = PutInCurrentFolder(target, last, actor);
-    if (!last.IsSuccess()) {
-        return OutlinerFinishScope(target, begun.transactionId, last);
+    last.created = last.IsSuccess() ? actor : ObjectHandle{};
+    return last;
+}
+
+} // namespace
+
+CommandResult OutlinerActions::PlaceActor(const OutlinerEditTarget& target, uint64 revision,
+                                          TypeId type, StringView typeName, const Vec3d& location,
+                                          bool tryoutRunning) noexcept {
+    const OutlinerAssetPlacement items[] = {{.actor = type, .labelBase = typeName}};
+    return PlaceAll(target, revision, items, location, tryoutRunning, PlaceTitle);
+}
+
+CommandResult OutlinerActions::PlaceAssetActors(const OutlinerEditTarget& target, uint64 revision,
+                                                Span<const OutlinerAssetPlacement> items,
+                                                const Vec3d& location, bool tryoutRunning,
+                                                StringView title) noexcept {
+    for (const OutlinerAssetPlacement& item : items) {
+        if (item.asset.IsNull() || item.rootField.IsEmpty()) {
+            return OutlinerRejected(target, CommandIssue::InvalidValue);
+        }
     }
 
-    last.created = actor;
+    return PlaceAll(target, revision, items, location, tryoutRunning, title);
+}
+
+CommandResult OutlinerActions::PlaceAll(const OutlinerEditTarget& target, uint64 revision,
+                                        Span<const OutlinerAssetPlacement> items,
+                                        const Vec3d& location, bool tryoutRunning,
+                                        StringView title) noexcept {
+    if (!target.IsValid()) {
+        return OutlinerRejected(target, CommandIssue::UnknownDocument);
+    }
+
+    if (items.Size() == 0) {
+        return OutlinerRejected(target, CommandIssue::NoTargets);
+    }
+
+    if (tryoutRunning) {
+        return OutlinerRejected(target, CommandIssue::NotPermitted);
+    }
+
+    if (!location.IsFinite()) {
+        return OutlinerRejected(target, CommandIssue::InvalidValue);
+    }
+
+    Array<ObjectHandle> actors(*target.allocator);
+    if (auto reserved = actors.TryReserve(items.Size()); !reserved) {
+        return OutlinerFailed(target, reserved.Error());
+    }
+
+    const CommandResult begun =
+        target.commands->BeginTransaction(OutlinerHeader(target, revision), title);
+    if (!begun.IsSuccess()) {
+        return begun;
+    }
+
+    CommandResult last = begun;
+    for (const OutlinerAssetPlacement& item : items) {
+        last = PlaceOne(target, begun.transactionId, last, item, location);
+        if (!last.IsSuccess()) {
+            return OutlinerFinishScope(target, begun.transactionId, last);
+        }
+
+        // 자리는 앞에서 잡아 실패하지 않는다.
+        (void)actors.TryPushBack(last.created);
+    }
+
+    const ObjectHandle created = last.created;
+    last = target.commands->Select(OutlinerHeader(target, last.revision, begun.transactionId),
+                                   {.mode = SelectionMode::Replace, .handles = actors.View()});
+    if (last.IsSuccess()) {
+        last.created = created;
+    }
+
     return OutlinerFinishScope(target, begun.transactionId, last);
 }
 

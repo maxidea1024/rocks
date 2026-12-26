@@ -252,6 +252,12 @@ struct SpawnParams {
     // Level::SpawnedActors). 맵을 여는 동안 저장된 Actor를 되살릴 때 쓴다. 그래야 다음 저장에도
     // 담긴다. 편집 World에는 게임 중이 없으므로 보지 않는다.
     bool spawnedDuringPlay = false;
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기가 잠시 보이는 Actor다(끌어 놓기의 미리보기 — Docs/Design/RocksStrata 42.10절 6).
+    // Level::SpawnedActors에 들고 저장과 ForEachActor에서 빠진다. 편집 World에서만 된다(아니면
+    // Spawn이 InvalidArgument다).
+    bool editorPreview = false;
+#endif
     // 소유 Actor·원인(Actor::SetOwner·SetInstigator와 같은 검사 — 실패하면 Spawn이 실패한다).
     ObjectHandle owner;
     ObjectHandle instigator;
@@ -1448,6 +1454,9 @@ public:
     // Actor의 편집기 임시 숨김 사본이다(Actor::IsTemporarilyHiddenInEditor). 레코드가 없으면
     // 거짓이다.
     bool IsActorTemporarilyHiddenInEditor(ObjectHandle actor) const noexcept;
+    // 편집기가 잠시 보이는 Actor인지다(Actor::IsEditorPreview의 장부 사본). 레코드가 없으면
+    // 거짓이다.
+    bool IsEditorPreviewActor(ObjectHandle actor) const noexcept;
 #endif
     bool IsActorCollisionEnabled(ObjectHandle actor) const noexcept;
 
@@ -1508,8 +1517,22 @@ public:
 
     // 레코드가 있는 모든 Actor(Constructed·파괴 대기 포함)의 handle을 visitor(ObjectHandle)로
     // 넘긴다. 순회 중 Spawn·Destroy 요청은 허용하며 새 Actor는 이번 순회에 포함되지 않을 수 있다.
+    // 편집기가 잠시 보이는 Actor(SpawnParams::editorPreview)는 넘기지 않는다.
     template <class Visitor>
     void ForEachActor(Visitor&& visitor) noexcept {
+        for (const ActorRecord& record : actors_) {
+#if ROCKS_WITH_EDITOR_DATA
+            if (record.editorPreview) {
+                continue;
+            }
+#endif
+            visitor(record.handle);
+        }
+    }
+
+    // ForEachActor와 같고 편집기가 잠시 보이는 Actor도 넘긴다. 화면에 그릴 것을 모두 모을 때 쓴다.
+    template <class Visitor>
+    void ForEachActorWithPreviews(Visitor&& visitor) noexcept {
         for (const ActorRecord& record : actors_) {
             visitor(record.handle);
         }
@@ -2995,6 +3018,8 @@ private:
         bool collisionEnabled = true;
 #if ROCKS_WITH_EDITOR_DATA
         bool temporarilyHiddenInEditor = false;
+        // SpawnParams::editorPreview다.
+        bool editorPreview = false;
 #endif
         // Level 클러스터의 소속이다(Component도 같은 클러스터에 넣는다).
         bool clustered = false;
@@ -3889,6 +3914,10 @@ private:
         bool netReceived = false;
         bool netStopped = false;
         bool netRefused = false;
+#if ROCKS_WITH_EDITOR_DATA
+        // 옛 Actor가 편집기가 잠시 보이는 Actor였다.
+        bool editorPreview = false;
+#endif
         // 옛 Actor와 함께 복제하던 객체다. 옛 Actor를 정리하는 끝에 받는다. 자리를 채운 Actor가
         // 갖고, 채우기를 되돌리면 돌아온다.
         UniquePtr<Array<ObjectHandle>> netSubobjects;

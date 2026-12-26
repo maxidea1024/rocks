@@ -173,6 +173,13 @@ public:
         return pixelSize_;
     }
 
+    // 창 좌표 position(끌기 사건의 자리 등)이 놓인 출력 픽셀이다(왼쪽 위 0). viewport 밖이거나
+    // 아직 배치하지 않았으면 빈 값이다.
+    //
+    // 사용 예(끌어 놓기):
+    //   const Optional<IntVec2> pixel = view.PixelAt(event.pointer.position);
+    Optional<IntVec2> PixelAt(Vec2 position) const noexcept;
+
     // 서비스에서 받은 렌더 타깃이다(없으면 NoUiTexture).
     ui::UiTextureId RenderTarget() const noexcept {
         return target_;
@@ -206,6 +213,12 @@ public:
     // 장면 프레임마다 늘어나는 view 번호다(시험·진단).
     uint32 FrameIndex() const noexcept {
         return frameIndex_;
+    }
+
+    // 타깃에 그린 장면 프레임 수다(시험·진단 — NotifySceneFrame이 센다). FrameIndex와 달리 거부된
+    // 프레임은 세지 않는다.
+    uint64 DrawnSceneFrames() const noexcept {
+        return drawnSceneFrames_;
     }
 
     // 프레임 타이머를 쥐고 있는가다(시험 — Realtime이거나 조작이 Tick을 원할 때).
@@ -293,6 +306,7 @@ private:
     // 끌기를 시작한 사용자다(프레임 Tick의 수정키).
     uint32 user_ = 0;
     uint32 frameIndex_ = 0;
+    uint64 drawnSceneFrames_ = 0;
     // 다시 그리기 판정이다(37.13절 4).
     EditorViewportRedraw redraw_{};
     // 마지막으로 남긴 타깃 실패다(같은 오류가 이어지면 다시 남기지 않는다).

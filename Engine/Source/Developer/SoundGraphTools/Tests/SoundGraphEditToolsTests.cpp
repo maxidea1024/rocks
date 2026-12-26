@@ -38,7 +38,7 @@ constexpr PinSpec OutChannels[] = {{"Out 0", SoundPinType::Audio}, {"Out 1", Sou
 Array<uint8> CallRecordOf(SoundToolsEnv& env, Guid patch, const PinSpec* inputSpecs, uint32 inputs,
                           const PinSpec* outputSpecs, uint32 outputs) noexcept {
     SoundPatchProperties properties(env.objects.ObjectAllocator());
-    properties.patch = patch;
+    properties.patch = AssetId{patch};
     bool ok = true;
     const auto append = [&](const PinSpec* specs, uint32 count,
                             Array<SoundPatchPin>& out) noexcept {

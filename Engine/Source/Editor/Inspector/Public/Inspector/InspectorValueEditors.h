@@ -230,6 +230,17 @@ ROCKS_INSPECTOR_API Result<InspectorValueCell>
 MakeLabeledOptionsCell(const InspectorValueArgs& args, InspectorOptionLabeler labeler,
                        InspectorEmptyOption empty) noexcept;
 
+// struct 행의 값 칸으로 멤버 하나의 칸을 쓴다(Docs/Design/AudioSystem 3.60a.9절 — UE
+// CustomizeHeader가 자식 하나의 CreatePropertyValueWidget을 넣는 것). 멤버 행은 보통 숨긴다
+// (InspectorStructCellOptions::showMembers). 읽기 전용, 섞인 값, 다시 보이기는 멤버 행의 것이다.
+// 어느 멤버인지가 바뀌면 행을 다시 지어야 한다. 오류: 없는 멤버 NotFound, 그 밖은
+// FieldHandle::MakeCell과 같다.
+//
+// 사용 예(struct 공장 안):
+//   return MakeMemberCell(args, usesInteger ? "integerValue" : "floatValue");
+ROCKS_INSPECTOR_API Result<InspectorValueCell> MakeMemberCell(const InspectorValueArgs& args,
+                                                              StringView member) noexcept;
+
 // 기본 공장을 InspectorDefaultEditorsOwner 이름으로 등록한다(29장 STD112 — bool 체크 상자,
 // 정수·실수 숫자 칸, 문자열·Name 글자 상자, enum 콤보, Text·Guid·AssetId·Digest256 읽기 전용 글자,
 // struct는 Core 값 타입 벡터·정수 벡터 성분 칸, Rotator 칸, Quat Euler 칸, 색 견본 — ST6b3a).

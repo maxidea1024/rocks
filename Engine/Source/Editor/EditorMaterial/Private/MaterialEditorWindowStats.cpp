@@ -382,8 +382,8 @@ bool MaterialEditorWindow::SelfCheckShaderErrors(const PanelSelfCheckContext& co
     const Guid node = *canvas_->Selection().begin();
     FlushDetails();
     const ObjectHandle target =
-        nodes_->Targets().Size() == 1 ? nodes_->Targets()[0] : ObjectHandle{};
-    EditDocument& document = nodes_->Document();
+        NodeDetails()->Targets().Size() == 1 ? NodeDetails()->Targets()[0] : ObjectHandle{};
+    EditDocument& document = NodeDetails()->Document();
     ObjectRegistry& objects = document.History().Registry();
     PropertyPathBuffer path;
     FieldValue value(allocator_);
@@ -396,10 +396,10 @@ bool MaterialEditorWindow::SelfCheckShaderErrors(const PanelSelfCheckContext& co
         !target.IsNull() && value.string.TryAssign(MaterialStatsSelfCheckBadCode).IsOk() &&
         ParsePropertyPath(objects, objects.OwnerAccess(), target, MaterialStatsSelfCheckCode,
                           path) &&
-        nodes_->Commands().SetProperty(header, targets, path.View(), value).IsSuccess();
+        NodeDetails()->Commands().SetProperty(header, targets, path.View(), value).IsSuccess();
     expect(written, "the Custom code can be changed in Details");
     if (written) {
-        nodes_->Flush();
+        NodeDetails()->Flush();
         Update();
         expect(diagnosis_->ErrorCount() == 0,
                "wrong Custom code is not an error before its shaders are compiled");

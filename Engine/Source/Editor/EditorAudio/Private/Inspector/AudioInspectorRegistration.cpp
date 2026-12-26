@@ -149,7 +149,7 @@ Result<void> FillSampleOutput(SoundAnalyzers& analyzers) noexcept {
 } // namespace
 
 AudioInspectorRegistration::AudioInspectorRegistration(Allocator& allocator) noexcept
-    : allocator_(allocator), session_(allocator) {
+    : allocator_(allocator), preferences_(allocator), session_(allocator) {
 }
 
 AudioInspectorRegistration::~AudioInspectorRegistration() noexcept {

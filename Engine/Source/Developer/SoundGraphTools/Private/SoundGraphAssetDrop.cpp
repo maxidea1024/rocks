@@ -45,7 +45,7 @@ const nodegraph::PinDescriptor* FindAssetPin(const nodegraph::NodeTypeDescriptor
 
 template <class Struct>
 void SetAsset(SoundPinType type, Guid asset, Struct& value) noexcept {
-    (type == SoundPinType::Clip ? value.clipAsset : value.waveTableBankAsset) = asset;
+    (type == SoundPinType::Clip ? value.clipAsset : value.waveTableBankAsset) = AssetId{asset};
 }
 
 // type(놓은 타입이나 그 배열) 핀의 값이다. value는 registry.ObjectAllocator()로 만든 것이다.
