@@ -65,6 +65,8 @@ struct ChunkGate {
     uint32 failing = SidecarMaxChunks;
     int32 pins = 0;
     uint32 acquires = 0;
+    // 청크마다 청한 적이 있는지다.
+    bool asked[SidecarMaxChunks] = {};
 };
 
 class GatedSidecarSource final : public audio::AudioChunkSource {
@@ -82,6 +84,7 @@ public:
         }
 
         ++gate_.acquires;
+        gate_.asked[index] = true;
         if (!held_[index]) {
             held_[index] = true;
             ++gate_.pins;
@@ -147,20 +150,20 @@ public:
     }
 
     // OnPlay → Clip Player(시작 시각 startSeconds, loop 구간 loopStart·loopSeconds) → mono
-    // 출력이다. 입력 "Loop"·"Stop"·"Sync"를 둔다. sync·pitch·cueFrame·finishedPin은 부르기 전에
+    // 출력이다. 입력 "Loop"·"Stop"을 둔다. sync·pitch·cueFrame·finishedPin은 부르기 전에
     // 정한다.
     bool Start(bool loop, double startSeconds = 0.0, double loopStart = 0.0,
                double loopSeconds = -1.0) noexcept {
         SoundGraphBuilder builder(allocator);
         SoundNodeSettings mono;
         mono.ints[0] = 1;
+        mono.ints[1] = sync ? 1 : 0;
         auto player = builder.AddNode("Sound.ClipPlayer", mono);
         auto slot = builder.AddClipSlot();
         auto loopInput = builder.AddInput("Loop", SoundPinType::Bool, SoundValue::Bool(loop));
         auto stopInput =
             builder.AddInput("Stop", SoundPinType::Trigger, SoundValue::Of(SoundPinType::Trigger));
-        auto syncInput = builder.AddInput("Sync", SoundPinType::Bool, SoundValue::Bool(sync));
-        if (!ready_ || !player || !slot || !loopInput || !stopInput || !syncInput) {
+        if (!ready_ || !player || !slot || !loopInput || !stopInput) {
             return false;
         }
 
@@ -175,7 +178,6 @@ public:
                         builder.ConnectInput(loopInput.Value(), node, 5).IsOk() &&
                         builder.SetDefault(node, 6, SoundValue::Time(loopStart)).IsOk() &&
                         builder.SetDefault(node, 7, SoundValue::Time(loopSeconds)).IsOk() &&
-                        builder.ConnectInput(syncInput.Value(), node, 8).IsOk() &&
                         builder.SetNodeKey(node, Guid{1, 1}).IsOk() &&
                         builder.SetOutputFormat(audio::ChannelLayout::Mono).IsOk() &&
                         builder.ConnectOutput(0, node, 10).IsOk() &&
@@ -237,13 +239,6 @@ public:
 
         instance->CarryFrom(*old);
         return true;
-    }
-
-    // 도는 중에 Sync 입력을 바꾼다. 기대 위치의 규칙도 함께 바뀐다.
-    bool SetSync(bool value) noexcept {
-        sync = value;
-        return instance->SetValue(instance->Program().FindInput("Sync"), SoundValue::Bool(value))
-            .IsOk();
     }
 
     Result<void> PrepareClip(SoundGraphClipStreamingHost* host) noexcept {
@@ -563,24 +558,60 @@ TEST(SoundGraph_SidecarClipSyncLoops) {
     CHECK(scene.heard > before + Length);
 }
 
-// 기다리는 중에 끄면 위치가 그 자리에서 멈춘다. 지나간 자리로 되돌아가지 않는다.
-TEST(SoundGraph_SidecarClipSyncTurnsOff) {
-    constexpr uint32 SyncBlocks = 20;
+// 링보다 많이 늦으면 지나간 청크를 읽지 않고 지금 자리의 청크로 건너뛴다.
+TEST(SoundGraph_SidecarClipSyncSkipsPassedChunks) {
+    constexpr uint32 LateBlocks = 19000 / SoundGraphBlockFrames;
+    constexpr uint32 LateChunk = LateBlocks * SoundGraphBlockFrames / SidecarChunkFrames;
     SidecarScene scene;
     scene.sync = true;
     REQUIRE(scene.Start(false));
     REQUIRE(scene.PrepareClip(&scene));
     scene.gate.closed = true;
-    scene.Blocks(SyncBlocks);
-    REQUIRE(scene.SetSync(false));
-    scene.Blocks(10);
-    CHECK(scene.position == SyncBlocks * SoundGraphBlockFrames);
-
+    scene.Blocks(LateBlocks);
     const uint32 before = scene.heard;
     scene.gate.closed = false;
     scene.Blocks(MaxSidecarBlocks);
     CHECK(scene.finished && scene.wrong == 0);
-    CHECK(scene.heard - before == SidecarFrames - SyncBlocks * SoundGraphBlockFrames);
+    CHECK(scene.heard > before);
+    CHECK(scene.heard + scene.silent == SidecarFrames);
+    CHECK(scene.gate.asked[LateChunk] && !scene.gate.asked[LateChunk - 1]);
+    CHECK(scene.gate.pins == 0);
+}
+
+// 기다리는 중에 loop 설정이 바뀌면 지금 자리에서 다시 디코드하므로 버릴 수가 남지 않는다.
+TEST(SoundGraph_SidecarClipSyncLoopChanges) {
+    SidecarScene scene;
+    scene.sync = true;
+    REQUIRE(scene.Start(true));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.gate.closed = true;
+    scene.Blocks(20);
+    REQUIRE(scene.instance
+                ->SetValue(scene.instance->Program().FindInput("Loop"), SoundValue::Bool(false))
+                .IsOk());
+    scene.Blocks(5);
+    const uint32 before = scene.heard;
+    scene.gate.closed = false;
+    scene.Blocks(MaxSidecarBlocks);
+    CHECK(scene.finished && scene.wrong == 0);
+    CHECK(scene.heard > before);
+    CHECK(scene.heard + scene.silent == SidecarFrames);
+}
+
+// 기다리던 청크가 실패하면 sync여도 거기서 끝난다.
+TEST(SoundGraph_SidecarClipSyncFails) {
+    SidecarScene scene;
+    scene.sync = true;
+    REQUIRE(scene.Start(false));
+    REQUIRE(scene.PrepareClip(&scene));
+    scene.gate.closed = true;
+    scene.Blocks(20);
+    CHECK(!scene.finished);
+    scene.gate.failing = 1;
+    scene.Blocks(5);
+    CHECK(scene.finished && scene.wrong == 0);
+    CHECK(scene.counters.failures == 1);
+    CHECK(scene.gate.pins == 0);
 }
 
 // 기다리는 중에 그래프를 바꿔도 버릴 수를 이어받아 자리가 맞다.

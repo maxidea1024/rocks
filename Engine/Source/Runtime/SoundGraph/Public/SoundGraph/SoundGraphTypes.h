@@ -465,8 +465,6 @@ struct SoundPinDesc {
     SoundPinType type = SoundPinType::Float;
     // 입력 핀의 기본값(이어지지 않으면 이 값 — Audio는 무음, Trigger는 없음)이다.
     SoundValue defaultValue;
-    // 편집기가 접어 두는 고급 핀이다(UE bIsAdvancedDisplay).
-    bool advanced = false;
 };
 
 // 설정으로 정해진 노드의 핀 목록이다.
@@ -483,11 +481,6 @@ struct SoundNodeLayout {
         value = IsSoundTableValueType(type) ? SoundValue::Of(type) : value;
         value.type = type;
         inputs[inputCount++] = SoundPinDesc{name, type, value};
-    }
-
-    void AddAdvancedInput(StringView name, SoundPinType type, SoundValue value = {}) noexcept {
-        AddInput(name, type, value);
-        inputs[inputCount - 1].advanced = true;
     }
 
     void AddOutput(StringView name, SoundPinType type) noexcept {

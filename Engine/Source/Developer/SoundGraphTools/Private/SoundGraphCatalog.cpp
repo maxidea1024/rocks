@@ -102,8 +102,6 @@ Result<void> BuildCatalogPins(const SoundDocumentNodeType& type, NamePool& names
         if (auto added = add(true, layout.inputs[pin].name, layout.inputs[pin].type); !added) {
             return added;
         }
-
-        out[out.Size() - 1].advanced = layout.inputs[pin].advanced;
     }
 
     for (uint32 pin = 0; pin < layout.outputCount; ++pin) {

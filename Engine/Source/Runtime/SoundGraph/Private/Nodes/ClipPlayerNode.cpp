@@ -10,10 +10,11 @@
 
 // Clip Player 노드다(Docs/Design/AudioSystem 3.57.9절 Clip Player 계약·3.57.33절 2판 — UE Wave
 // Player Mono·Stereo·Quad·5.1·7.1). Play·Stop trigger(frame 정확), 시작 시각, pitch(반음),
-// loop·loop 구간, 늦은 청크를 건너뛰기(3.65.2절). clip rate·pitch는 노드 안 LinearResampler가
-// 바꾸고(mixer와 같은 선형 보간), clip 채널은 2D 채널 맵으로 출력 형식에 맞춘다. 출력은 UE 순서(On
-// Play·On Finished·On Nearly Finished·On Looped·On Cue Point·Cue Point ID·Label·Loop Ratio·Playback
-// Location·Playback Time)와 채널이다. 설정 ints[0] = 출력 채널 수(1·2·4·6·8).
+// loop·loop 구간. clip rate·pitch는 노드 안 LinearResampler가 바꾸고(mixer와 같은 선형 보간), clip
+// 채널은 2D 채널 맵으로 출력 형식에 맞춘다. 출력은 UE 순서(On Play·On Finished·On Nearly
+// Finished·On Looped·On Cue Point·Cue Point ID·Label·Loop Ratio·Playback Location·Playback Time)와
+// 채널이다. 설정 ints[0] = 출력 채널 수(1·2·4·6·8), ints[1] = 0이 아니면 늦은 청크를
+// 건너뛴다(Maintain Audio Sync — 3.65.2절).
 namespace rocks::soundgraph::nodes {
 
 namespace {
@@ -27,7 +28,6 @@ constexpr uint32 PlayerPitchPin = 4;
 constexpr uint32 PlayerLoopPin = 5;
 constexpr uint32 PlayerLoopStartPin = 6;
 constexpr uint32 PlayerLoopDurationPin = 7;
-constexpr uint32 PlayerSyncPin = 8;
 // 출력 핀 번호(채널은 PlayerFirstAudioPin부터)다.
 constexpr uint32 PlayerOnPlayPin = 0;
 constexpr uint32 PlayerOnFinishedPin = 1;
@@ -40,6 +40,8 @@ constexpr uint32 PlayerLoopRatioPin = 7;
 constexpr uint32 PlayerLocationPin = 8;
 constexpr uint32 PlayerTimePin = 9;
 constexpr uint32 PlayerFirstAudioPin = 10;
+// 설정 칸 번호다.
+constexpr uint32 PlayerSyncSetting = 1;
 // 한 조각 입력 상한(frame — 상태 scratch 크기)과 반음 수다.
 constexpr uint32 PlayerScratchFrames = 1024;
 constexpr double PlayerSemitonesPerOctave = 12.0;
@@ -73,7 +75,7 @@ struct ClipPlayerState {
     uint32 loopEnd = 0;
     bool loop = false;
     bool playing = false;
-    // 청크가 늦어도 위치를 멈추지 않는다(Maintain Audio Sync — 3.65.2절).
+    // 청크가 늦어도 위치를 멈추지 않는다(Maintain Audio Sync 설정 — 3.65.2절).
     bool sync = false;
     // 이미 지나간 자리라 링에 오면 버릴 원본 frame 수다.
     uint64 syncDebt = 0;
@@ -107,7 +109,6 @@ Result<void> DescribeClipPlayer(const SoundNodeSettings& settings,
     layout.AddInput("Loop", SoundPinType::Bool, SoundValue::Bool(false));
     layout.AddInput("Loop Start", SoundPinType::Time, SoundValue::Time(0.0));
     layout.AddInput("Loop Duration", SoundPinType::Time, SoundValue::Time(-1.0));
-    layout.AddAdvancedInput("Maintain Audio Sync", SoundPinType::Bool, SoundValue::Bool(false));
     layout.AddOutput("On Play", SoundPinType::Trigger);
     layout.AddOutput("On Finished", SoundPinType::Trigger);
     layout.AddOutput("On Nearly Finished", SoundPinType::Trigger);
@@ -132,11 +133,12 @@ usize ClipPlayerStateBytes(const SoundNodeSettings& settings,
     return sizeof(ClipPlayerState) + OutputMirrorBytes(layout);
 }
 
-void InitClipPlayer(void* state, const SoundNodeSettings&,
+void InitClipPlayer(void* state, const SoundNodeSettings& settings,
                     const SoundNodeEnvironment& environment) noexcept {
     ClipPlayerState& player = *ConstructAt<ClipPlayerState>(state);
     player.streams = environment.clipStreams;
     player.node = environment.node;
+    player.sync = settings.ints[PlayerSyncSetting] != 0;
 }
 
 // 초 → clip frame(반올림, [0, frames])이다.
@@ -149,7 +151,7 @@ uint64 SecondsToClipFrames(double seconds, uint32 rate, uint32 frames) noexcept 
     return position >= static_cast<double>(frames) ? frames : static_cast<uint64>(position);
 }
 
-// 블록 값(pitch·loop·sync)으로 비율·loop 구간·늦은 청크의 처리를 정한다.
+// 블록 값(pitch·loop)으로 비율·loop 구간을 정한다.
 void UpdatePlayerRate(ClipPlayerState& player, const SoundNodeContext& context) noexcept {
     const SoundGraphClipShape& clip = player.shape;
     const double pitch = platform::PlatformMath::Pow(
@@ -160,7 +162,6 @@ void UpdatePlayerRate(ClipPlayerState& player, const SoundNodeContext& context) 
     ratio = ratio > audio::MaxFrameRatio ? audio::MaxFrameRatio : ratio;
     (void)player.resampler.SetFrameRatio(ratio, 0);
     player.loop = context.BoolIn(PlayerLoopPin);
-    player.sync = context.BoolIn(PlayerSyncPin);
     const uint32 frames = clip.frames;
     const uint64 begin = SecondsToClipFrames(context.TimeIn(PlayerLoopStartPin), clip.sampleRate,
                                              frames > 0 ? frames - 1 : 0);
@@ -306,11 +307,12 @@ struct PlayerStreamSupply {
     bool failed = false;
 };
 
-// 링에서 이미 지나간 자리의 표본을 버린다. 버렸으면 빈 자리를 다시 채운다. 버릴 수가 링보다 크면
-// 남은 것은 다음 조각에서 버린다. 링은 디코더가 loop를 감은 순서라 수만 세면 된다(3.65.2절).
-void DropLateFrames(ClipPlayerState& player) noexcept {
+// 링에서 이미 지나간 자리의 표본을 버리고 빈 자리를 다시 채운다. 링은 디코더가 loop를 감은 순서라
+// 수만 세면 된다. 버리고도 링 하나보다 많이 남으면 지금 자리에서 다시 디코드한다 — 지나간 청크를
+// 읽고 푸는 동안 더 늦어지지 않게 한다(3.65.2절). 다시 시작하지 못하면 false다.
+bool DropLateFrames(ClipPlayerState& player) noexcept {
     if (player.syncDebt == 0) {
-        return;
+        return true;
     }
 
     audio::AudioStreamRing& ring = *player.stream->ring;
@@ -318,12 +320,17 @@ void DropLateFrames(ClipPlayerState& player) noexcept {
     const uint32 dropped =
         player.syncDebt < readable ? static_cast<uint32>(player.syncDebt) : readable;
     if (dropped == 0) {
-        return;
+        return true;
     }
 
     ring.Consume(dropped);
     player.syncDebt -= dropped;
+    if (player.syncDebt >= ring.CapacityFrames() && !RestartPlayerStream(player)) {
+        return false;
+    }
+
     player.stream->decoder->Pump(ring);
+    return true;
 }
 
 // 링을 가득 채우고 출력 chunk 가운데 낼 수 있는 만큼을 돌려준다. 청크가 아직 없으면(sidecar)
@@ -332,7 +339,13 @@ PlayerStreamSupply PumpPlayerStream(ClipPlayerState& player, uint32 chunk) noexc
     // 조각마다 채워 다음 청크를 링 길이만큼 먼저 청한다(3.60.4a절).
     audio::AudioStreamRing& ring = *player.stream->ring;
     player.stream->decoder->Pump(ring);
-    DropLateFrames(player);
+    if (!DropLateFrames(player)) {
+        PlayerStreamSupply ended;
+        ended.failed = true;
+        return ended;
+    }
+
+    // 낼 수 있는 수는 버리고 다시 채운 뒤에 센다(버릴 표본을 낼 표본으로 세지 않는다).
     const audio::AudioStreamSnapshot snapshot = ring.Snapshot();
     // clip 끝 뒤는 0 꼬리라 링을 기다리지 않는다.
     const uint32 needed = player.resampler.InputFramesNeeded(chunk).Value();
@@ -648,9 +661,11 @@ void CarryClipPlayer(SoundNodeCarry& carry) noexcept {
     ClipPlayerState& from = carry.From<ClipPlayerState>();
     const SoundGraphClipStreams* streams = to.streams;
     const uint32 node = to.node;
+    const bool sync = to.sync;
     platform::MemoryCopy(&to, &from, sizeof(ClipPlayerState));
     to.streams = streams;
     to.node = node;
+    to.sync = sync;
     to.takeover = NodeTakeover{};
     carry.HoldPcm(to.pcm);
     carry.HoldClipInfo(to.info);
