@@ -443,7 +443,15 @@ Result<void> FunctionTags(const AssetTypeHookContext& context, AssetTagSink& sin
         return added;
     }
 
-    if (!function.exposeToLibrary || function.usage != material::MaterialFunctionUsage::General) {
+    if (function.usage != material::MaterialFunctionUsage::General) {
+        // 레이어와 혼합은 라이브러리에 드러내지 않는다.
+        return sink.Add(MaterialFunctionUsageTagKey,
+                        function.usage == material::MaterialFunctionUsage::Layer
+                            ? MaterialFunctionLayerUsageTagValue
+                            : MaterialFunctionBlendUsageTagValue);
+    }
+
+    if (!function.exposeToLibrary) {
         return Result<void>::Success();
     }
 

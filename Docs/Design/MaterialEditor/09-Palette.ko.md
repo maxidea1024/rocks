@@ -30,7 +30,7 @@
   - 툴팁: "Location: {폴더}" 다음 줄에 설명이다. 설명이 없으면 첫 줄만 보인다.
   - 핀에서 끈 메뉴: 그 핀과 이을 수 있는 함수만 나온다. 판정은 노드 메뉴의 다른 종류와 같은 연결 규칙(MaterialSystem 5.4절)이다. 함수의 출력 타입은 번역 때 정해지므로 입력 핀에서 끌면 출력이 있는 함수가 모두 나온다.
   - 고른 에셋(MEN7)은 넣지 않는다. 항목의 함수를 넣고, 함수를 읽지 못하면 노드를 만들지 않는다.
-- **MEN2b 함수의 색인 태그.** 목록은 함수를 열지 않고 에셋 색인의 태그로 만든다. 드러낸 General 함수를 저장할 때 `MaterialFunction.Library`(값 "1"), `MaterialFunction.Category`(분류마다), `MaterialFunction.Caption`, `MaterialFunction.Description`, `MaterialFunction.Input`(입력의 핀 타입 이름마다), `MaterialFunction.Output`(출력이 있으면 "Any")을 남긴다. 값은 4 KiB까지이고 넘으면 글자 경계에서 자른다. 저장하지 않은 변경은 목록에 나오지 않는다. 이 태그가 생기기 전에 저장한 함수도 다시 저장해야 나온다.
+- **MEN2b 함수의 색인 태그.** 목록은 함수를 열지 않고 에셋 색인의 태그로 만든다. 드러낸 General 함수를 저장할 때 `MaterialFunction.Library`(값 "1"), `MaterialFunction.Category`(분류마다), `MaterialFunction.Caption`, `MaterialFunction.Description`, `MaterialFunction.Input`(입력의 핀 타입 이름마다), `MaterialFunction.Output`(출력이 있으면 "Any")을 남긴다. 레이어와 혼합은 드러내지 않아도 쓰임 `MaterialFunction.Usage`를 남긴다(15.8절). 값은 4 KiB까지이고 넘으면 글자 경계에서 자른다. 저장하지 않은 변경은 목록에 나오지 않는다. 이 태그가 생기기 전에 저장한 함수도 다시 저장해야 나온다.
 - **MEN2c 다시 모으기.** 셸 에셋 알림(색인 revision — `AssetEditorArgs::assetEvents`)마다 함수 목록을 다시 모으고, 달라졌을 때만 Palette를 바꾼다. 그때 열려 있던 노드 메뉴는 닫는다.
 - **MEN3 New Comment.** 이름은 선택과 상관없이 늘 "New Comment"다. 끌어 놓으면 노드 메뉴의 주석 항목과 같다: 고른 것이 있으면 그것을 감싸고, 없으면 그 자리에 빈 주석을 만든 뒤 이름 칸을 연다(UE `CreateNewMaterialExpressionComment`와 같다).
 - **MEN4 키 표.** UE 기본값 그대로다. 조합 키까지 똑같아야 만든다. 만들기 동작은 NodeGraph GD-V106이 정한다.

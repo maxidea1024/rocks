@@ -962,10 +962,22 @@ TEST(Material_FunctionLibraryTags) {
         }
     });
 
-    REQUIRE(edit([](MaterialFunction& value) noexcept {
-        value.usage = material::MaterialFunctionUsage::Layer;
-    }));
-    collect(onlyCaption);
+    // 레이어와 혼합은 드러내지 않고 쓰임만 적는다.
+    const struct {
+        material::MaterialFunctionUsage usage;
+        StringView value;
+    } usages[] = {
+        {material::MaterialFunctionUsage::Layer, MaterialFunctionLayerUsageTagValue},
+        {material::MaterialFunctionUsage::LayerBlend, MaterialFunctionBlendUsageTagValue}};
+    for (const auto& expected : usages) {
+        REQUIRE(edit([&](MaterialFunction& value) noexcept { value.usage = expected.usage; }));
+        collect([&](Span<const PackageTag> tags) noexcept {
+            CHECK(tags.Size() == 2);
+            CHECK(count(tags, MaterialFunctionCaptionTagKey, "Soft Blend") == 1);
+            CHECK(count(tags, MaterialFunctionUsageTagKey, expected.value) == 1);
+        });
+    }
+
     registrations.Clear();
 }
 
