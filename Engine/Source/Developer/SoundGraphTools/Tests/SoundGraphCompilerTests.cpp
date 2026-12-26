@@ -98,7 +98,7 @@ PlayerDocument BuildPlayerDocument(SoundDocument& document) noexcept {
     nodes.volume = document.AddInput("Sound.Input.Float", "Volume", VolumeDefault);
     nodes.output = document.Add("Sound.Output.Mono");
     SoundPinValue clip(document.env.objects.ObjectAllocator());
-    clip.clipAsset = ClipAssetId;
+    clip.clipAsset = AssetId{ClipAssetId};
     document.SetValue(nodes.player, "Clip", clip);
     document.Connect(nodes.onPlay, "On Play", nodes.player, "Play");
     document.Connect(nodes.player, "Out 0", nodes.gain, "In");
@@ -260,7 +260,7 @@ TEST(SoundGraphTools_CompileFlattensCollapsedGraphs) {
     const Guid volume = document.AddInput("Sound.Input.Float", "Volume", VolumeDefault);
     const Guid output = document.Add("Sound.Output.Mono");
     SoundPinValue clipValue(env.objects.ObjectAllocator());
-    clipValue.clipAsset = ClipAssetId;
+    clipValue.clipAsset = AssetId{ClipAssetId};
     document.SetValue(player, "Clip", clipValue);
     document.Connect(onPlay, "On Play", player, "Play");
     document.Connect(player, "On Finished", output, "On Finished");

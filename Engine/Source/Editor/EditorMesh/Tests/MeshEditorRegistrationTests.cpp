@@ -2,6 +2,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../../EditorBackend/Tests/PlacedAssetFieldTestSupport.h"
 #include "../Private/MeshEditorRegistration.h"
 
 #include <EditorFramework/Commands/EditorCommands.h>
@@ -18,9 +19,14 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
+#include <Object/ModuleRegistration.h>
 #include <Object/NativeClass.h>
+#include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <UiCore/ThemeColors.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
+#include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/WorldIntegrationTypes.h>
 
 // 메시 편집기 등록 시험이다(Docs/Design/MeshEditor 6.10절 MX1): StaticMesh·SkeletalMesh 종류·편집기
 // 둘·명령 셋 둘을 올리고, 두 번이면 AlreadyExists, 종류가 이미 있으면 올린 것을 모두 되감는다.
@@ -205,6 +211,35 @@ TEST(MeshEditor_RegistersKindsEditorsAndCommandSets) {
     REQUIRE(registration.Register(shell.Shell(), {}));
     CHECK(shell.commands.FindSet(editor::StaticMeshEditorCommandSetName) == staticSet);
     CHECK(shell.commands.FindSet(editor::SkeletalMeshEditorCommandSetName) == skeletalSet);
+    registration.Release();
+}
+
+// 메시 종류는 레벨에 놓을 수 있고, 만드는 Actor의 루트에 메시를 쓴다(RocksStrata 42.10절 2).
+TEST(MeshEditor_PlaceableMeshes) {
+    SystemAllocator allocator;
+    MeshEditorTestShell shell(allocator);
+    MeshEditorRegistration registration(allocator);
+    REQUIRE(registration.Register(shell.Shell(), {}));
+
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterWorldTypes(modules));
+    REQUIRE(RegisterWorldIntegrationTypes(modules));
+    struct Row {
+        TypeId mesh;
+        TypeId actor;
+    };
+    const Row rows[] = {{ObjectTypeIdOf<StaticMesh>(), ObjectTypeIdOf<StaticMeshActor>()},
+                        {ObjectTypeIdOf<SkeletalMesh>(), ObjectTypeIdOf<SkeletalMeshActor>()}};
+    for (const Row& row : rows) {
+        const editor::AssetPlacement* placement = shell.kinds.Placement(row.mesh);
+        REQUIRE(placement != nullptr);
+        CHECK(placement->actor == row.actor);
+        CHECK(editor_placement_test::TakesPlacedAsset(allocator, types, placement->actor,
+                                                      placement->rootField));
+    }
+
+    CHECK(modules.Unregister());
     registration.Release();
 }
 

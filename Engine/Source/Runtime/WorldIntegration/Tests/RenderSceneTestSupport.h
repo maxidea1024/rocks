@@ -548,9 +548,11 @@ struct SceneRig {
         return AddMeshTo(*world, actor, MaterialAsset);
     }
 
-    // target 월드에 메시(slot 0 머티리얼 material)를 가진 컴포넌트를 더한다.
-    ObjectHandle AddMeshTo(World& target, ObjectHandle& actor, AssetId material) noexcept {
-        auto spawned = target.SpawnActor<SceneActor>();
+    // target 월드에 메시(slot 0 머티리얼 material)를 가진 컴포넌트를 더한다. Actor는 params로
+    // 만든다.
+    ObjectHandle AddMeshTo(World& target, ObjectHandle& actor, AssetId material,
+                           const SpawnParams& params = {}) noexcept {
+        auto spawned = target.SpawnActor<SceneActor>(params);
         if (!spawned) {
             return {};
         }

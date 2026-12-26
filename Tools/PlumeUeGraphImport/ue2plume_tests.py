@@ -11,7 +11,10 @@ numeric even through a reroute, only the enum literal pin is typed), and the rea
 string (06.12.21 PU4f4a — FortniteMainBranch version 260), and the UE int default parse, UsageSelector and the
 SpawnInfo struct zero default (06.12.23 PU4f5b), and the enum default value redirects, function output pins in
 Outputs order and duplicate call names (UE IsNumeric suffix, FName number suffix, port call) with Module aliases
-through nested calls (06.12.24 PU4f5c — PUD128). Exit code 1 when a check fails.
+through nested calls (06.12.24 PU4f5c — PUD128), and the curve data interface defaults (09.11.9 PU8e2): the reader's
+27-byte RichCurveKey (current and legacy inner-tag arrays), omitted tag defaults, curve value rules, class mapping, pin
+types, same-name Input nodes, CurveAsset and unmapped subobjects, and the --ue-luts header. Exit code 1 when a check
+fails.
 """
 
 import base64
@@ -27,6 +30,8 @@ ENGINE = HERE.parents[1] / "Engine"
 sys.path.insert(0, str(HERE))
 from ue2plume import (NAMESPACE, ZERO_GUID, Callees, ConvertError, Enums, convert,  # noqa: E402
                       load_rocks_enums, parse_int_default)
+import generate_library  # noqa: E402
+import uasset_reader  # noqa: E402
 
 FLOAT = "/Script/Niagara.NiagaraFloat"
 SPAWN_INFO = "/Script/Niagara.NiagaraSpawnInfo"
@@ -40,6 +45,21 @@ SOURCE_OUTER = "Pkg." + SOURCE
 GRAPH_OUTER = SOURCE_OUTER + ".NiagaraGraph_0"
 PATH = "Test/Graph"
 INPUT = "NiagaraNodeInput_0"
+CURVE_DI = "/Script/Niagara.NiagaraDataInterfaceCurve"
+VECTOR2_CURVE_DI = "/Script/Niagara.NiagaraDataInterfaceVector2DCurve"
+MESH_INFO_DI = "/Script/Niagara.NiagaraDataInterfaceMeshRendererInfo"
+# UE MAX_flt(FRealCurve 기본 DefaultValue)다.
+UE_MAX_FLT = struct.unpack("<f", struct.pack("<I", 0x7F7FFFFF))[0]
+# UE5 판: 옛 태그(PROPERTY_TAG_EXTENSION 전 — struct 배열에 inner 태그)와 지금 태그(COMPLETE_TYPE_NAME).
+UE5_LEGACY_TAGS = 1009
+UE5_COMPLETE_TAGS = 1012
+# UE 키 enum 번호(RichCurve.h·RealCurve.h).
+RCIM_LINEAR, RCIM_CUBIC, RCIM_NONE = 0, 2, 3
+RCTM_AUTO, RCTM_USER, RCTM_NONE, RCTM_SMART_AUTO = 0, 1, 3, 4
+RCTWM_NONE, RCTWM_BOTH = 0, 3
+# 커브 포트 공통 칸(CurvePortBase — 09.11.2, lut 빼고) 차례다.
+CURVE_COMMON_FIELDS = ["useLut", "optimizeLut", "overrideOptimizeThreshold", "optimizeThreshold", "exposeCurve",
+                       "exposedName"]
 REROUTE = "NiagaraNodeReroute_0"
 
 
@@ -477,10 +497,264 @@ def test_nested_module_alias():
             and not nested_module_alias("Local.X", self_call=True))
 
 
+# ---- 커브 DI 기본값(09.11.9 PU8e2) ----
+
+def rich_key(time, value, interp=RCIM_LINEAR, tangent=RCTM_AUTO, weight=RCTWM_NONE, tangents=(0.0, 0.0, 0.0, 0.0)):
+    return {"interpMode": interp, "tangentMode": tangent, "tangentWeightMode": weight, "time": time, "value": value,
+            "arriveTangent": tangents[0], "arriveTangentWeight": tangents[1], "leaveTangent": tangents[2],
+            "leaveTangentWeight": tangents[3]}
+
+
+def rocks_key(time, value, interp="Linear", tangent="Auto", weight="None", tangents=(0.0, 0.0, 0.0, 0.0)):
+    return {"time": time, "value": value, "interp": interp, "tangentMode": tangent, "tangentWeight": weight,
+            "arriveTangent": tangents[0], "arriveTangentWeight": tangents[1], "leaveTangent": tangents[2],
+            "leaveTangentWeight": tangents[3]}
+
+
+def rich_curve(keys=None, **fields):
+    curve = {"_struct": "RichCurve", **fields}
+    if keys is not None:
+        curve["Keys"] = keys
+    return curve
+
+
+def curve_input(name, di_name, ref=CURVE_DI, input_name="Curve"):
+    props = {"Input": {"name": input_name, "type": type_ref(ref)}, "Usage": "ENiagaraInputNodeUsage::Parameter"}
+    if di_name is not None:
+        props["DataInterface"] = {"ref": f"{GRAPH_OUTER}.{name}.{di_name}"}
+    return node("NiagaraNodeInput", name, [pin(input_name, "out", ref)], props)
+
+
+def curve_di(input_node, di_name, props, cls="NiagaraDataInterfaceCurve"):
+    return {"class": cls, "name": di_name, "outer": f"{GRAPH_OUTER}.{input_node}", "props": props}
+
+
+def curve_graph(props, cls="NiagaraDataInterfaceCurve", ref=CURVE_DI):
+    """Input 노드 하나와 그 DI 하위 객체(props)의 변환 결과(document, warnings, ue_luts)."""
+    warnings, luts = [], []
+    nodes = [curve_input(INPUT, "Di", ref)]
+    graph = {"class": "NiagaraGraph", "name": "NiagaraGraph_0", "outer": SOURCE_OUTER,
+             "props": {"Nodes": [{"ref": f"{GRAPH_OUTER}.{item['name']}"} for item in nodes]}}
+    text, _, _ = convert({"engine": ENGINE, "content": None, "ue_exports": [graph, *nodes, curve_di(INPUT, "Di", props, cls)],
+                          "source": SOURCE, "path": PATH, "role": "Module", "asset_id": ZERO_GUID,
+                          "version_id": ZERO_GUID, "properties": {}, "header": [], "warnings": warnings,
+                          "ue_luts": luts})
+    document = json.loads("".join(line for line in text.splitlines(True) if not line.startswith("//")))
+    return document, warnings, luts
+
+
+def curve_fails(props, text, cls="NiagaraDataInterfaceCurve", ref=CURVE_DI):
+    try:
+        curve_graph(props, cls, ref)
+    except ConvertError as error:
+        return text in str(error)
+    return False
+
+
+def fname_bytes(names, text, number=0):
+    return struct.pack("<ii", names.index(text), number)
+
+
+def key_bytes(key):
+    return struct.pack("<BBB6f", key["interpMode"], key["tangentMode"], key["tangentWeightMode"], key["time"],
+                       key["value"], key["arriveTangent"], key["arriveTangentWeight"], key["leaveTangent"],
+                       key["leaveTangentWeight"])
+
+
+def read_keys(ue5, keys):
+    """uasset_reader로 TArray<FRichCurveKey> 값 byte를 읽는다(ue5 < COMPLETE_TYPE_NAME이면 inner 태그가 붙는다)."""
+    names = ["None", "Keys", "StructProperty", "RichCurveKey"]
+    body = b"".join(key_bytes(key) for key in keys)
+    data = struct.pack("<i", len(keys))
+    if ue5 < UE5_COMPLETE_TAGS:
+        # LoadPropertyTagNoFullType: Name·Type·Size·ArrayIndex·StructName·StructGuid·HasPropertyGuid.
+        data += (fname_bytes(names, "Keys") + fname_bytes(names, "StructProperty") + struct.pack("<ii", len(body), 0)
+                 + fname_bytes(names, "RichCurveKey") + bytes(16) + b"\0")
+        type_name = ("ArrayProperty", [("StructProperty", [])])
+    else:
+        type_name = ("ArrayProperty", [("StructProperty", [("RichCurveKey", [])])])
+    data += body
+    package = object.__new__(uasset_reader.Package)
+    package.data, package.names, package.ue5, package.text_dev_notes, package.soft_path_count = data, names, ue5, False, 0
+    reader = uasset_reader.Reader(data, names, 0, len(data))
+    value = package.read_value(reader, type_name, len(data), False)
+    return value, reader.pos == len(data)
+
+
+def test_rich_curve_key_read():
+    # FRichCurveKey::Serialize(RichCurve.cpp 163–183)는 태그 없는 27 byte다. 옛 판 배열은 inner struct 태그가 앞에 온다.
+    keys = [rich_key(0.0, 0.451019, RCIM_CUBIC, RCTM_USER, RCTWM_BOTH, (0.5, 0.25, -0.5, 0.125)),
+            rich_key(1.0, -2.0)]
+    expected = [{name: struct.unpack("<f", struct.pack("<f", value))[0] if isinstance(value, float) else value
+                 for name, value in key.items()} for key in keys]
+    return (len(key_bytes(keys[0])) == 27 and read_keys(UE5_COMPLETE_TAGS, keys) == (expected, True)
+            and read_keys(UE5_LEGACY_TAGS, keys) == (expected, True) and read_keys(UE5_LEGACY_TAGS, []) == ([], True))
+
+
+def test_curve_omitted_defaults():
+    # 태그가 모두 생략된 DI는 UE 기본값이다(CurveBase.cpp·Curve.cpp 생성자, FRealCurve — 09.11.9 표 행마다).
+    document, warnings, luts = curve_graph({})
+    entry = document["version"]["portDefaults"]
+    float_lut = [luts[0]["lut"][field] for field in ("LUTMinTime", "LUTMaxTime", "LUTInvTimeRange",
+                                                      "LUTNumSamplesMinusOne")]
+    return (entry == [{"node": node_id(INPUT), "class": "CurvePort", "properties": {
+        "useLut": True, "optimizeLut": True, "overrideOptimizeThreshold": False,
+        "optimizeThreshold": struct.unpack("<f", struct.pack("<f", 0.01))[0], "exposeCurve": False,
+        "exposedName": "Float Curve",
+        "curve": {"keys": [], "defaultValue": None, "preExtrapolation": "Constant", "postExtrapolation": "Constant"}}}]
+        and not warnings and luts[0]["lut"]["values"] == [0]
+        and float_lut == [0, 0x3F800000, 0x3F800000, 0]
+        and find(document, INPUT)["properties"]["value"]["type"] == "CurvePort")
+
+
+def test_curve_written_fields():
+    # 적힌 칸은 그 값이다(기본값과 같은 칸도 낸다). 저장 LUT 칸은 float bit다.
+    props = {"Curve": rich_curve([rich_key(0.25, 1.0, RCIM_CUBIC, RCTM_USER, tangents=(0.0, 0.0, -1.25, 0.0))],
+                                 DefaultValue=2.5, PreInfinityExtrap="RCCE_Linear",
+                                 PostInfinityExtrap="ERichCurveExtrapolation::RCCE_Oscillate"),
+             "bUseLUT": False, "bOptimizeLUT": False, "bOverrideOptimizeThreshold": True, "OptimizeThreshold": 0.5,
+             "bExposeCurve": True, "ExposedName": "Lathe", "ShaderLUT": [1.0, 0.5], "LUTMinTime": 0.25,
+             "LUTInvTimeRange": 2.0, "LUTNumSamplesMinusOne": 1.0, "MergeId": "0" * 32, "ExposedTexture": {"ref": ""}}
+    document, _, luts = curve_graph(props)
+    properties = document["version"]["portDefaults"][0]["properties"]
+    return (properties == {
+        "useLut": False, "optimizeLut": False, "overrideOptimizeThreshold": True, "optimizeThreshold": 0.5,
+        "exposeCurve": True, "exposedName": "Lathe",
+        "curve": {"keys": [rocks_key(0.25, 1.0, "Cubic", "User", tangents=(0.0, 0.0, -1.25, 0.0))],
+                  "defaultValue": 2.5, "preExtrapolation": "Linear", "postExtrapolation": "Oscillate"}}
+        and luts == [{"script": PATH, "node": node_id(INPUT), "input": "Curve", "class": "CurvePort", "lut": {
+            "values": [0x3F800000, 0x3F000000], "LUTMinTime": 0x3E800000, "LUTMaxTime": 0x3F800000,
+            "LUTInvTimeRange": 0x40000000, "LUTNumSamplesMinusOne": 0x3F800000}}])
+
+
+def test_curve_value_rules():
+    # MAX_flt 기본값은 기본값 없음, RCCE_None은 Cycle, SmartAuto는 User + 경고, 숨은 None 방식·NaN은 ConvertError.
+    document, warnings, _ = curve_graph({"Curve": rich_curve(
+        [rich_key(0.0, 1.0, RCIM_CUBIC, RCTM_SMART_AUTO, tangents=(0.5, 0.0, 0.5, 0.0))], DefaultValue=UE_MAX_FLT,
+        PreInfinityExtrap="RCCE_None", PostInfinityExtrap="RCCE_None")})
+    curve = document["version"]["portDefaults"][0]["properties"]["curve"]
+    return (curve == {"keys": [rocks_key(0.0, 1.0, "Cubic", "User", tangents=(0.5, 0.0, 0.5, 0.0))],
+                      "defaultValue": None, "preExtrapolation": "Cycle", "postExtrapolation": "Cycle"}
+            and len(warnings) == 1 and "SmartAuto" in warnings[0]
+            and curve_fails({"Curve": rich_curve([rich_key(0.0, 1.0, RCIM_NONE)])}, "interp mode 3")
+            and curve_fails({"Curve": rich_curve([rich_key(0.0, 1.0, tangent=RCTM_NONE)])}, "tangent mode 3")
+            and curve_fails({"Curve": rich_curve([rich_key(0.0, float("nan"))])}, "NaN")
+            and curve_fails({"Curve": rich_curve(PreInfinityExtrap="RCCE_Bogus")}, "RCCE_Bogus")
+            and curve_fails({"Curve": rich_curve(Bogus=1)}, "unknown RichCurve fields")
+            and curve_fails({"Bogus": 1}, "unknown NiagaraDataInterfaceCurve fields")
+            and curve_graph({"Curve": rich_curve([rich_key(float("inf"), 1.0)])})[0]["version"]["portDefaults"][0]
+            ["properties"]["curve"]["keys"][0]["time"] == "inf")
+
+
+def test_curve_class_mapping():
+    # 커브 DI 다섯 class → 포트, 성분 칸 이름, class별 ExposedName 기본값. 대응 없는 DI 타입은 dataPort다.
+    if list(curve_graph({})[0]["version"]["portDefaults"][0]["properties"]) != [*CURVE_COMMON_FIELDS, "curve"]:
+        return False
+    cases = [("NiagaraDataInterfaceVector2DCurve", "Vector2CurvePort", ["xCurve", "yCurve"], "Vector2 Curve"),
+             ("NiagaraDataInterfaceVectorCurve", "VectorCurvePort", ["xCurve", "yCurve", "zCurve"], "Vector3 Curve"),
+             ("NiagaraDataInterfaceVector4Curve", "Vector4CurvePort", ["xCurve", "yCurve", "zCurve", "wCurve"],
+              "Vector4 Curve"),
+             ("NiagaraDataInterfaceColorCurve", "ColorCurvePort", ["redCurve", "greenCurve", "blueCurve", "alphaCurve"],
+              "Color Curve")]
+    for cls, port, fields, exposed in cases:
+        document, _, luts = curve_graph({}, cls, "/Script/Niagara." + cls)
+        entry = document["version"]["portDefaults"][0]
+        if (entry["class"] != port or entry["properties"]["exposedName"] != exposed
+                or list(entry["properties"])[len(CURVE_COMMON_FIELDS):] != fields
+                or find(document, INPUT)["properties"]["value"]["type"] != port
+                or luts[0]["lut"]["values"] != [0] * len(fields)):
+            return False
+    mesh = run([curve_input(INPUT, None, MESH_INFO_DI)])
+    return (find(mesh, INPUT)["properties"]["value"]["type"] == "dataPort" and "portDefaults" not in mesh["version"]
+            and curve_fails({}, "does not match the input type", "NiagaraDataInterfaceVector2DCurve", CURVE_DI))
+
+
+def test_curve_port_call_types():
+    # 포트 함수 호출의 portType과 DI 핀 타입은 포트 class다(대응 없는 DI는 dataPort — 컴파일이 UnsupportedFeature).
+    def call(ref):
+        return node("NiagaraNodeFunctionCall", "Call", [pin("Curve", "in", ref, links=[f"{INPUT}.Curve"]),
+                                                       pin("X", "in", FLOAT, default="0.0"),
+                                                       pin("Value", "out", FLOAT)],
+                    {"Signature": {"Name": "SampleCurve"}, "FunctionScript": {}, "FunctionDisplayName": "Call"})
+    document = run([curve_input(INPUT, "Di", CURVE_DI), call(CURVE_DI)], [curve_di(INPUT, "Di", {})])
+    blocked = run([curve_input(INPUT, None, MESH_INFO_DI), call(MESH_INFO_DI)])
+    value = find(document, "Call")["properties"]["value"]
+    return (value["portType"] == "CurvePort" and value["inputs"][0]["type"] == "CurvePort"
+            and find(blocked, "Call")["properties"]["value"]["portType"] == "dataPort")
+
+
+def test_curve_same_name_inputs():
+    # 같은 이름 Input 노드마다 원소를 낸다. DI 칸이 다르면 ConvertError다(UE 노출 입력은 하나).
+    def graph(second_value):
+        first, second = curve_input(INPUT, "Di"), curve_input("NiagaraNodeInput_1", "Di")
+        extra = [curve_di(INPUT, "Di", {"Curve": rich_curve([rich_key(0.0, 1.0)])}),
+                 curve_di("NiagaraNodeInput_1", "Di", {"Curve": rich_curve([rich_key(0.0, second_value)])})]
+        return run([first, second], extra)
+    try:
+        graph(2.0)
+        differ = False
+    except ConvertError as error:
+        differ = "different data interface default" in str(error)
+    same = graph(1.0)["version"]["portDefaults"]
+    return differ and [item["node"] for item in same] == [node_id(INPUT), node_id("NiagaraNodeInput_1")]
+
+
+def test_curve_rejected_subobjects():
+    # CurveAsset이 있거나, 대응 없는 DI 하위 객체이거나, DI 하위 객체 없는 커브 Input이면 ConvertError다.
+    mesh = curve_input(INPUT, "Di", MESH_INFO_DI)
+    return (curve_fails({"CurveAsset": {"ref": "/Game/Curves.Lathe"}}, "CurveAsset is set")
+            and curve_graph({"CurveAsset": {"ref": ""}})[0]["version"]["portDefaults"][0]["class"] == "CurvePort"
+            and raises([mesh], "no port rule", [curve_di(INPUT, "Di", {}, "NiagaraDataInterfaceMeshRendererInfo")])
+            and raises([curve_input(INPUT, None)], "has no data interface object")
+            and raises([curve_input(INPUT, "Missing")], "is not an export"))
+
+
+def test_ue_luts_header():
+    # --ue-luts 헤더: 원소마다 스크립트·노드·Input·class·칸 넷·값(float bit hex), 값 배열은 원소 번호 이름.
+    record = {"script": "Modules/A", "node": node_id(INPUT), "input": "Curve", "class": "CurvePort",
+              "lut": {"values": [0x3F800000, 0], "LUTMinTime": 0, "LUTMaxTime": 0x3F800000,
+                      "LUTInvTimeRange": 0x3F800000, "LUTNumSamplesMinusOne": 0x3F800000}}
+    text = generate_library.ue_luts_header([record])
+    return ("inline constexpr uint32 CurveUeLut0Values[] = {\n    0x3F800000, 0x00000000,\n};" in text
+            and f'.node = "{node_id(INPUT)}",' in text and '.portClass = "CurvePort",' in text
+            and ".samplesMinusOne = 0x3F800000," in text and ".valueCount = 2," in text
+            and text.startswith("// Generated by") and text.endswith("} // namespace rocks::plume_cook_test\n"))
+
+
+def test_ue_luts_full_list():
+    # 경로 인자를 줘도 --ue-luts는 SCRIPTS 전체에서 만든다(convert_script를 SCRIPTS마다 부른다 — 패키지 없이 확인).
+    seen = []
+    original, original_ids = generate_library.convert_script, generate_library.load_ids
+    generate_library.convert_script = lambda content, script, ids, ue_luts=None, warnings=None: (
+        seen.append((script["path"], ue_luts is not None)) or ("", 0, 0))
+    generate_library.load_ids = lambda: {script["path"]: (ZERO_GUID, ZERO_GUID) for script in generate_library.SCRIPTS}
+    first = generate_library.SCRIPTS[0]["path"]
+    with tempfile.TemporaryDirectory() as folder:
+        header = Path(folder) / "Luts.h"
+        argv, sys.argv = sys.argv, ["generate_library.py", folder, "--dry", "--ue-luts", str(header), first]
+        environment = dict(generate_library.os.environ)
+        generate_library.os.environ["ROCKS_CLANG_FORMAT"] = sys.executable
+        original_run = generate_library.subprocess.run
+        generate_library.subprocess.run = lambda *args, **kwargs: None
+        try:
+            generate_library.main()
+        finally:
+            sys.argv = argv
+            generate_library.convert_script, generate_library.load_ids = original, original_ids
+            generate_library.subprocess.run = original_run
+            generate_library.os.environ.clear()
+            generate_library.os.environ.update(environment)
+        written = header.read_text(encoding="utf-8")
+    full = [(script["path"], True) for script in generate_library.SCRIPTS]
+    return seen == [(first, False)] + full and written.startswith("// Generated by")
+
+
 TESTS = [test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
          test_op_enum_numeric_input, test_static_switch_exposed_selector, test_text_dev_notes, test_int_default,
          test_usage_selector_struct, test_enum_value_redirect, test_function_output_pins, test_duplicate_call_names,
-         test_nested_module_alias]
+         test_nested_module_alias, test_rich_curve_key_read, test_curve_omitted_defaults, test_curve_written_fields,
+         test_curve_value_rules, test_curve_class_mapping, test_curve_port_call_types, test_curve_same_name_inputs,
+         test_curve_rejected_subobjects, test_ue_luts_header, test_ue_luts_full_list]
 
 
 def main():

@@ -92,7 +92,7 @@ TypeId AssetKindRegistry::CommonKindType(Span<const TypeId> types) const noexcep
 }
 
 Result<AssetKindToken> AssetKindRegistry::Register(AssetKindDesc&& desc) noexcept {
-    if (desc.type == TypeId{} || desc.displayName.IsEmpty()) {
+    if (desc.type == TypeId{} || desc.displayName.IsEmpty() || desc.placement.IsPartial()) {
         return Result<AssetKindToken>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -203,6 +203,11 @@ Result<void> AssetKindRegistry::Open(TypeId type, AssetId id) noexcept {
 const AssetPreview* AssetKindRegistry::Preview(TypeId type) const noexcept {
     const AssetKindDesc* kind = Find(type);
     return kind != nullptr && kind->preview.IsBound() ? &kind->preview : nullptr;
+}
+
+const AssetPlacement* AssetKindRegistry::Placement(TypeId type) const noexcept {
+    const AssetKindDesc* kind = Find(type);
+    return kind != nullptr && kind->placement.IsSet() ? &kind->placement : nullptr;
 }
 
 void AssetKindRegistry::Release(uint64 handle) noexcept {

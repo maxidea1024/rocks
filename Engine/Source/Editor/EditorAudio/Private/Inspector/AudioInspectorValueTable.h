@@ -36,6 +36,8 @@ struct AudioInspectorValueColumn {
 };
 
 struct AudioInspectorValueTableArgs {
+    // 숨긴 열을 사용자 설정에 남기는 이름이다. 비면 남기지 않는다.
+    StringView name{};
     // 프로그램이 끝날 때까지 산다.
     Span<const AudioInspectorValueColumn> columns;
     // 열과 값의 글자다(AudioInspectorValueRow::SetValue).
@@ -53,9 +55,9 @@ struct AudioInspectorValueTableArgs {
 // 만든다. UI 스레드 전용이다.
 //
 // 사용 예:
-//   (void)table->Initialize({.columns = Columns, .format = ..., .emptyText = NoBusesText});
-//   table->Begin();
-//   if (AudioInspectorValueRow* row = table->Add(bus.key, bus.asset)) {
+//   (void)table->Initialize({.name = "Buses", .columns = Columns, .format = ..., .emptyText =
+//   NoBusesText}); table->Begin(); if (AudioInspectorValueRow* row = table->Add(bus.key,
+//   bus.asset)) {
 //       row->SetText(NameColumn, name);
 //       row->SetValue(PeakColumn, AudioInspectorLevelStamp(bus.peak, decibels));
 //   }
@@ -138,6 +140,7 @@ private:
     Result<SharedPtr<ui::Element>> MakeRowMenu() noexcept;
 
     Allocator& allocator_;
+    AudioInspectorPreferences& preferences_;
     SharedPtr<ui::TextShaper> shaper_;
     AudioInspectorAssets assets_;
     Optional<AudioInspectorValueTableArgs> args_;
