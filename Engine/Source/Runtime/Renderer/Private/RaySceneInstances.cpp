@@ -9,6 +9,8 @@
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
+#include <RendererShaders/RendererShaderTypes.h>
+#include <Shared/RaySceneLayout.h>
 
 #include "RaySceneSections.h"
 
@@ -64,15 +66,17 @@ RaySurfaceKind RaySurfaceOf(const RenderScene& scene, uint32 row,
 
 RaySceneInstances::RaySceneInstances(Allocator& allocator) noexcept
     : rows_(allocator), views_(allocator), candidates_(allocator), records_(allocator),
-      terrain_(allocator) {
+      opacityRefs_(allocator), maskedRecords_(allocator), terrain_(allocator) {
 }
 
 Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene& gpuScene,
                                        const RenderMeshTable& meshes,
                                        const RenderMaterialTable& materials,
-                                       RayGeometryCache& geometries,
+                                       RayGeometryCache& geometries, RayOpacityCache& opacity,
                                        Span<const RaySceneViewDesc> views,
                                        const RaySceneSettings& settings, uint64 frame) noexcept {
+    ++update_;
+    maskedRecords_.Clear();
     views_.Clear();
     candidates_.Clear();
     const uint32 rowCount = scene.RowCount();
@@ -154,6 +158,14 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
                 continue;
             }
 
+            if (entry.masked && entry.opacityUpdate != update_) {
+                if (auto requested =
+                        RequestOpacity(scene, meshes, materials, settings, opacity, row, gpuRow);
+                    !requested) {
+                    return requested;
+                }
+            }
+
             graphics::RayInstance instance;
             instance.SetId(gpuRow, static_cast<uint8>(entry.traits.mask));
             instance.SetHitGroup(entry.records.first, RayInstanceFlagsOf(entry.traits));
@@ -213,7 +225,14 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
         return held ? Result<void>::Success() : Result<void>::Failure(held.Error());
     }
 
+    if (opacityRefs_.Size() < records_.Values().Size()) {
+        if (auto sized = opacityRefs_.TryResize(records_.Values().Size()); !sized) {
+            return sized;
+        }
+    }
+
     const RenderMesh& mesh = *meshes.Find(geometry.mesh);
+    bool masked = false;
     RayInstanceTraits traits;
     uint32 triangle = geometry.firstTriangle;
     uint32 record = entry.records.first;
@@ -227,16 +246,84 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
         const uint32 sectionFlags = SectionFlagsOf(scene, materials, row, section);
         AddRaySection(sectionFlags, flags, record == entry.records.first, firstFlags, traits);
         records_.Set(record, shader::ShaderUint4{triangle, sectionFlags, section, 0});
+        opacityRefs_[record] = RayOpacityRef{};
+        masked = masked || (sectionFlags & RayGeometryMasked) != 0;
         triangle += triangles;
         ++record;
     }
 
     entry.traits = traits;
+    entry.masked = masked;
     entry.generation = generation;
     entry.flags = flags;
     entry.materialStamp = stamp;
     entry.geometrySerial = geometry.serial;
     return Result<void>::Success();
+}
+
+// 마스크 구획마다 테이블을 요청하고 기록을 목록에 넣는다.
+Result<void> RaySceneInstances::RequestOpacity(const RenderScene& scene,
+                                               const RenderMeshTable& meshes,
+                                               const RenderMaterialTable& materials,
+                                               const RaySceneSettings& settings,
+                                               RayOpacityCache& opacity, uint32 row,
+                                               uint32 gpuRow) noexcept {
+    Row& entry = rows_[row];
+    const RenderMeshId meshId = scene.Mesh(row);
+    const RenderMesh& mesh = *meshes.Find(meshId);
+    for (uint32 index = 0; index < entry.records.count; ++index) {
+        const uint32 record = entry.records.first + index;
+        const shader::ShaderUint4 value = records_.Values()[record];
+        if ((value.y & RayGeometryMasked) == 0) {
+            continue;
+        }
+
+        // 마스크 구획의 머티리얼은 늘 구획의 것이다(엔진 기본 머티리얼은 불투명이다).
+        const uint32 section = value.z;
+        const RenderMaterialId id = scene.SectionMaterials(row)[section];
+        const RenderMaterial* const material = materials.Find(id);
+        if (material == nullptr || !RayOpacityNeeded(material->traits)) {
+            continue;
+        }
+
+        // 껐으면 캐시가 테이블을 모두 놓았으므로 목록에만 넣어 기록의 옛 자리를 지운다.
+        if (settings.opacity) {
+            if (auto requested =
+                    opacity.Request(opacityRefs_[record], RayOpacityKey{meshId, section, id},
+                                    mesh.sections[section].indexCount / 3, gpuRow);
+                !requested) {
+                return requested;
+            }
+        }
+
+        if (auto pushed = maskedRecords_.TryPushBack(record); !pushed) {
+            return pushed;
+        }
+    }
+
+    entry.opacityUpdate = update_;
+    return Result<void>::Success();
+}
+
+Result<void> RaySceneInstances::ApplyOpacity(const RayOpacityCache& opacity) noexcept {
+    if (maskedRecords_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = records_.Reserve(static_cast<uint32>(maskedRecords_.Size())); !reserved) {
+        return reserved;
+    }
+
+    for (const uint32 record : maskedRecords_) {
+        shader::ShaderUint4 value = records_.Values()[record];
+        const uint32 place = opacity.PlaceOf(opacityRefs_[record]);
+        if (value.w != place) {
+            value.w = place;
+            records_.Set(record, value);
+        }
+    }
+
+    return records_.BuildRanges();
 }
 
 void RaySceneInstances::FreeRecords(Row& row) noexcept {

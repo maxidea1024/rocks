@@ -42,6 +42,12 @@ struct RaySceneSettings {
     // 이 LOD까지는 WPO가 있는 지형의 정점을 프레임마다 다시 쓴다. −1이면 모양이 바뀔 때만 쓴다
     // (r.RayTracing.Geometry.Landscape.LODsUpdateEveryFrame).
     int32 terrainWpoLastLod = 0;
+    // 마스크 머티리얼의 구멍을 광선이 지나간다(8.2절). 거짓이면 구멍 없는 면이다.
+    bool opacity = true;
+    // 불투명도 테이블의 합의 상한(MB)이다.
+    uint32 opacityMemoryMegabytes = 64;
+    // 한 프레임에 평가하는 작은 삼각형 수의 상한이다.
+    uint32 opacityEvaluationsPerFrame = 2000000;
 
     bool operator==(const RaySceneSettings&) const noexcept = default;
 };

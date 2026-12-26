@@ -5564,7 +5564,15 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         // 광선 추적 장면의 움직이는 정점(Docs/Design/RayScene 4.7절)이다. 셰이더가 없으면 쓸 때
         // 알린다.
         if (!meshless && (traits.engineDefaultMaterial || RayVertexDeformNeeded(traits))) {
-            return PrepareRayDeformPass(*found, meshInput, textureCount, *target);
+            if (const char* reason =
+                    PrepareRayDeformPass(*found, meshInput, textureCount, *target)) {
+                return reason;
+            }
+        }
+
+        // 광선 추적 장면의 마스크(Docs/Design/RayScene 8.2.3절)다. 정적 메시 입력에만 있다.
+        if (!meshless && meshInput == StaticMeshVertexInputName.hash && RayOpacityNeeded(traits)) {
+            return PrepareRayOpacityPass(*found, textureCount, *target);
         }
 
         return nullptr;

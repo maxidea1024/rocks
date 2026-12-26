@@ -12,6 +12,7 @@
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RayGeometryCache.h>
+#include <Renderer/RayOpacityEvaluator.h>
 #include <Renderer/RaySceneInstances.h>
 #include <Renderer/RayVertexDeformer.h>
 #include <Renderer/RenderMeshTable.h>
@@ -272,6 +273,7 @@ void RaySceneGpu::SetShaders(RaySceneShaders&& shaders) noexcept {
 Result<void> RaySceneGpu::Prepare(const SceneGpuFrame& frame, RendererRayScenes& rayScenes,
                                   RenderSceneId scene, const RenderMeshTable& meshes,
                                   GraphBufferView gpuSceneInstances, RayVertexDeformer* deformer,
+                                  RayOpacityEvaluator* evaluator,
                                   Array<ImportedBuffer>& imported) noexcept {
     if (!rayScenes.IsActive() || !IsOpen()) {
         if (preparedFrame_ != NumericLimits<uint64>::Max()) {
@@ -282,8 +284,9 @@ Result<void> RaySceneGpu::Prepare(const SceneGpuFrame& frame, RendererRayScenes&
     }
 
     RayGeometryCache& cache = rayScenes.Geometries();
+    RayOpacityCache& opacity = rayScenes.Opacity();
     if (frame.number != preparedFrame_) {
-        BeginFrame(frame, cache);
+        BeginFrame(frame, cache, opacity);
     }
 
     if (auto synced = SyncGeometries(frame, cache); !synced) {
@@ -296,7 +299,7 @@ Result<void> RaySceneGpu::Prepare(const SceneGpuFrame& frame, RendererRayScenes&
     }
 
     fastBuild_ = rayScenes.Settings().fastBuild;
-    if (auto grown = GrowTriangles(frame, cache.TriangleCapacity()); !grown) {
+    if (auto grown = GrowTriangles(frame, cache.TriangleCapacity(), opacity); !grown) {
         return grown;
     }
 
@@ -304,6 +307,15 @@ Result<void> RaySceneGpu::Prepare(const SceneGpuFrame& frame, RendererRayScenes&
         // 빌드했다고 적은 메시 가운데 pass를 넣지 못한 것이 있을 수 있다.
         incomplete_ = true;
         return built;
+    }
+
+    // 이번 그래프가 다 구한 테이블은 이번 프레임의 광선부터 본다.
+    if (auto evaluated = EvaluateOpacity(frame, opacity, meshes, evaluator, imported); !evaluated) {
+        return evaluated;
+    }
+
+    if (auto applied = instances->ApplyOpacity(opacity); !applied) {
+        return applied;
     }
 
     SceneTable* table = FindTable(scene);
@@ -355,10 +367,14 @@ Result<void> RaySceneGpu::Prepare(const SceneGpuFrame& frame, RendererRayScenes&
     stats_.builtTriangles = cache.BuiltTriangles();
     stats_.updatedGeometries = cache.UpdatedCount();
     stats_.updatedTriangles = cache.UpdatedTriangles();
+    stats_.opacityTables = opacity.TableCount();
+    stats_.waitingOpacityTables = opacity.WaitingCount();
+    stats_.opacityBytes = opacity.Bytes();
     return Result<void>::Success();
 }
 
-void RaySceneGpu::BeginFrame(const SceneGpuFrame& frame, RayGeometryCache& cache) noexcept {
+void RaySceneGpu::BeginFrame(const SceneGpuFrame& frame, RayGeometryCache& cache,
+                             RayOpacityCache& opacity) noexcept {
     preparedFrame_ = frame.number;
     bindings_.Clear();
     stats_ = RaySceneStats{};
@@ -395,6 +411,10 @@ void RaySceneGpu::BeginFrame(const SceneGpuFrame& frame, RayGeometryCache& cache
         }
     }
 
+    if (platform::AtomicLoad(&completedOpacity_) != declaredOpacity_) {
+        opacity.ResetBuilds();
+    }
+
     const bool trianglesLost = !triangles_.IsNull() && !frame.handles.Buffer(triangles_);
     if (!executed || incomplete_ || trianglesLost) {
         Log::Warning(LogRenderer,
@@ -405,10 +425,12 @@ void RaySceneGpu::BeginFrame(const SceneGpuFrame& frame, RayGeometryCache& cache
     }
 
     declaredBuilds_ = 0;
+    declaredOpacity_ = 0;
     incomplete_ = false;
     platform::AtomicStore(&executedBuilds_, 0u);
     platform::AtomicStore(&failedBuilds_, 0u);
     platform::AtomicStore(&failedDeforms_, 0u);
+    platform::AtomicStore(&completedOpacity_, 0u);
 }
 
 void RaySceneGpu::ReleaseGeometry(graphics::Device& device, Geometry& geometry) noexcept {
@@ -456,7 +478,8 @@ Result<void> RaySceneGpu::SyncGeometries(const SceneGpuFrame& frame,
     return Result<void>::Success();
 }
 
-Result<void> RaySceneGpu::GrowTriangles(const SceneGpuFrame& frame, uint32 count) noexcept {
+Result<void> RaySceneGpu::GrowTriangles(const SceneGpuFrame& frame, uint32 count,
+                                        RayOpacityCache& opacity) noexcept {
     if (trianglesInGraph_.IsNull() && !triangles_.IsNull()) {
         auto imported = frame.graph.ImportBuffer(triangles_, RayTrianglesLabel);
         if (!imported) {
@@ -502,6 +525,8 @@ Result<void> RaySceneGpu::GrowTriangles(const SceneGpuFrame& frame, uint32 count
     const GraphBuffer target = created.Value();
     const GraphBuffer source = trianglesInGraph_;
     if (source.IsNull()) {
+        // 앞서 구한 불투명도는 이 버퍼에 없다.
+        opacity.ResetBuilds();
         // 삼각형이 하나도 없어도 읽는 pass가 묶을 수 있게 내용을 준다.
         const uint8 empty[16] = {};
         if (auto uploaded = frame.graph.UploadBuffer(target, empty); !uploaded) {
@@ -521,7 +546,7 @@ Result<void> RaySceneGpu::GrowTriangles(const SceneGpuFrame& frame, uint32 count
                 if (!result) {
                     Log::Error(LogRenderer,
                                "The ray scene triangle table could not grow ({Error}); hit "
-                               "normals may be wrong",
+                               "normals and the holes of masked surfaces may be wrong",
                                ErrorCodeName(result.Error()));
                     platform::AtomicFetchAdd(failed, 1u);
                 }
@@ -541,6 +566,56 @@ Result<void> RaySceneGpu::GrowTriangles(const SceneGpuFrame& frame, uint32 count
     triangleCapacity_ = capacity;
     trianglesInGraph_ = target;
     trianglesGrown_ = true;
+    return Result<void>::Success();
+}
+
+// 이번 프레임의 몫만큼 마스크의 불투명도 테이블을 쓴다(8.2.3절).
+Result<void> RaySceneGpu::EvaluateOpacity(const SceneGpuFrame& frame, RayOpacityCache& opacity,
+                                          const RenderMeshTable& meshes,
+                                          RayOpacityEvaluator* evaluator,
+                                          Array<ImportedBuffer>& imported) noexcept {
+    if (evaluator == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // pass를 넣지 못하면 받아들인 구간을 구했다고 볼 수 없다.
+    const auto fail = [&opacity](ErrorCode error) noexcept {
+        opacity.ResetBuilds();
+        return Result<void>::Failure(error);
+    };
+    bool any = false;
+    RayOpacityJob job;
+    while (opacity.NextJob(triangleCapacity_, job)) {
+        const RenderMesh* const mesh = meshes.Find(job.key.mesh);
+        if (mesh == nullptr) {
+            continue;
+        }
+
+        auto planned = evaluator->PlanOpacity(frame, job, *mesh, imported);
+        if (!planned) {
+            return fail(planned.Error());
+        }
+
+        if (planned.Value()) {
+            opacity.Accept(job);
+            any = true;
+        }
+    }
+
+    if (!any) {
+        return Result<void>::Success();
+    }
+
+    auto output = CreateRawView(frame.graph, trianglesInGraph_, graphics::ViewAccess::ReadWrite);
+    if (!output) {
+        return fail(output.Error());
+    }
+
+    if (auto added = evaluator->AddOpacityPass(frame, output.Value(), completedOpacity_); !added) {
+        return fail(added.Error());
+    }
+
+    ++declaredOpacity_;
     return Result<void>::Success();
 }
 
@@ -1335,10 +1410,12 @@ void RaySceneGpu::Release(graphics::Device& device, Array<RenderHandle>& retired
     trianglesGrown_ = false;
     preparedFrame_ = NumericLimits<uint64>::Max();
     declaredBuilds_ = 0;
+    declaredOpacity_ = 0;
     incomplete_ = false;
     platform::AtomicStore(&executedBuilds_, 0u);
     platform::AtomicStore(&failedBuilds_, 0u);
     platform::AtomicStore(&failedDeforms_, 0u);
+    platform::AtomicStore(&completedOpacity_, 0u);
     stats_ = RaySceneStats{};
 }
 

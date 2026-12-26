@@ -13,11 +13,14 @@
 | RT5b | 지형(4.8절). 구현함(장치 시험은 아직 돌리지 않음) | RT5a, 지형 세션의 메시 |
 | RT6a | 광선 추적 그림자 1(7장): 광원의 설정, 고르기, 마스크, 추적, 투과, Deferred 조명. 구현함(장치 시험은 아직 돌리지 않음) | RT5a |
 | RT6b | 광선 추적 그림자 2(7.5절): 잡음 없애기. 구현함(장치 시험은 아직 돌리지 않음) | RT6a |
-| RT7 | 광선 추적 파이프라인, 히트에서 조명, any-hit에서 마스크 | RT4b |
+| RT7a | 마스크의 불투명도 테이블(8.2절). 구현함(장치 시험은 아직 돌리지 않음) | RT6a |
+| RT7b | 속성 풀, 히트의 표면(8.3절) | RT7a |
+| RT7c | 히트에서 조명(8.4절) | RT7b |
+| RT7d | 지형의 구멍(8.2.5절) | RT7a |
 | RT8 | BLAS 압축, 전역 거리장 갱신 멈추기, 광선을 쓰는 광원의 그림자 맵 끄기, 측정 뒤 비용 줄이기 | RT6b |
-| RT9 | `DynamicGiMethod::RayTraced`와 `ReflectionMethod::RayTraced` | RT7 |
+| RT9 | `DynamicGiMethod::RayTraced`와 `ReflectionMethod::RayTraced` | RT7c |
 
-`RenderMode::PathTracing`은 RT7 뒤 Renderer 35장의 단계로 한다. RD11은 RT4, RT4b, RT7이 끝나면 끝이다.
+`RenderMode::PathTracing`은 RT7 뒤 Renderer 35장의 단계로 한다. RD11은 RT4, RT4b, RT7c가 끝나면 끝이다.
 
 ## 6.2 시험 장치
 

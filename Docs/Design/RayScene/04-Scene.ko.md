@@ -12,7 +12,7 @@
 ## 4.2 삼각형 테이블과 지오메트리 테이블
 
 - `RayTriangles`: 삼각형마다 uint32 하나. local 공간 면 법선(반시계 앞면의 바깥 방향)을 8면체로 16 + 16 bit에 담는다. 넓이가 0인 삼각형은 +Z다. BLAS를 빌드하는 pass 앞에서 compute 셰이더 `RayTriangleBuild.rsf`가 정점·index 버퍼로 채운다. 모든 메시가 버퍼 하나를 나눠 쓰고, 모자라면 두 배로 늘리며 옛 내용을 복사한다.
-- `RayGeometries`: 장면마다 하나이고 (인스턴스, 삼각형이 있는 구획)마다 `RayGeometryRecord`(16 byte)다: 첫 삼각형, 구획 flag(마스크 1, 양면 2, 그림자 4, 반투명 8, 뺀 구획 16), 구획 번호, 예약 하나. 인스턴스의 기록은 이어져 있다.
+- `RayGeometries`: 장면마다 하나이고 (인스턴스, 삼각형이 있는 구획)마다 `RayGeometryRecord`(16 byte)다: 첫 삼각형, 구획 flag(마스크 1, 양면 2, 그림자 4, 반투명 8, 뺀 구획 16), 구획 번호, 불투명도 테이블의 자리(8.2절). 인스턴스의 기록은 이어져 있다.
 - 셰이더는 히트의 `InstanceContributionToHitGroupIndex`와 `GeometryIndex`를 더해 `RayGeometries`를 읽고, 그 첫 삼각형에 `PrimitiveIndex`를 더해 `RayTriangles`를 읽는다. GPU Scene 행은 `InstanceID`다.
 - 기록 자리가 24 bit를 넘으면 그 인스턴스는 장면에 넣지 않고 경고를 한 번 남긴다. GPU Scene 행의 상한은 24 bit보다 작다.
 
@@ -28,7 +28,7 @@ TLAS의 저장소·scratch·인스턴스 버퍼는 그래프 풀의 버퍼다. �
 
 ## 4.4 프레임 안의 자리
 
-GPU Scene 갱신 → morph와 천 → 움직이는 정점과 지형 → 삼각형 테이블 → BLAS 빌드와 갱신 → 인스턴스 채우기 → TLAS 빌드 → 이것을 읽는 첫 pass(Radia의 직접광 그림자) 순서다. 모두 렌더 그래프의 compute pass다. TLAS를 읽는 pass가 없으면 그래프가 인스턴스 채우기와 TLAS 빌드를 잘라낸다. BLAS와 삼각형 테이블은 프레임을 넘어 살므로 자르지 않는다. 거리장·Radia와 같이 장면이 필요한 view가 300프레임 동안 없으면 모두 놓는다.
+GPU Scene 갱신 → morph와 천 → 움직이는 정점과 지형 → 삼각형 테이블 → BLAS 빌드와 갱신 → 불투명도 테이블 → 인스턴스 채우기 → TLAS 빌드 → 이것을 읽는 첫 pass(Radia의 직접광 그림자) 순서다. 모두 렌더 그래프의 compute pass다. TLAS를 읽는 pass가 없으면 그래프가 인스턴스 채우기와 TLAS 빌드를 잘라낸다. BLAS와 삼각형 테이블은 프레임을 넘어 살므로 자르지 않는다. 거리장·Radia와 같이 장면이 필요한 view가 300프레임 동안 없으면 모두 놓는다.
 
 ## 4.5 CVar
 
@@ -45,8 +45,11 @@ GPU Scene 갱신 → morph와 천 → 움직이는 정점과 지형 → 삼각�
 | `render.ray_scene.terrain` | true | 거짓이면 지형을 넣지 않는다 |
 | `render.ray_scene.terrain_lod_bias` | 0 | 화면의 LOD에 더하는 값. 클수록 거칠고 싸다. 마지막 LOD에서 멈춘다 |
 | `render.ray_scene.terrain_wpo_lod` | 0 | 이 LOD까지는 WPO가 있는 지형의 정점을 프레임마다 다시 쓴다. −1이면 모양이 바뀔 때만 쓴다 |
+| `render.ray_scene.opacity.enabled` | true | 거짓이면 마스크 구획을 구멍 없는 면으로 본다 |
+| `render.ray_scene.opacity.memory_megabytes` | 64 | 불투명도 테이블 모두의 상한 |
+| `render.ray_scene.opacity.evaluations_per_frame` | 2000000 | 프레임마다 평가하는 작은 삼각형의 상한 |
 
-통계는 `RaySceneStats`(BLAS 수, 저장소 byte, 이번 프레임의 빌드 수와 삼각형 수, 갱신 수와 삼각형 수, 인스턴스 수, 가려낸 수, 미룬 수)로 낸다.
+통계는 `RaySceneStats`(BLAS 수, 저장소 byte, 이번 프레임의 빌드 수와 삼각형 수, 갱신 수와 삼각형 수, 인스턴스 수, 가려낸 수, 미룬 수, 불투명도 테이블의 수와 아직 다 구하지 않은 수, byte)로 낸다.
 
 ## 4.6 시각화
 

@@ -11,6 +11,7 @@
 #pragma once
 
 #include "/Engine/Private/Math/UnitVectorEncoding.rsh"
+#include "/Engine/Private/RayTracing/RayOpacityTable.rsh"
 #include "/Engine/Private/RayTracing/RayQueryCommon.rsh"
 #include "/Engine/Shared/RaySceneLayout.h"
 
@@ -36,7 +37,6 @@ struct RaySceneHit {
 };
 
 // 비불투명 후보를 받을지 정한다. 인스턴스의 마스크는 구획들을 모은 것이라 구획마다 다시 본다.
-// TODO(RT5): 마스크 머티리얼은 머티리얼을 평가해 정한다. 지금은 구멍 없는 면이다.
 bool AcceptsRaySection(uint flags, uint mask) {
     const uint wanted = (flags & RayGeometryTranslucent) != 0u
                             ? RayMaskTranslucent | RayMaskTranslucentShadow
@@ -46,15 +46,33 @@ bool AcceptsRaySection(uint flags, uint mask) {
            (!shadowOnly || (flags & RayGeometryCastShadow) != 0u);
 }
 
+// 마스크 머티리얼의 구멍이 아닌 자리인가다(8.2절). geometry는 구획 테이블의 값이다. 불투명도 테이블이 없는 구획은 구멍
+// 없는 면이다.
+bool RayOpacityBlocks(uint4 geometry, uint primitive, float2 barycentrics) {
+    const uint level = geometry.w >> RayOpacityLevelShift;
+    bool blocked = true;
+    if (level != 0u) {
+        const uint bit = RayOpacityBitOf(barycentrics, level);
+        const uint first = (geometry.w & RayOpacityPlaceMask) * RayOpacityWordStep + (primitive << (2u * level - 5u));
+        const uint word = rayTriangles.Load((first + (bit >> 5u)) * RayTriangleBytes);
+        blocked = ((word >> (bit & 31u)) & 1u) != 0u;
+    }
+
+    return blocked;
+}
+
 // mask는 RayMask*의 조합이다.
 RaySceneHit TraceRayScene(RayDesc ray, uint rayFlags, uint mask) {
     SceneRayQuery query;
     query.TraceRayInline(rayScene, rayFlags, mask, ray);
     while (query.Proceed()) {
         if (IsTriangleCandidate(query)) {
-            const uint section = query.CandidateInstanceContributionToHitGroupIndex() + query.CandidateGeometryIndex();
-            if (AcceptsRaySection(rayGeometries[section].y, mask)) {
-                query.CommitNonOpaqueTriangleHit();
+            const RayHit candidate = CandidateHit(query);
+            const uint4 section = rayGeometries[candidate.geometry];
+            if (AcceptsRaySection(section.y, mask)) {
+                if (RayOpacityBlocks(section, candidate.primitive, candidate.barycentrics)) {
+                    query.CommitNonOpaqueTriangleHit();
+                }
             }
         }
     }

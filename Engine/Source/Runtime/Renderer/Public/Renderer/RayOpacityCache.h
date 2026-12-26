@@ -1,0 +1,171 @@
+#pragma once
+
+#include <Base/NumericLimits.h>
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Result.h>
+#include <RenderData/RenderIds.h>
+#include <Renderer/ElementRangeAllocator.h>
+
+namespace rocks::render {
+
+class RayGeometryCache;
+
+inline constexpr uint32 NoRayOpacity = NumericLimits<uint32>::Max();
+
+// 요청이 없는 테이블을 이만큼의 렌더러 프레임 동안 더 둔다.
+inline constexpr uint64 RayOpacityKeepFrames = 120;
+
+// 테이블 하나를 함께 쓰는 구획이다.
+struct RayOpacityKey {
+    RenderMeshId mesh;
+    uint32 section = 0;
+    RenderMaterialId material;
+
+    bool operator==(const RayOpacityKey&) const noexcept = default;
+};
+
+struct RayOpacityKeyHash {
+    uint64 operator()(const RayOpacityKey& key) const noexcept;
+};
+
+// 구획 하나가 받은 칸이다. 요청하는 쪽이 들고 있는다.
+struct RayOpacityRef {
+    uint32 slot = NoRayOpacity;
+    uint64 serial = 0;
+};
+
+// 마스크 구획 하나의 테이블이다.
+struct RayOpacitySlot {
+    RayOpacityKey key;
+    // 칸을 얻을 때마다 새 값이다. 0이면 빈 칸이다.
+    uint64 serial = 0;
+    uint64 requestedFrame = 0;
+    // 마지막으로 요청한 BeginRequests의 번호와 그 인스턴스의 GPU Scene 행이다.
+    uint64 request = 0;
+    uint32 gpuRow = 0;
+    uint32 triangleCount = 0;
+    // 0이면 자리를 잡지 못했다. 구멍 없는 면이다.
+    uint32 level = 0;
+    // 테이블의 첫 word(짝수)와 잡은 구간이다.
+    uint32 firstWord = 0;
+    ElementRange words;
+    // 자리를 잡지 못한 때의 놓기 번호다. 그 뒤로 놓은 것이 있으면 다시 잡아 본다.
+    uint64 deniedRelease = 0;
+    // 다음에 평가할 삼각형과, 마지막으로 평가한 프레임이다.
+    uint32 nextTriangle = 0;
+    uint64 evaluatedFrame = NumericLimits<uint64>::Max();
+    // 모든 삼각형을 한 번 이상 평가했다.
+    bool ready = false;
+};
+
+// 이번 그래프에 평가할 삼각형 구간이다.
+struct RayOpacityJob {
+    uint32 slot = NoRayOpacity;
+    RayOpacityKey key;
+    uint32 gpuRow = 0;
+    uint32 level = 0;
+    // 구획 안의 구간이다.
+    uint32 firstTriangle = 0;
+    uint32 triangleCount = 0;
+    // 구간의 첫 word다.
+    uint32 firstWord = 0;
+};
+
+// 마스크 구획의 불투명도 테이블을 언제 잡고 평가하고 놓을지 정한다(Docs/Design/RayScene 8.2.2절과
+// 8.2.3절). 자리는 RayGeometryCache의 삼각형 테이블에서 얻고, 평가는 GPU 쪽(RaySceneGpu)이 맡는다.
+//
+// 사용 예(장면 적용 하나):
+//   cache.BeginRequests(frame);
+//   (void)cache.Request(ref, key, triangleCount, gpuRow);     // 마스크 구획마다
+//   RayOpacityJob job;
+//   while (cache.NextJob(wordCapacity, job)) {                // GPU 쪽
+//       if (... 평가할 수 있다 ...) { cache.Accept(job); }
+//   }
+//   const uint32 place = cache.PlaceOf(ref);                  // 구획 기록의 넷째 값
+//
+// 스레드: 렌더 lane 전용이다.
+class ROCKS_RENDERER_API RayOpacityCache {
+public:
+    // geometries는 이 객체보다 오래 산다.
+    RayOpacityCache(Allocator& allocator, RayGeometryCache& geometries) noexcept;
+    RayOpacityCache(const RayOpacityCache&) = delete;
+    RayOpacityCache& operator=(const RayOpacityCache&) = delete;
+
+    // 모든 테이블의 합의 상한(byte)과, 한 프레임에 평가하는 작은 삼각형 수의 상한이다. 이미 쓰는
+    // 것이 상한을 넘으면 모두 놓고 다시 잡는다.
+    void SetLimits(uint64 bytes, uint32 evaluationsPerFrame) noexcept;
+
+    // 장면 적용 하나의 요청을 시작한다. 오래 요청이 없던 테이블을 놓는다.
+    void BeginRequests(uint64 frame) noexcept;
+
+    // 구획의 테이블을 요청하고 ref를 맞춘다. 자리가 없으면 level을 낮추고, 그래도 없으면 테이블
+    // 없는 칸이고 한 번 알린다. 오류: 할당 실패(ref는 비었거나 그대로다).
+    Result<void> Request(RayOpacityRef& ref, const RayOpacityKey& key, uint32 triangleCount,
+                         uint32 gpuRow) noexcept;
+
+    // 이번 BeginRequests 뒤에 요청받은 것 가운데 다음에 평가할 구간이다. 다 구하지 않은 것이
+    // 먼저이고, 그다음은 구한 것을 차례로 다시 구한다. 프레임의 상한을 다 썼으면 거짓이다. 버퍼의
+    // wordCapacity를 넘는 테이블은 건너뛴다. 프레임의 첫 평가는 상한보다 커도 삼각형 하나를 준다.
+    bool NextJob(uint32 wordCapacity, RayOpacityJob& out) noexcept;
+
+    // NextJob이 준 구간을 평가하기로 했다. 부르지 않은 구간은 다음 프레임에 다시 나온다.
+    void Accept(const RayOpacityJob& job) noexcept;
+
+    // 테이블의 내용을 잃었다. 모두 다시 구한다.
+    void ResetBuilds() noexcept;
+
+    void RemoveMesh(RenderMeshId id) noexcept;
+    void Clear() noexcept;
+
+    // 구획 기록의 넷째 값이다. 다 구한 테이블이 없으면 0이다.
+    uint32 PlaceOf(const RayOpacityRef& ref) const noexcept;
+
+    // 칸 수(빈 칸을 포함한 번호 상한)와 칸이다.
+    uint32 SlotCount() const noexcept {
+        return static_cast<uint32>(slots_.Size());
+    }
+
+    const RayOpacitySlot& Slot(uint32 slot) const noexcept {
+        return slots_[slot];
+    }
+
+    // 자리를 잡은 테이블, 그 가운데 아직 다 구하지 않은 것, 잡은 byte다.
+    uint32 TableCount() const noexcept;
+    uint32 WaitingCount() const noexcept;
+
+    uint64 Bytes() const noexcept {
+        return usedWords_ * sizeof(uint32);
+    }
+
+private:
+    bool Holds(const RayOpacityRef& ref) const noexcept;
+    Result<uint32> Acquire(const RayOpacityKey& key, uint32 triangleCount) noexcept;
+    Result<void> TakeWords(RayOpacitySlot& slot) noexcept;
+    bool Offer(uint32 slot, uint32 wordCapacity, RayOpacityJob& out) const noexcept;
+    void Release(uint32 slot) noexcept;
+
+    RayGeometryCache* geometries_;
+    Array<RayOpacitySlot> slots_;
+    Array<uint32> freeSlots_;
+    HashMap<RayOpacityKey, uint32, RayOpacityKeyHash> slotOfKey_;
+    // 이번 적용이 요청한, 다 구하지 않은 칸들이다(요청 순).
+    Array<uint32> waiting_;
+    usize waitingNext_ = 0;
+    // 다시 구할 다음 칸과, 이번 적용이 살핀 칸 수다.
+    uint32 cursor_ = 0;
+    uint32 visited_ = 0;
+    uint64 nextSerial_ = 1;
+    uint64 request_ = 0;
+    uint64 releases_ = 1;
+    uint64 frame_ = NumericLimits<uint64>::Max();
+    uint64 limitWords_ = 0;
+    uint64 usedWords_ = 0;
+    uint32 evaluationLimit_ = 0;
+    uint64 evaluated_ = 0;
+    bool fullReported_ = false;
+};
+
+} // namespace rocks::render

@@ -26,7 +26,7 @@ UE `r.Lumen.HardwareRayTracing`과 같이, 켜면 Radia의 거리장 추적이 �
 | 뒷면 | 양면이 아닌 구획의 뒷면에 맞으면 막힌 것으로 보고 빛은 0이다 |
 | 자기 교차 | 한 면만 있는 구획의 뒷면이 5 cm 안이면 5 cm부터, 양면 구획이 1 cm 안이면 그 거리의 0.01 cm 뒤부터 한 번 다시 쏜다(UE `SkipBackFaceHitDistance`, `SkipTwoSidedHitDistance`) |
 | 가까운 표면의 빛 | 화면 probe는 10 cm 안에서 맞은 표면의 빛을 0으로 본다. 카드 texel이 자기를 비추는 되먹임을 막는다. 반사는 제한이 없다(UE `MinTraceDistanceToSampleSurfaceCache`) |
-| 마스크 머티리얼 | 불투명으로 본다(RYD28). 히트에서 머티리얼을 평가하는 것은 RT7이다 |
+| 마스크 머티리얼 | 구멍을 지나간다(8.2절) |
 | 반투명 | GI와 반사 추적은 지나간다 |
 | 못 맞음 | 전역 거리장으로 이어 가지 않는다. 화면 probe는 world probe, 반사는 먼 화면 추적으로 이어지고, 그것도 없으면 하늘이다 |
 | 먼 화면 추적 | 장면의 구를 나가는 자리에서 시작한다. 거리장 추적에서 전역 거리장의 끝이 하던 몫이다 |
@@ -67,4 +67,4 @@ skinned 메시와 지형에는 카드가 없으므로 맞으면 빛은 0이고 �
 
 ## 5.5 히트에서 조명(hit lighting)
 
-`render.radia.hardware_ray_tracing.lighting_mode`: 0은 surface cache(기본), 1은 반사만 히트에서 조명, 2는 GI와 반사 모두다. 머티리얼을 히트 자리에서 평가해야 하므로 광선 추적 파이프라인과 머티리얼의 hit 셰이더가 필요하다. RT7에서 설계를 따로 쓴다. 그 전에는 1과 2가 0으로 낮아지고 경고를 한 번 남긴다.
+`render.radia.hardware_ray_tracing.lighting_mode`: 0은 surface cache(기본), 1은 GI와 반사를 히트에서 조명, 2는 반사만이다(UE와 같다). 규칙은 8.4절이다. RT7c 전에는 1과 2가 0으로 낮아지고 경고를 한 번 남긴다.

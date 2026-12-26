@@ -34,6 +34,11 @@ public:
     // 자리를 놓고 range를 비운다.
     void Free(ElementRange& range) noexcept;
 
+    // Resize 뒤의 Set 말고 count번의 Set이 더 실패하지 않게 한다. 오류: 할당 실패.
+    Result<void> Reserve(uint32 count) noexcept {
+        return dirty_.Reserve(count);
+    }
+
     // Resize가 준 자리의 값을 바꾸고 올릴 것으로 표시한다.
     void Set(uint32 index, const shader::ShaderUint4& value) noexcept;
 

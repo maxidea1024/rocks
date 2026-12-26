@@ -179,7 +179,18 @@ public:
         return slots_[slot];
     }
 
-    // 삼각형 테이블이 가져야 하는 삼각형 수다.
+    // 삼각형 테이블의 버퍼에서 word(삼각형 하나의 자리) count개를 다른 테이블에 내준다(8.2.1절).
+    // 오류: 가득 찼으면 CapacityExceeded, 할당 실패.
+    Result<uint32> AllocateWords(uint32 count) noexcept {
+        return triangles_.Allocate(count);
+    }
+
+    // AllocateWords가 준 구간을 돌려받는다. Clear는 이것을 놓지 않는다.
+    void FreeWords(const ElementRange& range) noexcept {
+        triangles_.Free(range.first, range.count);
+    }
+
+    // 삼각형 테이블이 가져야 하는 삼각형 수다. 내준 word도 센다.
     uint32 TriangleCapacity() const noexcept {
         return triangles_.Size();
     }

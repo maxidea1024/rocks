@@ -9,6 +9,7 @@
 #include <RenderData/RenderIds.h>
 #include <Renderer/ElementRangeAllocator.h>
 #include <Renderer/RayGeometryCache.h>
+#include <Renderer/RayOpacityCache.h>
 #include <Renderer/RaySceneRecords.h>
 #include <Renderer/RaySceneTerrain.h>
 #include <Renderer/RaySceneTypes.h>
@@ -52,8 +53,10 @@ struct RaySceneViewInstances {
 // RaySceneTerrain이 같은 테이블에 넣는다.
 //
 // 사용 예(장면 적용, GPU Scene 갱신 뒤):
-//   instances.Update(scene, gpuScene, meshes, materials, geometries, views, settings, frame);
+//   instances.Update(scene, gpuScene, meshes, materials, geometries, opacity, views, settings,
+//                    frame);
 //   for (const RaySceneViewInstances& view : instances.Views()) { ... }
+//   instances.ApplyOpacity(opacity);                               // GPU 쪽: 평가를 넣은 뒤
 //   table.Update(instances.Records(), instances.DirtyRecords());   // GPU 쪽
 //   instances.MarkUploaded();
 //
@@ -63,11 +66,16 @@ public:
     explicit RaySceneInstances(Allocator& allocator) noexcept;
 
     // view마다 인스턴스를 고르고 고른 것의 BLAS를 요청하고 구획 기록을 맞춘다. 부르기 전에
-    // geometries.BeginRequests를 부른다. 오류: 할당 실패(다음 Update가 다시 맞춘다).
+    // geometries와 opacity의 BeginRequests를 부른다. 오류: 할당 실패(다음 Update가 다시 맞춘다).
     Result<void> Update(const RenderScene& scene, const GpuScene& gpuScene,
                         const RenderMeshTable& meshes, const RenderMaterialTable& materials,
-                        RayGeometryCache& geometries, Span<const RaySceneViewDesc> views,
-                        const RaySceneSettings& settings, uint64 frame) noexcept;
+                        RayGeometryCache& geometries, RayOpacityCache& opacity,
+                        Span<const RaySceneViewDesc> views, const RaySceneSettings& settings,
+                        uint64 frame) noexcept;
+
+    // 이번 Update가 고른 마스크 구획의 기록에 불투명도 테이블의 자리를 적는다. 오류: 할당
+    // 실패(기록은 그대로다).
+    Result<void> ApplyOpacity(const RayOpacityCache& opacity) noexcept;
 
     Span<const RaySceneViewInstances> Views() const noexcept {
         return views_.View();
@@ -103,6 +111,10 @@ private:
         // 움직이는 표면의 자기 BLAS와, 그것을 요청한 때의 generation이다.
         RayDeformedGeometryRef deformed;
         uint32 deformedGeneration = 0;
+        // 마스크 구획이 있다.
+        bool masked = false;
+        // 불투명도 테이블을 마지막으로 요청한 Update의 번호다.
+        uint64 opacityUpdate = 0;
     };
 
     Result<void> RefreshRow(const RenderScene& scene, const RenderMeshTable& meshes,
@@ -112,12 +124,21 @@ private:
                                    const RenderMesh& mesh, RayGeometryCache& geometries,
                                    RaySurfaceKind surface, uint32 row, uint32 gpuRow,
                                    uint64 frame) noexcept;
+    Result<void> RequestOpacity(const RenderScene& scene, const RenderMeshTable& meshes,
+                                const RenderMaterialTable& materials,
+                                const RaySceneSettings& settings, RayOpacityCache& opacity,
+                                uint32 row, uint32 gpuRow) noexcept;
     void FreeRecords(Row& row) noexcept;
 
     Array<Row> rows_;
     Array<RaySceneViewInstances> views_;
     Array<RayInstanceCandidate> candidates_;
     RaySceneRecords records_;
+    // 기록마다 그 구획이 받은 불투명도 테이블이다(테이블이 없으면 빈 값).
+    Array<RayOpacityRef> opacityRefs_;
+    // 이번 Update가 고른 마스크 구획의 기록 번호다.
+    Array<uint32> maskedRecords_;
+    uint64 update_ = 0;
     RaySceneTerrain terrain_;
 };
 

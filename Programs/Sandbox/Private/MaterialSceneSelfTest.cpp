@@ -35,6 +35,7 @@
 #include "MaterialSceneRadiaSmoke.h"
 #include "MaterialSceneRadiaWorldProbes.h"
 #include "MaterialSceneRadiaLighting.h"
+#include "MaterialSceneRayMask.h"
 #include "MaterialSceneRayShadow.h"
 #include "MaterialSceneRibbons.h"
 #include "MaterialSceneShadingModels.h"
@@ -14968,6 +14969,140 @@ void RunRadiaLeakScene(graphics::Device& device, Allocator& allocator,
     }
 
     close();
+}
+
+// 장면 RM(광선 추적 장면의 마스크 — RayScene 8.2절, MaterialSceneRayMask.h)을 그리고 대조한다.
+constexpr render::RenderSceneId RayMaskSceneId{81, 1, 0};
+
+void RunRayMaskScene(graphics::Device& device, Allocator& allocator,
+                     render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                     render::ShaderSet& projectShaders,
+                     const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                     const MaterialMesh& plane, Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene RM renderer opens with its material context");
+    const render::RaySceneCaps caps = gpu.RaySceneCapsFor(device);
+    renderer.SetRaySceneCaps(caps);
+    RayMaskSceneReadback run(allocator);
+    run.traces = caps.supported;
+    run.size = SceneSize;
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(plane, true)}};
+    const render::RenderMaterialId wall = MaterialIdOf(TestMaterial::LitConstant);
+    const render::RenderMaterialId masked = MaterialIdOf(TestMaterial::Masked);
+    render::RenderInstanceAdd objects[RayMaskSceneObjects];
+    for (uint32 index = 0; index < RayMaskSceneObjects; ++index) {
+        render::RenderInstanceAdd& object = objects[index];
+        object.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        object.desc.mesh = meshAdds[0].id;
+        object.desc.localToWorld = RayMaskSceneTransform(index);
+        object.desc.actorWorldPosition = object.desc.localToWorld.GetTranslation();
+        object.desc.sectionMaterials =
+            Span<const render::RenderMaterialId>(index == RayMaskSceneWall ? &wall : &masked, 1);
+        object.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    }
+
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.renderSize = IntVec2(SceneSize, SceneSize);
+    view.bufferSize = view.renderSize;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    bool ready = opened && caps.supported;
+    for (uint32 step = 0; ready && step < RayMaskSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + step;
+        render::RendererSystemSettings settings;
+        settings.rayScene.opacity = step != RayMaskSceneSolid;
+        if (step == RayMaskScenePartial) {
+            // 한 프레임에 삼각형 하나만 구한다.
+            settings.rayScene.opacityEvaluationsPerFrame = 1;
+        }
+
+        renderer.SetSystemSettings(settings);
+        gpu.SetSystemSettings(settings);
+        view.raySceneVisualization = step >= RayMaskSceneRays
+                                         ? render::RaySceneVisualization::Normals
+                                         : render::RaySceneVisualization::None;
+        render::RendererFramePacket packet;
+        packet.scene = RayMaskSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = objects;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        ready = run.frames.TryPushBack(RayMaskSceneReadback::Frame(allocator)).IsOk();
+        if (ready) {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ready = renderer.ApplyFrame(packet, frame).IsOk() &&
+                    gpu.UploadScene(device, handles, RayMaskSceneId).IsOk() &&
+                    gpu.AddScenePasses(device, handles, graph, cache, RayMaskSceneId, outputs,
+                                       frameRetired)
+                        .IsOk() &&
+                    outputs.Size() == 1;
+            auto handle = ready ? graph.ExportTexture(outputs[0].sceneColor)
+                                : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+            exported = handle ? handle.Value() : render::RenderHandle{};
+            run.frames[step].tables = gpu.RayScenes().Stats().opacityTables;
+            run.frames[step].waiting = gpu.RayScenes().Stats().waitingOpacityTables;
+            ready = handle.IsOk() && graph.Execute().IsOk();
+            if (!ready) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene RM frame");
+        ready =
+            ready && ReadExported(device, handles, exported,
+                                  static_cast<usize>(SceneSize) * SceneSize * 4 * sizeof(uint16),
+                                  run.frames[step].color);
+        Check(ready, "scene RM draws and reads back its frame");
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        run.present = ready && step + 1 == RayMaskSceneFrames;
+    }
+
+    CheckRayMaskScene(run, &Check);
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
 }
 
 // 장면 RS(광선 추적 그림자 — RayScene 6.3·7장, MaterialSceneRayShadow.h)를 그리고 대조한다.
@@ -31740,6 +31875,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 RunRayShadowScene(device, allocator, handles, *resources.Shaders(),
                                   *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
                                   content, cube, removals);
+
+                // 장면 RM(광선 추적 장면의 마스크 — RayScene 8.2절).
+                RunRayMaskScene(device, allocator, handles, *resources.Shaders(),
+                                *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                content, plane, removals);
 
                 // 장면 PT(sprite 입자 — 53.13절 FU13a), PB(ribbon 입자 — 53.13b절 FU13b), PX(mesh
                 // 입자 — 53.13c절 FU13c): 같은 두 렌더 경로다.

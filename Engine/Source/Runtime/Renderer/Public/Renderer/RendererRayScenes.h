@@ -11,6 +11,7 @@
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/RadiaRayTracingSettings.h>
 #include <Renderer/RayGeometryCache.h>
+#include <Renderer/RayOpacityCache.h>
 #include <Renderer/RaySceneInstances.h>
 #include <Renderer/RaySceneSettings.h>
 
@@ -24,8 +25,9 @@ ROCKS_RENDERER_API bool ViewTracesRadiaRays(const ViewDesc& view, const Indirect
 // 쓰는 view가 없어진 뒤 광선 추적 장면을 이만큼의 렌더러 프레임 동안 더 둔다.
 inline constexpr uint64 RaySceneKeepFrames = 300;
 
-// 광선 추적 장면의 CPU 쪽이다(Docs/Design/RayScene 4장, RYD17): 메시마다의 BLAS 캐시 하나와
-// 장면마다의 인스턴스를 갖고, 쓰는 view가 있을 때만 켠다. Renderer가 하나를 갖는다.
+// 광선 추적 장면의 CPU 쪽이다(Docs/Design/RayScene 4장, RYD17): 메시마다의 BLAS 캐시와 마스크의
+// 불투명도 테이블 캐시 하나씩과 장면마다의 인스턴스를 갖고, 쓰는 view가 있을 때만 켠다. Renderer가
+// 하나를 갖는다.
 //
 // 사용 예(Renderer::ApplyFrame):
 //   rayScenes.Update(scene, gpuScene, meshes, materials, packet.views, terrainLods, frame);
@@ -38,10 +40,7 @@ public:
     RendererRayScenes(const RendererRayScenes&) = delete;
     RendererRayScenes& operator=(const RendererRayScenes&) = delete;
 
-    void SetSettings(const RaySceneSettings& settings) noexcept {
-        settings_ = settings;
-        geometries_.SetTriangleBudget(settings.buildTrianglesPerFrame);
-    }
+    void SetSettings(const RaySceneSettings& settings) noexcept;
 
     void SetCaps(const RaySceneCaps& caps) noexcept {
         caps_ = caps;
@@ -78,6 +77,7 @@ public:
 
     void RemoveMesh(RenderMeshId id) noexcept {
         geometries_.RemoveMesh(id);
+        opacity_.RemoveMesh(id);
     }
 
     void RemoveScene(RenderSceneId scene) noexcept;
@@ -93,6 +93,14 @@ public:
 
     const RayGeometryCache& Geometries() const noexcept {
         return geometries_;
+    }
+
+    RayOpacityCache& Opacity() noexcept {
+        return opacity_;
+    }
+
+    const RayOpacityCache& Opacity() const noexcept {
+        return opacity_;
     }
 
     // 장면의 인스턴스다(켜져 있지 않거나 모르는 장면이면 null).
@@ -117,6 +125,8 @@ private:
     RadiaRayTracingSettings radia_;
     IndirectLightingCaps indirectLightingCaps_{};
     RayGeometryCache geometries_;
+    // geometries_의 자리를 빌린다.
+    RayOpacityCache opacity_;
     Array<UniquePtr<SceneEntry>> scenes_;
     Array<RaySceneViewDesc> views_;
     uint64 lastRequestFrame_ = 0;

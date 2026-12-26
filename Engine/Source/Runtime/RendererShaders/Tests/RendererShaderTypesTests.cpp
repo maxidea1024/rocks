@@ -168,8 +168,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 지형 voxel화 CS(머티리얼 — 45.2.12절 TNR1d3c)가 더해졌다.
     // Radia의 하드웨어 광선 추적 CS 둘(RayScene 5.3절 RT4)과 움직이는 표면의 정점 CS(RayScene
     // 4.7절 RT5a), 광선 추적 그림자 CS(RayScene 7장 RT6a)와 그 잡음을 없애는 CS 다섯(7.5절
-    // RT6b)이 더해졌다.
-    REQUIRE(types.Size() == 470);
+    // RT6b), 마스크의 불투명도 CS(8.2절 RT7a)가 더해졌다.
+    REQUIRE(types.Size() == 471);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -1153,6 +1153,40 @@ TEST(RendererShaders_RayVertexDeformCompilesForMovingMeshes) {
     }
 
     CHECK(inputs == 5);
+}
+
+// 마스크의 불투명도 CS는 불투명도 마스크를 쓰는 Surface 머티리얼만, 정적 메시 정점 입력으로, 광선
+// 추적을 쓰는 형식에서만 컴파일한다(Docs/Design/RayScene 8.2.3절).
+TEST(RendererShaders_RayOpacityCompilesForMaskedMaterials) {
+    const shader::ShaderTypeDesc* type = FindType(render::RayOpacityComputeType.name);
+    REQUIRE(type != nullptr);
+    CHECK(type->stage == shader::ShaderStageCompute);
+    MaterialShaderTraits solid(manager_test::TestAllocator());
+    solid.shadingModels = Bit(ShadingModel::DefaultLit);
+    MaterialShaderTraits masked(manager_test::TestAllocator());
+    masked.shadingModels = Bit(ShadingModel::DefaultLit);
+    masked.blendMode = BlendMode::Masked;
+    masked.usesOpacityMask = true;
+    MaterialShaderTraits decal(manager_test::TestAllocator());
+    decal.domain = MaterialDomain::DeferredDecal;
+    decal.usesOpacityMask = true;
+    for (const StringView format : {StringView("D3D12_SM6"), StringView("VULKAN_SM5"),
+                                    StringView("D3D11_SM5"), StringView("GLES31_PC")}) {
+        const shader::ShaderFormatFacts facts = FormatFacts(format);
+        CHECK(shader::ShaderTypeAvailableInFormat(*type, facts) ==
+              ((facts.features & shader::ShaderFeatureRayQuery) != 0));
+    }
+
+    const shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+    for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+        const auto compiles = [&](const MaterialShaderTraits& traits) noexcept {
+            const Array<uint8> bytes = TraitsBytes(traits);
+            return (input.shouldCompile == nullptr || input.shouldCompile(*type, 0, facts)) &&
+                   type->materialShouldCompile(bytes.View(), input.id, 0, facts);
+        };
+        CHECK(compiles(masked) == (input.id == render::StaticMeshVertexInputName.hash));
+        CHECK(!compiles(solid) && !compiles(decal));
+    }
 }
 
 // Polyte 정점 입력은 base pass 넷, 머티리얼 래스터 둘, 머티리얼 velocity 둘, 머티리얼 그림자 둘,

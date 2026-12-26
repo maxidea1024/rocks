@@ -290,9 +290,15 @@ TEST(RaySceneSettings_DeformingSurfacesFromCVars) {
     config::ConfigContext& context = fixture.Context();
     REQUIRE(RegisterRendererSettings(context));
     const char* const assignments[][2] = {
-        {"render.ray_scene.skinned_meshes", "false"}, {"render.ray_scene.wpo", "2"},
-        {"render.ray_scene.wpo_radius", "250"},       {"render.ray_scene.terrain", "false"},
-        {"render.ray_scene.terrain_lod_bias", "3"},   {"render.ray_scene.terrain_wpo_lod", "-1"}};
+        {"render.ray_scene.skinned_meshes", "false"},
+        {"render.ray_scene.wpo", "2"},
+        {"render.ray_scene.wpo_radius", "250"},
+        {"render.ray_scene.terrain", "false"},
+        {"render.ray_scene.terrain_lod_bias", "3"},
+        {"render.ray_scene.terrain_wpo_lod", "-1"},
+        {"render.ray_scene.opacity.enabled", "false"},
+        {"render.ray_scene.opacity.memory_megabytes", "16"},
+        {"render.ray_scene.opacity.evaluations_per_frame", "5000"}};
     for (const auto& assignment : assignments) {
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                       assignment[1]));
@@ -304,6 +310,8 @@ TEST(RaySceneSettings_DeformingSurfacesFromCVars) {
     CHECK(!settings.skinnedMeshes && settings.worldOffset == RayWorldOffsetMode::Undeformed);
     CHECK(settings.worldOffsetRadius == 250.0);
     CHECK(!settings.terrain && settings.terrainLodBias == 3 && settings.terrainWpoLastLod == -1);
+    CHECK(!settings.opacity && settings.opacityMemoryMegabytes == 16 &&
+          settings.opacityEvaluationsPerFrame == 5000);
 }
 
 } // namespace ray_scene_deform_tests_file

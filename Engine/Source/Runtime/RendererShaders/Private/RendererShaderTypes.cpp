@@ -864,6 +864,26 @@ constexpr shader::ShaderTypeDesc MakeRayVertexDeform() noexcept {
 
 constexpr shader::ShaderTypeDesc RayVertexDeformComputeDesc = MakeRayVertexDeform();
 
+// 마스크의 불투명도 테이블(Docs/Design/RayScene 8.2.3절)의 거르기다. skinned 메시도 StaticMesh 정점
+// 입력으로 읽는다.
+bool RayOpacityShouldCompile(Span<const uint8> traitsBytes,
+                             shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                             const shader::ShaderFormatFacts& format) noexcept {
+    return vertexInputType == StaticMeshVertexInputName.hash &&
+           MaterialPassShouldCompile<&RayOpacityNeeded>(traitsBytes, vertexInputType, permutationId,
+                                                        format);
+}
+
+constexpr shader::ShaderTypeDesc MakeRayOpacity() noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        RayOpacityComputeType, "/Engine/Private/RayTracing/RayOpacity.rsf", "RayOpacityCompute",
+        shader::ShaderStageCompute, &RayOpacityShouldCompile, 0);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureRayQuery;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc RayOpacityComputeDesc = MakeRayOpacity();
+
 constexpr char RadiaCardCaptureSource[] = "/Engine/Private/Radia/RadiaCardCapture.rsf";
 constexpr shader::ShaderTypeDesc RadiaCardCaptureVertexDesc =
     MakeMaterialPass(RadiaCardCaptureVertexType, RadiaCardCaptureSource, "RadiaCardCaptureVertex",
@@ -3717,6 +3737,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &ray_scene::TriangleBuildComputeDesc,
     &ray_scene::InstanceFillComputeDesc,
     &RayVertexDeformComputeDesc,
+    &RayOpacityComputeDesc,
     &ray_scene::TraceSampleComputeDesc,
     &ray_scene::VisualizeComputeDesc,
     &ray_scene::ShadowTraceComputeDesc,
@@ -4084,6 +4105,10 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
         return IsRayDeformVertexInput(Input);
     }
 
+    if (type.nameHash == RayOpacityComputeType.hash) {
+        return Input == StaticMeshVertexInputName.hash;
+    }
+
     if (type.nameHash == RadiaFrontLayerVertexType.hash ||
         type.nameHash == RadiaFrontLayerPixelType.hash) {
         return radia;
@@ -4326,6 +4351,10 @@ bool WireframeMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) 
 
 bool RayVertexDeformNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::Surface && traits.usesWpo;
+}
+
+bool RayOpacityNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface && traits.usesOpacityMask;
 }
 
 bool HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {

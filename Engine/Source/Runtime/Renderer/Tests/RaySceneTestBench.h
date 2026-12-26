@@ -7,6 +7,7 @@
 #include <Graphics/AccelerationStructure.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/RayGeometryCache.h>
+#include <Renderer/RayOpacityCache.h>
 #include <Renderer/RaySceneInstances.h>
 #include <Renderer/RaySceneSettings.h>
 #include <Renderer/RenderMeshTable.h>
@@ -113,9 +114,12 @@ struct Bench {
           translucent(allocator, OptionsOf(TranslucentMaterial)),
           additive(allocator, OptionsOf(AdditiveMaterial)), sky(allocator, OptionsOf(SkyMaterial)),
           waving(allocator, OptionsOf(WavingMaterial)), scene(allocator, Scene),
-          gpu(allocator, GpuSceneDesc{64, 2}), geometries(allocator), instances(allocator) {
+          gpu(allocator, GpuSceneDesc{64, 2}), geometries(allocator),
+          opacity(allocator, geometries), instances(allocator) {
         split.desc.sections = splitSections;
         geometries.SetTriangleBudget(settings.buildTrianglesPerFrame);
+        opacity.SetLimits(uint64{settings.opacityMemoryMegabytes} << 20,
+                          settings.opacityEvaluationsPerFrame);
         ready = materials.ready &&
                 materials.table.Add(MaterialId(MaskedMaterial), masked.Desc()).IsOk() &&
                 materials.table.Add(MaterialId(TwoSidedMaterial), twoSided.Desc()).IsOk() &&
@@ -141,9 +145,10 @@ struct Bench {
 
         gpu.MarkUploaded();
         geometries.BeginRequests(frame);
+        opacity.BeginRequests(frame);
         const RaySceneViewDesc view = ViewAt(origin);
         return instances
-            .Update(scene, gpu, meshes, materials, geometries,
+            .Update(scene, gpu, meshes, materials, geometries, opacity,
                     Span<const RaySceneViewDesc>(&view, traced ? 1u : 0u), settings, frame)
             .IsOk();
     }
@@ -191,6 +196,7 @@ struct Bench {
     RenderScene scene;
     GpuScene gpu;
     RayGeometryCache geometries;
+    RayOpacityCache opacity;
     RaySceneInstances instances;
     RaySceneSettings settings;
     Vec3d origin{-500.0, 0.0, 0.0};

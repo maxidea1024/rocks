@@ -80,6 +80,25 @@ constinit CVar<int32> TerrainWpoLodVar =
               "frame (UE r.RayTracing.Geometry.Landscape.LODsUpdateEveryFrame).")
         .Range(-1, static_cast<int32>(TerrainMaxLodCount) - 1);
 
+constinit CVar<bool> OpacityVar =
+    cvar::Var("render.ray_scene.opacity.enabled", Defaults.opacity)
+        .Help("Let rays pass through the holes of masked materials. The mask is evaluated into a "
+              "table for each mesh section and material. When off, masked surfaces are solid.");
+
+constinit CVar<int32> OpacityMemoryVar =
+    cvar::Var("render.ray_scene.opacity.memory_megabytes",
+              static_cast<int32>(Defaults.opacityMemoryMegabytes))
+        .Help("Memory for the opacity tables of masked materials, in megabytes. Tables get coarser "
+              "when it runs out.")
+        .Range(1, 512);
+
+constinit CVar<int32> OpacityEvaluationsVar =
+    cvar::Var("render.ray_scene.opacity.evaluations_per_frame",
+              static_cast<int32>(Defaults.opacityEvaluationsPerFrame))
+        .Help("Micro triangles whose mask is evaluated in one frame. New tables come first; the "
+              "rest evaluates existing tables again so that changing masks are followed.")
+        .Range(1, 1000000000);
+
 } // namespace ray_scene_cvars_detail
 
 Result<void> RegisterRaySceneCVars(config::ConfigContext& context) noexcept {
@@ -88,7 +107,8 @@ Result<void> RegisterRaySceneCVars(config::ConfigContext& context) noexcept {
                             cvars::BuildTrianglesPerFrameVar, cvars::FastBuildVar,
                             cvars::SkinnedMeshesVar, cvars::WorldOffsetVar,
                             cvars::WorldOffsetRadiusVar, cvars::TerrainVar,
-                            cvars::TerrainLodBiasVar, cvars::TerrainWpoLodVar);
+                            cvars::TerrainLodBiasVar, cvars::TerrainWpoLodVar, cvars::OpacityVar,
+                            cvars::OpacityMemoryVar, cvars::OpacityEvaluationsVar);
 }
 
 RaySceneSettings RaySceneSettingsFromCVars() noexcept {
@@ -105,6 +125,9 @@ RaySceneSettings RaySceneSettingsFromCVars() noexcept {
     settings.terrain = cvars::TerrainVar.Get();
     settings.terrainLodBias = static_cast<uint32>(cvars::TerrainLodBiasVar.Get());
     settings.terrainWpoLastLod = cvars::TerrainWpoLodVar.Get();
+    settings.opacity = cvars::OpacityVar.Get();
+    settings.opacityMemoryMegabytes = static_cast<uint32>(cvars::OpacityMemoryVar.Get());
+    settings.opacityEvaluationsPerFrame = static_cast<uint32>(cvars::OpacityEvaluationsVar.Get());
     return settings;
 }
 

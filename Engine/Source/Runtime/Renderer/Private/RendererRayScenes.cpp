@@ -39,8 +39,18 @@ bool HasView(Span<const ViewId> views, ViewId wanted) noexcept {
 } // namespace
 
 RendererRayScenes::RendererRayScenes(Allocator& allocator) noexcept
-    : allocator_(&allocator), geometries_(allocator), scenes_(allocator), views_(allocator) {
-    geometries_.SetTriangleBudget(settings_.buildTrianglesPerFrame);
+    : allocator_(&allocator), geometries_(allocator), opacity_(allocator, geometries_),
+      scenes_(allocator), views_(allocator) {
+    SetSettings(settings_);
+}
+
+void RendererRayScenes::SetSettings(const RaySceneSettings& settings) noexcept {
+    settings_ = settings;
+    geometries_.SetTriangleBudget(settings.buildTrianglesPerFrame);
+    // 끄면 상한이 0이라 모두 놓는다.
+    const uint64 opacityBytes =
+        settings.opacity ? uint64{settings.opacityMemoryMegabytes} * 1024u * 1024u : 0u;
+    opacity_.SetLimits(opacityBytes, settings.opacityEvaluationsPerFrame);
 }
 
 bool RendererRayScenes::ViewTracesRays(const ViewDesc& view) const noexcept {
@@ -99,8 +109,9 @@ Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene&
     }
 
     geometries_.BeginRequests(frame);
-    return instances.Value()->Update(scene, gpuScene, meshes, materials, geometries_, views_.View(),
-                                     settings_, frame);
+    opacity_.BeginRequests(frame);
+    return instances.Value()->Update(scene, gpuScene, meshes, materials, geometries_, opacity_,
+                                     views_.View(), settings_, frame);
 }
 
 void RendererRayScenes::RemoveScene(RenderSceneId scene) noexcept {
@@ -124,6 +135,7 @@ RaySceneInstances* RendererRayScenes::FindScene(RenderSceneId scene) noexcept {
 
 void RendererRayScenes::Release() noexcept {
     scenes_.Clear();
+    opacity_.Clear();
     geometries_.Clear();
     active_ = false;
 }

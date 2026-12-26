@@ -25,7 +25,7 @@ ROCKS_RAY_SCENE_CONSTANT RayMaskTranslucentShadow = 8u;
 ROCKS_RAY_SCENE_CONSTANT RayMaskOpaqueReflection = 16u;
 
 // ---- 구획 테이블: (인스턴스, 삼각형이 있는 구획)마다 uint4 하나 ----
-// x = 삼각형 테이블의 첫 삼각형, y = 아래 flag, z = 메시의 구획 번호, w = 0이다.
+// x = 삼각형 테이블의 첫 삼각형, y = 아래 flag, z = 메시의 구획 번호, w = 불투명도 테이블의 자리다(8.2.1절).
 ROCKS_RAY_SCENE_CONSTANT RayGeometryUint4Count = 1u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryMasked = 1u;
 ROCKS_RAY_SCENE_CONSTANT RayGeometryTwoSided = 2u;
@@ -36,6 +36,21 @@ ROCKS_RAY_SCENE_CONSTANT RayGeometryHidden = 16u;
 
 // ---- 삼각형 테이블: 삼각형마다 4 byte(local 면 법선의 8면체 16 + 16 bit) ----
 ROCKS_RAY_SCENE_CONSTANT RayTriangleBytes = 4u;
+
+// ---- 불투명도 테이블(8.2절): 삼각형 테이블의 버퍼 안, 작은 삼각형마다 1 bit(1 = 막힘) ----
+// 삼각형의 한 변을 2^level로 나눈다. 구획 테이블의 w = 첫 word / RayOpacityWordStep | level << RayOpacityLevelShift이고
+// 0이면 테이블이 없다. 삼각형 하나는 2^(2 * level - 5) word다.
+ROCKS_RAY_SCENE_CONSTANT RayOpacityMinLevel = 3u;
+ROCKS_RAY_SCENE_CONSTANT RayOpacityMaxLevel = 9u;
+ROCKS_RAY_SCENE_CONSTANT RayOpacityLevelShift = 28u;
+ROCKS_RAY_SCENE_CONSTANT RayOpacityPlaceMask = 268435455u;
+ROCKS_RAY_SCENE_CONSTANT RayOpacityWordStep = 2u;
+// 평가 레코드(CPU → RayOpacity.rsf): dispatch마다 uint4 여덟이다.
+// 0 = (GPU Scene 행, 첫 index의 byte, index 하나의 byte, 쓰는 첫 byte), 1 = (삼각형 수, level, 0, 0), 그 뒤 여섯은
+// 움직이는 표면의 레코드와 같은 stream 칸이다.
+ROCKS_RAY_SCENE_CONSTANT RayOpacityRecordUint4Count = 8u;
+ROCKS_RAY_SCENE_CONSTANT RayOpacityStreamsUint4 = 2u;
+ROCKS_RAY_SCENE_CONSTANT RayOpacityGroupSize = 64u;
 
 // ---- 인스턴스 서술자(CPU → RayInstanceFill.rsf): 인스턴스마다 uint4 하나 ----
 // RayInstance의 뒤 네 word와 같다: 행 | 마스크 << 24, 첫 구획 | flag << 24, BLAS 주소의 아래·위 32 bit.
@@ -111,6 +126,10 @@ ROCKS_RAY_SCENE_CONSTANT RayInstanceGroupSize = 64u;
 ROCKS_RAY_SCENE_CONSTANT RayDeformGroupSize = 64u;
 
 ROCKS_SHADER_STATIC_ASSERT(RayInstanceRowMask == (1u << 24u) - 1u, "the instance id has 24 bits");
+ROCKS_SHADER_STATIC_ASSERT(RayOpacityPlaceMask == (1u << RayOpacityLevelShift) - 1u,
+                           "the opacity table place fills the bits below the level");
+ROCKS_SHADER_STATIC_ASSERT(RayOpacityRecordUint4Count == RayOpacityStreamsUint4 + RayDeformLocationCount / 2u,
+                           "an opacity record holds two locations per uint4");
 ROCKS_SHADER_STATIC_ASSERT(RayDeformRecordUint4Count == RayDeformStreamsUint4 + RayDeformLocationCount / 2u,
                            "a deform record holds two locations per uint4");
 

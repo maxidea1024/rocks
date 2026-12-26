@@ -45,7 +45,7 @@ view마다 CPU(`SelectRayShadowLights`)가 고른다. 아래를 모두 만족하
 - 법선이 광선을 등진 표본은 쏘지 않고 가려진 것으로 센다. 다만 `Eye`, `TwoSidedFoliage`, `Subsurface`, `Hair`, 여러 겹 화소, 사각 광원은 쏜다. `Hair`의 GBuffer 법선은 가닥의 방향이므로 광원 쪽을 법선으로 쓴다.
 - 광선은 둘로 나눈다. 0부터 `.self_intersection_distance`(1 cm)까지는 뒷면을 지나치고, 거기서 끝까지는 모든 면을 본다. 가까운 자기 뒷면에 막히는 것을 피한다. `.two_sided`가 거짓이면 뒤의 광선도 뒷면을 지나친다.
 - 마스크는 `RayMaskOpaqueShadow`다. 처음 맞은 것에서 멈춘다(`.accept_first_hit`).
-- 마스크 머티리얼의 구멍은 RT7의 any-hit 셰이더가 뚫는다(RYD28). 그때까지는 막힌 면이다.
+- 마스크 머티리얼의 구멍은 광선이 지나간다(8.2절).
 
 ## 7.4 투과
 

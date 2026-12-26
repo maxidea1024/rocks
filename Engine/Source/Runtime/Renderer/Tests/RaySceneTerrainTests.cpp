@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Graphics/AccelerationStructure.h>
 #include <Renderer/RayGeometryCache.h>
+#include <Renderer/RayOpacityCache.h>
 #include <Renderer/RaySceneInstances.h>
 #include <Renderer/RaySceneSettings.h>
 #include <Renderer/TerrainRayGrid.h>
@@ -32,7 +33,9 @@ constexpr uint32 SeenMask = RayMaskOpaque | RayMaskOpaqueReflection;
 //   bench.lods[0][1] = 2.0f;
 //   REQUIRE(bench.Apply());
 struct Bench {
-    Bench() noexcept : geometries(draw.allocator), instances(draw.allocator), ready(draw.ready) {
+    Bench() noexcept
+        : geometries(draw.allocator), opacity(draw.allocator, geometries),
+          instances(draw.allocator), ready(draw.ready) {
     }
 
     ~Bench() {
@@ -53,6 +56,7 @@ struct Bench {
 
         draw.gpu.MarkUploaded();
         geometries.BeginRequests(draw.frame);
+        opacity.BeginRequests(draw.frame);
         RaySceneViewDesc views[2];
         for (uint32 view = 0; view < 2; ++view) {
             views[view].view = view == 0 ? FirstView : SecondView;
@@ -63,7 +67,8 @@ struct Bench {
         return table.LodCellCount() <= 2 &&
                instances
                    .Update(draw.scene, draw.gpu, draw.meshes, draw.materials.table, geometries,
-                           Span<const RaySceneViewDesc>(views, viewCount), settings, draw.frame)
+                           opacity, Span<const RaySceneViewDesc>(views, viewCount), settings,
+                           draw.frame)
                    .IsOk();
     }
 
@@ -111,6 +116,7 @@ struct Bench {
     DrawBench draw;
     RenderMaterialId material = renderer_test::DrawMaterialId;
     RayGeometryCache geometries;
+    RayOpacityCache opacity;
     RaySceneInstances instances;
     RaySceneSettings settings;
     float lods[2][2] = {};

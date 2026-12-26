@@ -2231,6 +2231,8 @@ private:
         bool materialLayoutReported = false;
         // 움직이는 정점을 광선 추적에 쓸 수 없다고 알렸는가(메시마다 한 번 — RayScene 4.7절).
         bool rayDeformReported = false;
+        // 정점을 읽지 못해 마스크를 광선 추적에 쓸 수 없다고 알렸는가(RayScene 8.2절)다.
+        bool rayOpacityReported = false;
     };
 
     // 머티리얼 pass 하나(base 또는 머티리얼 depth)의 셰이더 항목·지도·머티리얼 자원 자리다. 자리
@@ -2306,15 +2308,15 @@ private:
               gbufferLightmap(allocator), layeredGBuffer(allocator), depth(allocator),
               velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
               editorSelection(allocator), polyteCustomDepth(allocator), voxel(allocator),
-              radia(allocator), frontLayer(allocator), rayDeform(allocator), translucent(allocator),
-              translucentVolume(allocator), translucencyVolumeMark(allocator),
-              translucentShadowDepth(allocator), distortion(allocator), water(allocator),
-              waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
-              decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
-              postMaterial(allocator), volumetricFogVoxelize(allocator),
-              volumetricFogVoxelizeSprite(allocator), volumetricCloud(allocator),
-              volumetricCloudCompute(allocator), volumetricCloudMinMaxCompute(allocator),
-              volumetricCloudComputeLocalLights(allocator),
+              radia(allocator), frontLayer(allocator), rayDeform(allocator), rayOpacity(allocator),
+              translucent(allocator), translucentVolume(allocator),
+              translucencyVolumeMark(allocator), translucentShadowDepth(allocator),
+              distortion(allocator), water(allocator), waterGBuffer(allocator),
+              decalGBuffer(allocator), decalDBuffer(allocator), decalEmissive(allocator),
+              decalAmbientOcclusion(allocator), lightFunction(allocator), postMaterial(allocator),
+              volumetricFogVoxelize(allocator), volumetricFogVoxelizeSprite(allocator),
+              volumetricCloud(allocator), volumetricCloudCompute(allocator),
+              volumetricCloudMinMaxCompute(allocator), volumetricCloudComputeLocalLights(allocator),
               volumetricCloudMinMaxComputeLocalLights(allocator),
               volumetricCloudEmptySpaceSkipping(allocator), volumetricCloudShadow(allocator),
               heterogeneousVolume(allocator), heterogeneousVolumeCache(allocator),
@@ -2388,6 +2390,11 @@ private:
         MaterialPassShaders rayDeform;
         bool hasRayDeform = false;
         bool rayDeformMissingReported = false;
+        // 광선 추적 장면의 마스크 CS(Docs/Design/RayScene 8.2.3절 — 정적 메시 입력의 마스크
+        // 머티리얼, 묶음 필수 pass 아님)와, 셰이더가 없음을 알렸는가다.
+        MaterialPassShaders rayOpacity;
+        bool hasRayOpacity = false;
+        bool rayOpacityMissingReported = false;
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
         bool hasTranslucent = false;
@@ -2554,6 +2561,26 @@ private:
     // 광선 추적 장면의 움직이는 정점 CS를 연다. 실패 원인 또는 nullptr이다.
     const char* PrepareRayDeformPass(const RenderMaterial& material, uint64 meshInput,
                                      uint32 textureCount, MaterialGpu& target) noexcept;
+
+    // 광선 추적 장면의 마스크 CS를 연다. 실패 원인 또는 nullptr이다.
+    const char* PrepareRayOpacityPass(const RenderMaterial& material, uint32 textureCount,
+                                      MaterialGpu& target) noexcept;
+
+    // 광선 추적 장면이 쓰는 머티리얼 CS 하나를 연다. 묶음에 없거나 RayMaterialConstants에 없는
+    // 공유 상수를 읽으면 ready는 거짓 그대로이고, 쓸 때 알린다. 실패 원인 또는 nullptr이다.
+    const char* PrepareRayMaterialPass(const RenderMaterial& material, uint64 shaderType,
+                                       uint64 meshInput,
+                                       const graphics::PipelineBindingNames& names,
+                                       uint32 textureCount, MaterialPassShaders& shaders,
+                                       bool& ready) noexcept;
+
+    // 광선 추적 장면의 머티리얼 CS가 묶는 공유 상수(첫 view의 View와 Scene, SkyLight)다. 값은
+    // 그래프를 실행하기 전에 view 기록이 채운다.
+    Result<SharedConstantBindings> RayMaterialConstants(SceneBuffers& buffers) noexcept;
+
+    // 머티리얼 CS가 읽는 장면 자원과 시스템 텍스처의 접근을 선언한다.
+    static void DeclareRayMaterialResources(const MeshPassParameters& parameters,
+                                            GraphPassAccesses& accesses) noexcept;
 
     // 그리기 하나의 머티리얼 상수·텍스처 묶기를 그래프 arena에 만들고 텍스처 접근을 선언한다(SVT는
     // 프레임 0). declared는 accesses에 이미 선언한 머티리얼 텍스처다. 오류: 할당·import 실패.
@@ -3403,6 +3430,7 @@ private:
     // 셰이더로 쓴다(4.7절). parameters의 장면 자원과 시스템 텍스처를 모두 채운 뒤, 장면을 읽는 첫
     // pass 앞에서 부른다.
     class RayDeformPasses;
+    class RayOpacityPasses;
     Result<void> PrepareRayScene(const SceneGpuFrame& frame, RenderSceneId scene,
                                  const RenderScene& renderScene, SceneBuffers& buffers,
                                  const MeshPassParameters& parameters,

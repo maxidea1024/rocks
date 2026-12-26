@@ -27,6 +27,8 @@
 #include <Shared/RaySceneLayout.h>
 #include <TraceCapture/TraceCpuScope.h>
 
+#include "RayMaterialDispatch.h"
+#include "RendererGpuRayOpacity.h"
 #include "RendererMaterialDraw.h"
 #include "RendererMeshDraw.h"
 
@@ -61,10 +63,7 @@ const RenderMeshClothSection* ClothSectionOf(const RenderMesh& mesh, uint32 sect
 
 // dispatch 하나를 실행할 값이다(그래프 arena).
 struct RayDeformRecord {
-    graphics::PipelineHandle pipeline;
-    const MaterialDraw* material = nullptr;
-    const MeshPassParameters* parameters = nullptr;
-    MeshDrawConstants draw;
+    RayMaterialDispatch material;
     GraphBufferView output;
     ComputeGroupCount groups;
     // 지형의 heightmap과 묶는 자리다(지형이 아니면 null).
@@ -76,20 +75,10 @@ void ExecuteRayDeforms(GraphPassContext& pass, Span<const RayDeformRecord> recor
                        const SharedConstantBindings& bindings, uint32* failures) noexcept {
     graphics::CommandContext& commands = pass.Commands();
     for (const RayDeformRecord& record : records) {
-        commands.SetPipeline(record.pipeline);
-        const MaterialDraw& material = *record.material;
-        const char* failed = nullptr;
-        if (!bindings.Apply(commands, material.slotMap)) {
-            failed = "shared constants";
-        } else if (!pass.SetParameters(*material.resourceMap, record.parameters)) {
-            failed = "scene resources";
-        } else if (!BindMaterial(pass, material)) {
-            failed = "material constants or textures";
-        } else if (record.terrainSlots != nullptr &&
-                   !BindTerrainHeightmap(pass, *record.terrainSlots, record.heightmap, true)) {
+        const char* failed = BindRayMaterial(pass, bindings, record.material);
+        if (failed == nullptr && record.terrainSlots != nullptr &&
+            !BindTerrainHeightmap(pass, *record.terrainSlots, record.heightmap, true)) {
             failed = "terrain heightmap";
-        } else if (!commands.SetDrawConstants(graphics::DrawConstantBytes(record.draw))) {
-            failed = "draw constants";
         }
 
         if (failed != nullptr) {
@@ -194,8 +183,6 @@ private:
     Result<GraphBufferView> UploadRecords(const SceneGpuFrame& frame,
                                           Span<const RayVertexDeformJob> jobs) noexcept;
     Result<void> FillParameters(const SceneGpuFrame& frame, GraphBufferView records) noexcept;
-    void DeclareSceneResources(GraphPassAccesses& accesses) const noexcept;
-    Result<SharedConstantBindings> SharedConstants() noexcept;
 
     RendererGpu& gpu_;
     const RenderScene& scene_;
@@ -676,43 +663,6 @@ Result<void> RendererGpu::RayDeformPasses::FillParameters(const SceneGpuFrame& f
     return Result<void>::Success();
 }
 
-void RendererGpu::RayDeformPasses::DeclareSceneResources(
-    GraphPassAccesses& accesses) const noexcept {
-    constexpr graphics::ResourceAccess Read = graphics::ResourceAccess::SrvCompute;
-    const SceneResources& scene = parameters_.sceneResources;
-    accesses.BufferView(scene.instanceData.view, Read)
-        .BufferView(scene.instanceIndices.view, Read)
-        .BufferView(scene.skinData.view, Read)
-        .BufferView(scene.morphDeltas.view, Read)
-        .BufferView(scene.clothVertices.view, Read)
-        .BufferView(scene.terrainData.view, Read)
-        .BufferView(scene.particleData.view, Read);
-    const SystemTextureResources& system = parameters_.systemTextures;
-    if (!system.perlinNoiseGradient.texture.IsNull()) {
-        accesses.Texture(system.perlinNoiseGradient.texture, Read)
-            .Texture(system.perlinNoise3D.texture, Read);
-    }
-}
-
-// 첫 view의 상수다. 값은 그래프를 실행하기 전에 view 기록이 채운다.
-Result<SharedConstantBindings> RendererGpu::RayDeformPasses::SharedConstants() noexcept {
-    using Out = Result<SharedConstantBindings>;
-    auto view = gpu_.ViewConstantBlock(buffers_, 0);
-    auto skyLight = gpu_.SkyLightConstantBlock(buffers_);
-    if (!view || !skyLight) {
-        return Out::Failure(!view ? view.Error() : skyLight.Error());
-    }
-
-    SharedConstantBindings bindings(*gpu_.slots_);
-    if (!bindings.Bind("View", view.Value()) ||
-        !bindings.Bind("Scene", buffers_.sceneConstants.Get()) ||
-        !bindings.Bind("SkyLight", skyLight.Value())) {
-        return Out::Failure(ErrorCode::InvalidArgument);
-    }
-
-    return Out::Success(bindings);
-}
-
 Result<void> RendererGpu::RayDeformPasses::AddDeformPass(const SceneGpuFrame& frame,
                                                          Span<RayVertexDeformJob> jobs,
                                                          uint32& failures) noexcept {
@@ -723,7 +673,7 @@ Result<void> RendererGpu::RayDeformPasses::AddDeformPass(const SceneGpuFrame& fr
     }
 
     auto records = UploadRecords(frame, jobs);
-    auto bindings = SharedConstants();
+    auto bindings = gpu_.RayMaterialConstants(buffers_);
     if (!records || !bindings) {
         return Result<void>::Failure(!records ? records.Error() : bindings.Error());
     }
@@ -733,7 +683,7 @@ Result<void> RendererGpu::RayDeformPasses::AddDeformPass(const SceneGpuFrame& fr
     }
 
     GraphPassAccesses accesses(graph);
-    DeclareSceneResources(accesses);
+    DeclareRayMaterialResources(parameters_, accesses);
     accesses.BufferView(records.Value(), graphics::ResourceAccess::SrvCompute);
     for (const MeshSource& source : sources_) {
         if (!source.vertices.IsNull()) {
@@ -782,13 +732,13 @@ Result<void> RendererGpu::RayDeformPasses::AddDeformPass(const SceneGpuFrame& fr
         const Dispatch& dispatch = dispatches_[index];
         const Evaluator& evaluator = evaluators_[dispatch.evaluator];
         RayDeformRecord& record = list.Value()[index];
-        record.pipeline = evaluator.pipeline;
-        record.material = evaluator.draw;
-        record.parameters = sources_[dispatch.source].parameters;
-        record.draw.instanceListOffset = dispatch.lodBlock;
-        record.draw.texCoordCount = jobs[dispatch.job].mesh->texCoordCount;
-        record.draw.drawFlags = static_cast<uint32>(index);
-        record.draw.vertexInputRecord = dispatch.inputRecord;
+        record.material.pipeline = evaluator.pipeline;
+        record.material.material = evaluator.draw;
+        record.material.parameters = sources_[dispatch.source].parameters;
+        record.material.draw.instanceListOffset = dispatch.lodBlock;
+        record.material.draw.texCoordCount = jobs[dispatch.job].mesh->texCoordCount;
+        record.material.draw.drawFlags = static_cast<uint32>(index);
+        record.material.draw.vertexInputRecord = dispatch.inputRecord;
         if (!dispatch.heightmap.IsNull()) {
             record.terrainSlots = &evaluator.passes->rayDeform.terrainSlots;
             record.heightmap = dispatch.heightmap;
@@ -816,19 +766,26 @@ Result<void> RendererGpu::RayDeformPasses::AddDeformPass(const SceneGpuFrame& fr
 
 const char* RendererGpu::PrepareRayDeformPass(const RenderMaterial& material, uint64 meshInput,
                                               uint32 textureCount, MaterialGpu& target) noexcept {
-    auto entry =
-        project_->FindMaterialEntry(material.bundleId, RayVertexDeformComputeType.hash, meshInput);
+    return PrepareRayMaterialPass(material, RayVertexDeformComputeType.hash, meshInput,
+                                  RayDeformBindingNames(), textureCount, target.rayDeform,
+                                  target.hasRayDeform);
+}
+
+const char* RendererGpu::PrepareRayMaterialPass(const RenderMaterial& material, uint64 shaderType,
+                                                uint64 meshInput,
+                                                const graphics::PipelineBindingNames& names,
+                                                uint32 textureCount, MaterialPassShaders& shaders,
+                                                bool& ready) noexcept {
+    auto entry = project_->FindMaterialEntry(material.bundleId, shaderType, meshInput);
     if (!entry || !project_->EntryFeaturesSupported(entry.Value())) {
         return nullptr;
     }
 
-    if (!OpenMaterialComputePass(*project_, entry.Value(), RayDeformBindingNames(), textureCount,
-                                 target.rayDeform)) {
-        return "ray tracing vertex binding maps could not be built";
+    if (!OpenMaterialComputePass(*project_, entry.Value(), names, textureCount, shaders)) {
+        return "ray tracing material binding maps could not be built";
     }
 
-    // 이 pass가 묶는 공유 상수만 읽을 수 있다. 다른 것을 읽는 머티리얼은 쓸 때 알린다.
-    for (const SharedConstantSlotUse& use : target.rayDeform.slotMap.Uses()) {
+    for (const SharedConstantSlotUse& use : shaders.slotMap.Uses()) {
         bool known = false;
         for (const char* name : {"View", "Scene", "SkyLight"}) {
             auto slot = slots_->FindByName(name);
@@ -840,8 +797,44 @@ const char* RendererGpu::PrepareRayDeformPass(const RenderMaterial& material, ui
         }
     }
 
-    target.hasRayDeform = true;
+    ready = true;
     return nullptr;
+}
+
+Result<SharedConstantBindings> RendererGpu::RayMaterialConstants(SceneBuffers& buffers) noexcept {
+    using Out = Result<SharedConstantBindings>;
+    auto view = ViewConstantBlock(buffers, 0);
+    auto skyLight = SkyLightConstantBlock(buffers);
+    if (!view || !skyLight) {
+        return Out::Failure(!view ? view.Error() : skyLight.Error());
+    }
+
+    SharedConstantBindings bindings(*slots_);
+    if (!bindings.Bind("View", view.Value()) ||
+        !bindings.Bind("Scene", buffers.sceneConstants.Get()) ||
+        !bindings.Bind("SkyLight", skyLight.Value())) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Out::Success(bindings);
+}
+
+void RendererGpu::DeclareRayMaterialResources(const MeshPassParameters& parameters,
+                                              GraphPassAccesses& accesses) noexcept {
+    constexpr graphics::ResourceAccess Read = graphics::ResourceAccess::SrvCompute;
+    const SceneResources& scene = parameters.sceneResources;
+    accesses.BufferView(scene.instanceData.view, Read)
+        .BufferView(scene.instanceIndices.view, Read)
+        .BufferView(scene.skinData.view, Read)
+        .BufferView(scene.morphDeltas.view, Read)
+        .BufferView(scene.clothVertices.view, Read)
+        .BufferView(scene.terrainData.view, Read)
+        .BufferView(scene.particleData.view, Read);
+    const SystemTextureResources& system = parameters.systemTextures;
+    if (!system.perlinNoiseGradient.texture.IsNull()) {
+        accesses.Texture(system.perlinNoiseGradient.texture, Read)
+            .Texture(system.perlinNoise3D.texture, Read);
+    }
 }
 
 Result<void> RendererGpu::PrepareRayScene(const SceneGpuFrame& frame, RenderSceneId scene,
@@ -850,8 +843,10 @@ Result<void> RendererGpu::PrepareRayScene(const SceneGpuFrame& frame, RenderScen
                                           Array<ImportedBuffer>& imported,
                                           Array<ImportedTexture>& importedTextures) noexcept {
     RayDeformPasses deformer(*this, renderScene, buffers, parameters, importedTextures);
+    RayOpacityPasses evaluator(*this, buffers, parameters, importedTextures);
     return rayScenes_.Prepare(frame, renderer_->RayScenes(), scene, renderer_->Meshes(),
-                              parameters.sceneResources.instanceData.view, &deformer, imported);
+                              parameters.sceneResources.instanceData.view, &deformer, &evaluator,
+                              imported);
 }
 
 } // namespace rocks::render
