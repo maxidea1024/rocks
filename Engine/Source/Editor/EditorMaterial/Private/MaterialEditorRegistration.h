@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GraphTools/MaterialNodeReveal.h"
 #include "Instances/MaterialInstanceRegistration.h"
 #include "MaterialNodeFavorites.h"
 #include "PlatformStats/MaterialPlatformChoice.h"
@@ -122,6 +123,8 @@ public:
 
 private:
     Result<AssetEditorContent> Make(const AssetEditorArgs& args) noexcept;
+    // asset을 고치는 창에서 node를 보인다(MaterialNodeReveal).
+    bool RevealNode(AssetId asset, Guid node) noexcept;
     // Material 종류의 만드는 함수다(5.8절 ME1d 세부 2 — MED13): 셸 에셋 세션의 CreateAsset에
     // 결과 노드 하나짜리 그래프 init(FillNewMaterial)을 준다. 편집기는 열지 않는다(UE). 실패는
     // Error 로그와 셸 알림이다. 오류: 셸 에셋 세션이 걸리지 않음 NotReady, 편집기 catalog·
@@ -186,6 +189,8 @@ private:
     EditorViewportModuleApi* viewports_ = nullptr;
     const render::EngineShaderHost* shaders_ = nullptr;
     const MaterialSettingsOpener* openSettings_ = nullptr;
+    // 창들이 다른 창의 노드로 갈 때 쓴다.
+    MaterialNodeReveal reveal_;
     // 창들이 나눠 쓴다(등록 토큰보다 먼저 선언해 창보다 오래 산다).
     UniquePtr<MaterialNodePreviewBundles> previewBundles_;
     // 미리보기 사용자 설정이다(창들이 나눠 쓴다 — 등록 토큰보다 먼저 선언해 창보다 오래 산다).

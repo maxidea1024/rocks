@@ -7,6 +7,7 @@
 #include "../Layers/MaterialLayerEdits.h"
 #include "../PlatformStats/MaterialPlatformStatsPanel.h"
 #include "../Preview/MaterialSettingsOpener.h"
+#include "MaterialInstanceSaving.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
@@ -206,8 +207,6 @@ private:
         Child,
     };
 
-    using PathChosen = Delegate<void(StringView)>;
-
     Result<void> BuildPreview(const MaterialInstanceWindowArgs& args) noexcept;
     Result<void> BuildDetails(const MaterialInstanceWindowArgs& args) noexcept;
     Result<SharedPtr<MaterialInstanceDetails>>
@@ -240,12 +239,10 @@ private:
     void ShowPasteProblem(Text text) noexcept;
     Result<void> AskPath(SaveKind kind) noexcept;
     // base의 이름과 폴더에서 시작해 경로를 묻고 onChosen을 부른다. 실패는 알린다.
-    Result<void> AskPathFrom(AssetId base, PathChosen&& onChosen) noexcept;
-    // 만든 결과를 알린다.
-    void ShowSaved(const Result<AssetId>& made, StringView path, const Text& failed) noexcept;
+    Result<void> AskPathFrom(AssetId base, PathDialogCallback&& onChosen) noexcept;
+    MaterialInstanceSaving Saving() const noexcept;
     void SaveTo(SaveKind kind, StringView path) noexcept;
     Text SaveFailedText() const noexcept;
-    void NotifySaved(AssetId asset) noexcept;
     Result<void> ReadPath(AssetId asset, String& out) const noexcept;
     // self-test 검사의 부분이다. 부모는 스칼라·색(한 묶음)·스위치·꺼진 가지의 텍스처를 가진다.
     Result<AssetId> MakeCheckParent() noexcept;

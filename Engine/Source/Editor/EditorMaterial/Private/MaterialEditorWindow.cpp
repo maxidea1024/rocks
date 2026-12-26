@@ -1299,6 +1299,10 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    if (!SelfCheckCalledParameters(context)) {
+        passed = false;
+    }
+
     if (!SelfCheckReroutes(context)) {
         passed = false;
     }

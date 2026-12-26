@@ -1,5 +1,6 @@
 #pragma once
 
+#include "MaterialNodeReveal.h"
 #include "MaterialNodeValue.h"
 
 #include <Base/Guid.h>
@@ -77,6 +78,8 @@ public:
         ShellAssetBrowsing* browsing = nullptr;
         AssetKindRegistry* kinds = nullptr;
         EditorNotifications* notifications = nullptr;
+        // 열린 편집기에서 함수의 노드를 보인다. 창보다 오래 산다.
+        const MaterialNodeReveal* reveal = nullptr;
         SharedPtr<ui::TextShaper> shaper{};
     };
 
@@ -94,6 +97,10 @@ public:
 
     // 보이는 그래프의 node를 두 번 누른 것처럼 한다. 할 일이 없는 노드면 거짓이다.
     bool Open(Guid node) noexcept;
+
+    // 함수 function의 편집기를 열고 node를 보인다. 실패는 Open과 같이 알린다. 함수를 열지 못하면
+    // 거짓이다. 그 사이 사라진 노드면 함수만 열고 참이다.
+    bool OpenFunctionNode(AssetId function, Guid node) noexcept;
 
 private:
     struct Target;

@@ -85,6 +85,7 @@ struct OpenerBench {
                             .index = &bench.nodes.project.index,
                             .browsing = &bench.nodes.browsing,
                             .kinds = &kinds,
+                            .reveal = &reveal,
                             .shaper = text}) &&
              Paint();
     }
@@ -150,6 +151,16 @@ struct OpenerBench {
     ui::Application app;
     editor::AssetKindRegistry kinds;
     AssetId opened{};
+    // 열린 창에서 보이라고 한 노드다.
+    AssetId revealedIn{};
+    Guid revealed{};
+    bool canReveal = true;
+    editor::MaterialNodeReveal reveal =
+        editor::MaterialNodeReveal::CreateLambda([this](AssetId asset, Guid node) noexcept {
+            revealedIn = asset;
+            revealed = node;
+            return canReveal;
+        });
     Result<editor::AssetKindToken> token;
     SharedPtr<GraphCanvas> canvas;
     SharedPtr<MaterialNodeActions> actions;
@@ -313,6 +324,27 @@ TEST(MaterialNodeOpener_OpensAssets) {
     CHECK(bench.nodes.browser.shown.IsNull());
     opening.opener->Stop();
     CHECK(!opening.opener->Open(sample));
+}
+
+// 함수의 편집기를 연 다음 그 창에서 노드를 보인다. 노드를 보이지 못해도 함수는 열린다. 함수를 열지
+// 못하면 노드를 찾지 않는다.
+TEST(MaterialNodeOpener_OpensAFunctionNode) {
+    GraphToolsBench bench;
+    REQUIRE(bench.ok && bench.Open());
+    OpenerBench opening(bench);
+    REQUIRE(opening.ok);
+    const Guid inner = ToolNode(1);
+    CHECK(opening.opener->OpenFunctionNode(FixedId(FirstFunctionId), inner));
+    CHECK(opening.opened == FixedId(FirstFunctionId) &&
+          opening.revealedIn == FixedId(FirstFunctionId) && opening.revealed == inner);
+
+    opening.canReveal = false;
+    CHECK(opening.opener->OpenFunctionNode(FixedId(SecondFunctionId), inner));
+    CHECK(opening.opened == FixedId(SecondFunctionId));
+
+    opening.revealed = {};
+    CHECK(!opening.opener->OpenFunctionNode(FixedId(AbsentAssetId), inner));
+    CHECK(opening.revealed == Guid{});
 }
 
 // 이름 있는 재경유의 사용은 선언으로 간다. 접힌 노드는 안을 보이고, 안의 경계 노드는 밖으로

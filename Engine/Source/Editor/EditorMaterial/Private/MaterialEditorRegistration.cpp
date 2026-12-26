@@ -694,6 +694,7 @@ Result<void> MaterialEditorRegistration::Register(const Shell& shell, ModuleLeas
     notifications_ = shell.notifications;
     viewports_ = shell.viewports;
     openSettings_ = shell.openSettings;
+    reveal_ = MaterialNodeReveal::CreateRaw(this, &MaterialEditorRegistration::RevealNode);
     shaders_ = shell.shaders;
     return Result<void>::Success();
 }
@@ -882,6 +883,7 @@ void MaterialEditorRegistration::Release() noexcept {
     notifications_ = nullptr;
     viewports_ = nullptr;
     openSettings_ = nullptr;
+    reveal_ = {};
 }
 
 Result<void> MaterialEditorRegistration::RegisterCommands(const Shell& shell,
@@ -1341,7 +1343,8 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         .platformChoice = &platformChoice_,
         .viewports = viewports_,
         .openSettings = openSettings_,
-        .notifications = notifications_};
+        .notifications = notifications_,
+        .reveal = &reveal_};
     if (auto built = window.Value()->Build(windowArgs); !built) {
         return Result<AssetEditorContent>::Failure(built.Error());
     }
@@ -1378,6 +1381,17 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
                                .release = Move(release.Value())};
     ConnectApplying(window.Value()->Applying(), content);
     return Result<AssetEditorContent>::Success(Move(content));
+}
+
+bool MaterialEditorRegistration::RevealNode(AssetId asset, Guid node) noexcept {
+    for (const WeakPtr<MaterialEditorWindow>& weak : windows_) {
+        const SharedPtr<MaterialEditorWindow> window = weak.Lock();
+        if (window && window->Asset() == asset && window->RevealNode(node)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<AssetId> MaterialEditorRegistration::Create(const AssetCreateArgs& args) noexcept {

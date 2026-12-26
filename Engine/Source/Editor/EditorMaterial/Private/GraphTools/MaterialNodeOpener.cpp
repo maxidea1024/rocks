@@ -500,6 +500,21 @@ bool MaterialNodeOpener::OpenAsset(AssetId asset, bool showsInBrowser) noexcept 
     return opened.IsOk();
 }
 
+bool MaterialNodeOpener::OpenFunctionNode(AssetId function, Guid node) noexcept {
+    if (!started_ || !OpenAsset(function, false)) {
+        return false;
+    }
+
+    const MaterialNodeReveal* reveal = args_.reveal;
+    if (reveal != nullptr && reveal->IsBound() && !reveal->Execute(function, node)) {
+        Log::Warning(LogEditorMaterial,
+                     "The node {Node} of the material function {Function} could not be shown", node,
+                     function.value);
+    }
+
+    return true;
+}
+
 bool MaterialNodeOpener::FollowReroute(Guid node, bool isDeclaration) noexcept {
     const SharedPtr<MaterialNodeActions> actions = args_.actions.Lock();
     const SharedPtr<GraphCanvas> canvas = args_.canvas.Lock();

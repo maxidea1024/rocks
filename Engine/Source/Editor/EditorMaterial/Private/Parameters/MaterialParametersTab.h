@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "MaterialCalledParameters.h"
 #include "MaterialParameterListing.h"
 
 #include <Core/Containers/Array.h>
@@ -20,20 +21,24 @@
 namespace rocks::ui {
 
 class Element;
+class StackPanel;
 
 } // namespace rocks::ui
 
 namespace rocks::editor {
 
+class AssetEditorWindow;
 class GraphCanvas;
 class GraphCommands;
 class GraphEditing;
 class GraphSessionModel;
 class InspectorLayoutBuilder;
+class MaterialCalledParameterList;
 
 // Parameters 탭의 재료다. details는 머티리얼의 Inspector 재료이고(object가 그 머티리얼이다),
 // makeDetails는 셸 세부 공장이다. adjust와 rejected는 Details의 노드 편집과 같은 처리기다.
-// readPath는 툴팁에 쓰는 에셋 경로다. 포인터는 Stop까지 산다.
+// readPath는 툴팁에 쓰는 에셋 경로다. called와 openCalled는 부르는 함수 안의 파라미터를 모으고 그
+// 노드를 함수의 창에서 연다. window는 Save Child의 결과를 알리는 창이다. 포인터는 Stop까지 산다.
 struct MaterialParametersTabArgs {
     AssetDetailsArgs details{};
     AssetDetailsFactory makeDetails{};
@@ -49,12 +54,21 @@ struct MaterialParametersTabArgs {
     GraphNodeEditing::PropertyChangeHandler adjust{};
     GraphNodeEditing::RejectedHandler rejected{};
     Delegate<Result<void>(String&)> readPath{};
+    UniquePtr<MaterialCalledParameters> called;
+    Delegate<void(AssetId function, Guid node)> openCalled{};
+    AssetEditorWindow* window = nullptr;
+    // 함수를 고치는 창인지다(Save Child가 함수 인스턴스를 만든다).
+    bool isFunction = false;
 };
 
 // 머티리얼의 파라미터를 묶음마다 모아 고치는 탭이다(Docs/Design/MaterialEditor 13.5절 MED72 — UE
 // SMaterialParametersOverviewPanel). 보이는 것은 Inspector이고, 행마다 그 파라미터를 대표하는
 // 노드의 값을 고친다. 이름이 같은 나머지 노드는 adjust가 맞춘다. 머티리얼이면 이름 붙은 묶음의
 // 머리를 끌어 묶음의 차례를 바꾼다(MED115 — Material::parameterGroups).
+//
+// 줄 아래에는 부르는 함수 안의 파라미터를 고칠 수 없는 표로 보인다. 두 번 누르면 함수의 창에서 그
+// 노드를 연다. 파라미터가 하나라도 있으면 위에 Save Child 단추가 있다: 이 에셋의 인스턴스를
+// 만든다(15.9절).
 //
 // 수명: SharedPtr로 만든다(행이 약하게 잡는다). Element는 창이 쥐어 이 객체보다 오래 살 수 있다.
 // 소유 스레드 전용이다.
@@ -79,9 +93,17 @@ public:
     // 행을 비우고 문서와 모델에서 손을 뗀다(여러 번 불러도 된다).
     void Stop() noexcept;
 
-    const SharedPtr<ui::Element>& Element() const noexcept {
-        return content_.element;
+    // 단추, Inspector, 함수 안의 파라미터를 담은 탭의 내용이다.
+    SharedPtr<ui::Element> Element() const noexcept;
+
+    // 부르는 함수 안의 파라미터를 보이는 표다(시험·self-check — 시작하지 않았거나 called가 없으면
+    // null).
+    MaterialCalledParameterList* Called() const noexcept {
+        return calledList_.Get();
     }
+
+    // 새 인스턴스의 경로를 묻고 만든다. 이미 묻는 중이거나 재료가 없으면 아무 일도 없다.
+    void SaveChild() noexcept;
 
     const ModuleLease& Lease() const noexcept {
         return content_.lease;
@@ -113,6 +135,15 @@ private:
     // 바뀐 목록을 보인다. 오류: 대리 값을 끄는 중이거나 문서를 다른 쪽이 잡음 Busy, 읽기·대상
     // 바꾸기의 오류.
     Result<void> Refresh() noexcept;
+    // 위의 단추와 아래의 표를 만들고 Inspector를 사이에 놓는다.
+    Result<void> MakePanel(const SharedPtr<ui::Element>& rows) noexcept;
+    Result<SharedPtr<ui::Element>> MakeSaveRow() noexcept;
+    // 바뀐 함수의 파라미터를 다시 모은다.
+    void UpdateCalled(bool canRead) noexcept;
+    bool NeedsCalled() const noexcept;
+    Result<void> RefreshCalled() noexcept;
+    // 줄이 없는 단추와 표를 접는다.
+    void ShowParts() noexcept;
     Result<void> ShowRows(Array<MaterialParameterRow>&& rows) noexcept;
     // Inspector가 줄을 짓는다.
     Result<void> BuildLayout(InspectorLayoutBuilder& layout) noexcept;
@@ -155,6 +186,11 @@ private:
     bool ordersGroups_ = false;
     // 마지막으로 줄을 읽은 문서 revision이다(0은 아직 읽지 않았다).
     uint64 listedRevision_ = 0;
+    // 함수의 파라미터를 마지막으로 모은 문서 revision이다.
+    uint64 calledRevision_ = 0;
+    SharedPtr<ui::StackPanel> panel_;
+    SharedPtr<ui::Element> saveRow_;
+    SharedPtr<MaterialCalledParameterList> calledList_;
 };
 
 } // namespace rocks::editor

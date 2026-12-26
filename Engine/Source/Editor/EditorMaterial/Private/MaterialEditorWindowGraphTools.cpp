@@ -9,6 +9,7 @@
 #include "GraphTools/MaterialGraphTools.h"
 #include "GraphTools/MaterialNodeActions.h"
 #include "GraphTools/MaterialNodeOpener.h"
+#include "MaterialDiagnosticPlace.h"
 #include "MaterialEditorIcons.h"
 #include "MaterialNodeAssets.h"
 #include "MaterialSelfCheckMenus.h"
@@ -20,7 +21,9 @@
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphSessionModel.h>
 #include <Localization/Loc.h>
+#include <NodeGraph/GraphReadView.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiFramework/Application/Commands.h>
 
@@ -138,7 +141,34 @@ Result<void> MaterialEditorWindow::BuildGraphTools(const MaterialEditorWindowArg
          .browsing = details.browsing,
          .kinds = details.kinds,
          .notifications = args.notifications,
+         .reveal = args.reveal,
          .shaper = details.shaper});
+}
+
+bool MaterialEditorWindow::RevealNode(Guid node) noexcept {
+    if (released_ || !CanReadGraph()) {
+        return false;
+    }
+
+    Guid graph{};
+    {
+        auto read = model_->Read();
+        const MaterialNodePlaceInGraph place =
+            read ? FindMaterialNode(read.Value().View().Document(), node)
+                 : MaterialNodePlaceInGraph{};
+        if (place.graph == nullptr) {
+            return false;
+        }
+
+        graph = place.graph->id;
+    }
+
+    if (auto shown = docks_->ActivateTab(MaterialEditorGraphTab); !shown) {
+        Log::Warning(LogEditorMaterial, "The Graph tab could not come forward ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
+
+    return canvas_->ShowNodes(graph, Span<const Guid>(&node, 1));
 }
 
 void MaterialEditorWindow::ReleaseGraphTools() noexcept {

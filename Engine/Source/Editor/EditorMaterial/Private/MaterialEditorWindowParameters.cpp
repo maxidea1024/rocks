@@ -5,14 +5,19 @@
 #include "MaterialEditorWindow.h"
 
 #include "EditorMaterialLog.h"
+#include "GraphTools/MaterialNodeOpener.h"
+#include "Parameters/MaterialCalledParameters.h"
 #include "Parameters/MaterialParameterGroups.h"
 #include "Parameters/MaterialParametersTab.h"
 
+#include <AssetDatabase/AssetService.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Commands/CommandTypes.h>
 #include <EditorBackend/GraphEditing/GraphNodePropertyEdit.h>
 #include <EditorFramework/Panels/PanelIcons.h>
+#include <EditorFramework/Shell/ShellAppliedEdits.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorMaterial/MaterialEditorIds.h>
 #include <GraphView/GraphCanvas.h>
@@ -65,6 +70,26 @@ Result<void> MaterialEditorWindow::BuildParameters(const MaterialEditorWindowArg
         });
     tab.readPath = Delegate<Result<void>(String&)>::CreateLambda(
         [this](String& out) noexcept { return ReadAssetPath(out); });
+    auto called = UniquePtr<MaterialCalledParameters>::TryMake(
+        allocator_, allocator_,
+        MaterialGraphSources{.assets = *nodeAssets_,
+                             .packages = assets_->Packages(),
+                             .index = assets_->Service().Index(),
+                             .catalog = *args.nodes,
+                             .registry = *args.registry,
+                             .applied = editor.appliedEdits});
+    if (!called) {
+        return Result<void>::Failure(called.Error());
+    }
+
+    tab.called = Move(called.Value());
+    tab.openCalled =
+        Delegate<void(AssetId, Guid)>::CreateLambda([this](AssetId function, Guid node) noexcept {
+            // 실패는 opener가 알린다.
+            (void)opener_->OpenFunctionNode(function, node);
+        });
+    tab.window = editor.window;
+    tab.isFunction = IsFunctionWindow();
     if (auto started = made.Value()->Start(Move(tab)); !started) {
         if (started.Error() != ErrorCode::Unsupported) {
             return started;

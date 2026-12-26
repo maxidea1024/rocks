@@ -4,6 +4,7 @@
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 
 #include "Functions/MaterialSubject.h"
+#include "GraphTools/MaterialNodeReveal.h"
 #include "Preview/MaterialSettingsOpener.h"
 
 #include <Base/Guid.h>
@@ -156,6 +157,8 @@ struct MaterialEditorWindowArgs {
     const MaterialSettingsOpener* openSettings = nullptr;
     // 노드의 에셋을 열지 못했다는 알림이다(없으면 로그만). 창보다 오래 산다.
     EditorNotifications* notifications = nullptr;
+    // 다른 머티리얼 편집기 창의 노드를 보인다(없으면 함수만 연다). 창보다 오래 산다.
+    const MaterialNodeReveal* reveal = nullptr;
 };
 
 // 머티리얼 편집기 창 내용이다(Docs/Design/MaterialEditor 5.8절 ME1c1 — UE FMaterialEditor의 탭
@@ -299,6 +302,15 @@ public:
     // 캔버스의 선택은 그대로 두고 place의 노드를 Details에 보인다. 다음에 선택이 바뀌거나 그 노드가
     // 사라지면 선택으로 돌아간다. 뒤에 있는 Details 탭은 깜빡이기만 한다.
     void ShowNodeInDetails(const GraphNodePlace& place) noexcept;
+
+    // 이 창이 고치는 에셋이다.
+    AssetId Asset() const noexcept {
+        return asset_;
+    }
+
+    // Graph 탭을 앞에 내고 node가 든 그래프로 옮겨 그 노드를 고르고 가운데에 둔다. 노드가 없거나
+    // 문서를 읽을 수 없으면 거짓이다.
+    bool RevealNode(Guid node) noexcept;
 
     // Palette 탭의 내용이다(시험·self-test).
     MaterialPalette* Palette() const noexcept;
@@ -617,6 +629,10 @@ private:
     // Parameters 탭에 줄이 생기고 Overview가 텍스처를 센다. 묶음 이름 목록까지 캡처하고 undo 하나로
     // 되돌린다. 읽기 전용이거나 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckParameterTabs(const PanelSelfCheckContext& context) noexcept;
+    // 부르는 함수 안의 파라미터 self-check다(MaterialEditorWindowCalledCheck.cpp). 파라미터가 있는
+    // 함수를 만들어 그래프에 놓고 Parameters 탭을 캡처한 뒤 되돌린다. 에셋을 만들므로 버려도 되는
+    // 프로젝트에서만 한다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckCalledParameters(const PanelSelfCheckContext& context) noexcept;
     // Named Reroutes self-check다(MaterialEditor 13.6절 ME7d2): 새 선언이 저마다 다른 이름으로
     // 목록에 서고, 끌어 놓으면 같은 색의 사용 노드가 생긴다. 목록과 메뉴를 캡처하고 되돌린다. 읽기
     // 전용이거나 프레임을 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.

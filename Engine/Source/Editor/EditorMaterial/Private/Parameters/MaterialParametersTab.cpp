@@ -5,6 +5,9 @@
 #include "MaterialParametersTab.h"
 
 #include "../EditorMaterialLog.h"
+#include "../Instances/MaterialInstanceCreation.h"
+#include "../Instances/MaterialInstanceSaving.h"
+#include "MaterialCalledParameterList.h"
 #include "MaterialParameterGroupHandle.h"
 #include "MaterialParameterGroupMove.h"
 #include "MaterialParameterList.h"
@@ -17,6 +20,8 @@
 #include <EditorBackend/GraphEditing/GraphNodeObject.generated.h>
 #include <EditorBackend/GraphEditing/GraphNodeObject.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorFramework/Shell/AssetEditorWindow.h>
+#include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphSessionModel.h>
 #include <Inspector/InspectorLayoutBuilder.h>
@@ -30,9 +35,11 @@
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
+#include <ToolElements/Controls/ActionButton.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Layout/StackPanel.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -56,6 +63,17 @@ constexpr TextLiteral ParametersDescribedText =
 constexpr TextLiteral ParametersPageText =
     Loc("MaterialEditor.Parameters.FontPage", "{Name} Page",
         {.note = "The page of the font a font parameter shows"});
+
+constexpr TextLiteral ParametersSaveChildText =
+    Loc("MaterialEditor.Parameters.SaveChild", "Save Child");
+constexpr TextLiteral ParametersSaveChildToolTip =
+    Loc("MaterialEditor.Parameters.SaveChildToolTip", "Save To Child Instance");
+
+// 단추 둘레의 여백이다(UE 2).
+constexpr float ParametersButtonPadding = 2.0f;
+// 고칠 수 있는 줄과 함수 안의 파라미터가 나눠 갖는 높이다.
+constexpr float ParametersRowsShare = 2.0f;
+constexpr float ParametersCalledShare = 1.0f;
 
 // undo 이름이다.
 constexpr StringView ParametersMaskTitle = "Edit Static Component Mask";
@@ -158,7 +176,140 @@ Result<void> MaterialParametersTab::Start(MaterialParametersTabArgs&& args) noex
     nodes_ = Move(nodes.Value());
     args_ = Move(args);
     listedRevision_ = 0;
+    calledRevision_ = 0;
+    if (auto made = MakePanel(content_.element); !made) {
+        Stop();
+        return made;
+    }
+
+    ShowParts();
     return Result<void>::Success();
+}
+
+SharedPtr<ui::Element> MaterialParametersTab::Element() const noexcept {
+    return SharedPtr<ui::Element>(panel_);
+}
+
+Result<void> MaterialParametersTab::MakePanel(const SharedPtr<ui::Element>& rows) noexcept {
+    auto panel =
+        SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Vertical);
+    auto save = MakeSaveRow();
+    if (!panel || !save) {
+        return Result<void>::Failure(!panel ? panel.Error() : save.Error());
+    }
+
+    Result<void> added = panel.Value()->TryAddSlot(save.Value(), ui::Auto);
+    if (added) {
+        added = panel.Value()->TryAddSlot(rows, ui::Fill(ParametersRowsShare));
+    }
+
+    if (added && args_.called) {
+        auto list = SharedPtr<MaterialCalledParameterList>::TryMake(allocator_, allocator_,
+                                                                    args_.details.shaper);
+        added = list ? list.Value()->Initialize() : Result<void>::Failure(list.Error());
+        if (added) {
+            added = panel.Value()->TryAddSlot(SharedPtr<ui::Element>(list.Value()),
+                                              ui::Fill(ParametersCalledShare));
+        }
+
+        if (added) {
+            calledList_ = Move(list.Value());
+            // 표는 이 객체보다 오래 살 수 있다.
+            calledList_->SetOnOpened(MaterialCalledParameterList::OpenedHandler::CreateLambda(
+                [weak = WeakFromThis()](const MaterialCalledParameter& parameter) noexcept {
+                    if (const SharedPtr<MaterialParametersTab> tab = weak.Lock()) {
+                        tab->args_.openCalled.ExecuteIfBound(parameter.function, parameter.node);
+                    }
+                }));
+        }
+    }
+
+    if (added) {
+        saveRow_ = Move(save.Value());
+        panel_ = Move(panel.Value());
+    }
+
+    return added;
+}
+
+Result<SharedPtr<ui::Element>> MaterialParametersTab::MakeSaveRow() noexcept {
+    using ElementResult = Result<SharedPtr<ui::Element>>;
+    const SharedPtr<ui::TextShaper>& shaper = args_.details.shaper;
+    auto row =
+        SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Horizontal);
+    auto blank =
+        SharedPtr<ui::StackPanel>::TryMake(allocator_, allocator_, ui::StackDirection::Horizontal);
+    auto button = SharedPtr<ui::ActionButton>::TryMake(allocator_, allocator_, shaper);
+    if (!row || !blank || !button) {
+        return ElementResult::Failure(!row ? row.Error() : !blank ? blank.Error() : button.Error());
+    }
+
+    Result<void> made = button.Value()->Initialize(
+        {.text = Text(ParametersSaveChildText),
+         .onClicked = Delegate<void()>::CreateLambda([weak = WeakFromThis()]() noexcept {
+             if (const SharedPtr<MaterialParametersTab> tab = weak.Lock()) {
+                 tab->SaveChild();
+             }
+         })});
+    if (made) {
+        made = ui::SetTextToolTip(*button.Value(), allocator_, shaper,
+                                  Text(ParametersSaveChildToolTip));
+    }
+
+    button.Value()->SetEnabled(args_.details.assets != nullptr &&
+                               args_.details.browsing != nullptr);
+    // 단추는 오른쪽 끝에 놓는다.
+    if (made) {
+        made = row.Value()->TryAddSlot(SharedPtr<ui::Element>(blank.Value()), ui::Fill(1.0f));
+    }
+
+    if (made) {
+        made = row.Value()->TryAddSlot(SharedPtr<ui::Element>(button.Value()), ui::Auto);
+    }
+
+    if (made) {
+        made = row.Value()->SetSlotPadding(*button.Value(), ParametersButtonPadding);
+    }
+
+    return made ? ElementResult::Success(SharedPtr<ui::Element>(row.Value()))
+                : ElementResult::Failure(made.Error());
+}
+
+void MaterialParametersTab::ShowParts() noexcept {
+    const bool hasCalled = calledList_ && !calledList_->Parameters().IsEmpty();
+    saveRow_->SetVisibility(hasCalled || !rows_.IsEmpty() ? ui::Visibility::Visible
+                                                          : ui::Visibility::Collapsed);
+    if (calledList_) {
+        calledList_->SetVisibility(hasCalled ? ui::Visibility::Visible : ui::Visibility::Collapsed);
+    }
+}
+
+void MaterialParametersTab::SaveChild() noexcept {
+    if (!nodes_ || !panel_) {
+        return;
+    }
+
+    const auto saving = [](const MaterialParametersTabArgs& args) noexcept {
+        return MaterialInstanceSaving{.assets = args.details.assets,
+                                      .browsing = args.details.browsing,
+                                      .window = args.window};
+    };
+    // 실패는 AskMaterialInstancePath가 알린다.
+    (void)AskMaterialInstancePath(
+        allocator_, saving(args_), *panel_, args_.asset,
+        MaterialInstanceSaveFailedText(args_.isFunction),
+        PathDialogCallback::CreateLambda([weak = WeakFromThis(), saving](StringView path) noexcept {
+            const SharedPtr<MaterialParametersTab> tab = weak.Lock();
+            if (!tab || !tab->nodes_) {
+                return;
+            }
+
+            const MaterialParametersTabArgs& args = tab->args_;
+            ShowMaterialInstanceSaved(tab->allocator_, saving(args),
+                                      SaveNewMaterialInstance(tab->allocator_, *args.details.assets,
+                                                              {.path = path, .parent = args.asset}),
+                                      path, MaterialInstanceSaveFailedText(args.isFunction));
+        }));
 }
 
 void MaterialParametersTab::Stop() noexcept {
@@ -174,9 +325,16 @@ void MaterialParametersTab::Stop() noexcept {
         release.Execute();
     }
 
+    if (calledList_) {
+        calledList_->SetOnOpened({});
+    }
+
     nodes_ = nullptr;
     rows_.Clear();
     ordersGroups_ = false;
+    args_.called = nullptr;
+    args_.openCalled = {};
+    args_.window = nullptr;
     args_.model.Reset();
     args_.canvas = {};
     args_.readPath = {};
@@ -203,14 +361,61 @@ void MaterialParametersTab::Update(bool canRead, bool isShown) noexcept {
         }
     }
 
+    UpdateCalled(canRead);
     if (nodes_->HasPending()) {
         nodes_->Flush();
     }
 }
 
+bool MaterialParametersTab::NeedsCalled() const noexcept {
+    return calledList_ && args_.called &&
+           (args_.details.document->Revision() != calledRevision_ || args_.called->HasChanges());
+}
+
+void MaterialParametersTab::UpdateCalled(bool canRead) noexcept {
+    if (canRead && NeedsCalled()) {
+        const uint64 revision = args_.details.document->Revision();
+        const Result<void> refreshed = RefreshCalled();
+        // Busy면 다음 프레임에 다시 한다.
+        if (refreshed || refreshed.Error() != ErrorCode::Busy) {
+            calledRevision_ = revision;
+        }
+
+        if (!refreshed && refreshed.Error() != ErrorCode::Busy) {
+            // 문서나 에셋이 바뀔 때까지 다시 하지 않는다.
+            args_.called->NoteFailed();
+            Log::Error(LogEditorMaterial,
+                       "The parameters of the called material functions could not be listed "
+                       "({Error})",
+                       ErrorCodeName(refreshed.Error()));
+        }
+    }
+
+    ShowParts();
+}
+
+Result<void> MaterialParametersTab::RefreshCalled() noexcept {
+    Array<MaterialCalledParameter> parameters(allocator_);
+    auto read = args_.model->Read();
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    if (auto collected = args_.called->Collect(read.Value().View(), parameters); !collected) {
+        return collected;
+    }
+
+    // 같은 줄이면 고른 줄과 스크롤을 지킨다.
+    if (!SameMaterialCalledParameters(parameters.View(), calledList_->Parameters())) {
+        calledList_->SetParameters(Move(parameters));
+    }
+
+    return Result<void>::Success();
+}
+
 bool MaterialParametersTab::NeedsFrames(bool canRead, bool isShown) const noexcept {
     return nodes_ && isShown &&
-           ((canRead && args_.details.document->Revision() != listedRevision_) ||
+           ((canRead && (args_.details.document->Revision() != listedRevision_ || NeedsCalled())) ||
             nodes_->HasPending());
 }
 
