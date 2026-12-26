@@ -244,6 +244,10 @@
       "source": "Transform",
       "context": "rocks::PrefabAddedNode::transform DisplayName"
     },
+    "9af6cb1a-8a1c-6d4e-64d6-607e528257c1": {
+      "source": "Class Types",
+      "context": "rocks::PrefabAsset::classTypes DisplayName"
+    },
     "9dbcfcf5-c5c9-e0a5-1181-d04deb4f1307": {
       "source": "Node Count",
       "context": "rocks::PrefabCookedGraph::nodeCount DisplayName"

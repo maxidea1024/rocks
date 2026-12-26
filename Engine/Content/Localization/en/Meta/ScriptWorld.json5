@@ -5,7 +5,7 @@
   "domain": "ScriptWorld",
   "texts": {
     "0a884eb2-daa6-151b-03e6-df010ecccaca": {
-      "source": "Script World Context",
+      "source": "World",
       "context": "rocks::ScriptWorldContext DisplayName"
     },
     "0e7aafa9-c633-6a19-4c58-c5c3f8c90eaf": {
@@ -13,7 +13,7 @@
       "context": "rocks::ScriptWorldSystem DisplayName"
     },
     "16432589-3309-fe19-4155-9fd717458e00": {
-      "source": "Script Physics System",
+      "source": "Physics System",
       "context": "rocks::ScriptPhysicsSystem DisplayName"
     },
     "73f41583-ee4a-35f8-15d9-5c9b4bedd55a": {
@@ -25,11 +25,11 @@
       "context": "rocks::ScriptWorldContext::gameStarted DisplayName"
     },
     "8e981c8f-7e00-1c6b-9480-ae1f282f2912": {
-      "source": "Script Audio System",
+      "source": "Audio System",
       "context": "rocks::ScriptAudioSystem DisplayName"
     },
     "9539df71-5b80-c9cc-c131-041519f8ec60": {
-      "source": "Script Input System",
+      "source": "Input System",
       "context": "rocks::ScriptInputSystem DisplayName"
     },
     "95a3d2be-e97b-7f48-051c-ad66b0ef5f13": {

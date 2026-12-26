@@ -2089,8 +2089,8 @@
       "context": "rocks::AbilitySavedObject::object DisplayName"
     },
     "bf79e88a-8d65-edae-c949-1d0717fbeb6c": {
-      "source": "Rotation",
-      "context": "rocks::TargetPlacementActor::rotation DisplayName"
+      "source": "Placed Rotation",
+      "context": "rocks::TargetPlacementActor::placedRotation DisplayName"
     },
     "bfc4f72f-cad6-0783-a0b2-425061bc32de": {
       "source": "Kit",
