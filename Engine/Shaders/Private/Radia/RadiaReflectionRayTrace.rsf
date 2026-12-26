@@ -1,0 +1,32 @@
+// 화면에서 끝나지 않은 반사 광선을 하드웨어 광선 추적으로 잇는다(엔진 셰이더 타입 RadiaReflectionRayTraceCompute —
+// Docs/Design/RayScene 5.3절, UE LumenReflectionHardwareRayTracing.usf). thread 하나가 광선 하나다.
+// RadiaReflectionFieldTrace.rsf와 같은 광선을 받고 같은 것을 적는다.
+#define RADIA_RAY_TRACE 1
+#include "/Engine/Private/Radia/RadiaRayTrace.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionTraceResult.rsh"
+
+[numthreads(64, 1, 1)]
+void RadiaReflectionRayTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    RadiaReflectionTrace trace;
+    if (LoadRadiaReflectionTrace(UnwrapDispatchThreadId(groupId, groupIndex, 64u), trace)) {
+        const RadiaReflectionRay ray = trace.ray;
+        const float3 normal =
+            gbufferA.Load(int3(int2(viewRectMin) + int2(ray.pixel), 0)).xyz * 2.0 - 1.0;
+        RadiaRay path;
+        // 비친 그림이 밀리지 않게 법선 쪽으로는 스치는 광선일수록 조금만 띄운다.
+        path.start = ray.position + normal * (saturate(dot(normal, ray.direction)) * RadiaRayNormalBias());
+        path.direction = ray.direction;
+        path.reached = trace.reached;
+        path.maxDistance = RadiaProbeRoot.probeScreen.z;
+        path.minLitDistance = 0.0;
+        path.mask = RayMaskOpaqueReflection;
+        const RadiaRayHit hit = TraceRadiaRays(path);
+        RadiaDistantTrace distant = MakeRadiaDistantTrace(trace);
+        if (RadiaReflectionContinues(hit.surface)) {
+            StartRadiaRayOutsideScene(distant.start, ray.direction, distant.reach,
+                                      max(RadiaProbeRoot.probeControl.z, 1u));
+        }
+
+        StoreRadiaReflectionTrace(trace, hit.surface, 0.0, distant);
+    }
+}

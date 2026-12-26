@@ -23,6 +23,7 @@
 #include <Renderer/RadiaSettings.h>
 #include <Renderer/RadiaSurfaceFeedback.h>
 #include <Renderer/RadiaSurfaceGpu.h>
+#include <Renderer/RaySceneGpu.h>
 
 // 화면 probe로 확산 간접광을 구하는 pass들이다(Docs/Design/Renderer 37.5m절 4–6, UE
 // LumenScreenProbeGather). probe를 놓고, 화면의 깊이, 객체마다의 거리장, 전역 거리장, 하늘의 순서로
@@ -55,6 +56,8 @@ struct RadiaProbeShaders {
     RadiaProbeShaderPass screenTrace;
     RadiaProbeShaderPass compact;
     RadiaProbeShaderPass fieldTrace;
+    // 하드웨어 광선 추적이다. 셰이더 집합이나 장치가 받지 않으면 닫혀 있고 fieldTrace를 쓴다.
+    RadiaProbeShaderPass rayTrace;
     RadiaProbeShaderPass composite;
     RadiaProbeShaderPass filter;
     RadiaProbeShaderPass irradiance;
@@ -98,6 +101,16 @@ struct RadiaWorldProbeBinding {
     GraphTexture hitDistance;
 };
 
+// Radia가 광선을 쏘는 장면이다(Docs/Design/RayScene 5장). binding.scene이 null이면 거리장을
+// 추적한다.
+struct RadiaRaySceneBinding {
+    RaySceneBinding binding{};
+    // GPU Scene 항목의 RGBA32Float 읽기 view다.
+    GraphBufferView gpuSceneInstances;
+    // 카메라에서 이 거리(cm) 안의 인스턴스가 장면에 있다(RaySceneSettings::cullingRadius).
+    float radius = 0.0f;
+};
+
 // view 하나의 입력이다(그래프 자원 — 같은 그래프의 것).
 struct RadiaProbeInputs {
     RadiaSettings settings;
@@ -109,6 +122,7 @@ struct RadiaProbeInputs {
     // pageObjects가 있는 view의 전역 거리장이어야 한다.
     GlobalDistanceFieldBinding globalField{};
     DistanceFieldBinding meshFields{};
+    RadiaRaySceneBinding rayScene{};
     RadiaSceneBinding scene{};
     RadiaSurfaceBinding surface{};
     RadiaLightingBinding lighting{};

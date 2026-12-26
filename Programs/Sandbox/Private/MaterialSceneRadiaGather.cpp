@@ -47,11 +47,17 @@ struct GatherPhase {
 constexpr GatherPhase GatherPhases[] = {
     {GatherRelightFrames, {RadiaGatherCheck::Bounce, true, false, false, true}},
     {GatherSettleFrames, {RadiaGatherCheck::NoScreenTraces, false, false, false, true}},
+    {GatherSettleFrames,
+     {RadiaGatherCheck::DistanceFields, false, false, false, true, true, false, 0, false,
+      RadiaTranslucencyCase::None, false}},
     {GatherSettleFrames, {RadiaGatherCheck::NoWorldProbes, false, false, false, true, false}},
     {GatherSettleFrames, {RadiaGatherCheck::Occlusion, true, false, false, true, true, true}},
     {GatherSettleFrames, {RadiaGatherCheck::Reflection, true, false, false, true, true, false, 1}},
     {GatherSettleFrames,
      {RadiaGatherCheck::ReflectionHalf, true, false, false, true, true, false, 2}},
+    {GatherSettleFrames,
+     {RadiaGatherCheck::DistanceFields, true, false, false, true, true, false, 1, false,
+      RadiaTranslucencyCase::None, false}},
     // 장면 색의 차이를 견주므로 표면의 빛이 화면을 따라 바뀌지 않게 화면 추적을 끈다.
     {GatherSettleFrames,
      {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
@@ -130,6 +136,8 @@ const char* CheckName(RadiaGatherCheck check) noexcept {
         return "bounced light";
     case RadiaGatherCheck::NoScreenTraces:
         return "no screen traces";
+    case RadiaGatherCheck::DistanceFields:
+        return "traced through distance fields";
     case RadiaGatherCheck::NoWorldProbes:
         return "no world probes";
     case RadiaGatherCheck::Occlusion:
@@ -282,6 +290,11 @@ struct GatherFrameCounts {
     uint32 full = 0;
 };
 
+// 이 장치가 그리는 단계인가다.
+bool DrawsPhase(const GatherPhase& phase, bool rayTracing) noexcept {
+    return rayTracing || phase.step.rayTracing;
+}
+
 // 표면 화소마다의 누적된 프레임 수를 센다.
 GatherFrameCounts CountFrames(const render::ViewDesc& view, const Array<uint8>& gather) noexcept {
     const RadiaCameraRays rays(view, RadiaGatherSceneSize);
@@ -363,17 +376,21 @@ bool IsBackfaceEmpty(const Array<uint8>& gather) noexcept {
 
 } // namespace
 
-uint32 RadiaGatherSceneFrames() noexcept {
+uint32 RadiaGatherSceneFrames(bool rayTracing) noexcept {
     uint32 frames = 0;
     for (const GatherPhase& phase : GatherPhases) {
-        frames += phase.wait + 1;
+        frames += DrawsPhase(phase, rayTracing) ? phase.wait + 1 : 0u;
     }
 
     return frames;
 }
 
-RadiaGatherSceneStep RadiaGatherSceneStepOf(uint32 frame) noexcept {
+RadiaGatherSceneStep RadiaGatherSceneStepOf(uint32 frame, bool rayTracing) noexcept {
     for (const GatherPhase& phase : GatherPhases) {
+        if (!DrawsPhase(phase, rayTracing)) {
+            continue;
+        }
+
         if (frame <= phase.wait) {
             RadiaGatherSceneStep step = phase.step;
             step.check = frame == phase.wait ? step.check : RadiaGatherCheck::None;
@@ -443,6 +460,7 @@ render::RendererSystemSettings RadiaGatherSceneSettings(const RadiaGatherSceneSt
     settings.radia.worldProbe.gridResolution = 40;
     settings.radia.occlusion.enabled = step.occlusion;
     settings.radia.reflection.downsample = math::Max(step.reflection, 1u);
+    settings.radia.rayTracing.enabled = step.rayTracing;
     SetRadiaTranslucencySettings(step.translucency, settings.radia.translucency);
     settings.heterogeneousVolume = RadiaSmokeSettings(step.translucency);
     return settings;
@@ -561,6 +579,8 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
     } else if (step.check == RadiaGatherCheck::NoScreenTraces) {
         CheckSameBrightness(state.bounce, gather, "screen traces", check);
         check(CopyImage(gather, state.bounce), "scene RG keeps the image without screen traces");
+    } else if (step.check == RadiaGatherCheck::DistanceFields) {
+        CheckSameBrightness(state.bounce, gather, "distance fields", check);
     } else if (step.check == RadiaGatherCheck::NoWorldProbes) {
         CheckSameBrightness(state.bounce, gather, "world probes", check);
     }

@@ -15,6 +15,8 @@
 // 8·37.5o절)이다.
 // 장면 RL의 방을 Radia GI로 그리고, 화소마다의 확산 간접광을 CPU 경로 추적과 견준다. 화면 추적,
 // world probe, 하늘빛, 시간 누적, 장면 색에 더하는 합성까지 지난다. 두 렌더 경로를 그린다.
+// 광선 추적이 되는 장치는 광선으로 추적한 그림을 견주고, 거리장으로 추적한 그림도 한 번씩 더
+// 그린다(Docs/Design/RayScene 6.3절).
 namespace sandbox {
 
 inline constexpr rocks::render::RenderSceneId RadiaGatherSceneId{75, 1, 0};
@@ -26,6 +28,8 @@ enum class RadiaGatherCheck : rocks::uint8 {
     Bounce,
     // 화면 추적을 끈 같은 그림이다.
     NoScreenTraces,
+    // 광선 추적 대신 거리장으로 추적한 같은 그림이다. 광선 추적이 되는 장치에만 있다.
+    DistanceFields,
     // world probe를 끈 같은 그림이다(37.5n절).
     NoWorldProbes,
     // 짧은 거리 AO를 켠 그림이다(37.5n절 7). 다른 그림은 AO를 끈다.
@@ -62,12 +66,15 @@ struct RadiaGatherSceneStep {
     bool mirrorFloor = false;
     // None이 아니면 간접광 볼륨을 보는 프레임이다.
     RadiaTranslucencyCase translucency = RadiaTranslucencyCase::None;
+    // 장치가 되면 광선으로 추적한다.
+    bool rayTracing = true;
     // 장면 색을 평균에 더하는 몇 번째 프레임인가다(1부터 센다). 0이면 더하지 않는다.
     rocks::uint32 averaged = 0;
 };
 
-rocks::uint32 RadiaGatherSceneFrames() noexcept;
-RadiaGatherSceneStep RadiaGatherSceneStepOf(rocks::uint32 frame) noexcept;
+// rayTracing은 장치가 광선을 추적하는가다. 못 하는 장치는 거리장과 견주는 단계를 건너뛴다.
+rocks::uint32 RadiaGatherSceneFrames(bool rayTracing) noexcept;
+RadiaGatherSceneStep RadiaGatherSceneStepOf(rocks::uint32 frame, bool rayTracing) noexcept;
 
 // 어느 방향에서나 같은 하늘의 밝기다.
 rocks::Vec3 RadiaGatherSceneSky() noexcept;

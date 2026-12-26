@@ -31,6 +31,8 @@ struct RaySceneHit {
     // 앞면 쪽을 보는 world 면 법선이다. 광선 쪽으로 돌리지 않는다.
     float3 normal;
     bool frontFace;
+    // 인스턴스의 local 위치(cm)다.
+    float3 localPosition;
 };
 
 // 비불투명 후보를 받을지 정한다. 인스턴스의 마스크는 구획들을 모은 것이라 구획마다 다시 본다.
@@ -68,6 +70,7 @@ RaySceneHit TraceRayScene(RayDesc ray, uint rayFlags, uint mask) {
     hit.barycentrics = committed.barycentrics;
     hit.normal = float3(0.0, 0.0, 0.0);
     hit.frontFace = committed.frontFace;
+    hit.localPosition = float3(0.0, 0.0, 0.0);
     if (committed.hit) {
         const uint4 geometry = rayGeometries[committed.geometry];
         hit.flags = geometry.y;
@@ -76,7 +79,9 @@ RaySceneHit TraceRayScene(RayDesc ray, uint rayFlags, uint mask) {
         const uint encoded = rayTriangles.Load(hit.triangleNumber * RayTriangleBytes);
         const float3 local = DequantizeOctahedral(uint2(encoded & 0xFFFFu, encoded >> 16u), 16u);
         // 면 법선은 역행렬의 전치로 옮긴다. 거울상 변환에서도 바깥을 본다.
-        hit.normal = normalize(mul(local, (float3x3)query.CommittedWorldToObject3x4()));
+        const float3x4 worldToLocal = query.CommittedWorldToObject3x4();
+        hit.normal = normalize(mul(local, (float3x3)worldToLocal));
+        hit.localPosition = mul(worldToLocal, float4(ray.Origin + ray.Direction * committed.distance, 1.0));
     }
 
     return hit;

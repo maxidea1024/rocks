@@ -8,11 +8,18 @@
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/IndirectLighting.h>
+#include <Renderer/RadiaRayTracingSettings.h>
 #include <Renderer/RayGeometryCache.h>
 #include <Renderer/RaySceneInstances.h>
 #include <Renderer/RaySceneSettings.h>
 
 namespace rocks::render {
+
+// view의 Radia가 광선 추적 장면을 쓰는가다(Docs/Design/RayScene 5.1절). caps는 쓸 수 있는 간접광
+// 방식이다.
+ROCKS_RENDERER_API bool ViewTracesRadiaRays(const ViewDesc& view, const IndirectLightingCaps& caps,
+                                            const RadiaRayTracingSettings& settings) noexcept;
 
 // 쓰는 view가 없어진 뒤 광선 추적 장면을 이만큼의 렌더러 프레임 동안 더 둔다.
 inline constexpr uint64 RaySceneKeepFrames = 300;
@@ -38,6 +45,15 @@ public:
 
     void SetCaps(const RaySceneCaps& caps) noexcept {
         caps_ = caps;
+    }
+
+    // Radia가 무엇을 광선으로 추적하는가다. 장면이 필요한 view를 고를 때 본다.
+    void SetRadia(const RadiaRayTracingSettings& settings) noexcept {
+        radia_ = settings;
+    }
+
+    void SetIndirectLightingCaps(const IndirectLightingCaps& caps) noexcept {
+        indirectLightingCaps_ = caps;
     }
 
     const RaySceneSettings& Settings() const noexcept {
@@ -90,6 +106,8 @@ private:
     Allocator* allocator_;
     RaySceneSettings settings_;
     RaySceneCaps caps_;
+    RadiaRayTracingSettings radia_;
+    IndirectLightingCaps indirectLightingCaps_{};
     RayGeometryCache geometries_;
     Array<UniquePtr<SceneEntry>> scenes_;
     Array<RaySceneViewDesc> views_;

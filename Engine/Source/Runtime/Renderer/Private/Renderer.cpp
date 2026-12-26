@@ -147,6 +147,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     polyte_.SetSettings(settings.polyte);
     radia_.SetSettings(settings.radia);
     rayScenes_.SetSettings(settings.rayScene);
+    rayScenes_.SetRadia(settings.radia.rayTracing);
 
     // CVar에서 온 값은 이미 범위 안이다. 코드가 만든 값만 여기서 잘린다.
     const bool printClamped = ClampDebugPrintSettings(debugPrint_);
@@ -385,6 +386,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     const IndirectLightingCaps indirectCaps = EffectiveIndirectLightingCaps();
     distanceFields_.SetIndirectLightingCaps(indirectCaps);
     radia_.SetIndirectLightingCaps(indirectCaps);
+    rayScenes_.SetIndirectLightingCaps(indirectCaps);
     // 장면 거리장(37.5b절 3.3)이다. GPU Scene 행을 쓰므로 그 갱신 뒤다.
     if (auto updated = distanceFields_.Update(scene, gpuScene, packet.views, frame); !updated) {
         return updated;

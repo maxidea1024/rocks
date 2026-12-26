@@ -27,6 +27,7 @@ TraceScopeName RadiaReflectionRaysPassName("Renderer.RadiaReflectionRays");
 TraceScopeName RadiaReflectionScreenTracePassName("Renderer.RadiaReflectionScreenTrace");
 TraceScopeName RadiaReflectionCompactPassName("Renderer.RadiaReflectionCompact");
 TraceScopeName RadiaReflectionFieldTracePassName("Renderer.RadiaReflectionFieldTrace");
+TraceScopeName RadiaReflectionRayTracePassName("Renderer.RadiaReflectionRayTrace");
 TraceScopeName RadiaReflectionResolvePassName("Renderer.RadiaReflectionResolve");
 TraceScopeName RadiaReflectionTemporalPassName("Renderer.RadiaReflectionTemporal");
 TraceScopeName RadiaReflectionSpatialPassName("Renderer.RadiaReflectionSpatial");
@@ -168,7 +169,7 @@ struct RadiaReflectionParameterSets {
     const RadiaProbeParameters* surface = nullptr;
     // 받는 표면의 법선과, 광선이 지나는 장면의 깊이를 읽는다(화면 추적).
     const RadiaProbeParameters* screen = nullptr;
-    // 광선이 지나는 장면만 읽는다(거리장 추적).
+    // 광선이 지나는 장면만 읽는다(거리장 추적과 광선 추적).
     const RadiaProbeParameters* field = nullptr;
 };
 
@@ -379,11 +380,22 @@ Result<void> AddRadiaReflectionDispatches(const SceneGpuFrame& frame,
         return added;
     }
 
-    trace.SetParameters(sets.field);
-    trace.Add(shaders.fieldTrace, fieldNames, RadiaReflectionFieldTracePassName,
-              ComputeGroupCount{}, engine_compute::IndirectGroups{work.remainingArguments, 0});
-    if (auto added = trace.Status(); !added) {
-        return added;
+    const RadiaProbeInputs& traceInputs = *inputs.trace;
+    if (radia_trace::TracesRays(traceInputs, shaders.rayTrace,
+                                traceInputs.settings.rayTracing.reflections)) {
+        auto added = radia_trace::AddRayTracePass(frame, traceInputs, shaders.rayTrace, *sets.field,
+                                                  traceConstants, RadiaReflectionRayTracePassName,
+                                                  work.remainingArguments);
+        if (!added) {
+            return added;
+        }
+    } else {
+        trace.SetParameters(sets.field);
+        trace.Add(shaders.fieldTrace, fieldNames, RadiaReflectionFieldTracePassName,
+                  ComputeGroupCount{}, engine_compute::IndirectGroups{work.remainingArguments, 0});
+        if (auto added = trace.Status(); !added) {
+            return added;
+        }
     }
 
     screen.Add(shaders.resolve, screenNames, RadiaReflectionResolvePassName, ComputeGroupCount{},
@@ -425,6 +437,12 @@ Result<void> OpenRadiaReflections(Allocator& allocator, ShaderSet& shaders,
         if (!made) {
             return made;
         }
+    }
+
+    if (auto rays = radia_trace::OpenRayPass(allocator, shaders, slots,
+                                             RadiaReflectionRayTraceComputeType, opened.rayTrace);
+        !rays) {
+        return rays;
     }
 
     out = Move(opened);

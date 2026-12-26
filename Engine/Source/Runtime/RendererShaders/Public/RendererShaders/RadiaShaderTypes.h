@@ -76,6 +76,10 @@ ROCKS_SHADER_TYPE_NAME(RadiaProbeRaysComputeType, "RadiaProbeRaysCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaProbeScreenTraceComputeType, "RadiaProbeScreenTraceCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaProbeCompactComputeType, "RadiaProbeCompactCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaProbeFieldTraceComputeType, "RadiaProbeFieldTraceCompute");
+// 거리장 추적을 대신하는 하드웨어 광선 추적이다(Docs/Design/RayScene 5.3절).
+// ShaderFeatureRayQuery가 없는 형식에는 없다.
+ROCKS_SHADER_TYPE_NAME(RadiaProbeRayTraceComputeType, "RadiaProbeRayTraceCompute");
+ROCKS_SHADER_TYPE_NAME(RadiaReflectionRayTraceComputeType, "RadiaReflectionRayTraceCompute");
 // 추적한 빛을 칸마다 모으기, 이웃 probe와 섞기, 법선마다의 조도다(37.5m절 5).
 ROCKS_SHADER_TYPE_NAME(RadiaProbeCompositeComputeType, "RadiaProbeCompositeCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaProbeFilterComputeType, "RadiaProbeFilterCompute");

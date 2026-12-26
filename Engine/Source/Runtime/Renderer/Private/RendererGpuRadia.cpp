@@ -333,6 +333,14 @@ Result<void> RendererGpu::AddRadiaGather(const SceneGpuFrame& frame, SceneBuffer
         return Result<void>::Success();
     }
 
+    // 광선 추적 장면이다. 없는 view와 장치는 거리장을 추적한다(Docs/Design/RayScene 5.1절).
+    if (const RaySceneBinding* rays = rayScenes_.FindBinding(scene, view.view.id);
+        rays != nullptr) {
+        inputs.rayScene.binding = *rays;
+        inputs.rayScene.radius =
+            static_cast<float>(renderer_->RayScenes().Settings().cullingRadius);
+    }
+
     auto feedback = RadiaFeedbackFor(frame, scene, view.view.id);
     if (!feedback) {
         return Result<void>::Failure(feedback.Error());

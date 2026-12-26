@@ -6,6 +6,7 @@
 
 #include "RadiaOcclusionCVars.h"
 #include "RadiaProbeCVars.h"
+#include "RadiaRayTracingCVars.h"
 #include "RadiaReflectionCVars.h"
 #include "RadiaTranslucencyCVars.h"
 #include "RadiaWorldProbeCVars.h"
@@ -380,6 +381,10 @@ Result<void> RegisterRadiaCVars(config::ConfigContext& context) noexcept {
         return translucency;
     }
 
+    if (auto rayTracing = RegisterRadiaRayTracingCVars(context); !rayTracing) {
+        return rayTracing;
+    }
+
     return context.Register(
         cvars::EnabledVar, cvars::KeepSceneVar, cvars::FastCameraVar, cvars::MinSizeVar,
         cvars::AtlasSizeVar, cvars::CapturesPerFrameVar, cvars::CaptureFactorVar,
@@ -470,6 +475,7 @@ RadiaSettings RadiaSettingsFromCVars() noexcept {
     settings.occlusion = RadiaOcclusionSettingsFromCVars();
     settings.reflection = RadiaReflectionSettingsFromCVars();
     settings.translucency = RadiaTranslucencySettingsFromCVars();
+    settings.rayTracing = RadiaRayTracingSettingsFromCVars();
     return settings;
 }
 

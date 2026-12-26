@@ -2,8 +2,11 @@
 
 #include <RendererShaders/RadiaProbeShaderParameters.h>
 #include <RendererShaders/RadiaProbeShaderParameters.shaderparams.h>
+#include <RendererShaders/RadiaRayTraceShaderParameters.h>
+#include <RendererShaders/RadiaRayTraceShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
+#include <ShaderCore/ShaderFormatTypes.h>
 #include <ShaderCore/ShaderParameterLayout.h>
 #include <ShaderCore/ShaderPermutation.h>
 #include <ShaderCore/ShaderType.h>
@@ -23,6 +26,12 @@ inline constexpr shader::ShaderParameterLayout ProbeTraceLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SkyLightConstants>(),
     shader::ShaderParameterLayoutOf<RadiaProbeParameters>(),
+    shader::ShaderParameterLayoutOf<RadiaProbeConstants>()};
+// 거리장 대신 광선 추적 장면을 읽는 둘이다.
+inline constexpr shader::ShaderParameterLayout RayTraceLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<RadiaRayTraceParameters>(),
     shader::ShaderParameterLayoutOf<RadiaProbeConstants>()};
 inline constexpr shader::ShaderPermutationDimension ProbePlaceDimensions[] = {
     shader::ShaderPermutationDimension::Bool(RadiaProbeExtraDimension)};
@@ -54,6 +63,19 @@ inline constexpr shader::ShaderTypeDesc ProbeCompactComputeDesc =
 inline constexpr shader::ShaderTypeDesc ProbeFieldTraceComputeDesc =
     MakeType(RadiaProbeFieldTraceComputeType, "/Engine/Private/Radia/RadiaProbeFieldTrace.rsf",
              shader::ShaderStageCompute, ProbeTraceLayouts);
+
+constexpr shader::ShaderTypeDesc MakeRayTraceType(shader::ShaderTypeName name,
+                                                  StringView source) noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeType(name, source, shader::ShaderStageCompute, RayTraceLayouts);
+    desc.requiredFeatures |= shader::ShaderFeatureRayQuery;
+    return desc;
+}
+
+inline constexpr shader::ShaderTypeDesc ProbeRayTraceComputeDesc =
+    MakeRayTraceType(RadiaProbeRayTraceComputeType, "/Engine/Private/Radia/RadiaProbeRayTrace.rsf");
+inline constexpr shader::ShaderTypeDesc ReflectionRayTraceComputeDesc = MakeRayTraceType(
+    RadiaReflectionRayTraceComputeType, "/Engine/Private/Radia/RadiaReflectionRayTrace.rsf");
 
 inline constexpr shader::ShaderTypeDesc ProbeCompositeComputeDesc =
     MakeType(RadiaProbeCompositeComputeType, "/Engine/Private/Radia/RadiaProbeComposite.rsf",

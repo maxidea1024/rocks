@@ -14457,6 +14457,9 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
 
     renderer.SetDistanceFieldCaps(caps);
     renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+    const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
+    renderer.SetRaySceneCaps(rayCaps);
+    printf("    scene RG traces %s\n", rayCaps.supported ? "rays" : "distance fields");
     Check(gpu.RadiaSurfaces().IsOpen(), "scene RG the surface cache shaders are cooked");
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
@@ -14514,9 +14517,9 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
     RadiaWorldProbeState worldProbes(allocator);
     RadiaGatherSceneStep last;
     Vec3d lastCamera = Vec3d::Zero();
-    for (uint32 index = 0; hasSky && index < RadiaGatherSceneFrames(); ++index) {
+    for (uint32 index = 0; hasSky && index < RadiaGatherSceneFrames(rayCaps.supported); ++index) {
         const uint64 frame = FirstFrame + 1 + index;
-        const RadiaGatherSceneStep step = RadiaGatherSceneStepOf(index);
+        const RadiaGatherSceneStep step = RadiaGatherSceneStepOf(index, rayCaps.supported);
         const bool compares = step.check != RadiaGatherCheck::None;
         const bool reads = compares || step.averaged > 0;
         const render::ViewDesc view = MakeRadiaGatherSceneView(step, path);
@@ -14600,6 +14603,9 @@ void RunRadiaGatherScene(graphics::Device& device, Allocator& allocator,
                                     frameRetired)
                      .IsOk();
             Check(ok, "scene RG applies, uploads and adds the scene passes");
+            Check(!ok || (gpu.RayScenes().FindBinding(RadiaGatherSceneId, view.id) != nullptr) ==
+                             (rayCaps.supported && step.rayTracing),
+                  "scene RG makes the ray scene only when it traces rays");
             if (ok && reads) {
                 auto handle = outputs.IsEmpty()
                                   ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)

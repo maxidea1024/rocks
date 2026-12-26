@@ -12917,6 +12917,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             gatherInputs.gbufferD = gbufferD;
             gatherInputs.clearCoatBottomNormal = desc_.clearCoatBottomNormal;
             gatherInputs.velocity = output.velocity;
+            gatherInputs.rayScene.gpuSceneInstances = instanceDataView.Value();
             return AddRadiaGather(sceneFrame, buffers, view, gatherInputs, frontLayer, surfaces,
                                   importedTemporalHistory, viewIrradiance, viewRadiaReflection,
                                   layeredRadia, viewRadiaTranslucency);

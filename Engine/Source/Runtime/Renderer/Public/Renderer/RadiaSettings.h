@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Renderer/RadiaOcclusionSettings.h>
 #include <Renderer/RadiaProbeSettings.h>
+#include <Renderer/RadiaRayTracingSettings.h>
 #include <Renderer/RadiaReflectionSettings.h>
 #include <Renderer/RadiaTranslucencySettings.h>
 #include <Renderer/RadiaWorldProbeSettings.h>
@@ -183,6 +184,7 @@ struct RadiaSettings {
     RadiaOcclusionSettings occlusion{};
     RadiaReflectionSettings reflection{};
     RadiaTranslucencySettings translucency{};
+    RadiaRayTracingSettings rayTracing{};
 
     bool operator==(const RadiaSettings&) const noexcept = default;
 };

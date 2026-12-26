@@ -5,6 +5,10 @@
 #include "/Engine/Private/Radia/RadiaProbeCommon.rsh"
 #include "/Engine/Shared/VelocityLayout.h"
 
+// 화면의 속도가 이 비율(깊이 대비)을 넘으면 움직인 것이다.
+static const float RadiaProbeMovingSpeed = 0.005;
+static const float RadiaProbeMovingMinDepth = 100.0;
+
 struct RadiaReprojection {
     // 지난 화면의 UV(왼쪽 위가 0)다. 지난 카메라 뒤에 있던 점은 (−1, −1)이다.
     float2 uv;
@@ -46,4 +50,9 @@ RadiaReprojection ReprojectRadiaSurface(float2 pixel, float3 position, float dep
     }
 
     return result;
+}
+
+// 맞은 표면이 probe에서 볼 때 움직이는가다(UE IsTraceMoving). 앞의 둘은 한 프레임에 움직인 거리(cm)다.
+bool RadiaProbeHitMoves(float hitMotion, float probeMotion, float probeDepth) {
+    return abs(hitMotion - probeMotion) > RadiaProbeMovingSpeed * max(probeDepth, RadiaProbeMovingMinDepth);
 }

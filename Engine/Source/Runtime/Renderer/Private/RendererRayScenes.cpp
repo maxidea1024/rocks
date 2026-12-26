@@ -7,6 +7,19 @@
 
 namespace rocks::render {
 
+bool ViewTracesRadiaRays(const ViewDesc& view, const IndirectLightingCaps& caps,
+                         const RadiaRayTracingSettings& settings) noexcept {
+    if (!settings.enabled || !(settings.probes || settings.reflections)) {
+        return false;
+    }
+
+    // 반사는 화면 probe를 구한 view만 추적한다(RendererGpu::AddRadiaGather).
+    const IndirectLightingResolution methods =
+        ResolveIndirectLightingMethods(view.post, view.renderPath, caps);
+    return methods.gi == DynamicGiMethod::Radia &&
+           (settings.probes || methods.reflection == ReflectionMethod::Radia);
+}
+
 RendererRayScenes::RendererRayScenes(Allocator& allocator) noexcept
     : allocator_(&allocator), geometries_(allocator), scenes_(allocator), views_(allocator) {
     geometries_.SetTriangleBudget(settings_.buildTrianglesPerFrame);
@@ -14,7 +27,8 @@ RendererRayScenes::RendererRayScenes(Allocator& allocator) noexcept
 
 bool RendererRayScenes::ViewTracesRays(const ViewDesc& view) const noexcept {
     return settings_.enabled && caps_.supported &&
-           view.raySceneVisualization != RaySceneVisualization::None;
+           (view.raySceneVisualization != RaySceneVisualization::None ||
+            ViewTracesRadiaRays(view, indirectLightingCaps_, radia_));
 }
 
 Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene& gpuScene,

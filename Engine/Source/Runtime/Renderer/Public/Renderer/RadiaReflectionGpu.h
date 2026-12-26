@@ -32,6 +32,8 @@ struct RadiaReflectionShaders {
     RadiaProbeShaderPass screenTrace;
     RadiaProbeShaderPass compact;
     RadiaProbeShaderPass fieldTrace;
+    // 하드웨어 광선 추적이다(RadiaProbeShaders::rayTrace와 같다).
+    RadiaProbeShaderPass rayTrace;
     RadiaProbeShaderPass resolve;
     RadiaProbeShaderPass temporal;
     RadiaProbeShaderPass spatial;

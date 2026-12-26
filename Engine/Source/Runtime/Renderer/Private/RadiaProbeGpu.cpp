@@ -36,6 +36,7 @@ TraceScopeName RadiaProbeRaysPassName("Renderer.RadiaProbeRays");
 TraceScopeName RadiaProbeScreenTracePassName("Renderer.RadiaProbeScreenTrace");
 TraceScopeName RadiaProbeCompactPassName("Renderer.RadiaProbeCompact");
 TraceScopeName RadiaProbeFieldTracePassName("Renderer.RadiaProbeFieldTrace");
+TraceScopeName RadiaProbeRayTracePassName("Renderer.RadiaProbeRayTrace");
 TraceScopeName RadiaProbeCompositePassName("Renderer.RadiaProbeComposite");
 TraceScopeName RadiaProbeFilterPassName("Renderer.RadiaProbeFilter");
 TraceScopeName RadiaProbeIrradiancePassName("Renderer.RadiaProbeIrradiance");
@@ -563,6 +564,23 @@ Result<void> AddRadiaGatherPasses(const SceneGpuFrame& frame, const RadiaProbeSh
     return Result<void>::Success();
 }
 
+// 화면에서 끝나지 않은 광선을 잇는다. 광선 추적 장면이 있으면 그것을, 없으면 거리장을 추적한다.
+Result<void> AddRadiaRemainingTrace(const SceneGpuFrame& frame, const RadiaProbeShaders& shaders,
+                                    const RadiaProbeInputs& inputs, const RadiaProbeWork& work,
+                                    const RadiaProbeParameters& parameters,
+                                    const RadiaProbeConstants& constants) noexcept {
+    if (radia_trace::TracesRays(inputs, shaders.rayTrace, inputs.settings.rayTracing.probes)) {
+        return radia_trace::AddRayTracePass(frame, inputs, shaders.rayTrace, parameters, constants,
+                                            RadiaProbeRayTracePassName, work.remainingArguments);
+    }
+
+    const graphics::PipelineBindingNames names = radia_trace::TraceNames(radia_trace::FieldNames());
+    RadiaProbeRecorder recorder(frame, &parameters, constants, *inputs.bindings);
+    recorder.Add(shaders.fieldTrace, names, RadiaProbeFieldTracePassName, ComputeGroupCount{},
+                 engine_compute::IndirectGroups{work.remainingArguments, 0});
+    return recorder.Status();
+}
+
 Result<void> AddRadiaProbeDispatches(const SceneGpuFrame& frame, const RadiaProbeShaders& shaders,
                                      const RadiaLightingShaders& lighting,
                                      const RadiaProbeInputs& inputs,
@@ -582,8 +600,6 @@ Result<void> AddRadiaProbeDispatches(const SceneGpuFrame& frame, const RadiaProb
     const graphics::PipelineBindingNames placeNames = RadiaProbePlaceNames();
     const graphics::PipelineBindingNames traceNames =
         radia_trace::TraceNames(RadiaProbeReadNames());
-    const graphics::PipelineBindingNames fieldNames =
-        radia_trace::TraceNames(radia_trace::FieldNames());
     const GraphBuffer arguments = work.targets.arguments;
     RadiaProbeRecorder recorder(frame, parameters.Value(), constants, *inputs.bindings);
     recorder.Add(shaders.place, placeNames, RadiaProbePlacePassName,
@@ -614,12 +630,12 @@ Result<void> AddRadiaProbeDispatches(const SceneGpuFrame& frame, const RadiaProb
             return Result<void>::Failure(updated.Error());
         }
 
-        auto reading = MakeRadiaProbeParameters(frame.graph, inputs, work, updated.Value());
-        if (!reading) {
-            return Result<void>::Failure(reading.Error());
+        parameters = MakeRadiaProbeParameters(frame.graph, inputs, work, updated.Value());
+        if (!parameters) {
+            return Result<void>::Failure(parameters.Error());
         }
 
-        recorder.SetParameters(reading.Value());
+        recorder.SetParameters(parameters.Value());
     }
 
     recorder.Add(shaders.rays, placeNames, RadiaProbeRaysPassName, ComputeGroupCount{},
@@ -641,9 +657,7 @@ Result<void> AddRadiaProbeDispatches(const SceneGpuFrame& frame, const RadiaProb
         return added;
     }
 
-    recorder.Add(shaders.fieldTrace, fieldNames, RadiaProbeFieldTracePassName, ComputeGroupCount{},
-                 engine_compute::IndirectGroups{work.remainingArguments, 0});
-    return recorder.Status();
+    return AddRadiaRemainingTrace(frame, shaders, inputs, work, *parameters.Value(), constants);
 }
 
 } // namespace
@@ -686,6 +700,12 @@ Result<void> OpenRadiaProbes(Allocator& allocator, ShaderSet& shaders,
         if (!made) {
             return made;
         }
+    }
+
+    if (auto rays = radia_trace::OpenRayPass(allocator, shaders, slots,
+                                             RadiaProbeRayTraceComputeType, opened.rayTrace);
+        !rays) {
+        return rays;
     }
 
     out = Move(opened);

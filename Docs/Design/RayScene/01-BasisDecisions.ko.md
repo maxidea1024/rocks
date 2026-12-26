@@ -38,6 +38,7 @@
 - **RYD19. 구획 기록은 고를 때 맞춘다.** 고른 인스턴스의 기록이 지금의 메시, 삼각형 테이블 자리, 머티리얼(`RenderScene::MaterialStamp`)과 맞는지 보고 다르면 다시 쓴다. 바뀐 행 목록을 따로 추적하지 않는다.
 - **RYD20. scratch.** 여러 BLAS를 한 명령으로 묶어 빌드하되 한 묶음의 scratch는 64 MB까지다. 묶음마다 같은 scratch 버퍼를 다시 쓴다. 하나로 64 MB를 넘는 메시는 혼자 묶는다.
 - **RYD21. 기다리는 구획.** 머티리얼을 기다리거나 그리지 않는 구획은 래스터처럼 없는 것으로 본다(구획 flag `RayGeometryHidden`). 하늘 머티리얼 구획과 `SingleLayerWater` 구획도 뺀다(UE `r.RayTracing.ExcludeSky`, 물은 Radia 장면과 같은 규칙).
+- **RYD22. 추적 셰이더는 타입을 나눈다.** Radia의 광선 추적 pass는 거리장 pass의 퍼뮤테이션이 아니라 다른 셰이더 타입이다. 기능 조건(`requiredFeatures`)이 타입마다이고, 묶는 자원도 다르기 때문이다. 같은 부분은 include로 나눈다(5.2절).
 
 ## 1.3 UE와 다른 점
 

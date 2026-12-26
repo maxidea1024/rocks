@@ -447,6 +447,8 @@ TEST(RendererRayScenes_ActiveOnlyWhileRequested) {
     REQUIRE(update());
     CHECK(!scenes.IsActive());
 
+    settings.enabled = true;
+    scenes.SetSettings(settings);
     view.raySceneVisualization = static_cast<RaySceneVisualization>(LastRaySceneVisualization + 1);
     view.renderSize = IntVec2(64, 64);
     view.bufferSize = view.renderSize;
@@ -455,6 +457,53 @@ TEST(RendererRayScenes_ActiveOnlyWhileRequested) {
     CHECK(ValidateViewDesc(view) != nullptr);
     view.raySceneVisualization = RaySceneVisualization::Masks;
     CHECK(ValidateViewDesc(view) == nullptr);
+}
+
+// Radia로 그리는 view는 켜진 기능이 하나라도 광선을 쏠 때만 장면을 쓴다. Forward+에는 추적하는
+// 반사가 없다.
+TEST(RendererRayScenes_RadiaViewsTraceRays) {
+    IndirectLightingCaps caps;
+    caps.radiaImplemented = caps.radiaDevice = caps.meshDistanceFields = true;
+    caps.radiaReflectionsImplemented = true;
+    ViewDesc radia;
+    radia.post.dynamicGlobalIlluminationMethod = DynamicGiMethod::Radia;
+    radia.post.reflectionMethod = ReflectionMethod::Radia;
+    radia.renderPath = RenderPath::Deferred;
+    ViewDesc forward = radia;
+    forward.renderPath = RenderPath::ForwardPlus;
+    ViewDesc probesOnly = radia;
+    probesOnly.post.reflectionMethod = ReflectionMethod::ScreenSpace;
+    ViewDesc plain = radia;
+    plain.post.dynamicGlobalIlluminationMethod = DynamicGiMethod::None;
+
+    RadiaRayTracingSettings settings;
+    CHECK(ViewTracesRadiaRays(radia, caps, settings) &&
+          ViewTracesRadiaRays(forward, caps, settings) &&
+          ViewTracesRadiaRays(probesOnly, caps, settings));
+    CHECK(!ViewTracesRadiaRays(plain, caps, settings) &&
+          !ViewTracesRadiaRays(radia, IndirectLightingCaps{}, settings));
+
+    settings.probes = false;
+    CHECK(ViewTracesRadiaRays(radia, caps, settings));
+    CHECK(!ViewTracesRadiaRays(forward, caps, settings) &&
+          !ViewTracesRadiaRays(probesOnly, caps, settings));
+
+    settings.reflections = false;
+    CHECK(!ViewTracesRadiaRays(radia, caps, settings));
+
+    settings = RadiaRayTracingSettings{};
+    settings.enabled = false;
+    CHECK(!ViewTracesRadiaRays(radia, caps, settings));
+
+    // 장치와 장면 설정이 모두 되어야 한다.
+    SystemAllocator allocator;
+    RendererRayScenes scenes(allocator);
+    scenes.SetIndirectLightingCaps(caps);
+    CHECK(!scenes.ViewTracesRays(radia));
+    scenes.SetCaps(RaySceneCaps{true});
+    CHECK(scenes.ViewTracesRays(radia) && !scenes.ViewTracesRays(plain));
+    scenes.SetRadia(settings);
+    CHECK(!scenes.ViewTracesRays(radia));
 }
 
 } // namespace ray_scene_tests_file
