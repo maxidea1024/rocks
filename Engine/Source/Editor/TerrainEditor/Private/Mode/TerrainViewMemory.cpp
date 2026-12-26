@@ -1,6 +1,8 @@
 // 지형 모드 전용 보기의 기억(Docs/Design/Terrain 7.9.7절).
 #include "TerrainViewMemory.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"

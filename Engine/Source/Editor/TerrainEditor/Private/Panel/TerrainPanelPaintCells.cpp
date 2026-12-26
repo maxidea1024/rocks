@@ -2,6 +2,8 @@
 // 구멍을 보일 수 없다는 주의, layer 수에 제한이 없다는 안내.
 #include "TerrainPanelLayout.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditMode.h"

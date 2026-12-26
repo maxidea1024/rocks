@@ -2,6 +2,8 @@
 // 보기와 지우기.
 #include "TerrainEditLayerRow.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../EditLayers/TerrainEditLayerEntry.h"

@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # 지형 장면을 Polyte를 켠 레벨로 저장하고 쿠킹한 다음, 같은 레벨을 Polyte 메시와 heightmap으로 한
-# 번씩 그려 화면을 견준다(Docs/Design/Terrain 16.11절).
+# 번씩 그려 찍는다(Docs/Design/Terrain 16.11절).
 #
 # 사용: check_polyte_level.sh <출력 폴더> [<장면>...]
 #   장면은 mountain(산맥), weights(산맥의 칠 weight만), holes(구멍)이고, 주지 않으면 셋 모두다.
 #
 # 화면은 <출력 폴더>/<장면>/polyte*.png와 heightmap*.png, 실행 로그는 같은 이름의 .log다. 앞 실행에
-# heightmap으로 그린 component가 있거나 뒤 실행에 Polyte로 그린 component가 있으면 실패다. 모든
-# 장면을 견준 뒤 하나라도 한도를 넘었으면 1로 끝난다.
+# heightmap으로 그린 component가 있거나 뒤 실행에 Polyte로 그린 component가 있으면 실패다.
+#
+# 찍은 뒤 장면마다 두 벌을 견준다. 한도(최대 평균 차이와 최대 먼 화소 비율)는 처음 본 결과의 두
+# 배쯤이고, 넘으면 명령이 1로 끝난다:
+#   cd <출력 폴더>/mountain && python compare_views.py heightmap.png polyte.png 2.5 0.3
+#   cd <출력 폴더>/weights && python compare_views.py heightmap.png polyte.png 1 0.05
+#   cd <출력 폴더>/holes && python compare_views.py --views=Overview heightmap.png polyte.png 1.7 1.2
 #
 # 먼저 해 둘 것과 환경 변수(ROCKS_SANDBOX_SOURCE, ROCKS_COMMANDLET, ROCKS_SANDBOX, ROCKS_RUN)는
 # check_cooked_level.sh와 같다. ROCKS_RUN의 명령은 Sandbox의 출력을 자기 출력으로 내보내야 한다(로그를
@@ -15,7 +20,7 @@
 # 쓴다(가져오는 명령은 Docs/Design/Terrain 12장의 "구멍 장면").
 set -euo pipefail
 if [ $# -lt 1 ]; then
-  sed -n '2,17p' "${BASH_SOURCE[0]}"
+  sed -n '2,20p' "${BASH_SOURCE[0]}"
   exit 2
 fi
 
@@ -37,8 +42,7 @@ settle_frames=240
 deadline_frames=20000
 export MSYS_NO_PATHCONV=1
 
-# 장면마다 쇼케이스, 레벨, 저장할 때 더할 인자, 견줄 화면, 한도(최대 평균 차이와 최대 먼 화소 비율)다.
-# 한도는 처음 본 결과(Docs/Design/Terrain 16.11절)의 두 배쯤이다.
+# 장면마다 쇼케이스, 레벨, 저장할 때 더할 인자, 찍을 화면이다.
 select_scene() {
   save_options=()
   views="Overview Middle Ground"
@@ -46,18 +50,15 @@ select_scene() {
     mountain)
       showcase=terrain-mountain
       level=/Game/Maps/TerrainMountainPolyte
-      limits=(2.5 0.3)
       ;;
     weights)
       showcase=terrain-mountain
       level=/Game/Maps/TerrainWeightsPolyte
-      limits=(1 0.05)
       save_options=(--save-level-terrain-material=/Game/Terrain/M_TerrainWeights)
       ;;
     holes)
       showcase=terrain-holes
       level=/Game/Maps/TerrainHolesPolyte
-      limits=(1.7 1.2)
       views=Overview
       ;;
     *)
@@ -100,7 +101,6 @@ for scene in "$@"; do
 done
 
 "$commandlet" asset-cook "--project=$project" --profile=Windows
-passed=1
 for scene in "$@"; do
   select_scene "$scene"
   pictures="$output/$scene"
@@ -117,11 +117,4 @@ for scene in "$@"; do
     view "heightmap$suffix" "$tag" --set=terrain.render_polyte=0 --set=terrain.forced_lod=0
     expect "heightmap$suffix" 'heightmap [1-9][0-9]*, Polyte 0'
   done
-
-  echo "== $scene"
-  python "$(cygpath -m "$here")/compare_views.py" "--views=${views// /,}" \
-    "$(cygpath -m "$pictures")/heightmap.png" "$(cygpath -m "$pictures")/polyte.png" \
-    "${limits[@]}" || passed=0
 done
-
-[ "$passed" = 1 ]

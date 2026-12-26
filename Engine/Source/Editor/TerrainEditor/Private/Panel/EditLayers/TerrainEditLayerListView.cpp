@@ -1,6 +1,8 @@
 // Edit Layers의 목록(Docs/Design/Terrain 8.11.3절): 줄 맞추기, 이름 고치기의 시작.
 #include "TerrainEditLayerListView.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../EditLayers/TerrainEditLayerEntry.h"

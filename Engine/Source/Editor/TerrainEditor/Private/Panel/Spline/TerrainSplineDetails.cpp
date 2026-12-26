@@ -1,6 +1,8 @@
 // spline 점과 segment의 Inspector 줄(Docs/Design/Terrain 8.12.6절).
 #include "TerrainSplineDetails.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../Mode/TerrainEditChoice.h"

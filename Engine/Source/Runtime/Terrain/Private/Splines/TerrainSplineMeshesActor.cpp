@@ -1,4 +1,5 @@
 // 지형 spline의 메시를 담는 Actor(Docs/Design/Terrain 8.13.5절).
+#include <Base/Compiler.h>
 #include <Terrain/Splines/TerrainSplineMeshesActor.generated.h>
 #include <Terrain/Splines/TerrainSplineMeshesActor.h>
 #include <Terrain/World/TerrainInfo.h>

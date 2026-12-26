@@ -1,6 +1,8 @@
 // 새 지형 화면의 값으로 지형 만들기(Docs/Design/Terrain 7.9.6절).
 #include "TerrainNewCreate.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Import/TerrainSampleReading.h"

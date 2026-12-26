@@ -1,6 +1,8 @@
 // 레벨이 월드 스트리밍을 켰는지(Docs/Design/Terrain 9.8.5절).
 #include "TerrainLevelStreaming.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <World/World.h>

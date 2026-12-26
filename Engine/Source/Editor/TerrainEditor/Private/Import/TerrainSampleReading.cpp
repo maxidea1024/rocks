@@ -1,6 +1,8 @@
 // 높이나 weight 파일 하나를 읽기(Docs/Design/Terrain 7.9.5절, 8.10.6절).
 #include "TerrainSampleReading.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Containers/Span.h>

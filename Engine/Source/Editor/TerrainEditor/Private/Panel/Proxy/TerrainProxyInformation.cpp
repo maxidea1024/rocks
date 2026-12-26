@@ -1,6 +1,8 @@
 // 고른 지형 Actor의 크기와 수(Docs/Design/Terrain 9.8.5절).
 #include "TerrainProxyInformation.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Containers/Array.h>

@@ -2,6 +2,8 @@
 // 비우기.
 #include "TerrainLayerMenu.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../Layers/TerrainPaintLayerEditing.h"

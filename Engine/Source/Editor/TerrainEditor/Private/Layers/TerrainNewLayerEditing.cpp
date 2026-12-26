@@ -1,6 +1,8 @@
 // New 도구의 칠 layer 줄(Docs/Design/Terrain 8.10.6절 TN8e3).
 #include "TerrainNewLayerEditing.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditText.h"

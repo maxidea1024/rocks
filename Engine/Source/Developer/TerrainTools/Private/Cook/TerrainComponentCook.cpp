@@ -1,6 +1,8 @@
 // 지형 component의 쿠킹 렌더 데이터 만들기(Docs/Design/Terrain 9.7.3절).
 #include <TerrainTools/Cook/TerrainComponentCook.h>
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Error.h>

@@ -1,6 +1,8 @@
 // 렌더 장면으로 grass map 그리기(Docs/Design/Terrain 6.8.2절 "그리는 쪽").
 #include "TerrainSceneGrassRenderer.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"

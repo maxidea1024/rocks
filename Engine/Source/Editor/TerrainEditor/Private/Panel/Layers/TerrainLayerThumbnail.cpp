@@ -1,6 +1,8 @@
 // Target Layers의 줄에 있는 그림(Docs/Design/Terrain 8.10.5절).
 #include "TerrainLayerThumbnail.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../Layers/TerrainLayerEntry.h"

@@ -6,7 +6,6 @@
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 
-#include <AssetCooker/AssetCooker.module.generated.h>
 #include <AssetCooker/CookArtifacts.h>
 #include <AssetCooker/CookConfig.h>
 #include <AssetCooker/CookProcessor.h>
@@ -700,12 +699,8 @@ inline void LevelCheckGround(LevelCookProject& project, LevelCookedGame& game,
     }
 }
 
-inline bool LevelRegisterTypes(AssetEnv& env) noexcept {
-    return env.Ready() && RegisterWorldTypes(env.modules).IsOk() &&
-           RegisterLevelAssetsTypes(env.modules).IsOk() &&
-           RegisterTerrainTypes(env.modules).IsOk() &&
-           generated::AssetCooker::RegisterModuleTypes(env.modules).IsOk();
-}
+// 레벨과 지형, 쿠커의 타입을 등록한다.
+bool LevelRegisterTypes(AssetEnv& env) noexcept;
 
 } // namespace rocks::test::terrain_level_cook
 

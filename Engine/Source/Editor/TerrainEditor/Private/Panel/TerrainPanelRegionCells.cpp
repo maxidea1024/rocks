@@ -2,6 +2,8 @@
 // 파일(8.9.8절, 8.10.6절), 상자를 맞추는 간격.
 #include "TerrainPanelLayout.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditMode.h"

@@ -1,6 +1,8 @@
 // 지형 패널의 목록에 있는 줄의 바탕(Docs/Design/Terrain 8.10.5절, 8.11.3절): 고른 표시, 누름, 끌기.
 #include "TerrainLayerRowFrame.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Move.h>

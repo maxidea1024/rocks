@@ -1,6 +1,8 @@
 // layer info를 폴더에서 채우는 방식을 묻는 창(Docs/Design/Terrain 8.10.5절).
 #include "TerrainAutoFillDialog.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Layers/TerrainAutoFillOptions.h"

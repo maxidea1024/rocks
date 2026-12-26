@@ -41,7 +41,7 @@ public:
     }
 
 private:
-    ROCKS_NATIVE() SharedPtr<HeightfieldData> samples_;
+    SharedPtr<HeightfieldData> samples_;
 };
 
 } // namespace rocks::test::nav_heightfield

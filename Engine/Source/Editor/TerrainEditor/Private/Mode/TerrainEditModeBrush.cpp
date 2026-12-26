@@ -2,6 +2,8 @@
 // 8.9.3절, 8.9.4절, 8.9.6절). 칠하는 도구만의 것은 TerrainEditModePaint.cpp에 있다.
 #include "TerrainEditMode.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"

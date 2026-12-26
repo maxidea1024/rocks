@@ -1,6 +1,8 @@
 // 높이 파일을 작업 스레드에서 읽기(Docs/Design/Terrain 7.9.5절).
 #include "TerrainHeightReader.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"

@@ -1,6 +1,8 @@
 // 지형 패널의 Edit Layers 묶음(Docs/Design/Terrain 8.11.3절): 수와 더하기 단추, 목록, 안내.
 #include "TerrainEditLayerSection.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../EditLayers/TerrainEditLayerEditing.h"

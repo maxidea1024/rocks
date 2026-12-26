@@ -1,6 +1,8 @@
 // section 크기와 수의 화면 글(Docs/Design/Terrain 7.9.6절과 8.9.8절).
 #include "TerrainSectionText.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Base/InitializerList.h>

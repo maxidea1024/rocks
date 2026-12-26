@@ -18,6 +18,7 @@
 #include "../World/TerrainObjectGone.h"
 #include "TerrainPolyteSystemState.h"
 
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>

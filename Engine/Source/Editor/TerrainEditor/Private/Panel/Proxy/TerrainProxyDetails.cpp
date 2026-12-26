@@ -1,6 +1,8 @@
 // 지형 Actor의 Inspector 배치(Docs/Design/Terrain 9.8.5절).
 #include "TerrainProxyDetails.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainInformationLabel.h"

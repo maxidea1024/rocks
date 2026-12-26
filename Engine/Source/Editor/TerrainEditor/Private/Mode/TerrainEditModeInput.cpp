@@ -1,6 +1,8 @@
 // 지형 편집 모드의 입력과 그리기(Docs/Design/Terrain 7.9.4절, 8.9.3–8.9.7절).
 #include "TerrainEditMode.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../EditLayers/TerrainEditLayerEditing.h"

@@ -2,6 +2,8 @@
 // 값, 바꿀 수 있는지, 적용.
 #include "TerrainEditMode.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"

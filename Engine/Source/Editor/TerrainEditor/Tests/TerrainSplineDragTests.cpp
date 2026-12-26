@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Memory/SharedPtr.h>

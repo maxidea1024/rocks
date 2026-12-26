@@ -27,7 +27,6 @@
 #include <Terrain/TerrainModule.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
-#include <TerrainEditor/TerrainEditor.module.generated.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
 #include <TerrainEditor/TerrainEditorWorldService.h>
 #include <TestSupport/Test.h>
@@ -82,15 +81,8 @@ inline constexpr StringView ServiceGroundPath = "/Game/Materials/Ground";
 inline constexpr AssetId ServiceGroundId{Guid{0x67726f756e643031ull, 1}};
 inline constexpr float ServiceGrassMinimumWeight = 0.5f;
 
-inline bool ServiceRegisterTerrainTypes(ModuleRegistration& modules) noexcept {
-    // 물리 재질은 충돌 소스 시험이 만든다(layer info의 physicalMaterial 참조 대상).
-    // 머티리얼은 구멍 검사 시험이 만든다. 지형 편집 모드는 도구 설정 객체를 만든다.
-    // spline 메시의 Actor는 메시 컴포넌트를 가진다. 메시는 socket 시험이 만든다.
-    return RegisterWorldIntegrationTypes(modules).IsOk() && RegisterTerrainTypes(modules).IsOk() &&
-           RegisterMeshTypes(modules).IsOk() && RegisterPhysicsAssetsTypes(modules).IsOk() &&
-           RegisterMaterialTypes(modules).IsOk() &&
-           generated::TerrainEditor::RegisterModuleTypes(modules).IsOk();
-}
+// 지형 편집 시험이 쓰는 엔진 모듈과 편집기의 타입을 등록한다.
+bool ServiceRegisterTerrainTypes(ModuleRegistration& modules) noexcept;
 
 // 저장소 Engine 폴더 아래 relative 파일을 읽는다(시험 소스 위치 기준 —
 // Terrain_HoleLayerEngineAsset과 같은 규칙, 1 MiB 안).

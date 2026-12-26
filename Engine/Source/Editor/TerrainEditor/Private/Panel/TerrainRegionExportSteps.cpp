@@ -1,6 +1,8 @@
 // 복사본을 내보낼 파일을 하나씩 묻는 차례(Docs/Design/Terrain 8.10.6절 TN8e4).
 #include "TerrainRegionExportSteps.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditMode.h"

@@ -3,6 +3,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Math/Vector2.h>
+#include <Platform/PlatformMath.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/SplineMeshValues.h>
 #include <TestSupport/NFailAllocator.h>
@@ -154,7 +155,7 @@ TEST(SplineMesh_BadValuesAreIgnored) {
     SplineBench bench;
     REQUIRE(bench.ready);
     RenderSplineMeshDesc broken = BentSpline(400.0f);
-    broken.endRoll = __builtin_nanf("");
+    broken.endRoll = platform::PlatformMath::QuietNaN<float>();
     RenderInstanceAdd badBounds = SplineAddOf(1, Mat4d::Identity(), BentSpline(400.0f));
     badBounds.desc.localBounds.extent.y = -1.0;
     const RenderInstanceAdd adds[] = {SplineAddOf(0, Mat4d::Identity(), broken), badBounds,
@@ -169,7 +170,7 @@ TEST(SplineMesh_BadValuesAreIgnored) {
         SplineUpdateOf(2, broken), SplineUpdateOf(2, BentSpline(500.0f)),
         SplineUpdateOf(2, BentSpline(500.0f), 5), SplineUpdateOf(3, BentSpline(500.0f)),
         SplineUpdateOf(7, BentSpline(500.0f))};
-    updates[1].localBounds.sphereRadius = __builtin_inf();
+    updates[1].localBounds.sphereRadius = platform::PlatformMath::Infinity<double>();
     SceneChangeList changes;
     changes.splineMeshUpdates = updates;
     REQUIRE(bench.Apply(changes));
@@ -270,7 +271,7 @@ TEST(SplineMesh_PacksEveryValue) {
                              &spline.polyteBulge};
     for (float* const value : values) {
         const float kept = *value;
-        *value = __builtin_inff();
+        *value = platform::PlatformMath::Infinity<float>();
         CHECK(!render::IsFiniteSplineMesh(spline));
         *value = kept;
     }

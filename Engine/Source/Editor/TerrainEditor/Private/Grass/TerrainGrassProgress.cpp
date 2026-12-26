@@ -1,6 +1,8 @@
 // grass map 만들기의 배경 작업 표시(Docs/Design/Terrain 6.8.5절).
 #include "TerrainGrassProgress.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainGrassText.h"

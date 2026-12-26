@@ -1,6 +1,8 @@
 // New 도구의 Create가 만들 지형(Docs/Design/Terrain 8.10.6절 TN8e3).
 #include "TerrainNewCreatePlan.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace rocks {

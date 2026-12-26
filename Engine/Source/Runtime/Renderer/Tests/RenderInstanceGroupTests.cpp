@@ -1,6 +1,7 @@
 #include "InstanceGroupBench.h"
 
 #include <Core/Math/Rotator.h>
+#include <Platform/PlatformMath.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/SceneVisibility.h>
 #include <TestSupport/NFailAllocator.h>
@@ -184,7 +185,7 @@ TEST(RenderInstanceGroup_CountsContractViolations) {
     (void)group.Apply(
         AllSlots(LineScene::Id, GroupValues(4, 2), MakeLinePayload(allocator, 4, 1.0, 2)), 1);
 
-    const float nan = __builtin_nanf("");
+    const float nan = platform::PlatformMath::QuietNaN<float>();
     const float two[] = {1.0f, 2.0f};
     const auto expect = [&](const char* reason, const RenderInstanceGroupUpdate& update) {
         REQUIRE(group.Reserve(update));

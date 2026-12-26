@@ -1,6 +1,8 @@
 // 지형 편집 모드의 가져오기와 새 지형 만들기(Docs/Design/Terrain 7.9.5절과 7.9.6절).
 #include "TerrainEditMode.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Layers/TerrainNewLayer.h"

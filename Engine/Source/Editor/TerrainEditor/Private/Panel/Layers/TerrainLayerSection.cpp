@@ -2,6 +2,8 @@
 // 차례와 거르기의 칸은 TerrainLayerSectionOptions.cpp다.
 #include "TerrainLayerSection.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../Layers/TerrainLayerList.h"

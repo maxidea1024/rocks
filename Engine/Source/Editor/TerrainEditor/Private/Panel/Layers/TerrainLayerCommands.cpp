@@ -2,6 +2,8 @@
 // 고치기의 예약, layer info의 만들기와 열기, Layer Debug의 색.
 #include "TerrainLayerCommands.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../Layers/TerrainAutoFillOptions.h"

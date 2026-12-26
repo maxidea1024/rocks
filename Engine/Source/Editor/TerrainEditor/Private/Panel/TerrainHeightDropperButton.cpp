@@ -1,6 +1,8 @@
 // 지형 높이를 고르는 스포이드 단추(Docs/Design/Terrain 8.9.3절).
 #include "TerrainHeightDropperButton.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"

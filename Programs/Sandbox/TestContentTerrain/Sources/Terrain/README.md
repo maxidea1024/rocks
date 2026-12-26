@@ -15,8 +15,8 @@ SandboxSource `--showcase terrain-mountain`이 쓰는 지면 텍스처, layer in
 | `M_TerrainGap.rmaterial` | 지형을 감싸 틈을 찾는 상자의 머티리얼 소스. `make_terrain.py`가 만든다 |
 | `M_TerrainWeights.rmaterial` | 칠 weight만 색으로 보이는 Unlit 머티리얼 소스(Terrain 16.11절). `make_terrain.py`가 만든다 |
 | `import_terrain.sh` | `/Game/Terrain`을 지우고 다시 만드는 명령. `make_terrain.py`가 만든다 |
-| `check_cooked_level.sh` | 산맥 장면을 레벨로 저장하고 쿠킹해 게임 target의 화면을 소스 쇼케이스의 화면과 견준다(Terrain 9.7.7절) |
-| `check_polyte_level.sh` | 산맥, 칠 weight, 구멍의 세 장면을 Polyte를 켠 레벨로 쿠킹해 Polyte 메시와 heightmap으로 그린 화면을 견준다(Terrain 16.11절) |
+| `check_cooked_level.sh` | 산맥 장면을 레벨로 저장하고 쿠킹해 게임 target의 화면을 찍는다. 견주는 명령은 스크립트 머리에 있다(Terrain 9.7.7절) |
+| `check_polyte_level.sh` | 산맥, 칠 weight, 구멍의 세 장면을 Polyte를 켠 레벨로 쿠킹해 Polyte 메시와 heightmap으로 그린 화면을 찍는다. 견주는 명령과 한도는 스크립트 머리에 있다(Terrain 16.11절) |
 | `check_grass_level.sh` | 풀과 돌을 놓은 산맥 레벨의 grass map을 만들고 쿠킹해, 놓은 화면과 놓지 않은 화면을 찍는다(Terrain 6.8.7절) |
 | `compare_views.py` | 두 벌의 화면을 재는 도구 |
 

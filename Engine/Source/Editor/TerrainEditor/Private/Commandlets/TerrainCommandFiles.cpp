@@ -1,6 +1,8 @@
 // 지형 명령이 다루는 파일들의 이름(Docs/Design/Terrain 8.10.6절 TN8e4).
 #include "TerrainCommandFiles.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Text/StringBuilder.h>

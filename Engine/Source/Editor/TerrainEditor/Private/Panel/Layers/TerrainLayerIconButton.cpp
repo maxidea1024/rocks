@@ -1,6 +1,8 @@
 // 지형 패널의 목록에 있는 그림만 있는 단추(Docs/Design/Terrain 8.10.5절).
 #include "TerrainLayerIconButton.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <Core/Error.h>

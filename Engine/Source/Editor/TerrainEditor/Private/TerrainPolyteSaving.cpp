@@ -1,6 +1,8 @@
 // 저장 전 Polyte 메시 묶음(Docs/Design/Terrain 16.7절).
 #include "TerrainPolyteSaving.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainEditorLog.h"

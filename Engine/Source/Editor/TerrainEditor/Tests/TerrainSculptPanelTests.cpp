@@ -4,6 +4,7 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Base/InitializerList.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Terrain/World/TerrainSelection.h>
 #include <TerrainTools/Brush/TerrainBrushImageValues.h>

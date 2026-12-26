@@ -2,6 +2,8 @@
 // TN8e4).
 #include "TerrainLayerFileRows.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../Layers/TerrainLayerEntry.h"

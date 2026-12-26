@@ -1,6 +1,8 @@
 // terrain-grass 명령(Docs/Design/Terrain 6.8.2절 "명령 terrain-grass").
 #include "TerrainGrassCommand.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Grass/TerrainGrassReport.h"

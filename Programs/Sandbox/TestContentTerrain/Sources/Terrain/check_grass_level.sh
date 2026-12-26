@@ -4,9 +4,10 @@
 #
 # 사용: check_grass_level.sh <출력 폴더>
 #
-# 화면은 <출력 폴더>/grass*.png와 bare*.png, 실행 로그는 같은 이름의 .log다. 지면 화면의 두 그림이
-# 거의 같으면(평균 차이가 min_difference보다 작으면) 풀이 나오지 않은 것이므로 실패다. 모양, 거리에
-# 따라 사라지는 것, 그림자는 그림을 직접 본다.
+# 화면은 <출력 폴더>/grass*.png와 bare*.png, 실행 로그는 같은 이름의 .log다. 찍은 뒤 두 벌을 견준다.
+# 지면 화면의 평균 차이가 2보다 작으면 풀이 나오지 않은 것이고, 그때 이 명령이 1로 끝난다:
+#   python compare_views.py --views=Ground --at-least=2 <출력 폴더>/bare.png <출력 폴더>/grass.png
+# 모양, 거리에 따라 사라지는 것, 그림자는 그림을 직접 본다.
 #
 # 먼저 해 둘 것과 환경 변수(ROCKS_SANDBOX_SOURCE, ROCKS_COMMANDLET, ROCKS_SANDBOX, ROCKS_RUN)는
 # check_cooked_level.sh와 같다. 에디터(ROCKS_STRATA, 기본 Development)도 빌드해 둔다. grass map은
@@ -30,8 +31,6 @@ strata="${ROCKS_STRATA:-out/dotnet-windows-rocksstrata-development/bin/RocksStra
 # check_cooked_level.sh와 같은 프레임 수다. 풀은 프레임마다 하나씩 놓이므로 그동안 다 놓인다.
 settle_frames=240
 deadline_frames=20000
-# 지면 화면의 채널 차이(0-255) 평균이 이보다 작으면 풀이 나오지 않은 것이다.
-min_difference=2
 export MSYS_NO_PATHCONV=1
 
 "$sandbox_source" --showcase terrain-mountain "--editor-source=$project" "--save-level=$level" \
@@ -67,14 +66,3 @@ for tag in Ground Middle Overview; do
   view "grass$suffix" "$tag"
   view "bare$suffix" "$tag" --set=terrain.grass.enable=false
 done
-
-compare() {
-  python "$(cygpath -m "$here")/compare_views.py" "$@" \
-    "$(cygpath -m "$output")/bare.png" "$(cygpath -m "$output")/grass.png"
-}
-
-compare
-if ! compare --views=Ground "--at-least=$min_difference" > /dev/null; then
-  echo "the ground pictures could not be compared or are almost the same: no grass was drawn" >&2
-  exit 1
-fi

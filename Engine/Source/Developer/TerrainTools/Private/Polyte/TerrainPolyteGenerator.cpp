@@ -1,6 +1,7 @@
 // 지형 Polyte 메시의 파생 에셋 생성기(Docs/Design/Terrain 16.3·16.4절).
 #include <TerrainTools/Polyte/TerrainPolyteGenerator.h>
 
+#include <Base/Compiler.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <TargetProfiles/TargetProfile.h>
 #include <Terrain/Polyte/TerrainPolyteRecipe.h>

@@ -3,6 +3,8 @@
 // 탭과 Paint 탭의 줄은 TerrainPanelSculptRows.cpp, Splines의 줄은 TerrainPanelSplineCells.cpp다.
 #include "TerrainPanelLayout.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditMode.h"

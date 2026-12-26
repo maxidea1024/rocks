@@ -29,7 +29,7 @@ class TerrainSplineLinks;
 //   TerrainSplineStep::Next); }
 class TerrainSplinePath final {
 public:
-    static constexpr uint32 None = ~uint32{0};
+    static constexpr uint32 None = NumericLimits<uint32>::Max();
 
     // chosen의 번호는 links의 것이어야 한다. 고른 것이 없으면 빈 길이다. 오류: 할당 실패(비어
     // 있다).

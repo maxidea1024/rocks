@@ -1,6 +1,8 @@
 // 지형 편집 모드의 경사로 도구: 누름, 적용, 폭(Docs/Design/Terrain 8.9.5절).
 #include "TerrainEditMode.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainEditorLog.h"

@@ -1,6 +1,8 @@
 // 지형에서 지형으로 spline 옮기기(Docs/Design/Terrain 8.12.6절).
 #include "TerrainSplineCopy.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainToolsLog.h"

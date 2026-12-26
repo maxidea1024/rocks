@@ -1,5 +1,7 @@
 #include "TerrainCookGrass.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../TerrainToolsLog.h"

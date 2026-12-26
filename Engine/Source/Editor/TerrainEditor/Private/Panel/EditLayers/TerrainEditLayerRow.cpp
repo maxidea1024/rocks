@@ -1,6 +1,8 @@
 // Edit Layers의 줄 하나(Docs/Design/Terrain 8.11.3절): 값 맞추기, 고르기, 메뉴, 끌어서 옮기기.
 #include "TerrainEditLayerRow.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../EditLayers/TerrainEditLayerEntry.h"

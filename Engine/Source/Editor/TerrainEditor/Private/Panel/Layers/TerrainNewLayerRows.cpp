@@ -1,6 +1,8 @@
 // New 도구에서 칠 layer마다의 줄(Docs/Design/Terrain 8.10.6절 TN8e3).
 #include "TerrainNewLayerRows.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../Layers/TerrainAutoFillOptions.h"

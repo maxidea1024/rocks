@@ -3,6 +3,8 @@
 // (TerrainPanelNewCells.cpp), 칠 layer의 줄은 TerrainLayerFileRows가 만든다.
 #include "TerrainPanelLayout.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditMode.h"

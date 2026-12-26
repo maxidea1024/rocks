@@ -2,6 +2,8 @@
 // 알파 끌기, Inspector.
 #include "TerrainEditLayerCommands.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../EditLayers/TerrainEditLayerEditing.h"

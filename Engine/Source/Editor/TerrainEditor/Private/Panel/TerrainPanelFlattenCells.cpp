@@ -1,6 +1,8 @@
 // 지형 패널의 Flatten 높이 칸(Docs/Design/Terrain 8.9.3절): 목표 높이와 스포이드, 계단 간격.
 #include "TerrainPanelLayout.h"
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Mode/TerrainEditMode.h"

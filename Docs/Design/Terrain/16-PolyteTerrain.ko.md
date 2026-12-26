@@ -193,7 +193,7 @@
 - **두 번 연다.** 쿠킹한 레벨 하나를 `--set=terrain.render_polyte=1`과 `0`으로 연다. 둘 다 Deferred다(`render.path=1` — Polyte는 Deferred view에서만 그린다. Polyte 1.3절). 콘텐츠, 카메라, 빛이 같으므로 화면의 차이는 두 경로의 차이다. heightmap 쪽은 LOD를 0으로 고정한다(`terrain.forced_lod=0`): Polyte 메시는 LOD 0에서 만든다.
 - **어느 길로 그렸는지 증명한다.** `RenderViewResult::terrainPolyteRows`는 보이는 지형 행 가운데 메시가 대신 그리는 수다. `--capture`는 찍은 바로 그 프레임의 heightmap 행 수, Polyte 행 수, 머티리얼을 기다린 수를 로그에 남긴다(`ScreenTerrainRows`). 늘 Forward+인 반사 capture의 면은 세지 않는다. 스크립트(`check_polyte_level.sh`)는 앞 실행에 heightmap 행이 없고 뒤 실행에 Polyte 행이 없으며 둘 다 기다린 것이 없는지 확인한 다음 화면을 견준다. 이 확인이 없으면 두 화면이 모두 heightmap이어도 통과한다.
 - **다 그린 때.** 모든 묶음이 `Checking`과 `Loading`이 아닌 다음에 지형이 보인 프레임이다. 지형이 모두 메시로 그려지면 heightmap 행이 없으므로 Polyte 행도 지형이 보인 것으로 센다.
-- **세 장면.** 모두 `check_polyte_level.sh`가 저장하고 쿠킹하고 견준다.
+- **세 장면.** 모두 `check_polyte_level.sh`가 저장하고 쿠킹하고 찍는다. 견주는 명령은 스크립트 머리에 있다.
   - `mountain`: 산맥 장면 그대로다. 텍스처, 법선, 그림자까지 본다.
   - `weights`: 같은 산맥에 칠 weight만 색으로 내는 Unlit 머티리얼(`M_TerrainWeights`)을 쓴다(`--save-level-terrain-material=<경로>`). 텍스처 mip과 빛의 차이가 없으므로 정점 입력과 weightmap UV의 어긋남이 그대로 드러나고, 한도를 좁게 둘 수 있다.
   - `holes`: 구멍 장면(`terrain-holes`)이다. 이 장면은 실행 중에 구멍을 칠하므로 저장할 때는 `SourceShowcase::Complete`가 마지막 모습을 만든다.
