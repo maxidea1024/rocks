@@ -341,6 +341,9 @@ struct RendererSceneOutput {
     GraphTexture layeredTopLayer{};
     // 여러 겹 화소를 낼 수 있는 머티리얼이 view에 있는가다. 없으면 closure 조명 pass를 넣지 않는다.
     bool layeredClosures = false;
+    // 다층 저장의 화소당 단어 수와, 화소 하나가 가질 수 있는 closure 수다.
+    uint32 layeredWords = 0;
+    uint32 layeredClosureCount = 1;
     // 거친 굴절을 켠 view(LayeredSurface 11.2절)의 최상층 빛(RendererSceneColorFormat — 거친 굴절
     // 화소만 0이 아니다)과 흐리기 전 장면 색이다. 여러 겹 화소가 없거나 끄면 비어 있다.
     GraphTexture layeredTopLight{};
@@ -3685,6 +3688,9 @@ private:
     GlobalDistanceFieldGpu globalDistanceFields_;
     // Polyte page 버퍼와 표다(Docs/Design/Polyte 4.1절).
     PolyteGpu polyte_;
+    // 표면 저장 시각화(LayeredSurface 13장)와, 그리지 못하는 까닭을 알렸는가다.
+    LayeredVisualizeGpu layeredVisualize_;
+    bool layeredVisualizeReported_ = false;
     PolyteViewGpu polyteViews_;
     // 그림자(5.8.2절), 장면 view의 custom depth, 집기, 선택(5.8.3절), Radia 카드(5.8.4절)의 cluster
     // 목록이다.

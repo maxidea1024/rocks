@@ -1,4 +1,4 @@
-#include "ProfileAtlasTestRig.h"
+#include "RenderGraphTestRig.h"
 
 #include <RenderBase/RenderLane.h>
 #include <stdio.h>
@@ -7,26 +7,26 @@ namespace sandbox {
 
 using namespace rocks;
 
-ProfileAtlasTestRig::ProfileAtlasTestRig(graphics::Device& device, Allocator& allocator,
-                                         const char* backend, const char* name) noexcept
+RenderGraphTestRig::RenderGraphTestRig(graphics::Device& device, Allocator& allocator,
+                                       const char* backend, const char* name) noexcept
     : device(device), allocator(allocator), handles(allocator), pool(allocator, device),
       arena(allocator), cache(allocator, device), backend_(backend), name_(name),
       validationBefore_(device.ValidationErrorCount()) {
 }
 
-uint8 ProfileAtlasTestRig::PatternByte(uint32 seed, uint32 x, uint32 y, uint32 channel) noexcept {
+uint8 RenderGraphTestRig::PatternByte(uint32 seed, uint32 x, uint32 y, uint32 channel) noexcept {
     const uint32 mixed = (x * 73u + y * 151u + channel * 29u + seed * 97u) * 2654435761u;
     return static_cast<uint8>(mixed >> 24);
 }
 
-void ProfileAtlasTestRig::Check(bool condition, const char* what) noexcept {
+void RenderGraphTestRig::Check(bool condition, const char* what) noexcept {
     if (!condition) {
         ++failures_;
         printf("  [FAIL] %s %s: %s\n", backend_, name_, what);
     }
 }
 
-render::RenderGraphDesc ProfileAtlasTestRig::Desc() noexcept {
+render::RenderGraphDesc RenderGraphTestRig::Desc() noexcept {
     render::RenderGraphDesc desc;
     desc.device = &device;
     desc.handles = &handles;
@@ -36,8 +36,8 @@ render::RenderGraphDesc ProfileAtlasTestRig::Desc() noexcept {
     return desc;
 }
 
-bool ProfileAtlasTestRig::Execute(render::RenderGraph& graph, bool built,
-                                  const char* what) noexcept {
+bool RenderGraphTestRig::Execute(render::RenderGraph& graph, bool built,
+                                 const char* what) noexcept {
     auto executed = built ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
     Check(executed.IsOk(), what);
     if (!executed) {
@@ -48,7 +48,7 @@ bool ProfileAtlasTestRig::Execute(render::RenderGraph& graph, bool built,
     return executed.IsOk();
 }
 
-void ProfileAtlasTestRig::Retire(render::RenderHandle handle) noexcept {
+void RenderGraphTestRig::Retire(render::RenderHandle handle) noexcept {
     if (handle.IsNull()) {
         return;
     }
@@ -61,8 +61,8 @@ void ProfileAtlasTestRig::Retire(render::RenderHandle handle) noexcept {
     }
 }
 
-render::RenderHandle ProfileAtlasTestRig::MakePattern(uint32 seed, uint32 size,
-                                                      uint32 mips) noexcept {
+render::RenderHandle RenderGraphTestRig::MakePattern(uint32 seed, uint32 size,
+                                                     uint32 mips) noexcept {
     render::RenderHandle exported;
     {
         render::RenderGraph graph(Desc());
@@ -98,28 +98,31 @@ render::RenderHandle ProfileAtlasTestRig::MakePattern(uint32 seed, uint32 size,
     return exported;
 }
 
-bool ProfileAtlasTestRig::ReadAtlas(render::RenderHandle exported, usize values,
-                                    Array<uint16>& out) noexcept {
-    Check(device.WaitIdle().IsOk(), "the device finishes the atlas graph");
+bool RenderGraphTestRig::ReadTexture(render::RenderHandle exported, Span<uint8> out) noexcept {
+    Check(device.WaitIdle().IsOk(), "the device finishes the graph");
     auto texture = exported.IsNull()
                        ? Result<graphics::TextureHandle>::Failure(ErrorCode::InvalidArgument)
                        : handles.Texture(exported);
-    const bool ok = texture && out.TryResize(values) &&
-                    device
-                        .ReadTexture(texture.Value(), 0, 0,
-                                     Span<uint8>(reinterpret_cast<uint8*>(out.Data()),
-                                                 out.Size() * sizeof(uint16)))
-                        .IsOk();
-    Check(ok, "the atlas slices read back");
+    const bool ok = texture && device.ReadTexture(texture.Value(), 0, 0, out).IsOk();
+    Check(ok, "the texture reads back");
     Retire(exported);
     return ok;
 }
 
-uint32 ProfileAtlasTestRig::Finish() noexcept {
-    Check(handles.Count() == 0, "the handle table is empty after the atlas graphs");
-    Check(device.WaitIdle().IsOk(), "the device idles after the atlas test");
+bool RenderGraphTestRig::ReadAtlas(render::RenderHandle exported, usize values,
+                                   Array<uint16>& out) noexcept {
+    const bool sized = out.TryResize(values).IsOk();
+    Check(sized, "the atlas fits in memory");
+    return ReadTexture(exported, Span<uint8>(reinterpret_cast<uint8*>(out.Data()),
+                                             out.Size() * sizeof(uint16))) &&
+           sized;
+}
+
+uint32 RenderGraphTestRig::Finish() noexcept {
+    Check(handles.Count() == 0, "the handle table is empty after the graphs");
+    Check(device.WaitIdle().IsOk(), "the device idles after the test");
     Check(device.ValidationErrorCount() == validationBefore_,
-          "the atlas test leaves no validation errors");
+          "the test leaves no validation errors");
     printf("  [%s] %s %s\n", failures_ == 0 ? "PASS" : "FAIL", backend_, name_);
     return failures_;
 }

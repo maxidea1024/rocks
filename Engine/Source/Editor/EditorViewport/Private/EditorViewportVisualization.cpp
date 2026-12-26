@@ -119,10 +119,37 @@ constexpr EditorViewportVisualizationItem PolyteItems[] = {
          "Draws a color for the number of material ranges in each cluster")},
 };
 
+constexpr EditorViewportVisualizationItem LayeredItems[] = {
+    {EditorViewportVisualization::Of(render::LayeredVisualization::Properties),
+     Loc("EditorViewport.Visualization.LayeredProperties", "Surface Properties"),
+     Loc("EditorViewport.Visualization.LayeredPropertiesToolTip",
+         "Writes the stored values of the surface under the pointer")},
+    {EditorViewportVisualization::Of(render::LayeredVisualization::ClosureCount),
+     Loc("EditorViewport.Visualization.LayeredClosureCount", "Closure Count"),
+     Loc("EditorViewport.Visualization.LayeredClosureCountToolTip",
+         "Colors each pixel by the number of its closures")},
+    {EditorViewportVisualization::Of(render::LayeredVisualization::ByteCount),
+     Loc("EditorViewport.Visualization.LayeredByteCount", "Bytes per Pixel"),
+     Loc("EditorViewport.Visualization.LayeredByteCountToolTip",
+         "Colors each pixel by the bytes its surface uses")},
+    {EditorViewportVisualization::Of(render::LayeredVisualization::StorageKind),
+     Loc("EditorViewport.Visualization.LayeredStorageKind", "Storage"),
+     Loc("EditorViewport.Visualization.LayeredStorageKindToolTip",
+         "Draws a color for each way a surface is stored")},
+    {EditorViewportVisualization::Of(render::LayeredVisualization::Closures),
+     Loc("EditorViewport.Visualization.LayeredClosures", "Separate Closures"),
+     Loc("EditorViewport.Visualization.LayeredClosuresToolTip",
+         "Draws the share of each closure as a tile")},
+};
+
 constexpr EditorViewportVisualizationMenu Menus[] = {
     {Kind::Polyte, Loc("EditorViewport.Visualization.Polyte", "Polyte Visualization"),
      Loc("EditorViewport.Visualization.PolyteToolTip", "Select a mode for Polyte visualization"),
      Span<const EditorViewportVisualizationItem>(PolyteItems)},
+    {Kind::Layered, Loc("EditorViewport.Visualization.Layered", "Layered Surface Visualization"),
+     Loc("EditorViewport.Visualization.LayeredToolTip",
+         "Select a mode for layered surface visualization"),
+     Span<const EditorViewportVisualizationItem>(LayeredItems)},
     {Kind::Radia, Loc("EditorViewport.Visualization.Radia", "Radia Visualization"),
      Loc("EditorViewport.Visualization.RadiaToolTip", "Select a mode for Radia visualization"),
      Span<const EditorViewportVisualizationItem>(RadiaItems)},
@@ -162,6 +189,8 @@ void ApplyEditorViewportVisualization(const EditorViewportVisualization& visuali
         static_cast<render::RadiaVisualization>(valueOf(EditorViewportVisualizationKind::Radia));
     view.polyteVisualization =
         static_cast<render::PolyteVisualization>(valueOf(EditorViewportVisualizationKind::Polyte));
+    view.layeredVisualization = static_cast<render::LayeredVisualization>(
+        valueOf(EditorViewportVisualizationKind::Layered));
 }
 
 } // namespace rocks::editor

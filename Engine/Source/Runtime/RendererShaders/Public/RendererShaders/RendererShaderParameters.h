@@ -2087,6 +2087,31 @@ struct alignas(16) LayeredGBufferResolveParameters {
     GraphTextureParameter<shader::ShaderTexture2D<uint32>> layeredTopLayer;
 };
 
+// 표면 저장 시각화 PS의 자원이다(LayeredSurface 13.4절 — 엔진 타입 LayeredVisualizePixel). view의
+// 저장 방식이 아닌 쪽에는 읽지 않는 빈 텍스처를 묶는다.
+ROCKS_SHADER_PARAMETERS(Name = "LayeredVisualizeResources")
+struct alignas(16) LayeredVisualizeParameters {
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> layeredSurface;
+    GraphTextureParameter<shader::ShaderTexture2D<uint32>> layeredTopLayer;
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeGBufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeGBufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeGBufferC;
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeGBufferD;
+    // 덮기 전의 화면(sRGB 부호 값)과 후처리 글자의 글꼴이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeSceneColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeFont;
+};
+
+// 표면 저장 시각화의 상수다(80 byte — 뜻은 Layered/LayeredVisualize.rsf).
+ROCKS_SHADER_PARAMETERS(Name = "LayeredVisualize", RootConstants)
+struct alignas(16) LayeredVisualizeConstants {
+    shader::ShaderUint4 layeredVisualizeView;
+    shader::ShaderUint4 layeredVisualizeTarget;
+    shader::ShaderUint4 layeredVisualizeProbe;
+    shader::ShaderUint4 layeredVisualizeTable;
+    shader::ShaderFloat4 layeredVisualizeForward;
+};
+
 // 여러 겹 화소 조명 PS 둘의 draw 상수다(LayeredSurface 11.2절 — 셰이더는
 // LayeredClosureLight.<멤버>).
 ROCKS_SHADER_PARAMETERS(Name = "LayeredClosureLight", RootConstants)

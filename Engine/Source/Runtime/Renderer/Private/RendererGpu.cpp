@@ -662,10 +662,10 @@ RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
       meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator),
       simpleSpriteFailedReports_(allocator), terrainGeometry_(allocator),
       distanceFields_(allocator), globalDistanceFields_(allocator), polyte_(allocator),
-      polyteViews_(allocator), polyteShadowLists_(allocator), polyteViewLists_(allocator),
-      polyteCardLists_(allocator), radiaScenes_(allocator), radiaSurfaces_(allocator),
-      radiaLighting_(allocator), radiaWorldProbes_(allocator), radiaTranslucencyProbes_(allocator),
-      radiaPlacementCards_(allocator) {
+      layeredVisualize_(allocator), polyteViews_(allocator), polyteShadowLists_(allocator),
+      polyteViewLists_(allocator), polyteCardLists_(allocator), radiaScenes_(allocator),
+      radiaSurfaces_(allocator), radiaLighting_(allocator), radiaWorldProbes_(allocator),
+      radiaTranslucencyProbes_(allocator), radiaPlacementCards_(allocator) {
     // VoxelSun 그림자 view는 CPU 그림자 frame이 만든다(36.6e절 BW5e).
     renderer.SetVoxelConeTracingSettings(desc.voxelConeTracing);
     // Automatic 노출 전 배율은 이 객체의 readback 값으로 정한다(51.4.1절 PP1a).
@@ -1797,6 +1797,15 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     distanceFieldVisualize_ = Move(distanceFieldVisualize);
     distanceFieldVisualizeReported_ = false;
     polyteVisualizeReported_ = false;
+    // Deferred를 쿠킹하지 않았으면 NotFound이고 닫혀 있다.
+    layeredVisualize_.Close();
+    layeredVisualizeReported_ = false;
+    if (auto opened = layeredVisualize_.Open(shaders);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        Log::Error(LogRenderer, "The layered surface visualization could not be opened: {Error}",
+                   ErrorCodeName(opened.Error()));
+    }
+
     // Polyte를 쿠킹하지 않는 backend면 NotFound이고 닫혀 있다.
     if (auto opened = polyteViews_.Open(shaders);
         !opened && opened.Error() != ErrorCode::NotFound) {
@@ -3268,6 +3277,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     layeredClosureLighting_ = DeferredLightingShaders{};
     layeredClosureReflection_ = DeferredLightingShaders{};
     layeredRoughRefraction_ = LayeredRoughRefractionShaders{};
+    layeredVisualize_.Close();
     rectAtlas_ = RectLightAtlasShaders{};
     rectAtlasOpen_ = false;
     voxelize_ = VoxelizeShaders{};
@@ -11550,6 +11560,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (layeredView) {
                 const LayeredMaterialUse use = ViewLayeredUse(device, surfaceBatches);
                 output.layeredClosures = use.closures;
+                output.layeredWords = use.words;
+                output.layeredClosureCount = use.closureCount;
                 auto created =
                     CreateLayeredSurfaceTargets(graph,
                                                 IntVec2(static_cast<int32>(depthDesc.width),
@@ -17485,6 +17497,27 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 }
             }
 
+            // 표면 저장 시각화(Docs/Design/LayeredSurface 13장)다. 값은 사슬을 넣는 동안만 읽힌다.
+            PostLayeredVisualizationInputs layeredVisualization;
+            if (view.view.layeredVisualization != LayeredVisualization::None &&
+                view.view.postProcessing && !view.skyLightCapture && !view.reflectionCapture) {
+                const bool stored = !output.layeredSurface.IsNull() || !output.gbufferA.IsNull();
+                if (layeredVisualize_.IsOpen() && stored) {
+                    layeredVisualization.pass = &layeredVisualize_;
+                    layeredVisualization.frame = &sceneFrame;
+                    layeredVisualization.source = MakeLayeredVisualizeInputs(view.view, output);
+                    post.layeredVisualization = &layeredVisualization;
+                } else if (!layeredVisualizeReported_ && !view.view.wireframe) {
+                    layeredVisualizeReported_ = true;
+                    Log::Warning(LogRenderer, "Layered surfaces cannot be visualized: {Reason}",
+                                 layeredVisualize_.IsOpen()
+                                     ? "the view does not store surfaces (it needs the Deferred "
+                                       "render path)"
+                                     : "the engine shader set has no LayeredVisualizePixel shader "
+                                       "(recook the engine shaders with the Deferred render path)");
+                }
+            }
+
             post.deltaTime = view.view.deltaTime;
             post.forceTarget = view.historyReset;
             post.outputRectMin = view.view.outputRectMin;
@@ -17796,9 +17829,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                  view.simpleElements.HasVertices(RenderSimpleElementCollection::Editor)) ||
                 (ROCKS_DEBUG_DRAWING &&
                  view.simpleElements.HasVertices(RenderSimpleElementCollection::Debug));
-            distortionUses.sceneVisualization = post.depthOfFieldVisualization != nullptr ||
-                                                post.motionVisualization != nullptr ||
-                                                post.polyteVisualization != nullptr;
+            distortionUses.sceneVisualization =
+                post.depthOfFieldVisualization != nullptr || post.motionVisualization != nullptr ||
+                post.polyteVisualization != nullptr || post.layeredVisualization != nullptr;
             distortionUses.sceneMaterials =
                 drawsPostMaterials && postMaterials.ReadsSceneAfterUpscale();
             const bool distortsInUpscaler =

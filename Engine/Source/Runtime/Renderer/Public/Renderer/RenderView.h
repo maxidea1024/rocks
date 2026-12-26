@@ -127,6 +127,8 @@ struct RenderView {
     DistanceFieldVisualization distanceFieldVisualization = DistanceFieldVisualization::None;
     RadiaVisualization radiaVisualization = RadiaVisualization::None;
     PolyteVisualization polyteVisualization = PolyteVisualization::None;
+    LayeredVisualization layeredVisualization = LayeredVisualization::None;
+    IntVec2 layeredVisualizationPixel{-1, -1};
     bool cameraMotionBlur = true;
     ViewMotionBlurSettings motionBlurSettings;
     // custom depth 설정(51.9.5절 PP6b — ViewDesc 값 그대로)이다.

@@ -164,6 +164,23 @@ enum class PolyteVisualization : uint8 {
 };
 inline constexpr uint8 LastPolyteVisualization = static_cast<uint8>(PolyteVisualization::Fallback);
 
+// 표면 저장 시각화다(Docs/Design/LayeredSurface 13장 — UE Substrate 보기 메뉴). 표면이 없는 화소는
+// 어둡다.
+enum class LayeredVisualization : uint8 {
+    None = 0,
+    // ViewDesc::layeredVisualizationPixel의 저장 방식과 closure마다의 값을 글자로 쓴다.
+    Properties = 1,
+    // 화소의 closure 수와, 화소가 읽는 byte다.
+    ClosureCount = 2,
+    ByteCount = 3,
+    // 화소의 저장 배치다. 배치마다 색이 하나다.
+    StorageKind = 4,
+    // 원래 화면과 closure 하나씩만 남긴 화면을 칸마다 보인다.
+    Closures = 5
+};
+inline constexpr uint8 LastLayeredVisualization =
+    static_cast<uint8>(LayeredVisualization::Closures);
+
 // view 노출 설정이다(Renderer 51.4.6절 PP1f1·PP1f2 — UE r.EyeAdaptation.MethodOverride·
 // r.EyeAdaptationQuality·LensAttenuation·BlackHistogramBucketInfluence·ExponentialTransitionDistance·
 // r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange·r.AutoExposure.LuminanceMethod·
@@ -377,6 +394,11 @@ struct ViewDesc {
     // 톤 매핑한 화면을 Polyte의 상태로 덮는다(Docs/Design/Polyte 6.5절 — 에디터 보기 메뉴·시험).
     // 장치가 Polyte를 지원하지 않으면 한 번 알리고 화면을 그대로 둔다.
     PolyteVisualization polyteVisualization = PolyteVisualization::None;
+    // 톤 매핑한 화면을 표면 저장의 상태로 덮는다(Docs/Design/LayeredSurface 13장 — 에디터 보기
+    // 메뉴·시험). Deferred view만 그린다. Forward+ view면 한 번 알리고 화면을 그대로 둔다.
+    LayeredVisualization layeredVisualization = LayeredVisualization::None;
+    // Properties가 값을 읽는 자리다(출력 사각형 안의 픽셀). 밖이면 가운데를 읽는다.
+    IntVec2 layeredVisualizationPixel{-1, -1};
     // 카메라 움직임으로도 흐리는가(UE FSceneView::bCameraMotionBlur)다. 거짓이면 물체 움직임에서
     // 카메라 몫을 뺀다.
     bool cameraMotionBlur = true;

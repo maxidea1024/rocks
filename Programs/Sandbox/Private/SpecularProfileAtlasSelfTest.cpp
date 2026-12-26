@@ -1,6 +1,6 @@
 #include "SpecularProfileAtlasSelfTest.h"
 
-#include "ProfileAtlasTestRig.h"
+#include "RenderGraphTestRig.h"
 #include "SandboxShaders.h"
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -130,7 +130,7 @@ bool FillTable(render::RenderSpecularProfileTable& table, Allocator& allocator) 
            table.RowCount() == SliceCount;
 }
 
-bool BuildAtlas(ProfileAtlasTestRig& rig, render::ShaderSet& set,
+bool BuildAtlas(RenderGraphTestRig& rig, render::ShaderSet& set,
                 const render::SpecularProfileAtlasShaders& opened,
                 const render::RenderSpecularProfileTable& table,
                 Span<const render::RenderTextureRef> textures, Array<uint16>& out) noexcept {
@@ -195,7 +195,7 @@ void White(uint32, uint32, double (&out)[3]) noexcept {
     out[0] = out[1] = out[2] = 1.0;
 }
 
-void CheckSlices(ProfileAtlasTestRig& rig, const Array<uint16>& atlas) noexcept {
+void CheckSlices(RenderGraphTestRig& rig, const Array<uint16>& atlas) noexcept {
     rig.Check(TableMatches(atlas, 0, 0, TableTolerance, White) &&
                   TableMatches(atlas, 0, 1, TableTolerance, White),
               "the default slice is white");
@@ -213,7 +213,7 @@ void CheckSlices(ProfileAtlasTestRig& rig, const Array<uint16>& atlas) noexcept 
               "the environment table averages the visible normals");
     const auto texture = [](uint32 x, uint32 y, double (&out)[3]) noexcept {
         for (uint32 channel = 0; channel < 3; ++channel) {
-            out[channel] = ProfileAtlasTestRig::PatternByte(TextureSeed, x, y, channel) / 255.0;
+            out[channel] = RenderGraphTestRig::PatternByte(TextureSeed, x, y, channel) / 255.0;
         }
     };
     rig.Check(TableMatches(atlas, TextureSlice, 0, TableTolerance, texture),
@@ -232,7 +232,7 @@ void CheckSlices(ProfileAtlasTestRig& rig, const Array<uint16>& atlas) noexcept 
 
 uint32 RunSpecularProfileAtlasChecks(const char* name, graphics::Device& device,
                                      Allocator& allocator) noexcept {
-    ProfileAtlasTestRig rig(device, allocator, name, "specular profile atlas");
+    RenderGraphTestRig rig(device, allocator, name, "specular profile atlas");
     render::ShaderSet* set = shaders::ActiveSet();
     if (set == nullptr) {
         rig.Check(false, "the active engine shader set is ready");

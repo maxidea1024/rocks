@@ -164,7 +164,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Polyte culling CS 다섯(Polyte 5.4.3절 PY5)과 래스터 타입 다섯(5.5절 PY6a)이 더해졌다.
     // Polyte 셰이딩 준비 타입 다섯(6.2.2절 PY7b)과 Overdraw·Fallback 타입 넷(6.5절 PY10b)이
     // 더해졌다.
-    REQUIRE(types.Size() == 449);
+    REQUIRE(types.Size() == 450);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -420,6 +420,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(roughLayer->parameterLayouts.Size() == 3);
     CHECK(roughLayer->permutation.dimensions.Size() == 0);
 
+    // 표면 저장 시각화 PS(13.4절)다. 두 저장이 같은 셰이더를 쓴다.
+    const shader::ShaderTypeDesc* visualizeLayers = FindType("LayeredVisualizePixel");
+    REQUIRE(visualizeLayers != nullptr);
+    CHECK(visualizeLayers->renderPaths == shader::DeferredShaderRenderPaths);
+    CHECK(visualizeLayers->requiredFeatures == 0);
+    CHECK(visualizeLayers->stage == shader::ShaderStagePixel && visualizeLayers->flags == 0);
+    CHECK(visualizeLayers->parameterLayouts.Size() == 2);
+    CHECK(visualizeLayers->permutation.dimensions.Size() == 0);
+
     // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b, 산란 모드 32.8.5절 RS9b3c — 파라미터 셋(View·
     // SubsurfaceRecombine 상수·자원), 퍼뮤테이션 없음 — 모드는 draw 상수)다.
     const shader::ShaderTypeDesc* recombine = FindType("SubsurfaceRecombinePixel");
@@ -487,7 +496,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             type->name == StringView("LayeredGBufferResolvePixel") ||
             type->name == StringView("LayeredClosureLightingPixel") ||
             type->name == StringView("LayeredClosureReflectionPixel") ||
-            type->name == StringView("LayeredRoughRefractionPixel")) {
+            type->name == StringView("LayeredRoughRefractionPixel") ||
+            type->name == StringView("LayeredVisualizePixel")) {
             return true;
         }
 

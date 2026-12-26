@@ -257,6 +257,9 @@ private:
     void OnFrame(double delta) noexcept;
     // 조작이 카메라를 바꿨으면 다시 그린다.
     void AfterInput(uint64 revision) noexcept;
+    // 포인터를 따르는 시각화가 읽을 픽셀을 적는다. 그 시각화를 보이는 중이면 다시 그린다. 빈 값이면
+    // 포인터가 떠났다.
+    void TrackPointer(const Optional<EditorViewportPointer>& pointer) noexcept;
     // 그릴 바뀜을 세고 다시 그리기를 건다.
     void MarkChanged() noexcept;
 
@@ -278,6 +281,8 @@ private:
     // 바꾼 타깃은 같은 Step의 장면 프레임이 UI보다 먼저 그리므로(STD199) 끄지 않는다.
     bool sceneImage_ = false;
     IntVec2 pixelSize_{};
+    // 포인터가 있는 viewport 픽셀이다. 밖이면 (−1, −1)이다.
+    IntVec2 pointerPixel_{-1, -1};
     // 끌기 직전 포인터 자리(창 좌표 — 잠그지 않은 직교 끌기의 이동량)다.
     Vec2 lastPointer_{};
     // 끌기를 시작한 사용자다(프레임 Tick의 수정키).

@@ -11,19 +11,19 @@
 
 namespace sandbox {
 
-// profile atlas GPU 시험(ToonProfileAtlasSelfTest, SpecularProfileAtlasSelfTest)이 함께 쓰는 그래프
+// 렌더 그래프만 쓰는 작은 GPU 시험(profile atlas 둘, LayeredVisualizeSelfTest)이 함께 쓰는 그래프
 // 환경이다. 실패를 세고 "<backend> <name>: <까닭>"으로 찍는다.
 //
 // 사용 예:
-//   ProfileAtlasTestRig rig(device, allocator, backend, "toon profile atlas");
+//   RenderGraphTestRig rig(device, allocator, backend, "toon profile atlas");
 //   const auto pattern = rig.MakePattern(1, 62, 1);
 //   …
 //   rig.Retire(pattern);
 //   return rig.Finish();
-class ProfileAtlasTestRig {
+class RenderGraphTestRig {
 public:
-    ProfileAtlasTestRig(rocks::graphics::Device& device, rocks::Allocator& allocator,
-                        const char* backend, const char* name) noexcept;
+    RenderGraphTestRig(rocks::graphics::Device& device, rocks::Allocator& allocator,
+                       const char* backend, const char* name) noexcept;
 
     // 이웃 texel끼리 이어지지 않는 [0, 255] 값이다.
     static rocks::uint8 PatternByte(rocks::uint32 seed, rocks::uint32 x, rocks::uint32 y,
@@ -37,6 +37,8 @@ public:
     // 드러난다. 실패하면 null이다.
     rocks::render::RenderHandle MakePattern(rocks::uint32 seed, rocks::uint32 size,
                                             rocks::uint32 mips) noexcept;
+    // 내보낸 texture의 첫 밉을 out(모든 slice의 크기)에 읽고 texture를 지운다. 장치를 기다린다.
+    bool ReadTexture(rocks::render::RenderHandle exported, rocks::Span<rocks::uint8> out) noexcept;
     // 그래프가 내보낸 RGBA16Float 2D 배열의 모든 slice를 이어 읽고 texture를 지운다.
     bool ReadAtlas(rocks::render::RenderHandle exported, rocks::usize values,
                    rocks::Array<rocks::uint16>& out) noexcept;

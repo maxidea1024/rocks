@@ -204,7 +204,7 @@ UE는 래스터할 때 원자 연산으로 세므로 모든 래스터 셰이더�
 
 ### 6.5.4 에디터의 보기 메뉴
 
-편집 viewport의 View Modes 메뉴(RocksStrata 37.12절 6)에서 보기 모드 여섯 아래에 Visualization 묶음을 둔다. 하위 메뉴 셋이 **Polyte Visualization**, **Radia Visualization**, **Distance Field Visualization**이고, 렌더러의 종류를 모두 라디오 항목으로 보인다(UE의 Nanite Visualization·Lumen 하위 메뉴). UE는 거리장 둘을 Show > Visualize의 show flag로 둔다. 셋 모두 화면을 덮는 그림이라 한 번에 하나만 뜻이 있으므로 여기 모은다.
+편집 viewport의 View Modes 메뉴(RocksStrata 37.12절 6)에서 보기 모드 여섯 아래에 Visualization 묶음을 둔다. 하위 메뉴 넷이 **Polyte Visualization**, **Layered Surface Visualization**, **Radia Visualization**, **Distance Field Visualization**이고, 렌더러의 종류를 모두 라디오 항목으로 보인다(UE의 Nanite Visualization·Lumen 하위 메뉴). UE는 거리장 둘을 Show > Visualize의 show flag로 둔다. 모두 화면을 덮는 그림이라 한 번에 하나만 뜻이 있으므로 여기 모은다.
 
 1. 시각화는 보기 모드 하나처럼 고른다(`EditorViewportView::SetVisualization`). 고르면 보기 모드는 Lit이 되고, 보기 모드를 고르면 시각화가 꺼진다. 원근과 직교가 따로 기억하고 저장하지 않는다.
 2. 콤보 글은 시각화의 이름이다(UE `GetViewModesSubmenuLabel`).

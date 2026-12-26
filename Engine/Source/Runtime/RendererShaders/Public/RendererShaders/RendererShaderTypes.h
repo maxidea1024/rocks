@@ -648,6 +648,9 @@ ROCKS_SHADER_TYPE_NAME(LayeredClosureReflectionPixelType, "LayeredClosureReflect
 // /Engine/Private/Layered/LayeredRoughRefraction.rsf — 렌더 경로 DeferredLayered만, 퍼뮤테이션
 // 없음). FullscreenTriangleVertex와 짝으로 가로·세로 두 번 그린다.
 ROCKS_SHADER_TYPE_NAME(LayeredRoughRefractionPixelType, "LayeredRoughRefractionPixel");
+// 표면 저장 시각화 PS다(LayeredSurface 13.4절, 원문 /Engine/Private/Layered/LayeredVisualize.rsf —
+// Deferred 렌더 경로 둘, 퍼뮤테이션 없음). FullscreenTriangleVertex와 짝이다.
+ROCKS_SHADER_TYPE_NAME(LayeredVisualizePixelType, "LayeredVisualizePixel");
 // LayeredGBufferPixel의 저장 이미지 이름이다(LayeredSurface 8.6절 — 쓰기 텍스처 slot 0, R32Uint
 // 배열).
 inline constexpr char LayeredStorageName[] = "LayeredStorage";

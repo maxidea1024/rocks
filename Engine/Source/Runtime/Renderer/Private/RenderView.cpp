@@ -322,6 +322,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "unknown Polyte visualization";
     }
 
+    if (static_cast<uint8>(desc.layeredVisualization) > LastLayeredVisualization) {
+        return "unknown layered surface visualization";
+    }
+
     // Wireframe 배경(42.5c절 RN6c)이다.
     const LinearColor& background = desc.wireframeBackground;
     if (!(background.r >= 0.0f) || !(background.g >= 0.0f) || !(background.b >= 0.0f) ||
@@ -437,6 +441,8 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.distanceFieldVisualization = desc.distanceFieldVisualization;
     view.radiaVisualization = desc.radiaVisualization;
     view.polyteVisualization = desc.polyteVisualization;
+    view.layeredVisualization = desc.layeredVisualization;
+    view.layeredVisualizationPixel = desc.layeredVisualizationPixel;
     view.cameraMotionBlur = desc.cameraMotionBlur;
     view.motionBlurSettings = desc.motionBlurSettings;
     view.customDepthSettings = desc.customDepthSettings;

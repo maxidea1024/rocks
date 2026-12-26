@@ -174,6 +174,7 @@ LayeredMaterialUse RendererGpu::ViewLayeredUse(graphics::Device& device,
         view.words = math::Max(view.words, material->layeredUse.words);
         view.writesStorage = view.writesStorage || material->layeredUse.writesStorage;
         view.closures = view.closures || material->layeredUse.closures;
+        view.closureCount = math::Max(view.closureCount, material->layeredUse.closureCount);
     }
 
     return view;

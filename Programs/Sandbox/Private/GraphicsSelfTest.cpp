@@ -58,6 +58,7 @@
 #include "SliceAttachmentSelfTest.h"
 #include "StorageTargetSelfTest.h"
 #include "ImageAtomic64SelfTest.h"
+#include "LayeredVisualizeSelfTest.h"
 #include "PixelStorageSelfTest.h"
 #include "PolyteCullSelfTest.h"
 #include "PolyteExportSelfTest.h"
@@ -657,6 +658,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunExposureIlluminanceChecks(name, device, result.triangle.GetAllocator());
         failures += RunToonProfileAtlasChecks(name, device, result.triangle.GetAllocator());
         failures += RunSpecularProfileAtlasChecks(name, device, result.triangle.GetAllocator());
+        failures += RunLayeredVisualizeChecks(name, device, result.triangle.GetAllocator());
         failures += RunDepthOfFieldChecks(name, device, result.triangle.GetAllocator());
         failures += RunDepthOfFieldTemporalChecks(name, device, result.triangle.GetAllocator());
         failures += RunDepthOfFieldGatherChecks(name, device, result.triangle.GetAllocator());

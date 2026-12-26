@@ -14,11 +14,13 @@ enum class EditorViewportVisualizationKind : uint8 {
     None = 0,
     DistanceField = 1,
     Radia = 2,
-    Polyte = 3
+    Polyte = 3,
+    Layered = 4
 };
 
 // 보일 시각화 하나다. value는 kind가 가리키는 enum(render::DistanceFieldVisualization ·
-// render::RadiaVisualization · render::PolyteVisualization)의 값이고, 없으면 둘 다 0이다.
+// render::RadiaVisualization · render::PolyteVisualization · render::LayeredVisualization)의
+// 값이고, 없으면 둘 다 0이다.
 struct EditorViewportVisualization {
     EditorViewportVisualizationKind kind = EditorViewportVisualizationKind::None;
     uint8 value = 0;
@@ -36,8 +38,17 @@ struct EditorViewportVisualization {
         return Make(EditorViewportVisualizationKind::Polyte, static_cast<uint8>(mode));
     }
 
+    static constexpr EditorViewportVisualization Of(render::LayeredVisualization mode) noexcept {
+        return Make(EditorViewportVisualizationKind::Layered, static_cast<uint8>(mode));
+    }
+
     constexpr bool IsNone() const noexcept {
         return kind == EditorViewportVisualizationKind::None;
+    }
+
+    // 포인터 아래 픽셀을 보이는 시각화인가다. 포인터가 움직이면 다시 그려야 한다.
+    constexpr bool FollowsPointer() const noexcept {
+        return *this == Of(render::LayeredVisualization::Properties);
     }
 
     friend constexpr bool operator==(const EditorViewportVisualization&,
@@ -75,7 +86,7 @@ EditorViewportVisualizationMenus() noexcept;
 ROCKS_EDITORVIEWPORT_API const EditorViewportVisualizationItem*
 FindEditorViewportVisualization(const EditorViewportVisualization& visualization) noexcept;
 
-// 세 시각화 칸을 채운다. 고르지 않은 기능의 칸은 None이 된다.
+// 시각화 칸들을 채운다. 고르지 않은 기능의 칸은 None이 된다.
 //
 //   ApplyEditorViewportVisualization(
 //       EditorViewportVisualization::Of(render::PolyteVisualization::Clusters), view);

@@ -181,6 +181,7 @@ constexpr char TranslucencyVolumeMarkCopySource[] =
 constexpr char LayeredGBufferResolveSource[] = "/Engine/Private/Layered/LayeredGBufferResolve.rsf";
 constexpr char LayeredRoughRefractionSource[] =
     "/Engine/Private/Layered/LayeredRoughRefraction.rsf";
+constexpr char LayeredVisualizeSource[] = "/Engine/Private/Layered/LayeredVisualize.rsf";
 constexpr char LayeredClosureLightingSource[] =
     "/Engine/Private/Layered/LayeredClosureLighting.rsf";
 constexpr char AmbientCubemapCompositeSource[] =
@@ -2769,6 +2770,22 @@ constexpr shader::ShaderTypeDesc MakeLayeredRoughRefractionPixel() noexcept {
 constexpr shader::ShaderTypeDesc LayeredRoughRefractionPixelDesc =
     MakeLayeredRoughRefractionPixel();
 
+// 표면 저장 시각화 PS(LayeredSurface 13.4절)다. GBuffer 저장 view도 쓴다.
+constexpr shader::ShaderParameterLayout LayeredVisualizeLayouts[] = {
+    shader::ShaderParameterLayoutOf<LayeredVisualizeParameters>(),
+    shader::ShaderParameterLayoutOf<LayeredVisualizeConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeLayeredVisualizePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        LayeredVisualizePixelType, LayeredVisualizeSource, "LayeredVisualizePixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::DeferredShaderRenderPaths;
+    desc.parameterLayouts = LayeredVisualizeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LayeredVisualizePixelDesc = MakeLayeredVisualizePixel();
+
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
 constexpr shader::ShaderParameterLayout VolumetricCloudShadowLayouts[] = {
@@ -3702,6 +3719,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &LayeredClosureLightingPixelDesc,
     &LayeredClosureReflectionPixelDesc,
     &LayeredRoughRefractionPixelDesc,
+    &LayeredVisualizePixelDesc,
     &TranslucencyVolumeMarkVertexDesc,
     &TranslucencyVolumeMarkPixelDesc,
     &TranslucentShadowDepthVertexDesc,

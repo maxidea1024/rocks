@@ -1,6 +1,6 @@
 #include "ToonProfileAtlasSelfTest.h"
 
-#include "ProfileAtlasTestRig.h"
+#include "RenderGraphTestRig.h"
 #include "SandboxShaders.h"
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -25,7 +25,7 @@ constexpr uint32 SliceCount = 3;
 constexpr float PatternTolerance = 0.01f;
 
 // atlas를 만들어 모든 slice를 이어 읽는다.
-bool BuildAtlas(ProfileAtlasTestRig& rig, render::ShaderSet& set,
+bool BuildAtlas(RenderGraphTestRig& rig, render::ShaderSet& set,
                 const render::ToonProfileAtlasShaders& opened,
                 const render::RenderToonProfileTable& table,
                 Span<const render::ToonProfileAtlasSource> sources, Array<uint16>& out) noexcept {
@@ -91,8 +91,8 @@ bool TileMatches(Span<const uint16> slice, uint32 tile, uint32 channel, int32 se
             const uint32 sourceY = (y + PatternSize - 1) % PatternSize;
             const float expected =
                 seed < 0 ? 0.0f
-                         : ProfileAtlasTestRig::PatternByte(static_cast<uint32>(seed), sourceX,
-                                                            sourceY, channel) /
+                         : RenderGraphTestRig::PatternByte(static_cast<uint32>(seed), sourceX,
+                                                           sourceY, channel) /
                                255.0f;
             const float actual = TileValue(slice, tile, x, y, channel);
             // NaN도 어긋난 것이다.
@@ -145,7 +145,7 @@ bool FillTable(render::RenderToonProfileTable& table, Allocator& allocator) noex
 
 uint32 RunToonProfileAtlasChecks(const char* name, graphics::Device& device,
                                  Allocator& allocator) noexcept {
-    ProfileAtlasTestRig rig(device, allocator, name, "toon profile atlas");
+    RenderGraphTestRig rig(device, allocator, name, "toon profile atlas");
     render::ShaderSet* set = shaders::ActiveSet();
     if (set == nullptr) {
         rig.Check(false, "the active engine shader set is ready");
