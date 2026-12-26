@@ -222,6 +222,27 @@ TEST(TranslatedText_ArgumentKinds) {
     CheckKo(checker, "On {When, date}", "{When, number}");
     CHECK(MessageHas(checker, TranslatedTextIssue::ArgumentKind, "date argument 'When'"));
 
+    // 기간과 금액도 제 자리에만 쓴다.
+    const TextArgumentDeclaration duration[] = {{"Took", TextArgumentKind::Duration}};
+    const TranslatedTextSource took{"Took {Took}", Span<const TextArgumentDeclaration>(duration),
+                                    0};
+    REQUIRE(checker.Check(took, "{Took, duration}{Took, josa, 을} {Took}", ko, false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::ArgumentKind) == 0);
+    REQUIRE(checker.Check(took, "{Took, time}", ko, false));
+    CHECK(MessageHas(checker, TranslatedTextIssue::ArgumentKind, "duration argument 'Took'"));
+    REQUIRE(checker.Check(counted, "{Count, duration}", ko, false));
+    CHECK(MessageHas(checker, TranslatedTextIssue::ArgumentKind,
+                     "number argument 'Count' as a duration"));
+    const TextArgumentDeclaration currency[] = {{"Price", TextArgumentKind::Currency}};
+    const TranslatedTextSource priced{"{Price}", Span<const TextArgumentDeclaration>(currency), 0};
+    REQUIRE(checker.Check(priced, "{Price, number, currency}{Price, josa, 을}", ko, false));
+    CHECK(CountIssues(checker, TranslatedTextIssue::ArgumentKind) == 0);
+    REQUIRE(checker.Check(priced, "{Price, number}", ko, false));
+    CHECK(MessageHas(checker, TranslatedTextIssue::ArgumentKind, "currency argument 'Price'"));
+    REQUIRE(checker.Check(counted, "{Count, number, currency}", ko, false));
+    CHECK(MessageHas(checker, TranslatedTextIssue::ArgumentKind,
+                     "number argument 'Count' as an amount of money"));
+
     // 선언이 없으면 원문 서식의 사용이다(Any는 제약 없음).
     CheckKo(checker, "{Count, plural, one {# file} other {# files}}",
             "{Count, select, other {파일}}");

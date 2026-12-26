@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Time/DateTime.h>
+#include <Core/Time/TimeSpan.h>
 #include <Localization/CultureRules.h>
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
@@ -104,6 +105,15 @@ int FatalProbe(int argc, const char* const* argv) noexcept {
     } else if (scenario == "format-code-date-select") {
         (void)Loc("FatalTest.DateSelect", "{When, select, other {x}}")
             .Format({{"When", DateTime::MinValue()}});
+    } else if (scenario == "format-code-duration") {
+        (void)Loc("FatalTest.Duration", "{Took, duration}").Format({{"Took", 1}});
+    } else if (scenario == "format-code-duration-number") {
+        (void)Loc("FatalTest.DurationNumber", "{Took, number}").Format({{"Took", TimeSpan()}});
+    } else if (scenario == "format-code-currency") {
+        (void)Loc("FatalTest.Currency", "{Price, number, currency}").Format({{"Price", 1.5}});
+    } else if (scenario == "format-code-currency-number") {
+        (void)Loc("FatalTest.CurrencyNumber", "{Price, number}")
+            .Format({{"Price", TextCurrency()}});
     } else if (scenario == "provider-scope-order") {
         // 바깥 범위를 먼저 닫는다(안쪽부터 닫는 규칙 위반).
         SourceTextContextProvider first;
@@ -214,6 +224,10 @@ TEST(TextFormatCodePatternMismatchesAreFatal) {
     CheckFatal("format-code-date", "Text format arguments do not match the pattern");
     CheckFatal("format-code-date-number", "Text format arguments do not match the pattern");
     CheckFatal("format-code-date-select", "Text format arguments do not match the pattern");
+    CheckFatal("format-code-duration", "Text format arguments do not match the pattern");
+    CheckFatal("format-code-duration-number", "Text format arguments do not match the pattern");
+    CheckFatal("format-code-currency", "Text format arguments do not match the pattern");
+    CheckFatal("format-code-currency-number", "Text format arguments do not match the pattern");
     CheckFatal("format-not-source", "Text::Format received a pattern that is not source text");
     CheckFatal("format-metadata-pattern", "Text::Format received a metadata text as its pattern");
 }

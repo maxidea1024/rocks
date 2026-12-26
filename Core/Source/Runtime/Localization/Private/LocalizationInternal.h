@@ -21,7 +21,11 @@ enum class TextKind : uint8 {
     Number,
     // Format에 넘긴 날짜·시각 인자다(5.7절). signedValue가 tick이고, wallClock이 거짓이면 UTC라
     // 해석이 지역 시각으로 바꾼다. source는 비어 있다.
-    DateTime
+    DateTime,
+    // Format에 넘긴 기간 인자다(5.8절). signedValue가 TimeSpan tick이다. source는 비어 있다.
+    Duration,
+    // Format에 넘긴 금액 인자다(5.8절). currency가 값이다. source는 비어 있다.
+    Currency
 };
 
 // 숫자 인자의 값 종류다.
@@ -81,6 +85,8 @@ struct TextNode {
     double realValue = 0.0;
     // 날짜·시각 인자(DateTime)가 이미 벽시계 시각이다(TextWallClock).
     bool wallClock = false;
+    // 금액 인자(Currency)의 값이다.
+    TextCurrency currency;
     // intern한 Localized 노드의 서식 인자 목록이다(Format 대조가 원문을 다시 읽지 않게).
     Array<TextPatternArgument> patternArguments;
 };
@@ -226,15 +232,18 @@ Result<TextNode*> NewUnsignedTextNode(uint64 value) noexcept;
 Result<TextNode*> NewRealTextNode(double value) noexcept;
 // 날짜·시각 인자(DateTime)다. ticks는 DateTime 범위 안이다.
 Result<TextNode*> NewDateTimeTextNode(int64 ticks, bool wallClock) noexcept;
+// 기간 인자(Duration)와 금액 인자(Currency)다. ticks는 TimeSpan tick이라 모든 값이 맞다.
+Result<TextNode*> NewDurationTextNode(int64 ticks) noexcept;
+Result<TextNode*> NewCurrencyTextNode(const TextCurrency& amount) noexcept;
 
 Result<void> RetainText(TextNode*) noexcept;
 void ReleaseText(TextNode*) noexcept;
 Result<void> RetainCatalog(CatalogData*) noexcept;
 void ReleaseCatalog(CatalogData*) noexcept;
 // Format의 pattern과 인자를 대조한다(Docs/Design/Localization 4.6절). provided는 인자마다 넘긴 값의
-// 종류(Text·Number·DateTime)다. pattern이 원문 Text가 아니면 Fatal이다. 문법 오류·인자 불일치는
-// pattern이 코드 문구(intern 노드·Invariant·FromValue)면 Error 로그 뒤 Fatal, 데이터(에셋
-// Localized)면 Error 로그와 false(호출자가 pattern 그대로를 돌려준다)다.
+// 종류(Text·Number·DateTime·Duration·Currency)다. pattern이 원문 Text가 아니면 Fatal이다. 문법
+// 오류·인자 불일치는 pattern이 코드 문구(intern 노드·Invariant·FromValue)면 Error 로그 뒤 Fatal,
+// 데이터(에셋 Localized)면 Error 로그와 false(호출자가 pattern 그대로를 돌려준다)다.
 bool FormatArgumentsMatchPattern(const TextNode& pattern, Span<const TextArgument> arguments,
                                  Span<const TextArgumentUse> provided) noexcept;
 

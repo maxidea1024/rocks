@@ -36,6 +36,8 @@ public static partial class CldrTables
     private const int MaxExampleIntegerDigits = 19;
     private const int DigitCount = 10;
     private const int MaxGroupingDigits = 4;
+    // 파일 목록 오류에 적는 최대 파일 수다.
+    private const int MaxShownFiles = 8;
     // 나머지는 정수부 끝 18자리로 계산한다(C++ PluralOperands::iLow) — 나눗수가 이 수의 약수여야 같은 값이다.
     private const ulong ModuloBase = 1_000_000_000_000_000_000UL;
     private const int ModuloDigits = 18;
@@ -78,7 +80,7 @@ public static partial class CldrTables
         rules.SkippedOrdinal = BuildPluralTable(tags, ordinal, "ordinal", rules.Ordinal, rules.IdKeys);
 
         SortedSet<string> locales = ModernLocales(coverage, available);
-        CheckVendoredMain(sources, locales, NumbersDirectory, NumbersFileName);
+        CheckVendoredMain(sources, locales, NumbersDirectory, NumbersFileName, CurrenciesFileName);
         foreach (string locale in locales)
         {
             // numbers.json에는 판 표기가 없다 — manifest 해시가 같은 release임을 보장한다.
@@ -201,7 +203,7 @@ public static partial class CldrTables
     }
 
     private sealed record NumberProfile(string Digits, int DigitBytes, int Primary, int Secondary, int MinimumGrouping,
-        string Decimal, string Group, string Minus, string NaN, string Infinity, string PercentPrefix, string PercentSuffix, int PercentPrimary,
+        string Decimal, string Group, string Minus, string TimeSeparator, string NaN, string Infinity, string PercentPrefix, string PercentSuffix, int PercentPrimary,
         int PercentSecondary);
 
     private sealed record Operands(ulong I, ulong ILow, ulong V, ulong W, ulong F, ulong T)
@@ -253,10 +255,10 @@ public static partial class CldrTables
         return locales;
     }
 
-    // manifest의 locale 파일(directory/<locale>/fileName) 목록이 고른 locale과 정확히 같아야 한다(빠지거나 남는 파일이 없다).
-    private static void CheckVendoredMain(Sources sources, SortedSet<string> locales, string directory, string fileName)
+    // manifest의 locale 파일(directory/<locale>/fileName — 폴더마다 fileNames 전부) 목록이 고른 locale과 정확히 같아야 한다(빠지거나 남는 파일이 없다).
+    private static void CheckVendoredMain(Sources sources, SortedSet<string> locales, string directory, params string[] fileNames)
     {
-        var expected = locales.Select(locale => directory + locale + fileName).ToHashSet(StringComparer.Ordinal);
+        var expected = locales.SelectMany(locale => fileNames.Select(fileName => directory + locale + fileName)).ToHashSet(StringComparer.Ordinal);
         var listed = sources.Manifest.Files.Keys.Where(name => name.StartsWith(directory, StringComparison.Ordinal))
             .ToHashSet(StringComparer.Ordinal);
         string[] missing = expected.Except(listed).Order(StringComparer.Ordinal).ToArray();
@@ -264,9 +266,12 @@ public static partial class CldrTables
         if (missing.Length != 0 || extra.Length != 0)
         {
             throw new FormatException(
-                $"{LibraryName}: vendored {fileName[1..]} files differ from the modern locales (missing: {string.Join(", ", missing)}; extra: {string.Join(", ", extra)})");
+                $"{LibraryName}: vendored files of {directory} differ from the modern locales (missing: {FirstNames(missing)}; extra: {FirstNames(extra)})");
         }
     }
+
+    private static string FirstNames(string[] names) =>
+        string.Join(", ", names.Take(MaxShownFiles)) + (names.Length > MaxShownFiles ? $" and {names.Length - MaxShownFiles} more" : "");
 
     private static NumberProfile BuildNumberProfile(string locale, JsonElement numbers, JsonElement numbering)
     {
@@ -301,7 +306,7 @@ public static partial class CldrTables
         (string prefix, string suffix, int percentPrimary, int percentSecondary) = ParsePercentPattern(Text(percents.GetProperty("standard")));
         string Sign(string affix) => affix.Replace(PercentMark.ToString(), Symbol("percentSign"), StringComparison.Ordinal);
         return new NumberProfile(digits, digitBytes, primary, secondary, minimum, Symbol("decimal"), Symbol("group"), Symbol("minusSign"),
-            Symbol("nan"), Symbol("infinity"), Sign(prefix), Sign(suffix), percentPrimary, percentSecondary);
+            Symbol("timeSeparator"), Symbol("nan"), Symbol("infinity"), Sign(prefix), Sign(suffix), percentPrimary, percentSecondary);
     }
 
     // 언어(또는 locale) 키마다 규칙 묶음을 읽고, 같은 묶음은 하나로 두며, und는 색인 0(other만)이어야 한다.
@@ -784,6 +789,7 @@ public static partial class CldrTables
         Line("    const char* decimal;");
         Line("    const char* group;");
         Line("    const char* minus;");
+        Line("    const char* timeSeparator;");
         Line("    const char* nan;");
         Line("    const char* infinity;");
         Line("    const char* percentPrefix;");
@@ -801,7 +807,7 @@ public static partial class CldrTables
         foreach (NumberProfile profile in profiles)
         {
             Line($"    {{{CString(profile.Digits)}, {profile.DigitBytes}, {profile.Primary}, {profile.Secondary}, {profile.MinimumGrouping}, " +
-                 $"{CString(profile.Decimal)}, {CString(profile.Group)}, {CString(profile.Minus)}, {CString(profile.NaN)}, {CString(profile.Infinity)}, " +
+                 $"{CString(profile.Decimal)}, {CString(profile.Group)}, {CString(profile.Minus)}, {CString(profile.TimeSeparator)}, {CString(profile.NaN)}, {CString(profile.Infinity)}, " +
                  $"{CString(profile.PercentPrefix)}, {CString(profile.PercentSuffix)}, {profile.PercentPrimary}, {profile.PercentSecondary}}},");
         }
 
