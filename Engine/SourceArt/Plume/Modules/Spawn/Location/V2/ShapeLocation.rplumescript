@@ -28,7 +28,7 @@
       },
       {
         "name": "Module.Lathe Profile",
-        "type": "dataPort",
+        "type": "CurvePort",
         "defaultMode": "Custom"
       },
       {
@@ -187,6 +187,60 @@
         "name": "Engine.Owner.SystemLocalToWorld",
         "type": "matrix",
         "defaultMode": "FailIfPreviouslyNotSet"
+      }
+    ],
+    "portDefaults": [
+      {
+        "node": "32862a94-4712-58d3-aea9-9baf841986e8",
+        "class": "CurvePort",
+        "properties": {
+          "useLut": true,
+          "optimizeLut": true,
+          "overrideOptimizeThreshold": false,
+          "optimizeThreshold": 0.009999999776482582,
+          "exposeCurve": false,
+          "exposedName": "Float Curve",
+          "curve": {
+            "keys": [
+              {
+                "time": 0.0,
+                "value": 0.4510189890861511,
+                "interp": "Cubic",
+                "tangentMode": "Auto",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              },
+              {
+                "time": 0.5,
+                "value": 1.0,
+                "interp": "Cubic",
+                "tangentMode": "Auto",
+                "tangentWeight": "None",
+                "arriveTangent": 0.04898099973797798,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.04898099973797798,
+                "leaveTangentWeight": 0.0
+              },
+              {
+                "time": 1.0,
+                "value": 0.5,
+                "interp": "Cubic",
+                "tangentMode": "Auto",
+                "tangentWeight": "None",
+                "arriveTangent": 0.0,
+                "arriveTangentWeight": 0.0,
+                "leaveTangent": 0.0,
+                "leaveTangentWeight": 0.0
+              }
+            ],
+            "defaultValue": null,
+            "preExtrapolation": "Constant",
+            "postExtrapolation": "Constant"
+          }
+        }
       }
     ]
   },
@@ -1655,12 +1709,12 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "SampleCurve",
-                "portType": "Curve",
+                "portType": "CurvePort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
                     "name": "Curve",
-                    "type": "dataPort",
+                    "type": "CurvePort",
                     "isStatic": false
                   },
                   {
@@ -1694,7 +1748,7 @@
                 "outputs": [
                   {
                     "name": "Module.Lathe Profile",
-                    "type": "dataPort",
+                    "type": "CurvePort",
                     "isStatic": false
                   },
                   {
@@ -1756,7 +1810,7 @@
                 "canAutoBind": false,
                 "hidden": true,
                 "name": "LatheCurve",
-                "type": "dataPort",
+                "type": "CurvePort",
                 "defaultValue": "",
                 "callSortPriority": 2,
                 "isStatic": false,
@@ -5864,12 +5918,12 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "SampleCurve",
-                "portType": "Curve",
+                "portType": "CurvePort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
                     "name": "Curve",
-                    "type": "dataPort",
+                    "type": "CurvePort",
                     "isStatic": false
                   },
                   {

@@ -29,6 +29,8 @@ constexpr StringView KeyViewLineBreak = "\n";
 constexpr StringView KeyViewNotLocalized = "Not localized (value or invariant text)";
 constexpr StringView KeyViewMoreParts = "\xE2\x80\xA6"
                                         "and more";
+// 고른 문구를 받을 쪽이 있을 때 툴팁 끝에 더하는 줄이다.
+constexpr StringView KeyViewPickLine = "\nCtrl+Alt+Shift+K to translate";
 
 // TextId 표기다(Core Guid "{}" — 36자 소문자 표준형).
 constexpr StringView KeyViewIdFormat = "{}";
@@ -207,6 +209,13 @@ TextLabel* FindKeyViewLabel(Element& hit, const Element* content, Vec2 position)
     return count == 1 ? only : nullptr;
 }
 
+// text에 번역 대상 부분이 있는지다. 이력을 걷지 못하면(한도 초과) 있는 것으로 본다 — 키 보기 줄이
+// 그 오류를 남긴다.
+bool HasKeyViewParts(const Text& text, Allocator& allocator) noexcept {
+    Array<Text> parts(allocator);
+    return !CollectTextKeyParts(text, parts, 1) || !parts.IsEmpty();
+}
+
 } // namespace
 
 Result<void> DescribeTextKeyLines(const Text& text, const TextContextSnapshot& context,
@@ -270,13 +279,25 @@ bool TextKeyViewer::Preview(const InputPreview& input) noexcept {
     const input::InputEvent* key = input.key;
     if (!key || key->type != input::InputEventType::KeyDown || key->repeat ||
         key->key != input::Key::K || !app_.IsControlDown(input.user) ||
-        !app_.IsAltDown(input.user) || app_.IsShiftDown(input.user) ||
-        app_.IsSuperDown(input.user)) {
+        !app_.IsAltDown(input.user) || app_.IsSuperDown(input.user)) {
         return false;
     }
 
-    Show(input.user);
+    if (!app_.IsShiftDown(input.user)) {
+        Show(input.user);
+        return true;
+    }
+
+    if (!onTextPicked_.IsBound()) {
+        return false;
+    }
+
+    Pick(input.user);
     return true;
+}
+
+void TextKeyViewer::SetOnTextPicked(TextPickHandler&& handler) noexcept {
+    onTextPicked_ = Move(handler);
 }
 
 void TextKeyViewer::Remember(uint32 user, Vec2 position) noexcept {
@@ -294,11 +315,12 @@ void TextKeyViewer::Remember(uint32 user, Vec2 position) noexcept {
     }
 }
 
-void TextKeyViewer::Show(uint32 user) noexcept {
-    Optional<Vec2> position;
+TextLabel* TextKeyViewer::FindLabel(uint32 user, Vec2& position) const noexcept {
+    bool known = false;
     for (const PointerPlace& candidate : pointers_) {
         if (candidate.user == user) {
             position = candidate.position;
+            known = true;
         }
     }
 
@@ -306,16 +328,51 @@ void TextKeyViewer::Show(uint32 user) noexcept {
     // 비활성 버튼의 문구도 볼 수 있다).
     Element* windowContent = app_.GetContentRoot();
     Element* start = nullptr;
-    if (position && windowContent) {
-        start = windowContent->HitTest(*position, true);
+    if (known && windowContent) {
+        start = windowContent->HitTest(position, true);
         if (!start) {
             start = windowContent;
         }
     }
 
-    TextLabel* label = start ? FindKeyViewLabel(*start, windowContent, *position) : nullptr;
+    TextLabel* label = start ? FindKeyViewLabel(*start, windowContent, position) : nullptr;
     if (!label) {
         Log::Info(LogTextKeyViewer, "No bound text under the pointer");
+    }
+
+    return label;
+}
+
+void TextKeyViewer::Pick(uint32 user) noexcept {
+    Vec2 position{};
+    TextLabel* label = FindLabel(user, position);
+    if (!label) {
+        return;
+    }
+
+    const UiHostServices* host = label->FindUiHostServices();
+    if (!host) {
+        Log::Error(LogTextKeyViewer, "The text under the pointer has no host text context");
+        return;
+    }
+
+    if (!HasKeyViewParts(label->BoundText(), allocator_)) {
+        // 번역할 것이 없는 문구다. 까닭을 툴팁으로 보인다.
+        Show(user);
+        return;
+    }
+
+    // 받는 쪽이 화면을 바꿔 레이블이 없어질 수 있으므로 사본을 넘긴다.
+    const Text text = label->BoundText().Clone();
+    const TextContextSnapshot context = host->TextContext();
+    const auto bounds = label->GetGeometry().WindowBounds();
+    onTextPicked_.Execute(text, context, bounds ? bounds.Value() : Box2<float>{});
+}
+
+void TextKeyViewer::Show(uint32 user) noexcept {
+    Vec2 position{};
+    TextLabel* label = FindLabel(user, position);
+    if (!label) {
         return;
     }
 
@@ -333,6 +390,14 @@ void TextKeyViewer::Show(uint32 user) noexcept {
         return;
     }
 
+    if (onTextPicked_.IsBound() && HasKeyViewParts(label->BoundText(), allocator_)) {
+        if (auto hinted = lines.TryAppend(KeyViewPickLine); !hinted) {
+            Log::Error(LogTextKeyViewer, "The text key lines could not be built ({Error})",
+                       ErrorCodeName(hinted.Error()));
+            return;
+        }
+    }
+
     auto content =
         MakePlainLabel(allocator_, shaper_, Text::FromValue(lines.View()), ToolTipTextSize(*label));
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
@@ -348,7 +413,7 @@ void TextKeyViewer::Show(uint32 user) noexcept {
         return;
     }
 
-    if (auto shown = app_.ShowToolTipAt(user, tip.Value(), *position); !shown) {
+    if (auto shown = app_.ShowToolTipAt(user, tip.Value(), position); !shown) {
         Log::Error(LogTextKeyViewer, "The text key tool tip could not be shown ({Error})",
                    ErrorCodeName(shown.Error()));
     }

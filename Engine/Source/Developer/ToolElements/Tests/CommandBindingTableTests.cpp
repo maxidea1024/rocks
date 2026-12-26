@@ -350,6 +350,38 @@ TEST(ToolElements_CommandBindingTableSearchesShownChordText) {
     bench.app.Shutdown();
 }
 
+// 이름의 글자가 그대로여도 순서는 그 창의 언어를 따른다(Localization 5.11절): 스웨덴어의 Ö는 Z
+// 뒤다.
+TEST(ToolElements_CommandBindingTableSortsInTheHostLanguage) {
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto table = SharedPtr<CommandBindingTable>::TryMake(allocator, allocator, shaper, Platform{});
+    REQUIRE(shaper && table);
+    ChordBench bench(allocator);
+    bench.app.SetTextContextProvider(&provider);
+    const Text tools = MakeTestLocalizedText(ToolsCategoryId, LocalizedTableRevision, "Tools");
+    REQUIRE(bench.set.Add(AlphaCommand,
+                          MakeTestLocalizedText(AlphaLabelId, LocalizedTableRevision, "Zoom"), {},
+                          {}, tools));
+    REQUIRE(bench.set.Add(BetaCommand,
+                          MakeTestLocalizedText(BetaLabelId, LocalizedTableRevision, "\u00D6ppna"),
+                          {}, {}, tools));
+    const CommandSet* sets[] = {&bench.set};
+    REQUIRE(bench.Make(allocator, table.Value()));
+    REQUIRE(table.Value()->Initialize(ChordTestFontSize, bench.bindings, sets));
+    REQUIRE(bench.Frame());
+    CommandBindingTable& view = *table.Value();
+    CHECK(RowIndex(view, BetaCommand) + 1 == RowIndex(view, AlphaCommand));
+
+    provider.Set(MakeTestTextContext("sv", {}));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Frame());
+    CHECK(RowIndex(view, AlphaCommand) + 1 == RowIndex(view, BetaCommand));
+    bench.app.Shutdown();
+}
+
 // 단축키 표는 그 창의 언어를 따른다(Docs/Design/Localization 9.2c절 LZ2c1b): 언어가 바뀌면
 // 이름·범주 머리·이름 툴팁이 새 언어로 보이고 정렬·검색이 번역 글자를 따른다. 접은 범주는 Text
 // 같음이라 접힌 채이고, 푼 글자가 같으면 행을 다시 짓지 않는다. chord 충돌 문구는 명령 이름을 그

@@ -211,7 +211,14 @@ Result<void> SearchBox::SetText(StringView text) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    const bool changed = text != GetText();
     auto set = box_->Editor().SetText(text);
+    // 바꾼 글 뒤에 앞서 친 글을 알리면 상자와 받는 쪽이 어긋난다.
+    if (set && changed) {
+        hasPending_ = false;
+        timer_.Reset();
+    }
+
     RefreshIcons();
     return set;
 }

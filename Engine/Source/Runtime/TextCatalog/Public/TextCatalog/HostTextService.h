@@ -49,7 +49,7 @@ struct HostTextServiceDesc {
     // — 출시한 게임은 매니페스트가 묶지 않은 파일을 읽지 않는다). 제품 호스트는 바꾸지 않는다.
     // 시험만 두 규칙을 한 빌드에서 보려고 바꾼다.
     bool release = IsReleaseBuild;
-    // 호스트 명령줄 인자다(`--culture=` — ApplyStartupCulture).
+    // 호스트 명령줄 인자다(`--culture=`·`--format-culture=` — ApplyStartupCulture).
     Span<const StringView> arguments;
     // 처음 언어 고르기의 사용자 설정 값이다. 설정 문맥이 없는 호스트(UiDemo·시험)만 쓴다. config가
     // 있는 Ui 역할은 따르는 설정(cultureSettingName)의 지금 값을 직접 읽으므로 비워 둔다(값이
@@ -59,10 +59,18 @@ struct HostTextServiceDesc {
     // 호스트 CultureSettingName, Strata 에디터 UI EditorCultureSettingName). config가 있는 Ui
     // 역할은 비울 수 없다(InvalidArgument). config가 없거나 GamePreview 역할이면 보지 않는다.
     StringView cultureSettingName;
-    // OS UI 언어 목록을 쓸지다. 사람 없는 실행(self-test·snapshot)은 거짓으로 둔다 — 화면과 로그가
-    // 기계의 OS 언어에 따라 달라지지 않게.
+    // Ui 역할이 따르는 서식 언어 설정의 콘솔 이름이다(8.8절 LZ10c — 게임 호스트
+    // FormatCultureSettingName, Strata 에디터 UI EditorFormatCultureSettingName). 규칙은
+    // cultureSettingName과 같다.
+    StringView formatCultureSettingName;
+    // 처음 서식 언어의 설정 값이다. setting처럼 설정 문맥이 없는 호스트만 쓴다.
+    StringView formatSetting;
+    // OS 지역 서식을 어디까지 쓸지다(useOsLanguages일 때 — 에디터 UI만 Any).
+    OsFormatCultureUse osFormats = OsFormatCultureUse::Translated;
+    // OS UI 언어 목록과 지역 서식을 쓸지다. 사람 없는 실행(self-test·snapshot)은 거짓으로 둔다 —
+    // 화면과 로그가 기계의 OS 언어에 따라 달라지지 않게.
     bool useOsLanguages = true;
-    // 설정 문맥이다. 있으면 Ui 역할은 FollowCultureSetting(cultureSettingName의 설정이 바뀌면 다시
+    // 설정 문맥이다. 있으면 Ui 역할은 FollowCultureSettings(두 이름의 설정이 바뀌면 다시
     // 고른다 — 8.3절 "설정 따르기")을 걸고, 두 역할 모두 번역 파일을 읽으면(출시 빌드는 읽지
     // 않는다) StartWatching과 ReloadAtConfigSync를 부른다(엔진 프레임 sync 지점에서 재게시 — "파일
     // 감시와 재게시"). 쿠킹한 문구는 감시하지 않는다.
@@ -86,17 +94,19 @@ struct HostTextServiceDesc {
 // 오류(모두 Error 로그를 남긴다 — 호스트는 다시 남기지 않고 시작 실패로 끝낸다): 루트 경로를
 // 만들 수 없음(할당 실패 — 기본 문구 allocator면 Fatal), cookedTexts를 준 GamePreview 역할과
 // 출시 빌드의 GamePreview 역할 InvalidArgument, 엔진 번역 폴더가 있는지 볼 수 없음(IO 오류),
-// TextService::Create의 오류, config가 있는 Ui 역할의 빈 cultureSettingName·비지 않은 setting
-// InvalidArgument, FollowCultureSetting의 오류(등록되지 않은 이름 NotFound, 문자열이 아닌 설정
-// TypeMismatch, 다른 스레드 WrongThread, 복사 실패), 등록부를 다른 서비스가 소유 중
-// AlreadyRegistered(호스트 구성 오류 — fillsCodeTextRegistry인 서비스 둘),
-// ApplyStartupCulture의 오류(명령줄 값을 쓸 수 없음, catalog 문제).
+// TextService::Create의 오류, config가 있는 Ui 역할의 빈 cultureSettingName·
+// formatCultureSettingName이나 비지 않은 setting·formatSetting InvalidArgument,
+// FollowCultureSettings의 오류(등록되지 않은 이름 NotFound, 문자열이 아닌 설정 TypeMismatch, 다른
+// 스레드 WrongThread, 복사 실패), 등록부를 다른 서비스가 소유 중 AlreadyRegistered(호스트 구성 오류
+// — fillsCodeTextRegistry인 서비스 둘), ApplyStartupCulture의 오류(명령줄 값을 쓸 수 없음, catalog
+// 문제).
 //
 // 사용 예(엔진 부트 — 설정·로그 뒤, 시작 화면 전):
 //   HostTextServiceDesc desc;
 //   desc.engineDir = engineDir;
 //   desc.arguments = arguments;
 //   desc.cultureSettingName = CultureSettingName;   // 처음 값도 이 설정에서 읽는다
+//   desc.formatCultureSettingName = FormatCultureSettingName;
 //   desc.config = &settings;
 //   auto text = StartHostTextService(desc);
 //   if (!text) { return StartupFailedExitCode; }

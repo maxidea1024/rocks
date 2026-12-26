@@ -3,7 +3,9 @@
 #include "CldrRules.generated.h"
 #include "LocalizationInternal.h"
 
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
+#include <Core/Algorithms.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Time/TimeSpan.h>
 #include <Localization/CultureRules.h>
@@ -446,7 +448,62 @@ uint16 CultureRulesPluralIndex(Span<const detail::cldr::LocaleIndex> table,
 
 } // namespace
 
-// 표기 profile과 culture의 기수·서수 묶음으로 된 규칙이다. 복수 규칙은 subtag 떼기로
+namespace {
+
+// 비교형 키의 태그다. 문자 체계를 빼도 같은 비교형이면 뺀다(ko-Kore → ko, zh-Hant는 그대로). 키는
+// 생성기가 만든 값이라 읽지 못하면 Fatal이다.
+CultureTag CultureRulesShortTag(StringView key) noexcept {
+    auto full = CultureTag::Parse(key);
+    if (!full) {
+        platform::Fatal("A CLDR number locale key is not a culture tag");
+    }
+
+    char text[MaxCultureTagBytes] = {};
+    usize length = 0;
+    const CultureTag& tag = full.Value();
+    for (const StringView part : {tag.Language(), tag.Region(), tag.Variants()}) {
+        if (part.IsEmpty()) {
+            continue;
+        }
+
+        if (length != 0) {
+            text[length++] = '-';
+        }
+
+        for (usize index = 0; index < part.ByteCount(); ++index) {
+            text[length++] = part.Data()[index];
+        }
+    }
+
+    auto shorter = CultureTag::Parse(StringView(text, length));
+    if (!shorter) {
+        return tag;
+    }
+
+    auto form = CultureMatchForm(shorter.Value());
+    return form && form.Value() == tag ? shorter.Value() : tag;
+}
+
+// 대소문자 규칙이 따로 있는 언어다(5.10절 — ICU ucase_getCaseLocale과 같다).
+CaseMappingLanguage CultureRulesCaseLanguage(StringView language) noexcept {
+    if (language == "tr" || language == "az") {
+        return CaseMappingLanguage::Turkic;
+    }
+
+    if (language == "lt") {
+        return CaseMappingLanguage::Lithuanian;
+    }
+
+    if (language == "el") {
+        return CaseMappingLanguage::Greek;
+    }
+
+    return language == "hy" ? CaseMappingLanguage::Armenian : CaseMappingLanguage::Root;
+}
+
+} // namespace
+
+// 표기 profile과 culture의 기수·서수 묶음, 대소문자 규칙으로 된 규칙이다. 복수 규칙은 subtag 떼기로
 // 찾는다(parentLocales 없음 — ICU PluralRules와 같다).
 Result<CultureRules> CultureRules::WithPlurals(const CultureTag& culture,
                                                const Formats& formats) noexcept {
@@ -469,7 +526,8 @@ Result<CultureRules> CultureRules::WithPlurals(const CultureTag& culture,
                                                     languageForm.Value());
     const uint16 ordinal = CultureRulesPluralIndex(detail::cldr::OrdinalLocales, expanded.Value(),
                                                    languageForm.Value());
-    return Result<CultureRules>::Success(CultureRules(formats, cardinal, ordinal));
+    return Result<CultureRules>::Success(
+        CultureRules(formats, cardinal, ordinal, CultureRulesCaseLanguage(culture.Language())));
 }
 
 Result<CultureRules> CultureRules::Find(const CultureTag& culture) noexcept {
@@ -539,7 +597,51 @@ Result<CultureRules> CultureRules::FindForText(const CultureTag& culture,
 }
 
 CultureRules CultureRules::Root() noexcept {
-    return CultureRules(Formats{}, CultureRulesRootIndex, CultureRulesRootIndex);
+    return CultureRules(Formats{}, CultureRulesRootIndex, CultureRulesRootIndex,
+                        CaseMappingLanguage::Root);
+}
+
+Result<void> CultureRules::ListCultures(Array<CultureTag>& out) noexcept {
+    out.Clear();
+    if (auto reserved = out.TryReserve(detail::cldr::NumberLocalesCount); !reserved) {
+        return reserved;
+    }
+
+    for (const detail::cldr::LocaleIndex& locale : detail::cldr::NumberLocales) {
+        // 표의 키는 비교형(language-Script[-Region][-variant])이다.
+        const CultureTag culture = CultureRulesShortTag(StringView(locale.key));
+        if (auto pushed = out.TryPushBack(culture); !pushed) {
+            out.Clear();
+            return pushed;
+        }
+    }
+
+    algo::Sort(out.View(), [](const CultureTag& left, const CultureTag& right) noexcept {
+        return StringView::CompareBytes(left.View(), right.View()) < 0;
+    });
+    return Result<void>::Success();
+}
+
+CultureRules CultureRules::WithFormatsOf(const CultureRules& formats) const noexcept {
+    return CultureRules(formats.formats_, cardinal_, ordinal_, casing_);
+}
+
+Result<void> CultureRules::TryToUpper(StringView text, String& out) const noexcept {
+    StringBuilder<256> shown(out.GetAllocator());
+    if (auto mapped = rocks::TryToUpper(text, casing_, shown); !mapped) {
+        return mapped;
+    }
+
+    return out.TryAppend(shown.View());
+}
+
+Result<void> CultureRules::TryToLower(StringView text, String& out) const noexcept {
+    StringBuilder<256> shown(out.GetAllocator());
+    if (auto mapped = rocks::TryToLower(text, casing_, shown); !mapped) {
+        return mapped;
+    }
+
+    return out.TryAppend(shown.View());
 }
 
 PluralCategory CultureRules::Cardinal(const TextNumber& value) const noexcept {

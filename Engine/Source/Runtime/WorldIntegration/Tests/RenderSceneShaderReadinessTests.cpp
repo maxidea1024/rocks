@@ -256,9 +256,19 @@ TEST(WorldIntegration_RenderSceneConnectionWaitingForMaterialShaders) {
 }
 
 // 메시의 머티리얼이 다른 것으로 바뀌면 새 머티리얼의 셰이더가 올 때까지 옛 인스턴스를 그린다.
-// 만들지 못한 셰이더는 기다리지 않는다(렌더러가 기본 머티리얼로 그린다).
+// 만들지 못한 셰이더는 기다리지 않는다(렌더러가 기본 머티리얼로 그린다). 런타임 머티리얼로 바꿔도
+// 부모의 셰이더를 똑같이 기다린다.
 TEST(WorldIntegration_RenderSceneReplaceWaitsForMaterialShaders) {
-    for (const bool fails : {false, true}) {
+    enum class ReplaceCase : uint8 {
+        Provided,
+        Failed,
+        RuntimeMaterial
+    };
+
+    for (const ReplaceCase replaced :
+         {ReplaceCase::Provided, ReplaceCase::Failed, ReplaceCase::RuntimeMaterial}) {
+        const bool fails = replaced == ReplaceCase::Failed;
+        const bool runtime = replaced == ReplaceCase::RuntimeMaterial;
         SceneRig rig;
         REQUIRE(rig.Begin());
         ReadinessRig shaders;
@@ -289,7 +299,11 @@ TEST(WorldIntegration_RenderSceneReplaceWaitsForMaterialShaders) {
         rig.resources.Ensure(ShaderWaitMaterial).state = MaterialRenderState::Ready;
         rig.resources.Ensure(ShaderWaitMaterial).desc = &desc;
         REQUIRE(IsTrue(rig.world->With<StaticMeshComponent>(
-            component, [&rig](StaticMeshComponent& mesh) noexcept {
+            component, [&rig, runtime](StaticMeshComponent& mesh) noexcept {
+                if (runtime) {
+                    return mesh.CreateRuntimeMaterial(0, ShaderWaitMaterial).IsOk();
+                }
+
                 StaticMeshLoadInfo info(rig.allocator);
                 info.materialSlotCount = 1;
                 info.renderLodCount = MeshLodCount;

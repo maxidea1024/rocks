@@ -106,7 +106,7 @@ self-test는 행마다 핵심 동작 하나를 본다.
 
 - ~~GL1d~~: 39.7절에서 끝냈다.
 - Mac·Android `DrawAttention`(각 플랫폼 backend 단계).
-- Game UI 탭의 월드 위젯 견본(3D 뷰포트 탭이 생길 때 — 지금은 `--surface-test`의 `VerifyWorldWidgetPlane`).
+- ~~월드 위젯 견본~~: 3D 장면이 있는 Sandbox에 둔다(`--world-panel` — 53.11.7절 UH6e4).
 
 ### 39.5 구현 중 정한 것(개정 2)
 
@@ -117,7 +117,7 @@ self-test는 행마다 핵심 동작 하나를 본다.
 5. **설정 부품 델리게이트**는 (견본 포인터, 함수 포인터)만 잡는다(델리게이트 안 델리게이트는 인라인 크기를 넘는다).
 6. **Widget 호스트**: 위젯 이름은 트리 안에서 고유한 식별자여야 한다(공백·`#` 금지 — "Page1"·"Entry1"). 클래스로 만든 항목 UserWidget은 트리가 없어 처음에 `Initialize`한다. 항목 트리 레이블은 회수·재사용되는 동안 RootRef로 붙잡는다.
 7. **배치 판**: 탭이 둘 늘어 UiDemo 배치 판을 5로 올렸다(옛 배치는 버린다).
-8. **월드 위젯 행**은 `--surface-test`를 가리킨다(UiDemo에 따로 world widget self-test 인자가 없다).
+8. **월드 위젯 행**은 Sandbox의 `--world-panel`을 가리킨다.
 
 ### 39.6 리뷰 반영(개정 3)
 

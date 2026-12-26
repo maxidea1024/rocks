@@ -600,6 +600,14 @@ int Run(launch::ApplicationContext& context) noexcept {
                        ErrorCodeName(shut.Error()));
         }
     };
+    // 셰이더 캐시가 비었으면 시작 작업이 오래 컴파일한다. 표지를 기다리는 곳의 대기 상한에 걸리지
+    // 않게 먼저 끝까지 기다린다.
+    if (auto ready = lane.WaitReady(); !ready) {
+        Log::Error(LogUiDemo, "The render lane did not start: {Error}",
+                   ErrorCodeName(ready.Error()));
+        return 2;
+    }
+
     LaneUiRenderer renderer(allocator, lane, processor.Ui());
     // 갤러리 UI 머티리얼이다(렌더러보다 짧고 갤러리 창보다 길다 — 41.15절 개정 22 4항).
     gallery::GalleryMaterials galleryMaterials(allocator);
@@ -684,7 +692,7 @@ int Run(launch::ApplicationContext& context) noexcept {
             return fieldChecked;
         }
 
-        const int checked = VerifyWidgetSurfaces(allocator, renderer, lane);
+        const int checked = VerifyWidgetSurfaces(allocator, renderer);
         if (checked != 0 || surfaceTest) {
             return checked;
         }

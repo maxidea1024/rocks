@@ -77,7 +77,7 @@ void AudioDeviceContext::UpdateOcclusion(ControlBatch& batch, uint64 now) noexce
         request.scene = record.scene;
         request.sceneEpoch = record.sceneEpoch;
         request.source = record.position;
-        request.listener = scenes_[record.scene].listenerPosition;
+        request.listener = scenes_[record.scene].listener.position;
         request.owner = record.owner;
         (void)batch.occlusionRequests.TryPushBack(request);
         record.occlusionPending = true;

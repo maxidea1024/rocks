@@ -468,14 +468,18 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
     graphics::Device& device = context.Device();
     const uint64 presentsBefore = device.PresentCount();
     auto executed = graph.Execute();
+    if (!executed) {
+        // 장치의 진단 문자열은 다음 실패까지만 남으므로 뒤 정리보다 먼저 적는다.
+        Log::Error(LogSandboxScreen, "The screen frame graph failed: {Error} ({Detail}; {Device})",
+                   ErrorCodeName(executed.Error()), graph.LastError(), device.LastError());
+    }
+
     // 장면 프레임 닫기(SVT 소스·편집 picking 결과 — Renderer 49.4절 SP-RN2a)는 그래프 실행 뒤,
     // 회수 전이다(장면이 열리지 않았어도 — 요청마다 결과 하나).
     scenes_.FinishFrame(context.Lane(), executed.IsOk(), scenes, sceneRetired_);
 
     if (!executed) {
         ++stats_.graphFailures;
-        Log::Error(LogSandboxScreen, "The screen frame graph failed: {Error} ({Detail})",
-                   ErrorCodeName(executed.Error()), graph.LastError());
         context.ReportFailure(executed.Error());
         return false;
     }
@@ -817,7 +821,7 @@ void ScreenRenderer::DropSceneFrame(render::RenderLaneContext& context,
     scenes_.FinishFrame(context.Lane(), false, packet.scenes, sceneRetired_);
     RetireSceneHandles(context);
     // 이 프레임의 UI도 그리지 못했다. 게임 lane이 보관 표면을 다시 그린다.
-    ui_.NoteDroppedTargets(packet.ui.Targets().Size());
+    ui_.NoteDroppedTargets(packet.ui.Targets().Size() + packet.surfaces.Targets().Size());
 }
 
 void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noexcept {
@@ -833,6 +837,13 @@ void RenderScreen(render::RenderFrameContext& context, ScreenPacket& packet) noe
     if (!renderer.ApplyShaderSwap(context)) {
         renderer.DropSceneFrame(context, packet);
         return;
+    }
+
+    // 장면 머티리얼은 월드 위젯의 타깃을 그래프 밖 자원으로 읽는다. 표면은 그래프가 끝나야 읽기
+    // 상태가 되므로 장면 그래프를 만들기 전에 따로 그려 실행한다. 실패는 Render가 센다.
+    if (!packet.surfaces.Targets().IsEmpty()) {
+        renderer.ui_.Render(context, packet.surfaces);
+        packet.surfaces = ui::UiFramePacket{};
     }
 
     // UI pass가 Load라 앞 pass가 그린 백버퍼 크기를 바꿀 수 없다. 장면 pass를 선언하기 전에 창

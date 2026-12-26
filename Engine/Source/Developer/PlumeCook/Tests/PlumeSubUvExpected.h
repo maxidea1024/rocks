@@ -133,7 +133,8 @@ struct SubUvLoopState {
     bool once = false;
 };
 
-// M15: L = ((R × P) × Playback Time) + A(P = 1 — 재생 배율 커브는 PU8 전 막힘)이고 상태를 넘긴다.
+// M15: L = ((R × P) × Playback Time) + A(P = 1 — 재생 배율 커브를 끈 경우, 켠 경우는 PU8e3b
+// golden)이고 상태를 넘긴다.
 inline float SubUvLoopLocalOf(const SubUvCall& call, const SubUvFrames& frames, float playbackTime,
                               SubUvLoopState& state) noexcept {
     const float rate = call.playbackMode == SubUvLoopsPerSecond

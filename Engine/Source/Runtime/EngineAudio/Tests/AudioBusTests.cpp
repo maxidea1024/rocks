@@ -419,6 +419,44 @@ TEST(EngineAudio_BusSendsFollowPlaybackAttenuation) {
     REQUIRE(fixture.RunUntilIdle());
 }
 
+// 거리로 정하는 send는 거리를 잴 자리를 따로 정하면 그 자리에서 잰다(3.64.5절).
+TEST(EngineAudio_BusDistanceSendUsesTheAttenuationPosition) {
+    AudioEngine fixture(DeterministicOptions(true));
+    REQUIRE(fixture.initialized);
+    const AudioSceneId scene = fixture.audio->RegisterScene();
+    fixture.audio->SetSceneListener(scene, Vec3d(), Quatd::Identity());
+    SoundAttenuation attenuation;
+    attenuation.attenuate = false;
+    attenuation.enableBusSends = true;
+    attenuation.busSendCount = 1;
+    MixBusSendValue& send = attenuation.busSends[0];
+    send = Send(Bus(fixture.allocator, {{SendBusKey, 1.0f}}), 1.0f);
+    send.levelMethod = MixBusSendLevelMethod::DistanceLinear;
+    send.minLevel = 0.0f;
+    send.maxLevel = 1.0f;
+    send.minDistance = 100.0f;
+    send.maxDistance = 1100.0f;
+    SoundPlayable playable;
+    playable.pcm = MakeConstantPcm(fixture.allocator, SourceValue, TestRate);
+    playable.looping = true;
+    playable.attenuation = attenuation;
+    auto sound = SoundSourceRef::TryCreate(fixture.allocator, playable);
+    REQUIRE(sound);
+    auto handle = fixture.audio->PlayAtInScene(scene, sound.Value(), Vec3d(100.0, 0.0, 0.0));
+    REQUIRE(handle);
+    REQUIRE(fixture.Frames(StartFrames));
+    const float direct = Peak(fixture);
+    REQUIRE(direct > 0.0f);
+    fixture.audio->SetSceneListenerAttenuation(scene, Vec3d(-1000.0, 0.0, 0.0));
+    REQUIRE(fixture.Frames(StartFrames));
+    CHECK(Near(Peak(fixture), direct * 2.0f, LevelTolerance));
+    fixture.audio->SetSceneListenerAttenuation(scene, {});
+    REQUIRE(fixture.Frames(StartFrames));
+    CHECK(Near(Peak(fixture), direct, LevelTolerance));
+    REQUIRE(fixture.audio->Stop(handle.Value(), 0));
+    REQUIRE(fixture.RunUntilIdle());
+}
+
 // 실행 배수는 버스가 생기기 전에 걸어도 남는다. Master 에셋은 Master 값을 정하고, 그 키를 가리키는
 // 사운드 bus는 Master로 간다(새 칸을 쓰지 않는다).
 TEST(EngineAudio_BusMasterAndModifiers) {

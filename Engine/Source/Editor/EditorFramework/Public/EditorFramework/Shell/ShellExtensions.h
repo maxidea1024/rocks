@@ -13,7 +13,9 @@
 #include <EditorFramework/Shell/ShellEngineContext.h>
 #include <EditorFramework/Shell/ShellExtensionToken.h>
 #include <EditorFramework/Shell/ShellFrameExtension.h>
+#include <EditorFramework/Shell/TextPickerExtension.h>
 #include <EditorFramework/Shell/TryoutExtension.h>
+#include <EditorFramework/Shell/UnsavedWorkExtension.h>
 #include <EditorFramework/Thumbnails/AssetThumbnailExtension.h>
 #include <EditorFramework/Thumbnails/AssetThumbnailStage.h>
 
@@ -447,6 +449,28 @@ public:
     // 붙어 있고 프레임이 필요한 확장이 있는지다(셸 백그라운드 갱신이 묻는다).
     bool FrameExtensionsNeedFrames() const noexcept;
 
+    // 저장하지 않은 일을 등록한다(설명은 UnsavedWorkExtension — 에디터가 끝나기 전에 셸이 묻는다).
+    // 오류: 빈 owner나 함수 없음 InvalidArgument, 할당 실패.
+    Result<ShellExtensionToken> RegisterUnsavedWork(UnsavedWorkExtension&& extension) noexcept;
+
+    // after 번호 뒤에 등록한 것 가운데 물을 말이 있는 첫 등록의 번호다(처음은 0을 넘긴다, 없으면
+    // 0이다). 셸의 끝내기 물음이 부른다.
+    uint64 NextUnsavedWork(uint64 after) const noexcept;
+
+    // 번호의 등록이다(놓았으면 null). 다음 등록이나 놓기까지 산다.
+    const UnsavedWorkExtension* FindUnsavedWork(uint64 handle) const noexcept;
+
+    // 화면에서 고른 문구를 받을 쪽을 등록한다(설명은 TextPickerExtension — 하나). 토큰을 놓으면
+    // 함수(그 lease)를 놓는다. 오류: 빈 owner나 함수 없음 InvalidArgument, 이미 있음 AlreadyExists.
+    Result<ShellExtensionToken> RegisterTextPicker(TextPickerExtension&& extension) noexcept;
+
+    bool HasTextPicker() const noexcept {
+        return textPicker_.pick.IsBound();
+    }
+
+    // 등록한 쪽에 고른 문구를 넘긴다. 등록이 없으면 Info 로그만 남긴다. 셸의 창 집합이 부른다.
+    void PickText(const TextPick& pick) const noexcept;
+
     // Tryout 세션마다 할 일을 등록한다(설명은 TryoutExtension). 다음 세션부터 들어간다. 토큰을
     // 놓으면 이 확장이 든 도는 세션을 먼저 끝낸다(ending이 온 뒤 Engine이 없다). Tryout 프레임이나
     // 알림 안에서 놓으면 세션은 다음 셸 프레임에 끝나고 ending은 오지 않는다(Error 로그).
@@ -531,6 +555,12 @@ private:
         ShellFrameExtension extension;
     };
 
+    // 저장하지 않은 일의 등록 하나다.
+    struct UnsavedEntry {
+        uint64 handle = 0;
+        UnsavedWorkExtension extension;
+    };
+
     struct TryoutEntry {
         uint64 handle = 0;
         // 알림을 부르는 동안 등록이 바뀌어도 남도록 나눠 쥔다.
@@ -592,6 +622,9 @@ private:
     // Reference Viewer 열기와 그 토큰 handle이다(없으면 0).
     ReferenceViewerExtension referenceViewer_{};
     uint64 referenceViewerHandle_ = 0;
+    // 화면에서 고른 문구를 받을 쪽이다(하나).
+    TextPickerExtension textPicker_{};
+    uint64 textPickerHandle_ = 0;
     RestartAction restart_{};
     // 창 명령 목록과 그것을 건 주 창이다(AttachWindowCommands — Detach가 비운다).
     Array<WindowCommandsEntry> windowCommands_;
@@ -613,6 +646,8 @@ private:
     uint64 thumbnailRevision_ = 0;
     // 프레임 확장이다(등록 순서).
     Array<FrameEntry> frames_;
+    // 저장하지 않은 일이다(등록 순서 — 번호가 커지는 순서와 같다).
+    Array<UnsavedEntry> unsaved_;
     // Tryout 확장이다(등록 순서).
     Array<TryoutEntry> tryouts_;
     ShellTryoutHost* tryoutHost_ = nullptr;

@@ -202,7 +202,7 @@ allocator를 받는 Text API는 Localization 밖 여러 모듈이 쓴다. LZ1을
 - 등록부에 키가 없으면(코드에서 지운 문구) Error를 남기고 저장된 원문을 보인다. `text-check`는 에셋의 CodeLiteral 키가 코드에 없으면 오류로 보고한다(7.4절).
 - 이유: 에셋의 Text 필드 기본값이 코드의 `Loc`이면(`Text displayName = Loc("Item.Default", "Unnamed");`) 저장한 값이 코드 문구인지 에셋 문구인지 구분해야 한다. CodeLiteral은 에셋 수집·재발급 대상이 아니다(6.4절). 코드 문구의 번역을 그대로 쓴다.
 - `IsIdentical`은 영속 형태 기준으로 비교한다: 같은 TextId·revision·원문이면 같다. intern 노드와 그것을 저장했다 읽은 노드는 같은 노드이므로 바로 같다.
-- 위 넷은 **잎 형태**다. 조합 이력(Format·Integer)은 `TryGetPersistentForm`이 Unsupported이고, 저장·전송은 이력째 따로 한다(아래 "LZ7 구현 규칙").
+- 위 넷은 **잎 형태**다. 조합 이력(Format·숫자·대소문자를 바꾼 문구)은 `TryGetPersistentForm`이 Unsupported이고, 저장·전송은 이력째 따로 한다(아래 "LZ7 구현 규칙").
 - **구현(LZ1d)**:
   - Localization: `TextPersistentForm::CodeLiteral`(3), `TextPersistentView::key`, `Text::CodeLiteral(key, storedSource, limits)`. 노드의 코드 문구 표지(`codeLiteral`)는 Loc의 intern 노드와 CodeLiteral로 읽은 노드에 선다. `IsIdentical`은 이 표지도 비교한다(같은 id·원문의 에셋 Localized와 다르다). 실행 중 키 검사는 `IsValidTextKey`(Loc.h — Loc의 컴파일 때 규칙과 같다).
   - 읽기 순서: (1) 이 프로세스가 intern한 Loc을 키로 찾는다(intern 표의 키 색인 — 같은 intern 노드를 돌려주므로 할당이 없고 저장 전과 같은 노드다. 같은 키의 원문이 바뀐 Loc이 나중에 intern되면 — 모듈을 다시 읽은 경우 — 키 색인은 그 노드로 바뀐다), (2) 코드 문구 등록부, (3) 저장된 원문. (2)·(3)은 intern하지 않는 보통 노드다.
@@ -214,15 +214,39 @@ allocator를 받는 Text API는 Localization 밖 여러 모듈이 쓴다. LZ1을
   - Progress의 메시지 id는 CodeLiteral에도 낸다(키에서 파생한 TextId).
 - **LZ7 구현 규칙 — 조합 이력의 저장·전송 형태**(2026-12-23, UE `FText::SerializeText`가 `ETextHistoryType`과 `FTextHistory_NamedFormat::Serialize`·`FTextHistory_AsNumber::Serialize`로 이력을 싣는 것과 같은 자리 — `Text.cpp` 893행, `TextHistory.cpp` 1261·1774행):
   - **왜**: 복제할 `Text` 속성, 세이브 게임, 그래프 복사가 조합 문구(`Player {Name} joined`)를 만나면 저장 전체가 Unsupported로 실패했다. 푼 글자로 바꿔 담으면 받는 쪽의 언어로 다시 풀 수 없다.
-  - **API**(`Localization/TextHistory.h`): `IsComposedText(text)`(Format·Integer면 참), `WriteTextHistory(text, out)`(byte를 `out` 뒤에 붙임, 실패하면 `out` 그대로), `CheckTextHistory(bytes)`(만들지 않고 검사만 — 복원 1단계), `ReadTextHistory(bytes)`(검사하고 만듦). `TryGetPersistentForm`은 바꾸지 않는다(잎만 다루는 쓰는 곳 — 인스펙터·에셋 수집·대사 대본 — 이 그대로다).
-  - **byte 문법**(little-endian, 앞선 순서): 노드는 표지 u8과 내용이다. 1 Invariant(원문), 2 Localized(id high·low u64, revision u64, 원문), 3 CodeLiteral(키 — 길이 u8, 저장 당시 원문), 4 Format(pattern 노드, 인자 수 u8, 인자마다 이름 — 길이 u8 — 과 값 노드), 5 Integer(i64), 6·7·8 숫자 인자(i64·u64·double 비트), 9·10 UTC·벽시계 시각 인자(i64 tick — LZ8, 5.7절), 11 기간 인자(i64 tick)·12 실수 금액 인자(코드 3 byte, double 비트)·13 단위 금액 인자(코드 3 byte, 단위 자릿수 u8, i64 — LZ9, 5.8절). 원문은 길이 u32와 UTF-8이다. 뿌리는 4·5만(잎은 wire Text의 자기 형태를 쓴다 — 한 값에 표기 하나), pattern은 1·2·3만, 6–13은 인자 자리에만 온다. 표지 값은 바꾸지 않고 뒤에만 더한다.
+  - **API**(`Localization/TextHistory.h`): `IsComposedText(text)`(Format·숫자·대소문자를 바꾼 문구면 참), `WriteTextHistory(text, out)`(byte를 `out` 뒤에 붙임, 실패하면 `out` 그대로), `CheckTextHistory(bytes)`(만들지 않고 검사만 — 복원 1단계), `ReadTextHistory(bytes)`(검사하고 만듦). `TryGetPersistentForm`은 바꾸지 않는다(잎만 다루는 쓰는 곳 — 인스펙터·에셋 수집·대사 대본 — 이 그대로다).
+  - **byte 문법**(little-endian, 앞선 순서): 노드는 표지 u8과 내용이다. 1 Invariant(원문), 2 Localized(id high·low u64, revision u64, 원문), 3 CodeLiteral(키 — 길이 u8, 저장 당시 원문), 4 Format(pattern 노드, 인자 수 u8, 인자마다 이름 — 길이 u8 — 과 값 노드), 5 Integer(i64), 6·7·8 숫자 인자(i64·u64·double 비트), 9·10 UTC·벽시계 시각 인자(i64 tick — LZ8, 5.7절), 11 기간 인자(i64 tick)·12 실수 금액 인자(코드 3 byte, double 비트)·13 단위 금액 인자(코드 3 byte, 단위 자릿수 u8, i64 — LZ9, 5.8절), 14 대문자·15 소문자(원본 노드 — LZ12, 5.10절). 원문은 길이 u32와 UTF-8이다. 뿌리는 4·5·14·15만(잎은 wire Text의 자기 형태를 쓴다 — 한 값에 표기 하나), pattern은 1·2·3만, 6–13은 인자 자리에만, 14·15의 원본은 1–5와 14·15만 온다. 표지 값은 바꾸지 않고 뒤에만 더한다.
   - **한도**: 깊이 64(뿌리 1 — ResolveText의 최대 깊이와 같다), 노드 1024개(공유 노드는 쓰는 자리마다 센다 — DAG가 나무로 펴지며 커지는 것을 막는다), 전체 1 MiB. 쓰기·읽기 모두 넘으면 CapacityExceeded다.
   - **거부**: 문법 밖 표지·자리, 잘림, 남는 byte, 잘못된 UTF-8, id·revision 0, 키 문법, 인자 이름 규칙·중복, 인자 수 `MaxTextArguments` 초과는 CorruptData다(믿을 수 없는 byte — 세이브 파일·네트워크). 메타데이터 문구(6.2절)가 이력 안에 있으면 쓰기가 Unsupported다(단독일 때와 같다).
   - **읽은 Format은 pattern과 인자를 대조하지 않는다.** 코드 문구 pattern의 원문은 읽을 때 키로 찾으므로(위 읽기 순서) 저장 뒤 코드에서 인자를 바꿨거나 상대 빌드가 다르면 인자 집합이 어긋날 수 있다. 데이터 때문에 `Text::Format`의 계약 Fatal이 나면 안 된다. 해석(5.6절)은 없는 인자를 `{Name}` 그대로 보이고 `missingArguments`로 세며, 종류가 다른 인자도 처리한다. 남는 인자는 보이지 않는다.
   - **wire·codec**: wire Text(18)에 형태 4 `Composed`(길이 u64 + 이력 byte, 비면 CorruptData)를 더한다. Serialization은 이력 안을 보지 않는다. ObjectRuntime codec은 encode에서 `WriteTextHistory`, 복원 1단계에서 `CheckTextHistory`, 2단계에서 `ReadTextHistory`를 부른다. 앞 형태의 byte는 그대로다. 2단계 작업량(`ReserveApply`)에는 이력 byte도 원문 글자처럼 청구한다. `FieldValueSame`은 조합 이력을 `Text::IsIdentical`로 견준다(지금까지는 늘 다르다였다). `IsIdentical`은 숫자 인자의 종류와 값(실수는 비트)도 견주므로 저장 byte가 다른 두 이력은 다르다.
   - **에셋 문구 규칙과의 관계**: 이력 안 Localized의 id는 다른 자리의 문구를 가리키는 참조로 본다. 패키지 복제의 재발급(6.4절)·에셋 문구 수집(7.3절)·빌드의 CodeLiteral 키 검사(7.4절)는 이력 안을 보지 않는다(UE 수집도 조합 이력은 모으지 않는다). 이력 안 코드 문구의 번역은 그 코드의 문구 파일에 있다.
   - **네트워크에서 받은 문구(LZ7c — 네트워킹 6.3절 요청)**: `Localization/ReceivedText.h`의 `ReadReceivedCodeText(key, receivedSource)`(잎 코드 문구)와 `ReadReceivedTextHistory(bytes)`(조합 이력)로 읽는다. 결과·읽기 순서·오류는 `Text::CodeLiteral`·`ReadTextHistory`와 같고, 이 프로세스에 없는 키를 로그로 알리지도 알린 키 기록(1024개)에 넣지도 않는다: 키는 상대가 지어낼 수 있어 기록하면 로그를 채우고 진짜 빠진 키의 알림을 가린다. 저장한 데이터(세이브·에셋)는 앞의 두 함수로 읽는다(빠진 키가 숨지 않게). 형식 한도보다 작은 byte 상한은 네트워킹이 읽기 전에 본다. 리플렉션 codec(wire Text)의 복원은 저장한 데이터로 본다. 받은 문구는 `Text::Format`의 pattern으로 쓰지 않는다(상대가 이 프로세스의 `Loc` 키를 고르면 인자 불일치가 계약 Fatal이다).
-  - **JSON·명령행 표기**는 조합 이력에 여전히 Unsupported다(사람이 고치는 조합 문구를 쓰는 곳이 생기면 더한다 — 11.3절).
+  - **JSON 표기**는 다음 "LZ17 구현 규칙"이다. **명령행 표기**는 없다(Unsupported — JSON으로 쓴다).
+- **LZ17 구현 규칙 — 문구의 JSON 표기**(2026-12-26, UE가 `FTextStringHelper`로 `FText`를 `LOCGEN_FORMAT_NAMED(…)` 꼴 글자로 쓰고 읽는 자리 — `TextStringHelper`가 이력마다 `WriteToBuffer`·`ReadFromBuffer`를 부른다):
+  - **왜**: 그래프 복사, 설정 파일, 에셋 정보 출력, 쿠킹 대상 설정이 리플렉션 JSON을 쓴다. 조합 문구가 필드 하나에 있으면 객체 전체의 출력이 Unsupported로 실패했다.
+  - **API**(`Localization/TextJson.h`): `WriteTextJson(text, writer)`와 `ReadTextJson(value, report)`가 문구의 모든 꼴(빈 문구·잎·조합)을 쓰고 읽는다. ReflectionText는 객체 꼴을 스스로 해석하지 않고 이 둘을 부른다(문자열·null은 명령행과 같은 해석을 계속 쓴다). 읽기 실패의 `report`는 틀린 값의 위치와 영어 설명이고, 리플렉션은 이를 `InvalidValue` 진단으로 낸다.
+  - **꼴**(노드 하나 = JSON 값 하나, 객체의 멤버는 적힌 것과 정확히 같아야 한다):
+
+    | 노드 | JSON |
+    |---|---|
+    | 빈 문구(필드 자리만) | `null` |
+    | Invariant | 문자열 |
+    | Localized | `{"id": "<36자 소문자>", "revision": <u64>, "source": "<원문>"}` |
+    | 코드 문구 | `{"key": "<키>", "source": "<저장 당시 원문>"}` |
+    | Format | `{"format": <pattern 노드>, "args": {"<이름>": <값 노드>, …}}`(인자 순서 유지, 인자가 없으면 `{}`) |
+    | Integer | `{"integer": <i64>}` |
+    | 숫자 인자 | `{"int64": <i64>}`·`{"uint64": <u64>}`·`{"double": <수>}`(비유한은 `"nan"`·`"inf"`·`"-inf"`. JSON5 문서면 `NaN`·`Infinity`·`-Infinity`도 읽는다) |
+    | UTC 시각 인자 | `{"utcTime": "2026-12-26T03:04:05.5Z"}`(읽기는 다른 시간대 표기도 UTC로 바꿔 받는다) |
+    | 벽시계 시각 인자 | `{"wallTime": "2026-12-26T03:04:05.5"}`(시간대 표기가 있으면 오류) |
+    | 기간 인자 | `{"duration": "[-][일.]시:분:초[.소수부]"}`(Core `TimeSpan` 표기) |
+    | 금액 인자 | `{"currency": "USD", "amount": <수>}`, 단위 금액은 `{"currency": "USD", "minorUnits": <i64>, "digits": <자릿수>}` |
+    | 대문자·소문자 | `{"upper": <원본 노드>}`·`{"lower": <원본 노드>}` |
+
+  - **뜻은 byte 이력과 같다.** 자리 규칙(뿌리·pattern·인자·대소문자의 원본), 한도(깊이 64·노드 1024·이력 byte 1 MiB), 거부, 코드 문구의 읽기 순서, pattern과 인자를 대조하지 않는 규칙이 모두 위 LZ7과 같다. 쓰기는 `WriteTextHistory`의 byte를 JSON으로 옮기고, 읽기는 JSON을 이력 byte로 옮긴 뒤 `ReadTextHistory`로 만든다 — 두 표기의 규칙이 갈라지지 않는다. 날 숫자(`"Count": 3`)는 받지 않는다: 종류(정수·부호 없음·실수)가 문구의 일부이고 한 값에 표기 하나여야 한다.
+  - NaN은 부호와 payload 없이 `"nan"` 하나다(읽으면 양의 quiet NaN — 실수 필드의 JSON과 같다). 빈 평문(`Text::FromValue("")`)은 `""`이고 빈 Text로 읽힌다. 그 밖의 값은 비트까지 왕복한다.
+  - 깊이: Format 한 단계가 JSON 두 단계다. JSON 쓰기·읽기의 중첩 한도(기본 128)를 넘으면 그쪽의 CapacityExceeded·DepthLimitExceeded다.
+  - 메타데이터 문구(6.2절)는 단독이든 이력 안이든 쓰기가 Unsupported다(위와 같다).
 - **스크립트 쪽 API(Sparks 세션 — ScriptRuntime 23.2절 b-D7·b-D8, EI5b3a)**:
   - `Text::ScriptCode(key, source)`: 스크립트 `Loc`의 패턴 Text다. 코드 문구·패턴 표지를 가진 보통 노드(참조 계수 — intern하지 않는다, 4.4절)이고 영속 형태는 CodeLiteral이다. 원문은 스크립트가 가진 지금 원문이다(intern·등록부를 보지 않는다). 검사는 등록부와 같다(키 문법, 빈 원문·NUL·`MaxTextLiteralBytes`·UTF-8) — 여기에 서식 문법(`CheckTextPattern`)을 더한다. 어기면 InvalidArgument다(링크가 바이트코드를 믿지 않고 부른다 — 계약 위반 Fatal이 아니다). Format의 pattern으로 쓰면 비 intern 노드라 원문 인자를 Format마다 다시 읽는다.
   - `Text::FindCodeText(key)`: 실행 중 키 조회다(스크립트 `Text.Find`). 읽기 순서는 CodeLiteral의 (1)·(2)와 같고 (3) 대신 NotFound다. 로그를 남기지 않고 놓친 키를 기록하지 않는다(내부 `FindRegisteredCodeText(key, out, recordMiss = false)` — CodeLiteral의 한 번 알림과 섞이지 않게). 키 문법 밖은 InvalidArgument다.

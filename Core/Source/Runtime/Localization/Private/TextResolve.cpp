@@ -642,6 +642,28 @@ private:
         return Result<void>::Success();
     }
 
+    // 대소문자를 바꾼 문구(CaseMap — 5.10절)를 output에 붙인다: 원본을 따로 풀고 문맥 언어의
+    // 규칙으로 바꾼다. 원본 결과도 출력 한도를 지킨다.
+    Result<void> AppendCaseMapped(const TextNode& node, String& output, uint32 depth) noexcept {
+        String original(allocator_);
+        if (auto visited = Visit(node.pattern, original, depth + 1); !visited) {
+            return visited;
+        }
+
+        if (!Spend(original.ByteCount())) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        String shown(allocator_);
+        auto mapped = node.upperCase ? rules_.TryToUpper(original.View(), shown)
+                                     : rules_.TryToLower(original.View(), shown);
+        if (!mapped) {
+            return mapped;
+        }
+
+        return Append(output, shown.View());
+    }
+
     // 서식이 아닌 번역 문구(메타데이터 — 6.2절) 하나를 output에 붙인다: 사슬의 번역(찾기·놓침
     // 셈은 서식 문구와 같다) 또는 원문을 글자 그대로다.
     Result<void> AppendLiteral(const TextNode& source, String& output) noexcept {
@@ -774,6 +796,8 @@ private:
 
             // 메타데이터 문구(6.2절)다: 번역 또는 원문을 글자 그대로 낸다.
             return AppendLiteral(*node, output);
+        case TextKind::CaseMap:
+            return AppendCaseMapped(*node, output, depth);
         case TextKind::Invariant:
         case TextKind::Integer:
             break;
