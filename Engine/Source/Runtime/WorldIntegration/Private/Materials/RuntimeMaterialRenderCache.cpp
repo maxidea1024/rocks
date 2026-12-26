@@ -1120,7 +1120,7 @@ RuntimeMaterialRenderCache::PrepareHeldValues(RuntimeMaterialId id) noexcept {
     }
 
     if (!entry->kept) {
-        return HasUnsentValues(id) ? &entry->current->desc : nullptr;
+        return HeldValues(id);
     }
 
     Layout& layout = *entry->kept;
@@ -1139,6 +1139,20 @@ RuntimeMaterialRenderCache::PrepareHeldValues(RuntimeMaterialId id) noexcept {
         DropSnapshot(entry->held);
         entry->held = Move(made.Value());
         layout.dirty = false;
+    }
+
+    return HeldValues(id);
+}
+
+const render::RenderMaterialDesc*
+RuntimeMaterialRenderCache::HeldValues(RuntimeMaterialId id) const noexcept {
+    const Entry* entry = FindEntry(id);
+    if (entry == nullptr || entry->rebuildPending) {
+        return nullptr;
+    }
+
+    if (!entry->kept) {
+        return HasUnsentValues(id) ? &entry->current->desc : nullptr;
     }
 
     return entry->held ? &entry->held->desc : nullptr;

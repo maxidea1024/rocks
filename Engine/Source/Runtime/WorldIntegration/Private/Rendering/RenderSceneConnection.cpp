@@ -2121,9 +2121,9 @@ RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
 
         render::RenderMaterialDesc desc;
         if (shared.replaceNeeded) {
-            // 위에서 만든 것을 다시 준다. 지금 목록은 새 판의 것이라, 렌더러가 받은 id를 싣는다. 그
+            // 위에서 만든 것이다. 지금 목록은 새 판의 것이라, 렌더러가 받은 id를 싣는다. 그
             // profile·SVT의 제거는 교체를 기다린다.
-            desc = *runtimeMaterials_.PrepareHeldValues(ref.runtime);
+            desc = *runtimeMaterials_.HeldValues(ref.runtime);
             filled = FillSentIds(arena, ref, desc);
         } else if (FindMaterial(ref, info)) {
             // profile·SVT id는 추가 때 잡은 목록 그대로다(추가와 같은 채우기로 수를 맞춘다).

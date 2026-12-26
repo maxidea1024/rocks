@@ -123,6 +123,9 @@ public:
     //   }
     //   cache.MarkHeldValuesSent(id);        // 받아들여졌다
     const render::RenderMaterialDesc* PrepareHeldValues(RuntimeMaterialId id) noexcept;
+    // 마지막 PrepareHeldValues가 준 값이다. 새로 만들지 않으므로, 준비가 성공한 뒤 packet을 채울
+    // 때는 할당에 실패하지 않는다. 보낼 것이 없으면 null이고 수명은 PrepareHeldValues와 같다.
+    const render::RenderMaterialDesc* HeldValues(RuntimeMaterialId id) const noexcept;
     void MarkHeldValuesSent(RuntimeMaterialId id) noexcept;
     // 마커를 달아야 할 옛 사본이 있는가다.
     bool HasUnmarkedRetired() const noexcept {

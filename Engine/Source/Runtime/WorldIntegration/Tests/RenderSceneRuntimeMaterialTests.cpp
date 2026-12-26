@@ -17,9 +17,9 @@ namespace render_scene_runtime_material_tests_file {
 
 constexpr AssetId FirstVolume{Guid{0x524d504100000000ull, 4}};
 constexpr AssetId SecondVolume{Guid{0x524d504100000000ull, 5}};
-// 고친 부모의 파라미터 자리다: Weights를 앞으로 옮기고 Wetness만 남겼다.
-constexpr uint32 EditedWeights = 0;
-constexpr uint32 EditedWetness = 1;
+// 고친 부모의 파라미터 자리다: Wetness와 Weights만 남겨 번호가 당겨졌다(테이블은 키 순서다).
+constexpr uint32 EditedWetness = 0;
+constexpr uint32 EditedWeights = 1;
 constexpr uint32 EditedParameterCount = 2;
 
 // SVT 하나를 읽는 부모와, 그것을 쓰는 런타임 머티리얼이다. Weights에는 렌더 타깃을 넣는다.
@@ -68,7 +68,7 @@ struct WaitingScene {
     }
 
     bool MakeEdited() noexcept {
-        for (const uint32 source : {WeightsParameter, WetnessParameter}) {
+        for (const uint32 source : {WetnessParameter, WeightsParameter}) {
             auto copied = material::TryCopyMaterialParameters(
                 Span<const material::MaterialParameterInfo>(&parent.parameters[source], 1),
                 rig.allocator);
