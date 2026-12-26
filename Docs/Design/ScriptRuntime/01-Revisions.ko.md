@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 429(2026-12-27): Visual Studio 찾기의 시간 초과를 NotReady로 나눈다(36장 32.125절 d2-D1). vswhere의 실패 종료는 그대로 DependencyFailed다.
 - 개정 428(2026-12-27): 스크립트 `Text`에 `ToUpper()`·`ToLower()`를 더한다(19장 23.15절 b-D10 — 현지화 5.10절).
 - 개정 427(2026-12-27): 객체 없는 실행의 fault·`try` 실패 로그는 `object #0` 대신 `no object`다(48장 35.4절 lg-D6). slot 0도 쓰는 번호라 구별되지 않았다. 시험 `ScriptLog_EngineFaultWithoutObject`.
 - 개정 426(2026-12-26): 설정의 기본 Director로 Sparks 클래스를 고를 수 있다(54장 54.8절 11c-D4). 클래스가 첫 World에서 등록되는데 이름은 엔진 시작에서 확인해, 그런 게임은 시작하지 못했다.
