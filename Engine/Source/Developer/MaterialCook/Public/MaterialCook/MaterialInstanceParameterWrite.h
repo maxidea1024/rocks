@@ -65,4 +65,23 @@ RemoveUnknownParameterOverrides(ObjectRegistry& registry, const ObjectAccessCont
                                 ObjectHandle instance,
                                 Span<const MaterialInstanceParameter> known) noexcept;
 
+// 레이어의 함수 자리 하나다.
+struct MaterialLayerScope {
+    // Layer나 LayerBlend다.
+    material::ParameterScopeKind kind = material::ParameterScopeKind::Layer;
+    Guid layerId{};
+};
+
+// scopes의 자리에 든 파라미터의 override를 지운다(레이어를 지우거나 그 함수를 바꿀 때). 지운 것이
+// 있으면 참이다. 기록·통지는 하지 않는다. 스레드와 오류는 ClearMaterialParameterOverride와 같다.
+//
+// 사용 예:
+//   const MaterialLayerScope gone[] = {{material::ParameterScopeKind::Layer, layerId},
+//                                      {material::ParameterScopeKind::LayerBlend, layerId}};
+//   auto removed = RemoveLayerParameterOverrides(registry, access, instance, gone);
+ROCKS_MATERIALCOOK_API Result<bool>
+RemoveLayerParameterOverrides(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ObjectHandle instance,
+                              Span<const MaterialLayerScope> scopes) noexcept;
+
 } // namespace rocks

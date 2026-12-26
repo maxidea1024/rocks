@@ -49,7 +49,7 @@ Result<Guid> ReadReference(nodegraph::NodePropertyReader& reader, StringView fie
 
 // 루트 주 그래프 레이어 노드의 defaultLayers다(노드가 없으면 false).
 Result<bool> ReadRootLayers(ObjectRegistry& registry, const Material& root,
-                            Array<material::MaterialLayerOverride>& out) noexcept {
+                            Array<MaterialLayerView>& out) noexcept {
     NamePool& names = *registry.Names();
     auto attributeLayers = names.TryIntern("Material.AttributeLayers");
     auto layerStack = names.TryIntern("Material.LayerStack");
@@ -91,18 +91,31 @@ Result<bool> ReadRootLayers(ObjectRegistry& registry, const Material& root,
                 auto layer = ReadReference(element.Value(), "layer");
                 auto blend = ReadReference(element.Value(), "blend");
                 auto visible = element.Value().ReadBool("visible", true);
-                if (!layerId || !layer || !blend || !visible) {
-                    const ErrorCode error = !layerId ? layerId.Error()
-                                            : !layer ? layer.Error()
-                                            : !blend ? blend.Error()
-                                                     : visible.Error();
+                auto name = element.Value().ReadText("displayName");
+                auto restrictsLayer = element.Value().ReadBool("restrictToLayerRelatives", false);
+                auto restrictsBlend = element.Value().ReadBool("restrictToBlendRelatives", false);
+                if (!layerId || !layer || !blend || !visible || !name || !restrictsLayer ||
+                    !restrictsBlend) {
+                    const ErrorCode error = !layerId          ? layerId.Error()
+                                            : !layer          ? layer.Error()
+                                            : !blend          ? blend.Error()
+                                            : !visible        ? visible.Error()
+                                            : !name           ? name.Error()
+                                            : !restrictsLayer ? restrictsLayer.Error()
+                                                              : restrictsBlend.Error();
                     read = Result<void>::Failure(
                         error == ErrorCode::OutOfMemory ? error : ErrorCode::InvalidArgument);
                     break;
                 }
 
-                read = out.TryPushBack(material::MaterialLayerOverride{
-                    layerId.Value(), layer.Value(), blend.Value(), visible.Value()});
+                MaterialLayerView view(out.GetAllocator());
+                view.value = {layerId.Value(), layer.Value(), blend.Value(), visible.Value()};
+                view.restrictsLayer = restrictsLayer.Value();
+                view.restrictsBlend = restrictsBlend.Value();
+                read = view.displayName.TryAssign(name.Value());
+                if (read) {
+                    read = out.TryPushBack(Move(view));
+                }
             }
 
             if (!read) {
@@ -119,7 +132,7 @@ Result<bool> ReadRootLayers(ObjectRegistry& registry, const Material& root,
             // 0번 레이어의 혼합은 번역이 보지 않으므로 비운다(인스턴스 결과와 같은 정규형 — 같은
             // 스택을 다르다고 판정하지 않게).
             if (!out.IsEmpty()) {
-                out[0].blend = Guid{};
+                out[0].value.blend = Guid{};
             }
 
             return Result<bool>::Success(true);
@@ -151,16 +164,6 @@ Result<Guid> FunctionAsset(ObjectRegistry& registry, const ObjectAccessContext& 
     return Result<Guid>::Success(pointer.Value()->Id().value);
 }
 
-usize FindLayer(const Array<material::MaterialLayerOverride>& layers, Guid layerId) noexcept {
-    for (usize index = 0; index < layers.Size(); ++index) {
-        if (layers[index].layerId == layerId) {
-            return index;
-        }
-    }
-
-    return NoParentLayer;
-}
-
 bool Contains(const Array<usize>& indices, usize value) noexcept {
     for (const usize index : indices) {
         if (index == value) {
@@ -171,106 +174,150 @@ bool Contains(const Array<usize>& indices, usize value) noexcept {
     return false;
 }
 
+// 인스턴스가 저장한 스택이다. 부모와 합치지 않은 그대로다.
+Result<void> ReadStoredLayers(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              const MaterialInstance& instance,
+                              MaterialLayerStackView& out) noexcept {
+    const auto& stored = instance.layerStack.layers;
+    for (usize index = 0; index < stored.Size(); ++index) {
+        const MaterialLayerEntry& entry = stored[index];
+        auto layer = FunctionAsset(registry, access, entry.layer.Handle());
+        auto blend = FunctionAsset(registry, access, entry.blend.Handle());
+        if (!layer || !blend) {
+            const ErrorCode error = !layer ? layer.Error() : blend.Error();
+            Log::Error(LogMaterialCook,
+                       "Material instance {Asset} layer {Layer}: the layer or blend function "
+                       "cannot be resolved ({Error})",
+                       instance.Id(), entry.layerId, error);
+            return Result<void>::Failure(error);
+        }
+
+        MaterialLayerView view(out.layers.GetAllocator());
+        view.value = {entry.layerId, layer.Value(), blend.Value(), entry.visible};
+        view.restrictsLayer = entry.restrictToLayerRelatives;
+        view.restrictsBlend = entry.restrictToBlendRelatives;
+        view.linkState = entry.linkState;
+        Result<void> added = view.displayName.TryAssign(entry.displayName.View());
+        if (added) {
+            added = out.layers.TryPushBack(Move(view));
+        }
+
+        if (!added) {
+            return added;
+        }
+    }
+
+    return out.deletedParentLayerIds.TryAppend(instance.layerStack.deletedParentLayerIds.View());
+}
+#endif
+
+} // namespace
+
+Result<void> AppendMaterialLayer(const MaterialLayerView& from,
+                                 Array<MaterialLayerView>& to) noexcept {
+    MaterialLayerView copy(to.GetAllocator());
+    copy.value = from.value;
+    copy.restrictsLayer = from.restrictsLayer;
+    copy.restrictsBlend = from.restrictsBlend;
+    copy.linkState = from.linkState;
+    if (auto named = copy.displayName.TryAssign(from.displayName.View()); !named) {
+        return named;
+    }
+
+    return to.TryPushBack(Move(copy));
+}
+
+Result<void> CopyMaterialLayerStack(const MaterialLayerStackView& from,
+                                    MaterialLayerStackView& to) noexcept {
+    to.layers.Clear();
+    to.deletedParentLayerIds.Clear();
+    for (const MaterialLayerView& layer : from.layers) {
+        if (auto added = AppendMaterialLayer(layer, to.layers); !added) {
+            return added;
+        }
+    }
+
+    return to.deletedParentLayerIds.TryAppend(from.deletedParentLayerIds.View());
+}
+
+usize FindMaterialLayer(const MaterialLayerStackView& stack, Guid layerId) noexcept {
+    for (usize index = 0; index < stack.layers.Size(); ++index) {
+        if (stack.layers[index].value.layerId == layerId) {
+            return index;
+        }
+    }
+
+    return IndexNone;
+}
+
 // UE FMaterialLayersFunctions::ResolveParent다(MaterialExpressions.cpp:15455–15640).
-Result<void> ResolveParent(ObjectRegistry& registry, const ObjectAccessContext& access,
-                           const MaterialInstance& self,
-                           const Array<material::MaterialLayerOverride>& parent,
-                           Array<material::MaterialLayerOverride>& current) noexcept {
-    Allocator& allocator = current.GetAllocator();
-    Array<material::MaterialLayerOverride> resolved(allocator);
+Result<void> ResolveMaterialLayers(const MaterialLayerStackView& parent,
+                                   MaterialLayerStackView& stack, AssetId instance) noexcept {
+    Allocator& allocator = stack.layers.GetAllocator();
+    MaterialLayerStackView resolved(allocator);
     Array<usize> parentIndices(allocator);
-    // 부모 레이어 값을 그대로 쓴 항목인가(연결·끼움 — 기반 자리 검사는 이것만 본다, UE도 끊긴
-    // 레이어는 자기 혼합을 쓴다).
-    Array<bool> fromParent(allocator);
-    const MaterialLayerStack& stack = self.layerStack;
-    const auto corrupt = [&](Guid layerId, StringView reason) noexcept {
-        Log::Error(LogMaterialCook, "Material instance {Asset} layer {Layer}: {Reason}", self.Id(),
+    const auto corrupt = [instance](Guid layerId, StringView reason) noexcept {
+        Log::Error(LogMaterialCook, "Material instance {Asset} layer {Layer}: {Reason}", instance,
                    layerId, reason);
         return Result<void>::Failure(ErrorCode::CorruptData);
     };
 
-    for (usize index = 0; index < stack.layers.Size(); ++index) {
-        const MaterialLayerEntry& entry = stack.layers[index];
-        auto layerAsset = FunctionAsset(registry, access, entry.layer.Handle());
-        auto blendAsset = FunctionAsset(registry, access, entry.blend.Handle());
-        if (!layerAsset || !blendAsset) {
-            const ErrorCode error = !layerAsset ? layerAsset.Error() : blendAsset.Error();
-            Log::Error(LogMaterialCook,
-                       "Material instance {Asset} layer {Layer}: the layer or blend function "
-                       "cannot be resolved ({Error})",
-                       self.Id(), entry.layerId, error);
-            return Result<void>::Failure(error);
+    for (const MaterialLayerView& own : stack.layers) {
+        usize parentIndex = NoParentLayer;
+        const bool isLinked = own.linkState == MaterialLayerLinkState::LinkedToParent;
+        if (own.linkState == MaterialLayerLinkState::Uninitialized) {
+            // UE는 PostLoad에서 한 번 풀어 되쓴다. 매번 풀면 결과가 어긋나므로 교환 임포트가
+            // 푼다(12.10절 MS7a 1항).
+            return corrupt(own.value.layerId,
+                           "the link state is uninitialized; resolve it on import");
         }
 
-        const material::MaterialLayerOverride own{entry.layerId, layerAsset.Value(),
-                                                  blendAsset.Value(), entry.visible};
-        usize parentIndex = NoParentLayer;
-        bool linkedValue = false;
-        switch (entry.linkState) {
-        case MaterialLayerLinkState::Uninitialized:
-            // UE는 PostLoad에서 한 번 풀어 되쓴다 — 매번 풀면 결과가 어긋나므로 교환 임포트가
-            // 푼다(12.10절 MS7a 1항).
-            return corrupt(entry.layerId, "the link state is uninitialized; resolve it on import");
-        case MaterialLayerLinkState::LinkedToParent: {
-            parentIndex = FindLayer(parent, entry.layerId);
-            if (parentIndex == NoParentLayer) {
+        if (own.linkState != MaterialLayerLinkState::NotFromParent) {
+            parentIndex = FindMaterialLayer(parent, own.value.layerId);
+            if (parentIndex == NoParentLayer && isLinked) {
                 // 부모에서 지운 레이어는 자식에서도 지운다.
                 continue;
             }
 
-            material::MaterialLayerOverride linked = parent[parentIndex];
-            linked.visible = entry.visible;
-            if (Contains(parentIndices, parentIndex)) {
-                return corrupt(entry.layerId, "two layers link to the same parent layer");
-            }
-
-            if (auto pushed = resolved.TryPushBack(linked); !pushed) {
-                return pushed;
-            }
-
-            linkedValue = true;
-            break;
-        }
-        case MaterialLayerLinkState::UnlinkedFromParent:
-            parentIndex = FindLayer(parent, entry.layerId);
             if (parentIndex != NoParentLayer && Contains(parentIndices, parentIndex)) {
-                return corrupt(entry.layerId, "two layers link to the same parent layer");
+                return corrupt(own.value.layerId, "two layers link to the same parent layer");
             }
-
-            if (auto pushed = resolved.TryPushBack(own); !pushed) {
-                return pushed;
-            }
-
-            break;
-        case MaterialLayerLinkState::NotFromParent:
-            if (auto pushed = resolved.TryPushBack(own); !pushed) {
-                return pushed;
-            }
-
-            break;
         }
 
-        if (auto pushed = parentIndices.TryPushBack(parentIndex); !pushed) {
-            return pushed;
+        if (auto added =
+                AppendMaterialLayer(isLinked ? parent.layers[parentIndex] : own, resolved.layers);
+            !added) {
+            return added;
         }
 
-        if (auto pushed = fromParent.TryPushBack(linkedValue); !pushed) {
-            return pushed;
+        MaterialLayerView& layer = resolved.layers.Last();
+        if (isLinked) {
+            layer.value.visible = own.value.visible;
+            layer.restrictsLayer = own.restrictsLayer;
+            layer.restrictsBlend = own.restrictsBlend;
+            layer.linkState = MaterialLayerLinkState::LinkedToParent;
+        } else if (parentIndex == NoParentLayer) {
+            // 부모에 없으면 자기 레이어다.
+            layer.linkState = MaterialLayerLinkState::NotFromParent;
+        }
+
+        if (auto added = parentIndices.TryPushBack(parentIndex); !added) {
+            return added;
         }
     }
 
     // 부모에 더해진 레이어를 끼운다(0번은 끼우지 않는다 — UE 루프가 1부터).
-    for (usize parentIndex = 1; parentIndex < parent.Size(); ++parentIndex) {
+    for (usize parentIndex = 1; parentIndex < parent.layers.Size(); ++parentIndex) {
         if (Contains(parentIndices, parentIndex)) {
             continue;
         }
 
-        bool deleted = false;
-        for (const Guid id : stack.deletedParentLayerIds) {
-            deleted = deleted || id == parent[parentIndex].layerId;
-        }
+        const Guid layerId = parent.layers[parentIndex].value.layerId;
+        if (stack.deletedParentLayerIds.Contains(layerId)) {
+            if (auto kept = resolved.deletedParentLayerIds.TryPushBack(layerId); !kept) {
+                return kept;
+            }
 
-        if (deleted) {
             continue;
         }
 
@@ -293,42 +340,43 @@ Result<void> ResolveParent(ObjectRegistry& registry, const ObjectAccessContext& 
 
         // 결과가 비었으면 끼울 자리가 없다(UE는 InsertLayerCopy(…, 1) 범위 assert — 기반 레이어를
         // 조용히 바꾸지 않는다).
-        if (resolved.IsEmpty()) {
-            return corrupt(parent[parentIndex].layerId,
-                           "a parent layer is added above an empty layer stack");
+        if (resolved.layers.IsEmpty()) {
+            return corrupt(layerId, "a parent layer is added above an empty layer stack");
         }
 
-        const usize at = insertAfter + 1 < resolved.Size() ? insertAfter + 1 : resolved.Size();
+        const usize at =
+            insertAfter + 1 < resolved.layers.Size() ? insertAfter + 1 : resolved.layers.Size();
         if (auto inserted = parentIndices.TryInsert(parentIndex, at); !inserted) {
             return inserted;
         }
 
-        if (auto inserted = fromParent.TryInsert(true, at); !inserted) {
-            return inserted;
+        Array<MaterialLayerView> added(allocator);
+        if (auto copied = AppendMaterialLayer(parent.layers[parentIndex], added); !copied) {
+            return copied;
         }
 
-        if (auto inserted = resolved.TryInsert(parent[parentIndex], at); !inserted) {
+        added[0].linkState = MaterialLayerLinkState::LinkedToParent;
+        if (auto inserted = resolved.layers.TryInsert(Move(added[0]), at); !inserted) {
             return inserted;
         }
     }
 
-    // 정규화: 부모 기반 레이어는 0번 자리에만 오고, 0번 레이어의 혼합은 비운다.
+    // 정규화: 부모 기반 레이어는 0번 자리에만 오고, 0번 레이어의 혼합은 비운다. 끊긴 레이어는 자기
+    // 혼합을 쓰므로 막지 않는다(UE).
     for (usize at = 1; at < parentIndices.Size(); ++at) {
-        if (parentIndices[at] == 0 && fromParent[at]) {
-            return corrupt(resolved[at].layerId, "the parent base layer is not at the bottom");
+        const MaterialLayerView& layer = resolved.layers[at];
+        if (parentIndices[at] == 0 && layer.linkState == MaterialLayerLinkState::LinkedToParent) {
+            return corrupt(layer.value.layerId, "the parent base layer is not at the bottom");
         }
     }
 
-    if (!resolved.IsEmpty()) {
-        resolved[0].blend = Guid{};
+    if (!resolved.layers.IsEmpty()) {
+        resolved.layers[0].value.blend = Guid{};
     }
 
-    current = Move(resolved);
+    stack = Move(resolved);
     return Result<void>::Success();
 }
-#endif
-
-} // namespace
 
 bool SameMaterialLayerStacks(Span<const material::MaterialLayerOverride> left,
                              Span<const material::MaterialLayerOverride> right) noexcept {
@@ -353,6 +401,32 @@ Result<bool> ResolveMaterialLayerStack(ObjectRegistry& registry, const ObjectAcc
                                        Array<material::MaterialLayerOverride>& out,
                                        CookDependencyOpener* opener) noexcept {
     out.Clear();
+    MaterialLayerStackView stack(out.GetAllocator());
+    auto read = ReadMaterialLayerStack(registry, access, material, stack, nullptr, opener);
+    if (!read) {
+        return read;
+    }
+
+    for (const MaterialLayerView& layer : stack.layers) {
+        if (auto added = out.TryPushBack(layer.value); !added) {
+            return Result<bool>::Failure(added.Error());
+        }
+    }
+
+    return read;
+}
+
+Result<bool> ReadMaterialLayerStack(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    ObjectHandle material, MaterialLayerStackView& out,
+                                    MaterialLayerStackView* parentStack,
+                                    CookDependencyOpener* opener) noexcept {
+    out.layers.Clear();
+    out.deletedParentLayerIds.Clear();
+    if (parentStack != nullptr) {
+        parentStack->layers.Clear();
+        parentStack->deletedParentLayerIds.Clear();
+    }
+
     if (material.IsNull()) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
@@ -360,6 +434,7 @@ Result<bool> ResolveMaterialLayerStack(ObjectRegistry& registry, const ObjectAcc
 #if !ROCKS_WITH_EDITOR_DATA
     (void)registry;
     (void)access;
+    (void)parentStack;
     (void)opener;
     return Result<bool>::Success(false);
 #else
@@ -412,7 +487,7 @@ Result<bool> ResolveMaterialLayerStack(ObjectRegistry& registry, const ObjectAcc
             return Result<bool>::Failure(value.Error());
         }
 
-        auto layered = ReadRootLayers(registry, *value.Value(), out);
+        auto layered = ReadRootLayers(registry, *value.Value(), out.layers);
         if (!layered || !layered.Value()) {
             // 레이어 노드가 없으면 인스턴스 override는 무시한다(UE bHasMaterialLayers 거짓).
             for (usize at = 0; layered && at < depth; ++at) {
@@ -444,19 +519,35 @@ Result<bool> ResolveMaterialLayerStack(ObjectRegistry& registry, const ObjectAcc
             return Result<bool>::Failure(value.Error());
         }
 
-        if (!value.Value()->overridesLayerStack) {
+        const MaterialInstance& instance = *value.Value();
+        const bool isLeaf = at == 0;
+        if (isLeaf && parentStack != nullptr) {
+            if (auto copied = CopyMaterialLayerStack(out, *parentStack); !copied) {
+                return Result<bool>::Failure(copied.Error());
+            }
+        }
+
+        if (!instance.overridesLayerStack) {
+            // 모두 부모의 것이다.
+            for (MaterialLayerView& layer : out.layers) {
+                layer.linkState = MaterialLayerLinkState::LinkedToParent;
+            }
+
+            out.deletedParentLayerIds.Clear();
             continue;
         }
 
-        Array<material::MaterialLayerOverride> parent(out.GetAllocator());
-        if (auto copied = parent.TryAppend(out.View()); !copied) {
-            return Result<bool>::Failure(copied.Error());
+        MaterialLayerStackView own(out.layers.GetAllocator());
+        Result<void> resolved = ReadStoredLayers(registry, access, instance, own);
+        if (resolved) {
+            resolved = ResolveMaterialLayers(out, own, instance.Id());
         }
 
-        if (auto resolved = ResolveParent(registry, access, *value.Value(), parent, out);
-            !resolved) {
+        if (!resolved) {
             return Result<bool>::Failure(resolved.Error());
         }
+
+        out = Move(own);
     }
 
     return Result<bool>::Success(true);

@@ -275,6 +275,41 @@ bool AssignOverride(material::FontParameterOverride& item,
     return changed;
 }
 
+// isRemoved(key, type, match)가 참인 override를 모두 지운다.
+template <typename Predicate>
+Result<bool> RemoveOverridesWhere(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  ObjectHandle instance, const Predicate& isRemoved) noexcept {
+    return WithAnyInstance<true>(registry, access, instance, [&](auto& target) noexcept {
+        constexpr detail::OverrideMatch Match = detail::OverrideMatchOf<decltype(target)>();
+        bool changed = false;
+        for (const material::MaterialParameterType type : OverrideTypes) {
+            auto removed = detail::VisitMaterialOverrides(
+                target, type, [&](auto& overrides) noexcept -> Result<bool> {
+                    for (usize index = overrides.Size(); index-- > 0;) {
+                        if (!isRemoved(overrides[index].key, type, Match)) {
+                            continue;
+                        }
+
+                        if (auto done =
+                                RemoveOverrideAt(registry, access, instance, overrides, index);
+                            !done) {
+                            return Result<bool>::Failure(done.Error());
+                        }
+
+                        changed = true;
+                    }
+
+                    return Result<bool>::Success(changed);
+                });
+            if (!removed && removed.Error() != ErrorCode::Unsupported) {
+                return removed;
+            }
+        }
+
+        return Result<bool>::Success(changed);
+    });
+}
+
 } // namespace
 
 StringView MaterialParameterOverrideField(material::MaterialParameterType type) noexcept {
@@ -396,35 +431,29 @@ Result<bool> RemoveUnknownParameterOverrides(ObjectRegistry& registry,
                                              const ObjectAccessContext& access,
                                              ObjectHandle instance,
                                              Span<const MaterialInstanceParameter> known) noexcept {
-    return WithAnyInstance<true>(registry, access, instance, [&](auto& target) noexcept {
-        constexpr detail::OverrideMatch Match = detail::OverrideMatchOf<decltype(target)>();
-        bool changed = false;
-        for (const material::MaterialParameterType type : OverrideTypes) {
-            auto removed = detail::VisitMaterialOverrides(
-                target, type, [&](auto& overrides) noexcept -> Result<bool> {
-                    for (usize index = overrides.Size(); index-- > 0;) {
-                        if (IsKnownOverride(overrides[index].key, type, known, Match)) {
-                            continue;
-                        }
+    return RemoveOverridesWhere(registry, access, instance,
+                                [known](const material::ParameterKey& key,
+                                        material::MaterialParameterType type,
+                                        detail::OverrideMatch match) noexcept {
+                                    return !IsKnownOverride(key, type, known, match);
+                                });
+}
 
-                        if (auto done =
-                                RemoveOverrideAt(registry, access, instance, overrides, index);
-                            !done) {
-                            return Result<bool>::Failure(done.Error());
-                        }
-
-                        changed = true;
-                    }
-
-                    return Result<bool>::Success(changed);
-                });
-            if (!removed && removed.Error() != ErrorCode::Unsupported) {
-                return removed;
+Result<bool> RemoveLayerParameterOverrides(ObjectRegistry& registry,
+                                           const ObjectAccessContext& access, ObjectHandle instance,
+                                           Span<const MaterialLayerScope> scopes) noexcept {
+    return RemoveOverridesWhere(
+        registry, access, instance,
+        [scopes](const material::ParameterKey& key, material::MaterialParameterType,
+                 detail::OverrideMatch) noexcept {
+            for (const MaterialLayerScope& scope : scopes) {
+                if (key.scope.kind == scope.kind && key.scope.layer == scope.layerId) {
+                    return true;
+                }
             }
-        }
 
-        return Result<bool>::Success(changed);
-    });
+            return false;
+        });
 }
 
 } // namespace rocks

@@ -3,6 +3,8 @@
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <MaterialCompiler/MaterialLayerOverride.h>
+#include <MaterialCook/MaterialLayerStackView.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
@@ -32,6 +34,28 @@ ROCKS_MATERIALCOOK_API Result<bool>
 ResolveMaterialLayerStack(ObjectRegistry& registry, const ObjectAccessContext& access,
                           ObjectHandle material, Array<material::MaterialLayerOverride>& out,
                           CookDependencyOpener* opener = nullptr) noexcept;
+
+// 위와 같은 스택을 편집 화면이 쓰는 것까지 함께 읽는다(Docs/Design/MaterialEditor 15.8절).
+// parentStack을 주면 material의 부모가 갖는 스택을 채운다(Material이면 빈다). 스택을 덮지 않은
+// 인스턴스의 레이어는 모두 LinkedToParent다. 오류는 위와 같다. 실패하면 두 스택은 일부만 찬 상태다.
+//
+// 사용 예:
+//   MaterialLayerStackView stack(allocator);
+//   MaterialLayerStackView parent(allocator);
+//   auto layered = ReadMaterialLayerStack(registry, access, instance, stack, &parent);
+//   if (layered && layered.Value()) { /* stack.layers[0]이 배경이다 */ }
+ROCKS_MATERIALCOOK_API Result<bool>
+ReadMaterialLayerStack(ObjectRegistry& registry, const ObjectAccessContext& access,
+                       ObjectHandle material, MaterialLayerStackView& out,
+                       MaterialLayerStackView* parentStack = nullptr,
+                       CookDependencyOpener* opener = nullptr) noexcept;
+
+// 인스턴스가 저장한 stack을 부모의 유효 스택과 합쳐 유효 스택으로 만든다(MaterialSystem 12.10절
+// MS7a 1항). instance는 로그에 쓴다. 오류: ResolveMaterialLayerStack의 CorruptData, 할당 실패.
+// 실패하면 stack은 그대로다.
+ROCKS_MATERIALCOOK_API Result<void> ResolveMaterialLayers(const MaterialLayerStackView& parent,
+                                                          MaterialLayerStackView& stack,
+                                                          AssetId instance) noexcept;
 
 // 두 유효 스택이 번역에 같은가(순서·layerId·레이어·혼합·visible — 12.10절 MS7a 2항).
 ROCKS_MATERIALCOOK_API bool
