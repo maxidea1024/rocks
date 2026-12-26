@@ -449,8 +449,8 @@ TEST(SkinnedMesh_ApplyLoadedMesh) {
         CHECK(c.SetSlotOverlayMaterial(1, red));
         // 렌더 머티리얼: override → 메시 슬롯(여기서는 null) → null.
         CHECK(c.SetMaterial(1, red));
-        CHECK(c.RenderMaterialAsset(1) == RedAsset && c.RenderMaterialAsset(0).IsNull() &&
-              c.RenderMaterialAsset(5).IsNull());
+        CHECK(c.RenderMaterial(1) == RedAsset && c.RenderMaterial(0).IsNull() &&
+              c.RenderMaterial(5).IsNull());
         // 메시를 바꾸면 사본을 지운다.
         SoftObjectRef<SkinnedAsset> other(allocator);
         REQUIRE(other.TryAssign(OtherAsset, {}));

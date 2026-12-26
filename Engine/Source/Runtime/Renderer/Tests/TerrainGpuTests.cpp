@@ -1,5 +1,6 @@
 #include "../../RenderBase/Tests/RecordingDevice.h"
 #include "../Private/RendererMaterialDraw.h"
+#include "../Private/RendererMeshDraw.h"
 
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
@@ -8,6 +9,7 @@
 #include <Platform/Fatal.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <Renderer/TerrainGeometryCache.h>
+#include <Renderer/TerrainRecordFailure.h>
 #include <Renderer/TerrainSharedGeometry.h>
 #include <ShaderCore/ShaderBindingLayout.h>
 #include <ShaderCore/ShaderFormatTypes.h>
@@ -18,7 +20,7 @@
 // 샘플러는 둘 다 바깥, 머티리얼 이름은 머티리얼 판정만 바깥, 장면 자원 이름은 지도),
 // FindTerrainBindingSlots(단계마다 자리·없으면 마커), 지형 정점 배치 값, 공유 기하 GPU 캐시(같은 키
 // 재사용·다른 키 새로 만듦·LOD 범위·16·32 bit index·크기 오류는 항목 없음·만들기 실패 한 번·
-// Release 회수), MeshPassBindingNames slot 8 이름.
+// Release 회수), MeshPassBindingNames slot 8 이름. TNR1b3b2: 지형 그리기 뒤 heightmap 자리 풀기.
 using namespace rocks;
 
 namespace terrain_gpu_tests_file {
@@ -337,6 +339,78 @@ TEST(Renderer_TerrainGeometryCacheFailureOnce) {
     // 실패 항목은 handle이 없어 Release가 넘기는 것은 성공 항목의 둘뿐이다.
     cache.Release(retired);
     CHECK(retired.Size() == 2 && cache.Size() == 0);
+}
+
+// TNR1b3b2(45.2.10절): 지형 그리기 뒤 풀기는 단계마다 heightmap 텍스처 자리를 비우고 샘플러 자리를
+// 지운다(다음 머티리얼 그리기의 같은 자리 자기 샘플러가 지형 point·clamp를 이어받지 않게). 없는
+// 자리(마커)는 건드리지 않는다.
+TEST(Renderer_TerrainHeightmapUnbindClearsSlots) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    graphics::PassDesc pass;
+    auto recording = device.BeginPass(pass);
+    REQUIRE(recording);
+    graphics::CommandContext& commands = *recording.Value();
+    const auto vertex = graphics::ShaderStage::Vertex;
+    const auto pixel = graphics::ShaderStage::Pixel;
+    constexpr uint32 VertexTexture = 2;
+    constexpr uint32 PixelTexture = 5;
+    constexpr uint32 PixelSampler = 3;
+    graphics::SamplerDesc point;
+    point.filter = graphics::Filter::Point;
+    REQUIRE(commands.SetSampler(pixel, PixelSampler, &point));
+    CHECK(device.SamplerDescAt(pixel, PixelSampler).filter == graphics::Filter::Point);
+
+    render::TerrainBindingSlots slots;
+    slots.textures[0] = VertexTexture;
+    slots.textures[1] = PixelTexture;
+    slots.samplers[1] = PixelSampler;
+    const usize before = device.Calls().Size();
+    render::UnbindTerrainHeightmap(commands, slots);
+    using Op = RecordingDevice::Op;
+    uint32 clears = 0;
+    uint32 samplers = 0;
+    bool clearedVertex = false;
+    bool clearedPixel = false;
+    bool sampler = false;
+    for (usize index = before; index < device.Calls().Size(); ++index) {
+        const RecordingDevice::Call& call = device.Calls()[index];
+        clears += call.op == Op::ClearTexture ? 1u : 0u;
+        samplers += call.op == Op::SetSampler ? 1u : 0u;
+        clearedVertex = clearedVertex ||
+                        (call.op == Op::ClearTexture &&
+                         call.value == RecordingDevice::ResourceValue(vertex, VertexTexture, 0));
+        clearedPixel =
+            clearedPixel || (call.op == Op::ClearTexture &&
+                             call.value == RecordingDevice::ResourceValue(pixel, PixelTexture, 0));
+        sampler = sampler || (call.op == Op::SetSampler &&
+                              call.value == RecordingDevice::ResourceValue(pixel, PixelSampler, 0));
+    }
+
+    CHECK(clears == 2 && clearedVertex && clearedPixel);
+    CHECK(samplers == 1 && sampler);
+    CHECK(device.SamplerDescAt(pixel, PixelSampler).filter == graphics::SamplerDesc{}.filter);
+}
+
+// TNR1b3b2(45.2.10절): 기록 실패는 행·단계마다 이어지는 동안 한 번만 알리고, 한 프레임 쉬면 다시
+// 알린다.
+TEST(Renderer_TerrainRecordFailureReportsOncePerRun) {
+    using render::TerrainRecordStep;
+    render::TerrainRecordFailure failure;
+    // 첫 프레임: 단계마다 한 번, 같은 프레임의 다른 pass는 다시 알리지 않는다.
+    CHECK(failure.Note(TerrainRecordStep::Pipeline, 1));
+    CHECK(!failure.Note(TerrainRecordStep::Pipeline, 1));
+    CHECK(failure.Note(TerrainRecordStep::Material, 1));
+    // 이어지는 실패는 알리지 않는다(순서가 바뀌어도).
+    CHECK(!failure.Note(TerrainRecordStep::Material, 2));
+    CHECK(!failure.Note(TerrainRecordStep::Pipeline, 2));
+    // 3프레임은 Pipeline만 실패한다: 4프레임의 Material은 새 실패다.
+    CHECK(!failure.Note(TerrainRecordStep::Pipeline, 3));
+    CHECK(failure.Note(TerrainRecordStep::Material, 4));
+    CHECK(!failure.Note(TerrainRecordStep::Pipeline, 4));
+    // 5프레임은 실패가 없다: 6프레임은 모두 새 실패다.
+    CHECK(failure.Note(TerrainRecordStep::Pipeline, 6));
+    CHECK(failure.Note(TerrainRecordStep::Material, 6));
 }
 
 } // namespace terrain_gpu_tests_file

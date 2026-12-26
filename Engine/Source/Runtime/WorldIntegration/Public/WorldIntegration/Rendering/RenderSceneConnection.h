@@ -10,6 +10,8 @@
 #include <Object/AssetId.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderData/RendererFramePacket.h>
+#include <World/Materials/SceneMaterialRef.h>
+#include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
 #include <WorldIntegration/Rendering/RenderLightmapAtlasKey.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
 #include <WorldIntegration/Rendering/RenderSceneShaderReadiness.h>
@@ -129,9 +131,10 @@ public:
     // NotSource).
     RenderSceneShaderReadiness ShaderReadiness() const noexcept;
 
-    // material의 셰이더 묶음 판정이다(같은 규칙). 자원이 아직 준비되지 않은 머티리얼은 기본
-    // 묶음처럼 Waiting이다. 그림에 기본 머티리얼이 대신 그려졌는지 가리는 도구(에셋 썸네일)가 쓴다.
-    RenderSceneShaderReadiness ShaderReadinessOf(const AssetId& material) const noexcept;
+    // material(에셋이나 런타임 머티리얼)의 셰이더 묶음 판정이다(같은 규칙). 자원이 아직 준비되지
+    // 않은 머티리얼은 기본 묶음처럼 Waiting이다. 그림에 기본 머티리얼이 대신 그려졌는지 가리는
+    // 도구(에셋 썸네일)와, 머티리얼을 바꾸는 컴포넌트가 새 셰이더를 기다릴 때 쓴다.
+    RenderSceneShaderReadiness ShaderReadinessOf(const SceneMaterialRef& material) const noexcept;
 
     // 쓰이는 머티리얼 가운데 자원은 준비됐지만 셰이더 묶음을 아직 기다리는 것이 있는가다. 그동안
     // 렌더러는 그 머티리얼을 엔진 기본 머티리얼로 그린다(MaterialSystem 11.6절 MDS7). 거짓이 된 뒤
@@ -152,23 +155,31 @@ public:
     Result<render::RenderMeshId> UseMesh(const RenderMeshKey& mesh,
                                          const AssetLease* held = nullptr) noexcept;
     void UnuseMesh(const RenderMeshKey& mesh) noexcept;
-    // material이 null이면 null id다(머티리얼 없음 — 기본 머티리얼로 대체).
-    Result<render::RenderMaterialId> UseMaterial(AssetId material) noexcept;
-    void UnuseMaterial(AssetId material) noexcept;
+    // 머티리얼 에셋이나 런타임 머티리얼(지형 14.4.1절 TNR1c1)이다. material이 null이면 null id다
+    // (머티리얼 없음 — 기본 머티리얼로 대체). 런타임 머티리얼의 값이 바뀌면 BuildFrame이 스스로
+    // 값 교체(SceneChangeList::materialUpdates)를 싣는다 — 쓰는 쪽은 아무것도 다시 보내지 않는다.
+    // 오류: 이 연결에 붙은 World의 것이 아닌 런타임 머티리얼 NotFound, 자원 요청 오류, id 한도
+    // CapacityExceeded, 할당 실패.
+    Result<render::RenderMaterialId> UseMaterial(const SceneMaterialRef& material) noexcept;
+    void UnuseMaterial(const SceneMaterialRef& material) noexcept;
     bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept;
     // 메시·머티리얼 추가가 렌더러에 갔거나 이번 BuildFrame에 실렸는가다(인스턴스 추가 조건 — null
     // 머티리얼은 참).
     bool IsMeshSendable(const RenderMeshKey& mesh) const noexcept;
-    bool IsMaterialSendable(AssetId material) const noexcept;
+    bool IsMaterialSendable(const SceneMaterialRef& material) const noexcept;
     // 사용자가 있는 머티리얼의 렌더 id다(없으면 null — 사용자 수는 그대로다).
-    render::RenderMaterialId MaterialIdOf(AssetId material) const noexcept;
+    render::RenderMaterialId MaterialIdOf(const SceneMaterialRef& material) const noexcept;
 
     // BuildFrame 뒤 Commit 전이다(그 사이 프리미티브·자원을 놓으면 Fatal — 계약).
     bool IsBuildOpen() const noexcept {
         return buildOpen_;
     }
 
-    bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept;
+    bool FindMaterial(const SceneMaterialRef& material, MaterialRenderInfo& out) const noexcept;
+    // 런타임 머티리얼의 렌더 쪽 사본이다(값 종류 확인·삽입 텍스처 사용 여부를 묻는다).
+    const RuntimeMaterialRenderCache& RuntimeMaterials() const noexcept {
+        return runtimeMaterials_;
+    }
 
     // --- 텍스처(지정 cube가 쓴다 — 사용자 수, Renderer 30.3절 RS7b5a) ---
     // texture 사용자를 하나 더한다(첫 사용자면 자원을 요청한다). 렌더러 id는 없다(desc가 lane
@@ -243,8 +254,9 @@ public:
     // TextureDataBytes와 다름 InvalidArgument, 할당·lane 오류.
     Result<render::RenderHandle> CreateLaneTexture(const graphics::TextureDesc& desc,
                                                    Span<const uint8> pixels) noexcept;
-    // 사각형 하나를 올린다(RenderLane::UpdateTextureRegion — 꽉 찬 행 pixels를 복사한다). 오류:
-    // 할당·lane 오류(사각형 검사는 장치가 한다 — 잘못된 사각형은 lane이 버린다).
+    // 사각형 하나를 올린다(RenderLane::UpdateTextureRegion — 꽉 찬 행 pixels를 복사한다). 그
+    // 텍스처를 보이는 런타임 머티리얼은 다음 packet에 다시 실린다(그림자 캐시와 voxel이 낡는다).
+    // 오류: 할당·lane 오류(사각형 검사는 장치가 한다 — 잘못된 사각형은 lane이 버린다).
     Result<void> UpdateLaneTextureRegion(render::RenderHandle texture, uint32 mipLevel,
                                          const graphics::TextureRegion2D& region,
                                          uint64 sourceRowPitch, Span<const uint8> pixels) noexcept;
@@ -342,6 +354,8 @@ private:
         bool replaceNeeded = false;
         // 이번 BuildFrame에 교체를 실었다.
         bool replaceInFlight = false;
+        // 이번 BuildFrame에 런타임 머티리얼 값 교체를 실었다.
+        bool updateInFlight = false;
         // 라이트맵 atlas의 새 판을 그릴 수 없다고 알렸다(그릴 수 있게 되면 지운다).
         bool replaceFailureReported = false;
         // 기록한 profile·SVT 목록이 지난 판의 것이다(새 목록을 잡으면 지운다).
@@ -394,7 +408,7 @@ private:
         // 놓을 자원 없음 — 렌더러 제거와 id index 재사용만이다.
         SubsurfaceProfile,
         ToonProfile,
-        // 메시와 같다(렌더러 제거 → 표지 → 자원 Release).
+        // 메시와 같다(렌더러 제거 → 마커 → 자원 Release).
         SparseVolumeTexture,
         // 메시와 같다. 텍스처 셋을 함께 놓는다.
         LightmapAtlas,
@@ -408,8 +422,9 @@ private:
 
     // 사용자가 0이 된 뒤 렌더러 제거·자원 Release를 기다리는 항목이다.
     struct Retiring {
-        // 메시는 mesh, 라이트맵 atlas는 atlas, 나머지는 asset이다.
+        // 메시는 mesh, 머티리얼은 material, 라이트맵 atlas는 atlas, 나머지는 asset이다.
         AssetId asset{};
+        SceneMaterialRef material{};
         RenderMeshKey mesh{};
         RenderLightmapAtlasKey atlas{};
         SlotHandle slot;
@@ -420,11 +435,12 @@ private:
         bool removeNeeded = false;
         // 이번 BuildFrame에 제거를 실었다.
         bool removeInFlight = false;
+        // 렌더러가 놓았다(제거가 받아들여졌거나 뺄 것이 없다). 마커를 걸 차례다. 걸지 못하면 다음
+        // Commit이 다시 건다.
+        bool markerNeeded = false;
         // 제거가 받아들여진 뒤의 lane 마커다(markerSet이 거짓이면 아직).
         render::LaneMarker marker;
         bool markerSet = false;
-        // 자원을 이미 놓았다(목록에서 지울 항목 — lane이 멈춘 종료 경로).
-        bool released = false;
     };
 
     // index 할당기다(index는 제거가 받아들여진 뒤 다시 쓴다 — generation을 올린다).
@@ -445,23 +461,29 @@ private:
     template <class Key, class KeyHash>
     void Unuse(HashMap<Key, Shared, KeyHash>& table, const Key& key) noexcept;
     Result<void> AcquireShared(const RenderMeshKey& mesh, const AssetLease* held) noexcept;
-    Result<void> AcquireShared(AssetId material, const AssetLease* held) noexcept;
+    Result<void> AcquireShared(const SceneMaterialRef& material, const AssetLease* held) noexcept;
     Result<void> AcquireShared(const RenderLightmapAtlasKey& atlas, const AssetLease*) noexcept;
     void ReleaseShared(const RenderMeshKey& mesh) noexcept;
-    void ReleaseShared(AssetId material) noexcept;
+    void ReleaseShared(const SceneMaterialRef& material) noexcept;
     void ReleaseShared(const RenderLightmapAtlasKey& atlas) noexcept;
     // 마지막 사용자를 놓을 때의 키별 일이다(머티리얼은 profile·SVT 사용자를 놓는다).
     void OnLastUnuse(const RenderMeshKey& mesh, Retiring& entry) noexcept;
-    void OnLastUnuse(AssetId material, Retiring& entry) noexcept;
+    void OnLastUnuse(const SceneMaterialRef& material, Retiring& entry) noexcept;
     void OnLastUnuse(const RenderLightmapAtlasKey& atlas, Retiring& entry) noexcept;
-    void ReleaseResource(const Retiring& entry) noexcept;
     render::RenderLightmapAtlasDesc
     MakeLightmapAtlasDesc(const RenderLightmapAtlasKey& atlas) const noexcept;
+    // 로그에 적을 에셋이다(런타임 머티리얼이면 부모).
+    AssetId LoggedAssetOf(const SceneMaterialRef& material) const noexcept;
+    void ReleaseResource(const Retiring& entry) noexcept;
+    // 마커가 필요한 항목과 런타임 머티리얼 사본에 lane 마커를 하나 건다. lane이 멈췄으면 바로
+    // 놓고, 할당 실패면 그대로 두어 다음 Commit이 다시 건다(lane이 아직 읽을 수 있다).
+    void MarkRetiring() noexcept;
     SlotPool& PoolOf(RetiringKind kind) noexcept;
     // 머티리얼의 profile 칸·override마다 사용자를 잡고 목록을 기록한다. 이미 기록이 있으면(새 판)
     // 새것을 잡은 다음 옛것을 놓고 profile 값도 새것으로 바꾼다. 원자적이다(실패하면 이번에 잡은
     // 것을 되돌린다 — 옛 기록은 그대로). 오류: id 한도, 할당 실패.
-    Result<void> UseProfiles(AssetId material, const MaterialRenderInfo& info) noexcept;
+    Result<void> UseProfiles(const SceneMaterialRef& material,
+                             const MaterialRenderInfo& info) noexcept;
     // 한 종류의 profile 칸과 override를 잡아 record에 적는다. refresh면 이미 있는 profile의 값을 새
     // 값으로 바꾼다. 실패하면 record에 적힌 것까지만 잡혀 있다.
     template <class Value>
@@ -473,7 +495,7 @@ private:
     Result<void> UseProfile(ProfileTable<Value>& table, SlotPool& pool, AssetId profile,
                             const Value& value, bool refresh) noexcept;
     // 기록한 목록으로 사용자를 놓고 기록을 지운다(기록이 없으면 아무것도 하지 않는다).
-    void UnuseProfiles(AssetId material) noexcept;
+    void UnuseProfiles(const SceneMaterialRef& material) noexcept;
     void UnuseProfileRecord(const MaterialProfiles& record) noexcept;
     template <class Value>
     void UnuseProfileSet(ProfileTable<Value>& table, RetiringKind kind,
@@ -483,35 +505,42 @@ private:
     // 텍스처의 새 판을 받은 material의 toon 패턴을 그 profile의 보내는 값에 옮긴다(나머지 값은
     // 그대로 — 다른 머티리얼이 먼저 가져온 새 값을 옛 값으로 덮지 않는다).
     void RefreshToonPatterns(AssetId material) noexcept;
-    // 머티리얼 추가 desc 복사본의 텍스처 표를 arena로 옮긴다.
+    // 머티리얼 추가 desc 복사본의 텍스처 테이블을 arena로 옮긴다.
     static Result<void> CopyTextures(FrameArena& arena, render::RenderMaterialDesc& desc) noexcept;
-    // 기록한 profile의 연결 id 표(arena)와 override id다(기록이 null이면 비어 있다).
+    // 기록한 profile의 연결 id 테이블(arena)과 override id다(기록이 null이면 비어 있다).
     template <class Id, class Value>
     Result<void> FillProfileSetIds(FrameArena& arena, const ProfileTable<Value>& table,
                                    const ProfileUse* record, Span<const Id>& ids, uint32& count,
                                    Id& override) const noexcept;
     // 머티리얼 추가 desc 복사본에 기록한 profile의 연결 id를 채운다(arena).
-    Result<void> FillProfileIds(FrameArena& arena, AssetId material,
+    Result<void> FillProfileIds(FrameArena& arena, const SceneMaterialRef& material,
                                 render::RenderMaterialDesc& desc) const noexcept;
-    // 머티리얼의 SVT 표 칸마다 사용자를 잡고 목록을 기록한다(MaterialSystem 6.14절 8항). 이미
+    // 머티리얼의 SVT 테이블 칸마다 사용자를 잡고 목록을 기록한다(MaterialSystem 6.14절 8항). 이미
     // 기록이 있으면(새 판) 새것을 잡은 다음 옛것을 놓는다. 잡지 못한 칸은 null로 기록하고 Warning을
     // 남긴다(그 SVT 없이 그린다). 오류: 목록 할당 실패(아무 사용자도 잡지 않는다).
-    Result<void> UseMaterialSparseVolumes(AssetId material,
+    Result<void> UseMaterialSparseVolumes(const SceneMaterialRef& material,
                                           const MaterialRenderInfo& info) noexcept;
     // 기록한 목록으로 SVT 사용자를 놓고 기록을 지운다(기록이 없으면 아무것도 하지 않는다).
-    void UnuseMaterialSparseVolumes(AssetId material) noexcept;
+    void UnuseMaterialSparseVolumes(const SceneMaterialRef& material) noexcept;
     // 기록한 SVT가 모두 정해졌는가다(렌더러에 갔거나 이번 packet에 실림, 또는 캐시 항목이 Failed).
     // 머티리얼 추가는 그 뒤에 싣는다.
-    bool MaterialSparseVolumesSettled(AssetId material) const noexcept;
+    bool MaterialSparseVolumesSettled(const SceneMaterialRef& material) const noexcept;
     // 머티리얼 추가 desc 복사본에 기록한 SVT의 연결 id를 채운다(arena — 실을 수 없는 칸은 null).
-    Result<void> FillSparseVolumeIds(FrameArena& arena, AssetId material,
+    Result<void> FillSparseVolumeIds(FrameArena& arena, const SceneMaterialRef& material,
                                      render::RenderMaterialDesc& desc) const noexcept;
+    // 렌더러가 가진 런타임 머티리얼 가운데 값이 바뀐 것의 값 교체를 arena에 만든다(updateInFlight를
+    // 세운다). 오류: arena 할당 실패.
+    Result<Span<const render::RenderMaterialUpdate>>
+    BuildMaterialUpdates(FrameArena& arena) noexcept;
     // 이번 BuildFrame에 실은 메시·SVT 추가의 소스 참조를 더한다(BuildFrame 성공 직전 — 제출 전).
     void NoteStreamedAddsSent() noexcept;
     // --- 새 판(Docs/Design/RocksStrata 49.4절) ---
     // 준비된 새 판을 보이는 판으로 바꾸고, 다시 보낼 머티리얼·광원·SVT에 표시를 남긴다(BuildFrame
     // 시작 — 월드 Prepare 전).
     void PublishRefreshed() noexcept;
+    // asset과 asset을 부모로 쓰는 런타임 머티리얼을 다시 보내게 표시한다. listsStale이면
+    // profile·SVT 목록도 새로 잡는다. 쓰는 머티리얼이 있었으면 참이다.
+    bool MarkMaterialRefreshed(AssetId asset, bool listsStale) noexcept;
     // 새 판 머티리얼을 셰이더 묶음 판정으로 가른다(MaterialNextJudge).
     static MaterialNextVerdict JudgeNext(void* context, AssetId material,
                                          const MaterialRenderInfo& next) noexcept;
@@ -521,7 +550,7 @@ private:
     bool HasPendingReplaces() const noexcept;
     // 텍스처가 새 판이 되어 교체를 기다리는 라이트맵 atlas가 있는가다.
     bool HasPendingAtlasReplaces() const noexcept;
-    // 이번 BuildFrame의 추가·교체 마커를 지운다(추가를 실은 월드 packet이 없는 프레임 —
+    // 이번 BuildFrame의 추가·교체·값 교체 마커를 지운다(추가를 실은 월드 packet이 없는 프레임 —
     // Commit(true)가 보내지 않은 추가를 added로 만들지 않게).
     void ClearInFlight() noexcept;
 
@@ -530,17 +559,18 @@ private:
     render::RenderLane& lane_;
     Array<RenderSceneSubsystem*> worlds_;
     HashMap<RenderMeshKey, Shared, RenderMeshKeyHash> meshes_;
-    HashMap<AssetId, Shared, AssetIdHash> materials_;
+    RuntimeMaterialRenderCache runtimeMaterials_;
+    HashMap<SceneMaterialRef, Shared> materials_;
     // 텍스처 사용자 수다(Shared::users만 쓴다).
     HashMap<AssetId, Shared, AssetIdHash> textures_;
     SubsurfaceProfileTable subsurfaceProfiles_;
     ToonProfileTable toonProfiles_;
     HashMap<AssetId, Shared, AssetIdHash> sparseVolumeTextures_;
     HashMap<RenderLightmapAtlasKey, Shared, RenderLightmapAtlasKeyHash> lightmapAtlases_;
-    // 머티리얼 에셋 → 사용자를 잡은 profile 목록이다.
-    HashMap<AssetId, MaterialProfiles, AssetIdHash> materialProfiles_;
-    // 머티리얼 에셋 → 사용자를 잡은 SVT 목록이다(SVT 표 순, null이면 없는 칸).
-    HashMap<AssetId, Array<AssetId>, AssetIdHash> materialSparseVolumes_;
+    // 머티리얼 → 사용자를 잡은 profile 목록이다.
+    HashMap<SceneMaterialRef, MaterialProfiles> materialProfiles_;
+    // 머티리얼 → 사용자를 잡은 SVT 목록이다(SVT 테이블 순, null이면 없는 칸).
+    HashMap<SceneMaterialRef, Array<AssetId>> materialSparseVolumes_;
     SlotPool meshSlots_;
     SlotPool materialSlots_;
     SlotPool subsurfaceProfileSlots_;

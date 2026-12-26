@@ -21,6 +21,7 @@
 #include <RenderData/RenderSubsurfaceProfileDesc.h>
 #include <RenderData/RenderToonProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
+#include <RenderData/TerrainEditorDisplay.h>
 
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
 // 프레임 arena에 만들어 프레임 packet으로 넘긴다. 렌더러의 적용 순서는 멤버 순서와 같다: subsurface
@@ -106,6 +107,19 @@ enum RenderInstanceFlagBits : uint32 {
     // bForceNaniteForMasked).
     RenderInstancePolyteForceMasked = 1u << 20
 };
+
+// 선택 외곽선 묶음 번호(Renderer 45.2.13절 TNR1e — UE GetStencilValue의 고유 id)가 플래그에서
+// 놓이는 자리다. 번호가 같은 것끼리는 사이에 외곽선이 생기지 않는다. 번호는 0부터
+// RenderInstanceEditorOutlineCount − 1까지이고 편집 선택 비트가 켜졌을 때만 뜻이 있다.
+//
+// 사용 예:
+//   desc.flags |= RenderInstanceEditorSelected | (outline << RenderInstanceEditorOutlineShift);
+inline constexpr uint32 RenderInstanceEditorOutlineShift = 21;
+inline constexpr uint32 RenderInstanceEditorOutlineMask = 31u << RenderInstanceEditorOutlineShift;
+inline constexpr uint32 RenderInstanceEditorOutlineCount = 28;
+// 편집 선택이 쓰는 비트 전체다(TerrainRenderDesc::editorFlags가 받는 비트이기도 하다).
+inline constexpr uint32 RenderInstanceEditorSelectionMask =
+    RenderInstanceEditorSelected | RenderInstanceEditorSubdued | RenderInstanceEditorOutlineMask;
 
 struct RenderInstanceDesc {
     RenderInstanceKind kind = RenderInstanceKind::StaticMesh;
@@ -276,6 +290,12 @@ struct SceneChangeList {
     Span<const RenderTerrainId> terrainRemoves;
     Span<const RenderTerrainAdd> terrainAdds;
     Span<const RenderTerrainUpdate> terrainUpdates;
+    // 지형 component의 편집 선택 표시만 바꾼다(값 교체 다음에 적용한다). 행 revision이 오르지 않아
+    // 그림자 캐시가 그대로다(Docs/Design/Renderer 45.2.13절).
+    Span<const RenderTerrainEditorFlagsUpdate> terrainEditorFlagUpdates;
+    // 지형 component의 편집 표시를 바꾼다(지형 명령의 마지막). editor view에만 보이고 행 revision은
+    // 오르지 않는다(Docs/Design/Renderer 45.2.14절).
+    Span<const RenderTerrainEditorDisplayUpdate> terrainEditorDisplayUpdates;
     // 참이면 skyLight로 장면 sky light 값을 바꾼다(present 거짓이면 없앰).
     bool skyLightChanged = false;
     RenderSkyLightDesc skyLight;
@@ -336,9 +356,10 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.heterogeneousVolumeAdds.IsEmpty() ||
         !changes.heterogeneousVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
-        !changes.lightmapAtlasAdds.IsEmpty() || !changes.lightmapAtlasReplaces.IsEmpty() ||
-        !changes.lightmapAtlasRemoves.IsEmpty() || !changes.sparseVolumeTextureAdds.IsEmpty() ||
-        !changes.sparseVolumeTextureRemoves.IsEmpty();
+        !changes.terrainEditorFlagUpdates.IsEmpty() ||
+        !changes.terrainEditorDisplayUpdates.IsEmpty() || !changes.lightmapAtlasAdds.IsEmpty() ||
+        !changes.lightmapAtlasReplaces.IsEmpty() || !changes.lightmapAtlasRemoves.IsEmpty() ||
+        !changes.sparseVolumeTextureAdds.IsEmpty() || !changes.sparseVolumeTextureRemoves.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
            changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull() ||
            changes.releaseEngineDefaultMaterial;

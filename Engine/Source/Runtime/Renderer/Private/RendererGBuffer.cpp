@@ -120,8 +120,8 @@ void RendererGpu::ReportGBufferDrawFailure(MaterialGpu& material, uint8 failure)
                material.id.slot.index, material.id.slot.generation, reason);
 }
 
-bool RendererGpu::ViewNeedsGBufferD(graphics::Device& device,
-                                    Span<const InstanceBatch> batches) noexcept {
+bool RendererGpu::ViewNeedsGBufferD(graphics::Device& device, Span<const InstanceBatch> batches,
+                                    Span<const TerrainDrawItem> terrain) noexcept {
     const graphics::DeviceFeatures& features = device.Caps().features;
     for (const InstanceBatch& batch : batches) {
         const MaterialGpu* material = PrepareMaterial(device, batch.material);
@@ -131,14 +131,39 @@ bool RendererGpu::ViewNeedsGBufferD(graphics::Device& device,
         }
     }
 
+    // 지형 base 그리기는 지형 pass 묶음(대체면 엔진 기본 머티리얼)의 GBuffer PS다(45.2.10절).
+    for (const TerrainDrawItem& item : terrain) {
+        if (item.pass != MeshPass::BasePass) {
+            continue;
+        }
+
+        const TerrainMaterialPasses passes = TerrainPassesOf(device, item.material);
+        if (passes.passes != nullptr && WritesGBufferD(passes.passes->gbuffer) &&
+            GBufferDrawFailure(*passes.passes, true, features) == 0) {
+            return true;
+        }
+    }
+
     return false;
 }
 
 bool RendererGpu::LayeredStorageNeedsDepthCopy(graphics::Device& device,
-                                               Span<const InstanceBatch> batches) noexcept {
+                                               Span<const InstanceBatch> batches,
+                                               Span<const TerrainDrawItem> terrain) noexcept {
     for (const InstanceBatch& batch : batches) {
         const MaterialGpu* material = PrepareMaterial(device, batch.material);
         if (material != nullptr && material->layeredDepthCompare) {
+            return true;
+        }
+    }
+
+    for (const TerrainDrawItem& item : terrain) {
+        if (item.pass != MeshPass::BasePass) {
+            continue;
+        }
+
+        const TerrainMaterialPasses passes = TerrainPassesOf(device, item.material);
+        if (passes.passes != nullptr && passes.passes->layeredDepthCompare) {
             return true;
         }
     }
@@ -147,7 +172,9 @@ bool RendererGpu::LayeredStorageNeedsDepthCopy(graphics::Device& device,
 }
 
 uint32 RendererGpu::ViewShadingModelMask(graphics::Device& device,
-                                         Span<const InstanceBatch> batches, bool layered) noexcept {
+                                         Span<const InstanceBatch> batches,
+                                         Span<const TerrainDrawItem> terrain,
+                                         bool layered) noexcept {
     const graphics::DeviceFeatures& features = device.Caps().features;
     uint32 mask = 0;
     for (const InstanceBatch& batch : batches) {
@@ -158,22 +185,44 @@ uint32 RendererGpu::ViewShadingModelMask(graphics::Device& device,
         }
     }
 
+    for (const TerrainDrawItem& item : terrain) {
+        if (item.pass != MeshPass::BasePass) {
+            continue;
+        }
+
+        const TerrainMaterialPasses passes = TerrainPassesOf(device, item.material);
+        if (passes.passes != nullptr &&
+            (layered || GBufferDrawFailure(*passes.passes, true, features) == 0)) {
+            mask |=
+                layered ? passes.passes->layeredUse.shadingModels : passes.passes->shadingModels;
+        }
+    }
+
     return mask;
 }
 
 LayeredMaterialUse RendererGpu::ViewLayeredUse(graphics::Device& device,
-                                               Span<const InstanceBatch> batches) noexcept {
+                                               Span<const InstanceBatch> batches,
+                                               Span<const TerrainDrawItem> terrain) noexcept {
     LayeredMaterialUse view;
-    for (const InstanceBatch& batch : batches) {
-        const MaterialGpu* material = PrepareMaterial(device, batch.material);
+    const auto add = [&view](const MaterialGpu* material) noexcept {
         if (material == nullptr) {
-            continue;
+            return;
         }
 
         view.shadingModels |= material->layeredUse.shadingModels;
         view.words = math::Max(view.words, material->layeredUse.words);
         view.writesStorage = view.writesStorage || material->layeredUse.writesStorage;
         view.closures = view.closures || material->layeredUse.closures;
+    };
+    for (const InstanceBatch& batch : batches) {
+        add(PrepareMaterial(device, batch.material));
+    }
+
+    for (const TerrainDrawItem& item : terrain) {
+        if (item.pass == MeshPass::BasePass) {
+            add(TerrainPassesOf(device, item.material).passes);
+        }
     }
 
     return view;

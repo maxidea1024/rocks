@@ -148,6 +148,11 @@ MaterialNodeAssets::FilledReference(const MaterialNodeDefinition* definition) no
     }
 
     for (const MaterialAssetReferenceField& reference : definition->assetReferences) {
+        // 배열 원소의 참조는 새 노드에 채울 자리가 없다.
+        if (reference.elementSchema != nullptr) {
+            continue;
+        }
+
         if (reference.role == MaterialAssetReferenceRole::Texture ||
             reference.role == MaterialAssetReferenceRole::Function ||
             reference.role == MaterialAssetReferenceRole::Collection) {

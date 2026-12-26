@@ -178,8 +178,8 @@ struct UsedScene : ProcessorScene {
     }
 
     Result<bool> Collect(ObjectHandle target) noexcept {
-        const MaterialCookGatherContext gather{env.source.Get(), env.source->OwnerAccess(),
-                                               &opener};
+        const MaterialCookGatherContext gather{env.source.Get(), env.source->OwnerAccess(), &opener,
+                                               &catalog.Nodes()};
         return CollectMaterialUsedTextures(gather, catalog.Catalog(), target, used);
     }
 
@@ -440,7 +440,8 @@ TEST(MaterialCook_UsedTexturesFailures) {
     CHECK(scene.Collect(ObjectHandle{}).Error() == ErrorCode::InvalidArgument);
     CHECK(scene.used.IsEmpty());
     CHECK(scene.Collect(scene.brick).Error() == ErrorCode::TypeMismatch);
-    MaterialCookGatherContext closed{&registry, registry.OwnerAccess(), nullptr};
+    MaterialCookGatherContext closed{&registry, registry.OwnerAccess(), nullptr,
+                                     &scene.catalog.Nodes()};
     CHECK(CollectMaterialUsedTextures(closed, scene.catalog.Catalog(), scene.material, scene.used)
               .Error() == ErrorCode::InvalidArgument);
 

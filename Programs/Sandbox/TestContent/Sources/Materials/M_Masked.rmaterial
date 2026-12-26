@@ -1,10 +1,10 @@
-// Renderer RS0b3 self-test material: masked (clip 0.3333), opacity mask = T_MaterialMask R (linear), emissive = constant (0.9, 0.3, 0.1).
+// Renderer RS0b3 self-test material: masked (clip 0.3333), opacity mask = T_MaterialMask R (linear), emissive = constant (0.9, 0.3, 0.1). Terrain usage for the terrain pick scene (Docs/Design/Renderer 45.2.13).
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
   "properties": {
     "traits.blendMode": "Masked",
-    "usage.vertexInputs": "StaticMesh"
+    "usage.vertexInputs": "StaticMesh,Terrain"
   },
   "graph": {
     "format": "rocks.graph-document",

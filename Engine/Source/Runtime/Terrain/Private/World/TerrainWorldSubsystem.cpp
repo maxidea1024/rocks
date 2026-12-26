@@ -21,6 +21,7 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <Object/Object.h>
+#include <World/Terrain/RenderTerrainScene.h>
 #include <World/World.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::TerrainWorldSubsystem)
@@ -92,10 +93,37 @@ Result<void> TerrainWorldSubsystem::Initialize(World& world) noexcept {
     return Result<void>::Success();
 }
 
+void TerrainWorldSubsystem::OnTick(World& world, const TickContext& context) noexcept {
+    (void)context;
+    const RenderTerrainScene* scene = world.GetRenderTerrainScene();
+    if (scene == nullptr || scene->ConnectionSerial() == 0) {
+        return;
+    }
+
+    const TerrainLodConsoleValues console = TerrainLodConsoleValues::Current();
+    if (console == lodConsole_) {
+        return;
+    }
+
+    lodConsole_ = console;
+    // 색인에 들지 못한 지형(크기가 다르거나 GUID 없음)도 그려지므로 Actor를 모두 본다.
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        auto resent = world.With<TerrainProxy>(
+            actor, [](TerrainProxy& proxy) noexcept { return proxy.ResendRenderValues(); });
+        if (!resent && resent.Error() == ErrorCode::OutOfMemory) {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain actor (slot {Slot}) kept its previous LOD render values after a "
+                       "console variable changed: {Error}",
+                       actor.slot, ErrorCodeName(resent.Error()));
+        }
+    });
+}
+
 void TerrainWorldSubsystem::Deinitialize(World& world) noexcept {
     (void)world;
     infos_.Clear();
     proxies_.Clear();
+    lodGroups_.Clear();
     world_ = nullptr;
 }
 
@@ -107,6 +135,14 @@ const TerrainInfo* TerrainWorldSubsystem::FindInfo(const Guid& guid) const noexc
 
     return nullptr;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+TerrainSelection* TerrainWorldSubsystem::FindSelection(const Guid& guid) noexcept {
+    const usize at = TerrainWorldLowerBound(infos_, guid);
+    const bool found = at < infos_.Size() && infos_[at]->TerrainGuid() == guid;
+    return found ? &infos_[at]->selection_ : nullptr;
+}
+#endif
 
 Result<void> TerrainWorldSubsystem::LodGroupMembers(uint32 key, Array<Guid>& out) const noexcept {
     out.Clear();
@@ -144,6 +180,9 @@ Result<TerrainInfo*> TerrainWorldSubsystem::FindOrCreateInfo(const Guid& guid) n
     }
 
     TerrainInfo* info = made.Value().Get();
+#if ROCKS_WITH_EDITOR_DATA
+    info->serial_ = ++lastInfoSerial_;
+#endif
     if (auto inserted = infos_.TryInsert(Move(made.Value()), at); !inserted) {
         return Result<TerrainInfo*>::Failure(inserted.Error());
     }
@@ -202,6 +241,9 @@ void TerrainWorldSubsystem::RegisterProxy(TerrainProxy& proxy) noexcept {
         info.subsectionSizeQuads_ = proxy.subsectionSizeQuads;
         info.numSubsections_ = proxy.numSubsections;
         info.lodGroupKey_ = proxy.lodGroupKey;
+#if ROCKS_WITH_EDITOR_DATA
+        info.selection_.Reset(proxy.componentSizeQuads);
+#endif
     } else if (info.componentSizeQuads_ != proxy.componentSizeQuads ||
                info.subsectionSizeQuads_ != proxy.subsectionSizeQuads ||
                info.numSubsections_ != proxy.numSubsections) {
@@ -401,6 +443,10 @@ void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noe
             (void)info.componentKeys_.Erase(value.component);
 #if ROCKS_WITH_EDITOR_DATA
             (void)info.mergeRequests_.Erase(value.component);
+            (void)info.editRevisions_.Erase(value.component);
+            (void)info.renderComponents_.Erase(value.component);
+            (void)info.renderWeights_.Erase(value.component);
+            info.selection_.RemoveComponents(Span<const ObjectHandle>(&value.component, 1));
 #endif
             return true;
         });
@@ -442,6 +488,13 @@ void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noe
     }
 
 #if ROCKS_WITH_EDITOR_DATA
+    for (usize index = 0; index < info.renderProxies_.Size(); ++index) {
+        if (info.renderProxies_[index] == proxy) {
+            (void)info.renderProxies_.TryRemoveAt(index);
+            break;
+        }
+    }
+
     for (usize index = 0; index < info.modifiedProxies_.Size(); ++index) {
         if (info.modifiedProxies_[index] == proxy) {
             (void)info.modifiedProxies_.TryRemoveAt(index);
@@ -489,6 +542,14 @@ bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
             (void)info.componentKeys_.Erase(value.component);
 #if ROCKS_WITH_EDITOR_DATA
             (void)info.mergeRequests_.Erase(value.component);
+            (void)info.editRevisions_.Erase(value.component);
+            (void)info.renderComponents_.Erase(value.component);
+            (void)info.renderWeights_.Erase(value.component);
+            info.selection_.RemoveComponents(Span<const ObjectHandle>(&value.component, 1));
+            // 남은 component의 배치를 다시 정한다(빠진 자리의 텍스처를 놓는다).
+            if (info.IsRegistered(value.proxy)) {
+                ReserveRenderData(info, value.proxy);
+            }
 #endif
             if (ProxyEntry* entry = proxies_.Find(value.proxy);
                 entry != nullptr && entry->components != 0) {
@@ -663,6 +724,10 @@ void TerrainWorldSubsystem::AddComponent(TerrainInfo& info, ObjectHandle proxy,
     }
 
     info.ComponentsChanged();
+#if ROCKS_WITH_EDITOR_DATA
+    // 새 component는 그 proxy의 heightmap 배치에 자리가 있어야 한다.
+    ReserveRenderData(info, proxy);
+#endif
     if (!info.hasBounds_) {
         info.boundsMin_ = key;
         info.boundsMax_ = key;
@@ -700,6 +765,12 @@ void TerrainWorldSubsystem::RemoveComponent(TerrainInfo& info, ObjectHandle comp
 
 #if ROCKS_WITH_EDITOR_DATA
     (void)info.mergeRequests_.Erase(component);
+    (void)info.editRevisions_.Erase(component);
+    (void)info.renderComponents_.Erase(component);
+    (void)info.renderWeights_.Erase(component);
+    info.selection_.RemoveComponents(Span<const ObjectHandle>(&component, 1));
+    // 남은 component의 배치를 다시 만든다(빈 텍스처와 자리를 돌려준다).
+    ReserveRenderData(info, proxy);
 #endif
 
     // 칸을 빼면 범위를 다시 구한다(UE와 같다).
@@ -826,6 +897,8 @@ Result<void> TerrainWorldSubsystem::RequestMerge(const Guid& terrainGuid, Object
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    // 예약이 실패해도 편집 소스는 이미 바뀌었다.
+    info->NoteEdited(component);
     if (TerrainMergeKind* existing = info->mergeRequests_.Find(component)) {
         *existing = *existing | kind;
         return Result<void>::Success();
@@ -849,6 +922,7 @@ Result<void> TerrainWorldSubsystem::RequestFullMerge(const Guid& terrainGuid,
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    info->NoteAllEdited();
     info->fullMerge_ = info->fullMerge_ | kind;
     return Result<void>::Success();
 }

@@ -463,7 +463,7 @@ CommandResult EditCommands::Select(const CommandHeader& header, const SelectionE
 
     // 바뀌지 않는 선택은 범위를 열지 않는다(Transaction 통지 없음 — 18.6절 명령 표).
     SelectionOutcome unchanged;
-    auto changes = document->Selection().WouldChange(edit, &unchanged);
+    auto changes = document->Selection().WouldChange(edit, &unchanged, &selectionFilter_);
     if (!changes) {
         Fail(result, changes.Error());
         result.revision = document->Revision();
@@ -485,7 +485,7 @@ CommandResult EditCommands::Select(const CommandHeader& header, const SelectionE
         return result;
     }
 
-    auto applied = document->Selection().Apply(edit);
+    auto applied = document->Selection().Apply(edit, &selectionFilter_);
     if (!applied && applied.Error() == ErrorCode::Busy) {
         Reject(result, CommandIssue::Busy, NoTargetIndex, applied.Error());
     } else if (!applied) {
@@ -499,6 +499,10 @@ CommandResult EditCommands::Select(const CommandHeader& header, const SelectionE
     CloseScope(history, begun.Value());
     result.revision = document->Revision();
     return result;
+}
+
+void EditCommands::SetSelectionFilter(SelectionFilter&& filter) noexcept {
+    selectionFilter_ = Move(filter);
 }
 
 EditCommands::Drag* EditCommands::FindDrag(const CommandHeader& header,

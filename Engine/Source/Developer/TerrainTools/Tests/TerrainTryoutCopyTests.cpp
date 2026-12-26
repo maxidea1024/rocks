@@ -34,11 +34,15 @@
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/Edit/TerrainEditDataFormat.h>
+#include <Terrain/Render/TerrainRenderTexture.h>
+#include <Terrain/Render/TerrainHeightmapSlot.h>
+#include <Terrain/Render/TerrainWeightmaps.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainHeightCodec.h>
 #include <Terrain/TerrainModule.h>
 #include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainTools/World/TerrainWorldRenderData.h>
 #include <TestSupport/Test.h>
 #include <World/Physics/HitResult.h>
 #include <World/Physics/QueryFilter.h>
@@ -49,6 +53,11 @@
 namespace rocks::test::terrain_tryout_copy_tests_file {
 
 namespace {
+
+// 두 component가 weightmap 한 장의 다른 채널에 칠한 layer와 그 이름이다.
+constexpr AssetId TryoutGrass{Guid{0x5452594f55544752ull, 1}};
+constexpr const char* TryoutGrassName = "Grass";
+constexpr uint8 TryoutGrassWeight = 40;
 
 // 가장 작은 component(7 quad × subsection 1 — 정점 8 × 8)다.
 constexpr int32 TryoutQuads = 7;
@@ -72,8 +81,9 @@ constexpr double TryoutMaxStep = 0.25;
 constexpr uint32 TryoutMaxSubsteps = 8;
 // 보간 높이와 평면 식 값의 허용 차이(cm — double 반올림)다.
 constexpr double TryoutHeightTolerance = 1e-9;
-// 칸마다 hook 블록이 있는 component 수다(편집 소스 component와 충돌 짝).
-constexpr usize TryoutNativeNodes = 2 * (sizeof(TryoutBases) / sizeof(TryoutBases[0]));
+// hook 블록이 있는 노드 수다(칸마다 편집 소스 component와 충돌 짝, 그리고 렌더 자료를 싣는 지형
+// Actor 하나).
+constexpr usize TryoutNativeNodes = 2 * (sizeof(TryoutBases) / sizeof(TryoutBases[0])) + 1;
 // trace를 쏘는 높이(cm)와 Jolt float 접점의 허용 오차(cm)다.
 constexpr double TryoutTraceTop = 5000.0;
 constexpr double TryoutHitTolerance = 0.05;
@@ -146,6 +156,20 @@ TerrainComponentEditData TryoutEditData(IntVec2 base) noexcept {
         }
     }
 
+    TerrainMergedWeights grass;
+    grass.layerInfo = TryoutGrass;
+    if (!grass.weights.TryResize(static_cast<usize>(TryoutSide) * TryoutSide)) {
+        platform::Fatal("Terrain tryout test weights could not be created");
+    }
+
+    for (usize vertex = 0; vertex < grass.weights.Size(); ++vertex) {
+        grass.weights[vertex] = static_cast<uint8>(TryoutGrassWeight + base.x + vertex);
+    }
+
+    if (!data.merged.weights.TryPushBack(Move(grass))) {
+        platform::Fatal("Terrain tryout test weights could not be added");
+    }
+
     return data;
 }
 
@@ -201,6 +225,11 @@ bool TryoutBuildLevel(World& edit, ObjectHandle& level, Array<ObjectHandle>& com
         return false;
     }
 
+    auto grassName = edit.Objects().Names()->TryIntern(TryoutGrassName);
+    if (!grassName) {
+        return false;
+    }
+
     for (const IntVec2 base : TryoutBases) {
         auto added = edit.AddComponent<TerrainComponent>(actor);
         if (!added) {
@@ -215,6 +244,15 @@ bool TryoutBuildLevel(World& edit, ObjectHandle& level, Array<ObjectHandle>& com
                 value.numSubsections = 1;
                 if (auto data = value.SetEditData(TryoutEditData(base)); !data) {
                     return data;
+                }
+
+                TerrainWeightmapAllocation grass(TerrainAllocator());
+                grass.layerInfo.asset = TryoutGrass;
+                grass.layerName = grassName.Value();
+                grass.channel = base.x / TryoutQuads;
+                if (auto placed = value.weightmapLayerAllocations.TryPushBack(Move(grass));
+                    !placed) {
+                    return placed;
                 }
 
                 // 등록이 맞출 자리에 미리 둔다(맞춤 Warning 없이).
@@ -302,6 +340,49 @@ Optional<double> TryoutTraceDown(const World& world, double x, double y) noexcep
     return Optional<double>{hit.impactPoint.z};
 }
 
+// 칸 base component의 렌더 자료 자리 사본이다. 읽지 못하면 false.
+bool TryoutHeightmapSlot(World& world, IntVec2 base, TerrainHeightmapSlot& out) noexcept {
+    TerrainWorldSubsystem* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
+    const TerrainInfo* info = subsystem == nullptr ? nullptr : subsystem->FindInfo(TryoutGuid());
+    if (info == nullptr) {
+        return false;
+    }
+
+    const IntVec2 key{base.x / TryoutQuads, base.y / TryoutQuads};
+    return world
+        .With<TerrainComponent>(
+            info->FindComponent(key),
+            [&](TerrainComponent& value) noexcept -> Result<void> {
+                const TerrainHeightmapSlot& slot = value.HeightmapSlot();
+                out.heightmap = slot.heightmap;
+                out.texelOffset = slot.texelOffset;
+                out.scaleBias = slot.scaleBias;
+                out.localBox = slot.localBox;
+                if (auto added = out.mipToMipMaxDeltas.TryAppend(slot.mipToMipMaxDeltas.View());
+                    !added) {
+                    return added;
+                }
+
+                return out.heightBlocks.TryAppend(slot.heightBlocks.View());
+            })
+        .IsOk();
+}
+
+// 칸 base component의 weightmap 묶음이다(없으면 null).
+SharedPtr<const TerrainWeightmaps> TryoutWeightmaps(World& world, IntVec2 base) noexcept {
+    SharedPtr<const TerrainWeightmaps> found;
+    TerrainWorldSubsystem* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
+    const TerrainInfo* info = subsystem == nullptr ? nullptr : subsystem->FindInfo(TryoutGuid());
+    if (info != nullptr) {
+        const IntVec2 key{base.x / TryoutQuads, base.y / TryoutQuads};
+        (void)world.With<TerrainComponent>(
+            info->FindComponent(key),
+            [&](TerrainComponent& value) noexcept { found = value.Weightmaps(); });
+    }
+
+    return found;
+}
+
 bool TryoutSameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     if (left.Size() != right.Size()) {
         return false;
@@ -336,10 +417,15 @@ TEST(TerrainTools_TryoutCopyCarriesEditData) {
     Array<ObjectHandle> components(editTypes.allocator);
     REQUIRE(TryoutBuildLevel(*edit, level, components));
 
+    // 렌더 자료를 만든다(셸에서는 병합 처리기의 Tick이 Tryout 시작 앞에서 한다).
+    auto built = TerrainWorldRenderData::Process(*edit, TryoutGuid());
+    REQUIRE(built);
+    CHECK(built.Value().builtHeightmaps == 1 && built.Value().builtWeightmaps == 1);
+
     REQUIRE(SyncLevelsForTryout(*edit));
     TryoutLevelBody body(editTypes.allocator);
     REQUIRE(EncodeLevelForTryout(editTypes.allocator, *edit, level, nullptr, body));
-    // native 노드는 hook이 있는 component 넷이다(편집 소스 component 둘과 충돌 짝 둘 — Actor·edit
+    // native 노드는 지형 Actor와 component 넷이다(편집 소스 component 둘과 충돌 짝 둘 — edit
     // layer는 hook이 없다).
     CHECK(body.nativeNodes.Size() == TryoutNativeNodes);
     CHECK(!body.nativeData.IsEmpty());
@@ -363,6 +449,51 @@ TEST(TerrainTools_TryoutCopyCarriesEditData) {
         REQUIRE(TryoutCollisionBytes(*edit, key, original));
         REQUIRE(TryoutCollisionBytes(*tryout, key, copied));
         CHECK(TryoutSameBytes(original.View(), copied.View()));
+    }
+
+    // 렌더 자료도 같다: 두 component가 사본 하나를 나누고 자리와 byte가 편집 World와 같다.
+    SharedPtr<TerrainRenderTexture> shared;
+    for (const IntVec2 base : TryoutBases) {
+        TerrainHeightmapSlot source;
+        TerrainHeightmapSlot target;
+        REQUIRE(TryoutHeightmapSlot(*edit, base, source));
+        REQUIRE(TryoutHeightmapSlot(*tryout, base, target));
+        REQUIRE(source.heightmap && target.heightmap);
+        CHECK(!(source.heightmap == target.heightmap));
+        CHECK(!shared || shared == target.heightmap);
+        shared = target.heightmap;
+        CHECK(target.texelOffset == source.texelOffset);
+        CHECK(target.scaleBias.x == source.scaleBias.x && target.scaleBias.z == source.scaleBias.z);
+        CHECK(target.localBox.max.z == source.localBox.max.z);
+        CHECK(target.mipToMipMaxDeltas.Size() == source.mipToMipMaxDeltas.Size());
+        REQUIRE(!source.heightBlocks.IsEmpty() &&
+                target.heightBlocks.Size() == source.heightBlocks.Size());
+        for (usize block = 0; block < source.heightBlocks.Size(); ++block) {
+            CHECK(target.heightBlocks[block].x == source.heightBlocks[block].x &&
+                  target.heightBlocks[block].y == source.heightBlocks[block].y);
+        }
+
+        CHECK(TryoutSameBytes(target.heightmap->MipChain(), source.heightmap->MipChain()));
+    }
+
+    // weightmap도 두 component가 사본 한 장을 나눈다. 이름은 Tryout World의 pool에 든다.
+    SharedPtr<TerrainRenderTexture> sharedWeights;
+    for (const IntVec2 base : TryoutBases) {
+        const SharedPtr<const TerrainWeightmaps> source = TryoutWeightmaps(*edit, base);
+        const SharedPtr<const TerrainWeightmaps> target = TryoutWeightmaps(*tryout, base);
+        REQUIRE(source && target);
+        REQUIRE(source->textures.Size() == 1 && target->textures.Size() == 1);
+        CHECK(!(source->textures[0] == target->textures[0]));
+        CHECK(!sharedWeights || sharedWeights == target->textures[0]);
+        sharedWeights = target->textures[0];
+        CHECK(TryoutSameBytes(source->textures[0]->MipChain(), target->textures[0]->MipChain()));
+        REQUIRE(target->allocations.Size() == 1);
+        const TerrainWeightmapAllocation& copy = target->allocations[0];
+        CHECK(copy.layerInfo.asset == TryoutGrass && copy.textureIndex == 0);
+        CHECK(copy.channel == base.x / TryoutQuads);
+        auto name = tryout->Objects().Names()->TryFind(TryoutGrassName);
+        REQUIRE(name);
+        CHECK(copy.layerName == name.Value());
     }
 
     // Tryout World 높이 질의가 편집 World와 같고 평면 식의 값이다(병합 높이가 x·y에 선형이라

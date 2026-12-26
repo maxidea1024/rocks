@@ -1,6 +1,8 @@
 #include "AssetFixtureValues.h"
 
 #include <AssetRuntime/AssetTypeHooks.h>
+#include <AssetRuntime/PackageAssetRemap.h>
+#include <Core/Text/StringBuilder.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 에셋 타입 hook 표 시험이다(Docs/Design/AssetSystem 7.1절 15 — A2c1): base 사슬의 가장
@@ -154,6 +156,35 @@ TEST(AssetTypeHooks_NearestAndCallBase) {
     REQUIRE(table.CollectBuildDependencies(registry, access, ObjectHandle{}, TestAssetType(),
                                            AssetId{}, noDependencies));
     CHECK(none.Tags().IsEmpty() && noDependencies.Dependencies().IsEmpty());
+}
+
+// 에셋 값 태그(AddAsset): 값은 36자 id이고, 복제 문맥의 sink는 원본 자신을 사본 id로, 표에 있는
+// id를 그 사본 id로 바꾼다(표에 없는 id·Add의 글 값은 그대로). null id는 InvalidArgument다.
+TEST(AssetTypeHooks_AssetTagRemap) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    char storage[4][40] = {};
+    StringView text[4];
+    const AssetId ids[] = {FixedId(2610), FixedId(2611), FixedId(2612), FixedId(2613)};
+    for (usize index = 0; index < 4; ++index) {
+        FixedStringBuilder builder{Span<char>(storage[index])};
+        REQUIRE(builder.TryAppendFormat("{}", ids[index]));
+        text[index] = builder.View();
+    }
+
+    AssetTagSink plain(env.allocator);
+    REQUIRE(plain.AddAsset("Uses", ids[0]) && plain.AddAsset("Uses", ids[0]));
+    CHECK(plain.Tags().Size() == 1 && HasTag(plain, "Uses", text[0]));
+    CHECK(plain.AddAsset("Uses", AssetId{}).Error() == ErrorCode::InvalidArgument);
+    CHECK(plain.AddAsset("", ids[0]).Error() == ErrorCode::InvalidArgument);
+
+    const PackageAssetRemap remap[] = {{ids[0], ids[1]}};
+    AssetTagSink copy(env.allocator, ids[2], ids[3], remap);
+    REQUIRE(copy.AddAsset("Mapped", ids[0]) && copy.AddAsset("Self", ids[2]) &&
+            copy.AddAsset("Outside", ids[1]) && copy.Add("Text", text[0]));
+    CHECK(copy.Tags().Size() == 4);
+    CHECK(HasTag(copy, "Mapped", text[1]) && HasTag(copy, "Self", text[3]) &&
+          HasTag(copy, "Outside", text[1]) && HasTag(copy, "Text", text[0]));
 }
 
 // 오류(7.1절 15): 0 타입·hook 둘 다 null InvalidArgument, 같은 타입 두 번 AlreadyExists. hook의

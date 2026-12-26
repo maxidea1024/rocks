@@ -511,7 +511,8 @@ Result<void> ResolveMaterials(ExtractState& state) noexcept {
     state.bakeView.capabilityTier = facts->capabilityTier;
     uint64 opens = 0;
     EditorDependencyOpener opener(state.packages, opens);
-    const MaterialCookGatherContext gather{&registry, state.packages.Access(), &opener};
+    const MaterialCookGatherContext gather{&registry, state.packages.Access(), &opener,
+                                           &catalog.Nodes()};
     const auto translate = [&](extract_materials::BakeMaterialUse use,
                                Span<MaterialRecord> records) noexcept {
         if (records.IsEmpty()) {

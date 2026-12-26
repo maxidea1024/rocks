@@ -37,6 +37,7 @@ struct TerrainWorldMergeEntry {
     TerrainMergeKind requested = TerrainMergeKind::None;
     bool heightsMerged = false;
     bool heightsFailed = false;
+    // 법선 값이 하나라도 바뀌었다(이웃을 병합하며 쓴 경계 한 줄 포함).
     bool normalsWritten = false;
     bool weightsMerged = false;
     bool weightsFailed = false;
@@ -100,7 +101,8 @@ void TerrainWorldMergeNormals(TerrainWorldMergeState& state) noexcept;
 void TerrainWorldMergeBounds(TerrainWorldMergeState& state) noexcept;
 void TerrainWorldMergeWeights(TerrainWorldMergeState& state,
                               TerrainPaintLayerSource& paintLayers) noexcept;
-void TerrainWorldMergeAllocations(TerrainWorldMergeState& state) noexcept;
+void TerrainWorldMergeAllocations(TerrainWorldMergeState& state,
+                                  TerrainPaintLayerSource& paintLayers) noexcept;
 void TerrainWorldMergeCollision(TerrainWorldMergeState& state,
                                 TerrainCollisionSource& collision) noexcept;
 

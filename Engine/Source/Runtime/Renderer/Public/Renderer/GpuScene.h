@@ -69,6 +69,8 @@ struct GpuSceneExternalEntry {
     Vec3d actorWorldPosition;
     // local bounds(머티리얼 object bounds 공급 — 21.6.1절)다.
     RenderLocalBounds localBounds;
+    // 편집 선택 표시(RenderInstanceEditorSelectionMask 안의 비트 — 45.2.13절)다.
+    uint32 editorFlags = 0;
 };
 
 // 이어진 GPU 행 구간 하나다. 자료는 UploadData()의 [firstFloat4, firstFloat4 + rowCount × 12)이다.

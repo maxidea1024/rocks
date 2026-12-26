@@ -4,6 +4,9 @@
 #include "SandboxPadSettings.h"
 #include "SandboxSounds.h"
 #include "SandboxSpawn.h"
+#include "SandboxTestAssets.h"
+#include "SourceShowcase.h"
+#include "SourceShowcases.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -412,15 +415,6 @@ public:
     }
 };
 
-// 기본 맵: 원점의 PlayerStart 하나.
-// 시험 콘텐츠 정적 메시다(Programs/Sandbox/TestContent/Content/Meshes — rocks-43 교환 임포트).
-// 쿠킹에 없으면(엔진 전용 쿠킹) 메시 로드가 Warning을 남기고 그리지 않는다.
-constexpr AssetId SandboxCubeMesh{Guid{0x47af4bbbfb354535ull, 0x956f52a01b8ca40aull}};
-constexpr AssetId SandboxPlaneMesh{Guid{0x74d9c9a9762f436aull, 0xaa3460b541a78ff7ull}};
-// DefaultLit 상수 머티리얼이다(Programs/Sandbox/TestContent/Content/Materials/M_LitConstant —
-// Renderer 24.5절 RS1d·RS1e).
-constexpr AssetId SandboxLitMaterial{Guid{0x11402a51dd1d41ebull, 0x9a5307fe364c439dull}};
-
 // `--debug-text`의 글자다(Docs/Design/EngineRuntime 45.10절). 앞 글자는 정육면체에서 카메라 쪽 왼쪽
 // 위 꼭짓점에 붙고, 뒤 글자는 카메라 뒤라 보이지 않아야 한다.
 void DrawSandboxDebugText(World& world, const Vec3d& cubeCenter) noexcept {
@@ -442,9 +436,13 @@ void DrawSandboxDebugText(World& world, const Vec3d& cubeCenter) noexcept {
 // 채운다(Docs/Design/MaterialSystem 20장).
 Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept {
     const auto& game = *static_cast<const SandboxGame*>(context);
+    if (game.sourceShowcase != nullptr) {
+        return game.sourceShowcase->Populate(world);
+    }
+
     if (game.showcase == SandboxShowcase::Materials) {
         return PopulateMaterialShowcase(world, game.showcaseTour, game.sky, game.showcaseFocus,
-                                        game.showcaseMaterials);
+                                        game.showcaseRecolor, game.showcaseMaterials);
     }
 
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
@@ -543,6 +541,10 @@ SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowca
     worldSubsystems[9] = rocks::SubtitleDisplaySubsystem::Type();
     // 플레이어 시점을 받는다(Docs/Design/UiToolkit 53.11.4절). 디버그 글자도 이 시점으로 보인다.
     worldSubsystems[10] = rocks::ui::WorldWidgetSubsystem::Type();
+#if SANDBOX_EDITOR_SOURCE
+    // 지형 색인(Docs/Design/Terrain 2.7절)이다.
+    worldSubsystems[11] = SourceShowcaseWorldSubsystem();
+#endif
     config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();
     config.defaultMap.name = "Main";

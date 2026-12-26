@@ -59,6 +59,9 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagEditorSubdued = 8;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagWorldOffsetOff = 16;
 // 비트 5 = Masked 머티리얼 때문에 render.polyte.allow_masked가 켜져야 Polyte로 그린다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagPolyteMasked = 32;
+// 비트 16–20 = 선택 외곽선 묶음 번호(RenderInstanceEditorOutlineMask — Renderer 45.2.13절)다.
+ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceEditorOutlineShift = 16;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceEditorOutlineMask = 31;
 // actor float4 w = 편집 Wireframe 색(sRGB 8bit — Renderer 42.5c절 RN6c) r + g·256 + b·65536을
 // 정수값 float로 담는다(2^24 미만이라 정확하다).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneWireframeGreenScale = 256;

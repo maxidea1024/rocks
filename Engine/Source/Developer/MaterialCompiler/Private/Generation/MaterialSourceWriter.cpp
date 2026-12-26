@@ -10,7 +10,6 @@
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <Platform/Memory.h>
 
-#include "../Translation/CustomOutputTable.h"
 #include "EntryDefineNames.h"
 #include "HlslFloatLiteral.h"
 #include "IrResultQueries.h"
@@ -793,7 +792,7 @@ Result<void> SourceWriter::LibraryCall(const IrValue& value) noexcept {
 }
 
 Result<void> SourceWriter::CustomName(uint32 function) noexcept {
-    // MaterialCustom_<NodeId high 16 hex>_<표 번호>다.
+    // MaterialCustom_<NodeId high 16 hex>_<테이블 번호>다.
     const Span<const IrCustomFunction> functions = module_.CustomFunctions().Functions();
     if (function >= functions.Size()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -1003,7 +1002,7 @@ bool SourceWriter::InvolvesDouble(const IrValue& value) const noexcept {
     if (value.op == IrOp::Extern || value.op == IrOp::Branch || value.op == IrOp::Library ||
         value.op == IrOp::CustomArguments || value.op == IrOp::CustomCall ||
         value.op == IrOp::CustomOutput) {
-        // 문맥 값은 표 타입 그대로(접근자), 분기는 대입문이라 Double도 같은 철자다.
+        // 문맥 값은 테이블 타입 그대로(접근자), 분기는 대입문이라 Double도 같은 철자다.
         return false;
     }
 
@@ -1278,7 +1277,7 @@ Result<void> SourceWriter::ConstantRead(IrValueId id) noexcept {
 }
 
 Result<void> SourceWriter::Collection(const IrValue& value) noexcept {
-    // materialCollection<k>Vectors[i]다(k는 모듈 컬렉션 표 번호 — asset id 순).
+    // materialCollection<k>Vectors[i]다(k는 모듈 컬렉션 테이블 번호 — asset id 순).
     const Guid asset{value.immediate[0], value.immediate[1]};
     const Span<const IrCollection> collections = module_.Collections();
     usize slot = collections.Size();
@@ -1325,7 +1324,7 @@ Result<void> SourceWriter::TextureDeclarations() noexcept {
         return defined;
     }
 
-    // SVT가 있을 때만 표본 함수를 include한다(6.14절 7항).
+    // SVT가 있을 때만 샘플 함수를 include한다(6.14절 7항).
     bool sparseVolumes = false;
     for (const IrTexture& texture : table) {
         sparseVolumes = sparseVolumes || texture.kind == IrTextureKind::SparseVolumeTexture;
@@ -1349,7 +1348,7 @@ Result<void> SourceWriter::TextureDeclarations() noexcept {
             continue;
         }
 
-        // slot마다 샘플러 출처 하나다(6.10절 텍스처 표 — Custom 인자 텍스처도 자기 출처 slot).
+        // slot마다 샘플러 출처 하나다(6.10절 텍스처 테이블 — Custom 인자 텍스처도 자기 출처 slot).
         const bool own = table[slot].sampler == IrTextureSampler::Own;
 
         const StringView type = TextureTypeName(table[slot].kind);
@@ -2749,34 +2748,37 @@ Result<void> SourceWriter::CustomOutputDefines() noexcept {
     }
 
     // 종류마다 출력 수(UE NUM_MATERIAL_OUTPUTS_), 결과가 있는 번호마다 존재(UE HAVE_)다.
-    for (const detail::CustomOutputKind& kind : detail::CustomOutputKinds()) {
-        const IrEntry entry = kind.frequency == detail::CustomOutputFrequency::Pixel
+    for (const IrCustomOutput& output : module_.CustomOutputs()) {
+        const IrEntry entry = output.frequency == MaterialCustomOutputFrequency::Pixel
                                   ? IrEntry::CustomOutput
                                   : IrEntry::CustomOutputVertex;
+        StringBuilder<> lines(allocator_);
+        lines << "#define MATERIAL_CUSTOM_OUTPUT_" << output.defineName << " " << output.count
+              << "\n";
         bool any = false;
-        for (const detail::CustomOutputInput& input : kind.inputs) {
-            any = any || FindResult(entry, input.slot) != nullptr;
+        for (uint32 index = 0; index < output.count; ++index) {
+            StringBuilder<> slot(allocator_);
+            slot << output.name << index;
+            if (auto status = slot.Status(); !status) {
+                return status;
+            }
+
+            if (FindResult(entry, slot.View()) != nullptr) {
+                any = true;
+                lines << "#define MATERIAL_HAS_CUSTOM_OUTPUT_" << output.defineName << index
+                      << " 1\n";
+            }
         }
 
         if (!any) {
             continue;
         }
 
-        StringBuilder<> count(allocator_);
-        count << "#define MATERIAL_CUSTOM_OUTPUT_" << kind.defineName << " "
-              << static_cast<uint32>(kind.inputs.Size()) << "\n";
-        for (usize index = 0; index < kind.inputs.Size(); ++index) {
-            if (FindResult(entry, kind.inputs[index].slot) != nullptr) {
-                count << "#define MATERIAL_HAS_CUSTOM_OUTPUT_" << kind.defineName
-                      << static_cast<uint32>(index) << " 1\n";
-            }
-        }
-
-        if (auto status = count.Status(); !status) {
+        if (auto status = lines.Status(); !status) {
             return status;
         }
 
-        if (auto written = Raw(count.View()); !written) {
+        if (auto written = Raw(lines.View()); !written) {
             return written;
         }
     }
@@ -2799,23 +2801,30 @@ Result<void> SourceWriter::CustomOutputFunctions() noexcept {
          "(in MaterialVertexInputs c)"},
         {IrEntry::CustomOutputVertexPrevious, "float4 EvaluateMaterialCustomOutputPrevious_",
          "(in MaterialVertexInputs c)"}};
-    for (const detail::CustomOutputKind& kind : detail::CustomOutputKinds()) {
-        const Span<const Variant> variants = kind.frequency == detail::CustomOutputFrequency::Pixel
-                                                 ? Span<const Variant>(PixelVariants)
-                                                 : Span<const Variant>(VertexVariants);
+    for (const IrCustomOutput& output : module_.CustomOutputs()) {
+        const Span<const Variant> variants =
+            output.frequency == MaterialCustomOutputFrequency::Pixel
+                ? Span<const Variant>(PixelVariants)
+                : Span<const Variant>(VertexVariants);
         for (const Variant& variant : variants) {
-            for (const detail::CustomOutputInput& input : kind.inputs) {
-                if (FindResult(variant.entry, input.slot) == nullptr) {
+            for (uint32 index = 0; index < output.count; ++index) {
+                StringBuilder<> slot(allocator_);
+                slot << output.name << index;
+                if (auto status = slot.Status(); !status) {
+                    return status;
+                }
+
+                if (FindResult(variant.entry, slot.View()) == nullptr) {
                     continue;
                 }
 
                 StringBuilder<> signature(allocator_);
-                signature << variant.prefix << input.slot << variant.inputs;
+                signature << variant.prefix << slot.View() << variant.inputs;
                 if (auto status = signature.Status(); !status) {
                     return status;
                 }
 
-                if (auto function = ScalarFunction(signature.View(), variant.entry, input.slot,
+                if (auto function = ScalarFunction(signature.View(), variant.entry, slot.View(),
                                                    "float4(0.0, 0.0, 0.0, 0.0)");
                     !function) {
                     return function;

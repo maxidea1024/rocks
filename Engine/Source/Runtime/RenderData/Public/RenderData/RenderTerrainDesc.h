@@ -10,6 +10,7 @@
 #include <Core/Math/Vector4.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMeshDesc.h>
+#include <RenderData/TerrainHeightBlocks.h>
 
 // 지형 렌더 값이다(Docs/Design/Renderer 45.2.2절 TNR1 — UE FLandscapeComponentSceneProxy가
 // component 에서 읽는 값의 렌더 몫). 게임 lane의 WorldIntegration이 지형 component 값(Terrain 모듈
@@ -74,8 +75,9 @@ struct TerrainRenderDesc {
     // 값으로 싣는다, Renderer 45.2.9절). WorldIntegration이 삽입 텍스처 등록부에서 채운다(공급자
     // 값은 무시한다). x·y > 0이다.
     IntVec2 heightmapSize{};
-    // heightmap 내용 revision이다(WorldIntegration이 그 삽입 텍스처의 사각형 갱신마다 올린다 —
-    // 그림자 캐시 서명이 읽는다, 45.2.9절).
+    // 이 component가 읽는 heightmap texel의 내용 번호다. WorldIntegration이 갱신 사각형이 이
+    // component의 영역과 겹칠 때만 올린다(공급자 값은 무시한다 — 45.2.12절). 그림자 캐시 서명과
+    // voxel 바뀜 추적이 읽는다.
     uint32 heightmapRevision = 0;
     // weightmap UV scale·bias와 subsection offset(UE WeightmapUVScaleBias·WeightmapSubsectionOffset
     // — weightmap 텍스처는 머티리얼 파라미터다)이다.
@@ -84,11 +86,10 @@ struct TerrainRenderDesc {
 
     // --- 머티리얼 ---
     // 머티리얼 목록과 LOD마다 그 목록 번호(UE LODIndexToMaterialIndex — 수가 lastLodIndex + 1)다.
-    // null 머티리얼은 엔진 기본 머티리얼로 그린다. 지형 모듈은 비워 두고 WorldIntegration이 채운다.
+    // null 머티리얼은 엔진 기본 머티리얼로 그린다. 구멍이 있는 component는 구멍을 뚫는 머티리얼을
+    // 목록에 넣는다(Terrain 14.7.1절). 지형 모듈은 비워 두고 WorldIntegration이 채운다.
     Span<const RenderMaterialId> materials;
     Span<const uint8> lodToMaterial;
-    // 구멍 머티리얼(구멍이 있는 component만 — 없으면 null)이다.
-    RenderMaterialId holeMaterial;
 
     // --- LOD 설정(Terrain 3.1절 1의 결과 — UE FLandscapeRenderSystem LOD 값) ---
     // 기본값은 UE 지형 기본값(LOD0ScreenSize 0.5, LOD0DistributionSetting 1.25,
@@ -119,11 +120,30 @@ struct TerrainRenderDesc {
     // bCastContactShadow — 둘 다 기본 참, base pass 스텐실 기준 값·그리기 flag가 읽는다, 45.2.9절).
     bool receivesDecals = true;
     bool castContactShadow = true;
+    // 장면에서 뚫린 자리로 그린다(UE ALandscapeProxy::bHoldout — Renderer 46.5절 HO2). view가
+    // primitive alpha holdout을 켰을 때만 뜻이 있다.
+    bool holdout = false;
+    // 투명 머티리얼일 때 광원마다 볼륨 반투명 그림자를 드리운다(UE bCastVolumetricTranslucentShadow
+    // ∧ 동적 그림자 시전 — Renderer 45.2.12절 TNR1d2).
+    bool castVolumetricTranslucentShadow = false;
+    // 투명·굴절·물의 그리기 순서 첫 키다(UE TranslucencySortPriority — 작은 값을 먼저 그린다,
+    // 같으면 먼 것부터). 메시는 0이다.
+    int32 translucencySortPriority = 0;
+    // 편집 선택 표시다(RenderInstanceEditorSelectionMask 안의 비트 — SceneChangeList.h, 45.2.13절).
+    // WorldIntegration이 채운다(공급자 값은 무시한다). 표시만 바뀌면 terrainEditorFlagUpdates로
+    // 보낸다.
+    uint32 editorFlags = 0;
     // 최대 그리기 거리(cm — 0 = 끝없음)다.
     double maxDrawDistance = 0.0;
 
     // mip 사이 최대 높이 차(LOD 오차 bounds 보정 — UE MipToMipMaxDeltas)다.
     Span<const float> mipToMipMaxDeltas;
+
+    // 높이 묶음마다 local 높이의 (최소, 최대)다(배치는 TerrainHeightBlocks.h — 45.2.12절).
+    // voxel 점유가 표면이 지나는 자리만 잡는 데 쓴다. 비우면 component 상자 전체를 표면으로 본다.
+    // 수는 0이거나 TerrainHeightBlockCount(componentSizeQuads)다. voxel 바뀜 추적은 이 값을
+    // 비교하지 않는다: 높이가 바뀌면 heightmap 내용 번호(heightmapRevision)도 함께 올라야 한다.
+    Span<const Vec2> heightBlocks;
 };
 
 struct RenderTerrainAdd {
@@ -135,6 +155,12 @@ struct RenderTerrainAdd {
 struct RenderTerrainUpdate {
     RenderTerrainId id;
     TerrainRenderDesc desc;
+};
+
+// 편집 선택 표시 교체다(TerrainRenderDesc::editorFlags — 다른 값은 그대로다).
+struct RenderTerrainEditorFlagsUpdate {
+    RenderTerrainId id;
+    uint32 editorFlags = 0;
 };
 
 } // namespace rocks::render

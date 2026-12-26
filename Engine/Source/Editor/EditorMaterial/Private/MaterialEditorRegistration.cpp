@@ -7,7 +7,6 @@
 #include "Apply/MaterialApplyFlow.h"
 #include "EditorMaterialLog.h"
 #include "MaterialEditorCreate.h"
-#include "MaterialEditorVisuals.h"
 #include "MaterialEditorWindow.h"
 #include "MaterialNodeKeys.h"
 #include "Preview/MaterialPreview.h"
@@ -40,7 +39,6 @@
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <GraphView/GraphEditorActions.h>
 #include <GraphView/GraphEditorCommandIds.h>
-#include <GraphView/GraphVisualRegistry.h>
 #include <Localization/Loc.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
@@ -51,9 +49,9 @@
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookTarget.h>
 #include <MaterialCook/MaterialReferenceSync.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
-#include <Platform/Fatal.h>
 #include <Platform/File.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 #include <TargetProfiles/TargetProfile.h>
@@ -183,7 +181,10 @@ MaterialEditorCommandEntry(StringView name, Guid command, ui::VectorImageKey ico
 } // namespace
 
 MaterialEditorRegistration::MaterialEditorRegistration(Allocator& allocator) noexcept
-    : allocator_(allocator), windows_(allocator) {
+    : allocator_(allocator), windows_(allocator),
+      catalog_(allocator, {.context = this,
+                           .anyWindow = &MaterialEditorRegistration::AnyWindow,
+                           .closeSessions = &MaterialEditorRegistration::CloseSessions}) {
 }
 
 MaterialEditorRegistration::~MaterialEditorRegistration() noexcept {
@@ -333,25 +334,8 @@ void MaterialEditorRegistration::Release() noexcept {
     kind_.Reset();
     menuOwner_.Reset();
     ReleaseCommands();
-    if (catalog_) {
-        // 셸이 살아 있으면 이 등록부의 그래프 세션을 닫는다(창을 닫아도 세션은 남는다 — 5.1절).
-        // 셸이 끝났으면 세션은 셸 그래프 편집 기반과 함께 이미 없다(5.8절 ME1c 세부 8).
-        GraphEditing* graphs = extensions_ != nullptr ? extensions_->Graphs() : nullptr;
-        if (graphs != nullptr) {
-            if (auto closed = graphs->CloseSessions(catalog_->Registry()); !closed) {
-                Log::Error(LogEditorMaterial,
-                           "The material graph sessions could not be closed ({Error}); the "
-                           "material node registry is kept",
-                           ErrorCodeName(closed.Error()));
-                // 세션이 등록부를 가리키므로 부수지 않는다(5.5절 사용 예 — 의도한 누수다).
-                (void)catalog_.Release();
-            }
-        }
-
-        catalog_.Reset();
-    }
-
-    visuals_.Reset();
+    // extensions_를 비우기 전에 놓는다(셸이 살아 있으면 그래프 세션을 닫아야 한다).
+    catalog_.Release();
     preferences_.Detach();
     extensions_ = nullptr;
     commands_ = nullptr;
@@ -619,8 +603,15 @@ Result<void> MaterialEditorRegistration::SyncReferences(const AssetPreSaveArgs& 
     // 참조 맞춤이 연 의존 패키지는 열어 둔다(5.4절 — 닫으면 저장 경로가 다시 연다).
     uint64 opens = 0;
     EditorDependencyOpener opener(args.packages, opens);
-    const MaterialCookGatherContext gather{
-        .registry = &args.packages.Registry(), .access = args.packages.Access(), .opener = &opener};
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    if (!nodes) {
+        return Result<void>::Failure(nodes.Error());
+    }
+
+    const MaterialCookGatherContext gather{.registry = &args.packages.Registry(),
+                                           .access = args.packages.Access(),
+                                           .opener = &opener,
+                                           .nodes = nodes.Value().Get()};
     bool changed = false;
     return SyncMaterialReferences(gather, args.object, changed);
 }
@@ -657,7 +648,7 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
     NamePool* names = args.details.assets != nullptr
                           ? args.details.assets->Packages().Registry().Names()
                           : nullptr;
-    if (auto ready = EnsureCatalog(names); !ready) {
+    if (auto ready = catalog_.Ensure(names); !ready) {
         return Result<AssetEditorContent>::Failure(ready.Error());
     }
 
@@ -676,11 +667,11 @@ Result<AssetEditorContent> MaterialEditorRegistration::Make(const AssetEditorArg
         .editor = &args,
         .commandSet = commandSet_,
         .extensions = extensions_,
-        .registry = &catalog_->MutableRegistry(),
-        .nodes = &catalog_->Catalog(),
+        .registry = &catalog_.Get()->MutableRegistry(),
+        .nodes = &catalog_.Get()->Catalog(),
         .catalog = catalog_.Get(),
         .target = ReadTarget(args.hostProfile),
-        .visuals = visuals_,
+        .visuals = catalog_.Visuals(),
         .generic = commands_ != nullptr ? commands_->FindSet(GenericCommandSetName) : nullptr,
         .graphEditor =
             commands_ != nullptr ? commands_->FindSet(GraphEditorCommandSetName) : nullptr,
@@ -749,7 +740,7 @@ Result<AssetId> MaterialEditorRegistration::Create(const AssetCreateArgs& args) 
         return Result<AssetId>::Failure(ErrorCode::NotReady);
     }
 
-    if (auto ready = EnsureCatalog(session->Packages().Registry().Names()); !ready) {
+    if (auto ready = catalog_.Ensure(session->Packages().Registry().Names()); !ready) {
         Log::Error(LogEditorMaterial,
                    "The material '{Path}' could not be created: the material node catalog is not "
                    "ready ({Error})",
@@ -758,7 +749,7 @@ Result<AssetId> MaterialEditorRegistration::Create(const AssetCreateArgs& args) 
         return Result<AssetId>::Failure(ready.Error());
     }
 
-    const nodegraph::NodeTypeRegistry* registry = &catalog_->Registry();
+    const nodegraph::NodeTypeRegistry* registry = &catalog_.Get()->Registry();
     const auto init = AssetCreateInitializer::CreateLambda(
         [registry](const AssetCreateInitArgs& initArgs) noexcept {
             return FillNewMaterial(*registry, initArgs);
@@ -803,47 +794,23 @@ bool MaterialEditorRegistration::SelfCheck(ui::Element& content,
     return false;
 }
 
-void MaterialEditorCatalogDeleter::operator()(MaterialCookCatalog* catalog) const noexcept {
-    DestroyAt(catalog);
-    if (!allocator->Deallocate(catalog)) {
-        platform::Fatal("The material editor catalog storage could not be released");
+bool MaterialEditorRegistration::AnyWindow(void* context) noexcept {
+    const auto& self = *static_cast<const MaterialEditorRegistration*>(context);
+    for (const WeakPtr<MaterialEditorWindow>& weak : self.windows_) {
+        if (weak.Lock()) {
+            return true;
+        }
     }
+
+    return false;
 }
 
-Result<void> MaterialEditorRegistration::EnsureCatalog(NamePool* names) noexcept {
-    if (catalog_) {
-        return Result<void>::Success();
-    }
-
-    if (names == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    auto storage = allocator_.Allocate(sizeof(MaterialCookCatalog), alignof(MaterialCookCatalog));
-    if (!storage) {
-        return Result<void>::Failure(storage.Error());
-    }
-
-    UniquePtr<MaterialCookCatalog, MaterialEditorCatalogDeleter> made(
-        InitializeAt<MaterialCookCatalog>(storage.Value(), allocator_, *names),
-        MaterialEditorCatalogDeleter{&allocator_});
-    if (auto ready = made->Initialize(); !ready) {
-        Log::Error(LogEditorMaterial, "The material node catalog could not be built ({Error})",
-                   ErrorCodeName(ready.Error()));
-        return ready;
-    }
-
-    // 그래프 색 테이블은 catalog 등록부로 만든다(ME1c2b 세부 5 — 실패면 창을 열지 않는다).
-    auto visuals = MakeMaterialEditorVisuals(allocator_, made->Registry());
-    if (!visuals) {
-        Log::Error(LogEditorMaterial, "The material graph colors could not be built ({Error})",
-                   ErrorCodeName(visuals.Error()));
-        return Result<void>::Failure(visuals.Error());
-    }
-
-    visuals_ = Move(visuals.Value());
-    catalog_ = Move(made);
-    return Result<void>::Success();
+Result<usize>
+MaterialEditorRegistration::CloseSessions(void* context,
+                                          const nodegraph::NodeTypeRegistry& registry) noexcept {
+    const auto& self = *static_cast<const MaterialEditorRegistration*>(context);
+    GraphEditing* graphs = self.extensions_ != nullptr ? self.extensions_->Graphs() : nullptr;
+    return graphs != nullptr ? graphs->CloseSessions(registry) : Result<usize>::Success(0);
 }
 
 } // namespace rocks::editor

@@ -1,0 +1,43 @@
+// VoxelConeTracing 지형 voxel화 CS다(Docs/Design/Renderer 45.2.12절 TNR1d3c). 스레드마다 지형 LOD 칸 하나를
+// 삼각형 둘로 나눠 brick에 voxel화한다. 정점 위치와 높이는 정점 셰이더(TerrainVertexFetch.rsh
+// ComputeTerrainVertex)가 morph 없는 정수 LOD에서 내는 값과 같다: 한 LOD 안의 정점은 subsection 폭에 고르게
+// 놓이고, 높이는 그 LOD heightmap mip의 texel 하나다. 칸의 대각선은 공유 기하(BuildTerrainSharedGeometry)와
+// 같은 (0, 0)–(1, 1)이다. 구멍·마스크는 보지 않는다(마스크 메시의 opacity와 같다).
+//
+// dispatch 하나가 component 하나의 subsection 하나에서 이번 페이지와 겹치는 칸 범위다(CPU
+// AppendTerrainVoxelPatches). CPU 짝은 Renderer/VoxelConeTracing.cpp ComputeVoxelizeReference다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/VoxelizeTerrainConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VoxelizeTerrainParameters.rsh"
+#include "/Engine/Private/VertexInput/TerrainHeight.rsh"
+#include "/Engine/Private/VoxelConeTracing/VoxelTriangle.rsh"
+
+// LOD 정점(subsection 안 정수 좌표)의 brick voxel 좌표다.
+float3 TerrainVoxelVertex(uint2 vertex) {
+    const float2 lodPosition = float2(vertex) * VoxelizeTerrainPass.placement.zw;
+    const float4 toTexel = VoxelizeTerrainPass.texelScaleBias;
+    // 정점 셰이더의 point sampling이 고르는 texel과 같다(좌표가 texel 가장자리에 놓이지 않는다 — bias에 반 texel이 있다).
+    const int2 texel = int2(floor(lodPosition * toTexel.xy + toTexel.zw));
+    const float2 packed = voxelTerrainHeightmap.Load(int3(texel, int(VoxelizeTerrainPass.brick.w))).xy;
+    const float4 local =
+        float4(VoxelizeTerrainPass.placement.xy + lodPosition, TerrainDecodeHeight(packed), 1.0);
+    return float3(dot(VoxelizeTerrainPass.localToVoxel0, local),
+                  dot(VoxelizeTerrainPass.localToVoxel1, local),
+                  dot(VoxelizeTerrainPass.localToVoxel2, local));
+}
+
+[numthreads(8, 8, 1)]
+void VoxelizeTerrainOpacityCompute(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= VoxelizeTerrainPass.quads.z || id.y >= VoxelizeTerrainPass.quads.w) {
+        return;
+    }
+
+    const uint2 quad = VoxelizeTerrainPass.quads.xy + id.xy;
+    const float3 p00 = TerrainVoxelVertex(quad);
+    const float3 p10 = TerrainVoxelVertex(quad + uint2(1u, 0u));
+    const float3 p01 = TerrainVoxelVertex(quad + uint2(0u, 1u));
+    const float3 p11 = TerrainVoxelVertex(quad + uint2(1u, 1u));
+    const uint3 brick = VoxelizeTerrainPass.brick.xyz;
+    VoxelizeTriangle(p00, p11, p10, brick);
+    VoxelizeTriangle(p00, p01, p11, brick);
+}

@@ -8,10 +8,10 @@ namespace rocks::material {
 
 namespace {
 
-// IR hash 바이트의 형식 표지다(형식을 바꾸면 올린다).
+// IR hash 바이트의 형식 마커다(형식을 바꾸면 올린다).
 constexpr uint32 IrHashFormatVersion = 4;
 
-// 아직 옮기지 않은 Custom 함수 표지다.
+// 아직 옮기지 않은 Custom 함수 마커다.
 constexpr uint32 NoCustomFunction = NumericLimits<uint32>::Max();
 
 // 깊이 우선 순회 칸 하나다(재귀 없이 — 그래프가 깊어도 스택을 넘지 않는다).
@@ -136,6 +136,24 @@ Result<void> BuildIrModule(const IrBuilder& builder, Span<const IrResult> result
     }
 
     out.results_ = Move(ordered);
+    // 글은 빌린 곳(번역기, 노드를 등록한 모듈)보다 오래 살아야 하므로 모듈로 옮긴다.
+    for (IrResult& result : out.results_) {
+        auto slot = out.texts_.Store(result.slot);
+        if (!slot) {
+            return FailBuild(out, Result<void>::Failure(slot.Error()));
+        }
+
+        result.slot = slot.Value();
+    }
+
+    for (IrValue& value : out.values_) {
+        auto pin = out.texts_.Store(value.site.pin);
+        if (!pin) {
+            return FailBuild(out, Result<void>::Failure(pin.Error()));
+        }
+
+        value.site.pin = pin.Value();
+    }
 
     // 진입점마다 닿는 문맥 값의 공급 기능과 필요 기능 등급이다(6.9절). 피연산자 번호는 늘 그 값보다
     // 작으므로 큰 번호부터 내려가며 표시를 퍼뜨리면 한 번에 끝난다. 픽셀 진입점에서 보간 값을
@@ -239,8 +257,8 @@ Result<void> BuildIrModule(const IrBuilder& builder, Span<const IrResult> result
         }
     }
 
-    // 파라미터 표: 닿는 Parameter의 표 항목을 ParameterId 순으로 모으고 즉시값 [3]을 다시 매긴다.
-    // 컬렉션 표: 닿는 CollectionValue의 asset id 순(6.10절 MS2c2 — 결정적 layout).
+    // 파라미터 테이블: 닿는 Parameter의 테이블 항목을 ParameterId 순으로 모으고 즉시값 [3]을 다시
+    // 매긴다. 컬렉션 테이블: 닿는 CollectionValue의 asset id 순(6.10절 MS2c2 — 결정적 layout).
     const Span<const IrParameter> sourceParameters = builder.Parameters();
     for (const IrValue& value : out.values_) {
         if (value.op == IrOp::Parameter) {
@@ -306,10 +324,10 @@ Result<void> BuildIrModule(const IrBuilder& builder, Span<const IrResult> result
         }
     }
 
-    // 텍스처 표: 닿는 Texture의 표 항목을 (출처, id, 샘플러 출처)마다 하나씩 (출처, id, 샘플러
-    // 출처) 순으로 모으고 즉시값 [3]을 다시 매긴다(6.10절 MS2c3 텍스처 표 — 결정적 slot 순서,
-    // slot마다 샘플러 출처 하나). 샘플하지 않는 값은 같은 (출처, id)의 샘플 slot이 있으면 그것을
-    // 쓴다.
+    // 텍스처 테이블: 닿는 Texture의 테이블 항목을 (출처, id, 샘플러 출처)마다 하나씩 (출처, id,
+    // 샘플러 출처) 순으로 모으고 즉시값 [3]을 다시 매긴다(6.10절 MS2c3 텍스처 테이블 — 결정적 slot
+    // 순서, slot마다 샘플러 출처 하나). 샘플하지 않는 값은 같은 (출처, id)의 샘플 slot이 있으면
+    // 그것을 쓴다.
     const Span<const IrTexture> sourceTextures = builder.Textures();
     const auto samplerOf = [](const IrValue& value) noexcept {
         return static_cast<IrTextureSampler>((value.immediate[2] >> IrTextureSamplerShift) &
@@ -380,7 +398,7 @@ Result<void> BuildIrModule(const IrBuilder& builder, Span<const IrResult> result
         }
     }
 
-    // 출처 표: 닿는 수 파라미터와 파라미터 텍스처의 출처를 정체 순으로 복사한다(12.8절 MS3d1 —
+    // 출처 테이블: 닿는 수 파라미터와 파라미터 텍스처의 출처를 정체 순으로 복사한다(12.8절 MS3d1 —
     // lowering이 파라미터를 만들 때 출처를 함께 기록한다).
     for (const IrParameterOrigin& origin : builder.ParameterOrigins()) {
         bool reached = false;
@@ -416,7 +434,7 @@ Result<void> BuildIrModule(const IrBuilder& builder, Span<const IrResult> result
         }
     }
 
-    // Custom 함수 표: 닿는 CustomCall의 항목을 값 순서(처음 닿은 순)로 옮기고 즉시값 [0]을 다시
+    // Custom 함수 테이블: 닿는 CustomCall의 항목을 값 순서(처음 닿은 순)로 옮기고 즉시값 [0]을 다시
     // 매긴다(6.13절 MS2f5).
     const IrCustomTable& sourceCustoms = builder.CustomFunctions();
     Array<uint32> customRemap(out.values_.GetAllocator());
@@ -477,7 +495,7 @@ Result<void> BuildIrModule(const IrBuilder& builder, Span<const IrResult> result
         WriteU32(hasher, result.value);
     }
 
-    // Custom 함수 표는 있을 때만 섞는다(없는 모듈의 hash는 그대로다 — 쿠킹 키).
+    // Custom 함수 테이블은 있을 때만 섞는다(없는 모듈의 hash는 그대로다 — 쿠킹 키).
     const IrCustomTable& customs = out.customs_;
     if (!customs.Functions().IsEmpty()) {
         WriteU32(hasher, static_cast<uint32>(customs.Functions().Size()));
@@ -561,6 +579,46 @@ Result<void> IrModule::AddDefines(Span<const IrDefine> defines) noexcept {
 
         WriteText(hasher, define.name);
         WriteU32(hasher, define.value);
+    }
+
+    hash_ = hasher.Finish();
+    return Result<void>::Success();
+}
+
+Result<void> IrModule::SetCustomOutputs(Span<const IrCustomOutput> outputs) noexcept {
+    customOutputs_.Clear();
+    bool registered = false;
+    for (const IrCustomOutput& output : outputs) {
+        auto name = texts_.Store(output.name);
+        auto defineName = texts_.Store(output.defineName);
+        if (!name || !defineName) {
+            return Result<void>::Failure(!name ? name.Error() : defineName.Error());
+        }
+
+        IrCustomOutput copy = output;
+        copy.name = name.Value();
+        copy.defineName = defineName.Value();
+        if (auto added = customOutputs_.TryPushBack(copy); !added) {
+            return added;
+        }
+
+        registered = registered || output.registered;
+    }
+
+    // 엔진 노드의 출력만 있는 모듈의 hash는 그대로다(너겟에 저장된 값과 같아야 한다).
+    if (!registered) {
+        return Result<void>::Success();
+    }
+
+    ContentHasher hasher;
+    WriteU32(hasher, IrHashFormatVersion);
+    hasher.Update(Span<const uint8>(hash_.bytes, sizeof(hash_.bytes)));
+    WriteU32(hasher, static_cast<uint32>(customOutputs_.Size()));
+    for (const IrCustomOutput& output : customOutputs_) {
+        WriteText(hasher, output.name);
+        WriteText(hasher, output.defineName);
+        WriteU32(hasher, static_cast<uint32>(output.frequency));
+        WriteU32(hasher, output.count);
     }
 
     hash_ = hasher.Finish();

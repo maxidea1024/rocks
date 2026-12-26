@@ -18,7 +18,8 @@ inline constexpr StringView MaterialReferenceCellOwner = "EditorMaterial";
 TypeId MaterialReferenceRoleType(material::MaterialAssetReferenceRole role) noexcept;
 
 // MaterialAssetReference 필드 field가 받는 에셋 형식이다(Docs/Design/MaterialEditor MED24). 노드
-// 속성은 노드 정의의 참조 선언(MaterialAssetReferenceField)이, 선언이 없는 필드(머티리얼 에셋의
+// 속성은 지금 등록된 노드 정의(모듈이 등록한 노드 포함)의 참조 선언(MaterialAssetReferenceField —
+// 배열 원소의 필드 포함)이, 선언이 없는 필드(머티리얼 에셋의
 // 필드, Layer Stack의 배열 원소, 곡선 atlas 행의 곡선)는 여기의 표가 정한다. 대상 에셋 형식이 아직
 // 없는 필드(specular profile 등)는 빈 값이다 — 칸은 읽기 전용이다.
 Optional<TypeId> MaterialReferenceType(const Guid& field) noexcept;

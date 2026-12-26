@@ -53,6 +53,7 @@ SelectionSet::~SelectionSet() {
 
 Result<SelectionOutcome> SelectionSet::BuildNext(const SelectionEdit& edit,
                                                  Span<const ObjectHandle> current,
+                                                 const SelectionFilter* filter,
                                                  Array<ObjectHandle>& next) const noexcept {
     SelectionOutcome outcome;
     // current에 든 handle인지다(색인은 살아 있지 않은 원소도 담을 수 있다 — current는 산 것만).
@@ -67,6 +68,7 @@ Result<SelectionOutcome> SelectionSet::BuildNext(const SelectionEdit& edit,
 
     // 넣을 handle이면 참이다(처음 보는 문서의 살아 있는 고를 수 있는 객체 — 아니면 skipped·
     // unselectable을 센다). 넣는 쪽은 모두 이 관문을 지난다(명령 밖 Apply 포함 — 41장 41.5절 1).
+    // filter는 새로 고르는 것만 묻는다(51장 51.8절).
     auto admit = [&](ObjectHandle handle) noexcept {
         auto added = seen.Add(handle);
         if (!added || added.Value() != InsertOutcome::Inserted) {
@@ -80,6 +82,12 @@ Result<SelectionOutcome> SelectionSet::BuildNext(const SelectionEdit& edit,
 
         if (!document_.IsSelectable(handle)) {
             ++outcome.unselectable;
+            return false;
+        }
+
+        if (filter != nullptr && filter->IsBound() && !selected(handle) &&
+            !filter->Execute(document_.Id(), handle)) {
+            ++outcome.refused;
             return false;
         }
 
@@ -98,9 +106,9 @@ Result<SelectionOutcome> SelectionSet::BuildNext(const SelectionEdit& edit,
             }
         }
 
-        // 넣을 것이 없고 고를 수 없는 것만 받았으면 그대로 둔다(WorldSettings만 누른 Replace가
-        // 선택을 비우지 않게 — 41장 41.5절 1).
-        if (next.IsEmpty() && outcome.unselectable != 0) {
+        // 넣을 것이 없고 고를 수 없거나 거부된 것을 받았으면 그대로 둔다(WorldSettings만 누른
+        // Replace가 선택을 비우지 않게 — 41장 41.5절 1, 51장 51.8절).
+        if (next.IsEmpty() && (outcome.unselectable != 0 || outcome.refused != 0)) {
             if (auto copied = AssignHandles(next, current); !copied) {
                 return Result<SelectionOutcome>::Failure(copied.Error());
             }
@@ -195,8 +203,8 @@ Result<SelectionOutcome> SelectionSet::BuildNext(const SelectionEdit& edit,
     return Result<SelectionOutcome>::Success(outcome);
 }
 
-Result<bool> SelectionSet::WouldChange(const SelectionEdit& edit,
-                                       SelectionOutcome* outcome) const noexcept {
+Result<bool> SelectionSet::WouldChange(const SelectionEdit& edit, SelectionOutcome* outcome,
+                                       const SelectionFilter* filter) const noexcept {
     // Prune한 뒤의 목록(살아 있는 원소만)을 지역에 만든다(이 집합은 바꾸지 않는다).
     Array<ObjectHandle> live(allocator_);
     if (auto reserved = live.TryReserve(elements_.Size()); !reserved) {
@@ -210,7 +218,7 @@ Result<bool> SelectionSet::WouldChange(const SelectionEdit& edit,
     }
 
     Array<ObjectHandle> next(allocator_);
-    auto built = BuildNext(edit, live.View(), next);
+    auto built = BuildNext(edit, live.View(), filter, next);
     if (!built) {
         return Result<bool>::Failure(built.Error());
     }
@@ -222,7 +230,8 @@ Result<bool> SelectionSet::WouldChange(const SelectionEdit& edit,
     return Result<bool>::Success(!SameSequence(next.View(), live.View()));
 }
 
-Result<SelectionOutcome> SelectionSet::Apply(const SelectionEdit& edit) noexcept {
+Result<SelectionOutcome> SelectionSet::Apply(const SelectionEdit& edit,
+                                             const SelectionFilter* filter) noexcept {
     TransactionHistory& history = document_.History();
     // 열린 Transaction이 없으면(NotFound) 기록하지 않고 바꾼다. 그 밖의 거부(적용 중·Registry undo
     // 적용 중·기록 통지 중, 열린 Transaction이면 열린 편집·끌기)는 Busy 등이다(합치기 경로 포함).
@@ -238,7 +247,7 @@ Result<SelectionOutcome> SelectionSet::Apply(const SelectionEdit& edit) noexcept
     // 검사를 통과한 뒤에 뺀다(거부하면 선택이 그대로다).
     (void)Prune();
     Array<ObjectHandle> next(allocator_);
-    auto built = BuildNext(edit, elements_.View(), next);
+    auto built = BuildNext(edit, elements_.View(), filter, next);
     if (!built) {
         return built;
     }

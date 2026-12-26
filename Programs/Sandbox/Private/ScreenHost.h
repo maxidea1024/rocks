@@ -14,6 +14,7 @@
 #include <Input/InputState.h>
 #include <PlatformWindow/Window.h>
 #include <RenderBase/RenderLane.h>
+#include <RenderData/ViewDesc.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <WorldIntegration/Textures/PlatformTextureSource.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
@@ -370,6 +371,31 @@ public:
     // 목록 이전·다음, `[`·`]`·패드 어깨 버튼 층, `-`·`=` mip, F1 상태 패널 켜고 끄기).
     void HandleInspectorInput(const input::InputState& input) noexcept;
 
+    // 다음 프레임부터 장면을 그리는 view의 종류다. editorView면 편집 view라 편집 표시(고른 물체,
+    // 지형의 편집 표시)가 보인다(Docs/Design/Renderer 39.5b절). mode는 편집 보기 모드다(42절).
+    // 처음은 게임 view와 Lit이다.
+    //
+    // 사용 예(표시의 색을 그대로 본다):
+    //   frame.screen.SetSceneView(true, render::RenderViewMode::Unlit);
+    void SetSceneView(bool editorView, render::RenderViewMode mode) noexcept {
+        editorView_ = editorView;
+        viewMode_ = mode;
+    }
+
+    // 마지막으로 넘긴 장면 프레임의 플레이어 카메라다(넘기기 전에는 기본값).
+    const CameraView& SceneCamera() const noexcept {
+        return sceneCamera_;
+    }
+
+    // 창 표면의 크기(픽셀)다. capture도 이 크기다(RequestCapture 뒤 창 크기가 그대로면).
+    uint32 Width() const noexcept {
+        return width_;
+    }
+
+    uint32 Height() const noexcept {
+        return height_;
+    }
+
     // 노출 배율이다(tone map, 기본 1).
     void SetExposureScale(float scale) noexcept {
         tonemap_.exposure[0] = scale;
@@ -402,6 +428,12 @@ public:
 
     uint64 FramesSubmitted() const noexcept {
         return submitted_;
+    }
+
+    // 머티리얼을 기다리는 지형이나 지형 편집 표시가 없이 그린 마지막 프레임이 몇 번째로 넘긴
+    // 것인지다(없으면 0). 렌더 lane이 뒤따라오므로 FramesSubmitted보다 작을 수 있다.
+    uint64 LastCompleteTerrainFrame() const noexcept {
+        return renderer_.LastCompleteTerrainFrame();
     }
 
 private:
@@ -477,6 +509,9 @@ private:
     // 이번 프레임 카메라 쪽 후처리 층이다(CameraDirector 값을 가리킨다 — 프레임 안에서만 쓴다).
     Array<PostProcessLayer> scenePostLayers_;
     ScreenCameraPath cameraPath_ = ScreenCameraPath::None;
+    // 장면 view의 종류다(SetSceneView).
+    bool editorView_ = false;
+    render::RenderViewMode viewMode_ = render::RenderViewMode::Lit;
     // HUD만 그리는가다(SetHudOnly).
     bool hudOnly_ = false;
     // 이번 장면 view가 앞 프레임과 이어지지 않는가다(SceneViewOf가 ViewDesc::cut에 준다). 카메라

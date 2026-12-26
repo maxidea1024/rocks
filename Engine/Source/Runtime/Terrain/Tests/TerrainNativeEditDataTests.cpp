@@ -394,15 +394,15 @@ TEST(Terrain_NativeEditDataBlockRoundTrip) {
     REQUIRE(NativeSpawn(world, NativeGuid(NativeTerrainGuidHigh, NativeTargetTerrain),
                         NativeSecondSeed, second));
 
-    // 형의 hook 판정: component는 있고 Actor는 없다.
+    // 형의 hook 판정: component와 Actor 모두 있다(Actor는 Tryout 복제의 렌더 자료 — 3.10.3절).
     auto hooked = HasNativeEditData(world.Objects(), world.Access(), first[NativeWithData]);
     REQUIRE(hooked);
     CHECK(hooked.Value());
     auto actorHooked = HasNativeEditData(world.Objects(), world.Access(), actor.Value());
     REQUIRE(actorHooked);
-    CHECK(!actorHooked.Value());
+    CHECK(actorHooked.Value());
 
-    // 첫 지형의 두 component(편집 원천 있음·없음)를 블록으로 써서 둘째 지형의 두 component(없음·
+    // 첫 지형의 두 component(편집 소스 있음·없음)를 블록으로 써서 둘째 지형의 두 component(없음·
     // 있음 — 순서를 바꿔)에 읽는다.
     const ObjectHandle sources[] = {first[NativeWithData], first[NativeWithoutData]};
     const ObjectHandle targets[] = {second[NativeWithoutData], second[NativeWithData]};
