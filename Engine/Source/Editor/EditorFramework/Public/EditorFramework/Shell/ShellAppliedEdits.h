@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetDatabase/EditorPackageStamp.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
@@ -7,6 +8,8 @@
 #include <EditorFramework/Shell/AppliedEditsHold.h>
 #include <EditorFramework/Shell/AssetPreviewWriter.h>
 #include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
+#include <Object/ObjectRefs.h>
 
 namespace rocks::editor {
 
@@ -53,6 +56,21 @@ public:
     // 다른 편집기(머티리얼 인스턴스 창)가 적용할 때까지 기다리는 데 쓴다.
     bool HasUnapplied(AssetId asset) const noexcept;
 
+    // asset의 적용한 판이다(Docs/Design/MaterialEditor 15.1절 MED118). 적용하지 않은 편집이 있으면
+    // 적용한 상태를 담은 임시 패키지를, 아니면 null을 준다 — 그때는 열린 패키지가 적용한 판이다.
+    // 임시 패키지는 읽기만 하고 다음 적용·저장·붙잡기 해제까지 산다. 그 대표 에셋의 Id()는
+    // asset이다. 오류: 적용한 상태를 뜨지 못한 에셋 NotReady, 만들기 실패.
+    //
+    // 사용 예:
+    //   auto applied = edits.OpenApplied(function);
+    //   if (!applied) { ... 원인을 알린다 ... }
+    //   const ObjectHandle package = applied.Value().IsNull() ? opened : applied.Value();
+    Result<ObjectHandle> OpenApplied(AssetId asset) noexcept;
+
+    // 적용한 판의 상태다. 적용하지 않은 편집이 바뀌어도 그대로이고, 적용하면 바뀐다. 붙잡지 않은
+    // 에셋이면 StampEditorPackage와 같다.
+    EditorPackageStamp StampApplied(AssetId asset) const noexcept;
+
     // asset의 저장하지 않은 편집이 화면에 보이지 않는 까닭이다. 편집이 바로 보이는 에셋(머티리얼
     // 인스턴스)의 창이 저장된 판을 보인다고 알리는 데 쓴다. 열리지 않은 에셋이면 None이다.
     UnshownEditsReason WhyUnshown(AssetId asset) const noexcept;
@@ -75,6 +93,10 @@ private:
         ObjectCapture applied;
         // applied를 뜬 때의 저장 수다.
         uint64 saves = 0;
+        // applied를 뜬 때의 패키지 상태다.
+        EditorPackageStamp stamp;
+        // applied를 담은 임시 패키지다(읽는 쪽이 처음 물을 때 만든다).
+        RootRef<Object> snapshot;
     };
 
     Entry* Find(AssetId asset) noexcept;
@@ -83,6 +105,8 @@ private:
     Result<void> Apply(AssetId asset) noexcept;
     Result<void> Revert(AssetId asset, StringView title) noexcept;
     void Release(AssetId asset) noexcept;
+    Result<void> MakeSnapshot(Entry& entry) noexcept;
+    void DropSnapshot(Entry& entry) noexcept;
 
     AssetEditing& editing_;
     ShellUnsavedEdits& edits_;

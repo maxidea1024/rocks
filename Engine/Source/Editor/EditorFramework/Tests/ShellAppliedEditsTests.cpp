@@ -103,6 +103,63 @@ TEST(ShellAppliedEdits_AnswersForTheAsset) {
     CHECK(scene.applied->WhyUnshown(FixedId(HeroEditId)) == editor::UnshownEditsReason::ReadOnly);
 }
 
+// 적용한 판은 적용하지 않은 편집이 있을 때만 따로 있고, 적용이나 저장을 따라간다. 편집이 이어져도
+// 상태는 그대로다. 되돌리기는 적용한 판을 연 뒤에도 된다.
+TEST(ShellAppliedEdits_OpensTheAppliedState) {
+    AppliedScene scene;
+    REQUIRE(scene.Prepare());
+    const AssetId hero = FixedId(HeroEditId);
+    const int32 saved = scene.Hero()->level;
+    const auto levelOf = [&scene](ObjectHandle package) noexcept {
+        ObjectRegistry& registry = scene.rig.Packages().Registry();
+        auto object = registry.FindChild(scene.rig.Packages().Access(), package, "");
+        const EditableAsset* asset =
+            object ? Pointer<EditableAsset>(registry, object.Value()) : nullptr;
+        return asset != nullptr && asset->Id() == FixedId(HeroEditId) ? asset->level : -1;
+    };
+    const auto isNull = [&scene, hero]() noexcept {
+        auto opened = scene.applied->OpenApplied(hero);
+        return opened && opened.Value().IsNull();
+    };
+    CHECK(isNull());
+    auto held = scene.applied->Hold(hero, FixedId(PreviewEditId), true);
+    REQUIRE(held);
+    CHECK(isNull());
+    const EditorPackageStamp first = scene.applied->StampApplied(hero);
+
+    REQUIRE(scene.SetLevel(saved + 1));
+    auto opened = scene.applied->OpenApplied(hero);
+    REQUIRE(opened && !opened.Value().IsNull());
+    CHECK(levelOf(opened.Value()) == saved && scene.Hero()->level == saved + 1);
+    REQUIRE(scene.SetLevel(saved + 2));
+    auto again = scene.applied->OpenApplied(hero);
+    REQUIRE(again);
+    CHECK(again.Value() == opened.Value());
+    CHECK(SameEditorPackageContent(first, scene.applied->StampApplied(hero)));
+    // 임시 패키지는 열린 패키지와 헷갈리지 않는다.
+    CHECK(scene.rig.Packages().Find(hero)->package != opened.Value());
+
+    REQUIRE(held.Value().Revert(DiscardTitle));
+    CHECK(scene.Hero()->level == saved && isNull());
+    REQUIRE(scene.SetLevel(saved + 3));
+    REQUIRE(held.Value().Apply());
+    CHECK(isNull() && !SameEditorPackageContent(first, scene.applied->StampApplied(hero)));
+    REQUIRE(scene.SetLevel(saved + 4));
+    opened = scene.applied->OpenApplied(hero);
+    REQUIRE(opened);
+    CHECK(levelOf(opened.Value()) == saved + 3);
+
+    REQUIRE(scene.rig.Save(HeroEditId));
+    scene.Tick();
+    CHECK(isNull());
+    REQUIRE(scene.SetLevel(saved + 5));
+    opened = scene.applied->OpenApplied(hero);
+    REQUIRE(opened);
+    CHECK(levelOf(opened.Value()) == saved + 4);
+    held.Value().Reset();
+    CHECK(isNull());
+}
+
 } // namespace shell_applied_edits_tests_file
 
 #endif

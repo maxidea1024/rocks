@@ -3,11 +3,13 @@
 #include "ShellUnsavedEdits.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetRuntime/Package.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <EditorBackend/AssetEditing/AssetEditing.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <Object/ConstructionContext.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Fatal.h>
 
@@ -94,6 +96,7 @@ ShellAppliedEdits::Entry* ShellAppliedEdits::Find(AssetId asset) noexcept {
 }
 
 void ShellAppliedEdits::Capture(Entry& entry) noexcept {
+    DropSnapshot(entry);
     entry.applied = ObjectCapture{};
     EditorPackageSet& packages = editing_.Set();
     const EditorPackageInfo* package = packages.Find(entry.asset);
@@ -102,6 +105,7 @@ void ShellAppliedEdits::Capture(Entry& entry) noexcept {
     }
 
     entry.saves = package->saves;
+    entry.stamp = StampEditorPackage(packages, entry.asset);
     auto object = packages.Registry().FindChild(packages.Access(), package->package, "");
     Result<void> captured = object ? editing_.History().CaptureObject(object.Value(), entry.applied)
                                    : Result<void>::Failure(object.Error());
@@ -134,6 +138,89 @@ Result<AppliedEditsHold> ShellAppliedEdits::Hold(AssetId asset, AssetId preview,
 
 bool ShellAppliedEdits::HasUnapplied(AssetId asset) const noexcept {
     return edits_.HasUnapplied(asset);
+}
+
+EditorPackageStamp ShellAppliedEdits::StampApplied(AssetId asset) const noexcept {
+    if (HasUnapplied(asset)) {
+        for (const Entry& entry : entries_) {
+            if (entry.asset == asset) {
+                return entry.stamp;
+            }
+        }
+    }
+
+    return StampEditorPackage(editing_.Set(), asset);
+}
+
+Result<ObjectHandle> ShellAppliedEdits::OpenApplied(AssetId asset) noexcept {
+    using Outcome = Result<ObjectHandle>;
+    Entry* entry = Find(asset);
+    if (entry == nullptr || !HasUnapplied(asset)) {
+        return Outcome::Success(ObjectHandle{});
+    }
+
+    if (entry->applied.IsEmpty()) {
+        return Outcome::Failure(ErrorCode::NotReady);
+    }
+
+    if (entry->snapshot.Handle().IsNull()) {
+        if (auto made = MakeSnapshot(*entry); !made) {
+            return Outcome::Failure(made.Error());
+        }
+    }
+
+    return Outcome::Success(entry->snapshot.Handle());
+}
+
+Result<void> ShellAppliedEdits::MakeSnapshot(Entry& entry) noexcept {
+    EditorPackageSet& packages = editing_.Set();
+    ObjectRegistry& registry = packages.Registry();
+    const ObjectAccessContext access = packages.Access();
+    auto type = registry.AcquireType(access, entry.applied.Object());
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    ConstructionContext transaction(registry, access);
+    auto package = NewPackage(transaction, entry.asset, PackageKind::Editor);
+    if (!package) {
+        return Result<void>::Failure(package.Error());
+    }
+
+    auto object = NewRepresentativeAsset(transaction, package.Value(), type.Value().Schema().id);
+    if (!object) {
+        return Result<void>::Failure(object.Error());
+    }
+
+    auto root = transaction.Commit();
+    if (!root) {
+        return Result<void>::Failure(root.Error());
+    }
+
+    entry.snapshot = Move(root.Value());
+    if (auto copied = editing_.History().CopyCapture(entry.applied, object.Value()); !copied) {
+        DropSnapshot(entry);
+        return copied;
+    }
+
+    return Result<void>::Success();
+}
+
+void ShellAppliedEdits::DropSnapshot(Entry& entry) noexcept {
+    const ObjectHandle package = entry.snapshot.Handle();
+    if (package.IsNull()) {
+        return;
+    }
+
+    EditorPackageSet& packages = editing_.Set();
+    if (auto discarded = packages.Registry().Discard(packages.Access(), package); !discarded) {
+        Log::Error(LogEditorFramework,
+                   "The temporary copy of the applied state of {Asset} could not be discarded "
+                   "({Error})",
+                   entry.asset, ErrorCodeName(discarded.Error()));
+    }
+
+    entry.snapshot = RootRef<Object>{};
 }
 
 UnshownEditsReason ShellAppliedEdits::WhyUnshown(AssetId asset) const noexcept {
@@ -216,6 +303,7 @@ Result<void> ShellAppliedEdits::Revert(AssetId asset, StringView title) noexcept
 void ShellAppliedEdits::Release(AssetId asset) noexcept {
     for (usize at = 0; at < entries_.Size(); ++at) {
         if (entries_[at].asset == asset) {
+            DropSnapshot(entries_[at]);
             (void)entries_.TryRemoveAt(at);
             break;
         }
