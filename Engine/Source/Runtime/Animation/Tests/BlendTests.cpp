@@ -166,6 +166,21 @@ TEST(AnimationBlend_Initialize) {
           blend.rateAxis == AnimationBlendRateAxis::None && blend.weightSpeed == 0.0f &&
           blend.weightEaseInOut && !blend.meshSpaceBoneBlend && blend.loop && blend.markerSync &&
           !blend.matchMarkerPhases && blend.eventMode == AnimationBlendEventMode::HighestWeight);
+#if ROCKS_WITH_EDITOR_DATA
+    CHECK(blend.previewMesh.IsNull() && blend.previewBaseClip.IsNull() && blend.analysis.IsEmpty());
+    const AnimationBlendAnalysis analysis;
+    CHECK(analysis.function == AnimationBlendAnalysisFunction::None &&
+          analysis.axis == AnimationBlendAnalysisAxis::PlusX &&
+          analysis.angle == AnimationBlendAnalysisAngle::Pitch && analysis.bone.IsNone() &&
+          analysis.socket.IsNone() && analysis.space == AnimationBlendAnalysisSpace::Component &&
+          analysis.startFraction == 0.0f && analysis.endFraction == 1.0f &&
+          analysis.boneForward == AnimationBlendAnalysisAxis::PlusX &&
+          analysis.boneRight == AnimationBlendAnalysisAxis::PlusY &&
+          analysis.characterForward == AnimationBlendAnalysisAxis::PlusY &&
+          analysis.characterUp == AnimationBlendAnalysisAxis::PlusZ &&
+          analysis.yawFrom == AnimationBlendAnalysisYaw::AimDirection);
+    CHECK(AnimationBlendSample().includeInAnalyzeAll);
+#endif
     CHECK(InitializeAnimationBlend(blend, 0).Error() == ErrorCode::InvalidArgument);
     CHECK(InitializeAnimationBlend(blend, AnimationBlendMaxAxes + 1).Error() ==
           ErrorCode::InvalidArgument);
@@ -577,7 +592,7 @@ TEST(AnimationBlend_PackageRoundTrip) {
     scene.Blend()->boneProfile = scene.N("FastHead");
     scene.Blend()->boneProfileSpeed = 3.0f;
 #if ROCKS_WITH_EDITOR_DATA
-    scene.Blend()->axes[0].snapToGrid = true;
+    REQUIRE(scene.FillEditorFields());
 #endif
     const SceneAsset assets[] = {scene.skeleton, scene.swing, scene.recover, scene.blend};
     constexpr usize Count = 4;
@@ -611,6 +626,12 @@ TEST(AnimationBlend_PackageRoundTrip) {
     CHECK(SameAxis(loaded->axes[0], value.axes[0]) && SameAxis(loaded->axes[1], value.axes[1]));
 #if ROCKS_WITH_EDITOR_DATA
     CHECK(loaded->axes[0].snapToGrid && !loaded->axes[1].snapToGrid);
+    CHECK(loaded->samples[0].includeInAnalyzeAll && !loaded->samples[1].includeInAnalyzeAll);
+    REQUIRE(loaded->analysis.Size() == 2);
+    CHECK(SameAnalysis(loaded->analysis[0], value.analysis[0]) &&
+          SameAnalysis(loaded->analysis[1], value.analysis[1]));
+    CHECK(loaded->previewMesh.asset == asset_test::FixedId(PreviewMeshId) &&
+          loaded->previewBaseClip.asset == asset_test::FixedId(RecoverPackageId));
 #endif
     for (usize at = 0; at < loaded->samples.Size(); ++at) {
         CHECK(SameSample(loaded->samples[at], value.samples[at]));

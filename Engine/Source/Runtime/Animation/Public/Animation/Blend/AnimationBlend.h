@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Animation/AnimationClip.h>
+#include <Animation/Blend/AnimationBlendAnalysis.h>
 #include <Animation/Blend/AnimationBlendAxis.h>
 #include <Animation/Blend/AnimationBlendBoneSpeed.h>
 #include <Animation/Blend/AnimationBlendDiagonal.h>
@@ -9,6 +10,7 @@
 #include <Animation/Blend/AnimationBlendSample.h>
 #include <Base/Compiler.h>
 #include <Object/ObjectRefArray.h>
+#include <Object/SoftObjectRef.h>
 
 namespace rocks {
 
@@ -40,7 +42,12 @@ class AnimationBlend final : public AnimationAsset {
 
 public:
     explicit AnimationBlend(Allocator& allocator) noexcept
-        : clips(allocator), axes(allocator), samples(allocator), boneWeightSpeeds(allocator) {
+        : clips(allocator), axes(allocator), samples(allocator), boneWeightSpeeds(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+          ,
+          previewMesh(allocator), previewBaseClip(allocator), analysis(allocator)
+#endif
+    {
     }
 
     // 표본이 쓰는 클립이다(Hard). 비어 있는 원소와 같은 클립을 두지 않는다. 표본이 번호로
@@ -92,6 +99,18 @@ public:
     bool matchMarkerPhases = false;
     ROCKS_PROPERTY(Edit, Category = "Animation Notifies", DisplayName = "Notify Trigger Mode")
     AnimationBlendEventMode eventMode = AnimationBlendEventMode::HighestWeight;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기가 미리 볼 때 쓰는 SkeletalMesh다. 비어 있으면 같은 스켈레톤의 메시에서 고른다.
+    // Animation은 Mesh 모듈을 모르므로 타입을 좁히지 않는다.
+    ROCKS_PROPERTY(EditorOnly) SoftObjectRef<Object> previewMesh;
+    // 가산 블렌드를 더해 보일 바탕 클립이다. 비어 있으면 첫 가산 표본의 기준 클립, 그것도 없으면
+    // 참조 pose다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Preview", DisplayName = "Preview Base Pose")
+    SoftObjectRef<AnimationClip> previewBaseClip;
+    // 축마다 표본의 값을 재는 설정이다. 축보다 적으면 나머지 축은 재지 않는다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Analysis") Array<AnimationBlendAnalysis> analysis;
+#endif
 };
 
 // 새 블렌드에 기본값 축을 axisCount개 넣는다. 에셋을 새로 만드는 쪽이 한 번 부른다.

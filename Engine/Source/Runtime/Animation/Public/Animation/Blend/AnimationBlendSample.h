@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Vector2.h>
 #include <Meta/Annotations.h>
 
@@ -21,6 +22,10 @@ struct AnimationBlendSample {
     ROCKS_PROPERTY() bool useSingleFrame = false;
     // 클립 시간 기준 초다(0에서 클립 길이). useSingleFrame일 때만 쓴다.
     ROCKS_PROPERTY() float singleFrameTime = 0.0f;
+    // 편집기의 "Analyze All"이 이 표본도 옮기는지다(10.4절).
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly) bool includeInAnalyzeAll = true;
+#endif
 };
 
 } // namespace rocks

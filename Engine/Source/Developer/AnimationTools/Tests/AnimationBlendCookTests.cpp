@@ -70,6 +70,9 @@ TEST(AnimationBlendCook_CookedPackage) {
     REQUIRE(fixture.ready);
     BlendScene& scene = fixture.scene;
     scene.Blend()->samples[2].singleFrameTime = 1.0f;
+#if ROCKS_WITH_EDITOR_DATA
+    REQUIRE(scene.FillEditorFields());
+#endif
     auto cookedRate = FrameRate::TryCreate(24, 1);
     REQUIRE(cookedRate);
     scene.Clip(scene.swing)->targetFrameRate.defaultRate = cookedRate.Value();
@@ -108,6 +111,12 @@ TEST(AnimationBlendCook_CookedPackage) {
     CHECK(resampled->source.frameCount == 0 && resampled->playback.sampleCount == 25);
     CHECK(loaded->samples[2].clip == 0 && loaded->samples[2].singleFrameTime == 1.0f);
     CHECK(ValidateAnimationBlend(target, target.OwnerAccess(), *loaded));
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기 전용 값은 쿠킹한 패키지에 없다.
+    CHECK(loaded->previewMesh.IsNull() && loaded->previewBaseClip.IsNull() &&
+          loaded->analysis.IsEmpty() && loaded->samples[1].includeInAnalyzeAll &&
+          !loaded->axes[0].snapToGrid);
+#endif
 }
 
 // 실패: 규칙 위반은 그 위치, 비어 있는 스켈레톤은 MissingDependency, 다른 타입은 TypeMismatch다.

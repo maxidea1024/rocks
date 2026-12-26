@@ -12,6 +12,7 @@ namespace rocks::blend_test {
 using namespace rocks::composition_test;
 
 inline constexpr uint64 BlendPackageId = 0x8110;
+inline constexpr uint64 PreviewMeshId = 0x8111;
 inline constexpr float MaxSpeed = 600.0f;
 inline constexpr float MaxAngle = 180.0f;
 
@@ -90,8 +91,53 @@ struct BlendScene : CompositionScene {
         return true;
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기 전용 필드를 기본값이 아닌 값으로 채운다. 미리 보기 메시는 없는 에셋이어도 된다.
+    bool FillEditorFields() noexcept {
+        AnimationBlend& value = *Blend();
+        AnimationBlendAnalysis speed;
+        speed.function = AnimationBlendAnalysisFunction::Velocity;
+        speed.axis = AnimationBlendAnalysisAxis::MinusX;
+        speed.bone = N("head");
+        speed.space = AnimationBlendAnalysisSpace::Moving;
+        speed.spaceBone = N("spine");
+        speed.startFraction = 0.25f;
+        speed.endFraction = 0.5f;
+        AnimationBlendAnalysis turn;
+        turn.function = AnimationBlendAnalysisFunction::DeltaOrientation;
+        turn.angle = AnimationBlendAnalysisAngle::Yaw;
+        turn.socket = N("Muzzle");
+        turn.spaceSocket = N("Hips");
+        turn.boneForward = AnimationBlendAnalysisAxis::PlusZ;
+        turn.boneRight = AnimationBlendAnalysisAxis::MinusY;
+        turn.characterForward = AnimationBlendAnalysisAxis::PlusX;
+        turn.characterUp = AnimationBlendAnalysisAxis::MinusZ;
+        turn.yawFrom = AnimationBlendAnalysisYaw::PointDirection;
+        value.axes[0].snapToGrid = true;
+        value.samples[1].includeInAnalyzeAll = false;
+        return value.analysis.TryPushBack(speed).IsOk() &&
+               value.analysis.TryPushBack(turn).IsOk() &&
+               value.previewMesh.TryAssign(asset_test::FixedId(PreviewMeshId), StringView())
+                   .IsOk() &&
+               value.previewBaseClip.TryAssign(asset_test::FixedId(RecoverPackageId), StringView())
+                   .IsOk();
+    }
+#endif
+
     SceneAsset blend;
 };
+
+#if ROCKS_WITH_EDITOR_DATA
+inline bool SameAnalysis(const AnimationBlendAnalysis& a,
+                         const AnimationBlendAnalysis& b) noexcept {
+    return a.function == b.function && a.axis == b.axis && a.angle == b.angle && a.bone == b.bone &&
+           a.socket == b.socket && a.space == b.space && a.spaceBone == b.spaceBone &&
+           a.spaceSocket == b.spaceSocket && a.startFraction == b.startFraction &&
+           a.endFraction == b.endFraction && a.boneForward == b.boneForward &&
+           a.boneRight == b.boneRight && a.characterForward == b.characterForward &&
+           a.characterUp == b.characterUp && a.yawFrom == b.yawFrom;
+}
+#endif
 
 inline bool SameAxis(const AnimationBlendAxis& a, const AnimationBlendAxis& b) noexcept {
     return a.name == b.name && a.min == b.min && a.max == b.max &&
