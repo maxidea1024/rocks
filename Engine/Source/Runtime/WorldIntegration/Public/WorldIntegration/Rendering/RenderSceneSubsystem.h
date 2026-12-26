@@ -295,6 +295,7 @@ public:
                                    const SceneTerrainGrassMapRequest& wanted) noexcept override;
     void CancelGrassMap(uint32 request) noexcept override;
     bool TakeGrassMap(SceneTerrainGrassMap& out) noexcept override;
+    Result<void> DrawToTarget(const SceneTerrainTarget& wanted) noexcept override;
     // 장면에 들어온 지형 component 수(보내기 전 포함)와 살아 있는 삽입 텍스처 수다.
     uint32 LiveTerrainComponents() const noexcept;
     uint32 LiveTerrainTextures() const noexcept {

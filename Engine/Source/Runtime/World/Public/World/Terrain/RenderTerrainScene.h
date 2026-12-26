@@ -8,6 +8,7 @@
 #include <World/Materials/SceneMaterialRef.h>
 #include <World/Terrain/SceneTerrainGrassMap.h>
 #include <World/Terrain/SceneTerrainOverlay.h>
+#include <World/Terrain/SceneTerrainTarget.h>
 
 namespace rocks::render {
 
@@ -148,6 +149,16 @@ public:
 
     // 끝난 결과 하나를 out에 옮기고 참을 준다. 없으면 거짓이다.
     virtual bool TakeGrassMap(SceneTerrainGrassMap& out) noexcept = 0;
+
+    // --- render target에 그리기(Docs/Design/Terrain 17.9.5절 TN15r2) ---
+    // 지금의 텍스처로 지형을 render target의 mip 0에 그리고 mip을 다시 만든다. 대상의 모든 층을
+    // 먼저 지운다. 그리기는 렌더 lane에서 한다. 성공은 lane에 올렸다는 뜻이고, 그 뒤에 텍스처를
+    // 빼도 된다. 부르는 쪽이 대상의 사용자여야 한다.
+    //
+    // 오류(대상은 그대로다): 렌더 연결이 없음 Unsupported, 모르는 대상 NotFound, 대상의 GPU
+    // 텍스처가 아직 없음 NotReady, 모르는 텍스처 StaleHandle, 담을 수 없는 형식이나 차원, 모자란
+    // 채널, 넓이가 없는 범위, 맞지 않는 목록 InvalidArgument, 할당·lane 오류.
+    virtual Result<void> DrawToTarget(const SceneTerrainTarget& wanted) noexcept = 0;
 };
 
 } // namespace rocks

@@ -41,6 +41,7 @@
 #include <TerrainTools/World/TerrainImportPlacement.h>
 #include <World/World.h>
 #include <WorldIntegration/Textures/RenderTargetSource.h>
+#include <WorldIntegration/Textures/TerrainTargetFormats.h>
 
 namespace rocks {
 

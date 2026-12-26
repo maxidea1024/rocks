@@ -9,6 +9,7 @@
 #include <Core/Result.h>
 #include <Object/AssetId.h>
 #include <RenderBase/RenderLane.h>
+#include <RenderBase/TerrainTargetDrawing.h>
 #include <RenderData/RendererFramePacket.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
@@ -278,6 +279,9 @@ public:
     Result<void> UpdateLaneTextureRegion(render::RenderHandle texture, uint32 mipLevel,
                                          const graphics::TextureRegion2D& region,
                                          uint64 sourceRowPitch, Span<const uint8> pixels) noexcept;
+    // 지형을 render target에 그린다(render::DrawTerrainTargetOnLane). 먼저 올린 텍스처 작업 뒤,
+    // 뒤에 거는 Retire 앞에 돈다. 오류: 할당·lane 오류.
+    Result<void> DrawTerrainTarget(render::TerrainTargetDrawing&& drawing) noexcept;
     // 텍스처를 회수한다(lane Retire — 쓰는 쪽은 그 텍스처를 가리키던 값을 바꾼 packet이 받아들여진
     // 뒤 부른다). 실패는 Warning이다.
     void RetireLaneTexture(render::RenderHandle texture) noexcept;

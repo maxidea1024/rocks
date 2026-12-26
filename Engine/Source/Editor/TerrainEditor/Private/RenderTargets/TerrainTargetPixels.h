@@ -1,6 +1,5 @@
 #pragma once
 
-#include "TerrainHeightChannels.h"
 #include "TerrainTargetReading.h"
 
 #include <Base/Types.h>
@@ -9,13 +8,15 @@
 #include <GraphicsTypes/PixelFormat.h>
 #include <TerrainTools/Files/TerrainFileSize.h>
 #include <TerrainTools/Files/TerrainSampleImage.h>
+#include <World/Terrain/TerrainHeightChannels.h>
 
 namespace rocks {
 
 struct TerrainTargetImage;
 
 // 지형의 높이와 weight를 render target의 픽셀로 바꾸고 되돌린다(Docs/Design/Terrain 17.4절). 쓰는
-// 채널 밖은 B가 0, 알파가 1이다. 순수 함수라 어느 스레드에서나 부른다.
+// 채널 밖은 B가 0, 알파가 1이다. 높이를 담을 수 있는 형식은 WorldIntegration의
+// CanHoldTerrainHeights가 정한다. 순수 함수라 어느 스레드에서나 부른다.
 //
 // 사용 예:
 //   Array<uint8> bytes(allocator);
@@ -27,9 +28,6 @@ struct TerrainTargetImage;
 //                                       TerrainHeightChannels::RedGreen, back);
 //   if (reading && !reading.Value().invalid) { ... back ... }
 
-// format에 channels로 높이를 담을 수 있는지다. R32Float은 채널이 하나라 channels와 상관없이 R만
-// 쓴다.
-bool CanHoldTerrainHeights(graphics::PixelFormat format, TerrainHeightChannels channels) noexcept;
 // format에 weight를 내보낼 수 있는지다.
 bool CanExportTerrainWeights(graphics::PixelFormat format) noexcept;
 // format에서 weight를 가져올 수 있는지다(render target의 정수가 아닌 모든 형식).

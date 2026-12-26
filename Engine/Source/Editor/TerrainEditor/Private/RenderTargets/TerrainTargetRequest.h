@@ -1,10 +1,10 @@
 #pragma once
 
-#include "TerrainHeightChannels.h"
 #include "TerrainTargetOperation.h"
 
 #include <Core/Text/String.h>
 #include <Terrain/TerrainAllocator.h>
+#include <World/Terrain/TerrainHeightChannels.h>
 
 namespace rocks {
 

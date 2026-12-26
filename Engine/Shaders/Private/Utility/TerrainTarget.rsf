@@ -45,14 +45,15 @@ bool FindTerrainTargetCoordinate(float2 position, out float2 coordinate) {
     const bool inside = coordinate.x >= TerrainTarget.limits.x && coordinate.y >= TerrainTarget.limits.y &&
                         coordinate.x <= TerrainTarget.limits.z && coordinate.y <= TerrainTarget.limits.w;
 
-    // 양옆에는 없고 대각선에만 있는 이웃의 모서리다.
+    // 대각선에만 이웃이 있으면 정점 밖의 모서리는 그 이웃의 것이다. 그 이웃의 가장자리에 있는 자리도 그렇다.
     const float size = (float)(TerrainTarget.sections.x * TerrainTarget.sections.y);
-    const bool left = coordinate.x < 0.0;
-    const bool right = coordinate.x > size;
-    const bool above = coordinate.y < 0.0;
-    const bool below = coordinate.y > size;
+    const bool outside = coordinate.x < 0.0 || coordinate.y < 0.0 || coordinate.x > size || coordinate.y > size;
+    const bool left = coordinate.x <= 0.0;
+    const bool right = coordinate.x >= size;
+    const bool above = coordinate.y <= 0.0;
+    const bool below = coordinate.y >= size;
     const uint corner = above ? (left ? 1u : (right ? 2u : 0u)) : (below ? (left ? 4u : (right ? 8u : 0u)) : 0u);
-    return inside && (TerrainTarget.options.x & corner) == 0u;
+    return inside && !(outside && (TerrainTarget.options.x & corner) != 0u);
 }
 
 // 정점 밖 반 칸은 끝 정점의 값이다. subsection의 경계 정점은 두 subsection에 같은 값으로 있다.

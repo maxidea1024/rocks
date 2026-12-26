@@ -502,3 +502,5 @@
   - 아무도 쓰지 않은 render target에서는 가져오지 않는다. 지형이 지우기 색의 한 높이로 덮였다.
   - 병합한 값의 내보내기는 열린 Transaction이 닫힐 때까지 기다린다.
 - 개정 282(2026-12-27): TN15r2의 세부를 정했다(17.9절, TND51–TND54). 실행 중에 높이와 weight를 render target에 그린다. UE의 임시 atlas 대신 component마다 바로 그린다.
+- 개정 284(2026-12-27): TN15r2를 구현했다(미빌드). `TerrainWorldSubsystem::RenderHeightmap`, `RenderWeightmap`, `RenderWeightmaps`, `LoadedTargetArea`다. 접점의 행 우선 순서와 모서리 규칙을 17.9.4·17.9.5절에 적었다.
+- 개정 285(2026-12-27): TN15r3의 세부를 정했다(17.10절, TND55–TND58). 텍스처 패치가 render target 에셋을 읽는다. 구현은 아직 없다.

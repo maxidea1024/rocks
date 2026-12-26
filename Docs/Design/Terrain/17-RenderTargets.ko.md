@@ -1,6 +1,6 @@
 # 지형 — 17. render target(TN15r1–r3)
 
-[지형 설계](README.ko.md)의 일부. 앞 장: [16. Polyte 지형](16-PolyteTerrain.ko.md). render target 에셋과 GPU 자원은 [Render target 텍스처](../RenderTargetTexture.ko.md)이고, 이 장은 그것을 쓰는 지형 쪽이다. 17.2–17.8절이 TN15r1, 17.9절이 TN15r2다. TN15r3은 구현 전에 여기에 더한다.
+[지형 설계](README.ko.md)의 일부. 앞 장: [16. Polyte 지형](16-PolyteTerrain.ko.md). render target 에셋과 GPU 자원은 [Render target 텍스처](../RenderTargetTexture.ko.md)이고, 이 장은 그것을 쓰는 지형 쪽이다. 17.2–17.8절이 TN15r1, 17.9절이 TN15r2, 17.10절이 TN15r3이다.
 
 ## 17.1 범위
 
@@ -192,7 +192,7 @@ const Name layers[] = {grass, rock};
 - **weight**는 17.4절의 내보내는 형식 여섯에 `RG8`, `RG16Float`, `RG32Float`를 더한다. layer는 채널 순서로 놓고, 채널이 차면 다음 층으로 간다. 층이 여덟인 RGBA8 배열은 layer 서른둘을 담는다. 이름 목록에 같은 이름이 있어도 된다.
 - 지형 밖은 높이와 weight 모두 0이다. layer를 담는 알파도 0이다. 쓰지 않는 채널은 B가 0, 알파가 1이다. 남는 층은 (0, 0, 0, 1)이다.
 - 정점 자리에서 1/1024 칸 안쪽이면 그 정점의 값이다. 그래서 정점 하나가 texel 하나인 대상에는 정점의 값이 그대로 나온다. `RGBA8`, `R8`과 `R32Float`는 TN15r1이 내보낸 것과 byte까지 같다. 나머지 float 형식은 장치의 나눗셈과 반올림이 달라 끝 자리가 다를 수 있다. 17.4절처럼 읽으면 같은 정수다.
-- 가장자리의 정점 밖 반 칸은 그 정점의 값이다. 이웃 component가 없는 쪽만 그렇다. 대각선에만 이웃이 있으면 그 모서리는 이웃의 것이다.
+- 가장자리의 정점 밖 반 칸은 그 정점의 값이다. 이웃 component가 없는 쪽만 그렇다. 대각선에만 이웃이 있으면 정점 밖의 그 모서리는 이웃의 것이다. 이웃의 가장자리에 걸친 자리도 그렇다.
 
 ### 17.9.5 만드는 것
 
@@ -207,7 +207,7 @@ const Name layers[] = {grass, rock};
 | Terrain | `TerrainWorldSubsystemTargets.cpp` | 지형, 범위, layer를 찾아 접점에 넘긴다 |
 
 - **차례.** Terrain이 component마다 heightmap(이나 weightmap)을 `Acquire`하고 `DrawToTarget`을 부르고 `Release`한다. `DrawToTarget`은 대상을 얻고(`WriteTarget`) 형식을 보고 계획을 만들어 lane 작업을 올린 뒤 `FinishWrite`를 부른다. mip은 그것이 만든다. 작업은 텍스처를 올린 작업 뒤, 텍스처를 놓는 작업 앞에 있다. BuildFrame과 Commit 사이에 부르면 접점의 다른 함수처럼 Fatal이다.
-- **계획.** 범위를 double로 정점 좌표의 평행사변형으로 바꾼다. component마다 픽셀에서 사각형(scissor)을 구하고 대상과 겹치지 않으면 뺀다. 셰이더에는 그 사각형의 왼쪽 위 픽셀을 원점으로 하는 component 안의 좌표를 준다. 그래서 원점에서 먼 지형도 float로 충분하다. component는 행 우선 순서로 그린다.
+- **계획.** 범위를 double로 정점 좌표의 평행사변형으로 바꾼다. component마다 픽셀에서 사각형(scissor)을 구하고 대상과 겹치지 않으면 뺀다. 셰이더에는 그 사각형의 왼쪽 위 픽셀을 원점으로 하는 component 안의 좌표를 준다. 그래서 원점에서 먼 지형도 float로 충분하다. component는 행 우선 순서로 그린다. 접점은 이 순서가 아니면 `InvalidArgument`를 준다. 이웃을 이 순서로 찾는다. 둘레 반 칸이 대각선의 두 component에서 겹치면 뒤에 그린 것이 남는다. 모든 component에 소스가 없는 층은 지우기만 한다.
 - **그리기.** 층마다 pass 하나다. 지우기는 pass의 clear다. 전체화면 삼각형을 scissor로 잘라 component마다 한 번 그린다. 셰이더는 component 밖의 픽셀을 버리고 안쪽은 subsection 하나의 texel 넷을 읽어 섞는다. 샘플러를 쓰지 않으므로 이웃 텍셀이 섞이지 않는다. weight는 한 번에 텍스처 넷까지 읽는다.
 - **상수**는 96 byte다. 어느 장치에서나 그리기별 상수에 들어간다.
 
@@ -221,3 +221,61 @@ const Name layers[] = {grass, rock};
 | 장면 | 대상과 텍스처의 순서, mip을 다시 만듦, 내용의 번호가 오름, 모르는 텍스처, 연결이 없음 |
 | Terrain | 가짜 장면이 받은 값: 이름으로 고른 channel, layer가 없는 component, 숨긴 component를 빌리고 놓음, region에 나뉜 지형, 로드된 범위, 오류마다 하나 |
 | 화면 | RT6의 장치 시험: 정점 하나가 texel 하나일 때 높이와 weight가 CPU의 값과 같다. 돌린 범위가 `SampleHeight`의 bilinear와 같다 |
+
+## 17.10 패치의 render target 소스(TN15r3)
+
+### 17.10.1 확인한 UE 5.8 사실
+
+`Engine/Plugins/Editor/LandscapePatch/Source/LandscapePatch/Public/LandscapeTexturePatch.h` 30–90, 600–640, `Public/LandscapeTextureBackedRenderTarget.h`다.
+
+- 소스 종류가 넷이다. `TextureAsset`은 텍스처 에셋이고 render target 에셋도 된다. `TextureBackedRenderTarget`은 패치가 가진 render target이고 Blueprint가 그린다. 저장할 때 내부 텍스처로 옮긴다. 그래서 메모리를 두 배 쓴다.
+- 내용이 바뀐 것을 스스로 알지 못한다. 그린 쪽이 `RequestLandscapeUpdate`를 부른다.
+- render target 에셋의 내용은 저장되지 않는다. 레벨을 다시 열고 병합하면 지우기 색으로 병합한다.
+
+### 17.10.2 결정
+
+| 번호 | 결정 | 까닭 |
+| --- | --- | --- |
+| TND55 | 패치의 텍스처 칸 셋(높이, weight, alpha)이 `Texture2D`와 `RenderTargetTexture2D`를 받는다. 소스 종류는 늘리지 않는다 | UE의 `TextureAsset`과 같다 |
+| TND56 | 패치가 render target을 갖지 않는다. 그린 것을 저장하려면 소스를 Internal로 바꾼다. 그때의 내용이 내부 데이터가 된다 | 내부 데이터(15.9절)가 이미 저장, 복제, undo를 한다. 같은 내용을 두 벌 두지 않는다 |
+| TND57 | 내용 번호가 오르면 스스로 읽어 와 다시 병합한다 | `FinishWrite`가 번호를 올린다. 따로 부를 것이 없다 |
+| TND58 | 쓴 적이 없는 render target은 읽지 못한 텍스처와 같다(`NotReady`). 저장된 지형을 그대로 둔다 | 레벨을 다시 여는 것만으로 땅이 0으로 꺼지지 않는다 |
+
+### 17.10.3 쓰는 쪽
+
+패치의 Texture Asset 칸에 render target 에셋을 고른다. 그리는 쪽은 여느 render target처럼 쓰고 `FinishWrite`를 부른다. 몇 프레임 뒤에 지형이 따라온다.
+
+- 결과는 지형에 저장된다. 레벨을 다시 열면 render target이 비어 있어도 지형은 그대로다. 다시 그리면 다시 병합한다. 내용이 같으면 병합하지 않는다.
+- 비어 있는 동안 그 패치를 옮기면 닿는 component의 병합이 막히고 한 번 알린다(15.7절). 다시 그리거나 소스를 Internal로 바꿔 두면 된다.
+- 화면을 그리지 않는 명령줄에서는 읽을 수 없다. 저장된 결과를 쓴다.
+- 채널, 부호화, 감쇠, 텍스처 변환은 `Texture2D`와 같다. NativePackedHeight는 `RGBA8`만 된다. 정수 형식은 `Unsupported`다.
+- `RGBA8Srgb`는 선형으로 푼 값이다. 회색 형식(`R8`, `R16Float`, `R32Float`)은 세 색이 같고 alpha가 1이다. `RG8` 계열의 파랑은 0이고 alpha는 1이다.
+
+### 17.10.4 만드는 것
+
+| 곳 | 이름 | 하는 일 |
+| --- | --- | --- |
+| Terrain | `heightTexture`, `TerrainWeightPatch::texture`, `TerrainPatchAlphaSettings::texture` | `SoftObjectRef<Texture>`와 `AllowedTypes` |
+| Terrain | `TerrainPatchImageSource::BeginReview`, `EndReview` | 모든 패치를 다시 모으는 동안 묻지 않은 텍스처를 놓게 한다 |
+| WorldIntegration | `RenderTargetWriteTarget::contentRevision` | 읽은 뒤에 바뀌었는지 본다 |
+| TerrainEditor | `TerrainEditorPatchTargets` | 물어 온 render target을 잡고, 번호가 바뀌면 읽고, 읽어 온 픽셀과 해시를 쥔다 |
+| TerrainEditor | `TerrainEditorPatchImages` | 에셋이 render target이면 위에 묻는다 |
+| TerrainEditor | `TerrainTargetShell` | 프레임마다 위를 진행시키고, 읽는 동안 프레임을 요청한다 |
+
+- **상태 해시**는 읽어 온 mip 0의 픽셀, 형식, 크기, 풀기의 버전이다. 번호를 넣지 않으므로 같은 그림을 다시 그리면 같은 상태다.
+- **읽기.** render target마다 한 번에 하나다. 읽는 동안 다시 그렸으면 끝난 뒤에 한 번 더 읽는다. 그래서 프레임마다 그려도 요청이 쌓이지 않는다. 새 값이 올 때까지는 앞 값을 준다.
+- **번호.** 해시가 달라졌을 때만 `Serial()`이 오른다. 다음 Tick의 판정이 바뀐 component만 예약한다.
+- **크기를 바꾸면** 내용이 사라진다. 쥔 값도 버리고 다시 그릴 때까지 `NotReady`다. 저장된 지형은 그대로다.
+- **놓기.** 모든 패치를 다시 모은 뒤 아무 패치도 묻지 않은 것을 놓는다. 하나라도 모으지 못했으면 놓지 않는다. World가 끝나거나 셸이 떨어지면 모두 놓는다.
+- **실패.** 읽기가 실패하면 그 오류를 준다. 다음에 그릴 때 다시 읽는다. 장치를 잃었으면 셸이 다시 붙을 때 처음부터 한다.
+- **알림.** 쓴 적이 없으면 "has not been drawn to yet"이라고 알린다. 다른 오류와 같이 바뀔 때까지 한 번이다. 읽는 중이면 알리지 않는다.
+
+### 17.10.5 시험
+
+| 항목 | 단언 |
+| --- | --- |
+| 값 | 형식마다 채널의 값, sRGB, 회색, `RG8`, packed 높이, 거절하는 정수 형식 |
+| 읽기 | 쓴 적 없음, 읽는 중, 읽은 뒤, 읽는 동안 다시 씀, 같은 내용을 다시 씀(병합 없음), 크기 바꿈, 읽기 실패 뒤 다시 씀, 셸이 떨어짐 |
+| 병합 | 그린 높이와 weight가 지형에 닿음, 닿는 component만 예약됨, 저장하고 다시 열면 병합이 없음, 비어 있는 동안 옮기면 막힘 |
+| 소스 바꾸기 | Internal로 바꾸면 읽은 내용이 담기고 undo가 되돌림. 읽기 전이면 소스가 그대로고 알림 |
+| 놓기 | 패치를 지우거나 끄거나 다른 텍스처를 고르면 사용자가 빠짐 |

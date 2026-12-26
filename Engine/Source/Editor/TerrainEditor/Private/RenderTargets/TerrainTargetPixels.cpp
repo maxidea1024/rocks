@@ -11,6 +11,7 @@
 #include <Platform/Memory.h>
 #include <Terrain/TerrainAllocator.h>
 #include <WorldIntegration/Textures/RenderTargetPixels.h>
+#include <WorldIntegration/Textures/TerrainTargetFormats.h>
 
 namespace rocks {
 
@@ -202,26 +203,7 @@ Result<TerrainTargetReading> DecodeSamples(const TerrainTargetImage& source,
     return Read::Success(reading);
 }
 
-// 높이를 R 하나로 담는지다.
-bool UsesRedOnly(graphics::PixelFormat format, TerrainHeightChannels channels) noexcept {
-    return channels == TerrainHeightChannels::Red || format == graphics::PixelFormat::R32Float;
-}
-
 } // namespace
-
-bool CanHoldTerrainHeights(graphics::PixelFormat format, TerrainHeightChannels channels) noexcept {
-    using graphics::PixelFormat;
-    switch (format) {
-    case PixelFormat::RGBA8Unorm:
-        return channels == TerrainHeightChannels::RedGreen;
-    case PixelFormat::RGBA16Float:
-    case PixelFormat::RGBA32Float:
-    case PixelFormat::R32Float:
-        return true;
-    default:
-        return false;
-    }
-}
 
 bool CanExportTerrainWeights(graphics::PixelFormat format) noexcept {
     return TexelWriterOf(format) != nullptr;
@@ -244,7 +226,7 @@ Result<void> EncodeTerrainHeights(const TerrainHeightImage& image, graphics::Pix
     }
 
     const TexelWriter write = TexelWriterOf(format);
-    if (UsesRedOnly(format, channels)) {
+    if (StoresTerrainHeightInRed(format, channels)) {
         return EncodeSamples(image, format, out, [write](uint16 height, uint8* texel) noexcept {
             write(static_cast<float>(height), 0.0f, texel);
         });
@@ -279,7 +261,8 @@ Result<TerrainTargetReading> DecodeTerrainHeights(const TerrainTargetImage& sour
     }
 
     return DecodeSamples(source, size,
-                         UsesRedOnly(source.format, channels) ? &ReadWholeHeight : &ReadSplitHeight,
+                         StoresTerrainHeightInRed(source.format, channels) ? &ReadWholeHeight
+                                                                           : &ReadSplitHeight,
                          image);
 }
 

@@ -508,6 +508,11 @@ Result<void> RenderSceneConnection::UpdateLaneTextureRegion(render::RenderHandle
     return updated;
 }
 
+Result<void>
+RenderSceneConnection::DrawTerrainTarget(render::TerrainTargetDrawing&& drawing) noexcept {
+    return lane_.PostResource(Move(drawing), &render::DrawTerrainTargetOnLane);
+}
+
 void RenderSceneConnection::RetireLaneTexture(render::RenderHandle texture) noexcept {
     if (auto retired = lane_.Retire(texture); !retired) {
         Log::Warning(LogRenderSceneConnection, "Lane texture could not be retired: {Error}",

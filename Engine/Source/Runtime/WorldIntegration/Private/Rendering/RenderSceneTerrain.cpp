@@ -1,5 +1,7 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
+#include "TerrainTargetPlan.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -211,6 +213,56 @@ Result<void> RenderSceneSubsystem::UpdateTextureRegion(SlotHandle texture, uint3
     }
 
     return Result<void>::Success();
+}
+
+// --- render target에 그리기 ---
+
+Result<void> RenderSceneSubsystem::DrawToTarget(const SceneTerrainTarget& wanted) noexcept {
+    if (connection_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (connection_->IsBuildOpen()) {
+        Log::Fatal(LogRenderSceneTerrain,
+                   "A terrain was drawn to a render target between BuildFrame and Commit");
+    }
+
+    auto target = renderTargets_.WriteTarget(wanted.target);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    Array<render::RenderHandle> textures(allocator_);
+    if (auto reserved = textures.TryEnsureCapacity(wanted.sources.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const SceneTerrainTargetSource& source : wanted.sources) {
+        render::RenderHandle handle;
+        if (!source.texture.IsNull()) {
+            const TerrainTexture* entry = terrainTextures_.Find(TerrainTextureKey(source.texture));
+            if (entry == nullptr) {
+                return Result<void>::Failure(ErrorCode::StaleHandle);
+            }
+
+            handle = entry->handle;
+        }
+
+        // 자리는 위에서 두었다.
+        (void)textures.TryPushBack(handle);
+    }
+
+    render::TerrainTargetDrawing drawing(allocator_);
+    if (auto planned = PlanTerrainTarget(wanted, target.Value(), textures.View(), drawing);
+        !planned) {
+        return planned;
+    }
+
+    if (auto posted = connection_->DrawTerrainTarget(Move(drawing)); !posted) {
+        return posted;
+    }
+
+    return renderTargets_.FinishWrite(wanted.target);
 }
 
 // --- component ---
