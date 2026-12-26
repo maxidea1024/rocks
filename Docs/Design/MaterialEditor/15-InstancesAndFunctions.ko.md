@@ -106,7 +106,7 @@
 | ME9b | 인스턴스 창: 파라미터, General, 부모 바꾸기, 거르기, 묶음 메뉴, Save Sibling·Save Child, 미리보기, 새로 만들기, 저장 전 참조 맞춤(15.5절). 넷으로 나눈다: b1 줄과 대리 문서와 쓰기(구현), b2 세부 패널(구현), b3 창과 미리보기와 새로 만들기(구현), b4 끌기의 실시간 반영과 복사·붙여넣기와 거르기(구현) | 값을 덮고 되돌리고 저장한다. 레벨에 바로 보인다 |
 | ME9c | 셋으로 나눈다: c1 Hierarchy 콤보(구현 — 15.5a절), c2 Platform Stats 탭(인스턴스 자기와 파생 인스턴스의 열)(구현 — 15.5b절), c3 셰이더 오류의 띠와 텍스처 줄의 경고와 저장된 판의 알림(구현 — 15.5c절) | 부모와 자식을 콤보로 연다 |
 | ME9d1 | 함수 창의 바탕: 부르는 쪽의 핀과 참조 표, 타입이 다른 미리보기 사본, 임시 머티리얼의 번역(15.6절) | 텍스처를 더하고 입력을 지운 함수를 적용해도 부르는 머티리얼이 쿠킹된다 |
-| ME9d2 | 함수 창: 진단, 출력 고르기, 물음, 도는 호출, 핀 맞추기, 새로 만들기(15.6절) | 함수를 고치고 Apply하면 부르는 머티리얼이 바뀐다 |
+| ME9d2 | 함수 창: 진단, 출력 고르기, 물음, 도는 호출, 핀 맞추기, 새로 만들기(15.6절) — 구현 | 함수를 고치고 Apply하면 부르는 머티리얼이 바뀐다 |
 | ME9e | 함수 인스턴스 창(15.7절) | 값을 덮고 Apply하면 부르는 머티리얼이 바뀐다 |
 | ME9f | Layer Parameters 탭(15.8절) | 레이어를 더하고 끌고 숨기고 끊고 다시 잇는다 |
 | ME9g | 남은 것: MED115–MED117, Parameters 탭의 Save Child와 함수 안의 파라미터, Operator의 Add Pin, 부르는 함수 안의 Shading Model 노드, Stats 오류에서 함수 창으로 가기(15.9절) | 항목마다 시험 |
@@ -281,17 +281,22 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 
 1. **대상.** `MaterialEditorWindowArgs::subject`(Material·Function)를 더한다. 문서에서 그래프와 배치를 읽는 곳(진단, 노드 미리보기, 핀 표시, Preview State)은 `MaterialSubject`를 거친다. `MaterialSubject`는 에셋 객체에서 그래프, 배치, traits를 준다. 함수면 임시 머티리얼의 traits다.
 2. **없는 것.** 결과 노드, Platform Stats 탭과 그 단추, "Shaders: N", Layer Parameters 탭(레이어 노드는 머티리얼에만 있다)이다. Window 메뉴에도 없다.
-3. **미리보는 출력.** 출력 노드가 여럿이면 노드 메뉴의 Start Previewing Node로 고른다. 고른 것은 `MaterialFunction::previewOutput`(EditorOnly, 노드 id)에 남기지 않고 창에만 둔다. UE는 에셋에 적어서 보기만 해도 저장할 것이 생긴다. 다시 열면 첫 출력이고, 그 노드가 가운데에 온다. Stop Previewing Node를 누르면 첫 출력으로 돌아간다. UE는 아무것도 잇지 않은 머티리얼을 보인다. 빈 화면은 쓸모가 없다. 첫 출력은 세로 위치가 가장 위인 것이다.
+3. **미리보는 출력.** 출력 노드가 여럿이면 노드 메뉴의 Start Previewing Node로 고른다. 고른 것은 `MaterialFunction::previewOutput`(EditorOnly, 노드 id)에 남기지 않고 창에만 둔다. UE는 에셋에 적어서 보기만 해도 저장할 것이 생긴다. 다시 열면 첫 출력이다. 창은 머티리얼처럼 그래프 전체가 보이게 열리고, Home이 보고 있는 출력으로 간다. Stop Previewing Node를 누르면 첫 출력으로 돌아간다. UE는 아무것도 잇지 않은 머티리얼을 보인다. 빈 화면은 쓸모가 없다. 첫 출력은 세로 위치가 가장 위인 것이다.
 4. **세부.** 아무것도 고르지 않으면 함수의 속성이다. 분류는 Material Function과 Previewing이다. 라이브러리 분류는 배열 그대로다.
-5. **입출력 노드.** 새로 만들 때 이름이 겹치면 뒤에 수를 붙인다("In", "In 2"). 이름을 바꿀 때 겹치면 같은 규칙으로 고친다. `id`는 13장에서 이미 새로 준다.
-6. **지우기의 물음.** 함수의 입력이나 출력이 지울 노드에 있으면 묻는다. 글은 UE와 같다. 레이어와 혼합의 출력 노드는 하나뿐이라 지우지 못한다. UE와 같다. Clean Up은 출력에 닿지 않는 노드를 지우되 입력 노드는 남긴다. 부르는 쪽의 핀이 없어지기 때문이다.
+5. **입출력 노드.** 새로 만들 때 이름이 겹치면 뒤에 수를 붙인다("In", "In_1"). 이름을 바꾸거나 붙여 넣을 때 겹치면 같은 규칙으로 고친다(`MakeMaterialFunctionPinName`). 입력은 입력끼리, 출력은 출력끼리 견준다. `id`는 13장에서 이미 새로 준다.
+6. **지우기의 물음.** 함수의 입력이나 출력이 지울 노드에 있으면 묻는다. 접은 노드를 지우면 그 안의 것도 함께 지워지므로 안도 본다. 글은 UE와 같다(`MaterialFunctionDeleteQuestion`). Cut과 Delete and Reconnect, 재경유 노드의 Alt 누름도 같은 길이다(NodeGraph 11.4.8절 GD-V149). 레이어와 혼합의 출력 노드는 하나뿐이라 지우지 못한다. UE와 같다. Clean Up은 출력에 닿지 않는 노드를 지우되 입력 노드는 남긴다. 부르는 쪽의 핀이 없어지기 때문이다. 접은 그래프 안의 입력을 남기면 그 접은 노드도 남긴다.
 7. **적용.** `MaterialApplyFlow`를 그대로 쓴다. 물음의 글만 함수의 것이다. 함수가 바뀌면 부르는 에셋은 원천의 의존을 따라 다시 쿠킹된다(AssetSystem 22장). 레벨에 놓인 것만 실제로 돈다.
 8. **핀 맞추기.** 열린 창의 호출 노드는 부르는 함수의 적용된 판이 바뀌면 핀을 다시 읽는다(MED110·MED118). 적용하지 않은 함수의 입출력은 다른 창에 보이지 않는다.
-9. **도는 호출(MED111).** `MaterialCook`의 `MaterialFunctionCallsItself(asset, candidate)`가 후보에서 시작해 부르는 함수를 따라간다. 결과는 창이 기억하고 함수가 바뀌면 다시 본다.
-10. **모서리 글.** 그래프 오른쪽 위에 "MATERIAL FUNCTION"·"MATERIAL LAYER"·"MATERIAL LAYER BLEND"를 흐리게 쓴다. 머티리얼 창에는 "MATERIAL"이다. UE와 같다. `GraphCanvas::SetCornerText`를 더한다.
-11. **새 함수.** 함수면 출력 노드 하나, 레이어면 입력 "Material Attributes"와 레이어 출력, 혼합이면 입력 "Bottom Layer"·"Top Layer"와 레이어 출력이다. 입력은 `usePreviewValueAsDefault`가 켜져 있다. UE는 열 때 만들지만, 우리는 만들 때 넣는다. 빈 함수를 열기만 해도 고친 것이 되지 않게 한다.
+9. **도는 호출(MED111).** `EditorMaterial`의 `MaterialCallGuard`가 후보에서 시작해 부르는 함수를 따라간다. 다른 창에서 아직 적용하지 않은 호출도 본다. 두 창에서 서로를 부르게 만들 수 있기 때문이다.
+   - 팔레트와 노드 메뉴는 저장된 색인으로 미리 뺀다(`MaterialFunctionLibrary`). 적용하지 않은 호출 때문에 도는 것은 놓을 때 거절하고 알린다.
+   - 에셋을 끌어 놓을 때와 Details에서 함수를 고를 때도 거절한다.
+   - 붙여 넣을 때는 도는 호출 노드만 빼고 나머지를 넣는다.
+   - undo로 생긴 도는 호출은 적용할 때 거절한다.
+10. **모서리 글.** 그래프 오른쪽 아래에 "MATERIAL FUNCTION"·"MATERIAL LAYER"·"MATERIAL LAYER BLEND"를 흐리게 쓴다. 머티리얼 창에는 "MATERIAL"이다. UE와 같다. `GraphCanvas::SetCornerText`를 더한다.
+11. **새 함수.** 만들기 메뉴의 Material 범주에서 Material Function은 Advanced 머리글 아래, Material Layer와 Material Layer Blend는 Layers 머리글 아래에 있다(Strata 33.12절 11). 함수면 출력 노드 하나, 레이어면 입력 "Material Attributes"와 레이어 출력, 혼합이면 입력 "Bottom Layer"·"Top Layer"와 레이어 출력이다. 입력은 `usePreviewValueAsDefault`가 켜져 있다. UE는 열 때 만들지만, 우리는 만들 때 넣는다. 빈 함수를 열기만 해도 고친 것이 되지 않게 한다.
 12. **적용하지 않은 부르는 함수.** 열린 함수 창에서 고치고 적용하지 않은 것은 부르는 머티리얼의 진단에 들지 않는다. 진단도 `AppliedDependencyOpener`로 읽는다(MED118).
-13. **바탕이 사라질 때.** 부르는 함수가 지워지면 호출 노드에 오류가 보인다(지금과 같다). 편집 중인 함수가 지워지면 셸이 창을 닫는다(지금과 같다).
+13. **배치.** 머티리얼 창과 편집기 등록은 하나지만 배치는 따로 저장한다(`layoutVariant` "Function"). 함수 창에는 Platform Stats 탭이 없어, 함께 쓰면 함수 창을 닫을 때 머티리얼 창의 그 자리가 없어진다. UE는 배치를 함께 쓴다.
+14. **바탕이 사라질 때.** 부르는 함수가 지워지면 호출 노드에 오류가 보인다(지금과 같다). 편집 중인 함수가 지워지면 셸이 창을 닫는다(지금과 같다).
 
 ### 15.7 ME9e 세부 — 함수 인스턴스
 
@@ -338,7 +343,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | ME9a | 15.4절 | — |
 | ME9b·c | 대리 객체와 override 배열(켜기·끄기·되돌리기·끌기·undo·겹친 키), 부모 거절과 없는 부모, 적용하지 않은 부모, 복사·붙여넣기(끈 줄 포함), 거르기, 남은 override 지우기, Save Child가 덮은 값만 복사, 저장 전 참조 맞춤, Hierarchy 목록(저장하지 않은 부모 포함), 파생 열 | `MaterialInstanceEditor`, `MaterialInstanceInactive`, `MaterialInstanceGroupMenu`, `MaterialInstanceHierarchy`, `MaterialInstanceStats` |
 | ME9d1 | 없어진 입력과 출력, 새 입력, 뒤처진 참조 표, 타입이 다른 사본의 준비, 임시 머티리얼 | — |
-| ME9d2 | 출력 노드 보기, 모든 출력의 진단, 이름 겹침, 물음, 도는 호출(두 창), 적용 뒤 핀, 새 함수 셋 | `MaterialFunctionEditor`, `MaterialLayerEditor`, `MaterialFunctionDeleteQuestion` |
+| ME9d2 | 출력 노드 보기, 모든 출력의 진단, 이름 겹침, 물음, 도는 호출(두 창), 적용 뒤 핀, 새 함수 셋. self-test는 함수와 레이어를 하나씩 만들어 Home, 출력에 이은 값의 미리보기, 물음의 No와 Yes를 본다 | `MaterialFunctionEditor`, `MaterialLayerEditor`, `MaterialFunctionDeleteQuestion` |
 | ME9e | 덮은 값의 미리보기, 적용과 되돌리기, 부모 줄, dynamic bool | `MaterialFunctionInstance` |
 | ME9f | 스택 복사, 순서, 끊기와 잇기(지운 레이어 포함), 거르기, 배경, 에셋을 바꾼 뒤의 override, Save Child | `MaterialLayerParameters`, `MaterialLayerMenu` |
 | ME9g | 항목마다 | `MaterialParameterGroupOrder`, `MaterialOperatorPins` |
@@ -369,3 +374,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 13 | 2026-12-26 | ME9d1 "임시 머티리얼" 구현 반영: 볼 출력은 `AssetCopyUse::previewNode`, 함수 미리보기는 내용으로 알아 블렌드 모드를 지킴(번역 입력의 표시를 뺌), 사본의 타입과 의존은 사본의 파일에서 읽음 |
 | 14 | 2026-12-26 | ME9d1 "핀 맞추기" 구현 반영(MED110): 경고는 사본이 아니라 남은 연결을 기준으로 냄, 되돌린 편집은 다시 하지 않음, 적용을 기다림 |
 | 15 | 2026-12-26 | ME9d1 리뷰 반영(MED110): 노드마다 맞춘 입출력의 지문을 기억, 붙여 넣은 노드도 맞춤, 거절되면 노드마다 다시. ME9d2 MED118 구현 반영: `AppliedAssetReader`, handle을 따르는 곳의 `Substitute`, 인스턴스 창이 더 기다리지 않음 |
+| 16 | 2026-12-26 | ME9d2 구현 반영(15.6절 "창"): Home과 처음 보기, 이름 번호의 모양, 물음이 보는 범위, Clean Up이 남기는 접은 노드, 도는 호출을 막는 자리들(MED111), 모서리 글의 자리, 배치를 따로 저장함 |
