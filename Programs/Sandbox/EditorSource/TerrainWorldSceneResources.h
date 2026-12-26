@@ -19,8 +19,10 @@ public:
         : defaultMaterial_(defaultMaterial) {
     }
 
-    rocks::Result<void> AcquireMesh(const rocks::RenderMeshKey& mesh) noexcept override {
+    rocks::Result<void> AcquireMesh(const rocks::RenderMeshKey& mesh,
+                                    const rocks::AssetLease* held) noexcept override {
         (void)mesh;
+        (void)held;
         return rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
     }
 
@@ -33,6 +35,14 @@ public:
         (void)mesh;
         (void)out;
         return false;
+    }
+
+    void NoteMeshAddSent(const rocks::RenderMeshKey& mesh) noexcept override {
+        (void)mesh;
+    }
+
+    void NoteMeshAddUnsent(const rocks::RenderMeshKey& mesh) noexcept override {
+        (void)mesh;
     }
 
     rocks::Result<void> AcquireMaterial(rocks::AssetId material) noexcept override {
@@ -95,6 +105,22 @@ public:
 
     void NoteSparseVolumeTextureAddUnsent(rocks::AssetId svt) noexcept override {
         (void)svt;
+    }
+
+    // 자원이 바뀌지 않으므로 새 판도 거둘 판도 없다.
+    void PublishNext(rocks::MaterialNextJudge judge, void* context,
+                     rocks::RenderResourceSwap& out) noexcept override {
+        (void)judge;
+        (void)context;
+        out.Clear();
+    }
+
+    void ReleaseRetired(const rocks::RenderResourceRetired& count) noexcept override {
+        (void)count;
+    }
+
+    bool HasReadyNext() const noexcept override {
+        return false;
     }
 
 private:
