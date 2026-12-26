@@ -878,12 +878,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 닫은 에셋의 메모리를 프레임마다 나누어 돌려준다(AssetSystem 7.1절 30).
+    ShellPackageReclaim packageReclaim(assets.Session());
+
     // 창 제목·창 단추 툴팁도 같은 레이블 factory로 묶는다(언어 전환을 따른다).
     // Tryout 세션이 있으면 유휴 대기를 짧게 한다(35.13절 9 — 그리는 것이 없어도 셸 프레임마다
     // RunFrame이 돈다, STD180). 대상이 많아 delegate 안에 직접 담지 않는다 — 창 집합보다 먼저
     // 만들어 나중에 부서진다(창 집합이 쥔 delegate가 가리키는 동안 산다).
-    // 닫은 에셋의 메모리를 프레임마다 나누어 돌려준다(AssetSystem 7.1절 30).
-    ShellPackageReclaim packageReclaim(assets.Session());
     struct BackgroundTargets {
         ShellSettingsSync* settings;
         ShellAssets* assets;
