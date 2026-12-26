@@ -75,6 +75,8 @@ TEST(RendererSystemSettings_DefaultsMatchTheDescs) {
     CHECK(system.roughRefraction.temporalAntiAliasing == desc.roughRefraction.temporalAntiAliasing);
     CHECK(system.roughRefraction.maxLuminance == desc.roughRefraction.maxLuminance);
     CHECK(system.roughRefraction.dithering == desc.roughRefraction.dithering);
+    CHECK(system.layeredRoughRefraction.enabled == desc.layeredRoughRefraction.enabled);
+    CHECK(system.layeredRoughRefraction.blurScale == desc.layeredRoughRefraction.blurScale);
     CHECK(system.heterogeneousVolume.enabled == desc.heterogeneousVolume.enabled);
     CHECK(system.translucencyLightingVolume.dim == desc.translucencyLightingVolume.dim);
     CHECK(system.debugPrint.maxCharacters == desc.debugPrint.maxCharacters);
@@ -159,6 +161,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.refraction.blur_temporal_aa", "0"));
     REQUIRE(Assign(context, "render.refraction.blur_max_luminance", "4"));
     REQUIRE(Assign(context, "render.refraction.blur_dithering", "0"));
+    REQUIRE(Assign(context, "render.layered_surface.rough_refraction", "true"));
+    REQUIRE(Assign(context, "render.layered_surface.rough_refraction.blur_scale", "2"));
     REQUIRE(Assign(context, "render.ssr.quality", "1"));
     REQUIRE(Assign(context, "render.ssr.temporal", "1"));
     REQUIRE(Assign(context, "render.ssr.forward_intensity", "0"));
@@ -391,6 +395,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.roughRefraction.maxScreenPercent == 10.0f);
     CHECK(system.roughRefraction.maxLuminance == 4.0f);
     CHECK(system.roughRefraction.dithering == 0.0f);
+    CHECK(system.layeredRoughRefraction.enabled);
+    CHECK(system.layeredRoughRefraction.blurScale == 2.0f);
     CHECK(system.screenSpaceReflectionQuality == 1 && system.screenSpaceReflectionTemporal);
     CHECK(system.forwardScreenSpaceReflectionIntensity == 0.0f);
     CHECK(system.reflectionCapturesPerFrame == 0);

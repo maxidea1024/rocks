@@ -332,6 +332,23 @@ constexpr TableGroup ScatterGroups[] = {
     {"pixels", ScatterRecords, ScatterPixelTolerance},
 };
 
+// 11.2절의 연산마다 (두께, coverage, 거칠기)를 손으로 푼 값이다(LayeredRoughRefractionProbes.rsf).
+// 거칠기 0.5, 두께 2 cm의 표준 편차는 0.0823939 × 2 = 0.1647878 cm다.
+constexpr float ExpectedRoughRefractions[][TableRecordWords] = {
+    {2.0f, 0.8f, 0.5f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f},         {2.0f, 0.8f, 0.5f, 0.0f},
+    {3.0f, 0.8f, 0.5f, 0.0f}, {1.5f, 0.6f, 0.375f, 0.0f},       {1.0f, 0.4f, 0.25f, 0.0f},
+    {1.0f, 0.4f, 0.5f, 0.0f}, {0.8f, 0.16479f, 0.8f, 0.16479f}, {1.0f, 0.0f, 1.0f, 0.01f},
+};
+
+constexpr uint32 RoughRefractionRecords =
+    static_cast<uint32>(sizeof(ExpectedRoughRefractions) / sizeof(ExpectedRoughRefractions[0]));
+
+constexpr TableGroup RoughRefractionGroups[] = {
+    {"operators", 7},
+    {"stored layer", 8},
+    {"smooth layer and pixel size", RoughRefractionRecords},
+};
+
 void CheckTable(ProbeContext& context, const ProbeTable& table,
                 const Array<uint32>& words) noexcept {
     uint32 record = 0;
@@ -424,7 +441,10 @@ void RunLayeredTableProbes(ProbeContext& context, Device& device) noexcept {
         {"LayeredSurface.Decal", &shaders::LayeredDecalProbe, ExpectedDecals, DecalRecords,
          Span<const TableGroup>(DecalGroups), ConversionTolerance},
         {"LayeredSurface.Scatter", &shaders::LayeredScatterProbe, ExpectedScatters, ScatterRecords,
-         Span<const TableGroup>(ScatterGroups), ConversionTolerance}};
+         Span<const TableGroup>(ScatterGroups), ConversionTolerance},
+        {"LayeredSurface.RoughRefraction", &shaders::LayeredRoughRefractionProbe,
+         ExpectedRoughRefractions, RoughRefractionRecords,
+         Span<const TableGroup>(RoughRefractionGroups), OperatorTolerance}};
     for (const ProbeTable& table : tables) {
         RunTable(context, device, table);
     }

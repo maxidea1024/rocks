@@ -10,6 +10,7 @@
 #pragma once
 
 #include "/Engine/Private/Layered/LayeredClosurePlacement.rsh"
+#include "/Engine/Private/Layered/LayeredRoughRefraction.rsh"
 #include "/Engine/Private/Layered/LayeredSurfaceFromAttributes.rsh"
 
 struct LayeredClosurePixel {
@@ -21,8 +22,9 @@ struct LayeredClosurePixel {
 };
 
 // flags는 LayeredFlag* 표지다(산란 표지는 여기서 더한다). noise는 색을 줄일 때 더하는 [0, 1) 화면 노이즈다.
+// roughRefraction이면 겉층의 거친 굴절(11.2절)도 저장한다.
 LayeredClosurePixel LayeredPixelFromClosures(LayeredMaterialClosures closures, LayeredClosureFrame frame, uint flags,
-                                             float noise) {
+                                             float noise, bool roughRefraction) {
     LayeredClosurePixel result;
     result.data.words = BeginLayeredWords();
     result.data.topLayer = 0u;
@@ -93,6 +95,12 @@ LayeredClosurePixel LayeredPixelFromClosures(LayeredMaterialClosures closures, L
             if (any(placed.slabs[packedIndex].weight > 0.0)) {
                 PackLayeredComplexSlab(result.data.words, placed.slabs[packedIndex], noise);
             }
+        }
+
+        const LayeredRoughLayer roughLayer = LayeredRoughLayerOf(placed.root);
+        if (roughRefraction && visibleCount > 1u && roughLayer.coverage > 0.0 && roughLayer.deviation > 0.0) {
+            result.data.words.values[0] |= LayeredHeaderRoughRefraction;
+            result.data.scatter.x = PackLayeredRoughLayer(roughLayer);
         }
     } else
 #endif

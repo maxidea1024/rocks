@@ -52,6 +52,9 @@ struct DeferredLightingRecord {
     SharedConstantSlotMap slotMap;
     const ShaderResourceMap* resourceMap = nullptr;
     const DeferredLightingParameters* parameters = nullptr;
+    // 여러 겹 화소의 조명 pass만 draw 상수가 있다.
+    bool layered = false;
+    LayeredClosureLightingConstants constants{};
     graphics::Viewport viewport;
     graphics::ScissorRect scissor;
     graphics::PipelineHandle pipeline;
@@ -189,6 +192,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     pipeline.vertexEntry = opened.vertexEntry;
     SetBlend(pipeline.state, AdditiveBlend());
     pipeline.state.bindings = DeferredLightingBindingNames();
+    pipeline.state.drawConstantBytes = layered ? sizeof(LayeredClosureLightingConstants) : 0;
     // 파이프라인은 이 자리(소유 스레드)에서 얻는다(기록 함수는 worker에서 돌 수 있다 — RG3).
     auto handle = cache.FindOrCreate(pipeline);
     if (!handle) {
@@ -255,7 +259,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
 
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
-    color.load = GraphLoadAction::Load;
+    color.load = inputs.clearSceneColor ? GraphLoadAction::Clear : GraphLoadAction::Load;
     GraphPassAccesses accesses(graph);
     accesses.ColorTarget(color)
         .Texture(inputs.depth, graphics::ResourceAccess::SrvGraphics)
@@ -309,6 +313,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         opened.slotMap,
         opened.resourceMap.Get(),
         parameters,
+        layered,
+        LayeredClosureLightingConstants{{inputs.layeredLight, 0u, 0u, 0u}},
         graphics::Viewport{static_cast<float>(inputs.viewRectMin.x),
                            static_cast<float>(inputs.viewRectMin.y),
                            static_cast<float>(inputs.renderSize.x),
@@ -326,7 +332,10 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
             commands.SetViewport(record.viewport);
             commands.SetScissor(record.scissor);
             // 묶기가 실패하면 그리지 않는다(틀린 값을 조용히 쓰지 않는다 — 그래프마다 Error 한 번).
-            if (!record.bindings.Apply(commands, record.slotMap) ||
+            const bool constants =
+                !record.layered ||
+                commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk();
+            if (!constants || !record.bindings.Apply(commands, record.slotMap) ||
                 !pass.SetParameters(*record.resourceMap, record.parameters)) {
                 if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
                     Log::Error(LogRenderer, "Renderer deferred lighting could not bind its "

@@ -253,6 +253,9 @@ inline constexpr ShaderTypeDesc LayeredDecalProbe =
 inline constexpr ShaderTypeDesc LayeredScatterProbe =
     EngineShaderComputeProbeType("EngineShaderLayeredScatterProbe", "LayeredScatterProbe",
                                  "/Plugin/EngineShaderTests/Layered/LayeredScatterProbes.rsf");
+inline constexpr ShaderTypeDesc LayeredRoughRefractionProbe = EngineShaderComputeProbeType(
+    "EngineShaderLayeredRoughRefractionProbe", "LayeredRoughRefractionProbe",
+    "/Plugin/EngineShaderTests/Layered/LayeredRoughRefractionProbes.rsf");
 
 // sprite 입자의 기저·모서리 식 probe다(Docs/Design/Renderer 53.13절 FU13a).
 inline constexpr ShaderTypeDesc ParticleSpriteProbe =

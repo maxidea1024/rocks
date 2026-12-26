@@ -93,7 +93,7 @@ void LayeredExportProbe(uint3 thread : SV_DispatchThreadID) {
     frame.normalSign = 1.0;
     frame.mirror = false;
     const LayeredClosurePixel layered =
-        LayeredPixelFromClosures(ExportedClosures(testCase, Probe.parameters.x), frame, 0u, 0.5);
+        LayeredPixelFromClosures(ExportedClosures(testCase, Probe.parameters.x), frame, 0u, 0.5, false);
     [unroll]
     for (uint slot = 0u; slot < ROCKS_LAYERED_SURFACE_WORDS; ++slot) {
         ProbeWords[slot] = layered.data.words.values[slot];

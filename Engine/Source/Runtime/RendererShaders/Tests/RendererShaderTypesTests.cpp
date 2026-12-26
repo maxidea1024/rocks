@@ -164,7 +164,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Polyte culling CS 다섯(Polyte 5.4.3절 PY5)과 래스터 타입 다섯(5.5절 PY6a)이 더해졌다.
     // Polyte 셰이딩 준비 타입 다섯(6.2.2절 PY7b)과 Overdraw·Fallback 타입 넷(6.5절 PY10b)이
     // 더해졌다.
-    REQUIRE(types.Size() == 447);
+    REQUIRE(types.Size() == 448);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -398,7 +398,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(layeredResolve->permutation.dimensions[2].defineName ==
           StringView("LAYERED_RESOLVE_CUSTOM_DATA"));
     CHECK(render::LayeredGBufferResolveCustomData == 4);
-    // 여러 겹 화소의 조명 PS 둘(8.7절)은 GBuffer 조명과 자원·퍼뮤테이션이 같다.
+    // 여러 겹 화소의 조명 PS 둘(8.7절)은 GBuffer 조명과 자원·퍼뮤테이션이 같고 draw 상수가 더 있다.
     for (const StringView name :
          {StringView("LayeredClosureLightingPixel"), StringView("LayeredClosureReflectionPixel")}) {
         const shader::ShaderTypeDesc* closure = FindType(name);
@@ -407,9 +407,18 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         CHECK(closure->requiredFeatures == shader::ShaderFeatureAdaptiveSurface);
         CHECK(closure->entryPoint == name);
         CHECK(closure->sourcePath != deferredLighting->sourcePath);
-        CHECK(closure->parameterLayouts.Size() == deferredLighting->parameterLayouts.Size());
+        CHECK(closure->parameterLayouts.Size() == deferredLighting->parameterLayouts.Size() + 1);
         CHECK(closure->permutation.dimensions.Size() == 2);
     }
+
+    // 겉층의 거친 굴절을 흐리는 PS(11.2절)다.
+    const shader::ShaderTypeDesc* roughLayer = FindType("LayeredRoughRefractionPixel");
+    REQUIRE(roughLayer != nullptr);
+    CHECK(roughLayer->renderPaths == shader::ShaderRenderPathDeferredLayered);
+    CHECK(roughLayer->requiredFeatures == shader::ShaderFeatureAdaptiveSurface);
+    CHECK(roughLayer->stage == shader::ShaderStagePixel);
+    CHECK(roughLayer->parameterLayouts.Size() == 3);
+    CHECK(roughLayer->permutation.dimensions.Size() == 0);
 
     // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b, 산란 모드 32.8.5절 RS9b3c — 파라미터 셋(View·
     // SubsurfaceRecombine 상수·자원), 퍼뮤테이션 없음 — 모드는 draw 상수)다.
@@ -477,7 +486,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
             type->name == StringView("AmbientCubemapCompositePixel") ||
             type->name == StringView("LayeredGBufferResolvePixel") ||
             type->name == StringView("LayeredClosureLightingPixel") ||
-            type->name == StringView("LayeredClosureReflectionPixel")) {
+            type->name == StringView("LayeredClosureReflectionPixel") ||
+            type->name == StringView("LayeredRoughRefractionPixel")) {
             return true;
         }
 

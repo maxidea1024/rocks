@@ -48,6 +48,18 @@ constexpr double PixelTolerance = 0.12;
 // Eye의 F0는 다층 저장에서 0.028로 고정이고 GBuffer 저장은 머티리얼의 specular다(LSD16).
 constexpr double EyeMeanTolerance = 0.08;
 constexpr double EyePixelTolerance = 0.3;
+// 법선 decal의 오른쪽 가장자리에서 밝기의 계단을 재는 자리다: 가장자리에서 안팎으로 이 픽셀만큼
+// 떨어진 두 열씩, 벽 가운데의 위아래 이만큼이다.
+constexpr int32 StepGap = 2;
+constexpr int32 StepColumns = 2;
+constexpr int32 StepHalfRows = 12;
+// 산란을 끈 계단의 최소 대비와, 무뎌진 계단이 남기는 대비의 상한이다. 가장 짧은 MFP(파랑)는
+// 픽셀보다 훨씬 작아 그대로다.
+constexpr double MinimumStep = 0.05;
+constexpr double BlurredStep = 0.85;
+constexpr double SharpStepTolerance = 0.05;
+// 고른 빛에서 산란과 흐림이 색을 바꾸지 않는 정도다. 멀리 간 빛 조금은 decal 자리에서 온다.
+constexpr double UniformTolerance = 0.05;
 // 어두운 자리의 상대 오차가 커지지 않게 하는 바닥 값이다.
 constexpr double BrightnessFloor = 0.02;
 // 자리마다 최소 밝기와, A와 B 벽이 서로 다른 정도의 하한이다.
@@ -261,6 +273,101 @@ void CheckLayeredWalls(const LayeredSceneImages& images, uint32 region,
            MeanTolerance, PixelTolerance, check);
 }
 
+struct StepContrast {
+    double channels[3] = {};
+};
+
+// 법선 decal 가장자리 안팎의 밝기 차 ÷ 합이다.
+StepContrast DecalStep(const Array<uint8>& image) noexcept {
+    const double half = LayeredSceneSize.x * 0.5;
+    const double scale = half / WallDistance;
+    const double edgeY = DecalY(LayeredSceneDecal::NormalRoughness) + DecalHalf;
+    const int32 edge = static_cast<int32>(math::Floor(half + edgeY * scale + 0.5));
+    const int32 center = static_cast<int32>(half - WallCenterZ * scale);
+    double inside[3] = {};
+    double outside[3] = {};
+    for (int32 row = center - StepHalfRows; row < center + StepHalfRows; ++row) {
+        for (int32 column = 0; column < StepColumns; ++column) {
+            const auto add = [&image, row](int32 x, double (&sum)[3]) noexcept {
+                const LinearColor color = MsaaSceneColor(
+                    image, static_cast<usize>(row) * static_cast<usize>(LayeredSceneSize.x) +
+                               static_cast<usize>(x));
+                sum[0] += color.r;
+                sum[1] += color.g;
+                sum[2] += color.b;
+            };
+            add(edge - StepGap - column, inside);
+            add(edge + StepGap - 1 + column, outside);
+        }
+    }
+
+    StepContrast result;
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        const double sum = math::Max(inside[channel] + outside[channel], BrightnessFloor);
+        result.channels[channel] = math::Abs(inside[channel] - outside[channel]) / sum;
+    }
+
+    return result;
+}
+
+// decal 사이 띠의 가운데다. 산란과 흐림이 닿는 decal 가장자리와 벽 가장자리를 뺀다.
+Region QuietWallRegion() noexcept {
+    return Region{"middle of the bare wall", WallDistance, DecalSpacingY * 0.5, WallCenterZ, 15.0,
+                  WallHalf.z * 0.5};
+}
+
+// MFP 산란(11.1절)과 겉층의 거친 굴절(11.2절)을 끈 프레임과 견준다.
+void CheckLayeredScattering(const LayeredSceneImages& images, LayeredSceneCheck check) noexcept {
+    const StepContrast sharp = DecalStep(images.At(LayeredSceneWall::ScatterOff));
+    const StepContrast scattered = DecalStep(images.At(LayeredSceneWall::Scatter));
+    double kept[3] = {};
+    bool contrast = true;
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        contrast = contrast && sharp.channels[channel] >= MinimumStep;
+        kept[channel] =
+            scattered.channels[channel] / math::Max(sharp.channels[channel], MinimumStep);
+    }
+
+    printf("    scene LS scattering keeps %.3f %.3f %.3f of the decal step %.3f\n", kept[0],
+           kept[1], kept[2], sharp.channels[0]);
+    check(contrast, "scene LS decal makes a visible step on the scattering wall");
+    check(kept[0] <= BlurredStep && kept[0] < kept[1] && kept[1] < kept[2],
+          "scene LS scattering spreads a longer mean free path further");
+    check(math::Abs(kept[2] - 1.0) <= SharpStepTolerance,
+          "scene LS scattering keeps the step of a tiny mean free path");
+    const Region quiet = QuietWallRegion();
+    Expect("scattering under even light", quiet,
+           CompareRegion(quiet, images.At(LayeredSceneWall::Scatter),
+                         ColorsOf(images.At(LayeredSceneWall::ScatterOff))),
+           UniformTolerance, PixelTolerance, check);
+
+    const StepContrast clear = DecalStep(images.At(LayeredSceneWall::RoughOff));
+    const StepContrast rough = DecalStep(images.At(LayeredSceneWall::Rough));
+    const double keptRough = rough.channels[1] / math::Max(clear.channels[1], MinimumStep);
+    printf("    scene LS rough refraction keeps %.3f of the decal step %.3f\n", keptRough,
+           clear.channels[1]);
+    check(clear.channels[1] >= MinimumStep && keptRough <= BlurredStep,
+          "scene LS thick rough coat blurs the layer below it");
+    Expect("rough refraction under even light", quiet,
+           CompareRegion(quiet, images.At(LayeredSceneWall::Rough),
+                         ColorsOf(images.At(LayeredSceneWall::RoughOff))),
+           UniformTolerance, PixelTolerance, check);
+    // 얇은 겉층은 흐리지 않고, 나눈 최상층 빛은 그대로 돌아온다. 층이 없는 상자도 그대로다.
+    for (uint32 index = 0; index < WallRegionCount; ++index) {
+        const Region region = WallRegion(index);
+        Expect("rough refraction of a thin coat", region,
+               CompareRegion(region, images.At(LayeredSceneWall::CoatRough),
+                             ColorsOf(images.At(LayeredSceneWall::Coat))),
+               MeanTolerance, PixelTolerance, check);
+    }
+
+    const Region box = BoxRegion(LayeredSceneBox::DefaultLit);
+    Expect("rough refraction beside a surface without layers", box,
+           CompareRegion(box, images.At(LayeredSceneWall::Rough),
+                         ColorsOf(images.At(LayeredSceneWall::RoughOff))),
+           MeanTolerance, PixelTolerance, check);
+}
+
 bool ImagesReady(const LayeredSceneImages& images) noexcept {
     const usize bytes =
         static_cast<usize>(LayeredSceneSize.x) * static_cast<usize>(LayeredSceneSize.y) * 8;
@@ -280,10 +387,12 @@ bool ImagesReady(const LayeredSceneImages& images) noexcept {
 
 LayeredSceneImages::LayeredSceneImages(Allocator& allocator) noexcept
     : walls{Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
-            Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator)},
+            Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+            Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
+            Array<uint8>(allocator), Array<uint8>(allocator)},
       panels{Array<uint8>(allocator), Array<uint8>(allocator), Array<uint8>(allocator),
              Array<uint8>(allocator), Array<uint8>(allocator)} {
-    static_assert(LayeredSceneWallCount == 6 && LayeredScenePanelCount == 5,
+    static_assert(LayeredSceneWallCount == 11 && LayeredScenePanelCount == 5,
                   "LayeredSceneImages initializes one image per wall material and panel");
 }
 
@@ -302,7 +411,12 @@ LayeredSceneFrame LayeredSceneFrameAt(uint32 read) noexcept {
     return LayeredSceneFrame{false, LitWalls};
 }
 
-render::ViewDesc MakeLayeredSceneView(LayeredSceneRun run) noexcept {
+bool LayeredSceneRoughRefraction(LayeredSceneFrame frame) noexcept {
+    const LayeredSceneWall wall = static_cast<LayeredSceneWall>(frame.index);
+    return !frame.panel && (wall == LayeredSceneWall::CoatRough || wall == LayeredSceneWall::Rough);
+}
+
+render::ViewDesc MakeLayeredSceneView(LayeredSceneRun run, LayeredSceneFrame frame) noexcept {
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
     view.renderSize = LayeredSceneSize;
@@ -316,6 +430,8 @@ render::ViewDesc MakeLayeredSceneView(LayeredSceneRun run) noexcept {
     view.post.screenSpaceReflectionIntensity = 0.0f;
     view.post.exposureMethod = render::AutoExposureMethod::Manual;
     view.post.applyPhysicalCameraExposure = false;
+    view.subsurfaceScatteringPass =
+        frame.panel || static_cast<LayeredSceneWall>(frame.index) != LayeredSceneWall::ScatterOff;
     return view;
 }
 
@@ -397,6 +513,8 @@ void CheckLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImag
 
         CheckLayeredWalls(layered, index, check);
     }
+
+    CheckLayeredScattering(layered, check);
 }
 
 void CheckForwardLayeredScene(const LayeredSceneImages& gbuffer, const LayeredSceneImages& forward,

@@ -90,6 +90,11 @@ struct DeferredLightingInputs {
     // 다층 표면 화소 데이터의 단어 배열(LayeredSurface 8.7절)이다. closure 조명 PS를 연 pass만
     // 읽는다. GBuffer 조명 pass에서는 비운다.
     GraphTexture layeredSurface;
+    // closure 조명이 더하는 빛(LayeredLight* — Shared/LayeredSurfaceLayout.h, LayeredSurface
+    // 11.2절)이다. 다른 pass는 읽지 않는다.
+    uint32 layeredLight = 0;
+    // 참이면 더하기 전에 sceneColor를 0으로 지운다(거친 굴절의 최상층 빛 텍스처를 처음 쓸 때).
+    bool clearSceneColor = false;
     // toon profile atlas(ToonShading 5절)다. Toon 조명 PS를 연 pass만 읽는다. 다른 pass에서는
     // 비운다.
     GraphTexture toonProfileAtlas;

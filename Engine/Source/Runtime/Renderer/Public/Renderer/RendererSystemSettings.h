@@ -9,6 +9,7 @@
 #include <Renderer/HeterogeneousVolume.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightProfileAtlas.h>
+#include <Renderer/LayeredRoughRefraction.h>
 #include <Renderer/LightShaft.h>
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/ParticleDrawSettings.h>
@@ -75,6 +76,8 @@ struct RendererSystemSettings {
     LightShaftSettings lightShaft;
     // render.refraction.*다(53.10절).
     RoughRefractionSettings roughRefraction;
+    // render.layered_surface.rough_refraction*다(LayeredSurface 11.2절).
+    LayeredRoughRefractionSettings layeredRoughRefraction;
     HeterogeneousVolumeSettings heterogeneousVolume;
     TranslucencyLightingVolumeSettings translucencyLightingVolume;
     DebugPrintSettings debugPrint;

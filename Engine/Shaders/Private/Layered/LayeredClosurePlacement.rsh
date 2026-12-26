@@ -138,6 +138,9 @@ PlacedLayeredClosures PlaceLayeredClosures(LayeredMaterialClosures closures, Lay
         placements[slabIndex] = BeginLayeredPlacement(coverage, slab.roughness);
         leaves[slabIndex] =
             LayeredSlabNode(slab, coverage, NoV, LayeredSpecularTransmission(slab, NoV), fuzzTransmission);
+        if ((MATERIAL_LAYERED_BOTTOM_MASK & (1u << slabIndex)) != 0u) {
+            leaves[slabIndex] = BottomNode(leaves[slabIndex]);
+        }
     }
 
 #if MATERIAL_LAYERED_COMPLEX

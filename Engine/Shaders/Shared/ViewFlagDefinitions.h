@@ -11,3 +11,5 @@
 // Radia가 이 view의 간접 확산광을 만든다(C++ ViewFlagRadiaGather — 37.5m절 6). 불투명 표면은 sky light의 확산을
 // 더하지 않는다.
 #define VIEW_FLAG_RADIA_GATHER 512
+// 이 view가 겉층의 거친 굴절을 저장하고 흐린다(C++ ViewFlagLayeredRoughRefraction — LayeredSurface 11.2절).
+#define VIEW_FLAG_LAYERED_ROUGH_REFRACTION 1024

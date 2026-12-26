@@ -792,6 +792,9 @@ inline constexpr uint32 ViewFlagMirrored = 1u << 8;
 // VIEW_FLAG_RADIA_GATHER). 불투명 표면은 sky light의 확산을 더하지 않고 ForwardLightResources의
 // indirectIrradiance를 view 사각형 크기 둘로 읽는다.
 inline constexpr uint32 ViewFlagRadiaGather = 1u << 9;
+// View 상수 viewFlags bit: 이 view가 겉층의 거친 굴절을 저장하고 흐린다(LayeredSurface 11.2절, HLSL
+// VIEW_FLAG_LAYERED_ROUGH_REFRACTION).
+inline constexpr uint32 ViewFlagLayeredRoughRefraction = 1u << 10;
 
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.
@@ -2057,6 +2060,34 @@ ROCKS_SHADER_PARAMETERS(Name = "LayeredGBufferResolve")
 struct alignas(16) LayeredGBufferResolveParameters {
     GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> layeredSurface;
     GraphTextureParameter<shader::ShaderTexture2D<uint32>> layeredTopLayer;
+};
+
+// 여러 겹 화소 조명 PS 둘의 draw 상수다(LayeredSurface 11.2절 — 셰이더는
+// LayeredClosureLight.<멤버>).
+ROCKS_SHADER_PARAMETERS(Name = "LayeredClosureLight", RootConstants)
+struct alignas(16) LayeredClosureLightingConstants {
+    // (더할 빛 LayeredLight* — Shared/LayeredSurfaceLayout.h, 0, 0, 0)이다.
+    shader::ShaderUint4 controls;
+};
+
+// 겉층의 거친 굴절을 흐리는 PS의 draw 상수와 자원이다(LayeredSurface 11.2절 — 엔진 타입
+// LayeredRoughRefractionPixel).
+ROCKS_SHADER_PARAMETERS(Name = "LayeredRoughRefraction", RootConstants)
+struct alignas(16) LayeredRoughRefractionConstants {
+    // (흐리는 축 x·y, 표준 편차 배율, 최상층 빛의 배율 — 세로 pass만 1)이다.
+    shader::ShaderFloat4 blur;
+    // view 사각형(min x·y, 끝 x·y — 픽셀)이다. 밖은 읽지 않는다.
+    shader::ShaderInt4 viewRect;
+};
+
+ROCKS_SHADER_PARAMETERS(Name = "LayeredRoughRefractionResources")
+struct alignas(16) LayeredRoughRefractionParameters {
+    // 화면 공간 산란까지 끝난 장면 색, 거친 굴절 화소의 최상층 빛, 장면 깊이(reversed-Z), 단어
+    // 배열이다. 모두 Load로 읽는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorInput;
+    GraphTextureParameter<shader::ShaderTexture2D<>> layeredTopLight;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> layeredSurface;
 };
 
 // 반투명 조명 볼륨 temporal CS의 자원이다(Renderer 52.10절 TLV5a — 엔진 타입

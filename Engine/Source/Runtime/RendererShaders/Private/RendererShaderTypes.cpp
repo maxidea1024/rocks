@@ -178,6 +178,8 @@ constexpr char TranslucencyVolumeMarkIndirectArgsSource[] =
 constexpr char TranslucencyVolumeMarkCopySource[] =
     "/Engine/Private/Lighting/TranslucencyVolumeMarkCopy.rsf";
 constexpr char LayeredGBufferResolveSource[] = "/Engine/Private/Layered/LayeredGBufferResolve.rsf";
+constexpr char LayeredRoughRefractionSource[] =
+    "/Engine/Private/Layered/LayeredRoughRefraction.rsf";
 constexpr char LayeredClosureLightingSource[] =
     "/Engine/Private/Layered/LayeredClosureLighting.rsf";
 constexpr char AmbientCubemapCompositeSource[] =
@@ -2708,11 +2710,19 @@ constexpr shader::ShaderTypeDesc MakeLayeredGBufferResolvePixel() noexcept {
 constexpr shader::ShaderTypeDesc LayeredGBufferResolvePixelDesc = MakeLayeredGBufferResolvePixel();
 
 // 여러 겹 화소의 조명 PS 둘이다(LayeredSurface 8.7절 — DeferredLayered만). 자원과 퍼뮤테이션은
-// GBuffer 조명과 같다.
+// GBuffer 조명과 같고 draw 상수(더할 빛 — 11.2절)가 더 있다.
+constexpr shader::ShaderParameterLayout LayeredClosureLightingLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<DeferredLightingParameters>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
+    shader::ShaderParameterLayoutOf<LayeredClosureLightingConstants>()};
+
 constexpr shader::ShaderTypeDesc
 MakeLayeredClosureLightingPixel(shader::ShaderTypeName name) noexcept {
     shader::ShaderTypeDesc desc = MakeDeferredLightingPixel(name);
     desc.sourcePath = LayeredClosureLightingSource;
+    desc.parameterLayouts = LayeredClosureLightingLayouts;
     desc.renderPaths = shader::ShaderRenderPathDeferredLayered;
     desc.requiredFeatures = shader::ShaderFeatureAdaptiveSurface;
     return desc;
@@ -2722,6 +2732,25 @@ constexpr shader::ShaderTypeDesc LayeredClosureLightingPixelDesc =
     MakeLayeredClosureLightingPixel(LayeredClosureLightingPixelType);
 constexpr shader::ShaderTypeDesc LayeredClosureReflectionPixelDesc =
     MakeLayeredClosureLightingPixel(LayeredClosureReflectionPixelType);
+
+// 겉층의 거친 굴절을 흐리는 PS(LayeredSurface 11.2절 — DeferredLayered만)다.
+constexpr shader::ShaderParameterLayout LayeredRoughRefractionLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<LayeredRoughRefractionConstants>(),
+    shader::ShaderParameterLayoutOf<LayeredRoughRefractionParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeLayeredRoughRefractionPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        LayeredRoughRefractionPixelType, LayeredRoughRefractionSource,
+        "LayeredRoughRefractionPixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferredLayered;
+    desc.requiredFeatures = shader::ShaderFeatureAdaptiveSurface;
+    desc.parameterLayouts = LayeredRoughRefractionLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LayeredRoughRefractionPixelDesc =
+    MakeLayeredRoughRefractionPixel();
 
 // 볼륨 구름 그림자 맵 추적(44.5d절 VC4)이다: 추적 PS와 같은 거르기(Volume 영역)의 머티리얼 PS,
 // 파라미터는 메시 pass 넷·VolumetricCloudShadow(층 기하 포함)다.
@@ -3654,6 +3683,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &LayeredGBufferResolvePixelDesc,
     &LayeredClosureLightingPixelDesc,
     &LayeredClosureReflectionPixelDesc,
+    &LayeredRoughRefractionPixelDesc,
     &TranslucencyVolumeMarkVertexDesc,
     &TranslucencyVolumeMarkPixelDesc,
     &TranslucentShadowDepthVertexDesc,

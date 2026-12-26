@@ -23,6 +23,7 @@
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/ClothRecords.h>
 #include <Renderer/LayeredGBufferResolveGpu.h>
+#include <Renderer/LayeredRoughRefractionGpu.h>
 #include <Renderer/LayeredSurfaceTargets.h>
 #include <Renderer/CustomDepth.h>
 #include <Renderer/CustomDepthGpu.h>
@@ -339,6 +340,10 @@ struct RendererSceneOutput {
     GraphTexture layeredTopLayer{};
     // 여러 겹 화소를 낼 수 있는 머티리얼이 view에 있는가다. 없으면 closure 조명 pass를 넣지 않는다.
     bool layeredClosures = false;
+    // 거친 굴절을 켠 view(LayeredSurface 11.2절)의 최상층 빛(RendererSceneColorFormat — 거친 굴절
+    // 화소만 0이 아니다)과 흐리기 전 장면 색이다. 여러 겹 화소가 없거나 끄면 비어 있다.
+    GraphTexture layeredTopLight{};
+    GraphTexture sceneColorBeforeRoughRefraction{};
     // view shading model mask다(32.6.13절 RS9b2b — UE ShadingModelMaskInView): Deferred view에서
     // GBuffer base pass가 그리는 머티리얼의 shading model 비트 OR, Forward+ view·머티리얼 pass가
     // 없으면 0이다.
@@ -3284,6 +3289,8 @@ private:
     // 여러 겹 화소의 직접광과 sky·반사 PS(LayeredSurface 8.7절)다. 해독 PS와 같이 열린다.
     DeferredLightingShaders layeredClosureLighting_;
     DeferredLightingShaders layeredClosureReflection_;
+    // 겉층의 거친 굴절을 흐리는 pass(LayeredSurface 11.2절)다. 해독 PS와 같이 열린다.
+    LayeredRoughRefractionShaders layeredRoughRefraction_;
     bool layeredGBufferResolveMissingReported_ = false;
     bool ambientCubemapCompositeMissingReported_ = false;
     TextureReportSet ambientCubemapReported_[PostSettings::MaxAmbientCubemaps];

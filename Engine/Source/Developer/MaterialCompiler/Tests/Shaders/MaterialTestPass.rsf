@@ -110,6 +110,9 @@ float3 MaterialTestLayeredClosures(MaterialInputs inputs) {
         leaves[leaf].throughput = closure.diffuseAlbedo;
         leaves[leaf].transmittance = closure.f0;
         leaves[leaf].variance = closure.roughness;
+        leaves[leaf].thickness = closure.thickness;
+        leaves[leaf].topCoverage = closure.coverage;
+        leaves[leaf].topRoughness = closure.roughness;
     }
 
 #if MATERIAL_LAYERED_COMPLEX

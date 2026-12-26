@@ -1197,6 +1197,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     // 여러 겹 화소의 조명(8.7절)은 해독과 같은 렌더 경로라 함께 쿠킹된다.
     DeferredLightingShaders layeredClosureLighting;
     DeferredLightingShaders layeredClosureReflection;
+    LayeredRoughRefractionShaders layeredRoughRefraction;
     if (layeredGBufferResolve.IsOpen()) {
         auto opened = OpenDeferredLighting(*allocator_, shaders, slots, desc_.clearCoatBottomNormal,
                                            desc_.irisNormal, layeredClosureLighting,
@@ -1207,6 +1208,11 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
                                           LayeredClosureReflectionPixelType);
         }
 
+        if (opened) {
+            opened =
+                OpenLayeredRoughRefraction(*allocator_, shaders, slots, layeredRoughRefraction);
+        }
+
         if (!opened) {
             if (opened.Error() != ErrorCode::NotFound) {
                 return opened;
@@ -1214,10 +1220,10 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
 
             Log::Error(
                 LogRenderer,
-                "Renderer has {Resolve} but no {Direct} or {Reflection} in the engine shader "
-                "set (recook the engine shaders)",
+                "Renderer has {Resolve} but no {Direct}, {Reflection} or {RoughRefraction} in the "
+                "engine shader set (recook the engine shaders)",
                 LayeredGBufferResolvePixelType.name, LayeredClosureLightingPixelType.name,
-                LayeredClosureReflectionPixelType.name);
+                LayeredClosureReflectionPixelType.name, LayeredRoughRefractionPixelType.name);
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
     }
@@ -1864,6 +1870,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     layeredGBufferResolve_ = Move(layeredGBufferResolve);
     layeredClosureLighting_ = Move(layeredClosureLighting);
     layeredClosureReflection_ = Move(layeredClosureReflection);
+    layeredRoughRefraction_ = Move(layeredRoughRefraction);
     layeredGBufferResolveMissingReported_ = false;
     rectAtlas_ = Move(rectAtlas);
     rectAtlasOpen_ = rectAtlasOpen;
@@ -3234,6 +3241,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     layeredGBufferResolve_ = LayeredGBufferResolveShaders{};
     layeredClosureLighting_ = DeferredLightingShaders{};
     layeredClosureReflection_ = DeferredLightingShaders{};
+    layeredRoughRefraction_ = LayeredRoughRefractionShaders{};
     rectAtlas_ = RectLightAtlasShaders{};
     rectAtlasOpen_ = false;
     voxelize_ = VoxelizeShaders{};
@@ -13363,6 +13371,44 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // Toon 픽셀은 전용 PS가 조명한다(ToonShading 6.5절 — 위 PS는 그 픽셀을 거른다).
             output.deferredToonLighting =
                 (output.shadingModelMask & ShadingModelBit(ShadingModel::Toon)) != 0;
+            // 여러 겹 화소는 단어에서 closure마다 조명한다(LayeredSurface 8.7절). 거친 굴절을 켜면
+            // 최상층의 빛을 다른 텍스처에 모은다(11.2절).
+            const bool roughRefraction =
+                output.layeredClosures && view.layeredRoughRefraction.enabled;
+            if (roughRefraction) {
+                graphics::TextureDesc topDesc;
+                topDesc.width = depthDesc.width;
+                topDesc.height = depthDesc.height;
+                topDesc.format = RendererSceneColorFormat;
+                topDesc.usage = graphics::TextureUsage::RenderTarget;
+                auto topLight = graph.CreateTexture(topDesc, "LayeredTopLight");
+                if (!topLight) {
+                    return Result<void>::Failure(topLight.Error());
+                }
+
+                output.layeredTopLight = topLight.Value();
+            }
+
+            bool topLightWritten = false;
+            const auto addLayeredLighting = [&](const DeferredLightingShaders& opened,
+                                                bool reflection) noexcept -> Result<void> {
+                DeferredLightingInputs closures = lighting;
+                closures.layeredSurface = output.layeredSurface;
+                closures.layeredLight = roughRefraction ? LayeredLightWithoutTop : LayeredLightAll;
+                auto added =
+                    AddDeferredLightingPass(graph, cache, *shaders_, opened, closures, reflection);
+                if (added && roughRefraction) {
+                    closures.layeredLight = LayeredLightTopOnly;
+                    closures.sceneColor = output.layeredTopLight;
+                    closures.clearSceneColor = !topLightWritten;
+                    topLightWritten = true;
+                    added = AddDeferredLightingPass(graph, cache, *shaders_, opened, closures,
+                                                    reflection);
+                }
+
+                return added;
+            };
+
             // Reflections 보기 모드는 직접광 pass를 그리지 않는다(42.5b절 RN6b).
             if (view.view.directLighting) {
                 if (auto added =
@@ -13371,13 +13417,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     return added;
                 }
 
-                // 여러 겹 화소는 단어에서 closure마다 조명한다(LayeredSurface 8.7절).
                 if (output.layeredClosures) {
-                    DeferredLightingInputs closures = lighting;
-                    closures.layeredSurface = output.layeredSurface;
-                    if (auto added = AddDeferredLightingPass(graph, cache, *shaders_,
-                                                             layeredClosureLighting_, closures);
-                        !added) {
+                    if (auto added = addLayeredLighting(layeredClosureLighting_, false); !added) {
                         return added;
                     }
                 }
@@ -13851,11 +13892,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             if (output.layeredClosures) {
-                DeferredLightingInputs closures = lighting;
-                closures.layeredSurface = output.layeredSurface;
-                if (auto added = AddDeferredLightingPass(graph, cache, *shaders_,
-                                                         layeredClosureReflection_, closures, true);
-                    !added) {
+                if (auto added = addLayeredLighting(layeredClosureReflection_, true); !added) {
                     return added;
                 }
             }
@@ -14135,6 +14172,30 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     output.sceneColor = recombined.Value();
                     output.subsurfaceRecombineMode = recombineMode;
                 }
+            }
+
+            // 겉층의 거친 굴절(LayeredSurface 11.2절): 산란까지 끝난 색을 흐리고 최상층 빛을
+            // 더한다.
+            if (roughRefraction) {
+                LayeredRoughRefractionInputs blur;
+                blur.sceneColor = output.sceneColor;
+                blur.topLight = output.layeredTopLight;
+                blur.depth = depth.Value();
+                blur.layeredSurface = output.layeredSurface;
+                blur.blurScale = view.layeredRoughRefraction.blurScale;
+                blur.extent = IntVec2(static_cast<int32>(depthDesc.width),
+                                      static_cast<int32>(depthDesc.height));
+                blur.viewRectMin = view.view.viewRectMin;
+                blur.renderSize = view.view.renderSize;
+                blur.bindings = &bindings;
+                auto blurred = AddLayeredRoughRefractionPasses(graph, cache, *shaders_,
+                                                               layeredRoughRefraction_, blur);
+                if (!blurred) {
+                    return Result<void>::Failure(blurred.Error());
+                }
+
+                output.sceneColorBeforeRoughRefraction = output.sceneColor;
+                output.sceneColor = blurred.Value();
             }
         }
 

@@ -32,15 +32,20 @@ namespace {
 #define SANDBOX_COMPUTE_IF(Variable, File, Entry, Filter) &Variable,
 const ShaderTypeDesc* const Types[] = {
 #include "SandboxShaderTypes.inl"
-    &MathFloatProbe,       &MathUintProbe,         &ColorFloatProbe,
-    &ShadingFloatProbe,    &GeneratedParametersVS, &GeneratedParametersPS,
-    &GeneratedResourcesVS, &GeneratedResourcesPS,  &ReloadColorPS,
-    &ComputeDispatchProbe, &WrappedDispatchProbe,  &WriteDispatchArgumentsProbe,
-    &LayeredSurfaceProbe,  &LayeredOperatorProbe,  &LayeredConversionProbe,
-    &LayeredClosureProbe,  &LayeredExportProbe,    &LayeredDecalProbe,
-    &LayeredScatterProbe,  &GroupOperationsProbe,  &UtilityProbe,
-    &MipPatternProbe,      &ParticleSpriteProbe,   &ParticleRibbonProbe,
-    &ParticleMeshProbe,    &SuperResolutionProbe};
+    &MathFloatProbe,         &MathUintProbe,
+    &ColorFloatProbe,        &ShadingFloatProbe,
+    &GeneratedParametersVS,  &GeneratedParametersPS,
+    &GeneratedResourcesVS,   &GeneratedResourcesPS,
+    &ReloadColorPS,          &ComputeDispatchProbe,
+    &WrappedDispatchProbe,   &WriteDispatchArgumentsProbe,
+    &LayeredSurfaceProbe,    &LayeredOperatorProbe,
+    &LayeredConversionProbe, &LayeredClosureProbe,
+    &LayeredExportProbe,     &LayeredDecalProbe,
+    &LayeredScatterProbe,    &LayeredRoughRefractionProbe,
+    &GroupOperationsProbe,   &UtilityProbe,
+    &MipPatternProbe,        &ParticleSpriteProbe,
+    &ParticleRibbonProbe,    &ParticleMeshProbe,
+    &SuperResolutionProbe};
 #undef SANDBOX_VERTEX
 #undef SANDBOX_PIXEL
 #undef SANDBOX_COMPUTE

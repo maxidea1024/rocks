@@ -66,6 +66,13 @@ ROCKS_LAYERED_UINT LayeredBasisTypesShift = 23;
 ROCKS_LAYERED_UINT LayeredBasisTypesBits = 4;
 ROCKS_LAYERED_UINT LayeredComplexPathShift = 27;
 ROCKS_LAYERED_UINT LayeredComplexPathBits = 2;
+// 복합 머리의 표지다: 산란 단어 0에 겉층의 거친 굴절(LayeredRoughRefraction.rsh)이 있다(11.2절).
+ROCKS_LAYERED_UINT LayeredHeaderRoughRefraction = 0x20000000;
+
+// closure 조명 PS가 더하는 빛(11.2절)이다: 모두, 거친 굴절 화소의 최상층을 뺀 나머지, 그 최상층만.
+ROCKS_LAYERED_UINT LayeredLightAll = 0;
+ROCKS_LAYERED_UINT LayeredLightWithoutTop = 1;
+ROCKS_LAYERED_UINT LayeredLightTopOnly = 2;
 
 // 복합 경로다.
 ROCKS_LAYERED_UINT LayeredComplexPathSlab = 0;
@@ -146,8 +153,9 @@ ROCKS_SHADER_STATIC_ASSERT(LayeredMaxBases < (1u << LayeredBasisCountBits),
                            "the basis count fits its header field");
 ROCKS_SHADER_STATIC_ASSERT(LayeredMaxBases <= LayeredBasisTypesBits,
                            "every basis has a type bit");
-ROCKS_SHADER_STATIC_ASSERT(LayeredComplexPathShift + LayeredComplexPathBits <= 32u,
-                           "the complex header fits one word");
+ROCKS_SHADER_STATIC_ASSERT((1u << (LayeredComplexPathShift + LayeredComplexPathBits)) <=
+                               LayeredHeaderRoughRefraction,
+                           "the rough refraction bit follows the complex path");
 ROCKS_SHADER_STATIC_ASSERT(LayeredSingleStateShift + LayeredSingleStateBits <= 32u,
                            "the single slab header fits one word");
 ROCKS_SHADER_STATIC_ASSERT(LayeredStateThin == (1u << (LayeredSingleStateBits - 1u)),

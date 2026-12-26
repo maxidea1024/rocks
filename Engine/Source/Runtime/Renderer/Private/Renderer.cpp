@@ -40,6 +40,7 @@ static_assert(ViewFlagHeightFogHoldout == VIEW_FLAG_HEIGHT_FOG_HOLDOUT);
 static_assert(ViewFlagDeferred == VIEW_FLAG_DEFERRED);
 static_assert(ViewFlagMirrored == VIEW_FLAG_MIRRORED);
 static_assert(ViewFlagRadiaGather == VIEW_FLAG_RADIA_GATHER);
+static_assert(ViewFlagLayeredRoughRefraction == VIEW_FLAG_LAYERED_ROUGH_REFRACTION);
 
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
@@ -55,9 +56,10 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
       translucencyLightingVolume_(desc.translucencyLightingVolume), debugPrint_(desc.debugPrint),
       lightShaft_(desc.lightShaft), roughRefraction_(desc.roughRefraction),
-      volumetricCloud_(desc.volumetricCloud), views_(allocator), history_(allocator),
-      heterogeneousVolumeGrid_(allocator), shadowSettings_(desc.shadows),
-      occlusion_(desc.occlusion), supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
+      layeredRoughRefraction_(desc.layeredRoughRefraction), volumetricCloud_(desc.volumetricCloud),
+      views_(allocator), history_(allocator), heterogeneousVolumeGrid_(allocator),
+      shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
+      supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), lightAtlases_(desc.lightAtlases),
       shadows_(allocator), translucentShadows_(allocator), terrain_(allocator),
       particles_(allocator), capturePlan_(allocator), reflectionCaptures_(allocator),
@@ -122,6 +124,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     localFogVolume_ = settings.localFogVolume;
     lightShaft_ = settings.lightShaft;
     roughRefraction_ = settings.roughRefraction;
+    layeredRoughRefraction_ = settings.layeredRoughRefraction;
     heterogeneousVolume_ = settings.heterogeneousVolume;
     translucencyLightingVolume_ = settings.translucencyLightingVolume;
     debugPrint_ = settings.debugPrint;
@@ -1609,6 +1612,15 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // EnvironmentComponentsFlags)이다. capture view는 둘 다 0이다.
     if (result.view.post.propagateAlpha && !reflectionCapture) {
         result.constants.viewFlags |= ViewFlagPropagateAlpha;
+    }
+
+    // 겉층의 거친 굴절(LayeredSurface 11.2절)은 조명을 그리는 Deferred view만 한다.
+    result.layeredRoughRefraction = layeredRoughRefraction_;
+    result.layeredRoughRefraction.enabled = layeredRoughRefraction_.Active() &&
+                                            result.view.renderPath == RenderPath::Deferred &&
+                                            result.view.lighting;
+    if (result.layeredRoughRefraction.enabled) {
+        result.constants.viewFlags |= ViewFlagLayeredRoughRefraction;
     }
 
     const RenderLightTable& environment = scene.Lights();

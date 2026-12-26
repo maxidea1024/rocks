@@ -455,6 +455,19 @@ constinit CVar<float> RefractionBlurDitheringVar =
               "texels of the blurred background (UE r.Refraction.Blur.DitheringScaleFactor).")
         .Range(0.0f, 4.0f);
 
+constinit CVar<bool> LayeredRoughRefractionVar =
+    cvar::Var("render.layered_surface.rough_refraction", LayeredRoughRefractionSettings{}.enabled)
+        .Help("Blur the light that comes up through a rough top layer of a layered surface by the "
+              "thickness and roughness of that layer; only deferred views with layered storage "
+              "(UE r.Substrate.OpaqueMaterialRoughRefraction).");
+
+constinit CVar<float> LayeredRoughRefractionBlurScaleVar =
+    cvar::Var("render.layered_surface.rough_refraction.blur_scale",
+              LayeredRoughRefractionSettings{}.blurScale)
+        .Help("Scale of the variance of the layered surface rough refraction blur, 0 turns it off "
+              "(UE r.Substrate.OpaqueMaterialRoughRefraction.BlurScale).")
+        .Range(0.0f, 100.0f);
+
 constinit CVar<int32> SsrQualityVar =
     cvar::Var("render.ssr.quality", static_cast<int32>(DefaultScreenSpaceReflectionQuality))
         .Help("Highest screen space reflection quality, 0 turns it off (UE r.SSR.Quality).")
@@ -593,7 +606,8 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::ReflectionCaptureFadeInTimeVar, cvars::ReflectionCaptureSmoothBlendTimeVar,
         cvars::RefractionBlurVar, cvars::RefractionBlurMaxScreenPercentVar,
         cvars::RefractionBlurTemporalVar, cvars::RefractionBlurMaxLuminanceVar,
-        cvars::RefractionBlurDitheringVar, cvars::SsrQualityVar, cvars::SsrTemporalVar,
+        cvars::RefractionBlurDitheringVar, cvars::LayeredRoughRefractionVar,
+        cvars::LayeredRoughRefractionBlurScaleVar, cvars::SsrQualityVar, cvars::SsrTemporalVar,
         cvars::SsrForwardIntensityVar, cvars::RectLightAtlasMaxResolutionVar,
         cvars::IesAtlasResolutionVar, cvars::IesAtlasMaxProfileCountVar,
         cvars::LightFunctionAtlasVar, cvars::LightFunctionMaxLightCountVar,
@@ -627,6 +641,8 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.roughRefraction.temporalAntiAliasing = cvars::RefractionBlurTemporalVar.Get() != 0;
     settings.roughRefraction.maxLuminance = cvars::RefractionBlurMaxLuminanceVar.Get();
     settings.roughRefraction.dithering = cvars::RefractionBlurDitheringVar.Get();
+    settings.layeredRoughRefraction.enabled = cvars::LayeredRoughRefractionVar.Get();
+    settings.layeredRoughRefraction.blurScale = cvars::LayeredRoughRefractionBlurScaleVar.Get();
     settings.heterogeneousVolume = HeterogeneousVolumeSettingsFromCVars();
     settings.translucencyLightingVolume = TranslucencyLightingVolumeSettingsFromCVars();
     settings.debugPrint = DebugPrintSettingsFromCVars();

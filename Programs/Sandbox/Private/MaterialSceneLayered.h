@@ -17,7 +17,9 @@
 // - 일부만 덮은 불투명 겉층은 아래층을 시선 쪽과 광원 쪽에서 한 번씩 가린다. 하늘빛과 발광은 시선
 //   쪽만 가리므로, 아래층에서 광원 둘을 뺀 색을 따로 그려 나눈다.
 // Forward+ view(10.5절 LS3)도 같은 장면을 그린다. 벽의 무게 합이 같은 식을 따르고, slab 하나인 벽은
-// GBuffer 저장과 같다. 이어서 Unlit 벽 앞에 반투명 판을 세워 배경에 한 일을 손 계산과 대조한다.
+// GBuffer 저장과 같다. 다층 저장은 MFP 산란과 겉층의 거친 굴절(11.4절 LS4)도 본다: 법선 decal이
+// 만든 밝기의 계단이 벽에서 얼마나 무뎌지는지를 켠 프레임과 끈 프레임으로 잰다. 이어서 Unlit 벽
+// 앞에 반투명 판을 세워 배경에 한 일을 손 계산과 대조한다.
 namespace sandbox {
 
 inline constexpr rocks::IntVec2 LayeredSceneSize(256, 256);
@@ -37,13 +39,20 @@ enum class LayeredSceneBox : rocks::uint8 {
 };
 
 // 벽의 머티리얼이다. A와 B는 slab 하나씩이고, Mix는 A와 B를 가로로 섞은 것, Coat는 A를 일부 덮은
-// B다. SlabASky는 광원을 모두 뺀 A이고, 광원을 되돌리지 않으므로 마지막이다.
+// B다. CoatRough는 거친 굴절을 켠 Coat다(겉층이 얇아 흐려지지 않는다). Scatter는 MFP로 산란하는
+// slab이고 ScatterOff는 산란을 끈 것이다. RoughOff와 Rough는 두꺼운 거친 겉층의 벽을 거친 굴절
+// 없이, 있이 그린 것이다. SlabASky는 광원을 모두 뺀 A이고, 광원을 되돌리지 않으므로 마지막이다.
 enum class LayeredSceneWall : rocks::uint8 {
     DefaultLit,
     SlabA,
     SlabB,
     Mix,
     Coat,
+    CoatRough,
+    Scatter,
+    ScatterOff,
+    RoughOff,
+    Rough,
     SlabASky,
     Count
 };
@@ -120,7 +129,9 @@ struct LayeredSceneImages {
 
 // read는 처음 읽는 프레임부터의 번호다.
 LayeredSceneFrame LayeredSceneFrameAt(rocks::uint32 read) noexcept;
-rocks::render::ViewDesc MakeLayeredSceneView(LayeredSceneRun run) noexcept;
+rocks::render::ViewDesc MakeLayeredSceneView(LayeredSceneRun run, LayeredSceneFrame frame) noexcept;
+// 이 프레임이 겉층의 거친 굴절을 켜는가다.
+bool LayeredSceneRoughRefraction(LayeredSceneFrame frame) noexcept;
 // 그림자 없는 directional과 point다.
 rocks::render::RenderLightDesc LayeredSceneLight(rocks::uint32 index) noexcept;
 // cube mesh(한 변 100 cm)의 local → world다.

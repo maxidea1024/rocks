@@ -24,6 +24,7 @@
 #include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightShaft.h>
+#include <Renderer/LayeredRoughRefraction.h>
 #include <Renderer/RoughRefraction.h>
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/ParticleDrawTable.h>
@@ -247,6 +248,8 @@ struct RendererDesc {
     LightShaftSettings lightShaft{};
     // 거친 굴절 설정(53.10절 FU10 — render.refraction.*)이다.
     RoughRefractionSettings roughRefraction{};
+    // 겉층의 거친 굴절 설정(LayeredSurface 11.2절 — render.layered_surface.rough_refraction*)이다.
+    LayeredRoughRefractionSettings layeredRoughRefraction{};
     // 볼륨 구름 설정(44.5a절 VC1 — VolumetricCloudSettingsFromCVars)이다.
     VolumetricCloudSettings volumetricCloud{};
     // 이종 볼륨 설정(47.5a절 HV1 — HeterogeneousVolumeSettingsFromCVars)이다.
@@ -448,6 +451,8 @@ struct RenderViewResult {
     bool lightShaftTemporal = false;
     // 거친 굴절 설정(53.10절 FU10)이다. 배경 TAA는 capture view에서 꺼진다.
     RoughRefractionSettings roughRefraction;
+    // 겉층의 거친 굴절 설정(LayeredSurface 11.2절)이다. Deferred view가 아니면 꺼진다.
+    LayeredRoughRefractionSettings layeredRoughRefraction;
     // 장면에 sky atmosphere가 있는가와 그 view 값·상수(28.5절 RS5d2 — 없으면 0)다.
     bool skyAtmosphere = false;
     // 하늘 pass를 그리는가(대기 renderInMainPass — 거짓이면 LUT만 만든다)다.
@@ -1258,6 +1263,7 @@ private:
     bool heterogeneousVolumeForwardReported_ = false;
     LightShaftSettings lightShaft_;
     RoughRefractionSettings roughRefraction_;
+    LayeredRoughRefractionSettings layeredRoughRefraction_;
     VolumetricCloudSettings volumetricCloud_;
     // 지원하지 않는 볼륨 렌더 타깃 방식(2·3)을 0으로 그림을 알렸는가(Warning 한 번 — 44.5c절)다.
     // 빈 노출 커브 LUT 범위를 알렸는가(Warning 한 번 — 51.4.6절 PP1f2)다.
