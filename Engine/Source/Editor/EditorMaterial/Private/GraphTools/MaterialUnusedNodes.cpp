@@ -50,8 +50,7 @@ bool HasMaterialGraphResult(const nodegraph::GraphReadView& view) noexcept {
 }
 
 Result<usize> BuildMaterialCleanUp(const nodegraph::GraphReadView& view,
-                                   const material::MaterialNodeCatalog& catalog,
-                                   Allocator& allocator,
+                                   const MaterialCookCatalog& catalog, Allocator& allocator,
                                    nodegraph::GraphCommandList& out) noexcept {
     using Out = Result<usize>;
     if (!HasMaterialGraphResult(view)) {
@@ -106,7 +105,7 @@ Result<usize> BuildMaterialCleanUp(const nodegraph::GraphReadView& view,
 }
 
 Result<void> CollectUnusedMaterialNodes(const nodegraph::GraphReadView& view,
-                                        const material::MaterialNodeCatalog& catalog,
+                                        const MaterialCookCatalog& catalog,
                                         const MaterialGraphChoice& choice, Allocator& allocator,
                                         Array<Guid>& out) noexcept {
     out.Clear();

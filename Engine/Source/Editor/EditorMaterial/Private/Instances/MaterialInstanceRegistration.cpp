@@ -48,6 +48,7 @@
 #include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialReferenceSync.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/File.h>
@@ -433,8 +434,15 @@ Result<void> MaterialInstanceRegistration::SyncReferences(const AssetPreSaveArgs
     // 연 패키지는 열어 둔다(5.4절).
     uint64 opens = 0;
     EditorDependencyOpener opener(args.packages, opens);
-    const MaterialCookGatherContext gather{
-        .registry = &args.packages.Registry(), .access = args.packages.Access(), .opener = &opener};
+    const auto nodes = material::MaterialNodeLibrary::Get().Current();
+    if (!nodes) {
+        return Result<void>::Failure(nodes.Error());
+    }
+
+    const MaterialCookGatherContext gather{.registry = &args.packages.Registry(),
+                                           .access = args.packages.Access(),
+                                           .opener = &opener,
+                                           .nodes = nodes.Value().Get()};
     bool changed = false;
     return SyncMaterialInstanceReferences(gather, args.object, changed);
 }

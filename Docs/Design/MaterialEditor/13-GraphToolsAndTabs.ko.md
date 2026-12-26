@@ -13,7 +13,7 @@
 | ME7c | Parameters·Overview 탭, 파라미터 묶음 이름 후보, 같은 이름의 파라미터 노드 색 | 13.7절 ME7c 시험, 캡처 |
 | ME7d1 | 노드 제목 | 13.7절 ME7d1 시험, 캡처 |
 | ME7d2 | Named Reroutes 탭과 노드 메뉴 항목, 재경유 노드의 색, 붙여 넣기 | 13.7절 ME7d2 시험, 캡처 |
-| ME7d3a | Custom Primitive Data 탭, World 컴포넌트의 값([24.3.10](../EngineRuntime/24-ComponentData.ko.md)) | 13.7절 ME7d3a 시험, 캡처 |
+| ME7d3a | Custom Primitive Data 탭, World 컴포넌트의 값([24.3.11](../EngineRuntime/24-ComponentData/24.3-Primitives.ko.md)) | 13.7절 ME7d3a 시험, 캡처 |
 | ME7d3b | 장면 데이터와 셰이더 공급, 파라미터 이름으로 값을 넣는 함수, 라이트 베이킹 | 13.7절 ME7d3b 시험, 미리보기 값을 바꾼 앞뒤의 캡처 |
 
 ME7d3b는 렌더링의 다음 묶음(Polyte)이 같은 장면 데이터 줄을 고치므로 그 뒤에 한다. 그때까지 탭의 값은 미리보기 메시의 컴포넌트에 들어가지만 셰이더는 0을 읽는다.

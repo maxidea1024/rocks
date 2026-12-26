@@ -18,7 +18,7 @@ MaterialPreviewState::~MaterialPreviewState() noexcept {
 }
 
 Result<void> MaterialPreviewState::Start(const SharedPtr<GraphCanvas>& canvas,
-                                         const material::MaterialNodeCatalog& catalog) noexcept {
+                                         const MaterialCookCatalog& catalog) noexcept {
     if (model_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }

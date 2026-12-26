@@ -28,6 +28,7 @@ GpuSceneExternalEntry TerrainGpuEntry(const TerrainRenderDesc& desc) noexcept {
     entry.localToWorld = desc.localToWorld;
     entry.actorWorldPosition = desc.actorWorldPosition;
     entry.localBounds = desc.localBounds;
+    entry.editorFlags = desc.editorFlags;
     return entry;
 }
 
@@ -35,7 +36,7 @@ GpuSceneExternalEntry TerrainGpuEntry(const TerrainRenderDesc& desc) noexcept {
 
 RenderTerrainTable::RenderTerrainTable(Allocator& allocator) noexcept
     : allocator_(&allocator), rows_(allocator), lodGroups_(allocator), lodCells_(allocator),
-      lodGroupOf_(allocator), rejectedMaterials_(allocator) {
+      lodGroupOf_(allocator), editorDisplays_(allocator) {
 }
 
 const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noexcept {
@@ -56,9 +57,19 @@ const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noex
         return "terrain values are not finite";
     }
 
+    if ((desc.editorFlags & ~RenderInstanceEditorSelectionMask) != 0) {
+        return "terrain editor flags have bits that are not editor selection bits";
+    }
+
     for (const float delta : desc.mipToMipMaxDeltas) {
         if (!math::IsFinite(delta)) {
             return "terrain mip-to-mip height deltas are not finite";
+        }
+    }
+
+    for (const Vec2& block : desc.heightBlocks) {
+        if (!math::IsFinite(block.x) || !math::IsFinite(block.y) || block.x > block.y) {
+            return "terrain height blocks are not finite or have a minimum above the maximum";
         }
     }
 
@@ -75,6 +86,11 @@ const char* RenderTerrainTable::ValidateDesc(const TerrainRenderDesc& desc) noex
         desc.numSubsections > TerrainMaxSubsections ||
         desc.componentSizeQuads != subsection * desc.numSubsections) {
         return "terrain subsection layout is not a supported size";
+    }
+
+    if (!desc.heightBlocks.IsEmpty() &&
+        desc.heightBlocks.Size() != TerrainHeightBlockCount(desc.componentSizeQuads)) {
+        return "terrain height block count does not match the component size";
     }
 
     if (!IsTerrainGridCoordInRange(desc.gridCoord) ||
@@ -169,7 +185,7 @@ bool RenderTerrainTable::MaterialsLive(const TerrainRenderDesc& desc,
         }
     }
 
-    return desc.holeMaterial.IsNull() || materials.Contains(desc.holeMaterial);
+    return true;
 }
 
 void RenderTerrainTable::AddUsers(const TerrainRenderDesc& desc,
@@ -178,10 +194,6 @@ void RenderTerrainTable::AddUsers(const TerrainRenderDesc& desc,
         if (!material.IsNull()) {
             materials.AddUser(material);
         }
-    }
-
-    if (!desc.holeMaterial.IsNull()) {
-        materials.AddUser(desc.holeMaterial);
     }
 }
 
@@ -192,14 +204,10 @@ void RenderTerrainTable::RemoveUsers(const TerrainRenderDesc& desc,
             materials.RemoveUser(material);
         }
     }
-
-    if (!desc.holeMaterial.IsNull()) {
-        materials.RemoveUser(desc.holeMaterial);
-    }
 }
 
 Result<void> RenderTerrainTable::CopyDesc(Row& row, const TerrainRenderDesc& desc) noexcept {
-    // 사본 셋의 용량을 먼저 모두 확보한다(실패하면 행은 그대로다).
+    // 사본의 용량을 먼저 모두 확보한다(실패하면 행은 그대로다).
     if (auto reserved = row.materials.TryEnsureCapacity(desc.materials.Size()); !reserved) {
         return reserved;
     }
@@ -213,17 +221,19 @@ Result<void> RenderTerrainTable::CopyDesc(Row& row, const TerrainRenderDesc& des
         return reserved;
     }
 
-    // 머티리얼 목록 번호마다 고르기 칸 하나 + 구멍 머티리얼 칸 하나다. 목록이 바뀔 때만 처음부터
-    // 고른다(45.2.9 — heightmap 갱신 같은 값 교체가 로그를 다시 내지 않는다). add는 칸을 비우고
-    // 들어오므로 늘 처음부터다.
-    const usize choiceCount = desc.materials.Size() + 1;
+    if (auto reserved = row.heightBlocks.TryEnsureCapacity(desc.heightBlocks.Size()); !reserved) {
+        return reserved;
+    }
+
+    // 머티리얼 목록 번호마다 고르기 칸 하나다. 목록이 바뀔 때만 처음부터 고른다(45.2.9 — heightmap
+    // 갱신 같은 값 교체가 로그를 다시 내지 않는다). add는 칸을 비우고 들어오므로 늘 처음부터다.
+    const usize choiceCount = desc.materials.Size();
     if (auto reserved = row.choices.TryEnsureCapacity(choiceCount); !reserved) {
         return reserved;
     }
 
-    bool sameMaterials = row.choices.Size() == choiceCount &&
-                         row.desc.holeMaterial == desc.holeMaterial &&
-                         row.materials.Size() == desc.materials.Size();
+    bool sameMaterials =
+        row.choices.Size() == choiceCount && row.materials.Size() == desc.materials.Size();
     for (usize index = 0; sameMaterials && index < desc.materials.Size(); ++index) {
         sameMaterials = row.materials[index] == desc.materials[index];
     }
@@ -238,13 +248,16 @@ Result<void> RenderTerrainTable::CopyDesc(Row& row, const TerrainRenderDesc& des
     row.materials.Clear();
     row.lodToMaterial.Clear();
     row.mipToMipMaxDeltas.Clear();
+    row.heightBlocks.Clear();
     (void)row.materials.TryAppend(desc.materials);
     (void)row.lodToMaterial.TryAppend(desc.lodToMaterial);
     (void)row.mipToMipMaxDeltas.TryAppend(desc.mipToMipMaxDeltas);
+    (void)row.heightBlocks.TryAppend(desc.heightBlocks);
     row.desc = desc;
     row.desc.materials = row.materials.View();
     row.desc.lodToMaterial = row.lodToMaterial.View();
     row.desc.mipToMipMaxDeltas = row.mipToMipMaxDeltas.View();
+    row.desc.heightBlocks = row.heightBlocks.View();
     row.negativeDeterminant = row.desc.localToWorld.Determinant() < 0.0;
     return Result<void>::Success();
 }
@@ -277,6 +290,7 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         }
 
         Row& row = rows_[id.slot.index];
+        editorDisplays_.Remove(id.slot.index, materials);
         RemoveUsers(row.desc, materials);
         if (row.gpuRow != NoTerrainGpuRow) {
             gpuScene.ReleaseExternalRow(row.gpuRow);
@@ -358,7 +372,6 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         const bool regrouped = row.desc.lodGroupKey != update.desc.lodGroupKey ||
                                !(row.desc.gridCoord == update.desc.gridCoord);
         TerrainRenderDesc released;
-        released.holeMaterial = row.desc.holeMaterial;
         Array<RenderMaterialId> oldMaterials(*allocator_);
         Result<void> copied = oldMaterials.TryAppend(row.materials.View());
         if (copied) {
@@ -381,6 +394,28 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
         SyncGpuRow(row, gpuScene);
     }
 
+    for (const RenderTerrainEditorFlagsUpdate& update : changes.terrainEditorFlagUpdates) {
+        if (!IsLive(update.id)) {
+            Violation("editor flags update", update.id, "terrain id is not live");
+            continue;
+        }
+
+        if ((update.editorFlags & ~RenderInstanceEditorSelectionMask) != 0) {
+            Violation("editor flags update", update.id,
+                      "the flags have bits that are not editor selection bits");
+            continue;
+        }
+
+        // revision은 그대로 둔다. 선택은 그림자를 바꾸지 않는다(45.2.13절).
+        Row& row = rows_[update.id.slot.index];
+        row.desc.editorFlags = update.editorFlags;
+        SyncGpuRow(row, gpuScene);
+    }
+
+    for (const RenderTerrainEditorDisplayUpdate& update : changes.terrainEditorDisplayUpdates) {
+        ApplyEditorDisplay(update, materials);
+    }
+
     // GPU 행이 모자라 기다리던 component를 다시 잡는다(지형 component 수는 작다 — 전체를 본다).
     waitingCount_ = 0;
     for (Row& row : rows_) {
@@ -399,6 +434,41 @@ void RenderTerrainTable::Apply(const SceneChangeList& changes, RenderMaterialTab
 
     if (lodGroupsDirty_) {
         RebuildLodGroups();
+    }
+}
+
+void RenderTerrainTable::ApplyEditorDisplay(const RenderTerrainEditorDisplayUpdate& update,
+                                            RenderMaterialTable& materials) noexcept {
+    if (!IsLive(update.id)) {
+        Violation("editor display update", update.id, "terrain id is not live");
+        return;
+    }
+
+    // null을 받지 않는다. 엔진 기본으로 바꿔 그리면 편집 표시가 지형을 덮어 버린다.
+    bool live = true;
+    for (const RenderMaterialId material : update.baseMaterials) {
+        live = live && materials.Find(material) != nullptr;
+    }
+
+    for (const TerrainEditorOverlay& overlay : update.overlays) {
+        live = live && materials.Find(overlay.material) != nullptr;
+    }
+
+    if (!live) {
+        Violation("editor display update", update.id, "a display material id is not live");
+        return;
+    }
+
+    if (auto set = editorDisplays_.Set(update.id.slot.index, update.baseMaterials, update.overlays,
+                                       materials);
+        !set) {
+        // 보낸 쪽은 packet이 받아들여지면 앞 표시의 머티리얼을 놓는다. 앞 표시를 남기면 놓인
+        // 머티리얼을 계속 쓰게 되므로 함께 없앤다.
+        editorDisplays_.Remove(update.id.slot.index, materials);
+        Log::Error(LogRenderer,
+                   "Render terrain editor display dropped for terrain {Index}:{Generation}: "
+                   "{Error}",
+                   update.id.slot.index, update.id.slot.generation, ErrorCodeName(set.Error()));
     }
 }
 
@@ -536,43 +606,18 @@ void RenderTerrainTable::RebuildLodGroups() noexcept {
     lodGroupsDirty_ = false;
 }
 
-bool RenderTerrainTable::FirstRejection(RenderMaterialId material) const noexcept {
-    for (const RenderMaterialId rejected : rejectedMaterials_) {
-        if (rejected == material) {
-            return false;
-        }
-    }
-
-    // 기억하지 못하면 다음 프레임에 다시 낸다(할당 실패 — 조용히 빼지 않는다).
-    (void)rejectedMaterials_.TryPushBack(material);
-    return true;
-}
-
 TerrainMaterialPick
 RenderTerrainTable::ChooseMaterial(uint32 row, uint32 lod,
                                    const RenderMaterialTable& materials) const noexcept {
     const Row& entry = rows_[row];
     const TerrainRenderDesc& desc = entry.desc;
-    const bool hole = !desc.holeMaterial.IsNull();
-    const usize index = hole ? desc.materials.Size() : desc.lodToMaterial[lod];
-    const RenderMaterialId own = hole ? desc.holeMaterial : desc.materials[index];
+    const usize index = desc.lodToMaterial[lod];
+    const RenderMaterialId own = desc.materials[index];
     const RenderMaterial* ownMaterial = own.IsNull() ? nullptr : materials.Find(own);
     TerrainMaterialPick pick;
-    // Volume 영역은 볼륨 안개 voxel화 몫이다(TNR1d — 지형은 아직 그리지 않는다).
-    if (ownMaterial != nullptr && ownMaterial->traits.domain == MaterialDomain::Volume) {
-        if (FirstRejection(own)) {
-            Log::Error(
-                LogRenderer,
-                "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} "
-                "is a Volume domain material; terrain volume voxelization is not drawn yet",
-                row, entry.generation, own.slot.index, own.slot.generation);
-        }
-
-        return pick;
-    }
-
     MaterialState state;
-    if (ownMaterial != nullptr && ownMaterial->traits.domain != MaterialDomain::Surface) {
+    if (ownMaterial != nullptr && ownMaterial->traits.domain != MaterialDomain::Surface &&
+        ownMaterial->traits.domain != MaterialDomain::Volume) {
         // decal 등 표면이 아닌 머티리얼은 지형이 그릴 수 없다(메시와 같다 — 엔진 기본).
         state.verdict = RenderMaterialVerdict::Skip;
         state.reason = RenderMaterialReason::NotSurfaceDomain;
@@ -583,10 +628,32 @@ RenderTerrainTable::ChooseMaterial(uint32 row, uint32 lod,
 
     const RenderMaterial* engineDefault = materials.FindEngineDefault();
     state.choice = ChooseSectionMaterial(ownMaterial, engineDefault, materials.HasContext());
+    // 사용 대상에 지형이 없는 머티리얼은 머티리얼 전체를 엔진 기본으로 바꾼다(45.2.12절 TNR1d2 — UE
+    // CheckMaterialUsage. 셰이더만 바꾸면 투명·물 pass에는 엔진 기본의 셰이더가 없다). 엔진 기본
+    // 자신이면 바꿀 것이 없다 — 그리기가 Error를 낸다.
+    if (state.choice == SectionMaterialChoice::Own && !ownMaterial->terrainReady &&
+        own != materials.EngineDefault()) {
+        state.verdict = RenderMaterialVerdict::Skip;
+        state.reason = RenderMaterialReason::NoTerrainShaders;
+        state.choice = ChooseSectionMaterial(nullptr, engineDefault, materials.HasContext());
+    }
+
     const bool substituted = state.choice == SectionMaterialChoice::EngineDefault;
+    const bool isDrawn = substituted || state.choice == SectionMaterialChoice::Own;
+    const RenderMaterialId id = substituted ? materials.EngineDefault() : own;
+    const RenderMaterial* material = substituted ? engineDefault : ownMaterial;
+    // 하늘 머티리얼은 지형 표면이 될 수 없다(53.2절 FU2).
+    state.isSky = isDrawn && SkyPassNeeded(material->traits);
     MaterialState& previous = entry.choices[index];
+    if (state.isSky && !previous.isSky) {
+        Log::Error(LogRenderer,
+                   "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} "
+                   "is a sky material; terrain draws only surface materials",
+                   row, entry.generation, id.slot.index, id.slot.generation);
+    }
+
     if (state.verdict != previous.verdict || state.reason != previous.reason ||
-        state.choice != previous.choice) {
+        state.choice != previous.choice || state.isSky != previous.isSky) {
         if (state.choice == SectionMaterialChoice::MissingDefault) {
             Log::Error(LogRenderer,
                        "Render terrain {Index}:{Generation} needs the engine default material "
@@ -617,25 +684,7 @@ RenderTerrainTable::ChooseMaterial(uint32 row, uint32 lod,
         return pick;
     }
 
-    if (state.choice == SectionMaterialChoice::MissingDefault) {
-        return pick;
-    }
-
-    const RenderMaterialId id = substituted ? materials.EngineDefault() : own;
-    const RenderMaterial* material = substituted ? engineDefault : ownMaterial;
-    // 투명·물 지형은 TNR1d다(조용히 빼지 않는다). 하늘 머티리얼은 지형 표면이 될 수 없다(53.2절
-    // FU2).
-    if (TranslucentPassNeeded(material->traits) || SingleLayerWaterPassNeeded(material->traits) ||
-        SkyPassNeeded(material->traits)) {
-        if (FirstRejection(id)) {
-            Log::Error(
-                LogRenderer,
-                "Render terrain {Index}:{Generation} material {Material}:{MaterialGeneration} "
-                "is translucent, single layer water or a sky; terrain draws only opaque and "
-                "masked surface materials for now",
-                row, entry.generation, id.slot.index, id.slot.generation);
-        }
-
+    if (!isDrawn || state.isSky) {
         return pick;
     }
 
@@ -646,6 +695,7 @@ RenderTerrainTable::ChooseMaterial(uint32 row, uint32 lod,
 }
 
 void RenderTerrainTable::Clear(RenderMaterialTable& materials) noexcept {
+    editorDisplays_.Clear(materials);
     for (Row& row : rows_) {
         if (row.alive) {
             RemoveUsers(row.desc, materials);

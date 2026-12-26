@@ -7,11 +7,11 @@
 #include <Core/Result.h>
 #include <GraphView/GraphViewModelListener.h>
 
-namespace rocks::material {
+namespace rocks {
 
-class MaterialNodeCatalog;
+class MaterialCookCatalog;
 
-} // namespace rocks::material
+} // namespace rocks
 
 namespace rocks::editor {
 
@@ -40,7 +40,7 @@ public:
 
     // canvas의 지금 모델을 따른다. 오류: 모델 없음 NotReady, 이미 시작함 AlreadyExists, 구독 실패.
     Result<void> Start(const SharedPtr<GraphCanvas>& canvas,
-                       const material::MaterialNodeCatalog& catalog) noexcept;
+                       const MaterialCookCatalog& catalog) noexcept;
     // 구독을 끊고 흐린 노드를 모두 되돌린다(여러 번 불러도 된다).
     void Stop() noexcept;
 
@@ -67,7 +67,7 @@ private:
     Allocator& allocator_;
     WeakPtr<GraphCanvas> canvas_;
     SharedPtr<GraphViewModel> model_;
-    const material::MaterialNodeCatalog* catalog_ = nullptr;
+    const MaterialCookCatalog* catalog_ = nullptr;
     MaterialGraphChoice choice_;
     // 다음 Update가 다시 계산한다.
     bool isStale_ = false;

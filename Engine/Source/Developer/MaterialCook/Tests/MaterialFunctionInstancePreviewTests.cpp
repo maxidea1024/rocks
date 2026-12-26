@@ -6,6 +6,7 @@
 #include <MaterialCook/MaterialFunctionPreview.h>
 #include <MaterialCook/MaterialInstanceParameterList.h>
 #include <MaterialCook/MaterialInstanceParameterWrite.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 
 // 함수 인스턴스를 보이는 임시 머티리얼 인스턴스의 시험이다(Docs/Design/MaterialEditor 15.7절): 부모
 // 사슬 읽기, 함수 인스턴스의 override 쓰기, 사슬을 합친 인스턴스, 그 인스턴스의 쿠킹.
@@ -113,7 +114,8 @@ struct InstancePreviewScene {
     }
 
     MaterialCookGatherContext Gather() noexcept {
-        return {scene.env.source.Get(), scene.env.source->OwnerAccess(), &scene.opener};
+        return {scene.env.source.Get(), scene.env.source->OwnerAccess(), &scene.opener,
+                nodes ? nodes.Value().Get() : nullptr};
     }
 
     // 함수에 바로 든 파라미터다. call이 있으면 그 호출 안의 것이다.
@@ -179,6 +181,8 @@ struct InstancePreviewScene {
                                             made);
     }
 
+    Result<SharedPtr<const material::MaterialNodeSnapshot>> nodes =
+        material::MaterialNodeLibrary::Get().Current();
     ProcessorScene scene;
     RootRef<Package> packages[SlotCount];
     ObjectHandle function;

@@ -33,7 +33,7 @@ struct ListScene {
 
     MaterialCookGatherContext Gather() noexcept {
         return MaterialCookGatherContext{scene.env.source.Get(), scene.env.source->OwnerAccess(),
-                                         &scene.opener};
+                                         &scene.opener, &catalog.Nodes()};
     }
 
     bool List(ObjectHandle asset, Array<MaterialInstanceParameter>& out) noexcept {

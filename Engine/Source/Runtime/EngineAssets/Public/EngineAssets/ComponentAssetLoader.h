@@ -42,7 +42,9 @@ namespace rocks {
 class ComponentAssetLoader;
 
 // 같은 대표 에셋 객체를 읽은 통지들이 나누는 파생 값의 기반이다(33.5절 공유 값 — UE 컴포넌트들이
-// 메시의 BodySetup 하나를 쓰는 자리). 값은 넣은 뒤 바꾸지 않는다(여러 컴포넌트가 읽는다).
+// 메시의 BodySetup 하나를 쓰는 자리). 여러 컴포넌트가 읽으므로, 넣은 뒤에는 이미 나눠 준 내용을
+// 바꾸지 않는다. 쓰는 쪽이 나중에 만든 파생 값을 게임 스레드에서 목록에 더하는 것은 된다(스마트
+// 오브젝트의 실행 사본 목록).
 //
 // 사용 예(통지 함수 안):
 //   struct SharedThing final : ComponentAssetShared { ... };

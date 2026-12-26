@@ -13,6 +13,7 @@
 #include <MaterialCook/MaterialCookSources.h>
 #include <MaterialCook/MaterialOutputNode.h>
 #include <MaterialCook/MaterialStaticVariant.h>
+#include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialCook/MaterialUsedTextures.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <MaterialSchema/ParameterKey.h>
@@ -104,31 +105,6 @@ Result<void> AddUnique(ObjectHandle texture, Array<ObjectHandle>& out) noexcept 
     return out.TryPushBack(texture);
 }
 
-// 레이어 함수도 여는 추가 참조다(인스턴스가 덮은 레이어는 루트 그래프에 없다).
-Result<void> LayerReferences(const MaterialStaticVariantInputs& inputs,
-                             Array<MaterialCookReference>& out) noexcept {
-    if (!inputs.overridesLayers) {
-        return Result<void>::Success();
-    }
-
-    for (const material::MaterialLayerOverride& layer : inputs.layers) {
-        const Guid functions[] = {layer.layer, layer.blend};
-        for (const Guid function : functions) {
-            if (function == Guid{}) {
-                continue;
-            }
-
-            if (auto pushed = out.TryPushBack(MaterialCookReference{
-                    MaterialAssetReferenceRole::Function, AssetId{function}, {}});
-                !pushed) {
-                return pushed;
-            }
-        }
-    }
-
-    return Result<void>::Success();
-}
-
 Result<bool> Collect(const MaterialCookGatherContext& context,
                      const material::MaterialNodeCatalog& catalog, ObjectHandle material,
                      const material::MaterialAttributeTable* attributes,
@@ -153,7 +129,11 @@ Result<bool> Collect(const MaterialCookGatherContext& context,
     }
 
     Array<MaterialCookReference> extra(allocator);
-    if (auto added = LayerReferences(inputs, extra); !added) {
+    const Span<const material::MaterialLayerOverride> layers =
+        inputs.overridesLayers ? inputs.layers.View()
+                               : Span<const material::MaterialLayerOverride>();
+    if (auto added = AddMaterialVariantReferences(layers, inputs.layerWeights.View(), extra);
+        !added) {
         return Result<bool>::Failure(added.Error());
     }
 
@@ -188,6 +168,8 @@ Result<bool> Collect(const MaterialCookGatherContext& context,
     input.attributes = attributes;
     input.sources = &sources;
     input.sparseVolumeTextures = sources.SparseVolumeTextures();
+    input.nodes = context.nodes;
+    input.layerWeights = inputs.layerWeights.View();
     if (inputs.overridesLayers) {
         input.layers = inputs.layers.View();
         input.overridesLayers = true;

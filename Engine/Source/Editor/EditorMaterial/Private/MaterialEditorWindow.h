@@ -125,9 +125,9 @@ struct MaterialEditorWindowArgs {
     nodegraph::NodeTypeRegistry* registry = nullptr;
     // registry와 같은 catalog의 노드 정의다(없으면 Build InvalidArgument).
     const material::MaterialNodeCatalog* nodes = nullptr;
-    // registry를 가진 catalog와 진단이 쓸 번역 대상이다(11.2절 MES1). 하나라도 없으면 Stats 탭이
-    // 진단하지 못한다고 알린다.
+    // registry를 가진 catalog다(없으면 Build InvalidArgument).
     const MaterialCookCatalog* catalog = nullptr;
+    // 진단이 쓸 번역 대상이다(11.2절 MES1). 없으면 Stats 탭이 진단하지 못한다고 알린다.
     Optional<material::MaterialTranslationTarget> target{};
     // 노드 그림의 번역 대상, 셰이더를 만들 형식(렌더러의 것 — 부르는 동안만 빌린다)과 컴파일을 맡길
     // 곳이다. 하나라도 없으면 노드에 그림이 없다(12.5b절).

@@ -16,9 +16,9 @@ ROCKS_EDITOR_PICK_CONSTANT EditorPickResultWidth = 256;
 // 머리 texel 수와 항목 하나의 texel 수(인스턴스 id index, generation)다.
 ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderTexels = 16;
 ROCKS_EDITOR_PICK_CONSTANT EditorPickEntryTexels = 2;
-// 머리 첫 값("PICK")과 형식 번호다(형식 2 — 판정 packet 프레임 번호와 편집 요소 항목, 49.8절).
+// 헤더 첫 값("PICK")과 형식 번호다(형식 3 — 지형 항목, 45.2.13절 TNR1e).
 ROCKS_EDITOR_PICK_CONSTANT EditorPickMagic = 0x4B434950u;
-ROCKS_EDITOR_PICK_CONSTANT EditorPickFormatVersion = 2;
+ROCKS_EDITOR_PICK_CONSTANT EditorPickFormatVersion = 3;
 // 머리 texel 번호다.
 ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderMagic = 0;
 ROCKS_EDITOR_PICK_CONSTANT EditorPickHeaderVersion = 1;
@@ -46,6 +46,9 @@ ROCKS_EDITOR_PICK_CONSTANT EditorPickElementMarker = 0x80000000u;
 ROCKS_EDITOR_PICK_CONSTANT EditorPickElementIdMask = EditorPickElementMarker - 1u;
 ROCKS_EDITOR_PICK_CONSTANT EditorPickElementGenerationValue =
     EditorPickElementMarker | EditorPickElementIdMask;
+// 지형 항목 마커다(45.2.13절 TNR1e). 결과 항목의 index bit 31이 서 있고 generation이 요소 값이
+// 아니면 아래 bit가 지형 id index다. 행 → id 버퍼가 이 비트를 담고 모음 CS는 값을 그대로 옮긴다.
+ROCKS_EDITOR_PICK_CONSTANT EditorPickTerrainMarker = 0x80000000u;
 // packet 하나의 요소 id 상한이다(1–2^20).
 ROCKS_EDITOR_PICK_CONSTANT EditorPickMaxElementProxiesValue = 1u << 20;
 // 요청 종류·상태 값(EditorPickKind·EditorPickStatus와 같다)이다.

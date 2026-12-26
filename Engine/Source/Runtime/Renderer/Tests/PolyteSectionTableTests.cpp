@@ -178,7 +178,7 @@ TEST(PolyteSectionTable_MissingShadersFallBack) {
         render::RenderMaterialTable& table = bench.materials.table;
         context.polyteShaders = present;
         table.SetContext(&context.context);
-        bench.scene.RebuildRowsUsing(table.Changed(), table, true);
+        bench.scene.ApplyMaterialChanges(table, true);
         table.ClearChanged();
         return bench.Apply();
     };

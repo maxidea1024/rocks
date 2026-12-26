@@ -13,6 +13,7 @@
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
 #include <MaterialSchema/MaterialAssetReferenceField.h>
+#include <MaterialSchema/MaterialAssetReferencePath.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
 #include <NodeGraph/GraphNodeTitle.h>
 #include <NodeGraph/GraphReadView.h>
@@ -135,28 +136,59 @@ Result<void> MaterialFindWords::DescribeAssets(const MaterialNodeDefinition& def
                                                NodePropertyReader& reader,
                                                GraphFindWords& out) noexcept {
     for (const MaterialAssetReferenceField& reference : definition.assetReferences) {
-        auto asset = MaterialNodeAssets::ReadReference(reader, reference.field);
-        if (!asset) {
-            return Result<void>::Failure(asset.Error());
+        const Optional<material::MaterialAssetReferencePath> path =
+            material::ResolveMaterialAssetReference(definition.propertiesSchema(), reference);
+        if (!path) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 
-        if (asset.Value().IsNull()) {
+        if (path->list.IsEmpty()) {
+            if (auto described = DescribeAsset(reader, path->field, out); !described) {
+                return described;
+            }
+
             continue;
         }
 
-        // 색인에 없는 에셋은 이름이 없다. 빠진 참조는 컴파일이 알린다.
-        auto entry = sources_.index.FindById(asset.Value());
-        if (!entry) {
-            continue;
+        auto list = reader.OpenStructArray(path->list, reference.elementSchema());
+        if (!list) {
+            return Result<void>::Failure(list.Error());
         }
 
-        const StringView name = FindAssetName(entry.Value()->path.View());
-        if (auto added = out.text.Add(name); !added) {
-            return added;
+        for (usize index = 0; index < list.Value().Count(); ++index) {
+            auto element = list.Value().Element(index);
+            if (!element) {
+                return Result<void>::Failure(element.Error());
+            }
+
+            if (auto described = DescribeAsset(element.Value(), path->field, out); !described) {
+                return described;
+            }
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<void> MaterialFindWords::DescribeAsset(NodePropertyReader& reader, StringView field,
+                                              GraphFindWords& out) noexcept {
+    auto asset = MaterialNodeAssets::ReadReference(reader, field);
+    if (!asset) {
+        return Result<void>::Failure(asset.Error());
+    }
+
+    if (asset.Value().IsNull()) {
+        return Result<void>::Success();
+    }
+
+    // 색인에 없는 에셋은 이름이 없다. 빠진 참조는 컴파일이 알린다.
+    auto entry = sources_.index.FindById(asset.Value());
+    if (!entry) {
+        return Result<void>::Success();
+    }
+
+    const StringView name = FindAssetName(entry.Value()->path.View());
+    return out.text.Add(name);
 }
 
 Result<AssetId> MaterialFindWords::CalledFunction(const nodegraph::GraphNode& node) noexcept {
@@ -166,7 +198,8 @@ Result<AssetId> MaterialFindWords::CalledFunction(const nodegraph::GraphNode& no
     }
 
     for (const MaterialAssetReferenceField& reference : definition->assetReferences) {
-        if (reference.role != MaterialAssetReferenceRole::Function) {
+        if (reference.role != MaterialAssetReferenceRole::Function ||
+            reference.elementSchema != nullptr) {
             continue;
         }
 

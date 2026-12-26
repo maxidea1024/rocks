@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
@@ -116,7 +117,20 @@ protected:
     void OnUnregister() noexcept override;
     void OnTick(const TickContext& context) noexcept override;
 
+    // 편집한 값으로 대상을 다시 찾는다.
+    void ApplyEditEffects(uint16 effects) noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
+    // 대상 필드의 Apply다. 다시 찾기는 다른 컴포넌트를 부르므로 미룬다.
+    void OnSyncFieldAssigned() noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집한 대응의 음수 LOD를 0으로 올린다.
+    Result<void> ClampCustomLods() noexcept;
+#endif
     // UE InitializeSyncComponents·UninitializeSyncComponents.
     Result<void> InitializeSyncComponents() noexcept;
     void UninitializeSyncComponents() noexcept;
@@ -128,15 +142,24 @@ private:
     int32 CustomMappingLod(int32 mapping, int32 lod) const noexcept;
     int32 SyncMappingLod(int32 mapping, int32 lod) const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "numLods", Edit, Category = "LOD", Min = -1)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSyncFieldAssigned", Name = "numLods", Edit,
+                   Category = "LOD", Min = -1)
     int32 numLods_ = LodCountFromDrivers;
-    ROCKS_PROPERTY(ReadOnly, Name = "forcedLod", Edit, Category = "LOD", Min = -1)
+    ROCKS_SETTER(AssignNumLods, numLods_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "forcedLod", Edit, Category = "LOD", Min = -1)
     int32 forcedLod_ = AutomaticLod;
-    ROCKS_PROPERTY(ReadOnly, Name = "minLod", Edit, Category = "LOD", Min = 0) int32 minLod_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "componentsToSync", Edit, Category = "LOD")
+    ROCKS_SETTER(AssignForcedLod, forcedLod_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "minLod", Edit, Category = "LOD", Min = 0)
+    int32 minLod_ = 0;
+    ROCKS_SETTER(AssignMinLod, minLod_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSyncFieldAssigned", Name = "componentsToSync", Edit,
+                   Category = "LOD")
     Array<LodSyncTarget> componentsToSync_;
-    ROCKS_PROPERTY(ReadOnly, Name = "customLodMapping", Edit, Category = "LOD")
+    ROCKS_SETTER(AssignComponentsToSync, componentsToSync_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnSyncFieldAssigned", Name = "customLodMapping", Edit,
+                   Category = "LOD")
     Array<LodSyncMapping> customLodMapping_;
+    ROCKS_SETTER(AssignCustomLodMapping, customLodMapping_)
 
     // 등록 상태(저장하지 않는다): 찾은 대상·그 대응 번호, Drive 대상·대응 번호, LOD 수, 역
     // 대응(대응 번호마다 [inverseStart_[i], inverseStart_[i + 1]) 구간), 대상별 LOD 작업 칸.

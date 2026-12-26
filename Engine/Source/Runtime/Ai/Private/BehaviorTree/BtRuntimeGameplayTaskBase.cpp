@@ -41,8 +41,16 @@ BtNodeResult BtRuntimeGameplayTaskBase::StartGameplayTask(BehaviorTreeComponent&
               NodeName(), task.DebugName(),
               wait ? StringView("with gameplay task") : StringView("instantly"));
     task.ReadyForActivation();
-    state.observerCanFinishTask = wait;
-    return task.IsFinished() ? DetermineGameplayTaskResult(task) : BtNodeResult::InProgress;
+    // 시작하는 동안 트리를 멈췄으면 memory가 없다. 그때 기다리던 task는 이미 끝났다.
+    if (task.IsFinished()) {
+        return DetermineGameplayTaskResult(task);
+    }
+
+    if (wait) {
+        state.observerCanFinishTask = true;
+    }
+
+    return BtNodeResult::InProgress;
 }
 
 BtNodeResult

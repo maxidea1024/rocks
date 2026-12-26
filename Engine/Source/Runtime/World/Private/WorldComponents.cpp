@@ -6,6 +6,7 @@
 #include <World/Lights/LightComponent.generated.h>
 #include <World/Lights/LightComponent.h>
 #include <World/SceneComponent.generated.h>
+#include <World/ScriptCreationScope.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
 #include <Core/Diagnostics/Log.h>
@@ -25,7 +26,8 @@ struct RuleCandidate {
     TypeLease type;
     ComponentTypeRules rules;
     bool editorOnly = false;
-    bool pendingDestroy = false;
+    // 파괴를 요청했다(스크립트 진입 안에서 미뤄진 것 포함). 없는 것으로 본다.
+    bool leaving = false;
 };
 
 bool HasTypeRules(const ComponentTypeRules& rules) noexcept {
@@ -33,12 +35,13 @@ bool HasTypeRules(const ComponentTypeRules& rules) noexcept {
 }
 
 Result<RuleCandidate> ReadRuleCandidate(World& world, ObjectHandle component) noexcept {
-    return world.With<Component>(component, [](Component& value) noexcept {
+    const bool leaving = world.IsDestroyRequested(component);
+    return world.With<Component>(component, [leaving](Component& value) noexcept {
         RuleCandidate candidate;
         candidate.type = value.GetType();
         candidate.rules = value.TypeRules();
         candidate.editorOnly = HasFlag(candidate.type.Schema().flags, TypeFlags::EditorOnly);
-        candidate.pendingDestroy = value.GetState() == ComponentState::PendingDestroy;
+        candidate.leaving = leaving;
         return candidate;
     });
 }
@@ -150,6 +153,13 @@ Result<void> World::FinishAddingComponent(ObjectHandle component) noexcept {
         return Result<void>::Success();
     }
 
+    const ScriptCreationScope creation(*this);
+    if (creation.Refusal() != ErrorCode::None) {
+        // 진행 실패와 같이 Component를 정리 대기로 둔다.
+        (void)DestroyComponent(component);
+        return Result<void>::Failure(creation.Refusal());
+    }
+
     HookScope hooks(*this);
     return AdvanceComponent(actor, component);
 }
@@ -160,6 +170,12 @@ World::AddComponentAt(ObjectHandle actor, TypeId type, usize position, bool adva
     if (!CanMutate()) {
         return Result<ObjectHandle>::Failure(
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
+    }
+
+    // 스크립트 안에서 부른 생성이면 새 객체의 생성 hook이 그 조각 안에서 돈다(17.11절).
+    const ScriptCreationScope creation(*this);
+    if (creation.Refusal() != ErrorCode::None) {
+        return Result<ObjectHandle>::Failure(creation.Refusal());
     }
 
     ActorRecord* record = FindActorRecord(actor);
@@ -1434,7 +1450,7 @@ Result<void> World::CheckComponentRules(ObjectHandle actor, ObjectHandle compone
             return Result<void>::Failure(other.Error());
         }
 
-        if (other.Value().pendingDestroy) {
+        if (other.Value().leaving) {
             continue;
         }
 
@@ -1474,7 +1490,7 @@ Result<void> World::CheckActorComponentRules(ObjectHandle actor) noexcept {
             return counted;
         }
 
-        if (HasTypeRules(read.Value().rules) &&
+        if (!read.Value().leaving && HasTypeRules(read.Value().rules) &&
             !ruled.TryPushBack(static_cast<uint32>(candidates.Size()))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -1493,7 +1509,7 @@ Result<void> World::CheckActorComponentRules(ObjectHandle actor) noexcept {
         }
 
         for (usize other = 0; other < candidates.Size(); ++other) {
-            if (other == index || candidates[other].pendingDestroy) {
+            if (other == index || candidates[other].leaving) {
                 continue;
             }
 

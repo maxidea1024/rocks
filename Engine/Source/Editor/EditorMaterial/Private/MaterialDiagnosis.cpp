@@ -421,8 +421,10 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged, Findings
         sources_.standIn != nullptr ? sources_.standIn->FunctionAsset() : sources_.edited;
     uint64 opens = 0;
     AppliedDependencyOpener opener(sources_.packages, opens, sources_.applied, self);
-    const MaterialCookGatherContext gather{
-        .registry = &registry, .access = access, .opener = &opener};
+    const MaterialCookGatherContext gather{.registry = &registry,
+                                           .access = access,
+                                           .opener = &opener,
+                                           .nodes = &sources_.catalog.Nodes()};
     Array<Guid> outputs(allocator_);
     if (auto listed = ListOutputs(*names, outputs); !listed) {
         return listed;

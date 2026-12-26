@@ -7,11 +7,11 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 
-namespace rocks::material {
+namespace rocks {
 
-class MaterialNodeCatalog;
+class MaterialCookCatalog;
 
-} // namespace rocks::material
+} // namespace rocks
 
 namespace rocks::nodegraph {
 
@@ -40,8 +40,8 @@ bool HasMaterialGraphResult(const nodegraph::GraphReadView& view) noexcept;
 //       (void)model.Execute(list, Text(MaterialCleanUpTitle));
 //   }
 Result<usize> BuildMaterialCleanUp(const nodegraph::GraphReadView& view,
-                                   const material::MaterialNodeCatalog& catalog,
-                                   Allocator& allocator, nodegraph::GraphCommandList& out) noexcept;
+                                   const MaterialCookCatalog& catalog, Allocator& allocator,
+                                   nodegraph::GraphCommandList& out) noexcept;
 
 // choice의 조건에서 결과에 쓰이지 않는 노드의 id를 모든 그래프에서 모은다(14.3절 MED87·MED88 — UE
 // UMaterial::GetAllReferencedExpressions). out은 비우고 채운다. 조건이 어느 쪽도 고르지 않거나 결과
@@ -53,7 +53,7 @@ Result<usize> BuildMaterialCleanUp(const nodegraph::GraphReadView& view,
 //   auto found = CollectUnusedMaterialNodes(view, catalog, {.tier = MaterialPreviewTier::Sm6},
 //                                           allocator, unused);
 Result<void> CollectUnusedMaterialNodes(const nodegraph::GraphReadView& view,
-                                        const material::MaterialNodeCatalog& catalog,
+                                        const MaterialCookCatalog& catalog,
                                         const MaterialGraphChoice& choice, Allocator& allocator,
                                         Array<Guid>& out) noexcept;
 

@@ -276,7 +276,7 @@ Result<void> LowerFunctionInput(LoweringContext& context) noexcept {
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
 
-                const AttributeEntry entries[] = {{emissive->id, value}};
+                const MaterialAttributeEntry entries[] = {{emissive->id, value}};
                 auto made = type == FunctionInputType::Surface
                                 ? ClassicSurfaceFromAttributes(context, entries,
                                                                ShadingModelPreset::DefaultLit)

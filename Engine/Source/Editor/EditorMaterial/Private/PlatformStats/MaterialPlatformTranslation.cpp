@@ -132,8 +132,10 @@ Result<void> TranslateMaterialPlatform(Allocator& allocator, const MaterialPlatf
     // 연 의존 패키지는 열어 둔다(MaterialDiagnosis와 같다).
     uint64 opens = 0;
     AppliedDependencyOpener opener(sources.packages, opens, sources.applied, sources.edited);
-    const MaterialCookGatherContext gather{
-        .registry = &registry, .access = sources.packages.Access(), .opener = &opener};
+    const MaterialCookGatherContext gather{.registry = &registry,
+                                           .access = sources.packages.Access(),
+                                           .opener = &opener,
+                                           .nodes = &sources.catalog.Nodes()};
     MaterialTranslationPrepared prepared(allocator);
     if (auto ready = prepared.Prepare(gather, sources.catalog, sources.material); !ready) {
         return fail(ready.Error());

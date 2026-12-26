@@ -21,7 +21,7 @@ namespace rocks::material::detail {
 
 namespace {
 
-// 설정되지 않은 Displacement 칸의 값이다(UE CompileDefaultValue −1 — "연결 없음" 표지, 6.12절).
+// 설정되지 않은 Displacement 칸의 값이다(UE CompileDefaultValue −1 — "연결 없음" 마커, 6.12절).
 constexpr float LoweringDisplacementUnset = -1.0f;
 
 // lightBake 대상의 캔버스 기저·시점 방향이다(UE 내보내기 캔버스 — Docs/Design/Ignis 14.9.1절 "표면
@@ -268,6 +268,14 @@ bool LoweringContext::AllStaticBranches() const noexcept {
     return translator_.Input().allStaticBranches;
 }
 
+Span<const MaterialStaticLayerWeight> LoweringContext::LayerWeights() const noexcept {
+    return translator_.Input().layerWeights;
+}
+
+bool LoweringContext::Preview() const noexcept {
+    return translator_.Input().preview;
+}
+
 Result<void> LoweringContext::KeepStaticAlternative(IrValueId chosen,
                                                     IrValueId alternative) noexcept {
     return translator_.AddStaticAlternative(chosen, alternative);
@@ -279,13 +287,64 @@ Result<IrValueId> LoweringContext::RawInput(StringView key) noexcept {
         return Result<IrValueId>::Failure(name.Error());
     }
 
+    return RawInput(name.Value());
+}
+
+Result<IrValueId> LoweringContext::RawInput(Name key) noexcept {
     bool connected = false;
-    auto value = Connected(name.Value(), connected);
+    auto value = Connected(key, connected);
     if (!value) {
         return value;
     }
 
     return Result<IrValueId>::Success(connected ? value.Value() : NoIrValue);
+}
+
+Result<IrValueId> LoweringContext::ChooseStaticInput(Name chosen,
+                                                     Span<const Name> others) noexcept {
+    auto first = RawInput(chosen);
+    if (!first) {
+        return first;
+    }
+
+    IrValueId value = first.Value();
+    Array<IrValueId> alternatives(scratch_);
+    for (Name other : others) {
+        auto alternative = RawInput(other);
+        if (!alternative) {
+            return alternative;
+        }
+
+        if (value == NoIrValue) {
+            value = alternative.Value();
+        }
+
+        if (auto added = alternatives.TryPushBack(alternative.Value()); !added) {
+            return Result<IrValueId>::Failure(added.Error());
+        }
+    }
+
+    for (IrValueId alternative : alternatives) {
+        if (auto kept = KeepStaticAlternative(value, alternative); !kept) {
+            return Result<IrValueId>::Failure(kept.Error());
+        }
+    }
+
+    return Result<IrValueId>::Success(value);
+}
+
+bool LoweringContext::HasConnection(Name key) const noexcept {
+    return translator_.HasConnection(node_, key);
+}
+
+Result<bool> LoweringContext::InputIsAttributes(Name key) const noexcept {
+    return translator_.InputIsAttributes(node_, key);
+}
+
+Result<void> LoweringContext::ReportAt(nodegraph::GraphDiagnosticSeverity severity,
+                                       MaterialDiagnosticCode code, Name pin,
+                                       StringView message) noexcept {
+    return translator_.Report(severity, code, node_.id, pin, message);
 }
 
 const MaterialCollectionLayout* LoweringContext::FindCollection(Guid asset) const noexcept {
@@ -309,12 +368,13 @@ Result<IrValueId> LoweringContext::CoerceToWidth(IrValueId value, uint8 width,
     return Coerce(value, types[width - 1], pin);
 }
 
-Result<IrValueId> LoweringContext::MakeAttributes(Span<const AttributeEntry> entries) noexcept {
+Result<IrValueId>
+LoweringContext::MakeAttributes(Span<const MaterialAttributeEntry> entries) noexcept {
     return translator_.AddAttributes(entries);
 }
 
 Result<bool> LoweringContext::CopyAttributes(IrValueId value,
-                                             Array<AttributeEntry>& out) const noexcept {
+                                             Array<MaterialAttributeEntry>& out) const noexcept {
     return translator_.CopyAttributes(value, out);
 }
 
@@ -328,7 +388,7 @@ LoweringContext::FindAttributeByName(StringView name) const noexcept {
 }
 
 Result<const MaterialAttributeDefinition*> LoweringContext::FindAttributeByKey(Name key) noexcept {
-    // 키 = 속성 이름이다(내장 → 등록 표 — 6.12절 MS2e1 Aggregate).
+    // 키 = 속성 이름이다(내장 → 등록 테이블 — 6.12절 MS2e1 Aggregate).
     auto text = translator_.Names().Acquire(key);
     if (!text) {
         return Result<const MaterialAttributeDefinition*>::Failure(text.Error());
@@ -394,9 +454,9 @@ LoweringContext::AttributeDefault(const MaterialAttributeDefinition& definition)
 }
 
 Result<IrValueId>
-LoweringContext::AttributeValue(Span<const AttributeEntry> entries,
+LoweringContext::AttributeValue(Span<const MaterialAttributeEntry> entries,
                                 const MaterialAttributeDefinition& definition) noexcept {
-    for (const AttributeEntry& entry : entries) {
+    for (const MaterialAttributeEntry& entry : entries) {
         if (entry.id == definition.id) {
             return Result<IrValueId>::Success(entry.value);
         }
@@ -628,14 +688,6 @@ Result<IrValueId> LoweringContext::ContextValue(StringView name,
         frequency = IrFrequency::Vertex;
     }
 
-    if (translator_.Context() == EvaluationContext::Pixel && value.name == StringView("TexCoord") &&
-        arguments.Size() == 1) {
-        const IrValue& slot = Builder().Value(arguments[0]);
-        if (slot.op == IrOp::Constant) {
-            translator_.NotePixelTexCoord(static_cast<uint32>(slot.immediate[0]));
-        }
-    }
-
     const IrExternVariant variant =
         translator_.Context() == EvaluationContext::VertexPrevious && value.hasPrevious
             ? IrExternVariant::Previous
@@ -648,6 +700,10 @@ IrBuilder& LoweringContext::Builder() noexcept {
     IrBuilder& builder = translator_.Builder();
     builder.SetSite(IrSite{node_.id, StringView()});
     return builder;
+}
+
+Allocator& LoweringContext::GetAllocator() noexcept {
+    return translator_.GetAllocator();
 }
 
 NamePool& LoweringContext::Names() noexcept {
@@ -686,7 +742,9 @@ Result<Name> LoweringContext::PinName(StringView key) noexcept {
 
 const MaterialPinDefinition* LoweringContext::FindPin(StringView key) const noexcept {
     for (const MaterialPinDefinition& pin : definition_.pins) {
-        if (pin.direction == nodegraph::PinDirection::Input && pin.key == key) {
+        // 등록 검사와 같은 비교다(ASCII 대소문자를 구분하지 않는다).
+        if (pin.direction == nodegraph::PinDirection::Input &&
+            EqualsIgnoringAsciiCase(pin.key, key)) {
             return &pin;
         }
     }
@@ -1876,20 +1934,20 @@ Result<IrValueId> LoweringContext::SelectAttributes(IrValueId condition, IrValue
     }
 
     SystemAllocator scratch;
-    Array<AttributeEntry> first(scratch);
-    Array<AttributeEntry> second(scratch);
+    Array<MaterialAttributeEntry> first(scratch);
+    Array<MaterialAttributeEntry> second(scratch);
     auto a = CopyAttributes(whenTrue, first);
     auto b = CopyAttributes(whenFalse, second);
     if (!a || !b) {
         return Result<IrValueId>::Failure(!a ? a.Error() : b.Error());
     }
 
-    Array<AttributeEntry> merged(scratch);
-    const Array<AttributeEntry>* sides[] = {&first, &second};
-    for (const Array<AttributeEntry>* side : sides) {
-        for (const AttributeEntry& entry : *side) {
+    Array<MaterialAttributeEntry> merged(scratch);
+    const Array<MaterialAttributeEntry>* sides[] = {&first, &second};
+    for (const Array<MaterialAttributeEntry>* side : sides) {
+        for (const MaterialAttributeEntry& entry : *side) {
             bool seen = false;
-            for (const AttributeEntry& item : merged) {
+            for (const MaterialAttributeEntry& item : merged) {
                 seen = seen || item.id == entry.id;
             }
 
@@ -1920,7 +1978,7 @@ Result<IrValueId> LoweringContext::SelectAttributes(IrValueId condition, IrValue
                 chosen = selected.Value();
             }
 
-            if (auto added = merged.TryPushBack(AttributeEntry{entry.id, chosen}); !added) {
+            if (auto added = merged.TryPushBack(MaterialAttributeEntry{entry.id, chosen}); !added) {
                 return Result<IrValueId>::Failure(added.Error());
             }
         }

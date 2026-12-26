@@ -54,22 +54,17 @@ Result<void> GatherMaterialTranslation(Allocator& allocator,
     const MaterialCookGatherContext& gather = *inputs.gather;
     const Material& material = *inputs.material;
 
-    // 변형 유효 레이어 스택의 함수도 연다(루트 기본 목록과 다를 때만 — 12.10절 MS7a 3·4항).
+    // 그래프에 나오지 않는 변형의 참조도 연다(레이어 스택은 루트 기본 목록과 다를 때만 — 12.10절
+    // MS7a 3·4항, 칠 layer weight의 빈 weightmap — 지형 14.6.2절).
     Array<MaterialCookReference> extra(allocator);
-    if (inputs.variant != nullptr && inputs.variant->overridesLayers) {
-        for (const material::MaterialLayerOverride& layer : inputs.variant->layers) {
-            const Guid functions[] = {layer.layer, layer.blend};
-            for (const Guid function : functions) {
-                if (function == Guid{}) {
-                    continue;
-                }
-
-                if (auto pushed = extra.TryPushBack(MaterialCookReference{
-                        material::MaterialAssetReferenceRole::Function, AssetId{function}, {}});
-                    !pushed) {
-                    return Result<void>::Failure(pushed.Error());
-                }
-            }
+    if (inputs.variant != nullptr) {
+        const Span<const material::MaterialLayerOverride> layers =
+            inputs.variant->overridesLayers ? inputs.variant->layers.View()
+                                            : Span<const material::MaterialLayerOverride>();
+        if (auto added =
+                AddMaterialVariantReferences(layers, inputs.variant->layerWeights.View(), extra);
+            !added) {
+            return added;
         }
     }
 
@@ -77,7 +72,7 @@ Result<void> GatherMaterialTranslation(Allocator& allocator,
         return Result<void>::Failure(gathered.Error());
     }
 
-    // 저장된 참조 필드는 함수가 바뀐 뒤 뒤처질 수 있어 표를 다시 만든다(12.8절 개정 178).
+    // 저장된 참조 필드는 함수가 바뀐 뒤 뒤처질 수 있어 표를 다시 만든다(12.8절 개정 184).
     if (auto collected = CollectMaterialReferenceTables(gather, inputs.asset, &sources, references);
         !collected) {
         return collected;

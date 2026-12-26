@@ -156,8 +156,8 @@ struct GraphToolsBench {
         {
             auto read = model->Read();
             const Result<usize> removed =
-                read ? BuildMaterialCleanUp(read.Value().View(), nodes.catalog.Catalog(),
-                                            nodes.env.allocator, list)
+                read ? BuildMaterialCleanUp(read.Value().View(), nodes.catalog, nodes.env.allocator,
+                                            list)
                      : Result<usize>::Failure(read.Error());
             count = removed ? removed.Value() : IndexNone;
         }

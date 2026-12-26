@@ -345,7 +345,8 @@ Result<void> HostReadConfiguration(EditorAssetSourceHost::Impl& impl) noexcept {
                                    desc.configAccess,
                                    desc.types,
                                    impl.engineConfig.View(),
-                                   desc.layout->ConfigDirectory()};
+                                   desc.layout->ConfigDirectory(),
+                                   desc.layout};
     const TargetProfileContext profileContext{&impl.allocator,
                                               &impl.files,
                                               desc.configRegistry,
@@ -430,13 +431,17 @@ Result<void> HostRegisterProcessors(EditorAssetSourceHost::Impl& impl) noexcept 
         return Result<void>::Success();
     }
 
-    auto made = UniquePtr<ProductCookProcessors>::TryMake(impl.allocator, impl.allocator);
+    auto made =
+        UniquePtr<ProductCookProcessors>::TryMake(impl.allocator, impl.allocator, impl.desc.layout);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
 
     impl.product = Move(made.Value());
     impl.product->settings = impl.desc.settings;
+    // 에디터에서 실행할 때는 태그가 겹친 연출도 읽힌다. 게임이 겹친 것을 알린다
+    // (Docs/Design/Abilities 8.5절).
+    impl.product->abilityCue.SetAllowsSharedTags(true);
     if (auto registered = RegisterProductCookProcessors(impl.product.Get(), impl.processors);
         !registered) {
         return registered;

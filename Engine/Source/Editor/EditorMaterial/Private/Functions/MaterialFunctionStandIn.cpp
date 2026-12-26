@@ -9,6 +9,7 @@
 #include <EditorFramework/Shell/AppliedDependencyOpener.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialFunctionPreview.h>
 #include <Object/ObjectRegistry.h>
@@ -34,8 +35,10 @@ Result<ObjectHandle> MaterialFunctionStandIn::Refresh() noexcept {
     EditorPackageSet& packages = sources_.packages;
     uint64 opens = 0;
     AppliedDependencyOpener opener(packages, opens, sources_.applied, sources_.asset);
-    const MaterialCookGatherContext gather{
-        .registry = &packages.Registry(), .access = packages.Access(), .opener = &opener};
+    const MaterialCookGatherContext gather{.registry = &packages.Registry(),
+                                           .access = packages.Access(),
+                                           .opener = &opener,
+                                           .nodes = &sources_.catalog.Nodes()};
     if (auto filled = BuildFunctionPreviewMaterial(gather, sources_.function, material_.Object());
         !filled) {
         return Out::Failure(filled.Error());

@@ -18,6 +18,7 @@
 #include <MaterialCook/MaterialFunctionChain.h>
 #include <MaterialCook/MaterialFunctionInstancePreview.h>
 #include <MaterialCook/MaterialFunctionPreview.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::editor {
@@ -29,6 +30,7 @@ constexpr StringView FunctionInstanceBaseIdDomain = "MaterialEditor.FunctionInst
 
 struct FunctionInstanceFill {
     CookDependencyOpener& opener;
+    const material::MaterialNodeSnapshot& nodes;
     const MaterialFunctionChain& chain;
     // 사본 인스턴스의 부모와 그 id다(바탕을 쓸 때는 비었다).
     ObjectHandle parent{};
@@ -39,7 +41,7 @@ Result<void> FillFunctionInstanceBase(ObjectRegistry& registry, const ObjectAcce
                                       ObjectHandle made, void* user) noexcept {
     const FunctionInstanceFill& fill = *static_cast<const FunctionInstanceFill*>(user);
     const MaterialCookGatherContext gather{
-        .registry = &registry, .access = access, .opener = &fill.opener};
+        .registry = &registry, .access = access, .opener = &fill.opener, .nodes = &fill.nodes};
     return BuildFunctionPreviewMaterial(gather, fill.chain.function, made);
 }
 
@@ -47,7 +49,7 @@ Result<void> FillFunctionInstanceCopy(ObjectRegistry& registry, const ObjectAcce
                                       ObjectHandle made, void* user) noexcept {
     const FunctionInstanceFill& fill = *static_cast<const FunctionInstanceFill*>(user);
     const MaterialCookGatherContext gather{
-        .registry = &registry, .access = access, .opener = &fill.opener};
+        .registry = &registry, .access = access, .opener = &fill.opener, .nodes = &fill.nodes};
     return BuildFunctionInstancePreview(
         gather, {.instances = fill.chain.Instances(), .parent = fill.parent, .root = fill.base},
         made);
@@ -55,7 +57,9 @@ Result<void> FillFunctionInstanceCopy(ObjectRegistry& registry, const ObjectAcce
 
 // 붙잡은 인스턴스의 사슬을 읽는다. 끝에 함수가 없으면 보일 것이 없다.
 Result<void> ReadHeldChain(EditorPackageSet& packages, AssetId instance,
-                           CookDependencyOpener& opener, MaterialFunctionChain& out) noexcept {
+                           CookDependencyOpener& opener,
+                           const material::MaterialNodeSnapshot& nodes,
+                           MaterialFunctionChain& out) noexcept {
     const EditorPackageInfo* package = packages.Find(instance);
     if (package == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -66,8 +70,10 @@ Result<void> ReadHeldChain(EditorPackageSet& packages, AssetId instance,
         return Result<void>::Failure(object.Error());
     }
 
-    const MaterialCookGatherContext gather{
-        .registry = &packages.Registry(), .access = packages.Access(), .opener = &opener};
+    const MaterialCookGatherContext gather{.registry = &packages.Registry(),
+                                           .access = packages.Access(),
+                                           .opener = &opener,
+                                           .nodes = &nodes};
     if (auto read = ReadMaterialFunctionChain(gather, object.Value(), out); !read) {
         return read;
     }
@@ -78,14 +84,19 @@ Result<void> ReadHeldChain(EditorPackageSet& packages, AssetId instance,
 
 Result<void> WriteFunctionInstanceBase(EditorPackageSet& packages, AssetId instance, AssetId base,
                                        StringView path, AppliedAssetReader* applied) noexcept {
+    const auto nodes = material::MaterialNodeLibrary::Get().Current();
+    if (!nodes) {
+        return Result<void>::Failure(nodes.Error());
+    }
+
     uint64 opens = 0;
     AppliedDependencyOpener opener(packages, opens, applied, instance);
     MaterialFunctionChain chain;
-    if (auto read = ReadHeldChain(packages, instance, opener, chain); !read) {
+    if (auto read = ReadHeldChain(packages, instance, opener, *nodes.Value(), chain); !read) {
         return read;
     }
 
-    FunctionInstanceFill fill{.opener = opener, .chain = chain};
+    FunctionInstanceFill fill{.opener = opener, .nodes = *nodes.Value(), .chain = chain};
     return packages.WriteDerivedCopy(instance, base, GeneratedType<Material>::Id(),
                                      &FillFunctionInstanceBase, &fill, path);
 }
@@ -93,10 +104,15 @@ Result<void> WriteFunctionInstanceBase(EditorPackageSet& packages, AssetId insta
 Result<void> WriteFunctionInstanceCopy(EditorPackageSet& packages, AssetId instance,
                                        AssetId preview, StringView path,
                                        AppliedAssetReader* applied) noexcept {
+    const auto nodes = material::MaterialNodeLibrary::Get().Current();
+    if (!nodes) {
+        return Result<void>::Failure(nodes.Error());
+    }
+
     uint64 opens = 0;
     AppliedDependencyOpener opener(packages, opens, applied, instance);
     MaterialFunctionChain chain;
-    if (auto read = ReadHeldChain(packages, instance, opener, chain); !read) {
+    if (auto read = ReadHeldChain(packages, instance, opener, *nodes.Value(), chain); !read) {
         return read;
     }
 
@@ -107,8 +123,11 @@ Result<void> WriteFunctionInstanceCopy(EditorPackageSet& packages, AssetId insta
         return made;
     }
 
-    FunctionInstanceFill fill{
-        .opener = opener, .chain = chain, .parent = parent.Object(), .base = base};
+    FunctionInstanceFill fill{.opener = opener,
+                              .nodes = *nodes.Value(),
+                              .chain = chain,
+                              .parent = parent.Object(),
+                              .base = base};
     return packages.WriteDerivedCopy(instance, preview, GeneratedType<MaterialInstance>::Id(),
                                      &FillFunctionInstanceCopy, &fill, path);
 }

@@ -85,7 +85,7 @@ struct StateBench : GraphToolsBench {
         }
 
         Array<Guid> found(nodes.env.allocator);
-        if (!CollectUnusedMaterialNodes(read.Value().View(), nodes.catalog.Catalog(), choice,
+        if (!CollectUnusedMaterialNodes(read.Value().View(), nodes.catalog, choice,
                                         nodes.env.allocator, found) ||
             found.Size() != expected.size()) {
             return false;
@@ -210,7 +210,7 @@ TEST(MaterialPreviewState_NeedsAChoice) {
     auto read = empty.model->Read();
     REQUIRE(read);
     Array<Guid> found(empty.nodes.env.allocator);
-    REQUIRE(CollectUnusedMaterialNodes(read.Value().View(), empty.nodes.catalog.Catalog(),
+    REQUIRE(CollectUnusedMaterialNodes(read.Value().View(), empty.nodes.catalog,
                                        Quality(MaterialQualityLevel::Low),
                                        empty.nodes.env.allocator, found));
     CHECK(found.IsEmpty());
@@ -276,12 +276,10 @@ TEST(MaterialPreviewState_FollowsTheGraph) {
                                                   SharedPtr<ui::TextShaper>(shaper.Value()));
     REQUIRE(canvas);
     MaterialPreviewState state(allocator);
-    CHECK(state.Start(canvas.Value(), bench.nodes.catalog.Catalog()).Error() ==
-          ErrorCode::NotReady);
+    CHECK(state.Start(canvas.Value(), bench.nodes.catalog).Error() == ErrorCode::NotReady);
     REQUIRE(canvas.Value()->SetModel(bench.model));
-    REQUIRE(state.Start(canvas.Value(), bench.nodes.catalog.Catalog()));
-    CHECK(state.Start(canvas.Value(), bench.nodes.catalog.Catalog()).Error() ==
-          ErrorCode::AlreadyExists);
+    REQUIRE(state.Start(canvas.Value(), bench.nodes.catalog));
+    CHECK(state.Start(canvas.Value(), bench.nodes.catalog).Error() == ErrorCode::AlreadyExists);
     state.Update();
     CHECK(!canvas.Value()->IsUnused(LooseNode));
 
@@ -332,7 +330,7 @@ TEST(MaterialPreviewState_FollowsEditedValues) {
                                                   SharedPtr<ui::TextShaper>(shaper.Value()));
     REQUIRE(canvas && canvas.Value()->SetModel(bench.model));
     MaterialPreviewState state(allocator);
-    REQUIRE(state.Start(canvas.Value(), bench.nodes.catalog.Catalog()));
+    REQUIRE(state.Start(canvas.Value(), bench.nodes.catalog));
     state.SetHidesDisabled(true);
     state.Update();
     CHECK(canvas.Value()->IsUnused(SecondNode) && !canvas.Value()->IsUnused(FirstNode));

@@ -1,5 +1,6 @@
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
 
+#include "MaterialTextureExtentOf.h"
 #include "ResolvedAssetId.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -31,20 +32,6 @@ namespace rocks {
 namespace {
 
 inline constexpr LogCategory LogMaterialRenderCache{"WorldIntegration.Materials"};
-
-// 머티리얼 상수가 읽는 텍스처 크기다(쿠킹 mip 0 — Renderer 53.4절). handle이 없으면 0이다.
-render::RenderTextureExtent TextureExtentOf(const TextureRenderInfo& info) noexcept {
-    if (info.handle.IsNull()) {
-        return render::RenderTextureExtent{};
-    }
-
-    const bool volume = info.dimension == graphics::TextureDimension::Texture3D;
-    const bool array = info.dimension == graphics::TextureDimension::Texture2DArray;
-    return render::RenderTextureExtent{info.width, info.height,
-                                       volume  ? info.depth
-                                       : array ? info.slices
-                                               : 1u};
-}
 
 } // namespace
 
@@ -748,7 +735,7 @@ bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bo
         // Uploading·Ready·Failed(장치 생성 실패)는 handle이 있다. CpuPlaceholder·로드 실패는
         // null이다.
         storage.textures[index] = render::RenderTextureRef{info.handle.slot};
-        storage.textureExtents[index] = TextureExtentOf(info);
+        storage.textureExtents[index] = MaterialTextureExtentOf(info);
         storage.textureShapes[index] = TextureShape{!info.handle.IsNull(), false, info.dimension};
     }
 
@@ -813,7 +800,7 @@ bool MaterialRenderCache::RefillTextures(AssetId material, Version& version,
         }
 
         storage.textures[index] = render::RenderTextureRef{info.handle.slot};
-        storage.textureExtents[index] = TextureExtentOf(info);
+        storage.textureExtents[index] = MaterialTextureExtentOf(info);
         if (!info.handle.IsNull()) {
             shape = TextureShape{true, false, info.dimension};
         }

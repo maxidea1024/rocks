@@ -18,7 +18,7 @@ class AppliedAssetReader;
 // 사용 예:
 //   uint64 opens = 0;
 //   AppliedDependencyOpener opener(packages, opens, args.appliedEdits, asset);
-//   const MaterialCookGatherContext gather{&registry, access, &opener};
+//   const MaterialCookGatherContext gather{&registry, access, &opener, &catalog.Nodes()};
 //
 // 스레드: 셸 UI 스레드 전용이다. 수명: 생성자 인자보다 오래 쓰지 않는다. 준 임시 패키지는 그 에셋의
 // 다음 적용·저장까지 산다.

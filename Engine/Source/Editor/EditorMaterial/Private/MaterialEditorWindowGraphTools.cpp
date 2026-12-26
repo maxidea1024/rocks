@@ -79,7 +79,7 @@ Result<void> MaterialEditorWindow::BuildGraphTools(const MaterialEditorWindowArg
     tools_ = Move(tools.Value());
     if (auto started = tools_->Start({.canvas = canvas_,
                                       .assets = nodeAssets_.Get(),
-                                      .catalog = args.nodes,
+                                      .catalog = args.catalog,
                                       .preferences = args.preferences,
                                       .shaper = args.editor->details.shaper,
                                       .outputType = outputType_});

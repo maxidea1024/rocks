@@ -181,6 +181,8 @@ MaterialTranslationLinker::Finish(NamePool& names,
         conflict_ = conflict_ || primitive.Value();
     }
 
+    // 칠 layer weight가 만든 파라미터와 이름이 같은 파라미터도 충돌이다(지형 14.6.2절).
+    conflict_ = conflict_ || table_->HasReservedName(TableInputs(inputs_));
     if (conflict_) {
         return Result<bool>::Success(true);
     }

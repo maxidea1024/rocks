@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
+#include <PlumeTestFixtures/PlumeScriptPortTestEnv.h>
 #include <PlumeTestFixtures/PlumeSystemBindTestEnv.h>
 #include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
@@ -24,6 +25,8 @@
 #include <Plume/PlumeEmitterVersion.generated.h>
 #include <Plume/PlumeEmitterVersion.h>
 #include <Plume/PlumeModule.h>
+#include <Plume/PlumePortBindInfo.h>
+#include <Plume/PlumePortRuntime.h>
 #include <Plume/PlumeScript.generated.h>
 #include <Plume/PlumeScript.h>
 #include <Plume/PlumeScriptVersion.generated.h>
@@ -33,6 +36,7 @@
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeCook/PlumeSystemCook.h>
 #include <PlumeSchema/PlumeCallNodeProperties.h>
+#include <PlumeTestFixtures/PlumeFixturePorts.h>
 #include <TestSupport/Test.h>
 
 // PU5h3b2 시스템 쿠킹 시험 장면이다(Docs/Design/Plume/08-Simulation/
@@ -94,12 +98,57 @@ struct SystemCookShape {
     // 객체 User 선언 둘(User.Thing object·User.Mesh staticMesh — 기본 객체 없음)을 두는가다(PU7d3b
     // 컴포넌트 객체 override 로드 시험).
     bool objectUsers = false;
+    // PU8c2 포트 객체 모양이다(Docs/Design/Plume/09-DataPorts/09.9-Pu8cPortCook.ko.md 9.9.9절).
+    // 시험 포트를 catalog보다 먼저 넣은 장면(PortCookScene)에서만 고른다. 하나라도 고르면 쿠킹
+    // attribute 다듬기를 끈다(포트 읽기 결과를 받는 입자 attribute를 다른 곳이 읽지 않는다).
+    // - systemPort: 시스템 갱신이 포트 Input SystemFx를 Scale해 System.F0에 쓴다.
+    // - emitterPort: 입자 갱신이 포트 Input EmitterFx·EmitterGx(기본값 원소를 두지 않는 노드)를
+    //   Scale해 Particles.PortA·PortB에 쓰고, 어디에도 잇지 않은 포트 Input EmitterUnused를 둔다.
+    // - modulePort: 모듈 스크립트가 Module.Accel 대신 노출하지 않은 포트 Input ModuleFx를 Scale해
+    //   Particles.Age에 쓴다(callScript와 함께 — 스크립트 주인 기본값).
+    // - userPort: User.Px(시험 포트 타입) 선언과 빈 객체 원소를 두고 입자 갱신이 User.Px를 Scale해
+    //   Particles.PortUser에 쓴다.
+    // - userTickPort: userPort와 함께 — User.Px를 Tick 시험 포트 타입으로 두고 입자 갱신이
+    // InitCount를
+    //   Particles.PortUser에 쓴다(포트 tick 그룹 시험 — 9.10.8절).
+    bool systemPort = false;
+    bool emitterPort = false;
+    bool modulePort = false;
+    bool userPort = false;
+    bool userTickPort = false;
+    // 둘째 이미터 slot B(id StageEmitterId(1) — 시스템 하위 이미터 B, 판 V1)를 더하는가다(포트
+    // 이미터 의존 쿠킹 시험 — 9.10.8절). 이미터 생성·갱신·입자 생성은 통과이고, 입자 갱신은 포트
+    // Input EmitterFx(secondPortNode)를 Scale해 Particles.PortA에 쓴다(PortCookScene에서만).
+    bool secondEmitter = false;
 };
 
 inline constexpr StringView SystemCookObjectThingName = "User.Thing";
 inline constexpr StringView SystemCookObjectMeshName = "User.Mesh";
 
 inline constexpr StringView SystemCookMeshLodName = "Emitter.MeshLod";
+
+// PU8c2 포트 모양의 이름이다.
+inline constexpr StringView SystemCookSystemPortName = "SystemFx";
+inline constexpr StringView SystemCookEmitterPortName = "EmitterFx";
+inline constexpr StringView SystemCookEmitterBareName = "EmitterGx";
+inline constexpr StringView SystemCookEmitterUnusedName = "EmitterUnused";
+inline constexpr StringView SystemCookModulePortName = "ModuleFx";
+inline constexpr StringView SystemCookUserPortName = "User.Px";
+inline constexpr StringView SystemCookPortTypeName = "PlumeFixturePort";
+inline constexpr StringView SystemCookTickPortTypeName = "PlumeFixtureTickPort";
+
+// 포트 모양의 Scale 사슬 하나다: from(pin) → Scale → set{target float}을 front 사슬 끝에 잇고
+// front를 set으로 옮긴다.
+inline void SystemCookScaleInto(ScriptDoc& doc, Guid& front, StringView& frontPin, Guid from,
+                                StringView pin, StringView target) noexcept {
+    const Guid scale = PortCall(doc, PlumeEnsureFixturePorts().port, "Scale");
+    const Guid set = doc.MapSet({{target, "float"}});
+    doc.Connect(from, pin, scale, "Fixture");
+    doc.Connect(scale, "result", set, target);
+    doc.Connect(front, frontPin, set, "Source");
+    front = set;
+    frontPin = "Dest";
+}
 
 // 처리기 출력이다.
 struct SystemCookOut {
@@ -278,7 +327,18 @@ struct SystemCookScene {
         script = NewRepresentative(SystemCookId(SystemCookScriptLow), TypeIdOf<PlumeScript>(),
                                    scriptPackage);
         ScriptDoc accel(env);
-        SystemAccelModule(accel, "float", "Particles.Age");
+        if (shape.modulePort) {
+            const ModuleShell shell = MakeModuleShell(accel);
+            modulePortNode =
+                PortInput(accel, SystemCookModulePortName, SystemCookPortTypeName, false);
+            Guid front = shell.map;
+            StringView frontPin = "Output";
+            SystemCookScaleInto(accel, front, frontPin, modulePortNode, "Output", "Particles.Age");
+            accel.Connect(front, frontPin, shell.output, "Source");
+        } else {
+            SystemAccelModule(accel, "float", "Particles.Age");
+        }
+
         SystemCookLooseCalls(accel, shape.scriptCalls);
         scriptVersion =
             AddScriptVersion(script, "V1", SystemCookVersion(SystemCookScriptVersionLow), accel);
@@ -319,7 +379,46 @@ struct SystemCookScene {
             emitterDoc.Pass(emitterDoc.particleSpawn);
         }
 
-        emitterDoc.Pass(emitterDoc.particleUpdate);
+        emitterMapNode = emitterDoc.map;
+        particleUpdateNode = emitterDoc.particleUpdate;
+        if (shape.emitterPort || shape.userPort) {
+            Guid front = emitterDoc.map;
+            StringView frontPin = "Output";
+            if (shape.emitterPort) {
+                emitterPortNode = PortInput(emitterDoc.doc, SystemCookEmitterPortName);
+                emitterBareNode = PortInput(emitterDoc.doc, SystemCookEmitterBareName);
+                emitterUnusedNode = PortInput(emitterDoc.doc, SystemCookEmitterUnusedName);
+                SystemCookScaleInto(emitterDoc.doc, front, frontPin, emitterPortNode, "Output",
+                                    "Particles.PortA");
+                SystemCookScaleInto(emitterDoc.doc, front, frontPin, emitterBareNode, "Output",
+                                    "Particles.PortB");
+            }
+
+            if (shape.userPort && shape.userTickPort) {
+                const Guid get =
+                    emitterDoc.doc.MapGet({{SystemCookUserPortName, SystemCookTickPortTypeName}});
+                emitterDoc.doc.Connect(emitterDoc.map, "Output", get, "Source");
+                const Guid call =
+                    PortCall(emitterDoc.doc, PlumeEnsureFixturePorts().tick, "InitCount");
+                const Guid set = emitterDoc.doc.MapSet({{"Particles.PortUser", "float"}});
+                emitterDoc.doc.Connect(get, SystemCookUserPortName, call, "Tick");
+                emitterDoc.doc.Connect(call, "result", set, "Particles.PortUser");
+                emitterDoc.doc.Connect(front, frontPin, set, "Source");
+                front = set;
+                frontPin = "Dest";
+            } else if (shape.userPort) {
+                const Guid get =
+                    emitterDoc.doc.MapGet({{SystemCookUserPortName, SystemCookPortTypeName}});
+                emitterDoc.doc.Connect(emitterDoc.map, "Output", get, "Source");
+                SystemCookScaleInto(emitterDoc.doc, front, frontPin, get, SystemCookUserPortName,
+                                    "Particles.PortUser");
+            }
+
+            emitterDoc.doc.Connect(front, frontPin, emitterDoc.particleUpdate, "Source");
+        } else {
+            emitterDoc.Pass(emitterDoc.particleUpdate);
+        }
+
         emitterDoc.doc.Canonicalize();
         At<PlumeEmitterVersion>(emitterVersion).graph = Move(emitterDoc.doc.document);
 
@@ -332,7 +431,20 @@ struct SystemCookScene {
                                    SystemCookVersion(SystemCookInlineVersionLow), inlineDoc);
         }
 
-        SystemDoc systemDoc(env, shape.writeSystemState);
+        // 이미터가 여럿이면 slot마다 EmitterRef가 있어야 한다(EmitterRefMissing).
+        constexpr usize OneEmitter = 1;
+        constexpr usize TwoEmitters = 2;
+        SystemDoc systemDoc(env, shape.writeSystemState, StringView(), {}, shape.systemPort,
+                            shape.secondEmitter ? TwoEmitters : OneEmitter);
+        if (shape.systemPort) {
+            systemPortNode = PortInput(systemDoc.doc, SystemCookSystemPortName);
+            Guid front = systemDoc.updateMap;
+            StringView frontPin = "Output";
+            SystemCookScaleInto(systemDoc.doc, front, frontPin, systemPortNode, "Output",
+                                "System.F0");
+            systemDoc.CloseUpdate(front, frontPin);
+        }
+
         SystemCookLooseCalls(systemDoc.doc, shape.systemCalls);
         systemDoc.doc.Canonicalize();
         At<PlumeSystem>(system).graph = Move(systemDoc.doc.document);
@@ -355,10 +467,61 @@ struct SystemCookScene {
                                      emitter)
                 .IsOk();
         });
+        if (shape.secondEmitter) {
+            AddSecondEmitter();
+        }
         if (shape.objectUsers) {
             AddObjectUser(SystemCookObjectThingName, PlumeTypes::Object);
             AddObjectUser(SystemCookObjectMeshName, PlumeTypes::StaticMesh);
         }
+
+        if (shape.userPort) {
+            AddObjectUser(SystemCookUserPortName, shape.userTickPort
+                                                      ? PlumeEnsureFixturePorts().tick
+                                                      : PlumeEnsureFixturePorts().port);
+        }
+
+        if (shape.systemPort || shape.emitterPort || shape.modulePort || shape.userPort ||
+            shape.secondEmitter) {
+            At<PlumeSystem>(system).cookOptions.trimAttributesOnCook = false;
+        }
+    }
+
+    // 둘째 이미터 slot B를 더한다(SystemCookShape::secondEmitter).
+    void AddSecondEmitter() noexcept {
+        secondEmitter = NewInner<PlumeEmitter>(system, SystemEmitterB);
+        secondEmitterVersion = NewInner<PlumeEmitterVersion>(secondEmitter, "V1");
+        AddRef(secondEmitter, &PlumeEmitter::versions, secondEmitterVersion);
+        At<PlumeEmitter>(secondEmitter).exposedVersion =
+            SystemCookVersion(SystemCookEmitterVersionLow);
+        At<PlumeEmitterVersion>(secondEmitterVersion).version.id =
+            SystemCookVersion(SystemCookEmitterVersionLow);
+        SystemEmitterDoc emitterDoc(env);
+        emitterDoc.Pass(emitterDoc.emitterSpawn);
+        emitterDoc.Pass(emitterDoc.emitterUpdate);
+        emitterDoc.Pass(emitterDoc.particleSpawn);
+        Guid front = emitterDoc.map;
+        StringView frontPin = "Output";
+        secondPortNode = PortInput(emitterDoc.doc, SystemCookEmitterPortName);
+        SystemCookScaleInto(emitterDoc.doc, front, frontPin, secondPortNode, "Output",
+                            "Particles.PortA");
+        emitterDoc.doc.Connect(front, frontPin, emitterDoc.particleUpdate, "Source");
+        emitterDoc.doc.Canonicalize();
+        At<PlumeEmitterVersion>(secondEmitterVersion).graph = Move(emitterDoc.doc.document);
+        WithOwner<PlumeSystem>(system, [&](PlumeSystem& value) noexcept {
+            auto added = Objects().AddElement(Access(), system, value.emitters);
+            if (!added) {
+                return false;
+            }
+
+            PlumeEmitterSlot& slot = value.emitters[added.Value()];
+            slot.id = StageEmitterId(1);
+            slot.name = env.Intern(SystemEmitterB);
+            return Objects()
+                .SetElementReference(Access(), system, value.emitters, added.Value(), slot.emitter,
+                                     secondEmitter)
+                .IsOk();
+        });
     }
 
     // 객체 User 선언 하나(값 byte 없음)와 빈 객체 원소를 시스템에 더한다.
@@ -463,8 +626,21 @@ struct SystemCookScene {
     ObjectHandle system{};
     ObjectHandle emitter{};
     ObjectHandle emitterVersion{};
+    // 둘째 이미터 slot B의 이미터·판·포트 Input 노드다(secondEmitter 모양이 아니면 빈 값).
+    ObjectHandle secondEmitter{};
+    ObjectHandle secondEmitterVersion{};
+    Guid secondPortNode{};
     ObjectHandle script{};
     ObjectHandle scriptVersion{};
+    // PU8c2 포트 모양의 노드 id다(고르지 않은 모양은 빈 id). emitterMapNode·particleUpdateNode는
+    // 늘 채운다(진단 시험의 NotPortType·NotInput 노드).
+    Guid systemPortNode{};
+    Guid emitterPortNode{};
+    Guid emitterBareNode{};
+    Guid emitterUnusedNode{};
+    Guid modulePortNode{};
+    Guid emitterMapNode{};
+    Guid particleUpdateNode{};
     MemoryBulkSource bulk;
     TargetProfile profile;
     // 쿠킹 Summary 값이다(로드 시험은 매니페스트와 맞춘다).
@@ -473,6 +649,38 @@ struct SystemCookScene {
     AssetIndexEntry entry;
     PlumeSystemCookProcessor processor;
 };
+
+// 시험 포트를 catalog보다 먼저 넣은 쿠킹 장면이다(기반 클래스 차례 — PortFixtureStart가
+// SystemCookScene의 ScriptEnv보다 먼저 만들어진다). 포트 모양(SystemCookShape)은 이 장면에서만
+// 고른다.
+struct PortCookScene : PortFixtureStart, SystemCookScene {
+    PortCookScene() noexcept {
+        ready = ready && RegisterPlumeTestFixturesTypes(env.modules).IsOk();
+    }
+};
+
+// 시험 포트 Scale 함수 모양이다(판 1, 입력 하나, 출력 하나).
+inline constexpr uint32 PortCookScaleInputs = 1;
+inline constexpr uint32 PortCookScaleOutputs = 1;
+// 결합하지 못한 실행 객체의 표시 값이다(어떤 시험 scale과도 다르다).
+inline constexpr float PortCookNoScale = -1.0f;
+
+// 시험 포트 실행 객체의 Scale 결합이 가리키는 scale이다(PlumeFixturePort 실행 객체는 userData가
+// scale — Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.7절 시험). 결합하지
+// 못하면 PortCookNoScale이다.
+inline float PortCookRuntimeScale(const PlumePortRuntime& runtime) noexcept {
+    PlumePortBindInfo info;
+    info.function = "Scale";
+    info.functionVersion = PlumeFixtureScaleVersion;
+    info.inputCount = PortCookScaleInputs;
+    info.outputCount = PortCookScaleOutputs;
+    auto bound = runtime.Bind(info, nullptr);
+    if (!bound || bound.Value().userData == nullptr) {
+        return PortCookNoScale;
+    }
+
+    return *static_cast<const float*>(bound.Value().userData);
+}
 
 } // namespace rocks::plume_system_cook_test
 

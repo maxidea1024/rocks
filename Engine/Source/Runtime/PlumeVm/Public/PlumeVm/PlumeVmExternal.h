@@ -79,4 +79,21 @@ struct PlumeVmBoundExternal {
     void* userData = nullptr;
 };
 
+// context의 행 [firstRow, firstRow + rowCount)만 bound로 부른다(시스템 스크립트의 인스턴스별 포트
+// 함수 — Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.5절, UE PerInsFn).
+// 입력·출력 view를 그 행으로 옮기고(상수 입력은 그대로) StartRow를 firstRow만큼 늘리며, userData는
+// bound 값이다. Random01은 실행 행 번호로 정해지므로 나누지 않은 호출과 같은 값이다. 사용 예(행마다
+// 다른 결합으로 부르는 감싸기 함수):
+//   for (int32 row = 0; row < context.RowCount(); ++row) {
+//       if (ErrorCode error = PlumeVmCallRows(context, row, 1, BoundForRow(row));
+//           error != ErrorCode::None) {
+//           return error;
+//       }
+//   }
+// 오류: rowCount ≤ 0이거나 범위가 context 행 밖이면 InvalidArgument, bound.function이 null이면
+// InvalidArgument, 그 밖은 bound 함수의 오류. 호출 동안만 context를 쓴다.
+ROCKS_PLUMEVM_API ErrorCode PlumeVmCallRows(const PlumeVmExternalContext& context, int32 firstRow,
+                                            int32 rowCount,
+                                            const PlumeVmBoundExternal& bound) noexcept;
+
 } // namespace rocks

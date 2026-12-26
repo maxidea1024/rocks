@@ -2,6 +2,7 @@
 #include "StateTreeParameterOverrides.h"
 
 #include <Core/Move.h>
+#include <PropertyBinding/PropertyBagOverrides.h>
 #include <StateTree/StateTreeInstanceData.h>
 #include <Tags/TagDictionary.h>
 
@@ -105,8 +106,8 @@ Result<void> StateTreeInstanceData::BuildOverrideParameters(
     }
 
     Array<Guid> skipped(allocator_);
-    auto parameters = StateTreeParameterOverrides::Merge(entry.values, templ->DefaultParameters(),
-                                                         skipped, allocator_);
+    auto parameters =
+        PropertyBagOverrides::Merge(entry.values, templ->DefaultParameters(), skipped, allocator_);
     if (!parameters) {
         return Done::Failure(parameters.Error());
     }

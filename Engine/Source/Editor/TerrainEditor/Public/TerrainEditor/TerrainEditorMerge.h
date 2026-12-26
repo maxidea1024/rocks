@@ -16,6 +16,8 @@
 #include <Object/EditObjects.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/World/TerrainMergeKind.h>
+#include <TerrainEditor/TerrainEditorComponentWatch.h>
+#include <TerrainEditor/TerrainEditorPropagation.h>
 
 namespace rocks {
 
@@ -52,8 +54,16 @@ class TransactionHistory;
 //   높이·weight, proxy가 함께 되살지 않은 TerrainComponent는 그 component를 예약한다(병합 결과
 //   merged는 기록되지 않아 스냅샷의 것이 낡을 수 있다 — UE ULandscapeComponent::PostEditUndo의
 //   RequestHeightmapUpdate·RequestWeightmapUpdate). 같은 통지 뒤 처리가 다시 만든다.
+// - component가 없어진 칸: 남은 이웃의 높이를 예약한다(7.9.3절 — TerrainEditorComponentWatch).
+//   처리 지점마다 예약이 있는지 보기 전에 칸 목록을 견준다. 그래서 지우기와 더하기의 undo처럼
+//   component가 어떻게 없어졌든 이웃의 경계 법선이 맞는다.
 // - edit layer의 outer가 Terrain이 아니면(TerrainRegion 등) 예약하지 않는다. 읽기 Busy·예약 실패는
 //   Warning이다(예약을 잃으면 화면이 낡는다).
+//
+// 주인 편집 전파(2.7절 TN2d6 — TerrainEditorPropagation): 진행 중이 아닌 편집이 Terrain의 공유
+// 속성이나 그 root의 relativeTransform을 쓰면(changed가 아닌 놓기 포함) 표시하고, 닫기 직전에
+// 병합보다 먼저 등록된 region 모두에 쓴다(같은 Transaction). Transaction 밖 편집은 다음 Tick·저장
+// 전이 기록 없는 구간에서 쓴다. undo·redo는 표시하지 않고 Cancel은 표시를 지운다.
 //
 // 처리 시점:
 // - 조작 직후: 도구가 TerrainWorldEdit를 놓고 sink EndOperation 뒤 ProcessPending을 부른다.
@@ -68,6 +78,11 @@ class TransactionHistory;
 // - layer info·물리 재질 변경(ReservePaintLayersChanged·ReservePhysicalMaterialsChanged — 셸
 //   서비스 packagesChanged): 예약만 하고 다음 Tick이 처리한다.
 // - 저장 전(ProcessBeforeSave — 셸 서비스 saving, TN2d5): 남은 예약을 모두 처리한다.
+// - 렌더 자료(Docs/Design/Terrain 3.10.3절 TN4c): 병합 처리(ProcessPending)마다 바로 뒤에 지형
+// 색인의
+//   렌더 예약을 처리한다(병합이 실패해도 한다). 병합할 것이 없으면 Tick이 새 예약
+//   (TerrainWorldSubsystem::RenderRequestSerial)이 있을 때만 처리한다. 필드를 쓰지 않아 기록 없는
+//   구간이 필요 없고 끄는 동안에도 한다. 실패는 처리 쪽이 Error를 남기고 예약은 다음 처리가 한다.
 // - 닫기 직전·통지 뒤·프레임 처리가 실패하면 Warning, 저장 전 처리가 실패하면 Error를 남긴다
 //   (예약은 남아 다음 처리 지점이 다시 한다).
 //
@@ -117,7 +132,8 @@ public:
     // 로그이고 마커를 그대로 둔다. 열린 Transaction이 있으면 쓰기가 그 Transaction에 기록되고,
     // 없으면 부르는 쪽이 기록 없는 편집 구간을 연다. Interactive 편집이 열려 있으면(기록부
     // OpenEditCount) 미룸 처리다(TerrainWorldMergeOptions::deferFieldWrites — 경계·mip·배치 필드는
-    // 놓을 때 쓰고, 미룬 것이 있으면 미룸 마커를 켠다).
+    // 놓을 때 쓰고, 미룬 것이 있으면 미룸 마커를 켠다). 끝에 렌더 예약을 처리한다(실패는 이 결과에
+    // 넣지 않는다 — Error 로그만).
     //
     // 사용 예(도구 조작 뒤):
     //   sink.EndOperation();
@@ -131,6 +147,7 @@ public:
     // - 아니면: 새 예약 마커나 미룸 마커가 켜져 있을 때만, 열린 Transaction이 없으면 기록 없는
     //   구간에서 처리한다(있으면 닫기 직전 처리에 맡긴다). 구간이 열리지 않으면 Debug로 다음
     //   프레임에 다시 한다. 실패는 Warning이고 다시 하지 않는다(다음 조작·닫기·저장 전이 한다).
+    // - 이어서 마지막 처리 뒤 새 렌더 예약이 있으면 렌더 자료를 만든다(병합 여부와 상관없다).
     void Tick() noexcept;
 
     // 저장 전 처리다(5.7절 TN2d5 — UE ALandscapeProxy::PreSave의 FlushLayerContentThisFrame, 셸
@@ -218,6 +235,12 @@ public:
         return deferredPending_;
     }
 
+    // 렌더 자료를 처리한 횟수다. 달라졌으면 배치나 component가 바뀌었을 수 있다
+    // (TerrainEditorHoleCheck::Tick).
+    uint64 RenderProcessCount() const noexcept {
+        return renderProcessCount_;
+    }
+
     // EditObserver다. OnBeforeEdit는 아무것도 하지 않는다.
     void OnBeforeEdit(const EditBatch& batch) noexcept override;
     void OnAfterEdit(const EditBatch& batch) noexcept override;
@@ -231,6 +254,15 @@ public:
     void OnTransactionClosing(editor::TransactionHistory& history, uint64 id) noexcept override;
 
 private:
+    // Tick의 병합 몫이다.
+    void TickMerge() noexcept;
+
+    // 렌더 예약이 남은 지형이 있는지다.
+    bool AnyRenderRequests() const noexcept;
+
+    // 지형 색인의 렌더 예약을 모두 처리한다(TerrainWorldRenderData::Process — 실패는 Error 로그).
+    void ProcessRenderData() noexcept;
+
     // 편집·취소 규칙으로 object 하나를 본다(cancelled면 취소 — 설정과 상관없이 전체).
     void ReserveEdited(ObjectHandle object, const EditBatch& batch, bool cancelled) noexcept;
 
@@ -264,6 +296,10 @@ private:
     OpenedReconcile ReconcileOpenedTerrain(TerrainWorldSubsystem& subsystem,
                                            const Guid& terrainGuid, StringView name) noexcept;
 
+    // 열기 검사의 칠 layer 이름 검사다. 배치에 적힌 이름이 layer info와 다르면 weight 병합을
+    // 예약하고 참이다(14.7.1절).
+    bool CheckOpenedLayerNames(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid) noexcept;
+
     // 열기 검사의 충돌 짝 검사다(짝을 만들거나 없앴거나 Collision을 예약했으면 참).
     bool CheckOpenedCollision(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
                               StringView name) noexcept;
@@ -294,6 +330,10 @@ private:
     void ReserveTerrain(ObjectHandle terrain, TerrainMergeKind kinds) noexcept;
     void ReserveComponent(ObjectHandle component) noexcept;
 
+    // 진행 중이 아닌 편집이 쓴 object가 주인 지형이나 그 root면 region 전파를 표시한다(2.7절
+    // TN2d6).
+    void NotePropagation(ObjectHandle object, const EditBatch& batch) noexcept;
+
     // 예약이 남은 지형이 있는지다.
     bool AnyRequests() const noexcept;
 
@@ -322,8 +362,16 @@ private:
     Guid relativeTransformField_{};
     // 설정 때문에 끄는 동안 갱신을 건너뛴 편집 serial이다(0 = 없음).
     uint64 skippedSerial_ = 0;
+    // region에 쓸 주인 편집 표시다.
+    TerrainEditorPropagation propagation_;
+    // 없어진 component의 이웃을 찾는 칸 목록이다.
+    TerrainEditorComponentWatch componentWatch_;
     bool processing_ = false;
     bool newRequests_ = false;
+    // 마지막에 처리한 렌더 예약 번호다(TerrainWorldSubsystem::RenderRequestSerial). 달 때 0이라
+    // 이미 있던 예약도 첫 Tick이 처리한다.
+    uint64 renderedSerial_ = 0;
+    uint64 renderProcessCount_ = 0;
     // 끄는 동안 처리가 미룬 필드 쓰기의 예약이 남았다.
     bool deferredPending_ = false;
     // 끄는 동안 처리가 실패해 그 끄는 상태 동안 멈췄다.

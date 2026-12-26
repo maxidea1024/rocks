@@ -1,5 +1,6 @@
 #include "CharacterMovementInternal.h"
 
+#include <Base/Compiler.h>
 #include <Collision/CollisionTypes.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -62,6 +63,66 @@ CharacterMovementComponent::CharacterMovementComponent(Allocator& allocator) noe
 
 // --- 설정 ---
 
+#if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+// SetSettings가 거부하는 유한한 값을 가까운 끝으로 옮긴다.
+void ClampSettings(CharacterMovementSettings& s) noexcept {
+    double* const nonNegative[] = {&s.maxAcceleration,
+                                   &s.brakingFrictionFactor,
+                                   &s.brakingFriction,
+                                   &s.mass,
+                                   &s.maxStepHeight,
+                                   &s.groundFriction,
+                                   &s.maxWalkSpeed,
+                                   &s.maxWalkSpeedCrouched,
+                                   &s.minAnalogWalkSpeed,
+                                   &s.brakingDecelerationWalking,
+                                   &s.perchRadiusThreshold,
+                                   &s.perchAdditionalHeight,
+                                   &s.ledgeCheckThreshold,
+                                   &s.crouchedHalfHeight,
+                                   &s.jumpZVelocity,
+                                   &s.jumpOffJumpZFactor,
+                                   &s.brakingDecelerationFalling,
+                                   &s.airControl,
+                                   &s.airControlBoostMultiplier,
+                                   &s.airControlBoostVelocityThreshold,
+                                   &s.fallingLateralFriction,
+                                   &s.maxSwimSpeed,
+                                   &s.brakingDecelerationSwimming,
+                                   &s.maxOutOfWaterStepHeight,
+                                   &s.outOfWaterZ,
+                                   &s.maxFlySpeed,
+                                   &s.brakingDecelerationFlying,
+                                   &s.maxCustomMovementSpeed,
+                                   &s.maxDepenetrationWithGeometry,
+                                   &s.maxDepenetrationWithPawn,
+                                   &s.standingDownwardForceScale,
+                                   &s.initialPushForceFactor,
+                                   &s.pushForceFactor,
+                                   &s.touchForceFactor,
+                                   &s.repulsionForce};
+    for (double* const value : nonNegative) {
+        *value = math::Max(*value, 0.0);
+    }
+
+    using Movement = CharacterMovementComponent;
+    s.brakingSubStepTime = math::Clamp(s.brakingSubStepTime, Movement::MinBrakingSubStepSetting,
+                                       Movement::MaxBrakingSubStepSetting);
+    s.walkableFloorZ = math::Clamp(s.walkableFloorZ, 0.0, 1.0);
+    s.maxSimulationTimeStep = math::Clamp(s.maxSimulationTimeStep, Movement::MinSimulationTimeStep,
+                                          Movement::MaxSimulationTimeStepLimit);
+    s.maxSimulationIterations =
+        math::Clamp(s.maxSimulationIterations, 1, Movement::MaxSimulationIterationsLimit);
+    s.maxJumpApexAttemptsPerSimulation =
+        math::Clamp(s.maxJumpApexAttemptsPerSimulation, 1, Movement::MaxJumpApexAttemptsLimit);
+    s.avoidanceConsiderationRadius = math::Max(s.avoidanceConsiderationRadius, 0.0f);
+}
+
+} // namespace
+#endif
+
 Result<void>
 CharacterMovementComponent::SetSettings(const CharacterMovementSettings& settings) noexcept {
     const CharacterMovementSettings& s = settings;
@@ -104,11 +165,17 @@ CharacterMovementComponent::SetSettings(const CharacterMovementSettings& setting
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 회피 켬 바뀜은 등록·해제를 거친다(SetAvoidanceEnabled).
+    if (auto ready = CheckNotifyAccess(); !ready) {
+        return ready;
+    }
+
+    // 회피 켬 바뀜은 등록·해제를 거친다(ApplyAvoidanceEnabled).
     const bool avoidance = settings_.useRvoAvoidance;
-    settings_ = settings;
-    settings_.useRvoAvoidance = avoidance;
-    SetAvoidanceEnabled(settings.useRvoAvoidance);
+    ChangeFieldNow(EditEffect::Rebuild, &CharacterMovementComponent::AssignSettings, settings);
+    if (settings_.useRvoAvoidance != avoidance) {
+        ApplyAvoidanceEnabled();
+    }
+
     return Result<void>::Success();
 }
 
@@ -117,8 +184,7 @@ Result<void> CharacterMovementComponent::SetMaxWalkSpeed(double speed) noexcept 
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    settings_.maxWalkSpeed = speed;
-    return Result<void>::Success();
+    return StoreSetting(&CharacterMovementSettings::maxWalkSpeed, speed);
 }
 
 Result<void> CharacterMovementComponent::SetJumpZVelocity(double velocity) noexcept {
@@ -126,8 +192,7 @@ Result<void> CharacterMovementComponent::SetJumpZVelocity(double velocity) noexc
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    settings_.jumpZVelocity = velocity;
-    return Result<void>::Success();
+    return StoreSetting(&CharacterMovementSettings::jumpZVelocity, velocity);
 }
 
 double CharacterMovementComponent::WalkableFloorAngle() const noexcept {
@@ -142,8 +207,8 @@ Result<void> CharacterMovementComponent::SetWalkableFloorAngle(double degrees) n
     }
 
     const double angle = math::Clamp(degrees, 0.0, 90.0);
-    settings_.walkableFloorZ = math::Cos(math::DegreesToRadians(angle));
-    return Result<void>::Success();
+    return StoreSetting(&CharacterMovementSettings::walkableFloorZ,
+                        math::Cos(math::DegreesToRadians(angle)));
 }
 
 // --- 중력(UE CharacterMovementComponent.h:1728–1743, CMC:4859) ---
@@ -1337,5 +1402,30 @@ void CharacterMovementComponent::StartNewPhysics(double deltaSeconds, int32 iter
 void CharacterMovementComponent::PhysCustom(double, int32) noexcept {
     // UE PhysCustom: 기본은 아무것도 하지 않는다(파생이 정의).
 }
+
+void CharacterMovementComponent::OnSettingsAssigned() noexcept {
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void CharacterMovementComponent::ApplyEditEffects(uint16 effects) noexcept {
+    PawnMovementComponent::ApplyEditEffects(effects);
+    if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0 &&
+        settings_.useRvoAvoidance != avoidanceRegistered_) {
+        ApplyAvoidanceEnabled();
+    }
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> CharacterMovementComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<CharacterMovementComponent>;
+    if (field == Type::NotifyId<&CharacterMovementComponent::settings_>()) {
+        CharacterMovementSettings settings = settings_;
+        ClampSettings(settings);
+        return AssignSettings(settings);
+    }
+
+    return PawnMovementComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

@@ -4,6 +4,7 @@
 #include <MaterialCook/MaterialFunctionPreview.h>
 #include <MaterialCook/MaterialOutputNode.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <TestSupport/Test.h>
 
 // 함수를 보이는 임시 머티리얼의 시험이다(Docs/Design/MaterialEditor 15.6절): 그래프 사본과 결과
@@ -68,13 +69,16 @@ struct FunctionPreviewScene {
     }
 
     MaterialCookGatherContext Gather() noexcept {
-        return {scene.env.source.Get(), scene.env.source->OwnerAccess(), &scene.opener};
+        return {scene.env.source.Get(), scene.env.source->OwnerAccess(), &scene.opener,
+                nodes ? nodes.Value().Get() : nullptr};
     }
 
     Result<void> Build() noexcept {
         return BuildFunctionPreviewMaterial(Gather(), function, preview);
     }
 
+    Result<SharedPtr<const material::MaterialNodeSnapshot>> nodes =
+        material::MaterialNodeLibrary::Get().Current();
     ProcessorScene scene;
     ObjectHandle function;
     ObjectHandle preview;

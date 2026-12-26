@@ -582,8 +582,10 @@ Result<void> MaterialNodePreviews::Translate(Span<NodeState* const> nodes) noexc
     // 연 의존 패키지는 열어 둔다(MaterialDiagnosis와 같다).
     uint64 opens = 0;
     AppliedDependencyOpener opener(args_.packages, opens, args_.applied, args_.edited);
-    const MaterialCookGatherContext gather{
-        .registry = &registry, .access = args_.packages.Access(), .opener = &opener};
+    const MaterialCookGatherContext gather{.registry = &registry,
+                                           .access = args_.packages.Access(),
+                                           .opener = &opener,
+                                           .nodes = &args_.catalog.Nodes()};
     const uint64 started = platform::MonotonicTicks();
     auto translated = args_.standIn != nullptr ? args_.standIn->Refresh()
                                                : Result<ObjectHandle>::Success(args_.material);

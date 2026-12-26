@@ -52,7 +52,7 @@ struct PreparedScene {
 
     MaterialCookGatherContext Gather() noexcept {
         return MaterialCookGatherContext{scene.env.source.Get(), scene.env.source->OwnerAccess(),
-                                         &scene.opener};
+                                         &scene.opener, &catalog.Nodes()};
     }
 
     Result<ContentHash> Key(const MaterialTranslationPrepared& prepared) noexcept {

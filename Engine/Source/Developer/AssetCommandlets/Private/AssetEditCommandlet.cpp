@@ -498,11 +498,21 @@ Result<int32> RunAssetMoveCommand(void* context, Span<const StringView> args,
     }
 
     AssetDiagnostic diagnostic;
-    AssetMoveResult result;
+    AssetMoveResult result(allocator);
     auto moved = session.service->Move(session.lock, parsed.positional[0], parsed.positional[1],
                                        result, &session.warnings, &diagnostic);
     if (auto warned = WriteWarnings(output, allocator, MoveName, session.warnings); !warned) {
         return warned;
+    }
+
+    // 옮기면 금지되는 참조 줄이다(4.8절 7 — 아무것도 옮기지 않았다).
+    for (const AssetMoveConflict& conflict : result.conflicts) {
+        auto written = Fail(output, allocator, MoveName, 0,
+                            "CrossMountReference: {}: would reference {} across mounts",
+                            conflict.referencerPath.View(), conflict.targetPath.View());
+        if (!written) {
+            return written;
+        }
     }
 
     if (!moved) {

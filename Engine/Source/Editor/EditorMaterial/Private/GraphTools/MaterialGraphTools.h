@@ -10,11 +10,11 @@
 #include <GraphView/GraphHideUnrelated.h>
 #include <ToolElements/Dialogs/AppReturnType.h>
 
-namespace rocks::material {
+namespace rocks {
 
-class MaterialNodeCatalog;
+class MaterialCookCatalog;
 
-} // namespace rocks::material
+} // namespace rocks
 
 namespace rocks::nodegraph {
 
@@ -57,7 +57,7 @@ public:
     struct Args {
         SharedPtr<GraphCanvas> canvas;
         MaterialNodeAssets* assets = nullptr;
-        const material::MaterialNodeCatalog* catalog = nullptr;
+        const MaterialCookCatalog* catalog = nullptr;
         MaterialEditorPreferences* preferences = nullptr;
         SharedPtr<ui::TextShaper> shaper{};
         Name outputType{};
@@ -137,7 +137,7 @@ private:
     MaterialPreviewState previewState_;
     WeakPtr<GraphCanvas> canvas_;
     MaterialNodeAssets* assets_ = nullptr;
-    const material::MaterialNodeCatalog* catalog_ = nullptr;
+    const MaterialCookCatalog* catalog_ = nullptr;
     MaterialEditorPreferences* preferences_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     SharedPtr<ui::MessageDialog> question_;

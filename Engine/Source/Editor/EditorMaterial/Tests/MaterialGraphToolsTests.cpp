@@ -54,7 +54,7 @@ struct StartedTools {
                                       SharedPtr<ui::TextShaper> shaper) noexcept {
         return {.canvas = canvas,
                 .assets = bench.nodes.assets.Get(),
-                .catalog = &bench.nodes.catalog.Catalog(),
+                .catalog = &bench.nodes.catalog,
                 .preferences = &preferences,
                 .shaper = Move(shaper),
                 .outputType = bench.nodes.Intern(rocks::material::MaterialOutputNodeTypeName)};

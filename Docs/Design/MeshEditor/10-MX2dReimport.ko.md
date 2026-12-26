@@ -147,7 +147,7 @@ Strata가 동의한 세 가지(10.4절 2, MXD14)의 구현 규칙이다. 화면�
 
 1. **단일 struct 안의 강한 참조 기록**(ObjectRuntime — RocksStrata 17.11절 ST4c3a의 넓히기).
    - `UndoReferenceShape::Struct`를 더한다. 최상위 필드가 강한 참조를 담은 struct 값 하나이고 멤버를 모두 복사할 수 있으면(`CanRecordStructElement`) 이 모양이다. weak 참조나 Registry 컨테이너를 담은 struct는 지금처럼 받지 않는다. 세부 규칙은 RocksStrata 17.11절 ST4c3a3이다.
-   - `StructRefArray`를 담은 struct는 받지 않는다. `RecordObject`가 Unsupported로 거부하고 필드 이름을 로그에 남긴다. 그런 배열은 최상위 필드로 둔다. `MaterialInstance`의 레이어 배열이 그렇다(MaterialSystem 개정 182). 그래서 인스턴스도 기록한다.
+   - `StructRefArray`를 담은 struct는 받지 않는다. `RecordObject`가 Unsupported로 거부하고 필드 이름을 로그에 남긴다. 그런 배열은 최상위 필드로 둔다. `MaterialInstance`의 레이어 배열이 그렇다(MaterialSystem 개정 188). 그래서 인스턴스도 기록한다.
    - 기록은 struct 사본 하나다. 만들기·복사·handle 방문은 원소 struct 배열(ST4c3a2)의 함수를 같이 쓴다.
    - 적용은 멤버마다 한다. 값 멤버는 `RuntimeValueOps::swap`으로, bit 멤버는 읽고 써서 맞바꾼다. 강한 참조 멤버는 같은 게시 묶음의 간선 교체로 바꾸고 옛 handle을 기록에 넣는다. 같은 자리에 그대로 남는 대상은 죽어 있어도 받고, 새로 들어오는 대상만 생존과 형을 본다.
    - 참조자 찾기(`CollectStrongReferrers`)와 참조 교체·끊기도 이 모양을 받는다. 그래서 지금은 "끊을 수 없다"로 거부되던 삭제와 교체가 된다.

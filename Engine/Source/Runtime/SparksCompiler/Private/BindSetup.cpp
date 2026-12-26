@@ -800,6 +800,24 @@ bool NameBinder::EngineChainHas(uint32 type, uint32 target) const noexcept {
     return false;
 }
 
+bool NameBinder::EngineChainHasWorldAccess(uint32 type) const noexcept {
+    const Compilation& c = compilation_;
+    for (uint32 step = 0; type != NoSymbol && step < MaxEngineChainSteps; ++step) {
+        const Symbol& entry = c.symbols_[type];
+        if (entry.kind != SymbolKind::EngineType) {
+            return false;
+        }
+
+        if (c.schemas_[entry.index].schema.Types()[entry.item].worldAccess) {
+            return true;
+        }
+
+        type = entry.base;
+    }
+
+    return false;
+}
+
 bool NameBinder::IsTypeSymbol(uint32 symbol) const noexcept {
     if (symbol == NoSymbol) {
         return false;

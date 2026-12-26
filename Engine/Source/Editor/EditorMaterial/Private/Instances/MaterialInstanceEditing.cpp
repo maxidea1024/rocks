@@ -186,6 +186,7 @@ Result<void> MaterialInstanceEditing::Start(EditDocument& document, ObjectHandle
             auto standIn = UniquePtr<MaterialFunctionInstanceStandIn>::TryMake(
                 allocator_, allocator_,
                 MaterialFunctionInstanceStandIn::Sources{.packages = packages_,
+                                                         .catalog = catalog_,
                                                          .instance = instance,
                                                          .asset = asset.Value(),
                                                          .applied = applied_});

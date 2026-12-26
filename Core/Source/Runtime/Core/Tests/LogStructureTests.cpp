@@ -23,6 +23,7 @@ using namespace rocks;
 
 namespace rocks::test {
 uint64 OperatorNewCalls() noexcept;
+bool WaitForLogWriter(LogSystem& logs) noexcept;
 bool RegisterProcessProbe(const char* mode,
                           int (*function)(int, const char* const*) noexcept) noexcept;
 } // namespace rocks::test
@@ -1367,6 +1368,7 @@ TEST(LogStructureDoesNotAllocateAfterStart) {
         REQUIRE(logs.AddSink(jsonSink).IsOk());
         REQUIRE(logs.Start().IsOk());
         const uint64 afterStart = allocator.Allocations();
+        REQUIRE(test::WaitForLogWriter(logs));
         const uint64 news = test::OperatorNewCalls();
         {
             LogInstallScope installed(logs);

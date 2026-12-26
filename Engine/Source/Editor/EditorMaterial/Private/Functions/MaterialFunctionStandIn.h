@@ -14,6 +14,7 @@
 namespace rocks {
 
 class EditorPackageSet;
+class MaterialCookCatalog;
 
 } // namespace rocks
 
@@ -35,6 +36,7 @@ class MaterialFunctionStandIn final : public MaterialStandIn {
 public:
     struct Sources {
         EditorPackageSet& packages;
+        const MaterialCookCatalog& catalog;
         // MaterialFunction 객체와 그 에셋이다.
         ObjectHandle function{};
         AssetId asset{};

@@ -64,7 +64,9 @@ struct AssetEnv {
     // AssetRuntime과 fixture 모듈(AssetTestFixtures)의 타입을 등록하고 Registry 둘을 만든다. 등록
     // 함수는 모듈 생성 헤더에 선언되어 있고 손으로 쓴 헤더는 그 헤더를 include하지 않으므로 정의는
     // AssetTestSupport.cpp에 있다.
-    AssetEnv() noexcept;
+    // sharedNames는 World와 함께 쓰는 토큰 pool이다. 엔진에서도 둘이 하나를 쓴다. 이 환경보다
+    // 오래 산다. null이면 names를 쓴다.
+    explicit AssetEnv(NamePool* sharedNames = nullptr) noexcept;
 
     ~AssetEnv() {
         source.Reset();
@@ -79,7 +81,8 @@ struct AssetEnv {
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
-    // Name 필드의 토큰 pool이다(두 Registry가 같이 쓴다 — 로드한 Name이 쓴 Name과 같은 토큰이다).
+    // 빌린 pool이 없을 때 Name 필드의 토큰 pool이다(두 Registry가 같이 쓴다 — 로드한 Name이 쓴
+    // Name과 같은 토큰이다).
     NamePool names;
     bool registered = false;
     UniquePtr<ObjectRegistry> source;
@@ -290,14 +293,14 @@ inline Result<void> LoadAll(AssetEnv& env, ObjectRegistry& registry, Span<Array<
                             PackageKind kind, PackageImportResolver* resolver,
                             Span<RootRef<Object>> roots, Span<ObjectHandle> handles,
                             AssetDiagnostic* failure = nullptr) noexcept {
-    const PackageLoadOptions options = LoadOptions(kind);
-    constexpr usize MaxFiles = 8;
-    if (files.Size() > MaxFiles) {
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    constexpr usize MaxPackages = 8;
+    if (files.Size() > MaxPackages) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    UniquePtr<PackageLoadState> states[MaxFiles];
-    PackageLoadState* pointers[MaxFiles] = {};
+    const PackageLoadOptions options = LoadOptions(kind);
+    UniquePtr<PackageLoadState> states[MaxPackages];
+    PackageLoadState* pointers[MaxPackages] = {};
     for (usize index = 0; index < files.Size(); ++index) {
         auto made = UniquePtr<PackageLoadState>::TryMake(
             env.allocator, env.allocator, registry, env.types, registry.OwnerAccess(), options);

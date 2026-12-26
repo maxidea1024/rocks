@@ -42,8 +42,10 @@ Result<ContentHash> ReadTranslationKey(Allocator& allocator,
     const ObjectAccessContext access = sources.packages.Access();
     uint64 opens = 0;
     AppliedDependencyOpener opener(sources.packages, opens, sources.applied, sources.asset);
-    const MaterialCookGatherContext gather{
-        .registry = &registry, .access = access, .opener = &opener};
+    const MaterialCookGatherContext gather{.registry = &registry,
+                                           .access = access,
+                                           .opener = &opener,
+                                           .nodes = &sources.catalog.Nodes()};
     MaterialTranslationPrepared prepared(allocator);
     if (auto ready = prepared.Prepare(gather, sources.catalog, object); !ready) {
         return Result<ContentHash>::Failure(ready.Error());

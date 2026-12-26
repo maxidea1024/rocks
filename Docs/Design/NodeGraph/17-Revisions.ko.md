@@ -121,18 +121,19 @@
 - 개정 59(2026-12-25): NG6f 큰 그래프의 화면 비용 설계(11.4.16절). 결정 GD-V133–GD-V140.
 - 개정 60(2026-12-25): 노드 하나의 진단이 여럿이면 표지 tooltip에 모두 적음(GD-V19), `ReadGraphNodeTitle`과 `SameGraphDiagnostics`를 공용으로 둠.
 - 개정 61(2026-12-25): 진단 목록을 바꿀 때 표지가 달라지는 노드만 다시 만들고 실패하면 앞 표지를 둠(GD-V19).
-- 개정 62(2026-12-25): NG6f를 잰 결과와 화면 비용의 목표 값(11.4.16절, 11.3절).
-- 개정 63(2026-12-25): 노드 본문(11.4.17절). `NodeLayout::collapsed`의 기본값을 접힘으로, 새 노드의 첫 값은 `NodeTypeDescriptor::bodyExpanded`. 결정 GD-V141–GD-V143.
-- 개정 64(2026-12-25): 노드별 실시간 표시 `NodeLayout::bodyLive`(11.4.17절 GD-V142).
-- 개정 65(2026-12-25): 노드 메뉴의 `NodeActionsStart` 자리, `GraphCanvas::IsNodeInView`(11.4.17절).
-- 개정 66(2026-12-25): 제목 줄의 눈 버튼과 보는 노드의 제목 색(11.4.17절 GD-V144). `GraphNodeFold`를 `GraphNodeButton`으로 바꿈.
-- 개정 67(2026-12-25): 캔버스가 여는 호스트 팝업(11.4.7절 GD-V145).
-- 개정 68(2026-12-25): 핀 모양 처리기의 노드 제목색 `TitleColor`(11.4.2절). MaterialEditor MED74에서 나옴.
-- 개정 69(2026-12-25): 노드 제목의 설명 줄(11.4.2절 GD-V146). `DescribeNodeTitle`과 `ReadGraphNodeTitle`이 문서 view를 받고 `GraphNodeTitle`에 쓴다(07장). 핀 모양 처리기의 `AdjustTitle`. MaterialEditor MED76–MED78에서 나옴.
-- 개정 70(2026-12-25): 찾기의 줄을 "제목 - 종류의 이름"으로 바꾸고 종류의 이름도 찾음(11.4.14절 GD-V114·GD-V115). 호스트는 찾는 글만 준다.
-- 개정 71(2026-12-26): 붙인 노드를 도메인이 고치는 `AdjustPastedNodes`(9.4절 GD-V147), 팔레트의 색 견본·두 번 누르기·항목 메뉴·빈 목록의 글(11.4.13절 GD-V148). MaterialEditor MED79–MED81에서 나옴.
-- 개정 72(2026-12-26): 지우기 전에 호스트가 묻는 `SetOnConfirmDelete`(11.4.8절 GD-V149), 그래프 모서리의 글 `SetCornerText`(11.4.17절 GD-V150). MaterialEditor 15.6절에서 나옴.
-- 개정 73(2026-12-26): 끈 핀에 맞춘 새 노드 `FitNewNodeToPin`과 도는 항목의 까닭 `GraphActionBlock::CircularDependency`(11.4.7절 GD-V151), 도메인이 다른 조각의 붙여넣기(11.4.8절 GD-V64). MaterialEditor 15.6절에서 나옴.
-- 개정 74(2026-12-26): 노드 몸통에 놓기 `GraphDropHandler::takesNodes`와 `GraphDropSpot::node`(11.4.3절). MaterialEditor 15.9절에서 나옴.
-- 개정 75(2026-12-26): 도메인이 노드에 두는 단추 `SetNodeControls`(11.4.18절 GD-V152). MaterialEditor 15.9절에서 나옴.
-- 개정 76(2026-12-26): 노드 안에서 성분을 잇는 안쪽 핀 `SetNodeInnerPins`(11.4.19절 GD-V153). MaterialEditor 15.9절에서 나옴.
+- 개정 62(2026-12-25): 핀 목록이 갖는 표시 이름과 struct 배열 쓰기(6.2절, 11.4.7절). 지형 TN5c1(Terrain 14.6.3절)에서 나옴. `PinList::AddWithName(pin, nameParts)`는 이어 붙인 글자를 목록이 갖는다: 지형 layer 핀 이름 "Layer <이름>"은 속성 바이트에도 모듈 data에도 없는 글자다. 새 노드가 배열 원소 하나로 시작하는 종류는 `NodePropertyWriter::WriteRecordArray`로 그 원소를 쓴다.
+- 개정 63(2026-12-25): NG6f를 잰 결과와 화면 비용의 목표 값(11.4.16절, 11.3절).
+- 개정 64(2026-12-25): 노드 본문(11.4.17절). `NodeLayout::collapsed`의 기본값을 접힘으로, 새 노드의 첫 값은 `NodeTypeDescriptor::bodyExpanded`. 결정 GD-V141–GD-V143.
+- 개정 65(2026-12-25): 노드별 실시간 표시 `NodeLayout::bodyLive`(11.4.17절 GD-V142).
+- 개정 66(2026-12-25): 노드 메뉴의 `NodeActionsStart` 자리, `GraphCanvas::IsNodeInView`(11.4.17절).
+- 개정 67(2026-12-25): 제목 줄의 눈 버튼과 보는 노드의 제목 색(11.4.17절 GD-V144). `GraphNodeFold`를 `GraphNodeButton`으로 바꿈.
+- 개정 68(2026-12-25): 캔버스가 여는 호스트 팝업(11.4.7절 GD-V145).
+- 개정 69(2026-12-25): 핀 모양 처리기의 노드 제목색 `TitleColor`(11.4.2절). MaterialEditor MED74에서 나옴.
+- 개정 70(2026-12-25): 노드 제목의 설명 줄(11.4.2절 GD-V146). `DescribeNodeTitle`과 `ReadGraphNodeTitle`이 문서 view를 받고 `GraphNodeTitle`에 쓴다(07장). 핀 모양 처리기의 `AdjustTitle`. MaterialEditor MED76–MED78에서 나옴.
+- 개정 71(2026-12-25): 찾기의 줄을 "제목 - 종류의 이름"으로 바꾸고 종류의 이름도 찾음(11.4.14절 GD-V114·GD-V115). 호스트는 찾는 글만 준다.
+- 개정 72(2026-12-26): 붙인 노드를 도메인이 고치는 `AdjustPastedNodes`(9.4절 GD-V147), 팔레트의 색 견본·두 번 누르기·항목 메뉴·빈 목록의 글(11.4.13절 GD-V148). MaterialEditor MED79–MED81에서 나옴.
+- 개정 73(2026-12-26): 지우기 전에 호스트가 묻는 `SetOnConfirmDelete`(11.4.8절 GD-V149), 그래프 모서리의 글 `SetCornerText`(11.4.17절 GD-V150). MaterialEditor 15.6절에서 나옴.
+- 개정 74(2026-12-26): 끈 핀에 맞춘 새 노드 `FitNewNodeToPin`과 도는 항목의 까닭 `GraphActionBlock::CircularDependency`(11.4.7절 GD-V151), 도메인이 다른 조각의 붙여넣기(11.4.8절 GD-V64). MaterialEditor 15.6절에서 나옴.
+- 개정 75(2026-12-26): 노드 몸통에 놓기 `GraphDropHandler::takesNodes`와 `GraphDropSpot::node`(11.4.3절). MaterialEditor 15.9절에서 나옴.
+- 개정 76(2026-12-26): 도메인이 노드에 두는 단추 `SetNodeControls`(11.4.18절 GD-V152). MaterialEditor 15.9절에서 나옴.
+- 개정 77(2026-12-26): 노드 안에서 성분을 잇는 안쪽 핀 `SetNodeInnerPins`(11.4.19절 GD-V153). MaterialEditor 15.9절에서 나옴.

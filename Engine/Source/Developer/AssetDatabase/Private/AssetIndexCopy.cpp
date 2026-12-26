@@ -1,16 +1,16 @@
+#include "AssetIndexCopyEntry.h"
+
 #include <AssetDatabase/AssetIndex.h>
 #include <Core/Move.h>
 
 // 색인 스냅숏 복사와 내용 해시 돌려주기다(Docs/Design/AssetSystem 22.4.2절 4 AS5f1).
 namespace rocks {
 
-namespace {
-
 // 항목 하나를 깊게 복사한다(문자열·배열 — to는 allocator로 만든 빈 항목). AssetIndexEntry에 칸을
 // 더하면 여기와 캐시 항목 복사(AssetIndex.cpp IndexCached — path·key는 다시 만들고 크기·시각은
 // 지금 값)를 함께 고친다.
-Result<void> CopySnapshotEntry(Allocator& allocator, const AssetIndexEntry& from,
-                               AssetIndexEntry& to) noexcept {
+Result<void> asset_index_detail::CopyIndexEntry(Allocator& allocator, const AssetIndexEntry& from,
+                                                AssetIndexEntry& to) noexcept {
     to.id = from.id;
     to.mount = from.mount;
     to.type = from.type;
@@ -18,6 +18,7 @@ Result<void> CopySnapshotEntry(Allocator& allocator, const AssetIndexEntry& from
     to.fileBytes = from.fileBytes;
     to.modifiedTicks = from.modifiedTicks;
     to.readOnly = from.readOnly;
+    to.derived = from.derived;
     to.contentHash = from.contentHash;
     to.contentHashBytes = from.contentHashBytes;
     to.contentHashTicks = from.contentHashTicks;
@@ -74,6 +75,8 @@ Result<void> CopySnapshotEntry(Allocator& allocator, const AssetIndexEntry& from
 
     return step;
 }
+
+namespace {
 
 Result<void> CopySnapshotDiagnostic(const AssetIndexDiagnostic& from,
                                     AssetIndexDiagnostic& to) noexcept {
@@ -133,7 +136,7 @@ Result<void> AssetIndex::CopyTo(AssetIndex& out) const noexcept {
 
     for (const AssetIndexEntry& from : entries_) {
         AssetIndexEntry entry(allocator);
-        if (auto copied = CopySnapshotEntry(allocator, from, entry); !copied) {
+        if (auto copied = asset_index_detail::CopyIndexEntry(allocator, from, entry); !copied) {
             return copied;
         }
 
@@ -178,6 +181,11 @@ Result<void> AssetIndex::CopyTo(AssetIndex& out) const noexcept {
         return appended;
     }
 
+    // 가상 항목을 먼저 옮긴다(실패하면 out은 그대로다).
+    if (auto copied = CopyDerivedTo(out); !copied) {
+        return copied;
+    }
+
     out.entries_ = Move(entries);
     out.byId_ = Move(byId);
     out.byOwner_ = Move(byOwner);
@@ -191,7 +199,8 @@ void AssetIndex::AdoptContentHashes(const AssetIndex& from, Span<const AssetId> 
     for (const AssetId id : ids) {
         const AssetIndexEntry* source = SoleSnapshotEntry(from, id);
         const AssetIndexEntry* found = SoleSnapshotEntry(*this, id);
-        if (source == nullptr || found == nullptr || !source->hasContentHash ||
+        // 가상 항목은 entries_에 없고 해시도 이미 있다.
+        if (source == nullptr || found == nullptr || found->derived || !source->hasContentHash ||
             source->mount != found->mount || source->fileName.View() != found->fileName.View() ||
             source->fileBytes != found->fileBytes ||
             source->modifiedTicks != found->modifiedTicks) {

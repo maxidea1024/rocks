@@ -354,9 +354,9 @@ void LeaveAliasToHud(Allocator& allocator, SampleRun& run, StringView project) n
     CommandletOutput output = run.captured.Output();
     REQUIRE(OpenSession(output, allocator, "ui-sample-content-test", project, {}, {}, true, session,
                         failure));
-    AssetMoveResult away;
+    AssetMoveResult away(allocator);
     REQUIRE(session.service->Move(session.lock, SandboxHudPath, HudAwayPath, away));
-    AssetMoveResult back;
+    AssetMoveResult back(allocator);
     REQUIRE(session.service->Move(session.lock, HudAwayPath, SandboxHudPath, back));
     CHECK(back.aliases == 1);
 }

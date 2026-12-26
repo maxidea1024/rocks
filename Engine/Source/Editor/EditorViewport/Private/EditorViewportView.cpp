@@ -373,17 +373,21 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
     // 입력 hook이 받은 누름은 뗄 때까지 hook 몫이다(42.8절 2 STD251 — 다른 단추는 삼킨다).
     if (interactionPress_) {
         reply.handled = true;
-        const Optional<EditorViewportPointer> pointer = PointerOf(event.position, event.userId);
+        Optional<EditorViewportPointer> pointer = PointerOf(event.position, event.userId);
+        if (pointer) {
+            pointer->button = interactionButton_;
+        }
+
         if (event.type == ui::PointerEventType::Move) {
             // 자리를 모르는 걸음은 건너뛴다(다음 걸음이 시작 대비로 다시 셈한다).
             if (pointer) {
-                interaction_->OnLeftDrag(*pointer);
+                interaction_->OnDrag(*pointer);
             }
         } else if (event.type == ui::PointerEventType::Up &&
                    ViewportButtonOf(event.button) == interactionButton_) {
             if (pointer) {
                 interactionPress_ = false;
-                interaction_->OnLeftUp(*pointer);
+                interaction_->OnRelease(*pointer);
             } else {
                 // 뗀 자리를 모르면 마지막 걸음 값으로 닫는다.
                 LoseInteractionPress();
@@ -414,23 +418,33 @@ ui::PointerReply EditorViewportView::OnPointerEvent(const ui::PointerEvent& even
         }
 
         const bool hookFirst = !pressOpen_ && interaction_ != nullptr;
-        const bool isLeft = *button == EditorViewportButton::Left;
-        const Optional<EditorViewportPointer> pointer =
+        Optional<EditorViewportPointer> pointer =
             hookFirst ? PointerOf(event.position, event.userId) : Optional<EditorViewportPointer>();
-        if (hookFirst && isLeft && !pointer) {
+        if (pointer) {
+            pointer->button = *button;
+        }
+
+        if (hookFirst && !pointer) {
             // 자기 창 자리를 모르면(배치 전) hook이 판단할 수 없다 — 카메라 끌기로 돌리지 않고
             // 삼킨다(잡을 gizmo 위였을 수 있다).
             reply.handled = true;
             return reply;
         }
 
-        if (pointer &&
-            (isLeft ? interaction_->OnLeftDown(*pointer) : interaction_->OnOtherDown(*pointer))) {
+        if (pointer) {
+            // 받는 동안 초점을 옮기면(입력 칸이나 창을 엶) 그 자리에서 OnPressLost로 끝난다. 그래서
+            // 부르기 전에 표시한다.
             interactionPress_ = true;
             interactionButton_ = *button;
-            reply.handled = true;
-            reply.capture = true;
-            return reply;
+            const bool taken = interaction_->OnPress(*pointer);
+            const bool kept = interactionPress_;
+            if (taken) {
+                reply.handled = true;
+                reply.capture = kept;
+                return reply;
+            }
+
+            interactionPress_ = false;
         }
 
         reply.handled = true;
@@ -644,6 +658,10 @@ void EditorViewportView::OnPointerCaptureLost(ui::PointerSource source, uint32 u
 }
 
 ui::KeyReply EditorViewportView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
+    if (GiveKeyToInteraction(key)) {
+        return ui::KeyReply::FromHandled(true);
+    }
+
     const uint64 revision = navigation_.Revision();
     bool handled = false;
     if (key.input.type == input::InputEventType::KeyDown) {
@@ -657,8 +675,8 @@ ui::KeyReply EditorViewportView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
 }
 
 void EditorViewportView::OnFocusLost(uint32 user) noexcept {
-    (void)user;
     LoseInteractionPress();
+    ReleaseInteractionKeys(user);
     if (interaction_ != nullptr) {
         interaction_->OnViewFocusLost();
     }
@@ -675,13 +693,87 @@ void EditorViewportView::OnMouseLeave(uint32 user) noexcept {
     }
 }
 
+input::MouseCursor EditorViewportView::QueryMouseCursor(Vec2 position) const noexcept {
+    if (interaction_ != nullptr && !pressOpen_) {
+        // 사용자는 하나다(커서 질의에는 사용자 인자가 없다).
+        if (const Optional<EditorViewportPointer> pointer = PointerOf(position, user_)) {
+            if (const Optional<input::MouseCursor> cursor = interaction_->Cursor(*pointer)) {
+                return *cursor;
+            }
+        }
+    }
+
+    return Super::QueryMouseCursor(position);
+}
+
 void EditorViewportView::SetInteraction(EditorViewportInteraction* interaction) noexcept {
     if (interaction == interaction_) {
         return;
     }
 
     LoseInteractionPress();
+    ReleaseInteractionKeys(user_);
     interaction_ = interaction;
+}
+
+bool EditorViewportView::GiveKeyToInteraction(const ui::KeyEvent& key) noexcept {
+    const bool down = key.input.type == input::InputEventType::KeyDown;
+    if (interaction_ == nullptr || (!down && key.input.type != input::InputEventType::KeyUp)) {
+        return false;
+    }
+
+    const usize index = static_cast<usize>(key.input.key);
+    if (index >= input::KeyCount) {
+        return false;
+    }
+
+    EditorViewportKey given{.key = key.input.key,
+                            .down = down,
+                            .repeat = down && key.input.repeat,
+                            .modifiers = ModifiersOf(key.user),
+                            .user = key.user};
+    if (!down) {
+        // hook이 누름을 받은 키의 뗌만 준다(조작이 받은 키의 뗌은 조작 몫이다).
+        if (!interactionKeys_[index]) {
+            return false;
+        }
+
+        interactionKeys_[index] = false;
+        (void)interaction_->OnKey(given);
+        return true;
+    }
+
+    // 카메라나 사각형을 끄는 중에 새로 누른 키는 조작 몫이다(비행 키와 도구 단축키가 겹친다). 그때
+    // 누른 키는 단추를 놓은 뒤의 되풀이도 조작 몫이다 — hook이 가져가면 조작이 뗌을 못 받는다.
+    if (!interactionKeys_[index] && (given.repeat || pressOpen_ || navigation_.AnyButtonDown())) {
+        return false;
+    }
+
+    // hook이 받는 동안 초점을 옮기면(입력 칸을 엶) ReleaseInteractionKeys가 그 자리에서 뗌을 준다.
+    // 그래서 부르기 전에 표시하고, 부른 뒤에는 다시 켜지 않는다.
+    const bool held = interactionKeys_[index];
+    interactionKeys_[index] = true;
+    const bool taken = interaction_->OnKey(given);
+    if (!held && !taken) {
+        interactionKeys_[index] = false;
+    }
+
+    // 쥔 키의 되풀이를 놓았어도 뗌은 hook에 준다.
+    return held || taken;
+}
+
+void EditorViewportView::ReleaseInteractionKeys(uint32 user) noexcept {
+    for (usize index = 0; index < input::KeyCount; ++index) {
+        if (!interactionKeys_[index]) {
+            continue;
+        }
+
+        interactionKeys_[index] = false;
+        if (interaction_ != nullptr) {
+            (void)interaction_->OnKey(
+                EditorViewportKey{.key = static_cast<input::Key>(index), .user = user});
+        }
+    }
 }
 
 void EditorViewportView::OpenPress(EditorViewportButton button,
@@ -768,7 +860,7 @@ void EditorViewportView::LoseInteractionPress() noexcept {
 
     interactionPress_ = false;
     if (interaction_ != nullptr) {
-        interaction_->OnLeftLost();
+        interaction_->OnPressLost();
     }
 }
 

@@ -42,9 +42,6 @@ private:
     ObjectHandle asset_{};
 };
 
-// 사본 경로를 볼 마운트다(Content 아래 사본은 색인·열기에 섞인다).
-constexpr AssetMount CopyCheckedMounts[] = {AssetMount::Game, AssetMount::Engine};
-
 } // namespace
 
 Result<void> EditorPackageSet::WriteCopy(AssetId id, StringView absolutePath,
@@ -82,8 +79,9 @@ Result<usize> EditorPackageSet::FindCopySource(AssetId id, StringView absolutePa
     }
 
     bool underContent = false;
-    for (AssetMount mount : CopyCheckedMounts) {
-        const StringView content = config_.layout->ContentDirectory(mount);
+    // Content 아래 사본은 색인·열기에 섞인다.
+    for (usize index = 0; index < config_.layout->MountCount(); ++index) {
+        const StringView content = config_.layout->ContentDirectory(AssetMountAt(index));
         underContent =
             underContent ||
             (!content.IsEmpty() && asset_database_detail::IsSameOrUnder(absolutePath, content));
@@ -103,6 +101,11 @@ Result<usize> EditorPackageSet::FindCopySource(AssetId id, StringView absolutePa
     }
 
     const EditorPackageInfo& info = open_[at];
+    // 파생 에셋은 레시피가 만드는 것이라 파일로 쓰지 않는다(24.6절).
+    if (info.derived) {
+        return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
+    }
+
     if (info.readOnly) {
         return fail(AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported);
     }
@@ -228,7 +231,7 @@ Result<void> EditorPackageSet::WriteCopyFile(const EditorPackageInfo& info, Asse
     if (auto planned = PlanHookOutputs(
             info, isAlias ? alias : id,
             isAlias ? Span<const PackageDependencyEntry>() : info.importOwner.View(),
-            isAlias ? Span<const uint8>() : info.importRecord.View(), plan, diagnostic);
+            isAlias ? Span<const uint8>() : info.importRecord.View(), {}, plan, diagnostic);
         !planned) {
         return editor_package_detail::EditorFail<void>(failure, diagnostic);
     }
@@ -324,6 +327,10 @@ Result<ObjectHandle> EditorPackageSet::OpenFromCopy(AssetId id, StringView copyP
     auto found = config_.index->FindById(id);
     if (found) {
         const AssetIndexEntry& entry = *found.Value();
+        if (entry.derived) {
+            return fail(AssetDiagnosticCode::None, ErrorCode::PermissionDenied);
+        }
+
         String target(*allocator_);
         const StringView content = config_.layout->ContentDirectory(entry.mount);
         Result<void> step = target.TryAssign(content);
@@ -386,7 +393,7 @@ Result<ObjectHandle> EditorPackageSet::OpenFromCopy(AssetId id, StringView copyP
                         made.Error());
         }
 
-        copy.mount = path.GetMount();
+        copy.mount = config_.layout->MountOf(path);
         copy.logicalPath = path.Text();
         copy.unsaved = true;
     }

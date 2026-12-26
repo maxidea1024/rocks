@@ -306,7 +306,7 @@ TEST(Primitive_SettersValidateWithoutMobility) {
     REQUIRE(world.Shutdown());
 }
 
-// 24.3.10절: 머티리얼이 읽을 값 — 기본값과 실행 중 값, 상한과 비유한, 0으로 채움, 되돌리기.
+// 24.3.11절: 머티리얼이 읽을 값 — 기본값과 실행 중 값, 상한과 비유한, 0으로 채움, 되돌리기.
 TEST(Primitive_CustomPrimitiveData) {
     Fixture fixture;
     REQUIRE(fixture.registered);
@@ -372,7 +372,7 @@ TEST(Primitive_CustomPrimitiveData) {
 
 #if ROCKS_WITH_EDITOR_DATA
 
-// 24.3.10절: 기본값은 Details의 길로 고친다. 편집과 실행 취소가 실행 중 값을 버리고 Render 다시
+// 24.3.11절: 기본값은 Details의 길로 고친다. 편집과 실행 취소가 실행 중 값을 버리고 Render 다시
 // 보내기를 미룬다.
 TEST(Primitive_CustomPrimitiveDataEdit) {
     Fixture fixture(WorldKind::Editor);
@@ -669,7 +669,7 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
     // PH4e·PH5d, returnMaterialOnMove PH7b3, traceComplexOnMove, multiBodyOverlap PH9c), 68(내비
     // 관여 canEverAffectNavigation — Navigation 4.6절 NV2a 포함), 69(alwaysCreatePhysicsState —
     // PhysicsModule 9.9.10절), 71(접촉 쌍 시작·끝 — PhysicsModule 5.4.1절 PH10), 간접광 플래그
-    // 둘(affectIndirectLightingWhileHidden·emissiveLightSource), customPrimitiveData(24.3.10절),
+    // 둘(affectIndirectLightingWhileHidden·emissiveLightSource), customPrimitiveData(24.3.11절),
     // Shape가 4(동적
     // 장애물 area — Navigation NV3c 포함), Box·Sphere 가 1, Capsule이 2를 더한다. Trigger Actor는
     // 선언 root 1이다(Prefab 10.7절). 에디터 데이터 빌드는 Actor에 편집 전용 필드가 넷 더
@@ -735,7 +735,7 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
                 return set;
             }
 
-            // 저장하는 것은 기본값이고, 실행 중 값은 저장하지 않는다(24.3.10절).
+            // 저장하는 것은 기본값이고, 실행 중 값은 저장하지 않는다(24.3.11절).
             const float defaults[] = {0.25f, 0.5f};
             if (auto set = shape.SetDefaultCustomPrimitiveData(1, Span<const float>(defaults, 2));
                 !set) {

@@ -163,6 +163,7 @@ bool StateTreeExecutionCore::SelectWalk(const SelectArgs& args, const WalkArgs& 
                                         StateTreeSelectionResult& out) noexcept {
     const StateTreeStateHandle next = walk.path[0];
     const StateTreeCompactState& state = StateOf(next);
+    const StateTreeDebugPhaseScope phase(*this, StateTreeDebugPhase::StateSelection, next);
     if (!state.enabled) {
         Log::Trace(LogStateTree, "Ignoring disabled state '{State}'", StateNameOf(next));
         return false;
@@ -285,7 +286,8 @@ bool StateTreeExecutionCore::SelectEntered(const SelectArgs& args, const WalkArg
     const StateTreeCompactState& state = StateOf(entered);
     const bool isTarget = inner.path.IsEmpty();
     if ((isTarget || state.checkPrerequisitesWhenActivatingChildDirectly) &&
-        !TestConditions(entered, state.enterConditionsBegin, state.enterConditionsNum)) {
+        !TestConditions(entered, state.enterConditionsBegin, state.enterConditionsNum,
+                        StateTreeDebugPhase::EnterConditions)) {
         return false;
     }
 
@@ -293,6 +295,26 @@ bool StateTreeExecutionCore::SelectEntered(const SelectArgs& args, const WalkArg
         return SelectWalk(args, inner, out);
     }
 
+    const uint32 depth = out.states.Num();
+    const auto selected = out.states.Last().id;
+    if (!SelectBehavior(args, inner, entered, out)) {
+        return false;
+    }
+
+    // 더 깊이 가지 않았으면 이 상태가 선택의 끝이다. 전환을 따라갔으면 그 선택이 알렸고, 같은
+    // 상태로 돌아왔어도 id가 다르다.
+    if (out.states.Num() == depth && out.states.Last().id == selected) {
+        ReportState(StateTreeDebugEventType::Selected, entered);
+    }
+
+    return true;
+}
+
+bool StateTreeExecutionCore::SelectBehavior(const SelectArgs& args, const WalkArgs& inner,
+                                            StateTreeStateHandle entered,
+                                            StateTreeSelectionResult& out) noexcept {
+    const StateTreeCompactState& state = StateOf(entered);
+    const StateTreeDebugPhaseScope phase(*this, StateTreeDebugPhase::TrySelectBehavior, entered);
     if (state.type == StateTreeStateType::Linked) {
         return SelectLinked(args, inner, entered, out);
     }
@@ -393,8 +415,9 @@ bool StateTreeExecutionCore::SelectFollowTransitions(const SelectArgs& args,
     StateTreeTransitionPriority chosen = StateTreeTransitionPriority::None;
     bool selected = false;
     for (uint32 offset = 0; offset < compact.transitionsNum; ++offset) {
-        const StateTreeCompactTransition& transition =
-            transitions[static_cast<uint32>(compact.transitionsBegin) + offset];
+        const StateTreeIndex16 transitionIndex{
+            static_cast<uint16>(static_cast<uint32>(compact.transitionsBegin) + offset)};
+        const StateTreeCompactTransition& transition = transitions[transitionIndex.value];
         if (!transition.transitionEnabled || transition.priority <= chosen ||
             StateTreeTriggerHasAny(transition.trigger,
                                    StateTreeTransitionTrigger::OnStateCompleted) ||
@@ -435,13 +458,15 @@ bool StateTreeExecutionCore::SelectFollowTransitions(const SelectArgs& args,
                                          : EventCandidates::Single(onEvent ? args.event : nullptr);
         StateTreeSharedEvent event;
         while (NextEvent(candidates, event)) {
+            ReportTransition(StateTreeDebugEventType::Evaluating, state, transitionIndex,
+                             transition.state, transition.priority);
             if (!TestTransitionConditions(state, transition, event) ||
                 !FollowTransition(transition, event, out)) {
                 continue;
             }
 
             if (onEvent && transition.consumeEventOnSelect) {
-                static_cast<void>(data_.Root().events_.Consume(event));
+                static_cast<void>(ConsumeEvent(event));
             }
 
             chosen = transition.priority;

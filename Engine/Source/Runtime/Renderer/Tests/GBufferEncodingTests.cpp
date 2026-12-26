@@ -153,6 +153,12 @@ TEST(GBufferEncoding_ShadingModelAndUnlit) {
         const GBufferTexels texels = EncodeGBuffer(surface, {});
         CHECK(texels.b[3] == model);
         CHECK(DecodeGBuffer(texels, {}).shadingModel == model);
+        CHECK(!DecodeGBuffer(texels, {}).staticLighting);
+        // 라이트맵 화소 표지는 모델 칸을 바꾸지 않는다(30.6.7절 RS7e1).
+        surface.staticLighting = true;
+        const GBufferSurface lit = DecodeGBuffer(EncodeGBuffer(surface, {}), {});
+        CHECK(lit.shadingModel == model);
+        CHECK(lit.staticLighting);
     }
 
     GBufferSurface masked = Lit(Vec3(0.0f, 0.0f, 1.0f));
@@ -164,6 +170,7 @@ TEST(GBufferEncoding_ShadingModelAndUnlit) {
     unlit.shadingModel = static_cast<uint32>(ShadingModel::Unlit);
     unlit.metallic = 1.0f;
     unlit.ambientOcclusion = 0.5f;
+    unlit.staticLighting = true;
     const GBufferTexels texels = EncodeGBuffer(unlit, {});
     CHECK(texels.a == 0);
     for (uint32 channel = 0; channel < 4; ++channel) {

@@ -12,6 +12,7 @@
 #include <Renderer/ReflectionCapture.h>
 #include <Renderer/ReflectionCaptureTable.h>
 #include <Renderer/RenderMaterialTable.h>
+#include <Renderer/RenderLightmapAtlasTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/DebugPrint.h>
 #include <Renderer/DrawDistance.h>
@@ -274,12 +275,12 @@ struct ShadowViewBatches {
     // 이 view의 정적 시전 서명(ShadowFrame::staticCasters 안의 범위)이다.
     uint32 staticCasterOffset = 0;
     uint32 staticCasterCount = 0;
-    // 지형 caster(ShadowFrame::terrainDraws 안의 범위 — 45.2.9절 TNR1b3)와 그 LOD 블록의 view
-    // 번호(ShadowViewSetup::contextView)다. 지형은 정적 caster다: 나누는 view는 캐시
+    // 지형 caster(ShadowFrame::terrainDraws 안의 범위 — 45.2.9절 TNR1b3)와 그 LOD 블록
+    // 번호(ShadowViewSetup::contextView의 블록)다. 지형은 정적 caster다: 나누는 view는 캐시
     // Refresh에만, 나누지 않는 view는 매 프레임 그린다.
     uint32 terrainOffset = 0;
     uint32 terrainCount = 0;
-    uint32 terrainLodView = 0;
+    uint32 terrainLodBlock = 0;
     // Polyte로 그리는 물체(ShadowFrame::polyteCasters 안의 범위)와 그것들이 쓰는 셰이딩 bin
     // (ShadowFrame::polyteBins 안의 범위)이다(Docs/Design/Polyte 5.8.2절). polyteStaticCount는
     // depthStaticCount와 같은 앞 몫이다.
@@ -392,8 +393,9 @@ struct RenderViewResult {
           customDepthBatches(allocator), volumetricFogVoxelizeBatches(allocator),
           hitProxyBatches(allocator), selectionBatches(allocator), lights(allocator),
           lightGrid(allocator), translucencyLights(allocator), simpleElements(allocator),
-          hitProxyElements(allocator), visibleTerrain(allocator), terrainLods(allocator),
-          terrainDraws(allocator), postMaterials(allocator), postMaterialConstants(allocator) {
+          hitProxyElements(allocator), visibleTerrain(allocator), terrainCullRows(allocator),
+          terrainLods(allocator), terrainDraws(allocator), terrainBatchDraws(allocator),
+          postMaterials(allocator), postMaterialConstants(allocator) {
     }
 
     RenderView view;
@@ -573,9 +575,17 @@ struct RenderViewResult {
     // 지형이 없으면 비었다), 그리기 항목(보이는 행 순서로 depth·base, Wireframe view는
     // Wireframe만)과 머티리얼 Wait로 뺀 행 수(capture view는 다시 찍는다)다.
     Array<uint32> visibleTerrain;
+    // 보이는 지형 행마다 GPU 간추리기 후보 하나다(visibleTerrain 순 — GPU Scene 행 | 늘 보임 bit).
+    // 후보 번호는 MeshRows 다음부터다. Wireframe view는 비었다(45.2.12절 TNR1d1).
+    Array<uint32> terrainCullRows;
     Array<float> terrainLods;
     Array<TerrainDrawItem> terrainDraws;
+    // 투명·굴절·물·Volume 영역 지형 항목이다. 메시 묶음과 섞어 translucentBatches 등에
+    // 넣는다(45.2.12절 TNR1d2).
+    Array<TerrainDrawItem> terrainBatchDraws;
     uint32 terrainWaiting = 0;
+    // 머티리얼을 기다려 그리지 못한 지형 편집 표시의 수다(45.2.14절 — 편집 view가 아니면 0).
+    uint32 terrainDisplaysWaiting = 0;
     // 그릴 후처리 머티리얼(51.9.6절 PP6c — SortPostMaterials 순)이다. 후처리를 끈 view, gamma만
     // 하는 view, capture view는 비었다.
     Array<PostMaterialItem> postMaterials;
@@ -699,6 +709,11 @@ public:
     // toon profile 표다(Docs/Design/ToonShading 5절 — 렌더러 전역, 머티리얼이 행을 쓴다).
     const RenderToonProfileTable& ToonProfiles() const noexcept {
         return toonProfiles_;
+    }
+
+    // 라이트맵 atlas 테이블이다(30.6.3절 RS7e1 — 렌더러 전역, base pass가 atlas 텍스처를 묶는다).
+    const RenderLightmapAtlasTable& LightmapAtlases() const noexcept {
+        return lightmapAtlases_;
     }
 
     // atlas를 만드는 쪽(RendererGpu — 바뀐 행을 반영한 뒤 비운다)이 쓰는 테이블이다.
@@ -930,6 +945,20 @@ public:
         return terrain_;
     }
 
+    // 마지막 ApplyFrame의 voxel 단계 LOD 블록이다(45.2.12절 TNR1d3b — 단계 순으로 이은
+    // LodCellCount 칸씩). VoxelConeTracing을 요청한 view가 없거나, 지형이 없거나, 설정이
+    // 잘못됐거나, 블록까지 넣으면 자료 상한을 넘으면 비었다(그 프레임은 지형을 voxel에 넣지
+    // 않는다).
+    Span<const float> TerrainVoxelLods() const noexcept {
+        return terrainVoxelLods_.View();
+    }
+
+    // voxel 단계의 LOD 블록 번호다(view 블록 뒤 — TerrainFrame LOD 영역). TerrainVoxelLods가 비지
+    // 않았을 때만 뜻이 있다.
+    uint32 TerrainVoxelLodBlock(uint32 level) const noexcept {
+        return static_cast<uint32>(viewCount_) + level;
+    }
+
     // 마지막 ApplyFrame의 입자 그리기와 올릴 자료다(53.13절 — 다음 ApplyFrame 전까지 유효).
     const ParticleDrawTable& Particles() const noexcept {
         return particles_;
@@ -1044,13 +1073,6 @@ public:
         return pathTracingInvalidation_;
     }
 
-    // 머티리얼 revision이다(43.5c절 BW3a): 머티리얼 추가·갱신이나 판정 문맥 변경을 적용한
-    // packet마다 하나 오른다. 머티리얼 내용 변경은 행 변경 프레임을 바꾸지 않아 그림자 캐시가 함께
-    // 비교한다.
-    uint64 MaterialRevision() const noexcept {
-        return materialRevision_;
-    }
-
     // 그리지 않은 PathTracing view 수(누적 — path tracer가 없어 Unsupported, 35.2절 RS11b)다.
     uint64 UnsupportedViewCount() const noexcept {
         return unsupportedViews_;
@@ -1063,7 +1085,7 @@ public:
     }
 
     // GPU Scene 행마다 (장면 행, generation) 두 칸이다(Ok 요청이 있는 프레임만 — 아니면 빈다, 빈
-    // 행은 generation 0).
+    // 행은 generation 0). 지형 행은 (지형 테이블 행 | EditorPickTerrainMarker, generation)이다.
     Span<const uint32> EditorPickInstanceIds() const noexcept {
         return editorPickInstanceIds_.View();
     }
@@ -1103,6 +1125,10 @@ private:
     // 스트리밍이 갖거나 여기서 놓았다 — 남은 추가의 소스는 ApplyFrame이 놓는다). 오류: 할당 실패.
     Result<void> AddMeshes(const SceneChangeList& changes, usize& consumed) noexcept;
     void RemoveMeshes(const SceneChangeList& changes) noexcept;
+    // 라이트맵 atlas 추가(인스턴스 추가 앞)와 제거(인스턴스 제거 뒤)다(30.6.3절). 계약 위반은 그
+    // change만 무시한다(Error 로그). 오류: 할당 실패.
+    Result<void> AddAndReplaceLightmapAtlases(const SceneChangeList& changes) noexcept;
+    void RemoveLightmapAtlases(const SceneChangeList& changes) noexcept;
     Result<void> AddAndUpdateMaterials(const SceneChangeList& changes) noexcept;
     void RemoveMaterials(const SceneChangeList& changes) noexcept;
     // subsurface·toon profile 추가·갱신(머티리얼 추가 앞)과 제거(머티리얼 제거 뒤)다(32.6.5절).
@@ -1146,8 +1172,13 @@ private:
     // view마다 HV 그림자 맵을 만들고 기록을 광원 데이터 뒤에 붙인다(47.5e절 HV6a —
     // RendererHeterogeneousVolumeShadow.cpp, BuildShadows 뒤).
     Result<void> BuildHeterogeneousVolumeShadows(const RenderScene& scene) noexcept;
+    // result의 지형 결과를 비운다(AddViewTerrain이 채우는 것 전부).
+    static void ClearViewTerrain(RenderViewResult& result) noexcept;
     // view 하나의 지형 가시성·LOD 블록·그리기 항목을 만든다(45.2.9절 TNR1b3 — RendererTerrain.cpp).
-    Result<void> AddViewTerrain(const RenderScene& scene, RenderViewResult& result) noexcept;
+    Result<void> AddViewTerrain(const RenderScene& scene, RenderViewResult& result,
+                                bool editorView) noexcept;
+    // voxel 단계마다 지형 LOD 블록을 만든다(45.2.12절 TNR1d3b — BuildViews 뒤, BuildShadows 앞).
+    Result<void> BuildTerrainVoxelLods(const RenderScene& scene) noexcept;
     // 그림자 view 하나의 지형 caster를 붙인다(45.2.9절 — BuildShadows가 정적 서명 끝에서 부른다).
     Result<void> AddShadowTerrain(const RenderScene& scene, const ShadowViewSetup& setup,
                                   bool split, ShadowViewBatches& range) noexcept;
@@ -1199,6 +1230,7 @@ private:
     WorkerScheduler* scheduler_;
     uint32 frameSlots_;
     RenderMeshTable meshes_;
+    RenderLightmapAtlasTable lightmapAtlases_;
     // 머티리얼 테이블이 행을 읽고 사용자 수를 잡으므로 머티리얼 테이블보다 먼저 만들고 나중에
     // 지운다.
     RenderSubsurfaceProfileTable subsurfaceProfiles_;
@@ -1291,13 +1323,14 @@ private:
     // 장면 무효화 값과 그리지 않은 PathTracing view 수, 그것을 알렸는가(Error 한 번)다(35.2절
     // RS11b).
     uint64 pathTracingInvalidation_ = 0;
-    uint64 materialRevision_ = 0;
     uint64 unsupportedViews_ = 0;
     bool pathTracingUnsupportedReported_ = false;
     // wireframe 채우기 능력과 그것이 없어 Wireframe view를 Lit으로 그린 것을 알렸는가(Error 한
     // 번 — 42.5c절 RN6c)다.
     bool wireframeFill_ = false;
     bool wireframeUnsupportedReported_ = false;
+    // 지형 편집 덧그리기의 wireframe을 그리지 못한다고 알렸는가다(45.2.14절).
+    bool terrainWireframeOverlayReported_ = false;
     // 직전 노출 값을 주는 쪽이다(51.4.1절 PP1a).
     const ExposureFeedbackSource* exposureFeedback_ = nullptr;
     // 마스크·WPO·PDO section의 velocity 제외를 알렸는가(렌더러마다 Info 한 번 — 결정 RB7).
@@ -1327,6 +1360,10 @@ private:
     TerrainFrame terrain_;
     // 지형 자료가 typed buffer 상한을 넘은 Error를 냈다(넘는 동안 한 번).
     bool terrainOverLimitLogged_ = false;
+    // voxel 단계 LOD 블록이다(TerrainVoxelLods).
+    Array<float> terrainVoxelLods_;
+    // voxel 블록만 상한에 걸린 Error를 냈다(걸리는 동안 한 번).
+    bool terrainVoxelOverLimitLogged_ = false;
     ParticleDrawTable particles_;
     SkyLightFrame skyLight_;
     ReflectionCapturePlan capturePlan_;

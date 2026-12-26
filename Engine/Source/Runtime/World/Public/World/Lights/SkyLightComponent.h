@@ -178,65 +178,95 @@ public:
     Result<void> SetCloudAmbientOcclusionApertureScale(float scale) noexcept;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "realTimeCapture", Edit, Category = "Light",
-                   EnableIf = "mobility != ComponentMobility::Static",
+    // 2의 거듭제곱으로 올리고 [MinCubemapResolution, MaxCubemapResolution]로 자른다.
+    static int32 SanitizeCubemapResolution(int32 resolution) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "realTimeCapture", Edit,
+                   Category = "Light", EnableIf = "mobility != ComponentMobility::Static",
                    Help = "Capture the sky every frame.")
     bool realTimeCapture_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "sourceType", Edit, Category = "Light",
-                   EnableIf = "!realTimeCapture", Help = "Where the sky light gets its lighting.")
+    ROCKS_SETTER(AssignRealTimeCapture, realTimeCapture_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "sourceType", Edit,
+                   Category = "Light", EnableIf = "!realTimeCapture",
+                   Help = "Where the sky light gets its lighting.")
     SkyLightSourceType sourceType_ = SkyLightSourceType::CapturedScene;
-    ROCKS_PROPERTY(ReadOnly, Name = "cubemap", Edit, Category = "Light",
+    ROCKS_SETTER(AssignSourceType, sourceType_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "cubemap", Edit,
+                   Category = "Light",
                    EnableIf = "sourceType == SkyLightSourceType::SpecifiedCubemap",
                    Help = "Cube texture used when the source type is a specified cubemap.")
     SoftObjectRef<Object> cubemap_;
-    ROCKS_PROPERTY(ReadOnly, Name = "sourceCubemapAngle", Edit, Category = "Light",
+    ROCKS_SETTER(AssignCubemap, cubemap_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "sourceCubemapAngle",
+                   Edit, Category = "Light",
                    EnableIf = "sourceType == SkyLightSourceType::SpecifiedCubemap", SliderMin = 0,
                    SliderMax = 360, Units = "Degrees",
                    Help = "Rotation of the source cubemap around the up axis.")
     float sourceCubemapAngle_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "cubemapResolution", Edit, Category = "Light", Min = 1,
-                   Help = "Resolution of the captured cubemap.")
+    ROCKS_SETTER(AssignSourceCubemapAngle, sourceCubemapAngle_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "cubemapResolution",
+                   Edit, Category = "Light", Min = 1, Help = "Resolution of the captured cubemap.")
     int32 cubemapResolution_ = DefaultCubemapResolution;
-    ROCKS_PROPERTY(ReadOnly, Name = "skyDistanceThreshold", Edit, Category = "Light", Min = 0,
-                   Units = "Centimeters",
+    ROCKS_SETTER(AssignCubemapResolution, cubemapResolution_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "skyDistanceThreshold",
+                   Edit, Category = "Light", Min = 0, Units = "Centimeters",
                    Help = "Distance beyond which the scene is captured as sky.")
     float skyDistanceThreshold_ = DefaultSkyDistanceThreshold;
-    ROCKS_PROPERTY(ReadOnly, Name = "captureEmissiveOnly", Edit, Advanced, Category = "Light",
-                   Help = "Capture only emissive materials.")
+    ROCKS_SETTER(AssignSkyDistanceThreshold, skyDistanceThreshold_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "captureEmissiveOnly",
+                   Edit, Advanced, Category = "Light", Help = "Capture only emissive materials.")
     bool captureEmissiveOnly_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "lowerHemisphereIsBlack", Edit, Advanced, Category = "Light",
+    ROCKS_SETTER(AssignCaptureEmissiveOnly, captureEmissiveOnly_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "lowerHemisphereIsBlack", Edit, Advanced, Category = "Light",
                    DisplayName = "Lower Hemisphere Is Solid Color",
                    Help = "Replace the lower hemisphere with a solid color.")
     bool lowerHemisphereIsBlack_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "lowerHemisphereColor", Edit, Advanced, Category = "Light",
-                   EnableIf = "lowerHemisphereIsBlack", Help = "Color of the lower hemisphere.")
+    ROCKS_SETTER(AssignLowerHemisphereIsBlack, lowerHemisphereIsBlack_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "lowerHemisphereColor",
+                   Edit, Advanced, Category = "Light", EnableIf = "lowerHemisphereIsBlack",
+                   Help = "Color of the lower hemisphere.")
     LinearColor lowerHemisphereColor_ = LinearColor::Black();
-    ROCKS_PROPERTY(ReadOnly, Name = "cloudAmbientOcclusion", Edit,
-                   Category = "Atmosphere And Cloud",
+    ROCKS_SETTER(AssignLowerHemisphereColor, lowerHemisphereColor_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "cloudAmbientOcclusion",
+                   Edit, Category = "Atmosphere And Cloud",
                    Help = "Occlude the sky lighting of the atmosphere with the volumetric clouds "
                           "above.")
     bool cloudAmbientOcclusion_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "cloudAmbientOcclusionStrength", Edit,
-                   Category = "Atmosphere And Cloud", EnableIf = "cloudAmbientOcclusion", Min = 0,
-                   SliderMax = 1, Help = "Strength of the cloud ambient occlusion.")
+    ROCKS_SETTER(AssignCloudAmbientOcclusion, cloudAmbientOcclusion_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "cloudAmbientOcclusionStrength", Edit, Category = "Atmosphere And Cloud",
+                   EnableIf = "cloudAmbientOcclusion", Min = 0, SliderMax = 1,
+                   Help = "Strength of the cloud ambient occlusion.")
     float cloudAmbientOcclusionStrength_ = DefaultCloudAmbientOcclusionStrength;
-    ROCKS_PROPERTY(ReadOnly, Name = "cloudAmbientOcclusionExtent", Edit,
-                   Category = "Atmosphere And Cloud", EnableIf = "cloudAmbientOcclusion", Min = 1,
-                   Units = "Kilometers",
+    ROCKS_SETTER(AssignCloudAmbientOcclusionStrength, cloudAmbientOcclusionStrength_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "cloudAmbientOcclusionExtent", Edit, Category = "Atmosphere And Cloud",
+                   EnableIf = "cloudAmbientOcclusion", Min = 1, Units = "Kilometers",
                    Help = "Radius of the cloud ambient occlusion map around the camera.")
     float cloudAmbientOcclusionExtent_ = DefaultCloudAmbientOcclusionExtent;
-    ROCKS_PROPERTY(ReadOnly, Name = "cloudAmbientOcclusionMapResolutionScale", Edit,
+    ROCKS_SETTER(AssignCloudAmbientOcclusionExtent, cloudAmbientOcclusionExtent_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "cloudAmbientOcclusionMapResolutionScale", Edit,
                    Category = "Atmosphere And Cloud", EnableIf = "cloudAmbientOcclusion",
                    Min = 0.25, SliderMax = 8,
                    Help = "Scales the cloud ambient occlusion map resolution. The base resolution "
                           "is 512.")
     float cloudAmbientOcclusionMapResolutionScale_ = DefaultCloudAmbientOcclusionMapResolutionScale;
-    ROCKS_PROPERTY(ReadOnly, Name = "cloudAmbientOcclusionApertureScale", Edit,
+    ROCKS_SETTER(AssignCloudAmbientOcclusionMapResolutionScale,
+                 cloudAmbientOcclusionMapResolutionScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged",
+                   Name = "cloudAmbientOcclusionApertureScale", Edit,
                    Category = "Atmosphere And Cloud", EnableIf = "cloudAmbientOcclusion", Min = 0,
                    Max = 1, SliderMax = 0.1,
                    Help = "Cone size over which the cloud occlusion is gathered: 1 is the whole "
                           "hemisphere, 0 is straight up.")
     float cloudAmbientOcclusionApertureScale_ = DefaultCloudAmbientOcclusionApertureScale;
+    ROCKS_SETTER(AssignCloudAmbientOcclusionApertureScale, cloudAmbientOcclusionApertureScale_)
 };
 
 } // namespace rocks

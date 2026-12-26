@@ -2,7 +2,7 @@
 #include <Material/MaterialFunctionBase.h>
 #include <MaterialCook/MaterialFunctionCookProcessor.h>
 
-// 머티리얼 함수의 의존 판정 처리기다(Docs/Design/MaterialSystem 12.8절 개정 178).
+// 머티리얼 함수의 의존 판정 처리기다(Docs/Design/MaterialSystem 12.8절 개정 184).
 namespace rocks {
 
 Result<void> MaterialFunctionCookProcessor::Cook(CookContext& context) const noexcept {

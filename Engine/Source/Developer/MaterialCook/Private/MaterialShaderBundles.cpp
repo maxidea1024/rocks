@@ -567,6 +567,7 @@ Result<void> CollectMaterialShaderBundles(MaterialShaderBundleBinding& binding,
                     cookFacts = *listed;
                     cookFacts.renderPaths =
                         shader::ShaderRenderPathsForFormat(renderPaths, cookFacts.features);
+                    cookFacts.staticLighting = profile.shaderSettings.allowStaticLighting;
                 }
 
                 const shader::ShaderFormatFacts* facts = listed != nullptr ? &cookFacts : nullptr;

@@ -39,8 +39,10 @@ struct FunctionDiagnosisBench {
         Allocator& allocator = nodes.env.allocator;
         const ObjectHandle object = RepresentativeOf(*nodes.set, function);
         auto stand = UniquePtr<MaterialFunctionStandIn>::TryMake(
-            allocator, MaterialFunctionStandIn::Sources{
-                           .packages = *nodes.set, .function = object, .asset = FixedId(function)});
+            allocator, MaterialFunctionStandIn::Sources{.packages = *nodes.set,
+                                                        .catalog = nodes.catalog,
+                                                        .function = object,
+                                                        .asset = FixedId(function)});
         if (!stand) {
             return false;
         }

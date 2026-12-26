@@ -13,15 +13,10 @@
 
 namespace rocks {
 
+class MaterialCookCatalog;
 class NamePool;
 
 } // namespace rocks
-
-namespace rocks::material {
-
-class MaterialNodeCatalog;
-
-} // namespace rocks::material
 
 namespace rocks::nodegraph {
 
@@ -69,8 +64,8 @@ enum class MaterialNodeUse : uint8 {
 // 수명: view와 catalog를 빌린다.
 class MaterialUsedNodes final {
 public:
-    MaterialUsedNodes(const nodegraph::GraphReadView& view,
-                      const material::MaterialNodeCatalog& catalog, Allocator& allocator) noexcept;
+    MaterialUsedNodes(const nodegraph::GraphReadView& view, const MaterialCookCatalog& catalog,
+                      Allocator& allocator) noexcept;
 
     MaterialUsedNodes(const MaterialUsedNodes&) = delete;
     MaterialUsedNodes& operator=(const MaterialUsedNodes&) = delete;
@@ -142,7 +137,7 @@ private:
 
     const nodegraph::GraphReadView& view_;
     Span<const nodegraph::Graph> graphs_;
-    const material::MaterialNodeCatalog& catalog_;
+    const MaterialCookCatalog& catalog_;
     const NamePool& names_;
     Allocator& allocator_;
     MaterialGraphChoice choice_;

@@ -155,6 +155,7 @@
 - 개정 94(2026-12-25): 7.2절 4항·12.1절 — `D3D11_SM5`의 `sampledTextures`를 16에서 128로 올렸다(사용자 결정, Renderer 결정 RN13 개정 746). D3D11은 텍스처와 구조화·raw 버퍼가 t register 128개를 함께 쓰므로 register 끝 검사를 두 상한의 합 대신 128로 본다. 장치는 단계마다 묶은 SRV slot의 끝을 기억해 그만큼만 푼다. 형식 정의가 바뀌어 D3D11 셰이더를 모두 다시 쿠킹한다.
 - 개정 95(2026-12-25): 7.2절 4항·12.1절 — `VULKAN_SM5`의 `storageBuffers`를 4에서 16으로 올렸다. Radia와 전역 거리장의 compute가 한 단계에서 구조화·raw 버퍼를 여덟까지 쓴다. 상한은 장치 요구이므로 `maxPerStageDescriptorStorageBuffers` ≥ 16인 장치가 필요하고, 데스크톱 Vulkan 장치는 모두 넘는다(개정 86의 storage image와 같은 판단). GLES와 Metal은 4 그대로다.
 - 개정 96(2026-12-26): 7.2절 1항 — 64비트 정수 이미지의 읽기 선언을 `Texture2D<uint2>`로 바꿨다(PixelFormat 개정 10).
-- 개정 97(2026-12-26): 16.3절 SSD103, 10절 값 4 — 셰이더 명령 수 통계(`ShaderCompileJob::statistics`). 워커 메시지 버전 6. 통계를 켜지 않은 job의 키와 결과는 그대로다.
-- 개정 98(2026-12-26): 16.3절 SSD104 — 머티리얼 대표 셰이더의 명령 수를 묻고 받는 표와 공급자의 처리. 라이브러리 쿠킹의 job 만들기를 함께 쓰는 함수로 뺌.
-- 개정 99(2026-12-26): 16.3절 SSD103·SSD104 — 리뷰 반영: 요청의 렌더 경로와 정점 입력, 셰이더 수, 판정이 아닌 답은 다시 물음, 원문 다시 읽기의 차례, DXIL 수의 비율.
+- 개정 97(2026-12-23, 처음 번호 93): 13절 생성물 — 모듈 규칙 `ShaderParameterModule`(생성 HLSL 가상 경로의 모듈 이름, MetaCompiler `--virtual-module`). SandboxSource는 Sandbox와 셰이더 폴더를 나눠 쓰는데 생성 경로가 `/Engine/Generated/SandboxSource/`라 include가 어긋나 self-test가 모든 장치에서 NOT RUN이었다. 시험 `Meta.ShaderParametersGenerateTablesAndHlsl`.
+- 개정 98(2026-12-26): 16.3절 SSD103, 10절 값 4 — 셰이더 명령 수 통계(`ShaderCompileJob::statistics`). 워커 메시지 버전 6. 통계를 켜지 않은 job의 키와 결과는 그대로다.
+- 개정 99(2026-12-26): 16.3절 SSD104 — 머티리얼 대표 셰이더의 명령 수를 묻고 받는 표와 공급자의 처리. 라이브러리 쿠킹의 job 만들기를 함께 쓰는 함수로 뺌.
+- 개정 100(2026-12-26): 16.3절 SSD103·SSD104 — 리뷰 반영: 요청의 렌더 경로와 정점 입력, 셰이더 수, 판정이 아닌 답은 다시 물음, 원문 다시 읽기의 차례, DXIL 수의 비율.

@@ -37,7 +37,7 @@ MakeFunctionPreviewTraits(const MaterialFunction& function) noexcept;
 // 바꾸지 않는다.
 //
 // 사용 예(EditorPackageSet::WriteDerivedCopy의 fill에서):
-//   const MaterialCookGatherContext gather{&registry, access, &opener};
+//   const MaterialCookGatherContext gather{&registry, access, &opener, &catalog.Nodes()};
 //   return BuildFunctionPreviewMaterial(gather, function, made);
 //
 // 오류: registry나 opener가 null이거나 함수에 주 그래프가 없으면 InvalidArgument, 타입이 다르면

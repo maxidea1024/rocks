@@ -409,7 +409,7 @@ Result<void> ListRows(EditorPackageSet& packages, const MaterialCookCatalog& cat
     uint64 opens = 0;
     AppliedDependencyOpener opener(packages, opens, applied, AssetId{});
     const MaterialCookGatherContext gather{
-        .registry = &registry, .access = access, .opener = &opener};
+        .registry = &registry, .access = access, .opener = &opener, .nodes = &catalog.Nodes()};
     auto listed =
         ListMaterialInstanceParameters(gather, catalog, nullptr, instance, parameters, &facts);
     if (auto kept = out.assets.TryAppend(facts.assets.View()); !kept) {

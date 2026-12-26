@@ -1,11 +1,11 @@
 #include "Translator.h"
 
-#include "CustomOutputTable.h"
 #include "LoweringContext.h"
 #include "ParameterValues.h"
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <MaterialCompiler/MaterialCustomOutputs.h>
 #include <MaterialCompiler/MaterialListedParameter.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
@@ -202,13 +202,10 @@ Result<void> Translator::CollectReachStarts(Array<usize>& out) noexcept {
             continue;
         }
 
-        bool isOutput = IsNodeType(node, CustomOutputCacheType) ||
-                        (IsFunctionOutputNode(node) && !origins_.Contains(node.id));
-        for (const CustomOutputKind& kind : CustomOutputKinds()) {
-            isOutput = isOutput || IsNodeType(node, kind.type);
-        }
-
-        if (isOutput) {
+        const MaterialNodeDefinition* found = input_.catalog.Find(node.type);
+        const bool isCustomOutput =
+            found != nullptr && IsMaterialCustomOutputNode(found->type, input_.nodes);
+        if (isCustomOutput || (IsFunctionOutputNode(node) && !origins_.Contains(node.id))) {
             if (auto added = out.TryPushBack(index); !added) {
                 return added;
             }

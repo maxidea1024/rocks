@@ -10,6 +10,7 @@
 #include <Material/Material.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialFunctionPreview.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::editor {
@@ -18,6 +19,7 @@ namespace {
 
 struct FunctionPreviewFill {
     CookDependencyOpener& opener;
+    const material::MaterialNodeSnapshot& nodes;
     ObjectHandle function{};
 };
 
@@ -25,7 +27,7 @@ Result<void> FillFunctionPreview(ObjectRegistry& registry, const ObjectAccessCon
                                  ObjectHandle made, void* user) noexcept {
     const FunctionPreviewFill& fill = *static_cast<const FunctionPreviewFill*>(user);
     const MaterialCookGatherContext gather{
-        .registry = &registry, .access = access, .opener = &fill.opener};
+        .registry = &registry, .access = access, .opener = &fill.opener, .nodes = &fill.nodes};
     return BuildFunctionPreviewMaterial(gather, fill.function, made);
 }
 
@@ -42,9 +44,15 @@ Result<void> WriteFunctionPreview(EditorPackageSet& packages, AssetId asset, Ass
         return Result<void>::Failure(function.Error());
     }
 
+    const auto nodes = material::MaterialNodeLibrary::Get().Current();
+    if (!nodes) {
+        return Result<void>::Failure(nodes.Error());
+    }
+
     uint64 opens = 0;
     AppliedDependencyOpener opener(packages, opens, applied, asset);
-    FunctionPreviewFill fill{.opener = opener, .function = function.Value()};
+    FunctionPreviewFill fill{
+        .opener = opener, .nodes = *nodes.Value(), .function = function.Value()};
     return packages.WriteDerivedCopy(asset, preview, GeneratedType<Material>::Id(),
                                      &FillFunctionPreview, &fill, path);
 }

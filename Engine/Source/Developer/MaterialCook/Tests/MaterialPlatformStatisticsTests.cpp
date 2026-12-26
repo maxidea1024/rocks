@@ -35,7 +35,8 @@ struct PlatformStatisticsScene {
     Result<void> Build(material::MaterialQualityLevel quality,
                        MaterialPlatformStatistics& out) noexcept {
         const MaterialCookGatherContext gather{scene.env.source.Get(),
-                                               scene.env.source->OwnerAccess(), &scene.opener};
+                                               scene.env.source->OwnerAccess(), &scene.opener,
+                                               &catalog.Nodes()};
         if (auto ready = prepared.Prepare(gather, catalog, scene.material); !ready) {
             return ready;
         }

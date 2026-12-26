@@ -4,6 +4,7 @@
 #include <Core/Text/NamePool.h>
 #include <MaterialCompiler/MaterialCustomOutputs.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
+#include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialSchema/MaterialNodeCatalog.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
 #include <MaterialSchema/Nodes/Utility/NamedRerouteUsageProperties.generated.h>
@@ -91,7 +92,7 @@ Span<const StringView> MaterialStaticSwitchTypeNames() noexcept {
 }
 
 MaterialUsedNodes::MaterialUsedNodes(const nodegraph::GraphReadView& view,
-                                     const material::MaterialNodeCatalog& catalog,
+                                     const MaterialCookCatalog& catalog,
                                      Allocator& allocator) noexcept
     : view_(view), graphs_(view.Document().graphs.View()), catalog_(catalog),
       names_(view.Registry().Names()), allocator_(allocator), starts_(allocator), uses_(allocator),
@@ -166,8 +167,9 @@ bool MaterialUsedNodes::IsRoot(Name type) const noexcept {
         return false;
     }
 
-    const material::MaterialNodeDefinition* definition = catalog_.Find(type);
-    return definition == nullptr || material::IsMaterialCustomOutputNode(definition->type);
+    const material::MaterialNodeDefinition* definition = catalog_.Catalog().Find(type);
+    return definition == nullptr ||
+           material::IsMaterialCustomOutputNode(definition->type, &catalog_.Nodes());
 }
 
 bool MaterialUsedNodes::IsInner(usize graph) const noexcept {
@@ -428,7 +430,7 @@ MaterialUsedNodes::PinsToFollow(const MaterialNodeIndex& place) const noexcept {
 
 Result<bool> MaterialUsedNodes::ReadBool(const nodegraph::GraphNode& node,
                                          StringView field) const noexcept {
-    const material::MaterialNodeDefinition* definition = catalog_.Find(node.type);
+    const material::MaterialNodeDefinition* definition = catalog_.Catalog().Find(node.type);
     if (definition == nullptr || definition->propertiesSchema == nullptr) {
         return Result<bool>::Failure(ErrorCode::NotFound);
     }

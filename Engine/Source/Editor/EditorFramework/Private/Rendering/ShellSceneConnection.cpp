@@ -18,6 +18,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
 #include <RenderBase/EngineShaderHost.h>
+#include <RenderBase/ProjectShaderSettings.h>
 #include <World/Subsystem.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
@@ -185,6 +186,8 @@ Result<void> ShellSceneConnection::Build(AssetPrepareService& service,
     }
 
     connection_ = Move(connection.Value());
+    connection_->SetStaticLighting(
+        render::ProjectShaderSettingsFrom(service.Manifest().shaderSettings).allowStaticLighting);
     if (auto started = connection_->Start(); !started) {
         return ShellSceneStageFailure(stage, "scene connection", started.Error());
     }

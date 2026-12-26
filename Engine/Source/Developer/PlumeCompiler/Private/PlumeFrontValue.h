@@ -25,9 +25,14 @@ struct FrontValue {
     bool stored = false;
     uint32 storedOffset = 0;
     uint32 storedSize = 0;
-    // 막힌 포트 마커면 메시지 subject 이름이다(PU8 전 dataPort 값 — 06.12.19절 PUD112). 성분이
-    // 없고, 포트 호출이 아닌 소비 자리가 UnsupportedFeature를 낸다. 오류 값이 아니다.
+    // 포트 마커면 메시지 subject 이름이다. 성분이 없고 오류 값이 아니다. 넘기는 자리는 넘기고
+    // 소비 자리가 메시지 하나를 낸다(9.8.2절): portMissing이 거짓이면 일반 dataPort 값(Blocked —
+    // UnsupportedFeature, 06.12.19절 PUD112), 참이면 값을 찾지 못한 포트 맵 읽기(Missing —
+    // PortValueMissing, PUD252)다.
     Name blockedPort;
+    bool portMissing = false;
+    // 포트 값이면 스크립트 포트 테이블 원소 번호다(성분 없음 — 9.8.2절). 아니면 FrontNone이다.
+    uint32 port = FrontNone;
 
     bool IsError() const noexcept {
         return !type.IsValid();
@@ -35,6 +40,10 @@ struct FrontValue {
 
     bool IsBlockedPort() const noexcept {
         return !blockedPort.IsNone();
+    }
+
+    bool IsPort() const noexcept {
+        return port != FrontNone;
     }
 };
 

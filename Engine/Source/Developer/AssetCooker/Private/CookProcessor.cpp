@@ -85,7 +85,7 @@ Result<void> CookProcessor::WriteCookedPackage(CookContext& context,
 
 CookProcessorTable::CookProcessorTable(Allocator& allocator, TypeRegistry& types,
                                        const CookProcessor& fallback) noexcept
-    : types_(&types), fallback_(&fallback), entries_(allocator) {
+    : types_(&types), fallback_(&fallback), entries_(allocator), derivedGenerators_(allocator) {
 }
 
 Result<void> CookProcessorTable::Register(TypeId type, const CookProcessor& processor) noexcept {
@@ -126,6 +126,21 @@ Result<const CookProcessor*> CookProcessorTable::Find(TypeId type) const noexcep
     }
 
     return Result<Out>::Success(fallback_);
+}
+
+Result<void> CookProcessorTable::AppendAlwaysPrimaryTypes(const TargetProfile& profile,
+                                                          Array<TypeId>& out) const noexcept {
+    for (const Entry& entry : entries_) {
+        if (!entry.processor->AlwaysPrimary(profile)) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(entry.type); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

@@ -110,6 +110,7 @@ LightingSplit LayeredSkyLighting(ShadingParameters shading, LayeredSkyInput sky)
     const LayeredSlab slab = shading.slab;
     const float NoV = saturate(dot(sky.normal, sky.cameraVector));
     const bool skyPresent = SkyLightingPresent();
+    const bool skyDiffusePresent = SkyLightingSurfaceDiffusePresent(shading.staticLighting);
     const float skyVisibility = min(sky.gbufferAo, sky.screenAo);
     LightingSplit result = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
     if (shading.shadingModel == ShadingModelClearCoat) {
@@ -117,7 +118,7 @@ LightingSplit LayeredSkyLighting(ShadingParameters shading, LayeredSkyInput sky)
         result = DeferredSkyLightingSurface(shading, sky.normal, sky.cameraVector, shading.roughness, sky.gbufferAo,
                                             sky.screenAo, sky.position, sky.svPosition, sky.viewDepth, ssr);
     } else {
-        if (SkyLightingDiffusePresent()) {
+        if (skyDiffusePresent) {
             const float3 front = SkyLightingShDiffuse(sky.normal) * skyLightColor.rgb * LayeredSkyDiffuseColor(shading);
             result.diffuse = skyVisibility * (front + SkyLightingBackfaceDiffuse(shading, sky.normal));
         }
@@ -130,7 +131,7 @@ LightingSplit LayeredSkyLighting(ShadingParameters shading, LayeredSkyInput sky)
         result.diffuse *= below;
         result.specular *= below;
         // fuzz의 환경광은 방향성이 약해 확산 SH로 받는다. 산란 확산광이 아니므로 반사 몫에 더한다.
-        if (SkyLightingDiffusePresent()) {
+        if (skyDiffusePresent) {
             result.specular += skyVisibility * SkyLightingShDiffuse(sky.normal) * skyLightColor.rgb * slab.fuzzColor *
                                (slab.fuzzAmount * LayeredFuzzAlbedo(slab.fuzzRoughness, NoV));
         }

@@ -197,8 +197,8 @@ public:
     Result<ObjectHandle> OpenFunction(AssetId function) noexcept;
 
 private:
-    // definition이 선언한 참조 가운데 에셋을 저절로 넣는 첫 것이다(텍스처·함수·컬렉션 — 없으면
-    // null).
+    // definition이 선언한 참조 가운데 에셋을 저절로 넣는 첫 것이다(텍스처·함수·컬렉션, 배열 원소의
+    // 참조 제외 — 없으면 null).
     static const material::MaterialAssetReferenceField*
     FilledReference(const material::MaterialNodeDefinition* definition) noexcept;
     // definition이 선언한 첫 텍스처나 Sparse Volume Texture 참조다(없으면 null).

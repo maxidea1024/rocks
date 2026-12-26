@@ -4,7 +4,7 @@
 #include <MaterialCook/MaterialCookProcessor.h>
 
 // 머티리얼 함수(MaterialFunctionBase 파생)의 의존 판정이다(Docs/Design/MaterialSystem 12.8절
-// 개정 178). 함수는 EditorOnly라 쿠킹 대상이 아니다. 내용은 부르는 머티리얼에 펼쳐지므로, 대상
+// 개정 184). 함수는 EditorOnly라 쿠킹 대상이 아니다. 내용은 부르는 머티리얼에 펼쳐지므로, 대상
 // 계산은 함수를 거쳐 그 함수가 읽는 텍스처·컬렉션·profile과 안에서 부르는 함수까지 따라간다.
 //
 // 사용 예(호스트 — Material 처리기를 등록한 뒤):

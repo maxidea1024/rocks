@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
@@ -51,6 +52,8 @@ public:
     static constexpr int32 DefaultDiaphragmBladeCount = 7;
     // 사용자 지정 near clip 기본값(cm)이다(UE GNearClippingPlane 기본 10).
     static constexpr double DefaultCustomNearClippingPlane = 10.0;
+    // 편집한 near clip의 최소(cm)다(0보다 커야 한다).
+    static constexpr double MinCustomNearClippingPlane = 0.001;
     // SetFieldOfView 재정의가 받는 범위(도, 끝 제외)다.
     static constexpr double MaxLensFieldOfView = 180.0;
 
@@ -120,11 +123,11 @@ public:
     Result<void> SetCurrentAperture(double aperture) noexcept;
 
     void SetExposureMethod(CameraExposureMethod method) noexcept {
-        exposureMethod_ = method;
+        ChangeField(&CinematicCameraComponent::AssignExposureMethod, method);
     }
 
     void SetOverrideCustomNearClippingPlane(bool overrides) noexcept {
-        overrideCustomNearClippingPlane_ = overrides;
+        ChangeField(&CinematicCameraComponent::AssignOverrideCustomNearClippingPlane, overrides);
     }
 
     // 오류: 양의 유한 값이 아니면 InvalidArgument(값 그대로).
@@ -163,48 +166,65 @@ protected:
     // 로드·생성 뒤 값을 렌즈 범위로 자른다(UE PostLoad·PostInitProperties의 RecalcDerivedData).
     Result<void> OnAwake() noexcept override;
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 최대 초점 거리를 편집하면 최소를 맞춘다(편집한 쪽을 둔다 — UE PostEditChangeProperty).
+    void AfterEdit(const EditChange& change) noexcept;
+    bool CanEditField(const EditQuery& query) const noexcept override;
+    Result<void> AddLinkedFields(Guid field, EditCompanions& out) const noexcept override;
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
     // 시험이 리플렉션 로드 대신 잘못된 저장값을 넣는다(Tests/CinematicCameraComponentTests.cpp).
     friend struct CinematicCameraComponentTestAccess;
 
     // 전체 값이 맞으면 ClampToLens 결과를 필드에 되쓴다(UE RecalcDerivedData).
     void RecalcDerivedData() noexcept;
-    // ClampToLens 결과 가운데 바뀐 칸을 필드에 쓴다(변경 통지 없음).
+    // ClampToLens 결과 가운데 바뀐 필드를 쓰고 알린다.
     void WriteBackClamped(const CinematicLensSetup& clamped) noexcept;
     // 추적 대상 Actor root의 월드 Transform을 out에 쓴다(없거나 풀리지 않으면 거짓).
     bool ResolveTrackedTransform(Transform& out) const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "filmback", Edit, Category = "Current Camera Settings",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "filmback", Edit, Category = "Current Camera Settings",
                    Help = "Sensor size and offset of the camera.")
     CameraFilmbackSettings filmback_;
-    ROCKS_PROPERTY(ReadOnly, Name = "lensSettings", Edit, Category = "Current Camera Settings",
-                   Help = "Physical limits of the lens.")
+    ROCKS_SETTER(AssignFilmback, filmback_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "lensSettings", Edit,
+                   Category = "Current Camera Settings", Help = "Physical limits of the lens.")
     CameraLensSettings lensSettings_;
-    ROCKS_PROPERTY(ReadOnly, Name = "focusSettings", Edit, Category = "Current Camera Settings",
-                   Help = "How the camera focuses.")
+    ROCKS_SETTER(AssignLensSettings, lensSettings_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "focusSettings", Edit,
+                   Category = "Current Camera Settings", Help = "How the camera focuses.")
     CameraFocusSettings focusSettings_;
-    ROCKS_PROPERTY(ReadOnly, Name = "cropSettings", Edit, Category = "Current Camera Settings",
-                   Help = "Crop applied to the sensor.")
+    ROCKS_SETTER(AssignFocusSettings, focusSettings_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "cropSettings", Edit,
+                   Category = "Current Camera Settings", Help = "Crop applied to the sensor.")
     PlateCropSettings cropSettings_;
-    ROCKS_PROPERTY(ReadOnly, Name = "currentFocalLength", Edit,
+    ROCKS_SETTER(AssignCropSettings, cropSettings_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "currentFocalLength", Edit,
                    Category = "Current Camera Settings", Units = "Millimeters",
                    Help = "Current focal length of the lens.")
     double currentFocalLength_ = CinematicLensSetup::DefaultFocalLength;
-    ROCKS_PROPERTY(ReadOnly, Name = "currentAperture", Edit, Category = "Current Camera Settings",
-                   Help = "Current aperture as an f-stop.")
+    ROCKS_SETTER(AssignCurrentFocalLength, currentFocalLength_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "currentAperture", Edit,
+                   Category = "Current Camera Settings", Help = "Current aperture as an f-stop.")
     double currentAperture_ = CinematicLensSetup::DefaultAperture;
-    ROCKS_PROPERTY(ReadOnly, Name = "exposureMethod", Edit, Category = "Current Camera Settings",
-                   Help = "Whether the lens drives exposure.")
+    ROCKS_SETTER(AssignCurrentAperture, currentAperture_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "exposureMethod", Edit,
+                   Category = "Current Camera Settings", Help = "Whether the lens drives exposure.")
     CameraExposureMethod exposureMethod_ = CameraExposureMethod::Enabled;
-    ROCKS_PROPERTY(ReadOnly, Name = "overrideCustomNearClippingPlane", Edit,
+    ROCKS_SETTER(AssignExposureMethod, exposureMethod_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "overrideCustomNearClippingPlane", Edit,
                    Category = "Current Camera Settings",
                    Help = "Use the custom near clipping plane instead of the global one.")
     bool overrideCustomNearClippingPlane_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "customNearClippingPlane", Edit,
+    ROCKS_SETTER(AssignOverrideCustomNearClippingPlane, overrideCustomNearClippingPlane_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "customNearClippingPlane", Edit,
                    Category = "Current Camera Settings", Min = 0, ExclusiveMin,
                    EnableIf = "overrideCustomNearClippingPlane", Units = "Centimeters",
                    Help = "Near clipping plane used when the override is on.")
     double customNearClippingPlane_ = DefaultCustomNearClippingPlane;
+    ROCKS_SETTER(AssignCustomNearClippingPlane, customNearClippingPlane_)
 
     ROCKS_NATIVE() CinematicFocusState focusState_;
     // 잘못된 값의 Error를 이미 남겼다(정상 view가 한 번 나면 내린다).

@@ -20,6 +20,7 @@
 #include <Material/MaterialFunctionInstance.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
+#include <MaterialCook/MaterialCookCatalog.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialFunctionChain.h>
 #include <MaterialCook/MaterialFunctionInstancePreview.h>
@@ -84,8 +85,10 @@ Result<ObjectHandle> MaterialFunctionInstanceStandIn::Refresh() noexcept {
     EditorPackageSet& packages = sources_.packages;
     uint64 opens = 0;
     AppliedDependencyOpener opener(packages, opens, sources_.applied, sources_.asset);
-    const MaterialCookGatherContext gather{
-        .registry = &packages.Registry(), .access = packages.Access(), .opener = &opener};
+    const MaterialCookGatherContext gather{.registry = &packages.Registry(),
+                                           .access = packages.Access(),
+                                           .opener = &opener,
+                                           .nodes = &sources_.catalog.Nodes()};
     MaterialFunctionChain chain;
     Result<void> done = ReadMaterialFunctionChain(gather, sources_.instance, chain);
     // 읽지 못했어도 고치면 다시 읽을 수 있게, 읽은 데까지는 기억한다.
@@ -117,8 +120,10 @@ Result<ObjectHandle> MaterialFunctionInstanceStandIn::RefreshValues() noexcept {
     EditorPackageSet& packages = sources_.packages;
     uint64 opens = 0;
     AppliedDependencyOpener opener(packages, opens, sources_.applied, sources_.asset);
-    const MaterialCookGatherContext gather{
-        .registry = &packages.Registry(), .access = packages.Access(), .opener = &opener};
+    const MaterialCookGatherContext gather{.registry = &packages.Registry(),
+                                           .access = packages.Access(),
+                                           .opener = &opener,
+                                           .nodes = &sources_.catalog.Nodes()};
     auto filled = FillOwn(gather);
     return filled ? Result<ObjectHandle>::Success(own_.Object())
                   : Result<ObjectHandle>::Failure(filled.Error());

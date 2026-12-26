@@ -175,8 +175,8 @@ MaterialEditorWindow::~MaterialEditorWindow() noexcept {
 
 Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) noexcept {
     if (args.editor == nullptr || !args.commandSet || args.extensions == nullptr ||
-        args.registry == nullptr || args.nodes == nullptr || !args.visuals ||
-        args.preferences == nullptr) {
+        args.registry == nullptr || args.nodes == nullptr || args.catalog == nullptr ||
+        !args.visuals || args.preferences == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -373,6 +373,7 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     if (IsFunctionWindow()) {
         auto standIn = UniquePtr<MaterialFunctionStandIn>::TryMake(
             allocator_, MaterialFunctionStandIn::Sources{.packages = packages,
+                                                         .catalog = *args.catalog,
                                                          .function = editor.details.object,
                                                          .asset = asset_,
                                                          .applied = editor.appliedEdits});
