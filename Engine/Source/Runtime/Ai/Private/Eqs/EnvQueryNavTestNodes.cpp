@@ -1,5 +1,6 @@
 // navmesh 시험 노드다(UE UEnvQueryTest_Project·_Pathfinding·_PathfindingBatch —
 // Docs/Design/AiRuntime 12.6절).
+#include "EnvQueryDescription.h"
 #include "EnvQueryTraceHelpers.h"
 
 #include <Ai/AiTypes.h>
@@ -93,6 +94,13 @@ public:
                    projection.mode == EnvQueryTrace::GeometryByProfile) {
             RunGeometry(query);
         }
+    }
+
+    void DescribeDetailsTo(const EnvQueryDescribeContext& context,
+                           StringBuilderBase& out) const noexcept override {
+        eqs_text::AppendTraceTarget(context, projection, out);
+        out.Append(", ");
+        AppendRules(context, "projected", out);
     }
 
     eqs_trace::EnvTraceRuntime projection;
@@ -247,6 +255,30 @@ public:
         }
     }
 
+    void DescribeTo(const EnvQueryDescribeContext& describe,
+                    StringBuilderBase& out) const noexcept override {
+        out.AppendFormat("{}: {} ", NodeName(), ModeText());
+        eqs_text::AppendFromOrTo(describe, pathFromContext, context, out);
+    }
+
+    void DescribeDetailsTo(const EnvQueryDescribeContext& describe,
+                           StringBuilderBase& out) const noexcept override {
+        // PathExist는 이 설정을 쓰지 않는다.
+        if (testMode != EnvTestPathfinding::PathExist &&
+            (skipUnreachable.IsDynamic() || skipUnreachable.defaultValue)) {
+            // 점수만 매기는 시험은 길이 없는 item을 버리지 않는다.
+            out.Append(IsFiltering() ? "discard unreachable" : "score unreachable as 0");
+            if (skipUnreachable.IsDynamic()) {
+                out.Append(": ");
+                eqs_text::AppendValue(describe, skipUnreachable, out);
+            }
+
+            out.Append(", ");
+        }
+
+        AppendRules(describe, "existing path", out);
+    }
+
     const NavQueryFilter* Filter() const noexcept {
         return useFilter ? &filter : nullptr;
     }
@@ -275,6 +307,20 @@ public:
     Guid navDataOverrideContext;
     EnvTestPathfinding testMode = EnvTestPathfinding::PathExist;
     bool useFilter = false;
+
+private:
+    StringView ModeText() const noexcept {
+        switch (testMode) {
+        case EnvTestPathfinding::PathCost:
+            return "PathCost";
+        case EnvTestPathfinding::PathLength:
+            return "PathLength";
+        case EnvTestPathfinding::PathExist:
+            break;
+        }
+
+        return "PathExist";
+    }
 };
 
 // --- PathfindingBatch ---
@@ -283,6 +329,12 @@ class PathfindingBatchRuntime final : public PathfindingRuntime {
 public:
     explicit PathfindingBatchRuntime(Allocator& allocator) noexcept
         : PathfindingRuntime(allocator) {
+    }
+
+    void DescribeTo(const EnvQueryDescribeContext& describe,
+                    StringBuilderBase& out) const noexcept override {
+        PathfindingRuntime::DescribeTo(describe, out);
+        out.Append(" [batch]");
     }
 
     void RunTest(EnvQueryInstance& query) const noexcept override {

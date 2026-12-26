@@ -5,6 +5,7 @@
 #include <InputActions/ActionNameDictionary.h>
 #include <InputActions/ActionNameDictionaryBuilder.h>
 #include <Platform/File.h>
+#include <Projects/ProjectPluginSet.h>
 #include <Tags/TagDictionary.h>
 #include <Tags/TagDictionaryBuilder.h>
 
@@ -12,6 +13,8 @@
 namespace rocks {
 
 namespace {
+
+constexpr StringView SparksConfigDirectoryName = "Config";
 
 // config를 out에 한 번만 더한다(빈 이름은 건너뛴다).
 Result<void> AddSparksConfigDirectory(Allocator& allocator, StringView config,
@@ -34,6 +37,17 @@ Result<void> AddSparksConfigDirectory(Allocator& allocator, StringView config,
     return out.TryPushBack(Move(copy));
 }
 
+// root의 `Config`를 out에 한 번만 더한다.
+Result<void> AddSparksConfigUnder(Allocator& allocator, StringView root,
+                                  Array<String>& out) noexcept {
+    auto config = Path::Combine(allocator, root, SparksConfigDirectoryName);
+    if (!config) {
+        return Result<void>::Failure(config.Error());
+    }
+
+    return AddSparksConfigDirectory(allocator, config.Value().View(), out);
+}
+
 // 원천 폴더 config/name을 builder에 더한다(없는 폴더는 건너뛴다).
 template <class Builder>
 Result<void> AddSparksSourceDirectory(Allocator& allocator, Builder& builder, StringView config,
@@ -50,20 +64,26 @@ Result<void> AddSparksSourceDirectory(Allocator& allocator, Builder& builder, St
 
 Result<void> CollectSparksConfigDirectories(Allocator& allocator, StringView engineDirectory,
                                             StringView projectConfigDirectory,
+                                            const ProjectPluginSet& plugins,
                                             Array<String>& out) noexcept {
     if (!engineDirectory.IsEmpty()) {
-        auto engineConfig = Path::Combine(allocator, engineDirectory, "Config");
-        if (!engineConfig) {
-            return Result<void>::Failure(engineConfig.Error());
+        if (auto added = AddSparksConfigUnder(allocator, engineDirectory, out); !added) {
+            return added;
         }
+    }
 
-        if (auto added = AddSparksConfigDirectory(allocator, engineConfig.Value().View(), out);
+    if (auto added = AddSparksConfigDirectory(allocator, projectConfigDirectory, out); !added) {
+        return added;
+    }
+
+    for (usize index = 0; index < plugins.Count(); ++index) {
+        if (auto added = AddSparksConfigUnder(allocator, plugins.At(index).Directory(), out);
             !added) {
             return added;
         }
     }
 
-    return AddSparksConfigDirectory(allocator, projectConfigDirectory, out);
+    return Result<void>::Success();
 }
 
 Result<void> AddSparksTagSources(Allocator& allocator, tags::TagDictionaryBuilder& builder,

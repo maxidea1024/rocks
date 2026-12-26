@@ -62,6 +62,7 @@ void EnvQueryItemIterator::InitItemScore() noexcept {
     itemScore_ = 0.0f;
     passed_ = true;
     forced_ = false;
+    failedValue_ = {};
 }
 
 void EnvQueryItemIterator::SetScore(EnvTestPurpose purpose, EnvTestFilterType filterType,
@@ -94,6 +95,8 @@ void EnvQueryItemIterator::SetScore(EnvTestPurpose purpose, EnvTestFilterType fi
     if (passedTest) {
         SetScoreInternal(score);
         ++numPassedForItem_;
+    } else if (!failedValue_.HasValue()) {
+        failedValue_ = score;
     }
 
     ++numTestsForItem_;
@@ -135,6 +138,8 @@ void EnvQueryItemIterator::SetScore(EnvTestPurpose purpose, EnvTestFilterType fi
     if (passedTest || !filtering_) {
         SetScoreInternal(passedTest ? 1.0f : 0.0f);
         ++numPassedForItem_;
+    } else if (!failedValue_.HasValue()) {
+        failedValue_ = score ? 1.0f : 0.0f;
     }
 
     ++numTestsForItem_;
@@ -183,6 +188,7 @@ void EnvQueryItemIterator::CheckItemPassed() noexcept {
 void EnvQueryItemIterator::HandleFailedTestResult() noexcept {
     itemScore_ = -1.0f;
     query_.items[static_cast<usize>(currentItem_)].Discard();
+    query_.NoteFailure(static_cast<usize>(currentItem_), failedValue_);
     --query_.numValidItems_;
 }
 

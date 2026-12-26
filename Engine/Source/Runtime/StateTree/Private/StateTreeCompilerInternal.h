@@ -18,6 +18,7 @@
 #include <Object/PropertyBag.h>
 #include <StateTree/StateTree.h>
 #include <StateTree/StateTreeBuildContext.h>
+#include <StateTree/StateTreeStateTarget.h>
 #include <StateTree/StateTreeExternalDataHandle.h>
 #include <StateTree/StateTreeLinker.h>
 #include <StateTree/StateTreeSchema.h>
@@ -47,6 +48,7 @@ public:
     Result<SharedPtr<const StateTreeTemplate>> Compile(ObjectHandle tree) noexcept;
 
 private:
+    friend class StateTreeBuildContext;
     friend class StateTreeLinker;
     friend class StateTreeBindingCompiler;
 
@@ -304,9 +306,10 @@ private:
     // 전환의 event를 대상 상태도 쓸 수 있는지다(UE IsSubsetOfAnotherDesc — 하위 태그도 거부한다).
     Result<bool> AreEventsCompatible(const StateTreeCompactEventDesc& state,
                                      const StateTreeCompactEventDesc& transition) noexcept;
-    void ResolveTransitionTarget(uint16 stateIndex, const StateTreeStateLink& link,
-                                 const DiagnosticPlace& where,
-                                 StateTreeCompactTransition& compact) noexcept;
+    // stateIndex를 기준으로 link를 푼다. 전역 노드면 NoEditorParent다. 오류는 Error·Fail 뒤
+    // InvalidArgument다.
+    Result<StateTreeStateTarget> ResolveLink(uint16 stateIndex, const StateTreeStateLink& link,
+                                             const DiagnosticPlace& where) noexcept;
     uint16 NextSelectableSibling(uint16 stateIndex) const noexcept;
     uint16 EditorRoot(uint16 stateIndex) const noexcept;
 

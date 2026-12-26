@@ -148,9 +148,12 @@ PlayerController Tick의 회전 갱신(UE `UpdateRotation`)이 지금의 "contro
 
 ### 37.6 직전 프레임 view·camera cut
 
+- `HasView()`는 `UpdateCamera`가 한 번이라도 돌았는지다(UE `GetCameraCacheTime() > 0`).
 - `View()`는 이번 프레임 결과, `LastFrameView()`는 그 앞 결과다(UE `CameraCachePrivate`·`LastFrameCameraCachePrivate`, `FillCameraCache` — `PCM:1047–1063`). 같은 프레임(`GameClock::FrameIndex`)에 두 번 갱신하면 직전 값은 앞 프레임 것을 지킨다(UE는 World 시간으로 같은 판정).
 - 전환 시작의 나가는 view는 직전 갱신의 고정용 view(`OnUpdateView` 전 값, 37.3절 4단계)다. `UpdateCamera`를 한 번도 하지 않았으면 기본값(원점)이다(UE와 같다).
 - `SetCameraCutThisFrame()`(UE `SetGameCameraCutThisFrame`): 표지를 세운다. 다음 `UpdateCamera`가 결과 `cameraCut`에 옮기고 표지를 내린다(ERD99). view target 전환 자체는 cut을 세우지 않는다(UE와 같다 — 순간 이동처럼 필요한 쪽이 부른다).
+
+- **화면용 시점.** 디버그 카메라처럼 게임은 그대로 두고 화면만 다른 자리에서 볼 때 쓴다. `SetOutputOverride(view)`로 두고 `ClearOutputOverride()`로 뺀다. 화면을 그리는 쪽은 `OutputView()`를 읽는다. 두지 않았으면 `View()`와 같다. 두거나 뺀 프레임과 다음 프레임에는 `cameraCut`이 참이다. 둔 동안 `LodDistanceFactor()`와 `CollectPostProcessLayers()`도 그 시점의 것이고, 화면을 그리는 쪽은 fade를 적용하지 않는다(`HasOutputOverride()`). `View()`와 `PlayerViewPoint`는 바뀌지 않는다. 까닭은 [게임플레이 디버거 5.3절](../GameplayDebugger/05-CameraAndGameUi.ko.md)에 있다.
 
 ### 37.7 UE와 다른 점
 
@@ -233,7 +236,8 @@ UE `UCameraShakeBase`(`CSB` = `Engine/Source/Runtime/Engine/Private/Camera/Camer
 - `StartCameraShakePattern(UniquePtr<CameraShakePattern>, params)` → `Result<CameraShakeHandle>`: 사용자 패턴(UE 사용자 패턴 클래스·`Initializer` — single instance에 걸리지 않는다). null은 InvalidArgument.
 - `StopCameraShake(handle, immediately = true)`, `StopAllInstancesOfCameraShake(definition, immediately = true)`, `StopAllCameraShakes(immediately = true)`(UE 기본값 bImmediately 참). 낡은 핸들은 무시한다.
 - `IsCameraShakeActive(handle)`(blend out 중은 참, 갱신 중 즉시 정지해 정리를 기다리면 거짓 — 정리 전 single instance 재시작은 그 인스턴스를 되살린다, UE 목록 항목 재시작과 같다), `SetCameraShakeScale(handle, scale)`(UE `ShakeScale` 쓰기 — 다음 갱신부터, 낡은 handle은 StaleHandle), `ShakeModifier()`(없으면 null).
-- 정적 `CalcRadialShakeScale(director, epicenter, innerRadius, outerRadius, falloff)`(UE `PCM:1339`): inner < outer면 `(1 − clamp((거리 − inner) / (outer − inner), 0, 1))^falloff`(falloff 0이면 outer 밖도 1 — UE와 같다), 아니면 거리 < inner면 1·아니면 0(경계는 0). 거리는 Director의 마지막 view 위치(UE `GetCameraLocation`)다.
+- 정적 `CalcRadialShakeScale(director, epicenter, innerRadius, outerRadius, falloff)`(UE `PCM:1339`): inner < outer면 `(1 − clamp((거리 − inner) / (outer − inner), 0, 1))^falloff`(falloff 0이면 outer 밖도 1 — UE와 같다), 아니면 거리 < inner면 1·아니면 0(경계는 0). 거리는 Director의 마지막 view 위치(UE `GetCameraLocation`)다. 거리를 바로 주는 판 `CalcRadialShakeScale(distance, innerRadius, outerRadius, falloff)`도 있다.
+- `CanStartCameraShake(definition)`: 정의로 시작할 수 있는지다(패턴이 하나 이상이고 모든 값이 유한하다). 에셋 검사가 쓴다.
 - 정적 `PlayWorldCameraShake(world, definition, epicenter, inner, outer, falloff = 1, orientTowardsEpicenter = false)`(UE `PCM:1359`): World의 PlayerController마다 Director가 있으면 배율을 계산해 시작한다(배율 0도 시작한다 — UE와 같다). 시작하지 못한 Director는 Warning이다. `orientTowardsEpicenter`이고 Pawn이 있으면 UserDefined, 공간 회전은 `(epicenter − view 위치)`의 회전이다.
 - `CameraShakeHandle`은 Director 안 증가 번호다(0 = null). UE는 인스턴스 UObject 포인터를 돌려준다(37.7절 13항).
 

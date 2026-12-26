@@ -64,4 +64,71 @@ TEST(PlumeCompiler_CompileMessageFormatText) {
     CHECK(FormatPlumeCompileMessage(unknown).IsEmpty());
 }
 
+TEST(PlumeCompiler_CompileMessageFormatPortText) {
+    // PU8b1 포트 메시지 열 개의 문구 golden이다(9.8.10절 —
+    // Docs/Design/Plume/09-DataPorts/09.8-Pu8bPortCompile.ko.md).
+    using Code = PlumeCompileMessageCode;
+    struct PortText {
+        Code code;
+        StringView subject;
+        StringView text;
+    };
+
+    const PortText expected[] = {
+        {Code::PortTypeUnknown, "PlumeNoSuchPort",
+         "Port type PlumeNoSuchPort is not a registered data port type"},
+        {Code::PortFunctionUnknown, "scale",
+         "Port function scale does not exist on this port type"},
+        {Code::PortFunctionVersionMismatch, "Scale",
+         "Port function Scale is out of date; upgrade the call before compiling"},
+        {Code::PortFunctionVersionNewer, "Scale",
+         "Port function Scale was made by a newer version of the port; this engine cannot "
+         "compile it"},
+        {Code::PortFunctionTargetUnsupported, "GpuOnly",
+         "Port function GpuOnly is not available on this simulation target"},
+        {Code::PortFunctionRoleUnsupported, "Emit",
+         "Port function Emit cannot be called in this script stage"},
+        {Code::PortSpecifierInvalid, "Mode",
+         "Port function specifier Mode is unknown or set more than once"},
+        {Code::PortCallUnbound, "Fixture",
+         "Port function call pin Fixture is not connected to a port"},
+        {Code::PortValueMissing, "Local.Fx",
+         "No port value is available for Local.Fx; connect or write a port before using it"},
+        {Code::PortParameterUnbound, "User.Fx",
+         "Port parameter User.Fx is not declared by the system"},
+    };
+
+    for (const PortText& entry : expected) {
+        CHECK(FormatResolved(entry.code, entry.subject).View() == entry.text);
+        CHECK(PlumeCompileMessageSeverity(entry.code) == PlumeCompileSeverity::Error);
+    }
+}
+
+TEST(PlumeCompiler_CompileMessageFormatPortSourceText) {
+    // PU8c1 포트 근원 풀이 메시지 셋의 문구 golden이다(9.9.7절 —
+    // Docs/Design/Plume/09-DataPorts/09.9-Pu8cPortCook.ko.md).
+    using Code = PlumeCompileMessageCode;
+    struct PortText {
+        Code code;
+        StringView subject;
+        StringView text;
+    };
+
+    const PortText expected[] = {
+        {Code::PortParameterUnwritten, "System.Fx",
+         "Port parameter System.Fx is read but nothing writes it"},
+        {Code::PortParameterAssignedTwice, "System.Fx",
+         "Port parameter System.Fx is given two different port values"},
+        {Code::PortParameterBindingCycle, "System.A",
+         "Port parameter System.A is part of a binding cycle"},
+    };
+
+    for (const PortText& entry : expected) {
+        CHECK(FormatResolved(entry.code, entry.subject).View() == entry.text);
+        CHECK(PlumeCompileMessageSeverity(entry.code) == PlumeCompileSeverity::Error);
+    }
+
+    CHECK(PlumeCompileMessageCodeCount == static_cast<uint32>(Code::PortParameterBindingCycle) + 1);
+}
+
 } // namespace rocks::plume_compiler_test

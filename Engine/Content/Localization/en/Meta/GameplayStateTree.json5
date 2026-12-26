@@ -4,57 +4,433 @@
   "culture": "en",
   "domain": "GameplayStateTree",
   "texts": {
+    "004fdd8c-a622-9588-4302-51f1be500724": {
+      "source": "State Tree Script Condition Node",
+      "context": "rocks::StateTreeScriptConditionNode DisplayName"
+    },
+    "03855053-c2e5-b65c-70a0-9ebc035ed4fd": {
+      "source": "Current Run Status",
+      "context": "rocks::StateTreeScriptTransition::currentRunStatus DisplayName"
+    },
+    "084818ff-1857-df84-994e-ae8d802e4a46": {
+      "source": "State Tree Ai Component",
+      "context": "rocks::StateTreeAiComponent DisplayName"
+    },
     "091bff71-1ee1-518c-6b08-c3d72f361134": {
       "source": "Context Actor Class",
       "context": "rocks::StateTreeComponentSchema::contextActorClass DisplayName"
+    },
+    "09e7bac5-12a2-1aca-b4f6-a3099cb84774": {
+      "source": "Script Class",
+      "context": "rocks::StateTreeScriptTaskNode::scriptClass DisplayName"
+    },
+    "0c87c947-2d82-f23a-364e-b7c5ca3ef4c8": {
+      "source": "Should Call Tick Only on Events",
+      "context": "rocks::StateTreeScriptTaskNode::shouldCallTickOnlyOnEvents DisplayName"
+    },
+    "0fb4a594-bb3e-9243-ff60-d2fd9026daf5": {
+      "source": "Dispatchers",
+      "context": "rocks::StateTreeScriptTaskInstanceData::dispatchers DisplayName"
+    },
+    "12127da1-bedb-6f7b-7160-3bf6184265dd": {
+      "source": "Result",
+      "context": "rocks::StateTreeRunEnvQueryTaskInstanceData::result DisplayName"
+    },
+    "1613504f-37c6-664f-5411-2b1d511f9ac1": {
+      "source": "Bindable Text",
+      "context": "rocks::StateTreeDebugTextTaskInstanceData::bindableText DisplayName"
+    },
+    "175fc5e7-c566-188c-df42-b5e16cf6cc42": {
+      "source": "State Links",
+      "context": "rocks::StateTreeScriptTaskNode::stateLinks DisplayName"
+    },
+    "19132abf-27f1-052a-5843-01e19ffe220f": {
+      "source": "Instance",
+      "context": "rocks::StateTreeRunEnvQueryTask::instance DisplayName"
+    },
+    "1c014e86-cfd8-5ed4-6062-67e70cd18322": {
+      "source": "State tree to run on this component.",
+      "context": "rocks::StateTreeComponent::stateTree_ Help"
+    },
+    "1c893f93-8bfe-6db1-66de-0481f0e96a7f": {
+      "source": "Random deviation added to each interval.",
+      "context": "rocks::BtTaskRunStateTree::randomDeviation Help"
+    },
+    "1de446db-7b3e-5fb3-3179-67312ee8c038": {
+      "source": "Listener",
+      "context": "rocks::StateTreeScriptListener::listener DisplayName"
     },
     "209bc32b-df0a-f4a4-1ad0-5804608282b0": {
       "source": "State Tree Get Actor Location Property Function Instance Data",
       "context": "rocks::StateTreeGetActorLocationPropertyFunctionInstanceData DisplayName"
     },
+    "2127ef68-bdb0-f934-ddd8-2f7bdff3057e": {
+      "source": "State Tree Script Evaluator",
+      "context": "rocks::StateTreeScriptEvaluator DisplayName"
+    },
+    "2472d88c-91e9-dec5-75e0-fc3d3872d74d": {
+      "source": "Instance",
+      "context": "rocks::StateTreeScriptConsiderationNode::instance DisplayName"
+    },
+    "248d7fca-a3cb-1e2a-934d-ae0611686abd": {
+      "source": "Instance",
+      "context": "rocks::StateTreeScriptEvaluatorNode::instance DisplayName"
+    },
     "282c67fe-5f8d-42c1-4046-b03097f37a03": {
       "source": "Output",
       "context": "rocks::StateTreeGetActorLocationPropertyFunctionInstanceData::output DisplayName"
+    },
+    "2ba60378-22dd-b977-7bee-50324da3f894": {
+      "source": "Filter",
+      "context": "rocks::StateTreeMoveToTaskInstanceData::filter DisplayName"
+    },
+    "2e79e3ac-fe24-1d2d-1221-5aa5cd1896ac": {
+      "source": "Instance",
+      "context": "rocks::StateTreeScriptTaskNode::instance DisplayName"
+    },
+    "2ed03659-eddf-c0ae-3853-1bfd7ad3ef39": {
+      "source": "Outputs",
+      "context": "rocks::StateTreeScriptNodeInstanceData::outputs DisplayName"
+    },
+    "3174c5a1-14e7-bc06-fd96-5f157c66a56f": {
+      "source": "Run Mode",
+      "context": "rocks::StateTreeRunEnvQueryTaskInstanceData::runMode DisplayName"
+    },
+    "32a48226-6187-e750-d5ab-b45484ccdab4": {
+      "source": "Query Config",
+      "context": "rocks::StateTreeRunEnvQueryTaskInstanceData::queryConfig DisplayName"
+    },
+    "32b79442-10b6-6dad-e97e-eabf56f0381a": {
+      "source": "State Tree Script Task Node",
+      "context": "rocks::StateTreeScriptTaskNode DisplayName"
+    },
+    "35e57810-3ad5-3233-ab5b-0cdb8437869f": {
+      "source": "Interval",
+      "context": "rocks::BtTaskRunStateTree::interval DisplayName"
+    },
+    "37f2e56b-ec18-2ca1-8881-83bfc9008d5f": {
+      "source": "Script Class",
+      "context": "rocks::StateTreeScriptConsiderationNode::scriptClass DisplayName"
+    },
+    "39337d74-65e8-9b5d-3ef2-0df2594edc9c": {
+      "source": "References",
+      "context": "rocks::StateTreeScriptNodeInstanceData::references DisplayName"
+    },
+    "397f62f1-96ce-f4db-abce-c8de45002844": {
+      "source": "Allow Partial Path",
+      "context": "rocks::StateTreeMoveToTaskInstanceData::allowPartialPath DisplayName"
+    },
+    "3a152705-e0dc-d5b5-8cd8-b1179e8b3508": {
+      "source": "Replaces the state trees of linked states that have a matching tag.",
+      "context": "rocks::StateTreeComponent::linkedStateTreeOverrides_ Help"
+    },
+    "3d211c53-6e6b-851a-e99d-5e1b0b9e53c7": {
+      "source": "Script Class",
+      "context": "rocks::StateTreeScriptConditionNode::scriptClass DisplayName"
+    },
+    "3e122f8f-66be-bd1e-98dd-55541134a83c": {
+      "source": "Injection Tag",
+      "context": "rocks::BtTaskRunDynamicStateTree::injectionTag DisplayName"
+    },
+    "3f25f04e-e80c-f3bb-a51b-67cc3be515db": {
+      "source": "Bt Task Run Dynamic State Tree",
+      "context": "rocks::BtTaskRunDynamicStateTree DisplayName"
+    },
+    "4055a961-fcf2-602c-37c5-22bd40f20dd0": {
+      "source": "Should Copy Bound Properties on Tick",
+      "context": "rocks::StateTreeScriptTaskNode::shouldCopyBoundPropertiesOnTick DisplayName"
     },
     "41ad4743-7475-8af1-1b33-38d3bac56b0a": {
       "source": "Default",
       "context": "rocks::StateTreeScheduledTickPolicy::Default DisplayName"
     },
+    "42d093ef-0746-9259-3ccd-4f16b8b541e9": {
+      "source": "Instance",
+      "context": "rocks::StateTreeDebugTextTask::instance DisplayName"
+    },
+    "44e3a606-7798-c843-c893-e43d181977b7": {
+      "source": "State Tree Script Task",
+      "context": "rocks::StateTreeScriptTask DisplayName"
+    },
+    "45d7e2a7-2de3-c66d-b8b6-ccf06ac87e6d": {
+      "source": "Acceptable Radius",
+      "context": "rocks::StateTreeMoveToTaskInstanceData::acceptableRadius DisplayName"
+    },
+    "462af9b3-9554-ee8f-6876-c79b3101314b": {
+      "source": "State Tree Script State Link",
+      "context": "rocks::StateTreeScriptStateLink DisplayName"
+    },
+    "47c69465-2af3-5d48-7f41-5e3090bd13f6": {
+      "source": "Listeners",
+      "context": "rocks::StateTreeScriptTaskInstanceData::listeners DisplayName"
+    },
+    "4977b17a-ac02-dce5-60d9-0d850672d589": {
+      "source": "Should Call Tick",
+      "context": "rocks::StateTreeScriptTaskNode::shouldCallTick DisplayName"
+    },
+    "4b211dba-ffae-39df-528f-a4f3a83388fb": {
+      "source": "Name",
+      "context": "rocks::StateTreeScriptDispatcher::name DisplayName"
+    },
+    "4b63fe50-a7dd-729e-37aa-05c3da8b99e6": {
+      "source": "State Links",
+      "context": "rocks::StateTreeScriptConsiderationNode::stateLinks DisplayName"
+    },
+    "4efb024c-a73c-8da5-8849-55a101eae4f4": {
+      "source": "Out",
+      "context": "Category Out"
+    },
+    "4fad25bd-cb63-c99c-c398-b7a0bc3d004d": {
+      "source": "Asset",
+      "context": "rocks::StateTreeSoftReference::asset DisplayName"
+    },
+    "5086e894-31fa-532e-5525-8073feeaa039": {
+      "source": "Reference",
+      "context": "rocks::StateTreeSoftReferenceOverride::reference DisplayName"
+    },
+    "50d29ab0-502a-d058-5f27-c74ff864a7c4": {
+      "source": "State Tree",
+      "context": "rocks::BtTaskRunStateTree::stateTree DisplayName"
+    },
+    "537cbf60-2e6c-722b-48b7-c617727d053c": {
+      "source": "State Tree Script Test Instance Data",
+      "context": "rocks::StateTreeScriptTestInstanceData DisplayName"
+    },
+    "598df53c-9dca-2601-3aa1-0e38e9257119": {
+      "source": "State Tree Soft Reference Override",
+      "context": "rocks::StateTreeSoftReferenceOverride DisplayName"
+    },
+    "5ab48506-3489-7a19-6caa-38e1d9534985": {
+      "source": "Dispatcher",
+      "context": "rocks::StateTreeScriptDispatcher::dispatcher DisplayName"
+    },
+    "5add84c8-89d6-8351-d43c-d74f370fff8e": {
+      "source": "Track Moving Goal",
+      "context": "rocks::StateTreeMoveToTaskInstanceData::trackMovingGoal DisplayName"
+    },
+    "5df0f142-bf02-e077-6ea3-05b23c9ab95e": {
+      "source": "State Tree Debug Text Task Instance Data",
+      "context": "rocks::StateTreeDebugTextTaskInstanceData DisplayName"
+    },
     "5ee03ddb-7301-d2bb-2d31-2842808d9998": {
       "source": "Scheduled Tick Policy",
       "context": "rocks::StateTreeComponentSchema::scheduledTickPolicy DisplayName"
+    },
+    "64266c57-75a6-7b86-88bf-669efbd2ec48": {
+      "source": "Should State Change on Reselect",
+      "context": "rocks::StateTreeScriptTaskNode::shouldStateChangeOnReselect DisplayName"
+    },
+    "6697c3a8-9338-1bab-a5b3-27f53437ea8e": {
+      "source": "State Tree Component",
+      "context": "rocks::StateTreeComponent DisplayName"
     },
     "68955cc2-52c3-4beb-2a71-765f3154baaa": {
       "source": "Denied",
       "context": "rocks::StateTreeScheduledTickPolicy::Denied DisplayName"
     },
+    "68fc7884-6e82-1ad0-3319-a3f3074714c9": {
+      "source": "State Tree Move to Task Instance Data",
+      "context": "rocks::StateTreeMoveToTaskInstanceData DisplayName"
+    },
+    "69f90a88-047e-11ec-c4c1-a5f6bea66a40": {
+      "source": "State Tag",
+      "context": "rocks::StateTreeSoftReferenceOverride::stateTag DisplayName"
+    },
+    "6f6eccfe-1458-7909-1eb7-8bf2ba687347": {
+      "source": "Change Type",
+      "context": "rocks::StateTreeScriptTransition::changeType DisplayName"
+    },
+    "72c03985-c843-8f16-1e1a-0ce1e251393d": {
+      "source": "Name",
+      "context": "rocks::StateTreeScriptStateLink::name DisplayName"
+    },
+    "74ccbaa3-2670-4b94-96f4-95940eb98bb0": {
+      "source": "Allow Strafe",
+      "context": "rocks::StateTreeMoveToTaskInstanceData::allowStrafe DisplayName"
+    },
+    "7b372267-a302-ddc1-c3eb-ffebefbce761": {
+      "source": "Ref",
+      "context": "rocks::StateTreeScriptReference::ref DisplayName"
+    },
+    "7bf221b8-c8ad-49d6-750e-cbc8b8d1ed71": {
+      "source": "Parameters",
+      "context": "rocks::StateTreeSoftReference::parameters DisplayName"
+    },
+    "7c68e075-92c8-1bfb-cd77-8a40a9e48826": {
+      "source": "State Tree Script Node Base",
+      "context": "rocks::StateTreeScriptNodeBase DisplayName"
+    },
+    "7f475971-9701-e115-0671-a0af21aa878b": {
+      "source": "Inputs",
+      "context": "rocks::StateTreeScriptTestInstanceData::inputs DisplayName"
+    },
+    "81969766-bc7d-952c-52be-7a559e26a490": {
+      "source": "State Tree Run Env Query Task Instance Data",
+      "context": "rocks::StateTreeRunEnvQueryTaskInstanceData DisplayName"
+    },
+    "83a80d89-5666-4622-e90a-543ea3b95194": {
+      "source": "Instance",
+      "context": "rocks::StateTreeScriptConditionNode::instance DisplayName"
+    },
+    "841b69ec-f92d-4a57-05bb-84198bd3be00": {
+      "source": "Random Deviation",
+      "context": "rocks::BtTaskRunStateTree::randomDeviation DisplayName"
+    },
     "84453127-dbc1-63c3-b9c1-67b9fea84088": {
       "source": "State Tree Component Schema",
       "context": "rocks::StateTreeComponentSchema DisplayName"
+    },
+    "8a6fd301-ee9d-a3d8-4b6f-9a7ba0136376": {
+      "source": "Offset",
+      "context": "rocks::StateTreeDebugTextTask::offset DisplayName"
+    },
+    "8c094794-7376-b27f-aa35-605d6e386269": {
+      "source": "Query Template",
+      "context": "rocks::StateTreeRunEnvQueryTask::queryTemplate DisplayName"
+    },
+    "91166b2c-3784-4f20-56e1-7d128e19103e": {
+      "source": "State Tree Script Consideration Node",
+      "context": "rocks::StateTreeScriptConsiderationNode DisplayName"
+    },
+    "928d1c21-8575-7b19-ec94-92408c0c22f9": {
+      "source": "Name",
+      "context": "rocks::StateTreeScriptListener::name DisplayName"
+    },
+    "93c545a1-6e0c-4968-9730-a065f7f9b9ba": {
+      "source": "State Tree Script Test Runtime Data",
+      "context": "rocks::StateTreeScriptTestRuntimeData DisplayName"
+    },
+    "95291dc2-73b8-2d6d-eaea-3472af3b9870": {
+      "source": "Reach Test Includes Goal Radius",
+      "context": "rocks::StateTreeMoveToTaskInstanceData::reachTestIncludesGoalRadius DisplayName"
+    },
+    "954c139e-eed8-637d-9533-eec116e3a749": {
+      "source": "Require Navigable End Location",
+      "context": "rocks::StateTreeMoveToTaskInstanceData::requireNavigableEndLocation DisplayName"
+    },
+    "96032a4d-a74a-f472-713e-1b3418e98f09": {
+      "source": "Reference Actor",
+      "context": "rocks::StateTreeDebugTextTaskInstanceData::referenceActor DisplayName"
+    },
+    "96eb438d-5599-3e3e-ef78-0d78d25b853d": {
+      "source": "Start Logic Automatically",
+      "context": "rocks::StateTreeComponent::startLogicAutomatically_ DisplayName"
     },
     "98df5cae-ccb6-09c3-4db2-3211fddb1a8c": {
       "source": "State Tree Ai Condition",
       "context": "rocks::StateTreeAiCondition DisplayName"
     },
+    "995adafa-f655-d662-6737-7e0142b5f4f8": {
+      "source": "State Links",
+      "context": "rocks::StateTreeScriptEvaluatorNode::stateLinks DisplayName"
+    },
+    "9c6c7a1b-78bb-9209-53fe-9a30b1fc1a6f": {
+      "source": "Parameter Overrides",
+      "context": "rocks::StateTreeSoftReference::parameterOverrides DisplayName"
+    },
+    "9da0311b-c2b8-c585-1470-283bb561da15": {
+      "source": "Reach Test Includes Agent Radius",
+      "context": "rocks::StateTreeMoveToTaskInstanceData::reachTestIncludesAgentRadius DisplayName"
+    },
+    "9db51985-e20f-a9ed-ff0c-f767dd5144c1": {
+      "source": "Destination",
+      "context": "rocks::StateTreeMoveToTaskInstanceData::destination DisplayName"
+    },
+    "9f29318c-0a83-4d5d-6249-4dfa45ba7558": {
+      "source": "State Tree Script Dispatcher",
+      "context": "rocks::StateTreeScriptDispatcher DisplayName"
+    },
+    "a0a84aa8-e232-88ce-9280-13778e5ada51": {
+      "source": "State Links",
+      "context": "rocks::StateTreeScriptConditionNode::stateLinks DisplayName"
+    },
     "a172b56f-219b-9956-396c-54ae1c7f80c9": {
       "source": "State Tree Ai Component Schema",
       "context": "rocks::StateTreeAiComponentSchema DisplayName"
+    },
+    "a2336d6d-c268-5101-4e6d-4e67cca64a35": {
+      "source": "Should Copy Bound Properties on Exit State",
+      "context": "rocks::StateTreeScriptTaskNode::shouldCopyBoundPropertiesOnExitState DisplayName"
+    },
+    "a40b187a-f3af-fa2d-6233-45575e957c20": {
+      "source": "StateTree",
+      "context": "Category StateTree"
+    },
+    "a52ff2f5-b254-67e5-b1d2-4801834bd934": {
+      "source": "Script Class",
+      "context": "rocks::StateTreeScriptEvaluatorNode::scriptClass DisplayName"
+    },
+    "a6f7e46c-4a5a-8388-077a-0331123c3752": {
+      "source": "Target Actor",
+      "context": "rocks::StateTreeMoveToTaskInstanceData::targetActor DisplayName"
+    },
+    "a73c5d0d-1fb0-0446-aaf8-5a4201bc2a39": {
+      "source": "Bt Task Run State Tree",
+      "context": "rocks::BtTaskRunStateTree DisplayName"
+    },
+    "aafbe56e-05ca-f05a-73d2-7376b6519d13": {
+      "source": "State Tree Script Transition",
+      "context": "rocks::StateTreeScriptTransition DisplayName"
+    },
+    "ac3f25fc-bb7c-dc48-dc83-af8b996f2314": {
+      "source": "References",
+      "context": "rocks::StateTreeScriptTaskInstanceData::references DisplayName"
     },
     "b2cc5061-0ae9-6aaf-dd46-430210b56af8": {
       "source": "Instance",
       "context": "rocks::StateTreeGetActorLocationPropertyFunction::instance DisplayName"
     },
+    "b3681895-c607-b28c-421d-5bc5a0160877": {
+      "source": "Outputs",
+      "context": "rocks::StateTreeScriptTaskInstanceData::outputs DisplayName"
+    },
+    "b748475d-0d80-13d5-e4db-755487b4e04d": {
+      "source": "Inputs",
+      "context": "rocks::StateTreeScriptTaskInstanceData::inputs DisplayName"
+    },
+    "b83c7347-f5a3-5c6c-637d-dddf57a37244": {
+      "source": "State Tree Script Task Instance Data",
+      "context": "rocks::StateTreeScriptTaskInstanceData DisplayName"
+    },
     "b9e29d91-1d93-2117-4e70-e9e08ffb6892": {
       "source": "Allowed",
       "context": "rocks::StateTreeScheduledTickPolicy::Allowed DisplayName"
+    },
+    "bacce204-e738-bd9a-6d1f-c40538fd9e41": {
+      "source": "State Tree Script Evaluator Node",
+      "context": "rocks::StateTreeScriptEvaluatorNode DisplayName"
+    },
+    "bb0870a2-aaf0-eacd-3754-662e6f290786": {
+      "source": "State Tree Script Listener",
+      "context": "rocks::StateTreeScriptListener DisplayName"
     },
     "bdb3455e-dcd0-3fae-4732-b4e8e9500bb9": {
       "source": "State Tree Ai Task",
       "context": "rocks::StateTreeAiTask DisplayName"
     },
+    "bf04c38d-d1a7-6741-c16a-89b501fb32dd": {
+      "source": "Link",
+      "context": "rocks::StateTreeScriptStateLink::link DisplayName"
+    },
     "c4155378-5767-4221-b6cb-23d03a38582c": {
       "source": "Ai Controller Class",
       "context": "rocks::StateTreeAiComponentSchema::aiControllerClass DisplayName"
+    },
+    "c5ee996f-ba1f-ef12-1b54-72455caa9c5a": {
+      "source": "Text",
+      "context": "rocks::StateTreeDebugTextTask::text DisplayName"
+    },
+    "c983c32f-54b4-d0e4-b8a2-53da321f11f1": {
+      "source": "Start the state tree when the component starts.",
+      "context": "rocks::StateTreeComponent::startLogicAutomatically_ Help"
+    },
+    "cbb24b89-60ad-e2b5-7a30-b3fe8dbd87a9": {
+      "source": "Project Goal Location",
+      "context": "rocks::StateTreeMoveToTaskInstanceData::projectGoalLocation DisplayName"
+    },
+    "cd3923f5-d21b-423b-5a81-66d5a479f8d8": {
+      "source": "Inputs",
+      "context": "rocks::StateTreeScriptNodeInstanceData::inputs DisplayName"
     },
     "cd5aee33-e66b-b2c8-07a8-d48f74bd5c1a": {
       "source": "Input",
@@ -64,13 +440,117 @@
       "source": "State Tree Scheduled Tick Policy",
       "context": "rocks::StateTreeScheduledTickPolicy DisplayName"
     },
-    "da597bcc-2538-33cd-a8ad-a246ae2f9602": {
-      "source": "Defaults",
-      "context": "Category Defaults"
+    "ce0b0ce7-41f1-a307-2025-845838e7ea2a": {
+      "source": "Instance",
+      "context": "rocks::StateTreeMoveToTask::instance DisplayName"
+    },
+    "ce6553c7-7949-bdb4-58fe-9ca63e755d4b": {
+      "source": "Destination Move Tolerance",
+      "context": "rocks::StateTreeMoveToTaskInstanceData::destinationMoveTolerance DisplayName"
+    },
+    "d184dc56-ad9a-c7d4-0b97-3cc6b8bf04fc": {
+      "source": "State Tree",
+      "context": "rocks::StateTreeComponent::stateTree_ DisplayName"
+    },
+    "d592890c-11d4-67e3-c887-8c09b003469a": {
+      "source": "Query Owner",
+      "context": "rocks::StateTreeRunEnvQueryTaskInstanceData::queryOwner DisplayName"
+    },
+    "d5f676a5-8388-2e5e-17ba-1bd3bcc2742d": {
+      "source": "Event",
+      "context": "Category Event"
+    },
+    "d6691105-dac1-39b3-b218-fcce1c01fb2b": {
+      "source": "Reference",
+      "context": "Category Reference"
+    },
+    "dc0f0a34-113c-e49e-52f5-c05895675b21": {
+      "source": "State Tree Debug Text Task",
+      "context": "rocks::StateTreeDebugTextTask DisplayName"
+    },
+    "def518dc-f746-d0be-6f50-5bae1b839f01": {
+      "source": "Linked State Tree Overrides",
+      "context": "rocks::StateTreeComponent::linkedStateTreeOverrides_ DisplayName"
+    },
+    "df5cecee-4316-de86-9ce5-8464ba483de0": {
+      "source": "State Tree Script Consideration",
+      "context": "rocks::StateTreeScriptConsideration DisplayName"
+    },
+    "e1833e09-151d-bc68-f6d9-be4586413f40": {
+      "source": "References",
+      "context": "rocks::StateTreeScriptTestInstanceData::references DisplayName"
+    },
+    "e1c01087-a21f-2f72-b441-3323132bade0": {
+      "source": "Font Scale",
+      "context": "rocks::StateTreeDebugTextTask::fontScale DisplayName"
+    },
+    "e37268b6-7936-66c8-0d3f-a7afc41af98d": {
+      "source": "State Tree Script Node Instance Data",
+      "context": "rocks::StateTreeScriptNodeInstanceData DisplayName"
+    },
+    "e5ccccd8-5182-78c9-08c4-0781f081dc9a": {
+      "source": "State Tree Ai Action Task",
+      "context": "rocks::StateTreeAiActionTask DisplayName"
+    },
+    "e5e51633-3f2b-137d-6256-ec3c8eb19e77": {
+      "source": "Text Color",
+      "context": "rocks::StateTreeDebugTextTask::textColor DisplayName"
+    },
+    "e8b1ab43-b275-4d42-5fb4-76f8d8ed0d55": {
+      "source": "State Tree Run Env Query Task",
+      "context": "rocks::StateTreeRunEnvQueryTask DisplayName"
     },
     "e95ce44b-acda-5af2-d694-268b50658318": {
       "source": "State Tree Get Actor Location Property Function",
       "context": "rocks::StateTreeGetActorLocationPropertyFunction DisplayName"
+    },
+    "ea7b9ca0-334d-c3b8-d178-a86016b549f8": {
+      "source": "Name",
+      "context": "rocks::StateTreeScriptReference::name DisplayName"
+    },
+    "ed5032f9-cf64-d8cd-e2b6-0ac118c62482": {
+      "source": "Override Filter",
+      "context": "rocks::StateTreeMoveToTaskInstanceData::overrideFilter DisplayName"
+    },
+    "ef856213-05a3-f0f1-50f6-40249a537ccc": {
+      "source": "Ai Controller",
+      "context": "rocks::StateTreeMoveToTaskInstanceData::aiController DisplayName"
+    },
+    "f05b5fbf-c647-3606-c023-9a58238ace24": {
+      "source": "Priority",
+      "context": "rocks::StateTreeScriptTransition::priority DisplayName"
+    },
+    "f10dad16-81d6-666c-4078-c12304f636d6": {
+      "source": "Enabled",
+      "context": "rocks::StateTreeDebugTextTaskInstanceData::enabled DisplayName"
+    },
+    "f2e1187c-dee1-0c9c-8af0-4ae7a0535564": {
+      "source": "State Tree Script Condition",
+      "context": "rocks::StateTreeScriptCondition DisplayName"
+    },
+    "f9aa14ee-eca1-41a8-b7e7-8fff5b1834f5": {
+      "source": "Seconds between updates of the state tree.",
+      "context": "rocks::BtTaskRunStateTree::interval Help"
+    },
+    "fa207221-fdf9-d236-0097-2241583a77db": {
+      "source": "State Tree Move to Task",
+      "context": "rocks::StateTreeMoveToTask DisplayName"
+    },
+    "fac6c0d3-fc25-d4b5-fd83-d9a6d11388f6": {
+      "source": "Transition",
+      "context": "Category Transition"
+    },
+    "fbe29962-12e1-148f-02aa-6654f6af652a": {
+      "source": "Run Status Changed",
+      "context": "rocks::StateTreeComponent::runStatusChanged DisplayName"
+    },
+    "fe519773-054f-83df-a625-fb6ca55511c8": {
+      "source": "State Tree Soft Reference",
+      "context": "rocks::StateTreeSoftReference DisplayName"
+    },
+    "fee91f8d-de49-43d7-cb86-2910a89b65e5": {
+      "source": "State Tree Script Reference",
+      "context": "rocks::StateTreeScriptReference DisplayName"
     }
   }
 }

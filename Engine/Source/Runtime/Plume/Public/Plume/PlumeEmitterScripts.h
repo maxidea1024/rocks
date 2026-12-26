@@ -12,7 +12,15 @@
 namespace rocks {
 
 struct PlumeCompiledEmitterData;
+struct PlumeCompiledScriptData;
 struct PlumeCompiledSystemData;
+
+// 이미터 입자 스크립트 번호다(PlumeEmitterScripts::Script·Program — 생성, 갱신, 그 뒤 처리기 차례).
+// 포트 결합 테이블도 같은 번호를 쓴다(Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md
+// 9.10.5절).
+inline constexpr usize PlumeEmitterSpawnScript = 0;
+inline constexpr usize PlumeEmitterUpdateScript = 1;
+inline constexpr usize PlumeEmitterFirstHandlerScript = 2;
 
 // 이미터 하나의 입자 스크립트 묶음이다(Docs/Design/Plume/08-Simulation/
 // 08.16-Pu5bSimulationCore.ko.md 8.16.8절 PU5b3 구현 세부): 입자 생성·갱신 프로그램, 이벤트 처리기
@@ -32,7 +40,8 @@ struct PlumeCompiledSystemData;
 // 쓰는 생성기 수, 생성기 데이터셋이 입력을 갖거나 생성기 layout 열을 모두 쓰지 않거나
 // acquire_index를 쓰지 않음, 처리기 프로그램 데이터셋 수가 1·2가 아님, 2인데 원천이 없거나 데이터셋
 // 1이 출력을 갖거나 입력 수 ≠ 원천 생성기 layout이거나 행을 넘겨 읽음(noadvance만 — 모든 행이 같은
-// 이벤트 행), 처리기 계획이 이전 값 사본을 가짐. 외부 함수 Unsupported(PU7), 입력 계획
+// 이벤트 행), 처리기 계획이 이전 값 사본을 가짐. 외부 함수 선언이 컴파일 externals와 어긋남(수·
+// portSlot·이름·원소·근원 범위 — 09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.5절), 입력 계획
 // 오류(PlumeScriptInputPlan::Build), OutOfMemory. 수명: data(컴파일 결과)는 이 객체보다 오래 살아야
 // 한다. settings는 복사한다(estimate 포인터는 그대로 — 가리키는 추정이 묶음보다 오래 산다). 스레드:
 // 읽기는 어느 스레드에서든 된다.
@@ -68,6 +77,12 @@ public:
     const PlumeScriptInputPlan& HandlerPlan(usize index) const noexcept;
     // 처리기 프로그램이 이벤트 데이터셋 1을 읽는가(ReadEvent가 있음 — 없으면 이벤트 바인딩이 없다).
     bool HandlerReadsEvent(usize index) const noexcept;
+
+    // 입자 스크립트 수(생성·갱신·처리기 — 2 + HandlerCount())와 번호별 컴파일 스크립트·프로그램이다
+    // (번호는 PlumeEmitterSpawnScript 등 — 포트 결합이 쓴다). 전제: script < ScriptCount().
+    usize ScriptCount() const noexcept;
+    const PlumeCompiledScriptData& Script(usize script) const noexcept;
+    const PlumeVmProgram& Program(usize script) const noexcept;
 
     // 영속 ID 열이다(Particles.ID index 성분의 입자 layout int32 열 — 영속 ID가 아니면 -1).
     int32 IdColumn() const noexcept;

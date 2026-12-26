@@ -7,6 +7,8 @@ namespace rocks {
 namespace {
 
 constexpr double MaxFieldOfView = 180.0;
+// 센서 크기와 초점 거리의 최소(mm)다(UE ClampMin).
+constexpr double MinLensMillimeters = 0.001;
 constexpr double MinSqueezeFactor = 1.0;
 constexpr double MaxSqueezeFactor = 2.0;
 constexpr int32 MinDiaphragmBladeCount = 4;
@@ -136,6 +138,19 @@ double CinematicLens::AspectRatio(const CinematicLensSetup& setup) noexcept {
 
 double CinematicLens::MinimumFocusDistance(const CameraLensSettings& lens) noexcept {
     return lens.minimumFocusDistance * MillimetersToCentimeters;
+}
+
+void CinematicLens::ClampToValidRange(CinematicLensSetup& setup) noexcept {
+    CameraFilmbackSettings& filmback = setup.filmback;
+    filmback.sensorWidth = math::Max(filmback.sensorWidth, MinLensMillimeters);
+    filmback.sensorHeight = math::Max(filmback.sensorHeight, MinLensMillimeters);
+    CameraLensSettings& lens = setup.lens;
+    lens.minFocalLength = math::Max(lens.minFocalLength, MinLensMillimeters);
+    lens.maxFocalLength = math::Max(lens.maxFocalLength, MinLensMillimeters);
+    lens.squeezeFactor = math::Clamp(lens.squeezeFactor, MinSqueezeFactor, MaxSqueezeFactor);
+    lens.diaphragmBladeCount =
+        math::Clamp(lens.diaphragmBladeCount, MinDiaphragmBladeCount, MaxDiaphragmBladeCount);
+    setup.crop.aspectRatio = math::Max(setup.crop.aspectRatio, 0.0);
 }
 
 void CinematicLens::ClampToLens(CinematicLensSetup& setup) noexcept {

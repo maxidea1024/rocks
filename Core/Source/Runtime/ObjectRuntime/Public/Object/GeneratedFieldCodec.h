@@ -197,21 +197,32 @@ void* StructMemberAddress(void* structValue) noexcept {
 }
 
 // Array<E>·정적 배열 값의 index 원소 주소다(범위 밖은 nullptr — RuntimeStructFieldOps::element).
+// NetArray·NetList는 codec처럼 기반 Array로 다룬다(원소 ID는 컨테이너가 다음에 고칠 때 맞춘다).
 template <class Container>
 void* ContainerElementAddress(void* arrayValue, usize index) noexcept {
     Container& container = *static_cast<Container*>(arrayValue);
     if constexpr (StaticArrayField<Container>::Supported) {
         return index < StaticArrayField<Container>::Count ? &container[index] : nullptr;
     } else {
-        return index < container.Size() ? &container[index] : nullptr;
+        Array<typename ArrayField<Container>::Element>& elements = container;
+        return index < elements.Size() ? &elements[index] : nullptr;
     }
+}
+
+// ObjectRefArray<T> 값의 index 원소 칸이다(ObjectRef<T>와 배치가 같다 — 범위 밖은 nullptr). 읽기
+// 전용이다. 원소는 Registry API로만 바꾼다.
+template <class Container>
+void* ReferenceElementAddress(void* arrayValue, usize index) noexcept {
+    const Span<const ObjectHandle> handles = static_cast<const Container*>(arrayValue)->View();
+    return index < handles.Size() ? const_cast<ObjectHandle*>(&handles[index]) : nullptr;
 }
 
 // Array<E> 값의 원소 수를 바꾼다(RuntimeStructFieldOps::resize — 원소가 예외 없이 기본 생성되는
 // 배열만 채운다).
 template <class Container>
 Result<void> ArrayResizeValue(void* arrayValue, usize count) noexcept {
-    return static_cast<Container*>(arrayValue)->TryResize(count);
+    Array<typename ArrayField<Container>::Element>& elements = *static_cast<Container*>(arrayValue);
+    return elements.TryResize(count);
 }
 
 // InstancedStruct 값의 담긴 struct 값 주소와 형식이다(비어 있으면 nullptr —
@@ -234,27 +245,10 @@ const RuntimeValueOps* CopyableValueOps() noexcept {
     }
 }
 
-// struct 멤버 하나의 함수표다(생성 코드·수동 시험 공용). valueNativeType은 Enum·Struct 멤버와
-// Enum·Struct 원소 배열 멤버의 원소(Optional 내부, Map 값·Set 원소) native 키이고, keyNativeType은
-// 키가 Enum인 Map 멤버의 키 native 키다(리플렉션 B9f2). path는 경로 접근 thunk(B6 — 생성 코드는
-// &detail::PathStructMember<S, &S::m, ValueKind::Target>, Object/GeneratedPathAccess.h)이며 주지
-// 않으면 이 멤버로 들어가는 경로 연산은 Unsupported다. 값 자리 칸(address·value·element·
-// elementValue·instancedContent — RuntimeStructFieldOps 주석)도 여기서 채운다.
-//
-// 사용 예:
-//   const RuntimeStructFieldOps fields[] = {detail::StructFieldOps<BulkDataRef,
-//   &BulkDataRef::bulkId>(
-//       BulkId, &detail::PathStructMember<BulkDataRef, &BulkDataRef::bulkId, ValueKind::UInt32>)};
-template <class Owner, auto MemberPointer>
-RuntimeStructFieldOps StructFieldOps(Guid fieldId,
-                                     StructFieldPathFunction path = nullptr) noexcept {
-    using Member = typename StructMemberPointer<decltype(MemberPointer)>::Member;
-    RuntimeStructFieldOps ops;
-    ops.fieldId = fieldId;
-    ops.encode = &EncodeStructMember<Owner, MemberPointer>;
-    ops.decode = &DecodeStructMember<Owner, MemberPointer>;
-    ops.path = path;
-    ops.address = &StructMemberAddress<Owner, MemberPointer>;
+// 형식이 Member인 멤버의 값 자리 칸(value·element·elementValue·instancedContent·resize)과 native
+// 키를 채운다. 멤버 주소와 codec은 부르는 쪽이 채운다.
+template <class Member>
+void FillMemberValueOps(RuntimeStructFieldOps& ops) noexcept {
     ops.value = CopyableValueOps<Member>();
     ops.container = ContainerOpsOf<Member>();
     ops.assignReference = ReferenceAssignOf<Member>();
@@ -276,8 +270,12 @@ RuntimeStructFieldOps StructFieldOps(Guid fieldId,
         }
     } else if constexpr (ArrayField<Member>::Supported) {
         using Element = typename ArrayField<Member>::Element;
-        // Registry 컨테이너(ObjectRefArray·StructRefArray)는 원소 자리를 주지 않는다.
-        if constexpr (!ArrayField<Member>::Registry) {
+        // Registry 컨테이너는 참조 원소만 읽게 한다(StructRefArray는 원소 자리를 주지 않는다).
+        if constexpr (ArrayField<Member>::Registry) {
+            if constexpr (!ReflectedStructField<Element>::Supported) {
+                ops.element = &ReferenceElementAddress<Member>;
+            }
+        } else {
             ops.element = &ContainerElementAddress<Member>;
             ops.elementValue = CopyableValueOps<Element>();
             if constexpr (IsNothrowConstructibleV<Element>) {
@@ -314,7 +312,42 @@ RuntimeStructFieldOps StructFieldOps(Guid fieldId,
                          ReflectedStructField<Member>::Supported) {
         ops.valueNativeType = NativeTypeKey<Member>();
     }
+}
 
+// 클래스 필드의 값 자리 표다. 형식마다 하나이고 정적 수명이다. address는 비어 있다(주소는 객체를
+// 빌린 동안 PathCursor::SetMemberAddress가 준다).
+template <class Member>
+const RuntimeStructFieldOps& ClassMemberValueOps() noexcept {
+    static const RuntimeStructFieldOps ops = []() noexcept {
+        RuntimeStructFieldOps made;
+        FillMemberValueOps<Member>(made);
+        return made;
+    }();
+    return ops;
+}
+
+// struct 멤버 하나의 함수표다(생성 코드·수동 시험 공용). valueNativeType은 Enum·Struct 멤버와
+// Enum·Struct 원소 배열 멤버의 원소(Optional 내부, Map 값·Set 원소) native 키이고, keyNativeType은
+// 키가 Enum인 Map 멤버의 키 native 키다(리플렉션 B9f2). path는 경로 접근 thunk(B6 — 생성 코드는
+// &detail::PathStructMember<S, &S::m, ValueKind::Target>, Object/GeneratedPathAccess.h)이며 주지
+// 않으면 이 멤버로 들어가는 경로 연산은 Unsupported다. 값 자리 칸(address·value·element·
+// elementValue·instancedContent — RuntimeStructFieldOps 주석)도 여기서 채운다.
+//
+// 사용 예:
+//   const RuntimeStructFieldOps fields[] = {detail::StructFieldOps<BulkDataRef,
+//   &BulkDataRef::bulkId>(
+//       BulkId, &detail::PathStructMember<BulkDataRef, &BulkDataRef::bulkId, ValueKind::UInt32>)};
+template <class Owner, auto MemberPointer>
+RuntimeStructFieldOps StructFieldOps(Guid fieldId,
+                                     StructFieldPathFunction path = nullptr) noexcept {
+    using Member = typename StructMemberPointer<decltype(MemberPointer)>::Member;
+    RuntimeStructFieldOps ops;
+    ops.fieldId = fieldId;
+    ops.encode = &EncodeStructMember<Owner, MemberPointer>;
+    ops.decode = &DecodeStructMember<Owner, MemberPointer>;
+    ops.path = path;
+    ops.address = &StructMemberAddress<Owner, MemberPointer>;
+    FillMemberValueOps<Member>(ops);
     return ops;
 }
 

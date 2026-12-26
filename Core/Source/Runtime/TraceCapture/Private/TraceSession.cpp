@@ -22,8 +22,9 @@ using platform::MemoryOrder;
 namespace detail {
 
 TraceSessionState::TraceSessionState(Allocator& owner) noexcept
-    : allocator(&owner), types(owner), schemaBytes(owner), definitionStore(owner), staging(owner),
-      outputBuffer(owner), definitionBatch(owner), compressed(owner), recent(owner) {
+    : allocator(&owner), awaitedChannels(owner), types(owner), schemaBytes(owner),
+      definitionStore(owner), staging(owner), outputBuffer(owner), definitionBatch(owner),
+      compressed(owner), recent(owner) {
 }
 
 namespace {
@@ -294,6 +295,28 @@ bool IsRegistered(const TraceSessionState& state, const TraceChannel& channel) n
     return id < TraceFormat::MaxChannels && state.channels[id] == &channel;
 }
 
+// 이름이 name인 등록된 채널이다. 없으면 null이다.
+TraceChannel* FindChannel(const TraceSessionState& state, StringView name) noexcept {
+    for (TraceChannel* channel : state.channels) {
+        if (channel != nullptr && StringView(channel->Name()) == name) {
+            return channel;
+        }
+    }
+
+    return nullptr;
+}
+
+// name을 기다리는 켜짐의 자리다. 없으면 IndexNone이다.
+usize FindAwaited(const TraceSessionState& state, const char* name) noexcept {
+    for (usize index = 0; index < state.awaitedChannels.Size(); ++index) {
+        if (platform::CStringEquals(state.awaitedChannels[index].name, name)) {
+            return index;
+        }
+    }
+
+    return IndexNone;
+}
+
 // 세션 메모리를 모두 해제한다. writer 스레드는 join됐고 출력은 닫혔어야 한다.
 void DestroyState(TraceSessionState* state) noexcept {
     Allocator& allocator = *state->allocator;
@@ -546,6 +569,12 @@ Result<void> TraceSession::RegisterChannel(TraceChannel& channel, bool enabled) 
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    // 읽기 전용 채널의 상태는 등록하는 쪽만 정한다.
+    const usize awaited = channel.IsReadOnly() ? IndexNone : FindAwaited(state, channel.Name());
+    if (awaited != IndexNone) {
+        enabled = state.awaitedChannels[awaited].enabled;
+    }
+
     // 채널 정보를 먼저 정의 버퍼에 넣고 켠다. 그래서 이 채널의 기록은 항상 채널 정보 뒤에 나간다.
     // 다시 쓰는 id도 정보를 다시 기록한다(분석기는 같은 id의 나중 정보를 쓴다).
     uint8 fixed[TraceFormat::ChannelInfoFixedBytes];
@@ -570,6 +599,10 @@ Result<void> TraceSession::RegisterChannel(TraceChannel& channel, bool enabled) 
         platform::MemoryCopy(state.channelNames[id], channel.Name(), nameBytes);
         state.channelNames[id][nameBytes] = '\0';
         ++state.nextChannelId;
+    }
+
+    if (awaited != IndexNone) {
+        (void)state.awaitedChannels.TryRemoveAt(awaited, 1);
     }
 
     TraceChannelAccess::SetId(channel, id);
@@ -644,13 +677,42 @@ Result<void> TraceSession::SetChannelEnabled(StringView name, bool enabled) noex
     }
 
     platform::LockGuard lock(state_->registryMutex);
-    for (TraceChannel* channel : state_->channels) {
-        if (channel != nullptr && StringView(channel->Name()) == name) {
-            return ChangeChannel(*state_, *channel, enabled);
-        }
+    TraceChannel* const channel = FindChannel(*state_, name);
+    return channel != nullptr ? ChangeChannel(*state_, *channel, enabled)
+                              : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<bool> TraceSession::SetChannelEnabledWhenRegistered(StringView name, bool enabled) noexcept {
+    using Changed = Result<bool>;
+    if (state_ == nullptr) {
+        return Changed::Failure(ErrorCode::WrongContext);
     }
 
-    return Result<void>::Failure(ErrorCode::NotFound);
+    if (name.IsEmpty() || name.ByteCount() > TraceFormat::MaxNameBytes) {
+        return Changed::Failure(ErrorCode::InvalidArgument);
+    }
+
+    detail::TraceAwaitedChannel awaited;
+    platform::MemoryCopy(awaited.name, name.Data(), name.ByteCount());
+    awaited.enabled = enabled;
+    if (!IsValidChannelName(awaited.name)) {
+        return Changed::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 찾기와 기억하기 사이에 다른 스레드가 채널을 올리지 못하게 한 번에 잠근다.
+    platform::LockGuard lock(state_->registryMutex);
+    if (TraceChannel* const channel = FindChannel(*state_, name); channel != nullptr) {
+        const auto changed = ChangeChannel(*state_, *channel, enabled);
+        return changed ? Changed::Success(true) : Changed::Failure(changed.Error());
+    }
+
+    if (const usize index = FindAwaited(*state_, awaited.name); index != IndexNone) {
+        state_->awaitedChannels[index].enabled = enabled;
+        return Changed::Success(false);
+    }
+
+    const auto added = state_->awaitedChannels.TryPushBack(awaited);
+    return added ? Changed::Success(false) : Changed::Failure(added.Error());
 }
 
 Result<void> TraceSession::RegisterEventType(TraceEventType& type) noexcept {

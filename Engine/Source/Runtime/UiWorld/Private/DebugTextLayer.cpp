@@ -1,5 +1,7 @@
 #include <UiWorld/DebugTextLayer.h>
 
+#include "DebugLineLayout.h"
+
 #include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
@@ -16,8 +18,6 @@ namespace rocks::ui {
 
 namespace {
 
-// 화면 줄이 시작하는 픽셀이다(UE FNavMeshDebugDrawDelegateHelper::DrawDebugLabels).
-constexpr Vec2 DebugLineOrigin{10.0f, 70.0f};
 // 그림자 거리다(UE FCanvasTextItem::EnableShadow).
 constexpr float DebugShadowPixels = 1.0f;
 constexpr LinearColor DebugShadowColor{0.0f, 0.0f, 0.0f, 1.0f};
@@ -26,6 +26,15 @@ constexpr float PixelsPerPoint = 96.0f / 72.0f;
 // byte 하나가 차지할 수 있는 너비와 높이의 넉넉한 상한이다(em). 화면 왼쪽과 위로 벗어난 글자를
 // 셰이핑하지 않고 거르는 데만 쓴다.
 constexpr float MaxEmsPerByte = 4.0f;
+// 줄 아래 막대의 높이와 채우지 않은 몫의 색이다(UE FGameplayDebuggerCategory_EQS).
+constexpr float DebugBarPixels = 2.0f;
+constexpr Color DebugBarRest(26, 26, 26);
+
+Brush SolidBrush() noexcept {
+    Brush brush;
+    brush.mode = BrushMode::Image;
+    return brush;
+}
 
 } // namespace
 
@@ -37,7 +46,8 @@ bool DebugTextView::IsValid() const noexcept {
 
 DebugTextLayer::DebugTextLayer(Allocator& allocator) noexcept
     : Element(allocator), allocator_(allocator), slots_(allocator), lookup_(allocator),
-      requests_(allocator), items_(allocator), next_(allocator) {
+      requests_(allocator), items_(allocator), next_(allocator), fills_(allocator),
+      nextFills_(allocator) {
     SetVisibility(Visibility::HitTestInvisible);
     SetClipToBounds(true);
 }
@@ -85,12 +95,17 @@ Result<void> DebugTextLayer::Show(const DebugTextView& view, Span<const DebugTex
     }
 
     if (shown) {
-        StackLines(view);
+        PlaceAbove(view);
+        shown = StackLines(view, batch);
+    }
+
+    if (shown) {
         shown = Commit(view);
     }
 
     // 글은 이 호출 동안만 유효하다.
     requests_.Clear();
+    nextFills_.Clear();
     if (!shown) {
         Clear();
         return shown;
@@ -105,8 +120,9 @@ void DebugTextLayer::Clear() noexcept {
         slot.used = false;
     }
 
-    if (!items_.IsEmpty()) {
+    if (!items_.IsEmpty() || !fills_.IsEmpty()) {
         items_.Clear();
+        fills_.Clear();
         InvalidatePaint();
     }
 
@@ -140,35 +156,39 @@ Result<void> DebugTextLayer::Gather(const DebugTextView& view, Span<const DebugT
         request.text = batch.TextOf(label);
         request.color = LinearColor::FromSRGB(label.color);
         request.fontSize = fontSize;
+        request.above = label.anchor == DebugTextAnchor::BottomCenter;
         if (auto added = GatherLabel(view, label.location, Move(request)); !added) {
             return added;
         }
     }
 
-    if (batch.Lines().IsEmpty()) {
-        return Result<void>::Success();
-    }
+    return batch.Lines().IsEmpty() ? Result<void>::Success()
+                                   : GatherLines(view, batch, fontSize, failure);
+}
 
-    // 화면 아래로 넘칠 줄은 셰이핑하지 않는다. 높이를 잰 값으로 미리 센다.
+Result<void> DebugTextLayer::GatherLines(const DebugTextView& view, const DebugTextBatch& batch,
+                                         float fontSize, ErrorCode& failure) noexcept {
+    // 화면 밖의 줄은 셰이핑하지 않는다. 높이를 잰 값으로 미리 센다.
     const float lineHeight = LineHeightOf(fontSize, failure);
-    float top = DebugLineOrigin.y * view.textScale;
-    for (const DebugTextLine& line : batch.Lines()) {
-        if (top >= view.rectSize.y) {
-            break;
+    DebugLineLayout layout(view, batch, lineHeight);
+    for (usize index = 0; index < batch.Lines().Size(); ++index) {
+        const DebugTextLine& line = batch.Lines()[index];
+        const bool visible = layout.Next(line).visible;
+        layout.Advance(lineHeight);
+        if (!visible) {
+            continue;
         }
 
-        Request request;
-        request.text = batch.TextOf(line);
-        request.color = LinearColor::FromSRGB(line.color);
-        request.fontSize = fontSize;
-        request.line = true;
-        top += lineHeight;
-        for (const char letter : request.text) {
-            top += letter == '\n' ? lineHeight : 0.0f;
-        }
-
-        if (auto added = requests_.TryPushBack(Move(request)); !added) {
-            return Result<void>::Failure(added.Error());
+        for (const DebugTextRun& run : batch.RunsOf(line)) {
+            Request request;
+            request.text = batch.TextOf(run);
+            request.color = LinearColor::FromSRGB(run.color);
+            request.fontSize = fontSize;
+            request.line = index;
+            request.runX = run.x;
+            if (auto added = requests_.TryPushBack(Move(request)); !added) {
+                return Result<void>::Failure(added.Error());
+            }
         }
     }
 
@@ -186,9 +206,13 @@ Result<void> DebugTextLayer::GatherLabel(const DebugTextView& view, const Vec3d&
     const double y = view.rectMin.y + (1.0 - clip.y / clip.w) * 0.5 * view.rectSize.y;
     const double reach = static_cast<double>(request.text.ByteCount() + 1) * MaxEmsPerByte *
                          PixelsPerPoint * request.fontSize;
+    // 글자가 자리에서 오른쪽과 아래로 뻗는 거리다. 위에 가운데 맞추면 왼쪽과 위로도 뻗는다.
+    const double after = request.above ? reach : 0.0;
+    const double below = request.above ? 0.0 : reach;
     // 비교를 뒤집어 쓰면 NaN이 통과한다.
-    const bool visible = x > view.rectMin.x - reach && x < view.rectMin.x + view.rectSize.x &&
-                         y > view.rectMin.y - reach && y < view.rectMin.y + view.rectSize.y;
+    const bool visible = x > view.rectMin.x - reach &&
+                         x < view.rectMin.x + view.rectSize.x + after &&
+                         y > view.rectMin.y - below && y < view.rectMin.y + view.rectSize.y + after;
     if (!visible) {
         return Result<void>::Success();
     }
@@ -299,34 +323,122 @@ Result<void> DebugTextLayer::ShapeSlot(Slot& slot, const Request& request) noexc
     return Result<void>::Success();
 }
 
-void DebugTextLayer::StackLines(const DebugTextView& view) noexcept {
-    const float bottom = view.rectMin.y + view.rectSize.y;
-    Vec2 at = view.rectMin + DebugLineOrigin * view.textScale;
+void DebugTextLayer::PlaceAbove(const DebugTextView& view) noexcept {
+    const Vec2 rectMax = view.rectMin + view.rectSize;
     for (Request& request : requests_) {
-        if (!request.line) {
+        if (!request.above || request.slot == NoSlot) {
             continue;
         }
 
-        if (request.text.IsEmpty()) {
-            at.y += lineHeight_;
+        const Vec2 size = slots_[request.slot].label->ComputeDesiredSize(1.0f);
+        request.position = Vec2(math::Ceil(request.position.x - size.x * 0.5f),
+                                math::Ceil(request.position.y - size.y));
+        const bool visible =
+            request.position.x < rectMax.x && request.position.x + size.x > view.rectMin.x &&
+            request.position.y < rectMax.y && request.position.y + size.y > view.rectMin.y;
+        if (!visible) {
+            // 셰이핑은 두어 다음 프레임에 다시 쓴다.
+            request.slot = NoSlot;
+        }
+    }
+}
+
+Result<void> DebugTextLayer::StackLines(const DebugTextView& view,
+                                        const DebugTextBatch& batch) noexcept {
+    nextFills_.Clear();
+    usize first = 0;
+    while (first < requests_.Size() && requests_[first].line == NoLine) {
+        ++first;
+    }
+
+    DebugLineLayout layout(view, batch, lineHeight_);
+    for (usize index = 0; index < batch.Lines().Size(); ++index) {
+        // 미리 센 것보다 높은 줄이 있으면 여기서 넘친다.
+        const DebugTextLine& line = batch.Lines()[index];
+        const DebugLineLayout::Place place = layout.Next(line);
+        const float height = PlaceRuns(view, index, first, place.position, place.visible);
+        layout.Advance(height);
+        if (!place.visible) {
             continue;
         }
 
+        if (line.background.a != 0) {
+            if (auto added =
+                    AddFill(view, place.position, Vec2(place.width, height), line.background);
+                !added) {
+                return added;
+            }
+        }
+
+        for (const DebugTextBar& bar : batch.BarsOf(line)) {
+            const float thickness = DebugBarPixels * view.textScale;
+            const float width = bar.width * view.textScale;
+            const float filled = width * bar.fraction;
+            const Vec2 at =
+                place.position + Vec2(bar.x * view.textScale, math::Max(height - thickness, 0.0f));
+            auto added = AddFill(view, at, Vec2(filled, thickness), bar.color);
+            if (added) {
+                added = AddFill(view, at + Vec2(filled, 0.0f), Vec2(width - filled, thickness),
+                                DebugBarRest);
+            }
+
+            if (!added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+float DebugTextLayer::PlaceRuns(const DebugTextView& view, usize line, usize& first, Vec2 at,
+                                bool visible) noexcept {
+    const float right = view.rectMin.x + view.rectSize.x;
+    // 빈 줄, 미리 거른 줄, 셰이핑하지 못한 줄도 한 줄의 높이다.
+    float height = lineHeight_;
+    float end = 0.0f;
+    for (; first < requests_.Size() && requests_[first].line == line; ++first) {
+        Request& request = requests_[first];
         if (request.slot == NoSlot) {
             continue;
         }
 
-        // 대체 글꼴이 섞여 미리 센 것보다 높은 줄이 있으면 여기서 넘친다.
         Slot& slot = slots_[request.slot];
-        if (at.y >= bottom) {
+        const Vec2 size = slot.label->ComputeDesiredSize(1.0f);
+        height = math::Max(height, size.y);
+        if (!visible) {
             slot.used = false;
             request.slot = NoSlot;
             continue;
         }
 
-        request.position = at;
-        at.y += slot.label->ComputeDesiredSize(1.0f).y;
+        // 앞 조각과 겹치지 않는다. 글자가 흐려지지 않게 픽셀에 맞춘다.
+        const float start = math::Ceil(math::Max(request.runX * view.textScale, end));
+        request.position = at + Vec2(start, 0.0f);
+        end = start + size.x;
+        if (request.position.x >= right) {
+            // 셰이핑은 두어 다음 프레임에 다시 쓴다.
+            request.slot = NoSlot;
+        }
     }
+
+    return height;
+}
+
+Result<void> DebugTextLayer::AddFill(const DebugTextView& view, Vec2 position, Vec2 size,
+                                     Color color) noexcept {
+    size.x = math::Min(size.x, view.rectMin.x + view.rectSize.x - position.x);
+    if (size.x <= 0.0f || size.y <= 0.0f) {
+        return Result<void>::Success();
+    }
+
+    if (auto added = nextFills_.TryPushBack(
+            Fill{position / view.uiScale, size / view.uiScale, LinearColor::FromSRGB(color)});
+        !added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    return Result<void>::Success();
 }
 
 float DebugTextLayer::LineHeightOf(float fontSize, ErrorCode& failure) noexcept {
@@ -377,11 +489,16 @@ Result<void> DebugTextLayer::Commit(const DebugTextView& view) noexcept {
         changed = !(next_[index] == items_[index]);
     }
 
+    changed = changed || !(nextFills_ == fills_);
+
     if (changed) {
         // 저장소를 돌려 쓴다(매 프레임 할당하지 않는다).
         Array<Item> previous = Move(items_);
         items_ = Move(next_);
         next_ = Move(previous);
+        Array<Fill> previousFills = Move(fills_);
+        fills_ = Move(nextFills_);
+        nextFills_ = Move(previousFills);
         clip_ = clip;
         pixelSize_ = pixelSize;
         InvalidateArrangement();
@@ -435,7 +552,7 @@ Result<void> DebugTextLayer::Arrange(const Geometry& geometry) noexcept {
 }
 
 Result<void> DebugTextLayer::OnPaint(PaintList& list, int32 layer) const noexcept {
-    if (items_.IsEmpty()) {
+    if (items_.IsEmpty() && fills_.IsEmpty()) {
         return Result<void>::Success();
     }
 
@@ -448,11 +565,19 @@ Result<void> DebugTextLayer::OnPaint(PaintList& list, int32 layer) const noexcep
     }
 
     Result<void> painted = Result<void>::Success();
-    for (const Item& item : items_) {
-        painted = item.label->OnPaint(list, layer);
+    const Brush solid = SolidBrush();
+    for (const Fill& fill : fills_) {
+        painted =
+            list.TryAddBrush(GetGeometry().MakeChild(
+                                 fill.size, {1, 0, 0, 1, fill.position.x, fill.position.y}, {}, {}),
+                             solid, fill.color, layer);
         if (!painted) {
             break;
         }
+    }
+
+    for (usize index = 0; painted && index < items_.Size(); ++index) {
+        painted = items_[index].label->OnPaint(list, layer);
     }
 
     list.PopClip();

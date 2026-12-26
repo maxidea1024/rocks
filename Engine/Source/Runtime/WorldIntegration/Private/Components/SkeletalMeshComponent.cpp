@@ -20,6 +20,7 @@
 #include "SkeletalMeshBoneQuery.h"
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSources.h"
+#include "SkeletalMeshPreviewPose.h"
 
 namespace rocks {
 
@@ -60,7 +61,16 @@ SkeletalMeshComponent::SetAnimationToPlay(const SoftObjectRef<AnimationAsset>& a
         return Result<void>::Success();
     }
 
-    return animationToPlay_.TryAssign(animation);
+    // 저장 값만 쓴다(지금 클립은 그대로다 — 38.10절).
+    const bool waits = startValuesWait_;
+    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    auto assigned = AssignAnimationToPlay(animation);
+    if (!held) {
+        ReleaseEditEffect(EditEffect::Rebuild);
+    }
+
+    startValuesWait_ = waits;
+    return assigned;
 }
 
 Result<void> SkeletalMeshComponent::SetInitialPosition(float seconds) noexcept {
@@ -68,7 +78,7 @@ Result<void> SkeletalMeshComponent::SetInitialPosition(float seconds) noexcept {
         return component_checks::Invalid();
     }
 
-    Change(initialPosition_, seconds);
+    StoreOnly(initialPositionWaits_, &SkeletalMeshComponent::AssignInitialPosition, seconds);
     return Result<void>::Success();
 }
 
@@ -77,7 +87,7 @@ Result<void> SkeletalMeshComponent::SetInitialPlayRate(float rate) noexcept {
         return component_checks::Invalid();
     }
 
-    Change(initialPlayRate_, rate);
+    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialPlayRate, rate);
     return Result<void>::Success();
 }
 
@@ -86,7 +96,7 @@ Result<void> SkeletalMeshComponent::SetGlobalAnimRateScale(float scale) noexcept
         return component_checks::Invalid();
     }
 
-    Change(globalAnimRateScale_, scale);
+    ChangeField(&SkeletalMeshComponent::AssignGlobalAnimRateScale, scale);
     return Result<void>::Success();
 }
 

@@ -25,8 +25,8 @@ bool MeasureFreeRoot(World& world, ObjectHandle actor, Transform& out) noexcept;
 // actor와 그 Component의 handle이다(Actor가 먼저).
 Result<void> ListObjects(World& world, ObjectHandle actor, Array<ObjectHandle>& out) noexcept;
 
-// actor의 저장 필드와 루트 위치를 모두 담는다. 게임이 붙인 Component는 뺀다. 담지 못한 객체는 Error
-// 로그를 남기고 건너뛴다. 실패는 할당뿐이다.
+// actor의 저장 필드와 루트 위치를 모두 담는다. 게임이 붙인 Component와 지금 저장할 필드가 없는
+// Component는 뺀다. 담지 못한 객체는 Error 로그를 남기고 건너뛴다. 실패는 할당뿐이다.
 Result<void> CaptureWholeActor(Allocator& allocator, World& world, ObjectHandle actor,
                                const Guid& entity, SavedActor& out) noexcept;
 

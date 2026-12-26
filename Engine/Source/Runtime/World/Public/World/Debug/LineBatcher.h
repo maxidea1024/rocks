@@ -153,6 +153,9 @@ public:
     void DrawSphere(const Vec3d& center, float radius, int32 segments, Color color, float lifeTime,
                     DebugDepthGroup depthGroup, float thickness,
                     uint32 batchId = LineBatcherNoBatchId) noexcept;
+    // 꽉 찬 정이십면체(삼각형 20개)다. 꼭짓점이 반지름에 닿는다. 작은 구를 많이 그릴 때 쓴다.
+    void DrawSolidSphere(const Vec3d& center, float radius, Color color, DebugDepthGroup depthGroup,
+                         float lifeTime, uint32 batchId = LineBatcherNoBatchId) noexcept;
     void DrawCylinder(const Vec3d& start, const Vec3d& end, float radius, int32 segments,
                       Color color, float lifeTime, DebugDepthGroup depthGroup, float thickness,
                       uint32 batchId = LineBatcherNoBatchId) noexcept;

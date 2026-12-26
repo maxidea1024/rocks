@@ -1,6 +1,7 @@
 #pragma once
 
 #include "StateTreeCopyBatchResult.h"
+#include "StateTreeDebugPhaseScope.h"
 #include "StateTreeEventCandidates.h"
 #include "StateTreeRequestedTransition.h"
 #include "StateTreeSelectedParameters.h"
@@ -14,6 +15,8 @@
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
 #include <Object/PropertyBag.h>
+#include <StateTree/Debugger/StateTreeDebugEnabled.h>
+#include <StateTree/Debugger/StateTreeDebugEvent.h>
 #include <StateTree/Execution/StateTreeExecutionContext.h>
 #include <StateTree/Execution/StateTreeExecutionState.h>
 #include <StateTree/Execution/StateTreeSharedEvent.h>
@@ -28,6 +31,7 @@ namespace rocks {
 // 선택 재귀의 stack을 묶는다).
 inline constexpr uint32 StateTreeMaxFollowDepth = 16;
 
+class StateTreeDebugObserver;
 class StateTreeRuntimeCondition;
 class StateTreeRuntimeConsideration;
 class StateTreeRuntimeEvaluator;
@@ -94,20 +98,31 @@ public:
     // 지금 tree의 노드가 쓰는 실행 runtime data다(없으면 nullptr).
     StateTreeInstanceValue* ExecutionRuntime(StateTreeIndex16 index) noexcept;
 
+    // ---- StateTreeExecutionDebug.cpp (14장)
+    // event를 보냈다고 알린다(대기열에 넣은 뒤).
+    void ReportEvent(StateTreeDebugEventKind kind, const StateTreeEvent& event) noexcept;
+    // event를 대기열에서 빼고 알린다. 이미 없으면 거짓이다.
+    bool ConsumeEvent(const StateTreeSharedEvent& event) noexcept;
+
     // 지금 콜백 중인 상태의 실행 id다. 고르는 중이면 선택의 것이 먼저다. 어디에도 없으면 0이다.
     uint32 CurrentStateId() const noexcept;
 
-    // ---- StateTreeExecutionReferences.cpp (8.7절 — StateTreePropertyRef가 부른다)
-    // 참조 index가 가리키는 값을 value(end가 말하는 C++ 형식 값)에 복사하거나 value에서 쓴다.
-    // 오류는 StateTreePropertyRef의 것이다.
+    // ---- StateTreeExecutionReferences.cpp (8.7절 — StateTreePropertyRef와 StateTreeParameterRef가
+    // 부른다)
+    // 참조 index가 가리키는 값을 value(end가 말하는 C++ 형식 값이나 묶음 멤버)에 복사하거나
+    // value에서 쓴다. 오류는 StateTreePropertyRef의 것이다.
     Result<void> ReadReference(StateTreeIndex16 index, const StateTreePropertyRefType& type,
-                               const StateTreeCopyEnd& end, void* value) noexcept;
+                               const PropertyCopyEnd& end, void* value) noexcept;
     Result<void> WriteReference(StateTreeIndex16 index, const StateTreePropertyRefType& type,
-                                const StateTreeCopyEnd& end, const void* value) noexcept;
+                                const PropertyCopyEnd& end, const void* value) noexcept;
+    // 참조가 가리키는 자리가 지금 있는지다.
+    bool HasReferenceValue(StateTreeIndex16 index, const StateTreePropertyRefType& type) noexcept;
     // 참조 값의 주소다(C++ 형식 값의 주소가 없거나 자리가 없으면 nullptr).
     void* ReferenceAddress(StateTreeIndex16 index, const StateTreePropertyRefType& type) noexcept;
 
 private:
+    friend class StateTreeDebugPhaseScope;
+
     using EventCandidates = StateTreeEventCandidates;
 
     // 선택 인자다(4.8절 1).
@@ -351,6 +366,44 @@ private:
         usize begin_;
     };
 
+    // ---- StateTreeExecutionDebug.cpp (14장 — 관찰자가 없으면 모두 바로 돌아온다)
+    bool IsDebugged() const noexcept {
+        return StateTreeDebugEnabled && debugObserver_ != nullptr;
+    }
+
+    // 이 실행에 새 번호를 주고 알린다. frame을 만든 뒤에 부른다.
+    void BeginDebugRun() noexcept;
+    // frame이 없어졌으면 빈 활성 경로와 실행의 끝을 알린다. 단계 범위 밖에서 부른다.
+    void EndDebugRun(StateTreeRunStatus status) noexcept;
+    // 시작한 주인이 아닌 접근으로 부르면 Error를 한 번 남긴다(14.4절).
+    void CheckDebugOwner() noexcept;
+    void ReportState(StateTreeDebugEventType type, StateTreeStateHandle state) noexcept;
+    // hasInstance가 거짓이면 instance를 싣지 않는다(값을 채우지 못한 condition).
+    void ReportNode(StateTreeDebugEventKind kind, StateTreeDebugEventType type,
+                    StateTreeStateHandle state, uint32 nodeIndex,
+                    StateTreeRunStatus status = StateTreeRunStatus::Unset,
+                    bool hasInstance = true) noexcept;
+    void ReportTransition(StateTreeDebugEventType type, StateTreeStateHandle source,
+                          StateTreeIndex16 transition, StateTreeStateHandle target,
+                          StateTreeTransitionPriority priority) noexcept;
+    // 받아들인 요청에 에셋 전환의 번호를 적고 알린다.
+    void ReportRequest(StateTreeStateHandle source, StateTreeIndex16 transition) noexcept;
+    // 고른 요청의 적용을 알린다. 소스 상태를 나가기 전에 부른다.
+    void ReportApplying() noexcept;
+    void ReportUtility(StateTreeStateHandle state, float score) noexcept;
+    void ReportActiveStates() noexcept;
+    // 밀린 Push를 낸 뒤 event의 공통 칸을 채워 관찰자에 준다.
+    void Report(StateTreeDebugEvent& event) noexcept;
+    // 밀린 Push를 낸다. 부른 실행의 것이 먼저다.
+    void ReportPhases(StateTreeDebugPhaseScope* scope) noexcept;
+    void ReportOpenPhases(StateTreeDebugPhaseScope* scope) noexcept;
+    // 이 실행을 노드로 돌리는 host의 밀린 Push나, 열린 단계가 없으면 host의 시작을 낸다.
+    void ReportHost(StateTreeInstanceData& host) noexcept;
+    // 관찰자가 data의 실행을 처음 보면 Instance Push와 지금 활성 경로를 낸다.
+    void Announce(StateTreeInstanceData& data) noexcept;
+    // data의 실행이 낸 것으로 공통 칸을 채워 관찰자에 준다.
+    void SendToObserver(const StateTreeInstanceData& data, StateTreeDebugEvent& event) noexcept;
+
     // ---- StateTreeExecutionCore.cpp
     // 노드 콜백을 부른다(지금 노드·지금 상태 마커를 두고 되돌린다 — UE FNodeInstanceDataScope·
     // FCurrentlyProcessedStateScope, 5.6절). 전역 노드는 state가 무효다.
@@ -422,7 +475,6 @@ private:
     StringView StateNameAt(const StateTreeActiveStates& path, uint32 index) const noexcept;
     void AppendPath(FixedStringBuilder& out, const StateTreeActiveStates& path) const noexcept;
     static StringView Indent(uint32 depth) noexcept;
-    static StringView RunStatusName(StateTreeRunStatus status) noexcept;
     static StringView ChangeTypeName(StateTreeStateChangeType type) noexcept;
 
     // ---- StateTreeExecutionData.cpp (6.6절)
@@ -452,6 +504,9 @@ private:
     // 경로·활성이고 소스가 없다. 실패하면 부른 쪽이 out을 되돌린다.
     bool SelectEntered(const SelectArgs& args, const WalkArgs& inner, StateTreeStateHandle entered,
                        StateTreeSelectionResult& out) noexcept;
+    // 경로 끝의 상태가 자기 선택 방식대로 잎을 고른다(SelectEntered의 뒷부분).
+    bool SelectBehavior(const SelectArgs& args, const WalkArgs& inner, StateTreeStateHandle entered,
+                        StateTreeSelectionResult& out) noexcept;
     // next(이 상태 다음 경로·활성)에서 자식 하나를 걷는다.
     bool SelectChild(const SelectArgs& args, const WalkArgs& next, StateTreeStateHandle child,
                      StateTreeSelectionResult& out) noexcept;
@@ -662,7 +717,8 @@ private:
 
     // ---- StateTreeExecutionConditions.cpp (4.12절)
     // owner는 목록을 가진 상태다(지금 상태 마커 — 5.6절).
-    bool TestConditions(StateTreeStateHandle owner, uint32 begin, uint32 count) noexcept;
+    bool TestConditions(StateTreeStateHandle owner, uint32 begin, uint32 count,
+                        StateTreeDebugPhase phase) noexcept;
     // scope 버퍼에 노드 [begin, begin + count)의 instance를 기본값으로 만든다. made는 만든 수다.
     bool MakeScopeInstances(void* scope, uint32 begin, uint32 count, uint32& made) noexcept;
     void DestroyScopeInstances(void* scope, uint32 begin, uint32 made) noexcept;
@@ -687,6 +743,19 @@ private:
     // 묶음의 함수를 부르고 복사한다.
     StateTreeCopyBatchResult CopyBatch(StateTreeIndex16 batch, void* target) noexcept;
     StateTreeCopyBatchResult CopyRange(const StateTreeCopyBatch& range, void* target) noexcept;
+    // 번호의 복사 하나다. sourceRoot는 소스 끝이 시작하는 값이고, 없으면 object가 소스 통째다.
+    StateTreeCopyBatchResult CopyValue(uint32 index, void* sourceRoot, ObjectHandle object,
+                                       void* target) noexcept;
+
+    // ---- StateTreeExecutionObjects.cpp (12.10절)
+    // 객체 단계를 지나 소스 필드를 열고 복사한다. 지날 객체가 없으면 Skipped다.
+    StateTreeCopyBatchResult CopyFromObject(uint32 index, void* sourceRoot, ObjectHandle object,
+                                            void* target) noexcept;
+    // hop의 참조가 가리키는 객체를 찾는다. value는 앞 값이다.
+    Result<ObjectHandle> FindHopObject(const StateTreeObjectHop& hop, void* value) noexcept;
+    // object의 Soft 참조를 to 끝 값에 쓴다.
+    Result<void> WriteSoftReference(const PropertyCopyEnd& to, void* softValue,
+                                    ObjectHandle object) noexcept;
     // 고르는 중인 새 frame의 상태인지다(아직 고르지 않은 상태도 본다). 그 상태의 활성 자리는 아직
     // 없다(10.9절). 뿌리가 바뀐 frame도 새 frame이다(10.10절).
     bool IsInNewFrame(StateTreeStateHandle state) const noexcept;
@@ -764,6 +833,8 @@ private:
     Array<StateTreeSharedEvent> droppedEvents_;
     // 지금 부르는 함수들의 자리다(함수를 부르지 않으면 비어 있다).
     FunctionFrame functions_;
+    // 이 호출의 관찰자다(맨 위 host의 것). 호출하는 동안은 바뀌지 않는다.
+    StateTreeDebugObserver* debugObserver_ = nullptr;
 };
 
 } // namespace rocks

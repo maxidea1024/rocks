@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
+#include <AssetRuntime/Tests/SavedEntriesPreparer.h>
 
 #include <Ai/AiSystem.h>
 #include <AssetRuntime/AssetManager.h>
@@ -40,9 +41,10 @@ inline constexpr uint32 SettleRounds = 1000;
 class AiCookedScene {
 public:
     AiCookedScene(asset_test::AssetEnv& env, uint64 contextHigh) noexcept
-        : manifest(env.allocator), io(env.allocator), worker(env.allocator), env_(env),
-          contextHigh_(contextHigh), packages_(env.allocator), ids_(env.allocator),
-          bulks_(env.allocator), files_(env.allocator) {
+        : manifest(env.allocator), io(env.allocator), worker(env.allocator),
+          preparer(env.allocator), env_(env), contextHigh_(contextHigh), packages_(env.allocator),
+          ids_(env.allocator), bulks_(env.allocator), files_(env.allocator),
+          primaries_(env.allocator), variants_(env.allocator) {
     }
 
     AiCookedScene(const AiCookedScene&) = delete;
@@ -53,6 +55,19 @@ public:
     bool Add(RootRef<Package> package, uint64 id, PackageBulkSource* bulk = nullptr) noexcept {
         return packages_.TryPushBack(Move(package)).IsOk() && ids_.TryPushBack(id).IsOk() &&
                bulks_.TryPushBack(bulk).IsOk();
+    }
+
+    // Add한 패키지 id를 PrimaryAsset으로 한다. bundle이 비지 않으면 그 이름의 bundle에 members(id
+    // 오름차순)를 담는다. 에셋이 members를 가리켜야 한다. bundle과 members는 Publish가 끝날 때까지
+    // 살아야 한다.
+    bool MakePrimary(uint64 id, StringView bundle = {}, Span<const uint64> members = {}) noexcept {
+        return primaries_.TryPushBack(Primary{id, bundle, members}).IsOk();
+    }
+
+    // Add한 패키지 variant를 source의 culture 판으로 한다. culture는 Publish가 끝날 때까지 살아야
+    // 한다.
+    bool MakeVariant(uint64 source, StringView culture, uint64 variant) noexcept {
+        return variants_.TryPushBack(Variant{source, culture, variant}).IsOk();
     }
 
     // 패키지를 쿠킹 byte로 써서 매니페스트·io에 넣고 AssetManager를 띄운다.
@@ -76,12 +91,34 @@ public:
             }
         }
 
+        for (const Primary& primary : primaries_) {
+            bool found = false;
+            for (CookedManifestEntry& entry : manifest.entries) {
+                if (entry.asset == asset_test::FixedId(primary.id)) {
+                    found = true;
+                    entry.flags |= static_cast<uint32>(CookedManifestFlags::PrimaryAsset);
+                    if (!primary.bundle.IsEmpty() &&
+                        !asset_test::AddBundle(entry, primary.bundle, primary.members)) {
+                        return false;
+                    }
+                }
+            }
+
+            if (!found) {
+                return false;
+            }
+        }
+
+        for (const Variant& variant : variants_) {
+            if (!asset_test::AddLocalizedVariant(manifest, variant.source, variant.culture,
+                                                 variant.variant)) {
+                return false;
+            }
+        }
+
         // io는 byte를 Span으로 본다 — files_가 다 찬 뒤에 넣는다.
         for (usize index = 0; index < files_.Size(); ++index) {
-            StringBuilder<PathCapacity> path(env_.allocator);
-            if (!asset_test::LoaderPackagePath(path, Root, ids_[index],
-                                               manifest.entries[index].packageHash) ||
-                !io.Add(path.View(), files_[index].View())) {
+            if (!AddFile(*this, index)) {
                 return false;
             }
         }
@@ -98,7 +135,8 @@ public:
         config.loader.io = &io;
         config.loader.worker = &worker;
         config.registryContext = ContextId{contextHigh_, 1};
-        config.registryOptions.names = &env_.names;
+        config.registryOptions.names = env_.source->Names();
+        config.preparer = refreshable ? &preparer : nullptr;
         auto made = UniquePtr<AssetManager>::TryMake(env_.allocator, config);
         if (!made) {
             return false;
@@ -108,7 +146,23 @@ public:
         return manager->Initialize().IsOk();
     }
 
-    // 로더 IO·worker를 내보내며 Pump를 로더 단위가 없어질 때까지 되풀이한다(횟수 상한).
+    // 에셋 id를 version(Publish한 다른 장면)의 내용으로 다시 저장한다. refreshable이어야 한다.
+    // version은 이 장면보다 오래 살아야 한다(byte를 빌린다).
+    bool Save(const AiCookedScene& version, uint64 id) noexcept {
+        for (usize index = 0; index < version.ids_.Size(); ++index) {
+            if (version.ids_[index] == id) {
+                const AssetId asset = asset_test::FixedId(id);
+                return refreshable && AddFile(version, index) &&
+                       manager->RefreshAssets(Span<const AssetId>(&asset, 1)).IsOk() &&
+                       manager->Pump().IsOk();
+            }
+        }
+
+        return false;
+    }
+
+    // 로더 IO·worker를 내보내며 Pump를 준비 중인 티켓과 로더 단위가 없어질 때까지 되풀이한다(횟수
+    // 상한).
     bool Settle() noexcept {
         for (uint32 round = 0; round < SettleRounds; ++round) {
             io.Complete();
@@ -122,8 +176,8 @@ public:
                 return false;
             }
 
-            if (snapshot.loader.units.IsEmpty() && io.held.IsEmpty() && worker.pending.IsEmpty() &&
-                io.active == 0) {
+            if (snapshot.preparingTickets == 0 && snapshot.loader.units.IsEmpty() &&
+                io.held.IsEmpty() && worker.pending.IsEmpty() && io.active == 0) {
                 return true;
             }
         }
@@ -131,20 +185,50 @@ public:
         return false;
     }
 
+    // 다 읽은 뒤 원본 패키지를 놓는다. env의 Registry를 먼저 끝내는 시험이 Publish 뒤에 부른다.
+    void ReleasePackages() noexcept {
+        packages_.Clear();
+    }
+
     static constexpr StringView Root = "cooked";
 
     CookedManifest manifest;
     asset_test::TestPackageIo io;
     asset_test::TestLoaderWorker worker;
+    asset_test::SavedEntriesPreparer preparer;
     AssetManagerConfig config;
+    // 참이면 Save로 에셋을 다시 저장할 수 있다. Publish 전에 정한다.
+    bool refreshable = false;
 
 private:
+    // from이 쿠킹한 index번 파일을 IO에, 그 항목을 준비자에 넣는다.
+    bool AddFile(const AiCookedScene& from, usize index) noexcept {
+        const CookedManifestEntry& entry = from.manifest.entries[index];
+        StringBuilder<PathCapacity> path(env_.allocator);
+        return asset_test::LoaderPackagePath(path, Root, from.ids_[index], entry.packageHash) &&
+               io.Add(path.View(), from.files_[index].View()) && preparer.Save(entry);
+    }
+
+    struct Primary {
+        uint64 id = 0;
+        StringView bundle{};
+        Span<const uint64> members{};
+    };
+
+    struct Variant {
+        uint64 source = 0;
+        StringView culture{};
+        uint64 variant = 0;
+    };
+
     asset_test::AssetEnv& env_;
     uint64 contextHigh_ = 0;
     Array<RootRef<Package>> packages_;
     Array<uint64> ids_;
     Array<PackageBulkSource*> bulks_;
     Array<Array<uint8>> files_;
+    Array<Primary> primaries_;
+    Array<Variant> variants_;
 
 public:
     // 마지막 멤버라 가장 먼저 파괴된다(io·files_·매니페스트보다 먼저 — 로더가 그것을 본다).

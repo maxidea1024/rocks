@@ -660,6 +660,7 @@ Result<void> GameState::HandleBeginPlay() noexcept {
     }
 
     matchStarted_ = true;
+    NotifyGameStarted();
     return Result<void>::Success();
 }
 
@@ -730,8 +731,13 @@ void GameState::OnFrameworkEndPlay(EndPlayReason) noexcept {
         gameplay->gameState_ = {};
     }
 
-    // Director의 handle도 비운다(GameStateHandle "없으면 null" 계약).
     const ObjectHandle self = Handle();
+    if (world.IsEndedForRegeneration(self)) {
+        // 새 객체가 RemapRegenerationHandles에서 가져간다.
+        gameplay->regeneratedGameState_ = {self, directorType_, hasBegunPlay_, matchStarted_};
+    }
+
+    // Director의 handle도 비운다(GameStateHandle "없으면 null" 계약).
     if (!gameplay->director_.IsNull()) {
         auto cleared =
             world.With<GameDirector>(gameplay->director_, [self](GameDirector& director) noexcept {

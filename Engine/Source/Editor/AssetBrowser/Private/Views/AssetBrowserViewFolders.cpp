@@ -2,7 +2,6 @@
 
 #include "../Actions/AssetBrowserActions.h"
 #include "../AssetBrowserCommands.h"
-#include "../AssetBrowserGamePath.h"
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserFolderRow.h"
@@ -403,10 +402,10 @@ uint64 AssetBrowserView::FolderKeyAt(Vec2 window) const noexcept {
 
 bool AssetBrowserView::CanRenameFolder(uint32 folder) const noexcept {
     const AssetBrowserFolder* found = model_.Folder(folder);
-    // 마운트 뿌리·임시 폴더·`/Engine`은 바꾸지 않는다(UE bCanBeModified).
+    // 마운트 뿌리·임시 폴더·엔진 콘텐츠는 바꾸지 않는다(UE bCanBeModified).
     return found != nullptr && actions_ && !actions_->IsBusy() && !found->pending &&
            found->parent != AssetBrowserNoFolder && createKey_ == 0 && folderCreateKey_ == 0 &&
-           IsAssetBrowserGamePath(found->path.View());
+           found->IsWritable();
 }
 
 void AssetBrowserView::BeginFolderRename(uint32 folder, uint32 user) noexcept {
@@ -587,8 +586,7 @@ void AssetBrowserView::FillFolderMenuSection(AssetBrowserMenuSection section,
     }
     case AssetBrowserMenuSection::FolderOptions: {
         // Add/Import Content는 쓸 수 있는 폴더 하나일 때만 둔다(UE bCanBeModified).
-        if (singleKey != 0 && IsAssetBrowserGamePath(model_.Folder(single)->path.View()) &&
-            session_.CanImport()) {
+        if (singleKey != 0 && model_.Folder(single)->IsWritable() && session_.CanImport()) {
             auto fill = ui::MenuFill::TryCreateLambda(
                 allocator_, [self, singleKey](ui::MenuBuilder& sub) noexcept -> Result<void> {
                     self->FillFolderAddMenu(sub, singleKey);
@@ -715,7 +713,7 @@ bool AssetBrowserView::FolderDiskPath(uint32 folder, String& out) const noexcept
     // 디스크 경로는 그 마운트 콘텐츠 폴더 + 마운트 뒤 상대 경로다(UE
     // FPackageName::LongPackageNameToFilename).
     const StringView content = session_.Layout().ContentDirectory(found->mount);
-    const StringView mount = found->mount == AssetMount::Engine ? EngineMount : GameMount;
+    const StringView mount = session_.Layout().MountName(found->mount);
     const StringView path = found->path.View();
     if (content.IsEmpty() || path.ByteCount() < mount.ByteCount()) {
         return false;
@@ -832,7 +830,7 @@ void AssetBrowserView::SaveFolders(Span<const uint32> folders) noexcept {
 bool AssetBrowserView::AreFoldersModifiable(Span<const uint32> folders) const noexcept {
     for (const uint32 folder : folders) {
         const AssetBrowserFolder* found = model_.Folder(folder);
-        if (found == nullptr || !IsAssetBrowserGamePath(found->path.View())) {
+        if (found == nullptr || !found->IsWritable()) {
             return false;
         }
     }
@@ -846,11 +844,11 @@ bool AssetBrowserView::CanDeleteFolders(Span<const uint32> folders) const noexce
         return false;
     }
 
-    // 마운트 뿌리·임시 폴더·`/Engine`은 지우지 않는다(36.3절 12).
+    // 마운트 뿌리·임시 폴더·엔진 콘텐츠는 지우지 않는다(36.3절 12).
     for (const uint32 folder : folders) {
         const AssetBrowserFolder* found = model_.Folder(folder);
         if (found == nullptr || found->pending || found->parent == AssetBrowserNoFolder ||
-            !IsAssetBrowserGamePath(found->path.View())) {
+            !found->IsWritable()) {
             return false;
         }
     }

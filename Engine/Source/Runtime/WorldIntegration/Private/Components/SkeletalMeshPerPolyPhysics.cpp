@@ -33,7 +33,8 @@ void SkeletalMeshComponent::SetEnablePerPolyCollision(bool value) noexcept {
         return;
     }
 
-    Change(enablePerPolyCollision_, value);
+    ChangeFieldNow(EditEffect::Rebuild, &SkeletalMeshComponent::AssignEnablePerPolyCollision,
+                   value);
     // 대체 재질(per-poly면 슬롯 0)을 다시 정하고 새 모드로 다시 만든다(UE PostEditChangeProperty →
     // RecreatePhysicsState).
     UpdateBodyMaterialValue();

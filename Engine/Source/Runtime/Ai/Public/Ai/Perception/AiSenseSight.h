@@ -60,6 +60,8 @@ public:
     void OnListenerForgetsActor(const AiPerceptionListener& listener,
                                 ObjectHandle actor) noexcept override;
     void OnListenerForgetsAll(const AiPerceptionListener& listener) noexcept override;
+    // 대상의 수와 질의의 수를 쓴다.
+    void DescribeTo(GameplayDebuggerReport& out) const noexcept override;
 
     // --- 진단·시험 ---
 

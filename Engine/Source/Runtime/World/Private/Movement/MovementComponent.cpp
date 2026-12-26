@@ -220,6 +220,7 @@ Result<void> MovementComponent::SetVelocity(const Vec3d& velocity) noexcept {
         return component_checks::Invalid();
     }
 
+    // 움직이는 동안 매 Tick 바뀌는 값이라 통지하지 않는다.
     velocity_ = velocity;
     return Result<void>::Success();
 }
@@ -251,8 +252,7 @@ Result<void> MovementComponent::SetPlaneConstraintAxisSetting(PlaneConstraintAxi
         return component_checks::Invalid();
     }
 
-    planeConstraintAxis_ = axis;
-    return Result<void>::Success();
+    return AssignPlaneConstraintAxis(axis);
 }
 
 Vec3d MovementComponent::PlaneConstraintNormal() const noexcept {
@@ -278,9 +278,9 @@ Result<void> MovementComponent::SetPlaneConstraintNormal(const Vec3d& normal) no
         return component_checks::Invalid();
     }
 
-    planeConstraintNormal_ = component_checks::SafeNormal(normal);
-    planeConstraintAxis_ = PlaneConstraintAxis::Custom;
-    return Result<void>::Success();
+    auto assigned = AssignPlaneConstraintNormal(component_checks::SafeNormal(normal));
+    ChangeField(&MovementComponent::AssignPlaneConstraintAxis, PlaneConstraintAxis::Custom);
+    return assigned;
 }
 
 Result<void> MovementComponent::SetPlaneConstraintFromVectors(const Vec3d& forward,
@@ -293,8 +293,7 @@ Result<void> MovementComponent::SetPlaneConstraintOrigin(const Vec3d& origin) no
         return component_checks::Invalid();
     }
 
-    planeConstraintOrigin_ = origin;
-    return Result<void>::Success();
+    return AssignPlaneConstraintOrigin(origin);
 }
 
 Vec3d MovementComponent::ConstrainDirectionToPlane(const Vec3d& direction) const noexcept {
@@ -799,5 +798,37 @@ void MovementComponent::RetargetForRegeneration(ObjectHandle fresh) noexcept {
     }
 #endif
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> MovementComponent::AddLinkedFields(Guid field, EditCompanions& out) const noexcept {
+    // 축 설정과 법선은 서로를 바꾼다.
+    using Type = GeneratedType<MovementComponent>;
+    const Guid axis = Type::NotifyId<&MovementComponent::planeConstraintAxis_>();
+    const Guid normal = Type::NotifyId<&MovementComponent::planeConstraintNormal_>();
+    if (field == axis || field == normal) {
+        if (auto added = out.Add(field == axis ? normal : axis); !added) {
+            return added;
+        }
+    }
+
+    return Component::AddLinkedFields(field, out);
+}
+
+Result<void> MovementComponent::SettleEditedField(Guid field) noexcept {
+    // UE UMovementComponent::PostEditChangeProperty(MovementComponent.cpp:251)다.
+    using Type = GeneratedType<MovementComponent>;
+    if (field == Type::NotifyId<&MovementComponent::planeConstraintAxis_>()) {
+        return planeConstraintAxis_ == PlaneConstraintAxis::Custom
+                   ? Result<void>::Success()
+                   : AssignPlaneConstraintNormal(PlaneConstraintNormal());
+    }
+
+    if (field == Type::NotifyId<&MovementComponent::planeConstraintNormal_>()) {
+        return AssignPlaneConstraintAxis(PlaneConstraintAxis::Custom);
+    }
+
+    return Component::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

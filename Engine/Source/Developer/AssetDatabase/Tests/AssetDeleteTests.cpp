@@ -1202,7 +1202,8 @@ TEST(AssetDelete_ToTrashAndRestore) {
     refuse(missing.View(), "/Game/Leaf", AssetDiagnosticCode::None, ErrorCode::NotFound);
     refuse(trashFile.View(), "/Game/bad//path", AssetDiagnosticCode::InvalidPath,
            ErrorCode::InvalidArgument);
-    refuse(trashFile.View(), "/Engine/Leaf", AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
+    refuse(trashFile.View(), "/Engine/Leaf", AssetDiagnosticCode::InvalidPath,
+           ErrorCode::InvalidArgument);
     AssetDatabaseLock other;
     CHECK(service.Restore(other, trashFile.View(), "/Game/Leaf", restored).Error() ==
           ErrorCode::InvalidArgument);
