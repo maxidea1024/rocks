@@ -42,6 +42,11 @@ MeshEditStatus MeshOverlayBase::ReserveElements(uint32 count) noexcept {
                                       : detail::ReserveStatus(components_.TryResize(size));
 }
 
+MeshEditStatus MeshOverlayBase::ReserveElementIds(usize limit) noexcept {
+    const MeshEditStatus reserved = detail::ReserveIds(elements_, limit);
+    return reserved == MeshEditStatus::Ok ? ReserveElements(0) : reserved;
+}
+
 bool MeshOverlayBase::CanFlip(uint32 edge) const noexcept {
     return !IsSeamEdge(edge);
 }
@@ -248,13 +253,7 @@ void MeshOverlayBase::OnCompact(const MeshCompactMap& map) noexcept {
 }
 
 MeshEditStatus MeshOverlayBase::ReserveAppend(const MeshOverlayBase& other) noexcept {
-    if (const MeshEditStatus reserved =
-            detail::ReserveIds(elements_, usize{ElementIdLimit()} + other.ElementIdLimit());
-        reserved != MeshEditStatus::Ok) {
-        return reserved;
-    }
-
-    return ReserveElements(0);
+    return ReserveElementIds(usize{ElementIdLimit()} + other.ElementIdLimit());
 }
 
 void MeshOverlayBase::OnAppend(const MeshOverlayBase& other, uint32 vertexStart,

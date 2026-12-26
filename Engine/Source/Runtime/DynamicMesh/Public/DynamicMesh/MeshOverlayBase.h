@@ -181,12 +181,15 @@ protected:
 
 private:
     friend class MeshAttributes;
+    friend class MeshChange;
     friend struct detail::DynamicMeshAccess;
 
     // ---- 메시가 부르는 것(MeshOverlayEdit.cpp). 자리는 미리 잡아 두었으므로 실패하지 않는다 ----
 
     Result<void> ReserveTriangles(usize capacity) noexcept;
     MeshEditStatus ReserveElements(uint32 count) noexcept;
+    // 번호가 이 값 미만인 원소의 자리를 모두 잡는다.
+    MeshEditStatus ReserveElementIds(usize limit) noexcept;
     bool CanFlip(uint32 edge) const noexcept;
     bool CanCollapse(uint32 edge) const noexcept;
     void OnRemoveTriangle(uint32 triangle) noexcept;

@@ -25,6 +25,7 @@ public:
 
 private:
     friend class MeshAttributes;
+    friend class MeshChange;
 
     // from에서 to로 t만큼 간 값을 target에 쓴다.
     void Mix(uint32 target, uint32 from, uint32 to, double t) noexcept;

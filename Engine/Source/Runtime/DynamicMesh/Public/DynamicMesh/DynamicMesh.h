@@ -580,7 +580,7 @@ public:
     // 세 정점의 위치를 TriangleVertices의 차례로 준다.
     void TrianglePositions(uint32 triangle, Vec3d (&positions)[3]) const noexcept;
 
-    // 앞면 단위 법선이다. 넓이가 없으면 0 벡터다.
+    // 앞면 단위 법선이다. 넓이가 없으면(높이가 가장 긴 변의 1e-6배보다 낮으면) 0 벡터다.
     Vec3d TriangleNormal(uint32 triangle) const noexcept;
     double TriangleArea(uint32 triangle) const noexcept;
     Vec3d TriangleCentroid(uint32 triangle) const noexcept;
@@ -590,6 +590,7 @@ public:
     Box<double> Bounds() const noexcept;
 
 private:
+    friend class MeshChange;
     friend struct detail::DynamicMeshAccess;
 
     // vertex의 고리에서 edge 다음 모서리다.

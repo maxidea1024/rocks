@@ -346,7 +346,29 @@ void MeshAttributes::OnCompact(const MeshCompactMap& map) noexcept {
         [&](MeshVertexLayer& layer) noexcept { layer.values_.Compact(map.vertices); });
 }
 
-MeshEditStatus MeshAttributes::PrepareAppend(const MeshAttributes& other,
+MeshAttributes::LayerSet MeshAttributes::Layers() const noexcept {
+    return {UvLayerCount(),       GroupLayerCount(),  WeightLayerCount(),   normals_ != nullptr,
+            tangents_ != nullptr, colors_ != nullptr, materials_ != nullptr};
+}
+
+MeshOverlayBase* MeshAttributes::OverlayAt(uint32 slot) const noexcept {
+    if (slot < MaxUvLayers) {
+        return slot < uvs_.Size() ? uvs_[slot].Get() : nullptr;
+    }
+
+    MeshOverlayBase* const others[] = {normals_.Get(), tangents_.Get(), colors_.Get()};
+    return others[slot - MaxUvLayers];
+}
+
+MeshTriangleLayer* MeshAttributes::TriangleLayerAt(uint32 slot) const noexcept {
+    if (slot == 0) {
+        return materials_.Get();
+    }
+
+    return slot <= groups_.Size() ? groups_[slot - 1].Get() : nullptr;
+}
+
+MeshEditStatus MeshAttributes::PrepareLayers(const LayerSet& wanted,
                                              MeshAttributes& added) noexcept {
     added.mesh_ = mesh_;
     added.vertexCapacity_ = vertexCapacity_;
@@ -357,47 +379,77 @@ MeshEditStatus MeshAttributes::PrepareAppend(const MeshAttributes& other,
             status = detail::ReserveStatus(result);
         }
     };
-    const auto missing = [](const auto& mine, const auto& theirs) noexcept {
-        return theirs.Size() > mine.Size() ? static_cast<uint32>(theirs.Size() - mine.Size()) : 0;
+    const auto missing = [](uint32 mine, uint32 theirs) noexcept {
+        return theirs > mine ? theirs - mine : 0;
     };
-    keep(uvs_.TryReserve(other.uvs_.Size()));
-    keep(groups_.TryReserve(other.groups_.Size()));
-    keep(weights_.TryReserve(other.weights_.Size()));
-    keep(added.SetUvLayerCount(missing(uvs_, other.uvs_)));
-    keep(added.SetGroupLayerCount(missing(groups_, other.groups_)));
-    keep(added.SetWeightLayerCount(missing(weights_, other.weights_)));
-    if (other.normals_ != nullptr && normals_ == nullptr) {
+    const LayerSet mine = Layers();
+    keep(uvs_.TryReserve(wanted.uvs));
+    keep(groups_.TryReserve(wanted.groups));
+    keep(weights_.TryReserve(wanted.weights));
+    keep(added.SetUvLayerCount(missing(mine.uvs, wanted.uvs)));
+    keep(added.SetGroupLayerCount(missing(mine.groups, wanted.groups)));
+    keep(added.SetWeightLayerCount(missing(mine.weights, wanted.weights)));
+    if (wanted.normals && !mine.normals) {
         keep(added.EnableNormals());
     }
 
-    if (other.tangents_ != nullptr && tangents_ == nullptr) {
+    if (wanted.tangents && !mine.tangents) {
         keep(added.EnableTangents());
     }
 
-    if (other.colors_ != nullptr && colors_ == nullptr) {
+    if (wanted.colors && !mine.colors) {
         keep(added.EnableColors());
     }
 
-    if (other.materials_ != nullptr && materials_ == nullptr) {
+    if (wanted.materials && !mine.materials) {
         keep(added.EnableMaterialIds());
     }
 
-    const auto reserve = [&](MeshOverlayBase* mine, MeshOverlayBase* made,
-                             const MeshOverlayBase* theirs) noexcept {
-        MeshOverlayBase* const target = mine != nullptr ? mine : made;
-        if (status == MeshEditStatus::Ok && theirs != nullptr) {
-            status = target->ReserveAppend(*theirs);
-        }
-    };
-    for (uint32 layer = 0; layer < other.UvLayerCount(); ++layer) {
-        MeshUvOverlay* const mine = UvLayer(layer);
-        reserve(mine, mine != nullptr ? nullptr : added.UvLayer(layer - UvLayerCount()),
-                other.UvLayer(layer));
+    return status;
+}
+
+MeshOverlayBase* MeshAttributes::PreparedOverlayAt(uint32 slot,
+                                                   const MeshAttributes& added) const noexcept {
+    MeshOverlayBase* const mine = OverlayAt(slot);
+    if (mine != nullptr) {
+        return mine;
     }
 
-    reserve(normals_.Get(), added.normals_.Get(), other.normals_.Get());
-    reserve(tangents_.Get(), added.tangents_.Get(), other.tangents_.Get());
-    reserve(colors_.Get(), added.colors_.Get(), other.colors_.Get());
+    // 더할 UV 층은 이미 있는 층 뒤에 붙는다.
+    return added.OverlayAt(slot < MaxUvLayers ? slot - UvLayerCount() : slot);
+}
+
+void MeshAttributes::DropLayers(const LayerSet& kept) noexcept {
+    // 줄이기만 하므로 실패하지 않는다.
+    const bool dropped = SetUvLayerCount(kept.uvs) && SetGroupLayerCount(kept.groups) &&
+                         SetWeightLayerCount(kept.weights);
+    ROCKS_ASSERT(dropped);
+    if (!kept.normals) {
+        DisableNormals();
+    }
+
+    if (!kept.tangents) {
+        DisableTangents();
+    }
+
+    if (!kept.colors) {
+        DisableColors();
+    }
+
+    if (!kept.materials) {
+        DisableMaterialIds();
+    }
+}
+
+MeshEditStatus MeshAttributes::PrepareAppend(const MeshAttributes& other,
+                                             MeshAttributes& added) noexcept {
+    MeshEditStatus status = PrepareLayers(other.Layers(), added);
+    for (uint32 slot = 0; slot < OverlaySlots && status == MeshEditStatus::Ok; ++slot) {
+        if (const MeshOverlayBase* const theirs = other.OverlayAt(slot); theirs != nullptr) {
+            status = PreparedOverlayAt(slot, added)->ReserveAppend(*theirs);
+        }
+    }
+
     return status;
 }
 

@@ -112,6 +112,23 @@ public:
 
 private:
     friend class DynamicMesh;
+    friend class MeshChange;
+
+    // 켜 둔 층이다.
+    struct LayerSet {
+        uint32 uvs = 0;
+        uint32 groups = 0;
+        uint32 weights = 0;
+        bool normals = false;
+        bool tangents = false;
+        bool colors = false;
+        bool materials = false;
+
+        friend bool operator==(const LayerSet&, const LayerSet&) noexcept = default;
+    };
+
+    // UV 층 자리 뒤에 법선, 접선, 색이 온다.
+    static constexpr uint32 OverlaySlots = MaxUvLayers + 3;
 
     explicit MeshAttributes(Allocator& allocator) noexcept
         : uvs_(allocator), groups_(allocator), weights_(allocator) {
@@ -154,6 +171,19 @@ private:
     void OnSplitVertex(uint32 vertex, uint32 newVertex) noexcept;
     void OnClear() noexcept;
     void OnCompact(const MeshCompactMap& map) noexcept;
+
+    LayerSet Layers() const noexcept;
+    // slot은 OverlaySlots 미만이다. 층이 없으면 nullptr이다.
+    MeshOverlayBase* OverlayAt(uint32 slot) const noexcept;
+    // 0은 머티리얼 번호이고 그 뒤가 묶음 층이다. 층이 없으면 nullptr이다.
+    MeshTriangleLayer* TriangleLayerAt(uint32 slot) const noexcept;
+    // wanted에 있고 여기 없는 층을 added에 만들고, AdoptLayers가 옮길 자리를 잡는다. 이 층들은
+    // 그대로다.
+    MeshEditStatus PrepareLayers(const LayerSet& wanted, MeshAttributes& added) noexcept;
+    // PrepareLayers 뒤 AdoptLayers가 slot에 둘 층이다. 이미 있던 층이면 그 층이다.
+    MeshOverlayBase* PreparedOverlayAt(uint32 slot, const MeshAttributes& added) const noexcept;
+    // kept에 없는 층을 끈다. kept의 층은 모두 켜져 있어야 한다.
+    void DropLayers(const LayerSet& kept) noexcept;
 
     // other를 붙일 자리를 잡고, 여기 없는 층을 added에 만든다. 이 층들은 그대로다.
     MeshEditStatus PrepareAppend(const MeshAttributes& other, MeshAttributes& added) noexcept;

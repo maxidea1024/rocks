@@ -26,6 +26,7 @@ public:
 
 private:
     friend class MeshAttributes;
+    friend class MeshChange;
 
     const DynamicMesh* mesh_ = nullptr;
     detail::MeshIdTable<uint32> values_;
