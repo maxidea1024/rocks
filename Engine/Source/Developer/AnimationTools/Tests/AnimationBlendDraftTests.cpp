@@ -203,7 +203,7 @@ TEST(AnimationBlendDraft_RejectsBadValues) {
     constexpr ErrorCode Bad = ErrorCode::InvalidArgument;
     CHECK(draft.AddSample(MakeSample(NaN()), clip).Error() == Bad);
     CHECK(draft.AddSample(MakeSample(100.0f), MakeClip(0)).Error() == Bad);
-    CHECK(draft.AddSample(MakeSample(100.0f), MakeClip(Fresh, 0.0)).Error() == Bad);
+    CHECK(draft.AddSample(MakeSample(100.0f), MakeClip(Fresh, -1.0)).Error() == Bad);
     CHECK(draft.AddSample(MakeSample(100.0f), MakeClip(Fresh, NaN())).Error() == Bad);
     AnimationBlendDraftClip stopped = clip;
     stopped.rateScale = 0.0f;
@@ -253,7 +253,7 @@ TEST(AnimationBlendDraft_ChecksAdditiveType) {
     CHECK(scene.draft.AddSample(MakeSample(100.0f), additive));
 
     // 로드하지 못한 클립의 종류는 모르므로 비교하지 않는다. 섞인 에셋은 하나씩 고칠 수 있다.
-    scene.clips[0].length = 0.0;
+    scene.clips[0].length = -1.0;
     scene.clips[1].additiveType = AdditiveType::LocalSpace;
     REQUIRE(scene.Read());
     CHECK(scene.draft.AddSample(MakeSample(100.0f), additive));
@@ -289,12 +289,110 @@ TEST(AnimationBlendDraft_SetsSample) {
     CHECK(scene.draft.SetSample(0, broken));
 
     // 길이를 모르는 클립이면 끝은 보지 않는다.
-    scene.clips[0].length = 0.0;
+    scene.clips[0].length = -1.0;
+    scene.samples[0].useSingleFrame = true;
+    broken.useSingleFrame = true;
     REQUIRE(scene.Read());
     broken.singleFrameTime = 9.0f;
     CHECK(scene.draft.SetSample(0, broken));
     broken.singleFrameTime = -1.0f;
     CHECK(scene.draft.SetSample(0, broken).Error() == ErrorCode::InvalidArgument);
+}
+
+// 한 장을 켜면 남아 있던 시간을 클립 안으로 자른다. 끈 동안에는 유한하기만 하면 된다.
+TEST(AnimationBlendDraft_TurnsOnSingleFrame) {
+    BlendDraftScene scene;
+    REQUIRE(scene.ready);
+    AnimationBlendSample value = scene.draft.Samples()[0];
+    value.singleFrameTime = 5.0f;
+    REQUIRE(scene.draft.SetSample(0, value));
+    value.useSingleFrame = true;
+    REQUIRE(scene.draft.SetSample(0, value));
+    CHECK(scene.draft.Samples()[0].singleFrameTime == 1.0f);
+    // 켜면서 준 새 시간이 밖이면 거절한다.
+    value.useSingleFrame = false;
+    REQUIRE(scene.draft.SetSample(0, value));
+    value.useSingleFrame = true;
+    value.singleFrameTime = 6.0f;
+    CHECK(scene.draft.SetSample(0, value).Error() == ErrorCode::InvalidArgument);
+    value.useSingleFrame = false;
+    value.singleFrameTime = NaN();
+    CHECK(scene.draft.SetSample(0, value).Error() == ErrorCode::InvalidArgument);
+
+    // 처음부터 유한하지 않던 시간은 처음으로 자른다.
+    scene.samples[0].singleFrameTime = NaN();
+    REQUIRE(scene.Read());
+    value = scene.draft.Samples()[0];
+    value.useSingleFrame = true;
+    REQUIRE(scene.draft.SetSample(0, value));
+    CHECK(scene.draft.Samples()[0].singleFrameTime == 0.0f);
+
+    // 프레임이 하나뿐인 클립도 쓴다.
+    REQUIRE(scene.draft.ReplaceClip(0, MakeClip(Fresh, 0.0)));
+    REQUIRE(scene.draft.AddSample(MakeSample(300.0f), MakeClip(Fresh, 0.0)));
+}
+
+// 옮기지 않는 축은 틀린 값이어도 그대로 두고 넓히지 않는다.
+TEST(AnimationBlendDraft_MovesOneAxis) {
+    BlendDraftScene scene;
+    const Vec2 positions[] = {Vec2(100.0f, 350.0f), Vec2(NaN(), NaN())};
+    REQUIRE(scene.ready &&
+            scene.Fill(MakeAxis(0.0f, 600.0f, 6), MakeAxis(0.0f, 200.0f, 4), ViewOf(positions)));
+    AnimationBlendSampleMove move{0, Vec2(200.0f, NaN()), true, false};
+    REQUIRE(scene.draft.MoveSamples(Span<const AnimationBlendSampleMove>(&move, 1)));
+    CHECK(scene.At(0) == Vec2(200.0f, 350.0f));
+    CHECK(scene.draft.Axes()[1].max == 200.0f && scene.draft.Axes()[1].gridDivisions == 4);
+
+    // 둘 다 유한하지 않은 자리도 하나씩 고친다.
+    move = {1, Vec2(50.0f, 0.0f), true, false};
+    REQUIRE(scene.draft.MoveSamples(Span<const AnimationBlendSampleMove>(&move, 1)));
+    CHECK(scene.At(1).x == 50.0f && !math::IsFinite(scene.At(1).y));
+    move = {1, Vec2(0.0f, 60.0f), false, true};
+    REQUIRE(scene.draft.MoveSamples(Span<const AnimationBlendSampleMove>(&move, 1)));
+    CHECK(scene.At(1) == Vec2(50.0f, 60.0f));
+
+    // 같은 번호를 축마다 따로 줄 수 있다.
+    const AnimationBlendSampleMove both[] = {{0, Vec2(300.0f, 0.0f), true, false},
+                                             {0, Vec2(0.0f, 100.0f), false, true}};
+    REQUIRE(scene.draft.MoveSamples(Span<const AnimationBlendSampleMove>(both, 2)));
+    CHECK(scene.At(0) == Vec2(300.0f, 100.0f));
+}
+
+// 칸으로 나누어떨어지지 않는 범위에서도 끝 눈금은 축의 끝이고 0인 눈금은 0이다.
+TEST(AnimationBlendDraft_SnapsExactEnds) {
+    BlendDraftScene scene;
+    REQUIRE(scene.ready);
+
+    struct EndCase {
+        float min;
+        float max;
+        uint32 divisions;
+        float position;
+        float expected;
+    };
+
+    const EndCase cases[] = {{-100.0f, 0.0f, 11, -1.0f, 0.0f},
+                             {-29.0f, 0.0f, 7, -1.0f, 0.0f},
+                             {-100.0f, 100.0f, 22, 1.0f, 0.0f},
+                             {0.1f, 0.7f, 49, 0.699f, 0.7f}};
+    for (const EndCase& value : cases) {
+        const float positions[] = {value.position};
+        REQUIRE(scene.FillOne(MakeAxis(value.min, value.max, value.divisions, true),
+                              ViewOf(positions)) &&
+                scene.draft.Finish());
+        CHECK(scene.At(0) == Vec2(value.expected, 0.0f));
+    }
+
+    // 넓히거나 간격을 지켜 옮긴 끝도 같다.
+    const float inside[] = {-150.0f};
+    REQUIRE(scene.FillOne(MakeAxis(-200.0f, -100.0f, 11), ViewOf(inside)));
+    REQUIRE(scene.MoveOne(0, Vec2(0.0f, 0.0f)));
+    CHECK(scene.draft.Axes()[0].max == 0.0f && scene.draft.Axes()[0].gridDivisions == 22);
+    REQUIRE(scene.FillOne(MakeAxis(-100.0f, 100.0f, 22, true), ViewOf(inside)));
+    AnimationBlendAxis shorter = scene.draft.Axes()[0];
+    shorter.max = 1.0f;
+    REQUIRE(scene.draft.SetAxis(0, shorter));
+    CHECK(scene.draft.Axes()[0].max == 0.0f && scene.draft.Axes()[0].gridDivisions == 11);
 }
 
 // 여럿을 함께 옮기면 겹치는지는 모두 옮긴 뒤로 본다.
@@ -482,6 +580,12 @@ TEST(AnimationBlendDraft_RepairsAxis) {
     scene.axes.Clear();
     REQUIRE(scene.Read() && scene.draft.Finish());
     CHECK(scene.MoveOne(0, Vec2(1.0f, 0.0f)).Error() == ErrorCode::NotReady);
+    for (uint32 count = 0; count < 3; ++count) {
+        REQUIRE(scene.axes.TryPushBack(MakeAxis(0.0f, 100.0f, 4, true)));
+    }
+
+    REQUIRE(scene.Read() && scene.draft.Finish());
+    CHECK(scene.MoveOne(0, Vec2(1.0f, 0.0f)).Error() == ErrorCode::NotReady);
 }
 
 // 한 축만 붙일 때: 가장 가까운 눈금으로 옮기고, 겹치면 옮기지 않는다.
@@ -639,7 +743,7 @@ TEST(AnimationBlendDraft_RandomEdits) {
             const uint32 axis = random.NextUInt32Below(2);
             AnimationBlendAxis value = draft.Axes()[axis];
             if (random.NextBool()) {
-                value.max = value.min + static_cast<float>(1 + random.NextUInt32Below(12));
+                value.max = value.min + static_cast<float>(1 + random.NextUInt32Below(48)) / 7.0f;
             } else {
                 value.gridDivisions = 1 + random.NextUInt32Below(12);
             }
@@ -655,7 +759,22 @@ TEST(AnimationBlendDraft_RandomEdits) {
         CHECK(error == ErrorCode::None || error == ErrorCode::AlreadyExists ||
               error == ErrorCode::CapacityExceeded);
         accepted += error == ErrorCode::None ? 1 : 0;
+        const auto isInside = [&](uint32 index) noexcept {
+            const Vec2 at = draft.Samples()[index].position;
+            const Span<const AnimationBlendAxis> ends = draft.Axes();
+            return at.x >= ends[0].min && at.x <= ends[0].max && at.y >= ends[1].min &&
+                   at.y <= ends[1].max;
+        };
+        Array<bool> wasInside(scene.allocator);
+        for (uint32 index = 0; index < draft.Samples().Size(); ++index) {
+            REQUIRE(wasInside.TryPushBack(isInside(index)));
+        }
+
         REQUIRE(draft.Finish());
+        // 붙이기는 표본을 범위 밖으로 밀어내지 않고, 밖의 것을 끌어오지도 않는다.
+        for (uint32 index = 0; index < wasInside.Size(); ++index) {
+            CHECK(isInside(index) == wasInside[index]);
+        }
 
         const Span<const AnimationBlendAxis> axes = draft.Axes();
         CHECK(HasUsableAnimationBlendRange(axes[0]) && HasUsableAnimationBlendRange(axes[1]) &&

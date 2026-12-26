@@ -56,6 +56,12 @@ bool IsRate(AnimationBlendAnalysisFunction function) noexcept {
            function == AnimationBlendAnalysisFunction::OrientationRate;
 }
 
+// 한 프레임으로는 잴 수 없는 함수인지다. 위치와 방향은 한 장짜리 조준 자세에서도 뜻이 있다.
+bool NeedsTwoFrames(AnimationBlendAnalysisFunction function) noexcept {
+    return function != AnimationBlendAnalysisFunction::Position &&
+           function != AnimationBlendAnalysisFunction::Orientation;
+}
+
 // 저장된 열거 값이 범위 안인지 본다(손상된 에셋).
 bool HasValidEnums(const AnimationBlendAnalysis& analysis) noexcept {
     const AnimationBlendAnalysisAxis axes[] = {analysis.axis, analysis.boneForward,
@@ -416,7 +422,8 @@ Result<float> AnalyzeAnimationClip(const AnimationClipAnalysisInput& input,
     }
 
     const uint32 sampleCount = input.playback->sampleCount;
-    if (analysis.function == AnimationBlendAnalysisFunction::None || sampleCount < 2) {
+    if (analysis.function == AnimationBlendAnalysisFunction::None || sampleCount == 0 ||
+        (sampleCount == 1 && NeedsTwoFrames(analysis.function))) {
         return Result<float>::Failure(ErrorCode::NotReady);
     }
 

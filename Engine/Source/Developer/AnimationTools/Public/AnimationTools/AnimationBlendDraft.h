@@ -36,7 +36,8 @@ public:
     explicit AnimationBlendDraft(Allocator& allocator) noexcept;
 
     // 고칠 값을 떠 온다. 앞의 내용은 버린다. 규칙을 어긴 에셋도 읽는다. 고치려고 여는 것이기
-    // 때문이다.
+    // 때문이다. 범위 밖의 클립 번호는 모두 가장 큰 uint32로 바꾼다. 그대로 두면 나중에 더한 클립이
+    // 그 번호를 받는다.
     Result<void> Read(const AnimationBlendDraftInput& input) noexcept;
 
     // ---- 표본(10.3.2절) ----
@@ -52,15 +53,16 @@ public:
     // 맞바꿀 수 있다. 같은 번호가 둘이면 뒤의 것을 쓴다.
     //
     // 오류: 유한하지 않은 자리 InvalidArgument, 다른 표본과 같은 자리 AlreadyExists, 넓히면 눈금
-    // 수가 상한을 넘음 CapacityExceeded, 범위를 쓸 수 없는 축이나 눈금이 0칸이라 넓힐 수 없는 축
-    // NotReady.
+    // 수가 상한을 넘음 CapacityExceeded, 범위를 쓸 수 없는 축이나 눈금이 0칸이라 넓힐 수 없는
+    // 축이나 축의 수가 1이나 2가 아님 NotReady.
     Result<void> MoveSamples(Span<const AnimationBlendSampleMove> moves) noexcept;
     // 위치와 배율은 그대로 두고 클립만 바꾼다. 한 장의 시간이 새 클립을 넘으면 끝으로 자른다.
     // 오류: 쓸 수 없는 클립 InvalidArgument, 나머지 표본과 가산 종류가 다름 TypeMismatch.
     Result<void> ReplaceClip(uint32 sample, const AnimationBlendDraftClip& clip) noexcept;
     // 배율, 한 장, 분석에 드는지를 바꾼다. value의 clip과 position은 보지 않는다. 문제가 있는
-    // 에셋을 한 칸씩 고칠 수 있게, 그대로 둔 칸은 보지 않는다. 오류: 쓸 수 없는 배율이나 클립 밖의
-    // 시간 InvalidArgument.
+    // 에셋을 한 칸씩 고칠 수 있게, 그대로 둔 칸은 보지 않는다. 한 장을 켤 때 남아 있던 시간이 클립
+    // 밖이면 자른다. 오류: 쓸 수 없는 배율, 한 장인데 클립 밖의 시간, 유한하지 않은 시간
+    // InvalidArgument.
     Result<void> SetSample(uint32 sample, const AnimationBlendSample& value) noexcept;
     // 표본을 지운다. 하나도 남지 않아도 된다.
     Result<void> RemoveSamples(Span<const uint32> samples) noexcept;
@@ -68,9 +70,9 @@ public:
     // ---- 축(10.3.3절) ----
 
     // 축의 값을 모두 바꾼다. 눈금에 붙이는 축에서 min이나 max 하나만 바꾸면 눈금의 간격을 지키도록
-    // 눈금 수와 바꾼 끝을 맞춘다. 표본은 옮기지 않는다. 그대로 둔 칸은 보지 않는다. 오류: 유한하지
-    // 않거나 뒤집힌 범위, 0칸, 쓸 수 없는 완화 값 InvalidArgument, 눈금 수의 상한을 넘음
-    // CapacityExceeded.
+    // 눈금 수와 바꾼 끝을 맞춘다. 표본은 옮기지 않으므로 범위 밖에 남거나 새로 겹친 것으로 세는
+    // 표본이 생길 수 있다. 그대로 둔 칸은 보지 않는다. 오류: 유한하지 않거나 뒤집힌 범위, 0칸, 쓸
+    // 수 없는 완화 값 InvalidArgument, 눈금 수의 상한을 넘음 CapacityExceeded.
     Result<void> SetAxis(uint32 axis, const AnimationBlendAxis& value) noexcept;
 
     // ---- 마무리와 결과 ----
@@ -108,7 +110,7 @@ private:
     // except를 뺀 표본 가운데 가산 종류가 다른 것이 있는지 본다.
     bool FitsAdditiveType(const AnimationBlendDraftClip& clip, uint32 except) const noexcept;
     // 표본의 자리를 축에 맞춘다: 감싸거나, 축을 넓힌다.
-    Result<void> Place(State& state, uint32 sample) const noexcept;
+    Result<void> Place(State& state, const AnimationBlendSampleMove& move) const noexcept;
     // 지금 초안에 없던 겹침이 next에 생겼는지 본다.
     bool HasNewOverlap(const State& next) const noexcept;
     Result<void> CompactClips(State& state) const noexcept;

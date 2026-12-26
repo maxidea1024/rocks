@@ -36,7 +36,7 @@ bool IsUsableRate(float rate) noexcept {
 }
 
 bool IsKnownClip(const AnimationBlendDraftClip& clip) noexcept {
-    return math::IsFinite(clip.length) && clip.length > 0.0;
+    return math::IsFinite(clip.length) && clip.length >= 0.0;
 }
 
 bool IsUsableClip(const AnimationBlendDraftClip& clip) noexcept {
@@ -48,6 +48,16 @@ bool IsInsideClip(float time, const AnimationBlendDraftClip* clip) noexcept {
     return time >= 0.0f && math::IsFinite(time) &&
            (clip == nullptr || !IsKnownClip(*clip) ||
             static_cast<double>(time) <= clip->length + AnimationBlendTimeTolerance);
+}
+
+// 시간을 클립 안으로 자른다. 길이를 모르는 클립이면 끝은 자르지 않는다.
+float ClampToClip(float time, const AnimationBlendDraftClip* clip) noexcept {
+    if (IsInsideClip(time, clip)) {
+        return time;
+    }
+
+    const bool isPastEnd = math::IsFinite(time) && time > 0.0f;
+    return isPastEnd ? math::ToFloatRoundedDown(clip->length) : 0.0f;
 }
 
 bool HasUsableAxisCount(usize count) noexcept {
@@ -63,10 +73,14 @@ bool IsSnapping(const AnimationBlendAxis& axis) noexcept {
     return axis.snapToGrid && HasUsableGrid(axis);
 }
 
-// 눈금 한 칸의 폭(축 값)이다. HasUsableGrid인 축에만 쓴다.
-double GridSpacing(const AnimationBlendAxis& axis) noexcept {
-    return (static_cast<double>(axis.max) - static_cast<double>(axis.min)) /
-           static_cast<double>(axis.gridDivisions);
+double AxisRange(const AnimationBlendAxis& axis) noexcept {
+    return static_cast<double>(axis.max) - static_cast<double>(axis.min);
+}
+
+// 눈금 cells칸의 폭(축 값)이다. HasUsableGrid인 축에만 쓴다. 곱한 뒤에 나눈다. 한 칸의 폭을 먼저
+// 구해 곱하면 0이어야 할 눈금이 1e-14 같은 값이 되어 범위를 벗어난다.
+double GridWidth(const AnimationBlendAxis& axis, double cells) noexcept {
+    return cells * AxisRange(axis) / static_cast<double>(axis.gridDivisions);
 }
 
 // 가장 가까운 눈금의 번호다. 두 눈금의 가운데면 앞의 것이다.
@@ -75,11 +89,12 @@ double NearestLine(double cells, uint32 divisions) noexcept {
 }
 
 double InCells(const AnimationBlendAxis& axis, float value) noexcept {
-    return (static_cast<double>(value) - static_cast<double>(axis.min)) / GridSpacing(axis);
+    return (static_cast<double>(value) - static_cast<double>(axis.min)) *
+           static_cast<double>(axis.gridDivisions) / AxisRange(axis);
 }
 
 float LineValue(const AnimationBlendAxis& axis, double line) noexcept {
-    return static_cast<float>(static_cast<double>(axis.min) + line * GridSpacing(axis));
+    return static_cast<float>(static_cast<double>(axis.min) + GridWidth(axis, line));
 }
 
 // 비교 방향 덕분에 NaN은 밖이다.
@@ -106,15 +121,14 @@ Result<void> Expand(AnimationBlendAxis& axis, float value, uint32 maxDivisions) 
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    const double spacing = GridSpacing(axis);
     const float end = isAbove ? axis.max : axis.min;
     const double distance = math::Abs(static_cast<double>(value) - static_cast<double>(end));
     // float로 줄인 끝이 value에 못 미치면 한 칸을 더한다. 간격이 float의 눈보다 좁으면 여러 칸일
     // 수 있다. 상한 덕분에 끝난다.
-    for (double cells = math::Max(math::Ceil(distance / spacing), 1.0);
+    for (double cells = math::Max(math::Ceil(distance / GridWidth(axis, 1.0)), 1.0);
          cells + static_cast<double>(axis.gridDivisions) <= static_cast<double>(maxDivisions);
          cells += 1.0) {
-        const double offset = cells * spacing;
+        const double offset = GridWidth(axis, cells);
         const float moved =
             static_cast<float>(static_cast<double>(end) + (isAbove ? offset : -offset));
         if (isAbove ? moved < value : moved > value) {
@@ -138,17 +152,18 @@ Result<void> Expand(AnimationBlendAxis& axis, float value, uint32 maxDivisions) 
 // 바꾼 끝 하나를 앞의 간격에 맞춘다. before는 눈금을 쓸 수 있고 after의 범위도 쓸 수 있다.
 Result<void> KeepSpacing(const AnimationBlendAxis& before, AnimationBlendAxis& after,
                          uint32 maxDivisions) noexcept {
-    const double spacing = GridSpacing(before);
-    const double range = static_cast<double>(after.max) - static_cast<double>(after.min);
-    const double divisions = math::Max(math::Floor(range / spacing + 0.5), 1.0);
+    const double divisions =
+        math::Max(math::Floor(AxisRange(after) / GridWidth(before, 1.0) + 0.5), 1.0);
     if (divisions > static_cast<double>(maxDivisions)) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
     if (before.min == after.min) {
-        after.max = static_cast<float>(static_cast<double>(after.min) + divisions * spacing);
+        after.max =
+            static_cast<float>(static_cast<double>(after.min) + GridWidth(before, divisions));
     } else {
-        after.min = static_cast<float>(static_cast<double>(after.max) - divisions * spacing);
+        after.min =
+            static_cast<float>(static_cast<double>(after.max) - GridWidth(before, divisions));
     }
 
     after.gridDivisions = static_cast<uint32>(divisions);
@@ -365,27 +380,34 @@ Result<uint32> AnimationBlendDraft::AddClip(State& state,
 
 bool AnimationBlendDraft::FitsAdditiveType(const AnimationBlendDraftClip& clip,
                                            uint32 except) const noexcept {
-    for (uint32 index = 0; index < state_.samples.Size(); ++index) {
-        const uint32 other = state_.samples[index].clip;
-        if (index == except || other >= state_.clips.Size() ||
-            !animation_blend_draft::IsKnownClip(state_.clips[other])) {
-            continue;
+    // 이미 섞인 에셋은 검증처럼 앞 번호의 클립에 맞춰 고친다. 쓰지 않는 클립은 Finish가 뺀다.
+    for (uint32 number = 0; number < state_.clips.Size(); ++number) {
+        bool isUsed = false;
+        for (uint32 index = 0; index < state_.samples.Size(); ++index) {
+            isUsed = isUsed || (index != except && state_.samples[index].clip == number);
         }
 
-        // 이미 섞인 에셋은 첫 표본에 맞춰 고친다. 검증도 첫 클립과 비교한다.
-        return state_.clips[other].additiveType == clip.additiveType;
+        if (isUsed && animation_blend_draft::IsKnownClip(state_.clips[number])) {
+            return state_.clips[number].additiveType == clip.additiveType;
+        }
     }
 
     return true;
 }
 
-Result<void> AnimationBlendDraft::Place(State& state, uint32 sample) const noexcept {
+Result<void> AnimationBlendDraft::Place(State& state,
+                                        const AnimationBlendSampleMove& move) const noexcept {
     if (!animation_blend_draft::HasUsableAxisCount(state.axes.Size())) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    Vec2& position = state.samples[sample].position;
+    Vec2& position = state.samples[move.sample].position;
     for (usize index = 0; index < state.axes.Size(); ++index) {
+        // 옮기지 않는 축은 틀린 값이어도 그대로 둔다.
+        if (!(index == 0 ? move.movesX : move.movesY)) {
+            continue;
+        }
+
         AnimationBlendAxis& axis = state.axes[index];
         float& value = animation_blend_draft::Component(position, index);
         if (!math::IsFinite(value)) {
@@ -474,7 +496,7 @@ Result<uint32> AnimationBlendDraft::AddSample(const AnimationBlendSample& value,
         return Result<uint32>::Failure(added.Error());
     }
 
-    if (auto placed = Place(next, index); !placed) {
+    if (auto placed = Place(next, AnimationBlendSampleMove{index, value.position}); !placed) {
         return Result<uint32>::Failure(placed.Error());
     }
 
@@ -497,12 +519,14 @@ Result<void> AnimationBlendDraft::MoveSamples(Span<const AnimationBlendSampleMov
             return animation_blend_draft::InvalidArgument();
         }
 
-        next.samples[move.sample].position = move.position;
+        Vec2& position = next.samples[move.sample].position;
+        position.x = move.movesX ? move.position.x : position.x;
+        position.y = move.movesY ? move.position.y : position.y;
     }
 
     // 자리를 모두 적은 뒤에 맞춘다. 같은 번호가 둘이면 버린 자리가 축을 넓히지 않는다.
     for (const AnimationBlendSampleMove& move : moves) {
-        if (auto placed = Place(next, move.sample); !placed) {
+        if (auto placed = Place(next, move); !placed) {
             return placed;
         }
     }
@@ -537,8 +561,8 @@ Result<void> AnimationBlendDraft::ReplaceClip(uint32 sample,
 
     AnimationBlendSample& value = next.samples[sample];
     value.clip = number.Value();
-    if (static_cast<double>(value.singleFrameTime) > clip.length) {
-        value.singleFrameTime = math::ToFloatRoundedDown(clip.length);
+    if (value.useSingleFrame) {
+        value.singleFrameTime = animation_blend_draft::ClampToClip(value.singleFrameTime, &clip);
     }
 
     state_ = Move(next);
@@ -554,16 +578,25 @@ Result<void> AnimationBlendDraft::SetSample(uint32 sample,
     AnimationBlendSample& current = state_.samples[sample];
     const AnimationBlendDraftClip* const clip =
         current.clip < state_.clips.Size() ? &state_.clips[current.clip] : nullptr;
-    if ((!animation_blend_draft::IsSame(value.rateScale, current.rateScale) &&
-         !animation_blend_draft::IsUsableRate(value.rateScale)) ||
-        (!animation_blend_draft::IsSame(value.singleFrameTime, current.singleFrameTime) &&
-         !animation_blend_draft::IsInsideClip(value.singleFrameTime, clip))) {
+    const bool hasNewRate = !animation_blend_draft::IsSame(value.rateScale, current.rateScale);
+    const bool hasNewTime =
+        !animation_blend_draft::IsSame(value.singleFrameTime, current.singleFrameTime);
+    // 한 장을 쓰지 않으면 AddSample처럼 유한한지만 본다.
+    if ((hasNewRate && !animation_blend_draft::IsUsableRate(value.rateScale)) ||
+        (hasNewTime &&
+         !(value.useSingleFrame ? animation_blend_draft::IsInsideClip(value.singleFrameTime, clip)
+                                : math::IsFinite(value.singleFrameTime)))) {
         return animation_blend_draft::InvalidArgument();
     }
 
+    // 쓰지 않는 동안 남아 있던 시간은 켤 때 자른다. 화면이 숨기던 칸이라 사용자가 모른다.
+    const bool isTurnedOn = value.useSingleFrame && !current.useSingleFrame;
+
     current.rateScale = value.rateScale;
     current.useSingleFrame = value.useSingleFrame;
-    current.singleFrameTime = value.singleFrameTime;
+    current.singleFrameTime = isTurnedOn
+                                  ? animation_blend_draft::ClampToClip(value.singleFrameTime, clip)
+                                  : value.singleFrameTime;
     current.includeInAnalyzeAll = value.includeInAnalyzeAll;
     return Result<void>::Success();
 }

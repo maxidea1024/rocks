@@ -527,13 +527,20 @@ TEST(AnimationClipAnalysis_Failures) {
     CHECK(AnalyzeAnimationClip(empty, valid).Error() == ErrorCode::InvalidArgument);
 }
 
-// 프레임이 하나뿐인 클립은 재지 않는다. 원본의 비율은 그대로이고 모르는 트랙은 빠진다.
+// 프레임이 하나뿐인 클립은 위치와 방향만 잰다. 원본의 비율은 그대로이고 모르는 트랙은 빠진다.
 TEST(AnimationClipAnalysis_BuildPlayback) {
     AnalysisScene still(0);
-    REQUIRE(still.AddMove("prop", Vec3::Zero(), Vec3::Zero()));
+    REQUIRE(still.AddTrack(
+        "prop", [](float) noexcept { return Vec3(4.0f, 0.0f, 0.0f); },
+        [](float) noexcept { return Turn(0.0, 40.0, 0.0); }));
     REQUIRE(still.Build());
-    CHECK(still.FailureOf(still.Linear(Function::Position, "prop", Axis::PlusX)) ==
-          ErrorCode::NotReady);
+    CHECK(still.Gives(still.Linear(Function::Position, "prop", Axis::PlusX), 4.0f));
+    CHECK(still.Gives(still.Euler(Function::Orientation, Angle::Yaw), 40.0f));
+    for (const Function function :
+         {Function::DeltaPosition, Function::Velocity, Function::AngularVelocity,
+          Function::DeltaOrientation, Function::OrientationRate}) {
+        CHECK(still.FailureOf(still.Linear(function, "prop", Axis::PlusX)) == ErrorCode::NotReady);
+    }
 
     AnalysisScene fast(6);
     fast.source.frameRate = FrameRate::TryCreate(120, 1).Value();

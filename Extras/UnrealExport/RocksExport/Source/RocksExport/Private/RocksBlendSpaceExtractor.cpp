@@ -190,7 +190,7 @@ void FRocksBlendSpaceExtractor::Extract(UBlendSpace& BlendSpace, FRocksAssetBody
 
 	Data.EndArray();
 	Data.Key(TEXT("previewBaseClip"));
-	Dumper.DumpObjectReference(BlendSpace.PreviewBasePose != DefaultPreviewBasePose(BlendSpace) ? BlendSpace.PreviewBasePose.Get() : nullptr, Data);
+	Dumper.DumpObjectReference(BlendSpace.PreviewBasePose.Get() != DefaultPreviewBasePose(BlendSpace) ? BlendSpace.PreviewBasePose.Get() : nullptr, Data);
 	Data.Key(TEXT("analysis"));
 	Data.BeginArray();
 	for (int32 Axis = 0; Axis < AxisCount; ++Axis)

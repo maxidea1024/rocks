@@ -30,7 +30,7 @@ struct ClipSource;
 //   auto speed = AnalyzeAnimationClip(input, blend.analysis[0]);
 //
 // 오류:
-// - NotReady: 함수가 None이거나 클립의 프레임이 하나뿐이다.
+// - NotReady: 함수가 None이다. 클립의 프레임이 하나뿐인데 Position과 Orientation이 아니다.
 // - NotFound: 잴 본이나 소켓이 비어 있거나 스켈레톤에 없다. 공간이 Component가 아니면 기준 자리도
 //   같다. 소켓이 붙은 본이 없는 것도 같다.
 // - InvalidArgument: 스켈레톤이나 재생 자료가 null이다, 구간이나 배율이 유한하지 않다, 열거 값이
