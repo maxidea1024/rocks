@@ -141,30 +141,30 @@ struct LocalizedScene {
 // 폴더 아래 경로 대소문자가 원본과 다르다(Localized 폴더 철자는 같다 — 에셋 문구 domain 이름이
 // 대소문자만 다르면 text-sync 오류다). Shop은 ko 판만 있다(ko-KR 검사는 부모 ko 판을 고른다).
 const FakeAsset ReportAssets[] = {
-    {TextSyncAssetMount::Engine, "/Engine/UI/Title", TitleId, "Engine/Content/UI/Title.rasset", {}},
-    {TextSyncAssetMount::Engine,
+    {"/Engine", "/Engine/UI/Title", TitleId, "Engine/Content/UI/Title.rasset", {}},
+    {"/Engine",
      "/Engine/Localized/ja/UI/Title",
      TitleJaId,
      "Engine/Content/Localized/ja/UI/Title.rasset",
      {}},
-    {TextSyncAssetMount::Game, "/Game/Audio/Intro", IntroId, "Proj/Content/Audio/Intro.rasset", {}},
-    {TextSyncAssetMount::Game,
+    {"/Game", "/Game/Audio/Intro", IntroId, "Proj/Content/Audio/Intro.rasset", {}},
+    {"/Game",
      "/Game/Localized/ko/Audio/Intro",
      IntroKoId,
      "Proj/Content/Localized/ko/Audio/Intro.rasset",
      {}},
-    {TextSyncAssetMount::Game,
+    {"/Game",
      "/Game/Localized/ja/audio/intro",
      IntroJaId,
      "Proj/Content/Localized/ja/audio/intro.rasset",
      {}},
-    {TextSyncAssetMount::Game, "/Game/Signs/Shop", ShopId, "Proj/Content/Signs/Shop.rasset", {}},
-    {TextSyncAssetMount::Game,
+    {"/Game", "/Game/Signs/Shop", ShopId, "Proj/Content/Signs/Shop.rasset", {}},
+    {"/Game",
      "/Game/Localized/ko/Signs/Shop",
      ShopKoId,
      "Proj/Content/Localized/ko/Signs/Shop.rasset",
      {}},
-    {TextSyncAssetMount::Game, "/Game/Plain", PlainId, "Proj/Content/Plain.rasset", {}},
+    {"/Game", "/Game/Plain", PlainId, "Proj/Content/Plain.rasset", {}},
 };
 
 } // namespace
@@ -195,7 +195,7 @@ TEST(TextCheckLocalizedAssets_OptionAndUsage) {
 // 판이 없으면 0줄 보고와 언어마다 0/0이다.
 TEST(TextCheckLocalizedAssets_NoVariants) {
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Game, "/Game/Plain", PlainId, "Proj/Content/Plain.rasset", {}},
+        {"/Game", "/Game/Plain", PlainId, "Proj/Content/Plain.rasset", {}},
     };
     LocalizedScene scene{Span<const FakeAsset>(assets), LocalizedSync::Sync};
     CapturedOutput checked;
@@ -285,8 +285,8 @@ TEST(TextCheckLocalizedAssets_ReportsDespiteScanErrors) {
 // 비교 키(대소문자 무시)가 같은 경로 둘은 공급 계약 위반이다.
 TEST(TextCheckLocalizedAssets_SameKeyTwiceIsContractViolation) {
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, "Proj/Content/Shop.rasset", {}},
-        {TextSyncAssetMount::Game, "/Game/shop", PlainId, "Proj/Content/shop.rasset", {}},
+        {"/Game", "/Game/Shop", ShopId, "Proj/Content/Shop.rasset", {}},
+        {"/Game", "/Game/shop", PlainId, "Proj/Content/shop.rasset", {}},
     };
     LocalizedScene scene{Span<const FakeAsset>(assets), LocalizedSync::Skip};
     const StringView checkArgs[] = {scene.args.root.View(), scene.args.project.View(),
@@ -302,48 +302,44 @@ TEST(TextCheckLocalizedAssets_SameKeyTwiceIsContractViolation) {
 // 짝짓지 않는다).
 TEST(TextCheckLocalizedAssets_PathErrors) {
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Engine,
+        {"/Engine",
          "/Engine/Localized/ko/Shop",
          BadIds[0],
          "Engine/Content/Localized/ko/Shop.rasset",
          {}},
-        {TextSyncAssetMount::Game, "/Game/Shop", ShopId, "Proj/Content/Shop.rasset", {}},
-        {TextSyncAssetMount::Game,
-         "/Game/Localized/Loose",
-         BadIds[1],
-         "Proj/Content/Localized/Loose.rasset",
-         {}},
-        {TextSyncAssetMount::Game,
+        {"/Game", "/Game/Shop", ShopId, "Proj/Content/Shop.rasset", {}},
+        {"/Game", "/Game/Localized/Loose", BadIds[1], "Proj/Content/Localized/Loose.rasset", {}},
+        {"/Game",
          "/Game/Localized/ko/Localized/ja/Shop",
          BadIds[2],
          "Proj/Content/Localized/ko/Localized/ja/Shop.rasset",
          {}},
-        {TextSyncAssetMount::Game,
+        {"/Game",
          "/Game/Localized/ko_KR/Shop",
          BadIds[3],
          "Proj/Content/Localized/ko_KR/Shop.rasset",
          {}},
-        {TextSyncAssetMount::Game,
+        {"/Game",
          "/Game/Localized/Korean1/Shop",
          BadIds[4],
          "Proj/Content/Localized/Korean1/Shop.rasset",
          {}},
-        {TextSyncAssetMount::Game,
+        {"/Game",
          "/Game/Localized/en/Shop",
          BadIds[5],
          "Proj/Content/Localized/en/Shop.rasset",
          {}},
-        {TextSyncAssetMount::Game,
+        {"/Game",
          "/Game/Localized/en-XA/Shop",
          BadIds[6],
          "Proj/Content/Localized/en-XA/Shop.rasset",
          {}},
-        {TextSyncAssetMount::Game,
+        {"/Game",
          "/Game/Localized/qaa/Shop",
          BadIds[7],
          "Proj/Content/Localized/qaa/Shop.rasset",
          {}},
-        {TextSyncAssetMount::Game,
+        {"/Game",
          "/Game/Localized/ko/Gone",
          BadIds[8],
          "Proj/Content/Localized/ko/Gone.rasset",
@@ -393,7 +389,7 @@ TEST(TextCheckLocalizedAssets_PathErrors) {
 // 논리 경로가 아닌 공급 경로(구성 요소 규칙 위반)는 공급 계약 위반이다.
 TEST(TextCheckLocalizedAssets_InvalidLogicalPathIsContractViolation) {
     const FakeAsset assets[] = {
-        {TextSyncAssetMount::Game, "/Game/Bad Name", PlainId, "Proj/Content/Bad Name.rasset", {}},
+        {"/Game", "/Game/Bad Name", PlainId, "Proj/Content/Bad Name.rasset", {}},
     };
     LocalizedScene scene{Span<const FakeAsset>(assets), LocalizedSync::Skip};
     const StringView checkArgs[] = {scene.args.root.View(), scene.args.project.View(),

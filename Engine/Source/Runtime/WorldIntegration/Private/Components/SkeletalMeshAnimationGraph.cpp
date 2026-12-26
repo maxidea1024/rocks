@@ -67,39 +67,58 @@ SkeletalMeshComponent::SetAnimationGraph(const SoftObjectRef<AnimationGraph>& gr
         return valid;
     }
 
-    const bool changesGraph = !(animationGraph_ == graph);
+    // 편집이 같은 값을 써 두고 아직 맞추지 않았으면 여기서 함께 끝낸다.
+    const bool changesValue = !(animationGraph_ == graph);
+    const bool changesGraph = changesValue || graphEditWaits_;
     if (!changesGraph && animationMode_ == rocks::AnimationMode::AnimationGraph) {
         return Result<void>::Success();
     }
 
-    if (changesGraph) {
-        if (auto assigned = animationGraph_.TryAssign(graph); !assigned) {
+    // 쓰기 전에 실패하면 아무것도 바꾸지 않는다. 그래프를 쓴 뒤의 통지 오류는 나머지를 마치고
+    // 돌려준다.
+    if (auto ready = CheckNotifyAccess(); !ready) {
+        return ready;
+    }
+
+    auto assigned = Result<void>::Success();
+    if (changesValue) {
+        assigned =
+            TryStoreOnly(graphEditWaits_, &SkeletalMeshComponent::AssignAnimationGraph, graph);
+        if (!(animationGraph_ == graph)) {
             return assigned;
         }
     }
 
-    Change(animationMode_, rocks::AnimationMode::AnimationGraph);
+    ChangeFieldNow(EditEffect::Rebuild, &SkeletalMeshComponent::AssignAnimationMode,
+                   rocks::AnimationMode::AnimationGraph);
     if (changesGraph) {
-        if (graphPlayback_) {
-            graphPlayback_->ForgetParameters();
-            graphPlayback_->ForgetTransitionRequests();
-            graphPlayback_->Layers().Clear();
-        }
-
-        // 지금 보이는 pose와 관성은 그대로 둔다. 새 그래프의 첫 pose가 이어받는다.
-        if (holdsGraph_) {
-            CloseAnimationGraph(true);
-        }
+        DropAnimationGraph();
     }
 
     RefreshMainPlayback();
+    ShowPoseWithoutGraph();
+    return assigned;
+}
+
+void SkeletalMeshComponent::DropAnimationGraph() noexcept {
+    graphEditWaits_ = false;
+    if (graphPlayback_) {
+        graphPlayback_->ForgetParameters();
+        graphPlayback_->ForgetTransitionRequests();
+        graphPlayback_->Layers().Clear();
+    }
+
+    if (holdsGraph_) {
+        CloseAnimationGraph(true);
+    }
+}
+
+void SkeletalMeshComponent::ShowPoseWithoutGraph() noexcept {
     // 처리기가 또 바꿨을 수 있으므로 지금 상태를 본다.
     if (IsRegistered() && animationMode_ == rocks::AnimationMode::AnimationGraph &&
         animationGraph_.IsNull()) {
         ShowRemainingPose();
     }
-
-    return Result<void>::Success();
 }
 
 bool SkeletalMeshComponent::IsAnimationGraphPlaying() const noexcept {
@@ -146,7 +165,8 @@ Result<void> SkeletalMeshComponent::SetInitialAnimationParameters(
         return copied;
     }
 
-    initialParameters_ = Move(copy);
+    auto assigned =
+        TryStoreOnly(graphStartValuesWait_, &SkeletalMeshComponent::AssignInitialParameters, copy);
     if (graphPlayback_) {
         graphPlayback_->OnInitialParametersChanged();
     }
@@ -155,7 +175,7 @@ Result<void> SkeletalMeshComponent::SetInitialAnimationParameters(
         postProcess_->playback.OnInitialParametersChanged();
     }
 
-    return Result<void>::Success();
+    return assigned;
 }
 
 Result<void>
@@ -237,13 +257,16 @@ SkeletalMeshComponent::FindParameterValue(Name name, AnimationValueType type) co
         return playback->FindParameter(name, type, initialParameters_.View());
     }
 
+    // 이름이 같은 것이 둘이면 재생처럼 뒤의 것을 쓴다.
+    const AnimationGraphParameterValue* found = nullptr;
     for (const AnimationGraphParameterValue& initial : initialParameters_) {
-        if (initial.name == name && initial.type == type) {
-            return Optional<AnimationGraphValue>(initial.value);
+        if (initial.name == name) {
+            found = &initial;
         }
     }
 
-    return {};
+    return found != nullptr && found->type == type ? Optional<AnimationGraphValue>(found->value)
+                                                   : Optional<AnimationGraphValue>();
 }
 
 Optional<bool> SkeletalMeshComponent::AnimationParameterBool(Name name) const noexcept {
@@ -361,6 +384,11 @@ void SkeletalMeshComponent::ClearAnimationTransitionRequests(Name name) noexcept
 
 void SkeletalMeshComponent::OpenAnimationGraph() noexcept {
     if (!holdsGraph_) {
+        if (graphEditWaits_) {
+            // 편집한 그래프를 지금 여므로 미룬 효과가 할 일이 없다.
+            DropAnimationGraph();
+        }
+
         holdsGraph_ = true;
         RequestGraphLoad();
         RefreshAnimationLayerLoads();

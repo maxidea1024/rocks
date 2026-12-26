@@ -15,6 +15,7 @@
 #include <Plume/PlumeScriptInputSources.h>
 #include <Plume/PlumeSpawnRequest.h>
 #include <PlumeVm/PlumeVmExecution.h>
+#include <PlumeVm/PlumeVmExternal.h>
 
 namespace rocks {
 
@@ -151,9 +152,10 @@ private:
     void UpdateBounds(const PlumeEmitterBoundsInputs& inputs,
                       const PlumeEngineFrame& frame) noexcept;
 
-    // program을 bindings(데이터셋 번호 차례)로 실행하고 입자 데이터셋 0에 남긴 행 수를 돌려준다.
+    // 입자 스크립트 script(PlumeEmitterSpawnScript 등)의 프로그램을 bindings(데이터셋 번호 차례)와
+    // 그 스크립트의 포트 결합(PortBindings)으로 실행하고 입자 데이터셋 0에 남긴 행 수를 돌려준다.
     // report가 있으면 실행 보고(이벤트 데이터셋 남긴 수)를 둔다.
-    Result<int32> Execute(const PlumeVmProgram& program, Span<const uint32> uniforms,
+    Result<int32> Execute(usize script, Span<const uint32> uniforms,
                           Span<const PlumeVmDataSetBinding> bindings, int32 rowCount, uint32 run,
                           const PlumeVmExecuteOptions& options, WorkerScheduler* scheduler,
                           PlumeVmExecutionReport* report = nullptr) noexcept;
@@ -227,6 +229,10 @@ private:
     bool eventSpawnWarned_ = false; // 생성 목록 메모리 부족 경고를 냈다(이미터 객체마다 한 번)
     Array<PlumeVmDataSetBinding> bindings_;
     bool eventsOpen_ = false;
+    // 입자 스크립트마다(PlumeEmitterSpawnScript 등 번호) 포트 결합 테이블이다(외부 함수 선언 차례 —
+    // Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.5절). 시스템 묶음이 포트
+    // 데이터를 초기화한 뒤 채우고 해제 때 비운다(UE FNiagaraScriptExecutionContext::FunctionTable).
+    Array<Array<PlumeVmBoundExternal>> portBindings_;
 };
 
 } // namespace rocks

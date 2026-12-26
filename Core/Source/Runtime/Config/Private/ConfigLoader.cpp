@@ -83,56 +83,125 @@ Result<bool> ReadWholeFile(platform::FileSystem& files, StringView path,
 
 namespace {
 
-// 파일 하나를 층으로 넣는다. 반환: 진단으로 거부됐으면 false.
-Result<bool> LoadOne(ConfigContext& context, platform::FileSystem& files, ConfigLayer layer,
-                     StringView root, StringView folder, StringView branch,
-                     Array<char>& buffer) noexcept {
+// 파일 하나를 넣은 결과다.
+enum class LoadOutcome : uint8 {
+    // 파일이 없다(거부가 아니다).
+    Missing,
+    Added,
+    // 진단으로 거부됐다.
+    Rejected,
+};
+
+// 파일 하나의 자리다. root 아래 `Config/[<folder>/]<branch>`다.
+struct LayerFile {
+    ConfigLayer layer = ConfigLayer::Engine;
+    StringView root{};
+    StringView folder{};
+};
+
+// 파일 하나를 층으로 넣는다. tag가 비면 Config 폴더 기준 상대 이름을 쓴다.
+Result<LoadOutcome> LoadOne(ConfigContext& context, platform::FileSystem& files,
+                            const LayerFile& source, StringView branch, StringView tag,
+                            Array<char>& buffer) noexcept {
     ConfigState& state = *context.State();
-    StringBuilder<256> tag(state.allocator);
-    if (!folder.IsEmpty()) {
-        static_cast<void>(tag.TryAppend(folder));
-        static_cast<void>(tag.TryAppend("/"));
+    const bool user = source.layer == ConfigLayer::User;
+    StringBuilder<256> name(state.allocator);
+    if (!source.folder.IsEmpty()) {
+        static_cast<void>(name.TryAppend(source.folder));
+        static_cast<void>(name.TryAppend("/"));
     }
 
-    static_cast<void>(tag.TryAppend(branch));
-    static_cast<void>(
-        tag.TryAppend(layer == ConfigLayer::User ? UserConfigFileExtension : ConfigFileExtension));
+    static_cast<void>(name.TryAppend(branch));
+    static_cast<void>(name.TryAppend(user ? UserConfigFileExtension : ConfigFileExtension));
     StringBuilder<256> path(state.allocator);
-    static_cast<void>(path.TryAppend(root));
+    static_cast<void>(path.TryAppend(source.root));
     static_cast<void>(path.TryAppend("/Config/"));
-    static_cast<void>(path.TryAppend(tag.View()));
-    if (auto status = tag.Status(); !status) {
-        return Result<bool>::Failure(status.Error());
+    static_cast<void>(path.TryAppend(name.View()));
+    if (auto status = name.Status(); !status) {
+        return Result<LoadOutcome>::Failure(status.Error());
     }
 
     if (auto status = path.Status(); !status) {
-        return Result<bool>::Failure(status.Error());
+        return Result<LoadOutcome>::Failure(status.Error());
     }
 
     auto read = detail::ReadWholeFile(files, path.View(), buffer);
     if (!read) {
-        return read;
+        return Result<LoadOutcome>::Failure(read.Error());
     }
 
-    // 없는 파일은 건너뛴다(거부가 아니다).
     if (!read.Value()) {
-        return Result<bool>::Success(true);
+        return Result<LoadOutcome>::Success(LoadOutcome::Missing);
     }
 
     // 사용자 층은 오래된 파일을 위해 관대하게 읽는다(모르는 키는 경고 후 버린다 — 8절).
     const StringView text(buffer.Data(), buffer.Size());
-    auto added = layer == ConfigLayer::User
-                     ? AddUserFileText(context, tag.View(), branch, path.View(), text)
-                     : context.AddLayerText(layer, tag.View(), branch, path.View(), text);
+    const StringView group = tag.IsEmpty() ? name.View() : tag;
+    auto added = user ? AddUserFileText(context, group, branch, path.View(), text)
+                      : context.AddLayerText(source.layer, group, branch, path.View(), text);
     if (!added) {
         if (added.Error() == ErrorCode::InvalidArgument) {
-            return Result<bool>::Success(false);
+            return Result<LoadOutcome>::Success(LoadOutcome::Rejected);
         }
 
-        return Result<bool>::Failure(added.Error());
+        return Result<LoadOutcome>::Failure(added.Error());
     }
 
-    return Result<bool>::Success(true);
+    return Result<LoadOutcome>::Success(LoadOutcome::Added);
+}
+
+// 플랫폼 폴더(약한 것부터 — 부모 사슬 → 플랫폼)를 out 뒤에 붙인다.
+Result<void> AppendPlatformFolders(const ConfigState& state, Array<StringView>& out) noexcept {
+    for (const String& parent : state.platformParents) {
+        if (auto pushed = out.TryPushBack(parent.View()); !pushed) {
+            return pushed;
+        }
+    }
+
+    return state.platform.IsEmpty() ? Result<void>::Success()
+                                    : out.TryPushBack(state.platform.View());
+}
+
+// 폴더 하나의 파일 자리(공용 → 플랫폼 폴더)를 out 뒤에 붙인다.
+Result<void> AppendLayerFiles(ConfigLayer common, ConfigLayer platform, StringView root,
+                              Span<const StringView> platforms, Array<LayerFile>& out) noexcept {
+    if (auto pushed = out.TryPushBack(LayerFile{common, root, {}}); !pushed) {
+        return pushed;
+    }
+
+    for (const StringView folder : platforms) {
+        if (auto pushed = out.TryPushBack(LayerFile{platform, root, folder}); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 등록된 branch마다 sources의 파일을 순서대로 넣는다. 거부된 파일이 있어도 끝까지 읽어 진단을
+// 모은다. 반환: 넣은 파일 수. 거부가 있었으면 InvalidArgument다.
+Result<uint32> LoadBranches(ConfigContext& context, platform::FileSystem& files,
+                            Span<const LayerFile> sources, StringView tag) noexcept {
+    ConfigState& state = *context.State();
+    Array<char> buffer(state.allocator);
+    uint32 added = 0;
+    bool rejected = false;
+    // branch 목록은 AddLayerText 도중 바뀌지 않는다(등록은 이 함수 밖에서만 한다).
+    for (usize branchIndex = 0; branchIndex < state.branches.Size(); ++branchIndex) {
+        const StringView branch = state.branches[branchIndex].View();
+        for (const LayerFile& source : sources) {
+            auto loaded = LoadOne(context, files, source, branch, tag, buffer);
+            if (!loaded) {
+                return Result<uint32>::Failure(loaded.Error());
+            }
+
+            added += loaded.Value() == LoadOutcome::Added ? 1u : 0u;
+            rejected = rejected || loaded.Value() == LoadOutcome::Rejected;
+        }
+    }
+
+    return rejected ? Result<uint32>::Failure(ErrorCode::InvalidArgument)
+                    : Result<uint32>::Success(added);
 }
 
 } // namespace
@@ -147,18 +216,9 @@ Result<void> LoadConfigFiles(ConfigContext& context, platform::FileSystem& files
         return Result<void>::Failure(ErrorCode::WrongThread);
     }
 
-    // 플랫폼 폴더(약한 것부터): 부모 사슬 → 플랫폼.
     Array<StringView> platforms(state->allocator);
-    for (const String& parent : state->platformParents) {
-        if (auto pushed = platforms.TryPushBack(parent.View()); !pushed) {
-            return pushed;
-        }
-    }
-
-    if (!state->platform.IsEmpty()) {
-        if (auto pushed = platforms.TryPushBack(state->platform.View()); !pushed) {
-            return pushed;
-        }
+    if (auto listed = AppendPlatformFolders(*state, platforms); !listed) {
+        return listed;
     }
 
     StringBuilder<256> user(state->allocator);
@@ -180,55 +240,71 @@ Result<void> LoadConfigFiles(ConfigContext& context, platform::FileSystem& files
         state->directories[static_cast<usize>(ConfigPathToken::EngineDir)].View();
     const StringView project =
         state->directories[static_cast<usize>(ConfigPathToken::ProjectDir)].View();
-    Array<char> buffer(state->allocator);
-    bool rejected = false;
-    // branch 목록은 AddLayerText 도중 바뀌지 않는다(등록은 이 함수 밖에서만 한다).
-    for (usize branchIndex = 0; branchIndex < state->branches.Size(); ++branchIndex) {
-        const StringView branch = state->branches[branchIndex].View();
-        struct Source {
-            ConfigLayer layer;
-            StringView root;
-            StringView folder;
-        };
-
-        Array<Source> sources(state->allocator);
-        Result<void> planned = Result<void>::Success();
-        if (!engine.IsEmpty()) {
-            planned = sources.TryPushBack(Source{ConfigLayer::Engine, engine, {}});
-            for (usize index = 0; planned && index < platforms.Size(); ++index) {
-                planned = sources.TryPushBack(
-                    Source{ConfigLayer::EnginePlatform, engine, platforms[index]});
-            }
-        }
-
-        if (planned && !project.IsEmpty()) {
-            planned = sources.TryPushBack(Source{ConfigLayer::Project, project, {}});
-            for (usize index = 0; planned && index < platforms.Size(); ++index) {
-                planned = sources.TryPushBack(
-                    Source{ConfigLayer::ProjectPlatform, project, platforms[index]});
-            }
-        }
-
-        if (planned && readUser) {
-            planned = sources.TryPushBack(Source{ConfigLayer::User, user.View(), {}});
-        }
-
-        if (!planned) {
-            return planned;
-        }
-
-        for (const Source& source : sources) {
-            auto loaded =
-                LoadOne(context, files, source.layer, source.root, source.folder, branch, buffer);
-            if (!loaded) {
-                return Result<void>::Failure(loaded.Error());
-            }
-
-            rejected = rejected || !loaded.Value();
+    Array<LayerFile> sources(state->allocator);
+    if (!engine.IsEmpty()) {
+        if (auto listed = AppendLayerFiles(ConfigLayer::Engine, ConfigLayer::EnginePlatform, engine,
+                                           platforms.View(), sources);
+            !listed) {
+            return listed;
         }
     }
 
-    return rejected ? Result<void>::Failure(ErrorCode::InvalidArgument) : Result<void>::Success();
+    if (!project.IsEmpty()) {
+        if (auto listed = AppendLayerFiles(ConfigLayer::Project, ConfigLayer::ProjectPlatform,
+                                           project, platforms.View(), sources);
+            !listed) {
+            return listed;
+        }
+    }
+
+    if (readUser) {
+        if (auto pushed = sources.TryPushBack(LayerFile{ConfigLayer::User, user.View(), {}});
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    auto loaded = LoadBranches(context, files, sources.View(), {});
+    return loaded ? Result<void>::Success() : Result<void>::Failure(loaded.Error());
+}
+
+Result<uint32> LoadTaggedConfigFiles(ConfigContext& context, platform::FileSystem& files,
+                                     ConfigLayer layer, StringView tag,
+                                     StringView directory) noexcept {
+    ConfigState* state = context.State();
+    // 품질 묶음 층은 묶음 펼침만 쓴다. 파일이 하나도 없어도 틀린 층은 여기서 알린다.
+    const bool allowed = IsConfigLayer(layer) && layer != ConfigLayer::CodeDefault &&
+                         layer != ConfigLayer::Quality && layer != ConfigLayer::User;
+    if (state == nullptr || !allowed || tag.IsEmpty() || directory.IsEmpty()) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (platform::CurrentThreadId() != state->owner) {
+        return Result<uint32>::Failure(ErrorCode::WrongThread);
+    }
+
+    Array<StringView> platforms(state->allocator);
+    Array<LayerFile> sources(state->allocator);
+    auto listed = AppendPlatformFolders(*state, platforms);
+    if (listed) {
+        listed = AppendLayerFiles(layer, layer, directory, platforms.View(), sources);
+    }
+
+    if (!listed) {
+        return Result<uint32>::Failure(listed.Error());
+    }
+
+    auto loaded = LoadBranches(context, files, sources.View(), tag);
+    if (loaded) {
+        return loaded;
+    }
+
+    // 넣은 것이 남지 않게 한다. 반쯤 적용한 설정은 아무도 원하지 않는다.
+    if (auto removed = context.Unset(layer, tag); !removed) {
+        return Result<uint32>::Failure(removed.Error());
+    }
+
+    return loaded;
 }
 
 Result<uint32> AddCommandLineAssignments(ConfigContext& context,

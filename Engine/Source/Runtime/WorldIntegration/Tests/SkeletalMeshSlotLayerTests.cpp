@@ -381,25 +381,44 @@ TEST(SkeletalMeshSlotLayer_SingleNodeStops) {
 
 // LOD가 바뀌어 평가하지 않게 된 본은 참조 pose이고, 돌아오면 다시 덮는다.
 TEST(SkeletalMeshSlotLayer_LodChange) {
+    // SetForcedLodModel의 값이다(1부터). 둘째 LOD는 root만 계산한다.
+    constexpr int32 AllBones = 1;
+    constexpr int32 RootOnly = 2;
+    constexpr uint32 LodCount = 2;
     SlotRig rig;
     REQUIRE(rig.ready && rig.Apply(Attack, rig.Pose("Body", "DefaultSlot", 2.0f, 30.0f)));
-    constexpr uint32 LodCount = 2;
+    {
+        // 소켓이 있는 본은 LOD가 빼도 계산한다. 첫 LOD부터 쓴다.
+        auto borrowed = rig.assets.Write();
+        SkeletalMesh* const source = borrowed ? mesh_fixture::Get(borrowed.Value()) : nullptr;
+        REQUIRE(source != nullptr);
+        source->sockets.Clear();
+        source->minLod.defaultValue = 0;
+    }
+
     const auto mesh =
         rig.assets.ReadWithLods(rig.fixture.allocator, LodCount, 0, SkeletonAsset, true);
     REQUIRE(mesh && rig.With([&](SkeletalMeshComponent& c) noexcept {
-        return c.ApplyLoadedSkinnedMesh(HeroAsset, mesh).IsOk() && c.SetForcedLodModel(1).IsOk();
+        return c.ApplyLoadedSkinnedMesh(HeroAsset, mesh).IsOk();
     }));
-    REQUIRE(!rig.Play(Attack).IsNull() && rig.Tick(0.5));
+    const auto isLod = [&](int32 model) noexcept {
+        return rig.With(
+            [&](SkeletalMeshComponent& c) noexcept { return c.PredictedLod() == model - 1; });
+    };
+    const auto useLod = [&](int32 model) noexcept {
+        return rig.With([&](SkeletalMeshComponent& c) noexcept {
+            return c.SetForcedLodModel(model).IsOk();
+        }) && rig.Tick(0.0) &&
+               rig.Tick(HalfBlend) && isLod(model);
+    };
+    REQUIRE(useLod(AllBones) && !rig.Play(Attack).IsNull() && rig.Tick(0.5));
     CHECK(rig.IsPose(2.0f, 30.0f));
-    REQUIRE(
-        rig.With([](SkeletalMeshComponent& c) noexcept { return c.SetForcedLodModel(2).IsOk(); }));
-    REQUIRE(rig.Tick(HalfBlend));
+    // 계산하지 않는 본의 component 공간 값은 쓰지 않으므로 root만 본다.
+    REQUIRE(useLod(RootOnly));
     CHECK(rig.With([](SkeletalMeshComponent& c) noexcept {
         return Near(c.ComponentSpaceTransforms()[Root].translation.x, 2.0f, PoseTolerance);
     }));
-    REQUIRE(
-        rig.With([](SkeletalMeshComponent& c) noexcept { return c.SetForcedLodModel(1).IsOk(); }));
-    REQUIRE(rig.Tick(HalfBlend));
+    REQUIRE(useLod(AllBones));
     CHECK(rig.IsPose(2.0f, 30.0f));
 }
 

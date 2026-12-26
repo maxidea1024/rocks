@@ -597,7 +597,7 @@ TEST(AssetFixId_RejectsAndFailures) {
     auto setRejects = [&](StringView file, AssetId newId, const AssetDatabaseLock& lock,
                           ErrorCode error, AssetDiagnosticCode code) noexcept {
         failure = AssetDiagnostic{};
-        auto fixed = set.FixDuplicateId(file, newId, lock, nullptr, &failure);
+        auto fixed = set.FixDuplicateId(AssetMount::Game, file, newId, lock, nullptr, &failure);
         return !fixed && fixed.Error() == error && failure.code == code && unchanged();
     };
     CHECK(setRejects("Copies/Hero2.rasset", AssetId{}, scene.lock, ErrorCode::InvalidArgument,
@@ -623,17 +623,22 @@ TEST(AssetFixId_RejectsAndFailures) {
         EditorPackageSetConfig config = rocks::editor_set_test::Config(env, bare);
         config.hooks = nullptr;
         EditorPackageSet noHooks(env.allocator, config);
-        CHECK(noHooks.FixDuplicateId("Copies/Hero2.rasset", FixedId(0xe40), scene.lock).Error() ==
-              ErrorCode::InvalidArgument);
+        CHECK(
+            noHooks
+                .FixDuplicateId(AssetMount::Game, "Copies/Hero2.rasset", FixedId(0xe40), scene.lock)
+                .Error() == ErrorCode::InvalidArgument);
         REQUIRE(noHooks.Initialize());
-        CHECK(noHooks.FixDuplicateId("Copies/Hero2.rasset", FixedId(0xe40), scene.lock).Error() ==
-              ErrorCode::InvalidArgument);
+        CHECK(
+            noHooks
+                .FixDuplicateId(AssetMount::Game, "Copies/Hero2.rasset", FixedId(0xe40), scene.lock)
+                .Error() == ErrorCode::InvalidArgument);
     }
 
     // 만들기 초기화 안에서는 Busy다.
     struct FixInside final : EditorAssetInitializer {
         Result<void> Initialize(ConstructionContext&, ObjectHandle) noexcept override {
-            auto fixed = set->FixDuplicateId("Copies/Hero2.rasset", FixedId(0xe41), *lock);
+            auto fixed =
+                set->FixDuplicateId(AssetMount::Game, "Copies/Hero2.rasset", FixedId(0xe41), *lock);
             error = fixed ? ErrorCode::None : fixed.Error();
             return Result<void>::Success();
         }

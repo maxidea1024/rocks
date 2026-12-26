@@ -2,9 +2,11 @@
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/NamePool.h>
 #include <Object/FieldNotifications.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/ObjectRegistryOptions.h>
 #include <Object/PathTarget.h>
 #include <Platform/Memory.h>
 #include <ScriptRuntime/ScriptHost.h>
@@ -184,6 +186,12 @@ class Holder : StructTarget {
     fn WriteFresh() {
         Spot = Point(Count: 1);
     }
+
+    fn CopySpot(from: StructTarget) {
+        var p = from.Spot;
+        p.Count = 77;
+        Spot = p;
+    }
 }
 
 fn Rewritten(): string {
@@ -314,7 +322,7 @@ TEST(ScriptStruct_LaysOutEngineStructs) {
         CHECK(Text(runtime) == StringView("5 changed 0.5"));
         runtime.Session().Execution().ReleaseReturned();
 
-        // 묶기: 대응 없는 멤버(Name)는 Unsupported, 서술자가 다르면 InvalidArgument다.
+        // 묶기: 보이지 않는 멤버(Name)는 Unsupported, 서술자가 다르면 InvalidArgument다.
         ScriptHost host(allocator, registry, access);
         StringBuilder<256> why(allocator);
         sparks::VmBindRequest request;
@@ -458,6 +466,79 @@ TEST(ScriptStruct_LaysOutEngineStructs) {
 
     REQUIRE(registration.Unregister());
     REQUIRE(types.Shutdown());
+}
+
+// 보이지 않는 이름 멤버가 스크립트를 지나도 남는다(39절). 스크립트가 새로 만든 struct의 이름은
+// 비었다.
+TEST(ScriptStruct_CarriesHiddenNames) {
+    SystemAllocator allocator;
+    NamePool names(allocator);
+    REQUIRE(names.Initialize());
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    {
+        RegistryOptions options;
+        options.names = &names;
+        ObjectRegistry registry(allocator, types, {0x5354, 6}, options);
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<SchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, {}, SchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), Program, "Main.spark", Manifest);
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        REQUIRE(linked);
+        REQUIRE(runtime.RegisterClasses(*linked.Value(), reason));
+        {
+            const auto source = registry.NewObject<StructTarget>(access, TypeIdOf<StructTarget>());
+            const auto holder = registry.NewObject<StructTarget>(access, HolderType, {}, {});
+            REQUIRE(source && holder);
+            const auto note = names.TryIntern("Swing_12");
+            REQUIRE(note);
+            {
+                auto borrow =
+                    registry.ResolveForWrite<StructTarget>(access, source.Value().Handle());
+                REQUIRE(borrow);
+                auto target = borrow.Value().Get();
+                REQUIRE(target);
+                target.Value()->point.note = note.Value();
+            }
+
+            const uint64 from = runtime.Host().ToVm(source.Value().Handle()).Value();
+            const uint32 instance =
+                runtime.Session().Find(runtime.Host().ToVm(holder.Value().Handle()).Value());
+            const auto call = [&](StringView name, Span<const uint64> refs) noexcept {
+                const auto called = runtime.Session().Call(
+                    instance, *linked.Value(), FunctionNamed(*module, name), {}, refs, {});
+                return called && called.Value().outcome == sparks::VmOutcome::Returned;
+            };
+            REQUIRE(call("Holder.CopySpot", Span<const uint64>(&from, 1)));
+            {
+                const StructTarget* const fields = Read(registry, holder.Value().Handle());
+                REQUIRE(fields);
+                CHECK(fields->point.count == 77);
+                CHECK(fields->point.note == note.Value());
+                CHECK(fields->point.note.GetNumber() == note.Value().GetNumber());
+            }
+
+            REQUIRE(call("Holder.WriteFresh", {}));
+            const StructTarget* const fields = Read(registry, holder.Value().Handle());
+            REQUIRE(fields);
+            CHECK(fields->point.count == 1);
+            CHECK(fields->point.note.IsNone());
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+    REQUIRE(names.Shutdown());
 }
 
 namespace {

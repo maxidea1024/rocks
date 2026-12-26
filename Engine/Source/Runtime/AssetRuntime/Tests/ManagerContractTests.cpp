@@ -131,6 +131,10 @@ TEST(AssetManager_UninitializedAndBadConfig) {
     CHECK(ErrorOf(idle.OnReady(primary, TaskLane::Game, PrimaryReadyCallback())) ==
           ErrorCode::InvalidArgument);
     CHECK(ErrorOf(idle.EstimatePrimaryAsset(FixedId(1), {})) == ErrorCode::InvalidArgument);
+    CHECK(ErrorOf(idle.HasBundle(FixedId(1), "Visual")) == ErrorCode::InvalidArgument);
+    Array<AssetId> primaries(env.allocator);
+    CHECK(ErrorOf(idle.ListPrimaryAssets(TestAssetType(), primaries)) ==
+          ErrorCode::InvalidArgument);
     CHECK(ErrorOf(idle.Describe(snapshot)) == ErrorCode::InvalidArgument);
     CHECK(idle.Shutdown());
 
@@ -197,7 +201,7 @@ TEST(AssetManager_OffThreadCallsAreRejected) {
     AssetScope empty;
     CHECK(ErrorOf(empty.Revoke()) == ErrorCode::InvalidArgument);
 
-    constexpr usize Calls = 16;
+    constexpr usize Calls = 17;
     ErrorCode errors[Calls] = {};
     bool shutdownFailed = false;
     auto body = [&]() noexcept {
@@ -219,6 +223,7 @@ TEST(AssetManager_OffThreadCallsAreRejected) {
         errors[at++] = ErrorOf(manager.EstimatePrimaryAsset(FixedId(1), {}));
         errors[at++] = ErrorOf(manager.Describe(snapshot));
         errors[at++] = ErrorOf(manager.AcquireResidentLease(FixedId(1)));
+        errors[at++] = ErrorOf(manager.FindLoadedObject(FixedId(1), StringView()));
         errors[at++] = ErrorOf(scope.Value().Revoke());
         errors[at++] = ErrorOf(manager.Loader().PublishedHolds(FixedId(1)));
         errors[at++] = ErrorOf(manager.Loader().RetirePublished({}));
@@ -388,6 +393,10 @@ TEST(AssetManager_AfterShutdown) {
                                             NoRun(env.allocator), NoFail(env.allocator))) ==
           ErrorCode::ShuttingDown);
     CHECK(ErrorOf(rig.manager->LoadPrimaryAsset(FixedId(1), {})) == ErrorCode::ShuttingDown);
+    CHECK(ErrorOf(rig.manager->HasBundle(FixedId(1), "Visual")) == ErrorCode::ShuttingDown);
+    Array<AssetId> primaries(env.allocator);
+    CHECK(ErrorOf(rig.manager->ListPrimaryAssets(TestAssetType(), primaries)) ==
+          ErrorCode::ShuttingDown);
     CHECK(ErrorOf(rig.manager->Pump()) == ErrorCode::ShuttingDown);
     CHECK(ErrorOf(scope.Value().Revoke()) == ErrorCode::None);
 }

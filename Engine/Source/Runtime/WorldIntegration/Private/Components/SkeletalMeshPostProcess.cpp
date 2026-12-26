@@ -72,11 +72,25 @@ SkeletalMeshComponent::SetPostProcessGraph(const SoftObjectRef<AnimationGraph>& 
     }
 
     if (postProcessGraph_ == graph) {
+        // 편집이 같은 값을 써 두었으면 미룬 일을 여기서 끝낸다. 이미 맞으면 하는 일이 없다.
+        RefreshPostProcess();
         return Result<void>::Success();
     }
 
+    // 쓰기 전에 실패하면 아무것도 바꾸지 않는다. 그래프를 쓴 뒤의 통지 오류는 나머지를 마치고
+    // 돌려준다.
+    if (auto ready = CheckNotifyAccess(); !ready) {
+        return ready;
+    }
+
     const Optional<AssetId> before = ChosenPostProcessGraph();
-    if (auto assigned = postProcessGraph_.TryAssign(graph); !assigned) {
+    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    auto assigned = AssignPostProcessGraph(graph);
+    if (!held) {
+        ReleaseEditEffect(EditEffect::Rebuild);
+    }
+
+    if (!(postProcessGraph_ == graph)) {
         return assigned;
     }
 
@@ -86,7 +100,7 @@ SkeletalMeshComponent::SetPostProcessGraph(const SoftObjectRef<AnimationGraph>& 
     }
 
     RefreshPostProcess();
-    return Result<void>::Success();
+    return assigned;
 }
 
 void SkeletalMeshComponent::SetPostProcessEnabled(bool isEnabled) noexcept {
@@ -94,7 +108,8 @@ void SkeletalMeshComponent::SetPostProcessEnabled(bool isEnabled) noexcept {
         return;
     }
 
-    Change(postProcessEnabled_, isEnabled);
+    ChangeFieldNow(EditEffect::Rebuild, &SkeletalMeshComponent::AssignPostProcessEnabled,
+                   isEnabled);
     RefreshPostProcess();
 }
 
@@ -103,7 +118,7 @@ Result<void> SkeletalMeshComponent::SetPostProcessMaxLod(int32 lod) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    Change(postProcessMaxLod_, lod);
+    ChangeField(&SkeletalMeshComponent::AssignPostProcessMaxLod, lod);
     return Result<void>::Success();
 }
 
@@ -356,7 +371,7 @@ Result<void> SkeletalMeshComponent::ApplyLoadedPostProcessGraph(
     AssetId requested, SharedPtr<const AnimationGraphShared> shared) noexcept {
     // 늦게 끝난 옛 요청이 새 그래프에 옛 자료를 붙이지 않게 지금 것과 대조한다.
     if (!postProcess_ || !shared || requested.IsNull() || !(postProcess_->held == requested) ||
-        postProcessGraph_.objectPath.ByteCount() != 0) {
+        postProcess_->heldIsPart) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

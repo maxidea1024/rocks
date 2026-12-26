@@ -6244,10 +6244,6 @@
       "source": "Kill Z",
       "context": "rocks::WorldSettings::killZ DisplayName"
     },
-    "c5dff63d-7547-4f02-71ce-559e0650d9e5": {
-      "source": "Actor",
-      "context": "Category Actor"
-    },
     "c5e08e16-5b47-7ef8-217e-16bb917fa600": {
       "source": "Largest step used for lag substepping.",
       "context": "rocks::SpringArmComponent::cameraLagMaxTimeStep_ Help"
@@ -7104,10 +7100,6 @@
       "source": "Apply Physical Camera Exposure",
       "context": "rocks::PostProcessSettings::autoExposureApplyPhysicalCameraExposure DisplayName"
     },
-    "df205a56-0613-6e4c-68f0-764b372dcda8": {
-      "source": "Saving",
-      "context": "Category Saving"
-    },
     "df92517b-a03b-f781-1200-3e51aedc56a0": {
       "source": "Stiffness of the linear drive.",
       "context": "rocks::PhysicsHandleComponent::linearStiffness_ Help"
@@ -7415,10 +7407,6 @@
     "e7800d99-643f-1f13-2707-b0e0da090e96": {
       "source": "Group 1",
       "context": "rocks::NavAvoidanceMask::Group1 DisplayName"
-    },
-    "e7a38342-f5ae-bb7a-a0eb-7838fd3ab0b5": {
-      "source": "Component",
-      "context": "Category Component"
     },
     "e7a93a07-794b-7d39-9913-61aa877c8e50": {
       "source": "Override Screen Space Reflection Intensity",

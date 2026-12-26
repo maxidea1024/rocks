@@ -7,7 +7,7 @@ namespace rocks {
 PlumeCompiledSystemData::PlumeCompiledSystemData() noexcept
     : emitters(detail::PlumeAllocator()), userNames(detail::PlumeAllocator()),
       liveConstants(detail::PlumeAllocator()), emitterOrder(detail::PlumeAllocator()),
-      staticVariables(detail::PlumeAllocator()) {
+      staticVariables(detail::PlumeAllocator()), portSources(detail::PlumeAllocator()) {
 }
 
 const PlumeCompiledStaticVariable*
@@ -26,6 +26,41 @@ PlumeFindCompiledStaticVariable(const PlumeCompiledSystemData& data, StringView 
         } else {
             high = middle;
         }
+    }
+
+    return nullptr;
+}
+
+const PlumeCompiledScriptData* PlumeCompiledScriptAt(const PlumeCompiledSystemData& data,
+                                                     int32 script) noexcept {
+    // 시스템 스크립트 둘(생성·갱신) 뒤 이미터 slot마다 입자 생성·갱신(활성만)·처리기 차례다
+    // (읽기의 CompiledReadScriptOrder와 같다).
+    constexpr int32 SystemScriptCount = 2;
+    constexpr int32 ParticleScriptCount = 2;
+    if (script < 0) {
+        return nullptr;
+    }
+
+    if (script < SystemScriptCount) {
+        return script == 0 ? &data.systemSpawn : &data.systemUpdate;
+    }
+
+    int32 remaining = script - SystemScriptCount;
+    for (const PlumeCompiledEmitterData& emitter : data.emitters) {
+        if (emitter.enabled) {
+            if (remaining < ParticleScriptCount) {
+                return remaining == 0 ? &emitter.particleSpawn : &emitter.particleUpdate;
+            }
+
+            remaining -= ParticleScriptCount;
+        }
+
+        const int32 handlers = static_cast<int32>(emitter.eventHandlerScripts.Size());
+        if (remaining < handlers) {
+            return &emitter.eventHandlerScripts[static_cast<usize>(remaining)];
+        }
+
+        remaining -= handlers;
     }
 
     return nullptr;

@@ -2,6 +2,7 @@
 #include "StateTreeExecutionCore.h"
 
 #include <Core/Move.h>
+#include <StateTree/Execution/StateTreeTickScheduler.h>
 #include <StateTree/Execution/StateTreeWeakExecutionContext.h>
 #include <StateTree/Runtime/StateTreeRuntimeTask.h>
 
@@ -19,11 +20,19 @@ StateTreeInstanceData::ExternalRunScope::ExternalRunScope(StateTreeInstanceData&
 }
 
 StateTreeInstanceData::ExternalRunScope::~ExternalRunScope() noexcept {
+    StateTreeInstanceData* root = &data_;
     for (StateTreeInstanceData* at = &data_; at != nullptr; at = at->host_) {
         --at->externalRuns_;
         if (at->externalRuns_ == 0 && at->state_.phase == StateTreeUpdatePhase::External) {
             at->state_.phase = StateTreeUpdatePhase::Unset;
         }
+
+        root = at;
+    }
+
+    // 받는 쪽이 data를 없앨 수 있으므로 마지막에 부른다.
+    if (root->state_.phase == StateTreeUpdatePhase::Unset && root->tickScheduler_ != nullptr) {
+        root->tickScheduler_->OnExternalRunFinished();
     }
 }
 

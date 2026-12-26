@@ -1,4 +1,5 @@
 #include "../AiLog.h"
+#include "Debugger/BehaviorTreeStepWriter.h"
 
 #include <Ai/BehaviorTree/BehaviorTreeComponent.generated.h>
 #include <Ai/BehaviorTree/BehaviorTreeComponent.h>
@@ -13,6 +14,7 @@
 #include <Ai/Blackboard/BlackboardComponent.h>
 #include <Core/Assert.h>
 #include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
 #include <Gameplay/Ai/BrainComponent.generated.h>
 #include <World/Component.generated.h>
 #include <World/World.h>
@@ -69,7 +71,7 @@ BehaviorTreeComponent::BehaviorTreeComponent(Allocator& allocator) noexcept
       knownInstances_(allocator), searchState_(allocator), detachedSearch_(allocator),
       spareUpdates_(allocator), pendingBranchActions_(allocator), taskMessageObservers_(allocator),
       gameplayTasks_(allocator), dynamicSubtrees_(allocator), tagCooldowns_(allocator),
-      random_(DefaultBehaviorTreeRandomSeed) {
+      nodeInstances_(allocator), random_(DefaultBehaviorTreeRandomSeed) {
     // Tick은 ScheduleNextTick이 켜고 끈다(4.3절).
     PrimaryTick().tick = true;
     (void)SetTickEnabled(false);
@@ -105,6 +107,7 @@ void BehaviorTreeComponent::OnUnregister() noexcept {
     ReleaseDefaultTree();
     defaultTemplates_ = SharedPtr<const BehaviorTreeTemplateSet>();
     startWaitsForDefaultTree_ = false;
+    stepWriter_.Reset();
     if (IsSuspended(BtBranchAction::UninitializeComponent)) {
         QueueBranchAction(nullptr, BtNodeResult::Succeeded, BtBranchAction::UninitializeComponent);
         return;
@@ -171,6 +174,11 @@ Result<void> BehaviorTreeComponent::ProcessPendingInitialize() noexcept {
     templates_ = treeStartInfo_.templates;
     loopExecution_ = treeStartInfo_.mode == BtExecutionMode::Looped;
     isRunning_ = true;
+    ++stepRun_;
+    UpdateStepWriter();
+    if (stepWriter_) {
+        stepWriter_->StartRun();
+    }
 
     auto pushed = TryPushInstance(templates_, 0, nullptr);
     treeStartInfo_.pendingInitialize = false;
@@ -179,6 +187,8 @@ Result<void> BehaviorTreeComponent::ProcessPendingInitialize() noexcept {
         return pushed;
     }
 
+    // 뿌리 service가 탐색 시작에서 트리를 멈췄으면 여기서 한다.
+    RunPendingBranchActions();
     return Result<void>::Success();
 }
 
@@ -353,6 +363,11 @@ bool BehaviorTreeComponent::IsPaused() const noexcept {
 }
 
 void BehaviorTreeComponent::OnTreeFinished() noexcept {
+    BeginStep(false);
+    if (stepWriter_) {
+        stepWriter_->Publish(*this);
+    }
+
     activeInstanceIndex_ = 0;
 
     if (!loopExecution_ || instanceStack_.IsEmpty()) {
@@ -626,7 +641,11 @@ BehaviorTreeComponent::TryPushInstance(const SharedPtr<const BehaviorTreeTemplat
     BtSearchData search = SearchView();
     for (BtExecutionIndex index : pushed.rootNode->Services()) {
         const BtRuntimeService& service = BehaviorTreeServiceAt(tree, index);
-        service.NotifyParentActivation(search);
+        {
+            SearchCallbackScope callback(*this);
+            service.NotifyParentActivation(search);
+        }
+
         BtInstance& active = instanceStack_[activeInstanceIndex_];
         active.AddToActiveAuxNodes(service);
         service.WrappedOnBecomeRelevant(*this, active.NodeMemory(service));
@@ -789,6 +808,10 @@ void BehaviorTreeComponent::OnTaskFinished(const BtRuntimeTask& task,
     }
 
     if (result != BtNodeResult::InProgress) {
+        if (stepWriter_) {
+            stepWriter_->AddResult(task, static_cast<usize>(taskInstance), result);
+        }
+
         UnregisterMessageObserversFrom(task);
         task.WrappedOnTaskFinished(
             *this, instanceStack_[static_cast<usize>(taskInstance)].NodeMemory(task), result);
@@ -854,7 +877,16 @@ void BehaviorTreeComponent::ExecuteTask(const BtRuntimeTask& task) noexcept {
     active.activeNode = &task;
     active.activeNodeType = BtActiveNode::ActiveTask;
 
+    const usize taskInstance = activeInstanceIndex_;
+    BeginStep(true);
     const BtNodeResult result = task.WrappedExecuteTask(*this, active.NodeMemory(task));
+    if (stepWriter_) {
+        if (ActiveNode() == &task) {
+            stepWriter_->UpdateValues(*this, task, taskInstance);
+        }
+
+        stepWriter_->Publish(*this);
+    }
 
     // FinishLatentTask가 아직 알리지 않았으면 알린다.
     if (ActiveNode() == &task) {
@@ -1053,6 +1085,7 @@ void BehaviorTreeComponent::OnTick(const TickContext& context) noexcept {
     accumulatedTickDeltaTime_ += deltaSeconds;
     deltaSeconds = accumulatedTickDeltaTime_;
     tickedOnce_ = true;
+    UpdateStepWriter();
 
     (void)ProcessMessages();
 
@@ -1090,6 +1123,7 @@ void BehaviorTreeComponent::OnTick(const TickContext& context) noexcept {
     bool auxiliaryTimeDirty = false;
     if (requestedFlowUpdate_) {
         ProcessExecutionRequest();
+        RunPendingBranchActions();
 
         // 활성 보조 노드가 바뀌었을 수 있어 다시 모은다.
         auxiliaryTimeDirty = true;
@@ -1199,6 +1233,13 @@ void BehaviorTreeComponent::SuspendBranchActions(BtBranchAction actions) noexcep
 void BehaviorTreeComponent::ResumeBranchActions() noexcept {
     ROCKS_ASSERT(suspendedBranchActions_ != BtBranchAction::None);
     suspendedBranchActions_ = BtBranchAction::None;
+    RunPendingBranchActions();
+}
+
+void BehaviorTreeComponent::RunPendingBranchActions() noexcept {
+    if (suspendedBranchActions_ != BtBranchAction::None || searchCallbackDepth_ != 0) {
+        return;
+    }
 
     // 처리 중 새로 쌓인 것도 처리한다.
     while (!pendingBranchActions_.IsEmpty()) {
@@ -1258,7 +1299,12 @@ void BehaviorTreeComponent::ResumeBranchActions() noexcept {
 }
 
 bool BehaviorTreeComponent::IsSuspended(BtBranchAction action) const noexcept {
-    return (suspendedBranchActions_ & action) != BtBranchAction::None;
+    BtBranchAction suspended = suspendedBranchActions_;
+    if (searchCallbackDepth_ != 0) {
+        suspended = suspended | BtBranchAction::ChangingTopologyActions;
+    }
+
+    return (suspended & action) != BtBranchAction::None;
 }
 
 void BehaviorTreeComponent::QueueBranchAction(const BtRuntimeNode* node, BtNodeResult result,
@@ -1271,6 +1317,11 @@ void BehaviorTreeComponent::QueueBranchAction(const BtRuntimeNode* node, BtNodeR
         Log::Error(LogBehaviorTree,
                    "Behavior tree ({Asset}) can't queue branch action {Action}: {Error}",
                    CurrentAssetName(), static_cast<uint32>(action), ErrorCodeName(pushed.Error()));
+    }
+
+    // Tick 밖의 탐색 콜백이면 다음 Tick이 처리한다.
+    if (suspendedBranchActions_ == BtBranchAction::None) {
+        ScheduleNextTick(0.0f);
     }
 }
 
@@ -1487,6 +1538,80 @@ Result<void> BehaviorTreeComponent::DescribeActiveTrees(String& out) const noexc
     }
 
     return Result<void>::Success();
+}
+
+Result<void> BehaviorTreeComponent::DescribeLogic(String& out) const noexcept {
+    for (const BtInstance& instance : instanceStack_) {
+        auto described = out.TryAppend("Behavior tree: ");
+        if (described) {
+            described = out.TryAppend(instance.tree->AssetName());
+        }
+
+        if (described) {
+            described = out.TryAppend("\n");
+        }
+
+        if (described && instance.activeNode != nullptr) {
+            described = DescribeNodesFromRoot(instance, *instance.activeNode, out);
+        }
+
+        for (usize index = 0; described && index < instance.activeAuxNodes.Size(); ++index) {
+            described = DescribeNode(instance, *instance.activeAuxNodes[index], "  * ", out);
+        }
+
+        if (!described) {
+            return described;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> BehaviorTreeComponent::DescribeNodesFromRoot(const BtInstance& instance,
+                                                          const BtRuntimeNode& node,
+                                                          String& out) const noexcept {
+    // 트리의 깊이는 uint8이므로 재귀의 깊이가 정해져 있다.
+    if (const BtRuntimeComposite* const parent = node.ParentNode(); parent != nullptr) {
+        if (auto described = DescribeNodesFromRoot(instance, *parent, out); !described) {
+            return described;
+        }
+    }
+
+    return DescribeNode(instance, node, "  ", out);
+}
+
+Result<void> BehaviorTreeComponent::DescribeNode(const BtInstance& instance,
+                                                 const BtRuntimeNode& node, StringView indent,
+                                                 String& out) const noexcept {
+    // UE UBTNode::GetRuntimeDescription(BTNode.cpp:178).
+    StringBuilder<> line(*allocator_);
+    line.AppendFormat("{}{}. {} [", indent, node.ExecutionIndex(), node.NodeName());
+    auto described = out.TryAppend(line.View());
+    if (described) {
+        described = node.StaticDescription(out);
+    }
+
+    if (described) {
+        described = out.TryAppend("]");
+    }
+
+    String values(*allocator_);
+    if (described) {
+        described = node.DescribeRuntimeValues(*this, instance.NodeMemory(node), values);
+    }
+
+    if (described && !values.IsEmpty()) {
+        described = out.TryAppend(", ");
+        if (described) {
+            described = out.TryAppend(values.View());
+        }
+    }
+
+    if (!described) {
+        return described;
+    }
+
+    return out.TryAppend("\n");
 }
 
 } // namespace rocks

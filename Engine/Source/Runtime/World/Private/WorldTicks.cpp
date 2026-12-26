@@ -749,6 +749,8 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     // 않는다). 복구 자체는 예산과 무관하게 대상을 큐에 넣는다.
     // 넘긴 지연 변경의 고정 지점이다(7.4절 ERD104 — 스크립트 진입이 다시 없어도 남지 않는다).
     ApplyDeferredChangesAtBoundary();
+    // 한도를 넘어 남은 요청도 마찬가지다(ERD221).
+    RunAfterScriptCalls();
     FlushSystemStateUpdates();
     uint32 rounds = MaxFrameDestroyRounds;
     bool emptied = FlushDestroys(rounds);

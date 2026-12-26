@@ -5,6 +5,7 @@
 #include <Core/Math/Vector3.h>
 #include <Gameplay/Camera/CameraDirector.h>
 #include <Gameplay/Controller.h>
+#include <Gameplay/PlayerInputInterceptor.h>
 #include <Input/InputState.h>
 #include <Input/TouchGestureRecognizer.h>
 #include <Input/MotorValues.h>
@@ -78,6 +79,9 @@ public:
         return Handle();
     }
 
+    // 카메라가 갱신된 적이 있으면 카메라 시점, 아니면 보는 대상(없으면 조종 Pawn)의 눈 시점이다.
+    bool PlayerViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept override;
+
     // 연결된 Player다(엔진 Registry handle, 없으면 null — 접속 끊김).
     ObjectHandle PlayerHandle() const noexcept {
         return player_;
@@ -90,10 +94,17 @@ public:
     }
 
     // 이번 프레임 입력 스냅숏이다(TickPlayerInput이 입력 원천에서 복사한다 — 원천이 없으면 빈
-    // 상태).
+    // 상태). 가로채는 쪽(AddInputInterceptor)이 숨긴 키는 없다.
     const input::InputState& PlayerInput() const noexcept {
         return playerInput_;
     }
+
+    // interceptor가 매 프레임 입력을 게임보다 먼저 보게 한다. 부르는 차례는 더한 차례다.
+    // interceptor는 뺄 때까지 살아 있어야 한다. PlayerController가 재생성되면 새 객체에 다시
+    // 더한다. 오류: 이미 있음(AlreadyExists), 가로채는 중(WrongContext), 할당 실패(OutOfMemory).
+    Result<void> AddInputInterceptor(PlayerInputInterceptor& interceptor) noexcept;
+    // 오류: 없음(NotFound), 가로채는 중(WrongContext).
+    Result<void> RemoveInputInterceptor(PlayerInputInterceptor& interceptor) noexcept;
 
     ObjectHandle CameraDirectorHandle() const noexcept {
         return cameraDirector_;
@@ -314,6 +325,21 @@ public:
         return gestures_.Gesture(gesture);
     }
 
+    // 이 플레이어의 게임 UI를 화면에서 숨긴다(기본 보임). 화면 Widget과 화면에 붙은 월드 Widget이
+    // 사라지고, 전체 화면 층은 숨긴 플레이어가 하나라도 있으면 사라진다. 디버그 글자와 장면에 놓인
+    // Widget은 남는다. 게임 창이 프레임마다 읽는다. 스크린샷이나 디버그 화면에 쓴다.
+    // (Docs/Design/GameplayDebugger 5.4절)
+    //
+    // 사용 예:
+    //   controller.SetGameUiHidden(true);   // UI 없이 찍는다
+    void SetGameUiHidden(bool isHidden) noexcept {
+        isGameUiHidden_ = isHidden;
+    }
+
+    bool IsGameUiHidden() const noexcept {
+        return isGameUiHidden_;
+    }
+
     // Player 연결을 끊는다(LocalPlayer 제거, 접속한 사람의 퇴장). 끊긴 PlayerController는 파괴될 때
     // Pawn도 지운다(UE PawnLeavingGame).
     void ClearPlayer() noexcept {
@@ -345,7 +371,19 @@ protected:
     }
 
 private:
+    friend class ControllerComponent;
     friend class GameDirector;
+    friend class GameInstance;
+
+    // 붙은 ControllerComponent를 기억한다(등록·해제 때 컴포넌트가 부른다 —
+    // Docs/Design/ModularGameplay 2.3절). 오류: 할당 실패.
+    Result<void> AddControllerComponent(ObjectHandle component) noexcept;
+    void RemoveControllerComponent(ObjectHandle component) noexcept;
+    // 붙은 컴포넌트에 OnReceivedPlayer를 부른다. Player와 PlayerController·PlayerState가 서로 다
+    // 이어진 뒤 GameInstance가 부른다. hook이 플레이어를 떼거나 내보내면 멈춘다.
+    void NotifyReceivedPlayer() noexcept;
+    // 붙은 컴포넌트에 OnPlayerTick을 부른다.
+    void TickControllerComponents(const TickContext& context) noexcept;
 
     // 스트리밍 소스의 자리와 방향이다. 볼 것이 없으면 거짓이다.
     bool StreamingSourceViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept;
@@ -424,6 +462,10 @@ protected:
 private:
     ROCKS_NATIVE() input::InputState playerInput_;
     ROCKS_NATIVE() const input::InputState* inputSource_ = nullptr;
+    ROCKS_NATIVE() Array<PlayerInputInterceptor*> inputInterceptors_;
+    // inputInterceptors_를 돌고 있다.
+    ROCKS_NATIVE() bool interceptingInput_ = false;
+    ROCKS_NATIVE() bool isGameUiHidden_ = false;
     ROCKS_NATIVE() input::TouchGestureRecognizer gestures_;
     ROCKS_NATIVE() bool gestureRecognizerEnabled_ = false;
     ROCKS_NATIVE() bool gestureRecognizerExplicit_ = false;
@@ -452,6 +494,12 @@ private:
     ROCKS_NATIVE() Array<InputLayer> inputLayers_;
     ROCKS_NATIVE() Array<Guid> stackConsumed_;
     ROCKS_NATIVE() Array<ObjectHandle> actorComponents_;
+    // 붙은 ControllerComponent다(붙은 순).
+    ROCKS_NATIVE() Array<ObjectHandle> controllerComponents_;
+    // 이번 Tick에 OnPlayerTick을 받을 사본이다(용량을 다시 쓴다).
+    ROCKS_NATIVE() Array<ObjectHandle> tickedComponents_;
+    // 로그인 hook이 플레이어를 내보내 달라고 했다(로그인이 끝나면 GameInstance가 내보낸다).
+    ROCKS_NATIVE() bool playerLeaving_ = false;
     // PlayerController 층이 켜져 있다(UE bInputEnabled).
     ROCKS_NATIVE() bool inputEnabled_ = true;
     // 스택 쌓기가 할당 실패로 층을 빠뜨리고 있다(오류를 실패가 이어지는 동안 한 번만 남긴다).

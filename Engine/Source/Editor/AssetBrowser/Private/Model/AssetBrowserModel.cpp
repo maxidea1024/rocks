@@ -7,6 +7,7 @@
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetDatabase/ProjectLayout.h>
+#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -17,9 +18,6 @@
 namespace rocks::editor {
 
 namespace {
-
-// 배치에서 보이는 마운트 순서다(UE Content Browser처럼 프로젝트 콘텐츠가 위).
-constexpr AssetMount BrowserMountOrder[] = {AssetMount::Game, AssetMount::Engine};
 
 // 마운트 뿌리 표시 이름이다(UE와 같다 — 22.5절 ST8a4 7).
 constexpr StringView GameRootLabel = "Content";
@@ -66,6 +64,31 @@ StringView ToView(Span<const char> text) noexcept {
     return StringView(text.Data(), text.Size());
 }
 
+// 배치의 마운트를 보이는 뿌리 순서로 모은다: `/Game`, 플러그인(이름 순), `/Engine`(UE Content
+// Browser처럼 프로젝트 콘텐츠가 맨 위, 엔진이 맨 아래 — AssetSystem 4.8절 9). 오류: 할당 실패.
+Result<void> ListBrowserMounts(const ProjectLayout& layout, Array<AssetMount>& out) noexcept {
+    if (auto reserved = out.TryReserve(layout.MountCount()); !reserved) {
+        return reserved;
+    }
+
+    const usize firstPlugin = AssetMountIndex(AssetMount::FirstPlugin);
+    for (usize at = firstPlugin; at < layout.MountCount(); ++at) {
+        (void)out.TryPushBack(AssetMountAt(at));
+    }
+
+    algo::Sort(out.View(), [&layout](AssetMount left, AssetMount right) noexcept {
+        return KeyLess(layout.MountKey(left), layout.MountKey(right));
+    });
+    if (layout.HasMount(AssetMount::Game)) {
+        if (auto inserted = out.TryInsert(AssetMount::Game, 0); !inserted) {
+            return inserted;
+        }
+    }
+
+    return layout.HasMount(AssetMount::Engine) ? out.TryPushBack(AssetMount::Engine)
+                                               : Result<void>::Success();
+}
+
 } // namespace
 
 AssetBrowserModel::AssetBrowserModel(Allocator& allocator) noexcept
@@ -92,10 +115,11 @@ const AssetBrowserFolder* AssetBrowserModel::Folder(uint32 folder) const noexcep
 }
 
 uint32 AssetBrowserModel::FindFolderByPath(StringView path) const noexcept {
-    AssetMount mount = AssetMount::Game;
-    auto isMount = TryParseAssetMount(allocator_, path, mount);
-    if (isMount && isMount.Value()) {
-        return FindFolderByKey(AssetMountKey(mount));
+    // 마운트 뿌리("/Fishing")는 논리 경로가 아니다.
+    for (const uint32 root : roots_) {
+        if (EqualsIgnoringAsciiCase(folders_[root]->path.View(), path)) {
+            return root;
+        }
     }
 
     auto parsed = ParseLogicalPath(allocator_, path);
@@ -203,8 +227,13 @@ Result<uint32> AssetBrowserModel::FindOrAddFolder(StringView path, StringView ke
     folder.nameOffset = NameOffset(folder.path.View());
     folder.parent = parent;
     folder.mount = mount;
-    if (parent == AssetBrowserNoFolder) {
-        folder.rootLabel = mount == AssetMount::Engine ? EngineRootLabel : GameRootLabel;
+    if (parent != AssetBrowserNoFolder) {
+        folder.engineOwned = folders_[parent]->engineOwned;
+        folder.plugin = folders_[parent]->plugin;
+    } else if (mount == AssetMount::Engine) {
+        folder.rootLabel = EngineRootLabel;
+    } else if (mount == AssetMount::Game) {
+        folder.rootLabel = GameRootLabel;
     }
 
     // 비교 키 해시가 이미 쓰였으면 다음 값이다(넣는 순서 기준 순번 — 22.5절).
@@ -537,27 +566,29 @@ Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session, TypeRegistr
 
     const uint64 revision = session.Revision();
     const ProjectLayout& layout = session.Layout();
-    for (const AssetMount mount : BrowserMountOrder) {
-        if (!layout.HasMount(mount)) {
-            continue;
-        }
+    Array<AssetMount> mounts(allocator_);
+    if (auto listed = ListBrowserMounts(layout, mounts); !listed) {
+        Clear();
+        return listed;
+    }
 
-        if (auto added = FindOrAddFolder(AssetMountName(mount), AssetMountKey(mount),
-                                         AssetBrowserNoFolder, mount);
-            !added) {
+    for (const AssetMount mount : mounts) {
+        auto added = FindOrAddFolder(layout.MountName(mount), layout.MountKey(mount),
+                                     AssetBrowserNoFolder, mount);
+        if (!added) {
             Clear();
             return Result<void>::Failure(added.Error());
         }
+
+        AssetBrowserFolder& root = *folders_[added.Value()];
+        root.engineOwned = layout.IsEngineOwned(mount);
+        root.plugin = AssetMountIndex(mount) >= AssetMountIndex(AssetMount::FirstPlugin);
     }
 
     // 색인 폴더다(빈 폴더 포함 — Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.12절 4). 비교 키
     // 순이라 부모가 자식보다 먼저 온다. 패키지 경로에서 나온 폴더와 같은 키는 하나다.
     Array<const AssetIndexFolder*> indexFolders(allocator_);
-    for (const AssetMount mount : BrowserMountOrder) {
-        if (!layout.HasMount(mount)) {
-            continue;
-        }
-
+    for (const AssetMount mount : mounts) {
         indexFolders.Clear();
         if (auto listed = session.Service().Index().Folders(mount, indexFolders); !listed) {
             Clear();
@@ -654,8 +685,9 @@ Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session, TypeRegistr
     return Result<void>::Success();
 }
 
-bool AssetBrowserModel::IsShown(uint32 folder, bool showEngine) const noexcept {
-    return showEngine || folders_[folder]->mount != AssetMount::Engine;
+bool AssetBrowserModel::IsShown(uint32 folder, bool showEngine, bool showPlugins) const noexcept {
+    const AssetBrowserFolder& found = *folders_[folder];
+    return (showEngine || !found.engineOwned) && (showPlugins || !found.plugin);
 }
 
 bool AssetBrowserModel::Precedes(uint64 left, uint64 right,
@@ -707,7 +739,7 @@ Result<void> AssetBrowserModel::Collect(const AssetBrowserQuery& query,
         const Array<uint32>& children =
             query.folder == AssetBrowserNoFolder ? roots_ : folders_[query.folder]->children;
         for (const uint32 child : children) {
-            if (IsShown(child, query.showEngine)) {
+            if (IsShown(child, query.showEngine, query.showPlugins)) {
                 if (auto pushed = push(folders_[child]->viewKey); !pushed) {
                     out.Clear();
                     return pushed;
@@ -727,7 +759,8 @@ Result<void> AssetBrowserModel::Collect(const AssetBrowserQuery& query,
         }
     } else {
         for (const UniquePtr<AssetBrowserItem>& item : items_) {
-            if (!IsShown(item->folder, query.showEngine) || !IsBelow(item->folder, query.folder) ||
+            if (!IsShown(item->folder, query.showEngine, query.showPlugins) ||
+                !IsBelow(item->folder, query.folder) ||
                 !item->Name().Contains(query.search, StringComparison::IgnoreAsciiCase)) {
                 continue;
             }

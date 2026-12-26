@@ -4,6 +4,7 @@
 #include <AnimationRuntime/ClipPoseContext.h>
 #include <AnimationRuntime/Pose.h>
 #include <AnimationRuntime/RequiredBonesInput.h>
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Component.generated.h>
@@ -24,6 +25,7 @@
 #include "SkeletalMeshAnimationCompositions.h"
 #include "SkeletalMeshBlendPlayback.h"
 #include "SkeletalMeshPostProcess.h"
+#include "SkeletalMeshPreviewPose.h"
 
 namespace rocks {
 
@@ -200,20 +202,27 @@ Result<void> SkeletalMeshComponent::OverrideAnimationData(const SoftObjectRef<An
         return Result<void>::Success();
     }
 
-    if (auto set = SetAnimationToPlay(clip); !set) {
+    // 쓰기 전에 실패하면 아무것도 바꾸지 않는다. 클립을 쓴 뒤의 통지 오류는 나머지를 마치고
+    // 돌려준다.
+    if (auto ready = CheckNotifyAccess(); !ready) {
+        return ready;
+    }
+
+    auto set = SetAnimationToPlay(clip);
+    if (!(animationToPlay_ == clip)) {
         return set;
     }
 
-    Change(initialLooping_, looping);
-    Change(initialPlaying_, playing);
-    Change(initialPosition_, position);
-    Change(initialPlayRate_, rate);
+    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialLooping, looping);
+    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialPlaying, playing);
+    StoreOnly(initialPositionWaits_, &SkeletalMeshComponent::AssignInitialPosition, position);
+    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialPlayRate, rate);
     // UE SetAnimationAsset은 입력을 0으로 되돌린다. 앞 에셋의 입력으로 시작하지 않게 한다.
-    Change(initialBlendInput_, Vec2());
+    StoreOnly(startValuesWait_, &SkeletalMeshComponent::AssignInitialBlendInput, Vec2());
     // UE: SetAnimationMode(AnimationSingleNode) 뒤 TickAnimation(0)·RefreshBoneTransforms.
     SetAnimationMode(rocks::AnimationMode::AnimationSingleNode);
     RefreshBoneTransforms();
-    return Result<void>::Success();
+    return set;
 }
 
 void SkeletalMeshComponent::RefreshBoneTransforms() noexcept {
@@ -342,8 +351,14 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
     RestoreAnimationPose();
 
     // 단일 클립의 binding이 없고(클립 로드 전·스켈레톤 불일치·가산) 그래프도 컴포지션도 관성
-    // 블렌드도 없거나, forceRefPose면 참조 pose다.
-    if (forceRefPose_ || !NeedsPoseEvaluation()) {
+    // 블렌드도 없거나, forceRefPose면 참조 pose다. 편집 미리 보기가 옮긴 본은 참조 pose 위에도
+    // 더한다. 방금 모두 뺐으면 여기서 참조 pose로 돌아간다.
+    const bool movesBones = previewPose_ && !previewPose_->offsets.IsEmpty();
+    if (forceRefPose_ || (!NeedsPoseEvaluation() && !movesBones)) {
+        if (!movesBones) {
+            previewPose_.Reset();
+        }
+
         clipCurves_.Clear();
         RestoreReferencePose();
         return;
@@ -405,13 +420,31 @@ void SkeletalMeshComponent::EvaluateAnimationPose() noexcept {
     }
 
     ApplyPostProcess(*mesh);
-
-    FillComponentSpace(mesh->bones, clipLocal_.View(), clipRequired_.Component(), component);
+    FillAnimationPose(*mesh, component);
     clipPoseApplied_ = true;
     clipLocalShown_ = true;
     // 새 애니메이션 pose라 섞기 결과는 없어졌다(PhysicsModule 9.5절 PH9d2).
     poseBlended_ = false;
     OnPoseWritten();
+}
+
+void SkeletalMeshComponent::FillAnimationPose(const SkinnedMeshShared& mesh,
+                                              Span<Transform3f> component) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    if (previewPose_) {
+        const Span<const uint16> bones =
+            previewPose_->changed ? clipAllBones_.View() : clipRequired_.Component();
+        previewPose_->Fill(mesh.bones, bones, clipLocal_.View(), component);
+        previewPose_->changed = false;
+        if (previewPose_->offsets.IsEmpty()) {
+            previewPose_.Reset();
+        }
+
+        return;
+    }
+#endif
+
+    FillComponentSpace(mesh.bones, clipLocal_.View(), clipRequired_.Component(), component);
 }
 
 Result<void> SkeletalMeshComponent::EvaluateLocalPose(const SkinnedMeshShared& mesh,

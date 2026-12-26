@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
@@ -50,7 +51,7 @@ struct AssetCopyResult {
 struct AssetOperationReport {
     explicit AssetOperationReport(Allocator& allocator) noexcept
         : warnings(allocator), path(allocator), imported(allocator), copied(allocator),
-          referencerPaths(allocator), trashFile(allocator) {
+          referencerPaths(allocator), moveConflicts(allocator), trashFile(allocator) {
     }
 
     AssetOperationReport(AssetOperationReport&&) noexcept = default;
@@ -64,6 +65,7 @@ struct AssetOperationReport {
         copied.Clear();
         id = AssetId{};
         referencerPaths.Clear();
+        moveConflicts.Clear();
         trashFile.Clear();
         closedPackage = false;
         discardedEdits = false;
@@ -90,6 +92,8 @@ struct AssetOperationReport {
     AssetId id{};
     // 삭제의 디스크 참조자 경로다(거부·force 모두 — 확인 대화상자 목록).
     Array<String> referencerPaths;
+    // 마운트를 넘는 이동을 CrossMountReference로 거부했을 때 어긴 참조 모두다(AssetSystem 4.8절 7).
+    Array<AssetMoveConflict> moveConflicts;
     // 삭제가 파일을 옮긴 휴지통 경로다(비면 되살릴 파일이 없다 — 저장하지 않은 새 패키지, 파일 없는
     // missing 패키지, 이미 디스크에 없던 파일).
     String trashFile;

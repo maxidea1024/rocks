@@ -30,6 +30,19 @@ Result<void> StateTreeCloneValues(Span<const StateTreeInstanceValue> defaults,
     return Result<void>::Success();
 }
 
+// templ을 list에 둔다. 같은 에셋의 것이 있으면 바꾼다.
+Result<void> KeepLinkedTemplate(Array<SharedPtr<const StateTreeTemplate>>& list,
+                                SharedPtr<const StateTreeTemplate> templ) noexcept {
+    for (SharedPtr<const StateTreeTemplate>& entry : list) {
+        if (entry->Asset() == templ->Asset()) {
+            entry = Move(templ);
+            return Result<void>::Success();
+        }
+    }
+
+    return list.TryPushBack(Move(templ));
+}
+
 } // namespace
 
 StateTreeInstanceData::StateTreeInstanceData(Allocator& allocator) noexcept
@@ -73,22 +86,38 @@ void StateTreeInstanceData::Reset() noexcept {
 
 Result<void>
 StateTreeInstanceData::AddLinkedTemplate(SharedPtr<const StateTreeTemplate> templ) noexcept {
+    if (auto allowed = CanLink(templ); !allowed) {
+        return allowed;
+    }
+
+    return KeepLinkedTemplate(linkedTemplates_, Move(templ));
+}
+
+Result<void> StateTreeInstanceData::SetLinkedTemplates(
+    Span<const SharedPtr<const StateTreeTemplate>> templates) noexcept {
+    Array<SharedPtr<const StateTreeTemplate>> kept(allocator_);
+    for (const SharedPtr<const StateTreeTemplate>& templ : templates) {
+        if (auto allowed = CanLink(templ); !allowed) {
+            return allowed;
+        }
+
+        if (auto added = KeepLinkedTemplate(kept, templ); !added) {
+            return added;
+        }
+    }
+
+    linkedTemplates_ = Move(kept);
+    return Result<void>::Success();
+}
+
+Result<void>
+StateTreeInstanceData::CanLink(const SharedPtr<const StateTreeTemplate>& templ) const noexcept {
     if (templ.Get() == nullptr || host_ != nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (template_.Get() == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotReady);
-    }
-
-    for (SharedPtr<const StateTreeTemplate>& entry : linkedTemplates_) {
-        if (entry->Asset() == templ->Asset()) {
-            entry = Move(templ);
-            return Result<void>::Success();
-        }
-    }
-
-    return linkedTemplates_.TryPushBack(Move(templ));
+    return template_.Get() == nullptr ? Result<void>::Failure(ErrorCode::NotReady)
+                                      : Result<void>::Success();
 }
 
 const SharedPtr<const StateTreeTemplate>*
@@ -306,6 +335,10 @@ void StateTreeInstanceData::ResetExecution() noexcept {
     delayedTransitions_.Empty();
     missingTemplates_.Empty();
     state_ = StateTreeExecutionState{};
+    debugAnnounced_ = 0;
+    debugId_ = 0;
+    debugOwner_ = ObjectHandle{};
+    debugOwnerReported_ = false;
 }
 
 const StateTreeInstanceValue* StateTreeInstanceData::ActiveSlot(uint32 frame,

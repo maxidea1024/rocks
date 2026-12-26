@@ -239,6 +239,12 @@
     "AssetBrowser.DropMenu.TargetGone": {
       "source": "Cannot move or copy to ''{Folder}''"
     },
+    "AssetBrowser.Failure.CrossMountReference": {
+      "source": "Could not {Action} ''{Path}'': ''{Referencer}'' uses ''{Target}'', and an asset cannot use another one across these content folders after this change.{More, plural, =0 {} one {\n\n# more reference is affected.} other {\n\n# more references are affected.}}",
+      "args": {
+        "More": "number"
+      }
+    },
     "AssetBrowser.Failure.General": {
       "source": "Could not {Action} ''{Path}'' ({Error})."
     },
@@ -521,6 +527,9 @@
     "AssetBrowser.Settings.ShowEngineContent": {
       "source": "Show Engine Content"
     },
+    "AssetBrowser.Settings.ShowPluginContent": {
+      "source": "Show Plugin Content"
+    },
     "AssetBrowser.Settings.ThumbnailSize": {
       "source": "Thumbnail Size"
     },
@@ -536,11 +545,17 @@
     "AssetBrowser.Settings.ViewType": {
       "source": "View Type"
     },
-    "AssetBrowser.Sync.EngineContentShownMany": {
-      "source": "To show these assets, the following setting has been changed for the active Asset Browser:\n    Show Engine Content"
+    "AssetBrowser.Sync.ContentShownMany": {
+      "source": "To show these assets, the following setting has been changed for the active Asset Browser:\n    {Setting}"
     },
-    "AssetBrowser.Sync.EngineContentShownOne": {
-      "source": "To show this asset, the following setting has been changed for the active Asset Browser:\n    Show Engine Content"
+    "AssetBrowser.Sync.ContentShownOne": {
+      "source": "To show this asset, the following setting has been changed for the active Asset Browser:\n    {Setting}"
+    },
+    "AssetBrowser.Sync.ContentsShownMany": {
+      "source": "To show these assets, the following settings have been changed for the active Asset Browser:\n    {First}\n    {Second}"
+    },
+    "AssetBrowser.Sync.ContentsShownOne": {
+      "source": "To show this asset, the following settings have been changed for the active Asset Browser:\n    {First}\n    {Second}"
     },
     "AssetBrowser.ThumbnailSize.Huge": {
       "source": "Huge"

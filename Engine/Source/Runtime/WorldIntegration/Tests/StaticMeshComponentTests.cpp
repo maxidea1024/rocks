@@ -18,11 +18,14 @@
 #include <World/Level.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/MeshComponent.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
@@ -37,6 +40,10 @@
 // StaticMeshActor, 리플렉션 형태와 저장 왕복(soft 참조).
 using namespace rocks;
 namespace static_mesh_component_tests_file {
+
+#if ROCKS_WITH_EDITOR_DATA
+using namespace component_edit_test_support;
+#endif
 
 namespace {
 
@@ -918,5 +925,62 @@ TEST(MeshComponent_CookedShapesDeepCopiedFromOtherAllocator) {
               environmentCopy.convexes[0].points[0] == Vec3(1.0f, 2.0f, 3.0f));
     }));
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 24.3.10절: 정적·인스턴스 메시의 편집 필드는 모두 setter를 지나고, 범위 밖 값은 UE 범위로 옮긴다.
+TEST(StaticMeshEdit_FieldsHaveSettersAndClamp) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world && fixture.world->Initialize());
+    ObjectHandle actor;
+    const ObjectHandle mesh = fixture.AddMesh(actor);
+    REQUIRE(!mesh.IsNull());
+    ComponentEditTarget target{fixture.world.Get(), &fixture.types, &fixture.allocator, mesh,
+                               GeneratedType<StaticMeshComponent>::Id()};
+    constexpr const char* withoutApply[] = {"canCharacterStepUpOn_", "ignoreRadialImpulse_",
+                                            "ignoreRadialForce_", "returnMaterialOnMove_",
+                                            "traceComplexOnMove_"};
+    CHECK(BrokenEditFields<StaticMeshComponent>(target, withoutApply) == 0);
+
+    using Mesh = StaticMeshComponent;
+    const auto resolution = [](const Mesh& mesh) noexcept { return mesh.OverriddenLightMapRes(); };
+    CHECK(Settles<Mesh>(target, "overriddenLightMapRes", 65, 68, resolution));
+    CHECK(Settles<Mesh>(target, "overriddenLightMapRes", -5, Mesh::MinOverriddenLightMapRes,
+                        resolution));
+    CHECK(Settles<Mesh>(target, "overriddenLightMapRes", 1000000, Mesh::MaxOverriddenLightMapRes,
+                        resolution));
+    const auto forced = [](const Mesh& mesh) noexcept { return mesh.ForcedLodModel(); };
+    CHECK(Settles<Mesh>(target, "forcedLodModel", 2, 2, forced));
+    CHECK(Settles<Mesh>(target, "forcedLodModel", -2, 0, forced));
+    CHECK(Settles<Mesh>(
+        target, "distanceFieldIndirectShadowMinVisibility", 7.0f, 1.0f,
+        [](const Mesh& mesh) noexcept { return mesh.DistanceFieldIndirectShadowMinVisibility(); }));
+    CHECK(Settles<Mesh>(
+        target, "streamingDistanceMultiplier", -7.0f, 0.0f,
+        [](const Mesh& mesh) noexcept { return mesh.StreamingDistanceMultiplier(); }));
+}
+
+// 24.3.10절: 인스턴스 메시의 그리기 필드도 편집할 수 있다.
+TEST(InstancedStaticMeshEdit_DrawFieldsAcceptEdits) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world && fixture.world->Initialize());
+    auto actor = fixture.world->SpawnActor<EmptyActor>();
+    REQUIRE(actor);
+    auto added = fixture.world->AddComponent<InstancedStaticMeshComponent>(actor.Value());
+    REQUIRE(added);
+    ComponentEditTarget target{fixture.world.Get(), &fixture.types, &fixture.allocator,
+                               added.Value(), GeneratedType<InstancedStaticMeshComponent>::Id()};
+    CHECK(target.Edit("instancingRandomSeed", 7));
+    CHECK(target.Edit("instanceLodDistanceScale", 3.0f));
+    CHECK(target.Edit("instanceMinDrawDistance", 10));
+    CHECK(target.Edit("instanceStartCullDistance", 20));
+    CHECK(target.Edit("instanceEndCullDistance", 30));
+    CHECK(target.Edit("useGpuLodSelection", false));
+    const int32 end = target.Of<InstancedStaticMeshComponent>(
+        [](const InstancedStaticMeshComponent& mesh) noexcept {
+            return mesh.InstanceEndCullDistance();
+        });
+    CHECK(end == 30);
+}
+#endif
 
 } // namespace static_mesh_component_tests_file

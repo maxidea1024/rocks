@@ -43,7 +43,7 @@ Result<void> RectLightComponent::SetSourceWidth(float width) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(sourceWidth_, width, "sourceWidth");
+    return ChangeLightData(&RectLightComponent::AssignSourceWidth, width, "sourceWidth");
 }
 
 Result<void> RectLightComponent::SetSourceHeight(float height) noexcept {
@@ -51,7 +51,7 @@ Result<void> RectLightComponent::SetSourceHeight(float height) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(sourceHeight_, height, "sourceHeight");
+    return ChangeLightData(&RectLightComponent::AssignSourceHeight, height, "sourceHeight");
 }
 
 Result<void> RectLightComponent::SetBarnDoorAngle(float degrees) noexcept {
@@ -59,7 +59,7 @@ Result<void> RectLightComponent::SetBarnDoorAngle(float degrees) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(barnDoorAngle_, degrees, "barnDoorAngle");
+    return ChangeLightData(&RectLightComponent::AssignBarnDoorAngle, degrees, "barnDoorAngle");
 }
 
 Result<void> RectLightComponent::SetLightFunctionConeAngle(float degrees) noexcept {
@@ -67,7 +67,8 @@ Result<void> RectLightComponent::SetLightFunctionConeAngle(float degrees) noexce
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(lightFunctionConeAngle_, degrees, "lightFunctionConeAngle");
+    return ChangeLightData(&RectLightComponent::AssignLightFunctionConeAngle, degrees,
+                           "lightFunctionConeAngle");
 }
 
 Result<void> RectLightComponent::SetBarnDoorLength(float length) noexcept {
@@ -75,7 +76,7 @@ Result<void> RectLightComponent::SetBarnDoorLength(float length) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(barnDoorLength_, length, "barnDoorLength");
+    return ChangeLightData(&RectLightComponent::AssignBarnDoorLength, length, "barnDoorLength");
 }
 
 Result<void> RectLightComponent::SetSourceTexture(const SoftObjectRef<Object>& texture) noexcept {
@@ -83,20 +84,7 @@ Result<void> RectLightComponent::SetSourceTexture(const SoftObjectRef<Object>& t
         return valid;
     }
 
-    if (auto allowed = CheckDynamicDataChange("sourceTexture", false); !allowed) {
-        return allowed;
-    }
-
-    if (sourceTexture_ == texture) {
-        return Result<void>::Success();
-    }
-
-    if (auto assigned = sourceTexture_.TryAssign(texture); !assigned) {
-        return assigned;
-    }
-
-    MarkLightDataChanged();
-    return Result<void>::Success();
+    return ChangeLightData(&RectLightComponent::AssignSourceTexture, texture, "sourceTexture");
 }
 
 namespace {
@@ -114,7 +102,8 @@ Result<void> RectLightComponent::SetSourceTextureScale(Vec2 scale) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(sourceTextureScale_, scale, "sourceTextureScale");
+    return ChangeLightData(&RectLightComponent::AssignSourceTextureScale, scale,
+                           "sourceTextureScale");
 }
 
 Result<void> RectLightComponent::SetSourceTextureOffset(Vec2 offset) noexcept {
@@ -122,10 +111,39 @@ Result<void> RectLightComponent::SetSourceTextureOffset(Vec2 offset) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(sourceTextureOffset_, offset, "sourceTextureOffset");
+    return ChangeLightData(&RectLightComponent::AssignSourceTextureOffset, offset,
+                           "sourceTextureOffset");
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+Result<void> RectLightComponent::SettleEditedField(Guid field) noexcept {
+    // UE URectLightComponent::PostEditChangeProperty.
+    using Type = GeneratedType<RectLightComponent>;
+    if (field == Type::NotifyId<&RectLightComponent::sourceWidth_>()) {
+        return AssignSourceWidth(math::Max(sourceWidth_, MinSourceSize));
+    }
+
+    if (field == Type::NotifyId<&RectLightComponent::sourceHeight_>()) {
+        return AssignSourceHeight(math::Max(sourceHeight_, MinSourceSize));
+    }
+
+    // 아래 셋은 UE setter의 범위다(UE 편집은 맞추지 않는다).
+    if (field == Type::NotifyId<&RectLightComponent::barnDoorAngle_>()) {
+        return AssignBarnDoorAngle(math::Clamp(barnDoorAngle_, 0.0f, MaxBarnDoorAngle));
+    }
+
+    if (field == Type::NotifyId<&RectLightComponent::barnDoorLength_>()) {
+        return AssignBarnDoorLength(math::Max(barnDoorLength_, MinBarnDoorLength));
+    }
+
+    if (field == Type::NotifyId<&RectLightComponent::lightFunctionConeAngle_>()) {
+        return AssignLightFunctionConeAngle(
+            math::Clamp(lightFunctionConeAngle_, 0.0f, MaxLightFunctionConeAngle));
+    }
+
+    return LocalLightComponent::SettleEditedField(field);
+}
+
 AssetId RectLightComponent::EditorSprite() const noexcept {
     return editor_sprites::RectLight;
 }

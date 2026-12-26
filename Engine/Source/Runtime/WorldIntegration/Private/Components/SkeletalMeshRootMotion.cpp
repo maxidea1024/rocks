@@ -163,7 +163,8 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
     // 처리기가 leader pose를 걸었으면 그 pose를 덮어쓰지 않는다. 일시정지면 지금 시간으로
     // 평가한다.
     if (evaluatesPose && CanAnimate() &&
-        (singleNodeActive_ || animationCompositions_ || graphPlayback_ || postProcess_)) {
+        (singleNodeActive_ || animationCompositions_ || graphPlayback_ || postProcess_ ||
+         HasPreviewPose())) {
         EvaluateAnimationPose();
     }
 

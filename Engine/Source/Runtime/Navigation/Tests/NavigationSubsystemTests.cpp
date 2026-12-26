@@ -109,7 +109,7 @@ constexpr const char* TwoAgentsLayer = R"({
   "Navigation": {
     "supportedAgents": [
       { "name": "Small", "agent": { "radius": 20, "height": 100 } },
-      { "name": "Large", "agent": { "radius": 120, "height": 200 } }
+      { "name": "Large", "agent": { "radius": 120, "height": 200, "maxStepHeight": 45 } }
     ]
   }
 })";
@@ -569,6 +569,13 @@ TEST(NavSubsystem_TwoAgentsBuildDifferently) {
     CHECK(Crosses(*navigation, Sized(10.0f, 90.0f)));
     CHECK(!Crosses(*navigation, Sized(100.0f, 150.0f)));
 
+    // 넘어갈 수 있는 높이도 고른 agent의 설정이다(기본 35).
+    const Result<float> smallStep = navigation->AgentStepHeight(Sized(10.0f, 90.0f));
+    const Result<float> largeStep = navigation->AgentStepHeight(Sized(100.0f, 150.0f));
+    REQUIRE(smallStep && largeStep);
+    CHECK(smallStep.Value() == DefaultNavAgentMaxStepHeight);
+    CHECK(largeStep.Value() == 45.0f);
+
     // 이름으로 고르면 크기를 보지 않는다.
     auto large = fixture.settings.names.TryIntern("Large");
     REQUIRE(large);
@@ -576,6 +583,12 @@ TEST(NavSubsystem_TwoAgentsBuildDifferently) {
     named.preferredAgent = large.Value();
     CHECK(navigation->SelectAgent(named) == 1u);
     CHECK(!Crosses(*navigation, named));
+
+    // 진단용 이름은 World의 pool로 읽는다.
+    NamePool* const worldNames = world.Objects().Names();
+    REQUIRE(worldNames != nullptr);
+    CHECK(navigation->AgentNameFor(Sized(10.0f, 90.0f)) == worldNames->TryIntern("Small").Value());
+    CHECK(navigation->AgentNameFor(named) == worldNames->TryIntern("Large").Value());
 
     // 원 안 투영 임의 점(6.6절 NV6d)은 고른 agent navmesh의 결과와 같다.
     RandomStream viaSystem(NavigableSeed);
@@ -615,6 +628,8 @@ TEST(NavSubsystem_OneAgentBuildFails) {
               ->FindPath(PathQuery({-PathEndX, 0.0, 0.0}, {PathEndX, 0.0, 0.0}),
                          Sized(100.0f, 150.0f))
               .result == NavQueryResult::Error);
+    CHECK(navigation->AgentStepHeight(Sized(10.0f, 90.0f)));
+    CHECK(navigation->AgentStepHeight(Sized(100.0f, 150.0f)).Error() == ErrorCode::NotReady);
 }
 
 TEST(NavSubsystem_QueriesAfterDeinitialize) {
@@ -638,6 +653,7 @@ TEST(NavSubsystem_QueriesAfterDeinitialize) {
           NavQueryResult::Error);
     CHECK(navigation->ProjectPoint({0.0, 0.0, 0.0}).Error() == ErrorCode::NotReady);
     CHECK(navigation->Rebuild().Error() == ErrorCode::NotReady);
+    CHECK(navigation->AgentStepHeight().Error() == ErrorCode::NotReady);
 
     // crowd 따라가기 조회도 agent가 없어 NotReady다(7.6절 NV7b1 — 범위 밖 InvalidArgument가
     // 아니다).
@@ -1111,12 +1127,27 @@ TEST(NavSubsystem_CrowdQueriesForwardToAgentNavMesh) {
         Vec3d end;
         CHECK(!system.LinkEndPoints(agent, poly, start, end));
         CHECK(system.PolyCenter(agent, InvalidNavPolyRef).Error() == ErrorCode::InvalidArgument);
+
+        // 진단용 둘레와 색도 그 agent의 navmesh에서 온다.
+        Array<Vec3d> outline(DataAllocator());
+        Array<Vec3d> outlineDirect(DataAllocator());
+        const Result<Color> color = system.PolyOutline(agent, poly, outline);
+        REQUIRE(color);
+        REQUIRE(navMesh.PolyVertices(poly, outlineDirect));
+        CHECK(outline == outlineDirect && outline.Size() >= 3);
+        CHECK(color.Value() == navMesh.Areas().Definition(NavAreaDefault).drawColor);
+        CHECK(system.PolyOutline(agent, InvalidNavPolyRef, outline).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(outline.IsEmpty());
     }
 
     // agent 번호가 범위 밖이면 InvalidArgument(LinkEndPoints는 거짓)다.
     constexpr uint32 missingAgent = 2;
     constexpr NavPolyRef anyPoly = 1;
     CHECK(system.PolyCenter(missingAgent, anyPoly).Error() == ErrorCode::InvalidArgument);
+    Array<Vec3d> missingOutline(DataAllocator());
+    CHECK(system.PolyOutline(missingAgent, anyPoly, missingOutline).Error() ==
+          ErrorCode::InvalidArgument);
     CHECK(system.ClosestPointOnPoly(missingAgent, anyPoly, spot).Error() ==
           ErrorCode::InvalidArgument);
     Vec3d start;

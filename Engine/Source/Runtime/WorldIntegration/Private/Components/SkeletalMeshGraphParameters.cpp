@@ -26,11 +26,12 @@ void ReportUnusedParameter(AssetId graph, const SkinnedMeshShared& mesh, Name na
                  graph, MeshNameText(mesh, name).View(), ErrorCodeName(reason));
 }
 
+// 편집이 이름이 같은 시작 값을 둘 만들 수 있다. 재생처럼 뒤의 것을 쓴다.
 const AnimationGraphParameterValue* Find(Span<const AnimationGraphParameterValue> values,
                                          Name name) noexcept {
-    for (const AnimationGraphParameterValue& value : values) {
-        if (value.name == name) {
-            return &value;
+    for (usize index = values.Size(); index-- > 0;) {
+        if (values[index].name == name) {
+            return &values[index];
         }
     }
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <StateTree/StateTreeCopyEnd.h>
+#include <PropertyBinding/PropertyCopyEnd.h>
 #include <StateTree/StateTreePropertyCopy.h>
 #include <StateTree/StateTreePropertyRefType.h>
 #include <StateTree/StateTreeTypes.h>
@@ -18,12 +18,12 @@ struct StateTreePropertyReference {
     StateTreeDataHandle sourceHandle;
     TypeId sourceType{};
     // 소스 값 자리다(단계는 CopySteps의 구간).
-    StateTreeCopyEnd source;
+    PropertyCopyEnd source;
     // 소스 값의 형식이다(읽고 쓰는 C++ 형식과 정확히 같아야 한다).
     StateTreePropertyRefType type;
     // C++ 값과 주고받는 복사 종류다. PromoteArray면 묶음의 형식 지움 배열이라 C++ 배열의 주소가
     // 없다.
-    StateTreeCopyKind kind = StateTreeCopyKind::Plain;
+    PropertyCopyKind kind = PropertyCopyKind::Plain;
     // 소스 자리에 든 것이 매개변수 ref(StateTreeParameterRef)다. 실행이 그 번호의 참조로 이어 간다.
     bool indirect = false;
 };
