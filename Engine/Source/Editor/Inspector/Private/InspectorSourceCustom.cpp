@@ -376,6 +376,11 @@ void InspectorSource::DescribeCustom(const InspectorNode& node,
             out.valueWidth = field.valueWidth;
         }
 
+        if (field.hidesToggle && out.editConditionToggle) {
+            out.enabled = out.enabled && !node.conditionOff;
+            out.editConditionToggle.Reset();
+        }
+
         return;
     }
 

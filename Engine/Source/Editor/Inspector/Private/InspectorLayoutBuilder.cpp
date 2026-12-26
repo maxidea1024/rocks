@@ -396,7 +396,7 @@ Result<void> InspectorLayoutBuilder::CheckCustomRow(const InspectorCustomRow& ro
 
     // 값을 배치가 대는 행에는 대상도, 필드 칸의 모양도 뜻이 없다.
     if (!row.objects.IsEmpty() || row.slider || !row.childNames.IsEmpty() ||
-        row.acceptsAsset.IsBound()) {
+        row.acceptsAsset.IsBound() || row.hidesToggle) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

@@ -130,6 +130,9 @@ struct InspectorRowMenuItem {
 // acceptsAsset은 에셋 칸이 받는 에셋을 더 좁힌다. 형식이 맞는 에셋마다 묻는다. 필드 경로 행만
 // 받는다.
 //
+// hidesToggle은 이름 앞의 조건 체크를 보이지 않는다. 조건이 거짓이면 행이 꺼진다. 값을 보이기만
+// 하는 화면에 쓴다. 필드 경로 행만 받는다.
+//
 // 사용 예(LOD 1의 화면 크기 행):
 //   InspectorCustomRow row;
 //   row.tag = "ScreenSize";
@@ -170,6 +173,7 @@ struct InspectorCustomRow {
     Text nameWarning{};
     bool nameWarningIsError = false;
     Delegate<bool(AssetId)> acceptsAsset{};
+    bool hidesToggle = false;
 };
 
 // 사용자 정의 행 공장이 보기와 같은 모양으로 위젯을 만들 재료다(29장 ST6d5 — UE
@@ -391,7 +395,7 @@ public:
     // 순서)이다. 오류: 빈 category·tag·
     // name(필드 경로 행은 빈 name 허용), category의 '|'·tag의 '/', makeValue와 makeWholeRow가 모두
     // 없음, 필드 경로 행에 칸 공장·동작·메뉴 항목을 함께 줌, 경로 행이 아닌데 objects를 줌, 메뉴
-    // 항목의 빈 label·execute, 경로 행이 아닌데 slider·childNames·acceptsAsset을 줌
+    // 항목의 빈 label·execute, 경로 행이 아닌데 slider·childNames·acceptsAsset·hidesToggle을 줌
     // InvalidArgument, 같은 범주 같은 tag AlreadyExists, 행·메뉴 항목·객체 상한 CapacityExceeded,
     // 할당 실패(실패하면 row는 그대로다).
     Result<void> AddCustomRow(StringView category, InspectorCustomRow&& row) noexcept;

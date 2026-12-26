@@ -1,6 +1,8 @@
 #include "InspectorTestFixture.h"
 
 #include <Base/Compiler.h>
+#include <EditorFramework/Shell/AssetDetailsLayout.h>
+#include <Inspector/InspectorLayoutBuilder.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
 #include <Inspector/InspectorViewState.h>
@@ -195,6 +197,45 @@ TEST(InspectorCondition_InlineToggleMixedTargets) {
     CHECK(UseLimit(fixture, second));
     CHECK(fixture.History().UndoCount() == 1);
     CHECK(*Describe(source, limit).editConditionToggle == ui::CheckState::Checked);
+}
+
+// 토글을 숨긴 경로 행이다. 조건이 거짓이면 행 전체가 꺼지고, 참이면 값만 고칠 수 있다.
+TEST(InspectorCondition_HiddenToggle) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorConditionProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    const editor::InspectorInstanceLayout layouts[] = {
+        {.type = GeneratedType<InspectorConditionProbeComponent>::Id(),
+         .customize = Delegate<Result<void>(editor::InspectorLayoutBuilder&)>::CreateLambda(
+             [](editor::InspectorLayoutBuilder& layout) noexcept {
+                 if (auto edited =
+                         layout.EditCategory("LOD", editor::InspectorCategoryPriority::Variable,
+                                             Text::FromValue("LOD"));
+                     !edited) {
+                     return edited;
+                 }
+
+                 editor::InspectorCustomRow row;
+                 row.tag = "Limit";
+                 row.field = "limit";
+                 row.hidesToggle = true;
+                 return layout.AddCustomRow("LOD", Move(row));
+             })}};
+    InspectorSource source(fixture.allocator);
+    source.SetInstanceLayouts(layouts);
+    const ObjectHandle one[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(one)).IsOk());
+    const uint64 limit = source.FindKey("InspectorConditionProbeComponent/LOD/Limit");
+    REQUIRE(limit != 0);
+    ui::PropertyGridItem item = Describe(source, limit);
+    CHECK(!item.enabled && !item.editConditionToggle.HasValue());
+
+    WithCondition(fixture, probe,
+                  [](InspectorConditionProbeComponent& value) noexcept { value.useLimit = true; });
+    source.ReadValues();
+    item = Describe(source, limit);
+    CHECK(item.enabled && !item.editConditionToggle.HasValue());
 }
 
 TEST(InspectorCondition_EnableIfDisablesRowAndChildren) {

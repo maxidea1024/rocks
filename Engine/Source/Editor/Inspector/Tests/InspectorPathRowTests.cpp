@@ -1094,6 +1094,9 @@ TEST(InspectorPathRow_BuilderRules) {
     Text names[] = {Text::FromValue("X")};
     row.childNames = names;
     CHECK(layout.AddCustomRow("LOD", Move(row)).Error() == ErrorCode::InvalidArgument);
+    row.childNames = {};
+    row.hidesToggle = true;
+    CHECK(layout.AddCustomRow("LOD", Move(row)).Error() == ErrorCode::InvalidArgument);
     CHECK(layout.Customs().IsEmpty());
 
     CHECK(errorOf(InspectorCustomRow{}) == ErrorCode::None);
