@@ -93,6 +93,7 @@ RenderLane::Post(표면 작업) ──────────▶ 스왑체인 �
 - `ObjectRef`는 이동할 수 없으므로 그 필드를 가진 struct는 등록해도 C++ 타입 검사가 먼저 거부한다. Development 스키마 검사는 이동할 수 있는 `WeakObjectRef`·참조 컨테이너 필드를 거부한다(중첩 struct는 보지 않는다).
 - slot의 GPU 완료 표지는 그 프레임 작업 안의 마지막 제출 fence이며 `NotifyFence`로 받는다. fence 완료는 lane inbox로 들어가 lane 작업(Inline 모드는 기다리는 게임 lane이 실행하는 lane 작업)이 장치 회수 → 통지 순서로 처리한다.
 - 대기 중 펌프는 1 ms 간격(UE와 같다)이며 펌프 hook이 없으면 이벤트만 기다린다. 대기 진단 상한(120초)의 디버거 연결 감지는 아직 없다.
+- **느린 프레임 진단(개정 100).** 넘긴 프레임이 GPU까지 끝나는 데 0.5초를 넘기면 Warning을 남긴다. lane을 기다린 시간, 기록한 시간, 그 뒤 GPU가 끝낼 때까지의 시간을 나누어 적는다. D3D12는 `Present`가 0.25초를 넘겨 막히면 창 크기·수직 동기화·GPU 메모리 사용량과 함께 따로 적는다(기록한 시간에 들어 있다). 처음 여덟 번은 모두 적고 그 뒤로는 60번에 한 번 적는다. 화면이 멈춘 듯한데 로그에 아무것도 없던 문제를 가르는 데 쓴다. `RenderLaneStats::slowFrames`.
 - `Start`는 시작 작업 완료를 기다리지 않는다(첫 `BeginFrame`이 기다린다). 그래서 이관 중에 게시한 표면 작업도 lane이 소유권을 얻은 뒤 FIFO로 실행된다.
 - 설정 snapshot(12절)은 `RenderLane::AttachSettings(ticket, RenderSettingsRef)`로 slot에 담고 `RenderFrameContext::Settings`로 읽는다(개정 8).
 

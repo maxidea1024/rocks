@@ -1102,6 +1102,7 @@ private:
 
     // 묶인 정점 버퍼 하나를 지금 파이프라인의 stride로 IA에 건다.
     void ApplyVertexBuffer(uint32 stream) noexcept;
+    void ReportSlowPresent(const SwapChainRecord& record, uint64 elapsed) noexcept;
 
     // 묶인 파이프라인이 선언한 stream에 모두 유효한 버퍼가 있는지다.
     bool StreamsBound() const noexcept;
@@ -1418,6 +1419,8 @@ private:
     bool presentOnEnd_ = false;
     // EndFrame이 낸 present 수다(PresentCount).
     uint64 presents_ = 0;
+    // 오래 막힌 present 수다(ReportSlowPresent).
+    uint64 slowPresents_ = 0;
     TextureHandle white_;
     SlotHandle boundPipeline_;
     BoundVertexBuffer boundVertex_[MaxVertexStreams];

@@ -22,6 +22,13 @@ constexpr usize TimestampBatch = 32;
 // 시작할 때 미리 잡는 통지 칸 수다(프레임 slot·Retire 통지가 보통 이 안에 든다).
 constexpr usize InboxReserve = 64;
 
+// 넘긴 프레임이 GPU까지 끝나는 데 이만큼 걸리면 로그에 남긴다. 처음 몇 번은 모두, 그 뒤로는
+// 드문드문 남긴다.
+constexpr uint64 SlowFrameNanoseconds = 500'000'000;
+constexpr uint64 SlowFrameReports = 8;
+constexpr uint64 SlowFrameEvery = 60;
+constexpr uint64 NanosecondsPerMillisecond = 1'000'000;
+
 } // namespace
 
 // Retire 하나의 fence 통지 문맥이다. 통지가 끝나면 스스로 해제한다.
@@ -497,6 +504,7 @@ bool RenderLane::BeginSubmit(uint32 slot, uint64 frame) noexcept {
 
     // Inline 모드에서는 게시 안에서 처리까지 끝나므로 게시 전에 상태를 바꾼다.
     slots_[slot].phase = SlotPhase::Queued;
+    slots_[slot].submittedAt = platform::MonotonicNanoseconds();
     ticketOut_ = false;
     ++stats_.framesSubmitted;
     ++outstandingNotifies_;
@@ -512,12 +520,18 @@ void RenderLane::CancelSubmit(uint32 slot) noexcept {
     changed_.NotifyAll();
 }
 
+void RenderLane::StartFrame(uint32 slot) noexcept {
+    platform::LockGuard lock(gate_);
+    slots_[slot].startedAt = platform::MonotonicNanoseconds();
+}
+
 void RenderLane::FinishFrame(uint32 slot, uint64 frame, graphics::GpuFencePoint before) noexcept {
     const graphics::GpuFencePoint after = device_.LastSubmittedFence();
     const bool lost = device_.IsLost();
     {
         platform::LockGuard lock(gate_);
         slots_[slot].phase = SlotPhase::Processed;
+        slots_[slot].finishedAt = platform::MonotonicNanoseconds();
         ++stats_.framesProcessed;
         changed_.NotifyAll();
     }
@@ -552,12 +566,35 @@ void RenderLane::OnSlotFence(ErrorCode result, void* context) noexcept {
         lane.RecordFailure(result);
     }
 
-    // 마지막으로 lane을 만진다(Stop은 남은 통지가 0이 된 뒤에 끝난다).
-    platform::LockGuard lock(lane.gate_);
-    lane.slots_[fence->slot].phase = SlotPhase::Free;
-    lane.slots_[fence->slot].error = result;
-    ++lane.stats_.framesCompleted;
-    --lane.outstandingNotifies_;
+    const uint64 now = platform::MonotonicNanoseconds();
+    const uint64 frame = fence->frame;
+    SlotRecord record;
+    uint64 slowFrames = 0;
+    {
+        // 마지막으로 lane을 만진다(Stop은 남은 통지가 0이 된 뒤에 끝난다).
+        platform::LockGuard lock(lane.gate_);
+        SlotRecord& slot = lane.slots_[fence->slot];
+        record = slot;
+        slot.phase = SlotPhase::Free;
+        slot.error = result;
+        ++lane.stats_.framesCompleted;
+        if (now - record.submittedAt >= SlowFrameNanoseconds) {
+            slowFrames = ++lane.stats_.slowFrames;
+        }
+
+        --lane.outstandingNotifies_;
+    }
+
+    // 멈춘 듯한 화면의 원인을 로그로 가른다(RenderBase 5.7절). 되풀이되면 드문드문 적는다.
+    if (slowFrames != 0 && (slowFrames <= SlowFrameReports || slowFrames % SlowFrameEvery == 0)) {
+        Log::Warning(LogRenderLane,
+                     "Slow frame {Frame} ({Count} so far): waited {Queued} ms for the render lane, "
+                     "recorded for {Recorded} ms, then the GPU took {Gpu} ms",
+                     frame, slowFrames,
+                     (record.startedAt - record.submittedAt) / NanosecondsPerMillisecond,
+                     (record.finishedAt - record.startedAt) / NanosecondsPerMillisecond,
+                     (now - record.finishedAt) / NanosecondsPerMillisecond);
+    }
     lane.changed_.NotifyAll();
 }
 
