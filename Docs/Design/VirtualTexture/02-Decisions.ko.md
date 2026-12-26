@@ -1,0 +1,78 @@
+# 가상 텍스처 — 2. 결정과 구조
+
+[목차](README.ko.md)
+
+## 2.1 이름 대응
+
+| UE | Rocks |
+| --- | --- |
+| `URuntimeVirtualTexture` | `RuntimeVirtualTexture`(에셋) |
+| `URuntimeVirtualTextureComponent`, `ARuntimeVirtualTextureVolume` | `VirtualTextureVolumeComponent`, `VirtualTextureVolume` |
+| `FVirtualTextureSpace` | `VirtualTextureSpace` |
+| `FVirtualTexturePhysicalSpace`, `FTexturePagePool` | `VirtualTexturePool` |
+| `FTexturePageMap` | `VirtualTexturePageMap` |
+| `IVirtualTexture`(생산자) | `VirtualTextureProducer` |
+| `ERuntimeVirtualTextureMainPassType` | `VirtualTextureMainPass`: `Never`, `FromVirtualTexture`, `Always` |
+| Virtual texture feedback | 피드백(`VirtualTextureFeedback`) |
+
+## 2.2 결정
+
+| 번호 | 결정 | 까닭 |
+| --- | --- | --- |
+| VTD1 | 페이지 관리와 GPU 자원을 런타임 가상 텍스처와 나눈다. 둘 사이는 생산자 인터페이스 하나다(3.5절) | 스트리밍 가상 텍스처와 라이트맵이 같은 기반을 쓴다 |
+| VTD2 | 에셋과 열거형은 새 모듈 `VirtualTextureTypes`에 둔다. World와 MaterialSchema, Material이 이 모듈에 의존한다 | 모든 `PrimitiveComponent`가 에셋 목록을 갖는데 World는 Texture에 의존하지 않는다. `StaticLightingTypes`와 같은 모양이다 |
+| VTD3 | 관리 코드와 GPU 코드는 Renderer 모듈의 `VirtualTexture*` 파일에 둔다. CPU 계산은 장치 없이 시험한다 | `SparseVolumeTexturePool`과 같은 자리다. render lane에서만 돈다 |
+| VTD4 | 페이지 테이블은 늘 `R32Uint`다(UE는 풀이 작으면 16 bit도 쓴다) | 요청과 항목의 배치가 하나로 끝난다. 기본 크기(256×256)에서 차이는 170 KB다 |
+| VTD5 | 가상 텍스처의 layer는 늘 한 타일 자리를 함께 쓴다. 에셋에 `singlePhysicalSpace`를 두지 않고, 두 노드의 같은 이름 속성을 지운다 | 끄면 layer마다 페이지 테이블을 따로 읽는다. 결과 그림은 같고 비용만 다르다. 두 노드는 지금 쿠킹되지 않으므로 저장된 값에 뜻이 없다 |
+| VTD6 | 런타임 가상 텍스처는 공간 하나를 혼자 쓴다. 공간은 16개까지다. 넘으면 그 볼륨을 만들지 않고 Error를 남긴다 | UE 기본(`bPrivateSpace`)과 같다. 한 공간을 나눠 쓰는 할당기는 작은 텍스처가 많은 스트리밍 가상 텍스처가 필요로 할 때 더한다 |
+| VTD7 | 피드백은 화면 타일마다 한 칸인 `R32Uint` 저장 이미지다. 모으는 compute shader를 두지 않고 그대로 읽는다 | 1920×1080에서 120×68칸, 32 KB다. 픽셀 셰이더의 쓰기 버퍼와 atomic이 필요 없다. 지금 셰이더 규칙이 픽셀 단계에 저장 이미지만 허락한다 |
+| VTD8 | 투명 물체는 피드백을 다른 칸에 적는다 | 한 칸을 함께 쓰면 투명 물체가 뒤의 불투명 물체의 요청을 지운다 |
+| VTD9 | 가상 텍스처와 볼륨의 짝은 **장면마다** 따로다 | UE는 에셋 하나에 짝이 하나라 PIE와 에디터가 서로 빼앗는다. Rocks의 렌더러는 장면을 알고 그리므로 나눌 수 있다 |
+| VTD10 | 한 장면에서 한 에셋을 두 볼륨이 쓰면 나중 것이 이긴다. Warning을 남기고, 그것이 빠지면 앞의 것으로 돌아간다 | UE의 순서에, 빠진 뒤의 빈자리를 없앤다 |
+| VTD11 | `FromVirtualTexture`인 물체는 **자기가 그려지는** 볼륨이 `hidePrimitives`를 켰을 때만 주 pass에서 빠진다 | UE는 장면의 아무 볼륨이나 보지만, 필드의 설명은 관련된 볼륨이라고 적는다. 설명 쪽이 맞는 동작이다 |
+| VTD12 | 시간 누적 anti-aliasing이 있는 view는 noise로 level을 고르고, 없는 view는 두 level을 섞는다 | noise는 시간 누적이 있어야 사라진다. UE는 컴파일할 때 하나로 정한다 |
+| VTD13 | 셰이더나 텍스처가 준비되지 않은 채 그린 타일은 **임시**로 표시하고 준비된 뒤에 다시 그린다(6.6절) | UE는 준비되지 않은 텍스처의 흐린 결과를 그대로 굳힌다 |
+| VTD14 | 픽셀 단계 저장 이미지가 없는 셰이더 형식과 장치에서는 기능을 통째로 끈다. 물체는 주 pass에 그대로 그리고, 노드는 1.2절 21의 상수를 낸다 | 피드백이 없으면 무엇이 필요한지 알 수 없다. 지금은 Metal이 이에 해당하고, Metal 형식에 그 기능을 더하면 함께 켜진다. UE가 가상 텍스처를 끈 플랫폼과 같은 동작이다 |
+| VTD15 | 에셋에 `LODGroup`을 두지 않는다 | UE에서 타일 수와 크기의 bias를 고르는 데만 쓴다. 볼륨의 `scalabilityGroup`이 그 일을 한다 |
+| VTD16 | 페이지 그리기 pass에서 읽는 가상 텍스처는 모두 비어 있는 것으로 묶는다 | 이 pass는 피드백을 적지 않으므로 읽을 페이지가 있다는 보장이 없다. 있는 만큼 읽으면 그린 순서에 따라 결과가 달라진다. UE는 막지 않는다 |
+
+## 2.3 모듈과 흐름
+
+| 모듈 | 하는 일 |
+| --- | --- |
+| `VirtualTextureTypes`(새로) | 에셋 `RuntimeVirtualTexture`, 열거형, 크기와 level 계산(순수 함수) |
+| World | `PrimitiveComponent`의 필드 |
+| WorldIntegration | `VirtualTextureVolumeComponent`, 장면 연결, 에셋 → 렌더 id |
+| RenderData | `RenderVirtualTextureVolumeDesc`, 물체와 지형 desc의 필드, 다시 그리기·미리 부르기 요청 |
+| MaterialSchema, MaterialCompiler, Material, MaterialRuntime | 노드 번역, 파라미터와 override |
+| Renderer, RendererShaders | 페이지 관리, GPU 자원, 페이지 그리기 |
+| Terrain | 지형의 필드, 고친 범위 알리기 |
+
+프레임 순서(render lane, 장면 하나):
+
+1. 장면 변경을 적용한다. 바뀐 물체의 bounds로 다시 그릴 페이지를 모은다.
+2. 도착한 피드백을 읽어 요청 목록을 만든다.
+3. 예산 안에서 타일을 골라 자리를 정한다.
+4. GPU Scene을 올린 뒤 타일을 그리고, 압축하고, 풀에 복사한다.
+5. 페이지 테이블을 고친다.
+6. 모든 view의 pass가 읽는다. 불투명과 투명 pass가 피드백을 적는다.
+7. 피드백을 readback에 건다.
+
+4와 5는 이 프레임의 첫 읽기보다 앞이고, 렌더 그래프의 의존으로 순서를 지킨다. view가 없는 packet에서는 2–7을 하지 않는다. 다시 그릴 페이지는 남겨 둔다.
+
+## 2.4 내용 종류와 형식
+
+| 종류 | layer 0 | layer 1 | layer 2 |
+| --- | --- | --- | --- |
+| `BaseColor` | BC1, sRGB | | |
+| `Mask4` | BC3 | | |
+| `BaseColorNormalRoughness` | BC1 | BC3 | |
+| `BaseColorNormalSpecular` | BC3, sRGB | BC3 | |
+| `BaseColorNormalSpecularYCoCg` | BC3 | BC5 | BC1 |
+| `BaseColorNormalSpecularMaskYCoCg` | BC3 | BC5 | BC3 |
+| `WorldHeight` | `R16Unorm`(압축하지 않음) | | |
+| `Displacement` | BC4 | | |
+
+- 압축을 끄면 모두 `BGRA8Unorm`이고, `Displacement`는 `R16Unorm`이다.
+- BC를 지원하지 않는 장치는 ETC2와 EAC를 쓴다. 둘 다 없으면 압축하지 않는다. 고른 형식은 볼륨을 만들 때 Info 한 줄로 남긴다.
+- 낮은 품질 압축(`useLowQualityCompression`, `BaseColorNormalRoughness`에서만)은 `B5G6R5`와 `BGR5A1`이다.

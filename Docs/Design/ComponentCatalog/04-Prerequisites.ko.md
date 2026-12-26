@@ -76,7 +76,7 @@
 | CM7 skinned 계열 | CM1a, CR19, RN RS12, CR16(`SkeletalMeshComponent`의 ragdoll·physics asset — 없으면 그 기능만 후속) |
 | CM8 대기·후처리·decal·rect | CM1b, RN RS5·RS6·RS7·RS9, CR17 |
 | CM9 반사·캡처 | CM1b, CR15a, CR15b, RN RS7·RS10 |
-| CM10 정적 조명·가상 텍스처 | CM1b, 라이트맵 bake, 가상 텍스처 문서 |
+| CM10 정적 조명·가상 텍스처 | CM1b, 라이트맵 bake, [가상 텍스처](../VirtualTexture/README.ko.md) |
 | CM11 큰 월드·후속 | 컴포넌트별: `StreamingSourceComponent`는 CR22, `InstancedSkinnedMeshComponent`는 CM7·CR19·애니메이션 bank, 볼륨 안개·구름 두 개는 볼륨 렌더 스펙, 나머지는 각 기능 문서 |
 
 ### 4.7 셰이더 선행(SL 단계)
