@@ -575,7 +575,7 @@ TEST(NetWorldUntouched_CyclesWithActorsNeverSentAreLoosened) {
 // 저장된 그대로로 잘못 판정해 그 값이 영영 가지 않는다. 필드를 더했으면 견주게 한 뒤 여기에 적는다.
 TEST(NetWorldUntouched_EveryStateFieldIsCompared) {
     struct Known {
-        TypeId type;
+        const TypeSchema& type;
         Span<const StringView> fields;
     };
     // part와 declared는 어느 component인지다. 구성이 같으면 같다. finalPlace는 끝날 때만 쓴다.
@@ -586,21 +586,18 @@ TEST(NetWorldUntouched_EveryStateFieldIsCompared) {
     static constexpr StringView Placements[] = {
         "follows", "teleports", "mode",     "target", "parent", "part",    "declared",
         "socket",  "location",  "rotation", "scale",  "welded", "absolute"};
-    const Known known[] = {{ObjectTypeIdOf<NetTransform>(), Transforms},
-                           {ObjectTypeIdOf<NetComponentState>(), Components},
-                           {TypeIdOf<NetPlacement>(), Placements}};
-    ServerWorld server;
+    const Known known[] = {{TypeOf<NetTransform>(), Transforms},
+                           {TypeOf<NetComponentState>(), Components},
+                           {TypeOf<NetPlacement>(), Placements}};
     for (const Known& entry : known) {
-        auto type = server.types.Acquire(entry.type);
-        REQUIRE(type);
         usize count = 0;
-        for (const FieldSchema& field : type.Value().Schema().fields) {
+        for (const FieldSchema& field : entry.type.fields) {
             bool listed = false;
             for (const StringView name : entry.fields) {
                 listed = listed || StringView(field.name.Data(), field.name.Size()) == name;
             }
 
-            const bool sent = entry.type == TypeIdOf<NetPlacement>() || field.net != nullptr;
+            const bool sent = &entry.type == &TypeOf<NetPlacement>() || field.net != nullptr;
             CHECK((listed || !sent));
             count += listed ? 1 : 0;
         }
