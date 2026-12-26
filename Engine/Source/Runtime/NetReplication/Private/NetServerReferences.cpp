@@ -7,6 +7,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetServerReplication.h>
+#include <NetReplication/NetTypeNames.h>
 #include <Object/NameField.h>
 #include <Object/ObjectRegistry.h>
 
@@ -141,10 +142,9 @@ void NetServerReferences::WarnUnreplicated(ObjectHandle object) noexcept {
     }
 
     (void)warned_.Add(type.Value().Id());
-    const auto& name = type.Value().Schema().name;
     Log::Warning(LogNetRepl,
                  "A replicated field refers to a {Type}, which is not replicated. Clients get null",
-                 StringView(name.Data(), name.Size()));
+                 NetTypeName(type.Value()));
 }
 
 void NetServerReferences::WriteObject(NetBitWriter& writer,

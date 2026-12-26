@@ -80,7 +80,7 @@ bool PrimitiveComponent::ApiSimulating() const noexcept {
     // weld body 값이다(UE WeldParent IsInstanceSimulatingPhysics — 기본 판정과 같은 식: Movable,
     // body 있음, simulatePhysics).
     const BodySettings* settings = WeldBodySettings(forwardedWeldBody_);
-    return settings != nullptr && settings->simulatePhysics &&
+    return settings != nullptr && settings->simulatePhysics && !ServerHoldsBodies() &&
            Mobility() == ComponentMobility::Movable;
 }
 

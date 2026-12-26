@@ -3,7 +3,6 @@
 #include <Core/Containers/Array.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetServerReplication.h>
-#include <NetReplication/NetReplicationMessages.h>
 #include <Object/ObjectRefs.h>
 #include <Object/PropertyPath.h>
 #include <World/ActorReplication.generated.h>
@@ -19,45 +18,10 @@ using world_fixture::ReplicatedItem;
 
 namespace {
 
-ObjectHandle SpawnReplicated(Table& table, ObjectHandle owner = {}) noexcept {
-    SpawnParams params;
-    params.owner = owner;
-    auto made = table.Current()->SpawnActor<ReplicatedActor>(params);
-    CHECK(made);
-    CHECK(made && table.Current()->With<Actor>(made.Value(), [](Actor& value) noexcept {
-        return value.SetReplicated(true);
-    }));
-    return made ? made.Value() : ObjectHandle{};
-}
-
 uint32 OwnerOf(Table& table, ObjectHandle actor) noexcept {
     NetServerReplication* replication = table.Host().ServerReplication();
     CHECK(replication != nullptr);
     return replication != nullptr ? replication->OwnerOf(replication->Find(actor)) : 0;
-}
-
-// index번째 접속자의 복제 연결이다.
-uint32 LinkAt(Table& table, uint32 index) noexcept {
-    uint32 link = 0;
-    table.WithNetPlayer(index, [&](NetPlayer& player) noexcept {
-        link = table.Host().ReplicationLinkOf(player.ConnectionId());
-    });
-    return link;
-}
-
-ObjectHandle ControllerAt(Table& table, uint32 index) noexcept {
-    ObjectHandle controller;
-    table.WithNetPlayer(
-        index, [&](NetPlayer& player) noexcept { controller = player.PlayerControllerHandle(); });
-    return controller;
-}
-
-// 지금까지 바뀐 것을 담은 뒤 그것이 모두 도착할 때까지 돈다.
-bool RunUntilSettled(Table& table, uint32 link) noexcept {
-    table.Step();
-    return link != 0 && table.RunUntil([&]() noexcept {
-        return table.Host().ServerReplication()->IsSettled(link);
-    });
 }
 
 } // namespace
@@ -352,30 +316,6 @@ TEST(NetGame_WorldsThatCannotReplicateDoNotOpen) {
     PeerClient& peer = table.Join(0);
     REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
     REQUIRE(RunUntilSettled(table, LinkAt(table, 0)));
-}
-
-// 상태를 읽을 줄 모르는 동안에도 서버가 보낸 상태 때문에 끊기지 않는다. 모르는 것은 위반이다.
-TEST(NetGame_ClientKeepsTheSessionWhenStateArrives) {
-    Table table(NetMode::Standalone);
-    table.Serve("Arena");
-    REQUIRE(table.Start());
-    REQUIRE(table.Host().TryConnect(table.connect));
-    REQUIRE(table.RunUntilState(NetHostState::Playing));
-    NetSessionPlayer* player = nullptr;
-    for (uint32 id = 0; id < 64 && player == nullptr; ++id) {
-        player = table.server.session.FindPlayer(id);
-    }
-
-    REQUIRE(player != nullptr);
-    table.server.stateFrames = 200;
-    const uint8 large[] = {NetLargeRecordMessageKind, 1, 2, 3};
-    REQUIRE(player->Connection().TrySendMessage(large));
-    REQUIRE(table.RunUntil([&]() noexcept { return table.server.stateFrames == 0; }, 10 * Second));
-    table.Run(Second);
-    CHECK(table.Host().State() == NetHostState::Playing);
-    const uint8 unknown[] = {200, 1};
-    REQUIRE(player->Connection().TrySendMessage(unknown));
-    CHECK(table.RunUntil([&]() noexcept { return table.Host().State() != NetHostState::Playing; }));
 }
 
 } // namespace rocks::net::test::net_game_replication_tests_file

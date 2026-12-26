@@ -2,6 +2,7 @@
 #include "NetServerReferences.h"
 #include "NetStateWire.h"
 #include "NetSumReferences.h"
+#include "NetTrafficMeter.h"
 
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
@@ -71,6 +72,7 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick,
     }
 
     ApplyTouched();
+    SwitchInitialOnly();
     if (context.stats != nullptr) {
         context.stats->Set(StatReplSlotsAwaitingReuse, static_cast<double>(awaitingCount_));
         context.stats->Set(StatReplTokens, static_cast<double>(references_->TokenCount()));
@@ -263,10 +265,12 @@ bool NetServerReplication::WritePhase(uint32 number, Phase phase, NetPacketWrite
             const usize start = writer.BitPosition();
             // 항목 하나는 레코드의 것이다.
             references_->BeginRecord(packet.RemainingItems() - 1);
+            const usize fields = meter_->PendingFields();
             const WriteOutcome outcome = WriteRecord(number, record, index, writer, context);
             if (outcome != WriteOutcome::Written) {
                 writer.RollBack(mark);
                 references_->RollBackRecord();
+                meter_->DropFields(fields);
             }
 
             switch (outcome) {
@@ -284,7 +288,9 @@ bool NetServerReplication::WritePhase(uint32 number, Phase phase, NetPacketWrite
                 }
 
                 (void)written_.TryPushBack(
-                    Written{index, static_cast<uint32>(writer.BitPosition() - start)});
+                    Written{.index = index,
+                            .bits = static_cast<uint32>(writer.BitPosition() - start),
+                            .fieldsEnd = meter_->PendingFields()});
                 break;
             case WriteOutcome::Nothing:
                 SettleNothing(connection, index);
@@ -352,6 +358,10 @@ NetFieldMask NetServerReplication::VisibleFields(uint32 number, const Slot& slot
     if (slot.options) {
         for (const ClosedFields& closed : slot.options->closed) {
             fields = closed.object == part.object ? Without(fields, closed.fields) : fields;
+        }
+
+        for (const InitialOnlyFields& entry : slot.options->initialOnly) {
+            fields = !first && entry.object == part.object ? Without(fields, entry.fields) : fields;
         }
     }
 
@@ -504,7 +514,9 @@ NetServerReplication::WriteObject(uint32 number, const Record& record, const Slo
         WriteFieldMask(writer, fields, count);
         for (uint32 field = 0; field < count && !writer.HasOverflowed(); ++field) {
             if (fields.Test(field)) {
+                const usize start = writer.BitPosition();
                 schema.WriteSince(field, store_.State(ref), since, writer, audience, context);
+                meter_->AddField(part.schema, field, writer.BitPosition() - start);
             }
         }
     }
@@ -543,6 +555,12 @@ void NetServerReplication::WriteStructure(const Slot& slot, NetBitWriter& writer
     for (uint32 part = base; part < partCount; ++part) {
         writer.WriteBits(slot.parts[part].serial, NetPartSerialBits);
         writer.WriteBounded(slot.parts[part].schema, table_->Count() - 1);
+        const TypeId type = slot.parts[part].type;
+        writer.WriteBool(type != TypeId{});
+        if (type != TypeId{}) {
+            writer.WriteBits(type.high, NetMaxFieldBits);
+            writer.WriteBits(type.low, NetMaxFieldBits);
+        }
     }
 }
 
@@ -583,12 +601,18 @@ void NetServerReplication::WriteSums(uint32 number, const Slot& slot,
 
 void NetServerReplication::CommitWritten(Connection& connection,
                                          const NetValueContext& context) noexcept {
+    usize firstField = 0;
     for (const Written& written : written_) {
-        CommitRecord(connection, written.index, written.bits, context);
+        CommitRecord(connection, written.index, written.bits, firstField, written.fieldsEnd,
+                     context);
+        firstField = written.fieldsEnd;
     }
+
+    meter_->DropFields(0);
 }
 
 void NetServerReplication::CommitRecord(Connection& connection, uint32 index, usize bits,
+                                        usize firstField, usize fieldsEnd,
                                         const NetValueContext& context) noexcept {
     Record& record = RecordOf(connection, index);
     record.sent = revision_;
@@ -605,6 +629,12 @@ void NetServerReplication::CommitRecord(Connection& connection, uint32 index, us
         ++traffic.records;
         traffic.creates += record.state == NetRecordState::Creating ? 1 : 0;
         traffic.bits += bits;
+        meter_->Commit(NetTrafficMeter::Record{.connection = connection.serial,
+                                               .object = NetObjectId(index, slot.generation),
+                                               .schema = slot.parts[0].schema,
+                                               .bits = bits,
+                                               .create = record.state == NetRecordState::Creating},
+                       firstField, fieldsEnd);
     }
 
     if (context.stats != nullptr) {
@@ -632,8 +662,9 @@ usize NetServerReplication::SendLargeRecords(uint32 connection, NetMessageSender
     if (target->waitingBytes != 0) {
         const uint32 waiting = target->waitingIndex;
         const uint64 bits = pending.bits[waiting / PendingWordBits];
+        // 메시지의 상한이 그 크기보다 줄었으면 자리가 나도 보낼 수 없다. 다시 써서 가린다.
         if (((bits >> (waiting % PendingWordBits)) & 1) != 0 &&
-            !HasRoom(*target, room, target->waitingBytes)) {
+            target->waitingBytes <= room.largest && !HasRoom(*target, room, target->waitingBytes)) {
             if (context.stats != nullptr) {
                 context.stats->Add(StatReplLargeWaiting);
             }
@@ -659,6 +690,8 @@ usize NetServerReplication::SendLargeRecords(uint32 connection, NetMessageSender
         }
 
         const WriteOutcome outcome = WriteMessage(connection, *target, index, sender, context);
+        // 보내지 못한 레코드의 필드가 다음 레코드의 것으로 세이지 않게 한다.
+        meter_->DropFields(0);
         if (outcome == WriteOutcome::Full) {
             break;
         }
@@ -784,7 +817,7 @@ NetServerReplication::WriteMessage(uint32 number, Connection& connection, uint32
             schema.Name(), bytes);
     }
 
-    CommitRecord(connection, index, bytes * NetBitsPerByte, context);
+    CommitRecord(connection, index, bytes * NetBitsPerByte, 0, meter_->PendingFields(), context);
     record.messageInFlight = true;
     if (context.stats != nullptr) {
         context.stats->Add(StatReplLargeRecords);

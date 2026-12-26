@@ -73,6 +73,9 @@ public:
         return count_;
     }
 
+    // 이 schema로 든 객체의 수다.
+    ROCKS_NETREPLICATION_API usize CountOf(const NetTypeSchema& type) const noexcept;
+
     const SharedPtr<const NetTypeSchema>& Type(NetStateRef ref) const noexcept {
         return PoolOf(ref).type;
     }

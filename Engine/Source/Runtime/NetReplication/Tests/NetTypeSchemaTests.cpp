@@ -72,7 +72,9 @@ TEST(NetTypeSchema_DescribesARegisteredClass) {
     REQUIRE(made);
     const NetTypeSchema& type = *made.Value();
     const NetSchema& schema = type.Schema();
-    CHECK(schema.Name() == lease.Name() && schema.Type() == lease.Id());
+    CHECK(schema.Type() == lease.Id());
+    // 로그와 콘솔에는 코드의 이름이 아니라 도구 이름이 보인다.
+    CHECK(schema.Name() == StringView("ReplicatedModel"));
     // splitHit이 멤버 셋으로 나뉜다. EditorOnly 멤버는 없다.
     REQUIRE(schema.Fields().Size() == lease.NetFieldCount() + 2);
     const auto node = [&](StringView name) noexcept -> const NetValueNode& {

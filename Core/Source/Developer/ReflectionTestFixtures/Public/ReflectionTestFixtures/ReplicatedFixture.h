@@ -238,6 +238,18 @@ public:
     ROCKS_PROPERTY(Replicated) ObjectRefMap<ClassRef<ReplicatedModel>, ReplicatedWriter> byKind;
 };
 
+// 복제 필드를 더하지 않는다. 시험의 schema 표에도 없다(NetServerReplication::AddSubobject의 as).
+ROCKS_CLASS()
+class ReplicatedLinksChild : public ReplicatedLinks {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedLinksChild(Allocator& allocator) noexcept : ReplicatedLinks(allocator) {
+    }
+
+    ROCKS_PROPERTY() int32 weight = 0;
+};
+
 ROCKS_CLASS()
 class ReplicatedInventory : public Object {
     ROCKS_GENERATED_BODY()
@@ -277,6 +289,32 @@ public:
     ROCKS_PROPERTY(Replicated) SoftObjectRef<> icon;
     ROCKS_PROPERTY(Replicated) ClassRef<ReplicatedModel> kind;
     ROCKS_PROPERTY(Replicated) int32 count = 0;
+};
+
+// 붙은 자리다. 나눠 보내면 앞의 것을 잃은 동안 새 부모와 옛 값이 섞이므로 한 필드로 간다.
+ROCKS_STRUCT()
+struct ReplicatedSpot {
+    ROCKS_GENERATED_BODY()
+
+    explicit ReplicatedSpot(Allocator& allocator) noexcept : parents(allocator) {
+    }
+
+    // 부모와, 그 객체의 부분에 붙었으면 그 부분이다. 비어 있는 참조는 아직 오지 않은 것이다.
+    ROCKS_PROPERTY(NetMaxCount = 2) Array<WeakObjectRef<Object>> parents;
+    ROCKS_PROPERTY() int32 count = 0;
+};
+
+// target을 spot에 둔다. target이 비어 있으면 자기를 가진 객체의 자리다.
+ROCKS_CLASS()
+class ReplicatedPlace : public Object {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit ReplicatedPlace(Allocator& allocator) noexcept : spot(allocator) {
+    }
+
+    ROCKS_PROPERTY(Replicated, Transient) WeakObjectRef<Object> target;
+    ROCKS_PROPERTY(Replicated, Transient) ReplicatedSpot spot;
 };
 
 // 없어질 때 게임 코드가 도는 원소다. 받은 값을 쓰는 동안 옛 원소가 없어진다.
@@ -320,7 +358,7 @@ struct ReplicatedCall {
 };
 
 ROCKS_CLASS()
-class ReplicatedListener : public Object {
+class ROCKS_REFLECTIONTESTFIXTURES_API ReplicatedListener : public Object {
     ROCKS_GENERATED_BODY()
 
 public:

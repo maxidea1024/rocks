@@ -447,7 +447,8 @@ bool SkeletalMeshComponent::StopsWeldRootSearch(StringView socket, PhysicsBodyHa
     }
 
     boneBody = bodies_[static_cast<usize>(body)];
-    boneSimulating = IsBodySimulating(body);
+    // 서버가 위치를 정해 잠시 Kinematic인 뼈에도 서버와 같게 용접한다.
+    boneSimulating = IsBodySetToSimulate(body);
     return true;
 }
 

@@ -61,7 +61,7 @@ void Compare(ServerWorld& server, const ActorModel& model) noexcept {
         return;
     }
 
-    usize expected = 1;
+    usize expected = 2; // 루트와 NetTransform
     for (const ComponentModel& component : model.components) {
         const usize count = Registered(server, model.actor, component.object);
         CHECK(component.ending ? count <= 1 : count == (component.finished ? 1u : 0u));

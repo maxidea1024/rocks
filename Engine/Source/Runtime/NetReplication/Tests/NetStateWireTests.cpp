@@ -53,7 +53,7 @@ bool Rejects(ReplicationTypes& types, const NetStateHeader& header, Base&& base,
     CHECK((client.host.spawned == 1 && client.host.destroyed == 0));
     CHECK((client.host.subobjectsMade == 0 && client.host.subobjectsDestroyed == 0));
     CHECK(Send(client, Header, base) == ErrorCode::CorruptData);
-    CHECK(client.replication.ApplyPending(client.context) == 0);
+    CHECK(client.replication.ApplyPending(client.context, 0) == 0);
     CHECK((client.replication.ObjectCount() == 1 && client.host.rolesStored == 0));
     client.replication.Clear(client.context);
     CHECK((client.host.destroyed == 1 && client.replication.ObjectCount() == 0));
@@ -314,8 +314,10 @@ TEST(NetStateWire_ForgedStructuresAreRejected) {
     const uint32 last = types.table.Count() - 1;
     const uint32 base[] = {inventory, writer, writer};
     struct Added {
-        uint32 serial;
-        uint32 schema;
+        uint32 serial = 0;
+        uint32 schema = 0;
+        TypeId type{};
+        bool typed = false;
     };
     // 역할은 없고 구성만 있는 갱신이다. 값은 없다.
     const auto update = [&](uint64 removed, Span<const Added> added, uint64 changed = 0) noexcept {
@@ -333,6 +335,11 @@ TEST(NetStateWire_ForgedStructuresAreRejected) {
             for (const Added& entry : added) {
                 bits.WriteBits(entry.serial, NetPartSerialBits);
                 bits.WriteBounded(entry.schema, last);
+                bits.WriteBool(entry.typed);
+                if (entry.typed) {
+                    bits.WriteBits(entry.type.high, NetMaxFieldBits);
+                    bits.WriteBits(entry.type.low, NetMaxFieldBits);
+                }
             }
 
             NetFieldMask parts;
@@ -365,6 +372,28 @@ TEST(NetStateWire_ForgedStructuresAreRejected) {
     CHECK(Rejects(types, Header, create, update(0, zero)));
     CHECK(Rejects(types, Header, create, update(0, twice)));
     CHECK(Rejects(types, Header, create, after(update(0, two), update(0, other))));
+
+    // 빈 타입과 schema의 타입은 싣지 않는다. 같은 번호의 실제 타입은 바뀌지 않는다.
+    const Added empty[] = {{7, writer, {}, true}};
+    const Added same[] = {{7, writer, TypeIdOf<ReplicatedWriter>(), true}};
+    const Added unknown[] = {{7, writer, TypeId{1, 2}, true}};
+    const Added changed[] = {{7, writer, TypeId{1, 3}, true}};
+    const Added plain[] = {{7, writer}};
+    CHECK(Rejects(types, Header, create, update(0, empty)));
+    CHECK(Rejects(types, Header, create, update(0, same)));
+    CHECK(Rejects(types, Header, create, after(update(0, unknown), update(0, changed))));
+    CHECK(Rejects(types, Header, create, after(update(0, unknown), update(0, plain))));
+    CHECK(Rejects(types, Header, create, after(update(0, plain), update(0, unknown))));
+    // 모르는 타입은 상대의 잘못이 아니다. 그 부분만 만들지 못한다.
+    {
+        ClientSide other(types);
+        LogCounter logs(types.allocator);
+        CHECK(Send(other, Header, create) == ErrorCode::None);
+        CHECK(Send(other, Header, update(0, unknown)) == ErrorCode::None);
+        CHECK(Send(other, Header, update(0, unknown)) == ErrorCode::None);
+        CHECK((logs.errors == 1 && other.host.subobjectsMade == 0));
+        CHECK(other.replication.PartCount(id) == 4);
+    }
 
     // 순서가 바뀌어도 번호로 맞춘다. 있던 것은 다시 만들지 않는다.
     const NetStateRef seven = client.replication.StateOf(id, 3);

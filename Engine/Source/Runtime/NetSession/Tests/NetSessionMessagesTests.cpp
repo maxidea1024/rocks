@@ -179,6 +179,7 @@ TEST(NetSessionMessages_RepliesRoundTrip) {
     accepted.tickRate = 60;
     accepted.serverTick = 123'456;
     accepted.sendInterval = 2;
+    accepted.stateChecks = NetCheckStateSums;
     accepted.rate = 64'000;
     accepted.worldNumber = 5;
     accepted.worldName = "/Game/Maps/Arena";
@@ -194,10 +195,24 @@ TEST(NetSessionMessages_RepliesRoundTrip) {
     REQUIRE(ReadJoinAccepted(Span<const uint8>(buffer, written.Value()), read));
     CHECK(read.playerId == 4 && read.tickRate == 60 && read.serverTick == 123'456);
     CHECK(read.sendInterval == 2 && read.rate == 64'000 && read.worldNumber == 5);
+    CHECK(read.stateChecks == NetCheckStateSums);
     CHECK(read.worldName == accepted.worldName && read.worldOptions == accepted.worldOptions);
     CHECK(SameBytes(read.resumeToken, accepted.resumeToken) && read.resumed);
     buffer[written.Value() - 1] = 2;
     CHECK(!ReadJoinAccepted(Span<const uint8>(buffer, written.Value()), read));
+    // 종류, 번호, tick rate, tick, 간격 다음의 byte다. 모르는 검증을 켠 서버의 레코드는 읽을 수
+    // 없다.
+    constexpr usize ChecksOffset = 1 + 4 + 2 + 4 + 1;
+    buffer[written.Value() - 1] = 1;
+    REQUIRE(buffer[ChecksOffset] == NetCheckStateSums);
+    buffer[ChecksOffset] = NetStateCheckMask;
+    CHECK(ReadJoinAccepted(Span<const uint8>(buffer, written.Value()), read));
+    CHECK(read.stateChecks == NetStateCheckMask);
+    buffer[ChecksOffset] = NetStateCheckMask + 1;
+    CHECK(!ReadJoinAccepted(Span<const uint8>(buffer, written.Value()), read));
+    accepted.stateChecks = NetStateCheckMask + 1;
+    CHECK(!TryWriteJoinAccepted(accepted, Span<uint8>(buffer)));
+    accepted.stateChecks = 0;
     accepted.tickRate = 0;
     CHECK(!TryWriteJoinAccepted(accepted, Span<uint8>(buffer)));
 }

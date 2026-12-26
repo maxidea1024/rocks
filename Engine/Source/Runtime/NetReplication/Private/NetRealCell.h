@@ -25,4 +25,11 @@ void Write(const NetValueNode& node, const NetEncoding& wire, const uint8* cell,
 void Read(const NetValueNode& node, const NetEncoding& wire, NetBitReader& reader,
           uint8* cell) noexcept;
 
+// 상대가 wire로 받아 되돌린 값이다. 결과는 성분 수다. 같은 상태를 가진 두 쪽에서 같다.
+inline constexpr uint32 MaxComponents = 4;
+uint32 Observe(const NetValueNode& node, const NetEncoding& wire, const uint8* cell,
+               double (&values)[MaxComponents]) noexcept;
+// 성분이 float인지다.
+bool IsSingle(const NetValueNode& node) noexcept;
+
 } // namespace rocks::net::real_cell

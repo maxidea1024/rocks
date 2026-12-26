@@ -1,9 +1,13 @@
 #pragma once
 
+#include "NetComponentWriter.h"
 #include "NetOwnerTree.h"
+#include "NetPlacementSource.h"
+#include "NetPlacementWriter.h"
 #include "NetReplicatedTypes.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
 #include <NetReplication/NetServerReplication.h>
 #include <World/ActorObserver.h>
@@ -27,7 +31,7 @@ namespace rocks::net {
 //   replication.Capture(tick);
 //   replication.SendLargeRecords(connection.Value(), sender);
 //   // 그다음 세션의 송신이 WriteState를 부른다
-class NetWorldReplication {
+class ROCKS_NETGAME_API NetWorldReplication {
 public:
     // stats는 이것보다 오래 산다. 없으면 세지 않는다.
     NetWorldReplication(World& world, NetStatBlock* stats) noexcept;
@@ -48,10 +52,22 @@ public:
     // 메모리가 없어 못 적은 것은 다음에 다시 한다.
     void SyncPlayer(uint32 connection, ObjectHandle controller, ObjectHandle pawn) noexcept;
 
+    // 등록한 actor를 이 그룹에 든 연결에만 보낸다. 붙은 것의 배치도 다시 정하므로
+    // NetServerReplication의 것 대신 이것을 부른다. 오류: 등록한 Actor가 아니면 NotFound,
+    // NetServerReplication::SetObjectGroup의 오류.
+    Result<void> SetObjectGroup(ObjectHandle actor, NetGroupId group) noexcept;
+
     // 못 한 등록과 알림이 오지 않는 소유 변경을 처리한다. Capture 앞에 부른다.
     void Prepare() noexcept;
-    // 바뀐 상태를 읽는다. 실패해도 담긴 것은 보낼 수 있다.
+    // 움직인 Actor의 배치를 쓰고 바뀐 상태를 읽는다. 소유와 조종을 적은 뒤에 부른다. 실패해도 담긴
+    // 것은 보낼 수 있다.
     void Capture(uint32 serverTick) noexcept;
+    // 등록한 객체의 1/portion에서 표시 없이 바뀐 필드를 찾아 알린다(net.debug.verify_dirty). 0이면
+    // 하지 않는다. Capture 뒤에 부른다.
+    void VerifyDirty(uint32 portion) noexcept;
+
+    // 등록하지 않은 actor가 왜 복제되지 않는지 한 구절로 쓴다(net.object).
+    void WhyNotReplicated(ObjectHandle actor, StringBuilderBase& out) const noexcept;
 
     void SendLargeRecords(uint32 connection, NetMessageSender& sender) noexcept;
     bool WriteState(uint32 connection, NetPacketWriter& packet) noexcept;
@@ -68,6 +84,10 @@ public:
         return owners_;
     }
 
+    const NetComponentWriter& Components() const noexcept {
+        return componentStates_;
+    }
+
 private:
     // 연결 하나에 마지막으로 적은 값이다.
     struct PlayerLink {
@@ -82,11 +102,24 @@ private:
     void SyncActor(ObjectHandle actor) noexcept;
     void Register(ObjectHandle actor) noexcept;
     void Unregister(ObjectHandle actor) noexcept;
+    // 등록을 풀고 NetTransform과 상태 객체를 놓는다. 등록하지 않은 것이면 아무것도 하지 않는다.
+    void EndObject(ObjectHandle actor) noexcept;
+    void StopObject(ObjectHandle actor) noexcept;
     void OnEnding(ObjectHandle actor) noexcept;
-    // 기본 부분이 아닌 component와 게임이 더한 객체 가운데 아직 없는 것을 더한다.
-    void SyncParts(ObjectHandle actor, NetObjectId object) noexcept;
+    // 모든 component를 SyncComponent로 맞추고 게임이 더한 객체 가운데 아직 없는 것을 더한다.
+    // 클래스가 선언한 component의 상태 객체를 메모리가 없어 만들지 못했으면 거짓이다. 다음
+    // Prepare가 다시 한다.
+    bool SyncParts(ObjectHandle actor, NetObjectId object) noexcept;
+    // component와 그 상태 객체(NetComponentState)를 지금 설정대로 더하거나 뺀다. 둘은 같은 패스에
+    // 더한다. 메모리가 없어 못 했으면 거짓이다.
+    bool SyncComponent(ObjectHandle actor, NetObjectId object, ObjectHandle component) noexcept;
     void AddPart(ObjectHandle actor, NetObjectId object, ObjectHandle part) noexcept;
     void RemovePart(ObjectHandle part) noexcept;
+    // 부분 하나를 더하지 못했다. 다시 하면 될 수 있으면 다음 Prepare가 하게 하고 참이다. 아니면 한
+    // 번 알린다.
+    bool NoteRefusal(ObjectHandle actor, ObjectHandle part, ErrorCode error) noexcept;
+    // 복제 필드가 있는데 표에 없는 타입을 한 번 알린다.
+    void ReportUnlisted(const TypeLease& type) noexcept;
     // World의 Actor를 모두 다시 맞춘다.
     void Sweep() noexcept;
     NetObjectFilter FilterOf(const ActorReplication& settings) noexcept;
@@ -99,12 +132,17 @@ private:
     NetStatBlock* stats_;
     NetReplicatedTypes types_;
     NetServerReplication replication_;
+    NetPlacementSource placementSource_;
+    NetPlacementWriter placements_;
+    NetComponentWriter componentStates_;
     NetOwnerTree owners_;
     // 연결 번호 - 1의 자리다.
     Array<PlayerLink> players_;
     Array<NetBasePart> baseParts_;
     // SyncParts가 쓰는 자리다.
     Array<ObjectHandle> components_;
+    // 등록에 실패해 복제하지 않는 Actor와 그 오류다. Actor가 끝나거나 다시 해 볼 때까지다.
+    HashMap<ObjectHandle, ErrorCode> refused_;
     // 한 번 알린 것이다.
     Array<uint32> toldPrefabs_;
     Array<TypeId> toldTypes_;
@@ -113,6 +151,7 @@ private:
     bool sweep_ = true;
     bool observing_ = false;
     bool captureFailed_ = false;
+    bool verifyFailed_ = false;
     bool toldPlaced_ = false;
     bool toldCustom_ = false;
 };

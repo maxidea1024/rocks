@@ -12,8 +12,8 @@
 | --- | --- | --- |
 | `JoinRequest` | 클라 → 서버 | 빌드 ID, schema 묶음 해시, 콘텐츠 manifest 해시, 승인 토큰, 재접속 토큰(있으면), 플레이어 이름과 옵션(게임이 정한 key·value), 원하는 `rate`, 플랫폼 |
 | `JoinRejected` | 서버 → 클라 | 사유 코드(5.8절), 문구, 불일치 상세(개발 빌드) |
-| `JoinAccepted` | 서버 → 클라 | 연결의 플레이어 ID, tick rate, 지금 서버 tick, 송신 주기, 승인된 `rate`, 로드할 월드(레벨 패키지 이름·옵션)와 월드 번호, 재접속 토큰, 재접속으로 이어 붙었는지(5.7절) |
-| `WorldReady` | 클라 → 서버 | 로드한 월드 ID. 주 Level과 공간 밖 셀까지 로드한 뒤에 보낸다. 공간 셀은 스트리밍 소스인 PlayerController가 생긴 뒤에야 고를 수 있으므로 그 뒤의 `CellsChanged`로 보고한다(7.4절) |
+| `JoinAccepted` | 서버 → 클라 | 연결의 플레이어 ID, tick rate, 지금 서버 tick, 송신 주기, 승인된 `rate`, 로드할 월드(레벨 패키지 이름·옵션)와 월드 번호, 재접속 토큰, 재접속으로 이어 붙었는지(5.7절), 레코드에 더 싣는 검증(`stateChecks` — 6.38절) |
+| `WorldReady` | 클라 → 서버 | 로드한 월드 ID. 주 Level과 공간 밖 셀까지 로드한 뒤에 보낸다. 공간 셀은 스트리밍 소스인 PlayerController가 생긴 뒤에야 고를 수 있으므로 그 뒤의 `LevelReport`로 보고한다(6.51절) |
 | `PlayerStart` | 서버 → 클라 | 이 연결의 PlayerController `NetObjectId`. 초기 동기화가 끝났다는 표시(6.13절) |
 | `TravelBegin` | 서버 → 클라 | 새 월드, 월드 번호(전환마다 1 오른다) |
 | `TravelReady` | 클라 → 서버 | 월드 번호 |
@@ -95,7 +95,7 @@ struct NetAuthResult { String account; String displayName; uint32 flags; /* Admi
 ## 5.6 초기 동기화
 
 - 범위에 처음 드는 연결은 받을 것이 많다. 예산 안에서 우선순위대로 여러 tick에 걸쳐 보낸다(6.13절). 그동안 연결 상태는 "초기 동기화"다.
-- 서버는 그 연결의 첫 `CellsChanged`(PlayerController를 받은 클라이언트가 공간 셀을 로드하고 보내는 첫 보고 — 스트리밍이 없는 월드는 빈 보고)를 처리한 뒤 처음 계산한 범위를 그 연결의 **초기 집합**으로 찍어 둔다. `WorldReady` 시점에는 공간 셀의 레벨 배치 객체가 아직 범위에 없다. 초기 집합의 객체가 모두 확정됐거나 그 사이에 범위를 벗어났을 때 `PlayerStart`를 보낸다. 그 뒤에 범위에 든 객체는 기다리지 않는다(객체가 계속 생기는 전투 중에 들어와도 조건이 끝난다). 클라이언트는 그때 로딩 화면을 내린다.
+- 서버는 그 연결의 `LevelReport` 가운데 `ready`가 처음 참인 것(PlayerController를 받은 클라이언트가 공간 셀까지 올렸다는 보고 — 6.51절)을 처리하고 그 레벨의 block을 연 뒤 처음 계산한 범위를 그 연결의 **초기 집합**으로 찍어 둔다. `WorldReady` 시점에는 공간 셀의 레벨 배치 객체가 아직 범위에 없다. 초기 집합의 객체가 모두 확정됐거나 그 사이에 범위를 벗어났을 때 `PlayerStart`를 보낸다. 그 뒤에 범위에 든 객체는 기다리지 않는다(객체가 계속 생기는 전투 중에 들어와도 조건이 끝난다). 클라이언트는 그때 로딩 화면을 내린다.
 - 걸린 시간·byte·객체 수는 연결마다 기록한다(`net.session.initial_sync.*`).
 
 ## 5.7 재접속

@@ -5,6 +5,7 @@
 #include "NetGameLog.h"
 #include "NetHostShared.h"
 #include "NetServerHost.h"
+#include "NetWorldReceiver.h"
 
 #include <Core/Move.h>
 #include <Engine/Engine.h>
@@ -13,6 +14,7 @@
 #include <NetGame/NetGameSettings.h>
 #include <NetReplication/NetTypeSchema.h>
 #include <Object/TypeRegistry.h>
+#include <Platform/Clock.h>
 #include <World/World.h>
 
 namespace rocks::net {
@@ -148,16 +150,23 @@ Result<void> NetHost::TryConfigure(NetHostDesc desc) noexcept {
         copied = buildId.TryAssign(desc.buildId);
     }
 
+    String stateDirectory(NetAllocator());
+    if (copied) {
+        copied = stateDirectory.TryAssign(desc.stateDirectory);
+    }
+
     if (!copied) {
         return copied;
     }
 
     shared_->serverName = Move(serverName);
     shared_->buildId = Move(buildId);
+    shared_->stateDirectory = Move(stateDirectory);
     shared_->hasServerKey = !desc.serverKey.IsEmpty();
     shared_->desc = Move(desc);
     shared_->desc.serverName = shared_->serverName.View();
     shared_->desc.buildId = shared_->buildId.View();
+    shared_->desc.stateDirectory = shared_->stateDirectory.View();
     return Result<void>::Success();
 }
 
@@ -347,6 +356,10 @@ NetServerReplication* NetHost::ServerReplication() noexcept {
     return replication != nullptr ? &replication->Replication() : nullptr;
 }
 
+const NetClientReplication* NetHost::ClientReplication() const noexcept {
+    return receiver_ ? &receiver_->Replication() : nullptr;
+}
+
 uint32 NetHost::ReplicationLinkOf(uint32 connectionId) const noexcept {
     return server_ ? server_->ReplicationLinkOf(connectionId) : 0;
 }
@@ -373,7 +386,15 @@ Result<void> NetHost::OpenWorld(GameInstance& game, World& world, const MapDesc&
         server_ = Move(server.Value());
     }
 
-    auto attached = serves ? server_->TryOpenWorld(world, map) : client_->AttachWorld(world);
+    auto attached = Opened::Success();
+    if (serves) {
+        attached = server_->TryOpenWorld(world, map);
+    } else if (auto receiver = client_->AttachWorld(world); receiver) {
+        receiver_ = Move(receiver.Value());
+    } else {
+        attached = Opened::Failure(receiver.Error());
+    }
+
     if (!attached) {
         if (serves && !server_->IsListening()) {
             server_.Reset();
@@ -397,9 +418,24 @@ Result<void> NetHost::OpenWorld(GameInstance& game, World& world, const MapDesc&
 }
 
 void NetHost::EndWorld(World& world) noexcept {
-    if (world_ == &world && server_) {
+    if (world_ != &world) {
+        return;
+    }
+
+    if (server_) {
         server_->EndWorld();
     }
+
+    EndReceiver();
+}
+
+void NetHost::EndReceiver() noexcept {
+    // 받은 객체는 World가 없앤다.
+    if (client_) {
+        client_->ReleaseReceiver();
+    }
+
+    receiver_.Reset();
 }
 
 void NetHost::CloseWorld(GameInstance& game, World& world) noexcept {
@@ -408,6 +444,7 @@ void NetHost::CloseWorld(GameInstance& game, World& world) noexcept {
     }
 
     world_ = nullptr;
+    EndReceiver();
     if (world.State() != WorldState::Destroyed) {
         world.ClearEngineStage(EngineStage::NetReceive);
         world.ClearEngineStage(EngineStage::NetSend);
@@ -510,10 +547,23 @@ void NetHost::NotifyState() noexcept {
     }
 }
 
-Result<void> NetHost::RunReceive(World&, const TickContext&, void* user) noexcept {
+Result<void> NetHost::RunReceive(World& world, const TickContext&, void* user) noexcept {
     NetHost& host = *static_cast<NetHost*>(user);
-    if (host.client_) {
+    // 게임이 EndPlay를 바로 부른 World다. 비운 World에 다시 만들지 않는다.
+    if (host.receiver_ && world.HasEndedPlay()) {
+        host.EndReceiver();
+    }
+
+    if (host.client_ && host.client_->IsAttachedTo(world)) {
         host.client_->Receive();
+    }
+
+    if (host.client_ && host.client_->HasReceiver()) {
+        host.client_->SettleReceiver();
+    } else if (host.receiver_) {
+        // 접속은 끝났고 World는 남았다. 받아 둔 것은 마저 옮긴다. 새 접속을 시도하는 중일 수도
+        // 있다.
+        host.receiver_->Settle(nullptr, platform::MonotonicNanoseconds());
     }
 
     if (host.server_) {
@@ -526,9 +576,9 @@ Result<void> NetHost::RunReceive(World&, const TickContext&, void* user) noexcep
     return Result<void>::Success();
 }
 
-Result<void> NetHost::RunSend(World&, const TickContext&, void* user) noexcept {
+Result<void> NetHost::RunSend(World& world, const TickContext&, void* user) noexcept {
     NetHost& host = *static_cast<NetHost*>(user);
-    if (host.client_) {
+    if (host.client_ && host.client_->IsAttachedTo(world)) {
         host.client_->Send();
     }
 

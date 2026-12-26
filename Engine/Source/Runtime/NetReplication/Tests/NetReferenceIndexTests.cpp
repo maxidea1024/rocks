@@ -126,6 +126,46 @@ TEST(NetReferenceIndex_MatchesAPlainRecord) {
     CHECK(failures != 0);
 }
 
+// 앞에서 본 것만 나온다. 다시 적은 것과 자리를 다시 쓴 것은 새것이다.
+TEST(NetReferenceIndex_LastingMissingTargetsAreVisited) {
+    NetReferenceIndex index;
+    const auto visited = [&index](uint64 expected) noexcept {
+        uint32 count = 0;
+        index.VisitLastingMissing([&](const NetReferenceUser&, uint64 target) noexcept {
+            CHECK(target == expected);
+            ++count;
+        });
+        return count;
+    };
+    const NetReferenceTarget missing[] = {{.key = 4}, {.key = 9, .missing = true}};
+    const NetReferenceTarget known[] = {{.key = 4}, {.key = 9}};
+    CHECK(visited(0) == 0);
+    REQUIRE(index.Assign(User(1, 2), missing));
+    CHECK(visited(9) == 0);
+    CHECK(visited(9) == 1);
+    CHECK(visited(9) == 1);
+
+    // 생겼다가 다시 없어졌다.
+    REQUIRE(index.Assign(User(1, 2), known));
+    CHECK(visited(9) == 0);
+    REQUIRE(index.Assign(User(1, 2), missing));
+    CHECK(visited(9) == 0);
+    CHECK(visited(9) == 1);
+
+    // 빈 자리는 지나치고, 그 자리를 다시 쓴 것은 처음 보는 것이다.
+    REQUIRE(index.Assign(User(2, 0), missing));
+    index.RemoveState(User(1, 2).state);
+    CHECK(visited(9) == 0);
+    CHECK(visited(9) == 1);
+    index.RemoveState(User(2, 0).state);
+    CHECK((visited(9) == 0 && index.MissingCount() == 0));
+    REQUIRE(index.Assign(User(3, 1), missing));
+    CHECK(visited(9) == 0);
+    CHECK(visited(9) == 1);
+    index.Clear();
+    CHECK(visited(9) == 0);
+}
+
 // 여럿을 적다가 도중에 실패하면 전의 기록만 남는다.
 TEST(NetReferenceIndex_FailuresKeepThePreviousRecord) {
     constexpr usize Many = 100;

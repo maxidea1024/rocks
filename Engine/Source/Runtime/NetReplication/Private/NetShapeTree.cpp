@@ -1,6 +1,7 @@
 #include "NetShapeTree.h"
 
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
+#include <NetReplication/NetTypeNames.h>
 #include <Object/RuntimeTypeOps.h>
 
 namespace rocks::net {
@@ -87,7 +88,7 @@ Result<void> NetShapeTree::Build(const TypeLease& type, NetSchemaFailure& failur
     for (uint32 number = 0; number < type.NetFieldCount(); ++number) {
         const usize index = type.NetFieldAt(number);
         const FieldSchema& schema = type.Schema().fields[index];
-        failure.field = TextOf(schema.name);
+        failure.field = NetFieldName(schema);
         failure.member = StringView();
         const RuntimeFieldOps* ops = type.FieldOps(index);
         const Source source{schema,
@@ -114,7 +115,7 @@ Result<void> NetShapeTree::Build(const TypeLease& type, NetSchemaFailure& failur
 Result<void> NetShapeTree::Fill(NetValueShape& shape, const Source& source) noexcept {
     const FieldSchema& schema = source.schema;
     shape.id = schema.id;
-    shape.name = TextOf(schema.name);
+    shape.name = NetFieldName(schema);
     shape.kind = schema.value.kind;
     shape.type = schema.value.type;
     shape.net = schema.net;
@@ -220,7 +221,7 @@ Result<void> NetShapeTree::FillStruct(NetValueShape& shape, const StructView& st
             }
         }
 
-        failure_->member = TextOf(member.name);
+        failure_->member = NetFieldName(member);
         const RuntimeStructFieldOps& ops = structure.FieldOps(index);
         if (ops.address == nullptr) {
             return Fail(ErrorCode::Unsupported,

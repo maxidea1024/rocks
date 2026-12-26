@@ -12,8 +12,8 @@ NW6d의 구현 규칙이다. 6.17절에 이어지고, 7.11절(수신 쪽 적용)
 | NW6d2 | World의 자리: Actor 관찰자 여럿과 새 알림, World가 끝나기 전의 hook, 배치 표시, 복제 클래스 표시, 객체 단위 `HasAuthority` | ObjectRuntime·World·Gameplay·AiPerception |
 | NW6d3 | 서버: `ActorReplication`과 Actor의 함수(d3a), 기본 부분의 빈 자리(d3b), 실행 중에 생긴 Actor의 등록·해제, subobject, 소유 사슬, 세션 연결(d3c). 레벨에 배치된 Actor는 등록하지 않는다(NW6e) | World(d3a)·`NetReplication`(d3b)·`NetGame`(d3c) |
 | NW6d4 | 클라이언트: 지연 spawn, 시작, 떼어 낸 객체, 거절된 frame. 서버와 이은 끝에서 끝까지의 시험 | `NetGame` |
-| NW6d5 | `NetTransform`: 위치·회전·붙은 부모. 보간은 NW11. 시작 전에 규칙을 이 장에 따로 적고 리뷰한다 | World·`NetGame` |
-| NW6d6 | `net.object`, `net.top`, `net.schemas`, CVar `net.debug.verify_dirty`·`net.debug.checksum`·`net.debug.record_guards`, 상한 CVar | `NetGame` |
+| NW6d5 | `NetTransform`: 위치·회전·붙은 부모([6d장](06d-ReplicationTransform.ko.md)). 보간은 NW11 | World·Physics·`NetReplication`·`NetGame` |
+| NW6d6 | 진단([6e장](06e-ReplicationDiagnostics.ko.md)): 검증 설정의 합의, `net.object`, `net.top`, `net.schemas`, `net.dump_state`, 클라이언트 쓰기 경고, 상한 CVar | `NetSession`·`NetReplication`·`NetGame` |
 
 ## 6.19 받은 값의 적용과 통지(NW6d1)
 
@@ -32,7 +32,7 @@ NW6d의 구현 규칙이다. 6.17절에 이어지고, 7.11절(수신 쪽 적용)
 1. **읽기.** 레코드를 상태 저장소에 쓴다. 게임 코드는 돌지 않고 `NetObjectHost`도 부르지 않는다. 파괴와 부분 빼기는 상태와 자리를 바로 지우고, host에 넘길 것(번호, 루트와 부분의 handle, 까닭)만 목록에 적는다. 아직 알리지 않은 것이 쥔 이전 값의 사본도 이 목록에 옮겨 두었다가 2에서 host를 부른 뒤에 없앤다. 원소의 소멸자는 게임 코드다. 목록의 자리는 레코드를 읽기 전에 잡는다. 없으면 `Retry`다. 통지 목록은 아직 없으므로 지운 자리를 가리키는 것이 남지 않는다.
 2. **없애기와 만들기.** 적어 둔 파괴와 부분 빼기를 온 순서대로 host에 넘긴 뒤 새 객체를 지연 spawn한다(`NetObjectHost::Spawn`). 새 부분도 같다. 서버는 파괴 레코드를 frame의 앞에 쓴다. 파괴 레코드에는 generation이 없으므로, 한 frame 안에서 같은 번호의 생성이 파괴보다 앞에 오면 새 객체가 없어진다. 읽는 쪽은 생성 뒤에 온 같은 번호의 파괴 레코드를 형식 오류로 거절한다. "이 frame에서 만들었다"는 표시는 묶음을 끊어도 남고 frame마다 지운다.
 3. **쓰기.** 표시된 필드를 객체에 쓴다. 통지는 나가지 않는다. 끝으로 역할과 소유가 바뀐 객체마다 host가 저장한 값만 바꾼다(`NetObjectHost::SetRole` — 게임 코드를 부르지 않는다). 소유자(`owner`)도 이 단계에서 필드에 바로 쓰이므로(6.22절), 뒤 단계의 게임 코드는 새 값, 새 역할, 새 소유자를 함께 본다. 아직 끝내지 않은 객체에도 `SetRole`은 한다. 아직 만들지 못한 객체는 만들 때의 역할로 `Spawn`한다.
-4. **끝내기.** 새 객체마다 `FinishSpawn`, 있던 객체의 새 부분마다 `FinishSubobject`. 무엇을 끝낼지는 첫 호출 전에 모두 정한다. 앞의 것이 끝내기에 실패해 뒤의 것의 필드에 다시 쓸 표시가 서도, 뒤의 것은 이번에 끝낸다. 끝내기 전에 이쪽 코드가 없앤 객체에는 부르지 않는다.
+4. **끝내기와 옮기기.** 새 객체마다 `FinishSpawn`, 있던 객체의 새 부분마다 `FinishSubobject`, 위치를 받은 객체마다 `Place`다. 붙을 부모가 준비된 것부터 되풀이한다(6.32절). 부모를 기다리는 새 객체는 이번에 끝내지 않는다. 기다리는 끝난 객체에는 `Hold`가 간다. 무엇을 끝낼지는 첫 호출 전에 모두 정한다. 앞의 것이 끝내기에 실패해 뒤의 것의 필드에 다시 쓸 표시가 서도, 뒤의 것은 이번에 끝낸다(부모를 기다리는 것만 다르다). 끝내기 전에 이쪽 코드가 없앤 객체에는 부르지 않는다.
 5. **첫 통지.** 4의 객체와 부분에서, 만든 직후와 다른 필드의 `OnReplicated`만 부른다(`Initial`).
 6. **필드 통지.** 있던 객체의 바뀐 필드마다 `Apply` 함수 → 변경 통지 → `OnReplicated`(`Update`). 객체가 실린 순서, 객체 안에서는 부분·필드 순서다.
 7. **역할 알림.** 바뀐 객체의 `OnRoleChanged`. 값은 3에서 이미 바뀌었다. 이번에 끝낸 객체와 아직 끝내지 않은 객체에는 부르지 않는다. 첫 역할은 `OnAwake`부터 보이는 값이고, 끝내기 전의 변화는 게임 코드가 본 적이 없다.
@@ -67,7 +67,7 @@ NW6d의 구현 규칙이다. 6.17절에 이어지고, 7.11절(수신 쪽 적용)
 **끝내지 못한 떼어 내기를 놓는 법.** 묶음을 끊는 때와 `Clear`가 함께 쓴다. 다 쓰지 못한 채 놓더라도 값이 조용히 바뀐 채로 남기지 않고, 끝내지 않은 객체를 World에 남기지 않는다. 놓을 객체가 여럿이면 걸음마다 모든 객체를 지난 뒤 다음 걸음으로 간다. 한 객체의 통지가 돌 때 다른 객체도 끝나 있어야 한다.
 
 1. **버리기.** 이쪽에 만들지 못한 객체와 부분은 버린다. 이쪽에 남길 것이 없다.
-2. **끝내기.** 끝내지 않은 새 객체는 그때까지 쓴 값으로 `FinishSpawn`한다. 끝낸 객체에 붙은, 끝내지 않은 새 부분은 `FinishSubobject`한다. 실패하면 host가 이미 정리했으므로 버린다. 버린 객체에는 통지도 `Detach`도 없다. 부분이 실패하면 그 부분만 버리고 나머지는 그대로 간다.
+2. **끝내기와 옮기기.** 끝내지 않은 새 객체는 그때까지 쓴 값으로 `FinishSpawn`하고 `Place`한다. 순서와, 부모가 끝내 오지 않은 것을 다루는 법은 6.32절의 "떼어 내기"다. 끝낸 객체에 붙은, 끝내지 않은 새 부분은 `FinishSubobject`한다. 실패하면 host가 이미 정리했으므로 버린다. 버린 객체에는 통지도 `Detach`도 없다. 부분이 실패하면 그 부분만 버리고 나머지는 그대로 간다.
 3. **되돌리기.** `OnAwake`가 덮은 받은 값을 한 번 다시 쓴다. 못 쓰면 이쪽 코드가 쓴 값이 남는다. 다음 묶음이 없으므로 미루지 않는다. 통지는 하지 않는다. 오류 로그는 객체마다 하나이고 쓰지 못한 필드 수, 만들지 못한 부분 수, 첫 필드의 이름을 적는다. 그 값은 게임 코드가 스스로 쓴 것이라 이미 알고 있다.
 4. **알리기.** 2에서 끝낸 것의 첫 통지, 이어서 있던 객체의 필드 통지다. 중간까지 쓴 필드는 쓰기 전과 한 번 견줘 다르면 알린다(`Update`). 쥐고 있던 이전 값은 버린다. 쓰기를 시작하지 못한 필드는 옛 값 그대로이므로 알리지 않는다.
 5. **놓기.** 대기열의 RPC는 버리고 센다. 그다음 `Detach`하고 `net.repl.detached_unfinished`로 센다.
@@ -118,7 +118,7 @@ NW6d의 구현 규칙이다. 6.17절에 이어지고, 7.11절(수신 쪽 적용)
   - 다시 쓰지 못하면(메모리, `Busy`) 표시를 남기고 다음 묶음에서 쓴다. 그때 위와 같이 알리고, 그 전에는 알리지 않는다. 있던 객체에서도 같다. 다시 써야 할 필드는 다 쓴 때에 한 번 알린다.
   - 객체가 받지 않은 값(타입이 맞지 않는 값, 변조한 ID)은 덮였는지 보지 않는다. 객체에는 처음부터 이쪽 값이 있었다.
 - `FinishSpawn`은 `Result<NetFinishResult>`다. `NetFinishResult`는 끝내는 동안 없어진 기본 부분의 mask다(bit는 `Spawn`이 준 순서). `FinishSubobject`는 `Result<void>`다. `OnAwake`가 실패하면 host가 그 객체를 정리하고 오류를 돌려준다. 받는 쪽은 그 자리를 "버린 것"으로 두고 레코드를 읽어서 버린다. 다시 만들지 않는다. 같은 까닭으로 또 실패하고, hook이 두 번 돈다. 오류가 `OutOfMemory`여도 같다. hook이 어디까지 돌았는지 알 수 없다. 오류 로그를 남기고 `net.repl.finish_failed`를 센다. `FinishSubobject`도 같고 그 부분만 버린다.
-  - hook이 새 객체를 일부러 없앤 것은 실패가 아니다. host가 성공을 돌려준다. 상태는 서버가 파괴할 때까지 쌓이고, 통지는 "놀이 상태"의 규칙으로 버려진다. 클라이언트에서 복제 객체를 없앴다는 경고(6.24절)는 나간다. 이쪽 코드가 없앤 객체에는 뒤에 온 부분을 만들지 않고, 만들어 둔 부분도 끝내지 않는다. 다른 객체의 코드가 아직 끝내지 않은 새 객체를 없앴으면 그 객체의 `FinishSpawn`도 부르지 않는다. 오류가 아니므로 로그가 없다.
+  - hook이 새 객체를 일부러 없앤 것은 실패가 아니다. host가 성공을 돌려준다. 상태는 서버가 파괴할 때까지 쌓이고, 통지는 "놀이 상태"의 규칙으로 버려진다. 클라이언트에서 복제 객체를 없앴다는 경고(6.24절)는 나간다. 이쪽 코드가 없앤 객체에는 뒤에 온 부분을 만들지 않고, 만들어 둔 부분도 끝내지 않는다. 다른 객체의 코드가 아직 끝내지 않은 새 객체를 없앴어도 `FinishSpawn`은 부르고, 없어졌는지는 host가 가려 성공을 돌려준다. 오류 로그는 없다.
   - 루트의 `FinishSpawning`은 성공했는데 그 안에서 기본 component 하나의 `OnAwake`가 실패할 수 있다. World가 그 component를 없앤다. host는 끝낸 뒤 부분을 다시 확인해, 없어진 부분을 `NetFinishResult`로 알린다. 받는 쪽은 그 부분만 버린다.
 
 **놀이 상태.** 통지하기 전에 host에 묻는다(`NetObjectHost::PhaseOf(root, part)`): `BeforePlay`, `Playing`, `Ending`. `Apply`, 변경 통지, `OnReplicated`, 역할 알림마다 바로 앞에서 묻는다. 셋 가운데 앞의 것이 객체를 없앨 수 있다.
@@ -241,7 +241,7 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 `OwnerOnly`만 소유 연결에 가고 나머지는 모든 연결에 간다(NW8 전). `keepWhenOutOfScope`는 `OwnerOnly`의 소유자가 바뀔 때 이미 쓴다. 배치된 Actor를 편입 때 등록하는 NW6e부터는, `OnAwake`가 등록 뒤에 바꾼 설정과 목록을 `Starting`에서 다시 맞춘다.
 
 - **prefab으로 만든 Actor**는 NW6d에서 등록하지 않는다. 클라이언트가 같은 prefab으로 만들려면 생성 레코드에 prefab 에셋이 있어야 하고, 그 에셋을 기다리는 길(6.6절)이 있어야 한다. 클래스만 보내면 부분의 목록이 달라 연결이 닫힌다. 복제가 켜져 있으면 prefab마다 한 번 경고한다. 배치된 prefab과 함께 NW6e에서 더한다.
-- **기본 부분**은 클래스 기본 객체가 가진 복제 component다. 양쪽이 같은 목록을 갖는다. 순서는 기본 객체의 순서이고, 이 Actor의 component와는 `SubobjectGuid`로 맞춘다. 이름은 실행 중에 바뀔 수 있다.
+- **기본 부분**의 1번은 언제나 `NetTransform`이다(6.28절). 그 뒤는 클래스 기본 객체가 가진 복제 component다. 양쪽이 같은 목록을 갖는다. 순서는 기본 객체의 순서이고, 이 Actor의 component와는 `SubobjectGuid`로 맞춘다. 이름은 실행 중에 바뀔 수 있다.
 - 시작 전에 없어진 기본 부분은 빈 자리로 등록한다. 그러려면 `NetObjectDesc`가 부분마다 객체와 타입을 받아야 한다(`NetBasePart{object, type}` — `object`가 null이면 빈 자리). 받는 쪽은 첫 레코드의 구성으로 그 부분을 없앤다. 부분의 타입은 살아 있는 객체가 아니라 클래스의 펼친 subobject 표(`Schema().subobjects[i].type` — `SubobjectClass`로 바꾼 타입이 들어 있다)에서 읽는다. 받는 쪽이 표의 타입으로 만들기 때문이다. 게임이 필드를 갈아 끼워 실제 타입이 표와 다르면 그 자리는 빈 자리로 등록하고, 실제 객체는 더한 것으로 보낸다.
 - 기본 목록에 없는 복제 component는 `AddSubobject`로 더한다. 시작 전에 더한 것도 같다.
 - **component가 아닌 소유 객체**(06의 6.7절, 엔진 런타임 44.9절)는 저절로 등록하지 않는다. 언리얼처럼 게임이 이름을 대어 더한다(`Actor::AddReplicatedSubobject`, `RemoveReplicatedSubobject`). 언제나 "더한 것"으로 간다. 기본 부분으로 치지 않으므로 양쪽의 순서를 맞출 일이 없다. 받는 쪽 host는 Registry에 객체를 만들고 그것이 부분인 동안 스스로 잡아 둔다(`RootRef`). 빠지면 놓는다. 떼어 낼 때도 놓으므로, 그 뒤에는 Actor의 복제된 강한 참조가 살려 둔다. 복제 필드가 있는 타입의 객체를 복제된 강한 참조가 가리키는데 부분으로 더하지 않았으면 개발 빌드가 타입마다 한 번 경고한다.
@@ -282,29 +282,36 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 - `Spawn`은 `SpawnActorDeferred`, `FinishSpawn`은 `FinishSpawning`이다. 만든 Actor에 "복제로 받음" bit를 먼저 세운다. hook에서 `HasAuthority()`를 물어도 맞는 답이 나온다.
 - **받은 위치.** `FinishSpawning`은 root가 이미 있으면 Component를 등록하기 전에 Spawn 위치를 쓴다(엔진 런타임 17.3절 ERD196). 그래서 처음 위치는 `FinishSpawn` 앞에 정해져 있어야 `OnRegister`·물리 body·`OnAwake`가 원점이 아니라 받은 자리를 본다.
   - `Spawn`은 `SpawnParams`에 위치를 넣지 않는다(`hasTransform`이 거짓). 넣으면 `FinishSpawning`이 뒤에 받은 값을 Spawn 위치로 덮는다.
-  - 처음 위치를 넘기는 길은 NW6d5가 정한다. 정할 때 두 경우를 모두 다룬다: root가 선언 subobject라 등록 전에 있는 Actor, 그리고 root를 `OnRegister`나 `OnAwake`에서 만드는 Actor(받을 때는 root가 없다). 뒤의 것은 `FinishSpawning`이 root가 생긴 뒤에 쓰는 자리를 함께 쓴다.
+  - 처음 위치를 넘기는 길은 6.31절이다. 두 경우를 모두 다룬다: root가 선언 subobject라 등록 전에 있는 Actor, 그리고 root를 `OnRegister`나 `OnAwake`에서 만드는 Actor(받을 때는 root가 없다). 뒤의 것은 `FinishSpawning`이 root가 생긴 뒤에 쓰는 자리를 함께 쓴다.
   - `OnAwake`가 root를 바꿔 끼우면 `FinishSpawning`은 새 root에 위치를 쓰지 않는다. 서버와 클라이언트가 같은 코드를 지나므로 새 root의 위치도 받은 값으로 맞춘다. NW6d5의 시험에 넣는다.
 - **Level.** NW6d에서 만든 Actor는 서버의 어느 Level에 있었든 persistent Level에 넣는다. 셀의 Level에 넣으면 이쪽 셀이 내려갈 때 서버가 살려 둔 객체가 없어진다. 수명은 서버가 정한다. 서버에서 셀이 내려가 없어지면 파괴 레코드가 온다. 서버의 Level을 함께 보내 이쪽 Level을 고르는 것은 `LevelBlock`이 번호를 주는 NW6e에서 정한다. Owner와 Instigator는 6.22절의 복제 필드다.
-- 만든 Actor의 기본 부분은 서버와 같은 방법(기본 객체의 목록, `SubobjectGuid`)으로 찾는다. 수나 타입이 다르면 `TypeMismatch`다. 콘텐츠가 다르다는 뜻이므로 연결을 닫고 타입 이름을 남긴다.
-- `SpawnSubobject`는 `AddComponentDeferred`, `FinishSubobject`는 그 끝내기다. 그 전에 Actor의 `FinishSpawning`이 함께 끝냈거나 다른 hook이 끝냈으면 성공으로 친다.
-- 게임 코드가 클라이언트에서 복제 객체를 파괴하면 개발 빌드가 경고한다. 레코드는 상태에만 쌓이고, 서버가 파괴하면 정리된다. 클라이언트가 복제 필드를 쓰는 것도 개발 빌드가 경고한다. 되돌리지는 않는다. 다음 변경이 덮는다.
-- **거절된 frame.** 형식이 틀린 `State` frame이나 메시지는 까닭(타입, 필드, index, 순번)을 남기고 그 연결을 바로 닫는다(`ProtocolViolation`). 서버의 상태를 다시 맞출 길이 없다. 위반 한도(2.8절)를 기다리지 않는다. 그 묶음에서 앞서 읽은 레코드도 객체에 적용하지 않는다(6.19절의 실패 상태). 틀린 상대가 보낸 값으로 게임 코드를 돌리지 않는다. 메모리가 없는 것은 `Retry`이고 닫지 않는다. 그때는 앞 레코드를 적용한다. 
+- 받은 Actor는 World가 시작하기 전에 만들어도 게임 중에 만든 것으로 친다(`SpawnParams::spawnedDuringPlay`). 레벨의 것이 아니다.
+- 만든 Actor의 기본 부분은 `NetTransform` 하나와, 서버와 같은 함수(`NetReplicatedTypes::ReadBaseParts` — 클래스의 subobject 표)로 찾는다. 수나 타입이 다르면 `TypeMismatch`다. 콘텐츠가 다르다는 뜻이므로 타입 이름을 남기고 연결을 `ContentMismatch`로 닫는다(`NetClientReplication::HasTypeMismatch`). 게임이 생성자에서 비운 자리처럼 이쪽에만 객체가 없으면 그 Actor만 만들지 못한 것으로 한다.
+- `SpawnSubobject`는 `AddComponentDeferred`, `FinishSubobject`는 그 끝내기다. 그 전에 Actor의 `FinishSpawning`이 함께 끝냈거나 다른 hook이 끝냈으면 성공으로 친다. component가 아닌 타입이면 `World::NewNetObject`가 Actor를 Outer로 만들고 World의 Actor 레코드가 잡아 둔다(6.23절). 표에 없는 타입이면 `NotFound`, Actor면 `InvalidArgument`이고 그 부분은 만들지 않는다. 내용이 다르거나 망가진 서버가 보낼 수 있다. 이름은 이쪽에서 새로 붙인다. 서버의 이름과 다를 수 있으므로 게임은 이름으로 찾지 않는다. 받는 쪽이 잡으면 World를 직접 파괴하는 길에서 놓을 때가 없어 World가 닫히지 않는다.
+- **끝내기의 실패와 게임이 없앤 것을 가른다.** `World::DidActorFail`과 `World::DidComponentFail`로만 가른다(엔진 런타임 44.14절). 오류 코드로 가르지 않는다. hook이 돌려준 오류가 그대로 오므로 `Destroyed`로 실패할 수도 있고, 스스로 없앤 뒤 다른 오류를 돌려줄 수도 있다. 다른 객체의 hook이 먼저 끝냈거나 없앴어도 같은 판정을 거친다. 한계가 하나 있다. 값을 다 쓰지 못해 기다리는 객체를 다른 코드가 끝내다 실패하면, 다음 수신 전에 World가 정리해 실패였다는 것을 알 수 없다. 이쪽에서 없앴다는 경고가 대신 나간다. 객체가 이쪽에 없는 것은 같고, 실패의 까닭은 끝내기를 부른 코드가 돌려받는다.
+- **수명.** 받은 Actor의 `LifeSpan`은 이쪽에서 세지 않는다. 언리얼의 `SetLifeSpan`도 권한 쪽에서만 센다. 세면 서버보다 먼저 없어진다. 서버가 놓으면(`Detach`) `World::ReleaseReceivedActor`가 그때부터 센다. 이제 없애 줄 쪽이 없다. 권한은 놓은 뒤에도 생기지 않는다.
+- **엔진이 스스로 없애는 길.** 서버가 놓기 전에는 이쪽 엔진이 받은 Actor를 없애지 않는다(`World::IsActorHeldByServer`). killZ와 월드 경계(`Actor::CheckStillInWorld`, 이동 component), 데칼의 fade, 끝난 효과의 `EffectActor`가 그렇다. 할 일을 마치면 스스로 없어지는 component(데칼, 효과, 소리)도 서버가 복제하는 부분이면 남는다(`World::DestroyFinishedComponent`). 예측이 틀린 것만으로 서버가 살려 둔 것이 없어지면 되돌릴 길이 없다. 언리얼의 `CheckStillInWorld`도 권한 쪽에서만 없앤다.
+- **알림.** 모든 빌드가 타입마다 한 번 경고한다. 서버는 그대로이고 이쪽만 달라지는 일이라 증상만으로는 찾기 어렵다.
+  - 게임 코드가 받은 Actor나 그 부분을 이쪽에서 없앰. 레코드는 상태에만 쌓이고 서버가 파괴하면 정리된다. World가 끝나며 없앤 것과 서버가 놓은 Actor는 뺀다. 끝낸 뒤 시작하기 전에 없앤 Actor는 알리지 못한다(World가 시작하지 않은 Actor의 끝을 알리지 않는다 — 44.13절).
+  - 이쪽에서 만든 Actor나 component가 복제 클래스임. 서버에는 없는 객체다. 레벨에 배치된 Actor는 뺀다(NW6e).
+  - 클라이언트가 복제 필드를 쓰는 것의 경고는 NW6d6에서 한다. setter를 거치지 않은 쓰기까지 찾으려면 `VerifyDirty`처럼 받은 값과 견줘야 한다. 되돌리지는 않는다. 다음 변경이 덮는다.
+- `SetRole`은 할 일이 없다. 값은 `NetClientReplication`이 갖는다(`RoleOf`). Pawn에 조종이 바뀐 것을 알리는 일은 NW6f다.
+- 수신 단계의 끝에 미룬 켜짐·숨김의 효과를 낸다(`World::FlushDeferredEditEffects` — 6.22절).
+- **거절된 frame.** 읽던 수신이 끝나자마자 닫는다. 형식이 틀린 `State` frame이나 메시지는 까닭(타입, 필드, index, 순번)을 남기고 그 연결을 바로 닫는다(`ProtocolViolation`). 서버의 상태를 다시 맞출 길이 없다. 위반 한도(2.8절)를 기다리지 않는다. 그 묶음에서 앞서 읽은 레코드도 객체에 적용하지 않는다(6.19절의 실패 상태). 틀린 상대가 보낸 값으로 게임 코드를 돌리지 않는다. 메모리가 없는 것은 `Retry`이고 닫지 않는다. 그때는 앞 레코드를 적용한다.
+- 게임이 `World::EndPlay`를 바로 부르면 World는 남아 Tick을 돌 수 있다. 그 뒤의 상태는 읽지 않는다(다음 수신 단계에 받는 쪽을 없앤다).
+- 스크립트 hot reload가 받은 Actor를 재생성하면 받는 쪽은 옛 Actor를 가리킨다. 새 Actor는 서버의 변경을 받지 못한다. NW15에서 잇는다.
 - **수명.** `NetClientReplication`은 연결이 아니라 World에 딸린다. `NetHost`가 World를 열 때 만들고 World를 닫을 때 없앤다. 세션이 끝나 클라이언트 host가 없어져도(`NetHost::Tick`의 `FinishClient`) 남는다. `NetReceive` 자리도 World를 닫을 때까지 그대로 둔다.
   - 접속을 닫은 뒤 World가 남아 있는 동안 객체는 마지막 상태로 남는다. 실패 상태가 아니면 `ApplyPending`은 계속 돈다. 에셋을 기다리던 객체가 그제서야 나타날 수 있다. 이미 받은 상태의 일부다.
   - 실패 상태면 끝내지 않은 Actor는 끝내지 않은 채 남는다. 시작하지도 보이지도 않는다. World가 닫히거나 `Clear`할 때 없어진다.
   - 재접속은 새 접속의 첫 상태를 읽기 전에 `NetHost::Tick`에서 `Clear`한다. 받는 단계 밖이다.
 - **World가 끝날 때.** 서버처럼 `OnWorldEnding`에서 없앤다. 객체는 World가 없애므로 host를 부르지 않는다. 그 뒤에 온 frame은 아래의 World가 없는 동안과 같이 다룬다.
-- NW6d4 전의 클라이언트는 언제나 이렇게 다룬다. 접속마다 한 번 경고한다.
 - **World가 없는 동안**(전환 중) 온 `State` frame과 복제 메시지는 읽지 않고 받은 것으로 한다. 서버는 `WorldReady`를 받은 뒤에 `AddConnection`을 하므로 새 World의 것은 아직 오지 않는다. 앞 World의 것은 버려도 된다.
 
 ## 6.25 진단
 
 - 필드를 읽지 못하면 타입·필드·index·순번을, 쓰지 못하면 거기에 까닭을 남긴다. 객체를 가리키는 로그는 모두 index와 generation을 함께 적는다.
 - 만들지 못하거나 쓰지 못한 채 오래 기다리는 객체(`net.repl.asset_wait_warn`과 같은 5 s)를 한 번 경고한다. 까닭과 함께다.
-- 서버에서 복제 필드가 등록되지 않은 객체를 가리키면 개발 빌드가 5 s 뒤에 한 번 경고한다. 곧 등록될 객체일 수 있어 바로 알리지 않는다. `Actor`의 `owner`·`instigator`는 뺀다. 복제하지 않는 Actor가 소유자인 것은 흔하고 틀린 것이 아니다. 받는 쪽에서는 null이다.
-- `net.object <index 또는 Actor 이름>`: 등록 여부와 실패한 까닭, 부분과 타입, 소유·조종 연결, 연결마다의 상태·`sentRev`·`ackedRev`·회차·멈춤·기다리는 크기, 필드마다의 변경 순번과 표시, 풀리지 않은 참조, 받는 쪽이면 남은 통지와 놀이 상태.
-- `net.debug.log_apply`를 켜면 묶음마다 6.19절의 단계와 통지를 순서대로 남긴다. 순서 문제를 재현 없이 읽으려는 것이다.
-- `VerifyDirty`는 서버의 참조 변환이 필요하므로 `NetServerReplication`의 함수로 감싸 부른다.
+- 명령과 검증 설정, 등록되지 않은 객체를 가리키는 필드의 경고, 적용 기록은 [6e장](06e-ReplicationDiagnostics.ko.md)이 정한다(NW6d6).
 
 ## 6.26 시험
 

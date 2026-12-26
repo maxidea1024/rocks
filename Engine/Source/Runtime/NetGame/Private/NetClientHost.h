@@ -16,6 +16,7 @@ class World;
 
 namespace rocks::net {
 
+class NetWorldReceiver;
 struct NetHostShared;
 
 // 클라이언트 쪽 NetHost다: 접속 한 번(Docs/Design/GameNetworking 5.11.3절). 주소와 공개키, 비밀번호
@@ -49,8 +50,25 @@ public:
         return openingWorld_;
     }
 
-    // 고정 스텝을 서버의 tick rate에 맞춘다. 오류: GameClock::SetPolicy의 것.
-    Result<void> AttachWorld(World& world) noexcept;
+    // 고정 스텝을 서버의 tick rate에 맞추고 World의 복제를 연다. 연 것은 부른 쪽이 갖고, 없애기
+    // 전에 ReleaseReceiver를 부른다. 오류: GameClock::SetPolicy와 NetWorldReceiver::TryOpen의 것.
+    Result<UniquePtr<NetWorldReceiver>> AttachWorld(World& world) noexcept;
+    // World가 끝나기 시작한다. 그 뒤에 온 상태는 읽지 않는다.
+    void ReleaseReceiver() noexcept {
+        receiver_ = nullptr;
+    }
+
+    // world의 단계가 이 접속을 돌리는지다. 아니면 UpdateSession이 돌린다.
+    bool IsAttachedTo(const World& world) const noexcept {
+        return world_ == &world;
+    }
+
+    bool HasReceiver() const noexcept {
+        return receiver_ != nullptr;
+    }
+
+    // 수신 단계의 끝이다. 못 한 적용을 다시 하고, 이 접속으로는 이어 갈 수 없으면 닫는다.
+    void SettleReceiver() noexcept;
 
     // World가 끝났다. 붙은 World가 아니면 아무것도 하지 않는다(앞 접속의 것일 수 있다). 여는 데
     // 실패한 것이 아니면 게임이 세션을 떠난 것이다.
@@ -86,7 +104,6 @@ private:
     void OnJoinAccepted(const NetJoinAccepted& accepted) noexcept override;
     void OnPlayerStart() noexcept override;
     void OnSessionClosed(const NetSessionEnd& end) noexcept override;
-    // 상태를 읽는 것은 NW6d4다. 그 전에는 받은 것으로만 하고 한 번 알린다.
     NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
                             NetBitReader& reader) noexcept override;
     NetFrameOutcome OnMessage(NetConnection& connection,
@@ -94,7 +111,11 @@ private:
     void OnServerFound(uint32 query, const NetFoundServer& server) noexcept override;
     void OnQueryFinished(uint32 query, uint32 serverCount) noexcept override;
 
-    NetFrameOutcome SkipState(bool isState) noexcept;
+    // 상태를 읽은 결과를 세션에 돌려줄 답으로 바꾼다. 틀린 내용이면 접속을 닫게 적어 둔다.
+    NetFrameOutcome Judge(const Result<void>& read) noexcept;
+    // 상태의 합이 서버와 달랐던 객체의 전체 상태를 청한다(6.39절).
+    void RequestMismatched() noexcept;
+    NetStatBlock* Stats() noexcept;
 
     void UpdateResolving() noexcept;
     void UpdateAskingKey() noexcept;
@@ -136,11 +157,14 @@ private:
 
     UniquePtr<NetSessionClient> session_;
     World* world_ = nullptr;
+    // World가 끝나기 시작할 때까지다.
+    NetWorldReceiver* receiver_ = nullptr;
     NetTick tick_{1};
     // 로컬에서 닫을 때 적은 글이다. 세션은 상대에게만 보낸다.
     String closeText_{NetAllocator()};
     NetCloseReason closeReason_ = NetCloseReason::None;
-    bool toldState_ = false;
+    // 읽을 수 없던 상태의 오류다.
+    ErrorCode stateError_ = ErrorCode::None;
     bool handshakeDone_ = false;
     bool sessionClosed_ = false;
     bool retries_ = false;

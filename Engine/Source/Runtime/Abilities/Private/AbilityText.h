@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
+#include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Tags/TagDictionary.h>
 #include <Tags/TagId.h>

@@ -1,0 +1,143 @@
+#include "NetPlacementSource.h"
+
+#include "NetDeclared.h"
+
+#include <Core/Text/NamePool.h>
+#include <NetBase/NetMemory.h>
+#include <NetGame/NetComponentState.h>
+#include <NetReplication/NetServerReplication.h>
+#include <Object/NameField.h>
+#include <Object/ObjectRegistry.h>
+#include <World/Actor.generated.h>
+#include <World/World.h>
+
+namespace rocks::net {
+
+namespace {
+
+// 값이 같은 것을 기준으로 하는지다. 아니면 앞의 값을 이어 쓸 수 없다.
+bool SharesFrame(const NetPlacement& left, const NetPlacement& right) noexcept {
+    return left.mode == right.mode && left.target == right.target &&
+           left.parent.Handle() == right.parent.Handle() &&
+           left.part.Handle() == right.part.Handle() && left.declared == right.declared &&
+           left.socket == right.socket;
+}
+
+} // namespace
+
+NetAttachment NetPlacementSource::Find(NetObjectId object, ObjectHandle component) const noexcept {
+    const ObjectHandle owner = world_.GetOwningActor(component);
+    const NetObjectId parent = replication_.Find(owner);
+    if (parent.IsNull() || !replication_.IsSeenWith(object, parent)) {
+        return NetAttachment{.parent = owner};
+    }
+
+    return FindIn(parent, component);
+}
+
+NetAttachment NetPlacementSource::FindOwn(NetObjectId object,
+                                          ObjectHandle component) const noexcept {
+    return FindIn(object, component);
+}
+
+NetAttachment NetPlacementSource::FindIn(NetObjectId parent,
+                                         ObjectHandle component) const noexcept {
+    NetAttachment result;
+    result.parent = world_.GetOwningActor(component);
+    // component를 바로 가리키는 것이 먼저다. 부모가 루트를 바꿔도 뜻이 같다.
+    for (const NetObjectPart& part : replication_.Parts(parent)) {
+        if (part.object == component) {
+            result.found = true;
+            result.target = NetPlacementTarget::Part;
+            return result;
+        }
+    }
+
+    const uint32 declared = FindDeclared(world_, result.parent, component);
+    if (declared != NetComponentState::NotDeclared) {
+        result.found = true;
+        result.target = NetPlacementTarget::Declared;
+        result.declared = static_cast<uint8>(declared);
+        return result;
+    }
+
+    auto root = world_.With<Actor>(result.parent,
+                                   [](Actor& value) noexcept { return value.RootComponent(); });
+    result.found = root && root.Value() == component;
+    result.unnamed = !result.found;
+    return result;
+}
+
+Result<Name> NetPlacementSource::NameOf(StringView socket) const noexcept {
+    if (socket.IsEmpty()) {
+        return Result<Name>::Success(Name{});
+    }
+
+    // NamePool은 보낼 수 없는 이름도 받는다.
+    if (auto valid = ValidateNameFieldText(socket, NetAllocator()); !valid) {
+        return Result<Name>::Failure(valid.Error());
+    }
+
+    NamePool* names = world_.Objects().Names();
+    return names != nullptr ? names->TryIntern(socket)
+                            : Result<Name>::Failure(ErrorCode::Unsupported);
+}
+
+TypeId NetPlacementSource::TypeOf(ObjectHandle object) const noexcept {
+    auto type = world_.Objects().AcquireType(world_.Access(), object);
+    return type ? type.Value().Id() : TypeId{};
+}
+
+uint8 NetPlacementSource::AbsoluteFlags(const SceneComponent& component) noexcept {
+    return static_cast<uint8>(
+        (component.IsAbsoluteLocation() ? NetPlacement::AbsoluteLocation : 0) |
+        (component.IsAbsoluteRotation() ? NetPlacement::AbsoluteRotation : 0) |
+        (component.IsAbsoluteScale() ? NetPlacement::AbsoluteScale : 0));
+}
+
+bool NetPlacementSource::Repair(NetPlacement& next, const NetPlacement& current) noexcept {
+    const bool shares = SharesFrame(current, next);
+    const bool moved = !next.location.IsFinite();
+    const bool turned = !next.rotation.IsFinite() || !next.rotation.TryNormalize();
+    const bool scaled = !next.scale.IsFinite();
+    if (moved) {
+        next.location = shares ? current.location : Vec3d();
+    }
+
+    if (turned) {
+        next.rotation = shares ? current.rotation : Quatd::Identity();
+    }
+
+    if (scaled) {
+        next.scale = shares ? current.scale : Vec3d::One();
+    }
+
+    return moved || turned || scaled;
+}
+
+void NetPlacementSource::Attach(NetPlacement& next, const NetAttachment& attachment,
+                                ObjectHandle component, Name socket) noexcept {
+    next.mode = NetPlacementMode::Attached;
+    next.target = attachment.target;
+    next.parent = WeakObjectRef<Actor>(attachment.parent);
+    next.part = attachment.target == NetPlacementTarget::Part
+                    ? WeakObjectRef<SceneComponent>(component)
+                    : WeakObjectRef<SceneComponent>();
+    next.declared = attachment.declared;
+    next.socket = socket;
+}
+
+void NetPlacementSource::Clear(NetPlacement& next) noexcept {
+    next.ClearParent();
+    next.mode = NetPlacementMode::None;
+    next.absolute = 0;
+    SetTransform(next, Transform::Identity());
+}
+
+void NetPlacementSource::SetTransform(NetPlacement& next, const Transform& transform) noexcept {
+    next.location = transform.translation;
+    next.rotation = transform.rotation;
+    next.scale = transform.scale;
+}
+
+} // namespace rocks::net

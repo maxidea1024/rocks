@@ -9,6 +9,7 @@
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetReplicationStats.h>
+#include <NetReplication/NetTypeNames.h>
 #include <Object/ContainerValueOps.h>
 #include <Object/NetApplyContext.h>
 #include <Object/ObjectAccessContext.h>
@@ -185,6 +186,10 @@ bool NetClientReplication::CheckFirstValue(Slot& slot, NetFieldChange& change,
     }
 
     change.unchecked = false;
+    if (slot.finalPlace && change.state == slot.parts[slot.placement].ref) {
+        return false; // 우리가 바꾸었다(UseFinalPlace)
+    }
+
     const Array<NetComparedValue> after = Move(change.after);
     const auto borrowed = registry_->Resolve<Object>(access_, store_.Object(change.state));
     const auto object =
@@ -291,7 +296,7 @@ void NetClientReplication::TellChanges(Reach reach) noexcept {
         for (const uint32 index : queue_) {
             Slot& slot = *FindSlot(index);
             if (Includes(reach, slot) && slot.changes) {
-                TellObject(slot, kind);
+                TellObject(index, slot, kind);
             }
         }
     }
@@ -307,7 +312,8 @@ void NetClientReplication::TellChanges(Reach reach) noexcept {
     }
 }
 
-void NetClientReplication::TellObject(Slot& slot, NetApplyKind kind) noexcept {
+void NetClientReplication::TellObject(uint32 index, Slot& slot, NetApplyKind kind) noexcept {
+    const NetObjectId id(index, slot.generation);
     const ObjectHandle root = store_.Object(slot.parts[0].ref);
     for (NetFieldChange& change : slot.changes->entries) {
         const Part& part = slot.parts[static_cast<usize>(change.order >> 32)];
@@ -317,7 +323,8 @@ void NetClientReplication::TellObject(Slot& slot, NetApplyKind kind) noexcept {
 
         change.told = true;
         if ((change.changed || change.restored) &&
-            !TellChange(root, store_.Object(change.state), *store_.Type(change.state), change)) {
+            !TellChange(id, root, store_.Object(change.state), *store_.Type(change.state),
+                        change)) {
             // 끝나는 객체의 남은 통지는 버린다.
             for (NetFieldChange& rest : slot.changes->entries) {
                 rest.told = true;
@@ -326,7 +333,7 @@ void NetClientReplication::TellObject(Slot& slot, NetApplyKind kind) noexcept {
     }
 }
 
-bool NetClientReplication::TellChange(ObjectHandle root, ObjectHandle object,
+bool NetClientReplication::TellChange(NetObjectId id, ObjectHandle root, ObjectHandle object,
                                       const NetTypeSchema& type, NetFieldChange& change) noexcept {
     enum class Listener : uint8 {
         Apply,
@@ -338,6 +345,7 @@ bool NetClientReplication::TellChange(ObjectHandle root, ObjectHandle object,
     const bool elements = IsElementContainer(type, range);
     // 첫 값은 시작하기 전에 들어가 있었다. 되돌린 값은 게임 코드가 옛 값으로 맞춘 것을 다시 맞춘다.
     const bool derived = change.kind == NetApplyKind::Update || change.restored;
+    bool noted = false;
     NetElementIndices indices;
     NetApplyContext notice{.kind = change.kind,
                            .object = object,
@@ -371,6 +379,13 @@ bool NetClientReplication::TellChange(ObjectHandle root, ObjectHandle object,
         if (elements) {
             // 앞의 코드가 컨테이너를 고쳤을 수 있으므로 부를 때마다 다시 견준다.
             indices = DescribeElements(type, change, *target.Value());
+        }
+
+        if (!noted) {
+            noted = true;
+            const usize position = type.Type().NetFieldAt(change.number);
+            NoteStep("told", id, static_cast<usize>(change.order >> 32),
+                     NetFieldName(type.Type().Schema().fields[position]), ": ");
         }
 
         if (listener == Listener::Subscribers) {
@@ -432,6 +447,7 @@ void NetClientReplication::TellRoles(Reach reach) noexcept {
         slot.toldControlling = slot.storedControlling;
         const ObjectHandle root = store_.Object(slot.parts[0].ref);
         if (host_->PhaseOf(root, root) != NetObjectPhase::Ending) {
+            NoteStep("told", NetObjectId(index, slot.generation), WholeObject, "role", ": ");
             host_->OnRoleChanged(NetObjectId(index, slot.generation), root,
                                  RoleFor(slot.storedControlling), slot.storedOwned);
         }
@@ -455,11 +471,10 @@ void NetClientReplication::ReportSuppressed(ObjectHandle object, Guid field, uin
         return;
     }
 
-    const auto& name = type.Value().Schema().fields[position].name;
     Log::Error(LogNetRepl,
                "Code that ran while a received value was written changed {Field} of a {Type}. Its "
                "subscribers were not told",
-               StringView(name.Data(), name.Size()), type.Value().Name());
+               NetFieldName(type.Value().Schema().fields[position]), NetTypeName(type.Value()));
 }
 
 } // namespace rocks::net

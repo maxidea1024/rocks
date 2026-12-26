@@ -1884,6 +1884,10 @@
       "source": "Run the projectile simulation.",
       "context": "rocks::ProjectileMovementComponent::simulationEnabled_ Help"
     },
+    "3b799371-8fd4-6588-c8fc-a967e5f5061c": {
+      "source": "Keeps the component up to date on clients while its actor replicates.",
+      "context": "rocks::Component::replicated_ Help"
+    },
     "3b7d471f-2870-f967-e02b-35a8f9942ff3": {
       "source": "#2 Size",
       "context": "rocks::PostProcessSettings::bloom2Size DisplayName"
@@ -2015,6 +2019,10 @@
     "3e004e65-66b5-9d83-1e40-5bf3c818098f": {
       "source": "Element Index",
       "context": "rocks::HitResult::elementIndex DisplayName"
+    },
+    "3eb0aa54-e99f-fd02-0802-62c89f344a98": {
+      "source": "Replicate Component Movement",
+      "context": "rocks::SceneComponent::replicateTransform_ DisplayName"
     },
     "3ebbee52-3049-a926-f2dc-636fc48d9ee5": {
       "source": "Override User Flags",
@@ -5160,6 +5168,10 @@
       "source": "Cull Distance",
       "context": "rocks::ActorReplication::cullDistance DisplayName"
     },
+    "a286699d-6662-f5d1-d169-6d00248fbf52": {
+      "source": "Component Replicates",
+      "context": "rocks::Component::replicated_ DisplayName"
+    },
     "a2a29146-7157-9a3f-8c93-eb61b9b57a9c": {
       "source": "Scene Lighting Update Speed",
       "context": "rocks::PostProcessSettings::radiaSceneLightingUpdateSpeed DisplayName"
@@ -5987,6 +5999,10 @@
     "bd1ce156-7a2f-f95a-3afa-9bf47cf771a2": {
       "source": "Inherit Pitch",
       "context": "rocks::SpringArmComponent::inheritPitch_ DisplayName"
+    },
+    "bd23af1e-e062-9719-8173-fd8f87fc80e6": {
+      "source": "Sends the location and rotation of the component while it replicates.",
+      "context": "rocks::SceneComponent::replicateTransform_ Help"
     },
     "bd60ed68-7f84-e621-1ef1-0e2bc6c395e9": {
       "source": "Order within the same phase. Lower values run first.",

@@ -1029,7 +1029,7 @@ TEST(Movement_ReflectionAndSaveRoundTrip) {
         usize fields;
     };
 
-    // 필드 수는 상속분 포함(Component 3, SceneComponent 15 — 태그 ER 31.4절, 물리 볼륨 35.14절,
+    // 필드 수는 상속분 포함(Component 4, SceneComponent 17 — 태그 ER 31.4절, 물리 볼륨 35.14절,
     // transformUpdated Navigation 2.7.3절 포함). Movement 11(물리 볼륨 등록 둘 — 35.14절), Rotating
     // 3, Projectile 23(이벤트 projectileStopped·projectileBounced 포함 — 34.8절,
     // simulationUseScopedMovement — 물리 PH12b), PathMover
@@ -1040,15 +1040,15 @@ TEST(Movement_ReflectionAndSaveRoundTrip) {
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<MovementComponent>(), ObjectTypeIdOf<Component>(),
-         14 + ComponentEditorFields},
+         15 + ComponentEditorFields},
         {ObjectTypeIdOf<RotatingMovementComponent>(), ObjectTypeIdOf<MovementComponent>(),
-         17 + ComponentEditorFields},
+         18 + ComponentEditorFields},
         {ObjectTypeIdOf<ProjectileMovementComponent>(), ObjectTypeIdOf<MovementComponent>(),
-         37 + ComponentEditorFields},
+         38 + ComponentEditorFields},
         {ObjectTypeIdOf<PathMoverComponent>(), ObjectTypeIdOf<MovementComponent>(),
-         30 + ComponentEditorFields},
+         31 + ComponentEditorFields},
         {ObjectTypeIdOf<SpringArmComponent>(), ObjectTypeIdOf<SceneComponent>(),
-         32 + ComponentEditorFields},
+         34 + ComponentEditorFields},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);

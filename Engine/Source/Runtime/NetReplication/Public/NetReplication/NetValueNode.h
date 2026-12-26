@@ -52,6 +52,7 @@ enum class NetEncodingKind : uint8 {
     Direction, // octahedral, 성분마다 bits
     Smallest,  // smallest-three, 성분마다 bits
     Short,     // 축마다 16 bit 각도
+    Scale,     // 크기 배율. 1과 균일한 값을 짧게
 };
 
 struct NetEncoding {
@@ -97,6 +98,8 @@ struct NetValueNode {
     uint32 firstChild = 0;
     uint32 childCount = 0;
     Guid id{};
+    // struct 멤버의 이름이다(진단용). 해시에 들지 않는다. 멤버가 아니면 비었다.
+    StringView name{};
     TypeId type{};
     const EnumSchema* enumeration = nullptr;
     const RuntimeContainerOps* container = nullptr;

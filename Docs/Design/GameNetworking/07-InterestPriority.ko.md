@@ -53,8 +53,8 @@ public:
 
 ## 7.4 월드 스트리밍 연동
 
-- 클라이언트는 스트리밍 셀을 로드·언로드할 때 제어 흐름으로 `CellsChanged`(로드한 셀 목록, 언로드한 셀 목록)를 보낸다. 셀은 쿠킹된 월드 격자의 셀 번호다. 첫 목록은 PlayerController를 받아 스트리밍 소스가 생긴 뒤의 첫 `CellsChanged`다(5.1·5.6절 — 스트리밍이 없는 월드는 빈 목록을 보낸다).
-- 서버는 연결마다 로드한 셀 bitmap을 둔다. 셀을 로드했다고 들으면 그 셀의 `LevelBlock`(6.1절)을 보내고, 그 메시지가 확정되면 그 블록의 객체를 범위 후보로 푼다. 언로드했다고 들으면 그 블록의 객체를 범위에서 빼고(파괴 레코드 없이 — 클라이언트가 이미 버렸다) 연결의 객체 레코드를 지운 뒤 `LevelBlockClosed`(제어 흐름)를 보낸다.
+- 클라이언트는 셀을 포함한 레벨을 로드·언로드할 때 제어 흐름으로 `LevelReport`를 보낸다(6.51절). PlayerController를 받아 스트리밍 소스가 생기고 그 둘레의 셀을 다 올리면 `ready`를 세운다(5.6절).
+- 서버는 연결마다 로드한 레벨의 상태를 둔다(6.52절). 로드했다고 들으면 그 레벨의 `LevelBlock`을 보내고, 그 메시지가 확정되면 그 블록의 객체를 범위 후보로 푼다. 언로드했다고 들으면 그 블록의 객체를 범위에서 빼고(파괴 레코드 없이 — 클라이언트가 이미 버렸다) 연결의 객체 레코드를 지운 뒤 `LevelBlockClosed`(제어 흐름)를 보낸다.
 - 클라이언트는 `LevelBlockClosed`를 받을 때까지 내린 block의 index → schema 표를 남겨 둔다. 그 사이에 도착한 그 block의 레코드(서버가 언로드 소식을 듣기 전에 보낸 것)는 schema로 읽어서 버린다(`net.repl.stale_block_records`). 표를 바로 지우면 이 레코드가 "모르는 index"가 돼 정상 클라이언트가 위반으로 집계된다.
 - 동적 객체는 기본적으로 클라이언트의 셀 로드와 무관하게 복제한다(관찰 객체는 서버 위치를 보간할 뿐이라 바닥이 없어도 된다). 클라이언트에서 물리로 움직이는 객체는 `ActorReplication`의 `requireLoadedCell`을 켜서 그 위치의 셀이 로드된 연결에만 보낸다.
 - 서버의 셀 로드는 월드 스트리밍 4.9절의 `AllCellsWithoutClientOnly`다. 연결의 시점을 스트리밍 source로 쓰는 서버 쪽 거리 스트리밍과 층 상태 복제는 월드 스트리밍 문서의 후속이고(5.2절), 층 상태는 표준 복제 객체 하나로 싣는다(이 문서의 새 기능이 필요 없다).
@@ -157,7 +157,7 @@ record   := kind(2: End 0·Destroy 1·Create 2·Update 3) index body
 Destroy  := reason(2: Destroyed 0·OutOfScope 1·Detached 2)
 Create   := generation(8) role partCount schema* spawnInfo hasStructure(1) structure? inputLayout? fields(전체, 부분마다) rpc* tail
 role     := owned(1) controlling(1)
-structure:= hasRemoved(1) removedMask? count (serial(16) schema)*   (실행 중에 더하고 뺀 부분 — 6.7절)
+structure:= hasRemoved(1) removedMask? count (serial(16) schema hasType(1) typeId(128)?)*   (실행 중에 더하고 뺀 부분 — 6.7절. typeId는 필드가 없어 물려받은 타입의 schema로 보내는 것만 — 6.35절)
 inputLayout := count (slot(8) memberIndex)*            (조종 객체만: 예측 묶음의 입력 구성 — 9.2절)
 Update   := extra(1) [hasRole(1) role? inputLayout? hasStructure(1) structure?] [NetDelta: sinceRevs baselineRef]
             [부분이 둘 이상이면 partMask] (fieldMask fields)* rpc* tail

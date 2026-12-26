@@ -54,8 +54,12 @@ public:
     // NetStateStore::ReleaseEmptyPools). 오류: 이미 있으면 AlreadyExists,
     // 살아 있지 않으면 StaleHandle·Destroyed, 붙지 않았으면 InvalidArgument, schema를 만들 수
     // 없으면 NetSchemaCache::Find의 오류, OutOfMemory.
+    //
+    // as가 null이 아니면 object의 타입 대신 그것이 물려받은 이 타입의 schema로 담는다. as에 없는
+    // 복제 필드가 있거나 물려받지 않았으면 InvalidArgument, as가 등록되지 않았으면 NotFound다.
     ROCKS_NETREPLICATION_API Result<NetStateRef> Add(ObjectHandle object, NetStateOrigin origin,
-                                                     const NetValueContext& context) noexcept;
+                                                     const NetValueContext& context,
+                                                     TypeId as = {}) noexcept;
 
     // 복제를 끝내고 상태를 버린다. 없는 객체면 아무것도 하지 않는다. 회수되는 객체는 스스로 빠진다.
     ROCKS_NETREPLICATION_API void Remove(ObjectHandle object) noexcept;
@@ -68,9 +72,11 @@ public:
 
     // 마지막 값을 담고 등록을 푼다. 상태는 저장소에 남고 부른 쪽이 NetStateStore::Remove로 버린다.
     // 바뀐 필드의 순번은 revision이다(지난 Capture의 순번보다 커야 한다). 이미 파괴 요청된
-    // 객체면 전에 담은 값이 남는다. 없는 객체면 IsValid()가 거짓이다.
+    // 객체면 전에 담은 값이 남는다. 없는 객체면 IsValid()가 거짓이다. unread가 null이 아니면
+    // 바뀌었는데 다 담지 못한 필드를 채운다.
     ROCKS_NETREPLICATION_API NetStateRef Finish(ObjectHandle object, uint32 revision,
-                                                const NetValueContext& context) noexcept;
+                                                const NetValueContext& context,
+                                                NetFieldMask* unread = nullptr) noexcept;
 
     // 없으면 IsValid()가 거짓이다. 핫 리로드로 타입이 바뀐 객체는 자리가 달라진다.
     ROCKS_NETREPLICATION_API NetStateRef Find(ObjectHandle object) const noexcept;
@@ -117,6 +123,24 @@ public:
     ROCKS_NETREPLICATION_API Result<uint32> VerifyDirty(uint32 portion,
                                                         const NetValueContext& context) noexcept;
 
+    // 이 객체에서 표시 없이 바뀐 필드다(VerifyDirty와 같은 판정). 세지도 알리지도 않는다. 읽을 수
+    // 없는 객체면 비어 있다.
+    ROCKS_NETREPLICATION_API NetFieldMask
+    UnmarkedFields(NetStateRef ref, const NetValueContext& context) const noexcept;
+
+    // 이 상태의 필드 가운데 등록하지 않은 객체를 가리켜 null이 된 것이다.
+    ROCKS_NETREPLICATION_API NetFieldMask FieldsWithoutTarget(NetStateRef ref) const noexcept;
+
+    // 등록하지 않은 객체를 가리키는 필드 가운데 앞서 부를 때에도 그 객체를 가리키던 것마다
+    // visit(NetStateRef, uint32 field, uint64 target)를 부른다. target은
+    // NetReferenceTarget::KeyOf다. 안에서 이것을 바꾸지 않는다.
+    template <class Visitor>
+    void VisitLastingMissing(Visitor&& visit) noexcept {
+        uses_.VisitLastingMissing([&](const NetReferenceUser& user, uint64 target) noexcept {
+            visit(user.state, user.field, target);
+        });
+    }
+
     // 빼지 않았는데 상태를 잃은 객체의 수다: 회수되었거나, 처음 상태를 담기 전에 파괴
     // 요청됐거나, 타입을 다시 읽지 못했거나, CaptureNow가 메모리가 없어 처음 상태를 다 담지 못했다.
     // 늘기만 한다. 커졌으면 등록한 쪽이 Find로 없어진 것을 찾아 정리한다.
@@ -129,7 +153,7 @@ private:
     void OnNetObjectReclaimed(ObjectHandle object) noexcept override;
     void OnNetTypeReplaced(ObjectHandle object) noexcept override;
 
-    Result<SharedPtr<const NetTypeSchema>> SchemaOf(ObjectHandle object) noexcept;
+    Result<SharedPtr<const NetTypeSchema>> SchemaOf(ObjectHandle object, TypeId as) noexcept;
     Result<void> CaptureBaseline(NetStateRef ref, const NetValueContext& context) noexcept;
     // 생겼거나 값이 바뀌었는지를 돌려준다.
     bool CaptureObject(NetStateRef ref, const Object& object, const NetValueContext& context,
@@ -143,6 +167,9 @@ private:
     // 처음 상태를 담지 못한 채 없어졌으면 뺀다.
     bool DropIfLost(ObjectHandle object) noexcept;
     void Discard(NetStateRef ref) noexcept;
+    // 지금 값이 상태와 다른데 표시가 없는 필드다.
+    NetFieldMask FindUnmarked(NetStateRef ref, const Object& object,
+                              const NetValueContext& context) const noexcept;
     uint32 VerifyObject(NetStateRef ref, const Object& object,
                         const NetValueContext& context) noexcept;
     void DropChanged(NetStateRef ref) noexcept;

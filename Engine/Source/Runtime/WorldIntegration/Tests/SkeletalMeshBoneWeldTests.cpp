@@ -6,6 +6,8 @@
 // 컴포넌트가 weld 자식을 고르면 뼈 body(PH9e9 — 9.9.8절).
 #include "RagdollTestSupport.h"
 
+#include <Base/InitializerList.h>
+#include <World/ActorPlacement.h>
 #include <World/Physics/HitResult.h>
 #include <World/Physics/PhysicsConstraintComponent.generated.h>
 #include <World/Physics/PhysicsConstraintComponent.h>
@@ -164,10 +166,21 @@ ObjectHandle WeldBox(Ragdoll& rig, ObjectHandle mesh, double x, StringView socke
 
         component.SetEnableGravity(false);
         component.SetSimulatePhysics(simulate);
-        component.WeldTo(mesh, socket, weldToKinematicParent);
         return true;
     });
-    return configured && configured.Value() ? box : ObjectHandle{};
+    if (!configured || !configured.Value()) {
+        return {};
+    }
+
+    // 시뮬레이션하는 component는 시작할 때 부모에서 떨어진다. 그 뒤에 합친다.
+    if (simulate) {
+        rig.Frames(1);
+    }
+
+    auto welded = world.With<BoxComponent>(box, [&](BoxComponent& component) noexcept {
+        component.WeldTo(mesh, socket, weldToKinematicParent);
+    });
+    return welded ? box : ObjectHandle{};
 }
 
 template <class Fn>
@@ -602,6 +615,217 @@ TEST(SkeletalPhysics_BoneWeldHelpersTargetBoneBody) {
         }));
     rig.Frames(HoldFrames);
     CHECK((rig.Read(arm).location - armHeld).Length() < HoldTolerance);
+}
+
+// 서버가 위치를 정하는 루트 mesh의 래그돌은 멈춘다(게임 네트워킹 6.33절). 켜 둔 값은 남아서, 그
+// 뼈에 합치는 자식의 시뮬레이션 설정을 끄지 않고 놓으면 이어서 떨어진다. 다시 만든 body도 같다.
+TEST(SkeletalPhysics_ServerMovedRagdollWaits) {
+    for (const bool recreate : {false, true}) {
+        Ragdoll rig;
+        REQUIRE(rig.ready);
+        World& world = *rig.fixture.world;
+        const ObjectHandle mesh = SpawnLoose(rig, true);
+        REQUIRE(!mesh.IsNull());
+        ObjectHandle owner;
+        rig.Inspect(
+            mesh, [&](SkeletalMeshComponent& component) noexcept { owner = component.GetOwner(); });
+        REQUIRE(world.With<Actor>(
+            owner, [&](Actor& value) noexcept { return value.SetRootComponent(mesh); }));
+        REQUIRE(world.MarkActorReceived(owner) && world.SetActorMovedByServer(owner, true));
+        if (recreate) {
+            rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+                CHECK(component.SetCollisionEnabled(CollisionEnabled::NoCollision));
+                CHECK(component.SetCollisionEnabled(CollisionEnabled::QueryAndPhysics));
+            });
+        }
+
+        const Vec3d start = rig.Read(BodyOf(rig, mesh, ArmBody)).location;
+        // 시뮬레이션하는 상자를 받는 동안 합친다.
+        const ObjectHandle box = WeldBox(rig, mesh, ArmX, "arm", false, false, true);
+        REQUIRE(!box.IsNull());
+        CHECK(Welded(rig, box));
+        InspectBox(rig, box, [](BoxComponent& component) noexcept {
+            CHECK(component.GetBodySettings().simulatePhysics);
+        });
+        rig.Frames(FallFrames);
+        CHECK(NearLocation(rig.Read(BodyOf(rig, mesh, ArmBody)).location, start));
+        rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+            CHECK(!component.IsBodySimulating(ArmBody));
+            // 받는 동안 켜고 꺼도 body는 움직이지 않고 값만 남는다.
+            component.SetAllBodiesSimulatePhysics(false);
+            component.SetAllBodiesSimulatePhysics(true);
+            CHECK(!component.IsBodySimulating(ArmBody));
+        });
+        rig.Frames(FallFrames);
+        CHECK(NearLocation(rig.Read(BodyOf(rig, mesh, ArmBody)).location, start));
+
+        REQUIRE(world.ReleaseReceivedActor(owner));
+        rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+            CHECK(component.IsBodySimulating(ArmBody));
+        });
+        rig.Frames(FallFrames);
+        CHECK(rig.Read(BodyOf(rig, mesh, ArmBody)).location.z < start.z - FallDistance);
+        CHECK(Welded(rig, box));
+    }
+}
+
+// 배치를 서버에서 받는, 루트가 아닌 mesh의 래그돌은 이쪽 화면만의 것이라 계속 돈다. 루트 body가
+// 떨어져도 컴포넌트는 서버가 준 자리에 있고, 풀면 다시 body를 따라간다.
+TEST(SkeletalPhysics_ServerPlacedRagdollKeepsSimulating) {
+    for (const bool recreate : {false, true}) {
+        Ragdoll rig;
+        REQUIRE(rig.ready);
+        World& world = *rig.fixture.world;
+        const ObjectHandle mesh = SpawnLoose(rig, true);
+        REQUIRE(!mesh.IsNull());
+        ObjectHandle owner;
+        rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+            owner = component.GetOwner();
+            component.SetSimulatePhysics(true);
+        });
+        auto root = world.AddComponent<BoxComponent>(owner);
+        REQUIRE(root);
+        // 래그돌이 루트 상자에 걸리지 않게 한다.
+        InspectBox(rig, root.Value(), [](BoxComponent& component) noexcept {
+            CHECK(component.SetCollisionEnabled(CollisionEnabled::NoCollision));
+        });
+        REQUIRE(world.With<Actor>(
+            owner, [&](Actor& value) noexcept { return value.SetRootComponent(root.Value()); }));
+        REQUIRE(world.MarkActorReceived(owner));
+        REQUIRE(world.SetActorMovedByServer(owner, true));
+        REQUIRE(world.SetComponentMovedByServer(mesh, true));
+        if (recreate) {
+            rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+                CHECK(component.SetCollisionEnabled(CollisionEnabled::NoCollision));
+                CHECK(component.SetCollisionEnabled(CollisionEnabled::QueryAndPhysics));
+            });
+        }
+
+        const Vec3d place(0.0, 0.0, Lift);
+        ReceivedPlacement placement;
+        placement.parent = root.Value();
+        placement.transform = Transform(Quatd::Identity(), place, Vec3d::One());
+        placement.teleport = true;
+        rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+            CHECK(component.ApplyReceivedPlacement(placement));
+            CHECK(component.IsBodySimulating(ArmBody) && component.IsBodySimulating(RootBody));
+            CHECK(component.IsSimulatingPhysics());
+        });
+        // 뼈에 용접한 것도 그 뼈의 답을 한다.
+        const ObjectHandle box = WeldBox(rig, mesh, ArmX, "arm");
+        REQUIRE(!box.IsNull() && Welded(rig, box));
+        InspectBox(rig, box, [](BoxComponent& component) noexcept {
+            component.WakeRigidBody();
+            CHECK(component.IsSimulatingPhysics() && component.RigidBodyIsAwake());
+        });
+        const Vec3d start = rig.Read(BodyOf(rig, mesh, RootBody)).location;
+        rig.Frames(FallFrames);
+        CHECK(rig.Read(BodyOf(rig, mesh, RootBody)).location.z < start.z - FallDistance);
+        rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+            CHECK(NearLocation(component.WorldLocation(), place));
+            CHECK(component.Parent() == root.Value());
+        });
+
+        REQUIRE(world.SetComponentMovedByServer(mesh, false));
+        rig.Frames(FallFrames);
+        rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+            CHECK(component.IsBodySimulating(RootBody));
+            CHECK(component.WorldLocation().z < place.z - FallDistance);
+        });
+    }
+}
+
+// 루트이면서 배치도 받는 mesh다. 루트라는 까닭이 풀리면 래그돌이 돌고, 배치를 받는 까닭까지
+// 풀려야 component가 body를 따라간다. 먼저 배치 쪽만 풀면 래그돌은 멈춘 채다.
+TEST(SkeletalPhysics_RagdollFollowsTheRootReason) {
+    for (const bool rootFirst : {true, false}) {
+        Ragdoll rig;
+        REQUIRE(rig.ready);
+        World& world = *rig.fixture.world;
+        const ObjectHandle mesh = SpawnLoose(rig, true);
+        REQUIRE(!mesh.IsNull());
+        ObjectHandle owner;
+        rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+            owner = component.GetOwner();
+            component.SetSimulatePhysics(true);
+        });
+        REQUIRE(world.With<Actor>(
+            owner, [&](Actor& value) noexcept { return value.SetRootComponent(mesh); }));
+        REQUIRE(world.MarkActorReceived(owner) && world.SetActorMovedByServer(owner, true));
+        REQUIRE(world.SetComponentMovedByServer(mesh, true));
+        const auto locate = [&]() noexcept {
+            Vec3d location;
+            rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+                location = component.WorldLocation();
+            });
+            return location;
+        };
+        const Vec3d place = locate();
+        const Vec3d start = rig.Read(BodyOf(rig, mesh, RootBody)).location;
+        const auto falls = [&]() noexcept {
+            const double before = rig.Read(BodyOf(rig, mesh, RootBody)).location.z;
+            rig.Frames(FallFrames);
+            return rig.Read(BodyOf(rig, mesh, RootBody)).location.z < before - FallDistance;
+        };
+        CHECK(!falls());
+        if (rootFirst) {
+            REQUIRE(world.SetActorMovedByServer(owner, false));
+            CHECK(falls() && NearLocation(locate(), place));
+            REQUIRE(world.SetComponentMovedByServer(mesh, false));
+        } else {
+            REQUIRE(world.SetComponentMovedByServer(mesh, false));
+            CHECK(!falls() && NearLocation(locate(), place));
+            CHECK(NearLocation(rig.Read(BodyOf(rig, mesh, RootBody)).location, start));
+            REQUIRE(world.SetActorMovedByServer(owner, false));
+        }
+
+        CHECK(falls() && locate().z < place.z - FallDistance);
+    }
+}
+
+// 뼈에 받은 용접은 mesh의 body가 다시 만들어져도 이어진다.
+TEST(SkeletalPhysics_ReceivedBoneWeldSurvivesRecreation) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    World& world = *rig.fixture.world;
+    const ObjectHandle mesh = SpawnLoose(rig, false);
+    REQUIRE(!mesh.IsNull());
+    auto actor = world.SpawnActorDeferred<EmptyActor>(SpawnParams{});
+    REQUIRE(actor && world.MarkActorReceived(actor.Value()));
+    auto added = world.AddComponent<BoxComponent>(actor.Value());
+    REQUIRE(added);
+    const ObjectHandle box = added.Value();
+    InspectBox(rig, box, [](BoxComponent& component) noexcept {
+        CHECK(ConfigureBox(component, Vec3d(0.0, 0.0, BoxHeight)));
+        component.SetSimulatePhysics(true);
+    });
+    REQUIRE(world.With<Actor>(actor.Value(),
+                              [&](Actor& value) noexcept { return value.SetRootComponent(box); }));
+    REQUIRE(world.SetActorMovedByServer(actor.Value(), true));
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    const auto collide = [&](CollisionEnabled enabled) noexcept {
+        rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+            CHECK(component.SetCollisionEnabled(enabled));
+        });
+    };
+    collide(CollisionEnabled::NoCollision);
+    ReceivedPlacement placement;
+    placement.parent = mesh;
+    placement.socket = "arm";
+    placement.transform = Transform(Quatd::Identity(), Vec3d(0.0, 0.0, BoxHeight), Vec3d::One());
+    placement.welded = true;
+    InspectBox(rig, box, [&](BoxComponent& component) noexcept {
+        CHECK(component.ApplyReceivedPlacement(placement));
+        CHECK(!component.IsWelded());
+    });
+    for (uint32 round = 0; round < 2; ++round) {
+        collide(CollisionEnabled::QueryAndPhysics);
+        InspectBox(rig, box,
+                   [&](BoxComponent& component) noexcept { CHECK(component.WeldRoot() == mesh); });
+        CHECK(NearLocation(BoxLocation(rig, box), Vec3d(ArmX, 0.0, BoxHeight)));
+        collide(CollisionEnabled::NoCollision);
+        CHECK(!Welded(rig, box) && HasOwnBody(rig, box));
+    }
 }
 
 } // namespace rocks::test::skeletal_mesh_bone_weld_tests_file

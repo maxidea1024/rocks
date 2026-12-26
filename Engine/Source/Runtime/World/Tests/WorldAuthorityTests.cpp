@@ -5,7 +5,15 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Environment/DecalComponent.generated.h>
+#include <World/Environment/DecalComponent.h>
+#include <World/Movement/ProjectileMovementComponent.generated.h>
+#include <World/Movement/ProjectileMovementComponent.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
+#include <World/WorldSettingsValues.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
@@ -16,6 +24,7 @@ namespace rocks::test::world_authority_tests_file {
 using world_fixture::DerivedReplicatedActor;
 using world_fixture::ReplicatedActor;
 using world_fixture::ReplicatedComponent;
+using world_fixture::ReplicatedItem;
 using world_fixture::ReplicatedPartActor;
 
 namespace {
@@ -29,15 +38,27 @@ public:
     using Component::Component;
 };
 
+// 클래스 기본값이 0.05초 수명인 Actor다.
+class ShortLivedActor final : public Actor {
+    ROCKS_NATIVE_TYPE(ShortLivedActor, Actor, 0x5be20c94f1a7386dull, 0xa83e6f19c02d57b4ull)
+
+public:
+    explicit ShortLivedActor(Allocator& allocator) noexcept : Actor(allocator) {
+        CHECK(SetLifeSpan(0.05));
+    }
+};
+
 struct AuthorityWorld {
     explicit AuthorityWorld(bool authority) noexcept : types(allocator), modules(types, allocator) {
         registered = RegisterWorldTypes(modules).IsOk() &&
                      generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
         if (registered) {
             auto plain = RegisterNativeClass<PlainComponent>(types);
-            registered = plain.IsOk();
+            auto brief = RegisterNativeClass<ShortLivedActor>(types);
+            registered = plain && brief;
             if (registered) {
                 token = plain.Value();
+                shortLived = brief.Value();
             }
         }
 
@@ -59,6 +80,7 @@ struct AuthorityWorld {
 
         world.Reset();
         if (registered) {
+            CHECK(types.Unregister(shortLived).IsOk());
             CHECK(types.Unregister(token).IsOk());
         }
 
@@ -77,6 +99,36 @@ struct AuthorityWorld {
         return answer && answer.Value();
     }
 
+    // root가 location에 있는 Actor다. 받은 것이면 서버가 살려 둔다.
+    ObjectHandle Place(const Vec3d& location, bool received) noexcept {
+        auto actor = world->SpawnActorDeferred<Actor>();
+        CHECK(actor);
+        CHECK(!received || world->MarkActorReceived(actor.Value()).IsOk());
+        CHECK(world->FinishSpawning(actor.Value()));
+        auto root = world->AddComponent<SceneComponent>(actor.Value());
+        CHECK(root);
+        CHECK(world->With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+            return value.SetRootComponent(root.Value());
+        }));
+        CHECK(world->With<SceneComponent>(root.Value(), [&](SceneComponent& scene) noexcept {
+            return scene.SetRelativeLocation(location);
+        }));
+        return actor.Value();
+    }
+
+    bool IsLive(ObjectHandle actor) const noexcept {
+        return world->HasActor(actor) && !world->IsPendingDestroy(actor);
+    }
+
+    bool Frames(uint32 count) noexcept {
+        bool complete = true;
+        for (uint32 frame = 0; frame < count; ++frame) {
+            complete = world->Tick(AuthorityStep).IsOk() && complete;
+        }
+
+        return complete;
+    }
+
     bool ComponentAuthority(ObjectHandle component) noexcept {
         auto answer = world->With<Component>(
             component, [](const Component& value) noexcept { return value.HasAuthority(); });
@@ -88,6 +140,7 @@ struct AuthorityWorld {
     TypeRegistry types;
     ModuleRegistration modules;
     TypeRegistrationToken token = {};
+    TypeRegistrationToken shortLived = {};
     bool registered = false;
     UniquePtr<World> world;
 };
@@ -224,6 +277,237 @@ TEST(WorldAuthority_CleanupHooksSeeTheSameAnswer) {
     REQUIRE(world.Tick(AuthorityStep));
     CHECK(asked == 3 && owned == 0);
     CHECK(fixture.ActorAuthority(single.Value()));
+}
+
+namespace {
+
+constexpr double AuthorityKillZ = -100.0;
+const Vec3d BelowKillZ(0.0, 0.0, -500.0);
+const Vec3d OutsideTheWorld(HalfWorldMax + 100000.0, 0.0, 0.0);
+
+} // namespace
+
+// 떨어지거나 벗어나도 서버가 살려 둔 Actor는 이쪽이 없애지 않는다. 놓으면 이쪽 규칙을 따른다.
+TEST(WorldAuthority_BoundsWaitForTheServer) {
+    AuthorityWorld fixture(false);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    REQUIRE(world.WithWorldSettings<WorldSettings>([](WorldSettings& settings) noexcept {
+        settings.killZ = AuthorityKillZ;
+        settings.enableWorldBoundsChecks = true;
+    }));
+    world.RefreshWorldSettingsValues();
+    const auto check = [&](ObjectHandle actor) noexcept {
+        auto still = world.With<Actor>(
+            actor, [](Actor& value) noexcept { return value.CheckStillInWorld(); });
+        CHECK(still);
+        return still && still.Value();
+    };
+    for (const Vec3d& location : {BelowKillZ, OutsideTheWorld}) {
+        const ObjectHandle local = fixture.Place(location, false);
+        const ObjectHandle held = fixture.Place(location, true);
+        CHECK((!world.IsActorHeldByServer(local) && world.IsActorHeldByServer(held)));
+        CHECK((!check(local) && !fixture.IsLive(local)));
+        CHECK((check(held) && fixture.IsLive(held) && !world.IsActorHiddenInGame(held)));
+        REQUIRE(world.ReleaseReceivedActor(held));
+        CHECK((world.IsActorReceived(held) && !world.IsActorHeldByServer(held)));
+        CHECK((!check(held) && !fixture.IsLive(held)));
+    }
+
+    // 스스로 재는 이동도 같다.
+    for (const Vec3d& location : {BelowKillZ, OutsideTheWorld}) {
+        const ObjectHandle local = fixture.Place(location, false);
+        const ObjectHandle held = fixture.Place(location, true);
+        for (const ObjectHandle actor : {local, held}) {
+            REQUIRE(world.AddComponent<ProjectileMovementComponent>(actor));
+        }
+
+        REQUIRE(fixture.Frames(4));
+        CHECK((!fixture.IsLive(local) && fixture.IsLive(held)));
+        REQUIRE(world.ReleaseReceivedActor(held));
+        REQUIRE(fixture.Frames(4));
+        CHECK(!fixture.IsLive(held));
+    }
+}
+
+// 다 흐려진 데칼은 없어지지만 서버가 살려 둔 Actor는 남는다.
+TEST(WorldAuthority_FadedDecalsLeaveTheActorToTheServer) {
+    AuthorityWorld fixture(false);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    const ObjectHandle local = fixture.Place(Vec3d(), false);
+    const ObjectHandle held = fixture.Place(Vec3d(), true);
+    const ObjectHandle released = fixture.Place(Vec3d(), true);
+    REQUIRE(world.ReleaseReceivedActor(released));
+    ObjectHandle decals[3];
+    uint32 index = 0;
+    for (const ObjectHandle actor : {local, held, released}) {
+        auto decal = world.AddComponent<DecalComponent>(actor);
+        REQUIRE(decal);
+        REQUIRE(world.With<DecalComponent>(decal.Value(), [](DecalComponent& value) noexcept {
+            return value.SetFadeOut(0.0f, 0.05f);
+        }));
+        decals[index++] = decal.Value();
+    }
+
+    REQUIRE(fixture.Frames(10));
+    CHECK((!fixture.IsLive(local) && fixture.IsLive(held) && !fixture.IsLive(released)));
+    for (const ObjectHandle decal : decals) {
+        CHECK(!world.GetComponentState(decal));
+    }
+}
+
+// 엔진이 할 일을 마친 component를 없앨 때도 서버에서 받은 것은 남긴다. 복제 클래스인지가 아니라
+// 받았다고 적었는지로 가른다.
+TEST(WorldAuthority_FinishedComponentsWaitForTheServer) {
+    AuthorityWorld fixture(false);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    const ObjectHandle local = fixture.Place(Vec3d(), false);
+    const ObjectHandle held = fixture.Place(Vec3d(), true);
+    const ObjectHandle released = fixture.Place(Vec3d(), true);
+    REQUIRE(world.ReleaseReceivedActor(released));
+    for (const ObjectHandle actor : {local, held, released}) {
+        auto replicated = world.AddComponent<ReplicatedComponent>(actor);
+        auto plain = world.AddComponent<DecalComponent>(actor);
+        auto receivedClass = world.AddComponent<ReplicatedComponent>(actor);
+        auto receivedPlain = world.AddComponent<DecalComponent>(actor);
+        REQUIRE((replicated && plain && receivedClass && receivedPlain));
+        const ObjectHandle received[] = {receivedClass.Value(), receivedPlain.Value()};
+        const ObjectHandle own[] = {replicated.Value(), plain.Value()};
+        for (const ObjectHandle component : received) {
+            CHECK(world.SetComponentReceived(component, true).IsOk() == (actor != local));
+        }
+
+        for (usize index = 0; index < 2; ++index) {
+            CHECK(world.DestroyFinishedComponent(received[index]));
+            CHECK(world.DestroyFinishedComponent(own[index]));
+        }
+
+        REQUIRE(fixture.Frames(1));
+        for (usize index = 0; index < 2; ++index) {
+            CHECK(world.GetComponentState(received[index]).IsOk() == (actor == held));
+            CHECK(!world.GetComponentState(own[index]));
+        }
+
+        // 이제 이쪽 것이라고 적으면 없앤다.
+        if (actor == held) {
+            CHECK(world.SetComponentReceived(received[0], false));
+            CHECK(world.DestroyFinishedComponent(received[0]));
+            REQUIRE(fixture.Frames(1));
+            CHECK(!world.GetComponentState(received[0]));
+        }
+
+        CHECK(fixture.IsLive(actor));
+    }
+
+    CHECK(!world.DestroyFinishedComponent(ObjectHandle{}));
+}
+
+// 클래스 기본값의 수명도 서버가 놓을 때부터 센다.
+TEST(WorldAuthority_DefaultLifeSpansWaitForTheServer) {
+    AuthorityWorld fixture(false);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    auto local = world.SpawnActor<ShortLivedActor>();
+    auto held = world.SpawnActorDeferred<ShortLivedActor>();
+    REQUIRE((local && held));
+    REQUIRE(world.MarkActorReceived(held.Value()));
+    REQUIRE(world.FinishSpawning(held.Value()));
+    REQUIRE(fixture.Frames(10));
+    CHECK((!fixture.IsLive(local.Value()) && fixture.IsLive(held.Value())));
+    REQUIRE(world.ReleaseReceivedActor(held.Value()));
+    REQUIRE(fixture.Frames(1));
+    CHECK(fixture.IsLive(held.Value()));
+    REQUIRE(fixture.Frames(10));
+    CHECK(!fixture.IsLive(held.Value()));
+}
+
+// 생성을 마치지 못한 것만 실패다. 게임이 hook 안에서 없앤 것은 오류를 돌려줘도 실패가 아니다.
+TEST(WorldAuthority_FailedActorsAreToldApart) {
+    struct Case {
+        bool destroys;
+        ErrorCode error;
+        bool failed;
+    };
+
+    for (const Case& given :
+         {Case{false, ErrorCode::None, false}, Case{false, ErrorCode::Unsupported, true},
+          Case{false, ErrorCode::Destroyed, true}, Case{true, ErrorCode::None, false},
+          Case{true, ErrorCode::Unsupported, false}, Case{true, ErrorCode::Destroyed, false}}) {
+        AuthorityWorld fixture(true);
+        REQUIRE(fixture.Ready());
+        World& world = *fixture.world;
+        auto actor = world.SpawnActorDeferred<ReplicatedActor>();
+        auto owner = world.SpawnActor<Actor>();
+        REQUIRE((actor && owner));
+        Case asked = given;
+        ReplicatedActor::SetAwakeHook(
+            [](ReplicatedActor& value, void* user) noexcept {
+                const Case& wanted = *static_cast<const Case*>(user);
+                CHECK((!wanted.destroys || value.Destroy().IsOk()));
+                return wanted.error == ErrorCode::None ? Result<void>::Success()
+                                                       : Result<void>::Failure(wanted.error);
+            },
+            &asked);
+        ReplicatedComponent::SetStartHook(
+            [](ReplicatedComponent& value, bool awake, void* user) noexcept {
+                const Case& wanted = *static_cast<const Case*>(user);
+                CHECK((!awake || !wanted.destroys ||
+                       value.GetWorld().DestroyComponent(value.Handle()).IsOk()));
+                return !awake || wanted.error == ErrorCode::None
+                           ? Result<void>::Success()
+                           : Result<void>::Failure(wanted.error);
+            },
+            &asked);
+        (void)world.FinishSpawning(actor.Value());
+        auto part = world.AddComponentDeferred<ReplicatedComponent>(owner.Value());
+        CHECK(part);
+        (void)world.FinishAddingComponent(part.Value());
+        ReplicatedActor::SetAwakeHook(nullptr, nullptr);
+        ReplicatedComponent::SetStartHook(nullptr, nullptr);
+        const bool lives = !given.destroys && given.error == ErrorCode::None;
+        CHECK(fixture.IsLive(actor.Value()) == lives);
+        CHECK(world.DidActorFail(actor.Value()) == given.failed);
+        CHECK(world.DidComponentFail(part.Value()) == given.failed);
+        CHECK((fixture.IsLive(owner.Value()) && !world.DidActorFail(owner.Value())));
+        // 정리가 끝나면 어느 쪽도 아니다.
+        REQUIRE(fixture.Frames(3));
+        CHECK((!world.DidActorFail(actor.Value()) && !world.DidComponentFail(part.Value())));
+        CHECK(!world.DidActorFail(ObjectHandle{}));
+    }
+}
+
+// Actor와 함께 받은 객체는 살아 있는 받은 Actor 아래에만 생긴다.
+TEST(WorldAuthority_ReceivedObjectsNeedALiveActor) {
+    AuthorityWorld fixture(false);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    const TypeId item = ObjectTypeIdOf<ReplicatedItem>();
+    const ObjectHandle actor = fixture.Place(Vec3d(), true);
+    auto first = world.NewNetObject(actor, item);
+    auto second = world.NewNetObject(actor, item);
+    REQUIRE((first && second && first.Value() != second.Value()));
+    CHECK((world.HoldsNetObject(actor, first.Value()) &&
+           world.HoldsNetObject(actor, second.Value())));
+    CHECK(world.DropNetObject(actor, first.Value()));
+    CHECK(!world.DropNetObject(actor, first.Value()));
+    CHECK((!world.HoldsNetObject(actor, first.Value()) &&
+           world.HoldsNetObject(actor, second.Value())));
+
+    CHECK(world.NewNetObject(ObjectHandle{}, item).Error() == ErrorCode::StaleHandle);
+    // World의 장부에 들어야 하는 것은 만들지 않는다.
+    for (const TypeId type : {ObjectTypeIdOf<Actor>(), ObjectTypeIdOf<ReplicatedActor>(),
+                              ObjectTypeIdOf<Component>(), ObjectTypeIdOf<SceneComponent>()}) {
+        CHECK(world.NewNetObject(actor, type).Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(world.NewNetObject(actor, TypeId{1, 2}).Error() == ErrorCode::NotFound);
+    REQUIRE(world.DestroyActor(actor));
+    CHECK(world.NewNetObject(actor, item).Error() == ErrorCode::Destroyed);
+    REQUIRE(fixture.Frames(3));
+    CHECK(world.NewNetObject(actor, item).Error() == ErrorCode::StaleHandle);
+    CHECK(!world.DropNetObject(actor, second.Value()));
 }
 
 } // namespace rocks::test::world_authority_tests_file

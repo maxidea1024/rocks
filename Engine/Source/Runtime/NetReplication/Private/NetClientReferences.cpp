@@ -4,6 +4,7 @@
 #include "NetStateWire.h"
 
 #include <NetReplication/NetClientReplication.h>
+#include <NetReplication/NetTypeNames.h>
 #include <Object/ClassRef.h>
 
 namespace rocks::net {
@@ -46,11 +47,10 @@ Result<ObjectHandle> NetClientReferences::ObjectOf(const NetObjectReference& ref
     }
 
     if (ShouldReport(NetApplyRejection::Reference)) {
-        const auto& name = type.Value().Schema().name;
         Log::Error(
             LogNetRepl,
             "A replicated reference cannot hold object {Index}, which is a {Type}. It stays null",
-            reference.object.Index(), StringView(name.Data(), name.Size()));
+            reference.object.Index(), NetTypeName(type.Value()));
     }
 
     return Result<ObjectHandle>::Failure(ErrorCode::TypeMismatch);

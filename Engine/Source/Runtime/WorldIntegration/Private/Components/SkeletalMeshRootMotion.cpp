@@ -389,6 +389,10 @@ void SkeletalMeshComponent::MoveOwner(const Transform3f& motion) noexcept {
 
 void SkeletalMeshComponent::MoveOwnerRoot(SceneComponent& root,
                                           const Transform3f& motion) noexcept {
+    if (root.IsMovedByServer()) {
+        return; // 뽑은 양은 버린다. 서버의 애니메이션이 옮긴 자리가 온다
+    }
+
     if (root.Mobility() != ComponentMobility::Movable) {
         if (!rootMotionBlockedReported_) {
             rootMotionBlockedReported_ = true;

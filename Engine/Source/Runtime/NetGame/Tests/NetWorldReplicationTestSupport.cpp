@@ -1,6 +1,9 @@
 #include "NetWorldReplicationTestSupport.h"
+#include "NetGameTestSupport.h"
 
 #include <Core/Move.h>
+#include <ModuleLoader/ModuleLoader.h>
+#include <NetGame/NetGame.module.generated.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetTransport/NetPacketWriter.h>
 #include <NetTransport/NetSendLedger.h>
@@ -34,18 +37,62 @@ Result<void> GameLogCounter::Write(const LogEvent& event) noexcept {
     const bool ours = event.category == StringView("NetGame");
     warnings += ours && event.level == LogLevel::Warning;
     errors += ours && event.level == LogLevel::Error;
+    const bool below = event.category == StringView("NetRepl");
+    replicationErrors += below && event.level == LogLevel::Error;
+    replicationWarnings += below && event.level == LogLevel::Warning;
+    replicationNotes += below && event.level == LogLevel::Info;
     return Result<void>::Success();
 }
 
-ServerWorld::ServerWorld(const NetServerReplicationDesc& options, bool open) noexcept
-    : types(allocator), modules(types, allocator), desc(options) {
+WorldTypeSet::WorldTypeSet(TypeRegistry& types, ModuleRegistration& modules, Allocator& allocator,
+                           WorldTypes set) noexcept
+    : types_(types), modules_(modules), registrations_(types, allocator) {
+    if (set == WorldTypes::Fixtures) {
+        REQUIRE(RegisterWorldTypes(modules));
+        REQUIRE(generated::NetGame::RegisterModuleTypes(modules));
+        REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(modules));
+        return;
+    }
+
+    // Engine::Initialize와 같은 차례다.
+    ModuleLoader& loader = rocks::test::ProcessModules();
+    REQUIRE(loader.AttachTypeRegistrar(registrations_).IsOk());
+    attached_ = true;
+    REQUIRE(loader.StartEngineGroup().IsOk());
+    REQUIRE(net_game::RegisterTestModules(modules));
+    REQUIRE(net_game::RegisterTestTypes(types));
+}
+
+void WorldTypeSet::Hold(Result<TypeRegistrationToken> token) noexcept {
+    REQUIRE((token && !late_));
+    late_ = token.Value();
+}
+
+WorldTypeSet::~WorldTypeSet() {
+    if (late_) {
+        CHECK(types_.Unregister(*late_));
+    }
+
+    CHECK(modules_.Unregister());
+    if (attached_) {
+        ModuleLoader& loader = rocks::test::ProcessModules();
+        loader.DetachTypeRegistrar(registrations_);
+        loader.ShutdownEngineGroup();
+    }
+}
+
+ServerWorld::ServerWorld(const NetServerReplicationDesc& options, bool open,
+                         Span<const WorldSubsystemType> subsystems, WorldTypes set) noexcept
+    : types(allocator), modules(types, allocator), typeSet(types, modules, allocator, set),
+      desc(options) {
     REQUIRE(TryRegisterNetReplicationStats());
-    REQUIRE(RegisterWorldTypes(modules));
-    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(modules));
+    REQUIRE(names.Initialize());
     WorldDesc worldDesc;
     worldDesc.name = "Server";
     worldDesc.context = {0x4e57523100000000ull, 1};
     worldDesc.timeStep = {WorldStep, 0.25, 8};
+    worldDesc.objects.names = &names;
+    worldDesc.subsystems = subsystems;
     auto made = UniquePtr<World>::TryMake(allocator, allocator, types, worldDesc);
     REQUIRE(made);
     world = Move(made.Value());
@@ -64,7 +111,7 @@ ServerWorld::~ServerWorld() {
     }
 
     world.Reset();
-    CHECK(modules.Unregister());
+    CHECK(names.Shutdown());
 }
 
 Result<void> ServerWorld::Open() noexcept {
@@ -87,7 +134,7 @@ void ServerWorld::Frame() noexcept {
 
 void ServerWorld::Send() noexcept {
     replication->Prepare();
-    replication->Capture(1);
+    replication->Capture(++tick);
 }
 
 void ServerWorld::Deliver(uint32 connection) noexcept {
@@ -159,21 +206,23 @@ ObjectHandle ServerWorld::OwnerOf(ObjectHandle actor) noexcept {
 Result<void> ServerWorld::Configure(ObjectHandle actor, NetFilterKind filter, bool keep) noexcept {
     auto type = types.Acquire(ObjectTypeIdOf<Actor>());
     PropertyPathBuffer path;
-    CHECK(type && ParsePropertyPath(type.Value(), StringView("replication.filter"), path));
-    FieldValue kind(allocator);
-    kind.kind = ValueKind::Enum;
-    kind.type = TypeIdOf<NetFilterKind>();
-    kind.signedInteger = static_cast<int64>(filter);
-    if (auto written = PathWrite(world->Objects(), world->Access(), actor, path.View(), kind);
+    // 남길지를 먼저 정한다. filter를 먼저 쓰면 그 자리에서 범위를 나가 없어진다.
+    CHECK(type &&
+          ParsePropertyPath(type.Value(), StringView("replication.keepWhenOutOfScope"), path));
+    FieldValue kept(allocator);
+    kept.kind = ValueKind::Bool;
+    kept.boolean = keep;
+    if (auto written = PathWrite(world->Objects(), world->Access(), actor, path.View(), kept);
         !written) {
         return written;
     }
 
-    CHECK(ParsePropertyPath(type.Value(), StringView("replication.keepWhenOutOfScope"), path));
-    FieldValue kept(allocator);
-    kept.kind = ValueKind::Bool;
-    kept.boolean = keep;
-    return PathWrite(world->Objects(), world->Access(), actor, path.View(), kept);
+    CHECK(ParsePropertyPath(type.Value(), StringView("replication.filter"), path));
+    FieldValue kind(allocator);
+    kind.kind = ValueKind::Enum;
+    kind.type = TypeIdOf<NetFilterKind>();
+    kind.signedInteger = static_cast<int64>(filter);
+    return PathWrite(world->Objects(), world->Access(), actor, path.View(), kind);
 }
 
 RootRef<Object> ServerWorld::Item(ObjectHandle actor) noexcept {

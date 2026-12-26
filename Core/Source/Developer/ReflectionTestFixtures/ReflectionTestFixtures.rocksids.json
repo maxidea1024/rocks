@@ -5319,6 +5319,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedLinksChild::weight",
+      "id": "0894650985a443ffb79fa8dd1ee97f04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedListener::cargo",
       "id": "76f1c76641934e80b58b72cc95f6c9f9",
       "aliases": [],
@@ -5592,6 +5599,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedPlace::spot",
+      "id": "172790e3696b48d1abbc1e78b47ebf8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedPlace::target",
+      "id": "5ce33a148a184de78dcf9aad20239207",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedReferences::count",
       "id": "de4ee124f2e4471db957d76943796a24",
       "aliases": [],
@@ -5671,6 +5692,20 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedSpark::heat",
       "id": "d6191eb13b724755a50f208e8d78804c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedSpot::count",
+      "id": "5eee900c0d22458e883e18145422b129",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedSpot::parents",
+      "id": "9aa5962bb9394cbea2a0e4fcb179c71b",
       "aliases": [],
       "retired": false
     },
@@ -9626,6 +9661,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedLinksChild",
+      "id": "53be0c66244c4ac4bd82b14948b0d2bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedListener",
       "id": "883033276b0b4dc6a3a3e60ccaf40672",
       "aliases": [],
@@ -9654,6 +9696,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedPlace",
+      "id": "2bce07a9b8e14f43af990a76577f7bb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedReferences",
       "id": "79959d1a938c4ff599c86ab1fc5505a9",
       "aliases": [],
@@ -9670,6 +9719,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedSpark",
       "id": "e7ca6a5f0cc14810a8fa2cfbca08c33f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedSpot",
+      "id": "4fa5b92700274d92a833613eb4cc8081",
       "aliases": [],
       "retired": false
     },

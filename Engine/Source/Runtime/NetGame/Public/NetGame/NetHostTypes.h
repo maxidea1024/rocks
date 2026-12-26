@@ -79,6 +79,29 @@ protected:
     ~NetHostHandler() = default;
 };
 
+// 복제의 상한과 검증이다(Docs/Design/GameNetworking 6.40절). 같은 이름의 CVar(net.repl.*,
+// net.debug.*)가 있는 엔진에서는 CVar의 값을 쓴다.
+struct NetReplicationSettings {
+    // 서버가 듣기 시작할 때 읽어 접속하는 쪽에 알린다. 세션 동안 바뀌지 않는다.
+    bool recordGuards = false;
+    // 레코드 이만큼마다 하나에 상태의 합을 싣는다. 0이면 싣지 않는다. 65,535까지다.
+    uint32 checksumInterval = 0;
+    // 송신 패스마다 등록 객체의 1/N을 다시 견준다. 0이면 견주지 않는다.
+    uint32 verifyDirty = 0;
+    // 객체와 필드마다 보낸 bit를 잰다(net.top). 켜면 보내는 필드마다 시간이 조금 더 든다.
+    bool fieldStats = false;
+    // 클라이언트의 코드가 받은 필드를 쓰면 그 자리에서 경고한다. 클라이언트 World를 열 때 읽는다.
+    bool warnClientWrites = false;
+    // 클라이언트가 받은 것을 객체에 옮긴 순서를 로그로 남긴다. 많이 남으므로 볼 때만 켠다.
+    bool logApply = false;
+    // 서버 World를 열 때 읽는다. 뜻은 NetServerReplicationDesc와 같다. 객체는 1,048,576까지다.
+    uint32 maxObjects = 131'072;
+    uint32 maxGroups = 4096;
+    uint32 maxTokens = 65'535;
+    // 클라이언트 World를 열 때 읽는다(NetClientReplicationDesc::maxNewNames).
+    uint32 maxNewNames = 16'384;
+};
+
 // 게임이 정하는 값이다. 비워 두면 개발에 맞는 기본값으로 돈다.
 struct NetHostDesc {
     // 서버의 키다. 비었으면 듣기 시작할 때 새로 만든다. 그러면 클라이언트는 공개키를 미리 알 수
@@ -96,6 +119,10 @@ struct NetHostDesc {
     StringView buildId;
     // 음수면 net.server.port다.
     int32 port = -1;
+    // 설정 문맥이 없는 엔진(시험)에서만 쓴다.
+    NetReplicationSettings replication;
+    // net.dump_state가 파일을 쓰는 폴더다. TryConfigure가 복사한다.
+    StringView stateDirectory = "Saved/NetStates";
     // NetHost보다 오래 산다.
     NetHostHandler* handler = nullptr;
     // 있으면 OS 소켓 대신 이 망을 쓴다(시험, 프로세스 안 서버). NetHost보다 오래 산다.

@@ -1076,7 +1076,8 @@ public:
     }
 
     // body가 시뮬레이션하는지와 섞기 무게다(UE FBodyInstance IsInstanceSimulatingPhysics·
-    // PhysicsBlendWeight — 9.1절 생성 규칙). 범위 밖이면 거짓·0이다.
+    // PhysicsBlendWeight — 9.1절 생성 규칙). 범위 밖이면 거짓·0이다. 이 컴포넌트가 서버가 위치를
+    // 정하는 루트면(IsRootMovedByServer) 켜 두었어도 시뮬레이션하지 않는다.
     bool IsBodySimulating(int32 body) const noexcept;
     float BodyBlendWeight(int32 body) const noexcept;
 
@@ -1570,6 +1571,11 @@ protected:
     // null이다.
     BodySettings* WeldBodySettings(PhysicsBodyHandle body) noexcept override;
     const BodySettings* WeldBodySettings(PhysicsBodyHandle body) const noexcept override;
+    // 루트가 아닌 mesh의 래그돌은 배치를 서버에서 받아도 돈다.
+    bool ServerHoldsBodies() const noexcept override {
+        return IsRootMovedByServer();
+    }
+
     // per-poly 모드(SkeletalMeshPerPolyPhysics.cpp — 9.9.1절 PH9e2b2)의 body 형상(쉬는 자세
     // deformable 삼각형 원소 하나, complex-as-simple — UE GetBodySetup), 삼각형 재질(슬롯 물리
     // 재질 — UE GetComplexPhysicalMaterials), 대체 재질(슬롯 0 — UE GetSimplePhysicalMaterial)이다.
@@ -1583,6 +1589,8 @@ protected:
     // per-poly 모드면 transform 따라가기로 body를 옮기지 않고(UE SkipPhysicsUpdate) body 결과를
     // 컴포넌트에 되돌리지 않는다(UE GetBodyInstance null).
     bool CouplesTransformWithBody() const noexcept override;
+    // 뼈 body마다 운동 종류를 다시 정한다. SetSimulatePhysics처럼 부모에서 떼지 않는다.
+    void OnMovedByServerChanged() noexcept override;
 
 private:
     // 이벤트를 내고 로드 통지를 받는다(Docs/Design/AnimationComposition 6.9절).
@@ -1601,6 +1609,8 @@ private:
     bool IsBodyBelow(const BodiesBelow& below, usize body) const noexcept;
     // body 하나를 전환한다(UE SetInstanceSimulatePhysics(b, false, true) — 표지·무게·운동 종류).
     void SetBodySimulate(usize body, bool simulate) noexcept;
+    // 켜 둔 값이다. 서버가 위치를 정하는 동안에도 남는다. body가 없으면 거짓이다.
+    bool IsBodySetToSimulate(int32 body) const noexcept;
     // body 전환을 해도 되는지다. Movable이 아닌 컴포넌트에서 켜기는 Warning
     // SimulateOnStaticBody 뒤 거짓이다(9.8절 — 전환 함수마다 한 번).
     bool AllowsBodySimulation(bool simulate) const noexcept;
@@ -1747,6 +1757,8 @@ private:
     // inverse bind·pose 길이가 메시 본 수와 다름(NotReady), 영향 뼈가 범위 밖(CorruptData),
     // 할당 실패.
     Result<void> SkinPerPolyVertices(const SkinnedMeshShared& mesh) noexcept;
+    // 컴포넌트가 시뮬레이션하는 루트 body를 따라가는지다.
+    bool FollowsRootBody() const noexcept;
     // 루트 body 자세로 컴포넌트를 옮긴다(UE SyncComponentToRBPhysics).
     void SyncComponentToRootBody() noexcept;
     // 지금 월드 위치·회전을 뼈 body 기준 자세로 적는다(11.3.3절 — body와 맞춘 곳이 부른다).

@@ -51,6 +51,8 @@ struct NetSessionServerDesc {
     StringView worldOptions;
     uint16 tickRate = 60;
     uint8 sendInterval = 1;
+    // 접속하는 쪽에 알릴 NetCheck…의 합이다(NetJoinAccepted::stateChecks).
+    uint8 stateChecks = 0;
     // 거절할 때 무엇이 다른지 알려 준다. 배포 빌드에서는 끈다.
     bool describeMismatch = false;
     // 있어야 한다. 확인하지 않으려면 NetAuthNone을 준다. 세션보다 오래 산다.
@@ -326,6 +328,7 @@ private:
     uint32 worldNumber_ = 0;
     uint16 tickRate_ = 0;
     uint8 sendInterval_ = 1;
+    uint8 stateChecks_ = 0;
     bool describeMismatch_ = false;
     NetTick tick_;
     uint64 nextAuthRequest_ = 1;

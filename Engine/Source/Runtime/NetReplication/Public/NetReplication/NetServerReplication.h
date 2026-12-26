@@ -6,14 +6,18 @@
 #include <NetReplication/NetObjectReference.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetStateCapture.h>
+#include <NetReplication/NetStateText.h>
 #include <NetReplication/NetStateStore.h>
 #include <NetTransport/NetPacketWriter.h>
 #include <NetTransport/NetReliableChannel.h>
 
 namespace rocks::net {
 
+class NetFieldReports;
 class NetServerReferences;
 class NetSumReferences;
+class NetTextNotes;
+class NetTrafficMeter;
 
 // 객체를 어느 연결에 보내는지다. 거리로 고르는 것은 NW8에서 더한다.
 enum class NetObjectFilter : uint8 {
@@ -56,6 +60,8 @@ struct NetObjectPart {
     uint32 schema = 0; // NetSchemaTable의 번호
     // 실행 중에 더한 것의 번호다. 등록 때부터 있던 것은 0이다.
     uint32 serial = 0;
+    // schema가 물려받은 타입의 것이면 실제 타입이다(AddSubobject의 as). 아니면 null이다.
+    TypeId type{};
     // StopReplication 뒤의 상태다. 그 전에는 비어 있다.
     NetStateRef last{};
 };
@@ -91,6 +97,9 @@ struct NetServerReplicationDesc {
     uint32 lastRevision = 0;
     // 이 월드의 번호다. 하위 4 bit만 싣는다. 받는 쪽의 것과 다르면 받는 쪽이 frame을 건너뛴다.
     uint8 worldEpoch = 0;
+    // 복제하지 않는 객체를 가리켜도 알리지 않을 필드다(ReportMissingTargets). TryInitialize가
+    // 복사한다.
+    Span<const Guid> allowedMissing{};
 };
 
 // 연결 하나가 객체 하나를 어디까지 아는지다(6.6절).
@@ -179,8 +188,17 @@ public:
     // 실행 중에 생긴 subobject를 더한다. 다음 BeginPass가 처음 상태를 읽는다. 실패하면 아무것도
     // 바뀌지 않는다. 오류: 옛 번호면 InvalidArgument, 부분이 256개면 CapacityExceeded, 그 밖은
     // Register와 같다.
+    //
+    // 표에 없는 타입은 as로 더한다: 물려받은 타입 가운데 표에 있고 복제 필드가 같은 것이다. 실제
+    // 타입을 함께 보내므로 받는 쪽은 같은 타입을 만든다. 받는 쪽에 그 타입이 없으면 그쪽에만 없다.
+    // as에 없는 복제 필드가 있거나 물려받은 것이 아니면 InvalidArgument다.
+    //
+    // 사용 예:
+    //   // 필드를 더하지 않은 component. 표에는 Component만 있다
+    //   replication.AddSubobject(id, mesh, context, ObjectTypeIdOf<Component>());
     ROCKS_NETREPLICATION_API Result<void> AddSubobject(NetObjectId id, ObjectHandle object,
-                                                       const NetValueContext& context) noexcept;
+                                                       const NetValueContext& context,
+                                                       TypeId as = {}) noexcept;
 
     // subobject를 뺀다. 받는 쪽에서도 없어진다. 등록 때의 것도 뺄 수 있다. 회수되기 전에 부른다.
     // 이 타입에만 있던 이름의 SetFieldGroup은 지워진다. 다시 더하면 다시 정한다.
@@ -255,6 +273,24 @@ public:
     ROCKS_NETREPLICATION_API Result<void> SetFieldReplicated(ObjectHandle object, Guid field,
                                                              bool replicated) noexcept;
 
+    // 이 객체의 fields를 연결마다 처음부터 보내는 레코드에만 싣는다. 만들 때, 그리고 역할이나
+    // 보이는 필드가 바뀌어 전체 상태를 다시 보낼 때다. 앞의 것은 이 목록으로 바뀐다. 비우면 다시
+    // 언제나 보낸다. 복제 필드의 조건을 실행 중에 바꾸는 길이다(NetCondition::InitialOnly는 타입의
+    // 것이다).
+    //
+    // 다음 BeginPass부터다. 켜든 끄든 그 패스에 담은 값이 아는 연결 모두에 한 번 확실히 간다.
+    // 필드의 새 값을 담을 메모리가 없으면 담을 때까지 앞의 목록이 남는다. 그래서 새 값을 쓰기 전에
+    // 부른다. 바꾸면 객체의 다른 필드도 처음부터 다시 가므로 자주 바꾸지 않는다.
+    //
+    // 실패하면 바뀌지 않는다. 바로 앞의 목록으로 되돌리는 것은 실패하지 않는다. 오류: 등록한 객체나
+    // 복제 필드가 아니면 NotFound, OutOfMemory.
+    ROCKS_NETREPLICATION_API Result<void> SetInitialOnlyFields(ObjectHandle object,
+                                                               Span<const Guid> fields) noexcept;
+
+    // child를 받는 연결이 언제나 parent도 받는지다. 지금의 연결이 아니라 필터·소유·그룹 설정으로
+    // 답하므로 연결 수와 무관하다. 어느 한쪽이라도 등록되지 않았으면 거짓이다.
+    ROCKS_NETREPLICATION_API bool IsSeenWith(NetObjectId child, NetObjectId parent) const noexcept;
+
     // 이 연결에 객체의 상태를 처음부터 다시 보낸다(받는 쪽이 checksum 불일치를 알렸을 때). 연결이
     // 객체를 모르면 아무것도 하지 않는다.
     ROCKS_NETREPLICATION_API void Resend(uint32 connection, NetObjectId id) noexcept;
@@ -275,6 +311,11 @@ public:
     // 상태를 담기 전에 파괴 요청된 객체는 오류 없이 등록을 푼다. subobject면 그것만 뺀다.
     ROCKS_NETREPLICATION_API Result<void> BeginPass(uint32 serverTick,
                                                     const NetValueContext& context) noexcept;
+
+    // 표시 없이 바뀐 필드를 찾는다(net.debug.verify_dirty). NetStateCapture::VerifyDirty와 같고 이
+    // 복제의 참조 변환을 쓴다. BeginPass가 성공한 뒤에 부른다. 아무것도 바꾸지 않는다.
+    ROCKS_NETREPLICATION_API Result<uint32> VerifyDirty(uint32 portion,
+                                                        const NetValueContext& context) noexcept;
 
     // 이 연결에 보낼 레코드를 State frame 하나에 담는다. 자리가 모자라 남은 것이 있으면 참이다(다음
     // 패킷으로 다시 부른다). 장부가 차서 멈췄으면 다음 패킷도 마찬가지이므로 거짓이다. 보낼 것이
@@ -331,6 +372,48 @@ public:
         return traffic_[schema];
     }
 
+    // 진단이다(Docs/Design/GameNetworking 6.42–6.44절). 상태를 바꾸지 않고 게임 코드를 부르지
+    // 않는다(NetServerReplicationText.cpp).
+
+    // 이 자리를 쓰는 객체의 번호다. 끝내는 중이거나 파괴의 확인을 기다리는 것도 준다. 빈 자리면
+    // null이다.
+    ROCKS_NETREPLICATION_API NetObjectId IdAt(uint32 index) const noexcept;
+
+    // 객체 하나의 설정과 부분, 필드의 값, 연결마다 아는 정도를 여러 줄로 쓴다. 필드의 값은 마지막
+    // 패스가 담은 것이다. options.connection을 주면 그 연결에 보이는 필드에 '*', 아직 확인받지
+    // 못한 필드에 '+'를 붙인다. 오류: IdAt이 주지 않는 번호면 NotFound, out의 것.
+    //
+    // 사용 예:
+    //   StringBuilder<> text(allocator);
+    //   replication.DescribeObject(replication.IdAt(12), {.connection = 3}, context, text);
+    ROCKS_NETREPLICATION_API Result<void> DescribeObject(NetObjectId id,
+                                                         const NetObjectTextOptions& options,
+                                                         const NetValueContext& context,
+                                                         StringBuilderBase& out) const noexcept;
+
+    // 이 연결이 가졌어야 할 상태를 쓴다. NetClientReplication::DescribeState와 앞의 세 줄만 다르면
+    // 두 쪽이 같다. 연결이 확인하지 않은 객체는 셋째 줄에 번호만 적는다. shownConnection은 글에
+    // 적을 연결 번호다. 오류: 없는 연결이면 NotFound, out의 것.
+    ROCKS_NETREPLICATION_API Result<void> DescribeState(uint32 connection, uint32 shownConnection,
+                                                        StringBuilderBase& out) const noexcept;
+
+    // 5초 넘게 등록하지 않은 객체를 가리켜 받는 쪽에 null로만 가는 필드를 타입의 필드마다 한 번
+    // 경고한다. 송신 패스마다 부른다. nowNs는 줄지 않는다. 배포 빌드에서는 하지 않는다.
+    ROCKS_NETREPLICATION_API void ReportMissingTargets(uint64 nowNs) noexcept;
+
+    // 다음 구간부터 객체와 필드마다 쓴 bit를 잴지다(net.stats.fields). 처음에는 재지 않는다.
+    ROCKS_NETREPLICATION_API void SetTrafficDetail(bool detailed) noexcept;
+
+    // 1초마다 구간을 닫는다. 송신 패스마다 부른다. 부르지 않으면 DescribeTraffic에 보일 것이 없다.
+    // nowNs는 줄지 않는다.
+    ROCKS_NETREPLICATION_API void AdvanceTraffic(uint64 nowNs) noexcept;
+
+    // 마지막으로 닫은 구간에서 많이 쓴 20줄이다. connection이 0이면 모든 연결을 더한다. 한 연결의
+    // 것과 객체와 필드는 SetTrafficDetail을 켠 구간에만 있다. 없으면 그 까닭을 쓴다. 오류: 없는
+    // 연결이면 NotFound, OutOfMemory, out의 것.
+    ROCKS_NETREPLICATION_API Result<void> DescribeTraffic(NetTrafficView view, uint32 connection,
+                                                          StringBuilderBase& out) const noexcept;
+
 private:
     enum class SlotState : uint8 {
         Free,
@@ -353,14 +436,22 @@ private:
         NetFieldMask opening{};
     };
 
+    // 처음부터 보내는 레코드에만 싣는 필드다. wanted가 다르면 새 값을 담은 패스에 바뀐다.
+    struct InitialOnlyFields {
+        ObjectHandle object{};
+        NetFieldMask fields{};
+        NetFieldMask wanted{};
+    };
+
     // 드문 설정이라 쓰는 객체만 갖는다.
     struct SlotOptions {
         explicit SlotOptions(Allocator& allocator) noexcept
-            : fieldGroups(allocator), closed(allocator) {
+            : fieldGroups(allocator), closed(allocator), initialOnly(allocator) {
         }
 
         Array<FieldGroup> fieldGroups;
         Array<ClosedFields> closed;
+        Array<InitialOnlyFields> initialOnly;
     };
 
     struct Slot {
@@ -388,7 +479,8 @@ private:
         NetObjectFilter filter = NetObjectFilter::Always;
         bool required = false;
         bool keepWhenOutOfScope = false;
-        bool touched = false; // touched_에 있다
+        bool touched = false;   // touched_에 있다
+        bool switching = false; // switching_에 있다
     };
 
     // 연결 하나의 객체 하나다. 객체가 없어져도 남아 회차를 이어 센다.
@@ -495,6 +587,8 @@ private:
         uint64 firstPacket = 0;
         // 상대가 아는 토큰 번호의 bitmap이다.
         Array<uint64> knownTokens;
+        // 이 복제에서 다시 쓰지 않는 번호다(NetTrafficMeter).
+        uint32 serial = 0;
         // 결말을 모르는 레코드의 수다.
         uint32 outstanding = 0;
         uint32 blocked = 0;
@@ -503,6 +597,8 @@ private:
     struct Written {
         uint32 index = 0;
         uint32 bits = 0;
+        // NetTrafficMeter에 적어 둔 이 레코드의 필드가 끝나는 곳이다.
+        usize fieldsEnd = 0;
     };
 
     enum class WriteOutcome : uint8 {
@@ -529,7 +625,7 @@ private:
     void RetireStopped() noexcept;
     void ClearSlot(uint32 index) noexcept;
     Slot* SlotOf(NetObjectId id) noexcept;
-    Result<void> TryAddPart(uint32 index, ObjectHandle object, uint32 serial,
+    Result<void> TryAddPart(uint32 index, ObjectHandle object, uint32 serial, TypeId as,
                             const NetValueContext& context) noexcept;
     Result<void> TryAddBasePart(uint32 index, const NetBasePart& part,
                                 const NetValueContext& context) noexcept;
@@ -545,6 +641,14 @@ private:
     void DropLostObjects(uint32 revision) noexcept;
     void DropSubobject(uint32 index, usize number, uint32 revision) noexcept;
     void ApplyTouched() noexcept;
+
+    // SetInitialOnlyFields의 뒷부분이다(NetServerReplicationInitial.cpp).
+
+    // 이 패스가 담은 객체의 목록을 바꾸고 처음부터 다시 보내게 한다.
+    void SwitchInitialOnly() noexcept;
+    // unread는 담지 못한 필드다. 바꿨으면 참이다.
+    static bool TrySwitch(InitialOnlyFields& entry, const NetFieldMask& unread) noexcept;
+    static void DropInitialOnly(Slot& slot, ObjectHandle object) noexcept;
 
     bool UsesGroup(const Slot& slot, NetGroupId group) const noexcept;
     bool HasFieldGroup(const Slot& slot, NetGroupId group) const noexcept;
@@ -577,10 +681,27 @@ private:
     WriteOutcome WriteMessage(uint32 number, Connection& connection, uint32 index,
                               NetMessageSender& sender, const NetValueContext& context) noexcept;
     void CommitWritten(Connection& connection, const NetValueContext& context) noexcept;
-    void CommitRecord(Connection& connection, uint32 index, usize bits,
-                      const NetValueContext& context) noexcept;
+    // [firstField, fieldsEnd)는 NetTrafficMeter에 적어 둔 이 레코드의 필드다.
+    void CommitRecord(Connection& connection, uint32 index, usize bits, usize firstField,
+                      usize fieldsEnd, const NetValueContext& context) noexcept;
     void SettleNothing(Connection& connection, uint32 index) noexcept;
     void ResolveItem(Connection& connection, const NetPacketItem& item, bool delivered) noexcept;
+
+    // 글이다(NetServerReplicationText.cpp).
+
+    void DescribePart(const Slot& slot, usize number, const NetObjectTextOptions& options,
+                      const NetValueContext& context, StringBuilderBase& out) const noexcept;
+    void DescribeConnection(uint32 number, uint32 index, const NetObjectTextOptions& options,
+                            StringBuilderBase& out) const noexcept;
+    // 연결이 이 객체를 모르는 까닭이다.
+    void NoteWhyUnknown(const Slot& slot, uint32 connection, NetTextNotes& notes) const noexcept;
+    // 연결이 지금 상태를 모두 확인했는지다.
+    bool HasConfirmed(const Connection& connection, uint32 index) const noexcept;
+    // 이 부분의 필드 가운데 InitialOnly이거나 그렇게 정한 것이다.
+    NetFieldMask InitialFieldsOf(const Slot& slot, const NetObjectPart& part) const noexcept;
+    // 이만큼 사이를 두고 훑는다. 두 번 이어서 보이면 알린다.
+    static constexpr uint64 MissingTargetNs = 5'000'000'000;
+    void NoteMissingTarget(NetStateRef user, uint32 field, uint64 target) noexcept;
 
     ObjectRegistry* registry_;
     ObjectAccessContext access_;
@@ -598,10 +719,19 @@ private:
     Array<Written> written_;
     // 다음 패스에 바뀐 것으로 칠 자리다. slots_만큼 자리를 잡아 둔다.
     Array<uint32> touched_;
+    // InitialOnlyFields::wanted를 기다리는 자리다. slots_만큼 자리를 잡아 둔다.
+    Array<uint32> switching_;
     // 메시지 하나를 만드는 자리다. 처음 쓸 때 잡는다.
     Array<uint8> message_;
     Array<uint8> sumScratch_;
     Array<NetSchemaTraffic> traffic_;
+    // TryInitialize가 만든다.
+    UniquePtr<NetTrafficMeter> meter_;
+    UniquePtr<NetFieldReports> missingTargets_;
+    // NetServerReplicationDesc::allowedMissing이다.
+    Array<Guid> allowedMissing_;
+    uint64 targetsSeenNs_ = 0;
+    uint32 lastConnectionSerial_ = 0;
     uint32 maxObjects_ = 0;
     uint32 maxGroups_ = 0;
     uint32 checksumInterval_ = 0;
