@@ -78,8 +78,8 @@ TEST(UiScreens_HardwareVisibilityShowsWithItsOwnVisibility) {
     {
         auto root = objects.ResolveForWrite<OverlayWidget>(access, rootId);
         REQUIRE(root);
-        REQUIRE(root.Value().Get().Value()->AddChild(objects, buttonId));
-        REQUIRE(root.Value().Get().Value()->AddChild(objects, hintId));
+        REQUIRE(root.Value().Get().Value()->AddAlignedChild(objects, buttonId, {}));
+        REQUIRE(root.Value().Get().Value()->AddAlignedChild(objects, hintId, {}));
         auto taken = root.Value().Get().Value()->TakeElement(objects);
         REQUIRE(taken);
         live = taken.Value();

@@ -261,7 +261,8 @@ TEST(UiWidget_ViewModelColorFollowsPath) {
 
     REQUIRE(ViewModelVectorSetStats(bench, model, second));
     CHECK(ViewModelVectorTint(bench, image) == ViewModelVectorGreen);
-    CHECK(ViewModelVectorReadBorder(bench, border).padding == Vec4{});
+    // 지연 결합이 아직 돌지 않아 테두리의 기본 여백이다.
+    CHECK(ViewModelVectorReadBorder(bench, border).padding == Vec4(4, 2, 4, 2));
     CHECK(ViewModelVectorFlush(bench, owner) == 1);
     CHECK(ViewModelVectorReadBorder(bench, border).padding == Margin);
     REQUIRE(ViewModelVectorSetTone(bench, first, ViewModelVectorRed));
