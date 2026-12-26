@@ -14,8 +14,8 @@
 // CPU가 구한 답과 견준다. 반투명 내용의 물체와 답은 MaterialScenePathTranslucency.h, 유리와 물의
 // 답은 MaterialScenePathMedium.h, 데칼과 그 답은 MaterialScenePathDecals.h, 해가 있는 하늘은
 // MaterialScenePathSky.h, 빛의 몫은 MaterialScenePathParts.h, 렌즈는 MaterialScenePathLens.h, 적응
-// 표본은 MaterialScenePathAdaptive.h에 있다. 광선을 추적하고 히트의 머티리얼을 평가하는 장치에서만
-// 돈다.
+// 표본은 MaterialScenePathAdaptive.h, 잡음 제거는 MaterialScenePathDenoiser.h에 있다. 광선을
+// 추적하고 히트의 머티리얼을 평가하는 장치에서만 돈다.
 //
 // 내용마다 첫 표본, 여덟째 표본까지, 목표 수까지 쌓은 그림, 다 쌓은 뒤의 그림, 다시 시작한 첫
 // 표본을 읽는다. 난수가 프레임 번호를 쓰지 않으므로 첫 표본 둘과 다 쌓은 그림 둘은 byte까지 같아야
@@ -61,6 +61,9 @@ enum class PathTracingSceneContent : rocks::uint8 {
     // Lights를 적응 표본으로 그린다. 뒤의 것은 문턱이 커서 최소 표본 수에서 모두 쉰다.
     Adaptive,
     AdaptiveStopped,
+    // 바닥이 거울인 방에서 잡음 제거의 안내 그림을 본다.
+    DenoisedAlbedo,
+    DenoisedNormal,
     Count
 };
 
@@ -122,6 +125,8 @@ struct PathTracingSceneReadback {
     }
 
     rocks::Array<rocks::uint8> images[PathTracingSceneImages];
+    // 잡음 제거기가 불린 수다.
+    rocks::uint32 denoises = 0;
 };
 
 using PathTracingSceneCheckFn = void (*)(bool, const char*) noexcept;

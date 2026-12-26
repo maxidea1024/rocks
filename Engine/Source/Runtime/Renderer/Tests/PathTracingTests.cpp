@@ -194,6 +194,15 @@ TEST(PathTracing_SystemSettingsOverrideTheView) {
     CHECK(render::PathTracingSettingsOf(post, system) == settings);
     system.adaptiveSampling = true;
     CHECK(render::PathTracingSettingsOf(post, system).adaptiveErrorThreshold == 0.25f);
+    // 잡음 제거는 다 쌓은 그림에 하므로 설정에 들지 않는다.
+    CHECK(render::PathTracingDenoiserEnabled(post, system));
+    system.denoiser = 0;
+    CHECK(!render::PathTracingDenoiserEnabled(post, system));
+    post.pathTracing.denoiser = false;
+    system.denoiser = -1;
+    CHECK(!render::PathTracingDenoiserEnabled(post, system));
+    system.denoiser = 1;
+    CHECK(render::PathTracingDenoiserEnabled(post, system));
     system.samplesPerPixel = 64;
     system.maxBounces = -1;
     system.maxPathIntensity = -1.0f;
@@ -294,7 +303,8 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                           {"render.path_tracing.decal_roughness_cutoff", "0.5"},
                                           {"render.path_tracing.sky_light_sampling", "false"},
                                           {"render.path_tracing.adaptive_sampling", "true"},
-                                          {"render.path_tracing.adaptive_error_threshold", "0.5"}};
+                                          {"render.path_tracing.adaptive_error_threshold", "0.5"},
+                                          {"render.path_tracing.denoiser", "0"}};
     for (const auto& assignment : assignments) {
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                       assignment[1]));
@@ -310,7 +320,8 @@ TEST(PathTracing_SystemSettingsFromCVars) {
                                       {"render.path_tracing.max_transparent_layers", "65"},
                                       {"render.path_tracing.decal_roughness_cutoff", "-0.1"},
                                       {"render.path_tracing.decal_roughness_cutoff", "1.1"},
-                                      {"render.path_tracing.adaptive_error_threshold", "0"}};
+                                      {"render.path_tracing.adaptive_error_threshold", "0"},
+                                      {"render.path_tracing.denoiser", "2"}};
     for (const auto& assignment : refused) {
         CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", assignment[0],
                                      assignment[1]));
@@ -326,6 +337,7 @@ TEST(PathTracing_SystemSettingsFromCVars) {
     CHECK(settings.decalRoughnessCutoff == 0.5f && !settings.skyLightSampling);
     CHECK(settings.emissiveMaterials == 0 && settings.referenceDepthOfField == 1);
     CHECK(settings.adaptiveSampling && settings.adaptiveErrorThreshold == 0.5f);
+    CHECK(settings.denoiser == 0);
 }
 
 // 반투명한 구획이 있는 장면만 지나갈 여유를 더한다(10.13.2절).
@@ -551,6 +563,27 @@ TEST(PathTracingHistory_ReplacesTheStats) {
     REQUIRE(bench.list.Find(ViewOf(3)) != nullptr);
     REQUIRE(bench.Record(3, true, true, {}, {}, bench.Texture(false)) && bench.Begin());
     CHECK(bench.list.Find(ViewOf(3)) == nullptr && bench.retired.Size() == 9);
+}
+
+// 안내 그림과 잡음을 없앤 그림은 새 표본을 담을 때 함께 놓는다(11.5절).
+TEST(PathTracingHistory_ReplacesTheDenoisedImage) {
+    HistoryBench bench;
+    REQUIRE(bench.Record(3));
+    render::PathTracingHistory* const history = bench.list.Find(ViewOf(3));
+    REQUIRE(history != nullptr);
+    const render::RenderHandle images[] = {bench.Texture(true), bench.Texture(true),
+                                           bench.Texture(true)};
+    history->albedo = images[0];
+    history->normal = images[1];
+    history->denoised = images[2];
+    REQUIRE(bench.AddView(3, false) && bench.Begin());
+    REQUIRE(bench.list.Find(ViewOf(3)) != nullptr && bench.retired.IsEmpty());
+    REQUIRE(bench.Record(3) && bench.retired.Size() == 5);
+    for (uint32 index = 0; index < 3; ++index) {
+        CHECK(bench.retired[2 + index] == images[index]);
+    }
+
+    CHECK(bench.list.Find(ViewOf(3))->denoised.IsNull());
 }
 
 // 끊긴 view, 사라진 view, 준비되지 않은 텍스처는 버린다. 버린 handle은 모두 놓는다.

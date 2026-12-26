@@ -24,14 +24,9 @@ constexpr double MirrorSunCosine = 0.9;
 constexpr double MirrorSkyTolerance = 0.05;
 constexpr double MirrorBlackLimit = 0.02;
 
-enum class MirrorView : uint8 {
-    Sky,
-    Object,
-    Mixed
-};
+} // namespace
 
-// 바닥이 비추는 것이다.
-MirrorView MirroredOf(const Vec3d& position, const Vec3d& direction) noexcept {
+PathMirrorView PathMirroredOf(const Vec3d& position, const Vec3d& direction) noexcept {
     uint32 found = 0;
     uint32 rays = 0;
     for (const double x : {-MirrorSpread, 0.0, MirrorSpread}) {
@@ -43,10 +38,14 @@ MirrorView MirroredOf(const Vec3d& position, const Vec3d& direction) noexcept {
         }
     }
 
-    return found == 0 ? MirrorView::Sky : (found == rays ? MirrorView::Object : MirrorView::Mixed);
+    return found == 0 ? PathMirrorView::Sky
+                      : (found == rays ? PathMirrorView::Object : PathMirrorView::Mixed);
 }
 
-} // namespace
+double PathMirrorReflectanceOf(const Vec3d& direction) noexcept {
+    const double grazing = platform::PlatformMath::Pow(1.0 - direction.z, 5.0);
+    return math::Lerp(MirrorPartReflectance, 1.0, grazing);
+}
 
 render::PostPathTracingParts PathPartsOf(PathTracingSceneContent content) noexcept {
     render::PostPathTracingParts parts;
@@ -103,14 +102,13 @@ void CheckPathMirrorWithoutBounces(const PathTracingSceneReadback& run,
 
             const Vec3d value = radia_test::PixelColor(run.Of(PathTracingSceneImage::Full),
                                                        usize{row} * width + column);
-            const MirrorView seen = MirroredOf(hit.position, mirrored);
-            if (seen == MirrorView::Sky) {
-                const double grazing = platform::PlatformMath::Pow(1.0 - mirrored.z, 5.0);
-                const Vec3d expected = sky * math::Lerp(MirrorPartReflectance, 1.0, grazing);
+            const PathMirrorView seen = PathMirroredOf(hit.position, mirrored);
+            if (seen == PathMirrorView::Sky) {
+                const Vec3d expected = sky * PathMirrorReflectanceOf(mirrored);
                 skyError =
                     math::Max(skyError, radia_test::LargestRelativeError(value, expected, 0.05));
                 ++skies;
-            } else if (seen == MirrorView::Object) {
+            } else if (seen == PathMirrorView::Object) {
                 brightest = math::Max(brightest, value.MaxComponent());
                 ++objects;
             }

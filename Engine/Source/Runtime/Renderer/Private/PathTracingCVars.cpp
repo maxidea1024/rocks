@@ -86,16 +86,23 @@ constinit CVar<float> AdaptiveErrorThresholdVar =
               "this value (UE r.PathTracing.AdaptiveSampling.ErrorThreshold).")
         .Range(0.000001f, 1.0f);
 
+constinit CVar<int32> DenoiserVar =
+    cvar::Var("render.path_tracing.denoiser", Defaults.denoiser)
+        .Help("Remove the noise that is left after the last sample. Needs a plugin that provides a "
+              "denoiser. 0 is off and 1 is on in every view. -1 uses the setting of the view (UE "
+              "r.PathTracing.Denoiser).")
+        .Range(-1, 1);
+
 } // namespace path_tracing_cvars_detail
 
 Result<void> RegisterPathTracingCVars(config::ConfigContext& context) noexcept {
     namespace cvars = path_tracing_cvars_detail;
-    return context.Register(cvars::EnabledVar, cvars::SamplesPerPixelVar, cvars::MaxBouncesVar,
-                            cvars::FilterWidthVar, cvars::MaxPathIntensityVar,
-                            cvars::EmissiveMaterialsVar, cvars::ReferenceDepthOfFieldVar,
-                            cvars::ApproximateCausticsVar, cvars::MaxTransparentLayersVar,
-                            cvars::DecalRoughnessCutoffVar, cvars::SkyLightSamplingVar,
-                            cvars::AdaptiveSamplingVar, cvars::AdaptiveErrorThresholdVar);
+    return context.Register(
+        cvars::EnabledVar, cvars::SamplesPerPixelVar, cvars::MaxBouncesVar, cvars::FilterWidthVar,
+        cvars::MaxPathIntensityVar, cvars::EmissiveMaterialsVar, cvars::ReferenceDepthOfFieldVar,
+        cvars::ApproximateCausticsVar, cvars::MaxTransparentLayersVar,
+        cvars::DecalRoughnessCutoffVar, cvars::SkyLightSamplingVar, cvars::AdaptiveSamplingVar,
+        cvars::AdaptiveErrorThresholdVar, cvars::DenoiserVar);
 }
 
 PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
@@ -114,6 +121,7 @@ PathTracingSystemSettings PathTracingSystemSettingsFromCVars() noexcept {
     settings.skyLightSampling = cvars::SkyLightSamplingVar.Get();
     settings.adaptiveSampling = cvars::AdaptiveSamplingVar.Get();
     settings.adaptiveErrorThreshold = cvars::AdaptiveErrorThresholdVar.Get();
+    settings.denoiser = cvars::DenoiserVar.Get();
     return settings;
 }
 

@@ -235,6 +235,8 @@ ROCKS_RAY_SCENE_CONSTANT RayTracedGiOcclusionRow = 4u;
 // ---- 경로 추적(10장, PathTracing/PathTracingCommon.rsh) ----
 // 광선마다의 빛이다: 노출을 곱하지 않은 radiance와 곧게 온 광선이 처음 맞은 불투명한 면의 장치 깊이(0 = 없음)의 float 넷.
 ROCKS_RAY_SCENE_CONSTANT PathTracingLightBytes = 16u;
+// 잡음 제거의 안내다(PathTracing/PathTracingGuides.rsh, 11.5절): 색 rgb와 0, world 법선과 0이다. 모든 빛 뒤에 놓는다.
+ROCKS_RAY_SCENE_CONSTANT PathTracingGuideBytes = 32u;
 // 광선이 지나는 매질(PathTracing/PathTracingMedium.rsh, 10.14.4절)이다: 소멸 계수 rgb와 위상 g, 산란 계수 rgb의 half다. 광선의
 // 것은 모든 RayPath의 뒤에 온다.
 ROCKS_RAY_SCENE_CONSTANT PathTracingMediumBytes = 16u;
@@ -260,6 +262,8 @@ ROCKS_RAY_SCENE_CONSTANT PathTracingScatteringParts = 2016u;
 // 픽셀마다 표본 수가 다르고, 다 모인 픽셀은 쉰다(11.4절). 표본이 PathTracingAdaptiveSamples보다 적은 픽셀은 쉬지 않는다.
 ROCKS_RAY_SCENE_CONSTANT PathTracingAdaptive = 4096u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingAdaptiveSamples = 8u;
+// 잡음 제거의 안내 그림도 쌓는다(11.5절).
+ROCKS_RAY_SCENE_CONSTANT PathTracingGuides = 8192u;
 // 하늘의 테이블을 만드는 CS가 할 일이다(11.1.1절): 잎을 잰다, 자식 넷을 더한다, 잎에서 평균을 뺀다.
 ROCKS_RAY_SCENE_CONSTANT PathTracingSkyMeasure = 0u;
 ROCKS_RAY_SCENE_CONSTANT PathTracingSkyGather = 1u;

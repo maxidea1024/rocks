@@ -214,7 +214,8 @@ public:
     // 엔진 실행은 RendererStartupSettingsFromCVars, 설정이 없는 화면 시험은 기본값을 준다).
     ScreenHost(Allocator& allocator, graphics::Device& device, const render::EngineShaderHost& host,
                const render::RendererStartupSettings& startup,
-               const render::TemporalUpscalerRegistry* upscalers = nullptr) noexcept;
+               const render::TemporalUpscalerRegistry* upscalers = nullptr,
+               const render::PathTracingDenoiserRegistry* denoisers = nullptr) noexcept;
     // 시작했으면 Shutdown을 부른다(종료 hook이 이미 닫았으면 아무 일도 하지 않는다).
     ~ScreenHost() noexcept;
     ScreenHost(const ScreenHost&) = delete;

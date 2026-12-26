@@ -40,6 +40,11 @@ PathTracingSettings PathTracingSettingsOf(const PostSettings& post,
     return settings;
 }
 
+bool PathTracingDenoiserEnabled(const PostSettings& post,
+                                const PathTracingSystemSettings& system) noexcept {
+    return SwitchOf(system.denoiser, post.pathTracing.denoiser);
+}
+
 PathTracingLens PathTracingLensOf(const RenderView& view) noexcept {
     PathTracingLens lens;
     if (!ReferenceDepthOfFieldEnabled(view)) {

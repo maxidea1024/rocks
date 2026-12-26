@@ -6,6 +6,7 @@
 
 #include "MaterialScenePathAdaptive.h"
 #include "MaterialScenePathDecals.h"
+#include "MaterialScenePathDenoiser.h"
 #include "MaterialScenePathLens.h"
 #include "MaterialScenePathMedium.h"
 #include "MaterialScenePathParts.h"
@@ -73,7 +74,7 @@ bool IsRoom(PathTracingSceneContent content) noexcept {
     return content == PathTracingSceneContent::Room ||
            content == PathTracingSceneContent::DirectOnly ||
            content == PathTracingSceneContent::BouncedOnly ||
-           content == PathTracingSceneContent::DiffuseBounces;
+           content == PathTracingSceneContent::DiffuseBounces || PathSceneIsDenoised(content);
 }
 
 // 바닥 하나를 모든 광원이 비추는 내용이다.
@@ -377,6 +378,10 @@ const char* PathTracingSceneName(PathTracingSceneContent content) noexcept {
         return "every kind of light with adaptive sampling";
     case PathTracingSceneContent::AdaptiveStopped:
         return "adaptive sampling that stops early";
+    case PathTracingSceneContent::DenoisedAlbedo:
+        return "a denoiser that shows the albedo guide";
+    case PathTracingSceneContent::DenoisedNormal:
+        return "a denoiser that shows the normal guide";
     case PathTracingSceneContent::Count:
         break;
     }
@@ -400,6 +405,8 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
     case PathTracingSceneContent::DirectOnly:
     case PathTracingSceneContent::BouncedOnly:
     case PathTracingSceneContent::DiffuseBounces:
+    case PathTracingSceneContent::DenoisedAlbedo:
+    case PathTracingSceneContent::DenoisedNormal:
         return object < RadiaSceneObjects;
     case PathTracingSceneContent::Layers:
     case PathTracingSceneContent::FewLayers:
@@ -417,7 +424,7 @@ bool PathTracingSceneShows(PathTracingSceneContent content, uint32 object) noexc
 }
 
 bool PathTracingSceneMirrorsFloor(PathTracingSceneContent content) noexcept {
-    return content == PathTracingSceneContent::DiffuseBounces;
+    return content == PathTracingSceneContent::DiffuseBounces || PathSceneIsDenoised(content);
 }
 
 bool PathTracingSceneHasSky(PathTracingSceneContent content) noexcept {
@@ -453,6 +460,8 @@ uint32 PathTracingSceneLights(PathTracingSceneContent content) noexcept {
     case PathTracingSceneContent::DirectOnly:
     case PathTracingSceneContent::BouncedOnly:
     case PathTracingSceneContent::DiffuseBounces:
+    case PathTracingSceneContent::DenoisedAlbedo:
+    case PathTracingSceneContent::DenoisedNormal:
     case PathTracingSceneContent::ColoredShadows:
     case PathTracingSceneContent::Decals:
         return 1;
@@ -598,6 +607,10 @@ void CheckPathTracingScene(PathTracingSceneContent content, const PathTracingSce
         break;
     case PathTracingSceneContent::Lens:
         CheckPathLens(run, check);
+        break;
+    case PathTracingSceneContent::DenoisedAlbedo:
+    case PathTracingSceneContent::DenoisedNormal:
+        CheckPathDenoised(content, run, check);
         break;
     case PathTracingSceneContent::AdaptiveStopped:
         break;

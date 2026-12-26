@@ -54,7 +54,7 @@ constexpr uint32 PathTracingRayBytes =
 constexpr uint32 PathTracingPathBytes = RayPathBytes + PathTracingMediumBytes;
 static_assert(RayHitRecordBytes <= PathTracingRayBytes && RayHitPlaceBytes <= PathTracingRayBytes &&
               PathTracingPathBytes <= PathTracingRayBytes &&
-              PathTracingLightBytes <= PathTracingRayBytes);
+              PathTracingLightBytes + PathTracingGuideBytes <= PathTracingRayBytes);
 
 using PathTracingRecorder = radia_probe::Recorder<PathTracingParameters, PathTracingConstants>;
 
@@ -82,11 +82,16 @@ graphics::PipelineBindingNames PathTracingNames() noexcept {
     return names;
 }
 
-// 통계를 쓰는 CS 둘의 이름이다. 히트를 쓰지 않으므로 그 자리에 통계를 둔다.
-graphics::PipelineBindingNames PathTracingStatsNames() noexcept {
+// 그림만 쓰는 CS 둘(누적, 통계 줄이기)의 이름이다. 광선의 버퍼를 쓰지 않으므로 그 자리에 통계와
+// 안내 그림을 둔다.
+graphics::PipelineBindingNames PathTracingImageNames() noexcept {
     graphics::PipelineBindingNames names = PathTracingNames();
     names.writableBuffers[0] = {};
+    names.writableBuffers[1] = {};
+    names.writableBuffers[2] = {};
     names.writableTextures[0] = PathTracingStatsOutputName;
+    names.writableTextures[1] = PathTracingAlbedoOutputName;
+    names.writableTextures[2] = PathTracingNormalOutputName;
     return names;
 }
 
@@ -98,7 +103,8 @@ struct PathTracingStreams {
     GraphBuffer lights;
 };
 
-Result<PathTracingStreams> CreatePathTracingStreams(RenderGraph& graph, uint64 rays) noexcept {
+Result<PathTracingStreams> CreatePathTracingStreams(RenderGraph& graph, uint64 rays,
+                                                    bool guides) noexcept {
     struct Request {
         GraphBuffer* target;
         uint32 bytes;
@@ -109,7 +115,9 @@ Result<PathTracingStreams> CreatePathTracingStreams(RenderGraph& graph, uint64 r
     const Request requests[] = {{&streams.hits, RayHitRecordBytes, "PathTracingHits"},
                                 {&streams.places, RayHitPlaceBytes, "PathTracingHitPlaces"},
                                 {&streams.paths, PathTracingPathBytes, "PathTracingPaths"},
-                                {&streams.lights, PathTracingLightBytes, "PathTracingLights"}};
+                                {&streams.lights,
+                                 PathTracingLightBytes + (guides ? PathTracingGuideBytes : 0u),
+                                 "PathTracingLights"}};
     for (const Request& request : requests) {
         auto made = radia_lighting::CreateRawBuffer(graph, rays * (request.bytes / sizeof(uint32)),
                                                     request.name);
@@ -124,12 +132,15 @@ Result<PathTracingStreams> CreatePathTracingStreams(RenderGraph& graph, uint64 r
 }
 
 bool HasPathTracingInputs(const PathTracingInputs& inputs) noexcept {
-    const bool history = !inputs.historyColor.IsNull() && !inputs.historyBackground.IsNull();
+    const bool stats = inputs.settings.adaptiveErrorThreshold > 0.0f;
+    const bool history =
+        !inputs.historyColor.IsNull() && !inputs.historyBackground.IsNull() &&
+        (!stats || !inputs.historyStats.IsNull()) &&
+        (!inputs.guides || (!inputs.historyAlbedo.IsNull() && !inputs.historyNormal.IsNull()));
     return inputs.renderSize.x > 0 && inputs.renderSize.y > 0 && inputs.bindings != nullptr &&
            !inputs.scene.scene.IsNull() && inputs.lighting != nullptr &&
            inputs.lighting->surfaces != nullptr && !inputs.skyCube.IsNull() &&
-           (inputs.sample == 0 || (history && (inputs.settings.adaptiveErrorThreshold <= 0.0f ||
-                                               !inputs.historyStats.IsNull())));
+           (inputs.sample == 0 || history);
 }
 
 // source가 있으면 그것을, 없으면 0만 담은 작은 버퍼를 읽는 view다.
@@ -171,15 +182,20 @@ MakePathTracingParameters(RenderGraph& graph, const PathTracingInputs& inputs,
     parameters->rayGeometries.view = inputs.scene.geometries;
     parameters->rayTriangles.view = inputs.scene.triangles;
 
-    // 적응 표본이 아니면 누적하는 CS가 쓰지 않는다. 자리만 묶는다.
-    const bool adaptive = !targets.stats.IsNull();
-    auto unused = adaptive ? Result<GraphTexture>::Success(targets.stats)
-                           : post_pass::CreateTexture(graph, IntVec2(1, 1), 1,
-                                                      graphics::PixelFormat::RGBA32Float,
-                                                      "PathTracingNoStats");
-    auto stats =
-        unused ? post_pass::CreateMipView(graph, unused.Value(), 0, graphics::ViewAccess::ReadWrite)
-               : Result<GraphTextureView>::Failure(unused.Error());
+    // 끈 그림은 누적하는 CS가 쓰지 않는다. 그 자리에 작은 텍스처 하나를 묶는다.
+    GraphTexture unused;
+    if (targets.stats.IsNull() || targets.albedo.IsNull()) {
+        auto made = post_pass::CreateTexture(
+            graph, IntVec2(1, 1), 1, graphics::PixelFormat::RGBA32Float, "PathTracingNoImage");
+        if (!made) {
+            return Out::Failure(made.Error());
+        }
+
+        unused = made.Value();
+    }
+
+    auto stats = post_pass::CreateMipView(graph, targets.stats.IsNull() ? unused : targets.stats, 0,
+                                          graphics::ViewAccess::ReadWrite);
     if (!stats) {
         return Out::Failure(stats.Error());
     }
@@ -196,6 +212,10 @@ MakePathTracingParameters(RenderGraph& graph, const PathTracingInputs& inputs,
     parameters->pathTracingColorOutput.view = views.Write(targets.color);
     parameters->pathTracingBackgroundOutput.view = views.Write(targets.background);
     parameters->pathTracingStatsOutput.view = stats.Value();
+    parameters->pathTracingAlbedoOutput.view =
+        views.Write(targets.albedo.IsNull() ? unused : targets.albedo);
+    parameters->pathTracingNormalOutput.view =
+        views.Write(targets.normal.IsNull() ? unused : targets.normal);
     // 0만 담은 매질은 매질이 없는 자리다.
     auto medium = ReadOrZeros(graph, views, targets.medium, "PathTracingNoStartMedium");
     auto skyTable = ReadOrZeros(graph, views, targets.skyTable, "PathTracingNoSkyTable");
@@ -364,26 +384,32 @@ Result<void> AddPathTracingFirstSample(const SceneGpuFrame& frame,
     return Result<void>::Success();
 }
 
-// 첫 표본은 이력을 읽지 않고, 적응 표본이 아니면 통계를 읽지 않는다. 그 자리에 묶을 텍스처 하나를
-// 둔다.
+// 첫 표본은 이력을 읽지 않고, 끈 그림은 언제나 읽지 않는다. 그 자리에 묶을 텍스처 하나를 둔다.
 Result<void> FillPathTracingHistory(RenderGraph& graph, const PathTracingInputs& inputs,
                                     PathTracingParameters& out) noexcept {
-    const bool continues = inputs.sample != 0;
-    const bool adaptive = continues && !inputs.historyStats.IsNull();
-    GraphTexture none;
-    if (!adaptive) {
-        auto empty = post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::RGBA32Float,
-                                                "PathTracingNoHistory");
-        if (!empty) {
-            return Result<void>::Failure(empty.Error());
-        }
+    struct Read {
+        GraphTexture history;
+        GraphTexture* bound;
+    };
 
-        none = empty.Value();
+    const Read reads[] = {{inputs.historyColor, &out.pathTracingHistoryColor.texture},
+                          {inputs.historyBackground, &out.pathTracingHistoryBackground.texture},
+                          {inputs.historyStats, &out.pathTracingHistoryStats.texture},
+                          {inputs.guides ? inputs.historyAlbedo : GraphTexture{},
+                           &out.pathTracingHistoryAlbedo.texture},
+                          {inputs.guides ? inputs.historyNormal : GraphTexture{},
+                           &out.pathTracingHistoryNormal.texture}};
+    auto none = post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::RGBA32Float,
+                                           "PathTracingNoHistory");
+    if (!none) {
+        return Result<void>::Failure(none.Error());
     }
 
-    out.pathTracingHistoryColor.texture = continues ? inputs.historyColor : none;
-    out.pathTracingHistoryBackground.texture = continues ? inputs.historyBackground : none;
-    out.pathTracingHistoryStats.texture = adaptive ? inputs.historyStats : none;
+    for (const Read& read : reads) {
+        const bool exists = inputs.sample != 0 && !read.history.IsNull();
+        *read.bound = exists ? read.history : none.Value();
+    }
+
     return Result<void>::Success();
 }
 
@@ -404,7 +430,7 @@ uint32 PathTracingFlagsOf(const PathTracingInputs& inputs, uint32 trace, uint32 
            (inputs.settings.approximateCaustics ? PathTracingRoughens : 0u) |
            (inputs.sample != 0 ? PathTracingBlendsHistory : 0u) |
            (inputs.settings.adaptiveErrorThreshold > 0.0f ? PathTracingAdaptive : 0u) |
-           PathTracingPartsOf(inputs.settings);
+           (inputs.guides ? PathTracingGuides : 0u) | PathTracingPartsOf(inputs.settings);
 }
 
 // 띠 하나의 표본을 구해 이력에 섞는다(10.3절). shared는 표면이 빈 자원이다.
@@ -457,7 +483,7 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
     }
 
     recorder.SetParameters(&shared);
-    recorder.Add(shaders.accumulate, PathTracingStatsNames(), PathTracingAccumulatePassName,
+    recorder.Add(shaders.accumulate, PathTracingImageNames(), PathTracingAccumulatePassName,
                  groups);
     return recorder.Status();
 }
@@ -466,7 +492,7 @@ Result<void> AddPathTracingBand(const SceneGpuFrame& frame, const PathTracingSha
 Result<void> AddPathTracingStatsMips(const SceneGpuFrame& frame, const PathTracingShaders& shaders,
                                      const PathTracingInputs& inputs, GraphTexture stats) noexcept {
     RenderGraph& graph = frame.graph;
-    const graphics::PipelineBindingNames names = PathTracingStatsNames();
+    const graphics::PipelineBindingNames names = PathTracingImageNames();
     const uint32 mips = PathTracingStatsMips(inputs.renderSize);
     PathTracingConstants constants{};
     PathTracingRecorder recorder(frame, nullptr, constants, *inputs.bindings);
@@ -496,6 +522,40 @@ Result<void> AddPathTracingStatsMips(const SceneGpuFrame& frame, const PathTraci
     }
 
     return recorder.Status();
+}
+
+// 이번 표본까지의 그림을 담을 텍스처들이다.
+Result<void> CreatePathTracingImages(RenderGraph& graph, const PathTracingInputs& inputs,
+                                     PathTracingTargets& targets) noexcept {
+    struct Request {
+        GraphTexture* target;
+        bool wanted;
+        uint32 mips;
+        const char* name;
+    };
+
+    const bool adaptive = inputs.settings.adaptiveErrorThreshold > 0.0f;
+    const Request requests[] = {
+        {&targets.color, true, 1, "PathTracingColor"},
+        {&targets.background, true, 1, "PathTracingBackground"},
+        {&targets.stats, adaptive, PathTracingStatsMips(inputs.renderSize), "PathTracingStats"},
+        {&targets.albedo, inputs.guides, 1, "PathTracingAlbedo"},
+        {&targets.normal, inputs.guides, 1, "PathTracingNormal"}};
+    for (const Request& request : requests) {
+        if (!request.wanted) {
+            continue;
+        }
+
+        auto made = post_pass::CreateTexture(graph, inputs.renderSize, request.mips,
+                                             graphics::PixelFormat::RGBA32Float, request.name);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        *request.target = made.Value();
+    }
+
+    return Result<void>::Success();
 }
 
 // pass가 값으로 잡는 기록이다.
@@ -576,16 +636,16 @@ Result<void> OpenPathTracing(Allocator& allocator, ShaderSet& shaders,
 
     PathTracingShaders opened;
     const graphics::PipelineBindingNames names = PathTracingNames();
-    const graphics::PipelineBindingNames statsNames = PathTracingStatsNames();
+    const graphics::PipelineBindingNames imageNames = PathTracingImageNames();
     const Request requests[] = {
         {PathTracingCameraRaysComputeType, opened.cameraRays, names},
         {PathTracingTraceComputeType, opened.trace, names},
         {PathTracingShadeComputeType, opened.shade, names},
-        {PathTracingAccumulateComputeType, opened.accumulate, statsNames},
+        {PathTracingAccumulateComputeType, opened.accumulate, imageNames},
         {PathTracingStartMediumTraceComputeType, opened.startMediumTrace, names},
         {PathTracingStartMediumGatherComputeType, opened.startMediumGather, names},
         {PathTracingSkyTableComputeType, opened.skyTable, names},
-        {PathTracingStatsReduceComputeType, opened.statsReduce, statsNames}};
+        {PathTracingStatsReduceComputeType, opened.statsReduce, imageNames}};
     for (const Request& request : requests) {
         auto made = radia_trace::OpenRayPass<PathTracingParameters>(
             allocator, shaders, slots, request.type, 0, request.names, request.target);
@@ -672,26 +732,9 @@ Result<PathTracingTargets> AddPathTracingPasses(const SceneGpuFrame& frame,
     }
 
     RenderGraph& graph = frame.graph;
-    auto color = post_pass::CreateTexture(graph, inputs.renderSize, 1,
-                                          graphics::PixelFormat::RGBA32Float, "PathTracingColor");
-    auto background = post_pass::CreateTexture(
-        graph, inputs.renderSize, 1, graphics::PixelFormat::RGBA32Float, "PathTracingBackground");
-    if (!color || !background) {
-        return Out::Failure(!color ? color.Error() : background.Error());
-    }
-
     PathTracingTargets targets;
-    targets.color = color.Value();
-    targets.background = background.Value();
-    if (inputs.settings.adaptiveErrorThreshold > 0.0f) {
-        auto stats = post_pass::CreateTexture(
-            graph, inputs.renderSize, PathTracingStatsMips(inputs.renderSize),
-            graphics::PixelFormat::RGBA32Float, "PathTracingStats");
-        if (!stats) {
-            return Out::Failure(stats.Error());
-        }
-
-        targets.stats = stats.Value();
+    if (auto created = CreatePathTracingImages(graph, inputs, targets); !created) {
+        return Out::Failure(created.Error());
     }
 
     if (inputs.sample == 0) {
@@ -705,8 +748,9 @@ Result<PathTracingTargets> AddPathTracingPasses(const SceneGpuFrame& frame,
     }
 
     const uint32 rows = static_cast<uint32>(inputs.renderSize.y);
-    auto streams = CreatePathTracingStreams(graph, static_cast<uint64>(inputs.renderSize.x) *
-                                                       static_cast<uint64>(bandRows));
+    auto streams = CreatePathTracingStreams(
+        graph, static_cast<uint64>(inputs.renderSize.x) * static_cast<uint64>(bandRows),
+        inputs.guides);
     if (!streams) {
         return Out::Failure(streams.Error());
     }
@@ -737,6 +781,30 @@ Result<PathTracingTargets> AddPathTracingPasses(const SceneGpuFrame& frame,
     return Out::Success(targets);
 }
 
+Result<GraphTexture> AddPathTracingDenoise(const SceneGpuFrame& frame,
+                                           PathTracingDenoiser& denoiser,
+                                           const PathTracingTargets& traced,
+                                           IntVec2 renderSize) noexcept {
+    if (traced.color.IsNull() || traced.albedo.IsNull() || traced.normal.IsNull()) {
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto output = post_pass::CreateTexture(
+        frame.graph, renderSize, 1, graphics::PixelFormat::RGBA32Float, "PathTracingDenoised");
+    if (!output) {
+        return output;
+    }
+
+    PathTracingDenoiserInputs inputs;
+    inputs.color = traced.color;
+    inputs.albedo = traced.albedo;
+    inputs.normal = traced.normal;
+    inputs.output = output.Value();
+    inputs.size = renderSize;
+    auto added = denoiser.AddPasses(frame, inputs);
+    return added ? Move(output) : Result<GraphTexture>::Failure(added.Error());
+}
+
 Result<void> AddPathTracingCompositePass(const SceneGpuFrame& frame,
                                          const PathTracingShaders& shaders,
                                          const PathTracingCompositeInputs& inputs) noexcept {
@@ -758,7 +826,9 @@ Result<void> AddPathTracingCompositePass(const SceneGpuFrame& frame,
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    const GraphTexture radiance = inputs.denoised.IsNull() ? inputs.traced.color : inputs.denoised;
     parameters->pathTracingColor.texture = inputs.traced.color;
+    parameters->pathTracingRadiance.texture = radiance;
     parameters->pathTracingBackground.texture = inputs.traced.background;
     parameters->aerialPerspectiveVolume.texture = inputs.aerialPerspective;
 
@@ -773,6 +843,7 @@ Result<void> AddPathTracingCompositePass(const SceneGpuFrame& frame,
     accesses.ColorTarget(color)
         .DepthTarget(depth)
         .Texture(inputs.traced.color, graphics::ResourceAccess::SrvGraphics)
+        .Texture(radiance, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.traced.background, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.aerialPerspective, graphics::ResourceAccess::SrvGraphics);
 

@@ -1,8 +1,11 @@
+#include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
+#include <Core/Move.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/PathTracingGpu.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
+#include <Renderer/RendererLog.h>
 #include <Renderer/SceneGpuFrame.h>
 
 #include "OwnedBuffer.h"
@@ -45,39 +48,48 @@ Result<RenderHandle> KeepBuffer(RenderGraph& graph, RenderHandle kept, GraphBuff
     return handle;
 }
 
+// 이력에 담는 그림 하나다. 끈 그림의 texture나 handle은 null이다.
+struct PathTracingImage {
+    GraphTexture* texture;
+    RenderHandle* handle;
+    const char* name;
+};
+
 // 이번 그림을 다음 프레임에 넘긴다.
 Result<void> RecordPathTracing(const SceneGpuFrame& frame, ViewId view,
                                const PathTracingAccumulation& accumulation,
-                               const PathTracingTargets& traced, const KeptPathTracingBuffers& kept,
+                               PathTracingTargets& traced, const KeptPathTracingBuffers& kept,
                                PathTracingHistoryList& list) noexcept {
-    auto color = frame.graph.ExportTexture(traced.color);
-    if (!color) {
-        return Result<void>::Failure(color.Error());
-    }
-
     PathTracingHistory history;
     history.view = view;
-    history.color = color.Value();
     history.accumulation = accumulation;
     history.skyLevels = traced.skyLevels;
-    KeptPathTracingBuffers exported;
-    auto background = frame.graph.ExportTexture(traced.background);
-    history.background = background ? background.Value() : RenderHandle{};
-    ErrorCode error = background ? ErrorCode::None : background.Error();
-    if (error == ErrorCode::None && !traced.stats.IsNull()) {
-        auto stats = frame.graph.ExportTexture(traced.stats);
-        history.stats = stats ? stats.Value() : RenderHandle{};
-        error = stats ? ErrorCode::None : stats.Error();
+    ErrorCode error = ErrorCode::None;
+    const PathTracingImage images[] = {
+        {&traced.color, &history.color, "PathTracingColor"},
+        {&traced.background, &history.background, "PathTracingBackground"},
+        {&traced.stats, &history.stats, "PathTracingStats"},
+        {&traced.albedo, &history.albedo, "PathTracingAlbedo"},
+        {&traced.normal, &history.normal, "PathTracingNormal"}};
+    for (const PathTracingImage& image : images) {
+        if (error != ErrorCode::None || image.texture->IsNull()) {
+            continue;
+        }
+
+        auto exported = frame.graph.ExportTexture(*image.texture);
+        *image.handle = exported ? exported.Value() : RenderHandle{};
+        error = exported ? ErrorCode::None : exported.Error();
     }
 
+    KeptPathTracingBuffers made;
     if (error == ErrorCode::None) {
-        auto medium = KeepBuffer(frame.graph, kept.medium, traced.medium, exported.medium);
+        auto medium = KeepBuffer(frame.graph, kept.medium, traced.medium, made.medium);
         history.medium = medium ? medium.Value() : RenderHandle{};
         error = medium ? ErrorCode::None : medium.Error();
     }
 
     if (error == ErrorCode::None) {
-        auto table = KeepBuffer(frame.graph, kept.skyTable, traced.skyTable, exported.skyTable);
+        auto table = KeepBuffer(frame.graph, kept.skyTable, traced.skyTable, made.skyTable);
         history.skyTable = table ? table.Value() : RenderHandle{};
         error = table ? ErrorCode::None : table.Error();
     }
@@ -85,14 +97,49 @@ Result<void> RecordPathTracing(const SceneGpuFrame& frame, ViewId view,
     auto recorded = error == ErrorCode::None ? list.Record(history, frame.retired)
                                              : Result<void>::Failure(error);
     if (!recorded) {
-        HandBackResource(history.color, frame.retired, PathTracingImageLabel);
-        HandBackResource(history.background, frame.retired, PathTracingImageLabel);
-        HandBackResource(history.stats, frame.retired, PathTracingImageLabel);
-        HandBackResource(exported.medium, frame.retired, PathTracingImageLabel);
-        HandBackResource(exported.skyTable, frame.retired, PathTracingImageLabel);
+        for (const PathTracingImage& image : images) {
+            HandBackResource(*image.handle, frame.retired, PathTracingImageLabel);
+        }
+
+        HandBackResource(made.medium, frame.retired, PathTracingImageLabel);
+        HandBackResource(made.skyTable, frame.retired, PathTracingImageLabel);
     }
 
     return recorded;
+}
+
+// 이력의 그림과 버퍼를 이번 그래프로 가져온다.
+Result<void> ImportPathTracing(RenderGraph& graph, PathTracingHistory& history,
+                               PathTracingTargets& image) noexcept {
+    const PathTracingImage images[] = {
+        {&image.color, &history.color, "PathTracingPreviousColor"},
+        {&image.background, &history.background, "PathTracingPreviousBackground"},
+        {&image.stats, &history.stats, "PathTracingPreviousStats"},
+        {&image.albedo, &history.albedo, "PathTracingPreviousAlbedo"},
+        {&image.normal, &history.normal, "PathTracingPreviousNormal"}};
+    for (const PathTracingImage& previous : images) {
+        if (previous.handle->IsNull()) {
+            continue;
+        }
+
+        auto imported = graph.ImportTexture(*previous.handle, previous.name);
+        if (!imported) {
+            return Result<void>::Failure(imported.Error());
+        }
+
+        *previous.texture = imported.Value();
+    }
+
+    auto medium = ImportKeptBuffer(graph, history.medium, "PathTracingPreviousMedium");
+    auto skyTable = ImportKeptBuffer(graph, history.skyTable, "PathTracingPreviousSkyTable");
+    if (!medium || !skyTable) {
+        return Result<void>::Failure(!medium ? medium.Error() : skyTable.Error());
+    }
+
+    image.medium = medium.Value();
+    image.skyTable = skyTable.Value();
+    image.skyLevels = history.skyLevels;
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -123,6 +170,59 @@ Result<PathTracingFrame> RendererGpu::PathTracingFrameOf(const SceneGpuFrame& fr
         HashCombine(HashCombine(rays.contents, surfaceContents), buffers.skyCaptureSerial);
     state.cut = view.historyReset;
     return Result<PathTracingFrame>::Success(state);
+}
+
+Result<void> RendererGpu::SetPathTracingDenoiser(UniquePtr<PathTracingDenoiser> denoiser) noexcept {
+    if (denoiser == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (pathTracingDenoiser_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyRegistered);
+    }
+
+    pathTracingDenoiser_ = Move(denoiser);
+    return Result<void>::Success();
+}
+
+Result<GraphTexture> RendererGpu::DenoisePathTracing(const SceneGpuFrame& frame,
+                                                     SceneBuffers& buffers, const RenderView& view,
+                                                     const PathTracingTargets& image) noexcept {
+    using Out = Result<GraphTexture>;
+    PathTracingHistory* const history = buffers.pathTracingHistory.Find(view.id);
+    const bool wanted = pathTracingDenoiser_ != nullptr && history != nullptr &&
+                        PathTracingDenoiserEnabled(view.post, renderer_->PathTracing()) &&
+                        !image.albedo.IsNull() && !history->denoiseFailed;
+    const bool finished = wanted && history->accumulation.sampleIndex >=
+                                        history->accumulation.last.settings.samplesPerPixel;
+    if (!finished) {
+        return Out::Success(GraphTexture{});
+    }
+
+    if (!history->denoised.IsNull()) {
+        return frame.graph.ImportTexture(history->denoised, "PathTracingDenoised");
+    }
+
+    auto denoised = AddPathTracingDenoise(frame, *pathTracingDenoiser_, image, view.renderSize);
+    if (!denoised) {
+        history->denoiseFailed = true;
+        if (!pathTracingDenoiserReported_) {
+            pathTracingDenoiserReported_ = true;
+            Log::Error(LogRenderer,
+                       "The path tracing denoiser failed: {Error}; the image keeps its noise",
+                       ErrorCodeName(denoised.Error()));
+        }
+
+        return Out::Success(GraphTexture{});
+    }
+
+    auto exported = frame.graph.ExportTexture(denoised.Value());
+    if (!exported) {
+        return Out::Failure(exported.Error());
+    }
+
+    history->denoised = exported.Value();
+    return denoised;
 }
 
 Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffers& buffers,
@@ -159,40 +259,21 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
     KeptPathTracingBuffers kept;
     if (inputs.sample != 0) {
         // 표본이 있었다면 이력도 있다.
-        auto color = frame.graph.ImportTexture(history->color, "PathTracingPreviousColor");
-        auto background =
-            frame.graph.ImportTexture(history->background, "PathTracingPreviousBackground");
-        if (!color || !background) {
-            return Result<void>::Failure(!color ? color.Error() : background.Error());
-        }
-
-        if (!history->stats.IsNull()) {
-            auto stats = frame.graph.ImportTexture(history->stats, "PathTracingPreviousStats");
-            if (!stats) {
-                return Result<void>::Failure(stats.Error());
-            }
-
-            image.stats = stats.Value();
-        }
-
         kept = KeptPathTracingBuffers{history->medium, history->skyTable};
-        auto medium = ImportKeptBuffer(frame.graph, kept.medium, "PathTracingPreviousMedium");
-        auto skyTable = ImportKeptBuffer(frame.graph, kept.skyTable, "PathTracingPreviousSkyTable");
-        if (!medium || !skyTable) {
-            return Result<void>::Failure(!medium ? medium.Error() : skyTable.Error());
+        if (auto imported = ImportPathTracing(frame.graph, *history, image); !imported) {
+            return imported;
         }
-
-        image.color = color.Value();
-        image.background = background.Value();
-        image.medium = medium.Value();
-        image.skyTable = skyTable.Value();
-        image.skyLevels = history->skyLevels;
     }
 
+    // 잡음 제거를 끈 view도 안내 그림은 쌓는다. 다 쌓은 뒤에 켤 수 있다.
+    inputs.guides =
+        pathTracingDenoiser_ != nullptr && (inputs.sample == 0 || !image.albedo.IsNull());
     if (inputs.sample < inputs.settings.samplesPerPixel) {
         inputs.historyColor = image.color;
         inputs.historyBackground = image.background;
         inputs.historyStats = image.stats;
+        inputs.historyAlbedo = image.albedo;
+        inputs.historyNormal = image.normal;
         inputs.historyMedium = image.medium;
         inputs.historySkyTable = image.skyTable;
         inputs.historySkyLevels = image.skyLevels;
@@ -211,8 +292,14 @@ Result<void> RendererGpu::AddPathTracing(const SceneGpuFrame& frame, SceneBuffer
         history->accumulation = accumulation;
     }
 
+    auto denoised = DenoisePathTracing(frame, buffers, view.view, image);
+    if (!denoised) {
+        return Result<void>::Failure(denoised.Error());
+    }
+
     composite.bindings = inputs.bindings;
     composite.traced = image;
+    composite.denoised = denoised.Value();
     composite.viewRectMin = view.view.viewRectMin;
     composite.renderSize = view.view.renderSize;
     return AddPathTracingCompositePass(frame, pathTracing_, composite);

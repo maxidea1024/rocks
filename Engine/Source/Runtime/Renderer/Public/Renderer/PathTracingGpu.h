@@ -11,6 +11,7 @@
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/FullscreenPixelShader.h>
 #include <Renderer/PathTracing.h>
+#include <Renderer/PathTracingDenoiser.h>
 #include <Renderer/RadiaProbeGpu.h>
 #include <Renderer/RaySceneGpu.h>
 
@@ -77,6 +78,10 @@ struct PathTracingInputs {
     GraphTexture historyBackground;
     // settings.adaptiveErrorThreshold가 0보다 클 때만 있다.
     GraphTexture historyStats;
+    // 잡음 제거의 안내 그림도 쌓는다(11.5절). 그때만 뒤의 두 이력이 있다.
+    bool guides = false;
+    GraphTexture historyAlbedo;
+    GraphTexture historyNormal;
     // 첫 표본이 구한 카메라의 매질이다. 그때 null이었으면 null이다.
     GraphBuffer historyMedium;
     // 첫 표본이 만든 하늘의 테이블과 그 단계 수다. 그때 없었으면 null이고 0이다.
@@ -90,6 +95,9 @@ struct PathTracingTargets {
     GraphTexture background;
     // 적응 표본의 통계다. 적응 표본이 아니면 null이다.
     GraphTexture stats;
+    // 잡음 제거의 안내 그림 둘(색, world 법선)이다. PathTracingInputs::guides가 거짓이면 null이다.
+    GraphTexture albedo;
+    GraphTexture normal;
     // 카메라의 매질이다. 유리도 물도 없는 장면이면 null이다.
     GraphBuffer medium;
     // 하늘의 테이블과 그 단계 수다. 하늘을 광원처럼 고르지 않으면 null이고 0이다.
@@ -101,6 +109,8 @@ struct PathTracingCompositeInputs {
     // View, SkyAtmosphere를 묶은 것이다.
     const SharedConstantBindings* bindings = nullptr;
     PathTracingTargets traced;
+    // 잡음을 없앤 그림이다. null이면 쌓은 그림을 그대로 보인다.
+    GraphTexture denoised;
     // 카메라의 공중 원근 볼륨이다. 대기가 없으면 빈 볼륨이다.
     GraphTexture aerialPerspective;
     GraphTexture sceneColor;
@@ -139,6 +149,13 @@ ROCKS_RENDERER_API uint32 PathTracingBandRows(IntVec2 renderSize, uint64 bufferB
 ROCKS_RENDERER_API Result<PathTracingTargets>
 AddPathTracingPasses(const SceneGpuFrame& frame, const PathTracingShaders& shaders,
                      const PathTracingInputs& inputs) noexcept;
+
+// 다 쌓은 그림의 잡음을 없애는 pass를 넣고 그 결과를 돌려준다(11.5절). 오류: 안내 그림이 없으면
+// InvalidArgument, 할당 오류, denoiser가 돌려준 오류.
+ROCKS_RENDERER_API Result<GraphTexture> AddPathTracingDenoise(const SceneGpuFrame& frame,
+                                                              PathTracingDenoiser& denoiser,
+                                                              const PathTracingTargets& traced,
+                                                              IntVec2 renderSize) noexcept;
 
 // 쌓은 그림을 장면 색과 깊이에 합치는 pass를 넣는다. 아무것도 맞지 않은 픽셀은 그대로 둔다. 오류는
 // 위와 같다.

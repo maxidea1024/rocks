@@ -156,6 +156,7 @@ struct MaterialSparseVolumeBinding;
 class GraphPassAccesses;
 
 class BuiltinResources;
+class PathTracingDenoiserRegistry;
 class Renderer;
 class TemporalUpscalerRegistry;
 struct RenderViewResult;
@@ -627,6 +628,9 @@ struct RendererGpuDesc {
     // 플러그인 업스케일러 공장 등록부다(50.7절 UP3c — 호스트 서비스, null이면 엔진이 싣는 FSR만).
     // RendererLaneScenes::Open이 칸마다 어댑터를 만든다. 렌더러보다 오래 산다.
     const TemporalUpscalerRegistry* temporalUpscalers = nullptr;
+    // 플러그인이 낸 경로 추적 잡음 제거기의 등록부다(Docs/Design/RayScene 11.5절). null이면 잡음이
+    // 남은 그림을 보인다. RendererLaneScenes::Open이 읽는다. 렌더러보다 오래 산다.
+    const PathTracingDenoiserRegistry* pathTracingDenoisers = nullptr;
 };
 
 // 머티리얼 판정이 렌더러 밖에 묻는 것이다(23.4절). 텍스처 크기는 머티리얼 기술에 들어 있다
@@ -1315,6 +1319,11 @@ public:
         TemporalUpscalerMethod method = TemporalUpscalerMethod::Builtin;
     };
     TemporalHistoryInfo LatestTemporalHistory(RenderSceneId scene, ViewId view) const noexcept;
+
+    // 경로 추적의 잡음 제거기를 넣는다(Docs/Design/RayScene 11.5절). Open 뒤, 첫 프레임 앞에
+    // 부른다(뒤에 넣으면 새로 쌓는 그림부터 쓴다). Close가 놓는다. 오류: null이면 InvalidArgument,
+    // 이미 있으면 AlreadyRegistered.
+    Result<void> SetPathTracingDenoiser(UniquePtr<PathTracingDenoiser> denoiser) noexcept;
 
     // TemporalAA 자리의 외부 업스케일러를 등록한다(Docs/Design/Renderer 50.5절 UP1 — UP2·UP3·UP4가
     // Open 뒤 부른다). 등록 때 QueryCaps(caps)로 그 방식의 쓸 수 있음(지원·비율 범위)을 적는다.
@@ -3565,6 +3574,11 @@ private:
                                                 const RenderViewResult& view,
                                                 const RayHitContext& context,
                                                 const RaySceneBinding& rays) noexcept;
+    // 다 쌓은 그림의 잡음을 없앤 것이다. 끄거나 아직 쌓는 중이거나 실패했으면 null이다. 그림마다 한
+    // 번만 구해 이력에 담는다(RayScene 11.5절).
+    Result<GraphTexture> DenoisePathTracing(const SceneGpuFrame& frame, SceneBuffers& buffers,
+                                            const RenderView& view,
+                                            const PathTracingTargets& image) noexcept;
     // 광선 추적 장면(Docs/Design/RayScene 4.6절)으로 장면 색을 덮는다. inputs에는 공유 상수와 장면
     // 색을 채워 넘긴다. 그리지 못하면 한 번 알리고 넘긴다.
     Result<void> AddRaySceneVisualization(const SceneGpuFrame& frame, RenderSceneId scene,
@@ -4003,6 +4017,9 @@ private:
     bool rayTracedGiReported_ = false;
     // 경로 추적의 셰이더다(Docs/Design/RayScene 10장).
     PathTracingShaders pathTracing_;
+    // 플러그인이 낸 잡음 제거기(없으면 null)와, 실패를 알렸는가(한 번)다(11.5절).
+    UniquePtr<PathTracingDenoiser> pathTracingDenoiser_;
+    bool pathTracingDenoiserReported_ = false;
     // 광선 추적 그림자의 셰이더다(Docs/Design/RayScene 7장).
     RayShadowShaders rayShadow_;
     // 화면 probe의 셰이더(37.5m절)와, Radia view를 비추지 못함을 알렸는가(한 번)다.

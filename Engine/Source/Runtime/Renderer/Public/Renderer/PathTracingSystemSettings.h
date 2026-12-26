@@ -5,7 +5,7 @@
 namespace rocks::render {
 
 // 모든 view의 경로 추적에 걸리는 설정이다(Docs/Design/RayScene 10.9절 — CVar render.path_tracing.*,
-// UE r.PathTracing.*). enabled를 뺀 값이 바뀌면 누적을 다시 시작한다.
+// UE r.PathTracing.*). enabled와 denoiser를 뺀 값이 바뀌면 누적을 다시 시작한다.
 struct PathTracingSystemSettings {
     // 거짓이면 경로 추적 view를 그리지 않는다.
     bool enabled = true;
@@ -37,6 +37,9 @@ struct PathTracingSystemSettings {
     // adaptiveErrorThreshold(0보다 큼)보다 작으면 쉰다.
     bool adaptiveSampling = false;
     float adaptiveErrorThreshold = 0.001f;
+    // 다 쌓은 그림의 잡음을 없앤다(11.5절). 0이면 모든 view에서 끄고, 0보다 크면 켠다. 음수면
+    // view의 후처리 설정을 쓴다. 잡음 제거기는 플러그인이 낸다.
+    int32 denoiser = -1;
 
     bool operator==(const PathTracingSystemSettings&) const noexcept = default;
 };

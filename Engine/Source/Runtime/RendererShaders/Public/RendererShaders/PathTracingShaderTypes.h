@@ -41,5 +41,7 @@ inline constexpr char PathTracingSkyTableOutputName[] = "pathTracingSkyTableOutp
 inline constexpr char PathTracingColorOutputName[] = "pathTracingColorOutput";
 inline constexpr char PathTracingBackgroundOutputName[] = "pathTracingBackgroundOutput";
 inline constexpr char PathTracingStatsOutputName[] = "pathTracingStatsOutput";
+inline constexpr char PathTracingAlbedoOutputName[] = "pathTracingAlbedoOutput";
+inline constexpr char PathTracingNormalOutputName[] = "pathTracingNormalOutput";
 
 } // namespace rocks::render

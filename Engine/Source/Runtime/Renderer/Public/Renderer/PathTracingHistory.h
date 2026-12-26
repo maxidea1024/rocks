@@ -28,6 +28,14 @@ struct PathTracingHistory {
     // 적응 표본의 통계다(RGBA32Float, mip PathTracingStatsMips개 — RayScene 11.4절). 적응 표본이
     // 아니면 null이다.
     RenderHandle stats;
+    // 잡음 제거의 안내 그림 둘(색, world 법선)이다(RGBA32Float — 11.5절). 잡음 제거기가 없으면
+    // null이다.
+    RenderHandle albedo;
+    RenderHandle normal;
+    // 다 쌓은 뒤 잡음을 없앤 그림이다. 아직 없애지 않았으면 null이다. 실패했으면 denoiseFailed가
+    // 참이고, 새로 쌓을 때까지 다시 하지 않는다.
+    RenderHandle denoised;
+    bool denoiseFailed = false;
     // 카메라의 매질이다(PathTracingStartMediumBytes — 10.14.4절). 유리도 물도 없는 장면이면
     // null이다.
     RenderHandle medium;

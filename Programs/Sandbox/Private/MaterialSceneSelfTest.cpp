@@ -32,6 +32,7 @@
 #include "MaterialSceneRadiaCards.h"
 #include "MaterialSceneRadiaGather.h"
 #include "MaterialScenePathDecals.h"
+#include "MaterialScenePathDenoiser.h"
 #include "MaterialScenePathTracing.h"
 #include "MaterialScenePathTranslucency.h"
 #include "MaterialSceneRadiaHitLighting.h"
@@ -15547,6 +15548,12 @@ void RunPathTracingScene(PathTracingSceneContent sceneContent, graphics::Device&
     skyLight.cubemapMips = SpecifiedCaptureCubeMips;
     PathTracingSceneReadback run(allocator);
     bool ok = hasCube && rayCaps.pathTracing;
+    if (PathSceneIsDenoised(sceneContent)) {
+        auto denoiser = MakePathSceneDenoiser(allocator, sceneContent, run.denoises);
+        ok = ok && denoiser && gpu.SetPathTracingDenoiser(Move(denoiser.Value())).IsOk();
+        Check(ok, "scene PA installs its denoiser");
+    }
+
     for (uint32 index = 0; ok && index < PathTracingSceneFrames(); ++index) {
         const uint64 frame = FirstFrame + 1 + index;
         const PathTracingSceneStep step = PathTracingSceneStepOf(index);

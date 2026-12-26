@@ -67,6 +67,11 @@ struct PathTracingSettings {
 ROCKS_RENDERER_API PathTracingSettings PathTracingSettingsOf(
     const PostSettings& post, const PathTracingSystemSettings& system = {}) noexcept;
 
+// 다 쌓은 그림의 잡음을 없애는가다(RayScene 11.5절). 바꿔도 누적은 이어진다.
+ROCKS_RENDERER_API bool
+PathTracingDenoiserEnabled(const PostSettings& post,
+                           const PathTracingSystemSettings& system = {}) noexcept;
+
 // 경로 추적 view의 렌즈다. ReferenceDepthOfFieldEnabled(PostDepthOfField.h)가 거짓이면 기본값이다.
 ROCKS_RENDERER_API PathTracingLens PathTracingLensOf(const RenderView& view) noexcept;
 

@@ -147,6 +147,7 @@ view마다 이력을 둔다: RGBA32F(radiance의 평균과 덮인 비율)와 RGB
 | `sky_light_sampling` | true | 하늘의 밝은 쪽으로 그림자 광선을 쏜다(11.1절). 끄면 잡음이 늘고 답은 같다 |
 | `adaptive_sampling` | false | 이미 고른 픽셀은 더 쏘지 않는다(11.4절) |
 | `adaptive_error_threshold` | 0.001 | 적응 표본이 멈추는 오차(톤매핑 뒤, 10⁻⁶–1) |
+| `denoiser` | −1 | 0이면 모든 view에서 잡음 제거기를 부르지 않고, 1이면 부른다(11.5절, `Denoiser`). 누적은 그대로 둔다 |
 | `max_transparent_layers` | 8 | 튕기지 않고 지나갈 수 있는 반투명 면의 여유(0–64, 10.13.2절) |
 
 광선이 표면에서 뜨는 거리는 히트의 조명과 같은 식이다(8.4.3절). 설정이 바뀌면 누적을 다시 시작한다. −1인 설정은 view의 후처리 값(`PostSettings::pathTracing`)을 쓴다. 후처리의 항목은 11.2절에 있다.

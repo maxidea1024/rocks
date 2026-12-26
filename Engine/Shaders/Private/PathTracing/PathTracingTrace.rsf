@@ -8,6 +8,7 @@
 #include "/Engine/Generated/RendererShaders/PathTracingConstants.rsh"
 
 #include "/Engine/Private/PathTracing/PathTracingCommon.rsh"
+#include "/Engine/Private/PathTracing/PathTracingGuides.rsh"
 #include "/Engine/Private/Radia/RadiaSkyRadiance.rsh"
 #include "/Engine/Private/RayTracing/RayHitPlace.rsh"
 #include "/Engine/Private/RayTracing/RayPath.rsh"
@@ -65,6 +66,9 @@ void PathTracingTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Gr
             StoreRayHitPlace(rayHitPlacesOutput, slot, place);
             if (PathTracingHas(PathTracingPrimary)) {
                 pathTracingLightsOutput.Store4(slot * PathTracingLightBytes, uint4(0u, 0u, 0u, 0u));
+                if (PathTracingHas(PathTracingGuides)) {
+                    StorePathGuides(pathTracingLightsOutput, slot, (PathGuides)0);
+                }
             }
 
             if (path.straight) {

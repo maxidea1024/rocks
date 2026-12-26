@@ -1,5 +1,7 @@
 #include <Renderer/PathTracingHistory.h>
 
+#include <Base/InitializerList.h>
+
 #include "OwnedBuffer.h"
 #include "ViewHistory.h"
 
@@ -7,7 +9,7 @@ namespace rocks::render {
 
 namespace {
 
-constexpr usize PathTracingHistoryResources = 5;
+constexpr usize PathTracingHistoryResources = 8;
 constexpr char PathTracingHistoryLabel[] = "Path tracing history";
 
 void HandBackPathTracingHistory(PathTracingHistory& history,
@@ -15,17 +17,23 @@ void HandBackPathTracingHistory(PathTracingHistory& history,
     HandBackResource(history.color, retired, PathTracingHistoryLabel);
     HandBackResource(history.background, retired, PathTracingHistoryLabel);
     HandBackResource(history.stats, retired, PathTracingHistoryLabel);
+    HandBackResource(history.albedo, retired, PathTracingHistoryLabel);
+    HandBackResource(history.normal, retired, PathTracingHistoryLabel);
+    HandBackResource(history.denoised, retired, PathTracingHistoryLabel);
     HandBackResource(history.medium, retired, PathTracingHistoryLabel);
     HandBackResource(history.skyTable, retired, PathTracingHistoryLabel);
 }
 
 bool IsReadyPathTracingHistory(const RenderHandleTable& handles,
                                const PathTracingHistory& history) noexcept {
-    return IsReadyResource(handles, history.color) &&
-           IsReadyResource(handles, history.background) &&
-           (history.stats.IsNull() || IsReadyResource(handles, history.stats)) &&
-           (history.medium.IsNull() || IsReadyResource(handles, history.medium)) &&
-           (history.skyTable.IsNull() || IsReadyResource(handles, history.skyTable));
+    bool ready =
+        IsReadyResource(handles, history.color) && IsReadyResource(handles, history.background);
+    for (const RenderHandle optional : {history.stats, history.albedo, history.normal,
+                                        history.denoised, history.medium, history.skyTable}) {
+        ready = ready && (optional.IsNull() || IsReadyResource(handles, optional));
+    }
+
+    return ready;
 }
 
 } // namespace

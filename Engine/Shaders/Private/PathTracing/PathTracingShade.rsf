@@ -32,6 +32,7 @@
 #include "/Engine/Private/Shading/PreintegratedGf.rsh"
 
 #include "/Engine/Private/PathTracing/PathTracingCommon.rsh"
+#include "/Engine/Private/PathTracing/PathTracingGuides.rsh"
 #include "/Engine/Private/PathTracing/PathTracingLights.rsh"
 #include "/Engine/Private/PathTracing/PathTracingSkyTable.rsh"
 #include "/Engine/Private/PathTracing/PathTracingSurface.rsh"
@@ -346,6 +347,51 @@ PathHit LoadPathHit(uint slot, RayHitRecord record, RayHitPlace place, RayPath p
     return hit;
 }
 
+// 경로의 거칠기가 아래 값까지면 모두 담고 위 값부터는 담지 않는다.
+static const float PathGuideSharpRoughness = 0.1;
+static const float PathGuideRoughRoughness = 0.15;
+
+float PathGuideWeight(float pathRoughness) {
+    return 1.0 - saturate((pathRoughness - PathGuideSharpRoughness) /
+                          (PathGuideRoughRoughness - PathGuideSharpRoughness));
+}
+
+// 반사와 굴절의 색은 lobe가 거칠수록 담는다. 매끈하면 그 너머에서 만나는 표면이 대신 담긴다.
+float PathGuideLobeWeight(float roughness, float pathRoughness) {
+    const float sharp = max(PathGuideSharpRoughness, pathRoughness);
+    return saturate((roughness - sharp) / max(PathGuideRoughRoughness - sharp, 1.0e-4));
+}
+
+// weight는 이 자리까지 온 경로의 무게다. 매질에서 흩어진 자리는 색만 담는다.
+PathGuides PathGuidesOf(PathSurface surface, float3 weight, float pathRoughness) {
+    const float glossy = PathGuideLobeWeight(surface.roughness, pathRoughness);
+    float3 albedo = surface.diffuse + surface.transmission + surface.f0 * glossy;
+    if (surface.model == PathModelSolidGlass) {
+        albedo = float3(1.0, 1.0, 1.0) * glossy;
+    } else if (surface.model == PathModelThinGlass) {
+        albedo = surface.f0 * glossy +
+                 surface.transmission * PathGuideLobeWeight(surface.transmittedRoughness, pathRoughness);
+    } else if (surface.model == PathModelMedium) {
+        albedo = float3(1.0, 1.0, 1.0);
+    }
+
+    const float3 carried = weight * (surface.coverage * PathGuideWeight(pathRoughness));
+    PathGuides guides;
+    guides.albedo = carried * albedo;
+    guides.normal = surface.normal * Luminance(carried);
+    return guides;
+}
+
+// 이 자리에서 본 색과 법선을 안내에 더한다(UE AccumulateAlbedoNormal). 경로가 아직 거칠어지지 않은 동안 만난 표면을 모두 더하므로,
+// 거울과 유리 너머의 표면도 담긴다.
+void AddPathGuides(uint slot, RayPath path, PathSurface surface) {
+    PathGuides guides = LoadPathGuides(pathTracingLightsOutput, slot);
+    const PathGuides added = PathGuidesOf(surface, path.weight, path.roughness);
+    guides.albedo += added.albedo;
+    guides.normal += added.normal;
+    StorePathGuides(pathTracingLightsOutput, slot, guides);
+}
+
 void ShadePathHit(uint slot, RayHitRecord record) {
     RayPath path = LoadRayPath(rayPathsOutput, slot);
     RayHitPlace place = LoadRayHitPlace(rayHitPlaces, slot);
@@ -366,6 +412,10 @@ void ShadePathHit(uint slot, RayHitRecord record) {
     if (hit.found) {
         light = hit.emissive * parts.emissive;
         const PathSurface surface = hit.surface;
+        if (PathTracingHas(PathTracingGuides)) {
+            AddPathGuides(slot, path, surface);
+        }
+
         const float2 lobes = PathTracingRandom(slot, PathRandomLobe);
         const bool scatters = path.bounces < PathTracingRoot.pathTracingState.w && PathSurfaceScatters(surface);
         const float passing = scatters ? surface.passing : (any(surface.transparency > 0.0) ? 1.0 : 0.0);

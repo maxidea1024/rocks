@@ -62,6 +62,15 @@ struct alignas(16) PathTracingParameters {
         shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba32f>>
         pathTracingStatsOutput;
     GraphTextureSrvParameter<shader::ShaderTexture2D<>> pathTracingStatsSource;
+    // 잡음 제거의 안내 그림 둘(색, world 법선)이다: 지난 표본까지의 평균, 새 표본을 섞은 것.
+    GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingHistoryAlbedo;
+    GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingHistoryNormal;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba32f>>
+        pathTracingAlbedoOutput;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba32f>>
+        pathTracingNormalOutput;
 };
 
 // 그 상수다(112 byte): pathTracingControl = (view의 폭, 띠의 첫 줄, 표본 번호, 추적의 번호),
@@ -83,10 +92,13 @@ struct alignas(16) PathTracingConstants {
     shader::ShaderFloat4 pathTracingAdaptive;
 };
 
-// 쌓은 그림을 장면 색과 깊이에 합치는 PS의 자원이다(엔진 타입 PathTracingCompositePixel).
+// 쌓은 그림을 장면 색과 깊이에 합치는 PS의 자원이다(엔진 타입 PathTracingCompositePixel). 밝기는
+// pathTracingRadiance(잡음을 없앤 그림이 없으면 pathTracingColor와 같다), 덮인 비율은
+// pathTracingColor의 것이다.
 ROCKS_SHADER_PARAMETERS(Name = "PathTracingComposite")
 struct alignas(16) PathTracingCompositeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingRadiance;
     GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingBackground;
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
 };

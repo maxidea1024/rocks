@@ -3130,6 +3130,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     }
 
     scenes_.Clear();
+    pathTracingDenoiser_.Reset();
+    pathTracingDenoiserReported_ = false;
     // 외부 업스케일러는 모든 view history를 놓고 떠난다(50.5절 UP1 6).
     for (UniquePtr<TemporalUpscalerAdapter>& adapter : temporalUpscalers_) {
         if (adapter != nullptr) {
