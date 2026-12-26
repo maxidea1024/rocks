@@ -1514,9 +1514,11 @@ TEST(RendererSettings_TerrainDefaultsAndAssignment) {
         REQUIRE(context.CompleteStartup());
         const render::TerrainRenderSettings terrain = render::TerrainRenderSettingsFromCVars();
         const render::TerrainRenderSettings start;
-        CHECK(terrain.forcedLod == -1 && terrain.allowShadows && terrain.asyncLodComputation);
+        CHECK(terrain.forcedLod == -1 && terrain.allowShadows && terrain.asyncLodComputation &&
+              terrain.renderPolyte);
         CHECK(start.forcedLod == terrain.forcedLod && start.allowShadows == terrain.allowShadows &&
-              start.asyncLodComputation == terrain.asyncLodComputation);
+              start.asyncLodComputation == terrain.asyncLodComputation &&
+              start.renderPolyte == terrain.renderPolyte);
     }
 
     {
@@ -1529,10 +1531,13 @@ TEST(RendererSettings_TerrainDefaultsAndAssignment) {
                                       "0"));
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
                                       "terrain.async_lod_computation", "0"));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "terrain.render_polyte",
+                                      "0"));
         REQUIRE(context.Sync());
         REQUIRE(context.CompleteStartup());
         const render::TerrainRenderSettings terrain = render::TerrainRenderSettingsFromCVars();
-        CHECK(terrain.forcedLod == 7 && !terrain.allowShadows && !terrain.asyncLodComputation);
+        CHECK(terrain.forcedLod == 7 && !terrain.allowShadows && !terrain.asyncLodComputation &&
+              !terrain.renderPolyte);
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());

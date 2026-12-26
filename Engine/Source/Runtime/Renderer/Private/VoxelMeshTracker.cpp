@@ -59,8 +59,10 @@ void ForEachChunkSlot(uint32 chunk, uint64 bits, Body&& body) noexcept {
 // voxel로 만드는 행인가다.
 bool IsVoxelizedMeshRow(const RenderScene& scene, uint32 row) noexcept {
     // 입자(53.13절)는 메시 정점이 없다. UE Lumen 장면도 Niagara sprite를 넣지 않는다. 거리장이나
-    // 동적 간접 조명에서 뺀 행은 모든 동적 GI 방식에서 빠진다(MRD42).
-    constexpr uint32 Excluded = RenderInstanceNoDistanceField | RenderInstanceNoDynamicIndirect;
+    // 동적 간접 조명에서 뺀 행은 모든 동적 GI 방식에서 빠진다(MRD42). 지형의 Polyte 메시는
+    // heightmap이 대신 들어간다(지형 16.6절).
+    constexpr uint32 Excluded =
+        RenderInstanceNoDistanceField | RenderInstanceNoDynamicIndirect | RenderInstancePolyteOnly;
     if (!scene.IsRowAlive(row) || (scene.Flags(row) & RenderInstanceVisible) == 0 ||
         (scene.Flags(row) & Excluded) != 0 || scene.Kind(row) == RenderInstanceKind::Particles ||
         scene.Kind(row) == RenderInstanceKind::SplineMesh) {

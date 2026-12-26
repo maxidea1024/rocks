@@ -130,7 +130,9 @@ inline constexpr uint32 RenderInstanceEditorOutlineCount = 28;
 // 뒤에 있는 것이 골라진다. 외곽선 번호 위의 비트다.
 inline constexpr uint32 RenderInstanceNoEditorPick = 1u << 26;
 // Polyte로만 그리는 인스턴스다(지형의 Polyte 메시 — Docs/Design/Terrain 16.6절). section
-// 머티리얼은 메시 셰이더 대신 Polyte 셰이더로 고른다.
+// 머티리얼은 메시 셰이더 대신 Polyte 셰이더로 고른다. 이 인스턴스를 가리키는 지형
+// component(TerrainRenderDesc::polyteInstance)가 있고 Polyte를 그리는 view에만 보인다. 거리장,
+// Radia 카드, voxel, 물체별 그림자에는 들어가지 않는다.
 inline constexpr uint32 RenderInstancePolyteOnly = 1u << 27;
 // 편집 선택이 쓰는 비트 전체다(TerrainRenderDesc::editorFlags가 받는 비트이기도 하다).
 inline constexpr uint32 RenderInstanceEditorSelectionMask =

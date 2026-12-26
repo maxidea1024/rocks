@@ -498,9 +498,9 @@ ROCKS_RENDERER_API ShadowCacheSettings ShadowCacheSettingsFromCVars() noexcept;
 // RendererGpuDesc::skyLightTimeSlice에 준다.
 ROCKS_RENDERER_API SkyLightTimeSliceSettings SkyLightTimeSliceSettingsFromCVars() noexcept;
 
-// 지형 렌더 설정(terrain.forced_lod·allow_shadows·async_lod_computation — Renderer 45.2.9절
-// TNR1b3)이다(등록 전이면 기본값). 게임 lane이 장면 프레임 설정(SceneFrameSettings::terrain·Sandbox
-// ScreenPacket::terrain)에 싣는다.
+// 지형 렌더 설정(terrain.forced_lod·allow_shadows·async_lod_computation·render_polyte — Renderer
+// 45.2.9절 TNR1b3)이다(등록 전이면 기본값). 게임 lane이 장면 프레임
+// 설정(SceneFrameSettings::terrain·Sandbox ScreenPacket::terrain)에 싣는다.
 ROCKS_RENDERER_API TerrainRenderSettings TerrainRenderSettingsFromCVars() noexcept;
 
 // 장면마다 GPU Scene 행 수의 상한이다: min(texelBufferElements ÷ 12, 설정). texelBufferElements가

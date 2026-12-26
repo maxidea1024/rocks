@@ -469,3 +469,8 @@
   - 노드 없는 정적 스위치 `TerrainWeightmapUvScaleBias`를 켠 instance만 weightmap 좌표에 scale과 bias를 넣는다. 쿠킹의 번역 키가 이 스위치를 버리지 않는다.
   - Polyte를 끈 프로필의 쿠킹은 `Polyte` 정점 입력을 뺀다. 렌더러는 `Polyte` 셰이더만 있는 머티리얼을 받고, `RenderInstancePolyteOnly` 행이 그것으로 그린다(Polyte 개정 27, Renderer 개정 756).
   - 조합은 원본이 선언한 입자 정점 입력도 뺀다. 두 정점 입력의 weight를 GPU에서 견주는 시험은 장면이 있는 TN15f6으로 옮겼다.
+- 개정 271(2026-12-26): TN15f4 — 두 경로의 전환(16.6절, 미빌드).
+  - `TerrainPolyteChoice`가 프레임에 한 번 묶음마다 메시로 그릴 수 있는지 정한다. view는 보이는 행을 구한 직후 두 목록을 거르고, 그림자 view는 caster를 모을 때 거른다. 설계의 `TerrainDrawFrame::IsDrawnByPolyte`는 두지 않았다. 뒤의 pass가 모두 그 두 목록을 읽기 때문이다.
+  - 어떤 view나 그림자가 메시만 뺄 수 있는 플래그, 그리기 거리, 그림자 설정의 차이가 있으면 묶음을 heightmap으로 그린다.
+  - 가리키는 지형이 없는 메시는 그리지 않는다. `RenderInstancePolyteOnly`가 아닌 메시를 가리키면 Error다.
+  - 거리장, Radia 카드, voxel, 물체별 그림자, voxel 태양 그림자는 메시를 받지 않는다. 콘솔 변수 `terrain.render_polyte`를 더했다.

@@ -136,8 +136,9 @@ Result<void> Renderer::AddShadowGroup(const RenderScene& scene, usize firstView,
         const RenderLightDesc& sun = lights.Desc(*directionalRow);
         Array<ShadowCandidate> objects(*allocator_);
         for (uint32 row = 0; row < scene.RowCount(); ++row) {
+            // 지형은 물체별 그림자가 없다(지형 16.6절).
             if (!scene.IsRowAlive(row) || !CastsObjectShadow(scene.Flags(row)) ||
-                !scene.HasInstances(row)) {
+                (scene.Flags(row) & RenderInstancePolyteOnly) != 0 || !scene.HasInstances(row)) {
                 continue;
             }
 
@@ -438,6 +439,11 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             return begun;
         }
 
+        // voxel 태양 그림자의 지형은 voxel과 같은 heightmap이다(지형 16.6절).
+        // 지형 그림자를 끄면 메시도 드리우지 않는다.
+        const bool terrainPolyte =
+            usePolyte && terrainSettings_.allowShadows && setup.kind != ShadowViewKind::VoxelSun;
+
         range.staticCasterOffset = static_cast<uint32>(shadows_.staticCasters.Size());
         // 물체별 그림자는 그 물체만 그린다(53.3절).
         if (setup.kind == ShadowViewKind::Object) {
@@ -449,7 +455,10 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         }
 
         for (const uint32 row : source != nullptr ? source->View() : Span<const uint32>()) {
-            if ((scene.Flags(row) & excluded) != 0) {
+            const uint32 flags = scene.Flags(row);
+            if ((flags & excluded) != 0 ||
+                ((flags & RenderInstancePolyteOnly) != 0 &&
+                 !(terrainPolyte && terrainPolyte_.DrawsInstance(row)))) {
                 continue;
             }
 
@@ -489,7 +498,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         }
 
         // 지형 caster(45.2.9절 TNR1b3 — 정적 caster, 서명은 메시 뒤)다.
-        if (auto terrain = AddShadowTerrain(scene, setup, split, range); !terrain) {
+        if (auto terrain = AddShadowTerrain(scene, setup, split, terrainPolyte, range); !terrain) {
             return terrain;
         }
 

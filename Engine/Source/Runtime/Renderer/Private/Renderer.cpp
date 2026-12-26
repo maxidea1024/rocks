@@ -66,14 +66,14 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       occlusion_(desc.occlusion), supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), lightAtlases_(desc.lightAtlases),
       shadows_(allocator), translucentShadows_(allocator), terrain_(allocator),
-      terrainVoxelLods_(allocator), particles_(allocator), capturePlan_(allocator),
-      reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
-      rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
-      lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
-      lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
-      lightFunctionReported_(allocator), postMaterialReported_(allocator),
-      maxReflectionCaptures_(desc.maxReflectionCaptures), reflectionCaptureResolution_(0),
-      reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame),
+      terrainPolyte_(allocator), terrainVoxelLods_(allocator), particles_(allocator),
+      capturePlan_(allocator), reflectionCaptures_(allocator), rectLightAtlasSources_(allocator),
+      rectLightAtlas_(allocator), rectLightAtlasSlotOfRow_(allocator),
+      lightProfileAtlas_(allocator), lightProfileSliceOfRow_(allocator),
+      lightFunctionSlots_(allocator), lightFunctionSlotOfRow_(allocator),
+      lightFunctionCandidates_(allocator), lightFunctionReported_(allocator),
+      postMaterialReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
+      reflectionCaptureResolution_(0), reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame),
       reflectionCaptureUpdate_(desc.reflectionCaptureUpdate) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
     materials_.SetToonProfiles(&toonProfiles_);
@@ -366,6 +366,14 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return updated;
     }
 
+    // 지형 묶음을 무엇으로 그릴지다(지형 16.6절). 메시 page, 섹션 상태, GPU 행이 모두 정해진 뒤다.
+    if (auto chosen =
+            terrainPolyte_.Update(scene, PolyteRowSource(scene, gpuScene, meshes_, polyte_),
+                                  terrainSettings_.renderPolyte);
+        !chosen) {
+        return chosen;
+    }
+
     particles_.SetGpuRows(gpuScene);
     // 설정으로 끈 방식은 장면을 켜지 않는다. 아래 두 갱신과 BuildViews가 같은 값을 본다.
     const IndirectLightingCaps indirectCaps = EffectiveIndirectLightingCaps();
@@ -510,6 +518,7 @@ Result<void> Renderer::RemoveScene(RenderSceneId id) noexcept {
             distanceFields_.RemoveScene(id);
             radia_.RemoveScene(id);
             polyte_.RemoveScene(id);
+            terrainPolyte_.RemoveScene(id);
             (void)gpuScenes_.TryRemoveAt(index);
             usize kept = 0;
             for (usize entry = 0; entry < history_.Size(); ++entry) {
@@ -1969,6 +1978,10 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         return visible;
     }
 
+    // 지형의 Polyte 메시는 Polyte를 그리는 view에만 있다(지형 16.6절).
+    const bool terrainPolyte =
+        result.view.renderPath == RenderPath::Deferred && !result.view.wireframe && !skyMeshes;
+    terrainPolyte_.FilterInstances(scene, terrainPolyte, result.visibleRows);
     if (auto selected = SelectViewInstances(scene, result.view, result.visibleRows.View(),
                                             *scheduler_, *allocator_, result.visibleInstances);
         !selected) {
@@ -1980,8 +1993,8 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // 보인다. 그 view가 갱신하는 반사 capture에는 넣지 않는다.
     if (skyMeshes) {
         ClearViewTerrain(result);
-    } else if (auto terrain =
-                   AddViewTerrain(scene, result, result.view.editorView && !reflectionCapture);
+    } else if (auto terrain = AddViewTerrain(
+                   scene, result, result.view.editorView && !reflectionCapture, terrainPolyte);
                !terrain) {
         return terrain;
     }

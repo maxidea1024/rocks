@@ -23,7 +23,7 @@
 | 설정 | `TerrainProxy`의 공유 속성 | 16.3절 |
 | 묶음 목록 | `TerrainProxy::polyteGroups`(저장) | 묶음마다 원본 레벨, 첫 component, 설정, 내용 해시 |
 | 메시 | **파생 에셋** `StaticMesh` | 생성기 `TerrainPolyte`(모듈 TerrainTools). 원본은 레벨이다 |
-| 실행 중 component | `TerrainPolyteComponent`(`StaticMeshComponent`의 하위 형, 저장하지 않음) | proxy가 등록될 때 묶음마다 하나 |
+| 실행 중 component | `TerrainPolyteComponent`(`StaticMeshComponent`의 하위 형, 저장하지 않음) | `TerrainPolyteSystem`이 묶음마다 하나 만든다(16.7절) |
 | 그리기 | 렌더러의 정적 메시와 Polyte 경로 | 새 셰이더가 없다. view마다의 전환만 더한다(16.6절) |
 
 **파생 에셋으로 두는 까닭(TND43).** 렌더 메시 캐시, Polyte page 스트리밍, 정적 메시 쿠킹(계층, 인코딩, 너겟)이 모두 에셋 단위다. 메시를 레벨 패키지의 component 데이터로 두면 이 길을 하나씩 더 만들어야 한다. 조합 머티리얼(TND-M1)과 같은 판단이다.
@@ -72,7 +72,7 @@
 - **용접.** 위치, 법선, UV가 모두 같은 정점만 합친다. subsection 경계에서는 채널 3이 달라 나뉜다. component 경계는 섹션이 달라 나뉘지만 위치가 bit까지 같으므로 틈이 없다.
 - **구멍.** UE의 marching squares다(16.1절 3). 문턱은 충돌과 같은 170이고, 170인 정점은 남는 쪽이다. 자른 자리의 비율은 늘 변의 앞 끝(좌표가 작은 쪽)에서 센다. 변을 함께 쓰는 quad와 component가 같은 자리를 얻는다. 법선과 UV도 같은 비율로 섞는다. 다각형은 넓이 없는 삼각형이 없게 나눈다(UE는 만든 뒤에 뺀다). 구멍 weight도 LOD의 mip에서 읽으므로, 작은 조각은 낮은 LOD에서 없어질 수 있다. 묶음을 둘지는 그 LOD로 정한다(`TerrainPolyteMesh::HasSurface`).
 - **skirt.** 16.1절 5의 규칙이다. 다른 묶음이나 다른 proxy와 맞닿은 변도 바깥 변이다.
-- **메시 설정.** `virtualGeometry.enabled`는 참, `lerpUvs`는 참, 위치 정밀도와 모서리 길이는 16.1절 6이다. 대체 메시는 `PercentTriangles` 0.01로 줄인다. 그리지는 않지만 정적 메시에는 LOD 0이 있어야 한다. 모든 섹션의 `enableCollision`이 거짓이다: 단순 형상이 없는 메시는 그대로 두면 LOD 0 삼각형을 충돌로 굽고, 섹션이 32개를 넘으면 쿠킹이 실패한다. 내비게이션은 없다. UV는 float로 둔다(half는 layer 좌표를 담지 못한다). 섹션의 `affectDistanceFieldLighting`은 거짓이라 거리장과 카드가 비어 있다. 지형의 거리장과 간접광은 heightmap 경로가 이미 맡는다.
+- **메시 설정.** `virtualGeometry.enabled`는 참, `lerpUvs`는 참, 위치 정밀도와 모서리 길이는 16.1절 6이다. 대체 메시는 `PercentTriangles` 0.01로 줄인다. 그리지는 않지만 정적 메시에는 LOD 0이 있어야 한다. 모든 섹션의 `enableCollision`이 거짓이다: 단순 형상이 없는 메시는 그대로 두면 LOD 0 삼각형을 충돌로 굽고, 섹션이 32개를 넘으면 쿠킹이 실패한다. 내비게이션은 없다. UV는 float로 둔다(half는 layer 좌표를 담지 못한다). 섹션의 `affectDistanceFieldLighting`은 거짓이라 거리장과 카드가 비어 있다. 지형을 거리장과 간접광에 넣는 일은 heightmap 경로의 몫이다(렌더러 RD2d).
 
 **UV 정밀도의 한계.** Polyte의 UV는 가수 14비트 실수다(Polyte 3.2절). 정수 좌표는 16384까지 정확하므로 줄이지 않은 cluster의 UV 0은 정확하다. 줄인 cluster에서 옮겨진 정점은 좌표 4096–8192에서 많아야 1/4 quad 어긋날 수 있다. UE와 같은 형식이고 같은 한계다. TN15f6에서 큰 지형으로 재고, 눈에 보이면 UV 0을 위치에서 구하는 길로 바꾼다.
 
@@ -97,31 +97,62 @@
 - `TerrainRenderDesc`에 `polyteInstance`(그 묶음의 정적 메시 인스턴스, 없으면 null)를 더한다. 정적 메시 인스턴스에는 플래그 `RenderInstancePolyteOnly`를 더한다. 이 플래그가 선 행은 보통 메시로 그리지 않는다.
 - **판정.** 묶음을 Polyte로 그리는 조건은 셋이다.
   1. view가 Polyte를 그린다(Polyte 1.3절 1과 2).
-  2. 메시 행이 살아 있고 `RenderInstancePolyteOnly`와 `RenderInstanceVisible`이 서 있으며, `PolyteRowSource::FallbackReasonOf(행)`이 `None`이고, **엔진 기본 머티리얼로 바뀐 섹션이 없다**(메시, 루트 page, 머티리얼, 셰이더). 바뀐 섹션은 그릴 수 있는 것으로 보이므로 따로 센다. 컴파일 중인 머티리얼도 여기서 걸린다. 머티리얼이 null인 섹션은 heightmap 경로도 엔진 기본으로 그리므로 바뀐 것이 아니다.
+  2. 메시 행이 살아 있고 `RenderInstancePolyteOnly`와 `RenderInstanceVisible`이 서 있으며, `PolyteRowSource::FallbackReasonOf(행)`이 `None`이고, **엔진 기본 머티리얼로 바뀐 섹션이 없다**(메시, 루트 page, 머티리얼, 셰이더). 바뀐 섹션은 그릴 수 있는 것으로 보이므로 따로 센다. 컴파일 중인 머티리얼도 여기서 걸린다. 머티리얼이 null인 섹션은 heightmap 경로도 엔진 기본으로 그리므로 바뀐 것이 아니다. 또 **어떤 view나 그림자가 둘 중 한쪽만 빼는 일이 없어야 한다**: 메시에 `RenderInstanceNoMainPass`, `RenderInstanceNoReflectionCapture`, `RenderInstanceCastInsetShadow`, `RenderInstanceSelfShadowOnly`와 그리기 거리가 없고, 묶음의 모든 component가 주 pass에 보이고 그리기 거리가 없으며 `castShadow`가 메시와 같다. 하나라도 어긋나면 heightmap이다. 메시의 bounds는 Z 확장이 든 component bounds보다 작을 수 있지만, 그 사이에는 표면이 없다.
   3. 묶음의 어느 component에도 편집 표시(3.9절)가 없다. 덧그리는 도구 표시는 heightmap 경로의 삼각형과 깊이가 같아야 하므로, 지형 편집 모드에서 표시를 받는 묶음은 heightmap으로 그린다.
 - 셋이 참이면 그 view에서 묶음의 지형 component를 뺀다. 아니면 메시를 빼고 지형 component를 그린다. 조건 2와 3은 view와 무관하므로 프레임에 한 번 묶음마다 정하고(`TerrainPolyteChoice`, GPU Scene 갱신 바로 뒤), 조건 1은 view와 그림자 view마다 본다. 그래서 빠지거나 겹치는 프레임이 없다.
-- 메시를 그리는 것은 그 메시를 가리키는 지형 행이 하나라도 있을 때뿐이다. 지형이 먼저 빠지면 메시도 그 프레임에 빠진다. 가리키는 메시가 살아 있지 않으면 heightmap으로 그린다. 살아 있는데 `RenderInstancePolyteOnly`가 없으면 부르는 쪽의 잘못이다. 둘 다 그려지므로 Error를 남긴다(그런 지형 행의 수가 바뀔 때 한 번).
+- 메시를 그리는 것은 그 메시를 가리키는 지형 행이 하나라도 있을 때뿐이다. 지형이 먼저 빠지면 메시도 그 프레임에 빠진다. 가리키는 메시가 살아 있지 않으면 heightmap으로 그린다. 살아 있는데 `RenderInstancePolyteOnly`가 없으면 부르는 쪽의 잘못이다. 둘 다 그려지므로 Error를 남긴다(장면마다, 그런 지형 행의 수가 바뀔 때 한 번).
 - **거르는 자리.** 지형을 읽는 곳(주 목록, 덧그리기, 반투명, 볼륨, 집기·선택, GPU culling 항목, 반투명 그림자)은 모두 view의 `visibleTerrain`을, 메시를 읽는 곳은 모두 `visibleRows`를 읽는다. 그래서 두 목록을 만든 직후(`Renderer::AddViewResult`와 `AddViewTerrain`)에 한 번씩 거른다. view가 Polyte를 그리지 않으면 `RenderInstancePolyteOnly` 행을 모두 뺀다. 뒤의 pass는 이 전환을 모른다.
-- **그림자.** 그림자는 보이는 행이 아니라 테이블의 모든 행을 돌므로 그림자 view마다 따로 정한다. 메시 caster가 Polyte를 쓰는지(`usePolyte`: 묶음마다 `MaxPolyteShadowViews`까지, 그리고 Polyte를 그리는 view가 하나라도 있음)를 `AddShadowTerrain`에도 넘기고, 조건 2와 3을 더해 묶음마다 하나만 넣는다. 주 view의 판정을 그대로 쓰면 상한을 넘은 그림자 view에서 둘 다 빠진다. 판정이 바뀌면 정적 caster 서명이 바뀌므로 그림자 캐시가 다시 그린다(시험).
+- **그림자.** 그림자는 보이는 행이 아니라 테이블의 모든 행을 돌므로 그림자 view마다 따로 정한다. 메시 caster가 Polyte를 쓰는지(`usePolyte`: 묶음마다 `MaxPolyteShadowViews`까지, 그리고 Polyte를 그리는 view가 하나라도 있음)를 `AddShadowTerrain`에도 넘기고, 조건 2와 3을 더해 묶음마다 하나만 넣는다. 주 view의 판정을 그대로 쓰면 상한을 넘은 그림자 view에서 둘 다 빠진다. 판정이 바뀌면 정적 caster 서명이 바뀌므로 그림자 캐시가 다시 그린다(시험). `terrain.allow_shadows`가 0이면 메시도 드리우지 않는다.
+- **GPU pass 실패.** Polyte pass를 만들다가 실패하면(PYD24) 그 프레임에는 그 자리가 빈다. 다음 프레임부터 장면에 Polyte가 없으므로 heightmap으로 돌아온다.
 - **물체별 그림자**(렌더러 53.3절)는 heightmap 지형이 받지 않으므로 `RenderInstancePolyteOnly` 행도 받지 않는다.
 - **voxel 태양 그림자**는 voxel과 같은 표면이 드리워야 하므로 늘 heightmap이다. 같은 caster 순회를 쓰므로 `RenderInstancePolyteOnly` 행을 뺀다.
-- **계속 heightmap인 것.** 거리장, Radia의 카드, voxel, grass map, 충돌 굽기, 내비게이션이다. 화면에 보이는 삼각형이 아니다. 거리장, 카드, voxel 목록은 `RenderInstancePolyteOnly` 행을 받지 않는다(`IsDistanceFieldRow`, `IsRadiaRow`, `IsVoxelizedMeshRow`).
-- **집기.** 메시의 집기 결과는 `TerrainPolyteComponent`이고 에디터는 주인 proxy를 고른다. 지형 도구는 물리 질의를 쓰므로 영향이 없다.
+- **계속 heightmap인 것.** voxel, grass map, 충돌 굽기, 내비게이션이다. 화면에 보이는 삼각형이 아니다. 거리장과 Radia 카드에는 아직 지형이 없고, 들어갈 때도 heightmap으로 들어간다(렌더러 RD2d). 거리장, 카드, voxel 목록은 `RenderInstancePolyteOnly` 행을 받지 않는다(`IsDistanceFieldRow`, `IsRadiaRow`, `IsVoxelizedMeshRow`).
+- **집기와 선택 외곽선.** 둘은 자기 깊이에 따로 그리므로 늘 heightmap 지형으로 그린다: 에디터 view는 거르기 전의 지형 목록(`editorTerrain`)을 따로 갖고, `RenderInstancePolyteOnly` 행은 집기와 외곽선에 넣지 않는다. 메시 하나에는 component가 여럿이라 메시로 그리면 어느 component인지 알 수 없다. 외곽선 셰이더가 견주는 깊이의 여유(0.01)는 두 경로의 차이보다 훨씬 크다. 지형 도구는 물리 질의를 쓰므로 영향이 없다.
 - 콘솔 변수 `terrain.render_polyte`(기본 1, UE `landscape.RenderNanite`)가 0이면 어느 묶음도 Polyte로 그리지 않는다.
 
-## 16.7 에디터
+## 16.7 실행 중 묶음과 에디터
 
-- **낡음.** 병합이 높이, 법선, 구멍을 바꾼 component의 묶음은 낡은 것이 된다. 낡은 묶음은 `TerrainPolyteComponent`를 내리고 heightmap으로 그린다. undo로 되돌아오면 해시를 다시 구해 저장된 값과 같을 때 다시 쓴다.
-- **만들기.** 파생 에셋은 저장된 레벨에서 만들어지므로 메시는 **저장할 때** 새로 생긴다. 저장 전 처리(6.8절의 grass와 같은 자리)가 원본 레벨을 맞추고 낡은 묶음의 해시를 다시 구해 `polyteGroups`에 적고, 저장이 태그를 낸다. 저장이 끝나면 에셋 소스가 새 메시를 뒤에서 쿠킹하고, 준비되면 화면이 바뀐다. UE도 저장이 기본 시점이다.
-- UE의 `LiveRebuildNaniteOnModification`과 "Build Data" 단추는 두지 않는다. 앞은 기본이 꺼진 실험이고, 뒤가 할 일은 저장이 한다(TND45). 지형 상세 패널에는 상태 한 줄(묶음 수, 낡은 묶음 수, 만드는 중)을 보인다.
+**`TerrainPolyteSystem`.** `TerrainWorldSubsystem`이 하나를 갖고 Tick마다 돌린다(grass와 같은 자리). 렌더 연결이 없으면 아무것도 하지 않는다. 메시는 지형 Actor에 두지 않고 저장하지 않는 Actor(`TerrainPolyteActor`)에 둔다. 지형 Actor에 두면 삭제의 undo와 상세 패널의 component 목록에 섞인다(6.8.4절의 `TerrainGrassActor`와 같은 까닭. UE는 proxy의 `NaniteComponents`에 두는 이름 있는 차이). 지형 Actor마다 하나이고 그 Actor의 Level에 둔다. root는 지형 frame을 따른다.
+
+- **묶음의 상태**(`TerrainPolyteGroupState`). 위에서부터 처음 맞는 것이다.
+
+| 상태 | 뜻 | 메시 |
+| --- | --- | --- |
+| `Mixed` | component끼리 그리기 설정이 다르다 | 없음 |
+| `DrawDistance` | 최대 그리기 거리가 있다. 거리는 component마다 재므로 묶음 하나의 거리로 나타낼 수 없다 | 없음 |
+| `Hidden` | 모든 component가 숨었다 | 없음 |
+| `Checking` | 저장된 해시가 지금 데이터와 같은지 아직 보지 않았다(에디터 데이터 빌드) | 없음 |
+| `Stale` | 저장된 묶음이 없거나 첫 칸, 설정, 해시가 지금과 다르다 | 없음 |
+| `Missing` | 메시 에셋이 없다(저장에 실패함, 쿠킹하지 않는 대상) | 없음 |
+| `Loading` | 메시를 만들거나 읽는 중이다 | 있음, 아직 그리지 않음 |
+| `Ready` | 메시를 읽었다 | 있음 |
+
+- **묶음은 지금 component로 나눈다.** proxy의 등록된 component를 `TerrainPolyteGroups`로 나누고, 저장된 `polyteGroups`에서 첫 칸이 든 묶음 칸이 같은 것을 짝지운다. 섹션 n은 묶음의 n번째 component다.
+- **다시 보는 때.** 지형 색인이 `RenderInputSerial`을 센다: proxy와 component가 들고 날 때, 병합 결과나 편집 소스가 바뀔 때, component가 렌더 값을 다시 보낼 때, `polyteGroups`를 고쳤을 때 오른다. 번호와 렌더 연결이 그대로고 기다리는 것도 없으면 지형을 훑지 않는다. 멈춘 화면에서 비용은 없다.
+- **해시 검사.** 묶음마다 component의 `MergedRevision` 가운데 가장 큰 값과 component 목록을 기억한다. 달라지면 `Checking`이 되고 그 Tick에 메시를 내린다. 해시는 앞 Tick 뒤로 바뀌지 않은 묶음만, Tick마다 넷까지 구한다: 붓질하는 동안에는 구하지 않고, 큰 레벨을 열어도 한 프레임이 길어지지 않는다. 남은 병합이 있는 지형은 기다린다. undo로 되돌아오면 해시가 같으므로 그대로 다시 쓴다. 쿠킹한 게임에는 이 상태가 없다(저장된 묶음을 믿는다).
+- **메시가 있는가.** 파생 에셋 id를 `AssetManager::AssetType`에 묻는다. 에디터는 색인이, 게임은 매니페스트가 답한다. 게임은 묶음마다 한 번, 에디터는 `Missing`인 동안 다시 볼 때마다 묻는다.
+- **머티리얼.** `TerrainPolyteComponent`가 섹션마다 Polyte 조합의 런타임 머티리얼을 갖는다. 값은 heightmap 경로와 같은 곳(`TerrainComponentMaterials`)에서 넣고 `TerrainWeightmapUvScaleBias`를 더한다. component의 weightmap 묶음, 조합, proxy의 머티리얼 값 번호가 바뀐 섹션만 새로 만든다. 그리는 동안 weightmap 텍스처를 component와 따로 잡는다. 텍스처의 내용만 바뀐 붓질은 새로 만들지 않는다. 조합을 얻지 못한 섹션은 엔진 기본 머티리얼이 아니라 **묶음 전체를 heightmap으로** 그린다(16.6절의 조건 2가 null 머티리얼을 바뀐 것으로 보지 않으므로 여기서 막는다. 원본이 null인 component는 그대로 null이다).
+- **물리 재질과 충돌은 없다.** 런타임 머티리얼은 부모를 override로 적지 않는 길(`SetRenderMaterials`)로 넣는다. 보통 길(`SetRuntimeMaterial`)은 물리 재질을 읽으려고 부모 에셋을 따로 요청한다.
+- **그리기 설정**은 묶음의 component에서 옮긴다: 그림자(동적, contact, 볼륨 반투명), decal, holdout, custom depth와 stencil, 주 pass, 이동성. 물체별 그림자, 반사 capture 제외, 거리장, 간접광은 메시에 켜지 않는다(16.6절). Actor 자리 노드가 같은 값을 읽도록 메시의 Actor 자리는 지형 Actor의 자리다. 물체의 중심과 bounds를 읽는 노드는 component가 아니라 묶음의 값을 준다(UE와 같다. 문서에 적는다).
+- **연결.** `RenderTerrainScene::SetPolyteMesh(component, mesh)`가 지형 component와 메시 component를 잇는다. `RenderSceneSubsystem`은 메시의 인스턴스가 렌더러에 있거나 이번 packet에 실릴 때만 그 id를 `polyteInstance`로 보낸다. 인스턴스가 바뀌면 지형 값의 교체를 같은 packet에 싣는다. 지형이 새 머티리얼을 기다려 실을 수 없으면 옛 id가 남는데, 죽은 id는 heightmap이므로 비거나 겹치지 않는다. 보내지 않은 지형 값(머티리얼을 기다리는 교체)이 있으면 그것과 함께 간다.
+- **메시를 내릴 때**는 연결을 끊고 component를 지운다. 둘이 같은 packet에 가지 않아도 16.6절의 판정이 한쪽만 그린다.
+
+**에디터.**
+
+- **만들기.** 파생 에셋은 저장된 레벨에서 만들어지므로 메시는 **저장할 때** 새로 생긴다. 저장 전 처리(`TerrainPolyteSaving`, 병합과 grass map과 충돌 다음)가 저장하는 레벨의 proxy마다 묶음을 나누고 해시를 구해 `polyteGroups`를 고친다. 바뀐 것이 없으면 쓰지 않는다. `enablePolyte`가 꺼져 있으면 비운다. 저장은 바로 그 레벨을 쓰므로 Transaction도 dirty 표시도 없다(5.7절 TN2d5의 병합 결과와 같은 규칙). 저장이 끝나면 색인이 새 태그를 읽고, 다음 Tick에 메시를 요청하면 에셋 소스가 뒤에서 만든다. UE도 저장이 기본 시점이다.
+- **자동 저장의 사본**은 묶음을 고치지 않는다. 사본의 높이로 해시를 적으면 원본 레벨의 파일과 맞지 않아, undo한 뒤에도 메시를 쓰지 못한다. 사본을 되살리면 바뀐 묶음은 `Stale`이고 저장하면 생긴다.
+- **남은 병합**이 있거나 편집 소스를 읽을 수 없는 proxy는 묶음을 그대로 두고 Warning을 남긴다. 쿠킹은 해시가 달라 실패한다(16.3절).
+- **명령으로 저장하는 레벨**(`terrain-import`, `terrain-grass`)도 같은 처리를 지난다.
+- UE의 `LiveRebuildNaniteOnModification`과 "Build Data" 단추는 두지 않는다. 앞은 기본이 꺼진 실험이고, 뒤가 할 일은 저장이 한다(TND45).
+- **상세 패널.** 지형과 region의 "Polyte" 범주에 상태 한 줄을 보인다: 그리는 묶음 수와 전체 수, 이어서 0이 아닌 상태마다의 수("Ready 12 of 16, 3 need a save, 1 loading"). 툴팁이 상태마다의 뜻을 적는다.
 - 저장하지 않은 레벨(이름 없는 새 레벨)에는 메시가 없다. 저장하면 생긴다.
-- Tryout World는 에디터 World의 `polyteGroups`를 그대로 쓴다. 원본 레벨이 필드에 있으므로 구워 넣은 레벨도 맞다. 낡은 묶음은 heightmap이다.
+- Tryout World는 에디터 World의 `polyteGroups`와 편집 데이터를 그대로 복제하므로 같은 검사를 한다. 원본 레벨이 필드에 있으므로 구워 넣은 레벨도 맞다. 낡은 묶음은 heightmap이다.
 
 ## 16.8 쿠킹과 게임
 
 - 레벨 쿠킹은 파생 메시를 조합 머티리얼과 같은 길로 싣는다. 셀로 나눈 레벨은 셀의 region이 쓰는 메시를 그 셀의 에셋 목록에 둔다(TND25).
 - 대상 프로필이 Polyte를 끄거나(`polyte` 거짓) 그래픽 backend가 없으면 `TerrainPolyte`의 `isCooked`(`TerrainPolyteGenerator::IsCookedFor`)가 거짓이라 메시를 쿠킹하지 않는다(16.2절). `polyteGroups`는 본문에 남는다.
-- 게임에서 proxy가 등록되면 묶음마다 매니페스트에 그 id가 있는지 묻고, 있으면 `TerrainPolyteComponent`를 만들어 메시를 요청한다. 레벨의 참조가 이미 메시를 올려 두었으므로 요청은 바로 끝난다. 없으면 heightmap으로 그리고 지형마다 Info 로그 한 줄을 남긴다: Polyte를 끈 대상에서는 정해진 그리기 방법이다. 렌더 연결이 없는 World(서버)는 묻지도 만들지도 않는다.
+- 게임에서는 `TerrainPolyteSystem`이 묶음마다 매니페스트에 그 id가 있는지 묻고, 있으면 `TerrainPolyteComponent`를 만들어 메시를 요청한다. 레벨의 참조가 이미 메시를 올려 두었으므로 요청은 바로 끝난다. 없으면 heightmap으로 그리고 지형마다 Info 로그 한 줄을 남긴다: Polyte를 끈 대상에서는 정해진 그리기 방법이다. 렌더 연결이 없는 World(서버)는 묻지도 만들지도 않는다.
 - 높이 텍스처는 Polyte 지형에서도 싣는다. heightmap 경로가 대신 그릴 수 있어야 하고, 간접광과 grass가 읽는다. UE도 둘 다 싣는다.
 
 ## 16.9 결정
@@ -141,6 +172,8 @@
 | TN15f1 | 공유 속성, 묶음 나누기, 해시, 레시피 글, `polyteGroups`, 편집 데이터 판 7 | 단위: 필드 복사와 덮어쓰기, 음수 칸과 빈 칸이 있는 묶음, 큰 component, 한 자리에 region 둘, 작은 쪽에 component를 더해도 다른 묶음이 그대로, 해시가 값마다 바뀜(scale로 바뀐 정밀도 포함, weight는 바뀌지 않음), 레시피 왕복과 거부, 옛 판 읽기 |
 | TN15f2 | 메시 만들기, 생성기, 원본을 의존으로 내지 않는 레시피, 참조만 하는 열기, 프로필마다의 선언 | 단위: LOD 0 표면이 heightmap 경로의 정점과 bit까지 같음, LOD 1, subsection 1과 2, 구멍(가장자리, 모두 구멍), skirt, 섹션 순서, 할당 실패. 쿠킹: 해시가 다르면 실패, 병합이 남은 행이면 실패, 다른 Actor만 고친 레벨은 메시를 다시 쿠킹하지 않고 열지도 않음, 높이를 바꾸면 그 묶음만, 순환 없음, 복제한 레벨, 구워 넣은 레벨과 셀, 충돌 없음, Polyte를 끈 프로필과 서버에 없음(경고도 없음) |
 | TN15f3 | Polyte 조합, weightmap UV, Polyte만 갖는 머티리얼 | 단위: 레시피와 정점 입력 집합, 구멍이 있는 component의 조합, `\|`와 쉼표가 든 layer 이름, Polyte를 쓰지 않는 지형의 조합과 키가 그대로, Polyte를 끈 프로필의 셰이더 없음, `StaticMesh` 없는 머티리얼의 섹션이 바뀌지 않음. 두 정점 입력의 weight가 같은지는 장면이 있는 TN15f6에서 GPU로 본다 |
-| TN15f4 | 렌더러의 전환 | 단위: 조건 셋의 조합(컴파일 중인 섹션 포함), 상한을 넘은 그림자 view, voxel 태양 그림자, 전환 뒤의 그림자 캐시, 모으는 자리마다 한 행도 빠지거나 겹치지 않음. GPU: 같은 장면을 두 경로로 그린 화면의 차이 |
-| TN15f5 | `TerrainPolyteComponent`, 등록, 낡음, 저장 전 처리, 상세 패널, 쿠킹한 게임 | World: 등록과 해제, 붓과 undo, 저장 뒤 전환, region 스트리밍, Tryout. 쿠킹한 게임에서 그림 |
+| TN15f4 | 렌더러의 전환 | 단위: 조건 셋의 조합(컴파일 중인 섹션 포함), Polyte를 쓰지 않는 그림자 view(상한을 넘은 view와 같은 길), voxel 태양 그림자, 전환 뒤의 그림자 캐시 서명, view와 그림자마다 한 행도 빠지거나 겹치지 않음, 할당 실패. 두 경로로 그린 화면의 차이는 TN15f6에서 본다 |
+| TN15f5a | 렌더 접점 `SetPolyteMesh`, 집기와 외곽선의 지형 목록 | 단위: 메시보다 지형이 먼저인 때와 나중인 때, 거부된 packet, 메시 인스턴스의 교체, 머티리얼을 기다리는 지형, 연결 끊김, 집기와 외곽선의 행 |
+| TN15f5b | `TerrainPolyteSystem`, `TerrainPolyteActor`, `TerrainPolyteComponent` | World: 상태 여덟, 등록과 해제, 붓과 undo, Tick마다의 해시 수, 설정이 다른 묶음, 머티리얼 값과 weightmap 교체, region의 등록과 해제, 이동, Tryout, 게임(매니페스트에 있음과 없음), 할당 실패 |
+| TN15f5c | 저장 전 처리, 상세 패널 | Editor: 저장 뒤 묶음, 바뀐 묶음만 고침, 끔, 자동 저장, 남은 병합, 구멍뿐인 묶음, 명령, 상태 줄. 쿠킹한 게임에서 그림(TN15f6의 장면) |
 | TN15f6 | Sandbox 장면과 측정 | GPU: 두 정점 입력에서 weight가 같음(channel 넷, 나눠 쓴 배치). 산맥 장면을 두 경로로 그려 화면을 비교하고, 삼각형 수, GPU 시간, 메모리, 쿠킹 시간을 잰다. 큰 지형에서 UV 한계(16.4절)를 확인한다 |

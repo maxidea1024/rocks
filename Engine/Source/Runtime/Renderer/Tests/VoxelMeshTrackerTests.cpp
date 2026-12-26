@@ -374,7 +374,8 @@ TEST(VoxelMesh_FlagsPickTheLayer) {
     CHECK(bench.Matches(none, every, none, false) && bench.Matches(every, every, none, true));
 
     const uint32 excluded[] = {0u, Visible | render::RenderInstanceNoDistanceField,
-                               Visible | render::RenderInstanceNoDynamicIndirect};
+                               Visible | render::RenderInstanceNoDynamicIndirect,
+                               Visible | render::RenderInstancePolyteOnly};
     for (const uint32 flags : excluded) {
         REQUIRE(bench.SetFlags(Visible) && bench.Track());
         CHECK(bench.Matches(every, every, none));

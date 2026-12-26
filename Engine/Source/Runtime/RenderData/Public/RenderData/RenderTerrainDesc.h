@@ -91,6 +91,14 @@ struct TerrainRenderDesc {
     Span<const RenderMaterialId> materials;
     Span<const uint8> lodToMaterial;
 
+    // --- Polyte(Terrain 16.6절) ---
+    // 이 component가 든 묶음의 Polyte 메시 인스턴스다(RenderInstancePolyteOnly). null이거나 살아
+    // 있지 않으면 heightmap으로만 그린다. 묶음의 모든 component가 같은 값을 가져야 한다. 그 메시를
+    // Polyte로 그리는 view에서는 이 component를 그리지 않는다. 한쪽만 빠지는 view가 없어야 하므로
+    // 메시와 component의 castShadow가 같고 둘 다 주 pass에 보이며 그리기 거리가 없어야 한다. 아니면
+    // 묶음을 heightmap으로 그린다.
+    RenderInstanceId polyteInstance;
+
     // --- LOD 설정(Terrain 3.1절 1의 결과 — UE FLandscapeRenderSystem LOD 값) ---
     // 기본값은 UE 지형 기본값(LOD0ScreenSize 0.5, LOD0DistributionSetting 1.25,
     // LODDistributionSetting 3, LODBlendRange 0.1)에서 나온 값이다(LandscapeRender.cpp:1547–1559).

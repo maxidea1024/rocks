@@ -182,7 +182,8 @@ bool IsDistanceFieldRow(const RenderScene& scene, uint32 row) noexcept {
     const RenderInstanceKind kind = scene.Kind(row);
     if ((kind != RenderInstanceKind::StaticMesh &&
          kind != RenderInstanceKind::InstancedStaticMesh) ||
-        (flags & RenderInstanceNoDistanceField) != 0 || !scene.HasDistanceFieldMaterials(row)) {
+        (flags & (RenderInstanceNoDistanceField | RenderInstancePolyteOnly)) != 0 ||
+        !scene.HasDistanceFieldMaterials(row)) {
         return false;
     }
 

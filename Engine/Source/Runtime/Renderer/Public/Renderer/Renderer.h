@@ -57,6 +57,7 @@
 #include <Renderer/SubsurfaceProfileAtlas.h>
 #include <Renderer/TerrainDrawItem.h>
 #include <Renderer/TerrainFrame.h>
+#include <Renderer/TerrainPolyteChoice.h>
 #include <Renderer/TerrainRenderSettings.h>
 #include <Renderer/TranslucencyLightingVolume.h>
 #include <Renderer/TranslucentShadows.h>
@@ -884,8 +885,9 @@ public:
     }
 
     // 지형 렌더 설정을 바꾼다(45.2.9절 TNR1b3 — terrain.forced_lod·allow_shadows·
-    // async_lod_computation). 호스트가 프레임마다 준다(RendererLaneScenes::SetTerrainSettings).
-    // 다음 ApplyFrame부터 쓴다. 주지 않으면 CVar 기본값과 같은 시작 값이다.
+    // async_lod_computation·render_polyte). 호스트가 프레임마다
+    // 준다(RendererLaneScenes::SetTerrainSettings). 다음 ApplyFrame부터 쓴다. 주지 않으면 CVar
+    // 기본값과 같은 시작 값이다.
     void SetTerrainSettings(const TerrainRenderSettings& settings) noexcept {
         terrainSettings_ = settings;
     }
@@ -1197,13 +1199,15 @@ private:
     // result의 지형 결과를 비운다(AddViewTerrain이 채우는 것 전부).
     static void ClearViewTerrain(RenderViewResult& result) noexcept;
     // view 하나의 지형 가시성·LOD 블록·그리기 항목을 만든다(45.2.9절 TNR1b3 — RendererTerrain.cpp).
-    Result<void> AddViewTerrain(const RenderScene& scene, RenderViewResult& result,
-                                bool editorView) noexcept;
+    // usesPolyte면 메시가 대신 그리는 행을 뺀다(지형 16.6절).
+    Result<void> AddViewTerrain(const RenderScene& scene, RenderViewResult& result, bool editorView,
+                                bool usesPolyte) noexcept;
     // voxel 단계마다 지형 LOD 블록을 만든다(45.2.12절 TNR1d3b — BuildViews 뒤, BuildShadows 앞).
     Result<void> BuildTerrainVoxelLods(const RenderScene& scene) noexcept;
     // 그림자 view 하나의 지형 caster를 붙인다(45.2.9절 — BuildShadows가 정적 서명 끝에서 부른다).
+    // usesPolyte면 메시가 대신 드리우는 행을 뺀다(지형 16.6절).
     Result<void> AddShadowTerrain(const RenderScene& scene, const ShadowViewSetup& setup,
-                                  bool split, ShadowViewBatches& range) noexcept;
+                                  bool split, bool usesPolyte, ShadowViewBatches& range) noexcept;
     // 지형 프레임 자료를 만든다(45.2.9절 — 모든 view·그림자 목록 뒤).
     Result<void> BuildTerrain(const RenderScene& scene) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
@@ -1384,6 +1388,8 @@ private:
     // 반투명 그림자 표가 광원 데이터 상한을 넘은 view 수(바뀔 때 Warning 한 번)다.
     uint32 lastTranslucentShadowOverLimit_ = 0;
     TerrainFrame terrain_;
+    // 이번 프레임에 지형 묶음마다 무엇으로 그리는가다(지형 16.6절).
+    TerrainPolyteChoice terrainPolyte_;
     // 지형 자료가 typed buffer 상한을 넘은 Error를 냈다(넘는 동안 한 번).
     bool terrainOverLimitLogged_ = false;
     // voxel 단계 LOD 블록이다(TerrainVoxelLods).

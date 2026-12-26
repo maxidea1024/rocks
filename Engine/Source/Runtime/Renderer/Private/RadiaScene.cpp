@@ -198,7 +198,8 @@ bool IsRadiaRow(const RenderScene& scene, uint32 row) noexcept {
     const RenderInstanceKind kind = scene.Kind(row);
     return (kind == RenderInstanceKind::StaticMesh ||
             kind == RenderInstanceKind::InstancedStaticMesh) &&
-           (flags & (RenderInstanceNoDynamicIndirect | RenderInstanceNoDistanceField)) == 0 &&
+           (flags & (RenderInstanceNoDynamicIndirect | RenderInstanceNoDistanceField |
+                     RenderInstancePolyteOnly)) == 0 &&
            (flags & (RenderInstanceVisible | RenderInstanceIndirectWhileHidden)) != 0 &&
            scene.HasDistanceFieldMaterials(row);
 }
