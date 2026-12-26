@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "MaterialCalledShadingModels.h"
 #include "NodeTitles/MaterialAssetTitles.h"
 #include "Parameters/MaterialNodeTitleColors.h"
 
@@ -16,6 +17,7 @@
 #include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/NamePool.h>
@@ -73,8 +75,13 @@ public:
     // 노드 제목에 넣을 에셋 이름이다(13.6절 MED78). Stop이 놓는다.
     void SetAssetTitles(const SharedPtr<MaterialAssetTitles>& titles) noexcept;
 
-    // 에셋 이름이 바뀌었을 수 있으면 캔버스에 다시 보라고 알린다. 창이 프레임마다 부른다.
-    void FollowAssetNames() noexcept;
+    // 부르는 함수 안의 Shading Model 노드도 센다(MEP8). Initialize 뒤에 부르고 Stop이 놓는다.
+    // sources의 재료는 Stop까지 산다. 부르지 않으면 이 그래프의 노드만 센다. 오류: 할당 실패.
+    Result<void> SetFunctionSources(const MaterialGraphSources& sources) noexcept;
+
+    // 에셋 이름이나 부르는 함수가 바뀌었을 수 있으면 캔버스에 다시 보라고 알린다. 창이 프레임마다
+    // 부른다.
+    void FollowAssets() noexcept;
 
     // 문서를 구독한다(Initialize 뒤). asset은 문서의 머티리얼이나 함수이고 문서는 Stop까지 산다.
     // 오류: 구독 오류.
@@ -117,6 +124,9 @@ private:
     bool UpdateTitleNames(const nodegraph::GraphReadView& view) noexcept;
     // 보이는 에셋의 이름을 다시 읽고, 앞에도 보이던 에셋의 이름이 달라졌으면 참이다.
     bool UpdateAssetNames(const nodegraph::GraphReadView& view) noexcept;
+    // 문서와 부르는 함수 안의 Shading Model 노드다. 오류: 그 노드의 속성, 할당 실패.
+    Result<material::MaterialShadingModelSet>
+    GraphModels(const nodegraph::GraphReadView& view) const noexcept;
     // 읽지 못했다: 모든 핀이 보통 모양이다(문서마다 Warning 한 번).
     void ShowAll(MaterialPinLook (&looks)[material::MaterialOutputPinCount],
                  ErrorCode error) noexcept;
@@ -150,6 +160,10 @@ private:
     Array<MaterialAssetTitles::ShownName> assetNames_;
     // 캔버스에 마지막으로 알린 색인이다(배치하지 않는 동안 프레임마다 알리지 않는다).
     uint64 requestedTitles_ = 0;
+    // 부르는 함수를 본다(없으면 이 그래프만 본다).
+    UniquePtr<MaterialCalledShadingModels> called_;
+    // 함수가 바뀌었다고 알렸고 캔버스가 아직 다시 묻지 않았다.
+    bool isCallRequested_ = false;
     ContentHash rerouteNames_{};
 };
 

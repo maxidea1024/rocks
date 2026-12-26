@@ -210,23 +210,35 @@ void MaterialPinPresenter::Stop() noexcept {
 
     canvas_ = {};
     titles_.Reset();
+    called_ = nullptr;
 }
 
 void MaterialPinPresenter::SetAssetTitles(const SharedPtr<MaterialAssetTitles>& titles) noexcept {
     titles_ = titles;
 }
 
-void MaterialPinPresenter::FollowAssetNames() noexcept {
-    if (!titles_) {
+Result<void>
+MaterialPinPresenter::SetFunctionSources(const MaterialGraphSources& sources) noexcept {
+    auto made = UniquePtr<MaterialCalledShadingModels>::TryMake(allocator_, allocator_, sources,
+                                                                shadingModelType_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    called_ = Move(made.Value());
+    return Result<void>::Success();
+}
+
+void MaterialPinPresenter::FollowAssets() noexcept {
+    const uint64 titles = titles_ ? titles_->Revision() : titlesRevision_;
+    const bool isRenamed = titles != titlesRevision_ && titles != requestedTitles_;
+    const bool isCallChanged = !isCallRequested_ && called_ && called_->HasChanges();
+    if (!isRenamed && !isCallChanged) {
         return;
     }
 
-    const uint64 revision = titles_->Revision();
-    if (revision == titlesRevision_ || revision == requestedTitles_) {
-        return;
-    }
-
-    requestedTitles_ = revision;
+    requestedTitles_ = titles;
+    isCallRequested_ = isCallRequested_ || isCallChanged;
     if (const SharedPtr<GraphCanvas> canvas = canvas_.Lock()) {
         canvas->RefreshPinPresentation();
     }
@@ -238,14 +250,30 @@ void MaterialPinPresenter::OnRevisionChanged(const EditDocument&, uint64) noexce
     }
 }
 
+Result<material::MaterialShadingModelSet>
+MaterialPinPresenter::GraphModels(const nodegraph::GraphReadView& view) const noexcept {
+    auto models =
+        material::MaterialGraphShadingModels(view.Document(), shadingModelType_, allocator_);
+    if (!models || !called_) {
+        return models;
+    }
+
+    const auto called = called_->Collect(view);
+    if (!called) {
+        return Result<material::MaterialShadingModelSet>::Failure(called.Error());
+    }
+
+    models.Value().Add(called.Value());
+    return models;
+}
+
 Result<void>
 MaterialPinPresenter::Compute(const material::MaterialTraitsDesc& traits,
                               const nodegraph::GraphReadView& view, Guid graph,
                               MaterialPinLook (&looks)[MaterialOutputPinCount]) const noexcept {
     material::MaterialShadingModelSet graphModels;
     if (traits.shadingModel == material::ShadingModelPreset::FromMaterialExpression) {
-        auto collected =
-            material::MaterialGraphShadingModels(view.Document(), shadingModelType_, allocator_);
+        auto collected = GraphModels(view);
         if (!collected) {
             return Result<void>::Failure(collected.Error());
         }
@@ -318,6 +346,9 @@ bool MaterialPinPresenter::Replace(
 
 bool MaterialPinPresenter::Follow(const material::MaterialTraitsDesc& traits,
                                   const nodegraph::GraphReadView& view, Guid graph) noexcept {
+    // 함수를 보지 않는 설정이면 알린 채로 둔다. 바뀐 함수를 프레임마다 다시 알리지 않는다.
+    isCallRequested_ = isCallRequested_ &&
+                       traits.shadingModel != material::ShadingModelPreset::FromMaterialExpression;
     MaterialPinLook next[MaterialOutputPinCount]{};
     if (auto computed = Compute(traits, view, graph, next); !computed) {
         ShowAll(next, computed.Error());

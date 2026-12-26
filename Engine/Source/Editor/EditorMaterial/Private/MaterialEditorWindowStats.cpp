@@ -144,7 +144,7 @@ void MaterialEditorWindow::Update() noexcept {
     canvas_->SyncReadOnly();
     // 아래의 모든 것이 맞춘 핀을 읽는다.
     UpdateCallPins();
-    pins_->FollowAssetNames();
+    pins_->FollowAssets();
     tools_->Update();
     paletteFeed_->Update();
     UpdateNodeViewing();

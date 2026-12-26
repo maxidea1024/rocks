@@ -1,4 +1,6 @@
 #include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
+#include "../Private/MaterialCalledShadingModels.h"
+#include "../Private/MaterialPinPresenter.h"
 #include "../Private/Parameters/MaterialCalledParameterList.h"
 #include "../Private/Parameters/MaterialCalledParameters.h"
 #include "../Private/Parameters/MaterialTableRow.h"
@@ -26,6 +28,10 @@ using namespace material_node_assets_test;
 using editor::MaterialCalledParameter;
 using editor::MaterialCalledParameterList;
 using editor::MaterialCalledParameters;
+using rocks::material::MaterialOutputPin;
+using rocks::material::MaterialShadingModelSet;
+using rocks::material::MaterialTraitsDesc;
+using rocks::material::ShadingModelPreset;
 
 namespace {
 
@@ -34,6 +40,7 @@ constexpr StringView CalledVectorType = "Material.VectorParameter";
 constexpr StringView CalledSwitchType = "Material.StaticSwitchParameter";
 constexpr StringView CalledTextureType = "Material.TextureSampleParameter2D";
 constexpr StringView CalledCallType = "Material.FunctionCall";
+constexpr StringView CalledModelType = "Material.ShadingModel";
 constexpr StringView CalledParameterNameField = "parameterName";
 constexpr Guid OwnNode{0x4350, 1};
 constexpr Guid GlossNode{0x4350, 2};
@@ -49,12 +56,27 @@ constexpr Guid DeepNode{0x4350, 11};
 
 struct CalledBench {
     CalledBench() noexcept
-        : called(bench.env.allocator, {.assets = *bench.assets,
-                                       .packages = *bench.set,
-                                       .index = bench.project.index,
-                                       .catalog = bench.catalog.Catalog(),
-                                       .registry = bench.catalog.Registry()}),
-          parameters(bench.env.allocator) {
+        : called(bench.env.allocator, Sources()), parameters(bench.env.allocator) {
+    }
+
+    editor::MaterialGraphSources Sources() noexcept {
+        return {.assets = *bench.assets,
+                .packages = *bench.set,
+                .index = bench.project.index,
+                .catalog = bench.catalog.Catalog(),
+                .registry = bench.catalog.Registry()};
+    }
+
+    // Shading Model 노드의 Record다.
+    Array<uint8> Model(ShadingModelPreset model) noexcept {
+        Allocator& allocator = bench.env.allocator;
+        NodePropertyWriter writer(
+            allocator,
+            bench.catalog.Catalog().Find(bench.Intern(CalledModelType))->propertiesSchema());
+        CHECK(writer.WriteEnum("shadingModel", model));
+        auto bytes = writer.Finish();
+        CHECK(bytes);
+        return bytes ? Move(bytes.Value()) : Array<uint8>(allocator);
     }
 
     using Write = Delegate<bool(NodePropertyWriter&)>;
@@ -285,6 +307,79 @@ TEST(MaterialCalledParameters_SeesChangedFunctions) {
     CHECK(bench.called.HasChanges());
     REQUIRE(bench.Collect());
     CHECK(bench.parameters.Size() == 1u && !bench.called.HasChanges());
+}
+
+// 부르는 함수와 그 함수가 부르는 함수의 Shading Model 노드를 모은다. 이 그래프의 노드는 세지
+// 않는다.
+TEST(MaterialCalledShadingModels_FollowsCalls) {
+    CalledBench bench;
+    REQUIRE(bench.bench.ok);
+    editor::MaterialCalledShadingModels models(bench.bench.env.allocator, bench.Sources(),
+                                               bench.bench.Intern(CalledModelType));
+    const auto collected = [&](Span<const ShadingModelPreset> expected) noexcept {
+        MaterialShadingModelSet set;
+        for (const ShadingModelPreset model : expected) {
+            set.Add(model);
+        }
+
+        const auto found = models.Collect(bench.bench.mutator->View());
+        return found && found.Value() == set && !models.HasChanges();
+    };
+    CHECK(!models.HasChanges());
+    REQUIRE(bench.Add(OwnNode, CalledModelType, bench.Model(ShadingModelPreset::Hair)));
+    CHECK(collected({}));
+
+    REQUIRE(bench.AddInside(FirstFunctionId, GlossNode, CalledModelType,
+                            bench.Model(ShadingModelPreset::ClearCoat)) &&
+            bench.AddInside(FirstFunctionId, InnerCallNode, CalledCallType,
+                            bench.Call(SecondFunctionId)) &&
+            bench.AddInside(SecondFunctionId, InnerCallNode, CalledCallType,
+                            bench.Call(FirstFunctionId)));
+    REQUIRE(bench.Add(InstanceCallNode, CalledCallType, bench.Call(FunctionInstanceId)));
+    const ShadingModelPreset coat[] = {ShadingModelPreset::ClearCoat};
+    CHECK(collected(coat));
+
+    // 안쪽 함수가 바뀌면 다시 모은다.
+    REQUIRE(bench.AddInside(SecondFunctionId, DeepNode, CalledModelType,
+                            bench.Model(ShadingModelPreset::Cloth)));
+    REQUIRE(bench.bench.set->MarkDirty(FixedId(SecondFunctionId)));
+    CHECK(models.HasChanges());
+    const ShadingModelPreset both[] = {ShadingModelPreset::ClearCoat, ShadingModelPreset::Cloth};
+    CHECK(collected(both));
+
+    // 읽지 못하는 노드는 오류다. 그 함수가 바뀐 것은 안다.
+    Array<uint8> broken(bench.bench.env.allocator);
+    REQUIRE(broken.TryPushBack(0xff) && broken.TryPushBack(0x01) && broken.TryPushBack(0x02));
+    REQUIRE(bench.AddInside(FirstFunctionId, TintNode, CalledModelType, broken));
+    REQUIRE(bench.bench.set->MarkDirty(FixedId(FirstFunctionId)));
+    CHECK(models.Collect(bench.bench.mutator->View()).Error() == ErrorCode::CorruptData);
+    CHECK(models.Collect(bench.bench.mutator->View()).Error() == ErrorCode::CorruptData);
+    CHECK(!models.HasChanges());
+    REQUIRE(bench.bench.set->MarkDirty(FixedId(FirstFunctionId)));
+    CHECK(models.HasChanges());
+}
+
+// 함수 안의 노드만 있어도 결과 노드의 핀이 쓰인다.
+TEST(MaterialPins_CalledShadingModels) {
+    CalledBench bench;
+    REQUIRE(bench.bench.ok);
+    editor::MaterialPinPresenter pins(bench.bench.env.allocator);
+    REQUIRE(pins.Initialize(bench.bench.env.names));
+    REQUIRE(bench.AddInside(FirstFunctionId, GlossNode, CalledModelType,
+                            bench.Model(ShadingModelPreset::ClearCoat)));
+    REQUIRE(bench.Add(InnerCallNode, CalledCallType, bench.Call(FirstFunctionId)));
+    MaterialTraitsDesc traits;
+    traits.shadingModel = ShadingModelPreset::FromMaterialExpression;
+    const auto follow = [&]() noexcept {
+        (void)pins.Follow(traits, bench.bench.mutator->View(), NodeAssetsGraph);
+        return pins.Look(MaterialOutputPin::CustomData0).active;
+    };
+    CHECK(!follow());
+    REQUIRE(pins.SetFunctionSources(bench.Sources()));
+    CHECK(follow());
+    traits.shadingModel = ShadingModelPreset::DefaultLit;
+    CHECK(!follow());
+    pins.Stop();
 }
 
 // 줄마다 이름, 기본값, 함수다. 한 번 누르면 고르기만 하고 두 번 눌러야 연다.

@@ -439,7 +439,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
   - 없는 핀이나 성분을 가리키는 연결은 그리지 않는다.
   - 번역기는 적지 않은 `defaultValue`의 알파를 0으로 읽었다. 에셋의 기본값과 UE는 1이므로 1로 고쳤다.
 - **핀을 채운 Convert.** 노드 메뉴와 Palette에 "Make Vector2"–"Make Vector4"와 "Break Float2"–"Break Float4"가 있다(UE `UMaterialExpressionConvert::RegisterAdditionalMenuActions`). Scalar들을 벡터로 모으거나 벡터를 나누는 핀과 연결을 채운 Convert이고, 노드의 이름은 항목의 이름이다. 핀에서 연 메뉴에는 그 핀과 이을 수 있는 것만 나온다. 구현했다(`MaterialConvertEntries`).
-- **Shading Model.** 8장의 핀 활성 판정이 부르는 함수 안의 노드도 센다. 15.4절의 걷기를 쓴다.
+- **Shading Model.** 8장의 핀 활성 판정이 부르는 함수 안의 노드도 센다(MEP8). 구현했다(`MaterialCalledShadingModels`). 그래프가 바로 부르는 함수와 읽은 함수가 그대로면 다시 걷지 않는다.
 - **Layer Stack의 입력.** `layerInputs`를 채운다. UE `UMaterialExpressionLayerStack::ResolveLayerInputs`다. 고를 수 있는 함수 모두의 입력에서 혼합 전용이 아닌 것을 이름과 타입으로 모은다. 있던 것은 남기고, 없어진 것은 빼고, 타입과 이름 순으로 둔다. 두 목록이 바뀔 때와 머티리얼을 열 때 채운다.
 - **Stats의 오류.** 함수 안의 오류를 두 번 누르면 함수 창을 열고 그 노드로 간다. 지금은 부르는 노드로 간다. 한 번 누르면 지금처럼 부르는 노드를 고른다.
 
@@ -496,3 +496,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 28 | 2026-12-26 | ME9g: Parameters 탭의 Save Child와 부르는 함수 안의 파라미터 목록(15.9절) |
 | 29 | 2026-12-26 | ME9g: Operator와 Convert의 노드 단추, 연산에 맞춘 입력 수(15.9절). Convert의 성분 잇기를 ME9g에 더함 |
 | 30 | 2026-12-26 | ME9g: Convert의 성분 잇기와 핀을 채운 Convert의 메뉴 항목 구현(15.9절) |
+| 31 | 2026-12-26 | ME9g: 부르는 함수 안의 Shading Model 노드도 셈(8.2절 MEP8, 15.9절) |

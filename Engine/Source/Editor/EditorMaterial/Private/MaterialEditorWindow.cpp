@@ -435,6 +435,19 @@ Result<void> MaterialEditorWindow::BuildGraph(const MaterialEditorWindowArgs& ar
     }
 
     nodeAssets_ = Move(nodeAssets.Value());
+    if (auto followed =
+            pins.Value()->SetFunctionSources({.assets = *nodeAssets_,
+                                              .packages = packages,
+                                              .index = editor.details.assets->Service().Index(),
+                                              .catalog = *args.nodes,
+                                              .registry = *args.registry,
+                                              .applied = editor.appliedEdits});
+        !followed) {
+        pins.Value()->Stop();
+        (void)canvas.Value()->SetModel({});
+        return followed;
+    }
+
     // 새 노드에 항목의 재경유 선언이나 Convert의 핀, 함수, Asset Browser에서 고른 에셋을 넣는다.
     canvas.Value()->SetNodePrepare(nodegraph::GraphNodePrepare::CreateLambda(
         [this](const nodegraph::GraphNodePrepareArgs& prepare, Array<uint8>& properties) noexcept {
