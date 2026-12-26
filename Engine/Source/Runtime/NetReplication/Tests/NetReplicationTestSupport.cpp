@@ -519,8 +519,9 @@ ServerSide::ServerSide(ReplicationTypes& types, const NetServerReplicationDesc& 
     REQUIRE(replication.TryInitialize(desc));
 }
 
-void ServerSide::Pass() noexcept {
-    CHECK(replication.BeginPass(++tick, context));
+void ServerSide::Pass(bool mayFail) noexcept {
+    const auto passed = replication.BeginPass(++tick, context);
+    CHECK((passed || (mayFail && passed.Error() == ErrorCode::OutOfMemory)));
 }
 
 void ServerSide::Mark(ObjectHandle object, StringView field) noexcept {

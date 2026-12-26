@@ -94,7 +94,7 @@ public:
     // 가장 앞의 보고 하나를 권한 쪽이 처리한다. 없으면 거짓이다.
     bool HearReport() noexcept;
     // 권한 쪽이 한 패스를 열고 메시지를 보낸다. 패킷은 보내지 않는다.
-    void Speak() noexcept;
+    void Speak(bool mayFail = false) noexcept;
     // 가장 앞의 메시지 하나를 받는 쪽이 처리한다. 없으면 거짓이다.
     bool HearMessage() noexcept;
     // 보낼 패킷을 모두 보내고 도착시킨다. 패킷의 수를 돌려준다.

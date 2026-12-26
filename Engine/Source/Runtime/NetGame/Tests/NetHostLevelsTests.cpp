@@ -222,8 +222,12 @@ TEST(NetHostLevels_ClientsSayHowFarTheyAre) {
     REQUIRE(game.Settle());
     game.Step();
     CHECK(Has(answer.Object(host, id), "  placed in level \"Placed\"\n"));
-    // 복제를 끈 채 저장된 것은 두 쪽이 따로 가진다.
-    CHECK(client.HasActorAuthority(client.FindActorByEntityId(saved.entities[LevelIdle])));
+    // 복제를 끈 채 저장된 것은 받은 것이 아니다. 그래도 클래스가 복제하면 서버가 언제든 켤 수 있어
+    // 이쪽에 권한이 없다.
+    const ObjectHandle dormant = client.FindActorByEntityId(saved.entities[LevelDormant]);
+    const ObjectHandle idle = client.FindActorByEntityId(saved.entities[LevelIdle]);
+    CHECK((!client.IsActorReceived(dormant) && client.HasActorAuthority(dormant)));
+    CHECK((!client.IsActorReceived(idle) && !client.HasActorAuthority(idle)));
 
     // 서버가 먼저 내렸다.
     REQUIRE(server.world->DestroyLevel(there));

@@ -291,8 +291,7 @@ TEST(PlacedNetActors_PlacedComesBeforeSavedStateAndHooks) {
     CHECK(log.Count(ActorNoticeKind::Starting, plain) == 1);
     CHECK(log.Count(ActorNoticeKind::Placed) == 2);
     REQUIRE(world->RemoveActorObserver(&RosterLog::Hear, &log));
-    REQUIRE(world->SetSaveSource(nullptr));
-    REQUIRE(world->Shutdown());
+    REQUIRE(world->Shutdown()); // save가 아직 있다. 도는 World에서는 떼지 못한다
 }
 
 // 명단에 없던 Actor의 끝은, 클라이언트도 알아야 했던 것만 따로 남는다.

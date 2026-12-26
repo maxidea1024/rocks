@@ -230,8 +230,8 @@ bool LevelRig::HearReport() noexcept {
     return true;
 }
 
-void LevelRig::Speak() noexcept {
-    server.Pass();
+void LevelRig::Speak(bool mayFail) noexcept {
+    server.Pass(mayFail);
     server.replication.Levels().SendMessages(connection, down, &server.stats);
     (void)server.replication.SendLargeRecords(connection, down, server.context);
 }

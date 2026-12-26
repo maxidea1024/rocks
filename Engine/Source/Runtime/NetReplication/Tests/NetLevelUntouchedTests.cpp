@@ -243,7 +243,7 @@ TEST(NetLevel_UntouchedObjectsSurviveAllocationFailures) {
         ScopedNetAllocatorOverride memory(failing);
         UntouchedRig rig(types);
         failing.FailOnAttempt(attempt);
-        rig.Speak();
+        rig.Speak(true);
         failed = failing.Attempts() >= attempt;
         failing.DisableFailure();
         rig.Join();

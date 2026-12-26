@@ -253,7 +253,8 @@ struct ServerSide {
         return *borrow.Value().Get().Value();
     }
 
-    void Pass() noexcept;
+    // mayFail이면 메모리가 없어 실패해도 된다. 다음 패스가 이어서 한다.
+    void Pass(bool mayFail = false) noexcept;
     // setter가 없는 필드를 쓴 뒤에 부른다.
     void Mark(ObjectHandle object, StringView field) noexcept;
     Guid FieldId(ObjectHandle object, StringView field) noexcept;
