@@ -4,15 +4,18 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Localization/TextDateTimeSkeleton.h>
 
 // 언어 규칙이다(Docs/Design/Localization 5.5절 "LZ4a 구현 규칙"·5.7절): 기수·서수 복수 범주와
-// 숫자·백분율·날짜·시각 표기. 표는 CLDR 49에서 생성했다(CldrRules.generated.h·
-// CldrDates.generated.h — 정책 cldr-tables). 모든 함수는 전역 상태를
+// 숫자·백분율·통화·날짜·시각·기간 표기. 표는 CLDR 49에서 생성했다(CldrRules.generated.h·
+// CldrDates.generated.h·CldrCurrencies.generated.h — 정책 cldr-tables). 모든 함수는 전역 상태를
 // 바꾸지 않아 어느 스레드에서 불러도 된다.
 namespace rocks {
 
 class CultureTag;
 class DateTime;
+class TextCurrency;
+class TimeSpan;
 
 // 복수 범주다(CLDR 순서 — 서식 문구 plural·selectordinal의 selector 이름은 PluralCategoryName).
 // 예: rules.Cardinal(TextNumber::Signed(2)) == PluralCategory::Few(ru),
@@ -56,10 +59,13 @@ enum class TextDateStyle : uint8 {
 };
 
 // 시각 표기 길이다(CLDR timeFormats — 서식 문구 {When, time, short}). Short는 분까지, Medium은
-// 초까지다. 시간대 이름이 드는 long·full은 없다(5.7절).
+// 초까지, Long·Full은 초와 시간대까지다. 시간대는 이름이 아니라 GMT 표기다(5.9절). en의 19:17:05는
+// 순서대로 "7:17 PM", "7:17:05 PM", "7:17:05 PM GMT+9", "7:17:05 PM GMT+09:00"이다.
 enum class TextTimeStyle : uint8 {
     Short,
-    Medium
+    Medium,
+    Long,
+    Full
 };
 
 // 실수의 표시 소수 자리 기본 최댓값과 받는 최댓값이다.
@@ -110,7 +116,7 @@ struct TextNumber {
     }
 };
 
-// 한 언어의 규칙이다: CLDR 생성 표의 숫자·날짜 profile과 기수·서수 묶음을 가리키는 색인 넷이라
+// 한 언어의 규칙이다: CLDR 생성 표의 숫자·날짜·통화 profile과 기수·서수 묶음을 가리키는 색인이라
 // 할당하지 않고 복사가 싸며 여러 스레드에서 같이 써도 된다. 값은 Find·Root로만 만든다.
 //
 // 사용 예:
@@ -168,6 +174,20 @@ public:
     // 않는다(할당 실패는 Fatal).
     void FormatPercent(const TextNumber& ratio, String& out) const noexcept;
 
+    // 금액을 이 언어의 통화 표기로 out에 덧붙인다(UE FText::AsCurrency). 소수 자리는 통화가 정하고
+    // (JPY 0, USD 2, KWD 3), 기호·자리·부호는 이 언어의 것이다. 표에 없는 통화는 코드 그대로, 소수
+    // 두 자리다. 실패하지 않는다(할당 실패는 Fatal).
+    //
+    // 사용 예:
+    //   auto price = TextCurrency::TryFromMinorUnits(-1099, 2, "USD");
+    //   rules.FormatCurrency(price.Value(), out);  // en "-$10.99", de "-10,99 $"
+    void FormatCurrency(const TextCurrency& amount, String& out) const noexcept;
+
+    // 기간을 "분:초", 한 시간 이상이면 "시:분:초"로 out에 덧붙인다(UE FText::AsTimespan). 초 아래는
+    // 버리고, 음수는 앞에 부호를 붙인다. 구분자와 숫자는 이 언어의 것이다. 예: 3,723초는 en
+    // "1:02:03", da "1.02.03". 실패하지 않는다(할당 실패는 Fatal).
+    void FormatDuration(TimeSpan span, String& out) const noexcept;
+
     // 벽시계 날짜·시각을 이 언어 표기로 out에 덧붙인다(그레고리력, 5.7절). 시간대를 바꾸지 않으므로
     // UTC 값은 먼저 DateTime::TryToLocal로 바꾼다(서식 인자는 해석이 바꾼다). 실패하지
     // 않는다(할당 실패는 Fatal).
@@ -176,7 +196,16 @@ public:
     //   rules.FormatDate(local, TextDateStyle::Medium, out);  // en "Dec 24, 2026"
     //   rules.FormatTime(local, TextTimeStyle::Short, out);   // ko "오후 7:17"
     void FormatDate(DateTime wall, TextDateStyle style, String& out) const noexcept;
+    // 시간대를 모르는 시각이라 Long·Full도 Medium으로 쓴다.
     void FormatTime(DateTime wall, TextTimeStyle style, String& out) const noexcept;
+
+    // 시간대를 아는 벽시계 시각이다. utcOffset은 벽시계에서 UTC를 뺀 값이고 Long·Full이 분까지
+    // 보인다(초는 버린다). 예: utcOffset이 9시간이면 en Long "7:17:05 PM GMT+9".
+    void FormatTime(DateTime wall, TimeSpan utcOffset, TextTimeStyle style,
+                    String& out) const noexcept;
+
+    // 고른 칸만 이 언어의 순서로 쓴다(5.9절). 예: ShortMonthDay는 en "Dec 24", ko "12월 24일".
+    void FormatSkeleton(DateTime wall, TextDateTimeSkeleton skeleton, String& out) const noexcept;
 
     // 그 묶음에 있는 범주다(Zero → Other 순, Other는 늘 있다). 정적 표를 가리킨다.
     Span<const PluralCategory> CardinalCategories() const noexcept;
@@ -185,16 +214,24 @@ public:
     bool operator==(const CultureRules&) const noexcept = default;
 
 private:
-    CultureRules(uint16 numbers, uint16 dates, uint16 cardinal, uint16 ordinal) noexcept
-        : numbers_(numbers), dates_(dates), cardinal_(cardinal), ordinal_(ordinal) {
+    // 부모 사슬로 찾는 표기 profile의 색인이다(기본값은 root).
+    struct Formats {
+        uint16 numbers = 0;
+        uint16 dates = 0;
+        uint16 currencies = 0;
+
+        bool operator==(const Formats&) const noexcept = default;
+    };
+
+    CultureRules(const Formats& formats, uint16 cardinal, uint16 ordinal) noexcept
+        : formats_(formats), cardinal_(cardinal), ordinal_(ordinal) {
     }
 
-    // 숫자·날짜 profile에 culture의 기수·서수 묶음을 찾아 붙인다(Find·FindWithRootNumbers 공용).
-    static Result<CultureRules> WithPlurals(const CultureTag& culture, uint16 numbers,
-                                            uint16 dates) noexcept;
+    // 표기 profile에 culture의 기수·서수 묶음을 찾아 붙인다(Find·FindWithRootNumbers 공용).
+    static Result<CultureRules> WithPlurals(const CultureTag& culture,
+                                            const Formats& formats) noexcept;
 
-    uint16 numbers_;
-    uint16 dates_;
+    Formats formats_;
     uint16 cardinal_;
     uint16 ordinal_;
 };
