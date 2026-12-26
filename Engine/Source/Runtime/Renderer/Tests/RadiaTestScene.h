@@ -71,7 +71,7 @@ struct RadiaBench {
     bool ApplyScene(const render::SceneChangeList& changes = {}) noexcept {
         ++frame;
         const bool applied = scene.ApplyInstanceChanges(changes, meshes, materials, frame).IsOk();
-        scene.RebuildRowsUsing(materials.table.Changed(), materials, frame);
+        scene.ApplyMaterialChanges(materials.table, true);
         materials.table.ClearChanged();
         return applied;
     }

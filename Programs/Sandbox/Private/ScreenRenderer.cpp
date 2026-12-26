@@ -416,6 +416,15 @@ bool ScreenRenderer::AddRendererScenes(render::RenderFrameContext& context,
     for (const render::RendererSceneOutput& output : sceneOutputs_) {
         if (output.displayed) {
             ++stats_.rendererSceneFrames;
+            uint32 waiting = 0;
+            for (const render::RenderViewResult& view : scenes_.GetRenderer().Views()) {
+                waiting += view.terrainWaiting + view.terrainDisplaysWaiting;
+            }
+
+            if (waiting == 0) {
+                lastCompleteTerrainFrame_.Store<platform::MemoryOrder::Relaxed>(packet.number);
+            }
+
             return true;
         }
     }
@@ -471,6 +480,16 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
         return false;
     }
 
+    ScreenTerrainShadowDraws terrainShadows;
+    for (const render::TerrainDrawRecord& draw : scenes_.LastFrameTerrainDraws()) {
+        if (draw.pass == render::MeshPass::ShadowDepth ||
+            draw.pass == render::MeshPass::ShadowMaterial) {
+            ++(draw.shadowCache ? terrainShadows.cache : terrainShadows.atlas);
+        }
+    }
+
+    terrainShadowCacheDraws_ += terrainShadows.cache;
+    terrainShadows.cacheTotal = terrainShadowCacheDraws_;
     ++stats_.framesRendered;
     stats_.presents += graph.Stats().presents;
     stats_.devicePresents += device.PresentCount() - presentsBefore;
@@ -482,6 +501,7 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
         if (read) {
             captureWidth_ = width_;
             captureHeight_ = height_;
+            capturedTerrainShadows_[slot] = terrainShadows;
             ++stats_.captures;
         } else {
             // 앞 프레임의 화면이 남아 있으면 그것이 capture로 저장되므로 실패를 드러낸다.

@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
 #include <Core/Optional.h>
@@ -18,8 +19,12 @@
 #include <World/Primitives/RenderVisualizerScene.h>
 #include <World/Primitives/ShapeLineList.h>
 #include <World/Terrain/RenderTerrainScene.h>
+#include <WorldIntegration/Rendering/EditorSelectionOutlineIds.h>
+#include <WorldIntegration/Rendering/TerrainEditorDisplaySender.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/ClothSimulationUpdate.h>
+#include <WorldIntegration/Materials/RuntimeMaterialScene.h>
+#include <WorldIntegration/Materials/RuntimeMaterialStore.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 #include <WorldIntegration/Rendering/PostProcessAssetCache.h>
 #include <WorldIntegration/Rendering/RenderSceneInstanceLighting.h>
@@ -47,12 +52,17 @@ struct RenderPrimitiveId {
 // 편집 요소 picking 고리 칸 수다(49.8절 SP-RN2c — 결과는 보통 2–3 프레임 뒤에 온다).
 inline constexpr uint32 VisualizerPickFrameCount = 8;
 
-// 편집 선택 표시다(Docs/Design/Renderer 49.5절 SP-RN2b — UE 선택 외곽선의 선택·하위 선택).
-// Subdued는 UE IsParentSelected처럼 하위 선택색(ViewDesc::editorSubduedSelectionColor)이다.
+// 편집 선택 표시다(Docs/Design/Renderer 49.5·45.2.13절 — UE FEditorSelectionMeshProcessor). 표시는
+// 외곽선의 색과 묶음을 정한다. 같은 묶음의 컴포넌트 사이에는 외곽선이 없다.
 enum class EditorSelectionMark : uint8 {
     None,
+    // 소유 Actor가 골라졌다(UE IsParentSelected). 선택색이고 소유 Actor마다 한 묶음이다.
     Selected,
-    Subdued
+    // 소유 Actor의 다른 컴포넌트가 골라졌다. 하위 선택색(ViewDesc::editorSubduedSelectionColor)이고
+    // 소유 Actor마다 한 묶음이다.
+    Subdued,
+    // 컴포넌트를 직접 골랐다(UE IsIndividuallySelected). 선택색이고 컴포넌트마다 한 묶음이다.
+    SelectedComponent
 };
 
 // 월드의 렌더 장면이다(Docs/Design/Renderer 23.7절 RS0b4b — UE FScene의 게임 쪽 짝). Render 상태를
@@ -97,8 +107,23 @@ public:
     void Deinitialize(World& world) noexcept override;
 
     // 연결을 직접 붙인다(엔진 서브시스템 없이 — 시험·도구). 붙어 있으면 옛 연결에서 뗀다. null이면
-    // 뗀다.
+    // 뗀다. 이미 등록된 모든 컴포넌트의 Render 상태를 다시 만들게 표시한다. 오류(연결은 붙지
+    // 않는다): 할당 실패, 연결의 AddWorld 오류.
     Result<void> AttachConnection(RenderSceneConnection* connection) noexcept;
+
+    // 붙어 있는 연결이다(없으면 null).
+    const RenderSceneConnection* Connection() const noexcept {
+        return connection_;
+    }
+
+    // 이 World의 런타임 머티리얼 값이다(지형 14.4.1절 TNR1c1 — 연결이 없어도 쓴다).
+    RuntimeMaterialStore& RuntimeMaterials() noexcept {
+        return runtimeMaterials_;
+    }
+
+    const RuntimeMaterialStore& RuntimeMaterials() const noexcept {
+        return runtimeMaterials_;
+    }
 
     // --- 후처리 에셋(51.9.3절 PP6a2·51.9.7절 PP6d) ---
     // 층의 LUT·마스크·커브 같은 에셋을 post에 싣고, materials가 null이 아니면 후처리 머티리얼을 그
@@ -129,17 +154,18 @@ public:
     void MarkLodDirty(RenderPrimitiveId primitive) noexcept;
 
     // --- 편집 선택(Docs/Design/Renderer 49장 SP-RN2 — 에디터가 부른다) ---
-    // component의 선택 표시를 정한다(선택 깊이·외곽선). 표시는 컴포넌트 handle 표에 남아
+    // component의 선택 표시를 정한다(선택 깊이·외곽선). 표시는 컴포넌트 handle 테이블에 남아
     // 프리미티브 재시작·빼고 다시 넣기에도 이어진다: 인스턴스 추가 때 플래그에 넣고, 이미 보낸
-    // 인스턴스는 다음 packet의 플래그 갱신으로 보낸다. 프리미티브가 아닌 컴포넌트(광원 등)는 표에만
-    // 남고 그리기는 없다. None은 표에서 뺀다. 사라진 컴포넌트의 항목은 Prepare가 지운다. 연결이
-    // 없어도 표는 남는다(붙으면 쓴다). 표 할당 실패는 Error 한 번과 함께 그 표시를 잃는다.
+    // 인스턴스는 다음 packet의 플래그 갱신으로 보낸다. 프리미티브가 아닌 컴포넌트(광원 등)는
+    // 테이블에만 남고 그리기는 없다. None은 테이블에서 뺀다. 사라진 컴포넌트의 항목은 Prepare가
+    // 지운다. 연결이 없어도 테이블은 남는다(붙으면 쓴다). 테이블 할당 실패는 Error 한 번이고 전의
+    // 표시가 그대로 남는다.
     //
     // 사용 예(Strata 선택 변경):
     //   scene->SetEditorSelection(component, EditorSelectionMark::Selected);
     //   scene->SetEditorSelection(previous, EditorSelectionMark::None);
     void SetEditorSelection(ObjectHandle component, EditorSelectionMark mark) noexcept;
-    // component의 선택 표시다(표에 없으면 None).
+    // component의 선택 표시다(테이블에 없으면 None).
     EditorSelectionMark GetEditorSelection(ObjectHandle component) const noexcept;
     // 선택 표시가 바뀔 때마다 오르는 번호다. 선택에 맞춰 다시 셈하는 시스템이 앞의 값과 견준다.
     uint64 EditorSelectionSerial() const noexcept {
@@ -147,22 +173,25 @@ public:
     }
     // 렌더 인스턴스 id(편집 picking 결과 — 49.4절 SP-RN2a)의 컴포넌트다. index·generation이 맞는
     // 살아 있는 인스턴스이고 추가가 렌더러에 받아들여진 것만이다(아니면 비어 있다 — 결과를 받기 전
-    // 그 인스턴스가 빠졌거나 다시 만들어졌다).
+    // 그 인스턴스가 빠졌거나 다시 만들어졌다). 지형은 FindTerrainComponent다.
     //
     // 사용 예(picking 결과 처리):
     //   for (const render::RenderInstanceId instance : result.instances) {
     //       if (auto component = scene->FindComponent(instance)) { ... }
     //   }
     Optional<ObjectHandle> FindComponent(render::RenderInstanceId instance) const noexcept;
+    // 지형 id(EditorPickResult::terrains — 45.2.13절 TNR1e)의 지형 component다. 규칙은
+    // FindComponent와 같다. AddComponent가 null handle로 넣은 지형은 비어 있다.
+    Optional<ObjectHandle> FindTerrainComponent(render::RenderTerrainId terrain) const noexcept;
     // 편집 요소 picking(Docs/Design/Renderer 49.8절 SP-RN2c — UE PDI SetHitProxy(HActor)): 시각화
     // 컴포넌트(화살표·frustum·shape·billboard)의 단순 요소는 hitProxy = 시각화 칸 + 1이다
     // (BuildSimpleElements — 칸 + 1이 EditorPickMaxElementProxies를 넘는 칸은 0, Warning 한 번).
     // 호스트가 picking 요청을 실은 packet의 프레임 번호(FrameTicket::FrameNumber)로 이 함수를
-    // 부르면 마지막 BuildFrame이 id를 매긴 때의 칸 → 컴포넌트 표(요소를 낸 칸만)를
+    // 부르면 마지막 BuildFrame이 id를 매긴 때의 칸 → 컴포넌트 테이블(요소를 낸 칸만)을
     // 고리(VisualizerPickFrameCount칸 — 차면 가장 오래된 것을 버린다)에 남긴다. 그 packet의
-    // BuildFrame 뒤, 다음 BuildFrame 전에 부른다(사이에 World가 바뀌어도 표는 빌드 때 것이다).
-    // 오류: 프레임 0 InvalidArgument, 표 할당 실패(그 프레임 결과의 요소는 찾지 못한다 — 호출자가
-    // Warning).
+    // BuildFrame 뒤, 다음 BuildFrame 전에 부른다(사이에 World가 바뀌어도 테이블은 빌드 때 것이다).
+    // 오류: 프레임 0 InvalidArgument, 테이블 할당 실패(그 프레임 결과의 요소는 찾지 못한다 —
+    // 호출자가 Warning).
     //
     // 사용 예(Strata 클릭 — BuildFrame 뒤 packet.editorPicks를 실은 프레임):
     //   scene->NoteEditorPickFrame(frame.FrameNumber());
@@ -213,28 +242,37 @@ public:
     void RefreshReflectionCaptures(bool immediate = false, bool smoothBlend = false) noexcept;
 
     // --- 지형(RenderTerrainScene — 지형 component가 부른다, Renderer 45.2.1절 TNR1) ---
-    // 머티리얼은 에셋만 받는다(렌더 머티리얼 캐시 키 — 하위 객체·동적 instance는 TNR1c). 머티리얼이
-    // 모두 정해진 프레임(Ready, 실패는 null로 바꾸고 Warning)에 추가·교체를 싣는다. 값 교체 전에
-    // 렌더러가 가진 옛 머티리얼은 교체 packet이 받아들여진 뒤 놓고, 놓은 텍스처는 다음에 받아들여진
-    // packet 뒤 lane에서 회수한다(그 텍스처를 가리키던 값의 제거·교체가 먼저 렌더러에 간다).
+    // 머티리얼은 에셋이나 런타임 머티리얼이다(지형 14.4.2절 TNR1c2). 머티리얼이 모두 정해진
+    // 프레임(Ready, 실패는 null로 바꾸고 Warning)에 추가·교체를 싣는다. 값 교체 전에 렌더러가 가진
+    // 옛 머티리얼은 교체 packet이 받아들여진 뒤 놓고, 놓은 텍스처는 다음에 받아들여진 packet 뒤
+    // lane에서 회수한다(그 텍스처를 가리키던 값의 제거·교체가 먼저 렌더러에 간다).
+    uint64 ConnectionSerial() const noexcept override {
+        return connection_ != nullptr ? connectionSerial_ : 0;
+    }
+
     Result<SlotHandle> AddTexture(const render::TerrainTextureDesc& desc,
                                   Span<const uint8> pixels) noexcept override;
     void RemoveTexture(SlotHandle texture) noexcept override;
     Result<void> UpdateTextureRegion(SlotHandle texture, uint32 mipLevel, uint32 x, uint32 y,
                                      uint32 width, uint32 height,
                                      Span<const uint8> pixels) noexcept override;
-    Result<SlotHandle> AddComponent(const render::TerrainRenderDesc& desc,
-                                    Span<const AssetId> materials,
-                                    AssetId holeMaterial) noexcept override;
+    Result<SlotHandle> AddComponent(ObjectHandle owner, const render::TerrainRenderDesc& desc,
+                                    Span<const SceneMaterialRef> materials) noexcept override;
     Result<void> UpdateComponent(SlotHandle component, const render::TerrainRenderDesc& desc,
-                                 Span<const AssetId> materials,
-                                 AssetId holeMaterial) noexcept override;
+                                 Span<const SceneMaterialRef> materials) noexcept override;
+    Result<void> SetEditorDisplay(SlotHandle component, Span<const SceneMaterialRef> baseMaterials,
+                                  Span<const SceneTerrainOverlay> overlays) noexcept override;
     void RemoveComponent(SlotHandle component) noexcept override;
     // 장면에 들어온 지형 component 수(보내기 전 포함)와 살아 있는 삽입 텍스처 수다.
     uint32 LiveTerrainComponents() const noexcept;
     uint32 LiveTerrainTextures() const noexcept {
         return static_cast<uint32>(terrainTextures_.Count());
     }
+
+    // AddTexture가 돌려준 handle의 lane 텍스처다(놓았거나 모르는 handle이면 비어 있다).
+    Optional<render::RenderHandle> FindTerrainTexture(SlotHandle texture) const noexcept;
+    // 같은 텍스처의 크기다(놓았거나 모르는 handle이면 (0, 0, 0)).
+    render::RenderTextureExtent TerrainTextureExtent(SlotHandle texture) const noexcept;
 
     // --- 연결(RenderSceneConnection이 부른다) ---
     // 대기 프리미티브를 다시 본다(메시·머티리얼 준비). 오류: 할당 실패.
@@ -337,10 +375,10 @@ private:
         RenderMeshKey mesh{};
         bool meshUsed = false;
         render::RenderMeshId meshId;
-        // section 순 머티리얼 에셋과 렌더 id다(정해지면 채운다). 준비에 실패한 머티리얼은 사용자를
+        // section 순 머티리얼과 렌더 id다(정해지면 채운다). 준비에 실패한 머티리얼은 사용자를
         // 쥔 채 id만 null이다(엔진 기본 머티리얼로 그린다) — 고쳐 저장하면 다시 그린다.
         bool materialsUsed = false;
-        Array<AssetId> materials;
+        Array<SceneMaterialRef> materials;
         Array<render::RenderMaterialId> materialIds;
         render::RenderInstanceId instance;
         // 인스턴스에 실은(실을) 구운 조명이다(Renderer 30.6.11절 RS7e1).
@@ -374,16 +412,23 @@ private:
         bool clothTeleportInFlight = false;
         bool clothInFlight = false;
         bool clothInvalidReported = false;
-        // 편집 선택 표시(49.5절 SP-RN2b): 렌더러가 받아들인 것, 이번 packet에 실은 것, 이번
-        // packet에 플래그 갱신을 실었는가다.
-        EditorSelectionMark markSent = EditorSelectionMark::None;
-        EditorSelectionMark markInFlight = EditorSelectionMark::None;
-        bool markUpdateInFlight = false;
+        // 편집 선택 플래그(RenderInstanceEditorSelectionMask 비트 — 49.5절 SP-RN2b): 렌더러가
+        // 받아들인 것, 이번 packet에 실은 것, 이번 packet에 플래그 갱신을 실었는가다.
+        uint32 selectionSent = 0;
+        uint32 selectionInFlight = 0;
+        bool selectionUpdateInFlight = false;
 
         // 화면에 보이고 있는가다. 다시 시작하거나 놓을 때 대신할 것이 준비될 때까지 남겨야 한다.
         bool IsDrawn() const noexcept {
             return addSent || relit;
         }
+    };
+
+    // 편집 선택 표시 하나다. group은 외곽선 묶음(소유 Actor나 컴포넌트)이다. 번호는
+    // editorOutlines_가 준다.
+    struct EditorSelection {
+        EditorSelectionMark mark = EditorSelectionMark::None;
+        ObjectHandle group;
     };
 
     // 광원이 잡는 텍스처 자리다: Primary = 지정 cube(sky·반사 capture — 30.3절 RS7b5a)·rect source
@@ -530,6 +575,10 @@ private:
     void CommitLights(bool accepted) noexcept;
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
+    // World에 꽂은 접점을 모두 뗀다.
+    void ClearWorldScenes(World& world) noexcept;
+    // 로그에 적을 머티리얼 에셋이다(런타임 머티리얼이면 부모).
+    AssetId LoggedMaterialAsset(const SceneMaterialRef& material) const noexcept;
     // 메시·머티리얼 사용자를 이번 Prepare 끝에 놓게 넘긴다(같은 자원을 바로 다시 잡으면 로드가
     // 이어진다).
     void ReleaseUses(Primitive& primitive) noexcept;
@@ -600,8 +649,10 @@ private:
     Result<bool> BuildClothUpdate(FrameArena& arena, Primitive& primitive,
                                   render::RenderClothUpdate& out) noexcept;
     Result<render::RenderInstanceId> AllocateInstance() noexcept;
-    // component의 지금 선택 표시다(표가 비면 찾지 않는다).
+    // component의 지금 선택 표시다(테이블이 비면 찾지 않는다).
     EditorSelectionMark EditorSelectionOf(ObjectHandle component) const noexcept;
+    // 지금 표시의 렌더 플래그다(RenderInstanceEditorSelectionMask 비트, 없으면 0).
+    uint32 EditorSelectionFlagsOf(ObjectHandle component) const noexcept;
 
     // 지형 삽입 텍스처 하나다(키는 handle slot — RenderTextureRef 값과 같다).
     struct TerrainTexture {
@@ -609,38 +660,43 @@ private:
         uint32 width = 0;
         uint32 height = 0;
         uint32 mipCount = 0;
-        // 내용 revision이다(사각형 갱신마다 오른다 — 지형 값 heightmapRevision, Renderer 45.2.9절).
+        // 내용 revision이다(사각형 갱신마다 오른다). component의 heightmapRevision은 자기 영역이
+        // 바뀐 갱신의 값만 받는다(Renderer 45.2.12절).
         uint32 revision = 0;
     };
 
     // 지형 component 하나다(렌더러 id는 자리 번호 + generation — 추가마다 generation을 올린다).
     struct TerrainEntry {
         explicit TerrainEntry(Allocator& allocator) noexcept
-            : lodToMaterial(allocator), mipToMipMaxDeltas(allocator), materials(allocator),
-              materialIds(allocator), sentMaterials(allocator), staleMaterials(allocator) {
+            : lodToMaterial(allocator), mipToMipMaxDeltas(allocator), heightBlocks(allocator),
+              materials(allocator), materialIds(allocator), sentMaterials(allocator),
+              staleMaterials(allocator) {
         }
 
         bool live = false;
         uint32 generation = 0;
+        // 지형 component다(선택 표시와 picking — null이면 둘 다 없다).
+        ObjectHandle owner;
+        // 편집 선택 플래그(45.2.13절): 렌더러가 받아들인 것, 이번 packet에 실은 것과 실었는가다.
+        uint32 selectionSent = 0;
+        uint32 selectionInFlight = 0;
+        bool selectionLoaded = false;
         // 마지막으로 받은 값(Span은 비운다 — 아래 배열이 사본)이다.
         render::TerrainRenderDesc desc;
         Array<uint8> lodToMaterial;
         Array<float> mipToMipMaxDeltas;
-        // 보낼 머티리얼(에셋)과 렌더 id다. materialsUsed면 연결 사용자를 따로 잡았다.
-        Array<AssetId> materials;
-        AssetId holeMaterial{};
+        Array<Vec2> heightBlocks;
+        // 보낼 머티리얼과 렌더 id다. materialsUsed면 연결 사용자를 따로 잡았다.
+        Array<SceneMaterialRef> materials;
         Array<render::RenderMaterialId> materialIds;
-        render::RenderMaterialId holeMaterialId;
         bool materialsUsed = false;
         // 렌더러가 가진 값의 머티리얼(사용자를 잡았다 — 교체가 받아들여지면 놓는다)이다.
-        Array<AssetId> sentMaterials;
-        AssetId sentHoleMaterial{};
+        Array<SceneMaterialRef> sentMaterials;
         bool sentUsed = false;
         // 렌더러가 가진 값의 heightmap이다(텍스처 회수가 본다).
         render::RenderTextureRef sentHeightmap;
         // 값 교체로 밀려난, 아직 보내지 않은 머티리얼이다(새 머티리얼을 잡은 뒤 놓는다).
-        Array<AssetId> staleMaterials;
-        AssetId staleHoleMaterial{};
+        Array<SceneMaterialRef> staleMaterials;
         bool staleUsed = false;
         // 추가가 렌더러에 갔다·보낼 값이 있다(추가 또는 교체)·이번 packet에 실었다.
         bool addSent = false;
@@ -652,25 +708,44 @@ private:
 
     // 지형 항목을 찾는다(모르는 handle은 null).
     TerrainEntry* FindTerrain(SlotHandle component) noexcept;
+    // 이 World가 아는 머티리얼인가다. 다른 World의 런타임 머티리얼 번호는 받지 않는다(연결 하나에
+    // World가 여럿 붙을 수 있다).
+    bool IsKnownTerrainMaterial(const SceneMaterialRef& material) const noexcept;
     // 머티리얼 인자를 검사하고 항목의 보낼 값으로 둔다(옛 보낼 머티리얼 사용자는 놓는다). 오류:
     // InvalidArgument, 할당 실패(항목 그대로).
     Result<void> SetTerrainValues(TerrainEntry& entry, const render::TerrainRenderDesc& desc,
-                                  Span<const AssetId> materials, AssetId holeMaterial) noexcept;
+                                  Span<const SceneMaterialRef> materials) noexcept;
     // 보낼 머티리얼의 사용자를 잡고 준비됐는지 본다(실패는 null로 바꾼다).
     bool PrepareTerrain(TerrainEntry& entry) noexcept;
     void ReleaseStaleTerrainMaterials(TerrainEntry& entry) noexcept;
     void ReleaseTerrainMaterials(TerrainEntry& entry) noexcept;
-    // 렌더러에 간 산 값이 그 텍스처를 가리키는가다.
-    bool IsTerrainTextureSent(SlotHandle texture) const noexcept;
+    // 렌더러에 간 산 component 값이 가리키는 heightmap들이다(TerrainTextureKey 값). 오류: 할당
+    // 실패.
+    Result<void> CollectSentHeightmaps(HashSet<uint64>& out) const noexcept;
+    // 런타임 머티리얼의 값이나 렌더러가 아직 빌린 사본이 그 텍스처를 가리키는가다.
+    bool IsRuntimeMaterialTexture(render::RenderHandle texture) const noexcept;
+    // 받아들여진 packet에 실은 회수 대기 텍스처 가운데 아무도 쓰지 않는 것을 회수한다.
+    void RetireTerrainTextures() noexcept;
     Result<void> BuildTerrainChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    // 편집 표시(45.2.14절)를 out에 싣는다(BuildTerrainChanges가 추가를 정한 뒤 부른다).
+    Result<void> BuildTerrainEditorDisplays(FrameArena& arena,
+                                            render::SceneChangeList& out) noexcept;
     void CommitTerrain(bool accepted) noexcept;
     // 연결을 뗄 때 모든 지형 항목·텍스처를 놓는다(텍스처는 바로 회수한다).
     void ClearTerrain() noexcept;
 
+    // World의 모든 컴포넌트 handle을 out에 담는다(먼저 비운다 — 늦은 연결이 다시 표시할 목록).
+    // 오류: 할당 실패.
+    Result<void> CollectWorldComponents(Array<ObjectHandle>& out) noexcept;
+
     Allocator& allocator_;
     World* world_ = nullptr;
     RenderSceneConnection* connection_ = nullptr;
+    // 연결을 붙인 횟수다(ConnectionSerial — 1부터).
+    uint64 connectionSerial_ = 0;
     render::RenderSceneId scene_{};
+    RuntimeMaterialStore runtimeMaterials_;
+    RuntimeMaterialScene runtimeMaterialScene_{*this};
     PostProcessAssetCache postProcessAssets_;
     RenderSceneStaticLighting staticLighting_;
     Array<Primitive> primitives_;
@@ -681,7 +756,7 @@ private:
     HashMap<ObjectHandle, uint32> heldInstances_;
     // 놓기로 했지만 아직 놓지 않은 사용자다(FlushReleasedUses).
     Array<RenderMeshKey> releasedMeshes_;
-    Array<AssetId> releasedMaterials_;
+    Array<SceneMaterialRef> releasedMaterials_;
     Array<uint32> instanceGenerations_;
     // 인스턴스 index → 프리미티브 index다(FindComponent — 할당 때 정한다).
     Array<uint32> instancePrimitives_;
@@ -757,9 +832,10 @@ private:
     usize captureRemovesInFlight_ = 0;
     usize localFogVolumeRemovesInFlight_ = 0;
     usize heterogeneousVolumeRemovesInFlight_ = 0;
-    // 편집 선택 표시 표(49.5절 SP-RN2b — None이 아닌 것만)와 바뀐 번호다. 받아들여진 packet이 본
-    // 번호와 다르면 BuildChanges가 보낸 인스턴스의 표시를 다시 본다.
-    HashMap<ObjectHandle, EditorSelectionMark> editorSelections_;
+    // 편집 선택 표시 테이블(49.5절 SP-RN2b — None이 아닌 것만)과 바뀐 번호다. 받아들여진 packet이
+    // 본 번호와 다르면 BuildChanges가 보낸 인스턴스의 표시를 다시 본다.
+    HashMap<ObjectHandle, EditorSelection> editorSelections_;
+    EditorSelectionOutlineIds editorOutlines_;
     uint64 selectionSerial_ = 0;
     uint64 selectionSerialInFlight_ = 0;
     uint64 selectionSerialSent_ = 0;
@@ -796,13 +872,11 @@ private:
     Array<uint32> freeTerrains_;
     Array<render::RenderTerrainId> terrainRemoves_;
     usize terrainRemovesInFlight_ = 0;
+    TerrainEditorDisplaySender terrainEditorDisplays_;
     bool planeCaptureReported_ = false;
     bool multipleSkyReported_ = false;
     bool multipleCloudReported_ = false;
 };
-
-// 늦게 붙은 연결이 액터마다 다시 보는 컴포넌트 수 상한이다(넘으면 Warning).
-inline constexpr usize RenderSceneRescanComponents = 64;
 
 // 대기 프리미티브를 보고하는 프레임 수다(23.7절 — 한 번 Info).
 inline constexpr uint32 RenderSceneLongWaitFrames = 300;

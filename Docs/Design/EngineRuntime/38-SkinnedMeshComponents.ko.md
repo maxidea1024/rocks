@@ -112,7 +112,7 @@ skin weight profile 비우기는 profile API 단계(RS12와 함께)다. 각 항�
 
 **bounds**(UE `USkinnedMeshComponent::CalcBounds` — `SkinnedMeshComponent.cpp:2169`, `CalcMeshBound(…, UsePhysicsAsset = false)`: Skinned 단계에는 physics asset 경로가 없다): 확장 bounds × `boundsScale`, `includeComponentLocationIntoBounds`면 컴포넌트 위치를 더한다. 사본이 없으면 위치의 점이다. leader bounds는 CM7c3, body 기반 bounds는 `SkeletalMeshComponent`(CR16 뒤)다.
 
-`NumMaterials`·`SlotOverlayLimit`·`RenderMaterialAsset(slot)`은 30.3절 StaticMesh와 같은 규칙이다(override → 메시 슬롯 머티리얼 → null).
+`NumMaterials`·`SlotOverlayLimit`·`RenderMaterial(slot)`은 30.3절 StaticMesh와 같은 규칙이고 `MeshComponent`에 하나만 있다(런타임 머티리얼 → override → 메시 슬롯 머티리얼 → null — 지형 14.4.2).
 
 ### 38.6 pose 상태(CM7c1)
 

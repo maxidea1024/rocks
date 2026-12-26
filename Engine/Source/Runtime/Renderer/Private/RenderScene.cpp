@@ -144,12 +144,13 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       sortPriority_(allocator), sortDistanceOffset_(allocator), meshBounds_(allocator),
       worldBounds_(allocator), dirtyPending_(allocator), sectionsChanged_(allocator),
       negativeDeterminant_(allocator), dirtyFrame_(allocator), shapeFrame_(allocator),
-      transformFrame_(allocator), teleportFrame_(allocator), rows_(allocator), kind_(allocator),
-      skins_(allocator), cloths_(allocator), clothScratchEntries_(allocator),
-      clothScratchValues_(allocator), dirtyRows_(allocator), removedRows_(allocator),
-      changedSectionRows_(allocator), movedThisFrame_(allocator), movedLastFrame_(allocator),
-      particleDrawRows_(allocator), lights_(allocator), captures_(allocator), decals_(allocator),
-      localFogVolumes_(allocator), heterogeneousVolumes_(allocator), terrains_(allocator) {
+      materialRevision_(allocator), transformFrame_(allocator), teleportFrame_(allocator),
+      rows_(allocator), kind_(allocator), skins_(allocator), cloths_(allocator),
+      clothScratchEntries_(allocator), clothScratchValues_(allocator), dirtyRows_(allocator),
+      removedRows_(allocator), changedSectionRows_(allocator), movedThisFrame_(allocator),
+      movedLastFrame_(allocator), particleDrawRows_(allocator), lights_(allocator),
+      captures_(allocator), decals_(allocator), localFogVolumes_(allocator),
+      heterogeneousVolumes_(allocator), terrains_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -218,6 +219,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ensure(negativeDeterminant_, rows);
     ensure(dirtyFrame_, rows);
     ensure(shapeFrame_, rows);
+    ensure(materialRevision_, rows);
     ensure(transformFrame_, rows);
     ensure(teleportFrame_, rows);
     ensure(rows_, rows);
@@ -258,6 +260,7 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     ResizeReserved(negativeDeterminant_, rows);
     ResizeReserved(dirtyFrame_, rows);
     ResizeReserved(shapeFrame_, rows);
+    ResizeReserved(materialRevision_, rows);
     ResizeReserved(transformFrame_, rows);
     ResizeReserved(teleportFrame_, rows);
     ResizeReserved(kind_, rows);
@@ -721,62 +724,52 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
     return Result<void>::Success();
 }
 
-void RenderScene::RebuildRowsUsing(Span<const RenderMaterialId> changed,
-                                   const RenderMaterialTable& materials, bool applying) noexcept {
-    if (changed.IsEmpty() && !materials.ContextChanged()) {
-        return;
-    }
-
-    const usize dirtyCount = dirtyRows_.Size();
-    const auto rebuild = [&](uint32 row) noexcept {
-        if (!RebuildDrawItems(row, materials)) {
-            return;
-        }
-
-        if (applying) {
-            MarkShapeDirty(row, lastFrame_);
-        } else {
-            dirtyPending_[row] = true;
-            anyDirtyPending_ = true;
-        }
-    };
-
+void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials,
+                                       bool applying) noexcept {
     // 판정 문맥이 바뀌면 모든 행이다(23.6절 — 머티리얼 없는 section의 Wait·MissingDefault).
-    if (materials.ContextChanged()) {
-        for (uint32 row = 0; row < alive_.Size(); ++row) {
-            if (alive_[row]) {
-                rebuild(row);
-            }
-        }
-
-        if (dirtyRows_.Size() != dirtyCount) {
-            dirtyRows_.Sort();
-        }
-
+    const bool all = materials.ContextChanged();
+    if (materials.Changed().IsEmpty() && !all) {
         return;
     }
 
+    // Skip·머티리얼 없음 section은 엔진 기본 머티리얼을 쓴다(24.6절).
+    const RenderMaterialChange defaultChange = materials.ChangeOf(materials.EngineDefault());
+    const usize dirtyCount = dirtyRows_.Size();
     for (uint32 row = 0; row < alive_.Size(); ++row) {
         if (!alive_[row]) {
             continue;
         }
 
-        // Skip·머티리얼 없음 section은 엔진 기본 머티리얼을 쓴다(23.6절).
-        const RenderMaterialId engineDefault = materials.EngineDefault();
-        bool uses = false;
+        RenderMaterialChange change =
+            all ? RenderMaterialChange::Structure : RenderMaterialChange::None;
         const RowSections& sections = rows_[row];
-        for (usize section = 0; section < sections.materials.Size(); ++section) {
-            const RenderMaterialId material = sections.materials[section];
-            const bool substituted =
-                sections.states[section].verdict == RenderMaterialVerdict::Skip;
-            for (const RenderMaterialId entry : changed) {
-                uses = uses || (!material.IsNull() && material == entry) ||
-                       (substituted && !engineDefault.IsNull() && engineDefault == entry);
-            }
+        for (usize section = 0;
+             change != RenderMaterialChange::Structure && section < sections.materials.Size();
+             ++section) {
+            const RenderMaterialChange own = materials.ChangeOf(sections.materials[section]);
+            const RenderMaterialChange substitute =
+                sections.states[section].verdict == RenderMaterialVerdict::Skip
+                    ? defaultChange
+                    : RenderMaterialChange::None;
+            const RenderMaterialChange larger = own > substitute ? own : substitute;
+            change = larger > change ? larger : change;
         }
 
-        if (uses) {
-            rebuild(row);
+        if (change == RenderMaterialChange::None) {
+            continue;
+        }
+
+        ++materialRevision_[row];
+        if (change != RenderMaterialChange::Structure || !RebuildDrawItems(row, materials)) {
+            continue;
+        }
+
+        // 켜진 WPO나 최대 변위가 바뀌었다(53.5절). GPU Scene 항목을 다시 올린다.
+        if (applying) {
+            MarkShapeDirty(row, lastFrame_);
+        } else {
+            dirtyPending_[row] = true;
+            anyDirtyPending_ = true;
         }
     }
 
@@ -1263,6 +1256,14 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         }
 
         state.choice = ChooseSectionMaterial(ownMaterial, engineDefault, materials.HasContext());
+        // 메시 셰이더가 없는 머티리얼(지형 조합)은 머티리얼 전체를 엔진 기본으로 바꾼다(지형
+        // 고르기의 NoTerrainShaders와 짝 — 45.2.12절 TNR1d2).
+        if (state.choice == SectionMaterialChoice::Own && !ownMaterial->meshReady) {
+            state.verdict = RenderMaterialVerdict::Skip;
+            state.reason = RenderMaterialReason::NoMeshShaders;
+            state.choice = ChooseSectionMaterial(nullptr, engineDefault, materials.HasContext());
+        }
+
         // 그리는 머티리얼이다(대체면 엔진 기본 머티리얼).
         const bool substituted = state.choice == SectionMaterialChoice::EngineDefault;
         const RenderMaterialId id = substituted ? materials.EngineDefault() : own;

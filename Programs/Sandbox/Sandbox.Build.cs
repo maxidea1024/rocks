@@ -40,6 +40,8 @@ using Rocks.Build.Rules;
 // packages that the source cooks on demand instead of a cook on disk (Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md section 39.3 item 3).
 // The source loads the cook modules, which read EditorOnly data, so only the SandboxSource module (the same sources, built by the Program target
 // SandboxSource with editor data — STD217) has it; the Game target Sandbox has no editor data and rejects the option.
+// Terrain and TerrainTools: the renderer self-test scene TW creates a terrain in an editor World and draws it (Docs/Design/Terrain section 3.10.4);
+// creating and merging a terrain needs editor data, so only SandboxSource has it.
 public sealed class SandboxProgram : ModuleRules
 {
     public override NativeModuleInput Configure(BuildContext context)
@@ -76,6 +78,8 @@ public sealed class SandboxProgram : ModuleRules
         return new()
         {
             Name = sourceTarget ? "SandboxSource" : "Sandbox",
+            // Both modules compile the same Shaders folder, whose files include /Engine/Generated/Sandbox/<struct>.rsh.
+            ShaderParameterModule = "Sandbox",
             ModuleDirectory = "Programs/Sandbox",
             Kind = NativeModuleKind.Executable,
             // Android builds Sandbox as an APK program (lib Sandbox .so loaded by NativeActivity — Docs/Design/AndroidPlatform.ko.md).
@@ -109,7 +113,7 @@ public sealed class SandboxProgram : ModuleRules
                 .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>()),
                 .. (polyteBuild ? ["PolyteBuild"] : Array.Empty<string>()),
                 .. (toolFonts ? ["ToolFontSet", "TextLayout", "TextLayoutBackend"] : Array.Empty<string>()),
-                .. (editorSource ? ["EditorAssetSourceHost"] : Array.Empty<string>())]
+                .. (editorSource ? ["ContentHashing", "EditorAssetSourceHost", "Material", "Terrain", "TerrainTools", "World"] : Array.Empty<string>())]
         };
     }
 }

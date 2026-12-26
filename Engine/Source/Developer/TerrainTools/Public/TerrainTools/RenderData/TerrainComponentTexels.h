@@ -65,6 +65,13 @@ public:
     // texel은 0 – T − 1이어야 한다(어기면 assert로 멈춘다).
     int32 TexelVertex(int32 texel) const noexcept;
 
+    // 정점 좌표 한 축이 놓인 mip 0 texel이다(TexelVertex의 역 — subsection 경계 정점은 두 texel
+    // 가운데 뒤 subsection의 것). vertex는 0 – componentSizeQuads여야 한다(어기면 assert로 멈춘다).
+    int32 VertexTexel(int32 vertex) const noexcept;
+
+    // 높이 묶음 수(RenderData/TerrainHeightBlocks.h 배치 — 무효 값이면 0)다.
+    usize HeightBlockCount() const noexcept;
+
     // mip의 영역 한 변 texel 수(T >> mip)다. mip은 0 – M − 1이어야 한다(어기면 assert로 멈춘다).
     int32 MipTexels(int32 mip) const noexcept;
 
@@ -86,7 +93,7 @@ public:
     // mipToMipMaxDeltas 값 수 R(R − 1) / 2다.
     usize MipToMipMaxDeltaCount() const noexcept;
 
-    // 원천 mip s·대상 번호 k(0 ≤ s < k < R)의 mipToMipMaxDeltas 자리다(UE
+    // 소스 mip s·대상 번호 k(0 ≤ s < k < R)의 mipToMipMaxDeltas 자리다(UE
     // ComputeMipToMipMaxDeltasIndex). 범위 밖이면 assert로 멈춘다.
     usize MipToMipMaxDeltaIndex(int32 sourceMip, int32 targetMip) const noexcept;
 

@@ -4,6 +4,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
 #include <MaterialCompiler/MaterialLayerOverride.h>
+#include <MaterialCompiler/MaterialStaticLayerWeight.h>
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialSchema/MaterialTraitsDesc.h>
 #include <Object/ObjectHandle.h>
@@ -20,7 +21,7 @@ namespace rocks {
 struct MaterialStaticVariantInputs {
     explicit MaterialStaticVariantInputs(Allocator& allocator) noexcept
         : statics(allocator), addedVertexInputs(allocator), removedVertexInputs(allocator),
-          layers(allocator) {
+          layers(allocator), layerWeights(allocator) {
     }
 
     // 사슬 끝의 루트 Material이다.
@@ -38,6 +39,9 @@ struct MaterialStaticVariantInputs {
     // 레이어 노드 기본 목록과 다른가다(같으면 번역 입력에 넘기지 않는다).
     Array<material::MaterialLayerOverride> layers;
     bool overridesLayers = false;
+    // 유효 칠 layer weight다(지형 14.6.2절 — 잎에서 루트로 처음 나오는 비지 않은 목록 전체,
+    // 정규형).
+    Array<material::MaterialStaticLayerWeight> layerWeights;
 };
 
 } // namespace rocks

@@ -580,7 +580,7 @@
     "Jolt/Geometry/RayCapsule.h": "5409fa469d5580cf86ec53efd7b46e195ff97af7ce864aca4e345262bb42892f",
     "Jolt/Geometry/RayCylinder.h": "cf100ba946273426bce31ab1e47003ba6313fd5f4a1be7caf11c13a94c341809",
     "Jolt/Geometry/RaySphere.h": "00a1ab7ef7e48d042d5d9090e6e49ba5f38f30884774ba7cbedd6a26d39bf671",
-    "Jolt/Geometry/RayTriangle.h": "c45bbc43f1dd075289f42d4af8e975ebf3b825378b3b74e8b359161c8ab2dfab",
+    "Jolt/Geometry/RayTriangle.h": "e08abc93c98e22fa05cf45da659b4f6282a2d48de235f7559dbc8ae76296d31f",
     "Jolt/Geometry/Sphere.h": "5b368f68dabb54880e7637ff697b0f635f76131779e14a20155fa6ff98cb7389",
     "Jolt/Geometry/Triangle.h": "d1d6255ac1810f2280963ab5fb21913c90bcaca83431dda43a9903c88cfee006",
     "Jolt/Jolt.h": "89c813bf878553fbb8c328d424c287de833bdda32a88ec4e9cf961af5a071c93",
@@ -967,6 +967,11 @@
   ],
   "patch": "Rocks.patch",
   "modifications": [
+    {
+      "file": "Jolt/Geometry/RayTriangle.h",
+      "upstreamSha256": "c45bbc43f1dd075289f42d4af8e975ebf3b825378b3b74e8b359161c8ab2dfab",
+      "reason": "Close the gaps between triangles that share an edge: RayTriangle and RayTriangle4 compute the barycentric coordinates of the two triangles with different roundings, so about 10% of the rays that pass exactly through a shared edge (the diagonal of every height field cell, the inner edges of meshes) missed both and went through the surface. The inside test now allows each coordinate its own rounding error (8 * FLT_EPSILON times the sum of the absolute products), so no triangle grows by more than its rounding noise. Queries only: cooked shapes do not change, so PhysicsLibraryPatch stays."
+    },
     {
       "file": "Jolt/Physics/Collision/Shape/HeightFieldShape.cpp",
       "upstreamSha256": "cb23ba3303eb77aa719c496e3f2c497e5014e9fb18d4861dd596338e5fd1e1cd",

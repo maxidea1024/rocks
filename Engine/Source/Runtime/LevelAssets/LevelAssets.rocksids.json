@@ -143,6 +143,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelAsset::nodeTags",
+      "id": "3ebe3acc056c48f2a99fe879ab5e9810",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelAsset::objectCount",
       "id": "44452225bf62438189f7742d2c8007cf",
       "aliases": [],
@@ -306,6 +313,27 @@
       "kind": "field",
       "name": "rocks::LevelMeshBatchActor::sourceLevel",
       "id": "444c8afcb45f499aa7d50ee3398d5e69",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelNodeTag::asset",
+      "id": "3bec646aa0c54cebb3d04f334c2746f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelNodeTag::key",
+      "id": "ebb70ead46154e738102311ff9f81ae0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelNodeTag::value",
+      "id": "86f591473ebe4fadba286b008e041c4c",
       "aliases": [],
       "retired": false
     },
@@ -726,6 +754,13 @@
       "kind": "type",
       "name": "rocks::LevelMeshBatchActor",
       "id": "60a7e240e6d54c008f60e1bbe4832a32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelNodeTag",
+      "id": "552f571f86734b3c87f4f7f093fed6d0",
       "aliases": [],
       "retired": false
     },

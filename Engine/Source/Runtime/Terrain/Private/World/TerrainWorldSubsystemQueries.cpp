@@ -113,6 +113,8 @@ void TerrainWorldSubsystem::ComponentEditDataReplaced(TerrainComponent& componen
     TerrainInfo* info = FindMutableInfo(entry->guid);
     if (info != nullptr && info->componentKeys_.Find(component.Handle()) != nullptr) {
         info->DiscardHeightQuery();
+        info->NoteEdited(component.Handle());
+        ReserveRenderData(*info, component.GetOwner());
     }
 }
 
@@ -479,6 +481,15 @@ Result<void> TerrainWorldSubsystem::NotifyMergedDataChanged(const Guid& terrainG
     if (terrain::IsObjectGone(world, component)) {
         (void)PurgeGone(*info);
         return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 병합 결과가 바뀌었으면 그 component의 렌더 텍스처도 낡았다(질의 묶음과 상관없다).
+    if (HasTerrainMergeKind(kind, TerrainMergeKind::Heightmap)) {
+        ReserveRenderComponent(*info, info->renderComponents_, component);
+    }
+
+    if (HasTerrainMergeKind(kind, TerrainMergeKind::Weightmap)) {
+        ReserveRenderComponent(*info, info->renderWeights_, component);
     }
 
     if (!info->heightQuery_) {

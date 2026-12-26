@@ -5,6 +5,7 @@
 #include <Material/Material.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialSchema/Nodes/Constants/ConstantProperties.generated.h>
 #include <MaterialSchema/Nodes/Constants/Constant3Properties.generated.h>
 #include <MaterialSchema/Nodes/Coordinates/TextureCoordinateProperties.generated.h>
@@ -244,7 +245,14 @@ Result<ObjectHandle> ImportSurfaceMaterial(AssetImportContext& context, StringVi
             return Out::Failure(built.Error());
         }
     }
-    MaterialCookGatherContext gather{&context.Registry(), context.Access(), &textures};
+
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    if (!nodes) {
+        return Out::Failure(nodes.Error());
+    }
+
+    const MaterialCookGatherContext gather{&context.Registry(), context.Access(), &textures,
+                                           nodes.Value().Get()};
     bool changed = false;
     if (auto sync = SyncMaterialReferences(gather, output.Value(), changed); !sync) {
         return Out::Failure(sync.Error());

@@ -46,5 +46,5 @@ float4 PolyteHitProxyPixel(PolyteViewDepthVaryings varyings, bool isFrontFace : 
 
 float4 PolyteEditorSelectionPixel(PolyteViewDepthVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     PolyteViewDepthDiscard(varyings, isFrontFace);
-    return EditorSelectionCodeColor(varyings.row, PolyteInstanceFlags(varyings.row));
+    return EditorSelectionCodeColor(PolyteInstanceFlags(varyings.row));
 }

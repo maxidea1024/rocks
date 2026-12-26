@@ -35,6 +35,8 @@ protected:
     virtual void DestroySystemState(SystemStateKind) noexcept {}
 public:
     bool HasSystemState(SystemStateKind) const noexcept;
+    // 그 종류를 다시 만드는 Destroy·Create 안에서만 참이다("외부 상태 남기기").
+    bool IsRecreatingSystemState(SystemStateKind) const noexcept;
     // 다음 갱신 지점(PreRender 단계 끝)에 Destroy → Create로 다시 만든다(UE MarkRenderStateDirty → DoDeferredRenderUpdates).
     Result<void> MarkSystemStateDirty(SystemStateKind) noexcept;
     // 그 자리에서 다시 만든다(UE RecreatePhysicsState·EnsurePhysicsStateCreated).
@@ -52,6 +54,7 @@ public:
   - 등록 전·해제 뒤·파괴 대기면 아무것도 하지 않고 성공한다(등록이 그때의 값으로 만든다).
   - hook 안 규칙: Create·Destroy는 hook 범위(그 안에서 World 진입점 Initialize·Tick 등은 `Busy`)에서 부른다. 같은 Component의 같은 종류를 그 Create·Destroy 안에서 다시 부르면 `Busy`다(무한 재귀·이중 생성 방지). 갱신 지점(`MarkSystemStateDirty` 처리)과 등록·해제가 부르는 hook도 같다(등록·해제 중에는 `registered_`가 거짓이라 아무 일 없음). 다른 종류는 부를 수 있다.
   - 범위 밖 종류는 `InvalidArgument`다.
+- **외부 상태 남기기.** `DestroySystemState`는 `IsRecreatingSystemState`가 참이면 외부 상태를 지우지 않고 남겼다가 이어지는 `CreateSystemState`에서 새 값으로 고칠 수 있다. 조건은 둘이다. 그 종류의 `WantsSystemState`가 늘 참이어야 한다(거짓이면 즉시 다시 만들기가 Create를 부르지 않아 외부 상태가 샌다). Create가 고치지 못하거나 실패하면 스스로 지워야 한다. 지형 component의 Render가 쓴다(지형 3.10.2절 — 그림자 값을 바꿔도 지형이 빠지는 프레임이 없다).
 - **처리 중 표시.** 다시 만들기 hook(Create·Destroy)이 다른 종류나 다른 Component를 표시하면, 그것은 다음 갱신 지점(다음 프레임)에 처리한다. 종류 사이의 표시가 순환해도 한 지점에서 끝없이 돌지 않게 하려는 것이다.
 - **한계 — 우회 파괴.** World API를 거치지 않고 `Object::Destroy`로 파괴된 Component는 World가 다음 정리에서 장부와 간선만 고친다(7.4절). 객체가 이미 죽어 hook을 부를 수 없으므로 시스템 상태를 지우지 못한다. 시스템 상태를 갖는 Component는 반드시 World API(`DestroyComponent`·Actor 파괴)로 지운다. 시스템 쪽 장부(렌더·물리)는 자기 쪽 handle 만료로 정리한다. 이 계약은 RS0·물리 연결 때 그 시스템 문서에 함께 적는다.
 - **대량 등록 묶음.** CR1의 대량 등록 묶음(UE `FRegisterComponentContext`)은 등록이 많은 렌더 경로가 생길 때(CM1a·RS0) 측정과 함께 더한다. 지금은 Component마다 바로 만든다.

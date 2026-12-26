@@ -1,6 +1,7 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Graphics/DeviceTypes.h>
 #include <RenderData/RenderTerrainDesc.h>
@@ -25,6 +26,42 @@ uint64 TerrainTextureKey(SlotHandle slot) noexcept {
 uint32 TerrainMipExtent(uint32 extent, uint32 mip) noexcept {
     const uint32 value = extent >> mip;
     return value == 0 ? 1u : value;
+}
+
+// 0 이상인 UV bias를 texel 오프셋으로 되돌린다(bias = 오프셋 / 크기 — TerrainHeightmapSlot).
+uint32 TerrainBiasTexels(float bias, int32 size) noexcept {
+    const double texels = math::Round(static_cast<double>(bias) * static_cast<double>(size));
+    return texels > 0.0 ? static_cast<uint32>(texels) : 0u;
+}
+
+// mip의 갱신 구간 [begin, begin + count)이 component가 읽는 구간과 겹치는지다(한 축).
+bool TerrainSpanTouches(uint32 offset, uint32 texels, uint32 mip, uint32 begin,
+                        uint32 count) noexcept {
+    const uint32 first = offset >> mip;
+    const uint32 last = (offset + texels - 1) >> mip;
+    return begin <= last && begin + count > first;
+}
+
+// 텍스처 mip의 갱신 사각형이 component의 heightmap 영역과 겹치는지다. desc.heightmapSize는
+// 등록부 값이다.
+bool TerrainReadsTexels(const render::TerrainRenderDesc& desc, uint32 mip, uint32 x, uint32 y,
+                        uint32 width, uint32 height) noexcept {
+    const uint32 texels = desc.numSubsections * (desc.subsectionSizeQuads + 1);
+    const Vec4& scaleBias = desc.heightmapScaleBias;
+    return TerrainSpanTouches(TerrainBiasTexels(scaleBias.z, desc.heightmapSize.x), texels, mip, x,
+                              width) &&
+           TerrainSpanTouches(TerrainBiasTexels(scaleBias.w, desc.heightmapSize.y), texels, mip, y,
+                              height);
+}
+
+// 두 값이 같은 heightmap의 같은 영역을 읽는지다.
+bool TerrainSameHeightmapArea(const render::TerrainRenderDesc& left,
+                              const render::TerrainRenderDesc& right) noexcept {
+    return left.heightmap.slot == right.heightmap.slot &&
+           left.heightmapScaleBias.z == right.heightmapScaleBias.z &&
+           left.heightmapScaleBias.w == right.heightmapScaleBias.w &&
+           left.numSubsections == right.numSubsections &&
+           left.subsectionSizeQuads == right.subsectionSizeQuads;
 }
 
 template <class T>
@@ -81,6 +118,14 @@ Result<SlotHandle> RenderSceneSubsystem::AddTexture(const render::TerrainTexture
         return Result<SlotHandle>::Failure(reserved.Error());
     }
 
+    // 살아 있는 텍스처를 모두 회수할 자리를 미리 둔다(RemoveTexture는 실패할 수 없다 — 렌더러가
+    // 쓰는 텍스처를 앞당겨 회수하면 안 된다).
+    if (auto reserved = terrainTextureRetires_.TryEnsureCapacity(terrainTextureRetires_.Size() +
+                                                                 terrainTextures_.Count() + 1);
+        !reserved) {
+        return Result<SlotHandle>::Failure(reserved.Error());
+    }
+
     auto created = connection_->CreateLaneTexture(texture, pixels);
     if (!created) {
         return Result<SlotHandle>::Failure(created.Error());
@@ -104,12 +149,9 @@ void RenderSceneSubsystem::RemoveTexture(SlotHandle texture) noexcept {
                    "A terrain texture was removed between BuildFrame and Commit");
     }
 
-    // 다음에 받아들여진 packet 뒤 회수한다(그 텍스처를 가리키던 값의 제거·교체가 먼저 간다).
-    if (!terrainTextureRetires_.TryPushBack(entry->handle)) {
-        // 회수를 미룰 수 없으면 바로 회수한다(렌더러가 대체 텍스처로 그리고 진단을 낸다).
-        connection_->RetireLaneTexture(entry->handle);
-    }
-
+    // 다음에 받아들여진 packet 뒤 회수한다(그 텍스처를 가리키던 값의 제거·교체가 먼저 간다). 자리는
+    // AddTexture가 두었다.
+    (void)terrainTextureRetires_.TryPushBack(entry->handle);
     (void)terrainTextures_.Erase(TerrainTextureKey(texture));
 }
 
@@ -151,11 +193,13 @@ Result<void> RenderSceneSubsystem::UpdateTextureRegion(SlotHandle texture, uint3
         return updated;
     }
 
-    // 내용 revision을 올리고 이 텍스처를 쓰는 살아 있는 component를 값 교체로 다시 보낸다(그림자
-    // 캐시 서명이 읽는다 — Renderer 45.2.9절. 같은 텍스처를 여러 component가 쓴다).
+    // 내용 revision을 올리고 바뀐 texel을 읽는 살아 있는 component만 값 교체로 다시 보낸다(그림자
+    // 캐시 서명·voxel 바뀜 추적이 읽는다 — Renderer 45.2.12절. 같은 텍스처를 여러 component가
+    // 나누므로 한 component의 갱신이 이웃의 캐시를 버리지 않는다).
     ++entry->revision;
     for (TerrainEntry& component : terrains_) {
-        if (component.live && component.desc.heightmap.slot == texture) {
+        if (component.live && component.desc.heightmap.slot == texture &&
+            TerrainReadsTexels(component.desc, mipLevel, x, y, width, height)) {
             component.desc.heightmapRevision = entry->revision;
             component.dirty = true;
             component.waitFrames = 0;
@@ -178,11 +222,14 @@ RenderSceneSubsystem::FindTerrain(SlotHandle component) noexcept {
     return entry.live && entry.generation == component.generation ? &entry : nullptr;
 }
 
-Result<void> RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry,
-                                                    const render::TerrainRenderDesc& desc,
-                                                    Span<const AssetId> materials,
-                                                    AssetId holeMaterial) noexcept {
-    // 렌더 머티리얼 id는 구현이 채운다(desc.materials·holeMaterial은 무시한다 — 45.2.1절).
+bool RenderSceneSubsystem::IsKnownTerrainMaterial(const SceneMaterialRef& material) const noexcept {
+    return !material.IsRuntime() || runtimeMaterials_.Find(material.runtime) != nullptr;
+}
+
+Result<void>
+RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry, const render::TerrainRenderDesc& desc,
+                                       Span<const SceneMaterialRef> materials) noexcept {
+    // 렌더 머티리얼 id는 구현이 채운다(desc.materials는 무시한다 — 45.2.1절).
     if (materials.IsEmpty() || desc.lodToMaterial.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -191,6 +238,15 @@ Result<void> RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry,
         if (index >= materials.Size()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+    }
+
+    bool allKnown = true;
+    for (const SceneMaterialRef& material : materials) {
+        allKnown = allKnown && IsKnownTerrainMaterial(material);
+    }
+
+    if (!allKnown) {
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
     // heightmap 크기·내용 revision은 삽입 텍스처 등록부 값이다(Renderer 45.2.9절 — 렌더러 CPU에는
@@ -211,6 +267,7 @@ Result<void> RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry,
     };
     ensure(entry.lodToMaterial, desc.lodToMaterial.Size());
     ensure(entry.mipToMipMaxDeltas, desc.mipToMipMaxDeltas.Size());
+    ensure(entry.heightBlocks, desc.heightBlocks.Size());
     ensure(entry.materials, materials.Size());
     ensure(entry.materialIds, materials.Size());
     ensure(entry.sentMaterials, materials.Size());
@@ -224,35 +281,40 @@ Result<void> RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry,
     if (entry.materialsUsed) {
         entry.staleMaterials.Clear();
         (void)entry.staleMaterials.TryAppend(entry.materials.View());
-        entry.staleHoleMaterial = entry.holeMaterial;
         entry.staleUsed = true;
         entry.materialsUsed = false;
     }
 
     entry.lodToMaterial.Clear();
     entry.mipToMipMaxDeltas.Clear();
+    entry.heightBlocks.Clear();
     entry.materials.Clear();
     entry.materialIds.Clear();
     (void)entry.lodToMaterial.TryAppend(desc.lodToMaterial);
     (void)entry.mipToMipMaxDeltas.TryAppend(desc.mipToMipMaxDeltas);
+    (void)entry.heightBlocks.TryAppend(desc.heightBlocks);
     (void)entry.materials.TryAppend(materials);
-    entry.holeMaterial = holeMaterial;
-    entry.holeMaterialId = render::RenderMaterialId{};
+    // 같은 영역을 그대로 읽는 값 교체는 내용 번호를 지킨다(이웃 component의 갱신이 올린 텍스처
+    // revision을 받지 않는다). 새 component와 영역이 바뀐 component는 텍스처 revision에서 시작한다.
+    const uint32 heightmapRevision = entry.live && TerrainSameHeightmapArea(entry.desc, desc)
+                                         ? entry.desc.heightmapRevision
+                                         : heightmap->revision;
     entry.desc = desc;
     entry.desc.lodToMaterial = {};
     entry.desc.mipToMipMaxDeltas = {};
+    entry.desc.heightBlocks = {};
     entry.desc.heightmapSize =
         IntVec2{static_cast<int32>(heightmap->width), static_cast<int32>(heightmap->height)};
-    entry.desc.heightmapRevision = heightmap->revision;
+    entry.desc.heightmapRevision = heightmapRevision;
     entry.dirty = true;
     entry.waitFrames = 0;
     entry.waitReported = false;
     return Result<void>::Success();
 }
 
-Result<SlotHandle> RenderSceneSubsystem::AddComponent(const render::TerrainRenderDesc& desc,
-                                                      Span<const AssetId> materials,
-                                                      AssetId holeMaterial) noexcept {
+Result<SlotHandle>
+RenderSceneSubsystem::AddComponent(ObjectHandle owner, const render::TerrainRenderDesc& desc,
+                                   Span<const SceneMaterialRef> materials) noexcept {
     if (connection_ == nullptr) {
         return Result<SlotHandle>::Success(SlotHandle{});
     }
@@ -285,7 +347,7 @@ Result<SlotHandle> RenderSceneSubsystem::AddComponent(const render::TerrainRende
     }
 
     TerrainEntry& entry = terrains_[index];
-    if (auto set = SetTerrainValues(entry, desc, materials, holeMaterial); !set) {
+    if (auto set = SetTerrainValues(entry, desc, materials); !set) {
         return Result<SlotHandle>::Failure(set.Error());
     }
 
@@ -296,15 +358,18 @@ Result<SlotHandle> RenderSceneSubsystem::AddComponent(const render::TerrainRende
     // 렌더러 id generation은 제거된 것보다 커야 한다(같은 packet의 제거 → 추가 — 23.4절).
     ++entry.generation;
     entry.live = true;
+    entry.owner = owner;
+    entry.selectionSent = 0;
+    entry.selectionInFlight = 0;
+    entry.selectionLoaded = false;
     entry.addSent = false;
     entry.inFlight = false;
     return Result<SlotHandle>::Success(SlotHandle{index, entry.generation});
 }
 
-Result<void> RenderSceneSubsystem::UpdateComponent(SlotHandle component,
-                                                   const render::TerrainRenderDesc& desc,
-                                                   Span<const AssetId> materials,
-                                                   AssetId holeMaterial) noexcept {
+Result<void>
+RenderSceneSubsystem::UpdateComponent(SlotHandle component, const render::TerrainRenderDesc& desc,
+                                      Span<const SceneMaterialRef> materials) noexcept {
     if (connection_ == nullptr) {
         return Result<void>::Success();
     }
@@ -319,7 +384,40 @@ Result<void> RenderSceneSubsystem::UpdateComponent(SlotHandle component,
                    "A terrain component was updated between BuildFrame and Commit");
     }
 
-    return SetTerrainValues(*entry, desc, materials, holeMaterial);
+    return SetTerrainValues(*entry, desc, materials);
+}
+
+Result<void>
+RenderSceneSubsystem::SetEditorDisplay(SlotHandle component,
+                                       Span<const SceneMaterialRef> baseMaterials,
+                                       Span<const SceneTerrainOverlay> overlays) noexcept {
+    if (connection_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (FindTerrain(component) == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (connection_->IsBuildOpen()) {
+        Log::Fatal(LogRenderSceneTerrain,
+                   "A terrain editor display was set between BuildFrame and Commit");
+    }
+
+    bool allKnown = true;
+    for (const SceneMaterialRef& material : baseMaterials) {
+        allKnown = allKnown && IsKnownTerrainMaterial(material);
+    }
+
+    for (const SceneTerrainOverlay& overlay : overlays) {
+        allKnown = allKnown && IsKnownTerrainMaterial(overlay.material);
+    }
+
+    if (!allKnown) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return terrainEditorDisplays_.Set(component, baseMaterials, overlays, *connection_);
 }
 
 void RenderSceneSubsystem::RemoveComponent(SlotHandle component) noexcept {
@@ -341,6 +439,7 @@ void RenderSceneSubsystem::RemoveComponent(SlotHandle component) noexcept {
     // 머티리얼은 바로 놓는다(연결이 머티리얼 제거를 이 제거와 같거나 뒤 packet에 싣는다 — 렌더러는
     // 지형 제거를 머티리얼 제거보다 먼저 적용한다).
     ReleaseTerrainMaterials(*entry);
+    terrainEditorDisplays_.Remove(component, *connection_);
     entry->live = false;
     entry->addSent = false;
     entry->dirty = false;
@@ -362,13 +461,11 @@ void RenderSceneSubsystem::ReleaseStaleTerrainMaterials(TerrainEntry& entry) noe
         return;
     }
 
-    for (const AssetId material : entry.staleMaterials) {
+    for (const SceneMaterialRef& material : entry.staleMaterials) {
         connection_->UnuseMaterial(material);
     }
 
-    connection_->UnuseMaterial(entry.staleHoleMaterial);
     entry.staleMaterials.Clear();
-    entry.staleHoleMaterial = AssetId{};
     entry.staleUsed = false;
 }
 
@@ -380,33 +477,31 @@ void RenderSceneSubsystem::ReleaseTerrainMaterials(TerrainEntry& entry) noexcept
     ReleaseStaleTerrainMaterials(entry);
 
     if (entry.materialsUsed) {
-        for (const AssetId material : entry.materials) {
+        for (const SceneMaterialRef& material : entry.materials) {
             connection_->UnuseMaterial(material);
         }
 
-        connection_->UnuseMaterial(entry.holeMaterial);
         entry.materialsUsed = false;
     }
 
     if (entry.sentUsed) {
-        for (const AssetId material : entry.sentMaterials) {
+        for (const SceneMaterialRef& material : entry.sentMaterials) {
             connection_->UnuseMaterial(material);
         }
 
-        connection_->UnuseMaterial(entry.sentHoleMaterial);
         entry.sentUsed = false;
     }
 }
 
 bool RenderSceneSubsystem::PrepareTerrain(TerrainEntry& entry) noexcept {
     ++entry.waitFrames;
-    const auto use = [&](AssetId material, render::RenderMaterialId& out) noexcept {
+    const auto use = [&](const SceneMaterialRef& material, render::RenderMaterialId& out) noexcept {
         auto used = connection_->UseMaterial(material);
         if (!used) {
             Log::Warning(LogRenderSceneTerrain,
                          "Material {Asset} could not be requested for terrain rendering ({Error}); "
                          "the terrain is drawn with the engine default material",
-                         material, ErrorCodeName(used.Error()));
+                         LoggedMaterialAsset(material), ErrorCodeName(used.Error()));
             return false;
         }
 
@@ -419,13 +514,8 @@ bool RenderSceneSubsystem::PrepareTerrain(TerrainEntry& entry) noexcept {
         for (usize index = 0; index < entry.materials.Size(); ++index) {
             entry.materialIds[index] = render::RenderMaterialId{};
             if (!use(entry.materials[index], entry.materialIds[index])) {
-                entry.materials[index] = AssetId{};
+                entry.materials[index] = SceneMaterialRef{};
             }
-        }
-
-        entry.holeMaterialId = render::RenderMaterialId{};
-        if (!use(entry.holeMaterial, entry.holeMaterialId)) {
-            entry.holeMaterial = AssetId{};
         }
 
         entry.materialsUsed = true;
@@ -435,7 +525,8 @@ bool RenderSceneSubsystem::PrepareTerrain(TerrainEntry& entry) noexcept {
     // 실패한 머티리얼은 id를 비운다(렌더러가 엔진 기본 머티리얼로 그린다 — 정적 메시와 같다).
     // 사용자는 쥐고 있어 고쳐 저장하면 RefreshFailedTerrain이 다시 보낸다.
     bool ready = true;
-    const auto settle = [&](AssetId material, render::RenderMaterialId& id) noexcept {
+    const auto settle = [&](const SceneMaterialRef& material,
+                            render::RenderMaterialId& id) noexcept {
         if (material.IsNull()) {
             return;
         }
@@ -451,7 +542,7 @@ bool RenderSceneSubsystem::PrepareTerrain(TerrainEntry& entry) noexcept {
                 Log::Warning(LogRenderSceneTerrain,
                              "Material {Asset} could not be used for terrain rendering; the "
                              "terrain is drawn with the engine default material",
-                             material);
+                             LoggedMaterialAsset(material));
                 id = render::RenderMaterialId{};
             }
 
@@ -465,7 +556,6 @@ bool RenderSceneSubsystem::PrepareTerrain(TerrainEntry& entry) noexcept {
         settle(entry.materials[index], entry.materialIds[index]);
     }
 
-    settle(entry.holeMaterial, entry.holeMaterialId);
     if (!ready && entry.waitFrames > RenderSceneLongWaitFrames && !entry.waitReported) {
         entry.waitReported = true;
         Log::Info(LogRenderSceneTerrain,
@@ -477,13 +567,16 @@ bool RenderSceneSubsystem::PrepareTerrain(TerrainEntry& entry) noexcept {
 }
 
 void RenderSceneSubsystem::RefreshFailedTerrain(const RenderResourceSwap& swap) noexcept {
-    const auto recovered = [&swap](AssetId material, render::RenderMaterialId id) noexcept {
+    const auto recovered = [this, &swap](const SceneMaterialRef& material,
+                                         render::RenderMaterialId id) noexcept {
         if (material.IsNull() || !id.IsNull()) {
             return false;
         }
 
+        // 런타임 머티리얼은 부모가 살아나면 함께 살아난다.
+        const AssetId asset = LoggedMaterialAsset(material);
         for (const AssetId changed : swap.materials) {
-            if (changed == material) {
+            if (changed == asset) {
                 return true;
             }
         }
@@ -496,7 +589,7 @@ void RenderSceneSubsystem::RefreshFailedTerrain(const RenderResourceSwap& swap) 
             continue;
         }
 
-        bool changed = recovered(entry.holeMaterial, entry.holeMaterialId);
+        bool changed = false;
         for (usize index = 0; index < entry.materialIds.Size(); ++index) {
             changed = changed || recovered(entry.materials[index], entry.materialIds[index]);
         }
@@ -511,13 +604,23 @@ void RenderSceneSubsystem::RefreshFailedTerrain(const RenderResourceSwap& swap) 
 
 Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
                                                        render::SceneChangeList& out) noexcept {
+    // 선택 표시가 바뀌었으면 보낸 component마다 다시 본다(메시와 같은 규칙 — 45.2.13절).
+    const bool selectionScan = selectionSerial_ != selectionSerialSent_;
     usize addCount = 0;
     usize updateCount = 0;
+    usize flagCapacity = 0;
     for (const TerrainEntry& entry : terrains_) {
         if (entry.live && entry.dirty) {
             addCount += entry.addSent ? 0u : 1u;
             updateCount += entry.addSent ? 1u : 0u;
         }
+
+        flagCapacity += selectionScan && entry.live && entry.addSent ? 1u : 0u;
+    }
+
+    auto flags = arena.TryNewArray<render::RenderTerrainEditorFlagsUpdate>(flagCapacity);
+    if (!flags) {
+        return Result<void>::Failure(flags.Error());
     }
 
     auto adds = arena.TryNewArray<render::RenderTerrainAdd>(addCount);
@@ -528,10 +631,26 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
 
     usize add = 0;
     usize update = 0;
+    usize flagCount = 0;
     uint32 waiting = 0;
     for (usize index = 0; index < terrains_.Size(); ++index) {
         TerrainEntry& entry = terrains_[index];
-        if (!entry.live || !entry.dirty) {
+        if (!entry.live) {
+            continue;
+        }
+
+        const render::RenderTerrainId id{SlotHandle{static_cast<uint32>(index), entry.generation}};
+        if (selectionScan && entry.addSent) {
+            // 값 교체를 함께 실어도 표시를 따로 싣는다(교체가 머티리얼을 기다릴 수 있다).
+            const uint32 selection = EditorSelectionFlagsOf(entry.owner);
+            if (selection != entry.selectionSent) {
+                flags.Value()[flagCount++] = render::RenderTerrainEditorFlagsUpdate{id, selection};
+                entry.selectionInFlight = selection;
+                entry.selectionLoaded = true;
+            }
+        }
+
+        if (!entry.dirty) {
             continue;
         }
 
@@ -539,18 +658,11 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
         bool sendable = entry.materialsUsed && connection_ != nullptr;
         for (usize slot = 0; sendable && slot < entry.materials.Size(); ++slot) {
             MaterialRenderInfo info;
-            const AssetId material = entry.materials[slot];
+            const SceneMaterialRef material = entry.materials[slot];
             sendable =
                 entry.materialIds[slot].IsNull() || (connection_->FindMaterial(material, info) &&
                                                      info.state == MaterialRenderState::Ready &&
                                                      connection_->IsMaterialSendable(material));
-        }
-
-        if (sendable && !entry.holeMaterialId.IsNull()) {
-            MaterialRenderInfo info;
-            sendable = connection_->FindMaterial(entry.holeMaterial, info) &&
-                       info.state == MaterialRenderState::Ready &&
-                       connection_->IsMaterialSendable(entry.holeMaterial);
         }
 
         if (!sendable) {
@@ -563,16 +675,22 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
             TerrainCopyToArena<render::RenderMaterialId>(arena, entry.materialIds.View());
         auto lods = TerrainCopyToArena<uint8>(arena, entry.lodToMaterial.View());
         auto deltas = TerrainCopyToArena<float>(arena, entry.mipToMipMaxDeltas.View());
-        if (!materials || !lods || !deltas) {
-            return Result<void>::Failure(!materials ? materials.Error()
-                                                    : (!lods ? lods.Error() : deltas.Error()));
+        auto blocks = TerrainCopyToArena<Vec2>(arena, entry.heightBlocks.View());
+        if (!materials || !lods) {
+            return Result<void>::Failure(!materials ? materials.Error() : lods.Error());
+        }
+
+        if (!deltas || !blocks) {
+            return Result<void>::Failure(!deltas ? deltas.Error() : blocks.Error());
         }
 
         desc.materials = materials.Value();
         desc.lodToMaterial = lods.Value();
         desc.mipToMipMaxDeltas = deltas.Value();
-        desc.holeMaterial = entry.holeMaterialId;
-        const render::RenderTerrainId id{SlotHandle{static_cast<uint32>(index), entry.generation}};
+        desc.heightBlocks = blocks.Value();
+        desc.editorFlags = EditorSelectionFlagsOf(entry.owner);
+        entry.selectionInFlight = desc.editorFlags;
+        entry.selectionLoaded = true;
         if (entry.addSent) {
             updates.Value()[update++] = render::RenderTerrainUpdate{id, desc};
         } else {
@@ -592,12 +710,50 @@ Result<void> RenderSceneSubsystem::BuildTerrainChanges(FrameArena& arena,
     out.terrainRemoves = removes.Value();
     out.terrainAdds = Span<const render::RenderTerrainAdd>(adds.Value().Data(), add);
     out.terrainUpdates = Span<const render::RenderTerrainUpdate>(updates.Value().Data(), update);
+    out.terrainEditorFlagUpdates =
+        Span<const render::RenderTerrainEditorFlagsUpdate>(flags.Value().Data(), flagCount);
     out.pendingLoads += waiting;
+    return BuildTerrainEditorDisplays(arena, out);
+}
+
+Result<void>
+RenderSceneSubsystem::BuildTerrainEditorDisplays(FrameArena& arena,
+                                                 render::SceneChangeList& out) noexcept {
+    const usize pending = terrainEditorDisplays_.PendingCount();
+    if (pending == 0 || connection_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 렌더러에 있거나 이번 packet이 더하는 component의 generation이다(아니면 0).
+    auto added = arena.TryNewArray<uint32>(terrains_.Size());
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    for (usize index = 0; index < terrains_.Size(); ++index) {
+        const TerrainEntry& entry = terrains_[index];
+        added.Value()[index] =
+            entry.live && (entry.addSent || entry.inFlight) ? entry.generation : 0u;
+    }
+
+    auto built = terrainEditorDisplays_.Build(arena, *connection_, added.Value());
+    if (!built) {
+        return Result<void>::Failure(built.Error());
+    }
+
+    out.terrainEditorDisplayUpdates = built.Value();
+    // 머티리얼을 기다리는 표시가 있으면 editor viewport가 다음 프레임도 그려야 한다.
+    out.pendingLoads += static_cast<uint32>(pending - built.Value().Size());
     return Result<void>::Success();
 }
 
 void RenderSceneSubsystem::CommitTerrain(bool accepted) noexcept {
     for (TerrainEntry& entry : terrains_) {
+        if (accepted && entry.live && entry.selectionLoaded) {
+            entry.selectionSent = entry.selectionInFlight;
+        }
+
+        entry.selectionLoaded = false;
         if (!entry.inFlight) {
             continue;
         }
@@ -609,22 +765,23 @@ void RenderSceneSubsystem::CommitTerrain(bool accepted) noexcept {
 
         // 렌더러가 새 값을 가졌다: 옛 값의 머티리얼을 놓고 보낼 머티리얼의 사용자를 넘겨받는다.
         if (entry.sentUsed && connection_ != nullptr) {
-            for (const AssetId material : entry.sentMaterials) {
+            for (const SceneMaterialRef& material : entry.sentMaterials) {
                 connection_->UnuseMaterial(material);
             }
-
-            connection_->UnuseMaterial(entry.sentHoleMaterial);
         }
 
         entry.sentMaterials.Clear();
         // 용량은 SetTerrainValues가 확보했다.
         (void)entry.sentMaterials.TryAppend(entry.materials.View());
-        entry.sentHoleMaterial = entry.holeMaterial;
         entry.sentHeightmap = entry.desc.heightmap;
         entry.sentUsed = entry.materialsUsed;
         entry.materialsUsed = false;
         entry.addSent = true;
         entry.dirty = false;
+    }
+
+    if (connection_ != nullptr) {
+        terrainEditorDisplays_.Commit(accepted, *connection_);
     }
 
     if (!accepted) {
@@ -641,13 +798,31 @@ void RenderSceneSubsystem::CommitTerrain(bool accepted) noexcept {
 
     terrainRemoves_ = Move(keptRemoves);
     terrainRemovesInFlight_ = 0;
+    RetireTerrainTextures();
+}
+
+void RenderSceneSubsystem::RetireTerrainTextures() noexcept {
+    if (terrainTextureRetiresInFlight_ == 0) {
+        return;
+    }
+
     // 받아들여진 packet 뒤 렌더러에 간 값이 더는 가리키지 않는 텍스처를 lane에서 회수한다(lane
     // FIFO에서 그 프레임 뒤다). 아직 가리키면(교체 값이 새 머티리얼을 기다린다) 남겨 다음 packet
-    // 뒤에 다시 본다. 순서를 지키며 제자리에서 줄인다(할당 없음).
+    // 뒤에 다시 본다. 큰 지형을 다시 만들면 component 수만큼 대기하므로 가리키는 heightmap은 한
+    // 번만 모은다. 모으지 못하면 모두 남긴다(다음 packet이 다시 본다).
+    HashSet<uint64> heightmaps(allocator_);
+    if (!CollectSentHeightmaps(heightmaps)) {
+        terrainTextureRetiresInFlight_ = 0;
+        return;
+    }
+
+    // 순서를 지키며 제자리에서 줄인다.
     usize kept = 0;
     for (usize index = 0; index < terrainTextureRetires_.Size(); ++index) {
         const render::RenderHandle handle = terrainTextureRetires_[index];
-        if (index < terrainTextureRetiresInFlight_ && !IsTerrainTextureSent(handle.slot)) {
+        if (index < terrainTextureRetiresInFlight_ &&
+            !heightmaps.Contains(TerrainTextureKey(handle.slot)) &&
+            !IsRuntimeMaterialTexture(handle)) {
             connection_->RetireLaneTexture(handle);
         } else {
             terrainTextureRetires_[kept++] = handle;
@@ -658,14 +833,55 @@ void RenderSceneSubsystem::CommitTerrain(bool accepted) noexcept {
     terrainTextureRetiresInFlight_ = 0;
 }
 
-bool RenderSceneSubsystem::IsTerrainTextureSent(SlotHandle texture) const noexcept {
+Result<void> RenderSceneSubsystem::CollectSentHeightmaps(HashSet<uint64>& out) const noexcept {
     for (const TerrainEntry& entry : terrains_) {
-        if (entry.live && entry.addSent && entry.sentHeightmap.slot == texture) {
-            return true;
+        if (!entry.live || !entry.addSent || entry.sentHeightmap.slot.IsNull()) {
+            continue;
+        }
+
+        if (auto added = out.Add(TerrainTextureKey(entry.sentHeightmap.slot)); !added) {
+            return Result<void>::Failure(added.Error());
         }
     }
 
-    return false;
+    return Result<void>::Success();
+}
+
+bool RenderSceneSubsystem::IsRuntimeMaterialTexture(render::RenderHandle texture) const noexcept {
+    return runtimeMaterials_.UsesLaneTexture(texture) ||
+           (connection_ != nullptr && connection_->RuntimeMaterials().UsesLaneTexture(texture));
+}
+
+Optional<render::RenderHandle>
+RenderSceneSubsystem::FindTerrainTexture(SlotHandle texture) const noexcept {
+    const TerrainTexture* entry =
+        texture.IsNull() ? nullptr : terrainTextures_.Find(TerrainTextureKey(texture));
+    return entry != nullptr ? Optional<render::RenderHandle>(entry->handle)
+                            : Optional<render::RenderHandle>{};
+}
+
+render::RenderTextureExtent
+RenderSceneSubsystem::TerrainTextureExtent(SlotHandle texture) const noexcept {
+    const TerrainTexture* entry =
+        texture.IsNull() ? nullptr : terrainTextures_.Find(TerrainTextureKey(texture));
+    return entry != nullptr ? render::RenderTextureExtent{entry->width, entry->height, 1}
+                            : render::RenderTextureExtent{};
+}
+
+Optional<ObjectHandle>
+RenderSceneSubsystem::FindTerrainComponent(render::RenderTerrainId terrain) const noexcept {
+    const uint32 index = terrain.slot.index;
+    if (terrain.IsNull() || index >= terrains_.Size()) {
+        return NullOpt;
+    }
+
+    const TerrainEntry& entry = terrains_[index];
+    if (!entry.live || !entry.addSent || entry.generation != terrain.slot.generation ||
+        entry.owner.IsNull()) {
+        return NullOpt;
+    }
+
+    return Optional<ObjectHandle>(entry.owner);
 }
 
 void RenderSceneSubsystem::ClearTerrain() noexcept {
@@ -686,6 +902,10 @@ void RenderSceneSubsystem::ClearTerrain() noexcept {
 
     terrainRemoves_.Clear();
     terrainRemovesInFlight_ = 0;
+    if (connection_ != nullptr) {
+        terrainEditorDisplays_.Clear(*connection_);
+    }
+
     // 장면이 사라지므로 텍스처는 바로 회수한다.
     if (connection_ != nullptr) {
         for (const render::RenderHandle handle : terrainTextureRetires_) {
