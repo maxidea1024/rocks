@@ -5,6 +5,7 @@
 #include <Ai/Eqs/EnvQueryTypes.h>
 #include <Ai/Eqs/EqsDrawComponent.h>
 #include <Ai/Eqs/EqsHighlightMode.h>
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>

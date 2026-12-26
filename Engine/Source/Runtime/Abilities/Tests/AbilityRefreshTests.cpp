@@ -1,6 +1,7 @@
 #include "AbilityPreloadTestSupport.h"
 
 #include <Abilities/IAbilityCueSink.h>
+#include <Base/InitializerList.h>
 #include <Core/Move.h>
 
 // 다시 저장한 효과 에셋을 도는 World가 따라가는 시험이다(Docs/Design/Abilities 3.7절).
