@@ -10,7 +10,7 @@
 #include <RenderBase/RenderLane.h>
 #include <RenderBase/RenderNotices.h>
 
-// render target의 픽셀을 CPU로 읽어 오는 요청 줄이다(Docs/Design/RenderTargetTexture.ko.md 5.5절).
+// render target의 픽셀을 CPU로 읽어 오는 요청 줄이다(Docs/Design/RenderTargetTexture 5.5절).
 namespace rocks {
 
 // 이 줄이 lane에 올린 readback의 표시다(ReadbackReady 통지의 value). 통지를 나누는 호스트가 다른

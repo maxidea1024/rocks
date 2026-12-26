@@ -27,7 +27,7 @@ inline constexpr usize RenderTargetKindCount = 4;
 // index번째 종류의 타입이다(RenderTargetKindCount보다 작다).
 TypeId RenderTargetKindType(usize index) noexcept;
 
-// render target 에셋의 셸 등록이다(Docs/Design/RenderTargetTexture.ko.md 4.3절). 종류 넷을 묶는
+// render target 에셋의 셸 등록이다(Docs/Design/RenderTargetTexture 4.3절). 종류 넷을 묶는
 // 추상 종류(함께 고를 때의 문맥 메뉴 — 8.1절)와, 종류 넷의 표시
 // 이름·아이콘과 새 에셋 메뉴(Texture 묶음)를 올린다. 편집기와 썸네일은 텍스처 편집기의 것을 나눠
 // 쓴다(TextureEditorRegistration). 소유 스레드 전용이다.

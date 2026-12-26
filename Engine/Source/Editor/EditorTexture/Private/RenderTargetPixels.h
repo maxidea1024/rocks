@@ -9,7 +9,7 @@
 #include <WorldIntegration/Textures/RenderTargetReads.h>
 
 // render target에서 읽은 픽셀을 텍스처 원본과 이미지 파일로 바꾼다
-// (Docs/Design/RenderTargetTexture.ko.md 8.1·8.2절). 순수 함수라 어느 스레드에서나 부른다.
+// (Docs/Design/RenderTargetTexture 8.1·8.2절). 순수 함수라 어느 스레드에서나 부른다.
 namespace rocks::editor {
 
 // 정적 텍스처의 원본 설정이다.

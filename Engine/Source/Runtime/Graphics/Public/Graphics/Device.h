@@ -848,7 +848,7 @@ public:
                                              Span<const uint8> pixels) noexcept = 0;
 
     // RenderTarget 텍스처의 모든 mip과 층(cube 면, 3D 깊이 면)을 color로 지운다
-    // (Docs/Design/RenderTargetTexture.ko.md 5.1절). 패스의 load clear는 mip과 층 하나씩이라 패스가
+    // (Docs/Design/RenderTargetTexture 5.1절). 패스의 load clear는 mip과 층 하나씩이라 패스가
     // 많아진다. 색은 패스의 clear와 같이 쓴다: sRGB 형식은 인코딩하고 정수 형식은 정수로 바꾼다
     // (ResolveClearColor).
     // 앞서 쌓은 업로드 뒤, 다음 제출보다 먼저 실행된다. 접근 상태는 그대로다.
@@ -861,7 +861,7 @@ public:
                                             const ClearColor& color) noexcept = 0;
 
     // 텍스처의 기본 샘플러(TextureDesc::sampler)를 바꾼다. 텍스처를 다시 만들지 않으므로 handle과
-    // 내용이 그대로다(Docs/Design/RenderTargetTexture.ko.md 5.1절 — 저장한 에셋의 필터나 주소
+    // 내용이 그대로다(Docs/Design/RenderTargetTexture 5.1절 — 저장한 에셋의 필터나 주소
     // 모드만 바뀐 render target). 이 텍스처로 만든 view의 샘플러도 함께 바뀐다. 이미 기록한 명령은
     // 옛 샘플러로 그대로 유효하고, 다음 기록부터 새 값을 쓴다. 만들 때처럼 선형 필터를 받지 않는
     // 형식은 GLES에서 최근접으로 읽는다.

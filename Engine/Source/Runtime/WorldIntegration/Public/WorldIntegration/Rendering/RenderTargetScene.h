@@ -16,7 +16,7 @@ namespace rocks {
 
 class TextureRenderCache;
 
-// World에서 render target을 만들고 쓰는 창구다(Docs/Design/RenderTargetTexture.ko.md 6장 — UE
+// World에서 render target을 만들고 쓰는 창구다(Docs/Design/RenderTargetTexture 6장 — UE
 // UKismetRenderingLibrary의 render target 함수). 에셋과 실행 중에 만든 것을 같은 함수로 다룬다.
 //
 // - 실행 중 render target의 설정은 여기 저장소가 갖고, GPU 텍스처는 장면 연결의

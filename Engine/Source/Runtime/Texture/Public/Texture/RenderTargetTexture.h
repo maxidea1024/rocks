@@ -9,7 +9,7 @@
 #include <Texture/TextureEnums.h>
 
 // GPU가 그린 결과를 담고 머티리얼과 도구가 보통 텍스처처럼 읽는 에셋이다
-// (Docs/Design/RenderTargetTexture.ko.md 4장, UE 5.8 UTextureRenderTarget과 파생 넷). 원본도 쿠킹
+// (Docs/Design/RenderTargetTexture 4장, UE 5.8 UTextureRenderTarget과 파생 넷). 원본도 쿠킹
 // mip도 없다. 필드가 GPU 텍스처의 모양을 정하고, 텍스처 렌더 캐시가 그 모양으로 만들어 clearColor로
 // 지운다. 쿠킹은 대상 프로필로 푼 샘플러만 platformData.sampler에 채운다.
 namespace rocks {

@@ -7,7 +7,7 @@
 #include <RenderBase/RenderLane.h>
 
 // 셰이더가 읽는 render target을 렌더 lane에서 만들고 고치는 작업이다(Docs/Design/
-// RenderTargetTexture.ko.md 5.1절). 에셋의 render target(TextureRenderCache)과 실행 중에 만든
+// RenderTargetTexture 5.1절). 에셋의 render target(TextureRenderCache)과 실행 중에 만든
 // render target이 함께 쓴다. 쿠킹 텍스처의 CreateCookedTextureOnLane에 해당한다.
 //
 // 사용 예(게임 lane):

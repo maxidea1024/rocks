@@ -8,7 +8,7 @@
 #include <Texture/RenderTargetTexture.h>
 #include <Texture/Texture.generated.h>
 
-// render target 에셋 타입 시험이다(Docs/Design/RenderTargetTexture.ko.md 4장): 등록 형태와 기본값,
+// render target 에셋 타입 시험이다(Docs/Design/RenderTargetTexture 4장): 등록 형태와 기본값,
 // 형식 번호(UE 순서)와 픽셀 형식, 만들 수 없는 값의 까닭, mip 수, 같은 GPU 텍스처 판정, 편집 값
 // 정리, 그래프 왕복(에디터·쿠킹 정책).
 using namespace rocks;

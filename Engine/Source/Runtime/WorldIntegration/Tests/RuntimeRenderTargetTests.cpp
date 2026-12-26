@@ -13,7 +13,7 @@
 #include <WorldIntegration/Textures/RuntimeRenderTargetStore.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
-// 실행 중 render target의 시험이다(Docs/Design/RenderTargetTexture.ko.md 6장, 10절 RT5a): 저장소의
+// 실행 중 render target의 시험이다(Docs/Design/RenderTargetTexture 6장, 10절 RT5a): 저장소의
 // 값과 사용자, 텍스처 캐시의 GPU 항목, World의 창구, 런타임 머티리얼의 값.
 using namespace rocks;
 using namespace rocks::asset_test;

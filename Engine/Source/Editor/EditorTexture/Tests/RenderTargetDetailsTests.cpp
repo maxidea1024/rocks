@@ -20,7 +20,7 @@
 #include <Texture/Texture.h>
 #include <UiFramework/Text/TextLabel.h>
 
-// 텍스처 편집기 세부의 render target 몫이다(Docs/Design/RenderTargetTexture.ko.md 4.3절·8장): 원본
+// 텍스처 편집기 세부의 render target 몫이다(Docs/Design/RenderTargetTexture 4.3절·8장): 원본
 // 행이 없고, 한 변이 2048을 넘으면 메모리 경고 줄이 보이며, 저장하기 전의 편집을 따라간다.
 namespace render_target_details_tests_file {
 

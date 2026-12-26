@@ -31,7 +31,7 @@
 #include <UiFramework/Notifications/NotificationList.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
-// render target 에셋의 문맥 메뉴와 알림의 시험이다(Docs/Design/RenderTargetTexture.ko.md
+// render target 에셋의 문맥 메뉴와 알림의 시험이다(Docs/Design/RenderTargetTexture
 // 8.1–8.3절). 항목은 실제 종류 등록부와 메뉴 등록부로 채운다. 글자 모양은 보지 않는다.
 namespace render_target_outputs_tests_file {
 

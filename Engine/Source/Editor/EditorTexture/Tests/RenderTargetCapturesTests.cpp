@@ -10,7 +10,7 @@
 #include <Texture/RenderTargetTexture.generated.h>
 #include <Texture/RenderTargetTexture.h>
 
-// render target의 내용을 읽어 오는 요청의 시험이다(Docs/Design/RenderTargetTexture.ko.md 8.1절).
+// render target의 내용을 읽어 오는 요청의 시험이다(Docs/Design/RenderTargetTexture 8.1절).
 namespace render_target_captures_tests_file {
 
 using namespace rocks;

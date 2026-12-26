@@ -1,6 +1,6 @@
 # 지형 — 17. render target(TN15r1–r3)
 
-[지형 설계](README.ko.md)의 일부. 앞 장: [16. Polyte 지형](16-PolyteTerrain.ko.md). render target 에셋과 GPU 자원은 [Render target 텍스처](../RenderTargetTexture.ko.md)이고, 이 장은 그것을 쓰는 지형 쪽이다. 17.2–17.8절이 TN15r1, 17.9절이 TN15r2, 17.10절이 TN15r3이다.
+[지형 설계](README.ko.md)의 일부. 앞 장: [16. Polyte 지형](16-PolyteTerrain.ko.md). render target 에셋과 GPU 자원은 [Render target 텍스처](../RenderTargetTexture/README.ko.md)이고, 이 장은 그것을 쓰는 지형 쪽이다. 17.2–17.8절이 TN15r1, 17.9절이 TN15r2, 17.10절이 TN15r3이다.
 
 ## 17.1 범위
 

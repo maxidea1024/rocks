@@ -17,7 +17,7 @@ class Element;
 
 namespace rocks::editor {
 
-// 읽어 온 render target을 저장할 파일을 고르고 쓴다(Docs/Design/RenderTargetTexture.ko.md 8.2절).
+// 읽어 온 render target을 저장할 파일을 고르고 쓴다(Docs/Design/RenderTargetTexture 8.2절).
 //
 // 사용 예:
 //   (void)dialog->Open(*anchor, "RT_Map", Move(image),

@@ -6,7 +6,7 @@
 #include <TargetProfiles/TargetProfile.h>
 #include <Texture/RenderTargetTexture.h>
 
-// render target 에셋의 쿠킹과 편집 규칙이다(Docs/Design/RenderTargetTexture.ko.md 4.3절). 원본도
+// render target 에셋의 쿠킹과 편집 규칙이다(Docs/Design/RenderTargetTexture 4.3절). 원본도
 // mip도 없어서 텍스처 빌드를 하지 않는다. 쿠킹은 값을 검사하고, 대상 프로필의 LOD 그룹으로 푼
 // 샘플러를 platformData.sampler에 채운다. 픽셀 형식과 mip 칸은 비어 있다.
 //

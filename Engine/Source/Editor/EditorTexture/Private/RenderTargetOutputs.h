@@ -35,7 +35,7 @@ class RenderTargetSaveDialog;
 // 메뉴 묶음의 이름이다.
 inline constexpr StringView RenderTargetOutputMenuSection = "RenderTargetActions";
 
-// render target 에셋의 문맥 메뉴 두 항목이다(Docs/Design/RenderTargetTexture.ko.md 8.1–8.3절):
+// render target 에셋의 문맥 메뉴 두 항목이다(Docs/Design/RenderTargetTexture 8.1–8.3절):
 // 정적 텍스처로 바꾸기와 파일로 내보내기. 읽어 오는 동안 셸의 프레임을 돌리고 결과를 알림으로
 // 보인다. UI 스레드 전용이다.
 //

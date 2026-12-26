@@ -10,7 +10,7 @@
 #include <RasterCodec/RasterEncode.h>
 #include <Texture/TextureSource.h>
 
-// Docs/Design/RenderTargetTexture.ko.md 8.1·8.2절.
+// Docs/Design/RenderTargetTexture 8.1·8.2절.
 namespace rocks::editor {
 
 namespace {

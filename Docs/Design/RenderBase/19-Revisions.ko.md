@@ -153,5 +153,5 @@
 - 개정 96(2026-12-24): `render.graph.transient_aliasing` CVar(RG5). 장면 그래프의 transient aliasing을 실행 중에 켜고 끈다(기본 켬). Vulkan에서 드물게 나는 장치 손실의 원인을 가르는 데 쓴다.
 - 개정 97(2026-12-25): 렌더 lane 시작 대기는 hang이 아니다(5.2절). 셰이더 캐시가 빈 첫 실행에서 첫 `BeginFrame`·마커 대기가 120초를 넘기면 화면 그리기가 멈추던 결함이다. `RenderLaneStats::startupWaitReports`.
 - 개정 98(2026-12-26): 실패한 readback(지형 TNR10 리뷰). 오류를 실은 `ReadbackReady` 통지에는 가져갈 결과가 없고 lane도 그 자리를 지운다(전에는 실패마다 자리가 하나씩 남았다). `PostReadbackResult`가 결과를 보관하지 못하면 같은 tag에 오류를 실은 통지를 보낸다. 기다리는 쪽이 답을 잃지 않는다.
-- 개정 99(2026-12-27): 렌더 타깃 텍스처 RT4. 그래프가 같은 handle의 import를 하나로 묶고, import한 volume의 깊이 한 장에 그릴 수 있다(7.4절). 그래프 pass `AddGenerateMipsPass`. 렌더 lane 처리기가 `EngineResources()`로 엔진 렌더 자원을 내놓고, `EngineRenderResources`가 도우미 파이프라인 캐시를 갖는다([Render target 텍스처](../RenderTargetTexture.ko.md) 5.4절).
+- 개정 99(2026-12-27): 렌더 타깃 텍스처 RT4. 그래프가 같은 handle의 import를 하나로 묶고, import한 volume의 깊이 한 장에 그릴 수 있다(7.4절). 그래프 pass `AddGenerateMipsPass`. 렌더 lane 처리기가 `EngineResources()`로 엔진 렌더 자원을 내놓고, `EngineRenderResources`가 도우미 파이프라인 캐시를 갖는다([Render target 텍스처](../RenderTargetTexture/README.ko.md) 5.4절).
 - 개정 100(2026-12-27): 지형을 render target에 그리는 렌더 lane 작업 `DrawTerrainTargetOnLane`(`RenderBase/TerrainTargetDrawing.h`, Terrain 17.9절). 도우미 일의 실패를 일의 종류(`EngineUtilityWork`)마다 따로 기억한다. mip 생성과 지형 그리기가 같은 대상에서 실패해도 서로의 로그를 지우거나 되풀이하지 않는다.

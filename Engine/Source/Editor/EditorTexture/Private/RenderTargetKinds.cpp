@@ -26,7 +26,7 @@
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
 
-// render target 에셋의 셸 등록이다(Docs/Design/RenderTargetTexture.ko.md 4.3절).
+// render target 에셋의 셸 등록이다(Docs/Design/RenderTargetTexture 4.3절).
 namespace rocks::editor {
 
 namespace {

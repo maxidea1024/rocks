@@ -5,7 +5,7 @@
 #include <Texture/RenderTargetTexture.generated.h>
 #include <TextureTools/TextureCook.h>
 
-// render target 에셋의 쿠킹과 편집 규칙이다(Docs/Design/RenderTargetTexture.ko.md 4.3절).
+// render target 에셋의 쿠킹과 편집 규칙이다(Docs/Design/RenderTargetTexture 4.3절).
 namespace rocks {
 
 namespace {

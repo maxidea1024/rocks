@@ -51,7 +51,7 @@ namespace rocks {
 // 연결(RenderSceneConnection)만 부른다. 쿠킹한 텍스처만 있는 실행(게임)에서는 할 일이 없지만,
 // render target의 모양은 게임에서도 바뀐다.
 //
-// render target(Docs/Design/RenderTargetTexture.ko.md 5장): 에셋이 RenderTargetTexture면 올리는
+// render target(Docs/Design/RenderTargetTexture 5장): 에셋이 RenderTargetTexture면 올리는
 // 대신 GPU 텍스처를 만들고 clear 색으로 지운다. 쓰는 쪽은 프레임마다 WriteTarget으로 대상을 묻고,
 // 실행 중에는 ReshapeRenderTarget으로 크기와 형식을 바꾼다. 내용은 GPU에만 있으므로 다시 저장해도
 // 같은 모양이면 텍스처와 내용을 지킨다.

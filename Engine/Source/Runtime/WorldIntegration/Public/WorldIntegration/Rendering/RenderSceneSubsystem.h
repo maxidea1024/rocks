@@ -130,7 +130,7 @@ public:
         return runtimeMaterials_;
     }
 
-    // 이 World의 render target 창구다(Docs/Design/RenderTargetTexture.ko.md 6장 — 연결이 없어도
+    // 이 World의 render target 창구다(Docs/Design/RenderTargetTexture 6장 — 연결이 없어도
     // 만들고 모양을 바꾼다).
     RenderTargetScene& RenderTargets() noexcept {
         return renderTargets_;

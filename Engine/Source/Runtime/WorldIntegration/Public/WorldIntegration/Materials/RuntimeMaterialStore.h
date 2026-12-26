@@ -25,7 +25,7 @@ class RuntimeRenderTargetStore;
 // - 여기서는 파라미터가 있는지, 종류가 맞는지 모른다(부모를 읽기 전일 수 있다). 그 확인은 렌더 쪽
 //   사본이 한다(RuntimeMaterialRenderCache::Check).
 // - 실행 중 render target을 가리키는 값은 그 저장소의 사용자 하나다(Docs/Design/
-//   RenderTargetTexture.ko.md 6장). 값이 바뀌거나 지워지면 놓는다.
+//   RenderTargetTexture 6장). 값이 바뀌거나 지워지면 놓는다.
 //
 // 사용 예(게임 lane):
 //   auto id = scene.RuntimeMaterials().Create(rockMaterial);

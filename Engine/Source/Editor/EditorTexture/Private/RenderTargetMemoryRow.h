@@ -30,7 +30,7 @@ inline constexpr uint32 RenderTargetWarnSide = 2048;
 // desc가 메모리 경고를 보일 크기인지다(가로나 세로가 RenderTargetWarnSide보다 길다).
 bool WarnsRenderTargetMemory(const RenderTargetTextureDesc& desc) noexcept;
 
-// 큰 render target의 메모리 경고 줄이다(Docs/Design/RenderTargetTexture.ko.md 4.3절 — UE는 크기를
+// 큰 render target의 메모리 경고 줄이다(Docs/Design/RenderTargetTexture 4.3절 — UE는 크기를
 // 바꿀 때 창을 띄워 묻고, Rocks는 세부에 줄로 보인다). 저장하기 전의 편집 값으로 셈하고, 값이
 // 바뀌면 보임과 글이 따라간다.
 //

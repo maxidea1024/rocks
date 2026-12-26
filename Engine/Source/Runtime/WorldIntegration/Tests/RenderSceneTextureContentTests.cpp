@@ -4,7 +4,7 @@
 #include <TestSupport/Test.h>
 
 // 장면 연결이 render target의 내용 번호를 머티리얼에 전하는 시험이다(Docs/Design/
-// RenderTargetTexture.ko.md 5.3절, 10절 RT3).
+// RenderTargetTexture 5.3절, 10절 RT3).
 using namespace rocks;
 using namespace rocks::test::render_scene_test_support;
 using namespace rocks::test::runtime_material_test_support;

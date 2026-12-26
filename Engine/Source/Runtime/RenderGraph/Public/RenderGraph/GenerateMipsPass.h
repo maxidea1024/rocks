@@ -7,7 +7,7 @@
 #include <RenderBase/ShaderSet.h>
 #include <RenderGraph/RenderGraph.h>
 
-// 렌더 그래프 안의 mip 생성이다(Docs/Design/RenderTargetTexture.ko.md 5.4절, UE
+// 렌더 그래프 안의 mip 생성이다(Docs/Design/RenderTargetTexture 5.4절, UE
 // FGenerateMips::Execute 대응). 그래프 밖은 GenerateMips(RenderBase)다. 셰이더와 경로 고르기는
 // 같다.
 namespace rocks::render {

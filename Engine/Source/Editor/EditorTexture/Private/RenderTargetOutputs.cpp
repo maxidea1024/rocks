@@ -26,7 +26,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
 
-// Docs/Design/RenderTargetTexture.ko.md 8.1–8.3절.
+// Docs/Design/RenderTargetTexture 8.1–8.3절.
 namespace rocks::editor {
 
 namespace {

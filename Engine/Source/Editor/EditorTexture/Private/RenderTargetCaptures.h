@@ -30,7 +30,7 @@ struct RenderTargetImages {
     Array<RenderTargetRead> images;
 };
 
-// render target 에셋의 내용을 GPU에서 읽어 온다(Docs/Design/RenderTargetTexture.ko.md 8.1절).
+// render target 에셋의 내용을 GPU에서 읽어 온다(Docs/Design/RenderTargetTexture 8.1절).
 // 요청은 에셋을 잡고, 만들어질 때까지 기다렸다가 이미지를 한 틱에 모두 요청하고, 다 오면 done을
 // 부른다.
 //

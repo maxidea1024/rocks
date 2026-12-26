@@ -3,7 +3,7 @@
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 
-// 장치에 넘기는 clear 값의 시험이다(Docs/Design/RenderTargetTexture.ko.md 5.1절). 정수 형식은
+// 장치에 넘기는 clear 값의 시험이다(Docs/Design/RenderTargetTexture 5.1절). 정수 형식은
 // 백엔드의 float → 정수 바꾸기에 맡기지 않는다.
 using namespace rocks;
 using namespace rocks::graphics;

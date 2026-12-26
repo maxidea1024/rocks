@@ -4,7 +4,7 @@
 
 ## 11. 개정 기록
 
-- 개정 20(2026-12-26): CR15를 CR15a(render target 에셋 — [설계](../RenderTargetTexture.ko.md), 지형 세션 담당)와 CR15b(추가 view, 담당 미정)로 나눴다(컴포넌트 세션과 합의).
+- 개정 20(2026-12-26): CR15를 CR15a(render target 에셋 — [설계](../RenderTargetTexture/README.ko.md), 지형 세션 담당)와 CR15b(추가 view, 담당 미정)로 나눴다(컴포넌트 세션과 합의).
 - 개정 19(2026-12-25): CM6b 스플라인 메시 설계 — [엔진 런타임 46장](../EngineRuntime/46-SplineMesh.ko.md)(지형 세션 담당, 컴포넌트 세션과 합의). `SplineComponent`는 선행이 아니다(양 끝 값만 쓴다).
 - 개정 18(2026-12-24): CM24 게임 프레임워크 컴포넌트 다섯 구현([Modular Gameplay](../ModularGameplay/02-FrameworkComponents.ko.md) MG1).
 - 개정 17(2026-12-23): CR48 설계 — [Modular Gameplay](../ModularGameplay/README.ko.md)(단계 MG0–MG7). CR47 구현 끝(단계 SMO1–SMO8).

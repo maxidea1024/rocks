@@ -7,7 +7,7 @@
 #include <Texture/RenderTargetTexture.h>
 #include <WorldIntegration/Textures/RenderTargetPixels.h>
 
-// 읽어 온 render target byte를 선형 색으로 푸는 시험이다(Docs/Design/RenderTargetTexture.ko.md
+// 읽어 온 render target byte를 선형 색으로 푸는 시험이다(Docs/Design/RenderTargetTexture
 // 5.5절).
 using namespace rocks;
 using graphics::PixelFormat;

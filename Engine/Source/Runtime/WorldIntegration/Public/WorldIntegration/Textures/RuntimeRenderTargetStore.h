@@ -8,7 +8,7 @@
 
 namespace rocks {
 
-// 실행 중에 만든 render target의 값이다(Docs/Design/RenderTargetTexture.ko.md 6장 — UE
+// 실행 중에 만든 render target의 값이다(Docs/Design/RenderTargetTexture 6장 — UE
 // UKismetRenderingLibrary::CreateRenderTarget2D가 만드는 UTextureRenderTarget의 설정). 설정과
 // 사용자 수만 갖고 렌더를 모른다. 그래서 화면이 없는 실행(전용 서버)에서도 만들고 모양을 바꿀 수
 // 있다. GPU 텍스처는 이 저장소를 붙인 TextureRenderCache가 처음 쓰거나 읽을 때 만든다.

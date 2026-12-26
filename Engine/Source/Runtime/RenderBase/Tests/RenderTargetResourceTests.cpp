@@ -10,7 +10,7 @@
 #include <TestSupport/Test.h>
 
 // render target을 만들고 샘플러를 바꾸는 렌더 lane 작업의 시험이다(Docs/Design/
-// RenderTargetTexture.ko.md 5.1절).
+// RenderTargetTexture 5.1절).
 using namespace rocks;
 using namespace rocks::render;
 using rocks::render::testing::RecordingDevice;

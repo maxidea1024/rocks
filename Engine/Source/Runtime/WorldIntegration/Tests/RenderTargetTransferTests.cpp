@@ -12,7 +12,7 @@
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
 // render target의 올리기, 지우기, 쓰기의 끝, 읽어 오기 시험이다(Docs/Design/
-// RenderTargetTexture.ko.md 5.3·5.5절, 10절 RT3). 순서와 오류를 기록 장치에서 보고, 픽셀 값은 네
+// RenderTargetTexture 5.3·5.5절, 10절 RT3). 순서와 오류를 기록 장치에서 보고, 픽셀 값은 네
 // 백엔드의 self test가 본다.
 using namespace rocks;
 using namespace rocks::asset_test;

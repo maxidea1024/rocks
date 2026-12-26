@@ -3,7 +3,7 @@
 #include <Texture/RenderTargetTexture.generated.h>
 #include <Texture/RenderTargetTexture.h>
 
-// render target 에셋의 값 규칙이다(Docs/Design/RenderTargetTexture.ko.md 4장).
+// render target 에셋의 값 규칙이다(Docs/Design/RenderTargetTexture 4장).
 namespace rocks {
 
 namespace {

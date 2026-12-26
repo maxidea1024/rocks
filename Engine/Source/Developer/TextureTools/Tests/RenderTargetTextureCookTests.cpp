@@ -18,7 +18,7 @@
 #include <TextureTools/RenderTargetTextureCook.h>
 #include <TextureTools/TextureCook.h>
 
-// render target 쿠킹 시험이다(Docs/Design/RenderTargetTexture.ko.md 4.3절): 클래스 넷의 쿠킹
+// render target 쿠킹 시험이다(Docs/Design/RenderTargetTexture 4.3절): 클래스 넷의 쿠킹
 // 패키지(샘플러·srgb·설정, bulk 없음), 만들 수 없는 값의 진단, 쓰기 실패 뒤의 에디터 객체, 처리기와
 // 정리 hook이 텍스처의 것보다 가까운 타입으로 골라지는지.
 using namespace rocks;

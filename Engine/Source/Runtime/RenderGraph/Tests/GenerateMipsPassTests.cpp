@@ -10,7 +10,7 @@
 #include <ShaderCore/ShaderTypeRegistry.h>
 #include <TestSupport/Test.h>
 
-// 그래프 안의 mip 생성 시험이다(Docs/Design/RenderTargetTexture.ko.md 5.4절, 10절 RT4). 픽셀 값은
+// 그래프 안의 mip 생성 시험이다(Docs/Design/RenderTargetTexture 5.4절, 10절 RT4). 픽셀 값은
 // Sandbox self test(UtilityPassSelfTest.cpp)가 본다.
 using namespace rocks;
 namespace generate_mips_pass_tests_file {

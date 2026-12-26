@@ -101,7 +101,7 @@ public:
         RuntimeMaterialId id, Name parameter, SlotHandle texture,
         RuntimeMaterialMissing missing = RuntimeMaterialMissing::Report) noexcept = 0;
 
-    // 실행 중에 만든 render target이다(Docs/Design/RenderTargetTexture.ko.md 6장 — UE
+    // 실행 중에 만든 render target이다(Docs/Design/RenderTargetTexture 6장 — UE
     // SetTextureParameterValue에 UTextureRenderTarget2D를 주는 것). 값이 사용자 하나를 더하므로
     // 만든 쪽은 자기 몫을 놓아도 된다. 모양을 바꿔도 다시 넣지 않는다. 오류: 위와 같고, 이 World의
     // 번호가 아니거나 지워졌으면 NotFound, null이면 InvalidArgument.

@@ -7,7 +7,7 @@
 
 namespace rocks {
 
-// render target에서 읽어 온 byte를 선형 색으로 푼다(Docs/Design/RenderTargetTexture.ko.md 5.5절).
+// render target에서 읽어 온 byte를 선형 색으로 푼다(Docs/Design/RenderTargetTexture 5.5절).
 // 셰이더가 읽는 값과 같다: 없는 채널은 G와 B가 0, 알파가 1이고 sRGB는 선형으로 푼다. bytes는 빈 곳
 // 없이 이은 픽셀이고 out은 픽셀 수만큼이다.
 // 오류: 정수 형식이거나 render target의 형식이 아님 Unsupported(정수는 byte를 그대로 쓴다), bytes와

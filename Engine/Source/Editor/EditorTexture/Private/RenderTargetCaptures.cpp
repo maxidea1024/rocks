@@ -14,7 +14,7 @@
 #include <WorldIntegration/Textures/RenderTargetSource.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
-// Docs/Design/RenderTargetTexture.ko.md 8.1절.
+// Docs/Design/RenderTargetTexture 8.1절.
 namespace rocks::editor {
 
 namespace {

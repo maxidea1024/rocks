@@ -18,7 +18,7 @@
 #include <Texture/RenderTargetTexture.h>
 #include <Texture/Texture.generated.h>
 
-// render target 종류 등록 시험이다(Docs/Design/RenderTargetTexture.ko.md 4.3절): 종류 넷이 Texture
+// render target 종류 등록 시험이다(Docs/Design/RenderTargetTexture 4.3절): 종류 넷이 Texture
 // 묶음의 새 에셋 메뉴에 오르고, 넷을 묶는 추상 종류는 만들지 못하며, 새 에셋의 크기는 UE factory
 // 기본값이다. 세션 없이 만들면 NotReady고, 이름이 겹치면 올린 것을 모두 되감는다.
 namespace render_target_kinds_tests_file {

@@ -8,7 +8,7 @@
 #include <WorldIntegration/Textures/RenderTargetSource.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
-// 텍스처 렌더 캐시의 render target 시험이다(Docs/Design/RenderTargetTexture.ko.md 5장, 10절 RT2).
+// 텍스처 렌더 캐시의 render target 시험이다(Docs/Design/RenderTargetTexture 5장, 10절 RT2).
 // 만들기, 판 규칙 일곱, 쓰는 쪽의 handle을 기록 장치와 Inline 렌더 lane에서 본다. 픽셀은 네
 // 백엔드의 self test가 본다.
 using namespace rocks;

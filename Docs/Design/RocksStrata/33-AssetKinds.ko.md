@@ -280,7 +280,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - 폴더 카드 메뉴의 New Level, `AssetBrowserActions::CreateLevel`·동작 종류 CreateLevel·실패 문구, 시험 `AssetBrowserActions_CreateLevel`을 지웠다. 대신 `AssetBrowserActions_CreateFolder`(NewFolder·NewFolder1, 되돌리기 기록 없음, `/Engine` 실패)를 더했다.
    - self-test `CheckNewAsset`(앞 `CheckNewLevel` 대체): `/Engine` 꺼짐·`/Game` 켜짐, 임시 항목 고름·이름 편집, Escape면 아무것도 안 생김, Enter면 SelfTestLevel이 생기고 골라짐·되돌리기 하나, undo로 사라짐.
 9. **범주 안 하위 메뉴**(AU10h5b2, AudioSystem 3.60c.4절): 한 범주에 종류가 많으면 `AssetKindDesc::createMenu`로 한 겹 더 묶는다(UE `FAssetCategoryPath`의 하위 범주). 같은 문구(같은 Loc 키)끼리 한 하위 메뉴가 되고 바로 보이는 종류 뒤에 온다. 다른 모듈도 같은 키를 쓰면 함께 모인다. Basic 묶음은 보지 않는다. 시험 `AssetBrowser_CreateMenuGroupsKinds`.
-10. **제목 있는 묶음**([RenderTargetTexture](../RenderTargetTexture.ko.md) RT1): `AssetKindDesc::createSection`이 같은 종류는 메뉴 안에서 그 제목 아래에 모인다(UE `ECategoryMenuType::Section` — Texture 메뉴의 Render Target 묶음). 순서는 UE와 같이 묶이지 않은 종류, 제목 있는 묶음, 하위 메뉴다. `createMenu`와 함께 쓰면 그 하위 메뉴 안의 묶음이다. 시험 `AssetBrowser_CreateMenuSections`.
+10. **제목 있는 묶음**([RenderTargetTexture](../RenderTargetTexture/README.ko.md) RT1): `AssetKindDesc::createSection`이 같은 종류는 메뉴 안에서 그 제목 아래에 모인다(UE `ECategoryMenuType::Section` — Texture 메뉴의 Render Target 묶음). 순서는 UE와 같이 묶이지 않은 종류, 제목 있는 묶음, 하위 메뉴다. `createMenu`와 함께 쓰면 그 하위 메뉴 안의 묶음이다. 시험 `AssetBrowser_CreateMenuSections`.
 
 ### 33.13 ST8d5 세부(에셋 선택기·Inspector 에셋 칸 메뉴·Open Level, 개정 10)
 

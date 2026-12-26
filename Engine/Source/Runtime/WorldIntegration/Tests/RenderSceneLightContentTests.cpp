@@ -14,7 +14,7 @@
 #include <World/Lights/SkyLightComponent.h>
 
 // 광원과 반사 capture가 읽는 render target의 내용 번호를 렌더러에 전하는 시험이다(Docs/Design/
-// RenderTargetTexture.ko.md 5.3절).
+// RenderTargetTexture 5.3절).
 using namespace rocks;
 using namespace rocks::test::render_scene_test_support;
 

@@ -3,7 +3,7 @@
 #include <TestSupport/Test.h>
 
 // 같은 handle을 여러 번 import하는 시험이다(Docs/Design/RenderBase 7.4절, Docs/Design/
-// RenderTargetTexture.ko.md 5.3절): 서로 모르는 두 코드의 쓰기와 읽기 사이에 전이와 기다림이
+// RenderTargetTexture 5.3절): 서로 모르는 두 코드의 쓰기와 읽기 사이에 전이와 기다림이
 // 생긴다.
 using namespace rocks;
 namespace render_graph_import_tests_file {

@@ -2,7 +2,7 @@
 #include <RenderBase/RenderTargetResource.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
-// TextureRenderCache의 실행 중 render target이다(Docs/Design/RenderTargetTexture.ko.md 6장). 값은
+// TextureRenderCache의 실행 중 render target이다(Docs/Design/RenderTargetTexture 6장). 값은
 // 붙인 저장소가 갖고, 여기는 GPU 텍스처의 항목만 만들고 놓는다. 판 규칙은 에셋과 같다
 // (TextureRenderCacheTargets.cpp).
 namespace rocks {

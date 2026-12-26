@@ -18,7 +18,7 @@
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 
-// Docs/Design/RenderTargetTexture.ko.md 8.1절.
+// Docs/Design/RenderTargetTexture 8.1절.
 namespace rocks::editor {
 
 namespace {

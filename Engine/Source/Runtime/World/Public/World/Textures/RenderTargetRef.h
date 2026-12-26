@@ -9,7 +9,7 @@
 #include <Object/AssetId.h>
 
 // 텍스처 에셋이나 실행 중에 만든 render target을 가리키는 값이다
-// (Docs/Design/RenderTargetTexture.ko.md 6장).
+// (Docs/Design/RenderTargetTexture 6장).
 namespace rocks {
 
 // 실행 중에 만든 render target의 번호다(RuntimeRenderTargetStore). 객체가 아니므로 저장하지 않는다.

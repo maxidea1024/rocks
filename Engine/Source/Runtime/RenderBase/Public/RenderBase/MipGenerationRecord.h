@@ -7,7 +7,7 @@
 #include <RenderBase/ShaderSet.h>
 #include <RenderBase/UtilityShaderTypes.h>
 
-// mip 하나를 만드는 명령의 조각이다(Docs/Design/RenderTargetTexture.ko.md 5.4절). 렌더 그래프 밖의
+// mip 하나를 만드는 명령의 조각이다(Docs/Design/RenderTargetTexture 5.4절). 렌더 그래프 밖의
 // GenerateMips와 그래프 pass AddGenerateMipsPass가 함께 쓴다. 보통은 그 둘을 부르면 되고, 이것은
 // pass를 직접 짜는 코드만 쓴다.
 //

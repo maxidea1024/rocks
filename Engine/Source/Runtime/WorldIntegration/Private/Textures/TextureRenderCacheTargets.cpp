@@ -6,7 +6,7 @@
 #include <Texture/RenderTargetTexture.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
-// TextureRenderCache의 render target이다(Docs/Design/RenderTargetTexture.ko.md 5장). 판 규칙의
+// TextureRenderCache의 render target이다(Docs/Design/RenderTargetTexture 5장). 판 규칙의
 // 번호는 5.2절의 번호다.
 namespace rocks {
 

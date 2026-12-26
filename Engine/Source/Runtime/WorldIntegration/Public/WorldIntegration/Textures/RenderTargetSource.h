@@ -8,7 +8,7 @@
 #include <Texture/RenderTargetTexture.h>
 
 // render target 설정(RenderTargetTextureDesc)을 장치 텍스처 설정으로 바꾼다
-// (Docs/Design/RenderTargetTexture.ko.md 4.2·5.1절). 에셋의 render target(TextureRenderCache)과
+// (Docs/Design/RenderTargetTexture 4.2·5.1절). 에셋의 render target(TextureRenderCache)과
 // 실행 중에 만든 render target이 함께 쓴다.
 //
 // 사용 예(게임 lane):

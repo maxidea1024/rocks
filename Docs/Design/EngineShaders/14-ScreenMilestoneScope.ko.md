@@ -110,7 +110,7 @@
 ### 14.8 한계·후속
 
 - 한 dispatch 여러 mip(AMD FidelityFX SPD 방식 — groupshared, A21 축소 재사용)은 SL3 축소 뒤 측정하고 정한다. 지금은 mip마다 dispatch·pass 하나다.
-- 밉 생성의 렌더 그래프 pass는 `AddGenerateMipsPass`(RenderGraph)다(개정 26, [Render target 텍스처](../RenderTargetTexture.ko.md) 5.4절). clear의 렌더 그래프 pass 판(subresource 접근 선언·자원 생성 구조체)은 첫 소비자와 함께 RenderGraph에 둔다. 지금 clear 도우미는 그래프 밖 기록이다.
+- 밉 생성의 렌더 그래프 pass는 `AddGenerateMipsPass`(RenderGraph)다(개정 26, [Render target 텍스처](../RenderTargetTexture/README.ko.md) 5.4절). clear의 렌더 그래프 pass 판(subresource 접근 선언·자원 생성 구조체)은 첫 소비자와 함께 RenderGraph에 둔다. 지금 clear 도우미는 그래프 밖 기록이다.
 - 부분 clear MRT(색 타깃 여럿에 서로 다른 값)는 후속이다(UE `DrawClearQuadMRT`). 지금은 색 타깃 0만 지운다.
 - 웨이브 배치 가정이 깨진 장치가 나오면 그 장치의 웨이브 경로를 끄는 장치 능력 표시를 더한다(지금 웨이브 경로 형식은 `D3D12_SM6` 하나).
 - SL0 함수의 compute probe(SL0 probe 원문을 평가 함수 + PS·CS 엔트리로 나누기)는 남았다(14.9절).

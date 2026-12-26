@@ -15,7 +15,7 @@
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
 
-// 정적 텍스처 만들기와 파일 쓰기의 시험이다(Docs/Design/RenderTargetTexture.ko.md 8.1·8.2절).
+// 정적 텍스처 만들기와 파일 쓰기의 시험이다(Docs/Design/RenderTargetTexture 8.1·8.2절).
 namespace render_target_static_texture_tests_file {
 
 using namespace rocks;

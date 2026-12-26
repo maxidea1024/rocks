@@ -19,7 +19,7 @@
 #include <UiCore/Element.h>
 #include <UiCore/UiHostServices.h>
 
-// Docs/Design/RenderTargetTexture.ko.md 8.2절.
+// Docs/Design/RenderTargetTexture 8.2절.
 namespace rocks::editor {
 
 namespace {

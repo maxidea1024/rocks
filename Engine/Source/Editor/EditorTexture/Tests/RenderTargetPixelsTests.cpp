@@ -12,7 +12,7 @@
 #include <RasterCodec/RasterDecode.h>
 #include <TestSupport/Test.h>
 
-// render target의 픽셀을 텍스처 원본과 파일로 바꾸는 시험이다(Docs/Design/RenderTargetTexture.ko.md
+// render target의 픽셀을 텍스처 원본과 파일로 바꾸는 시험이다(Docs/Design/RenderTargetTexture
 // 8.1·8.2절).
 namespace render_target_pixels_tests_file {
 
