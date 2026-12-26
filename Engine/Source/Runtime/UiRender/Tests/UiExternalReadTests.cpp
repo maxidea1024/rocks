@@ -140,7 +140,8 @@ struct ExternalReadBench {
         CHECK(bench.lane.Shutdown());
     }
 
-    ErrorCode Draw(bool isWritten) noexcept {
+    // isOwnTarget이면 창 대신 그 텍스처에 그린다(자기 내용을 읽는 그림이다).
+    ErrorCode Draw(bool isWritten, bool isOwnTarget = false) noexcept {
         ErrorCode result = ErrorCode::NotReady;
         readTransitions = 0;
         const usize commands = batch.Commands().Size();
@@ -161,9 +162,14 @@ struct ExternalReadBench {
         ExternalReadFrame frame;
         frame.renderer = &bench.laneRenderer;
         frame.pool = &pool;
-        frame.target.window = window;
-        frame.target.width = WindowWidth;
-        frame.target.height = WindowHeight;
+        frame.target.width = isOwnTarget ? TargetSide : WindowWidth;
+        frame.target.height = isOwnTarget ? TargetSide : WindowHeight;
+        if (isOwnTarget) {
+            frame.target.renderTarget = handle;
+        } else {
+            frame.target.window = window;
+        }
+
         frame.target.batch.vertices = batch.Vertices();
         frame.target.batch.indices = batch.Indices();
         frame.target.batch.commands = batch.Commands();
@@ -206,6 +212,14 @@ TEST(UiRender_DeclaresReadsOfTexturesWrittenInTheSameGraph) {
     REQUIRE(scene.Draw(false) == ErrorCode::None);
     CHECK(scene.readTransitions == 0);
     CHECK(scene.bench.device.ValidationErrorCount() == 0);
+}
+
+// 자기가 그리는 대상은 읽기로 선언하지 않는다. 선언하면 한 pass가 같은 텍스처를 읽고 써서 그래프가
+// 프레임 전체를 거절한다.
+TEST(UiRender_OwnTargetIsNotDeclaredAsRead) {
+    ExternalReadBench scene;
+    CHECK(scene.Draw(true, true) == ErrorCode::None);
+    CHECK(scene.readTransitions == 0);
 }
 
 // 프레임에 복사한 텍스처는 바깥 것인지를 담는다.
