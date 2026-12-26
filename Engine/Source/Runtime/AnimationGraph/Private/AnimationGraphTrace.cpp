@@ -13,6 +13,7 @@ namespace rocks {
 
 void AnimationGraphTrace::Clear() noexcept {
     graphs.Clear();
+    updateFailed = false;
     nodes.Clear();
     playbacks.Clear();
     machines.Clear();
@@ -48,6 +49,7 @@ Result<void> AnimationGraphInstance::CollectTrace(AnimationGraphTrace& out) cons
 }
 
 Result<void> AnimationGraphInstance::FillTrace(AnimationGraphTrace& out) const noexcept {
+    out.updateFailed = status_ == Status::UpdateFailed;
     for (const AnimationGraphUnit* const unit : units_) {
         AnimationTracedGraph graph;
         graph.path = unit->Path();
@@ -56,6 +58,7 @@ Result<void> AnimationGraphInstance::FillTrace(AnimationGraphTrace& out) const n
         if (unit->Outer() != nullptr) {
             graph.caller = FindTracedGraph(out, *unit->Outer());
             graph.callerNode = unit->OuterNode();
+            graph.next = unit->NextBinding();
         }
 
         if (auto added = out.graphs.TryPushBack(graph); !added) {

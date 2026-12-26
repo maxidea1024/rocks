@@ -135,6 +135,13 @@ TEST(SkeletalMeshAnimationText_GraphStatus) {
     CHECK(rig.Reads("Animation graph: none\n"));
     REQUIRE(rig.SetGraph());
     CHECK(rig.Reads("Animation graph: Main (not playing)\n"));
+    // 자료가 있어도 enableAnimation이 꺼졌거나 메시가 없으면 로드를 기다리는 것이 아니다.
+    REQUIRE(rig.Enable(false) && rig.UseGraph());
+    CHECK(rig.Reads("Animation graph: Main (not playing)\n", NoParts));
+    REQUIRE(rig.Enable(true) && rig.Tick(0.0));
+    CHECK(rig.Reads("Animation graph: Main (playing)\n", NoParts));
+    REQUIRE(rig.SetMesh(AssetId{}));
+    CHECK(rig.Reads("Animation graph: Main (not playing)\n", NoParts));
     REQUIRE(rig.SetPlayMode(AnimationMode::AnimationCustomMode));
     CHECK(rig.Reads("Custom\n"));
 }
@@ -195,7 +202,16 @@ TEST(SkeletalMeshAnimationText_Layers) {
                     "  Upper: Idle (loading Rifle)\n"
                     "  Lower: Idle\n",
                     OnlyStates));
-    REQUIRE(rig.ApplyLayer(Upper, rifle) == ErrorCode::None && rig.Tick(ShortFrame));
+    // 로드가 끝난 것은 다음 갱신에 끼운다. 그사이에 또 고르면 둘 다 쓴다.
+    REQUIRE(rig.ApplyLayer(Upper, rifle) == ErrorCode::None);
+    CHECK(rig.Reads("Animation graph: Main (playing)\n"
+                    "Layers:\n"
+                    "  Upper: Idle (next Rifle)\n"
+                    "  Lower: Idle\n",
+                    OnlyStates));
+    REQUIRE(rig.ChooseLayer(Upper, SwordAsset) == ErrorCode::None);
+    CHECK(rig.Contains("  Upper: Idle (next Rifle) (loading Sword)\n", OnlyStates));
+    REQUIRE(rig.ChooseLayer(Upper, RifleAsset) == ErrorCode::None && rig.Tick(ShortFrame));
     CHECK(rig.Reads("Animation graph: Main (playing)\n"
                     "Layers:\n"
                     "  Upper: Rifle\n"
@@ -301,6 +317,48 @@ TEST(SkeletalMeshAnimationText_SavedPose) {
                .Contains("Play Clip", StringComparison::CaseSensitive));
 }
 
+// 들여쓰기는 32단에서 멈춘다.
+TEST(SkeletalMeshAnimationText_DeepNodes) {
+    constexpr uint32 ChainLength = 40;
+    constexpr usize MaxIndent = 64;
+    TextRig<NodeRig> rig;
+    const float arms[] = {CalmArm};
+    const MutableGraph graph = rig.NewNodeGraph(arms, [&](TableBuilder& t) noexcept {
+        for (uint32 node = 1; node <= ChainLength; ++node) {
+            (void)t.Pose(AnimationInertializeNodeKey, {node + 1});
+            t.Properties<AnimationInertializeNodeProperties>(
+                [](NodePropertyWriter& writer) noexcept {
+                    return writer.WriteText("boneProfile", {}).IsOk();
+                });
+        }
+
+        rig.AddClipNode(t, 0);
+    });
+    REQUIRE(rig.ready && rig.UseGraph(graph) && rig.Tick(Quarter));
+    StringBuilder<128> last(rig.fixture.allocator);
+    last.Append("\n");
+    REQUIRE(last.TryAppendRepeated(' ', MaxIndent));
+    last.Append("Play Clip 100%\n");
+    const String text = rig.Describe(OnlyNodes);
+    CHECK(text.View().EndsWith(last.View(), StringComparison::CaseSensitive));
+}
+
+// 이벤트의 처리기 안에서도 쓸 수 있다.
+TEST(SkeletalMeshAnimationText_InsideAnEventHandler) {
+    TextRig<PostRig> rig;
+    GraphSpec spec;
+    spec.withEvents = true;
+    uint32 calls = 0;
+    auto act = [&](SkeletalMeshComponent& c, const SkeletalMeshClipEvent&) noexcept {
+        StringBuilder<TextBytes> out(rig.fixture.allocator);
+        CHECK(c.DescribeAnimation(out).IsOk());
+        CHECK(out.View().Contains("(playing)\nParameters:\n", StringComparison::CaseSensitive));
+        ++calls;
+    };
+    REQUIRE(rig.ready && rig.OnEvent(act) && rig.UseGraph(spec) && rig.Tick(0.375));
+    CHECK(calls > 0);
+}
+
 // --- 재생 ---
 
 TEST(SkeletalMeshAnimationText_BlendPlayback) {
@@ -325,7 +383,7 @@ TEST(SkeletalMeshAnimationText_SyncGroup) {
                 rig.Tick(0.125));
         CHECK(rig.Reads(isMismatched ? "Animation graph: Main (playing)\n"
                                        "Playbacks:\n"
-                                       "  Clip Ref0 75% 0.12/1.00s [Feet, leader]\n"
+                                       "  Clip Ref0 75% 0.12/1.00s [Feet, leader, markers]\n"
                                        "  Clip Ref1 25% 0.12/1.00s [Feet]\n"
                                      : "Animation graph: Main (playing)\n"
                                        "Playbacks:\n"
@@ -452,6 +510,22 @@ TEST(SkeletalMeshAnimationText_PostProcessSkippedByLod) {
                     "Post process graph: Post (skipped at this LOD)\n"));
 }
 
+// LOD 때문에 쉬며 시작한 것은 아직 갱신한 적이 없을 뿐 실패한 것이 아니다.
+TEST(SkeletalMeshAnimationText_PostProcessNotUpdatedYet) {
+    constexpr uint32 Lods = 3;
+    constexpr int32 Detailed = 1;
+    constexpr int32 Coarse = 2;
+    TextRig<PostRig> rig;
+    REQUIRE(rig.ready && rig.UseMeshPost({}, -1, Lods) && rig.SetPostMaxLod(Detailed) &&
+            rig.TickAtLod(Coarse, ShortFrame) && rig.UsePost() && rig.IsPostPlaying());
+    CHECK(rig.Reads("Animation graph: none\n"
+                    "Post process graph: Post (skipped at this LOD)\n"));
+    REQUIRE(rig.SetPostMaxLod(Coarse));
+    CHECK(rig.Reads("Animation graph: none\n"
+                    "Post process graph: Post (playing)\n",
+                    NoParts));
+}
+
 // 자료를 받지 않은 것과 주 그래프와 같은 것이다.
 TEST(SkeletalMeshAnimationText_PostProcessThatDoesNotPlay) {
     TextRig<PostRig> rig;
@@ -492,7 +566,7 @@ TEST(SkeletalMeshAnimationText_FollowsALeader) {
     CHECK(rig.Reads(expected.View()));
 }
 
-// 앞에 있던 글 뒤에 붙인다. 넘치면 오류고, 그때까지 쓴 것은 남는다.
+// 앞에 있던 글 뒤에 붙인다. 길이가 정해진 builder에서 넘치면 잘렸다고만 알린다.
 TEST(SkeletalMeshAnimationText_BoundedBuilder) {
     TextRig<PostRig> rig;
     REQUIRE(rig.ready && rig.UseGraph() && rig.Tick(Quarter));
@@ -507,7 +581,8 @@ TEST(SkeletalMeshAnimationText_BoundedBuilder) {
         FixedStringBuilder out(Span<char>(buffer, bytes));
         out.Append("> ");
         CHECK(rig.With(
-            [&](SkeletalMeshComponent& c) noexcept { return !c.DescribeAnimation(out).IsOk(); }));
+            [&](SkeletalMeshComponent& c) noexcept { return c.DescribeAnimation(out).IsOk(); }));
+        CHECK(out.Truncated());
         CHECK(whole.View().StartsWith(out.View(), StringComparison::CaseSensitive));
     }
 }
@@ -520,6 +595,9 @@ TEST(SkeletalMeshAnimationText_AllocationFailures) {
     REQUIRE(rig.ready && rig.UseGraph(rig.NewStateGraph()) && rig.UsePost() &&
             rig.Apply(Attack, rig.Make()) && !rig.Play(Attack).IsNull() && rig.Tick(Quarter));
     const String before = rig.Describe();
+    StringBuilder<TextBytes> whole(rig.fixture.allocator);
+    REQUIRE(rig.With(
+        [&](SkeletalMeshComponent& c) noexcept { return c.DescribeAnimation(whole).IsOk(); }));
     NFailAllocator writing(rig.fixture.allocator);
     for (NFailAllocator* const failing : {&writing, &rig.fixture.worldAllocator}) {
         uint64 failures = 0;
@@ -535,6 +613,9 @@ TEST(SkeletalMeshAnimationText_AllocationFailures) {
                 return true;
             }));
             CHECK(error == (finished ? ErrorCode::None : ErrorCode::OutOfMemory));
+            // 남은 글은 늘 전체의 앞부분이다.
+            CHECK(whole.View().StartsWith(out.View(), StringComparison::CaseSensitive));
+            CHECK(!finished || out.View() == whole.View());
             failures += finished ? 0 : 1;
         }
 
@@ -549,23 +630,24 @@ TEST(SkeletalMeshAnimationText_FailedUpdate) {
     bool finished = false;
     for (uint64 attempt = 1; attempt <= MaxTextAttempts && !finished; ++attempt) {
         TextRig<PostRig> rig;
-        REQUIRE(rig.ready && rig.UseGraph(rig.NewLongChain()));
+        // Slot 노드의 몫을 적는 배열은 둘을 번갈아 쓴다. 둘째 배열은 시작한 뒤의 첫 Tick에 잡는다.
+        REQUIRE(rig.ready && rig.UseGraph());
         NFailAllocator& allocator = rig.fixture.worldAllocator;
         allocator.FailOnAttempt(attempt);
         const bool ticked = rig.Tick(ShortFrame);
         finished = allocator.Attempts() < attempt;
         allocator.DisableFailure();
         REQUIRE(ticked && rig.IsGraphPlaying());
-        const String text = rig.Describe();
+        const String text = rig.Describe(OnlyPlaybacks);
         if (text.View() == StringView("Animation graph: Main (update failed)\n")) {
             ++failures;
         } else {
-            CHECK(text.View().StartsWith("Animation graph: Main (playing)\nState machines:\n",
+            CHECK(text.View().StartsWith("Animation graph: Main (playing)\nPlaybacks:\n",
                                          StringComparison::CaseSensitive));
         }
 
         REQUIRE(rig.Tick(ShortFrame));
-        CHECK(rig.Contains("Animation graph: Main (playing)\nState machines:\n"));
+        CHECK(rig.Contains("Animation graph: Main (playing)\nPlaybacks:\n", OnlyPlaybacks));
     }
 
     CHECK(finished && failures > 0);

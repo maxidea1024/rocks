@@ -91,9 +91,10 @@ public:
     // 넣는다. 오류: 없는 이름 NotFound, 다른 타입 TypeMismatch, 부르는 노드의 핀이 정하는 것
     // Unsupported, 할당 실패. 실패하면 앞의 값이 그대로다.
     Result<void> SetParameter(const AnimationGraphParameterValue& value) noexcept;
-    // 다음 갱신에 쓸 값이다. 게임이 준 값, initial, 선언의 기본값 가운데 앞의 것이다. 자료가 없으면
-    // 앞의 둘만 본다. 이름이 없거나 타입이 다르면 비어 있다. 부르는 노드의 핀이 정하는 것은 마지막
-    // 갱신의 값이고, 재생하기 전과 Name 타입은 비어 있다.
+    // 다음 갱신에 쓸 값이다. 게임이 준 값, 시작 값, 선언의 기본값 가운데 앞의 것이다. 시작 값은
+    // 재생 중이면 Start가 받은 것이고, 아니면 initial이다. 자료가 없으면 앞의 둘만 본다. 이름이
+    // 없거나 타입이 다르면 비어 있다. 부르는 노드의 핀이 정하는 것은 마지막 갱신의 값이고, 재생하기
+    // 전과 Name 타입은 비어 있다.
     Optional<AnimationGraphValue>
     FindParameter(Name name, AnimationValueType type,
                   Span<const AnimationGraphParameterValue> initial) const noexcept;
@@ -112,12 +113,10 @@ public:
     // path에 고른 graph의 자료를 넣는다. 재생 중이고 이미 쓰고 있는 그래프의 새 판이면 바로 바꾼다.
     // 고르지 않은 그래프면 거짓이고 아무 일도 하지 않는다.
     bool SetLayerData(Name path, AssetId graph, SharedPtr<const AnimationGraphShared> data,
-                      const SharedPtr<const SkinnedMeshShared>& mesh,
-                      Span<const AnimationGraphParameterValue> initial) noexcept;
+                      const SharedPtr<const SkinnedMeshShared>& mesh) noexcept;
     // 로드가 끝난 것을 바깥부터 인스턴스에 넣는다. 처음 넣어 거부된 것은 Warning을 내고 버린다.
     // 계약(ROCKS_ASSERT): 재생 중이다.
-    void PlaceLayers(const SharedPtr<const SkinnedMeshShared>& mesh,
-                     Span<const AnimationGraphParameterValue> initial) noexcept;
+    void PlaceLayers(const SharedPtr<const SkinnedMeshShared>& mesh) noexcept;
 
     // 로드를 부탁하고 놓는 쪽이 쓴다.
     SkeletalMeshAnimationLayers& Layers() noexcept {
@@ -258,8 +257,7 @@ private:
     Result<void> FillParameters(const SkinnedMeshShared& mesh,
                                 Span<const AnimationGraphParameterValue> initial) noexcept;
     // 부르는 노드를 지나는 값을 인스턴스에 넣는다. 레이어를 넣은 뒤에 부른다.
-    void ApplyPathParameters(const SkinnedMeshShared& mesh,
-                             Span<const AnimationGraphParameterValue> initial) noexcept;
+    void ApplyPathParameters(const SkinnedMeshShared& mesh) noexcept;
 
     // 기다리던 것을 넣고, 쓰는 것이 바뀌었으면 참이다.
     bool PlaceWaitingLayers(const SharedPtr<const SkinnedMeshShared>& mesh) noexcept;
@@ -290,6 +288,8 @@ private:
 
     // 게임이 준 값이다. 이름은 겹치지 않는다.
     Array<AnimationGraphParameterValue> given_;
+    // Start가 받은 시작 값 가운데 자기 역할의 것이다. 재생 중에 끼운 레이어도 이것을 쓴다.
+    Array<AnimationGraphParameterValue> startValues_;
     // 재생 중이면 프로그램의 파라미터마다의 지금 값이다.
     Array<AnimationValueSlot> values_;
     bool reportsInitialParameters_ = true;

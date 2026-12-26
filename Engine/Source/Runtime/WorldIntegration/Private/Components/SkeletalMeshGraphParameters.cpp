@@ -189,7 +189,9 @@ Optional<AnimationGraphValue> SkeletalMeshGraphPlayback::FindParameter(
     Span<const AnimationGraphParameterValue> initial) const noexcept {
     using namespace skeletal_mesh_graph_parameters;
     const AnimationGraphParameterValue* const given = Find(given_.View(), name);
-    const AnimationGraphParameterValue* const started = Find(initial, name);
+    // 재생 중에 바꾼 목록은 다음에 시작할 때 쓴다.
+    const AnimationGraphParameterValue* const started =
+        Find(IsPlaying() ? startValues_.View() : initial, name);
     if (!data_) {
         const AnimationGraphParameterValue* found = given != nullptr ? given : started;
         return found != nullptr && found->type == type ? Optional<AnimationGraphValue>(found->value)
@@ -245,6 +247,17 @@ Result<void> SkeletalMeshGraphPlayback::FillParameters(
         return filled;
     }
 
+    startValues_.Clear();
+    for (const AnimationGraphParameterValue& value : initial) {
+        if (!OwnsInitial(value.name)) {
+            continue;
+        }
+
+        if (auto kept = startValues_.TryPushBack(value); !kept) {
+            return kept;
+        }
+    }
+
     // 경로로 준 값은 ApplyPathParameters가 넣는다.
     const auto fill = [&](const AnimationGraphParameterValue& value,
                           const DeclaredParameter& declared) noexcept {
@@ -252,11 +265,7 @@ Result<void> SkeletalMeshGraphPlayback::FillParameters(
             values_[declared.index] = MakeAnimationValueSlot(value.type, value.value);
         }
     };
-    for (const AnimationGraphParameterValue& value : initial) {
-        if (!OwnsInitial(value.name)) {
-            continue;
-        }
-
+    for (const AnimationGraphParameterValue& value : startValues_) {
         const auto declared = FindWritable(*data_, PathRoot(), value);
         if (declared) {
             fill(value, declared.Value());
@@ -282,14 +291,12 @@ Result<void> SkeletalMeshGraphPlayback::FillParameters(
     return Result<void>::Success();
 }
 
-void SkeletalMeshGraphPlayback::ApplyPathParameters(
-    const SkinnedMeshShared& mesh, Span<const AnimationGraphParameterValue> initial) noexcept {
+void SkeletalMeshGraphPlayback::ApplyPathParameters(const SkinnedMeshShared& mesh) noexcept {
     using namespace skeletal_mesh_graph_parameters;
     // 게임이 준 값이 시작 값을 덮는다.
-    const Span<const AnimationGraphParameterValue> lists[] = {initial, given_.View()};
+    const Span<const AnimationGraphParameterValue> lists[] = {startValues_.View(), given_.View()};
     for (const Span<const AnimationGraphParameterValue> values : lists) {
         for (const AnimationGraphParameterValue& value : values) {
-            // 남의 것은 경로를 찾지 못한다.
             const auto declared = FindWritable(*data_, PathRoot(), value);
             if (!declared || !(declared.Value().passesLayer || declared.Value().isCalled)) {
                 continue;

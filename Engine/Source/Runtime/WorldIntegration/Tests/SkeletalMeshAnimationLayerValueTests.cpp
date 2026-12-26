@@ -115,6 +115,27 @@ TEST(SkeletalMeshLayerParameter_ReadOrder) {
     CHECK(rig.IsArm(FastestArm) && rig.HasFloat(UpperSpeed, 1.0f));
 }
 
+// 재생 중에 바꾼 시작 값은 다음에 시작할 때까지 쓰지 않는다. 그사이에 끼운 레이어에서도 같다.
+TEST(SkeletalMeshLayerParameter_StartValuesStay) {
+    LayerRig rig;
+    const MutableGraph rifle = rig.NewNamed({}, RifleAsset);
+    REQUIRE(rig.ready && rifle);
+    AnimationGraphParameterValue initial;
+    initial.name = rig.N(UpperSpeed);
+    const auto setInitial = [&](float value) noexcept {
+        initial.value.x = value;
+        return rig.With([&](SkeletalMeshComponent& c) noexcept {
+            return c.SetInitialAnimationParameters({&initial, 1}).IsOk();
+        });
+    };
+    REQUIRE(setInitial(0.5f) && rig.UseUpper() && setInitial(1.0f));
+    CHECK(rig.HasFloat(UpperSpeed, 0.5f));
+    REQUIRE(rig.UseLayer(Upper, rifle) && rig.Tick(ShortFrame));
+    CHECK(rig.IsArm(MiddleArm) && rig.HasFloat(UpperSpeed, 0.5f));
+    REQUIRE(rig.ApplyMesh(HeroAsset));
+    CHECK(rig.IsArm(FastestArm) && rig.HasFloat(UpperSpeed, 1.0f));
+}
+
 // --- 이벤트 ---
 
 // 물러난 레이어가 시작한 구간은 바꾼 뒤의 첫 프레임에 끝난다. 그 뒤에는 자료를 쥐지 않는다.

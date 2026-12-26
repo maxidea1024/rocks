@@ -180,11 +180,11 @@ private:
         return graph;
     }
 
-    // 같은 그래프를 두 번 부르면 참조는 하나다.
+    // 같은 에셋을 두 번 부르면 참조는 하나다. 첫 자료를 함께 쓴다.
     static bool AddCalled(AnimationGraphShared& graph, TableBuilder& t,
                           const MutableGraph& called) noexcept {
         for (const SharedPtr<const AnimationGraphData>& added : graph.graphs) {
-            if (added.Get() == called.Get()) {
+            if (added->asset == called->asset) {
                 return true;
             }
         }

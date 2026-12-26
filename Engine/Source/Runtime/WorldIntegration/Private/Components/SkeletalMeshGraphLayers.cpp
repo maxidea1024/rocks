@@ -88,8 +88,7 @@ SkeletalMeshGraphPlayback::ChooseLayers(Span<const SkeletalMeshLayerChange> chan
 
 bool SkeletalMeshGraphPlayback::SetLayerData(
     Name path, AssetId graph, SharedPtr<const AnimationGraphShared> data,
-    const SharedPtr<const SkinnedMeshShared>& mesh,
-    Span<const AnimationGraphParameterValue> initial) noexcept {
+    const SharedPtr<const SkinnedMeshShared>& mesh) noexcept {
     ROCKS_ASSERT(data && !graph.IsNull());
     SkeletalMeshAnimationLayer* const waiting = layers_.Find(path, false);
     if (waiting != nullptr && waiting->graph == graph) {
@@ -125,15 +124,14 @@ bool SkeletalMeshGraphPlayback::SetLayerData(
 
     shown->SetData(Move(data), Move(binding));
     ReapplyLayers(mesh);
-    ApplyPathParameters(*mesh, initial);
+    ApplyPathParameters(*mesh);
     return true;
 }
 
 void SkeletalMeshGraphPlayback::PlaceLayers(
-    const SharedPtr<const SkinnedMeshShared>& mesh,
-    Span<const AnimationGraphParameterValue> initial) noexcept {
+    const SharedPtr<const SkinnedMeshShared>& mesh) noexcept {
     if (PlaceWaitingLayers(mesh)) {
-        ApplyPathParameters(*mesh, initial);
+        ApplyPathParameters(*mesh);
     }
 }
 

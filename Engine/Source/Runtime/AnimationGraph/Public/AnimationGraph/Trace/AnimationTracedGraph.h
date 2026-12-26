@@ -16,6 +16,8 @@ struct AnimationTracedGraph {
     Name path;
     // 인스턴스의 다음 갱신, SetLayer, Reset까지 유효하다.
     const AnimationGraphBinding* binding = nullptr;
+    // 다음 갱신을 시작할 때 이 레이어를 대신할 그래프다. 없으면 nullptr이다. 수명은 binding과 같다.
+    const AnimationGraphBinding* next = nullptr;
     // 이 그래프를 부른 그래프의 번호(graphs)와 그 안의 부르는 노드의 번호다. 주 그래프면
     // NoTracedAnimationGraph다.
     uint32 caller = NoTracedAnimationGraph;

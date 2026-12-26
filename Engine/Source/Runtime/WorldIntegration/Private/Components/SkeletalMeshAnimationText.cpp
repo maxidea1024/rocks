@@ -167,8 +167,7 @@ SkeletalMeshAnimationText::AppendGraph(const GraphHeading& heading,
 
     StringView status = heading.isLoading ? "loading" : "not playing";
     if (isPlaying) {
-        // 성공한 갱신에서는 적어도 출력 노드가 돈다.
-        status = trace_.nodes.IsEmpty() ? "update failed" : "playing";
+        status = trace_.updateFailed ? "update failed" : "playing";
     }
 
     out_.AppendFormat("{}: ", heading.title);
@@ -274,6 +273,12 @@ void SkeletalMeshAnimationText::AppendLayers(const SkeletalMeshGraphPlayback& pl
         AppendName(&caller.Names(), graph.path);
         out_.Append(": ");
         AppendAsset(graph.binding->Data().asset);
+        if (graph.next != nullptr) {
+            out_.Append(" (next ");
+            AppendAsset(graph.next->Data().asset);
+            out_.Append(")");
+        }
+
         if (playback.IsLayerPending(graph.path)) {
             const AssetId chosen = playback.ChosenLayer(graph.path);
             if (chosen.IsNull()) {
@@ -377,7 +382,8 @@ Result<void> SkeletalMeshAnimationText::AppendNodes() noexcept {
     }
 
     out_.Append("Nodes:\n");
-    while (!pending.IsEmpty()) {
+    // Try 함수는 앞의 실패를 보지 않는다. 잃은 글 뒤에 이어 쓰지 않게 한다.
+    while (!pending.IsEmpty() && out_.Status()) {
         const PendingNode next = pending.Last();
         (void)pending.TryPopBack();
         const AnimationTracedNode* const traced = trace_.FindNode(next.graph, next.node);
@@ -533,7 +539,7 @@ void SkeletalMeshComponent::DescribeSingleAnimation(SkeletalMeshAnimationText& t
     const Optional<float> length = AnimationLength();
     if (IsClipLoadPending()) {
         out.Append(" (loading)\n");
-    } else if (!singleNodeActive_ || !length) {
+    } else if (!singleNodeActive_ || !hasClipBinding_ || !length) {
         out.Append(" (not playing)\n");
     } else if (LoadedAnimationBlend() != nullptr) {
         out.AppendFormat(" at {:.2f}\n", clipTime_);
@@ -566,11 +572,17 @@ Result<void> SkeletalMeshComponent::DescribeAnimation(
         // 처리기 안에서 부르면 leader가 이미 사라졌을 수 있다.
         World* const world = HasWorld() ? &GetWorld() : nullptr;
         String path(clipLocal_.GetAllocator());
-        if (world != nullptr && world->Objects().GetObjectPath(world->Access(), leader, path) &&
-            !path.IsEmpty()) {
-            out.Append(path.View());
-        } else {
+        if (world != nullptr) {
+            const auto found = world->Objects().GetObjectPath(world->Access(), leader, path);
+            if (!found && found.Error() == ErrorCode::OutOfMemory) {
+                return Result<void>::Failure(found.Error());
+            }
+        }
+
+        if (path.IsEmpty()) {
             out.AppendFormat("component #{}", leader.slot);
+        } else {
+            out.Append(path.View());
         }
 
         out.Append("\n");
@@ -592,7 +604,9 @@ Result<void> SkeletalMeshComponent::DescribeAnimation(
         SkeletalMeshAnimationText::GraphHeading heading;
         heading.title = "Animation graph";
         heading.asset = animationGraph_.asset;
-        heading.isLoading = WaitsForAnimationGraph();
+        // 자료를 놓은 동안에도 고른 레이어는 기억하므로, 쥐고 있을 때만 본다.
+        heading.isLoading =
+            IsAnimationGraphLoadPending() || (holdsGraph_ && HasPendingAnimationLayers());
         if (auto wrote =
                 text.AppendGraph(heading, graphPlayback_.Get(), initialParameters_.View(), parts);
             !wrote) {

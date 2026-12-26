@@ -119,9 +119,10 @@ TEST(SkeletalMeshGraphParameter_Order) {
     CHECK(rig.IsArm(30.0f) && rig.HasFloat("Speed", 0.5f));
 
     REQUIRE(rig.SetInitialSpeed(1.0f) && rig.Tick(0.0));
-    CHECK(rig.IsArm(30.0f));
+    // 재생 중에는 읽는 값도 쓰는 값과 같다.
+    CHECK(rig.IsArm(30.0f) && rig.HasFloat("Speed", 0.5f));
     REQUIRE(rig.ApplyMesh(HeroAsset));
-    CHECK(rig.IsArm(FastestArm));
+    CHECK(rig.IsArm(FastestArm) && rig.HasFloat("Speed", 1.0f));
     REQUIRE(rig.Set("Speed", 0.25f) && rig.ApplyMesh(HeroAsset));
     CHECK(rig.IsArm(25.0f) && rig.HasFloat("Speed", 0.25f));
 }

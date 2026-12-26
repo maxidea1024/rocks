@@ -340,14 +340,14 @@ Result<void> SkeletalMeshComponent::RequestAnimationTransition(
 
 void SkeletalMeshComponent::ClearAnimationTransitionRequests(Name name) noexcept {
     if (NamePool* const names = AnimationNames(); names != nullptr && postProcess_) {
-        const auto taken = TakePostProcessAnimationPath(*names, name);
-        if (!taken) {
-            // 그런 이름의 요청은 있을 수 없다. 빈 이름으로 읽으면 전부 지운다.
+        // 할당하지 않으므로, 실패는 그런 이름의 요청이 있을 수 없다는 뜻뿐이다.
+        const auto found = FindPostProcessAnimationPath(*names, name);
+        if (!found) {
             return;
         }
 
-        if (taken.Value()) {
-            postProcess_->playback.ClearTransitionRequests(*taken.Value());
+        if (found.Value()) {
+            postProcess_->playback.ClearTransitionRequests(*found.Value());
             return;
         }
     }

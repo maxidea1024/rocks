@@ -56,6 +56,10 @@ ROCKS_ANIMATIONGRAPH_API bool IsPostProcessAnimationPath(NamePool& names, Name p
 // "PostProcess/"나 "PostProcess/None"처럼 뒤가 빈 이름이면 InvalidArgument, NamePool의 오류.
 ROCKS_ANIMATIONGRAPH_API Result<Optional<Name>> TakePostProcessAnimationPath(NamePool& names,
                                                                              Name path) noexcept;
+// 위와 같지만 pool에 이름을 더하지 않는다. 이미 보낸 것을 지울 때 쓴다. 오류: 위의 것과, 뒤의
+// 이름이 pool에 없음 NotFound.
+ROCKS_ANIMATIONGRAPH_API Result<Optional<Name>> FindPostProcessAnimationPath(NamePool& names,
+                                                                             Name path) noexcept;
 
 // 경로가 지나는 부르는 노드의 수다. 주 그래프의 이름이면 0이다. 바깥 레이어부터 넣을 때 쓴다. 다른
 // pool의 이름이면 0이다.

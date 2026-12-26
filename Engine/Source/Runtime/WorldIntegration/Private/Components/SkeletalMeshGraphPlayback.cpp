@@ -102,10 +102,10 @@ StringView DescribeSyncClip(const SkinnedMeshShared& mesh, const AnimationSyncCl
 
 SkeletalMeshGraphPlayback::SkeletalMeshGraphPlayback(Allocator& allocator,
                                                      SkeletalMeshGraphRole role) noexcept
-    : allocator_(allocator), role_(role), given_(allocator), values_(allocator),
-      reportedPaths_(allocator), layers_(allocator), waitingRequests_(allocator),
-      startEvents_(allocator), events_(allocator), startChanges_(allocator), changes_(allocator),
-      pose_(allocator) {
+    : allocator_(allocator), role_(role), given_(allocator), startValues_(allocator),
+      values_(allocator), reportedPaths_(allocator), layers_(allocator),
+      waitingRequests_(allocator), startEvents_(allocator), events_(allocator),
+      startChanges_(allocator), changes_(allocator), pose_(allocator) {
 }
 
 // --- 자료 ---
@@ -270,7 +270,7 @@ Result<void> SkeletalMeshGraphPlayback::Start(const SharedPtr<const SkinnedMeshS
     // 이 메시로 바꾸기 전에 쓰던 것을 먼저 넣는다. 기다리던 것이 거부되면 그것이 남는다.
     ReapplyLayers(mesh);
     PlaceWaitingLayers(mesh);
-    ApplyPathParameters(*mesh, initial);
+    ApplyPathParameters(*mesh);
     return Result<void>::Success();
 }
 

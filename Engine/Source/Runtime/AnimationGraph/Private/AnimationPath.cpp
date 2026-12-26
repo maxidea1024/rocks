@@ -31,6 +31,37 @@ bool StartsInside(StringView path, StringView root) noexcept {
            path.StartsWith(root, StringComparison::IgnoreAsciiCase);
 }
 
+// path에서 후처리 그래프의 앞을 뗀다. makeName은 뒤의 글자를 이름으로 바꾼다.
+template <typename MakeName>
+Result<Optional<Name>> TakePostProcess(NamePool& names, Name path, MakeName makeName) noexcept {
+    using Taken = Result<Optional<Name>>;
+    const auto text = names.Acquire(path);
+    if (!text) {
+        return Taken::Failure(text.Error());
+    }
+
+    const StringView whole = text.Value().View();
+    const StringView root = AnimationPostProcessPathName;
+    if (whole.ByteCount() == root.ByteCount() &&
+        whole.StartsWith(root, StringComparison::IgnoreAsciiCase)) {
+        return Taken::Success(Optional<Name>(Name()));
+    }
+
+    if (!StartsInside(whole, root)) {
+        return Taken::Success(Optional<Name>());
+    }
+
+    const usize start = root.ByteCount() + 1;
+    auto name = makeName(whole.SliceBytes(start, whole.ByteCount() - start));
+    if (!name) {
+        return Taken::Failure(name.Error());
+    }
+
+    // 빈 이름으로 돌려주면 "PostProcess"와 같아진다.
+    return name.Value().IsNone() ? Taken::Failure(ErrorCode::InvalidArgument)
+                                 : Taken::Success(Optional<Name>(name.Value()));
+}
+
 } // namespace animation_path
 
 Result<AnimationPathParts> SplitAnimationPath(NamePool& names, Name path) noexcept {
@@ -168,32 +199,13 @@ bool IsPostProcessAnimationPath(NamePool& names, Name path) noexcept {
 }
 
 Result<Optional<Name>> TakePostProcessAnimationPath(NamePool& names, Name path) noexcept {
-    using Taken = Result<Optional<Name>>;
-    const auto text = names.Acquire(path);
-    if (!text) {
-        return Taken::Failure(text.Error());
-    }
+    return animation_path::TakePostProcess(
+        names, path, [&names](StringView name) noexcept { return names.TryIntern(name); });
+}
 
-    const StringView whole = text.Value().View();
-    const StringView root = AnimationPostProcessPathName;
-    if (whole.ByteCount() == root.ByteCount() &&
-        whole.StartsWith(root, StringComparison::IgnoreAsciiCase)) {
-        return Taken::Success(Optional<Name>(Name()));
-    }
-
-    if (!animation_path::StartsInside(whole, root)) {
-        return Taken::Success(Optional<Name>());
-    }
-
-    const usize start = root.ByteCount() + 1;
-    auto name = names.TryIntern(whole.SliceBytes(start, whole.ByteCount() - start));
-    if (!name) {
-        return Taken::Failure(name.Error());
-    }
-
-    // 빈 이름으로 돌려주면 "PostProcess"와 같아진다.
-    return name.Value().IsNone() ? Taken::Failure(ErrorCode::InvalidArgument)
-                                 : Taken::Success(Optional<Name>(name.Value()));
+Result<Optional<Name>> FindPostProcessAnimationPath(NamePool& names, Name path) noexcept {
+    return animation_path::TakePostProcess(
+        names, path, [&names](StringView name) noexcept { return names.TryFind(name); });
 }
 
 uint32 AnimationPathDepth(NamePool& names, Name path) noexcept {

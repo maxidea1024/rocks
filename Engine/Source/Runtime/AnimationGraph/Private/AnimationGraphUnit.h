@@ -128,6 +128,14 @@ public:
         return outerNode_;
     }
 
+    // 다음 갱신을 시작할 때 이 단위를 대신할 단위의 연결이다. 없으면 nullptr이다. 계약: 지금 도는
+    // 단위다.
+    const AnimationGraphBinding* NextBinding() const noexcept {
+        const AnimationGraphUnit* const next =
+            outer_ != nullptr ? outer_->CallOf(outerNode_).next.Get() : nullptr;
+        return next != nullptr ? &next->Binding() : nullptr;
+    }
+
     // InputPoses의 input에 자세를 주는 바깥 노드의 번호다. 주 그래프에는 없다.
     uint32 OuterInput(uint32 input) const noexcept {
         return outerInputs_[input];

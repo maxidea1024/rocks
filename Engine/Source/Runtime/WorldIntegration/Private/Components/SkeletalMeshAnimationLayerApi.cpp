@@ -146,7 +146,7 @@ bool SkeletalMeshComponent::HasPendingAnimationLayers() const noexcept {
 
 void SkeletalMeshComponent::PlaceAnimationLayers() noexcept {
     if (IsAnimationGraphPlaying()) {
-        graphPlayback_->PlaceLayers(LoadedSkinnedMeshShared(), initialParameters_.View());
+        graphPlayback_->PlaceLayers(LoadedSkinnedMeshShared());
         RefreshAnimationLayerLoads();
         return;
     }
@@ -156,7 +156,7 @@ void SkeletalMeshComponent::PlaceAnimationLayers() noexcept {
 
 void SkeletalMeshComponent::PlacePostProcessLayers() noexcept {
     if (IsPostProcessPlaying()) {
-        postProcess_->playback.PlaceLayers(LoadedSkinnedMeshShared(), initialParameters_.View());
+        postProcess_->playback.PlaceLayers(LoadedSkinnedMeshShared());
         RefreshPostProcessLayerLoads();
         return;
     }
@@ -188,8 +188,7 @@ Result<void> SkeletalMeshComponent::ApplyLoadedAnimationLayer(
         playback != nullptr && playback->Role() == SkeletalMeshGraphRole::PostProcess;
     const bool holdsLoads = isPostProcess ? !postProcess_->held.IsNull() : holdsGraph_;
     if (playback == nullptr || !holdsLoads || !shared || requested.IsNull() ||
-        !playback->SetLayerData(layer, requested, Move(shared), LoadedSkinnedMeshShared(),
-                                initialParameters_.View())) {
+        !playback->SetLayerData(layer, requested, Move(shared), LoadedSkinnedMeshShared())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

@@ -148,6 +148,18 @@ TEST(AnimationPostProcessGraph_Names) {
     REQUIRE(none);
     CHECK(!none.Value());
 
+    // 지우려고 찾는 것은 pool에 이름을 더하지 않는다.
+    const auto known = FindPostProcessAnimationPath(names, scene.N("PostProcess/Jump"));
+    CHECK(known && known.Value() && *known.Value() == scene.N("Jump"));
+    const auto unseen = FindPostProcessAnimationPath(names, scene.N("PostProcess/Unseen"));
+    CHECK(!unseen && unseen.Error() == ErrorCode::NotFound && !names.TryFind("Unseen"));
+    const auto unnamed = FindPostProcessAnimationPath(names, scene.N("PostProcess/None"));
+    CHECK(!unnamed && unnamed.Error() == ErrorCode::InvalidArgument);
+    const auto whole = FindPostProcessAnimationPath(names, scene.N("PostProcess"));
+    CHECK(whole && whole.Value() && whole.Value()->IsNone());
+    const auto main = FindPostProcessAnimationPath(names, scene.N("Jump"));
+    CHECK(main && !main.Value());
+
     // 다른 pool의 이름이다.
     NamePool others(scene.Memory());
     REQUIRE(others.Initialize(NamePoolConfig{}));
@@ -155,6 +167,7 @@ TEST(AnimationPostProcessGraph_Names) {
     REQUIRE(stranger);
     CHECK(!IsPostProcessAnimationPath(names, stranger.Value()));
     CHECK(!TakePostProcessAnimationPath(names, stranger.Value()));
+    CHECK(!FindPostProcessAnimationPath(names, stranger.Value()));
 }
 
 } // namespace animation_post_process_graph_tests

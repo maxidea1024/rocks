@@ -70,6 +70,14 @@ TEST(SkeletalMeshPostValue_InitialParameters) {
     REQUIRE(rig.UseGraph() && rig.UsePost() && rig.Tick(ShortFrame));
     CHECK(rig.IsArm(FastestArm + PostArm * 0.5f) && rig.HasFloat(PostStrength, 0.5f));
     CHECK(capture.Pumped().unused == 0 && capture.Pumped().noPost == 0);
+    // 재생 중에 비워도 다음에 시작할 때까지 그대로다.
+    REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept {
+        return c.SetInitialAnimationParameters({}).IsOk();
+    }) && rig.Tick(ShortFrame));
+    CHECK(rig.IsArm(FastestArm + PostArm * 0.5f) && rig.HasFloat(PostStrength, 0.5f));
+    REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
+        return c.SetInitialAnimationParameters(values).IsOk();
+    }));
     REQUIRE(rig.SetPost(AssetId{}) && rig.ApplyMesh(HeroAsset));
     CHECK(capture.Pumped().unused == 0 && capture.Pumped().noPost == 1);
 }

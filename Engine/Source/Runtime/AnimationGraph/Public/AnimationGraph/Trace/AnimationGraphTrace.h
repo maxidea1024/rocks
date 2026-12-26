@@ -32,6 +32,9 @@ struct ROCKS_ANIMATIONGRAPH_API AnimationGraphTrace {
 
     // 도는 그래프다. 부른 그래프가 불린 그래프보다 앞에 있고, 첫 원소가 주 그래프다.
     Array<AnimationTracedGraph> graphs;
+    // 마지막 갱신이 실패했다. 갱신한 적이 없으면 거짓이다.
+    bool updateFailed = false;
+
     // 아래는 갱신한 적이 없거나 마지막 갱신이 실패했으면 비어 있다.
     // 그래프 순서이고, 그래프 안에서는 노드의 번호 순서다.
     Array<AnimationTracedNode> nodes;

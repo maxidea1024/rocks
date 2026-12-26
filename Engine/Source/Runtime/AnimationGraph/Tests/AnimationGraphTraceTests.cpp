@@ -1,4 +1,5 @@
 #include "AnimationGraphLayerTestScene.h"
+#include "AnimationGraphRandomPlayTestScene.h"
 #include "AnimationGraphSyncTestScene.h"
 
 #include <AnimationGraph/Trace/AnimationGraphTrace.h>
@@ -30,9 +31,10 @@ float NodeWeight(const AnimationGraphTrace& trace, uint32 graph, uint32 node) no
 }
 
 // 바깥은 출력 <- 부르기 <- 클립 1이다. 안쪽은 클립 0과 입력을 0.25로 섞는다.
+// 클립 0에는 내내 이어지는 구간 이벤트가 있다.
 struct TraceCallScene : CallScene {
     TraceCallScene() noexcept {
-        CHECK(AddHold(1.0f) && AddHold(5.0f));
+        CHECK(AddHold(1.0f) && AddHold(5.0f) && clips.AddEvent(0, 0.0f, 1.0f));
         (void)t.Pose(AnimationOutputNodeKey, {1});
         (void)Blend(2, 3, t.Constant(0.25f));
         (void)PlayClip(0);
@@ -111,7 +113,7 @@ TEST(AnimationGraphTrace_WithoutAnUpdateThereAreOnlyGraphs) {
     REQUIRE(scene.started);
     AnimationGraphTrace trace(scene.Memory());
     Collect(scene, trace);
-    CHECK(trace.graphs.Size() == 2 && OnlyGraphs(trace));
+    CHECK(trace.graphs.Size() == 2 && OnlyGraphs(trace) && !trace.updateFailed);
     CHECK(trace.FindNode(0, 0) == nullptr && trace.FindNode(1, 0) == nullptr);
 
     REQUIRE(scene.Update(0.125));
@@ -125,14 +127,17 @@ TEST(AnimationGraphTrace_WithoutAnUpdateThereAreOnlyGraphs) {
 
 inline constexpr uint64 MaxTraceAttempts = 4096;
 
-// 실패한 갱신에서 일부만 바뀐 상태를 보이지 않는다.
+// 실패한 갱신에서 일부만 바뀐 상태를 보이지 않는다. 이벤트를 모을 때 할당한다.
 TEST(AnimationGraphTrace_AfterAFailedUpdateThereAreOnlyGraphs) {
     TraceCallScene scene;
     REQUIRE(scene.started);
     NFailAllocator failing(scene.Memory());
     AnimationGraphTrace trace(scene.Memory());
+    RandomStream random(1);
+    AnimationGraphEventStep events{random};
     AnimationGraphStep step;
     step.deltaSeconds = 0.125;
+    step.events = &events;
     uint64 failures = 0;
     bool updated = false;
     for (uint64 attempt = 1; attempt < MaxTraceAttempts && !updated; ++attempt) {
@@ -143,11 +148,11 @@ TEST(AnimationGraphTrace_AfterAFailedUpdateThereAreOnlyGraphs) {
         updated = instance.Update(step).IsOk();
         failing.DisableFailure();
         CHECK(instance.CollectTrace(trace) && trace.graphs.Size() == 2);
-        CHECK(OnlyGraphs(trace) == !updated);
+        CHECK(OnlyGraphs(trace) == !updated && trace.updateFailed == !updated);
         if (!updated) {
             ++failures;
             REQUIRE(instance.Update(step) && instance.CollectTrace(trace));
-            CHECK(trace.nodes.Size() == 7 && trace.playbacks.Size() == 2);
+            CHECK(trace.nodes.Size() == 7 && trace.playbacks.Size() == 2 && !trace.updateFailed);
         }
     }
 
@@ -195,6 +200,64 @@ TEST(AnimationGraphTrace_BlendPlaybacks) {
     CHECK(trace.nodes[playback.node].node == 1 && playback.weight == 1.0f);
     // 1초 클립의 비율이다.
     CHECK(Near(playback.position, 0.25, 1.0e-6) && playback.length == 1.0);
+}
+
+// 무작위 재생이 섞는 동안에는 노드 하나에 재생이 둘이다.
+TEST(AnimationGraphTrace_RandomPlaybacks) {
+    RandomPlayScene scene;
+    REQUIRE(scene.ready && scene.AddHolds(2));
+    RandomEntry first;
+    first.blendSeconds = 0.5f;
+    RandomEntry second = first;
+    second.clip = 1;
+    REQUIRE(scene.BuildPair(first, second));
+    AnimationGraphTrace trace(scene.Memory());
+    bool hasBlended = false;
+    constexpr uint32 Steps = 16;
+    for (uint32 step = 0; step < Steps; ++step) {
+        REQUIRE(scene.Update(0.125));
+        Collect(scene, trace);
+        float total = 0.0f;
+        for (const AnimationTracedPlayback& playback : trace.playbacks) {
+            CHECK(trace.nodes[playback.node].node == 1);
+            total += playback.weight;
+        }
+
+        CHECK(Near(total, 1.0f, PlayTolerance));
+        if (trace.playbacks.Size() == 2) {
+            hasBlended = true;
+            CHECK(trace.playbacks[0].asset != trace.playbacks[1].asset);
+        }
+    }
+
+    CHECK(hasBlended);
+}
+
+// 모아도 다음 갱신의 결과가 달라지지 않는다.
+TEST(AnimationGraphTrace_DoesNotChangeTheInstance) {
+    TraceCallScene watched;
+    TraceCallScene alone;
+    REQUIRE(watched.started && alone.started);
+    AnimationGraphTrace trace(watched.Memory());
+    constexpr uint32 Steps = 12;
+    for (uint32 step = 0; step < Steps; ++step) {
+        CHECK(watched.UpdateEvents(0.125) == alone.UpdateEvents(0.125));
+        Collect(watched, trace);
+        Collect(watched, trace);
+    }
+
+    AnimationGraphTrace other(alone.Memory());
+    Collect(alone, other);
+    REQUIRE(trace.nodes.Size() == other.nodes.Size() &&
+            trace.playbacks.Size() == other.playbacks.Size());
+    for (usize index = 0; index < trace.nodes.Size(); ++index) {
+        CHECK(trace.nodes[index].weight == other.nodes[index].weight);
+    }
+
+    for (usize index = 0; index < trace.playbacks.Size(); ++index) {
+        CHECK(trace.playbacks[index].position == other.playbacks[index].position);
+        CHECK(trace.playbacks[index].weight == other.playbacks[index].weight);
+    }
 }
 
 // 0번(1초)이 이끌고 1번(2초)이 따른다. 2번은 혼자 간다.
@@ -317,12 +380,17 @@ TEST(AnimationGraphTrace_LayersChangeWithTheUpdate) {
     Collect(scene, trace);
     REQUIRE(trace.graphs.Size() == 2 && trace.playbacks.Size() == 1);
     CHECK(&trace.graphs[1].binding->Data() == scene.calledData[idle].Get());
+    // 끼우기를 기다리는 것도 안다.
+    CHECK(trace.graphs[0].next == nullptr);
+    REQUIRE(trace.graphs[1].next != nullptr);
+    CHECK(&trace.graphs[1].next->Data() == scene.calledData[rifle].Get());
 
     REQUIRE(scene.Update(0.125));
     Collect(scene, trace);
     REQUIRE(trace.graphs.Size() == 2 && trace.playbacks.Size() == 1);
     CHECK(&trace.graphs[1].binding->Data() == scene.calledData[rifle].Get());
     CHECK(trace.graphs[1].path == scene.N(Upper) && trace.playbacks[0].position == 0.125);
+    CHECK(trace.graphs[1].next == nullptr);
 
     // 되돌린 뒤에는 레이어가 바로 바뀐다. 물러난 그래프의 재생을 보지 않는다.
     scene.graph->Reset();
