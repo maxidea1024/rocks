@@ -62,6 +62,22 @@ Result<void> CopyPostMaterials(FrameArena& arena, render::ViewDesc& view) noexce
     return Result<void>::Success();
 }
 
+// ids를 arena에 복사해 out이 가리키게 한다.
+template <class Id>
+Result<void> CopyIds(FrameArena& arena, const Array<Id>& ids, Span<const Id>& out) noexcept {
+    auto copied = arena.TryNewArray<Id>(ids.Size());
+    if (!copied) {
+        return Result<void>::Failure(copied.Error());
+    }
+
+    for (usize index = 0; index < ids.Size(); ++index) {
+        copied.Value()[index] = ids[index];
+    }
+
+    out = Span<const Id>(copied.Value().Data(), ids.Size());
+    return Result<void>::Success();
+}
+
 } // namespace
 
 RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneResources& resources,
@@ -70,10 +86,11 @@ RenderSceneConnection::RenderSceneConnection(Allocator& allocator, RenderSceneRe
       meshes_(allocator), runtimeMaterials_(allocator, resources), materials_(allocator),
       sceneMeshes_(allocator), textures_(allocator), subsurfaceProfiles_(allocator),
       toonProfiles_(allocator), sparseVolumeTextures_(allocator), lightmapAtlases_(allocator),
-      materialProfiles_(allocator), materialSparseVolumes_(allocator), meshSlots_(allocator),
-      materialSlots_(allocator), subsurfaceProfileSlots_(allocator), toonProfileSlots_(allocator),
-      sparseVolumeTextureSlots_(allocator), lightmapAtlasSlots_(allocator), releases_(allocator),
-      removedScenes_(allocator), swap_(allocator) {
+      materialProfiles_(allocator), materialSparseVolumes_(allocator), sentMaterialIds_(allocator),
+      meshSlots_(allocator), materialSlots_(allocator), subsurfaceProfileSlots_(allocator),
+      toonProfileSlots_(allocator), sparseVolumeTextureSlots_(allocator),
+      lightmapAtlasSlots_(allocator), releases_(allocator), removedScenes_(allocator),
+      swap_(allocator) {
 }
 
 RenderSceneConnection::~RenderSceneConnection() noexcept {
@@ -337,6 +354,7 @@ void RenderSceneConnection::OnLastUnuse(const SceneMaterialRef& material,
     UnuseProfiles(material);
     // SVT도 같다(렌더러는 머티리얼 제거를 SVT 제거보다 먼저 적용한다).
     UnuseMaterialSparseVolumes(material);
+    (void)sentMaterialIds_.Erase(material);
     entry.material = material;
     entry.kind = RetiringKind::Material;
 }
@@ -1116,6 +1134,68 @@ RenderSceneConnection::FillSparseVolumeIds(FrameArena& arena, const SceneMateria
     return Result<void>::Success();
 }
 
+Result<void>
+RenderSceneConnection::KeepMaterialIds(const SceneMaterialRef& material,
+                                       const render::RenderMaterialDesc& desc) noexcept {
+    // 값을 따로 보내는 것은 런타임 머티리얼뿐이다. 목록이 없으면 기록도 없다.
+    const bool empty = desc.subsurfaceProfiles.IsEmpty() && desc.toonProfiles.IsEmpty() &&
+                       desc.sparseVolumeTextures.IsEmpty() &&
+                       desc.subsurfaceProfileOverride.IsNull() && desc.toonProfileOverride.IsNull();
+    MaterialIdRecord* record = sentMaterialIds_.Find(material);
+    if (!material.IsRuntime() || (empty && record == nullptr)) {
+        return Result<void>::Success();
+    }
+
+    if (record == nullptr) {
+        auto inserted = sentMaterialIds_.Insert(material, MaterialIdRecord(allocator_));
+        if (!inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
+
+        record = sentMaterialIds_.Find(material);
+    }
+
+    MaterialIds& next = record->next;
+    next.subsurfaceProfiles.Clear();
+    next.toonProfiles.Clear();
+    next.sparseVolumeTextures.Clear();
+    next.subsurfaceProfileOverride = desc.subsurfaceProfileOverride;
+    next.toonProfileOverride = desc.toonProfileOverride;
+    auto kept = next.subsurfaceProfiles.TryAppend(desc.subsurfaceProfiles);
+    if (kept) {
+        kept = next.toonProfiles.TryAppend(desc.toonProfiles);
+    }
+
+    if (kept) {
+        kept = next.sparseVolumeTextures.TryAppend(desc.sparseVolumeTextures);
+    }
+
+    return kept;
+}
+
+Result<void> RenderSceneConnection::FillSentIds(FrameArena& arena, const SceneMaterialRef& material,
+                                                render::RenderMaterialDesc& desc) const noexcept {
+    const MaterialIdRecord* record = sentMaterialIds_.Find(material);
+    if (record == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 기록은 렌더 lane이 packet을 읽는 동안 바뀔 수 있어 복사본을 싣는다.
+    const MaterialIds& sent = record->sent;
+    desc.subsurfaceProfileOverride = sent.subsurfaceProfileOverride;
+    desc.toonProfileOverride = sent.toonProfileOverride;
+    auto copied = CopyIds(arena, sent.subsurfaceProfiles, desc.subsurfaceProfiles);
+    if (copied) {
+        copied = CopyIds(arena, sent.toonProfiles, desc.toonProfiles);
+    }
+
+    if (copied) {
+        copied = CopyIds(arena, sent.sparseVolumeTextures, desc.sparseVolumeTextures);
+    }
+
+    return copied;
+}
+
 void RenderSceneConnection::ClearInFlight() noexcept {
     meshes_.ForEach(
         [](const RenderMeshKey&, Shared& shared) noexcept { shared.addInFlight = false; });
@@ -1716,6 +1796,10 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             if (filled) {
                 filled = FillSparseVolumeIds(arena, ref, add.desc);
             }
+
+            if (filled) {
+                filled = KeepMaterialIds(ref, add.desc);
+            }
         }
     });
     if (!filled) {
@@ -2013,9 +2097,13 @@ RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
     using Built = Result<Span<const render::RenderMaterialUpdate>>;
     usize count = 0;
     materials_.ForEach([&](const SceneMaterialRef& ref, Shared& shared) noexcept {
-        // 통째 교체를 기다리면 렌더러의 파라미터 테이블이 새 값과 맞지 않는다. 교체가 값도 싣는다.
-        shared.updateInFlight = ref.IsRuntime() && shared.added && !shared.replaceNeeded &&
-                                runtimeMaterials_.HasUnsentValues(ref.runtime);
+        // 교체를 실었으면 그것이 값도 싣는다. 교체가 기다리는 중이면(SVT 준비) 렌더러에 있는 옛
+        // 판의 배치로 값만 보낸다. 삽입 텍스처와 렌더 타깃의 주인이 옛 handle을 바로 놓을 수 있다.
+        const bool sendable = ref.IsRuntime() && shared.added && !shared.replaceInFlight;
+        shared.updateInFlight =
+            sendable &&
+            (shared.replaceNeeded ? runtimeMaterials_.PrepareHeldValues(ref.runtime) != nullptr
+                                  : runtimeMaterials_.HasUnsentValues(ref.runtime));
         count += shared.updateInFlight ? 1u : 0u;
     });
     auto updates = arena.TryNewArray<render::RenderMaterialUpdate>(count);
@@ -2027,15 +2115,23 @@ RenderSceneConnection::BuildMaterialUpdates(FrameArena& arena) noexcept {
     Result<void> filled = Result<void>::Success();
     materials_.ForEach([&](const SceneMaterialRef& ref, const Shared& shared) noexcept {
         MaterialRenderInfo info;
-        if (!filled || !shared.updateInFlight || !FindMaterial(ref, info)) {
+        if (!filled || !shared.updateInFlight) {
             return;
         }
 
-        // profile·SVT id는 추가 때 잡은 목록 그대로다(추가와 같은 채우기로 수를 맞춘다).
-        render::RenderMaterialDesc desc = *info.desc;
-        filled = FillProfileIds(arena, ref, desc);
-        if (filled) {
-            filled = FillSparseVolumeIds(arena, ref, desc);
+        render::RenderMaterialDesc desc;
+        if (shared.replaceNeeded) {
+            // 위에서 만든 것을 다시 준다. 지금 목록은 새 판의 것이라, 렌더러가 받은 id를 싣는다. 그
+            // profile·SVT의 제거는 교체를 기다린다.
+            desc = *runtimeMaterials_.PrepareHeldValues(ref.runtime);
+            filled = FillSentIds(arena, ref, desc);
+        } else if (FindMaterial(ref, info)) {
+            // profile·SVT id는 추가 때 잡은 목록 그대로다(추가와 같은 채우기로 수를 맞춘다).
+            desc = *info.desc;
+            filled = FillProfileIds(arena, ref, desc);
+            if (filled) {
+                filled = FillSparseVolumeIds(arena, ref, desc);
+            }
         }
 
         render::RenderMaterialUpdate& update = updates.Value()[written++];
@@ -2111,9 +2207,15 @@ void RenderSceneConnection::Commit(bool accepted) noexcept {
     });
     materials_.ForEach([this, accepted](const SceneMaterialRef& ref, Shared& shared) noexcept {
         // 받아들여진 값 사본은 렌더러가 빌린다. 앞 사본은 아래 마커 뒤 놓는다.
-        if (accepted && ref.IsRuntime() &&
-            (shared.addInFlight || shared.updateInFlight || shared.replaceInFlight)) {
-            runtimeMaterials_.MarkSent(ref.runtime);
+        if (accepted && ref.IsRuntime()) {
+            if (shared.addInFlight || shared.replaceInFlight) {
+                runtimeMaterials_.MarkSent(ref.runtime);
+                if (MaterialIdRecord* record = sentMaterialIds_.Find(ref)) {
+                    record->sent = Move(record->next);
+                }
+            } else if (shared.updateInFlight) {
+                runtimeMaterials_.MarkHeldValuesSent(ref.runtime);
+            }
         }
 
         shared.added = shared.added || (accepted && shared.addInFlight);

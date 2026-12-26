@@ -438,6 +438,31 @@ private:
         ProfileUse toon;
     };
 
+    // 머티리얼 하나에 실은 렌더러 id 목록이다.
+    struct MaterialIds {
+        explicit MaterialIds(Allocator& allocator) noexcept
+            : subsurfaceProfiles(allocator), toonProfiles(allocator),
+              sparseVolumeTextures(allocator) {
+        }
+
+        Array<render::RenderSubsurfaceProfileId> subsurfaceProfiles;
+        render::RenderSubsurfaceProfileId subsurfaceProfileOverride;
+        Array<render::RenderToonProfileId> toonProfiles;
+        render::RenderToonProfileId toonProfileOverride;
+        Array<render::RenderSparseVolumeTextureId> sparseVolumeTextures;
+    };
+
+    // 새 판의 목록을 잡은 뒤에도 옛 판의 값을 보내려고(교체를 기다리는 동안) 적어 둔 id다.
+    struct MaterialIdRecord {
+        explicit MaterialIdRecord(Allocator& allocator) noexcept
+            : sent(allocator), next(allocator) {
+        }
+
+        // 렌더러가 받은 것과, 받아들여지면 sent가 될 이번 추가·교체의 것이다.
+        MaterialIds sent;
+        MaterialIds next;
+    };
+
     enum class RetiringKind : uint8 {
         Mesh,
         Material,
@@ -570,6 +595,13 @@ private:
     // 머티리얼 추가 desc 복사본에 기록한 SVT의 연결 id를 채운다(arena — 실을 수 없는 칸은 null).
     Result<void> FillSparseVolumeIds(FrameArena& arena, const SceneMaterialRef& material,
                                      render::RenderMaterialDesc& desc) const noexcept;
+    // 추가·교체에 실은 id를 적어 둔다(런타임 머티리얼만 — 받아들여지면 FillSentIds가 쓴다). 오류:
+    // 할당 실패.
+    Result<void> KeepMaterialIds(const SceneMaterialRef& material,
+                                 const render::RenderMaterialDesc& desc) noexcept;
+    // 렌더러가 마지막으로 받은 추가·교체의 id를 채운다. 오류: arena 할당 실패.
+    Result<void> FillSentIds(FrameArena& arena, const SceneMaterialRef& material,
+                             render::RenderMaterialDesc& desc) const noexcept;
     // 렌더러가 가진 런타임 머티리얼 가운데 값이 바뀐 것의 값 교체를 arena에 만든다(updateInFlight를
     // 세운다). 오류: arena 할당 실패.
     Result<Span<const render::RenderMaterialUpdate>>
@@ -631,6 +663,8 @@ private:
     HashMap<SceneMaterialRef, MaterialProfiles> materialProfiles_;
     // 머티리얼 → 사용자를 잡은 SVT 목록이다(SVT 테이블 순, null이면 없는 칸).
     HashMap<SceneMaterialRef, Array<AssetId>> materialSparseVolumes_;
+    // 런타임 머티리얼마다 렌더러가 받은 profile·SVT id다(하나라도 있을 때만).
+    HashMap<SceneMaterialRef, MaterialIdRecord> sentMaterialIds_;
     SlotPool meshSlots_;
     SlotPool materialSlots_;
     SlotPool subsurfaceProfileSlots_;
