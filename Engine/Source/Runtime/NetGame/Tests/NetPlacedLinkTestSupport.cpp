@@ -1,5 +1,6 @@
 #include "NetPlacedLinkTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Assert.h>
 #include <Core/Move.h>
 #include <NetReplication/NetStateText.h>
