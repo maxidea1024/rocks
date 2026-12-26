@@ -579,6 +579,42 @@ TEST(CookKeys_DecisionsAndTypeTable) {
     REQUIRE(env.types.Unregister(token.Value()));
 }
 
+// 스크립트가 등록한 타입은 지문에서 빠진다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.6절 11b-D7):
+// 표지가 있는 enum을 더해도 모든 키가 그대로이고, 같은 enum이 표지 없이 들어가면 cook이 바뀐다.
+TEST(CookKeys_ScriptTypesStayOut) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    KeyScene scene(env);
+    REQUIRE(scene.ready);
+    CookKeySet base(env.allocator);
+    REQUIRE(Baseline(scene, base));
+    static const char Marker = 0;
+    const EnumeratorSchema values[] = {{Chars("One"), {}, {}, 0, 0}};
+    EnumSchema extra{Guid{0xE47A, 2},
+                     Chars("cook_keys::ScriptExtra"),
+                     ValueKind::UInt8,
+                     static_cast<uint32>(EnumFlags::Script),
+                     Span<const EnumeratorSchema>(values, 1),
+                     {}};
+    auto script = env.types.RegisterEnum(extra, RuntimeEnumOps{&Marker, {}});
+    REQUIRE(script);
+    CookKeySet scripted(env.allocator);
+    REQUIRE(Baseline(scene, scripted));
+    CHECK(scripted.typeTable == base.typeTable);
+    CHECK(CookChanged(base, scripted, KeyTargets, false) &&
+          BuildChanged(base, scripted, KeyTargets, false));
+    REQUIRE(env.types.Unregister(script.Value()));
+
+    extra.flags = 0;
+    auto native = env.types.RegisterEnum(extra, RuntimeEnumOps{&Marker, {}});
+    REQUIRE(native);
+    CookKeySet changed(env.allocator);
+    REQUIRE(Baseline(scene, changed));
+    CHECK(!(changed.typeTable == base.typeTable));
+    CHECK(CookChanged(base, changed, KeyTargets, true));
+    REQUIRE(env.types.Unregister(native.Value()));
+}
+
 // 미리 구한 타입 표 지문(CookKeyRequest::typeTable — Docs/Design/AssetSystem 22.4.2 2):
 // HashTypeTable 값을 넘기면 계산한 것과 같은 키이고 keys.typeTable이 그 값이다. 다른 값을 넘기면
 // 모든 cookKey가 바뀌고 build key는 그대로다. 소유 스레드가 아닌 스레드에서는 지문과 클래스 기본값

@@ -21,6 +21,9 @@ public static partial class PolicyChecks
         "Core/Source/Runtime/Crypto/", "Engine/Source/Runtime/AssetRuntime/Private/ContentSignature.cpp",
         "Engine/Source/Runtime/AssetRuntime/Public/AssetRuntime/ContentSignature.h", "Engine/Source/Runtime/AssetRuntime/Tests/ContentSignatureTests.cpp",
         "Engine/Source/Runtime/EngineAssets/Tests/EngineAssetsTestSupport.", "Programs/Commandlet/Private/Common/ContentSignCommandlet.",
+        // (2) 서명 봉투의 서명 scope(콘텐츠 서명 scope와 같은 프로토콜 값)와 Sparks 모듈 묶음의 봉투.
+        "Engine/Source/Runtime/AssetRuntime/Private/SignedEnvelope.cpp", "Engine/Source/Runtime/AssetRuntime/Public/AssetRuntime/SignedEnvelope.h",
+        "Engine/Source/Runtime/ScriptModules/Private/ScriptModuleSignature.cpp", "Engine/Source/Runtime/ScriptModules/Public/ScriptModules/ScriptModuleSignature.h",
         // (5) Metal system 도구 정체(셰이더 도구 지문의 일부)와 그 복사·시험.
         "Engine/Source/Developer/ShaderToolLoader/Private/MetalToolchain.cpp", "Engine/Source/Developer/ShaderToolLoader/Public/ShaderToolLoader/MetalToolchain.h",
         "Engine/Source/Developer/ShaderToolLoader/Tests/ShaderToolLoaderTests.cpp", "Engine/Source/Developer/ShaderWorker/Private/ShaderWorker.cpp",

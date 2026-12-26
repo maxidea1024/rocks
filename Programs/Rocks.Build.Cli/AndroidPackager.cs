@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Security;
 using Rocks.Build;
+using Rocks.Build.Cli;
 using Rocks.Tooling.Common;
 
 /// <summary>
@@ -30,34 +31,23 @@ internal static class AndroidPackager
     /// <summary>
     /// 링크된 <paramref name="library"/>를 APK로 묶어 <c>bin/&lt;module&gt;.apk</c>를 쓰고 그 경로를 돌려준다. <paramref name="abi"/>는 Rocks ABI
     /// 이름(arm64·x86_64), <paramref name="minimumApi"/>는 Toolchain의 Android API다. <paramref name="javaDirectories"/>는 이 프로그램이
-    /// 링크하는 모듈의 <see cref="NativeModuleInput.AndroidJavaDirectory"/>다. SDK·JDK가 없으면 <see cref="FileNotFoundException"/>이다.
+    /// 링크하는 모듈의 <see cref="NativeModuleInput.AndroidJavaDirectory"/>, <paramref name="localizationDirectory"/>는 앱 이름의 번역을
+    /// 읽을 번역 폴더다. SDK·JDK가 없으면 <see cref="FileNotFoundException"/>이다.
     /// </summary>
     public static async Task<string> PackageAsync(NativeModuleInput module, string library, IReadOnlyList<string> javaDirectories, string output,
-        string abi, int minimumApi, NativeConfiguration configuration, CancellationToken cancellationToken)
+        string localizationDirectory, string abi, int minimumApi, NativeConfiguration configuration, CancellationToken cancellationToken)
     {
         AndroidPackage package = module.AndroidPackage ?? throw new ArgumentException($"Module {module.Name} has no AndroidPackage.");
         AndroidTools tools = FindTools();
-        (string buildTools, string platform, int targetApi, string java) = tools;
+        (string buildTools, _, _, string java) = tools;
 
         string work = Directory.CreateDirectory(Path.Combine(output, "android", module.Name)).FullName;
-        string manifest = Path.Combine(work, "AndroidManifest.xml");
         bool debuggable = configuration != NativeConfiguration.Release;
         IReadOnlyList<string> dexFiles = await CompileJavaAsync(tools, javaDirectories, work, minimumApi, debuggable, cancellationToken);
-        AtomicFile.WriteIfChanged(manifest, Manifest(package, module.Name, minimumApi, targetApi, dexFiles.Count != 0));
-
-        string unaligned = Path.Combine(work, module.Name + ".unaligned.apk");
+        string unaligned = await LinkAsync(tools, package, module.Name, work, localizationDirectory, minimumApi, dexFiles.Count != 0, debuggable,
+            cancellationToken);
         string aligned = Path.Combine(work, module.Name + ".aligned.apk");
-        File.Delete(unaligned);
         File.Delete(aligned);
-        var link = new List<string> { "link", "-o", unaligned, "-I", Path.Combine(platform, "android.jar"), "--manifest", manifest,
-            "--min-sdk-version", minimumApi.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            "--target-sdk-version", targetApi.ToString(System.Globalization.CultureInfo.InvariantCulture) };
-        if (debuggable)
-        {
-            link.Add("--debug-mode");
-        }
-
-        await RunAsync(Path.Combine(buildTools, Tool("aapt2")), link, work, null, cancellationToken);
 
         // NativeActivity가 APK 안의 .so를 바로 mmap하도록(extractNativeLibs=false) 비압축으로 넣는다.
         // assets/는 비압축으로 넣는다(AAsset을 fd·오프셋으로도 읽을 수 있게 — AndroidPlatform 7절).
@@ -90,6 +80,44 @@ internal static class AndroidPackager
         await RunAsync(java, ["-jar", apksigner, "sign", "--ks", keystore, "--ks-pass", "pass:" + DebugKeystorePassword,
             "--key-pass", "pass:" + DebugKeystorePassword, "--ks-key-alias", DebugKeyAlias, "--out", apk, aligned], work, null, cancellationToken);
         return apk;
+    }
+
+    /// <summary>
+    /// manifest와 앱 이름의 문자열 자원을 aapt2로 묶어 코드가 없는 APK를 <paramref name="work"/>에 쓰고 경로를 돌려준다. 앞 실행의 자원은 지운다.
+    /// </summary>
+    internal static async Task<string> LinkAsync(AndroidTools tools, AndroidPackage package, string module, string work, string localizationDirectory,
+        int minimumApi, bool hasCode, bool debuggable, CancellationToken cancellationToken)
+    {
+        string aapt2 = Path.Combine(tools.BuildTools, Tool("aapt2"));
+        string manifest = Path.Combine(work, "AndroidManifest.xml");
+        AtomicFile.WriteIfChanged(manifest, Manifest(package, module, minimumApi, tools.TargetApi, hasCode));
+        string unaligned = Path.Combine(work, module + ".unaligned.apk");
+        File.Delete(unaligned);
+        var link = new List<string> { "link", "-o", unaligned, "-I", Path.Combine(tools.Platform, "android.jar"), "--manifest", manifest,
+            "--min-sdk-version", minimumApi.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            "--target-sdk-version", tools.TargetApi.ToString(System.Globalization.CultureInfo.InvariantCulture) };
+        if (debuggable)
+        {
+            link.Add("--debug-mode");
+        }
+
+        if (package.DisplayName is { } displayName)
+        {
+            string resources = Path.Combine(work, "res");
+            if (Directory.Exists(resources))
+            {
+                Directory.Delete(resources, recursive: true);
+            }
+
+            PackageTextFiles.WriteAndroid(resources, localizationDirectory, displayName);
+            string compiled = Path.Combine(work, "res.zip");
+            File.Delete(compiled);
+            await RunAsync(aapt2, ["compile", "--dir", resources, "-o", compiled], work, null, cancellationToken);
+            link.Add(compiled);
+        }
+
+        await RunAsync(aapt2, link, work, null, cancellationToken);
+        return unaligned;
     }
 
     /// <summary>APK를 만드는 도구다: build-tools 폴더, 가장 높은 platform 폴더와 그 API, java 실행 파일.</summary>
@@ -169,7 +197,7 @@ internal static class AndroidPackager
             <uses-sdk android:minSdkVersion="{minimumApi}" android:targetSdkVersion="{targetApi}" />
             <uses-feature android:glEsVersion="0x00030001" android:required="true" />
             <uses-permission android:name="android.permission.VIBRATE" />{MicrophoneEntries(package)}
-            <application android:label="{SecurityElement.Escape(module)}" android:hasCode="{(hasCode ? "true" : "false")}" android:extractNativeLibs="false">
+            <application android:label="{(package.DisplayName is null ? SecurityElement.Escape(module) : "@string/" + PackageTextFiles.AndroidDisplayName)}" android:hasCode="{(hasCode ? "true" : "false")}" android:extractNativeLibs="false">
                 <activity android:name="android.app.NativeActivity" android:exported="true" android:launchMode="singleTask"
                     android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
                     android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density">

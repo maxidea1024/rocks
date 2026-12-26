@@ -20,8 +20,8 @@ constexpr StringView ListenerScriptSchema =
 { "name": "SceneComponent", "id": @{SceneComponent}, "kind": "object", "base": "Component" },
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
 { "name": "ScriptWorldSystem", "id": @{ScriptWorldSystem}, "kind": "object" },
-{ "name": "World", "id": @{ScriptWorldContext}, "kind": "object", "functions": [
-  { "name": "System", "id": @{ScriptWorldContext:System}, "typeParameters": [ { "name": "T", "constraint": "ScriptWorldSystem" } ], "returns": "T", "pure": true } ] },
+{ "name": "World", "id": @{World}, "kind": "object", "functions": [
+  { "name": "System", "id": @{World:System}, "typeParameters": [ { "name": "T", "constraint": "ScriptWorldSystem" } ], "returns": "T", "pure": true } ] },
 { "name": "PlayerListenerSystem", "id": @{PlayerListenerSystem}, "kind": "object", "base": "ScriptWorldSystem", "functions": [
   { "name": "SetListenerOverride", "id": @{PlayerListenerSystem:SetListenerOverride}, "parameters": [ { "name": "attachTo", "type": "SceneComponent?" }, { "name": "location", "type": "vec3" }, { "name": "rotation", "type": "Rotator" } ], "returns": "bool" },
   { "name": "ClearListenerOverride", "id": @{PlayerListenerSystem:ClearListenerOverride} },

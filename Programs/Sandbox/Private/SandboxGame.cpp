@@ -5,6 +5,7 @@
 #include "SandboxSounds.h"
 #include "SandboxSpawn.h"
 #include "SandboxTestAssets.h"
+#include "SandboxWorldPanel.h"
 #include "SourceShowcase.h"
 #include "SourceShowcases.h"
 
@@ -465,6 +466,15 @@ Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept 
     cube.translation = Vec3d(MeshDistance, 0.0, 0.0);
     if (game.debugText) {
         DrawSandboxDebugText(world, cube.translation);
+    }
+
+    if (game.worldPanel != nullptr) {
+        auto panel = SpawnSandboxWorldPanel(world);
+        if (!panel) {
+            return Result<void>::Failure(panel.Error());
+        }
+
+        *game.worldPanel = panel.Value();
     }
 
     Transform floor = Transform::Identity();

@@ -62,8 +62,8 @@ ROCKS_CORE_API Result<void> ValidateNameComponent(StringView component, Allocato
 
 // 이름 구성 요소의 대소문자 무시 비교 키를 out 뒤에 붙인다. 키는 TryMakeCaselessKey와 같다
 // (NFC(simple case folding(NFD(x))) — Core/Text/Unicode.h). ASCII만으로 된 이름은 ASCII 소문자화로
-// 같은 키를 할당 없이 만든다(out의 용량이 모자랄 때만 out이 늘어난다). 비ASCII 이름은 정규화 임시
-// 저장소를 out의 allocator로 할당한다.
+// 같은 키를 할당 없이 만든다(out의 용량이 모자랄 때만 out이 늘어난다). 비ASCII 이름은 결합 문자가
+// 길게 이어질 때만 정규화 임시 저장소를 out의 allocator로 할당한다.
 //
 // component는 ValidateNameComponent를 통과한 이름이어야 한다(그 밖의 입력은 TryMakeCaselessKey 규칙
 // 대로 잘못된 UTF-8이면 InvalidArgument다). 빈 이름의 키는 빈 문자열이다. 실패하면 out은 호출 전

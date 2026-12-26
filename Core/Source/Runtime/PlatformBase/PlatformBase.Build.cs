@@ -49,11 +49,12 @@ public sealed class PlatformBase : CoreModuleRules
             // Android writes the system log (logcat) through liblog (Platform/SystemLog.h). Windows waits on addresses
             // (WaitOnAddress, WakeByAddressSingle) from Synchronization.lib for WaiterSignal (Docs/Design/Synchronization section 7.3).
             // Windows opens URLs (Platform/LaunchUrl.h) with shell32 (ShellExecuteExW) and shlwapi (AssocQueryStringW), and
-            // reveals files in Explorer (Platform/RevealInFileManager.h) with shell32.
+            // reveals files in Explorer (Platform/RevealInFileManager.h) with shell32. Local channels (Platform/LocalChannel.h)
+            // restrict their pipes to the current user with advapi32 (token and security descriptor functions).
             SystemLibraries = context.Platform switch
             {
                 NativePlatform.Android => ["log"],
-                NativePlatform.Windows => ["Synchronization", "shell32", "shlwapi"],
+                NativePlatform.Windows => ["Synchronization", "shell32", "shlwapi", "advapi32"],
                 _ => []
             }
         };

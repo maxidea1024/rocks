@@ -42,6 +42,10 @@ struct PathControlPoint {
 // 것에 닿아 동작에 따라 멈추거나 되돌아가고, pauseOnImpact면 막힌 동안 기다렸다가(pathWaitBegan)
 // 비키면 이어 간다(pathWaitEnded).
 //
+// 경로의 어디까지 갔는지는 복제하지 않는다. 서버가 위치를 정하는 동안(IsUpdatedMovedByServer)에는
+// 옮기지 않고, 서버가 놓으면 이쪽은 그 자리를 시작으로 경로를 처음부터 간다. 이어서 움직이게 하려면
+// 게임이 진행을 복제하거나 놓기 전에 멈춘다.
+//
 // 사용 예(Actor OnAwake):
 //   auto mover = GetWorld().AddComponent<PathMoverComponent>(Handle());
 //   GetWorld().With<PathMoverComponent>(mover.Value(), [](PathMoverComponent& path) noexcept {
@@ -280,6 +284,12 @@ private:
     };
 
     void UpdateControlPoints() noexcept;
+    // 서버가 옮기다 놓은 대상이 있는 자리에서 경로를 잇는다.
+    void ContinueFromHere() noexcept;
+    // 지금 자리에서 가장 가까운 경로 위 점의 시간이다. 같으면 앞의 것이다.
+    float NearestPathTime() const noexcept;
+    // 구간 index의 두 끝의 월드 위치다. 마지막 점이면 둘이 같다.
+    void SegmentEnds(usize index, Vec3d& begin, Vec3d& end) const noexcept;
     float CalculateNewTime(float timeNow, float delta, const HitResult& hit, bool& stopped,
                            float& timeRemainder) noexcept;
     double SimulationTimeStep(double remainingSeconds, int32 iteration) const noexcept;
@@ -338,6 +348,8 @@ private:
     ROCKS_NATIVE() bool pointsFinalized_ = false;
     // 편집한 점이 다음 Tick의 구간 계산을 기다린다.
     ROCKS_NATIVE() bool controlPointsEdited_ = false;
+    // 서버가 대상을 옮기는 동안 경로를 따라가지 못했다.
+    ROCKS_NATIVE() bool heldByServer_ = false;
 };
 
 } // namespace rocks

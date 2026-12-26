@@ -151,6 +151,7 @@ Result<void> ScriptHost::AddLanguageFunction(const ScriptLanguageFunction& funct
     entry.context = function.context;
     entry.bind = function.bind;
     entry.call = function.call;
+    entry.access = function.access;
     return languageFunctions_.TryPushBack(Move(entry));
 }
 
@@ -185,7 +186,36 @@ Result<void> ScriptHost::AddLanguageEvent(const ScriptLanguageEvent& event) noex
     entry.bind = event.bind;
     entry.connect = event.connect;
     entry.disconnect = event.disconnect;
+    entry.access = event.access;
     return languageEvents_.TryPushBack(Move(entry));
+}
+
+ScriptAccess ScriptHost::LanguageFunctionAccess(StringView name) const noexcept {
+    const StringView head = LiteralHead(name);
+    ScriptLanguageBind bind = nullptr;
+    ScriptLanguageCall call = nullptr;
+    if (BuiltinLanguageFunction(head, bind, call)) {
+        return ScriptAccess::World;
+    }
+
+    for (const LanguageFunctionEntry& entry : languageFunctions_) {
+        if (entry.name.View() == head) {
+            return entry.access;
+        }
+    }
+
+    return ScriptAccess::Unspecified;
+}
+
+bool ScriptHost::LanguageEventAccess(StringView name, ScriptAccess& out) const noexcept {
+    for (const LanguageEventEntry& entry : languageEvents_) {
+        if (entry.name.View() == name) {
+            out = entry.access;
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<void> ScriptHost::AddHostValueKind(ScriptHostValueKind kind, ScriptHostValueQuery query,
@@ -337,6 +367,10 @@ Result<uint64> ScriptHost::HostValueOfId(ScriptHostValueKind kind, const Guid& i
     return Result<uint64>::Success(MakeScriptHostValue(kind, index));
 }
 
+bool IsHardAssetLiteral(StringView type, TypeId target) noexcept {
+    return target != TypeId{} && LiteralHead(type) != "Soft";
+}
+
 Result<sparks::VmHostBinding> ScriptHost::BindLiteral(const sparks::VmBindRequest& request,
                                                       StringBuilderBase& reason) noexcept {
     using Out = Result<sparks::VmHostBinding>;
@@ -360,7 +394,7 @@ Result<sparks::VmHostBinding> ScriptHost::BindLiteral(const sparks::VmBindReques
     // 하드 에셋 리터럴은 대상 TypeId로 공급자를 찾는다(25장 29.32절 c4-D1 — 이름은 대상 타입
     // 표기라 종류마다 다르다).
     const TypeId target{request.id.high, request.id.low};
-    if (bind == nullptr && target != TypeId{} && kind != "Soft") {
+    if (bind == nullptr && IsHardAssetLiteral(request.name, target)) {
         for (const LiteralProviderEntry& entry : literalProviders_) {
             if (entry.kind.View() == ScriptHardAssetLiteralKind) {
                 bind = entry.bind;

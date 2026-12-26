@@ -21,7 +21,7 @@ Compilation::Compilation(Allocator& allocator, const SourceSet& sources) noexcep
       sortedFirst_(allocator), sortedCount_(allocator), irDumps_(allocator), bytecode_(allocator),
       lowered_(allocator), pendingIds_(allocator), locTexts_(allocator),
       literalRedirects_(allocator), scriptCVarText_(allocator), scriptCVars_(allocator),
-      symbolIds_(allocator), subobjectSymbols_(allocator) {
+      symbolIds_(allocator), subobjectSymbols_(allocator), probeBytecode_(allocator) {
 }
 
 Compilation::TypeProbe Compilation::ProbeOf(uint32 type) const noexcept {
@@ -238,6 +238,35 @@ Result<void> Compilation::SetCodeStrip(CodeStrip strip) noexcept {
     }
 
     codeStrip_ = strip;
+    return Result<void>::Success();
+}
+
+Result<void> Compilation::SetKeepLocals(bool keep) noexcept {
+    if (checked_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    keepLocals_ = keep;
+    return Result<void>::Success();
+}
+
+Result<void> Compilation::SetProbe(uint32 module, uint32 position, ProbeKind kind) noexcept {
+    if (checked_ || module >= modules_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    probeModule_ = module;
+    probePosition_ = position;
+    probeKind_ = kind;
+    return Result<void>::Success();
+}
+
+Result<void> Compilation::SetSnippet(uint32 module) noexcept {
+    if (checked_ || module >= modules_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    snippetModule_ = module;
     return Result<void>::Success();
 }
 

@@ -114,6 +114,14 @@ TEST(UiFramework_SearchBoxDelaysChangesTogglesClearAndReportsResults) {
     CHECK(changes == 1);
     (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter));
     CHECK(changes == 2 && lastChange.View() == "abc" && commits == 1);
+    // 앱이 다른 글을 넣으면 기다리던 바뀜은 버린다. 같은 글이면 그대로 기다린다.
+    (void)app.RouteKey(0, input::InputEvent::Text('d'));
+    REQUIRE(search.HasPendingChange() && search.SetText("abcd"));
+    CHECK(search.HasPendingChange());
+    REQUIRE(search.SetText("abc"));
+    CHECK(!search.HasPendingChange());
+    frame(1.0);
+    CHECK(changes == 2);
     // X는 비우고 바로 알린다(확정은 아니다), 초점은 상자로.
     frame(0);
     const Geometry& clear = search.ClearButton()->GetGeometry();

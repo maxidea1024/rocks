@@ -22,10 +22,13 @@ struct NetHostShared {
     config::ConfigContext* settings = nullptr;
     ObjectHandle instance;
     bool dedicatedServer = false;
-    // 글은 serverName·buildId의 것을 가리킨다.
+    // 글은 serverName·buildId·stateDirectory의 것을 가리킨다.
     NetHostDesc desc;
     String serverName{NetAllocator()};
     String buildId{NetAllocator()};
+    // 비었으면 desc의 기본값을 그대로 쓴다.
+    String stateDirectory{NetAllocator()};
+    uint32 stateDumps = 0;
     NetDiagnostics diagnostics;
     NetHostEnd lastEnd;
     bool commandsBound = false;
@@ -39,6 +42,8 @@ struct NetHostShared {
     // 설정 문맥이 없으면 CVar의 기본값과 같다.
     bool AllowsUnverifiedPlayers() const noexcept;
     bool TrustsAnyKey() const noexcept;
+    // 설정 문맥이 없으면 desc의 값이다.
+    NetReplicationSettings Replication() const noexcept;
 };
 
 } // namespace rocks::net

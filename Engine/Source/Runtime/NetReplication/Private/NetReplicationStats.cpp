@@ -168,10 +168,25 @@ constinit NetStat StatReplTokensFull{
     NetStatScope::Host,     NetStatAlways,
     NetStatUnit::Count,     "Names, assets and classes sent without a number, table full"};
 
+constinit NetStat StatReplResyncRequests{
+    "net.repl.resync_requests", NetStatKind::Counter,
+    NetStatScope::Host,         NetStatAlways,
+    NetStatUnit::Count,         "Objects a client asked for again because their state differed"};
+
 constinit NetStat StatReplUnresolvedRefs{
     "net.repl.unresolved_refs", NetStatKind::Gauge,
     NetStatScope::Host,         NetStatAlways,
     NetStatUnit::Count,         "Received references whose object does not exist here"};
+
+constinit NetStat StatReplWaitingParent{
+    "net.repl.waiting_parent", NetStatKind::Gauge,
+    NetStatScope::Host,        NetStatAlways,
+    NetStatUnit::Count,        "Received objects that wait for the object they are attached to"};
+
+constinit NetStat StatReplClientWrites{
+    "net.repl.client_writes", NetStatKind::Counter,
+    NetStatScope::Host,       NetStatAlways,
+    NetStatUnit::Count,       "Writes by this client to fields the server replicates"};
 
 Result<void> TryRegisterNetReplicationStats() noexcept {
     NetStat* const stats[] = {&StatQuantizeClamped,
@@ -198,7 +213,10 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
                               &StatReplTokens,
                               &StatReplTokenBytes,
                               &StatReplTokensFull,
+                              &StatReplResyncRequests,
                               &StatReplUnresolvedRefs,
+                              &StatReplWaitingParent,
+                              &StatReplClientWrites,
                               &StatReplLargeWaiting,
                               &StatReplDeferred,
                               &StatReplApplyDropped,

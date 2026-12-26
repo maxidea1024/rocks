@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <NetGame/NetHostTypes.h>
 
 namespace rocks::config {
 class ConfigContext;
@@ -36,5 +37,9 @@ ROCKS_NETGAME_API uint32 NetOverlaySetting() noexcept;
 
 // 서버가 스스로 알린 공개키를 믿고 접속해도 되는지다(net.dev.trust_any_key).
 ROCKS_NETGAME_API bool NetTrustAnyKeySetting() noexcept;
+
+// 복제의 상한과 검증이다(net.repl.max_objects 등과 net.debug.* —
+// Docs/Design/GameNetworking 6.40절).
+ROCKS_NETGAME_API NetReplicationSettings NetReplicationSetting() noexcept;
 
 } // namespace rocks::net

@@ -4,7 +4,7 @@
 #include <TextCatalog/StartupCulture.h>
 
 // `internationalization.*` CVar 정의다(Docs/Design/Localization 8.2절). 처음 언어 고르기에서 읽고,
-// 실행 중 바뀌면 TextService::FollowCultureSetting이 Sync 뒤 값을 비교해 다시
+// 실행 중 바뀌면 TextService::FollowCultureSettings가 Sync 뒤 값을 비교해 다시
 // 고른다(LZ3f2·LZ5e5a1).
 namespace rocks::textcatalog {
 
@@ -14,6 +14,13 @@ constinit CVar<String> CultureSettingVar =
     cvar::Var(CultureSettingName, "")
         .Help("Culture tag of the text language, such as ko or pt-BR. Empty uses the OS UI "
               "languages and then the source language. --culture= on the command line wins.")
+        .UserSetting();
+
+constinit CVar<String> FormatCultureSettingVar =
+    cvar::Var(FormatCultureSettingName, "")
+        .Help("Culture tag that formats numbers, currencies, dates, and times, such as de or "
+              "en-GB. Empty uses the OS region when the game has its translation, and then the "
+              "text language. --format-culture= on the command line wins.")
         .UserSetting();
 
 } // namespace
@@ -26,7 +33,7 @@ Result<void> RegisterTextCatalogSettings(config::ConfigContext& context) noexcep
         return region;
     }
 
-    return context.Register(CultureSettingVar);
+    return context.Register(CultureSettingVar, FormatCultureSettingVar);
 }
 
 } // namespace rocks::textcatalog

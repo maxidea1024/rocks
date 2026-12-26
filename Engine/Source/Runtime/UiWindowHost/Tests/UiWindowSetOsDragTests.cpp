@@ -210,6 +210,17 @@ TEST(UiWindowHost_OsFileDragRoutesToElements) {
     // 실시간 피드백 없이 드롭만 오는 경로(WM_DROPFILES)는 그때 세션을 열어 놓는다.
     CHECK(primaryFake.Send(platform::OsFileDragPhase::Drop, {3, 3}, paths));
     CHECK(target.dropped == 1 && !primary.Value()->App().IsExternalDragging());
+    // 멈춘 프레임(HoldFrames)에서는 끌기를 받지 않고, 끄는 중이었으면 끝낸다. 그리지도 않는다.
+    target.dropped = 0;
+    REQUIRE(primaryFake.Send(platform::OsFileDragPhase::Enter, {1, 1}));
+    windows.HoldFrames({});
+    const int held = preDrawCalls;
+    CHECK(!primaryFake.Send(platform::OsFileDragPhase::Over, {3, 3}));
+    CHECK(!primaryFake.Send(platform::OsFileDragPhase::Drop, {3, 3}, paths));
+    CHECK(!primary.Value()->App().IsExternalDragging());
+    CHECK(!primaryFake.Send(platform::OsFileDragPhase::Enter, {1, 1}));
+    CHECK(target.dropped == 0 && preDrawCalls == held);
+    windows.ReleaseFrames();
     // 끄는 동안 입력이 끊겨 앱 세션이 취소됐으면 뒤에 오는 Drop은 거부다.
     target.dropped = 0;
     REQUIRE(primaryFake.Send(platform::OsFileDragPhase::Enter, {1, 1}));

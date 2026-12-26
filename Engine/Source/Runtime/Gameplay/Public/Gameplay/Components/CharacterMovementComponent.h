@@ -491,7 +491,13 @@ public:
                       static_cast<NavAvoidanceMask>(bits));
     }
 
+    // 걷기 최대 속도(cm/s)다. 아래 setter와 함께 Sparks 계산 속성 MaxWalkSpeed로 보인다.
+    ROCKS_FUNCTION(Pure, ScriptGetter = "MaxWalkSpeed") double MaxWalkSpeed() const noexcept {
+        return settings_.maxWalkSpeed;
+    }
+
     // 자주 바꾸는 값의 단축 setter다(오류는 SetSettings와 같다).
+    ROCKS_FUNCTION(ScriptSetter = "MaxWalkSpeed")
     Result<void> SetMaxWalkSpeed(double speed) noexcept;
     Result<void> SetJumpZVelocity(double velocity) noexcept;
     void SetOrientRotationToMovement(bool orient) noexcept {

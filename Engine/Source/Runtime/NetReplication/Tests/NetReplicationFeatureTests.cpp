@@ -547,13 +547,13 @@ TEST(NetReplication_DetachWaitsForTheLastValues) {
     server.Pass();
     CHECK(Deliver(server, client, connection) == 1);
     CHECK(client.Get<ReplicatedWriter>(otherId)->speed == 5);
-    CHECK(client.replication.ApplyPending(client.context) == 1);
+    CHECK(client.replication.ApplyPending(client.context, 0) == 1);
     const ReplicatedWriter* copy = client.Get<ReplicatedWriter>(id);
     REQUIRE(copy != nullptr);
     CHECK(copy->marks.IsEmpty());
 
     objects.DisableFailure();
-    CHECK(client.replication.ApplyPending(client.context) == 0);
+    CHECK(client.replication.ApplyPending(client.context, 0) == 0);
     CHECK((client.host.detached == 1 && copy->marks.Size() == 20));
     CHECK((client.replication.ObjectCount() == 1 && client.replication.Find(id).IsNull()));
     CHECK(client.stats.Total(StatReplDetached) == 1);
@@ -883,10 +883,10 @@ TEST(NetReplication_SubobjectsThatCannotBeMadeWaitOrDrop) {
     client.host.subobjectError = ErrorCode::OutOfMemory;
     CHECK(Deliver(server, client, connection) == 1);
     CHECK(client.Get<ReplicatedInventory>(id)->coins == 2); // 나머지는 기다리지 않는다
-    CHECK(
-        (client.host.subobjectsMade == 0 && client.replication.ApplyPending(client.context) == 1));
+    CHECK((client.host.subobjectsMade == 0 &&
+           client.replication.ApplyPending(client.context, 0) == 1));
     client.host.subobjectError = ErrorCode::None;
-    CHECK(client.replication.ApplyPending(client.context) == 0);
+    CHECK(client.replication.ApplyPending(client.context, 0) == 0);
     CHECK((client.host.subobjectsFinished == 1 && client.Get<ReplicatedWriter>(id, 1)->speed == 1));
     CHECK(Converged(server, client, connection, id));
 
@@ -897,7 +897,7 @@ TEST(NetReplication_SubobjectsThatCannotBeMadeWaitOrDrop) {
     client.host.subobjectError = ErrorCode::NotFound;
     CHECK(Deliver(server, client, connection) == 1);
     client.host.subobjectError = ErrorCode::None;
-    CHECK(client.replication.ApplyPending(client.context) == 0);
+    CHECK(client.replication.ApplyPending(client.context, 0) == 0);
     REQUIRE(server.Get(second).SetSpeed(4));
     REQUIRE(server.Get(first).SetSpeed(5));
     server.Pass();
@@ -938,7 +938,7 @@ TEST(NetReplication_SubobjectsStartWithTheirWholeState) {
             failing.FailOnAttempt(attempt);
             done = ReadPacket(client, packet.Body()) == ErrorCode::None;
             failing.DisableFailure();
-            (void)client.replication.ApplyPending(client.context);
+            (void)client.replication.ApplyPending(client.context, 0);
             Resolve(server, connection, packet, done);
             failures += done ? 0 : 1;
             // 처음 상태를 다 받기 전에는 만들지 않는다.
@@ -1099,6 +1099,117 @@ TEST(NetReplication_ChecksumsFindDifferentStates) {
     server.Pass();
     CHECK(Deliver(server, client, connection) == 1);
     CHECK(client.stats.Total(StatReplChecksumMismatch) == 1);
+}
+
+// 전체를 받아도 다르면 다시 청하지 않는다. 읽고 쓰는 방식이 두 쪽에서 다르다는 뜻이라 같은 것이
+// 되풀이해 올 뿐이다. 시험은 합을 망가뜨려 그렇게 보이게 한다.
+TEST(NetReplication_WholeStatesThatStillDifferAreNotRequestedAgain) {
+    ReplicationTypes types;
+    // 합이 하나 건너 실리면 전체를 실은 레코드에는 합이 없다. 그 뒤의 갱신에서 알아챈다.
+    for (const uint32 interval : {1u, 2u}) {
+        String text(types.allocator);
+        LogCounter logs(types.allocator, &text);
+        ServerSide server(types, {.checksumInterval = interval});
+        ClientSide client(types, {.checksum = true});
+        const uint32 connection = Connect(server);
+        auto root = server.Make<ReplicatedWriter>();
+        const NetObjectId id = Register(server, {.root = root.Handle()});
+        const auto mismatches = [&client]() noexcept {
+            return client.stats.Total(StatReplChecksumMismatch);
+        };
+        // 합은 레코드의 끝 32 bit이고 본문의 끝까지는 채운 bit뿐이다. 끝에서 셋째 byte는 언제나
+        // 합의 것이다.
+        const auto deliver = [&](bool spoil) noexcept {
+            TestPacket packet;
+            WritePacket(server, connection, packet);
+            REQUIRE(packet.itemCount == 1);
+            packet.body[packet.bytes - 3] ^= spoil ? 0xFF : 0;
+            CHECK(ReadPacket(client, packet.Body()) == ErrorCode::None);
+            Resolve(server, connection, packet, true);
+        };
+        int32 speed = 0;
+        // 합이 실린 갱신 하나다.
+        const auto change = [&](bool spoil) noexcept {
+            for (uint32 sent = 0; sent < interval; ++sent) {
+                REQUIRE(server.Get(root).SetSpeed(++speed));
+                server.Pass();
+                deliver(spoil && sent + 1 == interval);
+            }
+        };
+        const auto describes = [&](StringView part) noexcept {
+            StringBuilder<1024> page(types.allocator);
+            CHECK(client.replication.DescribeObject(id, {}, page));
+            return page.View().Contains(part, StringComparison::CaseSensitive);
+        };
+        server.Pass();
+        deliver(false);
+        if (interval == 2) {
+            // 다음 것부터 change의 끝에 합이 오게 맞춘다.
+            REQUIRE(server.Get(root).SetSpeed(++speed));
+            server.Pass();
+            deliver(false);
+        }
+
+        change(true);
+        CHECK((mismatches() == 1 && client.replication.TakeMismatch() == id));
+        CHECK(describes("it waits for the whole state"));
+
+        // 청한 전체가 와도 다르다. interval이 2면 전체에는 합이 없고 다음 갱신이 알려 준다.
+        server.replication.Resend(connection, id);
+        deliver(interval == 1);
+        if (interval == 2) {
+            REQUIRE(server.Get(root).SetSpeed(++speed));
+            server.Pass();
+            deliver(true);
+        }
+
+        CHECK((mismatches() == 2 && client.replication.TakeMismatch().IsNull()));
+        CHECK(describes("even after the whole state arrived"));
+        CHECK(text.Contains("even after the whole state arrived", StringComparison::CaseSensitive));
+        const uint32 errors = logs.errors;
+
+        // 계속 달라도 다시 청하지도 적지도 않는다. 다른 까닭으로 전체가 또 와도 같다.
+        for (uint32 round = 0; round < 3; ++round) {
+            change(true);
+        }
+
+        server.replication.Resend(connection, id);
+        deliver(interval == 1);
+        if (interval == 2) {
+            REQUIRE(server.Get(root).SetSpeed(++speed));
+            server.Pass();
+            deliver(true);
+        }
+
+        CHECK((mismatches() == 2 && client.replication.TakeMismatch().IsNull()));
+        CHECK(logs.errors == errors);
+
+        // 한 번이라도 같으면 다시 믿는다. 그 뒤의 불일치는 청할 까닭이 있다.
+        change(false);
+        CHECK(!describes("even after the whole state arrived"));
+        change(true);
+        CHECK((mismatches() == 3 && client.replication.TakeMismatch() == id));
+        CHECK(client.Get<ReplicatedWriter>(id)->speed == speed);
+    }
+}
+
+// 처음 만든 상태부터 다르면 청하지 않는다. 다시 받아도 같은 것이다.
+TEST(NetReplication_NewObjectsThatDifferAreNotRequested) {
+    ReplicationTypes types;
+    LogCounter logs(types.allocator);
+    ServerSide server(types, {.checksumInterval = 1});
+    ClientSide client(types, {.checksum = true});
+    const uint32 connection = Connect(server);
+    auto root = server.Make<ReplicatedWriter>();
+    (void)Register(server, {.root = root.Handle()});
+    server.Pass();
+    TestPacket packet;
+    WritePacket(server, connection, packet);
+    REQUIRE(packet.itemCount == 1);
+    packet.body[packet.bytes - 3] ^= 0xFF;
+    CHECK(ReadPacket(client, packet.Body()) == ErrorCode::None);
+    CHECK(client.stats.Total(StatReplChecksumMismatch) == 1);
+    CHECK((client.replication.TakeMismatch().IsNull() && logs.errors == 1));
 }
 
 // 다른 객체가 목록보다 많아도 잃는 것이 없고, 같은 객체가 두 번 들지 않는다.
@@ -1392,7 +1503,7 @@ TEST(NetReplication_BrokenStructuresDoNotBreakTheClient) {
             large ? ErrorOf(victim.replication.ReadMessage(broken, victim.context))
                   : ReadPacket(victim, broken);
         CHECK((error == ErrorCode::None || error == ErrorCode::CorruptData));
-        CHECK(victim.replication.ApplyPending(victim.context) == 0);
+        CHECK(victim.replication.ApplyPending(victim.context, 0) == 0);
         victim.replication.Clear(victim.context);
         CHECK(victim.replication.Store().Count() == 0);
     }

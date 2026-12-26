@@ -58,4 +58,29 @@ ROCKS_PLATFORMBASE_API FileStatus GetPreferredUiLanguages(PreferredUiLanguages& 
 //   (void)RegisterPreferredUiLanguages("ko-KR,en-US");
 ROCKS_PLATFORMBASE_API FileStatus RegisterPreferredUiLanguages(const char* tags) noexcept;
 
+// OS의 지역 서식 언어(사용자가 숫자·날짜 표기로 고른 언어와 나라 — UI 언어와 다를 수 있다)를
+// out에 채운다(out을 먼저 비운다). 항목은 많아야 하나다. 태그는 위 목록과 같이 OS 표기에서 확장만
+// 뗀 것이다. 소수점 글자·날짜 순서를 사용자가 직접 고친 값은 읽지 않는다. 엔진은 이 값을 처음 서식
+// 언어 고르기에 쓴다(Docs/Design/Localization 8.8절). 어느 스레드에서 불러도 된다.
+//
+// - Windows: GetUserDefaultLocaleName(정렬 꼬리 `de-DE_phoneb`의 `_` 뒤는 뗀다).
+// - macOS·iOS: CFLocaleCopyCurrent의 identifier.
+// - Android: Launch가 시작할 때 JNI로 Locale.getDefault(Locale.Category.FORMAT)를 읽어
+//   RegisterPreferredFormatLanguage로 등록한 값이다(등록 전 NotFound).
+//
+// 실패: Android에서 등록 전 NotFound, OS 호출 실패 SystemError(nativeError — Windows GetLastError).
+// 쓸 수 없는 값(빈 값·너무 긴 값)은 성공이고 count 0·skipped 1이다.
+//
+// 사용 예:
+//   PreferredUiLanguages format;
+//   if (GetPreferredFormatLanguage(format) && format.count == 1) { Use(format.tags[0]); }
+ROCKS_PLATFORMBASE_API FileStatus GetPreferredFormatLanguage(PreferredUiLanguages& out) noexcept;
+
+// OS가 앱에 준 지역 서식 언어(BCP 47 태그 하나, UTF-8, NUL 종료)를 등록한다. 규칙과 실패는
+// RegisterPreferredUiLanguages와 같다(빈 값은 빈 목록).
+//
+// 사용 예(Android Launch — JNI로 읽은 값):
+//   (void)RegisterPreferredFormatLanguage("de-DE");
+ROCKS_PLATFORMBASE_API FileStatus RegisterPreferredFormatLanguage(const char* tag) noexcept;
+
 } // namespace rocks::platform

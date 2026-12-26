@@ -20,7 +20,7 @@ struct SettingsCatalogSection {
     // 범주 열쇠다(기본 범주 셋이면 화면이 Loc 글로 보인다).
     String category;
     // 절 이름이다(덮어쓰기, 없으면 TypeDisplayName — 형식 등록부에 없는 절은 섹션 이름 낱말 나눔
-    // 값). 정렬은 원문(SourcePattern) byte 순이다.
+    // 값). 정렬은 보이는 글자의 화면 언어 순이다.
     Text displayName{};
     // 절 설명이다(덮어쓰기, 없으면 TypeHelp — 없으면 빈 Text).
     Text description{};
