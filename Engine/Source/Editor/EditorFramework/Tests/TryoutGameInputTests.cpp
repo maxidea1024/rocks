@@ -1,10 +1,10 @@
 #include "../../EditorBackend/Tests/TryoutSessionTestSupport.h"
 #include "../Private/Shell/ShellCommandSets.h"
+#include "../Private/Tryout/TryoutGameRunner.h"
 #include "../Private/Tryout/TryoutGameScreen.h"
 
 #include <Base/Compiler.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
-#include <EditorFramework/Shell/ShellTryoutHost.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <TestSupport/Test.h>
 #include <UiCore/CursorService.h>
@@ -25,9 +25,9 @@ using namespace rocks;
 using namespace rocks::tryout_session_test;
 using asset_test::AssetEnv;
 using editor::ShellCommandSets;
-using editor::ShellTryoutHost;
 using editor::TryoutGameInput;
 using editor::TryoutGameInputArgs;
+using editor::TryoutGameRunner;
 using editor::TryoutGameScreen;
 using editor::TryoutGameView;
 using editor::TryoutSession;
@@ -99,8 +99,8 @@ public:
     Vec2 movedTo{};
 };
 
-// 셸 Tryout을 대신해 세션 안에서 돌리거나 바쁘다고 답한다.
-class SessionProbe final : public ShellTryoutHost {
+// 플레이어를 대신해 세션 안에서 돌리거나 바쁘다고 답한다.
+class SessionProbe final : public TryoutGameRunner {
 public:
     Result<void> RunInSession(const Delegate<void(Engine&)>& run) noexcept override {
         ++calls;
@@ -110,10 +110,6 @@ public:
 
         run.Execute(*engine);
         return Result<void>::Success();
-    }
-
-    bool EndSessionOf(uint64) noexcept override {
-        return false;
     }
 
     Engine* engine = nullptr;

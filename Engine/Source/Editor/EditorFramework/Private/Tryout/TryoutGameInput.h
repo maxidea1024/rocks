@@ -32,11 +32,11 @@ class CommandList;
 
 namespace rocks::editor {
 
-class ShellTryoutHost;
+class TryoutGameRunner;
 
 struct TryoutGameInputArgs {
     // 게임 UI의 처리기를 세션 안에서 돌린다. null이면 그 자리에서 바로 돌린다(시험).
-    ShellTryoutHost* session = nullptr;
+    TryoutGameRunner* session = nullptr;
     // 게임보다 먼저 키를 보는 명령이다(Strata.PlayWorld — Stop·Pause·Mouse Control). 없어도 된다.
     SharedPtr<const ui::CommandList> commands{};
     // 게임패드를 읽을지다. 시험은 이 컴퓨터의 패드를 읽지 않는다.

@@ -1,7 +1,8 @@
 #include "TryoutGameInput.h"
 
+#include "TryoutGameRunner.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
-#include <EditorFramework/Shell/ShellTryoutHost.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>

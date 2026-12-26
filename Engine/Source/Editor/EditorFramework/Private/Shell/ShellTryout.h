@@ -1,27 +1,16 @@
 #pragma once
 
 #include "ShellSparksReload.h"
-#include "ShellTryoutExtensions.h"
 #include "ShellTryoutPlayRequests.h"
 #include "ShellTryoutPreferences.h"
-#include "ShellTryoutSettings.h"
-#include "ShellTryoutSparks.h"
-#include "../Tryout/TryoutGameScreen.h"
-#include "../Tryout/TryoutGameWindow.h"
-#include "../Tryout/TryoutWorldSource.h"
+#include "TryoutPlayer.h"
 
-#include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
-#include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
-#include <Core/Text/StringBuilder.h>
-#include <EditorBackend/Documents/EditDocumentGate.h>
-#include <EditorBackend/Tryout/TryoutSession.h>
 #include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
 #include <EditorFramework/Shell/ShellTryoutHost.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorFramework/Worlds/EditorWorldView.h>
-#include <Gameplay/GameStartConfig.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiWindowHost/Window/UiWindowSetListener.h>
 
@@ -30,7 +19,6 @@ namespace rocks {
 class ModuleLoader;
 class ProjectLayout;
 class ProjectPluginSet;
-class TextContextProviderScope;
 class TextLiteral;
 class TextService;
 
@@ -41,12 +29,6 @@ namespace rocks::config {
 class ConfigContext;
 
 } // namespace rocks::config
-
-namespace rocks::cvar {
-
-class ContextLaneBinding;
-
-} // namespace rocks::cvar
 
 namespace rocks::ui {
 
@@ -69,18 +51,14 @@ class ShellSparksSave;
 class TryoutViewports;
 
 // 셸 Tryout 재료다(Docs/Design/RocksStrata 35.13절 — ST10b3, UE PlayLevel.cpp
-// RequestPlaySession·StartQueuedPlaySessionRequest·RequestEndPlayMap). Tryout 세션 하나(ST10d 전)와
-// 엔진 묶음 참조(STD175 — 첫 Play 때 쥐고 소멸 때 놓는다), 주 창 명령 목록(`Strata.PlayWorld`의
-// Play·Stop·Toggle·Pause·Resume·Skip 매핑 — 35.14절)을 소유하고 레벨 세션을 관찰한다. Play·Stop은
-// 표시만 하고 셸 프레임 갱신의 Tick이 시작·RunFrame·끝을 한다(STD179·STD180 — 셸 프레임 경계).
-// Pause·Resume·Skip은 그 자리에서 한다(35.14절 3).
+// RequestPlaySession·StartQueuedPlaySessionRequest·RequestEndPlayMap). 플레이어(TryoutPlayer —
+// 55.3절, 지금은 하나)와 엔진 묶음 참조(STD175 — 첫 Play 때 쥐고 소멸 때 놓는다), 주 창 명령
+// 목록(`Strata.PlayWorld`의 Play·Stop·Toggle·Pause·Resume·Skip 매핑 — 35.14절)을 소유하고 레벨
+// 세션을 관찰한다. Play·Stop은 표시만 하고 셸 프레임 갱신의 Tick이 시작·RunFrame·끝을
+// 한다(STD179·STD180 — 셸 프레임 경계). Pause·Resume·Skip은 그 자리에서 한다(35.14절 3).
 //
-// Tryout 설정 문맥(39장 STD218 — ES4b, ShellTryoutSettings): 호스트 boot 함수가 있으면 Play마다
-// 둘째 HostSettings를 세워 세션과 같이 쥐고 세션 뒤에 놓는다. Tryout Engine 호출은 그 문맥의 lane
-// 묶음 안에서 돌고 끝나면 셸 스레드는 셸 묶음으로 돌아온다. 그 문맥이 있고 에디터 에셋 소스가 돌면
-// Tryout Engine에 EngineAssets를 넣는다(39.3절 4). 기능 모듈이 등록한 Tryout 확장
-// (ShellExtensions::RegisterTryoutExtension)의 Subsystem도 넣고 세션의 시작과 끝을 그 확장에
-// 알린다(Docs/Design/AudioSystem 3.60c.3절).
+// 게임을 세우고 돌리고 끝내는 일은 플레이어가 한다. 이 객체는 편집 레벨을 떠서 넘기고, 명령과
+// 요청, 알림, Sparks 반영, 에디터 패널이 보는 World를 맡는다.
 //
 // 사용(셸 RunWindows):
 //   ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings, layout,
@@ -97,7 +75,6 @@ class TryoutViewports;
 class ShellTryout final : public EditorLevelSessionListener,
                           public ShellTryoutState,
                           public ShellTryoutHost,
-                          private EditDocumentGate,
                           private ui::UiWindowSetListener {
 public:
     // settings는 게임 시작 설명을 읽는 셸 설정 문맥이고(없으면 null — 기본 클래스·설정 없는 맵),
@@ -150,12 +127,12 @@ public:
 
     // 새 게임 창이다(self-test·시험).
     TryoutGameWindow& GameWindow() noexcept {
-        return gameWindow_;
+        return player_.Window();
     }
 
     // 지금 세션의 게임 화면이다(없으면 null — self-test).
     TryoutGameScreen* Screen() const noexcept {
-        return screen_.Get();
+        return player_.Screen();
     }
 
     // Sparks 디버거 채널을 단다(없으면 null). 스크립트가 멈춰 있는 동안 Resume·Stop이 멈춘 실행에
@@ -212,18 +189,24 @@ public:
     // 열린 레벨이 있고 세션·시작 요청이 없을 때 참이다(35.5절 1).
     bool CanPlay() const noexcept;
     // 세션이 Running일 때 참이다.
-    bool CanStop() const noexcept;
+    bool CanStop() const noexcept {
+        return player_.IsRunning();
+    }
+
     // Stop 명령이 켜지는지다: 세션이 Running이거나 Play가 저장 compile을 기다린다(32.101절 S1 —
     // 기다림도 Stop으로 끝낸다). 스크립트가 멈춰 있으면 시작하는 중에도 켜진다(첫 Awake의 정지).
     bool CanStopOrCancelWait() const noexcept {
         return CanStop() || playRequests_.IsWaiting() || IsScriptStopped();
     }
     // 세션이 Running이고 pause인지다.
-    bool IsPaused() const noexcept;
+    bool IsPaused() const noexcept {
+        return player_.IsPaused();
+    }
+
     // 세션이 있는지다(Play 보임 — UE CanShowNonPlayWorldOnlyActions의 반대, GEditor->PlayWorld가
     // 있음). 편집 World 서비스 tick은 세션이 없을 때만 돈다(40-PeerRequests 40.19절 3).
     bool HasSession() const noexcept {
-        return static_cast<bool>(session_);
+        return player_.HasSession();
     }
 
     // Pause·Resume·Toggle·Skip이다(35.14절 3 — 그 자리에서 한다, UE bDebugPauseExecution·
@@ -246,7 +229,7 @@ public:
 
     // 조종을 놓은 상태인지다.
     bool IsEjected() const noexcept {
-        return screen_ && screen_->IsEjected();
+        return player_.IsEjected();
     }
 
     // 셸 프레임 한 번이다(프레임 갱신 맨 앞): 시작 요청 처리 → 세션 Step → 끝난 세션 놓기.
@@ -256,7 +239,7 @@ public:
     // 셸이 쉬지 않고 프레임을 돌아야 하는지다(세션·시작 요청이 있을 때 — 백그라운드 갱신이 참을
     // 돌려 유휴 대기를 짧게 한다, 35.13절 9). 그리는 것이 없어도 RunFrame이 실제 시간으로 돈다.
     bool NeedsFrames() const noexcept {
-        return session_ || playRequests_.IsRequested();
+        return HasSession() || playRequests_.IsRequested();
     }
 
     // ShellTryoutState다(36.3절 16 — 세션이나 시작 요청이 있음, NeedsFrames와 같다).
@@ -265,14 +248,16 @@ public:
     }
 
     // ShellTryoutHost다.
-    Result<void> RunInSession(const Delegate<void(Engine&)>& run) noexcept override;
+    Result<void> RunInSession(const Delegate<void(Engine&)>& run) noexcept override {
+        return player_.RunInSession(run);
+    }
     // 창 집합의 입력 단계나 프레임 갱신에서 부른다. 창의 그리기 목록을 만드는 동안 부르면 이미 쌓은
     // 게임 UI의 텍스처가 제출 전에 사라진다.
     bool EndSessionOf(uint64 extension) noexcept override;
 
     // 지금 세션이다(없으면 null — self-test).
     TryoutSession* Session() const noexcept {
-        return session_.Get();
+        return player_.Session();
     }
 
     // Outliner와 Inspector가 보는 World다(54장 STD371 — 도는 동안 게임 World, 아니면 편집 World).
@@ -282,7 +267,9 @@ public:
 
     // 지금 세션의 Tryout 설정 문맥이다(세션이 없거나 boot 함수가 없으면 null — self-test가 Tryout
     // Engine 문맥과 비교한다).
-    config::ConfigContext* TryoutSettings() const noexcept;
+    config::ConfigContext* TryoutSettings() const noexcept {
+        return player_.Settings();
+    }
 
     // 다음 세션의 고정 프레임 delta다(self-test — 0이면 실제 시간, STD180).
     void SetFixedFrameDelta(double seconds) noexcept {
@@ -305,30 +292,16 @@ private:
     Result<void> OnWindowClosing(ui::UiWindow& window, bool closeRequested) noexcept override;
     void OnWindowRemoved(ui::UiWindow& window) noexcept override;
 
-    // EditDocumentGate다(ShellTryoutWorld.cpp): 게임 World를 고치는 명령이 도는 동안 세션에
-    // 들어간다. 오류: 게임 프레임이나 다른 세션 호출 안 Busy, 도는 세션이 없음 NotReady.
-    Result<void> Enter() noexcept override;
-    void Leave() noexcept override;
-    // 에디터 패널이 지금 게임 World를 따라가게 한다. 게임 프레임 밖에서 부른다.
-    void FollowWorld() noexcept;
-    // 청한 놓기나 잡기를 한다. 게임 프레임과 FollowWorld 뒤, 세션 밖에서 부른다.
-    void TogglePossession() noexcept;
-    // Simulate로 시작한 세션의 화면을 놓는다. 게임 World를 따라간 뒤, 세션 밖에서 부른다. 놓을
-    // 자리가 없으면 Warning 뒤 플레이어를 바로 들인다.
-    void StartEjected() noexcept;
-    // 폰 없이 구경하던 플레이어를 놓은 화면이 보는 자리에 들인다(아니면 무동작). 세션 밖에서
-    // 부른다.
-    void StartSpectator() noexcept;
-    // 게임 World의 선택을 비우고, 놓았으면 편집 World에서 고른 Actor의 짝을 고른다.
-    void SelectForPossession() noexcept;
-    Result<void> CollectCounterparts(World& game, Array<ObjectHandle>& out) noexcept;
-
     // Tick 본문이다(재진입 마커 안).
     void TickSession() noexcept;
     // 세션이 없는 셸 프레임의 PendingWork 결과 적용이다(35.6절 — Engine이 없으면 셸 몫).
     void ApplyPendingWork() noexcept;
     // 시작 요청을 처리한다(35.13절 3). 실패는 원인 로그 뒤 알림 하나다.
     void StartSession() noexcept;
+    // 편집 레벨을 게임에 넘길 본문으로 뜬다. 열린 끌기는 취소한다.
+    Result<void> CopyLevel(TryoutLevelBody& body) noexcept;
+    // 게임이 올라갈 엔진 모듈 묶음을 올린다(한 번 올리면 셸이 끝날 때까지 쥔다).
+    Result<void> HoldEngineGroup() noexcept;
     // 시작 실패 알림이다(Show Log).
     void NotifyStartFailed(ErrorCode error) noexcept;
     // Sparks 경고 알림이다(Show Log — detail은 부제, ShellTryoutSparks의 알림 함수 — state는 이
@@ -345,18 +318,10 @@ private:
     void CloseWaitNotice() noexcept;
     // 열린 재시작 알림을 닫는다(재시작·세션 시작·세션 놓기 — 32.101절 S2).
     void CloseRestartNotice() noexcept;
-    // 세션을 그 자리에서 끝내고 놓는다(셸 프레임 경계 — RunFrame 밖이다). 도는 동안 inSession_이다.
-    void FinishSession() noexcept;
-    // 세션 Engine의 EngineSubsystem 목록을 채운다(셸의 것 뒤에 Tryout 확장).
-    Result<void> CollectSubsystems(const ShellTryoutSparks& sparks) noexcept;
+    // 놓은 세션의 알림과 요청을 정리한다.
+    void ForgetSession() noexcept;
     // 새 게임 창의 제목이다(UE GeneratePIEViewportWindowTitle).
     Text MakeWindowTitle() const noexcept;
-    // 게임 화면을 닫는다(Engine을 끝내기 전 — 없으면 무동작).
-    void CloseScreen() noexcept;
-    // 새 게임 창을 닫고 마지막 크기와 자리를 기억한다(열리지 않았으면 무동작).
-    void CloseGameWindow() noexcept;
-    // 세션·게임 시작 설명·Tryout 설정 문맥을 이 순서로 놓는다(Engine이 문맥을 빌린다).
-    void ReleaseSession() noexcept;
     // pause를 바꾼다(Pause·Resume 공용).
     void SetPaused(bool paused) noexcept;
 
@@ -366,28 +331,13 @@ private:
     EditorNotifications& notifications_;
     TextService* preview_ = nullptr;
     const config::ConfigContext* settings_ = nullptr;
-    const ProjectLayout& layout_;
-    const ProjectPluginSet& plugins_;
-    const ShellAssetSource* assetSource_ = nullptr;
     SharedPtr<ui::CommandList> commands_;
     WeakPtr<ui::Application*> app_;
-    // 도는 게임의 World를 보이는 소스와, 그것과 편집 World 가운데 패널에 보일 것을 고르는 소스다.
-    TryoutWorldSource worldSource_;
-    EditorWorldView panelWorld_;
-    // 명령이 세션에 들어간 동안의 게임 글 공급자와 설정 lane 묶음이다.
-    UniquePtr<TextContextProviderScope> gateText_;
-    UniquePtr<cvar::ContextLaneBinding> gateLane_;
-    uint32 gateDepth_ = 0;
-    // 세션의 Tryout 설정 문맥이다(STD218 — Engine이 빌리므로 session_보다 먼저 선언해 나중에
-    // 부순다. Play마다 새로 세운다).
-    ShellTryoutSettings tryoutSettings_;
-    // Sparks 프로그램 재료다(f-D1).
-    ShellTryoutScripts scripts_;
     // Sparks 저장 compile이다(없으면 null — b-D8).
     ShellSparksSave* sparksSave_ = nullptr;
     // Sparks 디버거 채널이다(없으면 null).
     ShellSparksDebug* sparksDebug_ = nullptr;
-    // 저장 compile 반영·표시다(32.98절 — 세션 ScriptSession의 관찰자가 가리키므로 session_보다
+    // 저장 compile 반영·표시다(32.98절 — 세션 ScriptSession의 관찰자가 가리키므로 플레이어보다
     // 먼저 선언해 나중에 부순다).
     ShellSparksReload sparksReload_;
     // 본 저장 compile 수다(늘면 반영 — c-D2).
@@ -398,37 +348,23 @@ private:
     WeakPtr<ui::NotificationItem> failureNotice_;
     // Play가 저장 compile을 기다리는 알림이다(32.101절 S1).
     WeakPtr<ui::NotificationItem> waitNotice_;
-    // Tryout Engine의 EngineSubsystem 목록이다(세션 동안 Engine이 가리킨다).
-    Array<EngineSubsystemType> engineSubsystems_;
-    // 세션에 넣은 Tryout 확장이다(코드 lease를 쥐므로 session_보다 먼저 선언해 나중에 부순다).
-    ShellTryoutExtensions sessionExtensions_;
-    // 세션의 게임 시작 설명이다(35.15절 — GameInstanceClient가 그 문자열을 가리키므로 session_보다
-    // 먼저 선언해 나중에 부순다. 시작마다 세션이 없을 때 새로 만든다).
-    UniquePtr<GameStartConfig> start_;
     ShellTryoutPreferences preferences_;
-    // 새 창에서 Play할 때의 창이다(게임 화면이 이 자리를 가리키므로 screen_보다 먼저 선언해 나중에
-    // 부순다).
-    TryoutGameWindow gameWindow_;
     String projectName_;
     String backendName_;
-    // 세션의 게임 화면이다(Engine이 hook을 가리키므로 session_보다 먼저 선언해 나중에 부순다).
-    UniquePtr<TryoutGameScreen> screen_;
+    // 게임 화면의 셸 재료다.
     TryoutGameScreenArgs screenArgs_{};
     const ShellSceneConnection* sceneConnection_ = nullptr;
     ui::UiWindowSet* windows_ = nullptr;
-    // 게임 UI에 반영한 글리프 그림의 판이다.
-    uint64 fontContentSeen_ = 0;
-    UniquePtr<TryoutSession> session_;
+    TryoutActivity activity_;
+    TryoutPlayer player_;
+    // 도는 게임의 World와 편집 World 가운데 패널에 보일 것을 고른다.
+    EditorWorldView panelWorld_;
     double fixedFrameDeltaSeconds_ = 0.0;
     uint32 nextSessionId_ = 1;
     // Play 요청·저장 compile 대기·재시작이다(c-D4·c-D5).
     ShellTryoutPlayRequests playRequests_;
     bool engineGroupHeld_ = false;
     bool listening_ = false;
-    bool ticking_ = false;
-    // Tick 밖에서 세션에 닿는 중이다(RunInSession, FinishSession, Enter). 그 안에서 다시 닿거나
-    // 끝내지 않는다.
-    bool inSession_ = false;
     // 다음 Tick 끝에 조종을 놓거나 잡는다.
     bool possessEjectRequested_ = false;
     // 마지막으로 받은 시작 요청이 Simulate다(재시작도 따른다).
