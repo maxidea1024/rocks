@@ -212,6 +212,9 @@ public:
     void UnuseSceneMesh(const SceneMesh& mesh) noexcept;
     // 메시 추가가 렌더러에 갔거나 이번 BuildFrame에 실렸는가다.
     bool IsSceneMeshSendable(const SceneMesh& mesh) const noexcept;
+    // 렌더 버퍼에 올라간 정점의 판 번호다(SceneMesh::VertexRevision). 올리기에 실패했으면 메시의
+    // 판보다 작다. UseSceneMesh로 잡은 메시여야 한다.
+    uint64 UploadedSceneMeshVertices(const SceneMesh& mesh) const noexcept;
 
     uint32 LiveSceneMeshes() const noexcept {
         return static_cast<uint32>(sceneMeshes_.Count());

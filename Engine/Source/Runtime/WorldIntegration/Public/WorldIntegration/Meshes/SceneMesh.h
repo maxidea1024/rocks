@@ -126,9 +126,8 @@ public:
     }
 
     // 정점 위치의 상자와, 그 중심에서 가장 먼 정점까지의 구다.
-    const MeshBounds& Bounds() const noexcept {
-        return bounds_;
-    }
+    // 정점을 바꾼 뒤 처음 부를 때 다시 센다. 한 프레임에 여러 구간을 바꿔도 한 번만 센다.
+    const MeshBounds& Bounds() const noexcept;
 
     uint32 SectionCount() const noexcept {
         return static_cast<uint32>(sections_.Size());
@@ -180,15 +179,17 @@ private:
     uint64 LayOutPlanes(usize vertexCount, usize indexCount) noexcept;
     void WriteVertices(uint32 firstVertex, Span<const SceneMeshVertex> vertices,
                        const Span<const Vec2> (&extraUvs)[SceneMeshDesc::MaxExtraUvs]) noexcept;
-    // 버퍼에 담은 위치로 경계를 다시 센다.
-    void MeasureBounds() noexcept;
+    // 버퍼에 담은 위치로 경계를 센다.
+    MeshBounds MeasureBounds() const noexcept;
     Vec3d PositionAt(uint32 vertex) const noexcept;
 
     Array<uint8> bytes_;
     Array<render::RenderMeshSection> sections_;
     // SetSectionVisible로 끈 section이다(sections_와 길이가 같다).
     Array<bool> hidden_;
-    MeshBounds bounds_;
+    // Bounds가 필요할 때 채운다. 게임 스레드만 쓰므로 잠그지 않는다.
+    mutable MeshBounds bounds_;
+    mutable bool boundsStale_ = true;
     uint32 vertexCount_ = 0;
     uint32 uvCount_ = 1;
     Plane positions_;

@@ -34,16 +34,19 @@ Result<void> RenderSceneSubsystem::AllocateSceneMeshChanges(FrameArena& arena,
 }
 
 void RenderSceneSubsystem::AppendSceneMeshChanges(Primitive& primitive,
-                                                  SceneMeshChanges& out) noexcept {
+                                                  SceneMeshChanges& out) const noexcept {
     const SceneMesh& mesh = *primitive.sceneMesh;
-    primitive.vertexRevisionInFlight = mesh.VertexRevision();
+    // 올리지 못한 정점은 아직 그려지지 않는다. 다시 보낸 프레임에 bounds를 실어야 그림자 캐시와
+    // Realtime이 꺼진 뷰포트가 새 정점으로 다시 그린다.
+    const uint64 uploaded = connection_->UploadedSceneMeshVertices(mesh);
+    primitive.vertexRevisionInFlight = uploaded;
     primitive.visibilityRevisionInFlight = mesh.VisibilityRevision();
     primitive.sceneMeshInFlight = true;
 
     // 렌더 메시의 bounds는 메시를 더할 때의 것이다. 새 인스턴스도 그 뒤에 바뀐 정점이 있으면 지금
     // bounds를 함께 싣는다.
     const uint64 vertexRevision = primitive.addSent ? primitive.vertexRevisionSent : 0;
-    if (mesh.VertexRevision() != vertexRevision) {
+    if (uploaded != vertexRevision) {
         out.bounds[out.boundsCount++] = {primitive.instance, mesh.RenderBounds()};
     }
 

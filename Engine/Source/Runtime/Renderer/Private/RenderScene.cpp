@@ -1181,8 +1181,9 @@ const char* RenderScene::AddKindViolation(const RenderInstanceDesc& desc,
                                           const RenderMaterialTable& materials) noexcept {
     if (desc.kind == RenderInstanceKind::Particles) {
         // 입자 물체(53.13절)는 메시와 section이 없다. 그릴 것은 프레임마다 묶음이 정한다.
-        if (!desc.mesh.IsNull() || !desc.sectionMaterials.IsEmpty()) {
-            return "a particle instance has no mesh and no section materials";
+        if (!desc.mesh.IsNull() || !desc.sectionMaterials.IsEmpty() ||
+            !desc.hiddenSections.IsEmpty()) {
+            return "a particle instance has no mesh and no sections";
         }
 
         return IsValidLocalBounds(desc.localBounds) ? nullptr

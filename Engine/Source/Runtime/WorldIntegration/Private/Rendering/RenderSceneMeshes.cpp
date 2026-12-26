@@ -1,5 +1,6 @@
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Platform/Memory.h>
@@ -149,13 +150,20 @@ bool RenderSceneConnection::IsSceneMeshSendable(const SceneMesh& mesh) const noe
     return record != nullptr && ((*record)->added || (*record)->addInFlight);
 }
 
+uint64 RenderSceneConnection::UploadedSceneMeshVertices(const SceneMesh& mesh) const noexcept {
+    const SharedPtr<SceneMeshRecord>* record = sceneMeshes_.Find(&mesh);
+    ROCKS_ASSERT(record != nullptr);
+    return (*record)->uploadedVertices;
+}
+
 Result<void> RenderSceneConnection::SendSceneMeshVertices(const SceneMeshRecord& record) noexcept {
     const SceneMesh& mesh = *record.mesh;
     const Span<const uint8> bytes = mesh.BufferBytes();
     SceneMesh::ByteRange ranges[SceneMesh::MaxUpdateRanges];
     const uint32 count =
         mesh.UpdateByteRanges(mesh.VerticesChangedSince(record.uploadedVertices), ranges);
-    // 사본을 모두 만든 뒤에 보낸다. 일부만 올라가면 한 프레임 동안 위치와 법선이 어긋난다.
+    // 사본을 모두 만든 뒤에 보낸다. 일부만 올라가면 위치와 법선이 어긋난다. 보내다가 실패하면
+    // 앞의 구간은 이미 갔으므로, 다시 보내는 다음 프레임까지 어긋날 수 있다.
     render::RenderBlob blobs[SceneMesh::MaxUpdateRanges];
     for (uint32 index = 0; index < count; ++index) {
         auto copied = render::RenderBlob::TryCopy(

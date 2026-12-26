@@ -145,7 +145,6 @@ Result<void> SceneMesh::Build(const SceneMeshDesc& desc) noexcept {
     WriteVertices(0, desc.vertices, desc.extraUvs);
     platform::MemoryCopy(bytes_.Data() + indexOffset_, desc.indices.Data(),
                          desc.indices.Size() * IndexBytes);
-    MeasureBounds();
     return Result<void>::Success();
 }
 
@@ -234,7 +233,16 @@ Vec3d SceneMesh::PositionAt(uint32 vertex) const noexcept {
     return Vec3d(position);
 }
 
-void SceneMesh::MeasureBounds() noexcept {
+const MeshBounds& SceneMesh::Bounds() const noexcept {
+    if (boundsStale_) {
+        bounds_ = MeasureBounds();
+        boundsStale_ = false;
+    }
+
+    return bounds_;
+}
+
+MeshBounds SceneMesh::MeasureBounds() const noexcept {
     Box<double> box = Box<double>::Empty();
     for (uint32 vertex = 0; vertex < vertexCount_; ++vertex) {
         box = box.ExpandedToInclude(PositionAt(vertex));
@@ -246,8 +254,10 @@ void SceneMesh::MeasureBounds() noexcept {
         farthest = math::Max(farthest, (PositionAt(vertex) - center).LengthSquared());
     }
 
-    bounds_.box = box;
-    bounds_.sphereRadius = math::Sqrt(farthest);
+    MeshBounds bounds;
+    bounds.box = box;
+    bounds.sphereRadius = math::Sqrt(farthest);
+    return bounds;
 }
 
 Result<void> SceneMesh::UpdateVertices(uint32 firstVertex,
@@ -273,7 +283,7 @@ SceneMesh::UpdateVertices(uint32 firstVertex, Span<const SceneMeshVertex> vertic
     }
 
     WriteVertices(firstVertex, vertices, extraUvs);
-    MeasureBounds();
+    boundsStale_ = true;
 
     SceneMeshVertexRange range{firstVertex, static_cast<uint32>(vertices.Size())};
     if (changesAcknowledged_) {
@@ -342,10 +352,11 @@ uint32 SceneMesh::UpdateByteRanges(SceneMeshVertexRange vertices,
 }
 
 render::RenderLocalBounds SceneMesh::RenderBounds() const noexcept {
+    const MeshBounds& measured = Bounds();
     render::RenderLocalBounds bounds;
-    bounds.center = bounds_.box.Center();
-    bounds.extent = bounds_.box.HalfExtents();
-    bounds.sphereRadius = bounds_.sphereRadius;
+    bounds.center = measured.box.Center();
+    bounds.extent = measured.box.HalfExtents();
+    bounds.sphereRadius = measured.sphereRadius;
     return bounds;
 }
 

@@ -173,6 +173,11 @@ void ProceduralMeshComponent::RebuildDrawMesh() noexcept {
 }
 
 void ProceduralMeshComponent::MoveDrawVertices(usize index) noexcept {
+    if (drawMeshFailed_) {
+        RebuildDrawMesh();
+        return;
+    }
+
     // 메시가 없거나 낡았으면 다음에 만들 때 지금 값을 읽는다.
     if (!drawMesh_ || drawMeshStale_ || !IsDrawnSection(index)) {
         return;
@@ -204,7 +209,9 @@ void ProceduralMeshComponent::MoveDrawVertices(usize index) noexcept {
 }
 
 void ProceduralMeshComponent::ShowDrawSection(usize index) noexcept {
-    if (drawMesh_ && !drawMeshStale_) {
+    if (drawMeshFailed_) {
+        RebuildDrawMesh();
+    } else if (drawMesh_ && !drawMeshStale_) {
         // 메시의 구간 수는 컴포넌트와 같으므로 실패하지 않는다.
         (void)drawMesh_->SetSectionVisible(static_cast<uint32>(index), sections_[index].visible);
     }

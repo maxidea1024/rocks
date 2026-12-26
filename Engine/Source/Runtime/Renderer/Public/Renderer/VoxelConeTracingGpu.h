@@ -41,6 +41,9 @@ class Device;
 //   render::AddVoxelizeOpacityPass(graph, cache, engineSet, shaders, atlas, sections, &failures);
 namespace rocks::render {
 
+class RenderMeshTable;
+class RenderScene;
+
 // brick atlas(r = opacity — 36.2절)와 페이지 표(brick 번호 또는 VoxelNoBrick)의 형식이다.
 inline constexpr graphics::PixelFormat VoxelBrickAtlasFormat = graphics::PixelFormat::RGBA8Unorm;
 inline constexpr graphics::PixelFormat VoxelPageTableFormat = graphics::PixelFormat::R32Uint;
@@ -93,10 +96,25 @@ struct VoxelRowState {
     RenderMeshId mesh;
     // voxel화 section 번호의 해시(FNV-1a)다.
     uint64 sectionKey = 0;
+    // 정점이 바뀌는 메시(RenderMesh::hasDynamicVertices)면 RenderScene::ShapeFrame이고 아니면
+    // 0이다. 변환과 bounds가 그대로여도 정점이 바뀌었을 수 있다.
+    uint64 vertexFrame = 0;
     bool tracked = false;
     // 동적 층 행인가(RenderInstanceMovable — 36.6c절 BW5c)다.
     bool movable = false;
+
+    // voxel로 만든 모양이 같은가다. bounds는 나머지에서 나오므로 견주지 않는다.
+    bool HasSameVoxels(const VoxelRowState& other) const noexcept {
+        return tracked == other.tracked && movable == other.movable &&
+               localToWorld == other.localToWorld && mesh == other.mesh &&
+               sectionKey == other.sectionKey && vertexFrame == other.vertexFrame;
+    }
 };
+
+// 장면 행의 지금 값이다. voxel로 만들지 않는 행이면 기본값(tracked가 거짓)이다.
+ROCKS_RENDERER_API VoxelRowState MakeVoxelRowState(const RenderScene& scene,
+                                                   const RenderMeshTable& meshes,
+                                                   uint32 row) noexcept;
 
 // VoxelConeTracing을 요청한 view 하나의 렌더러 상태다(36.5절 VC2b — RendererGpu가 장면마다 둔다).
 // atlas·페이지 표는 export handle이다(다음 프레임에 import해 이어 쓴다).

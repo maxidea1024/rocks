@@ -173,14 +173,20 @@ TEST(ParticleDrawTable_ObjectsAreSceneRows) {
     Bench bench;
     render::RenderInstanceDesc withSection = ParticleObject();
     withSection.sectionMaterials = renderer_test::DrawSectionMaterials;
+    const uint32 hiddenSections[] = {0};
+    render::RenderInstanceDesc withHiddenSection = ParticleObject();
+    withHiddenSection.hiddenSections = hiddenSections;
     render::RenderInstanceDesc badBounds = ParticleObject();
     badBounds.localBounds.extent.x = platform::PlatformMath::QuietNaN<double>();
-    const RenderInstanceAdd adds[] = {
-        {Instance(0), ParticleObject()}, {Instance(1), withSection}, {Instance(2), badBounds}};
+    const RenderInstanceAdd adds[] = {{Instance(0), ParticleObject()},
+                                      {Instance(1), withSection},
+                                      {Instance(2), badBounds},
+                                      {Instance(3), withHiddenSection}};
     REQUIRE(bench.AddObjects(adds));
     CHECK(bench.scene.IsAlive(Instance(0)));
     CHECK(!bench.scene.IsAlive(Instance(1)));
     CHECK(!bench.scene.IsAlive(Instance(2)));
+    CHECK(!bench.scene.IsAlive(Instance(3)));
 
     render::RenderInstanceBoundsUpdate moved;
     moved.id = Instance(0);

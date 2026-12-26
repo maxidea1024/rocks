@@ -388,19 +388,29 @@ TEST(WorldIntegration_RenderSceneRetriesFailedVertexUploads) {
 
     quad.vertices[2].position.y = 30.0f;
     REQUIRE(mesh->UpdateVertices(2, Span<const SceneMeshVertex>(quad.vertices).Slice(2, 1)));
-    // 네 구간의 사본이 차례로 하나씩 실패한다.
+    // 네 구간의 사본이 차례로 하나씩 실패한다. 옛 정점을 그리는 동안은 bounds도 싣지 않는다.
     for (uint32 attempt = 1; attempt <= 4; ++attempt) {
         failing.FailOnAttempt(attempt);
-        REQUIRE(scene.Build() != nullptr);
+        const render::SceneChangeList* const changes = scene.Build();
+        REQUIRE(changes != nullptr);
         failing.DisableFailure();
+        CHECK(changes->boundsUpdates.IsEmpty());
         REQUIRE(Accept(scene.rig));
         CHECK(scene.rig.device.BufferUpdates().IsEmpty());
     }
 
-    REQUIRE(scene.Build() != nullptr);
+    // 정점이 올라간 프레임에 bounds도 가야 그림자 캐시와 멈춘 뷰포트가 다시 그린다.
+    const render::SceneChangeList* const sent = scene.Build();
+    REQUIRE(sent != nullptr);
+    REQUIRE(sent->boundsUpdates.Size() == 1);
+    CHECK(sent->boundsUpdates[0].localBounds.center.y == 15.0);
     REQUIRE(Accept(scene.rig));
     CHECK(scene.rig.device.BufferUpdates().Size() == 4);
     CHECK(CountCalls(scene.rig.device, Op::UpdateBuffer) == 4);
+    const render::SceneChangeList* const after = scene.Build();
+    REQUIRE(after != nullptr);
+    CHECK(after->boundsUpdates.IsEmpty());
+    REQUIRE(Accept(scene.rig));
 }
 
 } // namespace scene_mesh_update_tests_file

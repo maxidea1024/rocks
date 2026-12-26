@@ -129,6 +129,24 @@ void RetireVoxelHandle(RenderHandle& handle, Array<RenderHandle>& retired) noexc
 
 } // namespace
 
+VoxelRowState MakeVoxelRowState(const RenderScene& scene, const RenderMeshTable& meshes,
+                                uint32 row) noexcept {
+    VoxelRowState state;
+    if (!IsVoxelizedRow(scene, row)) {
+        return state;
+    }
+
+    state.bounds = VoxelRowBounds(scene, row);
+    state.localToWorld = scene.LocalToWorld(row);
+    state.mesh = scene.Mesh(row);
+    state.sectionKey = VoxelSectionKey(scene, row);
+    state.vertexFrame =
+        meshes.Find(state.mesh)->hasDynamicVertices ? scene.ShapeFrame(row) : uint64{0};
+    state.tracked = true;
+    state.movable = VoxelRowMovable(scene, row);
+    return state;
+}
+
 void RendererGpu::ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept {
     for (UniquePtr<VoxelConeTracingViewState>& state : buffers.voxelViews) {
         RetireVoxelHandle(state->atlas, retired);
@@ -414,23 +432,10 @@ Result<void> RendererGpu::AddVoxelViewPasses(
     for (usize row = 0; row < trackedCount; ++row) {
         const uint32 index = static_cast<uint32>(row);
         VoxelRowState& remembered = state.rows[row];
-        const bool now = row < rowCount && IsVoxelizedRow(scene, index);
-        VoxelRowState current;
-        if (now) {
-            current.bounds = VoxelRowBounds(scene, index);
-            current.localToWorld = scene.LocalToWorld(index);
-            current.mesh = scene.Mesh(index);
-            current.sectionKey = VoxelSectionKey(scene, index);
-            current.tracked = true;
-            current.movable = VoxelRowMovable(scene, index);
-        }
-
-        const bool same =
-            remembered.tracked == now && remembered.movable == current.movable &&
-            (!now || (row < rowCount && scene.DirtyFrame(index) <= state.seenSceneFrame) ||
-             (remembered.localToWorld == current.localToWorld && remembered.mesh == current.mesh &&
-              remembered.sectionKey == current.sectionKey));
-        if (!same) {
+        const VoxelRowState current =
+            row < rowCount ? MakeVoxelRowState(scene, renderer_->Meshes(), index) : VoxelRowState{};
+        const bool now = current.tracked;
+        if (!remembered.HasSameVoxels(current)) {
             // 옛 상자는 옛 층에서, 새 상자는 새 층에서 다시 만든다(36.6c절 BW5c).
             if (remembered.tracked) {
                 (remembered.movable ? state.moving : state.clipmap)

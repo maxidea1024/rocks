@@ -174,6 +174,7 @@ struct RenderInstanceDesc {
     // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명). Particles는 비운다.
     Span<const RenderMaterialId> sectionMaterials;
     // 그리지 않는 section의 번호다(RenderSectionVisibilityUpdate로 끈 것과 같다). 장면이 복사한다.
+    // Particles는 비운다.
     Span<const uint32> hiddenSections;
 };
 
@@ -216,7 +217,9 @@ struct RenderInstanceBoundsUpdate {
 };
 
 // 인스턴스 section 하나의 그리기를 끄고 켠다(Docs/Design/DynamicMesh 4.4절). 끈 section은 모든
-// pass에서 빠진다(그림자·선택 포함). 처음 상태는 RenderInstanceDesc::hiddenSections가 정한다.
+// pass에서 빠진다(그림자·선택 포함). 미리 구운 거리장은 메시에 하나라 나누지 못한다. 거리장이 있는
+// 메시는 다른 불투명 section이 보이는 동안 거리장 그림자와 AO에 끈 section도 남는다. 처음 상태는
+// RenderInstanceDesc::hiddenSections가 정한다.
 struct RenderSectionVisibilityUpdate {
     RenderInstanceId instance;
     uint32 section = 0;

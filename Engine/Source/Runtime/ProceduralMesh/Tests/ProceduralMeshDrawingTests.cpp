@@ -76,6 +76,25 @@ struct DrawBench {
         return rig.world->With<ProceduralMeshComponent>(component, change).IsOk();
     }
 
+    // World를 allocator로 다시 만든다. Begin 앞에 부른다. World는 allocator보다 먼저 끝나야 하므로
+    // 시험이 끝날 때 rig.world를 비운다.
+    bool UseWorldAllocator(Allocator& allocator) noexcept {
+        rig.world.Reset();
+        WorldDesc desc;
+        desc.name = "ProceduralMeshDrawing";
+        desc.context = {0x50524f44, 1};
+        desc.timeStep = {StepSeconds, 0.25, 8};
+        desc.kind = WorldKind::Game;
+        desc.subsystems = Span<const WorldSubsystemType>(rig.subsystems, SceneRigSubsystemCount);
+        auto made = UniquePtr<World>::TryMake(rig.allocator, allocator, rig.types, desc);
+        if (!made) {
+            return false;
+        }
+
+        rig.world = Move(made.Value());
+        return true;
+    }
+
     bool CreateQuad(int32 index, const Quad& quad) noexcept {
         return Edit([&](ProceduralMeshComponent& mesh) noexcept {
             return mesh.CreateMeshSection(index, quad.Streams(), Span<const uint32>(QuadIndices));
@@ -430,17 +449,7 @@ TEST(ProceduralMeshDrawing_FailedUpdateRebuilds) {
     SystemAllocator system;
     rocks::test::NFailAllocator failing(system);
     DrawBench bench;
-    // World만 실패하는 allocator로 다시 만든다.
-    bench.rig.world.Reset();
-    WorldDesc desc;
-    desc.name = "ProceduralMeshDrawing";
-    desc.context = {0x50524f44, 1};
-    desc.timeStep = {StepSeconds, 0.25, 8};
-    desc.kind = WorldKind::Game;
-    desc.subsystems = Span<const WorldSubsystemType>(bench.rig.subsystems, SceneRigSubsystemCount);
-    auto made = UniquePtr<World>::TryMake(bench.rig.allocator, failing, bench.rig.types, desc);
-    REQUIRE(made);
-    bench.rig.world = Move(made.Value());
+    REQUIRE(bench.UseWorldAllocator(failing));
     REQUIRE(bench.Begin());
     REQUIRE(bench.CreateQuad(0, Quad(0.0f, 0.0f)));
     REQUIRE(bench.Frame());
@@ -460,8 +469,66 @@ TEST(ProceduralMeshDrawing_FailedUpdateRebuilds) {
     REQUIRE(bench.Frame());
     REQUIRE(bench.Drawn() && bench.Drawn() != second);
     CHECK(DrawnMesh(*bench.Drawn()).Position(0) == Vec3(0.0f, 0.0f, 60.0f));
-    // World가 실패하는 allocator보다 먼저 끝난다.
     bench.rig.world.Reset();
+}
+
+// 메시를 만들지 못하면 한 번 알리고, 정점이나 보이기만 바꿔도 다시 만들어 본다.
+TEST(ProceduralMeshDrawing_FailedBuildsAreTriedAgain) {
+    for (const bool moves : {true, false}) {
+        SystemAllocator system;
+        rocks::test::NFailAllocator failing(system);
+        LogCounts logs;
+        DrawBench bench;
+        REQUIRE(logs.ready && bench.UseWorldAllocator(failing));
+        REQUIRE(bench.Begin());
+        REQUIRE(bench.CreateQuad(0, Quad(0.0f, 0.0f)) && bench.CreateQuad(1, Quad(20.0f, 0.0f)));
+        REQUIRE(bench.Frame());
+        REQUIRE(bench.Drawn());
+
+        // 프레임에서 몇 번째 할당이 메시의 것인지는 정해 두지 않고, 그려지지 않을 때까지 옮긴다.
+        constexpr uint32 MaxAttempts = 64;
+        const uint32 before = logs.Errors();
+        uint32 attempt = 1;
+        for (; attempt <= MaxAttempts && bench.Drawn(); ++attempt) {
+            REQUIRE(bench.CreateQuad(0, Quad(0.0f, static_cast<float>(attempt))));
+            failing.FailOnAttempt(attempt);
+            // 다른 할당이 실패해 프레임을 만들지 못할 수도 있다. 그러면 다음 프레임에 다시 싣는다.
+            const bool built = bench.rig.Frame(bench.frame);
+            failing.DisableFailure();
+            bench.rig.connection->Commit(built);
+            REQUIRE(bench.rig.Settle());
+        }
+
+        REQUIRE(!bench.Drawn());
+        CHECK(logs.Errors() == before + 1);
+        if (moves) {
+            REQUIRE(bench.MoveQuad(0, Quad(0.0f, 90.0f)));
+        } else {
+            REQUIRE(bench.Show(1, false));
+        }
+
+        REQUIRE(bench.Frame());
+        REQUIRE(bench.Drawn());
+        CHECK(bench.Drawn()->IsSectionVisible(1) == moves);
+        CHECK(!moves || DrawnMesh(*bench.Drawn()).Position(0) == Vec3(0.0f, 0.0f, 90.0f));
+        CHECK(logs.Errors() == before + 1);
+        bench.rig.world.Reset();
+    }
+}
+
+// 정점을 바꾼 뒤에 렌더 연결을 떼었다 붙이면 지금 정점으로 다시 그린다.
+TEST(ProceduralMeshDrawing_ReattachedScenesDrawTheLatestVertices) {
+    DrawBench bench;
+    REQUIRE(bench.Begin());
+    REQUIRE(bench.CreateQuad(0, Quad(0.0f, 0.0f)) && bench.Frame());
+    REQUIRE(bench.MoveQuad(0, Quad(0.0f, 30.0f)) && bench.Frame());
+    REQUIRE(bench.rig.scene->AttachConnection(nullptr));
+    REQUIRE(bench.rig.world->Tick(StepSeconds));
+    REQUIRE(bench.rig.scene->AttachConnection(bench.rig.connection.Get()));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Drawn());
+    CHECK(DrawnMesh(*bench.Drawn()).Position(0) == Vec3(0.0f, 0.0f, 30.0f));
+    REQUIRE(bench.changes->adds.Size() == 1);
 }
 
 } // namespace procedural_mesh_drawing_tests_file

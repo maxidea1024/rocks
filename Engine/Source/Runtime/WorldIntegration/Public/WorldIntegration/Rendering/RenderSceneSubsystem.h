@@ -694,7 +694,7 @@ private:
     // 실을 수 있는 최대 수만큼 자리를 잡는다. 오류: arena 할당 실패.
     Result<void> AllocateSceneMeshChanges(FrameArena& arena, SceneMeshChanges& out) const noexcept;
     // 렌더러가 모르는 변경을 싣는다. primitive는 추가가 갔거나 이번에 실린다.
-    static void AppendSceneMeshChanges(Primitive& primitive, SceneMeshChanges& out) noexcept;
+    void AppendSceneMeshChanges(Primitive& primitive, SceneMeshChanges& out) const noexcept;
     // mesh에서 꺼져 있는 section의 번호다. 오류: arena 할당 실패.
     static Result<Span<const uint32>> HiddenSections(FrameArena& arena,
                                                      const SceneMesh& mesh) noexcept;

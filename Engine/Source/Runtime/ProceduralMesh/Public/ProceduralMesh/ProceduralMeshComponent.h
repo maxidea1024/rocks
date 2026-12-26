@@ -28,7 +28,8 @@ struct ProceduralCollisionShape;
 // UProceduralMeshComponent — Docs/Design/DynamicMesh 4장). 메시는 번호가 붙은 구간으로 나뉘고, 구간
 // 번호가 머티리얼 슬롯 번호다(SetMaterial).
 //
-// 그리기: 구간의 모양을 바꾸면 그 프레임에 새 모양으로 바뀐다. 길이가 0이거나 유한하지 않은 법선과
+// 그리기: 구간의 모양을 바꾸면 그 프레임에 새 모양으로 바뀐다. 새로 쓰는 머티리얼의 셰이더를
+// 기다리는 동안은 앞 모양을 그린다. 길이가 0이거나 유한하지 않은 법선과
 // 접선은 고쳐 그리고 Warning을 한 번 남긴다. 저장한 값은 그대로다.
 //
 // 충돌: collisionEnabled인 구간의 삼각형이 메시 충돌 하나가 되고, AddCollisionConvexMesh로 넣은

@@ -1,3 +1,4 @@
+#include "MeshDistanceFieldTestData.h"
 #include "RendererTestMaterials.h"
 
 #include <Base/InitializerList.h>
@@ -9,6 +10,7 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/VoxelConeTracingGpu.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
@@ -244,13 +246,83 @@ TEST(RenderScene_SectionVisibilityViolationsAreIgnored) {
 TEST(RenderMeshDesc_DynamicVerticesNeedAPlainMesh) {
     TestMesh mesh(true);
     CHECK(render::ValidateRenderMeshDesc(mesh.desc).IsOk());
-    const render::RenderMeshCardsDesc cards;
-    mesh.desc.cards = &cards;
-    CHECK(render::ValidateRenderMeshDesc(mesh.desc).Error() == ErrorCode::InvalidArgument);
-    mesh.desc.cards = nullptr;
-    const render::RenderMeshDistanceFieldDesc distanceField;
+    SystemAllocator allocator;
+    distance_field_test::Field field(allocator);
+    REQUIRE(field.BuildSphere(50.0, 0.8, 4, 1));
+    const render::RenderMeshDistanceFieldDesc distanceField = field.Desc(nullptr);
     mesh.desc.distanceField = &distanceField;
     CHECK(render::ValidateRenderMeshDesc(mesh.desc).Error() == ErrorCode::InvalidArgument);
+    // 정점이 바뀌지 않는 메시면 같은 거리장을 가질 수 있다.
+    mesh.desc.hasDynamicVertices = false;
+    CHECK(render::ValidateRenderMeshDesc(mesh.desc).IsOk());
+}
+
+// 한 packet에 실린 추가, 변환, bounds, section 보이기가 차례로 적용된다.
+TEST(RenderScene_OnePacketCarriesEveryDynamicMeshChange) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const render::RenderMaterialId materials[] = {renderer_test::DrawMaterialId,
+                                                  renderer_test::DrawMaterialId,
+                                                  renderer_test::DrawMaterialId};
+    render::RenderInstanceAdd adds[1];
+    adds[0].id = Instance(2);
+    adds[0].desc.mesh = MeshId(0);
+    adds[0].desc.sectionMaterials = materials;
+    const uint32 hidden[] = {0};
+    adds[0].desc.hiddenSections = hidden;
+    const render::RenderInstanceTransform transforms[] = {
+        {Instance(0), Mat4d::Translation(Vec3d(0.0, 500.0, 0.0)), Vec3d(0.0, 500.0, 0.0), false}};
+    const RenderInstanceBoundsUpdate bounds[] = {
+        {Instance(0), Bounds(Vec3d(0.0, 0.0, 30.0), 80.0)},
+        {Instance(2), Bounds(Vec3d(0.0, 0.0, -20.0), 10.0)}};
+    const RenderSectionVisibilityUpdate visibility[] = {{Instance(2), 0, true},
+                                                        {Instance(2), 1, false}};
+    RendererFramePacket packet;
+    packet.changes.adds = adds;
+    packet.changes.transforms = transforms;
+    packet.changes.boundsUpdates = bounds;
+    packet.changes.sectionVisibility = visibility;
+    REQUIRE(rig.Apply(packet));
+    CHECK(rig.scene->ContractViolations() == 0);
+    CHECK(rig.scene->WorldBounds(0).origin == Vec3d(0.0, 500.0, 30.0));
+    CHECK(rig.scene->WorldBounds(0).boxExtent == Vec3d(80.0, 80.0, 80.0));
+    CHECK(rig.scene->WorldBounds(2).origin == Vec3d(0.0, 0.0, -20.0));
+    CHECK(rig.Drawn(2) == 0b101);
+}
+
+// voxel 간접광은 정점이 바뀐 행을 다시 만든다. bounds가 같아도 안의 모양이 다를 수 있다.
+TEST(RenderScene_DynamicVerticesMakeNewVoxels) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const auto read = [&](uint32 row) noexcept {
+        return render::MakeVoxelRowState(*rig.scene, rig.renderer.Meshes(), row);
+    };
+    const render::VoxelRowState moving = read(0);
+    const render::VoxelRowState fixed = read(1);
+    CHECK(moving.tracked && fixed.tracked && fixed.vertexFrame == 0);
+
+    RendererFramePacket nothing;
+    REQUIRE(rig.Apply(nothing));
+    CHECK(read(0).HasSameVoxels(moving) && read(1).HasSameVoxels(fixed));
+
+    const RenderInstanceBoundsUpdate same[] = {{Instance(0), Bounds(Vec3d(), 50.0)}};
+    render::VoxelRowState last = moving;
+    for (uint32 repeat = 0; repeat < 2; ++repeat) {
+        RendererFramePacket packet;
+        packet.changes.boundsUpdates = same;
+        REQUIRE(rig.Apply(packet));
+        const render::VoxelRowState next = read(0);
+        CHECK(!next.HasSameVoxels(last) && read(1).HasSameVoxels(fixed));
+        last = next;
+    }
+
+    // 끈 section은 voxel에서도 빠지고, 모두 끄면 행이 없는 것과 같다.
+    const RenderSectionVisibilityUpdate one[] = {{Instance(1), 0, false}};
+    REQUIRE(rig.Show(one));
+    CHECK(read(1).tracked && !read(1).HasSameVoxels(fixed));
+    const RenderSectionVisibilityUpdate rest[] = {{Instance(1), 1, false}, {Instance(1), 2, false}};
+    REQUIRE(rig.Show(rest));
+    CHECK(!read(1).tracked && read(1).HasSameVoxels(render::VoxelRowState{}));
 }
 
 } // namespace dynamic_mesh_scene_tests_file
