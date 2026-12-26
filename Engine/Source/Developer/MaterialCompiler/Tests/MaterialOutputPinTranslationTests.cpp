@@ -8,6 +8,8 @@
 #include <MaterialSchema/Nodes/Math/OperatorProperties.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceSlabProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceSlabProperties.h>
 
 #include "MaterialGraphFixture.h"
 
@@ -609,7 +611,8 @@ TEST(MaterialOutputPins_ShadingModelErrorKeepsPinErrors) {
 }
 
 // 모델을 모르면 한 모델에서만 쓰는 핀도 읽는다. DefaultLit으로 짐작하면 그 핀의 오류를 놓치고
-// 쓰지 않는 핀이라는 경고를 잘못 낸다.
+// 쓰지 않는 핀이라는 경고를 잘못 낸다. BaseColor는 Unlit이 섞이면 쓰지 않는 핀이 되므로, 모으는
+// 모델에서 Unlit을 빼는 것도 본다.
 TEST(MaterialOutputPins_UnknownShadingModelReadsModelPins) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -623,7 +626,7 @@ TEST(MaterialOutputPins_UnknownShadingModelReadsModelPins) {
 
         return count;
     };
-    const StringView pins[] = {"SubsurfaceColor", "CustomData0", "CustomData1"};
+    const StringView pins[] = {"BaseColor", "SubsurfaceColor", "CustomData0", "CustomData1"};
     GraphFixture broken(env);
     const Guid add = AddMismatchedAdd(broken);
     broken.Connect(add, "Result", OutputNodeId, "ShadingModel");
@@ -789,6 +792,85 @@ TEST(MaterialOutputPins_DomainNodeAndOperatorErrorsAreAllReported) {
                    HasErrorAt(out, MaterialDiagnosticCode::TypeMismatch, slabs[index])));
         }
     }
+}
+
+// 연산은 입력 하나가 실패해도 나머지 입력이 내는 오류를 잃지 않는다: 선행 없는 표면의 늦은 진단,
+// 표면이 아닌 입력, 받지 않는 종류의 자식.
+TEST(MaterialOutputPins_OperatorKeepsOtherInputErrors) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    // specular profile이 선행이라 결과에 닿으면 PrerequisiteMissing인 slab이다.
+    const auto addPending = [&env](GraphFixture& fixture) noexcept {
+        SurfaceSlabProperties properties;
+        properties.specularProfile.assetId = AssetId{Guid{7, 7}};
+        return fixture.Add("Material.SurfaceSlab", env.Save(properties));
+    };
+    const auto addBroken = [](GraphFixture& fixture, Guid boolean) noexcept {
+        const Guid slab = fixture.Add("Material.SurfaceSlab");
+        fixture.Connect(boolean, "Result", slab, "EmissiveColor");
+        return slab;
+    };
+
+    GraphFixture mix(env);
+    const Guid pending = addPending(mix);
+    const Guid broken = addBroken(mix, AddBoolean(mix));
+    const Guid mixed = mix.Add("Material.SurfaceHorizontalMix");
+    mix.Connect(pending, "Result", mixed, "Background");
+    mix.Connect(broken, "Result", mixed, "Foreground");
+    mix.Connect(mixed, "Result", OutputNodeId, "Surface");
+    REQUIRE(mix.ready);
+    MaterialTranslation out(env.allocator);
+    REQUIRE(Translate(mix, Traits(), out));
+    CHECK(CountErrors(out) == 2);
+    CHECK(HasErrorAt(out, MaterialDiagnosticCode::PrerequisiteMissing, pending));
+    CHECK(HasErrorAt(out, MaterialDiagnosticCode::TypeMismatch, broken));
+
+    MaterialTraitsDesc decalTraits = Traits();
+    decalTraits.domain = MaterialDomain::DeferredDecal;
+    decalTraits.blendMode = BlendMode::Translucent;
+    GraphFixture decal(env);
+    const Guid decalPending = addPending(decal);
+    const Guid toDecal = decal.Add("Material.SurfaceToDecal");
+    decal.Connect(decalPending, "Result", toDecal, "DecalMaterial");
+    decal.Connect(AddBoolean(decal), "Result", toDecal, "Coverage");
+    decal.Connect(toDecal, "Result", OutputNodeId, "Surface");
+    REQUIRE(decal.ready);
+    MaterialTranslation decalOut(env.allocator);
+    REQUIRE(Translate(decal, decalTraits, decalOut));
+    CHECK(CountErrors(decalOut) == 2);
+    CHECK(HasErrorAt(decalOut, MaterialDiagnosticCode::PrerequisiteMissing, decalPending));
+    CHECK(HasErrorAt(decalOut, MaterialDiagnosticCode::TypeMismatch, toDecal));
+
+    // 첫 자식이 실패해도 둘째 자식이 표면이 아니라는 오류가 난다.
+    GraphFixture values(env);
+    const Guid boolean = AddBoolean(values);
+    const Guid first = addBroken(values, boolean);
+    const Guid layer = values.Add("Material.SurfaceVerticalLayer");
+    values.Connect(first, "Result", layer, "Top");
+    values.Connect(boolean, "Result", layer, "Base");
+    values.Connect(layer, "Result", OutputNodeId, "Surface");
+    REQUIRE(values.ready);
+    MaterialTranslation valueOut(env.allocator);
+    REQUIRE(Translate(values, Traits(), valueOut));
+    CHECK(CountErrors(valueOut) == 2);
+    CHECK(HasErrorAt(valueOut, MaterialDiagnosticCode::TypeMismatch, first));
+    CHECK(HasErrorAt(valueOut, MaterialDiagnosticCode::TypeMismatch, layer));
+
+    // 매개변수가 실패해도 받지 않는 종류의 자식을 진단한다.
+    GraphFixture nested(env);
+    const Guid inner = nested.Add("Material.SurfaceToDecal");
+    nested.Connect(nested.Add("Material.SurfaceSlab"), "Result", inner, "DecalMaterial");
+    const Guid outer = nested.Add("Material.SurfaceHorizontalMix");
+    nested.Connect(inner, "Result", outer, "Background");
+    nested.Connect(nested.Add("Material.SurfaceSlab"), "Result", outer, "Foreground");
+    nested.Connect(AddBoolean(nested), "Result", outer, "Mix");
+    nested.Connect(outer, "Result", OutputNodeId, "Surface");
+    REQUIRE(nested.ready);
+    MaterialTranslation nestedOut(env.allocator);
+    REQUIRE(Translate(nested, decalTraits, nestedOut));
+    CHECK(CountErrors(nestedOut) == 2);
+    CHECK(HasErrorAt(nestedOut, MaterialDiagnosticCode::TypeMismatch, outer));
+    CHECK(HasErrorAt(nestedOut, MaterialDiagnosticCode::UnsupportedCapability, outer));
 }
 
 } // namespace material_output_pin_translation_tests_file

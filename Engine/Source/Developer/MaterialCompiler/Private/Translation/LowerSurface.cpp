@@ -1128,10 +1128,11 @@ Result<void> LowerSurfaceToDecal(LoweringContext& context) noexcept {
         return Result<void>::Failure(!child ? child.Error() : coverage.Error());
     }
 
-    if (!complete) {
+    if (record.children[0] == NoIrValue) {
         return Result<void>::Success();
     }
 
+    // 늦은 진단 자리 값은 결과에 닿아야 진단되므로, Coverage가 실패했어도 넘긴다.
     if (context.Builder().Value(record.children[0]).op == IrOp::Pending) {
         return context.Output("Result", record.children[0]);
     }
@@ -1148,6 +1149,10 @@ Result<void> LowerSurfaceToDecal(LoweringContext& context) noexcept {
         return context.Error(MaterialDiagnosticCode::UnsupportedCapability, "DecalMaterial",
                              "Surface To Decal node must receive a parameter blended surface "
                              "sub tree.");
+    }
+
+    if (!complete) {
+        return Result<void>::Success();
     }
 
     record.kind = SurfaceKind::Decal;
