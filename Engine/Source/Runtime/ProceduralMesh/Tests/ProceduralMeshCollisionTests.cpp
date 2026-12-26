@@ -4,12 +4,12 @@
 #include <Base/InitializerList.h>
 #include <Collision/BodyMaterial.h>
 #include <Config/Tests/ConfigTestSupport.h>
-#include <NavDebugConfig.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavigationModule.h>
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavigationWorldSubsystem.h>
+#include <Navigation/Private/NavDebugConfig.h>
 #include <Object/PropertyPath.h>
 #include <Object/SoftObjectRef.h>
 #include <Platform/PlatformMath.h>
