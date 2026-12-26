@@ -487,3 +487,5 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
     - 명령 `asset-new`: `--asset-id=<AssetId>`(대소문자 무시). 값은 `AssetId::TryParse` 형식이고, 0 id·형식 오류·같은 인자 둘이면 사용법 오류(2)다. 대입 이름(`<속성>=<값>`)은 `--`로 시작하지 않으므로 겹치지 않는다. 출력은 지금처럼 `<logical path> <AssetId>` 한 줄이다. 명령은 서비스를 부르기 전에 타입 이름을 보므로 모르는 타입이면 id와 관계없이 `unknown type`(1)이다(서비스는 id가 클래스보다 먼저 — 둘 다 실행 실패라 결과는 같다).
     - UE: 대응이 없다(22 A2g와 같은 이유).
     - 시험(`AssetService_NewFixedId`, `AssetEdit_EngineNewFixedId`, `AssetImport_RebuildSourceHook`의 지정 id 줄, 명령 시험 `AssetCommand_NewFixedId`): 지정 id로 생성·색인·다시 연 id, 지정하지 않으면 새 id, `/Engine` 하위 폴더 생성·지운 뒤 같은 id로 다시 만들기. 거부: 색인 id 충돌(다른 마운트 포함), 열린 패키지 충돌, 색인 진단 asset 충돌(읽지 못하는 파일), 경로 점유가 id보다 먼저(별칭·색인·열린 새 패키지·디스크 파일 — 지정·미지정 id 모두), 대입 진단, 원본 재구성 실패 뒤 같은 id로 다시 만들기, 0 id·형식 오류·대문자 값·같은 인자 둘(사용법 2), asset-set은 `--asset-id`를 받지 않음, 거부 뒤 파일·열린 패키지 없음.
+28. **A2m — 번호 붙은 원본과 하나씩 읽기**: [7.1절 28](07.28-NumberedOnDemandSources.ko.md)로 나눴다(시퀀스 임포트 — 원본 수백 개, 합 수십 GB).
+29. **A2n — 임포트 미리 보기**: [7.1절 29](07.29-ImportPreview.ko.md)로 나눴다(에디터 임포트 창의 후보·처음 값, 시퀀스 짝 임포터, 파일 하나의 취소).
