@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "SourceCodeAccess", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorTexture", "EditorAudio", "EditorThumbnails", "EditorViewport", "EditorProceduralMesh"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
@@ -254,6 +254,9 @@ public abstract class TestsModule : ModuleRules
         ["GraphView"] = ["ObjectSerialization", "AssetTestFixtures", "ContentHashing"],
         // The mesh details tests (Docs/Design/MeshEditor section 8.10) open mesh packages with the editor asset session test scene of EditorBackend.
         ["EditorMesh"] = ["Animation", "AssetTestFixtures"],
+        // The static mesh draft tests (Docs/Design/DynamicMesh section 4.8) read a component of a physics world, save the asset with the
+        // editor asset session test scene of EditorBackend and build it.
+        ["EditorProceduralMesh"] = ["AssetTestFixtures", "ContentHashing", "MeshTools", "Physics", "Task"],
         // The shell autosave tests write copies of test asset packages from an editor package set (Docs/Design/RocksStrata section 32.5).
         // The shell Sparks reload test (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.98) starts a Tryout session with the EditorBackend
         // session test support and the script game service.
@@ -655,6 +658,7 @@ public abstract class TestsModule : ModuleRules
         ["EditorMaterial"] = ["AssetRuntime", "EditorFramework"],
         ["EditorTexture"] = ["AssetRuntime", "EditorFramework"],
         ["EditorThumbnails"] = ["AssetRuntime"],
+        ["EditorProceduralMesh"] = ["AssetRuntime"],
         ["AssetCooker"] = ["AssetRuntime"],
         ["EditorAssetSource"] = ["AssetRuntime"],
         ["EditorAssetSourceHost"] = ["AssetRuntime"],

@@ -106,6 +106,10 @@ public:
         return sections_.View();
     }
 
+    // 구간에 정점이 있고 위치와 정점 번호가 온전하다. 온전하지 않은 구간은 경계와 충돌에서 빠진다.
+    // 저장한 파일이 깨졌을 때만 생긴다. 빈 구간과 없는 번호도 거짓이다.
+    bool IsSectionUsable(usize index) const noexcept;
+
     // 모든 구간과 볼록체를 한 번에 바꾼다. 충돌 형상도 한 번만 다시 만든다. 온전하지 않은 구간과
     // 볼록체는 Error를 남기고 충돌과 경계에서 뺀다. 구간이 MaxMaterialSlots보다 많거나 볼록체가
     // MaxCollisionConvexes보다 많으면 CapacityExceeded다. 실패하면 두 인자도 그대로다.
@@ -133,6 +137,9 @@ public:
     Span<const ProceduralCollisionConvex> CollisionConvexMeshes() const noexcept {
         return collisionConvexes_.View();
     }
+
+    // 볼록체에 부피가 있어 충돌에 쓴다. 저장한 파일이 깨졌을 때만 거짓이다. 없는 번호도 거짓이다.
+    bool IsCollisionConvexUsable(usize index) const noexcept;
 
     // 삼각형을 단순 질의에도 쓴다(기본 참 — UE bUseComplexAsSimpleCollision). 끄면 단순 질의는
     // 볼록체만 본다.
@@ -277,7 +284,6 @@ private:
     static SectionState MeasureSection(const ProceduralMeshSection& section) noexcept;
     Result<void> CheckSectionEdit(int32 index) const noexcept;
     bool HasSection(int32 index) const noexcept;
-    bool IsSectionUsable(usize index) const noexcept;
     // 값이 있는데 쓸 수 없는 구간이면 true다.
     bool IsSectionBroken(usize index) const noexcept;
     // 쓸 수 없는 구간과 볼록체의 번호를 모은 값이다. 하나도 없으면 0이다.

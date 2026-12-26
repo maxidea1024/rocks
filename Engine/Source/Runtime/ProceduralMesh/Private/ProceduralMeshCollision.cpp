@@ -110,6 +110,11 @@ Result<void> ProceduralMeshComponent::SetCollisionConvexMeshes(
     return Result<void>::Success();
 }
 
+bool ProceduralMeshComponent::IsCollisionConvexUsable(usize index) const noexcept {
+    return index < collisionConvexes_.Size() &&
+           detail::IsSolidConvex(collisionConvexes_[index].points.View());
+}
+
 void ProceduralMeshComponent::CommitConvexes() noexcept {
     ++contentRevision_;
     RefreshCollision();

@@ -185,7 +185,7 @@ C++은 이름공간 함수로 낸다. 컴포넌트를 받는 함수는 `World`�
 | 볼록체 | 단순 충돌의 볼록 형상 |
 | `useComplexAsSimpleCollision` | 참이면 `complexity`가 `ComplexAsSimple`, 거짓이면 `Default` |
 
-- 비었거나 쓸 수 없는 구간(4.1절)과 부피 없는 볼록체는 뺀다. 쓸 수 없는 것을 뺐으면 Warning이다. 옮길 삼각형이 하나도 없으면 `NotFound`다.
+- 비었거나 쓸 수 없는 구간(4.1절)과 부피 없는 볼록체는 뺀다. 컴포넌트의 `IsSectionUsable(index)`과 `IsCollisionConvexUsable(index)`로 가린다. 그래서 그리기·충돌과 같은 규칙이다. 쓸 수 없는 것을 뺐으면 Warning이다. 옮길 삼각형이 하나도 없으면 `NotFound`다.
 - 숨긴 구간도 옮긴다. 정적 메시에는 구간을 숨기는 값이 없다(UE와 같다).
 - 정점은 컴포넌트 공간 그대로다. 컴포넌트의 배율과 위치는 굽지 않는다(UE와 같다). 저장한 에셋을 같은 자리에 같은 배율로 놓으면 겹친다.
 - 라이트맵 UV는 빌드가 만든다. 원본은 UV0이고, 넣는 채널은 옮긴 UV 채널 바로 다음이다(DMD23).
