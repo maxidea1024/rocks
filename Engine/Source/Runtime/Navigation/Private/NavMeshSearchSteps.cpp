@@ -77,9 +77,10 @@ unsigned int BestSearchNode(const dtNavMeshQuery& query, dtPolyRef endRef) noexc
     return best;
 }
 
-// 지금 node pool을 out에 옮긴다. previous는 앞 단계의 node다. pool의 번호는 탐색 동안 그대로다.
+// 지금 node pool을 out에 옮긴다. best는 가장 나은 node의 pool 번호다. previous는 앞 단계의
+// node다. pool의 번호는 탐색 동안 그대로다.
 Result<void> CollectSearchNodes(const NavMesh::State& state, const dtNavMeshQuery& query,
-                                dtPolyRef endRef, Span<const dtNode> previous,
+                                unsigned int best, Span<const dtNode> previous,
                                 NavSearchStep& out) noexcept {
     const dtNodePool& pool = *query.getNodePool();
     const int count = pool.getNodeCount();
@@ -140,7 +141,7 @@ Result<void> CollectSearchNodes(const NavMesh::State& state, const dtNavMeshQuer
         }
     }
 
-    out.best = slots[BestSearchNode(query, endRef)];
+    out.best = slots[best];
     for (int32 index = out.best; index >= 0; index = out.nodes[static_cast<usize>(index)].parent) {
         out.nodes[static_cast<usize>(index)].bestPath = true;
     }
@@ -209,6 +210,8 @@ Result<void> NavMesh::InspectSearch(const NavPathQuery& query, int32 step,
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
+    // 탐색이 끝난 node다. 비용이 같은 node가 여럿이면 heap 차례가 정하므로 결과에서 읽는다.
+    const unsigned int finalBest = detour.getNodePool()->getNodeIdx(detour.getSlicedBestNode());
     out.stepCount = stepCount;
     if (step < 0 || stepCount == 0) {
         return Result<void>::Success();
@@ -227,7 +230,16 @@ Result<void> NavMesh::InspectSearch(const NavPathQuery& query, int32 step,
         (void)detour.updateSlicedFindPath(1, nullptr);
     }
 
-    Result<void> collected = CollectSearchNodes(state, detour, input.endRef, previous.View(), out);
+    // 마지막 단계에서는 FindPath가 끝난 node를 쓴다. 마지막 갱신이 만든 node면 아직 없다.
+    const dtNodePool& pool = *detour.getNodePool();
+    unsigned int best = BestSearchNode(detour, input.endRef);
+    if (out.step + 1 == stepCount && finalBest != 0 &&
+        finalBest <= static_cast<unsigned int>(pool.getNodeCount()) &&
+        pool.getNodeAtIdx(finalBest)->flags != 0) {
+        best = finalBest;
+    }
+
+    Result<void> collected = CollectSearchNodes(state, detour, best, previous.View(), out);
     if (!collected) {
         out.Clear();
     }

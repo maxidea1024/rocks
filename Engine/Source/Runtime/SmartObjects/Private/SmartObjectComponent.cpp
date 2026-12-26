@@ -115,6 +115,11 @@ SmartObjectComponent::SetDefinition(SharedPtr<const SmartObjectTemplate> definit
         return cleared;
     }
 
+    // 비우는 통지를 들은 쪽이 에셋을 골랐다. 나중에 쓴 필드를 따른다.
+    if (!definitionAsset_.IsNull()) {
+        return Result<void>::Success();
+    }
+
     definition_ = Move(definition);
     if (active_) {
         RegisterSmartObject();
@@ -132,6 +137,9 @@ void SmartObjectComponent::OnParametersAssigned() noexcept {
     parametersAssigned_ = true;
     if (!definitionAsset_.IsNull()) {
         OnDefinitionAssigned();
+    } else {
+        // 할 일이 없다. 통지 안에서 정의를 고르는 편집이 이 붙듦을 가져가지 않게 푼다.
+        ReleaseEditEffect(EditEffect::Rebuild);
     }
 }
 

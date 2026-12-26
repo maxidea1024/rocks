@@ -72,7 +72,8 @@ public:
 
     // 코드로 만든 정의를 둔다. 에셋 참조는 비운다. World의 SmartObjectSubsystem::Dictionary()로
     // 만든 사본이어야 한다. World에 등록되어 있으면 바로, 아니면 등록할 때 Smart Object로 등록한다.
-    // 등록 실패는 Warning이다. 오류는 위와 같다.
+    // 등록 실패는 Warning이다. 참조를 비우는 통지를 들은 쪽이 다른 에셋을 고르면 그 에셋을 쓰고
+    // definition은 버린다. 오류는 위와 같다.
     Result<void> SetDefinition(SharedPtr<const SmartObjectTemplate> definition) noexcept;
 
     // 로드했거나 코드가 둔 정의다. 없으면 비었다. 등록한 동안 에셋을 다시 저장하면 다음에 등록할

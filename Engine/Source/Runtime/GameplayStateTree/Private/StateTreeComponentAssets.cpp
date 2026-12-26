@@ -103,15 +103,21 @@ StateTreeComponent::SetStateTreeReference(const StateTreeSoftReference& referenc
         return written;
     }
 
+    // 통지를 들은 쪽이 다시 편집했어도 지금 필드를 읽으므로 그 편집까지 끝난다.
+    treeEdited_ = false;
     ReloadTree();
     StartIfWaiting();
     return Result<void>::Success();
 }
 
 Result<void> StateTreeComponent::WriteStateTree(const StateTreeSoftReference& reference) noexcept {
-    // Apply가 treeEdited_를 켰으면 값은 바뀌었다.
+    // 앞의 편집은 새 값이 대신한다. 통지 안에서 한 편집은 treeEdited_를 다시 켜고 flush나 다음
+    // 시작이 다시 로드한다.
     const bool pending = treeEdited_;
+    const bool reloadWaited = treeReloadWaits_;
     treeEdited_ = false;
+    treeReloadWaits_ = false;
+    treeWritten_ = false;
     writingTree_ = true;
     HoldEditEffect(EditEffect::Rebuild);
     Result<void> assigned = AssignStateTree(reference);
@@ -119,8 +125,9 @@ Result<void> StateTreeComponent::WriteStateTree(const StateTreeSoftReference& re
 
     writingTree_ = false;
     if (!assigned) {
-        if (!treeEdited_) {
+        if (!treeWritten_) {
             treeEdited_ = pending;
+            treeReloadWaits_ = reloadWaited;
             return assigned;
         }
 
@@ -128,8 +135,6 @@ Result<void> StateTreeComponent::WriteStateTree(const StateTreeSoftReference& re
     }
 
     // 부른 쪽이 tree를 바꾼다.
-    treeEdited_ = false;
-    treeReloadWaits_ = false;
     return Result<void>::Success();
 }
 
@@ -208,12 +213,13 @@ Result<void> StateTreeComponent::ReplaceOverrides(
     }
 
     overridesEdited_ = false;
+    overridesWritten_ = false;
     HoldEditEffect(EditEffect::Rebuild);
     Result<void> assigned = AssignLinkedStateTreeOverrides(overrides);
     ReleaseEditEffect(EditEffect::Rebuild);
 
     if (!assigned) {
-        if (!overridesEdited_) {
+        if (!overridesWritten_) {
             overridesEdited_ = pending;
             return assigned;
         }
@@ -221,7 +227,14 @@ Result<void> StateTreeComponent::ReplaceOverrides(
         WarnFieldNotify(assigned.Error());
     }
 
-    overridesEdited_ = false;
+    // 통지 안에서 다시 편집했으면 same이 지금 표와 맞지 않는다. 모두 다시 로드한다.
+    if (overridesEdited_) {
+        overridesApplied_ = false;
+        ReloadEditedOverrides();
+        StartIfWaiting();
+        return Result<void>::Success();
+    }
+
     for (usize index = 0; index < overrideTrees_.Size(); ++index) {
         if (!same[index]) {
             ReleaseSlot(OverrideSlot(index));
@@ -611,14 +624,18 @@ void StateTreeComponent::StartIfWaiting() noexcept {
 // --- 필드 편집(12.11절) ---
 
 void StateTreeComponent::OnTreeFieldAssigned() noexcept {
-    treeEdited_ = true;
-    treeReloadWaits_ = false;
-    DeferEditEffect(EditEffect::Rebuild);
+    treeWritten_ = true;
+    if (DeferEditEffect(EditEffect::Rebuild)) {
+        treeEdited_ = true;
+        treeReloadWaits_ = false;
+    }
 }
 
 void StateTreeComponent::OnOverridesFieldAssigned() noexcept {
-    overridesEdited_ = true;
-    DeferEditEffect(EditEffect::Rebuild);
+    overridesWritten_ = true;
+    if (DeferEditEffect(EditEffect::Rebuild)) {
+        overridesEdited_ = true;
+    }
 }
 
 void StateTreeComponent::ReloadTree() noexcept {
