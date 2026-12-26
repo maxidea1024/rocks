@@ -234,6 +234,11 @@ Result<void> AssetImportOptionsView::BuildSequence(usize fileCount) noexcept {
 
     auto built = check.Value()->TryAddChild(checkLabel.Value());
     if (built) {
+        built = check.Value()->SetState(sequence_ ? ui::CheckState::Checked
+                                                  : ui::CheckState::Unchecked);
+    }
+
+    if (built) {
         built = ui::SetTextToolTip(*check.Value(), allocator_, shaper_,
                                    ImportOptionsSequenceToolTipText);
     }

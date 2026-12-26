@@ -8,6 +8,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/TextComboBox.h>
 
 // Asset Browser 본체의 임포트 창 self-test 검사다(Docs/Design/RocksStrata 23.10절 9).
@@ -167,7 +168,8 @@ bool AssetBrowserView::CheckImportOptions(const PanelSelfCheckContext& context) 
                "the import options window is captured");
     }
 
-    expect(view->PathShown() == OptionsCheckSequencePath && view->IsSequence(),
+    expect(view->PathShown() == OptionsCheckSequencePath && view->IsSequence() &&
+               view->SequenceCheck()->GetState() == ui::CheckState::Checked,
            "the import options window starts with the sequence");
     expect(view->Choose(OptionsCheckFirstChannel, 0).IsOk() &&
                prompter_->OpenDialog()->PressButton(OptionsCheckImportButton).Error() ==

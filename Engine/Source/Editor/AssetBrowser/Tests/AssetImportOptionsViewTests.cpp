@@ -153,6 +153,8 @@ TEST(AssetImportOptionsView_ShowsAndChanges) {
 
     CHECK(view.HeadingShown() == "Import animation" && view.PathShown() == "/Game/Smoke" &&
           view.IsSequence() && view.CanImport());
+    REQUIRE(view.SequenceCheck() != nullptr);
+    CHECK(view.SequenceCheck()->GetState() == ui::CheckState::Checked);
     REQUIRE(view.ComboAt(FormatRow) != nullptr && view.ComboAt(SourceRow) != nullptr &&
             view.ComboAt(2) == nullptr);
     CHECK(view.ComboAt(FormatRow)->SelectedText() == "Unorm8" &&
