@@ -13,3 +13,5 @@
 #define VIEW_FLAG_RADIA_GATHER 512
 // 이 view가 겉층의 거친 굴절을 저장하고 흐린다(C++ ViewFlagLayeredRoughRefraction — LayeredSurface 11.2절).
 #define VIEW_FLAG_LAYERED_ROUGH_REFRACTION 1024
+// 이 view의 직접광이 거친 확산(DiffuseRough)을 쓴다(C++ ViewFlagRoughDiffuse — LayeredSurface 12.1절).
+#define VIEW_FLAG_ROUGH_DIFFUSE 2048

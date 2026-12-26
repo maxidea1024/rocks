@@ -87,7 +87,8 @@ void LayeredSlabBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaL
     if (area.NoL > 0.0) {
         const LayeredSlab slab = shading.slab;
         const float weight = area.falloff * area.NoL;
-        diffuse = DiffuseLambert(shading.diffuseColor);
+        diffuse = ForwardDiffuse(shading.diffuseColor, shading.roughness, InitForwardBxDFContext(N, V, area.specularL),
+                                 area);
         if (LayeredScatterKind(slab.state) == LayeredScatterSimpleVolume) {
             // 등방으로 잰 알베도에 위상 함수의 방향성만 곱한다.
             const float3 meanFreePath = slab.meanFreePath * LayeredCentimeterToMeter;

@@ -795,6 +795,9 @@ inline constexpr uint32 ViewFlagRadiaGather = 1u << 9;
 // View 상수 viewFlags bit: 이 view가 겉층의 거친 굴절을 저장하고 흐린다(LayeredSurface 11.2절, HLSL
 // VIEW_FLAG_LAYERED_ROUGH_REFRACTION).
 inline constexpr uint32 ViewFlagLayeredRoughRefraction = 1u << 10;
+// View 상수 viewFlags bit: 이 view의 직접광이 거친 확산을 쓴다(LayeredSurface 12.1절, HLSL
+// VIEW_FLAG_ROUGH_DIFFUSE).
+inline constexpr uint32 ViewFlagRoughDiffuse = 1u << 11;
 
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.

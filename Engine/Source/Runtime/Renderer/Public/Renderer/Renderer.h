@@ -250,6 +250,8 @@ struct RendererDesc {
     RoughRefractionSettings roughRefraction{};
     // 겉층의 거친 굴절 설정(LayeredSurface 11.2절 — render.layered_surface.rough_refraction*)이다.
     LayeredRoughRefractionSettings layeredRoughRefraction{};
+    // 직접광이 거친 확산을 쓰는가(LayeredSurface 12.1절 — render.material.rough_diffuse)다.
+    bool roughDiffuse = false;
     // 볼륨 구름 설정(44.5a절 VC1 — VolumetricCloudSettingsFromCVars)이다.
     VolumetricCloudSettings volumetricCloud{};
     // 이종 볼륨 설정(47.5a절 HV1 — HeterogeneousVolumeSettingsFromCVars)이다.
@@ -1264,6 +1266,7 @@ private:
     LightShaftSettings lightShaft_;
     RoughRefractionSettings roughRefraction_;
     LayeredRoughRefractionSettings layeredRoughRefraction_;
+    bool roughDiffuse_ = false;
     VolumetricCloudSettings volumetricCloud_;
     // 지원하지 않는 볼륨 렌더 타깃 방식(2·3)을 0으로 그림을 알렸는가(Warning 한 번 — 44.5c절)다.
     // 빈 노출 커브 LUT 범위를 알렸는가(Warning 한 번 — 51.4.6절 PP1f2)다.

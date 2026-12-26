@@ -468,6 +468,12 @@ constinit CVar<float> LayeredRoughRefractionBlurScaleVar =
               "(UE r.Substrate.OpaqueMaterialRoughRefraction.BlurScale).")
         .Range(0.0f, 100.0f);
 
+constinit CVar<bool> RoughDiffuseVar =
+    cvar::Var("render.material.rough_diffuse", false)
+        .Help("Light rough surfaces with a diffuse term that follows their roughness instead of "
+              "Lambert, which flattens them and brightens their edges (UE r.Material.RoughDiffuse "
+              "and r.Substrate.RoughDiffuse).");
+
 constinit CVar<int32> SsrQualityVar =
     cvar::Var("render.ssr.quality", static_cast<int32>(DefaultScreenSpaceReflectionQuality))
         .Help("Highest screen space reflection quality, 0 turns it off (UE r.SSR.Quality).")
@@ -607,8 +613,8 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::RefractionBlurVar, cvars::RefractionBlurMaxScreenPercentVar,
         cvars::RefractionBlurTemporalVar, cvars::RefractionBlurMaxLuminanceVar,
         cvars::RefractionBlurDitheringVar, cvars::LayeredRoughRefractionVar,
-        cvars::LayeredRoughRefractionBlurScaleVar, cvars::SsrQualityVar, cvars::SsrTemporalVar,
-        cvars::SsrForwardIntensityVar, cvars::RectLightAtlasMaxResolutionVar,
+        cvars::LayeredRoughRefractionBlurScaleVar, cvars::RoughDiffuseVar, cvars::SsrQualityVar,
+        cvars::SsrTemporalVar, cvars::SsrForwardIntensityVar, cvars::RectLightAtlasMaxResolutionVar,
         cvars::IesAtlasResolutionVar, cvars::IesAtlasMaxProfileCountVar,
         cvars::LightFunctionAtlasVar, cvars::LightFunctionMaxLightCountVar,
         cvars::LightMinScreenRadiusVar, cvars::LightMaxDrawDistanceScaleVar,
@@ -643,6 +649,7 @@ RendererSystemSettings RendererSystemSettingsFromCVars() noexcept {
     settings.roughRefraction.dithering = cvars::RefractionBlurDitheringVar.Get();
     settings.layeredRoughRefraction.enabled = cvars::LayeredRoughRefractionVar.Get();
     settings.layeredRoughRefraction.blurScale = cvars::LayeredRoughRefractionBlurScaleVar.Get();
+    settings.roughDiffuse = cvars::RoughDiffuseVar.Get();
     settings.heterogeneousVolume = HeterogeneousVolumeSettingsFromCVars();
     settings.translucencyLightingVolume = TranslucencyLightingVolumeSettingsFromCVars();
     settings.debugPrint = DebugPrintSettingsFromCVars();

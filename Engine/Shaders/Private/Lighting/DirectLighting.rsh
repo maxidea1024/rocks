@@ -58,6 +58,7 @@
 #include "/Engine/Private/Shading/SubsurfaceProfileShading.rsh"
 #include "/Engine/Private/Lighting/RectLight.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Shared/ViewFlagDefinitions.h"
 #if TOON_SHADING
 #include "/Engine/Private/Shading/ToonShading.rsh"
 #endif
@@ -387,6 +388,8 @@ float ForwardSphereHorizonCosWrap(float NoL, float sinAlphaSqr) {
 
 // UE 캡슐 광원 거리 bias(GetCapsule DistBiasSqr — DeferredLightingCommon.ush:303)다.
 static const float CapsuleDistanceBiasSqr = 1.0;
+// 거친 확산이 Lambert로 돌아가는 광원 크기(cm)다(UE SizeFadesOutDiffuseMicroRefl).
+static const float RoughDiffuseFadeSize = 20.0;
 
 // UE FAreaLight의 구·선 광원 몫(CapsuleLightIntegrate.ush CreateAreaLight — Docs/Design/Renderer 32.14절 RS9e1)이다.
 // diffuseL은 확산 쪽 대표 방향(선 광원이면 두 끝 방향의 평균), specularL은 반사 쪽 방향(선 광원이면 반사 광선에 가장
@@ -403,6 +406,8 @@ struct ForwardAreaLight {
     // 모델은 반사를 사각형 적분으로 바꾼다.
     bool isRect;
     RectLightRect rect;
+    // 거친 확산의 거칠기에 곱하는 무게다(UE DiffuseMicroReflWeight). 큰 광원일수록 0에 가깝다.
+    float roughDiffuseWeight;
     // 확산·투과 몫에 곱하는 광원 색(UE FalloffColor — rect source texture, 아니면 1)이다. LTC 반사는 자기
     // 방향으로 따로 읽는다.
     float3 falloffColor;
@@ -444,6 +449,7 @@ ForwardAreaLight MakeForwardAreaLight(float3 toLight, ForwardLight light, float3
     area.lineCosSubtended = 1.0;
     area.isRect = false;
     area.rect = EmptyRectLightRect();
+    area.roughDiffuseWeight = saturate(1.0 - max(length, light.sourceRadius) / RoughDiffuseFadeSize);
     area.falloffColor = float3(1.0, 1.0, 1.0);
     if (length > 0.0) {
         // UE LineIrradiance(CapsuleLight.ush:60–72)다.
@@ -492,6 +498,7 @@ ForwardAreaLight MakeForwardRectAreaLight(float3 toLight, ForwardLight light, fl
     area.rect = MakeRectLightRect(toLight, light.direction, light.tangent, light.sourceRadius, light.sourceLength,
                                   light.rectBarnCosAngle, light.rectBarnLength, light.rectAtlasUv,
                                   light.rectAtlasMaxMip);
+    area.roughDiffuseWeight = 0.0;
     area.falloffColor = float3(1.0, 1.0, 1.0);
     area.lineCosSubtended = 1.0;
     area.sphereSinAlpha = 0.0;
@@ -605,11 +612,26 @@ float3 ForwardDiffuseBurley2012(float3 diffuseColor, float roughness, float NoV,
     return diffuseColor * (InversePi * fdV * fdL);
 }
 
+// 이 view가 거친 확산을 쓰는가다.
+bool ForwardRoughDiffuseEnabled() {
+    return (viewFlags & VIEW_FLAG_ROUGH_DIFFUSE) != 0u;
+}
+
+// 미세면 확산이다(UE MATERIAL_ROUGHDIFFUSE — 꺼지면 Lambert). context는 구 광원 보정(SphereMaxNoH) 전의 값이다.
+float3 ForwardDiffuse(float3 diffuseColor, float roughness, ForwardBxDFContext context, ForwardAreaLight area) {
+    float3 diffuse = DiffuseLambert(diffuseColor);
+    if (ForwardRoughDiffuseEnabled()) {
+        diffuse = DiffuseRough(diffuseColor, roughness * area.roughDiffuseWeight, context.NoV, area.NoL, context.VoH);
+    }
+
+    return diffuse;
+}
+
 #if LAYERED_SLAB_SHADING
 #include "/Engine/Private/Layered/LayeredSlabShading.rsh"
 #endif
 
-// UE DefaultLitBxDF(등방·rough diffuse 없음)의 확산·반사다. closure 조명 pass에서는 slab의 바닥 lobe다.
+// UE DefaultLitBxDF(등방)의 확산·반사다. closure 조명 pass에서는 slab의 바닥 lobe다.
 void ForwardDefaultLitBxDF(ShadingParameters shading, float3 N, float3 V, ForwardAreaLight area,
                            out float3 diffuse, out float3 specular) {
 #if LAYERED_SLAB_SHADING
@@ -619,10 +641,10 @@ void ForwardDefaultLitBxDF(ShadingParameters shading, float3 N, float3 V, Forwar
     specular = float3(0.0, 0.0, 0.0);
     if (area.NoL > 0.0) {
         ForwardBxDFContext context = InitForwardBxDFContext(N, V, area.specularL);
+        const float weight = area.falloff * area.NoL;
+        diffuse = ForwardDiffuse(shading.diffuseColor, shading.roughness, context, area) * weight;
         ForwardSphereMaxNoH(context, area.sphereSinAlpha, true);
         context.NoV = saturate(abs(context.NoV) + 1e-5);
-        const float weight = area.falloff * area.NoL;
-        diffuse = DiffuseLambert(shading.diffuseColor) * weight;
         // rect는 GGX를 사각형 위에서 LTC로 적분한다(UE RectGGXApproxLTC — ShadingModels.ush:271).
         specular = area.isRect ? RectGgxApproxLtc(shading.roughness, shading.f0, N, V, area.rect)
                                : weight * ForwardSpecularGgx(shading.roughness, shading.f0, context, area);
@@ -872,7 +894,7 @@ float ApproximateHg(float cosJ, float g) {
 }
 
 // UE SubsurfaceProfileBxDF(ShadingModels.ush:592–669, 32.6.13절 RS9b2a)다: Burley 확산과 profile 반사(lobes —
-// ForwardSubsurfaceProfileLobes). rect·rough diffuse·energy 항은 Rocks에 없다(다른 모델과 같다). 투과(USE_TRANSMISSION
+// ForwardSubsurfaceProfileLobes). energy 항은 Rocks에 없다(다른 모델과 같다). 투과(USE_TRANSMISSION
 // — 32.6.19절 RS9b2c1)는 transmissionActive일 때 encodedOpticalDepth(그림자 y — UE TransmittanceOrOpticalThickness)를
 // 해독한 광학 깊이의 투과 profile × falloff × 위상(굴절 시선과 −L)이다. UE 투과 항은 NoL과 무관하므로(뒷면 픽셀이 대상)
 // NoL > 0 갈래 밖에서 만든다.
@@ -900,8 +922,11 @@ ForwardDirectLightingTerms ForwardSubsurfaceProfileBxDF(ShadingParameters shadin
         context.NoV = saturate(abs(context.NoV) + 1e-5);
         const float averageRoughness = lerp(lobes.roughness0, lobes.roughness1, lobes.mix);
         const float weight = area.falloff * area.NoL;
-        terms.diffuse =
-            weight * ForwardDiffuseBurley2012(shading.diffuseColor, shading.roughness, context.NoV, area.NoL, context.VoH);
+        // 거친 확산을 켜면 DefaultLit과 같은 식이다(UE — 문맥은 여기서 구 광원 보정 뒤의 값이다).
+        terms.diffuse = weight * (ForwardRoughDiffuseEnabled()
+                                      ? ForwardDiffuse(shading.diffuseColor, shading.roughness, context, area)
+                                      : ForwardDiffuseBurley2012(shading.diffuseColor, shading.roughness, context.NoV,
+                                                                 area.NoL, context.VoH));
         // rect는 lobe마다 LTC를 섞는다(UE ShadingModels.ush:638–643).
         terms.specular = area.isRect
                              ? lerp(RectGgxApproxLtc(lobes.roughness0, shading.f0, N, V, area.rect),

@@ -1,6 +1,6 @@
 # 다층 표면(UE Substrate 전체 대응) 후속 계획
 
-상태: LS0·LS1 끝, LS2는 타일 분류(LS2d)만 남기고 구현(개정 15, 2026-12-24 — 단계는 8.1절), LS3은 구현 중([10장](LayeredSurface/10-Forward.ko.md)). 나머지 LS4–LS7은 계획이다. 담당은 렌더 세션(셰이더·렌더러)과 머티리얼 세션(그래프·번역기)이다.
+상태: LS0·LS1 끝, LS2는 타일 분류(LS2d)만 남기고 구현(개정 15, 2026-12-24 — 단계는 8.1절), LS3([10장](LayeredSurface/10-Forward.ko.md))과 LS4([11장](LayeredSurface/11-Scatter.ko.md))는 구현, LS5는 구현 중([12장](LayeredSurface/12-Features.ko.md)). LS6·LS7은 계획이다. 담당은 렌더 세션(셰이더·렌더러)과 머티리얼 세션(그래프·번역기)이다.
 
 ## 1. 목적과 지금 범위
 
@@ -80,7 +80,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | LS-R3 | 렌더러 | 확률적 조명(closure 표본)과 단순 타일 조명 pass | `r.Substrate.StochasticLighting` |
 | LS-R4 | 렌더러 | DBuffer 데칼 타일과 데칼 pass | `SubstrateDBuffer.usf` |
 | LS-R5 | 렌더러 | 불투명 rough refraction과 표면 산란 연결 | `SubstrateRoughRefraction.*`, `SubstrateSubsurface.ush` |
-| LS-F1 | 기능 | glint(LUT·level bias·min). 제3자 코드는 라이선스 확인 뒤 Rocks 구현으로 | `Glint/`, `r.Substrate.Glints*` |
+| LS-F1 | 기능 | glint. 제3자 코드를 쓰지 않는 Rocks 구현(LSD39) | `Glint/`, `r.Substrate.Glints*` |
 | LS-F2 | 기능 | specular profile 에셋과 표본 | `SpecularProfile.h` |
 | LS-F3 | 기능 | rough diffuse, haziness, fuzz, 셰이딩 품질 단계 | 해당 CVar |
 | LS-F4 | 기능 | Toon BSDF(UE에서 Experimental) | `SubstrateToonBSDF.ush`. 설계와 단계는 [ToonShading](ToonShading.ko.md) |
@@ -99,7 +99,7 @@ UE 5.8 Substrate의 기능 전부를 Rocks가 지원한다. 2026-11-27 사용자
 | LS2 | Adaptive 저장 + 타일 분류 + closure별 deferred 조명(LS-S1·S2·R1·R2 deferred). 번역기의 Adaptive 예산 단순화(깊이 순 점진 parameter blending·BSDF 기능 끄기·실패 판정 — UE STC:624–1430)는 끝났다(MaterialSystem 6.11절 개정 84 — 예산 입력 `MaterialTranslationTarget.surfaceStorage`·`surfaceBytesPerPixel`·`surfaceClosuresPerPixel`, 결과 traits.surface). 여기서 남는 것은 렌더 저장·조명과, 부르는 쪽이 플랫폼·품질별 closure 수를 골라 넣는 것, 번역기의 closure 여럿 내보내기다 | Renderer RS2(Deferred)·RS9 |
 | LS3 | Forward+·모바일 forward, 반투명 closure 여럿(LS-R2 나머지·X2) — [10장](LayeredSurface/10-Forward.ko.md) | Renderer RS1·RS5 |
 | LS4 | 표면 산란, rough refraction(LS-R5) — [11장](LayeredSurface/11-Scatter.ko.md). DBuffer(LS-R4)는 LS2g3에서 끝났고 확률적 조명(LS-R3)은 최적화 단계로 미뤘다 | Renderer 데칼·SSS 단계 |
-| LS5 | glint, specular profile, rough diffuse·haziness·fuzz, Toon(LS-F1–F4) | LS2 |
+| LS5 | glint, specular profile, rough diffuse·haziness·fuzz, Toon(LS-F1–F4) — [12장](LayeredSurface/12-Features.ko.md) | LS2 |
 | LS6 | 시각화(LS-V1) | LS2 |
 | LS7 | Radia·RT·패스 트레이싱 연결(LS-X1) | 그 기능들의 단계(큰 기능 후속) |
 
@@ -442,3 +442,4 @@ closure를 단어로 묶는 반복문은 펼치지 않는다. 펼치면 closure 
 - 개정 15(2026-12-24): 첫 실행에서 나온 결과를 반영했다. 최상층 무게가 coverage에서 시작하고(LSD24), 전용 배치가 담지 않는 값을 적었다.
 - 개정 16(2026-12-26): LS3의 세부를 [10장](LayeredSurface/10-Forward.ko.md)에 적었다. 반투명 slab은 늘 closure로 조명하고 색 투과를 합성한다. 결정 LSD25–LSD29를 더했다.
 - 개정 17(2026-12-26): LS4의 세부를 [11장](LayeredSurface/11-Scatter.ko.md)에 적었다. MFP 산란은 화소마다의 거리로 화면 공간 산란을 거치고, 거친 굴절은 최상층 빛을 떼어 낸 뒤 장면 색을 흐린다. 결정 LSD30–LSD37을 더했다.
+- 개정 18(2026-12-26): LS5의 세부를 [12장](LayeredSurface/12-Features.ko.md)에 적었다. 거친 확산은 실행 중 설정이고, 글린트는 사전 텍스처 없이 이항 분포로 조각 수를 뽑는다. 결정 LSD38–LSD41을 더했다.

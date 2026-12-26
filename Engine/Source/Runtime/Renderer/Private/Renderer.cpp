@@ -41,6 +41,7 @@ static_assert(ViewFlagDeferred == VIEW_FLAG_DEFERRED);
 static_assert(ViewFlagMirrored == VIEW_FLAG_MIRRORED);
 static_assert(ViewFlagRadiaGather == VIEW_FLAG_RADIA_GATHER);
 static_assert(ViewFlagLayeredRoughRefraction == VIEW_FLAG_LAYERED_ROUGH_REFRACTION);
+static_assert(ViewFlagRoughDiffuse == VIEW_FLAG_ROUGH_DIFFUSE);
 
 Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
     : allocator_(&allocator), scheduler_(desc.scheduler), frameSlots_(desc.frameSlots),
@@ -56,10 +57,10 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       localFogVolume_(desc.localFogVolume), heterogeneousVolume_(desc.heterogeneousVolume),
       translucencyLightingVolume_(desc.translucencyLightingVolume), debugPrint_(desc.debugPrint),
       lightShaft_(desc.lightShaft), roughRefraction_(desc.roughRefraction),
-      layeredRoughRefraction_(desc.layeredRoughRefraction), volumetricCloud_(desc.volumetricCloud),
-      views_(allocator), history_(allocator), heterogeneousVolumeGrid_(allocator),
-      shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
-      supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
+      layeredRoughRefraction_(desc.layeredRoughRefraction), roughDiffuse_(desc.roughDiffuse),
+      volumetricCloud_(desc.volumetricCloud), views_(allocator), history_(allocator),
+      heterogeneousVolumeGrid_(allocator), shadowSettings_(desc.shadows),
+      occlusion_(desc.occlusion), supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), lightAtlases_(desc.lightAtlases),
       shadows_(allocator), translucentShadows_(allocator), terrain_(allocator),
       particles_(allocator), capturePlan_(allocator), reflectionCaptures_(allocator),
@@ -125,6 +126,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     lightShaft_ = settings.lightShaft;
     roughRefraction_ = settings.roughRefraction;
     layeredRoughRefraction_ = settings.layeredRoughRefraction;
+    roughDiffuse_ = settings.roughDiffuse;
     heterogeneousVolume_ = settings.heterogeneousVolume;
     translucencyLightingVolume_ = settings.translucencyLightingVolume;
     debugPrint_ = settings.debugPrint;
@@ -1621,6 +1623,10 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                                             result.view.lighting;
     if (result.layeredRoughRefraction.enabled) {
         result.constants.viewFlags |= ViewFlagLayeredRoughRefraction;
+    }
+
+    if (roughDiffuse_) {
+        result.constants.viewFlags |= ViewFlagRoughDiffuse;
     }
 
     const RenderLightTable& environment = scene.Lights();

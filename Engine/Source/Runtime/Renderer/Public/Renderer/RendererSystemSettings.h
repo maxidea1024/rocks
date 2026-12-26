@@ -78,6 +78,8 @@ struct RendererSystemSettings {
     RoughRefractionSettings roughRefraction;
     // render.layered_surface.rough_refraction*다(LayeredSurface 11.2절).
     LayeredRoughRefractionSettings layeredRoughRefraction;
+    // render.material.rough_diffuse다(LayeredSurface 12.1절).
+    bool roughDiffuse = false;
     HeterogeneousVolumeSettings heterogeneousVolume;
     TranslucencyLightingVolumeSettings translucencyLightingVolume;
     DebugPrintSettings debugPrint;
