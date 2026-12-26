@@ -1,0 +1,81 @@
+// Render target draw test (make_target_draw.py): User Interface: AlphaComposite blend.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh",
+    "traits.domain": "UserInterface",
+    "traits.blendMode": "AlphaComposite"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "b4660339-ce3b-50fe-85cd-b6c4e866b138",
+    "graphs": [
+      {
+        "id": "b4660339-ce3b-50fe-85cd-b6c4e866b138",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "79c5bef7-5297-50d4-a827-5f3a8acfe946",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "0397ec78-8c20-538a-92a5-b44e78e8fae9",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.6,
+                  "g": 0.3,
+                  "b": 0.1,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "3b1d7390-1e21-5afd-8c46-4d58a246b7de",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.25
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "0397ec78-8c20-538a-92a5-b44e78e8fae9",
+              "Result"
+            ],
+            "to": [
+              "79c5bef7-5297-50d4-a827-5f3a8acfe946",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "3b1d7390-1e21-5afd-8c46-4d58a246b7de",
+              "Result"
+            ],
+            "to": [
+              "79c5bef7-5297-50d4-a827-5f3a8acfe946",
+              "Opacity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,101 @@
+// Render target draw test (make_target_draw.py): a constant color and opacity, Additive blend.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "RenderTargetQuad",
+    "traits.blendMode": "Additive"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "9c210a55-66ed-54f9-9afa-58f4e7944248",
+    "graphs": [
+      {
+        "id": "9c210a55-66ed-54f9-9afa-58f4e7944248",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "ddda010e-0689-5e7e-b93a-1a7b96d320fe",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "33eaa2cc-e95f-5e70-9019-8cd1cc05673e",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "a2e6816a-0433-56ab-a15e-fa226407a3e7",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.6,
+                  "g": 0.3,
+                  "b": 0.1,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "b9d8ba14-95f9-5a4a-8746-0a0f9e65e9b3",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.25
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "a2e6816a-0433-56ab-a15e-fa226407a3e7",
+              "Result"
+            ],
+            "to": [
+              "33eaa2cc-e95f-5e70-9019-8cd1cc05673e",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "b9d8ba14-95f9-5a4a-8746-0a0f9e65e9b3",
+              "Result"
+            ],
+            "to": [
+              "33eaa2cc-e95f-5e70-9019-8cd1cc05673e",
+              "Opacity"
+            ]
+          },
+          {
+            "from": [
+              "33eaa2cc-e95f-5e70-9019-8cd1cc05673e",
+              "Result"
+            ],
+            "to": [
+              "ddda010e-0689-5e7e-b93a-1a7b96d320fe",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

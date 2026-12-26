@@ -44,6 +44,7 @@
 #include "MaterialSceneSubsurfaceSeparable.h"
 #include "MaterialSceneSupply.h"
 #include "MaterialSceneShadowCache.h"
+#include "MaterialSceneTargetDraw.h"
 #include "MaterialSceneTerrain.h"
 #include "MaterialSceneTerrainBlend.h"
 #include "MaterialSceneTerrainContent.h"
@@ -21805,6 +21806,39 @@ void RunTerrainGrassContent(const char* name, graphics::Device& device, Allocato
     RunTerrainGrassScene(input, &Check);
 }
 
+// 장면 TD(MaterialSceneTargetDraw.h)에 이 self-test의 장치·lane·쿠킹 콘텐츠를 넘긴다. 머티리얼은
+// 장면이 manager에서 스스로 읽는다.
+void RunTargetDrawContent(const char* name, graphics::Device& device, Allocator& allocator,
+                          render::RenderLane& lane, render::EngineRenderResources& resources,
+                          const render::EngineShaderHost& shaderHost, LoadedContent& content,
+                          const MaterialMesh& plane, AssetManager& manager,
+                          const CookedManifest& manifest,
+                          Array<render::RenderHandle>& removals) noexcept {
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    TargetDrawSceneInput input;
+    input.name = name;
+    input.device = &device;
+    input.allocator = &allocator;
+    input.lane = &lane;
+    input.engineShaders = resources.Shaders();
+    input.projectShaders = resources.ProjectShaders();
+    input.slots = &shaderHost.SharedConstantSlots();
+    input.gpuDesc.screenSpaceReflectionQuality = 0;
+    input.gpuDesc.builtinResources = content.builtins;
+    input.gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    input.gpuDesc.irisNormal = content.irisNormal;
+    input.gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    input.gpuDesc.depthPrepass = true;
+    input.assets = &manager;
+    input.manifest = &manifest;
+    // 엔진 기본 머티리얼이 늘 마지막이다.
+    input.defaultMaterial = materialAdds[materialAddCount - 1].desc;
+    input.plane = MeshDescOf(plane, true);
+    input.removals = &removals;
+    RunTargetDrawScene(input, &Check);
+}
+
 #if SANDBOX_EDITOR_SOURCE
 // 장면 TW(MaterialSceneTerrainWorld.h)에 이 self-test의 장치·lane·쿠킹 콘텐츠를 넘긴다.
 void RunTerrainWorldContent(const char* name, graphics::Device& device, Allocator& allocator,
@@ -31681,6 +31715,13 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             if (testContent) {
                 RunTerrainGrassContent(name, device, allocator, lane, resources, cooked.Host(),
                                        content, removals);
+            }
+
+            // 장면 TD(render target에 머티리얼 그리기 — RenderTargetTexture 7.6절 RT6c): 대상의
+            // 픽셀이 CPU 식과 같고, 같은 프레임의 view가 그린 대상을 읽는다.
+            if (meshes && testContent) {
+                RunTargetDrawContent(name, device, allocator, lane, resources, cooked.Host(),
+                                     content, plane, manager, manifest, removals);
             }
 
             // 장면 TW(World 지형 — 지형 3.10.4절 TN4d, 45.4절 TNR1b4): World에서 만든 지형의 깊이가

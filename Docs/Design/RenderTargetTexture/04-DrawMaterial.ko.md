@@ -140,7 +140,7 @@ UE는 알파를 뒤집어 담는다(불투명이 0). 장면 색의 관례가 can
 | --- | --- |
 | RT6a | 정점 입력, pass 타입, 용도와 쿠킹, 7.3절의 판정 |
 | RT6b | 줄, packet, 그래프 pass, 결과 |
-| RT6c | 화면 자체 시험 |
+| RT6c | 화면 자체 시험(7.6절) |
 
 RT6a의 시험:
 
@@ -164,3 +164,25 @@ RT6c의 시험(픽셀 값):
 - Masked가 버린 픽셀, 65504를 넘는 값, sRGB 대상의 블렌드, 양면과 Fresnel, WPO로 옮긴 사각형.
 - 물체 위치와 바운드 노드. GPU Scene의 0번 행에 단위가 아닌 물체를 둔다. 행을 읽는 자리가 남아 있으면 드러난다.
 - 앞 그림과 그 낮은 mip을 읽는 두 번째 그림, 같은 프레임의 view가 읽는 값.
+
+### 7.6 화면 자체 시험(장면 TD)
+
+Sandbox의 `--renderer-self-test`가 도는 장면이다. 렌더러에 packet을 바로 넣는다. 줄과 창구는 단위 시험이 보고, 이 장면은 셰이더와 블렌드 상태와 순서를 실제 장치에서 본다. 코드는 `Programs/Sandbox/Private/MaterialSceneTargetDraw.cpp`, 머티리얼은 `Programs/Sandbox/TestContent/Sources/TargetDraw/make_target_draw.py`가 만든다(`/Game/TargetDraw`).
+
+- **대상.** 시험마다 24×10 하나다. 가로와 세로가 달라 축을 바꾼 것이 드러난다. 형식은 RGBA16F가 기본이고, 자르는 값은 RGBA32F와 견주며, 블렌드 하나는 sRGB 8 bit에서도 본다. 그리기 전에 (0.4, 0.2, 0.1, 0.5)로 지운다. 0도 1도 아니라서 블렌드 식이 갈린다.
+- **기대값**은 머티리얼의 상수로 따로 계산한 값이고, 모든 픽셀을 본다.
+- **mip.** 16×16 대상에 UV를 그리고 mip을 만든 다음 mip 0과 1을 읽어 그린다. 고르게 느는 값이라 가운데는 두 mip이 같고, 가장자리에서 멈추는 폭이 달라 구별된다. 그 뒤에 같은 대상을 상수로 덮는다. 앞에서 읽은 그림은 그대로이고 대상의 모든 mip은 상수여야 한다.
+- **물체 행.** GPU Scene의 0번 행은 돌리고 옮긴 plane이다.
+- **시간.** 요청마다 장면 시간이 다르다. 같은 머티리얼을 한 프레임에 두 번 그려 저마다 자기 요청의 시간을 읽는지 본다.
+- **자르기.** 65504는 블렌드 앞에서 자른다. Opaque, Translucent, Additive(opacity를 곱한 뒤), Modulate를 본다.
+- **UI.** 표면 노드(`Material.SurfaceUserInterface`)와 결과 노드의 핀, 두 길을 모두 그린다. 블렌드는 Translucent, Additive, Modulate, AlphaComposite, AlphaHoldout, Masked다.
+- **머티리얼 규칙.** AlphaComposite의 opacity는 결과 노드의 `Opacity` 핀에 잇는다. AlphaHoldout은 반투명 pass가 `BeforeDepthOfField`여야 컴파일된다.
+- **순서.** `import_target_draw.sh`로 임포트한 뒤 TestContent를 쿠킹한다. `/Game/TargetDraw/`는 늘 쿠킹하는 폴더다.
+
+UI 영역에서 `Material.SurfaceFromShadingModel`을 쓰면 Additive의 opacity가 색에 곱해지지 않는다. 곱셈은 UI 표면 노드와 결과 노드의 핀에만 있다. UE도 UI 전용 노드에서만 곱한다. 이 장면은 그 조합을 쓰지 않는다. 경고를 낼지는 머티리얼 쪽에서 정한다.
+
+| 프레임 | 하는 일 |
+| --- | --- |
+| 0 | view 없이 모든 대상을 지운다. 텍스처가 아직 없는 그리기와 그 뒤의 준비된 그리기가 `NotReady`이고 아무것도 쓰지 않는다 |
+| 1 | 텍스처를 잇고 그 둘을 같은 번호로 다시 보낸다. 나머지를 모두 그린다. 자기 대상을 읽는 머티리얼은 `InvalidArgument`, 용도를 켜지 않은 머티리얼은 `UnsupportedCapability`이고 대상은 그대로다. Forward+와 Deferred view가 이 프레임에 그린 대상을 읽는다 |
+| 2 | 그 대상을 다른 색으로 지우고, 두 view가 바로 그 색을 읽는다 |
