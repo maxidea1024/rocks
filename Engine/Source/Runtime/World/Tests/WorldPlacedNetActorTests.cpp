@@ -601,11 +601,15 @@ TEST(PlacedNetActors_RegenerationKeepsPlaces) {
         REQUIRE(!level.IsNull());
         const ObjectHandle old = scene.Find(*world, MemberFlagged);
         const PlacedParts parts = PartsOf(*world, old);
+        const uint32 armLayout = world->GetPlacedLayout(parts.arm);
+        const uint32 mountLayout = world->GetPlacedLayout(parts.mount);
         RosterLog log;
         REQUIRE(world->AddActorObserver(&RosterLog::Hear, &log));
         ActorRegenerationRecord record(scene.allocator);
         REQUIRE(world->CaptureActorRegeneration(old, record));
+        uint64 revision = world->PlacedRevision();
         REQUIRE(world->EndActorsForRegeneration(Span<const ObjectHandle>(&old, 1)));
+        CHECK(world->PlacedRevision() != revision);
         const PlacedNetActor* place =
             world->FindPlacedNetActor(level, scene.entities[MemberFlagged]);
         REQUIRE(place != nullptr);
@@ -631,8 +635,12 @@ TEST(PlacedNetActors_RegenerationKeepsPlaces) {
         }
 
         REQUIRE(world->RestoreActorRegeneration(fresh.Value(), record, &RosterRemap::Map, &remap));
+        revision = world->PlacedRevision();
         REQUIRE(world->RemapRegeneratedHandles(&RosterRemap::Map, &remap));
+        CHECK(world->PlacedRevision() != revision);
         REQUIRE(world->FinishSpawning(fresh.Value()));
+        CHECK((armLayout != 0 && world->GetPlacedLayout(freshParts.arm) == armLayout));
+        CHECK(world->GetPlacedLayout(freshParts.mount) == (losesMount ? 0 : mountLayout));
         CHECK(world->GetPlacedIndex(freshParts.base) == BaseIndex);
         CHECK(world->GetPlacedIndex(freshParts.arm) == ArmIndex);
         CHECK(world->GetPlacedIndex(freshParts.mount) == (losesMount ? 0 : MountIndex));

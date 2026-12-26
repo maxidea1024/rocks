@@ -222,4 +222,110 @@ TEST(WorldEntityLinks_AllocationFailuresAreNotTheGames) {
     }
 }
 
+// 채우기 바로 앞에 묻는 쪽이다.
+struct LinkAsker {
+    static bool Ask(void* owner, World&, ObjectHandle referrer,
+                    Span<const PathStep> path) noexcept {
+        auto& self = *static_cast<LinkAsker*>(owner);
+        ++self.calls;
+        self.referrer = referrer;
+        self.steps = path.Size();
+        self.field = path[0].fieldId;
+        return self.answer;
+    }
+
+    bool answer = false;
+    uint32 calls = 0;
+    ObjectHandle referrer;
+    usize steps = 0;
+    Guid field{};
+};
+
+TEST(WorldEntityLinks_FiltersKeepTheirFields) {
+    LinkScene scene;
+    World& world = *scene.world;
+    const Guid single = FieldIdOf<ExpandedReferenceProbe>("single");
+    LinkAsker asker;
+    LinkAsker other;
+    CHECK(world.SetEntityLinkFilter(nullptr, &asker).Error() == ErrorCode::NotFound);
+    REQUIRE(world.SetEntityLinkFilter(&LinkAsker::Ask, &asker));
+    CHECK(world.SetEntityLinkFilter(&LinkAsker::Ask, &other).Error() == ErrorCode::AlreadyExists);
+    CHECK(world.SetEntityLinkFilter(nullptr, &other).Error() == ErrorCode::NotFound);
+
+    // 거짓이면 쓰지 않고 연결을 버린다.
+    scene.AddRow(single);
+    scene.AddRow(FieldIdOf<ExpandedReferenceProbe>("link"), -1, 0,
+                 FieldIdOf<ExpandedReferenceLink>("target"));
+    REQUIRE(world.AdoptEntityLinks(scene.near));
+    CHECK((asker.calls == 2 && asker.referrer == scene.probe && other.calls == 0));
+    CHECK((asker.steps == 2 && asker.field == FieldIdOf<ExpandedReferenceProbe>("link")));
+    CHECK((!scene.IsFilled("single") && !scene.IsFilled("link")));
+    scene.Edit([](ExpandedReferenceProbe& probe) noexcept {
+        CHECK((probe.single.Handle().IsNull() && probe.link.target.Handle().IsNull()));
+    });
+    asker.answer = true;
+    REQUIRE(world.AdoptEntityLinks(scene.far));
+    CHECK(asker.calls == 2); // 버린 것은 다시 묻지 않는다
+
+    // 참이면 채운다. 대상이 없으면 묻지 않는다.
+    scene.AddRow(single);
+    REQUIRE(world.AdoptEntityLinks(scene.near));
+    CHECK((asker.calls == 3 && scene.IsFilled("single")));
+    REQUIRE(world.DestroyLevel(scene.far));
+    REQUIRE(world.Settle());
+    scene.AddRow(FieldIdOf<ExpandedReferenceProbe>("locked"));
+    REQUIRE(world.AdoptEntityLinks(scene.near));
+    CHECK(asker.calls == 3);
+    REQUIRE(world.SetEntityLinkFilter(nullptr, &asker));
+}
+
+// 메모리가 없어 다 채우지 못하면 다음 Tick이 이어서 한다.
+TEST(WorldEntityLinks_ShortagesAreFinishedByTheNextTick) {
+    bool reached = true;
+    uint32 failures = 0;
+    for (uint64 attempt = 1; reached; ++attempt) {
+        REQUIRE(attempt < 200);
+        LinkScene scene;
+        World& world = *scene.world;
+        scene.Edit([](ExpandedReferenceProbe& probe) noexcept { CHECK(probe.list.TryResize(2)); });
+        scene.AddRow(FieldIdOf<ExpandedReferenceProbe>("single"));
+        scene.AddRow(FieldIdOf<ExpandedReferenceProbe>("list"), 1, 2);
+        scene.AddRow(FieldIdOf<ExpandedReferenceProbe>("link"), -1, 0,
+                     FieldIdOf<ExpandedReferenceLink>("target"));
+        scene.failing.FailOnAttempt(attempt);
+        const auto linked = world.AdoptEntityLinks(scene.near);
+        reached = scene.failing.Attempts() >= attempt;
+        scene.failing.DisableFailure();
+        if (!linked) {
+            ++failures;
+            CHECK(linked.Error() == ErrorCode::OutOfMemory);
+            REQUIRE(world.Tick(1.0 / 60.0));
+        }
+
+        CHECK((scene.IsFilled("single") && scene.IsFilled("list") && scene.IsFilled("link")));
+        CHECK(!world.IsNotifyingEntityLinks());
+
+        // 다시 할 것이 남지 않았다. 게임이 쓴 것을 되돌리지 않는다.
+        scene.Edit(
+            [](ExpandedReferenceProbe& probe) noexcept { probe.single = WeakObjectRef<Object>(); });
+        REQUIRE(world.Tick(1.0 / 60.0));
+        CHECK(!scene.IsFilled("single"));
+    }
+
+    CHECK(failures > 3);
+}
+
+// 이어서 하기 전에 레벨을 내렸다.
+TEST(WorldEntityLinks_UnfinishedLevelsCanBeUnloaded) {
+    LinkScene scene;
+    World& world = *scene.world;
+    scene.AddRow(FieldIdOf<ExpandedReferenceProbe>("single"));
+    scene.failing.FailFromAttempt(1);
+    CHECK(!world.AdoptEntityLinks(scene.near));
+    scene.failing.DisableFailure();
+    REQUIRE(world.DestroyLevel(scene.near));
+    REQUIRE((world.Tick(1.0 / 60.0) && world.Tick(1.0 / 60.0)));
+    CHECK(world.AdoptEntityLinks(scene.far));
+}
+
 } // namespace rocks::world_entity_link_tests_file

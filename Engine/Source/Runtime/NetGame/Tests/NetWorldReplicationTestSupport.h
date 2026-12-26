@@ -125,6 +125,8 @@ struct ServerWorld {
 
     SystemAllocator allocator;
     rocks::test::NFailAllocator failing{allocator};
+    // World의 객체와 장부를 실패시킨다.
+    rocks::test::NFailAllocator objects{allocator};
     // 복제가 쓰는 메모리만 실패시킨다.
     ScopedNetAllocatorOverride netMemory{failing};
     TypeRegistry types;

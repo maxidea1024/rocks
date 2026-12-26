@@ -94,7 +94,7 @@ ServerWorld::ServerWorld(const NetServerReplicationDesc& options, bool open,
     worldDesc.timeStep = {WorldStep, 0.25, 8};
     worldDesc.objects.names = &names;
     worldDesc.subsystems = subsystems;
-    auto made = UniquePtr<World>::TryMake(allocator, allocator, types, worldDesc);
+    auto made = UniquePtr<World>::TryMake(allocator, objects, types, worldDesc);
     REQUIRE(made);
     world = Move(made.Value());
     REQUIRE(world->Initialize());
@@ -107,6 +107,7 @@ ServerWorld::ServerWorld(const NetServerReplicationDesc& options, bool open,
 
 ServerWorld::~ServerWorld() {
     failing.DisableFailure();
+    objects.DisableFailure();
     replication.Reset();
     if (world) {
         CHECK(world->Shutdown());
