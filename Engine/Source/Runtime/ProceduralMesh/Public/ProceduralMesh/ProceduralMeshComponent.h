@@ -144,21 +144,28 @@ public:
 
     // 충돌 형상을 작업 스레드에서 만든다(기본 거짓 — UE bUseAsyncCooking). 게임과 Tryout
     // World에서만 듣는다. 켜면 구간의 삼각형이나 볼록체를 바꾼 뒤 몇 프레임 동안 앞 형상으로
-    // 충돌하고, 처음 만들 때는 충돌이 없다. 등록할 때 이미 있던 구간은 바로 만든다. 끄면 기다리던
-    // 것을 바로 만든다.
+    // 충돌하고, 처음 만들 때는 충돌이 없다. 등록할 때 이미 있던 구간과 자른 조각은 바로 만든다.
+    // 끄면 기다리던 것을 바로 만든다.
     ROCKS_FUNCTION(ScriptCallable) void SetUseAsyncCooking(bool enabled) noexcept;
 
     ROCKS_FUNCTION(ScriptCallable, Pure) bool UsesAsyncCooking() const noexcept {
         return useAsyncCooking_;
     }
 
-    // 지금 충돌이 앞 형상이고 새 형상을 만드는 중이다.
+    // 지금 충돌이 앞 형상이고 새 형상을 만드는 중이다. 만들지 못하면 Warning을 남기고 앞 형상을 둔
+    // 채 거짓이 된다.
     //
     // 사용 예(새로 판 길이 준비된 뒤에 문을 연다):
     //   if (!mesh.IsCollisionPending()) { OpenGate(); }
     ROCKS_FUNCTION(ScriptCallable, Pure) bool IsCollisionPending() const noexcept {
         return cookState_ != CookState::Idle;
     }
+
+    // 기다리는 충돌을 이 스레드에서 바로 만든다. 기다리는 것이 없으면 아무 일도 하지 않는다.
+    //
+    // 사용 예(캐릭터를 방금 만든 바닥으로 옮기기 전에):
+    //   mesh.BuildPendingCollision();
+    void BuildPendingCollision() noexcept;
 
     // --- 재질 ---
 
@@ -291,8 +298,9 @@ private:
     void RefreshCollision() noexcept;
     // 기다리던 작업을 버리고 충돌 형상을 바로 다시 만든다.
     void BuildCollisionNow() noexcept;
-    // body를 collisionShape_로 바꾼다. 없으면 지금 값으로 만든다.
-    void ApplyCollisionShape() noexcept;
+    // body를 collisionShape_로 바꾼다. 없으면 지금 값으로 만든다. body가 새 형상을 받지 못하고 앞
+    // 형상을 그대로 쓰면 previous로 되돌린다.
+    void ApplyCollisionShape(SharedPtr<detail::ProceduralCollisionShape>&& previous) noexcept;
     // 기다리던 작업과 앞 형상을 버린다. 다음에 body를 만들 때 지금 값으로 만든다.
     void DropCollisionShape() noexcept;
     // 삼각형은 그대로이고 위치만 바뀐 충돌 메시에 새 정점을 보낸다.

@@ -31,6 +31,7 @@ Result<SharedPtr<ProceduralCollisionShape>> WithVertices(const ProceduralCollisi
         return ShapeResult::Failure(copied.Error());
     }
 
+    made.Value()->sectionCount = shape.sectionCount;
     BodyShapeElement& element = made.Value()->elements.Last();
     element.triangles = Move(mesh.Value());
     // 앞 정점으로 만든 것이다.

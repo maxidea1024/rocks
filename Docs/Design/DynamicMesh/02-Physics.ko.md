@@ -62,7 +62,7 @@ Result<void> PrepareBodyShape(BodyShapeElement& element, const Vec3d& scale,
 - 결과는 `BodyShapeElement::prepared`(`SharedPtr<PreparedShape>`)에 든다. `PreparedShape`는 World 모듈의 빈 기반 클래스이고, 안쪽은 물리 모듈만 안다. 저장하지 않는다.
 - 받는 원소는 `runtimeSource`인 볼록 원소와 `deformable`인 삼각형 메시뿐이다. 에셋에서 온 원소는 쿠킹 형상이 있다. 다른 원소에 `prepared`가 있으면 body를 거부한다(`InvalidArgument`, Warning).
 - 만들 때의 조건(소스 객체, 원소의 `center`와 `rotation`, 볼록의 둥근 모서리 크기)을 함께 적어 둔다. body를 만들 때 조건이 같으면 그대로 쓰고, 다르면 소스로 다시 만든다. 어느 쪽이든 형상은 같고 걸리는 시간만 다르다. 예: scale 1로 만든 볼록을 scale 100인 body에 넣으면 둥근 모서리가 상한에 걸려 크기가 달라지므로 다시 만든다.
-- 밀도는 만들 때 모른다(body 재질이 정한다). body를 처음 만들 때 정하고, 다른 밀도의 body가 같은 것을 쓰려 하면 소스로 만든다.
+- 밀도는 만들 때 모른다(body 재질이 정한다). body를 처음 만들 때 정하고, 다른 밀도의 body가 같은 것을 쓰려 하면 소스로 만든다. 그래서 움직이지 않던 body의 시뮬레이션을 켜서 볼록의 밀도가 바뀌면 그때 한 번 다시 만들 수 있다.
 - 미리 만든 볼록은 장면의 공유 캐시에 넣지 않는다. 캐시는 형상을 자기만 쥐고 있을 때 항목을 지우는데, `PreparedShape`도 형상을 쥐고 있기 때문이다.
 - `ReplaceDeformableVertices`는 새 정점으로 형상을 만들고 그 원소의 `prepared`를 놓는다.
 - 거부하는 점과 삼각형, 남기는 Warning은 body를 만들 때와 같다. 실패하면 원소는 그대로다.

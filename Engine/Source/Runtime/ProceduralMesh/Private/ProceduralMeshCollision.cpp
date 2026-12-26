@@ -134,7 +134,13 @@ void ProceduralMeshComponent::SetUseAsyncCooking(bool enabled) noexcept {
     }
 
     ChangeFieldNow(EditEffect::Rebuild, &ProceduralMeshComponent::AssignUseAsyncCooking, enabled);
-    if (!useAsyncCooking_ && IsCollisionPending()) {
+    if (!useAsyncCooking_) {
+        BuildPendingCollision();
+    }
+}
+
+void ProceduralMeshComponent::BuildPendingCollision() noexcept {
+    if (IsCollisionPending()) {
         BuildCollisionNow();
     }
 }
@@ -279,6 +285,8 @@ ProceduralMeshComponent::MakeCollisionShape(Allocator& allocator) const noexcept
     if (!made) {
         return made;
     }
+
+    made.Value()->sectionCount = sections_.Size();
     if (auto added = AppendCollisionHulls(*made.Value(), allocator); !added) {
         return ShapeResult::Failure(added.Error());
     }
@@ -312,6 +320,15 @@ Result<void> ProceduralMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) 
     if (!collisionShape_) {
         return Result<void>::Success();
     }
+    if (!collisionShape_->movedVertices.IsEmpty()) {
+        auto moved = detail::WithVertices(*collisionShape_, collisionShape_->movedVertices.View(),
+                                          sections_.GetAllocator());
+        if (!moved) {
+            return Result<void>::Failure(moved.Error());
+        }
+
+        collisionShape_ = Move(moved.Value());
+    }
 
     for (const BodyShapeElement& element : collisionShape_->elements) {
         if (auto added = geometry.Add(element); !added) {
@@ -324,14 +341,17 @@ Result<void> ProceduralMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) 
 
 Result<void>
 ProceduralMeshComponent::BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept {
-    if (sections_.IsEmpty() || HasOverrideBodyMaterial()) {
+    // 새 형상을 기다리는 동안 body의 삼각형은 지운 구간의 번호도 쓴다.
+    const usize slots =
+        math::Max(sections_.Size(), collisionShape_ ? collisionShape_->sectionCount : 0);
+    if (slots == 0 || HasOverrideBodyMaterial()) {
         return Result<void>::Success();
     }
-    if (auto reserved = out.TryEnsureCapacity(out.Size() + sections_.Size()); !reserved) {
+    if (auto reserved = out.TryEnsureCapacity(out.Size() + slots); !reserved) {
         return reserved;
     }
 
-    for (usize slot = 0; slot < sections_.Size(); ++slot) {
+    for (usize slot = 0; slot < slots; ++slot) {
         const BodyMaterial* material = OverrideSlotBodyMaterial(slot);
         // 자리를 앞에서 잡았으므로 실패하지 않는다.
         (void)out.TryPushBack(material != nullptr ? *material : BodyMaterial{});
@@ -347,11 +367,19 @@ void ProceduralMeshComponent::RefreshCollision() noexcept {
 }
 
 void ProceduralMeshComponent::BuildCollisionNow() noexcept {
+    SharedPtr<detail::ProceduralCollisionShape> previous = Move(collisionShape_);
     DropCollisionShape();
-    ApplyCollisionShape();
+    ApplyCollisionShape(Move(previous));
 }
 
 void ProceduralMeshComponent::DropCollisionShape() noexcept {
+    if (cookState_ == CookState::Running) {
+        ProceduralMeshCookSubsystem* cooks = GetWorld().GetSubsystem<ProceduralMeshCookSubsystem>();
+        if (cooks != nullptr) {
+            cooks->Cancel(Handle(), cookTicket_);
+        }
+    }
+
     cookState_ = CookState::Idle;
     cookChange_ = CollisionChange::None;
     ++cookTicket_;
@@ -402,8 +430,9 @@ void ProceduralMeshComponent::FinishCook(
     cookChange_ = CollisionChange::None;
     if (error == ErrorCode::None) {
         cookFailed_ = false;
+        SharedPtr<detail::ProceduralCollisionShape> previous = Move(collisionShape_);
         collisionShape_ = Move(shape);
-        ApplyCollisionShape();
+        ApplyCollisionShape(Move(previous));
     } else {
         ReportCookFailure(error);
         // body의 삼각형이 지금 구간과 다르다. 다음에 위치만 바꿔도 형상을 통째로 다시 만든다.
@@ -440,7 +469,8 @@ void ProceduralMeshComponent::ReportCookFailure(ErrorCode error) noexcept {
                  Handle().slot, ErrorCodeName(error));
 }
 
-void ProceduralMeshComponent::ApplyCollisionShape() noexcept {
+void ProceduralMeshComponent::ApplyCollisionShape(
+    SharedPtr<detail::ProceduralCollisionShape>&& previous) noexcept {
     vertexMoveFailed_ = false;
     // 형상을 바꾸는 동안 겹침 이벤트를 받은 코드가 이 메시를 다시 바꿀 수 있다. 나중 것의 결과가
     // 지금 형상이다.
@@ -448,6 +478,10 @@ void ProceduralMeshComponent::ApplyCollisionShape() noexcept {
     const bool refreshed = RefreshBodyGeometry();
     if (refresh == bodyRefreshes_) {
         bodyShapeStale_ = !refreshed;
+        // body가 앞 형상을 그대로 쓴다. 면의 구간과 재질도 그 형상에서 찾는다.
+        if (!refreshed && previous && !BodyHandle().IsNull()) {
+            collisionShape_ = Move(previous);
+        }
     }
     if (IsRegistered()) {
         // 구간 수가 바뀌면 삼각형 슬롯 재질 표의 길이도 바뀐다. 형상만 바꾼 body는 앞 표를 쓴다.
@@ -488,22 +522,17 @@ bool ProceduralMeshComponent::HasWeldedParts() noexcept {
 }
 
 Result<void> ProceduralMeshComponent::SendCollisionVertices(PhysicsScene& scene) noexcept {
-    Allocator& allocator = sections_.GetAllocator();
-    Array<Vec3d> vertices(allocator);
+    Array<Vec3d> vertices(sections_.GetAllocator());
     if (auto gathered = AppendCollisionVertices(vertices); !gathered) {
         return gathered;
     }
 
-    // body를 다른 까닭으로 다시 만들 때도 새 정점을 쓴다.
-    auto shape = detail::WithVertices(*collisionShape_, vertices.View(), allocator);
-    if (!shape) {
-        return Result<void>::Failure(shape.Error());
-    }
     if (auto sent = scene.ReplaceDeformableVertices(BodyHandle(), vertices.View()); !sent) {
         return sent;
     }
 
-    collisionShape_ = Move(shape.Value());
+    // body를 다른 까닭으로 다시 만들 때도 새 정점을 쓴다.
+    collisionShape_->movedVertices = Move(vertices);
     return Result<void>::Success();
 }
 

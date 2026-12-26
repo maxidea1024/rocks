@@ -31,6 +31,7 @@ struct SliceTransfer {
     // MeshSlicePlan::otherSections와 길이가 같다.
     Array<SoftObjectRef<MaterialBase>> materials;
     bool complexAsSimple = true;
+    bool asyncCooking = false;
     // 계산할 때 원본의 내용 번호다.
     uint64 revision = 0;
 };
@@ -78,6 +79,7 @@ Result<void> CollectTransfer(const ProceduralMeshComponent& mesh, const MeshSlic
     out.actor = mesh.GetOwner();
     out.transform = transform.Value();
     out.complexAsSimple = mesh.UsesComplexAsSimpleCollision();
+    out.asyncCooking = mesh.UsesAsyncCooking();
     for (const int32 slot : plan.otherSlots) {
         const SoftObjectRef<MaterialBase>* material =
             slot == MeshSlicePlan::CapSlot ? capMaterial : mesh.OverrideMaterial(slot);
@@ -87,6 +89,17 @@ Result<void> CollectTransfer(const ProceduralMeshComponent& mesh, const MeshSlic
     }
 
     return Result<void>::Success();
+}
+
+// 조각의 충돌은 비동기를 켠 메시도 바로 만든다. 한쪽을 기다리는 동안 자르기 전 형상이 남으면 두
+// 조각이 겹쳐 서로 튕긴다(DMD25).
+Result<void> ReplaceAtOnce(ProceduralMeshComponent& mesh, Array<ProceduralMeshSection>&& sections,
+                           Array<ProceduralCollisionConvex>&& convexes) noexcept {
+    auto replaced = mesh.ReplaceContents(Move(sections), Move(convexes));
+    if (replaced) {
+        mesh.BuildPendingCollision();
+    }
+    return replaced;
 }
 
 Result<void> FillOtherHalf(ProceduralMeshComponent& mesh, const SliceTransfer& transfer,
@@ -99,6 +112,7 @@ Result<void> FillOtherHalf(ProceduralMeshComponent& mesh, const SliceTransfer& t
     }
 
     mesh.SetUseComplexAsSimpleCollision(transfer.complexAsSimple);
+    mesh.SetUseAsyncCooking(transfer.asyncCooking);
     for (usize slot = 0; slot < transfer.materials.Size(); ++slot) {
         if (transfer.materials[slot].IsNull()) {
             continue;
@@ -108,7 +122,7 @@ Result<void> FillOtherHalf(ProceduralMeshComponent& mesh, const SliceTransfer& t
         }
     }
 
-    return mesh.ReplaceContents(Move(plan.otherSections), Move(plan.otherConvexes));
+    return ReplaceAtOnce(mesh, Move(plan.otherSections), Move(plan.otherConvexes));
 }
 
 // 남는 조각을 원본에 넣는다. 실패하면 자른 면의 슬롯 머티리얼도 되돌린다.
@@ -116,7 +130,7 @@ Result<void> FillKeptHalf(ProceduralMeshComponent& mesh,
                           const SoftObjectRef<MaterialBase>* capMaterial, Allocator& allocator,
                           MeshSlicePlan& plan) noexcept {
     if (!plan.addedCapSection) {
-        return mesh.ReplaceContents(Move(plan.keptSections), Move(plan.keptConvexes));
+        return ReplaceAtOnce(mesh, Move(plan.keptSections), Move(plan.keptConvexes));
     }
 
     const auto slot = static_cast<int32>(plan.keptSections.Size()) - 1;
@@ -138,7 +152,7 @@ Result<void> FillKeptHalf(ProceduralMeshComponent& mesh,
         }
     }
 
-    auto filled = mesh.ReplaceContents(Move(plan.keptSections), Move(plan.keptConvexes));
+    auto filled = ReplaceAtOnce(mesh, Move(plan.keptSections), Move(plan.keptConvexes));
     if (!filled && replaced) {
         (void)mesh.SetMaterial(slot, before);
     }

@@ -411,6 +411,8 @@ Result<void> ProceduralMeshComponent::OnRegister() noexcept {
 void ProceduralMeshComponent::OnUnregister() noexcept {
     DropCollisionShape();
     MeshComponent::OnUnregister();
+    // 물리 상태를 지우는 동안 겹침 이벤트를 받은 코드가 메시를 바꾸면 작업을 다시 부탁할 수 있다.
+    DropCollisionShape();
 }
 
 void ProceduralMeshComponent::OnConvexesAssigned() noexcept {
@@ -427,12 +429,14 @@ void ProceduralMeshComponent::OnComplexAsSimpleAssigned() noexcept {
 }
 
 void ProceduralMeshComponent::OnAsyncCookingAssigned() noexcept {
-    if (useAsyncCooking_ || !IsCollisionPending()) {
+    // setter가 부르면 setter가 스스로 다시 만든다. 쥔 것을 남기면 알림을 받은 코드의 편집이 그것을
+    // 쓴다.
+    if (ConsumeEditEffectHold(EditEffect::Rebuild) || useAsyncCooking_ || !IsCollisionPending()) {
         return;
     }
-    if (DeferEditEffect(EditEffect::Rebuild)) {
-        DropCollisionShape();
-    }
+
+    DropCollisionShape();
+    (void)DeferEditEffect(EditEffect::Rebuild);
 }
 
 void ProceduralMeshComponent::OnSectionsAssigned() noexcept {

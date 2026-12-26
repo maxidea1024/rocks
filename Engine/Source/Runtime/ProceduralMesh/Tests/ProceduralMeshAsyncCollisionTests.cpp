@@ -4,11 +4,16 @@
 #include "ProceduralMeshComponentTestSupport.h"
 
 #include <Base/Compiler.h>
+#include <Collision/BodyMaterial.h>
 #include <Object/EditObjects.h>
 #include <Object/PropertyPath.h>
+#include <Object/SoftObjectRef.h>
 #include <Platform/Atomics.h>
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
+#include <ProceduralMesh/ProceduralMeshSlicing.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
 
 using namespace procedural_mesh_component_test_support;
 
@@ -343,6 +348,194 @@ TEST(ProceduralMeshAsyncCollision_WorldClosesWithCooksInFlight) {
     CHECK(async.worker.scheduler.Stats().inFlight == 0);
 }
 
+// World를 닫으면 스케줄러에서 기다리던 작업은 돌지 않는다. 도는 작업은 나머지가 모두 거둬진 뒤에야
+// 끝난다.
+TEST(ProceduralMeshAsyncCollision_ClosingRevokesWaitingCooks) {
+    struct LastCook {
+        static void WaitUntilAlone(void* self) noexcept {
+            auto& cook = *static_cast<LastCook*>(self);
+            (void)platform::AtomicFetchAdd(&cook.entries, 1u);
+            (void)cook.closing.Wait();
+            while (cook.scheduler->Stats().inFlight > 1) {
+                platform::YieldThread();
+            }
+        }
+
+        WorkerScheduler* scheduler = nullptr;
+        platform::Semaphore closing{0, MaxGateEntries};
+        uint32 entries = 0;
+    };
+
+    constexpr uint32 MeshCount = 3;
+    LastCook last;
+    AsyncBench async;
+    REQUIRE(async.ready);
+    last.scheduler = &async.worker.scheduler;
+    async.hooks.beforeCook = &LastCook::WaitUntilAlone;
+    async.hooks.context = &last;
+    REQUIRE(async.bench.CreateQuad(0, Quad(0.0f, 10.0f)));
+    for (uint32 index = 1; index < MeshCount; ++index) {
+        async.bench.component = async.bench.Add();
+        REQUIRE(!async.bench.component.IsNull());
+        async.SetAsync(true);
+        REQUIRE(async.bench.CreateQuad(0, Quad(200.0f * static_cast<float>(index), 10.0f)));
+    }
+
+    REQUIRE(async.bench.Step(1));
+    CHECK(async.worker.scheduler.Stats().inFlight == MeshCount);
+    CHECK(last.closing.Release());
+    CHECK(async.bench.world->Shutdown());
+    async.bench.world.Reset();
+    CHECK(async.worker.scheduler.Stats().inFlight == 0);
+    CHECK(platform::AtomicLoad(&last.entries) <= 1);
+}
+
+// 없앤 컴포넌트의 작업은 차례를 기다리지 않고 바로 거둔다.
+TEST(ProceduralMeshAsyncCollision_DestroyRevokesAWaitingCook) {
+    AsyncBench async(Gated::Yes);
+    REQUIRE(async.ready);
+    REQUIRE(async.bench.CreateQuad(0, Quad(0.0f, 10.0f)));
+    REQUIRE(async.StartCook());
+    const ObjectHandle first = async.bench.component;
+    async.bench.component = async.bench.Add();
+    REQUIRE(!async.bench.component.IsNull());
+    async.SetAsync(true);
+    REQUIRE(async.bench.CreateQuad(0, Quad(200.0f, 10.0f)));
+    REQUIRE(async.bench.Step(1));
+    CHECK(async.worker.scheduler.Stats().inFlight == 2);
+    REQUIRE(async.bench.world->DestroyComponent(async.bench.component));
+    CHECK(async.worker.scheduler.Stats().inFlight == 1);
+
+    async.bench.component = first;
+    REQUIRE(async.FinishCook());
+    CHECK(async.bench.HitsAt(50.0, Side, 10.0));
+    CHECK(async.gate.Entries() == 1);
+}
+
+// 작업 스레드가 형상을 만드는 동안에도 물리 스텝은 돈다.
+TEST(ProceduralMeshAsyncCollision_BodiesKeepFallingWhileCooking) {
+    constexpr int FallSteps = 30;
+    AsyncBench async(Gated::Yes);
+    REQUIRE(async.ready);
+    async.SetAsync(false);
+    REQUIRE(AddBoxConvex(async.bench, ConvexHalf));
+    REQUIRE(async.bench.Edit([](ProceduralMeshComponent& mesh) noexcept {
+        mesh.SetSimulatePhysics(true);
+        return Result<void>::Success();
+    }));
+    const ObjectHandle falling = async.bench.component;
+    async.bench.component = async.bench.Add();
+    REQUIRE(!async.bench.component.IsNull());
+    async.SetAsync(true);
+    REQUIRE(async.bench.CreateQuad(0, Quad(500.0f, 10.0f)));
+    REQUIRE(async.StartCook());
+    REQUIRE(async.bench.Step(FallSteps));
+    CHECK(async.IsPending());
+    async.bench.component = falling;
+    CHECK(async.bench.Of([](ProceduralMeshComponent& mesh) noexcept {
+        return mesh.WorldLocation().z;
+    }) < -50.0);
+}
+
+// 자른 두 조각은 바로 충돌한다. 자르기 전 형상이 남아 새 조각과 겹치지 않는다.
+TEST(ProceduralMeshAsyncCollision_SlicesBuildAtOnce) {
+    AsyncBench async(Gated::Yes);
+    REQUIRE(async.ready);
+    REQUIRE(async.bench.CreateQuad(0, Quad(0.0f, 10.0f)));
+    REQUIRE(async.StartCook());
+    REQUIRE(async.FinishCook());
+
+    ProceduralMeshSliceOptions options;
+    options.createOtherHalf = true;
+    auto sliced = SliceProceduralMesh(*async.bench.world, async.bench.component, Vec3d(50, 0, 0),
+                                      Vec3d(1, 0, 0), options);
+    REQUIRE(sliced && !sliced.Value().IsNull());
+    CHECK(!async.IsPending());
+    CHECK(async.bench.HitsAt(75.0, Side, 10.0));
+    CHECK(async.bench.Misses(25.0, Side));
+    async.bench.component = sliced.Value();
+    CHECK(!async.IsPending());
+    CHECK(async.bench.HitsAt(25.0, Side, 10.0));
+    CHECK(async.bench.Misses(75.0, Side));
+    CHECK(async.bench.Of(
+        [](ProceduralMeshComponent& mesh) noexcept { return mesh.UsesAsyncCooking(); }));
+    REQUIRE(async.bench.Step(2));
+    CHECK(async.gate.Entries() == 1);
+}
+
+// 구간을 지우고 새 형상을 기다리는 동안 재질을 바꿔도, 아직 남은 삼각형은 제 구간의 재질을 쓴다.
+TEST(ProceduralMeshAsyncCollision_OldTrianglesKeepTheirMaterials) {
+    constexpr uint8 Ice = 3;
+    constexpr uint8 Mud = 4;
+    AsyncBench async(Gated::Yes);
+    MeshBench& bench = async.bench;
+    REQUIRE(async.ready);
+    async.SetAsync(false);
+    REQUIRE(bench.CreateQuad(0, Quad(0.0f, 10.0f)));
+    REQUIRE(bench.CreateQuad(1, Quad(200.0f, 10.0f)));
+    const auto setSurface = [&](int32 slot, uint8 surface) noexcept {
+        const AssetId asset{Guid{0x50f, static_cast<uint64>(slot) + 1}};
+        SoftObjectRef<MaterialBase> material(bench.allocator);
+        BodyMaterial body;
+        body.surfaceType = surface;
+        CHECK(material.TryAssign(asset, {}));
+        CHECK(bench.Edit([&](ProceduralMeshComponent& mesh) noexcept {
+            auto set = mesh.SetMaterial(slot, material);
+            return set ? mesh.ApplyOverrideMaterialPhysics(slot, asset, &body) : Move(set);
+        }));
+    };
+    setSurface(1, Ice);
+    async.SetAsync(true);
+    REQUIRE(bench.Edit(
+        [](ProceduralMeshComponent& mesh) noexcept { return mesh.ClearAllMeshSections(); }));
+    REQUIRE(async.StartCook());
+    setSurface(0, Mud);
+
+    QueryParams params = ComplexQuery();
+    params.returnPhysicalMaterial = true;
+    HitResult hit;
+    REQUIRE(bench.Trace(50.0, Side, hit, params));
+    CHECK(hit.surfaceType == Mud);
+    REQUIRE(bench.Trace(250.0, Side, hit, params));
+    CHECK(hit.surfaceType == Ice);
+    REQUIRE(async.FinishCook());
+    CHECK(!HasBody(bench));
+}
+
+// 용접된 자식을 고쳐도 끝난 작업의 형상이 루트의 body에 들어간다.
+TEST(ProceduralMeshAsyncCollision_WeldedChildFollowsTheCook) {
+    AsyncBench async(Gated::Yes);
+    MeshBench& bench = async.bench;
+    REQUIRE(async.ready);
+    async.SetAsync(false);
+    REQUIRE(AddBoxConvex(bench, ConvexHalf));
+    REQUIRE(bench.CreateQuad(0, Quad(200.0f, 10.0f)));
+    auto rootActor = bench.world->SpawnActor<Actor>();
+    REQUIRE(rootActor);
+    auto root = bench.world->AddComponent<BoxComponent>(rootActor.Value());
+    REQUIRE(root);
+    REQUIRE(bench.world->With<BoxComponent>(root.Value(), [](BoxComponent& box) noexcept {
+        box.SetSimulatePhysics(true);
+        box.SetEnableGravity(false);
+        return Result<void>::Success();
+    }));
+    AttachmentRules rules;
+    rules.weldSimulatedBodies = true;
+    REQUIRE(bench.Edit([&](ProceduralMeshComponent& mesh) noexcept {
+        return mesh.AttachTo(root.Value(), rules);
+    }));
+    REQUIRE(bench.Of([](ProceduralMeshComponent& mesh) noexcept { return mesh.IsWelded(); }));
+    async.SetAsync(true);
+
+    REQUIRE(bench.MoveQuad(0, Quad(200.0f, 30.0f)));
+    CHECK(async.IsPending());
+    CHECK(bench.HitsAt(250.0, Side, 10.0, ComplexQuery()));
+    REQUIRE(async.StartCook());
+    REQUIRE(async.FinishCook());
+    CHECK(!async.IsPending());
+    CHECK(bench.HitsAt(250.0, Side, 30.0, ComplexQuery()));
+}
+
 // 한 번에 보내는 수를 넘은 컴포넌트는 다음 갱신에 차례가 온다.
 TEST(ProceduralMeshAsyncCollision_ManyComponentsTakeTurns) {
     constexpr uint32 MeshCount = 6;
@@ -531,6 +724,43 @@ TEST(ProceduralMeshAsyncCollision_UndoBuildsAtOnce) {
         ApplyUndo(bench.world->Objects(), bench.world->Access(), Span<const UndoTarget>(targets)));
     CHECK(!async.IsPending());
     REQUIRE(async.FinishCook());
+    CHECK(bench.HitsAt(50.0, Side, 10.0));
+}
+
+// 옵션을 켠 알림을 받은 코드가 구간을 되돌려도 그 편집의 충돌과 경계를 다시 만든다.
+TEST(ProceduralMeshAsyncCollision_UndoInsideTheOptionNotice) {
+    AsyncBench async;
+    MeshBench& bench = async.bench;
+    REQUIRE(async.ready);
+    async.SetAsync(false);
+    REQUIRE(bench.CreateQuad(0, Quad(0.0f, 10.0f)));
+    PropertyPathBuffer sections;
+    PropertyPathBuffer option;
+    auto lease = bench.types.Acquire(ObjectTypeIdOf<ProceduralMeshComponent>());
+    REQUIRE(lease && ParsePropertyPath(lease.Value(), "sections", sections));
+    REQUIRE(ParsePropertyPath(lease.Value(), "useAsyncCooking", option));
+    const Guid fields[] = {sections.View().steps[0].fieldId};
+    DetachedValue before(bench.world->Objects().ObjectAllocator());
+    REQUIRE(CaptureUndoValue(bench.world->Objects(), bench.world->Access(), bench.component,
+                             fields[0], before));
+    REQUIRE(bench.CreateQuad(0, Quad(0.0f, 70.0f)));
+
+    bool undone = false;
+    auto subscribed = bench.world->Objects().TrySubscribe(
+        bench.world->Access(), bench.component, NotifyTarget{option.View().steps[0].fieldId},
+        FieldChangeDelegate::CreateLambda([&](ObjectHandle, Guid) noexcept {
+            DetachedValue* const boxes[] = {&before};
+            const UndoTarget targets[] = {
+                {bench.component, Span<const Guid>(fields), Span<DetachedValue* const>(boxes)}};
+            undone = ApplyUndo(bench.world->Objects(), bench.world->Access(),
+                               Span<const UndoTarget>(targets))
+                         .IsOk();
+        }));
+    REQUIRE(subscribed);
+    async.SetAsync(true);
+    CHECK(undone);
+    REQUIRE(bench.world->Objects().Unsubscribe(bench.world->Access(), subscribed.Value()));
+    REQUIRE(bench.Step(1));
     CHECK(bench.HitsAt(50.0, Side, 10.0));
 }
 #endif

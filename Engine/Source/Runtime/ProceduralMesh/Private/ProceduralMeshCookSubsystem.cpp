@@ -46,6 +46,12 @@ void RunCook(ProceduralMeshCookJob& job, const WorkerTaskContext& context) noexc
     job.error = ErrorCode::None;
 }
 
+// 끝난 작업이면 아무 일도 없다.
+void StopJob(const ProceduralMeshCookJob& job) noexcept {
+    (void)job.task.RequestCancel();
+    (void)job.task.TryRevoke();
+}
+
 bool IsFinished(const WorkerTaskHandle& task) noexcept {
     const auto status = task.Status();
     if (!status) {
@@ -76,16 +82,19 @@ ProceduralMeshCookSubsystem::ProceduralMeshCookSubsystem() noexcept
 
 Result<void> ProceduralMeshCookSubsystem::Initialize(World& world) noexcept {
     scheduler_ = world.GcScheduler();
+    // 물리 장면은 만들어질 때의 설정을 끝까지 쓴다. 도중에 설정을 바꿔도 미리 만든 형상이 맞게
+    // 한다.
+    settings_ = WorldPhysicsSettings(world);
     return Result<void>::Success();
 }
 
 void ProceduralMeshCookSubsystem::Deinitialize(World&) noexcept {
+    // 하나를 기다리는 동안 다음 것이 시작하지 않게 모두 취소한 뒤에 기다린다.
     for (const UniquePtr<ProceduralMeshCookJob>& job : jobs_) {
-        // 아직 시작하지 않은 것은 거두고 도는 것은 기다린다.
-        const auto revoked = job->task.TryRevoke();
-        if (!revoked || !revoked.Value()) {
-            (void)job->task.Wait();
-        }
+        StopJob(*job);
+    }
+    for (const UniquePtr<ProceduralMeshCookJob>& job : jobs_) {
+        (void)job->task.Wait();
     }
 
     jobs_.Clear();
@@ -95,6 +104,15 @@ void ProceduralMeshCookSubsystem::Deinitialize(World&) noexcept {
 
 Result<void> ProceduralMeshCookSubsystem::Queue(ObjectHandle component) noexcept {
     return queued_.TryPushBack(component);
+}
+
+void ProceduralMeshCookSubsystem::Cancel(ObjectHandle component, uint32 ticket) noexcept {
+    for (const UniquePtr<ProceduralMeshCookJob>& job : jobs_) {
+        // 결과를 적용하는 중인 자리는 비어 있다.
+        if (job && job->component == component && job->ticket == ticket) {
+            StopJob(*job);
+        }
+    }
 }
 
 void ProceduralMeshCookSubsystem::OnTick(World& world, const TickContext&) noexcept {
@@ -201,7 +219,7 @@ Result<void> ProceduralMeshCookSubsystem::Submit(ProceduralMeshComponent& mesh) 
     job.component = mesh.Handle();
     job.shape = Move(shape.Value());
     job.scale = mesh.WorldScale3D();
-    job.settings = WorldPhysicsSettings(mesh.GetWorld());
+    job.settings = settings_;
     ProceduralMeshCookJob* const running = &job;
     auto body = Function<void(WorkerTaskContext&)>::TryCreate(
         allocator, [running](WorkerTaskContext& context) noexcept { RunCook(*running, context); });
