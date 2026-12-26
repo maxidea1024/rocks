@@ -27,7 +27,7 @@ SR2b 밖(다른 단계가 같은 틀 위에 더한다):
 - event 소스(`TransitionEvent`·`StateEvent`)는 SR3a(9.4절), delegate dispatcher·listener binding은 SR3c다.
 - consideration 대상은 SR4a(10.5절)다. property function은 SR4b1(10.7절 — 묶음의 함수 범위 칸도), 연결 frame 소스(`SubtreeParameterData`)는 SR4c2a다.
 - `FStateTreeAnyEnum`(enum 무관 binding)은 그것을 쓰는 표준 condition과 함께 SR5다.
-- 객체 멤버로 들어가는 소스 경로(문맥 객체의 필드)는 SR6이다(SRD55). SR2b는 객체 통째 소스만 받는다.
+- 객체 멤버로 들어가는 소스 경로(문맥 객체의 필드)는 SR6f가 더했다(12.10절).
 
 ### 7.2 Core 값 자리(SR2b1)
 
@@ -39,7 +39,7 @@ UE는 경로를 `FProperty` offset 사슬로 풀어 실행 중 `base + offset`�
 |---|---|---|
 | `void* (*address)(void* structValue) noexcept` | struct 값 안 그 멤버의 주소(`&static_cast<Owner*>(v)->*Member`) | `detail::StructFieldOps<Owner, Member>`(생성 코드·수동 시험 공용 — MetaCompiler 변경 없음) |
 | `const RuntimeValueOps* value` | 멤버 형식의 값 연산 표(`detail::ValueOpsOf<Member>()` — 크기·정렬·생성·소멸·복사·교환). 깊은 복사와 무할당 교환이 모두 되는 형식만이고 그 밖은 null이다(경로 Detach와 같은 조건 — 강한 참조·Registry 컨테이너를 담은 형식) | 같은 곳 |
-| `void* (*element)(void* arrayValue, usize index) noexcept` | `Array<E>`·정적 배열 멤버의 원소 주소(범위 밖은 nullptr) | 같은 곳 — Registry 컨테이너(`ObjectRefArray`·`StructRefArray`)는 비운다 |
+| `void* (*element)(void* arrayValue, usize index) noexcept` | `Array<E>`·정적 배열 멤버의 원소 주소(범위 밖은 nullptr) | 같은 곳 — `ObjectRefArray`의 원소는 읽기만 하는 참조 칸이고(13.2절) `StructRefArray`는 비운다 |
 | `const RuntimeValueOps* elementValue` | 원소 형식의 값 연산 표(`value`와 같은 조건) | 같은 곳 — 배열 멤버만 |
 | `void* (*instancedContent)(void* instancedValue, const TypeLease*& type) noexcept` | InstancedStruct 멤버(또는 원소가 InstancedStruct인 배열 멤버의 원소) 값의 담긴 struct 값 주소와 형식 lease(비면 nullptr) | 같은 곳 — InstancedStruct 멤버·원소만 |
 | `bool (*readBit)(const void*) noexcept`·`void (*writeBit)(void*, bool) noexcept` | bit 멤버(`uint8 x : 1`)의 읽기·쓰기 | `detail::BitfieldStructFieldOps`(이미 받는 Get·Set 함수) |
@@ -104,7 +104,7 @@ UE는 instance data 필드의 용도를 편집 메타 `Category`(Input·Output·
 |---|---|---|
 | `StateTreePropertyBinding` | `FStateTreePropertyPathBinding` | `StateTreeBindingPath source`, `StateTreeBindingPath target` |
 | `StateTreeBindingPath` | `FPropertyBindingPath` | `Guid structId`(binding 소스·대상 id — 노드 id·문맥 data id·매개변수 id(8.4절)), `Array<StateTreeBindingSegment> segments` |
-| `StateTreeBindingSegment` | `FPropertyBindingPathSegment` | `Guid field`(필드 id — 리플렉션 안정 id), `int32 arrayIndex`(`StateTreeBindingNoIndex`(−1) = 원소 아님, 그 밖의 음수는 컴파일 Error), `Guid instancedType`(InstancedStruct 멤버 단계의 담긴 struct 형식 id, 그 밖은 빈 값 — `TypeId`는 `Guid`다) |
+| `StateTreeBindingSegment`(= `PropertyBindingSegment` — `PropertyBinding` 모듈) | `FPropertyBindingPathSegment` | `Guid field`(필드 id — 리플렉션 안정 id), `int32 arrayIndex`(`StateTreeBindingNoIndex`(−1) = 원소 아님, 그 밖의 음수는 컴파일 Error), `Guid instancedType`(InstancedStruct 멤버 단계의 담긴 struct 형식 id, 그 밖은 빈 값 — `TypeId`는 `Guid`다) |
 
 - 세그먼트는 이름이 아니라 필드 id다. UE는 이름과 redirect로 옛 경로를 고치지만 Rocks 필드 id는 이름을 바꿔도 같다.
 - 출력 binding 여부는 저장하지 않는다. 컴파일이 대상 경로 첫 멤버의 `BindOutput`으로 정한다(UE는 저장한 마커를 대상 메타와 대조해 Info 로그로 고친다 — 고칠 저장 값이 없다).
@@ -140,7 +140,7 @@ UE는 instance data 필드의 용도를 편집 메타 `Category`(Input·Output·
 binding마다(대상 노드별, 노드 만들기 순서 — 결정적):
 0. InstancedStruct 단계 형식은 값이 있으면 값에서 채운다(UE `UpdateSegmentsFromValue` — 소스·대상 모두): 노드(소스·대상)는 그 노드의 instance 기본값을 경로대로 따라가 InstancedStruct에 지금 담긴 형식을 쓰고(비었으면 Error `... failed to resolve binding path {Path}: InstancedEmpty`), 저장된 `instancedType`은 쓰지 않는다. 값이 없는 문맥 data 소스는 저장된 형식을 쓴다. 실행 중 instance 값이 다른 형식을 담으면 7.9절의 실행 중 실패다.
 1. 대상 경로를 대상 instance 형식에 `ResolveValueLocation`으로 푼다. 빈 대상 경로는 Error `... target struct can not be bound directly`(UE 같은 뜻)다. 실패는 Error `... failed to resolve binding path {Path}: {Reason}`다(`{Path}`는 필드 도구 이름 경로 — `FormatPropertyPath`와 같은 모양).
-2. 소스 경로를 소스 형식에 푼다. 소스가 객체 형식(Context 클래스·interface)이면 경로가 비어야 한다(아니면 Error `... binding into object members is not supported yet` — SRD55).
+2. 소스 경로를 소스 형식에 푼다. 객체 형식 소스(Context 클래스·interface)의 멤버와 객체 참조 뒤로 이어지는 경로는 12.10절이다.
 3. 출력 binding이면(대상 첫 멤버가 `BindOutput`) 복사 방향을 뒤집어 호환을 본다(UE `bCopyFromTargetToSource`). 출력 binding의 소스는 struct 소스여야 한다(객체 소스면 Error — 쓸 자리가 없다). condition·consideration 대상의 출력 binding은 Error `... node ({Node}): output binding on {Kind} is not supported`다(UE는 묶음을 만들지만 실행하지 않는다 — `STE/Private/StateTreeCompiler.cpp:1914`. 돌지 않는 binding을 조용히 두지 않는다).
 4. 호환과 복사 종류(7.7절)를 정한다. 안 되면 Error `... cannot copy properties between {Source} and {Target}, properties are incompatible`(UE 문구)다. 복사가 값 연산 copy를 쓰는데 끝 값이 `CanCopy()` 거짓이면(강한 참조·Registry 컨테이너 — 쓰기 barrier를 우회하므로 소스·대상 모두 금지) Error `... property {Path} can't be copied`다.
 5. 대상 끝 값의 유효 플래그가 ReadOnly여도 막지 않는다(UE도 binding은 편집 가능 여부와 무관하다).
@@ -153,7 +153,7 @@ binding마다(대상 노드별, 노드 만들기 순서 — 결정적):
 
 UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값 종류로 옮긴다(SRD52). 판정은 (복사 소스 끝 값, 복사 대상 끝 값)이다 — 출력 binding은 뒤집은 쌍이다.
 
-| 소스 → 대상 | 복사 종류(`StateTreeCopyKind`) | UE |
+| 소스 → 대상 | 복사 종류(`PropertyCopyKind`) | UE |
 |---|---|---|
 | 소스 경로가 빈 struct 통째 → 같은 struct 형식 멤버 | `Struct`(값 연산 copy) | `CopyStruct` |
 | 객체 소스 통째 → `WeakObjectRef<T>` 멤버(소스 서술 클래스가 T의 파생) | `ObjectHandle`(handle을 weak로) | `CopyObject` |
@@ -170,21 +170,21 @@ UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값
 
 - `Promote`의 소스·대상이 bit 끝 값이면 `ReadBit`·`WriteBit`로 읽고 쓴다(UE `PromoteBoolTo*`도 bitfield bool을 받는다). 배열 원소는 bit일 수 없다.
 - Enum 대상은 같은 enum 소스만 받는다(UE와 같다 — 수 → enum 없음).
-- 객체 소스 통째 → `SoftObjectRef<T>`는 Error다(UE는 받는다 — Rocks 객체 handle에서 Soft 경로를 만들려면 Registry가 필요하다, SR6에서 객체 멤버 소스와 함께 다시 본다 — SRD55).
+- 객체 소스 통째 → `SoftObjectRef<T>`는 `ObjectSoft`다. `ObjectRef<T>` 멤버도 같다. 실행이 객체 접근에 경로를 물어 만든다(12.10절).
 - Rocks에만 있는 Int8·Int16·UInt16·UInt64는 같은 형식끼리만이다(UE 승격 표에 없다).
 - 실수 → 정수는 0 쪽으로 자르고 대상 범위로 포화하며 NaN은 0이다(UE는 C++ 변환 — 범위 밖은 미정의 동작. Rocks는 결정적으로 정한다). 정수 → Float32는 가까운 값으로 반올림한다(UE 주석의 손실 허용과 같다).
 - String·Name·Text 사이 변환은 없다(UE도 없다).
 
 **복사 묶음**(UE `FPropertyBindingCopyInfoBatch`): 대상 노드마다 입력 묶음 하나와 출력 묶음 하나(출력 binding이 있을 때). template 칸 `Copies()`(`StateTreePropertyCopy` 배열)·`CopyBatches()`(`StateTreeCopyBatch {uint16 begin, end}`)·`CopySteps()`(공용 단계 pool), 실행 노드 칸 `BindingsBatch()`·`OutputBindingsBatch()`(`StateTreeIndex16` — 없으면 무효). template은 binding이 쓰는 형식 lease(소스·대상 root와 InstancedStruct 단계 형식)를 `BindingTypes()`에 쥔다(7.2절 수명).
-- `StateTreePropertyCopy`(struct당 파일): `sourceHandle`(Context는 문맥 번호, 노드는 그 노드 instance handle), `sourceType`(소스 root 형식 id — 실행 중 view 검사용, 7.9절), `source`·`target`(`StateTreeCopyEnd` — binding의 소스·대상 끝 값), `kind`(`StateTreeCopyKind`), `promoteFrom`·`promoteTo`(`Promote`·`PromoteArray`의 복사 방향 수 종류 — enum은 underlying 종류, 그 밖은 Opaque), `output`(참이면 복사 방향이 대상 → 소스).
-- `StateTreeCopyEnd`(struct당 파일): `stepsBegin`(uint16 — `CopySteps()` 안)·`stepsCount`(uint8), `ops`(끝 값의 값 연산 표 — 통째 값·bit는 null), `elementAddress`·`elementOps`(`PromoteArray` 배열의 원소 주소 함수·원소 값 연산 표), `readBit`·`writeBit`(bit 끝 값), `arrayResize`(`PromoteArray` 대상 배열 길이 함수), `whole`(빈 경로 — struct 통째). 복사에 쓰는 크기·연산은 복사 방향의 대상 끝 값 것이다(`Struct`·`Complex`·`Plain` — 소스·대상이 같은 형식이라 같다. `Struct`는 통째 쪽 ops가 null이므로 멤버 쪽 ops를 쓴다).
-- `StateTreeCopyKind`: `Struct`·`ObjectHandle`·`Plain`·`Complex`·`Bit`·`Promote`·`PromoteArray`(위 표)와 `BagContainer`(묶음의 형식 지움 컨테이너끼리 — 8.2절). 묶음 끝 값은 `StateTreeCopyEnd`의 칸 접근 표로 읽고 쓴다(8.2절).
+- `StateTreePropertyCopy`(struct당 파일 — 두 끝·종류·승격 칸은 기반 `PropertyCopy`의 것이다): `sourceHandle`(Context는 문맥 번호, 노드는 그 노드 instance handle), `sourceType`(소스 root 형식 id — 실행 중 view 검사용, 7.9절), `source`·`target`(`PropertyCopyEnd` — binding의 소스·대상 끝 값), `kind`(`PropertyCopyKind`), `promoteFrom`·`promoteTo`(`Promote`·`PromoteArray`의 복사 방향 수 종류 — enum은 underlying 종류, 그 밖은 Opaque), `output`(참이면 복사 방향이 대상 → 소스).
+- `PropertyCopyEnd`(struct당 파일): `stepsBegin`(uint16 — `CopySteps()` 안)·`stepsCount`(uint8), `ops`(끝 값의 값 연산 표 — 통째 값·bit는 null), `elementAddress`·`elementOps`(`PromoteArray` 배열의 원소 주소 함수·원소 값 연산 표), `readBit`·`writeBit`(bit 끝 값), `arrayResize`(`PromoteArray` 대상 배열 길이 함수), `whole`(빈 경로 — struct 통째). 복사에 쓰는 크기·연산은 복사 방향의 대상 끝 값 것이다(`Struct`·`Complex`·`Plain` — 소스·대상이 같은 형식이라 같다. `Struct`는 통째 쪽 ops가 null이므로 멤버 쪽 ops를 쓴다).
+- `PropertyCopyKind`: `Struct`·`ObjectHandle`·`Plain`·`Complex`·`Bit`·`Promote`·`PromoteArray`(위 표)와 `BagContainer`(묶음의 형식 지움 컨테이너끼리 — 8.2절). 묶음 끝 값은 `PropertyCopyEnd`의 칸 접근 표로 읽고 쓴다(8.2절).
 - 묶음 안 순서(UE `CompileBatch` 정렬 — SRD54): 대상 경로를 단계마다 [멤버의 스키마 순번 → 원소 index(원소 아님이 먼저)]로 비교하고 공통 앞부분이 같으면 짧은 경로가 먼저다. 안정 정렬이다. 그래서 struct 통째 복사 뒤에 그 안 멤버 복사가 덮는다(앞부분 관계 — 통째 → 멤버, 배열 통째 → 원소 — 는 UE offset 순과 같다. 형제 멤버 사이는 스키마 순번이고 스키마는 필드 id 순이라 선언 순서·offset 순과 다를 수 있다 — 결정적이고 형제끼리는 겹치지 않아 결과가 같다).
 - 묶음 수·복사 수가 `uint16`을 넘으면 Error `... too many property copies`(UE `IsValidIndex16`)다.
 
 **SR2b2 구현 결정**(개정 20):
-- 오류 코드(첫 데이터 오류가 컴파일 결과 — 3.7절 규칙): 대상·소스 id 없음과 문맥 data 못 찾음 `NotFound`, 데이터 없는 노드·같은 대상 둘·빈 대상 경로·보이지 않는 소스·출력 → 객체·음수 원소 번호·17단계 초과 `InvalidArgument`, 호환 아님 `TypeMismatch`, 복사할 수 없는 끝 값·객체 멤버·객체 → Soft·condition 출력 `Unsupported`, 경로 풀기 실패는 `ResolveValueLocation`의 코드, 상한 `CapacityExceeded`. 할당 실패만 Failure로 바로 끝낸다.
-- 진단 문구(시험이 template으로 센다): 같은 대상 `... node ({Node}): property {Path} is bound twice`, 출력 → 객체 `... node ({Node}): output property {Target} cannot be bound to object {Source}`, 객체 → Soft `... node ({Node}): binding object {Source} to the soft reference {Target} is not supported yet`, 음수 원소 `... failed to resolve binding path: array index {Index} is negative`, 17단계 초과 `... failed to resolve binding path of {Count} segments: TooDeep`. 같은 대상 둘은 앞의 것만 푼다.
+- 오류 코드(첫 데이터 오류가 컴파일 결과 — 3.7절 규칙): 대상·소스 id 없음과 문맥 data 못 찾음 `NotFound`, 데이터 없는 노드·같은 대상 둘·빈 대상 경로·보이지 않는 소스·출력 → 객체·음수 원소 번호·17단계 초과 `InvalidArgument`, 호환 아님 `TypeMismatch`, 복사할 수 없는 끝 값·객체 멤버를 가리키는 property ref·condition 출력 `Unsupported`, 경로 풀기 실패는 `ResolveValueLocation`의 코드, 상한 `CapacityExceeded`. 할당 실패만 Failure로 바로 끝낸다.
+- 진단 문구(시험이 template으로 센다): 같은 대상 `... node ({Node}): property {Path} is bound twice`, 출력 → 객체 `... node ({Node}): output property {Target} cannot be bound to object {Source}`, 음수 원소 `... failed to resolve binding path: array index {Index} is negative`, 17단계 초과 `... failed to resolve binding path of {Count} segments: TooDeep`. 같은 대상 둘은 앞의 것만 푼다.
 - 대상 노드가 아닌 id(문맥 data id 등)를 대상으로 쓰면 `binding target ({Id}) not found`다(노드 id만 찾는다).
 - 노드 역할·상태는 컴파일러가 노드를 만들 때 함께 기록한다(`NodeBuild {role, state}` — 접근 규칙이 쓴다). 전역 노드끼리는 만든 순서(번호)로, 같은 상태의 task끼리도 번호로 앞뒤를 본다.
 - 문맥 자동 binding은 합성 binding(소스 = 서술 id, 빈 경로 / 대상 = 그 멤버 한 단계)으로 같은 길을 탄다. 그 binding의 대상 경로도 정렬 키에 들어간다.
@@ -226,7 +226,7 @@ UE `GetPropertyCompatibility`·`ResolveCopyInfoBetweenIndirections`를 Rocks 값
 - 형식 검사: 문맥 소스는 view 형식이 컴파일 때 형식의 파생이면 된다(SRD43 — UE `== || IsChildOf`, 수집 검사가 이미 확인했다). 파생 struct view는 `RuntimeStructOps::reflectedBase`로 컴파일 형식 하위 객체 주소를 얻는다(SR2b1 — offset이 0이 아닐 수 있다. 함수가 없거나 사슬에 없으면 소스 자리가 무효다). 노드 instance 소스는 template이 만든 자리라 형식이 다르면 Fatal `StateTree binding source type changed`(내부 오류)다.
 
 **SR2b3 구현 결정**(개정 21·22):
-- 실행 몫은 `StateTreeExecutionCore`의 새 파일 `StateTreeExecutionBindings.cpp`(묶음 복사·나가기 전체 복사·소스·대상 자리)와 값 변환 `StateTreeCopyValues`(복사 종류별 한 끝 값 복사 — 승격·bit·배열 승격)다.
+- 실행 몫은 `StateTreeExecutionCore`의 새 파일 `StateTreeExecutionBindings.cpp`(묶음 복사·나가기 전체 복사·소스·대상 자리)와 값 변환 `PropertyCopyValues`(복사 종류별 한 끝 값 복사 — 승격·bit·배열 승격)다.
 - UE 두 길(`CopyBatchOnActiveInstances`·`CopyBatchWithValidation`)을 하나로 합쳐 늘 소스 자리를 검사하고, 무효면 그 복사만 뺀다(활성 경로와 같다). UE `WithValidation` 길은 첫 무효 소스에서 묶음을 멈추는데(`:3388-3396`), 그 차이가 드러나는 곳은 Start의 전역 노드 시작, 선택 앞 evaluator tick, 선택 때의 상태 매개변수 복사(SR2c2)뿐이다(condition은 어느 쪽이든 목록이 거짓이다). Rocks는 거기서도 계속한다 — 멈추면 정렬 순서에 따라 어느 입력이 빠질지 달라지고, 같은 묶음이 시작 때와 그 뒤 Tick에서 다르게 동작한다.
 - 객체 소스 → weak: 대상 `WeakObjectRef<T>`에 handle을 쓴다(모든 T의 배치가 `ObjectHandle` 하나 — `static_assert`).
 - 배열 승격의 소스 길이는 원소 주소 함수가 null을 줄 때까지 센다(정적 배열·`Array` 모두 범위 밖은 null).
@@ -267,4 +267,4 @@ SR2b2가 1·3장에 반영했다(개정 20). 4장은 SR2b3이 4.17절로 반영�
 | SRD52 | 호환·승격은 UE 표를 Rocks 값 종류로 옮긴다. Rocks 전용 정수는 같은 형식끼리만, 실수 → 정수는 0 쪽 자르기·포화·NaN 0이다 | UE 동작을 따르되 C++ 미정의 동작을 남기지 않는다 |
 | SRD53 | 복사 시점은 UE 그대로다(입력은 호출 앞, 출력은 호출 뒤 Failed가 아닐 때, 나가기 처음의 전체 복사(전역 멈춤에는 따로 없다), task 마커 둘) | 노드가 기대하는 값이 UE와 같아야 표준 노드·사용자 노드가 같은 뜻이다 |
 | SRD54 | 묶음 안 복사 순서는 대상 경로의 스키마 순번·원소 index·짧은 경로 먼저다 | UE offset 순 정렬과 같은 결과(통째 복사 뒤 멤버 덮기)를 offset 없이 낸다 |
-| SRD55 | 객체 멤버로 들어가는 소스 경로와 객체 통째 → Soft 참조는 SR6(GameplayStateTree)이 Registry 읽기로 더한다. SR2b는 객체 통째 → weak 참조만 받고 나머지는 컴파일 Error다 | 객체 필드는 Registry thunk로만 읽는다. 실행 문맥이 Registry·access 문맥을 받는 것은 컴포넌트(SR6)가 정한다 |
+| SRD55 | 객체 멤버로 들어가는 소스 경로와 객체 통째 → Soft 참조는 SR6f가 더했다(12.10절). SR2b는 객체 통째 → weak 참조만 받았다 | 객체 필드는 Registry thunk로만 읽는다. 실행 문맥이 Registry·access 문맥을 받는 것은 컴포넌트(SR6)가 정한다 |

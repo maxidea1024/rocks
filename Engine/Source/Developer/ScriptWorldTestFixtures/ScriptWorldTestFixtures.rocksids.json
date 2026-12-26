@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::script_world_fixture::ScriptSystemFirst::framed",
+      "id": "befc69106a1643fe996fdf2d555e0d88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::script_world_fixture::ScriptSystemAsker::ReceiveAsk",
+      "id": "9293e03b1dc04cc5877d8e1abc763797",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::script_world_fixture::ScriptSystemFirst::Ask",
+      "id": "f4fe07ca9952420ab9cf0669e3d999e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::script_world_fixture::ScriptSystemFirst::Bump",
+      "id": "fb6dda6d716348ac920b60d19bcd63fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::script_world_fixture::ScriptSystemFirst::RequestFrame",
+      "id": "89d4be2a250b4eabb532df8450c618cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::script_world_fixture::ScriptSystemSecond::IsBound",
+      "id": "60c8662a21d9499da71b57f378938931",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::script_world_fixture::ScriptSystemAsker",
+      "id": "c0d0fb01841347118a76309613028476",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::script_world_fixture::ScriptSystemFirst",
+      "id": "a2bad55d5c8d40789ff79e4d4edea4c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::script_world_fixture::ScriptSystemSecond",
+      "id": "5da393ab7cee47fb95daa12a16814fa9",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

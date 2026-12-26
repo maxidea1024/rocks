@@ -44,20 +44,9 @@ namespace {
 constexpr uint64 FreshId = 3320;
 constexpr uint64 BlockerId = 3321;
 
-template <class T>
-ErrorCode ErrorOf(const Result<T>& result) noexcept {
-    return result ? ErrorCode::None : result.Error();
-}
-
 // 기록의 단계 하나다(시험은 단계 수를 먼저 본다).
 const AssetOperationStep& StepOf(const AssetOperationRecord* record, usize index = 0) noexcept {
     return record->steps[index];
-}
-
-bool FileExists(StringView path) noexcept {
-    platform::FileInfo info;
-    return static_cast<bool>(
-        platform::PhysicalFileSystem().Stat(path.Data(), path.ByteCount(), info));
 }
 
 // 시험 원본 다섯으로 연 장면이다.

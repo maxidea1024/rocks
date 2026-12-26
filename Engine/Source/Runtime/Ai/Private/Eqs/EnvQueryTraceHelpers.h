@@ -61,10 +61,6 @@ struct EnvTraceRuntime {
     bool traceComplex = false;
 };
 
-// Pawn·Controller의 nav agent 값이다(UE INavAgentInterface — 12.3절 EqsNavAgentOf). Controller는 그
-// Pawn으로 바꾸고, Pawn은 첫 이동 컴포넌트가 NavMovementComponent면 경로용 agent 값이다.
-Optional<NavAgentProperties> EqsNavAgentOf(World& world, ObjectHandle actor) noexcept;
-
 // 질의에 쓸 navmesh agent 값이다(UE FindNavigationDataForQuery — 12.3절). navigation system이
 // 없으면 비었다.
 Optional<NavAgentProperties> FindEqsNavAgent(EnvQueryInstance& query,

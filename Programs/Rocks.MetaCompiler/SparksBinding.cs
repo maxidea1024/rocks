@@ -189,10 +189,10 @@ internal static partial class SparksBinding
         visiting[type.Name] = true;
         ScriptTypeSpec script = type.Script;
         bool declared = script.Type || script.Extensible;
-        if (declared && type.EditorOnly)
+        if ((declared || script.WorldAccess) && type.EditorOnly)
         {
             throw new MetadataException($"{type.Name}: an EditorOnly type cannot be visible to Sparks", "RMC2607",
-                "Editor-only types are not in shipping builds; remove ScriptType/ScriptExtensible or EditorOnly.").At(type.Site);
+                "Editor-only types are not in shipping builds; remove ScriptType/ScriptExtensible/ScriptWorldAccess or EditorOnly.").At(type.Site);
         }
 
         if (declared && type.Binds.Length != 0)
@@ -228,6 +228,28 @@ internal static partial class SparksBinding
         type.ScriptType = !script.NotType && (declared || baseType);
         // interface는 확장(상속) 대상이 아니다 — Sparks class가 구현하는지는 scriptImplementable이 정한다(Docs/Design/InterfaceReflection.ko.md 10절).
         type.ScriptExtensible = !type.IsStruct && !type.IsInterface && !script.NotExtensible && (script.Extensible || baseExtensible);
+        CheckWorldAccess(schema, type);
+    }
+
+    // ScriptWorldAccess는 노출된 object 클래스에만 쓴다. 노출되지 않으면 schema에 실을 자리가 없고(RMC2608), 에셋은 World 밖에서도 산다(RMC2607).
+    private static void CheckWorldAccess(SchemaModel schema, ClassModel type)
+    {
+        if (!type.Script.WorldAccess)
+        {
+            return;
+        }
+
+        if (!type.ScriptType)
+        {
+            throw new MetadataException($"{type.Name}: ScriptWorldAccess is on a class that is not a Sparks type", "RMC2608",
+                "Add ScriptType (or ScriptExtensible) to the class, or remove ScriptWorldAccess.").At(type.Site);
+        }
+
+        if (Kind(schema, type) != "object")
+        {
+            throw new MetadataException($"{type.Name}: an asset class cannot have ScriptWorldAccess", "RMC2607",
+                "Assets live outside any World; remove ScriptWorldAccess and pass the World object in.").At(type.Site);
+        }
     }
 
     // 노출 타입 하나의 이름·종류 규칙이다.
@@ -653,6 +675,26 @@ internal static partial class SparksBinding
         return remaining.Where(face => !reachable.Contains(face.Name)).ToList();
     }
 
+    // Sparks가 `T(Field: value)`로 만들 수 있는 struct인지다(B3): 노출 필드가 하나 이상이고 기반의 것까지 모두 ScriptWritable이다. 스크립트가 채워
+    // 엔진에 넘기는 값만 해당하고, handle처럼 엔진이 만들어 주는 값은 읽기 전용 필드나 필드 없음으로 갈린다.
+    private static bool IsConstructible(SchemaModel schema, ClassModel type)
+    {
+        bool writable = false;
+        for (ClassModel link = type; ; link = schema.Find(link.Base))
+        {
+            if (ComputedOf(link).Count != 0 || link.OwnFields.Any(field => field.Spec.ScriptVisible && !field.Spec.ScriptWritable))
+            {
+                return false;
+            }
+
+            writable |= link.OwnFields.Any(field => field.Spec.ScriptWritable);
+            if (link.Base.Length == 0 || !schema.Find(link.Base).ScriptType)
+            {
+                return writable;
+            }
+        }
+    }
+
     private static void WriteType(Utf8JsonWriter json, SchemaModel schema, ClassModel type)
     {
         json.WriteStartObject();
@@ -667,6 +709,12 @@ internal static partial class SparksBinding
         if (type.ScriptExtensible && !type.IsEnum)
         {
             json.WriteBoolean("scriptExtensible", true);
+        }
+
+        // 적은 클래스에만 쓴다. 파생은 컴파일러가 base 사슬로 안다(SL 10.2절).
+        if (type.Script.WorldAccess)
+        {
+            json.WriteBoolean("worldAccess", true);
         }
 
         // NativeOnly interface는 Sparks class가 구현할 수 없다(기본 true라 false만 쓴다 — Docs/Design/InterfaceReflection.ko.md 10절).
@@ -687,10 +735,9 @@ internal static partial class SparksBinding
             json.WriteEndArray();
         }
 
-        // 엔진 struct의 이름 지정 생성은 host의 struct 초기화(EI2)와 함께 정한다(B3).
         if (type.IsStruct)
         {
-            json.WriteBoolean("constructible", false);
+            json.WriteBoolean("constructible", IsConstructible(schema, type));
         }
 
         if (type.IsEnum)

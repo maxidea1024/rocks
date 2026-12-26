@@ -275,6 +275,9 @@ public:
     // 노드면 그 에셋의 것이다. 노드의 로그가 자기 에셋을 말할 때 쓴다.
     const StateTreeTemplate* CurrentTemplate() const noexcept;
 
+    // 노드 instance의 값을 만드는 allocator다. instance 멤버에 값을 옮기는 일반 코드가 쓴다.
+    Allocator& InstanceAllocator() const noexcept;
+
     // 이 문맥이 빌린 실행 상태다(UE GetMutableInstanceData). 노드 콜백이 같은 상태로 다른 문맥을
     // 만들 때 쓴다 — 새 문맥은 지금 노드·지금 상태 마커가 없다(5.6절).
     StateTreeInstanceData& InstanceData() const noexcept {
@@ -361,6 +364,7 @@ private:
     friend class StateTreeInstanceData;
     friend class StateTreeWeakExecutionContext;
     friend struct StateTreePropertyRef;
+    friend struct StateTreeParameterRef;
 
     // template 하나의 외부 data를 모은 결과다(문맥마다 한 번 — UE FCollectedExternalDataCache,
     // 6.6절 2·10.10절). 모으지 못한 것도 남겨 다시 묻지 않는다.

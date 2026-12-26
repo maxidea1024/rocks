@@ -514,8 +514,11 @@ private:
     render::RenderViewMode viewMode_ = render::RenderViewMode::Lit;
     // HUD만 그리는가다(SetHudOnly).
     bool hudOnly_ = false;
-    // 이번 장면 view가 cut인가(카메라 경로 — SceneViewOf가 ViewDesc::cut에 준다)다.
+    // 이번 장면 view가 앞 프레임과 이어지지 않는가다(SceneViewOf가 ViewDesc::cut에 준다). 카메라
+    // 경로의 cut과 게임 카메라의 cut(CameraView::cameraCut)이다.
     bool sceneCut_ = false;
+    // 그중 카메라 경로의 cut인가다(ScreenPathCutLog).
+    bool scenePathCut_ = false;
     bool scenesWarned_ = false;
     // render.screen_percentage가 범위 밖이라 100%로 그렸다고 알렸다(값이 바뀌면 다시 알린다).
     float screenPercentageWarned_ = 0.0f;

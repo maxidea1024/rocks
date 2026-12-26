@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Collision/BodySettings.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -116,27 +117,18 @@ Result<void> MeshComponent::SetMaterial(int32 index,
         MarkRenderStateDirtyIfPresent();
     }
 
-    if (!registered || !changed || slot >= ComponentMaterialSlotCount) {
+    if (!changed) {
         return Result<void>::Success();
     }
 
-    // 옛 요청을 놓고 새 머티리얼을 요청한다. 받은 값은 새 값이 올 때까지 둔다(질량은 그대로).
-    ReleaseMaterialSlot(slot);
-    const uint8 previous = overrideSlotStates_[slot];
-    const bool hadValue = previous == StateValue(MaterialSlotState::Resolved) ||
-                          previous == StateValue(MaterialSlotState::PendingKeep);
-    if (overrideMaterials_[slot].IsNull()) {
-        overrideSlotStates_[slot] = StateValue(MaterialSlotState::Unset);
-        overrideSlotMaterials_[slot] = BodyMaterial{};
-    } else {
-        overrideSlotStates_[slot] =
-            StateValue(hadValue ? MaterialSlotState::PendingKeep : MaterialSlotState::Pending);
-        RequestMaterialSlot(slot);
+    if (registered && slot < ComponentMaterialSlotCount) {
+        // 질량은 그대로다.
+        RestartMaterialSlot(slot);
+        // null로 지웠거나 요청이 곧바로 실패했으면 기다림을 풀거나 접촉 값을 바꾼다.
+        OnMaterialSlotChanged();
     }
 
-    // null로 지웠거나 요청이 곧바로 실패했으면 기다림을 풀거나 접촉 값을 바꾼다.
-    OnMaterialSlotChanged();
-    return Result<void>::Success();
+    return NotifyChanged<&MeshComponent::overrideMaterials_>();
 }
 
 RuntimeMaterialId MeshComponent::RuntimeMaterial(int32 index) const noexcept {
@@ -317,12 +309,144 @@ SceneMaterialRef MeshComponent::RenderMaterial(uint32 slot) const noexcept {
     return MeshSlotMaterial(slot);
 }
 
+void MeshComponent::RestartMaterialSlot(usize index) noexcept {
+    ReleaseMaterialSlot(index);
+    if (index >= overrideMaterials_.Size() || overrideMaterials_[index].IsNull()) {
+        overrideSlotStates_[index] = StateValue(MaterialSlotState::Unset);
+        overrideSlotMaterials_[index] = BodyMaterial{};
+        return;
+    }
+
+    const uint8 previous = overrideSlotStates_[index];
+    const bool hadValue = previous == StateValue(MaterialSlotState::Resolved) ||
+                          previous == StateValue(MaterialSlotState::PendingKeep);
+    overrideSlotStates_[index] =
+        StateValue(hadValue ? MaterialSlotState::PendingKeep : MaterialSlotState::Pending);
+    RequestMaterialSlot(index);
+}
+
+void MeshComponent::OnOverrideMaterialsAssigned() noexcept {
+    MarkRenderStateDirtyIfPresent();
+    OnPhysicsFieldAssigned();
+}
+
+void MeshComponent::ApplyEditEffects(uint16 effects) noexcept {
+    if ((effects & EditEffectBit(EditEffect::Rebuild)) != 0) {
+        SyncMaterialSlots();
+    }
+
+    PrimitiveComponent::ApplyEditEffects(effects);
+}
+
+void MeshComponent::SyncMaterialSlots() noexcept {
+    // 등록 전이면 등록이 그때 값으로 요청한다.
+    if (!IsRegistered()) {
+        return;
+    }
+
+    if (auto sized = SizeMaterialSlots(
+            math::Min(overrideMaterials_.Size(), static_cast<usize>(ComponentMaterialSlotCount)));
+        !sized) {
+        LogContextScope context("World", GetWorld().Name());
+        Log::Warning(LogMaterialLoad,
+                     "Mesh component #{Slot} edited material overrides could not be requested: "
+                     "{Error}",
+                     Handle().slot, ErrorCodeName(sized.Error()));
+    }
+
+    bool changed = false;
+    for (usize index = 0; index < overrideSlotStates_.Size(); ++index) {
+        const AssetId wanted =
+            index < overrideMaterials_.Size() ? overrideMaterials_[index].asset : AssetId{};
+        // 하위 객체 경로는 요청이 거부하고 알린다.
+        const bool path = index < overrideMaterials_.Size() &&
+                          overrideMaterials_[index].objectPath.ByteCount() != 0;
+        if (overrideSlotRequests_[index] == wanted && !path) {
+            continue;
+        }
+
+        // 새 override가 화면에 나오도록 그 자리의 런타임 머티리얼을 놓는다(SetMaterial과 같다).
+        if (ReleaseRuntimeMaterialSlot(index)) {
+            MarkRenderStateDirtyIfPresent();
+        }
+
+        RestartMaterialSlot(index);
+        changed = true;
+    }
+
+    if (!changed) {
+        return;
+    }
+
+    // body는 물리 효과가 다시 만든다. 여기서는 body를 만들 값과 기다림만 맞춘다.
+    UpdateBodyMaterialValue();
+    const bool pending = HasPendingMaterialSlot();
+    materialsSettling_ = materialsSettling_ && pending;
+    // 새 재질이 오면 밀도까지 반영하게 body를 한 번 더 만든다(UE는 편집마다 다시 등록한다).
+    rebuildOnMaterials_ = pending;
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> MeshComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<MeshComponent>;
+    if (field == Type::NotifyId<&MeshComponent::overrideMaterials_>()) {
+        // UE CleanUpOverrideMaterials: 메시 슬롯보다 많은 override는 지운다(메시를 아직 모르면
+        // 요청할 수 있는 수까지 둔다).
+        const usize limit =
+            math::Min(SlotOverlayLimit(), static_cast<usize>(ComponentMaterialSlotCount));
+        if (overrideMaterials_.Size() <= limit) {
+            return Result<void>::Success();
+        }
+
+        if (auto removed = overrideMaterials_.TryRemoveAt(limit, overrideMaterials_.Size() - limit);
+            !removed) {
+            return removed;
+        }
+
+        OnOverrideMaterialsAssigned();
+        return NotifyChanged<&MeshComponent::overrideMaterials_>();
+    }
+
+    if (field == Type::NotifyId<&MeshComponent::materialSlotsOverlayMaterial_>()) {
+        // UE CleanUpMaterialSlotsOverlayMaterial.
+        const usize limit = SlotOverlayLimit();
+        if (materialSlotsOverlayMaterial_.Size() <= limit) {
+            return Result<void>::Success();
+        }
+
+        if (auto removed = materialSlotsOverlayMaterial_.TryRemoveAt(
+                limit, materialSlotsOverlayMaterial_.Size() - limit);
+            !removed) {
+            return removed;
+        }
+
+        MarkRenderStateDirtyIfPresent();
+        return NotifyChanged<&MeshComponent::materialSlotsOverlayMaterial_>();
+    }
+
+    if (field == Type::NotifyId<&MeshComponent::overlayMaterialMaxDrawDistance_>()) {
+        return AssignOverlayMaterialMaxDrawDistance(
+            math::Max(overlayMaterialMaxDrawDistance_, 0.0f));
+    }
+
+    return PrimitiveComponent::SettleEditedField(field);
+}
+#endif
+
 void MeshComponent::OnMaterialSlotChanged() noexcept {
     if (materialsSettling_) {
         FinishMaterialSettling();
-    } else {
-        RefreshBodyContactMaterial();
+        return;
     }
+
+    if (rebuildOnMaterials_ && !HasPendingMaterialSlot()) {
+        rebuildOnMaterials_ = false;
+        UpdateBodyMaterialValue();
+        RebuildBody();
+        return;
+    }
+
+    RefreshBodyContactMaterial();
 }
 
 const BodyMaterial* MeshComponent::OverrideSlotBodyMaterial(usize index) const noexcept {
@@ -341,10 +465,10 @@ const BodyMaterial* MeshComponent::OverrideSlotBodyMaterial(usize index) const n
 
 Result<void> MeshComponent::ApplyOverrideMaterialPhysics(usize index, AssetId requested,
                                                          const BodyMaterial* material) noexcept {
-    // 늦은 옛 요청이 새 override에 옛 값을 넣지 않게 지금 참조와 대조한다.
-    if (index >= overrideMaterials_.Size() || index >= overrideSlotStates_.Size() ||
-        requested.IsNull() || overrideMaterials_[index].asset != requested ||
-        overrideMaterials_[index].objectPath.ByteCount() != 0) {
+    // 늦은 옛 요청이 새 override에 옛 값을 넣지 않게 요청해 둔 에셋과 대조한다. 편집한 참조는 미룬
+    // 효과가 올 때 다시 요청하므로 그 사이의 결과는 요청한 에셋의 값으로 받는다.
+    if (index >= overrideSlotStates_.Size() || requested.IsNull() ||
+        overrideSlotRequests_[index] != requested) {
         return component_checks::Invalid();
     }
 
@@ -360,10 +484,10 @@ Result<void> MeshComponent::ApplyOverrideMaterialPhysics(usize index, AssetId re
 }
 
 bool MeshComponent::IsMaterialLoadPending() const noexcept {
-    if (!HasWorld() || !IsRegistered()) {
-        return false;
-    }
+    return HasWorld() && IsRegistered() && HasPendingMaterialSlot();
+}
 
+bool MeshComponent::HasPendingMaterialSlot() const noexcept {
     for (const uint8 state : overrideSlotStates_) {
         if (IsPendingState(state)) {
             return true;
@@ -432,7 +556,9 @@ void MeshComponent::OnUnregister() noexcept {
     runtimeMaterials_.Clear();
     overrideSlotStates_.Clear();
     overrideSlotMaterials_.Clear();
+    overrideSlotRequests_.Clear();
     materialsSettling_ = false;
+    rebuildOnMaterials_ = false;
     PrimitiveComponent::OnUnregister();
 }
 
@@ -506,30 +632,42 @@ void MeshComponent::MarkRenderPrimitiveLodDirty() noexcept {
 }
 
 Result<void> MeshComponent::SizeMaterialSlots(usize count) noexcept {
+    // 세 배열의 길이가 어긋나지 않게 자리를 먼저 모두 잡는다.
+    if (count <= overrideSlotStates_.Size()) {
+        return Result<void>::Success();
+    }
+
+    if (!overrideSlotStates_.TryReserve(count) || !overrideSlotMaterials_.TryReserve(count) ||
+        !overrideSlotRequests_.TryReserve(count)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     while (overrideSlotStates_.Size() < count) {
-        if (!overrideSlotStates_.TryPushBack(StateValue(MaterialSlotState::Unset)) ||
-            !overrideSlotMaterials_.TryPushBack(BodyMaterial{})) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
+        (void)overrideSlotStates_.TryPushBack(StateValue(MaterialSlotState::Unset));
+        (void)overrideSlotMaterials_.TryPushBack(BodyMaterial{});
+        (void)overrideSlotRequests_.TryPushBack(AssetId{});
     }
 
     return Result<void>::Success();
 }
 
 void MeshComponent::FinishMaterialSettling() noexcept {
-    for (const uint8 state : overrideSlotStates_) {
-        if (IsPendingState(state)) {
-            return;
-        }
+    if (HasPendingMaterialSlot()) {
+        return;
     }
 
     materialsSettling_ = false;
+    // body를 이제 만들므로 다시 만들 것이 없다.
+    rebuildOnMaterials_ = false;
     RefreshBodyMaterial();
     CreateDeferredBody();
 }
 
 void MeshComponent::RequestMaterialSlot(usize index) noexcept {
     const SoftObjectRef<MaterialBase>& material = overrideMaterials_[index];
+    // 하위 객체 경로는 요청하지 않는다(경로만 지운 편집이 다시 요청하게 비워 둔다).
+    overrideSlotRequests_[index] =
+        material.objectPath.ByteCount() == 0 ? material.asset : AssetId{};
     const auto fail = [&]() noexcept {
         overrideSlotStates_[index] = StateValue(MaterialSlotState::Failed);
     };
@@ -573,6 +711,7 @@ void MeshComponent::RequestMaterialSlot(usize index) noexcept {
 }
 
 void MeshComponent::ReleaseMaterialSlot(usize index) noexcept {
+    overrideSlotRequests_[index] = AssetId{};
     // OnUnregister에서는 World가 이미 등록 마커를 내렸으므로 World 연결로 판단한다.
     if (!HasWorld()) {
         return;
@@ -654,7 +793,7 @@ MeshComponent::SetOverlayMaterial(const SoftObjectRef<MaterialBase>& material) n
     }
 
     MarkRenderStateDirtyIfPresent();
-    return Result<void>::Success();
+    return NotifyChanged<&MeshComponent::overlayMaterial_>();
 }
 
 const SoftObjectRef<MaterialBase>* MeshComponent::SlotOverlayMaterial(int32 slot) const noexcept {
@@ -676,7 +815,17 @@ MeshComponent::SetSlotOverlayMaterial(int32 slot,
         return component_checks::Invalid();
     }
 
-    return AssignSlot(materialSlotsOverlayMaterial_, static_cast<usize>(slot), material);
+    if (exists && materialSlotsOverlayMaterial_[static_cast<usize>(slot)] == material) {
+        return Result<void>::Success();
+    }
+
+    if (auto assigned =
+            AssignSlot(materialSlotsOverlayMaterial_, static_cast<usize>(slot), material);
+        !assigned) {
+        return assigned;
+    }
+
+    return NotifyChanged<&MeshComponent::materialSlotsOverlayMaterial_>();
 }
 
 Result<void> MeshComponent::SetOverlayMaterialMaxDrawDistance(float distance) noexcept {
@@ -684,8 +833,7 @@ Result<void> MeshComponent::SetOverlayMaterialMaxDrawDistance(float distance) no
         return component_checks::Invalid();
     }
 
-    Change(overlayMaterialMaxDrawDistance_, distance);
-    return Result<void>::Success();
+    return AssignOverlayMaterialMaxDrawDistance(distance);
 }
 
 Result<void> MeshComponent::AssignSlot(Array<SoftObjectRef<MaterialBase>>& slots, usize index,

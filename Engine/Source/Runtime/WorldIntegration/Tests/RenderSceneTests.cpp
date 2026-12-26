@@ -1573,6 +1573,57 @@ TEST(WorldIntegration_RenderSceneLightDescDetailsAndReattach) {
     CHECK(rig.scene->LiveLights() == 1);
 }
 
+// 컴포넌트가 받지만 렌더러 범위를 벗어난 그림자·source 값은 맞춰서 보낸다(광원째 거부되지 않게 —
+// Docs/Design/EngineRuntime 24.2.9절). 해상도 배율 0은 그림자 없음이다.
+TEST(WorldIntegration_RenderSceneLightClampsToTheRendererRange) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle point = rig.AddLight<PointLightComponent>();
+    REQUIRE(!point.IsNull());
+    REQUIRE(
+        IsTrue(rig.world->With<PointLightComponent>(point, [](PointLightComponent& value) noexcept {
+            return value.SetShadowBias(render::RenderLightMaxShadowBias * 5.0f).IsOk() &&
+                   value.SetShadowSlopeBias(-1.0f).IsOk() && value.SetShadowSharpen(3.0f).IsOk() &&
+                   value.SetShadowResolutionScale(0.0f).IsOk();
+        })));
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    {
+        const render::RenderLightDesc& desc = frame.packets[0].changes.lightAdds[0].desc;
+        CHECK(desc.shadowBias == render::RenderLightMaxShadowBias);
+        CHECK(desc.shadowSlopeBias == 0.0f);
+        CHECK(desc.shadowSharpen == 1.0f);
+        CHECK(!desc.castShadows && desc.shadowResolutionScale > 0.0f);
+    }
+
+    rig.connection->Commit(true);
+
+    // 배율을 되돌리면 그림자도 돌아온다.
+    REQUIRE(
+        IsTrue(rig.world->With<PointLightComponent>(point, [](PointLightComponent& value) noexcept {
+            return value.SetShadowResolutionScale(0.5f).IsOk();
+        })));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightUpdates.Size() == 1);
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.castShadows);
+    CHECK(frame.packets[0].changes.lightUpdates[0].desc.shadowResolutionScale == 0.5f);
+    rig.connection->Commit(true);
+
+    const ObjectHandle sun = rig.AddLight<DirectionalLightComponent>();
+    REQUIRE(!sun.IsNull());
+    REQUIRE(IsTrue(rig.world->With<DirectionalLightComponent>(
+        sun, [](DirectionalLightComponent& value) noexcept {
+            return value.SetLightSourceAngle(400.0f).IsOk() &&
+                   value.SetLightSourceSoftAngle(400.0f).IsOk();
+        })));
+    REQUIRE(rig.Frame(frame));
+    REQUIRE(frame.packets[0].changes.lightAdds.Size() == 1);
+    CHECK(frame.packets[0].changes.lightAdds[0].desc.sourceRadius == 0.0f);
+    CHECK(frame.packets[0].changes.lightAdds[0].desc.softSourceRadius == 0.0f);
+    rig.connection->Commit(true);
+}
+
 // 반사 capture(Renderer 30.3절 RS7b1): Sphere·Box는 광원 목록이 아니라 capture 목록으로 UE
 // FReflectionCaptureProxy 값(위치·offset·영향 반경·밝기, Box는 이동 없는 변환의 역·scale·전환
 // 거리)과 실행 중 capture 값을 보내고, 움직이거나 값이 바뀌면 값 교체(받아들여지지 않으면 다음

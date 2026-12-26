@@ -476,6 +476,19 @@ public:
     //   if (!lease) { return lease.Error(); }
     Result<AssetLease> AcquireResidentLease(AssetId asset) noexcept;
 
+    // 이미 상주(Resident·Closing)인 asset 안의 객체다(11.7절 18 — UE FSoftObjectPtr::Get). 로드를
+    // 시작하지 않고 상주를 붙잡지도 않는다. objectPath가 비었으면 대표 객체다. 받은 handle은
+    // Registry()의 것이고 다음 Pump 뒤에는 회수되었을 수 있다. 오래 쥐려면 AcquireResidentLease를
+    // 쓴다. Game 스레드.
+    //
+    // 사용 예:
+    //   auto found = manager.FindLoadedObject(reference.asset, reference.objectPath.View());
+    //   if (!found) { return; }  // 아직 로드되지 않았다
+    //
+    // 오류: 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 매니페스트나 패키지에
+    // 없음 NotFound, 상주가 아님 NotReady, ObjectRegistry::FindObject의 오류.
+    Result<ObjectHandle> FindLoadedObject(AssetId asset, StringView objectPath) const noexcept;
+
     // lease의 에셋이 직접 Hard로 기대는 상주 에셋의 lease(scope 없음)를 매니페스트 순서로 out
     // 뒤에 붙인다(로드를 시작하지 않는다). 지난 판(RefreshAssets)의 lease면 그 판이 지금 가리키는
     // 패키지들이고 순서는 정하지 않는다. 언어별 판은 lease의 에셋을 로드할 때 실제로 이은
@@ -499,6 +512,32 @@ public:
     Result<DeferredCommand> RunWhenReady(AssetId asset, NotReadyPolicy policy, AssetScope* scope,
                                          DeferredRun&& run, DeferredFail&& fail) noexcept;
 
+    // PrimaryAsset asset에 name bundle이 있는지다(이름은 caseless). 구성원이 없는 bundle은 쿠킹
+    // 매니페스트에 남지 않으므로, 어느 이름이 있을지 모르면 LoadPrimaryAsset 전에 이것으로 고른다.
+    // 이미 메모리에 있는지는 보지 않는다.
+    //
+    // 예:
+    //   auto client = manager.HasBundle(feature, "Client");
+    //   if (client && client.Value()) { /* bundles에 "Client"를 넣는다 */ }
+    //
+    // 오류: PrimaryAsset이 아닌 항목 InvalidArgument, 매니페스트(준비자가 있으면 색인)에 없는 id
+    // NotFound, 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 할당 실패.
+    Result<bool> HasBundle(AssetId asset, StringView name) const noexcept;
+
+    // 대표 타입이 type이거나 그 등록된 파생인 PrimaryAsset을 모두 out에 AssetId 순으로 붙인다(UE
+    // UAssetManager::GetPrimaryAssetIdList). 로드하지 않는다. 쿠킹한 게임은 매니페스트를, 준비자가
+    // 있으면 색인을 본다. 색인에는 쿠킹에서 빼는 에셋(neverCook 폴더 등)도 있어 에디터의 목록이 더
+    // 클 수 있다. 언어별 판도 PrimaryAsset이면 따로 나온다(SourceAssetOf로 가른다).
+    // 실패하면 out은 그대로다.
+    //
+    // 예:
+    //   Array<AssetId> cues(allocator);
+    //   if (auto listed = manager.ListPrimaryAssets(TypeIdOf<AbilityCue>(), cues); !listed) { ... }
+    //
+    // 오류: type이 0이거나 시작 전 InvalidArgument, WrongThread, Shutdown 뒤 ShuttingDown, 할당
+    // 실패, 타입 조회의 오류.
+    Result<void> ListPrimaryAssets(TypeId type, Array<AssetId>& out) const noexcept;
+
     // PrimaryAsset과 지정 bundle 구성원을 요청한다(11.7절 10, UE UAssetManager::LoadPrimaryAsset).
     // bundle 이름은 caseless로 찾고 bundle 사이 구성원 중복은 한 번만 요청한다. 오류:
     // PrimaryAsset이 아닌 항목 InvalidArgument, 없는 bundle 이름 NotFound(진단 asset = 대표),
@@ -507,6 +546,19 @@ public:
                                                 LoadPriority priority = LoadPriority::Normal,
                                                 AssetScope* scope = nullptr,
                                                 AssetDiagnostic* failure = nullptr) noexcept;
+
+    // LoadPrimaryAsset의 결과가 나올 때까지 기다려 묶음 lease를 준다(시작·도구·시험 전용 —
+    // LoadBlocking과 같은 자리에서만 된다). site는 동기 대기 기록에 남는 정적 문자열이다.
+    //
+    // 사용 예:
+    //   const StringView bundles[] = {"Client"};
+    //   auto lease = manager.LoadPrimaryBlocking(feature, bundles, "GameFeatures.Start");
+    //
+    // 오류: LoadBlocking의 자리 오류(WrongThread·WrongContext·ShuttingDown), LoadPrimaryAsset의
+    // 인자 오류, 구성원의 처음 로드 실패(오류·진단 — 대표 먼저, 그다음 AssetId 순).
+    Result<PrimaryAssetLease> LoadPrimaryBlocking(AssetId asset, Span<const StringView> bundles,
+                                                  const char* site,
+                                                  AssetDiagnostic* failure = nullptr) noexcept;
 
     // 묶음 티켓의 준비 callback이다(구성 요청이 모두 끝나면 다음 Pump에서 한 번). 오류는 티켓
     // OnReady와 같다.
@@ -636,6 +688,15 @@ public:
     // 아무것도 적지 않는다.
     Result<void> RefreshAssets(Span<const AssetId> assets) noexcept;
 
+    // 에셋이 새 판으로 바뀔 수 있는지다(준비자가 있는 AssetManager — 에디터). 거짓이면 내용이
+    // 끝까지 그대로라, 사본을 만든 쪽이 에셋을 바로 놓아도 된다. 참이면 AssetRevision이 상주한
+    // 에셋만 세므로 바뀐 것을 알려면 사본과 함께 lease를 쥔다. 시작 전에는 거짓이다. 어느
+    // 스레드에서든 읽는다.
+    //
+    // 사용 예(에셋에서 사본을 만든 뒤):
+    //   if (manager.CanRefreshAssets()) { entry.lease = Move(lease); }
+    bool CanRefreshAssets() const noexcept;
+
     // asset의 상주 패키지가 지난 판이 된 횟수다(0에서 시작한다 — 모르는 id·시작 전·다른 스레드는
     // 0). 쓰는 쪽이 자기 사본을 만들 때의 값과 비교한다.
     uint32 AssetRevision(AssetId asset) const noexcept;
@@ -650,9 +711,9 @@ public:
     uint32 PendingRefreshes() const noexcept;
 
     // 에셋 언어를 정한다(Localization 6.5절 LZ5d3b, UE 현재 언어의 LocalizedPackages). 매니페스트의
-    // 언어별 판 짝 테이블과 culture로 해석 테이블을 다시 짓고, 다음 요청부터 원본 AssetId를 그
-    // 언어의 판으로 바꾼다 —
-    // RequestAsset, LoadBlocking, RunWhenReady, AcquireResidentLease, LoadPrimaryAsset,
+    // 언어별 판 짝 테이블과 culture로 해석 테이블을 다시 짓고, 다음 요청부터 원본 AssetId를 그 언어의
+    // 판으로 바꾼다 —
+    // RequestAsset·LoadBlocking·RunWhenReady·AcquireResidentLease·FindLoadedObject·LoadPrimaryAsset·
     // EstimatePrimaryAsset의 대상과 로드하는 Hard 의존·import(티켓·lease의 Asset()은 판이다).
     // FindByPath·AssetType·lease를 받는 API·AddEntries는 바꾸지 않는다. 처음은 원본(빈 테이블)이고,
     // 원문 언어(en)는 en 계열 지역 판(en-US 등)이 없는 한 원본이고 pseudo 언어는 언제나 원본이다.

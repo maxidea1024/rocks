@@ -21,13 +21,18 @@ void BtRuntimeService::ScheduleNextTick(BehaviorTreeComponent& owner,
 }
 
 void BtRuntimeService::NotifyParentActivation(BtSearchData& search) const noexcept {
-    if (!notifyOnSearch_ && !notifyTick_) {
+    NotifyParentActivation(search, notifyTick_, notifyOnSearch_);
+}
+
+void BtRuntimeService::NotifyParentActivation(BtSearchData& search, bool ticks,
+                                              bool searches) const noexcept {
+    if (!searches && !ticks) {
         return;
     }
 
     BehaviorTreeComponent& owner = search.Owner();
     uint8* memory = search.NodeMemory(*this);
-    if (notifyTick_) {
+    if (ticks) {
         const float remaining =
             restartTimerOnEachActivation_ ? 0.0f : NextTickRemainingTime(memory);
         if (remaining <= 0.0f) {
@@ -35,7 +40,7 @@ void BtRuntimeService::NotifyParentActivation(BtSearchData& search) const noexce
         }
     }
 
-    if (notifyOnSearch_) {
+    if (searches) {
         OnSearchStart(search);
     }
 

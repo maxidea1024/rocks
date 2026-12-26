@@ -1,4 +1,5 @@
 #include "../BehaviorTree/BtSpatialRules.h"
+#include "EnvQueryDescription.h"
 
 #include <Ai/AiTypes.h>
 #include <Ai/Eqs/Contexts/EnvQueryContextItem.generated.h>
@@ -60,10 +61,31 @@ public:
         }
     }
 
+    void DescribeTo(const EnvQueryDescribeContext& context,
+                    StringBuilderBase& out) const noexcept override {
+        out.AppendFormat("{}{}: to ", NodeName(), ModeText());
+        eqs_text::AppendContext(context, distanceTo, out);
+    }
+
     EnvTestDistanceMode mode = EnvTestDistanceMode::Distance3D;
     Guid distanceTo;
 
 private:
+    StringView ModeText() const noexcept {
+        switch (mode) {
+        case EnvTestDistanceMode::Distance2D:
+            return " 2D";
+        case EnvTestDistanceMode::DistanceZ:
+            return " Z";
+        case EnvTestDistanceMode::DistanceAbsoluteZ:
+            return " absolute Z";
+        case EnvTestDistanceMode::Distance3D:
+            break;
+        }
+
+        return "";
+    }
+
     // UE CalcDistance*: double로 재고 float로 바꾼다.
     float Measure(const Vec3d& item, const Vec3d& context) const noexcept {
         switch (mode) {
@@ -151,6 +173,20 @@ public:
                 }
             }
         }
+    }
+
+    void DescribeTo(const EnvQueryDescribeContext& context,
+                    StringBuilderBase& out) const noexcept override {
+        out.AppendFormat("{}{}: ", NodeName(), mode == EnvTestDotMode::Dot2D ? " 2D" : "");
+        eqs_text::AppendDirection(context, lineA, out);
+        out.Append(" and ");
+        eqs_text::AppendDirection(context, lineB, out);
+    }
+
+    void DescribeDetailsTo(const EnvQueryDescribeContext& context,
+                           StringBuilderBase& out) const noexcept override {
+        out.Append(absoluteValue ? "absolute, " : "");
+        EnvQueryRuntimeTest::DescribeDetailsTo(context, out);
     }
 
     EnvDirection lineA;

@@ -3,6 +3,10 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 423(2026-12-25): 스크립트 객체의 host가 다시 읽은 번호와 격리 여부를 알려 준다(46장 so-D11·so-D12 — `World::ScriptRevision`, `World::IsScriptObjectIsolated`).
+- 개정 422(2026-12-25): 다른 객체 안에만 있는 클래스(Within)의 기본값 대조 생략은 Warning이 아니라 Info다(EI2d3). 능력처럼 엔진이 Within으로 정한 기반을 파생하는 것은 잘못이 아니다.
+- 개정 421(2026-12-25): 스크립트가 부른 엔진 함수도 Sparks 클래스의 객체를 만들 수 있다(25장 29.18절 b-D9 — World가 만드는 동안 spawn 범위를 연다).
+- 개정 420(2026-12-25): 엔진 struct의 `Name` 멤버를 VM 버퍼에 숨은 칸으로 싣는다(39절 — 스크립트를 지난 struct의 이름이 조용히 비던 버그).
 - 개정 319(2026-12-15): 32.84절 EI6d1 구현 — SparksTools 관리 출력 모드(`ProgramList`·내용 주소 이름·두 세대 정리·출력 잠금), 발급 대기 거부, `--issue-ids`(확인 컴파일 결과로 쓰기).
 - 개정 318(2026-12-15): 32.83절 EI6d 설계 리뷰 반영 — 내용 주소 모듈 이름과 `fileHash`(섞인 읽기), Sparks 단계는 `game` 게시 뒤, 도구는 SDK `Tools/SparksCli`·엔진 트리 `SeparateTargetOutput`, 출력 잠금, 지문 건너뛰기 없음, 패키지 뿌리는 러너가 넘김, 두 세대 정리(파일 이름 비교), `AddModules` 묶음 등록·되돌림, 저장 때 발급 유지·확인 컴파일 재사용, 사전은 편집기 저장 경로만, 변형별 schema. SparksTools 개정 22(7.5절).
 - 개정 317(2026-12-15): 32.83절 EI6d 상세(33장) — Sparks compile action: Rocks.Build.Cli `SparksCompileRunner`와 `sparks` 명령, 프로그램 목록(`Program.sparkprogram.json` — SCC 적재 순서·순환 묶음·커밋 지점·정리), 개발 구성의 `--issue-ids`와 Release 대기 거부, 입력 지문 건너뛰기, 도구 위치(선행 타깃·SDK), 순환 import 적재는 EI6e `AddModules`.

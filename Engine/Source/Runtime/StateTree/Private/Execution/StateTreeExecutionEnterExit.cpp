@@ -36,6 +36,7 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
         return StateTreeRunStatus::Failed;
     }
 
+    StateTreeDebugPhaseScope phase(*this, StateTreeDebugPhase::EnterStates);
     StateTreeActiveStates& active = state_.activeStates;
     if (selection.newRoot) {
         // SRD22: 다른 맨 위 뿌리는 frame 뿌리만 바꾸고 전역은 둔다.
@@ -118,6 +119,7 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
             sustained ? StateTreeStateChangeType::Sustained : StateTreeStateChangeType::Changed;
         Log::Debug(LogStateTree, "{Indent}State '{State}' ({ChangeType})", Indent(depth),
                    StateNameOf(selected.state), ChangeTypeName(transition.changeType));
+        ReportState(StateTreeDebugEventType::Entering, selected.state);
 
         if (state.hasStateChangeConditions &&
             !CallStateChangeConditions(selected.state, ConditionEvent::EnterState, transition,
@@ -159,6 +161,8 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
                     CopyOutputs(task);
                 }
 
+                ReportNode(StateTreeDebugEventKind::Task, StateTreeDebugEventType::Entered,
+                           selected.state, nodeIndex, StateTreeToRunStatus(kept));
                 BroadcastCompletion(task, previous, kept);
 
                 // 부르지 않은 task는 결과에 넣지 않는다(UE 3842–3880 — 병합이 호출 블록 안).
@@ -171,6 +175,7 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
             }
         }
 
+        ReportState(StateTreeDebugEventType::Entered, selected.state);
         if (result == StateTreeRunStatus::Failed) {
             break;
         }
@@ -184,6 +189,8 @@ StateTreeExecutionCore::EnterState(const StateTreeSelectionResult& selection,
     // Start의 선택은 event를 소비하지 않는다(9.7절). 전환의 선택은 이미 소비했다.
     droppedEvents_.Empty();
     state_.hasPendingCompletedState = result != StateTreeRunStatus::Running;
+    phase.Close();
+    ReportActiveStates();
     return result;
 }
 
@@ -193,6 +200,7 @@ void StateTreeExecutionCore::ExitState(const StateTreeSelectionResult* selection
         return;
     }
 
+    const StateTreeDebugPhaseScope phase(*this, StateTreeDebugPhase::ExitStates);
     // 7.8절: 나가기 처음에 활성 노드 전체를 복사한다(UE 3929).
     CopyAllBindingsOnExit();
     const StateTreeActiveStates& active = state_.activeStates;
@@ -272,6 +280,7 @@ void StateTreeExecutionCore::ExitActiveState(uint32 activeIndex, bool sustained,
         sustained ? StateTreeStateChangeType::Sustained : StateTreeStateChangeType::Changed;
     Log::Debug(LogStateTree, "{Indent}State '{State}' ({ChangeType})", Indent(activeIndex + 1),
                StateNameOf(exiting.state), ChangeTypeName(transition.changeType));
+    ReportState(StateTreeDebugEventType::Exiting, exiting.state);
 
     // 들어가기를 부른 task만 역순으로 나간다.
     StateTreeExecutionFrame& frame = FrameOf(activeIndex);
@@ -288,6 +297,8 @@ void StateTreeExecutionCore::ExitActiveState(uint32 activeIndex, bool sustained,
                        task.NodeName());
             CallNode(exiting.state, task, [&]() noexcept { task.ExitState(context_, transition); });
             CopyOutputs(task);
+            ReportNode(StateTreeDebugEventKind::Task, StateTreeDebugEventType::Exited,
+                       exiting.state, nodeIndex - 1, transition.currentRunStatus);
         }
 
         frame.activeNodeIndex = StateTreeNodeBefore(nodeIndex - 1);
@@ -298,6 +309,7 @@ void StateTreeExecutionCore::ExitActiveState(uint32 activeIndex, bool sustained,
                                   StateTreeRunStatus::Unset);
     }
 
+    ReportState(StateTreeDebugEventType::Exited, exiting.state);
     if (!sustained) {
         PopStateSlots();
         PopActiveState();
@@ -315,6 +327,7 @@ void StateTreeExecutionCore::StateCompleted() noexcept {
         return;
     }
 
+    const StateTreeDebugPhaseScope phase(*this, StateTreeDebugPhase::StateCompleted);
     const StateTreeActiveStates& active = state_.activeStates;
     if (Log::IsEnabled(LogLevel::Debug, LogStateTree)) {
         char storage[StateTreeEnterExitPathTextBytes];
@@ -331,6 +344,7 @@ void StateTreeExecutionCore::StateCompleted() noexcept {
         const TreeScope tree(*this, active.TreeOf(index - 1));
         const StateTreeCompactState& state = StateOf(handle);
         const StateTreeExecutionFrame& frame = FrameOf(index - 1);
+        ReportState(StateTreeDebugEventType::Completed, handle);
         for (uint32 nodeIndex = static_cast<uint32>(state.tasksBegin) + state.tasksNum;
              nodeIndex > state.tasksBegin; --nodeIndex) {
             if (!HasEntered(frame.activeNodeIndex, nodeIndex - 1)) {
@@ -356,6 +370,7 @@ void StateTreeExecutionCore::StateCompleted() noexcept {
 
 StateTreeRunStatus
 StateTreeExecutionCore::StartGlobals(StateTreeTransitionResult transition) noexcept {
+    const StateTreeDebugPhaseScope phase(*this, StateTreeDebugPhase::StartGlobalTasks);
     StateTreeInstanceTree& tree = *tree_;
     tree.haveEntered = true;
     StateTreeRunStatus result = StateTreeRunStatus::Running;
@@ -370,6 +385,8 @@ StateTreeExecutionCore::StartGlobals(StateTreeTransitionResult transition) noexc
         CallNode(StateTreeStateHandle::Invalid(), evaluator,
                  [&]() noexcept { evaluator.TreeStart(context_); });
         CopyOutputs(evaluator);
+        ReportNode(StateTreeDebugEventKind::Evaluator, StateTreeDebugEventType::TreeStarted,
+                   StateTreeStateHandle::Invalid(), nodeIndex);
     }
 
     StateTreeTasksCompletionStatus status = GlobalTasksStatus();
@@ -395,6 +412,8 @@ StateTreeExecutionCore::StartGlobals(StateTreeTransitionResult transition) noexc
             CopyOutputs(task);
         }
 
+        ReportNode(StateTreeDebugEventKind::Task, StateTreeDebugEventType::Entered,
+                   StateTreeStateHandle::Invalid(), nodeIndex, StateTreeToRunStatus(kept));
         BroadcastCompletion(task, previous, kept);
 
         if (status.IsConsideredForCompletion(offset)) {
@@ -414,6 +433,7 @@ void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) n
         return;
     }
 
+    const StateTreeDebugPhaseScope phase(*this, StateTreeDebugPhase::StopGlobalTasks);
     // 시작한 것만 역순으로 멈춘다(activeNodeIndex — 4.10절 2).
     const uint32 globalsBegin = templ_->GlobalTasksBegin();
     const uint32 globalsEnd = globalsBegin + templ_->GlobalTasksNum();
@@ -429,6 +449,8 @@ void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) n
             CallNode(StateTreeStateHandle::Invalid(), task,
                      [&]() noexcept { task.ExitState(context_, transition); });
             CopyOutputs(task);
+            ReportNode(StateTreeDebugEventKind::Task, StateTreeDebugEventType::Exited,
+                       StateTreeStateHandle::Invalid(), nodeIndex - 1, transition.currentRunStatus);
         }
 
         tree.activeNodeIndex = StateTreeNodeBefore(nodeIndex - 1);
@@ -444,6 +466,8 @@ void StateTreeExecutionCore::StopGlobals(StateTreeTransitionResult transition) n
         CallNode(StateTreeStateHandle::Invalid(), evaluator,
                  [&]() noexcept { evaluator.TreeStop(context_); });
         CopyOutputs(evaluator);
+        ReportNode(StateTreeDebugEventKind::Evaluator, StateTreeDebugEventType::TreeStopped,
+                   StateTreeStateHandle::Invalid(), nodeIndex - 1);
         tree.activeNodeIndex = StateTreeNodeBefore(nodeIndex - 1);
     }
 

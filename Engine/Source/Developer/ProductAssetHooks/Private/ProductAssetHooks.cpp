@@ -1,5 +1,6 @@
 #include <ProductAssetHooks/ProductAssetHooks.h>
 
+#include <AbilitiesCook/AbilityCueTypeHooks.h>
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AudioAssets/WaveTableBankAssetHooks.h>
 #include <Core/Module/ModuleEntry.h>
@@ -61,6 +62,11 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
 
     // 레벨 조명 자료의 atlas 텍스처 역할 태그(Docs/Design/Ignis 14.6.9절 IG1c2).
     if (auto registered = RegisterLevelLightingDataTypeHooks(state, table, tokens); !registered) {
+        return registered;
+    }
+
+    // 연출 에셋이 맡은 태그(Docs/Design/Abilities 8.5절).
+    if (auto registered = RegisterAbilityCueTypeHooks(table, tokens); !registered) {
         return registered;
     }
 

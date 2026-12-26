@@ -5,6 +5,7 @@
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/Tests/LoaderTestSupport.h>
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <EngineAssets/ComponentAssetLoader.h>
@@ -24,6 +25,7 @@
 #include <World/Physics/QueryFilter.h>
 #include <World/Physics/QueryParams.h>
 #include <World/Physics/WorldCollision.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
 // skinned 메시 로더 경로의 physics asset 시험이다(Docs/Design/PhysicsModule 9.5절 구현(PH9e1)).
@@ -912,6 +914,39 @@ TEST(SkeletalPhysicsLoad_OverrideAfterMesh) {
     CHECK(second.physics == view.physics && second.bodies == HandBodies);
     CHECK(PhysicsLoadReceived::created == createdBefore + 2);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 로드 중에 참조를 편집하면 옛 요청을 바로 놓는다. 미룬 효과 전에 끝난 옛 로드가 새 참조에 들어와
+// 거부 Error를 내지 않는다(Docs/Design/EngineRuntime 38.15절).
+TEST(SkeletalPhysicsLoad_EditDropsTheOldRequest) {
+    SkinnedLoadRig rig;
+    REQUIRE(rig.Start());
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshWithPhysics, PhysicsRagdoll, actor, mesh));
+    PhysicsView view = rig.View(mesh);
+    REQUIRE(view.meshPending && view.physicsPending);
+    component_edit_test_support::ComponentEditTarget target;
+    target.world = rig.world.Get();
+    target.types = &rig.types;
+    target.allocator = &rig.allocator;
+    target.component = mesh;
+    target.type = GeneratedType<SkeletalMeshComponent>::Id();
+    REQUIRE(target.EditAsset("skinnedAsset", FixedId(MeshBare)) &&
+            target.EditAsset("physicsAssetOverride", FixedId(PhysicsHand)));
+    CHECK(!rig.Loader()->IsPending(mesh, ComponentMeshAssetSlot));
+    CHECK(!rig.Loader()->IsPending(mesh, ComponentPhysicsAssetSlot));
+    REQUIRE(rig.Settle());
+    view = rig.View(mesh);
+    CHECK(view.mesh == nullptr && view.physics == nullptr);
+
+    rig.world->FlushDeferredEditEffects();
+    REQUIRE(rig.Settle());
+    view = rig.View(mesh);
+    REQUIRE(view.mesh != nullptr && view.physics != nullptr);
+    CHECK(view.meshPhysics == nullptr && view.bodies == HandBodies);
+}
+#endif
 
 // override 로드 실패(PhysicsAsset이 아닌 메시 id): 요청은 받아 대기하고, 실패
 // 통지(TypeMismatch)에서 Warning 하나 뒤 물리 상태가 없으며(메시 값으로 대신하지 않는다) Actor

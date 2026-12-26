@@ -2,6 +2,8 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Gameplay/Ai/AiLogicResuming.h>
 #include <Gameplay/Ai/AiMessage.h>
@@ -73,6 +75,14 @@ public:
 
     virtual bool IsPaused() const noexcept {
         return false;
+    }
+
+    // 지금 하는 판단을 여러 줄의 영어 글로 out 끝에 붙인다(UE GetDebugInfoString). 줄마다 끝에
+    // 줄바꿈이 있다. 게임플레이 디버거가 보인다(Docs/Design/AiRuntime 15.4절). 기본은 아무것도
+    // 붙이지 않는다. 오류: 할당 실패.
+    virtual Result<void> DescribeLogic(String& out) const noexcept {
+        static_cast<void>(out);
+        return Result<void>::Success();
     }
 
     // 이 brain의 AI Controller다(UE GetAIOwner — Docs/Design/AiRuntime 2.6절): 주인 Actor가

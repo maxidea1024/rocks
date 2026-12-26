@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
@@ -43,8 +44,7 @@ Result<void> RadialForceComponent::SetRadius(float radius) noexcept {
         return component_checks::Invalid();
     }
 
-    radius_ = radius;
-    return Result<void>::Success();
+    return AssignRadius(radius);
 }
 
 Result<void> RadialForceComponent::SetImpulseStrength(float strength) noexcept {
@@ -52,8 +52,7 @@ Result<void> RadialForceComponent::SetImpulseStrength(float strength) noexcept {
         return component_checks::Invalid();
     }
 
-    impulseStrength_ = strength;
-    return Result<void>::Success();
+    return AssignImpulseStrength(strength);
 }
 
 Result<void> RadialForceComponent::SetForceStrength(float strength) noexcept {
@@ -61,8 +60,7 @@ Result<void> RadialForceComponent::SetForceStrength(float strength) noexcept {
         return component_checks::Invalid();
     }
 
-    forceStrength_ = strength;
-    return Result<void>::Success();
+    return AssignForceStrength(strength);
 }
 
 Result<void> RadialForceComponent::AddCollisionChannelToAffect(CollisionChannel channel) noexcept {
@@ -187,5 +185,16 @@ void RadialForceComponent::Apply(Push push) noexcept {
         });
     }
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> RadialForceComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<RadialForceComponent>;
+    if (field == Type::NotifyId<&RadialForceComponent::radius_>()) {
+        return AssignRadius(math::Max(radius_, 0.0f));
+    }
+
+    return SceneComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

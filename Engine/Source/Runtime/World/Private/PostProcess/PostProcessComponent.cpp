@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -21,11 +22,7 @@ Result<void> PostProcessComponent::SetSettings(const PostProcessSettings& settin
         return component_checks::Invalid();
     }
 
-    if (!(settings_ == settings)) {
-        settings_ = settings;
-    }
-
-    return Result<void>::Success();
+    return AssignSettings(settings);
 }
 
 Result<void> PostProcessComponent::SetAssets(const PostProcessAssets& assets) noexcept {
@@ -34,7 +31,7 @@ Result<void> PostProcessComponent::SetAssets(const PostProcessAssets& assets) no
     }
 
     // 에셋 준비(WorldIntegration)는 프레임마다 지금 값을 보므로 따로 알리지 않는다.
-    return assets_.TryCopyFrom(assets);
+    return AssignAssets(assets);
 }
 
 bool PostProcessComponent::WantsSystemState(SystemStateKind kind) const noexcept {
@@ -65,8 +62,7 @@ Result<void> PostProcessComponent::SetPriority(float priority) noexcept {
         return component_checks::Invalid();
     }
 
-    priority_ = priority;
-    return Result<void>::Success();
+    return AssignPriority(priority);
 }
 
 Result<void> PostProcessComponent::SetBlendRadius(float radius) noexcept {
@@ -74,8 +70,7 @@ Result<void> PostProcessComponent::SetBlendRadius(float radius) noexcept {
         return component_checks::Invalid();
     }
 
-    blendRadius_ = radius;
-    return Result<void>::Success();
+    return AssignBlendRadius(radius);
 }
 
 Result<void> PostProcessComponent::SetBlendWeight(float weight) noexcept {
@@ -83,8 +78,7 @@ Result<void> PostProcessComponent::SetBlendWeight(float weight) noexcept {
         return component_checks::Invalid();
     }
 
-    blendWeight_ = weight;
-    return Result<void>::Success();
+    return AssignBlendWeight(weight);
 }
 
 bool PostProcessComponent::TryPostProcessBounds(ComponentBounds& bounds) const noexcept {
@@ -159,5 +153,26 @@ PostProcessVolumeProperties PostProcessComponent::VolumeProperties() const noexc
     properties.size = bounded ? full.x * full.y * full.z : PostProcessUnboundSize;
     return properties;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> PostProcessComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<PostProcessComponent>;
+    if (field == Type::NotifyId<&PostProcessComponent::blendRadius_>()) {
+        return AssignBlendRadius(math::Max(blendRadius_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&PostProcessComponent::settings_>()) {
+        PostProcessSettings settings = settings_;
+        ClampPostProcessSettings(settings);
+        return AssignSettings(settings);
+    }
+
+    if (field == Type::NotifyId<&PostProcessComponent::assets_>() && assets_.ClampValues()) {
+        return NotifyChanged<&PostProcessComponent::assets_>();
+    }
+
+    return SceneComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

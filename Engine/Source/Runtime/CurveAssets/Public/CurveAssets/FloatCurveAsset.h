@@ -15,7 +15,7 @@ namespace rocks {
 //   auto curve = borrowed.Value().Get();
 //   if (!curve) { return Result<float>::Failure(curve.Error()); }
 //   const float value = curve.Value()->Evaluate(0.5f);
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class ROCKS_CURVEASSETS_API FloatCurveAsset final : public CurveAsset {
     ROCKS_GENERATED_BODY()
 

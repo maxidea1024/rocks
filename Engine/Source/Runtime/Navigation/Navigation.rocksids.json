@@ -660,6 +660,41 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::NavLinkProxy::HasMovingAgents",
+      "id": "15ec33aa19ea41a1bc1ffd36d50758df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::NavLinkProxy::IsSmartLinkEnabled",
+      "id": "b000556569a94afc8f221ab0dfe392c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::NavLinkProxy::ReceiveSmartLinkReached",
+      "id": "f571fda40c9244c9bb306c02f4a0bd39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::NavLinkProxy::ScriptResumePathFollowing",
+      "id": "d0ff6e6cbeb7468f9e49159211be9532",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::NavLinkProxy::SetSmartLinkEnabled",
+      "id": "7adee71803f6479aa60796d8c5ec0d1a",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "subobject",
       "name": "rocks::NavLinkProxy::linkComponent",
       "id": "a744521d057c44dcb4aa2f49aaf41f2d",

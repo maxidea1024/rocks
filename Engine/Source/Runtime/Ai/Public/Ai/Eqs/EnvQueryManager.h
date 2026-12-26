@@ -22,13 +22,18 @@
 namespace rocks {
 
 struct ObjectAccessContext;
+class EnvQueryRecord;
+class EnvQueryRuntimeGenerator;
+class EnvQueryScriptGeneratorRuntime;
+class EnvQueryScriptInstance;
 class ObjectRegistry;
 
 // World 하나의 EQS 질의 관리자다(UE UEnvQueryManager — Docs/Design/AiRuntime 11.9절). 질의를 받아
 // Tick마다 시간 한도 안에서 한 단계씩 돌리고 끝나면 완료 delegate를 부른다. 에셋별 template 캐시와
-// context 실행 객체(형식마다 하나)를 가진다. Game·Tryout·Preview World에 생긴다.
+// context 실행 객체(형식마다 하나)를 가진다. Game·Tryout·Preview·Editor World에 생기고, Editor
+// World에서도 프레임마다 돈다(16.1절).
 //
-// 호스트가 World Subsystem 목록에 넣는다:
+// Ai 모듈이 World Subsystem 목록에 올린다. 모듈의 목록을 쓰지 않는 호스트는 직접 넣는다:
 //   (void)config.worldSubsystems.TryPushBack(EnvQueryManager::Type());
 //
 // 사용 예:
@@ -42,8 +47,9 @@ class ObjectRegistry;
 class ROCKS_AI_API EnvQueryManager final : public WorldSubsystem {
 public:
     explicit EnvQueryManager(Allocator& allocator) noexcept;
+    ~EnvQueryManager() noexcept override;
 
-    // World Subsystem 목록에 넣을 생성 정보다(이름 "EnvQueryManager", Game·Tryout·Preview World).
+    // World Subsystem 목록에 넣을 생성 정보다(이름 "EnvQueryManager").
     static WorldSubsystemType Type() noexcept;
 
     // 설정(AiSettings, 없으면 AiEqsDefaults)을 읽는다.
@@ -53,6 +59,11 @@ public:
     void Deinitialize(World& world) noexcept override;
 
     bool IsTickable() const noexcept override {
+        return true;
+    }
+
+    // 편집기 도구가 RunQuery로 시작한 질의도 끝난다(UE IsTickableInEditor).
+    bool TickInEditor() const noexcept override {
         return true;
     }
 
@@ -118,12 +129,20 @@ public:
         return allocator_;
     }
 
-    // template 캐시를 비운다(편집기가 에셋을 고칠 때).
-    void ClearTemplateCache() noexcept {
-        templates_.Clear();
-    }
+    // 끝난 질의를 디버거에 남기는지다(CVar ai.eqs.recorded_queries가 0보다 크다 — 15.7.1절).
+    bool RecordsQueries() const noexcept;
 
-    // context 형식의 실행 객체다(처음이면 전역 표의 공장으로 만든다 — UE PrepareLocalContext).
+    // owner의 질의 기록을 새것부터 out에 붙인다(15.7.1절). 주인과 질의마다 마지막 하나다. 오류:
+    // 할당 실패(out은 그대로다).
+    Result<void> RecordsOf(ObjectHandle owner,
+                           Array<SharedPtr<const EnvQueryRecord>>& out) const noexcept;
+
+    // template 캐시와 질의 기록을 비운다(편집기가 에셋을 고칠 때). 스크립트 생성기 객체도 끝낸다 —
+    // 다음 질의가 새로 만든다(14.15절).
+    void ClearTemplateCache() noexcept;
+
+    // context 형식의 실행 객체다(처음이면 전역 표의 공장으로 만든다 — UE PrepareLocalContext). 표에
+    // 없으면 World 타입에서 EnvQueryScriptContext 파생 Sparks 클래스를 찾아 만든다(14.15절).
     // Item 표지는 대상이 아니다(질의가 먼저 거른다). 오류: 표에 없음 NotFound, 공장 오류, 정리 중
     // ShuttingDown.
     Result<const EnvQueryRuntimeContext*> LocalContext(const Guid& context) noexcept;
@@ -154,6 +173,8 @@ public:
     }
 
 private:
+    friend class EnvQueryScriptGeneratorRuntime;
+
     struct RunningQuery {
         SharedPtr<EnvQueryInstance> instance;
         EnvQueryFinishedDelegate finished;
@@ -170,9 +191,32 @@ private:
         UniquePtr<EnvQueryRuntimeContext> context;
     };
 
+    // 스크립트 생성기 하나의 객체다. template이 사라지면 주소가 다시 쓰일 수 있어 owner로 가린다
+    // (AID117).
+    struct ScriptGeneratorEntry {
+        WeakPtr<const EnvQueryTemplate> owner;
+        const EnvQueryRuntimeGenerator* generator = nullptr;
+        UniquePtr<EnvQueryScriptInstance> instance;
+    };
+
+    // template이 사라진 스크립트 생성기 객체를 없앤다.
+    void RemoveExpiredScriptGenerators() noexcept;
+
+    // query의 template이 가진 generator의 스크립트 객체다. 처음이면 만들고, 그때 template이 사라진
+    // 객체를 끝낸다. 오류: 정리 중 ShuttingDown, 객체 만들기 오류, 할당 실패.
+    Result<EnvQueryScriptInstance*>
+    ScriptGenerator(const EnvQueryInstance& query,
+                    const EnvQueryScriptGeneratorRuntime& generator) noexcept;
+
     void CheckQueryCount() noexcept;
     void LogQueryInfo(bool thresholdWarning) const noexcept;
     void FinishQuery(usize index, double& handlingSeconds) noexcept;
+    // 끝난 질의의 기록을 가져와 남긴다. 같은 주인과 질의의 것은 새것으로 바꾼다.
+    void StoreRecord(EnvQueryInstance& instance) noexcept;
+    // 상한을 넘은 기록을 오래된 것부터 버린다.
+    void TrimRecords() noexcept;
+    // 새 기록이 들어온 뒤 한 번, 주인이 사라진 기록을 버린다. Tick이 부른다.
+    void RemoveOrphanRecords() noexcept;
 
     Allocator& allocator_;
     World* world_ = nullptr;
@@ -188,6 +232,10 @@ private:
     Array<SharedPtr<EnvQueryInstance>> external_;
     Array<CachedTemplate> templates_;
     Array<LocalContextEntry> contexts_;
+    Array<ScriptGeneratorEntry> scriptGenerators_;
+    // 오래된 것부터다.
+    Array<SharedPtr<const EnvQueryRecord>> records_;
+    bool recordsChanged_ = false;
 };
 
 } // namespace rocks

@@ -34,10 +34,11 @@ constexpr StringView RebuildUsage =
     "  there are diagnostics (asset-index-verify checks); lock, IO and cache failures exit 1.\n";
 
 constexpr StringView ListUsage =
-    "usage: asset-list [--type=<Type>] [--under=<path>] [--mount=Game|Engine] [--project=<dir>]\n"
-    "                  [--wait=<seconds>]\n"
+    "usage: asset-list [--type=<Type>] [--under=<path>] [--mount=<Game|Engine|plugin>]\n"
+    "                  [--project=<dir>] [--wait=<seconds>]\n"
     "  List the editor packages of every mount (/Game: the project Content/, /Engine: the\n"
-    "  engine Content/) in logical path order, one line each:\n"
+    "  engine Content/, /<plugin>: the Content/ of an enabled plugin) in logical path order,\n"
+    "  one line each:\n"
     "  '<logical path> <AssetId> <representative type id>'. --type=<Type> keeps the packages\n"
     "  whose representative asset is that class or derives from it (a type tool name).\n"
     "  --under=<path> keeps the packages below a logical directory (/Game, /Engine or\n"
@@ -65,8 +66,8 @@ struct Options {
     StringView project;
     StringView under;
     StringView type;
-    // 목록 마운트 거르기(Docs/Design/AssetSystem 4.7절 4 — "Game"·"Engine", 대소문자 무시)다. 비면
-    // 모든 마운트다.
+    // 목록 마운트 거르기(Docs/Design/AssetSystem 4.7절 4·4.8절 6 — 마운트 이름, 대소문자 무시)다.
+    // 비면 모든 마운트다. 있는 이름인지는 프로젝트를 연 뒤 FindMountOption이 본다.
     StringView mount;
     // 13절 공통 옵션 --wait=<초>(쓰기 잠금 대기)다. 읽기 명령은 잠금을 잡지 않으므로 형식(10진
     // 숫자)만 검사하고 쓰지 않는다.
@@ -108,27 +109,24 @@ struct Options {
             }
         }
 
-        return mount.IsEmpty() || EqualsIgnoringAsciiCase(mount, "Game") ||
-               EqualsIgnoringAsciiCase(mount, "Engine");
+        return true;
     }
 
-    // 항목이 --mount에 드는지다.
-    bool InMount(const AssetIndexEntry& entry) const noexcept {
-        if (mount.IsEmpty()) {
-            return true;
-        }
-
-        const AssetMount wanted =
-            EqualsIgnoringAsciiCase(mount, "Engine") ? AssetMount::Engine : AssetMount::Game;
-        return entry.mount == wanted;
+    // --mount의 마운트를 찾아 out에 둔다(없으면 None — 모든 마운트). 모르는 이름이면 줄을 쓰고
+    // failure에 종료 코드를 두고 거짓이다.
+    bool FindMount(CommandletOutput& output, Allocator& allocator, const ProjectLayout& layout,
+                   AssetMount& out, Result<int32>& failure) const noexcept {
+        out = AssetMount::None;
+        return mount.IsEmpty() ||
+               FindMountOption(output, allocator, ListName, layout, mount, out, failure);
     }
 };
 
-// --mount에 드는 항목을 한 줄씩 쓴다(`<논리 경로> <AssetId> <대표 타입 id>`).
-Result<int32> WriteEntries(CommandletOutput& output, Allocator& allocator, const Options& options,
+// mount(None이면 모든 마운트)에 드는 항목을 한 줄씩 쓴다(`<논리 경로> <AssetId> <대표 타입 id>`).
+Result<int32> WriteEntries(CommandletOutput& output, Allocator& allocator, AssetMount mount,
                            const Array<const AssetIndexEntry*>& entries) noexcept {
     for (const AssetIndexEntry* entry : entries) {
-        if (!options.InMount(*entry)) {
+        if (mount != AssetMount::None && entry->mount != mount) {
             continue;
         }
 
@@ -155,6 +153,11 @@ Result<int32> ListByType(CommandletOutput& output, const AssetCommandContext& co
     Result<int32> failure = Result<int32>::Success(1);
     if (!OpenSession(output, allocator, ListName, options.project, command.engineDirectory,
                      options.wait, false, session, failure)) {
+        return failure;
+    }
+
+    AssetMount mount = AssetMount::None;
+    if (!options.FindMount(output, allocator, session.layout, mount, failure)) {
         return failure;
     }
 
@@ -185,7 +188,7 @@ Result<int32> ListByType(CommandletOutput& output, const AssetCommandContext& co
                     options.type, description);
     }
 
-    return WriteEntries(output, allocator, options, entries);
+    return WriteEntries(output, allocator, mount, entries);
 }
 
 } // namespace
@@ -211,6 +214,11 @@ Result<int32> RunAssetListCommand(void* context, Span<const StringView> args,
     Result<int32> failure = Result<int32>::Success(1);
     if (!OpenProject(output, allocator, ListName, options.project, command.engineDirectory, layout,
                      failure)) {
+        return failure;
+    }
+
+    AssetMount mount = AssetMount::None;
+    if (!options.FindMount(output, allocator, layout, mount, failure)) {
         return failure;
     }
 
@@ -245,7 +253,7 @@ Result<int32> RunAssetListCommand(void* context, Span<const StringView> args,
                     options.under);
     }
 
-    return WriteEntries(output, allocator, options, entries);
+    return WriteEntries(output, allocator, mount, entries);
 }
 
 Result<int32> RunAssetIndexVerifyCommand(void* context, Span<const StringView> args,
@@ -289,7 +297,8 @@ Result<int32> RunAssetIndexVerifyCommand(void* context, Span<const StringView> a
     for (Span<const AssetIndexDiagnostic> group : groups) {
         for (const AssetIndexDiagnostic& diagnostic : group) {
             StringBuilder<LineBytes> line(allocator);
-            if (auto formatted = AppendAssetIndexDiagnosticLine(line, diagnostic); !formatted) {
+            if (auto formatted = AppendAssetIndexDiagnosticLine(line, layout, diagnostic);
+                !formatted) {
                 return Result<int32>::Failure(formatted.Error());
             }
 
@@ -439,7 +448,7 @@ Result<int32> RunAssetIndexRebuildCommand(void* context, Span<const StringView> 
 
     for (const AssetIndexDiagnostic& diagnostic : index.Diagnostics()) {
         StringBuilder<LineBytes> line(allocator);
-        if (auto formatted = AppendAssetIndexDiagnosticLine(line, diagnostic); !formatted) {
+        if (auto formatted = AppendAssetIndexDiagnosticLine(line, layout, diagnostic); !formatted) {
             return Result<int32>::Failure(formatted.Error());
         }
 

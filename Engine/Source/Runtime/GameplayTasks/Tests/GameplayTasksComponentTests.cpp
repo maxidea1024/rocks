@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -516,6 +517,55 @@ TEST(GameplayTask_UnmanagedRunsImmediately) {
     CHECK(ended->HasOwnerFinished());
     CHECK(ended->destroyedByOwner);
     CHECK(fixture.OwnerCount(&RecordingOwner::deactivated) == 1);
+}
+
+// 부모가 끝나면 나중에 맡은 자식부터 함께 끝나고, 손자도 끝난다. 끝난 까닭도 부모와 같다.
+TEST(GameplayTask_ChildrenEndWithTheirParent) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const auto make = [&]() noexcept {
+        SharedPtr<TestTask> task = fixture.MakeTask(LowPriority, {}, fixture.owner);
+        if (!task) {
+            platform::Fatal("Test task could not be made");
+        }
+
+        task->ReadyForActivation();
+        return task;
+    };
+    for (const bool byOwner : {false, true}) {
+        const SharedPtr<TestTask> parent = make();
+        const SharedPtr<TestTask> child = make();
+        const SharedPtr<TestTask> grandchild = make();
+        const SharedPtr<TestTask> finished = make();
+        REQUIRE(parent->AddChildTask(child) && child->AddChildTask(grandchild));
+        CHECK(parent->AddChildTask({}).Error() == ErrorCode::InvalidArgument);
+        CHECK(parent->AddChildTask(parent).Error() == ErrorCode::InvalidArgument);
+        // 자식이 먼저 끝나도 부모는 돈다.
+        REQUIRE(parent->AddChildTask(finished));
+        finished->EndTask();
+        CHECK(parent->IsActive() && parent->AddChildTask(finished));
+        if (byOwner) {
+            parent->TaskOwnerEnded();
+        } else {
+            parent->EndTask();
+        }
+
+        CHECK(child->IsFinished() && grandchild->IsFinished());
+        CHECK(child->destroyed == 1 && grandchild->destroyed == 1 && finished->destroyed == 1);
+        CHECK(child->destroyedByOwner == byOwner && grandchild->destroyedByOwner == byOwner);
+        // 끝난 부모는 더 맡지 않는다.
+        const SharedPtr<TestTask> late = make();
+        CHECK(parent->AddChildTask(late).Error() == ErrorCode::NotReady && late->IsActive());
+        late->EndTask();
+    }
+
+    // 컴포넌트를 찾지 못해 돌지 못한 부모도 자식을 끝낸다.
+    auto detached = GameplayTask::Create<TestTask>();
+    REQUIRE(detached);
+    const SharedPtr<TestTask> child = make();
+    REQUIRE(detached.Value()->AddChildTask(child));
+    detached.Value()->EndTask();
+    CHECK(child->IsFinished());
 }
 
 // 높은 우선순위 task가 같은 자원의 낮은 task를 멈추고 끝나면 다시 시작한다. 다른 자원은 함께

@@ -70,8 +70,8 @@ inline void ResetClock(double step) noexcept {
 // --- 질의 에셋 ---
 
 struct EqsScene : ai_bt_test::TreeEnv {
-    ObjectHandle Query(uint64 id) noexcept {
-        return MakeAsset<EnvQuery>(QueryIdBase + id);
+    ObjectHandle Query(uint64 id, StringView name = "") noexcept {
+        return MakeAsset<EnvQuery>(QueryIdBase + id, name);
     }
 
     // query에 option을 더하고 generator를 건다(generator가 null이면 생성기 없는 option).

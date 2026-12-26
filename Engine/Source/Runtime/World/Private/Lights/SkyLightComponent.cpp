@@ -16,7 +16,7 @@
 namespace rocks {
 
 Result<void> SkyLightComponent::SetRealTimeCapture(bool realTime) noexcept {
-    return ChangeLightData(realTimeCapture_, realTime, "realTimeCapture");
+    return ChangeLightData(&SkyLightComponent::AssignRealTimeCapture, realTime, "realTimeCapture");
 }
 
 Result<void> SkyLightComponent::SetSourceType(SkyLightSourceType type) noexcept {
@@ -24,7 +24,7 @@ Result<void> SkyLightComponent::SetSourceType(SkyLightSourceType type) noexcept 
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(sourceType_, type, "sourceType");
+    return ChangeLightData(&SkyLightComponent::AssignSourceType, type, "sourceType");
 }
 
 Result<void> SkyLightComponent::SetCubemap(const SoftObjectRef<Object>& cubemap) noexcept {
@@ -32,21 +32,7 @@ Result<void> SkyLightComponent::SetCubemap(const SoftObjectRef<Object>& cubemap)
         return valid;
     }
 
-    // UE SetCubemap: AreDynamicDataChangesAllowed() 뒤 다를 때만 바꾼다.
-    if (auto allowed = CheckDynamicDataChange("cubemap", false); !allowed) {
-        return allowed;
-    }
-
-    if (cubemap_ == cubemap) {
-        return Result<void>::Success();
-    }
-
-    if (auto assigned = cubemap_.TryAssign(cubemap); !assigned) {
-        return assigned;
-    }
-
-    MarkLightDataChanged();
-    return Result<void>::Success();
+    return ChangeLightData(&SkyLightComponent::AssignCubemap, cubemap, "cubemap");
 }
 
 Result<void> SkyLightComponent::SetSourceCubemapAngle(float degrees) noexcept {
@@ -55,14 +41,11 @@ Result<void> SkyLightComponent::SetSourceCubemapAngle(float degrees) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(sourceCubemapAngle_, degrees, "sourceCubemapAngle");
+    return ChangeLightData(&SkyLightComponent::AssignSourceCubemapAngle, degrees,
+                           "sourceCubemapAngle");
 }
 
-Result<void> SkyLightComponent::SetCubemapResolution(int32 resolution) noexcept {
-    if (resolution < 1) {
-        return component_checks::Invalid();
-    }
-
+int32 SkyLightComponent::SanitizeCubemapResolution(int32 resolution) noexcept {
     // UE SanitizeCubemapSize: 2의 거듭제곱으로 올린 뒤 [8, 최대]로 자른다. 최대를 넘는 입력은 올림
     // 전에 잘라 넘침을 막는다(결과는 같다 — 최대가 2의 거듭제곱이다).
     const int32 wanted = resolution < MaxCubemapResolution ? resolution : MaxCubemapResolution;
@@ -71,7 +54,16 @@ Result<void> SkyLightComponent::SetCubemapResolution(int32 resolution) noexcept 
         sanitized <<= 1;
     }
 
-    return ChangeLightData(cubemapResolution_, sanitized, "cubemapResolution");
+    return sanitized;
+}
+
+Result<void> SkyLightComponent::SetCubemapResolution(int32 resolution) noexcept {
+    if (resolution < 1) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(&SkyLightComponent::AssignCubemapResolution,
+                           SanitizeCubemapResolution(resolution), "cubemapResolution");
 }
 
 Result<void> SkyLightComponent::SetSkyDistanceThreshold(float distance) noexcept {
@@ -79,15 +71,18 @@ Result<void> SkyLightComponent::SetSkyDistanceThreshold(float distance) noexcept
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(skyDistanceThreshold_, distance, "skyDistanceThreshold");
+    return ChangeLightData(&SkyLightComponent::AssignSkyDistanceThreshold, distance,
+                           "skyDistanceThreshold");
 }
 
 Result<void> SkyLightComponent::SetCaptureEmissiveOnly(bool emissiveOnly) noexcept {
-    return ChangeLightData(captureEmissiveOnly_, emissiveOnly, "captureEmissiveOnly");
+    return ChangeLightData(&SkyLightComponent::AssignCaptureEmissiveOnly, emissiveOnly,
+                           "captureEmissiveOnly");
 }
 
 Result<void> SkyLightComponent::SetLowerHemisphereIsBlack(bool black) noexcept {
-    return ChangeLightData(lowerHemisphereIsBlack_, black, "lowerHemisphereIsBlack");
+    return ChangeLightData(&SkyLightComponent::AssignLowerHemisphereIsBlack, black,
+                           "lowerHemisphereIsBlack");
 }
 
 Result<void> SkyLightComponent::SetLowerHemisphereColor(const LinearColor& color) noexcept {
@@ -95,11 +90,13 @@ Result<void> SkyLightComponent::SetLowerHemisphereColor(const LinearColor& color
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(lowerHemisphereColor_, color, "lowerHemisphereColor");
+    return ChangeLightData(&SkyLightComponent::AssignLowerHemisphereColor, color,
+                           "lowerHemisphereColor");
 }
 
 Result<void> SkyLightComponent::SetCloudAmbientOcclusion(bool enabled) noexcept {
-    return ChangeLightData(cloudAmbientOcclusion_, enabled, "cloudAmbientOcclusion");
+    return ChangeLightData(&SkyLightComponent::AssignCloudAmbientOcclusion, enabled,
+                           "cloudAmbientOcclusion");
 }
 
 Result<void> SkyLightComponent::SetCloudAmbientOcclusionStrength(float strength) noexcept {
@@ -107,7 +104,7 @@ Result<void> SkyLightComponent::SetCloudAmbientOcclusionStrength(float strength)
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(cloudAmbientOcclusionStrength_, strength,
+    return ChangeLightData(&SkyLightComponent::AssignCloudAmbientOcclusionStrength, strength,
                            "cloudAmbientOcclusionStrength");
 }
 
@@ -116,7 +113,8 @@ Result<void> SkyLightComponent::SetCloudAmbientOcclusionExtent(float extentKm) n
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(cloudAmbientOcclusionExtent_, extentKm, "cloudAmbientOcclusionExtent");
+    return ChangeLightData(&SkyLightComponent::AssignCloudAmbientOcclusionExtent, extentKm,
+                           "cloudAmbientOcclusionExtent");
 }
 
 Result<void> SkyLightComponent::SetCloudAmbientOcclusionMapResolutionScale(float scale) noexcept {
@@ -124,7 +122,7 @@ Result<void> SkyLightComponent::SetCloudAmbientOcclusionMapResolutionScale(float
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(cloudAmbientOcclusionMapResolutionScale_, scale,
+    return ChangeLightData(&SkyLightComponent::AssignCloudAmbientOcclusionMapResolutionScale, scale,
                            "cloudAmbientOcclusionMapResolutionScale");
 }
 
@@ -133,11 +131,21 @@ Result<void> SkyLightComponent::SetCloudAmbientOcclusionApertureScale(float scal
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(cloudAmbientOcclusionApertureScale_, scale,
+    return ChangeLightData(&SkyLightComponent::AssignCloudAmbientOcclusionApertureScale, scale,
                            "cloudAmbientOcclusionApertureScale");
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+Result<void> SkyLightComponent::SettleEditedField(Guid field) noexcept {
+    // UE USkyLightComponent::PostEditChangeProperty.
+    using Type = GeneratedType<SkyLightComponent>;
+    if (field == Type::NotifyId<&SkyLightComponent::cubemapResolution_>()) {
+        return AssignCubemapResolution(SanitizeCubemapResolution(cubemapResolution_));
+    }
+
+    return LightComponentBase::SettleEditedField(field);
+}
+
 AssetId SkyLightComponent::EditorSprite() const noexcept {
     return editor_sprites::SkyLight;
 }

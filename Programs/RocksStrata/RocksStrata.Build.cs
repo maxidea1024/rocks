@@ -26,7 +26,7 @@ public sealed class RocksStrataProgram : ModuleRules
             // starts them after the shell and before the feature modules (StrataRuntimeModules in Main.cpp), and the command mode registers their
             // types (section 40.14 item 7). TerrainMaterial (Developer) registers the terrain material nodes the same way (Docs/Design/Terrain 14.6.3).
             DynamicModules = ["EditorFramework", "EditorViewport", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "TerrainEditor", "EditorMaterial", "EditorMesh", "EditorTexture", "EditorAudio", "EditorThumbnails", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics",
-                "Ai", "EngineAudio", "EnginePlume", "GameplayStateTree", "NetGame", "Plume", "PlumeSchema", "SaveGame", "ScriptRuntime", "ScriptWorld", "StateTree", "StaticLighting", "StaticLightingWorld", "SubtitleUi", "Terrain", "TerrainMaterial", "UiBudgetModels", "UiScreens", "UiWidget", "UiWorld", "WorldIntegration"]
+                "Abilities", "AbilityCues", "AbilityFeatures", "Ai", "EngineAudio", "EnginePlume", "GameFeatures", "GameplayDebugger", "GameplayInteractions", "GameplayStateTree", "ModularGameplay", "NetGame", "Plume", "PlumeSchema", "SaveGame", "ScriptRuntime", "ScriptWorld", "SmartObjects", "StateTree", "StaticLighting", "StaticLightingWorld", "SubtitleUi", "Terrain", "TerrainMaterial", "UiBudgetModels", "UiScreens", "UiWidget", "UiWorld", "WorldConditions", "WorldIntegration", "WorldStreaming"]
         };
     }
 }

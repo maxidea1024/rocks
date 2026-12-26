@@ -1,5 +1,6 @@
 // World 내비게이션 접점 시험이다(Docs/Design/Navigation 4.6절 NV2a·4.7절): SetNavigationSystem 상태
 // 규칙, Primitive 내비 관여 기본값·판정, Primitive 바뀜 통지(2.5절 NV4a1).
+#include <Base/Compiler.h>
 #include <Collision/BodySettings.generated.h>
 #include <Collision/CollisionSettings.generated.h>
 #include <Collision/CollisionTypes.generated.h>
@@ -16,6 +17,7 @@
 #include <World/Primitives/ShapeComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/ScopedMovementUpdate.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 #include <World/World.h>
 
 namespace rocks::test::world_navigation_tests_file {
@@ -414,5 +416,53 @@ TEST(WorldNavigation_ScopedMovementNotifiesOnce) {
 
     CHECK(navigation.Count(NavElementChange::Moved) == before + 2u);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 편집은 내비게이션 값과 body를 바꾼 뒤 미룬 효과로 한 번 알린다. 실행 중 API는 바로 알리고 효과를
+// 남기지 않는다.
+TEST(WorldNavigation_EditsNotifyAfterTheBatch) {
+    SystemAllocator navigationAllocator;
+    CountingNavigation navigation(navigationAllocator);
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize() && world.SetNavigationSystem(&navigation));
+    const ObjectHandle box = fixture.AddBox();
+    REQUIRE(!box.IsNull());
+    component_edit_test_support::ComponentEditTarget target{
+        &world, &fixture.types, &fixture.allocator, box, GeneratedType<BoxComponent>::Id()};
+    const auto total = [&]() noexcept {
+        uint32 sum = 0;
+        for (const uint32 count : navigation.counts) {
+            sum += count;
+        }
+
+        return sum;
+    };
+    const bool affects = fixture.WithBox(
+        box, [](BoxComponent& value) noexcept { return value.CanEverAffectNavigation(); });
+    uint32 before = total();
+    REQUIRE(target.Edit("canEverAffectNavigation", !affects));
+    CHECK(total() == before);
+    world.FlushDeferredEditEffects();
+    CHECK(total() == before + 1);
+
+    before = total();
+    REQUIRE(target.Edit("canEverAffectNavigation", affects));
+    REQUIRE(target.Edit("boxExtent.x", 77.0));
+    world.FlushDeferredEditEffects();
+    CHECK(total() == before + 1);
+
+    before = total();
+    fixture.WithBox(box, [&](BoxComponent& value) noexcept {
+        value.SetCanEverAffectNavigation(!affects);
+        return true;
+    });
+    const uint32 direct = total();
+    CHECK(direct == before + 1);
+    world.FlushDeferredEditEffects();
+    CHECK(total() == direct);
+}
+#endif
 
 } // namespace rocks::test::world_navigation_tests_file

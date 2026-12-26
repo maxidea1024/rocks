@@ -204,8 +204,8 @@ public:
     }
 
     // 활성한다(UE Activate·ActivateInternal 단계 — 8.22.5절). reset이면 이미 돌고 있어도 처음부터
-    // 다시 돈다. 준비 전이면 준비 뒤로 미룬다. 시스템 없음·로드 실패는 경고·무동작, subsystem
-    // 없음은 무동작(autoDestroy면 파괴 요청), 인스턴스를 더하지 못하면 경고 뒤 완료 처리다.
+    // 다시 돈다. 준비 전이면 준비 뒤로 미룬다. 로드 실패는 경고·무동작, subsystem 없음은
+    // 무동작(둘 다 autoDestroy면 파괴 요청), 인스턴스를 더하지 못하면 경고 뒤 완료 처리다.
     void Activate(bool reset = false) noexcept;
     // 새 입자를 멈추고 남은 입자가 끝나면 완료한다(UE Deactivate). 완료까지 활성으로 남는다.
     void Deactivate() noexcept;
@@ -448,6 +448,9 @@ private:
     // 이 컴포넌트만 파괴될 때 이 컴포넌트를 root로 둔 효과 Actor(EffectActor — SpawnEffectAt)도
     // 파괴를 요청한다(PUD192 — 해제가 부른다).
     void DestroyEffectActor() noexcept;
+    // 켜지 못하는 컴포넌트가 autoDestroy면 파괴를 요청한다. 완료가 오지 않아 스스로 사라지지
+    // 못한다.
+    void DestroyIfUnplayable() noexcept;
     void RequestSystem() noexcept;
     void ReleaseSystem() noexcept;
     // system 필드 Apply다(옛 요청 놓기·인스턴스 지우기·새 요청 — 33.3절 1 ERD168).

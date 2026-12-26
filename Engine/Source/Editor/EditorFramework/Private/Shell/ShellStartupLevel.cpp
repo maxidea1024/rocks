@@ -6,6 +6,7 @@
 #include <AssetDatabase/AssetAliasTable.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <AssetDatabase/ProjectLayout.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Config/ConfigContext.h>
 #include <Config/UserConfig.h>
@@ -259,7 +260,8 @@ bool ShellStartupLevel::TryOpen(StringView path, StartupLevelSource source) noex
 }
 
 Result<AssetId> ShellStartupLevel::FindLevel(StringView path, StartupLevelSource source) noexcept {
-    auto parsed = ParseLogicalPath(allocator_, path);
+    const ProjectLayout& layout = assets_.Layout();
+    auto parsed = layout.ParsePath(path);
     if (!parsed) {
         Log::Warning(LogEditorFramework,
                      "The startup level path {Path} ({Source}) is invalid ({Error})", path,
@@ -274,7 +276,7 @@ Result<AssetId> ShellStartupLevel::FindLevel(StringView path, StartupLevelSource
         entry = found.Value();
     } else if (found.Error() == ErrorCode::NotFound) {
         // 옮기거나 이름을 바꾼 레벨은 별칭으로 찾는다(UE 리다이렉터와 같은 자리).
-        auto aliases = service.Aliases(parsed.Value().GetMount());
+        auto aliases = service.Aliases(layout.MountOf(parsed.Value()));
         const usize at = aliases ? aliases.Value()->Find(parsed.Value().Key()) : AssetAliasNone;
         if (at != AssetAliasNone) {
             const AssetId target = aliases.Value()->At(at).asset;

@@ -33,10 +33,9 @@ bool StateTreeBindingCompiler::IsAnyEnum(const ValueLocation& location) noexcept
            location.TargetType() == GeneratedType<StateTreeAnyEnum>::Id();
 }
 
-Result<bool>
-StateTreeBindingCompiler::OpenAnyEnum(const BindingInput& binding, const Side& source,
-                                      StringView sourceText, Side& target,
-                                      StateTreeCopyRules::Decision& decision) noexcept {
+Result<bool> StateTreeBindingCompiler::OpenAnyEnum(const BindingInput& binding, const Side& source,
+                                                   StringView sourceText, Side& target,
+                                                   PropertyCopyRules::Decision& decision) noexcept {
     using Opened = Result<bool>;
     const TypeId sourceType = source.location.TargetType();
     const auto* const stored =
@@ -78,7 +77,7 @@ StateTreeBindingCompiler::OpenAnyEnum(const BindingInput& binding, const Side& s
     }
 
     decision.compatible = true;
-    decision.kind = StateTreeCopyKind::Promote;
+    decision.kind = PropertyCopyKind::Promote;
     decision.promoteFrom = enumType.Value().Enum().underlying;
     decision.promoteTo = ValueKind::Int64;
     return Opened::Success(true);

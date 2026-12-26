@@ -775,7 +775,7 @@ TEST(AssetIndex_MarkRootLost) {
     auto found = index.FindById(FixedId(HeroId));
     CHECK(!found && found.Error() == ErrorCode::NotFound);
     StringBuilder<256> line(env.allocator);
-    REQUIRE(AppendAssetIndexDiagnosticLine(line, lost));
+    REQUIRE(AppendAssetIndexDiagnosticLine(line, scene.layout, lost));
     CHECK(line.View() == "RootLost: Content/: the content directory disappeared\n");
     CHECK(StringView(AssetDiagnosticName(AssetDiagnosticCode::RootLost)) == "RootLost");
     CHECK(&index.Layout() == &scene.layout);

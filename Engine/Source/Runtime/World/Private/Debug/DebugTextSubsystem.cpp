@@ -257,8 +257,11 @@ void DebugTextSubsystem::DrawSources(const DebugDrawView* view) noexcept {
         return;
     }
 
-    sources_.ForEach(
-        [&](DebugTextSource& source) noexcept { source.DrawDebugText(*view, sourceBatch_); });
+    sources_.ForEach([&](DebugTextSource& source) noexcept {
+        source.DrawDebugText(*view, sourceBatch_);
+        // 끝내지 않은 줄과 단에 다음 공급자의 글이 붙지 않게 한다.
+        sourceBatch_.EndColumns();
+    });
     if (sourceBatch_.IsIncomplete() && !warnedSourceBatch_) {
         warnedSourceBatch_ = true;
         Log::Warning(LogWorld,

@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Collision/CollisionShape.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
@@ -33,6 +34,17 @@ Result<void> SphereComponent::SetSphereRadius(float radius) noexcept {
     return ChangeShapeSize([&]() noexcept { return AssignSphereRadius(radius); },
                            [&]() noexcept { return sphereRadius_ == radius; });
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> SphereComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<SphereComponent>;
+    if (field == Type::NotifyId<&SphereComponent::sphereRadius_>()) {
+        return AssignSphereRadius(math::Max(sphereRadius_, 0.0f));
+    }
+
+    return ShapeComponent::SettleEditedField(field);
+}
+#endif
 
 bool SphereComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
     const double radius = static_cast<double>(sphereRadius_);

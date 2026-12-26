@@ -21,6 +21,7 @@ namespace rocks {
 
 class ModuleLoader;
 class ProjectLayout;
+class ProjectPluginSet;
 class TextLiteral;
 class TextService;
 
@@ -63,7 +64,7 @@ class ShellSparksSave;
 //
 // 사용(셸 RunWindows):
 //   ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings, layout,
-//                      &assetSource, {args.bootTryoutSettings, args.bootTryoutState},
+//                      plugins, &assetSource, {args.bootTryoutSettings, args.bootTryoutState},
 //                      extensions);
 //   extensions.AttachTryout(&tryout);
 //   (void)tryout.Initialize(shellCommands.PlayWorld(), commands.Bindings());
@@ -78,7 +79,8 @@ class ShellTryout final : public EditorLevelSessionListener,
                           public ShellTryoutHost {
 public:
     // settings는 게임 시작 설명을 읽는 셸 설정 문맥이고(없으면 null — 기본 클래스·설정 없는 맵),
-    // layout은 액션 이름 폴더의 엔진·프로젝트 뿌리다(35장 35.15절 ST10f — BuildGameStartConfig).
+    // layout과 plugins(켜진 플러그인)는 액션 이름 폴더의 뿌리다(35장 35.15절 ST10f —
+    // BuildGameStartConfig).
     // preview는 게임 미리보기 번역 서비스다(없으면 null — Tryout 게임 글은 에디터 UI 언어). 있으면
     // 시작 때 settings의 RegionAndLanguageSettings 미리보기 게임 언어로 언어를 고르고(settings가
     // 없거나 그 절이 등록되지 않았으면 원문 언어 — RunShell은 preview가 있으면 settings도 준다)
@@ -89,9 +91,10 @@ public:
     // 35장 32.93절 f-D1 — 비면 스크립트 없음). 모두 이 객체보다 오래 산다.
     ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
                 EditorNotifications& notifications, const config::ConfigContext* settings,
-                const ProjectLayout& layout, const ShellAssetSource* assetSource,
-                ShellTryoutSettingsBoot settingsBoot, ShellExtensions& extensions,
-                ShellTryoutScripts scripts = {}, TextService* preview = nullptr) noexcept;
+                const ProjectLayout& layout, const ProjectPluginSet& plugins,
+                const ShellAssetSource* assetSource, ShellTryoutSettingsBoot settingsBoot,
+                ShellExtensions& extensions, ShellTryoutScripts scripts = {},
+                TextService* preview = nullptr) noexcept;
     ~ShellTryout() noexcept;
 
     ShellTryout(const ShellTryout&) = delete;
@@ -226,6 +229,7 @@ private:
     TextService* preview_ = nullptr;
     const config::ConfigContext* settings_ = nullptr;
     const ProjectLayout& layout_;
+    const ProjectPluginSet& plugins_;
     const ShellAssetSource* assetSource_ = nullptr;
     SharedPtr<ui::CommandList> commands_;
     WeakPtr<ui::Application*> app_;

@@ -392,6 +392,8 @@ struct AssetManager::Impl final : public AssetEntrySink {
     void FreePrimary(uint32 index) noexcept;
     void EndPrimary(uint32 index, ErrorCode reason) noexcept;
     void ReleasePrimary(uint32 index) noexcept;
+    Result<PrimaryAssetLease> TakePrimaryResult(uint32 index,
+                                                AssetDiagnostic& diagnostic) noexcept;
     uint32 DeliverPrimary() noexcept;
     bool ScopeOpen(uint32 scope) const noexcept;
 
@@ -460,6 +462,8 @@ struct AssetManager::Impl final : public AssetEntrySink {
     // 끝나면 티켓은 로더 요청을 쥐었거나 끝났다. 한 바퀴에서 로더 완료가 0인데 준비가 그대로면
     // platform::Fatal이다(준비자 계약 위반).
     void WaitForPrepared(uint32 index) noexcept;
+    // 티켓이 끝날 때까지 준비와 로더를 차례로 기다린다(LoadBlocking·LoadPrimaryBlocking).
+    void WaitForTicket(uint32 index, const char* site) noexcept;
     // 공개 AddEntries와 sink AddEntries의 본체다(문맥 확인 뒤).
     Result<void> ChangeEntries(Span<const CookedManifestEntry> add, Span<const AssetId> remove,
                                AssetDiagnostic* failure) noexcept;

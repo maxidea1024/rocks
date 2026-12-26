@@ -121,7 +121,7 @@ NV6a의 `NavLinkProxy`에 UE smart link 몫을 더한다.
 - `NotifySmartLinkReached`: 경로 추종의 `MovingActor()`(Controller 주인이면 그 Pawn)를 agent로 `onSmartLinkReached(agent, destination)`을 알린다(UE `OnSmartLinkReached` — Rocks `MulticastDelegate`).
 - `ResumePathFollowing(ObjectHandle agent)`: `agent.PathFollowingAgent()`(Pawn이면 Controller의 것)의 `FinishUsingCustomLink(smartLinkComp)`(UE 그대로 — AID62).
 - `IsSmartLinkEnabled`·`SetSmartLinkEnabled`·`HasMovingAgents`는 component에 넘긴다.
-- UE `ReceiveSmartLinkReached`(Blueprint 사건)는 Sparks 연동 때다(AI7).
+- UE `ReceiveSmartLinkReached`(Blueprint 사건)는 AI7d가 Sparks 재정의로 연다(14.15절).
 
 ### 10.6 경로 추종·crowd 연동(AI6a)
 

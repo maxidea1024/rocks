@@ -234,11 +234,39 @@ struct AssetInfoOptions {
     bool all = false;
 };
 
+// 마운트를 넘는 이동이 만들 금지된 참조 하나다(Docs/Design/AssetSystem 4.8절 5·7). referencer가
+// target을 참조하는데, 옮긴 뒤에는 그 방향이 금지된다. 경로는 지금(옮기기 전) 경로다.
+struct AssetMoveConflict {
+    explicit AssetMoveConflict(Allocator& allocator) noexcept
+        : referencerPath(allocator), targetPath(allocator) {
+    }
+
+    AssetMoveConflict(AssetMoveConflict&&) noexcept = default;
+    AssetMoveConflict& operator=(AssetMoveConflict&&) noexcept = default;
+
+    AssetId referencer{};
+    AssetId target{};
+    String referencerPath;
+    String targetPath;
+};
+
+// 같은 동작에서 함께 옮기는 다른 에셋과 그 도착 마운트다(4.8절 7). 여러 에셋을 하나씩 Move하는
+// 호출자가 넘긴다. 이동 전의 참조 검사가 이 에셋을 이미 도착한 것으로 본다.
+struct AssetMovePeer {
+    AssetId id{};
+    AssetMount arrival = AssetMount::None;
+};
+
 // asset-move 결과다(7.1절 17 A2e2).
 struct AssetMoveResult {
+    explicit AssetMoveResult(Allocator& allocator) noexcept : conflicts(allocator) {
+    }
+
     // 옮긴 패키지 수(파일이 있는 것과 저장하지 않은 새 패키지)와 더한 별칭 수다.
     usize packages = 0;
     usize aliases = 0;
+    // CrossMountReference로 거부했을 때 어긴 참조 모두다(그 밖에는 빈다).
+    Array<AssetMoveConflict> conflicts;
 };
 
 // asset-delete 결과다(7.1절 17 A2e3).
@@ -427,9 +455,15 @@ public:
     // 대소문자·정규화만 바꾸는 이름 변경은 별칭 없음). 순서: 검사 → 집합 경로 표·색인 갱신 준비 →
     // 열린 패키지 Detach → 별칭 쓰기 → 대상 부모 디렉터리 → OS 이동 한 번(디렉터리도 — 디스크에
     // 없으면 건너뜀) → 확정. OS 이동이 실패하면 별칭 표를 되돌린다(되돌리지 못하면 경고
-    // AliasNotRestored). 별칭 쓰기의 NotDurable은 경고 NotDurable이다.
+    // AliasNotRestored). 별칭 쓰기의 NotDurable은 경고 NotDurable이다. 프로젝트 소유 마운트끼리는
+    // 마운트를 넘어 옮길 수 있다(4.8절 7 — 옛 경로 별칭은 원래 마운트의 표에 남는다). peers는 같은
+    // 동작에서 함께 옮기는 에셋이다: 그 에셋과의 참조는 둘 다 옮긴 뒤의 위치로 본다(호출자가 모두
+    // 옮기거나 되돌려야 한다).
     //
-    // 오류(failure 진단): Initialize 전·잠금 아님 InvalidArgument, 경로 규칙 InvalidPath /
+    // 오류(failure 진단): Initialize 전·잠금 아님 InvalidArgument, 마운트를 넘는데 한쪽이 엔진 소유
+    // InvalidArgument, 옮긴 뒤의 참조 방향이 금지됨 CrossMountReference / InvalidArgument(asset =
+    // 참조하는 쪽, related = 대상 — result.conflicts에 모두), 마운트를 넘는데 같은 id 파일이 둘
+    // DuplicateAssetId / AlreadyExists, 경로 규칙 InvalidPath /
     // InvalidArgument, 원본이 없음 NotFound(진단 None), 원본 경로 키 둘 DuplicatePath /
     // AlreadyExists, 대상이 원본 아래 InvalidArgument, 대상이 차 있음(색인·파일·디렉터리·새 패키지·
     // missing 패키지·다른 에셋의 별칭) DuplicatePath / AlreadyExists, 새 경로 규칙 위반(길이)
@@ -438,7 +472,8 @@ public:
     // bulk는 동작이 같다).
     Result<void> Move(const AssetDatabaseLock& lock, StringView source, StringView target,
                       AssetMoveResult& result, Array<EditorWarning>* warnings = nullptr,
-                      AssetDiagnostic* failure = nullptr) noexcept;
+                      AssetDiagnostic* failure = nullptr,
+                      Span<const AssetMovePeer> peers = {}) noexcept;
 
     // asset-delete <path|AssetId> [--force]: 패키지 하나를 지운다(7.1절 17 A2e3). 대상은 지금
     // 이름이다(별칭으로 풀지 않는다). 색인 항목이면 파일을 지우고, 저장하지 않은 새 패키지면
@@ -951,8 +986,8 @@ private:
     platform::FileSystem* files_;
     platform::FileSystem* cacheFiles_;
     bool useCache_;
-    AssetAliasTable aliases_;
-    AssetAliasTable engineAliases_;
+    // 마운트마다의 별칭 표다(번호 순서 — 처음 쓸 때 만든다).
+    Array<UniquePtr<AssetAliasTable>> aliases_;
     AliasLookup aliasLookup_;
     SystemAssetClock systemClock_;
     AssetClock* clock_;
