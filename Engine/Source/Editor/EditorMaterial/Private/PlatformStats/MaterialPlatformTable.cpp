@@ -178,8 +178,8 @@ constexpr StringView PlatformCopyColumnLine = "=================================
 constexpr StringView PlatformCopyShaderLine = "---------------------------------------------\n";
 
 StringView FirstPlatformLine(StringView text) noexcept {
-    const Optional<usize> end = text.Find("\n");
-    return end ? text.SliceBytes(0, *end) : text;
+    const usize end = text.Find("\n");
+    return end == StringView::NotFound ? text : text.SliceBytes(0, end);
 }
 
 const shader::MaterialShaderSlotResult* FindPlatformSlot(const MaterialPlatformColumn& column,

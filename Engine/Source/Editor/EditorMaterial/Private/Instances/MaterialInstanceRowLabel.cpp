@@ -42,9 +42,25 @@ bool SameText(StringView left, StringView right) noexcept {
     return nodegraph::CompareNameText(left, right) == 0;
 }
 
+bool IsLayerRow(const material::ParameterScope& scope) noexcept {
+    return scope.kind == material::ParameterScopeKind::Layer ||
+           scope.kind == material::ParameterScopeKind::LayerBlend;
+}
+
+// 두 줄이 같은 자리에 보이는가다. 레이어의 줄은 레이어와 블렌드마다 따로 보이고 나머지는 함께다.
+bool ArePlacedTogether(const material::ParameterScope& left,
+                       const material::ParameterScope& right) noexcept {
+    if (!IsLayerRow(left) || !IsLayerRow(right)) {
+        return IsLayerRow(left) == IsLayerRow(right);
+    }
+
+    return left.kind == right.kind && left.layer == right.layer;
+}
+
 // 두 줄이 같은 묶음에서 같은 이름으로 보이는가다.
 bool LooksTheSame(const MaterialInstanceRow& left, const MaterialInstanceRow& right) noexcept {
     return left.kind == MaterialInstanceRowKind::Parameter && left.kind == right.kind &&
+           ArePlacedTogether(left.parameter.key.scope, right.parameter.key.scope) &&
            left.cell != MaterialInstanceCell::None && right.cell != MaterialInstanceCell::None &&
            SameText(left.parameter.name.View(), right.parameter.name.View()) &&
            SameText(left.parameter.group.View(), right.parameter.group.View()) &&

@@ -263,10 +263,15 @@ Result<ParentReading> ReadParent(EditorPackageSet& packages, AppliedAssetReader*
                                  CookDependencyOpener& opener) noexcept {
     const ObjectHandle parent = instance.parent.Handle();
     auto root = FindAppliedMaterialRoot(packages, applied, parent);
-    return root ? Result<ParentReading>::Success({.parent = root.Value().Follow(parent),
-                                                  .root = root.Value(),
-                                                  .opener = opener})
-                : Result<ParentReading>::Failure(root.Error());
+    if (!root) {
+        return Result<ParentReading>::Failure(root.Error());
+    }
+
+    // 바로 위의 부모가 인스턴스여도 적용한 판이다.
+    auto read = parent.IsNull() ? Result<ObjectHandle>::Success(parent) : opener.Substitute(parent);
+    return read ? Result<ParentReading>::Success(
+                      {.parent = read.Value(), .root = root.Value(), .opener = opener})
+                : Result<ParentReading>::Failure(read.Error());
 }
 
 // 인스턴스의 값을 빌린 객체에서 읽는다. function이 있으면 덮은 파라미터를 거기서 읽는다.

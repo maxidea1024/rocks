@@ -122,6 +122,8 @@ struct WindowBench {
 
     // asset의 창을 짓는다.
     Result<void> Open(AssetId asset) noexcept {
+        // 패키지를 먼저 연다.
+        const ObjectHandle object = assets.Open(asset);
         auto document = editing->OpenDocument(asset);
         if (!document) {
             return Result<void>::Failure(document.Error());
@@ -131,7 +133,7 @@ struct WindowBench {
         editor.details.allocator = &assets.env.allocator;
         editor.details.document = document.Value();
         editor.details.commands = &commands;
-        editor.details.object = assets.Open(asset);
+        editor.details.object = object;
         editor.details.assets = &assets.Session();
         editor.details.shaper = shaper;
         editor.bindings = &bindings;
@@ -163,6 +165,7 @@ struct WindowBench {
     bool FillRock(bool isBroken) noexcept {
         return assets.With<Material>(assets.rock, [&](Material& material) noexcept {
             material.graph.graphs.Clear();
+            material.layout.graphs.Clear();
             if (!editor::FillNewMaterialGraph(catalog.Registry(), material.graph,
                                               material.layout)) {
                 return false;
@@ -230,7 +233,7 @@ TEST(MaterialInstanceWindow_BuildNeedsItsParts) {
 // 미리보기와 세부 탭이 열린다. 놓으면 세부의 내용을 한 번만 놓고, 다시 놓아도 된다.
 TEST(MaterialInstanceWindow_BuildsAndReleases) {
     WindowBench bench;
-    REQUIRE(bench.ok && bench.Open(bench.instance));
+    REQUIRE(bench.ok && bench.FillRock(false) && bench.Open(bench.instance));
     REQUIRE(bench.window->Docks() && bench.window->Preview() && bench.window->Editing() != nullptr);
     const ui::DockManager& docks = *bench.window->Docks();
     CHECK(docks.IsOpen(editor::MaterialInstanceEditorViewportTab));
@@ -377,12 +380,25 @@ TEST(MaterialInstanceWindow_KeepsTheErrorsWhileDragging) {
 
     ObjectRegistry& objects = editing.Document().History().Registry();
     const ObjectHandle settings = editing.Settings();
+    PropertyPathBuffer toggle;
     PropertyPathBuffer path;
+    REQUIRE(ParsePropertyPath(objects, objects.OwnerAccess(), settings,
+                              "overrideRefractionDepthBias", toggle));
     REQUIRE(
         ParsePropertyPath(objects, objects.OwnerAccess(), settings, "refractionDepthBias", path));
+    // 덮지 않은 값은 끌 수 없다.
     editor::CommandHeader header;
     header.document = editing.Document().Id();
     header.expectedRevision = editor::AnyRevision;
+    header.requestId = 4;
+    FieldValue isOverridden(bench.assets.env.allocator);
+    isOverridden.kind = ValueKind::Bool;
+    isOverridden.boolean = true;
+    REQUIRE(editing.Commands()
+                .SetProperty(header, Span<const ObjectHandle>(&settings, 1), toggle.View(),
+                             isOverridden, nullptr, "Override Bias")
+                .IsSuccess());
+    editing.Flush();
     header.requestId = 1;
     const editor::CommandResult begun = editing.Commands().BeginInteractive(
         header, Span<const ObjectHandle>(&settings, 1), path.View(), "Change Bias");
@@ -489,10 +505,11 @@ TEST(MaterialInstanceWindow_SavesALayerChild) {
     CHECK(assets.FunctionParentOf(child.Value()) == moss);
     CHECK(editing.Layers().own.layers[1].value.layer == child.Value().value);
     CHECK(editing.Layers().own.layers[0].value.layer == moss.value);
-    CHECK(editing.Document().History().UndoCount() == 1);
+    const editor::EditDocument& document = *bench.editor.details.document;
+    CHECK(document.History().UndoCount() == 1);
     editor::CommandHeader header;
     header.requestId = 1;
-    header.document = editing.Document().Id();
+    header.document = document.Id();
     header.expectedRevision = editor::AnyRevision;
     REQUIRE(bench.commands.Undo(header).IsSuccess());
     editing.Flush();
@@ -516,7 +533,7 @@ TEST(MaterialInstanceWindow_KeepsAListedLayer) {
     REQUIRE(child);
     CHECK(bench.assets.FunctionParentOf(child.Value()) == moss);
     CHECK(editing.Layers().own.layers[1].value.layer == moss.value);
-    CHECK(editing.Document().History().UndoCount() == 0);
+    CHECK(bench.editor.details.document->History().UndoCount() == 0);
 }
 
 } // namespace material_instance_window_tests_file
