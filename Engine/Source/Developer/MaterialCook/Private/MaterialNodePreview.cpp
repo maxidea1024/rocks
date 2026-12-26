@@ -110,7 +110,7 @@ Result<void> LinkNodePreview(Allocator& allocator, const MaterialNodePreviewInpu
     source.collections = value.collections.View();
     source.steps = value.steps.View();
     MaterialTranslationLinkInputs link =
-        inputs.prepared.LinkInputs(inputs.catalog, inputs.references, inputs.prepared.RootId());
+        inputs.prepared.LinkInputs(inputs.catalog, inputs.prepared.RootId());
     link.translatedOnly = true;
     MaterialTranslationLinker linker(allocator, link);
     if (auto added = linker.AddOrigins(source.origins); !added) {

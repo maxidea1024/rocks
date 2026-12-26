@@ -8,6 +8,7 @@
 #include <MaterialCook/MaterialShaderBundleRecord.h>
 #include <MaterialCook/MaterialShaderBundleTable.h>
 #include <MaterialSchema/MaterialAttributeTable.h>
+#include <Object/TypeRegistry.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 
 // Material 쿠킹 처리기다(Docs/Design/MaterialSystem 12.8절 MS3d3). 쿠킹 대상 머티리얼의 번역 입력을
@@ -20,14 +21,16 @@
 //   MaterialCookProcessor materials(allocator, formats, nullptr);
 //   (void)RegisterMaterialCookProcessor(&materials, table);
 //
-// 스레드: 쿠킹 실행기 스레드(Registry 소유 스레드) 전용이다.
+// 스레드: 쿠킹 실행기 스레드(Registry 소유 스레드) 전용이다. ClassifyBuildDependency는 어느
+// 스레드에서나 부른다.
 namespace rocks {
 
 // 처리기 정체다(artifact 배치·처리 규칙이 바뀌면 버전 Guid를 올린다 — 2: 스킨 입력의 기본
-// StaticMesh 입력, MaterialSystem 8.4절 개정 126).
+// StaticMesh 입력, MaterialSystem 8.4절 개정 126, 3: 참조 표를
+// 늘 다시 만든다, 12.8절 개정 178).
 inline constexpr NuggetProcessorId MaterialCookProcessorId{
     Guid{0x524f434b4d415443ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d415456ull, 0x0000000000000002ull}};
+    Guid{0x524f434b4d415456ull, 0x0000000000000003ull}};
 
 class ROCKS_MATERIALCOOK_API MaterialCookProcessor final : public CookProcessor {
 public:
@@ -71,8 +74,19 @@ public:
     Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
                                  const AssetIndex& index) const noexcept override;
 
+    // 함수·머티리얼은 거쳐 가고, 참조 표에 드는 타입(텍스처·컬렉션·profile·SVT)은 따라간다(12.8절
+    // 개정 178). MaterialInstance와 함수의 처리기도 이 답을 쓴다. 타입 등록소가 없으면 Default다.
+    CookDependencyRule
+    ClassifyBuildDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                            const AssetIndexEntry& target) const noexcept override;
+
+    // 의존 에셋의 타입을 보는 등록소다(빌린다 — RegisterMaterialCookProcessor가 표의 것을 건다).
+    void SetTypes(TypeRegistry& types) noexcept {
+        types_ = &types;
+    }
+
     // 오류: 대표 에셋이 Material이 아님 TypeMismatch, 의존 열기 없음·형식 사실 없음
-    // InvalidArgument, 참조 동기화 누락 MaterialReferencesOutOfSync, 번역 오류·파라미터 충돌
+    // InvalidArgument, 번역 오류·파라미터 충돌
     // MaterialTranslationFailed(detail = 진단 코드), 번역 의존이 모은 참조 밖
     // MaterialDependencyUndeclared, verify 불일치 NuggetMismatch, 쓰기 오류, 할당 실패(진단
     // None).
@@ -123,10 +137,12 @@ private:
     mutable UniquePtr<MaterialCookCatalog> catalog_;
     mutable NamePool* catalogNames_ = nullptr;
     MaterialShaderBundleTable* bundleTable_ = nullptr;
+    TypeRegistry* types_ = nullptr;
 };
 
 // 쿠킹 처리기 등록이다(state = MaterialCookProcessor*, 명령 동안 산다). 표에 쿠킹 규칙이 있으면
-// (CookProcessorTable::SetSettings) 처리기의 렌더 경로를 그 값으로 바꾼다. 오류: null state와
+// (CookProcessorTable::SetSettings) 처리기의 렌더 경로를 그 값으로 바꾼다. 처리기에 표의 타입
+// 등록소를 건다. 오류: null state와
 // 잘못된 renderPaths InvalidArgument, CookProcessorTable::Register의 오류.
 ROCKS_MATERIALCOOK_API Result<void>
 RegisterMaterialCookProcessor(void* state, CookProcessorTable& table) noexcept;

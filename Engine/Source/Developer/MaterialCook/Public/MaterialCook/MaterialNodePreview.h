@@ -24,12 +24,10 @@
 // 사용 예:
 //   MaterialTranslationPrepared prepared(allocator);
 //   ... prepared.Prepare(gather, catalog, material) ...
-//   MaterialReferenceTables references(allocator);
-//   CollectMaterialReferenceTables(prepared.Sources(), references);
 //   MaterialNodePreview preview(allocator);
 //   auto built = BuildMaterialNodePreview({.names = names, .catalog = catalog,
-//                                          .prepared = prepared, .references = references,
-//                                          .formatId = format, .target = target}, node, preview);
+//                                          .prepared = prepared, .formatId = format,
+//                                          .target = target}, node, preview);
 //   if (built && preview.IsReady()) { ... preview.bundle을 올리고 artifacts로 브러시를 만든다 ... }
 //   else if (built) { ... preview.problem을 보인다 ... }
 //
@@ -39,7 +37,6 @@ namespace rocks {
 class MaterialCookCatalog;
 class MaterialTranslationPrepared;
 class NamePool;
-struct MaterialReferenceTables;
 
 namespace material {
 
@@ -52,10 +49,9 @@ struct MaterialTranslationInput;
 struct MaterialNodePreviewInputs {
     NamePool& names;
     const MaterialCookCatalog& catalog;
-    // 그래프에 출력 노드가 있어야 한다(HasMaterialOutput).
+    // 그래프에 출력 노드가 있어야 한다(HasMaterialOutput). 그림의 텍스처는 prepared.References()의
+    // 순서로 준다.
     const MaterialTranslationPrepared& prepared;
-    // 텍스처와 컬렉션의 번호 공간이다. 그림의 텍스처도 이 표의 순서로 준다.
-    const MaterialReferenceTables& references;
     // 셰이더를 만들 형식이다.
     StringView formatId;
     material::MaterialTranslationTarget target{};

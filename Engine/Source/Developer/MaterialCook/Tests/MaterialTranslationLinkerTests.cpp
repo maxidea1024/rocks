@@ -17,8 +17,7 @@ namespace {
 struct LinkerScene {
     LinkerScene() noexcept
         : catalog(scene.env.allocator, *scene.env.source->Names()), prepared(scene.env.allocator),
-          references(scene.env.allocator), translation(scene.env.allocator),
-          parameters(scene.env.allocator) {
+          translation(scene.env.allocator), parameters(scene.env.allocator) {
         ready = scene.ready && catalog.Initialize().IsOk();
     }
 
@@ -30,8 +29,6 @@ struct LinkerScene {
             MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, scene.formats[0]);
         target.lightBake = true;
         return prepared.Prepare(gather, catalog, scene.material).IsOk() &&
-               ResolveMaterialReferenceTables(registry, access, scene.material, references)
-                   .IsOk() &&
                material::TranslateMaterial(
                    scene.env.allocator, prepared.Input(catalog, *registry.Names(), nullptr, target),
                    translation)
@@ -40,7 +37,7 @@ struct LinkerScene {
     }
 
     MaterialTranslationLinkInputs Inputs() noexcept {
-        return prepared.LinkInputs(catalog, references, asset_test::FixedId(MaterialIdValue));
+        return prepared.LinkInputs(catalog, asset_test::FixedId(MaterialIdValue));
     }
 
     MaterialTranslationLinkSource Source() const noexcept {
@@ -98,7 +95,6 @@ struct LinkerScene {
     ProcessorScene scene;
     MaterialCookCatalog catalog;
     MaterialTranslationPrepared prepared;
-    MaterialReferenceTables references;
     material::MaterialTranslation translation;
     Array<material::MaterialParameterInfo> parameters;
     bool ready = false;
@@ -164,8 +160,10 @@ TEST(MaterialCook_LinkerFailures) {
     CHECK(empty.Finish(names, linked.parameters).Error() == ErrorCode::InvalidArgument);
 
     REQUIRE(linked.Translate());
-    linked.references.textures.Clear();
-    MaterialTranslationLinker missing(linked.scene.env.allocator, linked.Inputs());
+    const MaterialReferenceTables noTextures(linked.scene.env.allocator);
+    MaterialTranslationLinkInputs withoutTextures = linked.Inputs();
+    withoutTextures.references = &noTextures;
+    MaterialTranslationLinker missing(linked.scene.env.allocator, withoutTextures);
     REQUIRE(missing.AddOrigins(linked.Source().origins));
     CHECK(missing.Finish(names, linked.parameters).Error() == ErrorCode::InvalidArgument);
 

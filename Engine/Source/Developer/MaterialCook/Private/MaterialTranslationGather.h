@@ -6,6 +6,7 @@
 #include <MaterialCompiler/MaterialStaticParameterValue.h>
 #include <MaterialCook/MaterialCookGatherContext.h>
 #include <MaterialCook/MaterialCookSources.h>
+#include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialCook/MaterialStaticVariantInputs.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
@@ -17,8 +18,8 @@
 // 사용 예(쿠킹 실행):
 //   detail::MaterialTranslationGatherInputs inputs{&gather, &catalog, asset, variant, rootId,
 //                                                  &material};
-//   AssetId missing{};
-//   auto inSync = detail::GatherMaterialTranslation(allocator, inputs, sources, statics, missing);
+//   MaterialCookReferenceTables references(allocator);
+//   auto done = detail::GatherMaterialTranslation(allocator, inputs, sources, statics, references);
 namespace rocks {
 
 class Material;
@@ -46,17 +47,15 @@ struct MaterialTranslationGatherInputs {
 Result<AssetId> MaterialPackageAssetId(ObjectRegistry& registry, const ObjectAccessContext& access,
                                        ObjectHandle object) noexcept;
 
-// 모으기와 참조 동기화 대조, 변형 static 값 거르기다. variant의 유효 레이어 스택 함수도
-// 연다(12.10절 MS7a 4항). 대조는 Material이면 자기 참조 필드, 인스턴스면 인스턴스 번호 공간이다.
-// 빠진 참조가 있으면 거짓을 돌려주고 첫 빠진 참조를 missing에 쓴다(쿠킹은
-// MaterialReferencesOutOfSync로 진단한다). statics는 들어올 때 variant static 값이고, 나갈 때 루트
-// 기본값과 다른 것만 남는다(12.9절 MS6b 3항). 오류: 인자 null InvalidArgument, 모으기·대조·거르기
-// 오류, 할당 실패.
-Result<bool> GatherMaterialTranslation(Allocator& allocator,
+// 모으기, 참조 표 만들기(CollectMaterialReferenceTables), 변형 static 값 거르기다. variant의 유효
+// 레이어 스택 함수도 연다(12.10절 MS7a 4항). statics는 들어올 때 variant static 값이고, 나갈 때
+// 루트 기본값과 다른 것만 남는다(12.9절 MS6b 3항). 오류: 인자 null InvalidArgument,
+// 모으기·표·거르기 오류, 할당 실패.
+Result<void> GatherMaterialTranslation(Allocator& allocator,
                                        const MaterialTranslationGatherInputs& inputs,
                                        MaterialCookSources& sources,
                                        Array<material::MaterialStaticParameterValue>& statics,
-                                       AssetId& missing) noexcept;
+                                       MaterialCookReferenceTables& references) noexcept;
 
 } // namespace detail
 

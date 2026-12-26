@@ -20,8 +20,7 @@ constexpr Guid PreviewUnknownNodeId{0x11, 0x51};
 
 struct NodePreviewScene {
     NodePreviewScene() noexcept
-        : catalog(scene.env.allocator, *scene.env.source->Names()), prepared(scene.env.allocator),
-          references(scene.env.allocator) {
+        : catalog(scene.env.allocator, *scene.env.source->Names()), prepared(scene.env.allocator) {
         ready = scene.ready && catalog.Initialize().IsOk();
         target =
             MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, scene.formats[0]);
@@ -31,8 +30,7 @@ struct NodePreviewScene {
     bool Prepare() noexcept {
         const MaterialCookGatherContext gather{scene.env.source.Get(),
                                                scene.env.source->OwnerAccess(), &scene.opener};
-        return prepared.Prepare(gather, catalog, scene.material).IsOk() &&
-               CollectMaterialReferenceTables(prepared.Sources(), references).IsOk();
+        return prepared.Prepare(gather, catalog, scene.material).IsOk();
     }
 
     Result<void> Build(Guid node, MaterialNodePreview& out) noexcept {
@@ -40,7 +38,6 @@ struct NodePreviewScene {
                                         {.names = *scene.env.source->Names(),
                                          .catalog = catalog,
                                          .prepared = prepared,
-                                         .references = references,
                                          .formatId = "TEST_PC",
                                          .target = target},
                                         node, out);
@@ -56,7 +53,6 @@ struct NodePreviewScene {
     ProcessorScene scene;
     MaterialCookCatalog catalog;
     MaterialTranslationPrepared prepared;
-    MaterialReferenceTables references;
     material::MaterialTranslationTarget target{};
     bool ready = false;
 };
@@ -79,8 +75,9 @@ TEST(MaterialNodePreviewBuild_MakesUiMaterial) {
     CHECK(preview.formatArtifacts[0].quality == material::MaterialQualityLevel::None);
     CHECK(preview.formatArtifacts[0].artifact == 0);
     CHECK(preview.artifacts[0].textures.Size() == 1);
-    REQUIRE(scene.references.textures.Size() == 1);
-    CHECK(scene.references.textures[0] == scene.scene.brick);
+    const Array<ObjectHandle>& textures = scene.prepared.References().textures;
+    REQUIRE(textures.Size() == 1);
+    CHECK(textures[0] == scene.scene.brick);
     CHECK(preview.bundle->formatId.View() == "TEST_PC");
     CHECK(preview.bundle->shaderSetId == preview.artifacts[0].shaderSetId);
     CHECK(preview.bundle->vertexInputTypes.IsEmpty());
@@ -140,7 +137,7 @@ TEST(MaterialNodePreviewBuild_KeepsParameterDefaults) {
     CHECK(second.parameters[0].defaults[0] == OtherDefault);
 }
 
-// 저장하기 전이라 참조 필드가 비어 있어도 그린다(표는 그래프에서 모은다).
+// 저장하기 전이라 참조 필드가 비어 있어도 그린다(표는 그래프에서 다시 만든다).
 TEST(MaterialNodePreviewBuild_IgnoresStaleReferenceFields) {
     NodePreviewScene scene;
     REQUIRE(scene.ready);
@@ -151,7 +148,6 @@ TEST(MaterialNodePreviewBuild_IgnoresStaleReferenceFields) {
             .IsOk();
     }));
     REQUIRE(scene.Prepare());
-    CHECK(!(scene.prepared.MissingReference() == AssetId{}));
     MaterialNodePreview preview(scene.scene.env.allocator);
     REQUIRE(scene.Build(SampleNodeId, preview));
     CHECK(preview.IsReady());

@@ -382,19 +382,42 @@ TEST(MaterialCook_GatherAndSyncReferences) {
                value.parameterCollections.Size() == 1 &&
                value.parameterCollections[0] == collection;
     }));
-    AssetId missing{};
-    auto inSync = MaterialReferencesInSync(gather, material, sources, missing);
-    REQUIRE(inSync);
-    CHECK(inSync.Value());
 
-    // 필드에서 텍스처를 지우면 대조가 그 AssetId를 찾는다.
+    // 저장된 필드를 지워도 같은 표를 다시 만든다. 모은 결과를 주면 다시 모으지 않는다.
     REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
         return source.ClearReferences(access, material, value.referencedTextures).IsOk();
     }));
-    inSync = MaterialReferencesInSync(gather, material, sources, missing);
-    REQUIRE(inSync);
-    CHECK(!inSync.Value());
-    CHECK(missing == asset_test::FixedId(BrickIdValue));
+    const MaterialCookSources* const gatheredCases[] = {nullptr, &sources};
+    for (const MaterialCookSources* gathered : gatheredCases) {
+        MaterialCookReferenceTables tables(env.allocator);
+        REQUIRE(CollectMaterialReferenceTables(gather, material, gathered, tables));
+        REQUIRE(tables.all.textures.Size() == 3 && tables.own.textures.Size() == 3);
+        CHECK(tables.all.textures[0] == brick && tables.own.textures[0] == brick);
+        REQUIRE(tables.all.collections.Size() == 1);
+        CHECK(tables.all.collections[0] == collection);
+    }
+
+    // 맞바꾸기는 두 번 하면 되돌아온다.
+    MaterialCookReferenceTables tables(env.allocator);
+    REQUIRE(CollectMaterialReferenceTables(gather, material, nullptr, tables));
+    REQUIRE(ExchangeMaterialReferences(gather, material, tables.own, changed));
+    CHECK(changed);
+    CHECK(tables.own.textures.IsEmpty() && tables.own.collections.Size() == 1);
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return value.referencedTextures.Size() == 3;
+    }));
+    REQUIRE(ExchangeMaterialReferences(gather, material, tables.own, changed));
+    CHECK(changed && tables.own.textures.Size() == 3);
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return value.referencedTextures.IsEmpty() && value.parameterCollections.Size() == 1;
+    }));
+
+    CHECK(CollectMaterialReferenceTables(gather, ObjectHandle{}, nullptr, tables).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(CollectMaterialReferenceTables(gather, brick, nullptr, tables).Error() ==
+          ErrorCode::TypeMismatch);
+    CHECK(ExchangeMaterialReferences(gather, brick, tables.own, changed).Error() ==
+          ErrorCode::TypeMismatch);
 }
 
 // 모으기 경계(opener 없음·함수 순환·잘못된 형)와 실제 원천 위 번역 키 무효화다.
@@ -1196,20 +1219,18 @@ TEST(MaterialCook_GatherSparseVolumeTextureReferences) {
                value.referencedSparseVolumeTextures[1] == overrideVolume &&
                value.referencedTextures.IsEmpty();
     }));
-    AssetId missing{};
-    auto inSync = MaterialReferencesInSync(gather, material, sources, missing);
-    REQUIRE(inSync);
-    CHECK(inSync.Value());
 
-    // 표에서 빠지면 대조가 첫 SVT의 AssetId를 찾는다.
+    // 저장된 표를 지워도 같은 표를 다시 만든다.
     REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
         return source.ClearReferences(access, material, value.referencedSparseVolumeTextures)
             .IsOk();
     }));
-    inSync = MaterialReferencesInSync(gather, material, sources, missing);
-    REQUIRE(inSync);
-    CHECK(!inSync.Value());
-    CHECK(missing == asset_test::FixedId(NodeVolumeIdValue));
+    MaterialCookReferenceTables tables(env.allocator);
+    REQUIRE(CollectMaterialReferenceTables(gather, material, &sources, tables));
+    REQUIRE(tables.all.sparseVolumeTextures.Size() == 2);
+    CHECK(tables.all.sparseVolumeTextures[0] == nodeVolume);
+    CHECK(tables.all.sparseVolumeTextures[1] == overrideVolume);
+    CHECK(tables.all.textures.IsEmpty());
 }
 
 // 번역 키의 SVT 위치(6.14절 6항, 12.8절 MS3d1 규칙): 이름 있는 파라미터의 기본 SVT를 사실이 같은

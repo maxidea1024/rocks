@@ -375,8 +375,7 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged, Findings
     EditorDependencyOpener opener(sources_.packages, opens);
     const MaterialCookGatherContext gather{
         .registry = &registry, .access = access, .opener = &opener};
-    // 머티리얼 읽기 borrow를 쥐므로 이 함수 안에서 끝낸다. 저장 전에는 참조가 아직 맞춰지지 않을 수
-    // 있어 MissingReference는 보지 않는다.
+    // 머티리얼 읽기 borrow를 쥐므로 이 함수 안에서 끝낸다.
     MaterialTranslationPrepared prepared(allocator_);
     if (auto ready = prepared.Prepare(gather, sources_.catalog, sources_.material); !ready) {
         return ready;

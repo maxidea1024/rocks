@@ -1,4 +1,5 @@
 #include <Base/Compiler.h>
+#include <Base/TypeTraits.h>
 #include <Core/Move.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/PackageFormat.h>
@@ -100,11 +101,12 @@ Result<void> AddAssetOf(const AssetTypeHookContext& context, ObjectHandle target
 // 그래프 안 Build 의존 참조(함수 호출·MaterialSample·레이어·ColorRamp 색
 // 커브·CurveAtlasRowParameter atlas — 노드 정의의 참조 선언, 19.4.3절)를
 // 더한다(Docs/Design/MaterialSystem 6.12절 MS2e2·MS2e3 — 번역이 펼치는 그래프다, 6.13절
-// MS2f4·6.10절 MS2c5 — 번역이 읽는 커브·행 목록이다, 4.6.1절). 텍스처· 컬렉션은 Hard
-// 필드(referencedTextures·parameterCollections)라 여기서 더하지 않는다. 자기 참조는 건너뛴다(번역이
-// 그래프면 V3, 커브면 커브 없음으로 진단한다).
+// MS2f4·6.10절 MS2c5 — 번역이 읽는 커브·행 목록이다, 4.6.1절). hasReferenceTables면
+// 텍스처·컬렉션·profile·SVT는 에셋이 Hard 필드(referencedTextures 등)로 가지므로 더하지 않는다.
+// 함수에는 그 필드가 없어 모두 더한다(12.8절 개정 178). 자기 참조는 건너뛴다(번역이 그래프면 V3,
+// 커브면 커브 없음으로 진단한다).
 Result<void> AddGraphReferences(const AssetTypeHookContext& context,
-                                const nodegraph::GraphDocument& document,
+                                const nodegraph::GraphDocument& document, bool hasReferenceTables,
                                 AssetDependencySink& sink) noexcept {
     NamePool* names = context.registry.Names();
     if (names == nullptr) {
@@ -118,12 +120,13 @@ Result<void> AddGraphReferences(const AssetTypeHookContext& context,
     }
 
     for (const MaterialGraphReference& reference : references) {
-        if (reference.role == material::MaterialAssetReferenceRole::Texture ||
+        const bool isInTable =
+            reference.role == material::MaterialAssetReferenceRole::Texture ||
             reference.role == material::MaterialAssetReferenceRole::Collection ||
             reference.role == material::MaterialAssetReferenceRole::SubsurfaceProfile ||
             reference.role == material::MaterialAssetReferenceRole::ToonProfile ||
-            reference.role == material::MaterialAssetReferenceRole::SparseVolumeTexture ||
-            reference.asset == context.asset) {
+            reference.role == material::MaterialAssetReferenceRole::SparseVolumeTexture;
+        if ((hasReferenceTables && isInTable) || reference.asset == context.asset) {
             continue;
         }
 
@@ -152,7 +155,7 @@ Result<void> GraphBuildDependencies(const AssetTypeHookContext& context,
         return Result<void>::Failure(pointer.Error());
     }
 
-    return AddGraphReferences(context, pointer.Value()->graph, sink);
+    return AddGraphReferences(context, pointer.Value()->graph, IsSameV<Asset, Material>, sink);
 }
 #endif
 
@@ -213,7 +216,28 @@ Result<void> FunctionInstanceBuildDependencies(const AssetTypeHookContext& conte
         return Result<void>::Failure(pointer.Error());
     }
 
-    return AddAssetOf(context, pointer.Value()->parent.Handle(), sink);
+    const MaterialFunctionInstance& instance = *pointer.Value();
+    if (auto parent = AddAssetOf(context, instance.parent.Handle(), sink); !parent) {
+        return parent;
+    }
+
+    // 번역에 적용하는 에셋 override다(부르는 머티리얼의 참조 표에 든다 — 12.8절 개정 178).
+    for (usize index = 0; index < instance.textureOverrides.Size(); ++index) {
+        if (auto added = AddAssetOf(context, instance.textureOverrides[index].value.Handle(), sink);
+            !added) {
+            return added;
+        }
+    }
+
+    for (usize index = 0; index < instance.sparseVolumeTextureOverrides.Size(); ++index) {
+        if (auto added = AddAssetOf(
+                context, instance.sparseVolumeTextureOverrides[index].value.Handle(), sink);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 #else
     return Result<void>::Success();
 #endif

@@ -830,9 +830,12 @@ private:
         }
     }
 
-    // 의존 하나다(hardLike = Hard·bundle — 없거나 NeverCook이면 오류). FindById의 오류는
-    // NotFound·AlreadyExists뿐이다. isThrough면 대상으로 삼지 않고 거쳐 간다.
-    void Follow(AssetId from, AssetId to, bool hardLike, bool isThrough = false) noexcept {
+    // 의존 하나다. Soft가 아니면 없거나 NeverCook일 때 오류다(bundle 구성원은 Hard로 준다).
+    // FindById의 오류는 NotFound·AlreadyExists뿐이다. isThrough면 대상으로 삼지 않고 거쳐 간다.
+    // Build로 거쳐 가는 에셋은 쿠킹에서 빠지는 타입이어도 된다(내용이 from에 펼쳐진다).
+    void Follow(AssetId from, AssetId to, PackageDependencyKind kind,
+                bool isThrough = false) noexcept {
+        const bool hardLike = kind != PackageDependencyKind::Soft;
         auto found = request_.index->FindById(to);
         if (!found) {
             if (found.Error() == ErrorCode::NotFound) {
@@ -840,6 +843,8 @@ private:
             } else {
                 Diagnose(AssetDiagnosticCode::DuplicateAssetId, false, from, to);
             }
+        } else if (isThrough && kind == PackageDependencyKind::Build) {
+            PassThrough(*found.Value());
         } else if (IsNever(*found.Value())) {
             if (hardLike) {
                 Diagnose(AssetDiagnosticCode::NeverCookReferenced, false, from, to);
@@ -913,10 +918,10 @@ private:
         const CookProcessor* classifier = Classifier(entry);
         for (const PackageDependencyEntry& dependency : entry.dependencies) {
             // Skip한 간선은 진단·excluded 없이 빠진다(다른 대상이 걸면 그 간선으로 대상이 된다).
-            const CookDependencyReach reach =
-                CookDependencyFollowed(classifier, request_.profile, entry, dependency, soft);
+            const CookDependencyReach reach = CookDependencyFollowed(
+                classifier, request_.profile, entry, dependency, soft, request_.index);
             if (reach != CookDependencyReach::None) {
-                Follow(id, dependency.asset, dependency.kind == PackageDependencyKind::Hard,
+                Follow(id, dependency.asset, dependency.kind,
                        reach == CookDependencyReach::Through);
             }
         }
@@ -935,7 +940,7 @@ private:
                 if (member.IsNull()) {
                     Diagnose(AssetDiagnosticCode::CorruptPackage, false, id);
                 } else {
-                    Follow(id, member, true);
+                    Follow(id, member, PackageDependencyKind::Hard);
                 }
             }
         }
@@ -1307,7 +1312,28 @@ CookDependencyReach CookDependencyFollowed(const CookProcessor* classifier,
                                            const TargetProfile* profile,
                                            const AssetIndexEntry& entry,
                                            const PackageDependencyEntry& dependency,
-                                           bool followSoft) noexcept {
+                                           bool followSoft, const AssetIndex* index) noexcept {
+    if (dependency.kind == PackageDependencyKind::Build) {
+        if (classifier == nullptr || profile == nullptr || index == nullptr) {
+            return CookDependencyReach::None;
+        }
+
+        // FindById의 오류는 NotFound·AlreadyExists뿐이다(내용을 읽는 처리기가 진단한다).
+        auto target = index->FindById(dependency.asset);
+        if (!target) {
+            return CookDependencyReach::None;
+        }
+
+        const CookDependencyRule rule =
+            classifier->ClassifyBuildDependency(entry, *profile, *target.Value());
+        if (rule == CookDependencyRule::Through) {
+            return CookDependencyReach::Through;
+        }
+
+        return rule == CookDependencyRule::Follow ? CookDependencyReach::Target
+                                                  : CookDependencyReach::None;
+    }
+
     const bool hard = dependency.kind == PackageDependencyKind::Hard;
     if (!hard && dependency.kind != PackageDependencyKind::Soft) {
         return CookDependencyReach::None;

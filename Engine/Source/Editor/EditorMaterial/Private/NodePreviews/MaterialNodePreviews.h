@@ -207,10 +207,8 @@ private:
     // 모으지 못함.
     Result<void> Translate(Span<NodeState* const> nodes) noexcept;
     Result<void> TranslateNode(const MaterialTranslationPrepared& prepared,
-                               const MaterialReferenceTables& references,
                                NodeState& state) noexcept;
     Result<UniquePtr<Drawing>> MakeDrawing(MaterialNodePreview&& preview,
-                                           const MaterialReferenceTables& references,
                                            const MaterialTranslationPrepared& prepared) noexcept;
     Result<SharedPtr<ui::MaterialBrush>> MakeBrush(const Drawing& drawing) const noexcept;
     // 기다리던 셰이더와 텍스처가 준비됐으면 그림을 바꾼다.

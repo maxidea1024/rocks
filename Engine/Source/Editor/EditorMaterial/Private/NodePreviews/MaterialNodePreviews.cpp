@@ -591,12 +591,6 @@ Result<void> MaterialNodePreviews::Translate(Span<NodeState* const> nodes) noexc
         return Result<void>::Success();
     }
 
-    MaterialReferenceTables references(allocator_);
-    if (auto collected = CollectMaterialReferenceTables(prepared.Sources(), references);
-        !collected) {
-        return collected;
-    }
-
     // 준비가 오래 걸리는 그래프에서는 그만큼 더 번역한다. 준비를 되풀이하는 시간이 절반을 넘지
     // 않는다.
     const uint64 begun = platform::MonotonicTicks();
@@ -610,7 +604,7 @@ Result<void> MaterialNodePreviews::Translate(Span<NodeState* const> nodes) noexc
 
         NodeState& state = *nodes[index];
         state.isStale = false;
-        if (auto translated = TranslateNode(prepared, references, state); !translated) {
+        if (auto translated = TranslateNode(prepared, state); !translated) {
             Log::Warning(LogEditorMaterial,
                          "The preview of the material node {Node} could not be made ({Error})",
                          state.node, ErrorCodeName(translated.Error()));
@@ -622,7 +616,6 @@ Result<void> MaterialNodePreviews::Translate(Span<NodeState* const> nodes) noexc
 }
 
 Result<void> MaterialNodePreviews::TranslateNode(const MaterialTranslationPrepared& prepared,
-                                                 const MaterialReferenceTables& references,
                                                  NodeState& state) noexcept {
     ++translations_;
     const bool retriesShaders = state.retriesShaders;
@@ -634,7 +627,6 @@ Result<void> MaterialNodePreviews::TranslateNode(const MaterialTranslationPrepar
                                               {.names = *args_.packages.Registry().Names(),
                                                .catalog = args_.catalog,
                                                .prepared = prepared,
-                                               .references = references,
                                                .formatId = formatId_.View(),
                                                .target = args_.target},
                                               state.node, preview);
@@ -647,7 +639,7 @@ Result<void> MaterialNodePreviews::TranslateNode(const MaterialTranslationPrepar
         return Result<void>::Success();
     }
 
-    auto drawing = MakeDrawing(Move(preview), references, prepared);
+    auto drawing = MakeDrawing(Move(preview), prepared);
     if (!drawing) {
         return Result<void>::Failure(drawing.Error());
     }
@@ -663,7 +655,6 @@ Result<void> MaterialNodePreviews::TranslateNode(const MaterialTranslationPrepar
 
 Result<UniquePtr<MaterialNodePreviews::Drawing>>
 MaterialNodePreviews::MakeDrawing(MaterialNodePreview&& preview,
-                                  const MaterialReferenceTables& references,
                                   const MaterialTranslationPrepared& prepared) noexcept {
     using DrawingResult = Result<UniquePtr<Drawing>>;
     auto made = UniquePtr<Drawing>::TryMake(allocator_, allocator_, Move(preview));
@@ -671,6 +662,7 @@ MaterialNodePreviews::MakeDrawing(MaterialNodePreview&& preview,
         return made;
     }
 
+    const MaterialReferenceTables& references = prepared.References();
     Drawing& drawing = *made.Value();
     drawing.collectionCount = static_cast<uint32>(references.collections.Size());
     drawing.sparseVolumeTextureCount = static_cast<uint32>(references.sparseVolumeTextures.Size());

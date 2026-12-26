@@ -34,21 +34,21 @@ Result<AssetId> MaterialPackageAssetId(ObjectRegistry& registry, const ObjectAcc
     return Result<AssetId>::Success(pointer.Value()->Id());
 }
 
-Result<bool> GatherMaterialTranslation(Allocator& allocator,
+Result<void> GatherMaterialTranslation(Allocator& allocator,
                                        const MaterialTranslationGatherInputs& inputs,
                                        MaterialCookSources& sources,
                                        Array<material::MaterialStaticParameterValue>& statics,
-                                       AssetId& missing) noexcept {
-    missing = AssetId{};
+                                       MaterialCookReferenceTables& references) noexcept {
 #if !ROCKS_WITH_EDITOR_DATA
     (void)allocator;
     (void)inputs;
     (void)sources;
     (void)statics;
-    return Result<bool>::Failure(ErrorCode::Unsupported);
+    (void)references;
+    return Result<void>::Failure(ErrorCode::Unsupported);
 #else
     if (inputs.gather == nullptr || inputs.catalog == nullptr || inputs.material == nullptr) {
-        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     const MaterialCookGatherContext& gather = *inputs.gather;
@@ -67,26 +67,20 @@ Result<bool> GatherMaterialTranslation(Allocator& allocator,
                 if (auto pushed = extra.TryPushBack(MaterialCookReference{
                         material::MaterialAssetReferenceRole::Function, AssetId{function}, {}});
                     !pushed) {
-                    return Result<bool>::Failure(pushed.Error());
+                    return Result<void>::Failure(pushed.Error());
                 }
             }
         }
     }
 
     if (auto gathered = sources.Gather(gather, material.graph, extra.View()); !gathered) {
-        return Result<bool>::Failure(gathered.Error());
+        return Result<void>::Failure(gathered.Error());
     }
 
-    // 변형은 인스턴스 번호 공간(루트 표 ++ 사슬 레이어 표 — 12.10절 MS7a 5항)으로 대조한다.
-    auto inSync = inputs.variant != nullptr
-                      ? MaterialInstanceReferencesInSync(gather, inputs.asset, sources, missing)
-                      : MaterialReferencesInSync(gather, inputs.asset, sources, missing);
-    if (!inSync) {
-        return Result<bool>::Failure(inSync.Error());
-    }
-
-    if (!inSync.Value()) {
-        return Result<bool>::Success(false);
+    // 저장된 참조 필드는 함수가 바뀐 뒤 뒤처질 수 있어 표를 다시 만든다(12.8절 개정 178).
+    if (auto collected = CollectMaterialReferenceTables(gather, inputs.asset, &sources, references);
+        !collected) {
+        return collected;
     }
 
     // 변형 static 값은 루트 기본값과 다른 것만 번역 입력이다(12.9절 MS6b 3항).
@@ -99,11 +93,11 @@ Result<bool> GatherMaterialTranslation(Allocator& allocator,
         // 한다.
         if (auto kept = scan.KeepChangedStatics(table, statics);
             !kept && kept.Error() != ErrorCode::InvalidArgument) {
-            return Result<bool>::Failure(kept.Error());
+            return Result<void>::Failure(kept.Error());
         }
     }
 
-    return Result<bool>::Success(true);
+    return Result<void>::Success();
 #endif
 }
 

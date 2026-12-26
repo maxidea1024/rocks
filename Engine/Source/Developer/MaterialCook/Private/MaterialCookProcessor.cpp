@@ -14,6 +14,8 @@
 #include <AssetRuntime/Package.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialBase.generated.h>
+#include <Material/MaterialFunctionBase.generated.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <MaterialCompiler/MaterialConstants.h>
@@ -40,6 +42,12 @@
 #include <MaterialSchema/MaterialArtifact.generated.h>
 #include <MaterialSchema/MaterialConstantProgram.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
+#include <Material/ParameterCollection.generated.h>
+#include <Material/SubsurfaceProfile.generated.h>
+#include <Material/ToonProfile.generated.h>
+#include <Texture/SparseVolumeTexture.generated.h>
+#include <Texture/Texture.generated.h>
+#include <Base/InitializerList.h>
 #include <ShaderCore/ShaderType.h>
 
 // Material 쿠킹 처리기다(Docs/Design/MaterialSystem 12.8절 MS3d3).
@@ -139,7 +147,7 @@ public:
           assetId_(context.entry != nullptr ? context.entry->id : AssetId{}), graphAsset_(assetId_),
           sources_(*context.allocator), values_(*context.allocator), targets_(*context.allocator),
           artifactRecords_(*context.allocator), seen_(*context.allocator),
-          statics_(*context.allocator), tables_(*context.allocator) {
+          statics_(*context.allocator), references_(*context.allocator) {
     }
 
     // static 변형 인스턴스의 실행으로 바꾼다(12.9절 MS6b 8항 — 그래프·참조·선언 사용 대상은 루트
@@ -210,50 +218,33 @@ public:
         return targets_.TryPushBack(entry);
     }
 
-    // 모으기와 참조 동기화 대조다(2단계).
+    // 모으기다(2단계). artifact의 텍스처·컬렉션·profile 번호 공간도 함께 만든다(Material은 자기 표,
+    // 변형은 루트 표 ++ 사슬 레이어 표).
     Result<void> Gather(ObjectHandle asset, const Material& material) noexcept {
-        const MaterialCookGatherContext gather{context_.registry, context_.access,
-                                               context_.dependencies};
-        // 모으기·참조 동기화 대조·변형 static 값 거르기는 조명 굽기와 같은 함수다(12.10절 끝 개정
-        // 145).
+        const MaterialCookGatherContext gather = GatherContext();
+        // 모으기·참조 표·변형 static 값 거르기는 조명 굽기와 같은 함수다(12.10절 끝 개정 145).
         const detail::MaterialTranslationGatherInputs inputs{
             &gather,  &catalog_,   variant_ != nullptr ? instance_ : asset,
             variant_, graphAsset_, &material};
-        AssetId missing{};
-        auto inSync =
-            detail::GatherMaterialTranslation(allocator_, inputs, sources_, statics_, missing);
-        if (!inSync) {
-            return CookFail(context_, AssetDiagnosticCode::None, inSync.Error());
+        if (auto gathered = detail::GatherMaterialTranslation(allocator_, inputs, sources_,
+                                                              statics_, references_);
+            !gathered) {
+            return CookFail(context_, AssetDiagnosticCode::None, gathered.Error());
         }
 
-        if (!inSync.Value()) {
-            if (variant_ != nullptr) {
-                Log::Error(LogMaterialCook,
-                           "Material instance {Asset} references {Missing} that is not in the root "
-                           "material {Root} or the instance layer references; save the instance "
-                           "again",
-                           assetId_, missing, graphAsset_);
-            } else {
-                Log::Error(LogMaterialCook,
-                           "Material {Asset} references {Missing} that is not in its reference "
-                           "fields; save the material again",
-                           graphAsset_, missing);
-            }
-
-            return CookFail(context_, AssetDiagnosticCode::MaterialReferencesOutOfSync,
-                            ErrorCode::InvalidArgument, missing);
-        }
-
-        // artifact 텍스처·컬렉션·profile 번호 공간이다(Material은 자기 표, 변형은 루트 표 ++ 사슬
-        // 레이어 표).
-        if (auto tables =
-                ResolveMaterialReferenceTables(*context_.registry, context_.access,
-                                               variant_ != nullptr ? instance_ : asset, tables_);
-            !tables) {
-            return CookFail(context_, AssetDiagnosticCode::None, tables.Error());
-        }
-
+        hasReferences_ = true;
         return Result<void>::Success();
+    }
+
+    // 다시 만든 참조 표를 asset의 필드와 맞바꾼다(12.8절 개정 178 — 쓰기 앞뒤에 한 번씩 부른다).
+    // 번역하지 않았으면(대상 없음, 변형이 아닌 인스턴스) 저장된 필드를 그대로 둔다.
+    Result<void> ExchangeReferences(ObjectHandle asset) noexcept {
+        if (!hasReferences_) {
+            return Result<void>::Success();
+        }
+
+        bool changed = false;
+        return ExchangeMaterialReferences(GatherContext(), asset, references_.own, changed);
     }
 
     // 대상마다 값을 정한다(4–6단계 — 공유·너겟·번역·verify·진단 재생·의존 대조).
@@ -274,7 +265,7 @@ public:
         inputs.root = &material.graph;
         inputs.rootAsset = graphAsset_;
         inputs.sources = &sources_;
-        inputs.references = &tables_;
+        inputs.references = &references_.all;
         inputs.asset = assetId_;
         // 보이지 않는 파라미터는 표에 넣지 않는다.
         inputs.translatedOnly = IsViewingNode();
@@ -392,6 +383,10 @@ public:
     MaterialShaderBundleRecord bundles;
 
 private:
+    MaterialCookGatherContext GatherContext() const noexcept {
+        return {context_.registry, context_.access, context_.dependencies};
+    }
+
     // 사용 대상 정점 입력 이름을 셰이더 타입 id(ShaderTypeNameHash)로 Record에 담는다(12.8절
     // MSR20 — 등록 전인 타입 이름도 담는다: 셰이더 컴파일이 등록된 타입만 짝짓는다).
     Result<void> RecordVertexInputs(const Material& material) noexcept {
@@ -918,7 +913,8 @@ private:
     ObjectHandle instance_{};
     Array<material::MaterialStaticParameterValue> statics_;
     // artifact 번호 공간이다(Gather가 채운다).
-    MaterialReferenceTables tables_;
+    MaterialCookReferenceTables references_;
+    bool hasReferences_ = false;
     // 머티리얼 전체 대신 보일 노드다(없으면 0).
     Guid viewedNode_{};
 };
@@ -1030,6 +1026,39 @@ void MaterialCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
         writer.WriteBool((shader::ShaderRenderPathsForFormat(renderPaths_, facts.features) &
                           shader::ShaderRenderPathDeferredLayered) != 0);
     }
+}
+
+CookDependencyRule
+MaterialCookProcessor::ClassifyBuildDependency(const AssetIndexEntry& entry,
+                                               const TargetProfile& profile,
+                                               const AssetIndexEntry& target) const noexcept {
+    (void)entry;
+    (void)profile;
+    if (types_ == nullptr || target.type == TypeId{}) {
+        return CookDependencyRule::Default;
+    }
+
+    // 이 프로세스에 없는 타입은 따라가지 않는다.
+    auto type = types_->Acquire(target.type);
+    if (!type) {
+        return CookDependencyRule::Default;
+    }
+
+    for (const TypeId expanded : {TypeIdOf<MaterialFunctionBase>(), TypeIdOf<MaterialBase>()}) {
+        if (type.Value().IsA(expanded)) {
+            return CookDependencyRule::Through;
+        }
+    }
+
+    for (const TypeId referenced :
+         {TypeIdOf<Texture>(), TypeIdOf<SparseVolumeTexture>(), TypeIdOf<ParameterCollection>(),
+          TypeIdOf<SubsurfaceProfile>(), TypeIdOf<ToonProfile>()}) {
+        if (type.Value().IsA(referenced)) {
+            return CookDependencyRule::Follow;
+        }
+    }
+
+    return CookDependencyRule::Default;
 }
 
 Result<void> MaterialCookProcessor::Cook(CookContext& context) const noexcept {
@@ -1230,22 +1259,30 @@ MaterialCookProcessor::RunInstance(CookContext& context, ObjectHandle asset,
         return Result<void>::Success();
     };
 
+    if (auto exchanged = run.ExchangeReferences(asset); !exchanged) {
+        return CookFail(context, AssetDiagnosticCode::None, exchanged.Error());
+    }
+
     if (auto swapped = swap(); !swapped) {
+        // 객체에 쿠킹의 표를 남기지 않는다. 되돌리지 못해도 쿠킹은 이미 실패다.
+        (void)run.ExchangeReferences(asset);
         return CookFail(context, AssetDiagnosticCode::None, swapped.Error());
     }
 
     const Result<void> written = WriteCookedPackage(context, 0);
-    const Result<void> restored = swap();
+    const Result<void> swappedBack = swap();
+    const Result<void> exchangedBack = run.ExchangeReferences(asset);
     if (!written) {
         return Result<void>::Failure(written.Error());
     }
 
-    if (!restored) {
+    if (!swappedBack || !exchangedBack) {
+        const ErrorCode restored = swappedBack ? exchangedBack.Error() : swappedBack.Error();
         Log::Error(LogMaterialCook,
                    "Material instance {Asset}: restoring the editor values after writing the "
                    "cooked package failed ({Error}); the object keeps the cooked tables",
-                   self, restored.Error());
-        return CookFail(context, AssetDiagnosticCode::None, restored.Error());
+                   self, restored);
+        return CookFail(context, AssetDiagnosticCode::None, restored);
     }
 
     return Result<void>::Success();
@@ -1389,22 +1426,30 @@ Result<void> MaterialCookProcessor::Run(CookContext& context,
         return Result<void>::Success();
     };
 
+    if (auto exchanged = run.ExchangeReferences(asset.Value()); !exchanged) {
+        return CookFail(context, AssetDiagnosticCode::None, exchanged.Error());
+    }
+
     if (auto swapped = swap(); !swapped) {
+        // 객체에 쿠킹의 표를 남기지 않는다. 되돌리지 못해도 쿠킹은 이미 실패다.
+        (void)run.ExchangeReferences(asset.Value());
         return CookFail(context, AssetDiagnosticCode::None, swapped.Error());
     }
 
     const Result<void> written = WriteCookedPackage(context, 0);
-    const Result<void> restored = swap();
+    const Result<void> swappedBack = swap();
+    const Result<void> exchangedBack = run.ExchangeReferences(asset.Value());
     if (!written) {
         return Result<void>::Failure(written.Error());
     }
 
-    if (!restored) {
+    if (!swappedBack || !exchangedBack) {
+        const ErrorCode restored = swappedBack ? exchangedBack.Error() : swappedBack.Error();
         Log::Error(LogMaterialCook,
                    "Material {Asset}: restoring the editor values after writing the cooked package "
                    "failed ({Error}); the object keeps the cooked tables",
-                   context.entry != nullptr ? context.entry->id : AssetId{}, restored.Error());
-        return CookFail(context, AssetDiagnosticCode::None, restored.Error());
+                   context.entry != nullptr ? context.entry->id : AssetId{}, restored);
+        return CookFail(context, AssetDiagnosticCode::None, restored);
     }
 
     return Result<void>::Success();
@@ -1417,6 +1462,7 @@ Result<void> RegisterMaterialCookProcessor(void* state, CookProcessorTable& tabl
     }
 
     MaterialCookProcessor& processor = *static_cast<MaterialCookProcessor*>(state);
+    processor.SetTypes(table.Types());
     if (table.Settings() != nullptr) {
         uint32 renderPaths = 0;
         uint32 failedIndex = 0;
