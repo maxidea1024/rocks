@@ -97,6 +97,20 @@ public:
         ui_.NoteTexturesUploaded(beforeUpload);
     }
 
+    // 조종을 놓을 수 있는지다(54.5절 — 화면이 레벨 viewport에 보이고 아직 놓지 않았음).
+    bool CanEject() const noexcept;
+    // 조종을 놓은 상태인지다.
+    bool IsEjected() const noexcept;
+    // 조종을 놓는다: 입력을 에디터에 돌려주고 자리가 게임 World를 편집 화면으로 보이게 한다. 게임은
+    // 계속 돌고 플레이어와 폰은 그대로다. 세션 밖에서 부른다. 오류: CanEject가 거짓이면 NotReady.
+    Result<void> Eject() noexcept;
+    // 다시 잡는다: 게임 화면을 되돌리고 키보드 초점을 준다. 마우스는 누를 때 잡는다. 놓지 않았으면
+    // 무동작이다.
+    void Possess() noexcept;
+    // 놓은 화면이 게임 World를 놓고 편집 World로 돌아가게 한다(세션이 끝나기 전, 세션 밖에서 부른다
+    // — 열려 있던 끌기를 아직 취소할 수 있다). 놓지 않았으면 무동작이다.
+    void LeaveEjected() noexcept;
+
     // view 등록을 풀고 화면을 자리에서 뗀다(여러 번 불러도 된다).
     void Close() noexcept;
 

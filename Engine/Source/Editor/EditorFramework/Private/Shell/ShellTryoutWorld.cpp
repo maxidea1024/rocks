@@ -1,11 +1,21 @@
 #include "ShellTryout.h"
 
+#include "ShellLevels.h"
 #include "ShellPreviewText.h"
 
 #include <Config/CVarAccess.h>
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/LevelSelectionView.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/EditorFrameworkLog.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Localization/TextContext.h>
+#include <PlatformWindow/Window.h>
+#include <World/Actor.generated.h>
+#include <World/World.h>
 
 // 셸 Tryout이 게임 World를 에디터 패널에 보이고 고치게 하는 부분이다(Docs/Design/RocksStrata/
 // 54-TryoutWorldViews.ko.md 54.3절).
@@ -65,6 +75,96 @@ void ShellTryout::FollowWorld() noexcept {
     }
 
     worldSource_.Follow(world);
+}
+
+bool ShellTryout::CanPossessEject() const noexcept {
+    return CanStop() && !IsScriptStopped() && screen_ &&
+           (screen_->IsEjected() || screen_->CanEject());
+}
+
+void ShellTryout::RequestPossessEject() noexcept {
+    if (CanPossessEject()) {
+        possessEjectRequested_ = true;
+        platform::WakeMessageWait();
+    }
+}
+
+void ShellTryout::TogglePossession() noexcept {
+    // 게임 프레임이 세션을 끝냈거나 화면이 자리를 잃었을 수 있다.
+    if (!CanPossessEject()) {
+        return;
+    }
+
+    if (screen_->IsEjected()) {
+        screen_->Possess();
+    } else if (auto ejected = screen_->Eject(); !ejected) {
+        Log::Warning(LogEditorFramework, "The Tryout player could not be ejected ({Error})",
+                     ErrorCodeName(ejected.Error()));
+        return;
+    }
+
+    Log::Info(LogEditorFramework, "Tryout session {Id}: the player was {Change}", session_->Id(),
+              screen_->IsEjected() ? StringView("ejected") : StringView("possessed"));
+    SelectForPossession();
+}
+
+void ShellTryout::SelectForPossession() noexcept {
+    WorldDocument* const document = worldSource_.Document();
+    World* const game = worldSource_.GetWorld();
+    if (document == nullptr || game == nullptr) {
+        return;
+    }
+
+    Array<ObjectHandle> actors(allocator_);
+    Result<void> selected = Result<void>::Success();
+    if (screen_->IsEjected()) {
+        selected = CollectCounterparts(*game, actors);
+    }
+
+    if (selected) {
+        const auto applied = document->Selection().Apply({SelectionMode::Replace, actors.View()});
+        selected = applied ? Result<void>::Success() : Result<void>::Failure(applied.Error());
+    }
+
+    if (!selected) {
+        Log::Warning(LogEditorFramework,
+                     "The Tryout selection could not follow the editor selection ({Error})",
+                     ErrorCodeName(selected.Error()));
+    }
+}
+
+Result<void> ShellTryout::CollectCounterparts(World& game, Array<ObjectHandle>& out) noexcept {
+    EditorLevelSession& level = levels_.Session();
+    World* const edit = level.GetWorld();
+    const WorldDocument* const document = level.Document();
+    if (edit == nullptr || document == nullptr) {
+        return Result<void>::Success();
+    }
+
+    LevelSelectionView selection(allocator_);
+    if (auto read = selection.Read(*edit, document->Selection().Elements()); !read) {
+        return read;
+    }
+
+    for (const ObjectHandle actor : selection.Actors()) {
+        // 게임이 숨긴 Actor는 고르지 않는다(UE ToggleBetweenPIEandSIE).
+        const ObjectHandle counterpart = game.FindActorByEntityId(edit->GetEntityId(actor));
+        auto borrowed = game.Resolve<Actor>(counterpart);
+        if (!borrowed) {
+            continue;
+        }
+
+        auto object = borrowed.Value().Get();
+        if (!object || object.Value()->IsHidden()) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(counterpart); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks::editor

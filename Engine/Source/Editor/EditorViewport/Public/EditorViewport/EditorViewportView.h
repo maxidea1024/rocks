@@ -75,8 +75,22 @@ public:
         return navigation_;
     }
 
+    // 지금 Realtime으로 도는지다(덮어쓴 값이 있으면 그 값이다).
     bool IsRealtime() const noexcept {
+        return realtimeOverride_.HasValue() ? realtimeOverride_.Value() : realtime_;
+    }
+
+    // 사용자가 고른 Realtime이다(저장할 값 — 덮어쓴 값을 보지 않는다).
+    bool ChosenRealtime() const noexcept {
         return realtime_;
+    }
+
+    // 고른 Realtime 대신 쓸 값을 정한다(빈 값이면 고른 값으로 돌아간다 — UE AddRealtimeOverride).
+    // 고른 값과 저장은 그대로이고, 있는 동안 Realtime 명령은 꺼진다. 바뀌면 바뀜 처리기를 부르고
+    // 다시 그린다.
+    void SetRealtimeOverride(Optional<bool> realtime) noexcept;
+    bool HasRealtimeOverride() const noexcept {
+        return realtimeOverride_.HasValue();
     }
 
     // Realtime을 바꾼다(같으면 아무 일도 없다). 바뀌면 Realtime 처리기와 바뀜 처리기를 부르고 다시
@@ -151,6 +165,10 @@ public:
     // bounds(중심·반 크기, cm)에 카메라를 맞춘다(37.12절 4 — UE F, 직교 확대도 맞춘다). 다음
     // view는 cut이다. 유한하지 않은 값이면 InvalidArgument다(카메라 그대로).
     Result<void> FrameBox(const Vec3d& center, const Vec3d& extent) noexcept;
+
+    // 카메라를 통째로 바꾸고 다시 그린다(보기 종류 포함). 다음 view는 cut이다. 오류:
+    // EditorViewportNavigation::SetCamera와 같다(카메라 그대로).
+    Result<void> SetCamera(const EditorViewportCamera& camera) noexcept;
 
     // 원근 화각(도)을 바꾸고 다시 그린다(툴바 Field of View — EditorViewportNavigation::
     // SetFieldOfView 규칙).
@@ -339,6 +357,7 @@ private:
     // 마지막으로 남긴 프레임 타이머 실패다(같은 오류가 이어지면 다시 남기지 않는다).
     ErrorCode reportedTimerFailure_ = ErrorCode::None;
     bool realtime_ = false;
+    Optional<bool> realtimeOverride_;
     bool keepsDrawing_ = false;
     bool gridVisible_ = true;
     // 이번 끌기에서 커서 잠금을 요청했는가다(처음 Move에 한 번 — capture가 풀리면 지운다).

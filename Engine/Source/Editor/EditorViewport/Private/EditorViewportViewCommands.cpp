@@ -60,6 +60,8 @@ Result<void> MapEditorViewportViewCommands(ui::CommandList& list,
                                {.execute = Delegate<void()>::CreateLambda([target]() noexcept {
                                     target->SetRealtime(!target->IsRealtime());
                                 }),
+                                .canExecute = Delegate<bool()>::CreateLambda(
+                                    [target]() noexcept { return !target->HasRealtimeOverride(); }),
                                 .isChecked = Delegate<bool()>::CreateLambda(
                                     [target]() noexcept { return target->IsRealtime(); })});
         !mapped) {

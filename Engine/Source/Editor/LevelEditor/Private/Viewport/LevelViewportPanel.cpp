@@ -94,10 +94,9 @@ ui::AffineTransform2D LevelViewportOffset(float x, float y) noexcept {
 LevelViewportPanel::LevelViewportPanel(Allocator& allocator, EditorLevelSession& session,
                                        SharedPtr<ui::TextShaper> shaper,
                                        const LevelViewportPanelArgs& args) noexcept
-    : Element(allocator), allocator_(allocator), session_(session),
-      worldSource_(args.world != nullptr ? *args.world : session), shaper_(Move(shaper)),
-      args_(args), toolbarContext_{this}, picking_(allocator), outline_(allocator),
-      navigationDisplay_(allocator), assetDrop_(allocator, MakeDropArgs()),
+    : Element(allocator), allocator_(allocator), session_(session), worldSource_(&session),
+      shaper_(Move(shaper)), args_(args), toolbarContext_{this}, picking_(allocator),
+      outline_(allocator), navigationDisplay_(allocator), assetDrop_(allocator, MakeDropArgs()),
       dropPreview_(allocator, MakeDropArgs()) {
     views_ = args_.views != nullptr ? args_.views
                                     : (args_.scenes != nullptr ? &args_.scenes->Views() : nullptr);
@@ -107,7 +106,7 @@ LevelViewportAssetDropArgs LevelViewportPanel::MakeDropArgs() noexcept {
     return {.kinds = args_.kinds,
             .tryout = args_.tryout,
             .target = Delegate<OutlinerEditTarget()>::CreateLambda(
-                [this]() noexcept { return MakeOutlinerLevelTarget(allocator_, worldSource_); }),
+                [this]() noexcept { return MakeOutlinerLevelTarget(allocator_, *worldSource_); }),
             .placed = Delegate<void(Span<const AssetId>)>::CreateLambda(
                 [this](Span<const AssetId> assets) noexcept {
                     if (args_.placement != nullptr) {
@@ -133,7 +132,7 @@ LevelViewportPanel::~LevelViewportPanel() noexcept {
 
     // 37.12절 5 순서: 관찰자 해제 → view 토큰 → 툴바 → 요소.
     if (listening_) {
-        worldSource_.RemoveListener(*this);
+        worldSource_->RemoveListener(*this);
     }
 
     if (synced_.IsValid()) {
@@ -182,6 +181,23 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (args_.tryoutWorld != nullptr) {
+        auto worldView = UniquePtr<EditorWorldView>::TryMake(allocator_, allocator_, session_,
+                                                             *args_.tryoutWorld);
+        if (!worldView) {
+            return Result<void>::Failure(worldView.Error());
+        }
+
+        if (auto ready = worldView.Value()->Initialize(); !ready) {
+            return ready;
+        }
+
+        // 조종을 놓을 때만 게임 World를 본다.
+        worldView.Value()->Choose(EditorWorldChoice::Editor);
+        worldView_ = Move(worldView.Value());
+        worldSource_ = worldView_.Get();
+    }
+
     auto viewport = SharedPtr<EditorViewportView>::TryMake(allocator_, allocator_, args_.scenes,
                                                            EditorViewportType::Perspective);
     auto host = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
@@ -228,7 +244,7 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     }
 
     auto gizmo =
-        UniquePtr<LevelViewportGizmo>::TryMake(allocator_, allocator_, worldSource_, *viewport_);
+        UniquePtr<LevelViewportGizmo>::TryMake(allocator_, allocator_, *worldSource_, *viewport_);
     if (!gizmo) {
         return Result<void>::Failure(gizmo.Error());
     }
@@ -379,7 +395,7 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     }
 
     if (built) {
-        built = worldSource_.AddListener(*this);
+        built = worldSource_->AddListener(*this);
         listening_ = built.IsOk();
     }
 
@@ -422,6 +438,7 @@ LevelViewportPanel::ShowTryoutView(const SharedPtr<ui::Element>& view,
         return added;
     }
 
+    RestoreEditView();
     tryoutView_ = view;
     tryoutBar_->Open(toolBarHint);
     SetEditViewShown(false);
@@ -430,11 +447,77 @@ LevelViewportPanel::ShowTryoutView(const SharedPtr<ui::Element>& view,
 }
 
 void LevelViewportPanel::HideTryoutView() noexcept {
-    (void)RemoveChild(*tryoutView_);
-    tryoutView_.Reset();
-    tryoutBar_->Close();
+    RemoveTryoutView();
+    RestoreEditView();
     SetEditViewShown(true);
     transition_->Play(LevelViewportTransitionKind::ReturningToEditor);
+}
+
+void LevelViewportPanel::RemoveTryoutView() noexcept {
+    if (tryoutView_) {
+        (void)RemoveChild(*tryoutView_);
+        tryoutView_.Reset();
+    }
+
+    tryoutBar_->Close();
+}
+
+bool LevelViewportPanel::CanEjectTryoutView() const noexcept {
+    return worldView_ && worldView_->TryoutSource().IsOpen();
+}
+
+void LevelViewportPanel::EjectTryoutView(const Optional<TryoutViewPoint>& point) noexcept {
+    RemoveTryoutView();
+    editCamera_ = viewport_->Navigation().Camera();
+    worldView_->Choose(EditorWorldChoice::Auto);
+    if (point.HasValue()) {
+        // 편집 카메라에는 Roll을 고칠 길이 없다. 직교 보기의 회전은 보기 종류가 정한다(UE
+        // ToggleBetweenPIEandSIE).
+        EditorViewportCamera camera = editCamera_.Value();
+        camera.Transform().location = point.Value().location;
+        if (camera.IsPerspective()) {
+            camera.perspective.rotation = point.Value().rotation;
+            camera.perspective.rotation.roll = 0.0;
+        }
+
+        ShowCamera(camera);
+    }
+
+    viewport_->SetRealtimeOverride(true);
+    SetEditViewShown(true);
+    transition_->Play(LevelViewportTransitionKind::EjectingPlayer);
+    FocusViewport();
+}
+
+void LevelViewportPanel::RestoreEditView() noexcept {
+    if (!editCamera_.HasValue()) {
+        return;
+    }
+
+    worldView_->Choose(EditorWorldChoice::Editor);
+    ShowCamera(editCamera_.Value());
+    editCamera_.Reset();
+    viewport_->SetRealtimeOverride({});
+}
+
+void LevelViewportPanel::ShowCamera(const EditorViewportCamera& camera) noexcept {
+    if (auto shown = viewport_->SetCamera(camera); !shown) {
+        Log::Warning(LogLevelEditor, "The level viewport camera could not be moved ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
+void LevelViewportPanel::FocusViewport() noexcept {
+    ui::Application* const app = ui::Application::Find(*this);
+    if (app == nullptr) {
+        return;
+    }
+
+    if (auto focused = app->SetFocus(0, *viewport_); !focused) {
+        Log::Warning(LogLevelEditor,
+                     "The level viewport could not take focus from the game view ({Error})",
+                     ErrorCodeName(focused.Error()));
+    }
 }
 
 void LevelViewportPanel::AdjustTryoutView(render::ViewDesc& view) noexcept {
@@ -532,13 +615,13 @@ Text LevelViewportPanel::HintText() const noexcept {
 }
 
 void LevelViewportPanel::FrameSelection() noexcept {
-    if (const WorldDocument* document = worldSource_.Document(); document != nullptr) {
+    if (const WorldDocument* document = worldSource_->Document(); document != nullptr) {
         FrameObjects(document->Selection().Elements());
     }
 }
 
 void LevelViewportPanel::FrameObjects(Span<const ObjectHandle> objects) noexcept {
-    World* world = worldSource_.GetWorld();
+    World* world = worldSource_->GetWorld();
     if (world == nullptr) {
         return;
     }
@@ -564,8 +647,8 @@ void LevelViewportPanel::FrameObjects(Span<const ObjectHandle> objects) noexcept
 }
 
 bool LevelViewportPanel::CanFrameSelection() const noexcept {
-    const WorldDocument* document = worldSource_.Document();
-    return worldSource_.IsOpen() && document != nullptr && document->Selection().Count() > 0;
+    const WorldDocument* document = worldSource_->Document();
+    return worldSource_->IsOpen() && document != nullptr && document->Selection().Count() > 0;
 }
 
 Vec2 LevelViewportPanel::ComputeDesiredSize(float) const noexcept {
@@ -635,7 +718,7 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
     if (arranged) {
         // viewport가 새 크기와 배율을 안 뒤에 놓는다.
         if (debugTexts_.IsRequested()) {
-            debugTexts_.Show(worldSource_.GetWorld(), viewport_->Navigation().Camera(),
+            debugTexts_.Show(worldSource_->GetWorld(), viewport_->Navigation().Camera(),
                              viewport_->PixelSize(), viewport_->DpiScale());
         }
 
@@ -830,7 +913,7 @@ void LevelViewportPanel::OnSceneViewDrawn() noexcept {
 }
 
 void LevelViewportPanel::OnWorldFrameStarting() noexcept {
-    World* const world = worldSource_.GetWorld();
+    World* const world = worldSource_->GetWorld();
     debugTexts_.NoteShown(world);
     // 이번 World 프레임이 표시를 바꿀 수 있다(EngineRuntime 16장 ERD250). Realtime이 꺼져 있어도
     // 그린다.
@@ -902,7 +985,7 @@ void LevelViewportPanel::OnEditorPickResultLost() noexcept {
 
 void LevelViewportPanel::RequestClickPick(const EditorViewportClick& click) noexcept {
     // 열린 레벨이 없으면 고를 것이 없다(안내 글만 보인다).
-    if (!worldSource_.IsOpen()) {
+    if (!worldSource_->IsOpen()) {
         return;
     }
 
@@ -917,7 +1000,7 @@ void LevelViewportPanel::RequestClickPick(const EditorViewportClick& click) noex
 }
 
 void LevelViewportPanel::RequestMarqueePick(const EditorViewportMarquee& marquee) noexcept {
-    if (!worldSource_.IsOpen()) {
+    if (!worldSource_->IsOpen()) {
         return;
     }
 
@@ -931,9 +1014,9 @@ void LevelViewportPanel::RequestMarqueePick(const EditorViewportMarquee& marquee
 }
 
 void LevelViewportPanel::ConnectSelection() noexcept {
-    World* world = worldSource_.GetWorld();
-    WorldDocument* document = worldSource_.Document();
-    picking_.Bind(world, document, document != nullptr ? &worldSource_.Commands() : nullptr);
+    World* world = worldSource_->GetWorld();
+    WorldDocument* document = worldSource_->Document();
+    picking_.Bind(world, document, document != nullptr ? &worldSource_->Commands() : nullptr);
     if (auto bound = outline_.Bind(world, document); !bound) {
         // 구독 없이는 외곽선이 선택을 따라가지 않는다 — 레벨 바뀜에서 다시 한다.
         Log::Warning(LogLevelEditor,
@@ -948,14 +1031,14 @@ void LevelViewportPanel::OnFrameRequested(EditorWorldSource&,
 }
 
 bool LevelViewportPanel::CanDeleteSelection() const noexcept {
-    return worldSource_.IsOpen() &&
+    return worldSource_->IsOpen() &&
            (args_.tryout == nullptr || !args_.tryout->IsTryoutInProgress()) &&
-           LevelSelection::CanDelete(MakeOutlinerLevelTarget(allocator_, worldSource_));
+           LevelSelection::CanDelete(MakeOutlinerLevelTarget(allocator_, *worldSource_));
 }
 
 void LevelViewportPanel::DeleteSelection() noexcept {
     const CommandResult deleted =
-        LevelSelection::Delete(MakeOutlinerLevelTarget(allocator_, worldSource_));
+        LevelSelection::Delete(MakeOutlinerLevelTarget(allocator_, *worldSource_));
     if (!deleted.IsSuccess()) {
         Log::Warning(LogLevelEditor,
                      "The viewport could not delete the selection ({Status}, {Issue}, {Error})",
@@ -986,7 +1069,7 @@ Result<void> LevelViewportPanel::BuildGenericCommands() noexcept {
          .canExecute = Delegate<bool()>::CreateLambda(
              [self]() noexcept { return self->CanDeleteSelection(); })});
     if (mapped) {
-        mapped = MapLevelSelectAllCommand(*list.Value(), allocator_, worldSource_);
+        mapped = MapLevelSelectAllCommand(*list.Value(), allocator_, *worldSource_);
     }
 
     if (mapped) {
@@ -1011,7 +1094,7 @@ Result<void> LevelViewportPanel::BuildLevelCommands() noexcept {
         return Result<void>::Failure(list.Error());
     }
 
-    if (auto mapped = MapLevelCommands(*list.Value(), allocator_, worldSource_); !mapped) {
+    if (auto mapped = MapLevelCommands(*list.Value(), allocator_, *worldSource_); !mapped) {
         return mapped;
     }
 
@@ -1197,7 +1280,7 @@ void LevelViewportPanel::ConnectView() noexcept {
     // 앞 World의 그림과 글자를 새 World나 안내 글 아래 남기지 않는다(37.13절 4 STD299).
     viewport_->DropSceneImage();
     debugTexts_.Clear();
-    World* world = worldSource_.GetWorld();
+    World* world = worldSource_->GetWorld();
     if (views_ == nullptr || world == nullptr) {
         return;
     }
@@ -1216,7 +1299,7 @@ void LevelViewportPanel::ConnectView() noexcept {
 
 void LevelViewportPanel::UpdateHint() noexcept {
     const TextLiteral* shown = nullptr;
-    if (!worldSource_.IsOpen()) {
+    if (!worldSource_->IsOpen()) {
         shown = &LevelViewportNoLevelHint;
     } else if (args_.scenes == nullptr || !args_.scenes->IsSceneConnected()) {
         shown = &LevelViewportNoSceneHint;
@@ -1280,7 +1363,7 @@ void LevelViewportPanel::SaveViewportSettings() noexcept {
     }
 
     LevelViewportInstanceSettings value;
-    value.realtime = viewport_->IsRealtime();
+    value.realtime = viewport_->ChosenRealtime();
     value.fixedExposure = viewport_->Exposure().fixed;
     value.fixedEv100 = viewport_->Exposure().ev100;
     if (auto saved = args_.preferences->SetViewport(LevelViewportDefaultKey, value); !saved) {

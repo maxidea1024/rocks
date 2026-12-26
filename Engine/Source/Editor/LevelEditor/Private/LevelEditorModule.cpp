@@ -122,19 +122,21 @@ MakeLevelViewportPanel(const PanelContext& context,
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
     }
 
-    const LevelViewportPanelArgs args{.scenes = context.scenes,
-                                      .commands = context.commands,
-                                      .menus = context.menus,
-                                      .tryout = context.tryout,
-                                      .tryoutViewports = context.tryoutViewports,
-                                      .lighting = context.lighting,
-                                      .tracker = services.tracker,
-                                      .preferences = services.preferences,
-                                      .keys = context.levelKeys,
-                                      .settings = context.settings,
-                                      .assets = context.assets,
-                                      .kinds = context.kinds,
-                                      .placement = services.placement};
+    const LevelViewportPanelArgs args{
+        .scenes = context.scenes,
+        .commands = context.commands,
+        .menus = context.menus,
+        .tryout = context.tryout,
+        .tryoutViewports = context.tryoutViewports,
+        .lighting = context.lighting,
+        .tracker = services.tracker,
+        .preferences = services.preferences,
+        .keys = context.levelKeys,
+        .settings = context.settings,
+        .assets = context.assets,
+        .kinds = context.kinds,
+        .placement = services.placement,
+        .tryoutWorld = context.worldView != nullptr ? &context.worldView->TryoutSource() : nullptr};
     auto panel = SharedPtr<LevelViewportPanel>::TryMake(context.allocator, context.allocator,
                                                         *context.levels, context.shaper, args);
     if (!panel) {

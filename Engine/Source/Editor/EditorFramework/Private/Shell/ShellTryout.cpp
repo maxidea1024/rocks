@@ -68,6 +68,18 @@ constexpr TextLiteral TryoutStandaloneText = Loc("Shell.Tryout.NetModeStandalone
 constexpr ui::VectorImageKey PlayNewWindowIcon =
     ui::VectorImageKey::FromPath("Toolbar/PlayNewWindow");
 
+// 조종 놓기와 잡기다(54.5절 — UE GetPossessEjectLabel·GetPossessEjectTooltip).
+constexpr TextLiteral TryoutEjectText = Loc("Shell.Tryout.Eject", "Eject");
+constexpr TextLiteral TryoutEjectToolTip =
+    Loc("Shell.Tryout.EjectToolTip",
+        "Detaches from the player controller, allowing regular editor controls");
+constexpr TextLiteral TryoutPossessText = Loc("Shell.Tryout.Possess", "Possess");
+constexpr TextLiteral TryoutPossessToolTip =
+    Loc("Shell.Tryout.PossessToolTip",
+        "Attaches to the player controller, allowing normal gameplay controls");
+constexpr ui::VectorImageKey EjectIcon = ui::VectorImageKey::FromPath("Toolbar/Eject");
+constexpr ui::VectorImageKey PossessIcon = ui::VectorImageKey::FromPath("Toolbar/Possess");
+
 } // namespace
 
 ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevels& levels,
@@ -116,6 +128,10 @@ void ShellTryout::FinishSession() noexcept {
     // 게임 코드(EndPlay)는 미리보기 언어로 돈다(Localization 8.4절 LZ3f3).
     const TextContextProviderScope previewText(TryoutTextProvider(preview_));
     session_->RequestStop();
+    if (screen_) {
+        screen_->LeaveEjected();
+    }
+
     // 끝나지 않으면(Stopping) 세션 소멸자가 Warning과 함께 Shutdown한다 — 여기서 다시 남기지
     // 않는다. Engine 호출은 Tryout 설정 묶음 안이다(STD218).
     inSession_ = true;
@@ -275,6 +291,25 @@ Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
                                         }
                                     }),
                                     .canExecute = Delegate<bool()>::CreateLambda(running)});
+    }
+
+    if (mapped) {
+        // 이름과 그림은 할 일을 따른다(UE GetPossessEjectLabel·GetPossessEjectImage).
+        const auto possessable = [self]() noexcept { return self->CanPossessEject(); };
+        mapped = list.Value()->Map(
+            PlayWorldPossessEjectCommand,
+            {.execute =
+                 Delegate<void()>::CreateLambda([self]() noexcept { self->RequestPossessEject(); }),
+             .canExecute = Delegate<bool()>::CreateLambda(possessable),
+             .isVisible = Delegate<bool()>::CreateLambda(possessable),
+             .describe = Delegate<Text()>::CreateLambda([self]() noexcept {
+                 return Text(self->IsEjected() ? TryoutPossessToolTip : TryoutEjectToolTip);
+             }),
+             .label = Delegate<Text()>::CreateLambda([self]() noexcept {
+                 return Text(self->IsEjected() ? TryoutPossessText : TryoutEjectText);
+             }),
+             .icon = Delegate<ui::VectorImageKey()>::CreateLambda(
+                 [self]() noexcept { return self->IsEjected() ? PossessIcon : EjectIcon; })});
     }
 
     if (mapped) {
@@ -618,10 +653,19 @@ void ShellTryout::Tick() noexcept {
         return;
     }
 
+    if (screen_ && session_ && session_->WillStop()) {
+        screen_->LeaveEjected();
+    }
+
     ticking_ = true;
     TickSession();
     ticking_ = false;
     FollowWorld();
+    if (possessEjectRequested_) {
+        possessEjectRequested_ = false;
+        TogglePossession();
+    }
+
     reentryReported_ = false;
 }
 
@@ -1075,6 +1119,7 @@ void ShellTryout::ReleaseSession() noexcept {
     // 열린 재시작 알림은 끝난 세션의 것이다(S2).
     sparksReload_.OnSessionEnded();
     CloseRestartNotice();
+    possessEjectRequested_ = false;
     CloseScreen();
     session_.Reset();
     screen_.Reset();

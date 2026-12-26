@@ -36,6 +36,34 @@ World* CurrentWorldOf(TryoutSession& session) noexcept {
     return world;
 }
 
+// 조종을 놓을 수 있는 레벨 viewport 자리다.
+class EjectingSlot final : public editor::TryoutViewportSlot {
+public:
+    Result<void> ShowTryoutView(const SharedPtr<ui::Element>& view,
+                                const SharedPtr<ui::Element>&) noexcept override {
+        shown = view;
+        return Result<void>::Success();
+    }
+
+    void HideTryoutView() noexcept override {
+        ++hides;
+        shown.Reset();
+    }
+
+    bool CanEjectTryoutView() const noexcept override {
+        return true;
+    }
+
+    void EjectTryoutView(const Optional<editor::TryoutViewPoint>& at) noexcept override {
+        shown.Reset();
+        point = at;
+    }
+
+    SharedPtr<ui::Element> shown;
+    Optional<editor::TryoutViewPoint> point;
+    int hides = 0;
+};
+
 } // namespace
 
 TEST(TryoutGameScreen_FollowsTheGameWorld) {
@@ -98,6 +126,61 @@ TEST(TryoutGameScreen_FollowsTheGameWorld) {
     session.RequestStop();
     REQUIRE(session.Step());
     CHECK(session.State() == TryoutState::Stopped);
+}
+
+// 조종 놓기와 잡기다(54.5절): 놓으면 플레이어가 보던 자리를 넘기고, 게임은 계속 돌고 카메라도 계속
+// 읽는다. 잡으면 같은 화면이 돌아온다. 끝나기 전에 놓은 화면을 거둔다.
+TEST(TryoutGameScreen_EjectsAndPossesses) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.ready);
+    EngineGroupHold group;
+    REQUIRE(group.held);
+
+    SceneViewRegistry views(env.allocator);
+    TryoutViewports viewports(env.allocator);
+    EjectingSlot slot;
+    REQUIRE(viewports.Add(slot));
+    {
+        TryoutGameScreen screen(env.allocator, {.views = &views, .viewports = &viewports});
+        TryoutSession session(env.allocator);
+        TryoutStartArgs args = SessionArgs(GameScreenSessionId + 1);
+        args.hooks = &screen;
+        TryoutLevelBody body(env.allocator);
+        REQUIRE(scene.Copy(body));
+        REQUIRE(session.Start(Move(args), Move(body)));
+        CHECK(!screen.CanEject() && screen.Eject().Error() == ErrorCode::NotReady);
+        REQUIRE(screen.Open(*session.Client()));
+        REQUIRE(session.Step());
+        screen.Update(*session.Client());
+        const SharedPtr<ui::Element> game = slot.shown;
+        REQUIRE(game && screen.CanEject() && screen.HasCamera());
+
+        REQUIRE(screen.Eject());
+        CHECK(screen.IsEjected() && !screen.CanEject() && !slot.shown);
+        REQUIRE(slot.point.HasValue());
+        CHECK(slot.point.Value().location == screen.Camera()->view.location);
+        CHECK(!screen.Input().IsFocused() && !screen.Input().IsMouseCaptured());
+        REQUIRE(session.Step());
+        screen.Update(*session.Client());
+        CHECK(session.State() == TryoutState::Running && screen.HasCamera());
+
+        screen.Possess();
+        CHECK(!screen.IsEjected() && slot.shown == game && slot.hides == 0);
+        screen.LeaveEjected();
+        CHECK(slot.shown == game);
+
+        REQUIRE(screen.Eject());
+        screen.LeaveEjected();
+        CHECK(!screen.IsEjected() && slot.hides == 1);
+        screen.Close();
+        CHECK(slot.hides == 1);
+        session.RequestStop();
+        REQUIRE(session.Step());
+    }
+
+    viewports.Remove(slot);
 }
 
 } // namespace tryout_game_screen_tests_file

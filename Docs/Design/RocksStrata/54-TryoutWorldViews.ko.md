@@ -1,6 +1,6 @@
 # Rocks Strata — 54. Tryout World 보기와 조종 놓기(ST10d 상세 설계)
 
-개정 3(2026-12-27 — ST10d1b 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
+개정 4(2026-12-27 — ST10d2a 구현). [35장](35-Tryout.ko.md)의 Tryout은 자기 World를 갖지만 Outliner와 Inspector는 편집 World만 보여 준다. 레벨 viewport도 게임 카메라만 보여 준다([53장](53-TryoutViewport.ko.md)). 이 장은 도는 게임을 에디터에서 들여다보고 고치는 방법을 정한다.
 
 ## 54. Tryout World 보기
 
@@ -39,7 +39,7 @@ Rocks에서 확인한 사실:
 | STD372 | Tryout World의 문서는 자기 undo 기록을 갖고 World와 함께 사라진다. 레벨 파일의 dirty와 자동 저장에 닿지 않는다 | 게임이 만든 상태는 저장할 것이 아니다. UE도 Possess와 Play 끝에서 기록을 비운다 |
 | STD373 | Tryout World에서는 값만 고친다. Actor를 만들고 지우고 붙이는 명령은 꺼진다 | 구조 기록은 레벨 본문을 전제로 한다. 게임 도중의 Destroy는 `EndPlay`를 부르므로 되돌릴 수 없다. UE는 지울 수 있다(차이) |
 | STD374 | 조종 놓기는 화면과 입력만 바꾼다. 플레이어와 폰은 그대로다 | UE와 같다. 다시 잡으면 보던 게임이 이어진다 |
-| STD375 | 놓은 화면은 레벨 viewport의 편집 화면이다. 카메라만 Tryout용으로 따로 두고 끝나면 편집 카메라로 돌아간다 | 보기 모드·Show·기즈모·격자를 다시 만들지 않는다. Tryout이 편집 카메라를 옮기지 않는 규칙(53장 STD379)을 지킨다 |
+| STD375 | 놓은 화면은 레벨 viewport의 편집 화면이다. 카메라(보기 종류, 시야각, 확대 포함)만 Tryout용으로 따로 두고 끝나면 편집 카메라로 돌아간다. 보기 모드·Show·격자·노출은 화면의 것이라 놓은 동안 바꾼 대로 남는다 | 보기 모드·Show·기즈모·격자를 다시 만들지 않는다. UE도 이 값들은 되돌리지 않는다. Tryout이 편집 카메라를 옮기지 않는 규칙(53장 STD379)을 지킨다 |
 | STD376 | 바뀐 것 가져오기는 값을 Entity Guid로 짝지은 편집 Actor에 undo 하나로 쓴다. 읽기 전용이거나 편집 화면에 나오지 않는 필드는 옮기지 않는다 | UE와 같다. 핸들은 두 Registry 사이에서 뜻이 없다 |
 
 ### 54.3 구조
@@ -63,6 +63,9 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 - 레벨 파일에 묶인 화면(창 제목, World Settings, 섬네일)은 `EditorLevelSessionListener`로 듣는다. 둘 다 알릴 때는 이쪽이 먼저다.
 - `TryoutWorldSource`는 셸 Tryout이 쥔다. 세션이 Running이 되면 지금 World의 문서를 열고, World가 끝나기 전에 닫는다(`EngineLoopHooks::OnWorldEnding` — EngineRuntime 16.10절). 게임 프레임마다 죽은 선택을 뺀다(`SelectionSet::Prune`). 구조가 바뀐 것은 World의 Actor 관찰자로 안다.
 - `EditorWorldView`는 `EditorFramework/Worlds`에 있다. 자기도 `EditorWorldSource`라 패널은 어느 쪽을 보는지 몰라도 된다. 보일 World가 바뀌면 앞 World가 닫힌 것과 같은 차례로 알린다. Tryout에 고정한 채 끝나면 `Auto`로 돌아간다.
+- 레벨 viewport는 자기 `EditorWorldView`를 쥔다. 평소에는 편집 World에 고정하고, 조종을 놓은 동안만 `Auto`다. 그래서 게임이 맵을 옮겨도 놓은 화면이 새 World를 따라간다.
+- 놓기와 잡기는 게임 화면을 거는 자리(`TryoutViewports`)를 지난다. 자리는 놓을 수 있는지(`CanEjectTryoutView`) 답하고, 놓으면(`EjectTryoutView`) 편집 화면을 돌려놓는다. 잡기는 같은 게임 화면을 다시 거는 것이다. 놓은 화면의 탭이 닫히면 다음 viewport가 놓은 채로 잇는다.
+- 명령은 표시만 하고 셸 프레임 끝에서 바꾼다. 게임 Tick 도중에 화면 트리를 고치지 않는다(STD179와 같은 까닭).
 - Tryout 문서에는 문(`EditDocumentGate`)이 달린다. 값 명령은 문을 지나 세션 안에서 돈다. 명령이 부르는 게임 코드(`PostEditChange`)가 게임의 언어와 설정을 본다. 세션이 바쁘면 명령은 Busy로 거부된다. 구조 명령과 그래프 명령은 문이 있는 문서를 받지 않는다(STD373).
 
 ### 54.4 Outliner와 Inspector
@@ -84,7 +87,8 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 3. 잡기: 게임 화면이 돌아오고 초점을 얻는다. 마우스는 누를 때 잡는다.
 4. 바뀔 때마다 53.5b절의 테두리가 보인다. 놓을 때는 노란색, 잡을 때는 초록색이다.
 5. 놓으면 Play 전에 골랐던 Actor와 짝이 되는 Actor를 고른다. 잡으면 선택을 비운다.
-6. 끝내면 편집 카메라와 보기 모드가 Tryout 전 값으로 돌아온다. 놓은 채 끝나도 같다.
+6. 다시 잡거나 끝내면 카메라와 Realtime이 놓기 전 값으로 돌아온다. 놓은 채 끝나도 같다. 놓은 동안 켜진 Realtime은 저장하지 않고, 그동안 Realtime 단추는 꺼진다.
+7. 놓은 동안에도 레벨 섬네일은 편집 카메라로 찍는다.
 
 ### 54.6 Simulate
 
@@ -118,6 +122,8 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 - 잠근 Inspector는 보는 World가 바뀌면 풀린다. UE는 편집 World의 객체를 계속 보인다.
 - 고르기는 World마다 따로다. Tryout이 시작돼도 편집 World에서 고른 Actor의 짝을 고르지 않는다(놓을 때 고르는 것은 54.5절).
 - UE의 Update In PIE 설정(끄면 Outliner가 게임 도중 갱신을 멈춘다)은 넣지 않는다. 갱신을 모아서 하므로 끌 까닭이 없다. 큰 레벨에서 느리면 다시 본다.
+- 다시 잡아도 Tryout World의 undo 기록은 남는다. UE는 비운다. 기록이 World와 함께 사라지므로(STD372) 비울 까닭이 없다.
+- 놓은 동안 듣는 자리는 플레이어 카메라 그대로다. UE는 편집 카메라로 옮긴다. AudioSystem의 듣는 자리(AU12)가 끝나면 맞춘다.
 - Keep Simulation Changes의 애니메이션 저장은 스켈레탈 메시 녹화가 생긴 뒤에 한다.
 
 ### 54.10 개정 이력
@@ -127,3 +133,4 @@ EditorWorldView(EditorFramework)            둘 가운데 보일 것을 고르�
 | 1 | 2026-12-27 | 설계: STD370–STD376, 단계 ST10d1a–ST10d5 |
 | 2 | 2026-12-27 | ST10d1a 구현: `EditorWorldSource`와 관찰자를 뽑고 Outliner, Inspector, 레벨 viewport를 옮김. 문서 구독은 World가 살아 있을 때 푼다 |
 | 3 | 2026-12-27 | ST10d1b 구현: `TryoutWorldSource`, `EditorWorldView`, `EditDocumentGate`, `OnWorldAdvanced`, Outliner와 Inspector의 전환. 목록과 값을 다시 읽는 간격을 걸린 시간으로 정함 |
+| 4 | 2026-12-27 | ST10d2a 구현: 조종 놓기와 잡기(F8), 툴바 단추, `TryoutViewports`의 놓기, viewport의 `EditorWorldView`와 Realtime 덮어쓰기. 끝날 때 되돌리는 것을 카메라와 Realtime으로 정함 |

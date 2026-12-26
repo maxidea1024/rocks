@@ -1,7 +1,10 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorViewport/EditorViewportCommandIds.h>
+#include <EditorViewport/EditorViewportCommands.h>
 #include <EditorViewport/EditorViewportView.h>
+#include <EditorViewport/EditorViewportViewCommands.h>
 #include <EditorViewport/EditorViewportViewFill.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
@@ -224,6 +227,66 @@ TEST(EditorViewport_ViewArrangeAndRealtime) {
     CHECK(view.HasFrameTimer());
     REQUIRE(bench.Frame(0.016));
     CHECK(view.HasFrameTimer());
+}
+
+// 조종을 놓은 동안의 Realtime이다(Docs/Design/RocksStrata 54.5절 2): 고른 값과 저장은 그대로이고,
+// 덮어쓴 값이 풀리면 고른 값으로 돌아간다. 그동안 Realtime 명령은 꺼진다.
+TEST(EditorViewport_RealtimeOverrideKeepsTheChoice) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    view.SetRealtime(false);
+    int32 saved = 0;
+    int32 changed = 0;
+    view.SetOnRealtimeChanged(
+        EditorViewportView::RealtimeChangedHandler::CreateLambda([&](bool) noexcept { ++saved; }));
+    view.SetOnViewChanged(
+        EditorViewportView::ViewChangedHandler::CreateLambda([&]() noexcept { ++changed; }));
+
+    view.SetRealtimeOverride(true);
+    CHECK(view.IsRealtime() && !view.ChosenRealtime() && view.HasRealtimeOverride());
+    CHECK(view.HasFrameTimer() && view.NeedsRedraw());
+    CHECK(saved == 0 && changed == 1);
+    // 같은 값은 알리지 않는다.
+    view.SetRealtimeOverride(true);
+    CHECK(changed == 1);
+
+    ui::CommandSet set(bench.allocator);
+    REQUIRE(editor::DefineEditorViewportCommands(set));
+    ui::BindingManager bindings(bench.allocator);
+    ui::CommandList list(bench.allocator, set, bindings);
+    REQUIRE(editor::MapEditorViewportViewCommands(list, view));
+    CHECK(!list.IsEnabled(editor::EditorViewportToggleRealtimeCommand));
+    CHECK(list.IsChecked(editor::EditorViewportToggleRealtimeCommand));
+
+    view.SetRealtimeOverride({});
+    CHECK(!view.IsRealtime() && !view.HasRealtimeOverride() && !view.HasFrameTimer());
+    CHECK(saved == 0 && changed == 2);
+    CHECK(list.IsEnabled(editor::EditorViewportToggleRealtimeCommand));
+}
+
+// 카메라를 통째로 바꾸면 보기 종류까지 따라가고 다시 그린다. 쓸 수 없는 값은 카메라를 두고
+// 거부한다.
+TEST(EditorViewport_SetCameraMovesTheWholeView) {
+    ViewportBench bench(EditorViewportType::Perspective);
+    REQUIRE(bench.ok);
+    EditorViewportView& view = *bench.view;
+    int32 changed = 0;
+    view.SetOnViewChanged(
+        EditorViewportView::ViewChangedHandler::CreateLambda([&]() noexcept { ++changed; }));
+    editor::EditorViewportCamera camera = view.Navigation().Camera();
+    camera.perspective.location = Vec3d(10.0, 20.0, 30.0);
+    const uint64 before = view.RedrawChanges();
+    REQUIRE(view.SetCamera(camera));
+    CHECK(view.Navigation().Camera().perspective.location == Vec3d(10.0, 20.0, 30.0));
+    CHECK(view.RedrawChanges() == before + 1 && changed == 0);
+    camera.type = EditorViewportType::Top;
+    REQUIRE(view.SetCamera(camera));
+    CHECK(view.ViewportType() == EditorViewportType::Top && changed == 1);
+
+    camera.ortho.location.x = platform::PlatformMath::QuietNaN<double>();
+    CHECK(view.SetCamera(camera).Error() == ErrorCode::InvalidArgument);
+    CHECK(view.Navigation().Camera().ortho.location == Vec3d());
 }
 
 TEST(EditorViewport_ViewOrthoStartsIdle) {

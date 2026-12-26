@@ -12,12 +12,14 @@
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/WorldEditing/EditorWorldSourceListener.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/Rendering/SceneViewProvider.h>
 #include <EditorFramework/Rendering/SceneViewRegistration.h>
 #include <EditorFramework/Shell/TryoutViewports.h>
+#include <EditorFramework/Worlds/EditorWorldView.h>
 #include <EditorViewport/EditorViewportToolbar.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <Localization/Loc.h>
@@ -103,8 +105,8 @@ struct LevelViewportPanelArgs {
     // 배치 메뉴다(끌어 놓은 에셋을 Recent에 넣는다 — 36.3절 25. null이면 넣지 않는다). 패널보다
     // 오래 산다.
     PlacementMenus* placement = nullptr;
-    // 보고 고칠 World다(54장 STD371 — null이면 편집 레벨이다). 패널보다 오래 산다.
-    EditorWorldSource* world = nullptr;
+    // 도는 게임의 World다(54장 STD371 — null이면 조종을 놓을 수 없다). 패널보다 오래 산다.
+    EditorWorldSource* tryoutWorld = nullptr;
 };
 
 // 레벨 viewport 패널이다(Docs/Design/RocksStrata 37.12절 5 — UE SLevelViewport). 세로로 툴바 줄
@@ -121,7 +123,8 @@ struct LevelViewportPanelArgs {
 // 자리에 저장한다.
 //
 // Tryout: 게임 화면의 자리다(53장). 도는 동안 게임용 툴바와 게임 화면만 보이고 편집 화면은 숨는다.
-// 끝나면 카메라·보기 모드가 그대로인 편집 화면으로 돌아온다.
+// 끝나면 카메라·보기 모드가 그대로인 편집 화면으로 돌아온다. 조종을 놓으면(54.5절) 편집 화면이 게임
+// World를 플레이어가 보던 자리에서 보인다. 다시 잡거나 끝나면 편집 카메라가 돌아온다.
 //
 // 사용 예(LevelEditor 패널 내용 함수):
 //   auto panel = SharedPtr<LevelViewportPanel>::TryMake(allocator, allocator, *context.levels,
@@ -152,6 +155,16 @@ public:
 
     const EditorViewportView& Viewport() const noexcept {
         return *viewport_;
+    }
+
+    // 편집 World를 보는 카메라다(조종을 놓은 동안에는 돌아갈 카메라다 — 레벨 섬네일).
+    const EditorViewportCamera& EditCamera() const noexcept {
+        return editCamera_.HasValue() ? editCamera_.Value() : viewport_->Navigation().Camera();
+    }
+
+    // 조종을 놓아 편집 화면이 게임 World를 보이는지다(시험·self-test).
+    bool IsEjected() const noexcept {
+        return editCamera_.HasValue();
     }
 
     // 이 패널이 보이는 레벨 세션이다.
@@ -302,6 +315,16 @@ private:
     Result<void> ShowTryoutView(const SharedPtr<ui::Element>& view,
                                 const SharedPtr<ui::Element>& toolBarHint) noexcept override;
     void HideTryoutView() noexcept override;
+    bool CanEjectTryoutView() const noexcept override;
+    void EjectTryoutView(const Optional<TryoutViewPoint>& point) noexcept override;
+    // 게임 화면과 그 툴바를 뗀다(없으면 툴바만 닫는다).
+    void RemoveTryoutView() noexcept;
+    // 조종을 놓은 화면이면 편집 World, 편집 카메라, 고른 Realtime으로 돌아간다.
+    void RestoreEditView() noexcept;
+    // 카메라를 바꾼다(실패는 Warning).
+    void ShowCamera(const EditorViewportCamera& camera) noexcept;
+    // 편집 화면에 키보드 초점을 준다(창 밖이면 무동작, 실패는 Warning).
+    void FocusViewport() noexcept;
     void AdjustTryoutView(render::ViewDesc& view) noexcept override;
     // 편집 화면(viewport·글자·가이드)을 보이거나 숨긴다.
     void SetEditViewShown(bool shown) noexcept;
@@ -353,8 +376,10 @@ private:
     Allocator& allocator_;
     // 편집 레벨이다(배치·메뉴가 고치는 것).
     EditorLevelSession& session_;
-    // 화면이 보고 고치는 World다.
-    EditorWorldSource& worldSource_;
+    // 편집 World와 게임 World 가운데 보일 것을 고른다(args_.tryoutWorld가 없으면 null).
+    UniquePtr<EditorWorldView> worldView_;
+    // 화면이 보고 고치는 World다(worldView_, 없으면 session_).
+    EditorWorldSource* worldSource_;
     SharedPtr<ui::TextShaper> shaper_;
     LevelViewportPanelArgs args_;
     SceneViewRegistry* views_ = nullptr;
@@ -389,6 +414,8 @@ private:
     SharedPtr<LevelViewportTryoutBar> tryoutBar_;
     // 끼운 Tryout 게임 화면이다(없으면 null — 편집 화면이 보인다).
     SharedPtr<ui::Element> tryoutView_;
+    // 조종을 놓은 동안 돌아갈 편집 카메라다.
+    Optional<EditorViewportCamera> editCamera_;
     // 화면이 바뀐 것을 알리는 테두리다(53.5b절). 게임 화면보다 앞에 그린다.
     SharedPtr<LevelViewportTransition> transition_;
     SharedPtr<ui::TextLabel> hint_;

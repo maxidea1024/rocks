@@ -231,6 +231,16 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
                 {.primary = PlayWorldMouseControlChord, .secondary = {}}, PlayWorldCommandCategory);
         }
 
+        // 조종 놓기와 잡기다(54.5절 — UE DebuggerCommands.cpp 365행).
+        if (added) {
+            added = playWorld_.Add(PlayWorldPossessEjectCommand,
+                                   Loc("Shell.Commands.PossessEject", "Possess or Eject Player"),
+                                   Loc("Shell.Commands.PossessEjectToolTip",
+                                       "Possesses or ejects the player from the camera"),
+                                   {.primary = PlayWorldPossessEjectChord, .secondary = {}},
+                                   PlayWorldCommandCategory);
+        }
+
         // Play 방식이다(53.5c절 — UE DebuggerCommands.cpp 338–340행).
         if (added) {
             added = playWorld_.Add(PlayWorldPlayInViewportCommand,

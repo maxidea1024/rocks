@@ -61,6 +61,20 @@ void EditorViewportView::SetRealtime(bool realtime) noexcept {
     onViewChanged_.ExecuteIfBound();
 }
 
+void EditorViewportView::SetRealtimeOverride(Optional<bool> realtime) noexcept {
+    const bool was = IsRealtime();
+    const bool hadOverride = realtimeOverride_.HasValue();
+    realtimeOverride_ = realtime;
+    if (IsRealtime() != was) {
+        MarkChanged();
+        UpdateTimer();
+    } else if (hadOverride == realtimeOverride_.HasValue()) {
+        return;
+    }
+
+    onViewChanged_.ExecuteIfBound();
+}
+
 void EditorViewportView::SetGridVisible(bool visible) noexcept {
     if (gridVisible_ == visible) {
         return;
@@ -168,12 +182,21 @@ Result<void> EditorViewportView::FrameBox(const Vec3d& center, const Vec3d& exte
         return Result<void>::Failure(framed.Error());
     }
 
-    if (auto set = navigation_.SetCamera(framed.Value()); !set) {
+    return SetCamera(framed.Value());
+}
+
+Result<void> EditorViewportView::SetCamera(const EditorViewportCamera& camera) noexcept {
+    const EditorViewportType type = navigation_.Camera().type;
+    if (auto set = navigation_.SetCamera(camera); !set) {
         return set;
     }
 
     MarkChanged();
     UpdateTimer();
+    if (navigation_.Camera().type != type) {
+        onViewChanged_.ExecuteIfBound();
+    }
+
     return Result<void>::Success();
 }
 
@@ -210,7 +233,7 @@ bool EditorViewportView::FillView(render::ViewDesc& view, render::ViewId id,
 
     FillEditorViewSettings(view);
     // 게임 view는 늘 이어서 갱신된다(Docs/Design/Renderer 51.6.2절 PP3).
-    view.realtimeUpdate = realtime_ || !editorView;
+    view.realtimeUpdate = IsRealtime() || !editorView;
     if (editorView) {
         ApplyEditorViewportShowFlags(showFlags_, view);
     }
@@ -253,7 +276,7 @@ void EditorViewportView::RequestRedraw() noexcept {
 }
 
 bool EditorViewportView::NeedsRedraw() const noexcept {
-    return redraw_.Needs(realtime_, navigation_.Revision());
+    return redraw_.Needs(IsRealtime(), navigation_.Revision());
 }
 
 Vec2 EditorViewportView::ComputeDesiredSize(float) const noexcept {
@@ -898,7 +921,7 @@ void EditorViewportView::MarkChanged() noexcept {
 }
 
 void EditorViewportView::UpdateTimer() noexcept {
-    const bool wanted = realtime_ || keepsDrawing_ || navigation_.NeedsTick();
+    const bool wanted = IsRealtime() || keepsDrawing_ || navigation_.NeedsTick();
     if (!wanted) {
         timer_.Reset();
         return;
@@ -935,7 +958,7 @@ void EditorViewportView::UpdateTimer() noexcept {
 
 void EditorViewportView::OnFrame(double delta) noexcept {
     const bool moved = navigation_.Tick(delta, ModifiersOf(user_));
-    if (moved || realtime_ || keepsDrawing_) {
+    if (moved || IsRealtime() || keepsDrawing_) {
         InvalidatePaint();
     }
 

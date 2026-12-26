@@ -1,6 +1,7 @@
 #include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
 #include "../../../Runtime/RenderBase/Tests/RecordingDevice.h"
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
+#include "../../EditorFramework/Private/Tryout/TryoutWorldSource.h"
 #include "../../EditorFramework/Tests/TexturePreviewTestBench.h"
 #include "../Private/Outliner/OutlinerActions.h"
 #include "../Private/Outliner/OutlinerLevelTarget.h"
@@ -189,6 +190,16 @@ Optional<Vec2d> ViewportPanelGizmoPixel(const EditorViewportProjection& projecti
 StringView ViewportPanelHintSource(const Text& text, TextPersistentView& view) noexcept {
     return text.TryGetPersistentForm(view) ? view.source : StringView();
 }
+
+// 늘 열려 있는 게임 World의 문이다.
+struct ViewportPanelGate final : EditDocumentGate {
+    Result<void> Enter() noexcept override {
+        return Result<void>::Success();
+    }
+
+    void Leave() noexcept override {
+    }
+};
 
 // 에셋 세션(레벨 하나)과 레벨 세션, 명령 등록부(셋 "EditorViewport"와 F를 묶은 시험용 Play World
 // 셋 — Tryout 양보 확인용)다. 소멸: 명령 토큰 → 레벨 세션 → 에셋 세션.
@@ -915,6 +926,104 @@ TEST(LevelViewportPanel_HostsTheTryoutView) {
     CHECK(viewports.Count() == 1 && second.Value()->IsTryoutViewShown());
     CHECK(game.Value()->Parent() == second.Value().Get());
     viewports.Hide();
+}
+
+// 조종을 놓은 화면이다(Docs/Design/RocksStrata 54.5절): 편집 화면이 플레이어가 보던 자리에서 게임
+// World를 보이고 Realtime이 켜진다. 다시 잡거나 끝나면 편집 World와 카메라, 고른 Realtime으로
+// 돌아온다.
+TEST(LevelViewportPanel_EjectShowsTheGameWorld) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ViewportPanelScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.levels->Open(FixedId(ViewportPanelLevelId)));
+    WorldDesc desc;
+    desc.name = "EjectedGame";
+    desc.context = {0x454A454354ull, 1};
+    desc.kind = WorldKind::Tryout;
+    auto game = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
+    REQUIRE(game && game.Value()->Initialize() && game.Value()->BeginPlay());
+    ViewportPanelGate gate;
+    TryoutWorldSource source(env.allocator, gate);
+    auto shaper =
+        SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
+    REQUIRE(shaper);
+    TryoutViewports viewports(env.allocator);
+    auto made = SharedPtr<LevelViewportPanel>::TryMake(
+        env.allocator, env.allocator, *scene.levels, shaper.Value(),
+        LevelViewportPanelArgs{.views = &scene.views,
+                               .commands = &scene.commands,
+                               .tryoutViewports = &viewports,
+                               .tracker = &scene.tracker,
+                               .tryoutWorld = &source});
+    REQUIRE(made);
+    LevelViewportPanel& panel = *made.Value();
+    REQUIRE(panel.Initialize());
+    EditorViewportView& viewport = panel.Viewport();
+    viewport.SetRealtime(false);
+    World& edit = *scene.levels->GetWorld();
+    CHECK(scene.views.ViewCount(edit) == 1);
+
+    auto screen = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+    REQUIRE(screen);
+    viewports.Show(screen.Value());
+    // 게임 World가 아직 열리지 않았으면 놓을 수 없다.
+    CHECK(!viewports.CanEject());
+    source.Follow(game.Value().Get());
+    // 게임 화면을 보이는 동안 편집 화면은 편집 World에 남아 있다.
+    REQUIRE(viewports.CanEject());
+    CHECK(scene.views.ViewCount(edit) == 1 && scene.views.ViewCount(*game.Value()) == 0);
+
+    const EditorViewportCamera before = viewport.Navigation().Camera();
+    const TryoutViewPoint point{.location = Vec3d(100.0, 200.0, 300.0),
+                                .rotation = Rotator<double>(-10.0, 45.0, 30.0)};
+    REQUIRE(viewports.Eject(point));
+    CHECK(panel.IsEjected() && !panel.IsTryoutViewShown() && !screen.Value()->Parent());
+    CHECK(viewport.GetVisibility() == ui::Visibility::Visible);
+    CHECK(panel.TryoutBar()->GetVisibility() == ui::Visibility::Collapsed);
+    CHECK(scene.views.ViewCount(edit) == 0 && scene.views.ViewCount(*game.Value()) == 1);
+    CHECK(viewport.IsRealtime() && !viewport.ChosenRealtime());
+    const EditorViewportCamera ejected = viewport.Navigation().Camera();
+    CHECK(ejected.perspective.location == point.location);
+    CHECK(math::Abs(ejected.perspective.rotation.yaw - 45.0) < 1.0e-6);
+    CHECK(ejected.perspective.rotation.roll == 0.0);
+    // 레벨 섬네일은 편집 카메라로 찍는다.
+    CHECK(panel.EditCamera().perspective.location == before.perspective.location);
+
+    // 게임이 맵을 옮기면 놓은 화면도 새 World를 따라간다.
+    source.Release(*game.Value());
+    source.Follow(nullptr);
+    desc.context.high += 1;
+    auto next = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
+    REQUIRE(next && next.Value()->Initialize() && next.Value()->BeginPlay());
+    source.Follow(next.Value().Get());
+    CHECK(panel.IsEjected() && scene.views.ViewCount(*next.Value()) == 1);
+    CHECK(viewport.Navigation().Camera().perspective.location == point.location);
+
+    viewports.Possess();
+    CHECK(!panel.IsEjected() && panel.IsTryoutViewShown());
+    CHECK(viewport.GetVisibility() == ui::Visibility::Collapsed && !viewport.IsRealtime());
+    CHECK(scene.views.ViewCount(edit) == 1 && scene.views.ViewCount(*next.Value()) == 0);
+    CHECK(viewport.Navigation().Camera().perspective.location == before.perspective.location);
+
+    // 직교 보기에서는 자리만 옮긴다. 놓은 채 끝나도 편집 카메라가 돌아온다.
+    viewport.SetViewportType(EditorViewportType::Top);
+    const EditorViewportCamera top = viewport.Navigation().Camera();
+    REQUIRE(viewports.Eject(point));
+    CHECK(viewport.ViewportType() == EditorViewportType::Top);
+    CHECK(viewport.Navigation().Camera().ortho.location == point.location);
+    CHECK(viewport.Navigation().Camera().perspective.location == before.perspective.location);
+    // 놓은 동안 바꾼 보기 종류도 돌아온다.
+    viewport.SetViewportType(EditorViewportType::Left);
+    viewports.Hide();
+    CHECK(!panel.IsEjected() && viewport.GetVisibility() == ui::Visibility::Visible);
+    CHECK(viewport.ViewportType() == EditorViewportType::Top && !viewport.IsRealtime());
+    CHECK(viewport.Navigation().Camera().ortho.location == top.ortho.location);
+    CHECK(scene.views.ViewCount(edit) == 1);
+
+    made.Value().Reset();
+    source.Follow(nullptr);
+    REQUIRE(scene.levels->Close(true));
 }
 
 // 레벨 gizmo다(Docs/Design/RocksStrata 42.8절 4·5·7 — STD245): hover, 제자리 놓기는 기록 없음,

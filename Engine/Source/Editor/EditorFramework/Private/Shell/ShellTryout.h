@@ -228,6 +228,16 @@ public:
     void TogglePause() noexcept;
     void Skip() noexcept;
 
+    // 도는 게임의 조종을 놓거나 다시 잡는다(54.5절 — UE RequestToggleBetweenPIEandSIE). 다음 셸
+    // 프레임의 게임 프레임 뒤에 바꾼다. 할 수 없으면 무시한다.
+    void RequestPossessEject() noexcept;
+    // 지금 놓거나 잡을 수 있는지다(레벨 viewport에서 돌고 스크립트가 멈춰 있지 않음).
+    bool CanPossessEject() const noexcept;
+    // 조종을 놓은 상태인지다.
+    bool IsEjected() const noexcept {
+        return screen_ && screen_->IsEjected();
+    }
+
     // 셸 프레임 한 번이다(프레임 갱신 맨 앞): 시작 요청 처리 → 세션 Step → 끝난 세션 놓기.
     // 재진입(Tryout 프레임 안에서 셸 펌프가 다시 부름)은 Error 로그 뒤 건너뛴다(STD180 5).
     void Tick() noexcept;
@@ -290,6 +300,11 @@ private:
     void Leave() noexcept override;
     // 에디터 패널이 지금 게임 World를 따라가게 한다. 게임 프레임 밖에서 부른다.
     void FollowWorld() noexcept;
+    // 청한 놓기나 잡기를 한다. 게임 프레임과 FollowWorld 뒤, 세션 밖에서 부른다.
+    void TogglePossession() noexcept;
+    // 게임 World의 선택을 비우고, 놓았으면 편집 World에서 고른 Actor의 짝을 고른다.
+    void SelectForPossession() noexcept;
+    Result<void> CollectCounterparts(World& game, Array<ObjectHandle>& out) noexcept;
 
     // Tick 본문이다(재진입 마커 안).
     void TickSession() noexcept;
@@ -397,6 +412,8 @@ private:
     // Tick 밖에서 세션에 닿는 중이다(RunInSession, FinishSession, Enter). 그 안에서 다시 닿거나
     // 끝내지 않는다.
     bool inSession_ = false;
+    // 다음 Tick 끝에 조종을 놓거나 잡는다.
+    bool possessEjectRequested_ = false;
     bool reentryReported_ = false;
     bool pendingWorkFailing_ = false;
 };
