@@ -199,7 +199,7 @@ private:
         RenderTargetTextureDesc target;
         // WriteTarget으로 나간 적이 있다(버릴 때 놓기 대기 줄에 넣는다).
         bool handedOut = false;
-        // 다시 저장한 에셋 때문에 만든 새 판이다(실행 중 모양만 바꾼 판은 거짓).
+        // 다시 저장한 에셋의 값을 담은 새 판이다(실행 중 모양만 바꾼 판은 거짓).
         bool fromAsset = true;
     };
 
@@ -217,11 +217,17 @@ private:
         bool hasShape = false;
         // asset이 바뀌었지만 그 새 판을 아직 만들지 않았다.
         bool assetPending = false;
+        // asset의 마지막 바뀐 값이 아직 어느 판에도 들어가지 않았다. assetPending과 달리 만들지
+        // 못한 뒤에도 참이다 — 다음에 만드는 판이 그 값을 담는다.
+        bool assetMissing = false;
         // 만들지 못한 모양과 그 오류다(None이면 없다). 원하는 값이 바뀔 때까지 다시 하지 않는다.
         RenderTargetTextureDesc failed;
         ErrorCode failure = ErrorCode::None;
         // 필터를 못 하는 형식이라고 한 번 알렸다.
         bool filterWarned = false;
+        // 마지막으로 알린 샘플러 바꾸기의 오류다(None이면 없다). Update마다 다시 바꾸는 동안 같은
+        // 오류를 되풀이해 알리지 않는다.
+        ErrorCode samplerFailure = ErrorCode::None;
         // 다시 읽는 에셋이다(handle 없이 lease만 기다린다).
         UniquePtr<Version> reload;
     };

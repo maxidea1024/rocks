@@ -105,6 +105,43 @@ TEST(RenderBase_RenderTargetCreatesAndClears) {
     REQUIRE(rig.lane.Retire(rig.handle));
 }
 
+// 기록 장치의 ClearRenderTexture는 실제 장치와 같은 것을 거부한다.
+TEST(RenderBase_RecordingDeviceClearRules) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    graphics::TextureDesc desc;
+    desc.width = 4;
+    desc.height = 4;
+    desc.usage = graphics::TextureUsage::RenderTarget;
+    auto target = device.CreateTexture(desc, {});
+    desc.sampleCount = 4;
+    auto multisampled = device.CreateTexture(desc, {});
+    desc.sampleCount = 1;
+    desc.usage = graphics::TextureUsage::Storage;
+    auto storage = device.CreateTexture(desc, {});
+    REQUIRE(target && multisampled && storage);
+    auto view = device.CreateTextureView(target.Value(), graphics::TextureViewDesc{});
+    REQUIRE(view);
+    const graphics::ClearColor color;
+    CHECK(device.ClearRenderTexture(target.Value(), color));
+    for (const graphics::TextureHandle texture :
+         {multisampled.Value(), storage.Value(), view.Value()}) {
+        CHECK(device.ClearRenderTexture(texture, color).Error() == ErrorCode::InvalidArgument);
+    }
+
+    graphics::PassDesc pass;
+    pass.colorCount = 1;
+    pass.colors[0].texture = target.Value();
+    REQUIRE(device.BeginPass(pass));
+    CHECK(device.ClearRenderTexture(target.Value(), color).Error() == ErrorCode::Busy);
+    REQUIRE(device.EndFrame());
+    device.Retire(view.Value());
+    device.Retire(storage.Value());
+    device.Retire(multisampled.Value());
+    device.Retire(target.Value());
+    CHECK(device.ClearRenderTexture(target.Value(), color).Error() == ErrorCode::StaleHandle);
+}
+
 // 만들거나 지우지 못하면 Failed다. 지우지 못한 텍스처는 남기지 않고, 샘플러 바꾸기는 무동작이다.
 TEST(RenderBase_RenderTargetCreationFailures) {
     for (const bool isClearFailure : {false, true}) {

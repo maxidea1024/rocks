@@ -1,7 +1,9 @@
 #include "RenderTextureClearSelfTest.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Platform/Memory.h>
+#include <Platform/PlatformMath.h>
 #include <stdio.h>
 
 namespace sandbox {
@@ -37,6 +39,8 @@ struct FormatRow {
 
 constexpr ClearColor Half{0.5f, 0.25f, 1.0f, 0.0f};
 
+constexpr float NotANumber = platform::PlatformMath::QuietNaN<float>();
+
 constexpr FormatRow Formats[] = {
     {PixelFormat::R8Unorm, Half, {128}, true},
     {PixelFormat::RG8Unorm, Half, {128, 64}, true},
@@ -57,6 +61,19 @@ constexpr FormatRow Formats[] = {
     {PixelFormat::RGB10A2Unorm, {1.0f, 0.0f, 1.0f, 1.0f}, {0xFF, 0x03, 0xF0, 0xFF}, false},
     {PixelFormat::R32Sint, {-3.0f, 0.0f, 0.0f, 0.0f}, {0xFD, 0xFF, 0xFF, 0xFF}, false},
     {PixelFormat::R32Uint, {70000.0f, 0.0f, 0.0f, 0.0f}, {0x70, 0x11, 0x01, 0x00}, false},
+    // 정수로 바꿀 수 없는 값은 자른다(ResolveClearColor): 위 끝, 음수, NaN, 소수.
+    {PixelFormat::RGBA32Uint,
+     {5.0e9f, -3.0f, NotANumber, 7.9f},
+     {0x00, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00,
+      0x00},
+     false},
+    {PixelFormat::R32Sint, {3.0e9f, 0.0f, 0.0f, 0.0f}, {0x80, 0xFF, 0xFF, 0x7F}, false},
+    {PixelFormat::R32Sint, {-3.0e9f, 0.0f, 0.0f, 0.0f}, {0x00, 0x00, 0x00, 0x80}, false},
+    {PixelFormat::RGBA16Sint,
+     {40000.0f, -40000.0f, NotANumber, -7.9f},
+     {0xFF, 0x7F, 0x00, 0x80, 0x00, 0x00, 0xF9, 0xFF},
+     false},
+    {PixelFormat::RGBA8Uint, {300.7f, -3.0f, NotANumber, 7.9f}, {255, 0, 0, 7}, false},
 };
 
 struct ShapeRow {
@@ -153,6 +170,82 @@ void RunFormat(Device& device, const FormatRow& row, Allocator& allocator) noexc
     }
 }
 
+// 패스의 load clear도 ClearRenderTexture와 같은 값을 쓴다(정수 형식의 자르기 포함).
+void RunPassClears(Device& device, Allocator& allocator) noexcept {
+    for (const FormatRow& row : Formats) {
+        const PixelFormatCaps caps = device.GetPixelFormatCaps(row.format);
+        if (!HasPixelFormatCaps(caps, PixelFormatCaps::RenderTarget)) {
+            continue;
+        }
+
+        TextureDesc desc;
+        desc.width = 4;
+        desc.height = 4;
+        desc.format = row.format;
+        desc.usage = TextureUsage::RenderTarget;
+        char what[128] = {};
+        (void)snprintf(what, sizeof(what), "%s, cleared by a pass",
+                       GetPixelFormatInfo(row.format).name);
+        auto texture = device.CreateTexture(desc, {});
+        if (!texture) {
+            Check(false, what);
+            continue;
+        }
+
+        PassDesc pass;
+        pass.colorCount = 1;
+        pass.colors[0].texture = texture.Value();
+        pass.colors[0].clear = row.color;
+        const uint8 tolerance = row.normalized ? 1 : 0;
+        Check(device.BeginPass(pass).IsOk() && device.EndFrame().IsOk() &&
+                  IsFilled(device, texture.Value(), desc, row.texel, tolerance, allocator),
+              what);
+        device.Retire(texture.Value());
+    }
+}
+
+// 패스가 mip 하나의 층 하나만 쓴 뒤라 subresource마다 상태가 달라도 모두 지운다. compute가 쓸 수
+// 있는 텍스처도 같다.
+void RunMixedStates(Device& device, Allocator& allocator) noexcept {
+    const PixelFormatCaps caps = device.GetPixelFormatCaps(PixelFormat::RGBA8Unorm);
+    for (const bool isStorage : {false, true}) {
+        if (isStorage && !HasPixelFormatCaps(caps, PixelFormatCaps::StorageWrite)) {
+            continue;
+        }
+
+        TextureDesc desc;
+        desc.dimension = TextureDimension::Texture2DArray;
+        desc.width = 8;
+        desc.height = 8;
+        desc.arraySize = ArrayLayers;
+        desc.mipLevels = 2;
+        desc.format = PixelFormat::RGBA8Unorm;
+        desc.usage = isStorage ? TextureUsage::RenderTarget | TextureUsage::Storage
+                               : TextureUsage::RenderTarget;
+        auto texture = device.CreateTexture(desc, {});
+        const char* what = isStorage ? "a storage target after a pass wrote one subresource"
+                                     : "a target after a pass wrote one subresource";
+        if (!texture) {
+            Check(false, what);
+            continue;
+        }
+
+        PassDesc pass;
+        pass.colorCount = 1;
+        pass.colors[0].texture = texture.Value();
+        pass.colors[0].clear = ClearColor{0.0f, 1.0f, 0.0f, 1.0f};
+        pass.colors[0].mipLevel = 1;
+        pass.colors[0].slice = 1;
+        constexpr uint8 redTexel[4] = {255, 0, 0, 255};
+        Check(device.BeginPass(pass).IsOk() && device.EndFrame().IsOk() &&
+                  device.ClearRenderTexture(texture.Value(), ClearColor{1.0f, 0.0f, 0.0f, 1.0f})
+                      .IsOk() &&
+                  IsFilled(device, texture.Value(), desc, redTexel, 0, allocator),
+              what);
+        device.Retire(texture.Value());
+    }
+}
+
 // 거부한 뒤에도 내용은 그대로다. 지운 텍스처는 패스의 대상이 될 수 있다(접근 상태가 맞다).
 void RunRules(Device& device, Allocator& allocator) noexcept {
     TextureDesc desc;
@@ -230,6 +323,8 @@ uint32 RunRenderTextureClearChecks(const char* name, Device& device,
         RunFormat(device, row, allocator);
     }
 
+    RunPassClears(device, allocator);
+    RunMixedStates(device, allocator);
     RunRules(device, allocator);
     Check(device.WaitIdle().IsOk(), "render texture clear checks finish idle");
     Check(device.ValidationErrorCount() == errors, "no validation errors");

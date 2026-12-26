@@ -239,7 +239,8 @@ ROCKS_TEXTURE_API void ReadRenderTargetAddress(const RenderTargetTexture& textur
                                                TextureSamplerSettings& sampler) noexcept;
 
 // desc로 만든 GPU 텍스처의 바이트 수다(모든 mip과 층, cube는 여섯 면). 만들 수 없는 크기나 형식이면
-// 0이다.
+// 0이다. 함께 쓸 수 없는 조합(sRGB와 storage, 정수와 mip)은 막지 않는다 — 편집하는 동안에도 크기를
+// 알린다.
 ROCKS_TEXTURE_API uint64 RenderTargetBytes(const RenderTargetTextureDesc& desc) noexcept;
 
 // 편집한 값을 쓸 수 있는 범위로 옮긴다: 크기와 층을 1과 상한 사이로 자르고(UE

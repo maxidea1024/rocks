@@ -4,6 +4,7 @@
 #include "../Private/Rendering/TexturePreviewPacket.h"
 #include "../Private/Rendering/TexturePreviewShading.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -12,6 +13,7 @@
 #include <EditorFramework/Rendering/ShellTexturePreview.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/RenderLane.h>
+#include <RenderBase/RenderTargetResource.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/SceneLaneRenderer.h>
@@ -169,6 +171,57 @@ TEST(ShellTexturePreview_LaneDrawsBackgroundAndTexture) {
 
     REQUIRE(bench.lane.Shutdown());
     CHECK(bench.lane.Handles().Count() == 0);
+}
+
+// 정수 cube는 면을 층으로 읽는 view로 그리고, 그린 뒤 그 view를 놓는다. float cube는 그대로 묶는다.
+TEST(ShellTexturePreview_LaneReadsIntegerCubeAsArray) {
+    PreviewBench bench;
+    REQUIRE(bench.Start());
+    {
+        ui::LaneUiRenderer renderer(bench.allocator, bench.lane, bench.uiLane);
+        auto target =
+            renderer.CreateRenderTarget(TargetSide, TargetSide, ui::UiTextureSampling::Image);
+        REQUIRE(target);
+        uint32 views = 0;
+        for (const graphics::PixelFormat format :
+             {graphics::PixelFormat::RGBA8Unorm, graphics::PixelFormat::R32Uint,
+              graphics::PixelFormat::R32Sint}) {
+            auto source = bench.lane.ReserveHandle(render::RenderResourceKind::Texture);
+            REQUIRE(source);
+            render::RenderTargetCreation creation;
+            creation.handle = source.Value();
+            creation.desc.dimension = graphics::TextureDimension::TextureCube;
+            creation.desc.width = SourceSide;
+            creation.desc.height = SourceSide;
+            creation.desc.format = format;
+            creation.desc.usage = graphics::TextureUsage::RenderTarget;
+            REQUIRE(bench.lane.PostResource(Move(creation), &render::CreateRenderTargetOnLane));
+            REQUIRE(bench.Settle());
+
+            const TexturePreviewComponent component =
+                DescribeTexturePreview(format, graphics::ChannelSwizzle{}).component;
+            TexturePreviewDraw draw[1];
+            draw[0].target = renderer.HandleOf(target.Value());
+            draw[0].texture = source.Value();
+            draw[0].kind =
+                FindTexturePreviewKind(graphics::TextureDimension::TextureCube, component);
+            const uint32 before = bench.CountOps(RecordingDevice::Op::Draw);
+            const usize retires = bench.device.PendingRetireCount();
+            REQUIRE(bench.Submit(draw));
+            views += component != TexturePreviewComponent::Float ? 1u : 0u;
+            CHECK(bench.CountOps(RecordingDevice::Op::Draw) == before + 2);
+            CHECK(bench.CountOps(RecordingDevice::Op::CreateTextureView) == views);
+            CHECK(bench.device.PendingRetireCount() <= retires + 1);
+            CHECK(bench.lane.Failure() == ErrorCode::None);
+            REQUIRE(bench.lane.Retire(source.Value()));
+        }
+
+        CHECK(views == 2);
+        renderer.ReleaseTexture(target.Value());
+    }
+
+    REQUIRE(bench.lane.Shutdown());
+    CHECK(bench.lane.Handles().Count() == 0 && bench.device.PendingRetireCount() == 0);
 }
 
 // 셰이더 집합을 바꾸면 새 집합의 파이프라인으로 그린다. 열지 않은 렌더러는 받지 않는다.

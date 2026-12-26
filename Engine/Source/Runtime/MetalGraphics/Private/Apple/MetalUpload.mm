@@ -169,6 +169,7 @@ Result<void> MetalDevice::ClearRenderTexture(TextureHandle handle,
     }
 
     const bool volume = record->dimension == TextureDimension::Texture3D;
+    const ClearColor clear = ResolveClearColor(record->format, color);
     @autoreleasepool {
         id<MTLCommandBuffer> commands = [queue_.Get() commandBuffer];
         if (commands == nil) {
@@ -191,7 +192,7 @@ Result<void> MetalDevice::ClearRenderTexture(TextureHandle handle,
 
                 [target setLoadAction:MTLLoadActionClear];
                 [target setStoreAction:MTLStoreActionStore];
-                [target setClearColor:MTLClearColorMake(color.r, color.g, color.b, color.a)];
+                [target setClearColor:MTLClearColorMake(clear.r, clear.g, clear.b, clear.a)];
                 id<MTLRenderCommandEncoder> encoder =
                     [commands renderCommandEncoderWithDescriptor:pass];
                 if (encoder == nil) {

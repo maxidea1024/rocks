@@ -1,5 +1,6 @@
 #include <Base/Checked.h>
 #include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
 #include <Graphics/DeviceTypes.h>
 #include <Graphics/ResourceAccess.h>
 #include <Platform/Atomics.h>
@@ -206,6 +207,38 @@ ResolvedSubresourceRange AttachmentSubresource(TextureDimension dimension, uint3
                                                uint32 slice) noexcept {
     // 3D는 mip 하나가 subresource 하나다(깊이 면은 subresource가 아니다).
     return {mipLevel, 1, dimension == TextureDimension::Texture3D ? 0u : slice, 1};
+}
+
+ClearColor ResolveClearColor(PixelFormat format, const ClearColor& color) noexcept {
+    const PixelFormatInfo& info = GetPixelFormatInfo(format);
+    const bool isSigned = info.shaderType == PixelShaderType::Int;
+    if (!isSigned && info.shaderType != PixelShaderType::Uint) {
+        return color;
+    }
+
+    uint32 channels = 0;
+    for (uint32 bits = info.channels; bits != 0; bits >>= 1) {
+        channels += bits & 1u;
+    }
+
+    constexpr uint32 BitsPerByte = 8;
+    // float의 유효 자릿수다. 이보다 넓은 범위의 위 끝은 그 자릿수로 버린 값이다.
+    constexpr uint32 FloatPrecisionBits = 24;
+    const uint32 channelBits = info.blockBytes * BitsPerByte / channels;
+    const uint32 bits = isSigned ? channelBits - 1 : channelBits;
+    const uint64 end = uint64{1} << bits;
+    const uint64 step =
+        bits > FloatPrecisionBits ? uint64{1} << (bits - FloatPrecisionBits) : uint64{1};
+    const float maximum = static_cast<float>(end - step);
+    const float minimum = isSigned ? -static_cast<float>(end) : 0.0f;
+    const auto resolve = [minimum, maximum](float value) noexcept {
+        if (math::IsNaN(value)) {
+            return 0.0f;
+        }
+
+        return static_cast<float>(static_cast<int64>(math::Clamp(value, minimum, maximum)));
+    };
+    return {resolve(color.r), resolve(color.g), resolve(color.b), resolve(color.a)};
 }
 
 TextureDimension TextureViewDimensionOf(TextureDimension texture,

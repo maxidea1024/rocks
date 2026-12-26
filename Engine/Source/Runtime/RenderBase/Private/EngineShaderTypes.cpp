@@ -89,12 +89,16 @@ constexpr shader::ShaderTypeDesc TextureInspector2DUintDesc =
     MakeTextureInspector(TextureInspector2DUintPixelType, "TextureInspector2DUintPixel");
 constexpr shader::ShaderTypeDesc TextureInspector2DArrayUintDesc =
     MakeTextureInspector(TextureInspector2DArrayUintPixelType, "TextureInspector2DArrayUintPixel");
+constexpr shader::ShaderTypeDesc TextureInspectorCubeUintDesc =
+    MakeTextureInspector(TextureInspectorCubeUintPixelType, "TextureInspectorCubeUintPixel");
 constexpr shader::ShaderTypeDesc TextureInspectorVolumeUintDesc =
     MakeTextureInspector(TextureInspectorVolumeUintPixelType, "TextureInspectorVolumeUintPixel");
 constexpr shader::ShaderTypeDesc TextureInspector2DIntDesc =
     MakeTextureInspector(TextureInspector2DIntPixelType, "TextureInspector2DIntPixel");
 constexpr shader::ShaderTypeDesc TextureInspector2DArrayIntDesc =
     MakeTextureInspector(TextureInspector2DArrayIntPixelType, "TextureInspector2DArrayIntPixel");
+constexpr shader::ShaderTypeDesc TextureInspectorCubeIntDesc =
+    MakeTextureInspector(TextureInspectorCubeIntPixelType, "TextureInspectorCubeIntPixel");
 constexpr shader::ShaderTypeDesc TextureInspectorVolumeIntDesc =
     MakeTextureInspector(TextureInspectorVolumeIntPixelType, "TextureInspectorVolumeIntPixel");
 
@@ -305,9 +309,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&FullscreenTriangleVertexDesc
                                                    &TextureInspectorVolumeDesc,
                                                    &TextureInspector2DUintDesc,
                                                    &TextureInspector2DArrayUintDesc,
+                                                   &TextureInspectorCubeUintDesc,
                                                    &TextureInspectorVolumeUintDesc,
                                                    &TextureInspector2DIntDesc,
                                                    &TextureInspector2DArrayIntDesc,
+                                                   &TextureInspectorCubeIntDesc,
                                                    &TextureInspectorVolumeIntDesc,
                                                    &TexturePreviewBackgroundDesc,
                                                    &GenerateMipsComputeDesc,

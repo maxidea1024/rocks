@@ -71,8 +71,9 @@ struct TextureRenderInfo {
     // 49.3절). 도구 창이 "준비 중"을 보이는 데 쓰고, 머티리얼은 텍스처가 바뀔 때까지 기다린다.
     // 실행 중에 render target의 모양만 바꾸는 동안은 거짓이다(옛 텍스처로 그려도 옳다).
     bool refreshing = false;
-    // 가장 나중의 새 판을 읽거나 올리지 못했다(이 값은 마지막으로 성공한 판이다 —
-    // MaterialRenderInfo::refreshFailed와 같은 뜻).
+    // 다시 저장한 에셋의 새 판을 읽거나 올리지 못했다(이 값은 마지막으로 성공한 판이다 —
+    // MaterialRenderInfo::refreshFailed와 같은 뜻). 실행 중에 render target의 모양만 바꾸다 실패한
+    // 것은 거짓이다(refreshing과 같이, 옛 텍스처로 그려도 옳다).
     bool refreshFailed = false;
 };
 

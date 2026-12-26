@@ -323,8 +323,8 @@ Result<CommandContext*> MetalDevice::BeginPass(const PassDesc& pass) noexcept {
             }
 
             [color setLoadAction:LoadOf(attachment.load)];
-            [color setClearColor:MTLClearColorMake(attachment.clear.r, attachment.clear.g,
-                                                   attachment.clear.b, attachment.clear.a)];
+            const ClearColor clear = ResolveClearColor(record->format, attachment.clear);
+            [color setClearColor:MTLClearColorMake(clear.r, clear.g, clear.b, clear.a)];
             // render encoder를 다시 열 수 있으므로(blit 사이) 늘 저장한다.
             const TextureRecord* resolved = textures_.Find(attachment.resolveTarget.slot);
             if (resolved != nullptr) {
@@ -1487,8 +1487,8 @@ id<MTLRenderPipelineState> MetalDevice::CopyPipelineFor(MTLPixelFormat format) n
     }
 }
 
-// 지금 패스의 색 0을 텍스처로 복사한다. 스왑체인 drawable은 대상과 형식이 달라(Srgb는 BGRA8) 그리기로 옮긴다
-// (CopyPipelineFor).
+// 지금 패스의 색 0을 텍스처로 복사한다. 스왑체인 drawable은 대상과 형식이 달라(Srgb는 BGRA8)
+// 그리기로 옮긴다 (CopyPipelineFor).
 Result<void> MetalDevice::CopyPassTarget(TextureHandle destination) noexcept {
     platform::LockGuard lock(gate_);
     if (!recording_) {

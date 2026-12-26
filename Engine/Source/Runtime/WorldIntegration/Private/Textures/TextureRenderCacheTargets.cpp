@@ -214,6 +214,7 @@ void TextureRenderCache::ApplyReload(AssetId texture, Entry& entry) noexcept {
     state.asset = asset.desc;
     state.desired = asset.desc;
     state.assetPending = true;
+    state.assetMissing = true;
     if (state.hasShape) {
         ApplyRenderTargetShape(shape, state.desired);
     }
@@ -228,6 +229,14 @@ Result<void> TextureRenderCache::ReconcileRenderTarget(AssetId texture, Entry& e
         state.failure = ErrorCode::None;
         newest->info.group = state.group;
         const bool isCreated = newest->info.state != TextureRenderState::Failed;
+        if (isCreated && state.assetMissing) {
+            // 만드는 중인 판이면 이제 에셋의 새 판이기도 하다(실패하면 에셋이 다시 빠진다).
+            newest->fromAsset = true;
+            state.assetMissing = false;
+        }
+
+        const TextureSamplerSettings previous = newest->target.sampler;
+        ErrorCode samplerFailure = ErrorCode::None;
         graphics::SamplerDesc sampler;
         if (isCreated && IsSamplerChanged(newest->target.sampler, state.desired.sampler, sampler)) {
             render::TextureSamplerChange change;
@@ -235,13 +244,23 @@ Result<void> TextureRenderCache::ReconcileRenderTarget(AssetId texture, Entry& e
             change.sampler = sampler;
             if (auto posted = lane_.PostResource(Move(change), &render::SetTextureSamplerOnLane);
                 !posted) {
-                Log::Error(LogRenderTargetCache,
-                           "The sampler of render target {Asset} could not be changed: {Error}",
-                           texture, ErrorCodeName(posted.Error()));
+                samplerFailure = posted.Error();
+                if (samplerFailure != state.samplerFailure) {
+                    Log::Error(LogRenderTargetCache,
+                               "The sampler of render target {Asset} could not be changed: "
+                               "{Error}; it is tried again",
+                               texture, ErrorCodeName(samplerFailure));
+                }
             }
         }
 
         newest->target = state.desired;
+        if (samplerFailure != ErrorCode::None) {
+            // 장치는 아직 옛 샘플러다. 다음 Update가 다시 바꾼다.
+            newest->target.sampler = previous;
+        }
+
+        state.samplerFailure = samplerFailure;
         return isCreated ? Result<void>::Success() : Result<void>::Failure(newest->info.error);
     }
 
@@ -269,14 +288,16 @@ Result<void> TextureRenderCache::ReconcileRenderTarget(AssetId texture, Entry& e
 
     state.failure = ErrorCode::None;
     entry.next = Move(made.Value());
-    entry.next->fromAsset = state.assetPending;
+    entry.next->fromAsset = state.assetMissing;
     state.assetPending = false;
+    state.assetMissing = false;
     return Result<void>::Success();
 }
 
 void TextureRenderCache::NoteRenderTargetFailure(Entry& entry) noexcept {
     entry.target->failed = entry.next->target;
     entry.target->failure = entry.next->info.error;
+    entry.target->assetMissing |= entry.next->fromAsset;
 }
 
 TextureRenderCache::Version* TextureRenderCache::NewestRenderTarget(Entry& entry) noexcept {

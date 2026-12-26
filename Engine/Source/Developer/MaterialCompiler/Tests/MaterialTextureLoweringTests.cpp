@@ -259,6 +259,55 @@ TEST(MaterialTexture_RejectsIntegerRenderTargets) {
     REQUIRE(TranslateTextures(sampled, rejected));
     CHECK(HasOnlyErrorAt(rejected, MaterialDiagnosticCode::InvalidProperty, sample));
     CHECK(HasMessage(rejected, expected.View()));
+
+    // 크기만 읽어도 셰이더의 float 텍스처 자리에 묶인다.
+    GraphFixture measured(env);
+    TextureObjectProperties object;
+    object.texture.assetId = AssetId{IntegerTargetId};
+    object.samplerType = SamplerType::LinearColor;
+    const Guid texture = measured.Add("Material.TextureObject", env.Save(object));
+    TexturePropertyProperties property;
+    property.property = ExposedTextureProperty::TexelSize;
+    const Guid size = measured.Add("Material.TextureProperty", env.Save(property));
+    measured.Connect(texture, "Result", size, "TextureObject");
+    const Guid dot = measured.Add("Material.DotProduct");
+    measured.Connect(size, "Result", dot, "A");
+    measured.Connect(size, "Result", dot, "B");
+    measured.Connect(dot, "Result", OutputNodeId, "AmbientOcclusion");
+    MaterialTranslation unsampled(env.allocator);
+    REQUIRE(TranslateTextures(measured, unsampled));
+    CHECK(HasOnlyErrorAt(unsampled, MaterialDiagnosticCode::InvalidProperty, texture));
+    CHECK(HasMessage(unsampled, expected.View()));
+
+    // 파라미터의 기본 텍스처도 같다(샘플 파라미터와 객체 파라미터).
+    TextureSampleParameter2DProperties named(env.allocator);
+    named.parameterName = env.Intern("Target");
+    named.parameterId = ParameterId;
+    named.texture.assetId = AssetId{IntegerTargetId};
+    named.samplerType = SamplerType::LinearColor;
+    GraphFixture parameter(env);
+    const Guid input = parameter.Add("Material.TextureSampleParameter2D", env.Save(named));
+    parameter.Connect(input, "R", OutputNodeId, "AmbientOcclusion");
+    MaterialTranslation defaulted(env.allocator);
+    REQUIRE(TranslateTextures(parameter, defaulted));
+    CHECK(HasOnlyErrorAt(defaulted, MaterialDiagnosticCode::InvalidProperty, input));
+    CHECK(HasMessage(defaulted, expected.View()));
+
+    TextureObjectParameterProperties namedObject(env.allocator);
+    namedObject.parameterName = env.Intern("Target");
+    namedObject.parameterId = ParameterId;
+    namedObject.texture.assetId = AssetId{IntegerTargetId};
+    namedObject.samplerType = SamplerType::LinearColor;
+    GraphFixture passed(env);
+    const Guid source = passed.Add("Material.TextureObjectParameter", env.Save(namedObject));
+    const Guid user =
+        passed.Add("Material.TextureSample", env.Save(TextureSampleProperties(env.allocator)));
+    passed.Connect(source, "Result", user, "TextureObject");
+    ToAo(passed, user);
+    MaterialTranslation objected(env.allocator);
+    REQUIRE(TranslateTextures(passed, objected));
+    CHECK(HasOnlyErrorAt(objected, MaterialDiagnosticCode::InvalidProperty, source));
+    CHECK(HasMessage(objected, expected.View()));
 }
 
 // V10: 노멀맵을 Color로 샘플하면 UE 문구, sRGB 노멀맵을 Normal로 샘플하면 sRGB 문구다. 맞는

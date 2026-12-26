@@ -321,7 +321,8 @@ Result<void> D3D12Device::ClearRenderTexture(TextureHandle handle,
     };
     transition(true);
     const bool volume = record->dimension == TextureDimension::Texture3D;
-    const float values[4] = {color.r, color.g, color.b, color.a};
+    const ClearColor clear = ResolveClearColor(record->format, color);
+    const float values[4] = {clear.r, clear.g, clear.b, clear.a};
     const D3D12_CPU_DESCRIPTOR_HANDLE view = rtvs_.Cpu(scratchRtvs_[0]);
     for (uint32 level = 0; level < record->mipLevels; ++level) {
         WriteRenderTargetView(*record, level, 0, view,

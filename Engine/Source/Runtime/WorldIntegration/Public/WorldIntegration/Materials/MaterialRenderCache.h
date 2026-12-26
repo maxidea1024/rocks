@@ -128,11 +128,13 @@ private:
     };
 
     // 텍스처 표 칸이 처음 받은 텍스처의 차원이다. 새 판의 차원이 다르면 지금 셰이더가 읽을 수 없다.
-    // waiting은 텍스처의 새 판을 기다리며 비워 둔 칸이다.
+    // waiting은 텍스처의 새 판을 기다리며 비워 둔 칸이다. reportedInteger는 정수 형식이라 비운 것을
+    // 이미 알린 칸이다(정수 형식으로 남는 동안 다시 알리지 않는다).
     struct TextureShape {
         bool known = false;
         bool waiting = false;
         graphics::TextureDimension dimension = graphics::TextureDimension::Texture2D;
+        bool reportedInteger = false;
     };
 
     // 기술 저장소다(항목이 옮겨져도 desc가 가리키는 칸의 주소가 그대로다).

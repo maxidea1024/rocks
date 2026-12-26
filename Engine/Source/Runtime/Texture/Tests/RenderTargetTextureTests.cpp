@@ -272,6 +272,17 @@ TEST(RenderTargetTexture_Bytes) {
     desc.format = RenderTargetTextureFormat::R32Uint;
     CHECK(RenderTargetBytes(desc) == 4 * 4 * 5 * 4);
 
+    // 함께 쓸 수 없는 조합도 크기는 있다(편집하는 동안의 경고 줄이 읽는다).
+    desc = DescOf(TextureDimension::Texture2D, 4, 4);
+    desc.format = RenderTargetTextureFormat::RGBA8Srgb;
+    desc.supportsStorage = true;
+    CHECK(RenderTargetBytes(desc) == 4 * 4 * 4);
+    desc.format = RenderTargetTextureFormat::R32Uint;
+    desc.autoGenerateMips = true;
+    CHECK(RenderTargetBytes(desc) == (16 + 4 + 1) * 4);
+    desc.format = static_cast<RenderTargetTextureFormat>(0xff);
+    CHECK(RenderTargetBytes(desc) == 0);
+
     // 32 bit를 넘는 크기와 만들 수 없는 값이다.
     desc = DescOf(TextureDimension::Texture2D, 16384, 16384);
     desc.format = RenderTargetTextureFormat::RGBA32Float;

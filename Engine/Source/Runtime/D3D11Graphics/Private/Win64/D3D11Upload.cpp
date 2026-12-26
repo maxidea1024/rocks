@@ -162,7 +162,8 @@ Result<void> D3D11Device::ClearRenderTexture(TextureHandle handle,
     }
 
     const bool volume = record->dimension == TextureDimension::Texture3D;
-    const float values[4] = {color.r, color.g, color.b, color.a};
+    const ClearColor clear = ResolveClearColor(record->format, color);
+    const float values[4] = {clear.r, clear.g, clear.b, clear.a};
     for (uint32 level = 0; level < record->mipLevels; ++level) {
         ComRef<ID3D11RenderTargetView> view;
         const uint32 count = volume ? MipExtent(record->depth, level) : record->slices;

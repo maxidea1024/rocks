@@ -121,7 +121,8 @@ void GlesDevice::ResolveAttachments() noexcept {
 }
 
 void GlesDevice::ClearColorBuffer(uint32 drawBuffer, PixelFormat format,
-                                  const ClearColor& clear) noexcept {
+                                  const ClearColor& color) noexcept {
+    const ClearColor clear = ResolveClearColor(format, color);
     const PixelShaderType type = GetPixelFormatInfo(format).shaderType;
     const GLint buffer = static_cast<GLint>(drawBuffer);
     if (type == PixelShaderType::Uint) {

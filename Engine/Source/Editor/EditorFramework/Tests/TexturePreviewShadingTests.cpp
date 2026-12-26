@@ -1,6 +1,8 @@
 #include "../Private/Rendering/TexturePreviewShading.h"
 
+#include <Base/InitializerList.h>
 #include <TestSupport/Test.h>
+#include <Texture/RenderTargetTexture.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
 
 // 텍스처 표시 값 시험이다(Docs/Design/TextureEditor.ko.md 4장·7.1절): 형식·swizzle이 정하는 표시
@@ -198,9 +200,29 @@ TEST(TexturePreviewShading_FindsShaderEntries) {
         }
     }
 
-    // 정수 cube는 보일 수 없다.
-    CHECK(FindTexturePreviewKind(TextureDimension::TextureCube, TexturePreviewComponent::Uint) ==
-          TexturePreviewKindCount);
+    // 정수 cube 배열은 만드는 곳이 없다.
+    CHECK(FindTexturePreviewKind(TextureDimension::TextureCubeArray,
+                                 TexturePreviewComponent::Uint) == TexturePreviewKindCount);
+}
+
+// render target의 모든 차원과 형식을 보일 수 있다. 정수 cube만 면을 층으로 읽는다.
+TEST(TexturePreviewShading_ShowsEveryRenderTarget) {
+    for (uint32 format = 0; format <= static_cast<uint32>(RenderTargetTextureFormat::R32Uint);
+         ++format) {
+        const auto target = static_cast<RenderTargetTextureFormat>(format);
+        const TexturePreviewComponent component =
+            DescribeTexturePreview(RenderTargetPixelFormat(target), ChannelSwizzle{}).component;
+        CHECK((component != TexturePreviewComponent::Float) == IsIntegerRenderTargetFormat(target));
+        for (const TextureDimension dimension :
+             {TextureDimension::Texture2D, TextureDimension::Texture2DArray,
+              TextureDimension::TextureCube, TextureDimension::Texture3D}) {
+            const uint32 kind = FindTexturePreviewKind(dimension, component);
+            REQUIRE(kind < TexturePreviewKindCount);
+            CHECK(ReadsCubeAsArray(TexturePreviewKindAt(kind)) ==
+                  (dimension == TextureDimension::TextureCube &&
+                   component != TexturePreviewComponent::Float));
+        }
+    }
 }
 
 } // namespace texture_preview_shading_tests_file

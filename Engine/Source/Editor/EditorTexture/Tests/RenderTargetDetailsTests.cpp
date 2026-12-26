@@ -137,6 +137,13 @@ TEST(RenderTargetDetails_RowsAndMemoryWarning) {
     });
     CHECK(rows[0].row.visible.Execute());
     CHECK(label->GetText() == "Large render target: 32.0 MB of GPU memory");
+    // 함께 쓸 수 없는 설정을 고르는 동안에도 줄이 남는다.
+    bench.Change<RenderTargetTexture2D>([](RenderTargetTexture2D& value) noexcept {
+        value.targetFormat = RenderTargetTextureFormat::RGBA8Srgb;
+        value.supportsStorage = true;
+    });
+    CHECK(rows[0].row.visible.Execute());
+    CHECK(label->GetText() == "Large render target: 32.0 MB of GPU memory");
 }
 
 TEST(RenderTargetDetails_PlainTextureKeepsSourceRows) {

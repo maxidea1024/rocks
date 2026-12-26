@@ -849,7 +849,8 @@ public:
 
     // RenderTarget 텍스처의 모든 mip과 층(cube 면, 3D 깊이 면)을 color로 지운다
     // (Docs/Design/RenderTargetTexture.ko.md 5.1절). 패스의 load clear는 mip과 층 하나씩이라 패스가
-    // 많아진다. 색은 패스의 clear와 같이 쓴다: sRGB 형식은 인코딩하고 정수 형식은 정수로 바꾼다.
+    // 많아진다. 색은 패스의 clear와 같이 쓴다: sRGB 형식은 인코딩하고 정수 형식은 정수로 바꾼다
+    // (ResolveClearColor).
     // 앞서 쌓은 업로드 뒤, 다음 제출보다 먼저 실행된다. 접근 상태는 그대로다.
     // 소유 스레드 전용이다. 실패: 기록 중 Busy, 모르는 handle StaleHandle, view·RenderTarget이 아닌
     // 텍스처·MSAA·placed 텍스처 InvalidArgument, 장치 오류.

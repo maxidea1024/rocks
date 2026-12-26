@@ -592,8 +592,9 @@ bool TextureRenderCache::Find(AssetId texture, TextureRenderInfo& out) const noe
     out = entry->current.info;
     out.refreshing = IsRefreshing(*entry);
     out.refreshFailed =
-        entry->nextFailed || (entry->target && entry->target->failure != ErrorCode::None &&
-                              entry->current.info.state != TextureRenderState::Failed);
+        entry->nextFailed ||
+        (entry->target && entry->target->failure != ErrorCode::None &&
+         entry->target->assetMissing && entry->current.info.state != TextureRenderState::Failed);
     return true;
 }
 

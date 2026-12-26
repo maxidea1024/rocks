@@ -744,6 +744,8 @@ private:
         graphics::PixelFormat format = graphics::PixelFormat::Unknown;
         uint32 sampleCount = 1;
         bool comparison = false;
+        // 만든 용도다(view는 None).
+        graphics::TextureUsage usage = graphics::TextureUsage::None;
     };
 
     // view가 묶이는 원 텍스처 범위의 상태가 모두 allowed 가운데 하나인지 본다(아니면 검증 오류).

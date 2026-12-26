@@ -1,10 +1,8 @@
+#include "LogErrorCapture.h"
 #include "TextureRenderCacheRig.h"
 
 #include <Base/InitializerList.h>
-#include <Core/Diagnostics/LogSystem.h>
-#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Move.h>
-#include <Core/Text/StringView.h>
 #include <Texture/RenderTargetTexture.generated.h>
 #include <Texture/RenderTargetTexture.h>
 #include <WorldIntegration/Textures/RenderTargetSource.h>
@@ -24,52 +22,9 @@ constexpr uint64 TargetA = 21;
 constexpr uint64 TextureB = 22;
 
 // render target의 Error 수다.
-class RenderTargetErrors final : public RuntimeLogSink {
-public:
-    Result<void> Write(const LogEvent& event) noexcept override {
-        if (event.level == LogLevel::Error &&
-            event.category == StringView("WorldIntegration.RenderTargets")) {
-            ++count;
-        }
-
-        return Result<void>::Success();
+struct RenderTargetLogCapture : LogErrorCapture {
+    RenderTargetLogCapture() noexcept : LogErrorCapture("WorldIntegration.RenderTargets") {
     }
-
-    uint32 count = 0;
-};
-
-struct RenderTargetLogCapture {
-    RenderTargetLogCapture() noexcept
-        : drained(Drain(allocator)), logs(allocator, Config()), installed(logs) {
-        started = logs.Start().IsOk() && logs.AddSink(errors).IsOk();
-    }
-
-    // 앞 시험이 남긴 기록을 버린다.
-    static bool Drain(Allocator& allocator) noexcept {
-        LogSystem reset(allocator, LogSystemConfig::ForTool());
-        (void)reset.Start();
-        LogInstallScope scope(reset);
-        return true;
-    }
-
-    static LogSystemConfig Config() noexcept {
-        LogSystemConfig config;
-        config.mode = LogMode::Manual;
-        config.globalMinimum = LogLevel::Debug;
-        return config;
-    }
-
-    uint32 Errors() noexcept {
-        (void)logs.Pump();
-        return errors.count;
-    }
-
-    RenderTargetErrors errors;
-    SystemAllocator allocator;
-    bool drained = false;
-    LogSystem logs;
-    LogInstallScope installed;
-    bool started = false;
 };
 
 // node 하나를 만들어 Ready로 만든다.
@@ -508,7 +463,8 @@ TEST(WorldIntegration_RenderTargetCacheSaveAndReshape) {
     REQUIRE(cache.Release(FixedId(TargetA)));
 }
 
-// 규칙 6: 장치가 못 하는 모양이면 지금 판이 남고 Error는 하나다. 같은 모양을 다시 불러도 다시 하지
+// 규칙 6: 장치가 못 하는 모양이면 지금 판이 남고 Error는 하나다. 에셋은 그대로이므로 새 판의 실패로
+// 알리지 않는다. 같은 모양을 다시 불러도 다시 하지
 // 않는다. 모양을 바꾸면 만든다.
 TEST(WorldIntegration_RenderTargetCacheReshapeUnsupported) {
     RenderTargetLogCapture logs;
@@ -528,7 +484,7 @@ TEST(WorldIntegration_RenderTargetCacheReshapeUnsupported) {
     }
 
     CHECK(logs.Errors() == before + 1);
-    CHECK(rig.InfoOf(TargetA).handle == old.handle && rig.InfoOf(TargetA).refreshFailed);
+    CHECK(rig.InfoOf(TargetA).handle == old.handle && !rig.InfoOf(TargetA).refreshFailed);
     CHECK(rig.InfoOf(TargetA).state == TextureRenderState::Ready && cache.NextCount() == 0);
     CHECK(cache.FindRenderTargetShape(target).Value().sizeX == 65);
     auto write = cache.WriteTarget(target);
@@ -566,7 +522,7 @@ TEST(WorldIntegration_RenderTargetCacheDropsWrittenVersion) {
         CHECK(write && write.Value().handle == old.handle);
         (void)cache.Update();
         CHECK(cache.NextCount() == 0 && logs.Errors() == before + 1);
-        CHECK(rig.InfoOf(TargetA).handle == old.handle && rig.InfoOf(TargetA).refreshFailed);
+        CHECK(rig.InfoOf(TargetA).handle == old.handle && !rig.InfoOf(TargetA).refreshFailed);
         CHECK(cache.RetiredCount() == (isWritten ? 1u : 0u));
         CHECK(cache.UnreportedRetired() == cache.RetiredCount());
         REQUIRE(rig.lane.DrainRetires());
@@ -588,6 +544,149 @@ TEST(WorldIntegration_RenderTargetCacheDropsWrittenVersion) {
         CHECK(PublishAndRelease(rig) == 1 && rig.InfoOf(TargetA).width == 17);
         REQUIRE(cache.Release(target));
     }
+}
+
+// 다시 저장한 에셋의 판을 만들지 못하면 그 값이 어느 판에 들어갈 때까지 실패로 남는다. 그 뒤에
+// 모양을 바꾸어 만든 판이 에셋의 새 판이다(머티리얼이 그 판을 기다린다).
+TEST(WorldIntegration_RenderTargetCacheFailedSaveThenReshape) {
+    RenderTargetNode saved{TargetA};
+    saved.sizeX = 100;
+    for (const bool isDeviceFailure : {false, true}) {
+        TextureRenderCacheRig version;
+        REQUIRE(version.ready && version.AddRenderTarget(saved));
+        TextureRenderCacheRig rig;
+        REQUIRE(rig.ready);
+        rig.device.MutableCaps().limits.textureSize2D = isDeviceFailure ? 16384 : 64;
+        REQUIRE(StartTarget(rig, {TargetA}));
+        TextureRenderCache& cache = *rig.cache;
+        const AssetId target = FixedId(TargetA);
+        rig.device.SetCreateTextureError(isDeviceFailure ? ErrorCode::OutOfMemory
+                                                         : ErrorCode::None);
+        REQUIRE(rig.Save(version, {TargetA}));
+        (void)cache.Update();
+        REQUIRE(rig.RunFrame());
+        (void)cache.Update();
+        CHECK(rig.InfoOf(TargetA).refreshFailed && !rig.InfoOf(TargetA).refreshing);
+        CHECK(IsSize(rig.InfoOf(TargetA), 8, 4) && cache.NextCount() == 0);
+
+        rig.device.SetCreateTextureError(ErrorCode::None);
+        REQUIRE(cache.ReshapeRenderTarget(target, ShapeOf(16, 16)));
+        CHECK(rig.InfoOf(TargetA).refreshing && !rig.InfoOf(TargetA).refreshFailed);
+        CHECK(cache.RefreshingCount() == 1);
+        REQUIRE(rig.RunFrame());
+        CHECK(PublishAndRelease(rig) == 1 && IsSize(rig.InfoOf(TargetA), 16, 16));
+        CHECK(!rig.InfoOf(TargetA).refreshing && !rig.InfoOf(TargetA).refreshFailed);
+
+        // 이제 에셋의 값이 들어갔다. 모양만 바꾸는 판은 에셋의 새 판이 아니다.
+        REQUIRE(cache.ReshapeRenderTarget(target, ShapeOf(17, 16)));
+        CHECK(!rig.InfoOf(TargetA).refreshing);
+        REQUIRE(rig.RunFrame());
+        CHECK(PublishAndRelease(rig) == 1);
+        REQUIRE(cache.Release(target));
+    }
+}
+
+// 실행 중 모양의 판이 실패한 채로 에셋을 저장하면 그 저장도 아직 들어가지 못했다. 지금 판의
+// 모양으로 돌아가면 저장한 값이 들어간다.
+TEST(WorldIntegration_RenderTargetCacheSaveAfterFailedReshape) {
+    RenderTargetNode saved{TargetA};
+    saved.filter = TextureSamplerFilter::Point;
+    TextureRenderCacheRig version;
+    REQUIRE(version.ready && version.AddRenderTarget(saved));
+    TextureRenderCacheRig rig;
+    REQUIRE(rig.ready);
+    rig.device.MutableCaps().limits.textureSize2D = 64;
+    REQUIRE(StartTarget(rig, {TargetA}));
+    TextureRenderCache& cache = *rig.cache;
+    const AssetId target = FixedId(TargetA);
+    CHECK(!cache.ReshapeRenderTarget(target, ShapeOf(65, 4)));
+    CHECK(!rig.InfoOf(TargetA).refreshFailed);
+    REQUIRE(rig.Save(version, {TargetA}));
+    (void)cache.Update();
+    REQUIRE(rig.RunFrame());
+    CHECK(rig.InfoOf(TargetA).refreshFailed && !rig.InfoOf(TargetA).refreshing);
+    CHECK(rig.CountOps(RecordingDevice::Op::SetTextureSampler) == 0);
+
+    REQUIRE(cache.ReshapeRenderTarget(target, ShapeOf(8, 4)));
+    CHECK(!rig.InfoOf(TargetA).refreshFailed && !rig.InfoOf(TargetA).refreshing);
+    REQUIRE(rig.RunFrame());
+    CHECK(rig.CountOps(RecordingDevice::Op::SetTextureSampler) == 1);
+    CHECK(rig.device.LastTextureSampler().filter == graphics::Filter::Point);
+    REQUIRE(cache.Release(target));
+}
+
+// 만들고 있는 판에 저장한 값이 들어가면 그 판이 에셋의 새 판이다. 샘플러는 그 판의 텍스처에서
+// 바꾸고, 그 판이 실패하면 저장한 값도 실패다.
+TEST(WorldIntegration_RenderTargetCacheSaveJoinsNextVersion) {
+    RenderTargetNode saved{TargetA};
+    saved.filter = TextureSamplerFilter::Point;
+    for (const bool isFailure : {false, true}) {
+        TextureRenderCacheRig version;
+        REQUIRE(version.ready && version.AddRenderTarget(saved));
+        TextureRenderCacheRig rig;
+        REQUIRE(StartTarget(rig, {TargetA}));
+        TextureRenderCache& cache = *rig.cache;
+        const AssetId target = FixedId(TargetA);
+        rig.device.SetCreateTextureError(isFailure ? ErrorCode::OutOfMemory : ErrorCode::None);
+        REQUIRE(cache.ReshapeRenderTarget(target, ShapeOf(16, 16)));
+        CHECK(!rig.InfoOf(TargetA).refreshing);
+        REQUIRE(rig.Save(version, {TargetA}));
+        (void)cache.Update();
+        REQUIRE(rig.RunFrame());
+        CHECK(rig.InfoOf(TargetA).refreshing);
+        CHECK(rig.CountOps(RecordingDevice::Op::CreateTexture) == (isFailure ? 1u : 2u));
+        CHECK(rig.CountOps(RecordingDevice::Op::SetTextureSampler) == (isFailure ? 0u : 1u));
+        (void)cache.Update();
+        CHECK(rig.InfoOf(TargetA).refreshFailed == isFailure);
+        CHECK(PublishAndRelease(rig) == (isFailure ? 0u : 1u));
+        CHECK(IsSize(rig.InfoOf(TargetA), isFailure ? 8 : 16, isFailure ? 4 : 16));
+        CHECK(!rig.InfoOf(TargetA).refreshing);
+        REQUIRE(cache.Release(target));
+    }
+}
+
+// 샘플러를 장치에 넘기지 못하면 Update마다 다시 하지만 Error는 하나다. 렌더 lane이 닫힌 뒤의
+// 저장으로 본다.
+TEST(WorldIntegration_RenderTargetCacheSamplerFailureReportsOnce) {
+    RenderTargetNode saved{TargetA};
+    saved.filter = TextureSamplerFilter::Point;
+    TextureRenderCacheRig version;
+    REQUIRE(version.ready && version.AddRenderTarget(saved));
+    RenderTargetLogCapture logs;
+    REQUIRE(logs.started);
+    TextureRenderCacheRig rig;
+    REQUIRE(StartTarget(rig, {TargetA}));
+    TextureRenderCache& cache = *rig.cache;
+    // 남은 handle은 이 시험이 일부러 남긴 것이라 닫을 때의 검사를 건너뛴다.
+    rig.laneStarted = false;
+    (void)rig.lane.Shutdown();
+    REQUIRE(rig.Save(version, {TargetA}));
+    for (uint32 frame = 0; frame < 4; ++frame) {
+        (void)cache.Update();
+        REQUIRE(rig.Settle());
+    }
+
+    CHECK(logs.Errors() == 1);
+    CHECK(!rig.InfoOf(TargetA).refreshing && !rig.InfoOf(TargetA).refreshFailed);
+}
+
+// 필터를 못 하는 형식의 경고는 모양을 거듭 바꿔도 한 번이다.
+TEST(WorldIntegration_RenderTargetCacheWarnsPointSamplingOnce) {
+    RenderTargetLogCapture logs;
+    REQUIRE(logs.started);
+    TextureRenderCacheRig rig;
+    REQUIRE(rig.ready);
+    rig.device.SetPixelFormatCaps(graphics::PixelFormatCaps::Sampled | RenderTargetFormatCaps);
+    REQUIRE(StartTarget(rig, {TargetA}));
+    CHECK(logs.Warnings() == 1);
+    for (const uint32 side : {16u, 17u, 18u}) {
+        REQUIRE(rig.cache->ReshapeRenderTarget(FixedId(TargetA), ShapeOf(side, side)));
+        REQUIRE(rig.RunFrame());
+        CHECK(PublishAndRelease(rig) == 1);
+    }
+
+    CHECK(logs.Warnings() == 1 && logs.Errors() == 0);
+    REQUIRE(rig.cache->Release(FixedId(TargetA)));
 }
 
 // 첫 판을 만들지 못하면 Failed이고 쓰는 쪽이 그 오류를 받는다. 모양을 바꾸면 살아난다.

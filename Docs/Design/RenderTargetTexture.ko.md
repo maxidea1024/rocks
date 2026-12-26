@@ -2,7 +2,7 @@
 
 GPU가 그린 결과를 담고, 머티리얼과 도구가 보통 텍스처처럼 읽는 에셋이다(UE `UTextureRenderTarget`과 그 파생). 지형의 가져오기·내보내기, Plume의 RenderTarget 포트, 뒤에 올 scene capture가 함께 쓴다.
 
-상태: 개정 7(2026-12-26, RT1과 RT2 코드 작성 — 아직 빌드하지 않음). 담당은 Terrain 세션이다. 구현은 브랜치 `terrain-rt`에서 하고, Terrain 둘째 묶음이 본선에 들어간 뒤에 합친다.
+상태: 개정 8(2026-12-26, RT1과 RT2, RT3의 장치 계층 코드 작성 — 아직 빌드하지 않음). 담당은 Terrain 세션이다. 구현은 브랜치 `terrain-rt`에서 하고, Terrain 둘째 묶음이 본선에 들어간 뒤에 합친다.
 
 ## 1. 범위
 
@@ -139,7 +139,7 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 3. 같은 작업이 모든 층과 mip을 clear 색으로 지운다. GPU가 쓰는 텍스처의 처음 내용은 정해지지 않으므로 지우기 전에 읽히는 때가 없어야 한다.
 4. 통지가 오면 Ready다. `TextureRenderInfo`에 `isRenderTarget`과 `supportsStorage`를 더한다.
 
-- **지우는 방법.** 패스의 load clear는 mip과 층 하나씩이라, 층 2048개에 mip 12개면 패스가 24,576개다. RT2에서 `Device::ClearRenderTexture(handle, 색)`을 더한다. D3D11과 D3D12는 mip마다 모든 층을 담은 render target view 하나를, Vulkan은 `vkCmdClearColorImage` 한 번을, GLES와 Metal은 (mip, 층)마다 지우기를 쓴다. 색은 패스의 clear와 같은 `ClearColor`(float 넷)이고, 정수 형식이면 패스처럼 정수로 바꾼다. 에셋의 clear 색도 float이라 정수 색을 따로 받지 않는다. 소유 스레드가 기록 밖에서만 부른다(기록 중이면 `Busy`). GLES는 기록 중인 패스의 framebuffer를 바꾸지 않고는 지울 수 없기 때문이다. 앞서 쌓은 업로드 뒤, 다음 제출보다 먼저 실행된다.
+- **지우는 방법.** 패스의 load clear는 mip과 층 하나씩이라, 층 2048개에 mip 12개면 패스가 24,576개다. RT2에서 `Device::ClearRenderTexture(handle, 색)`을 더한다. D3D11과 D3D12는 mip마다 모든 층을 담은 render target view 하나를, Vulkan은 `vkCmdClearColorImage` 한 번을, GLES와 Metal은 (mip, 층)마다 지우기를 쓴다. 색은 패스의 clear와 같은 `ClearColor`(float 넷)이고, 정수 형식이면 패스처럼 정수로 바꾼다. 바꾸는 식은 `ResolveClearColor` 하나이고 다섯 백엔드가 함께 쓴다: 0 쪽으로 버리고, 형식의 범위로 자르고, NaN은 0이다. 에셋의 clear 색도 float이라 정수 색을 따로 받지 않는다. 소유 스레드가 기록 밖에서만 부른다(기록 중이면 `Busy`). GLES는 기록 중인 패스의 framebuffer를 바꾸지 않고는 지울 수 없기 때문이다. 앞서 쌓은 업로드 뒤, 다음 제출보다 먼저 실행된다.
 - **샘플러만 바꾸기.** 장치는 텍스처마다 기본 샘플러를 갖는다. 저장한 에셋의 필터나 주소만 바뀌었을 때 내용을 지키도록 `Device::SetTextureSampler(handle, 샘플러)`를 더한다. handle과 내용은 그대로이고 그 텍스처의 view도 함께 바뀐다. 소유 스레드가 기록 밖에서만 부른다. 비교 샘플러로 바꾸거나 되돌리는 것은 거절한다.
 - mip이 둘 이상이고 형식이 compute를 받으면 storage 용도도 켠다(UE `GetCreateFlags`). 이때도 `supportsStorage`는 거짓이다. 밖에서 UAV로 쓰는 것은 여전히 거절한다.
 - 같은 에셋을 여러 World가 쓰면 GPU 텍스처는 하나다(UE와 같다).
@@ -157,7 +157,7 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 3. 다음 판을 만드는 중이면 원하는 desc만 적어 둔다. 그 판이 나온 뒤에 마지막 desc로 하나를 더 만든다. 틱마다 크기를 바꿔도 읽는 쪽이 새 판을 보게 된다.
 4. 항목이 가장 새 에셋의 lease를 갖는다. GPU 텍스처는 패키지를 빌리지 않으므로 판마다 둘 필요가 없다. lease가 없으면 에셋이 상주에서 빠져 뒤의 저장을 알아채지 못한다.
 5. 실행 중 모양은 에셋의 크기, 형식, mip 필드가 바뀌거나 마지막 `Release`가 오면 없어진다.
-6. 새 판을 만들지 못하면 지금 판이 남고 Error 하나를 남긴다. 원하는 desc가 바뀔 때까지 다시 하지 않는다.
+6. 새 판을 만들지 못하면 지금 판이 남고 Error 하나를 남긴다. 원하는 desc가 바뀔 때까지 다시 하지 않는다. `refreshFailed`는 저장한 에셋의 값이 아직 어느 판에도 들어가지 못했을 때만 참이다. 실행 중에 바꾼 모양만 실패했으면 거짓이다. 지금 판이 에셋의 값 그대로이기 때문이다. 저장한 값이 실패한 뒤에 모양을 바꾸어 판을 만들면 그 판이 에셋의 새 판이고 `refreshing`이다.
 7. 새 판의 내용은 clear 색이다.
 
 다시 저장한 에셋은 다음 판과 따로 읽는다. 다 읽은 뒤에 원하는 desc에 반영하므로, 만드는 중이거나 이미 쓴 판을 저장이 버리지 않는다. 저장한 에셋이 render target이 아니게 됐으면 만들던 판을 버리고 보통 텍스처의 새 판으로 올린다.
@@ -183,7 +183,7 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 - **렌더 그래프 안:** `WriteTarget`의 handle을 그래프에 `ImportTexture`로 넣는다. import한 자원에 쓰는 pass는 지워지지 않는다. 한 프레임에 여러 pass나 여러 view가 차례로 쓸 수 있다. 한 pass가 같은 텍스처를 읽으면서 쓰면 그래프가 거절한다. 머티리얼이 읽는 텍스처도 그래프에 알려야 이 검사가 된다. RT6에서 확인한다.
 - **렌더 그래프 밖:** lane 작업이 handle로 직접 쓴다(`ClearRenderTarget`, `UploadRenderTarget`).
 
-**CPU 값 올리기** `UploadRenderTarget(id, 영역, 값)`의 영역은 mip, 층(cube는 면, volume은 깊이), 사각형이다. 값의 형식은 대상과 같아야 한다. 지금 `Device::UpdateTextureRegion`은 네 백엔드 모두 render target을 거절하고 2D의 층 하나만 받는다. `UpdateTexture`는 D3D11과 D3D12만 거절한다. RT3에서 `UpdateTextureRegion`이 render target과 층 인자를 받게 넓히고, 두 함수의 계약을 네 백엔드에서 같게 맞춘다. `CopyTexture`는 mip 0 전체만 옮기므로 쓰지 않는다.
+**CPU 값 올리기** `UploadRenderTarget(id, 영역, 값)`의 영역은 mip, 층(cube는 면, volume은 깊이), 사각형이다. 값의 형식은 대상과 같아야 한다. 장치 함수는 `Device::UpdateTextureRegion`이다. `TextureRegion2D::layer`가 층이고, render target과 배열, cube, volume을 받는다. view, 깊이, 비디오, MSAA, placed 텍스처는 모든 백엔드가 같은 오류로 거절한다. `CopyTexture`는 mip 0 전체만 옮기므로 쓰지 않는다.
 
 **쓰기의 끝.** 쓴 쪽은 어느 길이든 게임 lane에서 `FinishRenderTargetWrite(id, mip 상태)`를 부른다. mip 상태는 "다시 만든다"(기본)와 "이미 만들었다"(mip을 스스로 만드는 Plume)다. 하는 일은 둘이다.
 
@@ -212,10 +212,9 @@ mip은 그래프 pass `AddGenerateMipsPass`가 만든다. 지금은 이런 pass�
 
 - `ReadRenderTarget(id, 층, mip) → 번호`가 요청을 쌓고(5.3절의 순서), 결과는 통지 뒤에 `TakeRenderTargetRead(번호)`로 받는다. 결과는 크기, 형식, 행 순서의 byte다.
 - 읽는 판은 요청할 때 `WriteTarget`이 주는 판이다. 크기와 형식도 그때 적어 둔다.
-- 층은 배열의 층, cube의 면, volume의 깊이 한 장이다. 지금 3D 텍스처의 readback은 백엔드마다 다르다. D3D12는 깊이 전체를, 나머지 셋은 한 장을 준다. RT3에서 네 백엔드 모두 한 장으로 맞춘다. 전체를 읽으려면 층마다 요청한다. 기록(sim cache)처럼 한 번에 읽는 요청은 쓰는 곳이 생길 때 더한다.
-- 지금 `Device::RequestReadback`은 mip 0, 층 0만 읽는다. D3D12 구현에는 mip과 층 인자가 이미 있다. RT3에서 인터페이스와 나머지 백엔드로 넓힌다.
-- `Device::TryReadback`의 주석은 결과를 `width*height*4` byte라고 적는다. 네 백엔드의 코드는 형식의 texel 크기를 쓴다. RT3에서 float 형식의 시험을 더하고 주석을 고친다.
-- `RenderLane`은 끝난 결과를 받아 갈 때까지 갖고 있고 취소가 없다. 요청을 `CancelRenderTargetRead(번호)`로 놓을 수 있게 한다. 끝나기 전에 놓으면 끝나는 대로 버린다. 요청한 저장소나 연결이 없어지면 남은 요청을 모두 놓는다. 종료할 때 끝나지 않은 요청은 `ShuttingDown`이다.
+- 층은 배열의 층, cube의 면, volume의 깊이 한 장이다. 모든 백엔드가 volume도 한 장만 준다. 전체를 읽으려면 층마다 요청한다. 기록(sim cache)처럼 한 번에 읽는 요청은 쓰는 곳이 생길 때 더한다.
+- 장치 함수는 `Device::RequestReadback(대상, mip, 층)`이다. 결과는 그 mip의 폭과 높이에 형식의 texel 크기를 곱한 byte이고 행 사이에 빈 곳이 없다.
+- `RenderLane::RequestReadback(텍스처, 표시, mip, 층)`의 요청은 `CancelReadback(번호)`로 놓는다. 캐시의 요청은 `CancelRenderTargetRead(번호)`다. 끝나기 전에 놓으면 끝나는 대로 버린다. 요청한 저장소나 연결이 없어지면 남은 요청을 모두 놓는다. 종료할 때 끝나지 않은 요청은 `ShuttingDown`이다.
 - 변환 함수 `RenderTargetToLinear`가 형식마다 `LinearColor` 배열로 푼다. sRGB는 선형으로 푼다. 정수 형식은 받지 않고 원래 byte를 쓰게 한다.
 
 ## 6. 실행 중 render target
@@ -264,7 +263,7 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 | 단계 | 내용 | 시험 |
 | --- | --- | --- |
 | RT1 | 에셋 타입 다섯, 형식, 값 검사, 쿠킹(샘플러 포함), 만들기 명령과 메뉴 | 필드와 쿠킹 왕복, 묶음 설정에서 푼 샘플러, 거절하는 값마다 하나(차원마다 크기 한계), 빌드 단계 건너뛰기, 텍스처 참조 칸에 넣기 |
-| RT2 | 캐시의 만들기, `ClearRenderTexture`, 판 규칙(5.2절), `WriteTarget`, 머티리얼 쿠킹과 샘플링, 텍스처 편집기, 굽는 쪽의 오류 | 네 백엔드: 형식마다 모든 mip과 층의 clear 값, 형식마다 storage와 mip 지원, 크기 한계. 판: 저장과 크기 바꾸기가 겹침(두 순서), 틱마다 크기 바꾸기, 같은 desc의 편집이 내용을 지킴, 크기 바꾸기 실패, 놓았다가 다시 잡기, 옛 packet의 handle, `Update` 전에 받은 handle, 크기를 바꾸는 동안 새 머티리얼, 만드는 중의 종료. 샘플러 종류(선형, sRGB), 정수 형식의 쿠킹 오류, 화면 확인 |
+| RT2 | 캐시의 만들기, `ClearRenderTexture`, 판 규칙(5.2절), `WriteTarget`, 머티리얼 쿠킹과 샘플링, 텍스처 편집기, 굽는 쪽의 오류 | 네 백엔드: 형식마다 모든 mip과 층의 clear 값, 형식마다 storage와 mip 지원, 크기 한계. 판: 저장과 크기 바꾸기가 겹침(두 순서), 틱마다 크기 바꾸기, 같은 desc의 편집이 내용을 지킴, 크기 바꾸기 실패, 실패한 저장 뒤의 크기 바꾸기, 만드는 중인 판에 저장이 들어감, 놓았다가 다시 잡기, 옛 packet의 handle, `Update` 전에 받은 handle, 크기를 바꾸는 동안 새 머티리얼, 만드는 중의 종료. 샘플러 종류(선형, sRGB), 정수 형식의 쿠킹 오류, 화면 확인 |
 | RT3 | 쓰기, 올리기, 끝내기(내용 번호), 읽어 오기 | 네 백엔드: 사각형, mip, 층, 면, 깊이마다 올린 값이 그대로 돌아옴, volume 한 장의 크기. 한 틱에 그래프 쓰기·끝내기·읽기, 크기를 바꾼 틱의 쓰기, 내용 번호가 두 가지 머티리얼에 닿음, 취소, 읽는 중의 종료와 장치 손실 |
 | RT4 | `AddGenerateMipsPass`, 필터, packet의 mip 요청 | 짝수 크기는 UE 식의 값, 홀수 크기는 면적 평균, Nearest, 같은 프레임의 뒤 pass가 새 mip을 읽음, "이미 만들었다"면 그대로 |
 | RT5a | 실행 중 저장소, 런타임 머티리얼 연결 | 사용자 수, 다른 저장소의 번호, World 없는 저장소, 크기와 형식을 바꾸기 앞뒤의 머티리얼, 전용 서버의 `Unsupported` |
@@ -289,3 +288,4 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 - 개정 5(2026-12-26): RT1 리뷰 반영. `HideFields`를 Inspector가 읽지 않던 것(EditorMetadata 2.12절의 소비 쪽이 없었다)과, 에디터의 저장이 설정 정리 hook을 부르지 않던 것을 고쳤다. 저장 직전의 정리는 모든 에셋 타입에 걸린다(MaterialEditor 5.4절). 만들기 메뉴는 UE처럼 2D만 바로 보이고 나머지 셋은 "Render Target" 제목 아래에 모인다(RocksStrata 33.12절 10). 5.1절에 `Device::SetTextureSampler`를 더했다.
 - 개정 6(2026-12-26): RT2의 캐시 코드를 썼다. 다시 저장한 에셋은 다음 판의 자리가 아니라 따로 읽고, lease는 판이 아니라 항목이 갖는다(5.2절 4). `refreshing`은 다시 저장한 경우에만 참이다. 버린 판이 놓기 대기 줄에 들어간 수를 `PublishNext`가 알린다. RT4 전의 `autoGenerateMips`는 만들되 Error를 남긴다.
 - 개정 7(2026-12-26): RT2의 나머지를 썼다. 머티리얼 쿠킹은 render target을 차원이 같은 텍스처로 받고, sRGB와 주소는 필드에서 읽는다(`ReadRenderTargetAddress` — 에디터 객체의 `platformData.sampler`는 기본값이다). 정수 형식은 `MaterialTextureFacts::integerFormat`으로 번역이 거절하고, 쿠킹 뒤에 형식이 바뀐 경우는 `ReadsAsFloat`로 렌더 캐시가 빈 텍스처와 Error로 막는다. 텍스처 편집기와 미리 보기 그림이 네 타입을 받는다. 미리 보기 그림에 크기 글을 넣지 않기로 했다(UE도 없다). 굽는 쪽의 이유(IGN034 5)를 더했다. GLES의 float 렌더 타깃은 ES 3.2 core라 확인할 것이 없다.
+- 개정 8(2026-12-26): RT2 리뷰 반영과 RT3의 장치 계층. 정수 형식의 clear를 백엔드의 float → 정수 바꾸기에 맡기면 범위 밖의 값과 NaN이 백엔드마다 달라 `ResolveClearColor`를 두었다. 실행 중 모양만 실패했는데 `refreshFailed`가 참이라 지형 풀이 멈추던 것과, 저장이 실패한 뒤에 만든 판이 `refreshing`이 아니던 것을 고쳤다(5.2절 6). 샘플러를 장치에 넘기지 못하면 다음 갱신에 다시 한다. 정수 형식의 텍스처를 알리는 Error는 그 형식인 동안 머티리얼의 칸마다 하나다. 편집기의 미리보기가 정수 cube를 면이 층인 2D 배열 view로 보인다. 메모리 경고 줄은 함께 쓸 수 없는 설정에서도 크기를 보인다. 장치의 `UpdateTextureRegion`과 `RequestReadback`이 render target의 mip과 층을 받고, lane의 읽기를 취소할 수 있다.

@@ -965,9 +965,19 @@ struct ClearColor {
     float a = 1.0f;
 };
 
+// format의 clear에 실제로 쓰는 값이다. 정수 형식이면 채널마다 0 쪽으로 버린 정수로 바꾸고 그 형식의
+// 범위로 자른다(NaN은 0). 32 bit의 위 끝은 float이 나타내는 그 아래의 가장 큰 정수다(uint
+// 4294967040, int 2147483520). 정수가 아닌 형식은 color 그대로다. 백엔드가 장치에 넘기기 전에
+// 부르므로 모든 백엔드의 결과가 같다.
+//
+// 사용 예:
+//   ResolveClearColor(PixelFormat::R8Uint, {300.7f, 0.0f, 0.0f, 0.0f}).r   // 255
+ROCKS_GRAPHICS_API ClearColor ResolveClearColor(PixelFormat format,
+                                                const ClearColor& color) noexcept;
+
 // 패스의 색 attachment 하나다(RenderTarget 텍스처의 mipLevel·slice 하나). 정수 형식의 clear는 값을
-// 그 형식으로 바꿔 쓴다. slice는 subresource slice(배열 층, cube 면 = cube × 6 + 면)이고 3D는 그
-// mip의 깊이 면 z다(IsAttachmentInRange, 텍스처 GX2 C부).
+// 그 형식으로 바꿔 쓴다(ResolveClearColor). slice는 subresource slice(배열 층, cube 면 = cube × 6 +
+// 면)이고 3D는 그 mip의 깊이 면 z다(IsAttachmentInRange, 텍스처 GX2 C부).
 //
 // resolveTarget이 null이 아니면 패스 끝(EndFrame)에 이 MSAA attachment를 표본 박스 평균으로 그
 // 텍스처의 resolveMipLevel·resolveSlice에 resolve한다(결정 R17의 attachment resolve). 대상은 1표본

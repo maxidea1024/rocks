@@ -770,9 +770,14 @@ bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bo
     }
 
     // 칸을 다 채운 때에 한 번만 알린다(위 loop는 다른 텍스처를 기다리는 동안 되풀이된다).
-    for (const AssetId texture : storage.textureAssets) {
+    // 새 판을 기다리는 칸은 RefillTextures가 그 새 판으로 정한다.
+    for (usize index = 0; index < storage.textureAssets.Size(); ++index) {
+        const AssetId texture = storage.textureAssets[index];
+        TextureShape& shape = storage.textureShapes[index];
         TextureRenderInfo info;
-        if (!texture.IsNull() && textures_.Find(texture, info) && !ReadsAsFloat(info)) {
+        if (!shape.waiting && !texture.IsNull() && textures_.Find(texture, info) &&
+            !ReadsAsFloat(info)) {
+            shape.reportedInteger = true;
             ReportIntegerTexture(material, texture);
         }
     }
@@ -843,10 +848,13 @@ bool MaterialRenderCache::RefillTextures(AssetId material, Version& version,
         }
 
         if (!ReadsAsFloat(info)) {
-            ReportIntegerTexture(material, texture);
+            if (!shape.reportedInteger) {
+                ReportIntegerTexture(material, texture);
+            }
+
             storage.textures[index] = render::RenderTextureRef{};
             storage.textureExtents[index] = render::RenderTextureExtent{};
-            shape = TextureShape{true, false, info.dimension};
+            shape = TextureShape{true, false, info.dimension, true};
             continue;
         }
 

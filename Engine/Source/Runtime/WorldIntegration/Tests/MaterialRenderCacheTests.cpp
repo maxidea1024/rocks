@@ -1,3 +1,4 @@
+#include "LogErrorCapture.h"
 #include "TextureRenderCacheTestSupport.h"
 
 #include <AssetRuntime/Tests/SavedEntriesPreparer.h>
@@ -1233,8 +1234,10 @@ TEST(WorldIntegration_MaterialRenderCacheRenderTargetReshape) {
 }
 
 // 정수 형식의 render target은 머티리얼의 칸에 묶지 않는다. 처음부터 정수여도, 실행 중에 정수로
-// 바뀌어도 그 칸은 비고, float 형식이 되면 다시 채운다.
+// 바뀌어도 그 칸은 비고, float 형식이 되면 다시 채운다. Error는 정수 형식이 될 때마다 하나다.
 TEST(WorldIntegration_MaterialRenderCacheIntegerRenderTarget) {
+    LogErrorCapture logs("WorldIntegration.Materials");
+    REQUIRE(logs.started);
     MaterialCacheRig rig;
     RenderTargetNode integer{TextureA};
     integer.format = RenderTargetTextureFormat::R32Uint;
@@ -1247,6 +1250,7 @@ TEST(WorldIntegration_MaterialRenderCacheIntegerRenderTarget) {
     CHECK(!ReadsAsFloat(rig.TextureOf(TextureA)));
     const SlotHandle none = render::RenderTextureRef{}.slot;
     CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == none);
+    CHECK(logs.Errors() == 1);
 
     const auto reshape = [&rig](RenderTargetTextureFormat format) noexcept {
         RenderTargetShape shape;
@@ -1262,13 +1266,61 @@ TEST(WorldIntegration_MaterialRenderCacheIntegerRenderTarget) {
     CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == readable.slot);
     CHECK(rig.InfoOf(TexturedMaterial).desc->textureExtents[0].x == 8);
 
+    CHECK(logs.Errors() == 1);
+
     REQUIRE(reshape(RenderTargetTextureFormat::R32Sint));
     CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == none);
     CHECK(rig.InfoOf(TexturedMaterial).desc->textureExtents[0].x ==
           render::RenderTextureExtent{}.x);
+    CHECK(logs.Errors() == 2);
+    // 정수 형식에서 정수 형식으로 바뀌면 다시 알리지 않는다.
+    REQUIRE(reshape(RenderTargetTextureFormat::R32Uint));
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == none);
+    CHECK(logs.Errors() == 2);
+    REQUIRE(reshape(RenderTargetTextureFormat::RGBA8));
+    CHECK(!(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == none));
+    CHECK(logs.Errors() == 2);
     rig.ReleaseRetired();
     REQUIRE(cache.Release(FixedId(TexturedMaterial)));
     CHECK(rig.textures->Count() == 0);
+}
+
+// 정수 형식으로 다시 저장한 render target을 기다리는 칸은 새 판이 온 뒤에 한 번만 알린다.
+TEST(WorldIntegration_MaterialRenderCacheWaitingIntegerRenderTarget) {
+    LogErrorCapture logs("WorldIntegration.Materials");
+    REQUIRE(logs.started);
+    RenderTargetNode saved{TextureA};
+    saved.format = RenderTargetTextureFormat::R32Uint;
+    MaterialCacheRig version;
+    REQUIRE(version.ready && version.AddRenderTarget(saved));
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready && rig.AddRenderTarget({TextureA}) &&
+            rig.AddTextureMaterial(TexturedMaterial, {TextureA}) &&
+            rig.AddTextureMaterial(OtherMaterial, {TextureA}) && rig.Start(true));
+    MaterialRenderCache& cache = *rig.materials;
+    REQUIRE(cache.Acquire(FixedId(TexturedMaterial)));
+    REQUIRE(rig.RunTexturedStart());
+    const SlotHandle none = render::RenderTextureRef{}.slot;
+    CHECK(!(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == none));
+    REQUIRE(cache.Acquire(FixedId(OtherMaterial)));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Save(version, {TextureA}));
+    (void)rig.textures->Update();
+    (void)cache.Update();
+    REQUIRE(rig.InfoOf(OtherMaterial).state == MaterialRenderState::Ready);
+    CHECK(rig.InfoOf(OtherMaterial).desc->textures[0].slot == none);
+    CHECK(cache.HasBlankTextures() && logs.Errors() == 0);
+
+    for (uint32 frame = 0; frame < 3; ++frame) {
+        REQUIRE(rig.RunFrame());
+        (void)rig.PublishAll();
+    }
+
+    CHECK(!ReadsAsFloat(rig.TextureOf(TextureA)) && !cache.HasBlankTextures());
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == none);
+    CHECK(rig.InfoOf(OtherMaterial).desc->textures[0].slot == none);
+    // 머티리얼마다 하나다.
+    CHECK(logs.Errors() == 2);
 }
 
 // 텍스처의 새 판을 준비하는 동안 처음 준비된 머티리얼은 그 칸을 비우고 Ready가 된다. 텍스처의 새

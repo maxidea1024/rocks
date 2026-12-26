@@ -139,8 +139,18 @@ Result<void> RecordingDevice::ClearRenderTexture(TextureHandle texture,
         return owner;
     }
 
-    if (!textures_.IsValid(texture.slot)) {
+    const TextureState* state = textures_.Find(texture.slot);
+    if (state == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (state->view || state->sampleCount > 1 ||
+        !graphics::HasTextureUsage(state->usage, graphics::TextureUsage::RenderTarget)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     if (clearRenderTextureError_ != ErrorCode::None) {
@@ -782,6 +792,7 @@ Result<TextureHandle> RecordingDevice::CreateTexture(const TextureDesc& desc,
     state.format = desc.format;
     state.sampleCount = desc.sampleCount;
     state.comparison = desc.sampler.comparison;
+    state.usage = desc.usage;
     auto reset = state.states.Reset(allocator_, mipLevels, slices, ResourceAccess::SrvGraphics);
     if (!reset) {
         return Result<TextureHandle>::Failure(reset.Error());

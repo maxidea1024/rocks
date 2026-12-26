@@ -27,7 +27,8 @@ VkAttachmentStoreOp StoreOf(StoreAction action) noexcept {
 
 } // namespace
 
-VkClearColorValue ClearValueOf(PixelFormat format, const ClearColor& clear) noexcept {
+VkClearColorValue ClearValueOf(PixelFormat format, const ClearColor& color) noexcept {
+    const ClearColor clear = ResolveClearColor(format, color);
     const float values[4] = {clear.r, clear.g, clear.b, clear.a};
     VkClearColorValue value = {};
     const PixelShaderType type = GetPixelFormatInfo(format).shaderType;

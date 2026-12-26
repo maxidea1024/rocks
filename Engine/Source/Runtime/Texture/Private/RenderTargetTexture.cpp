@@ -244,7 +244,7 @@ void ReadRenderTargetAddress(const RenderTargetTexture& texture, TextureDimensio
 }
 
 uint64 RenderTargetBytes(const RenderTargetTextureDesc& desc) noexcept {
-    if (CheckRenderTargetDesc(desc) != RenderTargetTextureIssue::None) {
+    if (!SizeFits(desc) || RenderTargetPixelFormat(desc.format) == graphics::PixelFormat::Unknown) {
         return 0;
     }
 
