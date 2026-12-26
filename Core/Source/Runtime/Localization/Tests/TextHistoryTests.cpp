@@ -3,6 +3,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Time/DateTime.h>
+#include <Core/Time/TimeSpan.h>
 #include <Localization/CodeTextId.h>
 #include <Localization/CodeTextRegistry.h>
 #include <Localization/Loc.h>
@@ -224,6 +225,102 @@ TEST(TextHistory_TimeArgumentsMatchGolden) {
     CHECK(Rejects(timePattern, ErrorCode::CorruptData));
 }
 
+// 기간 인자(표지 11)는 TimeSpan tick(i64)이고 모든 값이 맞다.
+TEST(TextHistory_DurationArgumentsMatchGolden) {
+    SystemAllocator allocator;
+    const Text one = Text::FromValue("{T}");
+    const Text some = Text::Format(one, {{"T", TimeSpan::FromTicks(0x0102030405060708)}});
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteTextHistory(some, bytes));
+    const uint8 golden[] = {4, 1, 3, 0, 0, 0, '{', 'T', '}', 1, 1, 'T', 11, 8, 7, 6, 5, 4, 3, 2, 1};
+    CHECK(SameBytes(bytes.View(), golden));
+    CheckRoundTrip(allocator, some);
+    const Text first =
+        Text::Format(one, {{"T", TimeSpan::FromTicks(NumericLimits<int64>::Lowest())}});
+    const Text last = Text::Format(one, {{"T", TimeSpan::FromTicks(NumericLimits<int64>::Max())}});
+    CheckRoundTrip(allocator, first);
+    CheckRoundTrip(allocator, last);
+    CHECK(!first.IsIdentical(last));
+    CHECK(!Text::Format(one, {{"T", TimeSpan()}})
+               .IsIdentical(Text::Format(one, {{"T", DateTime::MinValue()}})));
+
+    // 잘린 tick, 뿌리·pattern 자리의 기간.
+    for (usize size = 12; size < sizeof(golden); ++size) {
+        CHECK(Rejects(Span<const uint8>(golden, size), ErrorCode::CorruptData));
+    }
+
+    const uint8 root[] = {11, 0, 0, 0, 0, 0, 0, 0, 0};
+    const uint8 pattern[] = {4, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    CHECK(Rejects(root, ErrorCode::CorruptData));
+    CHECK(Rejects(pattern, ErrorCode::CorruptData));
+}
+
+// 금액 인자는 표지 12(코드 3 byte, f64)와 13(코드 3 byte, 단위 자릿수 u8, i64)이다.
+TEST(TextHistory_CurrencyArgumentsMatchGolden) {
+    SystemAllocator allocator;
+    auto real = TextCurrency::TryFromAmount(1.5, "EUR");
+    auto units = TextCurrency::TryFromMinorUnits(0x0102030405060708, 2, "USD");
+    REQUIRE(real && units);
+    const Text one = Text::FromValue("{P}");
+    const Text amount = Text::Format(one, {{"P", real.Value()}});
+    const Text exact = Text::Format(one, {{"P", units.Value()}});
+    uint8 amountGolden[] = {4,  1,   3,   0,   0, 0, '{', 'P', '}', 1, 1,    'P',
+                            12, 'E', 'U', 'R', 0, 0, 0,   0,   0,   0, 0xF8, 0x3F};
+    uint8 exactGolden[] = {4,   1,   3,   0, 0, 0, '{', 'P', '}', 1, 1, 'P', 13,
+                           'U', 'S', 'D', 2, 8, 7, 6,   5,   4,   3, 2, 1};
+    Array<uint8> bytes(allocator);
+    REQUIRE(WriteTextHistory(amount, bytes));
+    CHECK(SameBytes(bytes.View(), amountGolden));
+    bytes.Clear();
+    REQUIRE(WriteTextHistory(exact, bytes));
+    CHECK(SameBytes(bytes.View(), exactGolden));
+    CheckRoundTrip(allocator, amount);
+    CheckRoundTrip(allocator, exact);
+
+    // 코드·자릿수·종류·값이 다르면 다른 이력이다.
+    auto otherCode = TextCurrency::TryFromMinorUnits(0x0102030405060708, 2, "CAD");
+    auto otherDigits = TextCurrency::TryFromMinorUnits(0x0102030405060708, 3, "USD");
+    auto otherUnits = TextCurrency::TryFromMinorUnits(1, 2, "USD");
+    auto otherKind = TextCurrency::TryFromAmount(1.0, "USD");
+    REQUIRE(otherCode && otherDigits && otherUnits && otherKind);
+    CHECK(exact.IsIdentical(Text::Format(one, {{"P", units.Value()}})));
+    CHECK(!exact.IsIdentical(Text::Format(one, {{"P", otherCode.Value()}})));
+    CHECK(!exact.IsIdentical(Text::Format(one, {{"P", otherDigits.Value()}})));
+    CHECK(!exact.IsIdentical(Text::Format(one, {{"P", otherUnits.Value()}})));
+    CHECK(!exact.IsIdentical(Text::Format(one, {{"P", otherKind.Value()}})));
+    CHECK(!amount.IsIdentical(Text::Format(one, {{"P", 1.5}})));
+
+    // 실수 비트(NaN·음의 0)도 왕복한다.
+    auto nan = TextCurrency::TryFromAmount(platform::BitCast<double>(uint64{0x7FF8000000000001ull}),
+                                           "USD");
+    auto negativeZero = TextCurrency::TryFromAmount(-0.0, "USD");
+    REQUIRE(nan && negativeZero);
+    CheckRoundTrip(allocator, Text::Format(one, {{"P", nan.Value()}}));
+    CheckRoundTrip(allocator, Text::Format(one, {{"P", negativeZero.Value()}}));
+
+    // 잘린 byte, 뿌리·pattern 자리, 깨진 코드와 자릿수.
+    for (usize size = 12; size < sizeof(amountGolden); ++size) {
+        CHECK(Rejects(Span<const uint8>(amountGolden, size), ErrorCode::CorruptData));
+    }
+
+    for (usize size = 12; size < sizeof(exactGolden); ++size) {
+        CHECK(Rejects(Span<const uint8>(exactGolden, size), ErrorCode::CorruptData));
+    }
+
+    const uint8 amountRoot[] = {12, 'E', 'U', 'R', 0, 0, 0, 0, 0, 0, 0, 0};
+    const uint8 unitsRoot[] = {13, 'E', 'U', 'R', 2, 0, 0, 0, 0, 0, 0, 0, 0};
+    const uint8 unitsPattern[] = {4, 13, 'E', 'U', 'R', 2, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    CHECK(Rejects(amountRoot, ErrorCode::CorruptData));
+    CHECK(Rejects(unitsRoot, ErrorCode::CorruptData));
+    CHECK(Rejects(unitsPattern, ErrorCode::CorruptData));
+    amountGolden[14] = 'u';
+    CHECK(Rejects(amountGolden, ErrorCode::CorruptData));
+    exactGolden[16] = MaxTextNumberFractionDigits;
+    CHECK(CheckError(exactGolden) == ErrorCode::None);
+    exactGolden[16] = MaxTextNumberFractionDigits + 1;
+    CHECK(Rejects(exactGolden, ErrorCode::CorruptData));
+}
+
 TEST(TextHistory_RoundTripsEveryShape) {
     SystemAllocator allocator;
     CheckRoundTrip(allocator, Text::Integer(0));
@@ -349,12 +446,14 @@ TEST(TextHistory_RejectsMalformedBytes) {
     // 뿌리 자리의 잎·숫자 인자, 없는 표지, 남는 byte.
     const uint8 leafRoot[] = {1, 0, 0, 0, 0};
     const uint8 numberRoot[] = {6, 0, 0, 0, 0, 0, 0, 0, 0};
-    const uint8 unknownTag[] = {11, 0, 0, 0, 0, 0, 0, 0, 0};
+    const uint8 unknownTag[] = {14, 0, 0, 0, 0, 0, 0, 0, 0};
+    const uint8 unknownArgument[] = {4, 1, 0, 0, 0, 0, 1, 1, 'T', 14, 0, 0, 0, 0, 0, 0, 0, 0};
     const uint8 zeroTag[] = {0};
     const uint8 trailing[] = {5, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     CHECK(Rejects(leafRoot, ErrorCode::CorruptData));
     CHECK(Rejects(numberRoot, ErrorCode::CorruptData));
     CHECK(Rejects(unknownTag, ErrorCode::CorruptData));
+    CHECK(Rejects(unknownArgument, ErrorCode::CorruptData));
     CHECK(Rejects(zeroTag, ErrorCode::CorruptData));
     CHECK(Rejects(trailing, ErrorCode::CorruptData));
 

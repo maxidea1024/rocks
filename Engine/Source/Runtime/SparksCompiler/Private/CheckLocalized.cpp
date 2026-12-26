@@ -290,7 +290,7 @@ ExpressionValue TypeChecker::CheckLoc(const CheckContext& context, uint32 node,
         const bool optional = IsOptional(valueType);
         const bool number = !optional && Numeric(valueType).kind != NumericKind::None;
         const bool text = !optional && (IsLanguage(valueType, "Text") || valueType == stringType_);
-        // 날짜·시각 자리에 넘길 값 타입이 언어에 없다(현지화 5.7절).
+        // 날짜·시각·기간·금액 자리에 넘길 값 타입이 언어에 없다(현지화 5.7절·5.8절).
         bool fits = false;
         StringView rule = "A date or time place takes a date, which scripts do not have yet.";
         if (use == TextArgumentUse::Number) {
@@ -302,6 +302,10 @@ ExpressionValue TypeChecker::CheckLoc(const CheckContext& context, uint32 node,
         } else if (use == TextArgumentUse::Any) {
             fits = number || text;
             rule = "A place takes a number, a Text or a string.";
+        } else if (use == TextArgumentUse::Duration) {
+            rule = "A duration place takes a duration, which scripts do not have yet.";
+        } else if (use == TextArgumentUse::Currency) {
+            rule = "A currency place takes an amount of money, which scripts do not have yet.";
         }
 
         if (!fits) {

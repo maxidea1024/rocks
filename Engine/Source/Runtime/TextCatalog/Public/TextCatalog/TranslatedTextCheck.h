@@ -14,12 +14,17 @@
 
 namespace rocks {
 
-// 원문 항목 args 선언의 형식이다(Docs/Design/Localization 7.2절 — "number"·"text"·"date").
+// 원문 항목 args 선언의 형식이다(Docs/Design/Localization 7.2절 — "number"·"text"·"date"·
+// "duration"·"currency").
 enum class TextArgumentKind : uint8 {
     Number,
     Text,
     // 날짜·시각이다(date·time 자리 — 5.7절).
-    Date
+    Date,
+    // 기간이다(duration 자리 — 5.8절).
+    Duration,
+    // 통화가 붙은 금액이다(number의 currency 자리 — 5.8절).
+    Currency
 };
 
 // 선언 글자다(원문 언어 파일의 args 값, 내보낸 파일의 인자 설명).
@@ -32,6 +37,10 @@ constexpr StringView TextArgumentKindName(TextArgumentKind kind) noexcept {
         return "number";
     case TextArgumentKind::Date:
         return "date";
+    case TextArgumentKind::Duration:
+        return "duration";
+    case TextArgumentKind::Currency:
+        return "currency";
     case TextArgumentKind::Text:
         break;
     }
@@ -46,7 +55,8 @@ constexpr StringView TextArgumentKindName(TextArgumentKind kind) noexcept {
 //   if (!FindTextArgumentKind(value.GetString(), kind)) { ... }
 constexpr bool FindTextArgumentKind(StringView name, TextArgumentKind& out) noexcept {
     constexpr TextArgumentKind Kinds[] = {TextArgumentKind::Number, TextArgumentKind::Text,
-                                          TextArgumentKind::Date};
+                                          TextArgumentKind::Date, TextArgumentKind::Duration,
+                                          TextArgumentKind::Currency};
     for (const TextArgumentKind kind : Kinds) {
         if (name == TextArgumentKindName(kind)) {
             out = kind;
@@ -64,11 +74,34 @@ constexpr TextArgumentUse TextArgumentUseOf(TextArgumentKind kind) noexcept {
         return TextArgumentUse::Number;
     case TextArgumentKind::Date:
         return TextArgumentUse::DateTime;
+    case TextArgumentKind::Duration:
+        return TextArgumentUse::Duration;
+    case TextArgumentKind::Currency:
+        return TextArgumentUse::Currency;
     case TextArgumentKind::Text:
         break;
     }
 
     return TextArgumentUse::Text;
+}
+
+// 서식 자리의 쓰임을 선언하는 형식이다(TextArgumentUseOf의 반대). Any({Name}만 쓴 인자)는 Text다.
+constexpr TextArgumentKind TextArgumentKindOf(TextArgumentUse use) noexcept {
+    switch (use) {
+    case TextArgumentUse::Number:
+        return TextArgumentKind::Number;
+    case TextArgumentUse::DateTime:
+        return TextArgumentKind::Date;
+    case TextArgumentUse::Duration:
+        return TextArgumentKind::Duration;
+    case TextArgumentUse::Currency:
+        return TextArgumentKind::Currency;
+    case TextArgumentUse::Any:
+    case TextArgumentUse::Text:
+        break;
+    }
+
+    return TextArgumentKind::Text;
 }
 
 // args 선언 하나다.
