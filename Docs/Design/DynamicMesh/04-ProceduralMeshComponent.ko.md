@@ -157,7 +157,38 @@ C++은 이름공간 함수로 낸다. 컴포넌트를 받는 함수는 `World`�
 
 ## 4.7 편집기 변환(DM7)
 
-Strata의 Details에 "정적 메시로 저장" 단추를 둔다(UE `ProceduralMeshComponentDetails`). 구간을 `MeshSource`로 옮겨 정적 메시 에셋을 만든다. UV 넷, 색, 법선·접선, 구간마다 머티리얼 슬롯, 볼록 충돌을 옮긴다. 법선과 접선은 다시 계산하지 않는다. 이름과 폴더는 에셋 저장 대화 상자에서 고른다.
+절차 메시 컴포넌트의 지금 모양을 정적 메시 에셋으로 저장한다(UE `ProceduralMeshComponentDetails`의 "Create StaticMesh"). 컴포넌트는 그대로 둔다. 예: 스크립트로 만든 바위 모양이 마음에 들면 에셋으로 저장해 여러 레벨에 놓는다.
+
+에디터 모듈 `EditorProceduralMesh`(`Engine/Source/Editor/EditorProceduralMesh`)에 둔다(UE `ProceduralMeshComponentEditor`). Strata가 다른 에디터 기능 모듈과 같이 실행 중에 싣는다. 런타임 모듈은 메시 원본 형식을 모른다.
+
+**DM7a: 값 옮기기**
+
+`StaticMeshDraft`가 컴포넌트에서 읽은 값(메시 원본, 슬롯, 충돌)을 담는다. `ReadStaticMeshDraft(component, draft)`가 채우고 `WriteStaticMeshDraft(draft, args)`가 새 `StaticMesh` 객체에 쓴다. 둘로 나누면 이름을 묻기 전에 옮길 것이 있는지 알 수 있고, 창 없이 시험할 수 있다.
+
+| 컴포넌트 | 정적 메시 |
+|---|---|
+| 구간의 정점 | 정점 하나와 코너 하나. 위치가 같은 정점을 합치지 않는다(UE와 같다) |
+| 법선·접선·접선 뒤집기 | 코너 `Normal`·`Tangent`·`BinormalSign`(뒤집으면 −1). 빌드가 다시 계산하지 않게 `recomputeNormals`·`recomputeTangents`를 끈다 |
+| 색(sRGB 8비트) | 코너 `Color`(선형) |
+| UV 넷 | 코너 `TexCoord`. 끝에서부터 값이 모두 0인 채널은 뺀다. UV0은 늘 있다 |
+| 머티리얼 | 슬롯. 머티리얼과 충돌 여부가 같은 구간은 슬롯 하나를 나눠 쓴다. 슬롯 이름은 `Section0`처럼 그 슬롯을 처음 쓴 구간의 번호다 |
+| `collisionEnabled` | 섹션 정보 `enableCollision` |
+| 볼록체 | 단순 충돌의 볼록 형상 |
+| `useComplexAsSimpleCollision` | 참이면 `complexity`가 `ComplexAsSimple`, 거짓이면 `Default` |
+
+- 비었거나 쓸 수 없는 구간(4.1절)과 부피 없는 볼록체는 뺀다. 쓸 수 없는 것을 뺐으면 Warning이다. 옮길 삼각형이 하나도 없으면 `NotFound`다.
+- 숨긴 구간도 옮긴다. 정적 메시에는 구간을 숨기는 값이 없다(UE와 같다).
+- 정점은 컴포넌트 공간 그대로다. 컴포넌트의 배율과 위치는 굽지 않는다(UE와 같다). 저장한 에셋을 같은 자리에 같은 배율로 놓으면 겹친다.
+- 라이트맵 UV는 빌드가 만든다. 원본은 UV0이고, 넣는 채널은 옮긴 UV 채널 바로 다음이다(DMD23).
+- 머티리얼 참조를 열 수 없으면 그 슬롯을 비우고 Warning이다. 에셋은 만든다.
+
+**DM7b: 단추와 대화 상자**
+
+- Details의 "Procedural Mesh" 범주에 "Create Static Mesh" 단추 하나를 둔다. 여럿을 골랐으면 처음 것을 쓴다(UE와 같다). 클래스 기본값을 고치는 화면처럼 World에 없는 컴포넌트면 끈다.
+- 누르면 먼저 값을 읽는다. 옮길 것이 없으면 까닭을 대화 상자로 알리고 끝난다.
+- 이어서 경로 대화 상자(`ShellAssetBrowsing::OpenPathDialog`, 이름 방식)를 연다. 제목은 "Choose New Static Mesh Location", 처음 폴더는 `/Game/Meshes`(없으면 `/Game`), 처음 이름은 `ProcMesh`에서 시작하는 빈 이름이다.
+- OK면 그 경로가 비었는지 다시 보고 `EditorAssetSession::CreateAsset`으로 만든다. 이미 있는 경로면 만들지 않고 알린다. 말없이 다른 이름을 붙이지 않는다.
+- 만들기는 에셋 작업이라 레벨의 되돌리기 기록에 들어가지 않는다. 실패는 대화 상자로 알린다.
 
 ## 4.8 시험
 
@@ -171,4 +202,5 @@ Strata의 Details에 "정적 메시로 저장" 단추를 둔다(UE `ProceduralMe
 - navmesh: 만든 메시 위에 길이 생기고, 비우면 사라진다.
 - 자르기: 두 조각의 부피와 충돌, `cap` 셋, 머티리얼, 축척과 회전이 있는 컴포넌트, 빈 조각, 도중 할당 실패 뒤에 원본이 그대로인 것.
 - 정적 메시: 배치마다(UV 0–8 채널, half·float, byte·short 접선, 색 순서 둘, 16·32비트 번호) 쓴 값이 그대로 나온다. 구간은 쓰는 정점만 담는다. 컴포넌트 복사는 쿠킹한 패키지로 구간·볼록체·머티리얼·충돌과 오류마다 대상이 그대로인 것을 본다.
+- 편집기 변환: 만든 원본이 메시 원본 검사를 통과한다. 옮긴 값이 표와 같다(법선·뒤집은 접선·색·쓰지 않는 UV 채널·합친 슬롯·충돌 설정). 저장하고 다시 연 에셋을 빌드하면 삼각형과 슬롯이 컴포넌트와 같다. 빈 컴포넌트, 이미 있는 경로, 열 수 없는 머티리얼을 본다.
 - 비동기: 작업 스레드 하나를 시험 접점(`ProceduralMeshCookTestHooks`)으로 붙잡아 끝나는 때를 정한다. 앞 형상으로 충돌하기, 여러 번 바꿔도 작업 하나, 도는 동안의 편집·위치·배율 변경, 끄기, 되돌리기, 없애기, World 닫기, 멈춘 World, 한 번에 보내는 수, 작업 실패와 보내기 실패, 스케줄러가 없을 때를 본다.
