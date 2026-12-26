@@ -23,6 +23,8 @@ Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
         return Out::Failure(ErrorCode::OutOfMemory);
     }
 
+    const graphics::ResourceAccess access = shaders.compute ? graphics::ResourceAccess::SrvCompute
+                                                            : graphics::ResourceAccess::SrvGraphics;
     uint32 textureCount = 0;
     for (usize slot = 0; slot < material.textures.Size(); ++slot) {
         // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
@@ -42,7 +44,7 @@ Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
         }
 
         if (!seen) {
-            accesses.Texture(texture.Value(), graphics::ResourceAccess::SrvGraphics);
+            accesses.Texture(texture.Value(), access);
             if (auto pushed = declared.TryPushBack(texture.Value()); !pushed) {
                 return Out::Failure(pushed.Error());
             }
@@ -51,22 +53,22 @@ Result<const MaterialDraw*> RendererGpu::RecordMaterialDraw(
         for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
             const uint32 bindSlot = shaders.textureSlots[slot * MaterialStageCount + stage];
             if (bindSlot != NoMaterialBindingSlot) {
-                textures.Value()[textureCount++] =
-                    MaterialTextureBinding{MaterialStages[stage], bindSlot, texture.Value()};
+                textures.Value()[textureCount++] = MaterialTextureBinding{
+                    MaterialBindStage(shaders.compute, stage), bindSlot, texture.Value()};
             }
         }
     }
 
     uint32 sparseVolumeCount = 0;
     if (auto appended = AppendMaterialSparseVolumeBindings(
-            graph, accesses, graphics::ResourceAccess::SrvGraphics, material, shaders, 0,
-            textures.Value().Data(), textureCount, sparseVolumes.Value().Data(), sparseVolumeCount,
-            &declared);
+            graph, accesses, access, material, shaders, 0, textures.Value().Data(), textureCount,
+            sparseVolumes.Value().Data(), sparseVolumeCount, &declared);
         !appended) {
         return Out::Failure(appended.Error());
     }
 
     MaterialDraw& bound = *draw.Value();
+    bound.compute = shaders.compute;
     bound.slotMap = shaders.slotMap;
     bound.resourceMap = shaders.resourceMap.Get();
     bound.constants = material.constants;

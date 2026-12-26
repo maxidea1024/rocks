@@ -15,6 +15,7 @@
 #include <Platform/File.h>
 #include <RenderBase/UtilityShaderTypes.h>
 #include <RendererShaders/PolyteShaderTypes.h>
+#include <RendererShaders/RaySceneShaderTypes.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -165,8 +166,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // Polyte 셰이딩 준비 타입 다섯(6.2.2절 PY7b)과 Overdraw·Fallback 타입 넷(6.5절 PY10b)이
     // 더해졌다.
     // 지형 voxel화 CS(머티리얼 — 45.2.12절 TNR1d3c)가 더해졌다.
-    // Radia의 하드웨어 광선 추적 CS 둘(RayScene 5.3절 RT4)이 더해졌다.
-    REQUIRE(types.Size() == 463);
+    // Radia의 하드웨어 광선 추적 CS 둘(RayScene 5.3절 RT4)과 움직이는 표면의 정점 CS(RayScene
+    // 4.7절 RT5a)가 더해졌다.
+    REQUIRE(types.Size() == 464);
     // 굽기 CS는 형식 퍼뮤테이션 셋(R16Float·R11G11B10Float·RGBA16Float)인 머티리얼 타입이고,
     // preshaded CS 둘은 단일 산란 layout을 쓰는 엔진 타입이다.
     const shader::ShaderTypeDesc* bake = FindType("HeterogeneousVolumeBakeMaterialCompute");
@@ -1109,6 +1111,48 @@ TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
     }
 }
 
+// 움직이는 표면의 정점 CS는 WPO를 쓰는 Surface 머티리얼과 엔진 기본 머티리얼만, 메시 정점 입력마다,
+// 광선 추적을 쓰는 형식에서만 컴파일한다(Docs/Design/RayScene 4.7절).
+TEST(RendererShaders_RayVertexDeformCompilesForMovingMeshes) {
+    const shader::ShaderTypeDesc* type = FindType(render::RayVertexDeformComputeType.name);
+    REQUIRE(type != nullptr);
+    CHECK(type->stage == shader::ShaderStageCompute);
+    MaterialShaderTraits still(manager_test::TestAllocator());
+    still.shadingModels = Bit(ShadingModel::DefaultLit);
+    MaterialShaderTraits waving(manager_test::TestAllocator());
+    waving.shadingModels = Bit(ShadingModel::DefaultLit);
+    waving.usesWpo = true;
+    MaterialShaderTraits decal(manager_test::TestAllocator());
+    decal.domain = MaterialDomain::DeferredDecal;
+    decal.usesWpo = true;
+    for (const StringView format : {StringView("D3D12_SM6"), StringView("VULKAN_SM5"),
+                                    StringView("D3D11_SM5"), StringView("GLES31_PC")}) {
+        const shader::ShaderFormatFacts facts = FormatFacts(format);
+        const bool rays = (facts.features & shader::ShaderFeatureRayQuery) != 0;
+        CHECK(rays == (format == StringView("D3D12_SM6") || format == StringView("VULKAN_SM5")));
+        CHECK(shader::ShaderTypeAvailableInFormat(*type, facts) == rays);
+    }
+
+    const shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
+    usize inputs = 0;
+    for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+        const bool mesh = input.id == render::StaticMeshVertexInputName.hash ||
+                          input.id == render::SkinnedMeshVertexInputName.hash ||
+                          input.id == render::SkinnedMeshMorphVertexInputName.hash ||
+                          input.id == render::SkinnedMeshClothVertexInputName.hash;
+        const auto compiles = [&](const MaterialShaderTraits& traits) noexcept {
+            const Array<uint8> bytes = TraitsBytes(traits);
+            return input.shouldCompile(*type, 0, facts) &&
+                   type->materialShouldCompile(bytes.View(), input.id, 0, facts);
+        };
+        inputs += mesh ? 1u : 0u;
+        CHECK(compiles(waving) == mesh);
+        CHECK(!compiles(still) && !compiles(decal));
+    }
+
+    CHECK(inputs == 4);
+}
+
 // Polyte 정점 입력은 base pass 넷, 머티리얼 래스터 둘, 머티리얼 velocity 둘, 머티리얼 그림자 둘,
 // custom depth·집기·선택 넷, Radia 카드 둘만, 64 bit 이미지가 있는 형식의 Deferred 경로에서만
 // 컴파일한다(Polyte 6.2.3절).
@@ -1665,6 +1709,8 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
     constexpr usize CardCaptureTypes = 2;
     // 엔진 기본 머티리얼의 velocity VS·PS는 지형 정점 입력에 없다(53.5절 FU5).
     constexpr usize DefaultVelocityTypes = 2;
+    // 엔진 기본 머티리얼은 움직이는 표면의 정점 CS(RayScene 4.7절)도 메시 정점 입력마다 갖는다.
+    constexpr usize DefaultRayDeformTypes = 1;
     constexpr uint64 Bundle = 7;
     for (const auto& expected : cases) {
         shader::ShaderFormatFacts facts = FormatFacts("D3D12_SM6");
@@ -1698,9 +1744,10 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
             render::RendererShaderTypes(), render::RendererVertexInputTypes(), facts,
             defaultBytes.View(), Bundle, false, defaults));
         CHECK(countOf(defaults.View(), render::StaticMeshVertexInputName.hash) ==
-              expected.defaultCount + DefaultVelocityTypes + CardCaptureTypes);
+              expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes +
+                  CardCaptureTypes);
         CHECK(countOf(defaults.View(), render::SkinnedMeshVertexInputName.hash) ==
-              expected.defaultCount + DefaultVelocityTypes);
+              expected.defaultCount + DefaultVelocityTypes + DefaultRayDeformTypes);
         CHECK(countOf(defaults.View(), render::TerrainVertexInputName.hash) ==
               expected.defaultCount);
         CHECK(countOf(defaults.View(), render::PolyteVertexInputName.hash) ==

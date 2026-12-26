@@ -5555,6 +5555,12 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             }
         }
 
+        // 광선 추적 장면의 움직이는 정점(Docs/Design/RayScene 4.7절)이다. 셰이더가 없으면 쓸 때
+        // 알린다.
+        if (!meshless && (traits.engineDefaultMaterial || RayVertexDeformNeeded(traits))) {
+            return PrepareRayDeformPass(*found, meshInput, textureCount, *target);
+        }
+
         return nullptr;
     };
 
@@ -7214,13 +7220,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     const Span<const RenderViewResult> views = frameViews;
     Array<ImportedBuffer> imported(*allocator_);
     Array<ImportedTexture> importedTextures(*allocator_);
-    // 광선 추적 장면이다(Docs/Design/RayScene 4.4절 — GPU Scene 뒤, 이것을 읽는 첫 pass 앞).
-    if (auto prepared = rayScenes_.Prepare(sceneFrame, renderer_->RayScenes(), scene,
-                                           renderer_->Meshes(), instanceDataView.Value(), imported);
-        stopsScene(prepared)) {
-        return prepared;
-    }
-
     // 지형 그리기 기록 문맥과 진단 목록이다(45.2.10절 TNR1b3b2).
     TerrainDrawFrame terrainDraw;
     terrainDraw.device = &device;
@@ -7357,6 +7356,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         parameters->systemTextures.perlinNoiseGradient.texture = gradient.Value();
         parameters->systemTextures.perlinNoise3D.texture = volume.Value();
+    }
+
+    // 광선 추적 장면이다(Docs/Design/RayScene 4.4절 — morph와 천 뒤, 이것을 읽는 첫 pass 앞).
+    if (auto prepared = PrepareRayScene(sceneFrame, scene, *renderScene, buffers, *parameters,
+                                        imported, importedTextures);
+        stopsScene(prepared)) {
+        return prepared;
     }
 
     // 메시 pass(그림자·capture 포함)가 그 텍스처 둘을 읽는다고 선언한다(21.13절 — 선언하지 않은

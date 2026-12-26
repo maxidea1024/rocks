@@ -19,6 +19,7 @@ class GpuScene;
 class RenderMaterialTable;
 class RenderMeshTable;
 class RenderScene;
+struct RenderMesh;
 
 // 장면의 인스턴스 하나를 광선 추적에 넣는 방식이다(Docs/Design/RayScene 1.4절).
 struct RayInstanceTraits {
@@ -30,11 +31,26 @@ struct RayInstanceTraits {
     bool forceNonOpaque = false;
 };
 
+// 인스턴스의 정점을 어디서 얻는가다(4.7절).
+enum class RaySurfaceKind : uint8 {
+    // 장면에 넣지 않는다.
+    None,
+    // 메시의 BLAS를 나눠 쓴다.
+    Shared,
+    // 자기 BLAS에 프레임마다 정점을 다시 쓴다.
+    Deformed
+};
+
 // 광선 추적 장면을 만드는 view 하나다.
 struct RaySceneViewDesc {
     ViewId view;
     Vec3d origin;
 };
+
+// 행의 정점을 어디서 얻을지 정한다. 구획 기록이 행마다 하나라서 view마다 다르게 정하지 않는다.
+ROCKS_RENDERER_API RaySurfaceKind RaySurfaceOf(const RenderScene& scene, uint32 row,
+                                               Span<const RaySceneViewDesc> views,
+                                               const RaySceneSettings& settings) noexcept;
 
 // view의 TLAS에 넣을 인스턴스 하나다. BLAS가 아직 없을 수 있다(GPU 쪽이 거른다).
 struct RayInstanceCandidate {
@@ -55,7 +71,7 @@ struct RaySceneViewInstances {
 };
 
 // 장면 하나의 광선 추적 인스턴스와 구획 테이블이다(Docs/Design/RayScene 4.2·4.3절, UE
-// RayTracingInstanceCulling·RayTracingInstanceMask). 정적 메시 행만 넣는다.
+// RayTracingInstanceCulling·RayTracingInstanceMask). 정적 메시와 skinned 메시 행을 넣는다.
 //
 // 사용 예(장면 적용, GPU Scene 갱신 뒤):
 //   instances.Update(scene, gpuScene, meshes, materials, geometries, views, settings, frame);
@@ -106,11 +122,18 @@ private:
         uint64 geometrySerial = 0;
         ElementRange records;
         RayInstanceTraits traits;
+        // 움직이는 표면의 자기 BLAS와, 그것을 요청한 때의 generation이다.
+        RayDeformedGeometryRef deformed;
+        uint32 deformedGeneration = 0;
     };
 
     Result<void> RefreshRow(const RenderScene& scene, const RenderMeshTable& meshes,
                             const RenderMaterialTable& materials, const RayGeometry& geometry,
                             uint32 row) noexcept;
+    Result<uint32> RequestGeometry(const RenderScene& scene, RenderMeshId meshId,
+                                   const RenderMesh& mesh, RayGeometryCache& geometries,
+                                   RaySurfaceKind surface, uint32 row, uint32 gpuRow,
+                                   uint64 frame) noexcept;
     void FreeRecords(Row& row) noexcept;
 
     Array<Row> rows_;

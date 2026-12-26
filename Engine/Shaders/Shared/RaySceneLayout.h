@@ -41,6 +41,29 @@ ROCKS_RAY_SCENE_CONSTANT RayInstanceRowMask = 16777215u;
 // 채운 인스턴스 하나의 byte다.
 ROCKS_RAY_SCENE_CONSTANT RayInstanceBytes = 64u;
 
+// ---- 움직이는 표면의 정점 레코드(CPU → RayVertexDeform.rsf, 4.7절): dispatch마다 uint4 일곱 ----
+// 0 = (GPU Scene 행, 첫 정점, 정점 수, 첫 정점을 쓰는 byte), 그 뒤 여섯은 정점 입력 location 둘씩
+// (첫 byte, stride | 형식 << 16)이다. 형식 0은 stream이 없는 location이다.
+ROCKS_RAY_SCENE_CONSTANT RayDeformRecordUint4Count = 7u;
+ROCKS_RAY_SCENE_CONSTANT RayDeformStreamsUint4 = 1u;
+ROCKS_RAY_SCENE_CONSTANT RayDeformLocationCount = 12u;
+ROCKS_RAY_SCENE_CONSTANT RayDeformStrideMask = 65535u;
+// 쓴 정점 하나의 byte다(local 위치 float3).
+ROCKS_RAY_SCENE_CONSTANT RayDeformPositionBytes = 12u;
+// 셰이더가 푸는 정점 형식이다. 값은 GraphicsTypes VertexFormat과 같다.
+ROCKS_RAY_SCENE_CONSTANT RayDeformFormatFloat2 = 2u;
+ROCKS_RAY_SCENE_CONSTANT RayDeformFormatFloat3 = 3u;
+ROCKS_RAY_SCENE_CONSTANT RayDeformFormatFloat4 = 4u;
+ROCKS_RAY_SCENE_CONSTANT RayDeformFormatByte4Snorm = 5u;
+ROCKS_RAY_SCENE_CONSTANT RayDeformFormatUByte4 = 6u;
+ROCKS_RAY_SCENE_CONSTANT RayDeformFormatUByte4Unorm = 7u;
+ROCKS_RAY_SCENE_CONSTANT RayDeformFormatBgra8Unorm = 8u;
+ROCKS_RAY_SCENE_CONSTANT RayDeformFormatShort4Snorm = 12u;
+ROCKS_RAY_SCENE_CONSTANT RayDeformFormatHalf2 = 13u;
+ROCKS_RAY_SCENE_CONSTANT RayDeformFormatHalf4 = 14u;
+ROCKS_RAY_SCENE_CONSTANT RayDeformFormatUShort4 = 16u;
+ROCKS_RAY_SCENE_CONSTANT RayDeformFormatUShort4Unorm = 18u;
+
 // ---- 시각화의 종류(RenderData RaySceneVisualization과 같은 값) ----
 ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeNormals = 1u;
 ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeInstances = 2u;
@@ -51,8 +74,11 @@ ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeMasks = 5u;
 // ---- 한 그룹의 스레드 수 ----
 ROCKS_RAY_SCENE_CONSTANT RayTriangleGroupSize = 64u;
 ROCKS_RAY_SCENE_CONSTANT RayInstanceGroupSize = 64u;
+ROCKS_RAY_SCENE_CONSTANT RayDeformGroupSize = 64u;
 
 ROCKS_SHADER_STATIC_ASSERT(RayInstanceRowMask == (1u << 24u) - 1u, "the instance id has 24 bits");
+ROCKS_SHADER_STATIC_ASSERT(RayDeformRecordUint4Count == RayDeformStreamsUint4 + RayDeformLocationCount / 2u,
+                           "a deform record holds two locations per uint4");
 
 #undef ROCKS_RAY_SCENE_CONSTANT
 #if !defined(ROCKS_SHADER_MODEL_MAJOR)

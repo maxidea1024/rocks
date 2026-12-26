@@ -4,6 +4,18 @@
 
 namespace rocks::render {
 
+// 켜진 WPO가 있는 정적 메시를 넣는 방식이다(4.7절, r.RayTracing.Geometry.StaticMeshes.WPO).
+enum class RayWorldOffsetMode : uint8 {
+    // 넣지 않는다.
+    Exclude = 0,
+    // 인스턴스마다 변위를 평가한다.
+    Evaluate = 1,
+    // 변위가 없는 모양을 넣는다.
+    Undeformed = 2
+};
+
+inline constexpr int32 RayWorldOffsetModeCount = 3;
+
 // 광선 추적 장면의 설정이다(Docs/Design/RayScene 4.5절 — CVar render.ray_scene.*).
 struct RaySceneSettings {
     // 거짓이면 장면을 만들지 않고 모든 기능이 거리장 추적으로 간다.
@@ -17,6 +29,12 @@ struct RaySceneSettings {
     uint32 buildTrianglesPerFrame = 2000000;
     // 장면(TLAS)을 추적 속도보다 빌드 속도를 앞세워 만든다.
     bool fastBuild = false;
+    // skinned 메시를 넣는다.
+    bool skinnedMeshes = true;
+    RayWorldOffsetMode worldOffset = RayWorldOffsetMode::Evaluate;
+    // 카메라에서 이 거리(cm)에 경계 구의 반지름을 더한 것보다 먼 WPO 메시는 변위가 없는 모양이다.
+    // 0이면 거리로 가르지 않는다(r.RayTracing.Geometry.StaticMeshes.WPO.CullingRadius).
+    double worldOffsetRadius = 12000.0;
 
     bool operator==(const RaySceneSettings&) const noexcept = default;
 };

@@ -1120,6 +1120,11 @@ struct alignas(16) MeshPassParameters {
     TranslucentShadowResources translucentShadow;
     // 후처리 머티리얼 입력(Renderer 51.9.6절 PP6c — PostMaterialPixel만 묶어 읽는다)이다.
     PostMaterialResources postMaterial;
+    // 광선 추적 장면의 움직이는 정점(Docs/Design/RayScene 4.7절)이다: 메시의 정점 버퍼(raw)와
+    // dispatch 레코드(Shared/RaySceneLayout.h). RayVertexDeformCompute만 묶는다(이름 테이블이
+    // Forward+ 광원 slot 둘을 이것으로 바꾼다).
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayDeformVertices;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayDeformRecords;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE

@@ -37,6 +37,11 @@ constexpr double SkinnedSceneMismatchFraction = 0.01;
 constexpr rocks::uint32 SkinnedSceneMinCovered = 1000;
 constexpr rocks::uint32 SkinnedSceneMinMoved = 300;
 constexpr double SkinnedSceneMovedDepth = 1.0e-4;
+// 광선 법선 화면(0–1)의 허용과, 다른 자세와 달라야 하는 픽셀의 하한이다.
+constexpr double SkinnedSceneRayTolerance = 0.02;
+constexpr rocks::uint32 SkinnedSceneMinRayMoved = 100;
+// GPU run은 기둥과 WPO 평면의 BLAS를 프레임마다 갱신한다.
+constexpr rocks::uint32 SkinnedSceneRayUpdates = 2;
 constexpr rocks::uint32 SkinnedSceneTenBitMax = 1023;
 constexpr rocks::uint32 SkinnedSceneTenBits = 10;
 // velocity 비교 허용 오차(viewport UV — 렌더러 self-test 장면 C와 같다)와 움직인 기둥 픽셀
@@ -420,6 +425,65 @@ void SkinSkinnedSceneVertex(const SkinnedSceneVertex& vertex,
     tangent = t * (1.0 / t.Length());
 }
 
+namespace {
+
+// 광선이 본 기둥과 WPO 평면을 CPU run과 견준다(Docs/Design/RayScene 6장 RT5a). GPU run의 BLAS는
+// 머티리얼 셰이더가 쓴 정점이고 CPU run의 BLAS는 옮겨 둔 정적 메시다. bind는 기둥의 모양이 다른
+// run이다. 광선을 쏘지 못하는 장치면 모두 비어 있다.
+void CheckSkinnedRays(const char* label, const SkinnedSceneReadback& gpu,
+                      const SkinnedSceneReadback& cpu, const SkinnedSceneReadback& bind,
+                      SkinnedSceneCheck check) noexcept {
+    if (gpu.rays.IsEmpty() && cpu.rays.IsEmpty() && bind.rays.IsEmpty()) {
+        return;
+    }
+
+    const rocks::usize pixels = static_cast<rocks::usize>(gpu.size.x) * gpu.size.y;
+    const rocks::usize bytes = pixels * 8;
+    const bool ready =
+        gpu.rays.Size() == bytes && cpu.rays.Size() == bytes && bind.rays.Size() == bytes;
+    check(ready, "scene W ray images read back");
+    if (!ready) {
+        return;
+    }
+
+    const auto differs = [](const SkinnedSceneReadback& a, const SkinnedSceneReadback& b,
+                            rocks::usize pixel) noexcept {
+        bool different = false;
+        for (int channel = 0; channel < 3; ++channel) {
+            different = different || rocks::math::Abs(HalfAt(a.rays, pixel * 4 + channel) -
+                                                      HalfAt(b.rays, pixel * 4 + channel)) >
+                                         SkinnedSceneRayTolerance;
+        }
+
+        return different;
+    };
+    rocks::uint32 covered = 0;
+    rocks::uint32 moved = 0;
+    rocks::uint32 mismatch = 0;
+    for (rocks::usize pixel = 0; pixel < pixels; ++pixel) {
+        bool hit = false;
+        for (int channel = 0; channel < 3; ++channel) {
+            hit = hit || HalfAt(cpu.rays, pixel * 4 + channel) > SkinnedSceneRayTolerance;
+        }
+
+        covered += hit ? 1u : 0u;
+        moved += differs(gpu, bind, pixel) ? 1u : 0u;
+        mismatch += differs(gpu, cpu, pixel) ? 1u : 0u;
+    }
+
+    printf("    scene W %s rays: covered %u, moved %u, mismatches %u, updated geometries %u "
+           "(CPU %u)\n",
+           label, covered, moved, mismatch, gpu.updatedGeometries, cpu.updatedGeometries);
+    check(covered >= SkinnedSceneMinCovered && moved >= SkinnedSceneMinRayMoved,
+          "scene W rays see the deformed column");
+    check(mismatch <= static_cast<rocks::uint32>(covered * SkinnedSceneMismatchFraction),
+          "scene W rays see the same surfaces as the CPU deformed meshes");
+    check(gpu.updatedGeometries == SkinnedSceneRayUpdates && cpu.updatedGeometries == 0,
+          "scene W updates one ray geometry per deforming instance");
+}
+
+} // namespace
+
 void CheckSkinnedScene(const char* label, const SkinnedSceneReadback& gpu,
                        const SkinnedSceneReadback& cpu, const SkinnedSceneReadback& bind,
                        SkinnedSceneCheck check) noexcept {
@@ -493,6 +557,8 @@ void CheckSkinnedScene(const char* label, const SkinnedSceneReadback& gpu,
         check(depthMismatch <= limit && colorMismatch <= limit && normalMismatch <= limit,
               "scene W GPU skinning matches the CPU skinned mesh");
     }
+
+    CheckSkinnedRays(label, gpu, cpu, bind, check);
 }
 
 void CheckSkinnedTranslucent(const char* label, const SkinnedSceneReadback& gpu,

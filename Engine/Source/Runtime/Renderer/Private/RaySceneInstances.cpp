@@ -1,6 +1,7 @@
 #include <Renderer/RaySceneInstances.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Graphics/AccelerationStructure.h>
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/GpuScene.h>
@@ -89,6 +90,36 @@ graphics::RayInstanceFlags RayInstanceFlagsOf(const RayInstanceTraits& traits) n
 
 } // namespace
 
+RaySurfaceKind RaySurfaceOf(const RenderScene& scene, uint32 row,
+                            Span<const RaySceneViewDesc> views,
+                            const RaySceneSettings& settings) noexcept {
+    const RenderInstanceKind kind = scene.Kind(row);
+    if (kind == RenderInstanceKind::SkinnedMesh) {
+        return settings.skinnedMeshes ? RaySurfaceKind::Deformed : RaySurfaceKind::None;
+    }
+
+    if (kind != RenderInstanceKind::StaticMesh) {
+        return RaySurfaceKind::None;
+    }
+
+    if (!scene.WorldOffsetActive(row) || settings.worldOffset == RayWorldOffsetMode::Undeformed) {
+        return RaySurfaceKind::Shared;
+    }
+
+    if (settings.worldOffset == RayWorldOffsetMode::Exclude) {
+        return RaySurfaceKind::None;
+    }
+
+    const BoxSphereBounds<double>& bounds = scene.WorldBounds(row);
+    const double reach = settings.worldOffsetRadius + bounds.sphereRadius;
+    bool close = settings.worldOffsetRadius == 0.0;
+    for (const RaySceneViewDesc& view : views) {
+        close = close || (bounds.origin - view.origin).LengthSquared() <= math::Square(reach);
+    }
+
+    return close ? RaySurfaceKind::Deformed : RaySurfaceKind::Shared;
+}
+
 RaySceneInstances::RaySceneInstances(Allocator& allocator) noexcept
     : rows_(allocator), views_(allocator), candidates_(allocator), records_(allocator),
       ranges_(allocator, graphics::MaxRayInstanceValue), dirty_(allocator) {
@@ -126,8 +157,12 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
         for (uint32 row = 0; row < rowCount; ++row) {
             constexpr uint32 AnyUse = RenderInstanceVisible | RenderInstanceCastShadow |
                                       RenderInstanceIndirectWhileHidden;
-            if (!scene.IsRowAlive(row) || scene.Kind(row) != RenderInstanceKind::StaticMesh ||
-                (scene.Flags(row) & AnyUse) == 0) {
+            if (!scene.IsRowAlive(row) || (scene.Flags(row) & AnyUse) == 0) {
+                continue;
+            }
+
+            const RaySurfaceKind surface = RaySurfaceOf(scene, row, views, settings);
+            if (surface == RaySurfaceKind::None) {
                 continue;
             }
 
@@ -147,7 +182,8 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
                 continue;
             }
 
-            auto slot = geometries.Request(meshId, *mesh, frame);
+            auto slot =
+                RequestGeometry(scene, meshId, *mesh, geometries, surface, row, gpuRow, frame);
             if (!slot) {
                 return Result<void>::Failure(slot.Error());
             }
@@ -184,6 +220,25 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
     }
 
     return dirty_.BuildRanges(static_cast<uint32>(records_.Size()));
+}
+
+Result<uint32> RaySceneInstances::RequestGeometry(const RenderScene& scene, RenderMeshId meshId,
+                                                  const RenderMesh& mesh,
+                                                  RayGeometryCache& geometries,
+                                                  RaySurfaceKind surface, uint32 row, uint32 gpuRow,
+                                                  uint64 frame) noexcept {
+    if (surface != RaySurfaceKind::Deformed) {
+        return geometries.Request(meshId, mesh, frame);
+    }
+
+    Row& entry = rows_[row];
+    if (entry.deformedGeneration != scene.Generation(row)) {
+        // 다른 인스턴스가 쓰던 행이다. 옛 칸은 요청이 없어 캐시가 놓는다.
+        entry.deformed = RayDeformedGeometryRef{};
+        entry.deformedGeneration = scene.Generation(row);
+    }
+
+    return geometries.RequestDeformed(entry.deformed, meshId, mesh, row, gpuRow, frame);
 }
 
 Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const RenderMeshTable& meshes,
@@ -267,7 +322,11 @@ void RaySceneInstances::FreeRecords(Row& row) noexcept {
         ranges_.Free(row.records.first, row.records.count);
     }
 
+    const RayDeformedGeometryRef deformed = row.deformed;
+    const uint32 deformedGeneration = row.deformedGeneration;
     row = Row{};
+    row.deformed = deformed;
+    row.deformedGeneration = deformedGeneration;
 }
 
 } // namespace rocks::render

@@ -2223,6 +2223,8 @@ private:
         RenderResourceState state = RenderResourceState::Ready;
         // 머티리얼 pass 정점 배치를 만들 수 없다고 알렸는가(메시마다 한 번).
         bool materialLayoutReported = false;
+        // 움직이는 정점을 광선 추적에 쓸 수 없다고 알렸는가(메시마다 한 번 — RayScene 4.7절).
+        bool rayDeformReported = false;
     };
 
     // 머티리얼 pass 하나(base 또는 머티리얼 depth)의 셰이더 항목·지도·머티리얼 자원 자리다. 자리
@@ -2298,7 +2300,7 @@ private:
               gbufferLightmap(allocator), layeredGBuffer(allocator), depth(allocator),
               velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
               editorSelection(allocator), polyteCustomDepth(allocator), voxel(allocator),
-              radia(allocator), frontLayer(allocator), translucent(allocator),
+              radia(allocator), frontLayer(allocator), rayDeform(allocator), translucent(allocator),
               translucentVolume(allocator), translucencyVolumeMark(allocator),
               translucentShadowDepth(allocator), distortion(allocator), water(allocator),
               waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
@@ -2375,6 +2377,11 @@ private:
         MaterialPassShaders frontLayer;
         bool hasFrontLayer = false;
         bool frontLayerMissingReported = false;
+        // 광선 추적 장면의 움직이는 정점 CS(Docs/Design/RayScene 4.7절 — WPO와 엔진 기본 머티리얼,
+        // 묶음 필수 pass 아님)와, 셰이더가 없음을 알렸는가다.
+        MaterialPassShaders rayDeform;
+        bool hasRayDeform = false;
+        bool rayDeformMissingReported = false;
         // 투명 pass(28.3절 — 투명 블렌드 머티리얼은 이것만 있다)다.
         MaterialPassShaders translucent;
         bool hasTranslucent = false;
@@ -2537,6 +2544,10 @@ private:
     const char* PreparePolytePasses(graphics::Device& device, const RenderMaterial& found,
                                     uint32 textureCount, uint32 renderPaths,
                                     MaterialGpu& target) noexcept;
+
+    // 광선 추적 장면의 움직이는 정점 CS를 연다. 실패 원인 또는 nullptr이다.
+    const char* PrepareRayDeformPass(const RenderMaterial& material, uint64 meshInput,
+                                     uint32 textureCount, MaterialGpu& target) noexcept;
 
     // 그리기 하나의 머티리얼 상수·텍스처 묶기를 그래프 arena에 만들고 텍스처 접근을 선언한다(SVT는
     // 프레임 0). declared는 accesses에 이미 선언한 머티리얼 텍스처다. 오류: 할당·import 실패.
@@ -3382,6 +3393,15 @@ private:
                                        RadiaVisualizeInputs& inputs) noexcept;
     // 광선 추적 장면의 셰이더를 연다. 없거나 장치가 받지 않으면 닫힌 채 둔다.
     void OpenRayScene(ShaderSet& shaders, const SharedConstantSlotTable& slots) noexcept;
+    // 광선 추적 장면을 갱신한다(Docs/Design/RayScene 4.4절). 움직이는 표면의 정점은 머티리얼
+    // 셰이더로 쓴다(4.7절). parameters의 장면 자원과 시스템 텍스처를 모두 채운 뒤, 장면을 읽는 첫
+    // pass 앞에서 부른다.
+    class RayDeformPasses;
+    Result<void> PrepareRayScene(const SceneGpuFrame& frame, RenderSceneId scene,
+                                 const RenderScene& renderScene, SceneBuffers& buffers,
+                                 const MeshPassParameters& parameters,
+                                 Array<ImportedBuffer>& imported,
+                                 Array<ImportedTexture>& importedTextures) noexcept;
     // 광선 추적 장면(Docs/Design/RayScene 4.6절)으로 장면 색을 덮는다. inputs에는 공유 상수와 장면
     // 색을 채워 넘긴다. 그리지 못하면 한 번 알리고 넘긴다.
     Result<void> AddRaySceneVisualization(const SceneGpuFrame& frame, RenderSceneId scene,

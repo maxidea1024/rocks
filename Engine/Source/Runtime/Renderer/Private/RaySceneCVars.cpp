@@ -41,12 +41,34 @@ constinit CVar<bool> FastBuildVar =
         .Help("Build the ray scene of each view for build speed instead of trace speed (UE "
               "r.RayTracing.Scene.BuildMode).");
 
+constinit CVar<bool> SkinnedMeshesVar =
+    cvar::Var("render.ray_scene.skinned_meshes", Defaults.skinnedMeshes)
+        .Help("Put skinned meshes into the ray scene. Each one has its own acceleration structure "
+              "that is updated every frame (UE r.RayTracing.Geometry.SkeletalMeshes).");
+
+constinit CVar<int32> WorldOffsetVar =
+    cvar::Var("render.ray_scene.wpo", static_cast<int32>(Defaults.worldOffset))
+        .Help("Static meshes with an active world position offset: 0 leaves them out of the ray "
+              "scene, 1 evaluates the offset for each instance, 2 traces them without the offset "
+              "(UE r.RayTracing.Geometry.StaticMeshes.WPO).")
+        .Range(0, RayWorldOffsetModeCount - 1);
+
+constinit CVar<float> WorldOffsetRadiusVar =
+    cvar::Var("render.ray_scene.wpo_radius", static_cast<float>(Defaults.worldOffsetRadius))
+        .Help("Static meshes farther from every camera than this distance, in centimeters, plus "
+              "their bounding sphere radius are traced without their world position offset. 0 "
+              "evaluates it at any distance (UE "
+              "r.RayTracing.Geometry.StaticMeshes.WPO.CullingRadius).")
+        .Range(0.0f, 100000000.0f);
+
 } // namespace ray_scene_cvars_detail
 
 Result<void> RegisterRaySceneCVars(config::ConfigContext& context) noexcept {
     namespace cvars = ray_scene_cvars_detail;
     return context.Register(cvars::EnabledVar, cvars::CullingRadiusVar, cvars::CullingAngleVar,
-                            cvars::BuildTrianglesPerFrameVar, cvars::FastBuildVar);
+                            cvars::BuildTrianglesPerFrameVar, cvars::FastBuildVar,
+                            cvars::SkinnedMeshesVar, cvars::WorldOffsetVar,
+                            cvars::WorldOffsetRadiusVar);
 }
 
 RaySceneSettings RaySceneSettingsFromCVars() noexcept {
@@ -57,6 +79,9 @@ RaySceneSettings RaySceneSettingsFromCVars() noexcept {
     settings.cullingAngleDegrees = static_cast<double>(cvars::CullingAngleVar.Get());
     settings.buildTrianglesPerFrame = static_cast<uint32>(cvars::BuildTrianglesPerFrameVar.Get());
     settings.fastBuild = cvars::FastBuildVar.Get();
+    settings.skinnedMeshes = cvars::SkinnedMeshesVar.Get();
+    settings.worldOffset = static_cast<RayWorldOffsetMode>(cvars::WorldOffsetVar.Get());
+    settings.worldOffsetRadius = static_cast<double>(cvars::WorldOffsetRadiusVar.Get());
     return settings;
 }
 

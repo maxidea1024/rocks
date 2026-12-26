@@ -839,6 +839,26 @@ bool RadiaCardCaptureShouldCompile(Span<const uint8> traitsBytes,
                                                         format);
 }
 
+// 광선 추적 장면의 움직이는 정점(Docs/Design/RayScene 4.7절)의 거르기다. WPO가 없는 머티리얼의
+// 섹션은 엔진 기본 머티리얼의 셰이더로 skin만 계산한다. 메시 정점 입력 넷만이다.
+bool RayVertexDeformShouldCompile(Span<const uint8> traitsBytes,
+                                  shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                                  const shader::ShaderFormatFacts& format) noexcept {
+    return IsMeshVertexInput(vertexInputType) &&
+           MaterialPassShouldCompile<&RayVertexDeformNeeded>(traitsBytes, vertexInputType,
+                                                             permutationId, format);
+}
+
+constexpr shader::ShaderTypeDesc MakeRayVertexDeform() noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(
+        RayVertexDeformComputeType, "/Engine/Private/RayTracing/RayVertexDeform.rsf",
+        "RayVertexDeformCompute", shader::ShaderStageCompute, &RayVertexDeformShouldCompile, 0);
+    desc.requiredFeatures = shader::ShaderFeatureCompute | shader::ShaderFeatureRayQuery;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc RayVertexDeformComputeDesc = MakeRayVertexDeform();
+
 constexpr char RadiaCardCaptureSource[] = "/Engine/Private/Radia/RadiaCardCapture.rsf";
 constexpr shader::ShaderTypeDesc RadiaCardCaptureVertexDesc =
     MakeMaterialPass(RadiaCardCaptureVertexType, RadiaCardCaptureSource, "RadiaCardCaptureVertex",
@@ -3687,9 +3707,10 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &distance_field_trace::VisualizeGlobalComputeDesc,
     &distance_field_trace::VisualizeMeshComputeDesc,
     &distance_field_trace::VisualizeApplyPixelDesc,
-    // 광선 추적 장면을 만들고 대조하고 그리는 CS 넷이다(Docs/Design/RayScene 4장).
+    // 광선 추적 장면을 만들고 대조하고 그리는 CS 다섯이다(Docs/Design/RayScene 4장).
     &ray_scene::TriangleBuildComputeDesc,
     &ray_scene::InstanceFillComputeDesc,
+    &RayVertexDeformComputeDesc,
     &ray_scene::TraceSampleComputeDesc,
     &ray_scene::VisualizeComputeDesc,
     // Radia 장면 표의 대조와 카드 배치 시각화(37.5f절 RD3b2)다.
@@ -4047,6 +4068,10 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
         return radia && Input == StaticMeshVertexInputName.hash;
     }
 
+    if (type.nameHash == RayVertexDeformComputeType.hash) {
+        return IsMeshVertexInput(Input);
+    }
+
     if (type.nameHash == RadiaFrontLayerVertexType.hash ||
         type.nameHash == RadiaFrontLayerPixelType.hash) {
         return radia;
@@ -4284,6 +4309,10 @@ bool VelocityMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) n
 }
 
 bool WireframeMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface && traits.usesWpo;
+}
+
+bool RayVertexDeformNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::Surface && traits.usesWpo;
 }
 

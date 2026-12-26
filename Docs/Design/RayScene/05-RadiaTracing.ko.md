@@ -26,7 +26,7 @@ UE `r.Lumen.HardwareRayTracing`과 같이, 켜면 Radia의 거리장 추적이 �
 | 뒷면 | 양면이 아닌 구획의 뒷면에 맞으면 막힌 것으로 보고 빛은 0이다 |
 | 자기 교차 | 한 면만 있는 구획의 뒷면이 5 cm 안이면 5 cm부터, 양면 구획이 1 cm 안이면 그 거리의 0.01 cm 뒤부터 한 번 다시 쏜다(UE `SkipBackFaceHitDistance`, `SkipTwoSidedHitDistance`) |
 | 가까운 표면의 빛 | 화면 probe는 10 cm 안에서 맞은 표면의 빛을 0으로 본다. 카드 texel이 자기를 비추는 되먹임을 막는다. 반사는 제한이 없다(UE `MinTraceDistanceToSampleSurfaceCache`) |
-| 마스크 머티리얼 | 불투명으로 본다. 히트에서 머티리얼을 평가하는 것은 RT5다 |
+| 마스크 머티리얼 | 불투명으로 본다(RYD28). 히트에서 머티리얼을 평가하는 것은 RT7이다 |
 | 반투명 | GI와 반사 추적은 지나간다 |
 | 못 맞음 | 전역 거리장으로 이어 가지 않는다. 화면 probe는 world probe, 반사는 먼 화면 추적으로 이어지고, 그것도 없으면 하늘이다 |
 | 먼 화면 추적 | 장면의 구를 나가는 자리에서 시작한다. 거리장 추적에서 전역 거리장의 끝이 하던 몫이다 |
@@ -34,7 +34,7 @@ UE `r.Lumen.HardwareRayTracing`과 같이, 켜면 Radia의 거리장 추적이 �
 
 root 상수는 거리장 추적의 것을 다시 쓴다. `probeField.x`는 `.bias`, `probeField.y`는 구의 반지름, `probeScale.w`는 `.pullback`, `probeFeedback.w`의 위 16 bit는 `.normal_bias`(half)다.
 
-RT5 앞에는 skinned 메시, 지형, WPO 변위가 광선 추적 장면에 없거나 원래 모양으로 있다. 이 표면은 화면 추적으로만 정확히 맞는다.
+RT5b 앞에는 지형이 광선 추적 장면에 없다. 지형은 화면 추적으로만 맞는다. skinned 메시에는 카드가 없으므로 맞으면 빛은 0이고 가리기만 한다.
 
 ## 5.3 기능
 

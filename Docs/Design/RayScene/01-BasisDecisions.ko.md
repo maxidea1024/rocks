@@ -11,6 +11,9 @@
 | 선별 | `r.RayTracing.Culling` 3: 상자까지 `.Radius`(30000 cm)보다 멀거나, 구의 반지름 ÷ 중심 거리가 tan(`.Angle` 1°)보다 작거나, 최소 그리기 거리 안이면 뺀다 | `RayTracing/RayTracingInstanceCulling.cpp` |
 | 앞면 | 정점이 반시계 방향이면 앞면이다(인스턴스 flag `FRONT_COUNTERCLOCKWISE`가 기본). 거울상 변환은 이 값을 바꾸지 않는다 | `Shaders/Private/RayTracing/RayTracingCommon.ush`, `RayTracingInstanceMask.cpp` |
 | BLAS | 정적 메시는 LOD마다 하나(fast trace, 압축 허용), skinned·WPO는 프레임마다 갱신(fast build, 갱신 허용) | `Engine/Private/StaticMesh.cpp`, `RayTracing/RayTracingDynamicGeometryUpdateManager.cpp` |
+| 움직이는 정점 | 정점 입력마다의 머티리얼 compute 셰이더가 정점 하나씩 WPO까지 평가해 local 위치를 버퍼에 쓴다. 상수는 첫 view의 것이다 | `Shaders/Private/RayTracing/RayTracingDynamicMesh.usf`, `RayTracingDynamicGeometryUpdateManager.cpp` |
+| WPO | `r.RayTracing.Geometry.StaticMeshes.WPO` 1(평가), 카메라에서 12000 cm + 구 반지름보다 멀면 변위 없는 정적 BLAS | `Engine/Private/StaticMeshSceneProxy.cpp` |
+| 마스크 | inline 추적은 opacity mask를 평가하지 않는다. any-hit 셰이더가 있는 파이프라인 추적만 평가한다 | `Lumen/LumenHardwareRayTracingCommon.ush` |
 | 셰이더 | Lumen은 inline(`r.Lumen.HardwareRayTracing.Inline` 1)이 기본이고, 히트 삼각형의 정점·index를 bindless로 읽는다 | `Lumen/LumenHardwareRayTracingCommon.ush` |
 | 자원 상태 | `ERHIAccess::BVHRead`·`BVHWrite`, 버퍼 용도 `BUF_AccelerationStructure` | `RHI/Public/RHIAccess.h`, `RHIDefinitions.h` |
 | Lumen 빛 | 기본은 surface cache, hit lighting은 반사와 GI에서 선택 | `Lumen/LumenHardwareRayTracingCommon.cpp` |
@@ -40,6 +43,11 @@
 - **RYD21. 기다리는 구획.** 머티리얼을 기다리거나 그리지 않는 구획은 래스터처럼 없는 것으로 본다(구획 flag `RayGeometryHidden`). 하늘 머티리얼 구획과 `SingleLayerWater` 구획도 뺀다(UE `r.RayTracing.ExcludeSky`, 물은 Radia 장면과 같은 규칙).
 - **RYD22. 추적 셰이더는 타입을 나눈다.** Radia의 광선 추적 pass는 거리장 pass의 퍼뮤테이션이 아니라 다른 셰이더 타입이다. 기능 조건(`requiredFeatures`)이 타입마다이고, 묶는 자원도 다르기 때문이다. 같은 부분은 include로 나눈다(5.2절). 파라미터 구조체는 나누지 않는다. 가속 구조 멤버의 선언은 받지 못하는 형식에서 빠지고(3장), CS마다 자원 지도가 자기가 읽는 것만 고른다.
 - **RYD23. 조명 view마다의 장면.** 카드의 그림자와 radiosity는 타일마다 고른 view의 TLAS에 쏜다. 광선 추적 장면이 없는 view의 타일은 거리장을 추적한다. 한 프레임에 두 방식이 섞여도 저장하는 값의 뜻은 같다.
+- **RYD24. 움직이는 표면의 BLAS는 인스턴스마다다.** skinned 인스턴스와, 켜진 WPO가 있고 카메라에 가까운 정적 메시 인스턴스가 자기 BLAS를 갖는다. RYD15의 캐시가 칸을 함께 관리하지만 열쇠가 메시가 아니라 인스턴스의 행이다. 삼각형 테이블의 자리도 인스턴스마다다.
+- **RYD25. 정점은 머티리얼 compute 셰이더가 쓴다.** 셰이더 타입 `RayVertexDeformCompute`는 머티리얼 셰이더이고 정점 입력 축을 갖는다. 래스터의 정점 셰이더와 같은 함수로 위치를 구하므로 광선이 보는 모양이 화면의 모양과 같다. 정점 입력을 API가 읽어 주지 않으므로 셰이더가 메시의 버퍼를 raw로 읽어 형식을 푼다. 인스턴스가 회전하거나 움직여도 BLAS를 다시 쓸 수 있게 결과는 local 위치다.
+- **RYD26. 첫 빌드 뒤에는 갱신한다.** 첫 빌드는 `PreferFastBuild | AllowUpdate`이고 빌드 상한(4.1절)을 함께 쓴다. 그 뒤 프레임마다 제자리에서 갱신한다(refit). 갱신에는 상한이 없다(UE `MaxUpdatePrimitivesPerFrame` −1). 다시 빌드하지 않는다(UE `ForceBuild` 기본 0).
+- **RYD27. 정점을 쓰지 못한 프레임에는 없다.** skin 자료나 셰이더, 텍스처가 준비되지 않아 이번 프레임의 정점을 쓰지 못한 인스턴스는 그 프레임의 TLAS에 넣지 않는다. 래스터도 그 물체를 그리지 않는다. 지난 프레임의 모양으로 대신하지 않는다.
+- **RYD28. 마스크는 RT7이다.** inline 추적에서 마스크 머티리얼은 구멍 없는 면이다(UE와 같다). 구멍은 any-hit 셰이더가 평가한다.
 
 ## 1.3 UE와 다른 점
 
@@ -48,6 +56,7 @@
 | `RayTriangles` | 삼각형 법선 버퍼를 BLAS와 함께 만든다. UE는 bindless 정점·index | bindless 없음. 법선은 같은 값이다(면 법선) |
 | 상주 | 기능이 꺼지면 BLAS를 모두 놓는다 | UE의 on demand 모드 하나만 둔다 |
 | 추적 안의 물 | `SingleLayerWater` 구획을 장면에서 뺀다. UE는 넣는다 | 물 밑의 빛은 물 pass가 따로 구하고, surface cache에도 물이 없어 맞으면 검정이 된다 |
+| 정점 구간 | 구획의 정점 구간이 메시 자료에 없다. 머티리얼이 다른 구획이 있으면 메시의 정점 전체를 머티리얼마다 따로 쓴다. UE는 구획마다 자기 정점 구간만 쓴다 | 결과는 같고, 여러 WPO 머티리얼을 쓰는 메시만 더 계산한다 |
 | 층 | `Base` 하나로 시작한다. decal·far field 층은 쓰는 기능이 생길 때 더한다 | 쓰는 곳 없음 |
 
 ## 1.4 인스턴스 마스크

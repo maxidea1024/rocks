@@ -5361,12 +5361,25 @@ constexpr uint64 SkinnedSceneExportFrame = FirstFrame + 2;
 constexpr render::RenderSceneId SkinnedSceneId{12, 1, 0};
 constexpr uint32 SkinnedSceneForwardView = 0;
 constexpr uint32 SkinnedSceneDeferredView = 1;
-constexpr uint32 SkinnedSceneViewCount = 2;
-constexpr uint32 SkinnedSceneExports = 7;
+// 광선 추적 장면의 법선을 보는 view다(광선을 쏘는 장치만). 앞의 두 view는 광선을 쏘지 않는다.
+constexpr uint32 SkinnedSceneRayView = 2;
+constexpr uint32 SkinnedSceneMaxViews = 3;
+constexpr uint32 SkinnedSceneRasterExports = 7;
+constexpr uint32 SkinnedSceneMaxExports = SkinnedSceneRasterExports + 1;
 // 기둥·바닥 자리(cm)와 바닥 배율이다.
 constexpr double SkinnedSceneColumnX = 400.0;
 constexpr double SkinnedSceneFloorZ = -60.0;
 constexpr double SkinnedSceneFloorScale = 4.0;
+// 광선만 보는 평면이다. 카메라를 마주 보고, GPU run은 M_Wpo가 올리고 CPU run은 올려 둔다.
+constexpr double SkinnedSceneWpoPlaneScale = 0.6;
+constexpr Vec3d SkinnedSceneWpoPlaneOffset{150.0, -90.0, 0.0};
+constexpr usize SkinnedSceneWpoPlaneVertices = 4;
+
+// 버퍼 하나에 담은 평면의 정점이다. 광선 추적 장면은 정점 stream이 한 버퍼에 있는 메시만 변형한다.
+struct SkinnedSceneWpoPlaneVertex {
+    render::BuiltinVertex base;
+    int8 basis[8] = {};
+};
 
 void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
@@ -5497,11 +5510,39 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     };
     const graphics::BufferUsage vertexUsage =
         graphics::BufferUsage::Vertex | render::MeshBufferReadUsage;
-    auto positionBuffer = MakeBuffer(device, handles, vertexUsage, bytesOf(positions));
-    auto basisBuffer = MakeBuffer(device, handles, vertexUsage, bytesOf(basis));
-    auto uvBuffer = MakeBuffer(device, handles, vertexUsage, bytesOf(uvs));
-    auto indicesBuffer = MakeBuffer(device, handles, vertexUsage, bytesOf(boneIndices));
-    auto weightsBuffer = MakeBuffer(device, handles, vertexUsage, bytesOf(boneWeights));
+    // 쿠킹한 메시처럼 정점 stream들을 한 버퍼에 잇는다.
+    const Span<const uint8> streamBytes[] = {bytesOf(positions), bytesOf(basis), bytesOf(uvs),
+                                             bytesOf(boneIndices), bytesOf(boneWeights)};
+    uint64 streamOffsets[5] = {};
+    Array<uint8> packed(allocator);
+    for (uint32 stream = 0; stream < 5; ++stream) {
+        streamOffsets[stream] = packed.Size();
+        if (!packed.TryResize(packed.Size() + streamBytes[stream].Size())) {
+            Check(false, "scene W packs its vertex streams");
+            return;
+        }
+
+        memcpy(packed.Data() + streamOffsets[stream], streamBytes[stream].Data(),
+               streamBytes[stream].Size());
+    }
+
+    auto vertexBuffer = MakeBuffer(device, handles, vertexUsage, packed.View());
+    const render::BuiltinMeshData planeData =
+        render::GetBuiltinMeshData(render::BuiltinMesh::Plane);
+    SkinnedSceneWpoPlaneVertex planeVertices[SkinnedSceneWpoPlaneVertices];
+    const bool planeFits = planeData.vertices.Size() == SkinnedSceneWpoPlaneVertices;
+    Check(planeFits, "the builtin plane has four vertices");
+    for (usize index = 0; planeFits && index < SkinnedSceneWpoPlaneVertices; ++index) {
+        planeVertices[index].base = planeData.vertices[index];
+        planeVertices[index].basis[0] = SnormByte(1.0);
+        planeVertices[index].basis[3] = SnormByte(1.0);
+        planeVertices[index].basis[6] = SnormByte(1.0);
+        planeVertices[index].basis[7] = SnormByte(1.0);
+    }
+
+    auto wpoPlaneBuffer = MakeBuffer(
+        device, handles, vertexUsage,
+        Span<const uint8>(reinterpret_cast<const uint8*>(planeVertices), sizeof(planeVertices)));
     auto indexBuffer =
         MakeBuffer(device, handles, graphics::BufferUsage::Index | render::MeshBufferReadUsage,
                    bytesOf(geometry.indices));
@@ -5522,47 +5563,44 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         gpuCloth ? bytesOf(cloth.mappingBytes)
                  : Span<const uint8>(reinterpret_cast<const uint8*>(&morphPlaceholder), 4));
     const auto retireBuffers = [&]() noexcept {
-        const Result<render::RenderHandle>* buffers[] = {
-            &positionBuffer,     &basisBuffer,        &uvBuffer,
-            &indicesBuffer,      &weightsBuffer,      &indexBuffer,
-            &morphOffsetsBuffer, &morphEntriesBuffer, &clothMappingsBuffer};
+        const Result<render::RenderHandle>* buffers[] = {&vertexBuffer,       &wpoPlaneBuffer,
+                                                         &indexBuffer,        &morphOffsetsBuffer,
+                                                         &morphEntriesBuffer, &clothMappingsBuffer};
         for (const Result<render::RenderHandle>* buffer : buffers) {
             if (*buffer) {
                 RetireHandle(device, handles, buffer->Value(), removals);
             }
         }
     };
-    if (!positionBuffer || !basisBuffer || !uvBuffer || !indicesBuffer || !weightsBuffer ||
-        !indexBuffer || !morphOffsetsBuffer || !morphEntriesBuffer || !clothMappingsBuffer) {
+    if (!vertexBuffer || !wpoPlaneBuffer || !indexBuffer || !morphOffsetsBuffer ||
+        !morphEntriesBuffer || !clothMappingsBuffer) {
         Check(false, "scene W uploads its column buffers");
         retireBuffers();
         return;
     }
 
-    const render::RenderBufferRef positionRef{positionBuffer.Value().slot};
-    const render::RenderBufferRef basisRef{basisBuffer.Value().slot};
-    const render::RenderBufferRef uvRef{uvBuffer.Value().slot};
-    const render::RenderBufferRef indicesRef{indicesBuffer.Value().slot};
-    const render::RenderBufferRef weightsRef{weightsBuffer.Value().slot};
+    const render::RenderBufferRef vertexRef{vertexBuffer.Value().slot};
     render::RenderVertexStreamDesc streams[8];
     uint32 streamCount = 0;
-    streams[streamCount++] = {positionRef, 0, 12, graphics::VertexFormat::Float3, 0};
-    streams[streamCount++] = {basisRef, 0, 8, graphics::VertexFormat::Byte4Snorm, 1};
-    streams[streamCount++] = {basisRef, 4, 8, graphics::VertexFormat::Byte4Snorm, 2};
-    streams[streamCount++] = {uvRef, 0, 8, graphics::VertexFormat::Float2, 3};
+    const auto addStream = [&](uint32 stream, uint32 offset, uint32 stride,
+                               graphics::VertexFormat format, uint32 location) noexcept {
+        streams[streamCount++] = {vertexRef, streamOffsets[stream] + offset, stride, format,
+                                  location};
+    };
+    addStream(0, 0, 12, graphics::VertexFormat::Float3, 0);
+    addStream(1, 0, 8, graphics::VertexFormat::Byte4Snorm, 1);
+    addStream(1, 4, 8, graphics::VertexFormat::Byte4Snorm, 2);
+    addStream(2, 0, 8, graphics::VertexFormat::Float2, 3);
     if (skinned) {
-        streams[streamCount++] = {indicesRef, 0, influenceStride, graphics::VertexFormat::UByte4,
-                                  render::RenderMeshBoneIndicesLocation};
-        streams[streamCount++] = {weightsRef, 0, influenceStride,
-                                  graphics::VertexFormat::UByte4Unorm,
-                                  render::RenderMeshBoneWeightsLocation};
+        addStream(3, 0, influenceStride, graphics::VertexFormat::UByte4,
+                  render::RenderMeshBoneIndicesLocation);
+        addStream(4, 0, influenceStride, graphics::VertexFormat::UByte4Unorm,
+                  render::RenderMeshBoneWeightsLocation);
         if (influences > 4) {
-            streams[streamCount++] = {indicesRef, 4, influenceStride,
-                                      graphics::VertexFormat::UByte4,
-                                      render::RenderMeshBoneIndicesExtraLocation};
-            streams[streamCount++] = {weightsRef, 4, influenceStride,
-                                      graphics::VertexFormat::UByte4Unorm,
-                                      render::RenderMeshBoneWeightsExtraLocation};
+            addStream(3, 4, influenceStride, graphics::VertexFormat::UByte4,
+                      render::RenderMeshBoneIndicesExtraLocation);
+            addStream(4, 4, influenceStride, graphics::VertexFormat::UByte4Unorm,
+                      render::RenderMeshBoneWeightsExtraLocation);
         }
     }
 
@@ -5646,14 +5684,30 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         return;
     }
 
+    const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
+    renderer.SetRaySceneCaps(rayCaps);
+    const uint32 viewCount = rayCaps.supported ? SkinnedSceneMaxViews : SkinnedSceneRayView;
+    const uint32 exportCount =
+        rayCaps.supported ? SkinnedSceneMaxExports : SkinnedSceneRasterExports;
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderBufferRef wpoPlaneRef{wpoPlaneBuffer.Value().slot};
+    const uint32 planeStride = sizeof(SkinnedSceneWpoPlaneVertex);
+    const uint32 planeBasis = static_cast<uint32>(offsetof(SkinnedSceneWpoPlaneVertex, basis));
+    const render::RenderVertexStreamDesc planeStreams[] = {
+        {wpoPlaneRef, 0, planeStride, graphics::VertexFormat::Float3, 0},
+        {wpoPlaneRef, planeBasis, planeStride, graphics::VertexFormat::Byte4Snorm, 1},
+        {wpoPlaneRef, planeBasis + 4, planeStride, graphics::VertexFormat::Byte4Snorm, 2},
+        {wpoPlaneRef, 12, planeStride, graphics::VertexFormat::Float2, 3}};
+    render::RenderMeshDesc wpoPlaneDesc = MeshDescOf(plane, true);
+    wpoPlaneDesc.streams = planeStreams;
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, columnDesc},
-        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)},
+        {render::RenderMeshId{SlotHandle{2, 1}}, wpoPlaneDesc}};
     // 섹션 머티리얼 없음 — 엔진 기본 머티리얼(두 run이 같은 머티리얼)이다.
     const render::RenderMaterialId noMaterial{};
-    render::RenderInstanceAdd instanceAdds[2];
+    render::RenderInstanceAdd instanceAdds[3];
     instanceAdds[0].id = render::RenderInstanceId{SlotHandle{0, 1}};
     instanceAdds[0].desc.kind =
         skinned ? render::RenderInstanceKind::SkinnedMesh : render::RenderInstanceKind::StaticMesh;
@@ -5665,6 +5719,12 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     instanceAdds[1].desc.localToWorld =
         Mat4d::Scale(Vec3d(SkinnedSceneFloorScale, SkinnedSceneFloorScale, 1.0)) *
         Mat4d::Translation(Vec3d(SkinnedSceneColumnX, 0.0, SkinnedSceneFloorZ));
+    instanceAdds[2].id = render::RenderInstanceId{SlotHandle{2, 1}};
+    instanceAdds[2].desc.mesh = meshAdds[2].id;
+    instanceAdds[2].desc.localToWorld =
+        Place(Vec3d(SkinnedSceneWpoPlaneScale, SkinnedSceneWpoPlaneScale, 1.0),
+              Rotator<double>(90.0, 0.0, 0.0),
+              SkinnedSceneWpoPlaneOffset + Vec3d(0.0, 0.0, skinned ? 0.0 : WpoOffsetZ));
     for (render::RenderInstanceAdd& add : instanceAdds) {
         add.desc.actorWorldPosition = add.desc.localToWorld.GetTranslation();
         add.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
@@ -5676,6 +5736,11 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     const render::RenderMaterialId columnMaterials[] = {columnMaterial, columnMaterial};
     instanceAdds[0].desc.sectionMaterials =
         Span<const render::RenderMaterialId>(columnMaterials, sectionCount);
+    const render::RenderMaterialId wpoPlaneMaterial =
+        MaterialIdOf(skinned ? TestMaterial::Wpo : TestMaterial::LitConstant);
+    instanceAdds[2].desc.sectionMaterials =
+        Span<const render::RenderMaterialId>(&wpoPlaneMaterial, 1);
+    instanceAdds[2].desc.flags = render::RenderInstanceIndirectWhileHidden;
 
     render::RenderLightAdd light;
     light.id = render::RenderLightId{SlotHandle{0, 1}};
@@ -5719,7 +5784,7 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
          cloth.blendWeight, Vec3(1.0f, 1.0f, 1.0f), false},
         {instanceAdds[0].id, Span<const render::RenderClothData>(&clothData[1], 1),
          cloth.blendWeight, Vec3(1.0f, 1.0f, 1.0f), false}};
-    render::ViewDesc views[SkinnedSceneViewCount];
+    render::ViewDesc views[SkinnedSceneMaxViews];
     render::ViewDesc& forward = views[SkinnedSceneForwardView];
     forward.id = render::ViewId{SlotHandle{SkinnedSceneForwardView, 1}};
     forward.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
@@ -5730,17 +5795,20 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
     views[SkinnedSceneDeferredView] = forward;
     views[SkinnedSceneDeferredView].id = render::ViewId{SlotHandle{SkinnedSceneDeferredView, 1}};
     views[SkinnedSceneDeferredView].renderPath = render::RenderPath::Deferred;
+    views[SkinnedSceneRayView] = forward;
+    views[SkinnedSceneRayView].id = render::ViewId{SlotHandle{SkinnedSceneRayView, 1}};
+    views[SkinnedSceneRayView].raySceneVisualization = render::RaySceneVisualization::Normals;
     for (uint64 frame = FirstFrame; frame <= SkinnedSceneExportFrame; ++frame) {
         render::RendererFramePacket packet;
         packet.scene = SkinnedSceneId;
-        packet.views = Span<const render::ViewDesc>(views, SkinnedSceneViewCount);
+        packet.views = Span<const render::ViewDesc>(views, viewCount);
         if (frame == FirstFrame) {
             packet.changes.materialAdds =
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
-            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
-            packet.changes.adds = Span<const render::RenderInstanceAdd>(instanceAdds, 2);
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 3);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(instanceAdds, 3);
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
             if (mode == SkinnedSceneMode::GpuPosed || mode == SkinnedSceneMode::GpuMorph ||
                 mode == SkinnedSceneMode::GpuTranslucent || gpuCloth) {
@@ -5783,7 +5851,7 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         graphDesc.arena = &arena;
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
-        render::RenderHandle exported[SkinnedSceneExports] = {};
+        render::RenderHandle exported[SkinnedSceneMaxExports] = {};
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
@@ -5793,8 +5861,8 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
                  gpu.AddScenePasses(device, handles, graph, cache, SkinnedSceneId, outputs,
                                     frameRetired)
                      .IsOk() &&
-                 outputs.Size() == SkinnedSceneViewCount;
-            Check(ok, "scene W applies, uploads and adds the scene passes of two views");
+                 outputs.Size() == viewCount;
+            Check(ok, "scene W applies, uploads and adds the scene passes of its views");
             if (!ok) {
                 printf("    scene W frame %llu: graph '%.*s'\n",
                        static_cast<unsigned long long>(frame),
@@ -5804,13 +5872,14 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
             if (ok && frame == SkinnedSceneExportFrame) {
                 const render::RendererSceneOutput& forwardOut = outputs[SkinnedSceneForwardView];
                 const render::RendererSceneOutput& deferredOut = outputs[SkinnedSceneDeferredView];
-                const render::GraphTexture textures[SkinnedSceneExports] = {
-                    forwardOut.sceneColor, deferredOut.sceneColor, forwardOut.depth,
-                    deferredOut.depth,     deferredOut.gbufferA,   forwardOut.velocity,
-                    deferredOut.velocity};
+                const render::GraphTexture textures[SkinnedSceneMaxExports] = {
+                    forwardOut.sceneColor, deferredOut.sceneColor,
+                    forwardOut.depth,      deferredOut.depth,
+                    deferredOut.gbufferA,  forwardOut.velocity,
+                    deferredOut.velocity,  outputs[viewCount - 1].sceneColor};
                 out.forwardView = renderer.Views()[SkinnedSceneForwardView].view;
                 out.deferredView = renderer.Views()[SkinnedSceneDeferredView].view;
-                for (uint32 index = 0; ok && index < SkinnedSceneExports; ++index) {
+                for (uint32 index = 0; ok && index < exportCount; ++index) {
                     auto handle =
                         textures[index].IsNull()
                             ? Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument)
@@ -5836,15 +5905,15 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
         Check(device.WaitIdle().IsOk(), "the device finishes the scene W frame");
         if (ok && frame == SkinnedSceneExportFrame) {
             const usize pixels = static_cast<usize>(out.size.x) * out.size.y;
-            Array<uint8>* targets[SkinnedSceneExports] = {
+            Array<uint8>* targets[SkinnedSceneRasterExports] = {
                 &out.forwardColor, &out.deferredColor,   &out.forwardDepth,    &out.deferredDepth,
                 &out.gbufferA,     &out.forwardVelocity, &out.deferredVelocity};
             // 뒤의 둘은 velocity라 ReadSceneVelocity가 읽는다.
-            constexpr uint32 FirstVelocity = SkinnedSceneExports - 2;
+            constexpr uint32 FirstVelocity = SkinnedSceneRasterExports - 2;
             const usize sizes[FirstVelocity] = {pixels * 8, pixels * 8, pixels * sizeof(float),
                                                 pixels * sizeof(float), pixels * 4};
             out.present = true;
-            for (uint32 index = 0; index < SkinnedSceneExports; ++index) {
+            for (uint32 index = 0; index < SkinnedSceneRasterExports; ++index) {
                 out.present =
                     out.present &&
                     (index < FirstVelocity ? ReadExported(device, handles, exported[index],
@@ -5852,6 +5921,13 @@ void RunSkinnedScene(graphics::Device& device, Allocator& allocator,
                                            : ReadSceneVelocity(device, handles, exported[index],
                                                                pixels, *targets[index])) &&
                     !exported[index].IsNull();
+            }
+
+            if (rayCaps.supported) {
+                out.present = out.present &&
+                              ReadExported(device, handles, exported[SkinnedSceneRasterExports],
+                                           pixels * 8, out.rays);
+                out.updatedGeometries = gpu.RayScenes().Stats().updatedGeometries;
             }
 
             Check(out.present, "scene W outputs read back");

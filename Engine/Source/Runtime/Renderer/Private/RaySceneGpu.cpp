@@ -13,6 +13,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RayGeometryCache.h>
 #include <Renderer/RaySceneInstances.h>
+#include <Renderer/RayVertexDeformer.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/RendererLog.h>
@@ -108,33 +109,41 @@ const RenderVertexStreamDesc* PositionStreamOf(const RenderMesh& mesh) noexcept 
     return nullptr;
 }
 
-// index가 이어지는 구획들을 하나로 묶은 구간이다. outputs는 앞 구획들의 삼각형 수다.
+// index와 정점 자리가 이어지는 구획들을 하나로 묶은 구간이다. output은 앞 구획들의 삼각형 수다.
 struct TriangleRun {
     uint32 firstIndex = 0;
     uint32 triangleCount = 0;
     uint32 output = 0;
+    uint32 vertexOffset = 0;
+    uint32 vertexStride = 0;
 };
 
-// visit(TriangleRun)를 구간마다 부른다.
+// visit(TriangleRun)를 구간마다 부른다. sections는 삼각형이 있는 구획마다의 BLAS 기술이다.
 template <typename Visit>
-void ForEachTriangleRun(const RenderMesh& mesh, Visit&& visit) noexcept {
+void ForEachTriangleRun(const RenderMesh& mesh, Span<const graphics::RayTriangleGeometry> sections,
+                        Visit&& visit) noexcept {
     TriangleRun run;
     uint32 output = 0;
+    usize number = 0;
     for (const RenderMeshSection& section : mesh.sections) {
-        const uint32 triangles = section.indexCount / 3;
-        if (triangles == 0) {
+        if (section.indexCount == 0) {
             continue;
         }
 
+        const uint32 triangles = section.indexCount / 3;
+        const graphics::RayTriangleGeometry& geometry = sections[number++];
+        const uint32 vertexOffset = static_cast<uint32>(geometry.vertexOffset);
         if (run.triangleCount != 0 &&
-            run.firstIndex + run.triangleCount * 3 == section.firstIndex) {
+            run.firstIndex + run.triangleCount * 3 == section.firstIndex &&
+            run.vertexOffset == vertexOffset) {
             run.triangleCount += triangles;
         } else {
             if (run.triangleCount != 0) {
                 visit(run);
             }
 
-            run = TriangleRun{section.firstIndex, triangles, output};
+            run = TriangleRun{section.firstIndex, triangles, output, vertexOffset,
+                              geometry.vertexStride};
         }
 
         output += triangles;
@@ -145,11 +154,20 @@ void ForEachTriangleRun(const RenderMesh& mesh, Visit&& visit) noexcept {
     }
 }
 
-// 빌드한 칸과 그때의 serial이다.
+// 빌드한 칸과 그때의 serial이다. 움직이는 표면이면 그래프의 정점 버퍼도 있다.
 struct BuiltSlot {
     uint32 slot = 0;
     uint64 serial = 0;
+    GraphBuffer deformed;
+    Span<graphics::RayTriangleGeometry> sections;
 };
+
+constexpr graphics::AccelerationStructureBuildFlags SharedBuildFlags =
+    graphics::AccelerationStructureBuildFlags::PreferFastTrace;
+// 프레임마다 고치므로 빌드 속도를 앞세운다(RYD26).
+constexpr graphics::AccelerationStructureBuildFlags DeformedBuildFlags =
+    graphics::AccelerationStructureBuildFlags::PreferFastBuild |
+    graphics::AccelerationStructureBuildFlags::AllowUpdate;
 
 } // namespace
 
@@ -166,14 +184,38 @@ struct RaySceneGpu::Build {
     // RayGeometryCache의 칸이다.
     uint32 slot = 0;
     const RenderMesh* mesh = nullptr;
-    const RenderVertexStreamDesc* positions = nullptr;
     // 그래프 arena의 것이다.
-    Span<const graphics::RayTriangleGeometry> sections;
+    Span<graphics::RayTriangleGeometry> sections;
+    graphics::AccelerationStructureBuildFlags flags = SharedBuildFlags;
+    // 이미 있는 BLAS를 고친다.
+    bool update = false;
+    // vertices가 이번 그래프가 쓰는 움직이는 정점이다.
+    bool deformed = false;
     graphics::BufferViewHandle destination;
     uint64 scratchBytes = 0;
     uint32 block = 0;
     GraphBuffer vertices;
     GraphBuffer indices;
+};
+
+// 이번 프레임에 정점을 쓰는 움직이는 표면들이다. 앞의 updateCount개는 갱신, 나머지는 처음 빌드다.
+struct RaySceneGpu::DeformPlan {
+    explicit DeformPlan(Allocator& allocator) noexcept : jobs(allocator), slots(allocator) {
+    }
+
+    const RayVertexDeformJob* Find(uint32 slot) const noexcept {
+        for (usize index = updateCount; index < slots.Size(); ++index) {
+            if (slots[index] == slot) {
+                return &jobs[index];
+            }
+        }
+
+        return nullptr;
+    }
+
+    Array<RayVertexDeformJob> jobs;
+    Array<uint32> slots;
+    usize updateCount = 0;
 };
 
 Result<void> OpenRaySceneShaders(Allocator& allocator, ShaderSet& shaders,
@@ -220,7 +262,7 @@ void RaySceneGpu::SetShaders(RaySceneShaders&& shaders) noexcept {
 
 Result<void> RaySceneGpu::Prepare(const SceneGpuFrame& frame, RendererRayScenes& rayScenes,
                                   RenderSceneId scene, const RenderMeshTable& meshes,
-                                  GraphBufferView gpuSceneInstances,
+                                  GraphBufferView gpuSceneInstances, RayVertexDeformer* deformer,
                                   Array<ImportedBuffer>& imported) noexcept {
     if (!rayScenes.IsActive() || !IsOpen()) {
         if (preparedFrame_ != NumericLimits<uint64>::Max()) {
@@ -249,7 +291,7 @@ Result<void> RaySceneGpu::Prepare(const SceneGpuFrame& frame, RendererRayScenes&
         return grown;
     }
 
-    if (auto built = BuildGeometries(frame, cache, meshes, imported); !built) {
+    if (auto built = BuildGeometries(frame, cache, meshes, deformer, imported); !built) {
         // 빌드했다고 적은 메시 가운데 pass를 넣지 못한 것이 있을 수 있다.
         incomplete_ = true;
         return built;
@@ -302,6 +344,8 @@ Result<void> RaySceneGpu::Prepare(const SceneGpuFrame& frame, RendererRayScenes&
     stats_.storageBytes = storage_.Bytes();
     stats_.builtGeometries = cache.BuiltCount();
     stats_.builtTriangles = cache.BuiltTriangles();
+    stats_.updatedGeometries = cache.UpdatedCount();
+    stats_.updatedTriangles = cache.UpdatedTriangles();
     return Result<void>::Success();
 }
 
@@ -332,6 +376,16 @@ void RaySceneGpu::BeginFrame(const SceneGpuFrame& frame, RayGeometryCache& cache
         }
     }
 
+    if (platform::AtomicLoad(&failedDeforms_) != 0) {
+        // 쓰지 못한 정점으로 빌드한 BLAS는 고쳐 쓸 수 없다. 움직이는 표면만 다시 빌드한다.
+        for (uint32 slot = 0; slot < geometries_.Size() && slot < cache.SlotCount(); ++slot) {
+            if (cache.Slot(slot).deformed && geometries_[slot].serial != 0) {
+                ReleaseGeometry(frame.device, geometries_[slot]);
+                cache.MarkLost(slot);
+            }
+        }
+    }
+
     const bool trianglesLost = !triangles_.IsNull() && !frame.handles.Buffer(triangles_);
     if (!executed || incomplete_ || trianglesLost) {
         Log::Warning(LogRenderer,
@@ -345,6 +399,7 @@ void RaySceneGpu::BeginFrame(const SceneGpuFrame& frame, RayGeometryCache& cache
     incomplete_ = false;
     platform::AtomicStore(&executedBuilds_, 0u);
     platform::AtomicStore(&failedBuilds_, 0u);
+    platform::AtomicStore(&failedDeforms_, 0u);
 }
 
 void RaySceneGpu::ReleaseGeometry(graphics::Device& device, Geometry& geometry) noexcept {
@@ -480,13 +535,134 @@ Result<void> RaySceneGpu::GrowTriangles(const SceneGpuFrame& frame, uint32 count
     return Result<void>::Success();
 }
 
+// 정점을 쓸 움직이는 표면을 고르고 pass를 넣는다. 처음 빌드하는 것은 이번 프레임의 상한 안에서만
+// 고른다. 준비되지 않은 것은 세지 않으므로 뒤의 것을 막지 않는다.
+Result<void> RaySceneGpu::PlanDeforms(const SceneGpuFrame& frame, const RayGeometryCache& cache,
+                                      const RenderMeshTable& meshes, RayVertexDeformer* deformer,
+                                      Array<ImportedBuffer>& imported, DeformPlan& plan) noexcept {
+    if (deformer == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const auto add = [&](uint32 slot) noexcept -> Result<bool> {
+        const RayGeometry& geometry = cache.Slot(slot);
+        RayVertexDeformJob job;
+        job.row = geometry.row;
+        job.gpuRow = geometry.gpuRow;
+        job.meshId = geometry.mesh;
+        job.mesh = meshes.Find(geometry.mesh);
+        if (job.mesh == nullptr) {
+            return Result<bool>::Success(false);
+        }
+
+        auto offsets = frame.graph.Arena().TryNewArray<uint32>(geometry.sectionCount);
+        if (!offsets) {
+            return Result<bool>::Failure(offsets.Error());
+        }
+
+        job.sectionOffsets = offsets.Value();
+        auto planned = deformer->PlanDeform(frame, job, imported);
+        if (!planned || !planned.Value()) {
+            return planned;
+        }
+
+        if (!plan.slots.TryPushBack(slot) || !plan.jobs.TryPushBack(job)) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return planned;
+    };
+    for (const uint32 slot : cache.Updates()) {
+        auto added = add(slot);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        stats_.waitingGeometries += added.Value() ? 0u : 1u;
+    }
+
+    plan.updateCount = plan.jobs.Size();
+    uint32 plannedCount = 0;
+    uint32 plannedTriangles = 0;
+    for (const uint32 slot : cache.Pending()) {
+        const RayGeometry& geometry = cache.Slot(slot);
+        if (!geometry.deformed) {
+            continue;
+        }
+
+        if (!cache.CanBuild(slot, plannedCount, plannedTriangles)) {
+            break;
+        }
+
+        auto added = add(slot);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (added.Value()) {
+            ++plannedCount;
+            plannedTriangles += geometry.triangleCount;
+        }
+    }
+
+    if (plan.jobs.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    return deformer->AddDeformPass(
+        frame, Span<RayVertexDeformJob>(plan.jobs.Data(), plan.jobs.Size()), failedDeforms_);
+}
+
+// 이미 있는 움직이는 표면의 갱신을 준비한다. 정점을 쓰지 못한 것은 이번 프레임의 장면에 없다.
+Result<void> RaySceneGpu::PrepareUpdates(const SceneGpuFrame& frame, RayGeometryCache& cache,
+                                         const DeformPlan& plan, Array<ImportedBuffer>& imported,
+                                         Array<Build>& builds) noexcept {
+    for (usize index = 0; index < plan.updateCount; ++index) {
+        const RayVertexDeformJob& job = plan.jobs[index];
+        const uint32 slot = plan.slots[index];
+        const Geometry& geometry = geometries_[slot];
+        Build build;
+        build.slot = slot;
+        auto readiness = FillSections(frame, cache.Slot(slot), *job.mesh, imported, build);
+        if (!readiness) {
+            return Result<void>::Failure(readiness.Error());
+        }
+
+        if (readiness.Value() != BuildReadiness::Ready) {
+            ++stats_.waitingGeometries;
+            continue;
+        }
+
+        UseDeformedVertices(job, build);
+        build.update = true;
+        build.destination = geometry.view;
+        build.scratchBytes = geometry.updateScratchBytes;
+        build.block = geometry.storage.block;
+        (void)builds.TryPushBack(build);
+        cache.MarkUpdated(slot);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> RaySceneGpu::BuildGeometries(const SceneGpuFrame& frame, RayGeometryCache& cache,
                                           const RenderMeshTable& meshes,
+                                          RayVertexDeformer* deformer,
                                           Array<ImportedBuffer>& imported) noexcept {
     const Span<const uint32> pending = cache.Pending();
     Array<Build> builds(*allocator_);
-    if (auto reserved = builds.TryEnsureCapacity(pending.Size()); !reserved) {
+    if (auto reserved = builds.TryEnsureCapacity(pending.Size() + cache.Updates().Size());
+        !reserved) {
         return reserved;
+    }
+
+    DeformPlan plan(*allocator_);
+    if (auto planned = PlanDeforms(frame, cache, meshes, deformer, imported, plan); !planned) {
+        return planned;
+    }
+
+    if (auto prepared = PrepareUpdates(frame, cache, plan, imported, builds); !prepared) {
+        return prepared;
     }
 
     for (usize index = 0; index < pending.Size(); ++index) {
@@ -513,9 +689,18 @@ Result<void> RaySceneGpu::BuildGeometries(const SceneGpuFrame& frame, RayGeometr
             continue;
         }
 
+        const RayVertexDeformJob* deform = nullptr;
+        if (geometry.deformed) {
+            deform = plan.Find(slot);
+            if (deform == nullptr) {
+                ++stats_.waitingGeometries;
+                continue;
+            }
+        }
+
         Build build;
         build.slot = slot;
-        auto readiness = PrepareBuild(frame, geometry, *mesh, imported, build);
+        auto readiness = PrepareBuild(frame, geometry, *mesh, deform, imported, build);
         if (!readiness) {
             // 메모리가 모자란 것이 보통이다. 이미 준비한 것까지만 빌드하고 다음 프레임에 다시 해
             // 본다.
@@ -578,8 +763,8 @@ Result<void> RaySceneGpu::BuildGeometries(const SceneGpuFrame& frame, RayGeometr
     return AddBuildPass(frame, builds.View().Slice(first, builds.Size() - first));
 }
 
-// 메시의 버퍼를 확인하고 저장소와 view를 준비한다. Ready면 geometries_의 칸도 채웠다.
-Result<RaySceneGpu::BuildReadiness> RaySceneGpu::PrepareBuild(const SceneGpuFrame& frame,
+// 메시의 버퍼를 확인하고 삼각형이 있는 구획마다 BLAS 기술을 채운다. 정점은 메시의 것이다.
+Result<RaySceneGpu::BuildReadiness> RaySceneGpu::FillSections(const SceneGpuFrame& frame,
                                                               const RayGeometry& geometry,
                                                               const RenderMesh& mesh,
                                                               Array<ImportedBuffer>& imported,
@@ -636,17 +821,49 @@ Result<RaySceneGpu::BuildReadiness> RaySceneGpu::PrepareBuild(const SceneGpuFram
         triangles.triangleCount = section.indexCount / 3;
     }
 
-    const Span<const graphics::RayTriangleGeometry> built(sections.Value().Data(), written);
-    auto sizes = frame.device.QueryBottomLevelSizes(
-        built, graphics::AccelerationStructureBuildFlags::PreferFastTrace);
-    if (!sizes) {
-        return Out::Success(BuildReadiness::Unusable);
-    }
-
     auto vertexBuffer = ImportBufferOnce(frame.graph, imported, vertexHandle, RayMeshVerticesLabel);
     auto indexBuffer = ImportBufferOnce(frame.graph, imported, indexHandle, RayMeshIndicesLabel);
     if (!vertexBuffer || !indexBuffer) {
         return Out::Failure(!vertexBuffer ? vertexBuffer.Error() : indexBuffer.Error());
+    }
+
+    out.mesh = &mesh;
+    out.sections = Span<graphics::RayTriangleGeometry>(sections.Value().Data(), written);
+    out.vertices = vertexBuffer.Value();
+    out.indices = indexBuffer.Value();
+    return Out::Success(BuildReadiness::Ready);
+}
+
+// 구획의 정점을 이번 그래프가 쓰는 것으로 바꾼다. 장치 버퍼는 실행할 때 넣는다.
+void RaySceneGpu::UseDeformedVertices(const RayVertexDeformJob& job, Build& build) noexcept {
+    for (usize index = 0; index < build.sections.Size(); ++index) {
+        build.sections[index].vertexOffset = job.sectionOffsets[index];
+        build.sections[index].vertexStride = RayDeformPositionBytes;
+    }
+
+    build.vertices = job.vertices;
+    build.deformed = true;
+    build.flags = DeformedBuildFlags;
+}
+
+// 저장소와 view를 준비한다. Ready면 geometries_의 칸도 채웠다.
+Result<RaySceneGpu::BuildReadiness>
+RaySceneGpu::PrepareBuild(const SceneGpuFrame& frame, const RayGeometry& geometry,
+                          const RenderMesh& mesh, const RayVertexDeformJob* deform,
+                          Array<ImportedBuffer>& imported, Build& out) noexcept {
+    using Out = Result<BuildReadiness>;
+    auto filled = FillSections(frame, geometry, mesh, imported, out);
+    if (!filled || filled.Value() != BuildReadiness::Ready) {
+        return filled;
+    }
+
+    // 크기는 정점 수와 형식만 보므로 메시의 정점으로 묻는다.
+    const Span<const graphics::RayTriangleGeometry> sections(out.sections.Data(),
+                                                             out.sections.Size());
+    auto sizes = frame.device.QueryBottomLevelSizes(sections, deform != nullptr ? DeformedBuildFlags
+                                                                                : SharedBuildFlags);
+    if (!sizes) {
+        return Out::Success(BuildReadiness::Unusable);
     }
 
     auto range = storage_.Allocate(frame, sizes.Value().storageBytes);
@@ -679,14 +896,14 @@ Result<RaySceneGpu::BuildReadiness> RaySceneGpu::PrepareBuild(const SceneGpuFram
     slot.storage = range.Value();
     slot.view = view.Value();
     slot.address = address.Value();
-    out.mesh = &mesh;
-    out.positions = positions;
-    out.sections = built;
+    slot.updateScratchBytes = sizes.Value().updateScratchBytes;
     out.destination = view.Value();
     out.scratchBytes = sizes.Value().buildScratchBytes;
     out.block = range.Value().block;
-    out.vertices = vertexBuffer.Value();
-    out.indices = indexBuffer.Value();
+    if (deform != nullptr) {
+        UseDeformedVertices(*deform, out);
+    }
+
     return Out::Success(BuildReadiness::Ready);
 }
 
@@ -695,7 +912,8 @@ Result<void> RaySceneGpu::AddTrianglePass(const SceneGpuFrame& frame, const RayG
                                           Span<const Build> builds) noexcept {
     usize runCount = 0;
     for (const Build& build : builds) {
-        ForEachTriangleRun(*build.mesh, [&runCount](const TriangleRun&) noexcept { ++runCount; });
+        ForEachTriangleRun(*build.mesh, build.sections,
+                           [&runCount](const TriangleRun&) noexcept { ++runCount; });
     }
 
     RenderGraph& graph = frame.graph;
@@ -724,7 +942,7 @@ Result<void> RaySceneGpu::AddTrianglePass(const SceneGpuFrame& frame, const RayG
         const uint32 indexBytes =
             static_cast<uint32>(graphics::IndexFormatSize(build.mesh->indices.format));
         Result<void> prepared = Result<void>::Success();
-        ForEachTriangleRun(*build.mesh, [&](const TriangleRun& run) noexcept {
+        ForEachTriangleRun(*build.mesh, build.sections, [&](const TriangleRun& run) noexcept {
             if (!prepared) {
                 return;
             }
@@ -734,8 +952,7 @@ Result<void> RaySceneGpu::AddTrianglePass(const SceneGpuFrame& frame, const RayG
                 firstTriangle + run.output, run.triangleCount,
                 static_cast<uint32>(build.mesh->indices.offset) + run.firstIndex * indexBytes,
                 indexBytes};
-            constants.vertexRange = shader::ShaderUint4{
-                static_cast<uint32>(build.positions->offset), build.positions->stride, 0u, 0u};
+            constants.vertexRange = shader::ShaderUint4{run.vertexOffset, run.vertexStride, 0u, 0u};
             auto record = engine_compute::PrepareDispatch(
                 graph, frame.cache, frame.shaders, shaders_.triangleBuild.entry,
                 *shaders_.triangleBuild.map, TriangleBuildNames(), parameters, constants,
@@ -786,9 +1003,14 @@ Result<void> RaySceneGpu::AddBuildPass(const SceneGpuFrame& frame,
 
         graphics::BottomLevelBuild& command = commands.Value()[index];
         command.destination = build.destination;
-        command.geometry = build.sections;
+        command.geometry =
+            Span<const graphics::RayTriangleGeometry>(build.sections.Data(), build.sections.Size());
+        command.flags = build.flags;
+        command.update = build.update;
         command.scratchOffset = scratchBytes;
-        slots.Value()[index] = BuiltSlot{build.slot, geometries_[build.slot].serial};
+        slots.Value()[index] =
+            BuiltSlot{build.slot, geometries_[build.slot].serial,
+                      build.deformed ? build.vertices : GraphBuffer{}, build.sections};
         scratchBytes += build.scratchBytes;
         accesses.Buffer(build.vertices, graphics::ResourceAccess::SrvCompute)
             .Buffer(build.indices, graphics::ResourceAccess::SrvCompute)
@@ -811,6 +1033,17 @@ Result<void> RaySceneGpu::AddBuildPass(const SceneGpuFrame& frame,
          buffer = scratch.Value()](GraphPassContext& pass) noexcept {
             for (graphics::BottomLevelBuild& command : list) {
                 command.scratch = pass.Buffer(buffer);
+            }
+
+            for (const BuiltSlot& built : slotList) {
+                if (built.deformed.IsNull()) {
+                    continue;
+                }
+
+                const graphics::BufferHandle vertices = pass.Buffer(built.deformed);
+                for (graphics::RayTriangleGeometry& section : built.sections) {
+                    section.vertices = vertices;
+                }
             }
 
             const Span<const graphics::BottomLevelBuild> all(list.Data(), list.Size());
@@ -852,7 +1085,7 @@ Result<void> RaySceneGpu::AddView(const SceneGpuFrame& frame, const RayGeometryC
     GraphPassAccesses buildAccesses(graph);
     for (const RayInstanceCandidate& candidate : candidates) {
         const Geometry& geometry = geometries_[candidate.geometry];
-        if (cache.Slot(candidate.geometry).state != RayGeometryState::Built ||
+        if (!cache.IsCurrent(candidate.geometry) ||
             geometry.serial != cache.Slot(candidate.geometry).serial) {
             continue;
         }
@@ -973,18 +1206,19 @@ Result<void> RaySceneGpu::AddView(const SceneGpuFrame& frame, const RayGeometryC
     buildAccesses.Buffer(filled.Value(), graphics::ResourceAccess::SrvCompute)
         .Buffer(scratch.Value(), graphics::ResourceAccess::UavCompute)
         .BufferView(created.Value(), graphics::ResourceAccess::AccelerationStructureWrite);
-    // 이번 그래프의 BLAS 빌드가 거절당했으면 그 주소를 쓰지 않도록 빈 장면을 만든다.
+    // 이번 그래프의 BLAS 빌드가 거절당했거나 정점을 쓰지 못했으면 그 BLAS를 쓰지 않도록 빈 장면을
+    // 만든다.
     const GraphPassFlags flags =
         declaredBuilds_ != 0 ? GraphPassFlags::NeverParallel : GraphPassFlags::None;
     auto added = graph.AddPass(
         RaySceneBuildPassName, GraphPassKind::Compute, flags, buildAccesses,
         [build, destination = created.Value(), source = filled.Value(), workspace = scratch.Value(),
-         failed = &failedBuilds_](GraphPassContext& pass) noexcept {
+         failed = &failedBuilds_, undeformed = &failedDeforms_](GraphPassContext& pass) noexcept {
             graphics::TopLevelBuild command = build;
             command.destination = pass.View(destination);
             command.instances = pass.Buffer(source);
             command.scratch = pass.Buffer(workspace);
-            if (platform::AtomicLoad(failed) != 0) {
+            if (platform::AtomicLoad(failed) != 0 || platform::AtomicLoad(undeformed) != 0) {
                 command.instanceCount = 0;
             }
 
@@ -1098,6 +1332,7 @@ void RaySceneGpu::Release(graphics::Device& device, Array<RenderHandle>& retired
     incomplete_ = false;
     platform::AtomicStore(&executedBuilds_, 0u);
     platform::AtomicStore(&failedBuilds_, 0u);
+    platform::AtomicStore(&failedDeforms_, 0u);
     stats_ = RaySceneStats{};
 }
 

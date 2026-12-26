@@ -24,9 +24,11 @@ namespace rocks::render {
 struct ImportedBuffer;
 struct RayGeometry;
 struct RaySceneViewInstances;
+struct RayVertexDeformJob;
 struct RenderMesh;
 struct SceneGpuFrame;
 class RayGeometryCache;
+class RayVertexDeformer;
 class RaySceneInstances;
 class RendererRayScenes;
 class RenderMeshTable;
@@ -58,6 +60,9 @@ struct RaySceneStats {
     uint32 builtGeometries = 0;
     uint32 builtTriangles = 0;
     uint32 waitingGeometries = 0;
+    // 이번 프레임에 정점을 다시 쓰고 갱신한 움직이는 표면과 삼각형이다. 처음 빌드한 것은 위에 든다.
+    uint32 updatedGeometries = 0;
+    uint64 updatedTriangles = 0;
     // 이번 프레임의 view들에 넣은 인스턴스와, 거리·크기로 뺀 인스턴스다.
     uint32 instances = 0;
     uint32 culledInstances = 0;
@@ -78,13 +83,14 @@ struct RaySceneShaders {
 ROCKS_RENDERER_API Result<void> OpenRaySceneShaders(Allocator& allocator, ShaderSet& shaders,
                                                     RaySceneShaders& out) noexcept;
 
-// 하드웨어 광선 추적 장면의 GPU 쪽이다(Docs/Design/RayScene 4장): 메시마다의 BLAS와 삼각형 테이블,
+// 하드웨어 광선 추적 장면의 GPU 쪽이다(Docs/Design/RayScene 4장): 메시와 움직이는 인스턴스마다의
+// BLAS와 삼각형 테이블,
 // 장면마다의 구획 테이블, view마다의 TLAS를 렌더 그래프로 만든다. 무엇을 넣을지는
 // RendererRayScenes가 정한다. RendererGpu가 하나를 갖는다.
 //
-// 사용 예(GPU Scene 갱신 뒤, 광선을 쏘는 pass 앞):
+// 사용 예(GPU Scene·morph·천 갱신 뒤, 광선을 쏘는 pass 앞):
 //   (void)rayScenes.Prepare(frame, renderer.RayScenes(), scene, renderer.Meshes(), instances,
-//                           imported);
+//                           &deformer, imported);
 //   if (const RaySceneBinding* binding = rayScenes.FindBinding(scene, view.id)) { ... }
 //   rayScenes.Release(device, retired);          // 장치를 닫을 때
 //
@@ -105,11 +111,12 @@ public:
     }
 
     // 장면의 view들이 쓸 TLAS를 이 그래프에 넣는다. gpuSceneInstances는 GPU Scene 항목의
-    // RGBA32Float 읽기 view이고, imported는 이 그래프에 들인 메시 버퍼 목록이다. rayScenes가 꺼져
-    // 있으면 자원을 놓는다. 오류: 할당·장치·그래프 실패(그 장면은 이 프레임에 Binding이 없다).
+    // RGBA32Float 읽기 view이고, deformer는 움직이는 표면의 정점을 쓰고(null이면 그 표면은 장면에
+    // 없다), imported는 이 그래프에 들인 메시 버퍼 목록이다. rayScenes가 꺼져 있으면 자원을 놓는다.
+    // 오류: 할당·장치·그래프 실패(그 장면은 이 프레임에 Binding이 없다).
     Result<void> Prepare(const SceneGpuFrame& frame, RendererRayScenes& rayScenes,
                          RenderSceneId scene, const RenderMeshTable& meshes,
-                         GraphBufferView gpuSceneInstances,
+                         GraphBufferView gpuSceneInstances, RayVertexDeformer* deformer,
                          Array<ImportedBuffer>& imported) noexcept;
 
     // 마지막 프레임의 Prepare가 준비한 view의 장면이다. 없으면 null이다.
@@ -133,6 +140,7 @@ private:
     struct Geometry {
         // 0이면 없다.
         uint64 serial = 0;
+        uint64 updateScratchBytes = 0;
         RayStorageRange storage;
         graphics::BufferViewHandle view;
         uint64 address = 0;
@@ -152,17 +160,28 @@ private:
     };
 
     struct Build;
+    struct DeformPlan;
     enum class BuildReadiness : uint8;
 
     void BeginFrame(const SceneGpuFrame& frame, RayGeometryCache& cache) noexcept;
     void ReleaseGeometry(graphics::Device& device, Geometry& geometry) noexcept;
     Result<void> SyncGeometries(const SceneGpuFrame& frame, RayGeometryCache& cache) noexcept;
     Result<void> BuildGeometries(const SceneGpuFrame& frame, RayGeometryCache& cache,
-                                 const RenderMeshTable& meshes,
+                                 const RenderMeshTable& meshes, RayVertexDeformer* deformer,
                                  Array<ImportedBuffer>& imported) noexcept;
+    Result<void> PlanDeforms(const SceneGpuFrame& frame, const RayGeometryCache& cache,
+                             const RenderMeshTable& meshes, RayVertexDeformer* deformer,
+                             Array<ImportedBuffer>& imported, DeformPlan& plan) noexcept;
+    Result<void> PrepareUpdates(const SceneGpuFrame& frame, RayGeometryCache& cache,
+                                const DeformPlan& plan, Array<ImportedBuffer>& imported,
+                                Array<Build>& builds) noexcept;
     Result<BuildReadiness> PrepareBuild(const SceneGpuFrame& frame, const RayGeometry& geometry,
+                                        const RenderMesh& mesh, const RayVertexDeformJob* deform,
+                                        Array<ImportedBuffer>& imported, Build& out) noexcept;
+    Result<BuildReadiness> FillSections(const SceneGpuFrame& frame, const RayGeometry& geometry,
                                         const RenderMesh& mesh, Array<ImportedBuffer>& imported,
                                         Build& out) noexcept;
+    static void UseDeformedVertices(const RayVertexDeformJob& job, Build& build) noexcept;
     Result<void> GrowTriangles(const SceneGpuFrame& frame, uint32 count) noexcept;
     Result<void> AddTrianglePass(const SceneGpuFrame& frame, const RayGeometryCache& cache,
                                  Span<const Build> builds) noexcept;
@@ -190,6 +209,8 @@ private:
     uint32 declaredBuilds_ = 0;
     uint32 executedBuilds_ = 0;
     uint32 failedBuilds_ = 0;
+    // 정점을 쓰지 못한 dispatch 수(원자 접근)다. 있으면 그 프레임의 장면은 비어 있다.
+    uint32 failedDeforms_ = 0;
     // pass를 다 넣지 못했다. 다음 프레임에 모두 다시 빌드한다.
     bool incomplete_ = false;
     bool fastBuild_ = false;

@@ -1407,6 +1407,10 @@ SkyPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // 블렌드와 무관하다(투명·물 section도 Wireframe 항목을 갖는다).
 ROCKS_RENDERERSHADERS_API bool
 WireframeMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// RayVertexDeformCompute: Surface 영역이고 WPO를 쓴다(Docs/Design/RayScene 4.7절). 나머지
+// 머티리얼의 섹션은 엔진 기본 머티리얼의 셰이더로 위치를 만든다.
+ROCKS_RENDERERSHADERS_API bool
+RayVertexDeformNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // HitProxyMaterial*·EditorSelectionMaterialPixel: Surface 영역이고 마스크·양면·WPO·PDO 가운데
 // 하나다(Renderer 49.4절 SP-RN2a — UE TryAddMeshBatch: 모든 픽셀을 쓰고 양면이 아니고 위치를 바꾸지
 // 않는 머티리얼은 기본 머티리얼로 그린다, SceneHitProxyRendering.cpp:840–884). 블렌드와 무관하다.
