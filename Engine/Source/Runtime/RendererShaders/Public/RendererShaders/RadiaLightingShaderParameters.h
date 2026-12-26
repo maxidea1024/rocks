@@ -251,7 +251,8 @@ struct alignas(16) RadiaRadiosityConstants {
 // Docs/Design/RayScene 8.4절). 광원 자원의 이름은 화면의 직접광과 같고 광원 데이터는 이 view의
 // 카메라에 상대적이다. radiaSurfaceValues는 간접 조명 atlas이고, 그것과 깊이의 짝 샘플러는 point
 // clamp다. 튕긴 광선을 쏘는 CS(RadiaRayBounceTraceCompute — 8.4.7절)도 이 구조체를 쓴다.
-// rayPaths부터는 여러 번 튕기는 반사만 읽는다. radiaSurfaceFinal은 최종 조명 atlas다.
+// rayPaths부터는 여러 번 튕기는 반사만 읽는다. radiaSurfaceFinal은 최종 조명 atlas이고 짝
+// 샘플러도 같다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaRayHitLighting")
 struct alignas(16) RadiaRayHitLightingParameters {
     ForwardLightResources forwardLight;
@@ -271,7 +272,7 @@ struct alignas(16) RadiaRayHitLightingParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> radiaSurfaceValues;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitLightsOutput;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayPaths;
-    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaSurfaceFinal;
+    GraphTextureParameter<shader::ShaderTexture2D<>> radiaSurfaceFinal;
     GraphTextureParameter<shader::ShaderTextureCube<>> radiaSkyCube;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayPathsOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitsOutput;

@@ -4,8 +4,8 @@
 // include하기 전에 ViewConstants와 RadiaSceneCommon.rsh의 버퍼 다섯, 아래 둘을 선언해야 한다(짝 샘플러는 point clamp):
 //   Texture2D<float4> radiaSurfaceDepth;    카드 깊이
 //   Texture2D<float4> radiaSurfaceValues;   읽을 atlas — 무엇인지는 부르는 쪽이 정하고 encoding으로 알린다
-// 두 atlas를 읽는 셰이더는 둘째의 이름을 매크로 RADIA_SURFACE_SECOND_VALUES로 정하고 encoding RadiaSurfaceSecond로 읽는다. 둘째도
-// radiaSurfaceValues의 샘플러를 쓰고, 값은 그대로 쓴다.
+// 두 atlas를 읽는 셰이더는 둘째의 이름을 매크로 RADIA_SURFACE_SECOND_VALUES로 정하고 encoding RadiaSurfaceSecond로 읽는다. 둘째의
+// 짝 샘플러의 이름은 RADIA_SURFACE_SECOND_VALUES_SAMPLER로 정한다(point clamp). 값은 그대로 쓴다.
 //
 // 위치는 카메라에 상대적인 world(cm)다.
 //
@@ -98,9 +98,9 @@ void GatherRadiaSurfaceValues(float2 atlasUv, uint encoding, out float4 red, out
 #if defined(RADIA_SURFACE_SECOND_VALUES)
     [branch]
     if (encoding == RadiaSurfaceSecond) {
-        red = RADIA_SURFACE_SECOND_VALUES.GatherRed(radiaSurfaceValuesSampler, atlasUv);
-        green = RADIA_SURFACE_SECOND_VALUES.GatherGreen(radiaSurfaceValuesSampler, atlasUv);
-        blue = RADIA_SURFACE_SECOND_VALUES.GatherBlue(radiaSurfaceValuesSampler, atlasUv);
+        red = RADIA_SURFACE_SECOND_VALUES.GatherRed(RADIA_SURFACE_SECOND_VALUES_SAMPLER, atlasUv);
+        green = RADIA_SURFACE_SECOND_VALUES.GatherGreen(RADIA_SURFACE_SECOND_VALUES_SAMPLER, atlasUv);
+        blue = RADIA_SURFACE_SECOND_VALUES.GatherBlue(RADIA_SURFACE_SECOND_VALUES_SAMPLER, atlasUv);
     } else
 #endif
     {
