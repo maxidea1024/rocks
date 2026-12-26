@@ -53,4 +53,9 @@ bool CanFilterRenderTarget(const RenderTargetTextureDesc& desc,
                graphics::PixelFormatCaps::Filterable);
 }
 
+render::MipGenerationFilter RenderTargetMipFilter(TextureFilter filter) noexcept {
+    return filter == TextureFilter::Nearest ? render::MipGenerationFilter::Nearest
+                                            : render::MipGenerationFilter::Average;
+}
+
 } // namespace rocks

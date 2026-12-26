@@ -172,8 +172,14 @@ public:
     Result<void> ClearRenderTarget(AssetId texture, const LinearColor& color) noexcept;
     // 이번에 쓰기를 끝냈다고 알린다. 렌더 그래프로 쓰든 위 두 함수로 쓰든 쓴 쪽이 부른다. 내용
     // 번호를 올려, 이 텍스처를 읽는 머티리얼이 다음 packet에서 새 내용으로 다시 그려지게
-    // 한다(그림자처럼 결과를 쥐고 있는 pass가 있다). 오류: FindRenderTargetShape의 오류.
-    Result<void> FinishRenderTargetWrite(AssetId texture) noexcept;
+    // 한다(그림자처럼 결과를 쥐고 있는 pass가 있다).
+    // 에셋이 mip 자동 생성을 켰으면 mips가 Rebuild일 때 lane에서 mip 0으로 나머지 mip을 만든다
+    // (5.4절). 이 작업은 다음 packet의 그래프보다 먼저 돌므로, 그래프로 쓴 쪽은 그래프 안에서
+    // AddGenerateMipsPass로 만들고 UpToDate를 준다.
+    // 오류: FindRenderTargetShape의 오류, mip 작업의 게시 실패(내용 번호는 올랐다).
+    Result<void>
+    FinishRenderTargetWrite(AssetId texture,
+                            RenderTargetMips mips = RenderTargetMips::Rebuild) noexcept;
     // 지금까지 나간 가장 큰 내용 번호다. 앞서 본 값과 같으면 바뀐 내용이 없다.
     uint64 ContentEpoch() const noexcept {
         return contentEpoch_;
@@ -249,6 +255,8 @@ private:
         bool handedOut = false;
         // 다시 저장한 에셋의 값을 담은 새 판이다(실행 중 모양만 바꾼 판은 거짓).
         bool fromAsset = true;
+        // render target에 쓴 적이 있다(FinishRenderTargetWrite).
+        bool written = false;
     };
 
     // 가장 새 에셋이 render target인 항목의 상태다(5.2절). 이것이 있으면 entry.next는 늘 handle이

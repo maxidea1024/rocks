@@ -2,7 +2,7 @@
 
 GPU가 그린 결과를 담고, 머티리얼과 도구가 보통 텍스처처럼 읽는 에셋이다(UE `UTextureRenderTarget`과 그 파생). 지형의 가져오기·내보내기, Plume의 RenderTarget 포트, 뒤에 올 scene capture가 함께 쓴다.
 
-상태: 개정 8(2026-12-26, RT1과 RT2, RT3의 장치 계층 코드 작성 — 아직 빌드하지 않음). 담당은 Terrain 세션이다. 구현은 브랜치 `terrain-rt`에서 하고, Terrain 둘째 묶음이 본선에 들어간 뒤에 합친다.
+상태: 개정 11(2026-12-27, RT1–RT4 코드 작성 — 아직 빌드하지 않음). 담당은 Terrain 세션이다. 구현은 브랜치 `terrain-rt`에서 하고, Terrain 둘째 묶음이 본선에 들어간 뒤에 합친다.
 
 ## 1. 범위
 
@@ -180,17 +180,17 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 
 쓰기는 렌더 lane의 일이다. 두 길이 있다.
 
-- **렌더 그래프 안:** `WriteTarget`의 handle을 그래프에 `ImportTexture`로 넣는다. import한 자원에 쓰는 pass는 지워지지 않는다. 한 프레임에 여러 pass나 여러 view가 차례로 쓸 수 있다. 한 pass가 같은 텍스처를 읽으면서 쓰면 그래프가 거절한다. 읽는 pass도 그 텍스처를 그래프에 선언해야 한다. 선언이 있어야 같은 프레임의 쓰기 뒤에 상태 전이가 들어가고, compute queue에서 쓴 것을 graphics queue가 기다린다(그래프의 fork·join은 import한 자원도 똑같이 다룬다). 지금 렌더러는 머티리얼 텍스처를 선언하지 않는다. RT4가 머티리얼이 읽는 render target을 선언한다.
+- **렌더 그래프 안:** `WriteTarget`의 handle을 그래프에 `ImportTexture`로 넣는다. import한 자원에 쓰는 pass는 지워지지 않는다. 한 프레임에 여러 pass나 여러 view가 차례로 쓸 수 있다. 한 pass가 같은 텍스처를 읽으면서 쓰면 그래프가 거절한다. 읽는 pass도 그 텍스처를 그래프에 선언해야 한다. 선언이 있어야 같은 프레임의 쓰기 뒤에 상태 전이가 들어가고, compute queue에서 쓴 것을 graphics queue가 기다린다(그래프의 fork·join은 import한 자원도 똑같이 다룬다). 렌더러는 머티리얼이 읽는 텍스처를 pass마다 이미 선언한다(`ImportTextureOnce`). 다만 쓰는 쪽과 읽는 쪽이 같은 handle을 따로 import하면 그래프에는 서로 모르는 자원 둘이 된다. 그래서 그래프가 같은 handle의 import를 하나로 묶는다(RenderBase 7.4절, RT4). volume의 깊이 한 장에 그리려면 import할 때 깊이를 준다(`GraphImportOptions::depth`). 쓰는 쪽은 `RenderTargetImportOptions(desc)`로 import 설정을 얻는다.
 - **렌더 그래프 밖:** lane 작업이 handle로 직접 쓴다(`ClearRenderTarget`, `UploadRenderTarget`). 게임 lane이 부른 순서대로, 그 틱의 packet보다 먼저 실행된다.
 
 **CPU 값 올리기** `UploadRenderTarget(id, mip, 영역, 행 간격, 값)`의 영역은 층(cube는 면, volume은 깊이)과 사각형이다. 값의 형식은 대상과 같아야 한다. 틀린 영역과 크기는 부른 자리에서 거절한다. 장치 함수는 `Device::UpdateTextureRegion`이다. `TextureRegion2D::layer`가 층이고, render target과 배열, cube, volume을 받는다. view, 깊이, 비디오, MSAA, placed 텍스처는 모든 백엔드가 같은 오류로 거절한다. `CopyTexture`는 mip 0 전체만 옮기므로 쓰지 않는다.
 
-**쓰기의 끝.** 쓴 쪽은 어느 길이든 게임 lane에서 `FinishRenderTargetWrite(id, mip 상태)`를 부른다. mip 상태는 "다시 만든다"(기본)와 "이미 만들었다"(mip을 스스로 만드는 Plume)다. 하는 일은 둘이다.
+**쓰기의 끝.** 쓴 쪽은 어느 길이든 게임 lane에서 `FinishRenderTargetWrite(id, mip 상태)`를 부른다. mip 상태(`RenderTargetMips`)는 `Rebuild`(다시 만든다, 기본)와 `UpToDate`(쓴 쪽이 이미 만들었다)다. 그래프 안에서 쓴 쪽은 `UpToDate`로 끝낸다. 하는 일은 둘이다.
 
 1. 내용 번호를 올린다(`TextureRenderInfo::contentRevision`). 캐시 하나에서 하나씩 오르는 번호이고 새 판으로 바뀌어도 이어진다. 장면 연결이 packet을 만들 때, 이 대상을 읽는 에셋 머티리얼과 런타임 머티리얼의 `textureContentRevision`에 읽는 대상의 번호 가운데 가장 큰 것을 더해 값 교체로 싣는다. 받아들여지지 않은 packet의 번호는 다음 packet이 다시 싣는다. 바뀐 내용이 없는 프레임에는 머티리얼을 훑지 않고, 있어도 render target을 읽는 머티리얼만 본다. 정수 형식은 빈 텍스처로 보이므로 세지 않는다.
    광원이 읽는 것도 같다. rect light의 소스 텍스처, sky light와 반사 capture의 지정 cube는 desc에 번호를 싣고(`rectSourceTextureRevision`, `cubemapContentRevision`), 번호가 바뀌면 렌더러가 atlas를 다시 채우거나 다시 찍는다. UE는 이 cube에 render target을 받지 않지만 Rocks는 차원이 같으면 받으므로 갱신도 한다.
    잔디 맵은 따라가지 않는다. 지형 머티리얼이 읽는 render target이 바뀌어도 이미 만든 잔디 맵은 그대로이고, `terrain.grass.map.rebuild`로 다시 만든다(UE도 잔디 맵을 다시 만들지 않는다).
-2. `autoGenerateMips`이고 "다시 만든다"면 mip 요청을 다음 packet에 싣는다(5.4절).
+2. `autoGenerateMips`이고 `Rebuild`면 mip을 만드는 작업을 lane에 올린다(5.4절).
 
 **순서.** lane 작업은 부른 순서대로 돌고, 그래프의 쓰기는 그 프레임의 packet 안에서 돈다. 그래서 packet보다 먼저 올린 작업은 그 프레임의 그래프 쓰기를 보지 못한다. `ReadRenderTarget`은 바로 올리지 않고 요청을 쌓아 두며, 장면 연결이 그 틱의 `SubmitFrame` 뒤에(`Commit`) 올린다. packet이 거부되면 올리지 않는다. 그 packet의 쓰기는 다음 packet이 다시 싣기 때문이다. packet을 내지 않는 호스트에서는(거부가 이어질 때도) 요청한 뒤 두 번째 캐시 `Update`가 올린다. handle을 놓기 전에는 그 텍스처의 요청을 먼저 올린다.
 
@@ -198,17 +198,24 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 
 ### 5.4 mip
 
-mip은 그래프 pass `AddGenerateMipsPass`가 만든다. 지금은 이런 pass가 없고, 그래프 밖에서 도는 도우미 `render::GenerateMips`만 있다. RT4에서 도우미의 셰이더와 경로 고르기를 pass로 옮겨 둘이 함께 쓴다. 셰이더 집합과 파이프라인 캐시는 그래프를 짜는 렌더러가 준다.
+mip을 만드는 길은 쓴 곳을 따라 둘이다. 셰이더와 경로 고르기는 같다(`GenerateMips.rsf`, `SelectMipGenerationPath`).
 
-| 쓴 곳 | mip을 만드는 때 |
-| --- | --- |
-| 그래프 안 | 쓴 쪽이 같은 그래프에 `AddGenerateMipsPass`를 이어 넣고 "이미 만들었다"로 끝낸다. 그 프레임의 뒤 pass가 새 mip을 읽는다 |
-| 그래프 밖 | 다음 packet이 요청을 싣고, 렌더러가 장면을 그리기 전에 만든다. 올리기 작업이 packet보다 앞서므로 그 프레임부터 맞다. 그릴 장면이 없으면 다음 장면까지 미룬다 |
+| 쓴 곳 | 만드는 함수 | 때 |
+| --- | --- | --- |
+| 그래프 안 | `AddGenerateMipsPass`(RenderGraph) | 쓴 쪽이 같은 그래프에 이어 넣고 `UpToDate`로 끝낸다. 그 프레임의 뒤 pass가 새 mip을 읽는다 |
+| 그래프 밖 | `GenerateRenderTargetMipsOnLane`(RenderBase) | `FinishRenderTargetWrite`가 lane 작업으로 올린다. 올리기와 지우기 뒤, 그 틱의 packet 앞에서 돈다 |
 
-- 2D, 2D 배열, volume은 compute나 raster, cube는 raster다. cube 배열은 도우미가 지원하지 않고, 그런 에셋 타입도 없다.
-- `mipsFilter`의 Default와 Bilinear, Trilinear는 도우미의 정확한 면적 평균이다. 크기가 짝수면 UE의 bilinear 샘플 하나와 같은 값이다. 홀수면 UE는 일부 texel을 빠뜨리고 Rocks는 모두 평균하므로 다르다. Rocks의 값을 기준으로 삼는다.
-- `mipsFilter`가 Nearest면 UE처럼 대상 texel 중심에서 가장 가까운 texel 하나를 고른다.
-- pass의 필터 인자는 `MipGenerationFilter`(지금은 Average, Nearest)다. Plume이 쓰는 UE `ENiagaraMipMapGenerationType`에는 Gaussian 커널 넷(3, 5, 7, 9 texel)이 더 있다. Plume이 PU10에서 값과 커널을 더한다.
+그래프 밖의 mip을 packet에 싣지 않는 까닭은 셋이다(개정 9까지는 실으려 했다). 작업의 순서가 올리기와 저절로 맞고, 그릴 장면이 없는 호스트에서도 되고, 거부된 packet의 요청을 다시 싣는 규칙이 필요 없다.
+
+- **lane 작업의 셰이더.** 렌더 lane 처리기가 `RenderLaneProcessor::EngineResources()`로 자기 `EngineRenderResources`를 내놓는다. 작업은 거기서 셰이더 집합과 도우미 파이프라인 캐시(`UtilityPipelines()`)를 얻는다. 캐시는 집합과 수명이 같고, 셰이더 교체 때 옛 항목을 놓는다. 처리기가 내놓지 않으면 mip을 만들지 않고 Error를 남긴다. 같은 까닭의 실패가 이어지면 한 번만 알린다.
+- **그래프 pass의 셰이더.** 그래프를 짜는 쪽이 셰이더 집합과 파이프라인 캐시를 준다. compute 경로는 mip마다 compute pass 하나, raster 경로는 mip과 층마다 raster pass 하나다.
+- 2D, 2D 배열, volume은 compute나 raster, cube는 raster다. cube 배열은 지원하지 않고, 그런 에셋 타입도 없다.
+- 만든 render target에는 늘 그릴 수 있으므로 raster 경로는 늘 된다. compute 경로는 형식과 장치가 받을 때 먼저 고른다.
+- `mipsFilter`의 Default와 Bilinear, Trilinear는 정확한 면적 평균이다(`MipGenerationFilter::Average`). 크기가 짝수면 UE의 bilinear 샘플 하나와 같은 값이다. 홀수면 UE는 일부 texel을 빠뜨리고 Rocks는 모두 평균하므로 다르다. Rocks의 값을 기준으로 삼는다.
+- `mipsFilter`가 Nearest면 UE처럼 대상 texel 중심에서 가장 가까운 texel 하나를 고른다(`MipGenerationFilter::Nearest`). 축마다 원본의 2x + 1번 texel이다. 원본의 크기가 1이면 0번이다.
+- 무게가 0인 texel은 읽지 않는다. 무한대나 NaN인 texel이 상관없는 대상 texel을 망가뜨리지 않는다.
+- Plume이 쓰는 UE `ENiagaraMipMapGenerationType`에는 Gaussian 커널 넷(3, 5, 7, 9 texel)이 더 있다. Plume이 PU10에서 `MipGenerationFilter`에 값과 커널을 더한다.
+- `WriteTarget`이 `autoGenerateMips`와 `mipsFilter`, 장치 desc를 함께 준다. 그래프 안에서 쓰는 쪽이 pass를 넣을지 이것으로 정한다. `isWritten`은 그 GPU 텍스처에 쓴 적이 있는가다. 거짓이면 내용은 clear 색이라, 값을 읽어 가는 도구가 빈 대상을 가려낸다.
 
 ### 5.5 읽어 오기
 
@@ -269,13 +276,13 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 | RT1 | 에셋 타입 다섯, 형식, 값 검사, 쿠킹(샘플러 포함), 만들기 명령과 메뉴 | 필드와 쿠킹 왕복, 묶음 설정에서 푼 샘플러, 거절하는 값마다 하나(차원마다 크기 한계), 빌드 단계 건너뛰기, 텍스처 참조 칸에 넣기 |
 | RT2 | 캐시의 만들기, `ClearRenderTexture`, 판 규칙(5.2절), `WriteTarget`, 머티리얼 쿠킹과 샘플링, 텍스처 편집기, 굽는 쪽의 오류 | 네 백엔드: 형식마다 모든 mip과 층의 clear 값, 형식마다 storage와 mip 지원, 크기 한계. 판: 저장과 크기 바꾸기가 겹침(두 순서), 틱마다 크기 바꾸기, 같은 desc의 편집이 내용을 지킴, 크기 바꾸기 실패, 실패한 저장 뒤의 크기 바꾸기, 만드는 중인 판에 저장이 들어감, 놓았다가 다시 잡기, 옛 packet의 handle, `Update` 전에 받은 handle, 크기를 바꾸는 동안 새 머티리얼, 만드는 중의 종료. 샘플러 종류(선형, sRGB), 정수 형식의 쿠킹 오류, 화면 확인 |
 | RT3 | 쓰기, 올리기, 끝내기(내용 번호), 읽어 오기 | 네 백엔드: 사각형, mip, 층, 면, 깊이마다 올린 값이 그대로 돌아옴, volume 한 장의 크기. 한 틱에 그래프 쓰기·끝내기·읽기, 크기를 바꾼 틱의 쓰기, 내용 번호가 두 가지 머티리얼에 닿음, 취소, 읽는 중의 종료와 장치 손실 |
-| RT4 | `AddGenerateMipsPass`, 필터, packet의 mip 요청, 머티리얼이 읽는 render target을 그래프에 선언 | 짝수 크기는 UE 식의 값, 홀수 크기는 면적 평균, Nearest, 같은 프레임의 뒤 pass가 새 mip을 읽음, "이미 만들었다"면 그대로. import한 대상에 compute queue와 graphics queue가 쓰고 머티리얼 pass가 읽음, 한 pass가 읽으면서 쓰면 거절 |
+| RT4 | `AddGenerateMipsPass`, 필터, 그래프 밖 쓰기의 mip 작업, 같은 handle의 import를 하나로 묶기 | 짝수 크기는 UE 식의 값, 홀수 크기는 면적 평균, Nearest, 같은 프레임의 뒤 pass가 새 mip을 읽음, `UpToDate`면 그대로. 따로 import한 쓰는 쪽(compute queue와 graphics queue)과 읽는 쪽 사이의 전이와 기다림, 한 pass가 읽으면서 쓰면 거절 |
 | RT5a | 실행 중 저장소, 런타임 머티리얼 연결 | 사용자 수, 다른 저장소의 번호, World 없는 저장소, 크기와 형식을 바꾸기 앞뒤의 머티리얼, 전용 서버의 `Unsupported` |
 | RT5b | UI, 정적 텍스처와 파일 | 크기 바꾸기 앞뒤의 UI 브러시, 원본 형식마다 왕복 |
 | RT6 | 머티리얼로 그리기 | 상수·UV·텍스처 머티리얼의 픽셀 값, 있는 내용 위에 블렌드마다, 자기를 읽는 머티리얼, 받지 않는 영역 |
 | TN15r1–r3 | 9장: 에디터 가져오기·내보내기, 실행 중 그리기, 패치 소스 | 내보내고 가져오면 높이가 같음(R·G에 나눈 형식과 R32Float, RGBA32Float), R만 쓴 RGBA16f의 경고, 최소 좌표가 0이 아닌 지형, 회전한 영역 |
 
-순서는 RT1 → RT2 → RT3 → TN15r1 → RT4 → RT5a → TN15r2 → TN15r3 → RT5b → RT6이다. Plume(PU10)은 RT1–RT5a를(UE처럼 포트의 기본 대상이 실행 중에 만든 render target이다), scene capture(CM9)는 RT1–RT2를 기다린다. RT4 전에는 `autoGenerateMips`가 켜진 render target을 만들 때마다 "쓴 내용은 mip 0에만 있다"는 Error를 남긴다. 텍스처는 mip까지 만들어 clear 색으로 지운다. RT4에서 푼다.
+순서는 RT1 → RT2 → RT3 → TN15r1 → RT4 → RT5a → TN15r2 → TN15r3 → RT5b → RT6이다. Plume(PU10)은 RT1–RT5a를(UE처럼 포트의 기본 대상이 실행 중에 만든 render target이다), scene capture(CM9)는 RT1–RT2를 기다린다.
 
 ## 11. 리뷰에서 정한 것
 
@@ -295,3 +302,4 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 - 개정 8(2026-12-26): RT2 리뷰 반영과 RT3의 장치 계층. 정수 형식의 clear를 백엔드의 float → 정수 바꾸기에 맡기면 범위 밖의 값과 NaN이 백엔드마다 달라 `ResolveClearColor`를 두었다. 실행 중 모양만 실패했는데 `refreshFailed`가 참이라 지형 풀이 멈추던 것과, 저장이 실패한 뒤에 만든 판이 `refreshing`이 아니던 것을 고쳤다(5.2절 6). 샘플러를 장치에 넘기지 못하면 다음 갱신에 다시 한다. 정수 형식의 텍스처를 알리는 Error는 그 형식인 동안 머티리얼의 칸마다 하나다. 편집기의 미리보기가 정수 cube를 면이 층인 2D 배열 view로 보인다. 메모리 경고 줄은 함께 쓸 수 없는 설정에서도 크기를 보인다. 장치의 `UpdateTextureRegion`과 `RequestReadback`이 render target의 mip과 층을 받고, lane의 읽기를 취소할 수 있다.
 - 개정 9(2026-12-26): RT3의 나머지를 썼다. 올리기, 지우기, 쓰기의 끝(내용 번호), 읽어 오기(`RenderTargetReadQueue`), `RenderTargetToLinear`다. packet이 없는 틱의 읽기는 연결이 아니라 캐시의 `Update`가 올린다(연결이 없는 호스트에서도 된다). 머티리얼이 읽는 render target을 그래프에 선언하는 일을 RT6에서 RT4로 옮겼다: mip pass와 Plume의 async compute 쓰기가 같은 프레임에 읽히려면 먼저 있어야 한다.
 - 개정 10(2026-12-26): RT3 리뷰 반영. 크래시와 수명 결함은 없었다. 내용 번호가 광원의 텍스처(rect light 소스, sky light와 반사 capture의 지정 cube)에도 닿게 했다. 잔디 맵은 따라가지 않는다고 적었다. 거부된 packet은 읽기를 올리지 않고, 버린 통지와 크기가 다른 결과도 요청을 끝낸다(5.5절). 교체에 실패해 내용을 놓은 머티리얼은 값 갱신을 조용히 지나친다(프레임마다 Error를 남기던 것). 장치: Vulkan의 staging 올리기가 다른 백엔드처럼 render target과 깊이를 거절하고, GLES의 읽기가 기록 중을 먼저 본다. Metal의 volume·배열 복사에 이미지 간격을 준다(Mac에서 확인하지 않았다).
+- 개정 11(2026-12-27): RT4의 설계를 고쳤다. 렌더러는 머티리얼 텍스처를 이미 pass마다 선언한다. 개정 9가 틀렸다. 모자란 것은 같은 handle을 따로 import한 쓰는 쪽과 읽는 쪽을 잇는 일이라, 그래프가 import를 하나로 묶는다. 그래프 밖 쓰기의 mip은 packet이 아니라 lane 작업이 만든다(5.4절). 무게가 0인 texel을 읽지 않게 했다.

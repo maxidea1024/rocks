@@ -4,6 +4,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <RenderBase/CookedShaderFormat.h>
+#include <RenderBase/PipelineCache.h>
 #include <ModuleLoader/HostServices.h>
 #include <ShaderCore/ShaderVirtualPath.h>
 #include <stdio.h>
@@ -470,6 +471,12 @@ bool EngineRenderResources::ApplyShaderUpdates(PipelineCache* cache) noexcept {
     const uint64 rejections = slot_.Rejections();
     const bool swapped = slot_.ApplyPending(cache);
     if (swapped) {
+        // 도우미 파이프라인이 옛 집합의 lease를 쥐고 있다.
+        if (utilityPipelines_) {
+            utilityPipelines_->Clear();
+        }
+
+        utilityFailure_ = ErrorCode::None;
         revision_ = pendingRevision_;
         if (auto adopted = builtins_.AdoptShaders(*slot_.Current()); !adopted) {
             Log::Error(LogEngineShaderHost,
@@ -539,6 +546,29 @@ bool EngineRenderResources::ApplyShaderUpdates(PipelineCache* cache) noexcept {
     return swapped;
 }
 
+Result<PipelineCache*> EngineRenderResources::UtilityPipelines() noexcept {
+    if (!ready_) {
+        return Result<PipelineCache*>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!utilityPipelines_) {
+        auto made = UniquePtr<PipelineCache>::TryMake(allocator_, allocator_, *device_);
+        if (!made) {
+            return Result<PipelineCache*>::Failure(made.Error());
+        }
+
+        utilityPipelines_ = Move(made.Value());
+    }
+
+    return Result<PipelineCache*>::Success(utilityPipelines_.Get());
+}
+
+bool EngineRenderResources::NoteUtilityResult(ErrorCode error) noexcept {
+    const bool changed = error != ErrorCode::None && error != utilityFailure_;
+    utilityFailure_ = error;
+    return changed;
+}
+
 void EngineRenderResources::PublishProjectBundles() noexcept {
     if (host_ == nullptr) {
         return;
@@ -576,6 +606,12 @@ void EngineRenderResources::Retire(graphics::Device& device) noexcept {
         return;
     }
 
+    if (utilityPipelines_) {
+        utilityPipelines_->Clear();
+        utilityPipelines_.Reset();
+    }
+
+    utilityFailure_ = ErrorCode::None;
     builtins_.Retire(device);
     // Project 집합도 같은 규칙이다(lease가 남으면 다음 Open·파괴자에 맡긴다).
     (void)projectSlot_.Shutdown(nullptr);

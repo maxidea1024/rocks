@@ -47,6 +47,7 @@ inline constexpr uint32 FrameWaitPumpIntervalMs = 1;
 // 대기 진단 상한의 기본값이다(UE 120초 hang 판정과 같다). 진단 전용이며 0이면 끈다.
 inline constexpr uint32 DefaultHangTimeoutMs = 120000;
 
+class EngineRenderResources;
 class RenderLane;
 class RenderLaneContext;
 class RenderLaneProcessor;
@@ -139,6 +140,12 @@ public:
     // 파이프라인 캐시 비우기, 스왑체인 Retire). 반환 뒤 RenderLane이 회수 완료를 기다린다.
     virtual void OnLaneStop(RenderLaneContext& context) noexcept {
         (void)context;
+    }
+
+    // 이 처리기가 연 엔진 렌더 자원이다(없으면 null). 셰이더가 필요한 lane 작업(render target의 mip
+    // 만들기 등)이 렌더 lane에서 부른다. EngineRenderResources를 가진 처리기는 그것을 돌려준다.
+    virtual EngineRenderResources* EngineResources() noexcept {
+        return nullptr;
     }
 
 protected:

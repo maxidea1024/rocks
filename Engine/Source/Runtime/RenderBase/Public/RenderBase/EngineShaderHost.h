@@ -319,6 +319,15 @@ public:
         return builtins_;
     }
 
+    // 렌더러 밖의 lane 작업이 엔진 셰이더로 만든 파이프라인을 두는 캐시다(처음 부를 때 만든다).
+    // Shaders()와 수명이 같다: 셰이더를 바꾸거나 Retire하면 비운다. 장치 소유 스레드에서 부른다.
+    // 오류: 준비 전 NotReady, 할당 실패.
+    Result<PipelineCache*> UtilityPipelines() noexcept;
+
+    // 그 작업의 결과를 적는다. 지난번과 다른 실패면 true다 — 부른 쪽이 그때만 로그를 남겨, 매
+    // 프레임 같은 까닭으로 실패하는 작업이 로그를 채우지 않는다.
+    bool NoteUtilityResult(ErrorCode error) noexcept;
+
     // Open이 쓴 호스트의 공급자다(Retire 뒤·없으면 null — 머티리얼 묶음 공급 상태, MDS-3 세부).
     ShaderProvider* Provider() const noexcept {
         return host_ != nullptr ? host_->Provider() : nullptr;
@@ -352,6 +361,8 @@ private:
     // 교체 — lease가 풀린 뒤에만 파괴한다).
     ShaderSetSlot projectSlot_;
     BuiltinResources builtins_;
+    UniquePtr<PipelineCache> utilityPipelines_;
+    ErrorCode utilityFailure_ = ErrorCode::None;
     // Open이 쓴 호스트(공급자 조회)와 revision: 지금 집합, 마지막으로 열어 본 revision.
     const EngineShaderHost* host_ = nullptr;
     graphics::Device* device_ = nullptr;

@@ -15,7 +15,7 @@
 // - Raster: RenderTarget 용도·능력이 있는 2D·2D 배열·cube·3D(sRGB 형식은 이 경로 — 필터는 선형
 // 공간).
 //   (mip, slice)마다 pass 하나.
-// 필터는 이전 mip에서 정확한 면적 박스(홀수 크기 포함)다.
+// 이전 mip에서 다음 mip을 만든다. 렌더 그래프 안에서는 AddGenerateMipsPass(RenderGraph)를 쓴다.
 //
 // 사용 예(렌더 lane에서, 프레임을 기록하지 않을 때):
 //   auto generated = render::GenerateMips(device, engineShaders, pipelines, texture, desc);
@@ -26,6 +26,14 @@ namespace rocks::render {
 enum class MipGenerationPath : uint8 {
     Compute,
     Raster
+};
+
+// mip을 만드는 필터다. 값은 GenerateMips.rsf의 options.x다.
+enum class MipGenerationFilter : uint8 {
+    // 정확한 면적 평균이다(홀수 크기 포함).
+    Average,
+    // 대상 texel 중심에서 가장 가까운 원본 texel 하나다. 섞으면 뜻을 잃는 값(번호, 마스크)에 쓴다.
+    Nearest
 };
 
 // desc 텍스처의 밉 생성 경로를 고른다(Compute 조건을 먼저 본다). 실패: mip이 하나뿐이거나 MSAA
@@ -43,16 +51,15 @@ ROCKS_RENDERBASE_API bool CanGenerateMips(const graphics::Device& device,
 // 안에서 Retire한다. 실패: path를 쓸 수 없음 Unsupported(CanGenerateMips), mip 하나
 // InvalidArgument, 셰이더 집합에 그 퍼뮤테이션이 없음 NotFound, 파이프라인·view·pass 생성 실패는 그
 // 오류(앞 mip은 이미 만들어졌을 수 있다).
-ROCKS_RENDERBASE_API Result<void> GenerateMips(graphics::Device& device, ShaderSet& set,
-                                               PipelineCache& cache,
-                                               graphics::TextureHandle texture,
-                                               const graphics::TextureDesc& desc,
-                                               MipGenerationPath path) noexcept;
+ROCKS_RENDERBASE_API Result<void>
+GenerateMips(graphics::Device& device, ShaderSet& set, PipelineCache& cache,
+             graphics::TextureHandle texture, const graphics::TextureDesc& desc,
+             MipGenerationFilter filter, MipGenerationPath path) noexcept;
 
 // SelectMipGenerationPath가 고른 경로로 만든다.
-ROCKS_RENDERBASE_API Result<void> GenerateMips(graphics::Device& device, ShaderSet& set,
-                                               PipelineCache& cache,
-                                               graphics::TextureHandle texture,
-                                               const graphics::TextureDesc& desc) noexcept;
+ROCKS_RENDERBASE_API Result<void>
+GenerateMips(graphics::Device& device, ShaderSet& set, PipelineCache& cache,
+             graphics::TextureHandle texture, const graphics::TextureDesc& desc,
+             MipGenerationFilter filter = MipGenerationFilter::Average) noexcept;
 
 } // namespace rocks::render

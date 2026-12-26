@@ -6,6 +6,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Float16.h>
+#include <Core/Memory/FrameArena.h>
 #include <Graphics/ShaderBindings.h>
 #include <Platform/Memory.h>
 #include <RenderBase/ClearResources.h>
@@ -15,6 +16,9 @@
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <RenderBase/UtilityShaderTypes.h>
+#include <RenderGraph/GenerateMipsPass.h>
+#include <RenderGraph/GraphResourcePool.h>
+#include <RenderGraph/RenderGraph.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -218,9 +222,26 @@ void Footprint(uint32 x, uint32 source, uint32 destination, uint32 taps[3],
     }
 }
 
-// mip k + 1을 GPU가 쓴 mip k의 CPU 박스와 대조한다(틀린 texel 수).
+// 축마다 대상 texel 중심에서 가장 가까운 원본 texel 하나다(크기가 1이면 그 하나).
+void NearestFootprint(uint32 x, uint32 source, uint32 texels[3], double weights[3]) noexcept {
+    texels[0] = source == 1 ? 0 : 2 * x + 1;
+    texels[1] = texels[2] = texels[0];
+    weights[0] = 1.0;
+    weights[1] = weights[2] = 0.0;
+}
+
+// mip k + 1을 GPU가 쓴 mip k의 CPU 박스나 가장 가까운 texel과 대조한다(틀린 texel 수).
 uint32 CompareNextMip(const TexelFormat& format, const TextureDesc& desc, uint32 mip,
-                      const Array<uint8>& source, const Array<uint8>& destination) noexcept {
+                      render::MipGenerationFilter filter, const Array<uint8>& source,
+                      const Array<uint8>& destination) noexcept {
+    const auto footprint = [filter](uint32 at, uint32 from, uint32 to, uint32 texels[3],
+                                    double weights[3]) noexcept {
+        if (filter == render::MipGenerationFilter::Nearest) {
+            NearestFootprint(at, from, texels, weights);
+        } else {
+            Footprint(at, from, to, texels, weights);
+        }
+    };
     const bool volume = desc.dimension == TextureDimension::Texture3D;
     const uint32 sw = MipExtent(desc.width, mip);
     const uint32 sh = MipExtent(desc.height, mip);
@@ -235,17 +256,17 @@ uint32 CompareNextMip(const TexelFormat& format, const TextureDesc& desc, uint32
             uint32 tz[3] = {};
             double wz[3] = {1.0, 0.0, 0.0};
             if (volume) {
-                Footprint(z, sd, dd, tz, wz);
+                footprint(z, sd, dd, tz, wz);
             }
 
             for (uint32 y = 0; y < dh; ++y) {
                 uint32 ty[3] = {};
                 double wy[3] = {};
-                Footprint(y, sh, dh, ty, wy);
+                footprint(y, sh, dh, ty, wy);
                 for (uint32 x = 0; x < dw; ++x) {
                     uint32 tx[3] = {};
                     double wx[3] = {};
-                    Footprint(x, sw, dw, tx, wx);
+                    footprint(x, sw, dw, tx, wx);
                     double expected[4] = {};
                     for (uint32 c = 0; c < 3; ++c) {
                         for (uint32 b = 0; b < 3; ++b) {
@@ -358,6 +379,67 @@ constexpr PixelFormat MipFormats[] = {PixelFormat::RGBA8Unorm, PixelFormat::RGBA
                                       PixelFormat::RGBA16Float, PixelFormat::RGBA32Float,
                                       PixelFormat::R32Float};
 
+// 렌더 그래프의 pass로 만든다.
+Result<void> GenerateInGraph(Device& device, render::ShaderSet& set, render::PipelineCache& cache,
+                             TextureHandle texture, const TextureDesc& desc,
+                             render::MipGenerationPath path, Allocator& allocator) noexcept {
+    render::RenderHandleTable handles(allocator);
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+    if (!handle) {
+        return Result<void>::Failure(handle.Error());
+    }
+
+    if (auto bound = handles.BindTexture(handle.Value(), texture); !bound) {
+        return bound;
+    }
+
+    Result<void> result = Result<void>::Success();
+    {
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = 1;
+        render::RenderGraph graph(graphDesc);
+        auto target = graph.ImportTexture(handle.Value(), "MipTarget",
+                                          render::RenderTargetImportOptions(desc));
+        result = target
+                     ? render::AddGenerateMipsPass(graph, device, set, cache, target.Value(), desc,
+                                                   render::MipGenerationFilter::Average, path)
+                     : Result<void>::Failure(target.Error());
+        auto executed = graph.Execute();
+        if (result && !executed) {
+            result = Move(executed);
+        }
+
+        if (!result) {
+            printf("    graph: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+    }
+
+    pool.Clear();
+    // 텍스처는 부른 쪽의 것이다. handle만 거둔다.
+    (void)handles.BeginRetire(handle.Value());
+    return result;
+}
+
+// 만드는 방법이다. 그래프 pass는 명령이 같으므로 평균만 본다.
+struct MipMethod {
+    const char* label;
+    render::MipGenerationFilter filter;
+    bool isInGraph;
+};
+
+constexpr MipMethod MipMethods[] = {
+    {"area box", render::MipGenerationFilter::Average, false},
+    {"nearest texel", render::MipGenerationFilter::Nearest, false},
+    {"area box in a graph", render::MipGenerationFilter::Average, true}};
+constexpr uint32 MipMethodCount = sizeof(MipMethods) / sizeof(MipMethods[0]);
+
 void CheckGenerateMips(Device& device, render::ShaderSet& set, render::PipelineCache& cache,
                        Allocator& allocator) noexcept {
     uint32 runs = 0;
@@ -382,7 +464,9 @@ void CheckGenerateMips(Device& device, render::ShaderSet& set, render::PipelineC
                       !HasPixelFormatCaps(device.GetPixelFormatCaps(pixelFormat),
                                           PixelFormatCaps::RenderTarget),
                   "a render-target-capable format has a mip generation path");
-            for (uint32 path = 0; path < 2; ++path) {
+            for (uint32 run = 0; run < 2 * MipMethodCount; ++run) {
+                const uint32 path = run % 2;
+                const MipMethod& method = MipMethods[run / 2];
                 const render::MipGenerationPath which = path == 0
                                                             ? render::MipGenerationPath::Compute
                                                             : render::MipGenerationPath::Raster;
@@ -401,11 +485,15 @@ void CheckGenerateMips(Device& device, render::ShaderSet& set, render::PipelineC
                     continue;
                 }
 
-                auto generated =
-                    render::GenerateMips(device, set, cache, texture.Value(), desc, which);
+                auto generated = method.isInGraph
+                                     ? GenerateInGraph(device, set, cache, texture.Value(), desc,
+                                                       which, allocator)
+                                     : render::GenerateMips(device, set, cache, texture.Value(),
+                                                            desc, method.filter, which);
                 char what[160];
-                snprintf(what, sizeof(what), "%s %s %s mips generate", PixelFormatName(pixelFormat),
-                         shape.label, path == 0 ? "compute" : "raster");
+                snprintf(what, sizeof(what), "%s %s %s mips generate (%s)",
+                         PixelFormatName(pixelFormat), shape.label,
+                         path == 0 ? "compute" : "raster", method.label);
                 Check(generated.IsOk(), what);
                 if (!generated) {
                     printf("    %s\n", ErrorCodeName(generated.Error()));
@@ -419,7 +507,8 @@ void CheckGenerateMips(Device& device, render::ShaderSet& set, render::PipelineC
                 for (uint32 mip = 0; read && mip + 1 < desc.mipLevels; ++mip) {
                     read = ReadMip(device, texture.Value(), desc, mip + 1, current);
                     if (read) {
-                        wrong += CompareNextMip(format, desc, mip, previous, current);
+                        wrong +=
+                            CompareNextMip(format, desc, mip, method.filter, previous, current);
                         read = previous.TryResize(current.Size()).IsOk();
                         if (read) {
                             platform::MemoryCopy(previous.Data(), current.Data(), current.Size());
@@ -427,9 +516,9 @@ void CheckGenerateMips(Device& device, render::ShaderSet& set, render::PipelineC
                     }
                 }
 
-                snprintf(what, sizeof(what), "%s %s %s mips = CPU area box of the previous mip",
+                snprintf(what, sizeof(what), "%s %s %s mips = CPU %s of the previous mip",
                          PixelFormatName(pixelFormat), shape.label,
-                         path == 0 ? "compute" : "raster");
+                         path == 0 ? "compute" : "raster", method.label);
                 Check(!generated || (read && wrong == 0), what);
                 device.Retire(texture.Value());
                 ++runs;

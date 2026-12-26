@@ -381,6 +381,11 @@ public:
     // 잡는다. 실패: Retired·모르는 handle StaleHandle(LastError "retired"), 종류 TypeMismatch,
     // Pending·Failed NotFound. 호출자는 내장 typed fallback을 import하거나 그 pass를 넣지
     // 않는다(그래프는 조용히 대체하지 않는다).
+    //
+    // 이미 들인 handle이면 앞의 그래프 자원을 돌려준다(UE RegisterExternalTexture). 그래서 서로
+    // 모르는 두 코드가 같은 텍스처를 쓰고 읽어도 그 사이에 전이와 queue의 기다림이 생긴다. 이름과
+    // initialAccess는 첫 import의 것이고, finalAccess는 Unknown이 아닌 마지막 값이다. mip 수, slice
+    // 수, 깊이가 앞과 다르면 InvalidArgument다(깊이는 한쪽이 1이면 다른 쪽을 쓴다).
     Result<GraphTexture> ImportTexture(RenderHandle handle, const char* name,
                                        const GraphImportOptions& options = {}) noexcept;
     Result<GraphBuffer> ImportBuffer(RenderHandle handle, const char* name,

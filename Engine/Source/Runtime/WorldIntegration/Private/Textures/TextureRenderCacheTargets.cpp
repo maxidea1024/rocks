@@ -142,13 +142,6 @@ Result<void> TextureRenderCache::CreateRenderTarget(AssetId texture, RenderTarge
                      texture, graphics::PixelFormatName(deviceDesc.Value().format));
     }
 
-    if (desc.autoGenerateMips) {
-        Log::Error(LogRenderTargetCache,
-                   "Render target {Asset} generates its mips automatically, which is not supported "
-                   "yet: only mip 0 follows what is written",
-                   texture);
-    }
-
     version.serial = nextSerial_++;
     version.target = desc;
     TextureRenderInfo& info = version.info;
@@ -401,6 +394,11 @@ Result<RenderTargetWriteTarget> TextureRenderCache::WriteTarget(AssetId texture)
         return Result<RenderTargetWriteTarget>::Failure(version.Error());
     }
 
+    auto desc = MakeRenderTargetDeviceDesc(version.Value()->target, device_);
+    if (!desc) {
+        return Result<RenderTargetWriteTarget>::Failure(desc.Error());
+    }
+
     const TextureRenderInfo& info = version.Value()->info;
     RenderTargetWriteTarget target;
     target.handle = info.handle;
@@ -413,6 +411,11 @@ Result<RenderTargetWriteTarget> TextureRenderCache::WriteTarget(AssetId texture)
     target.mips = info.mips;
     target.supportsStorage = info.supportsStorage;
     target.version = version.Value()->serial;
+    target.isWritten = version.Value()->written;
+    // 만든 render target에는 늘 그릴 수 있으므로 mip을 만드는 경로도 늘 있다.
+    target.autoGenerateMips = version.Value()->target.autoGenerateMips && info.mips > 1;
+    target.mipsFilter = RenderTargetMipFilter(version.Value()->target.mipsFilter);
+    target.desc = desc.Value();
     return Result<RenderTargetWriteTarget>::Success(target);
 }
 
@@ -459,14 +462,30 @@ Result<void> TextureRenderCache::ClearRenderTarget(AssetId texture,
     return lane_.PostResource(Move(clear), &render::ClearRenderTargetOnLane);
 }
 
-Result<void> TextureRenderCache::FinishRenderTargetWrite(AssetId texture) noexcept {
+Result<void> TextureRenderCache::FinishRenderTargetWrite(AssetId texture,
+                                                         RenderTargetMips mips) noexcept {
     Entry* entry = entries_.Find(texture);
     if (auto checked = CheckRenderTargetEntry(entry); !checked) {
         return checked;
     }
 
     entry->contentRevision = ++contentEpoch_;
-    return Result<void>::Success();
+    auto target = WriteTarget(texture);
+    if (!target) {
+        // 만들지 못한 render target이다. 쓴 것이 없다.
+        return Result<void>::Success();
+    }
+
+    WritableVersion(texture).Value()->written = true;
+    if (mips == RenderTargetMips::UpToDate || !target.Value().autoGenerateMips) {
+        return Result<void>::Success();
+    }
+
+    render::RenderTargetMipGeneration generation;
+    generation.handle = target.Value().handle;
+    generation.desc = target.Value().desc;
+    generation.filter = target.Value().mipsFilter;
+    return lane_.PostResource(Move(generation), &render::GenerateRenderTargetMipsOnLane);
 }
 
 Result<uint64> TextureRenderCache::ReadRenderTarget(AssetId texture, uint32 layer,

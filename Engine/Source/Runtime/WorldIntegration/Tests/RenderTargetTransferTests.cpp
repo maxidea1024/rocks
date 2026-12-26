@@ -2,10 +2,13 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
+#include <RenderBase/GenerateMips.h>
+#include <RenderBase/RenderLane.h>
 #include <RenderBase/RenderTargetResource.h>
 #include <TestSupport/NFailAllocator.h>
 #include <Texture/RenderTargetTexture.h>
 #include <WorldIntegration/Textures/RenderTargetReads.h>
+#include <WorldIntegration/Textures/RenderTargetSource.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
 // render target의 올리기, 지우기, 쓰기의 끝, 읽어 오기 시험이다(Docs/Design/
@@ -133,6 +136,80 @@ TEST(WorldIntegration_RenderTargetClearAndFinish) {
     CHECK(cache.FinishRenderTargetWrite(FixedId(Missing)).Error() == ErrorCode::NotFound);
     CHECK(cache.ContentEpoch() == 2);
     REQUIRE(cache.Release(target) && cache.Release(FixedId(TextureB)));
+}
+
+// lane 작업이 엔진 렌더 자원을 찾은 수를 센다. 자원은 없으므로 mip은 만들지 않는다.
+class ResourceProbe final : public render::RenderLaneProcessor {
+public:
+    render::EngineRenderResources* EngineResources() noexcept override {
+        ++asked;
+        return nullptr;
+    }
+
+    uint32 asked = 0;
+};
+
+// 자동 생성을 켠 render target은 쓰기를 끝낼 때 lane이 mip을 만든다. 쓴 쪽이 이미 만들었거나
+// 켜지 않았으면 올리지 않는다.
+TEST(WorldIntegration_RenderTargetFinishRebuildsMips) {
+    ResourceProbe probe;
+    TextureRenderCacheRig rig;
+    REQUIRE(rig.ready);
+    RenderTargetNode mips{TargetA, Width, Height, RenderTargetTextureFormat::R32Float};
+    mips.autoGenerateMips = true;
+    REQUIRE(rig.AddRenderTarget(mips));
+    REQUIRE(rig.AddRenderTarget({TextureB, Width, Height, RenderTargetTextureFormat::R32Float}));
+    REQUIRE(rig.Start(true, &probe));
+    TextureRenderCache& cache = *rig.cache;
+    const AssetId target = FixedId(TargetA);
+    REQUIRE(cache.Acquire(target) && cache.Acquire(FixedId(TextureB)) && rig.RunFrame());
+    const auto described = cache.WriteTarget(target);
+    REQUIRE(described);
+    CHECK(described.Value().autoGenerateMips && !described.Value().isWritten);
+    CHECK(described.Value().mipsFilter == render::MipGenerationFilter::Average);
+    CHECK(described.Value().desc.mipLevels == described.Value().mips &&
+          described.Value().desc.width == Width);
+    CHECK(!cache.WriteTarget(FixedId(TextureB)).Value().autoGenerateMips);
+
+    // 장치 텍스처를 만들 때 한 번 찾는다.
+    const uint32 atCreation = probe.asked;
+    REQUIRE(cache.FinishRenderTargetWrite(target));
+    (void)rig.DeliverNotices();
+    CHECK(probe.asked == atCreation + 1);
+    CHECK(cache.WriteTarget(target).Value().isWritten);
+    REQUIRE(cache.FinishRenderTargetWrite(target, RenderTargetMips::UpToDate));
+    REQUIRE(cache.FinishRenderTargetWrite(FixedId(TextureB)));
+    (void)rig.DeliverNotices();
+    CHECK(probe.asked == atCreation + 1 && cache.ContentEpoch() == 3);
+
+    // 새 텍스처에는 아직 쓴 것이 없다.
+    RenderTargetShape shape;
+    shape.sizeX = 16;
+    shape.sizeY = 16;
+    shape.format = RenderTargetTextureFormat::R32Float;
+    REQUIRE(cache.ReshapeRenderTarget(target, shape));
+    CHECK(!cache.WriteTarget(target).Value().isWritten);
+    CHECK(!cache.WriteTarget(target).Value().autoGenerateMips);
+    REQUIRE(cache.Release(target) && cache.Release(FixedId(TextureB)));
+}
+
+// mip이 하나뿐인 크기면 만들 것이 없다. 필터는 가장 가까운 점과 평균 둘이다.
+TEST(WorldIntegration_RenderTargetSingleMip) {
+    ResourceProbe probe;
+    TextureRenderCacheRig rig;
+    REQUIRE(rig.ready);
+    CHECK(RenderTargetMipFilter(TextureFilter::Nearest) == render::MipGenerationFilter::Nearest);
+    CHECK(RenderTargetMipFilter(TextureFilter::Default) == render::MipGenerationFilter::Average);
+    CHECK(RenderTargetMipFilter(TextureFilter::Bilinear) == render::MipGenerationFilter::Average);
+    RenderTargetNode node{TargetA, 1, 1, RenderTargetTextureFormat::R32Float};
+    node.autoGenerateMips = true;
+    REQUIRE(rig.AddRenderTarget(node) && rig.Start(true, &probe));
+    REQUIRE(rig.cache->Acquire(FixedId(TargetA)) && rig.RunFrame());
+    CHECK(!rig.cache->WriteTarget(FixedId(TargetA)).Value().autoGenerateMips);
+    REQUIRE(rig.cache->FinishRenderTargetWrite(FixedId(TargetA)));
+    (void)rig.DeliverNotices();
+    CHECK(probe.asked == 0);
+    REQUIRE(rig.cache->Release(FixedId(TargetA)));
 }
 
 // 읽기는 packet을 낸 뒤에 lane에 오른다: 요청 뒤에 올린 내용이 먼저 실행된다. 결과는 한 번

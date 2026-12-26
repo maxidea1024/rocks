@@ -1,5 +1,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Graphics/Device.h>
+#include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/RenderNotices.h>
 #include <RenderBase/RenderTargetResource.h>
 
@@ -8,6 +9,24 @@ namespace rocks::render {
 namespace {
 
 inline constexpr LogCategory LogRenderTargetResource{"RenderBase.RenderTarget"};
+
+// lane 처리기가 내놓은 엔진 렌더 자원이다(없으면 null).
+EngineRenderResources* LaneResources(const RenderLaneContext& context) noexcept {
+    RenderLaneProcessor* processor = context.Processor();
+    return processor != nullptr ? processor->EngineResources() : nullptr;
+}
+
+Result<void> GenerateRenderTargetMips(graphics::Device& device, EngineRenderResources& resources,
+                                      graphics::TextureHandle texture,
+                                      const RenderTargetMipGeneration& generation) noexcept {
+    auto pipelines = resources.UtilityPipelines();
+    if (!pipelines) {
+        return Result<void>::Failure(pipelines.Error());
+    }
+
+    return GenerateMips(device, *resources.Shaders(), *pipelines.Value(), texture, generation.desc,
+                        generation.filter);
+}
 
 } // namespace
 
@@ -43,6 +62,12 @@ void CreateRenderTargetOnLane(RenderLaneContext& context, RenderTargetCreation& 
         return;
     }
 
+    if (creation.desc.mipLevels > 1 && LaneResources(context) == nullptr) {
+        Log::Error(LogRenderTargetResource,
+                   "The mips of a render target will not follow what is written to it: the render "
+                   "lane processor has no engine render resources");
+    }
+
     notice.kind = RenderNoticeKind::ResourceReady;
     context.Notify(notice);
 }
@@ -73,6 +98,25 @@ void ClearRenderTargetOnLane(RenderLaneContext& context, RenderTargetClear& clea
         Log::Error(LogRenderTargetResource,
                    "A render target could not be cleared: {Error}; its contents stay",
                    ErrorCodeName(cleared.Error()));
+    }
+}
+
+void GenerateRenderTargetMipsOnLane(RenderLaneContext& context,
+                                    RenderTargetMipGeneration& generation) noexcept {
+    EngineRenderResources* resources = LaneResources(context);
+    auto texture = context.Handles().Texture(generation.handle);
+    if (resources == nullptr || !texture) {
+        return;
+    }
+
+    auto generated =
+        GenerateRenderTargetMips(context.Device(), *resources, texture.Value(), generation);
+    if (resources->NoteUtilityResult(generated ? ErrorCode::None : generated.Error())) {
+        Log::Error(LogRenderTargetResource,
+                   "The mips of a {Format} render target could not be generated: {Error}; they "
+                   "keep their old contents",
+                   graphics::PixelFormatName(generation.desc.format),
+                   ErrorCodeName(generated.Error()));
     }
 }
 

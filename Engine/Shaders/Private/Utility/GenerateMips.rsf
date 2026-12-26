@@ -8,13 +8,18 @@
 //
 // 필터는 축마다 정확한 면적 박스다: 원본 크기 s가 짝수면 (2x, 2x+1)을 ½씩, 홀수(s = 2d + 1)면 (2x, 2x+1, 2x+2)를
 // ((d − x)/s, d/s, (x + 1)/s)로 — 대상 texel이 덮는 원본 구간과 겹친 길이의 비율이다. s = 1이면 그 texel이다.
-// 알파도 같이 평균한다(premultiply 하지 않는다).
+// 알파도 같이 평균한다(premultiply 하지 않는다). 상수 options.x가 MIPS_FILTER_NEAREST면 평균하지 않고 축마다 대상 texel
+// 중심에서 가장 가까운 원본 texel 하나를 고른다(UE의 점 샘플러와 같은 texel이다). 무게가 0인 texel은 읽지 않는다 —
+// 무한대에 0을 곱하면 NaN이 되기 때문이다.
 //
-// 그리기별 상수 GenerateMips(32 byte)는 C++ RenderBase/UtilityShaderTypes.h GenerateMipsConstants의 생성
+// 그리기별 상수 GenerateMips(48 byte)는 C++ RenderBase/UtilityShaderTypes.h GenerateMipsConstants의 생성
 // 원문이다: source(원본 mip 폭·높이·깊이(3D 외 1), 원본 view 기준 mip — TextureViewBaseMip), destination(대상 mip
-// 폭·높이·깊이, raster의 대상 slice·cube 면·3D 깊이 면).
+// 폭·높이·깊이, raster의 대상 slice·cube 면·3D 깊이 면), options(필터 — MipGenerationFilter)다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RenderBase/GenerateMipsConstants.rsh"
+
+// options.x의 값이다(C++ MipGenerationFilter — 그 밖은 면적 평균).
+#define MIPS_FILTER_NEAREST 1u
 
 // 축 하나에서 대상 texel이 읽는 원본 texel 셋(첫 번호부터, 원본 끝에서 clamp)과 가중이다(쓰지 않는 칸은 가중 0).
 void MipAxisFootprint(uint destination, uint sourceSize, uint destinationSize, out uint3 taps, out float3 weights) {
@@ -27,7 +32,10 @@ void MipAxisFootprint(uint destination, uint sourceSize, uint destinationSize, o
     const float3 odd = float3((d - x) / s, d / s, (x + 1.0) / s);
     const float3 even = float3(0.5, 0.5, 0.0);
     const float3 single = float3(1.0, 0.0, 0.0);
-    weights = sourceSize == 1u ? single : ((sourceSize & 1u) != 0u ? odd : even);
+    // 대상 texel 중심의 원본 자리는 (2x + 1)s / 2d이고, s가 2d든 2d + 1이든 그 texel은 2x + 1번이다.
+    const float3 nearest = float3(0.0, 1.0, 0.0);
+    const float3 area = (sourceSize & 1u) != 0u ? odd : even;
+    weights = sourceSize == 1u ? single : (GenerateMips.options.x == MIPS_FILTER_NEAREST ? nearest : area);
 }
 
 #if defined(MIPS_DIMENSION) && defined(MIPS_FORMAT)
@@ -122,7 +130,9 @@ void GenerateMipsCompute(uint3 dispatchThreadId : SV_DispatchThreadID) {
             [unroll] for (uint y = 0u; y < 3u; ++y) {
                 [unroll] for (uint x = 0u; x < 3u; ++x) {
                     const float weight = weightsX[x] * weightsY[y] * weightsZ[z];
-                    sum += MipSource.Load(int4(int3(tapsX[x], tapsY[y], tapsZ[z]), mip)) * weight;
+                    if (weight > 0.0) {
+                        sum += MipSource.Load(int4(int3(tapsX[x], tapsY[y], tapsZ[z]), mip)) * weight;
+                    }
                 }
             }
         }
@@ -132,11 +142,13 @@ void GenerateMipsCompute(uint3 dispatchThreadId : SV_DispatchThreadID) {
         [unroll] for (uint y = 0u; y < 3u; ++y) {
             [unroll] for (uint x = 0u; x < 3u; ++x) {
                 const float weight = weightsX[x] * weightsY[y];
+                if (weight > 0.0) {
 #if MIPS_DIMENSION == 1
-                sum += MipSource.Load(int4(int2(tapsX[x], tapsY[y]), (int)dispatchThreadId.z, mip)) * weight;
+                    sum += MipSource.Load(int4(int2(tapsX[x], tapsY[y]), (int)dispatchThreadId.z, mip)) * weight;
 #else
-                sum += MipSource.Load(int3(int2(tapsX[x], tapsY[y]), mip)) * weight;
+                    sum += MipSource.Load(int3(int2(tapsX[x], tapsY[y]), mip)) * weight;
 #endif
+                }
             }
         }
 
@@ -206,7 +218,9 @@ float4 GenerateMipsPixel(float4 position : SV_Position) : SV_Target0 {
         [unroll] for (uint y = 0u; y < 3u; ++y) {
             [unroll] for (uint x = 0u; x < 3u; ++x) {
                 const float weight = weightsX[x] * weightsY[y] * weightsZ[z];
-                sum += MipSource.Load(int4(int3(tapsX[x], tapsY[y], tapsZ[z]), mip)) * weight;
+                if (weight > 0.0) {
+                    sum += MipSource.Load(int4(int3(tapsX[x], tapsY[y], tapsZ[z]), mip)) * weight;
+                }
             }
         }
     }
@@ -214,13 +228,15 @@ float4 GenerateMipsPixel(float4 position : SV_Position) : SV_Target0 {
     [unroll] for (uint y = 0u; y < 3u; ++y) {
         [unroll] for (uint x = 0u; x < 3u; ++x) {
             const float weight = weightsX[x] * weightsY[y];
+            if (weight > 0.0) {
 #if MIPS_SOURCE_DIMENSION == 0
-            sum += MipSource.Load(int3(int2(tapsX[x], tapsY[y]), mip)) * weight;
+                sum += MipSource.Load(int3(int2(tapsX[x], tapsY[y]), mip)) * weight;
 #elif MIPS_SOURCE_DIMENSION == 1
-            sum += MipSource.Load(int4(int2(tapsX[x], tapsY[y]), (int)slice, mip)) * weight;
+                sum += MipSource.Load(int4(int2(tapsX[x], tapsY[y]), (int)slice, mip)) * weight;
 #else
-            sum += LoadCubeTexel(slice, uint2(tapsX[x], tapsY[y]), GenerateMips.source.x, (float)mip) * weight;
+                sum += LoadCubeTexel(slice, uint2(tapsX[x], tapsY[y]), GenerateMips.source.x, (float)mip) * weight;
 #endif
+            }
         }
     }
 #endif

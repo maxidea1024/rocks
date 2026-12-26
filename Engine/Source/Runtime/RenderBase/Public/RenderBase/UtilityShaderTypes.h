@@ -95,7 +95,7 @@ constexpr uint32 GenerateMipsPixelPermutation(GenerateMipsPixelDimension dimensi
     return static_cast<uint32>(dimension);
 }
 
-// GenerateMips*의 그리기별 상수다(32 byte, 생성 HLSL
+// GenerateMips*의 그리기별 상수다(48 byte, 생성 HLSL
 // /Engine/Generated/RenderBase/GenerateMipsConstants.rsh).
 //
 // 사용 예(mip k → k + 1, 2D):
@@ -108,6 +108,8 @@ struct alignas(16) GenerateMipsConstants {
     shader::ShaderUint4 source;
     // 대상 mip 폭·높이·깊이와 raster의 대상 slice(배열 층·cube 면·3D 깊이 면)다.
     shader::ShaderUint4 destination;
+    // x는 필터(MipGenerationFilter)다. 나머지는 0이다.
+    shader::ShaderUint4 options;
 };
 
 // --- 자원 clear(ClearResources.rsf) ---

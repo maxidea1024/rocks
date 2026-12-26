@@ -1,4 +1,6 @@
 #include "RecordingDevice.h"
+#include "../../WorldIntegration/Tests/LogErrorCapture.h"
+#include "MipShaderLayout.h"
 #include "RegistryShaderSet.h"
 
 #include <Core/Memory/SystemAllocator.h>
@@ -13,6 +15,7 @@
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/RenderLane.h>
+#include <RenderBase/RenderTargetResource.h>
 #include <ShaderCore/ShaderTypeRegistry.h>
 #include <TestSupport/Test.h>
 
@@ -54,7 +57,9 @@ public:
         ++requests;
         lastFormat = request.formatId;
         Array<uint8> bytes(Allocator_());
-        if (fail || !RegistryShaderSet::BuildLibrary(Allocator_(), *request.registry, bytes)) {
+        if (fail ||
+            !RegistryShaderSet::BuildLibrary(Allocator_(), *request.registry, bytes,
+                                             shader::ShaderLibraryKind::Engine, 0, false, fill)) {
             set.CompleteProvision(Result<void>::Failure(ErrorCode::DependencyFailed),
                                   Array<uint8>(Allocator_()), "fake compile failed");
             return Result<void>::Success();
@@ -68,6 +73,8 @@ public:
     uint32 projectRequests = 0;
     StringView lastFormat;
     bool fail = false;
+    // 바인딩 layout을 채우는 함수다(null이면 빈 layout).
+    RegistryShaderSet::LayoutFill fill = nullptr;
 };
 
 // 쿠킹 라이브러리 원천이다. 쿠킹 backend는 D3D12 하나(cookedBackend가 거짓이면 Vulkan — 장치
@@ -179,7 +186,13 @@ public:
         resources.Retire(context.Device());
     }
 
+    EngineRenderResources* EngineResources() noexcept override {
+        return offersResources ? &resources : nullptr;
+    }
+
     EngineRenderResources resources;
+    // 거짓이면 엔진 렌더 자원을 내놓지 않는 호스트인 척한다.
+    bool offersResources = true;
 
 private:
     const EngineShaderHost& host_;
@@ -556,6 +569,143 @@ public:
     bool buildsOnRequest = false;
 };
 
+namespace {
+
+// 파이프라인을 만드는 데 쓴 셰이더의 mip 도우미를 렌더 target으로 돌리는 lane이다.
+struct MipLaneRig {
+    MipLaneRig() noexcept : host(Allocator_()), processor(host), device(Allocator_()) {
+        provider.fill = &testing::FillMipLayout;
+        device.SetPixelFormatCaps(graphics::PixelFormatCaps::Sampled |
+                                  graphics::PixelFormatCaps::RenderTarget |
+                                  graphics::PixelFormatCaps::StorageWrite);
+        desc.width = 8;
+        desc.height = 8;
+        desc.mipLevels = 4;
+        desc.format = graphics::PixelFormat::RGBA16Float;
+        desc.usage = graphics::TextureUsage::RenderTarget | graphics::TextureUsage::Storage;
+    }
+
+    ~MipLaneRig() noexcept {
+        CHECK(lane.Shutdown());
+        host.DetachProvider(provider);
+        CHECK(device.PendingRetireCount() == 0);
+    }
+
+    bool Start() noexcept {
+        if (!RegisterEngine(host.Registry()) || !host.Freeze() || !host.AttachProvider(provider) ||
+            !lane.Start(InlineConfig(processor))) {
+            return false;
+        }
+
+        // 첫 프레임 표가 lane 시작을 기다린다.
+        auto ticket = lane.BeginFrame();
+        if (!ticket) {
+            return false;
+        }
+
+        lane.AbandonFrame(Move(ticket.Value()));
+        auto reserved = lane.ReserveHandle(RenderResourceKind::Texture);
+        if (!reserved) {
+            return false;
+        }
+
+        handle = reserved.Value();
+        RenderTargetCreation creation;
+        creation.handle = handle;
+        creation.desc = desc;
+        return lane.PostResource(Move(creation), &CreateRenderTargetOnLane).IsOk() && Finish();
+    }
+
+    bool Generate() noexcept {
+        RenderTargetMipGeneration generation;
+        generation.handle = handle;
+        generation.desc = desc;
+        return lane.PostResource(Move(generation), &GenerateRenderTargetMipsOnLane).IsOk() &&
+               Finish();
+    }
+
+    bool Finish() noexcept {
+        auto marker = lane.PostMarker();
+        return marker && lane.WaitMarker(marker.Value());
+    }
+
+    uint32 CountOps(RecordingDevice::Op op) const noexcept {
+        uint32 count = 0;
+        for (const RecordingDevice::Call& call : device.Calls()) {
+            count += call.op == op ? 1u : 0u;
+        }
+
+        return count;
+    }
+
+    EngineShaderHost host;
+    FakeProvider provider;
+    ResourcesProcessor processor;
+    RecordingDevice device;
+    RenderLane lane{Allocator_(), device};
+    graphics::TextureDesc desc;
+    RenderHandle handle;
+};
+
+} // namespace
+
+// lane 처리기의 엔진 렌더 자원으로 mip을 만든다: compute는 mip마다 dispatch 하나, raster는 pass
+// 하나다. 파이프라인은 한 번 만들어 다시 쓴다.
+TEST(RenderBase_RenderTargetMipsOnLane) {
+    MipLaneRig rig;
+    REQUIRE(rig.Start());
+    REQUIRE(rig.Generate());
+    CHECK(rig.CountOps(RecordingDevice::Op::Dispatch) == 3);
+    CHECK(rig.CountOps(RecordingDevice::Op::CreateComputePipeline) == 1);
+    REQUIRE(rig.Generate());
+    CHECK(rig.CountOps(RecordingDevice::Op::Dispatch) == 6);
+    CHECK(rig.CountOps(RecordingDevice::Op::CreateComputePipeline) == 1);
+    CHECK(rig.processor.resources.UtilityPipelines().Value()->Size() == 1);
+
+    // 이 텍스처에 storage가 없으면 그린다.
+    rig.desc.usage = graphics::TextureUsage::RenderTarget;
+    const uint32 draws = rig.CountOps(RecordingDevice::Op::Draw);
+    REQUIRE(rig.Generate());
+    CHECK(rig.CountOps(RecordingDevice::Op::Draw) == draws + 3);
+    CHECK(rig.CountOps(RecordingDevice::Op::Dispatch) == 6);
+
+    // 놓은 텍스처의 요청은 아무것도 하지 않는다.
+    REQUIRE(rig.lane.Retire(rig.handle));
+    REQUIRE(rig.Generate());
+    CHECK(rig.CountOps(RecordingDevice::Op::Draw) == draws + 3);
+    CHECK(rig.device.ValidationErrorCount() == 0);
+}
+
+// 만들지 못하면 같은 까닭은 한 번만 알리고, 성공한 뒤의 실패는 다시 알린다. 자원을 내놓지 않는
+// 호스트는 mip이 있는 render target을 만들 때 알린다.
+TEST(RenderBase_RenderTargetMipFailuresLogOnce) {
+    rocks::texture_cache_test::LogErrorCapture logs("RenderBase.RenderTarget");
+    REQUIRE(logs.started);
+    {
+        MipLaneRig rig;
+        REQUIRE(rig.Start());
+        const graphics::TextureUsage usage = rig.desc.usage;
+        rig.desc.usage = graphics::TextureUsage::Sampled;
+        REQUIRE(rig.Generate() && rig.Generate());
+        CHECK(logs.Errors() == 1 && rig.CountOps(RecordingDevice::Op::Dispatch) == 0);
+        rig.desc.usage = usage;
+        REQUIRE(rig.Generate());
+        CHECK(logs.Errors() == 1 && rig.CountOps(RecordingDevice::Op::Dispatch) == 3);
+        rig.desc.usage = graphics::TextureUsage::Sampled;
+        REQUIRE(rig.Generate());
+        CHECK(logs.Errors() == 2);
+        REQUIRE(rig.lane.Retire(rig.handle));
+    }
+
+    MipLaneRig bare;
+    bare.processor.offersResources = false;
+    REQUIRE(bare.Start());
+    CHECK(logs.Errors() == 3);
+    REQUIRE(bare.Generate());
+    CHECK(logs.Errors() == 3 && bare.CountOps(RecordingDevice::Op::Dispatch) == 0);
+    REQUIRE(bare.lane.Retire(bare.handle));
+}
+
 // 감시 재컴파일의 교체 연결(9.8절 "SH4 연결"): revision이 오르면 프레임 경계에서 새 집합으로 바꾸고
 // 옛 집합의 cache 항목을 회수하며, 진행 중 프레임의 lease가 풀릴 때까지 옛 집합을 남긴다. 공급이
 // 실패한 revision은 거부하고 현재를 유지하며 다시 열지 않는다. 쿠킹 라이브러리 집합은 다시 열지
@@ -587,8 +737,15 @@ TEST(RenderBase_EngineRenderResourcesSwapProviderRevisions) {
         // 진행 중 프레임이 옛 집합을 잡고 있다.
         REQUIRE(first->TryAcquireLease());
 
+        // 도우미 캐시도 옛 집합의 파이프라인을 버린다.
+        auto utilities = resources.UtilityPipelines();
+        REQUIRE(utilities && utilities.Value()->FindOrCreate(request.Value()));
+        CHECK(utilities.Value()->Size() == 1);
+
         provider.revision = 2;
         CHECK(resources.ApplyShaderUpdates(&cache));
+        CHECK(resources.UtilityPipelines().Value() == utilities.Value() &&
+              utilities.Value()->Size() == 0);
         ShaderSet* second = resources.Shaders();
         REQUIRE(second != nullptr);
         CHECK(second != first && second->Epoch() != first->Epoch());
@@ -621,6 +778,7 @@ TEST(RenderBase_EngineRenderResourcesSwapProviderRevisions) {
         cache.Clear();
         resources.Retire(device);
         CHECK(!resources.IsReady() && resources.Shaders() == nullptr);
+        CHECK(resources.UtilityPipelines().Error() == ErrorCode::NotReady);
         CHECK(!resources.ApplyShaderUpdates(&cache));
     }
 

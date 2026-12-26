@@ -3,6 +3,7 @@
 #include <Core/Result.h>
 #include <Graphics/Device.h>
 #include <Graphics/DeviceTypes.h>
+#include <RenderBase/GenerateMips.h>
 #include <RenderBase/RenderHandle.h>
 #include <Texture/RenderTargetTexture.h>
 
@@ -49,6 +50,27 @@ struct RenderTargetWriteTarget {
     bool supportsStorage = false;
     // 이 GPU 텍스처의 번호다. 앞서 받은 값과 다르면 새 텍스처이고 내용은 clear 색이다.
     uint64 version = 0;
+    // 이 GPU 텍스처에 쓴 적이 있다(FinishRenderTargetWrite). 거짓이면 내용은 clear 색이다.
+    bool isWritten = false;
+    // 쓴 뒤에 mip을 다시 만들어야 하는가다(에셋이 자동 생성을 켰고 mip이 둘 이상이다). 그래프로
+    // 쓰는 쪽은 desc와 mipsFilter로 AddGenerateMipsPass를 넣는다.
+    bool autoGenerateMips = false;
+    render::MipGenerationFilter mipsFilter = render::MipGenerationFilter::Average;
+    // 장치 텍스처를 만든 설정이다. supportsStorage가 거짓이어도 usage에 Storage가 있을 수
+    // 있다(mip을 compute로 만든다).
+    graphics::TextureDesc desc;
 };
+
+// 쓰기를 끝낸 뒤의 mip이다(TextureRenderCache::FinishRenderTargetWrite).
+enum class RenderTargetMips : uint8 {
+    // mip 0만 새 내용이다. 에셋이 자동 생성을 켰으면 lane에서 나머지를 만든다.
+    Rebuild,
+    // 쓴 쪽이 나머지도 새로 썼다(그래프 안의 AddGenerateMipsPass, mip마다 올리기).
+    UpToDate
+};
+
+// 에셋의 mip 필터다(UE와 같다: Nearest만 가장 가까운 점이고 나머지는 평균이다).
+ROCKS_WORLDINTEGRATION_API render::MipGenerationFilter
+RenderTargetMipFilter(TextureFilter filter) noexcept;
 
 } // namespace rocks
