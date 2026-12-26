@@ -46,6 +46,7 @@
 
 - **Tick하는 WorldSubsystem.** `WorldSubsystem`의 `IsTickable()`·`TickWhenPaused()`·`OnTick(World&, const TickContext&)`(구현 S8). LateUpdate 시작 엔진 단계 `TickableSubsystems`(15.4절)에서 World가 초기화 순서대로 먼저 부르고, 그 자리에 등록된 콜백(`SetEngineStage`)은 그 뒤에 부른다. World가 Initialized·Playing일 때만 실행하고 pause 중에는 `tickWhenPaused`가 참인 것만 unscaled delta로 실행한다(UE `ETickableTickType`·`IsTickableWhenPaused`).
 - **편집 World의 Tick**(2026-12-24, ERD202). `TickInEditor()`가 참인 tickable Subsystem은 Tick하지 않는 World에서도 `World::UpdateEditorFrame`마다 `OnTick`을 받는다(UE `IsTickableInEditor`). 자리는 넘긴 지연 변경을 적용한 뒤, 시스템 상태를 다시 보내기 전이다. 시간은 그 프레임의 시계 값이다. 기본은 거짓이다. 디버그 선과 글자가 쓴다. 이것이 없으면 편집 World에 그린 선과 글자가 사라지지 않고 상한까지 쌓인다.
+- **편집 프레임 청하기**(2026-12-26, ERD250). 편집기는 할 일이 없으면 쉰다. `TickInEditor()`인 Subsystem이 여러 프레임에 나누어 일하거나 방금 그린 것을 바꿨으면 `WantsEditorFrame()`으로 하나 더 청한다. `World::HasPendingFrameUpdates()`가 이것을 세므로 편집기가 깨어 있고, 레벨 뷰포트는 Realtime이 꺼져 있어도 다시 그린다. 멈춘 World에서 돌지 않는 Subsystem의 요청은 세지 않는다. 일이 끝나면 거짓이어야 한다.
 - 늦은 추가가 없으므로 보충 호출은 필요 없다(동적 추가를 들일 때 UE처럼 보충한다).
 
 ### 16.6 시험(완료 조건)
@@ -103,6 +104,7 @@
 
 | ERD195 | WorldSubsystem tick 함수(`RegisterSubsystemTickFunction`·`OnTickFunction`). Actor·Component 대상 항목과 같은 스케줄러·pause 정책을 쓴다(`TickTarget.slot`, 선행 의존 없음) | UE World 관리자 `FTickFunction`(Actor 없음)과 같다. 숨은 Actor 우회를 쓰지 않는다 |
 | ERD202 | 편집 World에서 돌 Subsystem은 `TickInEditor()`로 고른다 | UE `IsTickableInEditor`와 같다. 기본이 거짓이라 이미 있는 Subsystem의 편집 World 동작은 바뀌지 않는다 |
+| ERD250 | 편집 프레임이 더 필요한지는 Subsystem에게 묻는다(`WantsEditorFrame`) | 몇 프레임을 더 돌릴지 편집기가 짐작하지 않는다. UE는 Realtime이 꺼진 뷰포트에서 다음 다시 그리기까지 결과가 보이지 않는다 |
 
 시험(Plume PU5h1이 구현과 함께 둔다):
 - phase·priority 차례.

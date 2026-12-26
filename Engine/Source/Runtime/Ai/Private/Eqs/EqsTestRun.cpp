@@ -60,6 +60,7 @@ EqsTestRun::EqsTestRun(Allocator& allocator, ObjectHandle pawn) noexcept
 }
 
 void EqsTestRun::Update(World& world, ComponentAssetReadyFn ready) noexcept {
+    drawChanged_ = false;
     if (!ReadPawn(world)) {
         return;
     }
@@ -378,17 +379,22 @@ void EqsTestRun::Advance(World& world) noexcept {
     }
 }
 
-void EqsTestRun::Draw(World& world) const noexcept {
-    (void)world.With<EqsDrawComponent>(drawComponent_, [&](EqsDrawComponent& draw) noexcept {
-        if (steps_.IsEmpty()) {
-            draw.Clear();
-            return;
-        }
-
+void EqsTestRun::Draw(World& world) noexcept {
+    SharedPtr<const EnvQueryRecord> record;
+    if (!steps_.IsEmpty()) {
         const usize last = steps_.Size() - 1;
-        const usize step =
-            stepToDraw_ < 0 ? last : math::Min(static_cast<usize>(stepToDraw_), last);
-        draw.Show(steps_[step], style_);
+        record = steps_[stepToDraw_ < 0 ? last : math::Min(static_cast<usize>(stepToDraw_), last)];
+    }
+
+    drawChanged_ = record.Get() != drawn_.Get() || (record && !(style_ == drawnStyle_));
+    drawn_ = record;
+    drawnStyle_ = style_;
+    (void)world.With<EqsDrawComponent>(drawComponent_, [&](EqsDrawComponent& draw) noexcept {
+        if (record) {
+            draw.Show(record, style_);
+        } else {
+            draw.Clear();
+        }
     });
 }
 

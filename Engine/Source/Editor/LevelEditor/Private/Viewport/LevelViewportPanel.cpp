@@ -577,7 +577,13 @@ void LevelViewportPanel::OnSceneViewDrawn() noexcept {
 }
 
 void LevelViewportPanel::OnWorldFrameStarting() noexcept {
-    debugTexts_.NoteShown(session_.GetWorld());
+    World* const world = session_.GetWorld();
+    debugTexts_.NoteShown(world);
+    // 이번 World 프레임이 표시를 바꿀 수 있다(EngineRuntime 16장 ERD250). Realtime이 꺼져 있어도
+    // 그린다.
+    if (world != nullptr && world->SubsystemsWantEditorFrame()) {
+        viewport_->RequestRedraw();
+    }
 }
 
 void LevelViewportPanel::OnSceneChanged() noexcept {
