@@ -3293,6 +3293,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     distanceFieldVisualize_ = DistanceFieldVisualizeShaders{};
     rayScenes_.SetShaders(RaySceneShaders{});
     raySceneVisualize_ = RaySceneVisualizeShaders{};
+    rayShadow_ = RayShadowShaders{};
     radiaScenes_.SetShaders(RadiaSceneShaders{});
     radiaSurfaces_.SetShaders(RadiaSurfaceShaders{});
     radiaLighting_.SetShaders(RadiaLightingShaders{});
@@ -13628,6 +13629,20 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             // Reflections 보기 모드는 직접광 pass를 그리지 않는다(42.5b절 RN6b).
             if (view.view.directLighting) {
+                RayShadowInputs rayShadow;
+                rayShadow.bindings = &bindings;
+                rayShadow.depth = lighting.depth;
+                rayShadow.gbufferA = lighting.gbufferA;
+                rayShadow.gbufferB = lighting.gbufferB;
+                rayShadow.gbufferD = lighting.gbufferD;
+                rayShadow.subsurfaceProfileAtlas = lighting.subsurfaceProfileAtlas;
+                rayShadow.lightData = lighting.lightData;
+                auto rayShadowMask = AddRayShadows(sceneFrame, scene, view, rayShadow);
+                if (!rayShadowMask) {
+                    return Result<void>::Failure(rayShadowMask.Error());
+                }
+
+                lighting.rayShadowMask = rayShadowMask.Value();
                 if (auto added =
                         AddDeferredLightingPass(graph, cache, *shaders_, directLighting, lighting);
                     !added) {

@@ -73,6 +73,14 @@ ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeTriangles = 3u;
 ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeDistance = 4u;
 ROCKS_RAY_SCENE_CONSTANT RaySceneVisualizeMasks = 5u;
 
+// ---- 광선 추적 그림자의 flag(RayShadowTrace.rsf의 rayShadowControl.w) ----
+// 광원이 투과를 켰다.
+ROCKS_RAY_SCENE_CONSTANT RayShadowTransmission = 1u;
+// 뒷면도 빛을 막는다.
+ROCKS_RAY_SCENE_CONSTANT RayShadowTwoSided = 2u;
+// 처음 맞은 면에서 멈춘다.
+ROCKS_RAY_SCENE_CONSTANT RayShadowAcceptFirstHit = 4u;
+
 // ---- 한 그룹의 스레드 수 ----
 ROCKS_RAY_SCENE_CONSTANT RayTriangleGroupSize = 64u;
 ROCKS_RAY_SCENE_CONSTANT RayInstanceGroupSize = 64u;

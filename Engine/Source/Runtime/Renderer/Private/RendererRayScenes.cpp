@@ -24,23 +24,36 @@ bool ViewTracesRadiaRays(const ViewDesc& view, const IndirectLightingCaps& caps,
            (everyView || (settings.reflections && methods.reflection == ReflectionMethod::Radia));
 }
 
+namespace {
+
+bool HasView(Span<const ViewId> views, ViewId wanted) noexcept {
+    for (const ViewId view : views) {
+        if (view == wanted) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace
+
 RendererRayScenes::RendererRayScenes(Allocator& allocator) noexcept
     : allocator_(&allocator), geometries_(allocator), scenes_(allocator), views_(allocator) {
     geometries_.SetTriangleBudget(settings_.buildTrianglesPerFrame);
 }
 
 bool RendererRayScenes::ViewTracesRays(const ViewDesc& view) const noexcept {
-    return settings_.enabled && caps_.supported &&
-           (view.raySceneVisualization != RaySceneVisualization::None ||
-            ViewTracesRadiaRays(view, indirectLightingCaps_, radia_));
+    return CanTrace() && (view.raySceneVisualization != RaySceneVisualization::None ||
+                          ViewTracesRadiaRays(view, indirectLightingCaps_, radia_));
 }
 
 Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene& gpuScene,
                                        const RenderMeshTable& meshes,
                                        const RenderMaterialTable& materials,
                                        Span<const ViewDesc> views,
-                                       Span<const RayTerrainViewLods> terrainLods,
-                                       uint64 frame) noexcept {
+                                       Span<const RayTerrainViewLods> terrainLods, uint64 frame,
+                                       Span<const ViewId> shadowViews) noexcept {
     views_.Clear();
     for (const ViewDesc& view : views) {
         if (view.raySceneVisualization != RaySceneVisualization::None && !caps_.supported &&
@@ -51,7 +64,7 @@ Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene&
                          "cooked for them; the view shows the scene unchanged (reported once)");
         }
 
-        if (ViewTracesRays(view)) {
+        if (ViewTracesRays(view) || (CanTrace() && HasView(shadowViews, view.id))) {
             RaySceneViewDesc traced;
             traced.view = view.id;
             traced.origin = view.cameraLocation;
@@ -72,8 +85,7 @@ Result<void> RendererRayScenes::Update(const RenderScene& scene, const GpuScene&
     if (!views_.IsEmpty()) {
         lastRequestFrame_ = frame;
         active_ = true;
-    } else if (active_ && (!settings_.enabled || !caps_.supported ||
-                           frame > lastRequestFrame_ + RaySceneKeepFrames)) {
+    } else if (active_ && (!CanTrace() || frame > lastRequestFrame_ + RaySceneKeepFrames)) {
         Release();
     }
 

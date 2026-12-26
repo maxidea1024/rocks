@@ -17,6 +17,7 @@ inline constexpr char TriangleBuildSource[] = "/Engine/Private/RayTracing/RayTri
 inline constexpr char InstanceFillSource[] = "/Engine/Private/RayTracing/RayInstanceFill.rsf";
 inline constexpr char TraceSampleSource[] = "/Engine/Private/RayTracing/RaySceneTraceSample.rsf";
 inline constexpr char VisualizeSource[] = "/Engine/Private/RayTracing/RaySceneVisualize.rsf";
+inline constexpr char ShadowTraceSource[] = "/Engine/Private/RayTracing/RayShadowTrace.rsf";
 
 inline constexpr shader::ShaderParameterLayout TriangleBuildLayouts[] = {
     shader::ShaderParameterLayoutOf<RayTriangleBuildParameters>(),
@@ -31,6 +32,10 @@ inline constexpr shader::ShaderParameterLayout VisualizeLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<RaySceneVisualizeParameters>(),
     shader::ShaderParameterLayoutOf<RaySceneVisualizeConstants>()};
+inline constexpr shader::ShaderParameterLayout ShadowTraceLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<RayShadowTraceParameters>(),
+    shader::ShaderParameterLayoutOf<RayShadowTraceConstants>()};
 
 constexpr shader::ShaderTypeDesc
 MakeType(shader::ShaderTypeName name, StringView source,
@@ -51,5 +56,7 @@ inline constexpr shader::ShaderTypeDesc TraceSampleComputeDesc =
     MakeType(RaySceneTraceSampleComputeType, TraceSampleSource, TraceSampleLayouts);
 inline constexpr shader::ShaderTypeDesc VisualizeComputeDesc =
     MakeType(RaySceneVisualizeComputeType, VisualizeSource, VisualizeLayouts);
+inline constexpr shader::ShaderTypeDesc ShadowTraceComputeDesc =
+    MakeType(RayShadowTraceComputeType, ShadowTraceSource, ShadowTraceLayouts);
 
 } // namespace rocks::render::ray_scene

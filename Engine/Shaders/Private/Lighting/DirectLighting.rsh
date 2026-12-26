@@ -77,6 +77,12 @@
 #define DIRECT_LIGHTING_CONTACT_SHADOWS 0
 #endif
 
+// 광선 추적 그림자(Docs/Design/RayScene 7장)다. Deferred 조명만 켜고, 마스크 이름 DIRECT_LIGHTING_RAY_SHADOW_MASK
+// (Texture2DArray float2 — 그리는 사각형 크기, 층은 광원 칸 9)를 함께 정의한다.
+#ifndef DIRECT_LIGHTING_RAY_SHADOWS
+#define DIRECT_LIGHTING_RAY_SHADOWS 0
+#endif
+
 // 표면 구름 그림자(44.5d절 VC4b3 — UE GetAtmosphereAndCloudAttenuation)다: 0 없음, 1 픽셀마다 맵 표본
 // (Deferred 조명 PS).
 #ifndef DIRECT_LIGHTING_CLOUD_SHADOW
@@ -163,14 +169,10 @@ static const float EyeSubsurfaceShadowDensity = 1.0;
 #error "DIRECT_LIGHTING_* must name the light data, light grid, shadow atlas and its sampler"
 #endif
 
-// 광원 데이터의 광원당 float4 수, 종류, 칸 2 w의 channel 배수다(LightGrid.h와 같다).
-static const uint ForwardLightFloat4Count = 11u;
+#include "/Engine/Private/Lighting/ForwardLightData.rsh"
+
 // 그림자 view 데이터의 view당 float4 수다(Renderer/ShadowSetup.h ShadowViewFloat4Count — 26.7절).
 static const uint ShadowViewFloat4Count = 9u;
-static const uint ForwardLightKindPoint = 1u;
-static const uint ForwardLightKindDirectional = 0u;
-static const uint ForwardLightKindSpot = 2u;
-static const uint ForwardLightKindRect = 3u;
 
 // 광원 함수 atlas 표본(32.14.7절 RS9e4 — 위 종류 번호를 쓴다)이다.
 #include "/Engine/Private/Lighting/LightFunction.rsh"
@@ -178,11 +180,6 @@ static const uint ForwardLightKindRect = 3u;
 #include "/Engine/Private/Shadow/TranslucentShadowCommon.rsh"
 #endif
 
-static const uint ForwardLightChannelScale = 4u;
-// 칸 5 z의 표지 bit다(LightGrid.h와 같다 — 32.6.19절).
-static const uint ForwardLightFlagShadows = 1u;
-static const uint ForwardLightFlagTransmission = 2u;
-static const uint ForwardLightFlagVolumetricShadow = 4u;
 // UE ApproximateHG(ShadingModels.ush:568–577)의 등방 위상 정규화 값과 분모 하한이다.
 static const float ApproximateHgIsotropicPhase = 0.5;
 static const float ApproximateHgMinDenominator = 1e-5;
@@ -236,6 +233,10 @@ struct ForwardLight {
     float contactShadowCastingIntensity;
     float contactShadowNonCastingIntensity;
     bool contactShadowEligible;
+#endif
+#if DIRECT_LIGHTING_RAY_SHADOWS
+    // 광선 추적 그림자 마스크의 층 + 1이다(0이면 그림자 맵을 읽는다).
+    uint rayShadowLayer;
 #endif
 #if DIRECT_LIGHTING_VOLUMETRIC
     // 볼륨 안개 산란 배율(칸 10.x)과 볼륨 안개 그림자(표지 bit 2 — Renderer 40.5b절 VF2)다.
@@ -301,7 +302,10 @@ ForwardLight LoadForwardLight(uint index) {
     light.contactShadowLength = d9.x;
     light.contactShadowCastingIntensity = d9.y;
     light.contactShadowNonCastingIntensity = d9.z;
-    light.contactShadowEligible = d9.w > 0.5;
+    light.contactShadowEligible = ForwardLightContactShadowEligible(d9.w);
+#endif
+#if DIRECT_LIGHTING_RAY_SHADOWS
+    light.rayShadowLayer = ForwardLightRayShadowLayer(DIRECT_LIGHTING_LIGHT_DATA[base + 9u].w);
 #endif
 #if DIRECT_LIGHTING_VOLUMETRIC
     light.volumetricScatteringIntensity = DIRECT_LIGHTING_LIGHT_DATA[base + 10u].x;
@@ -1500,6 +1504,24 @@ float ForwardSubsurfaceShadowDensity(ShadingParameters shading) {
     return -SubsurfaceDensityScale * log(1.0 - min(shading.opacity, SubsurfaceMaxOpacity));
 }
 
+#if DIRECT_LIGHTING_RAY_SHADOWS
+// 광원의 마스크를 읽는다. 이 광원이 그림자 맵을 쓰거나 이번 프레임에 마스크가 없으면(폭 1) 거짓이다.
+bool LoadRayShadow(ForwardLight light, float4 svPosition, out float2 shadow) {
+    uint width = 0u;
+    uint height = 0u;
+    uint layers = 0u;
+    DIRECT_LIGHTING_RAY_SHADOW_MASK.GetDimensions(width, height, layers);
+    shadow = float2(1.0, 1.0);
+    const bool traced = light.rayShadowLayer > 0u && light.rayShadowLayer <= layers && width > 1u;
+    if (traced) {
+        const int2 pixel = int2(svPosition.xy - viewRectMin);
+        shadow = DIRECT_LIGHTING_RAY_SHADOW_MASK.Load(int4(pixel, int(light.rayShadowLayer) - 1, 0)).xy;
+    }
+
+    return traced;
+}
+#endif
+
 // 광원 하나의 기여다(UE GetDynamicLightingSplit — 색 × mask × (표면 그림자 × (확산·diffuseScale + 반사·
 // specularScale) + TransmissionShadow × 투과·diffuseScale), DeferredLightingCommon.ush:340–432). 확산 몫은 확산과
 // 투과, 반사 몫은 반사다(UE LightAccumulator_AddSplit — 32.6.13절 RS9b2b). 그림자 없는
@@ -1589,10 +1611,30 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     float2 shadow = float2(ambientOcclusion, 1.0);
     float translucentTransmission = 1.0;
     if (light.castsShadows) {
-        shadow = ForwardLightShadowFiltered(light, P, N, viewDepth, saturate(dot(N, normalize(toLight))),
-                                            ForwardSubsurfaceShadowDensity(shading), profileTransmission,
-                                            transmissionActive, shading.shadingModel != ShadingModelToon,
-                                            shading.objectShadowReceiver);
+        const float subsurfaceDensity = ForwardSubsurfaceShadowDensity(shading);
+        bool readsShadowMaps = true;
+#if DIRECT_LIGHTING_RAY_SHADOWS
+        float2 rayShadow = float2(1.0, 1.0);
+        const bool rayShadowed = LoadRayShadow(light, svPosition, rayShadow);
+#if LAYERED_SLAB_SHADING
+        // 한 픽셀에 산란이 다른 closure가 여럿일 수 있어 마스크의 y는 그 픽셀의 값이 아니다.
+        rayShadow.y = rayShadow.x;
+        readsShadowMaps = !rayShadowed || transmissionActive || subsurfaceDensity >= 0.0;
+#else
+        readsShadowMaps = !rayShadowed;
+#endif
+#endif
+        [branch] if (readsShadowMaps) {
+            shadow = ForwardLightShadowFiltered(light, P, N, viewDepth, saturate(dot(N, normalize(toLight))),
+                                                subsurfaceDensity, profileTransmission, transmissionActive,
+                                                shading.shadingModel != ShadingModelToon, shading.objectShadowReceiver);
+        }
+
+#if DIRECT_LIGHTING_RAY_SHADOWS
+        if (rayShadowed) {
+            shadow = float2(rayShadow.x, readsShadowMaps ? shadow.y : rayShadow.y);
+        }
+#endif
 #if DIRECT_LIGHTING_TRANSLUCENT_SHADOWS
         // 반투명 그림자는 표면 그림자에 건다(UE 투영의 SSS 채널 값 1): directional은 CSM × 반투명(UE R × B),
         // local은 광원 그림자와의 최소(UE 같은 B 채널 BO_Min)다. directional은 Hair 투과 그림자에도 곱한다(UE

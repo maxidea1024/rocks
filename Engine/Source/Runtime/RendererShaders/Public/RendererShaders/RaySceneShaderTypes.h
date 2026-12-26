@@ -22,6 +22,8 @@ ROCKS_SHADER_TYPE_NAME(RayVertexDeformComputeType, "RayVertexDeformCompute");
 ROCKS_SHADER_TYPE_NAME(RaySceneTraceSampleComputeType, "RaySceneTraceSampleCompute");
 // 시각화 CS다(8×8 묶음). 그림은 DistanceFieldVisualizeApplyPixel이 덮는다.
 ROCKS_SHADER_TYPE_NAME(RaySceneVisualizeComputeType, "RaySceneVisualizeCompute");
+// 광원 하나의 그림자를 화면 마스크에 쓰는 CS다(8×8 묶음 — 7장).
+ROCKS_SHADER_TYPE_NAME(RayShadowTraceComputeType, "RayShadowTraceCompute");
 
 // 자원의 이름이다(PipelineBindingNames에 적는다). 앞의 셋은 장면을 읽는 모든 셰이더가 함께 쓴다
 // (RayTracing/RaySceneCommon.rsh).
@@ -40,5 +42,7 @@ inline constexpr char RayInstancesOutputName[] = "rayInstancesOutput";
 inline constexpr char RaySceneTraceInputsName[] = "raySceneTraceInputs";
 inline constexpr char RaySceneTraceResultsName[] = "raySceneTraceResults";
 inline constexpr char RaySceneVisualizeOutputName[] = "raySceneVisualizeOutput";
+inline constexpr char RayShadowLightDataName[] = "rayShadowLightData";
+inline constexpr char RayShadowMaskOutputName[] = "rayShadowMaskOutput";
 
 } // namespace rocks::render

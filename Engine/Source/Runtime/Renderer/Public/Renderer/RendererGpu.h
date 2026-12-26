@@ -70,6 +70,7 @@
 #include <Renderer/RaySceneGpu.h>
 #include <Renderer/RaySceneSettings.h>
 #include <Renderer/RaySceneVisualizeGpu.h>
+#include <Renderer/RayShadowGpu.h>
 #include <Renderer/SceneColorCopyGpu.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyAtmosphereGpu.h>
@@ -3408,6 +3409,12 @@ private:
     Result<void> AddRaySceneVisualization(const SceneGpuFrame& frame, RenderSceneId scene,
                                           const RenderView& view,
                                           RaySceneVisualizeInputs& inputs) noexcept;
+    // 광선 추적 그림자의 마스크다(7장). inputs에는 공유 상수와 GBuffer, 광원 데이터를 채워 넘긴다.
+    // 광선을 쓰는 광원이 없거나 장면이나 셰이더가 준비되지 않았으면 빈 마스크를 돌려준다. 그때
+    // 조명은 그림자 맵을 읽는다.
+    Result<GraphTexture> AddRayShadows(const SceneGpuFrame& frame, RenderSceneId scene,
+                                       const RenderViewResult& view,
+                                       RayShadowInputs& inputs) noexcept;
     // GI 방식이 Radia인 view의 확산 간접광(37.5m절)을 구해 irradiance에 둔다. inputs에는 공유
     // 상수와 view의 텍스처(sky cube, 파란 잡음, 깊이, HZB, GBuffer, velocity)를 채워 넘긴다.
     // importedHistory는 이 그래프가 이미 import한 TAA history이고, 여기서 import하면 채운다.
@@ -3797,6 +3804,8 @@ private:
     // 같다.
     RaySceneVisualizeShaders raySceneVisualize_;
     bool raySceneVisualizeReported_ = false;
+    // 광선 추적 그림자의 셰이더다(Docs/Design/RayScene 7장).
+    RayShadowShaders rayShadow_;
     // 화면 probe의 셰이더(37.5m절)와, Radia view를 비추지 못함을 알렸는가(한 번)다.
     RadiaProbeShaders radiaProbes_;
     bool radiaGatherReported_ = false;

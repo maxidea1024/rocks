@@ -181,6 +181,12 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (!reflection && inputs.rayShadowMask.IsNull()) {
+        Log::Error(LogRenderer, "Renderer deferred lighting pass needs the ray shadow mask (an "
+                                "empty one when absent)");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // SSR 결과는 반사 합성 pass만 읽는다(직접 조명 pass는 SSR보다 먼저 돈다 — 34.2절 RS10b).
     if (reflection && inputs.screenSpaceReflections.IsNull()) {
         Log::Error(
@@ -253,6 +259,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         parameters->translucentShadow.atlas.texture = inputs.translucentShadowAtlas;
         parameters->translucentShadow.atlas.sampler =
             SamplerOverride::Of(TranslucentShadowAtlasSampler());
+        parameters->rayShadowMask.texture = inputs.rayShadowMask;
     }
 
     if (layered) {
@@ -298,7 +305,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         accesses
             .Texture(inputs.heterogeneousVolumeShadowMaps, graphics::ResourceAccess::SrvGraphics)
             .BufferView(inputs.heterogeneousVolumeShadowAvsm, graphics::ResourceAccess::SrvGraphics)
-            .Texture(inputs.translucentShadowAtlas, graphics::ResourceAccess::SrvGraphics);
+            .Texture(inputs.translucentShadowAtlas, graphics::ResourceAccess::SrvGraphics)
+            .Texture(inputs.rayShadowMask, graphics::ResourceAccess::SrvGraphics);
     }
 
     if (layered) {

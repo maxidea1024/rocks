@@ -89,6 +89,9 @@ struct DeferredLightingInputs {
     // 물체별 반투명 그림자 atlas(52.12절 TLV6c4 — 직접광 pass만 읽는다, 그림자가 없는 프레임은 빈
     // atlas). 직접광 pass는 null을 거부한다.
     GraphTexture translucentShadowAtlas;
+    // 광선 추적 그림자 마스크(Docs/Design/RayScene 7.2절 — 직접광 pass만 읽는다, 없는 프레임은
+    // CreateRayShadowMaskEmpty의 1×1×1). 직접광 pass는 null을 거부한다.
+    GraphTexture rayShadowMask;
     // 다층 표면 화소 데이터의 단어 배열(LayeredSurface 8.7절)이다. closure 조명 PS를 연 pass만
     // 읽는다. GBuffer 조명 pass에서는 비운다.
     GraphTexture layeredSurface;

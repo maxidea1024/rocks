@@ -1179,6 +1179,9 @@ struct alignas(16) DeferredLightingParameters {
     // 물체별 반투명 그림자 atlas(Renderer 52.12절 TLV6c4 — 직접광 PS가 그림자 광원의 표면 그림자에
     // 건다, 짝 샘플러 bilinear clamp, 그림자가 없는 프레임은 빈 atlas)다.
     TranslucentShadowResources translucentShadow;
+    // 광선 추적 그림자 마스크(RG16Float 배열 — Docs/Design/RayScene 7.2절)다. 하드웨어 광선 추적이
+    // 있는 형식의 직접광 PS만 Load로 읽는다. 마스크가 없는 프레임은 1×1×1이다.
+    GraphTextureParameter<shader::ShaderTexture2DArray<shader::ShaderFloat2>> rayShadowMask;
     // 다층 표면 화소 데이터의 단어 배열(LayeredSurface 8.7절)이다. closure 조명 PS
     // (LayeredClosureLightingPixel·LayeredClosureReflectionPixel)만 읽고, 다른 진입점에서는 비운다.
     GraphTextureParameter<shader::ShaderTexture2DArray<uint32>> layeredSurface;

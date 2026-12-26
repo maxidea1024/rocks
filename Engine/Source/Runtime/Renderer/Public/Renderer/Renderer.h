@@ -47,6 +47,8 @@
 #include <Renderer/RendererPolyte.h>
 #include <Renderer/RadiaLightingUpdate.h>
 #include <Renderer/RendererRadia.h>
+#include <Renderer/RayShadowLights.h>
+#include <Renderer/RayShadowSettings.h>
 #include <Renderer/RendererRayScenes.h>
 #include <Renderer/RendererSystemSettings.h>
 #include <Renderer/RenderScene.h>
@@ -398,10 +400,10 @@ struct RenderViewResult {
           radiaFrontLayerBatches(allocator), waterBatches(allocator), wireframeBatches(allocator),
           customDepthBatches(allocator), volumetricFogVoxelizeBatches(allocator),
           hitProxyBatches(allocator), selectionBatches(allocator), lights(allocator),
-          lightGrid(allocator), translucencyLights(allocator), simpleElements(allocator),
-          hitProxyElements(allocator), visibleTerrain(allocator), terrainCullRows(allocator),
-          terrainLods(allocator), terrainDraws(allocator), terrainBatchDraws(allocator),
-          postMaterials(allocator), postMaterialConstants(allocator) {
+          lightGrid(allocator), rayShadows(allocator), translucencyLights(allocator),
+          simpleElements(allocator), hitProxyElements(allocator), visibleTerrain(allocator),
+          terrainCullRows(allocator), terrainLods(allocator), terrainDraws(allocator),
+          terrainBatchDraws(allocator), postMaterials(allocator), postMaterialConstants(allocator) {
     }
 
     RenderView view;
@@ -570,6 +572,8 @@ struct RenderViewResult {
     ViewLights lights;
     // light grid 입력(24.4절 — 광원 데이터·판정 데이터·셀 모양)이다.
     ViewLightGrid lightGrid;
+    // 그림자를 광선으로 구하는 광원이다(Docs/Design/RayScene 7.1절). 자리가 마스크의 층이다.
+    Array<RayShadowLight> rayShadows;
     // 반투명 조명 볼륨 주입 후보(52.6절 TLV2 — 광원 데이터 순서의 directional과 남은 local 가운데
     // affectTranslucentLighting, 경계 구 world cm)다. 볼륨을 만들지 않는 view도 채운다.
     Array<TranslucencyLightingVolumeLight> translucencyLights;
@@ -856,6 +860,11 @@ public:
 
     const RendererRayScenes& RayScenes() const noexcept {
         return rayScenes_;
+    }
+
+    // 광선 추적 그림자의 설정이다(Docs/Design/RayScene 7장).
+    const RayShadowSettings& RayShadows() const noexcept {
+        return rayShadows_;
     }
 
     // 이번 프레임에 surface cache를 비추는 view와 광원이다(37.5h절 4.3).
@@ -1211,6 +1220,8 @@ private:
                                   bool split, ShadowViewBatches& range) noexcept;
     // 지형 프레임 자료를 만든다(45.2.9절 — 모든 view·그림자 목록 뒤).
     Result<void> BuildTerrain(const RenderScene& scene) noexcept;
+    Result<void> SelectViewRayShadows(const RenderScene& scene, bool capture,
+                                      RenderViewResult& result) noexcept;
     Result<void> UpdateRayScenes(const RendererFramePacket& packet, const RenderScene& scene,
                                  const GpuScene& gpuScene, uint64 frame) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
@@ -1393,6 +1404,10 @@ private:
     TerrainFrame terrain_;
     // 광선 추적 장면에 넘기는 view마다의 지형 LOD다(적용 동안만 쓴다).
     Array<RayTerrainViewLods> rayTerrainLods_;
+    // 광선 추적 그림자의 설정과 그것을 쓰는 view, 상한을 넘은 광원을 알렸는가(한 번)다.
+    RayShadowSettings rayShadows_;
+    Array<ViewId> rayShadowViews_;
+    bool rayShadowLimitReported_ = false;
     // 지형 자료가 typed buffer 상한을 넘은 Error를 냈다(넘는 동안 한 번).
     bool terrainOverLimitLogged_ = false;
     // voxel 단계 LOD 블록이다(TerrainVoxelLods).

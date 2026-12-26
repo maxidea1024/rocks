@@ -899,6 +899,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DirectionalLightComponent::shadowSourceAngleFactor_",
+      "id": "5a4fe0b51c6347a69fc1f62eb1d28ea8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::HeightFogComponent::settings_",
       "id": "08eac522db7341fa80bd42869c4e8759",
       "aliases": [],
@@ -1592,6 +1599,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LightComponent::castRayTracedShadows_",
+      "id": "669ad91acf37452bba5ad0f9783691f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LightComponent::castTranslucentShadows_",
       "id": "cc9564a4001c4299ab1e7585358bcaad",
       "aliases": [],
@@ -1706,6 +1720,13 @@
       "kind": "field",
       "name": "rocks::LightComponent::maxDrawDistance_",
       "id": "7ff40b03c885428eb26725c3632fe1a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LightComponent::rayTracedShadowSamples_",
+      "id": "6689c267456c43beaae807deca9c5022",
       "aliases": [],
       "retired": false
     },
@@ -8447,6 +8468,13 @@
       "kind": "type",
       "name": "rocks::RadialForceComponent",
       "id": "29f00cfb116443f9b3c5058b78deb04c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RayTracedShadowMode",
+      "id": "519898418ca0407e95b1d767baf4439f",
       "aliases": [],
       "retired": false
     },

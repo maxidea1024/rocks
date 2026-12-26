@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 725(2026-12-26): 광선 추적 그림자(RayScene 7장 RT6a)를 더했다. Deferred view가 고른 광원의 그림자를 하드웨어 광선으로 구해 화면 마스크(RG16Float 배열)에 담고, 직접광 PS가 그림자 맵 대신 읽는다. 광원 데이터 칸 9의 w가 `contact shadow 대상 + 2 × (층 + 1)`이 된다. 설정은 `render.ray_shadows.*`이고 기본은 끔이다. 잡음 없애기는 RT6b다.
 - 개정 758(2026-12-26): self-test의 화면 비교(engine host: world screen)가 Vulkan 장치 손실을 [NOT RUN]으로 감추던 것을 고쳤다. 자식 로그에 장치를 만든 줄이 있으면 그 뒤의 실패는 [FAIL]이고 자식 로그를 함께 찍는다. 장치를 만들지 못했을 때만 [NOT RUN]이다.
 - 개정 757(2026-12-26): GBuffer D가 없는 형식(GLES — 결정 RN4)에서 self-test 장면 둘이 그리지 않는 그림을 기대하던 것을 고쳤다. 장면 IM의 둘째 실행은 그 형식에서 ClearCoat 대신 기본 Lit 머티리얼로 prepass 없는 경로만 본다. 장면 TN은 Forward+를 CPU 식과 견준다(ToonShading 8.1절). 렌더러는 바뀌지 않는다.
 - 개정 756(2026-12-26): D3D11 self-test에서 ACES HDR 색 표 두 칸이 CPU 기준과 다르던 까닭은 규격의 색역 압축 문턱이 불연속인 것이었다. 시험이 문턱 양쪽의 답을 모두 인정한다(51.8.18절). 셰이더는 바뀌지 않는다.

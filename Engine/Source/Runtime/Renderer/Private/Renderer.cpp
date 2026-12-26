@@ -66,14 +66,15 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       occlusion_(desc.occlusion), supportPrimitiveAlphaHoldout_(desc.supportPrimitiveAlphaHoldout),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), lightAtlases_(desc.lightAtlases),
       shadows_(allocator), translucentShadows_(allocator), terrain_(allocator),
-      rayTerrainLods_(allocator), terrainVoxelLods_(allocator), particles_(allocator),
-      capturePlan_(allocator), reflectionCaptures_(allocator), rectLightAtlasSources_(allocator),
-      rectLightAtlas_(allocator), rectLightAtlasSlotOfRow_(allocator),
-      lightProfileAtlas_(allocator), lightProfileSliceOfRow_(allocator),
-      lightFunctionSlots_(allocator), lightFunctionSlotOfRow_(allocator),
-      lightFunctionCandidates_(allocator), lightFunctionReported_(allocator),
-      postMaterialReported_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
-      reflectionCaptureResolution_(0), reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame),
+      rayTerrainLods_(allocator), rayShadowViews_(allocator), terrainVoxelLods_(allocator),
+      particles_(allocator), capturePlan_(allocator), reflectionCaptures_(allocator),
+      rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
+      rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
+      lightProfileSliceOfRow_(allocator), lightFunctionSlots_(allocator),
+      lightFunctionSlotOfRow_(allocator), lightFunctionCandidates_(allocator),
+      lightFunctionReported_(allocator), postMaterialReported_(allocator),
+      maxReflectionCaptures_(desc.maxReflectionCaptures), reflectionCaptureResolution_(0),
+      reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame),
       reflectionCaptureUpdate_(desc.reflectionCaptureUpdate) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
     materials_.SetToonProfiles(&toonProfiles_);
@@ -147,6 +148,7 @@ void Renderer::SetSystemSettings(const RendererSystemSettings& settings) noexcep
     polyte_.SetSettings(settings.polyte);
     radia_.SetSettings(settings.radia);
     rayScenes_.SetSettings(settings.rayScene);
+    rayShadows_ = settings.rayShadows;
     rayScenes_.SetRadia(settings.radia.rayTracing);
 
     // CVar에서 온 값은 이미 범위 안이다. 코드가 만든 값만 여기서 잘린다.
@@ -545,8 +547,47 @@ Result<void> Renderer::UpdateRayScenes(const RendererFramePacket& packet, const 
         }
     }
 
+    rayShadowViews_.Clear();
+    for (usize index = 0; index < viewCount_; ++index) {
+        const RenderViewResult& result = views_[index];
+        if (result.rayShadows.IsEmpty()) {
+            continue;
+        }
+
+        if (auto pushed = rayShadowViews_.TryPushBack(result.view.id); !pushed) {
+            return pushed;
+        }
+    }
+
     return rayScenes_.Update(scene, gpuScene, meshes_, materials_, packet.views,
-                             rayTerrainLods_.View(), frame);
+                             rayTerrainLods_.View(), frame, rayShadowViews_.View());
+}
+
+// 광선 추적 그림자를 쓰는 광원을 고른다(Docs/Design/RayScene 7.1절). light grid 뒤다.
+Result<void> Renderer::SelectViewRayShadows(const RenderScene& scene, bool capture,
+                                            RenderViewResult& result) noexcept {
+    result.rayShadows.Clear();
+    if (capture || !rayScenes_.CanTrace() || !ViewReadsRayShadows(result.view)) {
+        return Result<void>::Success();
+    }
+
+    uint32 dropped = 0;
+    if (auto selected =
+            SelectRayShadowLights(result.view, result.lights, scene.Lights(), rayShadows_,
+                                  result.lightGrid, result.rayShadows, dropped);
+        !selected) {
+        return selected;
+    }
+
+    if (dropped > 0 && !rayShadowLimitReported_) {
+        rayShadowLimitReported_ = true;
+        Log::Warning(LogRenderer,
+                     "{Dropped} lights of a view read shadow maps instead of ray traced shadows "
+                     "because render.ray_shadows.max_lights is {Limit} (reported once)",
+                     dropped, rayShadows_.maxLights);
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> Renderer::RemoveScene(RenderSceneId id) noexcept {
@@ -1760,6 +1801,10 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                                lightGrid_, maxLightGridEntries_, result.lightGrid);
         !grid) {
         return grid;
+    }
+
+    if (auto selected = SelectViewRayShadows(scene, reflectionCapture, result); !selected) {
+        return selected;
     }
 
     // 반투명 조명 볼륨 주입 후보(52.6절 TLV2)다.

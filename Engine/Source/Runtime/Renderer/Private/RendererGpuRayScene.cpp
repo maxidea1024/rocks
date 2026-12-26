@@ -33,6 +33,9 @@ void RendererGpu::OpenRayScene(ShaderSet& shaders, const SharedConstantSlotTable
                        "ray scene visualization");
     raySceneVisualize_ = Move(visualize);
     raySceneVisualizeReported_ = false;
+    RayShadowShaders shadow;
+    ReportRaySceneOpen(OpenRayShadow(*allocator_, shaders, slots, shadow), "ray shadow");
+    rayShadow_ = Move(shadow);
 }
 
 Result<void> RendererGpu::AddRaySceneVisualization(const SceneGpuFrame& frame, RenderSceneId scene,
@@ -60,6 +63,22 @@ Result<void> RendererGpu::AddRaySceneVisualization(const SceneGpuFrame& frame, R
     inputs.renderSize = view.renderSize;
     return AddRaySceneVisualizePasses(frame.graph, frame.cache, frame.shaders, raySceneVisualize_,
                                       distanceFieldVisualize_, inputs);
+}
+
+Result<GraphTexture> RendererGpu::AddRayShadows(const SceneGpuFrame& frame, RenderSceneId scene,
+                                                const RenderViewResult& view,
+                                                RayShadowInputs& inputs) noexcept {
+    const RaySceneBinding* binding =
+        view.rayShadows.IsEmpty() ? nullptr : rayScenes_.FindBinding(scene, view.view.id);
+    if (binding == nullptr || !rayShadow_.IsOpen()) {
+        return CreateRayShadowMaskEmpty(frame.graph);
+    }
+
+    inputs.scene = *binding;
+    inputs.lights = view.rayShadows.View();
+    inputs.settings = renderer_->RayShadows();
+    inputs.renderSize = view.view.renderSize;
+    return AddRayShadowPasses(frame.graph, frame.cache, frame.shaders, rayShadow_, inputs);
 }
 
 } // namespace rocks::render

@@ -60,15 +60,21 @@ public:
         return settings_;
     }
 
-    // view의 광선을 하드웨어로 추적하는가다. 거짓이면 그 view는 거리장을 추적한다.
+    // 설정과 장치가 장면을 만들 수 있는가다.
+    bool CanTrace() const noexcept {
+        return settings_.enabled && caps_.supported;
+    }
+
+    // view의 Radia나 시각화가 하드웨어 광선을 쏘는가다. 거짓이면 Radia는 거리장을 추적한다.
     bool ViewTracesRays(const ViewDesc& view) const noexcept;
 
     // 장면 적용 하나를 반영한다(GpuScene::Update와 지형 프레임 자료 뒤). terrainLods에 없는 view는
-    // 지형을 넣지 않는다. 오류: 할당 실패(다음 적용이 다시 맞춘다).
+    // 지형을 넣지 않는다. shadowViews는 광선 추적 그림자를 쓰는 view다. 그 view도 장면을 갖는다.
+    // 오류: 할당 실패(다음 적용이 다시 맞춘다).
     Result<void> Update(const RenderScene& scene, const GpuScene& gpuScene,
                         const RenderMeshTable& meshes, const RenderMaterialTable& materials,
                         Span<const ViewDesc> views, Span<const RayTerrainViewLods> terrainLods,
-                        uint64 frame) noexcept;
+                        uint64 frame, Span<const ViewId> shadowViews = {}) noexcept;
 
     void RemoveMesh(RenderMeshId id) noexcept {
         geometries_.RemoveMesh(id);

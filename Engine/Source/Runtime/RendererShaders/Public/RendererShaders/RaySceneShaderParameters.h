@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
 #include <RenderGraph/Parameters/GraphBufferUavParameter.h>
+#include <RenderGraph/Parameters/GraphTextureParameter.h>
 #include <RenderGraph/Parameters/GraphTextureUavParameter.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <ShaderCore/ShaderResourceTypes.h>
@@ -10,7 +11,7 @@
 // 광선 추적 장면을 만들고 읽는 pass의 상수와 자원이다(Docs/Design/RayScene 4장). 빌드가
 // RaySceneShaderParameters.shaderparams.h(생성 표)와
 // /Engine/Generated/RendererShaders/<구조체 이름>.rsh(생성 HLSL)를 만든다. 채우는 쪽은
-// Renderer/RaySceneGpu와 Renderer/RaySceneVisualizeGpu다.
+// Renderer/RaySceneGpu, Renderer/RaySceneVisualizeGpu, Renderer/RayShadowGpu다.
 namespace rocks::render {
 
 // 삼각형 테이블을 쓰는 CS의 자원이다(엔진 타입 RayTriangleBuildCompute). 셋 다 raw 버퍼다.
@@ -81,6 +82,34 @@ struct alignas(16) RaySceneVisualizeParameters {
 ROCKS_SHADER_PARAMETERS(Name = "RaySceneVisualizeRoot", RootConstants)
 struct alignas(16) RaySceneVisualizeConstants {
     shader::ShaderUint4 visualizeControl;
+};
+
+// 광선 추적 그림자 CS의 자원이다(엔진 타입 RayShadowTraceCompute — 7장, View 공유 상수도 읽는다).
+// rayShadowLightData는 light grid의 광원 데이터이고 텍스처는 모두 Load로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "RayShadowTrace")
+struct alignas(16) RayShadowTraceParameters {
+    GraphBufferSrvParameter<shader::ShaderAccelerationStructure> rayScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderUint4>> rayGeometries;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayTriangles;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> rayShadowLightData;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2DArray<shader::ShaderFloat2, shader::ShaderImageRg16f>>
+        rayShadowMaskOutput;
+};
+
+// 그 dispatch별 상수다(48 byte — 광원마다 하나): rayShadowControl = (광원 번호, 픽셀마다의 광선 수,
+// 마스크의 층, RayShadow* flag), rayShadowBias = (법선 치우침, 뒷면을 지나치는 거리, 거꾸로 쏘는
+// 길이, sourceRadius의 배율), rayShadowFade = (투과로 바뀌는 구간의 처음, 끝, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "RayShadowTraceRoot", RootConstants)
+struct alignas(16) RayShadowTraceConstants {
+    shader::ShaderUint4 rayShadowControl;
+    shader::ShaderFloat4 rayShadowBias;
+    shader::ShaderFloat4 rayShadowFade;
 };
 
 } // namespace rocks::render

@@ -35,6 +35,7 @@
 #include "MaterialSceneRadiaSmoke.h"
 #include "MaterialSceneRadiaWorldProbes.h"
 #include "MaterialSceneRadiaLighting.h"
+#include "MaterialSceneRayShadow.h"
 #include "MaterialSceneRibbons.h"
 #include "MaterialSceneShadingModels.h"
 #include "MaterialSceneShadowQuality.h"
@@ -14967,6 +14968,133 @@ void RunRadiaLeakScene(graphics::Device& device, Allocator& allocator,
     }
 
     close();
+}
+
+// 장면 RS(광선 추적 그림자 — RayScene 6.3·7장, MaterialSceneRayShadow.h)를 그리고 대조한다.
+void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
+                       render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                       render::ShaderSet& projectShaders,
+                       const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                       const MaterialMesh& cube, Array<render::RenderHandle>& removals) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles).IsOk();
+    Check(opened, "the scene RS renderer opens with its material context");
+    const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
+    renderer.SetRaySceneCaps(rayCaps);
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId material = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd objects[RayShadowSceneObjects];
+    for (uint32 index = 0; index < RayShadowSceneObjects; ++index) {
+        render::RenderInstanceAdd& object = objects[index];
+        object.id = render::RenderInstanceId{SlotHandle{index, 1}};
+        object.desc.mesh = meshAdds[0].id;
+        object.desc.localToWorld = RayShadowSceneTransform(index);
+        object.desc.actorWorldPosition = object.desc.localToWorld.GetTranslation();
+        object.desc.sectionMaterials = Span<const render::RenderMaterialId>(&material, 1);
+        object.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    }
+
+    const render::ViewDesc view = MakeRayShadowSceneView();
+    RayShadowSceneImages images(allocator);
+    bool ok = opened;
+    for (uint32 index = 0; ok && index < RayShadowSceneFrames; ++index) {
+        const uint64 frame = FirstFrame + 1 + index;
+        const bool lit = index > 0;
+        const uint32 light = lit ? (index - 1) / RayShadowScenePhases : 0;
+        const RayShadowScenePhase phase =
+            static_cast<RayShadowScenePhase>(lit ? (index - 1) % RayShadowScenePhases : 0);
+        const render::RenderLightId id{SlotHandle{light, 1}};
+        const render::RenderLightId previous{SlotHandle{light - 1, 1}};
+        const render::RenderLightAdd lightAdd{id, RayShadowSceneLight(light, phase)};
+        const render::RenderLightUpdate lightUpdate{id, lightAdd.desc};
+        render::RendererFramePacket packet;
+        packet.scene = RayShadowSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (!lit) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+            packet.changes.adds = objects;
+        } else if (phase == RayShadowScenePhase::Unshadowed) {
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&lightAdd, 1);
+            if (light > 0) {
+                packet.changes.lightRemoves = Span<const render::RenderLightId>(&previous, 1);
+            }
+        } else {
+            packet.changes.lightUpdates = Span<const render::RenderLightUpdate>(&lightUpdate, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, RayShadowSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, RayShadowSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1;
+            auto handle = ok ? graph.ExportTexture(outputs[0].sceneColor)
+                             : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+            exported = handle ? handle.Value() : render::RenderHandle{};
+            Check(!ok || (gpu.RayScenes().FindBinding(RayShadowSceneId, view.id) != nullptr) ==
+                             (rayCaps.supported && lit && phase == RayShadowScenePhase::Traced),
+                  "scene RS makes the ray scene only when it traces shadows");
+            ok = handle.IsOk() && graph.Execute().IsOk();
+            if (!ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+        }
+
+        ok = device.WaitIdle().IsOk() && ok;
+        ok = ok && ReadExported(device, handles, exported,
+                                static_cast<usize>(RayShadowSceneSize.x) * RayShadowSceneSize.y *
+                                    4 * sizeof(uint16),
+                                lit ? images.Of(phase) : images.unlit);
+        Check(ok, "scene RS draws and reads back its frame");
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (ok && lit && phase == RayShadowScenePhase::Mapped) {
+            CheckRayShadowScene(light, images, rayCaps.supported, &Check);
+        }
+    }
+
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
 }
 
 // 장면 LG(다층 표면의 Radia 간접광 — LayeredSurface 14.8절, MaterialSceneLayeredRadia.h)를 다층
@@ -31589,6 +31717,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
                 // 장면 RK(얇은 벽으로 막은 방의 빛샘 — RayScene 6.3절).
                 RunRadiaLeakScene(device, allocator, handles, *resources.Shaders(),
+                                  *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                  content, cube, removals);
+
+                // 장면 RS(광선 추적 그림자 — RayScene 7장).
+                RunRayShadowScene(device, allocator, handles, *resources.Shaders(),
                                   *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
                                   content, cube, removals);
 
