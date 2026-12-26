@@ -27,10 +27,11 @@ struct SceneGpuFrame;
 // 스레드: 렌더 lane 전용이다.
 class RayOpacityEvaluator {
 public:
-    // job을 이번 그래프의 목록에 더한다. 메시의 버퍼나 셰이더가 준비되지 않았으면 거짓이고 목록은
-    // 그대로다. 오류: 할당·그래프 실패(이번 프레임은 광선 추적 장면이 없다).
+    // job을 이번 그래프의 목록에 더한다. mesh는 job의 메시이고 지형이면 null이다. 메시의 버퍼나
+    // 셰이더가 준비되지 않았으면 거짓이고 목록은 그대로다. 오류: 할당·그래프 실패(이번 프레임은
+    // 광선 추적 장면이 없다).
     virtual Result<bool> PlanOpacity(const SceneGpuFrame& frame, const RayOpacityJob& job,
-                                     const RenderMesh& mesh,
+                                     const RenderMesh* mesh,
                                      Array<ImportedBuffer>& imported) noexcept = 0;
 
     // 더한 일들이 테이블을 쓰는 pass를 넣는다. output은 삼각형 테이블의 raw 쓰기 view다. 그래프를

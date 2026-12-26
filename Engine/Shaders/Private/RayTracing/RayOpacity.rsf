@@ -1,8 +1,8 @@
 // 마스크 머티리얼의 구멍을 불투명도 테이블에 쓰는 CS다(머티리얼 셰이더 타입 RayOpacityCompute — Docs/Design/RayScene
 // 8.2.3절). 스레드 하나가 작은 삼각형 하나를 평가하고, 묶음 하나가 word 둘을 쓴다. 묶음 수는 감싸 낸다(WrapGroupCount).
 //
-// 픽셀 셰이더와 같은 판정을 한다. 정점 입력은 StaticMesh뿐이다. 텍스처의 기울기는 작은 삼각형 하나만큼 옮긴 이웃 둘에서
-// 구한다(RayMaterialCommon.rsh). 화면 자리는 작은 삼각형의 자리다. 픽셀 위치로 흩뿌리는 마스크가 고르게 섞인다.
+// 픽셀 셰이더와 같은 판정을 한다. 정점 입력은 StaticMesh와 Terrain이다. 텍스처의 기울기는 작은 삼각형 하나만큼 옮긴 이웃
+// 둘에서 구한다(RayMaterialCommon.rsh). 화면 자리는 작은 삼각형의 자리다. 픽셀 위치로 흩뿌리는 마스크가 고르게 섞인다.
 //
 // rayDeformRecords는 Shared/RaySceneLayout.h의 평가 레코드이고, 번호는 MeshDraw.drawFlags다. MeshDraw.texCoordCount는
 // 그리기와 같다.
@@ -55,6 +55,9 @@ void RayOpacityCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupInd
 
     GroupMemoryBarrierWithGroupSync();
     if (number < range.x) {
+#if VERTEX_INPUT_TERRAIN
+        RayTerrainLodBias = LoadRayMeshTerrainLodBias();
+#endif
         const uint bit = thread & ((1u << (2u * level)) - 1u);
         if (IsOpaqueMicroTriangle(source, number, bit, level)) {
             InterlockedOr(RayOpacityWords[groupIndex >> 5u], 1u << (groupIndex & 31u));

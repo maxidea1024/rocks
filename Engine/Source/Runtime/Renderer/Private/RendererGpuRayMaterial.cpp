@@ -1,4 +1,4 @@
-#include <Renderer/RendererGpu.h>
+#include "RendererGpuRayMaterial.h"
 
 #include <Base/InitializerList.h>
 #include <Graphics/Device.h>
@@ -7,7 +7,9 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderTerrainTable.h>
+#include <Renderer/Renderer.h>
 #include <Renderer/SceneGpuFrame.h>
+#include <Renderer/TerrainFrame.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
 #include "RendererMaterialDraw.h"
@@ -86,6 +88,41 @@ Result<GraphTexture> RendererGpu::RayTerrainHeightmap(const SceneGpuFrame& frame
 
     fallback.graph = &frame.graph;
     return TerrainFallbackHeightmap(fallback);
+}
+
+Result<bool> RendererGpu::PlanRayTerrain(const SceneGpuFrame& frame, const RayTerrainInputs& inputs,
+                                         uint32 row, const RayTerrainGeometry& terrain,
+                                         RayTerrainDraw& out) noexcept {
+    using Out = Result<bool>;
+    const TerrainFrame& data = renderer_->Terrain();
+    if (data.overLimit || row >= data.recordOfRow.Size() ||
+        data.recordOfRow[row] == NoTerrainRecord) {
+        return Out::Success(false);
+    }
+
+    auto heightmap =
+        RayTerrainHeightmap(frame, inputs.table, row, inputs.importedTextures, inputs.fallback);
+    if (!heightmap || heightmap.Value().IsNull()) {
+        return heightmap ? Out::Success(false) : Out::Failure(heightmap.Error());
+    }
+
+    auto grid = terrainRayGrids_.Find(frame.device, frame.handles, terrain.sideVertices,
+                                      terrain.subsections);
+    if (!grid) {
+        // 캐시가 까닭을 알린다.
+        return Out::Success(false);
+    }
+
+    auto source = inputs.sources.FindTerrain(frame, *grid.Value(), terrain, inputs.imported);
+    if (!source) {
+        return Out::Failure(source.Error());
+    }
+
+    out.source = source.Value();
+    out.inputRecord = data.recordOfRow[row];
+    out.lodBlock = terrain.lodBlock * data.lodCellCount;
+    out.heightmap = heightmap.Value();
+    return Out::Success(source.Value() != RayMeshSources::NotReady);
 }
 
 const char* RendererGpu::PrepareRayMaterialPass(const RenderMaterial& material, uint64 shaderType,

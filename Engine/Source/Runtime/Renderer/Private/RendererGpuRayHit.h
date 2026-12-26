@@ -6,6 +6,7 @@
 #include <Renderer/RendererGpu.h>
 
 #include "RayMeshSources.h"
+#include "RendererGpuRayMaterial.h"
 #include "RendererMaterialDraw.h"
 #include "RendererMeshDraw.h"
 

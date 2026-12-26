@@ -144,6 +144,7 @@ class Device;
 
 namespace rocks::render {
 
+struct RayTerrainGeometry;
 struct MaterialVertexLayout;
 struct MaterialTextureBinding;
 struct MaterialSparseVolumeBinding;
@@ -2574,8 +2575,8 @@ private:
                                      uint32 textureCount, MaterialGpu& target) noexcept;
 
     // 광선 추적 장면의 마스크 CS를 연다. 실패 원인 또는 nullptr이다.
-    const char* PrepareRayOpacityPass(const RenderMaterial& material, uint32 textureCount,
-                                      MaterialGpu& target) noexcept;
+    const char* PrepareRayOpacityPass(const RenderMaterial& material, uint64 meshInput,
+                                      uint32 textureCount, MaterialGpu& target) noexcept;
 
     // 광선 추적 장면의 히트에서 표면을 구하는 CS를 연다. 실패 원인 또는 nullptr이다.
     const char* PrepareRayHitSurfacePass(const RenderMaterial& material, uint64 meshInput,
@@ -2906,6 +2907,13 @@ private:
                                              const RenderTerrainTable& table, uint32 row,
                                              Array<ImportedTexture>& importedTextures,
                                              TerrainDrawFrame& fallback) noexcept;
+    struct RayTerrainInputs;
+    struct RayTerrainDraw;
+    // 광선 추적 장면의 머티리얼 CS가 지형 행을 읽을 값을 채운다. heightmap이나 격자가 아직
+    // 준비되지 않았거나 지형 프레임 자료가 없으면 거짓이다. 오류: 할당·그래프 실패.
+    Result<bool> PlanRayTerrain(const SceneGpuFrame& frame, const RayTerrainInputs& inputs,
+                                uint32 row, const RayTerrainGeometry& terrain,
+                                RayTerrainDraw& out) noexcept;
     // 행의 기록 실패를 Error로 알린다(행·단계마다 이어지는 실패에서 한 번 —
     // TerrainRecordFailure). detail은 단계의 영어 설명, device는 장치 오류 글(없으면 빈 글)이다.
     void ReportTerrainRecordFailure(SceneBuffers& buffers, uint32 row, TerrainRecordStep step,

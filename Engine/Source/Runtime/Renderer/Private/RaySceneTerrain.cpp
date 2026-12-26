@@ -13,6 +13,7 @@
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/TerrainLod.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <Shared/RaySceneLayout.h>
 
 #include "RaySceneSections.h"
 
@@ -120,6 +121,27 @@ Result<RaySceneTerrain::View*> RaySceneTerrain::FindOrCreate(ViewId view,
     return Out::Success(found);
 }
 
+// 마스크 component의 테이블을 요청하고 기록을 목록에 넣는다(8.2.5절). 껐거나 테이블이 필요 없는
+// 머티리얼도 목록에 넣어 기록의 옛 자리를 지운다.
+Result<void> RaySceneTerrain::RequestOpacity(const Input& input, const RayOpacityKey& key,
+                                             const TerrainMaterialPick& pick, Row& entry) noexcept {
+    if (input.settings.opacity && RayOpacityNeeded(pick.material->traits)) {
+        const RayGeometry& geometry = input.geometries.Slot(entry.geometry.slot);
+        RayOpacityRequest request;
+        request.triangleCount = geometry.triangleCount;
+        request.gpuRow = geometry.gpuRow;
+        request.terrain = geometry.terrain;
+        request.stamp = geometry.shape;
+        if (auto requested = input.opacity.Request(entry.opacity, key, request); !requested) {
+            return requested;
+        }
+    } else {
+        entry.opacity = RayOpacityRef{};
+    }
+
+    return input.maskedRecords.TryPushBack({entry.record.first, entry.opacity});
+}
+
 Result<void> RaySceneTerrain::AddView(const Input& input, const RaySceneViewDesc& view,
                                       const RayCullingView& culling,
                                       Array<RayInstanceCandidate>& candidates,
@@ -216,6 +238,17 @@ Result<void> RaySceneTerrain::AddView(const Input& input, const RaySceneViewDesc
         if (fresh || entry.value.x != value.x || entry.value.y != value.y) {
             input.records.Set(entry.record.first, value);
             entry.value = value;
+        }
+
+        if ((sectionFlags & RayGeometryMasked) != 0) {
+            RayOpacityKey key;
+            key.material = pick.id;
+            key.scene = input.scene;
+            key.row = row;
+            key.view = view.view;
+            if (auto requested = RequestOpacity(input, key, pick, entry); !requested) {
+                return requested;
+            }
         }
 
         graphics::RayInstance instance;

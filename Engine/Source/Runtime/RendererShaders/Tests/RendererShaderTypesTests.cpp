@@ -1156,8 +1156,8 @@ TEST(RendererShaders_RayVertexDeformCompilesForMovingMeshes) {
     CHECK(inputs == 5);
 }
 
-// 마스크의 불투명도 CS는 불투명도 마스크를 쓰는 Surface 머티리얼만, 정적 메시 정점 입력으로, 광선
-// 추적을 쓰는 형식에서만 컴파일한다(Docs/Design/RayScene 8.2.3절).
+// 마스크의 불투명도 CS는 불투명도 마스크를 쓰는 Surface 머티리얼만, 정적 메시와 지형 정점 입력으로,
+// 광선 추적을 쓰는 형식에서만 컴파일한다(Docs/Design/RayScene 8.2.3절).
 TEST(RendererShaders_RayOpacityCompilesForMaskedMaterials) {
     const shader::ShaderTypeDesc* type = FindType(render::RayOpacityComputeType.name);
     REQUIRE(type != nullptr);
@@ -1185,7 +1185,9 @@ TEST(RendererShaders_RayOpacityCompilesForMaskedMaterials) {
             return (input.shouldCompile == nullptr || input.shouldCompile(*type, 0, facts)) &&
                    type->materialShouldCompile(bytes.View(), input.id, 0, facts);
         };
-        CHECK(compiles(masked) == (input.id == render::StaticMeshVertexInputName.hash));
+        const bool supported = input.id == render::StaticMeshVertexInputName.hash ||
+                               input.id == render::TerrainVertexInputName.hash;
+        CHECK(compiles(masked) == supported);
         CHECK(!compiles(solid) && !compiles(decal));
     }
 }

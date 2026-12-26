@@ -145,8 +145,8 @@ private:
     Array<RayOpacityRef> opacityRefs_;
     // 기록마다 그 구획이 받은 묶음이다.
     Array<RayHitBinRef> hitRefs_;
-    // 이번 Update가 고른 마스크 구획의 기록 번호다.
-    Array<uint32> maskedRecords_;
+    // 이번 Update가 고른 마스크 구획이다(지형의 것도 든다).
+    Array<RayMaskedRecord> maskedRecords_;
     uint64 update_ = 0;
     RaySceneTerrain terrain_;
 };

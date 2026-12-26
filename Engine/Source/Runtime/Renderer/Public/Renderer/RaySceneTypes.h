@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
 #include <RenderData/RenderIds.h>
+#include <Renderer/RayOpacityCache.h>
 
 namespace rocks::render {
 
@@ -33,6 +34,12 @@ struct RaySceneViewDesc {
     // 비었으면 이 view에 지형이 없다.
     Span<const float> terrainLods;
     uint32 terrainLodBlock = 0;
+};
+
+// 마스크 구획의 기록 번호와, 그 구획이 받은 불투명도 테이블이다(테이블을 쓰지 않으면 빈 값).
+struct RayMaskedRecord {
+    uint32 record = 0;
+    RayOpacityRef opacity;
 };
 
 // view의 TLAS에 넣을 인스턴스 하나다. BLAS가 아직 없을 수 있다(GPU 쪽이 거른다).

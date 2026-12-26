@@ -696,7 +696,7 @@ Result<void> RendererGpu::PrepareRayScene(const SceneGpuFrame& frame, RenderScen
                                           Array<ImportedBuffer>& imported,
                                           Array<ImportedTexture>& importedTextures) noexcept {
     RayDeformPasses deformer(*this, renderScene, buffers, parameters, importedTextures);
-    RayOpacityPasses evaluator(*this, buffers, parameters, importedTextures);
+    RayOpacityPasses evaluator(*this, renderScene, buffers, parameters, importedTextures);
     return rayScenes_.Prepare(frame, renderer_->RayScenes(), scene, renderer_->Meshes(),
                               parameters.sceneResources.instanceData.view, &deformer, &evaluator,
                               imported);

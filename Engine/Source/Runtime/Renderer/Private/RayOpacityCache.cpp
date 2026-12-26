@@ -1,9 +1,9 @@
 #include <Renderer/RayOpacityCache.h>
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
-#include <Renderer/RayGeometryCache.h>
 #include <Renderer/RayOpacityTable.h>
 #include <Renderer/RendererLog.h>
 
@@ -19,7 +19,11 @@ constexpr uint64 PackedSlotOf(const SlotHandle& slot) noexcept {
 
 uint64 RayOpacityKeyHash::operator()(const RayOpacityKey& key) const noexcept {
     const uint64 mesh = HashCombine(MixHash(PackedSlotOf(key.mesh.slot)), key.section);
-    return HashCombine(mesh, PackedSlotOf(key.material.slot));
+    uint64 hash = HashCombine(mesh, PackedSlotOf(key.material.slot));
+    hash = HashCombine(hash, key.scene.session);
+    hash = HashCombine(hash, uint64{key.scene.worldEpoch} << 32 | key.scene.index);
+    hash = HashCombine(hash, key.row);
+    return HashCombine(hash, PackedSlotOf(key.view.slot));
 }
 
 RayOpacityCache::RayOpacityCache(Allocator& allocator, RayGeometryCache& geometries) noexcept
@@ -45,7 +49,8 @@ void RayOpacityCache::BeginRequests(uint64 frame) noexcept {
     ++request_;
     waiting_.Clear();
     waitingNext_ = 0;
-    visited_ = 0;
+    staleSweep_.visited = 0;
+    readySweep_.visited = 0;
     if (frame_ == frame) {
         return;
     }
@@ -61,12 +66,12 @@ void RayOpacityCache::BeginRequests(uint64 frame) noexcept {
 }
 
 Result<void> RayOpacityCache::Request(RayOpacityRef& ref, const RayOpacityKey& key,
-                                      uint32 triangleCount, uint32 gpuRow) noexcept {
+                                      const RayOpacityRequest& request) noexcept {
     if (!Holds(ref) || slots_[ref.slot].key != key) {
         ref = RayOpacityRef{};
         const uint32* const found = slotOfKey_.Find(key);
-        auto slot =
-            found != nullptr ? Result<uint32>::Success(*found) : Acquire(key, triangleCount);
+        auto slot = found != nullptr ? Result<uint32>::Success(*found)
+                                     : Acquire(key, request.triangleCount);
         if (!slot) {
             return Result<void>::Failure(slot.Error());
         }
@@ -75,6 +80,26 @@ Result<void> RayOpacityCache::Request(RayOpacityRef& ref, const RayOpacityKey& k
     }
 
     RayOpacitySlot& slot = slots_[ref.slot];
+    if (slot.triangleCount != request.triangleCount) {
+        // 지형의 LOD가 바뀌었다.
+        FreeWords(slot);
+        slot.triangleCount = request.triangleCount;
+        slot.level = 0;
+        slot.deniedRelease = 0;
+        slot.nextTriangle = 0;
+        slot.evaluatedFrame = NumericLimits<uint64>::Max();
+        slot.ready = false;
+    }
+
+    if (slot.stamp != request.stamp) {
+        // 순환하며 다시 구하던 것은 옛 모양이다. 낡은 것을 구하는 중이면 끝까지 구한다.
+        if (slot.ready && !slot.IsStale()) {
+            slot.nextTriangle = 0;
+        }
+
+        slot.stamp = request.stamp;
+    }
+
     if (slot.level == 0 && slot.deniedRelease != releases_) {
         if (auto taken = TakeWords(slot); !taken) {
             return taken;
@@ -82,7 +107,8 @@ Result<void> RayOpacityCache::Request(RayOpacityRef& ref, const RayOpacityKey& k
     }
 
     slot.requestedFrame = frame_;
-    slot.gpuRow = gpuRow;
+    slot.gpuRow = request.gpuRow;
+    slot.terrain = request.terrain;
     if (slot.request != request_) {
         slot.request = request_;
         if (slot.level != 0 && !slot.ready) {
@@ -178,24 +204,44 @@ bool RayOpacityCache::NextJob(uint32 wordCapacity, RayOpacityJob& out) noexcept 
         }
     }
 
-    while (visited_ < SlotCount()) {
-        const uint32 slot = cursor_ < SlotCount() ? cursor_ : 0;
-        const RayOpacitySlot& table = slots_[slot];
-        if (table.ready && table.evaluatedFrame != frame_ &&
-            evaluated_ + RayOpacityMicroTriangles(table.level) > evaluationLimit_ &&
-            evaluated_ != 0) {
-            // 몫이 모자란 테이블을 넘기지 않는다. 다음 프레임이 여기서 시작한다.
-            return false;
-        }
-
-        ++visited_;
-        cursor_ = slot + 1;
-        if (table.ready && table.evaluatedFrame != frame_ && Offer(slot, wordCapacity, out)) {
-            return true;
+    for (Sweep* const sweep : {&staleSweep_, &readySweep_}) {
+        const SweepStep step = Advance(*sweep, sweep == &staleSweep_, wordCapacity, out);
+        if (step != SweepStep::Finished) {
+            return step == SweepStep::Found;
         }
     }
 
     return false;
+}
+
+// 다 구한 테이블(staleOnly면 낡은 것만) 가운데 이번 프레임에 아직 구하지 않은 다음 것이다.
+RayOpacityCache::SweepStep RayOpacityCache::Advance(Sweep& sweep, bool staleOnly,
+                                                    uint32 wordCapacity,
+                                                    RayOpacityJob& out) noexcept {
+    while (sweep.visited < SlotCount()) {
+        const uint32 slot = sweep.cursor < SlotCount() ? sweep.cursor : 0;
+        const RayOpacitySlot& table = slots_[slot];
+        if (table.ready && table.evaluatedFrame == frame_ && table.nextTriangle != 0) {
+            // 이번 프레임의 몫을 다 쓴 테이블이다. 다음 프레임이 남은 구간부터 잇는다.
+            return SweepStep::OutOfBudget;
+        }
+
+        const bool wanted =
+            table.ready && table.evaluatedFrame != frame_ && (!staleOnly || table.IsStale());
+        if (wanted && evaluated_ != 0 &&
+            evaluated_ + RayOpacityMicroTriangles(table.level) > evaluationLimit_) {
+            // 몫이 모자란 테이블을 넘기지 않는다. 다음 프레임이 여기서 시작한다.
+            return SweepStep::OutOfBudget;
+        }
+
+        ++sweep.visited;
+        sweep.cursor = slot + 1;
+        if (wanted && Offer(slot, wordCapacity, out)) {
+            return SweepStep::Found;
+        }
+    }
+
+    return SweepStep::Finished;
 }
 
 bool RayOpacityCache::Offer(uint32 slot, uint32 wordCapacity, RayOpacityJob& out) const noexcept {
@@ -219,6 +265,7 @@ bool RayOpacityCache::Offer(uint32 slot, uint32 wordCapacity, RayOpacityJob& out
     out.slot = slot;
     out.key = table.key;
     out.gpuRow = table.gpuRow;
+    out.terrain = table.terrain;
     out.level = table.level;
     out.firstTriangle = table.nextTriangle;
     out.triangleCount =
@@ -231,13 +278,19 @@ void RayOpacityCache::Accept(const RayOpacityJob& job) noexcept {
     RayOpacitySlot& table = slots_[job.slot];
     evaluated_ += uint64{job.triangleCount} * RayOpacityMicroTriangles(job.level);
     table.evaluatedFrame = frame_;
+    if (job.firstTriangle == 0) {
+        table.passStamp = table.stamp;
+    }
+
+    // 남은 구간이 있으면 다음 프레임에 여기서 잇는다.
+    Sweep& sweep = table.IsStale() ? staleSweep_ : readySweep_;
     table.nextTriangle += job.triangleCount;
     if (table.nextTriangle == table.triangleCount) {
         table.nextTriangle = 0;
+        table.readyStamp = table.passStamp;
         table.ready = true;
     } else if (table.ready) {
-        // 남은 구간을 다음 프레임에 잇는다.
-        cursor_ = job.slot;
+        sweep.cursor = job.slot;
     }
 }
 
@@ -299,16 +352,20 @@ uint32 RayOpacityCache::WaitingCount() const noexcept {
     return count;
 }
 
+void RayOpacityCache::FreeWords(RayOpacitySlot& slot) noexcept {
+    if (slot.words.count != 0) {
+        geometries_->FreeWords(slot.words);
+        usedWords_ -= slot.words.count;
+        slot.words = ElementRange{};
+        ++releases_;
+    }
+}
+
 // 목록에 남은 번호는 요청 번호가 달라 NextJob이 건너뛴다.
 void RayOpacityCache::Release(uint32 slot) noexcept {
     RayOpacitySlot& table = slots_[slot];
     (void)slotOfKey_.Erase(table.key);
-    if (table.words.count != 0) {
-        geometries_->FreeWords(table.words);
-        usedWords_ -= table.words.count;
-        ++releases_;
-    }
-
+    FreeWords(table);
     table = RayOpacitySlot{};
     (void)freeSlots_.TryPushBack(slot);
 }

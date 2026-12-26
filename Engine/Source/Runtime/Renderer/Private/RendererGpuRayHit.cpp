@@ -13,7 +13,6 @@
 #include <Renderer/RendererRayScenes.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <Renderer/SkinRecords.h>
-#include <Renderer/TerrainFrame.h>
 #include <RendererShaders/RaySceneShaderTypes.h>
 #include <Shared/RaySceneLayout.h>
 #include <TraceCapture/TraceCpuScope.h>
@@ -193,41 +192,24 @@ Result<bool> RendererGpu::RayHitPasses::PlanMesh(const SceneGpuFrame& frame, con
 Result<bool> RendererGpu::RayHitPasses::PlanTerrain(const SceneGpuFrame& frame,
                                                     const RayHitBin& bin, Dispatch& out) noexcept {
     using Out = Result<bool>;
-    const TerrainFrame& terrain = gpu_.renderer_->Terrain();
-    if (terrain.overLimit || bin.key.row >= terrain.recordOfRow.Size() ||
-        terrain.recordOfRow[bin.key.row] == NoTerrainRecord) {
-        return Out::Success(false);
-    }
-
-    auto heightmap = gpu_.RayTerrainHeightmap(frame, context_.renderScene.Terrains(), bin.key.row,
-                                              context_.importedTextures, terrainFrame_);
-    if (!heightmap || heightmap.Value().IsNull()) {
-        return heightmap ? Out::Success(false) : Out::Failure(heightmap.Error());
-    }
-
-    auto grid = gpu_.terrainRayGrids_.Find(frame.device, frame.handles, bin.terrain.sideVertices,
-                                           bin.terrain.subsections);
-    if (!grid) {
-        // 캐시가 까닭을 알린다.
-        return Out::Success(false);
-    }
-
     auto evaluator = EvaluatorOf(frame, bin.key.material, RayMeshInput::Terrain);
     if (!evaluator || evaluator.Value() == NotReady) {
         return evaluator ? Out::Success(false) : Out::Failure(evaluator.Error());
     }
 
-    auto source = sources_.FindTerrain(frame, *grid.Value(), bin.terrain, context_.imported);
-    if (!source) {
-        return Out::Failure(source.Error());
+    const RayTerrainInputs inputs{context_.renderScene.Terrains(), sources_, context_.imported,
+                                  context_.importedTextures, terrainFrame_};
+    RayTerrainDraw draw;
+    auto planned = gpu_.PlanRayTerrain(frame, inputs, bin.key.row, bin.terrain, draw);
+    if (planned && planned.Value()) {
+        out.evaluator = evaluator.Value();
+        out.source = draw.source;
+        out.inputRecord = draw.inputRecord;
+        out.lodBlock = draw.lodBlock;
+        out.heightmap = draw.heightmap;
     }
 
-    out.evaluator = evaluator.Value();
-    out.source = source.Value();
-    out.inputRecord = terrain.recordOfRow[bin.key.row];
-    out.lodBlock = bin.terrain.lodBlock * terrain.lodCellCount;
-    out.heightmap = heightmap.Value();
-    return Out::Success(source.Value() != RayMeshSources::NotReady);
+    return planned;
 }
 
 // 묶음의 셰이더와 버퍼가 준비되었으면 목록에 더한다.

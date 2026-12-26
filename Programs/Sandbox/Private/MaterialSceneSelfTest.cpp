@@ -21446,6 +21446,7 @@ void RunTerrainRayScene(graphics::Device& device, Allocator& allocator,
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMaterialId noMaterial{};
+    const render::RenderMaterialId holeMaterial = MaterialIdOf(TestMaterial::Masked);
     const uint8 lodToMaterial[TerrainSceneLastLod + 1] = {};
     render::RenderTerrainAdd terrainAdds[TerrainSceneComponents];
     for (uint32 index = 0; index < TerrainSceneComponents; ++index) {
@@ -21470,11 +21471,12 @@ void RunTerrainRayScene(graphics::Device& device, Allocator& allocator,
         settings.rayScene.terrainLodBias = step == TerrainRaySceneBiased ? 1u : 0u;
         renderer.SetSystemSettings(settings);
         gpu.SetSystemSettings(settings);
-        view.forcedLod = step >= TerrainRaySceneFiner ? 0 : 1;
+        const bool coarse = step < TerrainRaySceneFiner || step >= TerrainRaySceneCoarseHolesRaster;
+        view.forcedLod = coarse ? 1 : 0;
         view.renderPath = step == TerrainRaySceneRaster ? render::RenderPath::Deferred
                                                         : render::RenderPath::ForwardPlus;
         view.raySceneVisualization =
-            step == TerrainRaySceneRaster    ? render::RaySceneVisualization::None
+            IsTerrainRasterFrame(step)       ? render::RaySceneVisualization::None
             : step == TerrainRaySceneSurface ? render::RaySceneVisualization::SurfaceNormal
                                              : render::RaySceneVisualization::Normals;
         render::RendererFramePacket packet;
@@ -21487,6 +21489,19 @@ void RunTerrainRayScene(graphics::Device& device, Allocator& allocator,
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.terrainAdds =
                 Span<const render::RenderTerrainAdd>(terrainAdds, TerrainSceneComponents);
+        }
+
+        render::RenderTerrainUpdate terrainUpdates[TerrainSceneComponents];
+        if (step == TerrainRaySceneHolesRaster) {
+            for (uint32 index = 0; index < TerrainSceneComponents; ++index) {
+                terrainUpdates[index].id = terrainAdds[index].id;
+                terrainUpdates[index].desc = terrainAdds[index].desc;
+                terrainUpdates[index].desc.materials =
+                    Span<const render::RenderMaterialId>(&holeMaterial, 1);
+            }
+
+            packet.changes.terrainUpdates =
+                Span<const render::RenderTerrainUpdate>(terrainUpdates, TerrainSceneComponents);
         }
 
         for (uint32 index = 0;
@@ -21539,6 +21554,8 @@ void RunTerrainRayScene(graphics::Device& device, Allocator& allocator,
             out.frames[step].instances = stats.instances;
             out.frames[step].built = stats.builtGeometries;
             out.frames[step].updated = stats.updatedGeometries;
+            out.frames[step].opacityTables = stats.opacityTables;
+            out.frames[step].waitingOpacityTables = stats.waitingOpacityTables;
             ready = ready && graph.Execute().IsOk();
             if (!ready) {
                 printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),

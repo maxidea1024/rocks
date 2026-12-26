@@ -8,6 +8,7 @@
 #include <Renderer/ElementRangeAllocator.h>
 #include <Renderer/RayGeometryCache.h>
 #include <Renderer/RayHitBins.h>
+#include <Renderer/RayOpacityCache.h>
 #include <Renderer/RaySceneTypes.h>
 #include <Renderer/TerrainMaterialPick.h>
 #include <ShaderCore/ShaderParameterTypes.h>
@@ -47,7 +48,10 @@ public:
         const RenderTerrainTable& table;
         const RenderMaterialTable& materials;
         RayGeometryCache& geometries;
+        RayOpacityCache& opacity;
         RaySceneRecords& records;
+        // 마스크 component의 기록을 더한다.
+        Array<RayMaskedRecord>& maskedRecords;
         const RaySceneSettings& settings;
         // 있으면 component마다 히트에서 평가할 묶음을 받는다.
         RayHitBins* hitBins = nullptr;
@@ -72,7 +76,8 @@ private:
         RayDeformedGeometryRef geometry;
         ElementRange record;
         RayHitBinRef hitBin;
-        // 마지막으로 쓴 기록이다.
+        RayOpacityRef opacity;
+        // 마지막으로 쓴 기록이다. 넷째 값은 RaySceneInstances::ApplyOpacity가 쓴다.
         shader::ShaderUint4 value{};
     };
 
@@ -85,6 +90,8 @@ private:
     };
 
     Result<View*> FindOrCreate(ViewId view, uint32 rowCount) noexcept;
+    Result<void> RequestOpacity(const Input& input, const RayOpacityKey& key,
+                                const TerrainMaterialPick& pick, Row& entry) noexcept;
 
     Allocator* allocator_;
     Array<View> views_;

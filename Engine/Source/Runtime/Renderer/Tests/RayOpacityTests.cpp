@@ -38,7 +38,23 @@ struct CacheBench {
 
     bool Request(RayOpacityRef& ref, const RayOpacityKey& key, uint32 triangles,
                  uint32 gpuRow = 0) noexcept {
-        return cache.Request(ref, key, triangles, gpuRow).IsOk();
+        return cache.Request(ref, key, {triangles, gpuRow}).IsOk();
+    }
+
+    static RayOpacityKey TerrainKeyOf(uint32 row, uint32 view = 0) noexcept {
+        RayOpacityKey key;
+        key.material = MaterialId(0);
+        key.row = row;
+        key.view = ViewId{SlotHandle{view, 1}};
+        return key;
+    }
+
+    bool RequestShape(RayOpacityRef& ref, uint32 row, uint32 triangles, uint64 stamp) noexcept {
+        RayOpacityRequest request;
+        request.triangleCount = triangles;
+        request.terrain.sideVertices = 8;
+        request.stamp = stamp;
+        return cache.Request(ref, TerrainKeyOf(row), request).IsOk();
     }
 
     // 이번 프레임의 일을 모두 받아들이고 그 수를 돌려준다.
@@ -276,6 +292,71 @@ TEST(RayOpacityCache_ReleasesUnusedTables) {
     REQUIRE(bench.Request(other, CacheBench::KeyOf(1), 2));
     CHECK(bench.AcceptAll() == 1);
     CHECK(other.slot == ref.slot && bench.cache.PlaceOf(ref) == 0);
+}
+
+// 지형은 view와 행마다 따로다. 삼각형 수가 바뀌면 옛 자리를 바로 놓고 새로 잡는다.
+TEST(RayOpacityCache_TerrainOwnsItsTables) {
+    CacheBench bench;
+    RayOpacityRef refs[3];
+    bench.Begin();
+    REQUIRE(bench.Request(refs[0], CacheBench::TerrainKeyOf(0, 0), 2));
+    REQUIRE(bench.Request(refs[1], CacheBench::TerrainKeyOf(0, 1), 2));
+    REQUIRE(bench.Request(refs[2], CacheBench::TerrainKeyOf(1, 0), 2));
+    CHECK(bench.cache.TableCount() == 3 && bench.AcceptAll() == 3);
+
+    bench.Begin();
+    REQUIRE(bench.RequestShape(refs[0], 0, 32, 1));
+    const RayOpacitySlot& slot = bench.cache.Slot(refs[0].slot);
+    CHECK(bench.cache.PlaceOf(refs[0]) == 0 && bench.cache.TableCount() == 3);
+    CHECK(slot.level == RayOpacityLevelFor(32));
+    CHECK(slot.words.count == 32 * RayOpacityWordsPerTriangle(slot.level) + 1);
+    REQUIRE(bench.AcceptAll() >= 1);
+    CHECK(bench.cache.PlaceOf(refs[0]) != 0 && bench.cache.WaitingCount() == 0);
+}
+
+// 모양이 바뀐 테이블은 자리를 지키면서 순환보다 먼저 다시 구한다.
+TEST(RayOpacityCache_RefreshesStaleTablesFirst) {
+    CacheBench bench(1u << 24, 2 * FineTriangle);
+    RayOpacityRef refs[4];
+    uint64 stamps[4] = {1, 1, 1, 1};
+    const auto step = [&]() noexcept {
+        bench.Begin();
+        bool ok = true;
+        for (uint32 row = 0; row < 4; ++row) {
+            ok = ok && bench.RequestShape(refs[row], row, 2, stamps[row]);
+        }
+
+        return ok && bench.AcceptAll() == 1 ? bench.last.key.row : 99u;
+    };
+    constexpr uint32 First[] = {0, 1, 2, 3, 0};
+    for (const uint32 row : First) {
+        CHECK(step() == row);
+    }
+
+    stamps[3] = 2;
+    CHECK(step() == 3);
+    CHECK(bench.cache.PlaceOf(refs[3]) != 0 && !bench.cache.Slot(refs[3].slot).IsStale());
+    CHECK(bench.last.terrain.sideVertices == 8);
+    // 순환은 멈춘 자리에서 잇는다.
+    CHECK(step() == 1);
+}
+
+// 프레임마다 모양이 바뀌고 한 프레임에 다 구하지 못해도 테이블이 끝나고, 여럿이 차례로 돈다.
+TEST(RayOpacityCache_FinishesWhileTheShapeKeepsChanging) {
+    CacheBench bench(1u << 24, FineTriangle);
+    RayOpacityRef refs[2];
+    for (uint64 frame = 1; frame <= 16; ++frame) {
+        bench.Begin();
+        REQUIRE(bench.RequestShape(refs[0], 0, 2, frame));
+        REQUIRE(bench.RequestShape(refs[1], 1, 2, frame));
+        REQUIRE(bench.AcceptAll() == 1);
+        // 시작한 테이블을 끝낸 뒤에 다음 것으로 간다.
+        CHECK(bench.last.key.row == (frame - 1) / 2 % 2);
+        CHECK(bench.last.firstTriangle == (frame - 1) % 2);
+        if (frame >= 4) {
+            CHECK(bench.cache.PlaceOf(refs[0]) != 0 && bench.cache.PlaceOf(refs[1]) != 0);
+        }
+    }
 }
 
 // 버퍼를 잃으면 같은 적용 안에서 모두 다시 구한다.

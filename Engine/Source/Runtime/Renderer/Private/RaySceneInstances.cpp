@@ -99,8 +99,9 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
     }
 
     terrain_.BeginUpdate(scene.Terrains(), views, records_);
-    const RaySceneTerrain::Input terrain{scene.Id(), scene.Terrains(), materials, geometries,
-                                         records_,   settings,         hitBins,   frame};
+    const RaySceneTerrain::Input terrain{
+        scene.Id(), scene.Terrains(), materials, geometries, opacity,
+        records_,   maskedRecords_,   settings,  hitBins,    frame};
     for (const RaySceneViewDesc& view : views) {
         RaySceneViewInstances out;
         out.view = view.view;
@@ -303,13 +304,13 @@ Result<void> RaySceneInstances::RequestOpacity(const RenderScene& scene,
         if (settings.opacity) {
             if (auto requested =
                     opacity.Request(opacityRefs_[record], RayOpacityKey{meshId, section, id},
-                                    mesh.sections[section].indexCount / 3, gpuRow);
+                                    {mesh.sections[section].indexCount / 3, gpuRow});
                 !requested) {
                 return requested;
             }
         }
 
-        if (auto pushed = maskedRecords_.TryPushBack(record); !pushed) {
+        if (auto pushed = maskedRecords_.TryPushBack({record, opacityRefs_[record]}); !pushed) {
             return pushed;
         }
     }
@@ -369,12 +370,12 @@ Result<void> RaySceneInstances::ApplyOpacity(const RayOpacityCache& opacity) noe
         return reserved;
     }
 
-    for (const uint32 record : maskedRecords_) {
-        shader::ShaderUint4 value = records_.Values()[record];
-        const uint32 place = opacity.PlaceOf(opacityRefs_[record]);
+    for (const RayMaskedRecord& masked : maskedRecords_) {
+        shader::ShaderUint4 value = records_.Values()[masked.record];
+        const uint32 place = opacity.PlaceOf(masked.opacity);
         if (value.w != place) {
             value.w = place;
-            records_.Set(record, value);
+            records_.Set(masked.record, value);
         }
     }
 

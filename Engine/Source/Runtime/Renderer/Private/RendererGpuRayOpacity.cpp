@@ -9,6 +9,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/RayOpacityTable.h>
 #include <Renderer/RenderMeshTable.h>
+#include <Renderer/RenderScene.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <RendererShaders/RaySceneShaderTypes.h>
@@ -38,23 +39,54 @@ graphics::PipelineBindingNames RayOpacityBindingNames() noexcept {
 struct RayOpacityRecord {
     RayMaterialDispatch material;
     ComputeGroupCount groups;
+    // 지형의 heightmap과 묶는 자리다(지형이 아니면 null).
+    const TerrainBindingSlots* terrainSlots = nullptr;
+    GraphTexture heightmap;
 };
+
+// 묶지 못한 것의 이름이거나 nullptr이다.
+const char* ExecuteRayOpacity(GraphPassContext& pass, const RayOpacityRecord& record,
+                              GraphBufferView output,
+                              const SharedConstantBindings& bindings) noexcept {
+    graphics::CommandContext& commands = pass.Commands();
+    const char* failed = BindRayMaterial(pass, bindings, record.material);
+    if (failed == nullptr && record.terrainSlots != nullptr &&
+        !BindTerrainHeightmap(pass, *record.terrainSlots, record.heightmap,
+                              TerrainHeightmapUse::SurfaceCompute)) {
+        failed = "terrain heightmap";
+    }
+
+    if (failed == nullptr) {
+        commands.SetWritableBufferView(0, pass.View(output));
+        commands.Dispatch(record.groups.x, record.groups.y, record.groups.z);
+    }
+
+    // 다음 머티리얼의 같은 자리 샘플러가 지형의 것을 이어받지 않게 푼다.
+    if (record.terrainSlots != nullptr) {
+        UnbindTerrainHeightmap(commands, *record.terrainSlots, true);
+    }
+
+    return failed;
+}
 
 } // namespace
 
 // 머티리얼의 마스크를 평가할 셰이더의 번호다. 아직 쓸 수 없으면 NotReady다. 셰이더가 없는
-// 머티리얼은 한 번 알리고 구멍 없는 면으로 둔다.
+// 머티리얼은 한 번 알리고 구멍 없는 면으로 둔다. 정점 입력의 pass가 아예 없는 머티리얼은 래스터가
+// 구멍 없는 엔진 기본 머티리얼로 그린다.
 Result<uint32> RendererGpu::RayOpacityPasses::EvaluatorOf(const SceneGpuFrame& frame,
-                                                          RenderMaterialId id) noexcept {
+                                                          RenderMaterialId id,
+                                                          RayMeshInput input) noexcept {
     using Out = Result<uint32>;
-    MaterialGpu* const material = gpu_.PrepareMaterial(frame.device, id);
-    if (material == nullptr) {
+    MaterialGpu* const owner = gpu_.PrepareMaterial(frame.device, id);
+    const MaterialGpu* const passes = RayMeshPassesOf(owner, input);
+    if (passes == nullptr) {
         return Out::Success(NotReady);
     }
 
-    if (!material->hasRayOpacity) {
-        if (!material->rayOpacityMissingReported) {
-            material->rayOpacityMissingReported = true;
+    if (!passes->hasRayOpacity) {
+        if (!owner->rayOpacityMissingReported) {
+            owner->rayOpacityMissingReported = true;
             Log::Warning(LogRenderer,
                          "Render material {Index}:{Generation} has no usable ray tracing opacity "
                          "shader; rays see its masked surfaces without holes",
@@ -65,14 +97,14 @@ Result<uint32> RendererGpu::RayOpacityPasses::EvaluatorOf(const SceneGpuFrame& f
     }
 
     for (uint32 index = 0; index < evaluators_.Size(); ++index) {
-        if (evaluators_[index].material == material) {
+        if (evaluators_[index].passes == passes) {
             return Out::Success(index);
         }
     }
 
     ComputePipelineRequest request;
-    request.set = material->rayOpacity.computeSet;
-    request.computeEntry = material->rayOpacity.computeEntry;
+    request.set = passes->rayOpacity.computeSet;
+    request.computeEntry = passes->rayOpacity.computeEntry;
     request.state.drawConstantBytes = sizeof(MeshDrawConstants);
     request.state.bindings = RayOpacityBindingNames();
     auto pipeline = frame.cache.FindOrCreate(request);
@@ -82,7 +114,8 @@ Result<uint32> RendererGpu::RayOpacityPasses::EvaluatorOf(const SceneGpuFrame& f
     }
 
     Evaluator evaluator;
-    evaluator.material = material;
+    evaluator.owner = owner;
+    evaluator.passes = passes;
     evaluator.pipeline = pipeline.Value();
     if (auto pushed = evaluators_.TryPushBack(evaluator); !pushed) {
         return Out::Failure(pushed.Error());
@@ -91,40 +124,72 @@ Result<uint32> RendererGpu::RayOpacityPasses::EvaluatorOf(const SceneGpuFrame& f
     return Out::Success(static_cast<uint32>(evaluators_.Size() - 1));
 }
 
-Result<bool> RendererGpu::RayOpacityPasses::PlanOpacity(const SceneGpuFrame& frame,
-                                                        const RayOpacityJob& job,
-                                                        const RenderMesh& mesh,
-                                                        Array<ImportedBuffer>& imported) noexcept {
+Result<bool> RendererGpu::RayOpacityPasses::PlanMesh(const SceneGpuFrame& frame,
+                                                     const RenderMesh& mesh,
+                                                     Array<ImportedBuffer>& imported,
+                                                     Dispatch& out) noexcept {
     using Out = Result<bool>;
-    auto evaluator = EvaluatorOf(frame, job.key.material);
-    if (!evaluator || evaluator.Value() == NotReady) {
-        return evaluator ? Out::Success(false) : Out::Failure(evaluator.Error());
-    }
-
     auto source = sources_.Find(frame, mesh, imported);
     if (!source) {
         return Out::Failure(source.Error());
     }
 
     if (source.Value() == RayMeshSources::Unreadable) {
-        MeshState* const state = gpu_.MeshStateOf(job.key.mesh);
+        const RenderMeshId id = out.job.key.mesh;
+        MeshState* const state = gpu_.MeshStateOf(id);
         if (state != nullptr && !state->rayOpacityReported) {
             state->rayOpacityReported = true;
             Log::Warning(LogRenderer,
                          "Mesh {Mesh} has vertex streams that ray tracing cannot read; rays see "
                          "its masked surfaces without holes",
-                         job.key.mesh.slot.index);
+                         id.slot.index);
         }
 
         return Out::Success(false);
     }
 
-    if (source.Value() == RayMeshSources::NotReady) {
-        return Out::Success(false);
+    out.source = source.Value();
+    return Out::Success(source.Value() != RayMeshSources::NotReady);
+}
+
+Result<bool> RendererGpu::RayOpacityPasses::PlanTerrain(const SceneGpuFrame& frame,
+                                                        Array<ImportedBuffer>& imported,
+                                                        Dispatch& out) noexcept {
+    const RayTerrainInputs inputs{renderScene_.Terrains(), sources_, imported, importedTextures_,
+                                  terrainFrame_};
+    RayTerrainDraw draw;
+    auto planned = gpu_.PlanRayTerrain(frame, inputs, out.job.key.row, out.job.terrain, draw);
+    if (planned && planned.Value()) {
+        out.source = draw.source;
+        out.inputRecord = draw.inputRecord;
+        out.lodBlock = draw.lodBlock;
+        out.heightmap = draw.heightmap;
     }
 
-    if (auto pushed = dispatches_.TryPushBack(Dispatch{job, evaluator.Value(), source.Value()});
-        !pushed) {
+    return planned;
+}
+
+Result<bool> RendererGpu::RayOpacityPasses::PlanOpacity(const SceneGpuFrame& frame,
+                                                        const RayOpacityJob& job,
+                                                        const RenderMesh* mesh,
+                                                        Array<ImportedBuffer>& imported) noexcept {
+    using Out = Result<bool>;
+    auto evaluator = EvaluatorOf(frame, job.key.material,
+                                 mesh != nullptr ? RayMeshInput::Static : RayMeshInput::Terrain);
+    if (!evaluator || evaluator.Value() == NotReady) {
+        return evaluator ? Out::Success(false) : Out::Failure(evaluator.Error());
+    }
+
+    Dispatch dispatch;
+    dispatch.job = job;
+    dispatch.evaluator = evaluator.Value();
+    auto planned = mesh != nullptr ? PlanMesh(frame, *mesh, imported, dispatch)
+                                   : PlanTerrain(frame, imported, dispatch);
+    if (!planned || !planned.Value()) {
+        return planned;
+    }
+
+    if (auto pushed = dispatches_.TryPushBack(dispatch); !pushed) {
         return Out::Failure(pushed.Error());
     }
 
@@ -196,8 +261,8 @@ Result<void> RendererGpu::RayOpacityPasses::AddOpacityPass(const SceneGpuFrame& 
 
     Array<GraphTexture> declared(*gpu_.allocator_);
     for (Evaluator& evaluator : evaluators_) {
-        auto draw = gpu_.RecordMaterialDraw(frame.device, frame.handles, graph, *evaluator.material,
-                                            evaluator.material->rayOpacity, accesses,
+        auto draw = gpu_.RecordMaterialDraw(frame.device, frame.handles, graph, *evaluator.owner,
+                                            evaluator.passes->rayOpacity, accesses,
                                             importedTextures_, declared);
         if (!draw) {
             return Result<void>::Failure(draw.Error());
@@ -219,8 +284,16 @@ Result<void> RendererGpu::RayOpacityPasses::AddOpacityPass(const SceneGpuFrame& 
         record.material.pipeline = evaluator.pipeline;
         record.material.material = evaluator.draw;
         record.material.parameters = source.parameters;
+        record.material.draw.instanceListOffset = dispatch.lodBlock;
         record.material.draw.texCoordCount = source.mesh->texCoordCount;
         record.material.draw.drawFlags = static_cast<uint32>(index);
+        record.material.draw.vertexInputRecord = dispatch.inputRecord;
+        if (!dispatch.heightmap.IsNull()) {
+            accesses.Texture(dispatch.heightmap, graphics::ResourceAccess::SrvCompute);
+            record.terrainSlots = &evaluator.passes->rayOpacity.terrainSlots;
+            record.heightmap = dispatch.heightmap;
+        }
+
         record.groups = WrapGroupCount(
             GroupsFor(dispatch.job.triangleCount * RayOpacityMicroTriangles(dispatch.job.level),
                       RayOpacityGroupSize));
@@ -232,7 +305,7 @@ Result<void> RendererGpu::RayOpacityPasses::AddOpacityPass(const SceneGpuFrame& 
         [written, output, shared = bindings.Value(),
          done = &completed](GraphPassContext& pass) noexcept {
             for (const RayOpacityRecord& record : written) {
-                if (const char* failed = BindRayMaterial(pass, shared, record.material);
+                if (const char* failed = ExecuteRayOpacity(pass, record, output, shared);
                     failed != nullptr) {
                     // RaySceneGpu가 다음 프레임에 모두 다시 구한다.
                     Log::Error(LogRenderer,
@@ -241,9 +314,6 @@ Result<void> RendererGpu::RayOpacityPasses::AddOpacityPass(const SceneGpuFrame& 
                                failed);
                     return;
                 }
-
-                pass.Commands().SetWritableBufferView(0, pass.View(output));
-                pass.Commands().Dispatch(record.groups.x, record.groups.y, record.groups.z);
             }
 
             platform::AtomicFetchAdd(done, 1u);
@@ -251,11 +321,11 @@ Result<void> RendererGpu::RayOpacityPasses::AddOpacityPass(const SceneGpuFrame& 
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
-const char* RendererGpu::PrepareRayOpacityPass(const RenderMaterial& material, uint32 textureCount,
-                                               MaterialGpu& target) noexcept {
-    return PrepareRayMaterialPass(material, RayOpacityComputeType.hash,
-                                  StaticMeshVertexInputName.hash, RayOpacityBindingNames(),
-                                  textureCount, target.rayOpacity, target.hasRayOpacity);
+const char* RendererGpu::PrepareRayOpacityPass(const RenderMaterial& material, uint64 meshInput,
+                                               uint32 textureCount, MaterialGpu& target) noexcept {
+    return PrepareRayMaterialPass(material, RayOpacityComputeType.hash, meshInput,
+                                  RayOpacityBindingNames(), textureCount, target.rayOpacity,
+                                  target.hasRayOpacity);
 }
 
 } // namespace rocks::render

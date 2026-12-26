@@ -36,6 +36,7 @@ struct Bench {
     Bench() noexcept
         : geometries(draw.allocator), opacity(draw.allocator, geometries), hits(draw.allocator),
           instances(draw.allocator), ready(draw.ready) {
+        opacity.SetLimits(uint64{1} << 26, 1u << 30);
     }
 
     ~Bench() {
@@ -309,6 +310,65 @@ TEST(RaySceneTerrain_HitBinsBelongToTheView) {
     REQUIRE(bench.Apply());
     CHECK((bench.instances.Records()[bench.RecordOf(2)].y >> RayGeometryBinShift) - 1 == number);
     CHECK(bench.hits.Bin(number).terrain.sideVertices == 32);
+}
+
+// 마스크 component는 view마다 테이블을 받고, 다 구한 뒤 자기 기록에 자리가 적힌다.
+TEST(RaySceneTerrain_MaskedRecordsPointToTheirTables) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.viewCount = 2;
+    bench.material = MaskedMaterialId;
+    REQUIRE(bench.AddPair());
+    REQUIRE(bench.instances.Candidates().Size() == 4);
+    CHECK(bench.opacity.TableCount() == 4);
+    const auto placeOf = [&bench](usize candidate) noexcept {
+        return bench.instances.Records()[bench.RecordOf(candidate)].w;
+    };
+    const auto evaluate = [&bench]() noexcept {
+        uint32 count = 0;
+        RayOpacityJob job;
+        while (bench.opacity.NextJob(MaxRayTriangles, job)) {
+            count += job.terrain.IsTerrain() && job.key.mesh.IsNull() ? 1u : 0u;
+            bench.opacity.Accept(job);
+        }
+
+        return count;
+    };
+    REQUIRE(bench.instances.ApplyOpacity(bench.opacity));
+    CHECK(placeOf(0) == 0 && placeOf(3) == 0);
+    CHECK(evaluate() == 4);
+    REQUIRE(bench.instances.ApplyOpacity(bench.opacity));
+    for (usize index = 0; index < 4; ++index) {
+        CHECK(placeOf(index) != 0);
+        for (usize other = 0; other < index; ++other) {
+            CHECK(placeOf(index) != placeOf(other));
+        }
+    }
+
+    // 자기 LOD가 바뀌면 다 구할 때까지 막힌 면이고, 이웃의 LOD가 바뀌면 옛 테이블을 계속 쓴다.
+    bench.lods[0][1] = 1.0f;
+    REQUIRE(bench.Apply());
+    REQUIRE(bench.instances.ApplyOpacity(bench.opacity));
+    CHECK(placeOf(0) != 0 && placeOf(1) == 0);
+    CHECK(bench.opacity.WaitingCount() == 1);
+    CHECK(evaluate() == 4);
+    REQUIRE(bench.instances.ApplyOpacity(bench.opacity));
+    CHECK(placeOf(1) != 0);
+
+    // 불투명 머티리얼로 바꾸면 자리가 없다.
+    bench.material = renderer_test::DrawMaterialId;
+    TerrainRenderDesc desc = TerrainAt(0.0);
+    desc.materials = Span<const RenderMaterialId>(&bench.material, 1);
+    REQUIRE(bench.Change(0, desc));
+    REQUIRE(bench.instances.ApplyOpacity(bench.opacity));
+    CHECK(placeOf(0) == 0 && placeOf(1) != 0);
+
+    // 끄면 남은 자리도 지운다.
+    bench.settings.opacity = false;
+    bench.opacity.SetLimits(0, 1);
+    REQUIRE(bench.Apply());
+    REQUIRE(bench.instances.ApplyOpacity(bench.opacity));
+    CHECK(placeOf(1) == 0 && bench.opacity.TableCount() == 0);
 }
 
 // 숨긴 component와 그림자 설정이 마스크를 정하고, 끈 설정과 LOD가 없는 view에는 지형이 없다.

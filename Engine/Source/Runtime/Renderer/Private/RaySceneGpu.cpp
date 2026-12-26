@@ -586,12 +586,13 @@ Result<void> RaySceneGpu::EvaluateOpacity(const SceneGpuFrame& frame, RayOpacity
     bool any = false;
     RayOpacityJob job;
     while (opacity.NextJob(triangleCapacity_, job)) {
-        const RenderMesh* const mesh = meshes.Find(job.key.mesh);
-        if (mesh == nullptr) {
+        const bool terrain = job.terrain.IsTerrain();
+        const RenderMesh* const mesh = terrain ? nullptr : meshes.Find(job.key.mesh);
+        if (mesh == nullptr && !terrain) {
             continue;
         }
 
-        auto planned = evaluator->PlanOpacity(frame, job, *mesh, imported);
+        auto planned = evaluator->PlanOpacity(frame, job, mesh, imported);
         if (!planned) {
             return fail(planned.Error());
         }

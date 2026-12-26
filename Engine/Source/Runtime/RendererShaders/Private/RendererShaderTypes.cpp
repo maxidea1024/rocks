@@ -864,12 +864,17 @@ constexpr shader::ShaderTypeDesc MakeRayVertexDeform() noexcept {
 
 constexpr shader::ShaderTypeDesc RayVertexDeformComputeDesc = MakeRayVertexDeform();
 
-// 마스크의 불투명도 테이블(Docs/Design/RayScene 8.2.3절)의 거르기다. skinned 메시도 StaticMesh 정점
-// 입력으로 읽는다.
+// skinned 메시의 마스크도 StaticMesh 정점 입력으로 읽는다.
+constexpr bool IsRayOpacityVertexInput(uint64 vertexInputType) noexcept {
+    return vertexInputType == StaticMeshVertexInputName.hash ||
+           vertexInputType == TerrainVertexInputName.hash;
+}
+
+// 마스크의 불투명도 테이블(Docs/Design/RayScene 8.2.3절)의 거르기다.
 bool RayOpacityShouldCompile(Span<const uint8> traitsBytes,
                              shader::VertexInputTypeId vertexInputType, uint32 permutationId,
                              const shader::ShaderFormatFacts& format) noexcept {
-    return vertexInputType == StaticMeshVertexInputName.hash &&
+    return IsRayOpacityVertexInput(vertexInputType) &&
            MaterialPassShouldCompile<&RayOpacityNeeded>(traitsBytes, vertexInputType, permutationId,
                                                         format);
 }
@@ -4136,7 +4141,7 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
     }
 
     if (type.nameHash == RayOpacityComputeType.hash) {
-        return Input == StaticMeshVertexInputName.hash;
+        return IsRayOpacityVertexInput(Input);
     }
 
     if (type.nameHash == RadiaFrontLayerVertexType.hash ||

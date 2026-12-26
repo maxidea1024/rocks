@@ -8,21 +8,28 @@
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
 #include <Renderer/ElementRangeAllocator.h>
+#include <Renderer/RayGeometryCache.h>
 
 namespace rocks::render {
 
-class RayGeometryCache;
-
 inline constexpr uint32 NoRayOpacity = NumericLimits<uint32>::Max();
+
+// 메시의 열쇠에는 행이 없다.
+inline constexpr uint32 NoRayOpacityRow = NumericLimits<uint32>::Max();
 
 // 요청이 없는 테이블을 이만큼의 렌더러 프레임 동안 더 둔다.
 inline constexpr uint64 RayOpacityKeepFrames = 120;
 
 // 테이블 하나를 함께 쓰는 구획이다.
 struct RayOpacityKey {
+    // 지형은 메시가 비었다.
     RenderMeshId mesh;
     uint32 section = 0;
     RenderMaterialId material;
+    // 지형만 채운다(8.2.5절). row는 지형 테이블의 행이다.
+    RenderSceneId scene = {};
+    uint32 row = NoRayOpacityRow;
+    ViewId view = {};
 
     bool operator==(const RayOpacityKey&) const noexcept = default;
 };
@@ -37,6 +44,16 @@ struct RayOpacityRef {
     uint64 serial = 0;
 };
 
+// 구획 하나의 요청이다.
+struct RayOpacityRequest {
+    uint32 triangleCount = 0;
+    // 물체의 값을 줄 GPU Scene 행이다.
+    uint32 gpuRow = 0;
+    // 지형의 격자와 모양의 해시(RayTerrainShapeStamp)다. 해시가 바뀌면 테이블이 낡은 것이다.
+    RayTerrainGeometry terrain = {};
+    uint64 stamp = 0;
+};
+
 // 마스크 구획 하나의 테이블이다.
 struct RayOpacitySlot {
     RayOpacityKey key;
@@ -47,6 +64,11 @@ struct RayOpacitySlot {
     uint64 request = 0;
     uint32 gpuRow = 0;
     uint32 triangleCount = 0;
+    RayTerrainGeometry terrain;
+    // 마지막 요청, 지금 구하는 중인 것, 다 구한 내용의 해시다.
+    uint64 stamp = 0;
+    uint64 passStamp = 0;
+    uint64 readyStamp = 0;
     // 0이면 자리를 잡지 못했다. 구멍 없는 면이다.
     uint32 level = 0;
     // 테이블의 첫 word(짝수)와 잡은 구간이다.
@@ -59,6 +81,11 @@ struct RayOpacitySlot {
     uint64 evaluatedFrame = NumericLimits<uint64>::Max();
     // 모든 삼각형을 한 번 이상 평가했다.
     bool ready = false;
+
+    // 다 구했지만 그 뒤에 모양이 바뀌었다.
+    bool IsStale() const noexcept {
+        return ready && readyStamp != stamp;
+    }
 };
 
 // 이번 그래프에 평가할 삼각형 구간이다.
@@ -66,6 +93,7 @@ struct RayOpacityJob {
     uint32 slot = NoRayOpacity;
     RayOpacityKey key;
     uint32 gpuRow = 0;
+    RayTerrainGeometry terrain;
     uint32 level = 0;
     // 구획 안의 구간이다.
     uint32 firstTriangle = 0;
@@ -79,7 +107,7 @@ struct RayOpacityJob {
 //
 // 사용 예(장면 적용 하나):
 //   cache.BeginRequests(frame);
-//   (void)cache.Request(ref, key, triangleCount, gpuRow);     // 마스크 구획마다
+//   (void)cache.Request(ref, key, {triangleCount, gpuRow});   // 마스크 구획마다
 //   RayOpacityJob job;
 //   while (cache.NextJob(wordCapacity, job)) {                // GPU 쪽
 //       if (... 평가할 수 있다 ...) { cache.Accept(job); }
@@ -102,13 +130,15 @@ public:
     void BeginRequests(uint64 frame) noexcept;
 
     // 구획의 테이블을 요청하고 ref를 맞춘다. 자리가 없으면 level을 낮추고, 그래도 없으면 테이블
-    // 없는 칸이고 한 번 알린다. 오류: 할당 실패(ref는 비었거나 그대로다).
-    Result<void> Request(RayOpacityRef& ref, const RayOpacityKey& key, uint32 triangleCount,
-                         uint32 gpuRow) noexcept;
+    // 없는 칸이고 한 번 알린다. 삼각형 수가 바뀌었으면 옛 자리를 바로 놓는다. 오류: 할당 실패(ref는
+    // 비었거나 그대로다).
+    Result<void> Request(RayOpacityRef& ref, const RayOpacityKey& key,
+                         const RayOpacityRequest& request) noexcept;
 
     // 이번 BeginRequests 뒤에 요청받은 것 가운데 다음에 평가할 구간이다. 다 구하지 않은 것이
-    // 먼저이고, 그다음은 구한 것을 차례로 다시 구한다. 프레임의 상한을 다 썼으면 거짓이다. 버퍼의
-    // wordCapacity를 넘는 테이블은 건너뛴다. 프레임의 첫 평가는 상한보다 커도 삼각형 하나를 준다.
+    // 먼저이고, 그다음은 낡은 것, 구한 것을 저마다 차례로 다시 구한다. 프레임의 상한을 다 썼으면
+    // 거짓이다. 버퍼의 wordCapacity를 넘는 테이블은 건너뛴다. 프레임의 첫 평가는 상한보다 커도
+    // 삼각형 하나를 준다.
     bool NextJob(uint32 wordCapacity, RayOpacityJob& out) noexcept;
 
     // NextJob이 준 구간을 평가하기로 했다. 부르지 않은 구간은 다음 프레임에 다시 나온다.
@@ -141,9 +171,24 @@ public:
     }
 
 private:
+    // 칸들을 차례로 도는 자리와, 이번 적용이 살핀 칸 수다.
+    struct Sweep {
+        uint32 cursor = 0;
+        uint32 visited = 0;
+    };
+
+    enum class SweepStep : uint8 {
+        Found,
+        OutOfBudget,
+        Finished
+    };
+
     bool Holds(const RayOpacityRef& ref) const noexcept;
     Result<uint32> Acquire(const RayOpacityKey& key, uint32 triangleCount) noexcept;
     Result<void> TakeWords(RayOpacitySlot& slot) noexcept;
+    void FreeWords(RayOpacitySlot& slot) noexcept;
+    SweepStep Advance(Sweep& sweep, bool staleOnly, uint32 wordCapacity,
+                      RayOpacityJob& out) noexcept;
     bool Offer(uint32 slot, uint32 wordCapacity, RayOpacityJob& out) const noexcept;
     void Release(uint32 slot) noexcept;
 
@@ -154,9 +199,8 @@ private:
     // 이번 적용이 요청한, 다 구하지 않은 칸들이다(요청 순).
     Array<uint32> waiting_;
     usize waitingNext_ = 0;
-    // 다시 구할 다음 칸과, 이번 적용이 살핀 칸 수다.
-    uint32 cursor_ = 0;
-    uint32 visited_ = 0;
+    Sweep staleSweep_;
+    Sweep readySweep_;
     uint64 nextSerial_ = 1;
     uint64 request_ = 0;
     uint64 releases_ = 1;

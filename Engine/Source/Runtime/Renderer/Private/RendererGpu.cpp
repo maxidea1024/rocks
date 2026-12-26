@@ -5563,9 +5563,11 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             }
         }
 
-        // 광선 추적 장면의 마스크(Docs/Design/RayScene 8.2.3절)다. 정적 메시 입력에만 있다.
-        if (!meshless && meshInput == StaticMeshVertexInputName.hash && RayOpacityNeeded(traits)) {
-            if (const char* reason = PrepareRayOpacityPass(*found, textureCount, *target)) {
+        // 광선 추적 장면의 마스크(Docs/Design/RayScene 8.2.3절)다. 셰이더는 정적
+        // 메시와 지형 입력에만 있다.
+        if (!meshless && RayOpacityNeeded(traits)) {
+            if (const char* reason =
+                    PrepareRayOpacityPass(*found, meshInput, textureCount, *target)) {
                 return reason;
             }
         }
