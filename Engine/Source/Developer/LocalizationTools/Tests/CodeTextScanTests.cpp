@@ -216,6 +216,34 @@ TEST(CodeTextScan_ReadsLocInfo) {
     CHECK(result.texts[4].maxChars == 8);
 }
 
+// 빌드 규칙(C#)의 묶음 문구다(6.6절): 이름 붙은 인자, C#의 보간 문자열과 주석을 지나간다.
+TEST(CodeTextScan_ReadsBuildRules) {
+    const CodeTextScanResult result = Scan(
+        "using static Rocks.Build.PackageText;\n"
+        "/// <summary>Loc(\"A.No\", \"no\")</summary>\n"
+        "PrivateDefines = [$\"GL={(openGl ? 1 : 0)}\", $\"X={(a ? \"b\" : \"c\")}\"],\n"
+        "PackageText name = Loc(\"A.Name\", \"Name\", note: \"Under the icon.\", maxChars: 12);\n"
+        "new IosPackage(\"com.a.b\", DisplayName: name, Usage: Loc(\"A.Use\", \"Use\"))\n"
+        "Loc(\"A.Max\", \"Max\", maxChars: 5);\n");
+    CHECK(result.errors.IsEmpty());
+    CHECK(result.texts.Size() == 3);
+    if (result.texts.Size() == 3) {
+        CHECK(result.texts[0].key.View() == "A.Name");
+        CHECK(result.texts[0].note.View() == "Under the icon.");
+        CHECK(result.texts[0].maxChars == 12);
+        CHECK(result.texts[1].key.View() == "A.Use");
+        CHECK(result.texts[2].maxChars == 5);
+    }
+
+    CheckSingleError("Loc(\"A.B\", \"S\", note: \"a\", note: \"b\");", 1, 28,
+                     "LocInfo field note appears twice");
+    CheckSingleError("Loc(\"A.B\", \"S\", note: text);", 1, 23,
+                     "LocInfo note of Loc is not a string literal");
+    CheckSingleError("Loc(\"A.B\", \"S\", maxChars: 5, hint: 1);", 1, 30,
+                     "unknown LocInfo field of Loc");
+    CheckSingleError("Loc(\"A.B\", \"S\", note = \"a\");", 1, 22, "expected ':'");
+}
+
 TEST(CodeTextScan_NonLiteralArgumentsAreErrors) {
     CheckSingleError("auto t = Loc(kKey, \"S\");", 1, 14,
                      "argument 1 (key) of Loc is not a string literal");

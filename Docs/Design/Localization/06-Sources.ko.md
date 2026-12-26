@@ -329,3 +329,23 @@ assets->SetAssetGroupCulture("Voice", "");     // 다시 화면 언어를 따른
   - 화면 언어가 바뀌어도 그룹 언어는 지킨다. 이미 로드한 에셋은 그대로다(6.5절 언어를 바꿀 때). 한 프레임에 여럿이 바뀌어도 표는 한 번 짓는다.
 - **LZ11c 도구**: 쿠킹은 바꾸지 않는다(판은 `CookSettings::cultures`대로 모두 들어간다). `text-check --assets`의 빠진 판 목록도 그대로다.
 - **에디터**: 에디터 Engine과 원천 모드는 판을 쓰지 않으므로 그룹 언어도 걸지 않는다(LZ5d5).
+
+### 6.6 앱 묶음의 문구(LZ16)
+
+OS가 앱을 실행하기 전에 보여 주는 문구다: 아이콘 아래의 앱 이름, 권한 창의 이유. 실행 파일의 catalog로는 바꿀 수 없으므로 패키저가 플랫폼 형식으로 넣는다. UE는 앱 이름을 설정(`ApplicationDisplayName`·`BundleDisplayName`) 하나로 받고 언어마다 다른 이름은 프로젝트가 플랫폼 파일을 손으로 둔다. Rocks는 다른 문구와 같은 번역 파일을 쓴다.
+
+**LZ16 구현 규칙**(2026-12-26)
+
+- **선언**: 빌드 규칙에 `Loc(키, 원문, note: "...", maxChars: N)`으로 적는다(`using static Rocks.Build.PackageText;`). 자리는 `AndroidPackage.DisplayName`, `IosPackage.DisplayName`·`MicrophoneUsageDescription`이다. `DisplayName`이 없으면 모듈 이름이다.
+
+  ```csharp
+  AndroidPackage = new AndroidPackage("com.studio.game", DisplayName: Loc("Game.AppName", "My Game", note: "Name under the app icon."))
+  ```
+
+- **모으기**: text-sync가 모듈 폴더의 `.Build.cs`도 읽는다(7.3절 — C++과 같은 lexer). 그 모듈의 문구가 되고 번역·검사·내보내기가 코드 문구와 같다. 이름 붙은 인자 `note:`·`maxChars:`는 빌드 규칙의 꼴이다. 원문 인자가 리터럴이 아니면 오류다.
+- **원문**: 서식 인자(`{`·`}`)와 제어 문자는 빌드 입력 검증 오류다. `''`는 따옴표 하나다(5.2절).
+- **번역 고르기**: 패키저(`PackageTextTranslations`)가 `Engine/Content/Localization/<언어>/*.json5`를 읽는다. catalog(7.6절)와 같이 확정했고(`accepted`) 지금 원문을 번역한(`translatedFrom`) 것만 넣는다. 나머지 언어는 원문이 보인다. 깨진 파일, 한 언어의 두 파일에 있는 키, 서식 인자가 든 번역은 묶기를 멈춘다.
+- **Android**: `res/values/strings.xml`(원문)과 언어마다 `res/values-b+<태그>/strings.xml`의 `app_name`을 aapt2로 묶고 manifest `android:label`이 가리킨다. `he`·`id`·`yi`는 옛 코드(`iw`·`in`·`ji`) 폴더도 쓴다(옛 Android는 옛 코드로 찾는다).
+- **iOS**: `Info.plist`에 원문을, 언어마다 `<태그>.lproj/InfoPlist.strings`에 `CFBundleDisplayName`·`NSMicrophoneUsageDescription`을 쓴다. `CFBundleName`은 모듈 이름 그대로다.
+- **원문 언어 판**: 번역이 하나라도 있으면 `en` 판도 함께 쓴다. 없으면 OS가 영어를 첫째로 고른 사용자에게 다음 선호 언어의 번역을 보인다. 번역이 하나도 없으면(지금) 언어 폴더를 만들지 않는다.
+- **범위 밖**: 게임 프로젝트의 묶음(엔진 빌드만 묶는다 — 생기면 프로젝트의 번역 폴더를 넘긴다), Windows 실행 파일의 버전 자원(제품 이름 자원이 아직 없다), 스토어 등록 문구(스토어가 자기 화면·형식으로 받는다 — 엔진 산출물이 아니다).

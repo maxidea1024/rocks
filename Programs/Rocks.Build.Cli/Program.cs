@@ -610,7 +610,7 @@ namespace Rocks.Build.Cli
                         string[] javaDirectories = [.. InstalledSdk.Reachable(plan.Modules, [apkModule.Name])
                             .Select(module => module.AndroidJavaDirectory).OfType<string>()];
                         string apk = await AndroidPackager.PackageAsync(apkModule, result.ModuleOutputs[apkModule.Name], javaDirectories, output,
-                            androidAbi, androidApi, configuration, cancellationToken);
+                            Path.Combine(root, "Engine", "Content", "Localization"), androidAbi, androidApi, configuration, cancellationToken);
                         Console.WriteLine($"Android package: {apk}");
                     }
                 }

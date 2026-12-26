@@ -5,6 +5,10 @@
   "domain": "Sandbox",
   "use": "tools",
   "texts": {
+    "Sandbox.AppName": {
+      "source": "Rocks Sandbox",
+      "note": "Application name under the home screen icon."
+    },
     "Sandbox.Conversation.Mira": {
       "source": "Mira"
     },
@@ -19,6 +23,10 @@
     },
     "Sandbox.Menu.Settings": {
       "source": "Settings"
+    },
+    "Sandbox.MicrophoneUsage": {
+      "source": "Sandbox plays the microphone back through the output device to check audio capture.",
+      "note": "Reason shown in the iOS microphone permission dialog."
     }
   }
 }

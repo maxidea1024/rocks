@@ -925,32 +925,8 @@ private:
                 return false;
             }
 
-            const ScanToken field = current_;
-            const bool note = IsIdentifier(field, "note");
-            if (!note && !IsIdentifier(field, "maxChars")) {
-                return FailAt(field, "unknown LocInfo field of {} (use note or maxChars)",
-                              TokenText(callName_));
-            }
-
-            if ((note && sawNote) || (!note && sawMaxChars)) {
-                return Fail(field, "LocInfo field {} appears twice", TokenText(field));
-            }
-
-            if (!Step() || !Expect("=", "after the LocInfo field")) {
+            if (!ReadInfoField(text, "=", sawNote, sawMaxChars)) {
                 return false;
-            }
-
-            if (note) {
-                sawNote = true;
-                if (!ReadLiteral("LocInfo note", ScanValue::Note, text.note, noteAt_)) {
-                    return false;
-                }
-            } else {
-                sawMaxChars = true;
-                maxCharsAt_ = current_;
-                if (!ReadInteger(text.maxChars)) {
-                    return false;
-                }
             }
 
             if (IsPunct(current_, ",")) {
@@ -964,6 +940,52 @@ private:
         }
 
         return Step();
+    }
+
+    // 필드 하나(`note = "..."`)를 읽는다. separator는 이름 뒤의 구두점이다.
+    bool ReadInfoField(ScannedCodeText& text, StringView separator, bool& sawNote,
+                       bool& sawMaxChars) noexcept {
+        const ScanToken field = current_;
+        const bool note = IsIdentifier(field, "note");
+        if (!note && !IsIdentifier(field, "maxChars")) {
+            return FailAt(field, "unknown LocInfo field of {} (use note or maxChars)",
+                          TokenText(callName_));
+        }
+
+        if ((note && sawNote) || (!note && sawMaxChars)) {
+            return Fail(field, "LocInfo field {} appears twice", TokenText(field));
+        }
+
+        if (!Step() || !Expect(separator, "after the LocInfo field")) {
+            return false;
+        }
+
+        if (note) {
+            sawNote = true;
+            return ReadLiteral("LocInfo note", ScanValue::Note, text.note, noteAt_);
+        }
+
+        sawMaxChars = true;
+        maxCharsAt_ = current_;
+        return ReadInteger(text.maxChars);
+    }
+
+    // 빌드 규칙(C#)의 이름 붙은 인자 `note: "..."`·`maxChars: N`을 읽는다(6.6절). C++에는 없는
+    // 꼴이다.
+    bool ReadNamedArguments(ScannedCodeText& text) noexcept {
+        bool sawNote = false;
+        bool sawMaxChars = false;
+        while (ReadInfoField(text, ":", sawNote, sawMaxChars)) {
+            if (!IsPunct(current_, ",")) {
+                return true;
+            }
+
+            if (!Step()) {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     // 값 검사다(컴파일 때와 같은 규칙 — 4.5절, Sparks 수집과 한 구현). UTF-8은 ReadLiteral이 이미
@@ -1022,7 +1044,10 @@ private:
                  Expect(",", "after the key of Loc") &&
                  ReadLiteral("argument 2 (source)", ScanValue::Source, text.source, sourceAt_);
             if (ok && IsPunct(current_, ",")) {
-                ok = Step() && ReadInfo(text);
+                ok = Step();
+                const bool named =
+                    IsIdentifier(current_, "note") || IsIdentifier(current_, "maxChars");
+                ok = ok && (named ? ReadNamedArguments(text) : ReadInfo(text));
             }
         } else if (ok) {
             ok = ReadLiteral("argument 1 (source)", ScanValue::Source, text.source, sourceAt_);
