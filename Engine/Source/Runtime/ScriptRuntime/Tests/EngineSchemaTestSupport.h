@@ -9,7 +9,6 @@
 #include <Core/FileRead.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Path.h>
-#include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <Platform/File.h>
@@ -24,15 +23,8 @@ namespace detail {
 inline constexpr usize SchemaPathCapacity = 4096;
 inline constexpr uint64 SchemaMaxBytes = 16 * 1024 * 1024;
 
-// 엔진 schema에 아직 없는 이름이다. 언어가 쓰는 오류 enum은 어느 모듈에도 속하지 않는다.
-inline constexpr StringView LanguageTypes =
-    R"({ "format": 1, "package": "Rocks", "module": "SparksLanguage", "types": [
-{ "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] }
-] })";
-
-// 문맥 이름 `World`의 타입은 엔진에서 ScriptWorldContext다. schema는 C++ 이름으로 내보낸다.
-inline constexpr StringView WorldTypeName = "\"name\": \"ScriptWorldContext\"";
-inline constexpr StringView WorldTypeAlias = "\"name\": \"World\"";
+// 언어의 오류 enum(`Error`)을 선언한 파일이다. 어느 프로그램에나 넣는다.
+inline constexpr StringView LanguageSchema = "ScriptRuntime.sparkbind.json5";
 
 // path의 마지막 구분자 앞까지다.
 inline StringView ParentOf(StringView path) noexcept {
@@ -44,9 +36,9 @@ inline StringView ParentOf(StringView path) noexcept {
     return path.SliceBytes(0, at == 0 ? 0 : at - 1);
 }
 
-// 시험 실행 파일(`<출력>/bin/` 안) 옆 `<출력>/Metadata/`에서 module의 schema를 읽어 compiled에
+// 시험 실행 파일(`<출력>/bin/` 안) 옆 `<출력>/Metadata/`에서 schema 파일 file을 읽어 compiled에
 // 더한다.
-inline bool AddModuleSchema(Allocator& allocator, Compiled& compiled, StringView module) noexcept {
+inline bool AddSchemaFile(Allocator& allocator, Compiled& compiled, StringView file) noexcept {
     char executable[SchemaPathCapacity];
     usize length = 0;
     if (!platform::GetExecutablePath(executable, SchemaPathCapacity, length)) {
@@ -54,7 +46,7 @@ inline bool AddModuleSchema(Allocator& allocator, Compiled& compiled, StringView
     }
 
     StringBuilder<128> name(allocator);
-    name.AppendFormat("Metadata/{}.sparkbind.json", module);
+    name.AppendFormat("Metadata/{}", file);
     const StringView output = ParentOf(ParentOf(StringView(executable, length)));
     const auto path = Path::Combine(allocator, output, name.View());
     Array<uint8> bytes(allocator);
@@ -63,21 +55,11 @@ inline bool AddModuleSchema(Allocator& allocator, Compiled& compiled, StringView
         !ReadWholeFile(platform::PhysicalFileSystem(), path.Value().View(), SchemaMaxBytes, bytes,
                        existed) ||
         !existed) {
-        return FailWith("schema is not readable", module);
+        return FailWith("schema is not readable", file);
     }
 
     const StringView text(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
-    const usize world = text.Find(WorldTypeName, StringComparison::CaseSensitive);
-    if (world == StringView::NotFound) {
-        return compiled.AddSchema(name.View(), text) || FailWith("schema", module);
-    }
-
-    const usize rest = world + WorldTypeName.ByteCount();
-    String renamed(allocator);
-    return (renamed.TryAssign(text.SliceBytes(0, world)) && renamed.TryAppend(WorldTypeAlias) &&
-            renamed.TryAppend(text.SliceBytes(rest, text.ByteCount() - rest)) &&
-            compiled.AddSchema(name.View(), renamed.View())) ||
-           FailWith("schema", module);
+    return compiled.AddSchema(name.View(), text) || FailWith("schema", file);
 }
 
 } // namespace detail
@@ -86,13 +68,14 @@ inline bool AddModuleSchema(Allocator& allocator, Compiled& compiled, StringView
 inline const sparks::BytecodeModule* CompileWithEngine(Allocator& allocator, Compiled& compiled,
                                                        const NamedProgram& program,
                                                        Span<const StringView> modules) noexcept {
-    if (!compiled.AddSchema("Metadata/SparksLanguage.sparkbind.json", detail::LanguageTypes)) {
-        FailWith("schema", "SparksLanguage");
+    if (!detail::AddSchemaFile(allocator, compiled, detail::LanguageSchema)) {
         return nullptr;
     }
 
     for (const StringView module : modules) {
-        if (!detail::AddModuleSchema(allocator, compiled, module)) {
+        StringBuilder<128> file(allocator);
+        file.AppendFormat("{}.sparkbind.json", module);
+        if (!detail::AddSchemaFile(allocator, compiled, file.View())) {
             return nullptr;
         }
     }

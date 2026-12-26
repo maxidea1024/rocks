@@ -776,7 +776,8 @@ TEST(AbilityScript_AFaultWhileAskedIsARefusal) {
     scene.SetInt(scene.Abilities().AbilityObject(ability), "Gate.Answer", 3);
     AbilityLogs logs;
     CHECK(scene.Refused(ability, AbilityFailure::Rejected));
-    CHECK(logs.Took(1, 1, "did not answer"));
+    // Assert의 메시지와 멈춘 위치가 따로 남는다.
+    CHECK(logs.Took(2, 1, "did not answer"));
 }
 
 // 시작하다 멈춘 능력은 취소를 막아 두었어도 끝난다.
@@ -788,7 +789,7 @@ TEST(AbilityScript_AFaultWhileStartingCancels) {
     AbilityLogs logs;
     CHECK(scene.Started(ability) && scene.journal.Took("Activated1 Ended1!"));
     CHECK(scene.IntIs(ability, "Faulty.Ended", 1));
-    CHECK(logs.Took(1, 1, "it is cancelled"));
+    CHECK(logs.Took(2, 1, "it is cancelled"));
 }
 
 // 능력이 끝나면 그 객체를 기다리던 것이 모두 멈춘다.

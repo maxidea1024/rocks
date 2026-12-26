@@ -58,6 +58,10 @@ void MenuPanel::SetKeyboardNavigating(bool navigating) noexcept {
     }
 
     keyboardNavigating_ = navigating;
+    RepaintRows();
+}
+
+void MenuPanel::RepaintRows() noexcept {
     for (MenuRow* row : rows_) {
         row->InvalidatePaint();
     }

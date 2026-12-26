@@ -36,6 +36,24 @@ constexpr TypeId PackedType{0, 0x1d04};
 constexpr Guid PackId{0, 0x1d41};
 constexpr Guid HeldId{0, 0x1d42};
 
+// 함수 본문에서만 에셋을 쓰는 클래스다(필드에는 저장되지 않는다 — Grabbed는 Transient).
+constexpr StringView GrabberProgram = R"(class Grabber : Actor {
+    var Grabbed: ScriptPack? = null;
+
+    on Start() {
+        Grabbed = Asset("/Game/P6401");
+    }
+}
+)";
+
+constexpr StringView GrabberManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Grabber", "id": "00000000000000000000000000001d05", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Grabber.Grabbed", "id": "00000000000000000000000000001d51", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId GrabberType{0, 0x1d05};
+constexpr Guid GrabbedId{0, 0x1d51};
+
 // object의 에셋 필드가 PackAsset인지다.
 bool HoldsPack(World& world, ObjectHandle object, Guid field) noexcept {
     FieldValue value(world.Objects().ObjectAllocator());
@@ -49,6 +67,50 @@ bool HoldsPack(World& world, ObjectHandle object, Guid field) noexcept {
     return (value.kind == ValueKind::SoftObjectReference &&
             value.guid == asset_test::FixedId(PackAsset).value) ||
            FailWith("asset", "differs");
+}
+
+// 에디터 집합에 PackAsset 에셋을 만들어 저장한다.
+bool SavePackAsset(PackageScene& scene) noexcept {
+    auto path = ParseLogicalPath(scene.types.env.allocator, PackPath);
+    return path &&
+           scene.set
+               ->Create(path.Value(), GeneratedType<ScriptPack>::Id(),
+                        asset_test::FixedId(PackAsset))
+               .IsOk() &&
+           scene.set->Save(asset_test::FixedId(PackAsset), scene.lock, EditorSaveOptions{}).IsOk();
+}
+
+// PackAsset의 쿠킹 패키지 byte다(실패하면 빈 배열).
+Array<uint8> CookedPackAsset(PackageTypes& types) noexcept {
+    ObjectRegistry& source = *types.env.source;
+    auto package = NewPackage(source, source.OwnerAccess(), asset_test::FixedId(PackAsset),
+                              PackageKind::Cooked);
+    if (!package ||
+        asset_test::Make<ScriptPack>(source, TypeIdOf<ScriptPack>(), package.Value().Handle(), "")
+            .IsNull()) {
+        return Array<uint8>(types.env.allocator);
+    }
+
+    return asset_test::Write(types.env.allocator, source, package.Value().Handle(),
+                             asset_test::CookedOptions());
+}
+
+// Sparks 레벨을 program의 쿠킹 재료로 쿠킹한다.
+bool CookSparksLevel(PackageScene& scene, const PackageProgram& program,
+                     CookedLevel& cooked) noexcept {
+    PackageCook cook(scene.types.env);
+    ScriptCookScripts scripts(scene.types.env.allocator);
+    if (!cook.ready ||
+        !scripts.Start(program.ListPath(), scene.root.Root(), StringView(), ProjectPluginSet(),
+                       scene.project.index, scene.types.env.types, nullptr) ||
+        scripts.Host() == nullptr) {
+        return FailWith("cook", "scripts");
+    }
+
+    cook.processor.SetScriptClassCookSource(scripts.KeySource());
+    auto done = scene.Cook(cook.processor, SparksLevelId, cooked);
+    cook.processor.SetScriptClassCookSource(nullptr);
+    return done.IsOk() || FailWith("cook", ErrorCodeName(done.Error()));
 }
 
 // Packed 하나를 놓고 Held에 PackAsset을 써서 Sparks 레벨을 저장한다. 실패하면 빈 Guid다.
@@ -95,14 +157,8 @@ TEST(ScriptLevelAssets_HardFieldLoadsInGame) {
     REQUIRE(program.written);
     PackageScene scene(types, "level-assets");
     REQUIRE(scene.Start());
-    PackageCook cook(types.env);
-    REQUIRE(cook.ready);
     Allocator& allocator = types.env.allocator;
-    auto path = ParseLogicalPath(allocator, PackPath);
-    REQUIRE(path);
-    REQUIRE(scene.set->Create(path.Value(), GeneratedType<ScriptPack>::Id(),
-                              asset_test::FixedId(PackAsset)));
-    REQUIRE(scene.set->Save(asset_test::FixedId(PackAsset), scene.lock, EditorSaveOptions{}));
+    REQUIRE(SavePackAsset(scene));
 
     Guid entity{};
     {
@@ -116,27 +172,8 @@ TEST(ScriptLevelAssets_HardFieldLoadsInGame) {
     }
 
     CookedLevel cooked(allocator);
-    {
-        ScriptCookScripts scripts(allocator);
-        REQUIRE(scripts.Start(program.ListPath(), scene.root.Root(), StringView(),
-                              ProjectPluginSet(), scene.project.index, types.env.types, nullptr,
-                              scene.hooks));
-        REQUIRE(scripts.Host() != nullptr);
-        cook.processor.SetScriptClassKeySource(scripts.KeySource());
-        auto done = scene.Cook(cook.processor, SparksLevelId, cooked);
-        cook.processor.SetScriptClassKeySource(nullptr);
-        REQUIRE(done);
-    }
-
-    ObjectRegistry& source = *types.env.source;
-    auto package = NewPackage(source, source.OwnerAccess(), asset_test::FixedId(PackAsset),
-                              PackageKind::Cooked);
-    REQUIRE(package);
-    REQUIRE(
-        !asset_test::Make<ScriptPack>(source, TypeIdOf<ScriptPack>(), package.Value().Handle(), "")
-             .IsNull());
-    const Array<uint8> packBytes =
-        asset_test::Write(allocator, source, package.Value().Handle(), asset_test::CookedOptions());
+    REQUIRE(CookSparksLevel(scene, program, cooked));
+    const Array<uint8> packBytes = CookedPackAsset(types);
     REQUIRE(!packBytes.IsEmpty());
 
     GameLoad load(types.env);
@@ -161,6 +198,65 @@ TEST(ScriptLevelAssets_HardFieldLoadsInGame) {
     }
 
     // host가 이 장면의 AssetManager를 빌리므로 World를 먼저 끝낸다(game은 load보다 먼저 닫힌다).
+    load.EndWorld();
+    CHECK(LogCountsAre(logs, 0, 0));
+}
+
+// 함수 본문에서만 쓰는 에셋(Docs/Design/SparksRelease.ko.md 4.1절): 레벨의 저장된 의존에는 없지만
+// 쿠킹한 레벨이 함께 상주시켜, 게임에서 Start가 바로 받는다.
+TEST(ScriptLevelAssets_BodyLiteralIsResidentInGame) {
+    Logs logs;
+    PackageTypes types;
+    REQUIRE(types.prepared);
+    PackageProgram program(types, "body-assets", GrabberProgram, GrabberManifest, OtherV1);
+    REQUIRE(program.written);
+    PackageScene scene(types, "level-body-assets");
+    REQUIRE(scene.Start());
+    Allocator& allocator = types.env.allocator;
+    REQUIRE(SavePackAsset(scene));
+    Guid entity{};
+    {
+        const ScriptAssetIndexLookup lookup(allocator, scene.project.index);
+        ScriptProgramBridges bridges;
+        bridges.editAssets = &lookup;
+        SparksAuthor author(scene, program.ListPath(), bridges);
+        REQUIRE(author.Open());
+        SpawnParams params;
+        params.level = author.levelHandle;
+        auto grabber = author.world->SpawnActor(GrabberType, params);
+        REQUIRE(grabber);
+        entity = author.world->GetEntityId(grabber.Value());
+        REQUIRE(SaveLevel(allocator, *scene.set, scene.lock, *author.world, author.levelHandle,
+                          asset_test::FixedId(SparksLevelId)));
+    }
+
+    auto entry = scene.project.index.FindById(asset_test::FixedId(SparksLevelId));
+    REQUIRE(entry);
+    for (const PackageDependencyEntry& dependency : entry.Value()->dependencies) {
+        CHECK(dependency.asset != asset_test::FixedId(PackAsset));
+    }
+
+    CookedLevel cooked(allocator);
+    REQUIRE(CookSparksLevel(scene, program, cooked));
+    const Array<uint8> packBytes = CookedPackAsset(types);
+    REQUIRE(!packBytes.IsEmpty());
+    GameLoad load(types.env);
+    load.rig.scene.Add(PackAsset).cookedPackage = packBytes.View();
+    REQUIRE(load.StartManager(cooked));
+    ScriptProgramBridges bridges;
+    bridges.assets = load.rig.manager.Get();
+    OpenedHost game(allocator, program.ListPath(), bridges);
+    REQUIRE(game.ready);
+    LoadRecord record;
+    if (load.StartWorld(&game.host) && load.world->BeginPlay() && load.Load(record) &&
+        load.world->Tick(SceneTimeStep.fixedStepSeconds)) {
+        CHECK(record.error == ErrorCode::None);
+        const ObjectHandle grabber = load.world->FindActorByEntityId(entity);
+        CHECK(!grabber.IsNull() && HoldsPack(*load.world, grabber, GrabbedId));
+    } else {
+        CHECK(false);
+    }
+
     load.EndWorld();
     CHECK(LogCountsAre(logs, 0, 0));
 }

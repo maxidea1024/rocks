@@ -76,7 +76,7 @@ NW5는 네 단계로 나눈다. 단계마다 시험과 진단을 함께 끝낸�
 **상태 저장소와 양자화 패스**(NW5c). 두 부분으로 나눈다.
 
 - `NetStateStore`는 값만 안다: schema마다 pool, pool마다 객체 64개짜리 chunk. 칸은 `NetStateRef`(pool 번호, 칸 번호)로 가리킨다. chunk는 쓰는 칸 bit, dirty 객체 bit, 상태, 필드 변경 순번, 객체별 필드 dirty mask·상태 변경 순번·생성 순번을 갖는다. 클라이언트는 이 부분만 쓴다.
-- `NetStateCapture`는 권한 쪽이다: `NetDirtySink`를 구현해 표시를 저장소의 dirty로 옮기고, `Capture(순번)`이 dirty 객체의 필드를 양자화한다. 객체를 등록하면 모든 필드가 dirty이고, 첫 패스에서는 값이 schema의 처음 상태와 같아도 바뀐 것으로 친다(받는 쪽 객체의 기본값은 그 상태와 다를 수 있다). 레벨에 배치된 객체는 `Baseline`으로 등록한다: 그 자리에서 양자화해 순번 0(쿠킹된 값 그대로)으로 둔다.
+- `NetStateCapture`는 권한 쪽이다: `NetDirtySink`를 구현해 표시를 저장소의 dirty로 옮기고, `Capture(순번)`이 dirty 객체의 필드를 양자화한다. 객체를 등록하면 모든 필드가 dirty이고, 첫 패스에서는 값이 schema의 처음 상태와 같아도 바뀐 것으로 친다(받는 쪽 객체의 기본값은 그 상태와 다를 수 있다). 레벨에 배치된 객체는 저장된 값과 견줘 같으면 순번 0으로 둔다(6.55절).
 - dirty를 mask로 두는 단위는 schema 필드다. `NetSplit` 필드 하나를 표시하면 그 멤버 전부가 dirty다.
 - 패스의 순번은 부를 때마다 커야 한다. 0은 쓰지 않는다. 결과는 바뀐 객체 목록(chunk 순서)과 계수다.
 - 한 필드의 양자화가 실패하면 이전 상태가 남는다. 할당 실패면 dirty를 남겨 다음 패스에 다시 하고(새 객체는 모든 필드를 담은 패스에서 생긴 것으로 친다), 그 밖(상한 초과 등)은 값이 다시 바뀔 때까지 두고 센다(`net.quantize.rejected`).
@@ -133,7 +133,7 @@ NW5는 네 단계로 나눈다. 단계마다 시험과 진단을 함께 끝낸�
 | NW6c | 참조와 토큰: `NetReferenceCodec` 구현, 토큰 표, 미해결 참조. 이어서 강한 참조와 Registry 컨테이너의 연산 | 토큰·미해결 참조 통계 |
 | NW6d | World 연결: `ActorReplication`, 등록·해제, 지연 spawn, 7.11절의 적용 순서와 통지, 원소별 통지, 소유 사슬, 객체 단위 `HasAuthority`(엔진 런타임 44.9절), `NetTransform` | `net.object`, `net.top`, `net.debug.verify_dirty` |
 | NW6e | 레벨 배치 객체와 `LevelBlock` | block 통계 |
-| NW6f | GameState·PlayerController·PlayerState·Pawn, `hasBegunPlay`로 World 시작, 초기 동기화와 `PlayerStart`, 접속 때의 콘텐츠 해시와 schema별 해시 | 접속 구간별 시간, 해시 불일치의 타입 이름 |
+| NW6f | GameState·PlayerController·PlayerState·Pawn, `hasBegunPlay`로 World 시작, 초기 동기화와 `PlayerStart`, 접속 때의 콘텐츠 해시와 schema별 해시. 받은 Controller와 Pawn을 이쪽이 없애거나(`PawnPendingDestroy`, `PlayerController::OnFrameworkEndPlay`) PlayerState를 이쪽에서 만드는 길을 막는다. 받은 PlayerController가 `Player`와 이어지면 서버와 같이 `NotifyReceivedPlayer`와 `GameInstanceSubsystem::OnPlayerJoined`를 부른다 | 접속 구간별 시간, 해시 불일치의 타입 이름 |
 
 **나눔.** `NetServerReplication`(권한 쪽)과 `NetClientReplication`(받는 쪽)을 둔다. 세션을 모르고, 세션 쪽이 frame의 bit와 패킷 결말을 넘긴다. 객체를 만들고 없애는 일은 `NetObjectHost`(인터페이스)가 한다. `NetGame`은 World로, 시험은 Registry만으로 구현한다. 그래서 수렴 불변식 시험(11.4절)이 World 없이 돈다.
 
@@ -176,7 +176,7 @@ NW5는 네 단계로 나눈다. 단계마다 시험과 진단을 함께 끝낸�
 - 권한 쪽은 양자화할 때 handle을 번호로 바꾼다. 대상이 아직 등록되지 않았으면 null이다. 대상이 등록되거나 더해지면 사용 기록을 따라 그 필드를 표시한다. BeginPlay 순서 때문에 참조가 비는 일이 없다.
 - 받는 쪽은 상태에 번호를 그대로 두고 객체에 쓸 때 handle로 바꾼다. 대상이 없으면 null을 쓴다. 대상의 객체나 부분이 생기거나 없어지면 상태를 다시 읽지 않고 그 필드만 다시 쓴다.
 - 대상의 복제가 끝나면(`Unregister`·`RemoveSubobject`·`StopReplication`) 권한 쪽도 그 필드를 표시해 null로 만든다. 번호를 남기면 나중에 들어온 연결이 없는 대상을 기다리고, 자리와 generation이 한 바퀴 돌았을 때 다른 객체를 가리킨다. `StopReplication`으로 남긴 객체를 가리키던 참조도 받는 쪽에서 null이 된다.
-- 그 필드의 지금 값을 보낼 수 없어(원소가 상한을 넘음, 보낼 수 없는 이름) 전의 상태가 남아 있어도, 상태 안에서 끝난 대상의 번호는 null로 바꾸고 순번을 올린다. 원소 단위 컨테이너는 전체를 다시 싣는다. 이력이 없는 컨테이너(`Baseline`으로 담은 것)는 바닥 순번을 둘 곳이 없다. 지금 등록은 `Baseline`을 쓰지 않으며, NW6e가 배치 객체를 등록하기 전에 이력을 만들게 고친다(필드 문을 여는 것도 같다).
+- 그 필드의 지금 값을 보낼 수 없어(원소가 상한을 넘음, 보낼 수 없는 이름) 전의 상태가 남아 있어도, 상태 안에서 끝난 대상의 번호는 null로 바꾸고 순번을 올린다. 원소 단위 컨테이너는 전체를 다시 싣는다. 이력이 없는 컨테이너(`Baseline`으로 담은 것)는 바닥 순번을 둘 곳이 없다. 그래서 등록은 `Baseline`을 쓰지 않는다. 배치 객체도 `Spawned`로 등록하고 자리의 순번만 0으로 둔다(6.55절).
 - 사용 기록의 갱신은 그 객체가 가진 참조의 수에 비례한다. 참조가 수백 개인 컨테이너의 대상이 하나씩 도착하면 도착마다 그 컨테이너를 다시 쓴다. NW9에서 재고, 필요하면 필드마다 목록을 나눈다.
 
 **강한 참조와 Registry 컨테이너.** `ObjectRef`·`ObjectRefArray`·`ObjectRefMap`·`StructRefArray`는 `ObjectRegistry`를 거쳐야만 쓸 수 있다(GC 장벽, 소유자 검사). 상태와 wire는 약한 참조와 같다. 다른 것은 받는 쪽이 객체에 쓰는 길뿐이다.
@@ -229,14 +229,14 @@ objectRef := null(1) | 1 index generation(8) hasPart(1) [added(1) (serial(16) �
 - 상태에 썼는데 객체에 쓰지 못하면(할당 실패) 그 필드를 남겨 두고 다음 `NetReceive`에서 다시 쓴다(`net.repl.apply_retry`). 할당 실패가 아닌 오류(변조한 원소 ID 등)는 다시 써도 같으므로 오류를 남기고 그 값을 버린다(`net.repl.apply_rejected`).
 - `NetObjectHost`의 함수와 필드 통지를 받은 코드가 그 `NetClientReplication`을 바꾸거나 없애면 Fatal이다. 읽던 레코드와 대기열이 조용히 깨지는 것보다 낫다. 읽는 함수는 불러도 된다. 권한 쪽도 같다. `NetMessageSender`가 `SendLargeRecords` 안에서 그 `NetServerReplication`을 바꾸면 Fatal이다. 연결이 닫혔다고 그 안에서 `RemoveConnection`을 부르면 쓰던 연결의 메모리가 없어진다.
 - `NetObjectHost`가 없애거나 놓으라는 객체는 저장하는 중(고정)일 수 있다. 그때 할 수 없는 일은 host가 스스로 미룬다. 이 함수들은 실패를 돌려주지 않는다.
-- 같은 객체를 수신 단계(`ApplyPending`) 256번 동안 만들거나 쓰지 못하면 경고를 한 번 남긴다. 받은 frame마다 하는 시도는 세지 않는다. 한 단계에서 함께 걸린 객체는 수와 대표 하나만 적는다. 누가 고정을 놓지 않거나 메모리가 계속 모자란 것이다. 시도는 계속한다.
+- 같은 객체를 5 s 동안 만들거나 쓰거나 옮기지 못하면 경고를 한 번 남긴다(6.32절의 "기다림의 진단"). 시각은 수신 단계(`ApplyPending`)가 잰다. 한 단계에서 함께 걸린 객체는 까닭마다 수와 대표 하나만 적는다. 누가 고정을 놓지 않거나, 메모리가 계속 모자라거나, 붙을 부모가 오지 않는 것이다. 시도는 계속한다.
 - 만들 메모리가 없거나 `Busy`면 그 객체를 남겨 두고 다음 `NetReceive`에서 다시 만든다. 다른 까닭으로 생성에 실패하면(타입 생성 오류, 부분의 타입이 알린 것과 다름) 오류를 남기고 레코드만 읽어 버린다. 에셋 로드 실패와 같은 길이다(6.6절).
 
 **World 연결에서 정한 것.**
 
 - 등록은 권한 쪽 Actor가 놀이를 시작하기 직전, 해제는 정리 직전이다. World의 Actor 관찰자(`World::AddActorObserver` — 엔진 런타임 44.13절)가 알리는 `Starting`과 `Ending`이다.
 - 클라이언트의 spawn은 `SpawnActorDeferred` → 상태 쓰기 → `FinishSpawning`이다. `SpawnParams::entityGuid`는 비워 둔다. 동적 객체는 `NetObjectId`로 충분하고, 128 bit를 객체마다 싣지 않는다.
-- 레벨 배치 객체의 순서는 `World::GetEntityId`의 순서다. 쿠킹이 따로 표를 만들지 않아도 양쪽이 같은 레벨을 로드하면 같다. 개수와 ID 열의 해시를 `LevelBlock`에 실어 다르면 접속을 닫는다.
+- 레벨 배치 객체의 순서는 `World::GetEntityId`의 순서다. 쿠킹이 따로 표를 만들지 않아도 양쪽이 같은 레벨을 로드하면 같다. 개수와 명단의 해시를 클라이언트가 `LevelReport`에 싣고 서버가 견줘, 다르면 접속을 닫는다(6.50·6.51절).
 - 레벨과 셀이 들어오고 나가는 것은 `World::AddLevelListener`로 안다. 들어온 것은 `LevelChange::AdoptionFinished`(배치된 prefab을 펼치고 참조를 되살린 뒤, 새 Actor의 BeginPlay 전. 월드 스트리밍 쪽이 NW6e 전에 더한다)에서, 나가는 것은 `LevelChange::Removing`(Actor 파괴를 큐에 넣기 전)에서 다룬다. `Adopted`는 prefab을 펼치기 전이라 쓰지 않는다. World를 통째로 정리할 때는 `Removing`이 오지 않으므로 따로 비운다. 셀 번호는 `World::GetLevelStreamingCell`이다.
 
 **복제를 끝내는 길(NW6b).** 연결의 상태마다 다르게 끝난다.

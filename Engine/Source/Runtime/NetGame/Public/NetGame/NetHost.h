@@ -18,10 +18,12 @@ namespace rocks::net {
 
 class NetClientHost;
 class NetClientJob;
+class NetClientReplication;
 class NetServerHost;
 class NetServerReplication;
 class NetSessionClient;
 class NetSessionServer;
+class NetWorldReceiver;
 struct NetHostShared;
 
 // 게임 하나의 네트워크다(Docs/Design/GameNetworking 5.11절). GameInstance마다 하나이고 World를 넘어
@@ -85,6 +87,31 @@ public:
     // OutOfMemory.
     Result<void> DescribeSchema(StringView typeName, StringBuilderBase& out) const noexcept;
 
+    // 복제를 들여다본다(Docs/Design/GameNetworking 6.42–6.44절). 서버나 접속한 클라이언트의 World가
+    // 없으면 그렇게 적고 성공한다. 연결 번호는 NetPlayer::ConnectionId이고 0이면 주지 않은 것이다.
+    // 서버에서만 줄 수 있다. 공통 오류: OutOfMemory.
+
+    // 객체 하나의 설정과 값, 연결마다 아는 정도(서버), 기다리는 까닭(클라이언트)을 적는다
+    // (net.object). target은 번호("12", "#12.3")이거나 Actor의 표시 이름이나 클래스 이름이다.
+    // 큰따옴표로 묶으면("\"12\"") 수로 보여도 이름이다. 이름이 여럿이면 목록을, 복제하지 않는
+    // Actor면 그 까닭을 적는다.
+    //
+    // 사용 예:
+    //   StringBuilder<> text(allocator);
+    //   host.DescribeObject("Main Door", 0, text);
+    Result<void> DescribeObject(StringView target, uint32 connectionId,
+                                StringBuilderBase& out) noexcept;
+    // 이 World에서 복제할 수 있는 클래스를 한 줄씩 적는다(net.schemas).
+    Result<void> DescribeSchemas(StringBuilderBase& out) noexcept;
+    // 지난 1초에 가장 많이 보낸 것을 적는다(net.top). view는 "schemas", "objects", "fields"다. 뒤의
+    // 둘과 연결을 준 것은 net.stats.fields를 켠 뒤에 있다. 오류: 다른 view면 InvalidArgument.
+    Result<void> DescribeTraffic(StringView view, uint32 connectionId,
+                                 StringBuilderBase& out) noexcept;
+    // 받았거나 그 연결이 받았어야 할 상태를 NetHostDesc::stateDirectory에 파일로 쓰고 경로를 적는다
+    // (net.dump_state). 서버와 클라이언트의 파일은 앞의 세 줄만 다르면 같은 상태다. 쓰지 못하면 그
+    // 까닭을 적고 성공한다.
+    Result<void> DumpState(uint32 connectionId, StringBuilderBase& out) noexcept;
+
     // 서버의 net.tick.* 통계를 읽을 곳이다. tick마다 부른다. null이면 뗀다. context는 NetHost보다
     // 오래 살거나 먼저 뗀다. DedicatedServer가 부르므로 스스로 루프를 돌리는 서버만 쓴다.
     void SetTickStatsSource(NetTickStatsSource source, void* context) noexcept;
@@ -106,6 +133,9 @@ public:
     // 접속자(NetPlayer::ConnectionId)의 NetServerReplication 연결 번호다. 없으면 0이다.
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
 
+    // 서버에서 받은 World의 복제다. 접속이 끝나도 그 World가 끝날 때까지 있다. 없으면 null이다.
+    const NetClientReplication* ClientReplication() const noexcept;
+
 private:
     friend class NetInstanceSubsystem;
 
@@ -120,6 +150,7 @@ private:
     static Result<void> RunSend(World& world, const TickContext& context, void* user) noexcept;
 
     void FinishClient(GameInstance& game) noexcept;
+    void EndReceiver() noexcept;
     // net.connect가 있으면 접속한다. 기본 맵을 연 뒤 한 번이다.
     void ConnectAtStart() noexcept;
     void UnbindCommands() noexcept;
@@ -128,6 +159,8 @@ private:
     UniquePtr<NetHostShared> shared_;
     UniquePtr<NetServerHost> server_;
     UniquePtr<NetClientHost> client_;
+    // 서버의 World가 있는 동안이다. 접속보다 오래 산다.
+    UniquePtr<NetWorldReceiver> receiver_;
     // 취소했지만 아직 이름 서버를 기다리는 일이다.
     Array<UniquePtr<NetClientJob>> abandoned_{NetAllocator()};
     // 엔진 단계를 등록한 World다.

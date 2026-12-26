@@ -29,6 +29,8 @@ enum class GraphContextMenuKind : uint8 {
 // 아님).
 struct GraphContextMenuSections {
     static constexpr StringView PinActions = "PinActions";
+    // Node Actions 묶음의 맨 앞이다(Break Node Link(s)보다 앞 — UE 도메인 노드 명령의 자리).
+    static constexpr StringView NodeActionsStart = "NodeActionsStart";
     static constexpr StringView NodeActions = "NodeActions";
     static constexpr StringView General = "General";
     static constexpr StringView Organization = "Organization";
@@ -37,8 +39,8 @@ struct GraphContextMenuSections {
 // 문맥 메뉴 하나의 문맥이다. selection은 부르는 동안만 유효하다(캔버스 선택 — 선택한 순서). 처리기
 // 안에서 문맥 메뉴를 다시 열면(OpenNodeContextMenu·OpenPinContextMenu) 받은 selection은 무효다 —
 // 필요하면 먼저 복사한다.
-// section은 확장 호출에서만 뜻이 있다: 기본 묶음 이름이면 그 묶음 끝, 빈 값이면 메뉴 끝(호스트가 새
-// 묶음을 더한다).
+// section은 확장 호출에서만 뜻이 있다: 기본 묶음 이름이면 그 묶음 끝(NodeActionsStart는 맨 앞), 빈
+// 값이면 메뉴 끝(호스트가 새 묶음을 더한다).
 //
 // 사용 예(머티리얼 에디터가 노드 메뉴 "Node Actions" 끝에 도메인 명령을 더함):
 //   canvas->SetOnExtendContextMenu(GraphCanvas::ExtendContextMenuHandler::CreateLambda(

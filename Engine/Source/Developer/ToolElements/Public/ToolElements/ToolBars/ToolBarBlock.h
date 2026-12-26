@@ -21,6 +21,8 @@ struct ToolBarBlock {
     // 칸 글자와 툴팁 설명이다(빌더가 복제해 쥔다 — 칸·넘침 메뉴가 묶어 언어 전환을 따른다).
     Text label;
     Text toolTip;
+    // 칸 글자가 없는 콤보가 넘침 메뉴에서 보일 이름이다(AddIconComboButton — label이 비었을 때만).
+    Text menuLabel;
     VectorImageKey icon{};
     // 아이콘 위에 같은 크기로 겹쳐 그리는 아이콘과 그 색이다(UE FSlateIcon overlay — Docs/Design/
     // RocksStrata 44.4.1 5, 비면 겹침 없음).
@@ -49,6 +51,11 @@ struct ToolBarBlock {
         }
 
         return label.Clone();
+    }
+
+    // 넘침 메뉴에서 보일 이름이다(칸 글자가 없으면 menuLabel).
+    const Text& OverflowLabel() const noexcept {
+        return label.IsEmpty() ? menuLabel : label;
     }
 
     // Toggle 블록(AddToggle)의 바뀜 알림이다(새 체크 값). 명령 토글은 execute를 부른다.

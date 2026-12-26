@@ -5652,7 +5652,7 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "GetNumMeshes",
-                "portType": "MeshRendererInfo",
+                "portType": "dataPort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {
@@ -5851,7 +5851,7 @@
                 "script": "00000000-0000-0000-0000-000000000000",
                 "scriptVersion": "00000000-0000-0000-0000-000000000000",
                 "function": "GetNumMeshes",
-                "portType": "MeshRendererInfo",
+                "portType": "dataPort",
                 "debugState": "NoDebug",
                 "inputs": [
                   {

@@ -65,6 +65,41 @@ inline constexpr int32 BenchBool(bool value) noexcept {
 // 모듈 호출 하나의 static 핀 수 상한이다(Emitter State가 아홉).
 inline constexpr usize BenchMaxStatics = 16;
 
+// 엔진 모듈의 노출 포트 Input(커브 포트 — 09.11.10절 다섯 스크립트의 Input 노드 일곱)이다. UE 호출
+// 노드는 노출 Input마다 핀을 만들고 hidden Input은 advanced 핀으로 둔다
+// (NiagaraNodeFunctionCall.cpp 399–431). 시험 호출은 값 핀을 손으로 고르므로 BenchAppendPortPins가
+// 이 테이블로 포트 핀을 더한다: 연결·저장 값이 없어 피호출 Input의 기본 포트를 쓴다(9.8.3절 원소
+// 자리 2). 원본을 다시 만들어 포트 Input이 바뀌면 이 테이블도 고친다(빠지면 피호출이 그 Input을
+// 읽는 시험이 CallInterfaceMismatch로 실패한다).
+struct BenchPortPin {
+    AssetId script;
+    StringView pin;
+    StringView type;
+};
+
+inline constexpr BenchPortPin BenchPortPins[] = {
+    {.script = PlumeEngineScriptEmitterStateId, .pin = "ScaleSpawnCountCurve", .type = "CurvePort"},
+    {.script = PlumeEngineScriptShapeLocationId, .pin = "LatheCurve", .type = "CurvePort"},
+    {.script = PlumeEngineScriptScaleColorId, .pin = "ColorCurve", .type = "ColorCurvePort"},
+    {.script = PlumeEngineScriptScaleSpriteSizeId, .pin = "UniformCurve", .type = "CurvePort"},
+    {.script = PlumeEngineScriptScaleSpriteSizeId,
+     .pin = "NonUniformCurve",
+     .type = "Vector2CurvePort"},
+    {.script = PlumeEngineScriptSubUVAnimationId, .pin = "DefaultCurve", .type = "CurvePort"},
+    {.script = PlumeEngineScriptSubUVAnimationId, .pin = "DefaultScaleCurve", .type = "CurvePort"},
+};
+
+// script 호출 노드의 입력 핀 목록 inputs에 그 모듈의 포트 핀을 더한다(BenchPortPins — 없으면
+// 그대로).
+inline void BenchAppendPortPins(plume_compiler_test::ScriptEnv& env, Array<PlumeGraphPin>& inputs,
+                                AssetId script) noexcept {
+    for (const BenchPortPin& port : BenchPortPins) {
+        if (port.script == script) {
+            env.Pins(inputs, {{port.pin, port.type}});
+        }
+    }
+}
+
 // 모듈 호출의 static bool 핀 이름과 저장 값이다(BenchModuleCall).
 struct BenchStaticBool {
     StringView pin;
@@ -353,6 +388,7 @@ inline Guid BenchModuleCallStatics(plume_compiler_test::ScriptDoc& doc, StringVi
         doc.env.Pins(properties.inputs, {{input.pin, input.type, true}});
     }
 
+    BenchAppendPortPins(doc.env, properties.inputs, entry.id);
     doc.env.Pins(properties.outputs, {{"Dest", "parameterMap"}});
     const Guid call = doc.Add(PlumeNodeKind::Call, properties);
     for (const BenchStaticValue& input : statics) {

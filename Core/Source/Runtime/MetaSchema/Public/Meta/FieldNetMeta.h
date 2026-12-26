@@ -18,9 +18,10 @@ enum class NetFieldCondition : uint8 {
 
 // 값을 줄이는 방식이다(NetQuantize). 값은 schema 해시에 들어가므로 새 방식은 끝에 붙인다.
 enum class NetQuantizeMode : uint8 {
-    Default,  // 타입의 기본 방식
-    Full,     // 줄이지 않는다(벡터·회전)
-    Direction // 길이를 버리고 방향만(Vec3)
+    Default,   // 타입의 기본 방식
+    Full,      // 줄이지 않는다(벡터·회전)
+    Direction, // 길이를 버리고 방향만(Vec3)
+    Scale      // 크기 배율(Vec3). 모두 1이면 1 bit, 셋이 같으면 하나만. 성분은 float로 줄인다
 };
 
 // 0이거나 거짓인 칸은 "지정하지 않음"이다.

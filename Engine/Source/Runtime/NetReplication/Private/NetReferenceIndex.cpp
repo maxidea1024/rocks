@@ -150,6 +150,7 @@ void NetReferenceIndex::Release(uint32 at) noexcept {
 
     --count_;
     missing_ -= node.target.missing ? 1 : 0;
+    node.target.missing = false; // VisitLastingMissing은 빈 node도 지난다
     node.nextOfState = firstFree_;
     firstFree_ = at;
 }

@@ -43,7 +43,7 @@ public:
 ### 4.1.2 시작
 
 1. Subsystem은 레벨 listener(`World::AddLevelListener`)를 단다. `Adopted`에서 그 Level이 `MainLevel()`이고 `streaming.enabled`면 "시작 대기"로 적는다. listener 안에서는 World 구조를 바꾸지 않는다.
-2. 다음 판정(4.4절)이나 동기 구간(4.7.2절)이 시작을 처리한다. `World::GetLevelAsset(주 Level)`의 lease를 `AssetManager::AcquireResidentLease`로 얻고(주 Level의 keepAlive가 상주를 보장한다) 셀 표를 복사한다.
+2. World의 BeginPlay(`OnWorldBeginPlay` — Actor의 BeginPlay보다 먼저), 다음 판정(4.4절), 동기 구간(4.7.2절) 가운데 먼저 오는 것이 시작을 처리한다. 그래서 Actor는 BeginPlay에서 층을 바꿀 수 있다. Subsystem끼리는 BeginPlay 순서가 없으므로, 자기 BeginPlay에서 층을 만지는 Subsystem은 먼저 `OpenMap(World&)`을 부른다(이미 열렸으면 아무 일도 하지 않는다). `World::GetLevelAsset(주 Level)`의 lease를 `AssetManager::AcquireResidentLease`로 얻고(주 Level의 keepAlive가 상주를 보장한다) 셀 표를 복사한다.
 3. 셀 표 검사: `layers`·`grid` 번호 범위, bounds 유한·크기 0 이상, 이름 중복 없음. 어기면 Error 한 줄과 상태 `Failed`이고 셀을 하나도 읽지 않는다. 주 Level은 그대로 남는다.
 4. 격자·단계마다 셀 좌표 → 셀 번호 목록 색인을 만든다(4.4.2절 질의).
 5. 층 상태를 `initialState`로 채운다(4.4.4절). 이때의 상태는 listener에 알리지 않는다.
@@ -178,7 +178,7 @@ Result<void> LevelLoader::SetStreamingDriver(LevelStreamingDriver* driver) noexc
 
 ```cpp
 // layer의 실행 상태를 정한다(UE UDataLayerManager::SetDataLayerRuntimeState). recursive면 자식 층도 바꾼다.
-// 다음 판정에 반영된다. 오류: 스트리밍하는 맵이 없음 Unsupported, 시작 대기(4.1.2절) NotReady, 맵에 없는 층 NotFound,
+// 다음 판정에 반영된다. 오류: 스트리밍하는 맵이 없음 Unsupported, World의 BeginPlay 전(4.1.2절) NotReady, 맵에 없는 층 NotFound,
 // Editor 종류 층 InvalidArgument, 범위 밖 상태 InvalidArgument.
 Result<void> SetLayerState(AssetId layer, WorldLayerState state, bool recursive) noexcept;
 // 정한 상태와 실효 상태(부모 사슬의 최솟값)다. 오류는 위와 같다.
@@ -251,6 +251,12 @@ Result<WorldLayerState> GetEffectiveLayerState(AssetId layer) const noexcept;
 //   if (ready && ready.Value()) { ... }
 // 오류: 위치·회전·속도가 잘못된 소스 InvalidArgument, 할당 실패.
 Result<bool> IsStreamingCompleted(Span<const StreamingSource> sources) const noexcept;
+// 같은 질의를 셀 수로 답한다: 고른 셀 수, 이른 셀 수, 그 자리에서 실패한 셀 수와 첫 오류, 실패한 공간 밖 셀 수.
+// IsWaiting이 거짓인데 IsCompleted도 거짓이면 더 기다려도 이르지 못한다(실패).
+Result<StreamingReadiness> QueryStreaming(Span<const StreamingSource> sources) const noexcept;
+// layer에 든 셀이 지금 바라는 상태인지다. 고르지 않은 셀은 다 내려갔는지만 본다. 층이나 방식을 바꾼 뒤 다음
+// 판정까지는 selecting이 참이다. 오류: SetLayerState와 같다.
+Result<StreamingReadiness> QueryLayer(AssetId layer) const noexcept;
 // 지금 스트리밍 방식(4.9절)과 등록된 제공자의 소스로 같은 질의를 한다(UE IsAllStreamingCompleted).
 // 잘못된 소스는 판정처럼 뺀다. 오류: 소스를 모으는 중 Busy, 제공자의 오류, 할당 실패.
 Result<bool> IsAllStreamingCompleted() const noexcept;
@@ -258,7 +264,7 @@ Result<bool> IsAllStreamingCompleted() const noexcept;
 
 - 스트리밍 레벨이 아니면 참이다. 시작 대기(4.1.2절)이거나 맵이 `Failed`면 거짓이다. `IsAllStreamingCompleted`는 스트리밍 방식을 바꾼 뒤 다음 판정까지도 거짓이다.
 - `Failed` 셀은 목표에 이르지 못한 것이다(거짓 — UE와 같다). 로딩 화면이 끝나지 않는 원인은 `CellState`와 `CellError`, `world_streaming.dump`(4.13절)로 본다.
-- 질의는 읽기만 한다. 목적지를 미리 읽으려면 그 위치의 소스를 내는 제공자를 등록한다. `Owner.Teleport`(Sparks EI4e)는 "목적지 소스 등록 → 완료 대기 → 이동 → 소스 해제"로 짠다.
+- 질의는 읽기만 한다. 목적지를 미리 읽으려면 그 위치의 소스를 내는 제공자를 등록한다. `Owner.Teleport`(Sparks EI4e2, [52.3절](../ScriptRuntime/52-EI4e.ko.md))가 "목적지 소스 등록 → `QueryStreaming`으로 대기 → `Actor::TeleportTo` → 두 프레임 뒤 소스 해제"로 그렇게 한다.
 
 ### 4.7.2 엔진 동기 구간
 

@@ -311,6 +311,85 @@ TEST(NetValue_RequantizingARestoredValueChangesNothing) {
     }
 }
 
+// 크기 배율은 1이면 1 bit, 셋이 같으면 하나만 싣는다. 받은 값은 보낸 값을 float로 줄인 것이다.
+TEST(NetValue_ScaleIsShortWhenItIsUsual) {
+    for (const bool predicted : {false, true}) {
+        const FieldNetMeta meta{.quantize = NetQuantizeMode::Scale, .predicted = predicted};
+        FieldRig single({.id = {1, 0},
+                         .name = "scale",
+                         .kind = ValueKind::Struct,
+                         .math = NetMathType::Vec3,
+                         .net = &meta});
+        FieldRig wide({.id = {1, 0},
+                       .name = "scale",
+                       .kind = ValueKind::Struct,
+                       .math = NetMathType::Vec3d,
+                       .net = &meta});
+        REQUIRE(single.schema && wide.schema);
+        CHECK(!wide.schema->FieldNode(0).unreduced);
+        CHECK(wide.schema->FieldNode(0).maxBits == 98);
+        struct Case {
+            Vec3d value;
+            uint64 bits;
+        };
+        for (const Case& entry :
+             {Case{Vec3d::One(), 1}, Case{Vec3d(1.0 + 1.0e-12, 1.0, 1.0), 1},
+              Case{Vec3d(2.5, 2.5, 2.5), 34}, Case{Vec3d(), 34}, Case{Vec3d(-0.0, 0.0, -0.0), 34},
+              Case{Vec3d(-1.0, 1.0, 1.0), 98}, Case{Vec3d(0.1, 0.2, 1.0e30), 98}}) {
+            const Vec3 reduced(static_cast<float>(entry.value.x), static_cast<float>(entry.value.y),
+                               static_cast<float>(entry.value.z));
+            Vec3d received(9.0, 9.0, 9.0);
+            CHECK(wide.Send(&entry.value, &received) && wide.bits == entry.bits);
+            CHECK(received == Vec3d(reduced.x, reduced.y, reduced.z));
+            // 되돌린 값을 다시 담아도 바뀌지 않는다.
+            CHECK(!wide.schema->Quantize(0, &received, wide.Client(), wide.context).Value());
+            Vec3 receivedSingle(9.0F, 9.0F, 9.0F);
+            CHECK(single.Send(&reduced, &receivedSingle) && single.bits == entry.bits);
+            CHECK(receivedSingle == reduced);
+        }
+
+        CHECK(wide.schema->ClampedCount(0) == 0);
+        const Vec3d broken(platform::PlatformMath::Infinity<double>(), 1.0, 1.0);
+        Vec3d received;
+        CHECK(wide.Send(&broken, &received));
+        CHECK(received.x == static_cast<double>(NumericLimits<float>::Max()));
+        CHECK(wide.schema->ClampedCount(0) == 1);
+    }
+}
+
+// 짧게 실을 수 있는 값을 길게 실은 것과 유한하지 않은 값은 받지 않는다.
+TEST(NetValue_ScaleHasOneForm) {
+    const FieldNetMeta meta{.quantize = NetQuantizeMode::Scale};
+    FieldRig rig({.id = {1, 0},
+                  .name = "scale",
+                  .kind = ValueKind::Struct,
+                  .math = NetMathType::Vec3d,
+                  .net = &meta});
+    REQUIRE(rig.schema);
+    const auto accepts = [&rig](bool separate, Span<const float> values) noexcept {
+        uint8 wire[16] = {};
+        NetBitWriter writer(wire);
+        writer.WriteBool(true);
+        writer.WriteBool(separate);
+        for (const float value : values) {
+            writer.WriteFloat(value);
+        }
+
+        NetBitReader reader(writer.View());
+        return rig.schema->Read(0, reader, rig.Client(), NetAudience::Observer, rig.context).IsOk();
+    };
+    const float two[] = {2.0F};
+    const float one[] = {1.0F};
+    const float infinite[] = {platform::PlatformMath::Infinity<float>()};
+    const float mixed[] = {1.0F, 2.0F, 1.0F};
+    const float same[] = {2.0F, 2.0F, 2.0F};
+    const float zeros[] = {0.0F, -0.0F, 0.0F};
+    const float missing[] = {1.0F, 2.0F, platform::PlatformMath::QuietNaN<float>()};
+    CHECK(accepts(false, two) && accepts(true, mixed));
+    CHECK(!accepts(false, one) && !accepts(false, infinite));
+    CHECK(!accepts(true, same) && !accepts(true, zeros) && !accepts(true, missing));
+}
+
 TEST(NetValue_InitialStateIsAcceptedByTheOtherSide) {
     const EnumeratorSchema positive[] = {{.name = "One", .value = 1}, {.name = "Two", .value = 2}};
     const EnumeratorSchema negative[] = {{.name = "Low", .value = -3},
@@ -321,6 +400,7 @@ TEST(NetValue_InitialStateIsAcceptedByTheOtherSide) {
         .id = {9, 2}, .name = "Negative", .underlying = ValueKind::Int8, .values = negative};
     const FieldNetMeta full{.quantize = NetQuantizeMode::Full};
     const FieldNetMeta direction{.quantize = NetQuantizeMode::Direction};
+    const FieldNetMeta scale{.quantize = NetQuantizeMode::Scale};
     const FieldNetMeta away{.hasRange = true, .integerMinimum = 5, .integerSpan = 10};
     const FieldNetMeta around{
         .hasRange = true, .integerMinimum = static_cast<uint64>(int64{-5}), .integerSpan = 10};
@@ -346,7 +426,12 @@ TEST(NetValue_InitialStateIsAcceptedByTheOtherSide) {
         {.id = {1, 6}, .name = "f", .kind = ValueKind::Int32, .net = &away},
         {.id = {1, 7}, .name = "g", .kind = ValueKind::Int32, .net = &around},
         {.id = {1, 8}, .name = "h", .kind = ValueKind::Float32, .net = &below},
-        {.id = {1, 9}, .name = "i", .kind = ValueKind::Utf8String}};
+        {.id = {1, 9},
+         .name = "i",
+         .kind = ValueKind::Struct,
+         .math = NetMathType::Vec3,
+         .net = &scale},
+        {.id = {1, 10}, .name = "j", .kind = ValueKind::Utf8String}};
     const auto made = NetSchema::TryMake({.name = "Rig", .fields = shapes});
     REQUIRE(made);
     const NetSchema& schema = *made.Value();
@@ -374,14 +459,17 @@ TEST(NetValue_InitialStateIsAcceptedByTheOtherSide) {
     int32 sixth = 0;
     int32 seventh = 9;
     float eighth = 0.0F;
-    void* const values[] = {&first, &second, &third, &fourth, &fifth, &sixth, &seventh, &eighth};
-    for (usize field = 0; field < 8; ++field) {
+    Vec3 ninth;
+    void* const values[] = {&first, &second,  &third,  &fourth, &fifth,
+                            &sixth, &seventh, &eighth, &ninth};
+    for (usize field = 0; field < 9; ++field) {
         CHECK(schema.Dequantize(field, server, values[field], context));
     }
 
     CHECK(first == 1 && second == 0);
     CHECK(third == Quaternion<float>::Identity() && fourth == Quaternion<double>::Identity());
     CHECK(fifth == Vec3::UnitX() && sixth == 5 && seventh == 0 && eighth == -2.0F);
+    CHECK(ninth == Vec3::One());
     schema.ReleaseState(server);
     schema.ReleaseState(client);
 }
@@ -483,6 +571,7 @@ TEST(NetValue_ArbitraryBitsAreSafeForEveryForm) {
     const EnumSchema stance{
         .id = {9, 1}, .name = "Stance", .underlying = ValueKind::Int8, .values = stances};
     const FieldNetMeta direction{.quantize = NetQuantizeMode::Direction, .componentBits = 4};
+    const FieldNetMeta scale{.quantize = NetQuantizeMode::Scale};
     const FieldNetMeta coarse{.componentBits = 4};
     const FieldNetMeta full{.quantize = NetQuantizeMode::Full};
     const FieldNetMeta small{.maxCount = 20};
@@ -512,7 +601,12 @@ TEST(NetValue_ArbitraryBitsAreSafeForEveryForm) {
          .math = NetMathType::Quat,
          .net = &full},
         {.id = {1, 7}, .name = "h", .kind = ValueKind::Int16},
-        {.id = {1, 8}, .name = "i", .kind = ValueKind::Utf8String, .net = &small}};
+        {.id = {1, 8}, .name = "i", .kind = ValueKind::Utf8String, .net = &small},
+        {.id = {1, 9},
+         .name = "j",
+         .kind = ValueKind::Struct,
+         .math = NetMathType::Vec3d,
+         .net = &scale}};
     RandomStream random(13);
     for (const NetValueShape& shape : shapes) {
         FieldRig rig(shape);

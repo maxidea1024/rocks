@@ -487,7 +487,7 @@ try
         sampleId == Hashing.Sha256File(gameBuildInfo), "Game action report does not carry the fingerprint and sha256(SampleGame.BuildInfo.txt)");
     // 게임은 SDK manifest의 엔진 버전을 주입한다(저장소 파일을 읽지 않는다 — 여기서는 같은 저장소에서 내보낸 SDK라 값이 같다).
     var gameSource = File.ReadAllText(Path.Combine(output, "BuildInfo/SampleGameLaunch.BuildInfo.cpp"));
-    Require(gameManifest.StartsWith($"rocks-tool-build-id 2\nexecutable: SampleGameLaunch\nengine-version: {engineVersion}\n", StringComparison.Ordinal) &&
+    Require(gameManifest.StartsWith($"rocks-tool-build-id 3\nexecutable: SampleGameLaunch\nengine-version: {engineVersion}\n", StringComparison.Ordinal) &&
         gameSource.Contains($"    return {{{engineVersion.Major}, {engineVersion.Minor}, {engineVersion.Patch}}};\n", StringComparison.Ordinal),
         "Game BuildInfo does not carry the SDK engine version:\n" + gameSource);
     Pass("game-buildinfo-sdk-keys", timer.Elapsed);

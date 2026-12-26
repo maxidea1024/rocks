@@ -137,6 +137,10 @@ void PhysicsSpringComponent::OnTick(const TickContext& context) noexcept {
     const Vec3d endPoint = GetSpringCurrentEndPoint();
     const auto moveChild = [&](ObjectHandle child) noexcept {
         (void)GetWorld().With<SceneComponent>(child, [&](SceneComponent& scene) noexcept {
+            if (scene.IsMovedByServer()) {
+                return; // 서버의 용수철이 정한 자리가 온다
+            }
+
             (void)scene.SetWorldLocationAndRotation(endPoint, scene.WorldQuaternion());
         });
     };

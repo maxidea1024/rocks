@@ -228,9 +228,9 @@ TEST(EditorAssetSource_ThreadSnapshotRefresh) {
 }
 
 // 넘기기(Game — 준비 스레드가 쉰다)의 모든 할당 실패 지점: 그 기록은 OutOfMemory로 Failed이고 일을
-// 넘기지 않으며(preparing 거짓) 스냅숏은 그대로다(snapshotCopies 불변). 색인이 바뀐 뒤에는 스냅숏
-// 복사의 실패 지점이 더해진다. 지나면 넘겨 쿠킹하고 그때 복사한다. CookAndDeliver의 Game 쪽 실패
-// 지점도 같은 기록 실패이고 Pump 오류가 아니다.
+// 넘기지 않으며(preparing 거짓) 스냅숏은 많아야 한 번 복사한다(복사 뒤의 할당이 실패하면 새
+// 스냅숏을 두고 다음 시도가 그대로 쓴다). 색인이 바뀐 뒤에는 스냅숏 복사의 실패 지점이 더해진다.
+// CookAndDeliver의 Game 쪽 실패 지점도 같은 기록 실패이고 Pump 오류가 아니다.
 TEST(EditorAssetSource_ThreadSnapshotRefreshFailures) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -266,7 +266,8 @@ TEST(EditorAssetSource_ThreadSnapshotRefreshFailures) {
             const AssetPrepareStatus status = rig.client->Status(begun.Value());
             CHECK(status.state == AssetPrepareState::Failed);
             CHECK(status.error == ErrorCode::OutOfMemory);
-            CHECK(ThreadStats(*rig.source).snapshotCopies == copies);
+            const uint64 after = ThreadStats(*rig.source).snapshotCopies;
+            CHECK(after == copies || after == copies + 1);
             rig.client->Release(begun.Value());
             ++failed;
             CHECK(attempt + 1 < ThreadFailureAttemptLimit);

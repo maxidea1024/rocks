@@ -59,4 +59,25 @@ enum class TargetType : uint8 {
 //   if (build::CurrentTargetType() == build::TargetType::Server) { /* 렌더 없는 시작 */ }
 ROCKS_CORE_API TargetType CurrentTargetType() noexcept;
 
+// 이 실행 파일이 받는 외부 Sparks 모듈이다(Docs/Design/SparksRelease.ko.md 6·7절).
+enum class ExternalScriptAccess : uint8 {
+    None,    // 받지 않는다
+    Signed,  // 신뢰하는 키로 서명한 모듈만
+    Unsigned // 서명 없는 모듈도
+};
+
+// 이 실행 파일의 Sparks 정책이다. 타깃 규칙 TargetRules.ScriptEval·ExternalModules에 빌드 구성을
+// 적용한 결과라서 여기서는 구성을 다시 보지 않는다.
+struct ScriptPolicy {
+    // 실행 중에 받은 소스를 컴파일해 실행하는 기능(source eval)을 담았는가다.
+    bool eval;
+    ExternalScriptAccess externalModules;
+};
+
+// 이 실행 파일의 Sparks 정책이다. 빌드 정보 TU가 정의한다(매크로가 아니라서 설치 SDK의 엔진
+// 라이브러리를 다시 빌드하지 않고 게임이 고른다). 정책이 허용한 기능을 실제로 켜는 것은 부팅
+// CVar다. 사용 예:
+//   if (!build::CurrentScriptPolicy().eval) { return Failure{ErrorCode::Unsupported}; }
+ROCKS_CORE_API ScriptPolicy CurrentScriptPolicy() noexcept;
+
 } // namespace rocks::build

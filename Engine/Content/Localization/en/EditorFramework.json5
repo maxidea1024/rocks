@@ -1129,6 +1129,21 @@
     "Shell.Sparks.RetiredOne": {
       "source": "Stable ID retired"
     },
+    "Shell.SparksDebug.Fault": {
+      "source": "Sparks script stopped on a fault"
+    },
+    "Shell.SparksDebug.Resume": {
+      "source": "Resume"
+    },
+    "Shell.SparksDebug.Stop": {
+      "source": "Stop"
+    },
+    "Shell.SparksDebug.Stopped": {
+      "source": "Sparks script stopped"
+    },
+    "Shell.SparksDebug.Waiting": {
+      "source": "Waiting for a Sparks debugger to attach"
+    },
     "Shell.StartupProject.HomePanel": {
       "source": "Home Panel"
     },

@@ -6,8 +6,10 @@
 #include <ObjectSerialization/StructRecord.h>
 #include <Plume/PlumeLibraryEnums.h>
 #include <Plume/PlumeLibraryVisibility.h>
+#include <Plume/PlumePortSourceKind.h>
 #include <Plume/PlumeScriptVariable.h>
 #include <Plume/PlumeScriptVersion.h>
+#include <Plume/PlumeTypeRegistry.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCallPinKey.h>
 #include <PlumeSchema/PlumeConvertNodeProperties.generated.h>
@@ -42,8 +44,6 @@ constexpr usize SlEdgeCount = 1175;
 constexpr usize SlSphereCases = 3;
 constexpr usize SlCylinderCases = 2;
 constexpr usize SlCylinderSwitches = 2;
-constexpr usize SlLatheMessages = 1;
-constexpr usize SlLatheSurfaceMessages = 2;
 constexpr usize SlPortCalls = 2;
 constexpr usize SlCaseStatics = 3;
 
@@ -224,51 +224,27 @@ TEST(PlumeCook_ShapeLocationShapes) {
     }
 }
 
-// Lathe를 켠 Cylinder는 PU8e3 전에 막힌다(09.11.12절 — 엔진 원본의 portType이 PU8 전 이름이라
-// 등록된 포트 타입이 아니다): 메시지는 낮춘 포트 호출 노드마다 PortTypeUnknown(subject portType
-// Curve) 하나이고 Lathe Profile 마커 쪽 메시지는 없다(PUD112). 위치 쪽 SampleCurve001은 늘 낮추고,
-// 미분 쪽 SampleCurve는 Surface Only 참 경우에만 낮춘다. 메시지 노드는 그 호출 노드이고 차례는
-// 낮추는 차례(MapSet_19 핀 차례 — SampleCurve001 다음 SampleCurve)다.
-TEST(PlumeCook_ShapeLocationLatheBlocked) {
+// Lathe를 켠 Cylinder는 PU8e3부터 컴파일된다(09.11.12절 — 엔진 원본 portType이 등록된 포트 class
+// CurvePort다): 메시지가 없고, 위치 쪽 SampleCurve001과 (Surface Only 참이면) 미분 쪽 SampleCurve가
+// 같은 LatheCurve Input 노드를 읽으므로 포트 근원은 하나(CurvePort)다. 값 golden은 PU8e3b
+// PlumeCurveModule_*다.
+TEST(PlumeCook_ShapeLocationLatheCompiles) {
     ModuleBench bench;
     REQUIRE(bench.ready);
     REQUIRE(bench.ImportAll());
-    const Guid position = SlCallNodeId(bench, "SampleCurve001");
-    const Guid derivative = SlCallNodeId(bench, "SampleCurve");
-    REQUIRE(position != Guid{});
-    REQUIRE(derivative != Guid{});
-
-    struct LatheCase {
-        SlCase shape;
-        usize messages;
+    REQUIRE(SlCallNodeId(bench, "SampleCurve001") != Guid{});
+    REQUIRE(SlCallNodeId(bench, "SampleCurve") != Guid{});
+    const SlCase cases[] = {
+        {SlCylinder, {{"Enable Lathe Profile", VmTrue}}},
+        {SlCylinder, {{"Enable Lathe Profile", VmTrue}, {"Surface Only", VmTrue}}},
     };
-
-    const LatheCase cases[] = {
-        {{SlCylinder, {{"Enable Lathe Profile", VmTrue}}}, SlLatheMessages},
-        {{SlCylinder, {{"Enable Lathe Profile", VmTrue}, {"Surface Only", VmTrue}}},
-         SlLatheSurfaceMessages},
-    };
-    const Guid order[SlLatheSurfaceMessages] = {position, derivative};
-    for (const LatheCase& test : cases) {
-        SlCompile(test.shape, [&test, &order](BenchFunctionCompile& compiled) {
-            if (compiled.compiled.messages.Size() != test.messages ||
-                compiled.compiled.messages[0] != PlumeCompileMessageCode::PortTypeUnknown) {
-                compiled.compiled.PrintMessages();
-            }
-
-            REQUIRE(compiled.compiled.nodes.Size() == compiled.compiled.messages.Size());
-            for (usize index = 0; index < test.messages && index < SlLatheSurfaceMessages;
-                 ++index) {
-                CHECK(compiled.compiled.nodes[index] == order[index]);
-            }
-
-            CHECK(!compiled.compiled.succeeded);
-            REQUIRE(compiled.compiled.messages.Size() == test.messages);
-            for (usize index = 0; index < test.messages; ++index) {
-                CHECK(compiled.compiled.messages[index] ==
-                      PlumeCompileMessageCode::PortTypeUnknown);
-                CHECK(compiled.compiled.subjects[index].View() == "Curve");
-            }
+    for (const SlCase& test : cases) {
+        SlCompile(test, [](BenchFunctionCompile& compiled) {
+            REQUIRE(compiled.Clean());
+            const PlumeCompiledSystemData& data = compiled.compiled.data;
+            REQUIRE(data.portSources.Size() == 1);
+            CHECK(data.portSources[0].kind == PlumePortSourceKind::Object);
+            CHECK(PlumeTypeRegistry::Name(data.portSources[0].type) == "CurvePort");
         });
     }
 }
@@ -305,7 +281,7 @@ TEST(PlumeCook_ShapeLocationAsset) {
     constexpr PlumeDefaultMode binding = PlumeDefaultMode::Binding;
     const Variable variables[SlVariableCount] = {
         {"Engine.Emitter.SimulationPosition", "position", fail, ""},
-        {"Module.Lathe Profile", "dataPort", custom, ""},
+        {"Module.Lathe Profile", "CurvePort", custom, ""},
         {"Module.Uniform Count", "int", binding, "Engine.ExecutionCount"},
         {"Module.Uniform Particle Index", "int", custom, ""},
         {"Module.Shape Origin", "position", custom, ""},
@@ -492,7 +468,7 @@ TEST(PlumeCook_ShapeLocationAsset) {
                     // 포트 호출(Lathe 곡선 읽기 둘)은 스크립트 대상이 없다.
                     ++portCalls;
                     CHECK(properties.function == bench.env.Intern("SampleCurve"));
-                    CHECK(properties.portType == bench.env.Intern("Curve"));
+                    CHECK(properties.portType == bench.env.Intern("CurvePort"));
                     CHECK(properties.script == AssetId{});
                     CHECK(SlNumberedName(name, "SampleCurve"));
                     continue;

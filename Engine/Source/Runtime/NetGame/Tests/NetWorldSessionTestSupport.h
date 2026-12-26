@@ -1,0 +1,179 @@
+#pragma once
+
+#include "NetGameTestSupport.h"
+#include "NetWorldReceiverTestSupport.h"
+
+#include <NetReplication/NetClientReplication.h>
+#include <NetReplication/NetReplicationMessages.h>
+#include <NetReplication/NetServerReplication.h>
+
+// 서버 World 하나와 거기에 접속하는 엔진을 잇는 시험 도구다(Docs/Design/GameNetworking 6.24절).
+namespace rocks::net::test::net_game {
+
+// SessionWorld가 읽지 않고 받기만 하는 메시지의 종류다.
+inline constexpr uint8 FillerMessageKind = NetLastReplicationMessageKind;
+
+class SessionSender final : public NetMessageSender {
+public:
+    explicit SessionSender(NetConnection& connection) noexcept : connection_(connection) {
+    }
+
+    Result<uint32> TrySendMessage(Span<const uint8> message) noexcept override {
+        return connection_.TrySendMessage(message);
+    }
+
+    NetMessageRoom MessageRoom() const noexcept override {
+        return connection_.MessageRoom();
+    }
+
+private:
+    NetConnection& connection_;
+};
+
+// 서버 World 하나를 상대 서버의 세션에 잇는다. 접속자는 한 번에 하나다.
+struct SessionWorld final : public NetSessionServerHandler {
+    // Serve한 뒤, 접속하기 전에 부른다.
+    void Open(PeerServer& target) noexcept {
+        peer = &target;
+        server.desc.worldEpoch = static_cast<uint8>(target.session.WorldNumber());
+        REQUIRE(server.Open());
+        target.state = this;
+    }
+
+    void OnPlayerReady(NetSessionPlayer& player) noexcept override {
+        auto added = server.replication->AddConnection(player.Connection().NextPacketNumber());
+        REQUIRE(added);
+        link = added.Value();
+        playerId = player.Id();
+    }
+
+    void OnPlayerLeft(NetSessionPlayer&) noexcept override {
+        if (link != 0) {
+            server.replication->RemoveConnection(link);
+            link = 0;
+        }
+    }
+
+    bool WriteFrames(NetSessionPlayer&, NetPacketWriter& packet) noexcept override {
+        return link != 0 && server.replication->WriteState(link, packet);
+    }
+
+    NetFrameOutcome OnMessage(NetSessionPlayer&, Span<const uint8> message) noexcept override {
+        if (message[0] == FillerMessageKind) {
+            return holdsMessages ? NetFrameOutcome::Retry : NetFrameOutcome::Accepted;
+        }
+
+        NetStateRequest request;
+        if (!ReadStateRequest(message, request) ||
+            request.worldEpoch != (server.desc.worldEpoch & NetWorldEpochMask)) {
+            return NetFrameOutcome::Rejected;
+        }
+
+        ++requests;
+        requested = request.object;
+        if (link != 0) {
+            server.Server().Resend(link, request.object);
+        }
+
+        return NetFrameOutcome::Accepted;
+    }
+
+    void OnMessageDelivered(NetSessionPlayer&, uint32 sequence) noexcept override {
+        if (link != 0) {
+            server.Server().OnMessageDelivered(link, sequence);
+        }
+    }
+
+    void OnPacketFate(NetSessionPlayer&, const NetPacketFate& fate) noexcept override {
+        if (link != 0) {
+            server.Server().OnPacketFate(link, fate);
+        }
+    }
+
+    NetSessionPlayer* Player() noexcept {
+        return link != 0 ? peer->session.FindPlayer(playerId) : nullptr;
+    }
+
+    // 서버 World의 frame 하나다.
+    void Step() noexcept {
+        server.Frame();
+        server.Send();
+        if (NetSessionPlayer* player = Player(); player != nullptr) {
+            SessionSender sender(player->Connection());
+            server.replication->SendLargeRecords(link, sender);
+        }
+    }
+
+    // 접속하는 것이 엔진이다.
+    ServerWorld server{{}, false, {}, WorldTypes::Engine};
+    PeerServer* peer = nullptr;
+    uint32 link = 0;
+    uint32 playerId = 0;
+    // 다시 보내 달라는 요청의 수와 마지막 것이다.
+    uint32 requests = 0;
+    NetObjectId requested{};
+    // FillerMessageKind를 받지 못한 것으로 한다. 클라이언트의 신뢰 흐름이 그 뒤로 막힌다.
+    bool holdsMessages = false;
+};
+
+// 서버 World와 그 서버에 접속하는 엔진이다. World의 메모리 함정이 엔진보다 오래 산다.
+struct Joined {
+    // 서버가 레코드에 표식을 싣는지와 합의 간격이다.
+    explicit Joined(bool guards = false, uint32 checksumInterval = 0) noexcept
+        : table(NetMode::Standalone) {
+        world.server.desc.recordGuards = guards;
+        world.server.desc.checksumInterval = checksumInterval;
+        table.Serve("Arena", 30,
+                    static_cast<uint8>((guards ? NetCheckRecordGuards : 0) |
+                                       (checksumInterval != 0 ? NetCheckStateSums : 0)));
+        world.Open(table.server);
+    }
+
+    void Step() noexcept {
+        world.Step();
+        table.Step();
+    }
+
+    template <class Done>
+    bool RunUntil(Done&& done, uint32 maxFrames = 5 * Second) noexcept {
+        for (uint32 frame = 0; frame < maxFrames && !done(); ++frame) {
+            Step();
+        }
+
+        return done();
+    }
+
+    void Join() noexcept {
+        REQUIRE(table.Start());
+        REQUIRE(table.Host().TryConnect(table.connect));
+        REQUIRE(RunUntil([&]() noexcept {
+            return table.Host().State() == NetHostState::Playing && world.link != 0;
+        }));
+    }
+
+    // 지금까지 바뀐 것이 모두 도착할 때까지 돈다.
+    bool Settle(uint32 maxFrames = 5 * Second) noexcept {
+        Step();
+        return RunUntil(
+            [&]() noexcept {
+                return world.link != 0 && world.server.Server().IsSettled(world.link);
+            },
+            maxFrames);
+    }
+
+    ObjectHandle Remote(ObjectHandle actor) noexcept {
+        const NetClientReplication* replication = table.Host().ClientReplication();
+        return replication != nullptr ? replication->Find(world.server.Find(actor))
+                                      : ObjectHandle{};
+    }
+
+    // 메뉴로 돌아왔다.
+    bool RunUntilOffline() noexcept {
+        return RunUntil([&]() noexcept { return table.Host().State() == NetHostState::Offline; });
+    }
+
+    SessionWorld world;
+    Table table;
+};
+
+} // namespace rocks::net::test::net_game

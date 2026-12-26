@@ -31,7 +31,8 @@ inline constexpr usize TryoutProgramFileBytes = 1024;
 // Tryout 시작의 Sparks 단계다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절 f-D1, 32.95절 EI6f1
 // 리뷰 S2 — 셸 접착을 셸 밖에서 시험하려고 ShellTryout에서 나눴다): 원천·목록 판정
 // (PlanSparksTryout)을 기록·알림으로 바꾸고, 목록이 있으면 `script.program_file=<목록>`을 Tryout
-// 설정 boot의 봉인 전 대입으로 넘기고, Engine Subsystem 목록에 ScriptGameSubsystem을 더한다.
+// 설정 boot의 봉인 전 대입으로 넘기고, Engine Subsystem 목록에 ScriptGameSubsystem과
+// ScriptDebugSubsystem을 더한다.
 //
 // 사용(ShellTryout::StartSession):
 //   ShellTryoutSparks sparks(allocator, scripts, known, &NotifyFunction, this);
@@ -70,7 +71,8 @@ public:
         return scripts_ ? programFile_.View() : StringView();
     }
 
-    // Scripts()면 subsystems 뒤에 ScriptGameSubsystem::Type()을 더한다. 오류는 할당 실패다.
+    // Scripts()면 subsystems 뒤에 ScriptGameSubsystem과 ScriptDebugSubsystem의 Type()을 더한다.
+    // 오류는 할당 실패다.
     Result<void> AddEngineSubsystems(Array<EngineSubsystemType>& subsystems) const noexcept;
 
 private:
