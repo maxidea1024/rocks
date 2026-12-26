@@ -969,8 +969,9 @@ TEST(PlumeCook_EmitterStateAwaken) {
     CHECK(trace.ages[4] != 0.0f);
 }
 
-// Scale Spawn Count 참(거리 판정 켬): 커브 포트 호출이 들어가 PU8 전 UnsupportedFeature 하나다
-// (subject SampleCurve, callPath는 바깥부터 EmitterRef·모듈 호출 노드 — 6.12.11).
+// Scale Spawn Count 참(거리 판정 켬): 커브 포트 호출이 들어가 PU8e3 전 PortTypeUnknown 하나다
+// (09.11.12절 — 엔진 원본의 portType이 PU8 전 이름이라 등록된 포트 타입이 아니다. subject portType
+// Curve, callPath는 바깥부터 EmitterRef·모듈 호출 노드 — 6.12.11).
 TEST(PlumeCook_EmitterStateScaleSpawnCountBlocked) {
     ModuleBench bench;
     REQUIRE(EstReady(bench));
@@ -984,8 +985,8 @@ TEST(PlumeCook_EmitterStateScaleSpawnCountBlocked) {
     CHECK(!compiled.Value().succeeded);
     const Array<PlumeCompileMessage>& messages = compiled.Value().messages;
     REQUIRE(messages.Size() == 1);
-    CHECK(messages[0].code == PlumeCompileMessageCode::UnsupportedFeature);
-    CHECK(messages[0].subject.View() == "SampleCurve");
+    CHECK(messages[0].code == PlumeCompileMessageCode::PortTypeUnknown);
+    CHECK(messages[0].subject.View() == "Curve");
     // 포트 호출은 Emitter State 그래프에 바로 있어 경로는 둘이다.
     REQUIRE(messages[0].callPath.Size() == 2);
     CHECK(messages[0].callPath[0] == system.updateEmitterRef);

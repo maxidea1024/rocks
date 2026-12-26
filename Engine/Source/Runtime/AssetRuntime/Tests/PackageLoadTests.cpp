@@ -427,8 +427,9 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 Polyte 쿠킹 경고다(Docs/Design/Polyte 3.6절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::PolyteUnreducible);
+    // 마지막 값은 Plume 쓰지 않는 포트 기본값 경고다(Polyte 경고 뒤 — Docs/Design/Plume/09-DataPorts/
+    // 09.9-Pu8cPortCook.ko.md 9.9.6절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::PlumePortDefaultUnused);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -476,5 +477,8 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteTooManyMaterials));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteTooLarge));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PolyteUnreducible));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumePortDefaultInvalid));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeUserPortParameterInvalid));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumePortDefaultUnused));
 }
 } // namespace package_load_tests_file
