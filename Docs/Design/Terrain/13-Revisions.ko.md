@@ -491,3 +491,4 @@
   - `check_polyte_level.sh`가 산맥, 칠 weight, 구멍의 세 장면을 저장하고 쿠킹해 두 경로의 화면을 견준다. 어느 길로 그렸는지는 찍은 프레임의 수(`terrainPolyteRows`, `ScreenTerrainRows`)로 증명한다. 두 실행 모두 Deferred다.
   - SandboxSource `--save-level-polyte`, `--save-level-terrain-material=<경로>`와 `SourceShowcase::Complete`, 머티리얼 `M_TerrainWeights`를 더했다.
   - 리뷰 반영: 색인의 정리는 훑다가 실패한 다음이 아니라 훑기 전에 한다(World API 밖의 파괴는 번호를 올리지 않는다). 파괴를 기다리는 메시와 Actor도 사라진 것으로 본다.
+- 개정 276(2026-12-26): 3.10.4절에 열린 결함을 적었다 — `terrain-display`의 component 경계에 배경색 픽셀 하나가 보인다. 아는 것과 할 일만 적었고 고치지 않았다.

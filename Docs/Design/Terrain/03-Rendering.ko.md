@@ -221,6 +221,10 @@ TNR1a 접점(`RenderTerrainScene`)에 지형 모듈이 heightmap과 component �
     - 네 실행 모두 둘째 프레임에 component 넷이 다 그려지고(렌더러가 거부한 desc가 있으면 빠진다) 검정 fallback heightmap이 없다.
     - 그림: 63 quad component 4 × 4 지형에 해·하늘 대기·실시간 capture sky light를 놓은 World를 그려 `TerrainWorld_<장치>.png`로 쿠킹 루트 옆(`HdriSky.png`와 같은 곳)에 쓴다. 사람이 볼 화면이고, 시험은 지형 픽셀이 단색이 아닌지만 본다.
 - 이음매 시험은 이웃 component LOD 0과 2에서 경계 틈 픽셀 0이다(렌더러 45.4절). 장면 TW의 (b)·(c)가 이것이다.
+- **열린 결함(2026-12-26에 찾음, 원인 모름).** `terrain-display` 쇼케이스를 D3D12, 1920 × 1080으로 찍으면 픽셀 (758, 758) 하나에 배경색이 보인다. LOD를 0과 3으로 고정한 component 0과 3의 경계 위다. 같은 자리에 표시 모드 대부분에서 나오고 2026-12-24의 사진에도 있다. 산맥 장면의 틈 검사는 0이다.
+  - 아는 것: 그 픽셀의 중심은 경계선에서 약 0.0002픽셀 떨어져 있다. LOD 3 쪽 경계는 정점 둘짜리 변 하나다. 두 component는 저마다의 행렬로 정점 위치를 셈한다(UE `LandscapeVertexFactory.ush:334`도 같다).
+  - 확인한 것: 두 행렬의 float 오차를 CPU에서 흉내 내면 끝점 차이가 최대 0.00025 cm이고, 1/256픽셀 격자에 맞추면 같은 점이다. 그래서 이 오차만으로는 설명되지 않는다. 흉내는 투영 행렬과 TAA jitter를 넣지 않았다.
+  - 할 일: 같은 화면에서 두 component의 경계 정점 `SV_Position`을 읽어 견주고, 원인을 고친다. 그리고 `TerrainDisplayJudge`가 지형 안쪽의 배경색 픽셀을 실패로 세게 한다. 지금 판정은 이 점을 놓친다.
 
 #### 3.10.5 시험
 
