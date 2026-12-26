@@ -7,10 +7,12 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../../.." && pwd)"
 cd "$repo"
 tool="${ROCKS_COMMANDLET:-out/dotnet-windows-commandlet-debug/bin/RocksCommandlet.exe}"
-project=Programs/Sandbox/TestContent
-src=Programs/Sandbox/TestContent/Sources/Terrain
+project=Programs/Sandbox/TestContentTerrain
+src=Programs/Sandbox/TestContentTerrain/Sources/Terrain
 run() { MSYS_NO_PATHCONV=1 "$tool" "$@" --project="$project"; }
 rm -rf "$project/Content/Terrain"
+rm -f "$project/Content/Materials/M_TerrainHoles.rasset"
+run asset-import /Game/Materials/M_TerrainHoles "Programs/Sandbox/TestContentTerrain/Sources/Materials/M_TerrainHoles.rmaterial" --asset-id=7c1f9a52-3d84-4e6b-b0a7-5e2d91c8f463
 run asset-import /Game/Terrain/T_TerrainGrass_BH "$src/T_TerrainGrass_BH.png" --compressionSettings=BC7 --asset-id=f7cca1c8-12d9-5a04-ad6f-6c33881ecebe
 run asset-import /Game/Terrain/T_TerrainGrass_NRA "$src/T_TerrainGrass_NRA.png" --compressionSettings=BC7 --srgb=false --asset-id=eccad7d2-3939-54c5-91c8-c767f3f51054
 run asset-import /Game/Terrain/T_TerrainScree_BH "$src/T_TerrainScree_BH.png" --compressionSettings=BC7 --asset-id=09efd985-6f29-5eb6-94b6-eac50dfeeafb

@@ -496,3 +496,7 @@
 - 개정 278(2026-12-26): TN15의 render target 몫을 설계했다. 에셋과 GPU 자원은 새 문서 [Render target 텍스처](../RenderTargetTexture.ko.md)이고, 지형 쪽은 그 문서 9장의 TN15r1–r3이다. 구현은 아직 없다.
 - 개정 279(2026-12-26): 렌더러 장면 TB·TE의 시험을 고쳤다(Renderer 45.2.12·45.2.14절). 두 장면은 `--renderer-self-test`에만 있고 병합 뒤 한 번도 돌리지 않아, 트렁크에서 다른 세션이 실패를 찾았다. 지형을 push하기 전에는 `--self-test`와 함께 D3D12 `--renderer-self-test` 전체를 돌린다.
 - 개정 283(2026-12-27): grass의 화면 확인을 스크립트로 정했다(6.8.7절 6). 산맥 콘텐츠에 풀과 돌의 메시, 머티리얼, `TerrainGrassType` 둘, `M_TerrainMountainGrass`를 더하고 `check_grass_level.sh`가 저장부터 쿠킹한 게임의 화면까지 돌린다. glb를 쓰는 함수는 쇼케이스와 함께 쓰도록 `Tools/Mesh/glb_writer.py`로 옮겼다. (개정 280–282는 render target 작업 브랜치에 있다.)
+- 개정 289(2026-12-27): 지형 콘텐츠를 새 프로젝트 `Programs/Sandbox/TestContentTerrain`으로 옮겼다(12.1.1절). 산맥 머티리얼이 GLES 미리보기 형식의 텍스처 16개를 넘어 `TestContent`에서는 쿠킹되지 않는다. (개정 284-288은 다른 브랜치에 있다.)
+  - 처음으로 쿠킹한 게임에서 풀과 돌, Polyte 지형의 화면을 보았다. 두 경로의 차이와 한도를 적었다(16.11절).
+  - 돌이 떠 보이는 것은 해의 첫 cascade가 넓어 그림자가 사라진 탓이었다. 산맥 장면의 해가 가까운 cascade를 좁히고 contact shadow를 쓴다. 돌은 더 깊이 묻는다(6.8.7절).
+  - `check_grass_level.sh`가 풀을 끄는 값을 고치고, 화면을 견주지 못한 때도 실패로 끝낸다. `compare_views.py`에 `--at-least`를 더했다.

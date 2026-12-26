@@ -21,7 +21,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$1"
 output="$(cd "$1" && pwd)"
 cd "$here/../../../../.."
-project=Programs/Sandbox/TestContent
+project=Programs/Sandbox/TestContentTerrain
 level=/Game/Maps/TerrainMountainGrass
 sandbox_source="${ROCKS_SANDBOX_SOURCE:-out/dotnet-windows-sandboxsource-debug/bin/SandboxSource.exe}"
 commandlet="${ROCKS_COMMANDLET:-out/dotnet-windows-commandlet-development/bin/RocksCommandlet.exe}"
@@ -65,7 +65,7 @@ for tag in Ground Middle Overview; do
   fi
 
   view "grass$suffix" "$tag"
-  view "bare$suffix" "$tag" --set=terrain.grass.enable=0
+  view "bare$suffix" "$tag" --set=terrain.grass.enable=false
 done
 
 compare() {
@@ -74,7 +74,7 @@ compare() {
 }
 
 compare
-if compare --views=Ground "$min_difference" 100 > /dev/null; then
-  echo "the ground pictures are almost the same: no grass was drawn" >&2
+if ! compare --views=Ground "--at-least=$min_difference" > /dev/null; then
+  echo "the ground pictures could not be compared or are almost the same: no grass was drawn" >&2
   exit 1
 fi

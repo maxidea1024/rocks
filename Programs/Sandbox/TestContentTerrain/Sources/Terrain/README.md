@@ -50,9 +50,9 @@ SandboxSource `--showcase terrain-mountain`이 쓰는 지면 텍스처, layer in
 ## 다시 만들기
 
 ```text
-python -I Programs/Sandbox/TestContent/Sources/Terrain/pack_textures.py <받은 원본을 둘 폴더(저장소 밖)>
-python Programs/Sandbox/TestContent/Sources/Terrain/make_terrain.py
-bash Programs/Sandbox/TestContent/Sources/Terrain/import_terrain.sh
+python -I Programs/Sandbox/TestContentTerrain/Sources/Terrain/pack_textures.py <받은 원본을 둘 폴더(저장소 밖)>
+python Programs/Sandbox/TestContentTerrain/Sources/Terrain/make_terrain.py
+bash Programs/Sandbox/TestContentTerrain/Sources/Terrain/import_terrain.sh
 ```
 
 ## 머티리얼을 다른 지형에 쓰기
