@@ -81,6 +81,17 @@ Result<void> OpenRayPass(Allocator& allocator, ShaderSet& shaders,
 bool ProbesTraceRays(const RadiaProbeInputs& inputs, const RadiaRayTracePasses& passes,
                      bool feature) noexcept;
 
+// 히트에서 다시 튕기는 광선의 규칙이다(Docs/Design/RayScene 8.4.7절). bounces가 1이면 튕기지
+// 않는다.
+struct HitPathSettings {
+    uint32 bounces = 1;
+    // 지나온 표면의 거칠기를 쌓은 값이 상한을 넘으면 그만둔다. 상한 앞의 이 폭에서 서서히 옅어진다.
+    float maxRoughness = 0.0f;
+    float roughnessFade = 1.0f;
+    // GGX 표본에서 꼬리를 자르는 비율이다.
+    float samplingBias = 0.0f;
+};
+
 // 광선 목록 하나의 추적이다.
 struct RayTraceRequest {
     const RadiaRayTracePasses& passes;
@@ -91,8 +102,9 @@ struct RayTraceRequest {
     // 목록의 간접 인자와, 목록이 담을 수 있는 광선 수다.
     GraphBuffer arguments;
     uint64 rays = 0;
-    // 히트를 그 자리에서 비추라는 설정이다(RadiaRayTracingSettings::lighting).
+    // 히트를 그 자리에서 비추라는 설정(RadiaRayLightingOf)과, 그 히트에서 다시 튕기는 규칙이다.
     bool shadesHits = false;
+    HitPathSettings paths;
 };
 
 // 목록의 광선을 추적하는 CS들을 넣는다. parameters와 constants는 거리장을 추적하는 CS의 것이다.

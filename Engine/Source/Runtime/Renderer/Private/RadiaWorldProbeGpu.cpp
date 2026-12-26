@@ -117,8 +117,9 @@ Result<void> AddWorldProbeRays(const SceneGpuFrame& frame, const RadiaRayTracePa
     const engine_compute::IndirectGroups groups{arguments, RadiaLightingArgumentsPerElement};
     const uint64 rays = uint64{tiles} * RayHitGroupSize;
     WorldProbeRecorder recorder(frame, &parameters, constants, *inputs.bindings);
-    if (!radia_trace::ShadesHits(frame, inputs, passes,
-                                 inputs.settings.rayTracing.ProbesShadeHits(), rays)) {
+    const RadiaRayLighting lighting =
+        RadiaRayLightingOf(inputs.settings.rayTracing, inputs.quality);
+    if (!radia_trace::ShadesHits(frame, inputs, passes, ProbesShadeHits(lighting), rays)) {
         recorder.Add(passes.trace, names.trace, WorldProbeRayTracePassName, ComputeGroupCount{},
                      groups);
         return recorder.Status();
@@ -145,7 +146,7 @@ Result<void> AddWorldProbeRays(const SceneGpuFrame& frame, const RadiaRayTracePa
     }
 
     if (auto lit = radia_trace::AddHitLighting(frame, inputs, streams.Value(), rays,
-                                               RayHitGroups{groups.buffer, groups.offset});
+                                               RayHitGroups{groups.buffer, groups.offset}, {});
         !lit) {
         return lit;
     }

@@ -1,6 +1,7 @@
 #include "RadiaHitLightingPasses.h"
 
 #include <Base/NumericLimits.h>
+#include <Core/Move.h>
 #include <Graphics/Device.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/InstanceCullingGpu.h>
@@ -8,6 +9,7 @@
 #include <Renderer/RadiaHitLightingGpu.h>
 #include <Renderer/RadiaSceneQuality.h>
 #include <Renderer/RectLightAtlasGpu.h>
+#include <Renderer/SkyLightGpu.h>
 #include <Renderer/VolumetricCloudGpu.h>
 #include <RendererShaders/RadiaLightingShaderParameters.h>
 #include <RendererShaders/RadiaLightingShaderParameters.shaderparams.h>
@@ -21,14 +23,16 @@ namespace rocks::render {
 namespace {
 
 TraceScopeName RadiaRayHitLightingPassName("Renderer.RadiaRayHitLighting");
+TraceScopeName RadiaRayBounceTracePassName("Renderer.RadiaRayBounceTrace");
 
 static_assert(static_cast<uint32>(RadiaHitShadows::None) == RayHitShadowsNone &&
               static_cast<uint32>(RadiaHitShadows::Center) == RayHitShadowsCenter &&
               static_cast<uint32>(RadiaHitShadows::Area) == RayHitShadowsArea);
 // 광선마다 가장 큰 칸이다. 표면도 이 크기를 넘지 않는다.
 static_assert(RaySurfaceBytes <= RayHitRecordBytes && RayHitPlaceBytes <= RayHitRecordBytes &&
-              RayHitLightBytes <= RayHitRecordBytes);
+              RayHitLightBytes <= RayHitRecordBytes && RayPathBytes <= RayHitRecordBytes);
 
+// 비추는 CS와 튕긴 광선을 쏘는 CS가 함께 쓴다. CS마다 자기가 쓰는 것만 고른다.
 graphics::PipelineBindingNames RayHitLightingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.bufferViews[0] = "forwardLight_lightData";
@@ -43,7 +47,11 @@ graphics::PipelineBindingNames RayHitLightingNames() noexcept {
     names.bufferViews[9] = RadiaPagesName;
     names.bufferViews[10] = RadiaCardPagesName;
     names.bufferViews[11] = RadiaInstancesName;
+    names.bufferViews[12] = RayPathsName;
     names.writableBuffers[0] = RayHitLightsOutputName;
+    names.writableBuffers[1] = RayPathsOutputName;
+    names.writableBuffers[2] = RayHitsOutputName;
+    names.writableBuffers[3] = RayHitPlacesOutputName;
     return names;
 }
 
@@ -51,9 +59,28 @@ graphics::PipelineBindingNames RayHitLightingNames() noexcept {
 
 Result<void> OpenRadiaHitLighting(Allocator& allocator, ShaderSet& shaders,
                                   const SharedConstantSlotTable& slots,
-                                  RadiaProbeShaderPass& out) noexcept {
-    return radia_trace::OpenRayPass<RadiaRayHitLightingParameters>(
-        allocator, shaders, slots, RadiaRayHitLightingComputeType, 0, RayHitLightingNames(), out);
+                                  RadiaHitLightingShaders& out) noexcept {
+    struct Request {
+        const shader::ShaderTypeName& type;
+        uint32 permutation;
+        RadiaProbeShaderPass& target;
+    };
+
+    RadiaHitLightingShaders opened;
+    const Request requests[] = {{RadiaRayHitLightingComputeType, 0, opened.lighting},
+                                {RadiaRayHitLightingComputeType, 1, opened.paths},
+                                {RadiaRayBounceTraceComputeType, 0, opened.bounce}};
+    for (const Request& request : requests) {
+        auto made = radia_trace::OpenRayPass<RadiaRayHitLightingParameters>(
+            allocator, shaders, slots, request.type, request.permutation, RayHitLightingNames(),
+            request.target);
+        if (!made) {
+            return made;
+        }
+    }
+
+    out = Move(opened);
+    return Result<void>::Success();
 }
 
 Result<void> UploadRadiaHitLights(RenderGraph& graph, const RadiaLights& lights,
@@ -88,7 +115,7 @@ bool ShadesHits(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
                 const RadiaRayTracePasses& passes, bool wanted, uint64 rays) noexcept {
     const RadiaHitLighting* const lighting = inputs.hitLighting;
     if (!wanted || lighting == nullptr || lighting->surfaces == nullptr ||
-        lighting->pass == nullptr || lighting->pass->shader.map == nullptr ||
+        lighting->shaders == nullptr || !lighting->shaders->IsOpen() ||
         passes.record.shader.map == nullptr || passes.resolve.shader.map == nullptr) {
         return false;
     }
@@ -126,20 +153,57 @@ Result<HitStreams> CreateHitStreams(RenderGraph& graph, uint64 rays) noexcept {
     return Result<HitStreams>::Success(streams);
 }
 
-Result<void> AddHitLighting(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
-                            const HitStreams& streams, uint64 rays,
-                            const RayHitGroups& groups) noexcept {
+namespace {
+
+// 여러 번 튕기는 광선이 단계 사이에 두는 것이다. hits와 places는 두 번째 히트부터 되풀이해 쓴다.
+struct PathStreams {
+    GraphBuffer paths;
+    GraphBuffer hits;
+    GraphBuffer places;
+};
+
+Result<PathStreams> CreatePathStreams(RenderGraph& graph, uint64 rays) noexcept {
+    struct Request {
+        GraphBuffer* target;
+        uint32 bytes;
+        const char* name;
+    };
+
+    PathStreams streams;
+    const Request requests[] = {{&streams.paths, RayPathBytes, "RadiaRayPaths"},
+                                {&streams.hits, RayHitRecordBytes, "RadiaRayBounceHits"},
+                                {&streams.places, RayHitPlaceBytes, "RadiaRayBouncePlaces"}};
+    for (const Request& request : requests) {
+        auto made = radia_lighting::CreateRawBuffer(graph, rays * (request.bytes / sizeof(uint32)),
+                                                    request.name);
+        if (!made) {
+            return Result<PathStreams>::Failure(made.Error());
+        }
+
+        *request.target = made.Value();
+    }
+
+    return Result<PathStreams>::Success(streams);
+}
+
+// 히트의 표면을 구하고, 비추는 CS와 다음 광선을 쏘는 CS가 함께 쓰는 자원을 채운다. next는 여러 번
+// 튕기지 않으면 null이다.
+Result<RadiaRayHitLightingParameters*>
+MakeHitLightingParameters(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
+                          const HitStreams& streams, const PathStreams* next, uint64 rays,
+                          const RayHitGroups& groups) noexcept {
+    using Out = Result<RadiaRayHitLightingParameters*>;
     const RadiaHitLighting& lighting = *inputs.hitLighting;
     radia_lighting::GraphViews views(frame.graph);
     const GraphBufferView hits = views.Read(streams.hits);
     if (auto made = views.Status(); !made) {
-        return made;
+        return Out::Failure(made.Error());
     }
 
     auto surfaces = lighting.surfaces->AddSurfaces(frame, hits, static_cast<uint32>(rays), groups);
     auto* const parameters = frame.graph.AllocateParameters<RadiaRayHitLightingParameters>();
     if (!surfaces || parameters == nullptr) {
-        return Result<void>::Failure(!surfaces ? surfaces.Error() : ErrorCode::OutOfMemory);
+        return Out::Failure(!surfaces ? surfaces.Error() : ErrorCode::OutOfMemory);
     }
 
     parameters->forwardLight.lightData.view = lighting.lights;
@@ -166,21 +230,100 @@ Result<void> AddHitLighting(const SceneGpuFrame& frame, const RadiaProbeInputs& 
     parameters->radiaSurfaceValues.texture = inputs.lighting.indirect;
     parameters->radiaSurfaceValues.sampler = radia_lighting::TexelSampler();
     parameters->rayHitLightsOutput.view = views.Write(streams.lights);
-    if (auto made = views.Status(); !made) {
-        return made;
+    if (next != nullptr) {
+        parameters->forwardLight.preintegratedGf.texture = lighting.preintegratedGf;
+        parameters->radiaSurfaceFinal.view = views.Read(inputs.lighting.final);
+        parameters->radiaSkyCube.texture = inputs.skyCube;
+        parameters->radiaSkyCube.sampler = SamplerOverride::Of(SkyLightCubeSampler());
+        parameters->rayPaths.view = views.Read(next->paths);
+        parameters->rayPathsOutput.view = views.Write(next->paths);
+        parameters->rayHitsOutput.view = views.Write(next->hits);
+        parameters->rayHitPlacesOutput.view = views.Write(next->places);
     }
 
+    auto made = views.Status();
+    return made ? Out::Success(parameters) : Out::Failure(made.Error());
+}
+
+RadiaRayHitLightingConstants MakeHitLightingConstants(const RadiaProbeInputs& inputs,
+                                                      const HitPathSettings& paths) noexcept {
     RadiaRayHitLightingConstants constants{};
     constants.hitLightingControl = shader::ShaderUint4{
-        lighting.lightCount, static_cast<uint32>(inputs.settings.rayTracing.hitShadows),
+        inputs.hitLighting->lightCount, static_cast<uint32>(inputs.settings.rayTracing.hitShadows),
         inputs.surface.size, 0u};
     constants.hitLightingScale = shader::ShaderFloat4{
         1.0f / RadiaCachedPreExposureOf(inputs.settings), 1.0f / RadiaColorBoostOf(inputs.quality),
-        RadiaMaxTraceDistanceOf(inputs.settings, inputs.quality), 0.0f};
-    radia_probe::Recorder<RadiaRayHitLightingParameters, RadiaRayHitLightingConstants> recorder(
-        frame, parameters, constants, *inputs.bindings);
-    recorder.Add(*lighting.pass, RayHitLightingNames(), RadiaRayHitLightingPassName,
-                 ComputeGroupCount{}, engine_compute::IndirectGroups{groups.buffer, groups.offset});
+        RadiaMaxTraceDistanceOf(inputs.settings, inputs.quality), inputs.rayScene.radius};
+    constants.hitLightingBounce = shader::ShaderFloat4{
+        paths.maxRoughness, 1.0f / paths.roughnessFade, 1.0f - paths.samplingBias, 0.0f};
+    return constants;
+}
+
+using HitLightingRecorder =
+    radia_probe::Recorder<RadiaRayHitLightingParameters, RadiaRayHitLightingConstants>;
+
+// 첫 히트부터 차례로 비추고 다음 광선을 쏜다(8.4.7절). 마지막 히트는 비추기만 한다.
+Result<void> AddHitPaths(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
+                         const HitStreams& streams, uint64 rays, const RayHitGroups& groups,
+                         const HitPathSettings& paths) noexcept {
+    auto next = CreatePathStreams(frame.graph, rays);
+    if (!next) {
+        return Result<void>::Failure(next.Error());
+    }
+
+    const RadiaHitLightingShaders& shaders = *inputs.hitLighting->shaders;
+    const graphics::PipelineBindingNames names = RayHitLightingNames();
+    const engine_compute::IndirectGroups indirect{groups.buffer, groups.offset};
+    RadiaRayHitLightingConstants constants = MakeHitLightingConstants(inputs, paths);
+    HitStreams current = streams;
+    for (uint32 bounce = 0; bounce < paths.bounces; ++bounce) {
+        const bool continues = bounce + 1 < paths.bounces;
+        auto parameters =
+            MakeHitLightingParameters(frame, inputs, current, &next.Value(), rays, groups);
+        if (!parameters) {
+            return Result<void>::Failure(parameters.Error());
+        }
+
+        constants.hitLightingControl.w =
+            (bounce == 0 ? RayPathFirst : 0u) | (continues ? RayPathContinues : 0u);
+        HitLightingRecorder recorder(frame, parameters.Value(), constants, *inputs.bindings);
+        recorder.Add(shaders.paths, names, RadiaRayHitLightingPassName, ComputeGroupCount{},
+                     indirect);
+        if (continues) {
+            recorder.Add(shaders.bounce, names, RadiaRayBounceTracePassName, ComputeGroupCount{},
+                         indirect);
+        }
+
+        if (auto added = recorder.Status(); !added) {
+            return added;
+        }
+
+        current.hits = next.Value().hits;
+        current.places = next.Value().places;
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> AddHitLighting(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
+                            const HitStreams& streams, uint64 rays, const RayHitGroups& groups,
+                            const HitPathSettings& paths) noexcept {
+    if (paths.bounces > 1) {
+        return AddHitPaths(frame, inputs, streams, rays, groups, paths);
+    }
+
+    auto parameters = MakeHitLightingParameters(frame, inputs, streams, nullptr, rays, groups);
+    if (!parameters) {
+        return Result<void>::Failure(parameters.Error());
+    }
+
+    HitLightingRecorder recorder(frame, parameters.Value(), MakeHitLightingConstants(inputs, paths),
+                                 *inputs.bindings);
+    recorder.Add(inputs.hitLighting->shaders->lighting, RayHitLightingNames(),
+                 RadiaRayHitLightingPassName, ComputeGroupCount{},
+                 engine_compute::IndirectGroups{groups.buffer, groups.offset});
     return recorder.Status();
 }
 

@@ -3286,7 +3286,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     rayScenes_.SetShaders(RaySceneShaders{});
     raySceneVisualize_ = RaySceneVisualizeShaders{};
     rayHitGather_ = RayHitGatherShaders{};
-    radiaHitLighting_ = RadiaProbeShaderPass{};
+    radiaHitLighting_ = RadiaHitLightingShaders{};
     rayShadow_ = RayShadowShaders{};
     radiaScenes_.SetShaders(RadiaSceneShaders{});
     radiaSurfaces_.SetShaders(RadiaSurfaceShaders{});
@@ -12955,7 +12955,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             RadiaHitLighting hitLighting;
             if (rays != nullptr) {
                 hitLighting.surfaces = &hitSurfaces;
-                hitLighting.pass = &radiaHitLighting_;
+                hitLighting.shaders = &radiaHitLighting_;
+                hitLighting.preintegratedGf = sky.preintegratedGf;
                 hitLighting.lightProfileAtlas = sky.lightProfileAtlas;
                 hitLighting.rectLightAtlas = rectLightAtlas;
                 if (auto sampled = sampledCloudShadowMaps(hitLighting.cloudShadowMaps); !sampled) {

@@ -3899,7 +3899,7 @@ private:
     bool raySceneVisualizeReported_ = false;
     // Radia의 광선이 맞은 자리를 비추는 셰이더(8.4절)와, 광선이 버퍼에 다 담기지 않음을
     // 알렸는가(한 번)다.
-    RadiaProbeShaderPass radiaHitLighting_;
+    RadiaHitLightingShaders radiaHitLighting_;
     bool radiaHitRaysOverLimitReported_ = false;
     // 광선 추적 그림자의 셰이더다(Docs/Design/RayScene 7장).
     RayShadowShaders rayShadow_;

@@ -268,7 +268,7 @@ Result<void> AddRayTracePasses(const SceneGpuFrame& frame, const RadiaProbeInput
     }
 
     if (auto lit = AddHitLighting(frame, inputs, streams.Value(), request.rays,
-                                  RayHitGroups{groups.buffer, groups.offset});
+                                  RayHitGroups{groups.buffer, groups.offset}, request.paths);
         !lit) {
         return lit;
     }

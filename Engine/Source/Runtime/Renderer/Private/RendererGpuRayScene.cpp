@@ -80,7 +80,7 @@ void RendererGpu::OpenRayScene(ShaderSet& shaders, const SharedConstantSlotTable
     RayHitGatherShaders gather;
     ReportRaySceneOpen(OpenRayHitGather(*allocator_, shaders, gather), "ray hit");
     rayHitGather_ = Move(gather);
-    RadiaProbeShaderPass hitLighting;
+    RadiaHitLightingShaders hitLighting;
     ReportRaySceneOpen(OpenRadiaHitLighting(*allocator_, shaders, slots, hitLighting),
                        "Radia ray hit lighting");
     radiaHitLighting_ = Move(hitLighting);

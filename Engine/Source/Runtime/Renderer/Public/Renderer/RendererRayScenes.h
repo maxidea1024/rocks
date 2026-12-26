@@ -74,8 +74,10 @@ public:
     bool ViewTracesRays(const ViewDesc& view) const noexcept;
 
     // 이 방식으로 그리는 view의 Radia가 히트를 그 자리에서 비추는가다(8.4절).
-    bool ShadesRadiaHits(const IndirectLightingResolution& methods) const noexcept {
-        return CanTrace() && caps_.hitMaterials && render::ShadesRadiaHits(methods, radia_);
+    bool ShadesRadiaHits(const IndirectLightingResolution& methods,
+                         const PostRadiaSettings& quality) const noexcept {
+        return CanTrace() && caps_.hitMaterials &&
+               render::ShadesRadiaHits(methods, radia_, quality);
     }
 
     // view가 광선이 맞은 자리에서 머티리얼을 평가하는가다(8.3절).

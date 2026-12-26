@@ -84,10 +84,11 @@ void FillHitStreams(const HitStreams& streams, radia_lighting::GraphViews& views
     out.rayHitPlacesOutput.view = views.Write(streams.places);
 }
 
-// 적힌 히트의 표면을 구하고 비춘다. groups는 광선을 쏜 CS의 간접 인자다. 오류:
+// 적힌 히트의 표면을 구하고 비춘다. groups는 광선을 쏜 CS의 간접 인자다. paths가 여러 번 튕기라고
+// 하면 매끈한 히트에서 광선을 더 쏘아 그 빛까지 streams.lights에 더한다. 오류:
 // 할당·파이프라인·그래프 실패.
 Result<void> AddHitLighting(const SceneGpuFrame& frame, const RadiaProbeInputs& inputs,
-                            const HitStreams& streams, uint64 rays,
-                            const RayHitGroups& groups) noexcept;
+                            const HitStreams& streams, uint64 rays, const RayHitGroups& groups,
+                            const HitPathSettings& paths) noexcept;
 
 } // namespace rocks::render::radia_trace

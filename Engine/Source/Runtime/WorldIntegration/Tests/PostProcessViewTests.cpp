@@ -289,6 +289,20 @@ TEST(PostProcessView_EveryOverrideIsCopied) {
     CHECK(post.pathTracingSamplesPerPixel == initial.pathTracingSamplesPerPixel);
 }
 
+TEST(PostProcessView_CopiesTheRayTracedReflectionSettings) {
+    rocks::PostProcessSettings settings;
+    settings.radiaRayLightingMode = rocks::RadiaRayLightingMode::HitLighting;
+    settings.radiaReflectionMaxBounces = 3;
+    rocks::render::PostSettings post;
+    CHECK(rocks::ApplyPostProcessToView(settings, post).applied == 0u);
+    CHECK(post.radia == rocks::render::PostRadiaSettings{});
+    settings.overrideRadiaRayLightingMode = true;
+    settings.overrideRadiaReflectionMaxBounces = true;
+    CHECK(rocks::ApplyPostProcessToView(settings, post).applied == 2u);
+    CHECK(post.radia.rayLighting == rocks::render::RadiaRayLightingMode::HitLighting);
+    CHECK(post.radia.reflectionMaxBounces == 3u);
+}
+
 // 렌더러가 거부하는 값은 받는 가장 가까운 값이 된다(Docs/Design/Renderer 51.9.2절).
 TEST(PostProcessView_ValuesOutsideTheRendererRangeAreClamped) {
     rocks::PostProcessSettings settings;

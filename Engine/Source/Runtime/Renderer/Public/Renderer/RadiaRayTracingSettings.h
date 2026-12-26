@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <RenderData/PostRadiaSettings.h>
 #include <Renderer/IndirectLighting.h>
 
 namespace rocks::render {
@@ -57,26 +58,32 @@ struct RadiaRayTracingSettings {
     // …HardwareRayTracing.EndBias).
     float shadowBias = 1.0f;
     float shadowEndBias = 1.0f;
-    // 히트의 빛과 그 그림자다. 쿠킹한 프로젝트 셰이더에 히트의 머티리얼이 없으면 lighting은
-    // SurfaceCache로 본다.
+    // 히트의 빛과 그 그림자다. view의 설정(PostRadiaSettings::rayLighting)이 lighting을 바꿀 수
+    // 있으므로 값을 직접 보지 말고 RadiaRayLightingOf를 부른다. 쿠킹한 프로젝트 셰이더에 히트의
+    // 머티리얼이 없으면 lighting은 SurfaceCache로 본다.
     RadiaRayLighting lighting = RadiaRayLighting::SurfaceCache;
     RadiaHitShadows hitShadows = RadiaHitShadows::Area;
-
-    // 화면 probe와 world probe가, 반사가 히트를 그 자리에서 비추는가다.
-    constexpr bool ProbesShadeHits() const noexcept {
-        return lighting == RadiaRayLighting::HitLighting;
-    }
-
-    constexpr bool ReflectionsShadeHits() const noexcept {
-        return lighting != RadiaRayLighting::SurfaceCache;
-    }
 
     bool operator==(const RadiaRayTracingSettings&) const noexcept = default;
 };
 
-// 이 방식으로 그리는 view의 Radia가 히트를 그 자리에서 비추는가다(8.4.5절). 장치와 쿠킹은 보지
-// 않는다.
+// view가 쓰는 히트의 조명 방식이다. view의 요청이 Default가 아니면 그것이 먼저다(8.4.8절).
+ROCKS_RENDERER_API RadiaRayLighting RadiaRayLightingOf(const RadiaRayTracingSettings& settings,
+                                                       const PostRadiaSettings& view) noexcept;
+
+// 그 방식에서 화면 probe와 world probe가, 반사가 히트를 그 자리에서 비추는가다.
+constexpr bool ProbesShadeHits(RadiaRayLighting lighting) noexcept {
+    return lighting == RadiaRayLighting::HitLighting;
+}
+
+constexpr bool ReflectionsShadeHits(RadiaRayLighting lighting) noexcept {
+    return lighting != RadiaRayLighting::SurfaceCache;
+}
+
+// 이 방식으로 그리는 view의 Radia가 히트를 그 자리에서 비추는가다(8.4.5절). quality는 view의
+// 설정(PostSettings::radia)이다. 장치와 쿠킹은 보지 않는다.
 ROCKS_RENDERER_API bool ShadesRadiaHits(const IndirectLightingResolution& methods,
-                                        const RadiaRayTracingSettings& settings) noexcept;
+                                        const RadiaRayTracingSettings& settings,
+                                        const PostRadiaSettings& quality) noexcept;
 
 } // namespace rocks::render

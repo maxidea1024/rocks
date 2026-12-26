@@ -296,6 +296,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "indirect lighting color or intensity is not finite";
     }
 
+    if (static_cast<uint8>(desc.post.radia.rayLighting) > LastRadiaRayLightingMode) {
+        return "unknown Radia ray lighting mode";
+    }
+
     if (!IsFiniteRadiaSettings(desc.post.radia)) {
         return "a Radia setting is not finite";
     }

@@ -17,7 +17,7 @@
 // 사용 예:
 //   RadiaHitLighting lighting;
 //   lighting.surfaces = &surfaces;   // RayHitSurfaceSource
-//   lighting.pass = &pass;           // OpenRadiaHitLighting
+//   lighting.shaders = &shaders;     // OpenRadiaHitLighting
 //   UploadRadiaHitLights(graph, lights, lighting);
 //   ... // atlas와 구름 그림자
 //   inputs.hitLighting = &lighting;  // RadiaProbeInputs
@@ -41,15 +41,31 @@ protected:
     ~RayHitSurfaceSource() = default;
 };
 
+// 열린 CS들이다. 엔진 집합에 없거나 장치가 받지 않으면 닫혀 있다.
+struct RadiaHitLightingShaders {
+    // 한 번만 튕기는 광선의 히트를 비춘다.
+    RadiaProbeShaderPass lighting;
+    // 여러 번 튕기는 반사의 히트를 비추고 다음 광선을 고르는 것과, 그 광선을 쏘는 것이다(8.4.7절).
+    RadiaProbeShaderPass paths;
+    RadiaProbeShaderPass bounce;
+
+    bool IsOpen() const noexcept {
+        return lighting.shader.map != nullptr && paths.shader.map != nullptr &&
+               bounce.shader.map != nullptr;
+    }
+};
+
 // view 하나의 것이다. pass를 넣는 동안만 읽는다.
 struct RadiaHitLighting {
     RayHitSurfaceSource* surfaces = nullptr;
-    const RadiaProbeShaderPass* pass = nullptr;
+    const RadiaHitLightingShaders* shaders = nullptr;
     // 모은 광원의 자료와 그 수다(RadiaLightUse::RayHits).
     GraphBufferView lights;
     uint32 lightCount = 0;
     GraphTexture lightProfileAtlas;
     GraphTexture rectLightAtlas;
+    // 다음 광선의 무게를 정하는 표다. 여러 번 튕기는 반사가 있으면 필요하다.
+    GraphTexture preintegratedGf;
     // 없는 광원은 1×1 검정이다.
     GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
 };
@@ -58,7 +74,7 @@ struct RadiaHitLighting {
 // 오류: 자원 map 오류.
 ROCKS_RENDERER_API Result<void> OpenRadiaHitLighting(Allocator& allocator, ShaderSet& shaders,
                                                      const SharedConstantSlotTable& slots,
-                                                     RadiaProbeShaderPass& out) noexcept;
+                                                     RadiaHitLightingShaders& out) noexcept;
 
 // 광원의 자료를 올려 out.lights와 out.lightCount에 둔다. 광원이 없어도 버퍼는 있다. 오류: 할당
 // 실패.

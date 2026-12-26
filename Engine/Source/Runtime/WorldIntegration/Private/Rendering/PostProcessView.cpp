@@ -108,6 +108,14 @@ static_assert(SamePostProcessEnumerator(ReflectionMethod::ScreenSpace,
 static_assert(SamePostProcessEnumerator(ReflectionMethod::Radia, render::ReflectionMethod::Radia));
 static_assert(SamePostProcessEnumerator(ReflectionMethod::RayTraced,
                                         render::ReflectionMethod::RayTraced));
+static_assert(SamePostProcessEnumerator(RadiaRayLightingMode::Default,
+                                        render::RadiaRayLightingMode::Default));
+static_assert(SamePostProcessEnumerator(RadiaRayLightingMode::SurfaceCache,
+                                        render::RadiaRayLightingMode::SurfaceCache));
+static_assert(SamePostProcessEnumerator(RadiaRayLightingMode::HitLightingForReflections,
+                                        render::RadiaRayLightingMode::HitLightingForReflections));
+static_assert(SamePostProcessEnumerator(RadiaRayLightingMode::HitLighting,
+                                        render::RadiaRayLightingMode::HitLighting));
 
 } // namespace
 
@@ -373,6 +381,8 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
                  post.indirectLightingColor);
     counter.Copy(s.overrideIndirectLightingIntensity, s.indirectLightingIntensity,
                  post.indirectLightingIntensity);
+    counter.CopyEnum(s.overrideRadiaRayLightingMode, s.radiaRayLightingMode,
+                     post.radia.rayLighting);
     counter.Copy(s.overrideRadiaSceneLightingQuality, s.radiaSceneLightingQuality,
                  post.radia.sceneLightingQuality);
     counter.Copy(s.overrideRadiaSceneDetail, s.radiaSceneDetail, post.radia.sceneDetail);
@@ -407,6 +417,8 @@ PostProcessViewApply ApplyPostProcessToView(const PostProcessSettings& settings,
                  post.radia.reflectionScreenTraces);
     counter.Copy(s.overrideRadiaReflectionMaxRoughness, s.radiaReflectionMaxRoughness,
                  post.radia.reflectionMaxRoughness);
+    counter.Copy(s.overrideRadiaReflectionMaxBounces,
+                 static_cast<uint32>(s.radiaReflectionMaxBounces), post.radia.reflectionMaxBounces);
     counter.Copy(s.overrideRadiaReflectionFrontLayer, s.radiaReflectionFrontLayer,
                  post.radia.reflectionFrontLayer);
     counter.Copy(s.overrideScreenSpaceReflectionIntensity, s.screenSpaceReflectionIntensity,

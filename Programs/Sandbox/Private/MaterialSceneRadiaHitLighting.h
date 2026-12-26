@@ -13,7 +13,9 @@
 // 장면 RI(히트에서 조명 — Docs/Design/RayScene 8.4절)다. 카메라 앞의 거울이 카메라 뒤의 표면들을
 // 비춘다. 거울 건너편에 대칭으로 놓은 카메라로 같은 표면을 래스터로 그리면 반사와 같은 그림이
 // 나온다(좌우만 뒤집힌다). 추적한 반사의 층을 그 그림과 픽셀마다 견준다. 벽의 표면들은 카드가
-// 없어 surface cache로는 검정이다. 장치가 광선을 쏘지 못하면 그리지 않는다.
+// 없어 surface cache로는 검정이다. 위쪽의 둘째 거울은 첫 거울과 마주 본다. 그것을 보면 벽이 두 번
+// 비치므로, 두 번 튕기는 반사(8.4.7절)를 두 거울에 대칭으로 옮긴 카메라의 래스터와 견준다. 장치가
+// 광선을 쏘지 못하면 그리지 않는다.
 namespace sandbox {
 
 inline constexpr rocks::render::RenderSceneId RadiaHitLightingSceneId{83, 1, 0};
@@ -31,10 +33,12 @@ enum class RadiaHitLightingObject : rocks::uint8 {
     Subsurface,
     Unlit,
     TwoSided,
-    Foliage
+    Foliage,
+    // 첫 거울과 마주 보는 거울(M_SsrMirror)이다. 앞의 그림들에는 보이지 않는다.
+    SecondMirror
 };
 
-inline constexpr rocks::uint32 RadiaHitLightingObjects = 8;
+inline constexpr rocks::uint32 RadiaHitLightingObjects = 9;
 inline constexpr rocks::uint32 RadiaHitLightingLights = 4;
 
 // 견주는 그림이다. 순서대로 그린다.
@@ -46,10 +50,15 @@ enum class RadiaHitLightingImage : rocks::uint8 {
     SurfaceCache,
     AreaShadows,
     CenterShadows,
-    NoShadows
+    NoShadows,
+    // 둘째 거울을 보는 카메라를 두 거울에 대칭으로 옮긴 래스터와, 한 번·두 번 튕기는 반사다. 앞의
+    // 것은 CVar가, 뒤의 것은 view의 설정이 히트에서 조명을 켠다(8.4.8절).
+    BouncedRaster,
+    OneBounce,
+    TwoBounces
 };
 
-inline constexpr rocks::uint32 RadiaHitLightingImages = 6;
+inline constexpr rocks::uint32 RadiaHitLightingImages = 9;
 
 struct RadiaHitLightingStep {
     RadiaHitLightingImage image = RadiaHitLightingImage::OpenRaster;
@@ -57,7 +66,12 @@ struct RadiaHitLightingStep {
     bool reads = false;
 
     constexpr bool IsRaster() const noexcept {
-        return image <= RadiaHitLightingImage::ShadowRaster;
+        return image <= RadiaHitLightingImage::ShadowRaster ||
+               image == RadiaHitLightingImage::BouncedRaster;
+    }
+
+    constexpr bool LooksAtSecondMirror() const noexcept {
+        return image >= RadiaHitLightingImage::BouncedRaster;
     }
 
     constexpr bool CastsShadows() const noexcept {

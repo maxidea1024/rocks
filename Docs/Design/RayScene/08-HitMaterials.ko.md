@@ -169,11 +169,42 @@ UE `CalculateLightingAtHit`(`LumenHardwareRayTracingCommon.ush`)와 같은 식�
 | `HitLighting.DirectLighting` 0 | 없다. 직접광 없이 쓰려면 `lighting_mode` 0을 고른다 | UE의 성능 시험용 손잡이 |
 | `HitLighting.Skylight`, `ReflectionCaptures` | 없다. 하늘빛은 surface cache의 간접광에 이미 있다. UE의 기본도 GI와 함께 쓸 때는 끔이다 | GI 없이 반사만 쓰는 방식(UE standalone)이 생기면 더한다 |
 | `HitLighting.ForceOpaque`, `ShadowTranslucencyMode` | 없다. 마스크는 불투명도 테이블이 늘 본다 | 8.2절 |
-| 반사가 튕기는 횟수 | 한 번이다. UE의 기본도 1이다 | RT7e |
 
-### 8.4.7 단계 나누기
+### 8.4.7 여러 번 튕기는 반사(RT7e, RYD53)
 
-RT7c는 위의 모두다. 다음 둘은 RT7e로 한다: 반사가 여러 번 튕기는 것(UE `LumenMaxReflectionBounces`), view의 설정으로 `lighting_mode`를 바꾸는 것(UE `LumenRayLightingMode`).
+거울에 비친 거울처럼, 맞은 표면이 매끈하면 그 자리에서 반사 광선을 한 번 더 쏜다(UE `LumenHardwareRayTracingCommon.ush`의 반사 되풀이). 히트에서 조명을 쓰는 반사만 한다. surface cache를 읽는 반사와 화면 probe, world probe는 한 번이다.
+
+- **횟수**: `PostRadiaSettings::reflectionMaxBounces`(기본 1, 1–8, UE `LumenMaxReflectionBounces`)다. 1은 반사 광선 하나다. `render.radia.reflection.max_bounces`(기본 0, 0–64)가 0보다 크면 그 값을 쓴다.
+- **다음 광선을 쏘는가**: 경로의 거칠기를 `1 − (1 − 경로)(1 − 표면)`으로 쌓고, 화면의 반사가 옅어지는 식(Renderer 37.5o절 5.1, `saturate((상한 − 거칠기) ÷ 폭)`)에 넣은 값이 비율 `a`다. `a`가 0이거나 마지막 횟수면 끝난다. 표면의 간접광 가운데 거친 반사(0.45 × F0)는 `1 − a`만 더한다.
+- **다음 광선**: 보이는 GGX 미세면을 골라 반사한다(화면의 반사와 같은 함수, 꼬리 자르기 `sampling_bias`도 같다). 난수는 맞은 자리와 프레임으로 정한다. 시작은 그림자 광선처럼 면 법선 쪽으로 띄우고(8.4.4절), 거리는 다시 최대 추적 거리다. 자기 표면 건너뛰기는 첫 광선만 한다.
+- **무게**: 경로의 무게에 `a × EnvBRDF(F0, 거칠기, N·V)`(PreintegratedGF 표)를 곱한다. 빛은 `Σ 무게 × 그 자리의 빛`이다.
+- **빗나가면** 하늘을 무게만큼 더한다. 첫 광선이 빗나간 것은 지금처럼 기능이 처리한다. 뒷면(한 면만 있는 구획)에 맞으면 끝난다. 표면이 "없음"이면 surface cache의 최종 조명을 무게만큼 더하고 끝난다.
+- 거리, 법선, 되먹임, 화면에 보이는 히트는 첫 히트의 것이다. 빛의 상한은 합에 건다.
+
+pass의 차례다. 광선 번호와 간접 인자는 첫 추적의 것을 그대로 쓴다. 끝난 광선의 thread는 바로 돌아간다.
+
+| 순서 | pass | 읽는 것 → 쓰는 것 |
+| --- | --- | --- |
+| 1 | `Record`(8.4.2절의 1) | 광선 목록 → 히트, 자리 |
+| 2 | 모으기와 머티리얼 평가 | 히트 → 표면 |
+| 3 | `RadiaRayHitLightingCompute`, 퍼뮤테이션 `RADIA_RAY_PATHS` | 히트, 자리, 표면 → 빛(더하기), 경로 |
+| 4 | `RadiaRayBounceTraceCompute` | 경로 → 다음 히트, 다음 자리, 빛(하늘) |
+| 5 | 2–4를 남은 횟수만큼. 마지막은 3에서 끝난다 | 다음 히트와 자리는 버퍼 한 벌을 되풀이해 쓴다 |
+| 6 | `Resolve`(8.4.2절의 4) | 첫 히트, 첫 자리, 빛 → 반사 |
+
+경로는 32 byte다(`RayTracing/RayPath.rsh`): 시작(카메라에 상대적인 world, cm)과 방향(16 + 16 bit), 무게와 경로의 거칠기(half 넷), 광선의 폭과 1 cm마다 넓어지는 폭(half 둘), "이어짐" flag. 폭은 텍스처의 mip을 정한다(8.3.3절). 첫 히트의 폭에서 넓어지는 정도를 되구하고, 튕길 때마다 고른 방향의 pdf가 맡는 원뿔을 더한다.
+
+### 8.4.8 view마다의 조명 방식(RT7e)
+
+`PostRadiaSettings::rayLighting`(`RadiaRayLightingMode`: `Default`, `SurfaceCache`, `HitLightingForReflections`, `HitLighting`, UE `LumenRayLightingMode`)이 `Default`가 아니면 그 view는 `lighting_mode` 대신 이 값을 쓴다. 히트를 평가하는 view를 고르는 것(`ViewShadesRayHits`, `ShadesRadiaHits`)과 기능마다의 판단이 같은 함수(`RadiaRayLightingOf`)를 부른다. World의 후처리 필드는 `radiaRayLightingMode`와 `radiaReflectionMaxBounces`다.
+
+### 8.4.9 RT7e에서 UE와 다른 점
+
+| 이름 | 내용 | 이유 |
+| --- | --- | --- |
+| 무게의 `a` | 옅어지는 구간에서 다음 광선의 무게에 `a`를 곱한다. UE의 반사는 곱하지 않아 거친 반사 `1 − a`와 겹쳐 밝다. UE의 광선 추적 반투명(`RayTracedTranslucency.usf`)은 곱한다 | 에너지를 지킨다 |
+| 끝난 광선 | 간접 인자를 줄이지 않고 빈 thread로 부른다 | 묶어 줄이는 것은 비용의 일이다(RT8) |
+| 굴절 | 없다(UE `LumenMaxRefractionBounces`) | 광선 추적 반투명의 것이다. Rocks에는 아직 그 방식이 없다 |
 
 ## 8.5 시험
 
@@ -199,3 +230,8 @@ RT7c는 위의 모두다. 다음 둘은 RT7e로 한다: 반사가 여러 번 튕
 - **단위(EngineTests)**: 설정의 범위와 넘김, 어느 view가 히트를 평가하는가(방식 셋 × GI와 반사 × 쿠킹), 기능마다 히트를 비추는가, 광원 모으기(반사만 있는 광원), 광원마다의 상수, 버퍼 상한을 넘은 기능이 surface cache로 돌아감, pass의 차례와 퍼뮤테이션.
 - **장면(Sandbox 장면 RI, `MaterialSceneRadiaHitLighting.h`)**: 카메라 앞의 거울이 카메라 뒤의 표면을 비춘다. 비친 표면은 DefaultLit(거친 금속이 섞인 확산), Subsurface, 양면 잎, 뒤에서 보는 양면, Unlit 사각형과 cube 하나이고, 광원은 방향광, 점, 스폿, 잎 뒤의 점이다. 거울 건너편에 대칭으로 놓은 카메라로 같은 표면을 래스터로 그리면 좌우만 뒤집힌 같은 그림이 나온다. 추적한 반사의 층을 그 그림과 픽셀마다 견준다. radiosity를 끄고 하늘이 없어 간접광은 0이다. 둘레가 고르지 않은 픽셀(그림자의 경계)은 뺀다. 그림자 방식 2와 1은 그림자가 있는 래스터와, 0은 그림자가 없는 래스터와 같아야 한다. `lighting_mode` 0에서는 카드가 없는 사각형이 검정이고 카드가 있는 cube만 빛난다.
 - **GI**: 장면 RG(Renderer 37.5m절)의 광선 추적 단계를 `lighting_mode` 1로 한 번 더 그려 CPU 경로 추적과 같은 허용치로 견준다. 히트의 직접광과 카드의 간접광을 더한 것이 카드의 최종 조명과 같은 답에 닿아야 한다.
+
+### 8.5.4 RT7e
+
+- **단위(EngineTests)**: 횟수의 범위와 CVar가 view를 이김, view의 조명 방식이 CVar를 이김(히트를 평가하는 view와 기능마다의 판단 모두), World 필드의 넘김, 횟수마다의 pass 수와 차례, 횟수가 1이면 RT7c와 같은 pass.
+- **장면(Sandbox 장면 RI의 뒤 세 그림)**: 카메라 앞의 거울이 카메라 뒤의 거울을 비추고 그 안에 벽이 보인다. 두 거울이 나란하므로 두 번 대칭으로 옮긴 카메라의 래스터와 뒤집힘 없이 같은 그림이다. 거울의 반사율(0.9)을 곱해 픽셀마다 견준다. 횟수 1에서는 같은 픽셀이 검정이다. 횟수 2의 그림은 CVar를 surface cache로 두고 view의 방식으로 히트에서 비추게 한다.

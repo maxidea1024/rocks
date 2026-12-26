@@ -3838,6 +3838,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &radia::RadiosityRayTraceComputeDesc,
     &radia::WorldProbeRayTraceComputeDesc,
     &radia::RayHitLightingComputeDesc,
+    &radia::RayBounceTraceComputeDesc,
     &radia::TranslucencyRayTraceComputeDesc,
     &radia::WorldProbeMarkComputeDesc,
     &radia::WorldProbeReuseComputeDesc,

@@ -334,6 +334,7 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.radia.reflection.enabled", "false"));
     REQUIRE(Assign(context, "render.radia.reflection.downsample", "2"));
     REQUIRE(Assign(context, "render.radia.reflection.max_roughness", "0.3"));
+    REQUIRE(Assign(context, "render.radia.reflection.max_bounces", "3"));
     REQUIRE(Assign(context, "render.radia.reflection.foliage_max_roughness", "0.2"));
     REQUIRE(Assign(context, "render.radia.reflection.roughness_fade", "0.2"));
     REQUIRE(Assign(context, "render.radia.reflection.sampling_bias", "0.3"));
@@ -511,8 +512,9 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
         false, 3, 1000.0f, 1.5f, 32, 64, 16, 50, 4, 2.0f, 3000.0f, false, 15.0f, true};
     radia.occlusion = render::RadiaOcclusionSettings{false, 1, 4, 5, 0.5f, 2.0f, 3.0f};
     radia.reflection = render::RadiaReflectionSettings{
-        false, 2, 0.3f, 0.2f,  0.2f, 0.3f, 20.0f, false, 30,   0.01f, 0.02f, false, false, 1000.0f,
-        false, 6, 4.0f, false, 8,    2.0f, 0.05f, false, 6.0f, 7,     false, true,  false};
+        false, 2,     0.3f,  3,     0.2f,    0.2f,  0.3f, 20.0f, false, 30,
+        0.01f, 0.02f, false, false, 1000.0f, false, 6,    4.0f,  false, 8,
+        2.0f,  0.05f, false, 6.0f,  7,       false, true, false};
     radia.rayTracing =
         render::RadiaRayTracingSettings{false,
                                         false,

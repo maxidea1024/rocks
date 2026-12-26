@@ -599,13 +599,15 @@ Result<void> AddRadiaRemainingTrace(const SceneGpuFrame& frame, const RadiaProbe
                                     const RadiaProbeConstants& constants) noexcept {
     const RadiaRayTracingSettings& rayTracing = inputs.settings.rayTracing;
     if (radia_trace::ProbesTraceRays(inputs, shaders.rayTrace, rayTracing.probes)) {
-        const radia_trace::RayTraceRequest request{shaders.rayTrace,
-                                                   RadiaProbeRayTracePassName,
-                                                   RadiaProbeRayRecordPassName,
-                                                   RadiaProbeRayResolvePassName,
-                                                   work.remainingArguments,
-                                                   inputs.layout.MaxRays(),
-                                                   rayTracing.ProbesShadeHits()};
+        const radia_trace::RayTraceRequest request{
+            shaders.rayTrace,
+            RadiaProbeRayTracePassName,
+            RadiaProbeRayRecordPassName,
+            RadiaProbeRayResolvePassName,
+            work.remainingArguments,
+            inputs.layout.MaxRays(),
+            ProbesShadeHits(RadiaRayLightingOf(rayTracing, inputs.quality)),
+            {}};
         return radia_trace::AddRayTracePasses(frame, inputs, parameters, constants, request);
     }
 

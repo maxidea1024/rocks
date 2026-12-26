@@ -15184,9 +15184,9 @@ void RunRadiaHitLightingScene(graphics::Device& device, Allocator& allocator,
     meshAdds[0].desc.cards = &cards.desc;
     meshAdds[0].desc.distanceField = &field.storage.desc;
     constexpr TestMaterial Materials[RadiaHitLightingObjects] = {
-        TestMaterial::SsrMirror,   TestMaterial::LitConstant,    TestMaterial::LitConstant,
-        TestMaterial::LitConstant, TestMaterial::Subsurface,     TestMaterial::UnlitConstant,
-        TestMaterial::LitTwoSided, TestMaterial::TwoSidedFoliage};
+        TestMaterial::SsrMirror,   TestMaterial::LitConstant,     TestMaterial::LitConstant,
+        TestMaterial::LitConstant, TestMaterial::Subsurface,      TestMaterial::UnlitConstant,
+        TestMaterial::LitTwoSided, TestMaterial::TwoSidedFoliage, TestMaterial::SsrMirror};
     render::RenderMaterialId materials[RadiaHitLightingObjects];
     render::RenderInstanceAdd objects[RadiaHitLightingObjects];
     for (uint32 index = 0; index < RadiaHitLightingObjects; ++index) {

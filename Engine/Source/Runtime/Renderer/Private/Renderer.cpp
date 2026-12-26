@@ -2886,8 +2886,9 @@ Result<void> Renderer::BuildRayHitLighting(const RenderScene& scene) noexcept {
     for (usize index = 0; index < viewCount_; ++index) {
         RenderViewResult& result = views_[index];
         result.rayHitLights.Clear();
-        result.shadesRayHits = !result.reflectionCapture && !result.skyLightCapture &&
-                               rayScenes_.ShadesRadiaHits(result.view.indirectLighting);
+        result.shadesRayHits =
+            !result.reflectionCapture && !result.skyLightCapture &&
+            rayScenes_.ShadesRadiaHits(result.view.indirectLighting, result.view.post.radia);
         if (!result.shadesRayHits) {
             continue;
         }

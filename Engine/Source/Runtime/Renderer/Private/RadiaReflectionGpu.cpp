@@ -307,6 +307,17 @@ RadiaProbeConstants MakeReflectionScreenConstants(const RadiaReflectionInputs& i
     return constants;
 }
 
+// 히트에서 다시 튕기는 규칙이다. 화면의 반사와 같은 값을 쓴다.
+radia_trace::HitPathSettings RadiaReflectionPaths(const RadiaReflectionSettings& settings,
+                                                  const RadiaReflectionLayout& layout) noexcept {
+    radia_trace::HitPathSettings paths;
+    paths.bounces = layout.bounces;
+    paths.maxRoughness = layout.maxRoughness;
+    paths.roughnessFade = math::Max(settings.roughnessFade, RadiaReflectionMinFade);
+    paths.samplingBias = math::Clamp(settings.samplingBias, 0.0f, 1.0f);
+    return paths;
+}
+
 Result<void> AddRadiaReflectionDispatches(const SceneGpuFrame& frame,
                                           const RadiaReflectionShaders& shaders,
                                           const RadiaLightingShaders& lighting,
@@ -393,7 +404,9 @@ Result<void> AddRadiaReflectionDispatches(const SceneGpuFrame& frame,
             RadiaReflectionRayResolvePassName,
             work.remainingArguments,
             layout.RayCount(),
-            traceInputs.settings.rayTracing.ReflectionsShadeHits()};
+            ReflectionsShadeHits(
+                RadiaRayLightingOf(traceInputs.settings.rayTracing, traceInputs.quality)),
+            RadiaReflectionPaths(traceInputs.settings.reflection, layout)};
         auto added = radia_trace::AddRayTracePasses(frame, traceInputs, *sets.field, traceConstants,
                                                     request);
         if (!added) {

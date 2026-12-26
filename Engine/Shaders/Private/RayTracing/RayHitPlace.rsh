@@ -69,11 +69,18 @@ void StoreRayHitLight(RWByteAddressBuffer output, uint slot, RayHitLight light) 
                   uint2(PackHalf2(radiance.xy), PackHalf2(float2(radiance.z, light.lit ? 1.0 : 0.0))));
 }
 
-RayHitLight LoadRayHitLight(ByteAddressBuffer lights, uint slot) {
-    const uint2 stored = lights.Load2(slot * RayHitLightBytes);
+RayHitLight LoadRayHitLightWords(uint2 stored) {
     const float2 last = UnpackHalf2(stored.y);
     RayHitLight light;
     light.lit = last.y > 0.0;
     light.radiance = float3(UnpackHalf2(stored.x), last.x);
     return light;
+}
+
+RayHitLight LoadRayHitLight(ByteAddressBuffer lights, uint slot) {
+    return LoadRayHitLightWords(lights.Load2(slot * RayHitLightBytes));
+}
+
+RayHitLight LoadRayHitLight(RWByteAddressBuffer lights, uint slot) {
+    return LoadRayHitLightWords(lights.Load2(slot * RayHitLightBytes));
 }

@@ -250,7 +250,8 @@ struct alignas(16) RadiaRadiosityConstants {
 // 광선이 맞은 자리를 비추는 CS의 자원이다(엔진 타입 RadiaRayHitLightingCompute —
 // Docs/Design/RayScene 8.4절). 광원 자원의 이름은 화면의 직접광과 같고 광원 데이터는 이 view의
 // 카메라에 상대적이다. radiaSurfaceValues는 간접 조명 atlas이고, 그것과 깊이의 짝 샘플러는 point
-// clamp다.
+// clamp다. 튕긴 광선을 쏘는 CS(RadiaRayBounceTraceCompute — 8.4.7절)도 이 구조체를 쓴다.
+// rayPaths부터는 여러 번 튕기는 반사만 읽는다. radiaSurfaceFinal은 최종 조명 atlas다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaRayHitLighting")
 struct alignas(16) RadiaRayHitLightingParameters {
     ForwardLightResources forwardLight;
@@ -269,15 +270,23 @@ struct alignas(16) RadiaRayHitLightingParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> radiaSurfaceDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> radiaSurfaceValues;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitLightsOutput;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayPaths;
+    GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderFloat4>> radiaSurfaceFinal;
+    GraphTextureParameter<shader::ShaderTextureCube<>> radiaSkyCube;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayPathsOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitsOutput;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> rayHitPlacesOutput;
 };
 
-// 그 상수다(32 byte): hitLightingControl = (광원 수, 그림자 방식(RayHitShadows*), surface cache 한
-// 변의 texel 수, 0), hitLightingScale = (1 ÷ 고정 노출 배율, 1 ÷ 확산색을 밝게 하는
-// 값(BoostRadiaAlbedo), 방향광 그림자 광선의 길이(cm), 0)이다.
+// 그 상수다(48 byte): hitLightingControl = (광원 수, 그림자 방식(RayHitShadows*), surface cache 한
+// 변의 texel 수, RayPathFirst | RayPathContinues), hitLightingScale = (1 ÷ 고정 노출 배율, 1 ÷
+// 확산색을 밝게 하는 값(BoostRadiaAlbedo), 광선의 길이(cm), 장면을 담은 구의 반지름(cm)),
+// hitLightingBounce = (추적하는 거칠기의 상한, 1 ÷ 옅어지는 폭, 1 − GGX 꼬리를 자르는 비율, 0)이다.
 ROCKS_SHADER_PARAMETERS(Name = "RadiaRayHitLightingRoot", RootConstants)
 struct alignas(16) RadiaRayHitLightingConstants {
     shader::ShaderUint4 hitLightingControl;
     shader::ShaderFloat4 hitLightingScale;
+    shader::ShaderFloat4 hitLightingBounce;
 };
 
 // 최종 조명을 다시 합치는 CS의 자원이다(엔진 타입 RadiaLightingCombineCompute — 4.6절). 간접광은

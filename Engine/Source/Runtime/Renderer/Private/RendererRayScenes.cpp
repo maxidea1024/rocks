@@ -24,10 +24,28 @@ bool ViewTracesRadiaRays(const ViewDesc& view, const IndirectLightingCaps& caps,
            (everyView || (settings.reflections && methods.reflection == ReflectionMethod::Radia));
 }
 
+RadiaRayLighting RadiaRayLightingOf(const RadiaRayTracingSettings& settings,
+                                    const PostRadiaSettings& view) noexcept {
+    switch (view.rayLighting) {
+    case RadiaRayLightingMode::SurfaceCache:
+        return RadiaRayLighting::SurfaceCache;
+    case RadiaRayLightingMode::HitLightingForReflections:
+        return RadiaRayLighting::HitLightingForReflections;
+    case RadiaRayLightingMode::HitLighting:
+        return RadiaRayLighting::HitLighting;
+    case RadiaRayLightingMode::Default:
+        break;
+    }
+
+    return settings.lighting;
+}
+
 bool ShadesRadiaHits(const IndirectLightingResolution& methods,
-                     const RadiaRayTracingSettings& settings) noexcept {
-    const bool probes = settings.ProbesShadeHits() && (settings.probes || settings.worldProbes);
-    const bool reflections = settings.ReflectionsShadeHits() && settings.reflections &&
+                     const RadiaRayTracingSettings& settings,
+                     const PostRadiaSettings& quality) noexcept {
+    const RadiaRayLighting lighting = RadiaRayLightingOf(settings, quality);
+    const bool probes = ProbesShadeHits(lighting) && (settings.probes || settings.worldProbes);
+    const bool reflections = ReflectionsShadeHits(lighting) && settings.reflections &&
                              methods.reflection == ReflectionMethod::Radia;
     return settings.enabled && methods.gi == DynamicGiMethod::Radia && (probes || reflections);
 }
@@ -70,7 +88,8 @@ bool RendererRayScenes::ViewShadesRayHits(const ViewDesc& view) const noexcept {
     return CanTrace() && caps_.hitMaterials &&
            (ShowsRaySurface(view.raySceneVisualization) ||
             ShadesRadiaHits(
-                ResolveIndirectLightingMethods(view.post, view.renderPath, indirectLightingCaps_)));
+                ResolveIndirectLightingMethods(view.post, view.renderPath, indirectLightingCaps_),
+                view.post.radia));
 }
 
 void RendererRayScenes::ReportMissingHitMaterials(const ViewDesc& view) noexcept {
@@ -89,13 +108,14 @@ void RendererRayScenes::ReportMissingHitMaterials(const ViewDesc& view) noexcept
     if (!hitLightingReported_ &&
         render::ShadesRadiaHits(
             ResolveIndirectLightingMethods(view.post, view.renderPath, indirectLightingCaps_),
-            radia_)) {
+            radia_, view.post.radia)) {
         hitLightingReported_ = true;
         Log::Warning(LogRenderer,
-                     "render.radia.hardware_ray_tracing.lighting_mode {Mode} needs the project "
-                     "shaders cooked with shaderSettings.rayHitMaterials in the target profile; "
+                     "render.radia.hardware_ray_tracing.lighting_mode {Mode} (or the ray "
+                     "lighting mode of the view) needs the project shaders cooked with "
+                     "shaderSettings.rayHitMaterials in the target profile; "
                      "the surface cache lights the ray hits instead (reported once)",
-                     static_cast<uint32>(radia_.lighting));
+                     static_cast<uint32>(RadiaRayLightingOf(radia_, view.post.radia)));
     }
 }
 

@@ -95,6 +95,10 @@ inline constexpr uint32 RadiaRayStageResolve = 2;
 inline constexpr uint32 RadiaRayStageCount = 3;
 // 1과 2 사이에서 맞은 자리의 표면을 비춘다(64 스레드).
 ROCKS_SHADER_TYPE_NAME(RadiaRayHitLightingComputeType, "RadiaRayHitLightingCompute");
+// 여러 번 튕기는 반사의 히트를 비추고 다음 광선을 고르는가다(0·1 — 8.4.7절).
+inline constexpr char RadiaRayPathsDimension[] = "RADIA_RAY_PATHS";
+// 고른 다음 광선을 쏜다(64 스레드).
+ROCKS_SHADER_TYPE_NAME(RadiaRayBounceTraceComputeType, "RadiaRayBounceTraceCompute");
 // 추적한 빛을 칸마다 모으기, 이웃 probe와 섞기, 법선마다의 조도다(37.5m절 5).
 ROCKS_SHADER_TYPE_NAME(RadiaProbeCompositeComputeType, "RadiaProbeCompositeCompute");
 ROCKS_SHADER_TYPE_NAME(RadiaProbeFilterComputeType, "RadiaProbeFilterCompute");

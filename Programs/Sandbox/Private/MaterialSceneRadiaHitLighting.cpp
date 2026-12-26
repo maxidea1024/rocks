@@ -1,5 +1,6 @@
 #include "MaterialSceneRadiaHitLighting.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Rotator.h>
@@ -22,6 +23,17 @@ constexpr double HitLightingMirrorX = 150.0;
 constexpr double HitLightingWallX = -100.0;
 // 거울 건너편에 대칭으로 놓은 카메라다. 원래 카메라는 원점이다.
 const Vec3d HitLightingMirroredCamera(2.0 * HitLightingMirrorX, 0.0, 0.0);
+// 둘째 거울은 첫 거울과 나란하고, 그것을 비스듬히 내려다보면 첫 거울의 위쪽과 벽의 아래쪽이
+// 차례로 비친다. 두 거울에 차례로 대칭으로 옮긴 카메라는 X만 400 cm 멀고 방향은 같다.
+const Vec3d HitLightingSecondMirrorCenter(-50.0, 0.0, 410.0);
+const Vec3d HitLightingBounceCamera(140.0, 0.0, 600.0);
+const Vec3d HitLightingUnfoldedCamera(
+    HitLightingBounceCamera.x + 2.0 * (HitLightingMirrorX - HitLightingSecondMirrorCenter.x), 0.0,
+    600.0);
+constexpr double HitLightingBounceFov = 40.0 * math::Pi<double> / 180.0;
+constexpr double HitLightingMirrorHalf = 250.0;
+// M_SsrMirror의 base color(metallic 1)다. 첫 거울을 거치며 이만큼 곱해진다.
+constexpr double HitLightingMirrorReflectance = 0.9;
 // 벽의 사각형이 놓이는 칸의 간격과 반 크기(cm)다.
 constexpr double HitLightingColumn = 260.0;
 constexpr double HitLightingRow = 140.0;
@@ -40,6 +52,9 @@ constexpr uint32 HitLightingWaits[RadiaHitLightingImages] = {1,
                                                              HitLightingWarmupFrames,
                                                              HitLightingSettleFrames,
                                                              HitLightingSettleFrames,
+                                                             HitLightingSettleFrames,
+                                                             1,
+                                                             HitLightingSettleFrames,
                                                              HitLightingSettleFrames};
 
 // 그림자의 경계와 빛이 급히 바뀌는 자리는 반사의 흐림과 그림자 맵의 거름이 달라 견주지 않는다.
@@ -54,6 +69,10 @@ constexpr double HitLightingFloor = 0.1;
 constexpr uint32 HitLightingWrongShare = 50;
 // 물체마다 견줘야 하는 픽셀의 수다.
 constexpr uint32 HitLightingObjectPixels = 200;
+// 두 번 비친 물체는 작게 보인다.
+constexpr uint32 HitLightingBouncePixels = 60;
+// 한 번만 튕기면 거울에 비친 거울은 검다. 이 비율보다 어두운 픽셀을 검다고 본다.
+constexpr double HitLightingBlackShare = 0.05;
 // 그림자 없는 그림에 견준 밝기가 이보다 낮으면 광원 하나가, 둘째 값보다 낮으면 둘이 가렸다.
 constexpr double HitLightingOneShadow = 0.8;
 constexpr double HitLightingBothShadows = 0.2;
@@ -65,10 +84,11 @@ constexpr double HitLightingCachedShare = 0.4;
 
 constexpr const char* HitLightingImageNames[RadiaHitLightingImages] = {
     "raster without shadows", "raster",         "surface cache",
-    "area shadows",           "center shadows", "no shadows"};
+    "area shadows",           "center shadows", "no shadows",
+    "raster of two mirrors",  "one bounce",     "two bounces"};
 constexpr const char* HitLightingObjectNames[RadiaHitLightingObjects] = {
-    "mirror",     "cube",  "spot lit wall",  "shadowed wall",
-    "subsurface", "unlit", "two sided back", "foliage"};
+    "mirror", "cube",           "spot lit wall", "shadowed wall", "subsurface",
+    "unlit",  "two sided back", "foliage",       "second mirror"};
 
 // 벽의 사각형이 놓인 칸의 가운데(y, z)다.
 Vec3d WallCenter(RadiaHitLightingObject object) noexcept {
@@ -97,6 +117,20 @@ bool CrossesSquare(const Vec3d& start, const Vec3d& direction, const Vec3d& cent
     return math::Abs(place.y - center.y) <= half && math::Abs(place.z - center.z) <= half;
 }
 
+// 광선이 닿는 벽의 사각형이다. 없거나 가장자리에 가까우면 Mirror다.
+RadiaHitLightingObject WallObject(const Vec3d& start, const Vec3d& direction) noexcept {
+    for (uint32 index = static_cast<uint32>(RadiaHitLightingObject::Spotted);
+         index <= static_cast<uint32>(RadiaHitLightingObject::Foliage); ++index) {
+        const RadiaHitLightingObject object = static_cast<RadiaHitLightingObject>(index);
+        if (CrossesSquare(start, direction, WallCenter(object),
+                          HitLightingPlaneHalf - HitLightingEdge)) {
+            return object;
+        }
+    }
+
+    return RadiaHitLightingObject::Mirror;
+}
+
 // 거울에 비친 픽셀이 보는 물체다. 가장자리에 가깝거나 비어 있으면 Mirror다.
 RadiaHitLightingObject ReflectedObject(const radia_test::RadiaCameraRays& rays, int32 column,
                                        int32 row) noexcept {
@@ -111,37 +145,76 @@ RadiaHitLightingObject ReflectedObject(const radia_test::RadiaCameraRays& rays, 
         return inside ? RadiaHitLightingObject::Caster : RadiaHitLightingObject::Mirror;
     }
 
-    for (uint32 index = static_cast<uint32>(RadiaHitLightingObject::Spotted);
-         index < RadiaHitLightingObjects; ++index) {
-        const RadiaHitLightingObject object = static_cast<RadiaHitLightingObject>(index);
-        if (CrossesSquare(HitLightingMirroredCamera, mirrored, WallCenter(object),
-                          HitLightingPlaneHalf - HitLightingEdge)) {
-            return object;
+    return WallObject(HitLightingMirroredCamera, mirrored);
+}
+
+// 광선이 cube를 half 크기로 본 상자를 지나는가다.
+bool CrossesCube(const Vec3d& start, const Vec3d& direction, const Vec3d& half) noexcept {
+    double enter = 0.0;
+    double leave = 1e6;
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        const double offset = HitLightingCasterCenter[axis] - start[axis];
+        if (math::Abs(direction[axis]) < 1e-9) {
+            if (math::Abs(offset) > half[axis]) {
+                return false;
+            }
+
+            continue;
         }
+
+        const double first = (offset - half[axis]) / direction[axis];
+        const double second = (offset + half[axis]) / direction[axis];
+        enter = math::Max(enter, math::Min(first, second));
+        leave = math::Min(leave, math::Max(first, second));
     }
 
-    return RadiaHitLightingObject::Mirror;
+    return enter <= leave;
 }
 
-// 대칭인 카메라의 그림에서 반사의 픽셀에 해당하는 자리다.
-usize RasterIndex(int32 column, int32 row) noexcept {
-    const int32 width = RadiaHitLightingSceneSize.x;
-    return static_cast<usize>(row) * static_cast<usize>(width) +
-           static_cast<usize>(width - 1 - column);
+// 둘째 거울에 비친 첫 거울에 비친 물체다. 가장자리에 가깝거나 비어 있으면 Mirror다.
+RadiaHitLightingObject TwiceReflectedObject(const radia_test::RadiaCameraRays& rays, int32 column,
+                                            int32 row) noexcept {
+    // 두 번 뒤집으므로 대칭인 카메라에서도 방향이 같다.
+    const Vec3d direction = rays.DirectionOf(column, row);
+    if (!CrossesSquare(HitLightingBounceCamera, direction, HitLightingSecondMirrorCenter,
+                       HitLightingPlaneHalf - HitLightingEdge) ||
+        !CrossesSquare(HitLightingUnfoldedCamera, direction, Vec3d(HitLightingMirrorX, 0.0, 0.0),
+                       HitLightingMirrorHalf - HitLightingEdge)) {
+        return RadiaHitLightingObject::Mirror;
+    }
+
+    const Vec3d edge = Vec3d::Splat(HitLightingEdge);
+    if (CrossesCube(HitLightingUnfoldedCamera, direction, HitLightingCasterHalf + edge)) {
+        return CrossesCube(HitLightingUnfoldedCamera, direction, HitLightingCasterHalf - edge)
+                   ? RadiaHitLightingObject::Caster
+                   : RadiaHitLightingObject::Mirror;
+    }
+
+    return WallObject(HitLightingUnfoldedCamera, direction);
 }
 
-bool IsFlat(const Array<uint8>& raster, int32 column, int32 row) noexcept {
+usize PixelIndex(int32 column, int32 row) noexcept {
+    return static_cast<usize>(row) * static_cast<usize>(RadiaHitLightingSceneSize.x) +
+           static_cast<usize>(column);
+}
+
+// 대칭인 카메라의 그림에서 반사의 픽셀에 해당하는 자리다. 한 번 비친 그림은 좌우가 뒤집힌다.
+usize RasterIndex(bool flips, int32 column, int32 row) noexcept {
+    return PixelIndex(flips ? RadiaHitLightingSceneSize.x - 1 - column : column, row);
+}
+
+bool IsFlat(const Array<uint8>& raster, bool flips, int32 column, int32 row) noexcept {
     if (column < HitLightingFlatRadius || row < HitLightingFlatRadius ||
         column + HitLightingFlatRadius >= RadiaHitLightingSceneSize.x ||
         row + HitLightingFlatRadius >= RadiaHitLightingSceneSize.y) {
         return false;
     }
 
-    Vec3d low = PixelColor(raster, RasterIndex(column, row));
+    Vec3d low = PixelColor(raster, RasterIndex(flips, column, row));
     Vec3d high = low;
     for (int32 y = -HitLightingFlatRadius; y <= HitLightingFlatRadius; ++y) {
         for (int32 x = -HitLightingFlatRadius; x <= HitLightingFlatRadius; ++x) {
-            const Vec3d color = PixelColor(raster, RasterIndex(column + x, row + y));
+            const Vec3d color = PixelColor(raster, RasterIndex(flips, column + x, row + y));
             low = ComponentMin(low, color);
             high = ComponentMax(high, color);
         }
@@ -158,32 +231,38 @@ struct HitLightingComparison {
     uint32 wrong = 0;
     // 반사를 끝까지 추적하지 않은 픽셀이다.
     uint32 uncovered = 0;
+    // 래스터에 견줘 검은 픽셀이다.
+    uint32 black = 0;
 };
 
-HitLightingComparison CompareWithRaster(const Array<uint8>& layer,
+HitLightingComparison CompareWithRaster(RadiaHitLightingImage image, const Array<uint8>& layer,
                                         const Array<uint8>& raster) noexcept {
     RadiaHitLightingStep reflected;
-    reflected.image = RadiaHitLightingImage::SurfaceCache;
+    reflected.image = image;
+    const bool twice = reflected.LooksAtSecondMirror();
+    const double reflectance = twice ? HitLightingMirrorReflectance : 1.0;
     const radia_test::RadiaCameraRays rays(MakeRadiaHitLightingView(reflected),
                                            RadiaHitLightingSceneSize);
     HitLightingComparison out;
     for (int32 row = 0; row < RadiaHitLightingSceneSize.y; ++row) {
         for (int32 column = 0; column < RadiaHitLightingSceneSize.x; ++column) {
-            const RadiaHitLightingObject object = ReflectedObject(rays, column, row);
-            if (object == RadiaHitLightingObject::Mirror || !IsFlat(raster, column, row)) {
+            const RadiaHitLightingObject object = twice ? TwiceReflectedObject(rays, column, row)
+                                                        : ReflectedObject(rays, column, row);
+            if (object == RadiaHitLightingObject::Mirror || !IsFlat(raster, !twice, column, row)) {
                 continue;
             }
 
-            const usize index =
-                static_cast<usize>(row) * static_cast<usize>(RadiaHitLightingSceneSize.x) +
-                static_cast<usize>(column);
+            const usize index = PixelIndex(column, row);
             const Vec3d value = PixelColor(layer, index);
-            const Vec3d expected = PixelColor(raster, RasterIndex(column, row));
+            const Vec3d expected =
+                PixelColor(raster, RasterIndex(!twice, column, row)) * reflectance;
             out.objects[static_cast<uint32>(object)].Add(value, expected);
             // NaN도 틀린 값으로 센다.
             const bool close = radia_test::LargestRelativeError(
                                    value, expected, HitLightingFloor) <= HitLightingPixelTolerance;
             out.wrong += close ? 0u : 1u;
+            out.black +=
+                value.MaxComponent() <= expected.MaxComponent() * HitLightingBlackShare ? 1u : 0u;
             out.uncovered += PixelAlpha(layer, index) >= 1.0 ? 0u : 1u;
             ++out.count;
         }
@@ -197,7 +276,7 @@ void PrintComparison(RadiaHitLightingImage image, const HitLightingComparison& c
            HitLightingImageNames[static_cast<uint32>(image)], compared.count, compared.wrong,
            compared.uncovered);
     for (uint32 index = static_cast<uint32>(RadiaHitLightingObject::Caster);
-         index < RadiaHitLightingObjects; ++index) {
+         index <= static_cast<uint32>(RadiaHitLightingObject::Foliage); ++index) {
         const RadiaFaceSum& sum = compared.objects[index];
         const Vec3d value = sum.AverageValue();
         const Vec3d expected = sum.AverageExpected();
@@ -210,13 +289,13 @@ void PrintComparison(RadiaHitLightingImage image, const HitLightingComparison& c
 // 히트에서 구한 빛이 래스터의 빛과 같다.
 void CheckHitLighting(RadiaHitLightingImage image, const Array<uint8>& layer,
                       const Array<uint8>& raster, RadiaHitLightingCheckFn check) noexcept {
-    const HitLightingComparison compared = CompareWithRaster(layer, raster);
+    const HitLightingComparison compared = CompareWithRaster(image, layer, raster);
     PrintComparison(image, compared);
     check(compared.uncovered == 0, "scene RI traces the reflection of the whole mirror");
     check(compared.count > 0 && compared.wrong * HitLightingWrongShare <= compared.count,
           "scene RI rays light their hits like the raster at nearly every pixel");
     for (uint32 index = static_cast<uint32>(RadiaHitLightingObject::Caster);
-         index < RadiaHitLightingObjects; ++index) {
+         index <= static_cast<uint32>(RadiaHitLightingObject::Foliage); ++index) {
         const RadiaFaceSum& sum = compared.objects[index];
         check(sum.count >= HitLightingObjectPixels &&
                   radia_test::LargestRelativeError(sum.AverageValue(), sum.AverageExpected(),
@@ -228,7 +307,8 @@ void CheckHitLighting(RadiaHitLightingImage image, const Array<uint8>& layer,
 // surface cache는 카드가 있는 cube만 비춘다.
 void CheckSurfaceCache(const Array<uint8>& layer, const Array<uint8>& raster,
                        RadiaHitLightingCheckFn check) noexcept {
-    const HitLightingComparison compared = CompareWithRaster(layer, raster);
+    const HitLightingComparison compared =
+        CompareWithRaster(RadiaHitLightingImage::SurfaceCache, layer, raster);
     PrintComparison(RadiaHitLightingImage::SurfaceCache, compared);
     const RadiaFaceSum& cube =
         compared.objects[static_cast<uint32>(RadiaHitLightingObject::Caster)];
@@ -237,13 +317,37 @@ void CheckSurfaceCache(const Array<uint8>& layer, const Array<uint8>& raster,
           "scene RI the surface cache lights the cube that has cards");
     bool dark = true;
     for (uint32 index = static_cast<uint32>(RadiaHitLightingObject::Spotted);
-         index < RadiaHitLightingObjects; ++index) {
+         index <= static_cast<uint32>(RadiaHitLightingObject::Foliage); ++index) {
         const RadiaFaceSum& sum = compared.objects[index];
         dark = dark && sum.AverageValue().MaxComponent() <=
                            sum.AverageExpected().MaxComponent() * HitLightingUncachedShare;
     }
 
     check(dark, "scene RI the surface cache leaves surfaces without cards black");
+}
+
+// 거울에 비친 거울은 두 번 튕겨야 보인다. 벽의 아래 줄과 cube가 비친다.
+void CheckBounces(const Array<uint8>& one, const Array<uint8>& two, const Array<uint8>& raster,
+                  RadiaHitLightingCheckFn check) noexcept {
+    const HitLightingComparison single =
+        CompareWithRaster(RadiaHitLightingImage::OneBounce, one, raster);
+    PrintComparison(RadiaHitLightingImage::OneBounce, single);
+    check(single.count > 0 && single.black * 10 >= single.count * 9,
+          "scene RI a mirror inside a mirror is black with one bounce");
+    const HitLightingComparison twice =
+        CompareWithRaster(RadiaHitLightingImage::TwoBounces, two, raster);
+    PrintComparison(RadiaHitLightingImage::TwoBounces, twice);
+    check(twice.count > 0 && twice.wrong * HitLightingWrongShare <= twice.count,
+          "scene RI two bounces see what the mirror inside the mirror reflects");
+    for (const RadiaHitLightingObject object :
+         {RadiaHitLightingObject::Caster, RadiaHitLightingObject::Spotted,
+          RadiaHitLightingObject::Shadowed, RadiaHitLightingObject::Subsurface}) {
+        const RadiaFaceSum& sum = twice.objects[static_cast<uint32>(object)];
+        check(sum.count >= HitLightingBouncePixels &&
+                  radia_test::LargestRelativeError(sum.AverageValue(), sum.AverageExpected(),
+                                                   HitLightingFloor) <= HitLightingAverageTolerance,
+              "scene RI two bounces find the average light of every material");
+    }
 }
 
 // 견주는 그림에 그림자가 있어야 그림자 방식의 시험에 뜻이 있다.
@@ -298,6 +402,8 @@ Mat4d RadiaHitLightingTransform(RadiaHitLightingObject object) noexcept {
     case RadiaHitLightingObject::Caster:
         return Mat4d::Scale(HitLightingCasterHalf * (1.0 / HitLightingMeshHalf)) *
                Mat4d::Translation(HitLightingCasterCenter);
+    case RadiaHitLightingObject::SecondMirror:
+        return PlacePlane(WallScale, 180.0, HitLightingSecondMirrorCenter);
     case RadiaHitLightingObject::TwoSided:
         return PlacePlane(WallScale, 0.0, WallCenter(object));
     default:
@@ -349,9 +455,14 @@ render::RenderLightDesc RadiaHitLightingLight(uint32 light, bool castsShadows) n
 render::ViewDesc MakeRadiaHitLightingView(const RadiaHitLightingStep& step) noexcept {
     render::ViewDesc view = radia_test::MakeRadiaSceneView(RadiaHitLightingSceneSize);
     view.renderPath = render::RenderPath::Deferred;
+    if (step.LooksAtSecondMirror()) {
+        view.horizontalFov = HitLightingBounceFov;
+    }
+
     if (step.IsRaster()) {
-        view.cameraLocation = HitLightingMirroredCamera;
-        view.cameraRotation = Rotator<double>(0.0, 180.0, 0.0);
+        view.cameraLocation =
+            step.LooksAtSecondMirror() ? HitLightingUnfoldedCamera : HitLightingMirroredCamera;
+        view.cameraRotation = Rotator<double>(step.LooksAtSecondMirror() ? -45.0 : 0.0, 180.0, 0.0);
         view.post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::None;
         view.post.reflectionMethod = render::ReflectionMethod::None;
         return view;
@@ -366,6 +477,17 @@ render::ViewDesc MakeRadiaHitLightingView(const RadiaHitLightingStep& step) noex
     // 거울이 비추는 표면은 화면 밖에 있다. 화면 추적은 거울 자신만 만난다.
     view.post.radia.finalGatherScreenTraces = false;
     view.post.radia.reflectionScreenTraces = false;
+    if (step.LooksAtSecondMirror()) {
+        view.id = render::ViewId{SlotHandle{2, 1}};
+        view.cameraLocation = HitLightingBounceCamera;
+        view.cameraRotation = Rotator<double>(-45.0, 180.0, 0.0);
+    }
+
+    if (step.image == RadiaHitLightingImage::TwoBounces) {
+        view.post.radia.rayLighting = render::RadiaRayLightingMode::HitLightingForReflections;
+        view.post.radia.reflectionMaxBounces = 2;
+    }
+
     return view;
 }
 
@@ -377,11 +499,13 @@ render::RendererSystemSettings RadiaHitLightingSettings(const RadiaHitLightingSt
     // 래스터에는 간접광이 없다. 하늘도 없으므로 히트의 간접광은 0이다.
     settings.radia.radiosity.enabled = false;
     render::RadiaRayTracingSettings& rays = settings.radia.rayTracing;
-    rays.lighting = step.image > RadiaHitLightingImage::SurfaceCache
+    // 두 번 튕기는 그림은 view의 설정이 이것을 대신한다.
+    rays.lighting = step.image > RadiaHitLightingImage::SurfaceCache &&
+                            step.image != RadiaHitLightingImage::TwoBounces
                         ? render::RadiaRayLighting::HitLightingForReflections
                         : render::RadiaRayLighting::SurfaceCache;
     rays.hitShadows = step.image == RadiaHitLightingImage::NoShadows ? render::RadiaHitShadows::None
-                      : step.image == RadiaHitLightingImage::CenterShadows
+                      : step.image >= RadiaHitLightingImage::CenterShadows
                           ? render::RadiaHitShadows::Center
                           : render::RadiaHitShadows::Area;
     return settings;
@@ -412,6 +536,9 @@ void CheckRadiaHitLightingScene(const RadiaHitLightingReadback& run,
                      imageOf(RadiaHitLightingImage::CenterShadows), shadowed, check);
     CheckHitLighting(RadiaHitLightingImage::NoShadows, imageOf(RadiaHitLightingImage::NoShadows),
                      open, check);
+    CheckBounces(imageOf(RadiaHitLightingImage::OneBounce),
+                 imageOf(RadiaHitLightingImage::TwoBounces),
+                 imageOf(RadiaHitLightingImage::BouncedRaster), check);
 }
 
 } // namespace sandbox

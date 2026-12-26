@@ -77,6 +77,12 @@ ROCKS_RAY_SCENE_CONSTANT RayHitPlaceLit = 268435456u;
 ROCKS_RAY_SCENE_CONSTANT RayHitPlaceReadsCache = 536870912u;
 // 광선을 쏜 표면에서 볼 때 움직인다.
 ROCKS_RAY_SCENE_CONSTANT RayHitPlaceMoving = 1073741824u;
+// 튕긴 광선의 경로(RayTracing/RayPath.rsh, 8.4.7절): 시작, 방향, 무게와 거칠기, 광선의 폭, 아래 flag다.
+ROCKS_RAY_SCENE_CONSTANT RayPathBytes = 32u;
+ROCKS_RAY_SCENE_CONSTANT RayPathAlive = 1u;
+// 히트를 비추는 CS가 경로를 다루는 flag다: 첫 히트이다, 더 튕길 수 있다.
+ROCKS_RAY_SCENE_CONSTANT RayPathFirst = 1u;
+ROCKS_RAY_SCENE_CONSTANT RayPathContinues = 2u;
 // 히트의 그림자 방식이다(RadiaRayTracingSettings::hitShadows와 같은 값).
 ROCKS_RAY_SCENE_CONSTANT RayHitShadowsNone = 0u;
 ROCKS_RAY_SCENE_CONSTANT RayHitShadowsCenter = 1u;

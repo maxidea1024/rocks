@@ -670,6 +670,13 @@ struct PostProcessSettings {
     float indirectLightingIntensity = 1.0f;
     // 간접광 방식이 Radia일 때의 값이다(Docs/Design/Renderer 37.5m절 7).
     ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaRayLightingMode = false;
+    ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
+                   EnableIf = "overrideRadiaRayLightingMode", DisplayName = "Ray Lighting Mode",
+                   Help = "How the surfaces hit by hardware rays are lit. Hit lighting needs "
+                          "shaders cooked with ray hit materials.")
+    RadiaRayLightingMode radiaRayLightingMode = RadiaRayLightingMode::Default;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
     bool overrideRadiaSceneLightingQuality = false;
     ROCKS_PROPERTY(Edit, Category = "Global Illumination|Radia",
                    EnableIf = "overrideRadiaSceneLightingQuality", Min = 0.25, SliderMax = 2,
@@ -778,6 +785,14 @@ struct PostProcessSettings {
                    Help = "Rougher surfaces read the global illumination probes instead of tracing "
                           "their own rays.")
     float radiaReflectionMaxRoughness = 0.4f;
+    ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
+    bool overrideRadiaReflectionMaxBounces = false;
+    ROCKS_PROPERTY(Edit, Category = "Reflections|Radia",
+                   EnableIf = "overrideRadiaReflectionMaxBounces", Min = 1, Max = 8,
+                   DisplayName = "Max Reflection Bounces",
+                   Help = "1 traces a single reflection ray, so mirrors inside mirrors stay dark. "
+                          "Needs hardware ray tracing with hit lighting.")
+    int32 radiaReflectionMaxBounces = 1;
     ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle)
     bool overrideRadiaReflectionFrontLayer = false;
     ROCKS_PROPERTY(Edit, Category = "Reflections|Radia",

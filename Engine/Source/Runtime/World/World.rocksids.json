@@ -4987,8 +4987,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaRayLightingMode",
+      "id": "ea27197de3c04f94a2ab8b26c54b892b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::overrideRadiaReflectionFrontLayer",
       "id": "1d368fad0771452e83b90fddcb68dff4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideRadiaReflectionMaxBounces",
+      "id": "6bc777c04f764a528adeccd6e9123ce4",
       "aliases": [],
       "retired": false
     },
@@ -5260,8 +5274,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaRayLightingMode",
+      "id": "e4557e7888e54facaaa353402f23ba92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::radiaReflectionFrontLayer",
       "id": "1f902701728a4f7cb4eed2af0e4a4a10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::radiaReflectionMaxBounces",
+      "id": "e51c9a79e87644f7b2c3b0db11918d81",
       "aliases": [],
       "retired": false
     },
@@ -8454,6 +8482,13 @@
       "kind": "type",
       "name": "rocks::ProjectileMovementComponent",
       "id": "6d10c67ed1da42f0b39243ae193eb54e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RadiaRayLightingMode",
+      "id": "5083dbf7be9a4afca07a3e9ef470187b",
       "aliases": [],
       "retired": false
     },
