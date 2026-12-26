@@ -571,6 +571,7 @@ constexpr MaterialNodeDefinition MathDefinitions[] = {
         .Pins(IfPins)
         .Menu("If", "Math", "Math", "If."),
     MaterialNode("Material.Switch")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<SwitchProperties>::Schema)
         .TextDefaults(SwitchTextDefaults)
         .Pins(SwitchPins)
@@ -588,6 +589,7 @@ constexpr MaterialNodeDefinition MathDefinitions[] = {
         .Pins(ConstantBiasScalePins)
         .Menu("ConstantBiasScale", "Math", "Utility", "ConstantBiasScale."),
     MaterialNode("Material.Convert")
+        .Preview(MaterialNodePreviewMode::Hidden)
         .Properties(&GeneratedType<ConvertProperties>::Schema)
         .TextDefaults(ConvertTextDefaults)
         .DynamicPins(&ConvertDynamicPins)
@@ -616,6 +618,7 @@ constexpr MaterialNodeDefinition MathDefinitions[] = {
               "dot Camera,0),Exponent)")
         .Features(ToMask(MaterialContextFeature::Vertex)),
     MaterialNode("Material.BumpOffset")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<BumpOffsetProperties>::Schema)
         .Pins(BumpOffsetPins)
         .Menu("BumpOffset", "Math", "Utility", "BumpOffset.")

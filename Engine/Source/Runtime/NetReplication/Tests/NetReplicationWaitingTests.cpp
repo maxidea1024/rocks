@@ -189,14 +189,14 @@ TEST(NetReplication_ObjectsNotYetMadeAreDetachedLater) {
             server.Pass();
             Finish(server, client, connection);
             CHECK((client.replication.ObjectCount() == 1 && client.host.detached == 0));
-            CHECK(client.replication.ApplyPending(client.context) == 1);
+            CHECK(client.replication.ApplyPending(client.context, 0) == 1);
 
             LogCounter logs(types.allocator);
             auto next = server.Make<ReplicatedWriter>();
             NetObjectId nextId;
             client.host.spawnError = later;
             if (end == End::Applied) {
-                CHECK(client.replication.ApplyPending(client.context) == 0);
+                CHECK(client.replication.ApplyPending(client.context, 0) == 0);
             } else if (end == End::Cleared) {
                 client.replication.Clear(client.context);
             } else {
@@ -222,11 +222,11 @@ TEST(NetReplication_ObjectsNotYetMadeAreDetachedLater) {
                 CHECK(logs.errors == (made ? 0u : 1u));
                 CHECK(client.host.finished == (made ? 1u : 0u));
                 CHECK(client.replication.ObjectCount() == 0);
-                CHECK(client.replication.ApplyPending(client.context) == 0);
+                CHECK(client.replication.ApplyPending(client.context, 0) == 0);
             } else if (later != ErrorCode::NotFound) {
                 CHECK(logs.errors == (made ? 0u : 1u));
                 client.host.spawnError = ErrorCode::None;
-                CHECK(client.replication.ApplyPending(client.context) == 0);
+                CHECK(client.replication.ApplyPending(client.context, 0) == 0);
                 CHECK(HasConverged(server, client, connection, One(nextId)));
             }
         }
@@ -311,7 +311,7 @@ TEST(NetReplication_RepeatedDetachesKeepWaiting) {
 
     CHECK((client.host.detached == 0 && client.host.destroyed == 0));
     pin.Value().Reset();
-    CHECK(client.replication.ApplyPending(client.context) == 0);
+    CHECK(client.replication.ApplyPending(client.context, 0) == 0);
     CHECK((client.host.detached == 1 && copy->speed == 3));
 }
 
@@ -403,7 +403,7 @@ TEST(NetReplication_ObjectsDetachedTogetherKeepTheirReferences) {
 
             auto next = server.Make<ReplicatedWriter>();
             if (end == End::Applied) {
-                CHECK(client.replication.ApplyPending(client.context) == 0);
+                CHECK(client.replication.ApplyPending(client.context, 0) == 0);
             } else if (end == End::Cleared) {
                 client.replication.Clear(client.context);
             } else {
@@ -565,7 +565,7 @@ TEST(NetReplication_NumbersOfDetachedObjectsStayUntilReused) {
         }
 
         if (then == Then::Written || then == Then::Lost) {
-            CHECK(client.replication.ApplyPending(client.context) == 0);
+            CHECK(client.replication.ApplyPending(client.context, 0) == 0);
         } else if (then == Then::Cleared) {
             client.replication.Clear(client.context);
         } else {
@@ -583,7 +583,7 @@ TEST(NetReplication_NumbersOfDetachedObjectsStayUntilReused) {
             (void)Deliver(server, client, connection);
             CHECK(!client.replication.Find(nextId).IsNull());
             pin.Value().Reset();
-            CHECK(client.replication.ApplyPending(client.context) == 0);
+            CHECK(client.replication.ApplyPending(client.context, 0) == 0);
         }
 
         CHECK((client.host.detached == 2 && client.host.destroyed == 0 && logs.errors == 0));
@@ -828,7 +828,7 @@ TEST(NetReplication_ReusedNumbersSurviveFailedReads) {
         afterwards += error == ErrorCode::OutOfMemory && client.host.detached == 1 ? 1 : 0;
         Resolve(server, connection, packet, error == ErrorCode::None);
         Finish(server, client, connection);
-        CHECK(client.replication.ApplyPending(client.context) == 0);
+        CHECK(client.replication.ApplyPending(client.context, 0) == 0);
         CHECK((client.host.detached == 1 && client.host.destroyed == 0 && copy->speed == 3));
         CHECK(client.stats.Total(StatReplDetachedUnfinished) == 0);
         CHECK(HasConverged(server, client, connection, One(nextId)));
@@ -863,14 +863,14 @@ TEST(NetReplication_PinnedObjectsStillEnd) {
         REQUIRE(server.Get(root).SetSpeed(3));
         server.Pass();
         (void)Deliver(server, client, connection);
-        CHECK((copy->speed == 0 && client.replication.ApplyPending(client.context) == 1));
+        CHECK((copy->speed == 0 && client.replication.ApplyPending(client.context, 0) == 1));
         if (end == End::Detached) {
             server.replication.StopReplication(id, server.context);
             server.Pass();
             Finish(server, client, connection);
             CHECK((client.host.detached == 0 && copy->speed == 0));
             pin.Value().Reset();
-            CHECK(client.replication.ApplyPending(client.context) == 0);
+            CHECK(client.replication.ApplyPending(client.context, 0) == 0);
             CHECK((client.host.detached == 1 && copy->speed == 3));
         } else if (end == End::PartRemoved) {
             REQUIRE(server.replication.RemoveSubobject(part.Handle()));
@@ -878,13 +878,13 @@ TEST(NetReplication_PinnedObjectsStillEnd) {
             (void)Deliver(server, client, connection);
             CHECK((client.host.subobjectsDestroyed == 1 && copy->speed == 0));
             pin.Value().Reset();
-            CHECK(client.replication.ApplyPending(client.context) == 0);
+            CHECK(client.replication.ApplyPending(client.context, 0) == 0);
             CHECK(HasConverged(server, client, connection, One(id)));
         } else {
             server.replication.Unregister(id);
             Finish(server, client, connection);
             CHECK((client.host.destroyed == 1 && client.replication.ObjectCount() == 0));
-            CHECK(client.replication.ApplyPending(client.context) == 0);
+            CHECK(client.replication.ApplyPending(client.context, 0) == 0);
             if (end == End::Reused) {
                 auto next = server.Make<ReplicatedWriter>();
                 const NetObjectId nextId = Register(server, {.root = next.Handle()});
@@ -931,7 +931,7 @@ TEST(NetReplication_DetachesAreNotRepeatedWithTheFrame) {
         failures += error == ErrorCode::OutOfMemory ? 1 : 0;
         Resolve(server, connection, packet, error == ErrorCode::None);
         Finish(server, client, connection);
-        CHECK(client.replication.ApplyPending(client.context) == 0);
+        CHECK(client.replication.ApplyPending(client.context, 0) == 0);
         CHECK((client.host.detached == 1 && client.host.destroyed == 0));
         CHECK(client.stats.Total(StatReplDetachedUnfinished) == 0);
         CHECK(HasConverged(server, client, connection, One(otherId)));
@@ -948,7 +948,8 @@ TEST(NetReplication_ObjectsThatKeepWaitingAreReportedOnce) {
     ClientSide client(types);
     const uint32 connection = Connect(server);
     constexpr usize Count = 20;
-    constexpr uint32 Reported = 256;
+    constexpr uint64 Millisecond = 1'000'000;
+    constexpr uint64 Limit = 5'000 * Millisecond;
     RootRef<ReplicatedWriter> roots[Count];
     NetObjectId ids[Count];
     for (usize index = 0; index < Count; ++index) {
@@ -960,9 +961,13 @@ TEST(NetReplication_ObjectsThatKeepWaitingAreReportedOnce) {
     client.host.spawnError = ErrorCode::Busy;
     server.Pass();
     (void)Deliver(server, client, connection);
-    for (uint32 round = 1; round < Reported; ++round) {
-        CHECK(client.replication.ApplyPending(client.context) == Count);
+    // 처음 물은 때부터 센다. 횟수와는 무관하다.
+    const uint64 start = 77 * Millisecond;
+    for (uint32 round = 0; round < 1'000; ++round) {
+        CHECK(client.replication.ApplyPending(client.context, start) == Count);
     }
+
+    CHECK(client.replication.ApplyPending(client.context, start + Limit - 1) == Count);
 
     for (int32 value = 1; value < 10; ++value) {
         REQUIRE(server.Get(roots[0]).SetSpeed(value));
@@ -971,25 +976,28 @@ TEST(NetReplication_ObjectsThatKeepWaitingAreReportedOnce) {
     }
 
     CHECK(logs.warnings == 0);
-    for (uint32 round = 0; round < 2 * Reported; ++round) {
-        CHECK(client.replication.ApplyPending(client.context) == Count);
+    uint64 now = start + Limit;
+    for (uint32 round = 0; round < 4; ++round, now += Limit) {
+        CHECK(client.replication.ApplyPending(client.context, now) == Count);
         CHECK(logs.warnings == 1);
     }
 
     client.host.spawnError = ErrorCode::None;
-    CHECK(client.replication.ApplyPending(client.context) == 0);
+    CHECK(client.replication.ApplyPending(client.context, now) == 0);
     auto pin = client.registry.PinForEncode(client.host.access, client.replication.Find(ids[0]));
     REQUIRE(pin);
     REQUIRE(server.Get(roots[0]).SetSpeed(1));
     server.Pass();
     (void)Deliver(server, client, connection);
-    for (uint32 round = 0; round < 2 * Reported; ++round) {
-        CHECK(client.replication.ApplyPending(client.context) == 1);
-    }
-
+    // 앞의 기다림과 이어 세지 않는다.
+    CHECK(client.replication.ApplyPending(client.context, now) == 1);
+    CHECK(client.replication.ApplyPending(client.context, now + Limit - 1) == 1);
+    CHECK(logs.warnings == 1);
+    CHECK(client.replication.ApplyPending(client.context, now + Limit) == 1);
+    CHECK(client.replication.ApplyPending(client.context, now + 3 * Limit) == 1);
     CHECK(logs.warnings == 2);
     pin.Value().Reset();
-    CHECK(client.replication.ApplyPending(client.context) == 0);
+    CHECK(client.replication.ApplyPending(client.context, now + 3 * Limit) == 0);
     CHECK((HasConverged(server, client, connection, ids) && logs.errors == 0));
 }
 
@@ -1123,7 +1131,7 @@ TEST(NetReplication_ReplacedWorldsLeaveTheOldObjects) {
                                        NetClientReplicationDesc{.worldEpoch = 1});
     CHECK(ReadPacket(client, late.Body()) == ErrorCode::None);
     CHECK((client.stats.Total(StatReplEpochSkipped) == 1 && client.host.spawned == 1));
-    CHECK(client.replication.ApplyPending(client.context) == 0);
+    CHECK(client.replication.ApplyPending(client.context, 0) == 0);
 
     const uint32 connection = Connect(next);
     auto root = next.Make<ReplicatedWriter>();
@@ -1182,7 +1190,7 @@ TEST(NetReplication_DestroysOfUnseenObjectsLeaveTheKeptOnes) {
         CHECK((client.host.destroyed == 0 && client.host.detached == 0));
 
         pin.Value().Reset();
-        CHECK(client.replication.ApplyPending(client.context) == 0);
+        CHECK(client.replication.ApplyPending(client.context, 0) == 0);
         CHECK((client.host.detached == 1 && client.host.lastDetached == copy));
         auto kept = client.registry.Resolve<ReplicatedWriter>(client.host.access, copy);
         REQUIRE(kept);

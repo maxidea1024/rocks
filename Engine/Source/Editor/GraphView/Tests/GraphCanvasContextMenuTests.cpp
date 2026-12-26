@@ -570,7 +570,9 @@ TEST(GraphView_ContextExtension) {
             String name(env.allocator);
             (void)name.TryAppend(menuContext.section);
             (void)sections.TryPushBack(Move(name));
-            if (menuContext.section == GraphContextMenuSections::NodeActions) {
+            if (menuContext.section == GraphContextMenuSections::NodeActionsStart) {
+                menu.AddEntry(Text::FromValue("First Command"), {});
+            } else if (menuContext.section == GraphContextMenuSections::NodeActions) {
                 menu.AddEntry(Text::FromValue("Host Command"),
                               {.execute = Delegate<void()>::CreateLambda(
                                    [&chosen]() noexcept { ++chosen; })});
@@ -578,14 +580,15 @@ TEST(GraphView_ContextExtension) {
         }));
     REQUIRE(canvas.OpenNodeContextMenu(SampleAdd, {0, 0}));
     REQUIRE(context.bench.Paint());
-    REQUIRE(sections.Size() == 4);
-    CHECK(sections[0].View() == GraphContextMenuSections::NodeActions);
-    CHECK(sections[1].View() == GraphContextMenuSections::General);
-    CHECK(sections[2].View() == GraphContextMenuSections::Organization);
-    CHECK(sections[3].View().IsEmpty());
-    CHECK(
-        context.RowsAre({"Break Node Link(s)", "Host Command", "Delete", "Select Downstream Nodes",
-                         "Select Upstream Nodes", "Alignment", "Auto Arrange"}));
+    REQUIRE(sections.Size() == 5);
+    CHECK(sections[0].View() == GraphContextMenuSections::NodeActionsStart);
+    CHECK(sections[1].View() == GraphContextMenuSections::NodeActions);
+    CHECK(sections[2].View() == GraphContextMenuSections::General);
+    CHECK(sections[3].View() == GraphContextMenuSections::Organization);
+    CHECK(sections[4].View().IsEmpty());
+    CHECK(context.RowsAre({"First Command", "Break Node Link(s)", "Host Command", "Delete",
+                           "Select Downstream Nodes", "Select Upstream Nodes", "Alignment",
+                           "Auto Arrange"}));
     REQUIRE(context.Choose("Host Command"));
     CHECK(chosen == 1);
 

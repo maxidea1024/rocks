@@ -1190,7 +1190,8 @@ bool RenderSceneConnection::IsWaitingForMaterialShaders() const noexcept {
         return false;
     }
 
-    bool waiting = false;
+    // 판정 뒤에 그 새 판이 사라졌으면 기다리지 않는다.
+    bool waiting = nextWaitsForShaders_ && resources_.HasReadyNext();
     materials_.ForEach([&](const SceneMaterialRef& material, const Shared&) noexcept {
         MaterialRenderInfo info;
         waiting = waiting || (FindMaterial(material, info) && info.desc != nullptr &&
@@ -1221,7 +1222,7 @@ bool RenderSceneConnection::IsReady() const noexcept {
 
 MaterialNextVerdict RenderSceneConnection::JudgeNext(void* context, AssetId material,
                                                      const MaterialRenderInfo& next) noexcept {
-    const auto* connection = static_cast<const RenderSceneConnection*>(context);
+    auto* connection = static_cast<RenderSceneConnection*>(context);
     const RenderSceneShaderReadiness readiness =
         JudgeMaterialShaderReadiness(connection->shaderHost_, next.desc);
     if (IsRenderSceneShaderFatal(readiness)) {
@@ -1232,11 +1233,16 @@ MaterialNextVerdict RenderSceneConnection::JudgeNext(void* context, AssetId mate
         return MaterialNextVerdict::Drop;
     }
 
-    return readiness == RenderSceneShaderReadiness::Waiting ? MaterialNextVerdict::Wait
-                                                            : MaterialNextVerdict::Publish;
+    if (readiness == RenderSceneShaderReadiness::Waiting) {
+        connection->nextWaitsForShaders_ = true;
+        return MaterialNextVerdict::Wait;
+    }
+
+    return MaterialNextVerdict::Publish;
 }
 
 void RenderSceneConnection::PublishRefreshed() noexcept {
+    nextWaitsForShaders_ = false;
     // 멈추는 연결은 제거만 보낸다.
     if (stopping_) {
         return;

@@ -46,6 +46,7 @@ constexpr MaterialNodeDefinition PostProcessDefinitions[] = {
               "Provides access to the EyeAdaptation render target.")
         .Features(ToMask(MaterialContextFeature::PostProcess)),
     MaterialNode("Material.DepthOfFieldFunction")
+        .Preview(MaterialNodePreviewMode::Expanded)
         .Properties(&GeneratedType<DepthOfFieldFunctionProperties>::Schema)
         .Pins(DepthOfFieldFunctionPins)
         .Menu("Depth Of Field Function", "Post Process", "Utility", "Depth Of Field Function.")

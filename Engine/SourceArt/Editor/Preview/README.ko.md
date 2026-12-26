@@ -8,6 +8,7 @@
 | `T_PreviewGrid.png` | 512 × 512 sRGB 격자. 한 장이 100 cm이고 10 cm마다 가는 선이 있다 |
 | `M_PreviewSky.rmaterial` | Unlit, isSky. 구의 안쪽 면만 그린다(양면 + `TwoSidedSign` 마스크) — 구 밖의 카메라(직교 보기, 먼 원근)에서도 앞쪽 반구가 에셋을 가리지 않는다. 하늘 메시의 로컬 방향으로 표본하므로 메시를 돌리면 하늘이 돈다. 파라미터 `Intensity`(기본 0.88 — 기본 프로필의 sky light 세기) |
 | `M_PreviewFloor.rmaterial` | DefaultLit, 거칠기 0.8. world XY로 격자를 표본한다 |
+| `ShaderBall.rshape` | 머티리얼 편집기의 Shader Ball 도형. 기하는 `basic_shape` 임포터가 짓는다([MaterialEditor 12.5절](../../../../Docs/Design/MaterialEditor/12-ApplyAndLiveUpdate.ko.md) MED36) |
 
 ## 그림 다시 만들기
 
@@ -27,4 +28,5 @@ RocksCommandlet asset-import /Engine/Editor/Preview/T_PreviewStudio Engine/Sourc
 RocksCommandlet asset-import /Engine/Editor/Preview/T_PreviewGrid Engine/SourceArt/Editor/Preview/T_PreviewGrid.png --asset-id=d2398a62-c58d-4e21-b717-9d1609eb739a
 RocksCommandlet asset-import /Engine/Editor/Preview/M_PreviewSky Engine/SourceArt/Editor/Preview/M_PreviewSky.rmaterial --asset-id=d11e1493-0623-450e-8f7f-3556b8e43e9d
 RocksCommandlet asset-import /Engine/Editor/Preview/M_PreviewFloor Engine/SourceArt/Editor/Preview/M_PreviewFloor.rmaterial --asset-id=ed8027a3-b27a-42f5-9911-f6f4765977f5
+RocksCommandlet asset-import /Engine/Editor/Preview/ShaderBall Engine/SourceArt/Editor/Preview/ShaderBall.rshape --asset-id=5c0e7b1d-3f4a-4c86-9a52-e1d06b47c9f3
 ```

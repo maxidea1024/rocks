@@ -186,7 +186,7 @@ struct Change {
             rig.server.replication.Register({.root = target.Handle()}, rig.server.context);
         CHECK(registered);
         CHECK(rig.Exchange() == ErrorCode::None);
-        CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+        CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
         rig.trace.Clear();
     }
 
@@ -281,13 +281,13 @@ TEST(NetApply_ShortMemoryNeitherLosesNorRepeatsNotices) {
                 // 반쯤 쓴 필드가 있는 채로 끝난 때다.
                 const usize links = rig.Client(1)->links.Count();
                 partial += links != 0 && links != LinkCount ? 1 : 0;
-                (void)rig.client.replication.ApplyPending(rig.client.context);
+                (void)rig.client.replication.ApplyPending(rig.client.context, 0);
                 shortage.Stop();
                 CHECK((error == ErrorCode::None || error == ErrorCode::OutOfMemory));
                 failures += reached ? 1 : 0;
-                CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+                CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
                 rig.Settle();
-                CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+                CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
                 const bool once = HasEachOnce(rig);
                 CHECK(once);
                 if (!once) {
@@ -315,7 +315,7 @@ TEST(NetApply_WaitingFieldsAreToldWhenTheyAreWhole) {
     REQUIRE(pin);
     REQUIRE(rig.Server(change.id).SetCharge(6));
     CHECK(rig.Exchange() == ErrorCode::None);
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 1);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 1);
     // 아직 아무것도 쓰지 않았다. 그사이 고친 값이 이전 값이 된다.
     REQUIRE(rig.Client(1)->SetCharge(4));
     REQUIRE(rig.Server(change.id).SetCharge(7));
@@ -326,7 +326,7 @@ TEST(NetApply_WaitingFieldsAreToldWhenTheyAreWhole) {
         previous = event.call != nullptr ? event.call->previous : previous;
     });
     pin.Value().Reset();
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK(rig.Traced("Heard.charge:1 On.charge:1 "));
     CHECK((previous == 4 && rig.Client(1)->charge == 7));
 
@@ -338,7 +338,7 @@ TEST(NetApply_WaitingFieldsAreToldWhenTheyAreWhole) {
     REQUIRE(rig.Server(change.id).SetCharge(7));
     CHECK(rig.Exchange() == ErrorCode::None);
     again.Value().Reset();
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK(rig.Traced(""));
 
     // 기다리다 없어진 객체의 것은 버린다.
@@ -349,7 +349,7 @@ TEST(NetApply_WaitingFieldsAreToldWhenTheyAreWhole) {
     rig.server.replication.Unregister(change.id);
     CHECK(rig.Exchange() == ErrorCode::None);
     last.Value().Reset();
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK(rig.Traced("destroy:1 "));
 }
 
@@ -503,7 +503,7 @@ TEST(NetApply_RejectedFramesDoNotReachObjects) {
     wrong[frame.content.Size() + 1] = 0xFF;
     NetBitReader reader(Span<const uint8>(wrong, frame.content.Size() + 2));
     CHECK(!rig.client.replication.ReadState(reader, rig.client.context));
-    CHECK(rig.client.replication.ApplyPending(rig.client.context) == 0);
+    CHECK(rig.client.replication.ApplyPending(rig.client.context, 0) == 0);
     CHECK((rig.Traced("") && rig.Client(1)->power == 0));
     NetBitReader right(frame.content);
     CHECK(!rig.client.replication.ReadState(right, rig.client.context));

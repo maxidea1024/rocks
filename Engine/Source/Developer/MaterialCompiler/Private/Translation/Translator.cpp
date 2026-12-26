@@ -217,21 +217,21 @@ Result<void> Translator::LowerOutputRoots(const nodegraph::GraphNode& output,
 
 Translator::Translator(Allocator& allocator, const MaterialTranslationInput& input,
                        MaterialTranslation& out) noexcept
-    : allocator_(allocator), input_(input), out_(out), builder_(allocator), flattened_(allocator),
-      flattenedGraphs_(allocator), flattenedSources_(allocator), collapsedOwners_(allocator),
-      expanded_(allocator), origins_(allocator), calls_(allocator), callOutputs_(allocator),
-      functionInputs_(allocator), snapshots_(allocator), syntheticOwners_(allocator),
-      staticAlternatives_(allocator), staticRoots_(allocator), syntheticLayers_(allocator),
-      layers_(allocator), layerDiagnostics_(allocator), nodes_(allocator), edges_(allocator),
-      outputsVertex_(allocator), outputsPrevious_(allocator), outputsPixel_(allocator),
-      statesVertex_(allocator), statesPrevious_(allocator), statesPixel_(allocator),
-      outputsVirtualTexture_(allocator), statesVirtualTexture_(allocator), lowerings_(allocator),
-      lazyNodes_(allocator), incomingStart_(allocator), incoming_(allocator), cutInputs_(allocator),
-      results_(allocator), collections_(allocator), samplers_(allocator), deferred_(allocator),
-      surfaces_(allocator), attributeEntries_(allocator), attributeRanges_(allocator),
-      attributeOutputs_(allocator), aggregateLayouts_(allocator), aggregateSlots_(allocator),
-      aggregateRecords_(allocator), aggregateValues_(allocator), defines_(allocator),
-      customOutputs_(allocator), slotTexts_(allocator) {
+    : allocator_(allocator), input_(input), out_(out), builder_(allocator), preview_(allocator),
+      flattened_(allocator), flattenedGraphs_(allocator), flattenedSources_(allocator),
+      collapsedOwners_(allocator), expanded_(allocator), origins_(allocator), calls_(allocator),
+      callOutputs_(allocator), functionInputs_(allocator), snapshots_(allocator),
+      syntheticOwners_(allocator), staticAlternatives_(allocator), staticRoots_(allocator),
+      syntheticLayers_(allocator), layers_(allocator), layerDiagnostics_(allocator),
+      nodes_(allocator), edges_(allocator), outputsVertex_(allocator), outputsPrevious_(allocator),
+      outputsPixel_(allocator), statesVertex_(allocator), statesPrevious_(allocator),
+      statesPixel_(allocator), outputsVirtualTexture_(allocator), statesVirtualTexture_(allocator),
+      lowerings_(allocator), lazyNodes_(allocator), incomingStart_(allocator), incoming_(allocator),
+      cutInputs_(allocator), results_(allocator), collections_(allocator), samplers_(allocator),
+      deferred_(allocator), surfaces_(allocator), attributeEntries_(allocator),
+      attributeRanges_(allocator), attributeOutputs_(allocator), aggregateLayouts_(allocator),
+      aggregateSlots_(allocator), aggregateRecords_(allocator), aggregateValues_(allocator),
+      defines_(allocator), customOutputs_(allocator), slotTexts_(allocator) {
 }
 
 const nodegraph::GraphNode* Translator::FindNode(Guid id) const noexcept {
@@ -1021,23 +1021,30 @@ Result<void> Translator::CollectDependencies(usize node, Array<Dependency>& out)
     return Result<void>::Success();
 }
 
+Guid Translator::ReadRerouteDeclaration(const nodegraph::GraphNode& usage) const noexcept {
+    const MaterialNodeDefinition* definition = input_.catalog.Find(usage.type);
+    if (definition == nullptr || definition->propertiesSchema == nullptr) {
+        return Guid{};
+    }
+
+    SystemAllocator scratch;
+    auto reader = nodegraph::NodePropertyReader::Open(scratch, usage.properties.bytes.View(),
+                                                      definition->propertiesSchema());
+    if (!reader) {
+        return Guid{};
+    }
+
+    auto declaration = reader.Value().ReadGuid("declaration", Guid{});
+    return declaration ? declaration.Value() : Guid{};
+}
+
 const usize*
 Translator::NamedRerouteDeclaration(const nodegraph::GraphNode& consumer) const noexcept {
     if (namedRerouteUsage_ == Name() || !(consumer.type == namedRerouteUsage_)) {
         return nullptr;
     }
 
-    const MaterialNodeDefinition* definition = input_.catalog.Find(consumer.type);
-    if (definition == nullptr || definition->propertiesSchema == nullptr) {
-        return nullptr;
-    }
-
-    SystemAllocator scratch;
-    auto reader = nodegraph::NodePropertyReader::Open(scratch, consumer.properties.bytes.View(),
-                                                      definition->propertiesSchema());
-    auto declaration = reader ? reader.Value().ReadGuid("declaration", Guid{})
-                              : Result<Guid>::Failure(reader.Error());
-    return declaration ? nodes_.Find(CopiedNodeId(consumer.id, declaration.Value())) : nullptr;
+    return nodes_.Find(CopiedNodeId(consumer.id, ReadRerouteDeclaration(consumer)));
 }
 
 bool Translator::IsEagerInput(const nodegraph::GraphNode& consumer, Name pin) const noexcept {
@@ -2265,6 +2272,9 @@ Result<void> Translator::Run() noexcept {
     out_.expandedSites.Clear();
     out_.samplers = 0;
     out_.interpolants = 0;
+    out_.previewComponents = 0;
+    out_.previewRoot =
+        input_.previewNode == Guid{} ? MaterialPreviewRoot::Color : input_.previewRoot;
     out_.succeeded = false;
     out_.consultedTarget = NoMaterialTargetFields;
     auto domain = input_.names.TryFind(MaterialDomainName);
@@ -2291,10 +2301,14 @@ Result<void> Translator::Run() noexcept {
         return Result<void>::Failure(flattened.Error());
     }
 
+    const bool isPreview = !(input_.previewNode == Guid{});
     if (problem.kind != nodegraph::FlattenProblemKind::None) {
+        // 노드 미리보기는 그 문제가 고른 노드의 상류일 때만 진단한다(SelectPreviewNode). 그 밖의
         // 접힌 그래프 문제는 오류다 — 주 그래프 그대로 번역해 다른 진단도 모은다.
-        if (auto reported = ReportFlattenProblem(problem); !reported) {
-            return reported;
+        if (!isPreview) {
+            if (auto reported = ReportFlattenProblem(problem); !reported) {
+                return reported;
+            }
         }
     } else if (flattened.Value()) {
         graph_ = &flattened_;
@@ -2303,6 +2317,13 @@ Result<void> Translator::Run() noexcept {
                 !inserted) {
                 return Result<void>::Failure(inserted.Error());
             }
+        }
+    }
+
+    if (isPreview) {
+        auto selected = SelectPreviewNode(problem);
+        if (!selected || !selected.Value()) {
+            return selected ? Result<void>::Success() : Result<void>::Failure(selected.Error());
         }
     }
 
@@ -2593,6 +2614,10 @@ Result<void> Translator::Run() noexcept {
 
     if (auto budget = CheckInterpolantBudget(); !budget) {
         return budget;
+    }
+
+    if (auto checked = CheckPreviewShown(); !checked) {
+        return checked;
     }
 
     if (failed_) {

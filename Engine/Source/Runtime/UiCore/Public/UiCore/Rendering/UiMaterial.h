@@ -60,6 +60,9 @@ struct UiMaterialDesc {
     // 소유자가 붙인 런타임 칸이다(참조 번호 referencedTextureCount + k — MaterialSystem 9.6절).
     // 수가 referencedTextureCount보다 작으면 InvalidArgument다.
     Span<const UiTextureId> textures;
+    // 시간을 멈춘 채 그린다. 켜면 이 머티리얼이 읽는 시간 셋이 0이다(에디터의 노드 미리보기 —
+    // Docs/Design/MaterialEditor 12.5b절, UE FPreviewElement의 bIsRealtime).
+    bool freezeTime = false;
 };
 
 // 머티리얼 시간 값이다(초 — 머티리얼 Time·RealTime·DeltaTime 식, UE Slate의 FApp 시간). 호스트가
