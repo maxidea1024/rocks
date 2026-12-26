@@ -75,7 +75,13 @@ public:
     Vec2 lastDelta{};
     Vec2 lastPosition{};
     Vec2 total{};
+    void OnMouseLeave(uint32 user) noexcept override {
+        Element::OnMouseLeave(user);
+        ++leaves;
+    }
+
     int enters = 0;
+    int leaves = 0;
 };
 
 // 왼쪽 반은 끌기 요소, 오른쪽 반은 hover를 세는 요소다.
@@ -252,10 +258,14 @@ TEST(UiFramework_CapturePointerTakesTheMouseWithoutAnEvent) {
     REQUIRE(cursor && bench.app.SetCursorService(cursor.Value()));
     CHECK(bench.app.GetCursorService().Get() == cursor.Value().Get());
 
-    // 누름 없이 잡고 잠근다. 다른 요소 위의 이동도 잡은 요소가 받는다.
+    // 누름 없이 잡고 잠근다. 커서 아래에 있던 다른 요소는 그 순간 hover를 잃고, 그 위의 이동도
+    // 잡은 요소가 받는다.
+    REQUIRE(bench.Move({70, 10}));
+    CHECK(bench.other->enters == 1 && bench.other->leaves == 0);
     REQUIRE(bench.app.CapturePointer(*bench.drag, {15, 12}, true));
     CHECK(bench.app.HasMouseCapture(*bench.drag, 0, 0));
     CHECK(cursor.Value()->locks == 1 && cursor.Value()->lockedAt == Vec2(15, 12));
+    CHECK(bench.other->leaves == 1);
     REQUIRE(bench.Move({70, 10}));
     CHECK(bench.drag->lastHasDelta);
     // 같은 요소가 다시 잡으면 그대로다.
@@ -266,6 +276,9 @@ TEST(UiFramework_CapturePointerTakesTheMouseWithoutAnEvent) {
     CHECK(!bench.app.HasMouseCapture(*bench.drag, 0, 0));
     CHECK(bench.app.HasMouseCapture(*bench.other, 0, 0));
     CHECK(cursor.Value()->unlocks == 1 && cursor.Value()->releasedAt == Vec2(15, 12));
+    // 장치를 고르면 다른 장치의 capture는 그대로다.
+    bench.app.ReleasePointerCaptures(*bench.other, PointerSource::Touch);
+    CHECK(bench.app.HasMouseCapture(*bench.other, 0, 0));
     bench.app.ReleasePointerCaptures(*bench.other);
     CHECK(!bench.app.HasAnyPointerCapture());
 

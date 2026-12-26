@@ -81,4 +81,8 @@ Result<void> WindowCursor::MovePointer(Vec2 at) noexcept {
                    : Result<void>::Failure(ErrorCode::NotReady);
 }
 
+bool WindowCursor::IsWindowActive() const noexcept {
+    return window_ != nullptr && window_->IsActive();
+}
+
 } // namespace rocks::ui

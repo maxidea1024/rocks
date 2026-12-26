@@ -2715,12 +2715,14 @@ void Application::DrainDeferredReleases() noexcept {
     }
 }
 
-void Application::ReleasePointerCaptures(const Element& target) noexcept {
+void Application::ReleasePointerCaptures(const Element& target,
+                                         Optional<PointerSource> source) noexcept {
     // 푸는 동안 capture 목록이 바뀌므로 하나씩 찾아 푼다.
     for (;;) {
         bool found = false;
         for (usize i = 0; i < captures_.Size(); ++i) {
-            if (captures_[i].target.Lock().Get() == &target) {
+            if (captures_[i].target.Lock().Get() == &target &&
+                (!source || captures_[i].source == source.Value())) {
                 const Capture& capture = captures_[i];
                 ReleaseCapture(capture.source, capture.userId, capture.pointerId);
                 found = true;
@@ -2759,12 +2761,15 @@ Result<void> Application::CapturePointer(Element& target, Vec2 at, bool lockCurs
         return stored;
     }
 
+    // 잡은 순간 밖의 요소가 hover를 잃는다. 잠그면 hover가 멈추므로 잠그기 전에 줄인다.
+    auto narrowed =
+        IsDragging(userId) ? Result<void>::Success() : NarrowHoverToCaptor(userId, *owned, root_);
+    // hover 알림이 capture를 풀었으면 잠글 것이 없다(LockCaptureCursor가 그냥 돌아온다).
     if (lockCursor) {
         LockCaptureCursor(event, owned);
     }
 
-    return IsDragging(userId) || lockCursor ? Result<void>::Success()
-                                            : NarrowHoverToCaptor(userId, *owned, root_);
+    return narrowed;
 }
 
 void Application::ReleaseCapture(PointerSource source, uint32 userId, uint32 pointerId) noexcept {

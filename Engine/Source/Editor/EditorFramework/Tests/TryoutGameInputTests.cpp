@@ -49,6 +49,7 @@ constexpr Vec2 PressPoint{20.0f, 30.0f};
 constexpr Vec2 DragPoint{24.0f, 25.0f};
 // 커서를 잠근 동안의 이동량이다.
 constexpr Vec2 LockedDelta{5.0f, -3.0f};
+constexpr uint32 TouchFinger = 1;
 
 const EngineSubsystemType EngineTypes[] = {
     MakeSubsystemType<EngineSubsystem, GameViewportUiSubsystem>("GameViewportUi")};
@@ -84,6 +85,11 @@ public:
         return Result<void>::Success();
     }
 
+    bool IsWindowActive() const noexcept override {
+        return active;
+    }
+
+    bool active = true;
     bool locked = false;
     Vec2 lockedAt{};
     bool visible = true;
@@ -145,7 +151,17 @@ struct InputRig {
 
         TryoutLevelBody body(env.allocator);
         if (!scene.Copy(body) || !session.Start(Move(args), Move(body)) ||
-            session.State() != TryoutState::Running || !screen.Open(*session.Client())) {
+            session.State() != TryoutState::Running) {
+            return false;
+        }
+
+        // 게임의 BeginPlay는 화면을 열기 전이다.
+        if (asksFocusFirst && screen.Input().Viewport() != nullptr) {
+            screen.Input().Viewport()->FocusViewport();
+            screen.Input().Viewport()->CaptureNow();
+        }
+
+        if (!screen.Open(*session.Client())) {
             return false;
         }
 
@@ -184,6 +200,13 @@ struct InputRig {
         return app.RouteKey(0, event).IsOk();
     }
 
+    bool Touch(PointerEventType type, Vec2 at) noexcept {
+        ui::PointerEvent touched{.type = type, .position = at};
+        touched.pointerId = TouchFinger;
+        touched.source = ui::PointerSource::Touch;
+        return app.RoutePointer(touched).IsOk();
+    }
+
     bool HoldsMouse() const noexcept {
         return app.HasMouseCapture(*view, 0, 0);
     }
@@ -204,6 +227,8 @@ struct InputRig {
     TryoutSession session;
     SharedPtr<TryoutGameView> view;
     SharedPtr<CursorProbe> cursor;
+    // 화면을 열기 전에 게임이 초점과 마우스를 청한다.
+    bool asksFocusFirst = false;
 };
 
 } // namespace
@@ -382,6 +407,94 @@ TEST(TryoutGameInput_DefersWhileTheSessionIsBusy) {
     CHECK(host.calls == 3);
     REQUIRE(rig.Frame());
     CHECK(!rig.State().IsDown(Key::Space));
+}
+
+TEST(TryoutGameInput_KeepsFocusRegainedWhileBusy) {
+    SessionProbe host;
+    InputRig rig({.session = &host});
+    REQUIRE(rig.Start(true));
+    host.engine = rig.session.GetEngine();
+    REQUIRE(rig.app.SetFocus(0, *rig.view));
+
+    // 바쁜 동안 초점을 잃었다가 되찾고 누른다. 미룬 잃음이 되찾은 초점을 끄지 않는다.
+    host.busy = true;
+    REQUIRE(rig.app.SetFocus(0, SharedPtr<ui::Element>{}));
+    REQUIRE(rig.app.SetFocus(0, *rig.view));
+    REQUIRE(rig.Pointer(PointerEventType::Down, PressPoint));
+    CHECK(!rig.Input().IsMouseCaptured());
+    host.busy = false;
+    REQUIRE(rig.Frame());
+    CHECK(rig.Input().IsFocused() && rig.Input().IsMouseCaptured());
+    CHECK(rig.HoldsMouse() && rig.cursor->locked);
+    CHECK(rig.State().WasPressed(MouseButton::Left));
+}
+
+TEST(TryoutGameInput_TellsTheGameModifiersHeldBeforeThePress) {
+    InputRig rig;
+    REQUIRE(rig.Start(false));
+    REQUIRE(rig.SendKey(InputEvent::KeyDown(Key::LeftControl)));
+    REQUIRE(rig.Frame());
+    CHECK(!rig.State().IsDown(Key::LeftControl));
+    REQUIRE(rig.Pointer(PointerEventType::Down, PressPoint));
+    REQUIRE(rig.Frame());
+    CHECK(rig.State().IsDown(Key::LeftControl) && !rig.State().IsDown(Key::RightControl));
+    REQUIRE(rig.SendKey(InputEvent::KeyUp(Key::LeftControl)));
+    REQUIRE(rig.Frame());
+    CHECK(!rig.State().IsDown(Key::LeftControl));
+}
+
+TEST(TryoutGameInput_EndsATouchOnceWhereItIs) {
+    InputRig rig;
+    REQUIRE(rig.Start(false));
+    REQUIRE(rig.Touch(PointerEventType::Down, PressPoint));
+    CHECK(rig.Input().IsFocused());
+    REQUIRE(rig.Frame());
+    // 마우스 잡기를 맞추는 프레임이 지나도 닿은 채다.
+    REQUIRE(rig.Frame());
+    CHECK(rig.State().IsTouchDown(TouchFinger));
+    REQUIRE(rig.Touch(PointerEventType::Up, DragPoint));
+    REQUIRE(rig.Frame());
+    CHECK(!rig.State().IsTouchDown(TouchFinger));
+    CHECK(!rig.State().WasTouchCancelled(TouchFinger));
+
+    // 셸이 capture를 잃으면 마지막 자리에서 취소한다.
+    REQUIRE(rig.Touch(PointerEventType::Down, PressPoint));
+    REQUIRE(rig.Touch(PointerEventType::Move, DragPoint));
+    REQUIRE(rig.Frame());
+    rig.app.ReleasePointerCaptures(*rig.view);
+    REQUIRE(rig.Frame());
+    CHECK(!rig.State().IsTouchDown(TouchFinger) && rig.State().WasTouchCancelled(TouchFinger));
+    CHECK(rig.State().TouchX(TouchFinger) == DragPoint.x);
+    CHECK(rig.State().TouchY(TouchFinger) == DragPoint.y);
+}
+
+TEST(TryoutGameInput_GivesTheFocusAskedBeforeTheViewOpens) {
+    InputRig rig;
+    rig.asksFocusFirst = true;
+    REQUIRE(rig.Start(true));
+    CHECK(rig.Input().IsFocused() && rig.Input().IsMouseCaptured());
+    CHECK(rig.HoldsMouse() && rig.cursor->locked);
+    CHECK(rig.cursor->lockedAt == ViewSize * 0.5f);
+
+    // 돌려준 뒤에는 다시 가져가지 않는다. 이어하기는 키보드만 준다.
+    rig.Input().ReleaseToEditor();
+    REQUIRE(rig.Frame());
+    CHECK(!rig.Input().IsFocused() && !rig.HoldsMouse());
+    rig.Input().FocusGame();
+    REQUIRE(rig.Frame());
+    CHECK(rig.Input().IsFocused() && !rig.HoldsMouse());
+}
+
+TEST(TryoutGameInput_WaitsForTheWindowToBecomeActive) {
+    InputRig rig;
+    REQUIRE(rig.Start(true));
+    rig.cursor->active = false;
+    rig.Input().Viewport()->FocusViewport();
+    REQUIRE(rig.Frame());
+    CHECK(!rig.Input().IsFocused() && !rig.HoldsMouse());
+    rig.cursor->active = true;
+    REQUIRE(rig.Frame());
+    CHECK(rig.Input().IsFocused() && rig.Input().IsMouseCaptured() && rig.HoldsMouse());
 }
 
 TEST(TryoutGameInput_ClosingReturnsTheCursor) {

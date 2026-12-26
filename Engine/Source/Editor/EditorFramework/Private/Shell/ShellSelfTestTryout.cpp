@@ -158,8 +158,13 @@ void CheckTryoutPause(ui::UiWindowSet& windows, ui::Application& app,
                world->Clock().GameTimeSeconds() == stepped && tryout.IsPaused(),
            "the session stays paused after Skip");
 
+    TryoutGameScreen* screen = tryout.Screen();
+    expect(screen != nullptr && !screen->Input().IsFocused() && !screen->Input().IsMouseCaptured(),
+           "a paused session leaves the keyboard and the mouse to the editor");
     expect(commands.Execute(PlayWorldResumeCommand) && !tryout.IsPaused() && !world->IsPaused(),
            "Resume continues the Tryout session");
+    expect(screen != nullptr && screen->Input().IsFocused(),
+           "Resume gives the keyboard to the game view");
     const bool resumed = StepTryoutFrames(windows);
     expect(resumed && world->Clock().GameTimeSeconds() > stepped,
            "the resumed Tryout world advances its game time");

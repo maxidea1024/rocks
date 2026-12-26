@@ -37,7 +37,7 @@ Rocks에서 확인한 사실:
 | STD353 | 렌더 연결은 `EngineLoopHooks::OnSubsystemsReady`에서 붙인다. 엔진이 Subsystem을 모두 초기화한 뒤, client를 시작하기 전에 한 번 부른다 | 기본 맵을 열기 전에 붙일 수 있는 자리가 없었다(SP-RN7). 엔진 루프의 확장 지점 하나를 더하면 게임 호스트도 같은 자리를 쓸 수 있다 |
 | STD354 | 게임 카메라 읽기(`FindPlayerCamera`)를 Sandbox에서 Gameplay 모듈로 옮겨 둘이 함께 쓴다 | 같은 규칙(화면용 시점, 카메라 fade, 카메라 후처리 층, 거리 배율)을 두 번 쓰지 않는다 |
 | STD355 | 요소가 받은 입력은 그 자리에서 `GameInputFilter`로 판정하고, 게임 몫은 모아 두었다가 다음 `RunFrame` 앞에서 `InputState::BeginFrame`에 준다 | 마우스를 잡을지는 누른 그 응답에서 정해야 한다. 게임은 프레임마다 한 번 읽는다 |
-| STD356 | 게임 입력은 게임 화면이 키보드 초점을 가졌을 때만 간다. 시작할 때 초점을 주지 않는다. 설정 `Game Gets Mouse Control`(기본 꺼짐)이 켜져 있으면 준다 | UE 기본값과 같다 |
+| STD356 | 게임 입력은 게임 화면이 키보드 초점을 가졌을 때만 간다. 시작할 때 초점을 주지 않는다. 다만 게임이 `SetInputMode(GameOnly)`로 청하면 준다(53.5절 1). 설정 `Game Gets Mouse Control`(기본 꺼짐)이 켜져 있으면 준다 | UE 기본값과 같다 |
 | STD357 | 게임 UI는 자기 텍스처에 그려 장면 위에 합성한다(`GameViewportUi::RecordToTexture`) | 게임 UI는 자기 `Application`을 가지므로 에디터 요소 트리에 넣지 않는다(UiToolkit 51.5절) |
 
 ### 53.3 구조
@@ -70,15 +70,20 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 ### 53.5 입력
 
 1. 게임 화면이 누름을 받으면 초점을 얻고 `SetWindowFocused(true, false)` 뒤에 그 누름을 보낸다. 누른 자리에서 바로 잡기 위해서다(UiToolkit 51.5절).
+   - 그 누름 앞에 이미 눌린 수정키의 `KeyDown`과 마우스 자리(`MouseMove`)를 먼저 준다. 초점이 없던 동안의 키와 이동은 게임에 가지 않았기 때문이다(UE `FSceneViewport::ApplyModifierKeys`).
+   - 게임 코드가 초점을 청했으나(`FocusViewport`) 화면을 열기 전이거나 셸 창이 활성이 아니면 적어 두었다가 `Sync`가 준다. 이때 영구 capture 모드면 마우스도 잡는다. `BeginPlay`는 화면을 열기 전에 돈다. 탭 뒤에 숨은 화면의 청은 버린다.
 2. 포인터 좌표는 화면 왼쪽 위를 원점으로 하는 물리 픽셀이다. 잡은 동안의 이동은 이동량으로 준다.
-3. `GameViewportHost`의 `LockPointer`·`UnlockPointer`는 누름과 놓음의 응답(`capture`·`lockCursor`·`releaseCapture`)이 된다. 게임 코드가 이벤트 없이 잡거나 놓으면 게임 프레임 뒤의 `Sync`가 `Application::CapturePointer`와 `ReleasePointerCaptures`로 옮긴다. 게임이 잡지 않았어도 누른 단추가 남아 있으면 셸이 마우스를 쥔다. 화면 밖에서 놓은 단추를 받기 위해서다. 셸이 마우스를 잃으면 눌린 단추를 놓고 게임의 capture도 푼다.
+3. `GameViewportHost`의 `LockPointer`·`UnlockPointer`는 누름과 놓음의 응답(`capture`·`lockCursor`·`releaseCapture`)이 된다. 게임 코드가 이벤트 없이 잡거나 놓으면 게임 프레임 뒤의 `Sync`가 `Application::CapturePointer`와 `ReleasePointerCaptures`로 옮긴다. 게임이 잡지 않았어도 누른 단추가 남아 있으면 셸이 마우스를 쥔다. 화면 밖에서 놓은 단추를 받기 위해서다. 셸이 마우스를 잃으면 눌린 단추를 놓고 게임의 capture도 푼다. 활성이 아닌 창에서는 잡지 않는다.
+   - 터치는 손가락마다 마지막 자리를 적어 둔다. 닿은 채 셸이 capture를 잃으면 그 자리에서 취소하고, 이미 끝난 손가락의 알림은 버린다. `Sync`는 마우스 capture만 놓는다.
 4. 키: PlayWorld 명령(Stop·Pause·Mouse Control)이 먼저다. 나머지는 게임에 주고, 게임이 쓰지 않아도 처리한 것으로 본다.
 5. 글자와 IME는 게임 UI의 입력란이 초점을 가졌을 때만 뜻이 있다(ST10e3).
 6. 게임패드는 세션이 도는 동안 셸이 읽어 게임 화면이 초점을 가졌을 때만 준다. 초점을 잃으면 놓은 상태를 한 번 준다.
 7. 초점이 없는 화면의 포인터 이동은 게임 UI의 hover에만 쓰인다. 게임에는 놓는 것(`FocusLost`, `PointerCaptureLost`, `MouseLeave`, 놓은 패드)만 간다. 초점을 잃으면 눌린 키와 단추를 모두 놓는다(`InputEvent::FocusLost`).
-8. `Mouse Control` 명령(Shift+F1, `Strata.PlayWorld` 7번)은 게임 화면의 초점과 잡기를 모두 푼다.
+8. `Mouse Control` 명령(Shift+F1, `Strata.PlayWorld` 7번)은 게임 화면의 초점과 잡기를 모두 푼다. 세션을 멈춰도 같다. 이어 하면 게임 화면이 초점을 얻지만 마우스는 잡지 않는다(UE `TogglePlayPause_Clicked` — 에디터에서는 누름만 잡는다).
 9. 커서 숨기기와 가두기는 셸 창의 `CursorService`에 건다(UiToolkit 23.5절). 숨기기는 커서가 화면 위에 있거나 화면이 마우스를 쥔 동안만, 가두기는 초점이 있는 동안만이다. 화면을 닫거나 다른 창으로 옮기면 되돌린다. 게임이 커서를 옮기는 청은 초점이 있을 때만 듣는다.
 10. 이벤트는 세션 안에서 거른다(`ShellTryoutHost::RunInSession` — 게임 UI의 처리기가 게임 코드이기 때문이다). 세션이 바쁘면(게임 프레임이나 거르기 안) 미뤘다가 다음 게임 프레임이 온 차례대로 거른다. 거르지 못하면 그 이벤트를 버리고 눌린 것을 모두 놓는다.
+    - 이벤트마다 `GameInputFilter::Route`만 부르고, `SyncPlayers`는 게임 프레임마다 한 번 부른다. 다음 프레임으로 미룬 일(`FlushPressedKeys`)이 앞당겨지지 않는다.
+    - 미룬 `FocusLost`를 거르기 전에 초점을 되찾았으면, 거른 자리에서 게임 UI에 초점을 다시 알린다.
 11. 게임 화면을 보이는 동안 레벨 viewport의 편집 툴바는 숨고, 편집 단축키는 듣지 않는다.
 
 ### 53.6 단계
@@ -104,3 +109,4 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 | 1 | 2026-12-26 | 설계(STD351–STD357, 단계 ST10e1–ST10e4) |
 | 2 | 2026-12-26 | ST10e1 구현 반영: 가까운 평면, cut을 남기는 규칙, 검은 화면의 조건, 투영 한계 |
 | 3 | 2026-12-26 | ST10e2 구현 반영: `TryoutGameInput`, 누른 단추가 남은 동안 쥐기, 커서 숨기기와 가두기, 바쁜 세션의 미루기, 안내 글을 ST10e4로 옮김, 다시 저장한 메시의 한계 |
+| 4 | 2026-12-26 | ST10e2 리뷰 반영: 누름 앞의 수정키와 마우스 자리, 미룬 초점 청, 멈춤과 이어하기, 프레임마다 한 번 맞추기, 터치 취소 자리, 활성이 아닌 창 |

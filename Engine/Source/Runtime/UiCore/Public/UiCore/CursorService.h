@@ -56,6 +56,12 @@ public:
     virtual Result<void> MovePointer(Vec2) noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
+
+    // 이 창이 활성 창인지다. 게임 화면은 뒤에 있는 창에서 마우스와 초점을 가져가지 않는다(UE
+    // FSlateApplication::IsActive). 창을 모르는 구현은 참이다.
+    virtual bool IsWindowActive() const noexcept {
+        return true;
+    }
 };
 
 } // namespace rocks::ui

@@ -304,6 +304,16 @@ void ShellTryout::SetPaused(bool paused) noexcept {
 
     Log::Info(LogEditorFramework, "Tryout session {Id} {State}", session_->Id(),
               paused ? StringView("paused") : StringView("resumed"));
+    if (!screen_) {
+        return;
+    }
+
+    // 멈춘 동안은 에디터를 쓴다. 이어 하면 키보드를 게임에 준다(UE TogglePlayPause_Clicked).
+    if (paused) {
+        screen_->Input().ReleaseToEditor();
+    } else {
+        screen_->Input().FocusGame();
+    }
 }
 
 void ShellTryout::Skip() noexcept {

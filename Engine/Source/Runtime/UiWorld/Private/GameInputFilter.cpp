@@ -46,6 +46,16 @@ void GameInputNoteWindowEvents(GameViewportUi& viewport,
 Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi& viewport,
                                      Span<const input::InputEvent> events,
                                      Array<input::InputEvent>& toGame) noexcept {
+    if (auto routed = Route(client, viewport, events, toGame); !routed) {
+        return routed;
+    }
+
+    return SyncPlayers(client);
+}
+
+Result<void> GameInputFilter::Route(GameInstanceClient& client, GameViewportUi& viewport,
+                                    Span<const input::InputEvent> events,
+                                    Array<input::InputEvent>& toGame) noexcept {
     // 할당 실패가 UI 부작용 앞에서만 나도록 게임 몫 자리를 먼저 잡는다(한 사건은 많아야 하나다).
     if (auto reserved = toGame.TryReserve(toGame.Size() + events.Size()); !reserved) {
         GameInputNoteWindowEvents(viewport, events);
@@ -114,7 +124,16 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
         }
     }
 
-    // 3. 플레이어마다 그 PC의 World 빌림 한 번 안에서 PC 쪽 의도를 적용한다. 교체 판정은 handle
+    return Result<void>::Success();
+}
+
+Result<void> GameInputFilter::SyncPlayers(GameInstanceClient& client) noexcept {
+    Players players;
+    if (auto gathered = Gather(client, players); !gathered) {
+        return gathered;
+    }
+
+    // 플레이어마다 그 PC의 World 빌림 한 번 안에서 PC 쪽 의도를 적용한다. 교체 판정은 handle
     // 이라 PC를 이 프레임에 풀지 못해도 handle은 그대로 넘긴다(51.6절 "UG2b 세부" 빌림 순서 3).
     // Sync의 설정 적용이 UI 처리기(focus 잃음)를 부르고 그 처리기가 플레이어를 지울 수 있다 —
     // 두 번째 플레이어부터는 다시 모아 지금 있는 플레이어만 Sync한다.
@@ -126,7 +145,6 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
 
     for (uint32 order = 0; order < pendingCount; ++order) {
         if (order > 0) {
-            // 2단계가 모든 창 사건을 이미 알렸다.
             if (auto gathered = Gather(client, players); !gathered) {
                 return gathered;
             }

@@ -85,8 +85,11 @@ public:
     // 게임이 바꾼 마우스 잡기와 커서를 셸에 옮긴다. 셸 이벤트 처리와 게임 프레임 밖에서 부른다.
     void Sync() noexcept;
 
-    // 키보드 초점과 마우스를 에디터에 돌려준다(Mouse Control 명령 — Shift+F1).
+    // 키보드 초점과 마우스를 에디터에 돌려준다(Mouse Control 명령 — Shift+F1, 멈춤).
     void ReleaseToEditor() noexcept;
+    // 게임 화면에 키보드 초점을 준다. 마우스는 잡지 않는다(이어하기 — UE
+    // SetUserFocusToGameViewport). 화면이 탭 뒤에 있으면 아무 일도 없다.
+    void FocusGame() noexcept;
 
     // 게임 화면이 키보드 초점을 가졌는지다.
     bool IsFocused() const noexcept {
@@ -135,6 +138,14 @@ private:
     // 이벤트 하나를 지금 거른다. 게임 프레임 안이면 미뤘다가 다음 Pump가 거른다.
     void Route(const input::InputEvent& event) noexcept;
     void Filter(Span<const input::InputEvent> events) noexcept;
+    // 게임 UI로 거른다. 미룬 FocusLost 뒤에 초점을 되찾았으면 그 자리에서 게임 UI에 다시 알린다.
+    Result<void> FilterThroughUi(Span<const input::InputEvent> events) noexcept;
+    // 플레이어의 화면 상태를 PlayerController에 맞춘다. 게임 프레임마다 한 번이다.
+    void SyncPlayers() noexcept;
+    // 초점을 막 얻은 누름 앞에 게임이 모르는 것을 채운다: 이미 눌린 수정키와 마우스 자리.
+    void RouteStateBeforePress(const ui::PointerEvent& event, Vec2 pixel) noexcept;
+    // 게임이 청했으나 화면이나 창이 준비되지 않아 미룬 초점을 준다.
+    void GiveRequestedFocus(ui::Application& app) noexcept;
     // 게임 화면 크기를 게임 UI에 알린다.
     void FitViewport() noexcept;
     // 바뀐 패드 상태를 deferred_ 끝에 더한다. 초점이 없으면 놓은 상태다.
@@ -167,6 +178,12 @@ private:
     bool focused_ = false;
     bool hovered_ = false;
     uint32 pressedButtons_ = 0;
+    // 닿아 있는 손가락의 마지막 자리다. 셸이 capture를 잃으면 그 자리에서 취소한다.
+    Optional<Vec2> fingers_[input::MaxTouches]{};
+    // 게임이 초점을 청했으나 아직 주지 못했다. BeginPlay의 SetInputMode는 화면을 열기 전이다.
+    bool focusRequested_ = false;
+    // 화면이 셸 창에 놓인 적이 있는지다.
+    bool shown_ = false;
 
     // 게임이 청한 창 기능이다.
     bool cursorHidden_ = false;

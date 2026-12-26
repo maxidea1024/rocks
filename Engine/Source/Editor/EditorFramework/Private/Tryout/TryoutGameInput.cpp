@@ -28,6 +28,17 @@ namespace {
 // 한 프레임에 받는 패드 이벤트 수다(패드마다 상태 하나면 충분하다).
 constexpr usize TryoutPadQueueCapacity = 64;
 
+// 초점을 얻은 누름 앞에 알리는 수정키다(UE FSceneViewport::ApplyModifierKeys).
+constexpr input::Key TryoutModifierKeys[] = {input::Key::LeftAlt,     input::Key::RightAlt,
+                                             input::Key::LeftControl, input::Key::RightControl,
+                                             input::Key::LeftShift,   input::Key::RightShift};
+
+// 셸 창이 활성 창인지다. 커서 서비스가 없는 창(시험)은 활성으로 본다.
+bool IsTryoutWindowActive(const ui::Application& app) noexcept {
+    const SharedPtr<ui::CursorService> cursor = app.GetCursorService();
+    return !cursor || cursor->IsWindowActive();
+}
+
 } // namespace
 
 TryoutGameInput::TryoutGameInput(Allocator& allocator, const TryoutGameInputArgs& args) noexcept
@@ -76,6 +87,7 @@ void TryoutGameInput::Detach() noexcept {
 
     // 미룬 해체 대기열이 게임 화면 객체를 붙잡으므로 Engine보다 먼저 지운다.
     ui_.Reset();
+    focusRequested_ = false;
 }
 
 void TryoutGameInput::Open(GameInstanceClient& client,
@@ -138,7 +150,11 @@ void TryoutGameInput::Close() noexcept {
     filter_.Reset();
     focused_ = false;
     hovered_ = false;
+    shown_ = false;
     pressedButtons_ = 0;
+    for (Optional<Vec2>& finger : fingers_) {
+        finger = {};
+    }
 }
 
 ui::Application* TryoutGameInput::App() const noexcept {
@@ -158,8 +174,8 @@ void TryoutGameInput::Pump() noexcept {
         // 거르는 동안 생긴 이벤트는 다음 프레임의 것이다.
         Array<input::InputEvent> events = Move(deferred_);
         deferred_ = Array<input::InputEvent>(allocator_);
-        // 이벤트가 없는 프레임에도 부른다. 플레이어의 화면 상태를 여기서 맞춘다.
         Filter(events.View());
+        SyncPlayers();
         UpdateMotors();
     }
 
@@ -282,10 +298,7 @@ void TryoutGameInput::Filter(Span<const input::InputEvent> events) noexcept {
             lost_ = !toGame_.TryPushBack(event) || lost_;
         }
     } else {
-        filtering_ = true;
-        const auto filtered = filter_.Filter(*client_, *ui_, events, toGame_);
-        filtering_ = false;
-        if (!filtered) {
+        if (const auto filtered = FilterThroughUi(events); !filtered) {
             // 거르지 않고 주면 메뉴가 막아야 할 입력이 게임에 간다.
             Log::Warning(LogEditorFramework,
                          "The Tryout input could not be filtered ({Error}); it is dropped and held "
@@ -318,7 +331,65 @@ void TryoutGameInput::Filter(Span<const input::InputEvent> events) noexcept {
     (void)toGame_.TryRemoveAt(kept, toGame_.Size() - kept);
 }
 
+Result<void> TryoutGameInput::FilterThroughUi(Span<const input::InputEvent> events) noexcept {
+    filtering_ = true;
+    ROCKS_ON_SCOPE_EXIT {
+        filtering_ = false;
+    };
+
+    for (usize from = 0; from < events.Size();) {
+        usize to = from;
+        while (to < events.Size() && events[to].type != input::InputEventType::FocusLost) {
+            ++to;
+        }
+
+        const bool lost = to < events.Size();
+        to += lost ? 1 : 0;
+        if (auto routed = filter_.Route(*client_, *ui_, events.Slice(from, to - from), toGame_);
+            !routed) {
+            return routed;
+        }
+
+        // 거르기가 게임 UI의 초점을 껐다. 그 사이 되찾았으면 뒤의 누름이 잡을 수 있게 다시 켠다.
+        if (lost && focused_) {
+            ui_->SetWindowFocused(true, false);
+        }
+
+        from = to;
+    }
+
+    return Result<void>::Success();
+}
+
+void TryoutGameInput::SyncPlayers() noexcept {
+    if (!ui_) {
+        return;
+    }
+
+    filtering_ = true;
+    const auto synced = filter_.SyncPlayers(*client_);
+    filtering_ = false;
+    if (!synced) {
+        Log::Warning(LogEditorFramework, "The Tryout player screens could not be updated ({Error})",
+                     ErrorCodeName(synced.Error()));
+    }
+}
+
 // --- 셸 이벤트 ---
+
+void TryoutGameInput::RouteStateBeforePress(const ui::PointerEvent& event, Vec2 pixel) noexcept {
+    const ui::Application* app = App();
+    for (const input::Key key : TryoutModifierKeys) {
+        if (app != nullptr && app->IsModifierKeyDown(event.userId, key)) {
+            Route(input::InputEvent::KeyDown(key));
+        }
+    }
+
+    // InputState는 누름의 좌표를 읽지 않고, 초점이 없던 동안의 이동은 게임에 가지 않았다.
+    if (event.source == ui::PointerSource::Mouse && !pointerLocked_) {
+        Route(input::InputEvent::MouseMove(pixel.x, pixel.y));
+    }
+}
 
 ui::PointerReply TryoutGameInput::OnViewPointer(const ui::PointerEvent& event, Vec2 pixel,
                                                 Vec2 delta) noexcept {
@@ -339,6 +410,17 @@ ui::PointerReply TryoutGameInput::OnViewPointer(const ui::PointerEvent& event, V
         if (ui::Application* app = App(); app != nullptr) {
             (void)app->SetFocus(event.userId, *view_, ui::FocusCause::Pointer);
         }
+
+        if (focused_) {
+            RouteStateBeforePress(event, pixel);
+        }
+    }
+
+    if (touch) {
+        // 끝난 손가락은 뒤이은 capture 잃음 알림에서 다시 끝내지 않는다.
+        const bool ended =
+            event.type == ui::PointerEventType::Up || event.type == ui::PointerEventType::Cancel;
+        fingers_[finger] = ended ? Optional<Vec2>{} : Optional<Vec2>(pixel);
     }
 
     const uint32 button = 1u << static_cast<uint32>(event.button);
@@ -431,6 +513,11 @@ void TryoutGameInput::OnViewFocusChanged(bool focused) noexcept {
 
     if (!focused) {
         pressedButtons_ = 0;
+        // FocusLost가 닿은 손가락도 모두 끝낸다.
+        for (Optional<Vec2>& finger : fingers_) {
+            finger = {};
+        }
+
         Route(input::InputEvent::FocusLost());
     }
 }
@@ -441,9 +528,10 @@ void TryoutGameInput::OnViewPointerCaptureLost(ui::PointerSource source, uint32 
     }
 
     if (source == ui::PointerSource::Touch) {
-        // 끝난 손가락의 알림이면 게임이 무시한다.
-        if (pointer < input::MaxTouches) {
-            Route(input::InputEvent::TouchEnded(static_cast<uint8>(pointer), 0.0f, 0.0f, true));
+        if (pointer < input::MaxTouches && fingers_[pointer]) {
+            const Vec2 at = fingers_[pointer].Value();
+            fingers_[pointer] = {};
+            Route(input::InputEvent::TouchEnded(static_cast<uint8>(pointer), at.x, at.y, true));
         }
 
         return;
@@ -481,11 +569,18 @@ void TryoutGameInput::OnViewHoverChanged(bool hovered) noexcept {
 }
 
 void TryoutGameInput::ReleaseToEditor() noexcept {
+    focusRequested_ = false;
     if (ui::Application* app = App(); app != nullptr && focused_) {
         (void)app->SetFocus(0, SharedPtr<ui::Element>{});
     }
 
     Sync();
+}
+
+void TryoutGameInput::FocusGame() noexcept {
+    if (ui::Application* app = App(); app != nullptr && !focused_) {
+        (void)app->SetFocus(0, *view_);
+    }
 }
 
 // --- 게임이 청한 창 기능 ---
@@ -513,11 +608,43 @@ void TryoutGameInput::UnlockPointer() noexcept {
 Result<void> TryoutGameInput::FocusViewport() noexcept {
     ui::Application* app = App();
     if (app == nullptr) {
-        // 화면이 아직 없거나 탭 뒤에 있다. 게임은 초점 없이 돈다.
+        // 아직 열지 않은 화면(BeginPlay)이면 놓인 뒤에 준다. 탭 뒤에 숨은 화면은 나중에 보일 때
+        // 초점을 가로채지 않게 버린다.
+        focusRequested_ = !shown_;
         return Result<void>::Success();
     }
 
+    if (!IsTryoutWindowActive(*app)) {
+        focusRequested_ = true;
+        return Result<void>::Success();
+    }
+
+    focusRequested_ = false;
     return focused_ ? Result<void>::Success() : app->SetFocus(0, *view_);
+}
+
+void TryoutGameInput::GiveRequestedFocus(ui::Application& app) noexcept {
+    const IntVec2 size = view_->PixelSize();
+    // 배치 전이면 잡을 자리(화면 가운데)를 모른다.
+    if (!focusRequested_ || size.x <= 0 || size.y <= 0) {
+        return;
+    }
+
+    focusRequested_ = false;
+    if (ui_) {
+        FitViewport();
+    }
+
+    if (auto given = app.SetFocus(0, *view_); !given) {
+        Log::Warning(LogEditorFramework, "The Tryout view could not take the keyboard ({Error})",
+                     ErrorCodeName(given.Error()));
+        return;
+    }
+
+    // 초점을 청한 게임은 이어서 잡았지만 초점이 없어 듣지 않았다(PlayerScreenUi::SetInputMode).
+    if (ui_ && ui::IsPermanentCapture(ui_->InputState().captureMode)) {
+        ui_->CaptureNow();
+    }
 }
 
 Result<void> TryoutGameInput::SetCursorPosition(float x, float y) noexcept {
@@ -539,17 +666,24 @@ void TryoutGameInput::Sync() noexcept {
         return;
     }
 
+    shown_ = true;
+    // 뒤에 있는 창은 초점과 마우스를 가져가지 않는다. 앞에 오면 준다.
+    const bool active = IsTryoutWindowActive(*app);
+    if (active) {
+        GiveRequestedFocus(*app);
+    }
+
     bool held = app->HasMouseCapture(*view_, 0, 0);
     const bool locked = held && app->IsCursorLocked(ui::PointerSource::Mouse, 0, 0);
     const bool wants = WantsCapture();
     if (held && (!wants || (locked && !pointerLocked_))) {
         releasing_ = true;
-        app->ReleasePointerCaptures(*view_);
+        app->ReleasePointerCaptures(*view_, ui::PointerSource::Mouse);
         releasing_ = false;
         held = false;
     }
 
-    if (wants && (!held || (pointerLocked_ && !locked))) {
+    if (active && wants && (!held || (pointerLocked_ && !locked))) {
         // 커서를 잠그지 않으면 자리는 쓰이지 않는다.
         const auto captured =
             app->CapturePointer(*view_, view_->WindowPointOf(lockPixel_), pointerLocked_);

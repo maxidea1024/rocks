@@ -51,6 +51,19 @@ public:
                         Span<const input::InputEvent> events,
                         Array<input::InputEvent>& toGame) noexcept;
 
+    // Filter의 두 단계다. 이벤트가 온 자리에서 바로 답해야 하는 호스트(에디터 패널)는 이벤트마다
+    // Route를 부르고, 게임 프레임마다 한 번 InputState::BeginFrame 전에 SyncPlayers를 부른다.
+    // SyncPlayers를 더 자주 부르면 다음 프레임으로 미룬 일(FlushPressedKeys)이 앞당겨진다. 인자와
+    // 오류는 Filter와 같다. SyncPlayers는 GameInstance를 빌리지 못하면 그 오류다.
+    //
+    // 사용 예(Strata Tryout):
+    //   filter.Route(client, viewport, Span<const input::InputEvent>(&event, 1), toGame); // 이벤트
+    //   filter.SyncPlayers(client);                                                       // 프레임
+    Result<void> Route(GameInstanceClient& client, GameViewportUi& viewport,
+                       Span<const input::InputEvent> events,
+                       Array<input::InputEvent>& toGame) noexcept;
+    Result<void> SyncPlayers(GameInstanceClient& client) noexcept;
+
     // 누름 주인 기록을 모두 비운다(호스트가 입력 원천을 갈아 끼울 때).
     void Reset() noexcept;
 

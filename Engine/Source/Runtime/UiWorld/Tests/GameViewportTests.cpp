@@ -2039,6 +2039,33 @@ TEST(UiWorld_GameInputFilterSyncsWithoutEvents) {
     CHECK(fixture.Unplace(player, stack.Value()));
 }
 
+// 이벤트마다 Route만 부르는 호스트(에디터 패널)에서는 화면 설정이 프레임의 SyncPlayers에서만
+// 적용된다.
+TEST(UiWorld_GameInputFilterRoutesWithoutSyncing) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    const ObjectHandle player = fixture.Player(0);
+    auto stack = fixture.PlaceStack(player, 0);
+    REQUIRE(stack);
+    REQUIRE(fixture.PushScreen(stack.Value(), GameConfig()));
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    REQUIRE(filter.SyncPlayers(*fixture.client));
+
+    fixture.ScreenUi(player)->SetShowMouseCursor(true);
+    CHECK(fixture.ScreenUi(player)->ShowMouseCursor());
+    REQUIRE(fixture.PushScreen(stack.Value(), MenuConfig(true)));
+    const auto down = input::InputEvent::KeyDown(input::Key::W);
+    REQUIRE(filter.Route(*fixture.client, fixture.viewport, Span<const input::InputEvent>(&down, 1),
+                         toGame));
+    CHECK(!fixture.ControllerIgnoresMove(player));
+    REQUIRE(filter.SyncPlayers(*fixture.client));
+    CHECK(fixture.ControllerIgnoresMove(player));
+    CHECK(fixture.Unplace(player, stack.Value()));
+}
+
 // UG2a 리뷰(51.6절 6항): CapturePermanently의 첫 누름은 라우터에 닿지 않고 capture만 건다(라우터가
 // 본 장치가 그대로다). IncludingInitial은 라우터가 누름을 먼저 본 뒤 capture한다.
 TEST(UiWorld_PlayerScreensPermanentCaptureOrder) {

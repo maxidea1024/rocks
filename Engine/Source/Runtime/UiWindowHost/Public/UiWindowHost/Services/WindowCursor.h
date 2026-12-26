@@ -28,6 +28,8 @@ public:
     Result<void> SetCursorVisible(bool visible) noexcept override;
     Result<void> ConfinePointer(const Optional<IntRect>& area) noexcept override;
     Result<void> MovePointer(Vec2 at) noexcept override;
+    // 창과의 연결을 끊었으면 거짓이다.
+    bool IsWindowActive() const noexcept override;
 
 private:
     platform::Window* window_;
