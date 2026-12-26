@@ -13,7 +13,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringView.h>
-#include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
+#include <EditorBackend/WorldEditing/EditorWorldSourceListener.h>
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <EditorFramework/Rendering/SceneViewProvider.h>
 #include <EditorFramework/Rendering/SceneViewRegistration.h>
@@ -53,6 +53,7 @@ class EditorCommands;
 class EditorViewportGizmoGuideView;
 class LevelViewportKeys;
 class EditorLevelSession;
+class EditorWorldSource;
 class LevelViewportGizmo;
 class LevelViewportInteraction;
 class LevelViewportPreferences;
@@ -80,7 +81,7 @@ struct LevelViewportPanelArgs {
     MenuRegistry* menus = nullptr;
     // 셸 Tryout 상태다(null이면 Tryout이 없는 것으로 본다).
     const ShellTryoutState* tryout = nullptr;
-    // Tryout 게임 화면 자리의 등록부다(53.2절 STD352 — null이면 게임 화면을 보이지 않는다).
+    // Tryout 게임 화면 자리의 등록부다(53.2절 STD380 — null이면 게임 화면을 보이지 않는다).
     TryoutViewports* tryoutViewports = nullptr;
     // 구운 조명 상태다(null이면 다시 구우라는 알림이 없다). 패널보다 오래 산다.
     ShellLightingState* lighting = nullptr;
@@ -102,6 +103,8 @@ struct LevelViewportPanelArgs {
     // 배치 메뉴다(끌어 놓은 에셋을 Recent에 넣는다 — 36.3절 25. null이면 넣지 않는다). 패널보다
     // 오래 산다.
     PlacementMenus* placement = nullptr;
+    // 보고 고칠 World다(54장 STD371 — null이면 편집 레벨이다). 패널보다 오래 산다.
+    EditorWorldSource* world = nullptr;
 };
 
 // 레벨 viewport 패널이다(Docs/Design/RocksStrata 37.12절 5 — UE SLevelViewport). 세로로 툴바 줄
@@ -110,8 +113,8 @@ struct LevelViewportPanelArgs {
 // Selected를 맡고(UE SEditorViewport::BindCommands), viewport 요소가 받지 않은 키를 목록에
 // 넘긴다(Tryout 중 Tryout 키는 양보한다).
 //
-// view: 편집 레벨 세션 관찰자다. 열린 World가 있고 view 등록부가 있으면 그 World에 자기를
-// 공급자로 건다(37.12절 2). 레벨이 바뀌면 토큰을 놓고 새 World로 다시 건다(STD200).
+// view: 보는 World(EditorWorldSource)의 관찰자다. 열린 World가 있고 view 등록부가 있으면 그 World에
+// 자기를 공급자로 건다(37.12절 2). World가 바뀌면 토큰을 놓고 새 World로 다시 건다(STD200).
 //
 // Realtime: 초깃값은 저장값이 있으면 그것, 없으면 원근이고 원격 세션이 아님이다(STD197 — UE
 // EditorViewportLayout). 바뀌면 저장한다(STD203). 노출 덮어쓰기(렌더러 51.4.6절 PP1f5)도 같은
@@ -128,7 +131,7 @@ struct LevelViewportPanelArgs {
 // 수명: 소멸 순서는 관찰자 해제 → view 토큰 → 툴바 → 요소(렌더 타깃)다(37.12절 5). 셸 UI 스레드
 // 전용이다.
 class LevelViewportPanel final : public ui::Element,
-                                 private EditorLevelSessionListener,
+                                 private EditorWorldSourceListener,
                                  private SceneViewProvider,
                                  private TryoutViewportSlot {
     ROCKS_UI_ELEMENT(LevelViewportPanel, Element)
@@ -278,8 +281,9 @@ private:
     bool ClickUntilPicked(const PanelSelfCheckContext& context, IntVec2 pixel,
                           ObjectHandle wanted) noexcept;
 
-    void OnLevelChanged(EditorLevelSession& session) noexcept override;
-    void OnFrameRequested(EditorLevelSession& session,
+    void OnWorldReleasing(EditorWorldSource& source) noexcept override;
+    void OnWorldChanged(EditorWorldSource& source) noexcept override;
+    void OnFrameRequested(EditorWorldSource& source,
                           Span<const ObjectHandle> objects) noexcept override;
     bool FillSceneView(render::ViewDesc& view, render::ViewId id) noexcept override;
     void OnSceneViewDrawn() noexcept override;
@@ -347,7 +351,10 @@ private:
     bool YieldsToTryout(const ui::KeyChord& chord) const noexcept;
 
     Allocator& allocator_;
+    // 편집 레벨이다(배치·메뉴가 고치는 것).
     EditorLevelSession& session_;
+    // 화면이 보고 고치는 World다.
+    EditorWorldSource& worldSource_;
     SharedPtr<ui::TextShaper> shaper_;
     LevelViewportPanelArgs args_;
     SceneViewRegistry* views_ = nullptr;

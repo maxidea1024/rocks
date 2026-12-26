@@ -42,22 +42,23 @@ constexpr TextLiteral AddComponentToolTip =
 } // namespace
 
 ComponentEditTarget InspectorPanel::EditTarget() noexcept {
-    WorldDocument* document = session_.Document();
-    World* world = session_.GetWorld();
-    if (!session_.IsOpen() || document == nullptr || world == nullptr) {
+    WorldDocument* document = worldSource_.Document();
+    World* world = worldSource_.GetWorld();
+    if (!worldSource_.IsOpen() || document == nullptr || world == nullptr) {
         return {};
     }
 
     return {.allocator = &allocator_,
             .world = world,
             .document = document,
-            .commands = &session_.Commands(),
-            .structure = &session_.StructureCommands(),
+            .commands = &worldSource_.Commands(),
+            .structure = &worldSource_.StructureCommands(),
             .selects = !view_->IsLocked()};
 }
 
 bool InspectorPanel::CanEdit() const noexcept {
-    return session_.IsOpen() && (shell_.tryout == nullptr || !shell_.tryout->IsTryoutInProgress());
+    return worldSource_.IsOpen() &&
+           (shell_.tryout == nullptr || !shell_.tryout->IsTryoutInProgress());
 }
 
 const EditorCommands* InspectorPanel::ShellCommands() const noexcept {
@@ -66,7 +67,7 @@ const EditorCommands* InspectorPanel::ShellCommands() const noexcept {
 
 void InspectorPanel::FrameObject(ObjectHandle object) noexcept {
     const ObjectHandle objects[] = {object};
-    session_.RequestFrame(objects);
+    worldSource_.RequestFrame(objects);
 }
 
 bool InspectorPanel::ProcessLevelKey(const ui::KeyChord& chord, bool repeat) noexcept {
@@ -74,7 +75,7 @@ bool InspectorPanel::ProcessLevelKey(const ui::KeyChord& chord, bool repeat) noe
 }
 
 bool InspectorPanel::ShowsAddButton() const noexcept {
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr || !CanEdit() ||
         components_->GetVisibility() == ui::Visibility::Collapsed) {
         return false;
@@ -121,7 +122,7 @@ Result<void> InspectorPanel::BuildAddButton() noexcept {
 }
 
 Result<SharedPtr<ui::Element>> InspectorPanel::MakeAddMenu() noexcept {
-    TypeRegistry* types = session_.Types();
+    TypeRegistry* types = worldSource_.Types();
     if (types == nullptr) {
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
     }
@@ -197,7 +198,7 @@ void InspectorPanel::AddComponent(const ComponentCatalogEntry& entry) noexcept {
     if (!target.selects) {
         const ObjectHandle created[] = {added.created};
         components_->SetPicked(created);
-        ShowOwnTargets(*session_.Document(), actor, created);
+        ShowOwnTargets(*worldSource_.Document(), actor, created);
     }
 
     const ui::Application* application = ui::Application::Find(*this);

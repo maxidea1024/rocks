@@ -168,7 +168,7 @@ struct LevelEditorShowFlagCommand {
     ui::KeyChord chord;
 };
 
-// 표시 명령 전부다(37.19절 STD350 — UE show flag "Navigation"과 기본 단축키 P).
+// 표시 명령 전부다(37.19절 STD378 — UE show flag "Navigation"과 기본 단축키 P).
 inline constexpr LevelEditorShowFlagCommand LevelEditorShowFlagCommands[] = {
     {LevelEditorToggleNavigationCommand,
      Loc("LevelEditor.Commands.ShowNavigation", "Navigation"),

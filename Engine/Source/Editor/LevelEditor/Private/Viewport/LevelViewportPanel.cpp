@@ -94,7 +94,8 @@ ui::AffineTransform2D LevelViewportOffset(float x, float y) noexcept {
 LevelViewportPanel::LevelViewportPanel(Allocator& allocator, EditorLevelSession& session,
                                        SharedPtr<ui::TextShaper> shaper,
                                        const LevelViewportPanelArgs& args) noexcept
-    : Element(allocator), allocator_(allocator), session_(session), shaper_(Move(shaper)),
+    : Element(allocator), allocator_(allocator), session_(session),
+      worldSource_(args.world != nullptr ? *args.world : session), shaper_(Move(shaper)),
       args_(args), toolbarContext_{this}, picking_(allocator), outline_(allocator),
       navigationDisplay_(allocator), assetDrop_(allocator, MakeDropArgs()),
       dropPreview_(allocator, MakeDropArgs()) {
@@ -106,7 +107,7 @@ LevelViewportAssetDropArgs LevelViewportPanel::MakeDropArgs() noexcept {
     return {.kinds = args_.kinds,
             .tryout = args_.tryout,
             .target = Delegate<OutlinerEditTarget()>::CreateLambda(
-                [this]() noexcept { return MakeOutlinerLevelTarget(allocator_, session_); }),
+                [this]() noexcept { return MakeOutlinerLevelTarget(allocator_, worldSource_); }),
             .placed = Delegate<void(Span<const AssetId>)>::CreateLambda(
                 [this](Span<const AssetId> assets) noexcept {
                     if (args_.placement != nullptr) {
@@ -132,7 +133,7 @@ LevelViewportPanel::~LevelViewportPanel() noexcept {
 
     // 37.12절 5 순서: 관찰자 해제 → view 토큰 → 툴바 → 요소.
     if (listening_) {
-        session_.RemoveListener(*this);
+        worldSource_.RemoveListener(*this);
     }
 
     if (synced_.IsValid()) {
@@ -227,7 +228,7 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     }
 
     auto gizmo =
-        UniquePtr<LevelViewportGizmo>::TryMake(allocator_, allocator_, session_, *viewport_);
+        UniquePtr<LevelViewportGizmo>::TryMake(allocator_, allocator_, worldSource_, *viewport_);
     if (!gizmo) {
         return Result<void>::Failure(gizmo.Error());
     }
@@ -378,7 +379,7 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     }
 
     if (built) {
-        built = session_.AddListener(*this);
+        built = worldSource_.AddListener(*this);
         listening_ = built.IsOk();
     }
 
@@ -531,13 +532,13 @@ Text LevelViewportPanel::HintText() const noexcept {
 }
 
 void LevelViewportPanel::FrameSelection() noexcept {
-    if (const WorldDocument* document = session_.Document(); document != nullptr) {
+    if (const WorldDocument* document = worldSource_.Document(); document != nullptr) {
         FrameObjects(document->Selection().Elements());
     }
 }
 
 void LevelViewportPanel::FrameObjects(Span<const ObjectHandle> objects) noexcept {
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (world == nullptr) {
         return;
     }
@@ -563,8 +564,8 @@ void LevelViewportPanel::FrameObjects(Span<const ObjectHandle> objects) noexcept
 }
 
 bool LevelViewportPanel::CanFrameSelection() const noexcept {
-    const WorldDocument* document = session_.Document();
-    return session_.IsOpen() && document != nullptr && document->Selection().Count() > 0;
+    const WorldDocument* document = worldSource_.Document();
+    return worldSource_.IsOpen() && document != nullptr && document->Selection().Count() > 0;
 }
 
 Vec2 LevelViewportPanel::ComputeDesiredSize(float) const noexcept {
@@ -634,7 +635,7 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
     if (arranged) {
         // viewport가 새 크기와 배율을 안 뒤에 놓는다.
         if (debugTexts_.IsRequested()) {
-            debugTexts_.Show(session_.GetWorld(), viewport_->Navigation().Camera(),
+            debugTexts_.Show(worldSource_.GetWorld(), viewport_->Navigation().Camera(),
                              viewport_->PixelSize(), viewport_->DpiScale());
         }
 
@@ -788,11 +789,17 @@ bool LevelViewportPanel::DrawsScene() const noexcept {
            (args_.scenes == nullptr || args_.scenes->IsSceneConnected());
 }
 
-void LevelViewportPanel::OnLevelChanged(EditorLevelSession&) noexcept {
+void LevelViewportPanel::OnWorldReleasing(EditorWorldSource&) noexcept {
+    // 앞 World가 살아 있을 때 거기 둔 것(미리보기 Actor·외곽선 표시·구독)을 거둔다.
     assetDrop_.Clear();
-    // 앞 World가 닫히며 미리보기 Actor도 사라졌다.
-    dropPreview_.Forget();
-    // 새 World로 다시 건다(STD200 — 앞 World는 이미 닫혔다, 등록부는 World를 역참조하지 않는다).
+    dropPreview_.End();
+    gizmo_->Release();
+    outline_.Unbind();
+    picking_.Bind(nullptr, nullptr, nullptr);
+}
+
+void LevelViewportPanel::OnWorldChanged(EditorWorldSource&) noexcept {
+    // 새 World로 다시 건다(STD200 — 등록부는 앞 World를 역참조하지 않는다).
     ConnectView();
     ConnectGizmo();
     ConnectSelection();
@@ -823,7 +830,7 @@ void LevelViewportPanel::OnSceneViewDrawn() noexcept {
 }
 
 void LevelViewportPanel::OnWorldFrameStarting() noexcept {
-    World* const world = session_.GetWorld();
+    World* const world = worldSource_.GetWorld();
     debugTexts_.NoteShown(world);
     // 이번 World 프레임이 표시를 바꿀 수 있다(EngineRuntime 16장 ERD250). Realtime이 꺼져 있어도
     // 그린다.
@@ -895,7 +902,7 @@ void LevelViewportPanel::OnEditorPickResultLost() noexcept {
 
 void LevelViewportPanel::RequestClickPick(const EditorViewportClick& click) noexcept {
     // 열린 레벨이 없으면 고를 것이 없다(안내 글만 보인다).
-    if (!session_.IsOpen()) {
+    if (!worldSource_.IsOpen()) {
         return;
     }
 
@@ -910,7 +917,7 @@ void LevelViewportPanel::RequestClickPick(const EditorViewportClick& click) noex
 }
 
 void LevelViewportPanel::RequestMarqueePick(const EditorViewportMarquee& marquee) noexcept {
-    if (!session_.IsOpen()) {
+    if (!worldSource_.IsOpen()) {
         return;
     }
 
@@ -924,9 +931,9 @@ void LevelViewportPanel::RequestMarqueePick(const EditorViewportMarquee& marquee
 }
 
 void LevelViewportPanel::ConnectSelection() noexcept {
-    World* world = session_.GetWorld();
-    WorldDocument* document = session_.Document();
-    picking_.Bind(world, document, document != nullptr ? &session_.Commands() : nullptr);
+    World* world = worldSource_.GetWorld();
+    WorldDocument* document = worldSource_.Document();
+    picking_.Bind(world, document, document != nullptr ? &worldSource_.Commands() : nullptr);
     if (auto bound = outline_.Bind(world, document); !bound) {
         // 구독 없이는 외곽선이 선택을 따라가지 않는다 — 레벨 바뀜에서 다시 한다.
         Log::Warning(LogLevelEditor,
@@ -935,19 +942,20 @@ void LevelViewportPanel::ConnectSelection() noexcept {
     }
 }
 
-void LevelViewportPanel::OnFrameRequested(EditorLevelSession&,
+void LevelViewportPanel::OnFrameRequested(EditorWorldSource&,
                                           Span<const ObjectHandle> objects) noexcept {
     FrameObjects(objects);
 }
 
 bool LevelViewportPanel::CanDeleteSelection() const noexcept {
-    return session_.IsOpen() && (args_.tryout == nullptr || !args_.tryout->IsTryoutInProgress()) &&
-           LevelSelection::CanDelete(MakeOutlinerLevelTarget(allocator_, session_));
+    return worldSource_.IsOpen() &&
+           (args_.tryout == nullptr || !args_.tryout->IsTryoutInProgress()) &&
+           LevelSelection::CanDelete(MakeOutlinerLevelTarget(allocator_, worldSource_));
 }
 
 void LevelViewportPanel::DeleteSelection() noexcept {
     const CommandResult deleted =
-        LevelSelection::Delete(MakeOutlinerLevelTarget(allocator_, session_));
+        LevelSelection::Delete(MakeOutlinerLevelTarget(allocator_, worldSource_));
     if (!deleted.IsSuccess()) {
         Log::Warning(LogLevelEditor,
                      "The viewport could not delete the selection ({Status}, {Issue}, {Error})",
@@ -978,7 +986,7 @@ Result<void> LevelViewportPanel::BuildGenericCommands() noexcept {
          .canExecute = Delegate<bool()>::CreateLambda(
              [self]() noexcept { return self->CanDeleteSelection(); })});
     if (mapped) {
-        mapped = MapLevelSelectAllCommand(*list.Value(), allocator_, session_);
+        mapped = MapLevelSelectAllCommand(*list.Value(), allocator_, worldSource_);
     }
 
     if (mapped) {
@@ -1003,7 +1011,7 @@ Result<void> LevelViewportPanel::BuildLevelCommands() noexcept {
         return Result<void>::Failure(list.Error());
     }
 
-    if (auto mapped = MapLevelCommands(*list.Value(), allocator_, session_); !mapped) {
+    if (auto mapped = MapLevelCommands(*list.Value(), allocator_, worldSource_); !mapped) {
         return mapped;
     }
 
@@ -1189,7 +1197,7 @@ void LevelViewportPanel::ConnectView() noexcept {
     // 앞 World의 그림과 글자를 새 World나 안내 글 아래 남기지 않는다(37.13절 4 STD299).
     viewport_->DropSceneImage();
     debugTexts_.Clear();
-    World* world = session_.GetWorld();
+    World* world = worldSource_.GetWorld();
     if (views_ == nullptr || world == nullptr) {
         return;
     }
@@ -1208,7 +1216,7 @@ void LevelViewportPanel::ConnectView() noexcept {
 
 void LevelViewportPanel::UpdateHint() noexcept {
     const TextLiteral* shown = nullptr;
-    if (!session_.IsOpen()) {
+    if (!worldSource_.IsOpen()) {
         shown = &LevelViewportNoLevelHint;
     } else if (args_.scenes == nullptr || !args_.scenes->IsSceneConnected()) {
         shown = &LevelViewportNoSceneHint;

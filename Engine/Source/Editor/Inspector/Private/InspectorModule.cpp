@@ -8,6 +8,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Panels/PanelIcons.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -407,8 +408,8 @@ private:
         const ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
                                     .writeClipboardText = &platform::WriteClipboardText};
         auto panel = SharedPtr<InspectorPanel>::TryMake(
-            context.allocator, context.allocator, *context.levels, context.shaper, platform,
-            editors_, layouts_,
+            context.allocator, context.allocator, *context.levels, *context.levels, context.shaper,
+            platform, editors_, layouts_,
             InspectorAssetContext{.assets = context.assets,
                                   .browsing = context.assetBrowsing,
                                   .kinds = context.kinds,
