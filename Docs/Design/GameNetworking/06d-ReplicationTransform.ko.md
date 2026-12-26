@@ -345,7 +345,7 @@ class NetComponentState final : public Object {
 
 - 3에서 바로 위의 부모가 아니면 값은 사이의 상대 변환과 socket을 곱한 것이다. 사이에 절대 플래그가 있으면 월드 값으로 나눠 구하고, 나눌 수 없으면 다음 조상으로 간다. `WithParent`로 추적하고 월드 자리를 한 번 읽는다. 타입마다 한 번 경고한다. 루트 기준으로 통일하면 안 된다. 사이의 것이 루트 아래에 있지 않으면(떨어져 나왔거나 다른 Actor에 붙음) 루트가 움직여도 표시되지 않아 옛 값이 남는다.
 - 등록하는 동안에는 뒤의 component가 아직 부분이 아니다. 경고는 `Update`에서만 한다.
-- `replicateTransform`을 끈 것은 루트와 같다. `follows`를 짝수로 하고 끄는 순간의 배치가 한 번 간다. 처음 받는 연결에는 그때의 배치가 간다(`SetInitialOnlyFields`는 배치 필드만. 보임과 `enabled`는 계속 간다). 끈 것의 부모가 다른 Actor면 `World`로 보낸다. 기다릴 부모가 없어야 한다.
+- `replicateTransform`을 끈 것은 루트와 같다. `follows`를 짝수로 하고 끄는 순간의 배치가 한 번 간다. 처음 받는 연결에는 그때의 배치가 간다. 끈 채로 레벨에 저장된 것은 가지 않는다(6.55절). (`SetInitialOnlyFields`는 배치 필드만. 보임과 `enabled`는 계속 간다). 끈 것의 부모가 다른 Actor면 `World`로 보낸다. 기다릴 부모가 없어야 한다.
 - 끝낼 때(`StopReplication`)는 상태 객체마다 새로 만들어 담은 뒤 끝낸다.
 
 ### 받는 쪽
