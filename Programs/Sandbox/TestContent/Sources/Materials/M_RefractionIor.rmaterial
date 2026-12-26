@@ -1,11 +1,11 @@
-// Renderer RS5c self-test material (Docs/Design/Renderer 28.4): Unlit, Translucent, opacity 0, emissive 0, refraction IndexOfRefraction = (1.33, 0, 0).
+// Renderer RS5c self-test material (Docs/Design/Renderer 28.4): Unlit, Translucent, opacity 0, emissive 0, refraction IndexOfRefraction = (1.33, 0, 0). Terrain usage for the terrain blend scene (Docs/Design/Renderer 45.2.12).
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
   "properties": {
     "traits.blendMode": "Translucent",
     "traits.refractionMethod": "IndexOfRefraction",
-    "usage.vertexInputs": "StaticMesh"
+    "usage.vertexInputs": "StaticMesh,Terrain"
   },
   "graph": {
     "format": "rocks.graph-document",

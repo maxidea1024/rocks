@@ -1,6 +1,6 @@
 ## 42. 레벨 viewport 편집(ST9c 상세 설계)
 
-상태: 개정 12(2026-12-22 — ST9c2c Parent 좌표계 42.8절 9, STD296·STD297). 개정 11(2026-12-22 — ST9c2b 끌기 가이드 42.8절 8, STD286·STD287). 개정 10(2026-12-22 — ST9c1b·c 구현: 42.9절 3–6 세부, 편집 요소(트리거 볼륨·화살표·billboard) 고르기와 모양 선 선택색, 셸 self-test가 실제 렌더로 클릭·사각형을 봄). 개정 9(2026-12-19 — Select 모드(Q) 42.8절 5·STD277, 사용자 보고 "선택 모드가 없다"). 개정 8(2026-12-19 — 42.9절 2 포인터 좌표는 물리 픽셀로 바로잡음). 개정 7(2026-12-19 — ST9c1 클릭·사각형 선택 상세 42.9절, STD255–STD258. 개정 6: 사각형 선택 STD254·SP-RN2a 사각형 요청. 개정 5: 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
+상태: 개정 13(2026-12-23 — 지형 picking과 Actor마다의 외곽선, 렌더 TNR1e). 개정 12(2026-12-22 — ST9c2c Parent 좌표계 42.8절 9, STD296·STD297). 개정 11(2026-12-22 — ST9c2b 끌기 가이드 42.8절 8, STD286·STD287). 개정 10(2026-12-22 — ST9c1b·c 구현: 42.9절 3–6 세부, 편집 요소(트리거 볼륨·화살표·billboard) 고르기와 모양 선 선택색, 셸 self-test가 실제 렌더로 클릭·사각형을 봄). 개정 9(2026-12-19 — Select 모드(Q) 42.8절 5·STD277, 사용자 보고 "선택 모드가 없다"). 개정 8(2026-12-19 — 42.9절 2 포인터 좌표는 물리 픽셀로 바로잡음). 개정 7(2026-12-19 — ST9c1 클릭·사각형 선택 상세 42.9절, STD255–STD258. 개정 6: 사각형 선택 STD254·SP-RN2a 사각형 요청. 개정 5: 42.8절 시작 크기 0 축 Offset·변환 불가 actor 시작 때 뺌·최소 크기 부호·창 자리 모르는 누름 삼킴. 개정 4: 42.8절 크기 끌기를 UE FromStart·Directional로 바로잡음, 쓰기는 SceneComponent 변환(절대 성분), 초점 순서·실패 취소·고리 깊이. 개정 3: 42.8절 겹침·여러 actor 크기·대상·Alt 보강. 개정 2: ST9c2 gizmo 상세 42.8절·STD250–STD253. 개정 1 초안: 범위·UE 확인·결정 STD240–STD249·단계 ST9c1–ST9c5·렌더 요청 SP-RN2a·SP-RN2b — 렌더 접수함). 단계마다 구현 전에 세부 절을 덧붙인다.
 
 이 장은 [37장](37-LevelViewport.ko.md)(ST9b — 장면 화면·카메라·툴바)에 이어 레벨 viewport에서 **편집**을 한다. 사용자 보고(2026-12-18·19)가 범위를 정했다: "선택한 오브젝트 아웃라인도 없다", "viewport에서 클릭해도 선택이 안 된다", "기본 프리미티브 액터 만드는 메뉴도 없다"(Add 메뉴는 36장 PA2로 풀림). 범위는 다음과 같다.
 
@@ -117,8 +117,8 @@
 7. 모드·좌표계는 저장하지 않는다(세션 안에서만 — STD253).
 8. gizmo 크기 끌기는 성분 절댓값을 0.0001 아래로 내리지 않는다(42.8절 4). UE는 `MinimumScale` 속성(0.0001)만 있고 쓰지 않아 0 크기가 될 수 있다 — Rocks는 0 크기가 자식 틀 역행렬을 깨므로 자른다. 0을 지나 음수로 가는 거울은 UE처럼 둔다.
 9. 직교 사각형 선택도 hit proxy 사각형으로 판정한다(STD254) — UE 직교는 world 상자와 actor 형상의 CPU 겹침이라 가려진 actor도 골린다. 메시 CPU 형상 판정이 생기면 UE대로 바꾼다.
-10. 지형은 렌더 인스턴스가 아니어서(렌더 49장 49.7절 1) 클릭하면 빈 곳이다 — 지형 세션이 picking을 더하면 따른다.
-11. 외곽선 고유 id가 인스턴스마다라 한 actor의 컴포넌트끼리 맞닿은 자리에도 선이 생긴다(49.7절 2 — UE는 actor마다).
+10. 지형은 component마다 고른다(렌더 45.2.13절 TNR1e — 결과의 `terrains`). 구멍을 클릭하면 그 뒤의 물체다.
+11. 외곽선은 UE처럼 소유 Actor마다 하나로 묶는다. 컴포넌트를 직접 골랐으면(`EditorSelectionMark::SelectedComponent`) 그 컴포넌트가 따로 한 묶음이다. 묶음이 28개를 넘으면 번호가 겹쳐, 맞닿은 두 묶음 사이의 선이 빠질 수 있다(UE와 같다).
 12. 사각형 모드는 UE 기본 Crossing만이다(Window·CrossLeft 등 설정은 뒤). T·L·S·A를 누른 채 왼쪽 클릭(UE 광원·메시 놓기 단축)은 없다.
 
 ### 42.8 ST9c2 gizmo 상세(개정 2, 4)
@@ -258,7 +258,7 @@ UE 5.8 확인 사실(UnrealEd/Private):
 - **카메라는 끌기가 된 뒤에 움직인다**(UE 문턱 — 1). 문턱 전 걸음의 delta는 쌓아 두고, 문턱을 넘는 걸음에서 쌓인 delta를 한 번에 카메라에 준다(잃는 움직임 없음). 커서 잠금도 그때 건다. 문턱 전 휠은 카메라를 움직이고 그 누름을 끌기로 만든다(카메라가 움직였다 — 클릭 아님).
 - **클릭.** 누름의 버튼을 뗄 때 끌기가 아니고 다른 버튼이 끼지 않았으면 hook `OnClick(EditorViewportClick)`이다. 왼쪽·오른쪽만이고 가운데는 클릭이 아니다(UE 가운데 클릭은 Alt 축 고정만 — 뒤). gizmo가 받은 왼쪽 누름(`OnLeftDown` 참)은 hook 몫이라 클릭이 아니다.
   - `EditorViewportClick`: `pointer`(뗀 자리·뗄 때 수정키), `button`(Left·Right), `doubleClick`(누름 이벤트 `clickCount ≥ 2`, 왼쪽만).
-- **사각형 후보.** 왼쪽 누름이 gizmo에 안 닿았고(hook `OnLeftDown` 거짓) 원근이면 누를 때 Ctrl+Alt(Shift 무관 — UE FrustumSelect 묶음 LMB·LeftControl·LeftAlt, Shift 선택), 직교면 수정키 무관(UE BoxSelect 묶음 LMB, Shift 선택)일 때 연다. 이 왼쪽은 카메라에 주지 않는다.
+- **사각형 후보.** 왼쪽 누름이 gizmo에 안 닿았고(hook `OnPress` 거짓) 원근이면 누를 때 Ctrl+Alt(Shift 무관 — UE FrustumSelect 묶음 LMB·LeftControl·LeftAlt, Shift 선택), 직교면 수정키 무관(UE BoxSelect 묶음 LMB, Shift 선택)일 때 연다. 이 왼쪽은 카메라에 주지 않는다.
   - 문턱 전에 오른쪽·가운데가 눌리면 후보를 닫고 왼쪽을 카메라에 넘긴 뒤 그 버튼도 넘긴다(직교 왼쪽+오른쪽 확대 — 37장이 그대로 된다). 클릭도 아니다.
   - 문턱을 넘으면 사각형이 켜지고 걸음마다 끝점을 옮긴다(view 밖은 view 안으로 자름). 켜진 뒤에는 다른 버튼을 삼킨다(왼쪽을 뗄 때까지 — UE 끌기 도구가 capture를 쥔다).
   - 뗄 때 켜져 있으면 hook `OnMarquee(EditorViewportMarquee)`, 안 켜졌으면 왼쪽 클릭이다.
@@ -339,3 +339,4 @@ UE 5.8 확인 사실(UnrealEd/Private):
 | 10 | 2026-12-22 | ST9c1b 구현 반영(42.9절): `CollectEditorPicks`는 `Result<void>`, 버린 결과 로그는 Debug, 대기 중 다시 그리기, 사각형 집합은 Spawn 순서, 외곽선은 문서 revision마다 차이만 다시 맞춤, self-test 길(`RunSelfCheck`·`drawFrames`). ST9c1c: 편집 요소 고르기(`NotePickFrame`·`FindVisualizerComponent`)와 모양 선 선택색. 리뷰 반영: 잃은 결과 알림(`OnEditorPickResultLost`), 싣기 실패한 프레임이 원소를 보냄으로 적지 않음, 외곽선·사각형 집합을 정렬로 |
 | 11 | 2026-12-22 | 사용자 보고("기즈모에 UE 가이드가 하나도 없다"): 42.8절 8 끌기 가이드(ST9c2b) — UE 5.8 값, UI 층 그리기 STD286(STD252를 대신함), 크기 머리 이동·평면·균일의 축 표시 STD287, 거리 단위·소수 규칙 |
 | 12 | 2026-12-22 | 사용자 요청("UE 5.8에는 parent 스페이스가 있다"): 42.8절 9 Parent 좌표계(ST9c2c) — UE 5.8 확인, 좌표계 셋 STD296, 부모 없음 STD297, 좌표계 메뉴 |
+| 13 | 2026-12-23 | 지형 세션(렌더 45.2.13절 TNR1e): 지형을 클릭하면 component를 고른다, 외곽선을 소유 Actor마다 묶는다, 직접 고른 컴포넌트는 `SelectedComponent` |

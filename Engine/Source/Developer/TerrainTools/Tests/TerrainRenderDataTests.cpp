@@ -344,13 +344,21 @@ TEST(TerrainTools_ComponentTexelsSizes) {
           split.MipCount() == 7);
     CHECK(split.VerticesPerSide() == 127 && split.MipTexels(6) == 2 &&
           split.MipSubsectionTexels(6) == 1);
-    // R = 6: 원천 0은 5개, 원천 1은 자리 5부터.
+    // R = 6: 소스 0은 5개, 소스 1은 자리 5부터.
     CHECK(split.MipToMipMaxDeltaCount() == 15 && split.MipToMipMaxDeltaIndex(1, 2) == 5 &&
           split.MipToMipMaxDeltaIndex(4, 5) == 14);
     // 규칙 1: texel k · 64 + i → 정점 k · 63 + i(subsection 경계 정점 63은 texel 63·64 둘).
     CHECK(small.TexelVertex(0) == 0 && small.TexelVertex(7) == 7);
     CHECK(split.TexelVertex(0) == 0 && split.TexelVertex(63) == 63 && split.TexelVertex(64) == 63 &&
           split.TexelVertex(65) == 64 && split.TexelVertex(127) == 126);
+    // 역방향은 경계 정점을 뒤 subsection의 texel로 보낸다.
+    CHECK(small.VertexTexel(0) == 0 && small.VertexTexel(7) == 7);
+    CHECK(split.VertexTexel(62) == 62 && split.VertexTexel(63) == 64 &&
+          split.VertexTexel(64) == 65 && split.VertexTexel(126) == 127);
+    // 높이 묶음은 8칸이고 끝 묶음은 짧다: 7칸 1개, 126칸 16개(8 × 15 + 6), 255칸 32개.
+    CHECK(small.HeightBlockCount() == 1 && split.HeightBlockCount() == 16 * 16 &&
+          MakeTexels(255, 1).HeightBlockCount() == 32 * 32 &&
+          TerrainComponentTexels().HeightBlockCount() == 0);
 
     const TerrainComponentTexels large = MakeTexels(255, 1);
     CHECK(large.ComponentTexels() == 256 && large.MipCount() == 9);
@@ -657,6 +665,63 @@ TEST(TerrainTools_HeightBoundsMatchReference) {
     }
 }
 
+// 높이 묶음(Docs/Design/Renderer 45.2.12절 TNR1d3): 묶음마다 자기 칸의 정점(가장자리 포함) 높이의
+// 최소·최대다. 묶음 전체의 범위는 component 상자와 같고, 높이가 같아도 넓히지 않는다.
+TEST(TerrainTools_HeightBlocksMatchVertices) {
+    SystemAllocator allocator;
+    RenderTestRandom random;
+    constexpr int32 blockQuads = 8;
+    const int32 sizes[][2] = {{7, 1}, {7, 2}, {31, 2}, {63, 1}, {127, 2}};
+    for (const auto& size : sizes) {
+        const TerrainComponentTexels texels = MakeTexels(size[0], size[1]);
+        const int32 side = texels.VerticesPerSide();
+        for (const uint32 heightRange : {1u, 4000u}) {
+            ComponentPlanes planes(allocator);
+            REQUIRE(planes.Resize(texels.VertexCount()));
+            FillRandomPlanes(planes, random, heightRange);
+            Array<uint8> chain(allocator);
+            REQUIRE(chain.TryResize(texels.MipChainByteSize()));
+            REQUIRE(BuildChain(texels, planes, chain));
+            Array<Vec2> blocks(allocator);
+            REQUIRE(blocks.TryResize(texels.HeightBlockCount()));
+            const Span<const uint8> bytes(chain.Data(), chain.Size());
+            REQUIRE(TerrainRenderData::ComputeHeightBlocks(texels, bytes, blocks.View()));
+
+            // 참조: 정점마다 자기가 속한 묶음(가장자리면 둘 또는 넷) 모두에 넣는다.
+            const int32 blockSide = (side - 1 + blockQuads - 1) / blockQuads;
+            Array<Vec2> expected(allocator);
+            REQUIRE(expected.TryResize(blocks.Size()));
+            for (Vec2& block : expected) {
+                block = Vec2(1.0e9f, -1.0e9f);
+            }
+
+            for (int32 y = 0; y < side; ++y) {
+                for (int32 x = 0; x < side; ++x) {
+                    const float height = UeGetLocalHeight(
+                        planes.heights[static_cast<usize>(y) * static_cast<usize>(side) +
+                                       static_cast<usize>(x)]);
+                    for (int32 blockY = 0; blockY < blockSide; ++blockY) {
+                        for (int32 blockX = 0; blockX < blockSide; ++blockX) {
+                            if (x < blockX * blockQuads || x > blockX * blockQuads + blockQuads ||
+                                y < blockY * blockQuads || y > blockY * blockQuads + blockQuads) {
+                                continue;
+                            }
+
+                            Vec2& block = expected[static_cast<usize>(blockY * blockSide + blockX)];
+                            block.x = height < block.x ? height : block.x;
+                            block.y = height > block.y ? height : block.y;
+                        }
+                    }
+                }
+            }
+
+            for (usize index = 0; index < blocks.Size(); ++index) {
+                CHECK(blocks[index].x == expected[index].x && blocks[index].y == expected[index].y);
+            }
+        }
+    }
+}
+
 // 한 변 component 수 K = min(512 / T, 32), 텍스처 크기·자리·scale bias(규칙 4).
 TEST(TerrainTools_HeightmapSharingTable) {
     // 허용 크기 12개 전부: {subsectionSizeQuads, numSubsections, K}.
@@ -922,6 +987,16 @@ TEST(TerrainTools_RenderDataRejectInvalidArguments) {
         TerrainComponentTexels(), Span<const uint8>(chain.Data(), chain.Size()),
         Span<double>(deltas, 3)));
     CHECK(deltas[0] == 7.0 && deltas[1] == 7.0 && deltas[2] == 7.0);
+
+    // 높이 묶음 수·사슬 길이·무효 texels.
+    Vec2 blocks[2] = {Vec2(7.0f, 7.0f), Vec2(7.0f, 7.0f)};
+    const Span<const uint8> whole(chain.Data(), chain.Size());
+    expectInvalid(TerrainRenderData::ComputeHeightBlocks(texels, whole, Span<Vec2>(blocks, 2)));
+    expectInvalid(TerrainRenderData::ComputeHeightBlocks(
+        texels, Span<const uint8>(chain.Data(), chain.Size() - 1), Span<Vec2>(blocks, 1)));
+    expectInvalid(TerrainRenderData::ComputeHeightBlocks(TerrainComponentTexels(), whole,
+                                                         Span<Vec2>(blocks, 1)));
+    CHECK(blocks[0].x == 7.0f && blocks[1].y == 7.0f);
 
     // 텍스처 크기·자리·사슬 길이·무효 texels.
     const Span<const uint8> component(chain.Data(), chain.Size());

@@ -263,6 +263,23 @@ TEST(MaterialInterpolator_CustomizedUvs) {
     CHECK(HasText(text, "MaterialContextTexCoord(c, 1u)"));
 }
 
+// 번역만 하고 결과에 쓰지 않은 텍스처 좌표는 UV 채널 수에 들지 않는다. BreakAttributes는 안 쓰는
+// CustomizedUV 출력까지 기본값 TexCoord(0–7)로 내지만 픽셀이 읽는 것은 Specular뿐이다.
+TEST(MaterialInterpolator_UnusedTexCoordsAreNotCounted) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid make = fixture.Add("Material.MakeAttributes");
+    fixture.Connect(AddVarying(fixture, 0.25f), "Result", make, "Specular");
+    const Guid breaker = fixture.Add("Material.BreakAttributes");
+    fixture.Connect(make, "Result", breaker, "MaterialAttributes");
+    fixture.Connect(breaker, "Specular", OutputNodeId, "AmbientOcclusion");
+    MaterialTranslation out(env.allocator);
+    MaterialGeneratedSource source(env.allocator);
+    REQUIRE(Generate(fixture, Traits(), out, source));
+    CHECK(HasText(source.text.View(), "#define MATERIAL_NUM_CUSTOMIZED_UVS 0\n"));
+}
+
 // 리뷰 반영: 정점 함수는 WPO·CustomizedUv·보간 값이 함께 쓰는 부분식을 한 번만 선언한다.
 TEST(MaterialInterpolator_SharedVertexValuesDeclaredOnce) {
     TranslatorEnv env;

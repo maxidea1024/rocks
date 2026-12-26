@@ -23,6 +23,7 @@
 #include <MaterialCook/MaterialCookSources.h>
 #include <MaterialCook/MaterialReferenceSync.h>
 #include <MaterialCook/MaterialTranslationKey.h>
+#include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.generated.h>
 #include <MaterialSchema/Nodes/Color/ColorRampProperties.h>
 #include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
@@ -58,7 +59,7 @@
 // 모드)·컬렉션 layout(UE base 배치)을 모으고, 참조가 (역할, AssetId) 순인지, 참조 동기화가 Hard
 // 필드를 채우고 두 번째는 바꾸지 않는지, 대조가 빠진 텍스처를 찾는지 본다. 경계: opener 없음은
 // InvalidArgument, 함수 순환(F1 ↔ F2)은 끝나고, 텍스처 역할이 머티리얼을 가리키면 object null이다.
-// 실제 원천 키: 함수 그래프·커브·텍스처 사실·컬렉션 layout이 바뀌면 키가 바뀌고, 텍스처 파라미터
+// 실제 소스 키: 함수 그래프·커브·텍스처 사실·컬렉션 layout이 바뀌면 키가 바뀌고, 텍스처 파라미터
 // 기본값을 사실이 같은 다른 텍스처로 바꾸면 같고, 파라미터가 아닌 텍스처 참조는 바뀐다(AssetId).
 using namespace rocks;
 namespace material_cook_sources_tests_file {
@@ -86,6 +87,11 @@ constexpr uint64 BrickTwinIdValue = 0x9b3;
 constexpr uint64 AggregateMaterialIdValue = 0x9c0;
 constexpr uint64 OuterAggregateIdValue = 0x9c1;
 constexpr uint64 InnerAggregateIdValue = 0x9c2;
+// 등록되지 않은 노드 시험의 에셋 id와 노드 종류다.
+constexpr uint64 UnknownMaterialIdValue = 0x9d0;
+constexpr uint64 UnknownFunctionIdValue = 0x9d1;
+constexpr StringView TextureLayerNodeType = "Test.TextureLayer";
+constexpr Guid SkyNodeId{0x50, 2};
 // 텍스처 파라미터 노드 id다(기본 텍스처를 바꿔 본다).
 constexpr Guid TextureParameterNodeId{0x40, 3};
 
@@ -301,7 +307,9 @@ TEST(MaterialCook_GatherAndSyncReferences) {
                AddNode(env, value.graph, Guid{0x20, 4}, "Material.ParameterCollectionValue", fog);
     }));
 
-    const MaterialCookGatherContext gather{&source, access, &opener};
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    REQUIRE(nodes);
+    const MaterialCookGatherContext gather{&source, access, &opener, nodes.Value().Get()};
     MaterialCookSources sources(env.allocator);
     REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
         return sources.Gather(gather, value.graph).IsOk();
@@ -397,7 +405,140 @@ TEST(MaterialCook_GatherAndSyncReferences) {
     CHECK(missing == asset_test::FixedId(BrickIdValue));
 }
 
-// 모으기 경계(opener 없음·함수 순환·잘못된 형)와 실제 원천 위 번역 키 무효화다.
+// 등록되지 않은 종류의 노드가 있으면 참조를 더하기만 한다(지형 14.6.1절 "모듈이 없을 때"): 그
+// 노드가 쓰던 텍스처가 남고, 등록한 뒤 다시 맞추면 정확한 목록이 된다. 함수 안의 노드도 같다.
+// 재경유 노드("Graph." 종류)는 등록되지 않은 노드로 보지 않는다.
+TEST(MaterialCook_SyncKeepsReferencesOfUnknownNodes) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterMaterialTypes(env.modules));
+    ObjectRegistry& source = *env.source;
+    const ObjectAccessContext access = source.OwnerAccess();
+    TestOpener opener(env.allocator);
+    RootRef<Package> packages[5];
+    const ObjectHandle material =
+        MakeAsset<Material>(env, UnknownMaterialIdValue, packages[0], opener);
+    const ObjectHandle function =
+        MakeAsset<MaterialFunction>(env, UnknownFunctionIdValue, packages[1], opener);
+    const ObjectHandle brick = MakeAsset<Texture2D>(env, BrickIdValue, packages[2], opener);
+    const ObjectHandle sky = MakeAsset<Texture2D>(env, SkyIdValue, packages[3], opener);
+    const ObjectHandle twin = MakeAsset<Texture2D>(env, BrickTwinIdValue, packages[4], opener);
+    REQUIRE(!material.IsNull() && !function.IsNull() && !brick.IsNull() && !sky.IsNull() &&
+            !twin.IsNull());
+
+    const auto layerOf = [&](uint64 texture) noexcept {
+        material::TextureSampleProperties layer(source.ObjectAllocator());
+        layer.texture.assetId = asset_test::FixedId(texture);
+        return layer;
+    };
+    const auto objectOf = [](uint64 texture) noexcept {
+        material::TextureObjectProperties object;
+        object.texture.assetId = asset_test::FixedId(texture);
+        return object;
+    };
+    // 등록할 노드(벽돌), 텍스처 객체(하늘), 재경유.
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        value.graph.domain = source.Names()->TryIntern("Material").Value();
+        return AddNode(env, value.graph, Guid{0x50, 1}, TextureLayerNodeType,
+                       layerOf(BrickIdValue)) &&
+               AddNode(env, value.graph, SkyNodeId, "Material.TextureObject",
+                       objectOf(SkyIdValue)) &&
+               AddNode(env, value.graph, Guid{0x50, 3}, "Graph.Reroute", objectOf(MissingIdValue));
+    }));
+
+    const material::MaterialAssetReferenceField fields[] = {
+        {"texture", material::MaterialAssetReferenceRole::Texture}};
+    const material::MaterialNodeDefinition definitions[] = {
+        material::MaterialNode(TextureLayerNodeType)
+            .Properties(&GeneratedType<material::TextureSampleProperties>::Schema)
+            .AssetReferences(fields)
+            .Menu("Texture Layer", "Test", "", "A test node.")};
+    const Span<const material::MaterialNodeDefinition> lists[] = {definitions};
+    material::MaterialNodeLibrary& library = material::MaterialNodeLibrary::Get();
+    const auto registerLayer = [&]() noexcept {
+        return library.Register(
+            material::MaterialNodeGroup{"SyncUnknownNodes", lists, {}, nullptr, {}});
+    };
+    // 지금 등록으로 맞춘다.
+    const auto sync = [&](bool& changed) noexcept {
+        auto nodes = library.Current();
+        if (!nodes) {
+            return false;
+        }
+
+        const MaterialCookGatherContext gather{&source, access, &opener, nodes.Value().Get()};
+        return SyncMaterialReferences(gather, material, changed).IsOk();
+    };
+    const auto texturesAre = [&](Span<const ObjectHandle> expected) noexcept {
+        return asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+            bool same = value.referencedTextures.Size() == expected.Size();
+            for (usize index = 0; same && index < expected.Size(); ++index) {
+                same = value.referencedTextures[index] == expected[index];
+            }
+
+            return same;
+        });
+    };
+
+    bool changed = false;
+    const ObjectHandle both[] = {brick, sky};
+    {
+        auto registered = registerLayer();
+        REQUIRE(registered);
+        REQUIRE(sync(changed));
+        CHECK(changed);
+        CHECK(texturesAre(both));
+    }
+
+    // 모듈이 없다: 벽돌이 남는다.
+    REQUIRE(sync(changed));
+    CHECK(!changed);
+    CHECK(texturesAre(both));
+
+    // 아는 노드의 텍스처를 바꾸면 새것이 끝에 붙고, 옛것이 누구 것인지 모르므로 남는다.
+    REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+        return SetNode(env, value.graph, SkyNodeId, objectOf(BrickTwinIdValue));
+    }));
+    REQUIRE(sync(changed));
+    CHECK(changed);
+    const ObjectHandle appended[] = {brick, sky, twin};
+    CHECK(texturesAre(appended));
+    REQUIRE(sync(changed));
+    CHECK(!changed);
+
+    // 다시 등록하면 정확한 목록이다(재경유 노드는 판정에 들지 않는다).
+    const ObjectHandle exact[] = {brick, twin};
+    {
+        auto registered = registerLayer();
+        REQUIRE(registered);
+        REQUIRE(sync(changed));
+        CHECK(changed);
+        CHECK(texturesAre(exact));
+
+        // 등록할 노드를 함수 안으로 옮긴다.
+        REQUIRE(asset_test::WithBorrow<MaterialFunction>(
+            source, function, [&](MaterialFunction& value) noexcept {
+                value.graph.domain = source.Names()->TryIntern("MaterialFunction").Value();
+                return AddNode(env, value.graph, Guid{0x51, 1}, TextureLayerNodeType,
+                               layerOf(SkyIdValue));
+            }));
+        REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
+            material::FunctionCallProperties call(source.ObjectAllocator());
+            call.materialFunction.assetId = asset_test::FixedId(UnknownFunctionIdValue);
+            value.graph.graphs.Clear();
+            return AddNode(env, value.graph, Guid{0x50, 4}, "Material.FunctionCall", call);
+        }));
+        REQUIRE(sync(changed));
+        CHECK(changed);
+        CHECK(texturesAre(Span<const ObjectHandle>(&sky, 1)));
+    }
+
+    REQUIRE(sync(changed));
+    CHECK(!changed);
+    CHECK(texturesAre(Span<const ObjectHandle>(&sky, 1)));
+}
+
+// 모으기 경계(opener 없음·함수 순환·잘못된 형)와 실제 소스 위 번역 키 무효화다.
 TEST(MaterialCook_GatherEdgesAndSourceKey) {
     asset_test::AssetEnv env;
     REQUIRE(env.Ready());
@@ -462,13 +603,18 @@ TEST(MaterialCook_GatherEdgesAndSourceKey) {
 
     // opener가 없으면 InvalidArgument다.
     MaterialCookSources sources(env.allocator);
-    const MaterialCookGatherContext closed{&source, access, nullptr};
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    REQUIRE(nodes);
+    const MaterialCookGatherContext closed{&source, access, nullptr, nodes.Value().Get()};
+    // 노드 스냅숏이 없어도 InvalidArgument다.
+    const MaterialCookGatherContext blind{&source, access, &opener, nullptr};
     REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
-        return sources.Gather(closed, value.graph).Error() == ErrorCode::InvalidArgument;
+        return sources.Gather(closed, value.graph).Error() == ErrorCode::InvalidArgument &&
+               sources.Gather(blind, value.graph).Error() == ErrorCode::InvalidArgument;
     }));
 
     // 순환은 끝나고 두 함수가 모두 있다. 텍스처 역할의 머티리얼은 object null이고 사실이 없다.
-    const MaterialCookGatherContext gather{&source, access, &opener};
+    const MaterialCookGatherContext gather{&source, access, &opener, nodes.Value().Get()};
     REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
         return sources.Gather(gather, value.graph).IsOk();
     }));
@@ -486,7 +632,7 @@ TEST(MaterialCook_GatherEdgesAndSourceKey) {
     CHECK(wrongSeen);
     CHECK(sources.FindTexture(asset_test::FixedId(EdgeMaterialIdValue).value) == nullptr);
 
-    // 실제 원천 위 키다(카탈로그는 Registry의 NamePool).
+    // 실제 소스 위 키다(카탈로그는 Registry의 NamePool).
     MaterialCookCatalog catalog(env.allocator, *source.Names());
     REQUIRE(catalog.Initialize());
     const material::MaterialTraitsDesc traits{};
@@ -596,7 +742,7 @@ TEST(MaterialCook_GatherEdgesAndSourceKey) {
     CHECK(!(twinSample == brickSample));
 
     // 이름이 빈 파라미터 샘플은 보통 샘플이라(UE) 텍스처 필드가 비의미여도 AssetId가 키에 든다
-    // (12.8절 MS3d1 — 모듈 텍스처 표가 AssetId로 slot을 합친다). 이름이 있으면 기본값이라
+    // (12.8절 MS3d1 — 모듈 텍스처 테이블이 AssetId로 slot을 합친다). 이름이 있으면 기본값이라
     // 사실만이다.
     const auto parameterSampleOf = [&](uint64 texture, StringView name) noexcept {
         return asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
@@ -633,7 +779,7 @@ TEST(MaterialCook_GatherEdgesAndSourceKey) {
     CHECK(namedTwin == namedBrick);
 }
 
-// 함수 인스턴스 override 표(12.9절 MS6c 1·5·6항): 부른 인스턴스 → 부모 순으로 (parameterId,
+// 함수 인스턴스 override 테이블(12.9절 MS6c 1·5·6항): 부른 인스턴스 → 부모 순으로 (parameterId,
 // callPath, 종류)마다 가장 가까운 것(한 인스턴스 안은 처음 것)이고, 텍스처 override 대상은 Texture
 // 참조로 모인다. 키는 static 값·텍스처 사실, 빈 callPath 항목의 숫자 값·텍스처 AssetId가 바뀌면
 // 바뀌고, callPath가 있는 숫자 값은 그대로다.
@@ -743,7 +889,9 @@ TEST(MaterialCook_GatherFunctionInstanceOverrides) {
         return AddNode(env, value.graph, Guid{0x44, 1}, "Material.FunctionCall", call);
     }));
 
-    const MaterialCookGatherContext gather{&source, access, &opener};
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    REQUIRE(nodes);
+    const MaterialCookGatherContext gather{&source, access, &opener, nodes.Value().Get()};
     MaterialCookSources sources(env.allocator);
     REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
         return sources.Gather(gather, value.graph).IsOk();
@@ -916,7 +1064,9 @@ TEST(MaterialCook_GatherAggregates) {
                AddNode(env, value.graph, Guid{0x50, 2}, "Material.Aggregate", wrong);
     }));
 
-    const MaterialCookGatherContext gather{&source, access, &opener};
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    REQUIRE(nodes);
+    const MaterialCookGatherContext gather{&source, access, &opener, nodes.Value().Get()};
     MaterialCookSources sources(env.allocator);
     REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
         return sources.Gather(gather, value.graph).IsOk();
@@ -1022,9 +1172,9 @@ TEST(MaterialCook_GatherAggregates) {
 #endif
 
 // MS12a2(6.14절 1·3항): 그래프 SVT 노드와 함수 인스턴스 SVT override 대상은 SparseVolumeTexture
-// 역할 참조로 모이고(클래스가 SVT가 아니면 object null — 표에 들지 않는다), 함수 override 표에
-// SVT 항목(값 null인 override는 건너뜀)이 생긴다. 동기화는
-// Material::referencedSparseVolumeTextures를 AssetId 순으로 채우고, 표에서 빠지면 대조가 그
+// 역할 참조로 모이고(클래스가 SVT가 아니면 object null — 테이블에 들지 않는다), 함수 override
+// 테이블에 SVT 항목(값 null인 override는 건너뜀)이 생긴다. 동기화는
+// Material::referencedSparseVolumeTextures를 AssetId 순으로 채우고, 테이블에서 빠지면 대조가 그
 // AssetId를 찾는다.
 TEST(MaterialCook_GatherSparseVolumeTextureReferences) {
     asset_test::AssetEnv env;
@@ -1098,7 +1248,9 @@ TEST(MaterialCook_GatherSparseVolumeTextureReferences) {
                        wrong);
     }));
 
-    const MaterialCookGatherContext gather{&source, access, &opener};
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    REQUIRE(nodes);
+    const MaterialCookGatherContext gather{&source, access, &opener, nodes.Value().Get()};
     MaterialCookSources sources(env.allocator);
     REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
         return sources.Gather(gather, value.graph).IsOk();
@@ -1184,7 +1336,7 @@ TEST(MaterialCook_GatherSparseVolumeTextureReferences) {
     REQUIRE(restored);
     CHECK(restored.Value() == wrapKey.Value());
 
-    // 동기화: SVT 표는 AssetId 순 둘, 텍스처 표에는 들지 않는다. 두 번째는 바뀌지 않는다.
+    // 동기화: SVT 테이블은 AssetId 순 둘, 텍스처 테이블에는 들지 않는다. 두 번째는 바뀌지 않는다.
     bool changed = false;
     REQUIRE(SyncMaterialReferences(gather, material, changed));
     CHECK(changed);
@@ -1201,7 +1353,7 @@ TEST(MaterialCook_GatherSparseVolumeTextureReferences) {
     REQUIRE(inSync);
     CHECK(inSync.Value());
 
-    // 표에서 빠지면 대조가 첫 SVT의 AssetId를 찾는다.
+    // 테이블에서 빠지면 대조가 첫 SVT의 AssetId를 찾는다.
     REQUIRE(asset_test::WithBorrow<Material>(source, material, [&](Material& value) noexcept {
         return source.ClearReferences(access, material, value.referencedSparseVolumeTextures)
             .IsOk();
@@ -1242,7 +1394,9 @@ TEST(MaterialCook_SparseVolumeTextureKeySites) {
             return true;
         }));
 
-    const MaterialCookGatherContext gather{&source, access, &opener};
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    REQUIRE(nodes);
+    const MaterialCookGatherContext gather{&source, access, &opener, nodes.Value().Get()};
     MaterialCookCatalog catalog(env.allocator, *source.Names());
     REQUIRE(catalog.Initialize());
     // 노드 하나인 그래프의 키다(그래프를 새로 만든다).

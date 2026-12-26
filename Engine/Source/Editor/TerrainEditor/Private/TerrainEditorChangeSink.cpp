@@ -17,6 +17,7 @@
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainEditor/TerrainEditorChangeSink.h>
 #include <TerrainEditor/TerrainRectChangeStep.h>
+#include <TerrainTools/Edit/TerrainComponentPrepare.h>
 #include <TerrainTools/Edit/TerrainSpawnPrepare.h>
 #include <World/World.h>
 
@@ -27,6 +28,11 @@ namespace {
 // 기록 Spawn의 준비 단계다(user는 TerrainSpawnPrepare — SpawnActor 호출 동안 산다).
 Result<void> EditorSinkSpawnPrepare(World& world, ObjectHandle actor, void* user) noexcept {
     return static_cast<TerrainSpawnPrepare*>(user)->Prepare(world, actor);
+}
+
+// 기록 component 추가의 준비 단계다(user는 TerrainComponentPrepare — AddComponent 호출 동안 산다).
+Result<void> EditorSinkComponentPrepare(World& world, ObjectHandle component, void* user) noexcept {
+    return static_cast<TerrainComponentPrepare*>(user)->Prepare(world, component);
 }
 
 // component의 소유 proxy Actor와 그 지형 GUID다.
@@ -244,6 +250,27 @@ Result<void> TerrainEditorChangeSink::DestroyActor(World& world, ObjectHandle ac
 
     const ObjectHandle doomed[] = {actor};
     return editor::DestroyActorsRecorded(history_, world, Span<const ObjectHandle>(doomed));
+}
+
+Result<ObjectHandle>
+TerrainEditorChangeSink::AddComponent(World& world, ObjectHandle actor, TypeId type,
+                                      TerrainComponentPrepare& prepare) noexcept {
+    if (auto checked = CheckStructural(world, "component creation"); !checked) {
+        return Result<ObjectHandle>::Failure(checked.Error());
+    }
+
+    const editor::ComponentPrepare wrapped{&EditorSinkComponentPrepare, &prepare};
+    return editor::AddComponentRecorded(history_, world, actor, type, wrapped);
+}
+
+Result<void>
+TerrainEditorChangeSink::DestroyComponents(World& world,
+                                           Span<const ObjectHandle> components) noexcept {
+    if (auto checked = CheckStructural(world, "component destruction"); !checked) {
+        return checked;
+    }
+
+    return editor::DestroyComponentsRecorded(history_, world, components);
 }
 
 } // namespace rocks

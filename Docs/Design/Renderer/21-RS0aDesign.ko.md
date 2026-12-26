@@ -184,7 +184,7 @@ UE 정의(`BaseMaterialExpressions.ini:1038–1140`, `MaterialTemplate.ush`, `Sc
 | 4 | 이전 위치 상위 xyz, w = local 경계 구 반지름(메시 에셋 bounds — `ObjectRadius`, 21.6.1절) |
 | 5–7 | 이전 local → 상대 world 행렬의 열 셋 |
 | 8 | local bounds 중심 xyz, w = per-instance random(RS0 CPU는 0) |
-| 9 | local bounds 반 크기(half extent) xyz, w = 0(예약 — custom data 배치는 그 칸이 생기는 단계에서 정한다) |
+| 9 | local bounds 반 크기(half extent) xyz, w = 라이트맵 행 번호 + 1(0이면 라이트맵 없음, 30.6.3절) |
 | 10 | actor world 위치 − 현재 위치 상위 xyz(UE `ActorWorldPosition`), w = 편집 Wireframe 색(42.5c절) |
 | 11 | WPO 한도(53.5절 FU5): x = 최대 변위(cm, 0이면 제한 없음), y = 끄기 거리의 제곱(cm², 0이면 없음), z = Polyte 메시 행 + 1(0이면 Polyte로 그리지 않음), w = Polyte 머티리얼 표의 시작(Polyte 4.1절) |
 

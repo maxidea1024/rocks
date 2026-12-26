@@ -1,6 +1,7 @@
 #include <Base/Compiler.h>
 #include <Collision/BodySettings.generated.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Material/MaterialBase.generated.h>
 #include <Material/MaterialPhysicalMaterial.h>
@@ -10,6 +11,7 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
+#include <World/Materials/RenderMaterialScene.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/WorldLog.h>
@@ -70,6 +72,20 @@ const SoftObjectRef<MaterialBase>* MeshComponent::OverrideMaterial(int32 index) 
     return &overrideMaterials_[static_cast<usize>(index)];
 }
 
+Result<void> MeshComponent::CheckLoadableMaterialSlot(usize slot) const noexcept {
+    if (slot < ComponentMaterialSlotCount) {
+        return Result<void>::Success();
+    }
+
+    LogContextScope context("World", GetWorld().Name());
+    Log::Error(LogMaterialLoad,
+               "Mesh component #{Slot} material override {Index} exceeds the {Limit} loadable "
+               "material slots",
+               Handle().slot, static_cast<uint64>(slot),
+               static_cast<uint64>(ComponentMaterialSlotCount));
+    return Result<void>::Failure(ErrorCode::CapacityExceeded);
+}
+
 Result<void> MeshComponent::SetMaterial(int32 index,
                                         const SoftObjectRef<MaterialBase>& material) noexcept {
     if (index < 0 || index >= MaxMaterialSlots) {
@@ -78,14 +94,10 @@ Result<void> MeshComponent::SetMaterial(int32 index,
 
     const usize slot = static_cast<usize>(index);
     const bool registered = IsRegistered();
-    if (registered && slot >= ComponentMaterialSlotCount && !material.IsNull()) {
-        LogContextScope context("World", GetWorld().Name());
-        Log::Error(LogMaterialLoad,
-                   "Mesh component #{Slot} material override {Index} exceeds the {Limit} loadable "
-                   "material slots",
-                   Handle().slot, static_cast<uint64>(slot),
-                   static_cast<uint64>(ComponentMaterialSlotCount));
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    if (registered && !material.IsNull()) {
+        if (auto loadable = CheckLoadableMaterialSlot(slot); !loadable) {
+            return loadable;
+        }
     }
 
     const bool changed =
@@ -101,6 +113,10 @@ Result<void> MeshComponent::SetMaterial(int32 index,
         return assigned;
     }
 
+    if (ReleaseRuntimeMaterialSlot(slot)) {
+        MarkRenderStateDirtyIfPresent();
+    }
+
     if (!changed) {
         return Result<void>::Success();
     }
@@ -113,6 +129,184 @@ Result<void> MeshComponent::SetMaterial(int32 index,
     }
 
     return NotifyChanged<&MeshComponent::overrideMaterials_>();
+}
+
+RuntimeMaterialId MeshComponent::RuntimeMaterial(int32 index) const noexcept {
+    return index >= 0 && static_cast<usize>(index) < runtimeMaterials_.Size()
+               ? runtimeMaterials_[static_cast<usize>(index)]
+               : RuntimeMaterialId{};
+}
+
+bool MeshComponent::ReleaseRuntimeMaterialSlot(usize index) noexcept {
+    if (index >= runtimeMaterials_.Size() || runtimeMaterials_[index].IsNull()) {
+        return false;
+    }
+
+    // World가 내려가며 접점이 먼저 떼어졌으면 값도 함께 사라졌다.
+    if (HasWorld()) {
+        if (RenderMaterialScene* scene = GetWorld().GetRenderMaterialScene()) {
+            scene->ReleaseRuntimeMaterial(runtimeMaterials_[index]);
+        }
+    }
+
+    runtimeMaterials_[index] = RuntimeMaterialId{};
+    return true;
+}
+
+Result<void> MeshComponent::SetRuntimeMaterial(int32 index, RuntimeMaterialId material) noexcept {
+    if (index < 0 || index >= MaxMaterialSlots || material.IsNull()) {
+        return component_checks::Invalid();
+    }
+
+    RenderMaterialScene* scene =
+        HasWorld() && IsRegistered() ? GetWorld().GetRenderMaterialScene() : nullptr;
+    if (scene == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (RuntimeMaterial(index) == material) {
+        return Result<void>::Success();
+    }
+
+    const usize slot = static_cast<usize>(index);
+    if (auto loadable = CheckLoadableMaterialSlot(slot); !loadable) {
+        return loadable;
+    }
+
+    // 새 사용자와 자리를 먼저 갖춘다(실패하면 값은 그대로다).
+    if (auto added = scene->AddRuntimeMaterialUser(material); !added) {
+        return added;
+    }
+
+    while (runtimeMaterials_.Size() <= slot) {
+        if (auto pushed = runtimeMaterials_.TryPushBack(RuntimeMaterialId{}); !pushed) {
+            scene->ReleaseRuntimeMaterial(material);
+            return Result<void>::Failure(pushed.Error());
+        }
+    }
+
+    // override를 부모로 둔다. 앞 런타임 머티리얼은 SetMaterial이 놓는다.
+    SoftObjectRef<MaterialBase> parent(overrideMaterials_.GetAllocator());
+    parent.asset = scene->RuntimeMaterialParent(material);
+    if (auto assigned = SetMaterial(index, parent); !assigned) {
+        scene->ReleaseRuntimeMaterial(material);
+        return assigned;
+    }
+
+    runtimeMaterials_[slot] = material;
+    MarkRenderStateDirtyIfPresent();
+    return Result<void>::Success();
+}
+
+Result<RuntimeMaterialId> MeshComponent::CreateRuntimeMaterial(int32 index,
+                                                               AssetId source) noexcept {
+    using Created = Result<RuntimeMaterialId>;
+    if (index < 0 || index >= MaxMaterialSlots) {
+        return Created::Failure(ErrorCode::InvalidArgument);
+    }
+
+    RenderMaterialScene* scene =
+        HasWorld() && IsRegistered() ? GetWorld().GetRenderMaterialScene() : nullptr;
+    if (scene == nullptr) {
+        return Created::Failure(ErrorCode::NotReady);
+    }
+
+    if (!source.IsNull()) {
+        SoftObjectRef<MaterialBase> material(overrideMaterials_.GetAllocator());
+        material.asset = source;
+        if (auto assigned = SetMaterial(index, material); !assigned) {
+            return Created::Failure(assigned.Error());
+        }
+    }
+
+    const SceneMaterialRef current = RenderMaterial(static_cast<uint32>(index));
+    if (current.IsRuntime()) {
+        return Created::Success(current.runtime);
+    }
+
+    if (current.IsNull()) {
+        return Created::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto loadable = CheckLoadableMaterialSlot(static_cast<usize>(index)); !loadable) {
+        return Created::Failure(loadable.Error());
+    }
+
+    auto created = scene->CreateRuntimeMaterial(current.asset);
+    if (!created) {
+        return created;
+    }
+
+    // 만든 쪽의 사용자는 이 컴포넌트가 잡은 뒤 놓는다(실패하면 함께 사라진다).
+    auto assigned = SetRuntimeMaterial(index, created.Value());
+    scene->ReleaseRuntimeMaterial(created.Value());
+    return assigned ? Created::Success(created.Value()) : Created::Failure(assigned.Error());
+}
+
+template <class Set>
+Result<void> MeshComponent::SetOnMaterials(Name parameter, RuntimeMaterialValueKind kind,
+                                           const Set& set) noexcept {
+    if (!parameter.IsValid() || parameter.IsNone()) {
+        return component_checks::Invalid();
+    }
+
+    RenderMaterialScene* scene =
+        HasWorld() && IsRegistered() ? GetWorld().GetRenderMaterialScene() : nullptr;
+    const usize meshSlots = NumMaterials();
+    const usize slots =
+        overrideMaterials_.Size() > meshSlots ? overrideMaterials_.Size() : meshSlots;
+    // 메시를 읽기 전에는 override가 있어도 메시 슬롯을 모른다. 일부 슬롯에만 넣고 성공이라 하지
+    // 않는다.
+    if (scene == nullptr || meshSlots == 0) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    Result<void> first = Result<void>::Success();
+    for (usize slot = 0; slot < slots; ++slot) {
+        const SceneMaterialRef current = RenderMaterial(static_cast<uint32>(slot));
+        if (current.IsNull() || scene->FindParameter(current, parameter, kind) ==
+                                    RuntimeMaterialParameterState::Missing) {
+            continue;
+        }
+
+        auto material = CreateRuntimeMaterial(static_cast<int32>(slot));
+        Result<void> applied =
+            material ? set(*scene, material.Value()) : Result<void>::Failure(material.Error());
+        if (!applied && first) {
+            first = Move(applied);
+        }
+    }
+
+    return first;
+}
+
+Result<void> MeshComponent::SetScalarOnMaterials(Name parameter, float value) noexcept {
+    return SetOnMaterials(parameter, RuntimeMaterialValueKind::Scalar,
+                          [&](RenderMaterialScene& scene, RuntimeMaterialId id) noexcept {
+                              return scene.SetScalar(id, parameter, value,
+                                                     RuntimeMaterialMissing::Ignore);
+                          });
+}
+
+Result<void> MeshComponent::SetVectorOnMaterials(Name parameter,
+                                                 const LinearColor& value) noexcept {
+    return SetOnMaterials(parameter, RuntimeMaterialValueKind::Vector,
+                          [&](RenderMaterialScene& scene, RuntimeMaterialId id) noexcept {
+                              return scene.SetVector(id, parameter, value,
+                                                     RuntimeMaterialMissing::Ignore);
+                          });
+}
+
+SceneMaterialRef MeshComponent::RenderMaterial(uint32 slot) const noexcept {
+    if (slot < runtimeMaterials_.Size() && !runtimeMaterials_[slot].IsNull()) {
+        return runtimeMaterials_[slot];
+    }
+
+    if (slot < overrideMaterials_.Size() && !overrideMaterials_[slot].asset.IsNull()) {
+        return overrideMaterials_[slot].asset;
+    }
+
+    return MeshSlotMaterial(slot);
 }
 
 void MeshComponent::RestartMaterialSlot(usize index) noexcept {
@@ -169,6 +363,11 @@ void MeshComponent::SyncMaterialSlots() noexcept {
                           overrideMaterials_[index].objectPath.ByteCount() != 0;
         if (overrideSlotRequests_[index] == wanted && !path) {
             continue;
+        }
+
+        // 새 override가 화면에 나오도록 그 자리의 런타임 머티리얼을 놓는다(SetMaterial과 같다).
+        if (ReleaseRuntimeMaterialSlot(index)) {
+            MarkRenderStateDirtyIfPresent();
         }
 
         RestartMaterialSlot(index);
@@ -350,6 +549,11 @@ void MeshComponent::OnUnregister() noexcept {
         ReleaseMaterialSlot(index);
     }
 
+    for (usize index = 0; index < runtimeMaterials_.Size(); ++index) {
+        (void)ReleaseRuntimeMaterialSlot(index);
+    }
+
+    runtimeMaterials_.Clear();
     overrideSlotStates_.Clear();
     overrideSlotMaterials_.Clear();
     overrideSlotRequests_.Clear();
@@ -508,7 +712,7 @@ void MeshComponent::RequestMaterialSlot(usize index) noexcept {
 
 void MeshComponent::ReleaseMaterialSlot(usize index) noexcept {
     overrideSlotRequests_[index] = AssetId{};
-    // OnUnregister에서는 World가 이미 등록 표지를 내렸으므로 World 연결로 판단한다.
+    // OnUnregister에서는 World가 이미 등록 마커를 내렸으므로 World 연결로 판단한다.
     if (!HasWorld()) {
         return;
     }

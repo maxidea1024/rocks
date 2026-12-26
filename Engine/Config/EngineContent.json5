@@ -6,6 +6,11 @@
       "type": "Material"
     },
     {
+      "path": "/Engine/Materials/T_EmptyWeightmap",
+      "id": "5c1e0b0f-7d5a-4a36-9a41-c2f36be07d18",
+      "type": "Texture2D"
+    },
+    {
       "path": "/Engine/BasicShapes/Cube",
       "id": "c195dd6c-2e09-400c-83b1-218178b627d1",
       "type": "StaticMesh"

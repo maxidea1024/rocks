@@ -122,8 +122,10 @@ Result<void> MeshDetailsLayout::ReadUsedTextures(ObjectHandle material,
     // (AssetEditing::OnClosed — 저장 전 hook과 같은 규칙, UE도 올린 텍스처를 그대로 둔다).
     uint64 opens = 0;
     EditorDependencyOpener opener(set, opens);
-    const MaterialCookGatherContext gather{
-        .registry = &registry, .access = set.Access(), .opener = &opener};
+    const MaterialCookGatherContext gather{.registry = &registry,
+                                           .access = set.Access(),
+                                           .opener = &opener,
+                                           .nodes = &catalog_->Nodes()};
     Array<ObjectHandle> textures(allocator_);
     Result<void> read = Result<void>::Success();
     if (auto used = CollectMaterialUsedTextures(gather, catalog_->Catalog(), material, textures);

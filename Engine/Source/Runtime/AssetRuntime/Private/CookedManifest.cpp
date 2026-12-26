@@ -17,24 +17,24 @@ namespace rocks {
 namespace {
 
 constexpr usize MagicBytes = 4;
-constexpr usize GuidBytes = 16;
+constexpr usize ManifestGuidBytes = 16;
 constexpr usize DigestBytes = ContentHash::Bytes;
 constexpr usize LengthPrefixBytes = sizeof(uint64);
 // magic·formatVersion·entryCount·crc32다(그보다 짧은 파일은 판정할 칸이 없다).
 constexpr usize MinFileBytes = MagicBytes + 3 * sizeof(uint32);
 // 항목 하나의 최소 byte다(문자열은 길이 칸만, 개수 칸은 0) — 개수 칸을 남은 byte로 묶는다.
-constexpr usize MinEntryBytes = 2 * GuidBytes + LengthPrefixBytes + DigestBytes +
+constexpr usize MinEntryBytes = 2 * ManifestGuidBytes + LengthPrefixBytes + DigestBytes +
                                 4 * sizeof(uint64) + 3 * DigestBytes + 3 * sizeof(uint32);
 // bundle 하나의 최소 byte다(이름 길이 칸 + 구성원 개수 칸).
 constexpr usize MinBundleBytes = LengthPrefixBytes + sizeof(uint32);
-constexpr usize DependencyBytes = GuidBytes + sizeof(uint32);
+constexpr usize DependencyBytes = ManifestGuidBytes + sizeof(uint32);
 // backend 하나의 최소 byte다(이름 길이 칸 + 형식 개수 칸 — 10.3절 4항).
 constexpr usize MinBackendBytes = LengthPrefixBytes + sizeof(uint8) + sizeof(uint32);
 // artifact 하나의 최소 byte다(kind + 이름·formatId 길이 칸 + bytes + hash + cookKey).
 constexpr usize MinArtifactBytes =
     sizeof(uint8) + 2 * LengthPrefixBytes + sizeof(uint64) + 2 * DigestBytes;
 // v9 언어별 에셋 판 짝 하나의 최소 byte다(source·variant Guid + culture 길이 칸).
-constexpr usize MinLocalizedVariantBytes = 2 * GuidBytes + LengthPrefixBytes;
+constexpr usize MinLocalizedVariantBytes = 2 * ManifestGuidBytes + LengthPrefixBytes;
 // v10 문구 행 하나의 최소 byte다(culture 길이 칸 + bytes + hash).
 constexpr usize MinTextBytes = LengthPrefixBytes + sizeof(uint64) + DigestBytes;
 // 문구 행에만 쓸 수 있는 원문 언어 태그다(에셋 판 짝에는 원문 언어 행이 없다).
@@ -1232,7 +1232,7 @@ Result<CookedManifest> ReadCookedManifest(Allocator& allocator, Span<const uint8
             // 구성원 개수는 남은 byte로 먼저 묶는다(작은 파일이 큰 할당을 요구하지 못하게).
             auto members = in.ReadU32();
             if (!members || members.Value() > CookedManifestMaxBundleMembers ||
-                members.Value() > in.Remaining() / GuidBytes) {
+                members.Value() > in.Remaining() / ManifestGuidBytes) {
                 return ManifestCorrupt<Out>(failure, Field::BundleMemberCount, index, entry.asset);
             }
 

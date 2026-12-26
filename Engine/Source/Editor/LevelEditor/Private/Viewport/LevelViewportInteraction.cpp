@@ -12,20 +12,20 @@ void LevelViewportInteraction::SetOnMarquee(MarqueeHandler&& handler) noexcept {
     onMarquee_ = Move(handler);
 }
 
-bool LevelViewportInteraction::OnLeftDown(const EditorViewportPointer& pointer) noexcept {
-    return gizmo_.OnLeftDown(pointer);
+bool LevelViewportInteraction::OnPress(const EditorViewportPointer& pointer) noexcept {
+    return gizmo_.OnPress(pointer);
 }
 
-void LevelViewportInteraction::OnLeftDrag(const EditorViewportPointer& pointer) noexcept {
-    gizmo_.OnLeftDrag(pointer);
+void LevelViewportInteraction::OnDrag(const EditorViewportPointer& pointer) noexcept {
+    gizmo_.OnDrag(pointer);
 }
 
-void LevelViewportInteraction::OnLeftUp(const EditorViewportPointer& pointer) noexcept {
-    gizmo_.OnLeftUp(pointer);
+void LevelViewportInteraction::OnRelease(const EditorViewportPointer& pointer) noexcept {
+    gizmo_.OnRelease(pointer);
 }
 
-void LevelViewportInteraction::OnLeftLost() noexcept {
-    gizmo_.OnLeftLost();
+void LevelViewportInteraction::OnPressLost() noexcept {
+    gizmo_.OnPressLost();
 }
 
 void LevelViewportInteraction::OnHover(const Optional<EditorViewportPointer>& pointer) noexcept {

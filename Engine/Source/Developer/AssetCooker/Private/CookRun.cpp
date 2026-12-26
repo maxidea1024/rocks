@@ -1,9 +1,12 @@
 #include <AssetCooker/CookRun.h>
+#include <AssetCooker/CookHardEdges.h>
 #include <AssetCooker/EditorDependencyOpener.h>
+#include <AssetDatabase/DerivedGeneratorScope.h>
 #include <AssetDatabase/WorldObjectSoftReferenceCheck.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Optional.h>
 #include <Core/Graph/StrongComponents.h>
 #include <ContentHashing/ContentHasher.h>
@@ -12,6 +15,8 @@
 namespace rocks {
 
 namespace {
+
+constexpr LogCategory LogCookRun{"AssetCooker"};
 
 bool AssetIdLess(AssetId left, AssetId right) noexcept {
     return GuidLess(left.value, right.value);
@@ -33,7 +38,8 @@ class CookWalk {
 public:
     CookWalk(Allocator& allocator, const CookRunRequest& request, CookRunResult& result) noexcept
         : allocator_(allocator), request_(request), result_(result), before_(allocator),
-          order_(allocator), check_(allocator), checkEntry_(allocator), warnings_(allocator) {
+          order_(allocator), check_(allocator), checkEntry_(allocator), warnings_(allocator),
+          derived_(allocator) {
     }
 
     Result<void> Run() noexcept {
@@ -62,7 +68,7 @@ public:
         check_.cookerVersion = request_.cookerVersion;
         Result<void> run = Order();
         for (usize at = 0; run && at < order_.Size(); ++at) {
-            // 패키지를 시작하기 전마다 취소 표지를 본다(처리기 한 번 안은 끊지 않는다 — 22.4.2절
+            // 패키지를 시작하기 전마다 취소 마커를 본다(처리기 한 번 안은 끊지 않는다 — 22.4.2절
             // 5).
             if (CancelRequested()) {
                 run = Result<void>::Failure(ErrorCode::Cancelled);
@@ -91,7 +97,7 @@ public:
     }
 
 private:
-    // Acquire: 표지를 세운 스레드가 그 전에 쓴 것을 이 뒤에 본다(취소 요청 쪽 상태).
+    // Acquire: 마커를 세운 스레드가 그 전에 쓴 것을 이 뒤에 본다(취소 요청 쪽 상태).
     bool CancelRequested() const noexcept {
         return request_.cancel != nullptr &&
                request_.cancel->Load<platform::MemoryOrder::Acquire>();
@@ -133,17 +139,15 @@ private:
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
-            for (const PackageDependencyEntry& dependency : entry.Value()->dependencies) {
-                const usize target = dependency.kind == PackageDependencyKind::Hard
-                                         ? TargetIndex(dependency.asset)
-                                         : algo::NotFound;
-                if (target == algo::NotFound) {
-                    continue;
-                }
-
-                if (auto pushed = edges.TryPushBack(static_cast<uint32>(target)); !pushed) {
-                    return pushed;
-                }
+            auto added = ForEachHardCookEdge(
+                *request_.index, *entry.Value(), [&](AssetId dependency) noexcept -> Result<void> {
+                    const usize target = TargetIndex(dependency);
+                    return target == algo::NotFound
+                               ? Result<void>::Success()
+                               : edges.TryPushBack(static_cast<uint32>(target));
+                });
+            if (!added) {
+                return added;
             }
         }
 
@@ -190,7 +194,11 @@ private:
                     return Result<void>::Failure(opened.Error());
                 }
 
-                Diagnose(failure.code, target.id, failure.related, opened.Error());
+                // 파생 에셋은 실패한 의존을 asset에, 자신을 related에 적는다(24.6절). 진단에는 그
+                // 의존을 가리킨다.
+                const AssetId related =
+                    failure.related == target.id ? failure.asset : failure.related;
+                Diagnose(failure.code, target.id, related, opened.Error());
                 return Result<void>::Success();
             }
         }
@@ -237,7 +245,20 @@ private:
         context.warnings = &warnings_;
         EditorDependencyOpener dependencies(packages, result_.opens);
         context.dependencies = &dependencies;
-        // World 객체를 가리키는 Soft 참조 거부(LevelPackage 4.3절 — 색인과 hook 표가 있을 때).
+        derived_.Clear();
+        for (const DerivedAssetEdge& edge : request_.index->DerivedAssetsOf(target.id)) {
+            // 풀리지 않은 선언은 대상 계산이 이미 진단했다.
+            if (edge.problem != DerivedAssetProblem::None) {
+                continue;
+            }
+
+            if (auto pushed = derived_.TryPushBack(edge.derived); !pushed) {
+                return pushed;
+            }
+        }
+
+        context.derivedAssets = derived_.View();
+        // World 객체를 가리키는 Soft 참조 거부(LevelPackage 4.3절 — 색인과 hook 테이블이 있을 때).
         context.hooks = packages.Hooks();
         Optional<WorldObjectSoftReferenceCheck> softCheck;
         if (request_.index != nullptr && packages.Hooks() != nullptr) {
@@ -293,6 +314,22 @@ private:
         for (const PackageDependencyEntry& dependency : contents.Value().dependencies) {
             (void)checkEntry_.dependencies.TryPushBack(
                 CookedManifestDependency{dependency.asset, dependency.kind});
+        }
+
+        // 선언한 파생 에셋은 모두 쿠킹 패키지가 참조해야 한다. 빠지면 매니페스트에는 있지만 이
+        // 에셋과 함께 로드되지 않는다(24.5절).
+        for (AssetId derived : derived_) {
+            if (HasHardDependency(contents.Value().dependencies.View(), derived)) {
+                continue;
+            }
+
+            Log::Error(LogCookRun,
+                       "The cook processor of {Path} ({Id}) did not reference the declared derived "
+                       "asset {Derived}",
+                       entry.path.View(), target.id, derived);
+            Diagnose(AssetDiagnosticCode::MissingDependency, target.id, derived,
+                     ErrorCode::InvalidArgument);
+            return Release();
         }
 
         uint64 bulkRawBytes = 0;
@@ -353,6 +390,17 @@ private:
         return Release();
     }
 
+    static bool HasHardDependency(Span<const PackageDependencyEntry> dependencies,
+                                  AssetId asset) noexcept {
+        for (const PackageDependencyEntry& dependency : dependencies) {
+            if (dependency.kind == PackageDependencyKind::Hard && dependency.asset == asset) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // 이번 쿠킹이 연 패키지 수가 상한을 넘으면 시작 때 열린 것만 남기고 닫는다.
     Result<void> Release() noexcept {
         EditorPackageSet& packages = *request_.packages;
@@ -370,11 +418,13 @@ private:
     // 시작 때 열린 패키지 id(id 순)·쿠킹 순서(대상 번호)다.
     Array<AssetId> before_;
     Array<uint32> order_;
-    // 로더 대조용 매니페스트 머리와 항목 scratch다(항목 의존이 출력의 의존 목록이다).
+    // 로더 대조용 매니페스트 헤더와 항목 scratch다(항목 의존이 출력의 의존 목록이다).
     CookedManifest check_;
     CookedManifestEntry checkEntry_;
     // 처리기 하나의 경고 scratch다(CookContext::warnings).
     Array<CookDiagnostic> warnings_;
+    // 처리 중인 대상이 선언한 파생 에셋이다(CookContext::derivedAssets).
+    Array<AssetId> derived_;
     ErrorCode error_ = ErrorCode::None;
 };
 
@@ -394,6 +444,10 @@ Result<void> CookPackages(Allocator& allocator, const CookRunRequest& request,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 패키지를 만드는 생성기는 색인을 푼 것과 같은 테이블이어야 한다. 끝나면 이번에 연 패키지가
+    // 닫히므로 집합에 파생 에셋이 남지 않는다.
+    const DerivedGeneratorScope generators(*request.packages,
+                                           request.processors->DerivedGenerators());
     CookWalk walk(allocator, request, result);
     return walk.Run();
 }

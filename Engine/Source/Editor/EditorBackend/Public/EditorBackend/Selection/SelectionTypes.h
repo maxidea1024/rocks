@@ -2,6 +2,8 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
+#include <EditorBackend/Documents/DocumentId.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks::editor {
@@ -27,16 +29,23 @@ struct SelectionEdit {
     Span<const ObjectHandle> handles{};
 };
 
+// 새로 고르려는 대상을 하나씩 거르는 함수다(51장 51.8절 — UE FEdMode::IsSelectionAllowed). 거짓이면
+// 넣지 않는다. 한 명령에서 같은 대상을 두 번 물을 수 있고, 안에서 선택이나 문서를 바꾸면 안 된다.
+using SelectionFilter = Delegate<bool(DocumentId, ObjectHandle)>;
+
 // 선택 변경 결과다. skipped는 문서의 살아 있는 객체가 아니어서 넣지 않은 handle 수다(UE는 조용히
 // 건너뛴다 — Rocks는 센다). 넣는 경우(Replace·Add·Toggle의 새 원소)만 센다 — Remove와 Toggle의 빼는
 // 쪽은 죽은 handle을 세지 않는다.
 // unselectable은 문서의 살아 있는 객체지만 EditDocument::IsSelectable이 거짓이라 넣지 않은 handle
 // 수다(Level의 WorldSettings — Docs/Design/RocksStrata 41장 41.5절 1, 같은 handle은 한 번).
+// refused는 선택 거르기(EditCommands::SetSelectionFilter — 51장 51.8절)가 거부해 넣지 않은 handle
+// 수다(같은 handle은 한 번, 지금 골라져 있는 것은 묻지 않으므로 세지 않는다).
 struct SelectionOutcome {
     usize added = 0;
     usize removed = 0;
     usize skipped = 0;
     usize unselectable = 0;
+    usize refused = 0;
 };
 
 // 선택 통지의 원인이다. Undo는 기록부의 undo 방향 적용(Transaction Cancel 포함), Redo는 redo

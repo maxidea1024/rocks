@@ -327,6 +327,20 @@ Result<void> World::SetRenderTerrainScene(RenderTerrainScene* scene) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> World::SetRenderMaterialScene(RenderMaterialScene* scene) noexcept {
+    // 광원 접점과 같은 규칙이다(Terrain 14.4.2절 TNR1c2).
+    if (state_ != WorldState::Initialized && state_ != WorldState::TearingDown) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (scene != nullptr && renderMaterialScene_ != nullptr && renderMaterialScene_ != scene) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    renderMaterialScene_ = scene;
+    return Result<void>::Success();
+}
+
 Result<void> World::AddPostProcessSource(ObjectHandle component) noexcept {
     for (const ObjectHandle source : postProcessSources_) {
         if (source == component) {
@@ -585,6 +599,8 @@ Result<void> World::Initialize() noexcept {
         bodyMaterialResolver_ = nullptr;
         renderLightScene_ = nullptr;
         renderTerrainScene_ = nullptr;
+        renderMaterialScene_ = nullptr;
+        renderVisualizerScene_ = nullptr;
         outerOpen_ = false;
         state_ = WorldState::Created;
         return initialized;
@@ -1048,6 +1064,8 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         bodyMaterialResolver_ = nullptr;
         renderLightScene_ = nullptr;
         renderTerrainScene_ = nullptr;
+        renderMaterialScene_ = nullptr;
+        renderVisualizerScene_ = nullptr;
         outerOpen_ = false;
 
         // 모든 Actor가 정리됐으므로 영구 Level을 포함한 모든 Level 루트를 반환한다.

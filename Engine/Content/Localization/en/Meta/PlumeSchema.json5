@@ -80,6 +80,10 @@
       "source": "Bool",
       "context": "rocks::PlumeStaticSwitchType::Bool DisplayName"
     },
+    "30d5c477-a2b0-7847-3f10-9d1f6af714fb": {
+      "source": "Function Version",
+      "context": "rocks::PlumeCallNodeProperties::functionVersion DisplayName"
+    },
     "31ebb0a4-4af6-7813-53b1-5dafa2c838d0": {
       "source": "Code",
       "context": "rocks::PlumeCustomCodeNodeProperties::code DisplayName"
@@ -207,6 +211,10 @@
     "847b0dae-0c77-7385-c18f-387dcd7e136b": {
       "source": "Plume Call Node Properties",
       "context": "rocks::PlumeCallNodeProperties DisplayName"
+    },
+    "869aee46-bb45-278b-c53c-4b5ee0112a73": {
+      "source": "Specifiers",
+      "context": "rocks::PlumeCallNodeProperties::specifiers DisplayName"
     },
     "86f64475-5355-3e4e-6d0a-764b646735ca": {
       "source": "Warning",

@@ -15,7 +15,7 @@ UE 붓 집합(`LE/Private/LandscapeEdModeBrushes.cpp:1666–1689`): Circle(Smoot
   - Smooth = smoothstep(1 − t)(:1048)
   - Spherical √(1 − t²)(:1076)
   - Tip 1 − √(1 − (1 − t)²)(:1108).
-- **선택 영역 mask.** `bUseSelectedRegion`이면 붓 값에 영역 mask를 곱하고, `bUseNegativeMask`면 1 − mask를 곱한다(:403–415). mask는 `TerrainInfo`가 갖는다(2.7절).
+- **선택 영역 mask.** `bUseSelectedRegion`이면 붓 값에 영역 mask를 곱하고, `bUseNegativeMask`면 1 − mask를 곱한다(:403–415). 영역 값이 하나라도 있을 때만 곱한다(UE `SelectedRegion.Num() > 0`). mask는 `TerrainInfo`의 `TerrainSelection`이 갖는다(7.8.2절).
 - **Alpha·Pattern.** 텍스처 channel을 붓 모양(Alpha — 붓 중심에 놓고 회전 가능·`bAlphaBrushAutoRotate`)이나 지형에 tiling한 무늬(Pattern — world-space 설정 포함)로 쓴다. 텍스처는 에디터가 CPU로 읽을 수 있어야 한다(원본 텍스처 데이터 — Rocks 텍스처 에셋의 원본 접근 API).
 - **Component 붓**: 포인터 아래 component 전체. **Gizmo 붓**: region gizmo 상자(8.7절). **Splines 붓**: spline 도구의 표시 전용. **Dummy**: 붓 없는 도구.
 - 단축키·끌어 크기 바꾸기는 7.1절 5. 크기 UI 상한·clamp 상한은 `TerrainSettings::brushSizeUiMax`·`brushSizeClampMax`(8192·65536)다.
@@ -57,9 +57,9 @@ UE 붓 집합(`LE/Private/LandscapeEdModeBrushes.cpp:1666–1689`): Circle(Smoot
 | 도구 | 내용 |
 | --- | --- |
 | New | 빈 지형 만들기(`TerrainSizing` 규칙 — 2.2절)·파일에서 가져오기(8.8절). 위치 (0, 0, 0)·회전 0·scale (100, 100, 100)(`LE/Private/LandscapeEditorObject.cpp:32–34`), 머티리얼(마지막 쓴 것을 프로젝트 사용자 설정에), 칠 layer 목록(머티리얼의 layer 노드에서 채움), World Partition 격자·영역 크기. 미리보기는 viewport에 크기 상자를 그린다 |
-| Select | component 선택(누르기·끌기, Shift 더하기) |
+| Select | component 선택(누르기·끌기). 첫 칸이 이미 골라져 있으면 그 끌기 내내 빼고, 아니면 더한다(7.9절) |
 | Add | 비어 있는 격자 자리에 component 더하기(이웃 가장자리 높이를 이어 받음 — UE `FLandscapeToolStrokeAddComponent` :556) |
-| Delete | 고른 component 지우기 |
+| Delete | 고른 component 지우기. 고른 것이 없으면 붓 아래를 지운다(7.9절) |
 | Move to Region | 고른 component를 다른 region(World Partition 셀)으로 옮기기(UE MoveToLevel — 9장) |
 | Resize | QuadsPerSection·SectionsPerComponent·ComponentCount 바꾸기, 변환 모드 Expand(기본)·Clip·Resample(`ELandscapeConvertMode` — `LE/Public/LandscapeEditorObject.h:118–130`) — 새 지형을 만들어 데이터를 옮긴다(UE `FLandscapeToolResizeLandscape` :2342). 새 지형에 edit layer를 같은 종류·속성으로 복제한다(UE `DuplicateLayerAndMoveBrushes` — 새 GUID, 데이터는 옮기는 쪽이 쓴다, 5.5절 TN2d2 세부) |
 | Splines | 8.6절 |
@@ -84,7 +84,7 @@ UE 붓 집합(`LE/Private/LandscapeEdModeBrushes.cpp:1666–1689`): Circle(Smoot
 - **실패.** 입력 오류는 위 Warning. 이름 pool이 없으면 Error와 `NotReady`, 지형 색인(`TerrainWorldSubsystem`)이 없으면 Error와 `NotFound`다(GUID를 만들기 전에 본다 — 아무것도 만들지 않는다, 개정 55). GUID·할당·Spawn·prepare·`FinishSpawning` 실패는 원인을 적은 Error 하나("Terrain creation could not {무엇}: {오류}" — 무엇은 실패한 단계: spawn the terrain owner·set up the terrain owner·add the terrain components·create the default edit layer·finish spawning the terrain owner)와 그 오류이고 Actor를 남기지 않는다(파괴 요청 — 등록·병합 예약 없음). 기본 sink는 실패 뒤 파괴 요청이 실패하면 그것도 Error로 남긴다. 등록 hook은 실패를 Terrain Error로만 남기고 `FinishSpawning`은 성공하므로, Spawn 뒤 색인이 이 주인과 모든 component를 받았는지 본다. 아니면 Error("could not register the terrain: …")·sink 구조 함수 `DestroyActor`로 파괴(기본 sink는 파괴 요청, 에디터 sink는 기록 파괴 — 5.7절 TN2d4d, 개정 68)·`InvalidArgument`다(개정 55). 병합 예약 실패는 Error와 그 오류이고 Actor는 남는다(호출자 Cancel — 에디터 Transaction이 되돌린다).
 - **하지 않는 것**(근거와 단계):
   - World Partition region으로 나눠 만들기(UE `bNeedsLandscapeRegions` — region Actor·LocationVolume)는 region 단계 TN12다. 지금은 주인 하나에 모든 component다.
-  - 머티리얼(`LandscapeMaterial`)은 렌더 단계 TN4에서 proxy 필드와 함께 더한다. `StaticLightingLOD`는 Rocks에 lightmass가 없어 두지 않는다. Actor label 고유화(`SetActorLabelUnique`)는 Strata 배치 명령(TN6)이 한다.
+  - 머티리얼(`LandscapeMaterial`)은 렌더 단계 TN4a에서 proxy 필드와 함께 더한다(3.10.1절). `StaticLightingLOD`는 Rocks에 lightmass가 없어 두지 않는다. Actor label 고유화(`SetActorLabelUnique`)는 Strata 배치 명령(TN6)이 한다.
   - 칠 layer info 에셋 만들기(UE `AutoFillTargetLayers` — `CreateTargetLayerInfo`, 2.6절 기본값 함수)는 에셋을 쓰는 일이라 TN8(TargetLayers·Create Layer Info)이 화면과 함께 한다. 여기서는 받은 layerInfo를 그대로 쓴다.
   - 칠 layer weight 가져오기와 alphamap 형식(Additive·Layered — `Import` 3289–3387)은 가져오기 단계(8.8절)다. 이 함수는 높이만 받는다.
   - 편집 모드 전환(Sculpt 도구·선택 layer 0·대상 Heightmap)과 Transaction 이름 "Creating New Terrain"·"Creating and Importing New Terrain"은 TN6이다.

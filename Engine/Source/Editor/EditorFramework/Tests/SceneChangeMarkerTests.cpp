@@ -41,6 +41,9 @@ TEST(EditorFramework_SceneChangeMarkerEmpty) {
 TEST(EditorFramework_SceneChangeMarkerLists) {
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::subsurfaceProfileAdds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::subsurfaceProfileUpdates));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::lightmapAtlasAdds));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::lightmapAtlasReplaces));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::lightmapAtlasRemoves));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::materialAdds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::materialUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::meshAdds));

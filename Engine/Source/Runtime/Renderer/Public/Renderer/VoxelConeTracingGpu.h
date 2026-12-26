@@ -19,6 +19,9 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/TerrainVoxelDraw.h>
+#include <Renderer/TerrainVoxelPatch.h>
+#include <Renderer/TerrainVoxelTracker.h>
 #include <Renderer/VoxelConeTracing.h>
 #include <Renderer/VoxelRelightQueue.h>
 
@@ -101,7 +104,9 @@ struct VoxelConeTracingViewState {
     explicit VoxelConeTracingViewState(Allocator& allocator) noexcept
         : clipmap(allocator), moving(allocator), rows(allocator), updates(allocator),
           movingUpdates(allocator), occupied(allocator), movingOccupied(allocator),
-          sections(allocator), origins(allocator), injectedLights(allocator), relight(allocator) {
+          sections(allocator), origins(allocator), injectedLights(allocator), relight(allocator),
+          terrain(allocator), terrainReady(allocator), terrainPatches(allocator),
+          terrainDraws(allocator) {
     }
 
     ViewId view;
@@ -174,6 +179,16 @@ struct VoxelConeTracingViewState {
     bool sunActive = false;
     uint64 sunInvalidation = 0;
     VoxelSunLevel sunWorld[VoxelMaxLevels];
+    // 지형의 점유·바뀜(45.2.12절 TNR1d3b)과 행마다 그릴 자료가 준비됐는가(레코드가 있고 heightmap이
+    // Ready)다.
+    TerrainVoxelTracker terrain;
+    Array<uint8> terrainReady;
+    // 태양 그림자 맵을 다시 읽어야 할 만큼 지형이 바뀌었는가다(준비된 행이 달라짐·표면이나 머티리얼
+    // 구조가 바뀜 — 45.2.12절 TNR1d3c). 주입이 읽고 지운다.
+    bool terrainShadowChanged = false;
+    // 프레임마다 다시 쓰는 작업 목록이다(TNR1d3c — 갱신 페이지와 겹친 지형 조각).
+    Array<TerrainVoxelPatch> terrainPatches;
+    Array<TerrainVoxelDraw> terrainDraws;
 };
 
 // 열린 재질 모으기 CS다(36.4b절 VC4a).

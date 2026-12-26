@@ -17,4 +17,8 @@ public sealed class RendererShaders : EngineModuleRules
 
     // The module lifetime object registers the shader types with the host shader type registry (ModuleLoader start context).
     protected override string[] PrivateDependencies => ["ModuleLoader"];
+
+    // C++ and HLSL shared definitions (Engine/Shaders/Shared): the static lighting policy numbers, included as
+    // <Shared/StaticLightingPolicy.h>.
+    protected override IReadOnlyList<string> PrivateIncludeDirectories(BuildContext context) => [context.PathInRoot("Engine/Shaders")];
 }

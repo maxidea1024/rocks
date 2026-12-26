@@ -3,6 +3,8 @@
 #include "PolyteSceneBench.h"
 
 #include <Renderer/PolyteRowSource.h>
+#include <Renderer/RenderLightmapAtlasTable.h>
+#include <Shared/GpuSceneLayout.h>
 #include <TestSupport/Test.h>
 
 // 보통 메시로 그린 까닭의 시험이다(Docs/Design/Polyte 6.5.2절).
@@ -53,6 +55,31 @@ TEST(PolyteFallback_ReasonsFollowTheConditions) {
     // 메시에 데이터가 없으면 머티리얼도 틀렸어도 데이터가 이유다.
     REQUIRE(bench.Assign(1, PolyteSceneBench::TranslucentId));
     CHECK(source.FallbackReasonOf(1) == Reason::NoData);
+}
+
+// 라이트맵을 가진 인스턴스는 보통 메시다. GPU Scene 항목에는 라이트맵 행만 있고 Polyte 행은 없다.
+TEST(PolyteFallback_LightmapDrawsTheMesh) {
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready);
+    RenderLightmapAtlasTable atlases(bench.allocator);
+    constexpr RenderLightmapAtlasId Atlas{SlotHandle{0, 1}};
+    RenderLightmapAtlasDesc atlas;
+    atlas.coefficients = RenderTextureRef{SlotHandle{0, 1}};
+    REQUIRE(atlases.Add(Atlas, atlas).IsOk());
+    bench.scene.SetLightmapAtlases(&atlases);
+
+    RenderInstanceAdd add = renderer_test::InstanceAddOf(0, renderer_test::TranslationOf(0.0));
+    add.desc.staticLighting.atlas = Atlas;
+    SceneChangeList changes;
+    changes.adds = Span<const RenderInstanceAdd>(&add, 1);
+    REQUIRE(bench.Apply(changes));
+    const PolyteRowSource source(bench.scene, bench.gpu, bench.meshes, bench.polyte);
+    CHECK(source.FallbackReasonOf(0) == Reason::Lightmap);
+    CHECK(source.GpuRowOf(0) == NoGpuSceneRow);
+    const shader::ShaderFloat4* entry = bench.gpu.UploadData().Data();
+    CHECK(entry[GpuSceneBoundsExtentFloat4].w == 2.0f);
+    CHECK(entry[GpuSceneWorldOffsetFloat4].z == 0.0f && entry[GpuSceneWorldOffsetFloat4].w == 0.0f);
+    REQUIRE(bench.Remove(0));
 }
 
 // 루트 page가 없거나 렌더러가 Polyte를 끄면 그 이유다.

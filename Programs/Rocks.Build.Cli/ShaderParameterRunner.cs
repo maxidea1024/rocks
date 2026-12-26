@@ -35,6 +35,11 @@ public static class ShaderParameterRunner
             string virtualRoot = owner.Plugin is ModulePlugin plugin ? "/Plugin/" + plugin.Name : gameProject ? "/Project" : "/Engine";
             var arguments = new List<string> { compilerTool, "shader-parameters", "--module", run.Name, "--output-root", run.OutputRoot,
                 "--compiler", toolchain.CompilerPath, "--virtual-root", virtualRoot };
+            if (owner.ShaderParameterModule is { } virtualModule)
+            {
+                arguments.AddRange(["--virtual-module", virtualModule]);
+            }
+
             foreach (MetadataHeader header in run.Headers)
             {
                 arguments.AddRange(["--input", header.Path, "--include", header.Include]);
