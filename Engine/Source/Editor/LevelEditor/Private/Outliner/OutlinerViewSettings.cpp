@@ -135,14 +135,17 @@ void OutlinerView::FillWorldChoices(ui::MenuBuilder& menu) noexcept {
 
     EditorWorldView* view = worldView_;
     menu.BeginSection(Text(WorldsHeadingText));
-    const auto add = [&menu, view](Text label, const TextLiteral& toolTip,
-                                   EditorWorldChoice choice) noexcept {
-        menu.AddEntry(label, {.execute = Delegate<void()>::CreateLambda(
-                                  [view, choice]() noexcept { view->Choose(choice); }),
-                              .isChecked = Delegate<bool()>::CreateLambda(
-                                  [view, choice]() noexcept { return view->Choice() == choice; }),
-                              .check = ui::MenuCheckKind::Radio,
-                              .toolTip = Text(toolTip)});
+    const auto add = [&menu, view](Text label, const TextLiteral& toolTip, EditorWorldChoice choice,
+                                   usize player = 0) noexcept {
+        menu.AddEntry(
+            label, {.execute = Delegate<void()>::CreateLambda(
+                        [view, choice, player]() noexcept { view->Choose(choice, player); }),
+                    .isChecked = Delegate<bool()>::CreateLambda([view, choice, player]() noexcept {
+                        return view->Choice() == choice && (choice != EditorWorldChoice::Tryout ||
+                                                            view->ChosenPlayer() == player);
+                    }),
+                    .check = ui::MenuCheckKind::Radio,
+                    .toolTip = Text(toolTip)});
     };
     add(Text(AutoWorldText), AutoWorldToolTipText, EditorWorldChoice::Auto);
     if (view->EditorSource().IsOpen()) {
@@ -152,9 +155,11 @@ void OutlinerView::FillWorldChoices(ui::MenuBuilder& menu) noexcept {
             ChooseWorldToolTipText, EditorWorldChoice::Editor);
     }
 
-    if (const World* world = view->TryoutSource().GetWorld(); world != nullptr) {
-        add(Text::Format(OutlinerTryoutWorldLabelText, {{"Level", Text::FromValue(world->Name())}}),
-            ChooseWorldToolTipText, EditorWorldChoice::Tryout);
+    for (usize player = 0; player < view->TryoutCount(); ++player) {
+        if (const World* world = view->TryoutSourceAt(player).GetWorld(); world != nullptr) {
+            add(MakeTryoutWorldLabel(*view, player, Text::FromValue(world->Name())),
+                ChooseWorldToolTipText, EditorWorldChoice::Tryout, player);
+        }
     }
 }
 

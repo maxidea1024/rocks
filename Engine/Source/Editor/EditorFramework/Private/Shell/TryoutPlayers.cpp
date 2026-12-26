@@ -33,8 +33,13 @@ Result<void> TryoutPlayers::Reserve(int32 count) noexcept {
         }
 
         Optional<IntVec2>* const position = &positions_[others_.Size() + 1];
+        const TryoutGameWindow* const window = &made.Value()->Window();
         made.Value()->SetWindowClosed(Delegate<void(const TryoutWindowPlacement&)>::CreateLambda(
-            [position](const TryoutWindowPlacement& last) noexcept { *position = last.position; }));
+            [position, window](const TryoutWindowPlacement& last) noexcept {
+                if (!window->WantedPosition() || *window->WantedPosition() != last.position) {
+                    *position = last.position;
+                }
+            }));
         if (auto added = others_.TryPushBack(Move(made.Value())); !added) {
             return added;
         }
@@ -91,6 +96,7 @@ Result<void> TryoutPlayers::Start(TryoutPlayersStart&& start, TryoutLevelBody&& 
     const int32 count = math::Clamp(start.count, 1, TryoutMaxPlayers);
     count_ = 0;
     activating_ = nullptr;
+    routesGamepads_ = count > 1 && start.first.play.routeGamepadToSecondPlayer;
     Result<void> started = Reserve(count);
     if (!started) {
         Log::Error(LogEditorFramework, "The Tryout players could not be made ({Error})",
@@ -128,7 +134,7 @@ Result<void> TryoutPlayers::Start(TryoutPlayersStart&& start, TryoutLevelBody&& 
         return started;
     }
 
-    if (count > 1) {
+    if (count > 1 && primary_.Window().IsOpen()) {
         activating_ = start.windows;
     }
 
@@ -159,7 +165,34 @@ void TryoutPlayers::LeaveEndingGames() noexcept {
     }
 }
 
+void TryoutPlayers::RouteGamepads() noexcept {
+    int32 focused = -1;
+    for (int32 index = 0; index < count_ && routesGamepads_; ++index) {
+        if (const TryoutGameScreen* const screen = At(index).Screen();
+            screen != nullptr && screen->Input().IsFocused()) {
+            focused = index;
+        }
+    }
+
+    const int32 next = focused < 0 ? -1 : (focused + 1) % count_;
+    // 받지 않을 게임이 먼저 진동을 끈다.
+    for (int32 index = 0; index < count_; ++index) {
+        if (TryoutGameScreen* const screen = At(index).Screen();
+            screen != nullptr && index != next) {
+            screen->Input().SetGamepads(next < 0 ? TryoutGamepads::WithFocus
+                                                 : TryoutGamepads::Never);
+        }
+    }
+
+    if (next >= 0) {
+        if (TryoutGameScreen* const screen = At(next).Screen(); screen != nullptr) {
+            screen->Input().SetGamepads(TryoutGamepads::Always);
+        }
+    }
+}
+
 void TryoutPlayers::Step() noexcept {
+    RouteGamepads();
     for (int32 index = 0; index < count_; ++index) {
         At(index).Step();
     }
@@ -180,10 +213,8 @@ void TryoutPlayers::ActivatePrimary() noexcept {
 
     ui::UiWindowSet& windows = *activating_;
     activating_ = nullptr;
-    ui::UiWindow* const window =
-        primary_.Window().IsOpen() ? primary_.Window().Window() : windows.Primary();
-    if (window != nullptr && !windows.AreWindowsHidden()) {
-        window->NativeWindow().ShowAndActivate();
+    if (primary_.Window().IsOpen() && !windows.AreWindowsHidden()) {
+        primary_.Window().Window()->NativeWindow().ShowAndActivate();
     }
 }
 
@@ -214,6 +245,20 @@ void TryoutPlayers::FollowWorlds() noexcept {
     for (int32 index = 0; index < count_; ++index) {
         At(index).FollowWorld();
     }
+}
+
+Result<void> TryoutPlayers::RunInEverySession(const Delegate<void(Engine&)>& run) noexcept {
+    bool reached = false;
+    for (int32 index = 0; index < count_; ++index) {
+        Result<void> ran = At(index).RunInSession(run);
+        if (!ran && ran.Error() != ErrorCode::NotReady) {
+            return ran;
+        }
+
+        reached = reached || ran.IsOk();
+    }
+
+    return reached ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotReady);
 }
 
 bool TryoutPlayers::HasSession() const noexcept {

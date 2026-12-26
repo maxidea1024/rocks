@@ -49,4 +49,9 @@ TryoutWindowPlacement PlaceNextTryoutWindow(IntVec2 size,
                                             const IntRect& work,
                                             const TryoutWindowFrame& frame) noexcept;
 
+// 창 전체가 작업 영역 안에 들도록 place를 줄이고 옮긴다. 둘째 플레이어부터의 기억한 자리에 쓴다.
+TryoutWindowPlacement KeepTryoutWindowInside(const TryoutWindowPlacement& place,
+                                             const IntRect& work,
+                                             const TryoutWindowFrame& frame) noexcept;
+
 } // namespace rocks::editor

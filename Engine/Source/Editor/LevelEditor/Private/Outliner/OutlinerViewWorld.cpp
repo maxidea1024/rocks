@@ -12,6 +12,7 @@
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
+#include <EditorFramework/Worlds/EditorWorldView.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -40,6 +41,23 @@ void OutlinerView::LevelName(String& out) const noexcept {
     }
 
     EditLevelName(out);
+}
+
+Text OutlinerView::WorldLabelText() const noexcept {
+    const Text level = Text::FromValue(model_.WorldLabel());
+    return ShowsTryout() ? MakeTryoutWorldLabel(*worldView_, worldView_->ShownPlayer(), level)
+                         : Text::Format(OutlinerWorldLabelText, {{"Level", level.Clone()}});
+}
+
+Text OutlinerView::MakeTryoutWorldLabel(const EditorWorldView& view, usize player,
+                                        const Text& level) noexcept {
+    if (view.OpenTryoutCount() < 2) {
+        return Text::Format(OutlinerTryoutWorldLabelText, {{"Level", level.Clone()}});
+    }
+
+    return Text::Format(
+        OutlinerTryoutPlayerWorldLabelText,
+        {{"Level", level.Clone()}, {"Number", Text::Integer(static_cast<int64>(player))}});
 }
 
 void OutlinerView::EditLevelName(String& out) const noexcept {

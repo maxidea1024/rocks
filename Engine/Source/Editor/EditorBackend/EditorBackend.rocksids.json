@@ -218,8 +218,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::routeGamepadToSecondPlayer",
+      "id": "e5d8b2f6eef645a79a059562ea8824cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::TryoutPlaySettings::showMouseControlLabel",
       "id": "1f71af3ebf024a00be512959a23e3e9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::soloAudioInFirstPlayer",
+      "id": "8c711918117f420e945314ab876c2d1c",
       "aliases": [],
       "retired": false
     },

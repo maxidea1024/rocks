@@ -104,6 +104,11 @@ public:
                                            : Optional<TryoutWindowPlacement>();
     }
 
+    // 마지막으로 연 창에 청한 자리다. 창을 닫은 뒤에도 남는다.
+    const Optional<IntVec2>& WantedPosition() const noexcept {
+        return wantedPosition_;
+    }
+
     // 창을 보였는지다.
     bool IsShown() const noexcept {
         return IsOpen() && stage_ != Stage::Fitting;

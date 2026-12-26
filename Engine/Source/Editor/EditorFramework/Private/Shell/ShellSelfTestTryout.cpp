@@ -1066,10 +1066,14 @@ void CheckTryoutPlayers(Allocator& allocator, ui::UiWindowSet& windows, ShellTry
 
         const Optional<TryoutWindowPlacement> second = players.At(1).Window().RequestedPlacement();
         const Optional<TryoutWindowPlacement> third = players.At(2).Window().RequestedPlacement();
-        expect(second && third &&
-                   (third->position.x >= second->position.x + second->size.x ||
-                    third->position.y >= second->position.y + second->size.y ||
-                    third->position.y < second->position.y),
+        const auto apart = [](const TryoutWindowPlacement& a,
+                              const TryoutWindowPlacement& b) noexcept {
+            return a.position.x + a.size.x <= b.position.x ||
+                   b.position.x + b.size.x <= a.position.x ||
+                   a.position.y + a.size.y <= b.position.y ||
+                   b.position.y + b.size.y <= a.position.y;
+        };
+        expect(second && third && apart(*second, *third),
                "the windows of the Tryout players do not overlap");
 
         tryout.Pause();

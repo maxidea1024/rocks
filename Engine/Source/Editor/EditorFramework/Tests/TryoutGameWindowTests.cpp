@@ -21,6 +21,7 @@ namespace tryout_game_window_tests_file {
 
 using namespace rocks;
 using namespace tryout_window_test;
+using editor::KeepTryoutWindowInside;
 using editor::PlaceNextTryoutWindow;
 using editor::PlaceTryoutWindow;
 using editor::TryoutGameWindow;
@@ -161,6 +162,21 @@ TEST(TryoutGameWindow_PlacesTheNextPlayerBeside) {
     // 0은 작업 영역의 4분의 3이고, 작업 영역보다 큰 창은 줄인다.
     place = PlaceNextTryoutWindow({0, 5000}, {}, MonitorWorkArea, frame);
     CHECK(place.size == IntVec2(1440, 1000));
+}
+
+// 기억한 자리에서 크기 설정이 커졌으면 창 전체가 화면 안에 들게 옮기고 줄인다.
+TEST(TryoutGameWindow_KeepsARememberedWindowInside) {
+    constexpr TryoutWindowFrame frame{.leading = {5, 35}, .trailing = {5, 5}};
+    const TryoutWindowPlacement fits{{640, 480}, {700, 300}};
+    TryoutWindowPlacement kept = KeepTryoutWindowInside(fits, MonitorWorkArea, frame);
+    CHECK(kept.size == fits.size && kept.position == fits.position);
+
+    kept = KeepTryoutWindowInside({{900, 480}, {1300, 0}}, MonitorWorkArea, frame);
+    CHECK(kept.size == IntVec2(900, 480));
+    CHECK(kept.position == IntVec2(1920 - 5 - 900, 35));
+
+    kept = KeepTryoutWindowInside({{4000, 480}, {1300, 300}}, MonitorWorkArea, frame);
+    CHECK(kept.size == IntVec2(1910, 480) && kept.position == IntVec2(5, 300));
 }
 
 TEST(TryoutGameWindow_ShowsAfterFittingTheGameView) {

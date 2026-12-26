@@ -82,6 +82,9 @@ inline constexpr TextLiteral OutlinerWorldLabelText =
 // 도는 게임의 World다(54.4절 — UE "(Play In Editor)").
 inline constexpr TextLiteral OutlinerTryoutWorldLabelText =
     Loc("Outliner.World.TryoutLabel", "{Level} (Tryout)");
+// 도는 게임이 둘 이상일 때다. 번호는 게임 창의 제목과 같이 0부터다(55.4절 10).
+inline constexpr TextLiteral OutlinerTryoutPlayerWorldLabelText =
+    Loc("Outliner.World.TryoutPlayerLabel", "{Level} (Tryout {Number})");
 inline constexpr TextLiteral OutlinerWorldTypeText = Loc("Outliner.World.Type", "World");
 inline constexpr TextLiteral OutlinerWorldToolTipText =
     Loc("Outliner.World.ToolTip", "The {Level} level. Double-click to edit World Settings.");
@@ -196,6 +199,8 @@ public:
 
     // 지금 도는 게임의 World를 보이는지다.
     bool ShowsTryout() const noexcept;
+    // World 줄의 글이다: 편집 World, 게임 World, 도는 게임이 여럿이면 번호가 붙은 게임 World.
+    Text WorldLabelText() const noexcept;
     // Actor와 폴더를 만들고 지우고 옮기고 이름을 바꿀 수 있는지다(행·메뉴·단추).
     bool AllowsStructure() const noexcept;
 
@@ -492,6 +497,9 @@ private:
     Result<SharedPtr<ui::Element>> MakeSettingsMenu() noexcept;
     // 설정 메뉴의 Worlds 묶음이다(54.4절 — worldView_가 있을 때만).
     void FillWorldChoices(ui::MenuBuilder& menu) noexcept;
+    // level에서 도는 player번 게임의 글이다. 도는 게임이 하나면 번호가 없다.
+    static Text MakeTryoutWorldLabel(const EditorWorldView& view, usize player,
+                                     const Text& level) noexcept;
     // 사용자 설정을 붙이고 모델에 준다(Initialize).
     void AttachPreferences() noexcept;
     // Current Folder 묶음을 채운다(Make·Clear Current Folder).

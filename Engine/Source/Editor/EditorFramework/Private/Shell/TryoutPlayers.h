@@ -69,6 +69,9 @@ public:
 
     void FollowWorlds() noexcept;
 
+    // ShellTryoutHost::RunInEverySession이다. 부른 순서는 플레이어 차례다.
+    Result<void> RunInEverySession(const Delegate<void(Engine&)>& run) noexcept;
+
     // 하나라도 세션이 있는지다.
     bool HasSession() const noexcept;
     // 하나라도 도는지다.
@@ -118,8 +121,12 @@ private:
     Result<void> Reserve(int32 count) noexcept;
     TryoutPlayerStart StartOf(const TryoutPlayersStart& start, int32 index,
                               const Optional<TryoutWindowPlacement>& previous) noexcept;
-    // 새 창을 모두 보인 다음 주 플레이어의 창을 앞으로 가져온다(UE
-    // GiveFocusToFirstClientPIEViewport).
+    // 게임패드를 받을 게임을 정한다(55.4절 7 — UE UGameViewportClient의 GetNextPIEViewport). 설정을
+    // 켰으면 초점이 있는 게임의 다음 게임이다. 그 밖에는 초점이 있는 게임이다.
+    void RouteGamepads() noexcept;
+    // 새 창을 모두 보인 다음 주 플레이어의 새 창을 앞으로 가져온다. 주 플레이어가 레벨 viewport에서
+    // 돌면 마지막에 연 창을 그대로 둔다. 주 창을 앞으로 가져오면 새 창이 모두 가려진다(UE
+    // GiveFocusToLastClientPIEViewport).
     void ActivatePrimary() noexcept;
 
     Allocator& allocator_;
@@ -127,11 +134,14 @@ private:
     TryoutPlayer primary_;
     // 둘째 플레이어부터다.
     Array<UniquePtr<TryoutPlayer>> others_;
-    // 둘째 플레이어부터의 새 창이 마지막으로 있던 자리다(플레이어 번호로 센다).
+    // 둘째 플레이어부터의 새 창을 사용자가 옮겨 놓은 자리다(플레이어 번호로 센다). 옮기지 않은 창은
+    // 다음에도 앞 창 옆에 놓는다.
     Optional<IntVec2> positions_[TryoutMaxPlayers]{};
     int32 count_ = 0;
     uint32 nextSessionId_ = 1;
-    // 주 플레이어의 창을 앞으로 가져올 집합이다. 가져왔거나 할 일이 없으면 null이다.
+    // 게임패드를 다음 게임에 준다(TryoutPlaySettings::routeGamepadToSecondPlayer).
+    bool routesGamepads_ = false;
+    // 주 플레이어의 새 창을 앞으로 가져올 집합이다. 가져왔거나 할 일이 없으면 null이다.
     ui::UiWindowSet* activating_ = nullptr;
 };
 

@@ -772,7 +772,9 @@ void ShellTryout::StartSession() noexcept {
     start.title = Delegate<Text(int32)>::CreateLambda([this, several](int32 index) noexcept {
         return MakeWindowTitle(several ? Optional<int32>(index) : Optional<int32>());
     });
-    if (auto started = players_.Start(Move(start), Move(body)); !started) {
+    const Result<void> started = players_.Start(Move(start), Move(body));
+    ShowPlayersInPanels();
+    if (!started) {
         NotifyStartFailed(started.Error());
         if (!HasSession()) {
             ForgetSession();
@@ -784,12 +786,27 @@ void ShellTryout::StartSession() noexcept {
     // 새 세션은 새 목록을 읽었다. 앞 세션의 재시작 알림을 닫고(32.101절 S2) 적용 결과 관찰자를
     // 건다(32.98절 c-D3).
     CloseRestartNotice();
-    // 저장한 스크립트는 주 플레이어에 반영한다.
-    TryoutPlayer& primary = players_.Primary();
-    primary.RunWithSettings([this, &primary]() noexcept {
-        sparksReload_.OnSessionStarted(*primary.Session(), primary.RunsScripts());
-    });
+    for (int32 index = 0; index < players_.Count(); ++index) {
+        TryoutPlayer& player = players_.At(index);
+        player.RunWithSettings([this, index, &player]() noexcept {
+            sparksReload_.OnSessionStarted(index, *player.Session(), player.RunsScripts());
+        });
+    }
+
     ejectOnStart_ = simulate_;
+}
+
+void ShellTryout::ShowPlayersInPanels() noexcept {
+    // 플레이어 객체는 한 번 만들면 남으므로 이미 더한 것은 건너뛴다.
+    for (int32 index = static_cast<int32>(panelWorld_.TryoutCount()); index < players_.Count();
+         ++index) {
+        if (auto added = panelWorld_.AddTryout(players_.At(index).WorldSource()); !added) {
+            Log::Warning(LogEditorFramework,
+                         "The world of Tryout player {Index} is not shown in the panels ({Error})",
+                         index, ErrorCodeName(added.Error()));
+            return;
+        }
+    }
 }
 
 void ShellTryout::ApplySparksCompile() noexcept {
@@ -799,10 +816,19 @@ void ShellTryout::ApplySparksCompile() noexcept {
 
     seenSparksCompiles_ = sparksSave_->CompileCount();
     const ProjectRebuildState result = sparksSave_->LastResult();
-    TryoutSession* session = Session();
+    if (!sparksReload_.OnCompileFinished(result)) {
+        return;
+    }
+
     // ReloadProgram은 Tryout Engine 호출이다(lane 안 — STD218, RunFrame 밖 — STD180).
-    players_.Primary().RunWithSettings(
-        [this, result, session]() noexcept { sparksReload_.OnCompileFinished(result, session); });
+    for (int32 index = 0; index < players_.Count(); ++index) {
+        TryoutPlayer& player = players_.At(index);
+        if (player.HasSession()) {
+            player.RunWithSettings([this, index, &player]() noexcept {
+                sparksReload_.ReloadGame(index, *player.Session());
+            });
+        }
+    }
 }
 
 void ShellTryout::TickPlayRequest() noexcept {

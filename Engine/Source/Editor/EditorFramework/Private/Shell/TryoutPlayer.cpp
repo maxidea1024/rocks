@@ -165,8 +165,9 @@ Result<void> TryoutPlayer::MakeScreen(TryoutPlayerStart& start) noexcept {
         }
 
         args.viewports = &window_.Viewports();
-    } else if (start.play.showMouseControlLabel) {
+    } else if (start.play.showMouseControlLabel && !start.besidePrevious) {
         // 새 창에는 게임만 있으므로 안내 글을 두지 않는다(UE는 SLevelViewport만 그 글을 보인다).
+        // 둘째 플레이어부터는 창 없이 도는 시험에서도 두지 않는다(STD386).
         args.mouseHint = {.shaper = args.ui.shaper,
                           .commands = start.commands,
                           .position = start.play.mouseControlLabelPosition};

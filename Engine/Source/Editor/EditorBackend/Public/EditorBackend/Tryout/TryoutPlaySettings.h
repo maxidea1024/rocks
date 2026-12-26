@@ -144,6 +144,22 @@ struct TryoutPlaySettings {
                    Help = "Height of the game view of the additional players, in pixels. 0 uses "
                           "three quarters of the work area.")
     int32 playerWindowHeight = 480;
+
+    // 게임패드의 입력을 초점이 있는 게임의 다음 게임에 준다(UE RouteGamepadToSecondWindow). 한
+    // 사람은 키보드와 마우스로, 다른 사람은 게임패드로 시험할 때 쓴다.
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Multiplayer Options",
+                   DisplayName = "Route 1st Gamepad to 2nd Player",
+                   Help = "Send gamepad input to the game after the focused one, so that one "
+                          "person can play with the keyboard and mouse and another with a "
+                          "gamepad.")
+    bool routeGamepadToSecondPlayer = false;
+
+    // 첫 플레이어의 게임만 소리를 낸다(UE SoloAudioInFirstPIEClient).
+    ROCKS_PROPERTY(Edit, UserConfig, Category = "Multiplayer Options",
+                   DisplayName = "Solo Audio in First Player",
+                   Help = "Only the first player's game plays sound. Changes apply to the next "
+                          "Tryout.")
+    bool soloAudioInFirstPlayer = false;
 };
 
 } // namespace rocks::editor

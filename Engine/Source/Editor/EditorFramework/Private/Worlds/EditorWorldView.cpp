@@ -9,13 +9,16 @@ namespace rocks::editor {
 
 EditorWorldView::EditorWorldView(Allocator& allocator, EditorWorldSource& editor,
                                  EditorWorldSource& tryout) noexcept
-    : EditorWorldSource(allocator), editor_(editor), tryout_(tryout), current_(&editor) {
+    : EditorWorldSource(allocator), editor_(editor), tryout_(tryout), others_(allocator),
+      current_(&editor) {
 }
 
 EditorWorldView::~EditorWorldView() {
     if (initialized_) {
         editor_.RemoveListener(*this);
-        tryout_.RemoveListener(*this);
+        for (usize player = 0; player < TryoutCount(); ++player) {
+            TryoutSourceAt(player).RemoveListener(*this);
+        }
     }
 }
 
@@ -28,7 +31,16 @@ Result<void> EditorWorldView::Initialize() noexcept {
         return added;
     }
 
-    if (auto added = tryout_.AddListener(*this); !added) {
+    for (usize player = 0; player < TryoutCount(); ++player) {
+        auto added = TryoutSourceAt(player).AddListener(*this);
+        if (added) {
+            continue;
+        }
+
+        while (player > 0) {
+            TryoutSourceAt(--player).RemoveListener(*this);
+        }
+
         editor_.RemoveListener(*this);
         return added;
     }
@@ -38,9 +50,55 @@ Result<void> EditorWorldView::Initialize() noexcept {
     return Result<void>::Success();
 }
 
-void EditorWorldView::Choose(EditorWorldChoice choice) noexcept {
-    if (choice == EditorWorldChoice::Tryout && !tryout_.IsOpen()) {
-        return;
+Result<void> EditorWorldView::AddTryout(EditorWorldSource& tryout) noexcept {
+    for (usize player = 0; player < TryoutCount(); ++player) {
+        if (&TryoutSourceAt(player) == &tryout) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    if (auto added = others_.TryPushBack(&tryout); !added) {
+        return added;
+    }
+
+    if (!initialized_) {
+        return Result<void>::Success();
+    }
+
+    auto listening = tryout.AddListener(*this);
+    if (!listening) {
+        (void)others_.TryPopBack();
+    }
+
+    return listening;
+}
+
+usize EditorWorldView::ShownPlayer() const noexcept {
+    for (usize player = 0; player < TryoutCount(); ++player) {
+        if (&TryoutSourceAt(player) == current_) {
+            return player;
+        }
+    }
+
+    return 0;
+}
+
+usize EditorWorldView::OpenTryoutCount() const noexcept {
+    usize count = 0;
+    for (usize player = 0; player < TryoutCount(); ++player) {
+        count += TryoutSourceAt(player).IsOpen() ? 1 : 0;
+    }
+
+    return count;
+}
+
+void EditorWorldView::Choose(EditorWorldChoice choice, usize player) noexcept {
+    if (choice == EditorWorldChoice::Tryout) {
+        if (player >= TryoutCount() || !TryoutSourceAt(player).IsOpen()) {
+            return;
+        }
+
+        chosenPlayer_ = player;
     }
 
     choice_ = choice;
@@ -50,11 +108,18 @@ void EditorWorldView::Choose(EditorWorldChoice choice) noexcept {
 }
 
 EditorWorldSource& EditorWorldView::Pick() const noexcept {
-    if (choice_ == EditorWorldChoice::TryoutOnly) {
+    switch (choice_) {
+    case EditorWorldChoice::Editor:
+        return editor_;
+    case EditorWorldChoice::Tryout:
+        return TryoutSourceAt(chosenPlayer_);
+    case EditorWorldChoice::TryoutOnly:
         return tryout_;
+    case EditorWorldChoice::Auto:
+        break;
     }
 
-    return choice_ != EditorWorldChoice::Editor && tryout_.IsOpen() ? tryout_ : editor_;
+    return tryout_.IsOpen() ? tryout_ : editor_;
 }
 
 void EditorWorldView::Show(EditorWorldSource& next) noexcept {
@@ -86,7 +151,7 @@ void EditorWorldView::OnWorldReleasing(EditorWorldSource& source) noexcept {
 
 void EditorWorldView::OnWorldChanged(EditorWorldSource& source) noexcept {
     // 고정한 Tryout이 끝나면 다음 Tryout은 저절로 보인다(UE는 고른 World가 사라지면 Auto다).
-    if (choice_ == EditorWorldChoice::Tryout && !tryout_.IsOpen()) {
+    if (choice_ == EditorWorldChoice::Tryout && !TryoutSourceAt(chosenPlayer_).IsOpen()) {
         choice_ = EditorWorldChoice::Auto;
     }
 

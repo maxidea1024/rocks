@@ -546,5 +546,60 @@ TEST(EditorWorldView_WaitsForTheNextGameWorld) {
     view.RemoveListener(ears);
 }
 
+// 플레이어가 여럿이면 Auto는 주 플레이어고, 고른 플레이어의 World가 없어지면 Auto로 돌아간다.
+// 명령은 보이는 게임에만 닿는다(Docs/Design/RocksStrata 55.4절 10).
+TEST(EditorWorldView_ChoosesAmongPlayers) {
+    SourceFixture fixture;
+    REQUIRE(fixture.ready);
+    SourceWorld edit(fixture.allocator, fixture.types, 2, WorldKind::Editor);
+    SourceWorld other(fixture.allocator, fixture.types, 3, WorldKind::Tryout);
+    REQUIRE(edit.Start() && other.Start());
+    SourceGate editGate;
+    SourceGate otherGate;
+    TryoutWorldSource levels(fixture.allocator, editGate);
+    TryoutWorldSource second(fixture.allocator, otherGate);
+    levels.Follow(edit.world.Get());
+    const Guid entity{0x55, 0x56};
+    const ObjectHandle mine = fixture.game.Spawn(entity);
+    const ObjectHandle theirs = other.Spawn(entity);
+    REQUIRE(!mine.IsNull() && !theirs.IsNull());
+
+    EditorWorldView view(fixture.allocator, levels, fixture.source);
+    SourceEars ears;
+    REQUIRE(view.Initialize());
+    REQUIRE(view.AddListener(ears));
+    REQUIRE(view.AddTryout(second));
+    CHECK(view.AddTryout(second).Error() == ErrorCode::AlreadyExists);
+    CHECK(view.AddTryout(fixture.source).Error() == ErrorCode::AlreadyExists);
+    CHECK(view.TryoutCount() == 2 && view.OpenTryoutCount() == 0);
+
+    // 둘째 게임만 돌면 저절로 보이지 않는다.
+    second.Follow(other.world.Get());
+    CHECK(!view.ShowsTryout() && view.OpenTryoutCount() == 1 && ears.changed == 0);
+    fixture.source.Follow(fixture.game.world.Get());
+    CHECK(view.ShowsTryout() && view.ShownPlayer() == 0 && view.OpenTryoutCount() == 2);
+
+    ears.Reset();
+    view.Choose(EditorWorldChoice::Tryout, 2);
+    CHECK(view.Choice() == EditorWorldChoice::Auto && ears.changed == 0);
+    view.Choose(EditorWorldChoice::Tryout, 1);
+    CHECK(view.GetWorld() == other.world.Get() && view.ShownPlayer() == 1);
+    CHECK(view.ChosenPlayer() == 1 && ears.releasing == 1 && ears.changed == 1);
+
+    CHECK(SetActorLabel(fixture.allocator, view, theirs, "Second").IsSuccess());
+    CHECK(HasLabel(*other.world, theirs, "Second"));
+    CHECK(!HasLabel(*fixture.game.world, mine, "Second"));
+    CHECK(otherGate.entered > 0 && fixture.gate.entered == 0);
+
+    // 주 플레이어의 알림은 오지 않는다. 고른 게임이 끝나면 주 플레이어로 돌아간다.
+    ears.Reset();
+    fixture.source.Follow(fixture.game.world.Get());
+    CHECK(ears.advanced == 0);
+    second.Follow(nullptr);
+    CHECK(view.Choice() == EditorWorldChoice::Auto && view.ShownPlayer() == 0);
+    CHECK(view.GetWorld() == fixture.game.world.Get() && ears.changed == 1);
+    view.RemoveListener(ears);
+}
+
 } // namespace tryout_world_source_tests_file
 #endif

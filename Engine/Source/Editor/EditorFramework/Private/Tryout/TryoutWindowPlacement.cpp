@@ -60,4 +60,18 @@ TryoutWindowPlacement PlaceNextTryoutWindow(IntVec2 size,
     return place;
 }
 
+TryoutWindowPlacement KeepTryoutWindowInside(const TryoutWindowPlacement& place,
+                                             const IntRect& work,
+                                             const TryoutWindowFrame& frame) noexcept {
+    // 게임 화면이 놓일 수 있는 영역이다.
+    const IntVec2 low{work.min.x + frame.leading.x, work.min.y + frame.leading.y};
+    const IntVec2 high{work.max.x - frame.trailing.x, work.max.y - frame.trailing.y};
+    TryoutWindowPlacement kept;
+    kept.size.x = math::Max(math::Min(place.size.x, high.x - low.x), 1);
+    kept.size.y = math::Max(math::Min(place.size.y, high.y - low.y), 1);
+    kept.position.x = math::Max(math::Min(place.position.x, high.x - kept.size.x), low.x);
+    kept.position.y = math::Max(math::Min(place.position.y, high.y - kept.size.y), low.y);
+    return kept;
+}
+
 } // namespace rocks::editor

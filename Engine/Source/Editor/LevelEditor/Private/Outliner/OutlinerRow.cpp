@@ -261,11 +261,8 @@ Result<void> OutlinerRow::Bind(ui::TableItem item) noexcept {
 
 Result<void> OutlinerRow::BindWorld() noexcept {
     const Text level = Text::FromValue(view_.Model().WorldLabel());
-    auto bound = ui::BindPlainLabel(
-        *worldLabel_, view_.Shaper(),
-        Text::Format(view_.ShowsTryout() ? OutlinerTryoutWorldLabelText : OutlinerWorldLabelText,
-                     {{"Level", level.Clone()}}),
-        ui::NormalFontSize);
+    auto bound = ui::BindPlainLabel(*worldLabel_, view_.Shaper(), view_.WorldLabelText(),
+                                    ui::NormalFontSize);
     if (!bound) {
         return bound;
     }

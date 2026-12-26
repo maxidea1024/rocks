@@ -20,6 +20,9 @@
 #include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <UiWindowHost/Window/UiWindowSetListener.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
+#include <World/World.h>
 
 // Tryout 플레이어 여럿의 시험이다(Docs/Design/RocksStrata 55.4절): 플레이어마다 Engine과 World가
 // 하나씩이고, 시작·멈춤·끝을 함께 하고, 둘째부터는 옆에 창을 연다.
@@ -70,9 +73,12 @@ public:
     inline static uint32 failAt = 0;
 };
 
-// 게임이 올라갈 빈 레벨의 본문이다.
-struct EmptyLevel {
-    explicit EmptyLevel(AssetEnv& env) noexcept : body(env.allocator) {
+// 레벨에 놓은 Actor의 Entity ID다.
+constexpr Guid PlacedEntity{0x5452594F55543031ull, 0x506C616365644131ull};
+
+// 게임이 올라갈 레벨의 본문이다. Actor 하나를 놓았다.
+struct PlayersLevel {
+    explicit PlayersLevel(AssetEnv& env) noexcept : body(env.allocator) {
         if (!RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules)) {
             return;
         }
@@ -87,7 +93,13 @@ struct EmptyLevel {
         }
 
         const auto level = edit.CreateLevel(PlayersLevelName);
-        ready = level && SyncLevelsForTryout(edit) &&
+        SpawnParams placed;
+        placed.entityGuid = PlacedEntity;
+        if (level) {
+            placed.level = level.Value();
+        }
+
+        ready = level && edit.SpawnActor<Actor>(placed) && SyncLevelsForTryout(edit) &&
                 EncodeLevelForTryout(env.allocator, edit, level.Value(), body);
         CHECK(edit.Shutdown());
     }
@@ -98,7 +110,7 @@ struct EmptyLevel {
 
 struct PlayersRig {
     PlayersRig() noexcept
-        : empty(env), level(env.allocator, {}), layout(env.allocator), extensions(env.allocator),
+        : placed(env), level(env.allocator, {}), layout(env.allocator), extensions(env.allocator),
           players(env.allocator, {.modules = test::ProcessModules(),
                                   .level = level,
                                   .names = env.names,
@@ -116,7 +128,7 @@ struct PlayersRig {
                  Delegate<void(Engine&)>::CreateLambda([this](Engine&) noexcept { ++started; }),
              .ending =
                  Delegate<void(Engine&)>::CreateLambda([this](Engine&) noexcept { ++ended; })});
-        ready = env.Ready() && empty.ready && group.held && registered &&
+        ready = env.Ready() && placed.ready && group.held && registered &&
                 layout.Initialize({}, "Engine");
         if (registered) {
             token = Move(registered.Value());
@@ -127,15 +139,18 @@ struct PlayersRig {
         players.Finish();
     }
 
-    Result<void> Start(int32 count, ui::UiWindowSet* windows = nullptr) noexcept {
+    // firstInWindow면 주 플레이어도 새 창에서 돈다.
+    Result<void> Start(int32 count, ui::UiWindowSet* windows = nullptr,
+                       bool firstInWindow = false) noexcept {
         TryoutPlayersStart start;
         start.first.mapName = PlayersLevelName;
         start.first.fixedFrameDeltaSeconds = SessionFrameSeconds;
         start.first.play = play;
+        start.first.newWindow = firstInWindow ? windows : nullptr;
         start.windows = windows;
         start.count = count;
         TryoutLevelBody body(env.allocator);
-        CHECK(CopyTryoutLevelBody(empty.body, body));
+        CHECK(CopyTryoutLevelBody(placed.body, body));
         activity.ticking = true;
         Result<void> result = players.Start(Move(start), Move(body));
         activity.ticking = false;
@@ -163,7 +178,7 @@ struct PlayersRig {
     }
 
     AssetEnv env;
-    EmptyLevel empty;
+    PlayersLevel placed;
     EngineGroupHold group;
     editor::EditorLevelSession level;
     ProjectLayout layout;
@@ -220,6 +235,71 @@ TEST(TryoutPlayers_RunsAGameForEach) {
     // 수는 범위로 맞춘다.
     REQUIRE(rig.Start(0));
     CHECK(rig.players.Count() == 1);
+}
+
+usize CountActors(World& world) noexcept {
+    usize count = 0;
+    world.ForEachActor([&count](ObjectHandle) noexcept { ++count; });
+    return count;
+}
+
+// 본문 사본으로 시작한 게임들은 같은 레벨에서 시작하고, 한 게임이 바꾼 것은 다른 게임에 보이지
+// 않는다.
+TEST(TryoutPlayers_StartFromTheSameLevel) {
+    PlayersRig rig;
+    REQUIRE(rig.ready && rig.Start(3));
+    rig.Tick();
+    World* worlds[3]{};
+    ObjectHandle placed[3]{};
+    for (int32 index = 0; index < 3; ++index) {
+        worlds[index] = rig.players.At(index).WorldSource().GetWorld();
+        REQUIRE(worlds[index] != nullptr);
+        placed[index] = worlds[index]->FindActorByEntityId(PlacedEntity);
+        REQUIRE(!placed[index].IsNull());
+        CHECK(CountActors(*worlds[index]) == CountActors(*worlds[0]));
+        // 레벨에 놓은 Actor의 난수는 게임마다 같은 자리에서 시작한다.
+        CHECK(worlds[index]->RandomSeedOf(placed[index]) == worlds[0]->RandomSeedOf(placed[0]));
+    }
+
+    REQUIRE(worlds[1]->DestroyActor(placed[1]));
+    rig.Tick();
+    CHECK(worlds[1]->FindActorByEntityId(PlacedEntity).IsNull());
+    CHECK(worlds[0]->FindActorByEntityId(PlacedEntity) == placed[0]);
+    CHECK(worlds[2]->FindActorByEntityId(PlacedEntity) == placed[2]);
+}
+
+// 바깥의 일은 도는 게임마다 한 번씩 닿는다.
+TEST(TryoutPlayers_ReachesEverySession) {
+    PlayersRig rig;
+    REQUIRE(rig.ready);
+    Engine* reached[3]{};
+    uint32 count = 0;
+    const auto run = Delegate<void(Engine&)>::CreateLambda([&](Engine& engine) noexcept {
+        if (count < 3) {
+            reached[count] = &engine;
+        }
+
+        ++count;
+    });
+    CHECK(rig.players.RunInEverySession(run).Error() == ErrorCode::NotReady);
+    REQUIRE(rig.Start(3));
+    rig.Tick();
+    REQUIRE(rig.players.RunInEverySession(run));
+    CHECK(count == 3);
+    for (int32 index = 0; index < 3; ++index) {
+        CHECK(reached[index] == rig.players.At(index).Session()->GetEngine());
+    }
+
+    // 프레임 안이면 아무 게임에도 닿지 않는다. 끝내기를 요청한 게임은 건너뛴다.
+    rig.activity.ticking = true;
+    CHECK(rig.players.RunInEverySession(run).Error() == ErrorCode::Busy);
+    rig.activity.ticking = false;
+    CHECK(count == 3);
+    rig.players.At(1).RequestStop();
+    REQUIRE(rig.players.RunInEverySession(run));
+    CHECK(count == 5);
+    rig.players.RequestStop();
+    CHECK(rig.players.RunInEverySession(run).Error() == ErrorCode::NotReady);
 }
 
 // 멈춤, 한 프레임 가기, 이어 가기를 함께 한다.
@@ -348,6 +428,17 @@ struct PlayersWindows final : ui::UiWindowSetListener {
         return player != nullptr && player->Window().ShouldClose(window);
     }
 
+    // ShellTryout처럼 사용자가 어느 창이든 닫으면 모두 끝낸다.
+    Result<void> OnWindowClosing(ui::UiWindow& window, bool closeRequested) noexcept override {
+        TryoutPlayer* const player = rig.players.FindByWindow(window);
+        if (player == nullptr || !player->Window().IsOpen() || !closeRequested) {
+            return Result<void>::Success();
+        }
+
+        rig.players.RequestStop();
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     void OnWindowRemoved(ui::UiWindow& window) noexcept override {
         if (TryoutPlayer* const player = rig.players.FindByWindow(window); player != nullptr) {
             player->Window().OnRemoved(window);
@@ -373,8 +464,8 @@ struct PlayersWindows final : ui::UiWindowSetListener {
 
 } // namespace
 
-// 둘째부터는 설정의 플레이어 크기로 옆에 창을 연다. 옮긴 자리는 다음 시작까지 기억한다. 모두 보인
-// 뒤 주 창이 앞으로 온다.
+// 둘째부터는 설정의 플레이어 크기로 옆에 창을 연다. 옮긴 자리는 다음 시작까지 기억한다. 주
+// 플레이어가 viewport에서 돌면 주 창을 앞으로 가져오지 않는다(새 창이 가려진다).
 TEST(TryoutPlayers_OpensWindowsBeside) {
     PlayersRig rig;
     REQUIRE(rig.ready && rig.Start(3));
@@ -390,7 +481,7 @@ TEST(TryoutPlayers_OpensWindowsBeside) {
     REQUIRE(rig.players.At(1).Window().IsOpen() && rig.players.At(2).Window().IsOpen());
     REQUIRE(bench.Frames(6));
     CHECK(rig.players.At(1).Window().IsShown() && rig.players.At(2).Window().IsShown());
-    CHECK(bench.records[1].shows == 1 && bench.records[2].shows == 1 && bench.primary.shows == 1);
+    CHECK(bench.records[1].shows == 1 && bench.records[2].shows == 1 && bench.primary.shows == 0);
     const Optional<editor::TryoutWindowPlacement> first =
         rig.players.At(1).Window().RequestedPlacement();
     const Optional<editor::TryoutWindowPlacement> next =
@@ -409,11 +500,82 @@ TEST(TryoutPlayers_OpensWindowsBeside) {
     CHECK(!rig.players.HasSession() && bench.records[1].destroyed && bench.records[2].destroyed);
     CHECK(bench.windows.Primary() != nullptr);
 
-    REQUIRE(rig.Start(2, &bench.windows));
+    // 창을 넓히면 옮긴 창은 그 자리에, 옮기지 않은 셋째 창은 새 크기로 그 옆에 놓는다.
+    rig.play.playerWindowWidth = 500;
+    REQUIRE(rig.Start(3, &bench.windows));
     const Optional<editor::TryoutWindowPlacement> again =
         rig.players.At(1).Window().RequestedPlacement();
-    REQUIRE(again);
+    const Optional<editor::TryoutWindowPlacement> beside =
+        rig.players.At(2).Window().RequestedPlacement();
+    REQUIRE(again && beside);
     CHECK(again->position == IntVec2(first->position.x + 33, first->position.y + 21));
+    CHECK(beside->position.x >= again->position.x + 500);
+}
+
+// 주 플레이어도 새 창에서 돌면 그 창이 앞으로 온다. 어느 창이든 닫으면 모두 끝난다.
+TEST(TryoutPlayers_ClosingAWindowEndsAll) {
+    PlayersRig rig;
+    REQUIRE(rig.ready && rig.Start(3));
+    rig.players.Finish();
+    PlayersWindows bench(rig);
+    for (int32 index = 0; index < 3; ++index) {
+        bench.FakeWindow(index);
+    }
+
+    REQUIRE(rig.Start(3, &bench.windows, true));
+    REQUIRE(bench.Frames(6));
+    CHECK(bench.records[0].shows == 2 && bench.records[1].shows == 1 &&
+          bench.records[2].shows == 1 && bench.primary.shows == 0);
+
+    bench.records[1].closeRequested = true;
+    REQUIRE(bench.Frames(3));
+    CHECK(!rig.players.HasSession());
+    CHECK(bench.records[0].destroyed && bench.records[1].destroyed && bench.records[2].destroyed);
+    CHECK(bench.windows.Primary() != nullptr);
+}
+
+// 설정을 켜면 게임패드는 초점이 있는 게임의 다음 게임이 받는다. 끄면 초점이 있는 게임이 받는다.
+TEST(TryoutPlayers_RoutesGamepadsToTheNextGame) {
+    PlayersRig rig;
+    REQUIRE(rig.ready && rig.Start(3));
+    rig.players.Finish();
+    PlayersWindows bench(rig);
+    for (int32 index = 0; index < 3; ++index) {
+        bench.FakeWindow(index);
+    }
+
+    const auto takes = [&rig](int32 index) noexcept {
+        return rig.players.At(index).Screen()->Input().TakesGamepads();
+    };
+    const auto focus = [&rig](int32 index, bool focused) noexcept {
+        const auto& view = rig.players.At(index).Screen()->View();
+        ui::Application* const app = view ? ui::Application::Find(*view) : nullptr;
+        return app != nullptr &&
+               app->SetFocus(0, focused ? SharedPtr<ui::Element>(view) : SharedPtr<ui::Element>{})
+                   .IsOk();
+    };
+
+    rig.play.routeGamepadToSecondPlayer = true;
+    REQUIRE(rig.Start(3, &bench.windows, true));
+    REQUIRE(bench.Frames(6));
+    REQUIRE(focus(0, true));
+    REQUIRE(bench.Frames(1));
+    CHECK(!takes(0) && takes(1) && !takes(2));
+    REQUIRE(focus(0, false) && focus(2, true));
+    REQUIRE(bench.Frames(1));
+    CHECK(takes(0) && !takes(1) && !takes(2));
+    REQUIRE(focus(2, false));
+    REQUIRE(bench.Frames(1));
+    CHECK(!takes(0) && !takes(1) && !takes(2));
+    rig.players.RequestStop();
+    REQUIRE(bench.Frames(3));
+
+    rig.play.routeGamepadToSecondPlayer = false;
+    REQUIRE(rig.Start(3, &bench.windows, true));
+    REQUIRE(bench.Frames(6));
+    REQUIRE(focus(1, true));
+    REQUIRE(bench.Frames(1));
+    CHECK(!takes(0) && takes(1) && !takes(2));
 }
 
 } // namespace tryout_players_tests_file

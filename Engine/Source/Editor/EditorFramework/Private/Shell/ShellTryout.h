@@ -266,6 +266,11 @@ public:
     Result<void> RunInSession(const Delegate<void(Engine&)>& run) noexcept override {
         return players_.Primary().RunInSession(run);
     }
+
+    Result<void> RunInEverySession(const Delegate<void(Engine&)>& run) noexcept override {
+        return players_.RunInEverySession(run);
+    }
+
     // 창 집합의 입력 단계나 프레임 갱신에서 부른다. 창의 그리기 목록을 만드는 동안 부르면 이미 쌓은
     // 게임 UI의 텍스처가 제출 전에 사라진다.
     bool EndSessionOf(uint64 extension) noexcept override;
@@ -335,6 +340,8 @@ private:
     void CloseRestartNotice() noexcept;
     // 놓은 세션의 알림과 요청을 정리한다.
     void ForgetSession() noexcept;
+    // 새 플레이어의 World를 패널이 고를 수 있게 더한다.
+    void ShowPlayersInPanels() noexcept;
     // 새 게임 창의 제목이다(UE GeneratePIEViewportWindowTitle). 플레이어가 여럿이면 0부터 센 번호를
     // 넣는다. 하나면 number가 비었다.
     Text MakeWindowTitle(const Optional<int32>& number) const noexcept;

@@ -139,6 +139,9 @@ public:
     TryoutGameInput& Input() noexcept {
         return input_;
     }
+    const TryoutGameInput& Input() const noexcept {
+        return input_;
+    }
 
     // 지금 플레이어 카메라다(찾지 못했으면 null). 다음 Update까지 유효하다.
     const PlayerCamera* Camera() const noexcept {
