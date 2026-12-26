@@ -41,9 +41,9 @@ public:
         return false;
     }
 
-    // viewport가 받은 키다. 누름과 뗌, 되풀이가 모두 온다. 처리했으면 참이고, 그러면 viewport
-    // 명령은 그 키를 모른다. 기본은 아무 일도 없다.
-    virtual bool OnKey(const ui::KeyEvent& key) noexcept {
+    // 카메라 조작이 쓰지 않은 키다(카메라보다 먼저 받으려면 OnKey). 누름과 뗌, 되풀이가 모두 온다.
+    // 처리했으면 참이고, 그러면 viewport 명령은 그 키를 모른다. 기본은 아무 일도 없다.
+    virtual bool OnKeyEvent(const ui::KeyEvent& key) noexcept {
         (void)key;
         return false;
     }

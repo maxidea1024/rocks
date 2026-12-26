@@ -358,7 +358,7 @@ TEST(StaticMeshView_EditKeys) {
     const auto send = [&bench](input::Key key, bool down) noexcept {
         const input::InputEvent event =
             down ? input::InputEvent::KeyDown(key) : input::InputEvent::KeyUp(key);
-        return bench.tool.OnKey(ui::KeyEvent{.input = event, .chord = {.key = key}});
+        return bench.tool.OnKeyEvent(ui::KeyEvent{.input = event, .chord = {.key = key}});
     };
     CHECK(send(input::Key::Delete, true) && bench.deletes == 1u);
     CHECK(!send(input::Key::Delete, false) && bench.deletes == 1u);

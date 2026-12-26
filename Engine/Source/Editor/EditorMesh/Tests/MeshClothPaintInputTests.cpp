@@ -178,11 +178,11 @@ struct InputBench {
     }
 
     bool Click(const EditorViewportPointer& pointer) noexcept {
-        if (!tool->OnLeftDown(pointer)) {
+        if (!tool->OnPress(pointer)) {
             return false;
         }
 
-        tool->OnLeftUp(pointer);
+        tool->OnRelease(pointer);
         return true;
     }
 
@@ -190,11 +190,11 @@ struct InputBench {
              bool repeat = false) noexcept {
         const input::InputEvent event =
             down ? input::InputEvent::KeyDown(key, repeat) : input::InputEvent::KeyUp(key);
-        return tool->OnKey({.input = event,
-                            .chord = {.key = key,
-                                      .shift = modifiers.shift,
-                                      .control = modifiers.control,
-                                      .alt = modifiers.alt}});
+        return tool->OnKeyEvent({.input = event,
+                                 .chord = {.key = key,
+                                           .shift = modifiers.shift,
+                                           .control = modifiers.control,
+                                           .alt = modifiers.alt}});
     }
 
     ClothPaintPanel* Panel() const noexcept {
@@ -267,16 +267,16 @@ struct InputBench {
 TEST(MeshClothPaintInput_StrokeFlowsAndRecordsOnce) {
     InputBench bench;
     REQUIRE(bench.ready);
-    REQUIRE(bench.tool->OnLeftDown(bench.At(GridCenter)));
+    REQUIRE(bench.tool->OnPress(bench.At(GridCenter)));
     CHECK(bench.Same(bench.Shown(0), PaintedOnce));
     CHECK(bench.Draw() && bench.Same(bench.Shown(0), PaintedTwice));
     CHECK(bench.Draw() && bench.Same(bench.Shown(8), PaintedThrice));
     // 그리기 전에는 끌어도 칠하지 않는다.
-    bench.tool->OnLeftDrag(InputBench::Corner());
+    bench.tool->OnDrag(InputBench::Corner());
     CHECK(bench.Draw() && bench.Same(bench.Shown(0), PaintedThrice));
     CHECK(bench.Same(bench.Stored(0), GridValue) && bench.Recorded(0));
 
-    bench.tool->OnLeftUp(bench.At(GridCenter));
+    bench.tool->OnRelease(bench.At(GridCenter));
     CHECK(bench.Same(bench.Stored(0), PaintedThrice) && bench.Recorded(1));
     CHECK(bench.Draw() && bench.Same(bench.Shown(0), PaintedThrice) && bench.Recorded(1));
     REQUIRE(bench.scene.commands.Undo(bench.scene.Header(bench.scene.bodyDoc)).IsSuccess());
@@ -291,21 +291,21 @@ TEST(MeshClothPaintInput_OutsideViewportPaintsNothing) {
     bench.tool->OnHover({});
     REQUIRE(bench.Draw());
     const usize without = bench.BrushLineCount();
-    REQUIRE(bench.tool->OnLeftDown(bench.At(GridCenter)));
-    bench.tool->OnLeftDrag(InputBench::Beyond());
+    REQUIRE(bench.tool->OnPress(bench.At(GridCenter)));
+    bench.tool->OnDrag(InputBench::Beyond());
     CHECK(bench.Draw() && bench.Same(bench.Shown(0), PaintedOnce));
     // 바로 안쪽은 칠한다.
-    bench.tool->OnLeftDrag(InputBench::Corner());
+    bench.tool->OnDrag(InputBench::Corner());
     CHECK(bench.Draw() && bench.Same(bench.Shown(0), PaintedTwice));
     CHECK(bench.BrushLineCount() > without);
-    bench.tool->OnLeftDrag(InputBench::Beyond());
-    bench.tool->OnLeftUp(InputBench::Beyond());
+    bench.tool->OnDrag(InputBench::Beyond());
+    bench.tool->OnRelease(InputBench::Beyond());
     CHECK(bench.Recorded(1) && bench.Same(bench.Stored(0), PaintedTwice));
     CHECK(bench.Draw() && bench.BrushLineCount() == without);
 
-    REQUIRE(bench.tool->OnLeftDown(bench.At(GridCenter)));
-    bench.tool->OnLeftDrag(InputBench::Beyond());
-    bench.tool->OnLeftLost();
+    REQUIRE(bench.tool->OnPress(bench.At(GridCenter)));
+    bench.tool->OnDrag(InputBench::Beyond());
+    bench.tool->OnPressLost();
     CHECK(bench.Recorded(2) && bench.Draw() && bench.BrushLineCount() == without);
     // 안에서 떼면 브러시가 남는다.
     REQUIRE(bench.Click(bench.At(GridCenter)));
@@ -318,11 +318,11 @@ TEST(MeshClothPaintInput_WithoutFlowPaintsOnce) {
     InputBench bench(folder.Options());
     REQUIRE(bench.ready);
     REQUIRE(bench.SetFlag("SettingsSectionObject/Brush/enableFlow", false));
-    REQUIRE(bench.tool->OnLeftDown(bench.At(GridCenter)));
+    REQUIRE(bench.tool->OnPress(bench.At(GridCenter)));
     CHECK(bench.Draw() && bench.Draw());
-    bench.tool->OnLeftDrag(bench.At(0));
+    bench.tool->OnDrag(bench.At(0));
     CHECK(bench.Draw() && bench.Same(bench.Shown(0), PaintedOnce));
-    bench.tool->OnLeftUp(bench.At(0));
+    bench.tool->OnRelease(bench.At(0));
     CHECK(bench.Same(bench.Stored(0), PaintedOnce) && bench.Recorded(1));
 }
 
@@ -330,20 +330,20 @@ TEST(MeshClothPaintInput_WithoutFlowPaintsOnce) {
 TEST(MeshClothPaintInput_CameraKeepsOtherPresses) {
     InputBench bench;
     REQUIRE(bench.ready);
-    CHECK(!bench.tool->OnLeftDown(InputBench::Corner()));
-    CHECK(!bench.tool->OnLeftDown(bench.At(GridCenter, HoldAlt)));
-    CHECK(bench.Key(input::Key::H) && !bench.tool->OnLeftDown(bench.At(GridCenter)));
+    CHECK(!bench.tool->OnPress(InputBench::Corner()));
+    CHECK(!bench.tool->OnPress(bench.At(GridCenter, HoldAlt)));
+    CHECK(bench.Key(input::Key::H) && !bench.tool->OnPress(bench.At(GridCenter)));
     CHECK(bench.Key(input::Key::H, false));
 
     const EditorViewportPointer center = bench.At(GridCenter);
     bench.View().Navigation().SetViewportType(editor::EditorViewportType::Top);
-    CHECK(!bench.tool->OnLeftDown(center));
+    CHECK(!bench.tool->OnPress(center));
     bench.View().Navigation().SetViewportType(editor::EditorViewportType::Perspective);
     REQUIRE(bench.Click(center));
     CHECK(bench.Recorded(1));
 
     bench.window->window->SetClothPaintActive(false);
-    CHECK(!bench.tool->OnLeftDown(center) && !bench.Key(input::Key::H));
+    CHECK(!bench.tool->OnPress(center) && !bench.Key(input::Key::H));
     CHECK(bench.Recorded(1));
 }
 
@@ -353,29 +353,29 @@ TEST(MeshClothPaintInput_StrokeEnds) {
     InputBench bench;
     REQUIRE(bench.ready);
     const EditorViewportPointer center = bench.At(GridCenter);
-    REQUIRE(bench.tool->OnLeftDown(center));
+    REQUIRE(bench.tool->OnPress(center));
     bench.tool->OnOtherButtonDown(EditorViewportButton::Middle);
     CHECK(bench.tool->Painter().IsPainting() && bench.Recorded(0));
     bench.tool->OnOtherButtonDown(EditorViewportButton::Right);
     CHECK(!bench.tool->Painter().IsPainting() && bench.Recorded(1));
-    bench.tool->OnLeftDrag(center);
+    bench.tool->OnDrag(center);
     CHECK(bench.Draw());
-    bench.tool->OnLeftUp(center);
+    bench.tool->OnRelease(center);
     CHECK(bench.Recorded(1) && bench.Same(bench.Stored(0), PaintedOnce));
 
-    REQUIRE(bench.tool->OnLeftDown(center));
+    REQUIRE(bench.tool->OnPress(center));
     CHECK(bench.Key(input::Key::LeftAlt, true, HoldAlt) && bench.Recorded(2));
-    bench.tool->OnLeftUp(center);
+    bench.tool->OnRelease(center);
     CHECK(!bench.Key(input::Key::LeftAlt, true, HoldAlt) && bench.Recorded(2));
 
-    REQUIRE(bench.tool->OnLeftDown(center));
-    bench.tool->OnLeftLost();
+    REQUIRE(bench.tool->OnPress(center));
+    bench.tool->OnPressLost();
     CHECK(bench.Recorded(3));
 
-    REQUIRE(bench.tool->OnLeftDown(center));
+    REQUIRE(bench.tool->OnPress(center));
     bench.window->window->SetClothPaintActive(false);
     CHECK(bench.Recorded(4) && !bench.tool->Painter().IsReady());
-    bench.tool->OnLeftUp(center);
+    bench.tool->OnRelease(center);
     CHECK(bench.Recorded(4));
 }
 
@@ -383,7 +383,7 @@ TEST(MeshClothPaintInput_StrokeEnds) {
 TEST(MeshClothPaintInput_ReleaseDropsStroke) {
     InputBench bench;
     REQUIRE(bench.ready);
-    REQUIRE(bench.tool->OnLeftDown(bench.At(GridCenter)));
+    REQUIRE(bench.tool->OnPress(bench.At(GridCenter)));
     bench.window->window->Release();
     CHECK(bench.Recorded(0) && bench.Same(bench.Stored(0), GridValue));
 }
@@ -401,13 +401,13 @@ TEST(MeshClothPaintInput_HoldToHide) {
     CHECK(bench.Key(input::Key::H, false));
     CHECK(bench.Draw() && !bench.elements.IsEmpty());
 
-    REQUIRE(bench.tool->OnLeftDown(bench.At(GridCenter)));
+    REQUIRE(bench.tool->OnPress(bench.At(GridCenter)));
     CHECK(bench.Key(input::Key::H) && bench.Draw());
     CHECK(bench.tool->Painter().IsPainting() && bench.Same(bench.Shown(0), PaintedOnce));
     bench.tool->OnViewFocusLost();
     CHECK(bench.Draw() && !bench.elements.IsEmpty());
     CHECK(bench.Same(bench.Shown(0), PaintedTwice) && !bench.Key(input::Key::H, false));
-    bench.tool->OnLeftLost();
+    bench.tool->OnPressLost();
 }
 
 // 포인터 아래의 값은 그릴 때 읽는다: 획 중에는 방금 칠한 값이고 H를 눌러도 남는다. 천이나 viewport
@@ -431,10 +431,10 @@ TEST(MeshClothPaintInput_HoverValue) {
     bench.tool->OnHover({});
     CHECK(readsNothing());
 
-    REQUIRE(bench.tool->OnLeftDown(center));
+    REQUIRE(bench.tool->OnPress(center));
     CHECK(reads(PaintedTwice) && bench.Key(input::Key::H) && reads(PaintedTwice));
     CHECK(bench.Key(input::Key::H, false));
-    bench.tool->OnLeftLost();
+    bench.tool->OnPressLost();
 
     REQUIRE(bench.LookDown());
     bench.tool->OnHover(InputBench::Corner());
@@ -471,14 +471,14 @@ TEST(MeshClothPaintInput_StrokeSwallowsControlKeys) {
     REQUIRE(bench.ready);
     REQUIRE(bench.Click(bench.At(GridCenter)));
     CHECK(!bench.Key(input::Key::Z, true, HoldControl));
-    REQUIRE(bench.tool->OnLeftDown(bench.At(GridCenter)));
+    REQUIRE(bench.tool->OnPress(bench.At(GridCenter)));
     CHECK(bench.Key(input::Key::Z, true, HoldControl) &&
           bench.Key(input::Key::Y, true, HoldControl) &&
           bench.Key(input::Key::H, true, HoldControl));
     CHECK(bench.Draw() && !bench.elements.IsEmpty() && !bench.Key(input::Key::H, false));
     CHECK(!bench.Key(input::Key::Z) && !bench.Key(input::Key::Z, false, HoldControl));
     CHECK(bench.tool->Painter().IsPainting() && bench.Recorded(1));
-    bench.tool->OnLeftUp(bench.At(GridCenter));
+    bench.tool->OnRelease(bench.At(GridCenter));
     CHECK(bench.Recorded(2) && !bench.Key(input::Key::Z, true, HoldControl));
 }
 
@@ -506,10 +506,10 @@ TEST(MeshClothPaintInput_BrushKeys) {
     CHECK(bench.Same(settings.Settings().falloff, 0.48f));
     CHECK(!bench.Key(input::Key::RightBracket, false) && bench.Recorded(0));
 
-    REQUIRE(bench.tool->OnLeftDown(bench.At(GridCenter)));
+    REQUIRE(bench.tool->OnPress(bench.At(GridCenter)));
     CHECK(bench.Key(input::Key::RightBracket, true, HoldControl));
     CHECK(bench.Same(settings.Settings().strength, 0.5f) && bench.tool->Painter().IsPainting());
-    bench.tool->OnLeftUp(bench.At(GridCenter));
+    bench.tool->OnRelease(bench.At(GridCenter));
 }
 
 // 설정을 고칠 수 없으면(설정 모듈 없음, 사용자 층 없음) 단축키는 이 도구의 것이 아니다.
@@ -616,7 +616,7 @@ TEST(MeshClothPaintInput_StartCircleFollowsTime) {
     bench.tool->OnHover(bench.At(GridCenter));
     REQUIRE(bench.Draw());
     const usize idle = bench.BrushLineCount();
-    REQUIRE(bench.tool->OnLeftDown(bench.At(GridCenter)));
+    REQUIRE(bench.tool->OnPress(bench.At(GridCenter)));
     CHECK(bench.Draw() && bench.BrushLineCount() == idle + CircleLines);
     for (uint32 frame = 0; frame < 3; ++frame) {
         bench.clock.Advance(0.1);
@@ -624,10 +624,10 @@ TEST(MeshClothPaintInput_StartCircleFollowsTime) {
     }
 
     CHECK(bench.Draw() && bench.BrushLineCount() == idle);
-    bench.tool->OnLeftUp(bench.At(GridCenter));
-    REQUIRE(bench.tool->OnLeftDown(bench.At(GridCenter)));
+    bench.tool->OnRelease(bench.At(GridCenter));
+    REQUIRE(bench.tool->OnPress(bench.At(GridCenter)));
     CHECK(bench.Draw() && bench.BrushLineCount() == idle + CircleLines);
-    bench.tool->OnLeftUp(bench.At(GridCenter));
+    bench.tool->OnRelease(bench.At(GridCenter));
 }
 
 } // namespace mesh_cloth_paint_input_tests_file

@@ -35,6 +35,9 @@ using LevelViewportComponentResolver = Delegate<Optional<ObjectHandle>(render::R
 // 프레임 번호와 요소 id, Renderer 49.8절). 비면 그 요소는 빈 곳이다. 시험이 가짜를 건다.
 using LevelViewportElementResolver = Delegate<Optional<ObjectHandle>(uint64, uint32)>;
 
+// 지형 id → 지형 component다(비면 RenderSceneSubsystem::FindTerrainComponent — 시험이 가짜를 건다).
+using LevelViewportTerrainResolver = Delegate<Optional<ObjectHandle>(render::RenderTerrainId)>;
+
 // picking 대기열 원소의 상태다(42.9절 3).
 enum class LevelViewportPickState : uint8 {
     // 아직 장면 프레임에 실리지 않았다.
@@ -116,6 +119,10 @@ public:
     // RenderSceneSubsystem::FindVisualizerComponent — 시험이 가짜를 건다).
     void SetElementResolver(LevelViewportElementResolver&& resolver) noexcept;
 
+    // 지형 id → component 함수를 건다(비우면 World의
+    // RenderSceneSubsystem::FindTerrainComponent — 시험이 가짜를 건다).
+    void SetTerrainResolver(LevelViewportTerrainResolver&& resolver) noexcept;
+
     // 클릭을 대기열에 넣는다. viewSize는 viewport 물리 크기(출력 크기)다. 오류: 대상이 없거나
     // viewSize가 비었으면 InvalidArgument, 할당 실패.
     Result<void> RequestClick(const EditorViewportClick& click, IntVec2 viewSize) noexcept;
@@ -163,9 +170,11 @@ private:
     LevelViewportPickHit HitOf(render::RenderInstanceId instance) const noexcept;
     // frame 결과의 편집 요소 id가 맞은 것이다(모르는 id면 빈 곳).
     LevelViewportPickHit HitOfElement(uint64 frame, uint32 element) const noexcept;
+    // 지형 id가 맞은 것이다(지난 generation·모르는 id면 빈 곳).
+    LevelViewportPickHit HitOfTerrain(render::RenderTerrainId terrain) const noexcept;
     // 컴포넌트와 그 소유 actor다(비었거나 파괴 대기·이 World 밖이면 빈 곳).
     LevelViewportPickHit HitOfComponent(const Optional<ObjectHandle>& component) const noexcept;
-    // 점 결과 칸 하나가 맞은 것이다(인스턴스 칸이거나 편집 요소 칸).
+    // 점 결과 칸 하나가 맞은 것이다(인스턴스·지형·편집 요소 칸).
     LevelViewportPickHit HitAt(const render::EditorPickResult& result, usize cell) const noexcept;
     // 점 결과에서 고른 것이다(42.9절 1 — 자른 영역 가운데 칸 먼저, 비면 행 순서 첫 칸).
     LevelViewportPickHit PickPoint(const render::EditorPickResult& result) const noexcept;
@@ -186,6 +195,7 @@ private:
     EditCommands* commands_ = nullptr;
     LevelViewportComponentResolver resolver_;
     LevelViewportElementResolver elementResolver_;
+    LevelViewportTerrainResolver terrainResolver_;
     Array<LevelViewportPickEntry> entries_;
     // 지금 선택을 나눠 읽는 칸이다(클릭·사각형마다 다시 읽는다).
     LevelSelectionView selected_;

@@ -294,13 +294,16 @@ private:
         Light
     };
 
-    // --- EditorViewportInteraction --- (왼쪽 누름은 K·L 조명 끌기, 도구 차례로 받는다)
-    bool OnLeftDown(const EditorViewportPointer& pointer) noexcept override;
-    void OnLeftDrag(const EditorViewportPointer& pointer) noexcept override;
-    void OnLeftUp(const EditorViewportPointer& pointer) noexcept override;
-    void OnLeftLost() noexcept override;
+    // --- EditorViewportInteraction --- (왼쪽 누름만 K·L 조명 끌기, 도구 차례로 받는다)
+    bool OnKey(const EditorViewportKey& key) noexcept override;
+    bool OnPress(const EditorViewportPointer& pointer) noexcept override;
+    void OnDrag(const EditorViewportPointer& pointer) noexcept override;
+    void OnRelease(const EditorViewportPointer& pointer) noexcept override;
+    void OnPressLost() noexcept override;
     void OnOtherButtonDown(EditorViewportButton button) noexcept override;
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override;
+    Optional<input::MouseCursor>
+    Cursor(const EditorViewportPointer& pointer) const noexcept override;
     void OnClick(const EditorViewportClick& click) noexcept override;
     void OnMarquee(const EditorViewportMarquee& marquee) noexcept override;
     void OnViewFocusLost() noexcept override;

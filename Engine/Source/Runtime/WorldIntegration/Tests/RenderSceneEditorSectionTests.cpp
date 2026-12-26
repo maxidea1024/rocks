@@ -215,6 +215,43 @@ TEST(WorldIntegration_RenderSceneEditorSectionsKeepSelectionApart) {
     CHECK(flags() == 0);
 }
 
+// 강조한 컴포넌트는 외곽선 묶음 하나를 쓴다. 표시한 다른 컴포넌트와 번호가 달라 맞닿아도 사이에
+// 외곽선이 있고, 강조를 지우면 그 번호를 다른 묶음이 받는다.
+TEST(WorldIntegration_RenderSceneEditorSectionsTakeOwnOutline) {
+    SectionRig scene;
+    REQUIRE(scene.ready);
+    ObjectHandle otherActor;
+    const ObjectHandle other = scene.rig.AddMesh(otherActor);
+    REQUIRE(!other.IsNull());
+    REQUIRE(scene.Show({}));
+    const auto outlineOf = [](uint32 flags) noexcept {
+        return (flags & render::RenderInstanceEditorOutlineMask) >>
+               render::RenderInstanceEditorOutlineShift;
+    };
+
+    RenderSceneSubsystem& subsystem = *scene.rig.scene;
+    subsystem.SetEditorSelection(other, EditorSelectionMark::Selected);
+    EditorSectionView view;
+    view.selectedSection = 0;
+    REQUIRE(scene.Show(view));
+    const Span<const render::RenderInstanceFlagsUpdate> both = Changes(scene.frame).flagUpdates;
+    REQUIRE(both.Size() == 2);
+    CHECK((both[0].flags & render::RenderInstanceEditorSelected) != 0);
+    CHECK((both[1].flags & render::RenderInstanceEditorSelected) != 0);
+    CHECK(outlineOf(both[0].flags) + outlineOf(both[1].flags) == 1);
+
+    // 둘 다 지우면 다음 강조는 첫 번호를 받는다.
+    subsystem.SetEditorSelection(other, EditorSelectionMark::None);
+    REQUIRE(scene.Show({}));
+    REQUIRE(Changes(scene.frame).flagUpdates.Size() == 2);
+    view.selectedSection = 2;
+    REQUIRE(scene.Show(view));
+    const Span<const render::RenderInstanceFlagsUpdate> again = Changes(scene.frame).flagUpdates;
+    REQUIRE(again.Size() == 1);
+    CHECK((again[0].flags & render::RenderInstanceEditorSelected) != 0);
+    CHECK(outlineOf(again[0].flags) == 0);
+}
+
 // 받아들여지지 않은 갱신은 다시 싣는다. 같은 값은 보내지 않는다(숨길 목록은 내용으로 비교한다).
 // 인스턴스를 다시 만들면 추가에 싣고, 사라진 컴포넌트의 값은 지운다.
 TEST(WorldIntegration_RenderSceneEditorSectionsResendAndExpire) {

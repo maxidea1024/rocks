@@ -21,7 +21,7 @@
 //   if (auto computed = ComputeCookKeys(allocator, request, keys); !computed) { ... }
 namespace rocks {
 
-// cookKey 공통 머리의 쿠커 정체성이다(쿠커 키 배치·의미가 바뀌면 CookerKeyVersion을 바꾼다).
+// cookKey 공통 헤더의 쿠커 정체성이다(쿠커 키 배치·의미가 바뀌면 CookerKeyVersion을 바꾼다).
 inline constexpr Guid CookerProcessorGuid{0x524f434b434f4f4bull, 0x0000000000000001ull};
 inline constexpr Guid CookerKeyVersion{0x524f434b4b455931ull, 0x0000000000000001ull};
 // 쿠커 버전이다(매니페스트 cookerVersion — 출력 의미가 바뀌면 올린다). 3: 처리기의 의존 판정이
@@ -31,7 +31,7 @@ inline constexpr uint32 CookerVersion = 3;
 inline constexpr StringView CookBuildRole = "Build";
 inline constexpr StringView CookHardRole = "Hard";
 
-// 쿠킹 시작 때 만드는 클래스 기본값 표의 한 행이다(RuntimeClassMetadata 'A5c 지문 연결'):
+// 쿠킹 시작 때 만드는 클래스 기본값 테이블의 한 행이다(RuntimeClassMetadata 'A5c 지문 연결'):
 // 등록된 구체 클래스 하나의 레코드 유무와 cooked 지문(Present일 때)·이유(그 밖).
 struct CookClassDefaults {
     TypeId type{};
@@ -40,7 +40,7 @@ struct CookClassDefaults {
     ClassDefaultsDiagnostic diagnostic{};
 };
 
-// 클래스 기본값 표다(TypeId 오름차순 — BuildCookClassDefaults). cookKey와 처리기가 같이 쓴다.
+// 클래스 기본값 테이블이다(TypeId 오름차순 — BuildCookClassDefaults). cookKey와 처리기가 같이 쓴다.
 struct CookClassDefaultsTable {
     explicit CookClassDefaultsTable(Allocator& allocator) noexcept : rows(allocator) {
     }
@@ -51,9 +51,9 @@ struct CookClassDefaultsTable {
     Array<CookClassDefaults> rows;
 };
 
-// 등록된 구체 클래스마다 레코드를 만들어 표를 채운다(ForEachClassDefaults — 쿠킹은 모든 레코드를
-// 강제로 만들어 실패를 미리 드러낸다, 비용은 구체 클래스 수 × 생성 2회). 레코드 실패는 행으로
-// 남긴다(오류가 아니다). 오류: 기억하지 않는 일시 실패(할당 등)·목록 복사의 오류.
+// 등록된 구체 클래스마다 레코드를 만들어 테이블을 채운다(ForEachClassDefaults — 쿠킹은 모든
+// 레코드를 강제로 만들어 실패를 미리 드러낸다, 비용은 구체 클래스 수 × 생성 2회). 레코드 실패는
+// 행으로 남긴다(오류가 아니다). 오류: 기억하지 않는 일시 실패(할당 등)·목록 복사의 오류.
 ROCKS_ASSETCOOKER_API Result<void> BuildCookClassDefaults(Allocator& allocator, TypeRegistry& types,
                                                           CookClassDefaultsTable& out) noexcept;
 
@@ -70,10 +70,10 @@ struct CookKeyRequest {
     // 프로젝트 세대 Guid다(9.1절 결정 4 — 없으면 null).
     Guid projectGeneration{};
     uint32 cookerVersion = CookerVersion;
-    // 클래스 기본값 표다(A5c — null이면 ComputeCookKeys가 types로 만든다).
+    // 클래스 기본값 테이블이다(A5c — null이면 ComputeCookKeys가 types로 만든다).
     const CookClassDefaultsTable* classDefaults = nullptr;
-    // 미리 구한 타입 표 지문(HashTypeTable)이다(null이면 ComputeCookKeys가 types로 구한다).
-    // TypeRegistry 전체 목록은 소유 스레드 전용이라, 다른 스레드에서 키를 구하는 쪽(에디터 원천
+    // 미리 구한 타입 테이블 지문(HashTypeTable)이다(null이면 ComputeCookKeys가 types로 구한다).
+    // TypeRegistry 전체 목록은 소유 스레드 전용이라, 다른 스레드에서 키를 구하는 쪽(에디터 소스
     // 준비 스레드 — Docs/Design/AssetSystem 22.4.2 2)은 소유 스레드에서 구해 넘긴다.
     // classDefaults도 그때 함께 넘긴다.
     const ContentHash* typeTable = nullptr;
@@ -101,18 +101,19 @@ struct CookKeySet {
     Array<CookKey> keys;
     // 진단(CookDiagnosticBefore 순)이다.
     Array<CookDiagnostic> diagnostics;
-    // 타입 표 지문이다(등록 타입 전체의 (TypeId, 종류, 버전) — 진단·보고서용).
+    // 타입 테이블 지문이다(등록 타입 전체의 (TypeId, 종류, 버전) — 진단·보고서용).
     ContentHash typeTable{};
 };
 
 // 키를 계산한다(out을 비우고 채운다). 진단: 콘텐츠 해시 실패(파일 없음 MissingFile, 그 밖 None —
 // error 칸에 원인), Build 의존 없음 MissingDependency·같은 id DuplicateAssetId(asset = 참조자,
 // related = 의존), 대표 타입 처리기를 못 고름(미등록 UnsupportedVersion·클래스 아님 TypeMismatch —
-// error = 조회 오류 NotFound·TypeMismatch), export 클래스가 기본값 표에 없음(UnsupportedVersion,
-// related = AssetId{TypeId}, error NotFound)·레코드 실패(InvalidClassDefaults, related =
-// AssetId{TypeId}, error = 레코드 오류 — A5c). cookKey 지역 입력에 export 타입마다 (TypeId, 유무
-// 상태, cooked 지문)이 들어간다. 오류: 요청 인자 null InvalidArgument, TypeRegistry
-// 오류(종료 뒤 ShuttingDown 등), 처리기 설정 키의 writer 오류, 할당 실패.
+// error = 조회 오류 NotFound·TypeMismatch), export 클래스가 기본값 테이블에
+// 없음(UnsupportedVersion, related = AssetId{TypeId}, error NotFound)·레코드
+// 실패(InvalidClassDefaults, related = AssetId{TypeId}, error = 레코드 오류 — A5c). cookKey 지역
+// 입력에 export 타입마다 (TypeId, 유무 상태, cooked 지문)이 들어간다. 오류: 요청 인자 null
+// InvalidArgument, TypeRegistry 오류(종료 뒤 ShuttingDown 등), 처리기 설정 키의 writer 오류, 할당
+// 실패.
 ROCKS_ASSETCOOKER_API Result<void>
 ComputeCookKeys(Allocator& allocator, const CookKeyRequest& request, CookKeySet& out) noexcept;
 

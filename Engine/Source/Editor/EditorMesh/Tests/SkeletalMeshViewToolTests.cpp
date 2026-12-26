@@ -420,18 +420,18 @@ TEST(SkeletalMeshViewTool_HostsPaint) {
     const input::InputEvent press = input::InputEvent::KeyDown(input::Key::X);
     const ui::KeyEvent key{.input = press, .chord = {.key = input::Key::X}};
     const uint32 keys = paint.keys;
-    CHECK(!tool.OnKey(key) && paint.keys == keys + 1u);
-    CHECK(!tool.OnLeftDown({}) && paint.downs == 1u);
+    CHECK(!tool.OnKeyEvent(key) && paint.keys == keys + 1u);
+    CHECK(!tool.OnPress({}) && paint.downs == 1u);
 
     paint.painting = true;
     CHECK(tool.BlocksPicking() && bench.Draw() && bench.Lines() == 0u && paint.draws == 1u);
     CHECK(tool.Overlay()->Names().IsEmpty() && !tool.Focus());
-    CHECK(tool.OnKey(key) && tool.OnLeftDown({}));
-    tool.OnLeftDrag({});
-    tool.OnLeftUp({});
+    CHECK(tool.OnKeyEvent(key) && tool.OnPress({}));
+    tool.OnDrag({});
+    tool.OnRelease({});
     tool.OnOtherButtonDown(editor::EditorViewportButton::Right);
     const uint32 losses = paint.losses;
-    tool.OnLeftLost();
+    tool.OnPressLost();
     CHECK(paint.others == 1u && paint.losses == losses + 1u);
     tool.OnMarquee({.start = {0, 0}, .end = {2000, 2000}, .orthographic = true});
     const uint32 focusLosses = paint.focusLosses;
@@ -513,13 +513,13 @@ TEST(SkeletalMeshViewTool_SocketKeys) {
         return bench.assets.Find(*bench.Window().Skeleton()->State(),
                                  SkeletonItemKind::SkeletonSocket, "Back");
     };
-    CHECK(!bench.Tool().OnKey(key));
+    CHECK(!bench.Tool().OnKeyEvent(key));
     REQUIRE(
         bench.Selection().SelectOne(bench.assets.Ref(SkeletonItemKind::SkeletonSocket, "Back")));
     paint.painting = true;
-    CHECK(bench.Tool().OnKey(key) && back() != editor::NoSkeletonItem);
+    CHECK(bench.Tool().OnKeyEvent(key) && back() != editor::NoSkeletonItem);
     paint.painting = false;
-    CHECK(bench.Tool().OnKey(key) && back() == editor::NoSkeletonItem);
+    CHECK(bench.Tool().OnKeyEvent(key) && back() == editor::NoSkeletonItem);
     bench.Tool().Release();
     commands.Value()->Release();
 }

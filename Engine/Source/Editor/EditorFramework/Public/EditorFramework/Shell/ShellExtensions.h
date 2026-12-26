@@ -19,10 +19,19 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
 #include <Core/Lifetime/ModuleLease.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetPreSaveHooks.h>
+
+namespace rocks::ui {
+
+class Application;
+class CommandList;
+
+} // namespace rocks::ui
 
 namespace rocks::editor {
 
@@ -53,7 +62,8 @@ using PanelSelfCheck = Delegate<bool(ui::Element&, const PanelSelfCheckContext&)
 // 처음 닫혀 있는지만 보고 selfCheck를 부르지 않는다). openOnRegister가 거짓이면 등록부에만 올리고
 // 열지 않는다(22.4절 4 — 사용자가 Window 메뉴로 연다, UE 기본 배치 밖의 탭 spawner처럼: 예
 // Inspector 2–4). drawer.id가 있으면 셸이 상태 표시줄 서랍도 단다(20.10절 STD163 — UE Content
-// Drawer, 서랍 내용은 같은 내용 함수로 따로 만든다).
+// Drawer, 서랍 내용은 같은 내용 함수로 따로 만든다). transient면 배치 파일로 열린 채 되살아나지
+// 않는다(51장 51.7절 — 편집 모드처럼 실행마다 처음 상태로 돌아가는 것의 패널. 닫힌 자리는 남는다).
 struct PanelExtension {
     PanelDesc panel{};
     PanelPlacement placement{};
@@ -61,6 +71,7 @@ struct PanelExtension {
     PanelSelfCheck selfCheck{};
     bool openOnRegister = true;
     PanelDrawer drawer{};
+    bool transient = false;
 };
 
 // 기능 모듈이 부품 갤러리 패널(ToolParts — STD12)에 다는 쪽이다(Docs/Design/RocksStrata 29장
@@ -129,6 +140,35 @@ public:
     // 열린 패널을 닫는다(OpenPanel의 짝 — self-test가 연 패널을 되돌린다, Docs/Design/RocksStrata
     // 41장 41.4절 7). 오류: 셸에 붙기 전 NotReady, 그 밖은 패널 등록부 Close의 오류.
     Result<void> ClosePanel(StringView id) noexcept;
+
+    // 열린 탭의 이름을 바꾼다(51장 51.7절 — 편집 모드 이름). Window 메뉴의 이름은 그대로다. 닫혔다
+    // 다시 열려도 남는다. 빈 title이면 등록한 이름으로 돌아간다. 오류: 셸에 붙기 전 NotReady, 그
+    // 밖은 패널 등록부 SetTitle의 오류.
+    Result<void> SetPanelTitle(StringView id, Text&& title) noexcept;
+
+    // 셸 재료다(패널 내용 함수가 PanelContext로 받는 것과 같다 — 패널 없이 셸 재료가 필요한 기능
+    // 모듈이 쓴다, 51장 51.4절). 셸에 붙기 전과 Detach 뒤는 null이다. 쥐지 말고 쓸 때마다 묻는다.
+    const PanelServices* Services() const noexcept;
+
+    // 셸 실행이 끝나기 직전 알림이다(Detach 맨 앞 — 패널, 창, 셸 재료, 레벨 세션이 모두 살아 있다).
+    // 셸 재료를 쥔 모듈이 여기서 놓는다.
+    MulticastDelegate<void()>& OnDetaching() noexcept {
+        return detaching_;
+    }
+
+    // transient 패널을 모두 닫는다(셸 — 배치를 되살린 뒤와 끝낼 때 저장하기 전).
+    void CloseTransientPanels() noexcept;
+
+    // 주 창 어디서나 듣는 명령 목록을 더한다(51장 51.6절 — 초점이 받지 않은 키). 셸이 실행 중이면
+    // 바로 듣고, 아니면 창에 붙을 때부터다. 토큰을 놓으면 뗀다. 목록의 명령 셋은 셸 명령
+    // 등록부(EditorCommands::RegisterSet)에 따로 올린다 — 이 토큰을 그 토큰보다 먼저 놓는다. 오류:
+    // 빈 목록 InvalidArgument, 같은 목록 AlreadyExists, 할당 실패.
+    Result<ShellExtensionToken> RegisterWindowCommands(SharedPtr<ui::CommandList> commands,
+                                                       ModuleLease lease) noexcept;
+
+    // 셸 실행이 주 창에 명령 목록을 건다(Detach가 뗀다 — app은 그때까지 산다). 더하지 못한 목록은
+    // Error 로그와 함께 빠진다.
+    void AttachWindowCommands(ui::Application& app) noexcept;
 
     // 셸 재시작 동작이다(31장 세부 14 c3 — 저장 물음 뒤 같은 인자로 다시 띄우고 닫는다).
     using RestartAction = Delegate<Result<void>()>;
@@ -460,6 +500,13 @@ private:
         AssetEditorDesc desc;
     };
 
+    // 창 명령 목록 하나다. lease를 앞에 둔다 — 목록(모듈의 동작)이 먼저 부서진다.
+    struct WindowCommandsEntry {
+        uint64 handle = 0;
+        ModuleLease lease;
+        SharedPtr<ui::CommandList> commands;
+    };
+
     // 저장 전 hook 등록 하나다(테이블 토큰과 모듈 lease). 멤버는 선언의 역순으로 부서지므로 lease를
     // token 앞에 둔다 — token(테이블의 hook Delegate)이 먼저 부서지고 그 뒤 lease가 모듈을 놓는다.
     struct PreSaveEntry {
@@ -491,6 +538,8 @@ private:
     };
 
     void Release(uint64 handle) noexcept;
+    // handle이 창 명령이면 창에서 떼고 놓은 뒤 참이다.
+    bool ReleaseWindowCommands(uint64 handle) noexcept;
     // handle이 Tryout 확장이면 세션을 끝낸 뒤 놓고 참이다.
     bool ReleaseTryout(uint64 handle) noexcept;
     Entry* FindHandle(uint64 handle) noexcept;
@@ -544,6 +593,10 @@ private:
     ReferenceViewerExtension referenceViewer_{};
     uint64 referenceViewerHandle_ = 0;
     RestartAction restart_{};
+    // 창 명령 목록과 그것을 건 주 창이다(AttachWindowCommands — Detach가 비운다).
+    Array<WindowCommandsEntry> windowCommands_;
+    ui::Application* commandWindow_ = nullptr;
+    MulticastDelegate<void()> detaching_;
     // 셸 그래프 편집 기반이다(AttachGraphEditing — Detach가 비운다).
     GraphEditing* graphs_ = nullptr;
     // 셸 에셋 세션이다(AttachAssetSession — Detach가 비운다).

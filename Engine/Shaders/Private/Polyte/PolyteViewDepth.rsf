@@ -54,5 +54,5 @@ float4 PolyteEditorSelectionPixel(PolyteViewDepthVaryings varyings, bool isFront
         discard;
     }
 
-    return EditorSelectionCodeColor(varyings.row, PolyteInstanceFlags(varyings.row));
+    return EditorSelectionCodeColor(PolyteInstanceFlags(varyings.row));
 }

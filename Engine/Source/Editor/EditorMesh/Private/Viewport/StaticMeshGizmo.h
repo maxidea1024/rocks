@@ -35,7 +35,7 @@ class StaticMeshShapes;
 // 사용 예:
 //   gizmo.Start({.document = document, .commands = commands, .sockets = sockets, ...});
 //   (void)gizmo.Append(projection, boundsRadius, out);   // 프레임마다
-//   if (gizmo.OnLeftDown(pointer)) { ... }               // 부위를 잡았다
+//   if (gizmo.OnPress(pointer)) { ... }               // 부위를 잡았다
 //   gizmo.Release();
 class StaticMeshGizmo final : public EditorViewportGizmoModes {
 public:
@@ -92,10 +92,10 @@ public:
     Optional<EditorViewportGizmoFrame> Frame() const noexcept;
 
     // --- 입력 --- (EditorViewportInteraction과 같은 뜻이다)
-    bool OnLeftDown(const EditorViewportPointer& pointer) noexcept;
-    void OnLeftDrag(const EditorViewportPointer& pointer) noexcept;
-    void OnLeftUp(const EditorViewportPointer& pointer) noexcept;
-    void OnLeftLost() noexcept;
+    bool OnPress(const EditorViewportPointer& pointer) noexcept;
+    void OnDrag(const EditorViewportPointer& pointer) noexcept;
+    void OnRelease(const EditorViewportPointer& pointer) noexcept;
+    void OnPressLost() noexcept;
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept;
 
     // --- EditorViewportGizmoModes ---

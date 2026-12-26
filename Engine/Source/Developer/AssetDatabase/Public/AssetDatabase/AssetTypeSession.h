@@ -37,6 +37,9 @@ class ModuleLoader;
 // (SubtitleWidget — Docs/Design/AudioSystem 3.59.4절)다. StaticLighting은 레벨 조명 자료
 // (LevelLightingData — Docs/Design/Ignis 14.6.9절, 빠지면 그 패키지 열기·asset-cook이 모르는
 // 타입으로 실패한다. 목록 호스트는 ProductAssetHooks → StaticLightingCook으로 링크한다)다.
+// TerrainMaterial은 지형 머티리얼 노드의 속성 타입과 노드 등록이다(Docs/Design/Terrain 14.6.3절 —
+// 빠지면 그 노드가 있는 머티리얼의 쿠킹·편집이 모르는 노드로 실패한다. 노드 등록은 모든 머티리얼의
+// 쿠킹 키에 들어가므로 머티리얼을 쿠킹하는 호스트는 모두 이 목록으로 올려야 키가 같다).
 // Abilities는 능력 정의와 능력 효과, 태그 효과 테이블, 능력 입력 표(AbilityDefinition·
 // AbilityEffect·TagEffectTable·AbilityInputMap — Docs/Design/Abilities 6.1·3.1·5.7·6.7절)과
 // 그 목록(AbilityKit — 같은 문서 11.2.1절),
@@ -56,7 +59,8 @@ inline constexpr StringView AssetTypeModules[] = {"Animation",      "Mesh",
                                                   "UiWorld",        "SubtitleUi",
                                                   "StaticLighting", "Abilities",
                                                   "AbilityCues",    "AbilityFeatures",
-                                                  "GameFeatures",   "GameplayInteractions"};
+                                                  "GameFeatures",   "GameplayInteractions",
+                                                  "TerrainMaterial"};
 
 // 에셋 타입 등록 세션이다(ModuleLoader 3.11절): 에셋 타입 모듈(AssetTypeModules — AssetRuntime은 그
 // 의존)을 시작하고 이 TypeRegistry의 타입 등록기를 붙인다. Name pool도 둔다. 소멸이 등록기를 떼고

@@ -86,6 +86,10 @@ private:
     Result<void> DescribeAssets(const material::MaterialNodeDefinition& definition,
                                 nodegraph::NodePropertyReader& reader,
                                 GraphFindWords& out) noexcept;
+    // properties의 참조 field 하나다. 비었거나 색인에 없으면 더하지 않는다.
+    Result<void> DescribeAsset(material::MaterialAssetReferenceRole role,
+                               nodegraph::NodePropertyReader& properties, StringView field,
+                               GraphFindWords& out) noexcept;
     // 함수 호출 노드가 부르는 함수다(아니거나 비었으면 빈 id).
     Result<AssetId> CalledFunction(const nodegraph::GraphNode& node) noexcept;
     // function과 거기서 부르는 함수를 모두 본다.

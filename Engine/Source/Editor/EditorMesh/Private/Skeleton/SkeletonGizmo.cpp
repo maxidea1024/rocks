@@ -245,7 +245,7 @@ void SkeletonGizmo::OnAssetsRead() noexcept {
 
 // ---- 끌기 ----
 
-bool SkeletonGizmo::OnLeftDown(const EditorViewportPointer& pointer) noexcept {
+bool SkeletonGizmo::OnPress(const EditorViewportPointer& pointer) noexcept {
     if (drag_.IsActive() || !CanGrab()) {
         return false;
     }
@@ -353,13 +353,13 @@ void SkeletonGizmo::Step(const Vec2d& pixel) noexcept {
     Redraw();
 }
 
-void SkeletonGizmo::OnLeftDrag(const EditorViewportPointer& pointer) noexcept {
+void SkeletonGizmo::OnDrag(const EditorViewportPointer& pointer) noexcept {
     if (drag_.IsActive()) {
         Step(pointer.pixel);
     }
 }
 
-void SkeletonGizmo::OnLeftUp(const EditorViewportPointer& pointer) noexcept {
+void SkeletonGizmo::OnRelease(const EditorViewportPointer& pointer) noexcept {
     if (!drag_.IsActive()) {
         return;
     }
@@ -369,7 +369,7 @@ void SkeletonGizmo::OnLeftUp(const EditorViewportPointer& pointer) noexcept {
     UpdateHover(pointer);
 }
 
-void SkeletonGizmo::OnLeftLost() noexcept {
+void SkeletonGizmo::OnPressLost() noexcept {
     FinishDrag(true);
     OnTargetChanged();
 }

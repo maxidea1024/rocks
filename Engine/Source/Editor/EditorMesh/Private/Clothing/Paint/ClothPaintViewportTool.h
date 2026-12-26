@@ -93,13 +93,13 @@ public:
                               SceneViewElements& out) noexcept override;
     // 칠하는 동안에는 클릭이 섹션을 고르지 않는다.
     bool BlocksPicking() const noexcept override;
-    bool OnKey(const ui::KeyEvent& key) noexcept override;
+    bool OnKeyEvent(const ui::KeyEvent& key) noexcept override;
 
     // --- EditorViewportInteraction ---
-    bool OnLeftDown(const EditorViewportPointer& pointer) noexcept override;
-    void OnLeftDrag(const EditorViewportPointer& pointer) noexcept override;
-    void OnLeftUp(const EditorViewportPointer& pointer) noexcept override;
-    void OnLeftLost() noexcept override;
+    bool OnPress(const EditorViewportPointer& pointer) noexcept override;
+    void OnDrag(const EditorViewportPointer& pointer) noexcept override;
+    void OnRelease(const EditorViewportPointer& pointer) noexcept override;
+    void OnPressLost() noexcept override;
     void OnOtherButtonDown(EditorViewportButton button) noexcept override;
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override;
     void OnViewFocusLost() noexcept override;

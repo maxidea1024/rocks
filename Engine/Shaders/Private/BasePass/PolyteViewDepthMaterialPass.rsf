@@ -87,5 +87,5 @@ float4 PolyteEditorSelectionMaterialPixel(PolyteViewDepthMaterialVaryings varyin
         discard;
     }
 
-    return EditorSelectionCodeColor(varyings.surface.x, GpuSceneInstanceFlags(varyings.surface.x));
+    return EditorSelectionCodeColor(GpuSceneInstanceFlags(varyings.surface.x));
 }

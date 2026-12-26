@@ -34,7 +34,7 @@ struct SkeletonItem;
 //   gizmo.Start({.editing = editing, .state = state, .bones = bones, .pose = &pose,
 //                .viewport = viewport, .guide = guide});
 //   (void)gizmo.Append(projection, out);   // 프레임마다
-//   if (gizmo.OnLeftDown(pointer)) { ... } // 부위를 잡았다
+//   if (gizmo.OnPress(pointer)) { ... } // 부위를 잡았다
 //   gizmo.Release();
 class SkeletonGizmo final : public EditorViewportGizmoModes {
 public:
@@ -88,10 +88,10 @@ public:
     Optional<EditorViewportGizmoFrame> Frame() const noexcept;
 
     // --- 입력 --- (EditorViewportInteraction과 같은 뜻이다)
-    bool OnLeftDown(const EditorViewportPointer& pointer) noexcept;
-    void OnLeftDrag(const EditorViewportPointer& pointer) noexcept;
-    void OnLeftUp(const EditorViewportPointer& pointer) noexcept;
-    void OnLeftLost() noexcept;
+    bool OnPress(const EditorViewportPointer& pointer) noexcept;
+    void OnDrag(const EditorViewportPointer& pointer) noexcept;
+    void OnRelease(const EditorViewportPointer& pointer) noexcept;
+    void OnPressLost() noexcept;
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept;
 
     // --- EditorViewportGizmoModes ---

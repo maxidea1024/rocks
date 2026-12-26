@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <MaterialSchema/MaterialCustomOutputKind.h>
 #include <MaterialSchema/MaterialNodeDefinition.h>
 
 // MaterialSchema 모듈의 엔진 노드 묶음이다(Docs/Design/MaterialSystem 19장, 단계 MS1a·MS1b).
@@ -29,5 +30,9 @@ RegisterMaterialSchemaTypes(ModuleRegistration& registration) noexcept;
 // 모듈의 lease로 등록한다.
 ROCKS_MATERIALSCHEMA_API Span<const Span<const MaterialNodeDefinition>>
 BuiltinMaterialNodeGroups() noexcept;
+
+// 엔진 노드의 사용자 출력 종류다(MaterialSystem 6.11절 MS2d3 순서). 수명: 정적이다.
+ROCKS_MATERIALSCHEMA_API Span<const MaterialCustomOutputKind>
+BuiltinMaterialCustomOutputs() noexcept;
 
 } // namespace rocks::material

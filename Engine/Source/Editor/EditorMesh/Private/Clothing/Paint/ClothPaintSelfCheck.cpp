@@ -201,12 +201,12 @@ bool PaintsOneStroke(ClothPaintViewportTool& tool, const EditorViewportPointer& 
                      const TransactionHistory& history,
                      const PanelSelfCheckContext& context) noexcept {
     const usize before = history.UndoCount();
-    if (!tool.OnLeftDown(pointer)) {
+    if (!tool.OnPress(pointer)) {
         return false;
     }
 
     const bool drawn = context.drawFrames.Execute() && tool.Painter().IsPainting();
-    tool.OnLeftUp(pointer);
+    tool.OnRelease(pointer);
     return drawn && history.UndoCount() == before + 1;
 }
 

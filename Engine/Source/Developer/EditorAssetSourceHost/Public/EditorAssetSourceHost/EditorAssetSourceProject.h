@@ -24,6 +24,7 @@
 namespace rocks {
 
 class AssetIndex;
+class EditorPackageSet;
 class ModuleLoader;
 class NamePool;
 class ObjectRegistry;
@@ -68,6 +69,9 @@ public:
     NamePool& Names() noexcept;
     const ProjectLayout& Layout() const noexcept;
     AssetIndex& Index() noexcept;
+    // 세션이 에디터 패키지를 여는 집합이다. 에셋의 에디터 값을 읽는 도구(TerrainPackageLayers 등)에
+    // 넘긴다. hook 테이블은 세션의 것이고 DB 잠금은 없으므로 저장에는 쓰지 않는다.
+    EditorPackageSet& Packages() noexcept;
     // 설정 읽기 Registry·접근 문맥이다(세션 패키지 집합의 것).
     ObjectRegistry& ConfigRegistry() noexcept;
     ObjectAccessContext ConfigAccess() noexcept;

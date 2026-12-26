@@ -250,7 +250,7 @@ void StaticMeshGizmo::OnTargetChanged() noexcept {
 
 // ---- 끌기 ----
 
-bool StaticMeshGizmo::OnLeftDown(const EditorViewportPointer& pointer) noexcept {
+bool StaticMeshGizmo::OnPress(const EditorViewportPointer& pointer) noexcept {
     if (!visible_ || drag_.IsActive() || args_.document->IsReadOnly()) {
         return false;
     }
@@ -429,13 +429,13 @@ void StaticMeshGizmo::Step(const Vec2d& pixel) noexcept {
     Redraw();
 }
 
-void StaticMeshGizmo::OnLeftDrag(const EditorViewportPointer& pointer) noexcept {
+void StaticMeshGizmo::OnDrag(const EditorViewportPointer& pointer) noexcept {
     if (drag_.IsActive()) {
         Step(pointer.pixel);
     }
 }
 
-void StaticMeshGizmo::OnLeftUp(const EditorViewportPointer& pointer) noexcept {
+void StaticMeshGizmo::OnRelease(const EditorViewportPointer& pointer) noexcept {
     if (!drag_.IsActive()) {
         return;
     }
@@ -445,7 +445,7 @@ void StaticMeshGizmo::OnLeftUp(const EditorViewportPointer& pointer) noexcept {
     UpdateHover(pointer);
 }
 
-void StaticMeshGizmo::OnLeftLost() noexcept {
+void StaticMeshGizmo::OnPressLost() noexcept {
     FinishDrag();
     SetHovered(EditorViewportGizmoPart::None);
 }

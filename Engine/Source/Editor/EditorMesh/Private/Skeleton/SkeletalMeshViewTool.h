@@ -170,15 +170,15 @@ public:
     Result<void> DrawElements(const render::ViewDesc& view,
                               SceneViewElements& out) noexcept override;
     bool BlocksPicking() const noexcept override;
-    bool OnKey(const ui::KeyEvent& key) noexcept override;
+    bool OnKeyEvent(const ui::KeyEvent& key) noexcept override;
     // 칠하는 동안에는 없다.
     EditorViewportGizmoModes* GizmoModes() noexcept override;
 
     // --- EditorViewportInteraction --- (왼쪽 누름은 칠하기 도구나 gizmo가 받는다)
-    bool OnLeftDown(const EditorViewportPointer& pointer) noexcept override;
-    void OnLeftDrag(const EditorViewportPointer& pointer) noexcept override;
-    void OnLeftUp(const EditorViewportPointer& pointer) noexcept override;
-    void OnLeftLost() noexcept override;
+    bool OnPress(const EditorViewportPointer& pointer) noexcept override;
+    void OnDrag(const EditorViewportPointer& pointer) noexcept override;
+    void OnRelease(const EditorViewportPointer& pointer) noexcept override;
+    void OnPressLost() noexcept override;
     void OnOtherButtonDown(EditorViewportButton button) noexcept override;
     void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept override;
     void OnClick(const EditorViewportClick& click) noexcept override;
