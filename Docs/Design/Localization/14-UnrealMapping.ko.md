@@ -22,6 +22,7 @@
 | `OnTextRevisionChangedEvent`(TLM 353행) | `TextService::OnTextRevisionChanged` | 언어 전환과 같은 언어 재게시 모두 |
 | `FSlateApplicationBase::InvalidateAllWidgets`(SAB 38–45행) | 창 단위 Layout 무효화 | |
 | `-CULTURE=`·`[Internationalization] Culture`(TLMC 225–300행) | `--culture=`·`internationalization.culture` | |
+| `SetCurrentLocale`·`-LOCALE=`·`[Internationalization] Locale` | `TextService::SetFormatCulture`·`--format-culture=`·`internationalization.format_culture` | OS 지역은 번역이 있을 때만(에디터는 언제나) — 8.8절 |
 | `EnableGameLocalizationPreview`·편집 잠금(TLM 292–298행) | 게임용 TextService·`previewCulture`·원문 편집 잠금 | |
 | LEET·KEYS 언어(TLMC 1040–1050행) | `pseudo` 언어·키 보기 단축키 | |
 | `ELocalizationLoadFlags`(LTS 46–74행) | 게임 catalog와 에디터 catalog | |
