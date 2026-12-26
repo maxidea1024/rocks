@@ -232,7 +232,7 @@ void EditorControlMixes::OnUndoApplied(const EditBatch& batch) noexcept {
 
 Result<void> EditorControlMixes::RunInTryout(const Command& command) noexcept {
     ShellTryoutHost* host = extensions_ != nullptr ? extensions_->Tryout() : nullptr;
-    if (tryout_ == nullptr || tryout_->Audio() == nullptr || host == nullptr) {
+    if (tryout_ == nullptr || tryout_->AnyAudio() == nullptr || host == nullptr) {
         return Result<void>::Success();
     }
 
@@ -336,7 +336,7 @@ void EditorControlMixes::DeactivateAll() noexcept {
 bool EditorControlMixes::IsActive(AssetId mix) const noexcept {
     const uint64 key = AudioObjectKey(mix);
     const AudioEngineSubsystem* preview = player_ != nullptr ? player_->Audio() : nullptr;
-    const AudioEngineSubsystem* tryout = tryout_ != nullptr ? tryout_->Audio() : nullptr;
+    const AudioEngineSubsystem* tryout = tryout_ != nullptr ? tryout_->AnyAudio() : nullptr;
     return (preview != nullptr && preview->IsControlMixActive(key)) ||
            (tryout != nullptr && tryout->IsControlMixActive(key));
 }

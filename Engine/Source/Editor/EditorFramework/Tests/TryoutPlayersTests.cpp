@@ -3,6 +3,7 @@
 #include "TryoutWindowTestSupport.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
@@ -464,8 +465,8 @@ struct PlayersWindows final : ui::UiWindowSetListener {
 
 } // namespace
 
-// 둘째부터는 설정의 플레이어 크기로 옆에 창을 연다. 옮긴 자리는 다음 시작까지 기억한다. 주
-// 플레이어가 viewport에서 돌면 주 창을 앞으로 가져오지 않는다(새 창이 가려진다).
+// 둘째부터는 설정의 플레이어 크기로 옆에 창을 연다. 옮긴 자리는 다음 시작까지 기억한다. 에디터의 주
+// 창은 앞으로 가져오지 않는다(새 창이 가려진다).
 TEST(TryoutPlayers_OpensWindowsBeside) {
     PlayersRig rig;
     REQUIRE(rig.ready && rig.Start(3));
@@ -481,7 +482,7 @@ TEST(TryoutPlayers_OpensWindowsBeside) {
     REQUIRE(rig.players.At(1).Window().IsOpen() && rig.players.At(2).Window().IsOpen());
     REQUIRE(bench.Frames(6));
     CHECK(rig.players.At(1).Window().IsShown() && rig.players.At(2).Window().IsShown());
-    CHECK(bench.records[1].shows == 1 && bench.records[2].shows == 1 && bench.primary.shows == 0);
+    CHECK(bench.records[1].shows == 1 && bench.records[2].shows == 2 && bench.primary.shows == 0);
     const Optional<editor::TryoutWindowPlacement> first =
         rig.players.At(1).Window().RequestedPlacement();
     const Optional<editor::TryoutWindowPlacement> next =
@@ -512,7 +513,7 @@ TEST(TryoutPlayers_OpensWindowsBeside) {
     CHECK(beside->position.x >= again->position.x + 500);
 }
 
-// 주 플레이어도 새 창에서 돌면 그 창이 앞으로 온다. 어느 창이든 닫으면 모두 끝난다.
+// 마지막 플레이어의 창이 앞으로 온다. 어느 창이든 닫으면 모두 끝난다.
 TEST(TryoutPlayers_ClosingAWindowEndsAll) {
     PlayersRig rig;
     REQUIRE(rig.ready && rig.Start(3));
@@ -524,14 +525,44 @@ TEST(TryoutPlayers_ClosingAWindowEndsAll) {
 
     REQUIRE(rig.Start(3, &bench.windows, true));
     REQUIRE(bench.Frames(6));
-    CHECK(bench.records[0].shows == 2 && bench.records[1].shows == 1 &&
-          bench.records[2].shows == 1 && bench.primary.shows == 0);
+    CHECK(bench.records[0].shows == 1 && bench.records[1].shows == 1 &&
+          bench.records[2].shows == 2 && bench.primary.shows == 0);
 
     bench.records[1].closeRequested = true;
     REQUIRE(bench.Frames(3));
     CHECK(!rig.players.HasSession());
     CHECK(bench.records[0].destroyed && bench.records[1].destroyed && bench.records[2].destroyed);
     CHECK(bench.windows.Primary() != nullptr);
+}
+
+// Game Gets Mouse Control이면 마지막 플레이어만 키보드를 받는다. 주 플레이어가 새 창에서 돌아도,
+// viewport에서 돌아도 그렇다(UE GiveFocusToLastClientPIEViewport).
+TEST(TryoutPlayers_StartFocusesTheLastGame) {
+    PlayersRig rig;
+    REQUIRE(rig.ready && rig.Start(3));
+    rig.players.Finish();
+    PlayersWindows bench(rig);
+    for (int32 index = 0; index < 3; ++index) {
+        bench.FakeWindow(index);
+    }
+
+    const auto focused = [&rig](int32 index) noexcept {
+        return rig.players.At(index).Screen()->Input().IsFocused();
+    };
+    for (const bool firstInWindow : {true, false}) {
+        rig.play.gameGetsMouseControl = true;
+        REQUIRE(rig.Start(3, &bench.windows, firstInWindow));
+        REQUIRE(bench.Frames(8));
+        CHECK(!focused(0) && !focused(1) && focused(2));
+        rig.players.RequestStop();
+        REQUIRE(bench.Frames(3));
+        REQUIRE(!rig.players.HasSession());
+    }
+
+    rig.play.gameGetsMouseControl = false;
+    REQUIRE(rig.Start(3, &bench.windows, true));
+    REQUIRE(bench.Frames(8));
+    CHECK(!focused(0) && !focused(1) && !focused(2));
 }
 
 // 설정을 켜면 게임패드는 초점이 있는 게임의 다음 게임이 받는다. 끄면 초점이 있는 게임이 받는다.

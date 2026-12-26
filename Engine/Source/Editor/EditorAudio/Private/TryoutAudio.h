@@ -63,6 +63,10 @@ public:
         return games_[0].audio;
     }
 
+    // 소리를 내는 첫 게임의 오디오 엔진이다(하나도 없으면 null). 주 플레이어의 것을 만들지 못했어도
+    // 나머지 게임에는 소리가 있을 수 있다.
+    AudioEngineSubsystem* AnyAudio() const noexcept;
+
     // engine에 넣은 오디오 엔진이다(이 확장의 게임이 아니거나 만들지 못했으면 null).
     AudioEngineSubsystem* AudioOf(const Engine& engine) const noexcept;
 

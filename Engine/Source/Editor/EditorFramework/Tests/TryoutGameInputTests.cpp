@@ -319,11 +319,11 @@ TEST(TryoutGameInput_GivesInputOnlyToAFocusedView) {
 
 // 게임패드는 초점을 따르거나, 초점과 상관없이 받거나, 받지 않는다(Docs/Design/RocksStrata 55.4절
 // 7). 받지 않게 되면 누르던 단추를 놓고 진동을 끈다.
-TEST(TryoutGameInput_TakesGamepadsAsRouted) {
+void CheckRoutedGamepads(bool gameUi) noexcept {
     using input::GamepadButton;
     PadRecord pad;
     InputRig rig;
-    REQUIRE(rig.Start(false));
+    REQUIRE(rig.Start(gameUi));
     auto probe = UniquePtr<PadProbe>::TryMake(rig.env.allocator, pad);
     REQUIRE(probe);
     REQUIRE(rig.Input().SetGamepadSource(UniquePtr<platform::GamepadBackend>(Move(probe.Value()))));
@@ -364,6 +364,12 @@ TEST(TryoutGameInput_TakesGamepadsAsRouted) {
     rig.Input().SetGamepads(TryoutGamepads::WithFocus);
     REQUIRE(rig.Frame());
     CHECK(!isDown());
+}
+
+TEST(TryoutGameInput_TakesGamepadsAsRouted) {
+    CheckRoutedGamepads(false);
+    // 게임 UI가 걸러도 같다.
+    CheckRoutedGamepads(true);
 }
 
 TEST(TryoutGameInput_HoldsTheMouseUntilTheLastButtonIsReleased) {

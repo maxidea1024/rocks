@@ -55,6 +55,8 @@ TryoutPlayerStart TryoutPlayers::StartOf(const TryoutPlayersStart& start, int32 
     one.sessionId = nextSessionId_++;
     one.mapName = first.mapName;
     one.play = first.play;
+    // 여럿이면 마지막 플레이어가 창이 모두 열린 뒤에 받는다(ActivateLast).
+    one.play.gameGetsMouseControl = first.play.gameGetsMouseControl && start.count < 2;
     one.fixedFrameDeltaSeconds = first.fixedFrameDeltaSeconds;
     one.commands = first.commands;
     one.screen = first.screen;
@@ -77,8 +79,6 @@ TryoutPlayerStart TryoutPlayers::StartOf(const TryoutPlayersStart& start, int32 
     one.screen.viewports = nullptr;
     one.besidePrevious = true;
     one.previousWindow = previous;
-    // 시작할 때 키보드는 주 플레이어가 받는다.
-    one.play.gameGetsMouseControl = false;
     one.play.centerNewWindow = false;
     one.play.newWindowWidth = first.play.playerWindowWidth;
     one.play.newWindowHeight = first.play.playerWindowHeight;
@@ -134,8 +134,10 @@ Result<void> TryoutPlayers::Start(TryoutPlayersStart&& start, TryoutLevelBody&& 
         return started;
     }
 
-    if (count > 1 && primary_.Window().IsOpen()) {
+    if (count > 1) {
         activating_ = start.windows;
+        raisedLast_ = false;
+        focusesLast_ = start.first.play.gameGetsMouseControl;
     }
 
     return started;
@@ -174,7 +176,15 @@ void TryoutPlayers::RouteGamepads() noexcept {
         }
     }
 
-    const int32 next = focused < 0 ? -1 : (focused + 1) % count_;
+    int32 next = -1;
+    for (int32 step = 1; step < count_ && focused >= 0 && next < 0; ++step) {
+        // 조종을 놓은 게임은 입력을 쓰지 않는다.
+        const int32 index = (focused + step) % count_;
+        if (At(index).IsRunning() && !At(index).IsEjected()) {
+            next = index;
+        }
+    }
+
     // 받지 않을 게임이 먼저 진동을 끈다.
     for (int32 index = 0; index < count_; ++index) {
         if (TryoutGameScreen* const screen = At(index).Screen();
@@ -197,10 +207,10 @@ void TryoutPlayers::Step() noexcept {
         At(index).Step();
     }
 
-    ActivatePrimary();
+    ActivateLast();
 }
 
-void TryoutPlayers::ActivatePrimary() noexcept {
+void TryoutPlayers::ActivateLast() noexcept {
     if (activating_ == nullptr) {
         return;
     }
@@ -211,10 +221,21 @@ void TryoutPlayers::ActivatePrimary() noexcept {
         }
     }
 
-    ui::UiWindowSet& windows = *activating_;
+    TryoutPlayer& last = At(count_ - 1);
+    if (!raisedLast_) {
+        raisedLast_ = true;
+        if (last.Window().IsOpen() && !activating_->AreWindowsHidden()) {
+            last.Window().Window()->NativeWindow().ShowAndActivate();
+        }
+
+        // 창이 앞뒤로 바뀐 알림은 다음 프레임이 되기 전에 처리된다. 지금 준 초점은 그 알림이 지울
+        // 수 있다.
+        return;
+    }
+
     activating_ = nullptr;
-    if (primary_.Window().IsOpen() && !windows.AreWindowsHidden()) {
-        primary_.Window().Window()->NativeWindow().ShowAndActivate();
+    if (TryoutGameScreen* const screen = last.Screen(); screen != nullptr && focusesLast_) {
+        screen->Input().FocusGameWhenShown();
     }
 }
 

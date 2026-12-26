@@ -157,7 +157,7 @@ void OutlinerView::FillWorldChoices(ui::MenuBuilder& menu) noexcept {
 
     for (usize player = 0; player < view->TryoutCount(); ++player) {
         if (const World* world = view->TryoutSourceAt(player).GetWorld(); world != nullptr) {
-            add(MakeTryoutWorldLabel(*view, player, Text::FromValue(world->Name())),
+            add(MakeTryoutWorldLabel(view->PlayerCount(), player, Text::FromValue(world->Name())),
                 ChooseWorldToolTipText, EditorWorldChoice::Tryout, player);
         }
     }

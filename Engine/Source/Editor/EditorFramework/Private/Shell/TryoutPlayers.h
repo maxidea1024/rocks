@@ -122,12 +122,12 @@ private:
     TryoutPlayerStart StartOf(const TryoutPlayersStart& start, int32 index,
                               const Optional<TryoutWindowPlacement>& previous) noexcept;
     // 게임패드를 받을 게임을 정한다(55.4절 7 — UE UGameViewportClient의 GetNextPIEViewport). 설정을
-    // 켰으면 초점이 있는 게임의 다음 게임이다. 그 밖에는 초점이 있는 게임이다.
+    // 켰으면 초점이 있는 게임의 다음 게임이다(조종을 놓은 게임은 건너뛴다). 그 밖에는 초점이 있는
+    // 게임이다.
     void RouteGamepads() noexcept;
-    // 새 창을 모두 보인 다음 주 플레이어의 새 창을 앞으로 가져온다. 주 플레이어가 레벨 viewport에서
-    // 돌면 마지막에 연 창을 그대로 둔다. 주 창을 앞으로 가져오면 새 창이 모두 가려진다(UE
-    // GiveFocusToLastClientPIEViewport).
-    void ActivatePrimary() noexcept;
+    // 새 창을 모두 보인 다음 마지막 플레이어의 창을 앞으로 가져오고, Game Gets Mouse Control이면 그
+    // 게임에 키보드를 준다(UE GiveFocusToLastClientPIEViewport).
+    void ActivateLast() noexcept;
 
     Allocator& allocator_;
     TryoutPlayerServices services_;
@@ -141,8 +141,11 @@ private:
     uint32 nextSessionId_ = 1;
     // 게임패드를 다음 게임에 준다(TryoutPlaySettings::routeGamepadToSecondPlayer).
     bool routesGamepads_ = false;
-    // 주 플레이어의 새 창을 앞으로 가져올 집합이다. 가져왔거나 할 일이 없으면 null이다.
+    // 마지막 플레이어의 창을 앞으로 가져올 집합이다. 다 했거나 할 일이 없으면 null이다.
     ui::UiWindowSet* activating_ = nullptr;
+    // 그 창을 이미 앞으로 가져왔다. 초점은 다음 프레임에 준다.
+    bool raisedLast_ = false;
+    bool focusesLast_ = false;
 };
 
 } // namespace rocks::editor

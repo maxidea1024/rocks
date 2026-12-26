@@ -71,6 +71,16 @@ AudioEngineSubsystem* TryoutAudio::AudioOf(const Engine& engine) const noexcept 
     return nullptr;
 }
 
+AudioEngineSubsystem* TryoutAudio::AnyAudio() const noexcept {
+    for (const Game& game : games_) {
+        if (game.audio != nullptr) {
+            return game.audio;
+        }
+    }
+
+    return nullptr;
+}
+
 void TryoutAudio::SetForeground(bool foreground) noexcept {
     foreground_ = foreground;
     for (const Game& game : games_) {
@@ -87,7 +97,7 @@ Result<void> TryoutAudio::SetVolume(float volume, bool muted) noexcept {
     }
 
     ShellTryoutHost* host = extensions_ != nullptr ? extensions_->Tryout() : nullptr;
-    if (Audio() == nullptr || host == nullptr) {
+    if (AnyAudio() == nullptr || host == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 

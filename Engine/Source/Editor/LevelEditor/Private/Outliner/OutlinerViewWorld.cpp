@@ -45,13 +45,13 @@ void OutlinerView::LevelName(String& out) const noexcept {
 
 Text OutlinerView::WorldLabelText() const noexcept {
     const Text level = Text::FromValue(model_.WorldLabel());
-    return ShowsTryout() ? MakeTryoutWorldLabel(*worldView_, worldView_->ShownPlayer(), level)
-                         : Text::Format(OutlinerWorldLabelText, {{"Level", level.Clone()}});
+    return ShowsTryout()
+               ? MakeTryoutWorldLabel(worldView_->PlayerCount(), worldView_->ShownPlayer(), level)
+               : Text::Format(OutlinerWorldLabelText, {{"Level", level.Clone()}});
 }
 
-Text OutlinerView::MakeTryoutWorldLabel(const EditorWorldView& view, usize player,
-                                        const Text& level) noexcept {
-    if (view.OpenTryoutCount() < 2) {
+Text MakeTryoutWorldLabel(usize players, usize player, const Text& level) noexcept {
+    if (players < 2) {
         return Text::Format(OutlinerTryoutWorldLabelText, {{"Level", level.Clone()}});
     }
 

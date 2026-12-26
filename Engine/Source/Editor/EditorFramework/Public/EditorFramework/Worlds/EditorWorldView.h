@@ -79,8 +79,16 @@ public:
         return player == 0 ? tryout_ : *others_[player - 1];
     }
 
-    // 지금 World가 있는 게임의 수다.
-    usize OpenTryoutCount() const noexcept;
+    // 이번 Tryout에서 함께 도는 플레이어의 수다. 둘 이상이면 World의 글에 번호를 붙인다. 맵을
+    // 옮기는 게임이 있어도 그대로다.
+    usize PlayerCount() const noexcept {
+        return playerCount_;
+    }
+
+    // 셸이 Tryout을 시작할 때 정한다(ShellTryout).
+    void SetPlayerCount(usize count) noexcept {
+        playerCount_ = count;
+    }
 
     bool IsOpen() const noexcept override {
         return current_->IsOpen();
@@ -138,6 +146,7 @@ private:
     uint64 generation_ = 0;
     EditorWorldChoice choice_ = EditorWorldChoice::Auto;
     usize chosenPlayer_ = 0;
+    usize playerCount_ = 1;
     // 지금 소스가 World를 놓는다고 이미 알렸다(OnWorldReleasing부터 OnWorldChanged까지).
     bool releasing_ = false;
     bool initialized_ = false;

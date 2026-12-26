@@ -263,6 +263,18 @@ TEST(ShellSparksReload_TryoutSession) {
     CHECK(notices.key == "Shell.Tryout.SparksRestart");
     CHECK(notices.Detail() == "the Sparks program has no modules");
 
+    // 세션이 적용한 결과는 관찰자가 그 플레이어의 칸에 넣는다. 바뀐 모듈이 없으면 알리지 않는다.
+    auto scripts = session.FindEngineSubsystem<ScriptGameSubsystem>();
+    REQUIRE(scripts);
+    reload.OnSessionStarted(2, session, true);
+    REQUIRE(scripts.Value()->Session().RequestReload({}, sparks::VmReloadExecutions::Cancel));
+    CHECK(!reload.HasPendingResult());
+    REQUIRE(session.Step());
+    CHECK(reload.HasPendingResult());
+    reload.Flush();
+    CHECK(!reload.HasPendingResult() && notices.count == 2);
+    reload.OnSessionStarted(0, session, true);
+
     REQUIRE(RewriteReloadProgram(program, BrokenSparksProgram));
     compiled();
     CHECK(notices.count == 3);

@@ -83,15 +83,6 @@ usize EditorWorldView::ShownPlayer() const noexcept {
     return 0;
 }
 
-usize EditorWorldView::OpenTryoutCount() const noexcept {
-    usize count = 0;
-    for (usize player = 0; player < TryoutCount(); ++player) {
-        count += TryoutSourceAt(player).IsOpen() ? 1 : 0;
-    }
-
-    return count;
-}
-
 void EditorWorldView::Choose(EditorWorldChoice choice, usize player) noexcept {
     if (choice == EditorWorldChoice::Tryout) {
         if (player >= TryoutCount() || !TryoutSourceAt(player).IsOpen()) {
@@ -150,8 +141,10 @@ void EditorWorldView::OnWorldReleasing(EditorWorldSource& source) noexcept {
 }
 
 void EditorWorldView::OnWorldChanged(EditorWorldSource& source) noexcept {
-    // 고정한 Tryout이 끝나면 다음 Tryout은 저절로 보인다(UE는 고른 World가 사라지면 Auto다).
-    if (choice_ == EditorWorldChoice::Tryout && !TryoutSourceAt(chosenPlayer_).IsOpen()) {
+    // 고정한 Tryout이 끝나면 다음 Tryout은 저절로 보인다(UE는 고른 World가 사라지면 Auto다). 다른
+    // 게임의 알림에는 풀지 않는다. 고른 게임이 다음 맵으로 옮겨 가는 사이일 수 있다.
+    if (choice_ == EditorWorldChoice::Tryout && &source == &TryoutSourceAt(chosenPlayer_) &&
+        !source.IsOpen()) {
         choice_ = EditorWorldChoice::Auto;
     }
 

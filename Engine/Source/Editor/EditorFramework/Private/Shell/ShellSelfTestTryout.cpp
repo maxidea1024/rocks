@@ -1064,6 +1064,13 @@ void CheckTryoutPlayers(Allocator& allocator, ui::UiWindowSet& windows, ShellTry
                    "the window of each Tryout player is captured");
         }
 
+        const EditorWorldView& view = tryout.PanelWorld();
+        bool listed = view.PlayerCount() == TryoutSeveralPlayers;
+        for (int32 index = 0; listed && index < players.Count(); ++index) {
+            listed = view.TryoutSourceAt(static_cast<usize>(index)).IsOpen();
+        }
+
+        expect(listed, "the panels can show the world of each Tryout player");
         const Optional<TryoutWindowPlacement> second = players.At(1).Window().RequestedPlacement();
         const Optional<TryoutWindowPlacement> third = players.At(2).Window().RequestedPlacement();
         const auto apart = [](const TryoutWindowPlacement& a,

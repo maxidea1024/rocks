@@ -167,7 +167,9 @@ TEST(EditorAudio_TryoutAudioSolosTheFirstPlayer) {
     REQUIRE(settings.config->AddAssignment(config::ConfigLayer::Console, "test",
                                            "Editor.Tryout.soloAudioInFirstPlayer", "true"));
     REQUIRE(settings.config->Sync());
+    CHECK(tryout.AnyAudio() == nullptr);
     REQUIRE(games.Start(extensions) && games.StartSecond(extensions));
+    CHECK(tryout.AnyAudio() == games.Audio());
     CHECK(games.Audio()->TransientMasterVolume() == 1.0f);
     CHECK(games.SecondAudio()->TransientMasterVolume() == 0.0f);
     REQUIRE(tryout.SetVolume(0.5f, false));

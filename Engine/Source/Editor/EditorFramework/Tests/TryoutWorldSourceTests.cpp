@@ -571,13 +571,13 @@ TEST(EditorWorldView_ChoosesAmongPlayers) {
     REQUIRE(view.AddTryout(second));
     CHECK(view.AddTryout(second).Error() == ErrorCode::AlreadyExists);
     CHECK(view.AddTryout(fixture.source).Error() == ErrorCode::AlreadyExists);
-    CHECK(view.TryoutCount() == 2 && view.OpenTryoutCount() == 0);
+    CHECK(view.TryoutCount() == 2);
 
     // 둘째 게임만 돌면 저절로 보이지 않는다.
     second.Follow(other.world.Get());
-    CHECK(!view.ShowsTryout() && view.OpenTryoutCount() == 1 && ears.changed == 0);
+    CHECK(!view.ShowsTryout() && ears.changed == 0);
     fixture.source.Follow(fixture.game.world.Get());
-    CHECK(view.ShowsTryout() && view.ShownPlayer() == 0 && view.OpenTryoutCount() == 2);
+    CHECK(view.ShowsTryout() && view.ShownPlayer() == 0);
 
     ears.Reset();
     view.Choose(EditorWorldChoice::Tryout, 2);
@@ -599,6 +599,40 @@ TEST(EditorWorldView_ChoosesAmongPlayers) {
     CHECK(view.Choice() == EditorWorldChoice::Auto && view.ShownPlayer() == 0);
     CHECK(view.GetWorld() == fixture.game.world.Get() && ears.changed == 1);
     view.RemoveListener(ears);
+}
+
+// 고른 게임이 맵을 옮기는 사이에 다른 게임이 알려도 고른 것을 지킨다.
+TEST(EditorWorldView_KeepsThePlayerThatChangesMaps) {
+    SourceFixture fixture;
+    REQUIRE(fixture.ready);
+    SourceWorld edit(fixture.allocator, fixture.types, 2, WorldKind::Editor);
+    SourceWorld other(fixture.allocator, fixture.types, 3, WorldKind::Tryout);
+    SourceWorld nextMap(fixture.allocator, fixture.types, 4, WorldKind::Tryout);
+    SourceWorld otherNextMap(fixture.allocator, fixture.types, 5, WorldKind::Tryout);
+    REQUIRE(edit.Start() && other.Start() && nextMap.Start() && otherNextMap.Start());
+    SourceGate editGate;
+    SourceGate otherGate;
+    TryoutWorldSource levels(fixture.allocator, editGate);
+    TryoutWorldSource second(fixture.allocator, otherGate);
+    levels.Follow(edit.world.Get());
+    EditorWorldView view(fixture.allocator, levels, fixture.source);
+    REQUIRE(view.Initialize());
+    REQUIRE(view.AddTryout(second));
+    fixture.source.Follow(fixture.game.world.Get());
+    second.Follow(other.world.Get());
+    view.Choose(EditorWorldChoice::Tryout, 1);
+
+    second.Release(*other.world);
+    fixture.source.Release(*fixture.game.world);
+    fixture.source.Follow(nextMap.world.Get());
+    CHECK(view.Choice() == EditorWorldChoice::Tryout && view.ShownPlayer() == 1);
+    second.Follow(otherNextMap.world.Get());
+    CHECK(view.Choice() == EditorWorldChoice::Tryout &&
+          view.GetWorld() == otherNextMap.world.Get());
+
+    // 고른 게임이 끝나면 푼다.
+    second.Follow(nullptr);
+    CHECK(view.Choice() == EditorWorldChoice::Auto && view.ShownPlayer() == 0);
 }
 
 } // namespace tryout_world_source_tests_file

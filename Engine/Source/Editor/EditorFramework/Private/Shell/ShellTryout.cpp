@@ -618,9 +618,8 @@ void ShellTryout::Tick() noexcept {
 }
 
 void ShellTryout::TickSession() noexcept {
-    // 저장 compile 결과 반영과 적용 결과 알림이다(32.98절 c-D2·c-D3 — RunFrame 밖, Play 앞).
+    // 저장 compile 결과 반영이다(32.98절 c-D2 — RunFrame 밖, Play 앞).
     ApplySparksCompile();
-    sparksReload_.Flush();
     TickPlayRequest();
     if (!HasSession()) {
         // 게임이 없는 프레임은 셸이 백그라운드 결과를 적용한다. Play가 기다리는 동안도 그렇다.
@@ -629,12 +628,17 @@ void ShellTryout::TickSession() noexcept {
     }
 
     players_.Step();
-    if (!HasSession()) {
-        ForgetSession();
-        // 재시작은 세션을 놓은 다음 Tick에 Play다(c-D4).
-        if (playRequests_.TakeRestart()) {
-            RequestPlay(simulate_);
-        }
+    if (HasSession()) {
+        // 적용 결과 알림이다(c-D3). 반영하자마자 거절한 게임과 이번 프레임 끝에 적용한 게임을 알림
+        // 하나로 모은다(Docs/Design/RocksStrata 55.4절 9).
+        sparksReload_.Flush();
+        return;
+    }
+
+    ForgetSession();
+    // 재시작은 세션을 놓은 다음 Tick에 Play다(c-D4).
+    if (playRequests_.TakeRestart()) {
+        RequestPlay(simulate_);
     }
 }
 
@@ -797,6 +801,7 @@ void ShellTryout::StartSession() noexcept {
 }
 
 void ShellTryout::ShowPlayersInPanels() noexcept {
+    panelWorld_.SetPlayerCount(static_cast<usize>(players_.Count()));
     // 플레이어 객체는 한 번 만들면 남으므로 이미 더한 것은 건너뛴다.
     for (int32 index = static_cast<int32>(panelWorld_.TryoutCount()); index < players_.Count();
          ++index) {
