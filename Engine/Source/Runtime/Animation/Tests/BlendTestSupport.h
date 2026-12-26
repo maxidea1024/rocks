@@ -29,6 +29,10 @@ struct BlendScene : CompositionScene {
         return ValidateAnimationBlend(registry, registry.OwnerAccess(), *Blend(), failure);
     }
 
+    Result<void> CollectBlend(Array<AnimationBlendDiagnostic>& issues) noexcept {
+        return CollectAnimationBlendIssues(registry, registry.OwnerAccess(), *Blend(), issues);
+    }
+
     static AnimationBlendSample Sample(uint32 clip, float x, float y) noexcept {
         AnimationBlendSample sample;
         sample.clip = clip;

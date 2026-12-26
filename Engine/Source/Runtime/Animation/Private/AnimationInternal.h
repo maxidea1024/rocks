@@ -91,6 +91,26 @@ inline Result<void> ClipInvalid(ClipDiagnostic* failure, ClipIssue issue,
                     issue, index, related);
 }
 
+// handle이 가리키는 에셋이다. 포인터는 borrow가 살아 있는 동안만 쓴다. 오류: 빈 handle
+// InvalidArgument, 풀리지 않으면 Resolve의 오류.
+template <class T>
+Result<const T*> ResolveAsset(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              ObjectHandle handle, Borrow<T>& borrow) noexcept {
+    if (handle.IsNull()) {
+        return Result<const T*>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto borrowed = registry.Resolve<T>(access, handle);
+    if (!borrowed) {
+        return Result<const T*>::Failure(borrowed.Error());
+    }
+
+    borrow = Move(borrowed.Value());
+    auto value = borrow.Get();
+    return value ? Result<const T*>::Success(value.Value())
+                 : Result<const T*>::Failure(value.Error());
+}
+
 // 가산 클립의 기준 클립이 skeleton을 쓰는지다. 기준 클립이 비어 있으면 참이다(평가가 유효하지
 // 않다고 알리므로 막지 않는다). 오류: 기준 클립이 풀리지 않으면 Resolve의 오류.
 Result<bool> HasMatchingBaseClip(ObjectRegistry& registry, const ObjectAccessContext& access,

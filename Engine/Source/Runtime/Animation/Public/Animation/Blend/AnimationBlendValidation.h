@@ -89,4 +89,29 @@ ValidateAnimationBlend(ObjectRegistry& registry, const ObjectAccessContext& acce
                        const AnimationBlend& blend,
                        AnimationBlendDiagnostic* failure = nullptr) noexcept;
 
+// ValidateAnimationBlend와 같은 규칙을 같은 차례로 보고 문제를 all에 모두 모은다(편집기의 문제 목록
+// — 10.3.5절). all은 먼저 비운다. 첫째는 ValidateAnimationBlend가 알리는 것과 같다. 앞의 문제
+// 때문에 뜻이 없는 검사는 건너뛴다. 예: 축의 범위가 틀리면 표본이 그 범위 안인지는 보지 않는다.
+//
+// 사용 예:
+//   Array<AnimationBlendDiagnostic> issues(allocator);
+//   auto collected = CollectAnimationBlendIssues(registry, access, locomotion, issues);
+//   // collected가 성공이고 issues가 비었으면 재생할 수 있다.
+//
+// 오류: 할당 실패. 이때 all은 비어 있다. 문제가 있는 것은 오류가 아니다. 인자와 스레드는
+// ValidateAnimationBlend와 같다.
+ROCKS_ANIMATION_API Result<void>
+CollectAnimationBlendIssues(ObjectRegistry& registry, const ObjectAccessContext& access,
+                            const AnimationBlend& blend,
+                            Array<AnimationBlendDiagnostic>& all) noexcept;
+
+// 축의 min, max, 폭이 유한하고 min < max인지다.
+ROCKS_ANIMATION_API bool HasUsableAnimationBlendRange(const AnimationBlendAxis& axis) noexcept;
+
+// 두 위치를 같은 자리로 보는지다: 모든 축에서 차이가 AnimationBlendSamePositionTolerance
+// 이하이거나, 범위로 나눈 차이가 AnimationBlendNormalizedTolerance 이하다. 범위가 틀린 축이 있으면
+// 나누지 않은 값만 본다. 비유한 값은 어느 것과도 같지 않다. axes가 비면 거짓이다.
+ROCKS_ANIMATION_API bool IsSameAnimationBlendPosition(Span<const AnimationBlendAxis> axes,
+                                                      Vec2 left, Vec2 right) noexcept;
+
 } // namespace rocks

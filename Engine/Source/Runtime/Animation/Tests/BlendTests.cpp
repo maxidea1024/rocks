@@ -323,6 +323,12 @@ TEST(AnimationBlend_ValidateRejects) {
         CHECK(failure.index == rule.index && failure.related == rule.related);
         // 진단 인자가 없어도 같은 결과다.
         CHECK(!scene.ValidateBlend());
+        // 원인 하나가 문제 여럿으로 보이지 않는다.
+        Array<AnimationBlendDiagnostic> issues(env.allocator);
+        REQUIRE(scene.CollectBlend(issues));
+        REQUIRE(issues.Size() == 1);
+        CHECK(issues[0].issue == rule.issue && issues[0].code == rule.code &&
+              issues[0].index == rule.index && issues[0].related == rule.related);
     }
 }
 
@@ -358,6 +364,179 @@ TEST(AnimationBlend_ValidateUnresolved) {
               failure.error == ErrorCode::Destroyed);
         CHECK(failure.issue == item.issue && failure.index == item.index);
     }
+}
+
+// 모으기: 함께 있는 문제를 규칙의 차례대로 모두 돌려준다. 앞의 내용은 버린다.
+TEST(AnimationBlend_CollectIssues) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready() && RegisterAnimationTypes(env.modules).IsOk());
+    BlendScene scene(env, *env.source);
+    REQUIRE(scene.ready);
+    Array<AnimationBlendDiagnostic> issues(env.allocator);
+    REQUIRE(issues.TryPushBack(AnimationBlendDiagnostic{}));
+    REQUIRE(scene.CollectBlend(issues));
+    CHECK(issues.IsEmpty());
+
+    AnimationBlend& value = *scene.Blend();
+    value.axes[0].gridDivisions = 0;
+    value.axes[0].smoothingTime = -1.0f;
+    value.axes[1].maxSpeed = ClipNaN();
+    scene.Clip(scene.swing)->rateScale = 0.0f;
+    scene.Clip(scene.recover)->additive.type = AdditiveType::LocalSpace;
+    value.samples[1].position.x = MaxSpeed + 1.0f;
+    value.samples[1].rateScale = 0.0f;
+    value.samples[2].position = value.samples[0].position;
+    value.samples[2].singleFrameTime = 2.0f;
+    REQUIRE(value.samples.TryPushBack(BlendScene::Sample(7, 100.0f, 0.0f)));
+    value.diagonal = static_cast<AnimationBlendDiagonal>(AnimationBlendDiagonalCount);
+    value.weightSpeed = -1.0f;
+    value.boneWeightSpeeds[0].speed = ClipNaN();
+    value.boneWeightSpeeds[1].bone = Name{};
+    value.boneProfileSpeed = 1.0f;
+    value.eventMode = static_cast<AnimationBlendEventMode>(AnimationBlendEventModeCount);
+    REQUIRE(scene.CollectBlend(issues));
+    struct Expected {
+        Issue issue;
+        uint32 index = AnimationBlendNoIndex;
+        uint32 related = AnimationBlendNoIndex;
+    };
+
+    constexpr Expected Table[] = {
+        {Issue::AxisGrid, 0},
+        {Issue::AxisSmoothing, 0},
+        {Issue::AxisSmoothing, 1},
+        {Issue::ClipRate, 0},
+        {Issue::ClipAdditiveType, 1},
+        {Issue::SamplePosition, 1},
+        {Issue::SampleRate, 1},
+        {Issue::DuplicatePosition, 2, 0},
+        {Issue::SampleFrameTime, 2},
+        {Issue::SampleClip, 3},
+        {Issue::Diagonal},
+        {Issue::WeightSpeed},
+        {Issue::BoneWeightSpeed, 0},
+        {Issue::BoneWeightSpeed, 1},
+        {Issue::BoneProfileSpeed},
+        {Issue::EventMode},
+    };
+
+    usize at = 0;
+    for (const Expected& expected : Table) {
+        REQUIRE(at < issues.Size());
+        const AnimationBlendDiagnostic& found = issues[at++];
+        CHECK(StringView(AnimationBlendIssueName(found.issue)) ==
+              StringView(AnimationBlendIssueName(expected.issue)));
+        CHECK(found.index == expected.index && found.related == expected.related);
+    }
+
+    CHECK(at == issues.Size());
+}
+
+// 모으기: 앞의 문제 때문에 뜻이 없는 검사는 하지 않는다.
+TEST(AnimationBlend_CollectSkipsDependentIssues) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready() && RegisterAnimationTypes(env.modules).IsOk());
+    BlendScene scene(env, *env.source);
+    REQUIRE(scene.ready);
+    AnimationBlend& value = *scene.Blend();
+    Array<AnimationBlendDiagnostic> issues(env.allocator);
+
+    // 범위가 틀린 축에서는 밖에 있다고 하지 않는다. 유한하지 않은 값과 같은 자리는 알린다. 다른
+    // 축은 그대로 본다.
+    value.axes[0].min = ClipInfinity();
+    value.samples[0].position = Vec2(9000.0f, 0.0f);
+    value.samples[1].position = Vec2(0.0f, MaxAngle + 1.0f);
+    value.samples[2].position = Vec2(ClipNaN(), 0.0f);
+    REQUIRE(value.samples.TryPushBack(BlendScene::Sample(0, 9000.0f, 0.0f)));
+    REQUIRE(value.samples.TryPushBack(BlendScene::Sample(0, 9000.001f, 0.0f)));
+    REQUIRE(scene.CollectBlend(issues));
+    REQUIRE(issues.Size() == 4);
+    CHECK(issues[0].issue == Issue::AxisRange && issues[0].index == 0);
+    CHECK(issues[1].issue == Issue::SamplePosition && issues[1].index == 1);
+    CHECK(issues[2].issue == Issue::SamplePosition && issues[2].index == 2);
+    CHECK(issues[3].issue == Issue::DuplicatePosition && issues[3].index == 3 &&
+          issues[3].related == 0);
+
+    // 축의 수가 틀리면 위치와 속도를 맞출 축을 보지 않는다. 열거 밖의 값은 알린다.
+    value.axes.Clear();
+    REQUIRE(scene.CollectBlend(issues));
+    REQUIRE(issues.Size() == 1);
+    CHECK(issues[0].issue == Issue::AxisCount);
+    value.rateAxis = static_cast<AnimationBlendRateAxis>(AnimationBlendRateAxisCount);
+    REQUIRE(scene.CollectBlend(issues));
+    REQUIRE(issues.Size() == 2);
+    CHECK(issues[1].issue == Issue::RateAxis);
+
+    // 클립을 읽지 못하면 그 길이와 비교하지 않는다. 유한하지 않은 시간은 틀리다. 스켈레톤이 없으면
+    // 프로필을 찾지 않는다.
+    value.rateAxis = AnimationBlendRateAxis::None;
+    value.samples[1].useSingleFrame = true;
+    value.samples[1].singleFrameTime = 100.0f;
+    value.boneWeightSpeeds.Clear();
+    value.boneProfile = scene.N("Nowhere");
+    REQUIRE(env.source->Discard(env.source->OwnerAccess(), scene.recover.package));
+    REQUIRE(scene.SetSkeleton(scene.blend.object, &value, ObjectHandle{}));
+    REQUIRE(scene.CollectBlend(issues));
+    REQUIRE(issues.Size() == 3);
+    CHECK(issues[0].issue == Issue::MissingSkeleton && issues[1].issue == Issue::AxisCount &&
+          issues[2].issue == Issue::MissingClip && issues[2].error == ErrorCode::Destroyed);
+    value.samples[1].singleFrameTime = ClipInfinity();
+    REQUIRE(scene.CollectBlend(issues));
+    REQUIRE(issues.Size() == 4);
+    CHECK(issues[3].issue == Issue::SampleFrameTime && issues[3].index == 1);
+}
+
+// 같은 자리: 값으로 가깝거나 범위로 나눠 가까우면 같다. 두 축이 다른 기준으로 가까운 것은 같지
+// 않다.
+TEST(AnimationBlend_SamePosition) {
+    AnimationBlendAxis axes[2];
+    axes[0].max = 600.0f;
+    axes[1].max = 1.0f;
+    const Span<const AnimationBlendAxis> both(axes);
+    const Vec2 origin(0.0f, 0.0f);
+    CHECK(IsSameAnimationBlendPosition(both, origin, Vec2(0.0001f, -0.0001f)));
+    CHECK(IsSameAnimationBlendPosition(both, Vec2(0.005f, 0.0f), origin));
+    CHECK(!IsSameAnimationBlendPosition(both, origin, Vec2(0.007f, 0.0f)));
+    CHECK(!IsSameAnimationBlendPosition(both, origin, Vec2(0.005f, 0.00005f)));
+    CHECK(!IsSameAnimationBlendPosition(both, origin, Vec2(ClipNaN(), 0.0f)));
+    // 축이 하나면 y는 보지 않는다.
+    CHECK(IsSameAnimationBlendPosition(both.Slice(0, 1), origin, Vec2(0.0f, 1.0f)));
+    CHECK(!IsSameAnimationBlendPosition(both.Slice(0, 0), origin, origin));
+    // 범위가 틀리면 나누지 않은 값만 본다.
+    axes[0].max = ClipInfinity();
+    CHECK(!HasUsableAnimationBlendRange(axes[0]) && HasUsableAnimationBlendRange(axes[1]));
+    CHECK(!IsSameAnimationBlendPosition(both, origin, Vec2(0.005f, 0.0f)));
+    CHECK(IsSameAnimationBlendPosition(both, origin, Vec2(0.0001f, 0.0f)));
+}
+
+// 모으기의 할당 실패: 그 오류이고 목록은 비어 있다.
+TEST(AnimationBlend_CollectAllocationFailures) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready() && RegisterAnimationTypes(env.modules).IsOk());
+    test::NFailAllocator failing(env.allocator);
+    auto registry = MakeRegistry(env, failing, &env.names);
+    REQUIRE(registry);
+    BlendScene scene(env, *registry.Value());
+    REQUIRE(scene.ready);
+    scene.Blend()->axes[1].gridDivisions = 0;
+    scene.Blend()->weightSpeed = -1.0f;
+    uint32 failures = 0;
+    for (uint64 attempt = 1;; ++attempt) {
+        Array<AnimationBlendDiagnostic> issues(failing);
+        failing.FailOnAttempt(attempt);
+        auto collected = scene.CollectBlend(issues);
+        failing.DisableFailure();
+        if (collected) {
+            CHECK(issues.Size() == 2 && issues[1].issue == Issue::WeightSpeed);
+            break;
+        }
+
+        REQUIRE(collected.Error() == ErrorCode::OutOfMemory && issues.IsEmpty());
+        ++failures;
+    }
+
+    // 클립 표와 결과 목록이다.
+    CHECK(failures >= 2);
 }
 
 // 검증의 할당 실패: 모든 할당 위치에서 그 오류이고 진단 코드와 규칙은 None이다.
