@@ -8,7 +8,7 @@
 #include <Inspector/InspectorLayoutBuilder.h>
 
 #include "Paint/ClothPaintMode.h"
-#include "Paint/ClothPaintServices.h"
+#include "../MeshSettingsServices.h"
 
 namespace rocks::config {
 
@@ -51,7 +51,7 @@ public:
         ShellExtensions* extensions = nullptr;
         AssetEditorWindow* window = nullptr;
         const EditorCommands* commands = nullptr;
-        ClothPaintServices paint{};
+        MeshSettingsServices paint{};
         config::ConfigContext* settings = nullptr;
     };
 

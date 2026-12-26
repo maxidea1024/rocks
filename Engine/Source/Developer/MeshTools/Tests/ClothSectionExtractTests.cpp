@@ -200,6 +200,35 @@ TEST(ClothSectionExtract_WeldMatchesReference) {
     }
 }
 
+// 정점 색: 원본에 색이 없으면 흰색이고, 있으면 대표 렌더 정점의 색을 sRGB byte로 바꾼 값이다.
+TEST(ClothSectionExtract_Colors) {
+    ExtractScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(Quad(scene, 0.0f) && scene.Vertex(Vec3(10, 0, 0)) && scene.Vertex(Vec3(20, 0, 0)) &&
+            scene.Triangle(4, 5, 2) && scene.Section(0, 0));
+    Array<Name> names(scene.fixture.allocator);
+    ClothSimMesh out(scene.fixture.allocator);
+    REQUIRE(scene.Extract(0, names, out));
+    REQUIRE(out.colors.Size() == 5);
+    for (const Color& color : out.colors) {
+        CHECK(color == Color::White());
+    }
+
+    // 렌더 정점 4는 정점 1에 붙어 그 색이 빠진다. 범위 밖 값은 0과 255로 자른다.
+    const Vec4 colors[] = {
+        Vec4(1.0f, 0.0f, 0.0f, 1.0f),  Vec4(0.5f, 0.0f, 1.0f, 0.0f),  Vec4(0.0f, 0.5f, 0.0f, 1.0f),
+        Vec4(2.0f, -1.0f, 0.5f, 1.0f), Vec4(0.25f, 0.5f, 0.0f, 1.0f), Vec4(0.0f, 0.0f, 0.0f, 0.0f),
+    };
+    REQUIRE(scene.built.mesh.colors.TryAppend(Span<const Vec4>(colors)));
+    REQUIRE(scene.Extract(0, names, out));
+    REQUIRE(out.colors.Size() == 5);
+    CHECK(out.colors[0] == Color(255, 0, 0, 255));
+    CHECK(out.colors[1] == Color(188, 0, 255, 0));
+    CHECK(out.colors[2] == Color(0, 188, 0, 255));
+    CHECK(out.colors[3] == Color(255, 0, 188, 255));
+    CHECK(out.colors[4] == Color(0, 0, 0, 0));
+}
+
 // 영향: 가중치 0 칸에서 멈추고(남은 칸 (ClothUnusedBoneSlot, 0) — 이름을 더하지 않음), 가중치 /
 // weightTotal, 이름은 기존 목록에 이어 붙이고 이미 있으면 그 번호다. maxBoneWeights는 섹션 렌더
 // 정점의 최댓값(용접으로 빠진 정점 포함)이다.
@@ -258,6 +287,7 @@ TEST(ClothSectionExtract_Rejects) {
     REQUIRE(names.TryPushBack(scene.Bone(3)));
     ClothSimMesh out(scene.fixture.allocator);
     REQUIRE(out.positions.TryPushBack(Vec3(7, 7, 7)));
+    REQUIRE(out.colors.TryPushBack(Color(1, 2, 3, 4)));
     struct Case {
         uint32 section;
         MeshIssue issue;
@@ -276,6 +306,7 @@ TEST(ClothSectionExtract_Rejects) {
               failure.error == ErrorCode::InvalidArgument && failure.issue == value.issue &&
               failure.index == value.index);
         CHECK(out.positions.Size() == 1 && names.Size() == 1 && names[0] == scene.Bone(3));
+        CHECK(out.colors.Size() == 1 && out.colors[0] == Color(1, 2, 3, 4));
     }
 
     // 정상 섹션은 성공한다.

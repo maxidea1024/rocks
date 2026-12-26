@@ -102,6 +102,7 @@ public:
     const EditableTextStyle& GetStyle() const noexcept;
     // 초점·읽기 전용이 바뀌면 부른다(상자가 바탕·전경을 다시 고른다).
     void SetOnStateChanged(Delegate<void()>&& callback) noexcept;
+    // 두 통지는 빈 delegate로 끊는다. 통지 안에서 끊어도 된다(받는 쪽이 통지 안에서 사라질 때).
     void SetOnTextChanged(Delegate<void(StringView)>&& callback) noexcept;
     void SetOnTextCommitted(Delegate<void(StringView, TextCommitReason)>&& callback) noexcept;
     // 편집기가 키를 보기 전에 부른다(UE SEditableText OnKeyDownHandler — 31.2절). Handled를

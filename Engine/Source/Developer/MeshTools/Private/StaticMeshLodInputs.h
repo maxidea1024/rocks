@@ -7,6 +7,7 @@
 #include <Mesh/Common/MeshReductionSettings.h>
 #include <Mesh/MeshBuildSettings.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
+#include <Mesh/StaticMesh/StaticMeshSourceLod.h>
 #include <MeshSource/MeshSourceTypes.h>
 #include <MeshTools/MeshCookWarning.h>
 
@@ -14,6 +15,29 @@
 // 처리기와 굽기 LOD 빌드(BuildStaticMeshBakeLods — Docs/Design/Ignis 14.8.4절)가 같은 선택을 써서
 // 쿠킹 LOD 번호가 같다.
 namespace rocks::mesh_cook {
+
+// 원본 LOD 하나를 쿠킹할 때 읽는 원본이다(SelectLodInputs가 고르는 LodInput의 dataLod·baked와
+// 같다).
+struct LodData {
+    // 자료를 가진 원본 LOD다. 앞 LOD를 줄이는 LOD면 그 기준의 것이다. MeshNoIndex면 쿠킹에서 빠지고
+    // 뒤 LOD의 번호가 당겨진다.
+    uint32 dataLod = MeshNoIndex;
+    // dataLod의 baked 원본을 읽는지다.
+    bool baked = false;
+
+    bool IsCooked() const noexcept {
+        return dataLod != MeshNoIndex;
+    }
+};
+
+// 원본 LOD lod를 쿠킹할 때 읽는 원본을 찾는다. 할당하지 않는다. 계약: lod < mesh.sourceLods.Size().
+LodData FindLodData(const StaticMesh& mesh, uint32 lod) noexcept;
+
+// data가 가리키는 원본 자료다. 계약: data.IsCooked().
+inline const MeshSourceData& LodDataSource(const StaticMesh& mesh, const LodData& data) noexcept {
+    const StaticMeshSourceLod& lod = mesh.sourceLods[data.dataLod];
+    return data.baked ? lod.bakedSource : lod.source;
+}
 
 // 쿠킹 LOD 하나의 입력이다. 원본을 빌드하거나(reduceFrom이 비었을 때), 앞 입력의 빌드 결과를
 // 줄인다.

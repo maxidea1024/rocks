@@ -97,8 +97,11 @@ public:
     // ---- 저장(쿠킹에도 남음) ----
     ROCKS_PROPERTY(Edit, Category = "Material Slots", ElementTitle = "slotName")
     StructRefArray<MeshMaterialSlot> materialSlots;
-    ROCKS_PROPERTY() Array<MeshSocket> sockets;
-    ROCKS_PROPERTY() SimpleCollision simpleCollision;
+    // 메시 편집기는 이 필드를 숨기고 Socket Manager 탭이 고친다(Docs/Design/MeshEditor 16.5절).
+    ROCKS_PROPERTY(Edit, Category = "Sockets") Array<MeshSocket> sockets;
+    // 형상은 메시 편집기의 Collision 메뉴가 더하고 뺀다(같은 문서 16.4절).
+    ROCKS_PROPERTY(Edit, Category = "Collision", DisplayName = "Primitives", NoReset)
+    SimpleCollision simpleCollision;
     ROCKS_PROPERTY(Edit, Category = "Collision", DisplayName = "Collision Complexity")
     CollisionComplexity complexity = CollisionComplexity::Default;
     // 메시 기본 충돌 값이다(UE BodySetup DefaultInstance의 profile·충돌 켬·object type·응답 —

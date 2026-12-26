@@ -37,6 +37,7 @@ graphics::PipelineBindingNames HitProxyBindingNames() noexcept {
     graphics::PipelineBindingNames names;
     names.writableTextures[0] = "hitProxyDistortedIds";
     names.writableTextures[1] = "hitProxyDistortedDepth";
+    names.writableTextures[2] = "hitProxyDistortedSections";
     return names;
 }
 
@@ -225,13 +226,15 @@ Result<void> AddLensDistortionPass(RenderGraph& graph, PipelineCache& cache, Sha
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
 
-Result<DistortedHitProxies>
-AddHitProxyDistortPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
-                       const LensDistortionShaders& opened, GraphTexture ids, GraphTexture depth,
-                       IntVec2 size, GraphTexture lut, IntVec2 lutSize) noexcept {
+Result<DistortedHitProxies> AddHitProxyDistortPass(RenderGraph& graph, PipelineCache& cache,
+                                                   ShaderSet& shaders,
+                                                   const LensDistortionShaders& opened,
+                                                   GraphTexture ids, GraphTexture sections,
+                                                   GraphTexture depth, IntVec2 size,
+                                                   GraphTexture lut, IntVec2 lutSize) noexcept {
     using ResultType = Result<DistortedHitProxies>;
-    if (!opened.IsOpen() || ids.IsNull() || depth.IsNull() || lut.IsNull() || size.x <= 0 ||
-        size.y <= 0 || lutSize.x <= 0 || lutSize.y <= 0) {
+    if (!opened.IsOpen() || ids.IsNull() || sections.IsNull() || depth.IsNull() || lut.IsNull() ||
+        size.x <= 0 || size.y <= 0 || lutSize.x <= 0 || lutSize.y <= 0) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -239,18 +242,23 @@ AddHitProxyDistortPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shad
         CreateTarget(graph, true, size, graphics::PixelFormat::RGBA8Unorm, "DistortedHitProxy");
     auto depthTarget =
         CreateTarget(graph, true, size, graphics::PixelFormat::R32Float, "DistortedHitProxyDepth");
+    auto sectionTarget = CreateTarget(graph, true, size, graphics::PixelFormat::RGBA8Unorm,
+                                      "DistortedHitProxySection");
     auto* parameters = graph.AllocateParameters<HitProxyDistortParameters>();
-    if (!idTarget || !depthTarget || parameters == nullptr) {
-        return ResultType::Failure(!idTarget      ? idTarget.Error()
-                                   : !depthTarget ? depthTarget.Error()
-                                                  : ErrorCode::OutOfMemory);
+    if (!idTarget || !depthTarget || !sectionTarget || parameters == nullptr) {
+        return ResultType::Failure(!idTarget        ? idTarget.Error()
+                                   : !depthTarget   ? depthTarget.Error()
+                                   : !sectionTarget ? sectionTarget.Error()
+                                                    : ErrorCode::OutOfMemory);
     }
 
     parameters->hitProxyDistortIds.texture = ids;
     parameters->hitProxyDistortDepth.texture = depth;
+    parameters->hitProxyDistortSections.texture = sections;
     parameters->hitProxyDistortLut.texture = lut;
     parameters->hitProxyDistortedIds.view = idTarget.Value().write;
     parameters->hitProxyDistortedDepth.view = depthTarget.Value().write;
+    parameters->hitProxyDistortedSections.view = sectionTarget.Value().write;
     HitProxyDistortConstants constants{};
     constants.hitProxyDistortSizes = {size.x, size.y, lutSize.x, lutSize.y};
     if (auto added = AddComputeParametersPass(graph, cache, shaders, opened.hitProxy.entry,
@@ -263,6 +271,7 @@ AddHitProxyDistortPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shad
 
     DistortedHitProxies result;
     result.ids = idTarget.Value().texture;
+    result.sections = sectionTarget.Value().texture;
     result.depth = depthTarget.Value().texture;
     return ResultType::Success(result);
 }

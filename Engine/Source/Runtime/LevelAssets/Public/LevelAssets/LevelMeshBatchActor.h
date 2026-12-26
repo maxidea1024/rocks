@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <LevelAssets/LevelAsset.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>

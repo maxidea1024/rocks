@@ -184,7 +184,7 @@
 | ID | 결정 | 버린 안 | 상태 |
 |---|---|---|---|
 | STD250 | gizmo 계산(투영·그리기·잡기·끌기 수학)은 `EditorViewport` 모듈에, 선택·쓰기는 `LevelEditor`에 둔다(UE FWidget이 UnrealEd에 있는 것과 같은 나눔 — 에셋 viewport도 같은 gizmo를 쓴다) | 모두 LevelEditor에 | 확정(권장안) |
-| STD251 | viewport 입력 hook(`EditorViewportInteraction`)을 둔다 — 카메라 조작보다 먼저 받고, 받은 누름은 카메라가 모른다 | gizmo를 EditorViewportView에 직접 넣기(에셋 viewport·클릭 선택이 같은 자리를 또 뚫는다) | 확정(권장안) |
+| STD251 | viewport 입력 hook(`EditorViewportInteraction`)을 둔다 — 카메라 조작보다 먼저 받고, 받은 누름은 카메라가 모른다. 그동안 눌린 다른 단추는 `OnOtherButtonDown`으로 알린다(기본은 아무 일도 없음 — MeshEditor 14.8절 1) | gizmo를 EditorViewportView에 직접 넣기(에셋 viewport·클릭 선택이 같은 자리를 또 뚫는다) | 확정(권장안) |
 | STD252 | 끄는 중 각도·거리 글(UE DeltaLabel)과 회전 부채꼴, arcball 반투명 채움은 뒤다(글은 HUD 그리기, 채움은 반투명 단순 요소가 필요하다) | 지금 같이 | 개정 11에서 STD286으로 바꿈 |
 | STD253 | 모드·좌표계는 viewport 패널마다 세션 안에서만 기억한다(UE는 모드 도구 하나가 모든 viewport에 같다 — Rocks도 레벨 편집기 하나에 하나를 둔다) | 설정 저장 | 확정(권장안) |
 | STD277 | Select 모드는 gizmo 모드 열거형의 첫 값 `EditorViewportGizmoMode::Select`다(UE `WM_None`이 같은 열거형에 있는 것과 같다). 그 모드의 부위 목록은 비어 있어 그리기·잡기가 아무것도 하지 않는다. 명령 id는 `EditorViewport` 도메인 22, 명령 수 22 | gizmo 숨김 bool을 따로(툴바 라디오 넷이 한 값이 아니게 된다), 모드 버튼만 두고 Q 없음 | 확정(권장안, 개정 9) |
@@ -257,7 +257,7 @@ UE 5.8 확인 사실(UnrealEd/Private):
 **2. 입력(EditorViewport 모듈 — `EditorViewportView`).**
 - **누름 추적.** 버튼이 하나도 안 눌린 상태의 누름(왼쪽·오른쪽·가운데)이 누름 하나를 연다. 누름은 끌기 거리(걸음 `delta`의 합 — 커서를 잠가도 `position`이 아니라 delta로 잰다, 물리 픽셀)와 끌기 여부를 쥔다. 거리가 2 px(`EditorViewportDragThreshold`)를 넘으면 끌기가 된다.
 - **카메라는 끌기가 된 뒤에 움직인다**(UE 문턱 — 1). 문턱 전 걸음의 delta는 쌓아 두고, 문턱을 넘는 걸음에서 쌓인 delta를 한 번에 카메라에 준다(잃는 움직임 없음). 커서 잠금도 그때 건다. 문턱 전 휠은 카메라를 움직이고 그 누름을 끌기로 만든다(카메라가 움직였다 — 클릭 아님).
-- **클릭.** 누름의 버튼을 뗄 때 끌기가 아니고 다른 버튼이 끼지 않았으면 hook `OnClick(EditorViewportClick)`이다. 왼쪽·오른쪽만이고 가운데는 클릭이 아니다(UE 가운데 클릭은 Alt 축 고정만 — 뒤). gizmo가 받은 왼쪽 누름(`OnLeftDown` 참)은 hook 몫이라 클릭이 아니다.
+- **클릭.** 누름의 버튼을 뗄 때 끌기가 아니고 다른 버튼이 끼지 않았으면 hook `OnClick(EditorViewportClick)`이다. 왼쪽·오른쪽만이고 가운데는 클릭이 아니다(UE 가운데 클릭은 Alt 축 고정만 — 뒤). gizmo가 받은 왼쪽 누름(`OnPress` 참)은 hook 몫이라 클릭이 아니다.
   - `EditorViewportClick`: `pointer`(뗀 자리·뗄 때 수정키), `button`(Left·Right), `doubleClick`(누름 이벤트 `clickCount ≥ 2`, 왼쪽만).
 - **사각형 후보.** 왼쪽 누름이 gizmo에 안 닿았고(hook `OnPress` 거짓) 원근이면 누를 때 Ctrl+Alt(Shift 무관 — UE FrustumSelect 묶음 LMB·LeftControl·LeftAlt, Shift 선택), 직교면 수정키 무관(UE BoxSelect 묶음 LMB, Shift 선택)일 때 연다. 이 왼쪽은 카메라에 주지 않는다.
   - 문턱 전에 오른쪽·가운데가 눌리면 후보를 닫고 왼쪽을 카메라에 넘긴 뒤 그 버튼도 넘긴다(직교 왼쪽+오른쪽 확대 — 37장이 그대로 된다). 클릭도 아니다.

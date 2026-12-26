@@ -65,11 +65,12 @@ constexpr ExchangeSettingRow SkeletonRows[] = {
     Row("PreviewSkeletalMesh", Kind::Ignore),
     Row("AdditionalPreviewSkeletalMeshes", Kind::Ignore),
     Row("PreviewAttachedAssetContainer", Kind::Ignore),
-    // 11–14: Rocks 필드가 없다(UE 기본값 — USkeleton 생성자).
+    // 11–13: Rocks 필드가 없다(UE 기본값 — USkeleton 생성자).
     UnsupportedRow("CompatibleSkeletons", "[]"),
     UnsupportedRow("bUseRetargetModesFromCompatibleSkeleton", "false"),
     UnsupportedRow("AnimationNotifies", "[]"),
-    UnsupportedRow("AssetUserDataEditorOnly", "[]"),
+    // 14: 2번처럼 코드가 본다.
+    Row("AssetUserDataEditorOnly", Kind::Ignore),
 };
 
 static_assert(sizeof(SkeletonRows) / sizeof(SkeletonRows[0]) == ExchangeSkeletonSettingRowCount,

@@ -149,7 +149,7 @@ TEST(SkeletalMesh_MorphOverrides) {
         REQUIRE(c.SetMorphTarget(m1, 0.5f));
         // 적용: 예측 LOD 1(메시 최소)은 m0·m1, 상한 5로 자른다, Frown은 target이 없다.
         CHECK(c.PredictedLod() == 1 && c.MorphWeights().Size() == 2);
-        c.RefreshMorphTargets();
+        CHECK(c.RefreshMorphTargets() && !c.RefreshMorphTargets());
         CHECK(c.MorphWeights()[0] == 5.0f && c.MorphWeights()[1] == 0.5f);
         // LOD 바뀜: 같은 이름 값을 옮기고 새 target m2는 0이다.
         REQUIRE(c.SetForcedLodModel(3));
@@ -169,6 +169,21 @@ TEST(SkeletalMesh_MorphOverrides) {
         tick.frameIndex = 3;
         c.OnTick(tick);
         CHECK(c.MorphWeights()[0] == 2.5f && c.MorphWeights()[2] == 1.0f);
+        // Tick 없이도 적용한다. 바뀐 뒤 두 프레임만 skinning을 다시 쓴다.
+        for (rocks::uint64 frame = 4; c.IsSkinningRefreshPending() && frame < 8; ++frame) {
+            c.ApplyMorphTargets(frame);
+        }
+
+        const rocks::uint64 settled = c.SkinningFrame();
+        c.ApplyMorphTargets(settled + 1);
+        CHECK(c.SkinningFrame() == settled);
+        REQUIRE(c.SetMorphTarget(m2, 0.5f));
+        c.ApplyMorphTargets(settled + 2);
+        CHECK(c.SkinningFrame() == settled + 2 && c.MorphWeights()[2] == 0.5f);
+        c.ApplyMorphTargets(settled + 3);
+        c.ApplyMorphTargets(settled + 4);
+        CHECK(c.SkinningFrame() == settled + 3);
+        REQUIRE(c.SetMorphTarget(m2, 1.0f));
         c.SetDisableMorphTarget(true);
         c.RefreshMorphTargets();
         CHECK(c.MorphWeights()[0] == 0.0f && c.MorphWeights()[1] == 0.0f);

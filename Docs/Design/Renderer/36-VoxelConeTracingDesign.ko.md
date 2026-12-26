@@ -112,7 +112,7 @@
 - **렌더러**: `RendererGpuDesc::voxelConeTracing`(설정 — 호스트가 `VoxelConeTracingSettingsFromCVars`로 채운다). view가 요청한 GI(`post.dynamicGlobalIlluminationMethod`)가 VoxelConeTracing이고 장치가 compute·RGBA8 storage 쓰기·표본·R32Uint 표본을 갖추면(`VoxelConeTracingDeviceSupported`) 장면·view마다 상태(clipmap, brick atlas handle, 페이지 표 handle, 행마다 기억한 상자·변환·메시·voxel화 section 해시)를 두고 프레임마다:
   1. atlas가 없거나 Ready가 아니거나 배치(최소 voxel·단계·페이지·pool)가 바뀌면 atlas를 새로 만들고(RGBA8 3D pool³, Storage — 읽기 포함, voxel화할 페이지가 없으면 만들지 않는다) clipmap을 다시 설정한다(점유 페이지가 모두 dirty — 정해지지 않은 atlas 내용은 voxel화 전에 읽히지 않는다).
   2. depth pass 항목(PositionDepth·MaterialDepth — 불투명·마스크 section)이 있는 살아 있는 행의 world 상자로 `Update`(카메라 위치)한다.
-  3. 행이 voxel화 대상에서 빠지거나 들어왔거나, `DirtyFrame`이 마지막으로 본 장면 프레임보다 크고 기억한 변환·메시·section 해시와 다르면 기억한 옛 상자와 새 상자를 `MarkDirty`한다(처음 보는 행은 새 상자만). 변환이 같으면 다시 만들지 않는다(이동 다음 프레임의 이전 변환 맞춤도 DirtyFrame을 올린다 — 22.3절).
+  3. 행이 voxel화 대상에서 빠지거나 들어왔거나, 지금 변환·메시·section 해시가 기억한 값과 다르면(`DirtyFrame`은 보지 않는다 — 섹션 숨김과 머티리얼 배정은 GPU 행을 바꾸지 않는다, 개정 688) 기억한 옛 상자와 새 상자를 `MarkDirty`한다(처음 보는 행은 새 상자만). 변환이 같으면 다시 만들지 않는다(이동 다음 프레임의 이전 변환 맞춤도 DirtyFrame을 올린다 — 22.3절).
   4. `TakeUpdates(brickUpdatesPerFrame)` 페이지마다 brick clear CS 한 번(모두 한 pass), 페이지 상자(경계 포함)와 겹친 행의 voxel화 section마다 voxel화 CS 한 번(모두 한 pass — 같은 값만 쓰므로 순서 무관). 메시 버퍼가 Ready가 아닌 행이 겹친 페이지는 다시 dirty로 두어 다음 프레임에 다시 만든다.
   5. 페이지 표(R32Uint 3D P × P × (P × L) — 단계 k는 z [kP, (k+1)P))를 올리고 export한다(직전 handle은 retire).
   처음 만든 atlas는 export해 다음 프레임에 import해 이어 쓴다(import 자원에 쓰는 pass는 그래프가 지우지 않는다). 그 프레임에 VoxelConeTracing 요청이 없거나 view가 사라지면 상태를 버린다(handle retire). 장치가 능력이 없거나 셰이더가 없으면(옛 쿠킹) 렌더러마다 Warning·Error 한 번이고 voxel화하지 않는다.

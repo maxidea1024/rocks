@@ -177,6 +177,21 @@ void ClothPaintPanel::Refresh() noexcept {
     showingRows_ = true;
 }
 
+bool ClothPaintPanel::CanStepBrush() const noexcept {
+    return editing_ && editing_->CanWrite();
+}
+
+void ClothPaintPanel::StepBrush(ClothBrushStep step) noexcept {
+    if (!CanStepBrush()) {
+        return;
+    }
+
+    if (auto stepped = StepClothBrush(allocator_, *editing_, step); !stepped) {
+        Log::Warning(LogEditorMesh, "The paint brush could not be changed ({Error})",
+                     ErrorCodeName(stepped.Error()));
+    }
+}
+
 void ClothPaintPanel::StartFrameWork() noexcept {
     if (frameTimer_ || !editing_ || !mode_->IsActive()) {
         return;

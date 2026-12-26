@@ -37,7 +37,7 @@
 - 상수: `ClothMaxBoneInfluences` 12(UE `FClothVertBoneData::MaxTotalInfluences`), `ClothUnusedBoneSlot` 0xFFFF, `ClothRenderMappingSkinOnly` 0xFFFF(UE "0xffff uses no simulation" — `sourceIndices[3]`은 `smoothTransition`이면 0–0xFFFF 정적 비율이고 0xFFFF = skin만, `ClothingMeshUtils.cpp:1166–1187`. 0xFFFF인 칸의 앞 세 번호는 정해지지 않음 — `:524–528`), `ClothNoLod` −1(UE `INDEX_NONE`), `ClothMaxSimVertices` 65536(매핑 번호 uint16 — `SkeletalMeshTypes.h:108`).
 - 리플렉션: 모든 칸은 `ROCKS_PROPERTY`다. 설정 두 타입과 `ClothingLod`의 세 값은 편집 칸(`Edit`, 2.4절 무리 이름을 영어 Category로)이고, 나머지는 쿠킹·작성 도구가 채우는 칸(표시 없음)이다. 새 칸마다 `ids add --field`, 새 타입마다 `ids add --type`(Mesh.rocksids.json).
 - `ClothWeightMap`은 `ClothingLod::weightMaps`(EditorOnly — `#if ROCKS_WITH_EDITOR_DATA` 바로 안)에서만 쓴다. 타입 자체는 모든 빌드에 있다.
-- UE EditorOnly `FClothPhysicalMeshData::VertexColors`(작성 화면 표시용)는 CX9에서 들인다.
+- UE EditorOnly `FClothPhysicalMeshData::VertexColors`는 `ClothSimMesh::colors`(EditorOnly — 메시 편집기 15.3절)다. 비어 있거나 정점 수와 같다. 마스크 만들기만 쓰고 쿠킹 결과와 실행 사본에는 없다.
 
 ### 7.3 `SkeletalMesh` 칸
 

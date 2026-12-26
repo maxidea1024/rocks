@@ -58,6 +58,10 @@ bool IsEditorMeshPass(MeshPass pass) noexcept;
 // RendererEditorSelectionFormat).
 graphics::PixelFormat EditorMeshPassColorFormat(MeshPass pass) noexcept;
 
+// 편집 pass의 대상 상태를 쓴다: 색 하나(hit proxy는 섹션 색까지 둘 — 49.10절 SP-RN2d)와, 따로 지운
+// 깊이에 시험·쓰기(1표본)다. pass는 IsEditorMeshPass여야 한다.
+void SetEditorMeshPassTargets(graphics::PipelineDesc& state, MeshPass pass) noexcept;
+
 // 색 대상·블렌드·깊이·스텐실·표본 수·래스터·그리기 상수·binding 이름을 request.state에 쓴다. 정점
 // 배치와 셰이더는 부른 쪽이 쓴다.
 //
