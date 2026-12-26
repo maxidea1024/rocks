@@ -2486,7 +2486,7 @@ TEST(AssetReimport_InPlace) {
     auto userId = service.New(scene.lock, "TestAsset", "/Game/User", user.list.View(), diagnostics);
     REQUIRE(userId);
     // 추가 출력을 옮긴다(기록은 id로 찾는다).
-    AssetMoveResult moved;
+    AssetMoveResult moved(env.allocator);
     REQUIRE(service.Move(scene.lock, "/Game/Rock_extra", "/Game/Moved/Extra", moved));
     // 새 서비스(열린 패키지 없음)로 재임포트: 원본이 바뀌었다.
     constexpr StringView Changed = "value=5\nbulk=0203\noutputs=extra,fresh\nreference=extra";
@@ -3248,7 +3248,7 @@ TEST(AssetImportStatus_Imported) {
     }
 
     // 별칭으로 푼 대상(옮긴 뒤 옛 경로): 경고 AliasResolved.
-    AssetMoveResult moved;
+    AssetMoveResult moved(env.allocator);
     REQUIRE(service.Move(scene.lock, "/Game/Rock", "/Game/Moved/Rock", moved));
     Array<EditorWarning> warnings(env.allocator);
     REQUIRE(service.ImportStatus("/Game/Rock", status, &warnings));
@@ -3483,7 +3483,7 @@ TEST(AssetImportStatus_Rejects) {
     {
         AssetService service(env.allocator, scene.layout, scene.Config(env));
         REQUIRE(service.Initialize());
-        AssetMoveResult moved;
+        AssetMoveResult moved(env.allocator);
         REQUIRE(service.Move(scene.lock, "/Game/Villain", "/Game/Gone", moved));
         REQUIRE(service.FlushCache(scene.lock));
         scene.files.Remove("Content/Gone.rasset");

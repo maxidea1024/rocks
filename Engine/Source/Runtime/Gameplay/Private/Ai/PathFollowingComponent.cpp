@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
@@ -1211,7 +1212,8 @@ bool PathFollowingComponent::HasReached(const AiMoveRequest& request) const noex
            HasReached(request.goalLocation.Value(), mode, request.acceptanceRadius);
 }
 
-bool PathFollowingComponent::HasReachedDestination(const Vec3d& location) const noexcept {
+PathFollowingComponent::ReachTarget
+PathFollowingComponent::DestinationReachTarget() const noexcept {
     // UE HasReachedDestination(PFC:1229).
     Vec3d goal = path_.points[path_.points.Size() - 1].location;
     double goalRadius = 0.0;
@@ -1229,9 +1231,54 @@ bool PathFollowingComponent::HasReachedDestination(const Vec3d& location) const 
         }
     }
 
-    return HasReachedInternal(goal, reachTestIncludesGoalRadius_ ? goalRadius : 0.0, goalHalfHeight,
-                              location, FinalAcceptanceRadius(),
-                              reachTestIncludesAgentRadius_ ? minAgentRadiusPct_ : 0.0);
+    ReachTarget target;
+    target.goal = goal;
+    target.goalRadius = reachTestIncludesGoalRadius_ ? goalRadius : 0.0;
+    target.goalHalfHeight = goalHalfHeight;
+    target.threshold = FinalAcceptanceRadius();
+    target.agentRadiusMul = reachTestIncludesAgentRadius_ ? minAgentRadiusPct_ : 0.0;
+    return target;
+}
+
+bool PathFollowingComponent::HasReachedDestination(const Vec3d& location) const noexcept {
+    const ReachTarget target = DestinationReachTarget();
+    return HasReachedInternal(target.goal, target.goalRadius, target.goalHalfHeight, location,
+                              target.threshold, target.agentRadiusMul);
+}
+
+Optional<PathFollowingReachTest> PathFollowingComponent::ReachTest() const noexcept {
+    // UE DebugReachTest(PFC:1393). UE와 달리 실제 판정의 목표와 여유를 쓴다(AID121).
+    const Optional<Vec3d> feet = AgentFeetLocation();
+    if (status_ != PathFollowingStatus::Moving || !HasValidPath() || !feet.HasValue()) {
+        return {};
+    }
+
+    ReachTarget target;
+    if (moveSegmentEndIndex_ + 1 >= static_cast<int64>(path_.points.Size())) {
+        target = DestinationReachTarget();
+    } else if (currentDestination_.HasValue()) {
+        target.goal = currentDestination_.Value();
+        target.threshold = currentAcceptanceRadius_;
+        target.agentRadiusMul = CurrentTargetAgentRadiusPct;
+    } else {
+        return {};
+    }
+
+    double agentRadius = 0.0;
+    double agentHalfHeight = 0.0;
+    AgentCylinder(agentRadius, agentHalfHeight);
+    const Vec3d toGoal = target.goal - feet.Value();
+    const double length = toGoal.Length();
+    PathFollowingReachTest test;
+    test.dot = length > 0.0 ? Dot(toGoal, moveSegmentDirection_) / length : 0.0;
+    test.distance = math::Sqrt(PathFollowingDistance2DSquared(feet.Value(), target.goal));
+    test.height = math::Abs(toGoal.z);
+    test.hasPassed = test.dot < 0.0;
+    test.isTooFar =
+        test.distance > target.threshold + target.goalRadius + agentRadius * target.agentRadiusMul;
+    test.isHeightTooFar =
+        test.height > target.goalHalfHeight + agentHalfHeight * minAgentHalfHeightPct_;
+    return test;
 }
 
 bool PathFollowingComponent::HasReachedCurrentTarget(const Vec3d& location) const noexcept {
@@ -1379,16 +1426,16 @@ Result<void> PathFollowingComponent::SetBlockDetection(double distance, double i
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    blockDetectionDistance_ = distance;
-    blockDetectionInterval_ = interval;
-    blockDetectionSampleCount_ = sampleCount;
+    ChangeField(&PathFollowingComponent::AssignBlockDetectionDistance, distance);
+    ChangeField(&PathFollowingComponent::AssignBlockDetectionInterval, interval);
+    ChangeField(&PathFollowingComponent::AssignBlockDetectionSampleCount, sampleCount);
     ResetBlockDetectionData();
     return Result<void>::Success();
 }
 
 void PathFollowingComponent::SetBlockDetectionState(bool enable) noexcept {
     // UE SetBlockDetectionState(PFC:1618).
-    useBlockDetection_ = enable;
+    ChangeField(&PathFollowingComponent::AssignUseBlockDetection, enable);
     ResetBlockDetectionData();
 }
 
@@ -1402,8 +1449,8 @@ Result<void> PathFollowingComponent::SetPreciseReachThreshold(double agentRadius
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    minAgentRadiusPct_ = agentRadiusPct;
-    minAgentHalfHeightPct_ = agentHalfHeightPct;
+    ChangeField(&PathFollowingComponent::AssignMinAgentRadiusPct, agentRadiusPct);
+    ChangeField(&PathFollowingComponent::AssignMinAgentHalfHeightPct, agentHalfHeightPct);
     return Result<void>::Success();
 }
 
@@ -1412,8 +1459,7 @@ Result<void> PathFollowingComponent::SetPathPointAcceptanceRadius(double radius)
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    pathPointAcceptanceRadius_ = radius;
-    return Result<void>::Success();
+    return AssignPathPointAcceptanceRadius(radius);
 }
 
 Result<void> PathFollowingComponent::SetNavLinkAcceptanceRadius(double radius) noexcept {
@@ -1421,8 +1467,7 @@ Result<void> PathFollowingComponent::SetNavLinkAcceptanceRadius(double radius) n
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    navLinkAcceptanceRadius_ = radius;
-    return Result<void>::Success();
+    return AssignNavLinkAcceptanceRadius(radius);
 }
 
 bool PathFollowingComponent::IsCurrentSegmentNavigationLink() const noexcept {
@@ -1828,5 +1873,36 @@ void PathFollowingComponent::OnStartedFalling() noexcept {
     // UE OnStartedFalling(PFC:1931).
     walkingNavLinkStart_ = false;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> PathFollowingComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<PathFollowingComponent>;
+    if (field == Type::NotifyId<&PathFollowingComponent::minAgentRadiusPct_>()) {
+        return AssignMinAgentRadiusPct(math::Max(minAgentRadiusPct_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&PathFollowingComponent::minAgentHalfHeightPct_>()) {
+        return AssignMinAgentHalfHeightPct(math::Max(minAgentHalfHeightPct_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&PathFollowingComponent::blockDetectionDistance_>()) {
+        return AssignBlockDetectionDistance(math::Max(blockDetectionDistance_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&PathFollowingComponent::blockDetectionInterval_>()) {
+        return AssignBlockDetectionInterval(math::Max(blockDetectionInterval_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&PathFollowingComponent::pathPointAcceptanceRadius_>()) {
+        return AssignPathPointAcceptanceRadius(math::Max(pathPointAcceptanceRadius_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&PathFollowingComponent::navLinkAcceptanceRadius_>()) {
+        return AssignNavLinkAcceptanceRadius(math::Max(navLinkAcceptanceRadius_, 0.0));
+    }
+
+    return PathFollowingAgentComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

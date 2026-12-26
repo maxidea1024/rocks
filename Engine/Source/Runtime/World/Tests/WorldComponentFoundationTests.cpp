@@ -530,6 +530,38 @@ TEST(ComponentFoundation_TypeRules) {
     REQUIRE(world.Shutdown());
 }
 
+// 스크립트 진입 안에서 지운 unique Component의 자리에 바로 새것을 더한다(7.4절 — 미뤄진 파괴도
+// 요청이다).
+TEST(ComponentFoundation_UniqueIsReplacedInsideAScriptEntry) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<EmptyActor>();
+    REQUIRE(actor);
+    const ObjectHandle owner = actor.Value();
+    auto old = world.AddComponent<UniqueComponent>(owner);
+    REQUIRE(old);
+    CHECK(!world.IsDestroyRequested(old.Value()) && !world.IsDestroyRequested(owner));
+
+    world.BeginScriptEntry();
+    REQUIRE(world.DestroyComponent(old.Value()));
+    // 적용 전이라 아직 살아 있지만 요청은 있다.
+    CHECK(!world.IsPendingDestroy(old.Value()) && world.IsDestroyRequested(old.Value()));
+    auto fresh = world.AddComponent<UniqueComponent>(owner);
+    CHECK(fresh.IsOk());
+    CHECK(world.AddComponent<UniqueComponent>(owner).Error() == ErrorCode::AlreadyExists);
+    REQUIRE(world.DestroyActor(owner));
+    // Actor의 미뤄진 요청은 Actor로 묻는다.
+    CHECK(world.IsDestroyRequested(owner));
+    CHECK(fresh && !world.IsDestroyRequested(fresh.Value()));
+    world.EndScriptEntry();
+
+    CHECK(world.IsPendingDestroy(old.Value()) && world.IsPendingDestroy(owner));
+    CHECK(!world.IsDestroyRequested(ObjectHandle{}));
+    REQUIRE(world.Shutdown());
+}
+
 // 23.2절 CR5: EditorOnly Component는 Game·Tryout World에서 Unsupported, Editor World에서는 만든다.
 TEST(ComponentFoundation_EditorOnlyComponentsStayOutOfGameWorlds) {
     for (WorldKind kind :

@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
@@ -25,8 +26,7 @@ Result<void> PhysicsSpringComponent::SetSpringStiffness(float stiffness) noexcep
         return component_checks::Invalid();
     }
 
-    springStiffness_ = stiffness;
-    return Result<void>::Success();
+    return AssignSpringStiffness(stiffness);
 }
 
 Result<void> PhysicsSpringComponent::SetSpringDamping(float damping) noexcept {
@@ -34,8 +34,7 @@ Result<void> PhysicsSpringComponent::SetSpringDamping(float damping) noexcept {
         return component_checks::Invalid();
     }
 
-    springDamping_ = damping;
-    return Result<void>::Success();
+    return AssignSpringDamping(damping);
 }
 
 Result<void> PhysicsSpringComponent::SetSpringLengthAtRest(float length) noexcept {
@@ -43,8 +42,7 @@ Result<void> PhysicsSpringComponent::SetSpringLengthAtRest(float length) noexcep
         return component_checks::Invalid();
     }
 
-    springLengthAtRest_ = length;
-    return Result<void>::Success();
+    return AssignSpringLengthAtRest(length);
 }
 
 Result<void> PhysicsSpringComponent::SetSpringRadius(float radius) noexcept {
@@ -52,8 +50,7 @@ Result<void> PhysicsSpringComponent::SetSpringRadius(float radius) noexcept {
         return component_checks::Invalid();
     }
 
-    springRadius_ = radius;
-    return Result<void>::Success();
+    return AssignSpringRadius(radius);
 }
 
 Vec3d PhysicsSpringComponent::GetSpringDirection() const noexcept {
@@ -157,5 +154,20 @@ void PhysicsSpringComponent::OnTick(const TickContext& context) noexcept {
         moveChild(Children()[index]);
     }
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> PhysicsSpringComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<PhysicsSpringComponent>;
+    if (field == Type::NotifyId<&PhysicsSpringComponent::springLengthAtRest_>()) {
+        return AssignSpringLengthAtRest(math::Max(springLengthAtRest_, MinSpringLength));
+    }
+
+    if (field == Type::NotifyId<&PhysicsSpringComponent::springRadius_>()) {
+        return AssignSpringRadius(math::Max(springRadius_, MinSpringLength));
+    }
+
+    return SceneComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

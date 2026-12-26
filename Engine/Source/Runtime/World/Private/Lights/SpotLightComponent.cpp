@@ -30,7 +30,8 @@ Result<void> SpotLightComponent::SetInnerConeAngle(float degrees) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(innerConeAngle_, degrees, "innerConeAngle", true);
+    return ChangeLightData(&SpotLightComponent::AssignInnerConeAngle, degrees, "innerConeAngle",
+                           true);
 }
 
 Result<void> SpotLightComponent::SetOuterConeAngle(float degrees) noexcept {
@@ -38,7 +39,8 @@ Result<void> SpotLightComponent::SetOuterConeAngle(float degrees) noexcept {
         return component_checks::Invalid();
     }
 
-    return ChangeLightData(outerConeAngle_, degrees, "outerConeAngle", true);
+    return ChangeLightData(&SpotLightComponent::AssignOuterConeAngle, degrees, "outerConeAngle",
+                           true);
 }
 
 SpotLightComponent::ConeAngles SpotLightComponent::ClampedConeAngles() const noexcept {
@@ -57,6 +59,31 @@ float SpotLightComponent::CosHalfConeAngle() const noexcept {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+Result<void> SpotLightComponent::AddLinkedFields(Guid field, EditCompanions& out) const noexcept {
+    using Type = GeneratedType<SpotLightComponent>;
+    constexpr Guid Inner = Type::NotifyId<&SpotLightComponent::innerConeAngle_>();
+    constexpr Guid Outer = Type::NotifyId<&SpotLightComponent::outerConeAngle_>();
+    if (field == Inner || field == Outer) {
+        return out.Add(field == Inner ? Outer : Inner);
+    }
+
+    return PointLightComponent::AddLinkedFields(field, out);
+}
+
+Result<void> SpotLightComponent::SettleEditedField(Guid field) noexcept {
+    // UE USpotLightComponent::PostEditChangeProperty.
+    using Type = GeneratedType<SpotLightComponent>;
+    if (field == Type::NotifyId<&SpotLightComponent::innerConeAngle_>()) {
+        return AssignOuterConeAngle(math::Max(innerConeAngle_, outerConeAngle_));
+    }
+
+    if (field == Type::NotifyId<&SpotLightComponent::outerConeAngle_>()) {
+        return AssignInnerConeAngle(math::Min(innerConeAngle_, outerConeAngle_));
+    }
+
+    return PointLightComponent::SettleEditedField(field);
+}
+
 AssetId SpotLightComponent::EditorSprite() const noexcept {
     return editor_sprites::SpotLight;
 }

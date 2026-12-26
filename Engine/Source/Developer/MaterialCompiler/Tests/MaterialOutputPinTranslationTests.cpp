@@ -4,8 +4,12 @@
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.h>
+#include <MaterialSchema/Nodes/Math/OperatorProperties.generated.h>
+#include <MaterialSchema/Nodes/Math/OperatorProperties.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceSlabProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceSlabProperties.h>
 
 #include "MaterialGraphFixture.h"
 
@@ -98,6 +102,36 @@ Guid AddMismatchedAdd(GraphFixture& fixture) noexcept {
     fixture.Connect(two, "Result", add, "A");
     fixture.Connect(three, "Result", add, "B");
     return add;
+}
+
+// Bool 값 노드(비교)다. Float 핀에 이으면 그 핀의 TypeMismatch다(Bool은 수로 바뀌지 않는다).
+Guid AddBoolean(GraphFixture& fixture) noexcept {
+    OperatorProperties greater(fixture.env.allocator);
+    greater.operatorKind = OperatorKind::GreaterThan;
+    fixture.ready = greater.dynamicInputs.TryPushBack(OperatorInput{}).IsOk() && fixture.ready;
+    fixture.ready = greater.dynamicInputs.TryPushBack(OperatorInput{}).IsOk() && fixture.ready;
+    return fixture.Add("Material.Operator", fixture.env.Save(greater));
+}
+
+// node의 pin마다 TypeMismatch 오류가 하나씩이고 그 밖의 오류가 없는가다.
+bool MismatchesAt(TranslatorEnv& env, const MaterialTranslation& out, Guid node,
+                  Span<const StringView> pins) noexcept {
+    for (StringView pin : pins) {
+        usize count = 0;
+        for (const nodegraph::GraphDiagnostic& item : out.diagnostics.items) {
+            count += item.severity == nodegraph::GraphDiagnosticSeverity::Error &&
+                             item.code == ToDiagnosticCode(MaterialDiagnosticCode::TypeMismatch) &&
+                             item.node == node && item.pin == env.Intern(pin)
+                         ? 1
+                         : 0;
+        }
+
+        if (count != 1) {
+            return false;
+        }
+    }
+
+    return CountErrors(out) == pins.Size();
 }
 
 bool TranslateOk(GraphFixture& fixture, const MaterialTraitsDesc& traits,
@@ -524,6 +558,319 @@ TEST(MaterialOutputPins_GraphShadingModels) {
                                            env.allocator);
     REQUIRE(none);
     CHECK(none.Value().IsEmpty());
+}
+
+// 한 핀의 오류가 다른 핀의 오류를 가리지 않는다(UE는 속성마다 컴파일해 오류를 모두 낸다).
+TEST(MaterialOutputPins_EveryPinErrorIsReported) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const auto rejects = [&env](const MaterialTraitsDesc& traits,
+                                Span<const StringView> pins) noexcept {
+        GraphFixture fixture(env);
+        const Guid boolean = AddBoolean(fixture);
+        for (StringView pin : pins) {
+            fixture.Connect(boolean, "Result", OutputNodeId, pin);
+        }
+
+        MaterialTranslation out(env.allocator);
+        return fixture.ready && Translate(fixture, traits, out).IsOk() && !out.succeeded &&
+               MismatchesAt(env, out, OutputNodeId, pins);
+    };
+
+    const StringView surface[] = {"BaseColor", "Roughness", "EmissiveColor", "Normal"};
+    CHECK(rejects(Traits(), surface));
+    MaterialTraitsDesc overlay = Traits();
+    overlay.domain = MaterialDomain::UserInterface;
+    overlay.blendMode = BlendMode::Additive;
+    const StringView userInterface[] = {"EmissiveColor", "Opacity"};
+    CHECK(rejects(overlay, userInterface));
+    MaterialTraitsDesc volume = Traits();
+    volume.domain = MaterialDomain::Volume;
+    volume.blendMode = BlendMode::Additive;
+    const StringView fog[] = {"EmissiveColor", "BaseColor", "SubsurfaceColor", "AmbientOcclusion"};
+    CHECK(rejects(volume, fog));
+}
+
+// ShadingModel 핀이 실패해도 나머지 핀의 오류를 낸다.
+TEST(MaterialOutputPins_ShadingModelErrorKeepsPinErrors) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    MaterialTraitsDesc traits = Traits();
+    traits.shadingModel = ShadingModelPreset::FromMaterialExpression;
+    GraphFixture fixture(env);
+    const Guid add = AddMismatchedAdd(fixture);
+    fixture.Connect(add, "Result", OutputNodeId, "ShadingModel");
+    fixture.Connect(AddBoolean(fixture), "Result", OutputNodeId, "EmissiveColor");
+    REQUIRE(fixture.ready);
+    MaterialTranslation out(env.allocator);
+    REQUIRE(Translate(fixture, traits, out));
+    CHECK(!out.succeeded);
+    CHECK(CountErrors(out) == 2);
+    CHECK(HasErrorAt(out, MaterialDiagnosticCode::TypeMismatch, add));
+    CHECK(HasErrorAt(out, MaterialDiagnosticCode::TypeMismatch, OutputNodeId));
+}
+
+// 모델을 모르면 한 모델에서만 쓰는 핀도 읽는다. DefaultLit으로 짐작하면 그 핀의 오류를 놓치고
+// 쓰지 않는 핀이라는 경고를 잘못 낸다. BaseColor는 Unlit이 섞이면 쓰지 않는 핀이 되므로, 모으는
+// 모델에서 Unlit을 빼는 것도 본다.
+TEST(MaterialOutputPins_UnknownShadingModelReadsModelPins) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    MaterialTraitsDesc traits = Traits();
+    traits.shadingModel = ShadingModelPreset::FromMaterialExpression;
+    const auto inactive = [](const MaterialTranslation& out) noexcept {
+        usize count = 0;
+        for (const nodegraph::GraphDiagnostic& item : out.diagnostics.items) {
+            count += item.code == ToDiagnosticCode(MaterialDiagnosticCode::InactiveOutput) ? 1 : 0;
+        }
+
+        return count;
+    };
+    const StringView pins[] = {"BaseColor", "SubsurfaceColor", "CustomData0", "CustomData1"};
+    GraphFixture broken(env);
+    const Guid add = AddMismatchedAdd(broken);
+    broken.Connect(add, "Result", OutputNodeId, "ShadingModel");
+    const Guid boolean = AddBoolean(broken);
+    for (StringView pin : pins) {
+        broken.Connect(boolean, "Result", OutputNodeId, pin);
+    }
+
+    REQUIRE(broken.ready);
+    MaterialTranslation out(env.allocator);
+    REQUIRE(Translate(broken, traits, out));
+    CHECK(!out.succeeded);
+    CHECK(CountErrors(out) == 1 + sizeof(pins) / sizeof(pins[0]));
+    CHECK(HasErrorAt(out, MaterialDiagnosticCode::TypeMismatch, add));
+    CHECK(inactive(out) == 0);
+
+    // 모델을 알면 그 모델이 쓰지 않는 핀은 읽지 않고 경고한다.
+    GraphFixture known(env);
+    known.Connect(AddShadingModel(known, ShadingModelPreset::DefaultLit), "Result", OutputNodeId,
+                  "ShadingModel");
+    known.Connect(AddBoolean(known), "Result", OutputNodeId, "SubsurfaceColor");
+    REQUIRE(known.ready);
+    MaterialTranslation resolved(env.allocator);
+    REQUIRE(Translate(known, traits, resolved));
+    CHECK(resolved.succeeded);
+    CHECK(inactive(resolved) == 1);
+}
+
+// 표면 노드도 입력을 끝까지 읽는다. 묶음·기저·따로 읽는 입력이 모두 진단된다.
+TEST(MaterialOutputPins_SurfaceNodeInputErrorsAreAllReported) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const auto rejects = [&env](StringView type, Span<const StringView> pins) noexcept {
+        GraphFixture fixture(env);
+        const Guid boolean = AddBoolean(fixture);
+        const Guid node = fixture.Add(type);
+        for (StringView pin : pins) {
+            fixture.Connect(boolean, "Result", node, pin);
+        }
+
+        fixture.Connect(node, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        return fixture.ready && Translate(fixture, Traits(), out).IsOk() && !out.succeeded &&
+               MismatchesAt(env, out, node, pins);
+    };
+
+    const StringView slab[] = {"DiffuseAlbedo", "EmissiveColor", "SSSMFP",    "FuzzRoughness",
+                               "Normal",        "Tangent",       "GlintValue"};
+    CHECK(rejects("Material.SurfaceSlab", slab));
+    const StringView classic[] = {"BaseColor", "EmissiveColor", "Normal", "ClearCoatNormal",
+                                  "WaterPhaseG"};
+    CHECK(rejects("Material.SurfaceFromShadingModel", classic));
+    const StringView coat[] = {"F0", "EmissiveColor", "Normal", "BottomNormal"};
+    CHECK(rejects("Material.SurfaceSimpleClearCoat", coat));
+    const StringView hair[] = {"BaseColor", "EmissiveColor", "Tangent"};
+    CHECK(rejects("Material.SurfaceHair", hair));
+    const StringView eye[] = {"DiffuseColor", "CorneaNormal", "IrisPlaneNormal", "IrisNormal"};
+    CHECK(rejects("Material.SurfaceEye", eye));
+    const StringView water[] = {"BaseColor", "Normal", "WaterAlbedo", "WaterPhaseG"};
+    CHECK(rejects("Material.SurfaceSingleLayerWater", water));
+    const StringView toon[] = {"BaseColor", "Normal", "PatternUVs"};
+    CHECK(rejects("Material.SurfaceToon", toon));
+    const StringView unlit[] = {"EmissiveColor", "Normal"};
+    CHECK(rejects("Material.SurfaceUnlit", unlit));
+}
+
+// 영역 전용 표면 노드와 표면 연산도 입력을 끝까지 읽는다.
+TEST(MaterialOutputPins_DomainNodeAndOperatorErrorsAreAllReported) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const auto rejects = [&env](StringView type, const MaterialTraitsDesc& traits,
+                                Span<const StringView> pins) noexcept {
+        GraphFixture fixture(env);
+        const Guid boolean = AddBoolean(fixture);
+        const Guid node = fixture.Add(type);
+        for (StringView pin : pins) {
+            fixture.Connect(boolean, "Result", node, pin);
+        }
+
+        fixture.Connect(node, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        return fixture.ready && Translate(fixture, traits, out).IsOk() && !out.succeeded &&
+               MismatchesAt(env, out, node, pins);
+    };
+
+    MaterialTraitsDesc overlay = Traits();
+    overlay.domain = MaterialDomain::UserInterface;
+    overlay.blendMode = BlendMode::Additive;
+    const StringView colorOpacity[] = {"Color", "Opacity"};
+    CHECK(rejects("Material.SurfaceUserInterface", overlay, colorOpacity));
+    MaterialTraitsDesc post = Traits();
+    post.domain = MaterialDomain::PostProcess;
+    CHECK(rejects("Material.SurfacePostProcess", post, colorOpacity));
+    MaterialTraitsDesc volume = Traits();
+    volume.domain = MaterialDomain::Volume;
+    volume.blendMode = BlendMode::Additive;
+    const StringView fog[] = {"Albedo", "Extinction", "EmissiveColor", "AmbientOcclusion"};
+    CHECK(rejects("Material.SurfaceVolumetricFogCloud", volume, fog));
+
+    // 자식 표면의 오류는 자식 노드에, 매개변수의 오류는 연산 노드에 난다.
+    struct Operator {
+        StringView type;
+        StringView children[2];
+        StringView operand;
+        MaterialDomain domain;
+        BlendMode blendMode;
+    };
+    const Operator operators[] = {{"Material.SurfaceHorizontalMix",
+                                   {"Background", "Foreground"},
+                                   "Mix",
+                                   MaterialDomain::Surface,
+                                   BlendMode::Opaque},
+                                  {"Material.SurfaceVerticalLayer",
+                                   {"Top", "Base"},
+                                   "Thickness",
+                                   MaterialDomain::Surface,
+                                   BlendMode::Opaque},
+                                  {"Material.SurfaceWeight",
+                                   {"A", StringView()},
+                                   "Weight",
+                                   MaterialDomain::Surface,
+                                   BlendMode::Opaque},
+                                  {"Material.SurfaceSelect",
+                                   {"A", "B"},
+                                   "SelectValue",
+                                   MaterialDomain::Surface,
+                                   BlendMode::Opaque},
+                                  {"Material.SurfaceToDecal",
+                                   {"DecalMaterial", StringView()},
+                                   "Coverage",
+                                   MaterialDomain::DeferredDecal,
+                                   BlendMode::Translucent}};
+    for (const Operator& item : operators) {
+        GraphFixture fixture(env);
+        const Guid boolean = AddBoolean(fixture);
+        const Guid node = fixture.Add(item.type);
+        Guid slabs[2] = {};
+        usize expected = 1;
+        for (usize index = 0; index < 2; ++index) {
+            if (item.children[index].IsEmpty()) {
+                continue;
+            }
+
+            slabs[index] = fixture.Add("Material.SurfaceSlab");
+            fixture.Connect(boolean, "Result", slabs[index], "EmissiveColor");
+            fixture.Connect(slabs[index], "Result", node, item.children[index]);
+            ++expected;
+        }
+
+        fixture.Connect(boolean, "Result", node, item.operand);
+        fixture.Connect(node, "Result", OutputNodeId, "Surface");
+        REQUIRE(fixture.ready);
+        MaterialTraitsDesc traits = Traits();
+        traits.domain = item.domain;
+        traits.blendMode = item.blendMode;
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, traits, out));
+        CHECK(!out.succeeded);
+        CHECK(CountErrors(out) == expected);
+        CHECK(HasErrorAt(out, MaterialDiagnosticCode::TypeMismatch, node));
+        for (usize index = 0; index < 2; ++index) {
+            CHECK((item.children[index].IsEmpty() ||
+                   HasErrorAt(out, MaterialDiagnosticCode::TypeMismatch, slabs[index])));
+        }
+    }
+}
+
+// 연산은 입력 하나가 실패해도 나머지 입력이 내는 오류를 잃지 않는다: 선행 없는 표면의 늦은 진단,
+// 표면이 아닌 입력, 받지 않는 종류의 자식.
+TEST(MaterialOutputPins_OperatorKeepsOtherInputErrors) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    // specular profile이 선행이라 결과에 닿으면 PrerequisiteMissing인 slab이다.
+    const auto addPending = [&env](GraphFixture& fixture) noexcept {
+        SurfaceSlabProperties properties;
+        properties.specularProfile.assetId = AssetId{Guid{7, 7}};
+        return fixture.Add("Material.SurfaceSlab", env.Save(properties));
+    };
+    const auto addBroken = [](GraphFixture& fixture, Guid boolean) noexcept {
+        const Guid slab = fixture.Add("Material.SurfaceSlab");
+        fixture.Connect(boolean, "Result", slab, "EmissiveColor");
+        return slab;
+    };
+
+    GraphFixture mix(env);
+    const Guid pending = addPending(mix);
+    const Guid broken = addBroken(mix, AddBoolean(mix));
+    const Guid mixed = mix.Add("Material.SurfaceHorizontalMix");
+    mix.Connect(pending, "Result", mixed, "Background");
+    mix.Connect(broken, "Result", mixed, "Foreground");
+    mix.Connect(mixed, "Result", OutputNodeId, "Surface");
+    REQUIRE(mix.ready);
+    MaterialTranslation out(env.allocator);
+    REQUIRE(Translate(mix, Traits(), out));
+    CHECK(CountErrors(out) == 2);
+    CHECK(HasErrorAt(out, MaterialDiagnosticCode::PrerequisiteMissing, pending));
+    CHECK(HasErrorAt(out, MaterialDiagnosticCode::TypeMismatch, broken));
+
+    MaterialTraitsDesc decalTraits = Traits();
+    decalTraits.domain = MaterialDomain::DeferredDecal;
+    decalTraits.blendMode = BlendMode::Translucent;
+    GraphFixture decal(env);
+    const Guid decalPending = addPending(decal);
+    const Guid toDecal = decal.Add("Material.SurfaceToDecal");
+    decal.Connect(decalPending, "Result", toDecal, "DecalMaterial");
+    decal.Connect(AddBoolean(decal), "Result", toDecal, "Coverage");
+    decal.Connect(toDecal, "Result", OutputNodeId, "Surface");
+    REQUIRE(decal.ready);
+    MaterialTranslation decalOut(env.allocator);
+    REQUIRE(Translate(decal, decalTraits, decalOut));
+    CHECK(CountErrors(decalOut) == 2);
+    CHECK(HasErrorAt(decalOut, MaterialDiagnosticCode::PrerequisiteMissing, decalPending));
+    CHECK(HasErrorAt(decalOut, MaterialDiagnosticCode::TypeMismatch, toDecal));
+
+    // 첫 자식이 실패해도 둘째 자식이 표면이 아니라는 오류가 난다.
+    GraphFixture values(env);
+    const Guid boolean = AddBoolean(values);
+    const Guid first = addBroken(values, boolean);
+    const Guid layer = values.Add("Material.SurfaceVerticalLayer");
+    values.Connect(first, "Result", layer, "Top");
+    values.Connect(boolean, "Result", layer, "Base");
+    values.Connect(layer, "Result", OutputNodeId, "Surface");
+    REQUIRE(values.ready);
+    MaterialTranslation valueOut(env.allocator);
+    REQUIRE(Translate(values, Traits(), valueOut));
+    CHECK(CountErrors(valueOut) == 2);
+    CHECK(HasErrorAt(valueOut, MaterialDiagnosticCode::TypeMismatch, first));
+    CHECK(HasErrorAt(valueOut, MaterialDiagnosticCode::TypeMismatch, layer));
+
+    // 매개변수가 실패해도 받지 않는 종류의 자식을 진단한다.
+    GraphFixture nested(env);
+    const Guid inner = nested.Add("Material.SurfaceToDecal");
+    nested.Connect(nested.Add("Material.SurfaceSlab"), "Result", inner, "DecalMaterial");
+    const Guid outer = nested.Add("Material.SurfaceHorizontalMix");
+    nested.Connect(inner, "Result", outer, "Background");
+    nested.Connect(nested.Add("Material.SurfaceSlab"), "Result", outer, "Foreground");
+    nested.Connect(AddBoolean(nested), "Result", outer, "Mix");
+    nested.Connect(outer, "Result", OutputNodeId, "Surface");
+    REQUIRE(nested.ready);
+    MaterialTranslation nestedOut(env.allocator);
+    REQUIRE(Translate(nested, decalTraits, nestedOut));
+    CHECK(CountErrors(nestedOut) == 2);
+    CHECK(HasErrorAt(nestedOut, MaterialDiagnosticCode::TypeMismatch, outer));
+    CHECK(HasErrorAt(nestedOut, MaterialDiagnosticCode::UnsupportedCapability, outer));
 }
 
 } // namespace material_output_pin_translation_tests_file

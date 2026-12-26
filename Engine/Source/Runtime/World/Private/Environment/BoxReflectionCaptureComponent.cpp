@@ -18,9 +18,7 @@ Result<void> BoxReflectionCaptureComponent::SetBoxTransitionDistance(float dista
         return component_checks::Invalid();
     }
 
-    boxTransitionDistance_ = distance;
-    MarkCaptureValuesDirty();
-    return Result<void>::Success();
+    return AssignBoxTransitionDistance(distance);
 }
 
 double BoxReflectionCaptureComponent::InfluenceBoundingRadius() const noexcept {

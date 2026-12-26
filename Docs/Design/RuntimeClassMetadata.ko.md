@@ -89,6 +89,8 @@ Rocks는 같은 이점(기본값 변경 전파, 차이 저장, 기본값 조회�
   - Name은 C++ 생성자가 풀에 닿을 수 없어 None만 만든다. 문맥의 Name 풀은 없고, None이 아닌 Name이 나오면 결정적 codec 위반이다.
   - BulkDataRef(AssetRuntime)는 생성자가 bulk id를 만들 수 없어 구조적으로 비어 있다(저장의 bulk 재번호 hook과 엇갈리지 않는다).
 
+**생성자만 실행한 인스턴스**: 레코드를 만들 때 잠깐 두는 인스턴스는 ObjectRuntime의 공개 타입 `ClassDefaultInstance`(`Object/ClassDefaultInstance.h`)다. Registry에 넣지 않고 handle이 없다. 엔진 코드가 클래스의 native 기본값을 바로 읽을 때도 쓴다(UE의 CDO 읽기). 예: Smart Object의 자리 검증 filter([SmartObject](SmartObject/05-Entrances.ko.md) 5.2절).
+
 **레코드가 없는 타입**(Unsupported — 기억한다, 호출자는 전부 저장):
 - 추상(`construct` 없음), `completeFieldLayout` 거짓.
 - 생성 코덱 표지가 없는 타입(`ManualFields`). MetaCompiler가 생성 함수표에 `ops.generatedFieldCodecs = true`를 한 줄 더 낸다. 표지는 모든 필드 thunk가 생성 코드(`EncodeGeneratedField`·`EncodeBitfieldField`)라는 뜻이고, base 사슬의 모든 등록 레코드에 표지가 있어야 한다(생성 클래스가 손 함수표 base를 상속하면 base 필드가 원본 모드를 모른다). 손으로 쓴 함수표는 encode가 원본 모드를 모르므로 표지가 없고, 레코드 없이 전부 저장한다.

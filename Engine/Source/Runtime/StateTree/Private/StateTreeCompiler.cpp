@@ -116,6 +116,7 @@ StateTreeCompiler::StateTreeCompiler(ObjectRegistry& assets, const ObjectAccessC
       usedObjects_(allocator), nodeTexts_(allocator), transitionHandles_(allocator),
       nodeBuilds_(allocator), functionBuilds_(allocator), functionIds_(allocator),
       functionLinks_(allocator) {
+    context_.compiler_ = this;
     context_.linker_ = &linker_;
 }
 
@@ -148,6 +149,7 @@ Result<SharedPtr<const StateTreeTemplate>> StateTreeCompiler::Compile(ObjectHand
     }
 
     tree_ = Move(opened.Value());
+    context_.bindings_ = tree_.object->bindings.View();
     auto schema = OpenSchema();
     if (!schema) {
         return Built::Failure(schema.Error());

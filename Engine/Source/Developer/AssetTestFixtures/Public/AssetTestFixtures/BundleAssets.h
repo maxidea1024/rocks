@@ -71,6 +71,30 @@ struct BagBundleAsset final : Asset {
     ROCKS_PROPERTY() PropertyBag bag;
 };
 
+// AssetBundles 필드를 가진 하위 객체다(Docs/Design/ModularGameplay 6.2절 — 저장이 하위 객체의
+// 필드도 태그로 쓴다). 자기 아래에 같은 하위 객체를 둘 수 있다.
+ROCKS_CLASS()
+struct BundlePart final : Object {
+    ROCKS_GENERATED_BODY()
+
+    explicit BundlePart(Allocator& allocator) noexcept : art(allocator), sound(allocator) {
+    }
+
+    ROCKS_PROPERTY(AssetBundles = "Game") SoftObjectRef<Asset> art;
+    ROCKS_PROPERTY(AssetBundles = "Audio") SoftObjectRef<Asset> sound;
+};
+
+// 편집기 전용 하위 객체다(쿠킹이 부분 트리째 빼므로 그 아래의 필드도 태그가 되지 않는다).
+ROCKS_CLASS(EditorOnly)
+struct EditorBundlePart final : Object {
+    ROCKS_GENERATED_BODY()
+
+    explicit EditorBundlePart(Allocator& allocator) noexcept : art(allocator) {
+    }
+
+    ROCKS_PROPERTY(AssetBundles = "Game") SoftObjectRef<Asset> art;
+};
+
 // 편집기 전용 에셋 클래스다(쿠킹 대상이 아니다 — NeverCook과 같은 규칙).
 ROCKS_CLASS(EditorOnly)
 struct EditorToolAsset final : Asset {

@@ -64,9 +64,13 @@ constexpr StringView ToolEngineLocalizationFolder = "Engine/Content/Localization
 constexpr StringView ToolSourceFolder = "Source";
 constexpr StringView ToolPluginsFolder = "Plugins";
 constexpr StringView ToolLocalizationFolder = "Content/Localization";
-// 에셋 마운트의 Content 폴더다(`/Engine`·`/Game` — 7.3절 "LZ5c3d1 구현 규칙").
-constexpr StringView ToolEngineContentFolder = "Engine/Content";
-constexpr StringView ToolContentFolder = "Content";
+// 루트의 Localization 폴더에서 Content 폴더를 얻으려고 떼는 끝이다(ToolLocalizationFolder의 마지막
+// 구성 요소 — 7.3절 "LZ5c3d1 구현 규칙").
+constexpr StringView ToolLocalizationSuffix = "/Localization";
+// 엔진·프로젝트 루트의 에셋 마운트 이름과 플러그인 마운트의 접두다(AssetSystem 4.8절).
+constexpr StringView ToolEngineMountName = "/Engine";
+constexpr StringView ToolGameMountName = "/Game";
+constexpr StringView ToolMountPrefix = "/";
 // 작업 폴더를 읽는 처음 버퍼 크기다(모자라면 OS가 알려 준 길이로 다시 읽는다).
 constexpr usize ToolWorkingFolderBytes = 1024;
 
@@ -286,21 +290,34 @@ Result<void> TextToolCommand::JoinPath(StringView directory, StringView name,
     return out.TryAssign(path.View());
 }
 
-Result<void> TextToolCommand::ContentFolder(bool project, String& out) const noexcept {
-    String joined(allocator_);
-    if (auto built = project ? JoinPath(project_.View(), ToolContentFolder, joined)
-                             : JoinPath(repository_.View(), ToolEngineContentFolder, joined);
-        !built) {
-        return built;
+Result<void> TextToolCommand::MountName(usize root, String& out) const noexcept {
+    if (root == EngineRoot) {
+        return out.TryAssign(ToolEngineMountName);
     }
 
-    auto kind = Path::Root(joined.View());
+    if (root == projectRoot_) {
+        return out.TryAssign(ToolGameMountName);
+    }
+
+    if (auto assigned = out.TryAssign(ToolMountPrefix); !assigned) {
+        return assigned;
+    }
+
+    return out.TryAppend(pluginNames_[root].View());
+}
+
+Result<void> TextToolCommand::ContentFolder(usize root, String& out) const noexcept {
+    const StringView localization = roots_[root].localizationFolder.View();
+    ROCKS_ASSERT(localization.EndsWith(ToolLocalizationSuffix, StringComparison::CaseSensitive));
+    const StringView content =
+        localization.SliceBytes(0, localization.ByteCount() - ToolLocalizationSuffix.ByteCount());
+    auto kind = Path::Root(content);
     if (!kind) {
         return Result<void>::Failure(kind.Error());
     }
 
     if (kind.Value() != PathRoot::Relative) {
-        return out.TryAssign(joined.View());
+        return out.TryAssign(content);
     }
 
     // 상대 경로(`--root=.` 등)는 현재 작업 폴더 기준 절대 경로로 바꾼다(버퍼가 모자라면 알려 준
@@ -326,8 +343,7 @@ Result<void> TextToolCommand::ContentFolder(bool project, String& out) const noe
         capacity = bytes + 1;
     }
 
-    auto absolute =
-        Path::MakeAbsolute(allocator_, StringView(working.Data(), bytes), joined.View());
+    auto absolute = Path::MakeAbsolute(allocator_, StringView(working.Data(), bytes), content);
     if (!absolute) {
         return Result<void>::Failure(absolute.Error());
     }

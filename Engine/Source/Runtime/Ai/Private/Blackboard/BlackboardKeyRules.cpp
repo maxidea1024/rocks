@@ -16,6 +16,7 @@
 #include <ReflectionText/TextAssignments.h>
 #include <ReflectionText/TextCodecOptions.h>
 #include <ReflectionText/TextLines.h>
+#include <World/ObjectName.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -89,18 +90,6 @@ bool FloatBitsAreZero(float value) noexcept {
     uint32 bits = 0;
     platform::MemoryCopy(&bits, &value, sizeof(bits));
     return bits == 0;
-}
-
-// 리플렉션 타입 이름의 마지막 "::" 뒤다(UE GetNameSafe(Class)처럼 namespace 없는 이름).
-StringView ShortTypeName(StringView name) noexcept {
-    StringView scope;
-    StringView shortName;
-    if (name.Split("::", scope, shortName, StringComparison::CaseSensitive,
-                   StringSearchDirection::FromEnd)) {
-        return shortName;
-    }
-
-    return name;
 }
 
 template <class... Args>

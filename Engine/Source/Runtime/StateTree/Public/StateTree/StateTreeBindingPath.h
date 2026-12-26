@@ -25,7 +25,7 @@ struct ROCKS_STATETREE_API StateTreeBindingPath {
     // binding 소스·대상 id다(노드 id·문맥 data id — 매개변수 id는 SR2c).
     ROCKS_PROPERTY(Edit, Category = "Binding") Guid structId;
     // struct 안 경로다(위에서부터).
-    ROCKS_PROPERTY(Edit, Category = "Binding") Array<StateTreeBindingSegment> segments;
+    ROCKS_PROPERTY(Edit, Category = "Binding") Array<PropertyBindingSegment> segments;
 };
 
 } // namespace rocks

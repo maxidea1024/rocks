@@ -4,6 +4,7 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssetsEditor/LevelScriptHooks.h>
+#include <Projects/ProjectPluginSet.h>
 #include <ScriptLevelHooks/ScriptCookScripts.h>
 
 // asset-cook의 Sparks 재료 시험이다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D7·R1·R3·
@@ -36,8 +37,8 @@ struct CookScene {
             return Result<void>::Failure(ErrorCode::NotReady);
         }
 
-        return scripts.Start(programFile, NoEngineDirectory, StringView(), assets.Index(),
-                             types.env.types, nullptr, hooks);
+        return scripts.Start(programFile, NoEngineDirectory, StringView(), ProjectPluginSet(),
+                             assets.Index(), types.env.types, nullptr, hooks);
     }
 
     const void* Extension() const noexcept {
@@ -67,8 +68,8 @@ TEST(ScriptCookScripts_AnchorRegistersOnce) {
     const uint32 before = types.env.types.Stats().registeredTypes;
     {
         ScriptCookScripts scripts(types.env.allocator);
-        REQUIRE(scripts.Start(program.ListPath(), NoEngineDirectory, StringView(), assets.Index(),
-                              types.env.types, nullptr, hooks));
+        REQUIRE(scripts.Start(program.ListPath(), NoEngineDirectory, StringView(),
+                              ProjectPluginSet(), assets.Index(), types.env.types, nullptr, hooks));
         REQUIRE(scripts.Host() != nullptr);
         REQUIRE(scripts.Binder() != nullptr);
         CHECK(scripts.KeySource() != nullptr);
@@ -91,8 +92,8 @@ TEST(ScriptCookScripts_AnchorRegistersOnce) {
         }
 
         CHECK(scripts
-                  .Start(program.ListPath(), NoEngineDirectory, StringView(), assets.Index(),
-                         types.env.types, nullptr, hooks)
+                  .Start(program.ListPath(), NoEngineDirectory, StringView(), ProjectPluginSet(),
+                         assets.Index(), types.env.types, nullptr, hooks)
                   .Error() == ErrorCode::WrongContext);
         CHECK(ErrorsAre(logs, 1));
     }

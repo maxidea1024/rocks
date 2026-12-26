@@ -650,13 +650,20 @@ CameraDirector::CollectPostProcessLayers(Array<PostProcessLayer>& layers) const 
             }
         }
     };
-    append(PostProcessLayerOrder::Base);
-    if (math::IsFinite(view_.postProcessBlendWeight) && view_.postProcessBlendWeight > 0.0f) {
-        (void)layers.TryPushBack(PostProcessLayer{view_.postProcessSource,
-                                                  math::Min(view_.postProcessBlendWeight, 1.0f),
-                                                  &view_.postProcessSettings});
+    const auto appendView = [&](const CameraView& view) noexcept {
+        if (math::IsFinite(view.postProcessBlendWeight) && view.postProcessBlendWeight > 0.0f) {
+            (void)layers.TryPushBack(PostProcessLayer{view.postProcessSource,
+                                                      math::Min(view.postProcessBlendWeight, 1.0f),
+                                                      &view.postProcessSettings});
+        }
+    };
+    if (hasOutputOverride_) {
+        appendView(outputOverride_);
+        return Result<void>::Success();
     }
 
+    append(PostProcessLayerOrder::Base);
+    appendView(view_);
     append(PostProcessLayerOrder::Override);
     return Result<void>::Success();
 }
@@ -738,7 +745,37 @@ Result<void> CameraDirector::SetViewRollLimits(double minDegrees, double maxDegr
 double CameraDirector::LodDistanceFactor() const noexcept {
     // UE LocalPlayer.cpp:1215의 하한이다.
     constexpr double MinDefaultFov = 0.01;
-    return view_.fov / math::Max(MinDefaultFov, defaultFov_);
+    const double fov = hasOutputOverride_ ? outputOverride_.fov : view_.fov;
+    return fov / math::Max(MinDefaultFov, defaultFov_);
+}
+
+// --- 화면용 시점 ---
+
+void CameraDirector::SetOutputOverride(const CameraView& view) noexcept {
+    outputOverride_ = view;
+    if (!hasOutputOverride_) {
+        hasOutputOverride_ = true;
+        outputSwitched_ = true;
+        outputSwitchFrame_ = GetWorld().Clock().FrameIndex();
+    }
+}
+
+void CameraDirector::ClearOutputOverride() noexcept {
+    if (hasOutputOverride_) {
+        hasOutputOverride_ = false;
+        outputOverride_ = CameraView();
+        outputSwitched_ = true;
+        outputSwitchFrame_ = GetWorld().Clock().FrameIndex();
+    }
+}
+
+CameraView CameraDirector::OutputView() const noexcept {
+    CameraView output = hasOutputOverride_ ? outputOverride_ : view_;
+    if (outputSwitched_ && GetWorld().Clock().FrameIndex() <= outputSwitchFrame_ + 1) {
+        output.cameraCut = true;
+    }
+
+    return output;
 }
 
 Result<void> CameraDirector::SetDefaultFov(double degrees) noexcept {
@@ -904,8 +941,13 @@ Result<void> CameraDirector::SetCameraShakeScale(CameraShakeHandle handle, doubl
 double CameraDirector::CalcRadialShakeScale(const CameraDirector& director, const Vec3d& epicenter,
                                             double innerRadius, double outerRadius,
                                             double falloff) noexcept {
+    return CalcRadialShakeScale((epicenter - director.View().location).Length(), innerRadius,
+                                outerRadius, falloff);
+}
+
+double CameraDirector::CalcRadialShakeScale(double distance, double innerRadius, double outerRadius,
+                                            double falloff) noexcept {
     // UE CalcRadialShakeScale(PlayerCameraManager.cpp:1339–1356).
-    const double distance = (epicenter - director.View().location).Length();
     if (innerRadius < outerRadius) {
         const double fraction =
             1.0 - math::Clamp((distance - innerRadius) / (outerRadius - innerRadius), 0.0, 1.0);

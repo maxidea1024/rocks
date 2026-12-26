@@ -63,6 +63,7 @@ bool StateTreeExecutionCore::EvaluateUtility(StateTreeStateHandle handle, float&
         return true;
     }
 
+    const StateTreeDebugPhaseScope phase(*this, StateTreeDebugPhase::EvaluateUtility, handle);
     const EvaluationScopeLease lease(data_);
     uint32 made = 0;
     if (!MakeScopeInstances(data_.evaluationScope_.Data(), begin, count, made)) {
@@ -105,6 +106,8 @@ bool StateTreeExecutionCore::EvaluateUtility(StateTreeStateHandle handle, float&
     if (!forcedZero) {
         score = state.weight * expression.Result();
     }
+
+    ReportUtility(handle, score);
 
     return true;
 }

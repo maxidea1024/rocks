@@ -22,6 +22,7 @@ public sealed class Ai : EngineModuleRules
     // Not used by the public headers (Docs/Design/AiRuntime section 2.11): EngineAssets loads the default blackboard asset through the
     // ComponentAssetLoader, ObjectSerialization compares Struct key values by their struct Record bytes and ReflectionText describes them.
     // WorldIntegration and EngineAudio: the skeletal mesh clip playback and the attached sound that PlayAnimation and PlaySound drive
-    // (section 8.21).
-    protected override string[] PrivateDependencies => ["EngineAssets", "ObjectSerialization", "ReflectionText", "WorldIntegration", "EngineAudio"];
+    // (section 8.21). PropertyBinding writes the per node values of a script node into the fields of its object (section 14.9).
+    // GameplayDebugger: the debugger categories of this module (chapter 15).
+    protected override string[] PrivateDependencies => ["EngineAssets", "ObjectSerialization", "ReflectionText", "WorldIntegration", "EngineAudio", "PropertyBinding", "GameplayDebugger", "Config"];
 }

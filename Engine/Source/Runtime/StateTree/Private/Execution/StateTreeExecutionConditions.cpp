@@ -34,11 +34,13 @@ StateTreeExecutionCore::EvaluationScopeLease::~EvaluationScopeLease() noexcept {
     data_.evaluationScopeInUse_ = false;
 }
 
-bool StateTreeExecutionCore::TestConditions(StateTreeStateHandle owner, uint32 begin,
-                                            uint32 count) noexcept {
+bool StateTreeExecutionCore::TestConditions(StateTreeStateHandle owner, uint32 begin, uint32 count,
+                                            StateTreeDebugPhase phase) noexcept {
     if (count == 0) {
         return true;
     }
+
+    const StateTreeDebugPhaseScope testing(*this, phase, owner);
 
     const EvaluationScopeLease lease(data_);
     uint32 made = 0;
@@ -62,14 +64,24 @@ bool StateTreeExecutionCore::TestConditions(StateTreeStateHandle owner, uint32 b
                              "be accessed (e.g. enter conditions trying to access inactive parent "
                              "state)",
                              templ_->AssetName());
+                ReportNode(StateTreeDebugEventKind::Condition,
+                           StateTreeDebugEventType::InternalForcedFailure, owner, begin + offset,
+                           StateTreeRunStatus::Unset, false);
                 forcedFalse = true;
                 break;
             }
 
             value = CallNode(owner, condition,
                              [&]() noexcept { return condition.TestCondition(context_); });
+            ReportNode(StateTreeDebugEventKind::Condition,
+                       value ? StateTreeDebugEventType::Passed : StateTreeDebugEventType::Failed,
+                       owner, begin + offset);
         } else {
             value = condition.EvaluationMode() == StateTreeConditionEvaluationMode::ForcedTrue;
+            ReportNode(StateTreeDebugEventKind::Condition,
+                       value ? StateTreeDebugEventType::ForcedSuccess
+                             : StateTreeDebugEventType::ForcedFailure,
+                       owner, begin + offset, StateTreeRunStatus::Unset, false);
         }
 
         expression.Push(condition.Operand(), condition.DeltaIndent(), value,
@@ -158,6 +170,8 @@ bool StateTreeExecutionCore::CallStateChangeConditions(
             CallNode(handle, condition, [&]() noexcept {
                 condition.StateCompleted(context_, completionStatus, state_.activeStates);
             });
+            ReportNode(StateTreeDebugEventKind::ConditionChange, StateTreeDebugEventType::Completed,
+                       handle, begin + offset, completionStatus);
             continue;
         }
 
@@ -176,6 +190,11 @@ bool StateTreeExecutionCore::CallStateChangeConditions(
             CallNode(handle, condition,
                      [&]() noexcept { condition.ExitState(context_, transition); });
         }
+
+        ReportNode(StateTreeDebugEventKind::ConditionChange,
+                   event == ConditionEvent::EnterState ? StateTreeDebugEventType::Entered
+                                                       : StateTreeDebugEventType::Exited,
+                   handle, begin + offset);
     }
 
     DestroyScopeInstances(data_.evaluationScope_.Data(), begin, count);

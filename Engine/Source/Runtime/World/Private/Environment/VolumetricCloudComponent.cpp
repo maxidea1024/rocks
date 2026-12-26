@@ -28,33 +28,38 @@ void VolumetricCloudComponent::MarkCloudValuesDirty() noexcept {
     }
 }
 
-Result<void> VolumetricCloudComponent::AssignChecked(float& field, float value, float minimum,
-                                                     float maximum) noexcept {
-    if (!math::IsFinite(value) || value < minimum || value > maximum) {
+Result<void> VolumetricCloudComponent::SetLayerBottomAltitude(float kilometers) noexcept {
+    if (!math::IsFinite(kilometers)) {
         return component_checks::Invalid();
     }
 
-    return AssignValue(field, value);
-}
-
-Result<void> VolumetricCloudComponent::SetLayerBottomAltitude(float kilometers) noexcept {
-    return AssignChecked(layerBottomAltitude_, kilometers, -VolumetricCloudUnbounded,
-                         VolumetricCloudUnbounded);
+    return AssignLayerBottomAltitude(kilometers);
 }
 
 Result<void> VolumetricCloudComponent::SetLayerHeight(float kilometers) noexcept {
-    return AssignChecked(layerHeight_, kilometers, MinLayerHeight, VolumetricCloudUnbounded);
+    if (!component_checks::InRange(kilometers, MinLayerHeight, VolumetricCloudUnbounded)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignLayerHeight(kilometers);
 }
 
 Result<void> VolumetricCloudComponent::SetTracingStartMaxDistance(float kilometers) noexcept {
-    return AssignChecked(tracingStartMaxDistance_, kilometers, MinTracingStartMaxDistance,
-                         VolumetricCloudUnbounded);
+    if (!component_checks::InRange(kilometers, MinTracingStartMaxDistance,
+                                   VolumetricCloudUnbounded)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignTracingStartMaxDistance(kilometers);
 }
 
 Result<void>
 VolumetricCloudComponent::SetTracingStartDistanceFromCamera(float kilometers) noexcept {
-    return AssignChecked(tracingStartDistanceFromCamera_, kilometers, 0.0f,
-                         VolumetricCloudUnbounded);
+    if (!component_checks::InRange(kilometers, 0.0f, VolumetricCloudUnbounded)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignTracingStartDistanceFromCamera(kilometers);
 }
 
 Result<void> VolumetricCloudComponent::SetTracingMaxDistanceMode(
@@ -64,20 +69,27 @@ Result<void> VolumetricCloudComponent::SetTracingMaxDistanceMode(
         return component_checks::Invalid();
     }
 
-    return AssignValue(tracingMaxDistanceMode_, mode);
+    return AssignTracingMaxDistanceMode(mode);
 }
 
 Result<void> VolumetricCloudComponent::SetTracingMaxDistance(float kilometers) noexcept {
-    return AssignChecked(tracingMaxDistance_, kilometers, MinTracingMaxDistance,
-                         VolumetricCloudUnbounded);
+    if (!component_checks::InRange(kilometers, MinTracingMaxDistance, VolumetricCloudUnbounded)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignTracingMaxDistance(kilometers);
 }
 
 Result<void> VolumetricCloudComponent::SetPlanetRadius(float kilometers) noexcept {
-    return AssignChecked(planetRadius_, kilometers, MinPlanetRadius, MaxPlanetRadius);
+    if (!component_checks::InRange(kilometers, MinPlanetRadius, MaxPlanetRadius)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignPlanetRadius(kilometers);
 }
 
 Result<void> VolumetricCloudComponent::SetGroundAlbedo(Color albedo) noexcept {
-    return AssignValue(groundAlbedo_, albedo);
+    return AssignGroundAlbedo(albedo);
 }
 
 Result<void> VolumetricCloudComponent::SetMaterial(const SoftObjectRef<Object>& material) noexcept {
@@ -85,92 +97,119 @@ Result<void> VolumetricCloudComponent::SetMaterial(const SoftObjectRef<Object>& 
         return valid;
     }
 
-    if (material_ == material) {
-        return Result<void>::Success();
-    }
-
-    if (auto assigned = material_.TryAssign(material); !assigned) {
-        return assigned;
-    }
-
-    MarkCloudValuesDirty();
-    return Result<void>::Success();
+    return AssignMaterial(material);
 }
 
 Result<void>
 VolumetricCloudComponent::SetUsePerSampleAtmosphericLightTransmittance(bool use) noexcept {
-    return AssignValue(usePerSampleAtmosphericLightTransmittance_, use);
+    return AssignUsePerSampleAtmosphericLightTransmittance(use);
 }
 
 Result<void> VolumetricCloudComponent::SetSkyLightCloudBottomOcclusion(float occlusion) noexcept {
-    return AssignChecked(skyLightCloudBottomOcclusion_, occlusion, 0.0f, 1.0f);
+    if (!component_checks::InRange(occlusion, 0.0f, 1.0f)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignSkyLightCloudBottomOcclusion(occlusion);
 }
 
 Result<void> VolumetricCloudComponent::SetViewSampleCountScale(float scale) noexcept {
-    return AssignChecked(viewSampleCountScale_, scale, MinSampleCountScale,
-                         VolumetricCloudUnbounded);
+    if (!component_checks::InRange(scale, MinSampleCountScale, VolumetricCloudUnbounded)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignViewSampleCountScale(scale);
 }
 
 Result<void> VolumetricCloudComponent::SetReflectionViewSampleCountScale(float scale) noexcept {
-    return AssignChecked(reflectionViewSampleCountScale_, scale, MinSampleCountScale,
-                         VolumetricCloudUnbounded);
+    if (!component_checks::InRange(scale, MinSampleCountScale, VolumetricCloudUnbounded)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignReflectionViewSampleCountScale(scale);
 }
 
 Result<void> VolumetricCloudComponent::SetShadowViewSampleCountScale(float scale) noexcept {
-    return AssignChecked(shadowViewSampleCountScale_, scale, MinSampleCountScale,
-                         VolumetricCloudUnbounded);
+    if (!component_checks::InRange(scale, MinSampleCountScale, VolumetricCloudUnbounded)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignShadowViewSampleCountScale(scale);
 }
 
 Result<void>
 VolumetricCloudComponent::SetShadowReflectionViewSampleCountScale(float scale) noexcept {
-    return AssignChecked(shadowReflectionViewSampleCountScale_, scale, MinSampleCountScale,
-                         VolumetricCloudUnbounded);
+    if (!component_checks::InRange(scale, MinSampleCountScale, VolumetricCloudUnbounded)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignShadowReflectionViewSampleCountScale(scale);
 }
 
 Result<void> VolumetricCloudComponent::SetShadowTracingDistance(float kilometers) noexcept {
-    return AssignChecked(shadowTracingDistance_, kilometers, MinShadowTracingDistance,
-                         VolumetricCloudUnbounded);
+    if (!component_checks::InRange(kilometers, MinShadowTracingDistance,
+                                   VolumetricCloudUnbounded)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignShadowTracingDistance(kilometers);
 }
 
 Result<void>
 VolumetricCloudComponent::SetStopTracingTransmittanceThreshold(float threshold) noexcept {
-    return AssignChecked(stopTracingTransmittanceThreshold_, threshold, 0.0f, 1.0f);
+    if (!component_checks::InRange(threshold, 0.0f, 1.0f)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignStopTracingTransmittanceThreshold(threshold);
 }
 
 Result<void> VolumetricCloudComponent::SetAerialPerspectiveRayleighScatteringStartDistance(
     float kilometers) noexcept {
-    return AssignChecked(aerialPerspectiveRayleighScatteringStartDistance_, kilometers, 0.0f,
-                         VolumetricCloudUnbounded);
+    if (!component_checks::InRange(kilometers, 0.0f, VolumetricCloudUnbounded)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignAerialPerspectiveRayleighScatteringStartDistance(kilometers);
 }
 
 Result<void> VolumetricCloudComponent::SetAerialPerspectiveRayleighScatteringFadeDistance(
     float kilometers) noexcept {
-    return AssignChecked(aerialPerspectiveRayleighScatteringFadeDistance_, kilometers, 0.0f,
-                         VolumetricCloudUnbounded);
+    if (!component_checks::InRange(kilometers, 0.0f, VolumetricCloudUnbounded)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignAerialPerspectiveRayleighScatteringFadeDistance(kilometers);
 }
 
 Result<void> VolumetricCloudComponent::SetAerialPerspectiveMieScatteringStartDistance(
     float kilometers) noexcept {
-    return AssignChecked(aerialPerspectiveMieScatteringStartDistance_, kilometers, 0.0f,
-                         VolumetricCloudUnbounded);
+    if (!component_checks::InRange(kilometers, 0.0f, VolumetricCloudUnbounded)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignAerialPerspectiveMieScatteringStartDistance(kilometers);
 }
 
 Result<void>
 VolumetricCloudComponent::SetAerialPerspectiveMieScatteringFadeDistance(float kilometers) noexcept {
-    return AssignChecked(aerialPerspectiveMieScatteringFadeDistance_, kilometers, 0.0f,
-                         VolumetricCloudUnbounded);
+    if (!component_checks::InRange(kilometers, 0.0f, VolumetricCloudUnbounded)) {
+        return component_checks::Invalid();
+    }
+
+    return AssignAerialPerspectiveMieScatteringFadeDistance(kilometers);
 }
 
 Result<void> VolumetricCloudComponent::SetHoldout(bool holdout) noexcept {
-    return AssignValue(holdout_, holdout);
+    return AssignHoldout(holdout);
 }
 
 Result<void> VolumetricCloudComponent::SetRenderInMainPass(bool render) noexcept {
-    return AssignValue(renderInMainPass_, render);
+    return AssignRenderInMainPass(render);
 }
 
 Result<void> VolumetricCloudComponent::SetVisibleInRealTimeSkyCaptures(bool visible) noexcept {
-    return AssignValue(visibleInRealTimeSkyCaptures_, visible);
+    return AssignVisibleInRealTimeSkyCaptures(visible);
 }
 
 bool VolumetricCloudComponent::WantsSystemState(SystemStateKind kind) const noexcept {
@@ -217,6 +256,96 @@ void VolumetricCloudComponent::DestroySystemState(SystemStateKind kind) noexcept
 #if ROCKS_WITH_EDITOR_DATA
 AssetId VolumetricCloudComponent::EditorSprite() const noexcept {
     return editor_sprites::VolumetricCloud;
+}
+#endif
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> VolumetricCloudComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<VolumetricCloudComponent>;
+    if (field == Type::NotifyId<&VolumetricCloudComponent::layerHeight_>()) {
+        return AssignLayerHeight(math::Max(layerHeight_, MinLayerHeight));
+    }
+
+    if (field == Type::NotifyId<&VolumetricCloudComponent::tracingStartMaxDistance_>()) {
+        return AssignTracingStartMaxDistance(
+            math::Max(tracingStartMaxDistance_, MinTracingStartMaxDistance));
+    }
+
+    if (field == Type::NotifyId<&VolumetricCloudComponent::tracingStartDistanceFromCamera_>()) {
+        return AssignTracingStartDistanceFromCamera(
+            math::Max(tracingStartDistanceFromCamera_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&VolumetricCloudComponent::tracingMaxDistance_>()) {
+        return AssignTracingMaxDistance(math::Max(tracingMaxDistance_, MinTracingMaxDistance));
+    }
+
+    if (field == Type::NotifyId<&VolumetricCloudComponent::planetRadius_>()) {
+        return AssignPlanetRadius(math::Clamp(planetRadius_, MinPlanetRadius, MaxPlanetRadius));
+    }
+
+    if (field == Type::NotifyId<&VolumetricCloudComponent::skyLightCloudBottomOcclusion_>()) {
+        return AssignSkyLightCloudBottomOcclusion(
+            math::Clamp(skyLightCloudBottomOcclusion_, 0.0f, 1.0f));
+    }
+
+    if (field == Type::NotifyId<&VolumetricCloudComponent::viewSampleCountScale_>()) {
+        return AssignViewSampleCountScale(math::Max(viewSampleCountScale_, MinSampleCountScale));
+    }
+
+    if (field == Type::NotifyId<&VolumetricCloudComponent::reflectionViewSampleCountScale_>()) {
+        return AssignReflectionViewSampleCountScale(
+            math::Max(reflectionViewSampleCountScale_, MinSampleCountScale));
+    }
+
+    if (field == Type::NotifyId<&VolumetricCloudComponent::shadowViewSampleCountScale_>()) {
+        return AssignShadowViewSampleCountScale(
+            math::Max(shadowViewSampleCountScale_, MinSampleCountScale));
+    }
+
+    if (field ==
+        Type::NotifyId<&VolumetricCloudComponent::shadowReflectionViewSampleCountScale_>()) {
+        return AssignShadowReflectionViewSampleCountScale(
+            math::Max(shadowReflectionViewSampleCountScale_, MinSampleCountScale));
+    }
+
+    if (field == Type::NotifyId<&VolumetricCloudComponent::shadowTracingDistance_>()) {
+        return AssignShadowTracingDistance(
+            math::Max(shadowTracingDistance_, MinShadowTracingDistance));
+    }
+
+    if (field == Type::NotifyId<&VolumetricCloudComponent::stopTracingTransmittanceThreshold_>()) {
+        return AssignStopTracingTransmittanceThreshold(
+            math::Clamp(stopTracingTransmittanceThreshold_, 0.0f, 1.0f));
+    }
+
+    if (field ==
+        Type::NotifyId<
+            &VolumetricCloudComponent::aerialPerspectiveRayleighScatteringStartDistance_>()) {
+        return AssignAerialPerspectiveRayleighScatteringStartDistance(
+            math::Max(aerialPerspectiveRayleighScatteringStartDistance_, 0.0f));
+    }
+
+    if (field ==
+        Type::NotifyId<
+            &VolumetricCloudComponent::aerialPerspectiveRayleighScatteringFadeDistance_>()) {
+        return AssignAerialPerspectiveRayleighScatteringFadeDistance(
+            math::Max(aerialPerspectiveRayleighScatteringFadeDistance_, 0.0f));
+    }
+
+    if (field ==
+        Type::NotifyId<&VolumetricCloudComponent::aerialPerspectiveMieScatteringStartDistance_>()) {
+        return AssignAerialPerspectiveMieScatteringStartDistance(
+            math::Max(aerialPerspectiveMieScatteringStartDistance_, 0.0f));
+    }
+
+    if (field ==
+        Type::NotifyId<&VolumetricCloudComponent::aerialPerspectiveMieScatteringFadeDistance_>()) {
+        return AssignAerialPerspectiveMieScatteringFadeDistance(
+            math::Max(aerialPerspectiveMieScatteringFadeDistance_, 0.0f));
+    }
+
+    return SceneComponent::SettleEditedField(field);
 }
 #endif
 

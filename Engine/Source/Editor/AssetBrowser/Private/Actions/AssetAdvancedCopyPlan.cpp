@@ -1,7 +1,7 @@
 #include "AssetAdvancedCopyPlan.h"
 
-#include "../AssetBrowserGamePath.h"
 #include "../AssetBrowserLog.h"
+#include "../AssetBrowserWritablePath.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/LogicalPath.h>
@@ -263,8 +263,9 @@ private:
 
     // entry의 행을 만든다(걸러지면 AssetAdvancedCopyNoParent).
     Result<uint32> AddRow(const AssetIndexEntry& entry, uint32 root, uint32 parent) noexcept {
-        // 기본 거름(UE UAdvancedCopyCustomization): `/Game` 밖, 레벨, 같은 id·경로가 여럿인 항목.
-        if (entry.mount != AssetMount::Game || entry.type == GeneratedType<LevelAsset>::Id()) {
+        // 기본 거름(UE UAdvancedCopyCustomization): 엔진 콘텐츠, 레벨, 같은 id·경로가 여럿인 항목.
+        if (!IsEditableContentMount(index_.Layout(), entry.mount) ||
+            entry.type == GeneratedType<LevelAsset>::Id()) {
             return Result<uint32>::Success(AssetAdvancedCopyNoParent);
         }
 
@@ -388,7 +389,7 @@ Result<void> AssetAdvancedCopyPlan::Build(const AssetIndex& index, Span<const St
     roots_.Clear();
     target_.Clear();
     dependencies_ = generateDependencies;
-    if (!IsAssetBrowserGamePath(targetFolder)) {
+    if (!IsAssetBrowserWritablePath(index.Layout(), targetFolder)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

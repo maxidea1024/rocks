@@ -125,9 +125,9 @@ struct TreeEnv {
         return interned ? interned.Value() : Name{};
     }
 
-    // id 패키지(packageKind — 기본 에디터)와 그 대표 에셋 T를 만든다.
+    // id 패키지(packageKind — 기본 에디터)와 그 대표 에셋 T를 만든다. name은 에셋의 이름이다.
     template <class T>
-    ObjectHandle MakeAsset(uint64 id) noexcept {
+    ObjectHandle MakeAsset(uint64 id, StringView name = "") noexcept {
         auto made = NewPackage(registry, access, asset_test::FixedId(id), packageKind);
         if (!made) {
             return {};
@@ -138,7 +138,7 @@ struct TreeEnv {
             return {};
         }
 
-        return asset_test::Make<T>(registry, GeneratedType<T>::Id(), package, "");
+        return asset_test::Make<T>(registry, GeneratedType<T>::Id(), package, name);
     }
 
     ObjectHandle Tree(uint64 id) noexcept {

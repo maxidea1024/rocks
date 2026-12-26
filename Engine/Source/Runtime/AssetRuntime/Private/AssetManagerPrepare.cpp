@@ -175,6 +175,23 @@ void AssetManager::Impl::AdvancePreparingTickets() noexcept {
     }
 }
 
+void AssetManager::Impl::WaitForTicket(uint32 index, const char* site) noexcept {
+    if (tickets[index].preparing) {
+        WaitForPrepared(index);
+    }
+
+    if (tickets[index].done) {
+        return;
+    }
+
+    auto waited = loader->WaitFor(tickets[index].loaderHandle, site);
+    if (!waited) {
+        EndTicket(index, waited.Error());
+    } else {
+        FinishTicketResult(index, waited.Value());
+    }
+}
+
 void AssetManager::Impl::WaitForPrepared(uint32 index) noexcept {
     ++prepareWaits;
     const uint64 start = Now();

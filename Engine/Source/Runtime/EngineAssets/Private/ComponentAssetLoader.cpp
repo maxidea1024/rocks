@@ -2,7 +2,7 @@
 #include <Core/Move.h>
 #include <Engine/Engine.h>
 #include <EngineAssets/ComponentAssetLoader.h>
-#include <EngineAssets/EngineAssetsSubsystem.h>
+#include <EngineAssets/FindAssetManager.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ComponentAssetLoader)
 
@@ -59,14 +59,7 @@ Result<void> ComponentAssetLoader::Initialize(World& world) noexcept {
     inbox_ = Move(inbox.Value());
     inbox_->owner = this;
     world_ = &world;
-    if (auto* assets = GetEngineSubsystem<EngineAssetsSubsystem>(world)) {
-        manager_ = &assets->Manager();
-        return Result<void>::Success();
-    }
-
-    // EngineAssets 없는 World(에디터 편집 World)는 바깥 계약 키의 AssetManager에 묶는다(33장 —
-    // RocksStrata 37.13절 3).
-    manager_ = static_cast<AssetManager*>(world.FindOuterSubsystem(SubsystemKeyOf<AssetManager>()));
+    manager_ = FindAssetManager(world);
     return Result<void>::Success();
 }
 

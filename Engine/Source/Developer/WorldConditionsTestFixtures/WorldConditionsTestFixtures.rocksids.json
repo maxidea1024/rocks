@@ -1,0 +1,117 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::world_condition_fixture::TestConditionOwner::query",
+      "id": "1eae124fac8c4713b495163b0cab7056",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_condition_fixture::TestMood::happiness",
+      "id": "042f71a2535b408cb6b1885d895387b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_condition_fixture::TestWeather::rain",
+      "id": "fc1154ca6d254bf3830d2913e4c5f09e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_condition_fixture::TestWorldCondition::failCreate",
+      "id": "47ba33f38e5b4e24bc30cb4c29ce714f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_condition_fixture::TestWorldCondition::hasSmallState",
+      "id": "8b489b36ad8b44c3a54401ea1985fa73",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_condition_fixture::TestWorldCondition::hasState",
+      "id": "686c2901c4bc4dd184855fe6f92b008b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_condition_fixture::TestWorldCondition::returnNull",
+      "id": "d02930dafc1d482f8cdd6a4d028a1583",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_condition_fixture::TestConditionOwner",
+      "id": "826ba0de01cb4ca2aba81d5a7e602bef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_condition_fixture::TestConditionSchema",
+      "id": "07d4395e88c748b3b63714726cd817ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_condition_fixture::TestConditionUser",
+      "id": "b8a3e9e30fb5441db5b35a805d0a7241",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_condition_fixture::TestDataCondition",
+      "id": "ab0fb3276c1a4ee9a7b0c66ebad57229",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_condition_fixture::TestMood",
+      "id": "60c090631f414409b5d3b99272bdc0ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_condition_fixture::TestRefusedCondition",
+      "id": "8c3e25b22f704ab9804baeabd4884b91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_condition_fixture::TestSpecialUser",
+      "id": "5b4b9ff70460487494eff50df2ed4c46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_condition_fixture::TestWeather",
+      "id": "796206bcb5c74b4792a5c59d661b1d80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_condition_fixture::TestWorldCondition",
+      "id": "bd98ebccdbd94c8487d363c189d274c6",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

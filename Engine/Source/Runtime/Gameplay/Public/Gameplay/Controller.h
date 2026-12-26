@@ -159,6 +159,13 @@ public:
     // 그대로다(Controller는 몸이 없다).
     bool ActorEyesViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept override;
 
+    // 이 Controller가 보는 자리와 방향이다(UE GetPlayerViewPoint). 기본은 ActorEyesViewPoint다.
+    // PlayerController는 카메라가 한 번이라도 갱신됐으면 카메라 시점이고, 그 전에는 보는 대상의 눈
+    // 시점이다. 볼 자리가 없으면 거짓이고 출력은 그대로다.
+    virtual bool PlayerViewPoint(Vec3d& location, Rotator<double>& rotation) const noexcept {
+        return ActorEyesViewPoint(location, rotation);
+    }
+
     // viewPoint(없으면 ActorEyesViewPoint)에서 other가 보이는지다(UE AController::LineOfSightTo —
     // Visibility 채널 line trace, other와 조종 Pawn은 맞지 않는다). 첫 trace는 other의
     // TargetLocation(Pawn)이고, 막혔으면 Pawn이거나 root가 CapsuleComponent인 대상만 거리 상한

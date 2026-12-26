@@ -48,6 +48,9 @@ namespace rocks {
 
 namespace {
 
+// 그림자를 만들지 않는 광원에 넣는 해상도 배율이다(렌더러는 양수만 받는다).
+constexpr float NoShadowResolutionScale = 1.0f;
+
 Vec3d ToVector(const LinearColor& color) noexcept {
     return Vec3d(color.r, color.g, color.b);
 }
@@ -91,8 +94,11 @@ void FillCommon(const LightComponent& light, render::RenderLightDesc& desc,
     desc.lightingChannels = ChannelBits(light.LightingChannels());
     // 그림자(Renderer 26.2절 — 정적 그림자는 bake 단계라 동적만). Static 광원은 동적 그림자가
     // 없다(UE — 정적 광원은 bake만).
+    // 해상도 배율 0도 그림자가 없다(UE — 해상도 0인 그림자는 만들지 않는다).
+    const float shadowResolutionScale = light.ShadowResolutionScale();
     desc.castShadows = light.CastsShadows() && light.CastsDynamicShadows() &&
-                       light.Mobility() != ComponentMobility::Static;
+                       light.Mobility() != ComponentMobility::Static &&
+                       shadowResolutionScale > 0.0f;
     desc.transmission = light.HasTransmission();
     // 물체별 반투명 그림자(Renderer 52.12절 TLV6c — UE CastTranslucentShadows)다.
     desc.castTranslucentShadows = light.CastsTranslucentShadows();
@@ -101,10 +107,13 @@ void FillCommon(const LightComponent& light, render::RenderLightDesc& desc,
     desc.castVolumetricShadow = light.CastsVolumetricShadow();
     // 반투명 조명 볼륨(Renderer 52.6절 TLV2)이다.
     desc.affectTranslucentLighting = light.AffectsTranslucentLighting();
-    desc.shadowBias = light.ShadowBias();
-    desc.shadowSlopeBias = light.ShadowSlopeBias();
-    desc.shadowResolutionScale = light.ShadowResolutionScale();
-    desc.shadowSharpen = light.ShadowSharpen();
+    // 컴포넌트가 받는 범위가 렌더러보다 넓은 값은 여기서 맞춘다(벗어난 desc는 광원째 거부된다).
+    desc.shadowBias = math::Clamp(light.ShadowBias(), 0.0f, render::RenderLightMaxShadowBias);
+    desc.shadowSlopeBias =
+        math::Clamp(light.ShadowSlopeBias(), 0.0f, render::RenderLightMaxShadowBias);
+    desc.shadowResolutionScale =
+        shadowResolutionScale > 0.0f ? shadowResolutionScale : NoShadowResolutionScale;
+    desc.shadowSharpen = math::Clamp(light.ShadowSharpen(), 0.0f, 1.0f);
     // contact shadow(Renderer 34.2절 RS10e)다.
     desc.contactShadowLength = light.ContactShadowLength();
     desc.contactShadowLengthInWorldSpace = light.ContactShadowLengthInWorldSpace();
@@ -304,7 +313,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
 
     // rect light(Renderer 32.14절 RS9e2b — UE FRectLightSceneProxy::GetLightShaderParameters): 색 ÷
     // (0.5 × 너비 × 높이), 반 크기 = (너비, 높이) × 0.5, 역제곱, barn door는 cos(각)·길이다. 범위는
-    // setter가 지킨다(너비·높이 1 이상, 각 0–88, 길이 0.1 이상).
+    // setter와 편집 뒤 hook이 지킨다(너비·높이 1 이상, 각 0–88, 길이 0.1 이상).
     if (TryRead<RectLightComponent>(world, component, [&](RectLightComponent& rect) noexcept {
             read.role = RenderLightRole::Light;
             read.light.kind = render::RenderLightKind::Rect;
@@ -403,11 +412,12 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             // directional은 IES를 쓰지 않는다(UE와 같다 — profile 밝기도 넣지 않는다).
             FillCommon(sun, read.light, LightProfileBrightness{});
             read.material = sun.LightFunctionMaterial().asset;
-            // source 각은 반각의 sin이다(UE DirectionalLightComponent.cpp:402–403).
+            // source 각은 반각의 sin이다(UE DirectionalLightComponent.cpp:402–403). 360°를 넘는
+            // 각의 음수 sin은 0으로 둔다(렌더러는 음수 크기를 받지 않는다).
             read.light.sourceRadius =
-                math::Sin(0.5f * math::DegreesToRadians(sun.LightSourceAngle()));
-            read.light.softSourceRadius =
-                math::Sin(0.5f * math::DegreesToRadians(sun.LightSourceSoftAngle()));
+                math::Max(math::Sin(0.5f * math::DegreesToRadians(sun.LightSourceAngle())), 0.0f);
+            read.light.softSourceRadius = math::Max(
+                math::Sin(0.5f * math::DegreesToRadians(sun.LightSourceSoftAngle())), 0.0f);
             read.light.forwardShadingPriority = sun.ForwardShadingPriority();
             // UE ComputeWholeSceneDynamicShadowRadius(DirectionalLightComponent.cpp:198–208):
             // Movable이면 Movable 거리, 아니면 Stationary 거리(기본 0 — CSM 없음).

@@ -70,11 +70,6 @@ constexpr uint64 CopyDirtyId = 2979;
 // 복사 시험에서 dirty 원본에 넣는 저장하지 않은 편집 값이다.
 constexpr int32 CopyEditedLevel = 37;
 
-template <class T>
-ErrorCode ErrorOf(const Result<T>& result) noexcept {
-    return result ? ErrorCode::None : result.Error();
-}
-
 // 삭제 전 닫기를 시험이 정하는 닫는 쪽이다.
 class TestCloser final : public AssetPackageCloser {
 public:
@@ -104,12 +99,6 @@ bool DirectoryExists(StringView path) noexcept {
     bool exists = false;
     return platform::PhysicalFileSystem().DirectoryExists(path.Data(), path.ByteCount(), exists) &&
            exists;
-}
-
-bool FileExists(StringView path) noexcept {
-    platform::FileInfo info;
-    return static_cast<bool>(
-        platform::PhysicalFileSystem().Stat(path.Data(), path.ByteCount(), info));
 }
 
 constexpr usize MaxComparedFileBytes = usize{16} << 20;

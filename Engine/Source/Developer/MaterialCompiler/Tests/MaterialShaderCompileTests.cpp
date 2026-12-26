@@ -44,8 +44,10 @@
 #include <MaterialSchema/Nodes/Vectors/TransformVectorProperties.generated.h>
 #include <MaterialSchema/Nodes/Vectors/TransformVectorProperties.h>
 #include <Platform/File.h>
+#include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderCompileOptions.h>
+#include <ShaderCore/ShaderLibraryContents.h>
 #include <ShaderCore/ShaderType.h>
 #include <stdio.h>
 
@@ -88,10 +90,6 @@ constexpr char OmitNoiseTexturesDefine[] = "MATERIAL_TEST_OMIT_NOISE_TEXTURES";
 constexpr StringView NoiseHandMaterial = "Noise";
 // 기울기를 직접 계산하는 판의 pass 정의다(7.9절).
 constexpr char AnalyticDerivativesDefine[] = "MATERIAL_ANALYTIC_DERIVATIVES";
-// 입자 공급 함수의 실제 원문을 쓰는 시험 pass 표지와 그림자 깊이 판 표지다(6.9절 "입자 공급 함수").
-constexpr char ParticleSupplyDefine[] = "MATERIAL_TEST_PARTICLE_SUPPLY";
-constexpr char ParticleShadowDefine[] = "MATERIAL_PASS_SPHERICAL_OPACITY_FOR_SHADOW_DEPTHS";
-constexpr StringView SceneSupplyDefine = "MATERIAL_SUPPLY_SCENE";
 // dynamic parameter 노드 번호의 개수다(UE ParameterIndex 0–3).
 constexpr uint32 DynamicParameterNodeCount = 4;
 constexpr StringView NoiseTexturesErrorText = "supplies the view without them";
@@ -1069,11 +1067,19 @@ constexpr StringView ParticleResultNodes[] = {
     "Material.ParticleRandom",    "Material.ParticleRelativeTime",   "Material.ParticleSize",
     "Material.ParticleSpeed"};
 
-// 입자 값을 모두 읽는 머티리얼이다(6.9절 "입자 공급 함수"). state는 정점 판인가(const bool)다. 정점
+// 입자 머티리얼의 판이다. 투명은 불투명도에 구형 불투명도를 잇는다. 마스크는 장면 깊이를 읽을 수
+// 없어(UE도 같다) 마스크 핀에 ParticleRandom을 잇는다.
+struct ParticleRecipeState {
+    bool vertex = false;
+    BlendMode blendMode = BlendMode::Translucent;
+};
+
+// 입자 값을 모두 읽는 머티리얼이다(6.9절 "입자 공급 함수"). state는 ParticleRecipeState다. 정점
 // 판은 픽셀 전용 값(MacroUV·구형 불투명도)을 뺀다.
 bool BuildParticle(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSink,
                    const void* state) noexcept {
-    const bool vertex = *static_cast<const bool*>(state);
+    const ParticleRecipeState& recipe = *static_cast<const ParticleRecipeState*>(state);
+    const bool vertex = recipe.vertex;
     TranslatorEnv& env = fixture.env;
     SinkList outputs;
     for (uint32 index = 0; index < DynamicParameterNodeCount; ++index) {
@@ -1141,8 +1147,14 @@ bool BuildParticle(GraphFixture& fixture, StringView code, Guid& sink, bool& has
     if (!vertex) {
         (void)outputs.Add(fixture, fixture.Add("Material.ParticleMacroUv"), "Result",
                           MaterialPinType::Numeric);
-        (void)outputs.Add(fixture, fixture.Add("Material.SphericalParticleOpacity"), "Result",
-                          MaterialPinType::Numeric);
+        if (recipe.blendMode == BlendMode::Masked) {
+            fixture.Connect(fixture.Add("Material.ParticleRandom"), "Result", OutputNodeId,
+                            "OpacityMask");
+        } else {
+            const Guid sphere = fixture.Add("Material.SphericalParticleOpacity");
+            (void)outputs.Add(fixture, sphere, "Result", MaterialPinType::Numeric);
+            fixture.Connect(sphere, "Result", OutputNodeId, "Opacity");
+        }
     }
 
     sink = outputs.Connect(fixture, code, vertex);
@@ -1697,8 +1709,71 @@ TEST(MaterialShaders_CompileCorpus) {
     }
 }
 
-// 입자 공급 함수(MaterialPassParticleSupply.rsh)의 실제 원문을 컴파일한다(6.9절 "입자 공급 함수").
-// 입자 값을 모두 읽는 머티리얼을 장면 공급이 있는 pass·없는 pass·그림자 깊이 pass로 만든다.
+// 입자 공급 시험이 컴파일하는 렌더러 pass다. 장면 공급이 있는 pass(반투명, Forward+ 불투명), 없는
+// pass(깊이), 그림자 깊이 pass다.
+struct ParticlePass {
+    shader::ShaderTypeName vertex;
+    shader::ShaderTypeName pixel;
+    BlendMode blendMode;
+};
+
+constexpr ParticlePass ParticlePasses[] = {
+    {render::TranslucentVertexType, render::TranslucentPixelType, BlendMode::Translucent},
+    {render::ForwardOpaqueVertexType, render::ForwardOpaquePixelType, BlendMode::Masked},
+    {render::DepthPassVertexType, render::DepthPassPixelType, BlendMode::Masked},
+    {render::ShadowDepthVertexType, render::ShadowDepthPixelType, BlendMode::Masked}};
+
+// 시험하는 정점 입력이다. 입자가 아닌 StaticMesh는 물체의 구로 본 불투명도를 쓴다(6.9절).
+constexpr shader::ShaderTypeName ParticleTestInputs[] = {
+    render::PlumeSpriteVertexInputName, render::PlumeRibbonVertexInputName,
+    render::PlumeMeshVertexInputName, render::StaticMeshVertexInputName};
+
+// 벡터 변환 노드는 World를 거치므로 입자 벡터 → TranslatedWorld는 생성 원문에 나오지 않는다(UE도
+// 같다). 부르는 함수를 생성 원문 앞에 붙여 매크로가 풀리는지 본다.
+constexpr char ParticleDirectCall[] =
+    "#ifndef MATERIAL_TEST_PARTICLE_DIRECT_CALL\n"
+    "#define MATERIAL_TEST_PARTICLE_DIRECT_CALL 1\n"
+    "float3 MaterialTestParticleVectorToTranslatedWorld(MaterialInputs c, float3 value) {\n"
+    "    return MaterialContextTransformParticleVectorToTranslatedWorld(c, value);\n"
+    "}\n"
+    "#endif\n";
+
+// 물체의 구로 본 불투명도 함수다. 정의 하나는 모든 메시 pass 원문에 있다.
+constexpr StringView ObjectSphereFunction = "MaterialPassSphericalObjectOpacityAt(";
+constexpr StringView ParticleSphereFunction = "MaterialPassSphericalParticleOpacityAt(";
+
+usize CountText(StringView text, StringView needle) noexcept {
+    usize count = 0;
+    for (usize at = 0; at + needle.ByteCount() <= text.ByteCount(); ++at) {
+        count += text.SliceBytes(at, needle.ByteCount()) == needle ? 1 : 0;
+    }
+
+    return count;
+}
+
+const shader::ShaderTypeDesc* FindRendererType(shader::ShaderTypeName name) noexcept {
+    for (const shader::ShaderTypeDesc* type : render::RendererShaderTypes()) {
+        if (type->nameHash == name.hash) {
+            return type;
+        }
+    }
+
+    return nullptr;
+}
+
+const shader::ShaderVertexInputType* FindRendererInput(shader::ShaderTypeName name) noexcept {
+    for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
+        if (input.id == name.hash) {
+            return &input;
+        }
+    }
+
+    return nullptr;
+}
+
+// 입자 공급 함수(BasePass/MaterialPassParticleSupply.rsh)를 렌더러의 실제 메시 pass로
+// 컴파일한다(6.9절 "입자 공급 함수"). 입자 값을 모두 읽는 머티리얼을 pass 넷 × 정점 입력 넷으로
+// 만들고, 입자 정점 입력은 입자의 구, StaticMesh는 물체의 구를 부르는지도 본다.
 TEST(MaterialParticleSupply_Compile) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -1706,58 +1781,61 @@ TEST(MaterialParticleSupply_Compile) {
     const MaterialColorCurveSnapshot curve{&empty, &empty, &empty, &empty, ColorCurveAdjustments{}};
     const CorpusSources sources(curve);
     Corpus corpus(env, sources);
-    StringBuilder<> stubs(env.allocator);
-    const MaterialContextFeature supplied[] = {MaterialContextFeature::Particle};
-    REQUIRE(material_supply_stubs::AppendMaterialSupplyStubs(stubs, {}, supplied));
-    CHECK(!stubs.View().Contains("MaterialPassParticleRadius", StringComparison::CaseSensitive));
-    corpus.stubs = stubs.View();
+    corpus.stubs = StringView(ParticleDirectCall);
 
-    MaterialTraitsDesc traits = Traits();
-    traits.blendMode = BlendMode::Translucent;
-    constexpr bool Stages[] = {false, true};
-    for (const bool& vertex : Stages) {
-        const CorpusOutcome outcome =
-            corpus.Add(HandRecipe(&BuildParticle, &vertex),
-                       vertex ? StringView("Particle vertex") : StringView("Particle pixel"),
-                       traits, vertex, nullptr);
-        if (outcome != CorpusOutcome::Added) {
-            printf("    particle material failed: %.*s\n",
-                   static_cast<int>(corpus.firstDiagnostic.View().ByteCount()),
-                   corpus.firstDiagnostic.View().Data());
+    // 블렌드마다 픽셀 판·정점 판 차례다.
+    constexpr BlendMode Blends[] = {BlendMode::Translucent, BlendMode::Masked};
+    constexpr usize StageCount = 2;
+    for (const BlendMode blendMode : Blends) {
+        MaterialTraitsDesc traits = Traits();
+        traits.blendMode = blendMode;
+        for (usize stage = 0; stage < StageCount; ++stage) {
+            const ParticleRecipeState state{stage != 0, blendMode};
+            const CorpusOutcome outcome = corpus.Add(HandRecipe(&BuildParticle, &state),
+                                                     state.vertex ? StringView("Particle vertex")
+                                                                  : StringView("Particle pixel"),
+                                                     traits, state.vertex, nullptr);
+            if (outcome != CorpusOutcome::Added) {
+                printf("    particle material failed: %.*s\n",
+                       static_cast<int>(corpus.firstDiagnostic.View().ByteCount()),
+                       corpus.firstDiagnostic.View().Data());
+            }
+
+            REQUIRE(outcome == CorpusOutcome::Added);
+        }
+    }
+
+    // 함수형 입자 값이 정말 원문에 남았는가(지워지면 컴파일이 아무것도 보이지 않는다).
+    for (usize blend = 0; blend < Span<const BlendMode>(Blends).Size(); ++blend) {
+        const StringView pixelText = corpus.materials[blend * StageCount]->source.text.View();
+        const StringView vertexText = corpus.materials[blend * StageCount + 1]->source.text.View();
+        for (StringView name :
+             {StringView("MaterialContextDynamicParameter("),
+              StringView("MaterialContextParticlePositionAbsolute("),
+              StringView("MaterialContextParticleRadius("),
+              StringView("MaterialContextParticleSpriteRotation("),
+              StringView("MaterialContextTransformWorldPositionToParticle("),
+              StringView("MaterialContextTransformParticlePositionToWorld("),
+              StringView("MaterialContextTransformTranslatedWorldPositionToParticle("),
+              StringView("MaterialContextTransformParticlePositionToTranslatedWorld("),
+              StringView("MaterialContextTransformWorldVectorToParticle("),
+              StringView("MaterialContextTransformParticleVectorToWorld("),
+              StringView("MaterialContextTransformTranslatedWorldVectorToParticle(")}) {
+            CHECK(pixelText.Contains(name, StringComparison::CaseSensitive));
+            CHECK(vertexText.Contains(name, StringComparison::CaseSensitive));
         }
 
-        REQUIRE(outcome == CorpusOutcome::Added);
-    }
-
-    // 함수형 입자 값이 정말 원문에 남았는가(지워지면 컴파일이 아무것도 보이지 않는다). 입자 벡터 →
-    // TranslatedWorld는 만드는 노드가 없어(벡터 변환은 World를 거친다 — UE도 같다) 시험 pass가 직접
-    // 부른다.
-    const StringView pixelText = corpus.materials[0]->source.text.View();
-    const StringView vertexText = corpus.materials[1]->source.text.View();
-    for (StringView name :
-         {StringView("MaterialContextDynamicParameter("),
-          StringView("MaterialContextParticlePositionAbsolute("),
-          StringView("MaterialContextParticleRadius("),
-          StringView("MaterialContextParticleSpriteRotation("),
-          StringView("MaterialContextTransformWorldPositionToParticle("),
-          StringView("MaterialContextTransformParticlePositionToWorld("),
-          StringView("MaterialContextTransformTranslatedWorldPositionToParticle("),
-          StringView("MaterialContextTransformParticlePositionToTranslatedWorld("),
-          StringView("MaterialContextTransformWorldVectorToParticle("),
-          StringView("MaterialContextTransformParticleVectorToWorld("),
-          StringView("MaterialContextTransformTranslatedWorldVectorToParticle(")}) {
-        CHECK(pixelText.Contains(name, StringComparison::CaseSensitive));
-        CHECK(vertexText.Contains(name, StringComparison::CaseSensitive));
-    }
-
-    CHECK(pixelText.Contains("MaterialContextParticleMacroUv(", StringComparison::CaseSensitive));
-    CHECK(pixelText.Contains("MaterialContextSphericalParticleOpacity(",
-                             StringComparison::CaseSensitive));
-    for (StringView name :
-         {StringView("MaterialContextPreviousParticlePositionAbsolute("),
-          StringView("MaterialContextPreviousTransformTranslatedWorldPositionToParticle("),
-          StringView("MaterialContextPreviousTransformParticlePositionToTranslatedWorld(")}) {
-        CHECK(vertexText.Contains(name, StringComparison::CaseSensitive));
+        CHECK(
+            pixelText.Contains("MaterialContextParticleMacroUv(", StringComparison::CaseSensitive));
+        CHECK(pixelText.Contains("MaterialContextSphericalParticleOpacity(",
+                                 StringComparison::CaseSensitive) ==
+              (Blends[blend] == BlendMode::Translucent));
+        for (StringView name :
+             {StringView("MaterialContextPreviousParticlePositionAbsolute("),
+              StringView("MaterialContextPreviousTransformTranslatedWorldPositionToParticle("),
+              StringView("MaterialContextPreviousTransformParticlePositionToTranslatedWorld(")}) {
+            CHECK(vertexText.Contains(name, StringComparison::CaseSensitive));
+        }
     }
 
     CompileBench bench;
@@ -1768,90 +1846,108 @@ TEST(MaterialParticleSupply_Compile) {
         return;
     }
 
-    // pass 셋의 정의다: 장면 공급, 장면 공급 없음, 그림자 깊이.
-    constexpr usize PassCount = 3;
-    constexpr usize ScenePass = 0;
-    constexpr usize ShadowPass = 2;
-    Array<String> names(env.allocator);
-    for (uint32 feature = 0; feature < MaterialContextFeatureCount; ++feature) {
-        String define(env.allocator);
-        REQUIRE((define.TryAssign("MATERIAL_SUPPLY_") &&
-                 define.TryAppend(MaterialContextFeatureDefineName(
-                     static_cast<MaterialContextFeature>(feature))) &&
-                 names.TryPushBack(Move(define))));
-    }
-
-    Array<shader::ShaderDefine> defines[PassCount] = {Array<shader::ShaderDefine>(env.allocator),
-                                                      Array<shader::ShaderDefine>(env.allocator),
-                                                      Array<shader::ShaderDefine>(env.allocator)};
-    for (usize pass = 0; pass < PassCount; ++pass) {
-        for (const String& name : names) {
-            if (pass == ScenePass || name.View() != SceneSupplyDefine) {
-                REQUIRE(defines[pass].TryPushBack(shader::ShaderDefine{name.View(), "1"}));
-            }
-        }
-
-        REQUIRE(
-            defines[pass].TryPushBack(shader::ShaderDefine{StringView(ParticleSupplyDefine), "1"}));
-        if (pass == ShadowPass) {
-            REQUIRE(defines[pass].TryPushBack(
-                shader::ShaderDefine{StringView(ParticleShadowDefine), "1"}));
-        }
-    }
+    struct ParticleJob {
+        const shader::ShaderTypeDesc* type;
+        const shader::ShaderVertexInputType* input;
+        const CorpusMaterial* material;
+        // 구형 불투명도를 부르는 머티리얼(투명의 픽셀 판)인가다.
+        bool sphere;
+    };
 
     Allocator& allocator = shader_source_test::TestAllocator();
     Array<shader::ShaderCompileJob> jobs(allocator);
+    Array<ParticleJob> infos(allocator);
+    Array<usize> formatBegins(allocator);
     for (const UniquePtr<shader::ShaderFormatSnapshot>& snapshot : bench.snapshots) {
-        for (const UniquePtr<CorpusMaterial>& material : corpus.materials) {
-            for (const Array<shader::ShaderDefine>& pass : defines) {
-                shader::ShaderCompileJob job;
-                job.format = snapshot.Get();
-                job.entryPath = StringView(PassEntry);
-                job.entryPoint =
-                    material->vertex ? StringView(VertexEntry) : StringView(PixelEntry);
-                job.stage = material->vertex ? shader::ShaderStageVertex : shader::ShaderStagePixel;
-                job.defines = pass.View();
-                job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
-                job.options.warningsAsErrors = true;
-                job.materialSource = material->supplied.View();
-                REQUIRE(jobs.TryPushBack(job));
+        REQUIRE(formatBegins.TryPushBack(jobs.Size()));
+        shader::ShaderFormatFacts facts = shader::MakeShaderFormatFacts(snapshot->definition);
+        facts.renderPaths =
+            shader::ShaderRenderPathsForFormat(shader::AllShaderRenderPaths, facts.features);
+        for (const ParticlePass& pass : ParticlePasses) {
+            for (const shader::ShaderTypeName& name : {pass.vertex, pass.pixel}) {
+                const shader::ShaderTypeDesc* type = FindRendererType(name);
+                REQUIRE(type != nullptr);
+                // 쿠킹도 만들지 않는 타입이다.
+                if (!shader::ShaderTypeAvailableInFormat(*type, facts)) {
+                    continue;
+                }
+
+                for (const shader::ShaderTypeName& inputName : ParticleTestInputs) {
+                    const shader::ShaderVertexInputType* input = FindRendererInput(inputName);
+                    REQUIRE(input != nullptr);
+                    REQUIRE(input->shouldCompile == nullptr ||
+                            input->shouldCompile(*type, 0, facts));
+                    for (usize stage = 0; stage < StageCount; ++stage) {
+                        const usize blend = pass.blendMode == Blends[0] ? 0 : 1;
+                        const CorpusMaterial& material =
+                            *corpus.materials[blend * StageCount + stage];
+                        shader::ShaderCompileJob job;
+                        job.format = snapshot.Get();
+                        job.entryPath = type->sourcePath;
+                        job.entryPoint = type->entryPoint;
+                        job.stage = type->stage;
+                        job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
+                        job.options.warningsAsErrors = true;
+                        job.parameterLayouts = type->parameterLayouts;
+                        job.requiredFeatures = type->requiredFeatures;
+                        job.vertexInputSource = input->sourcePath;
+                        job.materialSource = material.supplied.View();
+                        REQUIRE(jobs.TryPushBack(job));
+                        const bool sphere =
+                            pass.blendMode == BlendMode::Translucent && !material.vertex;
+                        REQUIRE(infos.TryPushBack(ParticleJob{type, input, &material, sphere}));
+                    }
+                }
             }
         }
     }
 
+    REQUIRE(formatBegins.TryPushBack(jobs.Size()));
     Array<shader::ShaderCompileJobResult> results(allocator);
     REQUIRE(bench.Compile(jobs.View(), results));
     REQUIRE(results.Size() == jobs.Size());
-    const usize perFormat = corpus.materials.Size() * PassCount;
     for (usize format = 0; format < bench.snapshots.Size(); ++format) {
         const StringView id = manager_test::ShaderFormatIds[format];
         if (bench.snapshots[format]->definition.stages == 0) {
             continue;
         }
 
+        const usize begin = formatBegins[format];
+        const usize end = formatBegins[format + 1];
+        REQUIRE(begin != end);
         usize compiled = 0;
         usize unsupported = 0;
-        for (usize index = format * perFormat; index < (format + 1) * perFormat; ++index) {
+        for (usize index = begin; index < end; ++index) {
             const shader::ShaderCompileJobResult& result = results[index];
+            const ParticleJob& info = infos[index];
             if (IsHostUnsupported(result)) {
                 ++unsupported;
                 continue;
             }
 
             if (result.status != shader::ShaderCompileStatus::Success) {
-                fprintf(stderr, "%.*s %s pass %zu: %s\n%.*s\n", static_cast<int>(id.ByteCount()),
-                        id.Data(), index % perFormat < PassCount ? "pixel" : "vertex",
-                        index % PassCount, shader::ShaderCompileStatusName(result.status),
+                fprintf(stderr, "%.*s %.*s %.*s %.*s: %s\n%.*s\n", static_cast<int>(id.ByteCount()),
+                        id.Data(), static_cast<int>(info.type->name.ByteCount()),
+                        info.type->name.Data(), static_cast<int>(info.input->name.ByteCount()),
+                        info.input->name.Data(),
+                        static_cast<int>(info.material->name.View().ByteCount()),
+                        info.material->name.View().Data(),
+                        shader::ShaderCompileStatusName(result.status),
                         static_cast<int>(result.diagnostics.ByteCount()),
                         result.diagnostics.Data());
             }
 
             CHECK(result.status == shader::ShaderCompileStatus::Success);
             ++compiled;
+            // 투명의 픽셀 판만 구형 불투명도를 부른다. 정의가 아닌 호출이 있는지로 가린다.
+            const StringView text = result.preprocessed.text.View();
+            const bool mesh = info.input->id == render::StaticMeshVertexInputName.hash;
+            CHECK((CountText(text, ObjectSphereFunction) > 1) == (mesh && info.sphere));
+            CHECK((CountText(text, ParticleSphereFunction) > 1) == (!mesh && info.sphere));
         }
 
         // 한 형식 안에서 일부만 만들 수 없으면 원문 문제다.
-        CHECK((unsupported == 0 || unsupported == perFormat));
+        CHECK((unsupported == 0 || unsupported == end - begin));
         printf("  MaterialParticleSupply_Compile %.*s: %zu jobs%s\n",
                static_cast<int>(id.ByteCount()), id.Data(), compiled,
                unsupported != 0 ? " [SKIP] this host cannot build the format" : "");

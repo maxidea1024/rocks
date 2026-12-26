@@ -1804,7 +1804,8 @@ internal static class ModuleDescriptor
     }
 
     // 필드 scriptName(Sparks 이름 지정 — 없으면 "")이다. 지정은 Sparks 노출 필드에만 있고 PascalCase ASCII다(원본 선언의 RMC2603·RMC2604와
-    // 같은 규칙 — Docs/Design/SparksBinding.ko.md B1). ReadOnly 필드의 ScriptWritable도 원본 규칙대로 거부한다.
+    // 같은 규칙 — Docs/Design/SparksBinding.ko.md B1). ReadOnly 필드의 ScriptWritable은
+    // setter가 있어야 쓸 수 있는데, 기술자에는 setter가 없다. 그래서 여기서는 보지 않는다(원본 선언이 이미 보았다).
     private static string ScriptNameOf(JsonElement field, string[] flags, Func<string, Exception> invalid)
     {
         JsonElement value = field.GetProperty("scriptName");
@@ -1818,11 +1819,6 @@ internal static class ModuleDescriptor
         if (flags.Contains("ScriptReadOnly", StringComparer.Ordinal) && flags.Contains("ScriptWritable", StringComparer.Ordinal))
         {
             throw invalid("ScriptReadOnly with ScriptWritable");
-        }
-
-        if (flags.Contains("ReadOnly", StringComparer.Ordinal) && flags.Contains("ScriptWritable", StringComparer.Ordinal))
-        {
-            throw invalid("ReadOnly with ScriptWritable");
         }
 
         return name;

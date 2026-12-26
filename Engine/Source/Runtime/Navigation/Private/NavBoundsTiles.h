@@ -77,6 +77,16 @@ inline double TileDistanceSquared(NavTileCoord coord, const Vec3d& origin, doubl
     return dx * dx + dy * dy;
 }
 
+// point가 든 좌표 칸에서 가로와 세로로 rings칸 안인 좌표인지다. rings가 0이면 그 칸뿐이다.
+inline bool IsWithinRings(NavTileCoord coord, const Vec3d& origin, double tileWidth,
+                          const Vec3d& point, int32 rings) noexcept {
+    // point가 아주 멀면 정수에 담기지 않으므로 실수로 비교한다.
+    const double x = math::Floor(-(point.x - origin.x) / tileWidth);
+    const double y = math::Floor(-(point.y - origin.y) / tileWidth);
+    return math::Abs(static_cast<double>(coord.x) - x) <= static_cast<double>(rings) &&
+           math::Abs(static_cast<double>(coord.y) - y) <= static_cast<double>(rings);
+}
+
 inline bool TileCoordBefore(const NavTileCoord& a, const NavTileCoord& b) noexcept {
     return a.y != b.y ? a.y < b.y : a.x < b.x;
 }

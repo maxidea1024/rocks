@@ -4,6 +4,7 @@
 #include <Ai/Blackboard/BlackboardData.generated.h>
 #include <Ai/Blackboard/BlackboardData.h>
 #include <Ai/Blackboard/BlackboardLayout.h>
+#include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
@@ -340,6 +341,15 @@ BlackboardKey BlackboardLayout::KeyId(Name name) const noexcept {
     }
 
     return InvalidBlackboardKey;
+}
+
+BlackboardKey BlackboardLayout::KeyIdByText(StringView name) const noexcept {
+    if (names_ == nullptr || name.IsEmpty()) {
+        return InvalidBlackboardKey;
+    }
+
+    auto found = names_->TryFind(name);
+    return found ? KeyId(found.Value()) : InvalidBlackboardKey;
 }
 
 Name BlackboardLayout::KeyName(BlackboardKey key) const noexcept {

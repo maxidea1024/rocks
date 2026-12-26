@@ -7,14 +7,19 @@
 
 namespace rocks {
 
+class ValueLocation;
+
 // property ref가 받는 값 형식 하나다(UE RefType 메타의 항목 하나 — Docs/Design/StateTree 8.7절).
 // kind가 Array면 element·elementTarget이 원소 형식이고 target은 비어 있다. 그 밖에는 element가
 // Opaque다. target은 enum·struct면 그 형식, 참조면 대상 클래스(Object 대상은 빈 값)다.
-struct StateTreePropertyRefType {
+struct ROCKS_STATETREE_API StateTreePropertyRefType {
     ValueKind kind = ValueKind::Opaque;
     TypeId target{};
     ValueKind element = ValueKind::Opaque;
     TypeId elementTarget{};
+
+    // 끝 값을 가리키는 property ref의 형식이다. struct 통째는 어느 ref도 받지 않는다(빈 형식).
+    static StateTreePropertyRefType Of(const ValueLocation& location) noexcept;
 
     friend constexpr bool operator==(const StateTreePropertyRefType&,
                                      const StateTreePropertyRefType&) noexcept = default;

@@ -36,7 +36,8 @@ constexpr StringView SchemaText =
   { "name": "Offset", "id": @{OptionalTarget.offset}, "type": "vec3?", "access": "readWrite" },
   { "name": "Nested", "id": @{OptionalTarget.inner}, "type": "Inner?", "access": "readWrite" } ], "functions": [
   { "name": "Twice", "id": @{OptionalTarget:Twice}, "parameters": [ { "name": "value", "type": "int32?" } ], "returns": "int32?" },
-  { "name": "MakeInner", "id": @{OptionalTarget:MakeInner}, "parameters": [ { "name": "depth", "type": "int32" } ], "returns": "Inner?" } ] }
+  { "name": "MakeInner", "id": @{OptionalTarget:MakeInner}, "parameters": [ { "name": "depth", "type": "int32" } ], "returns": "Inner?" },
+  { "name": "MakePoint", "id": @{OptionalTarget:MakePoint}, "parameters": [ { "name": "x", "type": "float32" } ], "returns": "vec3?" } ] }
 ] })";
 
 constexpr StringView Program = R"(class Keeper : OptionalTarget {
@@ -114,6 +115,10 @@ constexpr StringView Program = R"(class Keeper : OptionalTarget {
         }
 
         return false;
+    }
+
+    fn MadePoint(x: float32): vec3? {
+        return MakePoint(x);
     }
 }
 )";
@@ -310,6 +315,17 @@ TEST(ScriptOptional_MapsOptionalValues) {
             CHECK(static_cast<int32>(returned(0)) == -1);
             REQUIRE(callOn(instance, "MadeTagOk", negative));
             CHECK(returned(0) == 0);
+
+            // Optional<수학 값> 반환(27장 31.5절): 있으면 [있음, 성분…], 없으면 모두 0이다.
+            const uint64 pointAtFour[] = {platform::BitCast<uint64>(4.0)};
+            REQUIRE(callOn(instance, "MadePoint", pointAtFour));
+            CHECK(returned(0) == 1 && platform::BitCast<double>(returned(1)) == 4.0);
+            CHECK(platform::BitCast<double>(returned(3)) == 3.0);
+            const uint64 pointAtMinusOne[] = {platform::BitCast<uint64>(-1.0)};
+            REQUIRE(callOn(instance, "MadePoint", pointAtMinusOne));
+            for (usize index = 0; index < 4; ++index) {
+                CHECK(returned(index) == 0);
+            }
 
             // 파괴 지연 대상의 Optional 반환 함수는 부르지 않고 없음을 돌려준다.
             int32 calls = 0;

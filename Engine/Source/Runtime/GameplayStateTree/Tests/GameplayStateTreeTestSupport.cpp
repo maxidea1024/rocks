@@ -1,5 +1,7 @@
 #include "GameplayStateTreeTestSupport.h"
 
+#include <Ai/AiModule.h>
+#include <AiTestFixtures/AiTestFixtures.module.generated.h>
 #include <Gameplay/LocalPlayer.h>
 #include <GameplayStateTree/GameplayStateTreeModule.h>
 #include <GameplayStateTreeTestFixtures/GameplayStateTreeTestFixtures.module.generated.h>
@@ -10,7 +12,8 @@ namespace rocks::gameplay_state_tree_test {
 
 bool RegisterActorTreeTypes(ModuleRegistration& modules) noexcept {
     return RegisterWorldTypes(modules).IsOk() && RegisterGameplayTypes(modules).IsOk() &&
-           RegisterGameplayStateTreeTypes(modules).IsOk() &&
+           RegisterAiTypes(modules).IsOk() && RegisterGameplayStateTreeTypes(modules).IsOk() &&
+           generated::AiTestFixtures::RegisterModuleTypes(modules).IsOk() &&
            generated::GameplayStateTreeTestFixtures::RegisterModuleTypes(modules).IsOk();
 }
 

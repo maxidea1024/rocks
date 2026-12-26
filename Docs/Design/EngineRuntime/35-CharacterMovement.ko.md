@@ -213,3 +213,44 @@ CM13c 둘째 묶음(같은 장 — 35.12절에서 넘어온 시험 빈틈, `Char
 **들이지 않은 것.** `CanStartPathFollowing`(경로 추종이 root motion 중에 시작하지 않게 하는 것)은 그 함수가 아직 없어 경로 추종 쪽 작업으로 남긴다. 이전 base의 속도를 줄여 가며 더하는 `DecayingFormerBaseVelocity`도 없다.
 
 **시험**(`Gameplay/Tests/CharacterMovementRootMotionTests.cpp`, 메시까지 잇는 것은 `WorldIntegration/Tests`): 걷기의 거리와 속도, 입력을 준 채 재생하기, 배율, 떨어지는 중의 중력, 떨어지며 벽에 부딪힘, 착지, component의 scale, 날기, 벽에 막힘, 여러 단계로 나뉜 긴 프레임, 회전과 `orientRotationToMovement`, Controller가 없을 때, 모드 `None`, 처리기가 Character를 파괴할 때, dt가 0에 가까울 때, 움직임이 없는 프레임의 입력 이동, 컴포넌트가 바뀔 때의 Tick 간선.
+
+### 35.17 게임플레이 컴포넌트 필드 편집(CR8)
+
+[27.9절](27-EnvironmentComponents.ko.md)과 같은 길을 Gameplay의 컴포넌트와 UiWorld의 `WorldWidgetComponent`에 연다. 이동 기반 컴포넌트의 필드는 [26.9절](26-MovementComponents.ko.md)에 있다.
+
+| 컴포넌트 | `Apply`가 있는 필드 | 하는 일 |
+|---|---|---|
+| `CharacterMovementComponent` | `settings` | `useRvoAvoidance`가 등록과 다르면 회피 등록을 `Rebuild` 효과에서 맞춘다 |
+| `PathFollowingComponent` | 막힘 감지의 네 필드 | 모은 막힘 표본을 버린다 |
+| `CrowdFollowingComponent` | `simulationState`와 crowd가 읽는 설정 | crowd 등록과 매개변수를 `Rebuild` 효과에서 맞춘다 |
+| `WorldWidgetComponent` | `space`, `playerId` | 화면 층에서 떼고 창 root를 다시 정하는 일을 `Rebuild` 효과로 미룬다 |
+
+나머지 필드(`FloatingPawnMovement`와 `CameraShakeSourceComponent` 전부 포함)는 쓸 때 읽으므로 `Apply`가 없다. `CameraShakeSourceComponent`의 흔들림은 다음 시작부터 새 값을 쓴다.
+
+- `CharacterMovementSettings`는 필드 하나로 두고 편집 뒤 전체를 범위에 맞춘다(ERD185와 같다).
+- 움직이는 동안 `simulationState`는 편집할 수 없다. 실행 중 API가 `Busy`를 돌려주는 조건과 같다. undo는 막을 수 없다. 움직이는 중이면 crowd에 넣은 상태(`EffectiveSimulationState`)를 그대로 두고, 이동이 끝나거나 멈출 때 되돌린 값을 넣는다.
+- `CharacterMovementComponent`의 단축 setter(`SetMaxWalkSpeed`, `SetAvoidanceEnabled` 등)도 `settings`의 변경으로 알린다. 이동 계산이 스스로 바꾸는 `useFlatBaseForFloorChecks`는 알리지 않는다.
+- `CameraShakeSourceComponent`의 흔들림 정의는 `SetCameraShake`로 바꾼다. 고칠 수 있는 참조는 주지 않는다. 그 참조로 고치면 변경을 알리지 못한다.
+- `WorldWidgetComponent`의 `widget`은 편집할 수 없는 채로 둔다. 객체 참조 필드는 setter를 가질 수 없다(RMC2903). 게임은 `SetWidget`을 쓴다.
+
+**범위.** 실행 중 API가 거부하는 유한한 값은 가까운 끝으로 옮긴다.
+
+| 필드 | 범위 |
+|---|---|
+| `maxSpeed`, `turningBoost` | 0 이상 |
+| `CharacterMovementSettings`의 속도·감속·마찰·거리 | 0 이상 |
+| `walkableFloorZ`, 하위 단계 시간, 반복 횟수 | `SetSettings`가 받는 범위 |
+| 경로 따라가기의 비율·거리·간격 | 0 이상 |
+| crowd의 `separationWeight`, 두 범위, `avoidanceRangeMultiplier` | 0 이상 |
+| `drawSize`, `pivot` | 1–16384의 정수, 0–1 |
+
+시험:
+
+| 시험 | 보는 것 |
+|---|---|
+| `GameplayFieldEdit_EveryEditFieldHasASetter` | 다섯 컴포넌트의 `Edit` 필드가 모두 setter와 통지를 갖는다. 쓸 때 읽는 필드를 빼면 `Apply`도 갖는다 |
+| `GameplayFieldEdit_MovementClamps` | 범위 밖 값, 맞춘 설정을 `SetSettings`가 받는지 |
+| `CharacterMovement_EditedAvoidanceMovesTheRegistration` | 편집과 undo의 회피 등록이 다음 편집 효과에서 바뀐다 |
+| `GameplayFieldEdit_MovementShortcutsNotify` | 단축 setter마다 통지 하나, 같은 값이면 없음 |
+| `CrowdFollowing_EditedStateMovesTheRegistration` | 편집과 undo의 crowd 등록, 움직이는 동안 막히는 필드, 움직이는 동안의 undo |
+| `UiWorld_WidgetFieldsAcceptEdits` | 창 크기와 pivot의 범위, 화면 공간 편집과 undo에 따라 창과 화면 층을 오가는 것 |

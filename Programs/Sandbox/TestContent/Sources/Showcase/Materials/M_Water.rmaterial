@@ -6,7 +6,6 @@
     "usage.vertexInputs": "StaticMesh",
     "traits.blendMode": "Translucent",
     "traits.translucency.lightingMode": "SurfacePerPixelLighting",
-    "traits.usesDistortion": true,
     "traits.refractionMethod": "IndexOfRefraction"
   },
   "graph": {

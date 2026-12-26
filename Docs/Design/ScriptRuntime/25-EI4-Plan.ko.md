@@ -326,6 +326,14 @@
     - 실패는 `Error.SpawnFailed` Result이고 원인 Warning 로그 한 줄을 남긴다. Awake·Enable fault도 hook 구간 실패라 같은 길이다.
   - 생성된 Actor가 prefab lease를 쥐는지(SL 07 — "p가 사라져도 prefab이 해제되지 않는다")는 b3 상세에서 PrefabWorld 장부로 확인한다.
 - **b-D8 g4c2·g4b:** 클래스 값 생성과 `Class.Create`는 소유자(World Actor 장부 대 부른 객체의 소유 칸)·반환 null 여부·허용 T를 한 규칙으로 정해야 한다(27.9절 g4b-D1). b3이 끝난 뒤 b4 상세에서 SL 3.8절부터 정한다.
+- **b-D9 엔진 함수가 만드는 객체(개정 421):** 스크립트가 부른 보통 엔진 함수(C++)도 Sparks 클래스의 Actor·Component를 만들 수 있다.
+  - 이유: spawn 범위는 생성 host 함수(`World.Spawn`·`World.SpawnActor`·`Actor.AddComponent`)만 열었다. 그래서 스크립트에 드러난 엔진 함수가 안에서 `World::SpawnActor`를 부르면 instance를 붙이지 못해 생성이 실패했다(예: 스크립트 능력의 `SpawnActor`, 조준이 띄우는 조준 표시). UE에서는 블루프린트가 부른 C++이 블루프린트 Actor를 만드는 데 제한이 없다.
+  - World의 생성 함수들이 만드는 동안 범위를 연다([엔진 런타임](../EngineRuntime/17-ActorLifecycle.ko.md) 17.11절 ERD207). 엔진 함수를 쓰는 쪽은 아무것도 하지 않는다. World는 `ScriptObjectHost::BeginCreation`·`EndCreation`을 부르고, ScriptWorld가 `ScriptRuntime::BeginEngineSpawn`으로 넘긴다.
+  - `BeginEngineSpawn()`은 스크립트가 돌고 있지 않거나 지금 조각이 이미 연 범위 안이면 아무것도 열지 않는다(`NoSpawnScope`). "지금 조각"은 범위를 열 때의 중첩 진입 깊이로 가린다(`VmSession::InFreshSpawn`). 생성 hook이 부른 엔진 함수가 다시 만들면 깊이가 다르므로 새 범위를 연다.
+  - 엔진 함수의 생성은 생성 수 상한(조각 1,024·단계 8,192)에 세지 않는다. 그 상한은 스크립트의 생성 함수가 폭주하는 것을 막고, 엔진 함수가 몇 개를 만들지는 그 함수의 일이다. 겹침 상한(16)은 native stack을 지키는 것이라 똑같이 걸린다. 넘으면 World 함수가 `CapacityExceeded`로 실패한다. 부른 조각은 fault하지 않는다(엔진 함수가 실패를 처리한다).
+  - 만들기와 깨우기를 나눈 생성(`SpawnActorDeferred` 뒤 `FinishSpawning`)은 두 범위에 걸친다. 깨우는 쪽이 instance를 자기 범위로 옮긴다(`VmSession::JoinSpawn`). 스크립트 밖에서 만들어 스크립트 안에서 깨우는 것도 같다.
+  - 스크립트 객체(`World::CreateScriptObject`)는 지금처럼 스스로 범위를 열고 센다.
+  - 시험(`ScriptWorldSpawnTests.cpp`): 범위를 열지 않는 엔진 함수가 만든 Actor·나눠 만든 Actor·Component의 Awake·Enable이 반환 전에 끝남, 밖에서 만든 Actor를 안에서 깨움, 1,025번 만들어도 상한에 걸리지 않음, Awake fault는 생성 실패, 겹침 상한.
 
 ### 29.19 EI4b1 구현(개정 206)
 

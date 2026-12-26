@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Shapes.h>
@@ -74,18 +75,28 @@ protected:
     }
 
     // 단위가 EV가 아니면 음수 세기를 0으로 둔다(단위가 바뀐 뒤 — UE PostEditChangeProperty).
-    void ClampIntensityForUnits() noexcept;
+    Result<void> ClampIntensityForUnits() noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "intensityUnits", Edit, Category = "Light",
-                   Help = "Units of the intensity value.")
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> AddLinkedFields(Guid field, EditCompanions& out) const noexcept override;
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "intensityUnits", Edit,
+                   Category = "Light", Help = "Units of the intensity value.")
     LightUnits intensityUnits_ = LightUnits::Unitless;
-    ROCKS_PROPERTY(ReadOnly, Name = "attenuationRadius", Edit, Category = "Light", Min = 0,
-                   SliderMin = 8, SliderMax = 16384, SliderExponent = 5, Units = "Centimeters",
+    ROCKS_SETTER(AssignIntensityUnits, intensityUnits_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "attenuationRadius",
+                   Edit, Category = "Light", Min = 0, SliderMin = 8, SliderMax = 16384,
+                   SliderExponent = 5, Units = "Centimeters",
                    Help = "Radius beyond which the light has no influence.")
     float attenuationRadius_ = DefaultAttenuationRadius;
-    ROCKS_PROPERTY(ReadOnly, Name = "inverseExposureBlend", Edit, Advanced, Category = "Light",
-                   Min = 0, Max = 1, Help = "Blend toward ignoring the camera exposure.")
+    ROCKS_SETTER(AssignAttenuationRadius, attenuationRadius_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "inverseExposureBlend",
+                   Edit, Advanced, Category = "Light", Min = 0, Max = 1,
+                   Help = "Blend toward ignoring the camera exposure.")
     float inverseExposureBlend_ = 0.0f;
+    ROCKS_SETTER(AssignInverseExposureBlend, inverseExposureBlend_)
 };
 
 } // namespace rocks

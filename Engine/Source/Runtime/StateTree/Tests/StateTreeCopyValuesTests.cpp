@@ -1,11 +1,11 @@
-#include "../Private/StateTreeCopyRules.h"
-#include "../Private/StateTreeCopyValues.h"
 #include "StateTreeBindingTestSupport.h"
 #include "StateTreeBagTestSupport.h"
 
 #include <Object/PropertyBag.h>
 #include <Object/PropertyBagLayouts.h>
 #include <Object/ValueLocation.h>
+#include <PropertyBinding/PropertyCopyRules.h>
+#include <PropertyBinding/PropertyCopyValues.h>
 #include <StateTree/StateTreeCompactParameters.generated.h>
 #include <StateTreeTestFixtures/TestContextEnum.generated.h>
 #include <StateTreeTestFixtures/TestContextEnum.h>
@@ -32,7 +32,7 @@ using state_tree_parameter_test::BagIdHigh;
 using state_tree_parameter_test::BagMember;
 using state_tree_parameter_test::MakeBag;
 using state_tree_test::TreeScene;
-using Kind = StateTreeCopyKind;
+using Kind = PropertyCopyKind;
 
 // 복사 한쪽이다: struct 값 하나와 그 멤버 하나의 값 자리.
 struct Side {
@@ -40,8 +40,8 @@ struct Side {
     void* memory = nullptr;
     ValueLocation location;
 
-    StateTreeCopyEnd End() const noexcept {
-        StateTreeCopyEnd end;
+    PropertyCopyEnd End() const noexcept {
+        PropertyCopyEnd end;
         end.ops = location.Ops();
         end.slotAccess = location.SlotAccess();
         end.erasedCopy = location.ErasedCopy();
@@ -85,20 +85,20 @@ bool Member(TreeScene& scene, PropertyBag& bag, StringView name, Side& out) noex
                    bag.Layout()->Descs()[index].id, out);
 }
 
-StateTreeCopyRules::Decision Decide(const Side& from, const Side& to) noexcept {
-    return StateTreeCopyRules::Decide(*from.types,
-                                      StateTreeCopyRules::EndTypeOf(*from.types, from.location),
-                                      StateTreeCopyRules::EndTypeOf(*to.types, to.location));
+PropertyCopyRules::Decision Decide(const Side& from, const Side& to) noexcept {
+    return PropertyCopyRules::Decide(*from.types,
+                                     PropertyCopyRules::EndTypeOf(*from.types, from.location),
+                                     PropertyCopyRules::EndTypeOf(*to.types, to.location));
 }
 
-Result<void> CopyWith(const StateTreeCopyRules::Decision& decision, const Side& from,
-                      const Side& to, Allocator& allocator) noexcept {
+Result<void> CopyWith(const PropertyCopyRules::Decision& decision, const Side& from, const Side& to,
+                      Allocator& allocator) noexcept {
     StateTreePropertyCopy copy;
     copy.kind = decision.kind;
     copy.promoteFrom = decision.promoteFrom;
     copy.promoteTo = decision.promoteTo;
-    return StateTreeCopyValues::Copy(copy, from.End(), from.Value(), to.End(), to.Value(),
-                                     allocator);
+    return PropertyCopyValues::Copy(copy, from.End(), from.Value(), to.End(), to.Value(),
+                                    allocator);
 }
 
 // from.fromName → to.toName 복사가 kind로 판정되고 성공하는지다.
@@ -111,7 +111,7 @@ bool Copies(TreeScene& scene, From& from, StringView fromName, To& to, StringVie
         return false;
     }
 
-    const StateTreeCopyRules::Decision decision = Decide(source, target);
+    const PropertyCopyRules::Decision decision = Decide(source, target);
     return decision.compatible && decision.kind == kind &&
            CopyWith(decision, source, target, scene.env.allocator).IsOk();
 }
@@ -234,7 +234,7 @@ TEST(StateTreeCopyValues_BagSingleValues) {
 
         Side owner;
         REQUIRE(Member(scene, other, "Owner", owner));
-        StateTreeCopyValues::WriteWeakHandle(owner.End(), owner.Value(), handle);
+        PropertyCopyValues::WriteWeakHandle(owner.End(), owner.Value(), handle);
         FieldValue read(allocator);
         REQUIRE(other.GetValue("Owner", read));
         CHECK(read.reference == handle);
@@ -357,13 +357,13 @@ TEST(StateTreeCopyValues_BagContainers) {
         // 형식 지움 Map과 같은 형식의 C++ Map은 호환되지 않는다(SRD57).
         Side costs;
         REQUIRE(Member(scene, bag, "Costs", costs));
-        const StateTreeCopyRules::EndType erased =
-            StateTreeCopyRules::EndTypeOf(types, costs.location);
-        StateTreeCopyRules::EndType native = erased;
+        const PropertyCopyRules::EndType erased =
+            PropertyCopyRules::EndTypeOf(types, costs.location);
+        PropertyCopyRules::EndType native = erased;
         CHECK(erased.erased);
         native.erased = false;
-        CHECK(!StateTreeCopyRules::Decide(types, erased, native).compatible);
-        CHECK(!StateTreeCopyRules::Decide(types, native, erased).compatible);
+        CHECK(!PropertyCopyRules::Decide(types, erased, native).compatible);
+        CHECK(!PropertyCopyRules::Decide(types, native, erased).compatible);
     }
 
     CHECK(types.PropertyBags().Collect());
@@ -442,7 +442,7 @@ TEST(StateTreeCopyValues_BagAllocationFailure) {
             Side to;
             REQUIRE(Member(scene, source, name, from));
             REQUIRE(Member(scene, target, name, to));
-            const StateTreeCopyRules::Decision decision = Decide(from, to);
+            const PropertyCopyRules::Decision decision = Decide(from, to);
             REQUIRE(decision.compatible);
             constexpr usize MaxAttempts = 16;
             usize failures = 0;

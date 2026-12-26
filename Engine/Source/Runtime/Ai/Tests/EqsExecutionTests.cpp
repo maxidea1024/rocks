@@ -6,6 +6,7 @@
 #include <Ai/Eqs/Contexts/EnvQueryContextQuerier.h>
 #include <Ai/Eqs/Contexts/EnvQueryContextRegistry.h>
 #include <Ai/Eqs/EnvQueryContextData.h>
+#include <Ai/Eqs/EnvQueryRecord.h>
 #include <AiTestFixtures/TestEqsContext.generated.h>
 #include <AiTestFixtures/TestEqsContext.h>
 #include <Core/Math/RandomStream.h>
@@ -984,6 +985,11 @@ TEST(Eqs_SingleResultTimeRunsOutKeepsItems) {
     REQUIRE(finished);
     CHECK(finished->IsSuccessful());
     CHECK(finished->items.Size() == 4);
+    // 고르지 못했어도 성공한 질의이므로 디버거의 기록에 남는다.
+    Array<SharedPtr<const EnvQueryRecord>> records(setup.world.allocator);
+    REQUIRE(manager.RecordsOf(setup.owner, records));
+    REQUIRE(records.Size() == 1);
+    CHECK(records[0]->singleResult && records[0]->validCount == 4);
 }
 
 TEST(Eqs_TemplateCacheKeyedByRegistry) {

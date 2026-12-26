@@ -32,6 +32,9 @@ StateTreeExecutionCore::StateTreeExecutionCore(StateTreeExecutionContext& contex
       state_(context.data_.state_), selectedParameters_(context.data_.allocator_),
       droppedEvents_(context.data_.allocator_) {
     UseRootTree();
+    if (StateTreeDebugEnabled) {
+        debugObserver_ = data_.Root().debugObserver_;
+    }
 }
 
 void StateTreeExecutionCore::UseRootTree() noexcept {
@@ -116,6 +119,8 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
     }
 
     UseRootTree();
+    BeginDebugRun();
+    StateTreeDebugPhaseScope starting(*this, StateTreeDebugPhase::StartTree);
     state_.phase = StateTreeUpdatePhase::StartTree;
 
     StateTreeTransitionResult startTransition;
@@ -178,6 +183,8 @@ StateTreeExecutionCore::Start(const StateTreeStartParameters& parameters) noexce
 
     state_.phase = StateTreeUpdatePhase::Unset;
     StateTreeRunStatus result = state_.treeRunStatus;
+    starting.Close();
+    EndDebugRun(result);
     if (state_.requestedStop != StateTreeRunStatus::Unset &&
         result == StateTreeRunStatus::Running) {
         result = Stop(state_.requestedStop);
@@ -237,6 +244,8 @@ StateTreeRunStatus StateTreeExecutionCore::Stop(StateTreeRunStatus completion) n
         return StateTreeRunStatus::Failed;
     }
 
+    CheckDebugOwner();
+    StateTreeDebugPhaseScope stopping(*this, StateTreeDebugPhase::StopTree);
     state_.phase = StateTreeUpdatePhase::StopTree;
     StateTreeRunStatus result = state_.treeRunStatus;
     if (state_.treeRunStatus == StateTreeRunStatus::Running) {
@@ -247,6 +256,8 @@ StateTreeRunStatus StateTreeExecutionCore::Stop(StateTreeRunStatus completion) n
         result = completion;
     }
 
+    stopping.Close();
+    EndDebugRun(result);
     // 4.6절 5: UE InstanceData.Reset — treeRunStatus도 Unset이 된다.
     data_.ResetExecution();
     UseRootTree();
@@ -274,9 +285,11 @@ StateTreeRunStatus StateTreeExecutionCore::Tick(float deltaTime) noexcept {
         return prelude;
     }
 
+    StateTreeDebugPhaseScope ticking(*this, StateTreeDebugPhase::TickStateTree);
     TickUpdateTasksInternal(deltaTime);
     const HoldEventsScope events(data_);
     TickTriggerTransitionsInternal();
+    ticking.Close();
     return TickPostlude();
 }
 
@@ -286,7 +299,9 @@ StateTreeRunStatus StateTreeExecutionCore::TickUpdateTasks(float deltaTime) noex
         return prelude;
     }
 
+    StateTreeDebugPhaseScope ticking(*this, StateTreeDebugPhase::TickStateTree);
     TickUpdateTasksInternal(deltaTime);
+    ticking.Close();
     return TickPostlude();
 }
 
@@ -296,8 +311,10 @@ StateTreeRunStatus StateTreeExecutionCore::TickTriggerTransitions() noexcept {
         return prelude;
     }
 
+    StateTreeDebugPhaseScope ticking(*this, StateTreeDebugPhase::TickStateTree);
     const HoldEventsScope events(data_);
     TickTriggerTransitionsInternal();
+    ticking.Close();
     return TickPostlude();
 }
 
@@ -331,6 +348,7 @@ StateTreeRunStatus StateTreeExecutionCore::TickPrelude(StringView function) noex
         return StateTreeRunStatus::Failed;
     }
 
+    CheckDebugOwner();
     state_.phase = StateTreeUpdatePhase::TickStateTree;
     return StateTreeRunStatus::Running;
 }
@@ -348,6 +366,7 @@ StateTreeRunStatus StateTreeExecutionCore::TickPostlude() noexcept {
         return Stop(state_.requestedStop);
     }
 
+    EndDebugRun(state_.treeRunStatus);
     return state_.treeRunStatus;
 }
 
@@ -375,8 +394,11 @@ void StateTreeExecutionCore::TickTriggerTransitionsInternal() noexcept {
         return;
     }
 
+    const StateTreeDebugPhaseScope phase(*this, StateTreeDebugPhase::TickTransitions);
     for (uint32 iteration = 0; iteration < StateTreeMaxTransitionIterations; ++iteration) {
         if (TriggerTransitions()) {
+            const StateTreeDebugPhaseScope applying(*this, StateTreeDebugPhase::ApplyTransitions);
+            ReportApplying();
             const bool completion = request_.transition.targetState.IsCompletionState();
             ExitState(completion ? nullptr : &request_.selection, request_.transition);
             if (completion) {
@@ -443,6 +465,8 @@ void StateTreeExecutionCore::TickEvaluators(float deltaTime) noexcept {
         CallNode(StateTreeStateHandle::Invalid(), evaluator,
                  [&]() noexcept { evaluator.Tick(context_, deltaTime); });
         CopyOutputs(evaluator);
+        ReportNode(StateTreeDebugEventKind::Evaluator, StateTreeDebugEventType::Ticked,
+                   StateTreeStateHandle::Invalid(), index);
     }
 }
 
@@ -609,21 +633,6 @@ StringView StateTreeExecutionCore::Indent(uint32 depth) noexcept {
     const uint32 limit = StateTreeMaxActiveStates + 2;
     return StringView(StateTreeLogIndentText,
                       (depth < limit ? depth : limit) * StateTreeLogIndentSize);
-}
-
-StringView StateTreeExecutionCore::RunStatusName(StateTreeRunStatus status) noexcept {
-    switch (status) {
-    case StateTreeRunStatus::Running:
-        return "Running";
-    case StateTreeRunStatus::Stopped:
-        return "Stopped";
-    case StateTreeRunStatus::Succeeded:
-        return "Succeeded";
-    case StateTreeRunStatus::Failed:
-        return "Failed";
-    default:
-        return "Unset";
-    }
 }
 
 StringView StateTreeExecutionCore::ChangeTypeName(StateTreeStateChangeType type) noexcept {

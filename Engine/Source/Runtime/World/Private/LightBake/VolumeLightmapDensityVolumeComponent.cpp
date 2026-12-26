@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
 #include <World/LightBake/VolumeLightmapDensityVolumeComponent.generated.h>
@@ -14,9 +15,26 @@ Result<void> VolumeLightmapDensityVolumeComponent::SetAllowedMipLevelRange(int32
         return component_checks::Invalid();
     }
 
-    allowedMipLevelMin_ = min;
-    allowedMipLevelMax_ = max;
+    ChangeField(&VolumeLightmapDensityVolumeComponent::AssignAllowedMipLevelMin, min);
+    ChangeField(&VolumeLightmapDensityVolumeComponent::AssignAllowedMipLevelMax, max);
     return Result<void>::Success();
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> VolumeLightmapDensityVolumeComponent::SettleEditedField(Guid field) noexcept {
+    // 편집한 쪽만 옮긴다.
+    using Type = GeneratedType<VolumeLightmapDensityVolumeComponent>;
+    if (field == Type::NotifyId<&VolumeLightmapDensityVolumeComponent::allowedMipLevelMin_>()) {
+        return AssignAllowedMipLevelMin(math::Clamp(allowedMipLevelMin_, 0, allowedMipLevelMax_));
+    }
+
+    if (field == Type::NotifyId<&VolumeLightmapDensityVolumeComponent::allowedMipLevelMax_>()) {
+        return AssignAllowedMipLevelMax(
+            math::Clamp(allowedMipLevelMax_, allowedMipLevelMin_, MaxMipLevel));
+    }
+
+    return SceneComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks
