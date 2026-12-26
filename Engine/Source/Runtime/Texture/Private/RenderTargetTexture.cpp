@@ -145,6 +145,27 @@ bool SameRenderTargetStorage(const RenderTargetTextureDesc& left,
            RenderTargetMipCount(left) == RenderTargetMipCount(right);
 }
 
+RenderTargetShape RenderTargetShapeOf(const RenderTargetTextureDesc& desc) noexcept {
+    RenderTargetShape shape;
+    shape.sizeX = desc.sizeX;
+    shape.sizeY = desc.sizeY;
+    shape.sizeZ = desc.sizeZ;
+    shape.slices = desc.slices;
+    shape.format = desc.format;
+    shape.autoGenerateMips = desc.autoGenerateMips;
+    return shape;
+}
+
+void ApplyRenderTargetShape(const RenderTargetShape& shape,
+                            RenderTargetTextureDesc& desc) noexcept {
+    desc.sizeX = shape.sizeX;
+    desc.sizeY = shape.sizeY;
+    desc.sizeZ = shape.sizeZ;
+    desc.slices = shape.slices;
+    desc.format = shape.format;
+    desc.autoGenerateMips = shape.autoGenerateMips;
+}
+
 bool RenderTargetDimensionOf(const TypeLease& type, TextureDimension& dimension) noexcept {
     if (type.IsA(TypeIdOf<RenderTargetTexture2D>())) {
         dimension = TextureDimension::Texture2D;

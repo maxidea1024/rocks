@@ -143,6 +143,10 @@ Result<void> RecordingDevice::ClearRenderTexture(TextureHandle texture,
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
+    if (clearRenderTextureError_ != ErrorCode::None) {
+        return Result<void>::Failure(clearRenderTextureError_);
+    }
+
     pendingUpload_ = true;
     lastClear_ = color;
     Record(Op::ClearRenderTexture, 0);
@@ -786,6 +790,7 @@ Result<TextureHandle> RecordingDevice::CreateTexture(const TextureDesc& desc,
     }
 
     pendingUpload_ |= !pixels.IsEmpty();
+    lastTextureDesc_ = desc;
     Record(Op::CreateTexture, (static_cast<uint64>(desc.width) << 32) | desc.height);
     return Result<TextureHandle>::Success(TextureHandle{added.Value()});
 }

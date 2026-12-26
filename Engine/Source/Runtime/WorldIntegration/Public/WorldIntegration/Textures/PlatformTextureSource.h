@@ -48,6 +48,11 @@ struct PlatformTextureSource {
 ROCKS_WORLDINTEGRATION_API graphics::TextureDimension
 GraphicsTextureDimension(TextureDimension dimension) noexcept;
 
+// 쿠킹 샘플러를 장치 샘플러로 바꾼다. 모르는 값이 있으면 거짓이다(out은 일부 채워질 수 있다).
+// maxAniso 0은 장치 기본 이방성이다.
+ROCKS_WORLDINTEGRATION_API bool MakePlatformSampler(const TextureSamplerSettings& settings,
+                                                    graphics::SamplerDesc& out) noexcept;
+
 // data를 out으로 바꾼다(out의 앞 값은 지운다). 6.5절 계약 검사는 RenderBase CheckCookedTexture가
 // 한다(여기서는 번호·enum 범위와 bulk 유무만 본다). 스트리밍 mip(앞쪽 numMips −
 // residentTailMips개)은 mip bulk를, 상주 mip은 tailBulk 안 오프셋을 쓴다.

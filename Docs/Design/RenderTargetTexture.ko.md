@@ -154,20 +154,23 @@ UE 열은 2D 클래스와의 대응이다. 배열, cube, volume도 같은 필드
 1. 항목은 실행 중에 정한 모양을 따로 갖는다. 원하는 desc는 늘 "가장 새 에셋 필드 + 실행 중 모양"이다.
 2. 저장이나 크기 바꾸기가 오면 원하는 desc를 다시 계산한다. 가장 새 판과 차원, 크기, 형식, mip 수, 용도가 같으면 GPU 텍스처와 내용을 그대로 두고 샘플러와 clear 색만 고친다. 편집, Undo, 저장은 관계없는 필드만 바꿔도 새 에셋 판을 만들기 때문에 이 규칙이 없으면 내용을 잃는다.
 3. 다음 판을 만드는 중이면 원하는 desc만 적어 둔다. 그 판이 나온 뒤에 마지막 desc로 하나를 더 만든다. 틱마다 크기를 바꿔도 읽는 쪽이 새 판을 보게 된다.
-4. 모든 판이 에셋의 lease를 갖는다. 크기만 바꾼 판도 같다. lease가 없으면 에셋이 상주에서 빠져 뒤의 저장을 알아채지 못한다.
+4. 항목이 가장 새 에셋의 lease를 갖는다. GPU 텍스처는 패키지를 빌리지 않으므로 판마다 둘 필요가 없다. lease가 없으면 에셋이 상주에서 빠져 뒤의 저장을 알아채지 못한다.
 5. 실행 중 모양은 에셋의 크기, 형식, mip 필드가 바뀌거나 마지막 `Release`가 오면 없어진다.
 6. 새 판을 만들지 못하면 지금 판이 남고 Error 하나를 남긴다. 원하는 desc가 바뀔 때까지 다시 하지 않는다.
 7. 새 판의 내용은 clear 색이다.
 
-크기 바꾸기는 머티리얼의 새 판을 막지 않는다. `MaterialRenderCache`는 텍스처의 다음 판이 끝나기를 기다렸다가 머티리얼을 바꾸는데, render target의 다음 판은 기다리는 대상에서 뺀다. 지금 판의 handle로 그려도 옳고, 바뀌면 텍스처만 갈아 끼운다.
+다시 저장한 에셋은 다음 판과 따로 읽는다. 다 읽은 뒤에 원하는 desc에 반영하므로, 만드는 중이거나 이미 쓴 판을 저장이 버리지 않는다. 저장한 에셋이 render target이 아니게 됐으면 만들던 판을 버리고 보통 텍스처의 새 판으로 올린다.
+
+실행 중의 크기 바꾸기는 머티리얼의 새 판을 막지 않는다. `MaterialRenderCache`는 텍스처가 `refreshing`이면 기다렸다가 머티리얼을 바꾸는데, 실행 중에 모양만 바꾸는 동안은 `refreshing`이 거짓이다. 지금 판의 handle로 그려도 옳고, 바뀌면 텍스처만 갈아 끼운다. 다시 저장해서 생긴 새 판은 다른 텍스처처럼 `refreshing`이다. 차원까지 바뀌었을 수 있기 때문이다.
 
 **지금 모양 묻기.** 게임 lane의 `FindRenderTargetShape(id)`는 원하는 desc의 크기, 형식, mip 수를 준다. 바꾸기를 부른 직후에도 새 값이고, GPU 텍스처가 만들어졌는지는 상관없다. 에셋을 아직 읽는 중이면 `NotReady`다. Plume의 CPU 스크립트가 쓴다.
 
-**쓰는 쪽의 handle.** `WriteTarget(id)`는 `RenderTargetWriteTarget{handle, 차원, 크기, 형식, mip 수, 판 번호}`를 준다. 다음 판이 있으면 다음 판의 것이다. 만들기 작업이 lane 줄에서 앞서므로 크기를 바꾼 틱에 쓴 것도 새 텍스처에 남는다. 읽는 쪽은 `PublishNext`가 바꿀 때까지 옛 텍스처를 본다.
+**쓰는 쪽의 handle.** `WriteTarget(id)`는 `RenderTargetWriteTarget{handle, 차원, 크기, 형식, mip 수, storage 여부, 판 번호}`를 준다. 다음 판이 있으면 다음 판의 것이다. 만들기 작업이 lane 줄에서 앞서므로 크기를 바꾼 틱에 쓴 것도 새 텍스처에 남는다. 읽는 쪽은 `PublishNext`가 바꿀 때까지 옛 텍스처를 본다.
 
 - 이 값은 캐시의 다음 `Update` 전까지만 쓴다. 프레임마다 다시 묻는다.
 - 쓰는 쪽도 `Acquire`해야 한다. 아직 읽는 중이면 `NotReady`, 실패했으면 그 오류다.
-- 한 번이라도 `WriteTarget`으로 나간 판을 버릴 때는 곧바로 Retire하지 않는다. 바뀐 옛 판과 같은 줄에 넣어 그 handle을 실은 packet이 끝난 뒤에 놓는다.
+- 한 번이라도 `WriteTarget`으로 나간 판을 버릴 때는 곧바로 Retire하지 않는다. 바뀐 옛 판과 같은 줄에 넣어 그 handle을 실은 packet이 끝난 뒤에 놓는다. `PublishNext`는 지난 호출 뒤로 줄에 들어간 수를 모두 알리므로, 바뀐 항목이 없어도 연결이 놓을 때를 안다.
+- 마지막 `Release`는 나간 판이 있어도 바로 놓는다. 쓰는 쪽은 그 값을 실은 packet을 낸 뒤에 놓는다.
 - 마지막 `Release` 뒤에는 내용이 남지 않는다. UE는 객체가 살아 있으면 내용도 남는다. 내용을 지켜야 하는 쪽이 계속 `Acquire`한다.
 
 **판을 바꾸는 자리.** `PublishNext`는 장면 연결의 `BuildFrame`만 부른다. 장면 연결 없이 캐시만 쓰는 프로그램(UI만 그리는 호스트)은 프레임 시작에 직접 불러야 한다. RT5b에서 UI 쪽 호출을 더한다.
@@ -266,7 +269,7 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 | RT6 | 머티리얼로 그리기 | 상수·UV·텍스처 머티리얼의 픽셀 값, 있는 내용 위에 블렌드마다, 자기를 읽는 머티리얼, 받지 않는 영역 |
 | TN15r1–r3 | 9장: 에디터 가져오기·내보내기, 실행 중 그리기, 패치 소스 | 내보내고 가져오면 높이가 같음(R·G에 나눈 형식과 R32Float, RGBA32Float), R만 쓴 RGBA16f의 경고, 최소 좌표가 0이 아닌 지형, 회전한 영역 |
 
-순서는 RT1 → RT2 → RT3 → TN15r1 → RT4 → RT5a → TN15r2 → TN15r3 → RT5b → RT6이다. Plume(PU10)은 RT1–RT5a를(UE처럼 포트의 기본 대상이 실행 중에 만든 render target이다), scene capture(CM9)는 RT1–RT2를 기다린다. RT4 전에는 `autoGenerateMips`가 켜진 에셋을 만들 때 Error를 내고 RT4에서 푼다.
+순서는 RT1 → RT2 → RT3 → TN15r1 → RT4 → RT5a → TN15r2 → TN15r3 → RT5b → RT6이다. Plume(PU10)은 RT1–RT5a를(UE처럼 포트의 기본 대상이 실행 중에 만든 render target이다), scene capture(CM9)는 RT1–RT2를 기다린다. RT4 전에는 `autoGenerateMips`가 켜진 render target을 만들 때마다 "쓴 내용은 mip 0에만 있다"는 Error를 남긴다. 텍스처는 mip까지 만들어 clear 색으로 지운다. RT4에서 푼다.
 
 ## 11. 리뷰에서 정한 것
 
@@ -281,3 +284,4 @@ UE `DrawMaterialToRenderTarget`에 대응한다. 머티리얼을 대상 전체�
 - 개정 3(2026-12-26): Plume의 답을 반영했다. 실행 중에 형식도 바꾼다(`Reshape`), 게임 lane에서 모양을 묻는 함수, 정수 형식의 원자 능력, mip 필터 인자를 넓힐 자리, RT5를 a와 b로 나눔. 쿠킹한 샘플러의 자리(`platformData.sampler`)를 정했다.
 - 개정 4(2026-12-26): RT1 코드를 썼다. 함께 쓸 수 없는 조합을 어디서 막는지 바로잡았다: 편집은 범위와 `srgb`만 정리하고, 쿠킹과 만들기가 오류를 낸다. 메모리 경고 줄은 텍스처 편집기의 세부 배치와 함께 RT2로 옮겼다.
 - 개정 5(2026-12-26): RT1 리뷰 반영. `HideFields`를 Inspector가 읽지 않던 것(EditorMetadata 2.12절의 소비 쪽이 없었다)과, 에디터의 저장이 설정 정리 hook을 부르지 않던 것을 고쳤다. 저장 직전의 정리는 모든 에셋 타입에 걸린다(MaterialEditor 5.4절). 만들기 메뉴는 UE처럼 2D만 바로 보이고 나머지 셋은 "Render Target" 제목 아래에 모인다(RocksStrata 33.12절 10). 5.1절에 `Device::SetTextureSampler`를 더했다.
+- 개정 6(2026-12-26): RT2의 캐시 코드를 썼다. 다시 저장한 에셋은 다음 판의 자리가 아니라 따로 읽고, lease는 판이 아니라 항목이 갖는다(5.2절 4). `refreshing`은 다시 저장한 경우에만 참이다. 버린 판이 놓기 대기 줄에 들어간 수를 `PublishNext`가 알린다. RT4 전의 `autoGenerateMips`는 만들되 Error를 남긴다.

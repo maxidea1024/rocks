@@ -478,6 +478,11 @@ public:
         return lastSampler_;
     }
 
+    // 마지막으로 성공한 CreateTexture의 설정이다.
+    const graphics::TextureDesc& LastTextureDesc() const noexcept {
+        return lastTextureDesc_;
+    }
+
     // readback이 돌려줄 byte 값이다(시험이 결과를 알아본다).
     void SetReadbackFill(uint8 value) noexcept {
         readbackFill_ = value;
@@ -566,6 +571,11 @@ public:
     // 부른다.
     void SetCreateTextureError(ErrorCode error) noexcept {
         createTextureError_ = error;
+    }
+
+    // None이 아니면 ClearRenderTexture가 이 오류로 실패한다(처음 내용을 지우지 못하는 경로 시험).
+    void SetClearRenderTextureError(ErrorCode error) noexcept {
+        clearRenderTextureError_ = error;
     }
 
     // None이 아니면 CreateBuffer가 이 오류로 실패한다(버퍼 생성 실패 경로 시험).
@@ -931,7 +941,9 @@ private:
     graphics::StagingPool staging_;
     uint8 readbackFill_ = 0;
     graphics::ClearColor lastClear_{};
+    ErrorCode clearRenderTextureError_ = ErrorCode::None;
     graphics::SamplerDesc lastSampler_{};
+    graphics::TextureDesc lastTextureDesc_{};
     graphics::TextureRegion2D lastRegion_{};
     uint64 lastRegionPitch_ = 0;
     graphics::TimestampRing timestamps_;

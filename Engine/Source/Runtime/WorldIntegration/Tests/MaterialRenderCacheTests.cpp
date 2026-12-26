@@ -174,6 +174,24 @@ struct MaterialCacheRig {
         return filled && Publish(node.id, Move(package.Value()), texture, &bulk);
     }
 
+    bool AddRenderTarget(const RenderTargetNode& node) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(node.id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle texture = Make<RenderTargetTexture2D>(
+            registry, GeneratedType<RenderTargetTexture2D>::Id(), package.Value().Handle(), "");
+        const bool filled =
+            WithBorrow<RenderTargetTexture2D>(registry, texture, [&](RenderTargetTexture2D& value) {
+                FillRenderTarget(value, node);
+                return true;
+            });
+        return filled && Publish(node.id, Move(package.Value()), texture);
+    }
+
     // 텍스처 표가 textures인 머티리얼 패키지다.
     bool AddTextureMaterial(uint64 id, std::initializer_list<uint64> slots) noexcept {
         ObjectRegistry& registry = *source;
@@ -1173,6 +1191,45 @@ TEST(WorldIntegration_MaterialRenderCacheRefreshTextureDimension) {
     CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot ==
           rig.TextureOf(TextureA).handle.slot);
     rig.ReleaseRetired();
+}
+
+// 실행 중에 render target의 크기를 바꾸는 동안에도 머티리얼은 지금 텍스처로 준비되고, 바뀌면 그
+// 칸만 새 handle이 된다. 다시 저장해서 크기가 바뀔 때는 텍스처의 새 판을 기다린다.
+TEST(WorldIntegration_MaterialRenderCacheRenderTargetReshape) {
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready && rig.AddRenderTarget({TextureA}) &&
+            rig.AddTextureMaterial(TexturedMaterial, {TextureA}) &&
+            rig.AddTextureMaterial(OtherMaterial, {TextureA}) && rig.Start(true));
+    MaterialRenderCache& cache = *rig.materials;
+    REQUIRE(cache.Acquire(FixedId(TexturedMaterial)));
+    REQUIRE(rig.RunTexturedStart());
+    const MaterialRenderInfo old = rig.InfoOf(TexturedMaterial);
+    REQUIRE(old.state == MaterialRenderState::Ready);
+    const render::RenderHandle oldTexture = rig.TextureOf(TextureA).handle;
+    CHECK(old.desc->textures[0].slot == oldTexture.slot);
+
+    RenderTargetShape shape;
+    shape.sizeX = 32;
+    shape.sizeY = 16;
+    REQUIRE(rig.textures->ReshapeRenderTarget(FixedId(TextureA), shape));
+    CHECK(rig.textures->NextCount() == 1 && !rig.TextureOf(TextureA).refreshing);
+    // 바꾸는 동안 처음 준비된 머티리얼은 칸을 비우지 않는다.
+    REQUIRE(cache.Acquire(FixedId(OtherMaterial)));
+    REQUIRE(rig.RunTexturedStart());
+    REQUIRE(rig.InfoOf(OtherMaterial).state == MaterialRenderState::Ready);
+    CHECK(rig.InfoOf(OtherMaterial).desc->textures[0].slot == oldTexture.slot);
+
+    CHECK(rig.PublishAll() == 0);
+    CHECK(rig.changedTextures.Size() == 1 && rig.refilled.Size() == 2);
+    const render::RenderHandle newTexture = rig.TextureOf(TextureA).handle;
+    CHECK(!(newTexture == oldTexture));
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == newTexture.slot);
+    CHECK(rig.InfoOf(OtherMaterial).desc->textures[0].slot == newTexture.slot);
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textureExtents[0].x == 32);
+    rig.ReleaseRetired();
+    REQUIRE(cache.Release(FixedId(TexturedMaterial)));
+    REQUIRE(cache.Release(FixedId(OtherMaterial)));
+    CHECK(rig.textures->Count() == 0);
 }
 
 // 텍스처의 새 판을 준비하는 동안 처음 준비된 머티리얼은 그 칸을 비우고 Ready가 된다. 텍스처의 새

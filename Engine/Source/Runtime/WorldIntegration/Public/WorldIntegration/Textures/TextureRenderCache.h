@@ -15,7 +15,9 @@
 #include <RenderBase/RenderHandle.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderBase/RenderNotices.h>
+#include <Texture/RenderTargetTexture.h>
 #include <WorldIntegration/Textures/PlatformTextureSource.h>
+#include <WorldIntegration/Textures/RenderTargetSource.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
 
 namespace rocks {
@@ -42,7 +44,17 @@ namespace rocks {
 // 새 판(Docs/Design/RocksStrata 49.3절): 에셋이 다시 저장되면(AssetManager::AssetRevision이 바뀐다)
 // Update가 새 판을 옆에 준비한다. 새 판이 Ready가 되고 PublishNext가 바꿀 때까지 Find는 옛 판을
 // 준다. 바꾼 뒤 옛 handle은 ReleaseRetired까지 살아 있다. 두 함수는 packet 경계를 아는 장면
-// 연결(RenderSceneConnection)만 부른다. 판이 바뀌지 않는 실행(게임)에서는 할 일이 없다.
+// 연결(RenderSceneConnection)만 부른다. 쿠킹한 텍스처만 있는 실행(게임)에서는 할 일이 없지만,
+// render target의 모양은 게임에서도 바뀐다.
+//
+// render target(Docs/Design/RenderTargetTexture.ko.md 5장): 에셋이 RenderTargetTexture면 올리는
+// 대신 GPU 텍스처를 만들고 clear 색으로 지운다. 쓰는 쪽은 프레임마다 WriteTarget으로 대상을 묻고,
+// 실행 중에는 ReshapeRenderTarget으로 크기와 형식을 바꾼다. 내용은 GPU에만 있으므로 다시 저장해도
+// 같은 모양이면 텍스처와 내용을 지킨다.
+//   cache.Acquire(targetId);
+//   // 프레임마다(Update 뒤, packet을 만들 때):
+//   auto target = cache.WriteTarget(targetId);
+//   if (target) { /* packet에 target.Value().handle — 다음 Update 전까지만 쓴다 */ }
 //
 // 스레드: 게임 lane(AssetManager 소유 스레드) 전용이다. 함수는 재진입하지 않는다.
 // 수명:
@@ -87,8 +99,9 @@ public:
     uint32 HandleNotices(Span<const render::RenderNotice> notices) noexcept;
 
     // 준비가 끝난 새 판을 모두 항목으로 옮기고 그 id를 changed 뒤에 붙인다. 옛 판의 handle과
-    // lease는 놓기 대기 줄에 넣는다. 넣은 수를 돌려준다. 할당에 실패하면 Error를 남기고 남은 것은
-    // 다음 호출에 옮긴다.
+    // lease는 놓기 대기 줄에 넣는다. 지난 호출 뒤로 줄에 들어간 수를 돌려준다(WriteTarget으로 나간
+    // 판을 버린 것도 들어가므로 changed보다 많을 수 있다). 할당에 실패하면 Error를 남기고 남은
+    // 것은 다음 호출에 옮긴다.
     uint32 PublishNext(Array<AssetId>& changed) noexcept;
     // 놓기 대기 줄의 앞 count개를 놓는다(handle Retire → lease). 옛 handle을 실은 마지막 packet이
     // 렌더 lane에서 끝난 뒤에 부른다.
@@ -96,6 +109,14 @@ public:
     // 준비 중인 새 판 수와, 바로 옮길 수 있는 새 판이 있는지다.
     uint32 NextCount() const noexcept;
     bool HasReadyNext() const noexcept;
+    // 다시 저장한 에셋의 새 판을 준비하는 항목 수다(Find의 refreshing). 실행 중에 모양만 바꾸는
+    // render target은 세지 않는다.
+    uint32 RefreshingCount() const noexcept;
+
+    // 놓기 대기 줄에 들어갔지만 PublishNext가 아직 알리지 않은 수다.
+    uint32 UnreportedRetired() const noexcept {
+        return RetiredCount() - reportedRetired_;
+    }
 
     // 놓기 대기 줄의 길이다(시험·진단).
     uint32 RetiredCount() const noexcept {
@@ -105,11 +126,37 @@ public:
     // texture 항목의 표시 값을 out에 쓴다. 항목이 없으면 false다(out은 그대로).
     bool Find(AssetId texture, TextureRenderInfo& out) const noexcept;
 
+    // render target 에셋의 크기, 형식, mip 자동 생성을 실행 중에 바꾼다(UE ResizeTarget — 층과
+    // 깊이도 바꾼다). 지금 모양과 같으면 내용을 지키고, 다르면 새 텍스처를 옆에 만들어 clear 색으로
+    // 지운다. 읽는 쪽은 PublishNext가 바꿀 때까지 옛 텍스처를 본다. 새 판을 만드는 중에 다시 부르면
+    // 마지막 모양만 이어서 만든다. 에셋 객체의 필드는 바꾸지 않는다. 바꾼 모양은 에셋의 크기·형식·
+    // mip 설정이 바뀌거나 마지막 Release가 올 때까지 남는다.
+    // 오류: 모르는 id NotFound, 아직 읽는 중 NotReady, 읽지 못한 에셋은 그 오류, render target이
+    // 아님 TypeMismatch, 쓸 수 없는 값(CheckRenderTargetDesc) InvalidArgument — 여기까지는 아무것도
+    // 바뀌지 않는다. 장치가 못 하면 UnsupportedCapability이고 지금 텍스처가 남는다(원하는 모양은
+    // 남아 FindRenderTargetShape가 주고, 모양이 다시 바뀔 때까지 만들지 않는다).
+    // 사용 예:
+    //   RenderTargetShape shape;
+    //   shape.sizeX = 512;
+    //   shape.sizeY = 512;
+    //   shape.format = RenderTargetTextureFormat::RGBA16Float;
+    //   cache.ReshapeRenderTarget(targetId, shape);
+    Result<void> ReshapeRenderTarget(AssetId texture, const RenderTargetShape& shape) noexcept;
+    // 원하는 모양이다(방금 바꿨으면 새 값이다 — GPU 텍스처가 만들어졌는지는 상관없다). 오류는
+    // ReshapeRenderTarget의 앞 넷과 같다.
+    Result<RenderTargetShape> FindRenderTargetShape(AssetId texture) const noexcept;
+    // 이번 프레임에 쓸 GPU 텍스처다. 새 판을 만드는 중이면 새 판이다 — 만들기 작업이 lane에서
+    // 앞서므로 모양을 바꾼 틱에 쓴 것도 새 텍스처에 남는다. 다음 Update 전까지만 쓰고 프레임마다
+    // 다시 묻는다. 쓰는 쪽도 Acquire해 두고, Release는 이 값을 실은 packet을 낸 뒤에 부른다.
+    // 오류: FindRenderTargetShape의 오류, 만들지 못한 render target은 그 오류.
+    Result<RenderTargetWriteTarget> WriteTarget(AssetId texture) noexcept;
+
     // 쿠킹 데이터 방문 함수다(data는 방문 동안만 유효 — reader·readerContext로 bulk를 읽는다).
     using PlatformDataVisitor = void (*)(void* context, const TexturePlatformData& data,
                                          PlatformBulkReader reader, void* readerContext) noexcept;
 
-    // texture 항목의 lease로 쿠킹 데이터를 열어 visit을 부른다(도구·self-test의 CPU 기준). 오류:
+    // texture 항목의 lease로 쿠킹 데이터를 열어 visit을 부른다(도구·self-test의 CPU 기준). render
+    // target의 쿠킹 데이터에는 샘플러만 있다. 오류:
     // 모르는 id NotFound, lease 없음(Loading·로드 실패) NotReady, 객체 접근 오류.
     Result<void> WithPlatformData(AssetId texture, PlatformDataVisitor visit,
                                   void* context) noexcept;
@@ -145,8 +192,38 @@ private:
         // 준비 callback이 판을 알아보는 순번이다(같은 id를 놓았다 다시 요청하면 바뀐다).
         uint64 serial = 0;
         LoadTicket ticket;
+        // render target의 lease는 여기가 아니라 RenderTargetState가 갖는다.
         AssetLease lease;
         TextureRenderInfo info;
+        // render target이면 만든 모양이다(info.isRenderTarget).
+        RenderTargetTextureDesc target;
+        // WriteTarget으로 나간 적이 있다(버릴 때 놓기 대기 줄에 넣는다).
+        bool handedOut = false;
+        // 다시 저장한 에셋 때문에 만든 새 판이다(실행 중 모양만 바꾼 판은 거짓).
+        bool fromAsset = true;
+    };
+
+    // 가장 새 에셋이 render target인 항목의 상태다(5.2절). 이것이 있으면 entry.next는 늘 handle이
+    // 있는 render target 판이고, 다시 저장한 에셋은 reload로 읽는다.
+    struct RenderTargetState {
+        // 가장 새 에셋의 lease다. GPU 텍스처는 패키지를 빌리지 않으므로 항목에 하나면 된다. 놓으면
+        // 에셋이 상주에서 빠져 뒤의 저장을 알아채지 못한다.
+        AssetLease lease;
+        TextureGroup group = TextureGroup::RenderTarget;
+        // 가장 새 에셋의 필드와, 그 위에 실행 중 모양을 얹은 원하는 값이다.
+        RenderTargetTextureDesc asset;
+        RenderTargetTextureDesc desired;
+        // 실행 중에 정한 모양이 있다.
+        bool hasShape = false;
+        // asset이 바뀌었지만 그 새 판을 아직 만들지 않았다.
+        bool assetPending = false;
+        // 만들지 못한 모양과 그 오류다(None이면 없다). 원하는 값이 바뀔 때까지 다시 하지 않는다.
+        RenderTargetTextureDesc failed;
+        ErrorCode failure = ErrorCode::None;
+        // 필터를 못 하는 형식이라고 한 번 알렸다.
+        bool filterWarned = false;
+        // 다시 읽는 에셋이다(handle 없이 lease만 기다린다).
+        UniquePtr<Version> reload;
     };
 
     struct Entry {
@@ -158,6 +235,8 @@ private:
         Version current;
         // 준비하는 새 판이다(없으면 null).
         UniquePtr<Version> next;
+        // 가장 새 에셋이 render target이면 그 상태다(아니면 null).
+        UniquePtr<RenderTargetState> target;
     };
 
     // 놓기를 기다리는 옛 판이다.
@@ -172,7 +251,44 @@ private:
     // 판 번호가 바뀌었으면 새 판을 만든다(준비하던 새 판은 버린다).
     void StartNext(AssetId texture, Entry& entry) noexcept;
     void DropNext(AssetId texture, Entry& entry) noexcept;
-    void Upload(AssetId texture, const Entry& entry, Version& version) noexcept;
+    // 새 판을 요청해 slot에 둔다. 실패하면 slot을 비우고 Error를 남긴다.
+    void RequestNewVersion(AssetId texture, Entry& entry, UniquePtr<Version>& slot) noexcept;
+    void Upload(AssetId texture, Entry& entry, Version& version) noexcept;
+    // 버리는 판의 handle을 놓는다. WriteTarget으로 나간 판이면 놓기 대기 줄에 넣는다.
+    void Discard(AssetId texture, Version& version) noexcept;
+    static bool IsRefreshing(const Entry& entry) noexcept;
+
+    // --- render target(TextureRenderCacheTargets.cpp) ---
+
+    // lease를 연 결과다.
+    struct RenderTargetAsset {
+        bool isRenderTarget = false;
+        RenderTargetTextureDesc desc;
+        TextureGroup group = TextureGroup::RenderTarget;
+    };
+    Result<void> ReadRenderTargetAsset(const AssetLease& lease,
+                                       RenderTargetAsset& out) const noexcept;
+    // 읽은 에셋이 render target인 첫 판이나 새 판이다. 항목의 상태를 만들고 GPU 텍스처를 만든다.
+    void UploadRenderTarget(AssetId texture, Entry& entry, Version& version,
+                            const RenderTargetAsset& asset) noexcept;
+    // reload의 lease가 왔으면 원하는 값에 반영한다. render target이 아니게 됐으면 보통 새 판으로
+    // 돌린다.
+    void ApplyReload(AssetId texture, Entry& entry) noexcept;
+    // 원하는 값과 가장 새 판을 맞춘다: 같은 텍스처면 샘플러와 clear 색만 고치고, 다르고 자리가 비어
+    // 있으면 새 판을 만든다. 만들지 못하면 그 오류다.
+    Result<void> ReconcileRenderTarget(AssetId texture, Entry& entry) noexcept;
+    // version의 GPU 텍스처를 desc로 만든다. 오류는 로그를 남기지 않는다.
+    Result<void> CreateRenderTarget(AssetId texture, RenderTargetState& state, Version& version,
+                                    const RenderTargetTextureDesc& desc) noexcept;
+    // 만들지 못한 새 판을 적는다(버리기 전에 부른다).
+    static void NoteRenderTargetFailure(Entry& entry) noexcept;
+    // 가장 새 render target 판이다(새 판, 없으면 지금 판, 둘 다 아니면 null).
+    static Version* NewestRenderTarget(Entry& entry) noexcept;
+    // entry(없으면 null)가 render target으로 준비됐는지다. 오류는 FindRenderTargetShape와 같다.
+    static Result<void> CheckRenderTargetEntry(const Entry* entry) noexcept;
+    static void LogRenderTargetFailure(AssetId texture, const RenderTargetTextureDesc& desc,
+                                       ErrorCode error) noexcept;
+
     // Failed로 바꾸고 알린다(첫 판은 Warning, 새 판은 Error).
     void Fail(AssetId texture, const Entry& entry, Version& version, ErrorCode error,
               render::CookedTextureIssue issue, const char* reason) noexcept;
@@ -192,6 +308,8 @@ private:
     HashMap<uint64, AssetId> handles_;
     // 놓기를 기다리는 옛 판이다(바뀐 순서).
     Array<Retired> retired_;
+    // retired_의 앞에서부터 PublishNext가 알린 수다.
+    uint32 reportedRetired_ = 0;
     uint64 nextSerial_ = 1;
     bool shutDown_ = false;
 };

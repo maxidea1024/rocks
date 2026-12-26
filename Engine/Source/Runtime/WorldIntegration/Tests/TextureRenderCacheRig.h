@@ -58,22 +58,35 @@ struct TextureRenderCacheRig {
 
     // 텍스처 패키지 하나를 쿠킹 byte로 쓰고 매니페스트·IO에 더한다.
     bool AddTexture(const TextureNode& node) noexcept {
+        asset_test::TestBulkSource bulk;
+        return AddAsset<Texture2D>(node.id, bulk, [&](Texture2D& value) {
+            return FillTexture(value, node, payload, bulk);
+        });
+    }
+
+    // 2D render target 패키지 하나를 더한다.
+    bool AddRenderTarget(const RenderTargetNode& node) noexcept {
+        asset_test::TestBulkSource bulk;
+        return AddAsset<RenderTargetTexture2D>(node.id, bulk, [&](RenderTargetTexture2D& value) {
+            FillRenderTarget(value, node);
+            return true;
+        });
+    }
+
+    // T를 fill(value)로 채운 패키지 하나를 쿠킹 byte로 쓰고 매니페스트·IO에 더한다.
+    template <class T, class Fill>
+    bool AddAsset(uint64 id, asset_test::TestBulkSource& bulk, Fill&& fill) noexcept {
         ObjectRegistry& registry = *source;
         const ObjectAccessContext access = registry.OwnerAccess();
         auto package =
-            rocks::NewPackage(registry, access, asset_test::FixedId(node.id), PackageKind::Cooked);
+            rocks::NewPackage(registry, access, asset_test::FixedId(id), PackageKind::Cooked);
         if (!package) {
             return false;
         }
 
-        const ObjectHandle texture = asset_test::Make<Texture2D>(
-            registry, GeneratedType<Texture2D>::Id(), package.Value().Handle(), "");
-        asset_test::TestBulkSource bulk;
-        const bool filled =
-            asset_test::WithBorrow<Texture2D>(registry, texture, [&](Texture2D& value) {
-                return FillTexture(value, node, payload, bulk);
-            });
-        if (!filled) {
+        const ObjectHandle asset =
+            asset_test::Make<T>(registry, GeneratedType<T>::Id(), package.Value().Handle(), "");
+        if (!asset_test::WithBorrow<T>(registry, asset, fill)) {
             return false;
         }
 
@@ -86,13 +99,13 @@ struct TextureRenderCacheRig {
         }
 
         auto added = manifest.entries.TryEmplaceBack(allocator);
-        if (!added || !asset_test::FillLoaderEntry(allocator, *added.Value(), file, node.id)) {
+        if (!added || !asset_test::FillLoaderEntry(allocator, *added.Value(), file, id)) {
             return false;
         }
 
         StringBuilder<128> path(allocator);
         String copy(allocator);
-        if (!asset_test::LoaderPackagePath(path, root, node.id, added.Value()->packageHash) ||
+        if (!asset_test::LoaderPackagePath(path, root, id, added.Value()->packageHash) ||
             !copy.TryAssign(path.View()) || !paths.TryPushBack(Move(copy)) ||
             !files.TryPushBack(Move(file))) {
             return false;

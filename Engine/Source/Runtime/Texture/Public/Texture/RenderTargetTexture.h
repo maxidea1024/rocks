@@ -161,6 +161,30 @@ struct RenderTargetTextureDesc {
     TextureSamplerSettings sampler;
 };
 
+// 실행 중에 바꿀 수 있는 모양이다(5.2절 — 차원과 storage 여부는 바꾸지 못한다). 차원이 쓰지 않는
+// 칸은 1이어야 한다(cube는 sizeX와 sizeY가 같다).
+struct RenderTargetShape {
+    uint32 sizeX = 1;
+    uint32 sizeY = 1;
+    // volume의 깊이다.
+    uint32 sizeZ = 1;
+    // 배열의 층 수다.
+    uint32 slices = 1;
+    RenderTargetTextureFormat format = RenderTargetTextureFormat::RGBA16Float;
+    bool autoGenerateMips = false;
+
+    bool operator==(const RenderTargetShape&) const noexcept = default;
+};
+
+// desc의 모양을 꺼낸다.
+ROCKS_TEXTURE_API RenderTargetShape
+RenderTargetShapeOf(const RenderTargetTextureDesc& desc) noexcept;
+
+// desc의 모양을 shape로 바꾼다(차원, storage, clear 색, 필터, 샘플러는 그대로다). 값을 검사하지
+// 않는다(CheckRenderTargetDesc).
+ROCKS_TEXTURE_API void ApplyRenderTargetShape(const RenderTargetShape& shape,
+                                              RenderTargetTextureDesc& desc) noexcept;
+
 // desc가 만들 수 없는 값인 까닭이다.
 enum class RenderTargetTextureIssue : uint8 {
     None,
