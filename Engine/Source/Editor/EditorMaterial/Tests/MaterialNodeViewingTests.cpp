@@ -2,6 +2,7 @@
 #include "MaterialNodeAssetsTestBench.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SharedPtr.h>
 #include <GraphView/GraphMutatorModel.h>
 #include <Localization/Loc.h>
