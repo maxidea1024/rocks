@@ -54,7 +54,9 @@ public:
     LevelInstanceRuntimeBehavior runtimeBehavior = LevelInstanceRuntimeBehavior::Embedded;
 
     // 서버에 올라와 있는 레벨이다. 게임이 만든 Actor만 갖고, 레벨에 놓였거나 아직 읽지 않았으면
-    // instance가 빈 값이다.
+    // instance가 빈 값이다. 클라이언트의 게임 코드가 만든 LevelInstanceActor는 그 컴퓨터에만 레벨을
+    // 읽고, 복제 필드를 가진 클래스라 접속 중에 경고를 한 번 남긴다. 모두가 볼 레벨은 서버에서
+    // 만들고 SetReplicated(true)를 부른다.
     const LevelInstanceSource& Source() const noexcept {
         return source_;
     }

@@ -3,6 +3,7 @@
 #include "PrefabLevelCookTestRig.h"
 #include "PrefabPlacementTestScene.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -10,6 +11,9 @@
 #include <LevelAssets/LevelInstanceActor.h>
 #include <LevelAssets/LevelInstanceSubsystem.h>
 #include <LevelAssets/LevelLoader.h>
+#include <ObjectSerialization/ObjectGraph.h>
+#include <World/WorldCreationPermit.h>
+#include <World/WorldSaveSource.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -1251,6 +1255,237 @@ TEST(LevelInstance_ClientLoadsItsOwnInstances) {
     REQUIRE(game.ReceiveSource(inner, {ServerGuid, FixedId(OuterId), Transform{}}));
     REQUIRE(game.Steps(4));
     CHECK(game.instances->GetLoadedLevel(inner) == innerLevel);
+    CHECK(logs.Count() == 0);
+}
+
+namespace {
+
+// 편입하는 도중에 그 Level을 없애는 게임 코드다. 레벨의 배치까지 만든 때에 돈다.
+class LevelRemover final : public WorldSaveSource {
+public:
+    Result<void> OnMainLevelPreparing(World&, AssetId) noexcept override {
+        return Result<void>::Success();
+    }
+
+    bool HasSavedValues() const noexcept override {
+        return false;
+    }
+
+    bool IsRespawning() const noexcept override {
+        return false;
+    }
+
+    Result<void> ApplySavedValues(ConstructionContext&,
+                                  Span<const StagedSavedActor>) noexcept override {
+        return Result<void>::Success();
+    }
+
+    SavedActorArrival OnActorArriving(World&, ObjectHandle, const Guid&) noexcept override {
+        return {};
+    }
+
+    void OnLevelReady(World& world, ObjectHandle level) noexcept override {
+        ++calls;
+        CHECK(world.DestroyLevel(level));
+    }
+
+    void OnPrefabSpawned(World&, const SpawnedPrefabInstance&) noexcept override {
+    }
+
+    void OnActorDestroyed(World&, ObjectHandle, const Guid&, bool) noexcept override {
+    }
+
+    uint32 calls = 0;
+};
+
+// 편입이 끝났다는 알림 안에서 한 번 다시 올리라고 부탁한다.
+struct ReloadOnce {
+    static void OnLevel(void* owner, World& world, ObjectHandle level,
+                        LevelChange change) noexcept {
+        auto& self = *static_cast<ReloadOnce*>(owner);
+        if (change == LevelChange::AdoptionFinished && self.first.IsNull()) {
+            self.first = level;
+            self.asked = world.RequestLevelReload(level).IsOk();
+        }
+    }
+
+    ObjectHandle first;
+    bool asked = false;
+};
+
+} // namespace
+
+// 편입하는 동안 게임이 그 레벨을 없앴으면 올린 것이 아니다. 서버의 값도 채우지 않고, 스스로 다시
+// 읽지 않는다.
+TEST(LevelInstance_LevelRemovedWhileAdopting) {
+    InstanceLogs logs;
+    REQUIRE(logs.started);
+    PlacementScene scene("level-instance-removed-adopting");
+    REQUIRE(scene.ready);
+    InstanceScene game(scene);
+    REQUIRE(game.Prepare());
+    REQUIRE(game.StartWorld(24));
+    LevelRemover remover;
+    REQUIRE(game.world->SetSaveSource(&remover));
+    const ObjectHandle actor = game.SpawnInstance(InnerId, At(0.0, 0.0, 0.0));
+    REQUIRE(!actor.IsNull());
+    REQUIRE(game.StepUntil([&]() noexcept { return remover.calls != 0; }));
+    CHECK(game.State(actor) == LevelInstanceState::None);
+    CHECK(game.SourceOf(actor).instance == Guid{});
+    CHECK(game.instances->GetLoadedLevel(actor).IsNull());
+    REQUIRE(game.Steps(4));
+    CHECK(remover.calls == 1 && game.State(actor) == LevelInstanceState::None);
+    REQUIRE(game.world->SetSaveSource(nullptr));
+    REQUIRE(game.world->DestroyActor(actor));
+    REQUIRE(game.Steps(2));
+    CHECK(logs.Count() == 0);
+}
+
+// 편입 알림 안의 부탁은 다 읽은 뒤에 한다.
+TEST(LevelInstance_ReloadAskedWhileAdopting) {
+    InstanceLogs logs;
+    REQUIRE(logs.started);
+    PlacementScene scene("level-instance-reload-adopting");
+    REQUIRE(scene.ready);
+    InstanceScene game(scene);
+    REQUIRE(game.Prepare());
+    REQUIRE(game.StartWorld(25));
+    ReloadOnce asker;
+    REQUIRE(game.world->AddLevelListener(&ReloadOnce::OnLevel, &asker));
+    const ObjectHandle actor = game.SpawnInstance(InnerId, At(0.0, 0.0, 0.0));
+    REQUIRE(!actor.IsNull());
+    REQUIRE(game.StepUntil([&]() noexcept { return !asker.first.IsNull(); }));
+    CHECK(asker.asked);
+    const ObjectHandle second = game.StepUntilReplaced(actor, asker.first);
+    REQUIRE(!second.IsNull());
+    CHECK(game.SourceOf(actor).instance == game.InstanceGuid(second));
+    REQUIRE(game.Steps(4));
+    CHECK(game.instances->GetLoadedLevel(actor) == second);
+    CHECK(game.loader->Stats().requests == 2);
+    REQUIRE(game.world->RemoveLevelListener(&ReloadOnce::OnLevel, &asker));
+    CHECK(logs.Count() == 0);
+}
+
+// 서버의 새 값을 기다리던 옛 Level이 먼저 없어져도 새 값으로 읽는다. 부탁만 있었으면 게임이 없앤
+// 대로 둔다.
+TEST(LevelInstance_ReceivedSourceSurvivesTheOldLevel) {
+    InstanceLogs logs;
+    REQUIRE(logs.started);
+    PlacementScene scene("level-instance-received-removed");
+    REQUIRE(scene.ready);
+    InstanceScene game(scene);
+    REQUIRE(game.Prepare());
+    REQUIRE(game.StartWorld(26, true, WorldKind::Game, false));
+    const ObjectHandle actor = game.SpawnReceived(At(0.0, 0.0, 0.0));
+    REQUIRE(!actor.IsNull());
+    REQUIRE(game.ReceiveSource(actor, {ServerGuid, FixedId(InnerId), Transform{}}));
+    const ObjectHandle first = game.StepUntilReplaced(actor, ObjectHandle{});
+    REQUIRE(!first.IsNull());
+    REQUIRE(game.ReceiveSource(actor, {OtherServerGuid, FixedId(InnerId), Transform{}}));
+    REQUIRE(game.world->DestroyLevel(first));
+    CHECK(game.State(actor) == LevelInstanceState::None);
+    const ObjectHandle second = game.StepUntilReplaced(actor, first);
+    REQUIRE(!second.IsNull());
+    CHECK(game.InstanceGuid(second) == OtherServerGuid);
+
+    REQUIRE(game.world->RequestLevelReload(second));
+    REQUIRE(game.world->DestroyLevel(second));
+    REQUIRE(game.Steps(4));
+    CHECK(game.State(actor) == LevelInstanceState::None);
+    CHECK(game.loader->Stats().requests == 2);
+    CHECK(logs.Count() == 0);
+}
+
+// 클라이언트에서 관심 밖으로 나갔다 바로 돌아온 Actor다. 앞의 Actor가 정리될 때까지 기다린다. 살아
+// 있는 둘이 같은 Guid를 가리키면 기다리지 않고 실패를 알린다.
+TEST(LevelInstance_ReceivedActorReplacesADyingOne) {
+    InstanceLogs logs;
+    REQUIRE(logs.started);
+    PlacementScene scene("level-instance-received-twice");
+    REQUIRE(scene.ready);
+    InstanceScene game(scene);
+    REQUIRE(game.Prepare());
+    REQUIRE(game.StartWorld(27, true, WorldKind::Game, false));
+    const LevelInstanceSource source{ServerGuid, FixedId(InnerId), Transform{}};
+    const ObjectHandle gone = game.SpawnReceived(At(0.0, 0.0, 0.0));
+    REQUIRE(!gone.IsNull() && game.ReceiveSource(gone, source));
+    const ObjectHandle first = game.StepUntilReplaced(gone, ObjectHandle{});
+    REQUIRE(!first.IsNull());
+    REQUIRE(game.world->DestroyActor(gone));
+    const ObjectHandle back = game.SpawnReceived(At(0.0, 0.0, 0.0));
+    REQUIRE(!back.IsNull() && game.ReceiveSource(back, source));
+    // 앞의 Actor는 아직 정리되지 않았다.
+    game.instances->Advance();
+    CHECK(game.State(back) == LevelInstanceState::None);
+    CHECK(game.loader->Stats().requests == 1);
+    const ObjectHandle second = game.StepUntilReplaced(back, first);
+    REQUIRE(!second.IsNull());
+    CHECK(game.InstanceGuid(second) == ServerGuid && logs.Count() == 0);
+
+    const ObjectHandle twin = game.SpawnReceived(At(0.0, 0.0, 0.0));
+    REQUIRE(!twin.IsNull() && game.ReceiveSource(twin, source));
+    REQUIRE(
+        game.StepUntil([&]() noexcept { return game.State(twin) == LevelInstanceState::Failed; }));
+    CHECK(game.instances->GetLoadedLevel(back) == second);
+    CHECK(logs.Count() == 1);
+}
+
+// key가 없는 레벨에 놓인 것은 실행 중에 만든 것처럼 서버의 값을 채운다.
+TEST(LevelInstance_KeylessLevelsReportTheirSource) {
+    InstanceLogs logs;
+    REQUIRE(logs.started);
+    PlacementScene scene("level-instance-keyless");
+    REQUIRE(scene.ready);
+    InstanceScene game(scene);
+    REQUIRE(game.Prepare());
+    REQUIRE(game.StartWorld(28));
+    Allocator& allocator = scene.env.allocator;
+    Array<uint8> bytes(allocator);
+    {
+        WorldDesc desc;
+        desc.name = "LevelInstanceAuthor";
+        desc.kind = WorldKind::Editor;
+        desc.context = {0x4c564c49ull, 29};
+        desc.objects.names = &scene.names;
+        desc.timeStep = {FrameSeconds, 0.25, 8};
+        auto author = UniquePtr<World>::TryMake(allocator, allocator, scene.env.types, desc);
+        REQUIRE(author && author.Value()->Initialize());
+        World& source = *author.Value();
+        auto level = source.CreateLevel("Keyless");
+        REQUIRE(level);
+        SpawnParams params;
+        params.level = level.Value();
+        auto actor = source.SpawnActor<LevelInstanceActor>(params);
+        REQUIRE(actor);
+        REQUIRE(
+            source.With<LevelInstanceActor>(actor.Value(), [](LevelInstanceActor& value) noexcept {
+                return value.level.TryAssign(FixedId(InnerId), "");
+            }));
+        auto saved = SaveObjectGraph(allocator, source.Objects(), source.Access(), level.Value());
+        REQUIRE(saved);
+        bytes = Move(saved.Value());
+        REQUIRE(source.Shutdown());
+    }
+
+    for (const bool keyed : {false, true}) {
+        auto permit = game.world->BeginExternalCreation();
+        REQUIRE(permit);
+        ObjectGraphLoadOptions load;
+        load.worldOnlyCreationKey = permit.Value().CreationKey();
+        auto root = LoadObjectGraph(allocator, game.world->Objects(), scene.env.types,
+                                    game.world->Access(), bytes.View(), load);
+        REQUIRE(root);
+        LevelAdoptOptions options;
+        options.levelInstanceGuid = keyed ? OuterLoadGuid : Guid{};
+        auto adopted = game.world->AdoptLevel(Move(root.Value()), Move(options));
+        REQUIRE(adopted);
+        const ObjectHandle placed = game.FirstActor<LevelInstanceActor>(adopted.Value().level);
+        REQUIRE(!placed.IsNull() && game.world->IsActorFromLevel(placed));
+        const ObjectHandle level = game.StepUntilReplaced(placed, ObjectHandle{});
+        REQUIRE(!level.IsNull());
+        CHECK(game.SourceOf(placed).instance == (keyed ? Guid{} : game.InstanceGuid(level)));
+    }
+
     CHECK(logs.Count() == 0);
 }
 

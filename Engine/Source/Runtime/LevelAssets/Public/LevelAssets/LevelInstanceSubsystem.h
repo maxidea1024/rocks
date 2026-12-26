@@ -116,8 +116,10 @@ private:
         LevelInstanceState state = LevelInstanceState::None;
         bool pendingLoad = false;
         bool pendingUnload = false;
-        // 읽은 Level을 내렸다 다시 읽는다. Loaded일 때만 선다.
+        // 읽은 Level을 내렸다 다시 읽는다. 편입하는 도중에 부탁받았으면 다 읽은 뒤에 한다.
         bool pendingReload = false;
+        // 다시 읽는 까닭이 서버의 새 값이다. 그 전에 Level이 없어져도 새 값으로 읽는다.
+        bool sourceChanged = false;
         // root가 움직인 것을 알렸거나 볼 수 없다.
         bool rootChecked = false;
         LevelLoadTicket ticket;
@@ -135,6 +137,13 @@ private:
 
     usize FindEntry(ObjectHandle actor) const noexcept;
     usize FindEntryByLevel(ObjectHandle level) const noexcept;
+    // 그 인스턴스 Guid로 읽는 중인 항목이다.
+    usize FindEntryLoading(const Result<Guid>& instance) const noexcept;
+    // 파괴를 기다리는 다른 Actor가 그 인스턴스 Guid를 쥐고 있는지다.
+    bool IsHeldByLeavingActor(ObjectHandle actor, const Guid& instance) const noexcept;
+    // actor가 서버의 값이 아니라 자기 값과 Entity ID로 읽는지다. 복제하는 레벨에 놓인 것이 그렇다.
+    // 어느 컴퓨터에서나 같은 값이 나온다.
+    bool UsesOwnValues(ObjectHandle actor) const noexcept;
     void ProcessUnloads() noexcept;
     // 내리고 다시 읽기를 줄에 넣는다.
     void UnloadForReload(usize index) noexcept;
@@ -143,7 +152,7 @@ private:
     Result<void> CollectLeaving() noexcept;
     // 인스턴스 하나의 root가 읽은 뒤에 움직였는지 본다.
     void CheckNextRoot() noexcept;
-    // 게임이 만든 actor에 서버가 읽은 값을 적는다. 클라이언트와 레벨에 놓인 Actor면 무동작이다.
+    // 게임이 만든 actor에 서버가 읽은 값을 적는다. 클라이언트이거나 UsesOwnValues면 무동작이다.
     void WriteSource(ObjectHandle actor, const LevelInstanceSource& source) noexcept;
     void StartLoad(ObjectHandle actor) noexcept;
     void Fail(ObjectHandle actor) noexcept;

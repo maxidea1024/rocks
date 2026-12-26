@@ -90,8 +90,14 @@ Result<void> LevelInstanceSubsystem::Initialize(World& world) noexcept {
         return added;
     }
 
+    if (auto added = world.AddLevelReloader(&LevelInstanceSubsystem::OnReload, this); !added) {
+        // 실패한 Subsystem은 Deinitialize 없이 사라진다.
+        (void)world.RemoveLevelListener(&LevelInstanceSubsystem::OnLevelChanged, this);
+        return added;
+    }
+
     listening_ = true;
-    return world.AddLevelReloader(&LevelInstanceSubsystem::OnReload, this);
+    return Result<void>::Success();
 }
 
 void LevelInstanceSubsystem::Deinitialize(World& world) noexcept {
@@ -104,7 +110,6 @@ void LevelInstanceSubsystem::Deinitialize(World& world) noexcept {
     entries_.Clear();
     snapshot_.Clear();
     if (listening_) {
-        // 더하지 못한 것을 떼면 NotFound이고 아무 일도 없다.
         (void)world.RemoveLevelReloader(&LevelInstanceSubsystem::OnReload, this);
         (void)world.RemoveLevelListener(&LevelInstanceSubsystem::OnLevelChanged, this);
         listening_ = false;
@@ -172,17 +177,19 @@ void LevelInstanceSubsystem::OnSourceReceived(ObjectHandle actor) noexcept {
 
     Entry& entry = entries_[index];
     // 레벨에 놓인 것은 자기 값을 쓴다. 줄에 있는 것은 처리할 때 마지막 값을 읽는다.
-    if (entry.pendingUnload || entry.pendingLoad || world_->IsActorFromLevel(actor)) {
+    if (entry.pendingUnload || entry.pendingLoad || UsesOwnValues(actor)) {
         return;
     }
 
     if (entry.state == LevelInstanceState::Loaded) {
         entry.pendingReload = true;
+        entry.sourceChanged = true;
         return;
     }
 
     entry.ticket.Release();
     entry.state = LevelInstanceState::None;
+    entry.pendingReload = false;
     entry.pendingLoad = true;
 }
 
@@ -224,13 +231,21 @@ void LevelInstanceSubsystem::OnLevelChanged(void* owner, World& world, ObjectHan
     entry.loaded = LoadedLevel{};
     entry.state = LevelInstanceState::None;
     entry.pendingReload = false;
+    // 서버의 새 값이 와 있었으면 그 값으로 읽는다.
+    entry.pendingLoad = entry.sourceChanged;
+    entry.sourceChanged = false;
     self.WriteSource(entry.actor, LevelInstanceSource{});
 }
 
 bool LevelInstanceSubsystem::OnReload(void* owner, World& world, ObjectHandle level) noexcept {
-    (void)world;
     auto& self = *static_cast<LevelInstanceSubsystem*>(owner);
-    const usize index = self.FindEntryByLevel(level);
+    usize index = self.FindEntryByLevel(level);
+    if (index == Array<Entry>::NotFound) {
+        // 편입하는 도중의 부탁이다. 아직 결과를 받지 않아 인스턴스 Guid로 찾는다. 다 읽은 뒤에
+        // 한다.
+        index = self.FindEntryLoading(world.GetLevelInstanceGuid(level));
+    }
+
     if (index == Array<Entry>::NotFound) {
         return false;
     }
@@ -239,9 +254,19 @@ bool LevelInstanceSubsystem::OnReload(void* owner, World& world, ObjectHandle le
     return true;
 }
 
+bool LevelInstanceSubsystem::UsesOwnValues(ObjectHandle actor) const noexcept {
+    if (!world_->IsActorFromLevel(actor)) {
+        return false;
+    }
+
+    // key가 없는 Level의 Actor는 실행 중에 만든 것처럼 복제한다.
+    auto level = world_->GetActorLevel(actor);
+    return level && world_->GetLevelNetKey(level.Value()) != Guid{};
+}
+
 void LevelInstanceSubsystem::WriteSource(ObjectHandle actor,
                                          const LevelInstanceSource& source) noexcept {
-    if (!world_->HasAuthority() || world_->IsActorFromLevel(actor)) {
+    if (!world_->HasAuthority() || UsesOwnValues(actor)) {
         return;
     }
 
@@ -275,12 +300,43 @@ usize LevelInstanceSubsystem::FindEntryByLevel(ObjectHandle level) const noexcep
     return Array<Entry>::NotFound;
 }
 
+usize LevelInstanceSubsystem::FindEntryLoading(const Result<Guid>& instance) const noexcept {
+    if (!instance || instance.Value() == Guid{}) {
+        return Array<Entry>::NotFound;
+    }
+
+    for (usize index = 0; index < entries_.Size(); ++index) {
+        const Entry& entry = entries_[index];
+        if (entry.state == LevelInstanceState::Loading &&
+            entry.source.instance == instance.Value()) {
+            return index;
+        }
+    }
+
+    return Array<Entry>::NotFound;
+}
+
+bool LevelInstanceSubsystem::IsHeldByLeavingActor(ObjectHandle actor,
+                                                  const Guid& instance) const noexcept {
+    for (const Entry& entry : entries_) {
+        const bool holds =
+            entry.state == LevelInstanceState::Loading || entry.state == LevelInstanceState::Loaded;
+        if (holds && entry.actor != actor && entry.source.instance == instance &&
+            world_->IsPendingDestroy(entry.actor)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void LevelInstanceSubsystem::ProcessUnloads() noexcept {
     usize index = 0;
     while (index < entries_.Size()) {
         Entry& entry = entries_[index];
         if (!entry.pendingUnload) {
-            if (entry.pendingReload) {
+            // 읽는 중이면 다 읽은 뒤에 한다.
+            if (entry.pendingReload && entry.state == LevelInstanceState::Loaded) {
                 UnloadForReload(index);
             }
 
@@ -318,12 +374,14 @@ void LevelInstanceSubsystem::UnloadForReload(usize index) noexcept {
     entry.loaded = LoadedLevel{};
     entry.state = LevelInstanceState::None;
     entry.pendingReload = false;
+    entry.sourceChanged = false;
     entry.pendingLoad = true;
     const AssetId asset = loaded.Asset();
     // 새로 읽을 때까지 서버에는 이 레벨이 없다.
     WriteSource(actor, LevelInstanceSource{});
     auto unloaded = loader_->UnloadLevel(Move(loaded));
-    if (unloaded) {
+    // 이미 없는 Level이면 내릴 것이 없다.
+    if (unloaded || unloaded.Error() == ErrorCode::StaleHandle) {
         return;
     }
 
@@ -391,7 +449,7 @@ void LevelInstanceSubsystem::StartLoad(ObjectHandle actor) noexcept {
     World& world = *world_;
     const Guid entity = world.GetEntityId(actor);
     // 실행 중에 생긴 Actor의 Entity ID는 서버와 다르다. 서버가 쓴 값으로 읽는다.
-    const bool fromServer = world.IsActorReceived(actor) && !world.IsActorFromLevel(actor);
+    const bool fromServer = world.IsActorReceived(actor) && !UsesOwnValues(actor);
     InstanceRequest request(*allocator_);
     auto read = world.With<LevelInstanceActor>(
         actor, [&](LevelInstanceActor& instance) noexcept -> Result<void> {
@@ -444,7 +502,8 @@ void LevelInstanceSubsystem::StartLoad(ObjectHandle actor) noexcept {
         request.source.level = request.level.asset;
     }
 
-    if (leaving_.Find(request.source.instance) != Array<Guid>::NotFound) {
+    if (leaving_.Find(request.source.instance) != Array<Guid>::NotFound ||
+        IsHeldByLeavingActor(actor, request.source.instance)) {
         // 옛 Level의 Actor와 Entity ID가 같아 정리된 뒤에 읽는다.
         if (const usize index = FindEntry(actor); index != Array<Entry>::NotFound) {
             entries_[index].pendingLoad = true;
@@ -560,6 +619,16 @@ void LevelInstanceSubsystem::OnLoaded(ObjectHandle actor, Result<LoadedLevel> lo
                    world_->GetEntityId(actor), asset.value, ErrorCodeName(loaded.Error()));
         entry.ticket.Release();
         entry.state = LevelInstanceState::Failed;
+        entry.pendingReload = false;
+        return;
+    }
+
+    const auto leaving = world_->IsLevelPendingDestroy(loaded.Value().Level());
+    if (!leaving || leaving.Value()) {
+        // 편입하는 동안 게임이 그 Level을 없앴다. 다 읽은 뒤에 없앤 것과 같다(OnLevelChanged).
+        entry.ticket.Release();
+        entry.state = LevelInstanceState::None;
+        entry.pendingReload = false;
         return;
     }
 
