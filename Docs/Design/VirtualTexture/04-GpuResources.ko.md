@@ -24,8 +24,8 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
                                        const TextureCopyRegion& region) noexcept = 0;
 ```
 
-- 두 형식이 같거나, **원본의 한 texel과 대상의 한 블록이 같은 byte**일 때 된다: `RG32Uint` ↔ BC1·BC4·ETC2 RGB·EAC R11, `RGBA32Uint` ↔ BC3·BC5·ETC2 RGBA·EAC RG11. 이때 대상의 위치는 블록의 배수이고, 덮는 크기는 원본 texel 수 × 블록 크기다.
-- D3D12는 `CopyTextureRegion`, D3D11은 `CopySubresourceRegion`, Vulkan은 `vkCmdCopyImage`, GLES는 `glCopyImageSubData`(3.2 또는 확장)를 쓴다. Metal은 블록 형식으로 바로 옮길 수 없어 버퍼를 거친다. backend마다의 규칙은 VT0에서 문서와 실제 장치로 확인한다.
+- 두 형식이 같거나, **원본의 한 texel과 대상의 한 블록이 같은 byte**일 때 된다: `RG32Uint` 또는 `RGBA16Uint` ↔ BC1·BC4·ETC2 RGB·EAC R11, `RGBA32Uint` ↔ BC3·BC5·ETC2 RGBA·EAC RG11. 이때 대상의 위치는 블록의 배수이고, 덮는 크기는 원본 texel 수 × 블록 크기다.
+- D3D12는 `CopyTextureRegion`, D3D11은 `CopySubresourceRegion`, Vulkan은 `vkCmdCopyImage`, GLES는 `glCopyImageSubData`(3.2 또는 확장)를 쓴다. Metal은 블록 형식으로 바로 옮길 수 없어 버퍼를 거친다. GLES는 `RG32Uint`를 저장 이미지로 쓸 수 없어 64 bit 블록에 `RGBA16Uint`를 쓴다. backend마다의 규칙은 VT0에서 문서와 실제 장치로 확인한다.
 - 지원하지 않는 장치는 cap `textureRegionCopyReinterpret`가 거짓이다. 그런 장치에서는 풀을 압축하지 않는다.
 - 렌더 그래프에 같은 일을 하는 pass 도우미를 둔다. 원본은 읽기, 대상은 일부 쓰기로 선언한다. 대상의 나머지 내용은 남는다.
 
@@ -33,9 +33,13 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
 
 픽셀 셰이더가 저장 이미지를 쓰려면 셰이더 타입이 `requiredFeatures`에 `ShaderFeaturePixelStorage`를 적어야 한다. 그러면 그 기능이 없는 형식에서 타입 전체가 빠진다. base pass는 빠지면 안 된다.
 
-`ShaderTypeDesc`에 `materialFeatures`를 더한다. (타입, permutation, 머티리얼 사실, 형식 사실) → 기능 bit인 함수이고, 없으면 0이다. 컴파일러는 `requiredFeatures`와 합쳐 그 셰이더 하나에 적용한다. 실행 중에는 이미 셰이더마다 기록된 기능을 본다(`ShaderSet::RuntimeFeaturesSupported`). base pass 계열은 "머티리얼이 피드백을 쓰고 형식이 픽셀 저장을 지원함"일 때만 이 bit를 낸다.
+`ShaderTypeDesc`에 `materialFeatures`를 더한다. (타입, permutation, 머티리얼 사실, 형식 사실) → 기능 bit인 함수이고, 없으면 0이다. 컴파일러는 `requiredFeatures`와 합쳐 그 셰이더 하나에 적용한다. 지금은 쿠킹이 타입만 보고 기능을 정한다(`ShaderLibraryContents.h:83`, `ShaderLibraryCook.cpp`의 두 곳). 조합을 늘어놓을 때 더할 bit를 조합에 기록하고, 두 쿠킹 자리와 실행 중의 확인(`ShaderSet::RuntimeFeaturesSupported`)이 모두 그 기록을 읽는다. base pass 계열은 "머티리얼이 피드백을 쓰고 형식이 픽셀 저장을 지원함"일 때만 이 bit를 낸다.
 
-형식이 지원하지만 장치가 지원하지 않는 경우(`pixelStores` 거짓)를 위해, 피드백을 쓰는 셰이더에는 쓰지 않는 permutation을 함께 둔다. 이 차원은 피드백을 쓰는 머티리얼에만 있다.
+피드백을 쓰는 셰이더에는 쓰지 않는 permutation을 함께 둔다. 이 차원은 피드백을 쓰는 머티리얼에만 있다. 쓰지 않는 쪽을 고르는 경우는 셋이다.
+
+- 장치에 `pixelStores`가 없다.
+- 픽셀 단계의 저장 이미지 수가 장치의 상한을 넘는다. layered base pass는 이미 하나를 쓴다.
+- pass가 깊이를 쓰는 상태다(4.4절).
 
 ### GPU 블록 압축(셰이더)
 
@@ -57,18 +61,23 @@ virtual Result<void> CopyTextureRegion(TextureHandle destination, TextureHandle 
 
 ## 4.4 피드백
 
-- view마다 저장 이미지 하나다. 크기는 ⌈렌더 폭 ÷ 칸⌉ × (⌈렌더 높이 ÷ 칸⌉ × 2)이고, 위쪽 절반은 불투명, 아래쪽 절반은 투명이다.
+- 장면마다 저장 이미지 하나이고 view들이 줄을 나눠 갖는다(Radia 피드백과 같은 모양). 화면 타일 하나는 옆으로 다섯 칸이다: 불투명 하나, 덧그리는 것 넷. view의 크기는 프레임마다의 렌더 크기다.
+- 덧그리는 것은 물, 데칼, 투명이다. 물체의 행 번호와 프레임을 섞은 hash로 넷 가운데 하나를 고른다. 겹친 것들이 프레임마다 다른 자리로 흩어지므로 어느 것도 늘 지지 않는다.
 - 프레임마다 "비었음"으로 지운다.
-- 픽셀은 자기가 칸에서 고른 자리일 때만 쓴다. 자리는 프레임마다 바뀌고, 칸의 픽셀을 한 번씩 모두 지난다(8 bit Bayer 순서). view의 history를 버린 프레임에도 이어진다.
+- 픽셀은 자기가 칸에서 고른 자리일 때만 쓴다. 자리는 프레임마다 바뀌고, 칸² 프레임 동안 칸의 픽셀을 한 번씩 모두 지난다. 순서는 칸의 크기로 만든다(프레임 번호의 bit를 뒤집은 Morton 순서 — UE `SampleVirtualTextureFeedbackSequence`). view의 history를 버린 프레임에도 이어진다.
 - 머티리얼이 가상 텍스처를 여러 번 읽으면 (픽셀, 프레임)으로 하나를 고른다. n번 읽으면 하나가 뽑힐 확률은 1/n이다.
-- **깊이.** 피드백을 쓰는 pass는 이른 깊이 시험을 켠다. 깊이 pass가 먼저 돈 불투명과 masked는 보이는 픽셀만 남는다. 픽셀 깊이를 고치는 머티리얼은 켤 수 없어 가려진 픽셀도 쓴다. 결과는 쓸데없는 요청이고, 그림은 틀리지 않는다.
-- 쓰는 pass: 불투명 base pass(보통, Polyte, 지형), 투명, 단층 물. 그림자, 깊이, velocity, 거리장, capture와 light 함수는 읽기만 하고 쓰지 않는다.
+- **깊이.** 이른 깊이 시험은 깊이 쓰기도 앞당긴다. 깊이를 쓰는 pass에서 켜면 잘라 낸 픽셀이 깊이를 남겨 뒤가 뚫린다. 그래서 규칙은 다음과 같다.
+  - 피드백을 쓰는 view는 깊이 pass를 반드시 돌린다(`layeredView`가 하는 것과 같다). base pass는 깊이를 쓰지 않고 이른 깊이 시험을 켠다.
+  - base pass가 깊이를 쓰는 경우(wireframe 등)에는 피드백 없는 permutation을 쓴다.
+  - 물은 깊이를 쓴다. 자르지 않는 물 머티리얼만 이른 깊이 시험을 켠다. 자르는 것은 켜지 않고 가려진 픽셀의 요청을 받아들인다.
+  - 픽셀 깊이를 고치는 머티리얼도 켤 수 없어 가려진 픽셀이 쓴다. 결과는 쓸데없는 요청이고, 그림은 틀리지 않는다.
+- 쓰는 pass: 불투명 base pass(보통, Polyte, 지형), 물, 데칼, 투명. 광원 함수, 볼륨, 후처리 머티리얼, UI는 UE와 달리 쓰지 않는다. 읽을 수는 있고, 다른 pass가 부른 페이지나 가장 거친 페이지를 본다. 이런 곳에서만 읽는 가상 텍스처는 미리 부르기로 채운다. 그림자, 깊이, velocity, capture도 쓰지 않는다.
 - D3D11에서 저장 이미지의 자리는 render target 뒤에 온다. `BasePass/LayeredGBufferPass.rsf`가 이미 쓰는 규칙을 따른다.
-- **readback.** 지금의 `ReadbackRing`을 쓴다. 준비된 것 가운데 가장 새로운 것만 처리하고 앞의 것은 버린다. 요청에 프레임 번호를 붙인다(3.4절 2).
+- **readback.** 지금의 `SizedReadbackRing`을 쓴다. 준비된 것을 모두 합쳐 처리한다. 프레임마다 다른 픽셀을 보므로 하나를 버리면 그 요청을 잃는다. 판마다 프레임 번호를 붙인다(3.4절 2).
 - 가상 텍스처를 하나도 쓰지 않는 프레임에는 이미지를 만들지 않는다. 셰이더에는 1×1 대체 이미지를 묶고 칸 크기를 0으로 준다.
 
 ## 4.5 통계
 
 `VirtualTextureStatistics`: 요청 수, 있음과 없음, 만든 타일, 다시 그린 타일, 임시 타일, 버린 요청, 풀마다 쓰는 타일과 잠근 타일과 mip bias, 피드백의 지연 프레임. `render.virtual_texture.stats`를 켜면 화면에 글자로 보인다.
 
-**자리 잡음.** 최근 피드백에서 없는 페이지가 없고, 다시 그릴 것과 임시 타일이 없으면 자리 잡은 것이다. 화면 자체 시험과 캡처는 시간을 재지 않고 이 값을 기다린다.
+**자리 잡음.** 다시 그릴 것과 임시 타일이 없고, 피드백이 한 바퀴(칸² 프레임) 도는 동안 없는 페이지가 한 번도 나오지 않으면 자리 잡은 것이다. 한 프레임은 픽셀의 1/256만 보므로 한 번 깨끗한 것으로는 모자란다. 머티리얼이 n번 읽으면 n바퀴, 두 level을 섞는 view는 그 두 배가 필요하다. 화면 자체 시험과 캡처는 시간을 재지 않고 이 값을 기다린다. 시험은 `feedback_tile_size`를 4로 낮춰 한 바퀴를 16프레임으로 줄인다.

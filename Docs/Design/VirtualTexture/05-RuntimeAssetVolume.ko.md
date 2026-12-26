@@ -33,14 +33,14 @@ UE는 타일 크기와 테두리를 단계 번호로 적지만 Rocks는 실제 t
 
 ## 5.2 볼륨 `VirtualTextureVolumeComponent`
 
-`SceneComponent`의 하위 형이다. 로컬의 [0, 1]³ 상자를 변환으로 늘려 덮을 범위를 정한다(UE와 같다). 로컬 X가 U, Y가 V이고, Z가 `WorldHeight`의 범위다. 회전할 수 있다. 음수 크기는 받지 않는다. 에디터가 막고, 실행 중에는 크기 0과 같이 다룬다(5.3절).
+`SceneComponent`의 하위 형이다. 로컬의 [0, 1]³ 상자를 변환으로 늘려 덮을 범위를 정한다(UE와 같다). 로컬 X가 U, Y가 V이고, Z는 그릴 깊이의 범위다. `WorldHeight`는 세계 Z를 볼륨의 세계 bounds의 Z 범위로 적는다. 회전할 수 있다. 음수 크기는 받지 않는다. 에디터가 막고, 실행 중에는 크기 0과 같이 다룬다(5.3절).
 
 | 필드 | 기본 | 뜻 |
 | --- | --- | --- |
 | `virtualTexture` | null | 에셋 |
 | `hidePrimitives` | false | 켜면 `FromVirtualTexture`인 물체를 주 pass에서 뺀다(8.2절) |
 | `enableInGame` | 참(플랫폼마다) | 끄면 게임에서 만들지 않는다 |
-| `useMinQuality`, `minQuality` | false, `Low` | 머티리얼 품질이 이보다 낮으면 게임에서 만들지 않는다 |
+| `useMinQuality`, `minQuality` | false, `Low`(플랫폼마다) | 머티리얼 품질이 이보다 낮으면 게임에서 만들지 않는다. UE의 모바일용 값은 플랫폼마다의 값으로 적는다 |
 | `enableScalability`, `scalabilityGroup` | false, 0 | 0–2. 타일 수를 줄이는 CVar를 고른다 |
 | `enableForPolyteOnly` | false | Polyte를 쓰는 화면에서만 만든다 |
 | `boundsAlignActor`, `snapBoundsToTerrain`, `expandBounds` | null, false, 0 | 에디터 전용. 9.1절 |
@@ -57,6 +57,6 @@ Actor `VirtualTextureVolume`은 이 component 하나를 갖는다.
 - WorldIntegration이 에셋마다 `RenderVirtualTextureId`를 만든다. 머티리얼과 물체와 볼륨은 이 id로 만난다. id는 에셋의 판이 아니라 에셋을 가리킨다. 설정을 고쳐도 머티리얼을 다시 만들지 않는다.
 - `SceneChangeList`에 볼륨 추가, 갱신, 제거를 더한다. `RenderVirtualTextureVolumeDesc`는 id, 에셋의 값 사본, 변환, 계산에 쓸 타일 수, `hidePrimitives`, 등록 순서 번호를 갖는다.
 - 렌더러의 장면은 (id → 볼륨) 표를 갖는다. 같은 id가 둘이면 등록 순서가 늦은 것을 쓴다(VTD10).
-- 변환이나 에셋의 값이 바뀌면 가상 텍스처를 새로 만든다. 옛것은 새것의 잠근 페이지가 그려질 때까지 남겨 화면이 비지 않게 한다. 두 가상 텍스처의 풀과 공간이 그동안 함께 필요하다. 공간이 없으면 바로 바꾼다.
+- 변환이나 에셋의 값이 바뀌면 가상 텍스처를 새로 만든다. 옛것은 새것의 잠근 페이지가 그려질 때까지 남겨 화면이 비지 않게 한다. 보이는 옛것과 준비 중인 새것은 하나씩이다. 볼륨을 끌면 변환이 프레임마다 바뀌는데, 더 새로운 값이 오면 준비 중인 것을 버리고 다시 시작한다. 끄는 동안에는 옛 그림이 남고 멈추면 바뀐다. 공간이나 풀이 모자라 둘을 함께 둘 수 없으면 옛것을 먼저 없앤다. 새것이 Error로 실패하면 옛것도 없앤다.
 - 크기가 0이거나 음수인 축이 있는 볼륨은 만들지 않고 Warning을 한 번 남긴다.
 - 전용 서버와 렌더 연결이 없는 World에서는 아무 일도 하지 않는다.

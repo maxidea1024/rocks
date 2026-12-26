@@ -40,7 +40,9 @@
    - 있는 페이지는 쓴 프레임만 고친다.
    - 가상 텍스처를 만들기 전 프레임의 피드백과, 잠근 페이지가 아직 없는 가상 텍스처의 요청은 버린다.
    - 없는 페이지는 가장 가까운 조상 타일을 먼저 잇는다. 그 조상보다 두 단계 자세한 페이지가 요청보다 거칠면 그것도 함께 요청한다(튀는 느낌을 줄인다).
-   - 가장 거친 mip의 페이지는 늘 잠가 둔다.
+   - 가장 거친 mip의 페이지는 늘 잠가 둔다. 잠글 페이지는 예산을 넘어도 모두 만든다(`R/UniqueRequestList.h:426–431`).
+   - 다시 그릴 페이지가 예산을 먼저 쓰고, 남은 예산을 없는 페이지에 쓴다(`R/VirtualTextureSystem.cpp:2184–2196`). 없는 페이지의 순서는 생산자의 우선순위, 그다음 요청 수 × (1 + level)이다(`R/UniqueRequestList.h:398–400`).
+   - 다시 그릴 페이지 가운데 오래 쓰지 않은 것은 풀지만, 잠근 페이지는 풀지 않는다(`R/TexturePagePool.cpp:155–159`).
 9. **풀.** LRU로 재사용한다. 최근 15프레임(`r.VT.PageFreeThreshold`) 안에 쓴 타일은 빼지 않는다. 쓰는 타일의 비율이 0.95를 넘으면 mip bias를 (비율 − 0.95) × 0.2만큼 올리고 낮으면 그만큼 내린다. 상한은 4다. 잠근 타일이 0.65를 넘으면 bias를 0으로 둔다. 잠근 타일은 bias로 줄지 않기 때문이다(`R/VirtualTexturePhysicalSpace.cpp:20–290`).
 10. **페이지 테이블.** 항목은 level 4 bit와 타일의 x, y다. 0은 비었다는 뜻이다. CPU가 만든 사각형 목록을 mip마다 거친 것부터 그린다.
 11. **예산**(`E/Private/VT/VirtualTextureScalability.cpp`): 프레임마다 만드는 타일 2(에디터 32), 이어 고치기 1(에디터 8), 다시 그릴 타일을 옛 내용으로 두는 프레임 8. 풀 크기 기본은 64 MB다.
@@ -48,17 +50,17 @@
 
 ### 페이지 그리기
 
-13. 볼륨의 위에서 아래로 보는 직교 투영이다. 깊이 시험이 없고, translucency 정렬 우선순위 순서로 그린다. 타일마다 물체를 frustum과 두 문턱(`VirtualTextureCullMips` 또는 `VirtualTextureMinCoverage`)으로 거르고, 덮는 넓이로 LOD를 고른다(`R/RuntimeVirtualTextureRender.cpp:1660–1790`).
-14. 정적 mesh batch만 그린다. Nanite 메시는 대체 메시로 그린다.
-15. 블렌드는 `One, InvSrcAlpha`이고 색을 불투명도로 미리 곱한다. 쓰는 채널은 머티리얼이 연결한 출력으로 정한다. 연결한 출력이 없는 머티리얼은 그리지 않는다. 색 target의 alpha는 섞기에만 쓰고 결과에 남기지 않는다(`Zero, One`). 높이는 `Max`다(`:596–865`).
+13. 볼륨의 위에서 아래로 보는 직교 투영이다. 깊이 시험이 없고, translucency 정렬 우선순위 순서로 그린다. 타일마다 물체를 frustum과 문턱 하나로 거르고 LOD를 고른다(`R/RuntimeVirtualTextureRender.cpp:1660–1790`). 문턱은 `VirtualTextureMinCoverage`가 0이 아니면 그것이고, 0이면 `VirtualTextureCullMips`다(`Renderer/Private/PrimitiveSceneInfo.cpp:1596`).
+14. 정적 mesh batch를 그린다. 정적 batch가 없는 물체는 동적 mesh 요소를 모아 그린다(`:1772–1785`). Nanite 메시는 대체 메시로 그린다.
+15. 블렌드는 `One, InvSrcAlpha`이고 색을 불투명도로 미리 곱한다. 쓰는 채널은 머티리얼이 연결한 출력으로 정한다. 연결한 출력이 없는 머티리얼은 그리지 않는다. 색 target의 alpha는 섞기에만 쓰고 결과에 남기지 않는다(`Zero, One`). 높이는 불투명도를 곱하지 않고 `Max`로 섞는다(`:596–865`). 높이는 세계 Z이고, 볼륨의 세계 bounds의 Z 범위로 나눠 적는다(`:2217–2219`).
 16. 이 pass의 셰이더는 `RuntimeVirtualTextureOutput` 노드가 있는 머티리얼과 기본 머티리얼만 컴파일한다(`:569–573`). 종류는 여덟이지만 셰이더는 여섯이다: `BaseColor_Normal_Specular`와 두 YCoCg 종류가 하나를 함께 쓰고, 차이는 압축에서 만든다.
 17. 그린 결과는 compute shader로 BC 블록을 만들어 풀에 복사한다.
 
 ### 읽기
 
-18. 셰이더는 UV 변화량으로 level을 구하고, trilinear 대신 프레임마다 바뀌는 noise로 정수 level을 고른다(`S/VirtualTextureCommon.ush`).
+18. 셰이더는 UV 변화량으로 level을 구하고, trilinear 대신 프레임마다 바뀌는 noise로 정수 level을 고른다(`S/VirtualTextureCommon.ush`). 두 level을 읽는 방식에서는 요청을 프레임마다 번갈아 적는다(`:395–403`). 비등방 필터는 기본으로 꺼져 있다(`r.VT.AnisotropicFiltering` 0).
 19. 없는 페이지는 이은 조상을 읽고, 조상도 없으면 정해진 값을 쓴다.
-20. 피드백을 쓰는 픽셀 셰이더는 이른 깊이 시험을 켠다. discard가 있어도 켠다(`S/BasePassPixelShader.usf`의 `PIXELSHADER_EARLYDEPTHSTENCIL`).
+20. 피드백을 쓰는 픽셀 셰이더는 이른 깊이 시험을 켠다. discard가 있으면 깊이 쓰기는 늦게 하는 방식(`DEPTHSTENCIL_EARLYTEST_LATEWRITE`)을 쓰고, 없는 컴파일러에서는 깊이 pass가 먼저 도는 것에 기댄다(`S/BasePassPixelShader.usf:2720–2752`). 데칼, 볼륨, UI, 후처리도 피드백을 쓴다.
 21. 노드의 내용 종류와 에셋의 종류가 다르면 컴파일 오류다. 가상 텍스처를 끈 플랫폼에서는 상수가 된다. 값은 BaseColor (0, 0, 0), Specular 0.5, Roughness 0.5, Normal (0, 0, 1), WorldHeight 0, Mask 1, Displacement 0, Mask4 0이다.
 
 ### 물체의 설정
