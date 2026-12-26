@@ -464,6 +464,50 @@ TEST(EngineAudio_ControlMixProfileSaveInBackground) {
     CHECK(log.count == 3);
 }
 
+// 실패할 때마다 다시 저장하는 callback도 뒤로 간 동안 정해진 횟수에서 멈춘다. 남은 저장은 앱이
+// 돌아온 뒤에 끝난다.
+TEST(EngineAudio_ControlMixProfileRetryInBackground) {
+    constexpr uint32 Rounds = 16;
+    ProfileConfig rig;
+    const ControlModulatorRef buses[] = {MakeBus(rig.allocator, MasterKey, ProfileAsset(10))};
+    const ControlMixRef mix = MakeMix(rig.allocator, MixKey, ProfileAsset(1), buses, 0.5f);
+    REQUIRE(mix);
+    AudioEngine fixture(DeterministicOptions(true), rig.context.Get());
+    REQUIRE(fixture.initialized);
+    REQUIRE(rig.tree.Write(UserConfigFolder, "blocked"));
+
+    struct Retry {
+        void Save() noexcept {
+            auto callback =
+                ControlMixProfileCallback::TryCreate(allocator, [this](ErrorCode error) noexcept {
+                    if (error != ErrorCode::None) {
+                        ++failures;
+                        Save();
+                    } else {
+                        saved = true;
+                    }
+                });
+            REQUIRE(callback);
+            REQUIRE(audio.SaveControlMixProfile(mix, 0, Move(callback.Value())));
+        }
+
+        Allocator& allocator;
+        AudioEngineSubsystem& audio;
+        const ControlMixRef& mix;
+        uint32 failures = 0;
+        bool saved = false;
+    } retry{rig.allocator, *fixture.audio, mix};
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredBackground);
+    retry.Save();
+    CHECK(retry.failures == Rounds && !retry.saved);
+
+    REQUIRE(rig.tree.Remove(UserConfigFolder));
+    fixture.engine.DispatchAppLifecycleEvent(platform::AppLifecycleEvent::EnteredForeground);
+    REQUIRE(fixture.Frames(SaveFrames));
+    CHECK(retry.failures == Rounds && retry.saved);
+    CHECK(Near(rig.OnlyValue(ProfileAsset(1), 0), 0.5f));
+}
+
 // 기다리는 저장은 16개까지다. 끝난 뒤에는 다시 받는다.
 TEST(EngineAudio_ControlMixProfileWaitingLimit) {
     constexpr uint32 Limit = 16;

@@ -843,7 +843,7 @@ public:
     // 동안 저장을 마치고 부르므로 callback은 엔진보다 먼저 사라지는 것(World·Actor)을 직접 쥐지
     // 않는다. 실패는 로그에도 남는다. 앱이 뒤로 가면(EnteredBackground) 다음 프레임이 언제 올지
     // 모르므로 기다리던 저장을 그때 마친다. 뒤로 간 동안 부르면 이 함수가 돌아오기 전에 저장하고
-    // callback을 부른다.
+    // callback을 부른다. 그 callback에서 이어서 부른 저장은 callback이 끝난 뒤에 한다.
     //
     // 사용 예(설정 화면의 확인 단추):
     //   (void)audio.SetControlMixByFilter(mix->key, filter, volume, 0.1f);
@@ -1304,8 +1304,11 @@ private:
     void CollectMixCaptures(const ControlBatch& batch) noexcept;
     // 답을 받은 프로필 저장을 청한 순서대로 끝낸다. stopping이면 답이 없는 것도 Cancelled로 끝낸다.
     void FinishControlMixProfileSaves(bool stopping) noexcept;
-    // 앱이 뒤로 간 동안 기다리는 저장을 다음 프레임 없이 끝낸다(3.65.3절).
+    // 앱이 뒤로 간 동안 기다리는 저장을 다음 프레임 없이 끝낸다(3.65.3절). callback이 이어서 청한
+    // 저장도 정해진 횟수까지 끝낸다. 제어 쪽이 쉬게 하지 못하면 AnswerMixCapturesInBackground가
+    // 거짓이다.
     void FinishControlMixProfileSavesInBackground() noexcept;
+    bool AnswerMixCapturesInBackground() noexcept;
     Result<void> PushModulationRouting(PlaybackHandle handle, audio::ControlDestination destination,
                                        Span<const ControlModulatorRef> modulators,
                                        ModulationRouting routing, uint8 edit) noexcept;
@@ -1496,6 +1499,8 @@ private:
     bool foreground_ = true;
     // 앱이 뒤로 가 출력과 마이크를 멈췄다. 두 시각은 마지막 멈춤의 시작과 끝이다(ns).
     bool suspended_ = false;
+    // 뒤로 간 동안의 저장을 끝내는 중이다. callback이 청한 저장은 바깥 호출이 이어서 끝낸다.
+    bool finishingBackgroundSaves_ = false;
     uint64 suspendedAtNanoseconds_ = 0;
     uint64 resumedAtNanoseconds_ = 0;
     // 오디오 포커스(3.62.6절): 플랫폼 기능, 요청해 두었는지, 다른 앱이 가져가지 않았는지다.

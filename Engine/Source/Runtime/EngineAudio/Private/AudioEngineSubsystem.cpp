@@ -2742,11 +2742,26 @@ void AudioEngineSubsystem::ProcessBatch(ControlBatch* batch) noexcept {
 }
 
 void AudioEngineSubsystem::FinishControlMixProfileSavesInBackground() noexcept {
-    if (modulation_ == nullptr || modulation_->profileSaves.IsEmpty() || control_ == nullptr ||
-        !control_->laneStarted || context_ == nullptr || drained_) {
+    if (modulation_ == nullptr || control_ == nullptr || !control_->laneStarted ||
+        context_ == nullptr || drained_ || finishingBackgroundSaves_) {
         return;
     }
 
+    // callback이 저장을 이어 청하면 다시 돈다. 실패할 때마다 다시 저장하는 callback이 돌아오지 않는
+    // 일이 없게 횟수를 묶는다. 남은 저장은 앱이 돌아온 뒤에 끝난다.
+    finishingBackgroundSaves_ = true;
+    for (uint32 round = 0; round < engine_audio_detail::MaxMixCaptures; ++round) {
+        if (modulation_->profileSaves.IsEmpty() || !AnswerMixCapturesInBackground()) {
+            break;
+        }
+
+        FinishControlMixProfileSaves(false);
+    }
+
+    finishingBackgroundSaves_ = false;
+}
+
+bool AudioEngineSubsystem::AnswerMixCapturesInBackground() noexcept {
     // 보낸 묶음이 모두 끝나면 제어 쪽은 다음 프레임까지 쉰다. 그동안은 게임 스레드가 context를
     // 쓴다.
     if (auto flushed = control_->lane.Flush(); !flushed) {
@@ -2754,7 +2769,7 @@ void AudioEngineSubsystem::FinishControlMixProfileSavesInBackground() noexcept {
                      "Control mix profiles are saved when the app returns to the foreground "
                      "({Error})",
                      ErrorCodeName(flushed.Error()));
-        return;
+        return false;
     }
 
     // 돌아온 묶음은 답만 읽고 순서대로 다시 넣는다. 나머지는 다음 프레임이 거둔다.
@@ -2776,7 +2791,7 @@ void AudioEngineSubsystem::FinishControlMixProfileSavesInBackground() noexcept {
     modulation_->appliedCommands += current_->modulationCommands.Size();
     current_->modulationCommands.Clear();
     current_->modulationMixCaptures.Clear();
-    FinishControlMixProfileSaves(false);
+    return true;
 }
 
 void AudioEngineSubsystem::Drain() noexcept {
