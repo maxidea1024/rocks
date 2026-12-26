@@ -132,6 +132,10 @@ Result<AppliedEditsHold> ShellAppliedEdits::Hold(AssetId asset, AssetId preview,
     return Outcome::Success(AppliedEditsHold(*this, asset));
 }
 
+AssetShownState ShellAppliedEdits::ShownState(AssetId asset) const noexcept {
+    return edits_.ShownState(asset);
+}
+
 void ShellAppliedEdits::Tick() noexcept {
     for (Entry& entry : entries_) {
         const EditorPackageInfo* package = editing_.Set().Find(entry.asset);

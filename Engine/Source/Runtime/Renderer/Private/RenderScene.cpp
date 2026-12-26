@@ -132,6 +132,25 @@ bool SameClothVectors(Span<const Vec3> left, Span<const Vec3> right) noexcept {
     return true;
 }
 
+// 섹션 상태 목록의 계약 위반 이유다(null이면 맞다 — 비었거나 섹션 수와 같고 아는 bit뿐이다).
+const char* SectionStatesViolation(Span<const uint8> states, usize sectionCount) noexcept {
+    if (states.IsEmpty()) {
+        return nullptr;
+    }
+
+    if (states.Size() != sectionCount) {
+        return "section state count differs from the mesh section count";
+    }
+
+    for (const uint8 state : states) {
+        if ((state & ~uint32{RenderSectionStateMask}) != 0) {
+            return "a section state has an unknown bit";
+        }
+    }
+
+    return nullptr;
+}
+
 } // namespace
 
 RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
@@ -433,8 +452,11 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         generation_[row] = add.id.slot.generation;
         alive_[row] = true;
         const bool particles = desc.kind == RenderInstanceKind::Particles;
+        // 입자 물체는 메시와 section이 없다. 나머지는 AddKindViolation이 살아 있는 메시임을
+        // 확인했다.
+        const RenderMesh* const mesh = particles ? nullptr : meshes.Find(desc.mesh);
         mesh_[row] = desc.mesh;
-        localBounds_[row] = particles ? desc.localBounds : meshes.Find(desc.mesh)->bounds;
+        localBounds_[row] = mesh == nullptr ? desc.localBounds : mesh->bounds;
         localToWorld_[row] = desc.localToWorld;
         previousLocalToWorld_[row] = desc.localToWorld;
         actorWorldPosition_[row] = desc.actorWorldPosition;
@@ -465,12 +487,11 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         // 처음 상태는 Draw로 둔다(그리지 못하는 section은 추가 때 상태 변화로 로그가 한 번 남는다).
         sections.states.Clear();
         for (usize section = 0; section < desc.sectionMaterials.Size(); ++section) {
-            (void)sections.states.TryPushBack(
-                SectionState{RenderMaterialVerdict::Draw, RenderMaterialReason::None});
-        }
-
-        for (const uint32 section : desc.hiddenSections) {
-            sections.states[section].hidden = true;
+            SectionState state{RenderMaterialVerdict::Draw, RenderMaterialReason::None};
+            state.flags = static_cast<uint8>(
+                (desc.sectionStates.IsEmpty() ? 0u : uint32{desc.sectionStates[section]}) |
+                (mesh->sections[section].disabled ? uint32{SectionDisabledByMesh} : 0u));
+            (void)sections.states.TryPushBack(state);
         }
 
         for (const RenderMaterialId material : desc.sectionMaterials) {
@@ -654,6 +675,48 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         MarkShapeDirty(row, frame);
     }
 
+    // 섹션 상태다(49.10절 SP-RN2d — 메시 편집기의 섹션 격리·강조).
+    for (const RenderInstanceSectionStates& update : changes.sectionStateUpdates) {
+        if (!CheckLive(update.id, "section states")) {
+            continue;
+        }
+
+        const uint32 row = update.id.slot.index;
+        RowSections& sections = rows_[row];
+        if (const char* reason = SectionStatesViolation(update.states, sections.states.Size());
+            reason != nullptr) {
+            Violation("section states", update.id, reason);
+            continue;
+        }
+
+        bool changed = false;
+        bool hiddenChanged = false;
+        for (usize section = 0; section < sections.states.Size(); ++section) {
+            uint8& flags = sections.states[section].flags;
+            const uint32 value = update.states.IsEmpty() ? 0u : uint32{update.states[section]};
+            const uint32 difference = (flags ^ value) & RenderSectionStateMask;
+            changed = changed || difference != 0;
+            hiddenChanged = hiddenChanged || (difference & RenderSectionHidden) != 0;
+            flags = static_cast<uint8>((flags & SectionDisabledByMesh) | value);
+        }
+
+        // Polyte는 섹션 표에서 두 bit를 모두 읽는다.
+        if (changed) {
+            MarkSectionsChanged(row);
+        }
+
+        // 보통 메시의 외곽선 bit는 묶을 때 읽는다(그리기 항목·그림자 캐시는 그대로다).
+        if (!hiddenChanged) {
+            continue;
+        }
+
+        if (RebuildDrawItems(row, materials)) {
+            MarkDirty(row, frame);
+        }
+
+        shapeFrame_[row] = frame;
+    }
+
     // 머티리얼 배정이다(23.4절 순서 8 — 인스턴스 제거·추가 뒤, 머티리얼 제거 앞).
     for (const RenderMaterialAssignment& assignment : changes.materialAssignments) {
         if (!CheckLive(assignment.instance, "material assignment")) {
@@ -694,8 +757,6 @@ Result<void> RenderScene::ApplyInstanceChanges(const SceneChangeList& changes,
         // 그리는 모양은 늘 바뀐다(masked·WPO 머티리얼 — 그림자 캐시 무효화).
         shapeFrame_[row] = frame;
     }
-
-    ApplySectionVisibility(changes.sectionVisibility, materials, frame);
 
     // 직전 프레임에 움직였고 이번에 갱신이 없는 행은 이전 = 현재로 바꾸고 다시 올린다(22.3절).
     for (const uint32 row : movedLastFrame_) {
@@ -1185,9 +1246,12 @@ const char* RenderScene::AddKindViolation(const RenderInstanceDesc& desc,
                                           const RenderMaterialTable& materials) noexcept {
     if (desc.kind == RenderInstanceKind::Particles) {
         // 입자 물체(53.13절)는 메시와 section이 없다. 그릴 것은 프레임마다 묶음이 정한다.
-        if (!desc.mesh.IsNull() || !desc.sectionMaterials.IsEmpty() ||
-            !desc.hiddenSections.IsEmpty()) {
-            return "a particle instance has no mesh and no sections";
+        if (!desc.mesh.IsNull() || !desc.sectionMaterials.IsEmpty()) {
+            return "a particle instance has no mesh and no section materials";
+        }
+
+        if (!desc.sectionStates.IsEmpty()) {
+            return "a particle instance has no section states";
         }
 
         return IsValidLocalBounds(desc.localBounds) ? nullptr
@@ -1219,44 +1283,7 @@ const char* RenderScene::AddKindViolation(const RenderInstanceDesc& desc,
         }
     }
 
-    for (const uint32 section : desc.hiddenSections) {
-        if (section >= desc.sectionMaterials.Size()) {
-            return "a hidden section index is out of range";
-        }
-    }
-
-    return nullptr;
-}
-
-void RenderScene::ApplySectionVisibility(Span<const RenderSectionVisibilityUpdate> updates,
-                                         const RenderMaterialTable& materials,
-                                         uint64 frame) noexcept {
-    bool changed = false;
-    for (usize index = 0; index < updates.Size(); ++index) {
-        const RenderSectionVisibilityUpdate& update = updates[index];
-        if (!CheckLive(update.instance, "section visibility")) {
-            changed = false;
-            continue;
-        }
-
-        const uint32 row = update.instance.slot.index;
-        Array<SectionState>& states = rows_[row].states;
-        if (update.section >= states.Size()) {
-            Violation("section visibility", update.instance, "section index is out of range");
-        } else if (states[update.section].hidden == update.visible) {
-            states[update.section].hidden = !update.visible;
-            changed = true;
-        }
-
-        // 한 인스턴스의 갱신이 이어지면 마지막에 한 번만 다시 만든다.
-        const bool isLast =
-            index + 1 == updates.Size() || updates[index + 1].instance != update.instance;
-        if (changed && isLast) {
-            (void)RebuildDrawItems(row, materials);
-            MarkShapeDirty(row, frame);
-            changed = false;
-        }
-    }
+    return SectionStatesViolation(desc.sectionStates, desc.sectionMaterials.Size());
 }
 
 bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept {
@@ -1286,9 +1313,9 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
     const graphics::CullMode objectCull =
         negativeDeterminant_[row] ? graphics::CullMode::Front : graphics::CullMode::Back;
     for (uint32 section = 0; section < sections.materials.Size(); ++section) {
-        if (sections.states[section].hidden) {
-            // Polyte는 메시를 통째로 그리므로 대체 메시로 바꿔 이 section만 뺀다.
-            polyteSupported = false;
+        // 숨겼거나 메시가 끈 섹션(49.10절 SP-RN2d)은 항목이 없어 모든 pass에서 빠지고, 대기·WPO
+        // 변위에도 세지 않는다.
+        if (!sections.states[section].IsDrawn()) {
             continue;
         }
 
@@ -1352,6 +1379,7 @@ bool RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                           own.slot.index, own.slot.generation);
             }
 
+            state.flags = previous.flags;
             previous = state;
         }
 

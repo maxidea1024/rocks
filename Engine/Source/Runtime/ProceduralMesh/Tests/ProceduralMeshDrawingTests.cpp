@@ -136,7 +136,7 @@ struct DrawBench {
     bool SentNothing() const noexcept {
         return changes->adds.IsEmpty() && changes->removes.IsEmpty() &&
                changes->meshAdds.IsEmpty() && changes->boundsUpdates.IsEmpty() &&
-               changes->sectionVisibility.IsEmpty() && changes->transforms.IsEmpty();
+               changes->sectionStateUpdates.IsEmpty() && changes->transforms.IsEmpty();
     }
 
     SceneRig rig;
@@ -171,7 +171,10 @@ TEST(ProceduralMeshDrawing_SectionsKeepTheirNumbers) {
 
     REQUIRE(bench.changes->adds.Size() == 1);
     CHECK(bench.changes->adds[0].desc.sectionMaterials.Size() == 4);
-    CHECK(bench.changes->adds[0].desc.hiddenSections.Size() == 2);
+    const Span<const uint8> states = bench.changes->adds[0].desc.sectionStates;
+    REQUIRE(states.Size() == 4);
+    CHECK(states[0] == 0 && states[1] == render::RenderSectionHidden && states[2] == 0 &&
+          states[3] == render::RenderSectionHidden);
     CHECK(bench.changes->meshAdds.Size() == 1);
 }
 
@@ -227,9 +230,12 @@ TEST(ProceduralMeshDrawing_VisibilityKeepsTheMesh) {
         REQUIRE(bench.Frame());
         CHECK(bench.Drawn() == mesh && mesh->IsSectionVisible(1) == visible);
         CHECK(bench.changes->adds.IsEmpty() && bench.changes->meshAdds.IsEmpty());
-        REQUIRE(!bench.changes->sectionVisibility.IsEmpty());
-        CHECK(bench.changes->sectionVisibility.Last().section == 1 &&
-              bench.changes->sectionVisibility.Last().visible == visible);
+        REQUIRE(bench.changes->sectionStateUpdates.Size() == 1);
+        // 모두 보이면 비어 있다.
+        const Span<const uint8> states = bench.changes->sectionStateUpdates[0].states;
+        CHECK(visible ? states.IsEmpty()
+                      : states.Size() == 2 && states[0] == 0 &&
+                            states[1] == render::RenderSectionHidden);
     }
 
     // 다시 만든 메시도 숨긴 구간을 지킨다.

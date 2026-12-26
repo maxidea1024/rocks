@@ -14,8 +14,8 @@
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
-// 정점이 바뀌는 메시의 장면 시험이다(Docs/Design/DynamicMesh 4.4절): bounds 갱신을 받는 행, section
-// 끄고 켜기, 계약 위반.
+// 정점이 바뀌는 메시의 장면 시험이다(Docs/Design/DynamicMesh 4.4절): bounds 갱신을 받는 행, 한
+// packet의 차례, voxel. 섹션 끄고 켜기는 RenderSectionStateTests.cpp가 본다.
 using namespace rocks;
 
 namespace dynamic_mesh_scene_tests_file {
@@ -26,7 +26,6 @@ using render::RenderInstanceId;
 using render::RenderLocalBounds;
 using render::RenderMeshId;
 using render::RenderScene;
-using render::RenderSectionVisibilityUpdate;
 
 constexpr render::RenderSceneId Scene{11, 1, 0};
 
@@ -73,8 +72,7 @@ struct SceneRig {
         renderer.SetMaterialContext(&context.context);
     }
 
-    // hidden은 인스턴스 0에서 처음부터 끈 section이다.
-    bool Begin(Span<const uint32> hidden = {}) noexcept {
+    bool Begin() noexcept {
         const TestMesh moving(true);
         const TestMesh fixed(false);
         const render::RenderMaterialAdd materialAdds[] = {
@@ -93,7 +91,6 @@ struct SceneRig {
             adds[index].desc.sectionMaterials = materials;
         }
 
-        adds[0].desc.hiddenSections = hidden;
         RendererFramePacket packet;
         packet.changes.materialAdds = materialAdds;
         packet.changes.meshAdds = meshAdds;
@@ -106,12 +103,6 @@ struct SceneRig {
         const bool applied = renderer.ApplyFrame(packet, renderer.FrameNumber() + 1).IsOk();
         scene = renderer.FindScene(Scene);
         return applied;
-    }
-
-    bool Show(Span<const RenderSectionVisibilityUpdate> updates) noexcept {
-        RendererFramePacket packet;
-        packet.changes.sectionVisibility = updates;
-        return Apply(packet);
     }
 
     // 행 row가 그리는 section들이다(section 번호의 bit).
@@ -169,32 +160,17 @@ TEST(RenderScene_DynamicMeshRowsTakeBounds) {
     CHECK(rig.scene->WorldBounds(0).boxExtent == Vec3d(80.0, 80.0, 80.0));
 }
 
-// 끈 section은 모든 pass에서 빠지고, 켜면 처음의 그리기 항목으로 돌아온다. 정점이 바뀌지 않는
-// 메시도 끌 수 있다.
-TEST(RenderScene_HiddenSectionsAreNotDrawn) {
+// 꺼 둔 동안 머티리얼을 바꾸거나 거울로 뒤집어도 꺼져 있다.
+TEST(RenderScene_HiddenSectionsStayHiddenAcrossRebuilds) {
     SceneRig rig;
     REQUIRE(rig.Begin());
-    CHECK(rig.Drawn(0) == 0b111 && rig.Drawn(1) == 0b111);
-    const usize items = rig.scene->DrawItems(0).Size();
-    const uint64 rebuilds = rig.scene->DrawItemRebuilds();
+    const uint8 states[] = {render::RenderSectionHidden, 0, render::RenderSectionHidden};
+    const render::RenderInstanceSectionStates hide[] = {{Instance(0), states}};
+    RendererFramePacket hiding;
+    hiding.changes.sectionStateUpdates = hide;
+    REQUIRE(rig.Apply(hiding));
+    CHECK(rig.Drawn(0) == 0b010);
 
-    const RenderSectionVisibilityUpdate hide[] = {{Instance(0), 0, false},
-                                                  {Instance(0), 1, true},
-                                                  {Instance(0), 2, false},
-                                                  {Instance(1), 1, false}};
-    REQUIRE(rig.Show(hide));
-    CHECK(rig.Drawn(0) == 0b010 && rig.Drawn(1) == 0b101);
-    CHECK(rig.scene->DrawItems(0).Size() * 3 == items);
-    CHECK(rig.scene->ShapeFrame(0) == rig.renderer.FrameNumber());
-    // 인스턴스마다 한 번만 다시 만든다.
-    CHECK(rig.scene->DrawItemRebuilds() == rebuilds + 2);
-
-    // 이미 그 상태면 아무것도 다시 만들지 않는다.
-    REQUIRE(rig.Show(hide));
-    CHECK(rig.scene->DrawItemRebuilds() == rebuilds + 2);
-    CHECK(rig.scene->ShapeFrame(0) != rig.renderer.FrameNumber());
-
-    // 꺼 둔 동안 머티리얼을 바꾸거나 거울로 뒤집어도 꺼져 있다.
     const render::RenderMaterialAssignment assignments[] = {
         {Instance(0), 2, renderer_test::DrawMaterialId}};
     const render::RenderInstanceTransform mirrored[] = {
@@ -204,42 +180,6 @@ TEST(RenderScene_HiddenSectionsAreNotDrawn) {
     packet.changes.transforms = mirrored;
     REQUIRE(rig.Apply(packet));
     CHECK(rig.scene->NegativeDeterminant(0) && rig.Drawn(0) == 0b010);
-
-    const RenderSectionVisibilityUpdate show[] = {{Instance(0), 2, true}, {Instance(0), 0, true}};
-    REQUIRE(rig.Show(show));
-    CHECK(rig.Drawn(0) == 0b111 && rig.scene->DrawItems(0).Size() == items);
-    CHECK(rig.scene->ContractViolations() == 0);
-}
-
-TEST(RenderScene_InstancesStartWithHiddenSections) {
-    SceneRig rig;
-    const uint32 hidden[] = {1, 2};
-    REQUIRE(rig.Begin(hidden));
-    CHECK(rig.Drawn(0) == 0b001 && rig.Drawn(1) == 0b111);
-    const RenderSectionVisibilityUpdate show[] = {{Instance(0), 1, true}};
-    REQUIRE(rig.Show(show));
-    CHECK(rig.Drawn(0) == 0b011);
-
-    // 없는 section을 끈 추가는 받지 않는다.
-    SceneRig broken;
-    const uint32 outside[] = {TestMesh::SectionCount};
-    REQUIRE(broken.Begin(outside));
-    CHECK(broken.scene->ContractViolations() == 1);
-    CHECK(!broken.scene->IsRowAlive(0) && broken.scene->IsRowAlive(1));
-}
-
-// 잘못된 갱신은 그 명령만 무시한다. 같은 인스턴스의 나머지와 다른 인스턴스의 것은 적용한다.
-TEST(RenderScene_SectionVisibilityViolationsAreIgnored) {
-    SceneRig rig;
-    REQUIRE(rig.Begin());
-    const RenderSectionVisibilityUpdate updates[] = {{Instance(0), 0, false},
-                                                     {Instance(0), TestMesh::SectionCount, false},
-                                                     {Instance(0, 7), 1, false},
-                                                     {Instance(5), 0, false},
-                                                     {Instance(1), 2, false}};
-    REQUIRE(rig.Show(updates));
-    CHECK(rig.scene->ContractViolations() == 3);
-    CHECK(rig.Drawn(0) == 0b110 && rig.Drawn(1) == 0b011);
 }
 
 // 미리 구운 모양이나 본이 있는 메시는 정점을 바꿀 수 없다.
@@ -257,7 +197,7 @@ TEST(RenderMeshDesc_DynamicVerticesNeedAPlainMesh) {
     CHECK(render::ValidateRenderMeshDesc(mesh.desc).IsOk());
 }
 
-// 한 packet에 실린 추가, 변환, bounds, section 보이기가 차례로 적용된다.
+// 한 packet에 실린 추가, 변환, bounds, 섹션 상태가 차례로 적용된다.
 TEST(RenderScene_OnePacketCarriesEveryDynamicMeshChange) {
     SceneRig rig;
     REQUIRE(rig.Begin());
@@ -268,20 +208,20 @@ TEST(RenderScene_OnePacketCarriesEveryDynamicMeshChange) {
     adds[0].id = Instance(2);
     adds[0].desc.mesh = MeshId(0);
     adds[0].desc.sectionMaterials = materials;
-    const uint32 hidden[] = {0};
-    adds[0].desc.hiddenSections = hidden;
+    const uint8 first[] = {render::RenderSectionHidden, 0, 0};
+    adds[0].desc.sectionStates = first;
     const render::RenderInstanceTransform transforms[] = {
         {Instance(0), Mat4d::Translation(Vec3d(0.0, 500.0, 0.0)), Vec3d(0.0, 500.0, 0.0), false}};
     const RenderInstanceBoundsUpdate bounds[] = {
         {Instance(0), Bounds(Vec3d(0.0, 0.0, 30.0), 80.0)},
         {Instance(2), Bounds(Vec3d(0.0, 0.0, -20.0), 10.0)}};
-    const RenderSectionVisibilityUpdate visibility[] = {{Instance(2), 0, true},
-                                                        {Instance(2), 1, false}};
+    const uint8 second[] = {0, render::RenderSectionHidden, 0};
+    const render::RenderInstanceSectionStates states[] = {{Instance(2), second}};
     RendererFramePacket packet;
     packet.changes.adds = adds;
     packet.changes.transforms = transforms;
     packet.changes.boundsUpdates = bounds;
-    packet.changes.sectionVisibility = visibility;
+    packet.changes.sectionStateUpdates = states;
     REQUIRE(rig.Apply(packet));
     CHECK(rig.scene->ContractViolations() == 0);
     CHECK(rig.scene->WorldBounds(0).origin == Vec3d(0.0, 500.0, 30.0));
@@ -303,7 +243,7 @@ TEST(RenderScene_DynamicVerticesMakeNewVoxels) {
 
     RendererFramePacket nothing;
     REQUIRE(rig.Apply(nothing));
-    CHECK(read(0).HasSameVoxels(moving) && read(1).HasSameVoxels(fixed));
+    CHECK(render::SameVoxelRow(read(0), moving) && render::SameVoxelRow(read(1), fixed));
 
     const RenderInstanceBoundsUpdate same[] = {{Instance(0), Bounds(Vec3d(), 50.0)}};
     render::VoxelRowState last = moving;
@@ -312,17 +252,9 @@ TEST(RenderScene_DynamicVerticesMakeNewVoxels) {
         packet.changes.boundsUpdates = same;
         REQUIRE(rig.Apply(packet));
         const render::VoxelRowState next = read(0);
-        CHECK(!next.HasSameVoxels(last) && read(1).HasSameVoxels(fixed));
+        CHECK(!render::SameVoxelRow(next, last) && render::SameVoxelRow(read(1), fixed));
         last = next;
     }
-
-    // 끈 section은 voxel에서도 빠지고, 모두 끄면 행이 없는 것과 같다.
-    const RenderSectionVisibilityUpdate one[] = {{Instance(1), 0, false}};
-    REQUIRE(rig.Show(one));
-    CHECK(read(1).tracked && !read(1).HasSameVoxels(fixed));
-    const RenderSectionVisibilityUpdate rest[] = {{Instance(1), 1, false}, {Instance(1), 2, false}};
-    REQUIRE(rig.Show(rest));
-    CHECK(!read(1).tracked && read(1).HasSameVoxels(render::VoxelRowState{}));
 }
 
 } // namespace dynamic_mesh_scene_tests_file

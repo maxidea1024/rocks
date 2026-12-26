@@ -25,7 +25,7 @@
 // RenderInstanceId.slot.index다(빈 행은 살아 있지 않음). 장면 id마다 하나다(결정 RA2).
 //
 // 적용(ApplyInstanceChanges)은 23.4절 순서의 인스턴스 부분이다: 제거 → 추가 → 변환 갱신 → bounds
-// 갱신 → pose → 천 → 플래그 갱신 → 머티리얼 배정 → section 보이기, 각 목록은 순서대로.
+// 갱신 → pose → 천 → 플래그 갱신 → 섹션 상태(49.10절) → 머티리얼 배정, 각 목록은 순서대로.
 // 메시·머티리얼 추가·제거는 렌더러가 앞뒤에서 테이블에 한다. 계약 위반(없는 id·다른 generation,
 // 살아 있는 index의 추가, 없는 메시, 유한하지 않은 행렬, 잘못된 kind, section 머티리얼 수가 메시
 // section 수와 다름, 살아 있지 않은 머티리얼, 범위 밖 section)은 그 명령만 무시하고 Log Error다.
@@ -81,10 +81,18 @@ public:
         RenderMaterialVerdict verdict = RenderMaterialVerdict::Skip;
         RenderMaterialReason reason = RenderMaterialReason::NoMaterial;
         SectionMaterialChoice choice = SectionMaterialChoice::Wait;
-        // 그리지 않게 꺼 둔 section이다(Docs/Design/DynamicMesh 4.4절). 꺼져 있는 동안 위 판정은
-        // 끄기 전 값이다.
-        bool hidden = false;
+        // RenderSectionStateFlag bit와 메시가 끈 섹션(SectionDisabledByMesh)이다(49.10절 SP-RN2d).
+        // 그리지 않는 동안 위 셋은 마지막 값에 머문다(다시 보일 때 같은 로그를 되풀이하지 않는다).
+        uint8 flags = 0;
+
+        bool IsDrawn() const noexcept {
+            return (flags & (RenderSectionHidden | SectionDisabledByMesh)) == 0;
+        }
     };
+    // 메시가 끈 섹션이다(RenderMeshSection::disabled — 인스턴스 추가 때 정해지고 갱신이 지우지
+    // 않는다).
+    static constexpr uint8 SectionDisabledByMesh = 1u << 7;
+    static_assert((RenderSectionStateMask & SectionDisabledByMesh) == 0);
 
     RenderScene(const RenderScene&) = delete;
     RenderScene& operator=(const RenderScene&) = delete;
@@ -556,8 +564,6 @@ private:
     // section 판정과 그리기 항목을 다시 만든다. 켜진 WPO나 최대 변위가 바뀌었으면 참이다(GPU Scene
     // 항목과 bounds가 바뀐다 — 53.5절).
     bool RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept;
-    void ApplySectionVisibility(Span<const RenderSectionVisibilityUpdate> updates,
-                                const RenderMaterialTable& materials, uint64 frame) noexcept;
     void MarkSectionsChanged(uint32 row) noexcept;
     void RemoveRow(uint32 row, RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept;
 

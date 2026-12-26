@@ -46,6 +46,8 @@ ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionHidden = 2u;
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionPixelAnimation = 4u;
 // 깊이를 머티리얼 셰이더가 정한다. 고정 기능 래스터가 건너뛰고 bin마다 따로 그린다(5.7절).
 ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionMaterialRaster = 8u;
+// 편집기의 선택 깊이가 뺀다(Docs/Design/Renderer 49.10절).
+ROCKS_POLYTE_VISIBILITY_CONSTANT PolyteSectionNotOutlined = 16u;
 
 // ---- 내보내기 카메라(PolyteExportCamera): float4 행 ----
 // jitter를 포함한 현재, jitter 없는 현재와 이전의 카메라 상대 world → clip(네 행씩), 그리고 두 카메라 위치의

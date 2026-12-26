@@ -132,7 +132,7 @@ void RetireVoxelHandle(RenderHandle& handle, Array<RenderHandle>& retired) noexc
 VoxelRowState MakeVoxelRowState(const RenderScene& scene, const RenderMeshTable& meshes,
                                 uint32 row) noexcept {
     VoxelRowState state;
-    if (!IsVoxelizedRow(scene, row)) {
+    if (row >= scene.RowCount() || !IsVoxelizedRow(scene, row)) {
         return state;
     }
 
@@ -145,6 +145,13 @@ VoxelRowState MakeVoxelRowState(const RenderScene& scene, const RenderMeshTable&
     state.tracked = true;
     state.movable = VoxelRowMovable(scene, row);
     return state;
+}
+
+bool SameVoxelRow(const VoxelRowState& a, const VoxelRowState& b) noexcept {
+    // 행의 DirtyFrame만으로는 알 수 없다: 섹션 숨김과 머티리얼 배정은 GPU 행을 바꾸지 않는다.
+    return a.tracked == b.tracked && a.movable == b.movable &&
+           (!a.tracked || (a.localToWorld == b.localToWorld && a.mesh == b.mesh &&
+                           a.sectionKey == b.sectionKey && a.vertexFrame == b.vertexFrame));
 }
 
 void RendererGpu::ReleaseVoxelViews(SceneBuffers& buffers, Array<RenderHandle>& retired) noexcept {
@@ -427,15 +434,14 @@ Result<void> RendererGpu::AddVoxelViewPasses(
 
     state.clipmap.Update(camera, state.occupied.View(), state.terrain.Pages());
     state.moving.Update(camera, state.movingOccupied.View());
-    // 바뀐 행(추가·이동·삭제·재질로 voxel화 section이 바뀜)의 옛·새 상자를 dirty로 둔다. 다시 만든
-    // clipmap은 점유 페이지가 이미 모두 dirty다.
+    // 바뀐 행(추가·이동·삭제·재질이나 섹션 상태로 voxel화 section이 바뀜)의 옛·새 상자를 dirty로
+    // 둔다. 다시 만든 clipmap은 점유 페이지가 이미 모두 dirty다.
     for (usize row = 0; row < trackedCount; ++row) {
         const uint32 index = static_cast<uint32>(row);
         VoxelRowState& remembered = state.rows[row];
-        const VoxelRowState current =
-            row < rowCount ? MakeVoxelRowState(scene, renderer_->Meshes(), index) : VoxelRowState{};
+        const VoxelRowState current = MakeVoxelRowState(scene, renderer_->Meshes(), index);
         const bool now = current.tracked;
-        if (!remembered.HasSameVoxels(current)) {
+        if (!SameVoxelRow(remembered, current)) {
             // 옛 상자는 옛 층에서, 새 상자는 새 층에서 다시 만든다(36.6c절 BW5c).
             if (remembered.tracked) {
                 (remembered.movable ? state.moving : state.clipmap)

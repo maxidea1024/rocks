@@ -33,6 +33,14 @@ bool SetFlags(PolyteSceneBench& bench, uint32 index, uint32 flags) {
     return bench.Apply(changes);
 }
 
+// 섹션이 하나인 인스턴스의 섹션 상태를 바꾼다.
+bool SetSectionState(PolyteSceneBench& bench, uint32 index, uint8 state) {
+    const RenderInstanceSectionStates update{InstanceId(index), Span<const uint8>(&state, 1)};
+    SceneChangeList changes;
+    changes.sectionStateUpdates = Span<const RenderInstanceSectionStates>(&update, 1);
+    return bench.Apply(changes);
+}
+
 bool Split(PolyteSceneBench& bench, Span<const uint32> rows, PolyteViewRows& out,
            bool velocity = true, const InstanceScreenSizeLimit* limit = nullptr) {
     PolyteViewRowsInputs inputs;
@@ -76,6 +84,32 @@ TEST(PolyteSectionTable_StatesFollowTheMaterials) {
         CHECK((sections->States()[start - 1] & StateBits) == value.state);
         CHECK(sections->IsDrawable(0) == value.drawable);
     }
+}
+
+// 숨긴 섹션과 외곽선에서 뺀 섹션은 줄의 bit로 남는다(Docs/Design/Renderer 49.10절). 숨긴 섹션은
+// 셰이딩 bin이 없고, 행은 그대로 Polyte로 그린다. 외곽선 bit만 바뀌어도 줄을 다시 올린다.
+TEST(PolyteSectionTable_SectionStates) {
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.Add(0, PolyteSceneBench::TwoSidedId));
+    PolyteSectionTable& sections = *bench.Sections();
+    const uint32 element = sections.StartOf(0) - 1;
+    const uint32 plain = sections.States()[element];
+    CHECK((plain & StateBits) == polyte_layout::PolyteSectionTwoSided);
+    sections.MarkUploaded();
+
+    REQUIRE(SetSectionState(bench, 0, RenderSectionNotOutlined));
+    CHECK(sections.States()[element] == (plain | polyte_layout::PolyteSectionNotOutlined));
+    CHECK(sections.DirtyRanges().Size() == 1);
+    sections.MarkUploaded();
+    REQUIRE(SetSectionState(bench, 0, RenderSectionNotOutlined));
+    CHECK(sections.DirtyRanges().IsEmpty());
+
+    REQUIRE(SetSectionState(bench, 0, RenderSectionHidden));
+    CHECK(sections.States()[element] == polyte_layout::PolyteSectionHidden);
+    CHECK(sections.BinsOf(0)[0] == 0 && sections.IsDrawable(0));
+    REQUIRE(SetSectionState(bench, 0, 0));
+    CHECK((sections.States()[element] & StateBits) == polyte_layout::PolyteSectionTwoSided);
+    CHECK(sections.BinsOf(0)[0] != 0);
 }
 
 // Polyte 데이터가 있는 메시의 행만 줄을 갖고, 지금 대체 메시로 그리는 행도 줄을 잃지 않는다.

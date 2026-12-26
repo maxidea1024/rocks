@@ -5961,15 +5961,21 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
 
     const render::RenderSimpleSprite sprite =
         SimpleSceneSprite(render::RenderTextureRef{spriteHandle.Value().slot});
-    render::RenderSimpleElementSet sets[2];
+    render::RenderSimpleElementSet sets[3];
     sets[0].collection = collection;
     sets[1].collection = collection;
+    sets[2].collection = collection;
     sets[0].lines = SimpleSceneWorldLines();
     sets[0].points = SimpleSceneWorldPoints();
     sets[0].sprites = Span<const render::RenderSimpleSprite>(&sprite, 1);
     sets[0].triangles = SimpleSceneWorldTriangles();
     sets[1].group = render::RenderDepthGroup::Foreground;
     sets[1].lines = SimpleSceneForegroundLines();
+    // 그룹 가림(39.5f절)은 편집 run만 켠다(디버그 run은 대조 — 나중 삼각형이 덮는다).
+    sets[2].group = render::RenderDepthGroup::Foreground;
+    sets[2].triangles = SimpleSceneGroupTriangles();
+    sets[2].occludesGroup =
+        mode == SimpleSceneMode::Editor || mode == SimpleSceneMode::EditorOnGameView;
     render::ViewDesc views[SimpleSceneViewCount];
     views[0].id = render::ViewId{SlotHandle{0, 1}};
     views[0].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
@@ -5985,7 +5991,7 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
         render::RendererFramePacket packet;
         packet.scene = SimpleSceneId;
         packet.views = Span<const render::ViewDesc>(views, SimpleSceneViewCount);
-        packet.simpleElements = Span<const render::RenderSimpleElementSet>(sets, 2);
+        packet.simpleElements = Span<const render::RenderSimpleElementSet>(sets, 3);
         if (frame == FirstFrame) {
             packet.changes.materialAdds =
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
@@ -6033,6 +6039,7 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
 
                 out.editorPasses = gpu.LastFrameEditorCompositePasses();
                 out.debugPasses = gpu.LastFrameDebugCompositePasses();
+                out.groupDepthPasses = gpu.LastFrameElementGroupDepthPasses();
 
                 Check(ok, "scene X outputs export");
             }
@@ -6083,7 +6090,8 @@ void RunSimpleElementScene(graphics::Device& device, Allocator& allocator,
 // EditorPickReadbackTag)으로 결과를 받는다. CPU 참조는 장면 D와 같은 광선 교차(ReferenceScene)다.
 // - 0 앞 상자(선택 없음, 가까이 — 1의 왼쪽 경계를 가린다), 1 뒤 상자(선택 — 가린 경계는 무늬),
 //   2 마스크 판(사분면 0이 구멍 — 너머는 3), 3 벽(엔진 기본 머티리얼 — 마스크 판·sprite 뒤),
-//   4 반투명 판, 5 그 뒤 상자(하위 선택).
+//   4 반투명 판, 5 그 뒤 상자(하위 선택). 벽은 삼각형마다 섹션 하나인 판이다(49.10절 SP-RN2d —
+//   결과의 섹션 번호). 섹션 run은 상자 0의 섹션을 숨기고 벽 섹션 1에만 외곽선을 그린다.
 // - 요소(편집 수집): World 선 A(앞, hit proxy 1)·B(상자 0 뒤 — 가린 데는 인스턴스, hit proxy 1),
 //   Foreground 선 C(hit proxy 2 — hit proxy pass는 UE 수집기처럼 Foreground도 깊이 시험이라
 //   상자 0이 가린 데는 인스턴스, 열린 데는 요소), World sprite(벽 앞, 오른쪽 반 masked, hit proxy
@@ -6143,7 +6151,7 @@ constexpr double EditorPickForegroundOpenY = -230.0;
 constexpr int32 EditorPickSpriteSampleX = 6;
 // 요소 둘레에서 지도 대조를 건너뛰는 폭(픽셀 — 1픽셀 선 래스터 여유)과 sprite 반 크기 여유다.
 constexpr int32 EditorPickElementMargin = 3;
-// 요청 순서(번호 = 차례 + 1)다. 점 열·사각형 셋·거부 둘.
+// 요청 순서(번호 = 차례 + 1)다. 점 열셋·사각형 셋·거부 둘.
 enum class EditorPickProbe : uint32 {
     FrontCube,
     MaskedHole,
@@ -6156,6 +6164,8 @@ enum class EditorPickProbe : uint32 {
     SpriteOpaque,
     SpriteMasked,
     LineNoProxy,
+    WallFirst,
+    WallSecond,
     RectAll,
     RectFront,
     RectEmpty,
@@ -6164,6 +6174,8 @@ enum class EditorPickProbe : uint32 {
     Count
 };
 constexpr uint32 EditorPickProbeCount = static_cast<uint32>(EditorPickProbe::Count);
+// 벽 메시의 섹션 수(판의 삼각형 수)다.
+constexpr uint32 EditorPickWallSections = 2;
 // 빈 사각형(장면 밖 아래 왼쪽 — 기하·요소 없음)이다.
 constexpr IntVec2 EditorPickEmptyMin(8, 200);
 constexpr IntVec2 EditorPickEmptyMax(40, 240);
@@ -6194,13 +6206,17 @@ enum class EditorPickSceneMode : uint8 {
     // 선택 없음(외곽선 pass 없음).
     NoSelection,
     // Selected를 선형 float 출력(51.8.15절 PP5d1)으로 그린다.
-    LinearDisplay
+    LinearDisplay,
+    // 상자 0의 섹션을 숨기고(추가와 함께) 벽만 선택해 섹션 1에만 외곽선을 그린다(갱신으로 —
+    // 49.10절 SP-RN2d).
+    Sections
 };
 
 struct EditorPickSceneReadback {
     explicit EditorPickSceneReadback(Allocator& allocator) noexcept
         : display(allocator),
           results{render::EditorPickResult(allocator), render::EditorPickResult(allocator),
+                  render::EditorPickResult(allocator), render::EditorPickResult(allocator),
                   render::EditorPickResult(allocator), render::EditorPickResult(allocator),
                   render::EditorPickResult(allocator), render::EditorPickResult(allocator),
                   render::EditorPickResult(allocator), render::EditorPickResult(allocator),
@@ -6221,11 +6237,13 @@ struct EditorPickSceneReadback {
     IntVec2 maskedHole;
     IntVec2 maskedOpaque;
     IntVec2 translucent;
+    // 벽 섹션 0·1이 보이는 점이다(다른 물체·요소에서 떨어진 자리).
+    IntVec2 wallSections[EditorPickWallSections];
     // 요청마다 결과(차례 = EditorPickProbe)와 받았는가다.
     render::EditorPickResult results[EditorPickProbeCount];
     bool received[EditorPickProbeCount] = {};
 };
-static_assert(EditorPickProbeCount == 16,
+static_assert(EditorPickProbeCount == 18,
               "EditorPickSceneReadback initializes one result per probe");
 
 // world 점의 픽셀이다(viewport — y 아래).
@@ -6245,7 +6263,7 @@ render::RenderSimpleSprite EditorPickSprite(render::RenderTextureRef texture) no
     return sprite;
 }
 
-// 반투명 허용 끔이면 반투명 판을 뺀 CPU 참조 인스턴스다.
+// CPU 참조 인스턴스다. 반투명 허용 끔이면 반투명 판, 섹션 run이면 숨긴 상자 0을 뺀다.
 void EditorPickSceneInstances(EditorPickSceneMode mode,
                               SceneInstance (&out)[EditorPickSceneInstanceCount]) noexcept {
     for (uint32 index = 0; index < EditorPickSceneInstanceCount; ++index) {
@@ -6254,6 +6272,10 @@ void EditorPickSceneInstances(EditorPickSceneMode mode,
 
     if (mode == EditorPickSceneMode::NoTranslucent) {
         out[EditorPickSceneTranslucent].localToWorld = EditorPickSceneAway;
+    }
+
+    if (mode == EditorPickSceneMode::Sections) {
+        out[EditorPickSceneFront].localToWorld = EditorPickSceneAway;
     }
 }
 
@@ -6347,6 +6369,51 @@ bool EditorPickInstanceHit(const render::RenderView& view, const SceneInstance& 
                          FrontSign(), t, u, v);
 }
 
+// 벽 픽셀의 섹션이다(삼각형 차례 — 판의 둘째 삼각형만 정점 3을 쓴다). 벽에 맞지 않으면
+// EditorPickNoSection이다.
+uint32 EditorPickWallSection(const render::RenderView& view, int32 x, int32 y) noexcept {
+    constexpr uint32 PlaneVertices = 4;
+    constexpr uint32 SecondTriangleVertex = 3;
+    const SceneInstance& wall = EditorPickScene[EditorPickSceneWall];
+    Vec3d origin;
+    Vec3d direction;
+    PixelCenterRay(view, x, y, origin, direction);
+    const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
+    const Mat4d inverse = (wall.localToWorld * toCameraRelative).TryInverse().Value();
+    double t = 1e300;
+    double u = 0.0;
+    double v = 0.0;
+    double weights[PlaneVertices] = {};
+    if (!IntersectMesh(wall.shape, inverse.TransformPoint(origin),
+                       inverse.TransformVector(direction), IsTwoSided(wall.material), FrontSign(),
+                       t, u, v, nullptr, Span<double>(weights, PlaneVertices))) {
+        return render::EditorPickNoSection;
+    }
+
+    return weights[SecondTriangleVertex] > 0.0 ? 1u : 0u;
+}
+
+// (x, y)에 보이는 것이 참조 인스턴스 index일 때의 섹션이다. 벽의 3 × 3 이웃이 한 섹션이 아니면
+// 거짓이다(래스터 여유).
+bool EditorPickExpectedSection(const render::RenderView& view, uint32 index, int32 x, int32 y,
+                               uint32& out) noexcept {
+    if (index != EditorPickSceneWall) {
+        out = index == NoHit ? render::EditorPickNoSection : 0u;
+        return true;
+    }
+
+    out = EditorPickWallSection(view, x, y);
+    for (int32 dy = -1; dy <= 1; ++dy) {
+        for (int32 dx = -1; dx <= 1; ++dx) {
+            if (EditorPickWallSection(view, x + dx, y + dy) != out) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 // 5 × 5 이웃이 모두 accept인 첫 픽셀을 찾는다(행 순서 — 래스터 여유 2 픽셀).
 template <class Accept>
 bool FindEditorPickPixel(IntVec2 size, Accept&& accept, IntVec2& out) noexcept {
@@ -6380,9 +6447,18 @@ bool ChooseEditorPickPoints(const render::RenderView& view, IntVec2 size, Alloca
     constexpr uint8 opaque = 3;
     Array<uint8> quadrant(allocator);
     Array<uint8> covered(allocator);
-    if (!quadrant.TryResize(pixels) || !covered.TryResize(pixels)) {
+    Array<uint8> wall(allocator);
+    Array<uint8> zones(allocator);
+    if (!quadrant.TryResize(pixels) || !covered.TryResize(pixels) || !wall.TryResize(pixels) ||
+        !zones.TryResize(pixels)) {
         return false;
     }
+
+    for (uint8& zone : zones) {
+        zone = 0;
+    }
+
+    MarkEditorPickElements(view, size, zones);
 
     for (int32 y = 0; y < size.y; ++y) {
         for (int32 x = 0; x < size.x; ++x) {
@@ -6400,6 +6476,16 @@ bool ChooseEditorPickPoints(const render::RenderView& view, IntVec2 size, Alloca
                                          view, EditorPickScene[EditorPickSceneSubdued], x, y, u, v)
                                  ? 1
                                  : 0;
+            // 벽이 가려지지 않은 픽셀의 섹션이다.
+            bool open = zones[pixel] == 0;
+            for (uint32 index = 0; index < EditorPickSceneInstanceCount; ++index) {
+                open = open && (index == EditorPickSceneWall ||
+                                !EditorPickInstanceHit(view, EditorPickScene[index], x, y, u, v));
+            }
+
+            const uint32 section = EditorPickWallSection(view, x, y);
+            wall[pixel] =
+                open && section != render::EditorPickNoSection ? static_cast<uint8>(section) : none;
         }
     }
 
@@ -6414,7 +6500,13 @@ bool ChooseEditorPickPoints(const render::RenderView& view, IntVec2 size, Alloca
                out.maskedOpaque) &&
            FindEditorPickPixel(
                size, [&](int32 x, int32 y) noexcept { return at(covered, x, y) != 0; },
-               out.translucent);
+               out.translucent) &&
+           FindEditorPickPixel(
+               size, [&](int32 x, int32 y) noexcept { return at(wall, x, y) == 0; },
+               out.wallSections[0]) &&
+           FindEditorPickPixel(
+               size, [&](int32 x, int32 y) noexcept { return at(wall, x, y) == 1; },
+               out.wallSections[1]);
 }
 
 // 렌더 lane readback에서 picking 결과를 results 수만큼 받는다. 요청 번호는 차례 + 1이다. 돌려주는
@@ -6507,10 +6599,23 @@ RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::Rende
 
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    // 벽은 판의 삼각형마다 섹션 하나인 메시다(49.10절 SP-RN2d).
+    const uint32 halfPlane = plane.indexCount / EditorPickWallSections;
+    const render::RenderMeshSection wallMeshSections[EditorPickWallSections] = {
+        {0, halfPlane}, {halfPlane, halfPlane}};
+    render::RenderMeshDesc wallMesh = MeshDescOf(plane, true);
+    wallMesh.sections = wallMeshSections;
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
-        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)},
+        {render::RenderMeshId{SlotHandle{2, 1}}, wallMesh}};
     render::RenderMaterialId sections[EditorPickSceneInstanceCount];
+    // 벽 섹션 둘의 머티리얼(엔진 기본)과 섹션 run의 상태다.
+    const render::RenderMaterialId wallMaterials[EditorPickWallSections] = {};
+    const uint8 hiddenSection = render::RenderSectionHidden;
+    const uint8 wallStates[EditorPickWallSections] = {render::RenderSectionNotOutlined, 0};
+    const render::RenderInstanceSectionStates wallUpdate{
+        render::RenderInstanceId{SlotHandle{EditorPickSceneWall, 1}}, wallStates};
     render::RenderInstanceAdd instances[EditorPickSceneInstanceCount];
     for (uint32 index = 0; index < EditorPickSceneInstanceCount; ++index) {
         const SceneInstance& source = EditorPickScene[index];
@@ -6525,7 +6630,12 @@ RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::Rende
         instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&sections[index], 1);
     }
 
-    if (mode != EditorPickSceneMode::NoSelection) {
+    instances[EditorPickSceneWall].desc.mesh = meshAdds[2].id;
+    instances[EditorPickSceneWall].desc.sectionMaterials = wallMaterials;
+    if (mode == EditorPickSceneMode::Sections) {
+        instances[EditorPickSceneFront].desc.sectionStates = Span<const uint8>(&hiddenSection, 1);
+        instances[EditorPickSceneWall].desc.flags |= render::RenderInstanceEditorSelected;
+    } else if (mode != EditorPickSceneMode::NoSelection) {
         instances[EditorPickSceneSelected].desc.flags |= render::RenderInstanceEditorSelected;
         instances[EditorPickSceneSubdued].desc.flags |=
             render::RenderInstanceEditorSelected | render::RenderInstanceEditorSubdued;
@@ -6596,9 +6706,14 @@ RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::Rende
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
-            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 2);
+            packet.changes.meshAdds = meshAdds;
             packet.changes.adds =
                 Span<const render::RenderInstanceAdd>(instances, EditorPickSceneInstanceCount);
+        }
+
+        if (frame == EditorPickSceneExportFrame && mode == EditorPickSceneMode::Sections) {
+            packet.changes.sectionStateUpdates =
+                Span<const render::RenderInstanceSectionStates>(&wallUpdate, 1);
         }
 
         // 요청 점은 첫 프레임 view(같은 카메라·jitter 없음)로 고른다.
@@ -6649,6 +6764,8 @@ RunEditorPickScene(graphics::Device& device, Allocator& allocator, render::Rende
             const render::RenderSimpleLine& lineD = EditorPickWorldLines[EditorPickLineNoProxy];
             point(EditorPickProbe::LineNoProxy,
                   EditorPickPixelOf(view, (lineD.start + lineD.end) * 0.5));
+            point(EditorPickProbe::WallFirst, out.wallSections[0]);
+            point(EditorPickProbe::WallSecond, out.wallSections[1]);
             rect(EditorPickProbe::RectAll, IntVec2(0, 0), IntVec2(SceneSize - 1, SceneSize - 1));
             // 뒤집힌 축은 렌더러가 바꿔 쓴다(49.4절).
             rect(EditorPickProbe::RectFront,
@@ -6754,6 +6871,10 @@ uint32 EditorPickElementAt(const render::EditorPickResult& result, usize cell) n
     return result.elements.IsEmpty() ? 0u : result.elements[cell];
 }
 
+uint32 EditorPickSectionAt(const render::EditorPickResult& result, usize cell) noexcept {
+    return cell < result.sections.Size() ? result.sections[cell] : render::EditorPickNoSection;
+}
+
 // 점 결과의 요청 픽셀 칸(지도 가운데 — 시험 점은 출력 가장자리에서 반지름보다 멀다)이다. 지도가
 // 그보다 작으면 칸 수다.
 usize EditorPickCenterCell(const render::EditorPickResult& result) noexcept {
@@ -6764,6 +6885,79 @@ usize EditorPickCenterCell(const render::EditorPickResult& result) noexcept {
     const usize cell =
         static_cast<usize>(render::EditorPickRadius) * result.size.x + render::EditorPickRadius;
     return cell < result.instances.Size() ? cell : result.instances.Size();
+}
+
+// 점 지도를 대조한다: 요소 영역 밖·CPU 참조 3 × 3이 고른 칸은 참조 인스턴스(없으면 null)와 그
+// 섹션이고 요소 0이다.
+void CheckEditorPickPointMaps(const char* label, const EditorPickSceneReadback& run,
+                              const Array<PixelReference>& reference,
+                              const Array<uint8>& zones) noexcept {
+    uint32 compared = 0;
+    uint32 mismatches = 0;
+    uint32 wallSections[EditorPickWallSections] = {};
+    for (uint32 index = 0; index <= static_cast<uint32>(EditorPickProbe::WallSecond); ++index) {
+        const render::EditorPickResult& result = run.results[index];
+        const bool shaped =
+            result.size.x == 2 * render::EditorPickRadius + 1 &&
+            result.size.y == 2 * render::EditorPickRadius + 1 &&
+            result.instances.Size() == static_cast<usize>(result.size.x) * result.size.y &&
+            (result.elements.IsEmpty() || result.elements.Size() == result.instances.Size()) &&
+            result.sections.Size() == result.instances.Size();
+        if (!shaped) {
+            ++mismatches;
+            printf("    scene PK %s probe %u map is %d x %d with %llu instances\n", label, index,
+                   result.size.x, result.size.y,
+                   static_cast<unsigned long long>(result.instances.Size()));
+            continue;
+        }
+
+        for (int32 cy = 0; cy < result.size.y; ++cy) {
+            for (int32 cx = 0; cx < result.size.x; ++cx) {
+                const int32 x = result.origin.x + cx;
+                const int32 y = result.origin.y + cy;
+                if (x < 0 || y < 0 || x >= run.size.x || y >= run.size.y ||
+                    zones[static_cast<usize>(y) * run.size.x + x] != 0 ||
+                    !EditorPickReferenceUniform(reference, run.size, x, y)) {
+                    continue;
+                }
+
+                const usize cell = static_cast<usize>(cy) * result.size.x + cx;
+                const uint32 expected = EditorPickReferenceIndex(reference, run.size.x, x, y);
+                uint32 section = 0;
+                const bool sectionKnown =
+                    EditorPickExpectedSection(run.view, expected, x, y, section);
+                const bool match = result.instances[cell] == EditorPickInstanceId(expected) &&
+                                   EditorPickElementAt(result, cell) == 0 &&
+                                   (!sectionKnown || result.sections[cell] == section);
+                ++compared;
+                if (sectionKnown && expected == EditorPickSceneWall) {
+                    ++wallSections[section];
+                }
+
+                if (!match) {
+                    if (mismatches < 4) {
+                        printf("    scene PK %s probe %u pixel (%d, %d): instance slot %u, element "
+                               "%u, section %d, CPU instance %d section %d\n",
+                               label, index, x, y, result.instances[cell].slot.index,
+                               EditorPickElementAt(result, cell),
+                               static_cast<int32>(result.sections[cell]),
+                               expected == NoHit ? -1 : static_cast<int32>(expected),
+                               sectionKnown ? static_cast<int32>(section) : -2);
+                    }
+
+                    ++mismatches;
+                }
+            }
+        }
+    }
+
+    printf("    scene PK %s point maps: %u cells compared, %u mismatches, wall section cells %u / "
+           "%u\n",
+           label, compared, mismatches, wallSections[0], wallSections[1]);
+    Check(compared >= 200 && mismatches == 0,
+          "scene PK point maps match the CPU ray cast away from simple elements");
+    Check(wallSections[0] >= 20 && wallSections[1] >= 20,
+          "scene PK point maps cover both sections of the wall");
 }
 
 // 한 run의 picking 결과를 CPU 참조와 대조한다.
@@ -6820,58 +7014,7 @@ void CheckEditorPickRun(const char* label, const EditorPickSceneReadback& run,
     Check(headers, "scene PK results carry their request, kind, frame and status (game view and "
                    "outside point are rejected)");
 
-    // 점 지도: 요소 영역 밖·CPU 참조 3 × 3이 고른 칸은 참조 인스턴스(없으면 null)이고 요소 0이다.
-    uint32 compared = 0;
-    uint32 mismatches = 0;
-    for (uint32 index = 0; index <= static_cast<uint32>(EditorPickProbe::LineNoProxy); ++index) {
-        const render::EditorPickResult& result = run.results[index];
-        const bool shaped =
-            result.size.x == 2 * render::EditorPickRadius + 1 &&
-            result.size.y == 2 * render::EditorPickRadius + 1 &&
-            result.instances.Size() == static_cast<usize>(result.size.x) * result.size.y &&
-            (result.elements.IsEmpty() || result.elements.Size() == result.instances.Size());
-        if (!shaped) {
-            ++mismatches;
-            printf("    scene PK %s probe %u map is %d x %d with %llu instances\n", label, index,
-                   result.size.x, result.size.y,
-                   static_cast<unsigned long long>(result.instances.Size()));
-            continue;
-        }
-
-        for (int32 cy = 0; cy < result.size.y; ++cy) {
-            for (int32 cx = 0; cx < result.size.x; ++cx) {
-                const int32 x = result.origin.x + cx;
-                const int32 y = result.origin.y + cy;
-                if (x < 0 || y < 0 || x >= run.size.x || y >= run.size.y ||
-                    zones[static_cast<usize>(y) * run.size.x + x] != 0 ||
-                    !EditorPickReferenceUniform(reference, run.size, x, y)) {
-                    continue;
-                }
-
-                const usize cell = static_cast<usize>(cy) * result.size.x + cx;
-                const uint32 expected = EditorPickReferenceIndex(reference, run.size.x, x, y);
-                const bool match = result.instances[cell] == EditorPickInstanceId(expected) &&
-                                   EditorPickElementAt(result, cell) == 0;
-                ++compared;
-                if (!match) {
-                    if (mismatches < 4) {
-                        printf("    scene PK %s probe %u pixel (%d, %d): instance slot %u, element "
-                               "%u, CPU instance %d\n",
-                               label, index, x, y, result.instances[cell].slot.index,
-                               EditorPickElementAt(result, cell),
-                               expected == NoHit ? -1 : static_cast<int32>(expected));
-                    }
-
-                    ++mismatches;
-                }
-            }
-        }
-    }
-
-    printf("    scene PK %s point maps: %u cells compared, %u mismatches\n", label, compared,
-           mismatches);
-    Check(compared >= 200 && mismatches == 0,
-          "scene PK point maps match the CPU ray cast away from simple elements");
+    CheckEditorPickPointMaps(label, run, reference, zones);
 
     // 점 가운데 칸이다.
     const auto centerInstance = [&](EditorPickProbe which, uint32 expected) noexcept {
@@ -6879,7 +7022,9 @@ void CheckEditorPickRun(const char* label, const EditorPickSceneReadback& run,
         const usize cell = EditorPickCenterCell(result);
         const bool ok = cell < result.instances.Size() &&
                         result.instances[cell] == EditorPickInstanceId(expected) &&
-                        EditorPickElementAt(result, cell) == 0;
+                        EditorPickElementAt(result, cell) == 0 &&
+                        (EditorPickSectionAt(result, cell) == render::EditorPickNoSection) ==
+                            (expected == NoHit);
         if (!ok) {
             printf("    scene PK %s probe %u center: instance slot %u, element %u, expected "
                    "instance %d\n",
@@ -6896,7 +7041,8 @@ void CheckEditorPickRun(const char* label, const EditorPickSceneReadback& run,
         const usize cell = EditorPickCenterCell(result);
         const bool ok = cell < result.instances.Size() &&
                         EditorPickElementAt(result, cell) == expected &&
-                        result.instances[cell] == render::RenderInstanceId{};
+                        result.instances[cell] == render::RenderInstanceId{} &&
+                        EditorPickSectionAt(result, cell) == render::EditorPickNoSection;
         if (!ok) {
             printf("    scene PK %s probe %u center: element %u, instance slot %u, expected "
                    "element %u\n",
@@ -6954,6 +7100,13 @@ void CheckEditorPickRun(const char* label, const EditorPickSceneReadback& run,
               centerInstance(EditorPickProbe::LineNoProxy, EditorPickSceneWall),
           "scene PK simple elements without a hit proxy id are not pickable (the wall behind "
           "shows)");
+    const auto wallSection = [&](EditorPickProbe which, uint32 section) noexcept {
+        const render::EditorPickResult& result = probe(which);
+        return centerInstance(which, EditorPickSceneWall) &&
+               EditorPickSectionAt(result, EditorPickCenterCell(result)) == section;
+    };
+    Check(wallSection(EditorPickProbe::WallFirst, 0) && wallSection(EditorPickProbe::WallSecond, 1),
+          "scene PK point pick names the mesh section under the cursor");
 
     // 사각형: 전체는 CPU 참조의 확실한 인스턴스를 모두 담고 참조에 없는 것은 없다, 요소는 셋.
     bool required[EditorPickSceneInstanceCount] = {};
@@ -7002,6 +7155,7 @@ void CheckEditorPickRun(const char* label, const EditorPickSceneReadback& run,
            static_cast<unsigned long long>(all.instances.Size()),
            static_cast<unsigned long long>(all.elements.Size()));
     Check(setOk, "scene PK rectangle pick collects every visible instance once");
+    Check(all.sections.IsEmpty(), "scene PK rectangle pick has no section numbers");
     Check(elementsOk, "scene PK rectangle pick collects the line, Foreground line and sprite hit "
                       "proxies once each");
     const render::EditorPickResult& frontRect = probe(EditorPickProbe::RectFront);
@@ -7030,7 +7184,8 @@ bool SameEditorPickResult(const render::EditorPickResult& left,
     if (left.status != right.status || left.kind != right.kind || left.origin != right.origin ||
         left.size != right.size || left.depthValid != right.depthValid ||
         left.sceneDepth != right.sceneDepth || left.instances.Size() != right.instances.Size() ||
-        left.elements.Size() != right.elements.Size()) {
+        left.elements.Size() != right.elements.Size() ||
+        left.sections.Size() != right.sections.Size()) {
         return false;
     }
 
@@ -7042,6 +7197,12 @@ bool SameEditorPickResult(const render::EditorPickResult& left,
 
     for (usize index = 0; index < left.elements.Size(); ++index) {
         if (left.elements[index] != right.elements[index]) {
+            return false;
+        }
+    }
+
+    for (usize index = 0; index < left.sections.Size(); ++index) {
+        if (left.sections[index] != right.sections[index]) {
             return false;
         }
     }
@@ -7298,10 +7459,122 @@ void CheckEditorPickLinearDisplay(const EditorPickSceneReadback& selected,
     Check(different == 0, "scene PK linear display equals the standard display");
 }
 
+// 섹션 run을 대조한다(49.10절 SP-RN2d): 숨긴 상자 0의 자리는 뒤 물체로 고르고, 벽은 외곽선을 켠
+// 섹션 1의 바깥 경계에만 선택색이 있다. 섹션 0만 닿은 바깥 경계(섹션 1에서 외곽선 거리 밖)에는
+// 없다.
+void CheckEditorPickSections(const EditorPickSceneReadback& run, Allocator& allocator) noexcept {
+    const IntVec2 size = run.size;
+    const usize pixels = static_cast<usize>(size.x) * size.y;
+    SceneInstance instances[EditorPickSceneInstanceCount];
+    EditorPickSceneInstances(EditorPickSceneMode::Sections, instances);
+    Array<PixelReference> reference(allocator);
+    Array<uint8> zones(allocator);
+    Array<uint32> sections(allocator);
+    if (!run.present || run.display.Size() != pixels * EditorPickDisplayBytes ||
+        !reference.TryResize(pixels) || !zones.TryResize(pixels) || !sections.TryResize(pixels)) {
+        Check(false, "scene PK section run reads back its display");
+        return;
+    }
+
+    ReferenceScene(run.view, Span<const SceneInstance>(instances), CheckerQuadrants, reference);
+    for (uint8& zone : zones) {
+        zone = 0;
+    }
+
+    MarkEditorPickElements(run.view, size, zones);
+    CheckEditorPickPointMaps("sections", run, reference, zones);
+    const render::EditorPickResult& front =
+        run.results[static_cast<uint32>(EditorPickProbe::FrontCube)];
+    const usize frontCell = EditorPickCenterCell(front);
+    Check(frontCell < front.instances.Size() &&
+              front.instances[frontCell] != EditorPickInstanceId(EditorPickSceneFront),
+          "scene PK a hidden section cannot be picked");
+
+    for (int32 y = 0; y < size.y; ++y) {
+        for (int32 x = 0; x < size.x; ++x) {
+            sections[static_cast<usize>(y) * size.x + x] = EditorPickWallSection(run.view, x, y);
+        }
+    }
+
+    const auto sectionAt = [&](int32 x, int32 y) noexcept {
+        return x < 0 || y < 0 || x >= size.x || y >= size.y
+                   ? render::EditorPickNoSection
+                   : sections[static_cast<usize>(y) * size.x + x];
+    };
+    const Color expected = render::ViewDesc{}.editorSelectionColor.ToSRGB();
+    const auto nearColor = [&](int32 x, int32 y) noexcept {
+        for (int32 dy = -1; dy <= 1; ++dy) {
+            for (int32 dx = -1; dx <= 1; ++dx) {
+                const uint8* value =
+                    run.display.Data() +
+                    (static_cast<usize>(y + dy) * size.x + x + dx) * EditorPickDisplayBytes;
+                if (math::Abs(static_cast<int32>(value[0]) - expected.r) <=
+                        EditorPickOutlineByteTolerance &&
+                    math::Abs(static_cast<int32>(value[1]) - expected.g) <=
+                        EditorPickOutlineByteTolerance &&
+                    math::Abs(static_cast<int32>(value[2]) - expected.b) <=
+                        EditorPickOutlineByteTolerance) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    };
+    uint32 borders[EditorPickWallSections] = {};
+    uint32 misses[EditorPickWallSections] = {};
+    for (int32 y = 1; y + 1 < size.y; ++y) {
+        for (int32 x = 1; x + 1 < size.x; ++x) {
+            const uint32 section = sectionAt(x, y);
+            if (section == render::EditorPickNoSection ||
+                zones[static_cast<usize>(y) * size.x + x] != 0 ||
+                EditorPickReferenceIndex(reference, size.x, x, y) != EditorPickSceneWall) {
+                continue;
+            }
+
+            // 벽 바깥 배경에 닿은 경계만 본다.
+            bool background = false;
+            for (int32 dy = -1; dy <= 1; dy += 2) {
+                for (int32 dx = -1; dx <= 1; dx += 2) {
+                    background =
+                        background ||
+                        (sectionAt(x + dx, y + dy) == render::EditorPickNoSection &&
+                         EditorPickReferenceIndex(reference, size.x, x + dx, y + dy) == NoHit);
+                }
+            }
+
+            bool besideOther = false;
+            for (int32 dy = -EditorPickOutlineReach; dy <= EditorPickOutlineReach; ++dy) {
+                for (int32 dx = -EditorPickOutlineReach; dx <= EditorPickOutlineReach; ++dx) {
+                    const uint32 other = sectionAt(x + dx, y + dy);
+                    besideOther =
+                        besideOther || (other != render::EditorPickNoSection && other != section);
+                }
+            }
+
+            if (!background || besideOther) {
+                continue;
+            }
+
+            ++borders[section];
+            misses[section] += nearColor(x, y) != (section == 1) ? 1u : 0u;
+        }
+    }
+
+    printf("    scene PK section outline: section 0 border %u (%u outlined), section 1 border %u "
+           "(%u misses), passes %u\n",
+           borders[0], misses[0], borders[1], misses[1], run.outlinePasses);
+    Check(run.outlinePasses == 1 && borders[1] >= EditorPickMinimumBorderPixels && misses[1] == 0,
+          "scene PK outlines the highlighted section");
+    Check(borders[0] >= EditorPickMinimumBorderPixels && misses[0] == 0,
+          "scene PK leaves the other section of the selected mesh without an outline");
+}
+
 void CheckEditorPickScene(const EditorPickSceneReadback& selected,
                           const EditorPickSceneReadback& noTranslucent,
                           const EditorPickSceneReadback& noSelection,
-                          const EditorPickSceneReadback& linear, Allocator& allocator) noexcept {
+                          const EditorPickSceneReadback& linear,
+                          const EditorPickSceneReadback& sections, Allocator& allocator) noexcept {
     CheckEditorPickRun("selected", selected, EditorPickSceneMode::Selected, allocator);
     CheckEditorPickRun("no translucent", noTranslucent, EditorPickSceneMode::NoTranslucent,
                        allocator);
@@ -7314,6 +7587,7 @@ void CheckEditorPickScene(const EditorPickSceneReadback& selected,
     Check(same, "scene PK pick results do not depend on the selection");
     CheckEditorPickOutline(selected, noSelection, allocator);
     CheckEditorPickLinearDisplay(selected, linear);
+    CheckEditorPickSections(sections, allocator);
 }
 
 // 장면 Y(볼륨 안개 — 40.5b·40.5c절 VF2·VF3)다: 긴 상자(엔진 기본 머티리얼, 그림자 드리움)와 투명
@@ -12937,7 +13211,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
 
         instance.desc.flags |= PolyteSceneEditorFlags(run.scene, index);
         instance.desc.customDepth = PolyteSceneCustomDepth(run.scene, index);
-
+        instance.desc.sectionStates = PolyteSceneSectionStates(run, index);
         instance.desc.localToWorld = PolyteSceneTransform(run.scene, index, 0);
         instance.desc.actorWorldPosition = instance.desc.localToWorld.GetTranslation();
         for (uint32 section = 0; section < PolyteTestShape::SectionCount; ++section) {
@@ -13001,7 +13275,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
         constexpr uint32 SurfaceExports = 5;
-        constexpr uint32 ExportCount = SurfaceExports + 3;
+        constexpr uint32 ExportCount = SurfaceExports + 4;
         const uint32 exportCount = editor ? ExportCount : SurfaceExports;
         render::RenderHandle exported[ExportCount];
         {
@@ -13024,7 +13298,10 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             if (finished) {
                 skipped = layered && outputs[0].layeredSurface.IsNull();
                 const render::RenderViewResult& drawn = renderer.Views()[0];
-                const uint32 materialCount = run.scene == PolyteSceneCase::Still ? 2 : 4;
+                // 숨긴 섹션 하나의 머티리얼은 그리지 않는다.
+                const uint32 materialCount = run.scene == PolyteSceneCase::Still ? 2
+                                             : run.sectionStates                 ? 3
+                                                                                 : 4;
                 Check(drawn.polyte.candidates.Size() == (polyte ? instanceCount : 0u) &&
                           drawn.polyte.bins.Size() == (polyte ? materialCount : 0u),
                       "scene PY draws the objects the requested way");
@@ -13036,9 +13313,11 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 Check(!cardScene || PolyteSceneCardsFollow(renderer, allocator, polyte),
                       "scene PY captures the cards the requested way");
                 const render::GraphTexture textures[ExportCount] = {
-                    outputs[0].gbufferA,       outputs[0].gbufferB,       outputs[0].gbufferC,
-                    outputs[0].sceneColor,     outputs[0].velocity,       outputs[0].customDepth,
-                    outputs[0].editorHitProxy, outputs[0].editorSelection};
+                    outputs[0].gbufferA,       outputs[0].gbufferB,
+                    outputs[0].gbufferC,       outputs[0].sceneColor,
+                    outputs[0].velocity,       outputs[0].customDepth,
+                    outputs[0].editorHitProxy, outputs[0].editorHitProxySection,
+                    outputs[0].editorSelection};
                 for (uint32 index = 0; ok && index < exportCount; ++index) {
                     auto handle = graph.ExportTexture(textures[index]);
                     ok = handle.IsOk();
@@ -13076,7 +13355,9 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                                               images.customStencil) &&
                      ReadExported(device, handles, exported[SurfaceExports + 1], pixels * 4,
                                   images.hitProxy) &&
-                     ReadExported(device, handles, exported[SurfaceExports + 2], pixels,
+                     ReadExported(device, handles, exported[SurfaceExports + 2], pixels * 4,
+                                  images.hitProxySection) &&
+                     ReadExported(device, handles, exported[SurfaceExports + 3], pixels,
                                   images.selection);
             }
 
@@ -13139,7 +13420,7 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
         } else if (drawn) {
             CheckPolyteScene(polyte, ordinary, run, &Check);
             if (run.scene == PolyteSceneCase::Editor) {
-                CheckPolyteSceneEditor(polyte, ordinary, &Check);
+                CheckPolyteSceneEditor(polyte, ordinary, run, &Check);
             } else if (run.scene == PolyteSceneCase::Cards) {
                 CheckPolyteSceneCards(polyte, ordinary, &Check);
             }
@@ -30453,14 +30734,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             }
 
             // 장면 PK(편집 picking·선택 외곽선 — 49.6·49.8절 SP-RN2a·b·c): 선택·반투명 허용 끔·
-            // 선택 없음·선형 출력 run.
+            // 선택 없음·선형 출력·섹션(49.10절 SP-RN2d) run.
             if (meshes && testContent) {
                 EditorPickSceneReadback pickRuns[] = {
                     EditorPickSceneReadback(allocator), EditorPickSceneReadback(allocator),
-                    EditorPickSceneReadback(allocator), EditorPickSceneReadback(allocator)};
+                    EditorPickSceneReadback(allocator), EditorPickSceneReadback(allocator),
+                    EditorPickSceneReadback(allocator)};
                 const EditorPickSceneMode pickModes[] = {
                     EditorPickSceneMode::Selected, EditorPickSceneMode::NoTranslucent,
-                    EditorPickSceneMode::NoSelection, EditorPickSceneMode::LinearDisplay};
+                    EditorPickSceneMode::NoSelection, EditorPickSceneMode::LinearDisplay,
+                    EditorPickSceneMode::Sections};
                 static_assert(sizeof(pickRuns) / sizeof(pickRuns[0]) ==
                               sizeof(pickModes) / sizeof(pickModes[0]));
                 for (usize index = 0; index < sizeof(pickModes) / sizeof(pickModes[0]); ++index) {
@@ -30470,7 +30753,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                        pickModes[index], removals, pickRuns[index]);
                 }
 
-                CheckEditorPickScene(pickRuns[0], pickRuns[1], pickRuns[2], pickRuns[3], allocator);
+                CheckEditorPickScene(pickRuns[0], pickRuns[1], pickRuns[2], pickRuns[3],
+                                     pickRuns[4], allocator);
             }
 
             // 장면 Y(볼륨 안개 — 40.5b절 VF2): 그림자 밖 열·그림자 속 열·끈 run·투명 판·구름

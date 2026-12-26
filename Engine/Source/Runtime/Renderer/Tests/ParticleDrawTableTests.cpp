@@ -90,7 +90,8 @@ struct Bench {
     }
 
     // 살아 있는 모든 행의 pass 묶음이다.
-    Array<render::InstanceBatch> Batches(render::MeshPass pass) noexcept {
+    Array<render::InstanceBatch> Batches(render::MeshPass pass,
+                                         uint32 skippedSectionStates = 0) noexcept {
         Array<uint32> rows(allocator);
         for (uint32 row = 0; row < scene.RowCount(); ++row) {
             if (scene.IsRowAlive(row)) {
@@ -101,7 +102,8 @@ struct Bench {
         Array<uint32> indices(allocator);
         Array<render::InstanceBatch> batches(allocator);
         (void)render::AppendInstanceBatches(scene, gpu, rows.View(), pass, 1024, allocator, indices,
-                                            batches, false, nullptr, 0, nullptr, 0, &table);
+                                            batches, false, nullptr, 0, nullptr, 0, &table,
+                                            skippedSectionStates);
         return batches;
     }
 
@@ -173,9 +175,9 @@ TEST(ParticleDrawTable_ObjectsAreSceneRows) {
     Bench bench;
     render::RenderInstanceDesc withSection = ParticleObject();
     withSection.sectionMaterials = renderer_test::DrawSectionMaterials;
-    const uint32 hiddenSections[] = {0};
+    const uint8 sectionStates[] = {render::RenderSectionHidden};
     render::RenderInstanceDesc withHiddenSection = ParticleObject();
-    withHiddenSection.hiddenSections = hiddenSections;
+    withHiddenSection.sectionStates = sectionStates;
     render::RenderInstanceDesc badBounds = ParticleObject();
     badBounds.localBounds.extent.x = platform::PlatformMath::QuietNaN<double>();
     const RenderInstanceAdd adds[] = {{Instance(0), ParticleObject()},
@@ -234,6 +236,29 @@ TEST(ParticleDrawTable_BatchesFollowTheFrame) {
     ++bench.frame;
     REQUIRE(bench.Build(RenderParticleFrame{}));
     CHECK(bench.Batches(render::MeshPass::BasePass).IsEmpty());
+    CHECK(bench.table.ContractViolations() == 0);
+}
+
+// 입자는 섹션 상태가 없다: 외곽선을 끈 섹션을 거르는 편집 pass(49.10절)에서도 모두 그리고, 집기는
+// 섹션 없음으로 읽는다. 물체 둘의 그리기 번호가 섹션 번호로 쓰이지 않는다.
+TEST(ParticleDrawTable_EditorPassesHaveNoSections) {
+    Bench bench;
+    const RenderInstanceAdd adds[] = {{Instance(0), ParticleObject()},
+                                      {Instance(1), ParticleObject()}};
+    REQUIRE(bench.AddObjects(adds));
+    const float values[3] = {0.0f, 0.0f, 0.0f};
+    RenderParticleBatch batches[2] = {PositionBatch(1), PositionBatch(1)};
+    batches[1].object = Instance(1);
+    RenderParticleFrame frame;
+    frame.values = values;
+    frame.batches = batches;
+    REQUIRE(bench.Build(frame));
+    bench.table.BeginView(ParticleSortView{});
+    const Array<render::InstanceBatch> drawn =
+        bench.Batches(render::MeshPass::HitProxy, render::RenderSectionNotOutlined);
+    REQUIRE(drawn.Size() == 2);
+    CHECK(drawn[0].particleDraw == 0 && drawn[1].particleDraw == 1);
+    CHECK(drawn[0].section == render::NoBatchSection && drawn[1].section == render::NoBatchSection);
     CHECK(bench.table.ContractViolations() == 0);
 }
 

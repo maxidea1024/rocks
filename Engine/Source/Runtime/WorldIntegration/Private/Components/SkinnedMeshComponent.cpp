@@ -177,6 +177,58 @@ Result<void> ReadSkinnedRenderData(const SkeletalMesh& mesh, const Package* pack
     return Result<void>::Success();
 }
 
+// 빈 메시(본도 렌더 LOD도 없음 — MeshAnimationAssets 6.7.2절)인지다. 막 만든 메시는 스켈레톤도
+// 없으므로 스켈레톤에 묶지 않고 읽는다.
+bool IsEmptySkinnedMesh(const SkeletalMesh& mesh) noexcept {
+    return mesh.bones.bones.IsEmpty() && mesh.renderData.lods.IsEmpty();
+}
+
+// 스켈레톤 없이 읽는 값(bounds·최소 LOD·머티리얼 슬롯)이다.
+Result<void> ReadSkinnedMeshValues(const SkeletalMesh& mesh, ObjectRegistry* registry,
+                                   SkinnedMeshShared& out) noexcept {
+    const MeshBounds bounds = SkeletalMeshExtendedBounds(mesh);
+    out.bounds.origin = (bounds.box.min + bounds.box.max) * 0.5;
+    out.bounds.boxExtent = (bounds.box.max - bounds.box.min) * 0.5;
+    out.bounds.sphereRadius = bounds.sphereRadius;
+    out.meshMinLod = mesh.minLod.defaultValue;
+    out.materialSlotCount = mesh.materialSlots.Size();
+    return ReadSkinnedSlotMaterials(registry, mesh, out);
+}
+
+// 읽기의 끝이다: per-poly 충돌 원천(PhysicsModule 9.9.1절 — 렌더 몫을 읽은 뒤, Release에서도),
+// 슬롯 물리 재질, 세대 번호, 이름 pool, 스켈레톤 id.
+Result<void> FinishSkinnedMeshShared(const SkeletalMesh& mesh, AssetId skeleton,
+                                     const Package* package, ObjectRegistry* registry,
+                                     SkinnedMeshShared& out) noexcept {
+    if (auto perPoly = ReadSkinnedPerPolySource(mesh, package, out); !perPoly) {
+        return perPoly;
+    }
+
+    if (auto slots = ReadSkinnedSlotBodyMaterials(registry, mesh, out); !slots) {
+        return slots;
+    }
+
+    out.generation = platform::AtomicFetchAdd(&skinnedMeshSharedGenerations, uint64{1}) + 1;
+    out.names = registry != nullptr ? registry->Names() : nullptr;
+    out.skeleton = skeleton;
+    return Result<void>::Success();
+}
+
+// curve에 morph 표시가 있고 out에 없으면 이름을 더한다.
+Result<void> AddMorphCurve(const SkeletonCurveInfo& curve, Array<Name>& out) noexcept {
+    if (!curve.isMorphTarget) {
+        return Result<void>::Success();
+    }
+
+    for (const Name known : out) {
+        if (known == curve.name) {
+            return Result<void>::Success();
+        }
+    }
+
+    return out.TryPushBack(curve.name);
+}
+
 } // namespace
 
 Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& skeleton,
@@ -243,22 +295,20 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
                      static_cast<uint64>(warning.related));
     }
 
-    const MeshBounds bounds = SkeletalMeshExtendedBounds(mesh);
-    out.bounds.origin = (bounds.box.min + bounds.box.max) * 0.5;
-    out.bounds.boxExtent = (bounds.box.max - bounds.box.min) * 0.5;
-    out.bounds.sphereRadius = bounds.sphereRadius;
-    out.meshMinLod = mesh.minLod.defaultValue;
-    out.materialSlotCount = mesh.materialSlots.Size();
-    if (auto slots = ReadSkinnedSlotMaterials(registry, mesh, out); !slots) {
-        return slots;
+    if (auto values = ReadSkinnedMeshValues(mesh, registry, out); !values) {
+        return values;
     }
-    // morph 커브: 스켈레톤 커브 정보의 isMorphTarget(메시 커브 정보는 Rocks 메시에 없다 —
-    // 38.5절).
+
+    // morph 커브: 스켈레톤과 메시의 커브 정보에서 isMorphTarget인 것을 합친다(38.5절).
     for (const SkeletonCurveInfo& curve : skeleton.curves) {
-        if (curve.isMorphTarget) {
-            if (auto added = out.morphCurves.TryPushBack(curve.name); !added) {
-                return added;
-            }
+        if (auto added = AddMorphCurve(curve, out.morphCurves); !added) {
+            return added;
+        }
+    }
+
+    for (const SkeletonCurveInfo& curve : mesh.curves) {
+        if (auto added = AddMorphCurve(curve, out.morphCurves); !added) {
+            return added;
         }
     }
 
@@ -281,26 +331,31 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
         return cloth;
     }
 
-    // per-poly 충돌 원천(PhysicsModule 9.9.1절 — 렌더 몫을 읽은 뒤, Release에서도)이다.
-    if (auto perPoly = ReadSkinnedPerPolySource(mesh, package, out); !perPoly) {
-        return perPoly;
-    }
-
-    if (auto slots = ReadSkinnedSlotBodyMaterials(registry, mesh, out); !slots) {
-        return slots;
-    }
-
-    out.generation = platform::AtomicFetchAdd(&skinnedMeshSharedGenerations, uint64{1}) + 1;
-    out.names = registry != nullptr ? registry->Names() : nullptr;
-    out.skeleton = skeleton.Id();
-    return Result<void>::Success();
+    return FinishSkinnedMeshShared(mesh, skeleton.Id(), package, registry, out);
 }
 
 namespace {
 
+// 객체의 outermost Package다(렌더 몫 bulk를 읽는다 — 33.5절, 이미 상주). 풀지 못하면 null이다.
+const Package* OutermostPackage(ObjectRegistry& registry, ObjectHandle object) noexcept {
+    const auto access = registry.OwnerAccess();
+    auto outermost = registry.GetOutermost(access, object);
+    if (!outermost) {
+        return nullptr;
+    }
+
+    auto package = registry.Resolve<Package>(access, outermost.Value());
+    if (!package) {
+        return nullptr;
+    }
+
+    auto value = package.Value().Get();
+    return value ? value.Value() : nullptr;
+}
+
 // 로드 통지에서 공유 사본을 읽는다(에셋 범위 안 — 33.4절). 오류: 메시가 SkeletalMesh가 아님
-// (TypeMismatch), 스켈레톤·패키지 열기 오류, 읽기 오류. 공유 값 넣기 실패는 Warning 뒤 읽은
-// 사본을 돌려준다.
+// (TypeMismatch), 스켈레톤 열기 오류, 읽기 오류. 빈 메시는 본 없는 사본으로 성공한다. 공유 값 넣기
+// 실패는 Warning 뒤 읽은 사본을 돌려준다.
 Result<SharedPtr<const SkinnedMeshShared>>
 ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
     using ReadResult = Result<SharedPtr<const SkinnedMeshShared>>;
@@ -325,6 +380,21 @@ ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
             return;
         }
 
+        // 패키지를 풀지 못하면 null로 넘겨 렌더 몫만 비운다(pose 몫은 남는다 —
+        // ReadSkinnedMeshShared가 Warning).
+        const Package* package = OutermostPackage(registry, object);
+        if (IsEmptySkinnedMesh(*meshValue.Value())) {
+            // 본이 없으므로 physics asset도 읽지 않는다(body가 붙을 뼈가 없다).
+            Result<void> read = ReadSkinnedMeshValues(*meshValue.Value(), &registry, *made.Value());
+            if (read) {
+                read = FinishSkinnedMeshShared(*meshValue.Value(), AssetId{}, package, &registry,
+                                               *made.Value());
+            }
+
+            error = read ? ErrorCode::None : read.Error();
+            return;
+        }
+
         auto skeleton = registry.Resolve<Skeleton>(access, meshValue.Value()->skeleton.Handle());
         if (!skeleton) {
             error = skeleton.Error();
@@ -337,19 +407,8 @@ ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
             return;
         }
 
-        // 렌더 몫 bulk를 읽을 outermost Package다(33.5절 — 이미 상주). 풀지 못하면 null로 넘겨
-        // 렌더 몫만 비운다(pose 몫은 남는다 — ReadSkinnedMeshShared가 Warning).
-        const Package* packagePointer = nullptr;
-        if (auto outermost = registry.GetOutermost(access, object)) {
-            if (auto package = registry.Resolve<Package>(access, outermost.Value())) {
-                if (auto packageValue = package.Value().Get()) {
-                    packagePointer = packageValue.Value();
-                }
-            }
-        }
-
-        if (auto read = ReadSkinnedMeshShared(*meshValue.Value(), *skeletonValue.Value(),
-                                              packagePointer, &registry, *made.Value());
+        if (auto read = ReadSkinnedMeshShared(*meshValue.Value(), *skeletonValue.Value(), package,
+                                              &registry, *made.Value());
             !read) {
             error = read.Error();
             return;

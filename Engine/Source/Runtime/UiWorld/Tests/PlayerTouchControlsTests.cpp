@@ -1,5 +1,6 @@
 #include "../../InputActions/Tests/InputAssetScene.h"
 #include "IdleViewportHost.h"
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
@@ -352,7 +353,11 @@ TEST(UiWorld_TouchControlsRepressInOneFrame) {
 // 보이는 조건: 터치 화면도 설정도 없으면 띄우지 않고 읽지도 않는다. 설정을 켜면 띄우고, 끄면 떼면서
 // 놓고 에셋도 놓는다. 마우스를 터치로 쓰는 중이면 띄우고 마우스로 누를 수 있다.
 TEST(UiWorld_TouchControlsShowConditions) {
-#if !ROCKS_PLATFORM_ANDROID && !ROCKS_PLATFORM_IOS
+    // 터치 기기에서는 늘 띄우므로 볼 것이 없다.
+    if (ROCKS_PLATFORM_ANDROID || ROCKS_PLATFORM_IOS) {
+        return;
+    }
+
     TouchBench bench;
     REQUIRE(bench.Start(false) && bench.Settle());
     CHECK(!bench.HasControls() && bench.scene.Leases(TouchDefaultLow) == 0);
@@ -375,7 +380,6 @@ TEST(UiWorld_TouchControlsShowConditions) {
     CHECK(bench.South() && bench.state.TouchCount() == 0);
     REQUIRE(bench.Frame({input::InputEvent::MouseUp(input::MouseButton::Left)}));
     CHECK(!bench.South());
-#endif
 }
 
 // 교체: 새 에셋을 읽는 동안 앞 컨트롤이 그대로 듣고, 준비되면 놓으면서 바뀐다. 빈 id는 끄고

@@ -88,7 +88,7 @@ struct VoxelizeSection {
 };
 
 // 장면 행 하나를 마지막으로 voxel화 대상에 넣은 값이다(36.5절 VC2b — 이동·삭제·재질 변경 때 옛
-// 상자를 dirty로 둔다). 행의 DirtyFrame이 올라도 이 값이 같으면(직전 이동의 이전 변환 맞춤 등) 다시
+// 상자를 dirty로 둔다). 행이 다시 올라가도 이 값이 같으면(직전 이동의 이전 변환 맞춤 등) 다시
 // 만들지 않는다.
 struct VoxelRowState {
     VoxelBounds bounds;
@@ -102,19 +102,15 @@ struct VoxelRowState {
     bool tracked = false;
     // 동적 층 행인가(RenderInstanceMovable — 36.6c절 BW5c)다.
     bool movable = false;
-
-    // voxel로 만든 모양이 같은가다. bounds는 나머지에서 나오므로 견주지 않는다.
-    bool HasSameVoxels(const VoxelRowState& other) const noexcept {
-        return tracked == other.tracked && movable == other.movable &&
-               localToWorld == other.localToWorld && mesh == other.mesh &&
-               sectionKey == other.sectionKey && vertexFrame == other.vertexFrame;
-    }
 };
 
 // 장면 행의 지금 값이다. voxel로 만들지 않는 행이면 기본값(tracked가 거짓)이다.
 ROCKS_RENDERER_API VoxelRowState MakeVoxelRowState(const RenderScene& scene,
                                                    const RenderMeshTable& meshes,
                                                    uint32 row) noexcept;
+
+// 두 값의 voxel이 같은가다(경계는 변환과 메시를 따르므로 견주지 않는다).
+ROCKS_RENDERER_API bool SameVoxelRow(const VoxelRowState& a, const VoxelRowState& b) noexcept;
 
 // VoxelConeTracing을 요청한 view 하나의 렌더러 상태다(36.5절 VC2b — RendererGpu가 장면마다 둔다).
 // atlas·페이지 표는 export handle이다(다음 프레임에 import해 이어 쓴다).

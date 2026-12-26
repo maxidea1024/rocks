@@ -133,6 +133,18 @@ static_assert((RenderInstanceEditorOutlineMask &
                 RenderInstanceDrawBackFaces)) == 0,
               "The selection outline number must not share bits with the instance flags");
 
+// 인스턴스 섹션 하나의 상태 bit다(Renderer 49.10절 SP-RN2d — 메시 편집기의 섹션 격리·강조).
+// 섹션마다 byte 하나로 주고, 상태가 없으면 목록을 비운다.
+enum RenderSectionStateFlag : uint8 {
+    // 이 섹션을 어떤 pass도 그리지 않는다(그림자·hit proxy 포함 — UE SectionIndexPreview·
+    // MaterialIndexPreview가 거르는 섹션).
+    RenderSectionHidden = 1u << 0,
+    // 선택 외곽선에서 뺀다(UE SelectedEditorSection·SelectedEditorMaterial이 아닌 섹션). 고르기는
+    // 그대로 된다.
+    RenderSectionNotOutlined = 1u << 1
+};
+inline constexpr uint8 RenderSectionStateMask = RenderSectionHidden | RenderSectionNotOutlined;
+
 struct RenderInstanceDesc {
     RenderInstanceKind kind = RenderInstanceKind::StaticMesh;
     // Particles는 비운다.
@@ -177,9 +189,10 @@ struct RenderInstanceDesc {
     // 않는다). 수가 메시 section 수와 같아야 한다(다르면 계약 위반 — 그 추가를 거부). null은
     // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명). Particles는 비운다.
     Span<const RenderMaterialId> sectionMaterials;
-    // 그리지 않는 section의 번호다(RenderSectionVisibilityUpdate로 끈 것과 같다). 장면이 복사한다.
-    // Particles는 비운다.
-    Span<const uint32> hiddenSections;
+    // section 순 상태(RenderSectionStateFlag bit)다. 비면 상태 없음이고, 아니면 수가 메시 section
+    // 수와 같아야 한다(다르거나 모르는 bit면 계약 위반 — 그 추가를 거부). 추가와 함께 주면 첫
+    // 프레임부터 숨은 섹션이 비치지 않는다. 장면이 복사한다(packet arena 수명).
+    Span<const uint8> sectionStates;
 };
 
 struct RenderMeshAdd {
@@ -220,19 +233,16 @@ struct RenderInstanceBoundsUpdate {
     RenderLocalBounds localBounds;
 };
 
-// 인스턴스 section 하나의 그리기를 끄고 켠다(Docs/Design/DynamicMesh 4.4절). 끈 section은 모든
-// pass에서 빠진다(그림자·선택 포함). 미리 구운 거리장은 메시에 하나라 나누지 못한다. 거리장이 있는
-// 메시는 다른 불투명 section이 보이는 동안 거리장 그림자와 AO에 끈 section도 남는다. 처음 상태는
-// RenderInstanceDesc::hiddenSections가 정한다.
-struct RenderSectionVisibilityUpdate {
-    RenderInstanceId instance;
-    uint32 section = 0;
-    bool visible = true;
-};
-
 struct RenderInstanceFlagsUpdate {
     RenderInstanceId id;
     uint32 flags = 0;
+};
+
+// 섹션 상태 갱신이다(Renderer 49.10절 SP-RN2d). states 규칙은 RenderInstanceDesc::sectionStates와
+// 같고(비면 상태를 지운다), 어기면 그 갱신만 버린다(Error).
+struct RenderInstanceSectionStates {
+    RenderInstanceId id;
+    Span<const uint8> states;
 };
 
 struct SceneChangeList {
@@ -267,13 +277,13 @@ struct SceneChangeList {
     // 변환과 같은 단계에 적용한다(추가 뒤).
     Span<const RenderInstanceBoundsUpdate> boundsUpdates;
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
+    // 섹션 상태(49.10절 SP-RN2d — 플래그 갱신 다음, 머티리얼 배정 앞에 적용)다.
+    Span<const RenderInstanceSectionStates> sectionStateUpdates;
     // skinned 인스턴스 pose(38.5a절 RS12a — 인스턴스 추가·변환 뒤에 적용)다.
     Span<const RenderSkinPose> skinPoses;
     // skinned 인스턴스 천 결과(38.5e절 RS12e — pose 다음에 적용)다.
     Span<const RenderClothUpdate> clothUpdates;
     Span<const RenderMaterialAssignment> materialAssignments;
-    // 머티리얼 배정 다음에 적용한다.
-    Span<const RenderSectionVisibilityUpdate> sectionVisibility;
     Span<const RenderMeshId> meshRemoves;
     // 라이트맵 atlas 제거다(인스턴스 제거 뒤).
     Span<const RenderLightmapAtlasId> lightmapAtlasRemoves;
@@ -370,8 +380,8 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.materialReplaces.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
         !changes.meshAdds.IsEmpty() || !changes.removes.IsEmpty() || !changes.adds.IsEmpty() ||
         !changes.transforms.IsEmpty() || !changes.boundsUpdates.IsEmpty() ||
-        !changes.flagUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
-        !changes.materialAssignments.IsEmpty() || !changes.sectionVisibility.IsEmpty() ||
+        !changes.flagUpdates.IsEmpty() || !changes.sectionStateUpdates.IsEmpty() ||
+        !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
         !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
         !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
         !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||

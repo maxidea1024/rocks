@@ -224,8 +224,15 @@ Result<void> PolyteSectionTable::WriteStates(const RenderScene& scene,
         }
     }
 
+    // 숨긴 섹션은 그리기 항목이 없다. Polyte는 cluster를 메시 전체로 그리므로 표의 bit로 뺀다.
+    const Span<const RenderScene::SectionState> sectionStates = scene.SectionStates(sceneRow);
     for (uint32 section = 0; section < row.count; ++section) {
         const uint32 element = row.first + section;
+        const RenderScene::SectionState& state = sectionStates[section];
+        scratch_[section] |= state.IsDrawn() ? 0u : polyte_layout::PolyteSectionHidden;
+        scratch_[section] |= (state.flags & RenderSectionNotOutlined) != 0
+                                 ? polyte_layout::PolyteSectionNotOutlined
+                                 : 0u;
         scratch_[section] |= bins_[element] << polyte_layout::PolyteSectionBinShift;
         if (states_[element] == scratch_[section]) {
             continue;

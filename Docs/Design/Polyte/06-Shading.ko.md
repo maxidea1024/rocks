@@ -111,13 +111,15 @@ UE는 GBuffer를 쓰지 않는 픽셀의 압축 상태를 되살리는 FastTileC
 | 양면 머티리얼 | 뒷면을 버리지 않는 bit |
 | 화소 애니메이션 머티리얼 | velocity에 표시를 쓰는 bit |
 | 머티리얼 없음 | 기본 머티리얼의 셰이딩 bin |
-| 편집기 섹션 강조·격리 | 강조는 셰이딩 플래그, 격리는 나머지를 숨김 |
+| 편집기 섹션 강조·격리(Renderer 49.10절) | 격리는 나머지를 숨긴다. 강조는 외곽선이고, 강조하지 않는 섹션에 `PolyteSectionNotOutlined`를 켜 선택 깊이에서 뺀다 |
 
 표는 `PolyteSectionTable`(typed uint 버퍼, 줄마다 원소 하나 — raw 버퍼는 Vulkan 셰이더마다 넷까지라 아낀다)이고 PY6이 bit 셋, 양면과 숨김과 화소 애니메이션을 넣는다. 위 16비트는 PY7의 셰이딩 bin이고(6.2.1절), 래스터 bin은 같은 번호를 쓴다(PYD32). 줄의 시작은 GPU Scene 항목 `WorldOffset`의 w에 정수값 float로 둔다. 상한은 1,600만 줄이다. 줄을 갖는 것은 메시에 Polyte 데이터가 있는 정적 메시 행뿐이고 `ElementRangeAllocator`로 나눈다. 인스턴스 플래그나 머티리얼 때문에 지금 대체 메시로 그리는 행도 줄을 가진다. 그래서 줄의 자리는 인스턴스가 사는 동안 바뀌지 않는다. 표가 넘치면 그 행은 대체 메시로 그리고 Warning을 한 번 낸다.
 
 장면마다 표가 하나이고 `RendererPolyte`가 가진다. `RenderScene`은 그리기 항목을 다시 만들거나 지운 행을 `ChangedSectionRows()`에 모은다. 렌더러가 GPU Scene 갱신 앞에서 표를 갱신하고 목록을 비운다. 갱신이 실패하면 목록이 남아 다음 프레임에 다시 한다. 줄의 값은 보통 메시의 그리기 항목에서 얻는다: base pass 항목이 컬하지 않으면 양면이고, velocity 항목이 머티리얼을 가지면 화소 애니메이션이다. 두 경로가 같은 판정에서 나오므로 어긋날 수 없다.
 
 PY8 전에는 머티리얼 셰이더로 깊이나 velocity를 그려야 하는 섹션(Masked, WPO, pixel depth offset, temporal 반응성, motion vector offset)이 하나라도 있는 행은 대체 메시로 그린다(PYD23). PY8부터는 섹션 상태의 `PolyteSectionMaterialRaster` bit(보통 메시의 머티리얼 depth 항목이 있는 섹션)가 머티리얼 래스터(5.7절)로 보내고, 그 pass의 셰이더가 없는 머티리얼만 대체 메시로 간다. velocity만 머티리얼이 정하는 섹션은 고정 기능으로 래스터한다.
+
+숨김과 외곽선 bit는 `RenderScene::SectionStates`에서 온다. 숨긴 섹션은 보통 메시의 그리기 항목이 없지만 cluster는 메시 전체에서 고르므로, 표의 `PolyteSectionHidden`이 있어야 빠진다. 외곽선 bit만 바뀐 행도 `ChangedSectionRows()`에 넣는다(그리기 항목과 그림자 캐시는 그대로다).
 
 상태가 바뀌면 그 프리미티브의 줄만 다시 올린다. 메시 데이터와 cluster는 바뀌지 않는다. 대체 메시로 그릴 때와 Polyte로 그릴 때 같은 상태가 같은 결과를 내는 것을 시험한다.
 

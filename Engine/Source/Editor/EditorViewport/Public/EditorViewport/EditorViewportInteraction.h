@@ -68,7 +68,7 @@ public:
     }
 
     // 단추 누름이다(다른 단추가 눌려 있지 않을 때만 온다 — pointer.button이 왼쪽·오른쪽·가운데).
-    // 받으면 참이고, 그 단추를 뗄 때까지 다른 단추는 아무 데도 가지 않는다.
+    // 받으면 참이고, 그 단추를 뗄 때까지 다른 단추는 OnOtherButtonDown으로만 알린다.
     virtual bool OnPress(const EditorViewportPointer& pointer) noexcept = 0;
     // 받은 누름의 끌기다.
     virtual void OnDrag(const EditorViewportPointer& pointer) noexcept = 0;
@@ -77,6 +77,11 @@ public:
     // 받은 누름이 뗌 없이 끝났다(capture·초점을 잃음 — 지금 값으로 끝낸다). OnPress 안에서 초점을
     // 옮기면 OnPress가 끝나기 전에 불린다.
     virtual void OnPressLost() noexcept = 0;
+    // 받은 누름 중에 다른 단추가 눌렸다. 그 단추는 카메라도 모르고, 받은 누름은 그대로 이어진다.
+    // 기본은 아무 일도 없다.
+    virtual void OnOtherButtonDown(EditorViewportButton button) noexcept {
+        (void)button;
+    }
     // 단추 없이 움직인 자리다. 빈 값이면 포인터가 viewport를 떠났다.
     virtual void OnHover(const Optional<EditorViewportPointer>& pointer) noexcept = 0;
     // 클릭이다(42.9절 2). OnPress가 받은 누름은 클릭이 아니다. 기본은 아무 일도 없다.

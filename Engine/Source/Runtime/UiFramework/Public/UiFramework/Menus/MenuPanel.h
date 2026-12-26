@@ -62,7 +62,8 @@ public:
     MenuRow* OpenSubMenu() const noexcept;
     // 열린 하위 메뉴를 next로 바꾼다(null이면 닫기만). 대기 중인 바꾸기는 취소한다.
     void SwitchSubMenu(MenuRow* next) noexcept;
-    // 첫 사용 가능 항목에 키보드 초점(Navigation)을 둔다. 항목이 없으면 false다.
+    // 첫 사용 가능 항목에 키보드 초점(Navigation)을 둔다. 항목이 없으면 위젯 줄(AddWidget)의 첫
+    // 초점 요소에 둔다. 둘 다 없으면 false다.
     bool FocusFirstItem(uint32 user) noexcept;
 
     // 패널 자체도 초점을 받는다 — 마우스로 연 메뉴는 패널에 초점을 두어 첫 방향키가 첫 항목으로

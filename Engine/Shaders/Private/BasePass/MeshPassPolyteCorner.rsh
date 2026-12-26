@@ -23,6 +23,9 @@ struct MeshPassPolyteCorner {
     // 이 bin의 것이 아니거나 숨긴 삼각형이면 거짓이고, 나머지 값은 0이다.
     bool visible;
     uint row;
+    // 삼각형의 섹션 번호와 그 상태(PolyteSections)다.
+    uint section;
+    uint state;
     // 삼각형의 번호(PolyteSurfaceCode)와 버리는 쪽(PolyteCullSideOf)이다.
     uint2 surface;
     VertexInputAttributes input;
@@ -55,12 +58,15 @@ MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
     const uint index = vertexId / 3u;
     MeshPassPolyteCorner result = (MeshPassPolyteCorner)0;
     if (index < cluster.triangleCount) {
-        const uint state = MeshPassPolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, index));
+        const uint section = LoadPolyteSection(polytePages, cluster, index);
+        const uint state = MeshPassPolyteSectionState(draw.row, section);
         if (IsMeshPassPolyteSection(state, bin)) {
             const bool flipped =
                 (GpuSceneInstanceFlags(draw.row) & GpuSceneInstanceFlagNegativeDeterminant) != 0u;
             result.visible = true;
             result.row = draw.row;
+            result.section = section;
+            result.state = state;
             result.surface =
                 uint2(PolyteSurfaceCode(visible, index), PolyteCullSideOf(state, draw.flags, flipped));
             result.input = LoadMeshPassPolyteAttributes(draw.place, cluster, index).corners[vertexId % 3u];

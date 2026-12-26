@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ClothBrushStep.h"
+
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -51,6 +53,12 @@ public:
     void Sync() noexcept;
     // 바깥 변경을 받고 행을 지금 값에 맞춘다. 보이는 동안 프레임마다 불린다(시험은 직접 부른다).
     void Refresh() noexcept;
+
+    // 브러시를 한 걸음 바꿀 수 있는가다(고칠 설정이 있고 사용자 층에 쓸 수 있다).
+    bool CanStepBrush() const noexcept;
+    // 브러시를 한 걸음 바꾼다(viewport 단축키). 실행 취소는 이 칸의 설정 기록에 남는다. 실패하면
+    // Warning을 남긴다.
+    void StepBrush(ClothBrushStep step) noexcept;
 
     // 안쪽 요소다(시험·self-test, 안내 글이면 null).
     InspectorView* Details() const noexcept {

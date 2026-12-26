@@ -87,6 +87,15 @@ public:
         return *allocator_;
     }
 
+    // other의 요소와 속성을 모두 복사한다. 속성의 번호도 같다. other는 자기 자신이어도 된다.
+    //
+    // 사용 예(빌려 읽은 원본을 고쳐 쓸 때):
+    //   MeshSource edited(allocator);
+    //   if (auto copied = edited.CopyFrom(*spec.source); !copied) { return copied; }
+    //
+    // 오류: 할당 실패는 allocator 오류다(이 객체는 그대로다).
+    Result<void> CopyFrom(const MeshSource& other) noexcept;
+
     // element 요소의 수다. Invalid는 0이다.
     uint32 Count(MeshElement element) const noexcept;
 

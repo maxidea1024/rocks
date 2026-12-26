@@ -83,7 +83,7 @@ UI가 만든 `SceneMesh`(UiToolkit 53.11.7절 UH6e2)를 넓힌다. 만든 뒤에
 - 장면이 판 번호를 자기가 보낸 것과 견준다(DMD33). 컴포넌트는 메시만 바꾸고 장면에 따로 알리지 않는다.
 - 연결(`RenderSceneConnection`)은 프레임을 만들 때 바뀐 정점만 `RenderLane::UpdateBuffer`로 올린다. 놓친 판이 있으면 정점 전체를 올린다. 명령은 순서대로 처리되므로 그 프레임의 그리기는 새 정점을 본다. 올리지 못하면 Warning을 한 번 남기고 다음 프레임에 다시 한다.
 - 정점이 바뀌면 경계도 바뀐다. `RenderInstanceBoundsUpdate`를 입자 행 말고 정점이 바뀌는 메시(`RenderMeshDesc::hasDynamicVertices`)의 행도 받는다. 경계가 같아도 보낸다. 그림자 캐시, voxel 간접광(SVOTI), Realtime이 꺼진 에디터 뷰포트가 이 명령으로 다시 그린다. 정점을 올리지 못한 프레임에는 보내지 않고, 다시 올린 프레임에 보낸다. 먼저 보내면 옛 정점으로 다시 그린 뒤 새 정점은 아무도 모른다. 장면에 더할 때 이미 갱신한 메시면 추가와 경계를 한 packet에 싣는다.
-- 구간 보이기는 새 명령 `RenderSectionVisibilityUpdate`(인스턴스, 구간, 보이기)로 보낸다. 렌더러는 숨긴 구간의 그리기 항목을 만들지 않는다. 그림자, custom depth, 선택 화면에서도 빠진다. 거리장이 있는 메시는 예외다. 구운 거리장은 메시에 하나라, 다른 불투명 구간이 보이는 동안 거리장 그림자와 AO에는 숨긴 구간도 남는다. 새 인스턴스는 숨긴 구간의 번호를 추가에 싣는다(`RenderInstanceDesc::hiddenSections`). 그래서 그리지 않는 구간의 머티리얼이 없다는 경고가 나오지 않는다. Polyte 메시에 숨긴 구간이 있으면 대체 메시로 그린다.
+- 구간 보이기는 메시 에디터의 섹션 숨기기와 같은 섹션 상태([렌더러 49.10절](../Renderer/49-EditorPickingOutlineDesign.ko.md))로 보낸다. 새 인스턴스는 추가에(`RenderInstanceDesc::sectionStates`), 그 뒤의 변경은 `sectionStateUpdates`에 싣는다. 에디터가 정한 섹션 값이 있으면 둘 가운데 하나라도 숨긴 구간을 숨긴다. 렌더러는 숨긴 구간의 그리기 항목을 만들지 않는다. 그림자, custom depth, 선택 화면에서도 빠진다. 거리장이 있는 메시는 예외다. 구운 거리장은 메시에 하나라, 다른 불투명 구간이 보이는 동안 거리장 그림자와 AO에는 숨긴 구간도 남는다. 그리지 않는 구간의 머티리얼이 없다는 경고도 나오지 않는다.
 - 거부된 packet의 경계와 보이기는 다음 packet에 다시 싣는다.
 - 거리장, Radia 카드, Polyte가 있는 메시와 skinned 메시는 `hasDynamicVertices`일 수 없다. 미리 구운 모양이 정점과 어긋나기 때문이다.
 - 정점 이동의 velocity는 쓰지 않는다(UE와 같다). 빠르게 출렁이는 면은 시간 누적에 옅은 잔상이 생긴다. 컴포넌트의 이동은 velocity에 들어간다.

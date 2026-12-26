@@ -42,6 +42,9 @@ struct MeshLodImportInput {
     // 파일에 법선·접선이 없어 빌드가 계산해야 하는지다(새 LOD의 빌드 설정에만 쓴다).
     bool recomputeNormals = false;
     bool recomputeTangents = false;
+    // 새 원본으로 옮긴 morph target이다(CarryMorphTargets의 kept). 여기 없는 morph의 파일 기록은
+    // 지운다. 스킨 메시만 쓴다.
+    Span<const Name> keptMorphs{};
 };
 
 // mesh를 id 패키지의 저장 전 bulk로 두고 그것을 가리키는 원본 값을 out에 만든다. 패키지는 열려

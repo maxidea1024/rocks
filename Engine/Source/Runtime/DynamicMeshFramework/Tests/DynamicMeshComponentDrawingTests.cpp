@@ -259,10 +259,10 @@ TEST(DynamicMeshComponentDrawing_SecondarySections) {
     REQUIRE(bench.Frame());
     CHECK(!first->IsSectionVisible(2) && first->IsSectionVisible(0));
     // 장면은 모든 구간의 값을 싣는다.
-    REQUIRE(bench.changes->sectionVisibility.Size() == 3);
-    for (const auto& change : bench.changes->sectionVisibility) {
-        CHECK(change.visible == (change.section != 2));
-    }
+    REQUIRE(bench.changes->sectionStateUpdates.Size() == 1);
+    const Span<const uint8> states = bench.changes->sectionStateUpdates[0].states;
+    REQUIRE(states.Size() == 3);
+    CHECK(states[0] == 0 && states[1] == 0 && states[2] == render::RenderSectionHidden);
 
     // 고른 것이 바뀌었다고 알리면 다시 나눈다. 숨긴 것은 그대로다.
     selected = 1;

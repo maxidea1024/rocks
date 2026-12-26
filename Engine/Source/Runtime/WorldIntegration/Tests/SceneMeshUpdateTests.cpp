@@ -237,7 +237,7 @@ TEST(WorldIntegration_RenderSceneSendsChangedVertices) {
     // 바뀐 것이 없으면 아무것도 싣지 않는다.
     changes = scene.Build();
     REQUIRE(changes != nullptr);
-    CHECK(changes->boundsUpdates.IsEmpty() && changes->sectionVisibility.IsEmpty());
+    CHECK(changes->boundsUpdates.IsEmpty() && changes->sectionStateUpdates.IsEmpty());
     REQUIRE(Accept(scene.rig));
 
     quad.vertices[2].position = Vec3(0.0f, 50.0f, 10.0f);
@@ -297,8 +297,18 @@ TEST(WorldIntegration_RenderSceneNewInstancesGetCurrentBounds) {
     REQUIRE(Accept(scene.rig));
 }
 
-// 새 인스턴스는 꺼진 section을 추가에 싣고, 그 뒤에 바뀐 것은 section마다의 갱신으로 싣는다. 거절된
-// 갱신은 다시 실린다.
+// states에서 숨긴 섹션이 hidden의 bit와 같은가다.
+bool HasHiddenSections(Span<const uint8> states, uint32 hidden) noexcept {
+    uint32 found = 0;
+    for (usize section = 0; section < states.Size(); ++section) {
+        found |= (states[section] & render::RenderSectionHidden) != 0 ? 1u << section : 0u;
+    }
+
+    return found == hidden;
+}
+
+// 새 인스턴스는 꺼진 section을 추가에 싣고, 그 뒤에 바뀐 것은 섹션 상태 갱신으로 싣는다. 거절된
+// 갱신은 다시 실린다. 에디터의 섹션 값과 겹쳐도 서로 지우지 않는다.
 TEST(WorldIntegration_RenderSceneSendsSectionVisibility) {
     RuntimeMeshScene scene;
     REQUIRE(scene.Begin());
@@ -314,10 +324,8 @@ TEST(WorldIntegration_RenderSceneSendsSectionVisibility) {
         changes = scene.Build();
         REQUIRE(changes != nullptr);
         REQUIRE(changes->adds.Size() == 1);
-        const Span<const uint32> hidden = changes->adds[0].desc.hiddenSections;
-        REQUIRE(hidden.Size() == 2);
-        CHECK(hidden[0] == 0 && hidden[1] == 1);
-        CHECK(changes->sectionVisibility.IsEmpty());
+        CHECK(HasHiddenSections(changes->adds[0].desc.sectionStates, 0b011));
+        CHECK(changes->sectionStateUpdates.IsEmpty());
         scene.rig.connection->Commit(accepted);
     }
 
@@ -326,18 +334,38 @@ TEST(WorldIntegration_RenderSceneSendsSectionVisibility) {
         changes = scene.Build();
         REQUIRE(changes != nullptr);
         CHECK(changes->adds.IsEmpty() && changes->boundsUpdates.IsEmpty());
-        REQUIRE(changes->sectionVisibility.Size() == 3);
-        for (uint32 section = 0; section < 3; ++section) {
-            CHECK(changes->sectionVisibility[section].section == section);
-            CHECK(changes->sectionVisibility[section].visible == (section == 0));
-        }
-
+        REQUIRE(changes->sectionStateUpdates.Size() == 1);
+        CHECK(HasHiddenSections(changes->sectionStateUpdates[0].states, 0b110));
         scene.rig.connection->Commit(accepted);
     }
 
     changes = scene.Build();
     REQUIRE(changes != nullptr);
-    CHECK(changes->sectionVisibility.IsEmpty());
+    CHECK(changes->sectionStateUpdates.IsEmpty());
+    REQUIRE(Accept(scene.rig));
+
+    auto* subsystem = scene.rig.world->GetSubsystem<RenderSceneSubsystem>();
+    REQUIRE(subsystem != nullptr);
+    EditorSectionView view;
+    view.isolatedSection = 2;
+    subsystem->SetEditorSections(scene.component, view);
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->sectionStateUpdates.Size() == 1);
+    CHECK(HasHiddenSections(changes->sectionStateUpdates[0].states, 0b111));
+    REQUIRE(Accept(scene.rig));
+    // 메시만 바꿔도 에디터의 값이 남는다.
+    REQUIRE(mesh->SetSectionVisible(2, true));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->sectionStateUpdates.Size() == 1);
+    CHECK(HasHiddenSections(changes->sectionStateUpdates[0].states, 0b011));
+    REQUIRE(Accept(scene.rig));
+    subsystem->SetEditorSections(scene.component, {});
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->sectionStateUpdates.Size() == 1);
+    CHECK(HasHiddenSections(changes->sectionStateUpdates[0].states, 0b010));
     REQUIRE(Accept(scene.rig));
 }
 
@@ -360,7 +388,7 @@ TEST(WorldIntegration_RenderSceneSharedMeshChangesReachEveryWorld) {
     REQUIRE(scene.frame.packets.Size() == 2);
     for (const render::RendererFramePacket& packet : scene.frame.packets) {
         CHECK(packet.changes.boundsUpdates.Size() == 1);
-        CHECK(packet.changes.sectionVisibility.Size() == 1);
+        CHECK(packet.changes.sectionStateUpdates.Size() == 1);
     }
 
     REQUIRE(Accept(scene.rig));
