@@ -21,6 +21,17 @@ using rocks::render::testing::RecordingDevice;
 
 namespace render_target_transfer_tests_file {
 
+// 순서만 보는 프레임 packet이다(값 없음).
+struct LaneOrderPacket {
+    uint32 unused = 0;
+};
+
+} // namespace render_target_transfer_tests_file
+
+ROCKS_LANE_TRANSFERABLE(render_target_transfer_tests_file::LaneOrderPacket);
+
+namespace render_target_transfer_tests_file {
+
 constexpr uint64 TargetA = 21;
 constexpr uint64 TextureB = 22;
 constexpr uint64 Missing = 99;
@@ -29,10 +40,11 @@ constexpr uint32 Height = 4;
 // R32Float 픽셀 하나다.
 constexpr uint32 PixelBytes = 4;
 
-bool StartTarget(TextureRenderCacheRig& rig, bool autoGenerateMips = false) noexcept {
+bool StartTarget(TextureRenderCacheRig& rig, bool autoGenerateMips = false,
+                 render::RenderLaneProcessor* processor = nullptr) noexcept {
     RenderTargetNode node{TargetA, Width, Height, RenderTargetTextureFormat::R32Float};
     node.autoGenerateMips = autoGenerateMips;
-    return rig.ready && rig.AddRenderTarget(node) && rig.Start(true) &&
+    return rig.ready && rig.AddRenderTarget(node) && rig.Start(true, processor) &&
            rig.cache->Acquire(FixedId(TargetA)).IsOk() && rig.RunFrame() &&
            rig.InfoOf(TargetA).state == TextureRenderState::Ready;
 }
@@ -191,6 +203,48 @@ TEST(WorldIntegration_RenderTargetFinishRebuildsMips) {
     CHECK(!cache.WriteTarget(target).Value().isWritten);
     CHECK(!cache.WriteTarget(target).Value().autoGenerateMips);
     REQUIRE(cache.Release(target) && cache.Release(FixedId(TextureB)));
+}
+
+// lane이 mip을 만들려 한 수와 그때까지의 장치 호출 수, 프레임을 그릴 때까지 만들려 한 수를 적는다.
+class LaneOrderProbe final : public render::RenderLaneProcessor {
+public:
+    render::EngineRenderResources* EngineResources() noexcept override {
+        ++asked;
+        callsAtMips = device != nullptr ? device->Calls().Size() : 0;
+        return nullptr;
+    }
+
+    const RecordingDevice* device = nullptr;
+    uint32 asked = 0;
+    usize callsAtMips = 0;
+    uint32 askedAtFrame = 0;
+};
+
+void RecordLaneOrder(render::RenderFrameContext& context, LaneOrderPacket&) noexcept {
+    auto* probe = static_cast<LaneOrderProbe*>(context.Processor());
+    probe->askedAtFrame = probe->asked;
+}
+
+// 올리기, mip 만들기, 그 틱의 packet 순서로 실행된다. 그래서 그 프레임이 새 mip을 읽는다.
+TEST(WorldIntegration_RenderTargetMipsBeforePacket) {
+    LaneOrderProbe probe;
+    TextureRenderCacheRig rig;
+    probe.device = &rig.device;
+    REQUIRE(StartTarget(rig, true, &probe));
+    TextureRenderCache& cache = *rig.cache;
+    const AssetId target = FixedId(TargetA);
+    const uint32 atCreation = probe.asked;
+    auto ticket = rig.lane.BeginFrame();
+    REQUIRE(ticket);
+    const uint8 pixel[PixelBytes] = {};
+    CHECK(cache.UploadRenderTarget(target, 0, {0, 0, 1, 1}, PixelBytes, pixel));
+    CHECK(cache.FinishRenderTargetWrite(target));
+    CHECK(rig.lane.SubmitFrame(Move(ticket.Value()), LaneOrderPacket{}, &RecordLaneOrder));
+    (void)rig.DeliverNotices();
+    CHECK(rig.CountOps(RecordingDevice::Op::UpdateTextureRegion) == 1);
+    CHECK(probe.asked == atCreation + 1 && probe.askedAtFrame == probe.asked);
+    CHECK(LastCall(rig, RecordingDevice::Op::UpdateTextureRegion) < probe.callsAtMips);
+    REQUIRE(cache.Release(target));
 }
 
 // mip이 하나뿐인 크기면 만들 것이 없다. 필터는 가장 가까운 점과 평균 둘이다.

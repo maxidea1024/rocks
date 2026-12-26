@@ -4,6 +4,7 @@
 #include "RegistryShaderSet.h"
 #include "TerrainTargetShaderLayout.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Module/ModuleEntry.h>
@@ -578,9 +579,10 @@ namespace {
 struct MipLaneRig {
     MipLaneRig() noexcept : host(Allocator_()), processor(host), device(Allocator_()) {
         provider.fill = &testing::FillMipLayout;
-        device.SetPixelFormatCaps(graphics::PixelFormatCaps::Sampled |
-                                  graphics::PixelFormatCaps::RenderTarget |
-                                  graphics::PixelFormatCaps::StorageWrite);
+        device.SetPixelFormatCaps(
+            graphics::PixelFormatCaps::Sampled | graphics::PixelFormatCaps::RenderTarget |
+            graphics::PixelFormatCaps::StorageWrite | graphics::PixelFormatCaps::Texture3D |
+            graphics::PixelFormatCaps::TextureCube);
         desc.width = 8;
         desc.height = 8;
         desc.mipLevels = 4;
@@ -594,9 +596,11 @@ struct MipLaneRig {
         CHECK(device.PendingRetireCount() == 0);
     }
 
-    bool Start() noexcept {
+    bool Start(RenderLaneMode mode = RenderLaneMode::Inline) noexcept {
+        RenderLaneConfig config = InlineConfig(processor);
+        config.mode = mode;
         if (!RegisterEngine(host.Registry()) || !host.Freeze() || !host.AttachProvider(provider) ||
-            !lane.Start(InlineConfig(processor))) {
+            !lane.Start(config)) {
             return false;
         }
 
@@ -677,6 +681,41 @@ TEST(RenderBase_RenderTargetMipsOnLane) {
     REQUIRE(rig.Generate());
     CHECK(rig.CountOps(RecordingDevice::Op::Draw) == draws + 3);
     CHECK(rig.device.ValidationErrorCount() == 0);
+}
+
+// 배열, cube, volume의 모든 층과 깊이를 만든다. 렌더 lane이 다른 스레드여도 같다.
+TEST(RenderBase_RenderTargetMipsOnLaneShapes) {
+    struct Row {
+        graphics::TextureDimension dimension;
+        bool isStorable;
+        uint32 dispatches;
+        uint32 draws;
+    };
+    // 한 변 8의 mip 1–3이다: 배열 2 × 3, cube 6 × 3, volume 깊이 4 + 2 + 1.
+    const Row rows[] = {{graphics::TextureDimension::Texture2DArray, true, 3, 0},
+                        {graphics::TextureDimension::Texture2DArray, false, 0, 6},
+                        {graphics::TextureDimension::TextureCube, false, 0, 18},
+                        {graphics::TextureDimension::Texture3D, true, 3, 0},
+                        {graphics::TextureDimension::Texture3D, false, 0, 7}};
+    for (const RenderLaneMode mode : {RenderLaneMode::Inline, RenderLaneMode::Thread}) {
+        for (const Row& row : rows) {
+            MipLaneRig rig;
+            rig.desc.dimension = row.dimension;
+            rig.desc.depth = row.dimension == graphics::TextureDimension::Texture3D ? 8u : 1u;
+            rig.desc.arraySize =
+                row.dimension == graphics::TextureDimension::Texture2DArray ? 2u : 1u;
+            rig.desc.usage = row.isStorable ? graphics::TextureUsage::RenderTarget |
+                                                  graphics::TextureUsage::Storage
+                                            : graphics::TextureUsage::RenderTarget;
+            REQUIRE(rig.Start(mode));
+            const uint32 draws = rig.CountOps(RecordingDevice::Op::Draw);
+            REQUIRE(rig.Generate());
+            CHECK(rig.CountOps(RecordingDevice::Op::Dispatch) == row.dispatches);
+            CHECK(rig.CountOps(RecordingDevice::Op::Draw) == draws + row.draws);
+            CHECK(rig.device.ValidationErrorCount() == 0);
+            REQUIRE(rig.lane.Retire(rig.handle));
+        }
+    }
 }
 
 // 만들지 못하면 같은 까닭은 한 번만 알리고, 성공한 뒤의 실패는 다시 알린다. 자원을 내놓지 않는

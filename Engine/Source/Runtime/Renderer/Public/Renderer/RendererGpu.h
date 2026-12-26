@@ -2517,8 +2517,6 @@ private:
         Array<MaterialSparseVolumeSlot> sparseVolumeSlots;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(값이나 구조가 바뀔 때마다 한 번).
         bool recordFailureReported = false;
-        // 후처리 머티리얼이 자기가 그리는 render target을 읽는다고 알렸다.
-        bool outputReadReported = false;
         // decal을 그리지 못한다고 알린 원인 bit다(DecalDrawFailure* — 원인마다 구조가 바뀔 때마다
         // 한 번, 30.5절 RS7d2·RS7d3).
         uint8 decalFailuresReported = 0;

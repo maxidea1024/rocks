@@ -73,6 +73,56 @@ TEST(RenderGraph_SameHandleImportsOnce) {
     CHECK(graph.Stats().validationErrors == 0 && bench.device.ValidationErrorCount() == 0);
 }
 
+// 앞 pass가 읽고 뒤 pass가 쓰는 것은 된다. 후처리 머티리얼이 자기 view의 출력 대상을 읽는 길이다.
+TEST(RenderGraph_SameHandleReadThenWrite) {
+    GraphBench bench;
+    const RenderHandle handle = bench.ExternalTarget();
+    RenderGraph graph(bench.Next());
+    auto read = graph.ImportTexture(handle, "Reader");
+    REQUIRE(read);
+    REQUIRE(AddReader(graph, read.Value()));
+    auto written = graph.ImportTexture(handle, "Writer");
+    REQUIRE(written);
+    GraphPassAccesses write(graph);
+    write.RenderTarget(written.Value());
+    REQUIRE(graph.AddPass(WriteName, GraphPassKind::Raster, GraphPassFlags::None, write,
+                          [](GraphPassContext& pass) noexcept { pass.Commands().Draw(3); }));
+    REQUIRE(graph.Execute());
+    CHECK(HasTransition(graph, 1, ResourceAccess::SrvGraphics, ResourceAccess::RenderTarget));
+    CHECK(graph.Stats().culledPasses == 0 && bench.device.ValidationErrorCount() == 0);
+}
+
+// 버퍼도 같다: 쓰기와 읽기가 따로 import해도 그 사이에 전이가 생긴다.
+TEST(RenderGraph_SameBufferHandleImportsOnce) {
+    constexpr uint64 BufferBytes = 64;
+    GraphBench bench;
+    graphics::BufferDesc desc;
+    desc.size = BufferBytes;
+    desc.usage = graphics::BufferUsage::Indirect | graphics::BufferUsage::ShaderWrite |
+                 graphics::BufferUsage::Raw;
+    const uint8 zeros[BufferBytes] = {};
+    auto external = bench.device.CreateBuffer(desc, Span<const uint8>(zeros));
+    auto handle = bench.handles.Reserve(RenderResourceKind::Buffer);
+    REQUIRE(external && handle && bench.handles.BindBuffer(handle.Value(), external.Value()));
+
+    RenderGraph graph(bench.Next());
+    auto written = graph.ImportBuffer(handle.Value(), "Writer");
+    auto read = graph.ImportBuffer(handle.Value(), "Reader");
+    REQUIRE(written && read);
+    CHECK(read.Value() == written.Value());
+    GraphPassAccesses write(graph);
+    write.Buffer(written.Value(), ResourceAccess::UavCompute);
+    REQUIRE(graph.AddPass(WriteName, GraphPassKind::Compute, GraphPassFlags::None, write,
+                          [](GraphPassContext& pass) noexcept { (void)pass; }));
+    GraphPassAccesses arguments(graph);
+    arguments.Buffer(read.Value(), ResourceAccess::IndirectArgs);
+    REQUIRE(graph.AddPass(ReadName, GraphPassKind::Compute, GraphPassFlags::HasSideEffects,
+                          arguments, [](GraphPassContext& pass) noexcept { (void)pass; }));
+    REQUIRE(graph.Execute());
+    CHECK(HasTransition(graph, 1, ResourceAccess::UavCompute, ResourceAccess::IndirectArgs));
+    CHECK(bench.device.ValidationErrorCount() == 0);
+}
+
 // 다른 handle은 따로다. 다른 그래프의 import도 따로다.
 TEST(RenderGraph_OtherHandlesImportSeparately) {
     GraphBench bench;

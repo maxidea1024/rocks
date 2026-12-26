@@ -25,6 +25,7 @@ using Op = RecordingDevice::Op;
 
 namespace {
 
+TraceScopeName WriteName("GenerateMips.Write");
 TraceScopeName ReadName("GenerateMips.Read");
 
 constexpr uint32 Side = 8;
@@ -166,6 +167,46 @@ TEST(RenderGraph_GenerateMipsThenRead) {
         CHECK(graph.Stats().culledPasses == 0 && graph.Stats().validationErrors == 0);
         // 장치는 mip마다 상태를 보고, 읽기가 아닌 mip을 샘플링하면 검증 오류로 센다.
         CHECK(bench.device.ValidationErrorCount() == 0);
+    }
+}
+
+// 그래프가 만든 텍스처에도 쓴다. 읽는 pass가 없으면 쓰기와 mip이 모두 지워진다.
+TEST(RenderGraph_GenerateMipsOnGraphTexture) {
+    for (const bool isRead : {true, false}) {
+        for (const TextureUsage usage :
+             {TextureUsage::RenderTarget, TextureUsage::RenderTarget | TextureUsage::Storage}) {
+            MipBench bench;
+            REQUIRE(bench.ready);
+            const graphics::TextureDesc desc = MipBench::Desc(TextureDimension::Texture2D, usage);
+            RenderGraph graph(bench.Next());
+            auto texture = graph.CreateTexture(desc, "Transient");
+            auto output = graph.CreateTexture(TargetDesc(), "Output");
+            REQUIRE(texture && output);
+            GraphPassAccesses write(graph);
+            write.RenderTarget(texture.Value());
+            REQUIRE(
+                graph.AddPass(WriteName, GraphPassKind::Raster, GraphPassFlags::None, write,
+                              [](GraphPassContext& pass) noexcept { pass.Commands().Draw(3); }));
+            REQUIRE(AddGenerateMipsPass(graph, bench.device, bench.shaders->set, *bench.cache,
+                                        texture.Value(), desc));
+            if (isRead) {
+                GraphPassAccesses read(graph);
+                read.Texture(texture.Value(), ResourceAccess::SrvGraphics)
+                    .RenderTarget(output.Value());
+                const GraphTexture sampled = texture.Value();
+                REQUIRE(graph.AddPass(ReadName, GraphPassKind::Raster,
+                                      GraphPassFlags::HasSideEffects, read,
+                                      [sampled](GraphPassContext& pass) noexcept {
+                                          pass.Commands().SetTexture(graphics::ShaderStage::Pixel,
+                                                                     0, pass.Texture(sampled));
+                                          pass.Commands().Draw(3);
+                                      }));
+            }
+
+            REQUIRE(graph.Execute());
+            CHECK(graph.Stats().culledPasses == (isRead ? 0u : Mips));
+            CHECK(graph.Stats().validationErrors == 0 && bench.device.ValidationErrorCount() == 0);
+        }
     }
 }
 

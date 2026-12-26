@@ -1,5 +1,6 @@
 #include "MaterialSceneViewportTarget.h"
 
+#include <Base/Compiler.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -69,14 +70,23 @@ void CheckViewportTargetScene(const ViewportTargetReadback& run,
         }
     }
 
+    const rocks::uint32 selfReadMismatches =
+        SceneZMismatches(run.targetD, width, height, 0, width, run.referenceFull, width, 0);
+    const rocks::uint32 otherReadMismatches =
+        SceneZMismatches(run.targetE, width, height, 0, width, run.referenceFull, width, 0);
     printf("    scene Z: full mismatches %u, split left %u right %u, clear outside missing %u, "
-           "inside red %u\n",
-           fullMismatches, leftMismatches, rightMismatches, outsideNotClear, insideClear);
+           "inside red %u, self-read sprite %u, other sprite %u\n",
+           fullMismatches, leftMismatches, rightMismatches, outsideNotClear, insideClear,
+           selfReadMismatches, otherReadMismatches);
     check(fullMismatches == 0, "scene Z target A equals the reference display color");
     check(leftMismatches == 0 && rightMismatches == 0,
           "scene Z split target B halves equal the reference half views");
     check(outsideNotClear == 0 && insideClear == 0,
           "scene Z target C is cleared outside the view rectangle and drawn inside");
+    check(selfReadMismatches == 0,
+          "scene Z target D keeps its view and skips the sprite that reads target D");
+    check(!ROCKS_DEBUG_DRAWING || otherReadMismatches > 0,
+          "scene Z target E shows the sprite that reads target A");
 }
 
 } // namespace sandbox
