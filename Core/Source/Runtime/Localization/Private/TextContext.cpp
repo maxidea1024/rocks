@@ -73,6 +73,7 @@ TextContextData* SourceContextData() noexcept {
         }
 
         created->culture = culture.Value();
+        created->formatCulture = culture.Value();
         created->rules = SourceCultureRules();
         return created;
     }();
@@ -126,7 +127,14 @@ TextTranslationObserver::~TextTranslationObserver() noexcept = default;
 Result<TextContextSnapshot>
 TextContextSnapshot::Create(const CultureTag& culture, Span<const CatalogSnapshot> chain,
                             SharedPtr<TextTranslationObserver> observer) noexcept {
-    if (culture.IsEmpty() || chain.Size() > MaxTextCultureChain) {
+    return Create(culture, CultureTag(), chain, Move(observer));
+}
+
+Result<TextContextSnapshot>
+TextContextSnapshot::Create(const CultureTag& culture, const CultureTag& formatCulture,
+                            Span<const CatalogSnapshot> chain,
+                            SharedPtr<TextTranslationObserver> observer) noexcept {
+    if (culture.IsEmpty() || IsPseudoCulture(formatCulture) || chain.Size() > MaxTextCultureChain) {
         return Result<TextContextSnapshot>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -150,9 +158,11 @@ TextContextSnapshot::Create(const CultureTag& culture, Span<const CatalogSnapsho
     // 나머지는 CultureRules::FindForText다(CLDR 숫자 데이터가 없으면 root 숫자에 그 언어 복수 규칙,
     // likely subtags 표에 없는 언어는 root).
     CultureRules rules = CultureRules::Root();
+    CultureTag formats = culture;
     bool rootNumbers = false;
     if (pseudo) {
         rules = detail::SourceCultureRules();
+        formats = detail::SourceContextData()->culture;
     } else {
         auto found = CultureRules::FindForText(culture, rootNumbers);
         if (!found) {
@@ -160,6 +170,17 @@ TextContextSnapshot::Create(const CultureTag& culture, Span<const CatalogSnapsho
         }
 
         rules = found.Value();
+    }
+
+    // 서식 언어를 따로 골랐으면 표기만 바꾼다(8.8절 — 복수·서수는 화면 언어 그대로).
+    if (!formatCulture.IsEmpty()) {
+        auto found = CultureRules::FindForText(formatCulture, rootNumbers);
+        if (!found) {
+            return Result<TextContextSnapshot>::Failure(found.Error());
+        }
+
+        rules = rules.WithFormatsOf(found.Value());
+        formats = formatCulture;
     }
 
     Allocator& allocator = detail::CurrentTextAllocator();
@@ -186,6 +207,7 @@ TextContextSnapshot::Create(const CultureTag& culture, Span<const CatalogSnapsho
     }
 
     owned.data_->culture = culture;
+    owned.data_->formatCulture = formats;
     owned.data_->pseudo = pseudo;
     owned.data_->rules = rules;
     owned.data_->rootNumbers = rootNumbers;
@@ -216,6 +238,10 @@ uint64 TextContextSnapshot::Revision() const noexcept {
 
 StringView TextContextSnapshot::Culture() const noexcept {
     return data_ != nullptr ? data_->culture.View() : StringView();
+}
+
+StringView TextContextSnapshot::FormatCulture() const noexcept {
+    return data_ != nullptr ? data_->formatCulture.View() : StringView();
 }
 
 bool TextContextSnapshot::IsPseudo() const noexcept {

@@ -142,11 +142,13 @@ struct TextContextData {
     uint64 revision = 0;
     // 이 문맥이 보이는 언어다(Create가 받은 태그, 원문 문맥은 SourceTextCulture).
     CultureTag culture;
+    // 표기를 정한 언어다(8.8절 — 따로 고르지 않았으면 culture, 그 pseudo 문맥은 SourceTextCulture).
+    CultureTag formatCulture;
     // pseudo 언어 문맥이다(8.5절 — 사슬이 비어 있고 해석이 Localized 글자를 바꾼다).
     bool pseudo = false;
     // 숫자 표기·복수형 규칙이다(5.6절 "LZ4b 구현 규칙" — Create가 정한다. pseudo는 원문 언어 규칙).
     CultureRules rules = CultureRules::Root();
-    // 언어에 CLDR 숫자 데이터가 없어 rules의 숫자가 root 표기다(TextService가 경고한다).
+    // 서식 언어에 CLDR 숫자 데이터가 없어 rules의 숫자가 root 표기다(TextService가 경고한다).
     bool rootNumbers = false;
     usize count = 0;
     CatalogSnapshot chain[MaxTextCultureChain];

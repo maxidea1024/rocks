@@ -94,6 +94,54 @@ struct TextServiceDesc {
     TextCatalogReadMode mode = TextCatalogReadMode::Preview;
 };
 
+// OS 지역 서식(platform::GetPreferredFormatLanguage)을 어디까지
+// 쓸지다(Docs/Design/Localization 8.8절 — UE도 게임은 번역이 있는 언어만, 에디터는 모두 쓴다).
+enum class OsFormatCultureUse : uint8 {
+    // 그 언어의 번역이 있거나 원문 언어일 때, 화면 언어를 사용자가 고르지 않았을 때만 쓴다(게임 —
+    // 영어만 있는 게임이 영어 문장에 다른 말의 달 이름을 섞지 않게).
+    Translated,
+    // 어느 언어든, 설정으로 화면 언어를 골랐어도 쓴다(에디터).
+    Any
+};
+
+// TextService::SetCultures의 입력이다: 화면 언어와 서식 언어를 한 번에 정한다(8.8절). 뷰는 호출
+// 동안만 빌린다.
+//
+// 사용 예(영어 화면에 독일 표기):
+//   TextCultureSelection selection;
+//   selection.culture = "en";
+//   selection.formatCulture = "de";
+//   auto changed = service.SetCultures(selection);
+struct TextCultureSelection {
+    // 화면 언어다(SetCulture의 인자와 같다).
+    StringView culture;
+    // culture를 사용자·게임이 고르지 않았으면 참이다(OS 언어 목록·원문). 서식 언어 설정을 비울 때
+    // OS 지역 서식을 볼지 정한다.
+    bool cultureIsDefault = false;
+    // 서식 언어다(숫자·날짜 표기). 빈 뷰면 화면 언어를 따른다.
+    StringView formatCulture;
+    // formatCulture가 OS에서 왔으면 참이다. 다음 SetCulture가 버린다.
+    bool formatIsDefault = false;
+};
+
+// TextService::FollowCultureSettings가 따르는 설정이다. 뷰는 호출 동안만 빌린다.
+//
+// 사용 예(게임 호스트):
+//   TextCultureSettings names;
+//   names.culture = CultureSettingName;
+//   names.formatCulture = FormatCultureSettingName;
+//   names.useOsLanguages = !unattended;
+struct TextCultureSettings {
+    // 화면 언어 설정의 콘솔 이름이다.
+    StringView culture;
+    // 서식 언어 설정의 콘솔 이름이다.
+    StringView formatCulture;
+    // 설정이 비었을 때 OS의 UI 언어와 지역 서식을 볼지다.
+    bool useOsLanguages = false;
+    // OS 지역 서식을 어디까지 쓸지다.
+    OsFormatCultureUse osFormats = OsFormatCultureUse::Translated;
+};
+
 // 언어 하나의 해석 문맥을 게시하는 서비스다. 원문 언어(en, TextContextSnapshot::Source)로 시작하고
 // SetCulture로 언어를 바꾼다. 데이터는 문구 allocator(TextAllocator)에 둔다.
 //
@@ -165,6 +213,36 @@ public:
     // AlreadyExists, IO 오류, catalog 한도 CapacityExceeded, 할당 실패).
     Result<void> SetCulture(StringView culture) noexcept;
 
+    // 화면 언어와 서식 언어를 함께 정하고 한 번만 게시한다(8.8절 LZ10c — 처음 언어 고르기가 쓴다).
+    // SetCulture(culture)는 사용자가 고른 서식 언어를 지키고, OS에서 온 서식 언어는 버려 화면
+    // 언어를 따르게 한다. 오류(실패하면 둘 다 그대로): SetCulture의 오류, 서식 언어의 태그 문법·
+    // pseudo InvalidArgument, CLDR 표에 없는 서식 언어 Unsupported, 너무 긴 태그 CapacityExceeded.
+    Result<void> SetCultures(const TextCultureSelection& selection) noexcept;
+
+    // 서식 언어(숫자·날짜·통화 표기)를 화면 언어와 따로 정한다(8.8절 — UE SetCurrentLocale). 빈
+    // 값이면 화면 언어를 따른다. 번역 파일을 다시 읽지 않고 새 문맥(새 revision)을 게시한 뒤
+    // OnTextRevisionChanged를 부른다. 값이 그대로면 게시하지 않는다. 그 언어의 번역은 없어도 되고,
+    // CLDR 숫자 데이터가 없는 언어는 SetCulture처럼 경고 뒤 root 표기다. 게임 스레드에서 부른다.
+    //
+    // 사용 예(옵션 화면의 지역 서식):
+    //   if (auto changed = service.SetFormatCulture("de"); !changed) { ... }
+    //
+    // 오류(실패하면 그대로): SetCultures의 서식 언어 오류, TextContextSnapshot::Create의 오류.
+    Result<void> SetFormatCulture(StringView formatCulture) noexcept;
+
+    // 지금 표기를 정하는 언어의 정규화 표기다(따로 고르지 않았으면 화면 언어, 그 화면 언어가
+    // pseudo면 원문 언어). 다음 게시까지 유효하다. 게임 스레드에서 부른다.
+    StringView FormatCulture() const noexcept;
+
+    // SetCulture(culture)가 고를 번역이 있는지다(언어 폴더나 쿠킹한 문구, 또는 원문 언어 — 파일
+    // 내용은 읽지 않는다). 게임 스레드에서 부른다.
+    //
+    // 사용 예(언어 고르기 화면):
+    //   auto translated = service.HasTranslation("ko");
+    //
+    // 오류: 태그 문법 InvalidArgument, CLDR 표에 없는 언어 Unsupported, LocalizedCultures의 오류.
+    Result<bool> HasTranslation(StringView culture) const noexcept;
+
     // 지금 언어의 정규화 표기다(요청한 태그 — 고른 폴더가 아니다. 처음은 "en"). 다음 SetCulture
     // 성공까지 유효하다.
     StringView Culture() const noexcept;
@@ -226,26 +304,32 @@ public:
     // Fatal). 오류: 이미 걸었으면 AlreadyExists, AddSyncHook의 오류(다른 스레드 WrongThread 등).
     Result<void> ReloadAtConfigSync(config::ConfigContext& config) noexcept;
 
-    // 콘솔 이름이 settingName인 문자열 사용자 설정을 따른다(Docs/Design/Localization 8.3절 "설정
-    // 따르기", LZ3f2·LZ5e5a1 — UE 에디터 언어 설정을 바꾸면 바로 적용되는 것과 같다). 게임 호스트는
-    // CultureSettingName, Strata 에디터 UI는 에디터 설정 internationalization.editor_culture다.
-    // 지금 값을 기억하고 config의 OnSynced를 구독해, Sync 뒤 값이 기억한 값과 다르면 Info 로그 뒤
-    // ApplyStartupCulture와 같은 규칙으로 다시 고른다(명령줄 없이 설정 → OS(useOsLanguages일 때) →
-    // 원문). 설정 struct 필드는 Sync 변경 목록에 struct 단위로만 들어오므로 값을 비교한다(같은 절의
-    // 다른 필드가 바뀌어도 다시 고르지 않는다). 고르기 실패는 그 함수가 Error를 남기고 지금 언어가
-    // 그대로다. 출시 빌드에서도 쓴다. config는 서비스보다 오래 살아야 하고, 서비스 파괴 때 구독을
-    // 뗀다(설정 문맥의 소유 스레드에서, Sync 리스너 밖에서 파괴한다 — 뗄 수 없으면 Fatal). 설정
-    // 문맥의 소유 스레드에서 부른다.
+    // 콘솔 이름이 names의 둘인 문자열 사용자 설정을 따른다(Docs/Design/Localization 8.3절 "설정
+    // 따르기", LZ3f2·LZ5e5a1·LZ10c — UE 에디터 언어 설정을 바꾸면 바로 적용되는 것과 같다). 게임
+    // 호스트는 CultureSettingName·FormatCultureSettingName, Strata 에디터 UI는 에디터 설정
+    // internationalization.editor_culture·editor_format_culture다. 지금 값을 기억하고 config의
+    // OnSynced를 구독해, Sync 뒤 값이 기억한 값과 다르면 Info 로그 뒤 다시 고른다(설정 struct
+    // 필드는 Sync 변경 목록에 struct 단위로만 들어오므로 값을 비교한다).
     //
-    // 오류: 이미 걸었으면 AlreadyExists, 이름 오류(ReadCultureSetting(config, name)과 같다 — 빈
-    // 이름 InvalidArgument, 등록되지 않은 이름 NotFound, 문자열이 아닌 설정 TypeMismatch, 다른
+    // - 화면 언어 설정이 바뀌면 ApplyStartupCulture와 같은 규칙이다(명령줄 없이 설정 →
+    //   OS(useOsLanguages일 때) → 원문). 이미 고른 서식 언어(명령줄·설정·SetFormatCulture)는
+    //   지킨다.
+    // - 서식 언어 설정만 바뀌면 화면 언어는 그대로 두고 서식 언어만 바꾼다. 비우면 OS 지역
+    //   서식(8.8절 순서 4–6), 쓸 수 없는 값이면 Warning 뒤 비운 것과 같다.
+    //
+    // 고르기 실패는 Error를 남기고 지금 언어가 그대로다. 출시 빌드에서도 쓴다. config는 서비스보다
+    // 오래 살아야 하고, 서비스 파괴 때 구독을 뗀다(설정 문맥의 소유 스레드에서, Sync 리스너 밖에서
+    // 파괴한다 — 뗄 수 없으면 Fatal). 설정 문맥의 소유 스레드에서 부른다.
+    //
+    // 오류: 이미 걸었으면 AlreadyExists, 두 이름의 오류(ReadCultureSetting(config, name)과 같다 —
+    // 빈 이름 InvalidArgument, 등록되지 않은 이름 NotFound, 문자열이 아닌 설정 TypeMismatch, 다른
     // 스레드 WrongThread), 이름·값 복사의 String 오류(할당 실패 등).
     //
-    // 사용 예(호스트 — StartHostTextService가 desc.config·desc.cultureSettingName으로 부른다):
-    //   auto followed = service.FollowCultureSetting(settings, CultureSettingName, !unattended);
+    // 사용 예(호스트 — StartHostTextService가 desc.config와 두 설정 이름으로 부른다):
+    //   auto followed = service.FollowCultureSettings(settings, names);
     //   if (!followed) { ... }
-    Result<void> FollowCultureSetting(config::ConfigContext& config, StringView settingName,
-                                      bool useOsLanguages) noexcept;
+    Result<void> FollowCultureSettings(config::ConfigContext& config,
+                                       const TextCultureSettings& names) noexcept;
 
     // 루트의 원문 언어 파일(ReadSourceTexts — 서비스의 파일 기억)로 코드 문구 등록부
     // (SetCodeTextRegistry)를 통째 채운다(Docs/Design/Localization 7.3절 "코드 문구 등록부
@@ -283,9 +367,40 @@ public:
     Span<const TextCatalogDiagnostic> FileRejections() const noexcept;
 
 private:
+    // 지금 고른 언어다. 태그는 정규화했고 format이 비면 화면 언어를 따른다(뜻은
+    // TextCultureSelection과 같다).
+    struct ActiveCultures {
+        CultureTag culture;
+        bool cultureIsDefault = true;
+        CultureTag format;
+        bool formatIsDefault = false;
+    };
+
+    // 따르는 설정 하나다: 콘솔 이름, 마지막으로 본 값, 그 값을 기억하는지(LZ5e5a1 — 기억 실패 뒤엔
+    // 비교 없이 고른다).
+    struct FollowedSetting {
+        explicit FollowedSetting(Allocator& allocator) noexcept
+            : name(allocator), value(allocator) {
+        }
+
+        String name;
+        String value;
+        bool remembered = false;
+    };
+
     static void OnConfigSync(void* context, config::ConfigContext& config) noexcept;
-    // FollowCultureSetting의 OnSynced 리스너다.
+    // FollowCultureSettings의 OnSynced 리스너다.
     void OnSettingsSynced(const config::SyncChanges& changes) noexcept;
+    // 따를 설정의 이름과 지금 값을 기억한다.
+    static Result<void> RememberSetting(const config::ConfigContext& config, StringView name,
+                                        FollowedSetting& setting) noexcept;
+    // Sync 뒤 값을 value에 읽고 기억을 고친다. 값이 바뀌었으면 참이다(읽지 못하면 Error 로그 뒤
+    // 거짓).
+    bool RefreshSetting(FollowedSetting& setting, StringView& value) const noexcept;
+    // 서식 언어 설정만 바뀌었을 때 value(빈 값이면 비움)로 서식 언어를 바꾼다.
+    void ApplyFormatSetting(StringView value) noexcept;
+    // 서식 언어만 바꿔 게시한다(값이 그대로면 게시하지 않는다).
+    Result<void> ApplyFormatCulture(StringView formatCulture, bool isDefault) noexcept;
     // path(루트 기준)가 지금 언어나 원문 언어의 번역 파일·언어 폴더이거나 그 Meta·Assets 하위
     // 폴더·그 바로 아래 번역 파일인지다.
     bool IsWatchedPath(StringView path) const noexcept;
@@ -311,14 +426,17 @@ private:
     Result<void> FillCookedCodeTexts() noexcept;
     SharedPtr<textcatalog::TranslationMissLog>
     FindMissLog(const CultureTag& culture) const noexcept;
-    // culture의 숫자 root 표기를 이미 알렸으면 참이다(rootNumberCultures_).
-    bool NotedRootNumbers(const CultureTag& culture) const noexcept;
-    // pseudo 언어 문맥을 만들어 게시한다(SetCulture가 부른다).
-    Result<void> SetPseudoCulture(const CultureTag& culture) noexcept;
+    // context의 숫자가 root 표기면 그 서식 언어를 처음 볼 때 한 번 경고한다(rootNumberCultures_).
+    Result<void> NoteRootNumbers(const TextContextSnapshot& context,
+                                 const ActiveCultures& cultures) noexcept;
+    // pseudo 언어 문맥을 만들어 게시한다(SetCultures가 부른다).
+    Result<void> SetPseudoCulture(const ActiveCultures& cultures) noexcept;
+    // current_를 context로 바꾼다(이전 문맥은 gate 밖에서 놓는다).
+    void ReplaceContext(TextContextSnapshot context) noexcept;
     // 새 문맥을 게시한다: 문맥을 바꾸고, 번역 누락 진단을 맞추고(missLog가 없으면 카운터 0), 언어·
     // 감시 언어 목록·파일 거부를 바꾼 뒤 revision과 파일 거부를 알린다. 실패하지 않는다.
-    void Publish(TextContextSnapshot context, const CultureTag& culture, Array<String> languages,
-                 Array<TextCatalogDiagnostic> rejections,
+    void Publish(TextContextSnapshot context, const ActiveCultures& cultures,
+                 Array<String> languages, Array<TextCatalogDiagnostic> rejections,
                  SharedPtr<textcatalog::TranslationMissLog> missLog) noexcept;
 
     platform::FileSystem& files_;
@@ -336,7 +454,7 @@ private:
     // 쿠킹한 catalog 폴더와 매니페스트가 묶은 파일이다(둘 다 비어 있으면 JSON5 방식).
     String cookedFolder_;
     Array<CookedText> cookedTexts_;
-    CultureTag culture_;
+    ActiveCultures cultures_;
     MulticastDelegate<void(uint64)> changed_;
     mutable platform::Mutex gate_;
     TextContextSnapshot current_;
@@ -364,15 +482,20 @@ private:
     bool codeTextsPending_ = false;
     // ReloadAtConfigSync로 hook을 건 설정 문맥이다.
     config::ConfigContext* syncConfig_ = nullptr;
-    // FollowCultureSetting으로 구독한 설정 문맥과 그 구독, OS 목록을 쓸지다.
+    // FollowCultureSettings로 구독한 설정 문맥과 그 구독, 따르는 두 설정, OS 값을 쓰는 법이다.
     config::ConfigContext* settingConfig_ = nullptr;
     DelegateHandle settingHandle_{};
+    FollowedSetting cultureSetting_;
+    FollowedSetting formatSetting_;
     bool settingUsesOs_ = false;
-    // 따르는 설정의 콘솔 이름과 마지막으로 본 값, 그 값을 기억하는지다(LZ5e5a1 — 기억 실패 뒤엔
-    // 비교 없이 고른다).
-    String settingName_;
-    String settingValue_;
-    bool settingRemembered_ = false;
+    OsFormatCultureUse settingOsFormats_ = OsFormatCultureUse::Translated;
+};
+bool settingUsesOs_ = false;
+// 따르는 설정의 콘솔 이름과 마지막으로 본 값, 그 값을 기억하는지다(LZ5e5a1 — 기억 실패 뒤엔
+// 비교 없이 고른다).
+String settingName_;
+String settingValue_;
+bool settingRemembered_ = false;
 };
 
 } // namespace rocks

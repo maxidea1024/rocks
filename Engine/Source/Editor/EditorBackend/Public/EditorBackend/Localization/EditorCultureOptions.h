@@ -27,6 +27,14 @@ public:
     //   const Array<String> options = EditorCultureOptions::EditorLanguages();  // {"en", "ko"}
     ROCKS_FUNCTION(Pure) static Array<String> EditorLanguages() noexcept;
 
+    // RegionAndLanguageSettings::editorFormatCulture의 후보다(Options — 8.8절 LZ10d): 표기 데이터가
+    // 있는 모든 언어(CultureRules::ListCultures, 태그 순). 출처와 무관하다. 배열과 할당 실패는
+    // EditorLanguages와 같다.
+    //
+    // 사용 예(Inspector가 Options로 부른다):
+    //   const Array<String> options = EditorCultureOptions::EditorFormatCultures();
+    ROCKS_FUNCTION(Pure) static Array<String> EditorFormatCultures() noexcept;
+
     // 후보 출처를 건다(셸이 RunShell 동안 에디터 UI 번역 서비스로 건다 — 엔진 번역만). 오류: list가
     // null InvalidArgument, 이미 걸려 있음 AlreadyExists. 셸 스레드 전용이다.
     static Result<void> SetSource(const CultureOptionsSource& source) noexcept;

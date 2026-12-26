@@ -106,6 +106,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::RegionAndLanguageSettings::editorFormatCulture",
+      "id": "cf1c25c1273545339989ce048f09edd1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::RegionAndLanguageSettings::editorLanguage",
       "id": "e6e4d7cdbb1f40909aba157cf298cca4",
       "aliases": [],
@@ -145,6 +152,13 @@
       "id": "86bc7174e48e420fb1075b82f1ed527b",
       "aliases": [],
       "retired": true
+    },
+    {
+      "kind": "function",
+      "name": "rocks::editor::EditorCultureOptions::EditorFormatCultures",
+      "id": "f0b2e5edd64746079663cd00ff5cfb9f",
+      "aliases": [],
+      "retired": false
     },
     {
       "kind": "function",

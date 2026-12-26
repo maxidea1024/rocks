@@ -169,7 +169,7 @@ Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& d
     // 미리보기는 따르지 않는다(8.4절 — Tryout 시작 때 셸이 고른다).
     if (followsSetting) {
         // 따를 설정을 조용히 고르지 않는다(게임 설정과 에디터 설정이 다르다 — 8.4절 LZ5e5a1).
-        if (desc.cultureSettingName.IsEmpty()) {
+        if (desc.cultureSettingName.IsEmpty() || desc.formatCultureSettingName.IsEmpty()) {
             Log::Error(textcatalog::LogTextCatalog,
                        "The text service has a settings context but no culture setting name to "
                        "follow");
@@ -177,7 +177,7 @@ Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& d
         }
 
         // 처음 값도 따르는 설정에서 읽는다 — 호스트가 따로 넘긴 값과 어긋나지 않게(LZ5e5a1).
-        if (!desc.setting.IsEmpty()) {
+        if (!desc.setting.IsEmpty() || !desc.formatSetting.IsEmpty()) {
             Log::Error(textcatalog::LogTextCatalog,
                        "The text service reads its first culture from the setting '{Setting}'; "
                        "the host must leave the setting value empty",
@@ -185,12 +185,18 @@ Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& d
             return Result<UniquePtr<TextService>>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (auto followed = service.Value()->FollowCultureSetting(
-                *desc.config, desc.cultureSettingName, desc.useOsLanguages);
+        TextCultureSettings names;
+        names.culture = desc.cultureSettingName;
+        names.formatCulture = desc.formatCultureSettingName;
+        names.useOsLanguages = desc.useOsLanguages;
+        names.osFormats = desc.osFormats;
+        if (auto followed = service.Value()->FollowCultureSettings(*desc.config, names);
             !followed) {
             Log::Error(textcatalog::LogTextCatalog,
-                       "The culture setting '{Setting}' could not be followed ({Error})",
-                       desc.cultureSettingName, ErrorCodeName(followed.Error()));
+                       "The culture settings '{Setting}' and '{Format}' could not be followed "
+                       "({Error})",
+                       desc.cultureSettingName, desc.formatCultureSettingName,
+                       ErrorCodeName(followed.Error()));
             return Result<UniquePtr<TextService>>::Failure(followed.Error());
         }
     }
@@ -228,25 +234,39 @@ Result<UniquePtr<TextService>> StartHostTextService(const HostTextServiceDesc& d
     }
 
     OsUiLanguages os;
+    OsUiLanguages osFormat;
     StartupCultureRequest request;
     request.arguments = desc.arguments;
     request.setting = desc.setting;
-    // 따르는 설정의 지금 값이다(FollowCultureSetting이 방금 읽었다 — 다음 Sync까지 산다).
+    request.formatSetting = desc.formatSetting;
+    request.osFormats = desc.osFormats;
+    // 따르는 설정의 지금 값이다(FollowCultureSettings가 방금 읽었다 — 다음 Sync까지 산다).
     if (followsSetting) {
-        auto current = ReadCultureSetting(*desc.config, desc.cultureSettingName);
-        if (!current) {
-            Log::Error(textcatalog::LogTextCatalog,
-                       "The culture setting '{Setting}' could not be read ({Error})",
-                       desc.cultureSettingName, ErrorCodeName(current.Error()));
-            return Result<UniquePtr<TextService>>::Failure(current.Error());
-        }
+        struct Followed {
+            StringView name;
+            StringView* value;
+        };
 
-        request.setting = current.Value();
+        const Followed settings[] = {{desc.cultureSettingName, &request.setting},
+                                     {desc.formatCultureSettingName, &request.formatSetting}};
+        for (const Followed& setting : settings) {
+            auto current = ReadCultureSetting(*desc.config, setting.name);
+            if (!current) {
+                Log::Error(textcatalog::LogTextCatalog,
+                           "The culture setting '{Setting}' could not be read ({Error})",
+                           setting.name, ErrorCodeName(current.Error()));
+                return Result<UniquePtr<TextService>>::Failure(current.Error());
+            }
+
+            *setting.value = current.Value();
+        }
     }
 
     if (desc.useOsLanguages) {
         ReadOsUiLanguages(os);
+        ReadOsFormatLanguage(osFormat);
         request.osLanguages = os.View();
+        request.osFormatLanguage = osFormat.First();
     }
 
     // 고르기가 실패 원인을 Error로 남겼다(명령줄 값, catalog 문제).

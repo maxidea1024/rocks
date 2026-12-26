@@ -197,6 +197,46 @@ bool ReadPreferredUiLanguages(JNIEnv* env, char* buffer, usize capacity) noexcep
     return ClearException(env) && CopyString(env, tags, buffer, capacity);
 }
 
+// Locale.getDefault(Locale.Category.FORMAT).toLanguageTag()다(API 24 — 숫자·날짜 표기로 고른 언어와
+// 나라). Docs/Design/Localization 8.8절.
+bool ReadPreferredFormatLanguage(JNIEnv* env, char* buffer, usize capacity) noexcept {
+    jclass category = env->FindClass("java/util/Locale$Category");
+    if (!ClearException(env) || category == nullptr) {
+        return false;
+    }
+
+    jfieldID formatField = env->GetStaticFieldID(category, "FORMAT", "Ljava/util/Locale$Category;");
+    if (!ClearException(env) || formatField == nullptr) {
+        return false;
+    }
+
+    jobject format = env->GetStaticObjectField(category, formatField);
+    jclass localeClass = env->FindClass("java/util/Locale");
+    if (!ClearException(env) || format == nullptr || localeClass == nullptr) {
+        return false;
+    }
+
+    jmethodID getDefault = env->GetStaticMethodID(
+        localeClass, "getDefault", "(Ljava/util/Locale$Category;)Ljava/util/Locale;");
+    if (!ClearException(env) || getDefault == nullptr) {
+        return false;
+    }
+
+    jobject locale = env->CallStaticObjectMethod(localeClass, getDefault, format);
+    if (!ClearException(env) || locale == nullptr) {
+        return false;
+    }
+
+    jmethodID toLanguageTag =
+        env->GetMethodID(localeClass, "toLanguageTag", "()Ljava/lang/String;");
+    if (!ClearException(env) || toLanguageTag == nullptr) {
+        return false;
+    }
+
+    auto tag = static_cast<jstring>(env->CallObjectMethod(locale, toLanguageTag));
+    return ClearException(env) && CopyString(env, tag, buffer, capacity);
+}
+
 // getApplicationInfo().flags에 FLAG_DEBUGGABLE이 있는지다. 읽지 못하면 false다(Release처럼 다룬다).
 bool IsDebuggable(JNIEnv* env, jobject activity) noexcept {
     jclass activityClass = env->GetObjectClass(activity);
@@ -537,6 +577,20 @@ extern "C" ROCKS_DLLEXPORT void ANativeActivity_onCreate(ANativeActivity* activi
         Log::Warning(LogAndroidActivity,
                      "The preferred UI languages '{Languages}' could not be registered ({Code})",
                      StringView(languages), static_cast<uint32>(registered.code));
+    }
+
+    // 지역 서식 언어다. 읽지 못하면 GetPreferredFormatLanguage가 NotFound라 서식이 화면 언어를
+    // 따른다.
+    char format[platform::MaxUiLanguageListBytes + 1];
+    if (!ReadPreferredFormatLanguage(env, format, sizeof(format))) {
+        Log::Warning(LogAndroidActivity,
+                     "The preferred format language could not be read from Locale");
+    } else if (const platform::FileStatus registered =
+                   platform::RegisterPreferredFormatLanguage(format);
+               !registered) {
+        Log::Warning(LogAndroidActivity,
+                     "The preferred format language '{Language}' could not be registered ({Code})",
+                     StringView(format), static_cast<uint32>(registered.code));
     }
 
     // 명령줄: 프로그램 이름, 그다음 debuggable이면 Intent extra, 없으면 앱 기술의 기본 인자다.

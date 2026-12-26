@@ -3,7 +3,9 @@
 #include "CldrRules.generated.h"
 #include "LocalizationInternal.h"
 
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
+#include <Core/Algorithms.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Time/TimeSpan.h>
 #include <Localization/CultureRules.h>
@@ -448,6 +450,44 @@ uint16 CultureRulesPluralIndex(Span<const detail::cldr::LocaleIndex> table,
 
 // 표기 profile과 culture의 기수·서수 묶음으로 된 규칙이다. 복수 규칙은 subtag 떼기로
 // 찾는다(parentLocales 없음 — ICU PluralRules와 같다).
+namespace {
+
+// 비교형 키의 태그다. 문자 체계를 빼도 같은 비교형이면 뺀다(ko-Kore → ko, zh-Hant는 그대로). 키는
+// 생성기가 만든 값이라 읽지 못하면 Fatal이다.
+CultureTag CultureRulesShortTag(StringView key) noexcept {
+    auto full = CultureTag::Parse(key);
+    if (!full) {
+        platform::Fatal("A CLDR number locale key is not a culture tag");
+    }
+
+    char text[MaxCultureTagBytes] = {};
+    usize length = 0;
+    const CultureTag& tag = full.Value();
+    for (const StringView part : {tag.Language(), tag.Region(), tag.Variants()}) {
+        if (part.IsEmpty()) {
+            continue;
+        }
+
+        if (length != 0) {
+            text[length++] = '-';
+        }
+
+        for (usize index = 0; index < part.ByteCount(); ++index) {
+            text[length++] = part.Data()[index];
+        }
+    }
+
+    auto shorter = CultureTag::Parse(StringView(text, length));
+    if (!shorter) {
+        return tag;
+    }
+
+    auto form = CultureMatchForm(shorter.Value());
+    return form && form.Value() == tag ? shorter.Value() : tag;
+}
+
+} // namespace
+
 Result<CultureRules> CultureRules::WithPlurals(const CultureTag& culture,
                                                const Formats& formats) noexcept {
     auto expanded = ExpandCultureTag(culture);
@@ -540,6 +580,31 @@ Result<CultureRules> CultureRules::FindForText(const CultureTag& culture,
 
 CultureRules CultureRules::Root() noexcept {
     return CultureRules(Formats{}, CultureRulesRootIndex, CultureRulesRootIndex);
+}
+
+Result<void> CultureRules::ListCultures(Array<CultureTag>& out) noexcept {
+    out.Clear();
+    if (auto reserved = out.TryReserve(detail::cldr::NumberLocalesCount); !reserved) {
+        return reserved;
+    }
+
+    for (const detail::cldr::LocaleIndex& locale : detail::cldr::NumberLocales) {
+        // 표의 키는 비교형(language-Script[-Region][-variant])이다.
+        const CultureTag culture = CultureRulesShortTag(StringView(locale.key));
+        if (auto pushed = out.TryPushBack(culture); !pushed) {
+            out.Clear();
+            return pushed;
+        }
+    }
+
+    algo::Sort(out.View(), [](const CultureTag& left, const CultureTag& right) noexcept {
+        return StringView::CompareBytes(left.View(), right.View()) < 0;
+    });
+    return Result<void>::Success();
+}
+
+CultureRules CultureRules::WithFormatsOf(const CultureRules& formats) const noexcept {
+    return CultureRules(formats.formats_, cardinal_, ordinal_);
 }
 
 PluralCategory CultureRules::Cardinal(const TextNumber& value) const noexcept {

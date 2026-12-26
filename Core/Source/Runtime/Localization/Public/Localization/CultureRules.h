@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
@@ -157,6 +158,18 @@ public:
     // other만, 날짜 "2026-12-24"·시각 "19:17". 예: Root().FormatNumber(TextNumber::Real(-1234.5),
     // true, out) → "-1,234.5".
     static CultureRules Root() noexcept;
+
+    // 표기 데이터가 있는 언어 태그를 모두 out에 둔다(out을 먼저 비운다, 태그 byte 순 — 서식 언어
+    // 고르기 화면의 후보, 8.8절). 대표 문자 체계는 줄인다: "ko", "en-GB", "zh-Hant", "zh-TW". 여기
+    // 없는 지역(en-KR)도 Find는 부모 사슬로 찾는다. 오류: 할당 실패(out은 비어 있다).
+    // 예: Array<CultureTag> cultures(allocator); auto listed =
+    // CultureRules::ListCultures(cultures);
+    static Result<void> ListCultures(Array<CultureTag>& out) noexcept;
+
+    // 이 규칙의 기수·서수에 formats의 표기(숫자·날짜·통화)를 붙인 규칙이다(8.8절 — 화면 언어와
+    // 서식 언어를 따로 고른 문맥). 예: ru.WithFormatsOf(en)은 5를 Many로 고르고 1234.5를
+    // "1,234.5"로 쓴다.
+    CultureRules WithFormatsOf(const CultureRules& formats) const noexcept;
 
     // 기수(plural)·서수(selectordinal) 범주다. FormatNumber와 같은 반올림 결과(보이는 값)로 고른다.
     // NaN·무한대는 Other다. 예(en): Cardinal(Real(1.0))는 One("1"), 소수 1자리로 보이면

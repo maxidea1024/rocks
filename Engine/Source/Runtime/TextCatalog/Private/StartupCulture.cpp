@@ -1,4 +1,5 @@
 #include <TextCatalog/StartupCulture.h>
+#include "FormatCulture.h"
 #include "TextCatalogLog.h"
 #include <Base/Compiler.h>
 #include <Localization/CultureTag.h>
@@ -27,10 +28,130 @@ void LogUnavailableCulture(StringView culture, StartupCultureSource source,
                  culture, StartupCultureSourceName(source), ErrorCodeName(error));
 }
 
+// 화면 언어와 함께 게시할 서식 언어다(8.8절). 뷰는 요청의 것이다.
+struct StartupFormats {
+    // 명령줄이나 설정이 고른 값이다(빈 뷰면 없음).
+    StringView chosen;
+    // 쓸 수 있는 OS 지역 서식이다(빈 뷰면 없음).
+    StringView os;
+    OsFormatCultureUse use = OsFormatCultureUse::Translated;
+
+    // culture를 source에서 골랐을 때의 선택이다.
+    TextCultureSelection Select(StringView culture, StartupCultureSource source) const noexcept {
+        TextCultureSelection selection;
+        selection.culture = culture;
+        selection.cultureIsDefault =
+            source == StartupCultureSource::Os || source == StartupCultureSource::Source;
+        if (!chosen.IsEmpty()) {
+            selection.formatCulture = chosen;
+        } else if (selection.cultureIsDefault || use == OsFormatCultureUse::Any) {
+            selection.formatCulture = os;
+            selection.formatIsDefault = !os.IsEmpty();
+        }
+
+        return selection;
+    }
+};
+
+// arguments에서 prefix로 시작하는 인자의 값을 찾는다(두 번이면 InvalidArgument).
+Result<bool> FindStartupArgument(Span<const StringView> arguments, StringView prefix,
+                                 StringView& value) noexcept {
+    value = StringView();
+    bool found = false;
+    for (const StringView argument : arguments) {
+        if (!argument.StartsWith(prefix, StringComparison::CaseSensitive)) {
+            continue;
+        }
+
+        if (found) {
+            value = StringView();
+            return Result<bool>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        found = true;
+        value = StringView(argument.Data() + prefix.ByteCount(),
+                           argument.ByteCount() - prefix.ByteCount());
+    }
+
+    return Result<bool>::Success(found);
+}
+
+// 명령줄에서 prefix의 태그를 찾는다. 두 번 나오거나 값이 비면 Error 로그와 InvalidArgument다.
+Result<bool> ReadStartupArgument(Span<const StringView> arguments, StringView prefix,
+                                 StringView& value) noexcept {
+    auto found = FindStartupArgument(arguments, prefix, value);
+    if (!found) {
+        Log::Error(textcatalog::LogTextCatalog, "{Prefix} is given more than once", prefix);
+        return found;
+    }
+
+    if (found.Value() && value.IsEmpty()) {
+        Log::Error(textcatalog::LogTextCatalog, "{Prefix} has no culture tag", prefix);
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return found;
+}
+
+// 서식 언어 후보를 정한다(8.8절 순서 — cultureGiven은 명령줄에 `--culture=`가 있는지).
+Result<StartupFormats> ReadStartupFormats(const TextService& service,
+                                          const StartupCultureRequest& request,
+                                          bool cultureGiven) noexcept {
+    StartupFormats formats;
+    formats.use = request.osFormats;
+    StringView commandLine;
+    auto found = ReadStartupArgument(request.arguments, FormatCultureArgumentPrefix, commandLine);
+    if (!found) {
+        return Result<StartupFormats>::Failure(found.Error());
+    }
+
+    if (found.Value()) {
+        if (auto tag = textcatalog::ParseFormatCulture(commandLine); !tag) {
+            Log::Error(textcatalog::LogTextCatalog,
+                       "The culture '{Culture}' given with {Prefix} could not be used ({Error})",
+                       commandLine, FormatCultureArgumentPrefix, ErrorCodeName(tag.Error()));
+            return Result<StartupFormats>::Failure(tag.Error());
+        }
+
+        formats.chosen = commandLine;
+        return Result<StartupFormats>::Success(formats);
+    }
+
+    if (cultureGiven) {
+        return Result<StartupFormats>::Success(formats);
+    }
+
+    if (!request.formatSetting.IsEmpty()) {
+        auto tag = textcatalog::ParseFormatCulture(request.formatSetting);
+        if (tag) {
+            formats.chosen = request.formatSetting;
+            return Result<StartupFormats>::Success(formats);
+        }
+
+        Log::Warning(textcatalog::LogTextCatalog,
+                     "The format culture '{Culture}' from the setting cannot be used ({Error}); "
+                     "trying the next choice",
+                     request.formatSetting, ErrorCodeName(tag.Error()));
+    }
+
+    auto os =
+        textcatalog::ChooseOsFormatCulture(service, request.osFormatLanguage, request.osFormats);
+    if (!os) {
+        Log::Error(textcatalog::LogTextCatalog,
+                   "The translations of the OS format culture could not be looked up ({Error})",
+                   ErrorCodeName(os.Error()));
+        return Result<StartupFormats>::Failure(os.Error());
+    }
+
+    formats.os = os.Value();
+    return Result<StartupFormats>::Success(formats);
+}
+
 // 설정·OS 값 하나를 써 본다. 성공이면 참, 쓸 수 없는 언어면 로그 뒤 거짓, catalog 문제면 그
 // 오류다.
 Result<bool> TryStartupCandidate(TextService& service, StringView culture,
-                                 StartupCultureSource source) noexcept {
+                                 StartupCultureSource source,
+                                 const StartupFormats& formats) noexcept {
     auto tag = CultureTag::Parse(culture);
     if (!tag) {
         Log::Warning(textcatalog::LogTextCatalog,
@@ -53,7 +174,7 @@ Result<bool> TryStartupCandidate(TextService& service, StringView culture,
         return Result<bool>::Success(false);
     }
 
-    auto changed = service.SetCulture(culture);
+    auto changed = service.SetCultures(formats.Select(culture, source));
     if (changed) {
         return Result<bool>::Success(true);
     }
@@ -74,6 +195,11 @@ Result<StartupCultureSource> ChooseStartupSource(const TextService& service,
                                                  StartupCultureSource source) noexcept {
     Log::Info(textcatalog::LogTextCatalog, "Culture '{Culture}' was chosen from the {Source}",
               service.Culture(), StartupCultureSourceName(source));
+    if (service.FormatCulture() != service.Culture()) {
+        Log::Info(textcatalog::LogTextCatalog, "Numbers and dates use the culture '{Culture}'",
+                  service.FormatCulture());
+    }
+
     return Result<StartupCultureSource>::Success(source);
 }
 
@@ -95,24 +221,12 @@ StringView StartupCultureSourceName(StartupCultureSource source) noexcept {
 }
 
 Result<bool> FindCultureArgument(Span<const StringView> arguments, StringView& value) noexcept {
-    value = StringView();
-    bool found = false;
-    for (const StringView argument : arguments) {
-        if (!argument.StartsWith(CultureArgumentPrefix, StringComparison::CaseSensitive)) {
-            continue;
-        }
+    return FindStartupArgument(arguments, CultureArgumentPrefix, value);
+}
 
-        if (found) {
-            value = StringView();
-            return Result<bool>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        found = true;
-        value = StringView(argument.Data() + CultureArgumentPrefix.ByteCount(),
-                           argument.ByteCount() - CultureArgumentPrefix.ByteCount());
-    }
-
-    return Result<bool>::Success(found);
+Result<bool> FindFormatCultureArgument(Span<const StringView> arguments,
+                                       StringView& value) noexcept {
+    return FindStartupArgument(arguments, FormatCultureArgumentPrefix, value);
 }
 
 void ReadOsUiLanguages(OsUiLanguages& out) noexcept {
@@ -141,24 +255,46 @@ void ReadOsUiLanguages(OsUiLanguages& out) noexcept {
     out.count = out.raw.count;
 }
 
+void ReadOsFormatLanguage(OsUiLanguages& out) noexcept {
+    out.count = 0;
+    const platform::FileStatus read = platform::GetPreferredFormatLanguage(out.raw);
+    if (!read) {
+        Log::Warning(textcatalog::LogTextCatalog,
+                     "The OS format language could not be read (code {Code}, native error "
+                     "{NativeError}); numbers and dates follow the text culture",
+                     static_cast<uint32>(read.code), read.nativeError);
+        return;
+    }
+
+    if (out.raw.count == 0) {
+        Log::Warning(textcatalog::LogTextCatalog,
+                     "The OS format language is empty or not usable; numbers and dates follow the "
+                     "text culture");
+        return;
+    }
+
+    out.views[0] = StringView(out.raw.tags[0], out.raw.bytes[0]);
+    out.count = 1;
+}
+
 Result<StartupCultureSource> ApplyStartupCulture(TextService& service,
                                                  const StartupCultureRequest& request) noexcept {
     StringView commandLine;
-    auto found = FindCultureArgument(request.arguments, commandLine);
+    auto found = ReadStartupArgument(request.arguments, CultureArgumentPrefix, commandLine);
     if (!found) {
-        Log::Error(textcatalog::LogTextCatalog, "{Prefix} is given more than once",
-                   CultureArgumentPrefix);
         return Result<StartupCultureSource>::Failure(found.Error());
     }
 
-    if (found.Value()) {
-        if (commandLine.IsEmpty()) {
-            Log::Error(textcatalog::LogTextCatalog, "{Prefix} has no culture tag",
-                       CultureArgumentPrefix);
-            return Result<StartupCultureSource>::Failure(ErrorCode::InvalidArgument);
-        }
+    auto read = ReadStartupFormats(service, request, found.Value());
+    if (!read) {
+        return Result<StartupCultureSource>::Failure(read.Error());
+    }
 
-        if (auto changed = service.SetCulture(commandLine); !changed) {
+    const StartupFormats& formats = read.Value();
+    if (found.Value()) {
+        auto changed =
+            service.SetCultures(formats.Select(commandLine, StartupCultureSource::CommandLine));
+        if (!changed) {
             Log::Error(textcatalog::LogTextCatalog,
                        "The culture '{Culture}' given with {Prefix} could not be used ({Error})",
                        commandLine, CultureArgumentPrefix, ErrorCodeName(changed.Error()));
@@ -169,7 +305,8 @@ Result<StartupCultureSource> ApplyStartupCulture(TextService& service,
     }
 
     if (!request.setting.IsEmpty()) {
-        auto tried = TryStartupCandidate(service, request.setting, StartupCultureSource::Setting);
+        auto tried =
+            TryStartupCandidate(service, request.setting, StartupCultureSource::Setting, formats);
         if (!tried) {
             return Result<StartupCultureSource>::Failure(tried.Error());
         }
@@ -180,7 +317,7 @@ Result<StartupCultureSource> ApplyStartupCulture(TextService& service,
     }
 
     for (const StringView language : request.osLanguages) {
-        auto tried = TryStartupCandidate(service, language, StartupCultureSource::Os);
+        auto tried = TryStartupCandidate(service, language, StartupCultureSource::Os, formats);
         if (!tried) {
             return Result<StartupCultureSource>::Failure(tried.Error());
         }
@@ -190,7 +327,9 @@ Result<StartupCultureSource> ApplyStartupCulture(TextService& service,
         }
     }
 
-    if (auto changed = service.SetCulture(SourceCultureFolder); !changed) {
+    auto changed =
+        service.SetCultures(formats.Select(SourceCultureFolder, StartupCultureSource::Source));
+    if (!changed) {
         Log::Error(textcatalog::LogTextCatalog,
                    "The source language '{Culture}' could not be loaded ({Error})",
                    SourceCultureFolder, ErrorCodeName(changed.Error()));

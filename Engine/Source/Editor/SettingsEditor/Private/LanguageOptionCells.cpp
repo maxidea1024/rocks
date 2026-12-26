@@ -27,6 +27,13 @@ Result<InspectorValueCell> LanguageCellsMakeEditor(const InspectorValueArgs& arg
                                   InspectorEmptyOption::Hidden);
 }
 
+// 에디터 서식 언어 칸이다. 빈 값(OS 지역 서식)은 에디터 언어처럼 머리에 지금 쓰는 언어를 보인다.
+Result<InspectorValueCell> LanguageCellsMakeFormat(const InspectorValueArgs& args) noexcept {
+    return MakeLabeledOptionsCell(args,
+                                  InspectorOptionLabeler::CreateStatic(&EditorFormatCultureLabel),
+                                  InspectorEmptyOption::Hidden);
+}
+
 // 미리보기 게임 언어 칸이다. 빈 값(원문 언어)은 맨 앞 "None" 항목이다(UE CanSelectNone(true)).
 Result<InspectorValueCell> LanguageCellsMakePreview(const InspectorValueArgs& args) noexcept {
     return MakeLabeledOptionsCell(args, InspectorOptionLabeler::CreateStatic(&LanguageOptionLabel),
@@ -41,6 +48,7 @@ struct LanguageCellsField {
 
 constexpr LanguageCellsField LanguageCellsFields[] = {
     {.name = "editorLanguage", .factory = &LanguageCellsMakeEditor},
+    {.name = "editorFormatCulture", .factory = &LanguageCellsMakeFormat},
     {.name = "previewGameLanguage", .factory = &LanguageCellsMakePreview},
 };
 
@@ -140,6 +148,21 @@ Result<void> EditorLanguageLabel(StringView value, String& out) noexcept {
     return IsPseudoCulture(culture.Value())
                ? out.TryAssign(context.Culture())
                : LanguageOptionLabelIn(context.Culture(), context.Culture(), out);
+}
+
+Result<void> EditorFormatCultureLabel(StringView value, String& out) noexcept {
+    if (!value.IsEmpty()) {
+        return LanguageOptionLabel(value, out);
+    }
+
+    // 서식 언어는 pseudo일 수 없다(8.8절).
+    const TextContextProvider* provider = DefaultTextContextProvider();
+    if (provider == nullptr) {
+        return LanguageOptionLabel(SourceTextCulture, out);
+    }
+
+    const TextContextSnapshot context = provider->Acquire();
+    return LanguageOptionLabelIn(context.FormatCulture(), context.Culture(), out);
 }
 
 Result<void> RegisterLanguageCells(InspectorValueEditors& editors) noexcept {

@@ -2,6 +2,7 @@
 #include "../Private/TextCatalogSettings.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Config/CVar.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -28,6 +29,11 @@ constexpr const char* RootMissingTemplate =
 constexpr const char* DiagnosticErrorTemplate = "{File}:{Line}:{Column}: {Message}";
 constexpr const char* SettingChangedTemplate = "The culture setting changed to '{Culture}'";
 constexpr const char* SettingClearedTemplate = "The culture setting was cleared";
+constexpr const char* FormatChangedTemplate = "The format culture setting changed to '{Culture}'";
+constexpr const char* FormatClearedTemplate = "The format culture setting was cleared";
+constexpr const char* FormatRejectedTemplate =
+    "The format culture '{Culture}' from the setting cannot be used ({Error}); trying the next "
+    "choice";
 constexpr const char* CultureUnavailableTemplate =
     "The culture '{Culture}' from the {Source} is not available ({Error}); trying the next "
     "choice";
@@ -72,6 +78,15 @@ bool WriteKoreanTexts(const CatalogScratchDirectory& folder, StringView copy,
     AppendAcceptedEntry(entries, "Edit.Copy", copy, "Copy");
     AppendAcceptedEntry(entries, "Edit.Paste", paste, "Paste");
     return WriteCatalog(folder, "Engine", "ko", "ko", "Edit", entries.View());
+}
+
+// culture와 게임의 서식 언어 설정을 따르는 이름이다. OS 언어는 보지 않는다(시험 결과가 기계의 OS
+// 언어에 따라 달라지지 않게).
+TextCultureSettings FollowNames(StringView culture) noexcept {
+    TextCultureSettings names;
+    names.culture = culture;
+    names.formatCulture = FormatCultureSettingName;
+    return names;
 }
 
 // 재게시 알림과 파일 거부 알림을 센다.
@@ -523,6 +538,7 @@ TEST(TextServiceWatch_HostConfigWiring) {
     desc.release = false;
     desc.engineDir = engine.View();
     desc.cultureSettingName = CultureSettingName;
+    desc.formatCultureSettingName = FormatCultureSettingName;
     desc.useOsLanguages = false;
     desc.config = &settings;
     auto started = StartHostTextService(desc);
@@ -530,7 +546,7 @@ TEST(TextServiceWatch_HostConfigWiring) {
     TextService& service = *started.Value();
     CHECK(ShowWith(service.Acquire(), "Edit.Copy", "Copy").View() == "복사");
     // 설정 따르기는 출시 빌드에서도 걸려 있다.
-    CHECK(service.FollowCultureSetting(settings, CultureSettingName, false).Error() ==
+    CHECK(service.FollowCultureSettings(settings, FollowNames(CultureSettingName)).Error() ==
           ErrorCode::AlreadyExists);
     if (IsReleaseBuild) {
         return;
@@ -595,7 +611,7 @@ TEST(TextServiceWatch_GamePreviewRole) {
         settings.AddAssignment(config::ConfigLayer::Console, "korean", CultureSettingName, "ko"));
     REQUIRE(settings.Sync());
     CHECK(service.Culture() == "en");
-    CHECK(service.FollowCultureSetting(settings, CultureSettingName, false));
+    CHECK(service.FollowCultureSettings(settings, FollowNames(CultureSettingName)));
 
     // 언어는 셸이 고른다. 프로젝트와 엔진 번역이 함께 보인다.
     REQUIRE(service.SetCulture("ko"));
@@ -625,8 +641,8 @@ TEST(TextServiceSetting_FollowsTheCultureSetting) {
     REQUIRE(settings.Register(ReloadUnrelatedSettingVar));
     REQUIRE(settings.Sync());
     UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
-    REQUIRE(service->FollowCultureSetting(settings, CultureSettingName, false));
-    CHECK(service->FollowCultureSetting(settings, CultureSettingName, false).Error() ==
+    REQUIRE(service->FollowCultureSettings(settings, FollowNames(CultureSettingName)));
+    CHECK(service->FollowCultureSettings(settings, FollowNames(CultureSettingName)).Error() ==
           ErrorCode::AlreadyExists);
     ServiceLogs logs;
     LogInstallScope installed(logs.logs);
@@ -693,7 +709,7 @@ TEST(TextServiceSetting_FollowsTheCultureSetting) {
 
 // 이름으로 따르기(8.4절 LZ5e5a1): 따르는 이름의 값이 바뀌면 다시 고르고, 게임 설정
 // internationalization.culture가 바뀌어도 그대로다(값 비교 — 바뀐 Sync지만 따르는 값은 같다). 이름
-// 오류는 FollowCultureSetting과 ReadCultureSetting(config, name)이 같다.
+// 오류는 FollowCultureSettings와 ReadCultureSetting(config, name)이 같다.
 TEST(TextServiceSetting_FollowsANamedSetting) {
     CatalogScratchDirectory folder;
     REQUIRE(folder.created);
@@ -708,11 +724,23 @@ TEST(TextServiceSetting_FollowsANamedSetting) {
     UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
 
     // 이름 오류다. 실패한 걸기는 다음 걸기를 막지 않는다.
-    CHECK(service->FollowCultureSetting(settings, "", false).Error() == ErrorCode::InvalidArgument);
-    CHECK(service->FollowCultureSetting(settings, "internationalization.missing", false).Error() ==
-          ErrorCode::NotFound);
-    CHECK(service->FollowCultureSetting(settings, "internationalization.reloadtestunrelated", false)
-              .Error() == ErrorCode::TypeMismatch);
+    struct NameCase {
+        StringView name;
+        ErrorCode expected;
+    };
+
+    const NameCase wrongNames[] = {
+        {"", ErrorCode::InvalidArgument},
+        {"internationalization.missing", ErrorCode::NotFound},
+        {"internationalization.reloadtestunrelated", ErrorCode::TypeMismatch}};
+    for (const NameCase& wrong : wrongNames) {
+        CHECK(service->FollowCultureSettings(settings, FollowNames(wrong.name)).Error() ==
+              wrong.expected);
+        TextCultureSettings names = FollowNames(CultureSettingName);
+        names.formatCulture = wrong.name;
+        CHECK(service->FollowCultureSettings(settings, names).Error() == wrong.expected);
+    }
+
     CHECK(ReadCultureSetting(settings, "").Error() == ErrorCode::InvalidArgument);
     CHECK(ReadCultureSetting(settings, "internationalization.missing").Error() ==
           ErrorCode::NotFound);
@@ -722,7 +750,7 @@ TEST(TextServiceSetting_FollowsANamedSetting) {
     REQUIRE(empty);
     CHECK(empty.Value().IsEmpty());
 
-    REQUIRE(service->FollowCultureSetting(settings, NamedCultureSettingName, false));
+    REQUIRE(service->FollowCultureSettings(settings, FollowNames(NamedCultureSettingName)));
     ServiceLogs logs;
     LogInstallScope installed(logs.logs);
     ReloadWatch watch(*service);
@@ -759,6 +787,147 @@ TEST(TextServiceSetting_FollowsANamedSetting) {
     CHECK(service->Culture() == "en");
 }
 
+// 서식 언어 설정(8.8절 LZ10c): 서식만 바뀌면 직접 고른 화면 언어를 되돌리지 않고 표기만 바꾼다.
+// 비우면 화면 언어를 따르고, 쓸 수 없는 값은 Warning 뒤 비운 것과 같다. 두 설정이 함께 바뀌어도
+// 게시는 한 번이고, 화면 언어만 바뀌면 이미 고른 서식 언어를 지킨다.
+TEST(TextServiceSetting_FollowsTheFormatSetting) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    const String root = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {root.View()};
+    ConfigFixture fixture(DevelopmentRules());
+    config::ConfigContext& settings = fixture.Context();
+    REQUIRE(textcatalog::RegisterTextCatalogSettings(settings));
+    REQUIRE(settings.Sync());
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+    REQUIRE(service->FollowCultureSettings(settings, FollowNames(CultureSettingName)));
+    REQUIRE(service->SetCulture("ko"));
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    ReloadWatch watch(*service);
+
+    const auto assign = [&settings](StringView source, StringView name, StringView value) noexcept {
+        return settings.AddAssignment(config::ConfigLayer::Console, source, name, value).IsOk();
+    };
+    REQUIRE(assign("german", FormatCultureSettingName, "de"));
+    REQUIRE(settings.Sync());
+    CHECK(watch.revisions == 1);
+    CHECK(service->Culture() == "ko");
+    CHECK(service->FormatCulture() == "de");
+    CHECK(ShowWith(service->Acquire(), "Edit.Copy", "Copy").View() == "복사");
+    CHECK(logs.Count(LogLevel::Info, FormatChangedTemplate) == 1);
+    CHECK(logs.Count(LogLevel::Info, SettingChangedTemplate) == 0);
+
+    // 비우면 화면 언어를 따른다.
+    REQUIRE(settings.Unset(config::ConfigLayer::Console, "german"));
+    REQUIRE(settings.Sync());
+    CHECK(watch.revisions == 2);
+    CHECK(service->Culture() == "ko");
+    CHECK(service->FormatCulture() == "ko");
+    CHECK(logs.Count(LogLevel::Info, FormatClearedTemplate) == 1);
+
+    // 쓸 수 없는 값은 Warning 뒤 비운 것과 같다(표기가 그대로라 게시도 없다).
+    REQUIRE(assign("unknown", FormatCultureSettingName, "xx"));
+    REQUIRE(settings.Sync());
+    CHECK(logs.Count(LogLevel::Warning, FormatRejectedTemplate) == 1);
+    CHECK(watch.revisions == 2);
+    CHECK(service->FormatCulture() == "ko");
+
+    // 둘이 함께 바뀌면 한 번만 게시한다.
+    REQUIRE(settings.Unset(config::ConfigLayer::Console, "unknown"));
+    REQUIRE(assign("french", FormatCultureSettingName, "fr"));
+    REQUIRE(assign("english", CultureSettingName, "en"));
+    REQUIRE(settings.Sync());
+    CHECK(watch.revisions == 3);
+    CHECK(service->Culture() == "en");
+    CHECK(service->FormatCulture() == "fr");
+
+    // 화면 언어만 바뀌면 직접 고른 서식 언어도 지킨다(설정 값 fr로 되돌리지 않는다).
+    REQUIRE(service->SetFormatCulture("de"));
+    REQUIRE(settings.Unset(config::ConfigLayer::Console, "english"));
+    REQUIRE(assign("korean", CultureSettingName, "ko"));
+    REQUIRE(settings.Sync());
+    CHECK(watch.revisions == 5);
+    CHECK(service->Culture() == "ko");
+    CHECK(service->FormatCulture() == "de");
+
+    // 고르기 실패(catalog 문제)면 둘 다 그대로다.
+    REQUIRE(WriteCatalog(folder, "Engine", "en", "en", "Clash",
+                         "    \"Edit.Copy\": { source: \"Duplicate\" },\n"));
+    REQUIRE(settings.Unset(config::ConfigLayer::Console, "korean"));
+    REQUIRE(settings.Unset(config::ConfigLayer::Console, "french"));
+    REQUIRE(assign("regional", CultureSettingName, "ko-KR"));
+    REQUIRE(settings.Sync());
+    CHECK(logs.Count(LogLevel::Error, CultureLoadFailedTemplate) == 1);
+    CHECK(watch.revisions == 5);
+    CHECK(service->Culture() == "ko");
+    CHECK(service->FormatCulture() == "de");
+}
+
+// OS를 보는 에디터(Any)는 서식 설정을 비우면 화면 언어를 설정이 정했어도 OS 지역 서식이다.
+TEST(TextServiceSetting_ClearedFormatUsesTheOsRegion) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    const String root = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {root.View()};
+    ConfigFixture fixture(DevelopmentRules());
+    config::ConfigContext& settings = fixture.Context();
+    REQUIRE(textcatalog::RegisterTextCatalogSettings(settings));
+    REQUIRE(settings.AddAssignment(config::ConfigLayer::Console, "format", FormatCultureSettingName,
+                                   "fr"));
+    REQUIRE(settings.Sync());
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+    TextCultureSettings names = FollowNames(CultureSettingName);
+    names.useOsLanguages = true;
+    names.osFormats = OsFormatCultureUse::Any;
+    REQUIRE(service->FollowCultureSettings(settings, names));
+    TextCultureSelection selection;
+    selection.culture = "ko";
+    selection.formatCulture = "fr";
+    REQUIRE(service->SetCultures(selection));
+
+    REQUIRE(settings.Unset(config::ConfigLayer::Console, "format"));
+    REQUIRE(settings.Sync());
+    OsUiLanguages os;
+    ReadOsFormatLanguage(os);
+    auto region = CultureTag::Parse(os.First());
+    CHECK(service->Culture() == "ko");
+    if (region && ExpandCultureTag(region.Value())) {
+        CHECK(service->FormatCulture() == region.Value().View());
+    } else {
+        CHECK(service->FormatCulture() == "ko");
+    }
+}
+
+// 파일 재게시는 화면 언어와 서식 언어를 모두 지킨다(OS에서 온 것도).
+TEST(TextServiceWatch_ReloadKeepsTheFormatCulture) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    const String root = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {root.View()};
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+    for (const bool fromOs : {false, true}) {
+        TextCultureSelection selection;
+        selection.culture = "ko";
+        selection.formatCulture = "de";
+        selection.formatIsDefault = fromOs;
+        REQUIRE(service->SetCultures(selection));
+        service->NoteFileChange(
+            MakeChange(platform::DirectoryChangeKind::Modified, "ko/Edit.json5"));
+        auto reloaded = service->ReloadChangedFiles();
+        REQUIRE(reloaded);
+        CHECK(reloaded.Value());
+        CHECK(service->Culture() == "ko");
+        CHECK(service->FormatCulture() == "de");
+        // 출처도 지킨다: OS에서 온 서식 언어만 다음 SetCulture가 버린다.
+        REQUIRE(service->SetCulture("ko-KR"));
+        CHECK(service->FormatCulture() == (fromOs ? "ko-KR" : "de"));
+    }
+}
+
 // config가 있는 Ui 역할은 따를 설정 이름이 있어야 하고(조용히 게임 설정을 따르지 않는다), 이름
 // 오류는 시작 실패다. GamePreview 역할은 이름을 보지 않는다.
 TEST(TextServiceSetting_HostNeedsASettingName) {
@@ -785,11 +954,21 @@ TEST(TextServiceSetting_HostNeedsASettingName) {
                      "The text service has a settings context but no culture setting name to "
                      "follow") == 1);
 
+    // 서식 언어 설정의 이름도 있어야 한다(8.8절).
+    desc.cultureSettingName = CultureSettingName;
+    auto unnamedFormat = StartHostTextService(desc);
+    CHECK(!unnamedFormat && unnamedFormat.Error() == ErrorCode::InvalidArgument);
+    CHECK(logs.Count(LogLevel::Error,
+                     "The text service has a settings context but no culture setting name to "
+                     "follow") == 2);
+
+    desc.formatCultureSettingName = FormatCultureSettingName;
     desc.cultureSettingName = "internationalization.missing";
     auto missing = StartHostTextService(desc);
     CHECK(!missing && missing.Error() == ErrorCode::NotFound);
     CHECK(logs.Count(LogLevel::Error,
-                     "The culture setting '{Setting}' could not be followed ({Error})") == 1);
+                     "The culture settings '{Setting}' and '{Format}' could not be followed "
+                     "({Error})") == 1);
 
     // 따르는 Ui 역할은 처음 값을 그 설정에서 읽으므로 따로 넘긴 값은 거부한다(두 값이 어긋나지
     // 않게).
@@ -800,6 +979,10 @@ TEST(TextServiceSetting_HostNeedsASettingName) {
     CHECK(logs.Count(LogLevel::Error,
                      "The text service reads its first culture from the setting '{Setting}'; the "
                      "host must leave the setting value empty") == 1);
+    desc.setting = StringView();
+    desc.formatSetting = "de";
+    auto mixedFormat = StartHostTextService(desc);
+    CHECK(!mixedFormat && mixedFormat.Error() == ErrorCode::InvalidArgument);
 
     // GamePreview 역할은 이름(없는 이름이어도)과 값을 보지 않는다.
     desc.role = HostTextServiceRole::GamePreview;

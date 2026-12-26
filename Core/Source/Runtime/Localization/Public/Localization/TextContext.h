@@ -105,6 +105,19 @@ public:
     Create(const CultureTag& culture, Span<const CatalogSnapshot> chain,
            SharedPtr<TextTranslationObserver> observer = {}) noexcept;
 
+    // 서식 언어(숫자·날짜·통화 표기)를 화면 언어와 따로 준 문맥이다(8.8절 LZ10a — UE
+    // SetCurrentLocale). 번역·복수형·조사·글꼴은 culture, 표기는 formatCulture를 따른다. 빈
+    // formatCulture는 위 Create와 같다. 나머지 인자와 오류도 위와 같고, 여기에 pseudo
+    // formatCulture의 InvalidArgument(표기가 없는 태그)가 더해진다. culture는 pseudo여도 된다.
+    //
+    // 사용 예(영어 문장에 독일 표기 — "1.234,5"):
+    //   auto context = TextContextSnapshot::Create(enTag, deTag, Span<const CatalogSnapshot>(),
+    //                                              nullptr);
+    static Result<TextContextSnapshot> Create(const CultureTag& culture,
+                                              const CultureTag& formatCulture,
+                                              Span<const CatalogSnapshot> chain,
+                                              SharedPtr<TextTranslationObserver> observer) noexcept;
+
     // 원문 언어 문맥이다(빈 chain, culture SourceTextCulture, revision SourceTextContextRevision).
     // 정적 저장소의 프로세스 수명 객체라 할당하지 않고 늘 같은 문맥이다.
     static TextContextSnapshot Source() noexcept;
@@ -117,6 +130,9 @@ public:
     uint64 Revision() const noexcept;
     // 이 문맥의 언어 태그(정규화 표기)다. 무효면 빈 뷰다. 이 문맥이 살아 있는 동안 유효하다.
     StringView Culture() const noexcept;
+    // 서식 언어의 태그(정규화 표기)다(8.8절). 따로 고르지 않았으면 Culture()와 같고, 고르지 않은
+    // pseudo 문맥은 SourceTextCulture다. 무효면 빈 뷰다. 이 문맥이 살아 있는 동안 유효하다.
+    StringView FormatCulture() const noexcept;
     // pseudo 언어 문맥이면 참이다(8.5절). 무효면 거짓이다.
     bool IsPseudo() const noexcept;
     // 이 문맥의 숫자 표기·복수형 규칙이다(Docs/Design/Localization 5.6절 "LZ4b 구현 규칙" —
@@ -126,13 +142,14 @@ public:
     //   (숫자는 root 표기, 복수형은 그 언어 규칙).
     // - likely subtags 표에 없는 언어는 CultureRules::Root()다.
     // - pseudo 문맥은 원문 언어(SourceTextCulture) 규칙이다(숫자는 바꾸지 않는다).
+    // - 서식 언어를 따로 골랐으면 표기만 그 언어의 것이다(CultureRules::WithFormatsOf).
     // 원문 언어(Source())는 늘 en 규칙이다(없으면 Fatal). 무효면 Root()다. 값으로 돌려준다(색인
     // 셋 — 복사가 싸고 문맥 수명과 무관하다).
     // 예: Create(CultureTag::Parse("ru").Value(),
     // {}).Value().Rules().Cardinal(TextNumber::Signed(5))
     //     == PluralCategory::Many.
     CultureRules Rules() const noexcept;
-    // 언어에 CLDR 숫자 데이터가 없어 Rules()의 숫자가 root 표기인 문맥이면 참이다(위 둘째·셋째
+    // 서식 언어에 CLDR 숫자 데이터가 없어 Rules()의 숫자가 root 표기인 문맥이면 참이다(위 둘째·셋째
     // 경우 — 원문 언어의 다른 문자 체계 en-Dsrt도 그렇다). TextService가 그 culture 태그를 처음
     // 게시할 때 경고한다. 무효·pseudo·원문 문맥은 거짓이다.
     // 예: Create(CultureTag::Parse("mt").Value(), {}).Value().UsesRootNumbers()는 참.

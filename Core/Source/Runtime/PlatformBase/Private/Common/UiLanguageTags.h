@@ -49,6 +49,17 @@ inline void AppendUiLanguageTag(PreferredUiLanguages& out, const char* raw, usiz
     ++out.count;
 }
 
+// Windows locale 이름(raw, bytes)에서 정렬 꼬리(`de-DE_phoneb`의 `_` 뒤)를 뗀 길이다. Windows
+// 이름은 subtag를 `-`로만 나누므로 `_`는 정렬 꼬리뿐이다.
+inline usize TrimWindowsSortSuffix(const char* raw, usize bytes) noexcept {
+    usize length = 0;
+    while (length < bytes && raw[length] != '_') {
+        ++length;
+    }
+
+    return length;
+}
+
 // separator로 이은 목록(list, bytes)을 항목마다 AppendUiLanguageTag로 넣는다. 빈 항목(`a,,b`)도
 // skipped로 센다.
 inline void AppendUiLanguageList(PreferredUiLanguages& out, const char* list, usize bytes,
