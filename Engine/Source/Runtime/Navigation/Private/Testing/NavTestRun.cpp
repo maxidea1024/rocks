@@ -92,6 +92,7 @@ bool NavTestRun::Read(World& world) noexcept {
         read.costLimitFactor = value.costLimitFactor;
         read.minimumCostLimit = value.minimumCostLimit;
         read.requireNavigableEndLocation = value.requireNavigableEndLocation;
+        read.cornerOffset = value.cornerOffset;
         read.showDistanceToWall = value.showDistanceToWall;
         read.showRaycastToTarget = value.showRaycastToTarget;
         read.stepToDraw = value.stepToDraw;
@@ -303,6 +304,15 @@ void NavTestRun::SolvePath(NavMesh& navMesh) noexcept {
     if (found.result == NavQueryResult::Success) {
         status_ = found.partial ? NavTestStatus::PartialPath : NavTestStatus::Path;
         path_ = Move(found.path);
+        if (inputs_.cornerOffset > 0.0f) {
+            if (Result<void> offset =
+                    navMesh.OffsetPathFromCorners(path_, static_cast<double>(inputs_.cornerOffset));
+                !offset) {
+                Log::Warning(LogNavigation,
+                             "Navigation test can't move its path away from corners: {Error}",
+                             ErrorCodeName(offset.Error()));
+            }
+        }
     } else {
         status_ = found.startNotNavigable ? NavTestStatus::NoStart : NavTestStatus::NoPath;
     }

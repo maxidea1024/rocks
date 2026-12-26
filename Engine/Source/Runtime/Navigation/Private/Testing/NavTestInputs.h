@@ -21,6 +21,7 @@ struct NavTestInputs {
     float costLimitFactor = 0.0f;
     float minimumCostLimit = 0.0f;
     bool requireNavigableEndLocation = true;
+    float cornerOffset = 0.0f;
     bool showDistanceToWall = false;
     bool showRaycastToTarget = false;
     int32 stepToDraw = -1;

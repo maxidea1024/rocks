@@ -198,6 +198,21 @@ public:
     // OutOfMemory, DependencyFailed(Detour 오류 — Warning).
     Result<void> InspectSearch(const NavPathQuery& query, int32 step, NavSearchStep& out) noexcept;
 
+    // path의 꺾이는 점을 모서리에서 distance(cm)만큼 띄운다(Docs/Design/Navigation 10.6절 — UE
+    // FNavMeshPath::OffsetFromCorners). 좁은 곳에서는 가운데를 지난다. 옮긴 선도 통로 안에 있다.
+    // 시작점, 끝점, off-mesh link의 두 끝은 그대로다. 비용과 통로도 그대로다. 점이 100개를 넘는
+    // 경로는 고치지 않는다. path는 이 navmesh에서 찾은 것이어야 한다.
+    //
+    // 실패하면 path는 그대로다. 실패: InvalidArgument(비유한이거나 0 이하의 거리, 통로가 지금
+    // navmesh에 없음), NotReady(빈 navmesh), OutOfMemory.
+    //
+    // 사용 예(벽에 스치지 않게 20 cm 띄운다):
+    //   NavPathResult found = navMesh.FindPath(query);
+    //   if (found.result == NavQueryResult::Success) {
+    //       (void)navMesh.OffsetPathFromCorners(found.path, 20.0);
+    //   }
+    Result<void> OffsetPathFromCorners(NavPath& path, double distance) const noexcept;
+
     // coord의 tile에서 디버그 형상을 꺼내 out 뒤에 더한다(Docs/Design/Navigation 9.4절). tile이
     // 없으면 아무것도 더하지 않는다. 오류: NotReady(빈 navmesh), OutOfMemory(out은 부르기 전
     // 그대로).

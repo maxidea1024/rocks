@@ -71,6 +71,10 @@ public:
                    Help = "Fail when the end is not on the navmesh. Otherwise the path goes as "
                           "close as it can.")
     bool requireNavigableEndLocation = true;
+    ROCKS_PROPERTY(Edit, Category = "Path", Min = 0, Units = "Centimeters",
+                   Help = "Move the path this far away from the corners it turns around. 0 keeps "
+                          "the shortest path.")
+    float cornerOffset = 0.0f;
 
     ROCKS_PROPERTY(Edit, Category = "Query", Help = "Draw a line to the closest navmesh wall.")
     bool showDistanceToWall = false;

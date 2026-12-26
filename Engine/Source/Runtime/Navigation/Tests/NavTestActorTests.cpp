@@ -149,6 +149,18 @@ struct TestScene : AttachFixture {
         return false;
     }
 
+    // West에서 시작한 경로의 다음 점이다. 경로가 없으면 West다.
+    Vec3d FirstPathPoint() noexcept {
+        for (const BatchedLine& line : Lines().Lines()) {
+            if (line.color == Color::Red() && line.thickness == PathThickness &&
+                NearFlat(line.start, West)) {
+                return line.end;
+            }
+        }
+
+        return West;
+    }
+
     bool HasStraightPath(const Vec3d& from, const Vec3d& to) noexcept {
         return HasLine(from, to, Color::Red(), PathThickness);
     }
@@ -327,6 +339,26 @@ TEST(NavTestActor_FieldsChangeTheQuery) {
     REQUIRE(scene.Frame());
     CHECK(scene.StatusAt(West) == "No start on the navmesh");
     CHECK(scene.HasLine(West, West, Color::Red(), QueryThickness));
+}
+
+// 모서리에서 띄우면 꺾이는 점이 옮겨 가고 비용은 그대로다.
+TEST(NavTestActor_MovesThePathAwayFromCorners) {
+    TestScene scene;
+    REQUIRE(scene.Open());
+    REQUIRE(!scene.AddHole(Vec3d::Zero(), {}, WallHole).IsNull());
+    REQUIRE(scene.Navigation().Rebuild());
+    const ObjectHandle start = scene.Place(West, true);
+    REQUIRE(!start.IsNull() && !scene.Place(East).IsNull());
+    REQUIRE(scene.Frame());
+    const Vec3d corner = scene.FirstPathPoint();
+    REQUIRE(!NearFlat(corner, West) && !NearFlat(corner, East));
+    scene.Edit(start, [](NavTestActor& value) noexcept { value.cornerOffset = 60.0f; });
+    REQUIRE(scene.Frame());
+    CHECK(scene.StatusAt(West).StartsWith("Path: cost "));
+    CHECK(!NearFlat(scene.FirstPathPoint(), corner));
+    scene.Edit(start, [](NavTestActor& value) noexcept { value.cornerOffset = 0.0f; });
+    REQUIRE(scene.Frame());
+    CHECK(NearFlat(scene.FirstPathPoint(), corner));
 }
 
 TEST(NavTestActor_NoNavMeshAndFewNodes) {
