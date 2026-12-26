@@ -7,7 +7,6 @@
 #include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderGraph/RenderGraph.h>
-#include <Renderer/RayOpacityTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RendererLog.h>
@@ -17,6 +16,7 @@
 #include <TraceCapture/TraceCpuScope.h>
 
 #include "RayMaterialDispatch.h"
+#include "RayOpacityTable.h"
 
 namespace rocks::render {
 

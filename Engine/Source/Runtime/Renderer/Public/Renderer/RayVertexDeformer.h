@@ -8,7 +8,6 @@
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/RayGeometryCache.h>
 #include <ShaderCore/ShaderParameterTypes.h>
-#include <Shared/RaySceneLayout.h>
 
 namespace rocks::render {
 
@@ -16,9 +15,9 @@ struct ImportedBuffer;
 struct RenderMesh;
 struct SceneGpuFrame;
 
-// 레코드 하나의 stream 칸 수다(location 둘씩).
-inline constexpr uint32 RayDeformStreamUint4Count =
-    RayDeformRecordUint4Count - RayDeformStreamsUint4;
+// 레코드 하나의 stream 칸 수다(location 둘씩). 배치는 Shared/RaySceneLayout.h이고
+// RayVertexDeformer.cpp가 같은 값인지 확인한다.
+inline constexpr uint32 RayDeformStreamUint4Count = 6;
 
 // 메시의 정점 stream을 레코드의 칸(Shared/RaySceneLayout.h)으로 적는다. 메시에 없는 UV 쌍은 마지막
 // 쌍을 되풀이하고, 나머지 없는 stream은 0이다(셰이더의 기본값). stream이 버퍼 하나에 모여 있지

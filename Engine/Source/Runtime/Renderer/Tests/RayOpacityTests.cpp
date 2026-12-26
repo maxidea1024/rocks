@@ -1,3 +1,4 @@
+#include "../Private/RayOpacityTable.h"
 #include "RaySceneTestBench.h"
 
 #include <Base/InitializerList.h>
@@ -5,7 +6,6 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Renderer/RayGeometryCache.h>
 #include <Renderer/RayOpacityCache.h>
-#include <Renderer/RayOpacityTable.h>
 #include <Shared/RaySceneLayout.h>
 #include <TestSupport/Test.h>
 

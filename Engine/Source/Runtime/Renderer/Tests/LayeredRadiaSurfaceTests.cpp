@@ -1,4 +1,5 @@
 #include <Renderer/LayeredRadiaSurfaceGpu.h>
+#include <Shared/LayeredSurfaceLayout.h>
 #include <TestSupport/Test.h>
 
 // closure마다 구하는 간접광의 개수(Docs/Design/LayeredSurface 14.1절)의 시험이다.

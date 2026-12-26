@@ -6,10 +6,10 @@
 #include <Core/Result.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderGraph/GraphTypes.h>
+#include <Renderer/LayeredClosureLimit.h>
 #include <Renderer/PostShaderPass.h>
 #include <Renderer/RadiaGatherHistory.h>
 #include <Renderer/RadiaReflectionGpu.h>
-#include <Shared/LayeredSurfaceLayout.h>
 
 // 여러 겹 화소의 closure를 Radia가 읽는 GBuffer 꼴의 표면으로 옮긴다(Docs/Design/LayeredSurface
 // 14.2절).
@@ -27,7 +27,7 @@ struct RadiaGBufferSurface {
 // closure마다의 표면이다. count가 0이면 closure마다 구하지 않는 view다.
 struct LayeredRadiaSurfaces {
     uint32 count = 0;
-    RadiaGBufferSurface closures[LayeredMaxClosures];
+    RadiaGBufferSurface closures[LayeredClosureLimit];
 };
 
 // 그 표면으로 구한 빛이다. count가 0이면 구하지 않았다. 번호 0은 화면 전체의 것과 같다.
@@ -35,9 +35,9 @@ struct LayeredRadiaLighting {
     uint32 count = 0;
     // 간접광(RadiaProbeTargets::gather)이다. 광선 추적 반사만 그린 view(RayScene 9.2.4절)는 모두
     // null이고 화면의 간접광을 함께 쓴다.
-    GraphTexture irradiance[LayeredMaxClosures];
+    GraphTexture irradiance[LayeredClosureLimit];
     // 추적한 반사 층(RadiaReflectionTargets::layer)이다. 추적하지 않은 view는 모두 null이다.
-    GraphTexture reflection[LayeredMaxClosures];
+    GraphTexture reflection[LayeredClosureLimit];
 };
 
 // 둘째부터의 closure가 다음 프레임에 넘기는 결과다. 칸 i가 closure i + 1의 것이고, 구하지 않은
@@ -83,7 +83,7 @@ public:
 
     // 번호 0 … count − 1의 표면을 만든다. 번호 0에서 여러 겹이 아닌 화소는 GBuffer 그대로이고, 그
     // 밖의 번호에서 closure가 없는 화소는 Unlit이다. 오류: 입력이 비었거나 count가 1 …
-    // LayeredMaxClosures 밖이면 InvalidArgument, 할당·그래프·파이프라인 오류.
+    // LayeredClosureLimit 밖이면 InvalidArgument, 할당·그래프·파이프라인 오류.
     Result<void> AddPasses(const SceneGpuFrame& frame, const LayeredRadiaSurfaceInputs& inputs,
                            uint32 count, LayeredRadiaSurfaces& out) const noexcept;
 

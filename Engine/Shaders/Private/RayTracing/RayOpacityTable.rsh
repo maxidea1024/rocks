@@ -1,4 +1,4 @@
-// 불투명도 테이블의 작은 삼각형 번호다(Docs/Design/RayScene 8.2.1절). C++ Renderer/RayOpacityTable.h와 같은 식이다.
+// 불투명도 테이블의 작은 삼각형 번호다(Docs/Design/RayScene 8.2.1절). C++ Renderer/Private/RayOpacityTable.h와 같은 식이다.
 //
 // 한 변을 n = 2^level로 나눈 자리 (x, y)의 bit 번호는 y * n + x다. x + y < n이면 바로 선 작은 삼각형이고, 아니면
 // (n - 1 - x, n - 1 - y) 칸의 뒤집힌 작은 삼각형이다.

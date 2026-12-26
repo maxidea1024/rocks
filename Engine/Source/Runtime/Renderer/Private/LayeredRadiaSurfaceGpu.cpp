@@ -15,10 +15,14 @@
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <Shared/LayeredSurfaceLayout.h>
 
 #include "PostPassHelpers.h"
 
 namespace rocks::render {
+
+static_assert(LayeredClosureLimit == LayeredMaxClosures,
+              "the public closure limit follows the shader layout");
 
 namespace layered_radia_surface {
 

@@ -13,6 +13,7 @@
 #include <Renderer/RendererGpu.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <Shared/LayeredSurfaceLayout.h>
 #include <Shared/LayeredVisualizeLayout.h>
 #include <stdio.h>
 

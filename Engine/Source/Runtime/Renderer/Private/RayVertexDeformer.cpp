@@ -5,8 +5,12 @@
 #include <RenderData/RenderMeshDesc.h>
 #include <Renderer/MaterialVertexLayout.h>
 #include <Renderer/RenderMeshTable.h>
+#include <Shared/RaySceneLayout.h>
 
 namespace rocks::render {
+
+static_assert(RayDeformStreamUint4Count == RayDeformRecordUint4Count - RayDeformStreamsUint4,
+              "a deform record is its header and the stream slots");
 
 namespace {
 

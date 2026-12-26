@@ -4,8 +4,10 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
-#include <Renderer/RayOpacityTable.h>
 #include <Renderer/RendererLog.h>
+#include <Shared/RaySceneLayout.h>
+
+#include "RayOpacityTable.h"
 
 namespace rocks::render {
 

@@ -7,9 +7,9 @@
 #include <Core/Result.h>
 #include <RenderBase/RenderHandle.h>
 #include <RenderData/ViewDesc.h>
+#include <Renderer/LayeredClosureLimit.h>
 #include <Renderer/RadiaProbeLayout.h>
 #include <Renderer/RadiaTranslucencyLayout.h>
-#include <Shared/LayeredSurfaceLayout.h>
 
 // 화면 probe와 확산 간접광, 반사, 반투명 볼륨의 지난 프레임이다(Docs/Design/Renderer 37.5m절
 // 6·37.5o절 3·37.5p절 3). 렌더 lane에서만 쓴다.
@@ -31,7 +31,7 @@ struct RadiaClosureHistory {
 };
 
 // 첫 closure의 것은 view의 것(RadiaGatherHistory::gather, reflection, reflectionFrames)이다.
-inline constexpr uint32 RadiaClosureHistoryCount = LayeredMaxClosures - 1;
+inline constexpr uint32 RadiaClosureHistoryCount = LayeredClosureLimit - 1;
 
 // view 하나가 다음 프레임에 넘기는 텍스처들이다. probe의 둘은 확산 간접광을 Radia가 구한 view만,
 // gather는 광선 추적 GI의 view에도 있다. 광선 추적 반사만 그린 view(RayScene 9.2.4절)는 셋 다

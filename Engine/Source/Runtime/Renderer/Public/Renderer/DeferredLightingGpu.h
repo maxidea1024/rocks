@@ -12,8 +12,8 @@
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/LayeredClosureLimit.h>
 #include <Renderer/VolumetricCloudShadow.h>
-#include <Shared/LayeredSurfaceLayout.h>
 
 // Deferred 조명 pass의 그래프 쪽이다(Docs/Design/Renderer 7.3절·25.4절 RS2b). 엔진 셰이더
 // FullscreenTriangleVertex·DeferredLightingPixel로 SceneColor에 직접광을 가산한다(깊이 attachment
@@ -104,7 +104,7 @@ struct DeferredLightingInputs {
     // screenSpaceReflections가 그 closure의 것인가다(LayeredIndirect* — LayeredSurface 14.3절).
     // 뒤의 것은 반사 pass만 읽고, 0이면 화면 전체의 값에서 어림한다.
     uint32 layeredClosureFirst = 0;
-    uint32 layeredClosureEnd = LayeredMaxClosures;
+    uint32 layeredClosureEnd = LayeredClosureLimit;
     uint32 layeredIndirect = 0;
     // 참이면 더하기 전에 sceneColor를 0으로 지운다(거친 굴절의 최상층 빛 텍스처를 처음 쓸 때).
     bool clearSceneColor = false;
