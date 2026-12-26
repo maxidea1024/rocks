@@ -167,7 +167,7 @@
 | SoundGraph 배열 노드 | 길이 상한 없음·trigger마다 할당, Random Get·Shuffle은 trigger 종류별로 모아 처리(블록 안 순서 바뀜), Shuffle은 치우친 교환, seed −1은 시계 | 원소 256 상한·무할당(Concatenate 자름), frame 순서 처리, Fisher–Yates, seed −1은 인스턴스 seed와 노드 stream(3.57.29절) | 실시간 제약·UE 결함 |
 | SoundGraph 상수 | 리터럴 노드(실행 없는 출력 참조) | 런타임 노드 없이 받는 핀 기본값(3.57.29절) | 같은 의미 |
 | SoundGraph Random Get·Shuffle 공유 상태 | 전역 관리자(잠금·할당), Shuffle은 소리마다 하나(노드끼리 섞임)·해제·크기 변경 없음, SameData는 hash마다 무한히 | 장치·에셋 범위 테이블(AudioRT 하나 — 잠금 없음), Shuffle은 노드마다·크기 변경 때 다시, SameData는 노드마다 16칸 LRU(3.57.32절 — Patch 사본 사이에서도 노드마다, 3.57.46절 f9b1), Patch 사본은 SameNode·SameNodeInComposition·Shuffle 키로 묶는다(3.57.46절 f9b1) | 실시간 제약·UE 결함 |
-| SoundGraph Clip Player 굶음 | 위치를 멈추고 기다림. `Maintain Audio Sync` 핀을 켜면 굶은 만큼 건너뜀(loop와 함께 쓸 수 없음) | 위치를 멈추고 기다리는 동작만(3.60.4a절), 굶은 frame 수는 통계 `graphClipStarvedFrames` | 기본값이 같음, 핀은 필요할 때 |
+| SoundGraph Clip Player 굶음 | 위치를 멈추고 기다림. `Maintain Audio Sync` 핀을 켜면 굶은 만큼 건너뜀(loop와 함께 쓸 수 없음) | 같음. 핀을 loop와 함께 쓸 수 있음(3.65.2절). 굶은 frame 수는 통계 `graphClipStarvedFrames` | 디코더가 loop를 감은 순서로 내므로 버릴 수를 세는 것만으로 맞음 |
 | SoundGraph Clip Player cue·Clip Info | 파일 loop 구간도 cue로 넣음(불안정 정렬), Get Wave Info는 Duration·Name·Path | loop 구간은 cue 아님(clip `hasFileLoop`), cue는 frame·id 안정 정렬, Clip Info는 Duration·Sample Rate·Channel Count·Frame Count(이름 문자열 없음 — 3.57.33절) | 자료 구조 차이 |
 | SoundGraph 오실레이터·LFO | 음수 위상 감기 오류, 생성 때 위상 도 단위, FM 단극 Nyquist 누락, Bhaskara·Triangle 극성 반전, Square 생성기별 펄스 폭 극성, Sync가 glide 지움, 사인 테이블 최근접, Type 핀은 빌드 때만, LFO 블록 rate 100 Hz | 모두 고침, Type은 문서 변형, LFO 블록 rate는 mix rate ÷ 256(3.57.36절) | UE 결함·구조 차이 |
 | SoundGraph 잡음·Envelope Follower | Noise seed −1은 CPU 시계, LF Noise Cubic 한 구간 늦음·Step Limit 기준 값·Normalized 넘침, Perlin Float는 음수 X·Seed가 0으로·시각 int32, Envelope Follower Reset이 Peak로 | seed −1은 인스턴스 seed, 모두 고침, Noise·Perlin 변형은 문서 종류(3.57.37절) | UE 결함·재현성 |
@@ -282,3 +282,7 @@
 | 컴포넌트에 저장된 모듈레이션 | 하드 참조. 레벨과 함께 로드됨 | 모듈레이터를 soft 참조로 둠. 로드가 끝나야 재생을 시작함(3.63.15절) | World 객체는 에셋을 하드로 가리키지 않음 |
 | 컴포넌트의 소스 효과 사슬 | `SourceEffectChain` | 없음. 버스 효과와 SoundGraph로 함(3.63.15절) | 소리마다의 효과 경로를 하나로 둠 |
 | 스크립트에서 SoundGraph의 배열과 에셋 파라미터를 정함 | `SetWaveParameter` 등 | 저장된 `parameters`로만 정함(3.63.15절). 숫자, 문자열, 트리거는 스크립트에서도 정함 | 에셋을 로드하고 놓는 길이 컴포넌트 하나에 남음 |
+| 믹스 프로필의 자리와 키 | `AudioModulation` 폴더의 ini. 믹스와 버스를 경로로 찾음 | Config 사용자 층의 설정 하나. `AssetId`로 찾음(3.65.3절) | 에셋을 옮기거나 이름을 바꿔도 저장한 값이 이어짐 |
+| 프로필을 불러오며 켜기 | 에셋 값으로 켠 다음 프로필 값으로 고침 | 처음부터 프로필 값으로 켬 | 옛 값이 잠깐 들리지 않음 |
+| 없는 프로필을 불러옴 | Warning을 남기고 믹스를 빈 단계로 고침 | `NotFound`. 믹스는 그대로 | 저장한 적 없는 믹스가 풀리지 않음 |
+| Patch 창의 곡선 | 화면에서 키를 고침 | 보기만 하고 키는 Details에서 고침(3.65.4절) | 공용 커브 편집기가 아직 없음 |
