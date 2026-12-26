@@ -49,6 +49,9 @@ constexpr int DropSteps = 120;
 // 충돌 허용 오차 여유)다.
 constexpr double ProbeRadius = 20.0;
 constexpr double SweepTolerance = 0.1;
+// 모서리 ray 시험: 모서리마다 고르게 나눈 점의 수와 눈의 높이(cm)다.
+constexpr int SeamSteps = 97;
+constexpr double SeamEyeHeight = 700.0;
 // 거울 칸 대응 시험의 구멍 칸 하나(비대칭)다.
 constexpr uint32 LoneHoleX = 1;
 constexpr uint32 LoneHoleY = 3;
@@ -312,6 +315,57 @@ TEST(PhysicsHeightfield_Pa07MatchesUeInterpolation) {
     CHECK(Near(lower.impactNormal.x, normal.x, NormalTolerance));
     CHECK(Near(lower.impactNormal.y, normal.y, NormalTolerance));
     CHECK(Near(lower.impactNormal.z, normal.z, NormalTolerance));
+}
+
+// 두 삼각형이 나눠 갖는 모서리(칸 대각선, 칸 사이의 가로와 세로)를 정확히 지나는 비스듬한 ray도
+// 표면에 맞는다. 삼각형마다 반올림이 달라 둘 다 비껴가던 결함(Jolt 수정 — 12.12절)의 시험이다.
+TEST(PhysicsHeightfield_RaysHitSharedEdges) {
+    if constexpr (!RuntimeHeightfields) {
+        return;
+    }
+
+    FieldWorld scene;
+    REQUIRE(scene.ready);
+    FieldSpec spec;
+    spec.data = Pa07Field();
+    REQUIRE(spec.data);
+    REQUIRE(!SpawnField(scene.fixture, Move(spec)).IsNull());
+
+    // 정점 좌표의 모서리 시작과 방향이다.
+    struct Edge {
+        double u;
+        double v;
+        double stepU;
+        double stepV;
+    };
+
+    QueryParams params;
+    params.traceComplex = true;
+    uint32 missed = 0;
+    uint32 misplaced = 0;
+    for (const Edge edge :
+         {Edge{0.0, 0.0, 1.0, 1.0}, Edge{1.0, 1.0, 1.0, 1.0}, Edge{2.0, 0.0, 1.0, 1.0},
+          Edge{1.0, 1.0, 1.0, 0.0}, Edge{1.0, 1.0, 0.0, 1.0}, Edge{2.0, 1.0, 0.0, 1.0}}) {
+        for (int step = 1; step < SeamSteps; ++step) {
+            const double along = static_cast<double>(step) / SeamSteps;
+            const double u = edge.u + edge.stepU * along;
+            const double v = edge.v + edge.stepV * along;
+            const double height = ExpectedPa07Height(u, v);
+            const Vec3d point(u * Pa07SpacingX, v * Pa07SpacingY, height);
+            for (const Vec3d eye : {Vec3d(0.0, 0.0, SeamEyeHeight), Vec3d(431.7, -93.1, 211.3)}) {
+                HitResult hit;
+                if (!LineTraceFirst(*scene.fixture.world, eye, eye + (point - eye) * 1.1, AnyBody(),
+                                    params, hit)) {
+                    ++missed;
+                } else if (!Near(hit.impactPoint.z, height, SweepTolerance)) {
+                    ++misplaced;
+                }
+            }
+        }
+    }
+
+    CHECK(missed == 0u);
+    CHECK(misplaced == 0u);
 }
 
 // 아래에서 쏜 ray도 맞고(양면 — UE heightfield ray) 법선은 ray 쪽(아래)을 향한다. 아래에서 길이

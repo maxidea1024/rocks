@@ -3699,6 +3699,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::material::StaticLayerWeightOverride::layerName",
+      "id": "b2f674e20ccd40f9a6a6234b3165051a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::StaticLayerWeightOverride::weightmapIndex",
+      "id": "acec702bc3d6427c85512f35c10a539e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::material::StaticSwitchOverride::key",
       "id": "34e17a2c956846e992ebc0f8d0aabf54",
       "aliases": [],
@@ -6529,6 +6543,13 @@
       "kind": "type",
       "name": "rocks::material::StaticEnumOverride",
       "id": "f16f840b7bc54d6e839708ce92e749ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::material::StaticLayerWeightOverride",
+      "id": "f1c7ef666dd2452795a5ff3c955934f6",
       "aliases": [],
       "retired": false
     },

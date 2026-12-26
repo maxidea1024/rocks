@@ -534,6 +534,26 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         values.soft = Move(references.soft);
     }
 
+    // 저장 태그로 선언한 파생 에셋도 레벨이 참조한다(Docs/Design/AssetSystem 24.5절). 그래야 레벨과
+    // 함께 로드되고 레벨이 있는 동안 메모리에 남는다. 값 본문에는 그 id가 없다.
+    for (AssetId derived : context.derivedAssets) {
+        AssetDiagnostic opened;
+        auto package = context.dependencies->Open(derived, &opened);
+        if (!package) {
+            return LevelCookFail(context, opened.code, package.Error(), derived);
+        }
+
+        auto target = registry.FindChild(access, package.Value(), StringView());
+        if (!target) {
+            return LevelCookFail(context, AssetDiagnosticCode::MissingDependency, target.Error(),
+                                 derived);
+        }
+
+        if (auto pushed = values.references.TryPushBack(target.Value()); !pushed) {
+            return LevelCookFail(context, AssetDiagnosticCode::None, pushed.Error());
+        }
+    }
+
     // 다른 Level 행은 Cooked 본문이나 쿠킹한 배치 payload에 남은 값만 둔다(저장이 다른 Level 값에만
     // 행을 만들었으므로 같은 Level 판정은 다시 하지 않는다). 셀 본문이 쓰는 행도 주 레벨의 표에
     // 둔다(셀은 같은 레벨 에셋의 일부다).

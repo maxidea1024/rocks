@@ -104,7 +104,7 @@ TEST(LevelSavingHook_RunsBeforeSaveAndTryout) {
               ErrorCode::NotReady);
         CHECK(SyncLevelsForTryout(*world).Error() == ErrorCode::NotReady);
         TryoutLevelBody body(env.allocator);
-        CHECK(EncodeLevelForTryout(env.allocator, *world, level, nullptr, body).Error() ==
+        CHECK(EncodeLevelForTryout(env.allocator, *world, level, body).Error() ==
               ErrorCode::NotReady);
         REQUIRE(OnSaving(*world, entity, [](LevelSavingComponent& value) noexcept {
             value.act = LevelSavingAct::Count;
@@ -113,10 +113,10 @@ TEST(LevelSavingHook_RunsBeforeSaveAndTryout) {
 
         // Tryout은 시작할 때와 레벨을 복사할 때 알린다. 복사본에 그 값이 있다.
         REQUIRE(SyncLevelsForTryout(*world));
-        REQUIRE(EncodeLevelForTryout(env.allocator, *world, level, nullptr, body));
+        REQUIRE(EncodeLevelForTryout(env.allocator, *world, level, body));
         UniquePtr<World> tryout = MakeSavingWorld(env, WorldKind::Tryout, 2);
         REQUIRE(tryout.Get() != nullptr);
-        REQUIRE(AdoptTryoutLevel(env.allocator, *tryout, body, nullptr, nullptr));
+        REQUIRE(AdoptTryoutLevel(env.allocator, *tryout, body, nullptr));
         CHECK(NoticesOf(*tryout, entity) == 2);
         REQUIRE(tryout->Shutdown());
 

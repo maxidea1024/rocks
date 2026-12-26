@@ -92,7 +92,7 @@ struct CookTarget {
 enum class CookTargetMode : uint8 {
     // 게임 쿠킹(10절 — 지금 규칙).
     Game,
-    // 에디터 원천(에디터 프로세스 안 cook-on-the-fly): 뿌리는 인자뿐(requiredAssets·alwaysCook·
+    // 에디터 소스(에디터 프로세스 안 cook-on-the-fly): 뿌리는 인자뿐(requiredAssets·alwaysCook·
     // PrimaryAsset 규칙은 뿌리가 아니다), Hard·bundle만 따라가고 Soft·역방향 Build는 없다.
     // neverCook·`/Engine/Editor`는 빼지 않고 진단도 없다. EditorOnly 클래스만 뺀다(인자 뿌리여도
     // 오류). 인자는 에셋 경로뿐이다(디렉터리는 InvalidArgument). removed·excluded는 늘 빈다.
@@ -100,8 +100,8 @@ enum class CookTargetMode : uint8 {
 };
 
 struct CookTargetRequest {
-    // 쓰임이다. EditorSource는 paths가 비지 않은 에셋 경로 목록이고 existing이 null이어야 한다
-    // (아니면 InvalidArgument).
+    // 쓰임이다. EditorSource는 paths(에셋 경로 목록)와 assets 가운데 하나는 비지 않고 existing이
+    // null이어야 한다(아니면 InvalidArgument).
     CookTargetMode mode = CookTargetMode::Game;
     const AssetIndex* index = nullptr;
     TypeRegistry* types = nullptr;
@@ -112,7 +112,7 @@ struct CookTargetRequest {
     // 콘텐츠)는 오류 진단(setting = 항목 순번)이다. EditorSource는 뿌리로 쓰지 않는다.
     const EngineContentSettings* engineContent = nullptr;
     // 부분 쿠킹의 인자 경로(에셋·디렉터리 — ClassifyCookPath 형식)다. Game에서 비면 전체 쿠킹이다.
-    // EditorSource는 에셋 경로만 받고 비면 InvalidArgument다.
+    // EditorSource는 에셋 경로만 받는다.
     Span<const StringView> paths{};
     // 함께 게시할 Sparks 프로그램이 가리키는 에셋이다(Docs/Design/SparksRelease.ko.md 4.1절).
     // 게임 쿠킹에서 전체·부분 모두 뿌리다. 색인에 없음 MissingDependency, 같은 id 둘
@@ -125,6 +125,10 @@ struct CookTargetRequest {
     // 에셋(색인 태그 Asset.ScriptClass)이 있어도 같은 오류다(asset = id가 가장 작은 것): 키와 값이
     // 그 클래스를 알아야 한다.
     bool keepsScriptPrograms = false;
+    // EditorSource의 뿌리 에셋 id다. 색인의 가상 항목(파생 에셋 — Docs/Design/AssetSystem 24.5절)은
+    // 경로로 찾을 수 없어 id로 준다. 색인에 없으면 오류 MissingDependency(asset = 그 id)다.
+    // Game에서 비지 않으면 InvalidArgument다.
+    Span<const AssetId> assets{};
     // 부분 쿠킹의 기존 매니페스트다(없으면 null).
     const CookedManifest* existing = nullptr;
     // 처리기의 의존 판정과, 규칙 없이도 PrimaryAsset이고 뿌리인
@@ -135,7 +139,7 @@ struct CookTargetRequest {
     // 구성원은 판정하지 않는다). Through면 그 에셋의 의존만 대상이 된다. 디렉터리·PrimaryAsset
     // 규칙으로 닿은 뿌리는 ImportOwner 소유자의 그 에셋 간선이 Skip이면 넣지 않는다. null이면
     // 판정하지 않고(모두 Default) 늘 PrimaryAsset인 타입도 없다 — 대상 규칙만 보는 시험이 쓰고,
-    // 쿠킹 흐름(CookProject)과 에디터 원천 준비는 늘 준다.
+    // 쿠킹 흐름(CookProject)과 에디터 소스 준비는 늘 준다.
     const CookProcessorTable* processors = nullptr;
     const TargetProfile* profile = nullptr;
     // 쿠킹 대상에서 꺼지는 플러그인의 마운트다(ProjectCookPluginMounts —
@@ -173,7 +177,7 @@ struct CookTargetSet {
 // 대상을 계산한다(out을 비우고 채운다). 아래는 게임 쿠킹 규칙이다(EditorSource는 CookTargetMode
 // 주석). 제외 대상은 프로젝트 neverCook 경로, EditorOnly 클래스,
 // 에디터 전용 엔진 콘텐츠(`/Engine/Editor/` 아래 — 10.5절 EE1, 늘 적용)다. Hard·bundle로 닿으면
-// 오류 NeverCookReferenced, Soft(cookSoftReferences)는 excluded, Build 원천은 허용(대상 아님)이다.
+// 오류 NeverCookReferenced, Soft(cookSoftReferences)는 excluded, Build 소스는 허용(대상 아님)이다.
 // alwaysCook·인자로 명시하면 경고지만, 항목 자신이 에디터 콘텐츠가 아닌 더 넓은 지정(`/Engine/`)이
 // 품은 에디터 콘텐츠는 진단 없이 뺀다. 부분 쿠킹 인자의 제외 대상은 자신은 넣지 않고 역방향
 // Build만 넓힌다.
@@ -191,17 +195,23 @@ struct CookTargetSet {
 // 따라간다. 지정 밖 언어의 판과 원본이 neverCook·`/Engine/Editor/`로 빠지는 판은 제외
 // 대상이다(디렉터리가 품으면 진단 없음). 경로·언어 폴더 오류와 원본 없음은 오류 InvalidPath, 같은
 // 경로 원본 DuplicatePath, 원본과 대표 타입이 다르면 TypeMismatch, 판 자신이 같은 id면
-// DuplicateAssetId(asset = 판)이고 그 판은 쿠킹하지 않는다. 에디터 원천 모드는 판을 넣지 않는다.
-// 오류: 요청 인자(engineContent 포함) null·모르는 mode·EditorSource의 빈 paths·디렉터리 인자·
-// existing·processors와 profile 중 하나만 줌 InvalidArgument, 색인·TypeRegistry 조회 오류
-// (ListByType·처리기 Find의 ShuttingDown 등), 언어 폴더 고르기 오류, 할당 실패. 설정 경로·언어는
-// ReadCookSettings가 검증했다고 본다(형식이 틀린 항목은 InvalidArgument).
+// DuplicateAssetId(asset = 판)이고 그 판은 쿠킹하지 않는다. 에디터 소스 모드는 판을 넣지 않는다.
+// 파생 에셋(Docs/Design/AssetSystem 24.5절): 대상이 저장 태그로 선언한 가상 항목은 Hard처럼
+// 따라간다. 부분 쿠킹의 기존 매니페스트에 있는 가상 항목은 뿌리가 아니고, 선언으로 닿지 않으면
+// removed다. 대상의 선언이 풀리지 않으면 오류 진단이다(asset = 선언한 에셋): 태그 형식·값 거부
+// CorruptPackage, 모르는 생성기 UnsupportedVersion(related = 파생 id), 디스크 에셋과 같은 id
+// DuplicateAssetId(related = 파생 id).
+// 오류: 요청 인자(engineContent 포함) null·모르는 mode·EditorSource의 빈
+// 뿌리(paths·assets)·디렉터리 인자·Game의 assets· existing·processors와 profile 중 하나만 줌
+// InvalidArgument, 색인·TypeRegistry 조회 오류 (ListByType·처리기 Find의 ShuttingDown 등), 언어
+// 폴더 고르기 오류, 할당 실패. 설정 경로·언어는 ReadCookSettings가 검증했다고 본다(형식이 틀린
+// 항목은 InvalidArgument).
 ROCKS_ASSETCOOKER_API Result<void> ComputeCookTargets(Allocator& allocator,
                                                       const CookTargetRequest& request,
                                                       CookTargetSet& out) noexcept;
 
 // entry의 의존 판정 처리기다(Docs/Design/AssetSystem 10.2절 "IG1c1 개정" — 대상 계산과 에디터
-// 원천의 준비 폐포가 같이 쓴다). processors가 null이거나 대표 타입이 0이면 null이다. 이 프로세스에
+// 소스의 준비 폐포가 같이 쓴다). processors가 null이거나 대표 타입이 0이면 null이다. 이 프로세스에
 // 없는 타입(NotFound)·클래스가 아닌 타입(TypeMismatch)도 null이다(키 단계가 그 에셋을 진단한다).
 // 예:
 //   auto classifier = FindCookDependencyClassifier(&processors, entry);
@@ -236,7 +246,7 @@ enum class CookDependencyReach : uint8 {
 };
 
 // entry의 dependency 간선을 어디까지 따라가는지다. 판정이 Skip이면 None, Through면 Through다. 그
-// 밖의 Hard는 Target이고, Soft는 판정이 Follow이거나 followSoft(cookSoftReferences — 원천은 거짓)일
+// 밖의 Hard는 Target이고, Soft는 판정이 Follow이거나 followSoft(cookSoftReferences — 소스은 거짓)일
 // 때 Target이다. 그 밖의 간선(EditorOnly·Build·ImportOwner)은 묻지 않고 None이다. classifier나
 // profile이 null이면 판정은 Default다. 예:
 //   if (CookDependencyFollowed(classifier, &profile, entry, dependency, followSoft) ==
@@ -247,7 +257,7 @@ ROCKS_ASSETCOOKER_API CookDependencyReach CookDependencyFollowed(
     const CookProcessor* classifier, const TargetProfile* profile, const AssetIndexEntry& entry,
     const PackageDependencyEntry& dependency, bool followSoft) noexcept;
 
-// type이 EditorOnly 클래스인지다(대상 계산의 EditorOnly 판정 — 에디터 원천 준비자 Begin도 쓴다,
+// type이 EditorOnly 클래스인지다(대상 계산의 EditorOnly 판정 — 에디터 소스 준비자 Begin도 쓴다,
 // Docs/Design/AssetSystem 22.4절 5 "AS5d 세부"). 타입 0·이 프로세스에 없는 타입(로드되지 않은
 // 모듈)은 거짓이다. 예:
 //   auto editorOnly = IsCookEditorOnlyType(types, entry->type);
@@ -258,7 +268,7 @@ ROCKS_ASSETCOOKER_API Result<bool> IsCookEditorOnlyType(TypeRegistry& types, Typ
 // PrimaryAsset 판정기다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부"). Initialize가 settings의
 // 모든 규칙 타입과 디렉터리 판정, 게임 기능의 데이터 에셋 키(`/<기능>/<기능>` —
 // Docs/Design/ModularGameplay 6.3절), 처리기가 늘 PrimaryAsset이라고 답한 타입을 미리 만들고,
-// Judge는 할당 없이 판정한다 — 에디터 원천이 Initialize 때 한 번 만들어 준비마다 쓴다(설정은 원천
+// Judge는 할당 없이 판정한다 — 에디터 소스이 Initialize 때 한 번 만들어 준비마다 쓴다(설정은 원천
 // 수명 동안 고정). 판정은 IsCookPrimaryAsset·대상 계산의 PrimaryAsset 표시와 같다. 한 스레드에서
 // 쓴다. 예:
 //   CookPrimaryAssetJudge judge(allocator);
@@ -320,14 +330,14 @@ IsCookPrimaryAsset(Allocator& scratch, const ProjectLayout& layout, TypeRegistry
                    const TargetProfile* profile = nullptr) noexcept;
 
 // entry의 `Bundle.<이름>` 태그가 모두 이름이 있고 값이 null이 아닌 AssetId인지다(대상 계산은
-// 틀린 태그를 CorruptPackage 진단으로, 에디터 원천 PrimaryInfo는 CorruptData로 답한다 —
+// 틀린 태그를 CorruptPackage 진단으로, 에디터 소스 PrimaryInfo는 CorruptData로 답한다 —
 // Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부"). 예:
 //   if (!CookBundleTagsValid(*entry)) { return Result<void>::Failure(ErrorCode::CorruptData); }
 ROCKS_ASSETCOOKER_API bool CookBundleTagsValid(const AssetIndexEntry& entry) noexcept;
 
 // entry의 `Bundle.<이름>` 태그를 bundle(이름 순, 구성원 AssetId 순)로 모아 out 뒤에 더한다. 형식이
 // 틀린 태그는 건너뛴다(CookBundleTagsValid가 따로 본다). out은 비어 있어야 한다(아니면
-// InvalidArgument). 대상 계산과 에디터 원천(폐포·PrimaryInfo)이 같이 쓴다. 예:
+// InvalidArgument). 대상 계산과 에디터 소스(폐포·PrimaryInfo)이 같이 쓴다. 예:
 //   Array<CookTargetBundle> bundles(allocator);
 //   if (auto collected = CollectCookBundles(allocator, *entry, bundles); !collected) { ... }
 // 오류: out이 비어 있지 않음 InvalidArgument, 할당 실패(out은 그때까지 모은 것 — 호출자가 비운다).

@@ -293,14 +293,14 @@ inline Result<void> LoadAll(AssetEnv& env, ObjectRegistry& registry, Span<Array<
                             PackageKind kind, PackageImportResolver* resolver,
                             Span<RootRef<Object>> roots, Span<ObjectHandle> handles,
                             AssetDiagnostic* failure = nullptr) noexcept {
-    const PackageLoadOptions options = LoadOptions(kind);
-    constexpr usize MaxFiles = 8;
-    if (files.Size() > MaxFiles) {
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    constexpr usize MaxPackages = 8;
+    if (files.Size() > MaxPackages) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    UniquePtr<PackageLoadState> states[MaxFiles];
-    PackageLoadState* pointers[MaxFiles] = {};
+    const PackageLoadOptions options = LoadOptions(kind);
+    UniquePtr<PackageLoadState> states[MaxPackages];
+    PackageLoadState* pointers[MaxPackages] = {};
     for (usize index = 0; index < files.Size(); ++index) {
         auto made = UniquePtr<PackageLoadState>::TryMake(
             env.allocator, env.allocator, registry, env.types, registry.OwnerAccess(), options);

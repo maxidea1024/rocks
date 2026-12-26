@@ -8,7 +8,7 @@
 #include <Core/Move.h>
 #include <Platform/Clock.h>
 
-// 원천의 준비 기록·handle 표다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부" — AS5d2a).
+// 소스의 준비 기록·handle 테이블이다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부" — AS5d2a).
 namespace rocks {
 
 namespace {
@@ -103,6 +103,17 @@ private:
 
             if (auto visited = Visit(dependency.asset, reach == CookDependencyReach::Target);
                 !visited) {
+                return visited;
+            }
+        }
+
+        // 선언한 파생 에셋은 Hard 의존과 같다(24.5절). 풀리지 않은 것은 쿠킹 진단이 답한다.
+        for (const DerivedAssetEdge& edge : impl_.config.index->DerivedAssetsOf(entry.id)) {
+            if (edge.problem != DerivedAssetProblem::None) {
+                continue;
+            }
+
+            if (auto visited = Visit(edge.derived, true); !visited) {
                 return visited;
             }
         }
@@ -205,8 +216,8 @@ EditorPrepareRecord* FindPrepareRecordFor(EditorAssetSource::Impl& impl, AssetId
     return best;
 }
 
-// 칸 하나를 더 쓸 용량을 잡는다(표와 빈 칸 목록 — 빈 칸 목록은 칸 수만큼이라 놓기가 할당하지
-// 않는다). 표가 uint32 번호를 넘으면 CapacityExceeded다.
+// 칸 하나를 더 쓸 용량을 잡는다(테이블과 빈 칸 목록 — 빈 칸 목록은 칸 수만큼이라 놓기가 할당하지
+// 않는다). 테이블이 uint32 번호를 넘으면 CapacityExceeded다.
 template <typename Slot>
 Result<void> ReservePrepareSlot(Array<Slot>& table, Array<uint32>& free) noexcept {
     if (!free.IsEmpty()) {
@@ -286,6 +297,10 @@ Result<AssetPrepareHandle> BeginEditorPrepare(EditorAssetSource::Impl& impl,
 
     if (impl.broken != ErrorCode::None) {
         return Result<AssetPrepareHandle>::Failure(impl.broken);
+    }
+
+    if (auto refreshed = impl.derived.Refresh(); !refreshed) {
+        return Result<AssetPrepareHandle>::Failure(refreshed.Error());
     }
 
     auto found = detail::FindEditorSourceEntry(impl, asset);
@@ -444,6 +459,8 @@ void DescribeEditorPrepareTables(const EditorAssetSource::Impl& impl,
     out.clients = impl.clients.Size();
     out.listeners = impl.listenerOrder.Size();
     out.preparing = impl.job.active;
+    out.derivedRecipes = impl.derived.RecipeCount();
+    out.derivedUses = impl.derived.UseCount();
     out.handles = 0;
     out.pendingRecords = 0;
     out.cookedRecords = 0;

@@ -16,8 +16,10 @@ TEST(ProjectShaderSettings_ReadsManifestBits) {
     CHECK(render::ProjectShaderSettingsFrom(
               CookedManifestShaderSettingForwardScreenSpaceReflections) ==
           (render::ProjectShaderSettings{false, false, true}));
+    CHECK(render::ProjectShaderSettingsFrom(CookedManifestShaderSettingNoStaticLighting) ==
+          (render::ProjectShaderSettings{false, false, false, false}));
     CHECK(render::ProjectShaderSettingsFrom(CookedManifestShaderSettingsMask) ==
-          (render::ProjectShaderSettings{true, true, true}));
+          (render::ProjectShaderSettings{true, true, true, false}));
 }
 
 // 메시 거리장 비트는 셰이더 설정 칸과 따로 읽는다(37.5a절).

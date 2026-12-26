@@ -10,6 +10,8 @@
 
 namespace sandbox {
 
+class SourceShowcase;
+
 // Sandbox 게임 설정이다(Docs/Design/EngineRuntime 21.5절). 기본 맵 "Main"은 PlayerStart 하나이고,
 // 기본 GameDirector가 첫 LocalPlayer를 Login시켜 SandboxPawn을 준다. SandboxPawn은 Controller의
 // 입력 스냅숏에서 새로 눌린 키·마우스 버튼을 로그로 남긴다(엔진 1차 목표 입력 확인 — 창 입력은
@@ -20,8 +22,13 @@ struct SandboxGame {
     // 게임 World Subsystem 수(PhysicsWorldSubsystem·AudioWorldSubsystem·ComponentAssetLoader·
     // BodyMaterialResolverSubsystem — 물리 재질 override 해석·RenderSceneSubsystem·
     // NavigationWorldSubsystem·LineBatchSubsystem·DebugTextSubsystem·
-    // SubtitleWorldSubsystem·SubtitleDisplaySubsystem·WorldWidgetSubsystem)다.
+    // SubtitleWorldSubsystem·SubtitleDisplaySubsystem·WorldWidgetSubsystem)다. SandboxSource는 지형
+    // 색인 (TerrainWorldSubsystem)을 더한다.
+#if SANDBOX_EDITOR_SOURCE
+    static constexpr rocks::usize WorldSubsystemCount = 12;
+#else
     static constexpr rocks::usize WorldSubsystemCount = 11;
+#endif
 
     explicit SandboxGame(rocks::AssetId mesh = {}, const rocks::Transform& placement = {},
                          SandboxShowcase selected = SandboxShowcase::None, bool startTour = false,
@@ -44,11 +51,16 @@ struct SandboxGame {
     SandboxSky sky = SandboxSky::Atmosphere;
     // 이 전시물 앞에서 시작한다(`--showcase-focus` — MaterialSystem 20.23절, null이면 전경).
     const char* showcaseFocus = nullptr;
+    // 그 전시물의 구체를 런타임 머티리얼로 다시 칠한다(`--showcase-focus-recolor` — 지형 14.4.2절).
+    bool showcaseRecolor = false;
     // 기본 맵의 정육면체에 디버그 글자를 띄운다(`--debug-text` — EngineRuntime 45.10절).
     bool debugText = false;
     // 쇼케이스가 스폰한 머티리얼 목록을 받을 곳이다(선택 — MaterialSystem 11.6절 MDS-4 공급 판정).
     // 호스트가 소유하고 게임보다 오래 산다.
     rocks::Array<rocks::AssetId>* showcaseMaterials = nullptr;
+    // 기본 맵 대신 World를 채울 쇼케이스다(선택 — Docs/Design/Terrain 14.7.4절). 호스트가 소유하고
+    // 게임보다 오래 산다.
+    SourceShowcase* sourceShowcase = nullptr;
 };
 
 // SandboxPawn 등을 엔진 TypeRegistry에 등록한다(EngineConfig::registerTypes).

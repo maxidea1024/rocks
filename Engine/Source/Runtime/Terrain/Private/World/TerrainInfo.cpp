@@ -144,11 +144,35 @@ void TerrainInfo::RecomputeBounds() noexcept {
 
 void TerrainInfo::ComponentsChanged() noexcept {
 #if ROCKS_WITH_EDITOR_DATA
+    ++componentsRevision_;
     DiscardHeightQuery();
 #endif
 }
 
 #if ROCKS_WITH_EDITOR_DATA
+uint64 TerrainInfo::EditRevision(ObjectHandle component) const noexcept {
+    const uint64* own = editRevisions_.Find(component);
+    return own != nullptr && *own > fullEditRevision_ ? *own : fullEditRevision_;
+}
+
+void TerrainInfo::NoteEdited(ObjectHandle component) noexcept {
+    ++editRevision_;
+    if (uint64* own = editRevisions_.Find(component)) {
+        *own = editRevision_;
+        return;
+    }
+
+    // 적을 자리가 없으면 모두 바뀐 것으로 둔다. 더 많이 다시 만들 뿐 놓치지 않는다.
+    if (!editRevisions_.Insert(component, editRevision_)) {
+        fullEditRevision_ = editRevision_;
+    }
+}
+
+void TerrainInfo::NoteAllEdited() noexcept {
+    ++editRevision_;
+    fullEditRevision_ = editRevision_;
+}
+
 void TerrainInfo::DiscardHeightQuery() noexcept {
     // 질의 객체가 사본 배열을 빌리므로 먼저 버린다.
     heightQuery_ = NullOpt;

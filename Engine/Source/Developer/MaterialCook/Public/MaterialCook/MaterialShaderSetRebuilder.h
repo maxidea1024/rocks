@@ -20,6 +20,10 @@ public:
                                  const CookedManifestEntry& package,
                                  MaterialShaderBundleRecord& out) noexcept = 0;
 
+    // 지금 다시 만들면 쓸 머티리얼 노드의 번호다(지형 14.6.1절 — MaterialNodeSnapshot::Revision).
+    // 키를 만든 때와 번호가 다르면 다시 만든 결과가 그 키의 것이 아니다.
+    virtual uint64 NodeRevision() const noexcept = 0;
+
 protected:
     ~MaterialShaderSetRebuilder() = default;
 };

@@ -8,7 +8,7 @@ namespace rocks {
 // 세부). 예약이 없으면 모두 0이다.
 //
 // - heightComponents: 높이를 병합한 component 수.
-// - normalComponents: 법선을 다시 쓴 component 수(높이를 바꾼 component의 이웃 첫 줄 포함).
+// - normalComponents: 법선이 바뀐 component 수(높이를 바꾼 component의 이웃 첫 줄 포함).
 // - weightComponents: weight를 병합한 component 수.
 // - allocationComponents: weightmap 배치 필드(weightmapLayerAllocations)를 쓴 component 수.
 // - deferredComponents: 필드 쓰기를 미뤄(TerrainWorldMergeOptions::deferFieldWrites) 예약을

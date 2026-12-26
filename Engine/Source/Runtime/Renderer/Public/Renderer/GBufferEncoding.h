@@ -10,7 +10,9 @@
 // — 시험과 Deferred self-test의 CPU 참조(DecodeGBuffer(EncodeGBuffer(표면)))가 쓴다. 배치(UE
 // r.GBufferFormat 1 — EncodeGBuffer, DeferredShadingCommon.ush:968–1030):
 //   A RGB10A2Unorm   rgb = 법선·0.5 + 0.5, a = 프리미티브 GBuffer 값
-//   B RGBA8Unorm     (metallic, specular, roughness, (shading model & 0xF) / 255)
+//   B RGBA8Unorm     (metallic, specular, roughness, (shading model & 0xF) / 255 — bit 4 여러
+//   closure,
+//                    bit 5 라이트맵)
 //   C RGBA8UnormSrgb rgb = base color(sRGB 인코딩), a = 머티리얼 AO
 //   D RGBA8Unorm     GBuffer D 모델만(32.3절 RS9a1 — UE SetGBufferForShadingModel): Subsurface·
 //                    TwoSidedFoliage rgb = √subsurface 색, a = opacity / ClearCoat (coat, coat
@@ -30,6 +32,8 @@ namespace rocks::render {
 
 // shading model 칸의 bit mask다(4 bit — UE SHADINGMODELID_MASK).
 inline constexpr uint32 GBufferShadingModelMask = MaxShadingModelCount - 1;
+// B a의 라이트맵 화소 bit다(셰이더 GBufferShadingModel.rsh GBufferStaticLightingBit와 같다).
+inline constexpr uint32 GBufferStaticLightingBit = 0x20;
 // GBufferA 법선 채널의 최댓값(10 bit UNORM)과 alpha 최댓값(2 bit)이다.
 inline constexpr uint32 GBufferNormalMax = 1023;
 inline constexpr uint32 GBufferAlphaMax = 3;
@@ -53,6 +57,9 @@ struct GBufferSurface {
     float ambientOcclusion = 1.0f;
     // shading model 번호(ShadingModel 값 — 해독은 0–15 아무 값이나 낸다)다.
     uint32 shadingModel = static_cast<uint32>(ShadingModel::DefaultLit);
+    // 라이트맵으로 그린 화소다(B a의 bit 5 — 셰이더 GBufferStaticLightingBit, 30.6.7절 RS7e1).
+    // Unlit은 싣지 않는다.
+    bool staticLighting = false;
     // 프리미티브 GBuffer 값(UE PerObjectGBufferData — RS7 전에는 0)이다.
     float perObjectData = 0.0f;
     // GBuffer D 모델 값(32.3절 RS9a1 — SurfaceAttributes 같은 이름 필드, [0, 1]): subsurface

@@ -12,6 +12,7 @@
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
+#include <MeshTools/StaticMeshLightmapRules.h>
 #include <MeshTools/StaticMeshReduction.h>
 #include <MeshTools/StaticMeshVertexOrder.h>
 #include <Object/ObjectRegistry.h>
@@ -1194,6 +1195,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             filled = data.lods.TryReserve(cooked.lods.Size());
         }
 
+        const bool sharesLighting = StaticMeshLodsShareStaticLighting(mesh);
         for (usize index = 0; filled && index < cooked.lods.Size(); ++index) {
             CookedLod& source = cooked.lods[index];
             // Polyte를 쓰지 않는 경로는 LOD 0 대신 대체 메시를 그린다. 원래 LOD 0은 너겟에만
@@ -1201,6 +1203,8 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             const bool fallback = index == 0 && polyte.hasFallback;
             StaticMeshRenderLod lod = fallback ? Move(polyte.fallback) : Move(source.lod);
             lod.screenSize = screens[index];
+            // 굽기도 SelectLodInputs의 순서로 번호를 매긴다(BuildStaticMeshBakeLods).
+            lod.lightmapLod = sharesLighting ? 0 : static_cast<uint32>(index);
             if (device) {
                 auto added = bulk.Add(fallback ? polyte.fallbackBytes.View() : source.bytes.View());
                 if (!added) {

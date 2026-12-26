@@ -31,7 +31,7 @@ class TypeRegistry;
 // 모듈에 귀속된 타입 하나다. id는 TypeId, name은 귀속 파일에 적힌 C++ 한정 이름이다(등록부에 없을
 // 때 오류 메시지에 쓴다).
 struct MetadataGatherType {
-    MetadataGatherType() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API MetadataGatherType() noexcept;
 
     Guid id{};
     String name;
@@ -40,7 +40,7 @@ struct MetadataGatherType {
 // 모듈 하나의 입력이다. name은 domain 이름(원문 언어 파일 `en/Meta/<name>.json5`), idsFile은 귀속
 // 파일의 보이는 경로(모은 문구의 `file` — 행은 0)다.
 struct MetadataGatherModule {
-    MetadataGatherModule() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API MetadataGatherModule() noexcept;
 
     String name;
     String idsFile;
@@ -52,7 +52,7 @@ struct MetadataGatherModule {
 // 이미 귀속된 타입 AlreadyExists(처음 쓰임만 모은다), 열지 못한 타입·기반 타입은 lease 오류,
 // CategoryText가 받지 않는 범주 경로는 그 오류. 메시지 문장은 호출하는 쪽(호스트 명령)이 짓는다.
 struct MetadataGatherProblem {
-    MetadataGatherProblem() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API MetadataGatherProblem() noexcept;
 
     String module;
     String context;

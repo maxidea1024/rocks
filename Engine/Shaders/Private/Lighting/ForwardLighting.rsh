@@ -53,6 +53,9 @@ ShadingParameters ForwardShadingParameters(MaterialInputs inputs, SurfaceAttribu
 #else
     shading.clearCoatBottomNormal = inputs.pixelNormal;
 #endif
+#if defined(STATIC_LIGHTING_POLICY) && STATIC_LIGHTING_POLICY == STATIC_LIGHTING_POLICY_LIGHTMAP
+    shading.staticLighting = true;
+#endif
     if (reflectionCaptureParameters.x != 0u) {
         shading.diffuseColor += ForwardFullyRoughDiffuseScale * shading.f0;
         shading.f0 = float3(0.0, 0.0, 0.0);

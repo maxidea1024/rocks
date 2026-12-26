@@ -161,6 +161,17 @@ struct RenderSparseVolumeTextureId {
     bool operator==(const RenderSparseVolumeTextureId&) const noexcept = default;
 };
 
+// 라이트맵 atlas id다(렌더러의 atlas 테이블 — 메시처럼 장면들이 같이 쓴다, 30.6.3절 RS7e1).
+struct RenderLightmapAtlasId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderLightmapAtlasId&) const noexcept = default;
+};
+
 // view id다(ViewHistory 키 — 장면 id와 함께).
 struct ViewId {
     SlotHandle slot;

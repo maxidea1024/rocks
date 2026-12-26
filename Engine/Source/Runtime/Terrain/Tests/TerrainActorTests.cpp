@@ -320,6 +320,26 @@ TEST(Terrain_ActorClassesAndDefaultsMatchUe) {
 // 지연 spawn에서는 FinishSpawning이 component를 추가한 순서로 등록하고, 초기화된 주인에 추가하면
 // 즉시 등록한다. 붙지 않은 component는 등록이 주인 root에 붙인다. TerrainComponents는 Actor 소유
 // 목록 순서다. 자리가 맞으면 로그가 없다.
+// 공유 속성을 가진 주인은 월드 스트리밍이 셀로 나누지 않고, 격자 칸은 나눈다
+// (Docs/Design/WorldStreaming 2.3절).
+TEST(Terrain_OnlyRegionsLoadSpatially) {
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    auto terrain = world.SpawnActor<Terrain>();
+    auto region = world.SpawnActor<TerrainRegion>();
+    REQUIRE(terrain && region);
+    CHECK(world.With<Terrain>(terrain.Value(), [](Terrain& value) noexcept {
+        CHECK(!value.CanBeSpatiallyLoaded());
+#if ROCKS_WITH_EDITOR_DATA
+        CHECK(!value.IsSpatiallyLoaded());
+#endif
+    }));
+    CHECK(world.With<TerrainRegion>(region.Value(), [](TerrainRegion& value) noexcept {
+        CHECK(value.CanBeSpatiallyLoaded());
+    }));
+}
+
 TEST(Terrain_ComponentsRegisterInOrderUnderTheirProxy) {
     TerrainTestLogs logs;
     TerrainTestWorld fixture;
@@ -524,6 +544,33 @@ TEST(Terrain_ComponentRelativeLocationIsAlignedWithWarning) {
     REQUIRE(untouched);
     CHECK(TerrainActorSameTransform(untouched.Value(), negatedIdentity));
     CHECK(logs.Warnings() == 4);
+    CHECK(logs.Errors() == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// 부모 없이 온 component의 transform은 주인 기준이 아니므로(되살린 component는 World transform을
+// 갖는다) Warning 없이 제자리에 둔다(2.2절 등록 규칙 4).
+TEST(Terrain_DetachedComponentIsPlacedWithoutWarning) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    auto terrain = world.SpawnActorDeferred<Terrain>();
+    REQUIRE(terrain);
+    auto part = world.AddComponent<TerrainComponent>(terrain.Value());
+    REQUIRE(part);
+    const Transform elsewhere(Rotator<double>(0.0, 90.0, 0.0).ToQuaternion(), Vec3d(5.0, 6.0, 7.0),
+                              Vec3d(2.0, 2.0, 2.0));
+    REQUIRE(TerrainActorPlace(world, part.Value(), ObjectHandle{}, {TerrainActorComponentQuads, 0},
+                              elsewhere));
+    REQUIRE(world.FinishSpawning(terrain.Value()));
+    CHECK(TerrainActorRegistered(world, part.Value()));
+    CHECK(TerrainActorParent(world, part.Value()) == TerrainActorRoot(world, terrain.Value()));
+    auto placed = TerrainActorRelative(world, part.Value());
+    REQUIRE(placed);
+    CHECK(
+        TerrainActorSameTransform(placed.Value(), TerrainActorAt(TerrainActorComponentQuads, 0.0)));
+    CHECK(logs.Warnings() == 0);
     CHECK(logs.Errors() == 0);
     REQUIRE(world.Shutdown());
 }
@@ -870,6 +917,7 @@ TEST(Terrain_ActorsSaveRoundTrip) {
         value.lodBias = 1;
         value.cachedLocalBox = Box<double>(Vec3d(0.0, 0.0, -10.0), Vec3d(63.0, 63.0, 20.0));
         TerrainWeightmapAllocation allocation(fixture.allocator);
+        allocation.layerName = fixture.Intern("Grass");
         allocation.textureIndex = 1;
         allocation.channel = 2;
         if (auto assigned = allocation.layerInfo.TryAssign(grassInfo, StringView()); !assigned) {
@@ -977,6 +1025,7 @@ TEST(Terrain_ActorsSaveRoundTrip) {
                         const TerrainWeightmapAllocation& allocation =
                             loadedComponent->weightmapLayerAllocations[0];
                         CHECK(allocation.layerInfo.asset == grassInfo);
+                        CHECK(allocation.layerName == loadedGrass.Value());
                         CHECK(allocation.textureIndex == 1 && allocation.channel == 2);
                         REQUIRE(loadedComponent->mipToMipMaxDeltas.Size() == 2);
                         CHECK(loadedComponent->mipToMipMaxDeltas[0] == 0.5);

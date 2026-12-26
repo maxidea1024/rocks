@@ -45,8 +45,9 @@ inline uint32 EditorPickCapacity(const EditorPickPlan& plan, uint32 gpuRows,
 }
 
 // 선택 코드(8 bit — UE EditorSelection stencil 식, HLSL EditorPickCommon.rsh EditorSelectionCode와
-// 같다)다: 하위 선택은 색 1·고유 id 행 mod 32, 선택은 색 0·고유 id 행 mod 28 + 4, 둘 다 아니면
-// 0이다. 둘 다면 하위 선택이다(시험·진단 — GPU는 셰이더가 같은 식으로 쓴다).
-ROCKS_RENDERER_API uint32 EditorSelectionCode(uint32 gpuRow, bool selected, bool subdued) noexcept;
+// 같다)다: 하위 선택은 색 1·고유 id 번호 mod 32, 선택은 색 0·고유 id 번호 mod 28 + 4, 둘 다 아니면
+// 0이다. 둘 다면 하위 선택이다. outline은 외곽선 묶음 번호(RenderInstanceEditorOutlineMask 비트)다.
+// 시험·진단용이다 — GPU는 셰이더가 같은 식으로 쓴다.
+ROCKS_RENDERER_API uint32 EditorSelectionCode(uint32 outline, bool selected, bool subdued) noexcept;
 
 } // namespace rocks::render

@@ -88,7 +88,7 @@ Result<void> CookProcessor::WriteCookedPackage(CookContext& context,
 
 CookProcessorTable::CookProcessorTable(Allocator& allocator, TypeRegistry& types,
                                        const CookProcessor& fallback) noexcept
-    : types_(&types), fallback_(&fallback), entries_(allocator) {
+    : types_(&types), fallback_(&fallback), entries_(allocator), derivedGenerators_(allocator) {
 }
 
 Result<void> CookProcessorTable::Register(TypeId type, const CookProcessor& processor) noexcept {

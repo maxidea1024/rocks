@@ -8,6 +8,8 @@
 #include <Material/Material.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
+#include <World/Materials/RenderMaterialScene.h>
+#include <World/Materials/SceneMaterialRef.h>
 #include <World/Primitives/PrimitiveComponent.h>
 
 namespace rocks {
@@ -18,7 +20,7 @@ struct ComponentAssetReady;
 // 데이터만 있다: 머티리얼 해석(override → 메시 슬롯 머티리얼, overlay 우선순위)은 메시 슬롯 정보를
 // 아는 렌더 proxy(RS1) 몫이다. 머티리얼 참조는 SoftObjectRef다(World 객체 → 에셋 — 30.1절).
 //
-// override 머티리얼 로드(PhysicsModule 7.1.32절 PH7b1b, 엔진 런타임 33장 slot 표): 등록된 동안
+// override 머티리얼 로드(PhysicsModule 7.1.32절 PH7b1b, 엔진 런타임 33장 slot 테이블): 등록된 동안
 // override 슬롯 i의 머티리얼을 ComponentAssetLoader slot ComponentMaterialSlotFirst + i로 요청하고,
 // 준비 통지가 시스템별 몫을 채운다 — 지금은 물리(머티리얼 사슬의 물리 재질 값), 렌더는 RS0b3에서
 // 같은 통지에 붙는다. null이 아닌 override가 ComponentMaterialSlotCount 번호 밖에 있으면 등록을
@@ -52,7 +54,8 @@ public:
     explicit MeshComponent(Allocator& allocator) noexcept
         : PrimitiveComponent(allocator), overrideMaterials_(allocator), overlayMaterial_(allocator),
           materialSlotsOverlayMaterial_(allocator), overrideSlotMaterials_(allocator),
-          overrideSlotStates_(allocator), overrideSlotRequests_(allocator) {
+          overrideSlotStates_(allocator), runtimeMaterials_(allocator),
+          overrideSlotRequests_(allocator) {
         castShadow_ = true;
         useAsOccluder_ = true;
         // UE MeshComponent.cpp:32 bCanEverAffectNavigation = true.
@@ -82,7 +85,8 @@ public:
     // 등록된 동안이면 그 슬롯을 다시 요청한다(위 설명). 오류: index < 0 또는 ≥ MaxMaterialSlots,
     // 잘못된 soft 참조 값(InvalidArgument), 등록된 동안 null이 아닌 머티리얼을
     // index ≥ ComponentMaterialSlotCount에 둠(CapacityExceeded — 오류 로그, 값 유지), 할당
-    // 실패(값 유지). 같은 값이면 아무것도 하지 않는다.
+    // 실패(값 유지). 같은 값이면 아무것도 하지 않는다. 그 슬롯의 런타임 머티리얼은 놓는다(같은
+    // 에셋이어도 — UE에서 MID 자리에 에셋을 넣는 것과 같다).
     Result<void> SetMaterial(int32 index, const SoftObjectRef<MaterialBase>& material) noexcept;
 
     // 메시 슬롯 수다(UE GetNumMaterials — 기반은 0, StaticMeshComponent는 로드 정보의 슬롯 수).
@@ -90,6 +94,49 @@ public:
     virtual usize NumMaterials() const noexcept {
         return 0;
     }
+
+    // --- 런타임 머티리얼(Docs/Design/Terrain 14.4.2절 TNR1c2 — UE UMaterialInstanceDynamic) ---
+    //
+    // 슬롯의 머티리얼 값을 실행 중에 바꾼다. 값은 World::GetRenderMaterialScene으로 바꾸고, 값만
+    // 바꾸면 메시를 다시 보내지 않는다. 등록된 동안만 쓸 수 있고 등록 해제 때 놓는다. 저장하지
+    // 않는다(저장·복제하면 부모 override만 남는다).
+    //
+    // 사용 예:
+    //   auto made = mesh.CreateRuntimeMaterial(0);             // 지금 머티리얼을 부모로
+    //   RenderMaterialScene* materials = mesh.GetWorld().GetRenderMaterialScene();
+    //   (void)materials->SetVector(made.Value(), tint, LinearColor(1.0f, 0.0f, 0.0f, 1.0f));
+    //   (void)mesh.SetScalarOnMaterials(damage, 0.7f);         // 이 이름이 있는 모든 슬롯
+
+    // 슬롯 index의 런타임 머티리얼이다(없으면 null 번호).
+    RuntimeMaterialId RuntimeMaterial(int32 index) const noexcept;
+
+    // 슬롯 index를 런타임 머티리얼로 그린다(UE SetMaterial(MID)). 사용자를 하나 잡고, override는 그
+    // 부모가 된다(물리 재질을 부모에서 읽는다). 여러 컴포넌트가 하나를 함께 쓸 수 있다. 같은 것이면
+    // 아무것도 하지 않는다. 오류(값 유지): 등록되지 않았거나 World에 접점이 없음 NotReady, null
+    // 번호 InvalidArgument, 이 World가 모르는 번호 NotFound, index ≥ ComponentMaterialSlotCount
+    // CapacityExceeded, 나머지는 SetMaterial과 같다.
+    Result<void> SetRuntimeMaterial(int32 index, RuntimeMaterialId material) noexcept;
+
+    // 슬롯 index의 런타임 머티리얼을 만들어 쓴다(UE CreateDynamicMaterialInstance). source가 있으면
+    // 먼저 그 에셋으로 SetMaterial한다. 이미 런타임 머티리얼이면 그것을 돌려주고, 아니면 지금
+    // 머티리얼(override, 메시 슬롯 순)을 부모로 만든다. 사용자는 이 컴포넌트다(더 오래 쓰려면
+    // AddRuntimeMaterialUser). 오류: 머티리얼이 없음(메시를 읽기 전 포함) NotFound, 나머지는
+    // SetRuntimeMaterial과 같다. source로 바꾼 override는 그 뒤에 실패해도 남는다(UE와 같다).
+    Result<RuntimeMaterialId> CreateRuntimeMaterial(int32 index, AssetId source = {}) noexcept;
+
+    // 이름이 parameter인 파라미터가 있는 모든 슬롯에 값을 넣는다(UE
+    // SetScalarParameterValueOnMaterials). 에셋으로 그리던 슬롯은 런타임 머티리얼로 바뀐다. 그
+    // 이름이 없는 슬롯은 그대로다. 아직 준비되지 않아 모르는 슬롯은 바꾸고 값을 적어 두며, 준비될
+    // 때 없으면 조용히 뺀다. 슬롯 overlay 머티리얼에는 넣지 않는다. 오류: 등록되지 않았거나 접점이
+    // 없거나 슬롯을 모름(메시를 읽기 전 — override가 있어도) NotReady, 빈 이름 InvalidArgument, 첫
+    // 슬롯 오류(나머지 슬롯에는 넣는다. ComponentMaterialSlotCount 밖의 슬롯은 CapacityExceeded).
+    Result<void> SetScalarOnMaterials(Name parameter, float value) noexcept;
+    // Vector 파라미터다(UE SetVectorParameterValueOnMaterials). 규칙은 위와 같다.
+    Result<void> SetVectorOnMaterials(Name parameter, const LinearColor& value) noexcept;
+
+    // 슬롯 slot을 그리는 머티리얼이다(UE GetMaterial): 런타임 머티리얼, 비어 있지 않은 override,
+    // 메시 슬롯 머티리얼 순이고 모두 없으면 null(엔진 기본 머티리얼)이다.
+    SceneMaterialRef RenderMaterial(uint32 slot) const noexcept;
 
     // --- 편집 Wireframe 색(Renderer 42.5c절 RN6c) ---
 
@@ -181,11 +228,17 @@ public:
     Result<void> SetOverlayMaterialMaxDrawDistance(float distance) noexcept;
 
 protected:
+    // 메시 슬롯 slot의 머티리얼 에셋이다(로드 사본 — 없으면 null).
+    virtual AssetId MeshSlotMaterial(uint32 slot) const noexcept {
+        static_cast<void>(slot);
+        return {};
+    }
+
     // override 수를 검사하고(넘으면 거부) override 머티리얼을 요청한다. 파생이 재정의하면 이것을
     // 먼저 부른다.
     Result<void> OnRegister() noexcept override;
 
-    // override 머티리얼 요청을 놓는다. 파생이 재정의하면 이것을 부른다.
+    // override 머티리얼 요청과 런타임 머티리얼을 놓는다. 파생이 재정의하면 이것을 부른다.
     void OnUnregister() noexcept override;
 
     // 등록 때 낸 override 머티리얼 요청이 대기 중이면 물리 body를 만들지 않는다.
@@ -198,7 +251,7 @@ protected:
     // 바뀌면 Render 상태를 다시 만든다). 오류: 장면 할당 실패.
     Result<void> CreateRenderPrimitive(bool hasMesh) noexcept;
     void DestroyRenderPrimitive() noexcept;
-    // 프리미티브가 있으면 변환 표지를 세운다.
+    // 프리미티브가 있으면 변환 마커를 세운다.
     void MarkRenderPrimitiveTransformDirty() noexcept;
     // 프리미티브가 있으면 그릴 LOD를 다시 보게 한다(RenderSceneSubsystem::MarkLodDirty).
     void MarkRenderPrimitiveLodDirty() noexcept;
@@ -222,6 +275,15 @@ protected:
 #endif
 
 private:
+    // 슬롯 index의 런타임 머티리얼을 놓는다(있었으면 참).
+    bool ReleaseRuntimeMaterialSlot(usize index) noexcept;
+    // 등록된 동안 머티리얼을 둘 수 있는 슬롯인가다(아니면 오류 로그와 CapacityExceeded).
+    Result<void> CheckLoadableMaterialSlot(usize slot) const noexcept;
+    // parameter가 있는 슬롯마다 런타임 머티리얼을 갖추고 set(접점, 번호)을 부른다.
+    template <class Set>
+    Result<void> SetOnMaterials(Name parameter, RuntimeMaterialValueKind kind,
+                                const Set& set) noexcept;
+
     // slots[index]를 material로 정한다(짧으면 null로 늘린다).
     Result<void> AssignSlot(Array<SoftObjectRef<MaterialBase>>& slots, usize index,
                             const SoftObjectRef<MaterialBase>& material) noexcept;
@@ -272,6 +334,8 @@ private:
     // MaterialSlotState).
     ROCKS_NATIVE() Array<BodyMaterial> overrideSlotMaterials_;
     ROCKS_NATIVE() Array<uint8> overrideSlotStates_;
+    // 슬롯마다의 런타임 머티리얼이다(실행 상태 — null 번호면 없음, 사용자를 잡았다).
+    ROCKS_NATIVE() Array<RuntimeMaterialId> runtimeMaterials_;
     // 슬롯마다 지금 요청해 둔 머티리얼이다(없으면 null).
     ROCKS_NATIVE() Array<AssetId> overrideSlotRequests_;
     // 등록 때 낸 요청을 기다리는 중이다(body를 만들지 않는다).

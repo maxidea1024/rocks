@@ -4,7 +4,6 @@
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 
 #include "ClassicSurface.h"
-#include "CustomOutputTable.h"
 #include "LoweringContext.h"
 #include "SurfaceBudget.h"
 #include "SurfaceExporter.h"
@@ -184,7 +183,7 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
         // FrontMaterial 칸이 있으면 그 표면, 없으면 고전 변환이다(6.12절 MS2e1 — UE 숨은 변환,
         // FrontMaterial 칸은 Rocks 편차 — 5.6.1절).
         const MaterialAttributeDefinition* front = FindAttributeByName("FrontMaterial");
-        for (const AttributeEntry& entry : attributeOutputs_) {
+        for (const MaterialAttributeEntry& entry : attributeOutputs_) {
             if (front != nullptr && entry.id == front->id) {
                 surface = entry.value;
             }
@@ -343,7 +342,7 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
         bool occlusion = false;
         if (input_.traits.useMaterialAttributes) {
             const MaterialAttributeDefinition* definition = FindAttributeByName("AmbientOcclusion");
-            for (const AttributeEntry& entry : attributeOutputs_) {
+            for (const MaterialAttributeEntry& entry : attributeOutputs_) {
                 occlusion = occlusion || (definition != nullptr && entry.id == definition->id);
             }
         } else {
@@ -562,14 +561,28 @@ Result<void> Translator::CheckNormalCycle() noexcept {
         item = false;
     }
 
-    bool any = false;
     // 노멀 계열 custom 출력(ClearCoatBottomNormal·TangentOutput·BentNormal — 19.3.3절)도 뿌리다.
+    Array<StringView> roots(scratch);
+    for (const CustomOutputState& state : customOutputs_) {
+        if (!state.kind->normalRoot) {
+            continue;
+        }
+
+        auto slot = CustomOutputSlot(state, 0);
+        if (!slot) {
+            return Result<void>::Failure(slot.Error());
+        }
+
+        if (auto added = roots.TryPushBack(slot.Value()); !added) {
+            return added;
+        }
+    }
+
+    bool any = false;
     for (const IrResult& result : results_) {
         bool root = result.entry == IrEntry::Normal;
-        if (result.entry == IrEntry::CustomOutput) {
-            for (const CustomOutputKind& kind : CustomOutputKinds()) {
-                root = root || (kind.normalRoot && kind.inputs[0].slot == result.slot);
-            }
+        for (StringView slot : roots) {
+            root = root || (result.entry == IrEntry::CustomOutput && slot == result.slot);
         }
 
         if (root) {

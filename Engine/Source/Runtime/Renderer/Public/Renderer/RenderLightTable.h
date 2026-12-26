@@ -118,7 +118,8 @@ public:
     // 장면의 대표 directional이다(28.8.1절 — UE FScene::SimpleDirectionalLight): 살아 있는
     // directional 중 forwardShadingPriority가 가장 높고, 같으면 행이 가장 작은 것이다(view
     // directional 목록의 첫 광원과 같다). UE는 먼저 추가된 광원이다(Rocks는 행을 다시 써서 추가
-    // 순서가 없다). 없으면 nullptr다. 안개 방향성 광원의 대체로 쓴다.
+    // 순서가 없다). 없으면 nullptr다. 안개 방향성 광원의 대체로 쓴다. 직접광을 구운 광원은 고르지
+    // 않는다(UE와 같다).
     const RenderLightDesc* FirstDirectionalLight() const noexcept;
 
     // 행의 조명 색이다(28.5절): 대기가 있고 그 행이 대기 광원이면 색 × 지면 transmittance(UE

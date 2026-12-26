@@ -50,8 +50,8 @@ Result<void> Translator::CheckMaterialSettings() noexcept {
                                  domain != MaterialDomain::UserInterface &&
                                  domain != MaterialDomain::DeferredDecal;
     bool absorption = false;
-    for (const StringView name : out_.customOutputs) {
-        absorption = absorption || name == AbsorptionMediumOutputName;
+    for (const IrCustomOutput& output : out_.module.CustomOutputs()) {
+        absorption = absorption || output.name == AbsorptionMediumOutputName;
     }
 
     const SettingsRule rules[] = {

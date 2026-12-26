@@ -92,16 +92,11 @@ protected:
             }
 
             StringBuilder<BundleTagBytes> key(allocator_);
-            StringBuilder<BundleTagBytes> member(allocator_);
             if (auto made = key.TryAppendFormat("{}{}", AssetBundleTagPrefix, name); !made) {
                 return made;
             }
 
-            if (auto made = member.TryAppendFormat("{}", AssetId{value.guid}); !made) {
-                return made;
-            }
-
-            if (auto added = sink_.Add(key.View(), member.View()); !added) {
+            if (auto added = sink_.AddAsset(key.View(), AssetId{value.guid}); !added) {
                 return added;
             }
         }

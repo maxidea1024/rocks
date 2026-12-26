@@ -7,6 +7,7 @@
 #include <Core/Containers/Array.h>
 #include <LevelAssets/LevelInstanceRow.h>
 #include <LevelAssets/LevelComponentData.h>
+#include <LevelAssets/LevelNodeTag.h>
 #include <LevelAssets/StreamingActorDescriptor.h>
 #include <LevelAssets/StreamingCellRecord.h>
 #include <LevelAssets/WorldLayerType.h>
@@ -49,7 +50,7 @@ public:
     explicit LevelAsset(Allocator& allocator) noexcept
         : bodyTypes(allocator), bodySubobjects(allocator), assetReferences(allocator),
 #if ROCKS_WITH_EDITOR_DATA
-          editorAssetReferences(allocator), placementTypes(allocator),
+          editorAssetReferences(allocator), placementTypes(allocator), nodeTags(allocator),
           streamingDescriptors(allocator), embeddedLevels(allocator), standaloneLevels(allocator),
 #endif
           softReferences(allocator), entityLevels(allocator), componentData(allocator),
@@ -79,6 +80,9 @@ public:
     // 색인 태그 Level.BodyType이 bodyTypes에 없는 것을 함께 내 레벨 쿠킹 키가 그 타입 기본값을
     // 본다.
     ROCKS_PROPERTY(ReadOnly, EditorOnly) Array<Guid> placementTypes;
+    // 본문 노드가 낸 색인 태그다(저장이 노드 타입의 태그 hook으로 채운다 — LevelNodeTags.h). 레벨
+    // 태그 hook이 그대로 낸다.
+    ROCKS_PROPERTY(ReadOnly, EditorOnly) Array<LevelNodeTag> nodeTags;
     // 저장 Actor·배치마다의 스트리밍 기술자다(Docs/Design/WorldStreaming 2.5절 —
     // StreamingDescriptorLess 순·중복 없음). 스트리밍을 켜지 않은 레벨도 적는다(다른 스트리밍
     // 레벨의 셀에 구워질 수 있다 — 3.8절). 쿠킹 패키지에는 없다. 상한은 Level::actors와 같다.

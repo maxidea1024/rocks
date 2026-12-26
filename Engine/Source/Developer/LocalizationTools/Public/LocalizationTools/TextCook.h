@@ -45,7 +45,7 @@ struct TextCookDesc {
 // 넘은 뒤의 진단과 읽기 함수가 생략한 진단은 견줄 수 없어 언어마다 다시 셀 수 있다). errorCount가
 // 0이 아니면 아무 파일도 쓰거나 지우지 않았다.
 struct TextCookResult {
-    TextCookResult() noexcept;
+    ROCKS_LOCALIZATIONTOOLS_API TextCookResult() noexcept;
 
     Array<TextCatalogDiagnostic> diagnostics;
     usize omittedDiagnostics = 0;

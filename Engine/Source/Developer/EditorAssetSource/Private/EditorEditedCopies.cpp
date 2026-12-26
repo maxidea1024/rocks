@@ -85,8 +85,23 @@ Result<void> OverlayEditedCopies(EditorAssetSource::Impl& impl) noexcept {
 } // namespace
 
 Result<void> detail::RefreshEditorSnapshot(EditorAssetSource::Impl& impl) noexcept {
-    const uint64 revision = impl.config.index->Revision();
+    const AssetIndex& index = *impl.config.index;
+    const uint64 revision = index.Revision();
+    const uint64 derived = index.DerivedRevision();
     if (impl.snapshotSource == revision && !impl.editedCopiesChanged) {
+        if (impl.snapshotDerived == derived) {
+            return Result<void>::Success();
+        }
+
+        // 파생 에셋의 가상 항목만 바뀌었으면 그 부분만 복사한다(24.7절).
+        const uint64 copying = EditorSourceNow(impl);
+        if (auto copied = index.CopyDerivedTo(*impl.snapshot); !copied) {
+            return copied;
+        }
+
+        impl.snapshotDerived = derived;
+        ++impl.totals.snapshotCopies;
+        impl.totals.lastSnapshotNanoseconds = EditorSourceNow(impl) - copying;
         return Result<void>::Success();
     }
 
@@ -99,7 +114,7 @@ Result<void> detail::RefreshEditorSnapshot(EditorAssetSource::Impl& impl) noexce
 
     const uint64 copying = EditorSourceNow(impl);
     // 복사에 실패하면 스냅숏과 표가 옛 판 그대로다. 같은 layout이라 복사 실패는 할당 실패뿐이다.
-    if (auto copied = impl.config.index->CopyTo(*impl.snapshot); !copied) {
+    if (auto copied = index.CopyTo(*impl.snapshot); !copied) {
         return copied;
     }
 
@@ -107,6 +122,7 @@ Result<void> detail::RefreshEditorSnapshot(EditorAssetSource::Impl& impl) noexce
     // 만든다.
     impl.editedCopiesChanged = true;
     impl.snapshotSource = revision;
+    impl.snapshotDerived = derived;
     impl.editedFiles->SetTable(Move(table));
     if (auto overlaid = OverlayEditedCopies(impl); !overlaid) {
         return overlaid;

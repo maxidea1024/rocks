@@ -20,7 +20,8 @@ const char* MaterialLayoutResultName(MaterialLayoutResult result) noexcept {
 }
 
 MaterialLayoutResult BuildMaterialVertexLayout(const RenderMesh& mesh, uint32 attributeMask,
-                                               MaterialVertexLayout& out) noexcept {
+                                               MaterialVertexLayout& out,
+                                               uint32 lightmapTexCoordPair) noexcept {
     if ((attributeMask >> MaterialLocationCount) != 0) {
         return MaterialLayoutResult::Unsupported;
     }
@@ -81,9 +82,12 @@ MaterialLayoutResult BuildMaterialVertexLayout(const RenderMesh& mesh, uint32 at
             continue;
         }
 
-        const bool texCoord =
-            location >= MaterialFirstTexCoordLocation && location <= MaterialLastTexCoordLocation;
-        int64 source = find(location);
+        const bool lightmapTexCoord = location == MaterialLightmapTexCoordLocation;
+        const bool texCoord = lightmapTexCoord || (location >= MaterialFirstTexCoordLocation &&
+                                                   location <= MaterialLastTexCoordLocation);
+        // 라이트맵 UV는 그 채널이 든 UV 쌍의 stream이다(30.6.4절 RS7e1).
+        int64 source = find(lightmapTexCoord ? MaterialFirstTexCoordLocation + lightmapTexCoordPair
+                                             : location);
         if (source < 0 && texCoord) {
             source = lastTexCoord;
         }

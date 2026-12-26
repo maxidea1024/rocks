@@ -1,10 +1,11 @@
 #include <MaterialSchema/Nodes/Math/MathNodeEnums.h>
 
 #include "LoweringContext.h"
-#include "PowerValue.h"
 #include "LoweringTable.h"
+#include "MathValues.h"
+#include "PowerValue.h"
 
-// 수학 노드 lowering이다(Docs/Design/MaterialSystem 6.8절 lowering 표). 근거는 UE
+// 수학 노드 lowering이다(Docs/Design/MaterialSystem 6.8절 lowering 테이블). 근거는 UE
 // MaterialExpressions.cpp의 Compile, MaterialExpressionsToMIR.cpp의 Build, 연산 원문은
 // HLSLMaterialTranslator.cpp다.
 namespace rocks::material::detail {
@@ -134,8 +135,6 @@ Result<void> LowerBinaryYX(LoweringContext& context) noexcept {
 }
 
 Result<void> LowerClamp(LoweringContext& context) noexcept {
-    // UE FHLSLMaterialTranslator::Clamp(HLSLMaterialTranslator.cpp:10572): 결과는 Input 타입이고
-    // Min·Max를 그 타입으로 맞춘다. Min·Max가 상수 0·1이면 saturate다.
     auto input = context.Input("Input");
     auto low = context.Input("Min");
     auto high = context.Input("Max");
@@ -163,27 +162,9 @@ Result<void> LowerClamp(LoweringContext& context) noexcept {
                              "Unknown clamp mode");
     }
 
-    auto value = FirstOperand(context, input.Value(), "Input", true);
-    if (!value || value.Value() == NoIrValue || low.Value() == NoIrValue ||
-        high.Value() == NoIrValue) {
-        return value ? Result<void>::Success() : Result<void>::Failure(value.Error());
-    }
-
-    if (IsConstant(context, low.Value(), 0) && IsConstant(context, high.Value(), 1)) {
-        return Emit(context, "Result",
-                    context.Unary(IrOp::Saturate, value.Value(), NumberRule::FloatOnly));
-    }
-
-    const IrType type = context.TypeOf(value.Value());
-    auto lo = context.CoerceTo(low.Value(), type, "Min");
-    auto hi = context.CoerceTo(high.Value(), type, "Max");
-    if (!lo || !hi) {
-        return Result<void>::Failure(!lo ? lo.Error() : hi.Error());
-    }
-
-    return Emit(
-        context, "Result",
-        context.Ternary(IrOp::Clamp, value.Value(), lo.Value(), hi.Value(), NumberRule::NoDouble));
+    return Emit(context, "Result",
+                ClampValue(context, input.Value(), low.Value(), high.Value(),
+                           ClampPins{"Input", "Min", "Max"}));
 }
 
 Result<void> LowerOneMinus(LoweringContext& context) noexcept {
@@ -250,6 +231,118 @@ Result<void> LowerPeriodic(LoweringContext& context) noexcept {
 }
 
 } // namespace
+
+// UE FHLSLMaterialTranslator::Clamp(HLSLMaterialTranslator.cpp:10572)다(MathValues.h).
+Result<IrValueId> ClampValue(LoweringContext& context, IrValueId value, IrValueId low,
+                             IrValueId high, const ClampPins& pins) noexcept {
+    auto first = FirstOperand(context, value, pins.value, true);
+    if (!first || first.Value() == NoIrValue) {
+        return first;
+    }
+
+    if (low == NoIrValue || high == NoIrValue) {
+        return Result<IrValueId>::Success(NoIrValue);
+    }
+
+    if (IsConstant(context, low, 0) && IsConstant(context, high, 1)) {
+        return context.Unary(IrOp::Saturate, first.Value(), NumberRule::FloatOnly);
+    }
+
+    const IrType type = context.TypeOf(first.Value());
+    auto lo = context.CoerceTo(low, type, pins.low);
+    auto hi = context.CoerceTo(high, type, pins.high);
+    if (!lo || !hi) {
+        return !lo ? Move(lo) : Move(hi);
+    }
+
+    return context.Ternary(IrOp::Clamp, first.Value(), lo.Value(), hi.Value(),
+                           NumberRule::NoDouble);
+}
+
+// UE FHLSLMaterialTranslator::Lerp(HLSLMaterialTranslator.cpp:10367)다(MathValues.h): lerp 식의
+// 반올림 없이 정확히 A·B를 낸다.
+Result<IrValueId> LerpValue(LoweringContext& context, IrValueId a, IrValueId b,
+                            IrValueId alpha) noexcept {
+    if (a == NoIrValue || b == NoIrValue || alpha == NoIrValue) {
+        return Result<IrValueId>::Success(NoIrValue);
+    }
+
+    if (a == b) {
+        return Result<IrValueId>::Success(a);
+    }
+
+    if (context.TypeOf(alpha).scalar == IrScalar::Float) {
+        if (IsConstant(context, alpha, 0)) {
+            return Result<IrValueId>::Success(a);
+        }
+
+        if (IsConstant(context, alpha, 1)) {
+            return Result<IrValueId>::Success(b);
+        }
+    }
+
+    return context.Ternary(IrOp::Lerp, a, b, alpha, NumberRule::FloatOnly);
+}
+
+// UE FHLSLMaterialTranslator::Dot다(MathValues.h). 폭이 다른 두 벡터는 CoerceParameter가 자르지
+// 않아 오류다("Cannot cast from larger type").
+Result<IrValueId> DotValue(LoweringContext& context, IrValueId a, IrValueId b) noexcept {
+    if (a == NoIrValue || b == NoIrValue) {
+        return Result<IrValueId>::Success(NoIrValue);
+    }
+
+    const uint8 leftWidth = context.TypeOf(a).components;
+    const uint8 rightWidth = context.TypeOf(b).components;
+    if (leftWidth > 1 && rightWidth > 1 && leftWidth != rightWidth) {
+        if (auto reported = context.Error(MaterialDiagnosticCode::TypeMismatch, StringView(),
+                                          "Cannot cast between vectors of different widths");
+            !reported) {
+            return Result<IrValueId>::Failure(reported.Error());
+        }
+
+        return Result<IrValueId>::Success(NoIrValue);
+    }
+
+    return context.Binary(IrOp::Dot, a, b, NumberRule::FloatOnly);
+}
+
+// UE Build AppendVector다(MathValues.h).
+Result<IrValueId> AppendValue(LoweringContext& context, IrValueId a, IrValueId b) noexcept {
+    if (a == NoIrValue || b == NoIrValue) {
+        return Result<IrValueId>::Success(NoIrValue);
+    }
+
+    const IrType left = context.TypeOf(a);
+    const IrType right = context.TypeOf(b);
+    StringView problem;
+    if (left.IsMatrix() || right.IsMatrix() || left.scalar == IrScalar::Bool ||
+        right.scalar == IrScalar::Bool) {
+        problem = "Append needs numeric scalars or vectors";
+    } else if (left.components + right.components > MaxIrComponents) {
+        problem = "The appended vector would have more than 4 components";
+    }
+
+    if (!problem.IsEmpty()) {
+        if (auto reported =
+                context.Error(MaterialDiagnosticCode::TypeMismatch, StringView(), problem);
+            !reported) {
+            return Result<IrValueId>::Failure(reported.Error());
+        }
+
+        return Result<IrValueId>::Success(NoIrValue);
+    }
+
+    const IrScalar scalar = left.scalar == IrScalar::Double || right.scalar == IrScalar::Double
+                                ? IrScalar::Double
+                                : IrScalar::Float;
+    auto l = context.Convert(a, scalar);
+    auto r = context.Convert(b, scalar);
+    if (!l || !r) {
+        return !l ? Move(l) : Move(r);
+    }
+
+    return context.Append(l.Value(), r.Value());
+}
 
 // UE FHLSLMaterialTranslator::Power(HLSLMaterialTranslator.cpp:9819)다(PowerValue.h).
 Result<IrValueId> PowerValue(LoweringContext& context, IrValueId base, IrValueId exponent,
@@ -335,8 +428,6 @@ Result<void> LowerPower(LoweringContext& context) noexcept {
 }
 
 Result<void> LowerLinearInterpolate(LoweringContext& context) noexcept {
-    // UE FHLSLMaterialTranslator::Lerp(HLSLMaterialTranslator.cpp:10367): A와 B가 같은 값이면 A,
-    // 상수 alpha가 0이면 A, 1이면 B를 그대로 낸다(lerp 식의 반올림 없이 정확히).
     auto a = context.Input("A");
     auto b = context.Input("B");
     auto alpha = context.Input("Alpha");
@@ -344,27 +435,7 @@ Result<void> LowerLinearInterpolate(LoweringContext& context) noexcept {
         return Result<void>::Failure(!a ? a.Error() : !b ? b.Error() : alpha.Error());
     }
 
-    if (a.Value() == NoIrValue || b.Value() == NoIrValue || alpha.Value() == NoIrValue) {
-        return Result<void>::Success();
-    }
-
-    if (a.Value() == b.Value()) {
-        return context.Output("Result", a.Value());
-    }
-
-    if (context.TypeOf(alpha.Value()).scalar == IrScalar::Float) {
-        if (IsConstant(context, alpha.Value(), 0)) {
-            return context.Output("Result", a.Value());
-        }
-
-        if (IsConstant(context, alpha.Value(), 1)) {
-            return context.Output("Result", b.Value());
-        }
-    }
-
-    return Emit(
-        context, "Result",
-        context.Ternary(IrOp::Lerp, a.Value(), b.Value(), alpha.Value(), NumberRule::FloatOnly));
+    return Emit(context, "Result", LerpValue(context, a.Value(), b.Value(), alpha.Value()));
 }
 
 Result<void> LowerSmoothStep(LoweringContext& context) noexcept {
@@ -452,27 +523,13 @@ Result<void> LowerInverseLinearInterpolate(LoweringContext& context) noexcept {
 }
 
 Result<void> LowerDotProduct(LoweringContext& context) noexcept {
-    // UE FHLSLMaterialTranslator::Dot: 스칼라는 넓은 쪽으로 복제한다. 폭이 다른 두 벡터는
-    // CoerceParameter가 자르지 않아 오류다("Cannot cast from larger type").
     auto a = context.Input("A");
     auto b = context.Input("B");
     if (!a || !b) {
         return Result<void>::Failure(!a ? a.Error() : b.Error());
     }
 
-    if (a.Value() == NoIrValue || b.Value() == NoIrValue) {
-        return Result<void>::Success();
-    }
-
-    const uint8 leftWidth = context.TypeOf(a.Value()).components;
-    const uint8 rightWidth = context.TypeOf(b.Value()).components;
-    if (leftWidth > 1 && rightWidth > 1 && leftWidth != rightWidth) {
-        return context.Error(MaterialDiagnosticCode::TypeMismatch, StringView(),
-                             "Cannot cast between vectors of different widths");
-    }
-
-    return Emit(context, "Result",
-                context.Binary(IrOp::Dot, a.Value(), b.Value(), NumberRule::FloatOnly));
+    return Emit(context, "Result", DotValue(context, a.Value(), b.Value()));
 }
 
 Result<void> LowerCrossProduct(LoweringContext& context) noexcept {
@@ -538,40 +595,13 @@ Result<void> LowerNormalize(LoweringContext& context) noexcept {
 }
 
 Result<void> LowerAppend(LoweringContext& context) noexcept {
-    // UE Build AppendVector: 성분 합 ≤ 4, 한쪽이 Double이면 Double, 아니면 Float.
     auto a = context.Input("A");
     auto b = context.Input("B");
     if (!a || !b) {
         return Result<void>::Failure(!a ? a.Error() : b.Error());
     }
 
-    if (a.Value() == NoIrValue || b.Value() == NoIrValue) {
-        return Result<void>::Success();
-    }
-
-    const IrType left = context.TypeOf(a.Value());
-    const IrType right = context.TypeOf(b.Value());
-    if (left.IsMatrix() || right.IsMatrix() || left.scalar == IrScalar::Bool ||
-        right.scalar == IrScalar::Bool) {
-        return context.Error(MaterialDiagnosticCode::TypeMismatch, StringView(),
-                             "Append needs numeric scalars or vectors");
-    }
-
-    if (left.components + right.components > MaxIrComponents) {
-        return context.Error(MaterialDiagnosticCode::TypeMismatch, StringView(),
-                             "The appended vector would have more than 4 components");
-    }
-
-    const IrScalar scalar = left.scalar == IrScalar::Double || right.scalar == IrScalar::Double
-                                ? IrScalar::Double
-                                : IrScalar::Float;
-    auto l = context.Convert(a.Value(), scalar);
-    auto r = context.Convert(b.Value(), scalar);
-    if (!l || !r) {
-        return Result<void>::Failure(!l ? l.Error() : r.Error());
-    }
-
-    return Emit(context, "Result", context.Append(l.Value(), r.Value()));
+    return Emit(context, "Result", AppendValue(context, a.Value(), b.Value()));
 }
 
 Result<void> LowerComponentMask(LoweringContext& context) noexcept {

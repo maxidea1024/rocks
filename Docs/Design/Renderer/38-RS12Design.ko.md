@@ -159,7 +159,7 @@
     - `RenderSceneResources`·`RenderSceneConnection`(메시 테이블·slot·sendable·retire)도 키를 `RenderMeshKey`로 바꾼다.
   - **서브시스템.**
     - `AddPrimitive`는 컴포넌트 종류(정적·skinned)를 프리미티브에 적는다.
-    - 공통 값(변환·visible·그림자·decal·contact shadow 플래그, section 머티리얼 `RenderMaterialAsset`)은 `MeshComponent` 공통 접근으로 읽는다.
+    - 공통 값(변환·visible·그림자·decal·contact shadow 플래그, section 머티리얼 `RenderMaterial`)은 `MeshComponent` 공통 접근으로 읽는다.
     - skinned 프리미티브는 다음을 따른다.
       - 메시 = (skinned 에셋, 컴포넌트 `PredictedLod()`, Skinned), 인스턴스 kind `SkinnedMesh`다.
       - Live 중 예측 LOD가 바뀌면 옛 LOD로 계속 그리다가 새 LOD가 준비된 뒤 바꾼다(MeshEditor 13.3절). 새 인스턴스의 첫 pose는 렌더러 규칙상 teleport(velocity 0 한 프레임)다. UE도 LOD가 바뀐 프레임은 이전 본이 새 LOD 배치가 아니어서 이전 위치를 쓰지 못한다 — 주의만.

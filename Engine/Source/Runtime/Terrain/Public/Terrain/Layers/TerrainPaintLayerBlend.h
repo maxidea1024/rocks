@@ -21,6 +21,8 @@ namespace rocks {
 //   const bool normalized = grass.IsFinalWeightBlended();   // true
 struct TerrainPaintLayerBlend {
     AssetId layerInfo;
+    // 칠 layer 이름이다(UE LayerName). 섞기에는 쓰지 않고 weightmap 배치에 적힌다(14.7.1절).
+    Name layerName;
     TerrainLayerBlendMethod blendMethod = TerrainLayerBlendMethod::None;
     // PremultipliedAlphaBlending layer의 묶음 이름이다. 같은 이름끼리 한 묶음이고 빈 이름도 한
     // 묶음이다(UE BlendGroup FName).

@@ -183,6 +183,10 @@ struct ShaderSettings {
     // 화소당 closure 수 예산이다(UE r.Substrate.ProjectClosuresPerPixel).
     // 1–LayeredMaxClosuresPerPixel이다. 값이 플랫폼 프로필마다 있으므로 플랫폼 상한도 이 칸이다.
     ROCKS_PROPERTY() uint32 layeredClosuresPerPixel = 4;
+    // 정적 조명을 쓰는지다(UE r.AllowStaticLighting, Renderer 30.6.4절 RS7e1). 끄면 라이트맵을 읽는
+    // base pass 셰이더를 쿠킹하지 않고, 굽기를 거부하고, 구운 조명이 있어도 읽지 않는다(모든 광원을
+    // 동적으로 그린다).
+    ROCKS_PROPERTY() bool allowStaticLighting = true;
 };
 
 // 다층 표면 예산의 범위다(번역기 한도와 같다 — UE SUBSTRATE_MAX_CLOSURE_COUNT).
@@ -444,7 +448,10 @@ inline uint32 CookedManifestShaderSettingsOf(const TargetProfile& profile) noexc
                 ? CookedManifestShaderSettingForwardScreenSpaceReflections
                 : 0u) |
            (profile.meshDistanceFields.generate ? CookedManifestShaderSettingMeshDistanceFields
-                                                : 0u);
+                                                : 0u) |
+           (profile.shaderSettings.allowStaticLighting
+                ? 0u
+                : CookedManifestShaderSettingNoStaticLighting);
 }
 
 // 셰이더를 쿠킹하는 backend 수다(graphicsBackends + previewGraphicsBackends — 머티리얼 번역·셰이더

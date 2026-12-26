@@ -49,6 +49,8 @@ struct PolyteSceneBench {
         desc = encoded.Desc(&source);
         render::RenderMeshDesc withPolyte = mesh.desc;
         withPolyte.polyte = &desc;
+        // 라이트맵을 가진 인스턴스도 이 메시를 쓴다.
+        withPolyte.texCoordCount = 1;
         render::PolyteCaps caps;
         caps.supported = true;
         caps.maxBufferBytes = 64ull * 1024ull * 1024ull;

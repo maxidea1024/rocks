@@ -56,6 +56,8 @@ constexpr double OverlapX = 101.0;
 constexpr double OverlapRadius = 2.0;
 // MTD 역할 시험의 겹침 구 중심 x다(메시 앞쪽 — 뒷면 모드와 섞이지 않는다).
 constexpr double FrontOverlapX = 99.0;
+// 모서리 ray 시험이 모서리를 나누는 점의 수다.
+constexpr int SeamSteps = 499;
 // 실행 중 메시 형상을 만드는 구성인지다(7.1.29절 — Release는 거부).
 constexpr bool RuntimeMeshShapes = ROCKS_BUILD_RELEASE == 0;
 
@@ -94,6 +96,8 @@ struct MeshSpec {
     double boxHalf = 0.0;
     // 메시를 양면으로 다룬다(뒷면 모드 — 7.1.29절 PH6d2).
     bool doubleSided = false;
+    // B–C 모서리에 붙은 삼각형을 하나 더 두어 사각형으로 만든다.
+    bool quad = false;
 };
 
 MeshSpec& NextMesh() noexcept {
@@ -115,6 +119,15 @@ public:
         SharedPtr<TriangleMeshData> mesh = Pa06Mesh();
         if (!mesh) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        if (spec_.quad) {
+            const auto corner = static_cast<uint32>(mesh->vertices.Size());
+            const uint32 indices[] = {0u, 2u, corner};
+            if (!mesh->vertices.TryPushBack(Vec3d(TriangleX, TriangleEdge, TriangleEdge)) ||
+                !mesh->indices.TryAppend(Span<const uint32>(indices))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
         }
 
         if (spec_.badIndex) {
@@ -220,6 +233,42 @@ TEST(PhysicsTriangleMesh_QueryRolesAndKinematic) {
         (void)fixture.world->Shutdown();
         CHECK(fixture.types.Unregister(token.Value()).IsOk());
     }
+}
+
+// 두 삼각형이 나눠 갖는 모서리를 정확히 지나는 ray도 메시에 맞는다(Jolt 수정 — 12.12절).
+TEST(PhysicsTriangleMesh_RaysHitSharedEdges) {
+    if constexpr (!RuntimeMeshShapes) {
+        return;
+    }
+
+    BodyWorldFixture fixture;
+    REQUIRE(StartWorld(fixture));
+    auto token = RegisterNativeClass<MeshTestComponent>(fixture.types);
+    REQUIRE(token);
+    NextMesh() = MeshSpec{};
+    NextMesh().quad = true;
+    const ObjectHandle mesh =
+        fixture.SpawnShape<MeshTestComponent>([](MeshTestComponent&) noexcept {});
+    REQUIRE(!mesh.IsNull() && !fixture.Body(mesh).IsNull());
+    QueryParams params;
+    params.traceComplex = true;
+    uint32 missed = 0;
+    for (int step = 1; step < SeamSteps; ++step) {
+        const double along = static_cast<double>(step) / SeamSteps * TriangleEdge;
+        const Vec3d point(TriangleX, TriangleEdge - along, along);
+        for (const Vec3d eye : {Vec3d::Zero(), Vec3d(3.7, -21.3, 48.9)}) {
+            HitResult hit;
+            if (!LineTraceFirst(*fixture.world, eye, eye + (point - eye) * 1.1, AnyBody(), params,
+                                hit)) {
+                ++missed;
+            }
+        }
+    }
+
+    CHECK(missed == 0u);
+    NextMesh() = MeshSpec{};
+    (void)fixture.world->Shutdown();
+    CHECK(fixture.types.Unregister(token.Value()).IsOk());
 }
 
 // 범위 밖 index는 body를 만들지 않고 거부 Warning을 하나 남긴다. Release는 실행 중 메시 형상

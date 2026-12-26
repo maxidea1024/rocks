@@ -38,6 +38,7 @@ using reflection_fixture::TextureGroup;
 
 namespace rocks::test {
 uint64 OperatorNewCalls() noexcept;
+bool WaitForLogWriter(LogSystem& logs) noexcept;
 } // namespace rocks::test
 
 namespace log_structure_reflection_tests_file {
@@ -397,6 +398,8 @@ TEST(LogStructureGeneratedStructThroughLogSystem) {
         REQUIRE(logs.AddSink(sink).IsOk());
         REQUIRE(logs.Start().IsOk());
         const uint64 afterStart = allocator.Allocations();
+        REQUIRE(test::WaitForLogWriter(logs));
+        sink.bytes = 0;
         const uint64 news = test::OperatorNewCalls();
         {
             LogInstallScope installed(logs);

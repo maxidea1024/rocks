@@ -1,6 +1,6 @@
 ## 20. 배치 저장·복원과 패널 메뉴(ST5a 상세 설계)
 
-ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 폴더에 저장하고 다음 실행에 되살리며, Window 메뉴가 패널 열림 상태와 배치 저장·되돌리기를 보인다. 상태: 개정 11(2026-12-24 — 20.12절 3: 닫은 자리는 묶음째 남는다). 개정 10(2026-12-20 — 20.2절 STD279 주 창 처음 최대화). 개정 9(2026-12-17 — 20.10절 10 에셋 편집기 창 상태 표시줄·서랍 줄, MaterialEditor 5.7절 ME1b). 개정 8(2026-12-12 — 20.12절 패널 여는 자리 UE 규칙). 개정 6(2026-12-12 — 20.10절 L2 구현 끝, 구현 중 정한 것 반영). 개정 5(20.9절 UE 기본 배치, 20.10절 상태 표시줄 서랍 설계). 개정 3(모르는 탭은 빼고 복원). 개정 1(설계와 ST5a1 구현).
+ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 폴더에 저장하고 다음 실행에 되살리며, Window 메뉴가 패널 열림 상태와 배치 저장·되돌리기를 보인다. 상태: 개정 12(2026-12-25 — 모드 콤보는 51장). 개정 11(2026-12-24 — 20.12절 3: 닫은 자리는 묶음째 남는다). 개정 10(2026-12-20 — 20.2절 STD279 주 창 처음 최대화). 개정 9(2026-12-17 — 20.10절 10 에셋 편집기 창 상태 표시줄·서랍 줄, MaterialEditor 5.7절 ME1b). 개정 8(2026-12-12 — 20.12절 패널 여는 자리 UE 규칙). 개정 6(2026-12-12 — 20.10절 L2 구현 끝, 구현 중 정한 것 반영). 개정 5(20.9절 UE 기본 배치, 20.10절 상태 표시줄 서랍 설계). 개정 3(모르는 탭은 빼고 복원). 개정 1(설계와 ST5a1 구현).
 
 ### 20.1 확인한 사실
 
@@ -81,6 +81,7 @@ public:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 12 | 2026-12-25 | 20.11절: 모드 콤보의 자리를 51장(편집 모드 틀)으로 넘김 |
 | 11 | 2026-12-24 | 설정 패널 둘을 새 창으로 열 때 크기를 작업 영역의 65%로 바로잡음(20.12절 STD167) |
 | 10 | 2026-12-20 | STD279: 사람 실행의 주 창을 처음 최대화(복원 1280×720)로 연다 — 사람 실행 확인에서 홈 창(최대화) 뒤 주 창이 1600×900으로 줄어 드러남. 사람 없는 실행은 1600×900 유지 |
 | 9 | 2026-12-17 | 20.10절 10: 에셋 편집기 창은 상태 표시줄·서랍 줄이 있음(창마다 자기 서랍 — MaterialEditor 5.7절 ME1b2·ME1b3), 띄운 패널 창은 없음 |
@@ -195,7 +196,7 @@ public:
    - File: `MainFrameSaveLevelCommand` 명령 항목(아이콘 `Common/Save` — 글·툴팁·켜짐은 명령, 레벨이 없으면 꺼짐). Browse Level 동작(아이콘 `Common/BrowseContent`, `Shell.ToolBar.BrowseLevel` "Browse Level"·`Shell.ToolBar.BrowseLevelToolTip` "Shows the open level in the Asset Browser." — `ShellAssetBrowsing::ShowAsset(레벨 id)`, 레벨이 없으면 꺼짐, 실패는 Warning).
    - Play: Tryout Play·Resume·Pause·Skip·Stop 명령 항목(아이콘 `Common/Play`·`Common/Play`·`Common/Pause`·`Common/Skip`·`Common/Stop`, 글·툴팁·켜짐·보임·단축키는 `Strata.PlayWorld` 명령 — 35.13절 5·35.14절 4, ST10b3·ST10c). 세션이 없으면 Play·Skip·Stop, 돌면 Pause·Skip·Stop, pause면 Resume·Skip·Stop이 보인다(UE). 처음에는 꺼진 Play 자리 항목이었다.
    - Settings(오른쪽): 콤보 `Shell.ToolBar.Settings` "Settings"·`Shell.ToolBar.SettingsToolTip` "Project and Editor settings"(아이콘 `Common/Settings`) → 하위 메뉴 `Shell.MainToolBar.Settings.Menu`. 셸은 묶음 `ShellToolBarSettingsMenuSection` "ProjectSettingsSection"을 등록하고, Settings Editor 모듈이 Edit › Configuration과 같은 두 항목(Project Settings·Editor Preferences)을 여기에도 더한다(UE Quick Settings).
-   - Content(Add 콤보 — 배치 목록)는 레벨 뷰포트·배치(ST9b) 때 더한다. 모드 콤보도 그때다.
+   - Content(Add 콤보 — 배치 목록)는 레벨 뷰포트·배치(ST9b) 때 더한다. 모드 콤보는 51장 51.6절이다.
 5. **시험**:
    - self-test `CheckToolBar`: 툴바 줄이 독 영역 위·주 메뉴 아래에 있다. 왼쪽 툴바 블록이 Save·Browse Level·Play 순(구분선 포함)이고 Play가 꺼졌다. 레벨이 열린 동안 Save·Browse가 켜졌다. 오른쪽 툴바에 Settings 콤보가 있고 그 하위 메뉴 채우기(`MenuRegistry::Outline`)에 Settings Editor 항목이 있다. 시험 소유자가 `Shell.MainToolBar` File 묶음에 동작 항목을 더하면 다음 프레임 툴바 블록이 늘고, 토큰을 놓으면 줄어든다. 툴바 픽셀이 그려졌다(`ShellPixelChecks`). 캡처 `ToolBar.ppm`(주 창 전체)을 직접 본다.
 6. **단계**:
@@ -204,7 +205,7 @@ public:
 |---|---|---|
 | L3 | 완료 — `ShellToolBar`, 메뉴 이름·묶음, 아이콘 키 `icons::Save`·`Play`·`Settings`(SVG는 있음), `ShellContent::toolBar`, Settings Editor 항목, `ShellLevels::MainFrameCommandList` | self-test `CheckToolBar`·캡처 직접 확인, Settings Editor self-test |
 
-7. **한계·후속**: Add·모드 콤보는 ST9b 뒤다. 툴바 항목마다 글자 보이기를 정하지 못한다(빌더 단위 — UE `StyleNameOverride`). 등록부가 바뀔 때마다 두 툴바를 다시 지어 열린 콤보 메뉴가 닫힌다(드묾 — 메뉴 막대와 같은 규칙).
+7. **한계·후속**: Add 콤보는 ST9b 뒤이고 모드 콤보는 51장(TNR11)이다. 툴바 항목마다 글자 보이기를 정하지 못한다(빌더 단위 — UE `StyleNameOverride`). 등록부가 바뀔 때마다 두 툴바를 다시 지어 열린 콤보 메뉴가 닫힌다(드묾 — 메뉴 막대와 같은 규칙).
 
 ### 20.12 패널 여는 자리(L4, 개정 8)
 

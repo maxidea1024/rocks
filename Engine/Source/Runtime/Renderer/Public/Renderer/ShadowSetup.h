@@ -8,6 +8,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderData/RenderLightDesc.h>
+#include <Renderer/LightShadowRule.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/VoxelConeTracing.h>
 #include <ShaderCore/ShaderParameterTypes.h>
@@ -51,9 +52,11 @@ inline constexpr float ShadowMinFadeAlpha = 1.0f / 256.0f;
 // atlas 최소 크기다(26.4절).
 inline constexpr uint32 ShadowAtlasMinSize = 1024;
 
-// 그림자 설정이다(render.shadow.* — 기본값은 UE CVar 기본값, 26.3절 표).
+// 그림자 설정이다(render.shadow.* — 기본값은 UE CVar 기본값, 26.3절 테이블).
 // whole-scene 그림자 캐시 설정이다(43.5c절 BW3a — UE r.Shadow.CacheWholeSceneShadows 1·
-// r.Shadow.WholeSceneShadowCacheMb 150). 호스트는 ShadowCacheSettingsFromCVars로 채운다.
+// r.Shadow.WholeSceneShadowCacheMb 150). 게임 lane이 ShadowCacheSettingsFromCVars로 만들어 장면
+// 프레임 설정에 싣고, 렌더 lane이 Renderer::SetSystemSettings로
+// 넘긴다(RendererSystemSettings::shadows.cache).
 struct ShadowCacheSettings {
     // local 광원(spot·point 면)의 정적 깊이를 캐시하는가다.
     bool cacheWholeScene = true;
@@ -128,6 +131,8 @@ struct ShadowSettings {
     float polyteLodBias = 1.0f;
     // whole-scene 그림자 캐시(43.5c절 BW3a)다.
     ShadowCacheSettings cache;
+    // 굽지 않은 정적 광원의 미리 보기 그림자(30.6.6절 RS7e2)다.
+    UnbuiltShadowSettings unbuilt;
     // 대기 광원 그림자 표본(UE r.SkyAtmosphere.SampleLightShadowmap 기본 1 — Renderer 44.5d절
     // VC4b2)이다. 켜져 있고 광원이 castShadowsOnClouds나 castShadowsOnAtmosphere(53.6절)이면 마지막
     // CSM 단의 경계 구를 첫 단 near부터 잡고, castShadowsOnAtmosphere면 대기가 그 단을 읽는다.
@@ -172,7 +177,7 @@ inline bool IsOrthographicShadow(ShadowViewKind kind) noexcept {
 // 그림자 view 하나의 투영·해상도·bias다(atlas 자리는 PackShadowAtlas가 채운다).
 struct ShadowViewSetup {
     ShadowViewKind kind = ShadowViewKind::Spot;
-    // 장면 광원 표 행이다.
+    // 장면 광원 테이블 행이다.
     uint32 lightRow = 0;
     // cascade면 그 view 번호와 단 번호, point면 면 번호, VoxelSun이면 view 번호와 clipmap 단계,
     // Object면 묶음 안 물체 번호다.
@@ -213,13 +218,16 @@ struct ShadowViewSetup {
     bool placed = false;
 };
 
-// 정적 그림자 시전 물체 하나다(43.5c절 BW3a — 행과 그 행의 RenderScene::ShapeFrame). 그림자 캐시가
-// 만들 때의 목록을 저장하고 다음 프레임 목록과 정확히 비교한다. Polyte로 그린 물체는 그 메시의 page
-// 번호(PolytePageStreaming::RevisionOf)도 가지며, 보통 메시로 그린 물체는 0이다(Docs/Design/Polyte
+// 정적 그림자 시전 물체 하나다(43.5c절 BW3a). 메시는 행과 그 행의 RenderScene::ShapeFrame·
+// MaterialRevision, 지형은 TerrainShadowCasterRowBit을 켠 행과 TerrainShadowShapeFrame·그리는
+// 머티리얼의 shadowRevision이다. 그림자 캐시가 만들 때의 목록을 저장하고 다음 프레임 목록과 정확히
+// 비교한다. Polyte로 그린 물체는 그 메시의 page
+// 번호(PolytePageStreaming::RevisionOf)도 가지며, 보통 메시와 지형은 0이다(Docs/Design/Polyte
 // 5.8.2절).
 struct ShadowStaticCaster {
     uint32 row = 0;
     uint64 shapeFrame = 0;
+    uint64 materialRevision = 0;
     uint64 polyteRevision = 0;
     bool operator==(const ShadowStaticCaster&) const noexcept = default;
 };
@@ -241,14 +249,17 @@ struct ShadowCacheQuery {
     // 그 종류의 캐시 설정(local은 cacheWholeScene, cascade는 csmCaching)이 켜졌는가다.
     bool enabled = false;
     // 이 키(종류, 광원 행, view, 단·면)의 항목이 있는가, 그 투영이 이번 투영과 호환인가
-    // (ShadowCacheProjectionCompatible)·완전히 같은가, 정적 시전 서명·머티리얼 revision이 같은가,
-    // 캐시 텍스처가 Ready인가다.
+    // (ShadowCacheProjectionCompatible)·완전히 같은가, 정적 시전 서명이 같은가, 캐시 텍스처가
+    // Ready인가다.
     bool entryExists = false;
     bool projectionCompatible = false;
     bool projectionSame = false;
     bool castersSame = false;
-    bool materialRevisionSame = false;
     bool textureReady = false;
+    // 항목의 정적 pass가 서명의 caster를 모두 그렸는가다(45.2.10절 TNR1b3b2 —
+    // ShadowCacheEntry::complete, 지형 heightmap Pending 등으로 덜 그렸으면 거짓). 거짓이면
+    // 재사용하지 않는다.
+    bool entryComplete = false;
     // 이 view의 캐시 텍스처를 (새로) 두어도 예산 안인가다.
     bool withinBudget = false;
 };
@@ -256,8 +267,8 @@ struct ShadowCacheQuery {
 // 캐시 방식을 정한다(UE
 // ComputeWholeSceneShadowCacheModes·ComputeViewDependentWholeSceneShadowCacheModes). 끔이면
 // Uncached, 항목이 있는데 투영이 호환이 아니면 Uncached(호출자가 항목을 무효화해 다음 프레임에
-// Refresh), 항목이 있고 서명 셋이 같고 텍스처가 Ready면 Reuse, 아니면 예산 안이면 Refresh(항목을
-// 만들거나 다시 그림), 넘으면 Uncached다.
+// Refresh), 항목이 있고 서명 둘이 같고 텍스처가 Ready이고 항목이 완전하면 Reuse, 아니면 예산 안이면
+// Refresh(항목을 만들거나 다시 그림), 넘으면 Uncached다.
 ROCKS_RENDERER_API ShadowCacheMode ChooseShadowCacheMode(const ShadowCacheQuery& query) noexcept;
 
 // 두 그림자 view의 캐시 투영 서명이 같은가다(키·origin·축 셋·cotHalfFov·near·far·반폭·깊이
@@ -393,7 +404,7 @@ ROCKS_RENDERER_API ShadowViewSetup MakePointFaceShadow(const RenderLightDesc& li
                                                        uint32 innerResolution, float fadeAlpha,
                                                        const ShadowSettings& settings) noexcept;
 
-// world 점 p를 그림자 clip으로 보낸다(규약은 머리 주석, 행 벡터 — translated 계산은 원점 차이만
+// world 점 p를 그림자 clip으로 보낸다(규약은 헤더 주석, 행 벡터 — translated 계산은 원점 차이만
 // 뺀다). 시험·CPU 참조용이고 셰이더는 같은 식의 행렬을 쓴다.
 ROCKS_RENDERER_API Vector4<double> ShadowClipOf(const ShadowViewSetup& setup,
                                                 const Vec3d& worldPoint) noexcept;
@@ -418,7 +429,7 @@ ROCKS_RENDERER_API bool ShadowCasterOverlaps(const ShadowViewSetup& setup, const
 // near), 전이 배율 1/TransitionSize — 배치되지 않으면 0), 7 단 분할 (splitNear, splitFar,
 // fadePlane, fadeLength — cascade만, 배치되지 않아도 채운다 — 배치된 local view는 (1/안쪽 해상도 —
 // point 투과 표본 반경, Renderer 32.7절, point 면이면 수신 쪽 depth bias·slope bias(장치 깊이
-// 단위)· point 표지 1, spot은 0 셋 — 32.7.6절), 배치된 Object는 (fade 시작, 1/fade 길이, 자기 전용
+// 단위)· point 마커 1, spot은 0 셋 — 32.7.6절), 배치된 Object는 (fade 시작, 1/fade 길이, 자기 전용
 // 1·아니면 0, fade alpha — 53.3절)), 8 (atlas 한 변, 역수, Deferred 수신자 bias lerp
 // 하한 z, 저장 깊이 bias w — point 면은 저장 깊이에 bias가 없어 SSS 수신 깊이에만 쓴다).
 inline constexpr uint32 ShadowViewFloat4Count = 9;
