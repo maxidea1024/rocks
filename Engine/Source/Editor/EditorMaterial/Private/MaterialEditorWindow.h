@@ -574,6 +574,14 @@ private:
     // 캡처한다. 그래프와 설정은 처음과 같아진다. 읽기 전용이거나 프레임을 그릴 수 없으면 하지
     // 않는다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckGraphTools(const PanelSelfCheckContext& context) noexcept;
+    // 함수 창 self-check다(MaterialEditor 15.10절 ME9d2, MaterialEditorWindowFunctionCheck.cpp):
+    // Home이 출력으로 가고, 출력에 이은 값이 미리보기에 보이고, 입력을 지울 때 묻고, 레이어의
+    // 출력은 지울 수 없다. 창과 물음을 캡처하고 되돌린다. 읽기 전용이거나 프레임을 그릴 수 없으면
+    // 하지 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckFunction(const PanelSelfCheckContext& context) noexcept;
+    // 고른 함수 입력을 지울 때 물음에 No와 Yes로 답해 보고 되돌린다.
+    bool SelfCheckDeleteQuestion(const PanelSelfCheckContext& context) noexcept;
+    bool SelfCheckLayerOutput(Guid output) noexcept;
     // Preview State self-check다(MaterialEditor 14.3절 ME8a): Quality Switch의 두 입력에 이은
     // 노드가 품질에 따라 흐려진다. 그래프와 메뉴를 캡처하고 되돌린다. 읽기 전용이거나 프레임을 그릴
     // 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
@@ -607,6 +615,8 @@ private:
     bool ResultPinsFollowRules(Guid result) const noexcept;
     // 결과 노드의 첫 입력 핀이다(없거나 읽지 못하면 빈 Optional).
     Optional<GraphPinRef> ResultFirstInput() const noexcept;
+    // 보이는 그래프에서 node의 첫 입력 핀이다(없거나 읽지 못하면 빈 Optional).
+    Optional<GraphPinRef> FirstInputOf(Guid node) const noexcept;
     // 지금 그래프에 from 노드 → to 핀 간선이 있는지다.
     bool HasEdge(Guid from, const GraphPinRef& to) const noexcept;
     // 지금 문서의 노드 수와 결과 노드 수다(모델이 없거나 읽지 못하면 false).

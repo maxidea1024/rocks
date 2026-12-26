@@ -916,6 +916,36 @@ Optional<GraphPinRef> MaterialEditorWindow::ResultFirstInput() const noexcept {
         return {};
     }
 
+    Guid result{};
+    {
+        auto read = canvas_->Model()->Read();
+        if (!read) {
+            return {};
+        }
+
+        const Guid shown = canvas_->Graph();
+        for (const nodegraph::Graph& graph : read.Value().Document().graphs) {
+            if (!(graph.id == shown)) {
+                continue;
+            }
+
+            for (const nodegraph::GraphNode& node : graph.nodes) {
+                if (node.type == outputType_) {
+                    result = node.id;
+                    break;
+                }
+            }
+        }
+    }
+
+    return result == Guid{} ? Optional<GraphPinRef>() : FirstInputOf(result);
+}
+
+Optional<GraphPinRef> MaterialEditorWindow::FirstInputOf(Guid wanted) const noexcept {
+    if (!HasModel()) {
+        return {};
+    }
+
     auto read = canvas_->Model()->Read();
     if (!read) {
         return {};
@@ -929,7 +959,7 @@ Optional<GraphPinRef> MaterialEditorWindow::ResultFirstInput() const noexcept {
         }
 
         for (const nodegraph::GraphNode& node : graph.nodes) {
-            if (node.type != outputType_) {
+            if (!(node.id == wanted)) {
                 continue;
             }
 
@@ -1100,6 +1130,10 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
     if (!expect(HasModel() && commands_ && ElementCommands(),
                 "the material editor window has its graph and command lists")) {
         return false;
+    }
+
+    if (IsFunctionWindow()) {
+        return SelfCheckFunction(context);
     }
 
     expect(preview_ && preview_->SelfCheck(context), "the preview shows the material");

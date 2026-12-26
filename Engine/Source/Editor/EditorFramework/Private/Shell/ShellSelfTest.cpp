@@ -261,6 +261,9 @@ struct EditorWindowSelfTestRow {
     // 내용이 독 영역인지다. 아니면 속성 창이다(컨트롤 믹스와 생성기 —
     // AudioSystem 3.60c.4·3.60c.5절).
     bool docks = true;
+    // 종류에 더한 만드는 방법의 기본 이름이다(비면 종류 자신의 방법 — 33.12절 11). 타입이 같은
+    // 머티리얼 함수와 레이어를 가른다.
+    StringView creation{};
 };
 constexpr StringView MeshCloseQuestionFileName = "MeshCloseQuestion.ppm";
 constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
@@ -295,6 +298,22 @@ constexpr EditorWindowSelfTestRow EditorWindowSelfTestRows[] = {
      {},
      {},
      false},
+    {"MaterialFunction",
+     "/Game/SelfTest/MF_SelfTest",
+     "MaterialEditor",
+     "MaterialFunctionWindow.ppm",
+     {},
+     {},
+     false},
+    {"MaterialFunction",
+     "/Game/SelfTest/ML_SelfTest",
+     "MaterialEditor",
+     "MaterialLayerWindow.ppm",
+     {},
+     {},
+     false,
+     true,
+     "NewMaterialLayer"},
     {"ControlMix",
      "/Game/SelfTest/CM_SelfTest",
      "ControlMixEditor",
@@ -2682,6 +2701,25 @@ void CheckNewMaterial(Allocator& allocator, ui::UiWindowSet& windows, ShellAsset
     }
 }
 
+// 검사가 연 대화상자(활성 모달 창)를 fileName으로 캡처한다. 없으면 Error 로그와 거짓이다.
+bool CaptureModalWindow(Allocator& allocator, ui::UiWindowSet& windows,
+                        StringView fileName) noexcept {
+    if (!DrawShellFrames(windows)) {
+        return false;
+    }
+
+    ui::UiWindow* modal = windows.ActiveModalWindow();
+    if (modal == nullptr) {
+        Log::Error(LogEditorFramework,
+                   "The modal capture '{File}' was asked with no modal window open", fileName);
+        return false;
+    }
+
+    ShellImage image(allocator);
+    return CaptureShellWindow(windows, *modal, image) &&
+           WriteShellCapture(allocator, image, fileName);
+}
+
 // 적용하지 않은 값의 닫기 물음 검사다(33.15절, MeshEditor 9.7절). 끝내기 사슬은 메시 창의 물음에서
 // Cancel하면 멈추고, No면 Save Content로 이어진다(Don't Save로 다음 할 일까지 간다 — 창은 열린 채
 // 값을 쥔다). 이어서 창 닫기 요청에 Yes로 답하면 적용하고 닫힌다. 물음은 활성 모달이고 캡처를
@@ -2818,7 +2856,14 @@ void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
         const TypeId type = lease.Value().Schema().id;
         // 만드는 함수가 있는 종류는 메뉴와 같은 길로 만든다(그래프의 기본 노드 등).
         Result<AssetId> made = Result<AssetId>::Failure(ErrorCode::NotReady);
-        if (kinds.CanCreate(type)) {
+        if (!row.creation.IsEmpty()) {
+            for (const AssetKindRegistry::Creation& creation : kinds.Creations()) {
+                if (creation.desc.type == type && creation.desc.defaultName == row.creation) {
+                    made = creation.desc.create.Execute({.path = row.path, .type = type});
+                    break;
+                }
+            }
+        } else if (kinds.CanCreate(type)) {
             made = kinds.Create({.path = row.path, .type = type});
         } else {
             AssetOperationReport report(allocator);
@@ -2872,10 +2917,14 @@ void CheckEditorWindows(Allocator& allocator, ui::UiWindowSet& windows, ShellAss
             return DrawShellFrames(windows) && CaptureShellWindow(windows, *window, shown) &&
                    WriteShellCapture(allocator, shown, fileName);
         };
+        const auto captureModal = [&allocator, &windows](StringView fileName) noexcept {
+            return CaptureModalWindow(allocator, windows, fileName);
+        };
         expect(extensions.RunAssetEditorSelfCheck(
                    type, *content,
                    {.scratchProject = true,
                     .capture = PanelSelfCheckCapture::CreateLambda(captureWindow),
+                    .captureModal = PanelSelfCheckCapture::CreateLambda(captureModal),
                     .drawFrames = PanelSelfCheckDrawFrames::CreateLambda(
                         [&windows]() noexcept { return DrawShellFrames(windows); })}),
                "the asset editor checks its window content");
@@ -4241,20 +4290,7 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
     };
     // 패널 검사가 연 대화상자는 활성 모달 창이다(36장 36.3절 23 — Advanced Copy 보고).
     const auto captureModal = [&allocator, &windows](StringView fileName) noexcept {
-        if (!DrawShellFrames(windows)) {
-            return false;
-        }
-
-        ui::UiWindow* modal = windows.ActiveModalWindow();
-        if (modal == nullptr) {
-            Log::Error(LogEditorFramework,
-                       "The modal capture '{File}' was asked with no modal window open", fileName);
-            return false;
-        }
-
-        ShellImage image(allocator);
-        return CaptureShellWindow(windows, *modal, image) &&
-               WriteShellCapture(allocator, image, fileName);
+        return CaptureModalWindow(allocator, windows, fileName);
     };
     // 패널 검사가 연 에셋 창은 그 검사가 닫는다(36장 36.3절 20 — 뒤 CheckAssetWindows가 새로 연다).
     const auto editorOpen = [assetEditors](AssetId asset) noexcept {

@@ -79,6 +79,11 @@ public:
         return static_cast<bool>(dialog_);
     }
 
+    // 떠 있는 물음이다(없으면 null — self-test가 단추를 누른다). 답하거나 Stop하면 사라진다.
+    ui::MessageDialog* Dialog() const noexcept {
+        return dialog_.Get();
+    }
+
     void SetAnswerHook(AnswerHook&& hook) noexcept;
 
 private:
