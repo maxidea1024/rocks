@@ -21,13 +21,16 @@ using MutableClip = SharedPtr<AnimationClipShared>;
 
 constexpr AssetId BaseAsset{Guid{0x4241534500000000ull, 1}};
 constexpr AssetId OtherBaseAsset{Guid{0x4241534500000000ull, 2}};
-// MakeAnimatedClip의 arm은 1초 동안 10에서 40까지 간다.
+// 바탕의 arm은 1초 동안 15에서 45까지 간다. 처음부터 참조 pose와 달라야 바탕을 쓰지 않은 것이
+// 드러난다.
+constexpr float BaseArmShift = 5.0f;
+constexpr float BaseArmStart = ReferenceArm + BaseArmShift;
 constexpr float BaseArmSpeed = 30.0f;
 constexpr float BlendMorph = 0.125f;
 
 // 바탕의 시간이 seconds이고 입력이 x일 때 arm의 이동이다.
 constexpr float ArmOver(float seconds, float x) noexcept {
-    return ReferenceArm + BaseArmSpeed * seconds + (ArmAt(x) - ReferenceArm);
+    return BaseArmStart + BaseArmSpeed * seconds + (ArmAt(x) - ReferenceArm);
 }
 
 struct BaseRig : BlendRig {
@@ -49,8 +52,17 @@ struct BaseRig : BlendRig {
     // 넣기 전에 고칠 수 있다. 커브 m0은 0.75다.
     MutableClip NewBase() noexcept {
         const auto clip = EventClip();
-        return clip ? MutableClip(clip, const_cast<AnimationClipShared*>(clip.Get()))
-                    : MutableClip{};
+        if (!clip) {
+            return {};
+        }
+
+        // 방금 만든 것이라 원래 const가 아닌 객체다.
+        MutableClip made(clip, const_cast<AnimationClipShared*>(clip.Get()));
+        for (Vec3& key : made->playback.tracks[Arm].translation) {
+            key.x += BaseArmShift;
+        }
+
+        return made;
     }
 
     ErrorCode SetError(AssetId asset, StringView path = {}) noexcept {
@@ -274,6 +286,17 @@ TEST(SkeletalMeshPreviewBase_Rejects) {
         REQUIRE(rig.UseBase(bad) && rig.Tick(0.25));
         CHECK(rig.IsState(State::Failed) && rig.IsPose(0.0f, SlowArm));
     }
+
+    // 연결하지 못한 사본이 그대로 다시 와도 새로 연결해 본다.
+    foreign->skeleton = SkeletonAsset;
+    REQUIRE(rig.UseBase(foreign));
+    CHECK(rig.IsState(State::Ready) && rig.IsPose(0.0f, ArmOver(0.0f, 0.0f)));
+    foreign->skeleton = OtherBaseAsset;
+    REQUIRE(rig.ApplyMesh(HeroAsset));
+    CHECK(rig.IsState(State::Failed));
+    foreign->skeleton = SkeletonAsset;
+    REQUIRE(rig.ApplyBaseError(BaseAsset, foreign) == ErrorCode::None);
+    CHECK(rig.IsState(State::Ready) && rig.IsPose(0.0f, ArmOver(0.0f, 0.0f)));
 
     // 늦은 사본과 빈 사본은 받지 않는다.
     CHECK(rig.ApplyBaseError(OtherBaseAsset, rig.NewBase()) == ErrorCode::InvalidArgument &&

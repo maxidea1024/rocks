@@ -145,6 +145,12 @@ Result<void> SkeletalMeshComponent::ApplyLoadedPreviewBaseClip(
     SkeletalMeshPreviewBase& base = *previewBase_;
     base.isSettled = true;
     if (base.data == shared) {
+        // 전에 연결하지 못했으면 다시 해 본다.
+        if (!base.isBound) {
+            BindPreviewBase();
+            RefreshPreviewBasePose();
+        }
+
         return Result<void>::Success();
     }
 

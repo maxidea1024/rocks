@@ -832,8 +832,9 @@ public:
     ROCKS_FUNCTION(Pure, ScriptCallable) Vec2 AnimationBlendInput() const noexcept;
     // 지금 자세가 쓰는 완화한 입력이다. 축 범위 밖일 수 있다. 블렌드를 로드하지 않았으면 0이다.
     ROCKS_FUNCTION(Pure, ScriptCallable) Vec2 SmoothedAnimationBlendInput() const noexcept;
-    // 재생 배율 1로 한 바퀴를 도는 시간(초)이다. 입력에 따라 바뀐다. 블렌드를 재생하지 않거나 모든
-    // 표본이 한 장이면 0이다(UE GetBlendSpaceLength).
+    // 재생 배율 1로 한 바퀴를 도는 시간(초)이다. 입력에 따라 바뀐다. 마커로 맞추면 이끄는 표본의
+    // 길이이고, matchMarkerPhases가 켜져 있으면 가중 평균이다. 블렌드를 재생하지 않거나 모든 표본이
+    // 한 장이면 0이다(UE GetBlendSpaceLength).
     double AnimationBlendLength() const noexcept;
     // 블렌드가 시작한 뒤 돈 바퀴 수다. 거꾸로 돌면 줄어든다. SetAnimation과 단일 노드의 시작이
     // 0으로 되돌리고, 위치를 옮기는 것은 바꾸지 않는다. 블렌드를 재생하지 않으면 0이다.
@@ -1414,7 +1415,8 @@ public:
     //   // 프레임마다
     //   if (mesh.PreviewBaseState() == PreviewBaseClipState::Failed) { ShowBaseWarning(); }
     //
-    // 오류: 잘못된 soft 참조 InvalidArgument, 할당 실패. 실패하면 그대로다.
+    // 오류: 잘못된 soft 참조 InvalidArgument, 할당 실패. 실패하면 그대로다. 참조를 받은 뒤에 로드를
+    // 요청하지 못하면 오류가 아니라 Failed다. 같은 클립을 다시 주면 다시 해 본다.
     Result<void> SetPreviewBaseClip(const SoftObjectRef<AnimationClip>& clip) noexcept;
     PreviewBaseClipState PreviewBaseState() const noexcept;
     // 지금 쓰는 바탕의 사본이다. 없으면 null이다. 새 클립을 로드하는 동안에는 전의 것이다.
