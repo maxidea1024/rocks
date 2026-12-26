@@ -33,15 +33,15 @@ struct DynamicMeshSimpleCollision {
           cylinders(allocator), convexes(allocator) {
     }
 
-    ROCKS_PROPERTY(Edit, Category = "Collision")
+    ROCKS_PROPERTY(Edit, Category = "Collision", ElementTitle = "name")
     Array<CollisionSphere> spheres;
-    ROCKS_PROPERTY(Edit, Category = "Collision")
+    ROCKS_PROPERTY(Edit, Category = "Collision", ElementTitle = "name")
     Array<CollisionBox> boxes;
-    ROCKS_PROPERTY(Edit, Category = "Collision")
+    ROCKS_PROPERTY(Edit, Category = "Collision", ElementTitle = "name")
     Array<CollisionCapsule> capsules;
-    ROCKS_PROPERTY(Edit, Category = "Collision")
+    ROCKS_PROPERTY(Edit, Category = "Collision", ElementTitle = "name")
     Array<CollisionTaperedCapsule> taperedCapsules;
-    ROCKS_PROPERTY(Edit, Category = "Collision")
+    ROCKS_PROPERTY(Edit, Category = "Collision", ElementTitle = "name")
     Array<CollisionCylinder> cylinders;
     ROCKS_PROPERTY(Edit, Category = "Collision")
     Array<ProceduralCollisionConvex> convexes;

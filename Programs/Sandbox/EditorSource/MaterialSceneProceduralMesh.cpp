@@ -1,32 +1,23 @@
 #include "MaterialSceneProceduralMesh.h"
 
-#include "PngFile.h"
+#include "ProceduralMeshScenePictures.h"
 #include "ProceduralMeshSceneWorld.h"
 #include "TerrainWorldSceneRenderer.h"
 
-#include <Core/Math/Rotator.h>
-#include <Core/Text/String.h>
-#include <RenderData/RendererFramePacket.h>
+#include <Core/Math/Color.h>
 
 #include <stdio.h>
-#include <string.h>
 
-// 장면 PM(절차 메시 컴포넌트)의 실행과 대조다(Docs/Design/DynamicMesh 4.4절). 카메라는 원점에서
-// +X를 보고 화각은 90도다. x 앞의 점 (x, y, z)는 화면 (절반 + y / x × 절반, 절반 − z / x × 절반)에
-// 온다.
+// 장면 PM(절차 메시 컴포넌트)의 실행과 대조다(Docs/Design/DynamicMesh 4.4절).
 namespace sandbox {
 
 using namespace rocks;
 
 namespace {
 
-constexpr int32 ProceduralSceneSize = 256;
-constexpr double ProceduralSceneFov = 3.14159265358979323846 * 0.5;
-constexpr usize ProceduralScenePixelBytes = 4;
 // 처음 그리는 단계만 두 프레임이다. 뒤 단계의 변화는 한 프레임에 보여야 한다.
 constexpr uint32 ProceduralSceneFirstFrames = 2;
 
-constexpr float ProceduralSceneFar = 400.0f;
 constexpr float ProceduralSceneNear = 300.0f;
 constexpr float ProceduralSceneBehind = -1000.0f;
 
@@ -73,59 +64,6 @@ struct ProceduralSceneQuad {
     Color colors[4];
 };
 
-// 화면 픽셀 하나의 자리다.
-struct ProceduralScenePixel {
-    static ProceduralScenePixel Of(double x, double y, double z) noexcept {
-        constexpr double half = ProceduralSceneSize * 0.5;
-        const auto column = static_cast<usize>(half + y / x * half);
-        const auto row = static_cast<usize>(half - z / x * half);
-        return {row * static_cast<usize>(ProceduralSceneSize) + column};
-    }
-
-    usize index = 0;
-};
-
-uint32 DepthAt(const TerrainWorldSceneFrame& frame, ProceduralScenePixel pixel) noexcept {
-    return frame.depth[pixel.index];
-}
-
-bool SameColor(const TerrainWorldSceneFrame& left, ProceduralScenePixel leftPixel,
-               const TerrainWorldSceneFrame& right, ProceduralScenePixel rightPixel) noexcept {
-    return memcmp(left.display.Data() + leftPixel.index * ProceduralScenePixelBytes,
-                  right.display.Data() + rightPixel.index * ProceduralScenePixelBytes,
-                  ProceduralScenePixelBytes) == 0;
-}
-
-render::ViewDesc ProceduralSceneView() noexcept {
-    render::ViewDesc view;
-    view.id = render::ViewId{SlotHandle{0, 1}};
-    view.cameraRotation = Rotator<double>(0.0, 0.0, 0.0);
-    view.horizontalFov = ProceduralSceneFov;
-    view.renderSize = IntVec2(ProceduralSceneSize, ProceduralSceneSize);
-    view.bufferSize = view.renderSize;
-    view.post.antiAliasing = render::AntiAliasingMethod::None;
-    view.post.ambientOcclusionIntensity = 0.0f;
-    view.post.screenSpaceReflectionIntensity = 0.0f;
-    view.post.exposureMethod = render::AutoExposureMethod::Manual;
-    view.post.applyPhysicalCameraExposure = false;
-    view.post.quantizationDither = false;
-    return view;
-}
-
-bool WriteProceduralPicture(const TerrainWorldSceneInput& host,
-                            const TerrainWorldSceneFrame& frame) noexcept {
-    String path(*host.allocator);
-    if (!path.TryAppend(host.cookRoot) || !path.TryAppend("/../../ProceduralMesh_") ||
-        !path.TryAppend(StringView(host.name)) || !path.TryAppend(".png")) {
-        return false;
-    }
-
-    printf("    scene PM picture: %s\n", path.CStr());
-    return WritePngFile(*host.allocator, path.CStr(), frame.display.View(),
-                        static_cast<uint32>(ProceduralSceneSize),
-                        static_cast<uint32>(ProceduralSceneSize));
-}
-
 // 세 단계의 readback이다.
 struct ProceduralSceneRun {
     explicit ProceduralSceneRun(Allocator& allocator) noexcept
@@ -136,20 +74,6 @@ struct ProceduralSceneRun {
     TerrainWorldSceneFrame moved;
     TerrainWorldSceneFrame restored;
 };
-
-bool DrawFrames(ProceduralMeshSceneWorld& world, TerrainWorldSceneRenderer& renderer, uint32 count,
-                TerrainWorldSceneFrame& out) noexcept {
-    const render::ViewDesc view = ProceduralSceneView();
-    bool ok = true;
-    for (uint32 step = 0; ok && step < count; ++step) {
-        RenderSceneFrame frame;
-        ok = world.BuildFrame(view, frame).IsOk() && frame.packets.Size() == 1;
-        ok = ok && renderer.Draw(frame.packets[0], view.renderSize, out);
-        world.Commit(ok);
-    }
-
-    return ok;
-}
 
 // 구간 셋(왼쪽, 가운데, 오른쪽 두 반쪽)을 만든다. 반쪽 둘은 UV 1만 다르다.
 Result<void> CreateProceduralSections(ProceduralMeshSceneWorld& world) noexcept {
@@ -233,13 +157,13 @@ bool DrawProceduralScene(const ProceduralMeshSceneInput& input, ProceduralSceneR
     }
 
     bool ok = ready.IsOk() && renderer.Open() &&
-              DrawFrames(world, renderer, ProceduralSceneFirstFrames, run.first);
+              DrawSceneFrames(world, renderer, ProceduralSceneFirstFrames, run.first);
     ok = ok &&
          ArrangeProceduralSections(world, ProceduralSceneNear, ProceduralSceneFar, false).IsOk() &&
-         DrawFrames(world, renderer, 1, run.moved);
+         DrawSceneFrames(world, renderer, 1, run.moved);
     ok = ok &&
          ArrangeProceduralSections(world, ProceduralSceneFar, ProceduralSceneBehind, true).IsOk() &&
-         DrawFrames(world, renderer, 1, run.restored);
+         DrawSceneFrames(world, renderer, 1, run.restored);
     renderer.Close();
     return world.Close().IsOk() && ok;
 }
@@ -292,7 +216,10 @@ void RunProceduralMeshScene(const ProceduralMeshSceneInput& input,
     printf("    scene PM: %llu pixels differ after the changes are undone\n",
            static_cast<unsigned long long>(different));
     check(different == 0, "undoing the changes draws the first picture again");
-    check(WriteProceduralPicture(input.host, run.first), "the procedural mesh picture is written");
+    const TerrainWorldSceneFrame* const pictures[] = {&run.first};
+    check(WriteScenePicture(input.host, "ProceduralMesh",
+                            Span<const TerrainWorldSceneFrame* const>(pictures)),
+          "the procedural mesh picture is written");
 }
 
 } // namespace sandbox

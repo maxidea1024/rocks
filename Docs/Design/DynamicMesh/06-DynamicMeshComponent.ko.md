@@ -15,7 +15,7 @@
 | DM9c(구현) | 두 컴포넌트가 함께 쓰는 충돌 기반(6.5절) |
 | DM9d(구현) | 컴포넌트: 편집, 저장, 경계, 머티리얼, 그리기(6.3–6.4절) |
 | DM9e(구현) | 충돌(6.5절) |
-| DM9f | `DynamicMeshActor`, Sparks 함수, Details 표시, 정점 색 머티리얼, 화면 시험(6.6절) |
+| DM9f(구현) | `DynamicMeshActor`, Sparks 함수, Details 표시, 정점 색 머티리얼, 화면 시험(6.6절) |
 
 ## 6.2 저장 값(DM9a)
 
@@ -162,9 +162,9 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 - Sparks: `ResetMesh`, `ResetMeshToCube`, `IsMeshEmpty`, `MeshTriangleCount`, 6.4·6.5절 설정의 읽기와 쓰기, `HoldCollisionUpdates`, `UpdateCollision`, `ClearSimpleCollision`, `TriangleFromCollisionFace`, `ConfigureMaterials`, `FitMaterialSlots`, `SetOverrideRenderMaterial`, `SetSecondaryRenderMaterial`. `constantColor`는 Sparks의 `Color`로 주고받고 값을 그대로 옮긴다(sRGB 변환이 없다). 함수를 받는 설정(`SetTriangleColors` 등)과 단순 형상 넣기는 C++에만 있다. 메시를 고치는 연산 묶음은 Geometry Script에 해당하고 이 문서의 범위 밖이다(1.1절).
 - `ResetMesh`와 `ResetMeshToCube`는 `DynamicMesh` 모듈의 `EnableStandardLayers`와 `BuildCubeMesh`를 쓴다: UV·법선·머티리얼·묶음 층을 켠 빈 메시, 한 변 100 cm이고 원점이 가운데인 상자(UE `FMinimalBoxMeshGenerator`와 정점·삼각형 차례가 같고 면마다 묶음이 하나다).
 - 레벨 쿠킹(`Commandlet`)과 Strata가 이 모듈의 형식을 등록한다.
-- Details는 설정만 보인다. 메시의 byte는 보이지 않는다.
-- 엔진 머티리얼 `/Engine/Materials/M_VertexColor`(Unlit, 정점 색을 그대로 낸다)를 더하고, 필수 목록(`EngineContent.json5`)에 넣어 쓰는 에셋이 없어도 쿠킹되게 한다. 원본은 `Engine/SourceArt/Materials/M_VertexColor.rmaterial`이다. `colorOverride`가 코드에서 고정 id로 찾기 때문이다.
-- 화면 시험은 장면 PM(4.4절)에 넣는다: 면을 깎은 뒤의 모양, 보조 삼각형, 색 재정의 셋, 뒷면.
+- Details는 설정만 보인다. 메시의 byte는 보이지 않는다. 단순 형상의 목록은 원소마다 `name`을 제목으로 쓴다.
+- 엔진 머티리얼 `/Engine/Materials/M_VertexColor`(Unlit, 정점 색을 그대로 낸다)를 더하고, 필수 목록(`EngineContent.json5`)에 넣어 쓰는 에셋이 없어도 쿠킹되게 한다. 원본은 `Engine/SourceArt/Materials/M_VertexColor.rmaterial`이다. `colorOverride`가 코드에서 고정 id(`Material/EngineMaterialIds.h`의 `EngineVertexColorMaterialId`)로 찾기 때문이다.
+- 화면 시험은 장면 PM(4.4절)의 둘째 부분이다(`Programs/Sandbox/EditorSource/MaterialSceneDynamicMesh.cpp`). 판 셋짜리 메시와 뒷면만 카메라를 보는 판 하나를 놓고, 설정을 하나씩 바꾸며 그린 깊이와 색을 대조한다: 슬롯의 머티리얼, 보조 삼각형의 머티리얼, 숨긴 보조 삼각형, 정점 색, 한 색, 묶음 색, 가운데 판을 깎은 뒤, 양면. 여덟 장면을 왼쪽부터 이어 `DynamicMesh_<장치>.png`로 쓴다.
 
 ## 6.7 시험
 

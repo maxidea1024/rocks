@@ -1,9 +1,9 @@
 // 편집 메시 컴포넌트가 장면에 그려지는 시험이다(Docs/Design/DynamicMesh 6.4·6.7절).
 #include "../../WorldIntegration/Tests/EngineContentTestSupport.h"
 #include "../../WorldIntegration/Tests/RenderSceneTestSupport.h"
-#include "../Private/VertexColorMaterial.h"
 #include "DynamicMeshComponentTestSupport.h"
 
+#include <Material/EngineMaterialIds.h>
 #include <Object/EditObjects.h>
 #include <WorldIntegration/Meshes/SceneMesh.h>
 
@@ -37,7 +37,7 @@ Result<void> Raise(DynamicMesh& mesh) noexcept {
 struct DrawBench {
     bool Begin() noexcept {
         for (const AssetId asset :
-             {MaterialAsset, ToolMaterial, SelectionMaterial, detail::VertexColorMaterialId}) {
+             {MaterialAsset, ToolMaterial, SelectionMaterial, EngineVertexColorMaterialId}) {
             rig.resources.Ensure(asset).state = MaterialRenderState::Ready;
         }
 
@@ -199,8 +199,8 @@ TEST(DynamicMeshComponentDrawing_SettingsRedraw) {
         mesh.SetOverrideRenderMaterial(ToolMaterial);
         mesh.SetColorOverride(DynamicMeshColorMode::Constant);
     }));
-    CHECK(bench.MaterialOf(0) == SceneMaterialRef(detail::VertexColorMaterialId) &&
-          bench.MaterialOf(1) == SceneMaterialRef(detail::VertexColorMaterialId));
+    CHECK(bench.MaterialOf(0) == SceneMaterialRef(EngineVertexColorMaterialId) &&
+          bench.MaterialOf(1) == SceneMaterialRef(EngineVertexColorMaterialId));
     REQUIRE(bench.changes->adds.Size() == 1);
     CHECK(bench.changes->adds[0].desc.sectionMaterials[0] ==
               bench.changes->adds[0].desc.sectionMaterials[1] &&
@@ -425,7 +425,7 @@ TEST(DynamicMeshComponentDrawing_UndoRedraws) {
 // 보인다.
 TEST(DynamicMeshComponentDrawing_VertexColorMaterialIsAlwaysCooked) {
     CHECK(engine_content_test::IsRequiredEngineAsset("/Engine/Materials/M_VertexColor",
-                                                     detail::VertexColorMaterialId));
+                                                     EngineVertexColorMaterialId));
 }
 
 } // namespace dynamic_mesh_component_drawing_tests_file

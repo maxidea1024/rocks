@@ -1,12 +1,12 @@
 // 편집 메시 컴포넌트의 그리기다(Docs/Design/DynamicMesh 6.4절).
 #include "DynamicMeshDrawing.h"
 #include "DynamicMeshLog.h"
-#include "VertexColorMaterial.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <DynamicMeshFramework/DynamicMeshComponent.generated.h>
 #include <DynamicMeshFramework/DynamicMeshComponent.h>
+#include <Material/EngineMaterialIds.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -27,7 +27,7 @@ Color DynamicMeshComponent::WireframeColorForSceneProxy() const noexcept {
 
 SceneMaterialRef DynamicMeshComponent::SectionMaterial(uint32 section) const noexcept {
     if (colorOverride_ != DynamicMeshColorMode::None) {
-        return detail::VertexColorMaterialId;
+        return EngineVertexColorMaterialId;
     }
 
     if (!drawing_ || section >= drawing_->Sections().Size()) {

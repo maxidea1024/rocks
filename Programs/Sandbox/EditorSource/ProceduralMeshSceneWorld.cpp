@@ -3,6 +3,10 @@
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
 #include <Core/Move.h>
+#include <DynamicMeshFramework/DynamicMeshComponent.generated.h>
+#include <DynamicMeshFramework/DynamicMeshComponent.h>
+#include <DynamicMeshFramework/DynamicMeshFrameworkModule.h>
+#include <Material/EngineMaterialIds.h>
 #include <Material/MaterialBase.generated.h>
 #include <Object/SoftObjectRef.h>
 #include <ProceduralMesh/ProceduralMeshComponent.generated.h>
@@ -29,17 +33,19 @@ constexpr uint32 ProceduralSceneMaxSteps = 8;
 constexpr double ProceduralSceneSunPitch = -30.0;
 constexpr double ProceduralSceneSunYaw = 20.0;
 
-constexpr AssetId FlatMaterial{Guid{0x504d464c41540000ull, 1}};
-constexpr AssetId LitMaterial{Guid{0x504d4c4954000000ull, 2}};
-constexpr AssetId AttributeMaterial{Guid{0x504d415454520000ull, 3}};
+// FlatSlot, LitSlot, AttributeSlot 차례다.
+constexpr AssetId SlotMaterials[] = {AssetId{Guid{0x504d464c41540000ull, 1}},
+                                     AssetId{Guid{0x504d4c4954000000ull, 2}},
+                                     AssetId{Guid{0x504d415454520000ull, 3}}};
 
 } // namespace
 
 ProceduralMeshSceneWorld::ProceduralMeshSceneWorld(const ProceduralMeshSceneInput& input) noexcept
     : input_(input), types_(*input.host.allocator), modules_(types_, *input.host.allocator),
-      materials_{{FlatMaterial, input.flat},
-                 {LitMaterial, input.lit},
-                 {AttributeMaterial, input.attributes}},
+      materials_{{SlotMaterials[FlatSlot], input.flat},
+                 {SlotMaterials[LitSlot], input.lit},
+                 {SlotMaterials[AttributeSlot], input.attributes},
+                 {EngineVertexColorMaterialId, input.vertexColor}},
       resources_(input.host.defaultMaterial, Span<const TerrainWorldSceneMaterial>(materials_)),
       arena_(*input.host.allocator) {
 }
@@ -50,6 +56,10 @@ ProceduralMeshSceneWorld::~ProceduralMeshSceneWorld() noexcept {
 
 Result<void> ProceduralMeshSceneWorld::Open() noexcept {
     if (auto registered = RegisterProceduralMeshTypes(modules_); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterDynamicMeshFrameworkTypes(modules_); !registered) {
         return registered;
     }
 
@@ -96,13 +106,12 @@ Result<void> ProceduralMeshSceneWorld::Open() noexcept {
         return lit;
     }
 
-    const AssetId sections[] = {FlatMaterial, LitMaterial, AttributeMaterial};
-    auto main = AddMesh(Span<const AssetId>(sections));
+    auto main = AddMesh<ProceduralMeshComponent>(Span<const AssetId>(SlotMaterials));
     if (!main) {
         return Result<void>::Failure(main.Error());
     }
 
-    auto visitor = AddMesh(Span<const AssetId>(sections, 1));
+    auto visitor = AddMesh<ProceduralMeshComponent>(Span<const AssetId>(SlotMaterials, 1));
     if (!visitor) {
         return Result<void>::Failure(visitor.Error());
     }
@@ -143,19 +152,28 @@ Result<void> ProceduralMeshSceneWorld::AddSun() noexcept {
     return world_->FinishSpawning(sun.Value());
 }
 
+Result<ObjectHandle> ProceduralMeshSceneWorld::AddDynamicMesh() noexcept {
+    return AddMesh<DynamicMeshComponent>(Span<const AssetId>(SlotMaterials));
+}
+
+AssetId ProceduralMeshSceneWorld::MaterialOf(uint32 slot) noexcept {
+    return SlotMaterials[slot];
+}
+
+template <typename Component>
 Result<ObjectHandle> ProceduralMeshSceneWorld::AddMesh(Span<const AssetId> materials) noexcept {
     auto actor = world_->SpawnActor<Actor>();
     if (!actor) {
         return actor;
     }
 
-    auto added = world_->AddComponent<ProceduralMeshComponent>(actor.Value());
+    auto added = world_->AddComponent<Component>(actor.Value());
     if (!added) {
         return added;
     }
 
-    auto set = world_->With<ProceduralMeshComponent>(
-        added.Value(), [&](ProceduralMeshComponent& mesh) noexcept -> Result<void> {
+    auto set =
+        world_->With<Component>(added.Value(), [&](Component& mesh) noexcept -> Result<void> {
             for (usize slot = 0; slot < materials.Size(); ++slot) {
                 SoftObjectRef<MaterialBase> material(*input_.host.allocator);
                 material.asset = materials[slot];

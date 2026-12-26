@@ -42,8 +42,8 @@ using static Rocks.Build.PackageText;
 // The source loads the cook modules, which read EditorOnly data, so only the SandboxSource module (the same sources, built by the Program target
 // SandboxSource with editor data — STD217) has it; the Game target Sandbox has no editor data and rejects the option.
 // Terrain and TerrainTools: the renderer self-test scene TW creates a terrain in an editor World and draws it (Docs/Design/Terrain section 3.10.4);
-// creating and merging a terrain needs editor data, so only SandboxSource has it. ProceduralMesh: scene PM draws ProceduralMeshComponent through
-// the same frame (Docs/Design/DynamicMesh section 4.4).
+// creating and merging a terrain needs editor data, so only SandboxSource has it. ProceduralMesh, DynamicMesh and DynamicMeshFramework: scene PM
+// draws ProceduralMeshComponent and DynamicMeshComponent through the same frame (Docs/Design/DynamicMesh sections 4.4 and 6.6).
 public sealed class SandboxProgram : ModuleRules
 {
     public override NativeModuleInput Configure(BuildContext context)
@@ -120,7 +120,7 @@ public sealed class SandboxProgram : ModuleRules
                 .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>()),
                 .. (polyteBuild ? ["PolyteBuild"] : Array.Empty<string>()),
                 .. (toolFonts ? ["ToolFontSet", "TextLayout", "TextLayoutBackend"] : Array.Empty<string>()),
-                .. (editorSource ? ["ContentHashing", "EditorAssetSourceHost", "Material", "ProceduralMesh", "Terrain", "TerrainTools", "World"] : Array.Empty<string>())]
+                .. (editorSource ? ["ContentHashing", "DynamicMesh", "DynamicMeshFramework", "EditorAssetSourceHost", "Material", "ProceduralMesh", "Terrain", "TerrainTools", "World"] : Array.Empty<string>())]
         };
     }
 }

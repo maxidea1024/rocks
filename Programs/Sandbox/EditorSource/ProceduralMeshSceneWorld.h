@@ -17,7 +17,13 @@
 
 namespace sandbox {
 
-// 장면 PM의 World와 장면 연결이다. 해 하나와, 원점에 놓은 절차 메시 컴포넌트 둘이 있다.
+// 장면이 만드는 메시의 머티리얼 슬롯이다.
+inline constexpr rocks::uint32 FlatSlot = 0;
+inline constexpr rocks::uint32 LitSlot = 1;
+inline constexpr rocks::uint32 AttributeSlot = 2;
+
+// 장면 PM의 World와 장면 연결이다. 해 하나와, 원점에 놓은 빈 절차 메시 컴포넌트 둘이 있다. 편집
+// 메시는 AddDynamicMesh로 더한다.
 //
 // 사용 예:
 //   ProceduralMeshSceneWorld world(input);
@@ -39,6 +45,17 @@ public:
     // 구간 셋을 담을 컴포넌트다(구간 0–2에 입력의 머티리얼 셋을 넣어 두었다).
     rocks::ObjectHandle Main() const noexcept {
         return main_;
+    }
+
+    // 원점에 놓인 빈 DynamicMeshComponent를 더한다. 슬롯은 Main()과 같다. Open 뒤에 부른다.
+    rocks::Result<rocks::ObjectHandle> AddDynamicMesh() noexcept;
+
+    // slot(위 상수)에 넣은 머티리얼이다.
+    static rocks::AssetId MaterialOf(rocks::uint32 slot) noexcept;
+
+    // Open 뒤 Close 전에만 부른다.
+    rocks::World& GetWorld() noexcept {
+        return *world_;
     }
 
     // 화면 밖에서 들어올 컴포넌트다(구간 0이 flat 머티리얼이다).
@@ -64,14 +81,15 @@ private:
                                      rocks::Span<rocks::render::ViewDesc> out) noexcept;
 
     rocks::Result<void> AddSun() noexcept;
-    // 컴포넌트를 더하고 구간 0부터 materials를 넣는다.
+    // 컴포넌트를 더하고 앞에서부터 materials를 슬롯에 넣는다.
+    template <typename Component>
     rocks::Result<rocks::ObjectHandle>
     AddMesh(rocks::Span<const rocks::AssetId> materials) noexcept;
 
     const ProceduralMeshSceneInput& input_;
     rocks::TypeRegistry types_;
     rocks::ModuleRegistration modules_;
-    TerrainWorldSceneMaterial materials_[3];
+    TerrainWorldSceneMaterial materials_[4];
     TerrainWorldSceneResources resources_;
     rocks::FrameArena arena_;
     rocks::UniquePtr<rocks::RenderSceneConnection> connection_;

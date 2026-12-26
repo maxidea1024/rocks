@@ -19,6 +19,8 @@ struct ProceduralMeshSceneInput {
     rocks::render::RenderMaterialDesc lit;
     // 구간 2의 머티리얼이다(M_PolyteAttributes — UV 1의 y가 metallic이다).
     rocks::render::RenderMaterialDesc attributes;
+    // 편집 메시가 색을 보일 때 쓰는 엔진 머티리얼이다(M_VertexColor).
+    rocks::render::RenderMaterialDesc vertexColor;
 };
 
 // 세 단계를 그려 깊이와 색을 대조하고 첫 단계를 ProceduralMesh_<장치>.png로 쓴다: (a) 구간 셋이

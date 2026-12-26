@@ -61,9 +61,9 @@ UE도 플러그인 하나로 나눴다. 쓰지 않는 게임은 이 모듈을 �
 | DM6 | 비동기 충돌(`useAsyncCooking`): DM6a 물리 형상 미리 만들기, DM6b 컴포넌트와 World 하위 시스템 | DM3 | 구현(빌드 전) |
 | DM7 | 편집기 모듈 `EditorProceduralMesh`: DM7a 정적 메시로 값 옮기기, DM7b Details 단추와 경로 대화 상자(4.7절) | DM5 | 구현(빌드 전) |
 | DM8 | 편집할 수 있는 메시(UE `FDynamicMesh3`): DM8a 저장과 기본 연산, DM8b 모서리 연산, DM8c 속성, DM8d1 법선·접선, DM8d2 변환, DM8e 변경 기록(5.1절) | — | DM8a–DM8e 구현(빌드 전) |
-| DM9 | `DynamicMeshComponent`: DM9a 저장 byte, DM9b 그릴 정점, DM9c 공통 충돌 기반, DM9d 컴포넌트, DM9e 충돌, DM9f Actor·스크립트·편집기([6장](06-DynamicMeshComponent.ko.md)) | DM4, DM8 | 설계 |
+| DM9 | `DynamicMeshComponent`: DM9a 저장 byte, DM9b 그릴 정점, DM9c 공통 충돌 기반, DM9d 컴포넌트, DM9e 충돌, DM9f Actor·스크립트·편집기([6장](06-DynamicMeshComponent.ko.md)) | DM4, DM8 | 구현(빌드 전) |
 
-DM5·DM6은 DM4를 기다리지 않는다. 컴포넌트 도입 목록의 CM20은 DM9까지 끝난 뒤에 구현으로 적는다.
+DM5·DM6은 DM4를 기다리지 않는다. 컴포넌트 도입 목록의 CM20은 DM9까지 빌드하고 시험한 뒤에 구현으로 적는다.
 
 ## 1.5 결정
 
