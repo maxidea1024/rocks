@@ -156,6 +156,19 @@ public:
     // 머티리얼을 읽지 못함(앞 결과는 비운다).
     Result<MaterialDiagnosisChange> UpdateShaderErrors() noexcept;
 
+    // 같은 조건으로 다른 에셋을 볼 때 쓰는 것이다.
+    const MaterialCookCatalog& Catalog() const noexcept {
+        return sources_.catalog;
+    }
+
+    const material::MaterialTranslationTarget& Target() const noexcept {
+        return sources_.target;
+    }
+
+    AppliedAssetReader* Applied() const noexcept {
+        return sources_.applied;
+    }
+
     // 오류가 먼저, 경고가 나중이다. 그 안에서는 번역기가 낸 순서다. Info는 없다.
     const nodegraph::GraphDiagnosticList& Diagnostics() const noexcept {
         return found_.diagnostics;

@@ -47,6 +47,19 @@ constexpr TextLiteral SaveFunctionInstanceWithErrorsText =
     Loc("MaterialEditor.Apply.SaveFunctionInstanceWithErrors",
         "This material function instance has errors. Materials that use it may not render "
         "correctly.\n\n{Errors}\n\nSave it anyway?");
+constexpr TextLiteral ApplyWithInstanceErrorsText =
+    Loc("MaterialEditor.Apply.WithInstanceErrors",
+        "Some instances of this material have errors and may not render "
+        "correctly.\n\n{Errors}\n\nApply the changes anyway?");
+constexpr TextLiteral SaveWithInstanceErrorsText =
+    Loc("MaterialEditor.Apply.SaveWithInstanceErrors",
+        "Some instances of this material have errors and may not render "
+        "correctly.\n\n{Errors}\n\nSave it anyway?");
+constexpr TextLiteral ApplyUncheckedInstancesText =
+    Loc("MaterialEditor.Apply.UncheckedInstances",
+        "{Errors}\n{Count, plural, one {# more instance was not checked.} other {# more instances "
+        "were not checked.}}",
+        {.note = "Errors is the list of the errors found, one on each line."});
 constexpr TextLiteral ApplyMoreErrorsText =
     Loc("MaterialEditor.Apply.MoreErrors",
         "{Errors}\n{Count, plural, one {# more error} other {# more errors}}",
@@ -92,11 +105,11 @@ const ApplySubjectTexts& TextsOf(MaterialApplySubject subject) noexcept {
     return MaterialTexts;
 }
 
-// 오류 목록이다. 다 보이지 못하면 나머지 수를 더한다.
-Text ErrorListText(const MaterialApplyErrors& errors, Allocator& allocator) noexcept {
+// 오류 count개 가운데 앞의 줄들이다. 다 보이지 못하면 나머지 수를 더한다.
+Text ErrorLinesText(Span<const String> lines, usize count, Allocator& allocator) noexcept {
     String joined(allocator);
     usize shown = 0;
-    for (const String& line : errors.lines) {
+    for (const String& line : lines) {
         const bool added = (shown == 0 || joined.TryAppend("\n")) && joined.TryAppend(line.View());
         if (!added) {
             break;
@@ -107,13 +120,30 @@ Text ErrorListText(const MaterialApplyErrors& errors, Allocator& allocator) noex
 
     // 빈 값은 Text 인자가 될 수 없다.
     Text list = joined.IsEmpty() ? Text(Invariant("-")) : Text::FromValue(joined.View());
-    if (shown == errors.count) {
+    if (shown == count) {
         return list;
     }
 
-    return Text::Format(
-        ApplyMoreErrorsText,
-        {{"Errors", Move(list)}, {"Count", static_cast<uint64>(errors.count - shown)}});
+    return Text::Format(ApplyMoreErrorsText,
+                        {{"Errors", Move(list)}, {"Count", static_cast<uint64>(count - shown)}});
+}
+
+// 머티리얼의 오류가 먼저이고 인스턴스의 오류가 뒤다. 보지 못한 인스턴스가 있으면 그 수를 더한다.
+Text ErrorListText(const MaterialApplyErrors& errors, Allocator& allocator) noexcept {
+    const Text instances =
+        ErrorLinesText(errors.instanceLines.View(), errors.instanceCount, allocator);
+    Text list = errors.count == 0 ? instances.Clone()
+                                  : ErrorLinesText(errors.lines.View(), errors.count, allocator);
+    if (errors.count != 0 && errors.instanceCount != 0) {
+        list = Text::Format(Invariant("{Errors}\n{Instances}"),
+                            {{"Errors", Move(list)}, {"Instances", instances.Clone()}});
+    }
+
+    return errors.uncheckedInstances == 0
+               ? Move(list)
+               : Text::Format(ApplyUncheckedInstancesText,
+                              {{"Errors", Move(list)},
+                               {"Count", static_cast<uint64>(errors.uncheckedInstances)}});
 }
 
 } // namespace
@@ -367,14 +397,21 @@ Result<void> MaterialApplyFlow::CheckErrors() noexcept {
         }
     }
 
-    MaterialApplyErrors errors(allocator_);
-    const bool read = readErrors_.IsBound() && readErrors_.Execute(errors).IsOk();
-    if (!read || errors.count == 0) {
+    // 물을 것이 없으면 인스턴스까지 번역해 보지 않는다.
+    if (!isEngineFallback_ && preferences_->SkipsErrorQuestion()) {
         Continue(true);
         return Result<void>::Success();
     }
 
-    if (isEngineFallback_) {
+    MaterialApplyErrors errors(allocator_);
+    const bool read = readErrors_.IsBound() && readErrors_.Execute(errors).IsOk();
+    if (!read || (errors.count == 0 && errors.instanceCount == 0)) {
+        Continue(true);
+        return Result<void>::Success();
+    }
+
+    // 인스턴스의 오류는 엔진이 대신 그리는 머티리얼을 망가뜨리지 않는다.
+    if (isEngineFallback_ && errors.count != 0) {
         return Ask(MaterialApplyQuestionKind::Refused,
                    Text::Format(ApplyDefaultMaterialText,
                                 {{"Errors", ErrorListText(errors, allocator_)}}));
@@ -386,7 +423,11 @@ Result<void> MaterialApplyFlow::CheckErrors() noexcept {
     }
 
     const ApplySubjectTexts& texts = TextsOf(subject_);
-    const Text question(purpose_ == Purpose::Save ? texts.saveWithErrors : texts.applyWithErrors);
+    const bool isSaving = purpose_ == Purpose::Save;
+    const Text question =
+        errors.count != 0
+            ? Text(isSaving ? texts.saveWithErrors : texts.applyWithErrors)
+            : Text(isSaving ? SaveWithInstanceErrorsText : ApplyWithInstanceErrorsText);
     return Ask(MaterialApplyQuestionKind::ApplyWithErrors,
                Text::Format(question, {{"Errors", ErrorListText(errors, allocator_)}}));
 }

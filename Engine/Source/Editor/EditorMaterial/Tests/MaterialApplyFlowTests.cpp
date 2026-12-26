@@ -88,6 +88,17 @@ struct FlowBench {
             return Result<void>::Failure(readError);
         }
 
+        ++reads;
+        out.instanceCount = instanceErrorCount;
+        out.uncheckedInstances = uncheckedInstances;
+        if (instanceErrorCount != 0) {
+            String line(scene.rig.env.allocator);
+            if (!line.TryAssign("MI_Hero: Multiply: Missing input B") ||
+                !out.instanceLines.TryPushBack(Move(line))) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
         out.count = errorCount;
         for (usize at = 0; at < errorCount && at < editor::MaterialApplyErrorLines; ++at) {
             String line(scene.rig.env.allocator);
@@ -141,7 +152,10 @@ struct FlowBench {
     int32 saved = 0;
     int32 questions = 0;
     int32 replies = 0;
+    int32 reads = 0;
     usize errorCount = 0;
+    usize instanceErrorCount = 0;
+    usize uncheckedInstances = 0;
     ErrorCode readError = ErrorCode::None;
     ErrorCode refusalError = ErrorCode::None;
     bool isRefused = false;
@@ -205,6 +219,47 @@ TEST(MaterialApplyFlow_AsksAboutErrors) {
     REQUIRE(bench.scene.SetLevel(bench.saved + 4));
     bench.flow->Apply();
     CHECK(bench.questions == 3 && !bench.flow->HasUnapplied());
+}
+
+// 파생 인스턴스에만 오류가 있어도 묻는다. 보지 못한 수도 적는다. 머티리얼에도 오류가 있으면 함께
+// 보인다. 다시 묻지 않기로 하면 읽지도 않는다.
+TEST(MaterialApplyFlow_AsksAboutInstanceErrors) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    bench.instanceErrorCount = 2;
+    bench.uncheckedInstances = 3;
+    bench.flow->Apply();
+    CHECK(bench.Asks(MaterialApplyQuestionKind::ApplyWithErrors, "Some instances of this"));
+    CHECK(bench.lastMessage.View().Contains("MI_Hero: Multiply: Missing input B\n1 more error\n"
+                                            "3 more instances were not checked."));
+    REQUIRE(bench.Answer(ui::AppReturnType::Cancel));
+
+    bench.errorCount = 1;
+    bench.instanceErrorCount = 1;
+    bench.uncheckedInstances = 1;
+    REQUIRE(bench.flow->AskBeforeSave(bench.Reply()));
+    CHECK(bench.Asks(MaterialApplyQuestionKind::ApplyWithErrors, "This material has errors"));
+    CHECK(bench.lastMessage.View().Contains(
+        "Multiply: Missing input A\nMI_Hero: Multiply: Missing input B\n"
+        "1 more instance was not checked."));
+    REQUIRE(bench.Answer(ui::AppReturnType::YesAll));
+    const int32 reads = bench.reads;
+    bench.flow->Apply();
+    CHECK(bench.questions == 2 && bench.reads == reads && !bench.flow->HasUnapplied());
+}
+
+// 인스턴스의 오류만으로는 엔진이 대신 그리는 머티리얼을 막지 않는다. 묻기만 한다.
+TEST(MaterialApplyFlow_AsksAboutInstancesOfTheFallbackMaterial) {
+    FlowBench bench;
+    REQUIRE(bench.Prepare());
+    REQUIRE(bench.Restart(true, true));
+    REQUIRE(bench.scene.SetLevel(bench.saved + 1));
+    bench.instanceErrorCount = 1;
+    bench.flow->Apply();
+    CHECK(bench.Asks(MaterialApplyQuestionKind::ApplyWithErrors, "Some instances of this"));
+    REQUIRE(bench.Answer(ui::AppReturnType::Yes));
+    CHECK(!bench.flow->HasUnapplied());
 }
 
 // 사본에 쓰지 못한 노드는 보이지 않고 까닭을 알린다. 멈추기는 늘 된다.

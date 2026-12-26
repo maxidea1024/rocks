@@ -23,12 +23,18 @@ class ShellAppliedEdits;
 
 // 적용하기 전에 보일 머티리얼의 오류다.
 struct MaterialApplyErrors {
-    explicit MaterialApplyErrors(Allocator& allocator) noexcept : lines(allocator) {
+    explicit MaterialApplyErrors(Allocator& allocator) noexcept
+        : lines(allocator), instanceLines(allocator) {
     }
 
     usize count = 0;
     // 앞의 몇 개다(MaterialApplyErrorLines까지).
     Array<String> lines;
+    // 셰이더를 따로 갖는 파생 인스턴스에만 있는 오류다(MED117). 줄은 따로 센 앞의 몇 개다.
+    usize instanceCount = 0;
+    Array<String> instanceLines;
+    // 상한을 넘어 보지 못한 인스턴스 수다.
+    usize uncheckedInstances = 0;
 };
 
 // 적용하는 에셋이다. 함수와 함수 인스턴스는 그대로 그릴 수 없어, 미리보기 에셋이 없으면 보일 것이
@@ -83,7 +89,8 @@ public:
         SharedPtr<ui::TextShaper> shaper{};
         // 물음 창을 띄울 창의 요소다.
         WeakPtr<ui::Element> anchor{};
-        // 그래프를 지금 진단하고 오류를 준다. 실패하면 물음 없이 적용한다(까닭은 부르는 쪽이
+        // 그래프를 지금 진단하고 파생 인스턴스의 오류와 함께 준다. 다시 묻지 않기로 했으면 부르지
+        // 않는다. 실패하면 물음 없이 적용한다(까닭은 부르는 쪽이
         // 남긴다).
         ReadErrors readErrors{};
         // 적용하거나 저장할 수 없는 그래프면 그 까닭이다(함수가 자기를 다시 부른다). 오류보다 먼저

@@ -5,6 +5,7 @@
 #include "MaterialEditorWindow.h"
 
 #include "Apply/MaterialApplyFlow.h"
+#include "Apply/MaterialInstanceApplyErrors.h"
 #include "EditorMaterialLog.h"
 #include "Functions/MaterialFunctionPreviewWriter.h"
 #include "MaterialDiagnosis.h"
@@ -123,6 +124,28 @@ Result<void> MaterialEditorWindow::ReadApplyErrors(MaterialApplyErrors& out) noe
         if (!written) {
             return written;
         }
+    }
+
+    // 함수는 인스턴스가 아니라 쓰는 머티리얼이 셰이더를 만든다(UE도 묻지 않는다).
+    if (IsFunctionWindow()) {
+        return Result<void>::Success();
+    }
+
+    const auto instances = ReadMaterialInstanceApplyErrors(allocator_,
+                                                           {.packages = assets_->Packages(),
+                                                            .index = assets_->Service().Index(),
+                                                            .catalog = diagnosis_->Catalog(),
+                                                            .asset = asset_,
+                                                            .material = material_,
+                                                            .target = diagnosis_->Target(),
+                                                            .titles = titles_.Get(),
+                                                            .applied = diagnosis_->Applied()},
+                                                           diagnosis_->Diagnostics(), out);
+    if (!instances) {
+        // 머티리얼 자신의 오류는 그대로 묻는다.
+        Log::Error(LogEditorMaterial,
+                   "The instances of the material could not be checked before applying ({Error})",
+                   ErrorCodeName(instances.Error()));
     }
 
     return Result<void>::Success();
