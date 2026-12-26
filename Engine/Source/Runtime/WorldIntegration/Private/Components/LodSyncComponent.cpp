@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
 #include <World/Component.generated.h>
@@ -70,7 +71,7 @@ Result<void> LodSyncComponent::SetNumLods(int32 count) noexcept {
         return LodSyncInvalid();
     }
 
-    numLods_ = count;
+    ChangeFieldNow(EditEffect::Rebuild, &LodSyncComponent::AssignNumLods, count);
     return RefreshSyncComponents();
 }
 
@@ -79,8 +80,7 @@ Result<void> LodSyncComponent::SetForcedLod(int32 lod) noexcept {
         return LodSyncInvalid();
     }
 
-    forcedLod_ = lod;
-    return Result<void>::Success();
+    return AssignForcedLod(lod);
 }
 
 Result<void> LodSyncComponent::SetMinLod(int32 lod) noexcept {
@@ -88,8 +88,7 @@ Result<void> LodSyncComponent::SetMinLod(int32 lod) noexcept {
         return LodSyncInvalid();
     }
 
-    minLod_ = lod;
-    return Result<void>::Success();
+    return AssignMinLod(lod);
 }
 
 Result<void> LodSyncComponent::SetComponentsToSync(Span<const LodSyncTarget> targets) noexcept {
@@ -107,8 +106,18 @@ Result<void> LodSyncComponent::SetComponentsToSync(Span<const LodSyncTarget> tar
         (void)copy.TryPushBack(Move(value));
     }
 
-    componentsToSync_ = Move(copy);
-    return RefreshSyncComponents();
+    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    auto assigned = AssignComponentsToSync(copy);
+    if (!held) {
+        ReleaseEditEffect(EditEffect::Rebuild);
+    }
+
+    auto refreshed = RefreshSyncComponents();
+    if (!assigned) {
+        return assigned;
+    }
+
+    return refreshed;
 }
 
 Result<void> LodSyncComponent::SetCustomLodMapping(Span<const LodSyncMapping> mappings) noexcept {
@@ -134,8 +143,18 @@ Result<void> LodSyncComponent::SetCustomLodMapping(Span<const LodSyncMapping> ma
         (void)copy.TryPushBack(Move(value));
     }
 
-    customLodMapping_ = Move(copy);
-    return RefreshSyncComponents();
+    const bool held = HoldEditEffect(EditEffect::Rebuild);
+    auto assigned = AssignCustomLodMapping(copy);
+    if (!held) {
+        ReleaseEditEffect(EditEffect::Rebuild);
+    }
+
+    auto refreshed = RefreshSyncComponents();
+    if (!assigned) {
+        return assigned;
+    }
+
+    return refreshed;
 }
 
 // --- 등록(UE OnRegister·OnUnregister·InitializeSyncComponents :22–151) ---
@@ -361,7 +380,8 @@ int32 LodSyncComponent::FindMapping(ObjectHandle component) const noexcept {
 
 // UE GetCustomMappingLOD(:342–351): 범위 밖이면 그대로.
 int32 LodSyncComponent::CustomMappingLod(int32 mapping, int32 lod) const noexcept {
-    if (mapping < 0 || lod < 0) {
+    // 대응은 실행 중에 편집한 뒤 대상을 다시 찾기 전까지 짧을 수 있다.
+    if (mapping < 0 || lod < 0 || static_cast<usize>(mapping) >= customLodMapping_.Size()) {
         return lod;
     }
 
@@ -532,5 +552,75 @@ Result<String> LodSyncComponent::LodSyncDebugText() const noexcept {
 
     return text.TryToString(allocator);
 }
+
+void LodSyncComponent::OnSyncFieldAssigned() noexcept {
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void LodSyncComponent::ApplyEditEffects(uint16 effects) noexcept {
+    Component::ApplyEditEffects(effects);
+    if ((effects & EditEffectBit(EditEffect::Rebuild)) == 0) {
+        return;
+    }
+
+    if (auto refreshed = RefreshSyncComponents(); !refreshed) {
+        Log::Warning(LogLodSync, "LOD sync #{Slot} could not find its edited targets ({Error})",
+                     Handle().slot, ErrorCodeName(refreshed.Error()));
+    }
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> LodSyncComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<LodSyncComponent>;
+    if (field == Type::NotifyId<&LodSyncComponent::numLods_>()) {
+        return AssignNumLods(math::Max(numLods_, LodCountFromDrivers));
+    }
+
+    if (field == Type::NotifyId<&LodSyncComponent::forcedLod_>()) {
+        return AssignForcedLod(math::Max(forcedLod_, AutomaticLod));
+    }
+
+    if (field == Type::NotifyId<&LodSyncComponent::minLod_>()) {
+        return AssignMinLod(math::Max(minLod_, 0));
+    }
+
+    if (field == Type::NotifyId<&LodSyncComponent::customLodMapping_>()) {
+        return ClampCustomLods();
+    }
+
+    return Component::SettleEditedField(field);
+}
+
+Result<void> LodSyncComponent::ClampCustomLods() noexcept {
+    bool negative = false;
+    for (const LodSyncMapping& mapping : customLodMapping_) {
+        for (const int32 lod : mapping.mapping) {
+            negative = negative || lod < 0;
+        }
+    }
+
+    if (!negative) {
+        return Result<void>::Success();
+    }
+
+    Array<LodSyncMapping> clamped(customLodMapping_.GetAllocator());
+    for (const LodSyncMapping& mapping : customLodMapping_) {
+        LodSyncMapping value(customLodMapping_.GetAllocator());
+        if (auto copied = value.TryCopyFrom(mapping); !copied) {
+            return copied;
+        }
+
+        for (int32& lod : value.mapping) {
+            lod = math::Max(lod, 0);
+        }
+
+        if (auto pushed = clamped.TryPushBack(Move(value)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return AssignCustomLodMapping(clamped);
+}
+#endif
 
 } // namespace rocks

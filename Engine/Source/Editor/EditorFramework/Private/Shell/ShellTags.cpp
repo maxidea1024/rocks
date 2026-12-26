@@ -42,14 +42,15 @@ ShellTags::~ShellTags() noexcept {
     }
 }
 
-Result<void> ShellTags::Start(const ProjectLayout& layout) noexcept {
+Result<void> ShellTags::Start(const ProjectLayout& layout,
+                              const ProjectPluginSet& plugins) noexcept {
     if (started_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
     started_ = true;
     bool causeLogged = false;
-    auto built = Build(layout, causeLogged);
+    auto built = Build(layout, plugins, causeLogged);
     if (!built) {
         failure_ = built.Error();
         // 원천 오류·결합 실패는 Build가 원인을 남겼다. 그 밖의 실패(경로·할당)는 여기서 남긴다.
@@ -64,10 +65,11 @@ Result<void> ShellTags::Start(const ProjectLayout& layout) noexcept {
     return built;
 }
 
-Result<void> ShellTags::Build(const ProjectLayout& layout, bool& causeLogged) noexcept {
+Result<void> ShellTags::Build(const ProjectLayout& layout, const ProjectPluginSet& plugins,
+                              bool& causeLogged) noexcept {
     Array<String> configs(allocator_);
     if (auto collected = CollectSparksConfigDirectories(allocator_, layout.EngineDirectory(),
-                                                        layout.ConfigDirectory(), configs);
+                                                        layout.ConfigDirectory(), plugins, configs);
         !collected) {
         return collected;
     }

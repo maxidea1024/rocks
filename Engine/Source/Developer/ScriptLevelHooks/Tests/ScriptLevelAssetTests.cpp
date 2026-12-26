@@ -2,6 +2,7 @@
 
 #include <AssetTestFixtures/ScriptSoftAssets.generated.h>
 #include <AssetTestFixtures/ScriptSoftAssets.h>
+#include <Projects/ProjectPluginSet.h>
 #include <ScriptLevelHooks/ScriptAssetIndexLookup.h>
 
 // 에셋 값을 가진 Sparks Actor 레벨의 끝단 시험이다(Docs/Design/ScriptRuntime/51-EditAssets.ko.md
@@ -100,8 +101,8 @@ bool CookSparksLevel(PackageScene& scene, const PackageProgram& program,
     PackageCook cook(scene.types.env);
     ScriptCookScripts scripts(scene.types.env.allocator);
     if (!cook.ready ||
-        !scripts.Start(program.ListPath(), scene.root.Root(), StringView(), scene.project.index,
-                       scene.types.env.types, nullptr) ||
+        !scripts.Start(program.ListPath(), scene.root.Root(), StringView(), ProjectPluginSet(),
+                       scene.project.index, scene.types.env.types, nullptr) ||
         scripts.Host() == nullptr) {
         return FailWith("cook", "scripts");
     }

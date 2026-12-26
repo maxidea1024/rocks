@@ -1,8 +1,9 @@
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
-#include <Core/Math/VectorUtility.h>
 #include <Gameplay/Components/FloatingPawnMovement.generated.h>
 #include <Gameplay/Components/FloatingPawnMovement.h>
+#include <Gameplay/Components/FloatingVelocity.h>
 #include <Gameplay/Components/PawnMovementComponent.generated.h>
 #include <Gameplay/Components/PawnMovementComponent.h>
 #include <Gameplay/Components/SpectatorPawnMovement.generated.h>
@@ -310,8 +311,7 @@ Result<void> FloatingPawnMovement::SetMaxSpeed(double speed) noexcept {
         return InvalidMovementValue();
     }
 
-    maxSpeed_ = speed;
-    return Result<void>::Success();
+    return AssignMaxSpeed(speed);
 }
 
 Result<void> FloatingPawnMovement::SetAcceleration(double acceleration) noexcept {
@@ -319,8 +319,7 @@ Result<void> FloatingPawnMovement::SetAcceleration(double acceleration) noexcept
         return InvalidMovementValue();
     }
 
-    acceleration_ = acceleration;
-    return Result<void>::Success();
+    return AssignAcceleration(acceleration);
 }
 
 Result<void> FloatingPawnMovement::SetDeceleration(double deceleration) noexcept {
@@ -328,8 +327,7 @@ Result<void> FloatingPawnMovement::SetDeceleration(double deceleration) noexcept
         return InvalidMovementValue();
     }
 
-    deceleration_ = deceleration;
-    return Result<void>::Success();
+    return AssignDeceleration(deceleration);
 }
 
 Result<void> FloatingPawnMovement::SetTurningBoost(double boost) noexcept {
@@ -337,8 +335,7 @@ Result<void> FloatingPawnMovement::SetTurningBoost(double boost) noexcept {
         return InvalidMovementValue();
     }
 
-    turningBoost_ = boost;
-    return Result<void>::Success();
+    return AssignTurningBoost(boost);
 }
 
 Result<bool> FloatingPawnMovement::ResolvePenetration(const Vec3d& adjustment, const HitResult& hit,
@@ -422,36 +419,12 @@ void FloatingPawnMovement::TickFloating(const TickContext& context, double delta
 }
 
 void FloatingPawnMovement::ApplyControlInputToVelocity(double deltaSeconds) noexcept {
-    // UE ApplyControlInputToVelocity(:103–145).
-    const Vec3d controlAcceleration = math::ClampedToMaxSize(PendingInputVector(), 1.0);
-    const double analog =
-        controlAcceleration.LengthSquared() > 0.0 ? controlAcceleration.Length() : 0.0;
-    const double maxPawnSpeed = MaxSpeed() * analog;
-    const bool exceeding = IsExceedingMaxSpeed(maxPawnSpeed);
-    if (analog > 0.0 && !exceeding) {
-        // 속도 크기를 늘리지 않고 방향을 acceleration보다 빨리 돌린다.
-        if (velocity_.LengthSquared() > 0.0) {
-            const double timeScale = math::Clamp(deltaSeconds * turningBoost_, 0.0, 1.0);
-            velocity_ =
-                velocity_ + (controlAcceleration * velocity_.Length() - velocity_) * timeScale;
-        }
-    } else if (velocity_.LengthSquared() > 0.0) {
-        // 감속으로 속도 크기를 줄인다.
-        const Vec3d oldVelocity = velocity_;
-        const double speed =
-            math::Max(velocity_.Length() - math::Abs(deceleration_) * deltaSeconds, 0.0);
-        velocity_ = component_checks::SafeNormal(velocity_) * speed;
-        // 최대 속도를 넘던 중이면 제동이 최대 속도 아래로 내리지 않는다.
-        if (exceeding && velocity_.LengthSquared() < maxPawnSpeed * maxPawnSpeed) {
-            velocity_ = component_checks::SafeNormal(oldVelocity) * maxPawnSpeed;
-        }
-    }
-
-    // 가속을 더하고 속도 크기를 자른다.
-    const double newMaxSpeed =
-        IsExceedingMaxSpeed(maxPawnSpeed) ? velocity_.Length() : maxPawnSpeed;
-    velocity_ = velocity_ + controlAcceleration * (math::Abs(acceleration_) * deltaSeconds);
-    velocity_ = math::ClampedToMaxSize(velocity_, newMaxSpeed);
+    FloatingVelocityLimits limits;
+    limits.maxSpeed = MaxSpeed();
+    limits.acceleration = acceleration_;
+    limits.deceleration = deceleration_;
+    limits.turningBoost = turningBoost_;
+    velocity_ = StepFloatingVelocity(velocity_, PendingInputVector(), limits, deltaSeconds);
     (void)ConsumeInputVector();
 }
 
@@ -491,5 +464,20 @@ void SpectatorPawnMovement::OnTick(const TickContext& context) noexcept {
     TickFloating(context,
                  ignoreTimeDilation_ ? context.unscaledDeltaSeconds : context.deltaSeconds);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> FloatingPawnMovement::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<FloatingPawnMovement>;
+    if (field == Type::NotifyId<&FloatingPawnMovement::maxSpeed_>()) {
+        return AssignMaxSpeed(math::Max(maxSpeed_, 0.0));
+    }
+
+    if (field == Type::NotifyId<&FloatingPawnMovement::turningBoost_>()) {
+        return AssignTurningBoost(math::Max(turningBoost_, 0.0));
+    }
+
+    return PawnMovementComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

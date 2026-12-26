@@ -1,5 +1,8 @@
 #include "ScriptStreamingTestSupport.h"
 
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
+
 // `Actor.Teleport` 시험이다(Docs/Design/ScriptRuntime/52-EI4e.ko.md 52.3절).
 using namespace rocks;
 using namespace rocks::test::script_streaming;
@@ -61,11 +64,48 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Traveler.Halfway", "id": "00000000000000000000000000000d14", "aliases": [], "retired": false }
 ] })json";
 
+constexpr double BoxHalf = 10.0;
+constexpr double WallHalf = 50.0;
+constexpr double WallTall = 500.0;
+constexpr double SpotTolerance = 0.5; // cm
+
 const StreamingProgram Program{ProgramHead, ProgramEntry, ProgramTail, Manifest, TravelerType};
 
 struct TeleportScene : public ScriptStreamingScene {
-    explicit TeleportScene(StringView body, SceneOptions options = {.cells = 2}) noexcept
-        : ScriptStreamingScene(Program, body, options) {
+    explicit TeleportScene(StringView body, SceneOptions options = {.cells = 2},
+                           bool physics = false) noexcept
+        : ScriptStreamingScene(Program, body, options, false, physics) {
+    }
+
+    // owner의 뿌리에 막는 상자를 붙인다.
+    bool AddBox(ObjectHandle owner, const Vec3d& halfExtent) noexcept {
+        auto root = World().With<Actor>(
+            owner, [](const Actor& value) noexcept { return value.RootComponent(); });
+        auto box = World().AddComponent<BoxComponent>(owner);
+        return root && box &&
+               World()
+                   .With<BoxComponent>(box.Value(),
+                                       [&](BoxComponent& value) noexcept -> Result<void> {
+                                           (void)value.SetBoxExtent(halfExtent);
+                                           (void)value.SetCollisionResponseToAllChannels(
+                                               CollisionResponse::Block);
+                                           return value.AttachTo(root.Value());
+                                       })
+                   .IsOk();
+    }
+
+    // x가 face인 면에서 toward(±1) 쪽으로 뻗은 큰 벽을 세운다.
+    bool AddWall(double face, double toward) noexcept {
+        const ObjectHandle wall = SpawnRooted(TypeIdOf<Actor>(), ComponentMobility::Movable);
+        return !wall.IsNull() &&
+               World()
+                   .With<Actor>(wall,
+                                [&](Actor& value) noexcept {
+                                    return value.SetActorLocation(
+                                        Vec3d(face + toward * WallHalf, 0.0, 0.0));
+                                })
+                   .IsOk() &&
+               AddBox(wall, Vec3d(WallHalf, WallTall, WallTall));
     }
 };
 
@@ -338,6 +378,34 @@ TEST(ScriptTeleport_RefusesWithoutAuthorityOrMobility) {
         CHECK(test.Int(OutcomeId) == CodeInvalidArgument);
         CHECK(test.LocationOf(test.actor) == Vec3d::Zero());
         CHECK(logs.Contains("its root component is not Movable"));
+    }
+}
+
+// 목적지가 막혔으면 가까운 빈자리에 놓는다. 빈자리가 없으면 제자리에 남고 `Failed`다.
+TEST(ScriptTeleport_BlockedDestination) {
+    {
+        TeleportScene test(GoToSecondCell, {.cells = 1, .streaming = false}, true);
+        REQUIRE(test.ready && test.Spawn());
+        // 벽 앞면이 상자에 5 cm 들어온다.
+        REQUIRE(test.AddBox(test.actor, Vec3d(BoxHalf, BoxHalf, BoxHalf)) &&
+                test.AddWall(SecondCellPlace.x + 0.5 * BoxHalf, 1.0));
+        REQUIRE(test.scene->Frames(2));
+        CHECK(test.Int(OutcomeId) == CodeNone);
+        const Vec3d expected = SecondCellPlace - Vec3d(0.5 * BoxHalf, 0.0, 0.0);
+        CHECK((test.LocationOf(test.actor) - expected).Length() < SpotTolerance);
+        CHECK(test.Faults() == 0);
+    }
+    {
+        TeleportScene test(GoToSecondCell, {.cells = 1, .streaming = false}, true);
+        REQUIRE(test.ready && test.Spawn());
+        // 두 벽 사이가 상자의 절반이다. 앞 벽에 더 깊이 들어가 뒤로 밀려도 뒤 벽에 막힌다.
+        const double front = SecondCellPlace.x + 0.7 * BoxHalf;
+        REQUIRE(test.AddBox(test.actor, Vec3d(BoxHalf, BoxHalf, BoxHalf)) &&
+                test.AddWall(front, 1.0) && test.AddWall(front - BoxHalf, -1.0));
+        REQUIRE(test.scene->Frames(2));
+        CHECK(test.Int(OutcomeId) == CodeFailed);
+        CHECK(test.LocationOf(test.actor) == Vec3d::Zero());
+        CHECK(test.Faults() == 0);
     }
 }
 

@@ -1233,6 +1233,22 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "IgnoredSourceChunks";
     case AssetDiagnosticCode::InvalidWidgetAsset:
         return "InvalidWidgetAsset";
+    case AssetDiagnosticCode::InvalidGameFeatureData:
+        return "InvalidGameFeatureData";
+    case AssetDiagnosticCode::InvalidAbilityEffect:
+        return "InvalidAbilityEffect";
+    case AssetDiagnosticCode::InvalidTagEffectTable:
+        return "InvalidTagEffectTable";
+    case AssetDiagnosticCode::InvalidAbilityDefinition:
+        return "InvalidAbilityDefinition";
+    case AssetDiagnosticCode::InvalidAbilityInputMap:
+        return "InvalidAbilityInputMap";
+    case AssetDiagnosticCode::InvalidAbilityKit:
+        return "InvalidAbilityKit";
+    case AssetDiagnosticCode::InvalidAbilityCue:
+        return "InvalidAbilityCue";
+    case AssetDiagnosticCode::DuplicateAbilityCueTag:
+        return "DuplicateAbilityCueTag";
     case AssetDiagnosticCode::LevelScriptCollider:
         return "LevelScriptCollider";
     case AssetDiagnosticCode::ClothLodMapTrimmed:

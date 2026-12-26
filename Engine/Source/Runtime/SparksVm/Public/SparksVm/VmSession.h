@@ -506,6 +506,16 @@ public:
     // 붙인 instance는 그대로 남는다.
     Result<void> EndSpawn(uint64 scope) noexcept;
 
+    // 가장 안쪽 spawn 범위가 지금 도는 조각의 것인지다(29.18절 b-D9). 범위를 연 뒤 스크립트에 다시
+    // 들어갔으면(생성 hook 안) 그 안에서 열지 않은 범위라 거짓이다. 열린 범위가 없어도 거짓이다.
+    bool InFreshSpawn() const noexcept;
+
+    // 다른 범위(또는 실행 밖)에서 붙인 instance를 가장 안쪽 spawn 범위로 옮긴다(29.18절 b-D9).
+    // 만들기와 깨우기를 나눈 생성(World::SpawnActorDeferred 뒤 FinishSpawning)의 깨우기가 부른다.
+    // 아직 깨우지 않은 instance에만 쓴다. 이미 열린 범위의 것이면 할 일이 없다. 오류: 열린 범위가
+    // 없거나 붙어 있지 않은 instance면 InvalidArgument.
+    Result<void> JoinSpawn(uint32 instance) noexcept;
+
     // instance를 this로 module의 function을 부른다(refs는 this 뒤 Ref 인자).
     Result<VmCallResult> Call(uint32 instance, const VmLinkedModule& module, uint32 function,
                               Span<const uint64> scalars, Span<const uint64> refs,
@@ -813,6 +823,9 @@ public:
     };
 
     InstanceState StateOf(uint32 instance) const noexcept;
+
+    // 이 instance의 함수를 더 부르지 않는지다. 격리됐거나, 도는 실행이 끝나면 격리한다.
+    bool RefusesCalls(uint32 instance) const noexcept;
 
     // Tick 중지나 격리가 처음 선, 또는 Tick 중지가 풀린 instance 기록을 out에 옮기고 비운다
     // (ScriptRuntime 12장 15절 b2-D5·28장 32.4절 a-D7). 기록은 Tick 계열 hook fault의 Tick 중지와
@@ -1596,6 +1609,8 @@ private:
     uint64 nextSerial_ = 1;
     // 열린 spawn 범위 번호(바깥부터)와 깊이, 다음 번호다(29.18절 b-D3).
     uint64 spawnScopes_[VmMaxSpawnNesting] = {};
+    // 범위를 열 때의 중첩 진입 깊이다(InFreshSpawn — b-D9).
+    uint32 spawnEntryDepths_[VmMaxSpawnNesting] = {};
     uint32 spawnDepth_ = 0;
     uint64 nextSpawnScope_ = 1;
     // Gate G4 주입.

@@ -4,7 +4,7 @@
 
 ## 40. 게임 시작 설명(SP-GM1)
 
-설계일 2026-12-14(리뷰 반영 개정 1 — 같은 날, 개정 2 2026-12-16 — `ScriptWorldSubsystem`을 catalog에 올림, [ScriptRuntime 32.93절](../ScriptRuntime/35-EI6f.ko.md) f-D1). [Strata Tryout](../RocksStrata/35-Tryout.ko.md)의 선행 작업 SP-GM1(STD178)이다.
+설계일 2026-12-14(리뷰 반영 개정 1 — 같은 날, 개정 2 2026-12-16 — `ScriptWorldSubsystem`을 catalog에 올림, [ScriptRuntime 32.93절](../ScriptRuntime/35-EI6f.ko.md) f-D1, 개정 3 2026-12-26 — 빠져 있던 `EnvQueryManager`를 catalog에 올림, 개정 4 2026-12-26 — `EqsTestSubsystem`을 올리고 `AiSystem`과 `EnvQueryManager`를 편집 World에도 만듦, 개정 5 2026-12-26 — `BehaviorTreeDebugSubsystem`을 올림). [Strata Tryout](../RocksStrata/35-Tryout.ko.md)의 선행 작업 SP-GM1(STD178)이다.
 
 게임 실행 파일과 Tryout이 **같은 설명**으로 `GameInstanceConfig`(18.6절)를 만들게 하는 것이 목표다. 이 장은 그 재료 셋을 정한다:
 
@@ -179,10 +179,14 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 | `NavigationWorldSubsystem`("Navigation") | Navigation | Game·Tryout·Editor | 없음 | 설정이 없으면 기본값 | 넣음 |
 | `LineBatchSubsystem`("LineBatch") | World | 기본 판정 | 없음 | — | 넣음 |
 | `DebugTextSubsystem`("DebugText") | World | 기본 판정 | 없음 | — | 넣음 |
-| `AiSystem` | Ai | Game·Tryout·Preview | 없음 | — | 넣음 |
+| `AiSystem` | Ai | Game·Editor·Tryout·Preview | 없음 | — | 넣음 |
 | `AiPerceptionSystem` | Ai | Game·Tryout·Preview | 없음 | 설정이 없으면 기본값 | 넣음 |
+| `EqsTestSubsystem`("EqsTest") | Ai | Game·Editor·Tryout·Preview | 없음 | `ComponentAssetLoader`가 없으면 질의를 로드하지 못한다 | 넣음(AiRuntime 16.1절) |
+| `BehaviorTreeDebugSubsystem`("BehaviorTreeDebug") | Ai | Game·Tryout·Preview | 없음 | — | 넣음. Release에는 생기지 않는다(AiRuntime 17.2절) |
+| `EnvQueryManager` | Ai | Game·Editor·Tryout·Preview | 없음 | 설정이 없으면 기본값 | 넣음(개정 3 — 그 전에는 빠져서 엔진으로 시작한 게임의 EQS 질의가 모두 시작하지 못했다) |
 | `LevelLoader` | LevelAssets | 기본 판정 | 없음 | `EngineAssetsSubsystem`이 없으면 에셋 연결 없이 돈다 | 넣음 |
 | `PrefabSubsystem`("Prefab") | Prefab | Game | 없음 | `EngineAssetsSubsystem`이 없으면 에셋 연결 없이 돈다 | 넣음 |
+| `StateTreeDebugSubsystem`("StateTreeDebug") | GameplayStateTree | Game·Tryout·Preview(Release 구성에서는 만들지 않음) | 없음 | — | 넣음(StateTree 14.7절) |
 | `ScriptWorldSubsystem`("Script") | ScriptWorld | Game·Tryout | 없음 | 바깥 조회 창이 `ScriptSession`을 주지 않으면 만들지 않는다(`shouldCreate` — GameOnly이고 바깥 `ScriptSession`이 있을 때만) | **넣음**(개정 2 — ScriptRuntime 32.93절 f-D1). 이전에는 뺐고 호스트가 `worldSubsystems`로 직접 넣었다. 지금은 `ScriptGameSubsystem`을 Engine Subsystem으로 둔 호스트(게임·Tryout)의 World에만 생긴다 |
 
 모든 World 종류에서 문제없는지 GM1b 구현 때 각 `Initialize`를 다시 확인한다. 표와 다르면 이 표를 먼저 고친다.
@@ -276,10 +280,10 @@ UE 기준은 5.8(로컬 클론 `f45729c0b`)이다. 경로 약어:
 - `SubsystemCatalog_DuplicateKeyRejected`:
   - 다른 등록이 같은 키를 올리면 `AlreadyExists`이고 첫 등록이 남는다.
   - 같은 Span 안 중복은 `InvalidArgument`이고 아무것도 오르지 않는다.
-- `GameStart_EngineModulesOfferWorldSubsystems`(Gameplay — 시험 모듈 로더의 엔진 묶음): `WorldSubsystemCatalog`에 40.3절 표의 "넣음" 열두 개(개정 2에서 `Script`를 더함)가 모두 있다(이름으로 대조). `Script`가 바깥 session 없는 World에 생기지 않는 것은 ScriptWorld `ScriptWorld_BindErrors`와 EditorTests `TryoutSession_RunsSparksProgram`이 본다.
+- `GameStart_EngineModulesOfferWorldSubsystems`(Gameplay — 시험 모듈 로더의 엔진 묶음): `WorldSubsystemCatalog`에 40.3절 표의 "넣음"이 모두 있다(이름으로 대조). `Script`가 바깥 session 없는 World에 생기지 않는 것은 ScriptWorld `ScriptWorld_BindErrors`와 EditorTests `TryoutSession_RunsSparksProgram`이 본다.
 - `GameStart_ModuleSubsystemsCollected`:
   - `moduleSubsystems`로 시작하면 게임 World에 catalog의 World Subsystem이 있고, 시험 owner가 올린 GameInstance·LocalPlayer Subsystem이 초기화된다.
-  - World 목록에 엔진 모듈 열한 개·시험 owner 항목이 있고 `GameplayWorldSubsystem`은 한 번이다(`Script`는 바깥 session이 없어 생기지 않는다 — 개정 2).
+  - World 목록에 엔진 모듈과 시험 owner의 항목이 있고 `GameplayWorldSubsystem`은 한 번이다(`Script`는 바깥 session이 없어 생기지 않는다 — 개정 2).
   - 두 Engine이 같은 catalog에서 각자 같은 목록(이름 순서까지)을 얻는다.
   - 시작 뒤 catalog에 더한 항목은 이미 시작한 Engine 목록에 없고, 새 Engine 목록에는 있다(시작 때 한 번 모으기).
 - `GameStart_ModuleSubsystemsRejected`(각각 `OnEngineStart` 실패와 Error 로그):

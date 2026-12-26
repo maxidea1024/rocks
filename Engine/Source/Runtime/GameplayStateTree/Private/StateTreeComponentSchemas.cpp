@@ -40,6 +40,12 @@ constinit CVar<bool> DefaultScheduledTickAllowedVar =
         .Help("Let the state trees of components sleep and delay their tick unless the schema "
               "chooses otherwise. Read when a tree is compiled.");
 
+constinit CVar<bool> ScheduledTickEnabledVar =
+    cvar::Var("state_tree.component.scheduled_tick_enabled", true)
+        .Help(
+            "Let state tree components skip their tick while the tree has nothing to do. When off, "
+            "every running tree ticks each frame.");
+
 bool IsAiNodeType(const TypeLease& nodeType) noexcept {
     return nodeType.IsA(TypeIdOf<StateTreeAiTask>()) ||
            nodeType.IsA(TypeIdOf<StateTreeAiCondition>());
@@ -54,7 +60,15 @@ Result<void> RegisterGameplayStateTreeSettings(config::ConfigContext& context) n
         return region;
     }
 
-    return context.Register(DefaultScheduledTickAllowedVar);
+    if (auto registered = context.Register(DefaultScheduledTickAllowedVar); !registered) {
+        return registered;
+    }
+
+    return context.Register(ScheduledTickEnabledVar);
+}
+
+bool IsStateTreeScheduledTickEnabled() noexcept {
+    return ScheduledTickEnabledVar.GetOrDefault();
 }
 
 bool StateTreeComponentSchema::IsStandardNodeType(const TypeLease& nodeType) noexcept {

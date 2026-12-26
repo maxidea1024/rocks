@@ -16,6 +16,7 @@
 #include <ReflectionText/TextAssignments.h>
 #include <ReflectionText/TextCodecOptions.h>
 #include <ReflectionText/TextLines.h>
+#include <World/ObjectName.h>
 #include <World/World.h>
 
 namespace rocks {

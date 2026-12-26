@@ -45,7 +45,7 @@ using state_tree_fixture::TestCondition;
 using state_tree_fixture::TestContextValue;
 using state_tree_fixture::TestEvaluator;
 using state_tree_fixture::TestEvaluatorNoInstance;
-using state_tree_fixture::TestTask;
+using state_tree_fixture::TestStateTask;
 using state_tree_fixture::TestTaskInstanceData;
 
 // 표본 트리의 값들이다.
@@ -175,7 +175,7 @@ bool AddFunction(state_tree_test::TreeScene& scene, ObjectHandle tree, ObjectHan
             scene, GeneratedType<TestTaskInstanceData>::Id(), "value"))};
     return state_tree_binding_test::Bind(
         scene, tree, function->id, Span<const StateTreeBindingSegment>(from),
-        scene.Get<TestTask>(task)->id, Span<const StateTreeBindingSegment>(to));
+        scene.Get<TestStateTask>(task)->id, Span<const StateTreeBindingSegment>(to));
 }
 
 // property ref task의 ref 번호다(그 task가 없으면 무효).
@@ -240,8 +240,8 @@ bool FillParameterReference(state_tree_test::TreeScene& scene, StateTreeState& s
 bool FillSampleTree(state_tree_test::TreeScene& scene, ObjectHandle tree) noexcept {
     const ObjectHandle plain = scene.Node<TestEvaluatorNoInstance>(tree, "Plain");
     const ObjectHandle evaluator = scene.Node<TestEvaluator>(tree, "Eval");
-    const ObjectHandle global = scene.Node<TestTask>(tree, "Global");
-    const ObjectHandle task = scene.Node<TestTask>(tree, "Task");
+    const ObjectHandle global = scene.Node<TestStateTask>(tree, "Global");
+    const ObjectHandle task = scene.Node<TestStateTask>(tree, "Task");
     const ObjectHandle first = scene.Node<TestCondition>(tree, "First");
     const ObjectHandle second = scene.Node<TestCondition>(tree, "Second");
     const ObjectHandle guard = scene.Node<TestCondition>(tree, "Guard");
@@ -255,8 +255,8 @@ bool FillSampleTree(state_tree_test::TreeScene& scene, ObjectHandle tree) noexce
     }
 
     scene.Get<TestEvaluator>(evaluator)->instance.value = EvaluatorValue;
-    scene.Get<TestTask>(global)->instance.value = GlobalTaskValue;
-    TestTask* taskData = scene.Get<TestTask>(task);
+    scene.Get<TestStateTask>(global)->instance.value = GlobalTaskValue;
+    TestStateTask* taskData = scene.Get<TestStateTask>(task);
     taskData->instance.value = TaskValue;
     taskData->hasRuntime = true;
     taskData->runtime.count = RuntimeCount;
@@ -592,7 +592,7 @@ TEST(StateTreeAsset_PackageRoundTrip) {
           scene.Get<StateTreePropertyFunction>(sourceTree->propertyFunctions[0])->id);
     REQUIRE(root->children.Size() == 1 && root->tasks.Size() == 1);
     REQUIRE(root->enterConditions.Size() == 2 && root->transitions.Size() == 1);
-    const TestTask* task = asset_test::Pointer<TestTask>(target, root->tasks[0]);
+    const TestStateTask* task = asset_test::Pointer<TestStateTask>(target, root->tasks[0]);
     REQUIRE(task != nullptr);
     CHECK(task->instance.value == TaskValue && !task->consideredForCompletion);
     CHECK(task->transitionHandlingPriority == StateTreeTransitionPriority::High);

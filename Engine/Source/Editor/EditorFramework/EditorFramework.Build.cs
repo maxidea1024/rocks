@@ -31,7 +31,8 @@ public sealed class EditorFramework : EngineModuleRules
     // that panels read (section 22.4). ProductAssetImporters and TextureTools: the session's importer table and the single-source importer
     // translator (section 23 STD50 and STD51). LevelAssets: the shell registers the level opener for the level asset type (section 24).
     // Progress: the shell reads task progress snapshots for the status bar and failure notifications (section 28).
-    // Projects and DesktopDialogs: the recent project list, project switching and the Browse file dialog (section 30.4 item 8, ST7c).
+    // GameFeatures: the Tryout engine turns game features on and off (Docs/Design/ModularGameplay section 6.7).
+    // Projects: the enabled plugins of the open project (Docs/Design/ModularGameplay section 6.1). Projects and DesktopDialogs: the recent project list, project switching and the Browse file dialog (section 30.4 item 8, ST7c).
     // SparksDictionaryExport, Tags and InputActions: the shell builds the tag and input action dictionaries from the Config sources and writes the
     // Sparks literal dictionary (section 34).
     // TextCatalog: the shell shows rejected translation files as notifications (Localization section 8.3, LZ3f2).
@@ -61,7 +62,7 @@ public sealed class EditorFramework : EngineModuleRules
         [
             "EditorAssetSourceHost", "EngineAssets", "ToolFontSet", "UiWindowHost", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
             "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets",
-            "Projects", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "ScriptDebug", "ScriptGame", "ScriptWorld", "ScriptLevelHooks", "SaveGame", "WorldSave",
+            "Projects", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "GameFeatures", "ScriptDebug", "ScriptGame", "ScriptWorld", "ScriptLevelHooks", "SaveGame", "WorldSave",
             "SourceCodeAccess", "WorldIntegration", "Ignis", "StaticLightingWorld", "RenderGraph",
             "AssetNugget", "AssetCooker", "TargetProfiles", "MaterialCook", "ShaderCore", "RasterCodec", "ContentHashing",
         ];

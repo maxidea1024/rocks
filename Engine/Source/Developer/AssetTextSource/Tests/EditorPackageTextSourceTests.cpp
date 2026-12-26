@@ -101,7 +101,7 @@ constexpr ContextId WorldContext{0x45505453574cull, 1};
 constexpr uint8 BrokenBytes[] = {0x52, 0x4f, 0x43, 0x4b, 0x00, 0x01};
 // 세션 디스크 프로젝트의 기술자 파일 이름과 내용이다.
 constexpr StringView DescriptorFile = "Scene.rocksproject";
-constexpr StringView DescriptorText = "{}\n";
+constexpr StringView DescriptorText = R"({"fileVersion": 1, "engineVersion": "0.1"})";
 constexpr usize DescriptorPathBytes = 1024;
 
 Text Localized(const Guid& id, StringView source) noexcept {
@@ -424,8 +424,7 @@ struct ReadSide {
     }
 
     Result<void> List() noexcept {
-        return source.ListAssets(TextSyncAssetMount::Game,
-                                 layout.ContentDirectory(AssetMount::Game), entries);
+        return source.ListAssets("/Game", layout.ContentDirectory(AssetMount::Game), entries);
     }
 
     const TextSyncAssetEntry* Find(uint64 id) const noexcept {
@@ -560,9 +559,9 @@ TEST(EditorPackageTextSource_ListAndGather) {
     CHECK(town->file.View().EndsWith(TownFileName));
 
     Array<TextSyncAssetEntry> other(TextAllocator());
-    auto engine = read.source.ListAssets(TextSyncAssetMount::Engine, content, other);
+    auto engine = read.source.ListAssets("/Engine", content, other);
     CHECK(!engine && engine.Error() == ErrorCode::WrongContext);
-    auto elsewhere = read.source.ListAssets(TextSyncAssetMount::Game, OtherContentFolder, other);
+    auto elsewhere = read.source.ListAssets("/Game", OtherContentFolder, other);
     CHECK(!elsewhere && elsewhere.Error() == ErrorCode::WrongContext);
     CHECK(other.IsEmpty());
 
@@ -756,7 +755,7 @@ TEST(EditorPackageTextSource_SessionDiskGather) {
     EditorPackageTextSource& source = session.Value()->Source();
     const StringView content = session.Value()->Layout().ContentDirectory(AssetMount::Game);
     Array<TextSyncAssetEntry> entries(TextAllocator());
-    REQUIRE(source.ListAssets(TextSyncAssetMount::Game, content, entries));
+    REQUIRE(source.ListAssets("/Game", content, entries));
     REQUIRE(entries.Size() == 1);
     CHECK(entries[0].id == FixedId(TextPrefabId).value);
     CHECK(entries[0].path.View() == TextPrefabPath);

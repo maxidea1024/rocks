@@ -603,6 +603,11 @@ protected:
         boundsDirty_ = true;
     }
 
+    // 미룬 편집 효과 중 이 클래스 몫(EditEffect Transform·AbsoluteFlags·Visibility·Geometry
+    // 비트)을 지금 한다. 실행 중 API는 setter 직후, 편집·undo는 World::FlushDeferredEditEffects가
+    // 부른다. 파생은 자기 비트를 더하고 기반을 부른다.
+    void ApplyEditEffects(uint16 effects) noexcept override;
+
     // 게임 World에서 초기화가 끝났는지다: 등록되어 있고 World가 Game·Tryout이며 소유 Actor가
     // Initialized 이후다(23.3절 이동 검사와 같은 조건 — Spawn·OnAwake 안에서는 거짓).
     bool IsPastGameInitialization() const noexcept;
@@ -699,10 +704,6 @@ private:
     void OnRelativeTransformAssigned() noexcept;
     void OnAbsoluteAssigned() noexcept;
     void OnVisibilityAssigned() noexcept;
-    // 미룬 편집 효과 중 이 클래스 몫(EditEffect Transform·AbsoluteFlags·Visibility·Geometry
-    // 비트)을 지금 한다. 실행 중 API는 setter 직후, 편집·undo는
-    // World::FlushDeferredEditEffects가 부른다.
-    void ApplyEditEffects(uint8 effects) noexcept;
 #if ROCKS_WITH_EDITOR_DATA
     // 편집 경로의 상태 검사다(WorldEditing 3.1절 5항): Tryout·게임 World에서 시작한 Static·
     // Stationary Component의 변환·절대 플래그 편집을 거부한다(편집 World는 허용 — CheckMovable과

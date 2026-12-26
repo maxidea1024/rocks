@@ -700,8 +700,17 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::Busy, asset);
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 다른 객체에서 계산해 저장하는 값을 Component가 채운다(Docs/Design/LevelPackage 6.3절).
+    if (auto notified = world.NotifyLevelSaving(level); !notified) {
+        Log::Error(LogLevelEditing, "Level {Level} components could not prepare the save: {Error}",
+                   asset.value, ErrorCodeName(notified.Error()));
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, notified.Error(), asset);
+    }
+#endif
+
     // 배치 기록을 펼친 인스턴스에서 다시 만든다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 —
-    // 저장이 World에서 바꾸는 유일한 값이다. 실패하면 저장 실패).
+    // 위의 알림과 이것만 저장이 World에서 바꾸는 값이다. 실패하면 저장 실패).
     if (auto synced = world.SyncLevelPlacements(level, LevelPlacementSyncPurpose::Save); !synced) {
         Log::Error(LogLevelEditing, "Level {Level} placements could not be synchronized: {Error}",
                    asset.value, ErrorCodeName(synced.Error()));
@@ -1312,6 +1321,16 @@ Result<void> SyncLevelsForTryout(World& edit) noexcept {
     }
 
     for (const ObjectHandle level : levels) {
+#if ROCKS_WITH_EDITOR_DATA
+        if (auto notified = edit.NotifyLevelSaving(level); !notified) {
+            auto asset = edit.GetLevelAsset(level);
+            Log::Error(LogLevelEditing,
+                       "Level {Level} components could not prepare the tryout: {Error}",
+                       asset ? asset.Value().value : Guid{}, ErrorCodeName(notified.Error()));
+            return notified;
+        }
+#endif
+
         if (auto synced = edit.SyncLevelPlacements(level, LevelPlacementSyncPurpose::Tryout);
             !synced) {
             auto asset = edit.GetLevelAsset(level);

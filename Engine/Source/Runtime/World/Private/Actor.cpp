@@ -13,6 +13,7 @@
 #include <World/Level.generated.h>
 #include <World/Movement/PathFollowingAgentComponent.generated.h>
 #include <World/Movement/PathFollowingAgentComponent.h>
+#include <World/Physics/Encroachment.h>
 #include <World/Physics/MoveOptions.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.h>
@@ -488,36 +489,42 @@ Result<void> Actor::SetActorRotation(const Rotator<double>& rotation) noexcept {
     });
 }
 
-Result<void> Actor::TeleportTo(const Vec3d& location, const Quatd& rotation) noexcept {
-    auto unit = rotation.TryNormalize();
-    if (world_ == nullptr || !unit || !location.IsFinite()) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+Result<bool> Actor::TeleportTo(const Vec3d& location, const Quatd& rotation) noexcept {
+    if (world_ == nullptr) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
+    World& world = *world_;
     const ObjectHandle root = RootComponent();
-    if (root.IsNull()) {
-        return Result<void>::Failure(ErrorCode::NotFound);
+    const auto spot = FindTeleportSpot(world, Handle(), location, rotation);
+    if (!spot) {
+        return Result<bool>::Failure(spot.Error());
     }
 
-    // 충돌하는 뿌리는 겹침 갱신과 이동 끝 통지까지 하는 MoveComponent로 옮긴다.
-    MoveOptions options;
-    options.teleport = TeleportMode::TeleportPhysics;
-    bool primitive = false;
-    Result<void> moved = Result<void>::Success();
-    (void)world_->With<PrimitiveComponent>(root, [&](PrimitiveComponent& component) noexcept {
-        primitive = true;
-        auto placed = component.MoveComponent(location - component.WorldLocation(), unit.Value(),
-                                              false, nullptr, options);
-        moved = placed ? Result<void>::Success() : Result<void>::Failure(placed.Error());
+    if (root.IsNull() || !spot.Value().HasValue()) {
+        return Result<bool>::Success(false);
+    }
+
+    // 겹침의 알림이 이 Actor를 없앨 수 있다. 아래로는 멤버를 보지 않는다.
+    const Vec3d target = spot.Value().Value();
+    auto moved = world.With<PrimitiveComponent>(root, [&](PrimitiveComponent& primitive) noexcept {
+        return primitive.MoveComponent(target - primitive.WorldLocation(), rotation, false, nullptr,
+                                       {.teleport = TeleportMode::TeleportPhysics});
     });
-    if (primitive) {
+    if (moved) {
+        // MoveComponent의 거짓은 이미 그 자리라 바꿀 것이 없었다는 뜻이다.
+        return Result<bool>::Success(true);
+    }
+
+    if (moved.Error() != ErrorCode::TypeMismatch) {
         return moved;
     }
 
-    // 뿌리에 붙은 body도 순간 이동으로 따라온다.
-    detail::MoveTeleportScope teleport(options.teleport);
-    return world_->With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
-        return scene.SetWorldLocationAndRotation(location, unit.Value());
+    // 아래에 붙은 kinematic 몸이 옮긴 거리를 속도로 얻지 않게 한다.
+    const detail::MoveTeleportScope teleport(TeleportMode::TeleportPhysics);
+    return world.With<SceneComponent>(root, [&](SceneComponent& scene) noexcept -> Result<bool> {
+        const auto placed = scene.SetWorldLocationAndRotation(target, rotation);
+        return placed ? Result<bool>::Success(true) : Result<bool>::Failure(placed.Error());
     });
 }
 

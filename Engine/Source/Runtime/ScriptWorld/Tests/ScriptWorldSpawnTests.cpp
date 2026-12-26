@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -20,7 +21,8 @@
 // b-D2·b-D3·b-D6 — EI4b2). 시험 bridge가 `World.Spawn()`을 DefineHostFunction으로 정의하고, 부름
 // 안에서 spawn 범위를 열어 World에 Actor를 만든다. 새 Actor의 Awake·Enable은 부른 조각 안에서
 // 중첩으로 돌아 반환 전에 끝나고, Start는 뒤 단계에서 돈다. Awake fault는 null, 상한(조각
-// 1,024·단계 8,192·중첩 16)은 부른 조각의 BudgetExceeded다.
+// 1,024·단계 8,192·중첩 16)은 부른 조각의 BudgetExceeded다. 범위를 열지 않는 엔진 함수의
+// 생성(b-D9)은 World가 스스로 범위를 연다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using namespace rocks::test::script_world;
@@ -37,6 +39,8 @@ constexpr Guid SpawnFunctionId{0, 0xB01};
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
+{ "name": "Component", "id": @{Component}, "kind": "object" },
+{ "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true },
 { "name": "World", "id": @{World}, "kind": "object", "functions": [
   { "name": "Spawn", "id": "00000000000000000000000000000b01", "returns": "Actor?", "effects": [ "spawn" ] } ] }
 ] })";
@@ -101,6 +105,18 @@ class Chain : Actor {
         _ = World.Spawn();
     }
 }
+
+class Gear : ScriptableComponent {
+    var Value = 1;
+
+    on Awake() {
+        Value = 10;
+    }
+
+    on Enable() {
+        Value += 1;
+    }
+}
 )";
 
 constexpr TypeId CrateType{0, 0xA01};
@@ -110,7 +126,9 @@ constexpr TypeId PlainType{0, 0xA04};
 constexpr TypeId BurstType{0, 0xA05};
 constexpr TypeId BatchType{0, 0xA06};
 constexpr TypeId ChainType{0, 0xA07};
+constexpr TypeId GearType{0, 0xA08};
 constexpr Guid CrateValueId{0, 0xA11};
+constexpr Guid GearValueId{0, 0xA12};
 constexpr Guid MakerSeenId{0, 0xA21};
 constexpr Guid MakerMadeId{0, 0xA22};
 
@@ -122,6 +140,8 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Burst", "id": "00000000000000000000000000000a05", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Batch", "id": "00000000000000000000000000000a06", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Chain", "id": "00000000000000000000000000000a07", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Gear", "id": "00000000000000000000000000000a08", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Gear.Value", "id": "00000000000000000000000000000a12", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Crate.Value", "id": "00000000000000000000000000000a11", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Maker.Seen", "id": "00000000000000000000000000000a21", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Maker.Made", "id": "00000000000000000000000000000a22", "aliases": [], "retired": false }
@@ -130,6 +150,15 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 constexpr StringView Package = R"({ name: "Game", sparks: 1, profile: "full" })";
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
+
+// 시험 bridge가 객체를 만드는 방법이다. HostSpawn만 스스로 spawn 범위를 연다. 나머지는 스크립트에
+// 드러난 보통 엔진 함수(예 `Ability.SpawnActor`)처럼 World 함수만 부른다.
+enum class SpawnerMode : uint8 {
+    HostSpawn,
+    EngineSpawn,
+    EngineDeferred,
+    EngineComponent
+};
 
 // 시험 bridge: `World.Spawn()`을 정의하고 부름마다 type의 Actor를 만든다(spawn 범위 안).
 struct Spawner {
@@ -158,10 +187,20 @@ struct Spawner {
         return Result<uint64>::Success(0);
     }
 
-    static sparks::VmFaultKind Call(void* context, uint64, sparks::VmHostCall& call) noexcept {
+    static sparks::VmFaultKind Call(void* context, uint64 bound,
+                                    sparks::VmHostCall& call) noexcept {
         auto& self = *static_cast<Spawner*>(context);
+        if (self.instead != nullptr) {
+            return self.instead(self.insteadContext, bound, call);
+        }
+
         if (call.Refs().IsEmpty() || self.world == nullptr) {
             return sparks::VmFaultKind::ContractViolation;
+        }
+
+        if (self.mode != SpawnerMode::HostSpawn) {
+            call.Refs()[0] = self.MakeByEngine();
+            return sparks::VmFaultKind::None;
         }
 
         auto scope = self.runtime->BeginSpawnScope();
@@ -192,9 +231,53 @@ struct Spawner {
         return sparks::VmFaultKind::None;
     }
 
+    // 범위를 열지 않고 만든다. 실패는 null(0)이다.
+    uint64 MakeByEngine() noexcept {
+        ++calls;
+        auto made = Make();
+        if (!made) {
+            ++failed;
+            lastError = made.Error();
+            return 0;
+        }
+
+        last = made.Value();
+        // Component는 `World.Spawn`의 결과(Actor)가 아니다.
+        if (mode == SpawnerMode::EngineComponent) {
+            return 0;
+        }
+
+        auto encoded = runtime->Host().ToVm(last);
+        return encoded ? encoded.Value() : 0;
+    }
+
+    Result<ObjectHandle> Make() noexcept {
+        if (mode == SpawnerMode::EngineComponent) {
+            return world->AddComponent(owner, type);
+        }
+
+        if (mode == SpawnerMode::EngineSpawn) {
+            return world->SpawnActor(type);
+        }
+
+        auto deferred = world->SpawnActorDeferred(type);
+        if (!deferred) {
+            return deferred;
+        }
+
+        auto finished = world->FinishSpawning(deferred.Value());
+        return finished ? Move(deferred) : Result<ObjectHandle>::Failure(finished.Error());
+    }
+
     ScriptRuntime* runtime = nullptr;
     World* world = nullptr;
+    SpawnerMode mode = SpawnerMode::HostSpawn;
+    ObjectHandle owner; // EngineComponent의 소유 Actor
+    ErrorCode lastError = ErrorCode::None;
     TypeId type = CrateType;
+    // 있으면 `World.Spawn()`이 만들지 않고 이것을 부른다.
+    sparks::VmFaultKind (*instead)(void*, uint64, sparks::VmHostCall&) noexcept = nullptr;
+    void* insteadContext = nullptr;
     ObjectHandle last;
     uint32 binds = 0;
     uint32 calls = 0;
@@ -434,6 +517,115 @@ TEST(ScriptWorldSpawn_NestingLimit) {
     CHECK(fixture.spawner.failed == 1);
     CHECK(fixture.Faults() == 1);
     CHECK(fixture.FirstFault() == sparks::VmFaultKind::BudgetExceeded);
+    CHECK(logs.Contains("spawns nest deeper than 16"));
+}
+
+// 스크립트가 부른 엔진 함수의 생성도 같다(b-D9): 범위를 열지 않아도 World가 열어 Crate의 Awake·
+// Enable이 부른 조각 안에서 돌고 반환 전에 끝난다. 만들기와 깨우기를 나눠도 같다.
+TEST(ScriptWorldSpawn_EngineFunctionRunsNested) {
+    for (const SpawnerMode mode : {SpawnerMode::EngineSpawn, SpawnerMode::EngineDeferred}) {
+        Logs logs;
+        Fixture fixture;
+        REQUIRE(fixture.Start());
+        fixture.spawner.mode = mode;
+        const ObjectHandle maker = fixture.Spawn(MakerType);
+        REQUIRE(!maker.IsNull());
+        REQUIRE(fixture.Tick());
+        CHECK(fixture.spawner.calls == 1);
+        CHECK(fixture.spawner.failed == 0);
+        CHECK(fixture.IntIs(maker, MakerSeenId, 11));
+        CHECK(fixture.IntIs(maker, MakerMadeId, 1));
+        const ObjectHandle crate = fixture.spawner.last;
+        REQUIRE(!crate.IsNull());
+        REQUIRE(fixture.Tick());
+        CHECK(fixture.IntIs(crate, CrateValueId, 111));
+        CHECK(fixture.Faults() == 0);
+    }
+}
+
+// 미뤄 만든 Actor를 나중 조각에서 깨운다: 실행 밖에서 붙인 instance도 깨우는 범위로 옮겨 hook이
+// 돈다.
+TEST(ScriptWorldSpawn_EngineFinishesWhatWasMadeOutside) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    auto waiting = fixture.world->SpawnActorDeferred(CrateType);
+    REQUIRE(waiting);
+    struct Finisher {
+        static sparks::VmFaultKind Call(void* context, uint64, sparks::VmHostCall& call) noexcept {
+            auto& self = *static_cast<Finisher*>(context);
+            self.finished = self.world->FinishSpawning(self.actor).IsOk();
+            call.Refs()[0] = 0;
+            return sparks::VmFaultKind::None;
+        }
+
+        World* world = nullptr;
+        ObjectHandle actor;
+        bool finished = false;
+    } finisher{fixture.world.Get(), waiting.Value()};
+    fixture.spawner.instead = &Finisher::Call;
+    fixture.spawner.insteadContext = &finisher;
+    REQUIRE(!fixture.Spawn(MakerType).IsNull());
+    REQUIRE(fixture.Tick());
+    CHECK(finisher.finished);
+    CHECK(fixture.IntIs(waiting.Value(), CrateValueId, 11));
+    CHECK(fixture.Faults() == 0);
+}
+
+// 엔진 함수가 스크립트 Component를 더해도 Awake·Enable이 반환 전에 끝난다.
+TEST(ScriptWorldSpawn_EngineFunctionAddsComponents) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    fixture.spawner.mode = SpawnerMode::EngineComponent;
+    fixture.spawner.type = GearType;
+    const ObjectHandle maker = fixture.Spawn(MakerType);
+    REQUIRE(!maker.IsNull());
+    fixture.spawner.owner = maker;
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.spawner.calls == 1);
+    CHECK(fixture.spawner.failed == 0);
+    REQUIRE(!fixture.spawner.last.IsNull());
+    CHECK(fixture.IntIs(fixture.spawner.last, GearValueId, 11));
+    CHECK(fixture.Faults() == 0);
+}
+
+// 엔진 함수의 생성은 생성 수 상한에 세지 않는다: 한 조각에서 1,025번 만들어도 된다. 생성 hook의
+// fault는 엔진 함수에 생성 실패로 가고 부른 조각은 계속된다.
+TEST(ScriptWorldSpawn_EngineFunctionIsNotCounted) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    fixture.spawner.mode = SpawnerMode::EngineSpawn;
+    fixture.spawner.type = PlainType;
+    REQUIRE(!fixture.Spawn(BurstType).IsNull());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.spawner.calls == ScriptMaxSpawnsPerFragment + 1);
+    CHECK(fixture.spawner.failed == 0);
+    CHECK(fixture.Faults() == 0);
+
+    fixture.spawner.type = BrokenType;
+    const ObjectHandle maker = fixture.Spawn(MakerType);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.spawner.failed == 1);
+    CHECK(fixture.IntIs(maker, MakerMadeId, 0));
+    CHECK(fixture.Faults() == 1);
+    CHECK(fixture.FirstFault() == sparks::VmFaultKind::AssertFailed);
+}
+
+// 깊이 상한은 엔진 함수의 생성에도 걸린다: 17번째 생성이 CapacityExceeded로 실패하고 만들던 Actor는
+// 남지 않는다. 엔진 함수의 실패라 부른 조각은 fault하지 않는다.
+TEST(ScriptWorldSpawn_EngineFunctionNestingLimit) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    fixture.spawner.mode = SpawnerMode::EngineSpawn;
+    fixture.spawner.type = ChainType;
+    REQUIRE(!fixture.Spawn(ChainType).IsNull());
+    CHECK(fixture.spawner.calls == sparks::VmMaxSpawnNesting + 1);
+    CHECK(fixture.spawner.failed == 1);
+    CHECK(fixture.spawner.lastError == ErrorCode::CapacityExceeded);
+    CHECK(fixture.Faults() == 0);
     CHECK(logs.Contains("spawns nest deeper than 16"));
 }
 

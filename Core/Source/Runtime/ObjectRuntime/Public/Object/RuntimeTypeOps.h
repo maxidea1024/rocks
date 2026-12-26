@@ -648,9 +648,11 @@ struct RuntimeStructFieldOps {
     //   교환이
     //     모두 되는 형식만 채운다(강한 참조·Registry 컨테이너·복사 의미가 없는 NATIVE 멤버를 담은
     //     형식은 null — 경로 Detach와 같은 조건).
-    //   - element: Array<E>·정적 배열 멤버의 원소 주소다(index가 범위 밖이면 nullptr). Registry
-    //     컨테이너(ObjectRefArray·StructRefArray)는 null이다. elementValue는 그 원소 형식의 값 연산
-    //     표다(value와 같은 조건).
+    //   - element: Array<E>·정적 배열 멤버의 원소 주소다(index가 범위 밖이면 nullptr).
+    //   ObjectRefArray의
+    //     원소는 ObjectRef<T>와 배치가 같은 handle 칸이며 읽기만 한다(쓰기는 Registry API로만 —
+    //     elementValue가 null이라 값 복사의 대상이 되지 않는다). StructRefArray는 null이다.
+    //     elementValue는 그 원소 형식의 값 연산 표다(value와 같은 조건).
     //   - instancedContent: InstancedStruct 멤버(또는 원소가 InstancedStruct인 배열 멤버의 원소)
     //     값에서 담긴 struct 값 주소와 형식 lease를 준다(비어 있으면 nullptr이고 type은 빈 lease를
     //     가리킨다).
@@ -987,6 +989,12 @@ struct RuntimeExternalFieldOps {
     // 연산이다(Docs/Design/ExternalFieldStorage.ko.md XF-D17 — decode 2단계가 빈 상자에 채운다). 그
     // 밖의 함수표에서는 null이다.
     const RuntimeValueOps* inner = nullptr;
+    // 상자가 C++ 형식 T일 때 그 값의 값 자리
+    // 표다(value·element·elementValue·instancedContent·resize — address는 비어 있다).
+    // MakeExternalFieldOps<T, Target>가 채운다. 형식 지움 상자는 null이고 값 자리 풀기가 enter로
+    // 상자 종류를 가린다(Docs/Design/StateTree 13.2절). 둘 다 아니면 그 필드의 값 자리는
+    // Unsupported다.
+    const RuntimeStructFieldOps* member = nullptr;
 };
 
 namespace detail {

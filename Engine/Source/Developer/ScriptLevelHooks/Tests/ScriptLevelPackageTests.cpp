@@ -1,5 +1,7 @@
 #include "ScriptLevelPackageScene.h"
 
+#include <Projects/ProjectPluginSet.h>
+
 // Sparks 클래스 Actor 레벨의 저장·쿠킹·로드 끝단 시험이다.
 // 설계: Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.7절 LP8b2, Docs/Design/ScriptRuntime/
 // 38-EI6f3b.ko.md 32.129절 c-D6. 저작 host에 묶인 편집 World에서 저장한 Marker 레벨을 asset-cook과
@@ -53,8 +55,8 @@ struct Bench {
 
     // scripts를 listPath 프로그램으로 세운다(장면 TypeRegistry에 binder를 건다).
     Result<void> StartScripts(ScriptCookScripts& scripts, StringView listPath) noexcept {
-        return scripts.Start(listPath, noEngine.View(), StringView(), scene.project.index,
-                             types.env.types, nullptr);
+        return scripts.Start(listPath, noEngine.View(), StringView(), ProjectPluginSet(),
+                             scene.project.index, types.env.types, nullptr);
     }
 
     // scripts의 키 공급으로 id 레벨을 쿠킹한다.

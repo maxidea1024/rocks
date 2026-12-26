@@ -427,9 +427,15 @@ ScriptStreamingBridge::Arrival ScriptStreamingBridge::Look(World& world, uint32 
 
 bool ScriptStreamingBridge::Place(World& world, uint32 index, const Teleport& teleport) noexcept {
     // 옮기는 동안 C++ hook이 요청을 놓을 수 있다. 세대까지 맞을 때만 끝낸다.
-    auto moved = world.With<Actor>(teleport.actor, [&](Actor& actor) noexcept {
+    auto moved = world.With<Actor>(teleport.actor, [&](Actor& actor) noexcept -> Result<bool> {
+        // TeleportTo는 뿌리가 없는 것과 놓을 자리가 없는 것을 가르지 않는다.
+        if (actor.RootComponent().IsNull()) {
+            return Result<bool>::Failure(ErrorCode::NotFound);
+        }
+
         return actor.TeleportTo(teleport.location, teleport.rotation);
     });
+    const bool placed = moved && moved.Value();
     if (!moved) {
         Log::Warning(LogScriptStreaming, "Sparks '{Function}' could not move the actor: {Error}",
                      InfoOf(Function::Teleport).name,
@@ -441,18 +447,19 @@ bool ScriptStreamingBridge::Place(World& world, uint32 index, const Teleport& te
 
     uint32 live = 0;
     if (requests_.Find(teleport.request, live)) {
-        if (moved) {
+        if (placed) {
             requests_.FinishEmpty(index);
         } else {
-            // 뿌리가 없거나(NotFound) Movable이 아니다.
-            const bool misused =
-                moved.Error() == ErrorCode::InvalidArgument || moved.Error() == ErrorCode::NotFound;
+            // 뿌리가 없거나(NotFound) Movable이 아니면 잘못 부른 것이다. 그 밖은 목적지가 막혔고
+            // 가까이에도 빈자리가 없거나, 할당 실패다.
+            const bool misused = !moved && (moved.Error() == ErrorCode::InvalidArgument ||
+                                            moved.Error() == ErrorCode::NotFound);
             requests_.FinishFailed(index, misused ? sparks::VmScriptError::InvalidArgument
                                                   : sparks::VmScriptError::Failed);
         }
     }
 
-    return moved.IsOk();
+    return placed;
 }
 
 void ScriptStreamingBridge::Supersede(ObjectHandle actor) noexcept {

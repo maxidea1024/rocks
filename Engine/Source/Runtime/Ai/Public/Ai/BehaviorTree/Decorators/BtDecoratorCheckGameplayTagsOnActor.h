@@ -8,8 +8,9 @@
 namespace rocks {
 
 // blackboard key 객체가 태그를 가졌는지 보는 decorator다(UE UBTDecorator_CheckGameplayTagsOnActor —
-// Docs/Design/AiRuntime 8.19절). key 객체는 tags::ITagOwner를 구현해야 한다(아니면 거짓). 태그는
-// World 사전으로 풀고 부모 태그도 맞는다(owned `A.B`는 `A`와 맞는다). 중단 모드는 None뿐이다.
+// Docs/Design/AiRuntime 8.19절). 태그는 FindTagOwner로 찾는다(key 객체 자신, 거기 붙은
+// 컴포넌트, Pawn의 PlayerState). 어디에도 없으면 거짓이다. 태그는 World 사전으로 풀고 부모 태그도
+// 맞는다(owned `A.B`는 `A`와 맞는다). 중단 모드는 None뿐이다.
 // actorToCheck의 기본 key는 SelfActor다(생성자는 Name pool이 없어 None으로 두고 만들 때
 // SelfActor로 푼다 — 8.17절).
 ROCKS_CLASS()

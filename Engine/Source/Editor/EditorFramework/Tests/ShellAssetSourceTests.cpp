@@ -15,6 +15,7 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
+#include <Projects/ProjectPluginSet.h>
 #include <TestSupport/Test.h>
 
 // 셸 에디터 에셋 원천 시험이다(Docs/Design/RocksStrata/39-EditorAssetSourceHost.ko.md 39.4절 ES4a):
@@ -109,7 +110,7 @@ void CheckAssetSourceOff(AssetEnv& env, SessionScene& scene, config::ConfigConte
     EditorNotifications notifications;
     ShellAssetSource source(env.allocator, modules, scene.session, env.types, env.names,
                             notifications);
-    source.Start(settings, graphics::Backend::D3D12, StringView());
+    source.Start(settings, graphics::Backend::D3D12, ProjectPluginSet(), StringView());
     CHECK(!source.IsRunning());
     CHECK(!source.HasPendingWork());
     source.Tick();
@@ -198,7 +199,7 @@ TEST(ShellAssetSource_StartFailureNotifies) {
     EditorNotifications notifications;
     ShellAssetSource source(env.allocator, modules, scene.session, env.types, env.names,
                             notifications);
-    source.Start(settings.config.Get(), graphics::Backend::D3D12, StringView());
+    source.Start(settings.config.Get(), graphics::Backend::D3D12, ProjectPluginSet(), StringView());
     CHECK(!source.IsRunning());
     CHECK(!source.HasPendingWork());
     (void)logs.logs.Pump();

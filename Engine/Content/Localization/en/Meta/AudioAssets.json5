@@ -768,10 +768,6 @@
       "source": "Sidechain",
       "context": "Category Sidechain"
     },
-    "411f9194-02e5-629b-75f2-9f5530e6ef50": {
-      "source": "Sound",
-      "context": "Category Sound"
-    },
     "42823fca-5dc1-f753-0e4e-6fa7a9413229": {
       "source": "Float 32",
       "context": "rocks::SoundSourceStorage::Float32 DisplayName"
@@ -2703,10 +2699,6 @@
     "eaa90d8a-e6e2-bf4b-5faf-3e34b4182454": {
       "source": "Sound Natural Falloff Mode",
       "context": "rocks::SoundNaturalFalloffMode DisplayName"
-    },
-    "eb21b108-bb58-07d4-0f81-0d9c0b3a6fc1": {
-      "source": "Input",
-      "context": "Category Input"
     },
     "eb2739ad-de28-4f95-0cc6-5a5af3aa3c20": {
       "source": "Dialogue Context",

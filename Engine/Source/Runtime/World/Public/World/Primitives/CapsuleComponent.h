@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector3.h>
 #include <Meta/Annotations.h>
@@ -90,21 +91,19 @@ protected:
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
 private:
-    // 두 setter의 Apply다. 편집은 고친 필드만 자른다(UE UCapsuleComponent::PostEditChangeProperty):
-    // 반지름은 반 높이 이하로, 반 높이는 반지름 이상으로 둔다. 다른 필드를 바꾸면 그 변경이 실행
-    // 취소에 기록되지 않는다.
-    void OnCapsuleRadiusAssigned() noexcept;
-    void OnCapsuleHalfHeightAssigned() noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
 
-    // 편집·경로 쓰기는 setter를 지나 효과를 미룬다. 실행 중 API는 SetCapsuleSize다.
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCapsuleRadiusAssigned", Name = "capsuleRadius",
-                   Edit, Category = "Shape", Min = 0, Units = "Centimeters",
+    // 편집·경로 쓰기는 setter를 지나 효과를 미룬다. 편집은 고친 쪽만 맞춘다.
+    // 실행 중 API는 SetCapsuleSize다.
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnShapeSizeAssigned", Name = "capsuleRadius", Edit,
+                   Category = "Shape", Min = 0, Units = "Centimeters",
                    Help = "Radius of the capsule. Never more than the half height.")
     float capsuleRadius_ = DefaultCapsuleRadius;
     ROCKS_SETTER(AssignCapsuleRadius, capsuleRadius_)
-    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCapsuleHalfHeightAssigned",
-                   Name = "capsuleHalfHeight", Edit, Category = "Shape", Min = 0,
-                   Units = "Centimeters",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnShapeSizeAssigned", Name = "capsuleHalfHeight",
+                   Edit, Category = "Shape", Min = 0, Units = "Centimeters",
                    Help = "Half height including the hemisphere caps. Never less than the radius.")
     float capsuleHalfHeight_ = DefaultCapsuleHalfHeight;
     ROCKS_SETTER(AssignCapsuleHalfHeight, capsuleHalfHeight_)

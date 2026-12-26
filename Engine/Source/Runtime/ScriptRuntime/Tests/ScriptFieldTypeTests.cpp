@@ -1236,7 +1236,9 @@ constexpr StringView StructSchemaText =
   { "name": "Depth", "id": @{ScriptInner.depth}, "type": "int32", "access": "readWrite" },
   { "name": "Tag", "id": @{ScriptInner.tag}, "type": "string", "access": "readWrite" } ] },
 { "name": "Point", "id": @{ScriptPoint}, "kind": "struct", "fields": [
-  { "name": "Count", "id": @{ScriptPoint.count}, "type": "int32", "access": "readWrite" } ] }
+  { "name": "Count", "id": @{ScriptPoint.count}, "type": "int32", "access": "readWrite" } ] },
+{ "name": "Sealed", "id": @{ScriptSealed}, "kind": "struct", "fields": [
+  { "name": "Count", "id": @{ScriptSealed.count}, "type": "int32", "access": "readWrite" } ] }
 ] })";
 
 constexpr StringView StructProgram = R"(open class Packed : CallTarget {
@@ -1489,14 +1491,14 @@ TEST(ScriptFieldTypes_StructFields) {
     }
 
     {
-        // 배치 밖 멤버(Name)가 있는 struct는 값이 사라지므로 등록이 거부한다.
+        // 배치 밖 멤버(Guid)가 있는 struct는 값이 사라지므로 등록이 거부한다.
         ObjectRegistry registry(allocator, types, {0x5346, 7});
         const ObjectAccessContext access = registry.OwnerAccess();
         StringBuilder<StructSchemaBytes> schema(allocator);
         REQUIRE(ExpandSchema(types, {}, StructSchemaText, schema));
         Compiled compiled(allocator);
         const sparks::BytecodeModule* module = compiled.Build(
-            schema.View(), "class Lossy : CallTarget {\n    var P = Point(Count: 1);\n}\n",
+            schema.View(), "class Lossy : CallTarget {\n    var P = Sealed(Count: 1);\n}\n",
             "Lossy.spark", R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Lossy.Lossy", "id": "00000000000000000000000000000b01", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Lossy.Lossy.P", "id": "00000000000000000000000000000b02", "aliases": [], "retired": false }

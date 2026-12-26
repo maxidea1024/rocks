@@ -1,8 +1,11 @@
 #include <AssetDatabase/AssetBundleTags.h>
 
 #include <AssetRuntime/PackageTags.h>
+#include <Core/Assert.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Text/StringBuilder.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <ReflectionText/TextVisit.h>
 #include "TagFieldWalk.h"
 
@@ -111,6 +114,30 @@ private:
     AssetTagSink& sink_;
 };
 
+// object의 값을 순회해 태그를 더한다(타입이 bundle 대상을 담을 수 있을 때 부른다).
+Result<void> VisitBundles(ObjectRegistry& registry, const ObjectAccessContext& access,
+                          ObjectHandle object, Allocator& allocator, AssetTagSink& sink) noexcept {
+    BundleVisitor visitor(allocator, sink);
+    reflection_text::TextCodecOptions options;
+    // 저장되는 값만 본다(Report는 Transient만 뺀다 — EditorOnly는 수집기가 경로로 거른다). 텍스트
+    // 꼴이 없는 필드(접근기 없는 Opaque — 리플렉션 소프트 참조를 담지 않는다)는 건너뛴다: 그런
+    // 필드가 있는 에셋도 저장된다(A4e2b 리뷰 필수).
+    options.use = reflection_text::TextUse::Report;
+    options.skipFieldsWithoutText = true;
+    const auto target = reflection_text::AssignmentTarget::Live(registry, access, object);
+    return reflection_text::VisitValues(target, visitor, options);
+}
+
+// 쿠킹 패키지에서 빠지는 클래스 표지다(패키지 writer의 쿠킹 쓰기와 같다).
+constexpr uint32 CookUnsaveableTypeFlags =
+    UnsaveableTypeFlags | static_cast<uint32>(TypeFlags::EditorOnly);
+
+// 바깥 객체 사슬의 한 단계다(패키지 순회).
+struct OuterFrame {
+    ObjectHandle object{};
+    bool excluded = false;
+};
+
 } // namespace
 
 Result<void> CollectAssetBundleTags(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -126,15 +153,86 @@ Result<void> CollectAssetBundleTags(ObjectRegistry& registry, const ObjectAccess
         return carries ? Result<void>::Success() : Result<void>::Failure(carries.Error());
     }
 
-    BundleVisitor visitor(allocator, sink);
-    reflection_text::TextCodecOptions options;
-    // 저장되는 값만 본다(Report는 Transient만 뺀다 — EditorOnly는 수집기가 경로로 거른다). 텍스트
-    // 꼴이 없는 필드(접근기 없는 Opaque — 리플렉션 소프트 참조를 담지 않는다)는 건너뛴다: 그런
-    // 필드가 있는 에셋도 저장된다(A4e2b 리뷰 필수).
-    options.use = reflection_text::TextUse::Report;
-    options.skipFieldsWithoutText = true;
-    const auto target = reflection_text::AssignmentTarget::Live(registry, access, object);
-    return reflection_text::VisitValues(target, visitor, options);
+    return VisitBundles(registry, access, object, allocator, sink);
+}
+
+Result<void> CollectPackageBundleTags(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                      ObjectHandle package, Allocator& allocator,
+                                      AssetTagSink& sink) noexcept {
+    Array<ObjectHandle> inners(allocator);
+    if (auto collected = registry.CollectInners(access, package, InnerOrder::DepthFirst, inners);
+        !collected) {
+        return collected;
+    }
+
+    // 타입마다 한 번만 판정한다(레벨은 같은 클래스의 객체가 많다).
+    HashMap<TypeId, bool> carriers(allocator);
+    Array<OuterFrame> path(allocator);
+    if (auto pushed = path.TryPushBack(OuterFrame{package, false}); !pushed) {
+        return pushed;
+    }
+
+    for (ObjectHandle inner : inners) {
+        auto outer = registry.GetOuter(access, inner);
+        if (!outer) {
+            return Result<void>::Failure(outer.Error());
+        }
+
+        // DepthFirst 순서라 outer는 언제나 경로 위에 있다(맨 아래는 패키지).
+        while (!(path[path.Size() - 1].object == outer.Value())) {
+            (void)path.TryPopBack();
+            ROCKS_ASSERT(!path.IsEmpty());
+        }
+
+        auto type = registry.AcquireType(access, inner);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        bool excluded = path[path.Size() - 1].excluded;
+        if (!excluded) {
+            auto unsaveable =
+                IsUnsaveableObject(registry, access, inner, type.Value(), CookUnsaveableTypeFlags);
+            if (!unsaveable) {
+                return Result<void>::Failure(unsaveable.Error());
+            }
+
+            excluded = unsaveable.Value();
+        }
+
+        if (auto pushed = path.TryPushBack(OuterFrame{inner, excluded}); !pushed) {
+            return pushed;
+        }
+
+        if (excluded) {
+            continue;
+        }
+
+        const TypeId typeId = type.Value().Id();
+        const bool* known = carriers.Find(typeId);
+        bool carries = known != nullptr && *known;
+        if (known == nullptr) {
+            auto judged = TypeMayCarryField(type.Value(), FieldCarriesBundles, allocator);
+            if (!judged) {
+                return Result<void>::Failure(judged.Error());
+            }
+
+            carries = judged.Value();
+            if (auto inserted = carriers.Insert(typeId, bool{carries}); !inserted) {
+                return Result<void>::Failure(inserted.Error());
+            }
+        }
+
+        if (!carries) {
+            continue;
+        }
+
+        if (auto visited = VisitBundles(registry, access, inner, allocator, sink); !visited) {
+            return visited;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

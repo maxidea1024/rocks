@@ -21,8 +21,7 @@ Result<void> RotatingMovementComponent::SetRotationRate(const Rotator<double>& r
         return component_checks::Invalid();
     }
 
-    rotationRate_ = rate;
-    return Result<void>::Success();
+    return AssignRotationRate(rate);
 }
 
 Result<void> RotatingMovementComponent::SetPivotTranslation(const Vec3d& pivot) noexcept {
@@ -30,8 +29,7 @@ Result<void> RotatingMovementComponent::SetPivotTranslation(const Vec3d& pivot) 
         return component_checks::Invalid();
     }
 
-    pivotTranslation_ = pivot;
-    return Result<void>::Success();
+    return AssignPivotTranslation(pivot);
 }
 
 void RotatingMovementComponent::OnTick(const TickContext& context) noexcept {

@@ -35,7 +35,7 @@ ShellAssetSource::ShellAssetSource(Allocator& allocator, ModuleLoader& modules,
 }
 
 void ShellAssetSource::Start(config::ConfigContext* settings, graphics::Backend backend,
-                             StringView scriptProgram) noexcept {
+                             const ProjectPluginSet& plugins, StringView scriptProgram) noexcept {
     if (!session_.IsOpen() || !session_.Layout().HasMount(AssetMount::Game)) {
         Log::Info(LogEditorFramework, "The editor asset source is off: {Reason}",
                   StringView("there is no project"));
@@ -58,6 +58,7 @@ void ShellAssetSource::Start(config::ConfigContext* settings, graphics::Backend 
     desc.configAccess = session_.Packages().Access();
     desc.settings = settings;
     desc.scriptProgram = scriptProgram;
+    desc.plugins = &plugins;
     desc.deviceBackend = StringView(graphics::BackendName(backend));
     desc.deviceShaderFormat = render::EngineShaderFormat(backend);
     // 셸 엔진 셰이더 호스트의 등록부다(37.13절 2 — Main이 셸 실행 전에 Freeze했고 장면 렌더러는

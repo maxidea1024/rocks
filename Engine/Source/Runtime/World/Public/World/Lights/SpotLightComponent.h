@@ -68,13 +68,21 @@ public:
     float CosHalfConeAngle() const noexcept;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "innerConeAngle", Edit, Category = "Light", SliderMin = 1,
-                   SliderMax = 80, Units = "Degrees", Help = "Cone angle with full intensity.")
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> AddLinkedFields(Guid field, EditCompanions& out) const noexcept override;
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "innerConeAngle", Edit,
+                   Category = "Light", SliderMin = 1, SliderMax = 80, Units = "Degrees",
+                   Help = "Cone angle with full intensity.")
     float innerConeAngle_ = 0.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "outerConeAngle", Edit, Category = "Light", SliderMin = 1,
-                   SliderMax = 80, Units = "Degrees",
+    ROCKS_SETTER(AssignInnerConeAngle, innerConeAngle_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkLightDataChanged", Name = "outerConeAngle", Edit,
+                   Category = "Light", SliderMin = 1, SliderMax = 80, Units = "Degrees",
                    Help = "Cone angle where the light reaches zero.")
     float outerConeAngle_ = DefaultOuterConeAngle;
+    ROCKS_SETTER(AssignOuterConeAngle, outerConeAngle_)
 };
 
 } // namespace rocks

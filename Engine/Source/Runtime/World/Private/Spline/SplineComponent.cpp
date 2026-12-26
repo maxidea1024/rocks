@@ -1,3 +1,6 @@
+#include <Base/Compiler.h>
+#include <Core/Diagnostics/Log.h>
+#include <World/WorldLog.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Matrix4.h>
 #include <World/Actor.generated.h>
@@ -160,6 +163,31 @@ void SplineComponent::UpdateSpline() noexcept {
     NotifyNavigationDataChanged();
 }
 
+void SplineComponent::OnSplineFieldAssigned() noexcept {
+    if (writingSetting_) {
+        return;
+    }
+
+    // 거리 표는 부모의 월드 scale을 읽으므로 쓰는 동안 만들지 않는다.
+    UpdateCurves();
+    reparamValid_ = false;
+    InvalidateBounds();
+    MarkRenderStateDirtyIfPresent();
+    DeferEditEffect(EditEffect::Navigation);
+}
+
+void SplineComponent::ApplyEditEffects(uint16 effects) noexcept {
+    if ((effects & EditEffectBit(EditEffect::Navigation)) != 0) {
+        if (auto matched = MatchCurvePoints(); !matched) {
+            Log::Warning(LogWorld,
+                         "Spline component #{Slot} could not match its curve points ({Error})",
+                         Handle().slot, ErrorCodeName(matched.Error()));
+        }
+    }
+
+    PrimitiveComponent::ApplyEditEffects(effects);
+}
+
 void SplineComponent::FinishEdit(bool updateSpline) noexcept {
     if (updateSpline) {
         UpdateSpline();
@@ -264,7 +292,7 @@ Result<void> SplineComponent::SetReparamStepsPerSegment(int32 steps) noexcept {
     }
 
     if (reparamStepsPerSegment_ != steps) {
-        reparamStepsPerSegment_ = steps;
+        WriteSetting(&SplineComponent::AssignReparamStepsPerSegment, steps);
         UpdateSpline();
     }
 
@@ -276,20 +304,19 @@ Result<void> SplineComponent::SetDuration(float seconds) noexcept {
         return InvalidSplineValue();
     }
 
-    duration_ = seconds;
-    return Result<void>::Success();
+    return AssignDuration(seconds);
 }
 
 void SplineComponent::SetStationaryEndpoints(bool stationary) noexcept {
     if (stationaryEndpoints_ != stationary) {
-        stationaryEndpoints_ = stationary;
+        WriteSetting(&SplineComponent::AssignStationaryEndpoints, stationary);
         UpdateSpline();
     }
 }
 
 void SplineComponent::SetClosedLoop(bool closed, bool updateSpline) noexcept {
-    closedLoop_ = closed;
-    loopPositionOverride_ = false;
+    WriteSetting(&SplineComponent::AssignClosedLoop, closed);
+    WriteSetting(&SplineComponent::AssignLoopPositionOverride, false);
     FinishEdit(updateSpline);
 }
 
@@ -300,9 +327,9 @@ Result<void> SplineComponent::SetClosedLoopAtPosition(bool closed, float key,
     }
 
     // UE SetClosedLoopAtPosition(SplineComponent.cpp:1479).
-    closedLoop_ = closed;
-    loopPositionOverride_ = closed;
-    loopPosition_ = key;
+    WriteSetting(&SplineComponent::AssignClosedLoop, closed);
+    WriteSetting(&SplineComponent::AssignLoopPositionOverride, closed);
+    WriteSetting(&SplineComponent::AssignLoopPosition, key);
     FinishEdit(updateSpline);
     return Result<void>::Success();
 }
@@ -328,7 +355,7 @@ Result<void> SplineComponent::SetDefaultUpVector(const Vec3d& up,
         return InvalidSplineValue();
     }
 
-    defaultUpVector_ = local;
+    WriteSetting(&SplineComponent::AssignDefaultUpVector, local);
     UpdateSpline();
     return Result<void>::Success();
 }
@@ -364,7 +391,9 @@ Result<Vec3d> SplineComponent::ToLocalVector(const Vec3d& world) const noexcept 
 // --- 점 읽기 ---
 
 bool SplineComponent::IsValidPoint(int32 index) const noexcept {
-    return index >= 0 && static_cast<usize>(index) < position_.PointCount();
+    return index >= 0 && static_cast<usize>(index) <
+                             math::Min(position_.PointCount(),
+                                       math::Min(rotation_.PointCount(), scale_.PointCount()));
 }
 
 int32 SplineComponent::SplineSegmentCount() const noexcept {
@@ -694,7 +723,7 @@ Result<void> SplineComponent::AddPoint(const SplinePoint& point, bool updateSpli
     const usize newCount = position_.PointCount();
     if (loopPositionOverride_ && newCount > 0 &&
         loopPosition_ <= position_.GetPoint(newCount - 1).inValue) {
-        loopPositionOverride_ = false;
+        WriteSetting(&SplineComponent::AssignLoopPositionOverride, false);
     }
 
     FinishEdit(updateSpline);
@@ -771,7 +800,7 @@ Result<void> SplineComponent::SetSplinePoints(Span<const Vec3d> positions,
             PositionPoint(key, Vec3d::One(), zero, zero, InterpCurveMode::CurveAuto));
     }
 
-    loopPositionOverride_ = false;
+    WriteSetting(&SplineComponent::AssignLoopPositionOverride, false);
     FinishEdit(updateSpline);
     return Result<void>::Success();
 }
@@ -1271,6 +1300,114 @@ bool SplineComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
     }
 
     return true;
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> SplineComponent::AddLinkedFields(Guid field, EditCompanions& out) const noexcept {
+    // 루프, 끝점, 점 편집은 세 곡선의 루프 키와 자동 접선을 바꾼다.
+    using Type = GeneratedType<SplineComponent>;
+    const Guid curves[] = {Type::NotifyId<&SplineComponent::position_>(),
+                           Type::NotifyId<&SplineComponent::rotation_>(),
+                           Type::NotifyId<&SplineComponent::scale_>()};
+    bool shapes = field == Type::NotifyId<&SplineComponent::closedLoop_>() ||
+                  field == Type::NotifyId<&SplineComponent::stationaryEndpoints_>() ||
+                  field == Type::NotifyId<&SplineComponent::loopPositionOverride_>() ||
+                  field == Type::NotifyId<&SplineComponent::loopPosition_>();
+    for (const Guid curve : curves) {
+        shapes = shapes || field == curve;
+    }
+
+    for (const Guid curve : curves) {
+        if (!shapes || field == curve) {
+            continue;
+        }
+
+        if (auto added = out.Add(curve); !added) {
+            return added;
+        }
+    }
+
+    return PrimitiveComponent::AddLinkedFields(field, out);
+}
+
+Result<void> SplineComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<SplineComponent>;
+    if (field == Type::NotifyId<&SplineComponent::position_>() ||
+        field == Type::NotifyId<&SplineComponent::rotation_>() ||
+        field == Type::NotifyId<&SplineComponent::scale_>()) {
+        return MatchCurvePoints();
+    }
+
+    if (field == Type::NotifyId<&SplineComponent::reparamStepsPerSegment_>()) {
+        return AssignReparamStepsPerSegment(math::Clamp(
+            reparamStepsPerSegment_, MinReparamStepsPerSegment, MaxReparamStepsPerSegment));
+    }
+
+    if (field == Type::NotifyId<&SplineComponent::duration_>()) {
+        return AssignDuration(math::Max(duration_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&SplineComponent::defaultUpVector_>()) {
+        // 0은 방향이 아니다.
+        return AssignDefaultUpVector(defaultUpVector_.LengthSquared() == 0.0 ? Vec3d(0.0, 0.0, 1.0)
+                                                                             : defaultUpVector_);
+    }
+
+    return PrimitiveComponent::SettleEditedField(field);
+}
+
+#endif
+
+Result<void> SplineComponent::MatchCurvePoints() noexcept {
+    const usize count = position_.PointCount();
+    bool same = rotation_.PointCount() == count && scale_.PointCount() == count;
+    for (usize index = 0; same && index < count; ++index) {
+        const float key = position_.GetPoint(index).inValue;
+        same = rotation_.GetPoint(index).inValue == key && scale_.GetPoint(index).inValue == key;
+    }
+
+    if (same) {
+        return Result<void>::Success();
+    }
+
+    const auto match = [&](auto& matched, const auto& curve, auto fallback) noexcept {
+        // 같은 키의 점은 앞에 들어가므로 뒤에서부터 넣는다.
+        for (usize index = position_.PointCount(); index-- > 0;) {
+            auto point = index < curve.PointCount() ? curve.GetPoint(index) : fallback;
+            point.inValue = position_.GetPoint(index).inValue;
+            auto added = matched.TryAddPoint(point);
+            if (!added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+
+        return Result<void>::Success();
+    };
+    const Quatd identity = Quatd::Identity();
+    const Vec3d zero;
+    Allocator& allocator = reparam_.GetAllocator();
+    InterpCurve<Quatd> rotation(allocator);
+    InterpCurve<Vec3d> scale(allocator);
+    if (auto matched =
+            match(rotation, rotation_,
+                  RotationPoint(0.0f, identity, identity, identity, InterpCurveMode::CurveAuto));
+        !matched) {
+        return matched;
+    }
+
+    if (auto matched =
+            match(scale, scale_,
+                  PositionPoint(0.0f, Vec3d::One(), zero, zero, InterpCurveMode::CurveAuto));
+        !matched) {
+        return matched;
+    }
+
+    // 루프 키와 자동 접선은 Apply가 다시 계산한다.
+    if (auto assigned = AssignRotation(rotation); !assigned) {
+        return assigned;
+    }
+
+    return AssignScale(scale);
 }
 
 } // namespace rocks

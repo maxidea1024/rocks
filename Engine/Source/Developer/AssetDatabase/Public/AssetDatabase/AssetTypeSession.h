@@ -37,10 +37,26 @@ class ModuleLoader;
 // (SubtitleWidget — Docs/Design/AudioSystem 3.59.4절)다. StaticLighting은 레벨 조명 자료
 // (LevelLightingData — Docs/Design/Ignis 14.6.9절, 빠지면 그 패키지 열기·asset-cook이 모르는
 // 타입으로 실패한다. 목록 호스트는 ProductAssetHooks → StaticLightingCook으로 링크한다)다.
-inline constexpr StringView AssetTypeModules[] = {
-    "Animation",    "Mesh",        "Texture", "AudioAssets", "SoundGraph",    "CurveAssets",
-    "CurveAtlas",   "LevelAssets", "Prefab",  "Terrain",     "PlumeSchema",   "UiWidget",
-    "InputActions", "UiScreens",   "UiWorld", "SubtitleUi",  "StaticLighting"};
+// Abilities는 능력 정의와 능력 효과, 태그 효과 테이블, 능력 입력 표(AbilityDefinition·
+// AbilityEffect·TagEffectTable·AbilityInputMap — Docs/Design/Abilities 6.1·3.1·5.7·6.7절)과
+// 그 목록(AbilityKit — 같은 문서 11.2.1절),
+// AbilityCues는 연출 에셋(AbilityCue — 같은 문서 8.4절),
+// GameFeatures는 게임 기능 데이터(GameFeatureData — Docs/Design/ModularGameplay 6.1절)고
+// AbilityFeatures는 그 안에 드는 능력 action(Docs/Design/Abilities 11.2.2절)이다.
+// GameplayInteractions는 그 의존까지 더해 StateTree·행동 트리·Blackboard·EQS·Smart Object 정의
+// 에셋이다. 빠지면 그 형식의 패키지 열기· asset-new·asset-cook이 모르는 타입으로 실패한다(목록
+// 호스트는 ProductAssetHooks를 거쳐 링크한다).
+inline constexpr StringView AssetTypeModules[] = {"Animation",      "Mesh",
+                                                  "Texture",        "AudioAssets",
+                                                  "SoundGraph",     "CurveAssets",
+                                                  "CurveAtlas",     "LevelAssets",
+                                                  "Prefab",         "Terrain",
+                                                  "PlumeSchema",    "UiWidget",
+                                                  "InputActions",   "UiScreens",
+                                                  "UiWorld",        "SubtitleUi",
+                                                  "StaticLighting", "Abilities",
+                                                  "AbilityCues",    "AbilityFeatures",
+                                                  "GameFeatures",   "GameplayInteractions"};
 
 // 에셋 타입 등록 세션이다(ModuleLoader 3.11절): 에셋 타입 모듈(AssetTypeModules — AssetRuntime은 그
 // 의존)을 시작하고 이 TypeRegistry의 타입 등록기를 붙인다. Name pool도 둔다. 소멸이 등록기를 떼고

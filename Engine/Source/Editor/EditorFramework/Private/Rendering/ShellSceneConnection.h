@@ -42,7 +42,7 @@ class ShellSceneRendering;
 //   ShellSceneConnection sceneConnection(allocator, modules, assets.Types(), assets.Names(),
 //                                        scenes, outerSubsystems);
 //   ...
-//   assetSource.Start(settings, backend);
+//   assetSource.Start(settings, backend, plugins, scriptProgram);
 //   sceneConnection.Start(assetSource, levels.Session());   // 루프 전 — 레벨이 열리기 전
 //   ...프레임 갱신마다 assetSource.Tick() 바로 뒤 sceneConnection.PumpAssets()...
 //

@@ -658,6 +658,7 @@ TEST(EditorPackageSave_AssetBundleTags) {
     constexpr uint64 BundleId = 2860;
     constexpr uint64 PortraitTarget = 2861;
     constexpr uint64 PlainTarget = 2862;
+    constexpr uint64 PartTarget = 2863;
     auto path = ParseLogicalPath(env.allocator, "/Game/Bundles/Hero");
     REQUIRE(path);
     auto made = set.Create(path.Value(), GeneratedType<asset_fixture::BundleAsset>::Id(),
@@ -669,20 +670,32 @@ TEST(EditorPackageSave_AssetBundleTags) {
     REQUIRE(bundle != nullptr);
     REQUIRE(bundle->portrait.TryAssign(FixedId(PortraitTarget), ""));
     REQUIRE(bundle->plain.TryAssign(FixedId(PlainTarget), ""));
+    // 하위 객체의 필드도 같은 태그가 된다(Docs/Design/ModularGameplay 6.2절).
+    using Part = asset_fixture::BundlePart;
+    const ObjectHandle part =
+        Make<Part>(set.Registry(), GeneratedType<Part>::Id(), representative.Value(), "Part");
+    auto* partValue = Pointer<Part>(set.Registry(), part);
+    REQUIRE(partValue != nullptr);
+    REQUIRE(partValue->sound.TryAssign(FixedId(PartTarget), ""));
     REQUIRE(set.Save(FixedId(BundleId), scene.lock, EditorSaveOptions{}));
     auto entry = scene.project.index.FindById(FixedId(BundleId));
     REQUIRE(entry);
     char value[64] = {};
     FixedStringBuilder portrait{Span<char>(value)};
     REQUIRE(portrait.TryAppendFormat("{}", FixedId(PortraitTarget)));
+    char partText[64] = {};
+    FixedStringBuilder partMember{Span<char>(partText)};
+    REQUIRE(partMember.TryAppendFormat("{}", FixedId(PartTarget)));
     usize ui = 0;
     usize game = 0;
+    usize audio = 0;
     for (const PackageTag& tag : entry.Value()->tags) {
+        audio += tag.key.View() == "Bundle.Audio" && tag.value.View() == partMember.View() ? 1 : 0;
         ui += tag.key.View() == "Bundle.UI" && tag.value.View() == portrait.View() ? 1 : 0;
         game += tag.key.View() == "Bundle.Game" && tag.value.View() == portrait.View() ? 1 : 0;
     }
 
-    CHECK(ui == 1 && game == 1 && entry.Value()->tags.Size() == 2);
+    CHECK(ui == 1 && game == 1 && audio == 1 && entry.Value()->tags.Size() == 3);
 }
 
 namespace {

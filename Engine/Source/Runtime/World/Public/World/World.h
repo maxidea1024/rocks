@@ -14,6 +14,7 @@
 #include <Core/Text/String.h>
 #include <Core/Time/GameClock.h>
 #include <Core/Traits.h>
+#include <Core/TypeKey.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ClassRef.h>
 #include <Object/NativeClass.h>
@@ -739,6 +740,13 @@ public:
     // OnActorArriving 안에서 부른다. 스크립트가 없는 World면 아무것도 하지 않는다.
     void NotifySavedValuesRestored(ObjectHandle object) noexcept;
 
+    // 저장 상태 접점이 object(Actor나 Component)의 저장 필드를 읽을 때 부르는 셋이다. Component의
+    // 같은 이름 함수에 넘긴다(Component::SavesField, OnSavingWorldState, OnWorldStateSaved).
+    // Actor의 필드는 늘 저장하고 할 일이 없다. NotifySavingState의 오류: Component가 준 것.
+    bool SavesField(ObjectHandle object, const Guid& field) noexcept;
+    Result<void> NotifySavingState(ObjectHandle object) noexcept;
+    void NotifyStateSaved(ObjectHandle object) noexcept;
+
     // EndPlay를 시작했는지다. Shutdown이 끝날 때까지 참이다. 참이면 Actor가 이미 정리됐거나
     // 정리되는 중이라 World의 상태를 담을 수 없다.
     bool HasEndedPlay() const noexcept {
@@ -826,6 +834,16 @@ public:
     // 취소한다(ScriptObjectHost::CancelPendingScriptCalls — UE AbortLatentActions). host가 없으면
     // 할 일이 없다.
     void CancelPendingScriptCalls(ObjectHandle object) noexcept;
+
+    // 스크립트를 다시 읽을 때마다 달라지는 번호다(ScriptObjectHost::ScriptRevision). 함수 본문만
+    // 바뀌면 클래스의 revision은 그대로이므로, 스크립트에 기댄 것을 새로 만들지는 이것으로 본다.
+    // host가 없으면 0이다.
+    uint32 ScriptRevision() const noexcept;
+
+    // 스크립트 클래스의 object가 거듭 멈춰 더는 함수를 받지 않는지다(
+    // ScriptObjectHost::IsScriptObjectIsolated). CreateScriptObject로 만든 것, Actor, Component에
+    // 묻는다. 스크립트 클래스가 아니거나 host가 없으면 거짓이다.
+    bool IsScriptObjectIsolated(ObjectHandle object) const noexcept;
 
     // 중력 Z(cm/s²)다(UE UWorld::GetGravityZ — Docs/Design/WorldSettings 3.4.3절): 유효
     // WorldSettings overrideWorldGravity면 globalGravityZ, 아니면 프로젝트 기본(물리 장면의
@@ -1322,6 +1340,33 @@ public:
         return scriptEntryDepth_ != 0;
     }
 
+    // RunAfterScriptCall이 부르는 함수다.
+    using AfterScriptCall = void (*)(void* context) noexcept;
+
+    // 지금 도는 스크립트가 모두 돌아온 뒤에 run(context)를 한 번 부르기로 한다(Docs/Design/
+    // EngineRuntime 7.4절 ERD221). 스크립트가 부른 C++이 그 스크립트의 실행을 취소하거나 같은
+    // 객체의 스크립트를 다시 시작하려는데, 도는 조각이 아직 있어 못 할 때 쓴다. 가장 바깥
+    // EndScriptEntry가 지연 변경 다음에 요청 순서로 부른다. World 스레드에서만 부른다.
+    //
+    // 결과: 부르기로 했으면 참이다. 스크립트 진입 밖이면 거짓이고 run을 부르지 않으므로 그 자리에서
+    // 바로 하면 된다. 할당 실패는 OutOfMemory이고 부르지 않는다. context는 불리거나
+    // CancelAfterScriptCall로 거둘 때까지 살아 있어야 한다. 같은 요청을 두 번 하면 두 번 부른다.
+    //
+    // 사용 예:
+    //   auto later = world.RunAfterScriptCall(&FinishStops, this);
+    //   if (later && !later.Value()) {
+    //       FinishStops(this); // 스크립트가 돌고 있지 않다
+    //   }
+    Result<bool> RunAfterScriptCall(AfterScriptCall run, void* context) noexcept;
+
+    // context로 한 요청 가운데 아직 부르지 않은 것을 모두 거둔다. context가 사라지기 전에 부른다.
+    void CancelAfterScriptCall(void* context) noexcept;
+
+    // 스크립트 진입이 한 번 끝날 때 RunAfterScriptCall의 요청을 부르는 수의 한도다. 요청이
+    // 스크립트를 부르고 그 스크립트가 다시 요청을 만드는 일이 끝나지 않을 때 멈춘다. 남은 요청은
+    // 다음 진입 끝이나 그 프레임의 파괴 정리 앞에서 이어서 부른다.
+    static constexpr uint32 MaxAfterScriptCalls = 1024;
+
     // 적용을 기다리는 지연 변경 수다(시험·진단 — 같은 대상·같은 종류는 하나).
     usize DeferredChangeCount() const noexcept {
         return deferredChanges_.Size();
@@ -1416,6 +1461,17 @@ public:
     // 거짓이다 (Registry가 죽음으로 알린다). 할당하지 않고 객체를 빌리지 않는다(레코드만 본다).
     // 스크립트 관찰마다 불리므로 파괴 대기 객체가 없으면(정리 목록이 비면) 레코드를 보지 않는다.
     bool IsPendingDestroy(ObjectHandle object) const noexcept;
+
+    // IsPendingDestroy와 같지만 스크립트 진입 안에서 미뤄져 아직 적용되지 않은 파괴 요청도 참이다
+    // (Component면 자기 요청만이다 — 소유 Actor의 미뤄진 요청은 Actor로 묻는다). 같은 자리를 새
+    // Component로 채우려는 쪽이 "곧 사라질 것"을 없는 것으로 볼 때 쓴다 — Component 타입
+    // 규칙(unique 등)도 이 함수로 본다. 할당하지 않고 객체를 빌리지 않는다.
+    //
+    // 사용 예:
+    //   (void)world.DestroyComponent(old);
+    //   if (world.IsDestroyRequested(old)) { auto added = world.AddComponent<Shield>(actor); }
+    bool IsDestroyRequested(ObjectHandle object) const noexcept;
+
     // object의 소유 Actor다(수명 묶음 — ScriptRuntime 12장 15절 b2-D7): Actor면 자기, Component면
     // 그 레코드의 소유 Actor, 이 World의 레코드가 없으면 null이다. 할당하지 않고 객체를 빌리지
     // 않는다.
@@ -2561,6 +2617,18 @@ public:
         return entityLinks_.Links().Size();
     }
 
+#if ROCKS_WITH_EDITOR_DATA
+    // level의 Component마다 Component::OnLevelSaving을 부른다(Docs/Design/LevelPackage 6.3절).
+    // 펼친 prefab의 것도 부른다. 저장·Tryout 복사가 배치 기록을 다시 만들기 앞에 부른다. World가
+    // 안전 지점(IsSettled)이어야 한다.
+    //
+    // 오류: 안전 지점이 아니거나(파괴를 기다리는 Level도 이것이다) 알림을 받은 쪽이
+    // Actor·Component를 만들거나 없앰 Busy(뒤의 것은 Error 로그), 없는 객체 StaleHandle, Level이
+    // 아닌 객체 TypeMismatch, OnLevelSaving의 첫 오류(Error 로그), 할당 실패. 앞서 알린 Component의
+    // 값과 알림이 바꾼 구조는 되돌리지 않는다. 부착 변경은 찾지 않는다.
+    Result<void> NotifyLevelSaving(ObjectHandle level) noexcept;
+#endif
+
     // level의 배치 기록을 다시 만든다(레벨 저장 직전 — LevelAssetsEditor SaveLevel·SaveLevelCopy가
     // purpose Save로, Tryout 복제 직전 SyncLevelsForTryout이 Tryout으로 부른다 — hook에 그대로
     // 넘긴다). sync가 묶인 타입은 hook이 낸 새 원소로, 나머지 타입(sync 없음·hook 없음·빈 원소)은
@@ -2702,9 +2770,9 @@ public:
         }
     }
 
-    // 형식을 실행 중에 아는 위의 것이다(UE AActor::FindComponentByClass): actor의 Component 중
-    // type(또는 파생)인 첫 번째다. 파괴 대기 Component는 뺀다. 없거나 이 World의 Actor가 아니면
-    // null이다.
+    // 형식을 실행 중에 아는 위의 것이다(UE AActor::FindComponentByClass·FindComponentByInterface):
+    // actor의 Component 중 type(또는 파생)이거나, type이 interface면 그것을 구현하는 첫 번째다.
+    // 파괴 대기 Component는 뺀다. 없거나 이 World의 Actor가 아니면 null이다.
     //
     // 사용 예:
     //   const ObjectHandle found = world.FindComponent(actor, descs[index].type);
@@ -3425,6 +3493,8 @@ private:
     bool ReserveDeferredChanges(usize objects) noexcept;
     // 창·진입 끝: 적용 중·종료 정리 중이 아니고 큐가 있으면 적용한다.
     void ApplyDeferredChangesAtBoundary() noexcept;
+    // RunAfterScriptCall의 요청을 부른다. 스크립트 진입 안이거나 이미 부르는 중이면 아무 일도 없다.
+    void RunAfterScriptCalls() noexcept;
     // 큐를 최대 MaxChangeApplyRounds round 적용한다(넘기면 남긴다 — 넘김 경고·요약).
     void ApplyDeferredChanges() noexcept;
     void ApplyDeferredChange(const DeferredChange& change) noexcept;
@@ -4088,6 +4158,16 @@ private:
     Array<DeferredChange> deferredChanges_{allocator_};
     Array<DeferredChange> applyingChanges_{allocator_};
     uint32 scriptEntryDepth_ = 0;
+    // 스크립트가 돌아온 뒤에 부를 것이다(ERD221).
+    struct AfterScriptCallRequest {
+        AfterScriptCall run = nullptr;
+        void* context = nullptr;
+    };
+
+    Array<AfterScriptCallRequest> afterScriptCalls_{allocator_};
+    bool runningAfterScriptCalls_ = false;
+    // 요청이 한도를 넘어 남은 뒤 아직 비지 않았는지다(경고를 한 번만 한다).
+    bool afterScriptCallsCarried_ = false;
     uint32 changeWindowDepth_ = 0;
     // 활성 전환 깊이(ActivationScope)다.
     uint32 activationDepth_ = 0;
@@ -4127,3 +4207,5 @@ private:
 };
 
 } // namespace rocks
+
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::World, ROCKS_WORLD_API)

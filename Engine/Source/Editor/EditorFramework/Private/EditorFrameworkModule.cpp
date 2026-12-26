@@ -79,6 +79,7 @@
 #include <EditorFramework/Shell/StartupProject.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
+#include <AssetDatabase/ToolPlugins.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Core/ScopeExit.h>
@@ -110,6 +111,7 @@
 #include <Platform/Clock.h>
 #include <Platform/File.h>
 #include <PlatformWindow/Window.h>
+#include <Projects/ProjectPluginSet.h>
 #include <RenderBase/ProjectShaderSettings.h>
 #include <RenderBase/RenderLane.h>
 #include <Renderer/RendererSystemSettings.h>
@@ -270,6 +272,26 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::ProjectOpenFailed);
     }
 
+    // 프로젝트가 켠 플러그인이다(Docs/Design/ModularGameplay 6.1절): 태그·액션 원천, 편집 Sparks,
+    // Tryout과 모듈들이 이 목록 하나를 본다. 기술자가 깨졌으면 에셋을 열 때 이미 거절됐다.
+    ProjectPluginSet plugins;
+    if (auto resolved = ResolveToolPlugins(assets.Session().Layout(), plugins); !resolved) {
+        Log::Error(LogEditorFramework, "The plugins of the project could not be resolved: {Reason}",
+                   plugins.ErrorText());
+        return ExitCode(ShellExit::ProjectOpenFailed);
+    }
+
+    HostServices& hostServices = args.modules->Services();
+    if (auto registered = hostServices.Register(plugins); !registered) {
+        Log::Error(LogEditorFramework, "The plugin list could not be offered to modules ({Error})",
+                   ErrorCodeName(registered.Error()));
+        return ExitCode(ShellExit::ProjectOpenFailed);
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        (void)hostServices.Unregister(plugins);
+    };
+
     // 에디터 에셋 소스다(39.3절 4 ES4a): 에셋 재료 바로 뒤, 레벨 재료(편집 World)·Tryout보다 먼저
     // 만들어 그 둘보다 나중에 부순다. 시작은 셸 알림 서비스가 붙은 뒤다(실패 알림이 보이게).
     ShellAssetSource assetSource(allocator, *args.modules, assets.Session(), assets.Types(),
@@ -284,7 +306,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 먼저 만들어 나중에 부순다. 실패는 원인 Error 뒤 사전 없이 계속하고, 알림은 알림 목록이 창에
     // 붙은 뒤 띄운다.
     ShellTags shellTags(allocator);
-    (void)shellTags.Start(assets.Session().Layout());
+    (void)shellTags.Start(assets.Session().Layout(), plugins);
 
     // 패널 글자 셰이퍼다(셸 글꼴 — Output Log·확장 패널이 함께 쓴다).
     auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator, allocator, font);
@@ -365,7 +387,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     }
 
     ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings,
-                       assets.Session().Layout(), &assetSource,
+                       assets.Session().Layout(), plugins, &assetSource,
                        {args.bootTryoutSettings, args.bootTryoutState}, extensions, tryoutScripts,
                        args.previewTextService);
     // 기능 모듈이 도는 세션에 닿는 길이다. 확장을 놓으면 이것으로 세션을 먼저 끝낸다.
@@ -705,7 +727,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // Sparks 리터럴 사전이다(34장 STD172 — 기능 모듈이 모두 올라온 뒤라 CVar가 다 있다). 사람 없는
     // 실행은 파일을 쓰지 않는다(STD174 — self-test는 메모리 글자를 본다). 프레임 갱신이 가리키므로
     // 창 집합보다 먼저 만든다.
-    ShellSparksDictionary sparksDictionary(allocator, assets.Session().Layout(), args.settings);
+    ShellSparksDictionary sparksDictionary(allocator, assets.Session().Layout(), plugins,
+                                           args.settings);
     if (auto started = sparksDictionary.Start(headless ? SparksDictionaryOutput::Text
                                                        : SparksDictionaryOutput::WatchedFile);
         !started) {
@@ -1455,7 +1478,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         }
     }
 
-    assetSource.Start(args.settings, args.graphicsBackend, sourceProgram.View());
+    assetSource.Start(args.settings, args.graphicsBackend, plugins, sourceProgram.View());
     // viewport 장면 재료는 소스 바로 뒤, 레벨이 열리기 전에 선다(37.13절 1 — 시작·복구 레벨은
     // 루프 안에서 열린다).
     sceneConnection.Start(assetSource, levels.Session());
@@ -1480,7 +1503,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // Registry는 셸 TypeRegistry에 거는 binder가 같은 프로그램으로 묶는다(ScriptRuntime 54.3절 —
     // 셸 타입·태그 사전·설정 문맥).
     sparksEditScripts.Start(
-        tryoutScripts, assets.Session().Layout(),
+        tryoutScripts, assets.Session().Layout(), plugins,
         {.manager = sceneConnection.Manager(), .lookup = &sparksAssetLookup},
         {.types = &assets.Types(), .tags = shellTags.Dictionary(), .settings = args.settings});
     shellTags.NotifyIfFailed(notifications);

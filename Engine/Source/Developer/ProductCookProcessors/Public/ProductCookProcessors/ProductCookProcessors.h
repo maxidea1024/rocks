@@ -1,5 +1,11 @@
 #pragma once
 
+#include <AbilitiesCook/AbilityCueCook.h>
+#include <AbilitiesCook/AbilityDefinitionCook.h>
+#include <AbilitiesCook/AbilityEffectCook.h>
+#include <AbilitiesCook/AbilityInputMapCook.h>
+#include <AbilitiesCook/AbilityKitCook.h>
+#include <AbilitiesCook/TagEffectTableCook.h>
 #include <AnimationTools/AnimationClipCook.h>
 #include <AnimationTools/AnimationCompositionCook.h>
 #include <AssetCooker/CookProcessor.h>
@@ -9,6 +15,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <CurveAssetTools/CurveTableCook.h>
+#include <GameFeaturesCook/GameFeatureDataCook.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <MaterialCook/MaterialCookProcessor.h>
 #include <MaterialCook/MaterialEditorShaderSetRebuilder.h>
@@ -22,6 +29,7 @@
 #include <PrefabEditor/PrefabCook.h>
 #include <SoundGraphTools/SoundGraphCook.h>
 #include <StaticLightingCook/LevelLightingDataCook.h>
+#include <Tags/TagDictionary.h>
 #include <TextureTools/SparseVolumeTextureCook.h>
 #include <TextureTools/TextureCook.h>
 #include <UiAssetTools/RichTextStyleSheetCook.h>
@@ -37,7 +45,7 @@
 // 건다(원천 쿠킹에는 산출물 단계가 없고, 걸면 같은 프로세스의 다른 쿠킹이 Busy가 된다).
 //
 // 사용 예:
-//   ProductCookProcessors cook(allocator);
+//   ProductCookProcessors cook(allocator, &layout); // 태그 원본을 찾을 프로젝트 배치
 //   cook.settings = &settings.Context();      // 물리·navigation 설정을 읽을 문맥
 //   DefaultCookProcessor fallback;
 //   CookProcessorTable table(allocator, types, fallback);
@@ -46,17 +54,26 @@
 // 수명: 묶음은 그것을 등록한 표보다 오래 산다. 등록한 표를 쓰는 동안 옮기거나 파괴하지 않는다.
 namespace rocks {
 
+class ProjectLayout;
+
 // 제품 쿠킹 처리기다. 머티리얼 처리기는 등록 때 형식 정의 사실을 읽고 실행 안 셰이더 묶음 표를
 // 건다(MaterialSystem 12.8절 MS3d4).
 struct ProductCookProcessors {
-    explicit ProductCookProcessors(Allocator& allocator) noexcept
-        : soundGraph(allocator), plumeSystem(allocator), level(allocator), prefab(allocator),
-          material(allocator, {}, nullptr), formats(allocator), bundles(allocator) {
+    // project는 layout이다. 아직 모르면 null을 주고 등록하기 전에 넣는다.
+    ProductCookProcessors(Allocator& allocator, const ProjectLayout* project) noexcept
+        : layout(project), soundGraph(allocator), plumeSystem(allocator), level(allocator),
+          prefab(allocator), tags(allocator), abilityEffect(allocator), abilityKit(allocator),
+          abilityCue(allocator), material(allocator, {}, nullptr), formats(allocator),
+          bundles(allocator) {
     }
 
     // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook은 쿠킹 프로젝트 층을 넣은
     // 뒤 등록하므로 등록 때 읽는다). null(설정 부팅 실패)이면 등록이 실패한다.
     config::ConfigContext* settings = nullptr;
+    // 쿠킹하는 프로젝트의 배치다(Docs/Design/Abilities 3.6절). 등록할 때 엔진·프로젝트·켜진
+    // 플러그인의 `Config/Tags`를 읽어 tags를 만든다. 등록할 때만 읽는다. null이면 태그 사전이 없어
+    // 능력 효과와 태그 효과 테이블의 쿠킹만 실패한다.
+    const ProjectLayout* layout;
     TextureCookProcessor texture;
     // sparse volume texture(Docs/Design/Renderer 48.11절 7).
     SparseVolumeTextureCookProcessor sparseVolumeTexture;
@@ -90,6 +107,23 @@ struct ProductCookProcessors {
     // 레벨 조명 자료(Docs/Design/Ignis 14.6.9절 IG1c2 — 프로파일이 쓰지 않는 라이트맵 텍스처를
     // 뺀다).
     LevelLightingDataCookProcessor levelLightingData;
+    // 게임 기능 데이터(Docs/Design/ModularGameplay 6.3절 — 켤 수 없는 기능이면 쿠킹 오류).
+    GameFeatureDataCookProcessor gameFeatureData;
+    // 능력과 능력 효과, 태그 효과 테이블, 능력 입력 표, AbilityKit이 쓰는 태그의 사전이다. 등록할
+    // 때 만들고 그 뒤에는 바꾸지 않는다.
+    tags::TagDictionary tags;
+    // 능력 효과(Docs/Design/Abilities 3.6절 — 적용할 수 없는 효과면 쿠킹 오류).
+    AbilityEffectCookProcessor abilityEffect;
+    // 태그 효과 테이블(Docs/Design/Abilities 5.7절 — 쓸 수 없는 테이블이면 쿠킹 오류).
+    TagEffectTableCookProcessor tagEffectTable;
+    // 능력 정의(Docs/Design/Abilities 6.1절 — 쓸 수 없는 정의면 쿠킹 오류).
+    AbilityDefinitionCookProcessor abilityDefinition;
+    // 능력 입력 표(Docs/Design/Abilities 6.7절 — 쓸 수 없는 표면 쿠킹 오류).
+    AbilityInputMapCookProcessor abilityInputMap;
+    // 능력, 효과, 수치 묶음의 목록(Docs/Design/Abilities 11.2.1절 — 줄 수 없는 목록이면 쿠킹 오류).
+    AbilityKitCookProcessor abilityKit;
+    // 연출 에셋(Docs/Design/Abilities 8.5절 — 낼 수 없거나 태그가 겹치면 쿠킹 오류).
+    AbilityCueCookProcessor abilityCue;
     MaterialCookProcessor material;
     // 실행 안 표·너겟에 Record가 없는 재사용 머티리얼의 묶음을 에디터 패키지로 다시 만든다(MS3d4b).
     MaterialEditorShaderSetRebuilder rebuilder{material};
@@ -110,8 +144,10 @@ struct ProductCookProcessors {
 // PhysicsModule 7.1.30절 PH6e3c·9.9.3절 PH9e4). 오류: null state InvalidArgument,
 // ConfigureStaticMeshCookPhysics·ConfigurePhysicsAssetCookPhysics의 오류(settings null
 // InvalidArgument·PhysicsSettings 미등록 NotFound·검증 거부 InvalidArgument — Error 로그), 형식
-// 정의 읽기 오류, 처음 실패한 등록의 오류. 한 state는 한 번만 등록한다. 다시 부르면(실패한 뒤도)
-// InvalidArgument다 — 형식 표를 다시 읽으면 앞 등록에 건 형식 view·전역 binding이 낡는다.
+// 정의 읽기 오류, 처음 실패한 등록의 오류. 태그 원본의 오류는 등록을 막지 않는다. Error로 남기고
+// 능력 효과의 쿠킹만 실패한다(할당 실패는 등록 오류다). 한 state는 한 번만 등록한다. 다시
+// 부르면(실패한 뒤도) InvalidArgument다 — 형식 표를 다시 읽으면 앞 등록에 건 형식 view·전역
+// binding이 낡는다.
 ROCKS_PRODUCTCOOKPROCESSORS_API Result<void>
 RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept;
 

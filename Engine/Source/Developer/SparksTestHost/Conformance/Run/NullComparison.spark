@@ -1,0 +1,56 @@
+struct Pair {
+    var First: int = 0;
+}
+
+fn MakePair(some: bool): Pair? {
+    if (some) {
+        return Pair(First: 1);
+    }
+
+    return null;
+}
+
+fn MakeList(some: bool): Array<int>? {
+    if (some) {
+        return [];
+    }
+
+    return null;
+}
+
+fn MakeText(some: bool): string? {
+    if (some) {
+        return "";
+    }
+
+    return null;
+}
+
+fn PairIsNull(some: bool): bool {
+    return MakePair(some) == null;
+}
+
+fn PairIsSome(some: bool): bool {
+    return null != MakePair(some);
+}
+
+fn PairBranch(some: bool): int {
+    let pair = MakePair(some);
+    if (pair != (null) && !(pair == null)) {
+        return 1;
+    }
+
+    return 0;
+}
+
+fn ListIsNull(some: bool): bool {
+    return null == MakeList(some);
+}
+
+fn ListIsSome(some: bool): bool {
+    return MakeList(some) != null;
+}
+
+fn TextIsNull(some: bool): bool {
+    return MakeText(some) == null;
+}

@@ -1,8 +1,10 @@
 #include "CommandletCookScripts.h"
 
 #include <AssetDatabase/ProjectLayout.h>
+#include <AssetDatabase/ToolPlugins.h>
 #include <Core/Move.h>
 #include <Platform/File.h>
+#include <Projects/ProjectPluginSet.h>
 #include <ScriptGame/CookedScriptProgram.h>
 
 namespace rocks {
@@ -32,9 +34,15 @@ Result<void> BeginCommandletCookScripts(void* state, commandlet_host::EditSessio
         return Result<void>::Failure(made.Error());
     }
 
+    // 세션을 열 때 같은 플러그인을 이미 해석했다. 깨진 기술자는 거기서 이유와 함께 거절된다.
+    ProjectPluginSet plugins;
+    if (auto resolved = ResolveToolPlugins(session.layout, plugins); !resolved) {
+        return resolved;
+    }
+
     if (auto started =
             made.Value()->Start(cookScripts.programs.CookFile(), session.layout.EngineDirectory(),
-                                session.layout.ConfigDirectory(), session.service->Index(),
+                                session.layout.ConfigDirectory(), plugins, session.service->Index(),
                                 session.types.Types(), settings);
         !started) {
         return started;

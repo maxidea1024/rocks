@@ -1,5 +1,6 @@
 #include "ScriptLevelPackageScene.h"
 
+#include <Projects/ProjectPluginSet.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
 #include <ScriptWorld/Tests/RecordingRegeneration.h>
@@ -356,8 +357,8 @@ struct StageBench {
     // Stage 프로그램으로 Sparks 레벨을 쿠킹한다.
     bool Cook(CookedLevel& out) noexcept {
         ScriptCookScripts scripts(Alloc());
-        if (!scripts.Start(program.ListPath(), noEngine.View(), StringView(), scene.project.index,
-                           types.env.types, nullptr)) {
+        if (!scripts.Start(program.ListPath(), noEngine.View(), StringView(), ProjectPluginSet(),
+                           scene.project.index, types.env.types, nullptr)) {
             return FailWith("cook", "scripts");
         }
 
@@ -370,8 +371,8 @@ struct StageBench {
     // listPath 프로그램의 키 공급으로 Sparks 레벨의 cookKey digest를 out에 둔다.
     bool KeyWith(StringView listPath, ContentHash& out) noexcept {
         ScriptCookScripts scripts(Alloc());
-        if (!scripts.Start(listPath, noEngine.View(), StringView(), scene.project.index,
-                           types.env.types, nullptr) ||
+        if (!scripts.Start(listPath, noEngine.View(), StringView(), ProjectPluginSet(),
+                           scene.project.index, types.env.types, nullptr) ||
             scripts.KeySource() == nullptr) {
             return FailWith("keys", "cook scripts");
         }

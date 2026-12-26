@@ -34,6 +34,7 @@ Ai 모듈의 스크립트 노드(AI7 — BT `BtScriptTask` 등, StateTree SR7도
     - `DestroyScriptObject` → Registry `RequestDestroy`만(StaleHandle·Destroyed는 성공, 그 밖은 Warning). host가 없는 World의 스크립트 객체는 session 끝(so-D6)이 이미 instance를 뗐다. Actor·Component handle(World 레코드가 있음)은 Warning 뒤 무시한다 — World 자기 파괴 경로가 끝내야 레코드가 남지 않는다.
     - `CancelPendingScriptCalls` → 할 일 없음.
   - 반환은 `Result<RootRef<Object>>`다(요청 권장안은 `Result<ObjectHandle>`). 호출자가 강한 참조를 넣을 때까지 GC가 회수하지 않게 생성 루트를 넘긴다. 루트는 World `Shutdown` 전에 놓아야 한다(Registry Shutdown은 밖의 루트가 남으면 Busy다 — 다른 생성 루트와 같은 계약).
+  - 문맥(개정 419): 세 함수는 World 자신의 `ObjectAccessScope`를 연다. 부르는 쪽이 다른 Registry의 문맥(엔진 프레임, 에셋 객체를 다루는 코드)에 있어도 된다. 첫 소비자는 프레임 시작에 스크립트를 만드는 GameFeatures다.
   - 스레드: World 게임 스레드 전용.
 - **so-D3 `ScriptWorldSubsystem`이 host다.**
   - `WorldSubsystem`과 `ScriptObjectHost`를 함께 상속한다(따로 할당하지 않는다). 구현은 새 파일 `ScriptWorldObjects.cpp`.
@@ -67,6 +68,8 @@ Ai 모듈의 스크립트 노드(AI7 — BT `BtScriptTask` 등, StateTree SR7도
   - 실행 중인 하위 실행(`All`·`Race` 인자)의 부모가 취소되면 하위 실행은 부모 없이 끝까지 돈다. 끝의 부모 통지는 대기 세대가 바뀌어 할 일이 없다(`FinishChild`의 DecodeWait — 이미 있는 Race 패배 경로).
   - runtime: `Result<uint32> ScriptRuntime::CancelPendingCalls(ObjectHandle object) noexcept` — handle 변환 실패는 그 오류, 붙은 instance가 없으면 0.
   - host: 오류면 Warning. 추적하지 않는 객체도 받는다(스크립트 객체면 누구든).
+- **so-D11 `ScriptRevision`(2026-12-25).** 스크립트를 다시 읽을 때마다 커지는 1부터의 번호다(`World::ScriptRevision`, host가 없으면 0). 함수 본문만 바뀐 reload(R1)는 클래스의 TypeSchema revision을 바꾸지 않는다. 스크립트에 기대어 만든 것이나 한 번만 남긴 로그를 다시 살필 때는 이 번호를 본다. runtime은 확정한 reload를 센다(`ScriptRuntime::ReloadCount`).
+- **so-D12 `IsScriptObjectIsolated`(2026-12-25).** 거듭 멈춰(또는 `on Start`·`on Enable`이 멈춰) 격리됐거나 지금 진입이 끝나면 격리할 객체인지다(`VmSession::RefusesCalls`). 격리는 되돌릴 수 없으므로, 객체 하나를 여럿이 함께 쓰는 쪽은 이것을 보고 새로 만든다. 첫 소비자는 능력 효과의 스크립트 규칙이다(Abilities 9.7절). Actor와 Component에도 물을 수 있다. 다시 쓰려고 모아 두는 Actor(능력 연출)는 격리됐으면 버린다.
 - **so-D10 시험(`ScriptWorldObjectTests.cpp`, `ScriptObjects_` 접두).** 엔진 기반은 ReflectionTestFixtures.
   - 시험용 fixture는 `ScriptObjectProbe`(재정의 가능 `Ping`, 스크립트가 부르는 `Call`, 정적 `Signal` — 시험 hook)다. 재정의·`$init`·실행 중 만들기·파괴는 Probe 파생 클래스로, hook 순서·handler 취소는 WorldService 파생 클래스로 본다(위 "hook을 선언할 수 있는 클래스").
   - S1: 만든 객체에 `QueryScriptOverride` Overridden·NotOverridden, Registry 밖 객체 NotOverridden.

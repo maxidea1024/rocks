@@ -602,11 +602,11 @@ Result<void> WorldStreamingSubsystem::CollectSources(World& world) noexcept {
             auto name =
                 AcquireNameFieldText(world.Objects().Names(), sources_[index].name, *allocator_);
             Log::Warning(LogWorldStreaming,
-                         "Streaming source {Name} has an invalid location, rotation or velocity "
-                         "and is ignored ({Count} ignored this frame)",
+                         "Streaming source {Name} of object #{Slot} has an invalid location, "
+                         "rotation or velocity and is ignored ({Count} ignored this frame)",
                          name && !name.Value().View().IsEmpty() ? name.Value().View()
                                                                 : StringView("(unnamed)"),
-                         rejected);
+                         sources_[index].owner.slot, rejected);
         }
 
         (void)sources_.TryRemoveAt(index);

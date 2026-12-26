@@ -234,6 +234,24 @@ Result<uint64> ScriptRuntime::BeginSpawnScope() noexcept {
         return Result<uint64>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    auto scope = OpenSpawnScope();
+    if (scope) {
+        ++fragmentSpawns_;
+        ++stageSpawns_;
+    }
+
+    return scope;
+}
+
+Result<uint64> ScriptRuntime::BeginEngineSpawn() noexcept {
+    if (!session_.Running() || session_.InFreshSpawn()) {
+        return Result<uint64>::Success(NoSpawnScope);
+    }
+
+    return OpenSpawnScope();
+}
+
+Result<uint64> ScriptRuntime::OpenSpawnScope() noexcept {
     auto scope = session_.BeginSpawn();
     if (!scope) {
         if (scope.Error() == ErrorCode::CapacityExceeded) {
@@ -246,8 +264,6 @@ Result<uint64> ScriptRuntime::BeginSpawnScope() noexcept {
         return scope;
     }
 
-    ++fragmentSpawns_;
-    ++stageSpawns_;
     ++spawnScopes_;
     return scope;
 }
@@ -581,6 +597,16 @@ Result<void> ScriptRuntime::ProbeDefaults(const detail::ScriptClassRecord& recor
             Log::Info(LogScriptRuntime,
                       "Sparks class {Class}: class defaults check skipped, this registry creates "
                       "WorldOnly objects only through its World",
+                      record.name.View());
+            return Result<void>::Success();
+        }
+
+        // 다른 객체 안에만 있는 클래스(Within)도 홀로 만들 수 없다.
+        if (probe.Error() == ErrorCode::InvalidArgument && lease &&
+            lease.Value().Schema().withinType != TypeId{}) {
+            Log::Info(LogScriptRuntime,
+                      "Sparks class {Class}: class defaults check skipped, it exists only inside "
+                      "another object",
                       record.name.View());
             return Result<void>::Success();
         }

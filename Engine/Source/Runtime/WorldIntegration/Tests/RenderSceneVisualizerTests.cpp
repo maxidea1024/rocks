@@ -1,6 +1,8 @@
 #include "RenderSceneTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Core/Math/MathUtility.h>
+#include <World/Tests/ComponentEditTestSupport.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 #include <World/Primitives/CapsuleComponent.generated.h>
@@ -89,6 +91,29 @@ TEST(WorldIntegration_RenderSceneSendsVisualizers) {
     CHECK(math::Abs(maxY - 1000.0) <= VisualizerTolerance);
     CHECK(math::Abs(maxZ - 1000.0 / DrawFrustumComponent::DefaultFrustumAspectRatio) <= 1.0e-2);
     rig.connection->Commit(true);
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집과 undo는 다음 프레임에 보인다.
+    {
+        using namespace component_edit_test_support;
+        ComponentEditTarget target{&world, &world.Objects().Types(),
+                                   &world.Objects().ObjectAllocator(), arrow.Value(),
+                                   GeneratedType<ArrowComponent>::Id()};
+        EditRecorder recorder(target);
+        REQUIRE(target.Edit("arrowLength", ArrowComponent::DefaultArrowLength * 0.5f));
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(frame.packets[0].simpleElements.Size() == 1);
+        CHECK(math::Abs(MaxTriangleX(frame.packets[0].simpleElements[0]) -
+                        ArrowComponent::DefaultArrowLength * 0.5) <= VisualizerTolerance);
+        rig.connection->Commit(true);
+        REQUIRE(recorder.ready && recorder.Undo());
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(frame.packets[0].simpleElements.Size() == 1);
+        CHECK(math::Abs(MaxTriangleX(frame.packets[0].simpleElements[0]) -
+                        ArrowComponent::DefaultArrowLength) <= VisualizerTolerance);
+        rig.connection->Commit(true);
+    }
+#endif
 
     // 화면 크기 배율: W = 100, Radius = 100 × 0.0025 / 1 = 0.25 → 화살표 길이 20.
     REQUIRE(world.With<ArrowComponent>(

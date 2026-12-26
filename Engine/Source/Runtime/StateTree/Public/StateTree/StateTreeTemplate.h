@@ -20,6 +20,7 @@
 #include <StateTree/StateTreeDataDesc.h>
 #include <StateTree/StateTreeInstanceValue.h>
 #include <StateTree/StateTreeObjectService.h>
+#include <StateTree/StateTreeObjectHop.h>
 #include <StateTree/StateTreePropertyCopy.h>
 #include <StateTree/StateTreePropertyReference.h>
 #include <StateTree/StateTreeTypes.h>
@@ -180,6 +181,17 @@ public:
     StateTreeIndex16 FindNode(const Guid& id) const noexcept;
     StateTreeIndex16 FindTransition(const Guid& id) const noexcept;
 
+    // 위의 반대다(실행 기록과 중단점용 — 차례로 찾는다). 번호가 범위 밖이면 빈 id다. 노드는
+    // Node(index).NodeId()다.
+    Guid StateId(StateTreeStateHandle state) const noexcept;
+    Guid TransitionId(StateTreeIndex16 transition) const noexcept;
+
+    // 이 template의 번호다. 만들 때 process 안에서 새로 준다(1부터). 같은 에셋을 다시 컴파일하면
+    // 다르다. 주소와 달리 다시 쓰이지 않으므로 실행 기록이 template을 가리킬 때 쓴다(14.5절).
+    uint32 Number() const noexcept {
+        return number_;
+    }
+
     // 에셋 이름(로그)과 에셋 handle(같은 에셋 판정)이다.
     StringView AssetName() const noexcept {
         return assetName_.View();
@@ -222,6 +234,11 @@ public:
         return copySteps_.View();
     }
 
+    // 복사의 소스가 거치는 객체 단계 pool이다(12.10절).
+    Span<const StateTreeObjectHop> ObjectHops() const noexcept {
+        return objectHops_.View();
+    }
+
     // property ref가 가리키는 소스 자리 표다(StateTreePropertyRef::index의 번호 순 — 8.7절).
     Span<const StateTreePropertyReference> PropertyReferences() const noexcept {
         return propertyReferences_.View();
@@ -250,8 +267,8 @@ public:
         return needsTagDictionary_;
     }
 
-    // 실행에 객체 접근이 필요한지다(객체 condition이 하나라도 있다 — 11.11절). 없이 Start·Tick을
-    // 부르면 Error 뒤 Failed다.
+    // 실행에 객체 접근이 필요한지다(객체 condition이나 객체의 멤버를 읽는 binding이 하나라도 있다 —
+    // 11.11·12.10절). 없이 Start·Tick을 부르면 Error 뒤 Failed다.
     bool NeedsObjectAccess() const noexcept {
         return needsObjectAccess_;
     }
@@ -297,6 +314,7 @@ private:
     Array<StateTreePropertyCopy> copies_;
     Array<StateTreeCopyBatch> copyBatches_;
     Array<ValueLocationStep> copySteps_;
+    Array<StateTreeObjectHop> objectHops_;
     Array<StateTreePropertyReference> propertyReferences_;
     Array<StateTreeCompletionDispatcher> completionDispatchers_;
     Array<TypeLease> bindingTypes_;
@@ -308,6 +326,7 @@ private:
     String assetName_;
     ObjectHandle asset_;
     TypeId schemaType_;
+    uint32 number_;
     uint32 completionGlobalTasksMask_ = 0;
     uint32 delegateTransitionCount_ = 0;
     uint32 maxActiveFrames_ = 1;

@@ -65,6 +65,11 @@ public sealed class CommandletHost : ModuleRules
         // section 2.6); it registers no shader types.
         // StaticLighting is the baked lighting data asset type module (LevelLightingData — Docs/Design/Ignis section 14.6); it registers
         // no shader types. StaticLightingCook (Developer) is its type hook and cook processor (section 14.6.9).
+        // GameFeatures is the game feature data asset type module and GameFeaturesCook (Developer) its cook processor (Docs/Design/ModularGameplay
+        // section 6.3); neither registers shader types.
+        // Abilities is the ability effect asset type module and AbilitiesCook (Developer) its cook processor (Docs/Design/Abilities section 3.6). AbilityCues is the ability cue asset type module (section 8.4). AbilityFeatures has the game feature actions that game feature data holds (section 11.2.2).
+        // GameplayInteractions brings the state tree, behavior tree, blackboard, environment query and smart object asset types. None registers
+        // shader types.
         // TextCatalog comes from the Sandbox engine boot text service (Docs/Design/Localization section 8.3 "host wiring"); it registers no
         // shader types, and its module entry only registers the internationalization.culture user setting.
         // DialogueTools (Developer): the dialogue-script-export and dialogue-script-import commands (Docs/Design/AudioSystem section 3.59.5).
@@ -79,10 +84,11 @@ public sealed class CommandletHost : ModuleRules
         // section 7); they register no shader types.
         // NetCommandlets (Developer): the net-report and net-query commands (Docs/Design/GameNetworking section 10.10).
         // IgnisCommandlets (Developer): the bake-lighting command (Docs/Design/Ignis section 14.16.5). It starts IgnisWorker beside the tool.
-        PublicDependencies = ["Core", "Launch", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",
+        // Projects: the enabled plugins whose Config folders asset-cook --sparks-program reads (Docs/Design/ModularGameplay section 6.1).
+        PublicDependencies = ["Core", "Launch", "Projects", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",
             "Texture", "UnrealExchange", "UsdImporter", "GltfImporter", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
             "Engine", "Gameplay", "Physics", "Navigation", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",
-            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "DialogueTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "ScriptLevelHooks", "ScriptModules", "Prefab", "PrefabEditor", "Terrain", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "WorldSave", "WorldStreaming", "Material", "MaterialCook",
+            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "DialogueTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "ScriptLevelHooks", "ScriptModules", "Prefab", "PrefabEditor", "Terrain", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "Abilities", "AbilitiesCook", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameFeaturesCook", "GameplayInteractions", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "WorldSave", "WorldStreaming", "Material", "MaterialCook",
             "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "TextCatalog", "LocalizationTools", "UiWidget", "UiScreens", "UiWorld", "UiWindowHost", "SubtitleUi", "UiSampleContent", "UiInventorySampleTools", "UiConversationSampleTools", "UiAssetTools", "NetCommandlets", "IgnisCommandlets"]
     };
 }

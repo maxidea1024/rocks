@@ -1,9 +1,20 @@
 #include "CommandletCookProcessors.h"
 
+#include <AssetCommandlets/AssetCommandletSupport.h>
 #include <MaterialCook/MaterialShaderBundles.h>
 
 // 명령 실행 파일의 쿠킹 처리기 묶음이다(Docs/Design/RocksStrata 39장 STD212).
 namespace rocks {
+
+Result<void> PrepareCommandletCookProcessors(void* state,
+                                             const commandlet_host::EditSession& session) noexcept {
+    if (state == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    static_cast<CommandletCookProcessors*>(state)->processors.layout = &session.layout;
+    return Result<void>::Success();
+}
 
 Result<void> RegisterCommandletCookProcessors(void* state, CookProcessorTable& table) noexcept {
     if (state == nullptr) {

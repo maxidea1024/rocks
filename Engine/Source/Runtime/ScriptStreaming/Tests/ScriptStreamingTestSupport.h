@@ -7,6 +7,7 @@
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssets/WorldLayerAsset.generated.h>
 #include <Object/PropertyPath.h>
+#include <Physics/PhysicsWorldSubsystem.h>
 #include <ScriptAssets/ScriptAssetBridge.h>
 #include <ScriptAssets/ScriptAssetLookup.h>
 #include <ScriptRuntime/ScriptRuntime.h>
@@ -103,11 +104,13 @@ inline const WorldSubsystemType ScriptSubsystem = ScriptWorldSubsystem::Type();
 
 // 스트리밍 World와 그 World에 묶인 script session 한 벌이다.
 struct ScriptStreamingScene {
+    static constexpr usize MaxSceneSubsystems = 8;
+
     ScriptStreamingScene(const StreamingProgram& source, StringView body, SceneOptions options,
-                         bool spawnFirst = false) noexcept
+                         bool spawnFirst = false, bool withPhysics = false) noexcept
         : schema(allocator), compiled(allocator), assets(nullptr, &layers), bridge(assets),
           session(allocator), reason(allocator), program(allocator), type(source.type),
-          manifest(source.manifest), package(source.package) {
+          manifest(source.manifest), package(source.package), physics(withPhysics) {
         program.Append(source.functions)
             .Append(source.head)
             .Append(source.entry)
@@ -152,6 +155,20 @@ struct ScriptStreamingScene {
             self.schema.View(), self.program.View(), "Main.spark", self.manifest, self.package);
         if (module == nullptr) {
             return FailWith("compile", self.compiled.FirstDiagnostic());
+        }
+
+        if (self.physics) {
+            const usize count = desc.subsystems.Size();
+            if (count >= MaxSceneSubsystems) {
+                return FailWith("physics", "too many subsystems");
+            }
+
+            for (usize at = 0; at < count; ++at) {
+                self.subsystems[at] = desc.subsystems[at];
+            }
+
+            self.subsystems[count] = PhysicsWorldSubsystem::Type();
+            desc.subsystems = Span<const WorldSubsystemType>(self.subsystems, count + 1);
         }
 
         desc.outerSubsystems = {&FindSession, &self.session};
@@ -249,6 +266,9 @@ struct ScriptStreamingScene {
     StringView manifest;
     StringView package;
     ObjectHandle actor;
+    // 참이면 World에 물리 장면이 있다.
+    bool physics = false;
+    WorldSubsystemType subsystems[MaxSceneSubsystems];
     bool ready = false;
 };
 

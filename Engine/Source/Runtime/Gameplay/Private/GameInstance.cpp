@@ -299,10 +299,12 @@ Result<void> GameInstance::LoginPlayer(ObjectHandle player) noexcept {
 
 Result<void> GameInstance::LogoutPlayer(ObjectHandle player) noexcept {
     ObjectHandle controller;
-    auto unlinked = WithPlayer(player, [&controller](Player& value) noexcept {
+    ObjectHandle leaving;
+    auto unlinked = WithPlayer(player, [&controller, &leaving](Player& value) noexcept {
         if (value.loggingIn_) {
             // 로그인 hook 안이다. 로그인이 끝나는 자리에서 내보낸다.
             value.leaveRequested_ = true;
+            leaving = value.playerController_;
             return;
         }
 
@@ -312,6 +314,12 @@ Result<void> GameInstance::LogoutPlayer(ObjectHandle player) noexcept {
     });
     if (!unlinked) {
         return unlinked;
+    }
+
+    if (currentWorld_ != nullptr && !leaving.IsNull()) {
+        // 아직 알림을 받지 않은 컴포넌트는 떠나는 플레이어를 만나지 않는다.
+        (void)currentWorld_->With<PlayerController>(
+            leaving, [](PlayerController& value) noexcept { value.playerLeaving_ = true; });
     }
 
     if (currentWorld_ == nullptr || controller.IsNull() || !currentWorld_->HasActor(controller)) {
@@ -535,8 +543,38 @@ Result<void> GameInstance::RunLogin(World& world, ObjectHandle director, ObjectH
         return linked;
     }
 
+    // PostLogin이 Pawn을 만들기 전이다(UE ReceivedPlayer도 SetPlayer 안이다).
+    (void)world.With<PlayerController>(
+        created, [](PlayerController& value) noexcept { value.NotifyReceivedPlayer(); });
+    for (usize index = 0; index < services_->subsystems.Count(); ++index) {
+        // 앞의 hook이 플레이어를 내보냈거나 World를 없앴으면 알릴 것이 없다.
+        if (!IsLoggedIn(world, player, created)) {
+            break;
+        }
+
+        services_->subsystems.At(index)->OnPlayerJoined(*this, world, created);
+    }
+
+    if (currentWorld_ != &world) {
+        return Result<void>::Failure(ErrorCode::Cancelled);
+    }
+
     return world.With<GameDirector>(
         director, [created](GameDirector& value) noexcept { value.PostLogin(created); });
+}
+
+bool GameInstance::IsLoggedIn(World& world, ObjectHandle player,
+                              ObjectHandle playerController) noexcept {
+    // 없어진 World는 읽지 않는다.
+    if (currentWorld_ != &world || world.IsDestroyRequested(playerController)) {
+        return false;
+    }
+
+    const auto linked = world.With<PlayerController>(
+        playerController, [player](const PlayerController& value) noexcept {
+            return value.player_ == player && !value.playerLeaving_;
+        });
+    return linked && linked.Value();
 }
 
 void GameInstance::CleanupPlayers(World& world) noexcept {
@@ -843,10 +881,11 @@ uint32 GameInstance::RemapPlayers(void* owner, ActorRegenerationRemap remap, voi
         visit(player);
     }
 
-    // 새 PlayerState가 가져가지 못한 값(만들지 못한 객체의 것)을 버린다.
+    // 새 PlayerState·GameState가 가져가지 못한 값(만들지 못한 객체의 것)을 버린다.
     if (instance.currentWorld_ != nullptr) {
         if (auto* gameplay = instance.currentWorld_->GetSubsystem<GameplayWorldSubsystem>()) {
             gameplay->regeneratedStates_.Clear();
+            gameplay->regeneratedGameState_ = {};
         }
     }
 

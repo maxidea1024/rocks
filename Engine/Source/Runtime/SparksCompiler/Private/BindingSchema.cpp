@@ -21,9 +21,20 @@ namespace {
 constexpr usize SchemaMessageInlineBytes = 192;
 
 constexpr StringView RootKeys[] = {"format", "package", "module", "types"};
-constexpr StringView TypeKeys[] = {
-    "name",      "id",     "kind",  "base", "scriptExtensible", "constructible",      "fields",
-    "functions", "events", "cases", "held", "interfaces",       "scriptImplementable"};
+constexpr StringView TypeKeys[] = {"name",
+                                   "id",
+                                   "kind",
+                                   "base",
+                                   "scriptExtensible",
+                                   "constructible",
+                                   "fields",
+                                   "functions",
+                                   "events",
+                                   "cases",
+                                   "held",
+                                   "interfaces",
+                                   "scriptImplementable",
+                                   "worldAccess"};
 constexpr StringView FieldKeys[] = {"name",     "id",     "type",   "access",
                                     "computed", "getter", "setter", "changed"};
 constexpr StringView FunctionKeys[] = {"name",           "id",         "static",  "async",
@@ -532,6 +543,7 @@ private:
             allowInterfaces = objectLike;
             allowImplementable = k == SchemaTypeKind::Interface;
             if (!allowHeld) {
+                RejectKey(object, "worldAccess", "object");
                 RejectKey(object, "held", "object");
             }
 
@@ -582,6 +594,7 @@ private:
         type.scriptExtensible = allowExtensible && ReadBool(object, "scriptExtensible", false);
         type.constructible = !allowConstructible || ReadBool(object, "constructible", true);
         type.held = allowHeld && ReadBool(object, "held", false);
+        type.worldAccess = allowHeld && ReadBool(object, "worldAccess", false);
         type.scriptImplementable =
             !allowImplementable || ReadBool(object, "scriptImplementable", true);
         type.firstInterface = static_cast<uint32>(out_.implemented_.Size());

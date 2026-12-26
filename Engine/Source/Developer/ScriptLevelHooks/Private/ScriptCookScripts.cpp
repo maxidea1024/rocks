@@ -46,10 +46,11 @@ const ScriptClassCookSource* ScriptCookScripts::KeySource() const noexcept {
 }
 
 Result<void> ScriptCookScripts::BuildDictionaries(StringView engineDirectory,
-                                                  StringView projectConfigDirectory) noexcept {
+                                                  StringView projectConfigDirectory,
+                                                  const ProjectPluginSet& plugins) noexcept {
     Array<String> configs(allocator_);
     if (auto collected = CollectSparksConfigDirectories(allocator_, engineDirectory,
-                                                        projectConfigDirectory, configs);
+                                                        projectConfigDirectory, plugins, configs);
         !collected) {
         return collected;
     }
@@ -236,25 +237,28 @@ Result<void> ScriptCookScripts::OpenProgram(UniquePtr<ScriptProgram> program, bo
 }
 
 Result<void> ScriptCookScripts::Start(StringView programFile, StringView engineDirectory,
-                                      StringView projectConfigDirectory, const AssetIndex& index,
+                                      StringView projectConfigDirectory,
+                                      const ProjectPluginSet& plugins, const AssetIndex& index,
                                       TypeRegistry& types,
                                       config::ConfigContext* settings) noexcept {
-    return Begin(nullptr, false, programFile, engineDirectory, projectConfigDirectory, index, types,
-                 settings);
+    return Begin(nullptr, false, programFile, engineDirectory, projectConfigDirectory, plugins,
+                 index, types, settings);
 }
 
 Result<void> ScriptCookScripts::StartLoaded(UniquePtr<ScriptProgram> program,
                                             StringView programFile, StringView engineDirectory,
                                             StringView projectConfigDirectory,
+                                            const ProjectPluginSet& plugins,
                                             const AssetIndex& index, TypeRegistry& types,
                                             config::ConfigContext* settings) noexcept {
-    return Begin(Move(program), true, programFile, engineDirectory, projectConfigDirectory, index,
-                 types, settings);
+    return Begin(Move(program), true, programFile, engineDirectory, projectConfigDirectory, plugins,
+                 index, types, settings);
 }
 
 Result<void> ScriptCookScripts::Begin(UniquePtr<ScriptProgram> program, bool loaded,
                                       StringView programFile, StringView engineDirectory,
-                                      StringView projectConfigDirectory, const AssetIndex& index,
+                                      StringView projectConfigDirectory,
+                                      const ProjectPluginSet& plugins, const AssetIndex& index,
                                       TypeRegistry& types,
                                       config::ConfigContext* settings) noexcept {
     if (started_) {
@@ -274,7 +278,7 @@ Result<void> ScriptCookScripts::Begin(UniquePtr<ScriptProgram> program, bool loa
     }
 
     assets_ = Move(assets.Value());
-    if (auto built = BuildDictionaries(engineDirectory, projectConfigDirectory); !built) {
+    if (auto built = BuildDictionaries(engineDirectory, projectConfigDirectory, plugins); !built) {
         return fail(Move(built));
     }
 

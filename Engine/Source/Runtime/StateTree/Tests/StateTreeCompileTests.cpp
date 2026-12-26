@@ -12,8 +12,8 @@ namespace {
 using state_tree_fixture::TestCondition;
 using state_tree_fixture::TestEvaluator;
 using state_tree_fixture::TestEvaluatorNoInstance;
+using state_tree_fixture::TestStateTask;
 using state_tree_fixture::TestStrongTask;
-using state_tree_fixture::TestTask;
 using state_tree_fixture::TestTaskInstanceData;
 using state_tree_fixture::TestTaskNoInstance;
 
@@ -65,12 +65,12 @@ bool AddChain(state_tree_test::TreeScene& scene, ObjectHandle tree, uint32 count
     return true;
 }
 
-// state에 TestTask count개를 단다(considered가 거짓이면 완료 제외).
+// state에 TestStateTask count개를 단다(considered가 거짓이면 완료 제외).
 bool AddTasks(state_tree_test::TreeScene& scene, ObjectHandle tree, ObjectHandle state,
               uint32 count, bool considered = true) noexcept {
     for (uint32 index = 0; index < count; ++index) {
-        const ObjectHandle task = scene.Node<TestTask>(tree);
-        TestTask* data = scene.Get<TestTask>(task);
+        const ObjectHandle task = scene.Node<TestStateTask>(tree);
+        TestStateTask* data = scene.Get<TestStateTask>(task);
         if (data == nullptr) {
             return false;
         }
@@ -244,10 +244,10 @@ TEST(StateTreeCompile_NodeOrder) {
     const ObjectHandle tree = scene.Tree(10);
     const ObjectHandle e1 = scene.Node<TestEvaluator>(tree, "E1");
     const ObjectHandle e2 = scene.Node<TestEvaluatorNoInstance>(tree);
-    const ObjectHandle g1 = scene.Node<TestTask>(tree, "G1");
-    const ObjectHandle t1 = scene.Node<TestTask>(tree, "T1");
+    const ObjectHandle g1 = scene.Node<TestStateTask>(tree, "G1");
+    const ObjectHandle t1 = scene.Node<TestStateTask>(tree, "T1");
     const ObjectHandle t2 = scene.Node<TestTaskNoInstance>(tree, "T2");
-    const ObjectHandle t3 = scene.Node<TestTask>(tree, "T3");
+    const ObjectHandle t3 = scene.Node<TestStateTask>(tree, "T3");
     const ObjectHandle c1 = scene.Node<TestCondition>(tree, "C1");
     const ObjectHandle c2 = scene.Node<TestCondition>(tree, "C2");
     const ObjectHandle c3 = scene.Node<TestCondition>(tree, "C3");
@@ -304,9 +304,9 @@ TEST(StateTreeCompile_NodeOrder) {
         CHECK(templ.Node(7).NodeName() == StringView("C2"));
         // 이름이 없으면 클래스 도구 이름이다.
         CHECK(templ.Node(1).NodeName() == StringView("TestEvaluatorNoInstance"));
-        CHECK(templ.Node(3).NodeType() == GeneratedType<TestTask>::Id());
+        CHECK(templ.Node(3).NodeType() == GeneratedType<TestStateTask>::Id());
         CHECK(templ.Node(4).NodeType() == GeneratedType<TestTaskNoInstance>::Id());
-        CHECK(templ.Node(3).NodeId() == scene.Get<TestTask>(t1)->id);
+        CHECK(templ.Node(3).NodeId() == scene.Get<TestStateTask>(t1)->id);
 
         // 데이터 handle: 전역 자리는 instance가 있는 노드만, 상태 task는 [매개변수, task…],
         // condition은 평가 범위 자리다.
@@ -325,7 +325,7 @@ TEST(StateTreeCompile_NodeOrder) {
             SameHandle(templ.Node(8).InstanceDataHandle(), Source::EvaluationScopeInstanceData, 2));
 
         // 노드 id 표다.
-        CHECK(templ.FindNode(scene.Get<TestTask>(t1)->id).value == 3);
+        CHECK(templ.FindNode(scene.Get<TestStateTask>(t1)->id).value == 3);
         CHECK(templ.FindNode(scene.Get<TestCondition>(c3)->id).value == 8);
         CHECK(!templ.FindNode(scene.NextId()).IsValid());
         CHECK(templ.FindTransition(scene.Get<StateTreeTransition>(transition)->id).value == 0);
@@ -340,7 +340,7 @@ TEST(StateTreeCompile_NodeOrder) {
     // 노드 하나가 두 자리(task 둘)에 놓이면 Error다.
     const ObjectHandle nodeTwice = scene.Tree(11);
     const ObjectHandle nodeRoot = scene.State(nodeTwice, "R");
-    const ObjectHandle reused = scene.Node<TestTask>(nodeTwice, "Reused");
+    const ObjectHandle reused = scene.Node<TestStateTask>(nodeTwice, "Reused");
     REQUIRE(scene.AddRoot(nodeTwice, nodeRoot));
     REQUIRE(scene.AddTask(nodeRoot, reused));
     REQUIRE(scene.AddTask(nodeRoot, reused));
@@ -372,16 +372,16 @@ TEST(StateTreeCompile_InstanceLayout) {
     const ObjectHandle tree = scene.Tree(20);
     const ObjectHandle e0 = scene.Node<TestEvaluatorNoInstance>(tree, "E0");
     const ObjectHandle e1 = scene.Node<TestEvaluator>(tree, "E1");
-    const ObjectHandle g = scene.Node<TestTask>(tree, "G");
+    const ObjectHandle g = scene.Node<TestStateTask>(tree, "G");
     const ObjectHandle a = scene.Node<TestTaskNoInstance>(tree, "A");
-    const ObjectHandle b = scene.Node<TestTask>(tree, "B");
-    const ObjectHandle c = scene.Node<TestTask>(tree, "C");
-    const ObjectHandle d = scene.Node<TestTask>(tree, "D");
+    const ObjectHandle b = scene.Node<TestStateTask>(tree, "B");
+    const ObjectHandle c = scene.Node<TestStateTask>(tree, "C");
+    const ObjectHandle d = scene.Node<TestStateTask>(tree, "D");
     scene.Get<TestEvaluator>(e1)->instance.value = 7;
-    scene.Get<TestTask>(g)->instance.value = 9;
-    scene.Get<TestTask>(b)->instance.value = 11;
-    scene.Get<TestTask>(c)->instance.value = 13;
-    scene.Get<TestTask>(d)->instance.value = 15;
+    scene.Get<TestStateTask>(g)->instance.value = 9;
+    scene.Get<TestStateTask>(b)->instance.value = 11;
+    scene.Get<TestStateTask>(c)->instance.value = 13;
+    scene.Get<TestStateTask>(d)->instance.value = 15;
     REQUIRE(scene.Add(tree, &StateTree::evaluators, e0));
     REQUIRE(scene.Add(tree, &StateTree::evaluators, e1));
     REQUIRE(scene.Add(tree, &StateTree::globalTasks, g));
@@ -445,7 +445,7 @@ TEST(StateTreeCompile_InstanceLayout) {
     CHECK(states[3].parameterTemplateIndex.value == 7);
 
     // 기본값은 사본이다(노드 필드를 바꿔도 template은 그대로).
-    scene.Get<TestTask>(b)->instance.value = 99;
+    scene.Get<TestStateTask>(b)->instance.value = 99;
     CHECK(InstanceValue(templ, templ.Node(4).InstanceTemplateIndex()) == 11);
 
     // 강한 참조 멤버(복사 op 없음) instance는 Error다.
@@ -473,8 +473,10 @@ TEST(StateTreeCompile_CompletionMask) {
         REQUIRE(scene.AddRoot(tree, root));
         REQUIRE(scene.AddChild(root, child));
         REQUIRE(AddTasks(scene, tree, root, 4));
-        TestTask* excluded = scene.Get<TestTask>(scene.Get<StateTreeState>(root)->tasks[1]);
-        TestTask* disabled = scene.Get<TestTask>(scene.Get<StateTreeState>(root)->tasks[2]);
+        TestStateTask* excluded =
+            scene.Get<TestStateTask>(scene.Get<StateTreeState>(root)->tasks[1]);
+        TestStateTask* disabled =
+            scene.Get<TestStateTask>(scene.Get<StateTreeState>(root)->tasks[2]);
         REQUIRE(excluded != nullptr && disabled != nullptr);
         excluded->consideredForCompletion = false;
         disabled->taskEnabled = false;
@@ -501,7 +503,7 @@ TEST(StateTreeCompile_CompletionMask) {
     // 32 bit 넘김: 전역 1 bit, R 30 bit(1–30), K 2 bit는 다음 mask의 0 bit, L은 그 뒤.
     {
         const ObjectHandle tree = scene.Tree(31);
-        REQUIRE(scene.Add(tree, &StateTree::globalTasks, scene.Node<TestTask>(tree)));
+        REQUIRE(scene.Add(tree, &StateTree::globalTasks, scene.Node<TestStateTask>(tree)));
         const ObjectHandle root = scene.State(tree, "R");
         const ObjectHandle child = scene.State(tree, "K");
         const ObjectHandle leaf = scene.State(tree, "L");
@@ -531,7 +533,7 @@ TEST(StateTreeCompile_CompletionMask) {
     {
         const ObjectHandle tree = scene.Tree(32);
         for (uint32 index = 0; index <= StateTreeMaxTasksPerGroup; ++index) {
-            REQUIRE(scene.Add(tree, &StateTree::globalTasks, scene.Node<TestTask>(tree)));
+            REQUIRE(scene.Add(tree, &StateTree::globalTasks, scene.Node<TestStateTask>(tree)));
         }
 
         REQUIRE(AddChain(scene, tree, 1));

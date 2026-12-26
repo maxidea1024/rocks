@@ -19,6 +19,7 @@
 #include <NetSession/NetSessionSettings.h>
 #include <Projects/EngineDirectory.h>
 #include <Projects/ProjectLocation.h>
+#include <Projects/ProjectPluginSet.h>
 #include <TraceCapture/TraceLogSink.h>
 #include <TraceCapture/TraceSession.h>
 #include <TraceControl/TraceController.h>
@@ -56,6 +57,8 @@ struct ServerRun {
     const DedicatedServerArguments& arguments;
     const ServerDirectories& directories;
     config::ConfigContext& settings;
+    // 프로젝트가 켠 플러그인이다(해석을 마쳤다).
+    ProjectPluginSet& plugins;
 };
 
 // 정적 저장소에 두는 부트 객체다. 멈춘 로그 출력 스레드를 포기하면 그 스레드가 아직 쓰므로
@@ -125,20 +128,40 @@ Result<void> FindServerDirectories(ServerDirectories& directories) noexcept {
 }
 
 // root가 비어 있지 않으면 그 태그 폴더를 folders에 더한다.
-Result<void> AppendTagFolder(Allocator& allocator, const String& root,
+Result<void> AppendTagFolder(Allocator& allocator, StringView root,
                              Array<String>& folders) noexcept {
     if (root.IsEmpty()) {
         return Result<void>::Success();
     }
 
     String base(allocator);
-    if (auto assigned = base.TryAssign(root.View()); !assigned) {
+    if (auto assigned = base.TryAssign(root); !assigned) {
         return assigned;
     }
 
     auto joined = base / ServerTagFolder;
     return joined ? folders.TryPushBack(Move(joined.Value()))
                   : Result<void>::Failure(joined.Error());
+}
+
+// 태그 폴더를 엔진, 프로젝트, 켜진 플러그인 순서로 folders에 모은다.
+Result<void> CollectTagFolders(Allocator& allocator, const ServerDirectories& directories,
+                               Span<const StringView> plugins, Array<String>& folders) noexcept {
+    if (auto added = AppendTagFolder(allocator, directories.engine.View(), folders); !added) {
+        return added;
+    }
+
+    if (auto added = AppendTagFolder(allocator, directories.project.View(), folders); !added) {
+        return added;
+    }
+
+    for (const StringView plugin : plugins) {
+        if (auto added = AppendTagFolder(allocator, plugin, folders); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 template <class Service>
@@ -177,13 +200,18 @@ void PublishLoopStats(GameInstanceClient& client, ServerLoop& loop) noexcept {
 // 엔진을 만들어 끝까지 돌린다. 모듈의 호스트 단계가 시작해 있어야 한다.
 int RunServerEngine(const ServerRun& run) noexcept {
     Allocator& allocator = run.context.DefaultAllocator();
+    Array<StringView> pluginDirectories(allocator);
+    if (auto listed = run.plugins.AppendDirectories(pluginDirectories); !listed) {
+        return FailServerStage("listing the plugin folders", listed.Error());
+    }
+
     GameStartConfig start(allocator);
     // 실패는 BuildGameStartConfig가 기록한다.
     if (!BuildGameStartConfig({.settings = &run.settings,
                                .netMode = NetMode::DedicatedServer,
                                .engineDirectory = run.directories.engine.View(),
                                .projectDirectory = run.directories.project.View(),
-                               .pluginDirectories = {}},
+                               .pluginDirectories = pluginDirectories.View()},
                               start)) {
         return ServerExitFailed;
     }
@@ -195,10 +223,10 @@ int RunServerEngine(const ServerRun& run) noexcept {
 
     Array<String> tagFolders(allocator);
     Array<StringView> tagFolderViews(allocator);
-    for (const String* root : {&run.directories.engine, &run.directories.project}) {
-        if (auto appended = AppendTagFolder(allocator, *root, tagFolders); !appended) {
-            return FailServerStage("listing the tag folders", appended.Error());
-        }
+    if (auto collected =
+            CollectTagFolders(allocator, run.directories, pluginDirectories.View(), tagFolders);
+        !collected) {
+        return FailServerStage("listing the tag folders", collected.Error());
     }
 
     for (const String& folder : tagFolders) {
@@ -247,12 +275,30 @@ int RunServerEngine(const ServerRun& run) noexcept {
     return ran && closed ? ServerExitOk : ServerExitFailed;
 }
 
+// 프로젝트가 켠 플러그인을 서버 문맥으로 해석한다. 프로젝트가 없으면 빈 목록이다. 실패는
+// 기록한다(깨진 기술자로 일부 플러그인만 켜진 서버를 돌리지 않는다).
+bool ResolveServerPlugins(const ServerDirectories& directories,
+                          ProjectPluginSet& plugins) noexcept {
+    Result<void> ready = plugins.Load(directories.project.View(), directories.engine.View());
+    if (ready) {
+        ready = plugins.Resolve(MakePluginContext(DescriptorTargetType::Server));
+    }
+
+    if (!ready) {
+        Log::Error(LogDedicatedServer, "The plugins of the project could not be resolved: {Reason}",
+                   plugins.ErrorText());
+    }
+
+    return ready.IsOk();
+}
+
 // 호스트 단계 모듈을 시작하고 엔진을 돌린 뒤 내린다. 로그가 설치돼 있어야 한다.
 int RunServerModules(const ServerRun& run, LogSystem& logs, TraceSession& trace) noexcept {
     ModuleLoader& modules = run.context.Modules();
     HostServices& services = modules.Services();
     RegisterServerService(services, logs);
     RegisterServerService(services, run.settings);
+    RegisterServerService(services, run.plugins);
     if (trace.IsRunning()) {
         RegisterServerService(services, trace);
     }
@@ -271,6 +317,7 @@ int RunServerModules(const ServerRun& run, LogSystem& logs, TraceSession& trace)
     // 호스트 묶음은 trace와 로그가 아직 살아 있을 때 내린다(Docs/Design/ModuleLoader 3.7절).
     modules.ShutdownGroup(ModuleGroup::Host);
     (void)services.Unregister(trace);
+    (void)services.Unregister(run.plugins);
     (void)services.Unregister(run.settings);
     (void)services.Unregister(logs);
     return exitCode;
@@ -376,8 +423,11 @@ int RunDedicatedServer(launch::ApplicationContext& context,
         // 개발 빌드는 설정 파일을 감시해 frame의 sync 지점에서 다시 읽는다(출시 규칙이면
         // Unsupported이고 기록하지 않는다).
         (void)settings->StartHotReload();
-        exitCode =
-            RunServerWithTrace({context, desc, arguments.Value(), directories, values}, logs);
+        ProjectPluginSet plugins;
+        if (ResolveServerPlugins(directories, plugins)) {
+            exitCode = RunServerWithTrace(
+                {context, desc, arguments.Value(), directories, values, plugins}, logs);
+        }
     }
 
     host->Stop();

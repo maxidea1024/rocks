@@ -100,9 +100,15 @@ bool Says(StringView text, StringView format, const Args&... args) noexcept {
     return text == expected.View();
 }
 
+// 줄의 글이다. navigation의 줄은 조각이 하나이고, 빈 줄에는 조각이 없다.
+StringView LineText(const DebugTextBatch& batch, const DebugTextLine& line) noexcept {
+    const Span<const DebugTextRun> runs = batch.RunsOf(line);
+    return runs.IsEmpty() ? StringView() : batch.TextOf(runs[0]);
+}
+
 bool HasLine(const DebugTextBatch& batch, StringView line) noexcept {
     for (const DebugTextLine& candidate : batch.Lines()) {
-        if (batch.TextOf(candidate) == line) {
+        if (LineText(batch, candidate) == line) {
             return true;
         }
     }
@@ -114,7 +120,7 @@ bool HasLine(const DebugTextBatch& batch, StringView line) noexcept {
 usize CountLinesFrom(const DebugTextBatch& batch, StringView beginning) noexcept {
     usize count = 0;
     for (const DebugTextLine& line : batch.Lines()) {
-        count += batch.TextOf(line).StartsWith(beginning) ? 1u : 0u;
+        count += LineText(batch, line).StartsWith(beginning) ? 1u : 0u;
     }
 
     return count;
@@ -128,7 +134,7 @@ bool ReadsLines(const DebugTextBatch& batch, const StringView (&expected)[Count]
     }
 
     for (usize index = 0; index < Count; ++index) {
-        if (batch.TextOf(batch.Lines()[index]) != expected[index]) {
+        if (LineText(batch, batch.Lines()[index]) != expected[index]) {
             return false;
         }
     }
@@ -605,19 +611,19 @@ TEST(NavDebugInformation_FollowsChosenAgents) {
     REQUIRE(CountLinesFrom(both, "Navmesh of agent") == 2);
     usize second = 0;
     for (usize i = 0; i < both.Lines().Size(); ++i) {
-        second = both.TextOf(both.Lines()[i]).StartsWith("Navmesh of agent 1") ? i : second;
+        second = LineText(both, both.Lines()[i]).StartsWith("Navmesh of agent 1") ? i : second;
     }
 
     REQUIRE(second > 0);
-    CHECK(both.TextOf(both.Lines()[second - 1]).IsEmpty());
+    CHECK(LineText(both, both.Lines()[second - 1]).IsEmpty());
     // area 목록이 끼어도 사이는 빈 줄이다.
     REQUIRE(Run(fixture, "navigation.draw_polygon_areas true"));
     const DebugTextBatch& named = TextsOf(fixture);
     REQUIRE(CountLinesFrom(named, "Areas:") == 2);
     for (usize i = 1; i < named.Lines().Size(); ++i) {
-        if (named.TextOf(named.Lines()[i]).StartsWith("Navmesh of agent") ||
-            named.TextOf(named.Lines()[i]) == "Areas:") {
-            CHECK(named.TextOf(named.Lines()[i - 1]).IsEmpty());
+        if (LineText(named, named.Lines()[i]).StartsWith("Navmesh of agent") ||
+            LineText(named, named.Lines()[i]) == "Areas:") {
+            CHECK(LineText(named, named.Lines()[i - 1]).IsEmpty());
         }
     }
 

@@ -6,8 +6,8 @@
 
 namespace rocks::state_tree_fixture {
 
-// 매개변수 묶음에만 둘 수 있는 매개변수 ref를 노드에 둔 instance다(Docs/Design/StateTree 8.7절 —
-// 묶으면 오류).
+// 매개변수 ref 하나를 가진 노드의 instance다(Docs/Design/StateTree 8.7·13.11절). 매개변수 묶음의
+// 멤버로도 쓴다.
 ROCKS_STRUCT()
 struct ParameterRefNodeData {
     ROCKS_GENERATED_BODY()

@@ -740,6 +740,36 @@ void RecordScriptEnd(void* state) noexcept {
     ++static_cast<ScriptSetupProbe*>(state)->ends;
 }
 
+// 준비와 등록의 차례, 준비가 본 세션이다.
+struct PrepareProbe {
+    explicit PrepareProbe(Allocator& allocator) noexcept : root(allocator) {
+    }
+
+    int32 prepared = 0;
+    int32 registered = 0;
+    bool sessionOpen = false;
+    String root;
+    // 준비가 돌려줄 오류다(None이면 성공).
+    ErrorCode error = ErrorCode::None;
+};
+
+Result<void> RecordPrepare(void* state, const EditSession& session) noexcept {
+    PrepareProbe& probe = *static_cast<PrepareProbe*>(state);
+    ++probe.prepared;
+    probe.sessionOpen = session.service != nullptr;
+    CHECK(probe.root.TryAssign(session.layout.Root()));
+    return probe.error == ErrorCode::None ? Result<void>::Success()
+                                          : Result<void>::Failure(probe.error);
+}
+
+Result<void> RecordPreparedRegistration(void* state, CookProcessorTable& table) noexcept {
+    (void)table;
+    PrepareProbe& probe = *static_cast<PrepareProbe*>(state);
+    ++probe.registered;
+    CHECK(probe.registered == probe.prepared);
+    return Result<void>::Success();
+}
+
 Result<void> RecordPresetsAtRegistration(void* state, CookProcessorTable& table) noexcept {
     (void)table;
     PresetProbe& probe = *static_cast<PresetProbe*>(state);
@@ -780,7 +810,8 @@ TEST(AssetCookCommand_ProjectEngineSettings) {
     cook.run.context.settings = &context;
     PresetProbe probe;
     probe.context = &context;
-    cook.run.context.cookProcessors = {&RecordPresetsAtRegistration, &probe, &RecordTypeRelease};
+    cook.run.context.cookProcessors = {&RecordPresetsAtRegistration, &probe, nullptr,
+                                       &RecordTypeRelease};
     CHECK(cook.Cook() == 0);
     CHECK(probe.releases == 1);
     CHECK(presets().IsEmpty() && probe.registrations == 1 && probe.atRegistration == 0);
@@ -1235,6 +1266,30 @@ TEST(AssetCookCommand_Usage) {
     const StringView noProject[] = {"--profile=Windows", missingOption.View()};
     CHECK(run.Cook(noProject) == 1);
     CHECK(run.Error("asset-cook: ") && run.captured.out.IsEmpty());
+}
+
+// 처리기의 준비(Docs/Design/Abilities 3.6절): 명령마다 등록 바로 앞에 열린 세션으로 한 번 불린다.
+// 실패하면 등록하지 않고 명령이 실패한다.
+TEST(AssetCookCommand_PreparesProcessors) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    CookScene cook(env.allocator, "cook-command-prepare");
+    REQUIRE(cook.ready);
+    PrepareProbe probe(env.allocator);
+    cook.run.context.cookProcessors = {&RecordPreparedRegistration, &probe, &RecordPrepare};
+    CHECK(cook.Cook() == 0);
+    CHECK(probe.prepared == 1 && probe.registered == 1 && probe.sessionOpen);
+    CHECK(!probe.root.IsEmpty() &&
+          probe.root.View().EndsWith(cook.scene.root.Root(), StringComparison::CaseSensitive));
+
+    probe.error = ErrorCode::InvalidArgument;
+    CHECK(cook.Cook() == 1);
+    CHECK(cook.run.Error("asset-cook: InvalidArgument: cannot prepare cook processors"));
+    CHECK(probe.prepared == 2 && probe.registered == 1);
+
+    probe.error = ErrorCode::OutOfMemory;
+    CHECK(cook.Cook() == -1);
+    CHECK(probe.registered == 1);
 }
 
 // Sparks 쿠킹 준비(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D10): 빈 값·중복·

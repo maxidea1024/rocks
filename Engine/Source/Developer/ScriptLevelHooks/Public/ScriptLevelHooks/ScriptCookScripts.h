@@ -22,6 +22,7 @@ namespace rocks {
 
 class AssetIndex;
 class ObjectRegistry;
+class ProjectPluginSet;
 class ScriptProgram;
 class TypeRegistry;
 
@@ -73,16 +74,18 @@ public:
     // binder는 host 없이 건다 — 그 프로그램의 Sparks 클래스가 든 레벨·prefab만 모르는 형으로
     // 쿠킹에 실패한다. 오류(명령 실패): 두 번째 Start WrongContext, 할당 실패, types에 다른
     // binder가 걸려 있음 AlreadyExists — 그때는 만든 것을 되돌린다.
+    // plugins는 도구 문맥으로 해석한 켜진 플러그인이다(셸의 사전과 같은 소스 — 호출 동안만 쓴다).
     Result<void> Start(StringView programFile, StringView engineDirectory,
-                       StringView projectConfigDirectory, const AssetIndex& index,
-                       TypeRegistry& types, config::ConfigContext* settings) noexcept;
+                       StringView projectConfigDirectory, const ProjectPluginSet& plugins,
+                       const AssetIndex& index, TypeRegistry& types,
+                       config::ConfigContext* settings) noexcept;
 
     // 이미 읽은 program으로 시작한다(에디터 에셋 원천 — 54.6절 11b-D3: 새 프로그램을 읽을 수 있는지
     // 먼저 보고 옛 것을 닫는다). programFile은 로그에 적는 경로다. 그 밖은 Start와 같다.
     Result<void> StartLoaded(UniquePtr<ScriptProgram> program, StringView programFile,
                              StringView engineDirectory, StringView projectConfigDirectory,
-                             const AssetIndex& index, TypeRegistry& types,
-                             config::ConfigContext* settings) noexcept;
+                             const ProjectPluginSet& plugins, const AssetIndex& index,
+                             TypeRegistry& types, config::ConfigContext* settings) noexcept;
 
     // 임시 Registry를 묶을 스레드를 정한다(ScriptRegistryBinder::SetBindThread). 오류: Start 전
     // WrongContext, 묶인 Registry가 있으면 InvalidArgument.
@@ -136,13 +139,13 @@ public:
 
 private:
     // 사전 둘을 빌드한다(실패는 Error 뒤 그 사전 없음). 오류: 할당 실패.
-    Result<void> BuildDictionaries(StringView engineDirectory,
-                                   StringView projectConfigDirectory) noexcept;
+    Result<void> BuildDictionaries(StringView engineDirectory, StringView projectConfigDirectory,
+                                   const ProjectPluginSet& plugins) noexcept;
     // 두 시작의 본문이다(program이 비면 programFile을 읽는다).
     Result<void> Begin(UniquePtr<ScriptProgram> program, bool loaded, StringView programFile,
                        StringView engineDirectory, StringView projectConfigDirectory,
-                       const AssetIndex& index, TypeRegistry& types,
-                       config::ConfigContext* settings) noexcept;
+                       const ProjectPluginSet& plugins, const AssetIndex& index,
+                       TypeRegistry& types, config::ConfigContext* settings) noexcept;
     // host를 열고 anchor에 묶는다(실패는 Error 뒤 host 없음). 오류: 할당 실패.
     Result<void> OpenProgram(UniquePtr<ScriptProgram> program, bool loaded, StringView programFile,
                              TypeRegistry& types, config::ConfigContext* settings) noexcept;

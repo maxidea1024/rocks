@@ -431,6 +431,32 @@ enum class AssetDiagnosticCode : uint16 {
     // PU7d1 — 경고, setting = 메시 원소 번호, binding 이름은 로그): 원소의 지금 lodMode가 쓰는 LOD
     // binding이 시스템이 기록한 static int 변수를 가리키지 않아 binding 기본값을 썼다.
     PlumeMeshLodBindingUnresolved,
+    // GameFeatureData 쿠킹 검증(Docs/Design/ModularGameplay 6.3절 — 오류): 빈 action, 쿠킹이 빼는
+    // 클래스의 action, action 자신의 데이터 검사 실패다(이유는 로그). 게임에서 그 기능을 켤 수
+    // 없다.
+    InvalidGameFeatureData,
+    // AbilityEffect 쿠킹 검증(Docs/Design/Abilities 3.6절 — 오류): 없는 수치·태그·커브 행, 서로
+    // 맞지 않는 칸처럼 적용할 수 없는 효과다(이유는 로그). 게임도 그 효과를 읽지 않는다.
+    InvalidAbilityEffect,
+    // TagEffectTable 쿠킹 검증(Docs/Design/Abilities 5.7절 — 오류): 빈 항목, 없는 태그, 뗄 수 없는
+    // 효과처럼 쓸 수 없는 테이블이다(이유는 로그). 게임도 그 테이블을 읽지 않는다.
+    InvalidTagEffectTable,
+    // AbilityDefinition 쿠킹 검증(Docs/Design/Abilities 6.1절 — 오류): 없는 클래스나 태그, 클래스에
+    // 넣을 수 없는 parameters처럼 쓸 수 없는 능력 정의다(이유는 로그). 게임도 그 능력을 주지
+    // 않는다.
+    InvalidAbilityDefinition,
+    // AbilityInputMap 쿠킹 검증(Docs/Design/Abilities 6.7절 — 오류): 없는 액션이나 태그처럼 쓸 수
+    // 없는 능력 입력 표다(이유는 로그). 게임도 그 표를 읽지 않는다.
+    InvalidAbilityInputMap,
+    // AbilityKit 쿠킹 검증(Docs/Design/Abilities 11.2.1절 — 오류): 없는 능력이나 겹친 수치
+    // 묶음처럼 줄 수 없는 목록이다(이유는 로그). 게임도 그 에셋을 읽지 않는다.
+    InvalidAbilityKit,
+    // AbilityCue 쿠킹 검증(Docs/Design/Abilities 8.5절 — 오류): 빈 태그, 없는 태그, 틀린 항목처럼
+    // 낼 수 없는 연출이다(이유는 로그). 게임도 그 연출을 읽지 않는다.
+    InvalidAbilityCue,
+    // 같은 태그를 맡은 연출 에셋이 또 있다(Docs/Design/Abilities 8.5절 — 오류). related는 그
+    // 에셋이다. 쿠킹하는 쪽마다 이 진단을 받는다.
+    DuplicateAbilityCueTag,
     // Polyte 쿠킹(Docs/Design/Polyte 3.6절). 모두 경고이고 앞의 둘은 메시를 보통 메시로 쿠킹한다.
     // 한 cluster에 섹션이 지나치게 많이 모였다.
     PolyteTooManyMaterials,

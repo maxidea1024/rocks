@@ -5,6 +5,7 @@
 #include <Core/Guid.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <Meta/TypeSchema.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectHandle.h>
 
@@ -35,14 +36,18 @@ struct SavedFieldHash {
     bool restored = false;
 };
 
+// 저장 표시가 있는 필드인지다. 저장하지 않는 종류(Transient, EditorOnly)면 거짓이다.
+bool IsSavedField(const FieldSchema& field) noexcept;
+
 // type에 저장 필드가 있는지다.
 bool HasSavedFields(const TypeLease& type) noexcept;
 
-// object의 저장 필드를 모두 담은 Record다(스키마 순서). 다른 객체를 가리키는 강한 참조가 있으면
-// Error 로그 뒤 InvalidArgument다. 약한 참조는 null로 담는다.
+// object의 저장 필드를 모두 담은 Record다(스키마 순서). leaveOut의 필드는 뺀다. 다른 객체를
+// 가리키는 강한 참조가 있으면 Error 로그 뒤 InvalidArgument다. 약한 참조는 null로 담는다.
 Result<Array<uint8>> EncodeSavedFields(Allocator& allocator, ObjectRegistry& registry,
                                        const ObjectAccessContext& access, ObjectHandle object,
-                                       const SavedObjectName& name) noexcept;
+                                       const SavedObjectName& name,
+                                       Span<const Guid> leaveOut = {}) noexcept;
 
 // record의 필드마다 해시를 구해 out 뒤에 붙인다(Record 순서).
 Result<void> HashSavedFields(Allocator& allocator, Span<const uint8> record,

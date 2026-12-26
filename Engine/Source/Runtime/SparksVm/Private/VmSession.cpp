@@ -780,8 +780,27 @@ Result<uint64> VmSession::BeginSpawn() noexcept {
     }
 
     const uint64 scope = nextSpawnScope_++;
-    spawnScopes_[spawnDepth_++] = scope;
+    spawnScopes_[spawnDepth_] = scope;
+    spawnEntryDepths_[spawnDepth_] = execution_.nestedDepth_;
+    ++spawnDepth_;
     return Result<uint64>::Success(scope);
+}
+
+bool VmSession::InFreshSpawn() const noexcept {
+    return execution_.running_ && spawnDepth_ != 0 &&
+           spawnEntryDepths_[spawnDepth_ - 1] == execution_.nestedDepth_;
+}
+
+Result<void> VmSession::JoinSpawn(uint32 instance) noexcept {
+    if (spawnDepth_ == 0 || instance >= instances_.Size() || !instances_[instance].attached) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!InOpenSpawn(instance)) {
+        instances_[instance].spawnScope = spawnScopes_[spawnDepth_ - 1];
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> VmSession::EndSpawn(uint64 scope) noexcept {
@@ -1614,6 +1633,11 @@ VmSession::InstanceState VmSession::StateOf(uint32 instance) const noexcept {
     return entry.isolated                    ? InstanceState::Isolated
            : entry.ticksStopped && !released ? InstanceState::TicksStopped
                                              : InstanceState::Normal;
+}
+
+bool VmSession::RefusesCalls(uint32 instance) const noexcept {
+    return instance < instances_.Size() && instances_[instance].attached &&
+           (instances_[instance].isolated || instances_[instance].isolatePending);
 }
 
 void VmSession::TraceSegmentBegin(const VmLinkedModule& module, uint32 function) noexcept {

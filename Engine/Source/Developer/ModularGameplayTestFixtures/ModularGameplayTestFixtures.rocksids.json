@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "type",
+      "name": "rocks::modular_gameplay_fixture::TestInitActor",
+      "id": "50e0ef24c8d340738ced86a717163eda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::modular_gameplay_fixture::TestInitComponent",
+      "id": "b58b1568bd5d47bdbdebeaf1cce11e52",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

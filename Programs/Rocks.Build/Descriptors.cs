@@ -43,6 +43,11 @@ public enum ModuleType { Runtime, Developer, Editor, ServerOnly, ClientOnly }
 public enum LoadingPhase { EarliestPossible, PostConfigInit, PreDefault, Default, PostDefault, PostEngineInit, None }
 
 /// <summary>
+/// 게임 기능이 엔진 시작 때 자동으로 갈 상태다(Docs/Design/ModularGameplay 5.1절). C++ Projects의 DescriptorGameFeatureState와 이름·순서가 같다.
+/// </summary>
+public enum GameFeatureState { Installed, Registered, Loaded, Active }
+
+/// <summary>
 /// 기술자에 적힌 모듈 하나다.
 /// Platforms가 null이면 모든 플랫폼, 아니면 나열한 플랫폼에서만 빌드·로드한다.
 /// </summary>
@@ -251,6 +256,12 @@ public sealed record PluginDescriptor(
     /// 켜질 플러그인은 조용히 빠지고, 명시·의존으로 켜면 오류다.
     /// </summary>
     public IReadOnlyList<NativePlatform>? Platforms { get; init; }
+
+    /// <summary>
+    /// 게임 기능 플러그인의 시작 상태다(선택 필드 gameFeature — null이면 게임 기능이 아니다). 게임 기능은 실행 중에 켜고 끄므로 게임 기능이 아닌
+    /// 플러그인은 여기에 기대지 못한다.
+    /// </summary>
+    public GameFeatureState? GameFeature { get; init; }
 }
 
 /// <summary>기술자 형식·내용·해석 오류다. FilePath는 문제가 된 기술자(알 수 있을 때)다.</summary>
@@ -331,7 +342,8 @@ public static class DescriptorReader
     /// <summary>
     /// 플러그인 기술자를 읽는다. 파일 이름은 플러그인 폴더 이름과 같아야 한다(Water/Water.rocksplugin).
     /// 필수: fileVersion(=1), version(1 이상 정수), versionName, friendlyName. 선택: description, category,
-    /// enabledByDefault(기본 false), modules, plugins(의존 플러그인, enabled는 true만). 오류는 DescriptorException이다.
+    /// enabledByDefault(기본 false), modules, plugins(의존 플러그인, enabled는 true만), platforms, gameFeature({ "initialState": 상태 } — 게임 기능
+    /// 플러그인). 오류는 DescriptorException이다.
     /// </summary>
     public static PluginDescriptor ReadPlugin(string path)
     {
@@ -345,7 +357,7 @@ public static class DescriptorReader
         using JsonDocument document = Parse(path);
         JsonElement root = document.RootElement;
         RequireKeys(path, root, "plugin", ["fileVersion", "version", "versionName", "friendlyName", "description",
-            "category", "enabledByDefault", "modules", "plugins", "platforms"]);
+            "category", "enabledByDefault", "modules", "plugins", "platforms", "gameFeature"]);
         int fileVersion = ReadFileVersion(path, root);
 
         int version = RequiredInt(path, root, "version");
@@ -364,7 +376,8 @@ public static class DescriptorReader
             ReadReferences(path, root, requireEnabled: true))
         {
             // 지원 플랫폼(BD13 — 생략은 모든 플랫폼).
-            Platforms = ReadEnumList<NativePlatform>(path, root, "platforms", "plugin")
+            Platforms = ReadEnumList<NativePlatform>(path, root, "platforms", "plugin"),
+            GameFeature = ReadGameFeature(path, root)
         };
     }
 
@@ -458,6 +471,19 @@ public static class DescriptorReader
         }
 
         return version;
+    }
+
+    // 선택 gameFeature다(없으면 null — 게임 기능이 아니다).
+    private static GameFeatureState? ReadGameFeature(string path, JsonElement root)
+    {
+        if (!root.TryGetProperty("gameFeature", out JsonElement feature))
+        {
+            return null;
+        }
+
+        RequireKind(path, feature, JsonValueKind.Object, "gameFeature");
+        RequireKeys(path, feature, "gameFeature", ["initialState"]);
+        return RequiredEnum<GameFeatureState>(path, feature, "initialState");
     }
 
     private static IReadOnlyList<ModuleDescriptor> ReadModules(string path, JsonElement root)
@@ -710,11 +736,19 @@ public static class DescriptorReader
 /// <summary>플러그인을 찾고 프로젝트에 맞게 켤 플러그인을 정한다.</summary>
 public static class PluginCatalog
 {
+    // 플러그인이 쓸 수 없는 이름과 그 이름을 이미 쓰는 것이다(Docs/Design/AssetSystem 4.8절 2·7). C++ Projects PluginCatalog와 같다.
+    private static readonly (string Name, string Use)[] ReservedNames =
+    [
+        ("Game", "the '/Game' content mount"),
+        ("Engine", "the '/Engine' content mount"),
+        ("Project", "the 'Project' asset source root")
+    ];
+
     /// <summary>
     /// roots 아래에서 &lt;이름&gt;/&lt;이름&gt;.rocksplugin을 모두 찾아 읽는다. 엔진 플러그인 폴더(Engine/Plugins)와
     /// 프로젝트 플러그인 폴더(&lt;프로젝트&gt;/Plugins)를 넘긴다. 없는 root는 건너뛴다.
     /// - 플러그인 폴더 안에 다른 플러그인을 두지 않는다(찾은 플러그인 폴더 아래는 더 찾지 않는다).
-    /// - 같은 이름의 플러그인이 둘 이상이면(대소문자 무시) 오류다.
+    /// - 같은 이름의 플러그인이 둘 이상이면(대소문자 무시) 오류다. Game·Engine(대소문자 무시)도 오류다.
     /// 결과는 이름 순이다.
     /// </summary>
     public static IReadOnlyList<PluginDescriptor> Discover(IEnumerable<string> roots)
@@ -738,7 +772,7 @@ public static class PluginCatalog
     ///    타깃은 명시한 것만, BD34). enabled: false로 적은 플러그인은 기본값과 관계없이 끈다.
     /// 2) 켠 플러그인의 의존 플러그인을 모두 켠다.
     /// 오류(DescriptorException): 참조·플러그인이 없는 플러그인을 참조, 켠 플러그인이 참조가 끈 플러그인에 의존, 의존 순환,
-    /// 같은 이름의 참조가 둘. 오류 문구의 참조 주체와 파일은 referrer다. 사용 예:
+    /// 같은 이름의 참조가 둘, 게임 기능이 아닌 플러그인이 게임 기능에 의존. 오류 문구의 참조 주체와 파일은 referrer다. 사용 예:
     /// <code>
     /// var enabled = PluginCatalog.ResolveEnabled(project.Plugins, PluginReferrer.Of(project), available, applyDefaults: true, context);
     /// </code>
@@ -823,6 +857,13 @@ public static class PluginCatalog
                 throw new DescriptorException(requiredBy?.FilePath, $"plugin '{requiredBy?.Name}' depends on unknown plugin '{name}'.");
             }
 
+            // 실행 중에 꺼질 수 있는 게임 기능에 늘 켜진 플러그인이 기댈 수 없다(Docs/Design/ModularGameplay 5.1절).
+            if (requiredBy is { GameFeature: null } && plugin.GameFeature is not null)
+            {
+                throw new DescriptorException(requiredBy.FilePath, $"plugin '{requiredBy.Name}' depends on game feature '{name}', but it is " +
+                    "not a game feature itself; only a game feature can depend on a game feature.");
+            }
+
             if (requiredBy is not null && explicitChoice.TryGetValue(name, out bool choice) && !choice)
             {
                 throw new DescriptorException(referrer.FilePath, offByCondition.TryGetValue(name, out PluginReference? conditioned)
@@ -867,6 +908,14 @@ public static class PluginCatalog
         if (File.Exists(candidate))
         {
             PluginDescriptor plugin = DescriptorReader.ReadPlugin(candidate);
+            foreach ((string reserved, string use) in ReservedNames)
+            {
+                if (string.Equals(reserved, plugin.Name, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new DescriptorException(plugin.FilePath, $"plugin name '{plugin.Name}' is reserved for {use}.");
+                }
+            }
+
             if (found.TryGetValue(plugin.Name, out PluginDescriptor? existing))
             {
                 throw new DescriptorException(plugin.FilePath,

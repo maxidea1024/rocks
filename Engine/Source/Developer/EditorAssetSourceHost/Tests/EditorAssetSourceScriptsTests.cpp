@@ -9,6 +9,7 @@
 #include <Object/TemporaryRegistryBinder.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/File.h>
+#include <Projects/ProjectPluginSet.h>
 #include <WorldBody/WorldBodyRegistryBinding.h>
 
 // 에디터 에셋 원천의 Sparks 프로그램 시험이다(Docs/Design/ScriptRuntime/54-EI11.ko.md 54.6절):
@@ -150,6 +151,7 @@ struct ScriptHostScene {
         desc.cookProcessors.materialParts = &NoMaterialParts;
         desc.cookProcessors.scriptClasses = &RecordScriptClasses;
         desc.scriptProgram = saved.ListPath();
+        desc.plugins = &plugins;
         desc.prepareMode = EditorPrepareMode::Thread;
         return desc;
     }
@@ -219,6 +221,8 @@ struct ScriptHostScene {
     HostScene scene;
     asset_database_test::LockedFileSystem files;
     ScriptFixtureState fixture;
+    // 플러그인을 켜지 않은 프로젝트다.
+    ProjectPluginSet plugins;
     EditorAssetSourceHost host;
     AssetPrepareService* service = nullptr;
     AssetPackagePreparer* preparer = nullptr;
@@ -371,6 +375,13 @@ TEST(EditorAssetSourceHost_ScriptsNeedClassSink) {
     const auto refused = scripts.host.Start(desc);
     CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
     CHECK(logs.Contains("the cook processor setup takes no script classes"));
+    CHECK(!scripts.host.IsRunning());
+
+    desc = scripts.Desc();
+    desc.plugins = nullptr;
+    const auto listless = scripts.host.Start(desc);
+    CHECK(!listless && listless.Error() == ErrorCode::InvalidArgument);
+    CHECK(logs.Contains("has a Sparks program but no plugin list"));
     CHECK(!scripts.host.IsRunning());
 
     desc.scriptProgram = StringView();

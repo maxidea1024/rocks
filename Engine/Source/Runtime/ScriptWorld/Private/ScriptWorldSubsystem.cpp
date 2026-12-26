@@ -93,7 +93,7 @@ ExternalLifecycleCall ServiceCall(const World& world, ExternalLifecycleHook hook
 } // namespace detail
 
 ScriptWorldSubsystem::ScriptWorldSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), services_(allocator), scriptObjects_(allocator),
+    : allocator_(allocator), services_(allocator), systems_(allocator), scriptObjects_(allocator),
       scriptObjectIndex_(allocator), deferredDestroys_(allocator), physicsQueue_(allocator),
       physicsBatch_(allocator), physicsTargets_(allocator) {
 }
@@ -163,6 +163,7 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
     // 창은 정리 단계에서 닫히므로 찾은 session을 둔다.
     session_ = session;
     world_ = &world;
+    systemsClosed_ = false;
     pendingReported_ = false;
     servicesStale_ = false;
     // 편집 모드는 session이 묶을 때 World 종류로 이미 정했다(32.106절).
@@ -183,6 +184,10 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
     Result<void> placed = made ? Result<void>::Success() : Result<void>::Failure(made.Error());
     if (made) {
         context_ = Move(made.Value());
+        // 방금 만들어 root로 쥔 객체라 빌리기는 실패하지 않는다.
+        static_cast<void>(world.With<ScriptWorldContext>(
+            context_.Handle(),
+            [this](ScriptWorldContext& context) noexcept { context.host = this; }));
         placed = session->Runtime()->Host().SetContext(ScriptContextKind::World, context_.Handle());
     }
 
@@ -273,6 +278,7 @@ void ScriptWorldSubsystem::ClearStages(World& world) noexcept {
 }
 
 void ScriptWorldSubsystem::ReleaseContext() noexcept {
+    ReleaseSystems();
     if (ScriptRuntime* runtime = session_ != nullptr ? session_->Runtime() : nullptr;
         runtime != nullptr) {
         // null은 늘 받는다(Registry 검사 없음).
@@ -943,6 +949,8 @@ Result<void> ScriptWorldSubsystem::RunResume(World& world, const TickContext& co
     runtime->NotifyResuming();
     // 물리 이벤트 batch → 재개(SL 5.4절 PostPhysics). pause 중에도 쌓인 통지를 전달한다.
     static_cast<ScriptWorldSubsystem*>(user)->DeliverPhysics(world, *runtime);
+    // 여기서 발행한 event를 아래의 재개가 전달한다(15-EI3f 19.16절).
+    static_cast<ScriptWorldSubsystem*>(user)->RunSystemFrames(world);
     // World 프레임마다 정확히 한 번이다(pause·Initialized 프레임 포함 — VM 프레임이 World Tick 수와
     // 같이 간다).
     auto advanced =

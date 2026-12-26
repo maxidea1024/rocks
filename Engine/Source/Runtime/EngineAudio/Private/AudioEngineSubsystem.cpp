@@ -2315,14 +2315,26 @@ AudioEngineSubsystem::MakeSignalPlayable(const SoundSourceRef& sound) const noex
     // 길이는 mix rate frame이다(무한이면 1 frame loop — PCM 전제 경로가 그대로 쓰게). 장치가
     // 없으면 기본 rate로 잰다(재생은 Ignored로 끝난다).
     SoundPlayable playable = *sound.Get();
-    const uint32 rate =
-        device_ != nullptr ? device_->Mixer().Config().sampleRate : audio::DefaultMixSampleRate;
+    const uint32 rate = MixSampleRate();
     const double frames = math::Round(static_cast<double>(playable.signalDuration) * rate);
     const double maxFrames = static_cast<double>(NumericLimits<uint32>::Max());
     playable.signalSampleRate = rate;
     playable.signalFrameCount =
         playable.looping ? 1u : static_cast<uint32>(math::Clamp(frames, 1.0, maxFrames));
     return SoundSourceRef::TryCreate(allocator_, playable);
+}
+
+uint32 AudioEngineSubsystem::MixSampleRate() const noexcept {
+    return device_ != nullptr ? device_->Mixer().Config().sampleRate : audio::DefaultMixSampleRate;
+}
+
+uint32 AudioEngineSubsystem::MixFramesOf(double seconds) const noexcept {
+    if (!(seconds > 0.0)) {
+        return 0;
+    }
+
+    constexpr double MaxFrames = static_cast<double>(NumericLimits<uint32>::Max());
+    return static_cast<uint32>(math::Min(math::Round(seconds * MixSampleRate()), MaxFrames));
 }
 
 Result<PlaybackHandle> AudioEngineSubsystem::Accept(const SoundSourceRef& requested,

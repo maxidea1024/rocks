@@ -38,28 +38,13 @@ bool Accepts(Span<const StateTreePropertyRefType> types,
     return false;
 }
 
-// 끝 값의 property ref 형식이다. struct 통째는 어느 ref도 받지 않는다(빈 형식).
-StateTreePropertyRefType ReferenceTypeOf(const ValueLocation& location) noexcept {
-    if (location.IsWholeValue()) {
-        return StateTreePropertyRefType{};
-    }
-
-    if (location.Kind() == ValueKind::Array) {
-        return StateTreePropertyRefType{ValueKind::Array, TypeId{}, location.ElementKind(),
-                                        location.ElementTargetType()};
-    }
-
-    return StateTreePropertyRefType{location.Kind(), location.TargetType(), ValueKind::Opaque,
-                                    TypeId{}};
-}
-
 // C++ 값과 주고받는 복사 종류다(소스 형식이 기대 형식과 같음을 본 뒤에 부른다).
-StateTreeCopyKind ReferenceCopyKind(TypeRegistry& types, const ValueLocation& location) noexcept {
-    const StateTreeCopyRules::EndType source = StateTreeCopyRules::EndTypeOf(types, location);
-    StateTreeCopyRules::EndType native = source;
+PropertyCopyKind ReferenceCopyKind(TypeRegistry& types, const ValueLocation& location) noexcept {
+    const PropertyCopyRules::EndType source = PropertyCopyRules::EndTypeOf(types, location);
+    PropertyCopyRules::EndType native = source;
     native.bit = false;
     native.erased = false;
-    const StateTreeCopyRules::Decision decision = StateTreeCopyRules::Decide(types, source, native);
+    const PropertyCopyRules::Decision decision = PropertyCopyRules::Decide(types, source, native);
     if (!decision.compatible) {
         platform::Fatal("StateTree property reference type has no copy");
     }
@@ -68,8 +53,8 @@ StateTreeCopyKind ReferenceCopyKind(TypeRegistry& types, const ValueLocation& lo
 }
 
 // C++ 값으로 읽고 쓸 수 있는지다(값 연산 copy 또는 형식 지움 배열의 원소 함수).
-bool CanReadAndWrite(const ValueLocation& location, StateTreeCopyKind kind) noexcept {
-    if (kind != StateTreeCopyKind::PromoteArray) {
+bool CanReadAndWrite(const ValueLocation& location, PropertyCopyKind kind) noexcept {
+    if (kind != PropertyCopyKind::PromoteArray) {
         return location.CanCopy();
     }
 
@@ -149,23 +134,11 @@ StateTreeBindingCompiler::ReferenceIn(const Side& side, const void* value) noexc
     return found;
 }
 
-// 매개변수의 ref는 형식을 저장하는 StateTreeParameterRef이고, 노드의 ref는 StateTreePropertyRef다.
-// event payload의 ref는 가리킬 노드가 없다.
+// 매개변수의 ref는 형식을 저장하는 StateTreeParameterRef만 되고, 노드는 둘 다 된다. event payload의
+// ref는 가리킬 노드가 없다.
 bool StateTreeBindingCompiler::CheckReferencePlaces(const Side& target, const Side& source,
                                                     const Source& info) noexcept {
     const bool sourceIsReference = !source.object && IsReference(source.location);
-    const bool misplacedTarget = !target_.IsParameters() && IsParameterReference(target.location);
-    if (misplacedTarget || (sourceIsReference && info.kind == SourceKind::Node &&
-                            IsParameterReference(source.location))) {
-        const String path = misplacedTarget ? PathText(target) : SideText(info.name.View(), source);
-        Log::Error(LogStateTree,
-                   "State Tree ({Asset}) {Owner}: parameter reference {Path} can only be used in "
-                   "parameters",
-                   compiler_.AssetName(), target_.label.View(), path.View());
-        compiler_.Fail(ErrorCode::InvalidArgument);
-        return false;
-    }
-
     const bool usableSource =
         !sourceIsReference || info.kind == SourceKind::Node ||
         ((info.kind == SourceKind::StateParameters || info.kind == SourceKind::GlobalParameters) &&
@@ -230,7 +203,7 @@ Result<void> StateTreeBindingCompiler::CompileReference(Side& target, Side& sour
         return Done::Success();
     }
 
-    if (!source.object && IsParameterReference(source.location)) {
+    if (!source.object && info.kind != SourceKind::Node && IsParameterReference(source.location)) {
         // 번호는 부르는 연결 상태마다 다르므로 실행이 그 자리에서 읽는다(SRD85).
         const ReferenceValue from = ReferenceIn(source, info.value);
         if (from.index == nullptr || !Accepts(reference.Types(), from.parameterType)) {
@@ -239,7 +212,7 @@ Result<void> StateTreeBindingCompiler::CompileReference(Side& target, Side& sour
         }
 
         auto indirect =
-            AppendReference(source, info, from.parameterType, StateTreeCopyKind::Plain, true);
+            AppendReference(source, info, from.parameterType, PropertyCopyKind::Plain, true);
         if (!indirect) {
             return Done::Failure(indirect.Error());
         }
@@ -274,13 +247,13 @@ Result<void> StateTreeBindingCompiler::CompileReference(Side& target, Side& sour
         return Done::Success();
     }
 
-    const StateTreePropertyRefType type = ReferenceTypeOf(source.location);
+    const StateTreePropertyRefType type = StateTreePropertyRefType::Of(source.location);
     if (!Accepts(reference.Types(), type)) {
         ReportIncompatibleReference(target, source, info);
         return Done::Success();
     }
 
-    const StateTreeCopyKind kind = ReferenceCopyKind(types_, source.location);
+    const PropertyCopyKind kind = ReferenceCopyKind(types_, source.location);
     if (!CanReadAndWrite(source.location, kind)) {
         Log::Error(LogStateTree,
                    "State Tree ({Asset}) {Owner}: property {Path} can't be "
@@ -334,7 +307,7 @@ void StateTreeBindingCompiler::ChainReference(const ReferenceValue& reference, c
 Result<StateTreeIndex16>
 StateTreeBindingCompiler::AppendReference(Side& source, const Source& info,
                                           const StateTreePropertyRefType& type,
-                                          StateTreeCopyKind kind, bool indirect) noexcept {
+                                          PropertyCopyKind kind, bool indirect) noexcept {
     using Appended = Result<StateTreeIndex16>;
     const StateTreeIndex16 same = FindReference(source, info);
     if (same.IsValid()) {
@@ -361,7 +334,8 @@ StateTreeBindingCompiler::AppendReference(Side& source, const Source& info,
         return Appended::Success(StateTreeIndex16{});
     }
 
-    // 묶음 상자끼리의 복사는 쓰지 않는다(C++ 값과만 주고받는다).
+    // 묶음 상자끼리의 복사는 저장하지 않는다. 상대가 묶음이면 그때
+    // 정한다(StateTreeExecutionReferences 의 KindFor).
     reference.source.erasedCopy = nullptr;
     const StateTreeIndex16 index{static_cast<uint16>(template_.propertyReferences_.Size())};
     auto pushed = template_.propertyReferences_.TryPushBack(reference);

@@ -699,6 +699,14 @@ uint32 IrBuilder::LowerBinary(uint32 node, uint32 expected) noexcept {
     return value;
 }
 
+bool IrBuilder::IsNullLiteral(uint32 node) const noexcept {
+    while (node != NoNode && tree_->Node(node).kind == SyntaxKind::Parenthesized) {
+        node = tree_->Child(node, 0);
+    }
+
+    return node != NoNode && tree_->Node(node).kind == SyntaxKind::NullLiteral;
+}
+
 uint32 IrBuilder::LowerBinaryStep(uint32 node, uint32 left, uint32 expected) noexcept {
     // left가 NoIrRegister면 왼쪽 피연산자를 여기서 내린다(척추의 가장 안쪽).
     const StringView op = checker_.TokenText(module_, node);
@@ -723,6 +731,23 @@ uint32 IrBuilder::LowerBinaryStep(uint32 node, uint32 left, uint32 expected) noe
     }
 
     uint32 right = Lower(rightNode, rightType);
+    // struct·컨테이너는 값끼리 비교하지 않는다(SparksVm 2.2절). null과의 비교는 있음만 본다.
+    if ((op == "==" || op == "!=") && (IsNullLiteral(leftNode) || IsNullLiteral(rightNode))) {
+        const uint32 value = IsNullLiteral(leftNode) ? right : left;
+        if (value != NoIrRegister && function_.registers[value].bank == IrBank::Buf &&
+            checker_.NonOptional(function_.registers[value].type) != checker_.stringType_) {
+            const uint32 some = NewValue(checker_.boolType_);
+            Add(IrOp::IsSome, some, value, NoIrRegister, 0, node);
+            if (op == "!=" || some == NoIrRegister) {
+                return some;
+            }
+
+            const uint32 none = NewValue(checker_.boolType_);
+            Add(IrOp::Unary, none, some, NoIrRegister, 0, node, static_cast<uint8>(IrArith::Not));
+            return none;
+        }
+    }
+
     // `T? == T`: optional이 아닌 쪽을 `T?`로 올려 묶음 크기를 맞춘다(Scalar `T?`는 slot이 하나 더
     // 많다).
     if (comparison && left != NoIrRegister && right != NoIrRegister &&

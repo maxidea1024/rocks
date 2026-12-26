@@ -6,6 +6,7 @@
 #include <Platform/File.h>
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
+#include <Projects/ProjectPluginSet.h>
 #include <ScriptGame/ScriptProgram.h>
 #include <ScriptLevelHooks/ScriptCookScripts.h>
 
@@ -38,8 +39,8 @@ struct CookScene {
             return Result<void>::Failure(ErrorCode::NotReady);
         }
 
-        return scripts.Start(programFile, NoEngineDirectory, StringView(), assets.Index(),
-                             types.env.types, nullptr);
+        return scripts.Start(programFile, NoEngineDirectory, StringView(), ProjectPluginSet(),
+                             assets.Index(), types.env.types, nullptr);
     }
 
     AssetIndexScene assets;
@@ -90,8 +91,8 @@ TEST(ScriptCookScripts_AnchorRegistersOnce) {
     const uint32 before = types.env.types.Stats().registeredTypes;
     {
         ScriptCookScripts scripts(types.env.allocator);
-        REQUIRE(scripts.Start(program.ListPath(), NoEngineDirectory, StringView(), assets.Index(),
-                              types.env.types, nullptr));
+        REQUIRE(scripts.Start(program.ListPath(), NoEngineDirectory, StringView(),
+                              ProjectPluginSet(), assets.Index(), types.env.types, nullptr));
         REQUIRE(scripts.Host() != nullptr);
         REQUIRE(scripts.Binder() != nullptr);
         CHECK(scripts.KeySource() != nullptr);
@@ -113,8 +114,8 @@ TEST(ScriptCookScripts_AnchorRegistersOnce) {
         }
 
         CHECK(scripts
-                  .Start(program.ListPath(), NoEngineDirectory, StringView(), assets.Index(),
-                         types.env.types, nullptr)
+                  .Start(program.ListPath(), NoEngineDirectory, StringView(), ProjectPluginSet(),
+                         assets.Index(), types.env.types, nullptr)
                   .Error() == ErrorCode::WrongContext);
         CHECK(ErrorsAre(logs, 1));
     }
@@ -277,8 +278,8 @@ TEST(ScriptCookScripts_AssetAnswers) {
     AssetIndexScene assets(types.env.allocator);
     REQUIRE(assets.Rebuild());
     auto start = [&](ScriptCookScripts& scripts) noexcept {
-        return scripts.Start(program.ListPath(), NoEngineDirectory, StringView(), assets.Index(),
-                             types.env.types, nullptr);
+        return scripts.Start(program.ListPath(), NoEngineDirectory, StringView(),
+                             ProjectPluginSet(), assets.Index(), types.env.types, nullptr);
     };
     auto changed = [](const ScriptCookScripts& scripts) noexcept {
         const auto answered = scripts.AssetAnswersChanged();

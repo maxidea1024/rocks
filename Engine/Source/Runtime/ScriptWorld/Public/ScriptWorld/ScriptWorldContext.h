@@ -9,9 +9,12 @@
 #include <Object/ObjectRefs.h>
 #include <ScriptWorld/ScriptAudioSystem.h>
 #include <ScriptWorld/ScriptPhysicsSystem.h>
+#include <ScriptWorld/ScriptWorldSystem.h>
 #include <ScriptWorld/WorldService.h>
 
 namespace rocks {
+
+class ScriptWorldSubsystem;
 
 // Sparks 문맥 이름 `World`가 가리키는 객체다(Docs/Design/ScriptRuntime/15-EI3f.ko.md 19.1절
 // f1-D3·D4). ScriptWorldSubsystem이 묶은 World마다 하나 만들어 runtime 문맥으로 두고, World
@@ -87,6 +90,18 @@ public:
     // 찾지 못하면 host가 호출을 계약 위반으로 멈춘다(원인 Error 로그).
     ROCKS_FUNCTION(ScriptCallable, Pure, ScriptNonNull)
     WeakObjectRef<WorldService> Service(ClassRef<WorldService> type) const noexcept;
+
+    // C++ 모듈이 여는 World 객체다(19.16절). 정확히 type인 객체 하나를 처음 부를 때 만들고 World가
+    // 끝날 때까지 다시 쓴다. 추상 클래스이거나 만들지 못하면 null이다(원인은 Error 로그).
+    //
+    // 사용 예(Sparks — 스크립트는 null 아님으로 받는다, ScriptNonNull):
+    //   let objects = World.System<SmartObjectSystem>();
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptNonNull)
+    WeakObjectRef<ScriptWorldSystem> System(ClassRef<ScriptWorldSystem> type) const noexcept;
+
+    // System이 객체를 얻는 곳이다. ScriptWorldSubsystem이 채우고 World를 놓을 때 비운다. 게임
+    // 코드는 바꾸지 않는다.
+    ROCKS_NATIVE() ScriptWorldSubsystem* host = nullptr;
 
     // services와 같은 순서의 instance 클래스 TypeId다(리플렉션 밖 — 문맥 객체는 Registry를 모르므로
     // ScriptWorldSubsystem이 services와 함께 채우고 비운다). 게임 코드는 바꾸지 않는다.

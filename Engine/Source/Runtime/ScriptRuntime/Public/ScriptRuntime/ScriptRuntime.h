@@ -235,7 +235,19 @@ public:
     // 상한을 넘으면 CapacityExceeded(원인 Error 로그).
     Result<uint64> BeginSpawnScope() noexcept;
 
-    // scope(BeginSpawnScope의 반환)를 닫는다. 가장 안쪽 범위여야 한다(아니면 InvalidArgument).
+    // 엔진 코드가 객체를 만드는 동안의 spawn 범위를 연다(25장 29.18절 b-D9). 스크립트가 부른 C++
+    // 함수가 Sparks 클래스의 Actor·Component를 만들 때 World의 생성 함수들이 부른다. 스크립트가
+    // 돌고 있지 않거나, 생성 host 함수가 연 범위 안이면 열 것이 없어 NoSpawnScope를 돌려준다. 생성
+    // 수 상한(ScriptMaxSpawnsPerFragment 등)에는 세지 않는다(그 상한은 스크립트의 생성 함수
+    // 몫이다). 번호를 받았으면 EndSpawnScope로 닫는다. 오류: 깊이 상한을 넘으면
+    // CapacityExceeded(원인 Error 로그).
+    Result<uint64> BeginEngineSpawn() noexcept;
+
+    // 연 범위가 없다는 BeginEngineSpawn의 반환이다.
+    static constexpr uint64 NoSpawnScope = 0;
+
+    // scope(BeginSpawnScope·BeginEngineSpawn의 반환)를 닫는다. 가장 안쪽 범위여야 한다(아니면
+    // InvalidArgument).
     Result<void> EndSpawnScope(uint64 scope) noexcept;
 
     // object를 this로 기다리는 Sparks 비동기를 취소한다(46장 33.12절 so-D9 — World
@@ -246,6 +258,16 @@ public:
     // 없으면 0). 오류: handle 변환 실패(다른 Registry·무효 handle)는 그 오류. 사용 예:
     //   auto cancelled = runtime.CancelPendingCalls(node);
     Result<uint32> CancelPendingCalls(ObjectHandle object) noexcept;
+
+    // object의 함수를 더 부르지 않는지다(46장 33.12절 so-D12). 세 번 멈춰 격리됐거나 이 진입이
+    // 끝나면 격리한다. 붙은 instance가 없으면 거짓이다.
+    bool RefusesCalls(ObjectHandle object) const noexcept;
+
+    // 이 runtime이 reload를 확정한 수다(46장 33.12절 so-D11). 함수 본문만 바뀐 reload는
+    // TypeSchema revision을 바꾸지 않으므로, 스크립트를 다시 읽었는지는 이것으로 본다.
+    uint32 ReloadCount() const noexcept {
+        return reloadCount_;
+    }
 
     // 리터럴 공급자·host 언어 함수를 더한다(18장 22절 a-D4 — 시스템 bridge가 `Loc`·`Action`·
     // `CVar` 등을 잇는다, 내장 Tag는 이미 있다). 링크가 표를 보므로 모듈을 더하기 전에 부른다.
@@ -896,6 +918,8 @@ private:
     // instance의 host 상태(대기열·작업 목록·관찰자 대기열)를 지우고 VM instance를
     // 뗀다(Destroy·spawn 실패·release).
     void ForgetInstance(uint64 vm) noexcept;
+    // BeginSpawnScope·BeginEngineSpawn의 공통이다(생성 수를 세지 않고 범위만 연다).
+    Result<uint64> OpenSpawnScope() noexcept;
     // instance의 이벤트 블록을 Clear하고 해제한다(논리 파괴 — ED8, 그 블록이 발행 중이면 해제는 그
     // 발행 끝으로 미룬다 — 13장 17.4절).
     void ForgetInstanceEvents(InstanceState& state) noexcept;
@@ -1202,6 +1226,8 @@ private:
     bool regenerationIncomplete_ = false;
     // 마지막 reload가 revision을 바꾼 클래스다(f3-D6 — LastRevisedTypes).
     Array<TypeId> revisedTypes_;
+    // 확정한 reload의 수다(ReloadCount).
+    uint32 reloadCount_ = 0;
     // 프레임 끝 재시도가 revision을 바꾼 클래스다(rm-D2 — RetriedTypes).
     Array<TypeId> retriedTypes_;
     bool retriedTypesIncomplete_ = false;

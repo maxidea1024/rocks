@@ -13,6 +13,8 @@
 namespace rocks {
 
 class AssetIndex;
+class ProjectLayout;
+class ProjectPluginSet;
 class ScriptClassCookSource;
 class ScriptProgram;
 class TypeRegistry;
@@ -27,9 +29,9 @@ struct EditorSourceScriptsDesc {
     TypeRegistry* types = nullptr;
     // 프로그램 목록 파일(`Program.sparkprogram.json`)의 경로다.
     StringView programFile{};
-    // 태그·입력 액션 사전을 읽을 엔진 폴더와 프로젝트 설정 폴더다.
-    StringView engineDirectory{};
-    StringView projectConfigDirectory{};
+    // 태그·입력 액션 사전을 읽을 프로젝트 배치다(엔진·프로젝트·켜진 플러그인의 설정 폴더).
+    const ProjectLayout* layout = nullptr;
+    const ProjectPluginSet* plugins = nullptr;
     // 링크가 보는 설정 문맥이다.
     config::ConfigContext* settings = nullptr;
     // 클래스 쿠킹 공급을 처리기에 걸고(null이면) 떼는 함수다.
@@ -92,8 +94,6 @@ private:
     Allocator& allocator_;
     EditorSourceScriptsDesc desc_{};
     String programFile_;
-    String engineDirectory_;
-    String projectConfigDirectory_;
     UniquePtr<ScriptCookScripts> scripts_;
     // scripts_가 연 목록의 해시와, 에셋 답을 마지막으로 맞춘 색인 판이다(scripts_가 있을 때만).
     ContentHash openHash_{};

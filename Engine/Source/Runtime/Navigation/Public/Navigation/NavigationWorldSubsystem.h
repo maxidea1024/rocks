@@ -247,6 +247,10 @@ public:
     // properties가 고르는 agent 번호다(SelectNavAgent — 모르는 이름·크기는 종류별로 한 번 Warning).
     usize SelectAgent(const NavAgentProperties& properties) noexcept;
 
+    // SelectAgent와 같은 agent다. 모르는 이름과 크기를 로그가 아니라 결과의 표지로 알린다. 진단
+    // 도구가 쓴다. World에 한 번뿐인 Warning을 도구가 먼저 쓰면 게임의 문제가 로그에 남지 않는다.
+    NavAgentSelection FindAgent(const NavAgentProperties& properties) const noexcept;
+
     NavPathResult FindPath(const NavPathQuery& query,
                            const NavAgentProperties& agent = {}) noexcept override;
     Result<NavLocation> ProjectPoint(const Vec3d& point, const Optional<Vec3d>& extent = {},
@@ -257,6 +261,7 @@ public:
                              const NavQueryFilter* filter = nullptr) noexcept override;
     // EQS 질의 보조다(Docs/Design/Navigation 3.7절 — 고른 agent의 NavMesh 함수).
     bool HasNavMesh(const NavAgentProperties& agent = {}) noexcept override;
+    Result<float> AgentStepHeight(const NavAgentProperties& agent = {}) noexcept override;
     Result<void> BatchProjectPoints(Span<NavProjectionWork> work,
                                     const Optional<Vec3d>& extent = {},
                                     const NavAgentProperties& agent = {},
@@ -283,6 +288,10 @@ public:
                        Vec3d& end) noexcept override;
     Result<Vec3d> ClosestPointOnPoly(uint32 agentIndex, NavPolyRef poly,
                                      const Vec3d& point) noexcept override;
+    // 진단용 조회다(Docs/Design/AiRuntime 15.2절).
+    Name AgentNameFor(const NavAgentProperties& agent) noexcept override;
+    Result<Color> PolyOutline(uint32 agentIndex, NavPolyRef poly,
+                              Array<Vec3d>& vertices) noexcept override;
     // crowd 관리자다(7.6절 NV7b2 — crowd.enabled가 참인 Game·Tryout World, 아니면 null).
     NavCrowd* Crowd() noexcept override;
     // smart link 표·칠하기다(Docs/Design/Navigation 6.11절 ND46·ND47 — NavigationSystem 주석).

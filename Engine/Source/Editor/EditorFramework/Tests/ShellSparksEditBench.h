@@ -21,6 +21,7 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Object/PropertyPath.h>
 #include <Object/TemporaryRegistryBinder.h>
+#include <Projects/ProjectPluginSet.h>
 #include <ScriptGame/ScriptRegistryBinder.h>
 #include <ScriptLevelHooks/ScriptAssetIndexLookup.h>
 #include <ScriptRuntime/ScriptRuntime.h>
@@ -318,7 +319,8 @@ struct EditBench {
 
     // 폴더의 목록으로 session을 세운다(셸 Start와 같다).
     void Start() noexcept {
-        edit.StartProgram(folder.listPath.View(), scene.base.session.Layout(), Assets(), Level());
+        edit.StartProgram(folder.listPath.View(), scene.base.session.Layout(), plugins, Assets(),
+                          Level());
     }
 
     // 프로젝트에 ScriptPack 에셋을 만들어 저장하고 닫는다.
@@ -473,6 +475,8 @@ struct EditBench {
     LevelScene scene;
     // 편집 bridge가 빌린다(edit보다 나중에 없앤다).
     UniquePtr<ScriptAssetIndexLookup> lookup;
+    // 켜진 플러그인이 없는 목록이다.
+    ProjectPluginSet plugins;
     ShellSparksEditScripts edit;
 };
 

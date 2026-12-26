@@ -984,6 +984,7 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
 }
 
 void ScriptRuntime::SettleReload(ScriptReloadReport& report, bool revised) noexcept {
+    ++reloadCount_;
     report.released = ReleaseRetired();
     // 옛 TypeSchema revision을 회수하고 그 기록을 놓는다(b-D6). 놓은 클래스 기록이 값 타입
     // revision을 풀 수 있다 — 놓은 것이 없을 때까지 되풀이한다.

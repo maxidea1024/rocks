@@ -58,6 +58,10 @@ public:
     // 없거나 None이면 InvalidBlackboardKey다.
     BlackboardKey KeyId(Name name) const noexcept;
 
+    // 문자열 이름의 key 번호다(Sparks 함수가 쓴다 — 14.9절). 이름 pool에 새 이름을 넣지 않는다.
+    // 비었거나 없는 이름이면 InvalidBlackboardKey다.
+    BlackboardKey KeyIdByText(StringView name) const noexcept;
+
     // key 이름이다(없는 번호는 None).
     Name KeyName(BlackboardKey key) const noexcept;
 

@@ -26,35 +26,13 @@ bool ValidShakeParams(const CameraShakeStartParams& params) noexcept {
            (!params.overrideDuration || math::IsFinite(params.duration));
 }
 
-bool FiniteOscillator(const CameraShakeOscillator& oscillator) noexcept {
-    return math::IsFinite(oscillator.amplitude) && math::IsFinite(oscillator.frequency);
-}
-
-bool ValidPatternSettings(const CameraShakePatternSettings& settings) noexcept {
-    return math::IsFinite(settings.duration) && math::IsFinite(settings.blendInTime) &&
-           math::IsFinite(settings.blendOutTime) &&
-           math::IsFinite(settings.locationAmplitudeMultiplier) &&
-           math::IsFinite(settings.locationFrequencyMultiplier) &&
-           math::IsFinite(settings.rotationAmplitudeMultiplier) &&
-           math::IsFinite(settings.rotationFrequencyMultiplier) && FiniteOscillator(settings.x) &&
-           FiniteOscillator(settings.y) && FiniteOscillator(settings.z) &&
-           FiniteOscillator(settings.pitch) && FiniteOscillator(settings.yaw) &&
-           FiniteOscillator(settings.roll) && FiniteOscillator(settings.fov);
-}
-
 } // namespace
 
 Result<CameraShakeHandle>
 CameraShakeModifier::Start(const CameraShakeDefinition& definition,
                            const CameraShakeStartParams& params) noexcept {
-    if (definition.patterns.Size() == 0 || !ValidShakeParams(params)) {
+    if (!CanStartCameraShake(definition) || !ValidShakeParams(params)) {
         return Result<CameraShakeHandle>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    for (const CameraShakePatternSettings& settings : definition.patterns) {
-        if (!ValidPatternSettings(settings)) {
-            return Result<CameraShakeHandle>::Failure(ErrorCode::InvalidArgument);
-        }
     }
 
     // UE AddCameraShake(CameraModifier_CameraShake.cpp:160–245): single instance면 같은 종류를

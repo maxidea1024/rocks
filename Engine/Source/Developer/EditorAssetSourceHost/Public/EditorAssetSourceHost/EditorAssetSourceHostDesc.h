@@ -40,6 +40,7 @@ class ModuleLoader;
 class NamePool;
 class ObjectRegistry;
 class ProjectLayout;
+class ProjectPluginSet;
 class ScriptClassCookSource;
 class TypeRegistry;
 
@@ -124,6 +125,9 @@ struct EditorAssetSourceHostDesc {
     // 없음). 파일이 없어도 된다. 쿠킹 일을 넘길 때마다 다시 읽으므로 저장한 스크립트가 다음 쿠킹에
     // 바로 든다(ScriptRuntime 54.6절 11b-D3). 셸은 Editor 타깃 프로그램(SparksProgramFile)을 준다.
     StringView scriptProgram{};
+    // 켜진 플러그인이다(scriptProgram을 주면 필수). 그 태그와 입력 액션 이름이 프로그램 링크에
+    // 든다. 셸이 편집 World와 Tryout에 쓰는 목록과 같은 것을 준다.
+    const ProjectPluginSet* plugins = nullptr;
     // 장치 backend 이름과 그 엔진 셰이더 형식(RenderBase EngineShaderFormat 값)이다(필수).
     StringView deviceBackend{};
     StringView deviceShaderFormat{};

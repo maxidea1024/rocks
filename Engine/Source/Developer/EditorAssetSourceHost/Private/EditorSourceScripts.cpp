@@ -2,6 +2,7 @@
 #include "EditorAssetSourceHostInternal.h"
 
 #include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/ProjectLayout.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
@@ -25,8 +26,7 @@ constexpr usize SourceScriptReasonBytes = 256;
 } // namespace
 
 EditorSourceScripts::EditorSourceScripts(Allocator& allocator) noexcept
-    : allocator_(allocator), programFile_(allocator), engineDirectory_(allocator),
-      projectConfigDirectory_(allocator) {
+    : allocator_(allocator), programFile_(allocator) {
 }
 
 EditorSourceScripts::~EditorSourceScripts() {
@@ -35,16 +35,7 @@ EditorSourceScripts::~EditorSourceScripts() {
 
 Result<void> EditorSourceScripts::Initialize(const EditorSourceScriptsDesc& desc) noexcept {
     desc_ = desc;
-    Result<void> copied = programFile_.TryAssign(desc.programFile);
-    if (copied) {
-        copied = engineDirectory_.TryAssign(desc.engineDirectory);
-    }
-
-    if (copied) {
-        copied = projectConfigDirectory_.TryAssign(desc.projectConfigDirectory);
-    }
-
-    return copied;
+    return programFile_.TryAssign(desc.programFile);
 }
 
 Result<EditorSourceScripts::ListRead> EditorSourceScripts::ReadList(ContentHash& hash) noexcept {
@@ -126,8 +117,8 @@ Result<void> EditorSourceScripts::Replace(UniquePtr<ScriptProgram> program, cons
     }
 
     if (auto started = made.Value()->StartLoaded(
-            Move(program), programFile_.View(), engineDirectory_.View(),
-            projectConfigDirectory_.View(), index, *desc_.types, desc_.settings);
+            Move(program), programFile_.View(), desc_.layout->EngineDirectory(),
+            desc_.layout->ConfigDirectory(), *desc_.plugins, index, *desc_.types, desc_.settings);
         !started) {
         return started;
     }

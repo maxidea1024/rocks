@@ -172,6 +172,8 @@ private:
     void ReportSchema(uint32 schema, SourceSpan span, StringView message) noexcept;
     // 엔진 기반 체인이 그 핵심 엔진 타입을 지나는지다.
     bool EngineChainHas(uint32 type, uint32 target) const noexcept;
+    // 엔진 기반 체인에 worldAccess 타입(SL 10.2절)이 있는지다.
+    bool EngineChainHasWorldAccess(uint32 type) const noexcept;
 
     // ---- 선언(BindDeclarations.cpp) ----
     void CollectModuleStates() noexcept;

@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
@@ -11,6 +12,7 @@
 
 namespace rocks {
 class ProjectLayout;
+class ProjectPluginSet;
 } // namespace rocks
 
 namespace rocks::config {
@@ -40,8 +42,6 @@ inline constexpr double SparksDictionaryRefreshMaxWaitSeconds = 2.0;
 // 원천 읽기·파일 쓰기가 원천 오류 아닌 이유로 실패하면 지연 뒤 다시 해 보는 횟수다(STD174 — 파일을
 // 다른 프로세스가 잠깐 쥔 경우).
 inline constexpr uint32 SparksDictionaryRetryLimit = 5;
-// 감시하는 Config 폴더 수다(엔진·프로젝트).
-inline constexpr usize SparksDictionaryWatchCount = 2;
 
 // 사전을 어디까지 내보내는지다(STD174). Text는 메모리 글자만(사람 없는 실행 — WriteText), File은
 // 시작 때와 표시 뒤 파일을 쓰되 폴더를 감시하지 않고(시험 — 표시는 MarkStale·NoteChange로 넣는다),
@@ -57,12 +57,13 @@ enum class SparksDictionaryOutput : uint8 {
 bool IsSparksDictionarySourcePath(StringView path) noexcept;
 
 // Sparks 리터럴 사전 내보내기다(Docs/Design/RocksStrata 34장 — ScriptRuntime 24장 h2-D5). 엔진을
-// 띄우지 않으므로 엔진이 쓰는 같은 원천(등록된 C++ 태그, 엔진·프로젝트 Config/Tags·
-// Config/InputActions, 호스트 설정 문맥)으로 사전을 짓고 `<Intermediate>/Sparks`에 쓴다. 원천
-// 폴더를 감시해 바뀌면 지연 뒤 다시 쓴다.
+// 띄우지 않으므로 엔진이 쓰는 같은 원천(등록된 C++ 태그, 엔진·프로젝트·켜진 플러그인
+// Config/Tags·Config/InputActions, 호스트 설정 문맥)으로 사전을 짓고 `<Intermediate>/Sparks`에
+// 쓴다. 원천 폴더를 감시해 바뀌면 지연 뒤 다시 쓴다.
 //
 // 사용 예(셸):
-//   ShellSparksDictionary dictionary(allocator, assets.Session().Layout(), args.settings);
+//   ShellSparksDictionary dictionary(allocator, assets.Session().Layout(), plugins,
+//                                    args.settings);
 //   (void)dictionary.Start(headless ? SparksDictionaryOutput::Text
 //                                   : SparksDictionaryOutput::WatchedFile);
 //   ... 프레임마다 dictionary.Tick(seconds);
@@ -70,10 +71,12 @@ bool IsSparksDictionarySourcePath(StringView path) noexcept;
 // 실패 규칙(STD174): 원천 오류·쓰기 실패는 Warning이고 파일은 그대로다(깨진 사전을 쓰지 않는다).
 // 원천 오류는 원천이 다시 바뀔 때까지 기다리고, 그 밖의 실패는 지연 뒤 SparksDictionaryRetryLimit번
 // 다시 해 본다.
-// 수명: layout·settings는 이 객체보다 오래 산다. UI 스레드 전용이다(설정 문맥의 소유 스레드).
+// 수명: layout·plugins·settings는 이 객체보다 오래 산다. UI 스레드 전용이다(설정 문맥의 소유
+// 스레드).
 class ShellSparksDictionary final {
 public:
     ShellSparksDictionary(Allocator& allocator, const ProjectLayout& layout,
+                          const ProjectPluginSet& plugins,
                           const config::ConfigContext* settings) noexcept;
     ~ShellSparksDictionary() noexcept;
 
@@ -81,8 +84,8 @@ public:
     ShellSparksDictionary& operator=(const ShellSparksDictionary&) = delete;
 
     // 원천 폴더 목록과 파일 자리를 정한다. File·WatchedFile이면 처음 쓰고, WatchedFile이면 그 전에
-    // Config 폴더 감시를 연다(못 열면 Warning). 오류: 두 번 부르면 AlreadyExists, 할당 실패(원천·
-    // 쓰기 실패는 Warning — 계속한다).
+    // Config 폴더 감시를 연다(폴더가 없으면 Info, 못 열면 Warning). 오류: 두 번 부르면
+    // AlreadyExists, 할당 실패(원천· 쓰기 실패는 Warning — 계속한다).
     Result<void> Start(SparksDictionaryOutput output) noexcept;
 
     // 원천이 바뀌었다고 표시한다(nowSeconds는 Tick과 같은 단조 초 — 감시가 부르고 시험도 부른다).
@@ -116,16 +119,27 @@ public:
         return writes_;
     }
 
-    // 원천 Config 폴더 수다(엔진·프로젝트 — 같은 폴더는 한 번, 시험).
+    // 원천 Config 폴더 수다(엔진·프로젝트·켜진 플러그인 — 같은 폴더는 한 번, 시험).
     usize SourceCount() const noexcept {
         return configs_.Size();
     }
 
 private:
+    // Config 폴더 하나의 감시다.
+    struct ConfigWatch {
+        // 옮길 수 없는 객체라 힙에 둔다.
+        UniquePtr<platform::DirectoryWatcher> watcher;
+        // configs_의 자리다.
+        usize config = 0;
+        // Poll 실패를 알렸는지다(성공하면 풀린다, 실패가 이어지는 동안 Warning 한 번).
+        bool pollFailureNoted = false;
+    };
+
     // 원천 폴더로 태그·액션 사전을 짓는다(원천 오류는 보고와 함께 Warning 뒤 InvalidArgument).
     Result<void> BuildSources(tags::TagDictionary& tags,
                               input::ActionNameDictionary& actions) noexcept;
-    void OpenWatches() noexcept;
+    // 폴더마다 감시를 연다. 오류: 할당 실패(폴더를 못 여는 것은 로그 뒤 계속한다).
+    Result<void> OpenWatches() noexcept;
     void PollWatches(double nowSeconds) noexcept;
     // 사전을 지어 파일에 쓴다(실패는 Warning). 다시 해 볼 만한 실패(원천 오류 아님)면 false다.
     bool Export() noexcept;
@@ -134,14 +148,14 @@ private:
 
     Allocator& allocator_;
     const ProjectLayout& layout_;
+    const ProjectPluginSet& plugins_;
     const config::ConfigContext* settings_ = nullptr;
-    // 원천 Config 폴더다(엔진·프로젝트 — 같은 폴더는 한 번).
+    // 원천 Config 폴더다(엔진·프로젝트·켜진 플러그인 — 같은 폴더는 한 번).
     Array<String> configs_;
     String directory_;
     String filePath_;
-    platform::DirectoryWatcher watchers_[SparksDictionaryWatchCount];
-    // Poll 실패를 알렸는지다(감시마다 — 성공하면 풀린다, 실패가 이어지는 동안 Warning 한 번).
-    bool pollFailureNoted_[SparksDictionaryWatchCount] = {};
+    // 연 감시다(폴더가 지워지면 닫힌 채 남는다).
+    Array<ConfigWatch> watches_;
     // 마지막 표시 시각과 첫 표시 시각이다(stale_일 때).
     double staleSince_ = 0.0;
     double staleFirst_ = 0.0;

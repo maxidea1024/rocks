@@ -15,6 +15,7 @@
 namespace rocks {
 class AssetManager;
 class ProjectLayout;
+class ProjectPluginSet;
 class ScriptAssetLookup;
 class ScriptProgramHost;
 class ScriptSession;
@@ -64,7 +65,7 @@ struct ShellSparksEditAssets {
 //   ShellSparksEditScripts editScripts(allocator, outerSubsystems, notifications);
 //   ShellLevels levels(..., outerSubsystems.Lookup(), editScripts.WorldEndHook(), ...);
 //   ROCKS_ON_SCOPE_EXIT { editScripts.BeginShutdown(); };
-//   editScripts.Start(tryoutScripts, assets.Session().Layout(),
+//   editScripts.Start(tryoutScripts, assets.Session().Layout(), plugins,
 //                     {sceneConnection.Manager(), &editAssetLookup},
 //                     {&assets.Types(), shellTags.Dictionary(), settings});
 //   ... 셸 프레임마다 editScripts.Tick(&levels.Session(), &sparksSave) ...
@@ -72,8 +73,8 @@ struct ShellSparksEditAssets {
 // 레벨·prefab 사본의 임시 Registry에는 Start가 만든 binder가 같은 프로그램의 합류 host를 묶는다
 // (54-EI11.ko.md 54.3절 — level의 TypeRegistry에 건다).
 //
-// 수명: 생성자 인자와 Start 인자(재료 view·layout·manager·level 재료)는 이 객체보다 오래 산다. 레벨
-// 세션은 이 객체보다 먼저 끝난다(그 hook이 여기를 부른다). UI 스레드 전용이다.
+// 수명: 생성자 인자와 Start 인자(재료 view·layout·plugins·manager·level 재료)는 이 객체보다 오래
+// 산다. 레벨 세션은 이 객체보다 먼저 끝난다(그 hook이 여기를 부른다). UI 스레드 전용이다.
 class ShellSparksEditScripts {
 public:
     ShellSparksEditScripts(Allocator& allocator, ShellOuterSubsystems& outerSubsystems,
@@ -92,13 +93,15 @@ public:
     // 편집 bridge의 에셋 재료다(51장 ea-D5). 두 번 부르면 아무것도 하지 않는다(Warning). level은
     // 임시 Registry binder 재료다(types가 null이면 binder 없음 — 54.3절). 재료가 비어도
     // binder는 건다(host 없는 binder — 레벨의 Sparks 클래스 노드는 모르는 형).
+    // plugins는 액션 이름 원천의 플러그인 폴더다(ShellSparksDictionary와 같은 목록).
     void Start(const ShellTryoutScripts& scripts, const ProjectLayout& layout,
-               const ShellSparksEditAssets& assets, const ShellSparksLevelContext& level) noexcept;
+               const ProjectPluginSet& plugins, const ShellSparksEditAssets& assets,
+               const ShellSparksLevelContext& level) noexcept;
 
     // Start와 같되 목록 경로를 직접 받는다(Start가 프로젝트 재료로 경로를 만들어 부른다 — 시험은
     // 임시 폴더의 목록을 넘긴다). 목록이 없으면 빈 프로그램 session이다.
     void StartProgram(StringView programFile, const ProjectLayout& layout,
-                      const ShellSparksEditAssets& assets,
+                      const ProjectPluginSet& plugins, const ShellSparksEditAssets& assets,
                       const ShellSparksLevelContext& level) noexcept;
 
     // 셸이 닫히기 시작했다(레벨 세션 소멸의 hook에서 다시 세우지 않는다 — 32.104절 f3-D9).
@@ -159,6 +162,7 @@ private:
     ShellOuterSubsystems& outerSubsystems_;
     EditorNotifications& notifications_;
     const ProjectLayout* layout_ = nullptr;
+    const ProjectPluginSet* plugins_ = nullptr;
     ShellSparksEditAssets assets_;
     String programFile_;
     UniquePtr<input::ActionNameDictionary> actions_;

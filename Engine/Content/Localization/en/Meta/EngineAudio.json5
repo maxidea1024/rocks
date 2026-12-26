@@ -104,10 +104,6 @@
       "source": "Buses whose effects change while the listener is inside the zone.",
       "context": "rocks::ReverbZoneComponent::busOverrideAssets_ Help"
     },
-    "2e3fcda5-4f92-f749-a6e6-405b48bb0137": {
-      "source": "Activation",
-      "context": "Category Activation"
-    },
     "2eed15d7-039f-dc5d-47bf-91fd84b2776c": {
       "source": "Bool",
       "context": "rocks::SoundGraphParameterType::Bool DisplayName"
