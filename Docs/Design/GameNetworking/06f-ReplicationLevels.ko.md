@@ -16,8 +16,8 @@
 
 ## 6.50 명단
 
-- World는 Actor 묶음을 Level에 넣을 때 명단을 적는다(`RecordActorBatch`). 레벨 본문의 Actor와 배치된 prefab을 펼친 Actor가 든다. 그 묶음의 hook이 돌기 전이므로 게임 코드가 명단을 바꾸지 못한다. 항목은 Actor, 그 복제 부분(타입과 배치 번호)이다. 메모리가 없으면 그 묶음의 편입이 실패한다.
-- **온전하지 않은 명단.** 배치된 prefab을 펼치지 못해도 레벨의 편입은 성공한다(Prefab 14.7절). 펼치기는 본문의 `OnAwake`가 돈 뒤라 게임 코드 때문에 실패할 수도 있다. 그러면 명단이 짧아 상대와 번호가 어긋난다. Level에 까닭을 적고, 서버는 그 Level을 복제하지 않으며 클라이언트는 보고하지 않는다. 두 쪽 모두 오류를 한 번 남긴다. 메모리 부족이 "콘텐츠가 다름"으로 보고되지 않는다.
+- World는 Actor 묶음을 Level에 넣을 때 명단을 적는다(`RecordActorBatch`). 레벨 본문의 Actor와 배치된 prefab을 펼친 Actor가 든다. 그 묶음의 hook이 돌기 전이므로 게임 코드가 명단을 바꾸지 못한다. 항목은 Actor, 그 복제 부분(타입과 배치 번호)이다. 메모리가 없으면 그 묶음의 편입이 실패한다. 서버는 복제가 World에 붙을 때 명단을 켜고(`World::SetKeepsPlacedNetActors`), 클라이언트 World는 언제나 적는다.
+- **온전하지 않은 명단.** 배치된 prefab을 펼치지 못해도 레벨의 편입은 성공한다(Prefab 14.7절). 펼치기는 본문의 `OnAwake`가 돈 뒤라 게임 코드 때문에 실패할 수도 있다. Actor를 World에 넣기 전에 실패하면 명단이 짧아 상대와 번호가 어긋난다. 넣은 뒤 hook이 실패한 것은 명단에 남아 끝난 구성원이 된다. Level에 까닭을 적고, 서버는 그 Level을 복제하지 않으며 클라이언트는 보고하지 않는다. 두 쪽 모두 오류를 한 번 남긴다. 메모리 부족이 "콘텐츠가 다름"으로 보고되지 않는다.
 - **저장 값과 명단.** 저장한 필드 값은 공개하기 전에, 명단보다 먼저 쓰인다(`World::ApplySavedActorValues`). 그래서 명단에 드는 설정(Actor의 `replication`, component의 `replicated`·`replicateTransform`)에는 `SaveGame`을 붙이지 않는다. 붙이면 서버의 명단만 달라진다. 시험이 세 필드의 표시를 확인한다.
 - **배치 번호**(`placedIndex`)는 Actor 안에서 저장된 component의 차례다. 1부터 센다. 클래스의 기본 subobject와 레벨에서 더한 component가 모두 갖는다. 실행 중에 더한 것은 0이다.
 - 구성원의 기본 부분은 루트, `NetTransform`(위치를 복제할 때), 명단에 적힌 부분(배치 번호 순)이다. 실행 중에 생긴 Actor의 기본 부분(6.23절)과 달리 클래스가 아니라 저장된 구성을 따른다. 그 뒤에 더하고 뺀 것은 레코드의 `structure`로 간다.
