@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "type",
+      "name": "rocks::DynamicMeshColorMode",
+      "id": "31022653d9d7459ebdfaf660d326c999",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::DynamicMeshTangentMode",
+      "id": "7a9aa7117264434cb4c1f5920853ed84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::DynamicMeshVertexColorSpace",
+      "id": "5e70201cc4fd42ee8da09622fb200303",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

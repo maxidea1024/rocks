@@ -5,6 +5,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/VectorUtility.h>
 #include <DynamicMesh/DynamicMesh.h>
+#include <DynamicMesh/MeshCornerTangents.h>
 #include <DynamicMesh/MeshTangents.h>
 
 namespace rocks {
@@ -68,16 +69,17 @@ Vec4 MakeTangent(const Vec3d& normal, const detail::DirectionSum& sum, Handednes
     return Vec4(Vec3(sum.Resolve(fallback)), side == Handedness::Negative ? -1.0f : 1.0f);
 }
 
-// 코너마다 어느 원소를 쓸지와 원소의 값을 정한다.
+// 코너마다 어느 원소를 쓸지와 원소의 값을 정해 out에 쓴다. 법선 층은 없어도 된다.
 class TangentBuilder {
 public:
     TangentBuilder(const DynamicMesh& mesh, const MeshUvOverlay& uvs,
-                   const MeshNormalOverlay& normals, Allocator& allocator) noexcept
-        : mesh_(mesh), uvs_(uvs), normals_(normals), corners_(allocator), groups_(allocator),
-          values_(allocator) {
+                   const MeshNormalOverlay* normals, MeshCornerTangents& out) noexcept
+        : mesh_(mesh), uvs_(uvs), normals_(normals), corners_(out.corners.GetAllocator()),
+          groups_(out.corners), values_(out.values) {
     }
 
     Result<void> Build() noexcept {
+        values_.Clear();
         if (auto reserved = corners_.TryReserve(usize{mesh_.TriangleCount()} * 3); !reserved) {
             return reserved;
         }
@@ -113,22 +115,18 @@ public:
         return GroupCorners();
     }
 
-    Span<const uint32> Groups() const noexcept {
-        return groups_.View();
-    }
-
-    Span<const Vec4> Values() const noexcept {
-        return values_.View();
-    }
-
 private:
+    bool HasNormals(uint32 triangle) const noexcept {
+        return normals_ != nullptr && normals_->IsTriangleSet(triangle);
+    }
+
     Vec3d CornerNormal(uint32 triangle, uint32 corner) const noexcept {
-        if (!normals_.IsTriangleSet(triangle)) {
+        if (!HasNormals(triangle)) {
             return mesh_.TriangleNormal(triangle).NormalizedOr(Vec3d(0, 0, 1));
         }
 
-        const uint32 element = normals_.TriangleElements(triangle)[corner];
-        return Vec3d(normals_.GetValue(element)).NormalizedOr(Vec3d(0, 0, 1));
+        const uint32 element = normals_->TriangleElements(triangle)[corner];
+        return Vec3d(normals_->GetValue(element)).NormalizedOr(Vec3d(0, 0, 1));
     }
 
     FaceTangent TangentOf(uint32 triangle, Vec3d (&positions)[3]) const noexcept {
@@ -142,12 +140,13 @@ private:
     Result<void> AddTriangle(uint32 triangle) noexcept {
         Vec3d positions[3];
         const FaceTangent face = TangentOf(triangle, positions);
+        const uint64 normalLimit = normals_ == nullptr ? 0 : normals_->ElementIdLimit();
         for (uint32 corner = 0; corner < 3; ++corner) {
             TangentCorner item;
             item.uv = uvs_.TriangleElements(triangle)[corner];
-            item.normal = normals_.IsTriangleSet(triangle)
-                              ? uint64{normals_.TriangleElements(triangle)[corner]}
-                              : uint64{normals_.ElementIdLimit()} + triangle;
+            item.normal = HasNormals(triangle)
+                              ? uint64{normals_->TriangleElements(triangle)[corner]}
+                              : normalLimit + triangle;
             item.corner = uint64{triangle} * 3 + corner;
             if (face.hasDirection) {
                 const Vec3d bitangent = Cross(CornerNormal(triangle, corner), face.tangent);
@@ -207,11 +206,10 @@ private:
 
     const DynamicMesh& mesh_;
     const MeshUvOverlay& uvs_;
-    const MeshNormalOverlay& normals_;
+    const MeshNormalOverlay* normals_;
     Array<TangentCorner> corners_;
-    // 코너마다 원소의 번호다. UV가 없는 삼각형은 InvalidMeshId다.
-    Array<uint32> groups_;
-    Array<Vec4> values_;
+    Array<uint32>& groups_;
+    Array<Vec4>& values_;
 };
 
 } // namespace
@@ -224,8 +222,8 @@ Result<void> ComputeTangents(DynamicMesh& mesh, uint32 uvLayer) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    TangentBuilder builder(mesh, *uvs, *normals, mesh.GetAllocator());
-    if (auto built = builder.Build(); !built) {
+    MeshCornerTangents computed(mesh.GetAllocator());
+    if (auto built = TangentBuilder(mesh, *uvs, normals, computed).Build(); !built) {
         return built;
     }
 
@@ -235,8 +233,8 @@ Result<void> ComputeTangents(DynamicMesh& mesh, uint32 uvLayer) noexcept {
     }
 
     MeshTangentOverlay& tangents = *attributes.Tangents();
-    const uint32 count = static_cast<uint32>(builder.Values().Size());
-    if (auto created = tangents.CreateFromCorners(builder.Groups(), count); !created) {
+    const uint32 count = static_cast<uint32>(computed.values.Size());
+    if (auto created = tangents.CreateFromCorners(computed.corners.View(), count); !created) {
         if (added) {
             attributes.DisableTangents();
         }
@@ -245,7 +243,22 @@ Result<void> ComputeTangents(DynamicMesh& mesh, uint32 uvLayer) noexcept {
     }
 
     for (uint32 element = 0; element < count; ++element) {
-        (void)tangents.SetValue(element, builder.Values()[element]);
+        (void)tangents.SetValue(element, computed.values[element]);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ComputeCornerTangents(const DynamicMesh& mesh, uint32 uvLayer,
+                                   MeshCornerTangents& tangents) noexcept {
+    const MeshUvOverlay* const uvs = mesh.Attributes().UvLayer(uvLayer);
+    const auto built =
+        uvs == nullptr ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                       : TangentBuilder(mesh, *uvs, mesh.Attributes().Normals(), tangents).Build();
+    if (!built) {
+        tangents.corners.Clear();
+        tangents.values.Clear();
+        return Result<void>::Failure(built.Error());
     }
 
     return Result<void>::Success();
