@@ -1,4 +1,5 @@
 // 편집 메시 컴포넌트가 장면에 그려지는 시험이다(Docs/Design/DynamicMesh 6.4·6.7절).
+#include "../../WorldIntegration/Tests/EngineContentTestSupport.h"
 #include "../../WorldIntegration/Tests/RenderSceneTestSupport.h"
 #include "../Private/VertexColorMaterial.h"
 #include "DynamicMeshComponentTestSupport.h"
@@ -419,5 +420,12 @@ TEST(DynamicMeshComponentDrawing_UndoRedraws) {
     CHECK(bench.Drawn()->VertexCount() == 12 && bench.Drawn()->Bounds().box.max.z == 0.0);
 }
 #endif
+
+// 코드의 고정 id가 필수 콘텐츠 표와 같다. 어긋나면 쿠킹한 게임에서 색 재정의가 기본 머티리얼로
+// 보인다.
+TEST(DynamicMeshComponentDrawing_VertexColorMaterialIsAlwaysCooked) {
+    CHECK(engine_content_test::IsRequiredEngineAsset("/Engine/Materials/M_VertexColor",
+                                                     detail::VertexColorMaterialId));
+}
 
 } // namespace dynamic_mesh_component_drawing_tests_file

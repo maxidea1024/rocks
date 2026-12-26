@@ -163,7 +163,7 @@ world.With<DynamicMeshComponent>(rock, [&](DynamicMeshComponent& component) noex
 - `ResetMesh`와 `ResetMeshToCube`는 `DynamicMesh` 모듈의 `EnableStandardLayers`와 `BuildCubeMesh`를 쓴다: UV·법선·머티리얼·묶음 층을 켠 빈 메시, 한 변 100 cm이고 원점이 가운데인 상자(UE `FMinimalBoxMeshGenerator`와 정점·삼각형 차례가 같고 면마다 묶음이 하나다).
 - 레벨 쿠킹(`Commandlet`)과 Strata가 이 모듈의 형식을 등록한다.
 - Details는 설정만 보인다. 메시의 byte는 보이지 않는다.
-- 엔진 머티리얼 `/Engine/Materials/M_VertexColor`(Unlit, 정점 색을 그대로 낸다)를 더하고, 쓰는 에셋이 없어도 쿠킹되게 한다. `colorOverride`가 코드에서 고정 id로 찾기 때문이다.
+- 엔진 머티리얼 `/Engine/Materials/M_VertexColor`(Unlit, 정점 색을 그대로 낸다)를 더하고, 필수 목록(`EngineContent.json5`)에 넣어 쓰는 에셋이 없어도 쿠킹되게 한다. 원본은 `Engine/SourceArt/Materials/M_VertexColor.rmaterial`이다. `colorOverride`가 코드에서 고정 id로 찾기 때문이다.
 - 화면 시험은 장면 PM(4.4절)에 넣는다: 면을 깎은 뒤의 모양, 보조 삼각형, 색 재정의 셋, 뒷면.
 
 ## 6.7 시험
