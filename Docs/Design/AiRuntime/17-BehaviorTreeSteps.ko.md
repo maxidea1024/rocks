@@ -146,11 +146,17 @@ debug->RemoveObserver(recorder);   // recorder가 사라지기 전에
 | `BehaviorTreeSteps_NestedSubtrees` | 세 겹 하위 트리를 안쪽부터 떠남, 뿌리 트리의 decorator가 버린 하위 트리는 붙지 않음 |
 | `BehaviorTreeSteps_PauseAndFinish` | 멈춘 단계, 노드가 없는 단계, 다시 시작한 `run` |
 | `BehaviorTreeSteps_LogicChangedInExecute` | `ExecuteTask` 안에서 `PauseLogic`, `StopTree` |
+| `BehaviorTreeSteps_FinishAndReplaceInExecute` | `ExecuteTask` 안에서 스스로 끝냄, 다른 트리를 시작 |
+| `BehaviorTreeSteps_ObserversChangedInExecute` | `ExecuteTask` 안에서 듣기 시작하고 그만둠, 듣는 이가 없어짐 |
+| `BehaviorTreeSteps_DestroyedInExecute` | `ExecuteTask` 안에서 자기 component의 파괴를 청함 |
+| `BehaviorTreeSteps_DynamicSubtree` | 도는 동적 하위 트리를 바꿈, 정리한 뒤 다시 시작 |
 | `BehaviorTreeSteps_PauseWhileLeaving` | 하위 트리를 떠나는 latent 중단 중에 멈춤 |
 | `BehaviorTreeSteps_Listening` | 듣는 이가 없으면 모으지 않음, 도는 중에 듣기, 그만두기, 멈추는 순간에 듣기, 실행이 같음 |
 | `BehaviorTreeSteps_AllocationFailure` | 어느 할당이 실패해도 그 단계만 없고, 받은 단계는 온전하고, 다음 단계는 옴 |
 | `BehaviorTreeRecorder_Limits` | 세 상한, 번호와 시각으로 찾기, 다시 시작, 끝난 World 뒤의 기록 |
+| `BehaviorTreeRecorder_SharedLimit` | 모두의 상한을 component 수로 나눈 몫, component가 늘 때 줄이기 |
 | `BehaviorTreeRecorder_AllocationFailure` | 잃은 단계를 세고, 빈 기록을 두지 않고, 중단점은 그래도 맞음 |
 | `BehaviorTreeRecorder_Breakpoints` | 들어갈 때 한 번, 하위 트리, component 하나만, 첫 번째만, 이어지지 않은 앞 단계 |
+| `BehaviorTreeRecorder_ParentBreakpoints` | 부모 트리의 중단점은 하위 트리에 들고 날 때 다시 맞지 않음 |
 | `BehaviorTreeDebugger_Steps` | 다섯 방향과 끝, 하위 트리 건너뛰기, 마지막 따라가기, 버려진 단계 |
 | `BehaviorTreeDebugger_NodeState` | 활성, 결과와 순서, 요청, 범위로 묻기 |

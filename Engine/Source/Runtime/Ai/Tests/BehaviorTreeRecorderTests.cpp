@@ -141,6 +141,35 @@ TEST(BehaviorTreeRecorder_Limits) {
     CHECK(two.Timelines().IsEmpty());
 }
 
+// 17.3절: 모두의 상한은 component 수로 나눈다. component가 늘면 앞의 기록도 새 몫으로 줄인다.
+TEST(BehaviorTreeRecorder_SharedLimit) {
+    LoopingScene trees;
+    REQUIRE(trees.set);
+    SystemAllocator allocator;
+    BehaviorTreeRecorderOptions options;
+    options.totalSteps = 40;
+    BehaviorTreeRecorder recorder(allocator, options);
+    StepWorld world(allocator);
+    REQUIRE(world.Start());
+    REQUIRE(world.Listen(recorder));
+    const ObjectHandle first = world.SpawnBrain();
+    REQUIRE(world.StartTree(first, trees.set));
+    REQUIRE(WaitForNumber(world, recorder, first, 45));
+    CHECK(StepCount(recorder, first) == 40);
+
+    // 첫째는 더 돌지 않아도 줄어든다. 남는 것은 마지막 것들이다.
+    world.StopTree(first, BtStopMode::Forced);
+    const uint64 last = LastNumber(recorder, first);
+    const ObjectHandle second = world.SpawnBrain();
+    REQUIRE(world.StartTree(second, trees.set));
+    REQUIRE(WaitForNumber(world, recorder, second, 1));
+    CHECK(StepCount(recorder, first) == 20);
+    CHECK(LastNumber(recorder, first) == last);
+    REQUIRE(WaitForNumber(world, recorder, second, 25));
+    CHECK(StepCount(recorder, second) == 20);
+    CHECK(recorder.LostSteps() == 0);
+}
+
 // 17.3절: 메모리가 없으면 그 단계만 잃고 센다. 중단점은 그래도 맞는다.
 TEST(BehaviorTreeRecorder_AllocationFailure) {
     LoopingScene trees;
@@ -240,6 +269,41 @@ TEST(BehaviorTreeRecorder_Breakpoints) {
     recorder.ClearHit();
     recorder.ClearBreakpoints();
     CHECK(recorder.Breakpoints().IsEmpty());
+}
+
+// 17.3절: 부모 트리의 노드는 하위 트리에 들어가거나 나올 때 다시 맞지 않는다.
+TEST(BehaviorTreeRecorder_ParentBreakpoints) {
+    SubtreeScene trees;
+    REQUIRE(trees.IsReady());
+    SystemAllocator allocator;
+    BehaviorTreeRecorder recorder(allocator);
+
+    // Main의 순번은 Root 0, First 1, Run 2, Last 3이다.
+    REQUIRE(recorder.AddBreakpoint({trees.main, 0}));
+    REQUIRE(recorder.AddBreakpoint({trees.main, 2}));
+    StepWorld world(allocator);
+    REQUIRE(world.Start());
+    REQUIRE(world.Listen(recorder));
+    const ObjectHandle brain = world.SpawnBrain();
+    REQUIRE(world.StartTree(brain, trees.set));
+
+    // 1 First, 2 Run, 3 Run/A, 4 Run/B, 5 Last.
+    struct Expected {
+        uint64 step;
+        BtExecutionIndex node;
+    };
+
+    for (const Expected& expected : {Expected{1, 0}, Expected{2, 2}}) {
+        REQUIRE(WaitForNumber(world, recorder, brain, expected.step));
+        REQUIRE(recorder.Hit() != nullptr);
+        CHECK(recorder.Hit()->step == expected.step);
+        CHECK(recorder.Hit()->tree == 0);
+        CHECK(recorder.Hit()->breakpoint == BehaviorTreeBreakpoint{trees.main, expected.node});
+        recorder.ClearHit();
+    }
+
+    REQUIRE(WaitForNumber(world, recorder, brain, 5));
+    CHECK(recorder.Hit() == nullptr);
 }
 
 // 17.4절: 단계를 앞뒤로 옮긴다. 건너뛰기는 보이는 트리의 하위 트리를 지나치고, 나가기는 그 트리를
