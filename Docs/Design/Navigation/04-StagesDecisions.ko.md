@@ -17,7 +17,7 @@
 | NV7 | crowd(DetourCrowd — UE `UCrowdManager`), sliced 경로 질의(crowd 경로 대기열 — ND32)(7장 — NV7a1·a2·a3·a4·b1·b2) | NV6 |
 | NV8 | 디버그 표시(UE `UNavMeshRenderingComponent` 몫 — 9장, NV8a·b·c) | NV2, CR23(렌더 RS13 — 끝) |
 | NV9 | 월드 스트리밍 셀의 navigation 데이터(8장 — NV9a·b·c·d·e) | NV5, 월드 스트리밍 WS7 |
-| NV10 | 시험용 Actor와 링크 정의 그리기, 모서리 띄우기(10장 — NV10a·b·c·d) | NV6, NV8 |
+| NV10 | 시험용 Actor와 링크 정의 그리기, 모서리 띄우기(10장 — NV10a·b·c·d, 구현) | NV6, NV8 |
 
 CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM16 순이다. 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push.
 

@@ -1412,8 +1412,15 @@ dtStatus dtNavMeshQuery::updateSlicedFindPath(const int maxIter, int* doneIters)
 			if (!m_query.filter->passFilter(neighbourRef, neighbourTile, neighbourPoly))
 				continue;
 			
+			// ROCKS: without any angle this search visits the same nodes in the same order as findPath, so a tile
+			// boundary gets its own node per crossing side and a shared parent does not stop the expansion.
+			const bool anyAngle = (m_query.options & DT_FINDPATH_ANY_ANGLE) != 0;
+			unsigned char crossSide = 0;
+			if (!anyAngle && bestTile->links[i].side != 0xff)
+				crossSide = bestTile->links[i].side >> 1;
+
 			// get the neighbor node
-			dtNode* neighbourNode = m_nodePool->getNode(neighbourRef, 0);
+			dtNode* neighbourNode = m_nodePool->getNode(neighbourRef, crossSide);
 			if (!neighbourNode)
 			{
 				m_query.status |= DT_OUT_OF_NODES;
@@ -1421,7 +1428,7 @@ dtStatus dtNavMeshQuery::updateSlicedFindPath(const int maxIter, int* doneIters)
 			}
 			
 			// do not expand to nodes that were already visited from the same parent
-			if (neighbourNode->pidx != 0 && neighbourNode->pidx == bestNode->pidx)
+			if (anyAngle && neighbourNode->pidx != 0 && neighbourNode->pidx == bestNode->pidx)
 				continue;
 
 			// If the node is visited the first time, calculate node position.
@@ -1654,7 +1661,15 @@ dtStatus dtNavMeshQuery::finalizeSlicedFindPathPartial(const dtPolyRef* existing
 		dtNode* node = 0;
 		for (int i = existingSize-1; i >= 0; --i)
 		{
-			m_nodePool->findNodes(existing[i], &node, 1);
+			// ROCKS: a polygon can have a node per crossing side. Take the cheapest one that was reached; a node the
+			// cost limit kept out has no path back to the start.
+			dtNode* states[DT_MAX_STATES_PER_NODE];
+			const unsigned int stateCount = m_nodePool->findNodes(existing[i], states, DT_MAX_STATES_PER_NODE);
+			for (unsigned int j = 0; j < stateCount; ++j)
+			{
+				if (states[j]->flags != 0 && (!node || states[j]->total < node->total))
+					node = states[j];
+			}
 			if (node)
 				break;
 		}

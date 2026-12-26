@@ -56,9 +56,31 @@ bool CopySearchNodes(const dtNodePool& pool, Array<dtNode>& out) noexcept {
     return true;
 }
 
+// 지금까지 끝에 가장 가까이 간 node다. 끝 다각형에 닿았으면 그 node 가운데 가장 싼 것이다: tile
+// 경계의 다각형은 들어온 쪽마다 node가 있고, 탐색은 그 가운데 가장 싼 것에서 끝난다.
+unsigned int BestSearchNode(const dtNavMeshQuery& query, dtPolyRef endRef) noexcept {
+    const dtNodePool& pool = *query.getNodePool();
+    unsigned int best = pool.getNodeIdx(query.getSlicedBestNode());
+    const dtNode* const nearest = pool.getNodeAtIdx(best);
+    if (nearest == nullptr || endRef == 0 || nearest->id != endRef) {
+        return best;
+    }
+
+    const unsigned int count = static_cast<unsigned int>(pool.getNodeCount());
+    for (unsigned int index = 1; index <= count; ++index) {
+        const dtNode& node = *pool.getNodeAtIdx(index);
+        if (node.id == endRef && node.flags != 0 && node.total < pool.getNodeAtIdx(best)->total) {
+            best = index;
+        }
+    }
+
+    return best;
+}
+
 // 지금 node pool을 out에 옮긴다. previous는 앞 단계의 node다. pool의 번호는 탐색 동안 그대로다.
 Result<void> CollectSearchNodes(const NavMesh::State& state, const dtNavMeshQuery& query,
-                                Span<const dtNode> previous, NavSearchStep& out) noexcept {
+                                dtPolyRef endRef, Span<const dtNode> previous,
+                                NavSearchStep& out) noexcept {
     const dtNodePool& pool = *query.getNodePool();
     const int count = pool.getNodeCount();
     // pool 번호(1부터)마다 out.nodes의 번호다.
@@ -118,7 +140,7 @@ Result<void> CollectSearchNodes(const NavMesh::State& state, const dtNavMeshQuer
         }
     }
 
-    out.best = slots[pool.getNodeIdx(query.getSlicedBestNode())];
+    out.best = slots[BestSearchNode(query, endRef)];
     for (int32 index = out.best; index >= 0; index = out.nodes[static_cast<usize>(index)].parent) {
         out.nodes[static_cast<usize>(index)].bestPath = true;
     }
@@ -205,7 +227,7 @@ Result<void> NavMesh::InspectSearch(const NavPathQuery& query, int32 step,
         (void)detour.updateSlicedFindPath(1, nullptr);
     }
 
-    Result<void> collected = CollectSearchNodes(state, detour, previous.View(), out);
+    Result<void> collected = CollectSearchNodes(state, detour, input.endRef, previous.View(), out);
     if (!collected) {
         out.Clear();
     }

@@ -251,6 +251,14 @@ TEST(NavTestActor_DestroyedActorsAreDropped) {
     REQUIRE(scene.Destroy(first));
     REQUIRE(scene.Frame());
     CHECK(scene.HasStraightPath(West, North) && !scene.HasStraightPath(West, East));
+    // 가리키던 Actor가 없어진 Actor도 아무도 고르지 않은 것이다.
+    const ObjectHandle third = scene.Place(East);
+    REQUIRE(!third.IsNull());
+    scene.Pair(start, {});
+    scene.Pair(second, third);
+    REQUIRE(scene.Destroy(third));
+    REQUIRE(scene.Frame());
+    CHECK(scene.HasStraightPath(West, North));
     REQUIRE(scene.Destroy(second));
     REQUIRE(scene.Frame());
     CHECK(scene.StatusAt(West) == "No partner");
@@ -304,7 +312,10 @@ TEST(NavTestActor_FieldsChangeTheQuery) {
     const ObjectHandle end = scene.Place(East);
     REQUIRE(!start.IsNull() && !end.IsNull());
 
-    // 비용 상한의 아래 끝이 배율을 이긴다.
+    // 비용 상한은 두 Actor의 거리에 배율을 곱한 것이다. 아래 끝이 배율을 이긴다.
+    scene.Edit(start, [](NavTestActor& value) noexcept { value.costLimitFactor = 3.0f; });
+    REQUIRE(scene.Frame());
+    CHECK(scene.StatusAt(West).StartsWith("Path: cost "));
     scene.Edit(start, [](NavTestActor& value) noexcept { value.costLimitFactor = 0.5f; });
     REQUIRE(scene.Frame());
     CHECK(scene.StatusAt(West).StartsWith("Partial path: cost "));
@@ -359,6 +370,28 @@ TEST(NavTestActor_MovesThePathAwayFromCorners) {
     scene.Edit(start, [](NavTestActor& value) noexcept { value.cornerOffset = 0.0f; });
     REQUIRE(scene.Frame());
     CHECK(NearFlat(scene.FirstPathPoint(), corner));
+}
+
+// 고른 agent의 navmesh에서 찾는다.
+TEST(NavTestActor_UsesTheChosenAgent) {
+    TestScene scene(WorldKind::Editor, R"({ "Navigation": { "supportedAgents": [
+        { "name": "Walker" },
+        { "name": "Jumper", "generation": { "maxSearchNodes": 4 } } ] } })");
+    REQUIRE(scene.Open());
+    const Vec3d corner(-2800.0, -2800.0, 0.0);
+    const ObjectHandle start = scene.Place(corner, true);
+    REQUIRE(!start.IsNull() && !scene.Place(Vec3d(2800.0, 2800.0, 0.0)).IsNull());
+    const Result<Name> walker = scene.settings.names.TryIntern(StringView("Walker"));
+    const Result<Name> jumper = scene.settings.names.TryIntern(StringView("Jumper"));
+    REQUIRE(walker && jumper);
+    scene.Edit(start,
+               [&](NavTestActor& value) noexcept { value.agent.preferredAgent = jumper.Value(); });
+    REQUIRE(scene.Frame());
+    CHECK(scene.StatusAt(corner).EndsWith(" (out of search nodes)"));
+    scene.Edit(start,
+               [&](NavTestActor& value) noexcept { value.agent.preferredAgent = walker.Value(); });
+    REQUIRE(scene.Frame());
+    CHECK(scene.StatusAt(corner).StartsWith("Path: cost "));
 }
 
 TEST(NavTestActor_NoNavMeshAndFewNodes) {

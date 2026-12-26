@@ -241,8 +241,8 @@ TEST(NavPathOffset_LinkEndsStay) {
     CHECK(links == 1);
 }
 
-// link에서 시작해도 그 두 끝은 그대로다.
-TEST(NavPathOffset_StartsOnALink) {
+// link 바로 앞에서 시작해도 link의 두 끝은 그대로다.
+TEST(NavPathOffset_StartsBesideALink) {
     NavGeometry geometry;
     AddCorner(geometry, 300.0);
     REQUIRE(AddFloor(geometry, 700.0, 1200.0, 1000.0, 1800.0, 0.0));
@@ -252,11 +252,22 @@ TEST(NavPathOffset_StartsOnALink) {
     REQUIRE(geometry.AddLink(link));
     NavMesh navMesh = BuildRoom(geometry);
     REQUIRE(navMesh.IsValid());
-    const NavPath before = PathOf(navMesh, LinkTo, RoomStart);
+    // 끝에 정확히 서서 시작한 경로는 link 점의 표지가 없다(Detour findStraightPath).
+    const Vec3d start = LinkTo + Vec3d(0.0, 20.0, 0.0);
+    const NavPath before = PathOf(navMesh, start, RoomStart);
     REQUIRE(!before.partial);
-    NavPath after = PathOf(navMesh, LinkTo, RoomStart);
+    NavPath after = PathOf(navMesh, start, RoomStart);
     REQUIRE(navMesh.OffsetPathFromCorners(after, Offset));
     CHECK(KeepsThePromises(navMesh, before, after));
+    usize links = 0;
+    for (const NavPathPoint& point : after.points) {
+        if ((point.flags & NavPathPointOffMeshLink) != 0) {
+            ++links;
+            CHECK((point.location - LinkTo).Length() < ProbeHeight);
+        }
+    }
+
+    CHECK(links == 1);
 }
 
 // 상자와 비싼 area를 흩뿌린 바닥에서 어느 경로도 navmesh를 벗어나지 않는다.

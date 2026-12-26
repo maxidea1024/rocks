@@ -7,7 +7,8 @@
 
 namespace rocks {
 
-// 경로 탐색 node 하나다(Docs/Design/Navigation 10.3.1절 — UE FRecastDebugPathfindingNode).
+// 경로 탐색 node 하나다(Docs/Design/Navigation 10.3.1절 — UE FRecastDebugPathfindingNode). tile
+// 경계의 다각형은 들어온 쪽마다 node가 따로 있다.
 struct NavSearchNode {
     NavPolyRef poly = InvalidNavPolyRef;
     // 부모의 NavSearchStep::nodes 번호다. 시작 node는 −1이다.
@@ -62,7 +63,8 @@ struct NavSearchStep {
     uint32 stepCount = 0;
     // 담은 단계다. nodes가 비어 있으면 뜻이 없다.
     uint32 step = 0;
-    // 끝에 가장 가까이 간 node의 번호다. 없으면 −1이다.
+    // 끝에 가장 가까이 간 node의 번호다. 없으면 −1이다. 마지막 단계에서는 FindPath가 내는 통로의
+    // 끝이다.
     int32 best = -1;
     // 처음 닿은 차례다.
     Array<NavSearchNode> nodes;

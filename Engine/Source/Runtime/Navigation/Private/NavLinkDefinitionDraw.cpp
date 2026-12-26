@@ -186,6 +186,13 @@ Result<void> DrawSelectedLinkDefinitions(World& world, const NavAreaTable& areas
         // link를 내지 않는 컴포넌트와 사라진 컴포넌트는 With가 실패한다.
         (void)world.With<NavLinkSourceComponent>(
             component, [&](const NavLinkSourceComponent& source) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+                // 고른 채로 숨긴 Actor다(UE IsShown).
+                if (world.IsActorTemporarilyHiddenInEditor(source.GetOwner())) {
+                    return;
+                }
+
+#endif
                 links.Clear();
                 if (Result<void> listed = source.AppendNavigationLinks(links); !listed) {
                     error = listed.Error();

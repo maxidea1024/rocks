@@ -151,6 +151,12 @@ void NavTestRun::ReadTarget(World& world) noexcept {
     } else {
         read.target = {};
     }
+
+    // 없어진 Actor를 가리키면 아무도 가리키지 않은 것이다.
+    if (!other.IsNull() && (world.IsPendingDestroy(other) ||
+                            !world.With<Actor>(other, [](const Actor&) noexcept {}))) {
+        other = {};
+    }
 }
 
 void NavTestRun::Update(World& world, NavigationWorldSubsystem& navigation,

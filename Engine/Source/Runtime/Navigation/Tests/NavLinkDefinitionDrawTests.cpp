@@ -167,6 +167,31 @@ TEST(NavLinkDefinitionDraw_OnlySelectedActors) {
     CHECK(scene.DrawsNothing());
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+TEST(NavLinkDefinitionDraw_HiddenActorsAreSkipped) {
+    LinkScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle link = scene.AddLink(ShortLink());
+    REQUIRE(!link.IsNull());
+    scene.Select(link);
+    REQUIRE(!scene.DrawsNothing());
+    auto owner = scene.world->With<NavLinkComponent>(
+        link, [](const NavLinkComponent& value) noexcept { return value.GetOwner(); });
+    REQUIRE(owner);
+    const auto hide = [&](bool hidden) noexcept {
+        return scene.world
+            ->With<Actor>(
+                owner.Value(),
+                [&](Actor& value) noexcept { value.SetTemporarilyHiddenInEditor(hidden); })
+            .IsOk();
+    };
+    REQUIRE(hide(true));
+    CHECK(scene.DrawsNothing());
+    REQUIRE(hide(false));
+    CHECK(!scene.DrawsNothing());
+}
+#endif
+
 TEST(NavLinkDefinitionDraw_FollowsTheConsole) {
     LinkScene scene;
     REQUIRE(scene.ready);

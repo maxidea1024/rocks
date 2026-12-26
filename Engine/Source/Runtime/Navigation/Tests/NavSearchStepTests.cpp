@@ -47,16 +47,6 @@ NavMesh WideFloorWithBox(const NavMeshGenerationSettings& generation = {}) noexc
     return BuildDefault(geometry, Bounds(-Half, -Half, -100.0, Half, Half, 400.0), generation);
 }
 
-const NavSearchNode* FindNode(const NavSearchStep& step, NavPolyRef poly) noexcept {
-    for (const NavSearchNode& node : step.nodes) {
-        if (node.poly == poly) {
-            return &node;
-        }
-    }
-
-    return nullptr;
-}
-
 // 부모를 따라가면 시작 node에 닿고, 표시한 길이 best에서 거슬러 간 길과 같은지다.
 bool ParentsReachStart(const NavSearchStep& step) noexcept {
     for (const NavSearchNode& node : step.nodes) {
@@ -150,15 +140,42 @@ TEST(NavSearchStep_FirstAndLast) {
     CHECK(step.stepCount == count && step.step == count - 1);
     CHECK(ParentsReachStart(step));
     CHECK(BestPathIs(step, path.path.corridor.View()));
-    const NavSearchNode* end = FindNode(step, path.path.corridor[path.path.corridor.Size() - 1]);
-    REQUIRE(end != nullptr);
-    CHECK(end->open);
-    CHECK(math::Abs(end->cost - path.path.cost) < CostTolerance);
+    REQUIRE(step.best >= 0);
+    const NavSearchNode& end = step.nodes[static_cast<usize>(step.best)];
+    CHECK(end.open);
+    CHECK(math::Abs(end.cost - path.path.cost) < CostTolerance);
 
     // 음수면 단계의 수만 센다.
     REQUIRE(navMesh.InspectSearch(query, -1, step));
     CHECK(step.stepCount == count);
     CHECK(step.nodes.IsEmpty() && step.vertices.IsEmpty() && step.best == -1);
+}
+
+// tile 경계와 장애물을 어떻게 지나도 단계 보기는 FindPath가 한 탐색이다.
+TEST(NavSearchStep_MatchesFindPathAcrossTiles) {
+    NavMesh navMesh = WideFloorWithBox();
+    REQUIRE(navMesh.IsValid());
+    SystemAllocator allocator;
+    NavSearchStep step(allocator);
+    constexpr double Coordinates[] = {-1700.0, -900.0, -350.0, 400.0, 950.0, 1650.0};
+    int compared = 0;
+    for (const double startY : Coordinates) {
+        for (const double endY : Coordinates) {
+            // 시작과 끝이 상자의 양쪽이다.
+            const NavPathQuery query =
+                PathQuery(Vec3d(-1600.0, startY, 0.0), Vec3d(1450.0, endY, 0.0));
+            const NavPathResult path = navMesh.FindPath(query);
+            REQUIRE(Succeeded(path) && !path.partial);
+            REQUIRE(navMesh.InspectSearch(query, LastStep, step));
+            REQUIRE(step.best >= 0);
+            CHECK(BestPathIs(step, path.path.corridor.View()));
+            CHECK(math::Abs(step.nodes[static_cast<usize>(step.best)].cost - path.path.cost) <
+                  CostTolerance);
+            ++compared;
+        }
+    }
+
+    CHECK(compared == 36);
 }
 
 // 단계마다 가장 싼 열린 node 하나가 닫힌다. changed는 앞 단계를 따로 꺼내 견준 것과 같다.
@@ -417,7 +434,9 @@ TEST(NavWall_FilteredAreaIsAWall) {
     REQUIRE(filter.areas.TryPushBack(mud));
     const Result<NavWall> blocked = navMesh.FindNearestWall(origin, {}, &filter);
     REQUIRE(blocked);
-    CHECK(math::Abs(blocked.Value().distance - 400.0) <= 2.0 * 19.0);
+    // area 상자는 agent 반경(34)만큼 커지고 cell(19) 단위로 칠해진다.
+    CHECK(blocked.Value().distance <= 400.0 - MinErosion + 19.0);
+    CHECK(blocked.Value().distance >= 400.0 - MaxErosion);
     CHECK(blocked.Value().location.x < 0.0 && blocked.Value().location.x > origin.x);
 }
 

@@ -24,10 +24,11 @@ NV10이다. 레벨에 놓아 경로 찾기를 시험하는 Actor와, 고른 링�
 | ND82 | 다시 찾는 때 | 입력이 바뀌었거나 navmesh의 빌드 번호나 판이 바뀐 프레임이다. 경로를 관찰하지 않는다 | navmesh가 바뀌어 더 짧은 길이 생겨도 옛 경로는 무효가 되지 않는다. 시험용이라 지금 navmesh의 답을 늘 보여야 한다 |
 | ND83 | 짝 | 필드를 고치지 않는다. 짝은 돌릴 때마다 정한다(10.4절) | 스스로 고친 필드는 편집 기록에 없어 되돌리기가 어긋난다 |
 | ND84 | 탐색 단계 | 보일 단계 하나만 꺼낸다(`NavMesh::InspectSearch`). 단계의 수를 먼저 세고, 그 단계까지 다시 돌린다 | UE는 모든 단계를 저장한다. node가 2,048개면 단계마다 2,048개씩 쌓여 단계 수의 제곱으로 는다 |
-| ND85 | 자료의 준비 | 지었는데 비어 있는 tile은 준비된 것으로 본다(10.3.3절) | UE는 다각형이 없는 tile을 준비되지 않은 것으로 본다. 벽 속의 tile 하나 때문에 늘 붉다 |
+| ND85 | 자료의 준비 | 지었는데 비어 있는 tile은 준비된 것으로 본다(10.3.3절) | UE는 다각형이 없는 tile을 준비되지 않은 것으로 본다. 벽 속의 tile 하나 때문에 늘 붉다. 짓기에 실패해 건너뛴 tile도 같게 본다. 다시 지어도 같은 결과라 기다릴 것이 없고, 실패한 좌표는 Warning으로 남는다 |
 | ND86 | 링크 정의 | `NavigationWorldSubsystem`이 선택 표시가 있는 컴포넌트를 훑어 그린다. `navigation.draw`가 켜졌고 편집 World에서 주인을 골랐을 때다 | 링크를 내는 모든 컴포넌트에 바로 된다. 이미 만든 레벨에 컴포넌트를 더하지 않아도 된다. 켜는 조건은 UE와 같다 |
 | ND87 | 고른 Actor 확인 | `Navigation`이 `WorldIntegration`에 비공개로 의존한다 | 편집기의 선택 표시가 그 모듈에 있다(`RenderSceneSubsystem`). `WorldIntegration`은 `Navigation`에 의존하지 않으므로 순환이 없다 |
 | ND88 | 모서리 띄우기 | `NavMesh::OffsetPathFromCorners`로 넣는다(NV10d) | 시험용 Actor만이 아니라 게임의 경로에도 쓴다 |
+| ND89 | 나눠 찾기의 차례 | `ANY_ANGLE`이 아니면 Detour의 나눠 찾기가 `findPath`와 같은 node를 같은 차례로 보게 고친다(10.3.1절) | upstream 1.6.0은 둘이 다르다. 단계 보기가 `FindPath`가 하지 않은 탐색을 보이게 된다. crowd의 경로도 `FindPath`와 같은 통로가 된다. UE는 둘이 처음부터 같다 |
 
 ## 10.3 질의(NV10a)
 
@@ -66,6 +67,7 @@ Result<void> NavMesh::InspectSearch(const NavPathQuery& query, int32 step, NavSe
 - 두 끝의 투영, filter, heuristic 배율, 비용 상한은 `FindPath`와 같다. 탐색은 Detour의 나눠 찾기(`initSlicedFindPath`·`updateSlicedFindPath(1)`)다.
 - 단계 0은 시작 node 하나만 열린 상태다. 단계마다 가장 싼 node를 닫고 이웃을 연다. 탐색이 끝난 상태는 단계로 세지 않는다(UE와 같다). 그래서 마지막 단계는 끝 다각형이 열려 있고 아직 꺼내지 않은 때다.
 - 한 번 끝까지 돌려 단계를 센다. 담을 단계가 있으면 처음부터 다시 돌려 앞 단계에서 node를 베껴 두고 한 단계 더 간 뒤 견준다. node pool의 번호는 탐색 동안 바뀌지 않으므로 번호로 견준다.
+- tile 경계의 다각형은 들어온 쪽마다 node가 따로 있다(upstream `findPath`의 방식). 그래서 같은 다각형이 `nodes`에 둘 이상 나올 수 있다. 끝 다각형의 node가 여럿이면 `best`는 가장 싼 것이다. 탐색도 거기서 끝난다.
 - 비용 상한을 넘어 열지 않은 다각형은 담지 않는다. 탐색이 그 node를 만들기는 하지만 비용이 없다.
 - 투영하지 못하면 단계가 0개다. 두 끝이 한 다각형이면 역시 0개다.
 - 오류: `InvalidArgument`(`FindPath`가 `Invalid`로 보는 입력), `NotReady`(빈 navmesh), `OutOfMemory`. 오류면 `out`은 비어 있다.
@@ -74,6 +76,8 @@ Detour에 필요한 고침(`Rocks.patch`):
 
 - `dtNavMeshQuery::getSlicedBestNode()` — 나눠 찾기의 가장 좋은 node다. 밖에서 볼 길이 없다. UE의 `getCurrentBestResult`와 같다.
 - 나눠 찾기가 끝 다각형 0을 받는다. `findPath`는 이미 받는다(ND4). 끝점이 navmesh 밖일 때(`requireNavigableEndLocation`이 거짓) 두 길의 답이 같아야 한다. crowd의 경로 요청은 끝 다각형 0을 먼저 거르므로 달라지지 않는다.
+- 나눠 찾기가 `findPath`와 같은 차례로 간다(ND89). upstream의 나눠 찾기는 tile 경계에서 들어온 쪽을 가르지 않고, 부모가 같은 이웃을 건너뛴다. 뒤의 것은 `ANY_ANGLE`에만 남긴다. crowd의 경로 요청과 통로 최적화도 이 길을 쓰므로 tile 경계를 지나는 통로가 달라질 수 있다.
+- `finalizeSlicedFindPathPartial`이 다각형의 node 가운데 닿은 것 중 가장 싼 것을 고른다. 한 다각형에 node가 여럿이고, 비용 상한으로 열지 않은 node에는 부모가 없다.
 
 ### 10.3.2 가장 가까운 벽
 
@@ -148,7 +152,7 @@ UE `HasCompleteDataAroundSegment`와 `HasCompleteDataInRadius`를 하나로 묶�
 **돌리기.** `NavTestSubsystem`은 `TickInEditor`가 참이다. 프레임마다 Actor의 필드와 자리, 짝과 대상의 자리를 읽어 앞 프레임과 견준다. navmesh의 `BuildSerial`과 `Version`도 견준다(ND82). 하나라도 다르면 투영, 경로, 단계, 벽, raycast를 다시 한다. 자료의 준비는 켜져 있으면 프레임마다 본다. 기다리는 tile은 navmesh의 판이 바뀌지 않아도 줄어든다.
 
 - navmesh가 아직 없으면 결과를 비우고 기다린다.
-- 경로는 `NavigationWorldSubsystem::FindPath`로 찾는다. 시간은 이 호출만 잰다.
+- agent로 navmesh를 고르고(`FindAgent`) 그 `NavMesh::FindPath`로 찾는다. 시간은 이 호출만 잰다.
 - 게임 World에서 `runInGame`이 꺼져 있으면 아무 질의도 하지 않는다.
 - Actor나 대상이 없어지면 그 프레임에 놓는다. 짝이 없어지면 다른 짝을 찾는다.
 - invoker는 `RegisterNavigationInvoker`로 이 Actor를 등록한다. 반경이 바뀌면 다시 등록하고, 꺼지거나 Actor가 나가면 푼다. 켜고 끈 Actor에 `NavigationInvokerComponent`도 있으면 등록이 겹친다. 시험용 Actor에는 붙이지 않는다.
@@ -180,7 +184,7 @@ UE `HasCompleteDataAroundSegment`와 `HasCompleteDataInRadius`를 하나로 묶�
 
 ## 10.5 링크 정의(NV10c)
 
-`NavigationWorldSubsystem::DrawDebug`가 편집 World에서 선택 표시가 있는 컴포넌트를 훑는다(`RenderSceneSubsystem::ForEachEditorSelection`). 에디터는 고른 Actor의 모든 컴포넌트에 표시를 남긴다. 그 가운데 `NavLinkSourceComponent`가 내는 값(`AppendNavigationLinks`)을 컴포넌트의 transform으로 옮겨 그린다. smart link도 같은 부모를 잇는다. 떨어짐 투영과 snap은 하지 않는다.
+`NavigationWorldSubsystem::DrawDebug`가 편집 World에서 선택 표시가 있는 컴포넌트를 훑는다(`RenderSceneSubsystem::ForEachEditorSelection`). 에디터는 고른 Actor의 모든 컴포넌트에 표시를 남긴다. 그 가운데 `NavLinkSourceComponent`가 내는 값(`AppendNavigationLinks`)을 컴포넌트의 transform으로 옮겨 그린다. smart link도 같은 부모를 잇는다. 편집기에서 숨긴 Actor의 것은 그리지 않는다(UE와 같다). 떨어짐 투영과 snap은 하지 않는다.
 
 링크 표(`NavLinkTable`)는 쓰지 않는다. 편집 World에서 그 표는 navmesh를 지을 때만 채워진다. 표로 그리면 새로 놓은 링크가 다음에 지을 때까지 보이지 않는다.
 
@@ -224,15 +228,15 @@ UE `FNavMeshPath::OffsetFromCorners`다. 경로는 통로의 문(이웃한 두 �
 **NV10a.**
 
 - 단계: 넓은 바닥에서 단계 0은 시작 node 하나, 단계마다 닫힌 node가 하나씩 늚, 마지막 단계에 끝 다각형이 열려 있음, 큰 번호는 마지막 단계, 음수는 수만. 부모를 따라가면 시작에 닿음. `changed`는 앞 단계를 따로 꺼내 견준 것과 같음. 마지막 단계의 길이 `FindPath`의 통로와 같음. 링크 node. 투영 실패, 한 다각형, 끝점이 navmesh 밖, node 부족, 비용 상한, 할당 실패, 부른 뒤의 `FindPath`가 그대로임.
-- Detour 고침: 끝 다각형 0의 나눠 찾기가 `findPath`와 같은 통로를 냄.
+- Detour 고침: 끝 다각형 0의 나눠 찾기가 `findPath`와 같은 통로를 냄. 상자를 사이에 둔 서른여섯 짝에서 나눠 찾기와 `findPath`의 통로와 비용이 같음.
 - 벽: 가운데에서 가까운 변, 반경 밖, filter가 막는 area의 경계, tile 경계는 벽이 아님, 오류마다.
 - 준비: 빈 navmesh, 붙은 tile, 다시 짓기를 기다리는 tile, 짓는 중인 새 tile, 비어 있는 tile, 경계 밖, 내려간 셀, 활성이 아닌 tile, 대각선 선분이 지나지 않는 tile은 보지 않음, 아주 큰 반경.
 
-**NV10b.** 짝의 세 규칙과 양방향, 짝을 지움, 옮기면 다시 찾음, 바뀐 것이 없으면 찾지 않음, 장애물이 생겨 돌아감과 없어져 다시 곧게 감, 필드마다 결과가 바뀜, 비용 상한의 셈, 게임 World에서 `runInGame`, 편집기에서 숨김, invoker의 등록·반경·풀기, 글자의 앞말마다, 단계의 그림과 글자, 대상이 없어짐, World가 끝남, Subsystem이 없는 World, 같은 프레임의 tile.
+**NV10b.** 짝의 세 규칙과 양방향, 짝을 지움, 옮기면 다시 찾음, 바뀐 것이 없으면 찾지 않음, 장애물이 생겨 돌아감과 없어져 다시 곧게 감, 필드마다 결과가 바뀜, 비용 상한의 셈, 게임 World에서 `runInGame`, 편집기에서 숨김, invoker의 등록·반경·풀기, 글자의 앞말마다, 단계의 그림과 글자, 대상이 없어짐, 고른 agent의 navmesh, 가리키던 Actor가 없어진 짝, Subsystem이 없는 World.
 
-**NV10c.** 고른 Actor만, `navigation.draw`와 `draw_links`, 방향마다 촉의 수, transform, 여러 링크, smart link, agent 마스크와 높이가 같은 agent, 모르는 area, 게임 World에는 없음.
+**NV10c.** 고른 Actor만, `navigation.draw`와 `draw_links`, 방향마다 촉의 수, transform, 여러 링크, smart link, agent 마스크와 높이가 같은 agent, 모르는 area, 숨긴 Actor, 게임 World에는 없음.
 
-**NV10d.** ㄱ자 모서리, 문이 거리의 두 배보다 좁음, 이어진 모서리, 한 점에 모인 문들, 보이는 점 건너뛰기, 링크를 지나는 경로, area 경계, 점이 둘뿐인 경로, 바뀐 navmesh의 경로, 할당 실패, 옮긴 점이 모두 통로 안임(무작위 지형).
+**NV10d.** ㄱ자 모서리, 문이 거리의 두 배보다 좁음, 링크를 지나는 경로와 링크 옆에서 시작한 경로, 점이 둘뿐인 경로, 바뀐 navmesh의 경로, 할당 실패, 옮긴 점이 모두 통로 안임(무작위 지형 — 이어진 모서리, 한 점에 모인 문, 보이는 점 건너뛰기, area 경계가 이 지형에서 나온다. 따로 단언하지는 않는다).
 
 ## 10.8 UE와 다른 점(9.10절에서 이어짐)
 
@@ -245,3 +249,4 @@ UE `FNavMeshPath::OffsetFromCorners`다. 경로는 통로의 문(이웃한 두 �
 88. Root가 캡슐 컴포넌트가 아니다. agent의 크기는 그림으로만 보인다. 그래서 편집기에서 크기를 고쳐도 다른 컴포넌트의 값이 바뀌지 않는다.
 89. 링크 정의를 그리는 컴포넌트가 없다(ND86). 호의 조각 수에 상한이 있다.
 90. 모서리 띄우기에서 막은 문 위의 점이 결과에 남는다. UE는 그 점에 다각형 번호를 주지 않아 결과에 넣지 않고, 선이 통로를 벗어날 수 있다. UE는 문의 끝에 닿는 선으로도 점을 건너뛰어 다시 모서리에 스칠 수 있다. 여기서는 떨어지게 한다. 보이는 점 찾기의 상한(200번)은 없다. 할당에 실패하면 경로를 고치지 않고 오류를 낸다.
+91. 탐색의 node가 다각형마다 하나가 아니라 들어온 쪽마다 하나다(upstream `findPath`). 단계 보기에도 그대로 나온다.
