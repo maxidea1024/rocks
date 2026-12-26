@@ -93,9 +93,7 @@ struct RebuildScene {
             return;
         }
 
-        SpawnParams params;
-        params.level = scene.levels->Level();
-        params.transform = Place(7);
+        const SpawnParams params = SpawnParams::At(Place(7), scene.levels->Level());
         actor = scene.levels->StructureCommands()
                     .SpawnActor(scene.Header(), GeneratedType<LevelMeshBatchActor>::Id(), params)
                     .created;
