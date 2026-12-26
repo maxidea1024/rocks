@@ -21,4 +21,7 @@ error S0431 34:35
 error S0404 35:31
 error S0404 36:39
 error S0432 37:9
+error S0431 38:47
+error S0431 39:51
+error S0431 40:59
 stage types

@@ -35,4 +35,7 @@ fn Errors(count: int, maybe: int?, flag: bool, name: string) {
     _ = Loc("Hud.Pos", "{A}", count);
     _ = Loc("Hud.Twice", "{A}", A: 1, A: 2);
     _ = Loc("Hud.Title", "Other title");
+    _ = Loc("Hud.When", "{When, date}", When: count);
+    _ = Loc("Hud.Took", "{Took, duration}", Took: count);
+    _ = Loc("Hud.Cost", "{Cost, number, currency}", Cost: count);
 }

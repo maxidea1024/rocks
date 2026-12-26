@@ -75,7 +75,7 @@ constexpr StringView ExportPoFuzzy = "#, fuzzy\n";
 constexpr StringView ExportPoPrevious = "#| ";
 constexpr StringView ExportPoError = "error";
 constexpr StringView ExportPoWarning = "warning";
-// 인자 줄(`#. arg <이름>: number|text|date`)과 한도 줄이다.
+// 인자 줄(`#. arg <이름>: number|text|date|duration|currency`)과 한도 줄이다.
 constexpr StringView ExportPoArgument = "arg ";
 constexpr StringView ExportPoMaxChars = "MaxChars: ";
 constexpr StringView ExportPoLabelEnd = ": ";

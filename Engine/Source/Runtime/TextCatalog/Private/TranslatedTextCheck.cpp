@@ -628,13 +628,7 @@ Result<void> TranslatedTextChecker::CheckArguments(const TranslatedTextSource& s
 // 번역문이 expected 형식인 인자를 다른 형식의 자리에 썼다(규칙 5).
 Result<void> TranslatedTextChecker::AddArgumentKind(const TextPatternOutline::Argument& argument,
                                                     TextArgumentUse expected) noexcept {
-    StringView kind = TextArgumentKindName(TextArgumentKind::Text);
-    if (expected == TextArgumentUse::Number) {
-        kind = TextArgumentKindName(TextArgumentKind::Number);
-    } else if (expected == TextArgumentUse::DateTime) {
-        kind = TextArgumentKindName(TextArgumentKind::Date);
-    }
-
+    const StringView kind = TextArgumentKindName(TextArgumentKindOf(expected));
     switch (argument.use) {
     case TextArgumentUse::Number:
         return Add(TranslatedTextIssue::ArgumentKind,
@@ -646,6 +640,13 @@ Result<void> TranslatedTextChecker::AddArgumentKind(const TextPatternOutline::Ar
     case TextArgumentUse::DateTime:
         return Add(TranslatedTextIssue::ArgumentKind,
                    "uses {} argument '{}' as a date or time (date or time)", kind, argument.name);
+    case TextArgumentUse::Duration:
+        return Add(TranslatedTextIssue::ArgumentKind,
+                   "uses {} argument '{}' as a duration (duration)", kind, argument.name);
+    case TextArgumentUse::Currency:
+        return Add(TranslatedTextIssue::ArgumentKind,
+                   "uses {} argument '{}' as an amount of money (number, currency)", kind,
+                   argument.name);
     case TextArgumentUse::Any:
         break;
     }
