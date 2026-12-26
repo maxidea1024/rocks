@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <Core/Result.h>
 
 namespace rocks::ui {
@@ -7,7 +8,7 @@ namespace rocks::ui {
 class UiDrawBuffer;
 class UiWindow;
 
-// UiWindowSet 프레임 루프의 확장 지점이다(Docs/Design/UiToolkit 33.5절). 도구 부품(독의 떠 있는 창
+// UiWindowSet 프레임 루프의 확장 지점이다(Docs/Design/UiToolkit 33.12절). 도구 부품(독의 떠 있는 창
 // — ToolElements DockWindowController)이 루프를 고치지 않고 얹는다. 모든 hook은 UI 스레드에서
 // 불리고 기본은 아무것도 하지 않는다. 등록한 listener는 UiWindowSet보다 먼저 사라지면 그 전에
 // RemoveListener로 뗀다.
@@ -38,6 +39,18 @@ public:
     //       }
     //   }
     virtual void OnWindowArranged(UiWindow&, UiDrawBuffer&) noexcept {
+    }
+
+    // 그리기 목록이 쓰는 글리프와 아이콘을 방금 렌더러에 올렸다. 끼운 화면이 이미 이번 프레임에 그
+    // 목록으로 그렸으면 이 올리기를 내용 변경으로 세지 않게 한다. 넘기지 않으면 다음 프레임에 그
+    // 화면의 보관 표면을 한 번 더 그린다(Docs/Design/UiToolkit 53.10.8절). beforeUpload는 올리기 전
+    // UiRenderer::TextureContentRevision()이다. 올린 것이 없으면 부르지 않는다.
+    //
+    // 사용 예:
+    //   void OnTexturesUploaded(uint64 beforeUpload) noexcept override {
+    //       viewport_.AdvanceTextureContentSeen(beforeUpload);
+    //   }
+    virtual void OnTexturesUploaded(uint64 /*beforeUpload*/) noexcept {
     }
 
     // 창의 프레임마다 불린다(입력·배치·표면 기록·영역 지도 게시 뒤, 그리기 목록 갱신 전 — 크기

@@ -1,3 +1,5 @@
+#include "WidgetTextShaper.h"
+
 #include <Base/Compiler.h>
 #include <UiWorld/WorldWidgetComponent.generated.h>
 #include <UiWorld/UiWorld.module.generated.h>
@@ -346,26 +348,11 @@ void WorldWidgetComponent::NotifyWidgetChanged() noexcept {
 Result<void> WorldWidgetComponent::ProvideTextShaper(ObjectRegistry& objects,
                                                      UserWidget& widget) noexcept {
     auto* viewports = GetEngineSubsystem<GameViewportUiSubsystem>(GetWorld());
-    if (viewports == nullptr || !viewports->TextShaper()) {
+    if (viewports == nullptr) {
         return Result<void>::Success();
     }
 
-    // 트리는 초기화할 때 생긴다.
-    if (auto ready = widget.Initialize(objects); !ready) {
-        return ready;
-    }
-
-    auto tree = objects.ResolveForWrite<WidgetTree>(objects.OwnerAccess(), widget.Tree());
-    if (!tree) {
-        return Result<void>::Failure(tree.Error());
-    }
-
-    WidgetTree& widgets = *tree.Value().Get().Value();
-    if (!widgets.GetTextShaper()) {
-        widgets.SetTextShaper(viewports->TextShaper());
-    }
-
-    return Result<void>::Success();
+    return ui::ProvideTextShaper(objects, widget, viewports->TextShaper());
 }
 
 Result<void> WorldWidgetComponent::CreateConfiguredWidget() noexcept {

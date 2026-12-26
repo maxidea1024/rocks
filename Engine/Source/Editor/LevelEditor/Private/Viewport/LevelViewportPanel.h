@@ -52,6 +52,7 @@ class LevelViewportGizmo;
 class LevelViewportInteraction;
 class LevelViewportPreferences;
 class LevelViewportTracker;
+class LevelViewportTransition;
 class MenuRegistry;
 class SceneViewRegistry;
 class ShellMenuToolBar;
@@ -212,6 +213,11 @@ public:
         return static_cast<bool>(tryoutView_);
     }
 
+    // 게임 화면과 편집 화면이 바뀔 때의 테두리다(시험·self-test).
+    const LevelViewportTransition* Transition() const noexcept {
+        return transition_.Get();
+    }
+
     // 셸 self-check다(37.12절 10 — 툴바 묶음·명령 실행·안내 글). 실패마다 Error 뒤 거짓이다.
     bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
@@ -324,6 +330,8 @@ private:
     SharedPtr<ui::Overlay> toolBarHost_;
     // 끼운 Tryout 게임 화면이다(없으면 null — 편집 화면이 보인다).
     SharedPtr<ui::Element> tryoutView_;
+    // 화면이 바뀐 것을 알리는 테두리다(53.5b절). 게임 화면보다 앞에 그린다.
+    SharedPtr<LevelViewportTransition> transition_;
     SharedPtr<ui::TextLabel> hint_;
     // 조명 알림 글과 그 바탕 상자다.
     SharedPtr<ui::TextLabel> lightingNotice_;

@@ -11,6 +11,7 @@
 #include <Core/Move.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
+#include <UiFramework/Layout/Overlay.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
 
@@ -77,13 +78,55 @@ Result<void> TryoutGameScreen::Open(GameInstanceClient& client) noexcept {
     }
 
     view_ = Move(view.Value());
+    auto content = MakeContent();
+    if (!content) {
+        Log::Warning(LogEditorFramework,
+                     "The Tryout mouse hint could not be made ({Error}); the game view runs "
+                     "without it",
+                     ErrorCodeName(content.Error()));
+        hint_.Reset();
+    }
+
     if (args_.viewports != nullptr) {
-        args_.viewports->Show(view_);
+        args_.viewports->Show(content ? Move(content.Value()) : SharedPtr<ui::Element>(view_));
     }
 
     input_.Open(client, view_);
+    if (hint_) {
+        hint_->Start();
+    }
 
     return Result<void>::Success();
+}
+
+Result<SharedPtr<ui::Element>> TryoutGameScreen::MakeContent() noexcept {
+    using Out = Result<SharedPtr<ui::Element>>;
+    if (!args_.mouseHint.shaper) {
+        return Out::Success(view_);
+    }
+
+    auto stack = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
+    auto hint = SharedPtr<TryoutMouseHint>::TryMake(allocator_, allocator_);
+    if (!stack || !hint) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Result<void> built = hint.Value()->Initialize(args_.mouseHint);
+    if (built) {
+        built = stack.Value()->TryAddChild(view_);
+    }
+
+    if (built) {
+        built = stack.Value()->TryAddChild(hint.Value());
+    }
+
+    if (!built) {
+        (void)stack.Value()->RemoveChild(*view_);
+        return Out::Failure(built.Error());
+    }
+
+    hint_ = Move(hint.Value());
+    return Out::Success(Move(stack.Value()));
 }
 
 void TryoutGameScreen::Close() noexcept {
@@ -96,6 +139,7 @@ void TryoutGameScreen::Close() noexcept {
         }
     }
 
+    hint_.Reset();
     view_.Reset();
     postLayers_.Clear();
     hasCamera_ = false;
@@ -112,6 +156,11 @@ void TryoutGameScreen::Update(GameInstanceClient& client) noexcept {
     FollowWorld(world);
     ReadCamera(client);
     input_.Sync();
+    if (hint_) {
+        const GameViewportUi* viewport = input_.Viewport();
+        hint_->Sync(viewport != nullptr && viewport->IsPlayerCursorHidden(),
+                    input_.IsMouseCaptured());
+    }
 }
 
 void TryoutGameScreen::DrawUi(GameInstanceClient& client, ui::UiDrawBuffer& buffer) noexcept {

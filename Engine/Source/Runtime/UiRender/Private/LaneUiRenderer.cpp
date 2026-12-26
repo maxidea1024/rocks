@@ -501,7 +501,7 @@ Result<void> LaneUiRenderer::ResizeRenderTarget(UiTextureId texture, uint32 widt
     entry->handle = handle.Value();
     entry->desc = desc;
     // 머티리얼 칸 갱신(새 handle·크기)을 옛 handle Retire보다 먼저 낸다(41.11절 4항).
-    PostMaterialTextureUpdates(texture);
+    (void)PostMaterialTextureUpdates(texture);
     PostUploadSubmit();
     (void)lane_.Retire(old);
     // 새 타깃은 내용이 정해지지 않았다 — 그리는 창이 새 handle로 다시 제출한다(41.18절).
@@ -550,7 +550,7 @@ void LaneUiRenderer::ReleaseTexture(UiTextureId texture) noexcept {
         // 41.15절 b7b1 7항).
         FlushMaterialUpdatesUsing(texture);
         // 그래도 그 텍스처를 쓰는 머티리얼은 칸이 해제(Missing)가 된다 — Retire보다 먼저 낸다.
-        PostMaterialTextureUpdates(texture);
+        (void)PostMaterialTextureUpdates(texture);
         // 바깥 텍스처는 id만 치운다 — handle은 주인이 Retire한다(41.16절 5항).
         if (external) {
             return;
@@ -627,35 +627,44 @@ render::RenderHandle LaneUiRenderer::HandleOf(UiTextureId texture) const noexcep
     return entry ? entry->handle : render::RenderHandle{};
 }
 
-Result<UiTextureId> LaneUiRenderer::RegisterExternalTexture(render::RenderHandle handle,
-                                                            uint32 width, uint32 height) noexcept {
+Result<void> LaneUiRenderer::CheckExternalTexture(render::RenderHandle handle, uint32 width,
+                                                  uint32 height) const noexcept {
     if (handle.IsNull() || width == 0 || height == 0) {
-        return Result<UiTextureId>::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     // 장치 자원이 이어진(Ready) 텍스처만 받는다. 아직 잇지 않은 handle은 나중에 실패해도 그리기가
     // 조용히 빠지므로 받지 않는다(주인 TextureRenderCache는 Ready 뒤에 등록한다).
     auto state = lane_.Handles().State(handle);
     if (!state) {
-        return Result<UiTextureId>::Failure(state.Error());
+        return Result<void>::Failure(state.Error());
     }
 
     switch (state.Value()) {
     case render::RenderResourceState::Ready:
         break;
     case render::RenderResourceState::Pending:
-        return Result<UiTextureId>::Failure(ErrorCode::NotReady);
+        return Result<void>::Failure(ErrorCode::NotReady);
     case render::RenderResourceState::Failed:
-        return Result<UiTextureId>::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     default:
-        return Result<UiTextureId>::Failure(ErrorCode::StaleHandle);
+        return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
     // 텍스처가 아닌 handle(버퍼·파이프라인)은 받지 않는다.
     if (auto texture = lane_.Handles().Texture(handle); !texture) {
-        return Result<UiTextureId>::Failure(texture.Error() == ErrorCode::TypeMismatch
-                                                ? ErrorCode::InvalidArgument
-                                                : texture.Error());
+        return Result<void>::Failure(texture.Error() == ErrorCode::TypeMismatch
+                                         ? ErrorCode::InvalidArgument
+                                         : texture.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<UiTextureId> LaneUiRenderer::RegisterExternalTexture(render::RenderHandle handle,
+                                                            uint32 width, uint32 height) noexcept {
+    if (auto checked = CheckExternalTexture(handle, width, height); !checked) {
+        return Result<UiTextureId>::Failure(checked.Error());
     }
 
     UiTextureDesc desc;
@@ -665,6 +674,35 @@ Result<UiTextureId> LaneUiRenderer::RegisterExternalTexture(render::RenderHandle
     desc.usage = UiTextureUsage::Static;
     desc.sampling = UiTextureSampling::Image;
     return textures_.TryAdd({handle, desc, {}});
+}
+
+Result<void> LaneUiRenderer::UpdateExternalTexture(UiTextureId texture, render::RenderHandle handle,
+                                                   uint32 width, uint32 height) noexcept {
+    TextureEntry* entry = textures_.Find(texture);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (entry->desc.format != UiTextureFormat::External) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto checked = CheckExternalTexture(handle, width, height); !checked) {
+        return checked;
+    }
+
+    if (entry->handle == handle && entry->desc.width == width && entry->desc.height == height) {
+        return Result<void>::Success();
+    }
+
+    entry->handle = handle;
+    entry->desc.width = width;
+    entry->desc.height = height;
+    // 머티리얼 칸 갱신을 주인이 옛 handle을 Retire하기 전에 낸다(ResizeRenderTarget과 같은 순서).
+    // 창은 머티리얼이 읽는 텍스처를 모르므로 보류 갱신처럼 다시 그리기를 요청한다.
+    materialTexturesReplaced_ = PostMaterialTextureUpdates(texture) || materialTexturesReplaced_;
+    NoteTextureContentChanged(texture);
+    return Result<void>::Success();
 }
 
 Result<UiFrameBatch> LaneUiRenderer::CopyBatch(FrameArena& arena, const DrawBatch& batch) noexcept {

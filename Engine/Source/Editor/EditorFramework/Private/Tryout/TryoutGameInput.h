@@ -90,6 +90,9 @@ public:
     // 게임 화면에 키보드 초점을 준다. 마우스는 잡지 않는다(이어하기 — UE
     // SetUserFocusToGameViewport). 화면이 탭 뒤에 있으면 아무 일도 없다.
     void FocusGame() noexcept;
+    // 화면이 셸 창에 놓이면 키보드 초점을 준다. 마우스는 잡지 않는다(시작 — Game Gets Mouse
+    // Control). 게임이 먼저 초점을 청했으면 그 청을 따른다.
+    void FocusGameWhenShown() noexcept;
 
     // 게임 화면이 키보드 초점을 가졌는지다.
     bool IsFocused() const noexcept {
@@ -182,6 +185,8 @@ private:
     Optional<Vec2> fingers_[input::MaxTouches]{};
     // 게임이 초점을 청했으나 아직 주지 못했다. BeginPlay의 SetInputMode는 화면을 열기 전이다.
     bool focusRequested_ = false;
+    // 미룬 초점을 줄 때 영구 capture 모드면 마우스도 잡는지다(게임이 청한 초점).
+    bool captureWithFocus_ = false;
     // 화면이 셸 창에 놓인 적이 있는지다.
     bool shown_ = false;
 

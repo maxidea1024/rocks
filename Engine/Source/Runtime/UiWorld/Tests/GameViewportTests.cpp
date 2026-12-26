@@ -852,6 +852,54 @@ TEST(UiWorld_GameViewportGivesViewModelCollection) {
     REQUIRE(fixture.engine->DestroyWorld(world.Value()));
 }
 
+// 붙는 화면의 트리에 글꼴 서비스가 없으면 창의 것을 준다(Docs/Design/AudioSystem 3.59.4절). 스스로
+// 정한 화면은 그대로 둔다.
+TEST(UiWorld_GameViewportGivesTextShaper) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto shared = SharedPtr<ui::FixedTextShaper>::TryMake(fixture.allocator, fixture.allocator);
+    auto mine = SharedPtr<ui::FixedTextShaper>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(shared && mine);
+    subsystem->SetTextShaper(shared.Value());
+    auto world = fixture.engine->CreateWorld(HudWorldDesc());
+    REQUIRE(world);
+    GameViewportWidgetSlot slot;
+    slot.world = world.Value();
+    {
+        auto plain = fixture.NewScreen();
+        auto own = fixture.NewScreen();
+        REQUIRE(plain && own);
+        ObjectRegistry& objects = fixture.engine->Objects();
+        const auto access = objects.OwnerAccess();
+        const auto treeOf = [&objects, &access](ObjectHandle widget) noexcept {
+            auto screen = objects.ResolveForWrite<ui::UserWidget>(access, widget);
+            CHECK(screen && screen.Value().Get().Value()->Initialize(objects));
+            return screen ? screen.Value().Get().Value()->Tree() : ObjectHandle{};
+        };
+        const auto shaperOf = [&objects, &access](ObjectHandle tree) noexcept {
+            auto widgets = objects.Resolve<ui::WidgetTree>(access, tree);
+            return widgets ? widgets.Value().Get().Value()->GetTextShaper().Get() : nullptr;
+        };
+        ObjectAccessScope scope(access);
+        const ObjectHandle ownTree = treeOf(own.Value().Handle());
+        {
+            auto widgets = objects.ResolveForWrite<ui::WidgetTree>(access, ownTree);
+            REQUIRE(widgets);
+            widgets.Value().Get().Value()->SetTextShaper(mine.Value());
+        }
+
+        REQUIRE(subsystem->AddWidget(plain.Value().Handle(), slot));
+        REQUIRE(subsystem->AddWidget(own.Value().Handle(), slot));
+        CHECK(shaperOf(treeOf(plain.Value().Handle())) == shared.Value().Get());
+        CHECK(shaperOf(ownTree) == mine.Value().Get());
+        subsystem->Detach();
+    }
+
+    REQUIRE(fixture.engine->DestroyWorld(world.Value()));
+}
+
 // GameUiClock은 GameInstance CurrentWorld의 시계를 viewport 창의 Game·GameUndilated UI 시계로
 // 건다(Docs/Design/UiToolkit/53-Ut6Completion/53.06-Uh2Design.ko.md 53.6.1절 4항). Game은 pause·
 // time scale을 따르고 GameUndilated는 pause만 따른다. GameInstance를 거두면 두 소스가 빠져 재생이

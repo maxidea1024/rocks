@@ -79,6 +79,10 @@ public:
     // 표면까지 다시 그린다.
     void InvalidateGlyphs() noexcept;
 
+    // 셸이 글리프와 아이콘을 올렸다(UiWindowSetListener::OnTexturesUploaded). 이미 그린 그림을 다시
+    // 그리지 않게 한다.
+    void NoteTexturesUploaded(uint64 beforeUpload) noexcept;
+
     // 마지막으로 그린 텍스처다. 그린 적이 없거나 마지막 Record가 실패했으면 빈 id다.
     ui::UiTextureId Texture() const noexcept {
         return drawn_ ? texture_ : ui::UiTextureId{};

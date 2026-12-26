@@ -191,6 +191,8 @@ public:
 
     // ShellTryoutHost다.
     Result<void> RunInSession(const Delegate<void(Engine&)>& run) noexcept override;
+    // 창 집합의 입력 단계나 프레임 갱신에서 부른다. 창의 그리기 목록을 만드는 동안 부르면 이미 쌓은
+    // 게임 UI의 텍스처가 제출 전에 사라진다.
     bool EndSessionOf(uint64 extension) noexcept override;
 
     // 지금 세션이다(없으면 null — self-test).
@@ -218,6 +220,7 @@ public:
 private:
     // ui::UiWindowSetListener
     void OnWindowArranged(ui::UiWindow& window, ui::UiDrawBuffer& buffer) noexcept override;
+    void OnTexturesUploaded(uint64 beforeUpload) noexcept override;
 
     // Tick 본문이다(재진입 마커 안).
     void TickSession() noexcept;

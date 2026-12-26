@@ -1,21 +1,29 @@
 #include "../../EditorBackend/Tests/TryoutSessionTestSupport.h"
 #include "../Private/Tryout/TryoutGameScreen.h"
+#include "../../../Runtime/UiWorld/Tests/FixedTextShaper.h"
+#include "../../../Runtime/UiWorld/Tests/IdleViewportHost.h"
 
 #include <Base/Compiler.h>
+#include <Engine/Engine.h>
+#include <Gameplay/GameInstance.generated.h>
+#include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <TestSupport/Test.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiCore/Rendering/UiDrawBuffer.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Assets/UiAssetResolver.h>
 #include <UiFramework/Controls/Image.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 #include <UiWorld/PlayerScreenUi.h>
+#include <UiWorld/WorldWidgetSubsystem.h>
 
 // Tryout 게임 UI 그림 시험이다(Docs/Design/RocksStrata 53.5a절): 화면 크기의 텍스처에 그리는 pass
 // 하나, 장면이 없어도 화면 위에 보임, 크기를 바꾸면 같은 텍스처의 크기가 바뀜, 화면이 접혀 있으면
-// 그리지 않음, 렌더러가 없으면 입력만 받음, 끝나면 텍스처가 남지 않음.
+// 그리지 않음, 렌더러가 없으면 입력만 받음, 끝나면 텍스처가 남지 않음, 게임 위젯이 셸의 글꼴과 에셋
+// 해석기를 씀, 맵을 옮기면 새 World의 월드 위젯이 화면에 이어짐, 세션을 다시 시작해도 그림.
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace tryout_game_ui_tests_file {
@@ -41,20 +49,76 @@ const EngineSubsystemType EngineTypes[] = {
 const LocalPlayerSubsystemType PlayerTypes[] = {
     MakeSubsystemType<LocalPlayerSubsystem, PlayerScreenUi>("PlayerScreenUi")};
 
+// 키 하나를 텍스처 하나로 푸는 해석기다.
+class OneTextureAssets final : public ui::UiAssetResolver {
+public:
+    OneTextureAssets(Allocator& allocator, ui::UiTextureId texture) noexcept
+        : UiAssetResolver(allocator), texture_(texture) {
+    }
+
+    ~OneTextureAssets() noexcept override {
+        ShutdownLifetime();
+    }
+
+    ui::UiAssetState Find(ui::UiAssetKey) const noexcept override {
+        ui::UiAssetState state;
+        state.status = ui::UiAssetStatus::Ready;
+        state.kind = ui::UiAssetKind::Texture;
+        state.texture = texture_;
+        state.size = Vec2(1.0f, 1.0f);
+        return state;
+    }
+
+    Result<SharedPtr<ui::MaterialBrush>> CreateDynamicMaterial(ui::UiAssetKey) noexcept override {
+        return Result<SharedPtr<ui::MaterialBrush>>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    uint64 Revision() const noexcept override {
+        return 1;
+    }
+
+protected:
+    Result<void> OnAcquire(ui::UiAssetKey) noexcept override {
+        return Result<void>::Success();
+    }
+
+    void OnRelease(ui::UiAssetKey) noexcept override {
+    }
+
+private:
+    ui::UiTextureId texture_;
+};
+
 // 게임 화면을 연 세션이다. 세션이 화면보다 먼저 부서진다(Engine이 hook을 가리킨다).
 struct GameUiRig {
     explicit GameUiRig(bool withRenderer) noexcept
-        : scene(env), renderer(env.allocator), buffer(env.allocator),
-          screen(env.allocator, {.ui = {.renderer = withRenderer ? &renderer : nullptr}}),
+        : scene(env), renderer(env.allocator), buffer(env.allocator), shaper(MakeShaper()),
+          picture(MakePicture()), assets(env.allocator, picture),
+          screen(env.allocator, {.ui = {.renderer = withRenderer ? &renderer : nullptr,
+                                        .assets = &assets,
+                                        .shaper = shaper}}),
           session(env.allocator) {
     }
 
     ~GameUiRig() {
         End();
+        renderer.ReleaseTexture(picture);
+    }
+
+    SharedPtr<ui::TextShaper> MakeShaper() noexcept {
+        auto made = SharedPtr<ui::FixedTextShaper>::TryMake(env.allocator, env.allocator);
+        return made ? SharedPtr<ui::TextShaper>(Move(made.Value())) : SharedPtr<ui::TextShaper>();
+    }
+
+    // 게임 위젯의 에셋 그림이다.
+    ui::UiTextureId MakePicture() noexcept {
+        const uint8 pixel[4] = {255, 255, 255, 255};
+        auto made = renderer.CreateTexture({.width = 1, .height = 1}, pixel);
+        return made ? made.Value() : ui::UiTextureId{};
     }
 
     bool Start() noexcept {
-        if (!env.Ready() || !scene.ready || !group.held) {
+        if (!env.Ready() || !scene.ready || !group.held || !shaper || picture.IsNull()) {
             return false;
         }
 
@@ -62,6 +126,7 @@ struct GameUiRig {
         args.hooks = &screen;
         args.subsystems = EngineTypes;
         args.game.localPlayerSubsystems = PlayerTypes;
+        args.game.worldSubsystems = Span<const WorldSubsystemType>(&worldWidgets, 1);
         TryoutLevelBody body(env.allocator);
         return scene.Copy(body) && session.Start(Move(args), Move(body)) &&
                session.State() == TryoutState::Running && screen.Open(*session.Client()) && Frame();
@@ -95,6 +160,10 @@ struct GameUiRig {
     EngineGroupHold group;
     ui::NullUiRenderer renderer;
     ui::UiDrawBuffer buffer;
+    SharedPtr<ui::TextShaper> shaper;
+    ui::UiTextureId picture;
+    OneTextureAssets assets;
+    WorldSubsystemType worldWidgets = ui::WorldWidgetSubsystem::Type();
     TryoutGameScreen screen;
     TryoutSession session;
 };
@@ -152,8 +221,80 @@ TEST(TryoutGameUi_DrawsOverTheGameView) {
     REQUIRE(rig.Draw(Vec2()));
     CHECK(rig.buffer.Passes().Size() == 0);
 
+    // 남은 텍스처는 시험이 만든 그림 하나다.
     rig.End();
-    CHECK(rig.renderer.LiveTextures() == 0);
+    CHECK(rig.renderer.LiveTextures() == 1);
+}
+
+// 게임 위젯은 셸의 글꼴을 받고(붙는 화면에 주는 규칙은 UiWorld 시험이 본다), 에셋 그림은 셸의
+// 해석기로 그린다.
+TEST(TryoutGameUi_GameWidgetsUseTheShellFontAndAssets) {
+    GameUiRig rig(true);
+    REQUIRE(rig.Start());
+    GameViewportUi* viewport = rig.screen.Input().Viewport();
+    REQUIRE(viewport != nullptr);
+    auto image = SharedPtr<ui::Image>::TryMake(rig.env.allocator, rig.env.allocator);
+    REQUIRE(image);
+    image.Value()->SetAssetBrush(ui::UiAssetKey{Guid{1, 2}});
+    REQUIRE(viewport->FullScreenLayer()->TryAddSlot(
+        image.Value(), {.anchorMax = Vec2(1.0f, 1.0f), .offset = Vec4()}));
+
+    auto* viewports = rig.session.GetEngine()->GetSubsystem<GameViewportUiSubsystem>();
+    REQUIRE(viewports != nullptr);
+    CHECK(viewports->TextShaper().Get() == rig.shaper.Get());
+    REQUIRE(rig.Draw(FirstSize));
+    REQUIRE(rig.buffer.Passes().Size() == 1);
+    bool pictureDrawn = false;
+    for (const ui::DrawCommand& command : rig.buffer.Passes()[0].content->Commands()) {
+        pictureDrawn = pictureDrawn || command.resource == rig.picture;
+    }
+
+    CHECK(pictureDrawn);
+}
+
+// 맵을 옮기면 새 World의 월드 위젯이 같은 화면에 이어진다.
+TEST(TryoutGameUi_MapMoveReattachesWorldWidgets) {
+    GameUiRig rig(true);
+    REQUIRE(rig.Start());
+    REQUIRE(rig.Draw(FirstSize));
+    const auto current = [&rig]() noexcept {
+        World* world = nullptr;
+        (void)rig.session.Client()->WithInstance(
+            [&world](GameInstance& instance) noexcept { world = instance.CurrentWorld(); });
+        return world != nullptr ? world->GetSubsystem<ui::WorldWidgetSubsystem>() : nullptr;
+    };
+    // 붙은 World는 다른 화면을 받지 않는다.
+    IdleViewportHost host;
+    GameViewportUi other(rig.env.allocator, host);
+    REQUIRE(other.Create());
+    REQUIRE(current() != nullptr);
+    CHECK(current()->AttachViewport(other).Error() == ErrorCode::Busy);
+
+    REQUIRE(rig.session.Client()->WithInstance([](GameInstance& instance) noexcept {
+        MapDesc next;
+        next.name = "Next";
+        return instance.OpenWorld(next);
+    }));
+    REQUIRE(rig.Frame());
+    REQUIRE(rig.Draw(FirstSize));
+    REQUIRE(current() != nullptr);
+    CHECK(current()->AttachViewport(other).Error() == ErrorCode::Busy);
+    CHECK(!rig.screen.View()->GameUi().IsNull());
+}
+
+// 세션을 끝내고 다시 시작해도 같은 화면 객체가 게임 UI를 그린다.
+TEST(TryoutGameUi_DrawsAgainAfterARestart) {
+    GameUiRig rig(true);
+    REQUIRE(rig.Start());
+    REQUIRE(rig.Draw(FirstSize));
+    REQUIRE(!rig.screen.View()->GameUi().IsNull());
+    rig.End();
+    CHECK(rig.renderer.LiveTextures() == 1);
+    REQUIRE(rig.Start());
+    REQUIRE(AddBadge(rig));
+    REQUIRE(rig.Draw(SecondSize));
+    CHECK(!rig.screen.View()->GameUi().IsNull());
+    CHECK(rig.buffer.Passes().Size() == 1);
 }
 
 TEST(TryoutGameUi_StaysHiddenWithoutARenderer) {

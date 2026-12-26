@@ -583,6 +583,13 @@ void TryoutGameInput::FocusGame() noexcept {
     }
 }
 
+void TryoutGameInput::FocusGameWhenShown() noexcept {
+    if (!focusRequested_ && !focused_) {
+        focusRequested_ = true;
+        captureWithFocus_ = false;
+    }
+}
+
 // --- 게임이 청한 창 기능 ---
 
 Result<void> TryoutGameInput::SetCursorVisible(bool visible) noexcept {
@@ -606,6 +613,7 @@ void TryoutGameInput::UnlockPointer() noexcept {
 }
 
 Result<void> TryoutGameInput::FocusViewport() noexcept {
+    captureWithFocus_ = true;
     ui::Application* app = App();
     if (app == nullptr) {
         // 아직 열지 않은 화면(BeginPlay)이면 놓인 뒤에 준다. 탭 뒤에 숨은 화면은 나중에 보일 때
@@ -642,7 +650,7 @@ void TryoutGameInput::GiveRequestedFocus(ui::Application& app) noexcept {
     }
 
     // 초점을 청한 게임은 이어서 잡았지만 초점이 없어 듣지 않았다(PlayerScreenUi::SetInputMode).
-    if (ui_ && ui::IsPermanentCapture(ui_->InputState().captureMode)) {
+    if (captureWithFocus_ && ui_ && ui::IsPermanentCapture(ui_->InputState().captureMode)) {
         ui_->CaptureNow();
     }
 }

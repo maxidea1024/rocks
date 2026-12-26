@@ -3,6 +3,7 @@
 #include "TryoutGameInput.h"
 #include "TryoutGameUi.h"
 #include "TryoutGameView.h"
+#include "TryoutMouseHint.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
@@ -35,6 +36,8 @@ struct TryoutGameScreenArgs {
     TryoutViewports* viewports = nullptr;
     TryoutGameInputArgs input{};
     TryoutGameUiArgs ui{};
+    // 셰이퍼가 없으면 안내 글을 두지 않는다.
+    TryoutMouseHintArgs mouseHint{};
 };
 
 // Tryout 세션 하나의 게임 화면이다(Docs/Design/RocksStrata 53.3절 — UE StartPlayInEditorSession이
@@ -82,12 +85,22 @@ public:
         ui_.InvalidateGlyphs();
     }
 
+    // 셸이 글리프와 아이콘을 올렸다(TryoutGameUi::NoteTexturesUploaded).
+    void NoteTexturesUploaded(uint64 beforeUpload) noexcept {
+        ui_.NoteTexturesUploaded(beforeUpload);
+    }
+
     // view 등록을 풀고 화면을 자리에서 뗀다(여러 번 불러도 된다).
     void Close() noexcept;
 
     // 화면 요소다(열지 않았으면 null — self-test·시험).
     const SharedPtr<TryoutGameView>& View() const noexcept {
         return view_;
+    }
+
+    // 마우스 안내 글이다(두지 않았으면 null — self-test·시험).
+    const TryoutMouseHint* MouseHint() const noexcept {
+        return hint_.Get();
     }
 
     TryoutGameInput& Input() noexcept {
@@ -110,6 +123,8 @@ private:
     void OnSceneViewDrawn() noexcept override;
     void OnSceneChanged() noexcept override;
 
+    // 자리에 끼울 요소를 만든다: 안내 글이 있으면 화면과 글을 겹친 것, 없으면 화면이다.
+    Result<SharedPtr<ui::Element>> MakeContent() noexcept;
     // world에 view를 건다(이미 건 World면 무동작, null이면 떼기만 한다).
     void FollowWorld(World* world) noexcept;
     void ReadCamera(GameInstanceClient& client) noexcept;
@@ -118,6 +133,7 @@ private:
     TryoutGameScreenArgs args_;
     SceneViewRegistry* views_ = nullptr;
     SharedPtr<TryoutGameView> view_;
+    SharedPtr<TryoutMouseHint> hint_;
     TryoutGameInput input_;
     TryoutGameUi ui_;
     SceneViewRegistration registration_;

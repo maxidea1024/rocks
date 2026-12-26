@@ -971,7 +971,7 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     }
 
     host.stats_.Mark(FrameStage::Layout);
-    // 이 창에 끼운 다른 화면의 pass가 창의 것보다 앞에 쌓인다(33.5절).
+    // 이 창에 끼운 다른 화면의 pass가 창의 것보다 앞에 쌓인다(33.12절).
     NotifyArranged(host, buffer);
 
     // 보관 표면은 자식 기록이 바뀌어야 다시 그리므로, 기록이 그대로인 변화는 여기서 알린다
@@ -1112,6 +1112,10 @@ void UiWindowSet::AdvanceTextureContentSeen(uint64 beforeUpload) noexcept {
         }
 
         windows_[handle]->surfaces_.AdvanceTextureContentSeen(beforeUpload);
+    }
+
+    for (usize index = 0; index < listeners_.Size(); ++index) {
+        listeners_[index]->OnTexturesUploaded(beforeUpload);
     }
 }
 

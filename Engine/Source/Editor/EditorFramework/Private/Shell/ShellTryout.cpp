@@ -55,13 +55,12 @@ constexpr TextLiteral TryoutRestartButtonText = Loc("Shell.Tryout.RestartButton"
 constexpr TextLiteral TryoutWaitingForSparksText =
     Loc("Shell.Tryout.WaitingForSparks", "Waiting for the Sparks compile before Play...");
 
-// 스트리밍 레벨을 셀로 나눠 돌리는지다. 설정이 없는 호스트는 기본값을 쓴다.
-bool StreamsTryoutWorld(const config::ConfigContext* settings) noexcept {
+// 지금 Tryout 설정이다. 설정이 없는 호스트는 기본값을 쓴다.
+TryoutPlaySettings ReadPlaySettings(const config::ConfigContext* settings) noexcept {
     const void* found = settings != nullptr
                             ? settings->FindSettings(GeneratedType<TryoutPlaySettings>::Id())
                             : nullptr;
-    return found != nullptr ? static_cast<const TryoutPlaySettings*>(found)->worldStreaming
-                            : TryoutPlaySettings{}.worldStreaming;
+    return found != nullptr ? *static_cast<const TryoutPlaySettings*>(found) : TryoutPlaySettings{};
 }
 
 } // namespace
@@ -407,6 +406,12 @@ void ShellTryout::OnWindowArranged(ui::UiWindow& window, ui::UiDrawBuffer& buffe
     }));
 }
 
+void ShellTryout::OnTexturesUploaded(uint64 beforeUpload) noexcept {
+    if (screen_) {
+        screen_->NoteTexturesUploaded(beforeUpload);
+    }
+}
+
 void ShellTryout::CloseScreen() noexcept {
     if (screen_) {
         screen_->Close();
@@ -576,7 +581,7 @@ void ShellTryout::StartSession() noexcept {
         return;
     }
 
-    if (StreamsTryoutWorld(settings_)) {
+    if (ReadPlaySettings(settings_).worldStreaming) {
         if (auto encoded = EncodeLevelStreamingForTryout(allocator_, *edit, level.Level(),
                                                          levels_.Hooks(), levels_.Packages(), body);
             !encoded) {
@@ -697,6 +702,13 @@ void ShellTryout::StartSession() noexcept {
     TryoutGameScreenArgs screenArgs = screenArgs_;
     screenArgs.input = {.session = this, .commands = commands_, .pollGamepads = true};
     screenArgs.ui.assets = sceneConnection_ != nullptr ? sceneConnection_->UiAssets() : nullptr;
+    const TryoutPlaySettings play = ReadPlaySettings(settings_);
+    if (play.showMouseControlLabel) {
+        screenArgs.mouseHint = {.shaper = screenArgs.ui.shaper,
+                                .commands = commands_,
+                                .position = play.mouseControlLabelPosition};
+    }
+
     auto screen = UniquePtr<TryoutGameScreen>::TryMake(allocator_, allocator_, screenArgs);
     if (!screen) {
         Log::Error(LogEditorFramework, "The Tryout game view could not be made ({Error})",
@@ -753,7 +765,8 @@ void ShellTryout::StartSession() noexcept {
     // 관찰자를 건다(32.98절 c-D3 — Engine 호출은 Tryout 설정 묶음 안).
     CloseRestartNotice();
     const bool scripts = sparks.Scripts();
-    tryoutSettings_.Run([this, scripts]() noexcept {
+    const bool focusGame = play.gameGetsMouseControl;
+    tryoutSettings_.Run([this, scripts, focusGame]() noexcept {
         sparksReload_.OnSessionStarted(*session_, scripts);
         sessionExtensions_.NotifyStarted(*session_->GetEngine());
         if (auto opened = screen_->Open(*session_->Client()); !opened) {
@@ -761,6 +774,10 @@ void ShellTryout::StartSession() noexcept {
                        "The Tryout game view could not be opened ({Error}); the game runs without "
                        "a view",
                        ErrorCodeName(opened.Error()));
+        }
+
+        if (focusGame) {
+            screen_->Input().FocusGameWhenShown();
         }
 
         screen_->Update(*session_->Client());

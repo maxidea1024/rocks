@@ -15,7 +15,9 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 
 #include <Config/ConfigContext.h>
+#include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -33,6 +35,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <Platform/Clock.h>
+#include <UiCore/Geometry.h>
 #include <UiCore/Rendering/UiRenderer.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Image.h>
@@ -79,9 +82,20 @@ constexpr uint32 TryoutViewSettleFrames = 90;
 constexpr usize TryoutViewPixelBytes = 4;
 // 게임 UI를 얹은 화면의 갈무리 파일이다.
 constexpr StringView TryoutUiFileName = "TryoutGameUi.ppm";
+// 시작 테두리와 마우스 안내 글이 보이는 창이다(눈으로 본다).
+constexpr StringView TryoutStartFileName = "TryoutStart.ppm";
+constexpr StringView TryoutMouseHintFileName = "TryoutMouseHint.ppm";
+// 안내 글이 다 나타났다고 보는 진하기와 기다릴 프레임 수다. 나타났다 사라지는 6.5초를 넘는다.
+constexpr float TryoutMouseHintShownAlpha = 0.9f;
+constexpr uint32 TryoutMouseHintFrames = 2000;
 // 게임이 화면 왼쪽 위에 놓는 상자의 자리와 크기(UI 단위), 그 색이다.
 constexpr Vec4 TryoutUiBadgeRect{40.0f, 40.0f, 240.0f, 60.0f};
 constexpr LinearColor TryoutUiBadgeColor{0.0f, 1.0f, 0.0f, 1.0f};
+// 반투명 상자다. 창에서 뒤의 장면과 반씩 섞여야 한다.
+constexpr Vec4 TryoutUiGlassRect{40.0f, 120.0f, 240.0f, 60.0f};
+constexpr LinearColor TryoutUiGlassColor{0.0f, 1.0f, 0.0f, 0.5f};
+// 두 프레임 사이의 장면 흔들림(시간 누적)을 받아 주는 차이다.
+constexpr int32 TryoutUiBlendTolerance = 24;
 // 카메라에서 디버그 글자까지의 거리(cm)다.
 constexpr double TryoutUiTextDistance = 300.0;
 constexpr uint8 TryoutUiOpaque = 255;
@@ -452,6 +466,24 @@ bool IsMostlyLit(const Array<uint8>& rgba) noexcept {
     return !rgba.IsEmpty() && lit * TryoutViewPixelBytes * 2 >= rgba.Size();
 }
 
+// 창 캡처에서 게임 화면의 position(게임 UI 좌표)에 있는 픽셀이다. 캡처 밖이면 비어 있다.
+Span<const uint8> TryoutWindowPixel(const ShellImage& image, const TryoutGameView& view,
+                                    Vec2 position) noexcept {
+    const ui::AffineTransform2D& placed = view.GetGeometry().render;
+    const auto column = static_cast<int64>(placed.tx + position.x);
+    const auto row = static_cast<int64>(placed.ty + position.y);
+    if (column < 0 || row < 0 || column >= static_cast<int64>(image.width) ||
+        row >= static_cast<int64>(image.height)) {
+        return {};
+    }
+
+    const usize at =
+        static_cast<usize>(row * static_cast<int64>(image.width) + column) * TryoutViewPixelBytes;
+    return at + TryoutViewPixelBytes <= image.rgba.Size()
+               ? Span<const uint8>(image.rgba.Data() + at, TryoutViewPixelBytes)
+               : Span<const uint8>();
+}
+
 // 게임이 화면에 상자를, 카메라 앞에 디버그 글자를 놓으면 다음 프레임의 게임 UI 텍스처에 둘 다
 // 그려지고 나머지는 투명한지 본다. 세션은 Running이고 게임 화면이 보인다.
 void CheckTryoutGameUi(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
@@ -465,19 +497,29 @@ void CheckTryoutGameUi(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     }
 
     auto badge = SharedPtr<ui::Image>::TryMake(allocator, allocator);
+    auto glass = SharedPtr<ui::Image>::TryMake(allocator, allocator);
     ui::Brush brush;
     brush.tint = TryoutUiBadgeColor;
+    ui::Brush glassBrush;
+    glassBrush.tint = TryoutUiGlassColor;
     const CameraView& camera = screen->Camera()->view;
     const Vec3d ahead =
         camera.location + camera.rotation.RotateVector(Vec3d(TryoutUiTextDistance, 0.0, 0.0));
     Result<void> placed = Result<void>::Failure(ErrorCode::NotReady);
-    if (badge && badge.Value()->SetBrush(brush)) {
-        (void)tryout.RunInSession(Delegate<void(Engine&)>::CreateLambda(
-            [&placed, viewport, world, &badge, &ahead](Engine&) noexcept {
-                placed = viewport->FullScreenLayer()->TryAddSlot(
-                    badge.Value(), {.offset = TryoutUiBadgeRect, .alignment = Vec2()});
-                DrawDebugString(*world, ahead, "Tryout debug text");
-            }));
+    if (badge && glass && badge.Value()->SetBrush(brush) && glass.Value()->SetBrush(glassBrush)) {
+        const auto place = [&placed, viewport, world, &badge, &glass, &ahead]() noexcept {
+            const SharedPtr<ui::AnchorCanvas> layer = viewport->FullScreenLayer();
+            placed = layer->TryAddSlot(badge.Value(),
+                                       {.offset = TryoutUiBadgeRect, .alignment = Vec2()});
+            if (placed) {
+                placed = layer->TryAddSlot(glass.Value(),
+                                           {.offset = TryoutUiGlassRect, .alignment = Vec2()});
+            }
+
+            DrawDebugString(*world, ahead, "Tryout debug text");
+        };
+        (void)tryout.RunInSession(
+            Delegate<void(Engine&)>::CreateLambda([&place](Engine&) noexcept { place(); }));
     }
 
     if (!expect(placed && StepTryoutFrames(windows), "the Tryout game places its UI")) {
@@ -513,12 +555,35 @@ void CheckTryoutGameUi(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     expect(CaptureShellWindow(windows, primary, image) &&
                WriteShellCapture(allocator, image, TryoutUiFileName),
            "the window with the Tryout game UI is captured");
+    const auto centerOf = [scale](const Vec4& rect) noexcept {
+        return Vec2((rect.x + rect.z * 0.5f) * scale, (rect.y + rect.w * 0.5f) * scale);
+    };
+    const Vec2 glassCenter = centerOf(TryoutUiGlassRect);
+    const Span<const uint8> solid =
+        TryoutWindowPixel(image, *screen->View(), centerOf(TryoutUiBadgeRect));
+    expect(!solid.IsEmpty() && solid[0] == 0 && solid[1] == TryoutUiOpaque && solid[2] == 0,
+           "the window shows the game UI in front of the game scene");
 
     (void)tryout.RunInSession(
-        Delegate<void(Engine&)>::CreateLambda([viewport, &badge](Engine&) noexcept {
+        Delegate<void(Engine&)>::CreateLambda([viewport, &badge, &glass](Engine&) noexcept {
             (void)viewport->FullScreenLayer()->RemoveChild(*badge.Value());
+            (void)viewport->FullScreenLayer()->RemoveChild(*glass.Value());
         }));
     const bool stepped = StepTryoutFrames(windows) && capture(texture);
+    // 반투명 상자는 상자가 없을 때의 장면과 창의 감마 공간에서 반씩 섞여야 한다.
+    ShellImage bare(allocator);
+    const bool compared = stepped && CaptureShellWindow(windows, primary, bare);
+    const Span<const uint8> behind = TryoutWindowPixel(bare, *screen->View(), glassCenter);
+    const Span<const uint8> mixed = TryoutWindowPixel(image, *screen->View(), glassCenter);
+    bool blended = compared && !behind.IsEmpty() && !mixed.IsEmpty();
+    for (usize channel = 0; blended && channel < 3; ++channel) {
+        const int32 front = channel == 1 ? TryoutUiOpaque : 0;
+        const int32 expected = (front + behind[channel]) / 2;
+        blended =
+            math::Abs(expected - static_cast<int32>(mixed[channel])) <= TryoutUiBlendTolerance;
+    }
+
+    expect(blended, "a translucent game widget mixes with the game scene");
     usize covered = 0;
     for (usize pixel = 3; pixel < rgba.Size(); pixel += TryoutViewPixelBytes) {
         covered += rgba[pixel] != 0 ? 1 : 0;
@@ -528,6 +593,30 @@ void CheckTryoutGameUi(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
            "the Tryout game UI draws the debug text over a transparent background");
     (void)tryout.RunInSession(Delegate<void(Engine&)>::CreateLambda(
         [world](Engine&) noexcept { FlushDebugStrings(*world); }));
+}
+
+// 시작 테두리와 마우스 안내 글이다(53.5b절). 안내 글은 시작한 뒤 1.5초에 걸쳐 나타난다.
+void CheckTryoutStart(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                      ShellTryout& tryout, const auto& expect) noexcept {
+    ShellImage image(allocator);
+    expect(CaptureShellWindow(windows, primary, image) &&
+               WriteShellCapture(allocator, image, TryoutStartFileName),
+           "the window that just started Tryout is captured");
+    bool stepped = true;
+    bool shown = false;
+    for (uint32 frame = 0; stepped && !shown && frame < TryoutMouseHintFrames; ++frame) {
+        stepped = StepTryoutFrame(windows);
+        const TryoutGameScreen* screen = tryout.Screen();
+        const TryoutMouseHint* hint = screen != nullptr ? screen->MouseHint() : nullptr;
+        shown = hint != nullptr && hint->GetVisibility() == ui::Visibility::HitTestInvisible &&
+                hint->Alpha() >= TryoutMouseHintShownAlpha;
+    }
+
+    if (expect(stepped && shown, "the game view tells how to give the mouse to the game")) {
+        expect(CaptureShellWindow(windows, primary, image) &&
+                   WriteShellCapture(allocator, image, TryoutMouseHintFileName),
+               "the window with the mouse hint is captured");
+    }
 }
 
 } // namespace
@@ -677,10 +766,11 @@ bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::U
     const TryoutGameScreen* screen = tryout.Screen();
     World* world = TryoutGameWorld(tryout);
     if (expect(drawn && played && screen != nullptr && screen->View() != nullptr &&
-                   screen->View()->Parent() != nullptr && world != nullptr,
+                   ui::Application::Find(*screen->View()) != nullptr && world != nullptr,
                "Play shows the game view in the level viewport")) {
         expect(screen->HasCamera() && scenes.Views().ViewCount(*world) == 1,
                "the game view follows the player camera of the Tryout world");
+        CheckTryoutStart(allocator, windows, primary, tryout, expect);
         if (expect(StepUntilTryoutViewReady(windows, tryout, scenes),
                    "the game view shows its loaded scene")) {
             bool settled = true;

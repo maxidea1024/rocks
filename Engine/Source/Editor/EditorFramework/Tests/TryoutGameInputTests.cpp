@@ -303,6 +303,27 @@ TEST(TryoutGameInput_HoldsTheMouseUntilTheLastButtonIsReleased) {
     CHECK(!rig.cursor->locked && rig.cursor->visible && !rig.cursor->area);
 }
 
+TEST(TryoutGameInput_GameGetsMouseControlFocusesWithoutCapture) {
+    InputRig rig;
+    REQUIRE(rig.Start(true));
+    CHECK(!rig.Input().IsFocused());
+    // 설정이 켜져 있으면 시작할 때 키보드만 준다. 마우스는 누를 때 잡는다.
+    rig.Input().FocusGameWhenShown();
+    REQUIRE(rig.Frame());
+    CHECK(rig.Input().IsFocused() && !rig.Input().IsMouseCaptured() && !rig.HoldsMouse());
+    CHECK(rig.Input().Viewport()->IsPlayerCursorHidden());
+    REQUIRE(rig.Pointer(PointerEventType::Down, PressPoint));
+    CHECK(rig.Input().IsMouseCaptured());
+
+    // 게임이 먼저 청한 초점은 마우스도 잡는다.
+    InputRig asked;
+    asked.asksFocusFirst = true;
+    REQUIRE(asked.Start(true));
+    asked.Input().FocusGameWhenShown();
+    REQUIRE(asked.Frame());
+    CHECK(asked.Input().IsFocused() && asked.Input().IsMouseCaptured());
+}
+
 TEST(TryoutGameInput_MouseControlReturnsTheMouseToTheEditor) {
     AssetEnv env;
     editor::EditorCommands commands(env.allocator);

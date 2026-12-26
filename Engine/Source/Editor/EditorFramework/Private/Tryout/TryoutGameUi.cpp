@@ -123,6 +123,12 @@ void TryoutGameUi::InvalidateGlyphs() noexcept {
     }
 }
 
+void TryoutGameUi::NoteTexturesUploaded(uint64 beforeUpload) noexcept {
+    if (viewport_ != nullptr) {
+        viewport_->AdvanceTextureContentSeen(beforeUpload);
+    }
+}
+
 Result<void> TryoutGameUi::FitTexture(uint32 width, uint32 height) noexcept {
     if (!texture_.IsNull() && width_ == width && height_ == height) {
         return Result<void>::Success();
@@ -159,11 +165,13 @@ Result<void> TryoutGameUi::PlaceWorldContent(World* world, const PlayerCamera* c
         }
     };
     if (world != world_ || !(context == worldContext_)) {
-        // 앞 World가 부서지며 스스로 떨어졌다.
-        world_ = world;
-        worldContext_ = context;
-        if (widgets != nullptr) {
-            note(widgets->AttachViewport(*viewport_));
+        // 앞 World가 부서지며 스스로 떨어졌다. 달지 못했으면 다음 그리기에서 다시 단다.
+        const Result<void> attached =
+            widgets != nullptr ? widgets->AttachViewport(*viewport_) : Result<void>::Success();
+        note(attached);
+        if (attached) {
+            world_ = world;
+            worldContext_ = context;
         }
     }
 

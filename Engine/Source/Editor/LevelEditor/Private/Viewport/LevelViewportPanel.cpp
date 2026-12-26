@@ -12,6 +12,7 @@
 #include "LevelViewportPreferences.h"
 #include "LevelViewportToolbar.h"
 #include "LevelViewportTracker.h"
+#include "LevelViewportTransition.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
@@ -222,6 +223,12 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
     // 외곽선 표시가 바뀌면 다음 장면 프레임이 실어야 한다(Realtime이 꺼져도 — 42.9절 5).
     outline_.SetOnChanged(Delegate<void()>::CreateLambda(
         [picker]() noexcept { picker->viewport_->RequestRedraw(); }));
+    auto transition = SharedPtr<LevelViewportTransition>::TryMake(allocator_, allocator_);
+    if (!transition) {
+        return Result<void>::Failure(transition.Error());
+    }
+
+    transition_ = Move(transition.Value());
     toolBarHost_ = Move(host.Value());
     hint_ = Move(hint.Value());
     hint_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
@@ -316,6 +323,11 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
         built = TryAddChild(toolBarHost_);
     }
 
+    // 맨 앞이다. 게임 화면은 이 앞에 끼운다(ShowTryoutView).
+    if (built) {
+        built = TryAddChild(transition_);
+    }
+
     if (built) {
         built = session_.AddListener(*this);
         listening_ = built.IsOk();
@@ -354,12 +366,13 @@ Result<void> LevelViewportPanel::Initialize() noexcept {
 }
 
 Result<void> LevelViewportPanel::ShowTryoutView(const SharedPtr<ui::Element>& view) noexcept {
-    if (auto added = TryAddChild(view); !added) {
+    if (auto added = TryInsertChild(ChildCount() - 1, view); !added) {
         return added;
     }
 
     tryoutView_ = view;
     SetEditViewShown(false);
+    transition_->Play(LevelViewportTransitionKind::StartingTryout);
     return Result<void>::Success();
 }
 
@@ -367,6 +380,7 @@ void LevelViewportPanel::HideTryoutView() noexcept {
     (void)RemoveChild(*tryoutView_);
     tryoutView_.Reset();
     SetEditViewShown(true);
+    transition_->Play(LevelViewportTransitionKind::ReturningToEditor);
 }
 
 void LevelViewportPanel::SetEditViewShown(bool shown) noexcept {
@@ -540,6 +554,11 @@ Result<void> LevelViewportPanel::Arrange(const ui::Geometry& geometry) noexcept 
     if (barShown) {
         arranged = toolBarHost_->ArrangeIfNeeded(
             geometry.MakeChild({width, bar}, LevelViewportOffset(0, 0), {}, {}));
+    }
+
+    if (arranged && transition_->GetVisibility() != ui::Visibility::Collapsed) {
+        arranged = transition_->ArrangeIfNeeded(
+            geometry.MakeChild({width, below}, LevelViewportOffset(0, bar), {}, {}));
     }
 
     if (arranged && tryoutView_) {

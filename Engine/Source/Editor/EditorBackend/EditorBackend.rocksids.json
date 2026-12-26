@@ -134,6 +134,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::gameGetsMouseControl",
+      "id": "962e50170a6c43efb0ab8d0d864fafb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::mouseControlLabelPosition",
+      "id": "1f2658d28bce45af9a3273b89648007d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::showMouseControlLabel",
+      "id": "1f71af3ebf024a00be512959a23e3e9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::TryoutPlaySettings::worldStreaming",
       "id": "98462da1dca041d38f956880d450538f",
       "aliases": [],
@@ -229,6 +250,13 @@
       "kind": "type",
       "name": "rocks::editor::SourceCodeEditor",
       "id": "ffa014dfd8cb4a3386e8980518ca29cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::TryoutMouseHintPosition",
+      "id": "adfea1316ad140e89db2dbca765f4551",
       "aliases": [],
       "retired": false
     },

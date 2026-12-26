@@ -1,6 +1,6 @@
 # Rocks Strata — 53. Tryout 게임 화면(ST10e 상세 설계)
 
-개정 3(2026-12-26 — ST10e2 입력 구현 반영, 53.5절). 개정 2(2026-12-26 — ST10e1 구현 반영, 53.4절). 개정 1(2026-12-26 — 설계). [35장](35-Tryout.ko.md)의 Tryout은 지금까지 화면 없이 돌았다. 이 장은 Tryout 동안 레벨 viewport에 게임 화면을 보이고 게임 입력을 주는 방법을 정한다.
+개정 7(2026-12-26 — ST10e4a 구현 반영, 53.5b절). 개정 6(2026-12-26 — ST10e3 리뷰 반영, 53.5a절). 개정 5(2026-12-26 — ST10e3 게임 UI 구현 반영, 53.5a절). 개정 4(2026-12-26 — ST10e2 리뷰 반영). 개정 3(2026-12-26 — ST10e2 입력 구현 반영, 53.5절). 개정 2(2026-12-26 — ST10e1 구현 반영, 53.4절). 개정 1(2026-12-26 — 설계). [35장](35-Tryout.ko.md)의 Tryout은 지금까지 화면 없이 돌았다. 이 장은 Tryout 동안 레벨 viewport에 게임 화면을 보이고 게임 입력을 주는 방법을 정한다.
 
 ## 53. Tryout 게임 화면
 
@@ -39,6 +39,9 @@ Rocks에서 확인한 사실:
 | STD355 | 요소가 받은 입력은 그 자리에서 `GameInputFilter`로 판정하고, 게임 몫은 모아 두었다가 다음 `RunFrame` 앞에서 `InputState::BeginFrame`에 준다 | 마우스를 잡을지는 누른 그 응답에서 정해야 한다. 게임은 프레임마다 한 번 읽는다 |
 | STD356 | 게임 입력은 게임 화면이 키보드 초점을 가졌을 때만 간다. 시작할 때 초점을 주지 않는다. 다만 게임이 `SetInputMode(GameOnly)`로 청하면 준다(53.5절 1). 설정 `Game Gets Mouse Control`(기본 꺼짐)이 켜져 있으면 준다 | UE 기본값과 같다 |
 | STD357 | 게임 UI는 자기 텍스처에 그려 장면 위에 합성한다(`GameViewportUi::RecordToTexture`) | 게임 UI는 자기 `Application`을 가지므로 에디터 요소 트리에 넣지 않는다(UiToolkit 51.5절) |
+| STD359 | 시작·끝 테두리는 한 가지 색의 선 4단위다 | UE는 `Old/Window/ViewportDebugBorder` 그림을 늘려 쓰는데 5.8 콘텐츠에 그 그림이 없고, Strata는 그라데이션을 쓰지 않는다 |
+| STD360 | 마우스 안내 글은 셸의 게임 화면(`TryoutGameScreen`)이 만들어 `TryoutGameView` 위에 겹친다. 테두리는 레벨 viewport가 만든다 | 안내 글은 게임이 마우스를 쥐었는지와 커서를 숨겼는지를 따르므로 입력 쪽에 있어야 한다. 테두리는 viewport가 바뀐 것만 알면 된다 |
+| STD361 | 안내 글과 시작 초점의 설정은 `TryoutPlaySettings`에 둔다 | UE `ULevelEditorPlaySettings`와 같은 자리다 |
 
 ### 53.3 구조
 
@@ -90,14 +93,31 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 
 - `TryoutGameUi`(EditorFramework private)가 게임 화면 UI(`GameViewportUi`)를 화면 크기의 텍스처 하나에 그리고, `TryoutGameView`가 그것을 장면 위에 놓는다. 화면 위젯, 화면에 놓이는 월드 위젯, 디버그 글자가 함께 담긴다.
 - 텍스처는 투명 바탕에 그리므로 알파가 이미 곱해져 있고(`UiTextureSampling::Premultiplied`), 창과 같은 감마 공간에서 섞는다(UiToolkit 53.8절).
-- 그리는 때는 게임 화면이 든 창의 배치가 끝난 직후다(`UiWindowSetListener::OnWindowArranged`, UiToolkit 33.5절). 크기를 바꾼 프레임에도 그 크기로 그린다. 게임 UI의 pass는 그 창의 것보다 앞에 쌓인다.
+- 그리는 때는 게임 화면이 든 창의 배치가 끝난 직후다(`UiWindowSetListener::OnWindowArranged`, UiToolkit 33.12절). 크기를 바꾼 프레임에도 그 크기로 그린다. 게임 UI의 pass는 그 창의 것보다 앞에 쌓인다.
 - 게임 위젯의 그리기도 게임 코드이므로 세션 안에서 돈다(`RunInSession`). 세션이 바쁘면 앞 그림을 둔다. 멈춘 세션에서도 그린다.
 - 배율은 게임 창과 같은 규칙이다(`GameViewportDpiScale` — 화면 크기로 정하고 모니터 배율은 보지 않는다).
 - 글자는 셸의 셰이퍼와 글꼴을 나눠 쓴다. 글꼴 설정이 바뀌면 다시 셰이핑하고, 거리장으로 바뀐 글리프는 `UiWindowSet::FontContentRevision`으로 안다. 게임 글의 언어는 세션의 미리보기 언어다.
-- 게임 위젯이 쓰는 텍스처와 머티리얼 에셋은 셸 장면 연결이 가진 해석기(`UiAssetBrushes`)가 푼다. 장면과 같은 GPU 텍스처를 쓰고, 저장하지 않은 편집도 함께 보인다. 에셋 소스가 돌지 않으면 그 그림만 비어 있다.
+- 게임 위젯이 쓰는 텍스처와 머티리얼 에셋은 셸 장면 연결이 가진 해석기(`UiAssetBrushes`)가 푼다. 장면과 같은 GPU 텍스처를 쓰고, 저장하지 않은 편집과 다시 저장한 것도 함께 보인다(UiToolkit 41.16절 7항). 에셋 소스가 돌지 않으면 그 그림만 비어 있다.
+- 게임 코드가 `AddWidget`으로 붙이는 위젯은 자기 트리에 글꼴 서비스가 없으면 셸의 것을 받는다(`GameViewportUiSubsystem::SetTextShaper`).
+- 셸이 글리프를 올린 프레임에 게임 UI를 한 번 더 그리지 않도록 `UiWindowSetListener::OnTexturesUploaded`를 넘긴다(UiToolkit 53.10.8절 4항).
+- 맵을 옮기면 새 World의 월드 위젯을 게임 화면에 단다. 달지 못하면 다음 그리기에서 다시 단다.
 - 월드 위젯과 디버그 글자의 시점은 게임 view와 같은 카메라와 투영이다(53.4절). 카메라가 없으면 보이지 않는다.
 - 장면이 아직 없는 검은 화면에서도 게임 UI는 보인다.
 - World를 내리기 전에(`BeginShutdown`) 렌더러를 떼고 텍스처를 놓는다.
+
+### 53.5b 시작과 끝의 표시, 마우스 안내
+
+UE 5.8의 `SLevelViewport`(`OnGetViewportBorderBrush`, `ShowMouseCaptureLabel`, `BuildMouseCaptureWidget`)를 따른다.
+
+1. 테두리(`LevelViewportTransition`): Tryout이 시작되면 초록, 끝나서 편집 화면으로 돌아오면 파란 테두리가 레벨 viewport 둘레에 나타나 1.5초에 걸쳐 사라진다. 색과 곡선은 UE와 같다(`0.1, 1, 0.1`과 `0.1, 0.1, 1`, CubicOut).
+2. 안내 글(`TryoutMouseHint`): 게임이 마우스를 쥐지 않았으면 "Click for Mouse Control", 쥐었으면 "Shift+F1 for Mouse Cursor"처럼 `Mouse Control` 명령의 지금 단축키를 보인다.
+   - 시작하면 1.5초에 나타나고 5초에 걸쳐 사라진다. 게임이 마우스를 놓으면 사라지는 순서를 처음부터 다시 한다.
+   - 플레이어가 커서를 보이고 있으면(메뉴 화면 등) 숨는다. 누르지 않아도 마우스를 쓸 수 있기 때문이다.
+   - 포인터는 글을 지나 게임 화면으로 간다.
+3. 설정(Play 설정의 Game 분류):
+   - `Game Gets Mouse Control`(기본 꺼짐): 시작할 때 게임 화면에 키보드 초점을 준다. 마우스는 잡지 않는다. UE도 에디터 안에서는 누를 때만 잡는다.
+   - `Show Mouse Control Label`(기본 켜짐)과 `Mouse Control Label Position`(아홉 자리, 기본 왼쪽 위).
+4. 애니메이션 시간은 `ElementAnimation`(UiToolkit 20.3절)이 센다.
 
 ### 53.6 단계
 
@@ -106,7 +126,9 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 | ST10e1 | `OnSubsystemsReady`, 렌더 연결, 게임 카메라 공용 함수, `TryoutViewports`, `TryoutGameView`(보기만), 레벨 viewport 자리, 맵 이동 | EngineTests: hook 순서와 실패. EditorTests: 자리 고르기, 요소 끼움과 되돌림, World가 바뀌면 view를 옮김. self-test: Play 뒤 게임 화면을 갈무리 |
 | ST10e2 | 입력: `InputState`, 거르기, 초점, 마우스 잡기, 커서, `Mouse Control` 명령, 게임패드 | EditorTests: 누름·이동·놓음·키가 게임 입력이 됨, 초점 없으면 가지 않음, 마지막 단추까지 쥠, Shift+F1과 닫기가 커서를 돌려줌, 게임 코드의 잡기가 셸에 옮겨짐, 바쁜 세션에서 차례를 지킴 |
 | ST10e3 | 게임 UI: `GameViewportUiSubsystem`·`PlayerScreenUi`, 텍스처 합성, 배율, 글꼴, 디버그 글자, 게임용 번역 서비스 | UiWindowHost 시험: 배치 뒤 자리와 pass 차례. EditorTests: 화면 크기의 텍스처, 크기 바꿈, 접힌 화면, 렌더러 없음, 끝난 뒤 남는 텍스처 없음. self-test: 게임이 놓은 상자와 디버그 글자가 장면 위에 보임(`TryoutGameUi.png`) |
-| ST10e4 | 시작·끝 테두리, 마우스 안내 글(테두리와 함께 사라지므로 같이 한다), Tryout 툴바, Play 설정(`Game Gets Mouse Control`), 새 창에서 Play | 설정 화면, 창을 닫으면 세션이 끝남 |
+| ST10e4a | 시작·끝 테두리, 마우스 안내 글, Play 설정(`Game Gets Mouse Control`, 안내 글) | EditorTests: 테두리의 색과 사라짐, 안내 글의 글과 자리와 진하기, 초점만 주고 잡지 않음. self-test: 시작 화면과 안내 글을 갈무리(`TryoutStart.png`, `TryoutMouseHint.png`) |
+| ST10e4b | 새 에디터 창에서 Play, 마지막 Play 방식 기억, 창 크기와 자리 설정 | 창을 닫으면 세션이 끝남, 세션이 끝나면 창이 닫힘 |
+| ST10e4c | Tryout 동안의 viewport 툴바 | 보기 모드와 표시 항목이 게임 view에 닿음 |
 
 ### 53.7 한계
 
@@ -114,7 +136,8 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 - 카메라의 직교 투영, 중심이 어긋난 투영, 화면비 고정(위아래 검은 띠)은 화면에 반영하지 않는다. Sandbox도 같다. 두 화면이 같은 함수를 쓰므로 함께 넣는다.
 - Tryout이 도는 동안 다시 저장한 메시는 먼저 읽은 버전이 보인다. 세션의 에셋 관리자가 렌더 연결의 cache와 달라 메시를 에셋 id로 청하고, cache는 id마다 하나를 쥐기 때문이다. 세션을 다시 시작하면 새 버전이다.
 - Tryout 화면에서 편집 카메라로 빠져나오기(UE Eject, F8)는 후속이다.
-
+- 화면 공간 월드 위젯은 첫 플레이어의 시점에만 놓는다(`SetPlayerView(0)`). 분할 화면과 함께 넓힌다.
+- 한 프레임만 보이는 디버그 글자(지속 시간 0)는 게임 프레임 사이에 화면을 다시 그리면 그 그림에서 빠진다.
 - 월드 공간에 그려지는 위젯(`WorldWidgetComponent`의 World 공간)은 보이지 않는다. 장면 렌더러가 위젯 텍스처를 붙인 판을 받는 길이 없기 때문이다. Sandbox도 같다. 화면 공간 위젯은 보인다.
 
 ### 53.8 개정 이력
@@ -126,3 +149,5 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 | 3 | 2026-12-26 | ST10e2 구현 반영: `TryoutGameInput`, 누른 단추가 남은 동안 쥐기, 커서 숨기기와 가두기, 바쁜 세션의 미루기, 안내 글을 ST10e4로 옮김, 다시 저장한 메시의 한계 |
 | 4 | 2026-12-26 | ST10e2 리뷰 반영: 누름 앞의 수정키와 마우스 자리, 미룬 초점 청, 멈춤과 이어하기, 프레임마다 한 번 맞추기, 터치 취소 자리, 활성이 아닌 창 |
 | 5 | 2026-12-26 | ST10e3 구현 반영: 53.5a절(게임 UI 그림), 월드 공간 위젯의 한계 |
+| 6 | 2026-12-26 | ST10e3 리뷰 반영: 다시 저장한 에셋 따라가기, 붙는 위젯의 글꼴, 글리프를 올린 프레임, 월드 위젯 다시 달기, 한계 둘 |
+| 7 | 2026-12-26 | ST10e4a 구현 반영: 53.5b절, STD359–STD361, ST10e4를 셋으로 나눔 |
