@@ -1515,6 +1515,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ControllerComponent",
+      "id": "481ada8a40084729bf56364a59e1edd0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::CrowdAiController",
       "id": "225b8f9e24a040e4b2901e6a1a72b6d4",
       "aliases": [],
@@ -1550,6 +1557,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::GameFrameworkComponent",
+      "id": "009bc4fc78254462ab4fd7c2d798e439",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::GameInstance",
       "id": "bef053838e674c3382f79015d9d0d037",
       "aliases": [],
@@ -1559,6 +1573,13 @@
       "kind": "type",
       "name": "rocks::GameState",
       "id": "2f6dc8c1af634743b681726194b56d09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameStateComponent",
+      "id": "e41d1b56fb294a6da615cdb8e160eb84",
       "aliases": [],
       "retired": false
     },
@@ -1669,6 +1690,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PawnComponent",
+      "id": "5c2551c22d254436b151592d33cd9fa4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PawnMovementComponent",
       "id": "e7402d57fe7f47d3a75a1d5d10240158",
       "aliases": [],
@@ -1699,6 +1727,13 @@
       "kind": "type",
       "name": "rocks::PlayerState",
       "id": "ccb9bb44b464419e9ebf260c7119fc3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlayerStateComponent",
+      "id": "3910e5cf32f7445aa2a9fdfba09b74f3",
       "aliases": [],
       "retired": false
     },

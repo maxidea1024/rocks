@@ -22,8 +22,9 @@ float2 RadiaScreenUv(float4 clip) {
 
 // pixel은 view 사각형 안의 좌표, position은 카메라에 상대적인 world(cm), depth는 view 깊이다.
 RadiaReprojection ReprojectRadiaSurface(float2 pixel, float3 position, float depth) {
-    const float3 moved =
-        position + ((cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow));
+    precise const float3 cameraDelta =
+        (cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow);
+    const float3 moved = position + cameraDelta;
     const float4 clip = mul(float4(moved, 1.0), prevTranslatedWorldToClipNoJitter);
     const float2 stillUv = RadiaScreenUv(clip);
     RadiaReprojection result;

@@ -56,6 +56,20 @@ inline constexpr float RenderLightDefaultLightFunctionDisabledBrightness = 0.5f;
 inline constexpr int32 RenderNoAtmosphereSunLight = -1;
 inline constexpr uint32 RenderAtmosphereLightCount = 2;
 
+// 광원의 mobility다(UE EComponentMobility). 정적 조명과 그림자의 규칙이 쓴다(Renderer 30.6.6절).
+enum class RenderLightMobility : uint8 {
+    Movable,
+    // 직접광은 동적이고 간접광과 정적 그림자 mask를 굽는다.
+    Stationary,
+    // 직접광과 간접광을 모두 굽는다.
+    Static
+};
+
+// 구운 그림자 채널이 없음을 뜻하는 번호와 채널 수(UE FLightmapQualityLevel 그림자 texture 네
+// 채널)다.
+inline constexpr int32 RenderNoShadowMapChannel = -1;
+inline constexpr int32 RenderShadowMapChannelCount = 4;
+
 struct RenderLightDesc {
     RenderLightKind kind = RenderLightKind::Point;
     // world 위치(cm)다(directional은 쓰지 않는다).
@@ -200,6 +214,20 @@ struct RenderLightDesc {
     float bloomThreshold = 0.0f;
     float bloomMaxBrightness = 100.0f;
     Vec3d bloomTint{1.0, 1.0, 1.0};
+    // 직접광을 라이트맵에 모두 구웠다(Renderer 30.6.6절 RS7e1 — directional만. 구운 local 광원은
+    // 보내지 않는다). 표면·볼륨 조명과 그림자에서 빠지고, 대기·구름·안개의 태양과 광선 축으로는
+    // 남는다(UE ShouldRenderLightViewIndependent).
+    bool directLightingBaked = false;
+    // 정적 그림자의 규칙(Renderer 30.6.6절 RS7e2)이 보는 값이다. Movable이면 나머지는 보지 않는다.
+    // castStaticShadows는 UE CastShadows && CastStaticShadows다.
+    RenderLightMobility mobility = RenderLightMobility::Movable;
+    bool castStaticShadows = false;
+    // 쓰는 구운 결과에 이 광원의 유효한 항목이 있다(UE IsPrecomputedLightingValid).
+    bool precomputedValid = false;
+    // 구운 그림자 mask의 채널(0–3)이다. 겹치는 광원이 넷을 넘어 받지 못했거나 굽지 않았으면 −1이다.
+    int32 shadowMapChannel = RenderNoShadowMapChannel;
+    // 게임 장면이다. 굽지 않은 광원의 미리 보기 그림자를 게임에서 끄는 설정이 본다.
+    bool inGameScene = false;
 };
 
 struct RenderLightAdd {
@@ -369,6 +397,17 @@ struct RenderVolumetricCloudDesc {
     bool visibleInRealTimeSkyCaptures = true;
 };
 
+// sky light의 확산을 표면에 어떻게 더하는가다(Docs/Design/Renderer 30.6.9절 RS7e1). 반사는 어느
+// 값에서나 그대로 더한다.
+enum class RenderSkyLightDiffuse : uint8 {
+    // 모든 화소에 더한다(Movable이거나 굽지 않았다).
+    Dynamic,
+    // 어디에도 더하지 않는다(구운 Static — 라이트맵과 볼륨 라이트맵에 들어 있다).
+    Baked,
+    // 라이트맵을 쓰는 화소에만 더하지 않는다(저품질 라이트맵의 Stationary).
+    BakedInLightmap
+};
+
 // sky light 광원 출처다(UE ESkyLightSourceType).
 enum class RenderSkyLightSource : uint8 {
     // 먼 장면(RS7a는 하늘·안개·아래 반구 — 장면 메시 몫은 RS7b)을 capture한다.
@@ -407,6 +446,10 @@ struct RenderSkyLightDesc {
     // 자른다)다.
     uint32 cubemapResolution = DefaultSkyLightCubemapResolution;
     RenderSkyLightSource source = RenderSkyLightSource::CapturedScene;
+    RenderSkyLightDiffuse diffuse = RenderSkyLightDiffuse::Dynamic;
+    // 장면을 찍는 sky light를 다시 찍게 하는 번호다. 구운 조명이 바뀌면 게임 lane이
+    // 올린다(30.6.10절 RS7e1). 실시간 capture와 지정 cube는 보지 않는다.
+    uint32 captureRevision = 0;
     // 이보다 먼 장면은 하늘로 본다(cm, ≥ 0 — UE SkyDistanceThreshold). 반사 capture가 이 거리
     // 근처에서 알파를 0으로 줄여 sky light가 채우게 한다(30.3절 RS7b).
     double skyDistanceThreshold = DefaultSkyLightDistanceThreshold;

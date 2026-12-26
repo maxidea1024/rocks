@@ -34,10 +34,7 @@ uint32 HashGuid(const Guid& id) noexcept {
 } // namespace
 
 void InstancedStaticMeshComponent::SetInstancingRandomSeed(int32 seed) noexcept {
-    if (instancingRandomSeed_ != seed) {
-        instancingRandomSeed_ = seed;
-        renderChanges_.NoteRandomSeed();
-    }
+    ChangeField(&InstancedStaticMeshComponent::AssignInstancingRandomSeed, seed);
 }
 
 void InstancedStaticMeshComponent::OnRandomSeedAssigned() noexcept {
@@ -45,10 +42,7 @@ void InstancedStaticMeshComponent::OnRandomSeedAssigned() noexcept {
 }
 
 void InstancedStaticMeshComponent::SetInstanceMinDrawDistance(int32 distance) noexcept {
-    if (instanceMinDrawDistance_ != distance) {
-        instanceMinDrawDistance_ = distance;
-        renderChanges_.NoteValues();
-    }
+    ChangeField(&InstancedStaticMeshComponent::AssignInstanceMinDrawDistance, distance);
 }
 
 void InstancedStaticMeshComponent::OnDrawDistanceAssigned() noexcept {

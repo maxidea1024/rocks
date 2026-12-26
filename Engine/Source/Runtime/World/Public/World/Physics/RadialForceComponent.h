@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Collision/CollisionTypes.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -51,7 +52,7 @@ public:
     }
 
     void SetFalloff(RadialFalloff falloff) noexcept {
-        falloff_ = falloff;
+        ChangeField(&RadialForceComponent::AssignFalloff, falloff);
     }
 
     float ImpulseStrength() const noexcept {
@@ -66,7 +67,7 @@ public:
     }
 
     void SetImpulseVelocityChange(bool velocityChange) noexcept {
-        impulseVelocityChange_ = velocityChange;
+        ChangeField(&RadialForceComponent::AssignImpulseVelocityChange, velocityChange);
     }
 
     bool IgnoresOwningActor() const noexcept {
@@ -74,7 +75,7 @@ public:
     }
 
     void SetIgnoreOwningActor(bool ignore) noexcept {
-        ignoreOwningActor_ = ignore;
+        ChangeField(&RadialForceComponent::AssignIgnoreOwningActor, ignore);
     }
 
     float ForceStrength() const noexcept {
@@ -100,6 +101,10 @@ public:
 protected:
     void OnTick(const TickContext& context) noexcept override;
 
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
     enum class Push : uint8 {
         Force,
@@ -108,27 +113,35 @@ private:
 
     void Apply(Push push) noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "radius", Edit, Category = "RadialForceComponent", Min = 0,
-                   Units = "Centimeters", Help = "Radius of the affected sphere.")
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "radius", Edit, Category = "RadialForceComponent",
+                   Min = 0, Units = "Centimeters", Help = "Radius of the affected sphere.")
     float radius_ = DefaultRadius;
-    ROCKS_PROPERTY(ReadOnly, Name = "falloff", Edit, Category = "RadialForceComponent",
+    ROCKS_SETTER(AssignRadius, radius_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "falloff", Edit, Category = "RadialForceComponent",
                    Help = "How the strength falls off with distance.")
     RadialFalloff falloff_ = RadialFalloff::Constant;
-    ROCKS_PROPERTY(ReadOnly, Name = "impulseStrength", Edit, Category = "Impulse",
+    ROCKS_SETTER(AssignFalloff, falloff_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "impulseStrength", Edit, Category = "Impulse",
                    Help = "Impulse applied by FireImpulse.")
     float impulseStrength_ = DefaultImpulseStrength;
-    ROCKS_PROPERTY(ReadOnly, Name = "impulseVelocityChange", Edit, Category = "Impulse",
+    ROCKS_SETTER(AssignImpulseStrength, impulseStrength_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "impulseVelocityChange", Edit, Category = "Impulse",
                    Help = "Treat the impulse strength as a velocity change.")
     bool impulseVelocityChange_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "ignoreOwningActor", Edit, Category = "Impulse",
+    ROCKS_SETTER(AssignImpulseVelocityChange, impulseVelocityChange_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "ignoreOwningActor", Edit, Category = "Impulse",
                    Help = "Do not affect components of the owning actor.")
     bool ignoreOwningActor_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "forceStrength", Edit, Category = "Force",
+    ROCKS_SETTER(AssignIgnoreOwningActor, ignoreOwningActor_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "forceStrength", Edit, Category = "Force",
                    Help = "Force applied every tick while enabled.")
     float forceStrength_ = DefaultForceStrength;
-    ROCKS_PROPERTY(ReadOnly, Name = "objectTypesToAffect", Edit, Category = "RadialForceComponent",
+    ROCKS_SETTER(AssignForceStrength, forceStrength_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "objectTypesToAffect", Edit,
+                   Category = "RadialForceComponent",
                    Help = "Object types affected by the force and the impulse.")
     Array<CollisionChannel> objectTypesToAffect_;
+    ROCKS_SETTER(AssignObjectTypesToAffect, objectTypesToAffect_)
 };
 
 } // namespace rocks

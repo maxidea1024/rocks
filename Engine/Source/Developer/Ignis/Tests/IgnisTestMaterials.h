@@ -12,6 +12,7 @@
 #include <MaterialSchema/Nodes/Constants/Constant3Properties.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.generated.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceFromShadingModelProperties.h>
+#include <MaterialSchema/VertexInputUsage.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/GraphDocument.h>
 #include <Object/ObjectRegistry.h>
@@ -171,6 +172,18 @@ Result<void> MakeTestMaterial(EditorPackageSet& set, AssetId id, StringView path
     auto material = borrowed.Value().Get();
     if (!material) {
         return Result<void>::Failure(material.Error());
+    }
+
+    // 새 머티리얼의 기본 사용 대상이다(MaterialSystem 8.4절 — UE bUsedWithStaticMesh 기본값).
+    // 레벨의 컴포넌트에만 쓰인 머티리얼은 쿠커가 사용 대상을 유도하지 못한다.
+    auto staticMesh = registry.Names()->TryIntern(material::StaticMeshVertexInputName);
+    if (!staticMesh) {
+        return Result<void>::Failure(staticMesh.Error());
+    }
+
+    if (auto added = material::AddVertexInput(material.Value()->usage, staticMesh.Value());
+        !added) {
+        return added;
     }
 
     TestMaterialGraph graph{registry, access, material.Value()->graph};

@@ -113,8 +113,10 @@ float2 SuperResolutionEncodeOffset(float2 offset) {
     return (round(clamp(offset, -0.5, 0.5) * 254.0) + 128.0) / 255.0;
 }
 
+// 빼기를 먼저 한다(precise). 컴파일러가 나누기를 나눠 넣으면 0이 6e-8이 되어 멈춘 화면이 흐른다(FXC).
 float2 SuperResolutionDecodeOffset(float2 encoded) {
-    return (round(encoded * 255.0) - 128.0) / 254.0;
+    precise const float2 steps = round(encoded * 255.0) - 128.0;
+    return steps / 254.0;
 }
 
 // ---- 색 공간 ----

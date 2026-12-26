@@ -93,6 +93,10 @@ struct RadiaSceneLight {
 rocks::Vec3d DirectIrradiance(const RadiaSurfaceHit& hit, const RadiaSceneLight& light) noexcept;
 rocks::Vec3d IndirectIrradiance(const RadiaSurfaceHit& hit, rocks::uint32 seed,
                                 const RadiaSceneLight& light) noexcept;
+// 위와 같은 빛을 SH 두 단계로 줄여 구한 조도다. radiosity의 probe가 이렇게 저장한다(37.5k절 4).
+// 스치는 빛은 실제보다 밝고 정면의 빛은 어둡다.
+rocks::Vec3d TwoBandIndirectIrradiance(const RadiaSurfaceHit& hit, rocks::uint32 seed,
+                                       const RadiaSceneLight& light) noexcept;
 
 // 표면이 없는 자리에 사방에서 오는 빛이다. 해의 직접광은 없다.
 struct RadiaSphereLight {
@@ -111,6 +115,12 @@ rocks::Vec3d ReflectedRadiance(const RadiaSurfaceHit& hit, const rocks::Vec3d& t
                                double roughness, rocks::uint32 seed,
                                const RadiaSceneLight& light) noexcept;
 
+// 화면 probe의 거친 반사가 내는 값이다(37.5o절 4.2). 표본 네 개를 밝기로 눌러 섞은 뒤 되돌리므로,
+// 밝고 어두운 곳이 함께 보이는 lobe는 ReflectedRadiance보다 어둡다. 방향은 probe의 칸만큼 퍼진다.
+rocks::Vec3d CompressedReflectedRadiance(const RadiaSurfaceHit& hit, const rocks::Vec3d& toCamera,
+                                         double roughness, rocks::uint32 seed,
+                                         const RadiaSceneLight& light) noexcept;
+
 // 화소의 가운데를 지나는 카메라 광선이다. 화소 사이의 자리도 된다.
 class RadiaCameraRays {
 public:
@@ -128,6 +138,7 @@ private:
 rocks::Vec3d PixelColor(const rocks::Array<rocks::uint8>& image, rocks::usize index) noexcept;
 double PixelAlpha(const rocks::Array<rocks::uint8>& image, rocks::usize index) noexcept;
 
+double LuminanceOf(const rocks::Vec3d& color) noexcept;
 double LargestError(const rocks::Vec3d& left, const rocks::Vec3d& right) noexcept;
 // 성분마다의 상대 오차의 가장 큰 값이다. 0에 가까우면 floor에 견준다.
 double LargestRelativeError(const rocks::Vec3d& value, const rocks::Vec3d& expected,

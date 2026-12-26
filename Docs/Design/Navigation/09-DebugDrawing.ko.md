@@ -96,6 +96,13 @@ public:
 - 거리 규칙은 게임과 편집 World가 같다. 링크는 시작점의 tile이 쥐고 끝점은 이웃 tile까지 가므로, 선 거리보다 tile 둘만큼 먼 tile의 링크도 꺼내 도막마다 거리를 본다.
 - 스트리밍 셀의 붙지 않은 tile은 그릴 것이 없다. `draw_tile_bounds`가 켜지면 거리 안의 미상주 좌표(5.7절)를 회색 네 변으로 그린다. 높이는 navmesh 경계의 가운데다.
 
+게임플레이 디버거의 `Navmesh` 항목([게임플레이 디버거](../GameplayDebugger/04-SystemCategories.ko.md) 4.5절)도 같은 길로 꺼내고 같은 색을 쓴다(`NavDebugColors.h`). `navigation.draw`와 따로 켜고, 다음 CVar를 읽는다.
+
+| CVar | 기본 | 뜻 |
+|---|---|---|
+| `navigation.debugger_tiles` | 3 | 대상의 둘레에서 한 변에 보일 tile의 수. 1부터 9까지고 짝수는 하나 올린다 |
+| `navigation.debugger_forbidden` | false | 기본 filter가 지나지 못하는 다각형과 링크를 검게 |
+
 ## 9.6 나머지 자료(NV8b)
 
 | CVar | 기본 | 뜻 | UE |

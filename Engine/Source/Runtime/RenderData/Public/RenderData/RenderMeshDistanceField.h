@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
 #include <RenderData/RenderStreamSource.h>
@@ -24,7 +25,7 @@ inline constexpr uint32 RenderMeshDistanceFieldUniqueBrickSize = 7;
 inline constexpr uint32 RenderMeshDistanceFieldBrickBytes = 512;
 // 축마다의 칸 수 상한과, 표면에서 먼 칸의 값이다.
 inline constexpr uint32 RenderMeshDistanceFieldMaxBricks = 1023;
-inline constexpr uint32 RenderMeshDistanceFieldEmptyBrick = ~0u;
+inline constexpr uint32 RenderMeshDistanceFieldEmptyBrick = NumericLimits<uint32>::Max();
 
 // mip 하나다. byte는 칸 값 표(uint32, x가 가장 빠르다)와 그 뒤의 brick이다.
 struct RenderMeshDistanceFieldMip {

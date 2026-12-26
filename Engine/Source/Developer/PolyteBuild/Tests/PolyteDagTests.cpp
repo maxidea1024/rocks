@@ -1,3 +1,4 @@
+#include <Platform/PlatformMath.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -463,7 +464,7 @@ TEST(PolyteDag_HandlesSmallAndBadInput) {
     REQUIRE(BuildPolyteDag(card.Input(), dag));
     TestMesh bad(allocator);
     MakeCards(bad, 1);
-    bad.positions[3].y = __builtin_nanf("");
+    bad.positions[3].y = platform::PlatformMath::QuietNaN<float>();
     auto failed = BuildPolyteDag(bad.Input(), dag);
     CHECK(!failed && failed.Error() == ErrorCode::InvalidArgument);
     PolyteDagInput input = card.Input();

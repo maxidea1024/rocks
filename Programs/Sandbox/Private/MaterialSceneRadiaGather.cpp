@@ -33,8 +33,10 @@ using radia_test::TraceObjects;
 // 거리장 mip과 카드 캡처, radiosity와 화면의 누적이 끝나고도 남는 수다.
 constexpr uint32 GatherWarmupFrames = 40;
 constexpr uint32 GatherSettleFrames = 24;
-// radiosity가 해의 빛을 다 잊고 world probe를 모두 다시 추적하는 데 걸리는 수보다 넉넉하다.
-constexpr uint32 GatherDarkFrames = 130;
+// 빛이 바뀐 뒤 radiosity가 새 빛에 닿고 world probe를 모두 다시 추적하는 데 걸리는 수보다 넉넉하다.
+constexpr uint32 GatherRelightFrames = 130;
+// 장면 색을 평균하는 경우에 더하는 프레임 수다. 이력이 여러 번 바뀔 만큼이다.
+constexpr uint32 GatherAveragedFrames = 48;
 
 // 견줄 프레임과, 그 앞에 같은 설정으로 기다리는 수다.
 struct GatherPhase {
@@ -43,9 +45,9 @@ struct GatherPhase {
 };
 
 constexpr GatherPhase GatherPhases[] = {
-    {GatherWarmupFrames, {RadiaGatherCheck::Bounce, true, false, false, true}},
+    {GatherRelightFrames, {RadiaGatherCheck::Bounce, true, false, false, true}},
     {GatherSettleFrames, {RadiaGatherCheck::NoScreenTraces, false, false, false, true}},
-    {GatherSettleFrames, {RadiaGatherCheck::NoWorldProbes, true, false, false, true, false}},
+    {GatherSettleFrames, {RadiaGatherCheck::NoWorldProbes, false, false, false, true, false}},
     {GatherSettleFrames, {RadiaGatherCheck::Occlusion, true, false, false, true, true, true}},
     {GatherSettleFrames, {RadiaGatherCheck::Reflection, true, false, false, true, true, false, 1}},
     {GatherSettleFrames,
@@ -54,13 +56,13 @@ constexpr GatherPhase GatherPhases[] = {
     {GatherSettleFrames,
      {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
       RadiaTranslucencyCase::BoxOff}},
-    {GatherWarmupFrames,
+    {GatherWarmupFrames + GatherAveragedFrames,
      {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
       RadiaTranslucencyCase::BoxOn}},
-    {GatherSettleFrames,
+    {GatherSettleFrames + GatherAveragedFrames,
      {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
       RadiaTranslucencyCase::BoxReflection}},
-    {GatherSettleFrames,
+    {GatherSettleFrames + GatherAveragedFrames,
      {RadiaGatherCheck::Translucency, false, false, false, true, true, false, 0, false,
       RadiaTranslucencyCase::BoxFrontLayer}},
     {GatherSettleFrames,
@@ -87,15 +89,15 @@ constexpr GatherPhase GatherPhases[] = {
     // 옮기기 앞의 누적과 world probe를 다시 채운다.
     {GatherWarmupFrames, {RadiaGatherCheck::None, true, false, false, true, true, false, 1}},
     {0, {RadiaGatherCheck::Moved, true, true, false, true, true, false, 1}},
-    {GatherWarmupFrames, {RadiaGatherCheck::Sky, true, true, true, true}},
+    {GatherRelightFrames, {RadiaGatherCheck::Sky, true, true, true, true}},
     // 하늘만 남은 방이다. 볼륨이 가려진 하늘을 안다.
-    {GatherDarkFrames,
+    {GatherRelightFrames,
      {RadiaGatherCheck::Translucency, false, true, true, false, true, false, 0, false,
       RadiaTranslucencyCase::BoxOff}},
     {GatherWarmupFrames,
      {RadiaGatherCheck::Translucency, false, true, true, false, true, false, 0, false,
       RadiaTranslucencyCase::BoxOn}},
-    {GatherDarkFrames, {RadiaGatherCheck::Dark, true, true, false, false}}};
+    {GatherRelightFrames, {RadiaGatherCheck::Dark, true, true, false, false}}};
 
 constexpr uint32 GatherPixelStep = 6;
 // 화면 probe의 보간과 카드의 해상도, 거리장의 둥근 모서리 때문에 화소마다는 다를 수 있다.
@@ -103,6 +105,9 @@ constexpr uint32 GatherPixelStep = 6;
 constexpr double GatherAverageTolerance = 0.25;
 constexpr double GatherPixelTolerance = 0.7;
 constexpr uint32 GatherWrongShare = 10;
+// world probe는 구에 비춰 방향을 고치므로(UE와 같다), 그늘진 바닥의 누운 광선이 probe의 지평선
+// 아래에 있는 밝은 바닥을 읽는다. 그늘진 바닥의 화소만 밝아지고 평균은 그대로다.
+constexpr uint32 GatherWorldProbeWrongShare = 4;
 // 화면 추적과 world probe는 결과를 조금만 바꾼다.
 constexpr double GatherSameTolerance = 0.2;
 // 장면 색은 half 세 번과 곱셈의 오차 안에서 같다.
@@ -179,8 +184,8 @@ void CheckAgainstPaths(const RadiaGatherSceneStep& step, const render::ViewDesc&
     const uint32 width = static_cast<uint32>(RadiaGatherSceneSize.x);
     const uint32 height = static_cast<uint32>(RadiaGatherSceneSize.y);
     RadiaFaceSum faces[RadiaSceneObjects];
+    RadiaFaceSum distant;
     uint32 count = 0;
-    uint32 wrong = 0;
     for (uint32 row = GatherPixelStep / 2; row < height; row += GatherPixelStep) {
         for (uint32 column = GatherPixelStep / 2; column < width; column += GatherPixelStep) {
             const Vec3d direction = rays.DirectionOf(column, row);
@@ -194,12 +199,16 @@ void CheckAgainstPaths(const RadiaGatherSceneStep& step, const render::ViewDesc&
             const Vec3d value = GatherIrradiance(gather, index);
             faces[hit.object].Add(value, expected);
             ++count;
-            wrong += LargestRelativeError(value, expected, 0.1) > GatherPixelTolerance ? 1 : 0;
+            if (LargestRelativeError(value, expected, 0.1) > GatherPixelTolerance) {
+                distant.Add(value, expected);
+            }
         }
     }
 
-    printf("        %u pixels, %u far from the path tracer\n", count, wrong);
-    check(count > 0 && wrong * GatherWrongShare <= count,
+    printf("        %u pixels, %u far from the path tracer (red %.3f, path tracer %.3f)\n", count,
+           distant.count, distant.AverageValue().x, distant.AverageExpected().x);
+    const uint32 share = step.worldProbes ? GatherWorldProbeWrongShare : GatherWrongShare;
+    check(count > 0 && distant.count * share <= count,
           "scene RG the indirect light is close to the path tracer at most pixels");
     for (uint32 object = 0; object < RadiaSceneObjects; ++object) {
         const RadiaFaceSum& face = faces[object];
@@ -368,6 +377,11 @@ RadiaGatherSceneStep RadiaGatherSceneStepOf(uint32 frame) noexcept {
         if (frame <= phase.wait) {
             RadiaGatherSceneStep step = phase.step;
             step.check = frame == phase.wait ? step.check : RadiaGatherCheck::None;
+            if (RadiaTranslucencyAverages(step.translucency) &&
+                frame + GatherAveragedFrames > phase.wait) {
+                step.averaged = frame + GatherAveragedFrames - phase.wait;
+            }
+
             return step;
         }
 
@@ -390,6 +404,9 @@ render::ViewDesc MakeRadiaGatherSceneView(const RadiaGatherSceneStep& step,
     if (step.reflection > 0) {
         view.post.reflectionMethod = render::ReflectionMethod::Radia;
         view.post.radia.reflectionMaxRoughness = 1.0f;
+        // 화면에서 맞은 빛은 표면의 거친 반사를 담지 않아 경로 추적보다 어둡다. 한 경우는 끄고
+        // 견준다.
+        view.post.radia.reflectionScreenTraces = step.reflection != 1 || step.mirrorFloor;
     }
 
     if (step.translucency == RadiaTranslucencyCase::BoxFrontLayer) {
@@ -424,7 +441,6 @@ render::RendererSystemSettings RadiaGatherSceneSettings(const RadiaGatherSceneSt
     settings.radia.worldProbe.clipmaps = 2;
     settings.radia.worldProbe.clipmapExtent = 500.0f;
     settings.radia.worldProbe.gridResolution = 40;
-    settings.radia.worldProbe.probeResolution = 16;
     settings.radia.occlusion.enabled = step.occlusion;
     settings.radia.reflection.downsample = math::Max(step.reflection, 1u);
     SetRadiaTranslucencySettings(step.translucency, settings.radia.translucency);
@@ -433,7 +449,28 @@ render::RendererSystemSettings RadiaGatherSceneSettings(const RadiaGatherSceneSt
 }
 
 bool RadiaGatherSceneReflects(const RadiaGatherSceneStep& step, render::RenderPath path) noexcept {
-    return step.reflection > 0 && path == render::RenderPath::Deferred;
+    // 앞층만 추적하는 view도 불투명한 표면의 층을 만든다. 거칠기의 상한이 0이라 비어 있다.
+    const bool layered =
+        step.reflection > 0 || step.translucency == RadiaTranslucencyCase::BoxFrontLayer;
+    return layered && path == render::RenderPath::Deferred;
+}
+
+bool AddRadiaGatherSceneAverage(const RadiaGatherSceneStep& step, const Array<uint8>& color,
+                                RadiaGatherSceneState& state) noexcept {
+    Array<Vec3d>& average = step.translucency == RadiaTranslucencyCase::BoxOn ? state.boxAverage
+                            : step.translucency == RadiaTranslucencyCase::BoxReflection
+                                ? state.probeAverage
+                                : state.frontLayerAverage;
+    if (color.Size() != PixelCount() * 8 || !average.TryResize(PixelCount())) {
+        return false;
+    }
+
+    for (usize index = 0; index < PixelCount(); ++index) {
+        const Vec3d share = PixelColor(color, index) * (1.0 / GatherAveragedFrames);
+        average[index] = step.averaged == 1 ? share : average[index] + share;
+    }
+
+    return true;
 }
 
 void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath path,
@@ -472,14 +509,14 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
     if (step.check == RadiaGatherCheck::Translucency) {
         CheckRadiaTranslucency(step.translucency, view,
                                RadiaTranslucencyImages{images.color, state.translucent,
-                                                       state.probeReflection, images.volume,
+                                                       state.boxAverage, state.probeAverage,
+                                                       state.frontLayerAverage, images.volume,
                                                        images.volumeLayout},
                                LightOf(step), check);
         // 이종 볼륨의 세 경우는 모두 SmokeOff와, 상자의 두 반사는 모두 BoxOn과 견준다.
-        const bool probes = step.translucency == RadiaTranslucencyCase::BoxReflection;
-        if (!RadiaTranslucencyLightsSmoke(step.translucency)) {
-            check(CopyImage(images.color, probes ? state.probeReflection : state.translucent),
-                  "scene RG keeps the image before");
+        if (!RadiaTranslucencyLightsSmoke(step.translucency) &&
+            step.translucency != RadiaTranslucencyCase::BoxReflection) {
+            check(CopyImage(images.color, state.translucent), "scene RG keeps the image before");
         }
 
         return;
@@ -514,7 +551,7 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
     check(counts.full * 100 >= counts.surface * 95, "scene RG a still view fills its history");
     CheckAgainstPaths(step, view, gather, check);
     if (path == render::RenderPath::Deferred &&
-        (step.check == RadiaGatherCheck::Bounce || step.check == RadiaGatherCheck::Sky)) {
+        (step.check == RadiaGatherCheck::NoWorldProbes || step.check == RadiaGatherCheck::Sky)) {
         CheckRadiaRoughReflection(view, gather, LightOf(step), check);
     }
 
@@ -523,6 +560,7 @@ void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, render::RenderPath 
         check(CopyImage(gather, state.bounce), "scene RG keeps the first image");
     } else if (step.check == RadiaGatherCheck::NoScreenTraces) {
         CheckSameBrightness(state.bounce, gather, "screen traces", check);
+        check(CopyImage(gather, state.bounce), "scene RG keeps the image without screen traces");
     } else if (step.check == RadiaGatherCheck::NoWorldProbes) {
         CheckSameBrightness(state.bounce, gather, "world probes", check);
     }

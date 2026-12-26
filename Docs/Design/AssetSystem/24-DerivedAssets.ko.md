@@ -49,6 +49,7 @@
 
 - `Referencers`에 넣지 않는 까닭: 쿠커는 Build 역방향과 머티리얼 사용 대상에만 쓴다. 앞은 원본을 고치면 파생 에셋의 키가 Hard로 바뀌므로 필요 없고, 뒤는 static 변형을 어차피 건너뛴다. 에디터의 지우기·참조 보기에 파일 없는 항목이 나오면 안 된다.
 - 색인을 다시 읽어도 가상 항목은 남는다. 다음 `ResolveDerivedAssets`가 새로 맞춘다. 내용이 같으면 아무것도 바꾸지 않는다. 바뀌면 `DerivedRevision()`이 오르고 `Revision()`은 그대로다(게시 준비가 그 값을 비교한다). 이때 `FindById`가 준 가상 항목의 포인터는 `Revision()`이 그대로여도 무효가 된다. 포인터를 쥐는 쪽은 두 revision을 함께 본다.
+- **마운트.** 가상 항목은 원본과 같은 마운트에 속한다(원본이 색인에 없으면 `/Game`). 그래서 참조 방향(4.8절 5)과 쿠킹 대상에서 꺼진 플러그인(4.8절 8)의 규칙이 원본과 같다: 게임 기능 플러그인의 레벨은 그 플러그인의 머티리얼로 조합을 선언할 수 있고, 볼 수 없는 마운트의 원본으로 선언하면 선언한 항목의 오류 CrossMountReference다.
 - **문제.** 선언한 항목이 쿠킹 대상일 때만 그 항목의 오류 진단이 된다. 쓰지 않는 레벨의 낡은 태그가 다른 쿠킹을 막지 않는다.
 
 | 문제 | 진단 |
@@ -115,6 +116,7 @@ UE는 조합 instance를 레벨 패키지의 하위 객체로 저장한다. Rock
 ### 24.11 개정 기록
 
 - 개정 9(2026-12-26): 원본을 의존으로 내지 않는 생성기의 원본 진단(24.5절 "부모"). 지형 TN15f2 리뷰 반영이다.
+- 개정 8(2026-12-26): 플러그인 마운트(4.8절)를 병합하며 가상 항목의 마운트를 원본에 맞춤.
 - 개정 7(2026-12-26): 개정 6 가운데 프로필 거르기와 참조만 하는 열기를 구현했다(지형 TN15f2b). 거르기는 `CookDerivedEdges`(AssetCooker) 하나이고, `CookKeyRequest::profile`과 `CookContext::processors`를 더했다. 구현하며 바뀐 것: 빈 패키지는 거부하지 않고 쿠커가 채운다. 시험: `EditorPackageDerived_ReferenceOpensShell`·`_ReferenceErrors`·`_OpensUndeclaredSource`·`_AllocationFailures`의 채우기 부분, `CookDerived_ProfileFiltersGenerators`·`_SourceDeclaresItself`, `LevelDerivedCook_FiltersByProfile`, `_SplitsByBody`의 참조 부분. 문법 검사만 했고 빌드와 실행은 다음 묶음이다.
 - 개정 6(2026-12-26): 레벨에서 만드는 파생 에셋(지형 16장 TN15f)에 맞춤. 원본을 의존으로 내지 않는 생성기, 프로필마다 거르는 선언, 참조만 하는 열기. 구현은 TN15f2다.
 - 개정 5(2026-12-23): TN5d3 리뷰 반영. 레시피 하나만 넣고 빼는 길(`AddDerivedAsset`, `AssetIndex::InsertDerivedAsset`·`RemoveUnsavedDerivedAsset`)을 두어 `Acquire`마다 모두 다시 풀던 것을 없앴다. 쓰임이 없어진 `CheckDerivedAsset`은 지웠다. 준비 중인 레시피의 원본도 남긴다. `AssetType`·`PrimaryInfo`도 색인을 맞춘다. 별칭으로 고른 파생 에셋의 임포트 상태도 거부한다. 시험: `AssetIndexDerived_AddsAndRemovesOne`, `EditorAssetSourceDerived_AcquiresWithoutResolvingAll`·`_SavedDeclarationOutlivesUse`·`_KeepsSourceOfPendingRecipe`·`_ChangesWhileJobRuns`·`_IndexAllocationFailure`. 문법 검사만 했고 빌드와 실행은 다음 묶음이다.

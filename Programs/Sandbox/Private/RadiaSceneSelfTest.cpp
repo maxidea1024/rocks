@@ -1,5 +1,6 @@
 #include "RadiaSceneSelfTest.h"
 
+#include "CookedBenchShaders.h"
 #include "DistanceFieldTestMesh.h"
 #include "SandboxShaders.h"
 #include "SelfTestMaterial.h"
@@ -123,7 +124,7 @@ struct RadiaSceneRun {
 //
 // 사용 예:
 //   RadiaSceneBench bench(device, allocator, set, "D3D12");
-//   if (bench.Open()) {
+//   if (bench.Open(shaders::Host())) {
 //       bench.runs[0].changes.adds = adds;
 //       bench.Step("adds");
 //   }
@@ -154,11 +155,12 @@ public:
         run.view.outputSize = run.view.renderSize;
     }
 
-    bool Open() noexcept {
+    // project가 없으면 base pass가 돌지 않아 장면 색이 없다.
+    bool Open(const render::EngineShaderHost& host, render::ShaderSet* project = nullptr) noexcept {
         Check(material_.ready, "the self-test material is built");
         renderer_.SetMaterialContext(&material_.context);
-        Check(gpu_.Open(set_, nullptr, shaders::Host().SharedConstantSlots()).IsOk(),
-              "the renderer opens with the engine shader set");
+        Check(gpu_.Open(set_, project, host.SharedConstantSlots()).IsOk(),
+              "the renderer opens with its shader sets");
         renderer_.SetDistanceFieldCaps(gpu_.DistanceFieldCapsFor(device_));
         ok_ = failures_ == 0;
         return ok_;
@@ -563,7 +565,8 @@ bool HasPagedCard(const render::RadiaScene& scene) noexcept {
 }
 
 // 화면 가운데에서 정육면체의 +X 카드를 마주 보고 그 카드만 그린다.
-void RunPlacementVisualization(RadiaSceneBench& bench, Allocator& allocator) noexcept {
+void RunPlacementVisualization(RadiaSceneBench& bench, Span<const UniquePtr<FieldMesh>> meshes,
+                               Allocator& allocator) noexcept {
     constexpr int32 Side = 256;
     constexpr double Distance = 200.0;
     constexpr uint32 Visualized = 9;
@@ -577,7 +580,15 @@ void RunPlacementVisualization(RadiaSceneBench& bench, Allocator& allocator) noe
     render::RenderInstanceAdd add =
         FieldInstance(Visualized, RadiaCardMesh, Mat4d::Translation(center));
     add.desc.minDrawDistance = 100000.0;
+    const RadiaTestCards cards;
+    render::RenderMeshAdd meshAdd;
+    meshAdd.id = FieldMeshId(RadiaCardMesh);
+    meshAdd.desc = meshes[RadiaCardMesh]->desc;
+    meshAdd.desc.cards = &cards.desc;
+    const render::RenderMaterialAdd materialAdd = bench.MaterialAdd();
     RadiaSceneRun& run = bench.runs[0];
+    run.changes.materialAdds = Span<const render::RenderMaterialAdd>(&materialAdd, 1);
+    run.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
     run.changes.adds = Span<const render::RenderInstanceAdd>(&add, 1);
     RadiaSceneBench::SetViewSize(run, Side);
     run.view.cameraLocation = center + Vec3d(Distance, 0.0, 0.0);
@@ -640,8 +651,7 @@ void RunPlacementVisualization(RadiaSceneBench& bench, Allocator& allocator) noe
 }
 
 // 카메라는 +X를 보고 물체는 모두 그 뒤에 있다(그리지 않는 메시다).
-void RunRadiaSteps(RadiaSceneBench& bench, Span<const UniquePtr<FieldMesh>> meshes,
-                   Allocator& allocator) noexcept {
+void RunRadiaSteps(RadiaSceneBench& bench, Span<const UniquePtr<FieldMesh>> meshes) noexcept {
     const Quatd turn = Quatd::FromUnitAxisAngle(Vec3d(0.6, 0.0, 0.8), 0.7);
     const Quatd other = Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.8, -0.6), 2.1);
     const Vec3d remote(12345678.25, -8765432.5, 4321.75);
@@ -729,8 +739,31 @@ void RunRadiaSteps(RadiaSceneBench& bench, Span<const UniquePtr<FieldMesh>> mesh
         return;
     }
 
-    RunPlacementVisualization(bench, allocator);
     bench.Disable();
+}
+
+uint32 RunPlacementChecks(const char* name, graphics::Device& device, Allocator& allocator,
+                          Span<const UniquePtr<FieldMesh>> meshes) noexcept {
+    CookedBenchShaders cooked(allocator, device);
+    char label[64];
+    snprintf(label, sizeof(label), "%s Radia scene", name);
+    const CookedBenchShaders::State state = cooked.Open(label);
+    if (state != CookedBenchShaders::State::Ready) {
+        return state == CookedBenchShaders::State::Failed ? 1u : 0u;
+    }
+
+    auto bench =
+        UniquePtr<RadiaSceneBench>::TryMake(allocator, device, allocator, cooked.Engine(), name);
+    if (!bench) {
+        printf("  [FAIL] %s: out of memory\n", label);
+        return 1;
+    }
+
+    if (bench.Value()->Open(cooked.Host(), cooked.Project())) {
+        RunPlacementVisualization(*bench.Value(), meshes, allocator);
+    }
+
+    return bench.Value()->Close();
 }
 
 } // namespace
@@ -774,13 +807,14 @@ uint32 RunRadiaSceneChecks(const char* name, graphics::Device& device,
         return 1;
     }
 
-    if (bench.Value()->Open()) {
-        RunRadiaSteps(*bench.Value(), Span<const UniquePtr<FieldMesh>>(meshes, RadiaTestMeshes),
-                      allocator);
+    const Span<const UniquePtr<FieldMesh>> meshSpan(meshes, RadiaTestMeshes);
+    if (bench.Value()->Open(shaders::Host())) {
+        RunRadiaSteps(*bench.Value(), meshSpan);
     }
 
     uint32 failures = bench.Value()->Close();
     bench.Value().Reset();
+    failures += RunPlacementChecks(name, device, allocator, meshSpan);
     if (device.ValidationErrorCount() != validationBefore) {
         ++failures;
         printf("  [FAIL] %s Radia scene: validation errors were reported\n", name);

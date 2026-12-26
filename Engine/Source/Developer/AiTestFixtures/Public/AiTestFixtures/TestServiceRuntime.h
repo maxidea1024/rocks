@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Ai/BehaviorTree/BehaviorTreeComponent.h>
 #include <Ai/BehaviorTree/Runtime/BtRuntimeService.h>
 #include <Ai/BehaviorTree/Runtime/BtSearchData.h>
 #include <AiTestFixtures/TestMemoryShape.h>
@@ -72,8 +73,16 @@ public:
     }
 
     void OnSearchStart(BtSearchData& search) const noexcept override {
-        (void)search;
         hooks_.Record(NodeName(), TestEventKind::SearchStart);
+        BehaviorTreeComponent& owner = search.Owner();
+        const TestNodeControl* control = hooks_.Find(NodeName());
+        if (control != nullptr && control->stopInSearch) {
+            owner.StopTree(BtStopMode::Safe);
+        }
+
+        if (control != nullptr && control->cleanupInSearch) {
+            owner.Cleanup();
+        }
     }
 
 private:

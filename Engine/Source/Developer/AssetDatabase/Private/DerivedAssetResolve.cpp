@@ -134,6 +134,11 @@ Result<DerivedAssetProblem> DescribeRecipe(Allocator& allocator, const AssetInde
 
     entry.id = id;
     entry.derived = true;
+    // 원본과 같은 마운트에 속한다. 참조 방향과 꺼진 플러그인의 규칙이 원본과 같다(4.8절 5·8).
+    if (auto source = index.FindById(recipe.source)) {
+        entry.mount = source.Value()->mount;
+    }
+
     entry.contentHash = DerivedContentHash(recipe, generator->Version());
     entry.hasContentHash = true;
     StringBuilder<DerivedPathInlineBytes> path(allocator);

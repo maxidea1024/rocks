@@ -3,6 +3,7 @@
 #include <DeterministicMath/DeterministicMath.h>
 #include <PolyteBuild/PolyteEncode.h>
 #include <Shared/PolyteLayout.h>
+#include <Platform/Memory.h>
 
 namespace rocks::polyte_build {
 
@@ -15,7 +16,7 @@ constexpr int32 AutoMinPrecision = 4;
 constexpr int32 AutoCellsPerExtent = 7;
 
 double PowerOfTwo(int32 exponent) noexcept {
-    return __builtin_bit_cast(double, static_cast<uint64>(1023 + exponent) << 52);
+    return platform::BitCast<double>(static_cast<uint64>(1023 + exponent) << 52);
 }
 
 int32 AutomaticPrecision(const PolyteClusterSet& set) noexcept {

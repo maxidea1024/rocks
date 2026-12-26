@@ -144,7 +144,7 @@ void AddRadiaCard(inout RadiaSurfaceSum sum, RadiaCardData card, uint cardIndex,
 void AddRadiaMeshCards(inout RadiaSurfaceSum sum, uint meshCards, float3 position, float3 normal,
                        RadiaSurfaceSampling sampling) {
     const RadiaMeshCardsData placed = LoadRadiaMeshCards(meshCards);
-    const float3 relative =
+    precise const float3 relative =
         (cameraPositionHigh - placed.originHigh) + ((cameraPositionLow - placed.originLow) + position);
     const float3 localPosition = RadiaWorldToMeshCards(placed, relative);
     const float3 localNormal = RadiaWorldToMeshCards(placed, normal);

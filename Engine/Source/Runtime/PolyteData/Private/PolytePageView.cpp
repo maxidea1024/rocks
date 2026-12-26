@@ -1,5 +1,7 @@
 #include <PolyteData/PolytePageView.h>
 
+#include <Platform/Memory.h>
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <PolyteData/PolyteVertexCodec.h>
 #include <Platform/PlatformMath.h>
@@ -27,7 +29,7 @@ bool IsFinite(float value) noexcept {
 
 // 2^-precision이다. 머리에 드는 정밀도(−20–43)에서 늘 정규 실수다.
 float GridSpacing(int32 precision) noexcept {
-    return __builtin_bit_cast(float, static_cast<uint32>(127 - precision) << 23);
+    return platform::BitCast<float>(static_cast<uint32>(127 - precision) << 23);
 }
 
 } // namespace polyte_page_view
@@ -43,7 +45,7 @@ uint32 PolytePageView::Header(uint32 cluster, uint32 word) const noexcept {
 }
 
 float PolytePageView::HeaderFloat(uint32 cluster, uint32 word) const noexcept {
-    return __builtin_bit_cast(float, Header(cluster, word));
+    return platform::BitCast<float>(Header(cluster, word));
 }
 
 uint32 PolytePageView::Bits(uint32 place, uint64 bit, uint32 count) const noexcept {
@@ -274,7 +276,8 @@ bool PolytePageView::CheckCluster(uint32 index, uint32 sectionCount) const noexc
         // 가장 큰 격자점도 int에 들어야 한다.
         const int64 last =
             int64{cluster.positionMin[axis]} + ((int64{1} << cluster.positionBits[axis]) - 1);
-        if (cluster.positionBits[axis] > PolyteLayoutMaxPositionBits || last > 0x7fffffff) {
+        if (cluster.positionBits[axis] > PolyteLayoutMaxPositionBits ||
+            last > NumericLimits<int32>::Max()) {
             return false;
         }
 

@@ -26,8 +26,10 @@ uint2 RadiaReflectionJitter(uint2 texel, uint frame) {
 
 // 표본의 pdf가 맡는 입체각의 원뿔이다. 반각(라디안)을 낸다.
 float RadiaConeAngleOfPdf(float pdf) {
-    // acos(1 − x)와 같다. x가 아주 작아도 정밀하다.
-    return 2.0 * asin(sqrt(0.5 * min(1.0 / max(TwoPi * pdf, 1.0e-6), 1.0)));
+    // acos(1 − x)와 같다. x가 아주 작아도 정밀하다. asin이 아니라 atan2를 쓴다: D3D의 asin 근사는 0 근처에서
+    // 상대 오차가 2%를 넘는다.
+    const float halfShare = 0.5 * min(1.0 / max(TwoPi * pdf, 1.0e-6), 1.0);
+    return 2.0 * atan2(sqrt(halfShare), sqrt(1.0 - halfShare));
 }
 
 // 그 원뿔의 입체각(1 ÷ pdf)이다. 거울은 0이다.

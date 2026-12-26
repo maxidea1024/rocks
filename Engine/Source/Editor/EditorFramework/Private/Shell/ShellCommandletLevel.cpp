@@ -17,9 +17,10 @@ namespace rocks::editor {
 namespace {
 
 // path의 색인 항목이다. 없으면 옮긴 자리를 별칭으로 찾는다. 그래도 없으면 null이다.
-Result<const AssetIndexEntry*> FindCommandletAsset(AssetService& service,
+Result<const AssetIndexEntry*> FindCommandletAsset(EditorAssetSession& assets,
                                                    const LogicalPath& path) noexcept {
     using Found = Result<const AssetIndexEntry*>;
+    AssetService& service = assets.Service();
     auto found = service.Index().FindByPath(path);
     if (found) {
         return found;
@@ -29,7 +30,7 @@ Result<const AssetIndexEntry*> FindCommandletAsset(AssetService& service,
         return Found::Failure(found.Error());
     }
 
-    auto aliases = service.Aliases(path.GetMount());
+    auto aliases = service.Aliases(assets.Layout().MountOf(path));
     if (!aliases) {
         return Found::Failure(aliases.Error());
     }
@@ -62,14 +63,14 @@ void UpdateCommandletWorld(ShellCommandletContext& context) noexcept {
 Result<bool> OpenCommandletLevel(ShellCommandletContext& context, StringView command,
                                  StringView path) noexcept {
     LogicalPathFailure why;
-    auto parsed = ParseLogicalPath(context.allocator, path, &why);
+    auto parsed = context.assets.Layout().ParsePath(path, &why);
     if (!parsed) {
         return RefuseLevel(context,
                            "{}: '{}' is not a content path ({}); use /Game/<folder>/<name>\n",
                            command, path, LogicalPathErrorName(why.error));
     }
 
-    auto found = FindCommandletAsset(context.assets.Service(), parsed.Value());
+    auto found = FindCommandletAsset(context.assets, parsed.Value());
     if (!found) {
         return RefuseLevel(context, "{}: the level {} could not be looked up ({})\n", command, path,
                            ErrorCodeName(found.Error()));

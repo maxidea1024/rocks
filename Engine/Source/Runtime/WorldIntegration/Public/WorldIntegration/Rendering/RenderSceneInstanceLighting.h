@@ -1,0 +1,21 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <RenderData/RenderStaticLightingDesc.h>
+
+namespace rocks {
+
+// 렌더 인스턴스 하나가 쓰는 구운 조명이다(Docs/Design/Renderer 30.6.11절 RS7e1). desc.atlas가
+// null이면 라이트맵이 없다.
+struct RenderSceneInstanceLighting {
+    // 값이 나온 조명 자료의 판이다(LightmapInstanceFound::serial, 없으면 0).
+    uint64 serial = 0;
+    render::RenderStaticLightingDesc desc;
+
+    // 인스턴스를 다시 만들지 않아도 되는가다. 판과 atlas가 같으면 같은 컴포넌트의 나머지 값도 같다.
+    bool IsSame(const RenderSceneInstanceLighting& other) const noexcept {
+        return serial == other.serial && desc.atlas == other.desc.atlas;
+    }
+};
+
+} // namespace rocks

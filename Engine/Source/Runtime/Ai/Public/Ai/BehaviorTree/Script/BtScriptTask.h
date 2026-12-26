@@ -1,11 +1,10 @@
 #pragma once
 
-#include <Ai/BehaviorTree/Script/BtScriptCallState.h>
+#include <Ai/BehaviorTree/Script/BtScriptNode.h>
 #include <Core/Text/StringView.h>
 #include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Pawn.h>
 #include <Meta/Annotations.h>
-#include <Object/Object.h>
 #include <Object/ObjectRefs.h>
 #include <World/Actor.h>
 
@@ -30,8 +29,8 @@ namespace rocks {
 //   }
 //
 // 스레드: World 게임 스레드 전용이다.
-ROCKS_CLASS(ScriptType, ScriptExtensible, Abstract)
-class ROCKS_AI_API BtScriptTask : public Object {
+ROCKS_CLASS(ScriptType, ScriptExtensible, ScriptWorldAccess, Abstract)
+class ROCKS_AI_API BtScriptTask : public BtScriptNode {
     ROCKS_GENERATED_BODY()
 
 public:
@@ -87,24 +86,6 @@ public:
     // 마지막 중단이 시작된 뒤 다음 실행 전인지다(UE IsTaskAborting — bIsAborting 그대로라 중단이
     // 끝난 뒤에도 다음 실행까지 참이다).
     ROCKS_FUNCTION(ScriptCallable) bool IsTaskAborting() const noexcept;
-
-    // component 주인 Actor와, 그것이 AiController면 그것이다(UE ActorOwner·AIOwner — AID94).
-    ROCKS_FUNCTION(ScriptCallable) WeakObjectRef<Actor> OwnerActor() const noexcept;
-    ROCKS_FUNCTION(ScriptCallable) WeakObjectRef<AiController> OwnerController() const noexcept;
-
-    // --- 실행 노드(C++) ---
-
-    // 호출 상태다(실행 노드가 채우고 읽는다 — AID93).
-    BtScriptCallState& CallState() noexcept {
-        return call_;
-    }
-
-    const BtScriptCallState& CallState() const noexcept {
-        return call_;
-    }
-
-private:
-    ROCKS_NATIVE() BtScriptCallState call_;
 };
 
 } // namespace rocks

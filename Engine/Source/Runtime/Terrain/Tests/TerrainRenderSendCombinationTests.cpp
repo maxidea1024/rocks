@@ -55,6 +55,10 @@ public:
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    Result<void> ListPrimaryAssets(TypeId, Array<AssetId>&) const noexcept override {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
     DerivedAssetRecipes* DerivedRecipes() noexcept override {
         return &recipes;
     }

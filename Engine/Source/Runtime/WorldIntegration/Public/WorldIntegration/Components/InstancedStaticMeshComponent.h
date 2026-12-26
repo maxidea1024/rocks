@@ -241,7 +241,7 @@ public:
     }
 
     void SetUseGpuLodSelection(bool use) noexcept {
-        Change(useGpuLodSelection_, use);
+        ChangeField(&InstancedStaticMeshComponent::AssignUseGpuLodSelection, use);
     }
 
     bool DisablesCollision() const noexcept {
@@ -481,34 +481,38 @@ private:
                    Help = "Custom values of all instances, one block per instance.")
     Array<float> perInstanceSmCustomData_;
     ROCKS_SETTER(AssignPerInstanceSmCustomData, perInstanceSmCustomData_)
-    ROCKS_PROPERTY(ReadOnly, Name = "instancingRandomSeed", Edit, Category = "Instances",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "instancingRandomSeed", Edit, Category = "Instances",
                    Apply = "OnRandomSeedAssigned",
                    Help = "Seed of the per instance random value. 0 derives a fixed seed from the "
                           "actor and the component.")
     int32 instancingRandomSeed_ = 0;
     ROCKS_SETTER(AssignInstancingRandomSeed, instancingRandomSeed_)
-    ROCKS_PROPERTY(ReadOnly, Name = "instanceLodDistanceScale", Edit, Advanced, Category = "LOD",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "instanceLodDistanceScale", Edit, Advanced, Category = "LOD",
                    DisplayName = "Instance LOD Distance Scale",
                    Help = "Scale of the distance used to pick the LOD of instances.")
     float instanceLodDistanceScale_ = 1.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "instanceMinDrawDistance", Edit, Category = "Culling",
+    ROCKS_SETTER(AssignInstanceLodDistanceScale, instanceLodDistanceScale_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "instanceMinDrawDistance", Edit, Category = "Culling",
                    Units = "Centimeters", Apply = "OnDrawDistanceAssigned",
                    Help = "Distance below which instances are not drawn. Zero means off.")
     int32 instanceMinDrawDistance_ = 0;
     ROCKS_SETTER(AssignInstanceMinDrawDistance, instanceMinDrawDistance_)
-    ROCKS_PROPERTY(ReadOnly, Name = "instanceStartCullDistance", Edit, Category = "Culling",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "instanceStartCullDistance", Edit, Category = "Culling",
                    Units = "Centimeters", Apply = "OnDrawDistanceAssigned",
                    Help = "Distance where instances start to fade out. Zero means off.")
     int32 instanceStartCullDistance_ = 0;
     ROCKS_SETTER(AssignInstanceStartCullDistance, instanceStartCullDistance_)
-    ROCKS_PROPERTY(ReadOnly, Name = "instanceEndCullDistance", Edit, Category = "Culling",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "instanceEndCullDistance", Edit, Category = "Culling",
                    Units = "Centimeters", Apply = "OnDrawDistanceAssigned",
                    Help = "Distance where instances are fully faded out. Zero means off.")
     int32 instanceEndCullDistance_ = 0;
     ROCKS_SETTER(AssignInstanceEndCullDistance, instanceEndCullDistance_)
-    ROCKS_PROPERTY(ReadOnly, Name = "useGpuLodSelection", Edit, Advanced, Category = "LOD",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "useGpuLodSelection", Edit, Advanced, Category = "LOD",
                    DisplayName = "Use GPU LOD Selection")
     bool useGpuLodSelection_ = true;
+    ROCKS_SETTER(AssignUseGpuLodSelection, useGpuLodSelection_)
     ROCKS_PROPERTY(ReadOnly, Name = "disableCollision", Edit, Category = "Collision",
                    Apply = "OnDisableCollisionAssigned",
                    Help = "Do not create collision for the instances.")

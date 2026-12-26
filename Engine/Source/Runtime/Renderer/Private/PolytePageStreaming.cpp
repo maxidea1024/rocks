@@ -471,7 +471,8 @@ void PolytePageStreaming::PlacePage(Mesh& mesh, uint32 page, uint32 unit,
     for (uint32 first = 0; first < clusters; first += PolyteLeafWordBits) {
         const uint32 count = math::Min(clusters - first, PolyteLeafWordBits);
         const uint32 word = firstWord + first / PolyteLeafWordBits;
-        leaves_[word] = count == PolyteLeafWordBits ? ~0u : (1u << count) - 1u;
+        leaves_[word] =
+            count == PolyteLeafWordBits ? NumericLimits<uint32>::Max() : (1u << count) - 1u;
         (void)dirtyLeaves_.Mark(word);
     }
 }

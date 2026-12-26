@@ -156,4 +156,6 @@ Actor마다 `SceneComponent`가 둘이다. 메시·물리처럼 편입할 때 �
 - 개정 16(2026-12-24): 막고 기다리기의 끝에 navigation tile을 마저 붙임(4.7.3절), 셀 tile을 나눠 붙이는 NV9e(5.4절).
 - 개정 17(2026-12-24): 셀의 조명 칸과 규칙 5(3.6절 — Ignis IG13b). 읽고 편입하는 일은 IG13c에 남는다.
 - 개정 18(2026-12-24): 셀이 자기 조명 몫을 읽고 편입함(4.4·4.10절 — Ignis IG13c).
-- 개정 19(2026-12-24): 셀 본문이 선언한 파생 에셋은 그 셀의 `assets`에 둔다(3.6절 규칙 1 — 지형 TN12b2). 구운 안쪽 레벨의 선언도 나누고, 저장 태그에 없는 선언은 `StaleIndexTags` 경고다. NeverCook 레벨을 굽는 인스턴스는 `NeverCookReferenced` 오류다.
+- 개정 19(2026-12-23): CM11 `StreamingSourceComponent` 구현에 맞춤. 모듈 자리, 자리·등록 규칙, 편집, 뒤에 하는 것(2.6.4절).
+- 개정 20(2026-12-24): `StreamingSourceComponent::IsStreamingCompleted`를 더함(2.6.4절).
+- 개정 21(2026-12-24): 셀 본문이 선언한 파생 에셋은 그 셀의 `assets`에 둔다(3.6절 규칙 1 — 지형 TN12b2). 구운 안쪽 레벨의 선언도 나누고, 저장 태그에 없는 선언은 `StaleIndexTags` 경고다. NeverCook 레벨을 굽는 인스턴스는 `NeverCookReferenced` 오류다.

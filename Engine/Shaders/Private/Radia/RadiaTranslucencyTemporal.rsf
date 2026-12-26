@@ -5,7 +5,7 @@
 
 RadiaTranslucencyLight ReadRadiaTranslucencyHistory(uint3 cell) {
     const uint3 cells = RadiaTranslucencyCells();
-    const float3 cameraDelta =
+    precise const float3 cameraDelta =
         (cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow);
     const float4 past = float4(RadiaTranslucencyPositionAt(cell, float3(0.5, 0.5, 0.5)) + cameraDelta, 1.0);
     // 볼륨은 화면을 흔든 채로 만들므로 지난 프레임도 흔든 행렬로 옮긴다.

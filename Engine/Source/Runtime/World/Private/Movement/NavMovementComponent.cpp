@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Component.generated.h>
@@ -28,6 +29,25 @@ NavMovementComponent::NavMovementComponent(Allocator& allocator) noexcept
     SetComponentShouldUpdatePhysicsVolume(true);
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+// 편집한 값을 setter가 받는 값으로 옮긴다.
+NavMovementProperties SettledProperties(NavMovementProperties properties) noexcept {
+    properties.fixedPathBrakingDistance = math::Max(properties.fixedPathBrakingDistance, 0.0f);
+    return properties;
+}
+
+// 음수 크기는 모름으로 둔다(소유 Actor의 충돌에서 잰다).
+NavAgentProperties SettledAgent(NavAgentProperties agent) noexcept {
+    agent.radius = agent.radius < 0.0f ? NavAgentProperties::UnknownSize : agent.radius;
+    agent.height = agent.height < 0.0f ? NavAgentProperties::UnknownSize : agent.height;
+    return agent;
+}
+
+} // namespace
+#endif
+
 Result<void>
 NavMovementComponent::SetNavMovementProperties(const NavMovementProperties& properties) noexcept {
     if (!math::IsFinite(properties.fixedPathBrakingDistance) ||
@@ -35,8 +55,7 @@ NavMovementComponent::SetNavMovementProperties(const NavMovementProperties& prop
         return component_checks::Invalid();
     }
 
-    navMovementProperties_ = properties;
-    return Result<void>::Success();
+    return AssignNavMovementProperties(properties);
 }
 
 void NavMovementComponent::RequestDirectMove(const Vec3d& moveVelocity, bool) noexcept {
@@ -60,8 +79,7 @@ NavMovementComponent::SetNavAgentProperties(const NavAgentProperties& properties
         return component_checks::Invalid();
     }
 
-    navAgentProperties_ = properties;
-    return Result<void>::Success();
+    return AssignNavAgentProperties(properties);
 }
 
 NavAgentProperties NavMovementComponent::NavAgentPropertiesForPaths() const noexcept {
@@ -193,5 +211,20 @@ uint32 NavMovementComponent::RemapRegenerationHandles(ActorRegenerationRemap rem
     const uint32 changed = RemapRegenerationHandle(pathFollowingAgent_, remap, user);
     return changed + MovementComponent::RemapRegenerationHandles(remap, user);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> NavMovementComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<NavMovementComponent>;
+    if (field == Type::NotifyId<&NavMovementComponent::navMovementProperties_>()) {
+        return AssignNavMovementProperties(SettledProperties(navMovementProperties_));
+    }
+
+    if (field == Type::NotifyId<&NavMovementComponent::navAgentProperties_>()) {
+        return AssignNavAgentProperties(SettledAgent(navAgentProperties_));
+    }
+
+    return MovementComponent::SettleEditedField(field);
+}
+#endif
 
 } // namespace rocks

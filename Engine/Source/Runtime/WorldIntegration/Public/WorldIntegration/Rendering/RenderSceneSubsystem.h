@@ -31,7 +31,9 @@
 #include <WorldIntegration/Materials/RuntimeMaterialStore.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
 #include <WorldIntegration/Rendering/PostProcessAssetCache.h>
+#include <WorldIntegration/Rendering/RenderSceneInstanceLighting.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
+#include <WorldIntegration/Rendering/RenderSceneStaticLighting.h>
 #include <WorldIntegration/Rendering/SparseVolumeStreamingMip.h>
 #include <WorldIntegration/Textures/SparseVolumeTextureRenderInfo.h>
 
@@ -176,6 +178,10 @@ public:
     // 이 장치의 장면에 들어가는 인스턴스 수다(RenderData SceneInstanceLimit). 인스턴스를 스스로
     // 만드는 시스템이 컴포넌트 하나의 크기를 정할 때 쓴다. 연결이 없으면 uint32의 가장 큰 값이다.
     uint32 MaxSceneInstances() const noexcept;
+    // 선택 표시가 바뀔 때마다 오르는 번호다. 선택에 맞춰 다시 셈하는 시스템이 앞의 값과 견준다.
+    uint64 EditorSelectionSerial() const noexcept {
+        return selectionSerial_;
+    }
     // 렌더 인스턴스 id(편집 picking 결과 — 49.4절 SP-RN2a)의 컴포넌트다. index·generation이 맞는
     // 살아 있는 인스턴스이고 추가가 렌더러에 받아들여진 것만이다(아니면 비어 있다 — 결과를 받기 전
     // 그 인스턴스가 빠졌거나 다시 만들어졌다). 지형은 FindTerrainComponent다.
@@ -380,8 +386,9 @@ private:
         PrimitiveState state = PrimitiveState::Free;
         uint32 generation = 0;
         ObjectHandle component{};
-        // 컴포넌트가 이미 놓은 옛 인스턴스다(Live이고 렌더러에 있다 — 대신할 것이 준비될 때까지만
-        // 그린다). id로는 찾을 수 없다.
+        // 컴포넌트가 이미 놓은 옛 인스턴스다(Live — 대신할 것이 준비될 때까지만 그린다). id로는
+        // 찾을 수 없다. 렌더러에 있지만, 구운 조명이 바뀌어 새 id를 받으면 다음 추가까지 보내지
+        // 않은 상태다(UpdateLighting).
         bool superseded = false;
         // 이 프리미티브가 대신할 옛 인스턴스의 칸이다(superseded인 항목).
         uint32 predecessor = NoPrimitive;
@@ -405,8 +412,13 @@ private:
         // 요청하지 못한 머티리얼이 있다(그 section의 materials도 null이다).
         bool lacksMaterial = false;
         render::RenderInstanceId instance;
+        // 인스턴스에 실은(실을) 구운 조명이다(Renderer 30.6.11절 RS7e1).
+        RenderSceneInstanceLighting lighting;
         bool addSent = false;
         bool addInFlight = false;
+        // 렌더러에 있던 인스턴스가 구운 조명이 바뀌어 새 id를 받았고 그 추가가 아직 받아들여지지
+        // 않았다(addSent는 거짓). 화면에는 옛 id의 모습이 남아 있다.
+        bool relit = false;
         bool transformDirty = false;
         bool transformInFlight = false;
         // 스플라인 메시의 곡선이 바뀌었고(MarkSplineMeshDirty), 이번 packet에 실었다.
@@ -441,6 +453,11 @@ private:
         bool selectionUpdateInFlight = false;
         // 이번 packet에 인스턴스 묶음의 갱신을 실었다(컴포넌트에 결과를 알린다).
         bool groupInFlight = false;
+
+        // 화면에 보이고 있는가다. 다시 시작하거나 놓을 때 대신할 것이 준비될 때까지 남겨야 한다.
+        bool IsDrawn() const noexcept {
+            return addSent || relit;
+        }
     };
 
     // 편집 선택 표시 하나다. group은 외곽선 묶음(소유 Actor나 컴포넌트)이다. 번호는
@@ -532,6 +549,13 @@ private:
         // 이종 볼륨의 SVT다(머티리얼의 첫 SVT 파라미터).
         SparseVolumeUse sparseVolume;
         bool texturePrepared = false;
+        // 구운 결과가 이 광원의 빛을 모두 대신한다(30.6.6절 RS7e1). local 광원은 보내지 않는다.
+        bool baked = false;
+        // 이 광원의 구운 결과다. 값과 함께 렌더러로 보낸다. 구운 directional은 대기·구름·안개의
+        // 태양으로 남아야 하므로 거두지 않는다.
+        RenderSceneLightLighting lighting;
+        // baked를 한 번 정했다.
+        bool bakedKnown = false;
     };
 
     // 지정 cube 해석 결과다(30.3절 RS7b5a).
@@ -569,8 +593,7 @@ private:
     // 볼륨이 쓸 SVT 사용자를 wanted로 바꾼다(null이면 놓기만 한다).
     void UseVolumeTexture(Light& light, AssetId wanted) noexcept;
     // Ready인 SVT의 값을 컴포넌트에 넣고 요청 하나를 더한다.
-    void StreamVolumeTexture(Light& light, const render::RenderSparseVolumeTextureDesc& desc,
-                             Span<const SparseVolumeTextureFramePlacement> placements,
+    void StreamVolumeTexture(Light& light, const SparseVolumeTextureRenderInfo& texture,
                              float mipBias) noexcept;
     // 광원 texture 자리 하나를 푼다. Ready면 out·outMips(GPU mip 수)와 (outInfo가 있으면) 텍스처
     // 정보를 채운다.
@@ -654,6 +677,24 @@ private:
                                const RenderMeshKey& mesh) const noexcept;
     // 대기 프리미티브를 그리던 옛 인스턴스로 되돌린다(잡은 새 LOD의 자원은 놓는다).
     void RestorePredecessor(Primitive& primitive) noexcept;
+    // 새 인스턴스 id와 구운 조명을 정하고 Live로 만든다. 거짓이면 id를 얻지 못했다.
+    bool AssignInstance(Primitive& primitive) noexcept;
+    // component가 파괴 대기 Level에 있는가다.
+    bool IsInLeavingLevel(ObjectHandle component) const noexcept;
+    // 이번 프레임에 조명을 쓰기 시작한 스트리밍 셀의 정적 메시인가다.
+    bool IsInReadyCell(const Primitive& primitive) const noexcept;
+    // 컴포넌트가 지금 쓸 구운 조명이다(Movable·skinned면 없음).
+    RenderSceneInstanceLighting FindLighting(const Primitive& primitive) const noexcept;
+    // Live 프리미티브의 구운 조명이 달라졌으면 메시·머티리얼은 둔 채 인스턴스만 바꾼다. 대신할 것을
+    // 기다리는 옛 인스턴스도 화면에 있으므로 같다.
+    void UpdateLighting(uint32 index) noexcept;
+    // 구운 결과를 쓰는 Static 광원을 렌더러에서 거두거나 되돌린다. directional은 표시만
+    // 바꾼다(30.6.6절).
+    void UpdateLightBaked(Light& light) noexcept;
+    // 구운 결과와 장면 종류를 light의 값에 채운다.
+    void FillLightBaked(const Light& light, render::RenderLightDesc& desc) const noexcept;
+    // sky light의 확산을 어떻게 더하는가다(30.6.9절).
+    render::RenderSkyLightDiffuse FindSkyDiffuse(ObjectHandle component) const noexcept;
     // skinned 프리미티브의 새 skinning frame을 out에 arena 복사로 채운다(실었으면 참 — 같은
     // frame·다른 LOD 배치·본·가중치 수 불일치면 거짓). 오류: arena 할당 실패.
     Result<bool> BuildSkinPose(FrameArena& arena, Primitive& primitive,
@@ -775,6 +816,7 @@ private:
     RuntimeMaterialStore runtimeMaterials_;
     RuntimeMaterialScene runtimeMaterialScene_{*this};
     PostProcessAssetCache postProcessAssets_;
+    RenderSceneStaticLighting staticLighting_;
     Array<Primitive> primitives_;
     // 천 렌더 갱신을 만들 때 컴포넌트 천 값을 받는 자리다(천 14.3절 — 결과 배열 재사용).
     ClothSimulationUpdate clothScratch_;
@@ -874,6 +916,8 @@ private:
     // 장면 sky light를 다시 보내야 한다(sky 추가·제거·값 바뀜).
     bool skyDirty_ = false;
     bool skyInFlight_ = false;
+    // 구운 조명이 바뀔 때마다 올린다(RenderSkyLightDesc::captureRevision).
+    uint32 skyCaptureRevision_ = 0;
     // 렌더러에 보낸 장면 sky의 지정 cube(사용자 하나)와 이번 packet에 실은 것이다(30.3절 RS7b5a).
     AssetId skyCubemapSent_{};
     AssetId skyCubemapInFlight_{};

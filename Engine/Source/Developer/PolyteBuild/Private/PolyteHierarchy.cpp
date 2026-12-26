@@ -1,5 +1,7 @@
 #include "PolyteHierarchy.h"
 
+#include <Platform/Memory.h>
+#include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <Shared/PolyteLayout.h>
@@ -16,7 +18,7 @@ namespace polyte_hierarchy {
 
 constexpr uint32 Fanout = PolyteNodeChildren;
 constexpr uint32 MaxNodes = 65536;
-constexpr uint32 NoItem = ~0u;
+constexpr uint32 NoItem = NumericLimits<uint32>::Max();
 
 // 노드의 칸 하나다. part가 있으면 잎이다.
 struct Item {
@@ -194,7 +196,7 @@ private:
 };
 
 uint32 FloatBits(float value) noexcept {
-    return __builtin_bit_cast(uint32, value);
+    return platform::BitCast<uint32>(value);
 }
 
 void WriteItem(const Item& item, uint32 childNode, const PolyteEncodedMesh& mesh, uint32 slot,

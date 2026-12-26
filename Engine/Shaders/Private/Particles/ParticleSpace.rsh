@@ -42,8 +42,8 @@ float3 ParticleVectorToWorld(ParticleSpace space, float3x3 localToWorld, float3 
 
 // 현재 프레임 위치에서 속도만큼 되돌린 점의, 이전 카메라 기준 위치다(정밀 이동이 아닐 때 — UE DeltaSeconds 근사).
 float3 ParticleApproximatePreviousPosition(float3 translatedPosition, float3 velocity, float deltaSeconds) {
-    const float3 current = (cameraPositionHigh - prevCameraPositionHigh) +
-                           ((cameraPositionLow - prevCameraPositionLow) + translatedPosition);
+    precise const float3 current = (cameraPositionHigh - prevCameraPositionHigh) +
+                                   ((cameraPositionLow - prevCameraPositionLow) + translatedPosition);
     return current - velocity * deltaSeconds;
 }
 

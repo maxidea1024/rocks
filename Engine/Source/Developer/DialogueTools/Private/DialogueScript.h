@@ -166,10 +166,11 @@ Result<void> AppendRecordingName(const Script& script, const ScriptUnit& unit,
 // name이 `_<코드>`로 끝나면 그 코드 뷰, 아니면 빈 뷰다(대소문자는 가리지 않고 받는다).
 StringView RecordingCodeOf(StringView name) noexcept;
 
-// clip 경로의 culture 판 경로(`/Game/Localized/<언어>/<나머지>`)다. 오류: clip이 `/Game`의 원본
-// 경로가 아니면 InvalidArgument, 경로 상한, 할당 실패.
-Result<LogicalPath> LocalizedClipPath(Allocator& allocator, const LogicalPath& clip,
-                                      const CultureTag& culture) noexcept;
+// clip 경로의 culture 판 경로(`<마운트>/Localized/<언어>/<나머지>` — clip과 같은 마운트)다. 오류:
+// clip이 프로젝트 소유 마운트(`/Game`·프로젝트 플러그인)의 원본 경로가 아니면 InvalidArgument, 경로
+// 상한, 할당 실패.
+Result<LogicalPath> LocalizedClipPath(const ProjectLayout& layout, Allocator& allocator,
+                                      const LogicalPath& clip, const CultureTag& culture) noexcept;
 
 // 이 명령이 연 패키지를 모두 닫는다(명령은 열린 것 없이 시작한다). 오류: 닫기 실패.
 Result<void> ClosePackages(commandlet_host::EditSession& session) noexcept;

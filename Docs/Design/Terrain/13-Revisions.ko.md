@@ -199,7 +199,7 @@
   - `TerrainCollisionComponent::BuildNavigationGeometry`가 단순 형상의 샘플 하나를 낸다. 쿠킹한 데이터는 `TerrainCollisionShapes::MakeForSimpleQuery`로 그 형상만 만든다.
   - `TerrainProxy`에 `usedForNavigation`과 `fillCollisionUnderTerrainForNavmesh`를 더했다. 충돌 값(`TerrainSharedCollisionSettings`)과 함께 component에 들어간다.
   - 시험: 구멍을 돌아가는 경로와 tile 다시 짓기, 속성 끄고 켜기, 주인 값 넣기, 쿠킹한 component의 샘플이 편집 지형과 같음. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
-- 개정 219(2026-12-24): TN13 리뷰 반영. 규칙은 [내비게이션 10장](../Navigation/10-Heightfields.ko.md)(개정 108)에 있다.
+- 개정 219(2026-12-24): TN13 리뷰 반영. 규칙은 [내비게이션 10장](../Navigation/10-Heightfields.ko.md)(개정 110)에 있다.
   - 지형에 박힌 바위나 벽의 윗면이 걸을 수 있게 되는 일을 막았다(겹친 span의 area).
   - 시험: `usedForNavigation`을 편집 명령으로 끄고 undo한다. 앞에는 필드를 바꾼 뒤 값을 직접 밀어 넣었다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
 - 개정 220(2026-12-24): TN12b를 설계했다(9.8절, 파일 `09-Regions.ko.md`). 월드 스트리밍 WS1–WS7의 코드를 읽고 범위를 다시 정했다.
@@ -294,7 +294,7 @@
 - 개정 234(2026-12-25): TN11e1 리뷰 반영과 TN11d1 설계(6.8.2절, TND32).
   - 머티리얼 해시에 aggregate의 칸을 넣었다. 앞에서는 aggregate의 기본값만 고치면 낡은 grass map이 알림 없이 쿠킹됐다.
   - grass 이름은 번역이 실제로 부르는 함수에서만 읽는다. 끈 호출, 숨긴 layer, 맨 아래 layer의 혼합의 함수는 뺀다. 앞에서는 셰이더에 없는 grass의 map을 쿠킹이 요구했다.
-  - 머티리얼 해시와 생성 키의 판이 레벨의 쿠킹 키에 든다. 굽는 안쪽 레벨의 지형 머티리얼을 고치면 바깥 레벨도 다시 쿠킹한다(LevelPackage 개정 28).
+  - 머티리얼 해시와 생성 키의 판이 레벨의 쿠킹 키에 든다. 굽는 안쪽 레벨의 지형 머티리얼을 고치면 바깥 레벨도 다시 쿠킹한다(LevelPackage 개정 29).
   - 부모를 잃은 머티리얼 instance를 쓰는 지형은 grass 없이 쿠킹한다. 앞에서는 레벨 쿠킹이 실패했다.
   - 누른 grass map의 풀 크기를 헤더의 평면 수로 제한한다. 손상된 byte가 큰 할당을 일으키지 않는다.
   - instance가 덮은 머티리얼 layer의 시험 장면은 루트에 layer 노드가 있어야 한다. 앞의 장면은 덮은 목록이 무시되는 모양이었다.
@@ -458,7 +458,7 @@
   - `RegisterTerrainLevelTags`가 `TerrainProxy`의 묶음도 태그로 낸다. 제품 쿠킹 처리기에 생성기와 거르개를 등록했다.
   - 시험: `TerrainPolyteGeneratorTests`(만들기, 다른 내용, 끝나지 않은 데이터), `TerrainLevelPolyteCookTests`(게임에 올리기, 바뀐 묶음만, 낡은 묶음, 서버와 Polyte를 끈 대상, 셀, 복제, 구워 넣은 레벨).
 - 개정 269(2026-12-26): TN15f1–f2c 리뷰 반영(16.2·16.3절, 미빌드).
-  - 생성기가 지형의 모든 행을 풀던 것을 고쳤다. 레벨 행의 앞 byte 사본(`LevelComponentData::head`, LevelPackage 개정 31)으로 묶음을 고르고 그 component만 읽는다. `TryReadOwner`는 component 크기도 주는 `TryReadHeader`가 되었다.
+  - 생성기가 지형의 모든 행을 풀던 것을 고쳤다. 레벨 행의 앞 byte 사본(`LevelComponentData::head`, LevelPackage 개정 32)으로 묶음을 고르고 그 component만 읽는다. `TryReadOwner`는 component 크기도 주는 `TryReadHeader`가 되었다.
   - 주인 GUID를 World의 색인이 아니라 주인 `TerrainProxy`에서 읽는다. 등록하지 못한 지형의 component도 주인을 적는다.
   - 묶음의 원점이 int32를 넘는 칸을 거부한다(`TerrainPolyteGroups::IsPlaceable`).
   - 해시와 메시 만들기의 실패도 Error 로그를 남긴다. 원본을 의존으로 내지 않는 파생 에셋의 원본이 없으면 쿠킹이 진단한다(AssetSystem 24장 개정 9).
@@ -467,7 +467,7 @@
 - 개정 270(2026-12-26): TN15f3 — Polyte 메시의 조합 머티리얼(16.5절, 미빌드).
   - 레시피 마커를 `TerrainCombinationKind`(Heightmap, HeightmapHoles, Polyte)로 정하고 `TerrainPolyteCombination`이 component의 Polyte 조합을 고른다. Polyte를 켠 proxy의 레벨 태그가 그것도 낸다.
   - 노드 없는 정적 스위치 `TerrainWeightmapUvScaleBias`를 켠 instance만 weightmap 좌표에 scale과 bias를 넣는다. 쿠킹의 번역 키가 이 스위치를 버리지 않는다.
-  - Polyte를 끈 프로필의 쿠킹은 `Polyte` 정점 입력을 뺀다. 렌더러는 `Polyte` 셰이더만 있는 머티리얼을 받고, `RenderInstancePolyteOnly` 행이 그것으로 그린다(Polyte 개정 27, Renderer 개정 756).
+  - Polyte를 끈 프로필의 쿠킹은 `Polyte` 정점 입력을 뺀다. 렌더러는 `Polyte` 셰이더만 있는 머티리얼을 받고, `RenderInstancePolyteOnly` 행이 그것으로 그린다(Polyte 개정 28, Renderer 개정 756).
   - 조합은 원본이 선언한 입자 정점 입력도 뺀다. 두 정점 입력의 weight를 GPU에서 견주는 시험은 장면이 있는 TN15f6으로 옮겼다.
 - 개정 271(2026-12-26): TN15f4 — 두 경로의 전환(16.6절, 미빌드).
   - `TerrainPolyteChoice`가 프레임에 한 번 묶음마다 메시로 그릴 수 있는지 정한다. view는 보이는 행을 구한 직후 두 목록을 거르고, 그림자 view는 caster를 모을 때 거른다. 설계의 `TerrainDrawFrame::IsDrawnByPolyte`는 두지 않았다. 뒤의 pass가 모두 그 두 목록을 읽기 때문이다.

@@ -371,6 +371,8 @@ struct PostChainInputs {
     // 키다.
     TemporalUpscalerAdapter* temporalAdapter = nullptr;
     RenderSceneId scene{};
+    // 화면의 번호다. 시간 누적 어댑터가 (장면, view)마다 이력을 따로 둔다.
+    ViewId view{};
     // 외부 어댑터 입력이다(50.6절 UP2c·UP2d — UpscaleInputs 같은 이름 칸): 엔진 셰이더 집합, 원근
     // near(cm), 수평·수직 tan(화각 / 2), RCAS 세기, 반투명 앞 장면 색(sceneColor와 같은 extent·view
     // 사각형 — 없으면 null).

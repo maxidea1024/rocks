@@ -1,5 +1,6 @@
 // 정적 메시 LOD 축소 시험이다(Docs/Design/MeshAnimationAssets 5.7.1절): 삼각형·정점 목표, 최소 수,
 // 섹션과 머티리얼 경계, 속성(법선·tangent·UV·색), 위치 합치기, 줄이지 않는 설정, 결정성, 오류.
+#include <Platform/PlatformMath.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Mesh/Common/MeshReductionSettings.h>
@@ -353,7 +354,7 @@ TEST(StaticMeshReduction_RejectsBadInput) {
     base.indices[5] = base.VertexCount();
     CHECK(rejected());
     base.indices[5] = index;
-    base.positions[3].x = __builtin_nanf("");
+    base.positions[3].x = platform::PlatformMath::QuietNaN<float>();
     CHECK(rejected());
     base.positions[3].x = 30.0f;
     base.sections[0].triangleCount += 1;

@@ -67,10 +67,6 @@ void Component::DeferEditEffect(EditEffect effect) noexcept {
     world_->QueueEditEffect(Handle());
 }
 
-void Component::OnNavigationValueAssigned() noexcept {
-    DeferEditEffect(EditEffect::Navigation);
-}
-
 #if ROCKS_WITH_EDITOR_DATA
 Result<void> Component::BeforeEdit(const EditChange&) noexcept {
     if (state_ == ComponentState::PendingDestroy) {
@@ -96,6 +92,54 @@ Result<void> Component::SetLabel(StringView label) noexcept {
     return label_.TryAssign(label);
 }
 #endif
+
+#if ROCKS_WITH_EDITOR_DATA
+namespace {
+
+bool IsAuthoredEdit(EditOrigin origin) noexcept {
+    return origin == EditOrigin::User || origin == EditOrigin::Tool;
+}
+
+} // namespace
+
+bool Component::CanEdit(const EditQuery& query) const noexcept {
+    return !IsAuthoredEdit(query.origin) || CanEditField(query);
+}
+
+Result<void> Component::CollectEditCompanions(EditCompanions& out) const noexcept {
+    const EditChange& change = out.Change();
+    return IsAuthoredEdit(change.origin) ? AddLinkedFields(change.memberField, out)
+                                         : Result<void>::Success();
+}
+
+void Component::AfterEdit(const EditChange& change) noexcept {
+    if (change.write == EditWriteState::NotWritten || !IsAuthoredEdit(change.origin)) {
+        return;
+    }
+
+    if (auto settled = SettleEditedField(change.memberField); !settled) {
+        Log::Warning(LogWorld, "Component #{Slot} could not settle an edited value ({Error})",
+                     Handle().slot, ErrorCodeName(settled.Error()));
+    }
+}
+
+bool Component::CanEditField(const EditQuery&) const noexcept {
+    return true;
+}
+
+Result<void> Component::AddLinkedFields(Guid, EditCompanions&) const noexcept {
+    return Result<void>::Success();
+}
+
+Result<void> Component::SettleEditedField(Guid) noexcept {
+    return Result<void>::Success();
+}
+#endif
+
+void Component::WarnFieldNotify(ErrorCode error) const noexcept {
+    Log::Warning(LogWorld, "Component #{Slot} could not notify a field change ({Error})",
+                 Handle().slot, ErrorCodeName(error));
+}
 
 void Component::OnEnabledAssigned() noexcept {
     DeferEditEffect(EditEffect::Enabled);

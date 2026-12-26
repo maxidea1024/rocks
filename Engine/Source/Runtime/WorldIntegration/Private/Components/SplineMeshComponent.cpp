@@ -131,11 +131,7 @@ Result<void> SplineMeshComponent::SetSpline(const SplineMeshParams& params,
         return component_checks::Invalid();
     }
 
-    if (!(splineParams_ == params)) {
-        splineParams_ = params;
-        isUpdatePending_ = true;
-    }
-
+    ChangeSplineField(&SplineMeshComponent::AssignSplineParams, params);
     NoteChange(update);
     return Result<void>::Success();
 }
@@ -227,21 +223,13 @@ Result<void> SplineMeshComponent::SetSplineUpDir(const Vec3d& upDir,
         return component_checks::Invalid();
     }
 
-    if (splineUpDir_ != unit) {
-        splineUpDir_ = unit;
-        isUpdatePending_ = true;
-    }
-
+    ChangeSplineField(&SplineMeshComponent::AssignSplineUpDir, unit);
     NoteChange(update);
     return Result<void>::Success();
 }
 
 void SplineMeshComponent::SetForwardAxis(SplineMeshAxis axis, SplineMeshUpdate update) noexcept {
-    if (forwardAxis_ != axis) {
-        forwardAxis_ = axis;
-        isUpdatePending_ = true;
-    }
-
+    ChangeSplineField(&SplineMeshComponent::AssignForwardAxis, axis);
     NoteChange(update);
 }
 
@@ -251,22 +239,14 @@ Result<void> SplineMeshComponent::SetSplineBoundaries(float minimum, float maxim
         return component_checks::Invalid();
     }
 
-    if (splineBoundaryMin_ != minimum || splineBoundaryMax_ != maximum) {
-        splineBoundaryMin_ = minimum;
-        splineBoundaryMax_ = maximum;
-        isUpdatePending_ = true;
-    }
-
+    ChangeSplineField(&SplineMeshComponent::AssignSplineBoundaryMin, minimum);
+    ChangeSplineField(&SplineMeshComponent::AssignSplineBoundaryMax, maximum);
     NoteChange(update);
     return Result<void>::Success();
 }
 
 void SplineMeshComponent::SetSmoothInterpRollScale(bool smooth, SplineMeshUpdate update) noexcept {
-    if (smoothInterpRollScale_ != smooth) {
-        smoothInterpRollScale_ = smooth;
-        isUpdatePending_ = true;
-    }
-
+    ChangeSplineField(&SplineMeshComponent::AssignSmoothInterpRollScale, smooth);
     NoteChange(update);
 }
 
@@ -329,8 +309,13 @@ SplineMeshCurve SplineMeshComponent::CurveFor(const ComponentBounds& meshBounds,
 // --- 필드 직접 변경 ---
 
 void SplineMeshComponent::OnSplineAssigned() noexcept {
-    RepairFields();
     isUpdatePending_ = true;
+    if (isSettingSpline_) {
+        // 부른 setter가 값을 이미 검사했고 끝에서 다시 만든다(NoteChange).
+        return;
+    }
+
+    RepairFields();
     UpdateMesh();
 }
 

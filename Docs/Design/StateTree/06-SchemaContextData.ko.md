@@ -42,6 +42,7 @@ UE 원본:
 | `Result<void> Link(StateTreeLinker& linker)` | `Link` | 성공 | 컴파일: 모든 노드 다음(6.4절) |
 
 - UE는 노드 형식 허용을 편집기 선택기만 막고 상태 종류·선택 방식 제한은 Warning 뒤 컴파일을 실패시킨다. Rocks는 데이터가 다른 길(도구·import)로도 들어오므로 셋 다 컴파일 Error다(SRD42 — SRD20과 같은 까닭).
+- 노드가 스키마를 고를 수도 있다: `StateTreeNode::RequiredSchema()`(기본은 빈 값)가 클래스를 주면 tree의 스키마가 그 클래스이거나 파생이어야 한다. 아니면 Error `State Tree ({Asset}) node ({Node}) type {Type} can't be used with schema {Schema}`와 `InvalidArgument`이고, 그 노드는 만들지 않는다. `IsNodeTypeAllowed` 바로 뒤에 본다. 대부분의 스키마는 task의 종류만 보고 허용하므로, 한 도메인의 문맥이 있어야 도는 노드(예: Smart Object의 상호작용 노드)가 이것으로 다른 tree에 놓이는 것을 막는다. UE는 도메인별 기반 struct를 그 도메인의 스키마만 허용하게 해서 편집기 선택기에서 막는다.
 - 검사 순서: 상태 종류 제한은 SR1의 `Unsupported` 검사(3.5절) 뒤, 선택 방식 제한은 종류 제한 뒤다. 한 상태가 둘 다 어기면 둘 다 알린다(단계 안 Error 모으기 — 3.7절).
 - 뒤 단계 함수: `IsScheduledTickAllowed`(SR3), `GetGlobalParameterDataType`(SR2c), `GetStateSelectionRules`(SR4e — 10.12절). UE 편집기 전용 `AllowEnterConditions`·`AllowUtilityConsiderations`·`AllowEvaluators`·`AllowMultipleTasks`·`AllowGlobalParameters`·`AllowQueuedCompilation`은 컴파일이 쓰지 않으므로 Strata StateTree 편집 단계에서 스키마에 더한다.
 - 스키마는 template이 쥐지 않는다(template은 에셋 객체를 가리키지 않는다 — 1.3절). 실행에 필요한 것(문맥 data 서술)은 컴파일이 template에 옮긴다.

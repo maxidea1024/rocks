@@ -789,8 +789,9 @@ void HeterogeneousVolumeSingleScatteringCompute(uint3 dispatchThread : SV_Dispat
             const float opacity = Luminance(1.0 - transmittance);
             if (scatterT < hit.y && previousOpacity < 0.5 && opacity > 0.5) {
                 const float3 translated = worldDirection * (scatterT * localToWorldScale);
-                const float3 previousTranslated = translated + ((cameraPositionHigh - prevCameraPositionHigh) +
-                                                                (cameraPositionLow - prevCameraPositionLow));
+                precise const float3 cameraDelta =
+                    (cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow);
+                const float3 previousTranslated = translated + cameraDelta;
                 HeterogeneousVolumeVelocityOutput[viewPixel] =
                     EncodeSceneVelocity(mul(float4(translated, 1.0), translatedWorldToClipNoJitter),
                                         mul(float4(previousTranslated, 1.0), prevTranslatedWorldToClipNoJitter),

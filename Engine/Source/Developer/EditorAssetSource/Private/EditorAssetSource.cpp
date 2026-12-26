@@ -218,7 +218,9 @@ Result<void> InitializeEditorAssetSource(EditorAssetSource::Impl& impl) noexcept
     }
 
     // PrimaryAsset 판정기는 Game 것이다(Begin 폐포·PrimaryInfo — 준비 스레드 시작 전에 만든다).
-    if (auto judged = impl.judge.Initialize(*config.types, impl.settings); !judged) {
+    if (auto judged = impl.judge.Initialize(*config.layout, *config.types, impl.settings,
+                                            config.processors, &impl.profile);
+        !judged) {
         return judged;
     }
 
@@ -332,7 +334,8 @@ Result<void> detail::BuildEditorSourceSet(EditorAssetSource::Impl& impl) noexcep
                                     impl.packages->Access(),
                                     config.types,
                                     config.engineConfigDirectory,
-                                    config.projectConfigDirectory};
+                                    config.projectConfigDirectory,
+                                    config.layout};
     return MakeEditorSourceManifest(context, impl.profile, impl.settings, *config.engineContent,
                                     impl.header);
 }

@@ -1528,6 +1528,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 #endif
     // 플레이어 화면 layer(51.5절 — GameViewportUiSubsystem과 함께 넣는다).
     game.config.localPlayerSubsystems = Span<const LocalPlayerSubsystemType>(playerSubsystems);
+
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;
     hookOptions.requestTerminationAtFrame = options.requestTerminationAtFrame;
@@ -1768,6 +1769,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                     if (connection && connection.Value()->Start()) {
                         sceneCaches = Move(caches.Value());
                         sceneConnection = Move(connection.Value());
+                        sceneConnection->SetStaticLighting(startup.project.allowStaticLighting);
                         // 소스 실행이면 기본 머티리얼 셰이더 묶음 게시를 기다린다(MDS-3c).
                         sceneConnection->AttachShaderHost(
                             modules.Services().Find<render::EngineShaderHost>());
@@ -2333,6 +2335,44 @@ bool CheckTerminationRequestBridge() noexcept {
     return passed;
 }
 
+// 레벨 맵: `--level=`이 쿠킹한 레벨을 주 Level로 열고 그 레벨의 PlayerStart에서 플레이어를 시작한다.
+// TestContent 쿠킹이 없으면 NOT RUN(2)이다. 통과 0, 실패 1이다.
+int CheckLevelMap(Allocator& allocator) noexcept {
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        return 2;
+    }
+
+    String assignment(allocator);
+    if (!assignment.TryAppend("--set=asset.cooked_root=") || !assignment.TryAppend(root.View())) {
+        return 1;
+    }
+
+    constexpr StringView LevelArgument = "--level=/Game/Maps/CornellBox";
+    const platform::ProcessArgument arguments[] = {
+        {"--engine", 8},
+        {"--frames", 8},
+        {"3", 1},
+        {LevelArgument.Data(), LevelArgument.ByteCount()},
+        {assignment.CStr(), assignment.View().ByteCount()}};
+    static char errorText[SelfTestOutputBytes];
+    const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
+    const char* const expected[] = {"[Info][Gameplay] Opened world /Game/Maps/CornellBox",
+                                    "[Info][Sandbox.Game] Pawn possessed by the local player"};
+    bool passed = child.exited && child.code == 0;
+    for (const char* line : expected) {
+        passed =
+            passed && child.stderrText.Contains(StringView(line), StringComparison::CaseSensitive);
+    }
+
+    if (!passed) {
+        printf("    exit %u, stderr:\n%.*s\n", child.code,
+               static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
+    }
+
+    return passed ? 0 : 1;
+}
+
 // 입력 경로: 자식을 4 프레임 돌리며 2번째 PumpEvents에서 큐에 KeyDown(W)를 넣게 한다. 큐 →
 // InputState → LocalPlayer 입력 소스 → PlayerController 스냅숏 → SandboxPawn 로그로 이어져야 한다
 // (창 펌프가 넣는 이벤트와 같은 자리, 순서는 프레임 번호로 정해진다).
@@ -2508,7 +2548,9 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
     input.settingsEnabled = values.enabled;
     input.desktop = platform::QueryDesktopSessionState();
     const splash::SplashSkipReason reason = splash::DecideSplashVisibility(input);
-    if (reason != splash::SplashSkipReason::None) {
+    // 숨긴 창(--hidden-window — 자체 검사의 자식)은 시작 화면을 띄우지 않지만 시작 진행은 잰다.
+    const bool progressOnly = options.hiddenWindow && options.window;
+    if (reason != splash::SplashSkipReason::None && !progressOnly) {
         Log::Debug(LogSandboxHost, "The splash screen is not shown ({Reason})",
                    splash::SplashSkipReasonName(reason));
         return result;
@@ -2551,7 +2593,10 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
         }
 
         if (auto begun = splash::StartupProgress::Begin(allocator, startupDesc)) {
-            if (auto source = begun.Value().MakeSplashSource(allocator, textContext)) {
+            // 상태 소스는 SplashScreen::Show가 넘겨받아 해제한다. 띄우지 않으면 만들지 않는다.
+            if (progressOnly) {
+                desc.source = {};
+            } else if (auto source = begun.Value().MakeSplashSource(allocator, textContext)) {
                 desc.source = source.Value();
             } else {
                 Log::Warning(LogSandboxHost, "The splash screen shows no startup progress: {Error}",
@@ -2563,6 +2608,14 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
             Log::Debug(LogSandboxHost, "Startup progress is not reported: {Error}",
                        ErrorCodeName(begun.Error()));
         }
+    }
+
+    if (progressOnly) {
+        if (result.startup) {
+            result.startup.Value().Enter(splash::StartupStep::HostServices);
+        }
+
+        return result;
     }
 
     auto shown = splash::SplashScreen::Show(allocator, desc);
@@ -2872,9 +2925,9 @@ uint32 CheckStartupShaderStep() noexcept {
 // 화면 비교 기준이다(RenderBase 8절 — backend 사이·기준 영상 대조): 채널 ±8, 어긋난 픽셀 2% 이하.
 constexpr uint32 WorldScreenChannelTolerance = 8;
 constexpr double WorldScreenMaxMismatchRatio = 0.02;
-// 화면 비율 캡처(50·150)가 100% 캡처와 적어도 이만큼 달라야 한다(비율이 실제로 적용됐는지 —
-// 측정 50% 0.73%, 150% 0.30%, 같은 비율의 두 경로는 0.003%).
-constexpr double WorldScreenMinScaledDifferenceRatio = 0.001;
+// 설정(화면 비율, anti-aliasing 방식)을 바꾼 캡처가 바꾸기 전과 적어도 이만큼 달라야 한다(설정이
+// 실제로 적용됐는지 — 측정: 같은 설정 두 번은 byte까지 같고, 바꾼 것은 가장 작은 150%가 0.049%).
+constexpr double WorldScreenMinScaledDifferenceRatio = 0.0002;
 // 장면 내용이 준비된 프레임을 0으로 세어 찍는 프레임과, 준비를 기다리는 상한 프레임이다.
 constexpr uint32 WorldScreenFrame = 58;
 constexpr uint32 WorldScreenFrameLimit = 3600;
@@ -2938,8 +2991,9 @@ double MismatchRatio(const raster::RasterImage& left, const raster::RasterImage&
 // (나) D3D12가 기준 영상(TestContent/Reference/WorldScene.png — 사람 확인)과 같은 기준 안인지 본다.
 // (다) 화면 비율(29.8절 RS6c): render.screen_percentage 50·150을 Forward+·Deferred로 찍어 두 경로가
 // 같은 기준 안이고 출력 크기가 창 크기(첫 capture)와 같은지, 창 크기를 바꾼 뒤(--resize-at-frame)
-// 50%를 두 경로로 찍어 같은지·크기가 바뀌었는지 본다. (라) TAA Main(29.9절 RS6d2 —
-// render.temporal_aa.upsampling 0): 100%·50%가 기본 TAA의 같은 비율 캡처와 다르고 두 경로가 같다.
+// 50%를 두 경로로 찍어 같은지·크기가 바뀌었는지 본다. (라) TAA(render.anti_aliasing.method 2 —
+// 기본은 TSR이다)와 TAA Main(29.9절 RS6d2 — render.temporal_aa.upsampling 0): TAA는 TSR과, Main은
+// TAA의 같은 비율 캡처와 다르고 두 경로가 같다.
 // (마) 카메라 시퀀스(29.9절 RS6d3 — --camera-path): rotate·fast는 정지와 다르고 두 경로가 같으며,
 // cut 뒤 화면은 cut-reference와 같다(cut 잔상 0).
 // 쿠킹이 없으면 NOT RUN(2), Vulkan 장치가 없으면 그 backend만 NOT RUN이다. 실패 수(0·1)를 돌려준다.
@@ -2970,7 +3024,7 @@ uint32 CheckWorldScreen() noexcept {
         const char* name;
         const char* argument;
         bool optional;
-        const char* settings[3];
+        const char* settings[4];
         usize compareTo;
         bool sameSizeAsFirst;
         bool resize;
@@ -3038,36 +3092,56 @@ uint32 CheckWorldScreen() noexcept {
          8,
          false,
          true},
-        // TAA Main(29.9절 RS6d2 — render.temporal_aa.upsampling 0): 100%는 기본 TAA(d3d12)와, 50%는
-        // 기본 TAA 50%(d3d12-sp50)와 달라야 하고(설정이 view에 닿았다는 증거) 각각 두 경로가 같다.
-        {"d3d12-taa-main",
+        // TAA(render.anti_aliasing.method 2)다. 100%는 기본인 TSR(d3d12)과, 50%는 TSR
+        // 50%(d3d12-sp50)와 달라야 한다.
+        {"d3d12-taa",
          "--graphics=d3d12",
          false,
-         {"--set=render.temporal_aa.upsampling=0", nullptr, nullptr},
+         {"--set=render.anti_aliasing.method=2", nullptr, nullptr},
          NoCompare,
          true,
          false},
+        {"d3d12-taa-sp50",
+         "--graphics=d3d12",
+         false,
+         {"--set=render.anti_aliasing.method=2", "--set=render.screen_percentage=50", nullptr},
+         NoCompare,
+         true,
+         false,
+         4},
+        // TAA Main(29.9절 RS6d2 — render.temporal_aa.upsampling 0): 100%는 d3d12-taa와, 50%는
+        // d3d12-taa-sp50과 달라야 하고(설정이 view에 닿았다는 증거) 각각 두 경로가 같다.
+        {"d3d12-taa-main",
+         "--graphics=d3d12",
+         false,
+         {"--set=render.anti_aliasing.method=2", "--set=render.temporal_aa.upsampling=0"},
+         NoCompare,
+         true,
+         false,
+         10},
         {"d3d12-taa-main-deferred",
          "--graphics=d3d12",
          false,
-         {"--set=render.temporal_aa.upsampling=0", "--set=render.path=1", nullptr},
-         10,
+         {"--set=render.anti_aliasing.method=2", "--set=render.temporal_aa.upsampling=0",
+          "--set=render.path=1"},
+         12,
          true,
          false},
         {"d3d12-taa-main-sp50",
          "--graphics=d3d12",
          false,
-         {"--set=render.temporal_aa.upsampling=0", "--set=render.screen_percentage=50", nullptr},
+         {"--set=render.anti_aliasing.method=2", "--set=render.temporal_aa.upsampling=0",
+          "--set=render.screen_percentage=50"},
          NoCompare,
          true,
          false,
-         4},
+         11},
         {"d3d12-taa-main-sp50-deferred",
          "--graphics=d3d12",
          false,
-         {"--set=render.temporal_aa.upsampling=0", "--set=render.screen_percentage=50",
-          "--set=render.path=1"},
-         12,
+         {"--set=render.anti_aliasing.method=2", "--set=render.temporal_aa.upsampling=0",
+          "--set=render.screen_percentage=50", "--set=render.path=1"},
+         14,
          true,
          false},
         // TAA 카메라 시퀀스(29.9절 RS6d3 — --camera-path): rotate·fast는 정지 d3d12와 달라야
@@ -3085,7 +3159,7 @@ uint32 CheckWorldScreen() noexcept {
          "--graphics=d3d12",
          false,
          {"--camera-path", "rotate", "--set=render.path=1"},
-         14,
+         16,
          true,
          false},
         {"d3d12-fast",
@@ -3099,7 +3173,7 @@ uint32 CheckWorldScreen() noexcept {
          "--graphics=d3d12",
          false,
          {"--camera-path", "fast", "--set=render.path=1"},
-         16,
+         18,
          true,
          false},
         {"d3d12-cut-reference",
@@ -3117,7 +3191,7 @@ uint32 CheckWorldScreen() noexcept {
          "--graphics=d3d12",
          false,
          {"--camera-path", "cut-reference", "--set=render.path=1"},
-         18,
+         20,
          true,
          false,
          NoCompare,
@@ -3128,7 +3202,7 @@ uint32 CheckWorldScreen() noexcept {
          "--graphics=d3d12",
          false,
          {"--camera-path", "cut", nullptr},
-         18,
+         20,
          true,
          false,
          NoCompare,
@@ -3139,7 +3213,7 @@ uint32 CheckWorldScreen() noexcept {
          "--graphics=d3d12",
          false,
          {"--camera-path", "cut", "--set=render.path=1"},
-         20,
+         22,
          true,
          false,
          NoCompare,
@@ -4854,6 +4928,15 @@ uint32 RunEngineHostSelfTest() noexcept {
     const bool terminated = CheckTerminationRequestBridge();
     printf("  [%s] engine host: a termination request ends the engine run normally\n",
            terminated ? "PASS" : "FAIL");
+    const int levelMap = CheckLevelMap(allocator);
+    if (levelMap == 2) {
+        printf("  [NOT RUN] engine host: --level (no TestContent cook — asset-cook "
+               "--profile=Windows --project=Programs/Sandbox/TestContent)\n");
+    } else {
+        printf("  [%s] engine host: --level opens a cooked level as the main level\n",
+               levelMap == 0 ? "PASS" : "FAIL");
+    }
+
     const int windowLifecycle = CheckWindowLifecycle(allocator);
     if (windowLifecycle == 2) {
         printf(
@@ -4882,7 +4965,8 @@ uint32 RunEngineHostSelfTest() noexcept {
            (tunnel == 1 ? 1u : 0u) + (hdri == 1 ? 1u : 0u) + (passed ? 0u : 1u) +
            (configured ? 0u : 1u) + (traced ? 0u : 1u) + (traits ? 0u : 1u) +
            (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u) +
-           (worldScreen == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u);
+           (worldScreen == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u) +
+           (levelMap == 1 ? 1u : 0u);
 }
 
 } // namespace sandbox

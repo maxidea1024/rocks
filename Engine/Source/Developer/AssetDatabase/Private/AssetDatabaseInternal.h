@@ -19,12 +19,30 @@
 // AssetDatabase 모듈 안에서 함께 쓰는 도우미다(Docs/Design/AssetSystem 7.1절).
 namespace rocks::asset_database_detail {
 
-// 엔진 디렉터리 아래 Config 이름이다(4.7절 5 — 엔진 별칭 표·임시 파일 정리).
-inline constexpr StringView EngineConfigName = "Config";
-
 // pieces를 차례로 out 뒤에 붙인다. 처음 실패한 붙이기의 오류를 돌려준다(그때까지 붙인 것은 남는다 —
 // 호출자는 실패하면 out을 버린다). 짧은 조각 여러 개를 한 실패 지점으로 묶는다.
 inline Result<void> AppendAll(StringBuilderBase& out, Span<const StringView> pieces) noexcept {
+    for (StringView piece : pieces) {
+        if (auto appended = out.TryAppend(piece); !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 저장하지 않은 bulk의 임시 폴더 이름이다(Intermediate 아래 — 7.1절 28).
+inline constexpr StringView UnsavedBulkDirectoryName = "UnsavedBulk";
+
+// layout의 저장하지 않은 bulk 임시 폴더 경로를 out에 둔다. Initialize 전 배치면 빈 문자열이다(파일
+// 시스템 루트 아래 경로를 만들지 않게).
+inline Result<void> UnsavedBulkDirectory(const ProjectLayout& layout, String& out) noexcept {
+    out.Clear();
+    if (layout.Root().IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const StringView pieces[] = {layout.IntermediateDirectory(), "/", UnsavedBulkDirectoryName};
     for (StringView piece : pieces) {
         if (auto appended = out.TryAppend(piece); !appended) {
             return appended;

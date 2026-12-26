@@ -16,33 +16,41 @@
       "source": "Tag Query Expression",
       "context": "rocks::tags::TagQueryExpression DisplayName"
     },
+    "0a666030-f0ef-25a6-a381-ba2847201c5f": {
+      "source": "Tag Requirements",
+      "context": "rocks::tags::TagRequirements DisplayName"
+    },
     "242cf562-e12a-25df-3ecb-e3cfac304600": {
       "source": "Type",
       "context": "rocks::tags::TagQueryExpression::type DisplayName"
+    },
+    "249db798-5f7d-a5d3-9866-cdd93c7ed3c1": {
+      "source": "Query",
+      "context": "rocks::tags::TagRequirements::query DisplayName"
     },
     "27156bc6-a7a3-d972-363e-13c20d309c9d": {
       "source": "No Tags Match",
       "context": "rocks::tags::TagQueryExpressionType::NoTagsMatch DisplayName"
     },
-    "306ac698-5b79-491a-ccd1-3567ebd3d7eb": {
-      "source": "Tag",
-      "context": "Category Tag"
-    },
     "317f49a5-8d3b-2f15-3715-6a5f438dddbe": {
       "source": "Expressions",
       "context": "rocks::tags::TagQuery::expressions DisplayName"
-    },
-    "375e61b1-d329-de7f-01d2-0f2021bde591": {
-      "source": "Tags",
-      "context": "Category Tags"
     },
     "380f8068-5102-73ee-b1c4-d6a9da3d4182": {
       "source": "Tag",
       "context": "rocks::tags::Tag DisplayName"
     },
+    "555e5b7f-3809-563b-b96d-f61ebd073a4f": {
+      "source": "Required",
+      "context": "rocks::tags::TagRequirements::required DisplayName"
+    },
     "76284980-b607-bcbe-947b-37fcd974a579": {
       "source": "All Tags Match",
       "context": "rocks::tags::TagQueryExpressionType::AllTagsMatch DisplayName"
+    },
+    "830b18d9-4b3c-a7d4-48ac-d98cd2eb65aa": {
+      "source": "Ignored",
+      "context": "rocks::tags::TagRequirements::ignored DisplayName"
     },
     "88c9629d-8970-71f8-0dd1-af0db95cbbe5": {
       "source": "Tag Query Expression Type",

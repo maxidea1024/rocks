@@ -138,7 +138,7 @@ float PastRadiaPlaneDepth(float2 uv, float3 moved, float3 normal, float fallback
 // 비친 물체가 지난 화면에 비치던 자리의 이력이다.
 RadiaReflectionPast ReadRadiaMirroredPast(RadiaProbeSurface surface, float distanceAlong, float surfaceDepth,
                                           float tolerance) {
-    const float3 cameraMove =
+    precise const float3 cameraMove =
         (cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow);
     // 거울 속의 물체는 표면 뒤로 맞은 거리만큼 떨어져 있는 것과 같다.
     const float3 mirrored = surface.position - RadiaTowardCamera(surface.position) * distanceAlong + cameraMove;

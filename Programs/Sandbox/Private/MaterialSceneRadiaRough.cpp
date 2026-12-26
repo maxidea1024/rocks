@@ -20,7 +20,7 @@ using radia_test::RadiaSceneRoughness;
 using radia_test::RadiaSurfaceHit;
 
 constexpr uint32 RoughPixelStep = 6;
-// probe의 칸과 줄인 격자가 lobe를 넓히고, 밝은 빛을 눌러서 섞는다. 물체마다의 평균은 가깝다.
+// probe의 칸과 줄인 격자가 lobe를 넓힌다. 물체마다의 평균은 가깝다.
 constexpr double RoughAverageTolerance = 0.35;
 constexpr double RoughPixelTolerance = 0.8;
 constexpr uint32 RoughWrongShare = 10;
@@ -53,7 +53,7 @@ void CheckRadiaRoughReflection(const render::ViewDesc& view, const Array<uint8>&
             }
 
             const uint32 index = row * width + column;
-            const Vec3d expected = radia_test::ReflectedRadiance(
+            const Vec3d expected = radia_test::CompressedReflectedRadiance(
                 hit, direction * -1.0, RadiaSceneRoughness, index + 1, light);
             const Vec3d value = PixelColor(gather, first + index);
             faces[hit.object].Add(value, expected);

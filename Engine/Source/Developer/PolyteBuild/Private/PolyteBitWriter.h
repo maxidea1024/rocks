@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Platform/PlatformMath.h>
 #include <Core/Containers/Span.h>
 
 // 0으로 채운 uint 배열에 bit를 이어 적는다.
@@ -38,7 +39,7 @@ constexpr uint32 WordsForBits(uint64 bits) noexcept {
 
 // 0부터 range까지의 값을 담는 bit 수다.
 constexpr uint32 BitsForRange(uint32 range) noexcept {
-    return range == 0 ? 0 : 32 - static_cast<uint32>(__builtin_clz(range));
+    return 32 - platform::PlatformMath::CountLeadingZeros32(range);
 }
 
 } // namespace rocks::polyte_build

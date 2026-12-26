@@ -243,8 +243,9 @@ void CheckVelocityScene(const Array<uint8>& velocity, const Array<uint8>& depth,
         return;
     }
 
-    const double animatedLeft = CenterY(VelocitySceneObject::Animated) - CubeSpacing * 0.5;
-    const int32 firstAnimatedColumn = PixelAt(animatedLeft, 0.0).x;
+    // 이 cube는 화면 오른쪽 끝이라 앞면보다 왼쪽에 옆면이 보인다. 바로 왼쪽 cube 앞면의 오른쪽
+    // 모서리부터가 이 cube다.
+    const double neighborRight = CenterY(VelocitySceneObject::MovingPushed) + MoveStep + CubeHalf;
     double depthError = 0.0;
     uint32 flagged = 0;
     uint32 misplaced = 0;
@@ -252,7 +253,7 @@ void CheckVelocityScene(const Array<uint8>& velocity, const Array<uint8>& depth,
         for (int32 x = 0; x < VelocitySceneSize.x; ++x) {
             const Sample motion = VelocityAt(velocity, IntVec2(x, y));
             const Sample extra = VelocityAt(depth, IntVec2(x, y));
-            const bool expected = motion.written && x >= firstAnimatedColumn;
+            const bool expected = motion.written && FacePosition(x, y).x > neighborRight;
             depthError = math::Max(depthError, math::Abs(extra.x));
             flagged += expected ? 1u : 0u;
             misplaced += extra.y != (expected ? 1.0 : 0.0) ? 1u : 0u;

@@ -20,6 +20,7 @@
 #include <RenderData/RenderLocalFogVolumeDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <RenderData/RenderSkinBone.h>
+#include <RenderData/RenderStaticLightingDesc.h>
 #include <RenderData/RenderSubsurfaceProfileDesc.h>
 #include <RenderData/RenderToonProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
@@ -53,6 +54,11 @@ enum class RenderInstanceKind : uint8 {
     // RenderInstanceDesc::splineMesh와 splineMeshUpdates로, 휜 상자는 localBounds로 온다.
     SplineMesh = 4
 };
+
+// 구운 라이트맵을 가질 수 있는 종류인가다. 인스턴스 묶음은 굽지 않는다.
+constexpr bool CanHaveLightmap(RenderInstanceKind kind) noexcept {
+    return kind == RenderInstanceKind::StaticMesh || kind == RenderInstanceKind::SplineMesh;
+}
 
 // 인스턴스 플래그 비트다.
 enum RenderInstanceFlagBits : uint32 {
@@ -177,6 +183,9 @@ struct RenderInstanceDesc {
     // 이 거리(cm) 안의 자기 표면은 거리장 그림자를 드리우지 않는다(UE DistanceFieldSelfShadowBias
     // — Renderer 37.5i절, 0 이상). 바꾸려면 인스턴스를 다시 추가한다.
     float distanceFieldSelfShadowBias = 0.0f;
+    // 구운 정적 조명(Renderer 30.6.3절 RS7e1)이다. CanHaveLightmap이 참인 종류만 가질 수 있다.
+    // 바꾸려면 인스턴스를 다시 추가한다.
+    RenderStaticLightingDesc staticLighting;
     // section 순 머티리얼이다(UE GetMaterial(sectionIndex) — 메시 section은 slot 번호를 갖지
     // 않는다). 수가 메시 section 수와 같아야 한다(다르면 계약 위반 — 그 추가를 거부). null은
     // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명). Particles는 비운다.
@@ -244,6 +253,12 @@ struct SceneChangeList {
     // 적용한다.
     Span<const RenderMaterialAdd> materialReplaces;
     Span<const RenderMaterialUpdate> materialUpdates;
+    // 라이트맵 atlas 추가(렌더러 전역 테이블 — Docs/Design/Renderer 30.6.3절)다. 인스턴스 추가
+    // 앞이라 인스턴스가 같은 packet의 새 atlas를 가리킬 수 있다.
+    Span<const RenderLightmapAtlasAdd> lightmapAtlasAdds;
+    // 살아 있는 atlas의 텍스처를 새 것으로 바꾼다(에디터에서 다시 쿠킹한 텍스처). id와 쓰는
+    // 인스턴스는 그대로고, 품질은 바꿀 수 없다. 추가 다음에 적용한다.
+    Span<const RenderLightmapAtlasAdd> lightmapAtlasReplaces;
     Span<const RenderMeshAdd> meshAdds;
     Span<const RenderInstanceId> removes;
     Span<const RenderInstanceAdd> adds;
@@ -262,6 +277,8 @@ struct SceneChangeList {
     Span<const RenderClothUpdate> clothUpdates;
     Span<const RenderMaterialAssignment> materialAssignments;
     Span<const RenderMeshId> meshRemoves;
+    // 라이트맵 atlas 제거다(인스턴스 제거 뒤).
+    Span<const RenderLightmapAtlasId> lightmapAtlasRemoves;
     Span<const RenderMaterialId> materialRemoves;
     // subsurface profile 제거다. 머티리얼 제거 뒤라 지운 머티리얼이 놓은 profile을 지울 수 있다.
     Span<const RenderSubsurfaceProfileId> subsurfaceProfileRemoves;
@@ -374,18 +391,21 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.heterogeneousVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
         !changes.terrainEditorFlagUpdates.IsEmpty() || !changes.terrainPolyteUpdates.IsEmpty() ||
-        !changes.terrainEditorDisplayUpdates.IsEmpty() ||
+        !changes.terrainEditorDisplayUpdates.IsEmpty() || !changes.lightmapAtlasAdds.IsEmpty() ||
+        !changes.lightmapAtlasReplaces.IsEmpty() || !changes.lightmapAtlasRemoves.IsEmpty() ||
         !changes.sparseVolumeTextureAdds.IsEmpty() || !changes.sparseVolumeTextureRemoves.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
            changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull() ||
            changes.releaseEngineDefaultMaterial;
 }
 
-// 이미 있는 전역 값(머티리얼·profile)의 내용을 바꾸는가다. 전역 값은 한 packet에만 실리지만 모든
-// 장면의 그림이 달라질 수 있으므로, 참이면 packet의 장면만이 아니라 모든 장면을 다시 그린다.
+// 이미 있는 전역 값(머티리얼·profile·라이트맵 atlas)의 내용을 바꾸는가다. 전역 값은 한 packet에만
+// 실리지만 모든 장면의 그림이 달라질 수 있으므로, 참이면 packet의 장면만이 아니라 모든 장면을 다시
+// 그린다.
 inline bool HasSharedContentChanges(const SceneChangeList& changes) noexcept {
     return !changes.materialReplaces.IsEmpty() || !changes.materialUpdates.IsEmpty() ||
-           !changes.subsurfaceProfileUpdates.IsEmpty() || !changes.toonProfileUpdates.IsEmpty();
+           !changes.subsurfaceProfileUpdates.IsEmpty() || !changes.toonProfileUpdates.IsEmpty() ||
+           !changes.lightmapAtlasReplaces.IsEmpty();
 }
 
 } // namespace rocks::render

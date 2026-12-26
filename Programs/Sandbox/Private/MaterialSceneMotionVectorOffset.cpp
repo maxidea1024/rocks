@@ -16,8 +16,9 @@ namespace {
 // cube 앞면까지의 거리와 반 폭(cm)이다.
 constexpr double OffsetFaceDistance = 450.0;
 constexpr double OffsetCubeHalf = 50.0;
-// 첫 프레임의 중심 y(cm)다. 앞의 둘 사이에 틈이 있고(움직인 뒤 15 cm) offset이 그 틈을 넘는다.
-constexpr double OffsetCenters[] = {-150.0, -40.0, 120.0};
+// 첫 프레임의 중심 y(cm)다. 앞의 둘 사이에 틈이 있고(움직인 뒤 15 cm) offset이 그 틈을 넘는다. 틈은
+// 화면 가운데에 둔다. 옆으로 벗어나면 틈으로 배경이 아니라 cube의 옆면이 보인다.
+constexpr double OffsetCenters[] = {-57.5, 52.5, 212.5};
 constexpr double OffsetMoveStep = 5.0;
 // M_MotionVectorOffset의 offset(+Y cm)이다.
 constexpr double MaterialOffset = 30.0;

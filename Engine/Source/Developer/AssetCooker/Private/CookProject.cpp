@@ -765,6 +765,7 @@ Result<void> CookProject(Allocator& allocator, const CookProjectRequest& request
     // 프로파일별 의존 제외(10.2절 "IG1c1 개정").
     targetRequest.processors = request.processors;
     targetRequest.profile = request.profile;
+    targetRequest.disabledMounts = request.disabledMounts;
     CookTargetSet targets(allocator);
     if (auto computed = ComputeCookTargets(allocator, targetRequest, targets); !computed) {
         return computed;

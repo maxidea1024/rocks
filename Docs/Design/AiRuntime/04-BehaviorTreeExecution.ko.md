@@ -128,6 +128,8 @@ UE 함수를 그대로 옮긴다. 노드는 실행 노드 포인터로, 실행 �
 
 - **크기·배치**: template의 `InstanceMemorySize()`·`InstanceMemoryAlignment()`(3.7절 7). instance memory 블록과 persistent memory는 component allocator로 그 정렬에 맞춰 만든다.
 - **형식 계약(AID16)**: node memory 형식은 trivially copyable이다. 실행기가 탐색 되돌림(UE `CopyInstanceMemoryToPersistent`·`FromPersistent`)과 하위 트리 저장·복원(AI2d)에서 블록을 byte로 복사하기 때문이다(UE도 `TArray<uint8>` 복사다). `BtNodeMemory<T>`는 `static_assert`로 이를 막는다. 할당한 자원(문자열·배열)은 node memory에 두지 않고 handle(번호)로 둔다. `Cleanup`은 소멸자를 부르지 않는다(trivially destructible) — node 전용 정리는 `CleanupMemory` override에 쓴다.
+- **노드 실행 객체(AID101)**: 할당한 자원이 필요한 노드는 `BtNodeInstance`를 파생한 객체를 `BehaviorTreeComponent::AddNodeInstance`에 맡기고 memory에는 번호(`BtNodeInstanceKey`)만 둔다. UE의 `bCreateNodeInstance`와 `NodeInstances`가 하던 일이다. `InitializeMemory(Initialize)`에서 맡기고 `CleanupMemory(Destroy)`에서 `RemoveNodeInstance`로 뺀다. 하위 트리를 내렸다 올려도 번호가 memory와 함께 남아 같은 객체를 쓴다. 번호는 다시 쓰지 않으므로 옛 memory 사본이 남의 객체를 가리키지 않는다. 첫 쓰임은 StateTree를 돌리는 task다([StateTree](../StateTree/12-GameplayStateTree.ko.md) 12.9절).
+- **중단 중의 멈춤과 바꾸기(AID102)**: 탐색이 활성 task를 중단하는 동안(`AbortCurrentTask`)에도 Tick 때처럼 트리 모양을 바꾸는 action을 미룬다. 중단된 task가 `StopTree`나 `StartTree`를 부르면 중단이 끝난 뒤 처리하고, 트리가 비었으면 찾은 다음 task를 실행하지 않는다. UE는 부른 자리에서 처리해 도는 노드를 부술 수 있다.
 - **초기화**(UE `FBehaviorTreeInstance::Initialize`, 순서 그대로): composite의 service → composite → 가지마다 [decorator → (composite면) 재귀, (task면) task service → task]. 노드마다 special memory를 먼저 초기화하고(tick 간격 memory 0, composite memory — 아래) `InitializeMemory(owner, memory, reason)`을 부른다. `RestoreSubtree`는 persistent에서 복사한 byte를 그대로 쓴다(UE `InitializeNodeMemory<T>`는 `Initialize`일 때만 생성한다).
 - **정리**(UE `Cleanup`·`CleanupNodes`, 같은 순서): `CleanupMemory(owner, memory, reason)`. `Destroy`면 그 기록의 persistent memory를 놓고, `StoreSubtree`면 instance memory를 persistent에 복사한다. `RemoveAllInstances`는 stack이 있으면 `StopTree(Forced)` 뒤 남은 기록마다 persistent memory로 `Cleanup(Destroy)`를 부르고 기록을 비운다(UE).
 - **composite memory(AID17)**: UE `FBTCompositeMemory { int8 CurrentChild; int8 OverrideChild; }`는 composite instance memory 앞부분이다(파생 memory가 상속). Rocks는 composite special memory `BtCompositeMemory { int16 currentChild; int16 overrideChild; }`로 둔다. 파생 composite의 instance memory는 자기 형식만 쓴다. 가지 수 상한 255(3.7절 3)를 담으려고 `int16`이다. `BtRuntimeComposite::SpecialMemorySize`가 이것을 알리고(3.7절 7 배치를 그대로 쓴다) `CompositeMemory(search)`로 읽는다.
@@ -150,6 +152,8 @@ UE 함수를 그대로 옮긴다. 노드는 실행 노드 포인터로, 실행 �
 ### 4.9 branch action 미루기
 
 UE `SuspendBranchActions`·`ResumeBranchActions`·`FBTSuspendBranchActionsScoped` 그대로다. suspend는 다시 들어갈 수 없다(계약 위반 — 디버그 검사). suspend 중 미룰 수 있는 요청은 대기열(`pendingBranchActions_` — 노드·결과·action)에 넣고, resume이 빌 때까지 꺼내 처리한다(처리 중 새로 쌓인 것도). 처리 규칙은 UE와 같다(decorator action은 그 decorator가 아직 활성일 때만 — AI2c, `ActiveNodeEvaluate`는 활성 노드가 같을 때만, `SubTreeEvaluate`는 활성 instance 뿌리가 같을 때만). 대기열 넣기의 할당 실패는 Error 로그 `Behavior tree ({Asset}) can't queue branch action {Action}: {Error}` 뒤 그 요청을 버린다(4.11절).
+
+- **탐색 콜백(AID111 — 14.13절)**: 탐색 중 decorator의 조건·통지와 service의 탐색 시작을 부르는 동안은 `ChangingTopologyActions`도 미룬다. suspend 범위와 달리 범위가 끝날 때 처리하지 않는다. `ProcessExecutionRequest`와 `ProcessPendingInitialize`가 끝난 뒤, 그 밖이면 다음 Tick에 처리한다.
 
 ### 4.10 AI 메시지(Gameplay)
 

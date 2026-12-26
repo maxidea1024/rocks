@@ -18,7 +18,8 @@ constexpr LogCategory LogDerivedPackages{"DerivedAssets"};
 
 } // namespace
 
-Result<ObjectHandle> EditorPackageSet::CreateDerivedShell(AssetId id, TypeId type) noexcept {
+Result<ObjectHandle> EditorPackageSet::CreateDerivedShell(AssetId id, TypeId type,
+                                                          AssetMount mount) noexcept {
     using Out = Result<ObjectHandle>;
     ConstructionContext transaction(*registry_, Access());
     auto package = NewPackage(transaction, id, PackageKind::Editor);
@@ -32,6 +33,7 @@ Result<ObjectHandle> EditorPackageSet::CreateDerivedShell(AssetId id, TypeId typ
 
     EditorPackageInfo info(*allocator_);
     info.id = id;
+    info.mount = mount;
     info.derived = true;
     info.unfilled = true;
     if (auto published = PublishNew(transaction, package.Value(), Move(info)); !published) {
@@ -75,7 +77,7 @@ Result<ObjectHandle> EditorPackageSet::OpenForReference(AssetId id, Array<Editor
         return fail(AssetDiagnosticCode::None, synced.Error());
     }
 
-    auto shell = CreateDerivedShell(id, entry.Value()->type);
+    auto shell = CreateDerivedShell(id, entry.Value()->type, entry.Value()->mount);
     if (!shell) {
         return fail(AssetDiagnosticCode::None, shell.Error());
     }
@@ -90,6 +92,7 @@ Result<ObjectHandle> EditorPackageSet::OpenDerived(const AssetIndexEntry& entry,
     Allocator& allocator = *allocator_;
     const AssetId id = entry.id;
     const TypeId type = entry.type;
+    const AssetMount mount = entry.mount;
     auto fail = [&](AssetDiagnosticCode code, ErrorCode error) noexcept {
         return editor_package_detail::EditorFail<ObjectHandle>(
             failure, editor_package_detail::EditorDiagnostic(code, error, id));
@@ -188,7 +191,7 @@ Result<ObjectHandle> EditorPackageSet::OpenDerived(const AssetIndexEntry& entry,
 
     // 빈 대표 에셋을 먼저 공개한다. 생성기는 편집기가 에셋을 고치는 것과 같은 방법으로 채운다.
     if (Find(id) == nullptr) {
-        if (auto created = CreateDerivedShell(id, type); !created) {
+        if (auto created = CreateDerivedShell(id, type, mount); !created) {
             return abandonWith(created.Error());
         }
     }

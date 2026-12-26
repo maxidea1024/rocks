@@ -292,8 +292,10 @@ Result<void> MaterialDiagnosis::Examine(Findings& out, bool& unchanged) noexcept
     // 연 의존 패키지는 열어 둔다. 닫으면 편집할 때마다 다시 읽는다.
     uint64 opens = 0;
     EditorDependencyOpener opener(sources_.packages, opens);
-    const MaterialCookGatherContext gather{
-        .registry = &registry, .access = access, .opener = &opener};
+    const MaterialCookGatherContext gather{.registry = &registry,
+                                           .access = access,
+                                           .opener = &opener,
+                                           .nodes = &sources_.catalog.Nodes()};
     // 머티리얼 읽기 borrow를 쥐므로 이 함수 안에서 끝낸다. 저장 전에는 참조가 아직 맞춰지지 않을 수
     // 있어 MissingReference는 보지 않는다.
     MaterialTranslationPrepared prepared(allocator_);

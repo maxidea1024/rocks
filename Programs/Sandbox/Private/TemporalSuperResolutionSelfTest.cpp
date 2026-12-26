@@ -79,7 +79,9 @@ constexpr double MaxFlickerRatio = 0.9;
 // 되는 평균 거리다.
 constexpr double MaxThinVarianceRatio = 1.0;
 constexpr double MaxThinLoss = 0.1;
-constexpr double MaxThinGhostDistance = 0.01;
+// 줄이 처음부터 없던 화면보다 더 남는 거리다.
+constexpr double MaxThinGhostDistance = 0.002;
+constexpr double MaxThinFadeLoss = 0.002;
 // 가는 줄의 폭과 간격(출력 화소)이다. 비율 50%에서 줄은 render 화소의 절반쯤이다.
 constexpr double WireWidth = 1.1;
 constexpr double WirePeriod = 9.0;
@@ -571,6 +573,41 @@ double PixelDistance(const Image& a, const Image& b, int32 x, int32 y) noexcept 
     return sum / 3.0;
 }
 
+// a의 화소에서 b의 5 × 5 이웃 가운데 가장 닮은 화소까지의 거리다. 표본이 하나뿐인 화소는 바로 옆
+// 무늬의 색일 수 있다.
+double NeighborhoodDistance(const Image& a, const Image& b, int32 x, int32 y) noexcept {
+    double least = 1.0;
+    for (int32 dy = -2; dy <= 2; ++dy) {
+        for (int32 dx = -2; dx <= 2; ++dx) {
+            double sum = 0.0;
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const float left = a.At(x, y, channel);
+                if (!math::IsFinite(left)) {
+                    return 1.0;
+                }
+
+                sum += math::Abs(Compress(double{left}) -
+                                 Compress(double{b.At(x + dx, y + dy, channel)}));
+            }
+
+            least = math::Min(least, sum / 3.0);
+        }
+    }
+
+    return least;
+}
+
+double AverageDistance(const Image& a, const Image& b) noexcept {
+    double sum = 0.0;
+    for (int32 y = 0; y < OutputSize.y; ++y) {
+        for (int32 x = 0; x < OutputSize.x; ++x) {
+            sum += PixelDistance(a, b, x, y);
+        }
+    }
+
+    return sum / (static_cast<double>(OutputSize.x) * OutputSize.y);
+}
+
 double Psnr(const Image& image, const Image& reference) noexcept {
     double sum = 0.0;
     for (int32 y = 0; y < OutputSize.y; ++y) {
@@ -912,16 +949,29 @@ void CheckMovingObject(Harness& harness, Allocator& allocator, bool orthographic
     const int32 revealedRight = static_cast<int32>(frame.pattern.objectLeft) - 1;
     const int32 revealedLeft = static_cast<int32>(frame.pattern.objectLeft - Step);
     const int32 middle = static_cast<int32>(frame.pattern.objectLeft + ObjectSize * 0.5);
-    bool revealed = true;
+    double worstShare = 0.0;
+    int32 worstX = 0;
+    int32 worstY = 0;
     for (int32 y = top; y < bottom; ++y) {
-        const double objectDistance = PixelDistance(withObject, background, middle, y);
+        const double objectDistance = NeighborhoodDistance(withObject, background, middle, y);
         for (int32 x = revealedLeft; x < revealedRight; ++x) {
-            revealed =
-                revealed && PixelDistance(harness.output, background, x, y) < objectDistance * 0.5;
+            const double share =
+                NeighborhoodDistance(harness.output, background, x, y) / objectDistance;
+            if (!(share <= worstShare)) {
+                worstShare = share;
+                worstX = x;
+                worstY = y;
+            }
         }
     }
 
-    SuperResolutionCheck(revealed, "newly revealed pixels show the background at once");
+    printf("    super resolution revealed pixel (%d, %d) of [%d, %d): %.3f of the object, color "
+           "%.3f %.3f %.3f\n",
+           worstX, worstY, revealedLeft, revealedRight, worstShare,
+           static_cast<double>(harness.output.At(worstX, worstY, 0)),
+           static_cast<double>(harness.output.At(worstX, worstY, 1)),
+           static_cast<double>(harness.output.At(worstX, worstY, 2)));
+    SuperResolutionCheck(worstShare < 0.5, "newly revealed pixels show the background at once");
     bool object = true;
     for (int32 y = top; y < bottom; ++y) {
         object = object && PixelDistance(harness.output, withObject, middle, y) < 0.02;
@@ -990,10 +1040,28 @@ void CheckFlickering(Harness& harness, Allocator& allocator) noexcept {
     SuperResolutionCheck(on <= off * MaxFlickerRatio, "the flicker measurement calms a fine grid");
 }
 
+// 줄을 없앤 뒤 frames프레임을 돌리고 바탕과의 거리를 돌려준다(MeasureVariance 바로 뒤). 실패하면
+// 음수다.
+double MeasureFade(Harness& harness, const Image& background, FrameDesc frame, uint32 first,
+                   uint32 frames) noexcept {
+    frame.pattern.wires = false;
+    for (uint32 index = 0; index < frames; ++index) {
+        // MeasureVariance가 쓴 번호 뒤로 잇는다.
+        frame.index = VarianceFrames + first + index;
+        if (!harness.Run(frame)) {
+            return -1.0;
+        }
+    }
+
+    return AverageDistance(harness.output, background);
+}
+
 // render 화소보다 가는 줄은 프레임마다 나타났다 사라진다. 판정을 켜면 덜 깜박이고 모양을 지키며,
-// 줄이 없어지면 곧 바탕만 남는다.
+// 줄이 없어지면 바탕만 남는다. 깜박임 판정이 줄의 진폭을 프레임마다 5%씩 잊으므로(UE와 같다)
+// 그동안은 이력이 남는다. 가는 물체 판정이 그 시간을 늘리지는 않아야 한다.
 void CheckThinGeometry(Harness& harness, Allocator& allocator) noexcept {
-    constexpr uint32 FadeFrames = 24;
+    constexpr uint32 EarlyFrames = 24;
+    constexpr uint32 FadeFrames = 160;
     FrameDesc frame;
     frame.renderSize = HalfSize;
     frame.pattern.wires = true;
@@ -1006,6 +1074,9 @@ void CheckThinGeometry(Harness& harness, Allocator& allocator) noexcept {
 
     const double offVariance = MeasureVariance(harness, allocator, frame);
     const double offPsnr = Psnr(harness.output, reference);
+    const double offEarly = MeasureFade(harness, background, frame, 0, EarlyFrames);
+    const double offGhost =
+        MeasureFade(harness, background, frame, EarlyFrames, FadeFrames - EarlyFrames);
     frame.settings.thinGeometry = true;
     const double onVariance = MeasureVariance(harness, allocator, frame);
     const double onPsnr = Psnr(harness.output, reference);
@@ -1015,35 +1086,32 @@ void CheckThinGeometry(Harness& harness, Allocator& allocator) noexcept {
             state.thinGeometry,
         "the stored history has a coverage texture");
 
+    const double early = MeasureFade(harness, background, frame, 0, EarlyFrames);
+    const double ghost =
+        MeasureFade(harness, background, frame, EarlyFrames, FadeFrames - EarlyFrames);
+    // 줄이 처음부터 없던 화면도 낮은 해상도의 오차만큼은 바탕과 다르다.
     frame.pattern.wires = false;
-    bool ok = onVariance >= 0.0 && offVariance > 0.0;
-    for (uint32 index = 0; ok && index < FadeFrames; ++index) {
-        // MeasureVariance가 쓴 번호 뒤로 잇는다.
-        frame.index = VarianceFrames + index;
-        ok = harness.Run(frame);
-    }
-
-    if (!ok) {
+    const double cleanVariance = MeasureVariance(harness, allocator, frame);
+    const double clean = AverageDistance(harness.output, background);
+    if (onVariance < 0.0 || offVariance <= 0.0 || offEarly < 0.0 || offGhost < 0.0 || early < 0.0 ||
+        ghost < 0.0 || cleanVariance < 0.0) {
         SuperResolutionCheck(false, "the thin geometry frames run");
         return;
     }
 
-    double ghost = 0.0;
-    for (int32 y = 0; y < OutputSize.y; ++y) {
-        for (int32 x = 0; x < OutputSize.x; ++x) {
-            ghost += PixelDistance(harness.output, background, x, y);
-        }
-    }
-
-    ghost /= static_cast<double>(OutputSize.x) * OutputSize.y;
-    printf("    super resolution thin geometry variance: %.6f, off %.6f; %.2f dB, off %.2f dB; "
-           "distance after it left %.4f\n",
-           onVariance, offVariance, onPsnr, offPsnr, ghost);
+    printf("    super resolution thin geometry variance: %.6f, off %.6f; %.2f dB, off %.2f dB\n",
+           onVariance, offVariance, onPsnr, offPsnr);
+    printf("    super resolution wires removed for %u and %u frames: distance %.4f and %.4f, off "
+           "%.4f and %.4f, never drawn %.4f, with wires %.4f\n",
+           EarlyFrames, FadeFrames, early, ghost, offEarly, offGhost, clean,
+           AverageDistance(reference, background));
     SuperResolutionCheck(onVariance <= offVariance * MaxThinVarianceRatio,
                          "thin geometry detection calms wires thinner than a pixel");
     SuperResolutionCheck(onPsnr >= offPsnr - MaxThinLoss,
                          "thin geometry detection keeps the shape of wires");
-    SuperResolutionCheck(ghost <= MaxThinGhostDistance, "removed wires leave no trail");
+    SuperResolutionCheck(ghost <= clean + MaxThinGhostDistance, "removed wires leave no trail");
+    SuperResolutionCheck(early <= offEarly + MaxThinFadeLoss,
+                         "thin geometry detection does not keep removed wires longer");
 }
 
 // 동적 해상도로 render 크기가 바뀌어도 이력은 이어진다.
@@ -1411,7 +1479,9 @@ void CheckLensChange(Harness& harness, Allocator& allocator, bool kept) noexcept
         const double changed = Psnr(harness.output, reference);
         printf("    super resolution lens change %u: %.2f dB, without history %.2f dB\n", plan,
                changed, fresh[plan]);
-        SuperResolutionCheck(changed >= fresh[plan] + MinLensKeptGain,
+        // 왜곡한 이력은 다시 표본해 흐리므로, 왜곡을 끈 프레임에서는 나빠지지 않는지만 본다.
+        const double gain = plans[plan].enabled ? MinLensKeptGain : 0.0;
+        SuperResolutionCheck(changed >= fresh[plan] + gain,
                              "a changed lens distortion keeps the history");
     }
 }

@@ -4,6 +4,7 @@
 #include <AssetDatabase/AssetTypeSession.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetDatabase/ProjectPluginModules.h>
+#include <AssetDatabase/ProjectPluginMounts.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetRuntime/PackageReader.h>
 #include <Core/Build/BuildInfo.h>
@@ -73,7 +74,16 @@ Result<void> ProjectInitializeLayout(EditorAssetSourceProject::Impl& impl,
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    return Result<void>::Success();
+    // 플러그인 콘텐츠도 마운트한다(Docs/Design/AssetSystem 4.8절).
+    String error(impl.allocator);
+    auto mounted = MountProjectPlugins(impl.layout, error);
+    if (!mounted) {
+        Log::Error(detail::LogEditorAssetSourceHost,
+                   "The project plugin content could not be mounted: {Reason} ({Error})",
+                   error.View(), ErrorCodeName(mounted.Error()));
+    }
+
+    return mounted;
 }
 
 Result<void> ProjectOpenService(EditorAssetSourceProject::Impl& impl) noexcept {

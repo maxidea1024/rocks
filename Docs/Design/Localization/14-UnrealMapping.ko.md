@@ -11,14 +11,18 @@
 | 원문 해시(locres) | sourceRevision | |
 | `FText::Format` + `FFormatNamedArguments` | `TextLiteral::Format({{"Name", 값}})` | allocator·`Result` 없음 |
 | `\|plural`·`\|ordinal`·`\|gender`·`\|hpp`(TF 995–998행) | ICU MessageFormat `plural`·`selectordinal`·`select`·`josa` | |
-| `FText::AsNumber`(FCulture 서식 규칙·FastDecimalFormat) | `{N, number}`, CLDR 생성 표 | 통화는 후속 |
+| `FText::AsNumber`(FCulture 서식 규칙·FastDecimalFormat) | `{N, number}`, CLDR 생성 표 | |
 | `FText::AsPercent` | `{N, number, percent}` | 값은 비율(5.7절) |
-| `FText::AsDate`·`AsTime`·`AsDateTime`(`EDateTimeStyle`) | `{When, date, medium}`·`{When, time, short}` | 인자 `DateTime`(UTC)·`TextWallClock`, 그레고리력(5.7절) |
+| `FText::AsCurrency`·`AsCurrencyBase` | `{N, number, currency}` + `TextCurrency` | 통화 코드는 늘 값이 가진다(5.8절) |
+| `FText::AsTimespan` | `{N, duration}` | 인자 `TimeSpan`(5.8절) |
+| `FText::AsDate`·`AsTime`·`AsDateTime`(`EDateTimeStyle`) | `{When, date, medium}`·`{When, time, short}` | 인자 `DateTime`(UTC)·`TextWallClock`, 그레고리력(5.7절). `long`·`full` 시각은 시간대 이름이 아니라 GMT 표기(5.9절) |
+| `FText::AsDateTime(DateTime, CustomPattern)` | `{When, date, ::yMMMd}`·`{When, time, ::Hm}` | 칸만 고르고 순서는 언어가 정한다(5.9절) |
 | ICU(Core 전체) | CLDR 생성 표(Localization 안) | ICU 의존 없음 |
 | `FTextLocalizationManager` | `TextService`(TextCatalog) | |
 | `OnTextRevisionChangedEvent`(TLM 353행) | `TextService::OnTextRevisionChanged` | 언어 전환과 같은 언어 재게시 모두 |
 | `FSlateApplicationBase::InvalidateAllWidgets`(SAB 38–45행) | 창 단위 Layout 무효화 | |
 | `-CULTURE=`·`[Internationalization] Culture`(TLMC 225–300행) | `--culture=`·`internationalization.culture` | |
+| `SetCurrentLocale`·`-LOCALE=`·`[Internationalization] Locale` | `TextService::SetFormatCulture`·`--format-culture=`·`internationalization.format_culture` | OS 지역은 번역이 있을 때만(에디터는 언제나) — 8.8절 |
 | `EnableGameLocalizationPreview`·편집 잠금(TLM 292–298행) | 게임용 TextService·`previewCulture`·원문 편집 잠금 | |
 | LEET·KEYS 언어(TLMC 1040–1050행) | `pseudo` 언어·키 보기 단축키 | |
 | `ELocalizationLoadFlags`(LTS 46–74행) | 게임 catalog와 에디터 catalog | |

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Object/ClassRef.h>
 #include <Object/SoftObjectRef.h>
 #include <UiFramework/Application/Application.h>
@@ -152,6 +153,12 @@ protected:
     Result<void> OnRegister() noexcept override;
     void OnUnregister() noexcept override;
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
+    // 편집한 크기·모양·공간·플레이어를 그림, 충돌과 화면 층에 맞춘다.
+    void ApplyEditEffects(uint16 effects) noexcept override;
+
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
 
 private:
     // 위젯이 없으면 widgetAsset_을 준비하거나 widgetClass_로 만든다. 둘 다 없으면 아무것도 하지
@@ -171,64 +178,87 @@ private:
     Result<Vec2> CylinderRayToLocal(const Vec3d& at, const Vec3d& ray,
                                     double* distance) const noexcept;
     Result<void> EnsureRoot() noexcept;
+    // 지금 공간에 맞게 화면 층에서 떼고 창 root를 다시 정한다.
+    void RefreshLayer() noexcept;
+    // 크기·모양·공간·플레이어 필드의 Apply다.
+    void OnLayoutFieldAssigned() noexcept;
     void DetachLayer() noexcept;
     // 창을 비운다. 가져온 Element는 owner 위젯의 명시 ReleaseElements로 푼다(UE
     // UWidgetComponent::ReleaseResources — Docs/Design/UiToolkit 21.4절).
     void ResetWindow(ObjectHandle owner) noexcept;
     ROCKS_PROPERTY(ReadOnly, Name = "widget", Edit, Category = "User Interface")
     ObjectRef<UserWidget> widget_;
-    ROCKS_PROPERTY(ReadOnly, Name = "widgetClass", Edit, Category = "User Interface",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "widgetClass", Edit, Category = "User Interface",
                    Help = "Widget class created when the game starts and no widget is set.")
     ClassRef<UserWidget> widgetClass_;
-    ROCKS_PROPERTY(ReadOnly, Name = "widgetAsset", Edit, Category = "User Interface",
+    ROCKS_SETTER(AssignWidgetClass, widgetClass_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "widgetAsset", Edit, Category = "User Interface",
                    Help = "Widget asset created when the game starts and no widget is set. It is "
                           "used instead of the widget class.")
     SoftObjectRef<WidgetAsset> widgetAsset_;
-    ROCKS_PROPERTY(ReadOnly, Name = "drawSize", Edit, Category = "User Interface", Min = 1)
+    ROCKS_SETTER(AssignWidgetAsset, widgetAsset_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLayoutFieldAssigned", Name = "drawSize", Edit,
+                   Category = "User Interface", Min = 1)
     Vec2 drawSize_{500, 500};
-    ROCKS_PROPERTY(ReadOnly, Name = "drawAtDesiredSize", Edit, Category = "User Interface",
+    ROCKS_SETTER(AssignDrawSize, drawSize_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLayoutFieldAssigned", Name = "drawAtDesiredSize",
+                   Edit, Category = "User Interface",
                    Help = "Draw at the size the widget asks for instead of the draw size.")
     bool drawAtDesiredSize_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "pivot", Edit, Category = "User Interface", Min = 0, Max = 1)
+    ROCKS_SETTER(AssignDrawAtDesiredSize, drawAtDesiredSize_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLayoutFieldAssigned", Name = "pivot", Edit,
+                   Category = "User Interface", Min = 0, Max = 1)
     Vec2 pivot_{0.5f, 0.5f};
-    ROCKS_PROPERTY(ReadOnly, Name = "space", Edit, Category = "User Interface")
+    ROCKS_SETTER(AssignPivot, pivot_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLayoutFieldAssigned", Name = "space", Edit,
+                   Category = "User Interface")
     WidgetSpace space_ = WidgetSpace::World;
-    ROCKS_PROPERTY(ReadOnly, Name = "playerId", Edit, Category = "Interaction",
-                   EnableIf = "space == WidgetSpace::Screen",
+    ROCKS_SETTER(AssignSpace, space_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLayoutFieldAssigned", Name = "playerId", Edit,
+                   Category = "Interaction", EnableIf = "space == WidgetSpace::Screen",
                    Help = "Local player whose screen draws the widget in screen space.")
     uint32 playerId_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "geometryMode", Edit, Category = "User Interface",
-                   EnableIf = "space == WidgetSpace::World",
+    ROCKS_SETTER(AssignPlayerId, playerId_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLayoutFieldAssigned", Name = "geometryMode", Edit,
+                   Category = "User Interface", EnableIf = "space == WidgetSpace::World",
                    Help = "Shape of the surface the widget is drawn on.")
     WidgetGeometryMode geometryMode_ = WidgetGeometryMode::Plane;
-    ROCKS_PROPERTY(ReadOnly, Name = "cylinderArcAngle", Edit, Category = "User Interface", Min = 1,
-                   Max = 180, Units = "Degrees",
+    ROCKS_SETTER(AssignGeometryMode, geometryMode_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnLayoutFieldAssigned", Name = "cylinderArcAngle",
+                   Edit, Category = "User Interface", Min = 1, Max = 180, Units = "Degrees",
                    EnableIf = "geometryMode == WidgetGeometryMode::Cylinder",
                    Help = "Angle the cylinder surface covers.")
     float cylinderArcAngle_ = 180.0f;
-    ROCKS_PROPERTY(ReadOnly, Name = "redrawInterval", Edit, Category = "Rendering",
+    ROCKS_SETTER(AssignCylinderArcAngle, cylinderArcAngle_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "redrawInterval", Edit, Category = "Rendering",
                    Units = "Milliseconds", EnableIf = "space == WidgetSpace::World",
                    Help = "Time between redraws of the widget; 0 redraws every frame.")
     uint32 redrawInterval_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "manualRedraw", Edit, Category = "Rendering",
+    ROCKS_SETTER(AssignRedrawInterval, redrawInterval_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "manualRedraw", Edit, Category = "Rendering",
                    EnableIf = "space == WidgetSpace::World",
                    Help = "Redraw only after a redraw is requested.")
     bool manualRedraw_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "tickWhenOffscreen", Edit, Category = "Rendering",
+    ROCKS_SETTER(AssignManualRedraw, manualRedraw_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "tickWhenOffscreen", Edit, Category = "Rendering",
                    EnableIf = "space == WidgetSpace::World",
                    Help = "Keep redrawing the widget while no player sees it.")
     bool tickWhenOffscreen_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "timingPolicy", Edit, Category = "Rendering",
+    ROCKS_SETTER(AssignTickWhenOffscreen, tickWhenOffscreen_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "timingPolicy", Edit, Category = "Rendering",
                    EnableIf = "space == WidgetSpace::World",
                    Help = "Clock that drives the redraw interval and widget animations.")
     WidgetTimingPolicy timingPolicy_ = WidgetTimingPolicy::RealTime;
-    ROCKS_PROPERTY(ReadOnly, Name = "receiveHardwareInput", Edit, Category = "Interaction",
+    ROCKS_SETTER(AssignTimingPolicy, timingPolicy_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "receiveHardwareInput", Edit, Category = "Interaction",
                    EnableIf = "space == WidgetSpace::World",
                    Help = "Let players use the widget directly with the mouse, touch and keyboard.")
     bool receiveHardwareInput_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "windowFocusable", Edit, Category = "Interaction",
+    ROCKS_SETTER(AssignReceiveHardwareInput, receiveHardwareInput_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "windowFocusable", Edit, Category = "Interaction",
                    Help = "Let the widget take keyboard focus when it is pressed.")
     bool windowFocusable_ = true;
+    ROCKS_SETTER(AssignWindowFocusable, windowFocusable_)
     ROCKS_NATIVE() Vec2 currentDrawSize_ {};
     ROCKS_NATIVE() bool started_ = false;
     ROCKS_NATIVE() bool redrawRequested_ = true;

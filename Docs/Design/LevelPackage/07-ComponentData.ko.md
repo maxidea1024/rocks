@@ -44,7 +44,7 @@ ROCKS_PROPERTY(ReadOnly) Array<LevelComponentData> componentData;
   - 푸는 함수는 `DecodeWorldBodyBytes`다.
 - **0 byte 행**은 빈 ref(`BulkDataRef{}`, `rawBytes` 0, `hash` = 빈 byte의 BLAKE3)다. navigation의 "데이터 없음"과 같은 꼴이다. bulk를 staging하지 않는다.
 - **상한**: 행 수는 `MaxLevelObjects`다(본문 노드 수 상한 — 노드마다 행은 많아야 하나). 행 byte는 `MaxLevelBodyBytes`(1 GiB — 푼 크기)다. 넘으면 저장 `CapacityExceeded`, 열기·로드 `CorruptPackage`다.
-- **`head`**(개정 31)는 푼 byte의 앞 `MaxHeadBytes`(64)다. 짧으면 전체다. 행이 많고 저마다 큰 레벨에서, 필요한 행을 bulk를 풀지 않고 고르려는 도구가 읽는다(지형의 Polyte 메시 생성기 — Terrain 16.3절). 저장이 늘 채우고 복제가 옮긴다. 앞에 저장한 행과 쿠킹 행은 비어 있고, 빈 것은 "모름"이다. 상한이나 푼 byte 수보다 길면 `CorruptData`다.
+- **`head`**(개정 32)는 푼 byte의 앞 `MaxHeadBytes`(64)다. 짧으면 전체다. 행이 많고 저마다 큰 레벨에서, 필요한 행을 bulk를 풀지 않고 고르려는 도구가 읽는다(지형의 Polyte 메시 생성기 — Terrain 16.3절). 저장이 늘 채우고 복제가 옮긴다. 앞에 저장한 행과 쿠킹 행은 비어 있고, 빈 것은 "모름"이다. 상한이나 푼 byte 수보다 길면 `CorruptData`다.
 - **`hash`**는 저장 재사용과 쿠킹 키에만 쓴다. 열기·로드는 다시 계산해 대조하지 않는다. bulk 무결성은 패키지 bulk SHA-256과 sidecar 검사가 맡는다. GB 단위 지형에서 열기마다 해시 비용을 두 번 내지 않는다.
 - 새 필드·struct는 `ids add --field`·`ids add --type`(RMC2100)으로 등록한다.
 
@@ -147,8 +147,8 @@ public:
 
 - **등록**: `LevelCookProcessor::AddComponentDataCooker(TypeId, const LevelComponentDataCooker&)`. `AddPlacementCooker`와 같다(0 타입 `InvalidArgument`, 이미 건 타입 `AlreadyExists`). 지형은 `TerrainTools`가 건다.
 - **굽는 레벨의 의존.** 레벨의 cookKey는 자기 Hard 의존의 수정을 따르지만, 스트리밍 레벨에 굽는 안쪽 레벨의 의존은 따르지 않는다. 안쪽 레벨의 행을 의존 에셋의 내용으로 만들거나 거부하는 쿠커는 `WriteEmbeddedLevelKey`에 그 지문을 쓴다. `WriteDerivedKey`가 안쪽 레벨마다 `WriteLevelKey` 뒤에 부른다. 행 너겟 키에는 넣지 않는다(그쪽은 `WriteComponentKey`가 읽는 에셋만 쓴다). 지형은 grass 머티리얼의 지문 닫힘을 쓴다.
-- **쿠킹 경고**(개정 30). 행 너겟이 적중하면 `CookComponent`를 부르지 않으므로 그 안에서 남긴 경고는 다음 쿠킹에서 사라진다. 계속 알려야 하는 것(물리가 거부한 형상 등)은 쿠커가 byte에 적고 `ReportCooked`에서 읽어 알린다. 처리기는 byte가 있는 행마다 새로 구웠든 적중이든 한 번 부른다. 오류는 그 행 쿠킹 실패다. 지형의 경고는 아직 `CookComponent`에서 남긴다.
-- **편집 행이 없는 노드**(개정 29). 쿠킹 데이터는 필요하지만 저장할 편집 소스가 없는 타입이 있다. 리플렉션 값과 의존 에셋만으로 만드는 값이다(스플라인 메시의 휜 충돌 — [엔진 런타임 46.6절](../EngineRuntime/46-SplineMesh.ko.md)). 쿠커가 `CooksWithoutEditData`를 참으로 주면, 처리기는 행 처리 앞에서 Cooked 본문에 실린 노드를 훑어 그 쿠커(base 사슬 포함)에 걸리는 타입의 노드 가운데 행이 없는 것마다 빈 행을 만든다.
+- **쿠킹 경고**(개정 31). 행 너겟이 적중하면 `CookComponent`를 부르지 않으므로 그 안에서 남긴 경고는 다음 쿠킹에서 사라진다. 계속 알려야 하는 것(물리가 거부한 형상 등)은 쿠커가 byte에 적고 `ReportCooked`에서 읽어 알린다. 처리기는 byte가 있는 행마다 새로 구웠든 적중이든 한 번 부른다. 오류는 그 행 쿠킹 실패다. 지형의 경고는 아직 `CookComponent`에서 남긴다.
+- **편집 행이 없는 노드**(개정 30). 쿠킹 데이터는 필요하지만 저장할 편집 소스가 없는 타입이 있다. 리플렉션 값과 의존 에셋만으로 만드는 값이다(스플라인 메시의 휜 충돌 — [엔진 런타임 46.6절](../EngineRuntime/46-SplineMesh.ko.md)). 쿠커가 `CooksWithoutEditData`를 참으로 주면, 처리기는 행 처리 앞에서 Cooked 본문에 실린 노드를 훑어 그 쿠커(base 사슬 포함)에 걸리는 타입의 노드 가운데 행이 없는 것마다 빈 행을 만든다.
   - 빈 행은 `entity`와 `subPath`가 저장 행과 같은 규칙의 키이고(`MakeLevelEntityRef` — `World::MakeEntityRef`를 장부 없이 Registry만 보고 한다), `type`은 노드 타입, `bytes`는 비고 `hash`는 0이다. `rowIndex`는 `LevelComponentDataNoRow`다.
   - 쿠킹 문맥(진단의 레벨, 색인 항목)은 쿠킹하는 레벨이다. 셀과 굽는 안쪽 레벨의 노드도 같다. 쿠커는 의존 에셋을 `context.dependencies`로 연다.
   - 그 뒤는 저장 행과 같다: 키 순으로 섞고, 너겟, hook 검사, 상한, 배치를 거친다. 쿠커가 `out`을 비우면 행이 없다. 편집 행이 있는 노드는 그 행으로 한 번만 쿠킹한다.

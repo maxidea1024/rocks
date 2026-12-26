@@ -764,9 +764,11 @@ Optional<ReadOnlyBadgeReason> ShellAssetEditors::FindReadOnlyReason(AssetId id) 
 
 ReadOnlyBadgeReason ShellAssetEditors::ReadOnlyReasonOf(AssetId id) const noexcept {
     // 쓸 수 없는 콘텐츠의 마운트면 Content, 그 밖(패키지 판정)이면 Package다.
-    const EditorPackageInfo* info = editing_.Assets().Packages().Find(id);
-    return info != nullptr && !IsEditableContentMount(info->mount) ? ReadOnlyBadgeReason::Content
-                                                                   : ReadOnlyBadgeReason::Package;
+    const EditorPackageSet& packages = editing_.Assets().Packages();
+    const EditorPackageInfo* info = packages.Find(id);
+    return info != nullptr && !IsEditableContentMount(packages.Layout(), info->mount)
+               ? ReadOnlyBadgeReason::Content
+               : ReadOnlyBadgeReason::Package;
 }
 
 Result<void> ShellAssetEditors::BuildWindowBars(Entry& entry) noexcept {

@@ -527,6 +527,13 @@ struct TraceTypeEntry {
     bool released = false;
 };
 
+// 등록을 기다리는 채널의 켜짐이다(SetChannelEnabledWhenRegistered).
+struct TraceAwaitedChannel {
+    // NUL로 끝난다.
+    char name[TraceFormat::MaxNameBytes + 1] = {};
+    bool enabled = false;
+};
+
 // 고리에서 스냅샷으로 옮긴 결과다.
 struct TraceRecentCopy {
     uint64 chunks = 0;
@@ -632,6 +639,8 @@ struct TraceSessionState {
     // 뒤에도 비교할 수 있게 복사한다.
     char channelNames[TraceFormat::MaxChannels][TraceFormat::MaxNameBytes + 1] = {};
     uint16 nextChannelId = 0;
+    // 이름마다 하나다.
+    Array<TraceAwaitedChannel> awaitedChannels;
     // 색인 = 형 id - 1.
     Array<TraceTypeEntry> types;
     Array<uint8> schemaBytes;

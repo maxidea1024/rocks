@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Base/NumericLimits.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Vector3.h>
 #include <Mesh/StaticMesh/StaticMeshDistanceField.h>
@@ -21,7 +22,7 @@ inline constexpr uint32 MeshDistanceFieldBorderVoxels = 1;
 inline constexpr uint32 MeshDistanceFieldBandVoxels = 4;
 inline constexpr uint32 MeshDistanceFieldMips = 3;
 // 표면에서 먼 칸의 brick 번호다.
-inline constexpr uint32 MeshDistanceFieldEmptyBrick = ~0u;
+inline constexpr uint32 MeshDistanceFieldEmptyBrick = NumericLimits<uint32>::Max();
 // 축마다의 indirection 칸 수 상한이다(장면 표가 10 bit로 담는다).
 inline constexpr uint32 MeshDistanceFieldMaxBricks = 1023;
 

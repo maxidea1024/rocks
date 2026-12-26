@@ -50,8 +50,9 @@ void RadiaSceneSampleCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_Gr
     uint3 range = uint3(0u, 0u, 0u);
     if (meshCards != RadiaNoMeshCards) {
         const RadiaMeshCardsData placed = LoadRadiaMeshCards(meshCards);
-        world = (card.originHigh - placed.originHigh) + (card.originLow - placed.originLow) +
-                RadiaCardToWorld(card, onCard);
+        precise const float3 center =
+            (card.originHigh - placed.originHigh) + (card.originLow - placed.originLow);
+        world = center + RadiaCardToWorld(card, onCard);
         back = RadiaMeshCardsToCard(card, RadiaWorldToMeshCards(placed, world));
         range = uint3(placed.firstCard, placed.cardCount, RadiaDirectionMask(placed, card.direction));
     }

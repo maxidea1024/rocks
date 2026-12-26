@@ -74,7 +74,8 @@ struct EngineHostOptions {
     SandboxShowcase showcase = SandboxShowcase::None;
     // 기본 맵 대신 여는 레벨 패키지의 논리 경로다(`--level=<경로>[?옵션]` — Docs/Design/Terrain
     // 9.7.7절). LevelPackageMap으로 열므로 다른 게임이 레벨을 여는 길과 같다. 콘텐츠는
-    // `asset.cooked_root`의 쿠킹이나 `--editor-source`에서 읽는다. 비면 기본 맵이다. 레벨을 열지
+    // `asset.cooked_root`의 쿠킹이나 `--editor-source`에서 읽고, 둘 다 없으면 Main이 TestContent
+    // 쿠킹을 찾는다. 비면 기본 맵이다. 레벨을 열지
     // 못하면 엔진 시작이 실패한다(종료 1).
     rocks::StringView levelPath{};
     // 그 맵 옵션이다("?key=value" 이어붙임, 없으면 빈다).

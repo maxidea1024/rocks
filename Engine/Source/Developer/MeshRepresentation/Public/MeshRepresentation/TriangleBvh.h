@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
@@ -9,7 +10,7 @@
 namespace rocks {
 
 // 맞은 삼각형이 없을 때의 번호다.
-inline constexpr uint32 TriangleBvhNoTriangle = ~0u;
+inline constexpr uint32 TriangleBvhNoTriangle = NumericLimits<uint32>::Max();
 
 // 광선이 맞은 삼각형이다. distance는 방향 벡터의 배수다(위치 = origin + direction × distance).
 struct TriangleBvhHit {

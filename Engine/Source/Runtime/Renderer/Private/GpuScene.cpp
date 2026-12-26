@@ -109,7 +109,7 @@ bool IsPolyteKind(RenderInstanceKind kind) noexcept {
 uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
                    const RenderMeshTable& meshes) noexcept {
     if (!IsPolyteKind(scene.Kind(sceneRow)) ||
-        (scene.Flags(sceneRow) & RenderInstanceNoPolyte) != 0 ||
+        (scene.Flags(sceneRow) & RenderInstanceNoPolyte) != 0 || scene.HasLightmap(sceneRow) ||
         scene.PolyteMaterialsOf(sceneRow) == PolyteMaterials::Unsupported) {
         return NoPolyteMesh;
     }
@@ -160,6 +160,7 @@ void PackGpuSceneEntry(const RenderScene& scene, uint32 sceneRow, const RenderMe
     // 표시 비트는 정수값 float다(21.7절 — denormal 손실 방지).
     const uint32 flags =
         (scene.NegativeDeterminant(sceneRow) ? GpuSceneInstanceFlagNegativeDeterminant : 0u) |
+        (scene.HasLightmap(sceneRow) ? GpuSceneInstanceFlagLightmap : 0u) |
         PrimitiveGpuSceneFlags(scene, sceneRow);
     out[GpuSceneCurrentPositionFloat4] =
         GpuScenePositionFloat4(currentHigh, static_cast<float>(flags));
@@ -287,7 +288,36 @@ uint32 ElementsPerSlot(const RenderInstanceGroup& group) noexcept {
     return (group.Values().customDataCount + 3) / 4;
 }
 
+// 묶음이 아닌 장면 행이 쓰는 GPU 행 수다. 라이트맵 행은 인스턴스 행의 바로 다음이다.
+uint32 InstanceRowsNeeded(const RenderScene& scene, uint32 sceneRow) noexcept {
+    return scene.HasLightmap(sceneRow) ? 2u : 1u;
+}
+
+shader::ShaderFloat4 LightmapRowFloat4(const Vec4& value) noexcept {
+    return {value.x, value.y, value.z, value.w};
+}
+
 } // namespace
+
+void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting, bool highQuality,
+                             shader::ShaderFloat4* out) noexcept {
+    for (uint32 float4 = 0; float4 < GpuSceneInstanceFloat4Count; ++float4) {
+        out[float4] = {};
+    }
+
+    const uint32 header =
+        lighting.shadowChannelMask | (highQuality ? GpuSceneLightmapHighQualityBit : 0u);
+    out[GpuSceneLightmapHeaderFloat4] = {static_cast<float>(header), 0.0f, 0.0f,
+                                         static_cast<float>(GpuSceneInstanceFlagFree)};
+    out[GpuSceneLightmapCoordinateFloat4] = LightmapRowFloat4(lighting.coordinateScaleBias);
+    for (uint32 index = 0; index < RenderLightmapCoefficientCount; ++index) {
+        out[GpuSceneLightmapScaleFloat4 + index] = LightmapRowFloat4(lighting.scaleVectors[index]);
+        out[GpuSceneLightmapAddFloat4 + index] = LightmapRowFloat4(lighting.addVectors[index]);
+    }
+
+    out[GpuSceneLightmapPenumbraFloat4] = LightmapRowFloat4(lighting.invUniformPenumbraSize);
+    out[GpuSceneLightmapMeshFloat4].x = static_cast<float>(lighting.texCoordIndex);
+}
 
 GpuScene::GpuScene(Allocator& allocator, const GpuSceneDesc& desc) noexcept
     : allocator_(&allocator), maxRows_(MaxRowsOf(desc)), growthRows_(desc.growthRows),
@@ -359,7 +389,7 @@ void GpuScene::Quarantine(const ElementRange& range, uint64 frame) noexcept {
 
 void GpuScene::ReleaseSceneRow(uint32 sceneRow, uint64 frame) noexcept {
     if (gpuRowOf_[sceneRow] != NoGpuSceneRow) {
-        Quarantine(ElementRange{gpuRowOf_[sceneRow], 1}, frame);
+        Quarantine(ElementRange{gpuRowOf_[sceneRow], InstanceRowCount(sceneRow)}, frame);
         gpuRowOf_[sceneRow] = NoGpuSceneRow;
         groups_.RemoveSpline(sceneRow, frame);
     }
@@ -368,6 +398,15 @@ void GpuScene::ReleaseSceneRow(uint32 sceneRow, uint64 frame) noexcept {
         Quarantine(group->rows, frame);
         groups_.Remove(sceneRow, frame);
     }
+}
+
+uint32 GpuScene::InstanceRowCount(uint32 sceneRow) const noexcept {
+    const uint32 gpuRow = GpuRowOf(sceneRow);
+    if (gpuRow == NoGpuSceneRow) {
+        return 0;
+    }
+
+    return gpuRow + 1 < sceneRowOf_.Size() && sceneRowOf_[gpuRow + 1] == sceneRow ? 2u : 1u;
 }
 
 uint32 GpuScene::ExternalIndexOf(uint32 gpuRow) const noexcept {
@@ -539,8 +578,7 @@ GpuScene::UpdateBounds GpuScene::BoundsOf(const RenderScene& scene) const noexce
         }
 
         const GpuInstanceGroupRows* group = groups_.Find(row);
-        const uint32 count =
-            group != nullptr ? group->rows.count : (gpuRowOf_[row] != NoGpuSceneRow ? 1u : 0u);
+        const uint32 count = group != nullptr ? group->rows.count : InstanceRowCount(row);
         bounds.releases += count != 0 ? 1u : 0u;
         bounds.spans += count != 0 ? 1u : 0u;
         bounds.uploadRows += count;
@@ -580,14 +618,22 @@ GpuScene::UpdateBounds GpuScene::BoundsOf(const RenderScene& scene) const noexce
         const bool isAddedAgain = removedAt < removed.Size() && removed[removedAt] == row;
         const RenderInstanceGroup* group = scene.InstanceGroup(row);
         if (group == nullptr) {
+            const uint32 needed = InstanceRowsNeeded(scene, row);
             ++bounds.takes;
-            ++bounds.takenRows;
+            bounds.takenRows += needed;
             ++bounds.spans;
-            ++bounds.uploadRows;
+            bounds.uploadRows += needed;
+            // 라이트맵이 생기거나 없어진 행은 옛 구간을 놓고 새로 잡는다.
+            const uint32 held = isAddedAgain ? 0u : InstanceRowCount(row);
+            const bool isMoved = held != 0 && held != needed;
+            if (isMoved) {
+                release(row);
+            }
+
             if (scene.SplineMesh(row) != nullptr) {
                 const bool hasElements =
                     !isAddedAgain && groups_.SplineElementOf(row) != NoSplineMeshElement;
-                bounds.groups.splinesPlaced += resync_ || !hasElements ? 1u : 0u;
+                bounds.groups.splinesPlaced += resync_ || isMoved || !hasElements ? 1u : 0u;
                 ++bounds.groups.writes;
             }
 
@@ -678,30 +724,39 @@ void GpuScene::ResyncRows(const RenderScene& scene, uint64 frame) noexcept {
     }
 }
 
-void GpuScene::PlaceInstance(const RenderScene& scene, uint32 sceneRow, bool isDirty) noexcept {
+void GpuScene::PlaceInstance(const RenderScene& scene, uint32 sceneRow, bool isDirty,
+                             uint64 frame) noexcept {
+    const uint32 needed = InstanceRowsNeeded(scene, sceneRow);
+    if (const uint32 held = InstanceRowCount(sceneRow); held != 0 && held != needed) {
+        ReleaseSceneRow(sceneRow, frame);
+    }
+
+    // 라이트맵 값은 인스턴스를 다시 추가할 때만 바뀐다. 가진 행을 고칠 때는 인스턴스 행만 올린다.
+    uint32 uploadRows = resync_ ? needed : 1u;
     if (gpuRowOf_[sceneRow] == NoGpuSceneRow) {
         // 곡선 자리가 없는 스플라인 메시를 곧은 메시로 그리지 않는다. 행과 자리를 함께 잡는다.
         const bool isSpline = scene.SplineMesh(sceneRow) != nullptr;
         const bool tableFull = isSpline && !groups_.CanPlaceSpline();
-        if (tableFull || !MakeRoom(1)) {
+        if (tableFull || !MakeRoom(needed)) {
             // 장면에 남되 그리지 않고 다음 프레임에 다시 본다.
             (void)waiting_.TryPushBack(sceneRow);
             groupTablesFull_ = groupTablesFull_ || tableFull;
-            missingRows_ += tableFull ? 0u : 1u;
+            missingRows_ += tableFull ? 0u : needed;
             return;
         }
 
-        gpuRowOf_[sceneRow] = TakeRows(1, sceneRow);
+        gpuRowOf_[sceneRow] = TakeRows(needed, sceneRow);
         if (isSpline) {
             groups_.PlaceSpline(sceneRow);
         }
 
         isDirty = true;
+        uploadRows = needed;
     }
 
     if (isDirty) {
         groups_.WriteSpline(scene, sceneRow);
-        (void)uploadSpans_.TryPushBack(ElementRange{gpuRowOf_[sceneRow], 1});
+        (void)uploadSpans_.TryPushBack(ElementRange{gpuRowOf_[sceneRow], uploadRows});
     }
 }
 
@@ -887,7 +942,7 @@ Result<void> GpuScene::Update(const RenderScene& scene, const RenderMeshTable& m
         if (scene.InstanceGroup(touched.sceneRow) != nullptr) {
             PlaceGroup(scene, touched.sceneRow, frame);
         } else {
-            PlaceInstance(scene, touched.sceneRow, touched.isDirty);
+            PlaceInstance(scene, touched.sceneRow, touched.isDirty, frame);
         }
     }
 
@@ -922,6 +977,12 @@ void GpuScene::PackRows(const RenderScene& scene, const RenderMeshTable& meshes,
         if (gpuRowOf_[sceneRow] == gpuRow) {
             PackGpuSceneEntry(scene, sceneRow, meshes, out, sections,
                               groups_.SplineElementOf(sceneRow));
+            continue;
+        }
+
+        if (gpuRow == LightmapRowOf(sceneRow)) {
+            PackGpuSceneLightmapRow(scene.StaticLighting(sceneRow),
+                                    scene.IsLightmapHighQuality(sceneRow), out);
             continue;
         }
 

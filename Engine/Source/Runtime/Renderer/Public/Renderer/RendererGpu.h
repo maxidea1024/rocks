@@ -1547,13 +1547,14 @@ private:
         explicit SceneBuffers(Allocator& allocator) noexcept
             : replacedInstanceData(allocator), viewConstants(allocator),
               editorViewConstants(allocator), customDepthViewConstants(allocator),
-              terrainGrassViewConstants(allocator), shadowConstants(allocator),
-              shadowViewConstants(allocator), translucentShadowConstants(allocator),
-              shadowCache(allocator), voxelMaterialConstants(allocator),
-              radiaViewConstants(allocator), postMaterialConstants(allocator),
-              postMaterialOverrides(allocator), particleMaterialConstants(allocator),
-              fogConstants(allocator), skyAtmosphereConstants(allocator),
-              forwardSsrConstants(allocator), captureSkyLightConstants(allocator),
+              terrainGrassViewConstants(allocator), translucentVelocityViewConstants(allocator),
+              shadowConstants(allocator), shadowViewConstants(allocator),
+              translucentShadowConstants(allocator), shadowCache(allocator),
+              voxelMaterialConstants(allocator), radiaViewConstants(allocator),
+              postMaterialConstants(allocator), postMaterialOverrides(allocator),
+              particleMaterialConstants(allocator), fogConstants(allocator),
+              skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
+              captureSkyLightConstants(allocator), dynamicGiSkyLightConstants(allocator),
               volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
               latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
               cloudSkyAoSamplingConstants(allocator),
@@ -1609,6 +1610,8 @@ private:
         Array<UniquePtr<ConstantBlock>> customDepthViewConstants;
         // grass map 요청 순번마다 View 상수 블록이다(55.7절 TNR10).
         Array<UniquePtr<ConstantBlock>> terrainGrassViewConstants;
+        // view 순번마다 MSAA view의 반투명 velocity pass(54.6절)가 쓰는 1표본 View 상수 블록이다.
+        Array<UniquePtr<ConstantBlock>> translucentVelocityViewConstants;
         // 그림자 view 순번마다 ShadowDepth 상수 블록이다(26.6절).
         Array<UniquePtr<ConstantBlock>> shadowConstants;
         // 그림자 view 순번마다 머티리얼 문맥 View 상수 블록이다(53.3절).
@@ -1638,6 +1641,9 @@ private:
         Array<UniquePtr<ConstantBlock>> forwardSsrConstants;
         // sky light 색 배율을 준 반사 capture의 상수 블록(job마다 하나 — 53.9절)이다.
         Array<UniquePtr<ConstantBlock>> captureSkyLightConstants;
+        // view 순번마다 구운 하늘빛 대신 동적 하늘빛을 받는 SkyLight 상수 블록이다(30.6.5절 — 동적
+        // 확산 GI를 그리고 sky light를 구운 view만 채운다).
+        Array<UniquePtr<ConstantBlock>> dynamicGiSkyLightConstants;
         // view 순번마다 VolumetricCloud 상수 블록이다(44.5b절 VC2 — 구름을 그리는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> volumetricCloudConstants;
         // 구름 맵 추적 상수(44.5d절 VC4·44.5e절 VC5b — view × 맵 칸(VolumetricCloudMapSlots)마다)와
@@ -1885,6 +1891,14 @@ private:
                                     Array<ImportedBuffer>& imported,
                                     Array<ImportedTexture>& importedTextures,
                                     Array<RenderHandle>& retired) noexcept;
+    // 결정 GI가 VoxelConeTracing이고 이번 그래프에 voxel 자원이 있는 view의 상태다(없으면
+    // nullptr).
+    VoxelConeTracingViewState* FindVoxelView(SceneBuffers& buffers,
+                                             const RenderViewResult& view) const noexcept;
+    // view가 voxel 확산 GI를 그리는가다. AddVoxelAmbientOcclusion이 화면 irradiance를 쓰는 조건과
+    // 같다. 복셀 주입 뒤에 부른다.
+    bool DrawsVoxelDiffuse(SceneBuffers& buffers, const RenderViewResult& view, bool deferred,
+                           bool prepass) const noexcept;
     // 결정 GI가 VoxelConeTracing인 view의 화면 AO를 voxel AO로 바꾼다(36.4a절 VC3b — 화면 AO =
     // V × lerp(1, screen, ssaoAmount)). capture face view, 그 view의 voxel 상태가 없음(장치 능력·
     // 셰이더 없음 — 그쪽이 알린다)은 그대로 둔다. Forward+ prepass 끔은 Info 한 번, voxel AO
@@ -2231,6 +2245,10 @@ private:
         Array<uint32> sparseVolumeSlots;
         // 지형 heightmap 묶기 자리다(45.2.10절 TNR1b3b1 — Terrain 정점 입력 pass만).
         TerrainBindingSlots terrainSlots;
+        // 라이트맵 계수 atlas의 픽셀 단계 텍스처·샘플러 자리다(30.6.4절 RS7e1 — 라이트맵 정책
+        // 퍼뮤테이션만, 아니면 없음).
+        uint32 lightmapTextureSlot = 0xFFFF'FFFFu;
+        uint32 lightmapSamplerSlot = 0xFFFF'FFFFu;
         bool ready = false;
     };
 
@@ -2261,7 +2279,8 @@ private:
     // 머티리얼 하나의 GPU 자원이다(23.5절).
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
-            : base(allocator), gbuffer(allocator), layeredGBuffer(allocator), depth(allocator),
+            : base(allocator), gbuffer(allocator), baseLightmap(allocator),
+              gbufferLightmap(allocator), layeredGBuffer(allocator), depth(allocator),
               velocity(allocator), shadow(allocator), wireframe(allocator), hitProxy(allocator),
               editorSelection(allocator), polyteCustomDepth(allocator), voxel(allocator),
               radia(allocator), frontLayer(allocator), terrainGrass(allocator),
@@ -2294,6 +2313,10 @@ private:
         // ForwardPlus가 있을 때), gbuffer는 GBuffer(Deferred가 있을 때).
         MaterialPassShaders base;
         MaterialPassShaders gbuffer;
+        // 라이트맵 정책의 base·gbuffer다(30.6.4절 RS7e1 — 라이브러리가 정적 조명을 쿠킹했고
+        // StaticLightingPassNeeded인 머티리얼의 HasLightmapPolicy인 입력만 연다).
+        MaterialPassShaders baseLightmap;
+        MaterialPassShaders gbufferLightmap;
         // GBuffer pass가 쿠킹 형식에 없다(32.3절 RS9a1 — GBuffer D 모델 머티리얼 × MRT 4 형식, 결정
         // RN4: Forward+ view에서만 그린다, Deferred view는 Error 한 번과 함께 뺀다).
         bool gbufferUnsupported = false;
@@ -2645,14 +2668,17 @@ private:
         Span<const RenderMaterialTextureOverride> textures;
         // null이면 머티리얼의 상수 버퍼다.
         graphics::ConstantBufferHandle constants;
+        // 라이트맵 계수 atlas다(30.6.4절 RS7e1). null이면 묶지 않는다. 라이트맵 정책 셰이더와
+        // 함께만 준다(MaterialPassShaderChoice::lightmap).
+        RenderHandle lightmap;
     };
 
     // 머티리얼 그리기의 묶기 값을 그래프 arena에 만든다(24.5절): material의 텍스처를 import해
     // 처음 보는 것만 pass 접근에 SRV로 선언하고(declared에 더한다) shaders의 단계별 자리에 둔다.
     // 상수·공유 샘플러 자리도 shaders 값이다. 실패하면 failedStep에 단계 이름("texture import"·
-    // "sparse volume texture bindings"·"frame arena")을 둔다. SVT 묶기는 프레임 0이다(48.10절 4).
-    // overrides는 입자 묶음이 덮어쓴 값이다(53.13절). 오류: import 실패는 그 오류, 할당 실패
-    // OutOfMemory.
+    // "lightmap atlas import"·"sparse volume texture bindings"·"frame arena")을 둔다. SVT 묶기는
+    // 프레임 0이다(48.10절 4). overrides는 입자 묶음이 덮어쓴 값이다(53.13절). 오류: import 실패는
+    // 그 오류, 할당 실패 OutOfMemory.
     Result<MaterialDraw*>
     BuildMaterialDraw(graphics::Device& device, const RenderHandleTable& handles,
                       RenderGraph& graph, Array<ImportedTexture>& importedTextures,
@@ -2736,13 +2762,15 @@ private:
     // depth는 GBuffer가 거부하는 머티리얼을 뺀다), gbufferD는 base pass에 GBuffer D가 붙었는가,
     // translucentVolumeView는 투명 pass가 볼륨 조명 셰이더를 고르는 view인가(52.12절 TLV6a),
     // layered는 다층 저장 Deferred view인가(LayeredSurface 8.6절 — base는 다층 저장 셰이더이고
-    // GBuffer 거부 규칙이 없다)다.
+    // GBuffer 거부 규칙이 없다), lightmap은 그릴 인스턴스에 라이트맵이 있는가(30.6.4절 RS7e1 — base
+    // pass만)다.
     struct MaterialPassSelection {
         MeshPass pass = MeshPass::BasePass;
         bool gbuffer = false;
         bool gbufferD = false;
         bool translucentVolumeView = false;
         bool layered = false;
+        bool lightmap = false;
     };
 
     // 고른 셰이더다. shaders가 null이면 그 pass에 그리지 않는다(원인은 고르기가 알렸거나 묶음에 그
@@ -2751,6 +2779,9 @@ private:
         const MaterialPassShaders* shaders = nullptr;
         // GBuffer PS가 GBuffer D를 쓰는가다(base pass).
         bool writesGBufferD = false;
+        // 라이트맵 정책의 셰이더를 골랐는가다. 라이트맵이 있는데 거짓이면 그 셰이더가 없어 라이트맵
+        // 없이 그린다(다층 저장 view, 정적 조명을 끄고 쿠킹한 라이브러리).
+        bool lightmap = false;
         // 볼륨 조명 투명 셰이더를 골랐는가다(pass가 볼륨과 파란 잡음을 묶어야 한다).
         bool translucentVolume = false;
         // 투명 머티리얼인데 반투명 조명 볼륨 마커 셰이더가 없다(그 view는 마커를 쓰지 않는다 —
@@ -3112,7 +3143,7 @@ private:
         RadiaCard
     };
     static constexpr usize PolyteListPassCount = 5;
-    static constexpr uint32 NoPolyteListView = ~0u;
+    static constexpr uint32 NoPolyteListView = NumericLimits<uint32>::Max();
 
     // culling 한 번으로 고른 view들의 목록과, 셰이딩 bin의 칸이다.
     struct PolyteListPlan {
@@ -3341,6 +3372,8 @@ private:
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> EditorViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> CustomDepthViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    Result<ConstantBlock*> TranslucentVelocityViewConstantBlock(SceneBuffers& scene,
+                                                                usize index) noexcept;
     // 편집 pass(HitProxy·HitProxyTranslucent·EditorSelection)의 정점 입력 input 엔진 셰이더와
     // 열렸는가다.
     const PassShaders& EditorPassShaders(MeshPass pass, uint32 input) const noexcept {
@@ -3360,6 +3393,15 @@ private:
     Result<ConstantBlock*> ViewSkyLightConstantBlock(graphics::Device& device, SceneBuffers& scene,
                                                      const RenderViewResult& view,
                                                      const SkyLightGraphResources& sky) noexcept;
+    // 동적 확산 GI를 그리는 view의 상수를 바꾼다(30.6.5절): 라이트맵 배율을 0으로 하고, 구운 sky
+    // light 확산은 동적으로 더하는 블록을 bindings에 다시 묶는다. constants는 이미 채운 view
+    // 상수이고 viewBlock은 그것을 올린 블록이다.
+    Result<void> UseDynamicDiffuseLighting(graphics::Device& device, SceneBuffers& buffers,
+                                           usize viewIndex, bool deferred,
+                                           const ViewConstants& constants,
+                                           const SkyLightGraphResources& sky,
+                                           ConstantBlock& viewBlock,
+                                           SharedConstantBindings& bindings) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> ShadowViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> TranslucentShadowConstantBlock(SceneBuffers& scene,
@@ -3628,6 +3670,7 @@ private:
     uint32 voxelReduceBindFailures_ = 0;
     bool voxelBounceMissingReported_ = false;
     bool voxelForwardSpecularReported_ = false;
+    bool voxelBakedLightingReported_ = false;
     uint32 voxelInjectBindFailures_ = 0;
     uint32 voxelGatherBindFailures_ = 0;
     bool voxelMaterialMissingReported_ = false;
@@ -3935,6 +3978,8 @@ private:
     // Deferred view에서 DBuffer 조회를 쓰는 불투명 머티리얼을 알렸는가(28.7.2절 RS5f2b — Deferred
     // view에는 DBuffer가 없어 (0, 0, 0, 1), Warning 한 번)다.
     bool deferredDBufferLookupReported_ = false;
+    // 라이트맵이 있는 물체를 라이트맵 없이 그린 것을 알렸는가(30.6.4절 RS7e1)다.
+    bool lightmapUnavailableReported_ = false;
     // 쓰이지 않는 렌더 경로를 고른 view를 알렸는가(경로별 한 번 — 25.4절)다.
     bool renderPathMissingReported_[2] = {};
     // Deferred view인데 장치가 SceneColor를 블렌드하지 못함을 알렸는가(한 번)다.

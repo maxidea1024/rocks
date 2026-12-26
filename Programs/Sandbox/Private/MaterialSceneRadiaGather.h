@@ -62,6 +62,8 @@ struct RadiaGatherSceneStep {
     bool mirrorFloor = false;
     // None이 아니면 간접광 볼륨을 보는 프레임이다.
     RadiaTranslucencyCase translucency = RadiaTranslucencyCase::None;
+    // 장면 색을 평균에 더하는 몇 번째 프레임인가다(1부터 센다). 0이면 더하지 않는다.
+    rocks::uint32 averaged = 0;
 };
 
 rocks::uint32 RadiaGatherSceneFrames() noexcept;
@@ -81,15 +83,18 @@ rocks::uint32 RadiaGatherSceneRows(const RadiaGatherSceneStep& step,
 // 앞 프레임의 결과와 견주는 값이다.
 struct RadiaGatherSceneState {
     explicit RadiaGatherSceneState(rocks::Allocator& allocator) noexcept
-        : bounce(allocator), translucent(allocator), probeReflection(allocator) {
+        : bounce(allocator), translucent(allocator), boxAverage(allocator), probeAverage(allocator),
+          frontLayerAverage(allocator) {
     }
 
     rocks::Array<rocks::uint8> bounce;
     // 바로 앞의 Translucency 프레임의 장면 색이다. 이종 볼륨을 비춘 프레임과 상자의 반사는 담지
     // 않는다.
     rocks::Array<rocks::uint8> translucent;
-    // 상자가 world probe만 반사한 프레임의 장면 색이다.
-    rocks::Array<rocks::uint8> probeReflection;
+    // BoxOn, BoxReflection, BoxFrontLayer의 장면 색을 프레임 사이로 평균한 것이다.
+    rocks::Array<rocks::Vec3d> boxAverage;
+    rocks::Array<rocks::Vec3d> probeAverage;
+    rocks::Array<rocks::Vec3d> frontLayerAverage;
 };
 
 using RadiaGatherSceneCheckFn = void (*)(bool, const char*) noexcept;
@@ -120,6 +125,11 @@ struct RadiaGatherSceneImages {
 // 이 프레임이 반사를 추적하는가다.
 bool RadiaGatherSceneReflects(const RadiaGatherSceneStep& step,
                               rocks::render::RenderPath path) noexcept;
+
+// step.averaged인 프레임의 장면 색을 그 경우의 평균에 더한다. 메모리가 모자라면 false다.
+bool AddRadiaGatherSceneAverage(const RadiaGatherSceneStep& step,
+                                const rocks::Array<rocks::uint8>& color,
+                                RadiaGatherSceneState& state) noexcept;
 
 void CheckRadiaGatherScene(const RadiaGatherSceneStep& step, rocks::render::RenderPath path,
                            const RadiaGatherSceneImages& images, RadiaGatherSceneState& state,

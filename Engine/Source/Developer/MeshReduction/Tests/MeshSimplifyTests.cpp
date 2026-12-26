@@ -1,3 +1,4 @@
+#include <Platform/PlatformMath.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <MeshReduction/MeshSimplify.h>
@@ -358,10 +359,10 @@ TEST(MeshSimplify_RejectsBadInput) {
     input = good;
     input.attributeWeights = negative;
     CHECK(rejected(input));
-    attributes[1] = __builtin_nanf("");
+    attributes[1] = platform::PlatformMath::QuietNaN<float>();
     CHECK(rejected(good));
     attributes[1] = 0.0f;
-    points[2].z = __builtin_huge_valf();
+    points[2].z = platform::PlatformMath::Infinity<float>();
     CHECK(rejected(good));
     points[2].z = 0.0f;
     indices[1] = 3;

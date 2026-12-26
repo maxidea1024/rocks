@@ -5,6 +5,7 @@
 #include "../Model/AssetBrowserAssetLookup.h"
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserDialogPrompter.h"
+#include "AssetBrowserTexts.h"
 
 #include <AssetBrowser/AssetBrowserIds.h>
 #include <Core/Diagnostics/Log.h>
@@ -47,14 +48,22 @@ constexpr StringView AssetReferenceLineBreak = "\n";
 
 // 찾아가기가 켠 설정 알림이다(UE SContentBrowser::PrepareToSyncItems AssetRequiresFilterChanges —
 // 에셋 하나·여럿).
-constexpr TextLiteral EngineContentShownOneText =
-    Loc("AssetBrowser.Sync.EngineContentShownOne",
+constexpr TextLiteral ContentShownOneText =
+    Loc("AssetBrowser.Sync.ContentShownOne",
         "To show this asset, the following setting has been changed for the active Asset "
-        "Browser:\n    Show Engine Content");
-constexpr TextLiteral EngineContentShownManyText =
-    Loc("AssetBrowser.Sync.EngineContentShownMany",
+        "Browser:\n    {Setting}");
+constexpr TextLiteral ContentShownManyText =
+    Loc("AssetBrowser.Sync.ContentShownMany",
         "To show these assets, the following setting has been changed for the active Asset "
-        "Browser:\n    Show Engine Content");
+        "Browser:\n    {Setting}");
+constexpr TextLiteral ContentsShownOneText =
+    Loc("AssetBrowser.Sync.ContentsShownOne",
+        "To show this asset, the following settings have been changed for the active Asset "
+        "Browser:\n    {First}\n    {Second}");
+constexpr TextLiteral ContentsShownManyText =
+    Loc("AssetBrowser.Sync.ContentsShownMany",
+        "To show these assets, the following settings have been changed for the active Asset "
+        "Browser:\n    {First}\n    {Second}");
 
 // 동작을 시작하지 못한 이유를 경고한다(진행 중 Busy 포함 — 조용히 버리지 않는다).
 void WarnStart(const Result<void>& started, StringView action) noexcept {
@@ -512,13 +521,15 @@ Result<void> AssetBrowserView::ShowInFolder(Span<const uint64> keys) noexcept {
         sameFolder += folderOf(shown) == folder ? 1 : 0;
     }
 
-    // 엔진 콘텐츠를 숨긴 채면 켜고 알린다(UE SContentBrowser::PrepareToSyncItems — Show Engine
-    // Content를 켜고 바뀐 설정을 알림으로 보인다). 고를 항목은 모두 그 폴더에 든다.
+    // 엔진·플러그인 콘텐츠를 숨긴 채면 켜고 알린다(UE SContentBrowser::PrepareToSyncItems — 가린
+    // 설정을 켜고 바뀐 설정을 알림으로 보인다). 고를 항목은 모두 그 폴더에 든다.
     const AssetBrowserFolder* target =
         folder != AssetBrowserNoFolder ? model_.Folder(folder) : nullptr;
-    if (target != nullptr && !showEngine_ && target->mount == AssetMount::Engine) {
-        SetShowEngineContent(true);
-        NotifyEngineContentShown(sameFolder);
+    const bool engine = target != nullptr && target->engineOwned && !showEngine_;
+    const bool plugins = target != nullptr && target->plugin && !showPlugins_;
+    if (engine || plugins) {
+        SetShownContent(showEngine_ || engine, showPlugins_ || plugins);
+        NotifyContentShown(sameFolder, engine, plugins);
     }
 
     query_.Clear();
@@ -575,20 +586,32 @@ Result<void> AssetBrowserView::ShowInFolder(Span<const uint64> keys) noexcept {
     return outcome;
 }
 
-void AssetBrowserView::NotifyEngineContentShown(usize count) noexcept {
+void AssetBrowserView::NotifyContentShown(usize count, bool engine, bool plugins) noexcept {
     if (notifications_ == nullptr) {
         Log::Info(LogAssetBrowser,
-                  "Show Engine Content was turned on to show {Count} Asset Browser items", count);
+                  "Show Engine Content ({Engine}) and Show Plugin Content ({Plugins}) were turned "
+                  "on to show {Count} Asset Browser items",
+                  engine, plugins, count);
         return;
     }
 
     ui::NotificationInfo info(allocator_);
-    info.text = Text(count == 1 ? EngineContentShownOneText : EngineContentShownManyText);
+    if (engine && plugins) {
+        info.text = Text::Format(count == 1 ? ContentsShownOneText : ContentsShownManyText,
+                                 {{"First", Text(AssetBrowserShowEngineText)},
+                                  {"Second", Text(AssetBrowserShowPluginText)}});
+    } else {
+        info.text = Text::Format(
+            count == 1 ? ContentShownOneText : ContentShownManyText,
+            {{"Setting", Text(engine ? AssetBrowserShowEngineText : AssetBrowserShowPluginText)}});
+    }
+
     if (auto added = notifications_->Add(Move(info)); !added) {
         Log::Warning(LogAssetBrowser,
-                     "The Show Engine Content notification could not be shown ({Error}); Show "
-                     "Engine Content was turned on to show {Count} Asset Browser items",
-                     ErrorCodeName(added.Error()), count);
+                     "The changed content setting notification could not be shown ({Error}); Show "
+                     "Engine Content ({Engine}) and Show Plugin Content ({Plugins}) were turned on "
+                     "to show {Count} Asset Browser items",
+                     ErrorCodeName(added.Error()), engine, plugins, count);
     }
 }
 

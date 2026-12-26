@@ -464,18 +464,7 @@ Result<AssetLease> AssetManager::LoadBlocking(const AssetRequest& request, const
     }
 
     const uint32 index = started.Value();
-    if (impl.tickets[index].preparing) {
-        impl.WaitForPrepared(index);
-    }
-
-    if (!impl.tickets[index].done) {
-        auto waited = impl.loader->WaitFor(impl.tickets[index].loaderHandle, site);
-        if (!waited) {
-            impl.EndTicket(index, waited.Error());
-        } else {
-            impl.FinishTicketResult(index, waited.Value());
-        }
-    }
+    impl.WaitForTicket(index, site);
 
     ManagerTicket& ticket = impl.tickets[index];
     Result<AssetLease> result = Result<AssetLease>::Failure(ticket.error);
@@ -1072,6 +1061,37 @@ Result<AssetLease> AssetManager::AcquireResidentLease(AssetId asset) noexcept {
     }
 
     return impl.MakeLease(package, ManagerNoIndex);
+}
+
+Result<ObjectHandle> AssetManager::FindLoadedObject(AssetId asset,
+                                                    StringView objectPath) const noexcept {
+    using Found = Result<ObjectHandle>;
+    if (impl_ == nullptr) {
+        return Found::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Found::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Found::Failure(ErrorCode::ShuttingDown);
+    }
+
+    impl.RequireEntryTableInSync();
+    // 언어별 판으로 바꾼다(AcquireResidentLease와 같다).
+    const uint32 index = impl.loader->FindEntryIndex(impl.redirects.Resolve(asset));
+    if (index == AssetLoaderNoEntry) {
+        return Found::Failure(ErrorCode::NotFound);
+    }
+
+    const uint32 slot = impl.entryPackage[index];
+    if (slot == ManagerNoIndex) {
+        return Found::Failure(ErrorCode::NotReady);
+    }
+
+    return impl.registry->FindObject(impl.access, impl.packages[slot].handle, objectPath);
 }
 
 Result<void> AssetManager::AppendLoadedHardDependencies(const AssetLease& lease,

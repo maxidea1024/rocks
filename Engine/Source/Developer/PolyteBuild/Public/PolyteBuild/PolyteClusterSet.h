@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
@@ -15,7 +16,7 @@ inline constexpr uint32 PolyteClusterMaxVertices = 256;
 inline constexpr uint32 PolyteClusterMaxSections = 64;
 
 // 묶음이 없음을 뜻하는 번호다.
-inline constexpr uint32 PolyteNoGroup = ~0u;
+inline constexpr uint32 PolyteNoGroup = NumericLimits<uint32>::Max();
 
 struct PolyteSphere {
     Vec3 center{};

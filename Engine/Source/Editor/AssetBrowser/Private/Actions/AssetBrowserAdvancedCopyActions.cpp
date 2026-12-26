@@ -1,7 +1,7 @@
 #include "AssetBrowserActions.h"
 
-#include "../AssetBrowserGamePath.h"
 #include "../AssetBrowserLog.h"
+#include "../AssetBrowserWritablePath.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
@@ -19,7 +19,7 @@ Result<void> AssetBrowserActions::AdvancedCopy(Span<const StringView> paths,
 
     advancedPaths_.Clear();
     advancedTarget_.Clear();
-    if (paths.IsEmpty() || !IsAssetBrowserGamePath(targetFolder)) {
+    if (paths.IsEmpty() || !IsAssetBrowserWritablePath(session_.Layout(), targetFolder)) {
         Fail(ErrorCode::InvalidArgument, paths.IsEmpty() ? targetFolder : paths[0]);
         return Result<void>::Success();
     }

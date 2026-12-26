@@ -1,5 +1,6 @@
 #include <PolyteBuild/PolyteDag.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <MeshReduction/MeshClusterBuild.h>
 #include <MeshReduction/MeshVertexOrder.h>
@@ -24,7 +25,7 @@ using namespace polyte_build;
 constexpr usize StallDivisor = 64;
 constexpr uint32 MaxStalledLevels = 2;
 
-constexpr uint32 NoOwner = ~0u;
+constexpr uint32 NoOwner = NumericLimits<uint32>::Max();
 
 Result<void> OutOfMemory() noexcept {
     return Result<void>::Failure(ErrorCode::OutOfMemory);

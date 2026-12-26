@@ -72,7 +72,8 @@ Result<void> SceneComponent::SetRelativeTransform(const Transform& transform) no
     }
 
     ReleaseEditEffect(EditEffect::Transform);
-    ApplyEditEffects(EditEffectBit(EditEffect::Transform));
+    // 이동마다 지나므로 가상 호출을 피한다(변환 비트는 이 클래스 몫이다).
+    SceneComponent::ApplyEditEffects(EditEffectBit(EditEffect::Transform));
     return assigned;
 }
 
@@ -91,8 +92,9 @@ void SceneComponent::OnVisibilityAssigned() noexcept {
     DeferEditEffect(EditEffect::Visibility);
 }
 
-void SceneComponent::ApplyEditEffects(uint8 effects) noexcept {
-    constexpr uint8 TransformEffects =
+void SceneComponent::ApplyEditEffects(uint16 effects) noexcept {
+    Component::ApplyEditEffects(effects);
+    constexpr uint16 TransformEffects =
         EditEffectBit(EditEffect::Transform) | EditEffectBit(EditEffect::AbsoluteFlags);
     if ((effects & TransformEffects) != 0) {
         // 편집 경로가 받은 무효 값을 알린다(WE-D8 — 적용 때 값 하나로 한 번).
@@ -695,8 +697,8 @@ Result<void> SceneComponent::SetAbsolute(bool location, bool rotation, bool scal
     ReleaseEditEffect(EditEffect::Transform);
     // 일부만 바뀌었거나 통지에서 실패했어도 지금 값으로 전파한다(같은 값이어도 전파 — 지금 동작).
     ApplyEditEffects(
-        static_cast<uint8>(EditEffectBit(EditEffect::AbsoluteFlags) |
-                           (transformHeld ? EditEffectBit(EditEffect::Transform) : 0u)));
+        static_cast<uint16>(EditEffectBit(EditEffect::AbsoluteFlags) |
+                            (transformHeld ? EditEffectBit(EditEffect::Transform) : 0u)));
     return assigned;
 }
 

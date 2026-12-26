@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/AnimationClip.h>
 #include <Animation/Skeleton.generated.h>
@@ -129,7 +130,7 @@ void SkeletalMeshComponent::SetAnimationMode(rocks::AnimationMode mode) noexcept
         return;
     }
 
-    Change(animationMode_, mode);
+    ChangeFieldNow(EditEffect::Rebuild, &SkeletalMeshComponent::AssignAnimationMode, mode);
     RefreshSingleNode();
 }
 
@@ -138,8 +139,10 @@ void SkeletalMeshComponent::SetEnableAnimation(bool value) noexcept {
         return;
     }
 
-    Change(enableAnimation_, value);
+    ChangeFieldNow(EditEffect::Rebuild, &SkeletalMeshComponent::AssignEnableAnimation, value);
     RefreshSingleNode();
+    // 꺼진 동안 편집한 시작 값을 지금 맞춘다.
+    ApplyEditedStartValues();
 }
 
 bool SkeletalMeshComponent::IsClipLoadPending() const noexcept {
@@ -194,6 +197,7 @@ Result<void> SkeletalMeshComponent::OnRegister() noexcept {
     SyncBodyOverrides();
     // 천 시작 항목의 선행(같은 Component 주 Tick)과 앞 루트 본 행렬이다(13.3.3절·13.3.11절).
     RegisterClothTickPrerequisite();
+    clothRecreateWaits_ = false;
     prevRootBoneMatrix_ = RootBoneWorldMatrix();
     // 천 인스턴스를 만든다(UE SMC:1073–1074 — 13.3.11절).
     RecreateClothingActorsForLifetime();
@@ -236,6 +240,12 @@ void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
     clipLocalShown_ = false;
     clipCurves_.Clear();
     RebuildClipBinding();
+    // 클립이 있으면 위에서 평가했다. 물리 body와 천은 옮긴 자세에서 만든다.
+    if (!hasClipBinding_ && HasPreviewPose() && enableAnimation_ && !noSkeletonUpdate_ &&
+        !useRefPoseOnInitAnim_ && LeaderPoseComponent().IsNull()) {
+        EvaluateAnimationPose();
+    }
+
     // per-poly 대체 재질(슬롯 0)이 새 메시 값을 따른다(곧 물리 상태를 다시 만든다 — PhysicsModule
     // 9.9.1절 PH9e2b2). 새 메시의 원천 없음은 다시 알린다(이유가 다를 수 있다).
     UpdateBodyMaterialValue();
@@ -302,12 +312,9 @@ void SkeletalMeshComponent::RefreshSingleNode() noexcept {
     // SetEnableAnimation은 표지만 내리고, 다시 켜면 InitAnim(false)가 지금 클립·시간을 옮긴다).
     if (!IsRegistered() || animationMode_ != rocks::AnimationMode::AnimationSingleNode) {
         if (singleNodeActive_) {
-            StopSingleNode(true);
             // Ended 처리기가 모드를 단일 노드로 되돌렸으면(그때는 아직 활성이라 무동작) 다시
             // 시작한다.
-            if (IsRegistered() && WantsSingleNode() && !singleNodeActive_) {
-                StartSingleNode();
-            }
+            RestartSingleNode();
         }
 
         return;
@@ -325,8 +332,7 @@ void SkeletalMeshComponent::OnSkinnedAssetReferenceChanged() noexcept {
     // :3574–3583). 바뀐 메시 사본이 오면 binding만 다시 만든다.
     ClearMorphTargets();
     if (singleNodeActive_ && enableAnimation_) {
-        StopSingleNode(true);
-        StartSingleNode();
+        RestartSingleNode();
     }
 
     // UE는 메시를 바꾸면 애니메이션 인스턴스를 새로 만들며 AnimMontage를 끝낸다.
@@ -335,8 +341,130 @@ void SkeletalMeshComponent::OnSkinnedAssetReferenceChanged() noexcept {
     }
 }
 
+void SkeletalMeshComponent::RestartSingleNode() noexcept {
+    StopSingleNode(true);
+    if (IsRegistered() && WantsSingleNode() && !singleNodeActive_) {
+        StartSingleNode();
+    }
+}
+
+void SkeletalMeshComponent::OnAnimationFieldAssigned() noexcept {
+    MarkRenderStateDirtyIfPresent();
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void SkeletalMeshComponent::OnStartValueAssigned() noexcept {
+    startValuesWait_ = true;
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void SkeletalMeshComponent::OnInitialPositionAssigned() noexcept {
+    initialPositionWaits_ = true;
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void SkeletalMeshComponent::OnClothFieldAssigned() noexcept {
+    clothRecreateWaits_ = true;
+    DeferEditEffect(EditEffect::Rebuild);
+}
+
+void SkeletalMeshComponent::ApplyEditEffects(uint16 effects) noexcept {
+    if ((effects & EditEffectBit(EditEffect::Rebuild)) == 0) {
+        SkinnedMeshComponent::ApplyEditEffects(effects);
+        return;
+    }
+
+    // 다시 만드는 body가 per-poly 대체 재질을 쓰게 먼저 정한다.
+    UpdateBodyMaterialValue();
+    SkinnedMeshComponent::ApplyEditEffects(effects);
+    RefreshSingleNode();
+    ApplyEditedStartValues();
+    if (clothRecreateWaits_) {
+        clothRecreateWaits_ = false;
+        if (IsRegistered()) {
+            RecreateClothingActorsForLifetime();
+        }
+    }
+}
+
+void SkeletalMeshComponent::ApplyEditedStartValues() noexcept {
+    if (!singleNodeActive_) {
+        // 다음 시작이 저장 값을 읽는다.
+        startValuesWait_ = false;
+        initialPositionWaits_ = false;
+        return;
+    }
+
+    if (!enableAnimation_) {
+        // 멈춘 단일 노드는 다시 켤 때 맞춘다.
+        return;
+    }
+
+    if (startValuesWait_) {
+        // UE는 편집마다 컴포넌트를 다시 등록하고 InitAnim(true)가 저장 값으로 다시 시작한다. 클립이
+        // 그대로면 이미 읽은 사본을 바로 붙인다(로드를 기다리는 동안 참조 pose를 보이지 않게).
+        const SharedPtr<const AnimationClipShared> kept =
+            currentClip_ == animationToPlay_ ? loadedClip_ : SharedPtr<const AnimationClipShared>{};
+        RestartSingleNode();
+        if (kept && singleNodeActive_ && !loadedClip_ && currentClip_ == animationToPlay_) {
+            if (auto applied = ApplyLoadedClip(currentClip_.asset, kept); !applied) {
+                Log::Warning(LogSkeletalMeshSingleNode,
+                             "Animation {Asset} could not restart with its loaded copy: {Error}",
+                             currentClip_.asset, ErrorCodeName(applied.Error()));
+            }
+        }
+
+        return;
+    }
+
+    if (initialPositionWaits_) {
+        // UE PostEditChangeProperty의 SetPosition(SavedPosition, false)이다(:1601).
+        initialPositionWaits_ = false;
+        clipTime_ = initialPosition_;
+        ClampClipTime();
+        if (LeaderPoseComponent().IsNull()) {
+            EvaluateAnimationPose();
+        }
+    }
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> SkeletalMeshComponent::SettleEditedField(Guid field) noexcept {
+    using Type = GeneratedType<SkeletalMeshComponent>;
+    if (field == Type::NotifyId<&SkeletalMeshComponent::initialPosition_>()) {
+        // UE FSingleAnimationPlayData::ValidatePosition: [0, 클립 길이]다. 길이를 아직 모르면 붙을
+        // 때 실행 위치를 자른다.
+        float limit = math::Max(initialPosition_, 0.0f);
+        if (animationToPlay_.IsNull()) {
+            limit = 0.0f;
+        } else if (loadedClip_ && currentClip_ == animationToPlay_) {
+            limit = loadedClip_->playLength;
+        }
+
+        return AssignInitialPosition(math::Clamp(initialPosition_, 0.0f, limit));
+    }
+
+    if (field == Type::NotifyId<&SkeletalMeshComponent::globalAnimRateScale_>()) {
+        return AssignGlobalAnimRateScale(math::Max(globalAnimRateScale_, 0.0f));
+    }
+
+    if (field == Type::NotifyId<&SkeletalMeshComponent::clothVelocityScale_>()) {
+        return AssignClothVelocityScale(math::Clamp(clothVelocityScale_, 0.0f, 1.0f));
+    }
+
+    if (field == Type::NotifyId<&SkeletalMeshComponent::clothGeometryScale_>()) {
+        return AssignClothGeometryScale(math::Clamp(clothGeometryScale_, 0.0f, MaxClothScale));
+    }
+
+    return SkinnedMeshComponent::SettleEditedField(field);
+}
+#endif
+
 void SkeletalMeshComponent::StartSingleNode() noexcept {
     singleNodeActive_ = true;
+    // 저장 값으로 시작하므로 편집한 시작 값도 함께 들어간다.
+    startValuesWait_ = false;
+    initialPositionWaits_ = false;
     // UE FSingleAnimationPlayData::Initialize: SetAnimationAsset(AnimToPlay)(위치 0) 뒤
     // SetPosition(SavedPosition, 이벤트 없음)·SetPlayRate·SetPlaying·SetLooping.
     clipTime_ = initialPosition_;
@@ -375,10 +503,12 @@ void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded, bool keepsCompos
     clipPlaying_ = false;
     // 빈 경로라 할당하지 않아 실패하지 않는다.
     (void)currentClip_.TryAssign(AssetId{}, StringView{});
-    // 그래프 모드(뒤 단계)는 참조 pose다(38.10절). 진행 중인 컴포지션과 관성 블렌드는 참조 pose
-    // 위에 이어진다.
-    if (keepsCompositions && animationCompositions_ && animationCompositions_->AffectsPose() &&
-        enableAnimation_ && !noSkeletonUpdate_ && LeaderPoseComponent().IsNull()) {
+    // 그래프 모드(뒤 단계)는 참조 pose다(38.10절). 진행 중인 컴포지션과 관성 블렌드, 편집 미리
+    // 보기가 옮긴 본은 참조 pose 위에 이어진다.
+    const bool hasLayers =
+        (animationCompositions_ && animationCompositions_->AffectsPose()) || HasPreviewPose();
+    if (keepsCompositions && hasLayers && enableAnimation_ && !noSkeletonUpdate_ &&
+        LeaderPoseComponent().IsNull()) {
         EvaluateAnimationPose();
     } else {
         clipCurves_.Clear();

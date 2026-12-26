@@ -279,8 +279,8 @@ float3x3 ParticleSpriteTangentToWorld(ParticleSpriteRecord record, ParticleSprit
     const uint mode = ParticleSpriteNormals(record);
     float3 normal = ParticleSafeNormalize(cross(tangent, bitangent)) * (uvSign.x != uvSign.y ? -1.0 : 1.0);
     if (mode != ParticleSpriteNormalsCameraFacing) {
-        const float3 center = (record.normalCenterHigh - cameraPositionHigh) +
-                              (record.normalCenterLow - cameraPositionLow);
+        precise const float3 center = (record.normalCenterHigh - cameraPositionHigh) +
+                                      (record.normalCenterLow - cameraPositionLow);
         const float3 fromCenter = particle.translatedPosition - center;
         const float3 fromAxis = fromCenter - record.normalAxis * dot(record.normalAxis, fromCenter);
         normal = ParticleSafeNormalizeOr(mode == ParticleSpriteNormalsSpherical ? fromCenter : fromAxis, normal);

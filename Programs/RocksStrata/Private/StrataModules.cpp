@@ -30,16 +30,24 @@ constexpr StringView StrataFeatureModules[] = {"AssetBrowser",   "LevelEditor", 
 // 갖춰진다. TerrainMaterial은 런타임 모듈이 아니지만 여기서 싣는다: 첫 머티리얼 창과 첫 쿠킹 전에
 // 지형 노드를 등록한다(Docs/Design/Terrain 14.6.3절).
 constexpr StringView StrataRuntimeModules[] = {
+    "Abilities",
+    "AbilityCues",
+    "AbilityFeatures",
     "Ai",
     "EngineAudio",
     "EnginePlume",
+    "GameFeatures",
+    "GameplayDebugger",
+    "GameplayInteractions",
     "GameplayStateTree",
+    "ModularGameplay",
     "NetGame",
     "Plume",
     "PlumeSchema",
     "SaveGame",
     "ScriptRuntime",
     "ScriptWorld",
+    "SmartObjects",
     "StateTree",
     "StaticLighting",
     "StaticLightingWorld",
@@ -50,7 +58,9 @@ constexpr StringView StrataRuntimeModules[] = {
     "UiScreens",
     "UiWidget",
     "UiWorld",
+    "WorldConditions",
     "WorldIntegration",
+    "WorldStreaming",
 };
 
 // 셸, 런타임, 기능 모듈을 싣는다. loads의 칸은 부르는 쪽이 이 수만큼 잡는다.

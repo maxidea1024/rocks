@@ -43,6 +43,9 @@ struct ROCKS_WORLD_API PostProcessAssets {
     // 참조가 규칙에 맞고 숫자가 범위 안인지다.
     bool IsValid() const noexcept;
 
+    // 범위를 벗어난 숫자를 가까운 끝으로 옮긴다. 바뀌었으면 참이다(편집한 값을 맞출 때 쓴다).
+    bool ClampValues() noexcept;
+
     ROCKS_PROPERTY(Edit, Category = "Overrides", InlineToggle) bool overrideColorGradingLut = false;
     ROCKS_PROPERTY(Edit, Category = "Color Grading|Misc", EnableIf = "overrideColorGradingLut",
                    DisplayName = "Color Grading LUT",

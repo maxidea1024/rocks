@@ -147,7 +147,9 @@ void CheckOverview(const Array<uint8>& overview, const Array<uint8>& plain,
         for (int32 x = tileWidth * 2; x < tileWidth * 3; ++x) {
             const usize texel = (static_cast<usize>(y) * SuperResolutionSceneSize.x + x) * 4;
             for (uint32 channel = 0; channel < 3; ++channel) {
-                kept = kept && overview[texel + channel] == plain[texel + channel];
+                // 가시화 pass를 한 번 더 지나므로 8비트의 반올림이 하나 다를 수 있다.
+                kept = kept && math::Abs(static_cast<int32>(overview[texel + channel]) -
+                                         static_cast<int32>(plain[texel + channel])) <= 1;
             }
         }
     }
@@ -245,7 +247,9 @@ void CheckSuperResolutionScene(const Array<uint8> (&images)[SuperResolutionScene
         check(TrailIsClear(image), "scene TS the moving box leaves no trail");
         check(PlateMatches(image, reference, 1.0),
               "scene TS translucency after DOF is composed once by super resolution");
-        check(PlateMatches(image, reference, -1.0),
+        // 판 뒤의 가는 막대는 AA를 톤매핑 앞에서 하느냐에 따라 밝기가 다르다. 그래서 같은 비율의
+        // 내장 TAA와 견준다.
+        check(PlateMatches(image, builtIn, -1.0),
               "scene TS modulate translucency after DOF tints the scene");
         bool different = false;
         for (usize index = 0; index < bytes; ++index) {

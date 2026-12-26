@@ -3,12 +3,15 @@
 //
 // include하기 전에 파라미터 묶음이 Buffer<uint4> radiaCards(카드마다 RadiaCardUint4Count칸)를 선언해야 한다.
 //
+// 원점은 두 float다. 상위끼리 먼저 빼는 순서를 컴파일러가 바꾸면 먼 곳에서 정밀도를 잃으므로 그 식을
+// precise로 선언한다.
+//
 // 공간 이름: "카드 평면 공간"은 카드의 가운데가 원점이고 x가 카드의 오른쪽, y가 위, z가 카드가 보는 쪽인 cm
 // 공간이다. "메시 카드 공간"은 인스턴스의 원점과 회전만 되돌린 cm 공간이다.
 //
 // 사용 예:
 //   const RadiaCardData card = LoadRadiaCard(index);
-//   const float3 relative = (worldHigh - card.originHigh) + (worldLow - card.originLow);
+//   precise const float3 relative = (worldHigh - card.originHigh) + (worldLow - card.originLow);
 //   const float2 uv = RadiaCardUv(card, RadiaWorldToCard(card, relative).xy);
 #pragma once
 

@@ -1,10 +1,8 @@
 #pragma once
 
-#include <AssetRuntime/BulkData.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
-#include <Core/Math/Transform.h>
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
@@ -71,48 +69,42 @@ ValidateSparseVolumeTextureHeader(const SparseVolumeTextureHeader& header) noexc
 // voxel AABB의 mip 수다(page table 해상도가 모든 축 1이 될 때까지 절반 — UE ComputeNumMipLevels).
 ROCKS_TEXTURE_API int32 SparseVolumeTextureMipCount(const IntVec3& aabbMin,
                                                     const IntVec3& aabbMax) noexcept;
+// page table 해상도(축마다 1 이상)가 모든 축 1이 될 때까지 절반으로 줄이는 mip 수다. 프레임의 mip
+// 수는 언제나 제 header의 이 값이다.
+ROCKS_TEXTURE_API int32 SparseVolumePageTableMipCount(const IntVec3& pageTableResolution) noexcept;
 
 // mip 하나의 page 범위다(topology의 page 배열 안).
-ROCKS_STRUCT()
 struct SparseVolumeTextureMipPages {
-    ROCKS_GENERATED_BODY()
-
-    ROCKS_PROPERTY() uint32 pageOffset = 0;
-    ROCKS_PROPERTY() uint32 pageCount = 0;
+    uint32 pageOffset = 0;
+    uint32 pageCount = 0;
 };
 
 // 데이터 있는 page 목록이다(UE FPageTopology). page는 맨 위 mip부터 mip 순서로 한 줄이고, page마다
 // page table 좌표(PackSparseVolumePageCoord — mip page table 안 좌표)·tile index·부모 page
 // index(root는 graphics::SparseVolumeNoParent)를 가진다. mips는 mip 0부터다.
-ROCKS_STRUCT()
 struct SparseVolumeTexturePageTopology {
-    ROCKS_GENERATED_BODY()
-
     explicit SparseVolumeTexturePageTopology(Allocator& allocator) noexcept
         : mips(allocator), pageCoords(allocator), tileIndices(allocator), parentIndices(allocator) {
     }
 
-    ROCKS_PROPERTY() Array<SparseVolumeTextureMipPages> mips;
-    ROCKS_PROPERTY() Array<uint32> pageCoords;
-    ROCKS_PROPERTY() Array<uint32> tileIndices;
-    ROCKS_PROPERTY() Array<uint32> parentIndices;
+    Array<SparseVolumeTextureMipPages> mips;
+    Array<uint32> pageCoords;
+    Array<uint32> tileIndices;
+    Array<uint32> parentIndices;
 };
 
 // 압축 tile의 위치다(UE FTileStreamingMetaData). tile 하나는 | occupancy A | occupancy B | voxel A
 // | voxel B | 순서이고, occupancy는 덧댄 voxel마다 1 bit(fallback과 다르면 1 — 183 word), voxel은
 // bit가 1인 것만 차례로 담는다. tileDataOffsets는 N + 1개의 누적 offset(root tile 포함 전체
 // 기준)이고 firstStreamingTile 앞의 tile(root)은 rootData에, 나머지는 streamable 바이트에 있다.
-ROCKS_STRUCT()
 struct SparseVolumeTextureTileStreaming {
-    ROCKS_GENERATED_BODY()
-
     explicit SparseVolumeTextureTileStreaming(Allocator& allocator) noexcept
         : tileDataOffsets(allocator), voxelCountsA(allocator) {
     }
 
-    ROCKS_PROPERTY() Array<uint32> tileDataOffsets;
-    ROCKS_PROPERTY() Array<uint16> voxelCountsA;
-    ROCKS_PROPERTY() uint32 firstStreamingTile = 0;
+    Array<uint32> tileDataOffsets;
+    Array<uint16> voxelCountsA;
+    uint32 firstStreamingTile = 0;
 };
 
 // tile 수다(voxelCountsA 길이).
@@ -130,28 +122,25 @@ ROCKS_TEXTURE_API graphics::SparseVolumeTextureTileLayout
 SparseVolumeTileLayoutOf(const SparseVolumeTextureTileStreaming& streaming, uint32 tile,
                          uint32 voxelBytesA, uint32 voxelBytesB) noexcept;
 
-// SVT 한 프레임의 쿠킹 데이터다(UE FResources + 프레임 Transform). mipCount는 topology.mips 길이와
-// 같다. rootData는 root tile(로드 때 상주), streamableMips는 나머지 tile의 bulk(크기
-// streamableBytes)다. transform은 프레임 voxel 공간 → 볼륨 로컬 공간이다(UE 프레임 FTransform).
-ROCKS_STRUCT()
+// SVT 한 프레임의 쿠킹 데이터를 푼 값이다(UE FResources). 저장하는 모양은
+// SparseVolumeTextureFrame(SparseVolumeTextureFrame.h)이다. mipCount는 topology.mips 길이와 같다.
+// rootData는 root tile(로드 때 상주)이고 streamableBytes는 나머지 tile의 byte 수다(내용은 따로
+// 스트리밍한다).
 struct SparseVolumeTextureFrameData {
-    ROCKS_GENERATED_BODY()
-
     explicit SparseVolumeTextureFrameData(Allocator& allocator) noexcept
         : topology(allocator), streaming(allocator), rootData(allocator) {
     }
 
-    ROCKS_PROPERTY() SparseVolumeTextureHeader header;
-    ROCKS_PROPERTY() int32 mipCount = 0;
-    ROCKS_PROPERTY() SparseVolumeTexturePageTopology topology;
-    ROCKS_PROPERTY() SparseVolumeTextureTileStreaming streaming;
-    ROCKS_PROPERTY() Array<uint8> rootData;
-    ROCKS_PROPERTY() BulkDataRef streamableMips;
-    ROCKS_PROPERTY() uint64 streamableBytes = 0;
-    ROCKS_PROPERTY() Transform3d transform;
+    SparseVolumeTextureHeader header;
+    int32 mipCount = 0;
+    SparseVolumeTexturePageTopology topology;
+    SparseVolumeTextureTileStreaming streaming;
+    Array<uint8> rootData;
+    uint64 streamableBytes = 0;
 };
 
-// 프레임 데이터의 일관성을 본다(48.7절 2): header 검증, mipCount = topology mip 수 ≥ 1, page 배열
+// 프레임 데이터의 일관성을 본다(48.7절 2): header 검증, mipCount = topology mip 수 =
+// SparseVolumePageTableMipCount(header의 page table 해상도), page 배열
 // 셋의 길이가 같고 mip 범위가 위 mip부터 빈틈없이 이어짐, 맨 위 mip page ≤ 1이고 있으면 offset
 // 0·tile 0, 부모가 바로 위 mip 범위 안(root는 SparseVolumeNoParent), tile index < tile 수,
 // tileDataOffsets 길이 = tile 수 + 1·단조 증가·0부터, firstStreamingTile = 맨 위 mip page 수,

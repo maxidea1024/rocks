@@ -141,7 +141,7 @@ public:
 
     // 쿠킹이 휜 충돌 형상을 굽지 않게 한다(46.6절). 게임이 이 메시에 부딪히지 않으면 켠다.
     void SetNeverNeedsCookedCollisionData(bool never) noexcept {
-        neverNeedsCookedCollisionData_ = never;
+        ChangeField(&SplineMeshComponent::AssignNeverNeedsCookedCollisionData, never);
     }
 
     // 레벨 쿠킹이 구운 충돌(SplineMeshCookedCollision)을 받는다. 레벨 로드가 등록 전에 부른다. 지금
@@ -184,9 +184,21 @@ private:
     // 저장 데이터처럼 값을 곧바로 넣는 시험용이다.
     friend struct SplineMeshTestAccess;
 
+    // 실행 중 setter가 곡선 필드 하나를 쓴다. Apply는 바뀐 것만 표시하고, 다시 만들기는 setter의 끝
+    // (NoteChange)이 한 번 한다.
+    template <typename Param, typename Value>
+    void ChangeSplineField(Result<void> (SplineMeshComponent::*assign)(Param) noexcept,
+                           const Value& value) noexcept {
+        const bool outer = isSettingSpline_;
+        isSettingSpline_ = true;
+        ChangeField(assign, value);
+        isSettingSpline_ = outer;
+    }
+
     // 값을 바꾼 setter의 끝이다.
     void NoteChange(SplineMeshUpdate update) noexcept;
-    // 곡선 필드 직접 쓰기의 Apply다(인스펙터·prefab override·undo — 46.4절).
+    // 곡선 필드의 Apply다. 인스펙터·prefab override·undo의 직접 쓰기는 여기서 고치고 다시
+    // 만든다(46.4절).
     void OnSplineAssigned() noexcept;
     // 잘못된 저장·경로 값을 기본값으로 바꾸고 up 방향을 단위 벡터로 만든다. 바꾼 필드마다
     // Warning이다.
@@ -200,49 +212,52 @@ private:
     // 메시의 형상을 실행 중에 휜다(만들지 못하는 구성은 빼고 알린다). 오류: 할당 실패.
     Result<void> BendShapes(const SplineMeshCurve& curve) const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "splineParams", Edit, Category = "Spline Mesh",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "splineParams", Edit, Category = "Spline Mesh",
                    Apply = "OnSplineAssigned", FlattenStruct)
     SplineMeshParams splineParams_;
     ROCKS_SETTER(AssignSplineParams, splineParams_)
-    ROCKS_PROPERTY(ReadOnly, Name = "splineUpDir", Edit, Advanced, Category = "Spline Mesh",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "splineUpDir", Edit, Advanced, Category = "Spline Mesh",
                    Apply = "OnSplineAssigned",
                    Help =
                        "Direction that tells which way is up for the cross section. Must not run "
                        "along the spline.")
     Vec3d splineUpDir_ = Vec3d(0.0, 0.0, 1.0);
     ROCKS_SETTER(AssignSplineUpDir, splineUpDir_)
-    ROCKS_PROPERTY(ReadOnly, Name = "splineBoundaryMin", Edit, Advanced, Category = "Spline Mesh",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "splineBoundaryMin", Edit, Advanced, Category = "Spline Mesh",
                    Units = "Centimeters", Apply = "OnSplineAssigned",
                    Help =
                        "Position along the forward axis of the mesh that is placed at the start "
                        "of the spline. When both boundaries are equal, the mesh bounds are used.")
     float splineBoundaryMin_ = 0.0f;
     ROCKS_SETTER(AssignSplineBoundaryMin, splineBoundaryMin_)
-    ROCKS_PROPERTY(ReadOnly, Name = "splineBoundaryMax", Edit, Advanced, Category = "Spline Mesh",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "splineBoundaryMax", Edit, Advanced, Category = "Spline Mesh",
                    Units = "Centimeters", Apply = "OnSplineAssigned",
                    Help =
                        "Position along the forward axis of the mesh that is placed at the end of "
                        "the spline. When both boundaries are equal, the mesh bounds are used.")
     float splineBoundaryMax_ = 0.0f;
     ROCKS_SETTER(AssignSplineBoundaryMax, splineBoundaryMax_)
-    ROCKS_PROPERTY(ReadOnly, Name = "forwardAxis", Edit, Category = "Spline Mesh",
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "forwardAxis", Edit, Category = "Spline Mesh",
                    Apply = "OnSplineAssigned", Help = "Axis of the mesh that follows the spline.")
     SplineMeshAxis forwardAxis_ = SplineMeshAxis::X;
     ROCKS_SETTER(AssignForwardAxis, forwardAxis_)
     ROCKS_PROPERTY(
-        ReadOnly, Name = "smoothInterpRollScale", Edit, Advanced, Category = "Spline Mesh",
+        ReadOnly, Notify, Name = "smoothInterpRollScale", Edit, Advanced, Category = "Spline Mesh",
         Apply = "OnSplineAssigned", DisplayName = "Smooth Roll And Scale",
         Help = "Ease roll, scale and offset in and out instead of blending them linearly.")
     bool smoothInterpRollScale_ = false;
     ROCKS_SETTER(AssignSmoothInterpRollScale, smoothInterpRollScale_)
-    ROCKS_PROPERTY(ReadOnly, Name = "neverNeedsCookedCollisionData", Edit, Advanced,
+    ROCKS_PROPERTY(ReadOnly, Notify, Name = "neverNeedsCookedCollisionData", Edit, Advanced,
                    Category = "Collision",
                    Help = "Do not cook collision for the bent mesh. Turn on when nothing collides "
                           "with it.")
     bool neverNeedsCookedCollisionData_ = false;
+    ROCKS_SETTER(AssignNeverNeedsCookedCollisionData, neverNeedsCookedCollisionData_)
 
     // Later로 바꾼 값이 남았는지다.
     ROCKS_NATIVE() bool isUpdatePending_ = false;
+    // 실행 중 setter가 곡선 필드를 쓰는 동안이다(ChangeSplineField).
+    ROCKS_NATIVE() bool isSettingSpline_ = false;
     // 휜 형상 캐시다(저장하지 않는다). const 질의가 처음 물을 때 채운다.
     ROCKS_NATIVE() mutable bool hasShapes_ = false;
     ROCKS_NATIVE() mutable bool hasReportedMissingShapes_ = false;

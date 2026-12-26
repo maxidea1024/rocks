@@ -35,7 +35,7 @@ void DistanceFieldVisualizeMeshCompute(uint3 groupId : SV_GroupID, uint3 threadI
     for (uint candidate = threadIndex; candidate < objectCount;
          candidate += DISTANCE_FIELD_VISUALIZE_GROUP_THREADS) {
         const DistanceFieldObjectBounds bounds = LoadDistanceFieldObjectBounds(candidate);
-        const float3 center =
+        precise const float3 center =
             (bounds.centerHigh - cameraPositionHigh) + (bounds.centerLow - cameraPositionLow);
         if ((bounds.flags & DistanceFieldObjectVisible) != 0u &&
             DistanceFieldViewBeamTouches(beam, center, bounds.radius)) {

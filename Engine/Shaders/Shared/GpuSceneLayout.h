@@ -31,9 +31,25 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneActorFloat4 = 10;
 // Polyte 메시 행 + 1, 아니면 0이다. w = Polyte 머티리얼 표의 시작이다(Docs/Design/Polyte 4.1절).
 // 둘 다 정수값 float다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneWorldOffsetFloat4 = 11;
+// 라이트맵 행의 배치다(30.6.3절 RS7e1). GpuSceneInstanceFlagLightmap이 있는 인스턴스 행의 바로 다음
+// 행이고, float4 0의 w에 GpuSceneInstanceFlagFree를 두어 인스턴스가 아님을 알린다. 0 = x 그림자 채널 bit 0–3과
+// GpuSceneLightmapHighQualityBit(정수값 float), 1 = atlas 좌표 배율·시작, 2·3 = 양자화 배율, 4·5 =
+// 양자화 더하기, 6 = 채널마다 1 ÷ 반그림자 폭, 7 = x 메시 라이트맵 UV 채널(정수값 float), 나머지는
+// 0이다.
+ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapHeaderFloat4 = 0;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapCoordinateFloat4 = 1;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapScaleFloat4 = 2;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapAddFloat4 = 4;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapPenumbraFloat4 = 6;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapMeshFloat4 = 7;
+// 라이트맵 행 머리 x의 bit다: 아래 넷은 유효한 정적 그림자 채널, 이 bit는 atlas가 고품질(HQ)
+// 인코딩인가다(없으면 LQ).
+ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapShadowChannelMask = 15;
+ROCKS_GPU_SCENE_CONSTANT GpuSceneLightmapHighQualityBit = 16;
 // 표시 비트(정수값 float로 담는다 — 21.7절): 비트 0 = local → world 행렬식이 음수.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagNegativeDeterminant = 1;
-// 비트 1 = 해제된 행(항목이 비었다 — Renderer 22.7절, UE도 해제 행을 무효 값으로 지운다).
+// 비트 1 = 인스턴스가 아닌 행(해제된 행과 라이트맵 행 — 해제된 행은 항목이 비었다 —
+// Renderer 22.7절, UE도 해제 행을 무효 값으로 지운다).
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagFree = 2;
 // 비트 2·3 = 편집 선택·하위 선택(RenderInstanceEditorSelected·Subdued — Renderer 49.5절 SP-RN2b).
 // 선택 깊이 pass가 선택 코드를 만든다.
@@ -43,6 +59,8 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagEditorSubdued = 8;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagWorldOffsetOff = 16;
 // 비트 5 = Masked 머티리얼 때문에 render.polyte.allow_masked가 켜져야 Polyte로 그린다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagPolyteMasked = 32;
+// 비트 6 = 구운 라이트맵이 있다. 다음 행이 라이트맵 행이다.
+ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceFlagLightmap = 64;
 // 비트 16–20 = 선택 외곽선 묶음 번호(RenderInstanceEditorOutlineMask — Renderer 45.2.13절)다.
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceEditorOutlineShift = 16;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceEditorOutlineMask = 31;
@@ -51,6 +69,8 @@ ROCKS_GPU_SCENE_CONSTANT GpuSceneInstanceEditorOutlineMask = 31;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneWireframeGreenScale = 256;
 ROCKS_GPU_SCENE_CONSTANT GpuSceneWireframeBlueScale = 65536;
 
+ROCKS_SHADER_STATIC_ASSERT(GpuSceneLightmapMeshFloat4 < GpuSceneInstanceFloat4Count,
+                           "the lightmap row must fit in one GPU Scene row");
 ROCKS_SHADER_STATIC_ASSERT(GpuSceneWorldOffsetFloat4 + 1 == GpuSceneInstanceFloat4Count,
                            "the GPU Scene instance layout must end with the world offset float4");
 

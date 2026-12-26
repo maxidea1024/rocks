@@ -449,7 +449,7 @@ Result<void> ImportAddOwnerFields(Allocator& allocator, RecordBuilder& record,
     return tags.Finish(record, ImportRecordTagsField);
 }
 
-// 원본 목록 필드를 읽는다(1–256개, role 유일).
+// 원본 목록 필드를 읽는다(1–MaxImportSources개, role 유일).
 Result<void> ImportReadSources(Allocator& allocator, const RecordReader& record,
                                const FieldView& field, ImportRecord& out) noexcept {
     auto list = RecordListReader::OpenField(record, field, ImportSourceSchema, ImportRecordVersion,

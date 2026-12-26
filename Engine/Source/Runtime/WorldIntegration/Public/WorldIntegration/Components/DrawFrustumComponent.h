@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Math/Color.h>
 #include <Core/Result.h>
@@ -38,6 +39,9 @@ public:
     static constexpr float DefaultFrustumEndDistance = 1000.0f;
     // 각이 0일 때의 직교 폭(cm, UE)이다.
     static constexpr float DefaultOrthoWidth = 1000.0f;
+    // 편집한 값의 범위다(180도와 비율 0은 그릴 수 없다).
+    static constexpr float MaxFrustumAngle = 179.9f;
+    static constexpr float MinFrustumAspectRatio = 0.001f;
     static constexpr const char* FrustumCollisionProfileName = "NoCollision";
 
     explicit DrawFrustumComponent(Allocator& allocator) noexcept;
@@ -51,7 +55,7 @@ public:
     }
 
     void SetFrustumEnabled(bool enabled) noexcept {
-        Change(frustumEnabled_, enabled);
+        ChangeField(&DrawFrustumComponent::AssignFrustumEnabled, enabled);
     }
 
     Color FrustumColor() const noexcept {
@@ -59,7 +63,7 @@ public:
     }
 
     void SetFrustumColor(Color color) noexcept {
-        Change(frustumColor_, color);
+        ChangeField(&DrawFrustumComponent::AssignFrustumColor, color);
     }
 
     // 가로 시야각(도)이다. 0 이하면 직교 폭이다.
@@ -101,30 +105,45 @@ protected:
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
 
+#if ROCKS_WITH_EDITOR_DATA
+    Result<void> SettleEditedField(Guid field) noexcept override;
+#endif
+
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "frustumEnabled", Edit, Category = "DrawFrustumComponent",
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "frustumEnabled", Edit, Category = "DrawFrustumComponent",
                    Help = "Draw the frustum.")
     bool frustumEnabled_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "frustumColor", Edit, Category = "DrawFrustumComponent",
-                   Help = "Color of the frustum lines.")
+    ROCKS_SETTER(AssignFrustumEnabled, frustumEnabled_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "frustumColor",
+                   Edit, Category = "DrawFrustumComponent", Help = "Color of the frustum lines.")
     Color frustumColor_ = DefaultFrustumColor;
-    ROCKS_PROPERTY(ReadOnly, Name = "frustumAngle", Edit, Category = "DrawFrustumComponent",
-                   Max = 179.9, Units = "Degrees",
+    ROCKS_SETTER(AssignFrustumColor, frustumColor_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "frustumAngle",
+                   Edit, Category = "DrawFrustumComponent", Max = 179.9, Units = "Degrees",
                    Help = "Horizontal field of view. Zero or less draws an orthographic box.")
     float frustumAngle_ = DefaultFrustumAngle;
-    ROCKS_PROPERTY(ReadOnly, Name = "frustumAspectRatio", Edit, Category = "DrawFrustumComponent",
-                   Min = 0, Help = "Width divided by height.")
+    ROCKS_SETTER(AssignFrustumAngle, frustumAngle_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "frustumAspectRatio", Edit, Category = "DrawFrustumComponent", Min = 0,
+                   Help = "Width divided by height.")
     float frustumAspectRatio_ = DefaultFrustumAspectRatio;
-    ROCKS_PROPERTY(ReadOnly, Name = "frustumStartDist", Edit, Category = "DrawFrustumComponent",
-                   Min = 0, Units = "Centimeters", Help = "Distance of the near plane.")
+    ROCKS_SETTER(AssignFrustumAspectRatio, frustumAspectRatio_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "frustumStartDist", Edit, Category = "DrawFrustumComponent", Min = 0,
+                   Units = "Centimeters", Help = "Distance of the near plane.")
     float frustumStartDistance_ = DefaultFrustumStartDistance;
-    ROCKS_PROPERTY(ReadOnly, Name = "frustumEndDist", Edit, Category = "DrawFrustumComponent",
-                   Min = 0, Units = "Centimeters", Help = "Distance of the far plane.")
+    ROCKS_SETTER(AssignFrustumStartDistance, frustumStartDistance_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent",
+                   Name = "frustumEndDist", Edit, Category = "DrawFrustumComponent", Min = 0,
+                   Units = "Centimeters", Help = "Distance of the far plane.")
     float frustumEndDistance_ = DefaultFrustumEndDistance;
+    ROCKS_SETTER(AssignFrustumEndDistance, frustumEndDistance_)
     ROCKS_PROPERTY(
-        ReadOnly, Name = "texture", Edit, Category = "DrawFrustumComponent",
+        ReadOnly, Notify, Name = "texture", Edit, Category = "DrawFrustumComponent",
         Help = "Texture shown on the frustum by editor tools (not drawn by the renderer).")
     SoftObjectRef<Texture> texture_;
+    ROCKS_SETTER(AssignTexture, texture_)
 
     ROCKS_NATIVE() RenderVisualizerSlot visualizer_;
 };

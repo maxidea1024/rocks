@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
@@ -8,7 +9,7 @@
 namespace rocks {
 
 // 쓰이지 않는 정점의 새 번호다.
-inline constexpr uint32 MeshVertexUnused = ~0u;
+inline constexpr uint32 MeshVertexUnused = NumericLimits<uint32>::Max();
 
 // 정점마다 위치가 bit까지 같은 첫 정점의 번호를 쓴다(+0과 −0은 같다). 속성이 달라 나뉜 정점을
 // 하나로 볼 때 쓴다. 오류: 크기가 다르거나 유한하지 않은 위치면 InvalidArgument.

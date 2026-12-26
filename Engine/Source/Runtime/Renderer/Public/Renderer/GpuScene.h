@@ -11,6 +11,7 @@
 #include <RenderData/RenderMeshDesc.h>
 #include <Renderer/GpuInstanceGroups.h>
 #include <Renderer/GpuRowRanges.h>
+#include <RenderData/RenderStaticLightingDesc.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
 // GPU Scene의 CPU 부분이다(Docs/Design/Renderer 22.7절, 21.7절 항목). 장면마다 하나이고 렌더러가
@@ -22,6 +23,10 @@
 // 바로 늘고, 있으면 WantedRows로 알린다: 렌더러가 그 크기의 새 버퍼를 만들어 SetBufferRows로 알리면
 // 다음 Update가 용량을 올리고 모든 행을 다시 올린다. 행이 없는 인스턴스는 대기 목록(장면 행 순)에
 // 있고 다음 Update가 다시 잡는다. 더 늘릴 수 없으면 Log Error다(필요한 수가 바뀔 때마다 한 번).
+//
+// 라이트맵(30.6.3절 RS7e1)을 가진 인스턴스는 GPU 행을 하나 더 받아 라이트맵 자료를 둔다. 두 행은
+// 함께 배정하고 함께 격리한다(둘 다 받을 수 없으면 기다린다). 인스턴스 항목이 라이트맵 행 번호를
+// 갖는다.
 //
 // 업로드: Update가 이번 프레임에 올릴 GPU 행(변경 행·이번에 배정된 행·해제한 행)의 항목을 GPU 행
 // 순으로 채우고 이어진 행을 구간으로 묶는다. UploadGpuScene이 구간마다 Device::UpdateBuffer를
@@ -150,6 +155,12 @@ public:
         return sceneRow < gpuRowOf_.Size() ? gpuRowOf_[sceneRow] : NoGpuSceneRow;
     }
 
+    // 장면 행의 라이트맵 GPU 행이다(30.6.3절). 인스턴스 행의 바로 다음이다. 라이트맵이 없거나 기다리는
+    // 행이면 NoGpuSceneRow다.
+    uint32 LightmapRowOf(uint32 sceneRow) const noexcept {
+        return InstanceRowCount(sceneRow) == 2 ? gpuRowOf_[sceneRow] + 1 : NoGpuSceneRow;
+    }
+
     // 인스턴스 묶음의 GPU 행이다. 자리 slot의 행은 first + slot이고, count를 넘은 자리는 아직 행이
     // 없다(버퍼가 늘기를 기다린다). 묶음이 아니거나 행이 없으면 길이 0이다.
     ElementRange GroupRowsOf(uint32 sceneRow) const noexcept {
@@ -273,7 +284,8 @@ private:
     bool HoldsGroup(const RenderInstanceGroup& group, const GpuInstanceGroupRows& held,
                     uint64 frame) const noexcept;
     void ResyncRows(const RenderScene& scene, uint64 frame) noexcept;
-    void PlaceInstance(const RenderScene& scene, uint32 sceneRow, bool isDirty) noexcept;
+    void PlaceInstance(const RenderScene& scene, uint32 sceneRow, bool isDirty,
+                       uint64 frame) noexcept;
     void PlaceGroup(const RenderScene& scene, uint32 sceneRow, uint64 frame) noexcept;
     void PlanGrowth() noexcept;
     void ReportShortage() noexcept;
@@ -290,6 +302,8 @@ private:
         bool live = false;
     };
 
+    // 묶음이 아닌 장면 행이 가진 GPU 행 수다. 라이트맵 행이 있으면 2이고, 행이 없으면 0이다.
+    uint32 InstanceRowCount(uint32 sceneRow) const noexcept;
     // sceneRowOf_ 값이 바깥 행이면 그 번호, 아니면 NoGpuSceneRow다.
     uint32 ExternalIndexOf(uint32 gpuRow) const noexcept;
     // gpuRow가 번호 index의 잡힌 바깥 행인가다.
@@ -307,7 +321,8 @@ private:
     GpuRowRanges rows_;
     // 장면 행 → GPU 행이다(묶음은 NoGpuSceneRow).
     Array<uint32> gpuRowOf_;
-    // GPU 행 → 장면 행이다(빈 행은 NoGpuSceneRow). 묶음의 행은 모두 그 묶음의 장면 행이다.
+    // GPU 행 → 장면 행이다(빈 행은 NoGpuSceneRow). 묶음의 행은 모두 그 묶음의 장면 행이고, 라이트맵
+    // 행은 그 라이트맵을 쓰는 장면 행이다.
     Array<uint32> sceneRowOf_;
     GpuInstanceGroups groups_;
     Array<uint32> waiting_;
@@ -343,7 +358,7 @@ private:
 ROCKS_RENDERER_API bool IsPolyteKind(RenderInstanceKind kind) noexcept;
 
 // 행을 Polyte로 그릴 수 있으면 그 메시의 PolytePageStreaming 행이고, 아니면 NoPolyteMesh다. 메시,
-// 인스턴스 플래그, 머티리얼 구성만 본다(Docs/Design/Polyte 1.3절 1·3·5).
+// 인스턴스 플래그, 라이트맵, 머티리얼 구성만 본다(Docs/Design/Polyte 1.3절 1·3·5·6).
 ROCKS_RENDERER_API uint32 PolyteRowOf(const RenderScene& scene, uint32 sceneRow,
                                       const RenderMeshTable& meshes) noexcept;
 
@@ -354,6 +369,12 @@ ROCKS_RENDERER_API void PackGpuSceneEntry(const RenderScene& scene, uint32 scene
                                           const RenderMeshTable& meshes, shader::ShaderFloat4* out,
                                           const PolyteSectionTable* sections = nullptr,
                                           uint32 splineElement = NoSplineMeshElement) noexcept;
+
+// 라이트맵 행 하나(30.6.3절 RS7e1)를 채운다. highQuality는 atlas의 인코딩이고 out은
+// GpuSceneInstanceFloat4Count개다.
+ROCKS_RENDERER_API void PackGpuSceneLightmapRow(const RenderStaticLightingDesc& lighting,
+                                                bool highQuality,
+                                                shader::ShaderFloat4* out) noexcept;
 
 // 업로드 구간마다 buffer에 Device::UpdateBuffer를 부르고 성공하면 scene.MarkUploaded()다(offset =
 // 첫 행 × 12 × 16 byte). 오류: 장치 오류(앞 구간은 이미 올라갔다 — 마커를 세우지 않아 다음 Update가

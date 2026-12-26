@@ -212,6 +212,9 @@ struct AssetIndexRefreshPaths {
     // 이름 규칙은 같고, from과 to가 같은 키가 아니면 서로의 아래일 수 없다(InvalidArgument).
     // 대소문자만 다른 이름(같은 키)도 받는다.
     Span<const AssetIndexMove> moves;
+    // moves의 to가 있는 마운트다. None이면 mount와 같다. 다르면 마운트를 넘는 이동이고(4.8절 7)
+    // from과 to는 서로 다른 Content라 겹치지 않는다.
+    AssetMount moveMount = AssetMount::None;
     // 뺄 이름이다: 그 이름 자신과 그 아래의 항목·진단을 읽지 않고 뺀다(삭제 — 지우기 전에 준비하고
     // 지운 뒤 확정한다, 7.1절 17 A2e3). 이름 규칙은 moves와 같다.
     Span<const StringView> removed;
@@ -533,6 +536,10 @@ public:
     Result<void> Dependencies(AssetId id, uint32 kinds,
                               Array<const PackageDependencyEntry*>& out) const noexcept;
 
+    // from 마운트의 패키지가 에셋 target을 참조해도 되는지다(ProjectLayout::CanReference — 참조
+    // 방향, Docs/Design/AssetSystem 4.8절 5). 색인에 없는 target은 참이다(빠진 의존은
+    // MissingDependency가 맡는다). 같은 id 파일이 여럿이면 모두 볼 수 있을 때만 참이다.
+    bool CanReference(AssetMount from, AssetId target) const noexcept;
     // id를 kinds 종류로 참조하는 항목을 붙인다(경로 키 순). id가 색인에 없어도 된다(누락 대상의
     // 참조자 찾기). 오류: 할당 실패.
     Result<void> Referencers(AssetId id, uint32 kinds,
@@ -609,19 +616,19 @@ private:
 
     // start(Content 상대 — 빈 문자열은 Content)부터 깊이 우선으로 걸어 found·diagnostics에 더한다
     // (Rebuild·RefreshPaths 공용). Content 자신의 열거 실패만 오류다.
-    // renameTo가 비지 않으면 start 아래 이름을 renameTo 아래 이름으로 색인한다(내용은 지금 이름에서
-    // 읽는다 — 이동 전 준비, 캐시는 쓰지 않는다).
+    // renameTo가 비지 않으면 start 아래 이름을 renameMount의 renameTo 아래 이름으로 색인한다(내용은
+    // 지금 이름에서 읽는다 — 이동 전 준비, 캐시는 쓰지 않는다). 비면 renameMount는 mount다.
     // 걷는 디렉터리(start 자신이 디렉터리면 그것도, Content 자신은 빼고)를 folders에 더한다(7.1절
     // 25 — 이름 규칙을 어긴 것은 빼고, 이름 바꾸기면 바꾼 이름이다).
     Result<void> ScanTree(platform::FileSystem& files, const PackageReadOptions& editor,
                           const AssetIndexCache* cache, AssetMount mount, StringView start,
-                          StringView renameTo, Array<AssetIndexEntry>& found,
-                          Array<AssetIndexDiagnostic>& diagnostics,
+                          AssetMount renameMount, StringView renameTo,
+                          Array<AssetIndexEntry>& found, Array<AssetIndexDiagnostic>& diagnostics,
                           Array<AssetIndexFolder>& folders) const noexcept;
     Result<void> ScanTreeIn(platform::FileSystem& files, const PackageReadOptions& editor,
                             const AssetIndexCache* cache, AssetMount mount, StringView start,
-                            StringView renameTo, Array<AssetIndexEntry>& found,
-                            Array<AssetIndexDiagnostic>& diagnostics,
+                            AssetMount renameMount, StringView renameTo,
+                            Array<AssetIndexEntry>& found, Array<AssetIndexDiagnostic>& diagnostics,
                             Array<AssetIndexFolder>& folders) const noexcept;
     // Content 상대 디렉터리 이름 relative를 폴더로 folders에 더한다(이름 규칙 위반은 더하지
     // 않는다). 오류: 할당 실패.
@@ -680,16 +687,18 @@ private:
     uint64 derivedRevision_ = 0;
 };
 
-// 진단 한 줄 `<진단 코드>: Content/<파일>: <설명>\n`을 line에 붙인다(13절 명령 출력 —
+// 진단 한 줄 `<진단 코드>: <마운트 폴더>Content/<파일>: <설명>\n`을 line에 붙인다. 마운트 폴더는
+// 색인의 배치 layout이 준다(ProjectLayout::MountLabel — `/Game`은 비어 있다). (13절 명령 출력 —
 // asset-index-verify, 영어). 코드 None(파일 IO 실패)은 코드 자리에 원본 오류 이름(ErrorCodeName)을
 // 쓴다. 설명: InvalidPath는 LogicalPathError 이름, 같은 id·경로는 상대 파일, 의존 진단은 대상
 // AssetId, 패키지 판정은 칸·위치·원본 오류다(헤더 id가 있으면 끝에 ` asset <AssetId>` — 옛 판
 // 파일도, 7.1절 22 A2g). 이름은 진단의 표시 이름 그대로 쓴다. 오류: line의
 // 할당 실패(그때 line에 붙인 일부가 남을 수 있다).
 //   StringBuilder<512> line(allocator);
-//   if (auto appended = AppendAssetIndexDiagnosticLine(line, diagnostic); !appended) { ... }
+//   if (auto appended = AppendAssetIndexDiagnosticLine(line, layout, diagnostic); !appended) { ...
+//   }
 ROCKS_ASSETDATABASE_API Result<void>
-AppendAssetIndexDiagnosticLine(StringBuilderBase& line,
+AppendAssetIndexDiagnosticLine(StringBuilderBase& line, const ProjectLayout& layout,
                                const AssetIndexDiagnostic& diagnostic) noexcept;
 
 // 경고 진단인지다(OrphanedOutput — 명령의 종료 코드는 경고 아닌 진단만 본다, 13절).

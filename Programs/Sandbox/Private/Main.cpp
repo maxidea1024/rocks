@@ -143,7 +143,8 @@
 //                                  --set=Game.InputIcons.iconSets=에 견본 아이콘 자료 둘을 넣는다
 //                                  --level=<경로>[?옵션]은 기본 맵 대신 레벨 패키지를 연다
 //                                  (Docs/Design/Terrain 9.7.7절). 콘텐츠는 --set=
-//                                  asset.cooked_root=<쿠킹>이나 --editor-source에서 읽는다.
+//                                  asset.cooked_root=<쿠킹>이나 --editor-source에서 읽고, 둘 다
+//                                  없으면 TestContent 쿠킹이다.
 //                                  --view-tag=<태그>는 그 레벨에서 태그를 가진 Actor를 시점으로
 //                                  삼는다
 //                                  --capture-after-terrain-ready K는 그 레벨의 지형이 다 그려진
@@ -866,10 +867,14 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         options.sky = sandbox::SandboxSky::Hdri;
     }
 
-    // HDRI 하늘도 TestContent 쿠킹 에셋을 쓴다(Renderer 28.10.2절 — 쇼케이스와 같은 규칙).
+    // HDRI 하늘과 레벨도 TestContent 쿠킹 에셋을 쓴다(Renderer 28.10.2절, EngineRuntime 21.5절 —
+    // 쇼케이스와 같은 규칙).
+    const bool levelMap = !options.levelPath.IsEmpty();
     const bool hdriSky = options.sky == sandbox::SandboxSky::Hdri;
-    const char* const contentUser = showcaseMap ? "--showcase materials" : "--sky hdri";
-    if (showcaseMap || hdriSky) {
+    const char* const contentUser = showcaseMap ? "--showcase materials"
+                                    : levelMap  ? "--level"
+                                                : "--sky hdri";
+    if (showcaseMap || hdriSky || levelMap) {
         // 쇼케이스 맵은 미리보기 메시를 두지 않는다(기본 맵 전용 인자).
         if (!engine || (showcaseMap && previewGiven)) {
             return Usage();

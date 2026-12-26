@@ -50,18 +50,6 @@ constexpr StringView StageClose = "close";
 // 경로 구분 글자다(Content 폴더와 색인 fileName을 잇는다).
 constexpr StringView PackageFileSeparator = "/";
 
-// 공급 마운트의 에셋 마운트다(범위 밖 값은 InvalidArgument).
-Result<AssetMount> PackageSourceMount(TextSyncAssetMount mount) noexcept {
-    switch (mount) {
-    case TextSyncAssetMount::Engine:
-        return Result<AssetMount>::Success(AssetMount::Engine);
-    case TextSyncAssetMount::Game:
-        return Result<AssetMount>::Success(AssetMount::Game);
-    }
-
-    return Result<AssetMount>::Failure(ErrorCode::InvalidArgument);
-}
-
 char FoldPackageFolderChar(char c, bool foldCase) noexcept {
     if (c == '\\') {
         return '/';
@@ -594,15 +582,21 @@ EditorPackageTextSource::EditorPackageTextSource(TypeRegistry& types, NamePool& 
 
 EditorPackageTextSource::~EditorPackageTextSource() = default;
 
-Result<void> EditorPackageTextSource::ListAssets(TextSyncAssetMount mount, StringView contentFolder,
+Result<bool> EditorPackageTextSource::HasMount(StringView mount) noexcept {
+    auto found = layout_->ParseMount(mount);
+    return found ? Result<bool>::Success(layout_->HasMount(found.Value()))
+                 : Result<bool>::Failure(found.Error());
+}
+
+Result<void> EditorPackageTextSource::ListAssets(StringView mount, StringView contentFolder,
                                                  Array<TextSyncAssetEntry>& out) noexcept {
     out.Clear();
-    auto mapped = PackageSourceMount(mount);
-    if (!mapped) {
-        return Result<void>::Failure(mapped.Error());
+    auto found = layout_->ParseMount(mount);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
     }
 
-    const AssetMount assetMount = mapped.Value();
+    const AssetMount assetMount = found.Value();
     if (!layout_->HasMount(assetMount)) {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
@@ -631,13 +625,13 @@ Result<void> EditorPackageTextSource::ListAssets(TextSyncAssetMount mount, Strin
         Log::Error(LogPackageTextSource,
                    "Package {File} under {Mount} could not be indexed ({Code}, {Error}); its texts "
                    "cannot be gathered",
-                   diagnostic.fileName.View(), AssetMountName(assetMount),
+                   diagnostic.fileName.View(), layout_->MountName(assetMount),
                    AssetDiagnosticName(diagnostic.code), ErrorCodeName(diagnostic.error));
     }
 
     Allocator& allocator = detail::AssetTextSourceAllocator();
     Array<const AssetIndexEntry*> entries(allocator);
-    if (auto listed = index.ListUnder(AssetMountName(assetMount), true, entries); !listed) {
+    if (auto listed = index.ListUnder(layout_->MountName(assetMount), true, entries); !listed) {
         return listed;
     }
 

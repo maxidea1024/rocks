@@ -12,7 +12,7 @@ GraphicsTypes에 장치 없는 constexpr 표 하나를 둔다. 번호표의 모�
 | `blockBytes` | `uint8` | 블록 하나의 바이트. 깊이·스텐실과 다중 plane은 0이고 plane 표를 쓴다 | `BlockBytes`(D/S는 backend가 덮어씀, D12S:873·883) |
 | `channels` | `PixelChannelMask` | R·G·B·A·D·S 비트 | `GetPixelFormatValidChannels`(`RU:272`), `NumComponents` |
 | `componentType` | `PixelComponentType` | `Unorm`·`Snorm`·`Uint`·`Sint`·`Float`·`Ufloat`(BC6H·RG11B10·RGB9E5) | `IsInteger`·`IsFloatFormat`(`PF.h:353–400`) |
-| `shaderType` | `PixelShaderType` | 셰이더 읽기 계열 `Float`·`Int`·`Uint`(`R64Uint`는 `Uint64`) | 없음(Rocks 추가, 바인딩 검사용) |
+| `shaderType` | `PixelShaderType` | 셰이더 읽기 계열 `Float`·`Int`·`Uint`(`R64Uint`는 `Uint64`이고, 읽기 텍스처로는 `Uint`다 — `SampledShaderType`, 8.1절) | 없음(Rocks 추가, 바인딩 검사용) |
 | `srgb` | `bool` | sRGB 부호화 형식인지 | `TexCreate_SRGB`(형식 밖) |
 | `srgbPair` | `PixelFormat` | sRGB ↔ 선형 짝, 없으면 `Unknown` | `FindShaderResourceFormat`·`GVulkanSRGBFormat` |
 | `depthBits`·`stencilBits` | `uint8` | 깊이·스텐실 비트 | `bIs24BitUnormDepthStencil` |

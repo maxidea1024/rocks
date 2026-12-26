@@ -131,6 +131,9 @@ bool AddAtomicPasses(render::RenderGraph& graph, const AtomicPipelines& pipeline
     const graphics::PipelineHandle clear = pipelines.clear;
     const graphics::PipelineHandle mark = pipelines.mark;
     const graphics::PipelineHandle read = pipelines.read;
+    // 텍스처 slot은 형식마다 다르다(Vulkan은 모든 자원이 한 번호를 나눠 쓴다).
+    const uint32 writtenSlot =
+        ::sandbox::shaders::TextureSlot(::sandbox::shaders::ImageAtomic64ReadCS, "Written");
     wordsOut = words.Value();
     return graph
                .AddPass(AtomicClearPass, render::GraphPassKind::Compute,
@@ -155,10 +158,11 @@ bool AddAtomicPasses(render::RenderGraph& graph, const AtomicPipelines& pipeline
            graph
                .AddPass(AtomicReadPass, render::GraphPassKind::Compute,
                         render::GraphPassFlags::None, readAccesses,
-                        [read, written, wordsView](render::GraphPassContext& pass) noexcept {
+                        [read, written, writtenSlot,
+                         wordsView](render::GraphPassContext& pass) noexcept {
                             graphics::CommandContext& commands = pass.Commands();
                             commands.SetPipeline(read);
-                            commands.SetTexture(graphics::ShaderStage::Compute, 0,
+                            commands.SetTexture(graphics::ShaderStage::Compute, writtenSlot,
                                                 pass.Texture(written));
                             commands.SetWritableTexture(0, pass.View(wordsView));
                             commands.Dispatch(1, 1);

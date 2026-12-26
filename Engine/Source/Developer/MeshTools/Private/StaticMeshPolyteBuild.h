@@ -49,10 +49,9 @@ struct StaticMeshPolyteBuild {
 //
 // 오류: mesh의 배열이 맞지 않거나 유한하지 않은 값이면 InvalidArgument, 할당 실패는 그 오류다.
 // 계층을 만들 수 없는 메시는 오류가 아니다(issue).
-ROCKS_MESHTOOLS_API Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh,
-                                                       const VirtualGeometrySettings& settings,
-                                                       WorkerScheduler* scheduler,
-                                                       Allocator* scratch,
-                                                       StaticMeshPolyteBuild& out) noexcept;
+Result<void> BuildStaticMeshPolyte(const StaticMeshBuildResult& mesh,
+                                   const VirtualGeometrySettings& settings,
+                                   WorkerScheduler* scheduler, Allocator* scratch,
+                                   StaticMeshPolyteBuild& out) noexcept;
 
 } // namespace rocks::mesh_cook
