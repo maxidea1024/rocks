@@ -62,16 +62,16 @@ struct LinkScene {
 
     ObjectHandle NewLevel(StringView name) noexcept {
         auto level = world->CreateLevel(name);
-        REQUIRE(level);
-        return level.Value();
+        CHECK(level);
+        return level ? level.Value() : ObjectHandle{};
     }
 
     ObjectHandle Spawn(ObjectHandle level) noexcept {
         SpawnParams params;
         params.level = level;
         auto actor = world->SpawnActor(ObjectTypeIdOf<Actor>(), params);
-        REQUIRE(actor);
-        return actor.Value();
+        CHECK(actor);
+        return actor ? actor.Value() : ObjectHandle{};
     }
 
     // index가 음수가 아니면 배열의 원소다. count는 쿠킹할 때의 원소 수다.
