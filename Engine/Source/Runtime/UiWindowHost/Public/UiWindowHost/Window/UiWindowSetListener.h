@@ -4,6 +4,7 @@
 
 namespace rocks::ui {
 
+class UiDrawBuffer;
 class UiWindow;
 
 // UiWindowSet 프레임 루프의 확장 지점이다(Docs/Design/UiToolkit 33.5절). 도구 부품(독의 떠 있는 창
@@ -22,6 +23,21 @@ public:
 
     // 창을 집합에 더했다(서비스·테두리·표면을 만든 뒤).
     virtual void OnWindowAdded(UiWindow&) noexcept {
+    }
+
+    // 이 창의 배치가 끝났고 그리기 목록은 아직 만들지 않았다(크기 조절 중 그리기 포함, 최소화한
+    // 창은 부르지 않는다). 창 안의 요소가 보일 텍스처를 배치된 크기로 여기서 buffer에 쌓으면 이
+    // 창보다 먼저 그려진다. 다른 Application의 화면을 텍스처로 끼우는 데 쓴다(Strata의 게임 화면 —
+    // GameViewportUi::RecordToTexture). 쌓은 pass는 이 창의 기록이 실패해도 남는다. 트리의 배치를
+    // 바꾸지 않는다.
+    //
+    // 사용 예:
+    //   void OnWindowArranged(UiWindow& window, UiDrawBuffer& buffer) noexcept override {
+    //       if (Application::Find(*panel_) == &window.App()) {
+    //           (void)viewport_.RecordToTexture(texture_, buffer);
+    //       }
+    //   }
+    virtual void OnWindowArranged(UiWindow&, UiDrawBuffer&) noexcept {
     }
 
     // 창의 프레임마다 불린다(입력·배치·표면 기록·영역 지도 게시 뒤, 그리기 목록 갱신 전 — 크기

@@ -386,6 +386,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                        {args.bootTryoutSettings, args.bootTryoutState}, extensions, tryoutScripts,
                        args.previewTextService);
     tryout.SetScreen(&scenes, &tryoutViewports);
+    // 게임 글자는 셸과 셰이퍼, 글꼴을 나눠 쓴다(53.5a절).
+    tryout.SetGameUi(
+        {.renderer = &renderer, .vectorImages = &icons, .shaper = labelShaper, .font = &font},
+        &sceneConnection);
     // 기능 모듈이 도는 세션에 닿는 길이다. 확장을 놓으면 이것으로 세션을 먼저 끝낸다.
     extensions.AttachTryout(&tryout);
     ROCKS_ON_SCOPE_EXIT {
@@ -927,6 +931,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                             MakeLabelFactory(allocator, labelShaper));
     // 사람 없는 실행은 패널 창·대화상자도 화면에 띄우지 않는다(16.6절).
     windows.SetWindowsHidden(headless);
+    // Tryout의 게임 UI는 그 화면이 든 창의 배치 뒤에 그린다(53.5a절).
+    if (auto attached = tryout.SetWindows(&windows); !attached) {
+        Log::Error(LogEditorFramework, "The Tryout game UI will not be drawn ({Error})",
+                   ErrorCodeName(attached.Error()));
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        (void)tryout.SetWindows(nullptr);
+    };
     // 끌기와 열린 메뉴를 보고 썸네일 만들기를 미룬다(52장 STD343).
     thumbnails.SetWindows(&windows);
     ROCKS_ON_SCOPE_EXIT {

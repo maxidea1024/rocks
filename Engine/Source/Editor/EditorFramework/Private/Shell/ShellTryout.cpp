@@ -4,6 +4,7 @@
 #include "ShellLevels.h"
 #include "ShellSparksSave.h"
 #include "ShellPreviewText.h"
+#include "../Rendering/ShellSceneConnection.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -32,6 +33,8 @@
 #include <SaveGame/SaveGameSubsystem.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Notifications/NotificationItem.h>
+#include <UiWindowHost/Window/UiWindow.h>
+#include <UiWindowHost/Window/UiWindowSet.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 #include <UiWorld/PlayerScreenUi.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
@@ -84,6 +87,7 @@ ShellTryout::~ShellTryout() noexcept {
         levels_.Session().RemoveListener(*this);
     }
 
+    (void)SetWindows(nullptr);
     if (auto app = app_.Lock(); app && *app && commands_) {
         (*app)->RemoveWindowCommands(*commands_);
     }
@@ -356,7 +360,51 @@ void ShellTryout::SetSparksSave(ShellSparksSave* save) noexcept {
 }
 
 void ShellTryout::SetScreen(ShellSceneRendering* scenes, TryoutViewports* viewports) noexcept {
-    screenArgs_ = {.scenes = scenes, .viewports = viewports};
+    screenArgs_.scenes = scenes;
+    screenArgs_.viewports = viewports;
+}
+
+void ShellTryout::SetGameUi(const TryoutGameUiArgs& args,
+                            const ShellSceneConnection* connection) noexcept {
+    screenArgs_.ui = args;
+    sceneConnection_ = connection;
+}
+
+Result<void> ShellTryout::SetWindows(ui::UiWindowSet* windows) noexcept {
+    if (windows_ != nullptr) {
+        windows_->RemoveListener(*this);
+    }
+
+    windows_ = windows;
+    if (windows == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto added = windows->AddListener(*this);
+    if (!added) {
+        windows_ = nullptr;
+    }
+
+    return added;
+}
+
+void ShellTryout::OnWindowArranged(ui::UiWindow& window, ui::UiDrawBuffer& buffer) noexcept {
+    if (!screen_ || !session_ || screen_->View() == nullptr ||
+        ui::Application::Find(*screen_->View()) != &window.App()) {
+        return;
+    }
+
+    if (fontContentSeen_ != windows_->FontContentRevision()) {
+        fontContentSeen_ = windows_->FontContentRevision();
+        screen_->InvalidateUiGlyphs();
+    }
+
+    // 게임 위젯의 그리기도 게임 코드다. 세션이 바쁘면(게임 프레임 안에서 연 창) 앞 그림을 둔다.
+    (void)RunInSession(Delegate<void(Engine&)>::CreateLambda([this, &buffer](Engine&) noexcept {
+        if (GameInstanceClient* client = session_->Client(); client != nullptr) {
+            screen_->DrawUi(*client, buffer);
+        }
+    }));
 }
 
 void ShellTryout::CloseScreen() noexcept {
@@ -648,6 +696,7 @@ void ShellTryout::StartSession() noexcept {
     session_ = Move(made.Value());
     TryoutGameScreenArgs screenArgs = screenArgs_;
     screenArgs.input = {.session = this, .commands = commands_, .pollGamepads = true};
+    screenArgs.ui.assets = sceneConnection_ != nullptr ? sceneConnection_->UiAssets() : nullptr;
     auto screen = UniquePtr<TryoutGameScreen>::TryMake(allocator_, allocator_, screenArgs);
     if (!screen) {
         Log::Error(LogEditorFramework, "The Tryout game view could not be made ({Error})",

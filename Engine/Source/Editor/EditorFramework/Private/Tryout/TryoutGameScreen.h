@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TryoutGameInput.h"
+#include "TryoutGameUi.h"
 #include "TryoutGameView.h"
 
 #include <Core/Containers/Array.h>
@@ -33,6 +34,7 @@ struct TryoutGameScreenArgs {
     // 게임 화면을 끼울 자리다(null이면 화면 없이 돈다).
     TryoutViewports* viewports = nullptr;
     TryoutGameInputArgs input{};
+    TryoutGameUiArgs ui{};
 };
 
 // Tryout 세션 하나의 게임 화면이다(Docs/Design/RocksStrata 53.3절 — UE StartPlayInEditorSession이
@@ -43,6 +45,7 @@ struct TryoutGameScreenArgs {
 //   args.hooks = &screen;                       // 세션 Start 앞
 //   (void)screen.Open();                        // Start가 성공한 뒤
 //   screen.Update(*session.Client());           // Step마다(Tryout 설정 묶음 안)
+//   screen.DrawUi(*session.Client(), buffer);   // 화면이 든 창의 배치 뒤마다(세션 안)
 //   screen.Close();                             // Engine을 끝내기 전
 //
 // 수명: 세션 Engine보다 오래 산다(Engine이 hook을 가리킨다). 셸 UI 스레드 전용이다.
@@ -69,6 +72,16 @@ public:
     // 열지 않았으면 무동작이다.
     void Update(GameInstanceClient& client) noexcept;
 
+    // 게임 UI를 화면 크기로 buffer에 쌓고 화면이 그것을 장면 위에 보이게 한다. 화면이 든 창의
+    // 배치가 끝난 뒤, 그 창의 그리기 목록을 만들기 전에 세션 안에서 부른다. 열지 않았으면
+    // 무동작이다. 실패는 같은 오류가 이어지는 동안 한 번 남긴다.
+    void DrawUi(GameInstanceClient& client, ui::UiDrawBuffer& buffer) noexcept;
+
+    // 셸 글꼴의 글리프 그림이 바뀌었다(TryoutGameUi::InvalidateGlyphs).
+    void InvalidateUiGlyphs() noexcept {
+        ui_.InvalidateGlyphs();
+    }
+
     // view 등록을 풀고 화면을 자리에서 뗀다(여러 번 불러도 된다).
     void Close() noexcept;
 
@@ -79,6 +92,11 @@ public:
 
     TryoutGameInput& Input() noexcept {
         return input_;
+    }
+
+    // 지금 플레이어 카메라다(찾지 못했으면 null). 다음 Update까지 유효하다.
+    const PlayerCamera* Camera() const noexcept {
+        return hasCamera_ ? &camera_ : nullptr;
     }
 
     // 플레이어 카메라를 찾았는지다(시험).
@@ -101,6 +119,7 @@ private:
     SceneViewRegistry* views_ = nullptr;
     SharedPtr<TryoutGameView> view_;
     TryoutGameInput input_;
+    TryoutGameUi ui_;
     SceneViewRegistration registration_;
     // view를 건 World다. 맵을 옮기면 새 World가 같은 주소를 쓸 수 있어 문맥 id도 함께 본다.
     World* world_ = nullptr;
@@ -112,6 +131,7 @@ private:
     bool cutPending_ = false;
     uint32 frameIndex_ = 0;
     ErrorCode reportedCameraError_ = ErrorCode::None;
+    ErrorCode reportedUiError_ = ErrorCode::None;
 };
 
 } // namespace rocks::editor

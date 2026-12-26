@@ -722,6 +722,12 @@ void UiWindowSet::NotifyFrame(UiWindow& window, bool visible) noexcept {
     }
 }
 
+void UiWindowSet::NotifyArranged(UiWindow& window, UiDrawBuffer& buffer) noexcept {
+    for (usize index = 0; index < listeners_.Size(); ++index) {
+        listeners_[index]->OnWindowArranged(window, buffer);
+    }
+}
+
 Result<bool> UiWindowSet::Update(UiWindow& host, UiDrawBuffer& buffer) noexcept {
     host.updating_ = true;
     ROCKS_ON_SCOPE_EXIT {
@@ -965,6 +971,8 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     }
 
     host.stats_.Mark(FrameStage::Layout);
+    // 이 창에 끼운 다른 화면의 pass가 창의 것보다 앞에 쌓인다(33.5절).
+    NotifyArranged(host, buffer);
 
     // 보관 표면은 자식 기록이 바뀌어야 다시 그리므로, 기록이 그대로인 변화는 여기서 알린다
     // (Docs/Design/UiToolkit 53.10.3절 8항): 거리장으로 바뀐 글리프, UI 밖에서 다시 그려진 텍스처,

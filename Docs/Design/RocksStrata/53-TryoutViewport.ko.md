@@ -86,13 +86,26 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
     - 미룬 `FocusLost`를 거르기 전에 초점을 되찾았으면, 거른 자리에서 게임 UI에 초점을 다시 알린다.
 11. 게임 화면을 보이는 동안 레벨 viewport의 편집 툴바는 숨고, 편집 단축키는 듣지 않는다.
 
+### 53.5a 게임 UI 그림
+
+- `TryoutGameUi`(EditorFramework private)가 게임 화면 UI(`GameViewportUi`)를 화면 크기의 텍스처 하나에 그리고, `TryoutGameView`가 그것을 장면 위에 놓는다. 화면 위젯, 화면에 놓이는 월드 위젯, 디버그 글자가 함께 담긴다.
+- 텍스처는 투명 바탕에 그리므로 알파가 이미 곱해져 있고(`UiTextureSampling::Premultiplied`), 창과 같은 감마 공간에서 섞는다(UiToolkit 53.8절).
+- 그리는 때는 게임 화면이 든 창의 배치가 끝난 직후다(`UiWindowSetListener::OnWindowArranged`, UiToolkit 33.5절). 크기를 바꾼 프레임에도 그 크기로 그린다. 게임 UI의 pass는 그 창의 것보다 앞에 쌓인다.
+- 게임 위젯의 그리기도 게임 코드이므로 세션 안에서 돈다(`RunInSession`). 세션이 바쁘면 앞 그림을 둔다. 멈춘 세션에서도 그린다.
+- 배율은 게임 창과 같은 규칙이다(`GameViewportDpiScale` — 화면 크기로 정하고 모니터 배율은 보지 않는다).
+- 글자는 셸의 셰이퍼와 글꼴을 나눠 쓴다. 글꼴 설정이 바뀌면 다시 셰이핑하고, 거리장으로 바뀐 글리프는 `UiWindowSet::FontContentRevision`으로 안다. 게임 글의 언어는 세션의 미리보기 언어다.
+- 게임 위젯이 쓰는 텍스처와 머티리얼 에셋은 셸 장면 연결이 가진 해석기(`UiAssetBrushes`)가 푼다. 장면과 같은 GPU 텍스처를 쓰고, 저장하지 않은 편집도 함께 보인다. 에셋 소스가 돌지 않으면 그 그림만 비어 있다.
+- 월드 위젯과 디버그 글자의 시점은 게임 view와 같은 카메라와 투영이다(53.4절). 카메라가 없으면 보이지 않는다.
+- 장면이 아직 없는 검은 화면에서도 게임 UI는 보인다.
+- World를 내리기 전에(`BeginShutdown`) 렌더러를 떼고 텍스처를 놓는다.
+
 ### 53.6 단계
 
 | 단계 | 내용 | 통과 기준 |
 |---|---|---|
 | ST10e1 | `OnSubsystemsReady`, 렌더 연결, 게임 카메라 공용 함수, `TryoutViewports`, `TryoutGameView`(보기만), 레벨 viewport 자리, 맵 이동 | EngineTests: hook 순서와 실패. EditorTests: 자리 고르기, 요소 끼움과 되돌림, World가 바뀌면 view를 옮김. self-test: Play 뒤 게임 화면을 갈무리 |
 | ST10e2 | 입력: `InputState`, 거르기, 초점, 마우스 잡기, 커서, `Mouse Control` 명령, 게임패드 | EditorTests: 누름·이동·놓음·키가 게임 입력이 됨, 초점 없으면 가지 않음, 마지막 단추까지 쥠, Shift+F1과 닫기가 커서를 돌려줌, 게임 코드의 잡기가 셸에 옮겨짐, 바쁜 세션에서 차례를 지킴 |
-| ST10e3 | 게임 UI: `GameViewportUiSubsystem`·`PlayerScreenUi`, 텍스처 합성, 배율, 글꼴, 디버그 글자, 게임용 번역 서비스 | self-test: 화면 위젯이 장면 위에 보임 |
+| ST10e3 | 게임 UI: `GameViewportUiSubsystem`·`PlayerScreenUi`, 텍스처 합성, 배율, 글꼴, 디버그 글자, 게임용 번역 서비스 | UiWindowHost 시험: 배치 뒤 자리와 pass 차례. EditorTests: 화면 크기의 텍스처, 크기 바꿈, 접힌 화면, 렌더러 없음, 끝난 뒤 남는 텍스처 없음. self-test: 게임이 놓은 상자와 디버그 글자가 장면 위에 보임(`TryoutGameUi.png`) |
 | ST10e4 | 시작·끝 테두리, 마우스 안내 글(테두리와 함께 사라지므로 같이 한다), Tryout 툴바, Play 설정(`Game Gets Mouse Control`), 새 창에서 Play | 설정 화면, 창을 닫으면 세션이 끝남 |
 
 ### 53.7 한계
@@ -102,6 +115,8 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 - Tryout이 도는 동안 다시 저장한 메시는 먼저 읽은 버전이 보인다. 세션의 에셋 관리자가 렌더 연결의 cache와 달라 메시를 에셋 id로 청하고, cache는 id마다 하나를 쥐기 때문이다. 세션을 다시 시작하면 새 버전이다.
 - Tryout 화면에서 편집 카메라로 빠져나오기(UE Eject, F8)는 후속이다.
 
+- 월드 공간에 그려지는 위젯(`WorldWidgetComponent`의 World 공간)은 보이지 않는다. 장면 렌더러가 위젯 텍스처를 붙인 판을 받는 길이 없기 때문이다. Sandbox도 같다. 화면 공간 위젯은 보인다.
+
 ### 53.8 개정 이력
 
 | 개정 | 날짜 | 내용 |
@@ -110,3 +125,4 @@ TryoutViewports ── TryoutViewportSlot(레벨 viewport 패널)
 | 2 | 2026-12-26 | ST10e1 구현 반영: 가까운 평면, cut을 남기는 규칙, 검은 화면의 조건, 투영 한계 |
 | 3 | 2026-12-26 | ST10e2 구현 반영: `TryoutGameInput`, 누른 단추가 남은 동안 쥐기, 커서 숨기기와 가두기, 바쁜 세션의 미루기, 안내 글을 ST10e4로 옮김, 다시 저장한 메시의 한계 |
 | 4 | 2026-12-26 | ST10e2 리뷰 반영: 누름 앞의 수정키와 마우스 자리, 미룬 초점 청, 멈춤과 이어하기, 프레임마다 한 번 맞추기, 터치 취소 자리, 활성이 아닌 창 |
+| 5 | 2026-12-26 | ST10e3 구현 반영: 53.5a절(게임 UI 그림), 월드 공간 위젯의 한계 |

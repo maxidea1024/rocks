@@ -29,6 +29,15 @@ void TryoutGameView::DropImage() noexcept {
     InvalidatePaint();
 }
 
+void TryoutGameView::SetGameUi(ui::UiTextureId texture) noexcept {
+    if (gameUi_ == texture) {
+        return;
+    }
+
+    gameUi_ = texture;
+    InvalidatePaint();
+}
+
 Vec2 TryoutGameView::ComputeDesiredSize(float) const noexcept {
     // 받은 자리를 다 쓴다(원하는 크기가 없다).
     return Vec2();
@@ -110,13 +119,22 @@ Result<void> TryoutGameView::OnPaint(ui::PaintList& list, int32 layer) const noe
         return painted;
     }
 
-    if (!image_ || !target_.Fits(pixelSize_)) {
+    if (image_ && target_.Fits(pixelSize_)) {
+        ui::PaintBox image{GetGeometry(), GameViewImageTint, layer};
+        image.resource = target_.Texture();
+        if (auto painted = list.TryAddBox(image); !painted) {
+            return painted;
+        }
+    }
+
+    // 장면이 없는 동안에도 게임 UI(불러오기 화면 등)는 보인다.
+    if (gameUi_.IsNull()) {
         return Result<void>::Success();
     }
 
-    ui::PaintBox image{GetGeometry(), GameViewImageTint, layer};
-    image.resource = target_.Texture();
-    return list.TryAddBox(image);
+    ui::PaintBox overlay{GetGeometry(), GameViewImageTint, layer};
+    overlay.resource = gameUi_;
+    return list.TryAddBox(overlay);
 }
 
 } // namespace rocks::editor

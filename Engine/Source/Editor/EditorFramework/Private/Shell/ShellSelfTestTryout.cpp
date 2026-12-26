@@ -33,10 +33,14 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
 #include <Platform/Clock.h>
+#include <UiCore/Rendering/UiRenderer.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/Image.h>
+#include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <World/Actor.generated.h>
+#include <World/Debug/DebugDraw.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <World/WorldSettings.generated.h>
@@ -73,6 +77,14 @@ constexpr double TryoutViewReadySeconds = 300.0;
 // 로드가 끝난 뒤 노출과 잔상이 자리 잡을 때까지 더 그릴 프레임 수다.
 constexpr uint32 TryoutViewSettleFrames = 90;
 constexpr usize TryoutViewPixelBytes = 4;
+// 게임 UI를 얹은 화면의 갈무리 파일이다.
+constexpr StringView TryoutUiFileName = "TryoutGameUi.ppm";
+// 게임이 화면 왼쪽 위에 놓는 상자의 자리와 크기(UI 단위), 그 색이다.
+constexpr Vec4 TryoutUiBadgeRect{40.0f, 40.0f, 240.0f, 60.0f};
+constexpr LinearColor TryoutUiBadgeColor{0.0f, 1.0f, 0.0f, 1.0f};
+// 카메라에서 디버그 글자까지의 거리(cm)다.
+constexpr double TryoutUiTextDistance = 300.0;
+constexpr uint8 TryoutUiOpaque = 255;
 // 한 채널이라도 이 값을 넘으면 검지 않은 픽셀이다.
 constexpr uint8 TryoutViewDarkLevel = 24;
 
@@ -440,6 +452,84 @@ bool IsMostlyLit(const Array<uint8>& rgba) noexcept {
     return !rgba.IsEmpty() && lit * TryoutViewPixelBytes * 2 >= rgba.Size();
 }
 
+// 게임이 화면에 상자를, 카메라 앞에 디버그 글자를 놓으면 다음 프레임의 게임 UI 텍스처에 둘 다
+// 그려지고 나머지는 투명한지 본다. 세션은 Running이고 게임 화면이 보인다.
+void CheckTryoutGameUi(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                       ShellTryout& tryout, const auto& expect) noexcept {
+    TryoutGameScreen* screen = tryout.Screen();
+    World* world = TryoutGameWorld(tryout);
+    GameViewportUi* viewport = screen != nullptr ? screen->Input().Viewport() : nullptr;
+    if (!expect(viewport != nullptr && world != nullptr && screen->Camera() != nullptr,
+                "the Tryout game has a UI viewport")) {
+        return;
+    }
+
+    auto badge = SharedPtr<ui::Image>::TryMake(allocator, allocator);
+    ui::Brush brush;
+    brush.tint = TryoutUiBadgeColor;
+    const CameraView& camera = screen->Camera()->view;
+    const Vec3d ahead =
+        camera.location + camera.rotation.RotateVector(Vec3d(TryoutUiTextDistance, 0.0, 0.0));
+    Result<void> placed = Result<void>::Failure(ErrorCode::NotReady);
+    if (badge && badge.Value()->SetBrush(brush)) {
+        (void)tryout.RunInSession(Delegate<void(Engine&)>::CreateLambda(
+            [&placed, viewport, world, &badge, &ahead](Engine&) noexcept {
+                placed = viewport->FullScreenLayer()->TryAddSlot(
+                    badge.Value(), {.offset = TryoutUiBadgeRect, .alignment = Vec2()});
+                DrawDebugString(*world, ahead, "Tryout debug text");
+            }));
+    }
+
+    if (!expect(placed && StepTryoutFrames(windows), "the Tryout game places its UI")) {
+        return;
+    }
+
+    // 배치된 상자의 가운데는 불투명한 초록이고, 상자를 지운 그림에도 글자가 남아야 한다.
+    const ui::UiTextureId texture = screen->View()->GameUi();
+    const IntVec2 size = screen->View()->PixelSize();
+    Array<uint8> rgba(allocator);
+    const auto capture = [&windows, &rgba](ui::UiTextureId target) noexcept {
+        ui::UiRenderer& renderer = windows.Renderer();
+        auto requested = renderer.RequestCapture(target);
+        return requested && renderer.WaitCapture(requested.Value()) &&
+               renderer.TakeCapture(requested.Value(), rgba);
+    };
+    if (!expect(!texture.IsNull() && capture(texture) &&
+                    rgba.Size() == static_cast<usize>(size.x) * static_cast<usize>(size.y) *
+                                       TryoutViewPixelBytes,
+                "the Tryout game UI has a texture of the view size")) {
+        return;
+    }
+
+    const float scale = viewport->Scale();
+    const auto column =
+        static_cast<usize>((TryoutUiBadgeRect.x + TryoutUiBadgeRect.z * 0.5f) * scale);
+    const auto row = static_cast<usize>((TryoutUiBadgeRect.y + TryoutUiBadgeRect.w * 0.5f) * scale);
+    const usize at = (row * static_cast<usize>(size.x) + column) * TryoutViewPixelBytes;
+    expect(at + TryoutViewPixelBytes <= rgba.Size() && rgba[at] == 0 &&
+               rgba[at + 1] == TryoutUiOpaque && rgba[at + 3] == TryoutUiOpaque,
+           "the Tryout game UI draws the widget of the game");
+    ShellImage image(allocator);
+    expect(CaptureShellWindow(windows, primary, image) &&
+               WriteShellCapture(allocator, image, TryoutUiFileName),
+           "the window with the Tryout game UI is captured");
+
+    (void)tryout.RunInSession(
+        Delegate<void(Engine&)>::CreateLambda([viewport, &badge](Engine&) noexcept {
+            (void)viewport->FullScreenLayer()->RemoveChild(*badge.Value());
+        }));
+    const bool stepped = StepTryoutFrames(windows) && capture(texture);
+    usize covered = 0;
+    for (usize pixel = 3; pixel < rgba.Size(); pixel += TryoutViewPixelBytes) {
+        covered += rgba[pixel] != 0 ? 1 : 0;
+    }
+
+    expect(stepped && covered > 0 && covered * TryoutViewPixelBytes * 2 < rgba.Size(),
+           "the Tryout game UI draws the debug text over a transparent background");
+    (void)tryout.RunInSession(Delegate<void(Engine&)>::CreateLambda(
+        [world](Engine&) noexcept { FlushDebugStrings(*world); }));
+}
+
 } // namespace
 
 bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
@@ -611,6 +701,7 @@ bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::U
             expect(CaptureShellWindow(windows, primary, image) &&
                        WriteShellCapture(allocator, image, TryoutViewFileName),
                    "the window with the game view is captured");
+            CheckTryoutGameUi(allocator, windows, primary, tryout, expect);
         }
     }
 

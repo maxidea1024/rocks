@@ -238,6 +238,11 @@ public:
     // self-test가 다 갖춘 그림을 기다리는 gate다.
     bool IsContentLoading() const noexcept;
 
+    // 셸 UI 렌더러다(재료가 쿠킹 텍스처와 머티리얼을 UI에 잇는다).
+    ui::LaneUiRenderer& UiRenderer() const noexcept {
+        return ui_;
+    }
+
     // 셸 렌더 lane과 그 장치다(재료가 캐시·연결을 만든다).
     render::RenderLane& Lane() const noexcept {
         return lane_;

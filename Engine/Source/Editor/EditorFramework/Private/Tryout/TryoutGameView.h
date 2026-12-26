@@ -64,6 +64,13 @@ public:
     // 그린 장면을 버리고 검은 화면으로 돌아간다(World가 바뀔 때).
     void DropImage() noexcept;
 
+    // 장면 위에 합성할 게임 UI 그림이다(TryoutGameUi::Texture). 빈 id면 게임 UI를 보이지 않는다.
+    // texture는 화면 크기이고, 놓기 전에 빈 id로 바꾼다.
+    void SetGameUi(ui::UiTextureId texture) noexcept;
+    ui::UiTextureId GameUi() const noexcept {
+        return gameUi_;
+    }
+
     // 입력을 처리할 쪽을 단다. null이면 떼고, 그 뒤 입력은 받지 않는다. input은 뗄 때까지 산다.
     void SetInput(TryoutGameViewInput* input) noexcept {
         input_ = input;
@@ -105,6 +112,7 @@ private:
     // 물리 픽셀 / 배치 단위다.
     float pixelScale_ = 1.0f;
     TryoutGameViewInput* input_ = nullptr;
+    ui::UiTextureId gameUi_{};
     // 타깃에 지금 World의 장면이 그려졌다.
     bool image_ = false;
 };

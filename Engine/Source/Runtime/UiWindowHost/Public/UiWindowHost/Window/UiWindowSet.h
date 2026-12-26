@@ -388,6 +388,11 @@ public:
     // Step 맨 앞에서 FontText::PumpDistanceFields로 진행하고, 반영한 글리프가 있으면 그 Step에서
     // 모든 창을 다시 그린다(Docs/Design/UiToolkit 49.2절 UO1b4).
     void SetFontText(FontText* font) noexcept;
+    // 거리장으로 바뀐 글리프를 반영할 때마다 는다. 같은 글꼴로 다른 화면을 텍스처에 그리는 호스트가
+    // 이 값이 달라지면 그 화면의 보관 표면을 다시 그린다(GameViewportUi::InvalidateSurfaces).
+    uint64 FontContentRevision() const noexcept {
+        return fontCommitSerial_;
+    }
 
     // 글꼴 래스터 정책(거리장 켜기·모드·해상도 — 49.2절 UO1b1)을 읽는 공급자다. 창마다 그리기
     // 앞에서 불러 FontText::SetRasterPolicy에 넘기고, 값이 바뀌었으면 모든 창의 셰이핑을 무효로 해
@@ -527,6 +532,7 @@ private:
     // 빠진 창이 모달이면 스택에서 빼고 다음 창을 앞으로 가져온다.
     void OnWindowRemovedForModal(SlotHandle slot) noexcept;
     void NotifyFrame(UiWindow& window, bool visible) noexcept;
+    void NotifyArranged(UiWindow& window, UiDrawBuffer& buffer) noexcept;
 
     struct SystemModalEntry {
         SlotHandle owner{};

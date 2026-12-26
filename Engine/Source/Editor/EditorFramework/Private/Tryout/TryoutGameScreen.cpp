@@ -21,7 +21,7 @@ TryoutGameScreen::TryoutGameScreen(Allocator& allocator, const TryoutGameScreenA
     : allocator_(allocator), args_(args),
       views_(args.views != nullptr ? args.views
                                    : (args.scenes != nullptr ? &args.scenes->Views() : nullptr)),
-      input_(allocator, args.input), postLayers_(allocator) {
+      input_(allocator, args.input), ui_(args.ui), postLayers_(allocator) {
 }
 
 TryoutGameScreen::~TryoutGameScreen() noexcept {
@@ -40,6 +40,16 @@ Result<void> TryoutGameScreen::OnSubsystemsReady(Engine& engine) noexcept {
                    ErrorCodeName(attached.Error()));
     }
 
+    // 게임이 BeginPlay에서 화면을 만들기 전에 셰이퍼와 렌더러가 있어야 한다.
+    if (GameViewportUi* viewport = input_.Viewport(); viewport != nullptr) {
+        if (auto attached = ui_.Attach(engine, *viewport); !attached) {
+            Log::Error(LogEditorFramework,
+                       "The Tryout game UI has no renderer ({Error}); it takes input but is not "
+                       "drawn",
+                       ErrorCodeName(attached.Error()));
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -48,6 +58,11 @@ void TryoutGameScreen::PumpEvents(Engine&) noexcept {
 }
 
 void TryoutGameScreen::BeginShutdown(Engine&) noexcept {
+    if (view_) {
+        view_->SetGameUi({});
+    }
+
+    ui_.Detach();
     input_.Detach();
 }
 
@@ -74,8 +89,11 @@ Result<void> TryoutGameScreen::Open(GameInstanceClient& client) noexcept {
 void TryoutGameScreen::Close() noexcept {
     FollowWorld(nullptr);
     input_.Close();
-    if (view_ && args_.viewports != nullptr) {
-        args_.viewports->Hide();
+    if (view_) {
+        view_->SetGameUi({});
+        if (args_.viewports != nullptr) {
+            args_.viewports->Hide();
+        }
     }
 
     view_.Reset();
@@ -94,6 +112,25 @@ void TryoutGameScreen::Update(GameInstanceClient& client) noexcept {
     FollowWorld(world);
     ReadCamera(client);
     input_.Sync();
+}
+
+void TryoutGameScreen::DrawUi(GameInstanceClient& client, ui::UiDrawBuffer& buffer) noexcept {
+    if (!view_) {
+        return;
+    }
+
+    const Result<void> drawn = ui_.Record(client, Camera(), view_->PixelSize(), buffer);
+    view_->SetGameUi(ui_.Texture());
+    const ErrorCode error = drawn ? ErrorCode::None : drawn.Error();
+    if (error == reportedUiError_) {
+        return;
+    }
+
+    reportedUiError_ = error;
+    if (error != ErrorCode::None) {
+        Log::Error(LogEditorFramework, "Some of the Tryout game UI could not be drawn ({Error})",
+                   ErrorCodeName(error));
+    }
 }
 
 void TryoutGameScreen::FollowWorld(World* world) noexcept {

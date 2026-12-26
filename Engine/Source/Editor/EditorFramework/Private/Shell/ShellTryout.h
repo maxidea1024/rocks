@@ -17,6 +17,7 @@
 #include <EditorFramework/Shell/ShellTryoutState.h>
 #include <Gameplay/GameStartConfig.h>
 #include <UiFramework/Application/Commands.h>
+#include <UiWindowHost/Window/UiWindowSetListener.h>
 
 namespace rocks {
 
@@ -38,6 +39,7 @@ namespace rocks::ui {
 
 class Application;
 class NotificationItem;
+class UiWindowSet;
 
 } // namespace rocks::ui
 
@@ -47,6 +49,7 @@ class EditorNotifications;
 class ShellAssetSource;
 class ShellExtensions;
 class ShellLevels;
+class ShellSceneConnection;
 class ShellSceneRendering;
 class ShellSparksSave;
 class TryoutViewports;
@@ -79,7 +82,8 @@ class TryoutViewports;
 // 전용이다.
 class ShellTryout final : public EditorLevelSessionListener,
                           public ShellTryoutState,
-                          public ShellTryoutHost {
+                          public ShellTryoutHost,
+                          private ui::UiWindowSetListener {
 public:
     // settings는 게임 시작 설명을 읽는 셸 설정 문맥이고(없으면 null — 기본 클래스·설정 없는 맵),
     // layout과 plugins(켜진 플러그인)는 액션 이름 폴더의 뿌리다(35장 35.15절 ST10f —
@@ -110,6 +114,15 @@ public:
     // 다음 세션부터 쓸 게임 화면 재료를 단다(53.3절): scenes는 장면을 그리는 셸 서비스, viewports는
     // 화면을 끼울 자리다. 둘 다 이 객체보다 오래 산다. 달지 않으면 Tryout이 화면 없이 돈다.
     void SetScreen(ShellSceneRendering* scenes, TryoutViewports* viewports) noexcept;
+
+    // 다음 세션부터 쓸 게임 UI의 재료를 단다(53.5a절). args.assets는 쓰지 않는다: 셸 장면 연결이
+    // 레벨 재료보다 나중에 서므로 세션을 시작할 때 connection의 것을 쓴다(null이면 에셋 없이
+    // 그린다). 모두 이 객체보다 오래 산다.
+    void SetGameUi(const TryoutGameUiArgs& args, const ShellSceneConnection* connection) noexcept;
+
+    // 게임 UI를 그릴 창 집합에 붙는다. 게임 화면이 든 창의 배치가 끝날 때마다 게임 UI를 그린다.
+    // null로 떼고 나서 창 집합을 부순다. 오류: UiWindowSet::AddListener의 오류.
+    Result<void> SetWindows(ui::UiWindowSet* windows) noexcept;
 
     // 지금 세션의 게임 화면이다(없으면 null — self-test).
     TryoutGameScreen* Screen() const noexcept {
@@ -203,7 +216,10 @@ public:
     void OnLevelChanged(EditorLevelSession& session) noexcept override;
 
 private:
-    // Tick 본문이다(재진입 표지 안).
+    // ui::UiWindowSetListener
+    void OnWindowArranged(ui::UiWindow& window, ui::UiDrawBuffer& buffer) noexcept override;
+
+    // Tick 본문이다(재진입 마커 안).
     void TickSession() noexcept;
     // 세션이 없는 셸 프레임의 PendingWork 결과 적용이다(35.6절 — Engine이 없으면 셸 몫).
     void ApplyPendingWork() noexcept;
@@ -275,6 +291,10 @@ private:
     // 세션의 게임 화면이다(Engine이 hook을 가리키므로 session_보다 먼저 선언해 나중에 부순다).
     UniquePtr<TryoutGameScreen> screen_;
     TryoutGameScreenArgs screenArgs_{};
+    const ShellSceneConnection* sceneConnection_ = nullptr;
+    ui::UiWindowSet* windows_ = nullptr;
+    // 게임 UI에 반영한 글리프 그림의 판이다.
+    uint64 fontContentSeen_ = 0;
     UniquePtr<TryoutSession> session_;
     double fixedFrameDeltaSeconds_ = 0.0;
     uint32 nextSessionId_ = 1;
