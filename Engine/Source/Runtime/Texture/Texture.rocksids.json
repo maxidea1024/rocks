@@ -10,6 +10,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SparseVolumeAttributeImport::format",
+      "id": "686d0f4f198f45f38546536dbaf00425",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeAttributeImport::w",
+      "id": "36a279e578bd4a508e3efb96e328b2ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeAttributeImport::x",
+      "id": "e7d656e3d4f045e2b1f4769bd2c2deb2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeAttributeImport::y",
+      "id": "93f8306e07234268a0e15dfde19b1631",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeAttributeImport::z",
+      "id": "8743672cc2dc46f7832463c23b86fb16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SparseVolumeTexture::addressX",
       "id": "699b69a6c98543fab390f09bdd809cee",
       "aliases": [],
@@ -94,6 +129,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SparseVolumeTexture::sourceFrames",
+      "id": "78b3f38f72074a84847c15a7f4da2b88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SparseVolumeTexture::streamingPoolSizeFactor",
       "id": "9e8d34bc01bf4158a59176d308837d23",
       "aliases": [],
@@ -108,59 +150,87 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SparseVolumeTextureFrame::header",
+      "id": "869c1a23d73844a3b925d8359872e1a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureFrame::resident",
+      "id": "3325379ccb2e43358ae9532c8592a00d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureFrame::streamableMips",
+      "id": "ee6f33fb772b4783b5528f78b5b5b7fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureFrame::transform",
+      "id": "e5006d9bdad743888a3a04968df655ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SparseVolumeTextureFrameData::header",
       "id": "269615a015394569b7cec4c15cb18f42",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::SparseVolumeTextureFrameData::mipCount",
       "id": "f58267b24d304095a6f20b5e92ba42e4",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::SparseVolumeTextureFrameData::rootData",
       "id": "cca4df3e4c3a451f889a8045917719ef",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::SparseVolumeTextureFrameData::streamableBytes",
       "id": "bcb793456bff40dcbec9399d000ed08e",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::SparseVolumeTextureFrameData::streamableMips",
       "id": "99f801eb8f7649df8f7af95538a7fb10",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::SparseVolumeTextureFrameData::streaming",
       "id": "d86d0d43ba6b47ce88a762abe094f788",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::SparseVolumeTextureFrameData::topology",
       "id": "d9887939212e46c98bac43c1db3de5e2",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::SparseVolumeTextureFrameData::transform",
       "id": "7f1ef2e70bf547eb9bcba6aa5ff245d8",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -234,43 +304,85 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SparseVolumeTextureImportOptions::attributesA",
+      "id": "1f21614564d64133bf44deb8c264ca88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureImportOptions::attributesB",
+      "id": "df809c6c1f514b2f992d96915da773a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SparseVolumeTextureMipPages::pageCount",
       "id": "5b5a7de59de54196bddef0d2a4b3ce86",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::SparseVolumeTextureMipPages::pageOffset",
       "id": "bee34ffb0641453e870ecefd794db7fe",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::SparseVolumeTexturePageTopology::mips",
       "id": "ed7509347ec342ac8033d5aa6a6c4d9f",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::SparseVolumeTexturePageTopology::pageCoords",
       "id": "3cc3ae4243bd49719f09ea3ba9174bbd",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::SparseVolumeTexturePageTopology::parentIndices",
       "id": "e36779fed49a40f0a46bc413f91a15f5",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::SparseVolumeTexturePageTopology::tileIndices",
       "id": "ecf1be4e3da84caa8f6bfa8420b6b9c6",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureSourceFrame::aabbMax",
+      "id": "85c26b1648ac4d2a8bb6fa26b39c68b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureSourceFrame::aabbMin",
+      "id": "70dbf264a0364a54b485a37c12244ee5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureSourceFrame::bulk",
+      "id": "a4e3aaae901948c0a7f2396a66b184f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SparseVolumeTextureSourceFrame::transform",
+      "id": "174cf9e86ed74a0bbd9ccf31087c6062",
       "aliases": [],
       "retired": false
     },
@@ -279,21 +391,21 @@
       "name": "rocks::SparseVolumeTextureTileStreaming::firstStreamingTile",
       "id": "59359d68a8a74bc087f69817cf24be53",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::SparseVolumeTextureTileStreaming::tileDataOffsets",
       "id": "42777de7059e46ecaf4d6c3362927aff",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::SparseVolumeTextureTileStreaming::voxelCountsA",
       "id": "6531f6187c374ce0ba5e3cab251f4d91",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -1795,8 +1907,29 @@
     },
     {
       "kind": "type",
+      "name": "rocks::SparseVolumeAttributeImport",
+      "id": "a79a5a5886d8434995a6f77dbca03a39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SparseVolumeImportFormat",
+      "id": "39e9afa3b44b4758a3a2c326ef4e69ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SparseVolumeTexture",
       "id": "70d45c45188347afaebe71abb2466d1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SparseVolumeTextureFrame",
+      "id": "42c34640d0a841e9a4bf153f774f51e0",
       "aliases": [],
       "retired": false
     },
@@ -1805,7 +1938,7 @@
       "name": "rocks::SparseVolumeTextureFrameData",
       "id": "77f1b5848dea43dcb887d7154de6afa3",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "type",
@@ -1816,15 +1949,29 @@
     },
     {
       "kind": "type",
-      "name": "rocks::SparseVolumeTextureMipPages",
-      "id": "7e2d0cccae9e4146aa88b7aed90e85c9",
+      "name": "rocks::SparseVolumeTextureImportOptions",
+      "id": "b43f6c9a40d14ad1949e98611749a2a0",
       "aliases": [],
       "retired": false
     },
     {
       "kind": "type",
+      "name": "rocks::SparseVolumeTextureMipPages",
+      "id": "7e2d0cccae9e4146aa88b7aed90e85c9",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "type",
       "name": "rocks::SparseVolumeTexturePageTopology",
       "id": "6cc500da0056431ab2f50b645829dcb4",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SparseVolumeTextureSourceFrame",
+      "id": "98218ad62f7f4d3d9d1bc3c1b21e0429",
       "aliases": [],
       "retired": false
     },
@@ -1833,7 +1980,7 @@
       "name": "rocks::SparseVolumeTextureTileStreaming",
       "id": "c695e95898e6477a99b3261f15078048",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "type",

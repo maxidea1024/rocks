@@ -533,8 +533,7 @@ private:
     // 볼륨이 쓸 SVT 사용자를 wanted로 바꾼다(null이면 놓기만 한다).
     void UseVolumeTexture(Light& light, AssetId wanted) noexcept;
     // Ready인 SVT의 값을 컴포넌트에 넣고 요청 하나를 더한다.
-    void StreamVolumeTexture(Light& light, const render::RenderSparseVolumeTextureDesc& desc,
-                             Span<const SparseVolumeTextureFramePlacement> placements,
+    void StreamVolumeTexture(Light& light, const SparseVolumeTextureRenderInfo& texture,
                              float mipBias) noexcept;
     // 광원 texture 자리 하나를 푼다. Ready면 out·outMips(GPU mip 수)와 (outInfo가 있으면) 텍스처
     // 정보를 채운다.

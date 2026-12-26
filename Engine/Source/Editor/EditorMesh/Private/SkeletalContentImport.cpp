@@ -409,7 +409,6 @@ bool SkeletalContentImport::Run(SkeletalMeshContent content, StringView path,
         auto name = Path::BaseFileName(path);
         progress.EnterItem(name ? name.Value() : path);
         done = geometry ? ImportGeometry(path, record, reason) : ImportSkin(path, record, reason);
-        progress.FinishItem();
     }
 
     if (!done) {
