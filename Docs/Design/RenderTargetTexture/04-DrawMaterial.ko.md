@@ -61,7 +61,7 @@ RenderTargetScene& targets = world.GetSubsystem<RenderSceneSubsystem>()->RenderT
 - view는 대상 크기만큼을 보는 직교 view다. 가로와 세로가 달라도 되므로 grass map의 정사각형 view와 따로 만든다. 카메라 벡터는 (0, 0, 1)로 접선 Z와 같고, 뒷면을 버리지 않으며 늘 앞면이다. Fresnel과 양면 머티리얼의 값이 여기서 정해진다.
 - 시간은 요청이 가진 값이다. 화면 위치 노드는 대상의 0..1이다. view를 따라가는 값(노출, 이전 프레임, 장면 색과 깊이)은 카드 view의 빈 값이다.
 - World Position Offset과 CustomizedUV, 정점 보간은 적용한다(UE도 base pass 셰이더로 그린다).
-- 조명은 없다. 출력은 Emissive다. 자르는 값은 UE처럼 형식에서 정한다: 16 bit float 형식은 65504, 그 밖은 자르지 않는다. unorm은 장치가 0..1로 자르고, sRGB 형식은 장치가 부호화한다.
+- 조명은 없다. 출력은 Emissive다. 자르는 값은 UE처럼 형식에서 정한다: 16 bit float 형식은 65504, 그 밖은 자르지 않는다. 블렌드를 가리지 않는다. unorm은 장치가 0..1로 자르고, sRGB 형식은 장치가 부호화한다.
 - 있는 내용을 지우지 않고 그 위에 그린다. 새로 시작하려면 먼저 `Clear`를 부른다.
 
 블렌드마다 대상에 남는 값이다. `C`는 Emissive, `a`는 0..1로 자른 Opacity, `D`와 `Da`는 있던 색과 알파다. 장면의 반투명 블렌드(`TranslucentBlendFor`)는 알파의 관례가 반대라 쓰지 않고, 이 pass의 블렌드 상태를 따로 정한다.
@@ -77,7 +77,7 @@ RenderTargetScene& targets = world.GetSubsystem<RenderSceneSubsystem>()->RenderT
 | Alpha Holdout | D·(1 − a) | Da·(1 − a) | 둘 다 Zero/InvSrcAlpha |
 
 - Additive의 `C·a`는 Surface만 pass 셰이더가 곱한다. UserInterface는 머티리얼 컴파일러가 이미 곱했다(`LowerSurface.cpp`).
-- Thin Translucent는 블렌드가 아니라 shading model이다. 엔진의 반투명 pass처럼 `C + D·T`(T는 색이 있는 투과)이고, 알파는 투과의 평균을 뺀 값 `t = 1 − mean(T)`로 `t + Da·(1 − t)`다. 상태는 색 One/Src1Color, 알파 One/InvSrcAlpha다. 장치에 dual source 블렌드가 없으면 같은 pass처럼 회색 투과로 그린다(색과 알파 모두 One/InvSrcAlpha). 빛이 없으므로 더하는 색은 Emissive뿐이다.
+- Thin Translucent는 블렌드가 아니라 shading model이다. 엔진의 반투명 pass처럼 `C + D·T`(T는 색이 있는 투과)이고, 알파는 투과의 평균을 뺀 값 `t = 1 − mean(T)`로 `t + Da·(1 − t)`다. 상태는 색 One/Src1Color, 알파 One/InvSrcAlpha다. 장치에 dual source 블렌드가 없으면 같은 pass처럼 회색 투과로 그린다(색과 알파 모두 One/InvSrcAlpha). 빛이 없으므로 더하는 색은 Emissive에서만 온다. 같은 pass처럼 Opacity와 표면이 덮은 정도를 곱한 값이고, 투과도 덮은 정도만큼만 적용한다.
 - Colored Transmittance는 렌더러가 아직 받지 않는 블렌드다(MPQ-ColoredTransmittance). 머티리얼이 준비되지 않아 오류로 끝난다.
 
 UE는 알파를 뒤집어 담는다(불투명이 0). 장면 색의 관례가 canvas로 새어 나온 것이고, 그래서 UE에서는 결과를 UI나 PNG로 쓰려면 알파를 다시 뒤집는다. Rocks의 render target은 알파가 덮은 정도다. UE 프로젝트를 옮길 때 다른 점이므로 여기 적는다.

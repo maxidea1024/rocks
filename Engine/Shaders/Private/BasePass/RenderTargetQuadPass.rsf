@@ -94,7 +94,7 @@ RenderTargetQuadOutput RenderTargetQuadPixel(VertexInputVaryings varyings) {
 #elif MATERIAL_BLEND_ADDITIVE
     output.target0 = float4(RenderTargetQuadClamp(surface.emissive * opacity), 0.0);
 #elif MATERIAL_BLEND_MODULATE
-    output.target0 = float4(surface.emissive, 0.0);
+    output.target0 = float4(RenderTargetQuadClamp(surface.emissive), 0.0);
 #elif MATERIAL_BLEND_ALPHA_HOLDOUT
     output.target0 = float4(0.0, 0.0, 0.0, opacity);
 #elif MATERIAL_BLEND_TRANSLUCENT || MATERIAL_BLEND_ALPHA_COMPOSITE

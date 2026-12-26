@@ -49,6 +49,7 @@
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
 #include <ShaderCompiler/ShaderCompileOptions.h>
+#include <ShaderCore/ShaderBindingLayout.h>
 #include <ShaderCore/ShaderLibraryContents.h>
 #include <ShaderCore/ShaderType.h>
 #include <stdio.h>
@@ -339,7 +340,9 @@ public:
     }
 
     // Custom sink를 더해 목록을 모두 잇고 결과를 AO(픽셀) 또는 WPO(정점)에 낸다.
-    Guid Connect(GraphFixture& fixture, StringView code, bool vertex) const noexcept {
+    // pixelPin은 픽셀 단계의 값을 받을 출력 핀이다.
+    Guid Connect(GraphFixture& fixture, StringView code, bool vertex,
+                 StringView pixelPin = StringView("AmbientOcclusion")) const noexcept {
         CustomHlslProperties properties(fixture.env.allocator);
         (void)properties.code.TryAssign(code);
         (void)properties.description.TryAssign("Sink");
@@ -360,8 +363,7 @@ public:
         }
 
         fixture.Connect(sink, "Result", OutputNodeId,
-                        vertex ? StringView("WorldPositionOffset")
-                               : StringView("AmbientOcclusion"));
+                        vertex ? StringView("WorldPositionOffset") : pixelPin);
         return sink;
     }
 
@@ -1206,12 +1208,12 @@ bool BuildTargetQuad(GraphFixture& fixture, StringView code, Guid& sink, bool& h
         fixture.Connect(preset, "Result", OutputNodeId, "Surface");
     }
 
+    // 이 pass가 내보내는 값에 이어야 컴파일러가 읽기를 지우지 않는다.
+    sink = outputs.Connect(fixture, code, recipe.vertex, StringView("EmissiveColor"));
     if (recipe.opacity && !recipe.vertex) {
-        fixture.Connect(fixture.Add("Material.PerInstanceRandom"), "Result", OutputNodeId,
-                        "Opacity");
+        fixture.Connect(sink, "Result", OutputNodeId, "Opacity");
     }
 
-    sink = outputs.Connect(fixture, code, recipe.vertex);
     hasSink = true;
     return !outputs.Overflowed();
 }
@@ -2139,6 +2141,15 @@ TEST(MaterialRenderTargetQuad_Compile) {
 
             CHECK(result.status == shader::ShaderCompileStatus::Success);
             ++compiled;
+            // 장면의 물체 행을 읽는 자리가 남지 않았다.
+            shader::ShaderBindingLayout layout(allocator);
+            CHECK(static_cast<bool>(
+                shader::DecodeShaderBindingLayout(result.values.bindingLayout.View(), layout)));
+            for (const shader::ShaderBindingResource& resource : layout.resources) {
+                const bool reads = resource.name == StringView("sceneResources_instanceData") ||
+                                   resource.name == StringView("sceneResources_instanceIndices");
+                CHECK(!reads);
+            }
         }
 
         CHECK((unsupported == 0 || unsupported == end - begin));

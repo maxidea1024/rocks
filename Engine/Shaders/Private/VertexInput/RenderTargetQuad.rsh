@@ -23,6 +23,8 @@ GpuSceneInstance RenderTargetQuadInstance() {
 
 // 삼각형 둘(정점 여섯)의 모서리다. (0, 0)이 왼쪽 위다.
 float2 RenderTargetQuadCorner(uint vertexId) {
-    const uint corner = vertexId < 3u ? vertexId : vertexId - 2u;
+    // 두 삼각형을 도는 방향이 같다.
+    static const uint Corners[6] = {0u, 1u, 2u, 2u, 1u, 3u};
+    const uint corner = Corners[vertexId];
     return float2((corner & 1u) != 0u ? 1.0 : 0.0, corner >= 2u ? 1.0 : 0.0);
 }

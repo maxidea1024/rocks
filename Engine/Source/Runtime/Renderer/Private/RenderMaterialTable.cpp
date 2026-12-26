@@ -1104,7 +1104,8 @@ void RenderMaterialTable::Evaluate(uint32 row, EvaluateCause cause) noexcept {
             if (oldReason != RenderMaterialReason::CompileFailed) {
                 Log::Error(LogRenderer,
                            "Render material {Index}:{Generation} shaders were left out by the "
-                           "shader provider; it draws with the engine default material",
+                           "shader provider; meshes that use it draw with the engine default "
+                           "material and drawing it to a render target fails",
                            row, generations_[row]);
             }
 

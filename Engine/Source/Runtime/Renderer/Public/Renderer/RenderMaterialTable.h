@@ -28,8 +28,10 @@
 // 바이트(렌더 lane에서 EvaluateMaterialConstants)·판정을 만든다.
 //
 // 판정(머티리얼 단위 — section 판정의 재료):
-//   - Draw: 지원(RendererSupportsMaterial)·컬렉션 미사용·묶음 완결(StaticMesh나 Terrain 정점 입력
-//     가운데 하나 — 엔진 기본 머티리얼은 StaticMesh)·자원 Ready.
+//   - Draw: 지원(RendererSupportsMaterial이나 RenderTargetDrawSupported)·컬렉션 미사용·묶음 완결
+//     (StaticMesh, Terrain, Polyte, RenderTargetQuad 정점 입력 가운데 하나, UserInterface는 UI
+//     셰이더 — 엔진 기본 머티리얼은 StaticMesh)·자원 Ready. 어디에 그릴 수 있는지는 meshReady,
+//     terrainReady, quadReady 등이 따로 말한다.
 //   - Skip: 미지원·컬렉션 사용·묶음 불완전·자원 Failed(RS0b5부터 기본 머티리얼로 대체).
 //   - Wait: 자원 Pending(문맥 없음 포함 — 그리지 않고 대체하지 않는다).
 //

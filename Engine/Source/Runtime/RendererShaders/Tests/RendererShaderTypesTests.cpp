@@ -1171,7 +1171,8 @@ TEST(RendererShaders_EngineDefaultMaterialIsComplete) {
     deferred.renderPaths = shader::ShaderRenderPathDeferred;
     for (const shader::ShaderVertexInputType& input : render::RendererVertexInputTypes()) {
         CHECK((input.shouldCompile != nullptr && !input.shouldCompile(*velocity, 0, deferred)) ==
-              (input.name == StringView("Terrain")));
+              (input.name == StringView("Terrain") ||
+               input.id == render::RenderTargetQuadVertexInputName.hash));
     }
 }
 
