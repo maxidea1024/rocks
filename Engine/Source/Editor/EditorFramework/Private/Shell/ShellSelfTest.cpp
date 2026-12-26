@@ -3564,9 +3564,9 @@ bool ReadViewportAreaLayout(PanelRegistry& panels, Array<uint8>& layout) noexcep
 // 닫는다(끝 검사는 열린 레벨이 없음을 본다).
 void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                          ShellLevels& levels, PanelRegistry& panels, ShellExtensions& extensions,
-                         ShellSceneRendering& scenes, AssetThumbnailService* thumbnails,
-                         const config::ConfigContext* settings, const NamePool& names,
-                         const auto& expect) noexcept {
+                         ShellTryout& tryout, ShellSceneRendering& scenes,
+                         AssetThumbnailService* thumbnails, const config::ConfigContext* settings,
+                         const NamePool& names, const auto& expect) noexcept {
     const bool opened =
         !levels.Session().IsOpen() && levels.NewLevelDialog().IsOk() && DrawShellFrames(windows);
     ui::UiWindow* modal = opened ? windows.ActiveModalWindow() : nullptr;
@@ -3587,6 +3587,10 @@ void CheckNewLevelCreate(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
     if (World* world = levels.Session().GetWorld(); world != nullptr) {
         CheckEditorWorldSubsystems(*world, settings, names, expect);
         CheckLightingValidity(windows, *world, expect);
+        // 레벨이 열린 동안 게임 화면을 본다(아래 장면 검사는 끝에 레벨을 닫는다).
+        expect(scenes.SceneConnection() != nullptr &&
+                   RunTryoutViewSelfTest(allocator, windows, primary, tryout, scenes),
+               "the Tryout game view checks pass");
         // 레벨 viewport 패널 검사를 레벨이 열린 채 다시 부른다(42.9절 6 — picking).
         const auto capture = [&allocator, &windows, &primary](StringView fileName) noexcept {
             ShellImage image(allocator);
@@ -4531,7 +4535,7 @@ int32 RunShellSelfTest(
         expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout, extensions,
                                  settings, pick),
                "the Tryout checks pass");
-        CheckNewLevelCreate(allocator, windows, primary, levels, panels, extensions, scenes,
+        CheckNewLevelCreate(allocator, windows, primary, levels, panels, extensions, tryout, scenes,
                             assetEditors != nullptr ? assetEditors->Thumbnails() : nullptr,
                             settings, assets.Names(), expect);
         // 저장한 에셋이 화면에 다시 보이는지다(49.7절 AP3a4 — /Game에 쓰므로 self-test 프로젝트만).

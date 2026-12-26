@@ -1,13 +1,17 @@
 #include "ShellSelfTestTryout.h"
 
 #include "ShellAssets.h"
+#include "ShellCapture.h"
 #include "ShellCommandSets.h"
 #include "ShellLevels.h"
 #include "ShellPreviewText.h"
 #include "ShellTryout.h"
+#include "../Tryout/TryoutGameScreen.h"
 
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Rendering/SceneViewRegistry.h>
+#include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 
 #include <Config/ConfigContext.h>
@@ -20,6 +24,7 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Engine/Engine.h>
+#include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <Gameplay/GameState.generated.h>
 #include <Gameplay/GameState.h>
@@ -27,6 +32,7 @@
 #include <Input/InputEvent.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
+#include <Platform/Clock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
@@ -57,6 +63,17 @@ constexpr uint32 TryoutSelfTestFrames = 3;
 // World Override 메뉴가 쓰는 Transaction 제목이다(LevelEditor DirectorOverrideTitle — 41장 41.6절
 // 1, UE "Set Override Game Mode Class").
 constexpr StringView TryoutDirectorOverrideTitle = "Set Override Director Class";
+
+// 게임 화면 갈무리 파일이다.
+constexpr StringView TryoutViewFileName = "TryoutGameView.ppm";
+// 게임 화면의 로드를 기다리는 상한(초)이다(판정은 상태로 하고 이 시간은 끝나지 않을 때의 실패
+// 판정만이다).
+constexpr double TryoutViewReadySeconds = 300.0;
+// 로드가 끝난 뒤 노출과 잔상이 자리 잡을 때까지 더 그릴 프레임 수다.
+constexpr uint32 TryoutViewSettleFrames = 90;
+constexpr usize TryoutViewPixelBytes = 4;
+// 한 채널이라도 이 값을 넘으면 검지 않은 픽셀이다.
+constexpr uint8 TryoutViewDarkLevel = 24;
 
 // 주 창에 키를 누르고 뗀다(alt면 왼쪽 Alt를 함께 — 초점 경로·창 단위 명령을 거치는 실제 단축키
 // 경로다). 키 누름이 처리됐으면 참이다.
@@ -366,6 +383,54 @@ void CheckTryoutEndings(ui::UiWindowSet& windows, ShellTryout& tryout, ShellExte
            "feature modules cannot reach a Tryout session that ended");
 }
 
+// 세션의 게임 World다(없으면 null).
+World* TryoutGameWorld(ShellTryout& tryout) noexcept {
+    TryoutSession* session = tryout.Session();
+    Engine* engine = session != nullptr ? session->GetEngine() : nullptr;
+    return engine != nullptr && engine->WorldCount() > 0 ? engine->WorldAt(0) : nullptr;
+}
+
+// 게임 화면이 장면을 보이고 로드가 남지 않을 때까지 셸 프레임을 돈다. 세션이 끝나거나 상한을
+// 넘으면 거짓이다.
+bool StepUntilTryoutViewReady(ui::UiWindowSet& windows, ShellTryout& tryout,
+                              const ShellSceneRendering& scenes) noexcept {
+    const uint64 frequency = platform::MonotonicTickFrequency();
+    const uint64 start = platform::MonotonicTicks();
+    while (static_cast<double>(platform::MonotonicTicks() - start) <
+           TryoutViewReadySeconds * static_cast<double>(frequency)) {
+        if (!StepTryoutFrame(windows)) {
+            return false;
+        }
+
+        const TryoutGameScreen* screen = tryout.Screen();
+        const World* world = TryoutGameWorld(tryout);
+        const auto* loader =
+            world != nullptr ? world->GetSubsystem<ComponentAssetLoader>() : nullptr;
+        if (screen == nullptr || screen->View() == nullptr || loader == nullptr) {
+            return false;
+        }
+
+        if (screen->View()->HasImage() && !loader->HasPendingAssets() &&
+            !scenes.IsContentLoading()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 픽셀 절반 이상이 검지 않은지다(rgba는 픽셀마다 4 byte).
+bool IsMostlyLit(const Array<uint8>& rgba) noexcept {
+    usize lit = 0;
+    for (usize at = 0; at + TryoutViewPixelBytes <= rgba.Size(); at += TryoutViewPixelBytes) {
+        const bool dark = rgba[at] <= TryoutViewDarkLevel && rgba[at + 1] <= TryoutViewDarkLevel &&
+                          rgba[at + 2] <= TryoutViewDarkLevel;
+        lit += dark ? 0 : 1;
+    }
+
+    return !rgba.IsEmpty() && lit * TryoutViewPixelBytes * 2 >= rgba.Size();
+}
+
 } // namespace
 
 bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
@@ -489,6 +554,61 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     expect(closed && tryout.Session() == nullptr && !tryout.CanPlay() && !tryout.CanStop(),
            "closing the level ends the Tryout session");
     expect(notices.Ended(5), "the extension hears once that the level closed");
+    tryout.SetFixedFrameDelta(0.0);
+    return passed;
+}
+
+bool RunTryoutViewSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                           ShellTryout& tryout, ShellSceneRendering& scenes) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView what) noexcept {
+        if (!condition) {
+            Log::Error(LogEditorFramework, "Shell Tryout view check failed: {Check}", what);
+            passed = false;
+        }
+
+        return condition;
+    };
+
+    // 앞에서 보낸 편집 화면 프레임까지 끝난 뒤의 타깃 수다.
+    const bool drawn = StepTryoutFrames(windows);
+    const usize targets = scenes.LiveRenderTargets();
+    tryout.SetFixedFrameDelta(TryoutSelfTestFrameSeconds);
+    tryout.RequestPlay();
+    const bool played = StepTryoutFrames(windows);
+    const TryoutGameScreen* screen = tryout.Screen();
+    World* world = TryoutGameWorld(tryout);
+    if (expect(drawn && played && screen != nullptr && screen->View() != nullptr &&
+                   screen->View()->Parent() != nullptr && world != nullptr,
+               "Play shows the game view in the level viewport")) {
+        expect(screen->HasCamera() && scenes.Views().ViewCount(*world) == 1,
+               "the game view follows the player camera of the Tryout world");
+        if (expect(StepUntilTryoutViewReady(windows, tryout, scenes),
+                   "the game view shows its loaded scene")) {
+            bool settled = true;
+            for (uint32 frame = 0; frame < TryoutViewSettleFrames; ++frame) {
+                settled = settled && StepTryoutFrame(windows);
+            }
+
+            // 프레임을 도는 동안 세션이 바뀌었을 수 있어 화면을 다시 찾는다.
+            screen = tryout.Screen();
+            Array<uint8> rgba(allocator);
+            expect(settled && screen != nullptr && screen->View() != nullptr &&
+                       scenes.CaptureRenderTarget(screen->View()->Texture(), rgba).IsOk() &&
+                       IsMostlyLit(rgba),
+                   "the game view is not black");
+            ShellImage image(allocator);
+            expect(CaptureShellWindow(windows, primary, image) &&
+                       WriteShellCapture(allocator, image, TryoutViewFileName),
+                   "the window with the game view is captured");
+        }
+    }
+
+    tryout.RequestStop();
+    const bool stopped = StepTryoutFrames(windows);
+    expect(stopped && tryout.Session() == nullptr && tryout.Screen() == nullptr &&
+               scenes.LiveRenderTargets() == targets,
+           "Stop removes the game view and its render target");
     tryout.SetFixedFrameDelta(0.0);
     return passed;
 }
