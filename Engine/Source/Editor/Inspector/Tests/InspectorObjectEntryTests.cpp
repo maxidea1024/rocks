@@ -491,6 +491,24 @@ TEST(InspectorAssetEntry_PickAndClear) {
     kept.Value()->Menu()->Clear();
     CHECK(changes == 3u && value == FixedId(MissingId));
 
+    // accepts는 타입이 맞는 에셋을 더 좁힌다. 이미 든 값은 그대로 보인다.
+    value = FixedId(WheelId);
+    auto narrowed = InspectorAssetEntryBox::Make(
+        scene.allocator, scene.RowUi(),
+        {.allowedType = AxleType(),
+         .current = Delegate<AssetId()>::CreateLambda([&value]() noexcept { return value; }),
+         .onChanged = Delegate<void(AssetId)>::CreateLambda(
+             [&value](AssetId asset) noexcept { value = asset; }),
+         .accepts = Delegate<bool(AssetId)>::CreateLambda(
+             [](AssetId asset) noexcept { return asset == FixedId(AxleId); })});
+    REQUIRE(narrowed.IsOk());
+    InspectorAssetMenu& narrow = *narrowed.Value()->Menu();
+    CHECK(LabelIs(narrow, StringView("Wheel")));
+    narrow.Pick(FixedId(AxleId));
+    CHECK(value == FixedId(AxleId));
+    narrow.Pick(FixedId(WheelId));
+    CHECK(value == FixedId(AxleId));
+
     InspectorAssetEntryArgs unbound;
     CHECK(InspectorAssetEntryBox::Make(scene.allocator, scene.RowUi(), Move(unbound)).Error() ==
           ErrorCode::InvalidArgument);
