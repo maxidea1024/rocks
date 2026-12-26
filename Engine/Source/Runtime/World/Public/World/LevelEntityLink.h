@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
-#include <Core/Span.h>
+#include <Core/Containers/Span.h>
 #include <Meta/Annotations.h>
 #include <Meta/PropertyPathSchema.h>
 #include <Object/ObjectRefs.h>
