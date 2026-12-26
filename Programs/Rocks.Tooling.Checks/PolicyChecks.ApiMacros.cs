@@ -69,6 +69,15 @@ public static partial class PolicyChecks
         // 시험이 Send·Receive 채널 표를 직접 잡는다(AU10f7b — EngineModular 링크).
         "Engine/Source/Runtime/EngineAudio/Private/AudioGraphTransmitter.h",
         "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
+        // 시험이 감쇠 모양을 직접 구한다(EngineModular 링크).
+        "Engine/Source/Runtime/EngineAudio/Private/AttenuationArea.h",
+        // 시험이 문화권 CVar를 직접 등록한다(EngineModular 링크).
+        "Engine/Source/Runtime/TextCatalog/Private/TextCatalogSettings.h",
+        // 시험이 임포터의 읽기 함수를 직접 부른다(EngineModular 링크).
+        "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",
+        "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfMeshReader.h",
+        "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangePhysicsAsset.h",
+        "Engine/Plugins/Importers/UsdImporter/Source/UsdImporter/Private/UsdMeshReader.h",
         // 시험이 콘솔 영역과 CVar를 직접 등록한다(StateTree SR6a — EngineModular 링크).
         "Engine/Source/Runtime/GameplayStateTree/Private/GameplayStateTreeSettings.h",
         // 시험이 게임플레이 디버거의 AI 항목을 모듈 로드 없이 만든다(AiRuntime 15.10절).
