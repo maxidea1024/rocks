@@ -504,3 +504,4 @@
 - 개정 282(2026-12-27): TN15r2의 세부를 정했다(17.9절, TND51–TND54). 실행 중에 높이와 weight를 render target에 그린다. UE의 임시 atlas 대신 component마다 바로 그린다.
 - 개정 284(2026-12-27): TN15r2를 구현했다(미빌드). `TerrainWorldSubsystem::RenderHeightmap`, `RenderWeightmap`, `RenderWeightmaps`, `LoadedTargetArea`다. 접점의 행 우선 순서와 모서리 규칙을 17.9.4·17.9.5절에 적었다.
 - 개정 285(2026-12-27): TN15r3의 세부를 정했다(17.10절, TND55–TND58). 텍스처 패치가 render target 에셋을 읽는다. 구현은 아직 없다.
+- 개정 286(2026-12-27): TN15r3을 구현했다(미빌드). `TerrainPatchTargets`가 render target을 읽고 `TerrainEditorPatchImages`가 텍스처 에셋과 같은 창구로 준다. 그린 적이 없는 render target은 `NotFound`, 읽는 중은 `NotReady`로 갈랐다.

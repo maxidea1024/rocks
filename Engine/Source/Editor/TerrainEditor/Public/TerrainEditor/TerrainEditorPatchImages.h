@@ -25,6 +25,8 @@ class EditorWorldServices;
 
 } // namespace editor
 
+class TerrainPatchTargets;
+
 // 텍스처 패치가 읽는 텍스처를 에셋에서 푼다(Docs/Design/Terrain 15.5절). 푼 값은 CacheBytes까지
 // 쥐고, 넘으면 오래 쓰지 않은 것부터 놓는다. 텍스처의 내용이 바뀌면 다시 푼다. 풀지 못한 것도
 // 기억해, 에셋이 바뀔 때까지 다시 풀지도 다시 알리지도 않는다.
@@ -39,6 +41,8 @@ class EditorWorldServices;
 // 회색 텍스처는 세 색 channel이 같고, alpha가 없는 형식의 alpha는 1이고, 유한하지 않은 값은
 // 0이다. 오류는 TerrainPatchImageSource에 적은 것이다. PackedHeight는 RGBA8 텍스처에서만 읽는다
 // (아니면 Unsupported).
+//
+// render target은 SetTargets로 넘겨받은 것이 GPU에서 읽어 온다(17.10절). 없으면 Unsupported다.
 //
 // 수명: services를 빌린다. 게임 스레드 전용이고, 서비스 목록이 에셋을 열 수 있는 자리에서 부른다.
 class ROCKS_TERRAINEDITOR_API TerrainEditorPatchImages final : public TerrainPatchImageSource {
@@ -63,17 +67,22 @@ public:
         return serial_;
     }
 
-    // 에셋 패키지가 바뀌었다. 푼 값은 내용이 그대로면 다시 쓴다.
-    void PackagesChanged() noexcept {
+    void BeginReview() noexcept override;
+    void EndReview() noexcept override;
+
+    // render target의 내용을 읽는 곳이다. 셸이 붙이고 떼며(null) targets보다 먼저 사라지지 않는다.
+    void SetTargets(TerrainPatchTargets* targets) noexcept;
+
+    // render target의 내용이 바뀌었다.
+    void TargetsChanged() noexcept {
         ++serial_;
     }
 
+    // 에셋 패키지가 바뀌었다. 푼 값은 내용이 그대로면 다시 쓴다.
+    void PackagesChanged() noexcept;
+
     // 쥔 값과 기억한 실패를 모두 놓는다. 넘겨준 값은 받은 쪽이 놓을 때까지 산다.
-    void Clear() noexcept {
-        entries_.Clear();
-        failures_.Clear();
-        reported_.Clear();
-    }
+    void Clear() noexcept;
 
     // 쥐고 있는 값의 수다.
     usize CachedCount() const noexcept {
@@ -109,6 +118,7 @@ private:
 
     editor::EditorWorldServices& services_;
     usize cacheBytes_ = CacheBytes;
+    TerrainPatchTargets* targets_ = nullptr;
     Array<Entry> entries_{TerrainAllocator()};
     // failureSerial_일 때 풀지 못한 것과 알린 것이다.
     Array<Failure> failures_{TerrainAllocator()};

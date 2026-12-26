@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "TerrainPatchTargets.h"
 #include "TerrainShellTargetStore.h"
 #include "TerrainTargetTransfer.h"
 
@@ -28,7 +29,8 @@ class ShellExtensions;
 } // namespace editor
 
 // 지형과 render target 사이의 주고받기를 셸에 붙인다(Docs/Design/Terrain 17.7절): 셸 프레임마다
-// 요청을 진행하고, 셸이 붙어 있는 동안 콘솔 명령을 받는다.
+// 요청을 진행하고, 셸이 붙어 있는 동안 콘솔 명령을 받는다. 텍스처 패치가 읽는 render target도
+// 여기서 읽는다(17.10절).
 //
 // 사용 예(모듈 Startup과 Shutdown):
 //   shell_ = UniquePtr<TerrainTargetShell>::TryMake(allocator, service, extensions).Value();
@@ -57,6 +59,9 @@ private:
     editor::ShellExtensions& extensions_;
     TerrainShellTargetStore store_;
     TerrainTargetTransfer transfer_;
+    TerrainEditorWorldService& service_;
+    // 텍스처 패치가 읽는 render target이다(17.10절).
+    TerrainPatchTargets patchTargets_;
     // 명령을 묶은 설정이다. 묶지 못했어도 남겨 프레임마다 다시 하지 않는다.
     config::ConfigContext* settings_ = nullptr;
     editor::ShellExtensionToken token_;

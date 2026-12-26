@@ -464,6 +464,10 @@ TextureRenderCache::WriteTarget(const RenderTargetRef& texture) noexcept {
     target.supportsStorage = info.supportsStorage;
     target.version = version.Value()->serial;
     target.isWritten = version.Value()->written;
+    if (const Entry* entry = entries_.Find(texture)) {
+        target.contentRevision = entry->contentRevision;
+    }
+
     // 만든 render target에는 늘 그릴 수 있으므로 mip을 만드는 경로도 늘 있다.
     target.autoGenerateMips = version.Value()->target.autoGenerateMips && info.mips > 1;
     target.mipsFilter = RenderTargetMipFilter(version.Value()->target.mipsFilter);

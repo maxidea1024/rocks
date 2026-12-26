@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "RenderTargets/TerrainPatchTargets.h"
 #include "TerrainEditorTextureOpen.h"
 #include "Tools/TerrainTextureStrips.h"
 
@@ -13,6 +14,8 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <TerrainEditor/TerrainEditorPatchImages.h>
+#include <Texture/RenderTargetTexture.generated.h>
+#include <Texture/RenderTargetTexture.h>
 #include <TextureTools/TextureLinearDecode.h>
 
 namespace rocks {
@@ -102,15 +105,69 @@ TerrainPatchImageSource::Description PatchImageDescribe(const Texture2D& texture
             .size = IntVec2(static_cast<int32>(source.sizeX), static_cast<int32>(source.sizeY))};
 }
 
+bool PatchImageIsRenderTarget(editor::EditorWorldServices& services,
+                              const AssetId& texture) noexcept {
+    auto opened = TerrainEditorOpenAsset(services, texture);
+    if (!opened) {
+        return false;
+    }
+
+    EditorPackageSet& set = *opened.Value().set;
+    return set.Registry()
+        .Resolve<RenderTargetTexture2D>(set.Access(), opened.Value().representative)
+        .IsOk();
+}
+
 } // namespace
 
 Result<TerrainPatchImageSource::Description>
 TerrainEditorPatchImages::Describe(const AssetId& texture) noexcept {
     using Described = Result<Description>;
-    return VisitTerrainEditorTexture<Described>(
+    auto described = VisitTerrainEditorTexture<Described>(
         services_, texture, [](const Texture2D& value, const Package&) noexcept -> Described {
             return Described::Success(PatchImageDescribe(value));
         });
+    // Texture2D가 아니다.
+    if (!described && described.Error() == ErrorCode::InvalidArgument &&
+        PatchImageIsRenderTarget(services_, texture)) {
+        return targets_ != nullptr ? targets_->Describe(texture)
+                                   : Described::Failure(ErrorCode::Unsupported);
+    }
+
+    return described;
+}
+
+void TerrainEditorPatchImages::SetTargets(TerrainPatchTargets* targets) noexcept {
+    targets_ = targets;
+    TargetsChanged();
+}
+
+void TerrainEditorPatchImages::PackagesChanged() noexcept {
+    ++serial_;
+    if (targets_ != nullptr) {
+        targets_->RetryFailed();
+    }
+}
+
+void TerrainEditorPatchImages::BeginReview() noexcept {
+    if (targets_ != nullptr) {
+        targets_->BeginReview();
+    }
+}
+
+void TerrainEditorPatchImages::EndReview() noexcept {
+    if (targets_ != nullptr) {
+        targets_->EndReview();
+    }
+}
+
+void TerrainEditorPatchImages::Clear() noexcept {
+    entries_.Clear();
+    failures_.Clear();
+    reported_.Clear();
+    if (targets_ != nullptr) {
+        targets_->Clear();
+    }
 }
 
 void TerrainEditorPatchImages::ForgetOldFailures() noexcept {
@@ -122,6 +179,11 @@ void TerrainEditorPatchImages::ForgetOldFailures() noexcept {
 }
 
 bool TerrainEditorPatchImages::ShouldReport(const AssetId& texture) noexcept {
+    // render target을 읽는 중이면 곧 온다.
+    if (targets_ != nullptr && targets_->IsPending(texture)) {
+        return false;
+    }
+
     ForgetOldFailures();
     if (reported_.Contains(texture)) {
         return false;
@@ -218,7 +280,13 @@ TerrainEditorPatchImages::Decode(const AssetId& texture,
         return made ? Found::Success(SharedPtr<const TerrainPatchImage>(Move(made.Value())))
                     : Found::Failure(made.Error());
     };
-    return ReadTerrainEditorTexture<Found>(services_, texture, decode);
+    auto image = ReadTerrainEditorTexture<Found>(services_, texture, decode);
+    if (!image && image.Error() == ErrorCode::InvalidArgument && targets_ != nullptr &&
+        PatchImageIsRenderTarget(services_, texture)) {
+        return targets_->Decode(texture, channel);
+    }
+
+    return image;
 }
 
 void TerrainEditorPatchImages::Trim() noexcept {

@@ -55,6 +55,7 @@
 | TND43–TND47 | **Polyte 지형**([16.9절](16-PolyteTerrain.ko.md)): 메시는 레벨을 원본으로 하는 파생 에셋(내용은 레시피의 해시가 정함), 전환은 렌더러가 view와 묶음마다, 만드는 때는 저장, 묶음은 자리로 자름 | 16.9절 | 확정(권장안, 개정 263) |
 | TND48–TND50 | **render target 주고받기**([17.3절](17-RenderTargets.ko.md)): 값은 CPU의 정점 값에서 만들고 읽음, 높이는 R과 G에 나눠 담는 것이 기본, 쓰는 길은 콘솔 명령 | 17.3절 | 확정(권장안, 개정 280) |
 | TND51–TND54 | **실행 중에 render target에 그리기**([17.9.2절](17-RenderTargets.ko.md)): 임시 atlas 없이 component마다 바로 그림, 겹치지 않아도 지우고 텍스처가 없으면 `NotReady`, 빈 범위는 정점 하나가 texel 하나가 되게 반 칸 넓힘, 형식의 규칙은 내보내기와 같음 |
+| TND55–TND58 | **패치의 render target 소스**([17.10.2절](17-RenderTargets.ko.md)): 텍스처 칸이 render target 에셋도 받음, 패치는 render target을 갖지 않고 저장은 Internal로, 내용이 바뀌면 스스로 읽어 다시 병합, 그린 적이 없으면 저장된 지형을 그대로 둠 | 17.10.2절 | 확정(권장안, 개정 285) |
 
 ### 11.2 UE와 다른 점
 

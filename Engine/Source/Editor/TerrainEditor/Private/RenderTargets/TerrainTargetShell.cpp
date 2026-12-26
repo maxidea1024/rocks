@@ -16,26 +16,30 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellFrameExtension.h>
 #include <EditorFramework/Shell/ShellTryoutState.h>
+#include <TerrainEditor/TerrainEditorWorldService.h>
 
 namespace rocks {
 
 TerrainTargetShell::TerrainTargetShell(TerrainEditorWorldService& service,
                                        editor::ShellExtensions& extensions) noexcept
     : extensions_(extensions), store_(extensions),
-      transfer_(service, store_, TerrainTargetLogOutput()) {
+      transfer_(service, store_, TerrainTargetLogOutput()), service_(service),
+      patchTargets_(store_) {
+    service_.PatchImages().SetTargets(&patchTargets_);
 }
 
 TerrainTargetShell::~TerrainTargetShell() {
     // 셸이 붙어 있으면 Detach를 부른다.
     token_.Reset();
+    service_.PatchImages().SetTargets(nullptr);
 }
 
 Result<void> TerrainTargetShell::Register(ModuleLease lease) noexcept {
     auto token = extensions_.RegisterFrameExtension(
         {.owner = "TerrainEditor",
          .update = Delegate<void()>::CreateLambda([this]() noexcept { Update(); }),
-         .needsFrames =
-             Delegate<bool()>::CreateLambda([this]() noexcept { return transfer_.IsBusy(); }),
+         .needsFrames = Delegate<bool()>::CreateLambda(
+             [this]() noexcept { return transfer_.IsBusy() || patchTargets_.IsBusy(); }),
          .detach = Delegate<void()>::CreateLambda([this]() noexcept { Detach(); }),
          .lease = Move(lease)});
     if (!token) {
@@ -53,6 +57,11 @@ void TerrainTargetShell::Update() noexcept {
     }
 
     Bind(services->settings);
+    if (patchTargets_.Update()) {
+        // 다음 Tick이 패치를 다시 견준다.
+        service_.PatchImages().TargetsChanged();
+    }
+
     transfer_.Update(
         {.levels = services->levels,
          .assets = services->assets,
@@ -66,6 +75,9 @@ void TerrainTargetShell::Detach() noexcept {
     }
 
     transfer_.Detach();
+    patchTargets_.Clear();
+    // 다시 붙으면 처음부터 묻게 한다.
+    service_.PatchImages().TargetsChanged();
 }
 
 void TerrainTargetShell::Bind(config::ConfigContext* settings) noexcept {

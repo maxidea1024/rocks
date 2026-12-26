@@ -52,6 +52,9 @@ struct RenderTargetWriteTarget {
     uint64 version = 0;
     // 이 GPU 텍스처에 쓴 적이 있다(FinishRenderTargetWrite). 거짓이면 내용은 clear 색이다.
     bool isWritten = false;
+    // 마지막으로 쓰기를 끝낸 때의 내용 번호다(TextureRenderInfo::contentRevision). 앞서 본 값과
+    // 다르면 그 뒤에 누가 썼다.
+    uint64 contentRevision = 0;
     // 쓴 뒤에 mip을 다시 만들어야 하는가다(에셋이 자동 생성을 켰고 mip이 둘 이상이다). 그래프로
     // 쓰는 쪽은 desc와 mipsFilter로 AddGenerateMipsPass를 넣는다.
     bool autoGenerateMips = false;

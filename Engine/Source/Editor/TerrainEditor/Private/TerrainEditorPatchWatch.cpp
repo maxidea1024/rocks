@@ -132,7 +132,10 @@ Result<void> TerrainEditorPatchWatch::NoteUnknown(const Guid& terrainGuid,
         const TerrainPatch& patch = patches.PatchAt(index);
         const ErrorCode failure =
             patch.heightFailure != ErrorCode::None ? patch.heightFailure : patch.weightFailure;
-        if (failure == ErrorCode::None || unknown.Contains(patch.component)) {
+        // 읽는 중인 render target은 오면 다시 견준다. 여기서 적으면 그린 적이 없다고 알릴 때를
+        // 놓친다.
+        if (failure == ErrorCode::None || failure == ErrorCode::NotReady ||
+            unknown.Contains(patch.component)) {
             continue;
         }
 
@@ -147,7 +150,8 @@ Result<void> TerrainEditorPatchWatch::NoteUnknown(const Guid& terrainGuid,
 
         Log::Warning(LogTerrainEditor,
                      "Terrain {Terrain} keeps the last result of terrain patch {Patch}: one of its "
-                     "textures or its internal data could not be opened: {Error}",
+                     "textures or its internal data could not be opened, or nothing has been drawn "
+                     "to its render target yet: {Error}",
                      terrainGuid, patch.key, ErrorCodeName(failure));
     }
 
@@ -299,6 +303,11 @@ bool TerrainEditorPatchWatch::Check(bool retryFailed) noexcept {
     hasChecked_ = Remember(*subsystem).IsOk();
     bool requested = false;
     Array<ObjectHandle> unknown(TerrainAllocator());
+    TerrainPatchImageSource* const images = subsystem->PatchImages();
+    if (images != nullptr) {
+        images->BeginReview();
+    }
+
     for (usize index = 0; index < subsystem->InfoCount(); ++index) {
         const TerrainInfo& info = subsystem->InfoAt(index);
         if (info.Owner().IsNull()) {
@@ -314,6 +323,10 @@ bool TerrainEditorPatchWatch::Check(bool retryFailed) noexcept {
                          "saved: {Error}",
                          info.TerrainGuid(), ErrorCodeName(checked.Error()));
         }
+    }
+
+    if (images != nullptr && !hasFailed_) {
+        images->EndReview();
     }
 
     // 다시 읽힌 텍스처가 또 없어지면 다시 알린다.

@@ -30,8 +30,10 @@ struct TerrainPatchAlphaSettings {
 
     ROCKS_PROPERTY(Edit, Category = "Texture Alpha Settings", DisplayName = "Alpha Texture",
                    ShowIf = "source == TerrainPatchAlphaSourceKind::TextureAsset",
-                   Help = "Alpha texture to use when the source mode is Texture Asset.")
-    SoftObjectRef<Texture2D> texture;
+                   AllowedTypes = "rocks::Texture2D,rocks::RenderTargetTexture2D",
+                   Help = "Alpha texture or render target to use when the source mode is Texture "
+                          "Asset.")
+    SoftObjectRef<Texture> texture;
 
     ROCKS_PROPERTY(Edit, Category = "Texture Alpha Settings", DisplayName = "Alpha Channel",
                    ShowIf = "source == TerrainPatchAlphaSourceKind::TextureAsset || "
