@@ -2,6 +2,7 @@
 
 #include <Core/Math/Rotator.h>
 #include <LevelMeshBatchingTestFixtures/DerivedMeshComponent.generated.h>
+#include <LevelMeshBatchingTestFixtures/LevelMeshBatchingTestFixtures.module.generated.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
