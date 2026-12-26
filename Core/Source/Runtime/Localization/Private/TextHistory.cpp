@@ -22,7 +22,10 @@ enum class TextHistoryTag : uint8 {
     UnsignedNumber = 7,
     RealNumber = 8,
     UtcTime = 9,
-    WallTime = 10
+    WallTime = 10,
+    Duration = 11,
+    CurrencyAmount = 12,
+    CurrencyUnits = 13
 };
 
 // 노드가 놓인 자리다(자리마다 올 수 있는 표지가 다르다).
@@ -46,6 +49,9 @@ bool TagFitsRole(TextHistoryTag tag, TextHistoryRole role) noexcept {
     case TextHistoryTag::RealNumber:
     case TextHistoryTag::UtcTime:
     case TextHistoryTag::WallTime:
+    case TextHistoryTag::Duration:
+    case TextHistoryTag::CurrencyAmount:
+    case TextHistoryTag::CurrencyUnits:
         return role == TextHistoryRole::Argument;
     }
 
@@ -98,6 +104,13 @@ public:
         case TextKind::DateTime:
             Tag(node.wallClock ? TextHistoryTag::WallTime : TextHistoryTag::UtcTime);
             writer_.WriteLittleEndian<int64>(node.signedValue);
+            return Status();
+        case TextKind::Duration:
+            Tag(TextHistoryTag::Duration);
+            writer_.WriteLittleEndian<int64>(node.signedValue);
+            return Status();
+        case TextKind::Currency:
+            Currency(node.currency);
             return Status();
         }
 
@@ -188,6 +201,17 @@ private:
             Tag(TextHistoryTag::RealNumber);
             writer_.WriteF64LE(node.realValue);
             break;
+        }
+    }
+
+    void Currency(const TextCurrency& amount) noexcept {
+        Tag(amount.IsMinorUnits() ? TextHistoryTag::CurrencyUnits : TextHistoryTag::CurrencyAmount);
+        writer_.WriteBytes(TextHistoryBytes(amount.Code()));
+        if (amount.IsMinorUnits()) {
+            writer_.WriteU8(amount.UnitDigits());
+            writer_.WriteLittleEndian<int64>(amount.MinorUnits());
+        } else {
+            writer_.WriteF64LE(amount.Amount());
         }
     }
 
@@ -346,9 +370,42 @@ private:
                        ? Adopt(NewDateTimeTextNode(ticks, tag == TextHistoryTag::WallTime), *out)
                        : Result<void>::Success();
         }
+        case TextHistoryTag::Duration: {
+            const int64 ticks = reader_.ReadLittleEndian<int64>();
+            if (reader_.Failed()) {
+                return Corrupt();
+            }
+
+            return out != nullptr ? Adopt(NewDurationTextNode(ticks), *out)
+                                  : Result<void>::Success();
+        }
+        case TextHistoryTag::CurrencyAmount:
+        case TextHistoryTag::CurrencyUnits:
+            return ReadCurrency(tag, out);
         }
 
         return Corrupt();
+    }
+
+    // 금액이다. 코드 꼴이나 단위 자릿수가 틀리면 손상된 byte다(TextCurrency가 거부한다).
+    Result<void> ReadCurrency(TextHistoryTag tag, Text* out) noexcept {
+        const StringView code = TextHistoryView(reader_.Take(TextCurrency::CodeBytes));
+        auto amount = Result<TextCurrency>::Failure(ErrorCode::CorruptData);
+        if (tag == TextHistoryTag::CurrencyUnits) {
+            const uint8 unitDigits = reader_.ReadU8();
+            const int64 units = reader_.ReadLittleEndian<int64>();
+            amount = TextCurrency::TryFromMinorUnits(units, unitDigits, code);
+        } else {
+            const double value = reader_.ReadF64LE();
+            amount = TextCurrency::TryFromAmount(value, code);
+        }
+
+        if (reader_.Failed() || !amount) {
+            return Corrupt();
+        }
+
+        return out != nullptr ? Adopt(NewCurrencyTextNode(amount.Value()), *out)
+                              : Result<void>::Success();
     }
 
     // 원문(길이 u32 + UTF-8)을 읽는다.

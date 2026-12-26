@@ -912,11 +912,21 @@ TEST(TextCatalog_RejectsSourceDeclarationConflicts) {
     StringBuilder<1024> entries(allocator);
     AppendAcceptedEntry(entries, "A.Conflict", "{Count}개", "{Count, plural, other {# files}}");
     AppendAcceptedEntry(entries, "A.When", "{When, date, long} 저장", "Saved {When, date}");
+    AppendAcceptedEntry(entries, "A.Took", "{Took, duration} 걸림", "Took {Took, duration}");
+    AppendAcceptedEntry(entries, "A.Price", "값 {Price, number, currency}",
+                        "Price {Price, number, currency}");
     REQUIRE(WritePair(folder, "Engine", "ko", "Check",
                       "    \"A.Conflict\": { source: \"{Count, plural, other {# files}}\", args: { "
                       "Count: \"text\" } },\n"
                       "    \"A.Dated\": { source: \"{When, date}\", args: { When: \"number\" } },\n"
                       "    \"A.Counted\": { source: \"{N, number}\", args: { N: \"date\" } },\n"
+                      "    \"A.Paid\": { source: \"{P, number, currency}\", args: { P: \"number\" "
+                      "} },\n"
+                      "    \"A.Spent\": { source: \"{T, duration}\", args: { T: \"date\" } },\n"
+                      "    \"A.Took\": { source: \"Took {Took, duration}\", args: { Took: "
+                      "\"duration\" } },\n"
+                      "    \"A.Price\": { source: \"Price {Price, number, currency}\", args: { "
+                      "Price: \"currency\" } },\n"
                       "    \"A.When\": { source: \"Saved {When, date}\", args: { When: \"date\" } "
                       "},\n",
                       entries.View()));
@@ -925,13 +935,17 @@ TEST(TextCatalog_RejectsSourceDeclarationConflicts) {
     const StringView roots[] = {engine.View()};
     auto read = ReadCatalog(Span<const StringView>(roots), "ko", TextCatalogReadMode::Accepted);
     REQUIRE(read);
-    CHECK(read.Value().catalog.EntryCount() == 1);
+    CHECK(read.Value().catalog.EntryCount() == 3);
     CHECK(CountDiagnostics(read.Value(), TextCatalogSeverity::Error,
                            "text 'A.Conflict' declares argument 'Count' as \"text\"") == 1);
     CHECK(CountDiagnostics(read.Value(), TextCatalogSeverity::Error,
                            "text 'A.Dated' declares argument 'When' as \"number\"") == 1);
     CHECK(CountDiagnostics(read.Value(), TextCatalogSeverity::Error,
                            "text 'A.Counted' declares argument 'N' as \"date\"") == 1);
+    CHECK(CountDiagnostics(read.Value(), TextCatalogSeverity::Error,
+                           "text 'A.Paid' declares argument 'P' as \"number\"") == 1);
+    CHECK(CountDiagnostics(read.Value(), TextCatalogSeverity::Error,
+                           "text 'A.Spent' declares argument 'T' as \"date\"") == 1);
     CHECK(CountDiagnostics(read.Value(), TextCatalogSeverity::Error,
                            "has no usable source entry") == 1);
 }
