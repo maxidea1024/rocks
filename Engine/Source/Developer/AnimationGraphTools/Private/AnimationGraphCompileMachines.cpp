@@ -220,7 +220,8 @@ Result<void> AnimationGraphCompilation::OpenTransition(Machine& machine, uint32 
     }
 
     // 끈 전이는 조건까지 없는 것으로 본다.
-    if (fields.Value().disabled) {
+    nodes_[index].disabled = fields.Value().disabled;
+    if (nodes_[index].disabled) {
         return Result<void>::Success();
     }
 
@@ -373,7 +374,11 @@ Result<void> AnimationGraphCompilation::ReadMachineEdge(Machine& machine,
                                                      kind == AnimationNodeKind::StateAlias);
     };
     if (isSkipped(from) || isSkipped(to)) {
-        MarkReportedEnd(machine, from, to);
+        // 끈 전이는 진단하지 않았다. 거기에만 이은 입구와 전이는 이어지지 않은 것으로 알린다.
+        if (!nodes_[from].disabled && !nodes_[to].disabled) {
+            MarkReportedEnd(machine, from, to);
+        }
+
         return Result<void>::Success();
     }
 

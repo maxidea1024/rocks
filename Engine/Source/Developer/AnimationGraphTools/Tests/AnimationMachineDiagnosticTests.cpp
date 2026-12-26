@@ -173,6 +173,30 @@ TEST(AnimationMachineDiagnostics_TransitionEnds) {
         CHECK(scene.FailsOnlyWith(Code::TransitionNotConnected, scene.go.node, graph));
     }
 
+    // 끈 전이에 이은 것은 이어지지 않은 것이다. 편집기는 막지만 고친 문서에는 있을 수 있다.
+    AnimationStateTransitionProperties off;
+    off.disabled = true;
+    {
+        TwoStateDocument scene(env);
+        const Guid graph = scene.machine.graph;
+        const auto skipped = scene.AddTransition(graph, off, TestCondition::None);
+        const auto half = scene.AddTransition(graph, properties, TestCondition::AlwaysFalse);
+        scene.ConnectIn(graph, scene.run.node, "Out", half.node, "From");
+        scene.ConnectIn(graph, half.node, "To", skipped.node, "From");
+        CHECK(scene.FailsOnlyWith(Code::TransitionNotConnected, half.node, graph));
+    }
+
+    {
+        MachineDocument scene(env);
+        const auto machine = scene.AddMachine("Main");
+        scene.Show(machine.node);
+        const auto idle = scene.AddState(machine.graph, "Idle");
+        const auto skipped = scene.AddTransition(machine.graph, off, TestCondition::None);
+        scene.ConnectIn(machine.graph, machine.result, "Out", skipped.node, "From");
+        scene.ConnectIn(machine.graph, skipped.node, "To", idle.node, "In");
+        CHECK(scene.FailsOnlyWith(Code::EntryNotConnected, machine.result, machine.graph));
+    }
+
     // 상태를 전이 없이 바로 이었다.
     TwoStateDocument scene(env);
     const Guid graph = scene.machine.graph;

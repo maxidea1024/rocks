@@ -170,6 +170,8 @@ private:
         // 상태 기계 노드면 machines_의 번호다. 상태, 분기점, 전이, 별칭이면 상태 기계 안에서 센
         // 번호다.
         uint32 machineItem = None;
+        // 끈 전이다. 진단하지 않고, 이어진 간선은 없는 것으로 본다.
+        bool disabled = false;
         // Open이 확인한 노드만 갖는다.
         const AnimationNodeType* type = nullptr;
         // incoming_의 범위다.
