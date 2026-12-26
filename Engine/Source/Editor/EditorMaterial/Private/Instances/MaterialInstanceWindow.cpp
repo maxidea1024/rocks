@@ -9,6 +9,7 @@
 #include "../Functions/MaterialFunctionInstanceStandIn.h"
 #include "../MaterialDependencies.h"
 #include "../MaterialEditorCommands.h"
+#include "../MaterialEditorIcons.h"
 #include "../Preview/MaterialEditorPreferences.h"
 #include "../Preview/MaterialFlatServices.h"
 #include "../Preview/MaterialPreview.h"
@@ -20,6 +21,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <Base/InitializerList.h>
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -54,6 +56,8 @@ constexpr float InstanceStatsShare = 0.3f;
 constexpr TextLiteral InstanceViewportText =
     Loc("MaterialEditor.Instance.Tab.Viewport", "Viewport");
 constexpr TextLiteral InstanceDetailsText = Loc("MaterialEditor.Instance.Tab.Details", "Details");
+constexpr TextLiteral InstanceLayersText =
+    Loc("MaterialEditor.Instance.Tab.LayerParameters", "Layer Parameters");
 constexpr TextLiteral InstanceEditRejectedText =
     Loc("MaterialEditor.Instance.EditRejected", "The material instance was not changed");
 constexpr TextLiteral FunctionInstanceEditRejectedText =
@@ -173,11 +177,44 @@ Result<void> MaterialInstanceWindow::BuildDetails(const MaterialInstanceWindowAr
     editing_->SetOnRejected(MaterialInstanceEditing::RejectedHandler::CreateLambda(
         [self](StringView title, ErrorCode error) noexcept { self->ShowRejected(title, error); }));
 
-    auto details = SharedPtr<MaterialInstanceDetails>::TryMake(allocator_, allocator_);
+    auto details = MakeDetails(args, MaterialInstanceDetailsView::Parameters);
     if (!details) {
         return Result<void>::Failure(details.Error());
     }
 
+    details_ = Move(details.Value());
+    if (!isFunction_) {
+        auto layers = MakeDetails(args, MaterialInstanceDetailsView::Layers);
+        if (!layers) {
+            return Result<void>::Failure(layers.Error());
+        }
+
+        layerDetails_ = Move(layers.Value());
+    }
+
+    editing_->SetOnRowsChanged(
+        MaterialInstanceEditing::ChangeHandler::CreateLambda([self]() noexcept {
+            for (const SharedPtr<MaterialInstanceDetails>& shown :
+                 {self->details_, self->layerDetails_}) {
+                if (shown) {
+                    shown->NoteRowsChanged();
+                }
+            }
+        }));
+    return Result<void>::Success();
+}
+
+Result<SharedPtr<MaterialInstanceDetails>>
+MaterialInstanceWindow::MakeDetails(const MaterialInstanceWindowArgs& args,
+                                    MaterialInstanceDetailsView view) noexcept {
+    using DetailsResult = Result<SharedPtr<MaterialInstanceDetails>>;
+    auto details = SharedPtr<MaterialInstanceDetails>::TryMake(allocator_, allocator_);
+    if (!details) {
+        return details;
+    }
+
+    MaterialInstanceWindow* self = this;
+    const AssetEditorArgs& editor = *args.editor;
     ShellExtensions* extensions = args.extensions;
     const MaterialEditorSettings& settings = preferences_->Values();
     MaterialInstanceDetailsArgs detailsArgs{
@@ -187,6 +224,7 @@ Result<void> MaterialInstanceWindow::BuildDetails(const MaterialInstanceWindowAr
                 return extensions->MakeAssetDetails(made);
             }),
         .editing = editing_.Get(),
+        .view = view,
         .packages = &assets_->Packages(),
         .catalog = &args.catalog->Catalog(),
         .filter = {.showInactive = settings.showInactiveParameters,
@@ -195,16 +233,21 @@ Result<void> MaterialInstanceWindow::BuildDetails(const MaterialInstanceWindowAr
             [self](AssetId asset, String& out) noexcept { return self->ReadPath(asset, out); }),
         .saveSibling = Delegate<void()>::CreateLambda([self]() noexcept { self->SaveSibling(); }),
         .saveChild = Delegate<void()>::CreateLambda([self]() noexcept { self->SaveChild(); }),
-        .onOnlyOverriddenChanged = Delegate<void(bool)>::CreateLambda([self](bool isOnly) noexcept {
-            // 저장하지 못한 까닭은 preferences가 남긴다. 이 창에는 이미 보인다.
-            (void)self->preferences_->SetShowOnlyOverriddenParameters(isOnly);
-        }),
+        .saveLayerChild = Delegate<void(Guid, MaterialLayerSlot)>::CreateLambda(
+            [self](Guid layerId, MaterialLayerSlot slot) noexcept {
+                self->SaveLayerChild(layerId, slot);
+            }),
+        .onOnlyOverriddenChanged = Delegate<void(bool)>::CreateLambda(
+            [self](bool isOnly) noexcept { self->SetShowsOnlyOverridden(isOnly); }),
         .platform = {.readClipboardText = &platform::ReadClipboardText,
                      .writeClipboardText = &platform::WriteClipboardText},
         .notify = Delegate<void(Text)>::CreateLambda(
             [self](Text text) noexcept { self->ShowPasteProblem(Move(text)); })};
-    details_ = Move(details.Value());
-    return details_->Start(Move(detailsArgs));
+    if (auto started = details.Value()->Start(Move(detailsArgs)); !started) {
+        return DetailsResult::Failure(started.Error());
+    }
+
+    return details;
 }
 
 Result<void> MaterialInstanceWindow::BuildPreview(const MaterialInstanceWindowArgs& args) noexcept {
@@ -265,6 +308,18 @@ Result<void> MaterialInstanceWindow::BuildDocks(const MaterialInstanceWindowArgs
                                      {}, ui::DockRole::Panel, true, true, Move(details.Value()));
     }
 
+    if (ready && layerDetails_) {
+        auto layers = ui::MakeDockTabSpawner(allocator_, shaper, InstanceLayersText,
+                                             layerDetails_->Element(), layerDetails_->Lease());
+        ready =
+            layers ? area.RegisterSpawner(MaterialInstanceEditorLayersTab, Text(InstanceLayersText),
+                                          {}, ui::DockRole::Panel, true, true, Move(layers.Value()))
+                   : Result<void>::Failure(layers.Error());
+        if (ready) {
+            ready = area.SetTabIcon(MaterialInstanceEditorLayersTab, MaterialLayersIcon);
+        }
+    }
+
     if (ready) {
         ready = area.SetTabIcon(MaterialInstanceEditorViewportTab, panel_icons::Viewport);
     }
@@ -288,6 +343,15 @@ Result<void> MaterialInstanceWindow::BuildDocks(const MaterialInstanceWindowArgs
     if (ready) {
         ready = area.DockAtEdge(MaterialInstanceEditorDetailsTab, ui::DockSide::Right,
                                 InstanceDetailsShare);
+    }
+
+    // 세부와 한 묶음이고 세부가 앞이다(UE).
+    if (ready && layerDetails_) {
+        ready = area.Dock(MaterialInstanceEditorLayersTab, MaterialInstanceEditorDetailsTab,
+                          ui::DockSide::Center);
+        if (ready) {
+            ready = area.ActivateTab(MaterialInstanceEditorDetailsTab);
+        }
     }
 
     if (ready) {
@@ -405,9 +469,11 @@ void MaterialInstanceWindow::Release() noexcept {
     errors_.Reset();
     openAsset_ = {};
     // 적던 값을 놓으며 쓸 수 있어 편집보다 세부를 먼저 놓는다.
-    if (details_) {
-        details_->Stop();
-        details_.Reset();
+    for (SharedPtr<MaterialInstanceDetails>* shown : {&layerDetails_, &details_}) {
+        if (*shown) {
+            (*shown)->Stop();
+            shown->Reset();
+        }
     }
 
     editing_.Reset();
@@ -434,6 +500,10 @@ void MaterialInstanceWindow::Update() noexcept {
 
     editing_->Flush();
     details_->Update();
+    if (layerDetails_) {
+        layerDetails_->Update();
+    }
+
     UpdateApply();
     preview_->SetValues(ReadPreviewValues());
     preview_->Update();
@@ -458,8 +528,24 @@ void MaterialInstanceWindow::SetShowsInactive(bool isShown) noexcept {
     MaterialInstanceFilter filter = details_->Filter();
     filter.showInactive = isShown;
     details_->SetFilter(filter);
+    if (layerDetails_) {
+        layerDetails_->SetFilter(filter);
+    }
+
     // 저장하지 못한 까닭은 preferences가 남긴다. 이 창에는 이미 보인다.
     (void)preferences_->SetShowInactiveParameters(isShown);
+}
+
+void MaterialInstanceWindow::SetShowsOnlyOverridden(bool isOnly) noexcept {
+    MaterialInstanceFilter filter = details_->Filter();
+    filter.onlyOverridden = isOnly;
+    details_->SetFilter(filter);
+    if (layerDetails_) {
+        layerDetails_->SetFilter(filter);
+    }
+
+    // 저장하지 못한 까닭은 preferences가 남긴다. 이 창에는 이미 보인다.
+    (void)preferences_->SetShowOnlyOverriddenParameters(isOnly);
 }
 
 void MaterialInstanceWindow::ShowRejected(StringView title, ErrorCode error) noexcept {

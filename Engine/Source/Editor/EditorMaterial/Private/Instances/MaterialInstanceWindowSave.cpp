@@ -6,6 +6,7 @@
 
 #include "../EditorMaterialLog.h"
 #include "../Functions/MaterialFunctionInstanceSettings.h"
+#include "../Layers/MaterialLayerChildValues.h"
 #include "MaterialInstanceCreation.h"
 #include "MaterialInstanceDetails.h"
 #include "MaterialInstanceEditing.h"
@@ -39,6 +40,8 @@ constexpr TextLiteral InstanceSaveFailedText =
     Loc("MaterialEditor.Instance.SaveFailed", "The material instance was not saved");
 constexpr TextLiteral FunctionInstanceSaveFailedText = Loc(
     "MaterialEditor.FunctionInstance.SaveFailed", "The material function instance was not saved");
+// undo 이름이다. 자리의 함수를 바꾸는 다른 편집과 같다.
+constexpr StringView PlaceLayerChildTitle = "Set Layer or Blend Asset";
 constexpr TextLiteral InstancePathTakenText =
     Loc("MaterialEditor.Instance.PathTaken", "An asset already exists at {Path}.");
 constexpr TextLiteral InstanceSavedText = Loc("MaterialEditor.Instance.Saved", "Saved {Name}");
@@ -83,22 +86,29 @@ Result<void> MaterialInstanceWindow::AskPath(SaveKind kind) noexcept {
         }
     }
 
+    return AskPathFrom(
+        base, PathChosen::CreateLambda([weak = WeakFromThis(), kind](StringView path) noexcept {
+            if (const SharedPtr<MaterialInstanceWindow> window = weak.Lock()) {
+                window->SaveTo(kind, path);
+            }
+        }));
+}
+
+Result<void> MaterialInstanceWindow::AskPathFrom(AssetId base, PathChosen&& onChosen) noexcept {
+    if (released_ || browsing_ == nullptr || browsing_->IsPathDialogOpen()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
     String folder(allocator_);
     String name(allocator_);
     Result<void> asked = SuggestMaterialInstancePath(*assets_, base, folder, name);
     if (asked) {
-        const WeakPtr<MaterialInstanceWindow> weak = WeakFromThis();
-        asked = browsing_->OpenPathDialog(
-            *docks_,
-            {.title = Text(InstanceSaveTitleText),
-             .mode = PathPickerMode::AssetName,
-             .defaultFolder = folder.View(),
-             .defaultName = name.View()},
-            PathDialogCallback::CreateLambda([weak, kind](StringView path) noexcept {
-                if (const SharedPtr<MaterialInstanceWindow> window = weak.Lock()) {
-                    window->SaveTo(kind, path);
-                }
-            }));
+        asked = browsing_->OpenPathDialog(*docks_,
+                                          {.title = Text(InstanceSaveTitleText),
+                                           .mode = PathPickerMode::AssetName,
+                                           .defaultFolder = folder.View(),
+                                           .defaultName = name.View()},
+                                          Move(onChosen));
     }
 
     if (!asked) {
@@ -118,22 +128,24 @@ Text MaterialInstanceWindow::SaveFailedText() const noexcept {
 }
 
 void MaterialInstanceWindow::SaveTo(SaveKind kind, StringView path) noexcept {
-    if (released_) {
-        return;
+    if (!released_) {
+        ShowSaved(kind == SaveKind::Sibling ? SaveSiblingTo(path) : SaveChildTo(path), path,
+                  SaveFailedText());
     }
+}
 
-    const Result<AssetId> made =
-        kind == SaveKind::Sibling ? SaveSiblingTo(path) : SaveChildTo(path);
+void MaterialInstanceWindow::ShowSaved(const Result<AssetId>& made, StringView path,
+                                       const Text& failed) noexcept {
     if (made) {
         NotifySaved(made.Value());
         return;
     }
 
     if (window_ != nullptr) {
-        window_->ShowError(SaveFailedText(), made.Error() == ErrorCode::AlreadyExists
-                                                 ? Text::Format(Text(InstancePathTakenText),
-                                                                {{"Path", Text::FromValue(path)}})
-                                                 : Text::FromValue(ErrorCodeName(made.Error())));
+        window_->ShowError(failed, made.Error() == ErrorCode::AlreadyExists
+                                       ? Text::Format(Text(InstancePathTakenText),
+                                                      {{"Path", Text::FromValue(path)}})
+                                       : Text::FromValue(ErrorCodeName(made.Error())));
     }
 }
 
@@ -176,6 +188,77 @@ Result<AssetId> MaterialInstanceWindow::SaveChildTo(StringView path) noexcept {
     }
 
     return made;
+}
+
+void MaterialInstanceWindow::SaveLayerChild(Guid layerId, MaterialLayerSlot slot) noexcept {
+    if (released_) {
+        return;
+    }
+
+    const MaterialLayerStackView& stack = editing_->Layers().own;
+    const AssetId function{MaterialLayerFunctionAt(stack, FindMaterialLayer(stack, layerId), slot)};
+    if (function.IsNull()) {
+        return;
+    }
+
+    (void)AskPathFrom(function, PathChosen::CreateLambda([weak = WeakFromThis(), layerId,
+                                                          slot](StringView path) noexcept {
+                          const SharedPtr<MaterialInstanceWindow> window = weak.Lock();
+                          if (window && !window->released_) {
+                              window->ShowSaved(window->SaveLayerChildTo(path, layerId, slot), path,
+                                                Text(FunctionInstanceSaveFailedText));
+                          }
+                      }));
+}
+
+Result<AssetId> MaterialInstanceWindow::SaveLayerChildTo(StringView path, Guid layerId,
+                                                         MaterialLayerSlot slot) noexcept {
+    using SaveResult = Result<AssetId>;
+    if (released_) {
+        return SaveResult::Failure(ErrorCode::NotReady);
+    }
+
+    // 묻는 사이 고친 것까지 담는다.
+    editing_->Flush();
+    const MaterialLayerStackView& stack = editing_->Layers().own;
+    const AssetId function{MaterialLayerFunctionAt(stack, FindMaterialLayer(stack, layerId), slot)};
+    if (function.IsNull()) {
+        return SaveResult::Failure(ErrorCode::NotFound);
+    }
+
+    const MaterialLayerScope scope{slot == MaterialLayerSlot::Layer
+                                       ? material::ParameterScopeKind::Layer
+                                       : material::ParameterScopeKind::LayerBlend,
+                                   layerId};
+    Array<MaterialParameterAssignment> values(allocator_);
+    if (auto read = CollectMaterialLayerChildValues(editing_->Rows(), scope, values); !read) {
+        return SaveResult::Failure(read.Error());
+    }
+
+    AssetOperationReport report(allocator_);
+    const Result<void> checked = CheckInstancePath(*assets_, path, report);
+    SaveResult made =
+        checked
+            ? CreateMaterialInstance(
+                  *assets_, {.path = path, .parent = function, .parameters = values.View()}, report)
+            : SaveResult::Failure(checked.Error());
+    if (!made) {
+        Log::Error(LogEditorMaterial,
+                   "The function instance '{Path}' could not be created ({Error}, {Diagnostic})",
+                   path, ErrorCodeName(made.Error()), AssetDiagnosticName(report.diagnostic.code));
+        return made;
+    }
+
+    // 자리의 override는 함수가 바뀌면서 지워진다.
+    using Change = Delegate<Result<bool>(MaterialLayerStackView&)>;
+    const Guid child = made.Value().value;
+    const auto placed = editing_->EditLayers(
+        PlaceLayerChildTitle,
+        Change::CreateLambda([layerId, slot, child](MaterialLayerStackView& at) noexcept {
+            return Result<bool>::Success(
+                SetMaterialLayerFunction(at, FindMaterialLayer(at, layerId), slot, child));
+        }));
+    return placed ? Move(made) : SaveResult::Failure(placed.Error());
 }
 
 void MaterialInstanceWindow::NotifySaved(AssetId asset) noexcept {

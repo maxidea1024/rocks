@@ -61,6 +61,8 @@ inline constexpr VectorImageKey Plus = VectorImageKey::FromPath("Common/Plus");
 inline constexpr VectorImageKey PlusCircle = VectorImageKey::FromPath("Common/PlusCircle");
 // 거르기 깔때기다(UE "Icons.Filter" — Output Log·Content Browser Filters 단추, 37.3절).
 inline constexpr VectorImageKey Filter = VectorImageKey::FromPath("Common/Filter");
+// 끌어 옮기는 손잡이다(점 여섯 — Docs/Design/MaterialEditor 15.8절).
+inline constexpr VectorImageKey DragHandle = VectorImageKey::FromPath("Common/DragHandle");
 inline constexpr VectorImageKey Delete = VectorImageKey::FromPath("Common/Delete");
 inline constexpr VectorImageKey Recent = VectorImageKey::FromPath("Common/Recent");
 // 잠금·풀림 아이콘이다(UE "Icons.Lock"·"Icons.Unlock" — 변환 입력 배율 잠금, 34.3절).

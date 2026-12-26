@@ -1,5 +1,6 @@
 #include "../../../Developer/ToolElements/Tests/ToolElementsTestShaper.h"
 #include "MaterialInstanceAssetBench.h"
+#include "MaterialLayerNodeFixture.h"
 
 #include <Base/Compiler.h>
 
@@ -11,6 +12,7 @@
 #include "../Private/Instances/MaterialInstanceEditing.h"
 #include "../Private/Instances/MaterialInstanceErrors.h"
 #include "../Private/Instances/MaterialInstanceWindow.h"
+#include "../Private/Layers/MaterialLayerEdits.h"
 #include "../Private/MaterialEditorCreate.h"
 #include "../Private/Preview/MaterialEditorPreferences.h"
 #include "../Private/Preview/MaterialPreview.h"
@@ -54,6 +56,7 @@ using editor::EditCommands;
 using editor::EditDocuments;
 using editor::MaterialInstanceWindow;
 using editor::MaterialInstanceWindowArgs;
+using editor::MaterialLayerSlot;
 
 namespace {
 
@@ -232,6 +235,7 @@ TEST(MaterialInstanceWindow_BuildsAndReleases) {
     const ui::DockManager& docks = *bench.window->Docks();
     CHECK(docks.IsOpen(editor::MaterialInstanceEditorViewportTab));
     CHECK(docks.IsOpen(editor::MaterialInstanceEditorDetailsTab));
+    CHECK(docks.IsOpen(editor::MaterialInstanceEditorLayersTab));
     // 조명을 저장할 모듈이 없으면 그 탭도 없다.
     CHECK(!docks.IsOpen(editor::MaterialInstanceEditorPreviewSceneTab));
     CHECK(bench.window->Editing()->ListError() == ErrorCode::None);
@@ -240,11 +244,12 @@ TEST(MaterialInstanceWindow_BuildsAndReleases) {
 
     bench.window->Release();
     CHECK(bench.window->IsReleased() && bench.window->Editing() == nullptr &&
-          bench.window->Details() == nullptr);
-    CHECK(bench.releases == 1 && !bench.window->NeedsFrames());
+          bench.window->Details() == nullptr && bench.window->LayerDetails() == nullptr);
+    // 세부와 레이어 탭이 하나씩이다.
+    CHECK(bench.releases == 2 && !bench.window->NeedsFrames());
     bench.window->Release();
     bench.window->Update();
-    CHECK(bench.releases == 1);
+    CHECK(bench.releases == 2);
 }
 
 // 부모가 없어도 창은 열린다. 부모는 창에서 고친다.
@@ -421,6 +426,60 @@ TEST(MaterialInstanceWindow_SavesSiblingAndChild) {
     bench.window->Release();
     CHECK(bench.window->SaveSiblingTo("/Game/Rocks/MI_Late").Error() == ErrorCode::NotReady);
     CHECK(bench.window->SaveChildTo("/Game/Rocks/MI_Late").Error() == ErrorCode::NotReady);
+}
+
+// 레이어의 Save Child는 그 자리 함수의 인스턴스를 만들어 자리에 넣는다. undo는 자리만 되돌린다.
+TEST(MaterialInstanceWindow_SavesALayerChild) {
+    WindowBench bench;
+    REQUIRE(bench.ok && bench.FillRock(false));
+    InstanceAssetBench& assets = bench.assets;
+    constexpr StringView ChildPath = "/Game/Rocks/ML_Moss_Inst";
+    constexpr Guid MossLayerId{0x4d4b, 1};
+    const AssetId moss = assets.MakeAsset<MaterialFunction>("/Game/Rocks/ML_Moss");
+    REQUIRE(assets.With<MaterialFunction>(moss, [&](MaterialFunction& value) noexcept {
+        value.usage = material::MaterialFunctionUsage::Layer;
+        return editor::FillNewMaterialFunctionGraph(bench.catalog, value.usage, value.graph,
+                                                    value.layout)
+            .IsOk();
+    }));
+    const material_layer_test::NodeLayer layers[] = {
+        {editor::MaterialBackgroundLayerId, "Background", moss, {}},
+        {MossLayerId, "Moss", moss, {}}};
+    REQUIRE(material_layer_test::AddLayerNode(assets.env, assets.Packages(),
+                                              assets.Open(assets.rock), layers));
+    REQUIRE(assets.Packages().MarkDirty(assets.rock) && bench.Open(bench.instance));
+    editor::MaterialInstanceEditing& editing = *bench.window->Editing();
+    REQUIRE(editing.Layers().own.layers.Size() == 2);
+
+    // 빈 자리와 없는 레이어다.
+    CHECK(
+        bench.window->SaveLayerChildTo(ChildPath, MossLayerId, MaterialLayerSlot::Blend).Error() ==
+        ErrorCode::NotFound);
+    CHECK(bench.window->SaveLayerChildTo(ChildPath, Guid{1, 1}, MaterialLayerSlot::Layer).Error() ==
+          ErrorCode::NotFound);
+    CHECK(bench.window->SaveLayerChildTo(RockPath, MossLayerId, MaterialLayerSlot::Layer).Error() ==
+          ErrorCode::AlreadyExists);
+
+    const Result<AssetId> child =
+        bench.window->SaveLayerChildTo(ChildPath, MossLayerId, MaterialLayerSlot::Layer);
+    REQUIRE(child);
+    CHECK(assets.HasType(ChildPath, ObjectTypeIdOf<MaterialFunctionInstance>()));
+    CHECK(assets.FunctionParentOf(child.Value()) == moss);
+    CHECK(editing.Layers().own.layers[1].value.layer == child.Value().value);
+    CHECK(editing.Layers().own.layers[0].value.layer == moss.value);
+    CHECK(editing.Document().History().UndoCount() == 1);
+    editor::CommandHeader header;
+    header.requestId = 1;
+    header.document = editing.Document().Id();
+    header.expectedRevision = editor::AnyRevision;
+    REQUIRE(bench.commands.Undo(header).IsSuccess());
+    editing.Flush();
+    CHECK(editing.Layers().own.layers[1].value.layer == moss.value);
+
+    bench.window->Release();
+    CHECK(
+        bench.window->SaveLayerChildTo(ChildPath, MossLayerId, MaterialLayerSlot::Layer).Error() ==
+        ErrorCode::NotReady);
 }
 
 } // namespace material_instance_window_tests_file

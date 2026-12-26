@@ -610,14 +610,21 @@ StringView MaterialInstanceRowField(const MaterialInstanceRow& row) noexcept {
     return {};
 }
 
+Result<ObjectHandle> OpenMaterialParameterAsset(EditorPackageSet& packages,
+                                                MaterialParameterType type,
+                                                const MaterialParameterValue& value) noexcept {
+    const bool isObject = type == MaterialParameterType::Texture ||
+                          type == MaterialParameterType::SparseVolumeTexture;
+    return isObject ? OpenMaterialAsset(packages, AssetId{value.asset})
+                    : Result<ObjectHandle>::Success(ObjectHandle{});
+}
+
 Result<ObjectHandle> OpenMaterialInstanceRowAsset(EditorPackageSet& packages,
                                                   const MaterialInstanceRow& row,
                                                   const MaterialInstanceRowValue& value) noexcept {
-    const bool isObject = row.kind == MaterialInstanceRowKind::Parameter &&
-                          (row.parameter.type == MaterialParameterType::Texture ||
-                           row.parameter.type == MaterialParameterType::SparseVolumeTexture);
-    return value.isOverridden && isObject ? OpenMaterialAsset(packages, AssetId{value.value.asset})
-                                          : Result<ObjectHandle>::Success(ObjectHandle{});
+    return row.kind == MaterialInstanceRowKind::Parameter && value.isOverridden
+               ? OpenMaterialParameterAsset(packages, row.parameter.type, value.value)
+               : Result<ObjectHandle>::Success(ObjectHandle{});
 }
 
 Result<bool> WriteMaterialInstanceRow(EditorPackageSet& packages, ObjectHandle instance,

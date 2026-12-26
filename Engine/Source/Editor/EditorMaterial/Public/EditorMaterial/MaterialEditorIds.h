@@ -150,6 +150,9 @@ inline constexpr StringView MaterialEditorHideUnrelatedSection = "OptionsSection
 inline constexpr StringView MaterialInstanceEditorName = "MaterialInstanceEditor";
 inline constexpr StringView MaterialInstanceEditorViewportTab = "MaterialInstanceEditor.Viewport";
 inline constexpr StringView MaterialInstanceEditorDetailsTab = "MaterialInstanceEditor.Details";
+// 레이어와 그 안의 파라미터다(머티리얼 인스턴스만 — 함수 인스턴스에는 레이어가 없다).
+inline constexpr StringView MaterialInstanceEditorLayersTab =
+    "MaterialInstanceEditor.LayerParameters";
 inline constexpr StringView MaterialInstanceEditorPreviewSceneTab =
     "MaterialInstanceEditor.PreviewScene";
 inline constexpr StringView MaterialInstanceEditorPlatformStatsTab =

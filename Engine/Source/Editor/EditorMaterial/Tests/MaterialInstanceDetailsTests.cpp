@@ -1,23 +1,15 @@
-#include "../../GraphView/Tests/GraphViewTestShaper.h"
-#include "../Private/Instances/MaterialInstanceDetails.h"
 #include "../Private/Instances/MaterialInstanceGroups.h"
 #include "../Private/Instances/MaterialInstanceRowLabel.h"
-#include "../Private/MaterialMaskCell.h"
-#include "../Private/MaterialReferenceCell.h"
 #include "MaterialFunctionInstanceTestBench.h"
+#include "MaterialInstanceDetailsTestPanel.h"
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
-#include <Inspector/InspectorValueEditors.h>
-#include <Inspector/InspectorView.h>
 #include <Localization/TextContext.h>
 #include <MaterialSchema/Nodes/Parameters/ParameterChannelNames.generated.h>
 #include <MaterialSchema/Nodes/Parameters/ParameterChannelNames.h>
 #include <ToolElements/Controls/ActionButton.h>
-#include <ToolElements/PropertyGrid/PropertyGrid.h>
-#include <ToolElements/PropertyGrid/PropertyGridCustomFilter.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
-#include <ToolElements/PropertyGrid/PropertyGridSource.h>
 #include <UiFramework/Controls/CheckBox.h>
 
 // 인스턴스 창의 세부 패널 시험이다(Docs/Design/MaterialEditor 15.5절): 묶음 안 묶음, 이름이 겹치는
@@ -28,14 +20,12 @@ namespace material_instance_test {
 
 namespace {
 
-using editor::MaterialInstanceDetails;
 using editor::MaterialInstanceGroup;
 using editor::MaterialInstanceRowLabel;
 
 constexpr Guid TintParameter{0x4d49, 7};
 constexpr Guid RangeParameter{0x4d49, 8};
 constexpr Guid MaskParameter{0x4d49, 9};
-constexpr StringView BasePath = "/Game/Instances/M_Base";
 constexpr StringView ParameterRoot = "Parameter Groups";
 constexpr StringView ScalarGroup = "Scalar Parameter Values";
 constexpr StringView SaveRow = "Save Instances";
@@ -52,179 +42,6 @@ bool AddRow(Array<MaterialInstanceRow>& rows, StringView name, StringView group,
     }
 
     return ok && rows.TryPushBack(Move(row));
-}
-
-// 시험의 clipboard다.
-String& DetailsClipboard() noexcept {
-    static SystemAllocator allocator;
-    static String text(allocator);
-    return text;
-}
-
-// 세부 패널과 그 Inspector 보기다. 소멸: 패널(보기를 놓는다) → 값 칸 등록부.
-struct DetailsPanel {
-    explicit DetailsPanel(MaterialInstanceBench& bench) noexcept
-        : allocator(bench.env.allocator), editors(allocator) {
-        auto made = SharedPtr<MaterialInstanceDetails>::TryMake(allocator, allocator);
-        auto text = SharedPtr<editor::test::GraphViewTestShaper>::TryMake(allocator, allocator);
-        if (!made || !text || !editor::RegisterDefaultValueEditors(editors) ||
-            !editor::RegisterMaterialReferenceCell(editors) ||
-            !editor::RegisterMaterialMaskCell(editors)) {
-            return;
-        }
-
-        shaper = text.Value();
-        details = Move(made.Value());
-        editor::MaterialInstanceDetailsArgs args;
-        args.details.allocator = &allocator;
-        args.details.shaper = shaper;
-        args.makeDetails = editor::AssetDetailsFactory::CreateRaw(this, &DetailsPanel::MakeContent);
-        args.editing = bench.instances.Get();
-        args.packages = bench.set.Get();
-        args.catalog = &bench.catalog.Catalog();
-        args.readPath = Delegate<Result<void>(AssetId, String&)>::CreateLambda(
-            [](AssetId, String& out) noexcept { return out.TryAssign(BasePath); });
-        args.saveSibling = Delegate<void()>::CreateLambda([this]() noexcept { ++siblings; });
-        args.saveChild = Delegate<void()>::CreateLambda([this]() noexcept { ++children; });
-        args.onOnlyOverriddenChanged = Delegate<void(bool)>::CreateLambda(
-            [this](bool isOnly) noexcept { savedOnlyOverridden = isOnly; });
-        args.platform = {
-            .readClipboardText =
-                [](String& out) noexcept { return out.TryAssign(DetailsClipboard().View()); },
-            .writeClipboardText =
-                [](StringView text) noexcept { return DetailsClipboard().TryAssign(text); }};
-        args.notify = Delegate<void(Text)>::CreateLambda([this](Text) noexcept { ++problems; });
-        ready = details->Start(Move(args)).IsOk() && view;
-    }
-
-    ~DetailsPanel() {
-        if (details) {
-            details->Stop();
-        }
-    }
-
-    Result<editor::AssetDetailsContent> MakeContent(const editor::AssetDetailsArgs& args) noexcept {
-        using ContentResult = Result<editor::AssetDetailsContent>;
-        auto made = SharedPtr<editor::InspectorView>::TryMake(allocator, allocator, args.shaper,
-                                                              ui::Platform{});
-        if (!made) {
-            return ContentResult::Failure(made.Error());
-        }
-
-        if (auto started = made.Value()->Initialize({.editors = &editors,
-                                                     .instanceLayouts = args.instanceLayouts,
-                                                     .emptyText = args.emptyText,
-                                                     .customFilter = args.customFilter});
-            !started) {
-            return ContentResult::Failure(started.Error());
-        }
-
-        view = made.Value();
-        filter = args.customFilter;
-        editor::AssetDetailsContent content;
-        content.element = SharedPtr<ui::Element>(view);
-        content.release = Delegate<void()>::CreateLambda([this]() noexcept {
-            view->ForgetDocument();
-            view.Reset();
-        });
-        content.retarget = Delegate<Result<void>(const editor::AssetDetailsTargets&)>::CreateLambda(
-            [this](const editor::AssetDetailsTargets& targets) noexcept {
-                return view->SetTargets({.document = targets.document,
-                                         .commands = targets.commands,
-                                         .objects = targets.objects,
-                                         .defaults = targets.defaults});
-            });
-        return ContentResult::Success(Move(content));
-    }
-
-    ui::PropertyGridSource& Source() noexcept {
-        return view->Grid()->Source();
-    }
-
-    static bool Shows(const ui::PropertyGridText& name, StringView expected) noexcept {
-        auto shown = ResolveText(name.text, TextContextSnapshot::Source());
-        return shown && shown.Value().value.View() == expected;
-    }
-
-    uint32 CountOf(uint64 parent) noexcept {
-        return parent == 0 ? Source().RootCount() : Source().ChildCount(parent);
-    }
-
-    uint64 KeyAt(uint64 parent, uint32 index) noexcept {
-        return parent == 0 ? Source().RootKey(index) : Source().ChildKey(parent, index);
-    }
-
-    // 이름을 바깥부터 따라간 줄이다. 없으면 0이다.
-    uint64 Find(std::initializer_list<StringView> path) noexcept {
-        uint64 key = 0;
-        for (const StringView name : path) {
-            uint64 found = 0;
-            for (uint32 index = 0; found == 0 && index < CountOf(key); ++index) {
-                const uint64 child = KeyAt(key, index);
-                ui::PropertyGridItem item;
-                if (Source().Describe(child, item) && Shows(item.displayName, name)) {
-                    found = child;
-                }
-            }
-
-            if (found == 0) {
-                return 0;
-            }
-
-            key = found;
-        }
-
-        return key;
-    }
-
-    // parent 바로 아래의 이름이 차례로 names인가다.
-    bool Lists(uint64 parent, std::initializer_list<StringView> names) noexcept {
-        if (CountOf(parent) != names.size()) {
-            return false;
-        }
-
-        uint32 index = 0;
-        for (const StringView name : names) {
-            ui::PropertyGridItem item;
-            if (!Source().Describe(KeyAt(parent, index++), item) ||
-                !Shows(item.displayName, name)) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    Allocator& allocator;
-    editor::InspectorValueEditors editors;
-    SharedPtr<ui::TextShaper> shaper;
-    SharedPtr<editor::InspectorView> view;
-    SharedPtr<MaterialInstanceDetails> details;
-    uint32 siblings = 0;
-    uint32 children = 0;
-    uint32 problems = 0;
-    SharedPtr<ui::PropertyGridCustomFilter> filter;
-    Optional<bool> savedOnlyOverridden;
-    bool ready = false;
-};
-
-template <class T>
-T* FindElement(ui::Element* root, usize& skip) noexcept {
-    if (root == nullptr) {
-        return nullptr;
-    }
-
-    if (T* self = ui::ElementCast<T>(root); self != nullptr && skip-- == 0) {
-        return self;
-    }
-
-    for (usize index = 0; index < root->ChildCount(); ++index) {
-        if (T* found = FindElement<T>(root->ChildAt(index), skip)) {
-            return found;
-        }
-    }
-
-    return nullptr;
 }
 
 } // namespace

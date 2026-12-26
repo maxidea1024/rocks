@@ -13,6 +13,7 @@
 namespace rocks {
 
 class AssetIndex;
+struct AssetIndexEntry;
 class EditorPackageSet;
 
 } // namespace rocks
@@ -41,6 +42,12 @@ struct MaterialHierarchy {
     // 부모가 이 에셋인 인스턴스다(이름 순). 손자는 들지 않는다.
     Array<MaterialHierarchyItem> instances;
 };
+
+// entry(머티리얼이나 함수의 인스턴스)의 지금 부모다. 닫힌 파일은 태그에서, 열려 있거나 태그가 없는
+// 파일은 객체에서 읽는다. 부모가 없으면 null이다. 태그가 없으면 에셋을 연다. 오류: 에셋을 열지
+// 못함.
+Result<AssetId> ReadMaterialParentOf(EditorPackageSet& packages,
+                                     const AssetIndexEntry& entry) noexcept;
 
 // asset의 위와 아래를 out에 담는다(먼저 비운다). 열린 패키지는 저장하지 않은 부모를 본다. 색인에
 // 없는 부모에서 사슬이 끝난다. 읽지 못한 인스턴스는 Warning을 남기고 뺀다. 오류: 할당 실패.

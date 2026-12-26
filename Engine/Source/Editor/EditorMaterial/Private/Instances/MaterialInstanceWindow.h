@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Layers/MaterialLayerEdits.h"
 #include "../PlatformStats/MaterialPlatformStatsPanel.h"
 #include "../Preview/MaterialSettingsOpener.h"
 
@@ -42,6 +43,8 @@ class EditorAssetSession;
 class EditorViewportModuleApi;
 class MaterialEditorPreferences;
 class MaterialInstanceDetails;
+struct MaterialInstanceDetailsArgs;
+enum class MaterialInstanceDetailsView : uint8;
 class MaterialInstanceEditing;
 class MaterialInstanceErrors;
 class MaterialApplyFlow;
@@ -147,6 +150,11 @@ public:
         return details_.Get();
     }
 
+    // 레이어 탭이다(함수 인스턴스거나 Release 뒤면 null — 시험).
+    MaterialInstanceDetails* LayerDetails() const noexcept {
+        return layerDetails_.Get();
+    }
+
     bool IsReleased() const noexcept {
         return released_;
     }
@@ -177,6 +185,14 @@ public:
     Result<AssetId> SaveSiblingTo(StringView path) noexcept;
     Result<AssetId> SaveChildTo(StringView path) noexcept;
 
+    // 경로를 묻고, 레이어의 한 자리에서 덮은 값을 담은 함수 인스턴스를 만들어 그 자리에
+    // 넣는다(15.8절 7). 그 자리의 override는 지운다. 만들기는 되돌릴 수 없고 넣기는 되돌릴 수 있다.
+    void SaveLayerChild(Guid layerId, MaterialLayerSlot slot) noexcept;
+    // 물은 다음의 만들기다. 오류: 위와 같고, 자리가 비었거나 없으면 NotFound. 자리에 넣지 못하면 그
+    // 오류이고 만든 에셋은 남는다.
+    Result<AssetId> SaveLayerChildTo(StringView path, Guid layerId,
+                                     MaterialLayerSlot slot) noexcept;
+
     // self-test 검사다: 파라미터가 있는 부모(머티리얼이나 함수)를 만들어 이 인스턴스에 두고, 세부와
     // 거르기와 묶음 메뉴를 캡처한다. 함수 인스턴스면 적용까지 한다. 에셋을 만들므로 버려도 되는
     // 프로젝트에서만 한다. 부모는 그대로 둔다.
@@ -188,8 +204,14 @@ private:
         Child,
     };
 
+    using PathChosen = Delegate<void(StringView)>;
+
     Result<void> BuildPreview(const MaterialInstanceWindowArgs& args) noexcept;
     Result<void> BuildDetails(const MaterialInstanceWindowArgs& args) noexcept;
+    Result<SharedPtr<MaterialInstanceDetails>>
+    MakeDetails(const MaterialInstanceWindowArgs& args, MaterialInstanceDetailsView view) noexcept;
+    // 두 패널이 같은 것을 거르게 한다.
+    void SetShowsOnlyOverridden(bool isOnly) noexcept;
     // Platform Stats를 짓고 따라가게 한다(MaterialInstanceWindowStats.cpp).
     Result<void> BuildPlatformStats(const MaterialInstanceWindowArgs& args) noexcept;
     MaterialPlatformStatsPanel::Input PlatformStatsInput() const noexcept;
@@ -215,6 +237,10 @@ private:
     void ShowRejected(StringView title, ErrorCode error) noexcept;
     void ShowPasteProblem(Text text) noexcept;
     Result<void> AskPath(SaveKind kind) noexcept;
+    // base의 이름과 폴더에서 시작해 경로를 묻고 onChosen을 부른다. 실패는 알린다.
+    Result<void> AskPathFrom(AssetId base, PathChosen&& onChosen) noexcept;
+    // 만든 결과를 알린다.
+    void ShowSaved(const Result<AssetId>& made, StringView path, const Text& failed) noexcept;
     void SaveTo(SaveKind kind, StringView path) noexcept;
     Text SaveFailedText() const noexcept;
     void NotifySaved(AssetId asset) noexcept;
@@ -229,6 +255,10 @@ private:
     bool HasCheckOverrides(bool isOverridden) const noexcept;
     bool CheckGroupMenu(const PanelSelfCheckContext& context) noexcept;
     bool CheckPlatformStats(const PanelSelfCheckContext& context) noexcept;
+    // 레이어가 둘인 부모로 바꿔 레이어 탭과 에셋 고르는 메뉴를 그린다
+    // (MaterialInstanceWindowLayersCheck.cpp). 부모는 되돌린다.
+    Result<AssetId> MakeCheckLayersParent() noexcept;
+    bool CheckLayers(const PanelSelfCheckContext& context) noexcept;
     // 함수 인스턴스의 편집을 적용한다.
     bool CheckApply(const PanelSelfCheckContext& context) noexcept;
 
@@ -248,6 +278,8 @@ private:
     SharedPtr<PreviewSceneTab> previewScene_;
     UniquePtr<MaterialInstanceEditing> editing_;
     SharedPtr<MaterialInstanceDetails> details_;
+    // 레이어 탭이다. 함수 인스턴스면 null이다.
+    SharedPtr<MaterialInstanceDetails> layerDetails_;
     // 함수 인스턴스일 때만 있다. preview_가 가리키므로 preview_보다 나중에 놓는다.
     SharedPtr<MaterialApplyFlow> apply_;
     // 미리보기 사본을 만드는 데 쓴 에셋이다(사슬의 부모들과 함수).

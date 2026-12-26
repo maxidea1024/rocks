@@ -43,10 +43,18 @@ Result<usize> FindOrAddGroup(StringView tag, StringView name,
     return made ? Result<usize>::Success(groups.Size() - 1) : Result<usize>::Failure(made.Error());
 }
 
-// 이름 path의 묶음을 바깥부터 만든다. 이름이 없으면 IndexNone이다.
-Result<usize> AddNamedGroup(StringView path, Array<MaterialInstanceGroup>& groups) noexcept {
+// 이름 path의 묶음을 root 안에 바깥부터 만든다. 이름이 없으면 root다. root가 IndexNone이면 맨
+// 위다.
+Result<usize> AddNamedGroup(StringView path, usize root,
+                            Array<MaterialInstanceGroup>& groups) noexcept {
     StringBuilder<GroupTagBytes> tag(groups.GetAllocator());
-    usize parent = IndexNone;
+    if (root != IndexNone) {
+        if (auto started = tag.TryAppend(groups[root].tag.View()); !started) {
+            return Result<usize>::Failure(started.Error());
+        }
+    }
+
+    usize parent = root;
     while (!path.IsEmpty()) {
         const Optional<usize> separator = path.Find(GroupSeparator);
         const StringView part = path.SliceBytes(0, separator.ValueOr(path.ByteCount())).TrimAscii();
@@ -82,14 +90,39 @@ Result<usize> AddNamedGroup(StringView path, Array<MaterialInstanceGroup>& group
 }
 
 // 종류로 나눈 묶음이다. 이름 붙은 묶음의 tag에는 '%' 뒤에 늘 16진수 두 글자가 온다.
-Result<usize> AddDefaultGroup(MaterialParameterDefaultGroup defaultGroup,
+Result<usize> AddDefaultGroup(MaterialParameterDefaultGroup defaultGroup, usize root,
                               Array<MaterialInstanceGroup>& groups) noexcept {
     StringBuilder<GroupTagBytes> tag(groups.GetAllocator());
-    if (auto named = tag.TryAppendFormat("%Default{}", static_cast<uint32>(defaultGroup)); !named) {
+    if (auto named = tag.TryAppendFormat("{}%Default{}",
+                                         root == IndexNone ? StringView() : groups[root].tag.View(),
+                                         static_cast<uint32>(defaultGroup));
+        !named) {
         return Result<usize>::Failure(named.Error());
     }
 
-    return FindOrAddGroup(tag.View(), {}, defaultGroup, IndexNone, groups);
+    return FindOrAddGroup(tag.View(), {}, defaultGroup, root, groups);
+}
+
+// index 줄을 root 안의 제 묶음에 넣는다.
+Result<void> AddRow(const MaterialInstanceRow& row, usize index, usize root,
+                    Array<MaterialInstanceGroup>& groups) noexcept {
+    auto group = AddNamedGroup(row.parameter.group.View(), root, groups);
+    if (group && group.Value() == root) {
+        group = AddDefaultGroup(DefaultGroupOf(row.parameter.type), root, groups);
+    }
+
+    return group ? groups[group.Value()].rows.TryPushBack(index)
+                 : Result<void>::Failure(group.Error());
+}
+
+bool HasValueCell(const MaterialInstanceRow& row) noexcept {
+    return row.kind == MaterialInstanceRowKind::Parameter && row.cell != MaterialInstanceCell::None;
+}
+
+bool IsLayerRow(const MaterialInstanceRow& row) noexcept {
+    const material::ParameterScopeKind kind = row.parameter.key.scope.kind;
+    return kind == material::ParameterScopeKind::Layer ||
+           kind == material::ParameterScopeKind::LayerBlend;
 }
 
 } // namespace
@@ -98,27 +131,52 @@ Result<void> BuildMaterialInstanceGroups(Span<const MaterialInstanceRow> rows,
                                          Array<MaterialInstanceGroup>& out) noexcept {
     out.Clear();
     for (usize index = 0; index < rows.Size(); ++index) {
-        const MaterialInstanceRow& row = rows[index];
-        if (row.kind != MaterialInstanceRowKind::Parameter ||
-            row.cell == MaterialInstanceCell::None) {
+        if (!HasValueCell(rows[index]) || IsLayerRow(rows[index])) {
             continue;
         }
 
-        auto group = AddNamedGroup(row.parameter.group.View(), out);
-        if (group && group.Value() == IndexNone) {
-            group = AddDefaultGroup(DefaultGroupOf(row.parameter.type), out);
-        }
-
-        if (!group) {
-            return Result<void>::Failure(group.Error());
-        }
-
-        if (auto added = out[group.Value()].rows.TryPushBack(index); !added) {
+        if (auto added = AddRow(rows[index], index, IndexNone, out); !added) {
             return added;
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<usize> AddMaterialLayerGroups(Span<const MaterialInstanceRow> rows,
+                                     const MaterialLayerScope& scope,
+                                     Array<MaterialInstanceGroup>& out) noexcept {
+    usize root = IndexNone;
+    for (usize index = 0; index < rows.Size(); ++index) {
+        const material::ParameterScope& at = rows[index].parameter.key.scope;
+        if (!HasValueCell(rows[index]) || at.kind != scope.kind || at.layer != scope.layerId) {
+            continue;
+        }
+
+        if (root == IndexNone) {
+            StringBuilder<GroupTagBytes> tag(out.GetAllocator());
+            if (auto named =
+                    tag.TryAppendFormat("{}.{}", scope.layerId, static_cast<uint32>(scope.kind));
+                !named) {
+                return Result<usize>::Failure(named.Error());
+            }
+
+            auto added = FindOrAddGroup(tag.View(), {}, MaterialParameterDefaultGroup::Scalar,
+                                        IndexNone, out);
+            if (!added) {
+                return added;
+            }
+
+            root = added.Value();
+            out[root].slot = scope.kind;
+        }
+
+        if (auto added = AddRow(rows[index], index, root, out); !added) {
+            return Result<usize>::Failure(added.Error());
+        }
+    }
+
+    return Result<usize>::Success(root);
 }
 
 Result<void> CollectMaterialInstanceGroupRows(Span<const MaterialInstanceGroup> groups, usize group,

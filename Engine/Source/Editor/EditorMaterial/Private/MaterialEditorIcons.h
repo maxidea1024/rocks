@@ -20,4 +20,13 @@ inline constexpr ui::VectorImageKey MaterialEditorHideUnrelatedIcon =
 inline constexpr ui::VectorImageKey MaterialEditorShowInactiveIcon =
     ui::VectorImageKey::FromPath("MaterialEditor/ShowInactive");
 
+// Layer Parameters 탭이다.
+inline constexpr ui::VectorImageKey MaterialLayersIcon =
+    ui::VectorImageKey::FromPath("MaterialEditor/Layers");
+// 레이어의 눈 단추다(Outliner와 같은 그림).
+inline constexpr ui::VectorImageKey MaterialLayerVisibleIcon =
+    ui::VectorImageKey::FromPath("Common/Visible");
+inline constexpr ui::VectorImageKey MaterialLayerHiddenIcon =
+    ui::VectorImageKey::FromPath("Common/Hidden");
+
 } // namespace rocks::editor

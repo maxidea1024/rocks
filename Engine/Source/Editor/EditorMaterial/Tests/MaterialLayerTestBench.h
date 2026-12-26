@@ -2,11 +2,9 @@
 
 #include "../Private/Layers/MaterialLayerEdits.h"
 #include "MaterialFunctionInstanceTestBench.h"
+#include "MaterialLayerNodeFixture.h"
 
 #include <Base/Compiler.h>
-#include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.generated.h>
-#include <MaterialSchema/Nodes/MaterialAttributes/AttributeLayersProperties.h>
-#include <ObjectSerialization/StructRecord.h>
 
 // 레이어가 있는 머티리얼 인스턴스의 시험대다: 바탕 머티리얼에 배경(BaseFunction)과 Moss
 // (NextFunction, 혼합 Mix)의 두 레이어가 있다.
@@ -38,44 +36,11 @@ struct LayerInstanceBench : FunctionInstanceBench {
     }
 
     bool AddLayerNode() noexcept {
-        ObjectRegistry& registry = set->Registry();
-        material::AttributeLayersProperties properties(registry.ObjectAllocator());
-        const struct {
-            Guid id;
-            StringView name;
-            uint64 layer;
-            uint64 blend;
-        } layers[] = {{editor::MaterialBackgroundLayerId, "Background", BaseFunctionId, 0},
-                      {MossLayerId, "Moss", NextFunctionId, MixFunctionId}};
-        for (const auto& from : layers) {
-            material::LayerStackLayer layer(registry.ObjectAllocator());
-            layer.layerId = from.id;
-            layer.layer.assetId = FixedId(from.layer);
-            layer.blend.assetId = from.blend == 0 ? AssetId{} : FixedId(from.blend);
-            if (!layer.displayName.TryAssign(from.name) ||
-                !properties.defaultLayers.layers.TryPushBack(Move(layer))) {
-                return false;
-            }
-        }
-
-        auto lease = env.types.AcquireValueType(
-            GeneratedType<material::AttributeLayersProperties>::Id(), TypeKind::Struct);
-        if (!lease) {
-            return false;
-        }
-
-        auto saved =
-            SaveStructRecord(env.allocator, registry, set->Access(), lease.Value(), &properties);
-        return saved && WithBorrow<Material>(
-                            registry, RepresentativeOf(*set, BaseMaterialId),
-                            [&](Material& material) noexcept {
-                                GraphNode node(registry.ObjectAllocator());
-                                node.id = Guid{0x4d4a, 2};
-                                node.type = Intern("Material.AttributeLayers");
-                                node.typeSchemaVersion = 1;
-                                return node.properties.bytes.TryAppend(saved.Value().View()) &&
-                                       material.graph.graphs[0].nodes.TryPushBack(Move(node));
-                            });
+        const material_layer_test::NodeLayer layers[] = {
+            {editor::MaterialBackgroundLayerId, "Background", FixedId(BaseFunctionId), {}},
+            {MossLayerId, "Moss", FixedId(NextFunctionId), FixedId(MixFunctionId)}};
+        return material_layer_test::AddLayerNode(env, *set, RepresentativeOf(*set, BaseMaterialId),
+                                                 layers);
     }
 
     // 레이어의 자리에 든 파라미터의 줄 번호다.

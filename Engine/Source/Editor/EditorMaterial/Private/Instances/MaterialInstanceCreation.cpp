@@ -5,6 +5,7 @@
 #include "MaterialInstanceCreation.h"
 
 #include "MaterialInstanceAssets.h"
+#include "MaterialInstanceRows.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
@@ -143,23 +144,47 @@ Result<void> SetInstanceParent(ObjectRegistry& registry, const ObjectAccessConte
                     : Result<void>::Failure(instance.Error());
 }
 
-Result<void> FillNewInstance(const AssetCreateInitArgs& args, ObjectHandle parent,
-                             ObjectHandle parametersFrom, bool isFunction) noexcept {
+// 새 인스턴스를 채울 것이다. 만드는 중에 다른 패키지를 열지 않게 모두 미리 연다.
+struct InstanceContent {
+    explicit InstanceContent(Allocator& allocator) noexcept : assets(allocator) {
+    }
+
+    ObjectHandle parent{};
+    ObjectHandle parametersFrom{};
+    Span<const MaterialParameterAssignment> parameters{};
+    // parameters와 같은 순서의 연 에셋이다.
+    Array<ObjectHandle> assets;
+    bool isFunction = false;
+};
+
+Result<void> FillNewInstance(const AssetCreateInitArgs& args,
+                             const InstanceContent& content) noexcept {
     ObjectRegistry& registry = args.packages.Registry();
     const ObjectAccessContext access = args.packages.Access();
-    if (!parent.IsNull()) {
-        Result<void> set =
-            isFunction
-                ? SetInstanceParent<MaterialFunctionInstance>(registry, access, args.object, parent)
-                : SetInstanceParent<MaterialInstance>(registry, access, args.object, parent);
-        if (!set) {
-            return set;
+    Result<void> filled = Result<void>::Success();
+    if (!content.parent.IsNull()) {
+        filled = content.isFunction
+                     ? SetInstanceParent<MaterialFunctionInstance>(registry, access, args.object,
+                                                                   content.parent)
+                     : SetInstanceParent<MaterialInstance>(registry, access, args.object,
+                                                           content.parent);
+    }
+
+    if (filled && !content.parametersFrom.IsNull()) {
+        filled = CopyParameterOverrides(registry, access, content.parametersFrom, args.object,
+                                        content.isFunction);
+    }
+
+    for (usize index = 0; filled && index < content.parameters.Size(); ++index) {
+        const MaterialParameterAssignment& item = content.parameters[index];
+        if (auto set = SetMaterialParameterOverride(registry, access, args.object, item.parameter,
+                                                    item.value, content.assets[index]);
+            !set) {
+            filled = Result<void>::Failure(set.Error());
         }
     }
 
-    return parametersFrom.IsNull()
-               ? Result<void>::Success()
-               : CopyParameterOverrides(registry, access, parametersFrom, args.object, isFunction);
+    return filled;
 }
 
 // 만들 인스턴스가 함수 인스턴스인가다.
@@ -239,10 +264,26 @@ Result<AssetId> CreateMaterialInstance(EditorAssetSession& session,
         return Result<AssetId>::Failure(isFunction.Error());
     }
 
+    InstanceContent content(report.path.GetAllocator());
+    content.parent = parent.Value();
+    content.parametersFrom = source.Value();
+    content.parameters = args.parameters;
+    content.isFunction = isFunction.Value();
+    for (const MaterialParameterAssignment& item : args.parameters) {
+        const Result<ObjectHandle> asset =
+            OpenMaterialParameterAsset(session.Packages(), item.parameter.type, item.value);
+        if (!asset) {
+            return Result<AssetId>::Failure(asset.Error());
+        }
+
+        if (auto added = content.assets.TryPushBack(asset.Value()); !added) {
+            return Result<AssetId>::Failure(added.Error());
+        }
+    }
+
     const auto init = AssetCreateInitializer::CreateLambda(
-        [parent = parent.Value(), source = source.Value(),
-         isFunction = isFunction.Value()](const AssetCreateInitArgs& created) noexcept {
-            const Result<void> filled = FillNewInstance(created, parent, source, isFunction);
+        [&content](const AssetCreateInitArgs& created) noexcept {
+            const Result<void> filled = FillNewInstance(created, content);
             if (!filled && created.failure != nullptr) {
                 *created.failure = AssetDiagnostic{};
                 created.failure->error = filled.Error();

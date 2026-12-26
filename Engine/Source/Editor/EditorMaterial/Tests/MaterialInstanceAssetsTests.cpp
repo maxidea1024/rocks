@@ -107,6 +107,25 @@ TEST(MaterialInstanceAssets_CreatesFunctionInstances) {
                    value.scalarOverrides[0].value == MossValue;
         }));
 
+    // 준 값도 덮는다.
+    Array<editor::MaterialParameterAssignment> given(bench.env.allocator);
+    REQUIRE(given.TryPushBack(editor::MaterialParameterAssignment(bench.env.allocator)));
+    given[0].parameter.type = material::MaterialParameterType::Scalar;
+    given[0].parameter.key.ownerAssetId = function;
+    given[0].parameter.key.parameterId = MossParameter;
+    given[0].value.numbers[0] = MossValue;
+    const Result<AssetId> filled = editor::CreateMaterialInstance(
+        bench.Session(),
+        {.path = "/Game/Rocks/MFI_Given", .parent = function, .parameters = given.View()},
+        bench.report);
+    REQUIRE(filled);
+    CHECK(bench.With<MaterialFunctionInstance>(
+        filled.Value(), [&](MaterialFunctionInstance& value) noexcept {
+            return value.scalarOverrides.Size() == 1 &&
+                   value.scalarOverrides[0].key.parameterId == MossParameter &&
+                   value.scalarOverrides[0].value == MossValue;
+        }));
+
     const Result<AssetId> orphan = editor::CreateMaterialInstance(
         bench.Session(), {.path = "/Game/Rocks/MFI_Orphan", .type = type}, bench.report);
     REQUIRE(orphan);

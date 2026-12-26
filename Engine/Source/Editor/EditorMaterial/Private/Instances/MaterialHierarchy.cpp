@@ -79,25 +79,6 @@ HierarchyFamily FamilyOf(TypeId type) noexcept {
                : HierarchyFamily{ObjectTypeIdOf<MaterialInstance>(), PackageDependencyKind::Hard};
 }
 
-// 인스턴스의 지금 부모다. 열려 있거나 태그가 없는 파일이면 객체에서 읽는다.
-Result<AssetId> CurrentParentOf(EditorPackageSet& packages, const AssetIndexEntry& entry) noexcept {
-    if (packages.Find(entry.id) == nullptr) {
-        if (const Optional<AssetId> saved = SavedParentOf(entry)) {
-            return Result<AssetId>::Success(*saved);
-        }
-    }
-
-    // 여는 동안 색인이 바뀔 수 있어 먼저 읽는다.
-    const bool isFunction = entry.type == ObjectTypeIdOf<MaterialFunctionInstance>();
-    const Result<ObjectHandle> object = OpenMaterialAsset(packages, entry.id);
-    if (!object) {
-        return Result<AssetId>::Failure(object.Error());
-    }
-
-    return isFunction ? ReadFunctionInstanceParent(packages, object.Value())
-                      : ReadMaterialInstanceParent(packages, object.Value());
-}
-
 // 이미 지나온 에셋인가다(고리를 이룬 사슬).
 bool IsInChain(AssetId start, AssetId asset, const Array<MaterialHierarchyItem>& parents) noexcept {
     bool isFound = asset == start;
@@ -120,7 +101,7 @@ Result<void> AddParents(EditorPackageSet& packages, const AssetIndex& index, Ass
         // 여는 동안 색인이 바뀔 수 있어 먼저 담는다.
         const TypeId type = entry.Value()->type;
         const bool isInstance = type == FamilyOf(type).instanceType;
-        const Result<AssetId> parent = isInstance ? CurrentParentOf(packages, *entry.Value())
+        const Result<AssetId> parent = isInstance ? ReadMaterialParentOf(packages, *entry.Value())
                                                   : Result<AssetId>::Success(AssetId{});
         if (!parent) {
             Log::Warning(LogEditorMaterial,
@@ -199,7 +180,7 @@ Result<void> ReadMaterialInstancesOf(EditorPackageSet& packages, const AssetInde
             continue;
         }
 
-        const Result<AssetId> parent = CurrentParentOf(packages, *entry.Value());
+        const Result<AssetId> parent = ReadMaterialParentOf(packages, *entry.Value());
         if (!parent) {
             Log::Warning(LogEditorMaterial,
                          "The parent of the instance {Asset} could not be read ({Error})", id,
@@ -222,6 +203,25 @@ Result<void> ReadMaterialInstancesOf(EditorPackageSet& packages, const AssetInde
                    return nodegraph::CompareNameText(left.name.View(), right.name.View()) < 0;
                });
     return Result<void>::Success();
+}
+
+Result<AssetId> ReadMaterialParentOf(EditorPackageSet& packages,
+                                     const AssetIndexEntry& entry) noexcept {
+    if (packages.Find(entry.id) == nullptr) {
+        if (const Optional<AssetId> saved = SavedParentOf(entry)) {
+            return Result<AssetId>::Success(*saved);
+        }
+    }
+
+    // 여는 동안 색인이 바뀔 수 있어 먼저 읽는다.
+    const bool isFunction = entry.type == ObjectTypeIdOf<MaterialFunctionInstance>();
+    const Result<ObjectHandle> object = OpenMaterialAsset(packages, entry.id);
+    if (!object) {
+        return Result<AssetId>::Failure(object.Error());
+    }
+
+    return isFunction ? ReadFunctionInstanceParent(packages, object.Value())
+                      : ReadMaterialInstanceParent(packages, object.Value());
 }
 
 Result<void> ReadMaterialHierarchy(EditorPackageSet& packages, const AssetIndex& index,

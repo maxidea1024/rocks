@@ -8,6 +8,7 @@
 #include "../Functions/MaterialFunctionInstanceStandIn.h"
 #include "../MaterialEditorCVars.h"
 #include "../Parameters/MaterialParameterList.h"
+#include "MaterialInstanceDetailsRows.h"
 #include "MaterialInstanceEditing.h"
 #include "MaterialInstanceRow.h"
 #include "MaterialInstanceRowLabel.h"
@@ -61,6 +62,9 @@ constexpr TextLiteral InstanceEmptyText =
     Loc("MaterialEditor.Instance.Empty", "The material instance has nothing to show.");
 constexpr TextLiteral FunctionInstanceEmptyText = Loc(
     "MaterialEditor.FunctionInstance.Empty", "The material function instance has nothing to show.");
+constexpr TextLiteral NoLayersText =
+    Loc("MaterialEditor.Layers.Empty",
+        "Add a Material Attribute Layers parameter to the material to see its layers here.");
 constexpr TextLiteral GeneralCategoryText =
     Loc("MaterialEditor.FunctionInstance.General", "General");
 constexpr TextLiteral InstanceFoundInText =
@@ -168,7 +172,17 @@ constexpr usize InstanceTagBytes = 192;
 // 단추 둘레의 여백이다(UE와 같다).
 constexpr float InstanceButtonPadding = 2.0f;
 
+constexpr TextLiteral LayerParametersText =
+    Loc("MaterialEditor.Layers.LayerParameters", "Layer Parameters");
+constexpr TextLiteral BlendParametersText =
+    Loc("MaterialEditor.Layers.BlendParameters", "Blend Parameters");
+
 Text GroupText(const MaterialInstanceGroup& group) noexcept {
+    if (group.slot) {
+        return Text(*group.slot == material::ParameterScopeKind::Layer ? LayerParametersText
+                                                                       : BlendParametersText);
+    }
+
     if (!group.name.IsEmpty()) {
         return Text::FromValue(group.name.View());
     }
@@ -225,63 +239,9 @@ Result<Text> MakeChannelNote(Allocator& allocator, const MaterialInstanceRowLabe
 
 } // namespace
 
-struct MaterialInstanceDetails::RowBatch {
-    struct Part {
-        explicit Part(Allocator& allocator) noexcept : tag(allocator) {
-        }
-
-        String tag;
-        ObjectHandle object{};
-        Text childNames[MaterialInstanceChannelCount];
-    };
-
-    explicit RowBatch(Allocator& allocator) noexcept : parts(allocator), rows(allocator) {
-    }
-
-    // 줄이 parts를 빌리므로 먼저 자리를 잡는다.
-    Result<void> Reserve(usize count) noexcept {
-        if (auto reserved = parts.TryReserve(count); !reserved) {
-            return reserved;
-        }
-
-        return rows.TryReserve(count);
-    }
-
-    // object의 field를 보이는 줄을 더한다.
-    Result<InspectorCustomRow*> Add(StringView tag, StringView field,
-                                    ObjectHandle object) noexcept {
-        using RowResult = Result<InspectorCustomRow*>;
-        if (parts.Size() == parts.Capacity()) {
-            return RowResult::Failure(ErrorCode::CapacityExceeded);
-        }
-
-        Part part(parts.GetAllocator());
-        part.object = object;
-        if (auto named = part.tag.TryAssign(tag); !named) {
-            return RowResult::Failure(named.Error());
-        }
-
-        if (auto added = parts.TryPushBack(Move(part)); !added) {
-            return RowResult::Failure(added.Error());
-        }
-
-        InspectorCustomRow row;
-        row.tag = parts.Last().tag.View();
-        row.field = field;
-        row.objects = Span<const ObjectHandle>(&parts.Last().object, 1);
-        if (auto added = rows.TryPushBack(Move(row)); !added) {
-            return RowResult::Failure(added.Error());
-        }
-
-        return RowResult::Success(&rows.Last());
-    }
-
-    Array<Part> parts;
-    Array<InspectorCustomRow> rows;
-};
-
 MaterialInstanceDetails::MaterialInstanceDetails(Allocator& allocator) noexcept
-    : allocator_(allocator), groups_(allocator), shown_(allocator), textures_(allocator) {
+    : allocator_(allocator), groups_(allocator), shown_(allocator), openedLayers_(allocator),
+      textures_(allocator) {
 }
 
 MaterialInstanceDetails::~MaterialInstanceDetails() noexcept {
@@ -305,7 +265,9 @@ Result<void> MaterialInstanceDetails::Start(MaterialInstanceDetailsArgs&& args) 
     details.object = {};
     details.instanceLayouts = Span<const InspectorInstanceLayout>(layouts_, 1);
     isFunction_ = args.editing->StandIn() != nullptr;
-    details.emptyText = isFunction_ ? FunctionInstanceEmptyText : InstanceEmptyText;
+    details.emptyText = args.view == MaterialInstanceDetailsView::Layers ? NoLayersText
+                        : isFunction_                                    ? FunctionInstanceEmptyText
+                                                                         : InstanceEmptyText;
     auto filter = MakeCustomFilter();
     if (!filter) {
         return Result<void>::Failure(filter.Error());
@@ -321,14 +283,6 @@ Result<void> MaterialInstanceDetails::Start(MaterialInstanceDetailsArgs&& args) 
     args_ = Move(args);
     MaterialInstanceEditing& editing = *args_.editing;
     editing.SetShowInherited(!args_.filter.onlyOverridden);
-    editing.SetOnRowsChanged(
-        MaterialInstanceEditing::ChangeHandler::CreateLambda([weak = WeakFromThis()]() noexcept {
-            if (const SharedPtr<MaterialInstanceDetails> self = weak.Lock()) {
-                // 앞의 번호는 다른 줄을 가리킨다.
-                self->groups_.Clear();
-                self->refresh_.Request();
-            }
-        }));
     Result<void> shown = Result<void>::Failure(ErrorCode::Unsupported);
     if (content_.retarget.IsBound()) {
         const ObjectHandle settings = editing.Settings();
@@ -372,12 +326,17 @@ MaterialInstanceDetails::MakeCustomFilter() noexcept {
             })});
 }
 
+void MaterialInstanceDetails::NoteRowsChanged() noexcept {
+    // 앞의 번호는 다른 줄을 가리킨다.
+    groups_.Clear();
+    refresh_.Request();
+}
+
 void MaterialInstanceDetails::Stop() noexcept {
     if (args_.editing == nullptr) {
         return;
     }
 
-    args_.editing->SetOnRowsChanged({});
     content_.retarget = {};
     if (content_.release.IsBound()) {
         Delegate<void()> release = Move(content_.release);
@@ -385,7 +344,9 @@ void MaterialInstanceDetails::Stop() noexcept {
     }
 
     groups_.Clear();
+    openedLayers_.Clear();
     refresh_ = {};
+    rowUi_ = {};
     args_ = {};
 }
 
@@ -438,14 +399,10 @@ Result<void> MaterialInstanceDetails::BuildLayout(InspectorLayoutBuilder& layout
     }
 
     refresh_ = layout.RefreshRequest();
-    fontSize_ = layout.RowUi().fontSize;
+    rowUi_ = layout.RowUi();
     ShownState shown(allocator_);
     Array<MaterialInstanceRowLabel> labels(allocator_);
     Result<void> built = ReadShownState(shown);
-    if (built) {
-        built = BuildMaterialInstanceGroups(args_.editing->Rows(), groups_);
-    }
-
     if (built) {
         built = DescribeMaterialInstanceRows(*args_.packages, *args_.catalog, args_.editing->Rows(),
                                              labels);
@@ -456,10 +413,18 @@ Result<void> MaterialInstanceDetails::BuildLayout(InspectorLayoutBuilder& layout
     }
 
     shown_ = Move(shown);
+    return args_.view == MaterialInstanceDetailsView::Layers
+               ? BuildLayers(layout, labels.View())
+               : BuildParameters(layout, labels.View());
+}
+
+Result<void>
+MaterialInstanceDetails::BuildParameters(InspectorLayoutBuilder& layout,
+                                         Span<const MaterialInstanceRowLabel> labels) noexcept {
     // 없는 분류의 순서를 정해도 된다.
     const StringView order[] = {ParameterCategory, FunctionCategory, GeneralCategory,
                                 PreviewCategory, PostProcessCategory};
-    built = layout.SortCategories(order);
+    Result<void> built = layout.SortCategories(order);
     if (built && isFunction_) {
         built = HideMaterialProperties(layout);
     }
@@ -479,7 +444,23 @@ Result<void> MaterialInstanceDetails::BuildLayout(InspectorLayoutBuilder& layout
     }
 
     if (built) {
-        built = AddParameterGroups(layout, labels.View());
+        built = BuildMaterialInstanceGroups(args_.editing->Rows(), groups_);
+    }
+
+    if (built) {
+        // 파라미터 뒤의 줄과 묶음이 들어갈 자리를 남긴다(까닭, 남은 override, 저장과 사용 대상,
+        // scene texture).
+        constexpr usize TrailingRows = 3;
+        constexpr usize OtherGroups = 2;
+        usize others = TrailingRows;
+        for (const MaterialInstanceRow& row : args_.editing->Rows()) {
+            others += row.kind == MaterialInstanceRowKind::Parameter ? 0 : 1;
+        }
+
+        GroupRoom room{.rows =
+                           others < InspectorMaxCustomRows ? InspectorMaxCustomRows - others : 0,
+                       .groups = InspectorMaxCustomGroups - OtherGroups};
+        built = AddGroups(layout, labels, {.category = ParameterCategory}, room);
     }
 
     if (built) {
@@ -513,22 +494,11 @@ MaterialInstanceDetails::HideMaterialProperties(InspectorLayoutBuilder& layout) 
                                Text(GeneralCategoryText));
 }
 
-Result<void>
-MaterialInstanceDetails::AddParameterGroups(InspectorLayoutBuilder& layout,
-                                            Span<const MaterialInstanceRowLabel> labels) noexcept {
-    // 파라미터 뒤의 줄이 들어갈 자리를 남긴다(까닭, 남은 override, 저장).
-    constexpr usize TrailingRows = 3;
-    // 사용 대상과 scene texture의 묶음이다.
-    constexpr usize OtherGroups = 2;
-    usize others = TrailingRows;
-    for (const MaterialInstanceRow& row : args_.editing->Rows()) {
-        others += row.kind == MaterialInstanceRowKind::Parameter ? 0 : 1;
-    }
-
-    usize room = others < InspectorMaxCustomRows ? InspectorMaxCustomRows - others : 0;
-    usize shownGroups = 0;
+Result<void> MaterialInstanceDetails::AddGroups(InspectorLayoutBuilder& layout,
+                                                Span<const MaterialInstanceRowLabel> labels,
+                                                const GroupPlace& place, GroupRoom& room) noexcept {
     Array<usize> rows(allocator_);
-    for (usize group = 0; group < groups_.Size(); ++group) {
+    for (usize group = place.first; group < groups_.Size() && !room.isFull; ++group) {
         rows.Clear();
         if (auto collected = CollectMaterialInstanceGroupRows(groups_.View(), group, rows);
             !collected) {
@@ -539,25 +509,27 @@ MaterialInstanceDetails::AddParameterGroups(InspectorLayoutBuilder& layout,
             continue;
         }
 
-        if (room == 0 || shownGroups == InspectorMaxCustomGroups - OtherGroups) {
+        if (room.rows == 0 || room.groups == 0) {
+            room.isFull = true;
             Log::Warning(LogEditorMaterial,
                          "The material instance has more parameters than the details can show");
             break;
         }
 
-        if (auto added = AddParameterGroup(layout, labels, group, room); !added) {
+        if (auto added = AddGroup(layout, labels, place, group, room); !added) {
             return added;
         }
 
-        ++shownGroups;
+        --room.groups;
     }
 
     return Result<void>::Success();
 }
 
-Result<void> MaterialInstanceDetails::AddParameterGroup(InspectorLayoutBuilder& layout,
-                                                        Span<const MaterialInstanceRowLabel> labels,
-                                                        usize group, usize& room) noexcept {
+Result<void> MaterialInstanceDetails::AddGroup(InspectorLayoutBuilder& layout,
+                                               Span<const MaterialInstanceRowLabel> labels,
+                                               const GroupPlace& place, usize group,
+                                               GroupRoom& room) noexcept {
     const MaterialInstanceGroup& source = groups_[group];
     RowBatch batch(allocator_);
     if (auto reserved = batch.Reserve(source.rows.Size()); !reserved) {
@@ -565,7 +537,7 @@ Result<void> MaterialInstanceDetails::AddParameterGroup(InspectorLayoutBuilder& 
     }
 
     for (const usize row : source.rows) {
-        if (room == 0 || !IsShown(row)) {
+        if (room.rows == 0 || !IsShown(row)) {
             continue;
         }
 
@@ -573,7 +545,7 @@ Result<void> MaterialInstanceDetails::AddParameterGroup(InspectorLayoutBuilder& 
             return added;
         }
 
-        --room;
+        --room.rows;
     }
 
     InspectorRowMenuItem menu[2];
@@ -595,7 +567,7 @@ Result<void> MaterialInstanceDetails::AddParameterGroup(InspectorLayoutBuilder& 
 
     InspectorCustomGroup made;
     made.tag = source.tag.View();
-    made.parent = source.parent == IndexNone ? StringView() : groups_[source.parent].tag.View();
+    made.parent = source.parent == IndexNone ? place.outer : groups_[source.parent].tag.View();
     made.name = GroupText(source);
     made.filterText = made.name.Clone();
     made.menuItems = menu;
@@ -620,7 +592,7 @@ Result<void> MaterialInstanceDetails::AddParameterGroup(InspectorLayoutBuilder& 
     }
 
     made.rows = batch.rows.View();
-    return layout.AddCustomGroup(ParameterCategory, Move(made));
+    return layout.AddCustomGroup(place.category, Move(made));
 }
 
 Result<void> MaterialInstanceDetails::AppendParameterRow(usize row,
@@ -644,6 +616,10 @@ Result<void> MaterialInstanceDetails::AppendParameterRow(usize row,
     made.toolTip = MakeToolTip(source, label);
     made.slider = label.slider;
     made.subdued = !source.parameter.isVisible;
+    if (IsInHiddenLayer(source)) {
+        made.enabled = Delegate<bool()>::CreateLambda([]() noexcept { return false; });
+    }
+
     switch (source.cell) {
     case MaterialInstanceCell::Color: {
         Span<Text> names = batch.parts.Last().childNames;
@@ -892,7 +868,7 @@ Result<SharedPtr<ui::Element>> MaterialInstanceDetails::MakeMessage(Allocator& a
                                                                     const Text& text,
                                                                     bool isWarning) const noexcept {
     using ElementResult = Result<SharedPtr<ui::Element>>;
-    auto label = ui::MakePlainLabel(allocator, args_.details.shaper, text, fontSize_);
+    auto label = ui::MakePlainLabel(allocator, args_.details.shaper, text, rowUi_.fontSize);
     if (!label) {
         return ElementResult::Failure(label.Error());
     }
@@ -901,7 +877,8 @@ Result<SharedPtr<ui::Element>> MaterialInstanceDetails::MakeMessage(Allocator& a
         label.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Warning));
     }
 
-    if (auto cut = ui::EnableEllipsis(*label.Value(), allocator, args_.details.shaper, fontSize_);
+    if (auto cut =
+            ui::EnableEllipsis(*label.Value(), allocator, args_.details.shaper, rowUi_.fontSize);
         !cut) {
         return ElementResult::Failure(cut.Error());
     }
@@ -918,7 +895,7 @@ MaterialInstanceDetails::MakeButton(Allocator& allocator, const Text& text, cons
     }
 
     Result<void> made = button.Value()->Initialize(
-        {.text = text.Clone(), .onClicked = Move(onClicked), .fontSize = fontSize_});
+        {.text = text.Clone(), .onClicked = Move(onClicked), .fontSize = rowUi_.fontSize});
     if (made) {
         made = ui::SetTextToolTip(*button.Value(), allocator, args_.details.shaper, toolTip);
     }
@@ -969,6 +946,22 @@ MaterialInstanceDetails::MakeUnknownRow(Allocator& allocator) noexcept {
 
 Result<SharedPtr<ui::Element>> MaterialInstanceDetails::MakeSaveRow(Allocator& allocator) noexcept {
     using ElementResult = Result<SharedPtr<ui::Element>>;
+    auto row =
+        SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, ui::StackDirection::Horizontal);
+    if (!row) {
+        return ElementResult::Failure(row.Error());
+    }
+
+    if (auto added = AppendSaveButtons(allocator, *row.Value(), {}); !added) {
+        return ElementResult::Failure(added.Error());
+    }
+
+    return ElementResult::Success(SharedPtr<ui::Element>(row.Value()));
+}
+
+Result<void>
+MaterialInstanceDetails::AppendSaveButtons(Allocator& allocator, ui::StackPanel& row,
+                                           const SharedPtr<ui::Element>& extra) noexcept {
     const auto run = [this](Delegate<void()> MaterialInstanceDetailsArgs::* action) noexcept {
         return Delegate<void()>::CreateLambda([weak = WeakFromThis(), action]() noexcept {
             if (const SharedPtr<MaterialInstanceDetails> self = weak.Lock()) {
@@ -982,32 +975,27 @@ Result<SharedPtr<ui::Element>> MaterialInstanceDetails::MakeSaveRow(Allocator& a
     auto child =
         MakeButton(allocator, Text(SaveChildText), Text(SaveChildToolTip),
                    args_.saveChild.IsBound(), run(&MaterialInstanceDetailsArgs::saveChild));
-    auto stack =
-        SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, ui::StackDirection::Horizontal);
     auto blank =
         SharedPtr<ui::StackPanel>::TryMake(allocator, allocator, ui::StackDirection::Horizontal);
-    if (!sibling || !child || !stack || !blank) {
-        return ElementResult::Failure(!sibling ? sibling.Error()
-                                      : !child ? child.Error()
-                                      : !stack ? stack.Error()
-                                               : blank.Error());
+    if (!sibling || !child || !blank) {
+        return Result<void>::Failure(!sibling ? sibling.Error()
+                                     : !child ? child.Error()
+                                              : blank.Error());
     }
 
     // 단추는 오른쪽 끝에 놓는다.
-    const ui::StackPanel::SlotArgs slots[] = {
-        {.size = ui::Fill(1), .content = SharedPtr<ui::Element>(blank.Value())},
-        {.padding = InstanceButtonPadding,
-         .align = ui::StackAlignment::Center,
-         .content = SharedPtr<ui::Element>(sibling.Value())},
-        {.padding = InstanceButtonPadding,
-         .align = ui::StackAlignment::Center,
-         .content = SharedPtr<ui::Element>(child.Value())},
-    };
-    if (auto built = stack.Value()->Construct({.slots = slots}); !built) {
-        return ElementResult::Failure(built.Error());
+    Result<void> added = row.TryAddSlot(blank.Value(), {.rule = ui::StackSizeRule::Fill});
+    const SharedPtr<ui::Element> buttons[] = {extra, SharedPtr<ui::Element>(sibling.Value()),
+                                              SharedPtr<ui::Element>(child.Value())};
+    for (const SharedPtr<ui::Element>& button : buttons) {
+        if (added && button) {
+            added = row.TryAddSlot(button, {.before = InstanceButtonPadding,
+                                            .after = InstanceButtonPadding,
+                                            .alignment = ui::StackAlignment::Center});
+        }
     }
 
-    return ElementResult::Success(SharedPtr<ui::Element>(stack.Value()));
+    return added;
 }
 
 Result<void> MaterialInstanceDetails::CheckTextures(ShownState& out) noexcept {
@@ -1042,8 +1030,8 @@ Result<void> MaterialInstanceDetails::ReadShownState(ShownState& out) noexcept {
     const MaterialInstanceEditing& editing = *args_.editing;
     const MaterialInstanceFilter& filter = args_.filter;
     for (const MaterialInstanceRow& row : editing.Rows()) {
-        const bool isActive =
-            row.kind != MaterialInstanceRowKind::Parameter || row.parameter.isVisible;
+        const bool isActive = row.kind != MaterialInstanceRowKind::Parameter ||
+                              row.parameter.isVisible || IsInHiddenLayer(row);
         const bool isShown = row.cell != MaterialInstanceCell::None &&
                              (isActive || filter.showInactive) &&
                              (row.own.isOverridden || !filter.onlyOverridden);

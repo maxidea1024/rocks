@@ -70,6 +70,12 @@ Result<void> ReadMaterialInstanceRowValues(EditorPackageSet& packages, ObjectHan
 // row의 값을 담는 필드의 이름이다(편집 명령에 줄 필드). 파라미터의 필드는 함수 인스턴스도 같다.
 StringView MaterialInstanceRowField(const MaterialInstanceRow& row) noexcept;
 
+// type 파라미터의 value가 가리키는 에셋을 연다. 인스턴스가 객체로 참조하는 종류만 열고, 나머지는
+// null이다. 오류: 에셋을 열지 못함.
+Result<ObjectHandle> OpenMaterialParameterAsset(EditorPackageSet& packages,
+                                                material::MaterialParameterType type,
+                                                const MaterialParameterValue& value) noexcept;
+
 // value가 가리키는 에셋을 연다. 인스턴스가 객체로 참조하는 종류만 열고, 나머지는 null이다.
 Result<ObjectHandle> OpenMaterialInstanceRowAsset(EditorPackageSet& packages,
                                                   const MaterialInstanceRow& row,

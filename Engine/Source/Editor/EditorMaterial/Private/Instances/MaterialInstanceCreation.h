@@ -4,10 +4,12 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
+#include <MaterialCook/MaterialInstanceParameter.h>
 #include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
 
@@ -33,6 +35,15 @@ class EditorAssetSession;
 Result<void> SuggestMaterialInstancePath(EditorAssetSession& session, AssetId parent,
                                          String& folder, String& name) noexcept;
 
+// 새 인스턴스가 덮을 파라미터 하나다. parameter는 키와 종류만 쓴다.
+struct MaterialParameterAssignment {
+    explicit MaterialParameterAssignment(Allocator& allocator) noexcept : parameter(allocator) {
+    }
+
+    MaterialInstanceParameter parameter;
+    MaterialParameterValue value;
+};
+
 struct NewMaterialInstanceArgs {
     // 만들 논리 경로다. 차 있으면 다음 빈 경로다.
     StringView path{};
@@ -43,6 +54,8 @@ struct NewMaterialInstanceArgs {
     // 이 인스턴스가 덮은 파라미터를 함께 덮는다(null이면 덮은 것이 없다). 속성 override는
     // 옮기지 않는다 — 부모에게서 물려받는다(UE와 같다).
     AssetId parametersFrom{};
+    // parametersFrom 다음에 덮는 값이다. 이 호출 동안만 산다.
+    Span<const MaterialParameterAssignment> parameters{};
 };
 
 // 새 인스턴스를 만들어 저장하고 그 id를 준다. 되돌리기 기록 하나다. 오류: 부모나 값의 원본을 열지

@@ -11,6 +11,8 @@
 #include "../Functions/MaterialFunctionCreate.h"
 #include "../MaterialSelfCheckMenus.h"
 #include "../Preview/MaterialPreview.h"
+#include "MaterialCheckGraph.h"
+#include "MaterialCheckGrid.h"
 #include "MaterialInstanceDetails.h"
 #include "MaterialInstanceEditing.h"
 #include "MaterialInstanceRow.h"
@@ -20,10 +22,8 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
-#include <CoreTypeBindings/CoreValueTypes.generated.h>
 #include <Core/Math/Color.h>
 #include <Core/Move.h>
-#include <Core/Text/NamePool.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -31,7 +31,6 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorMaterial/MaterialEditorIds.h>
-#include <Localization/TextContext.h>
 #include <EditorViewport/EditorPreviewAlert.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <Localization/Loc.h>
@@ -40,11 +39,7 @@
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
 #include <MaterialCook/MaterialCookCatalog.h>
-#include <MaterialSchema/MaterialAssetReference.generated.h>
-#include <MaterialSchema/MaterialAssetReference.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
-#include <MaterialSchema/MaterialNodeDefinition.h>
-#include <NodeGraph/GraphValidation.h>
 #include <NodeGraph/NodePropertyWriter.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
@@ -118,230 +113,96 @@ constexpr Guid MultiplyNodeId{0x4d494348, 5};
 // 색이 Base Color이고 스칼라가 Roughness다. 함수면 색에 스칼라를 곱한 것이 출력이다.
 class CheckParentGraph {
 public:
-    CheckParentGraph(Allocator& allocator, const MaterialCookCatalog& catalog, NamePool& names,
-                     nodegraph::GraphDocument& graph, nodegraph::GraphDocumentLayout& layout,
-                     bool isFunction) noexcept
-        : allocator_(allocator), catalog_(catalog), names_(names), graph_(graph), layout_(layout),
-          isFunction_(isFunction) {
+    CheckParentGraph(MaterialCheckGraph& graph, bool isFunction) noexcept
+        : graph_(graph), isFunction_(isFunction) {
     }
 
     Result<void> Build(AssetId texture) noexcept {
-        if (graph_.graphs.IsEmpty() || layout_.graphs.IsEmpty()) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
+        Result<void> built = graph_.AddParameter(
+            "Material.ScalarParameter", InstanceCheckScalar, ScalarNodeId, {-420, 260},
+            MaterialCheckGraph::PropertyWrite::CreateLambda(
+                [](nodegraph::NodePropertyWriter& out) noexcept {
+                    Result<void> written = out.WriteText("group", InstanceCheckGroup);
+                    if (written) {
+                        written = out.WriteFloat("defaultValue", InstanceCheckRoughness);
+                    }
 
-        Result<void> built =
-            AddParameter("Material.ScalarParameter", InstanceCheckScalar, ScalarNodeId, {-420, 260},
-                         [](nodegraph::NodePropertyWriter& out) noexcept {
-                             Result<void> written = out.WriteText("group", InstanceCheckGroup);
-                             if (written) {
-                                 written = out.WriteFloat("defaultValue", InstanceCheckRoughness);
-                             }
+                    if (written) {
+                        written = out.WriteFloat("sliderMax", 1.0f);
+                    }
 
-                             if (written) {
-                                 written = out.WriteFloat("sliderMax", 1.0f);
-                             }
-
-                             return written;
-                         });
+                    return written;
+                }));
         if (built) {
-            built = AddParameter("Material.VectorParameter", InstanceCheckVector, VectorNodeId,
-                                 {-760, -160}, [this](nodegraph::NodePropertyWriter& out) noexcept {
-                                     Result<void> written =
-                                         out.WriteText("group", InstanceCheckGroup);
-                                     if (written) {
-                                         written = WriteColor(out);
-                                     }
-
-                                     return written;
-                                 });
+            built = graph_.AddParameter(
+                "Material.VectorParameter", InstanceCheckVector, VectorNodeId, {-760, -160},
+                MaterialCheckGraph::PropertyWrite::CreateLambda(
+                    [this](nodegraph::NodePropertyWriter& out) noexcept {
+                        const Result<void> written = out.WriteText("group", InstanceCheckGroup);
+                        return written ? graph_.WriteColor(out, "defaultValue", InstanceCheckColor)
+                                       : Result<void>::Failure(written.Error());
+                    }));
         }
 
         if (built) {
-            built = AddParameter("Material.TextureSampleParameter2D", InstanceCheckTexture,
-                                 TextureNodeId, {-760, 100},
-                                 [this, texture](nodegraph::NodePropertyWriter& out) noexcept {
-                                     return WriteTexture(out, texture);
-                                 });
+            built = graph_.AddParameter(
+                "Material.TextureSampleParameter2D", InstanceCheckTexture, TextureNodeId,
+                {-760, 100},
+                MaterialCheckGraph::PropertyWrite::CreateLambda(
+                    [this, texture](nodegraph::NodePropertyWriter& out) noexcept {
+                        return graph_.WriteAsset(out, "texture", texture);
+                    }));
         }
 
         if (built) {
-            built =
-                AddParameter("Material.StaticSwitchParameter", InstanceCheckSwitch, SwitchNodeId,
-                             {-420, -40}, [](nodegraph::NodePropertyWriter& out) noexcept {
-                                 return out.WriteBool("defaultValue", true);
-                             });
+            built = graph_.AddParameter("Material.StaticSwitchParameter", InstanceCheckSwitch,
+                                        SwitchNodeId, {-420, -40},
+                                        MaterialCheckGraph::PropertyWrite::CreateLambda(
+                                            [](nodegraph::NodePropertyWriter& out) noexcept {
+                                                return out.WriteBool("defaultValue", true);
+                                            }));
         }
 
         if (built) {
-            built = Connect(VectorNodeId, "RGB", SwitchNodeId, "A");
+            built = graph_.Connect(VectorNodeId, "RGB", SwitchNodeId, "A");
         }
 
         if (built) {
-            built = Connect(TextureNodeId, "RGB", SwitchNodeId, "B");
+            built = graph_.Connect(TextureNodeId, "RGB", SwitchNodeId, "B");
         }
 
         if (built) {
             built = isFunction_ ? ConnectFunction() : ConnectMaterial();
         }
 
-        if (built) {
-            built = nodegraph::CanonicalizeGraphDocument(graph_, &layout_, names_, allocator_);
-        }
-
-        return built;
+        return built ? graph_.Finish() : Result<void>::Failure(built.Error());
     }
 
 private:
     Result<void> ConnectMaterial() noexcept {
-        const Guid output = OutputNode(material::MaterialOutputNodeTypeName);
-        const Result<void> color = Connect(SwitchNodeId, "Result", output, "BaseColor");
-        return color ? Connect(ScalarNodeId, "Result", output, "Roughness")
+        const Guid output = graph_.FindNode(material::MaterialOutputNodeTypeName);
+        const Result<void> color = graph_.Connect(SwitchNodeId, "Result", output, "BaseColor");
+        return color ? graph_.Connect(ScalarNodeId, "Result", output, "Roughness")
                      : Result<void>::Failure(color.Error());
     }
 
     Result<void> ConnectFunction() noexcept {
-        Result<void> built = AddNode(
-            "Material.Multiply", MultiplyNodeId, {-120, 60},
-            [](nodegraph::NodePropertyWriter&) noexcept { return Result<void>::Success(); });
+        Result<void> built = graph_.AddNode("Material.Multiply", MultiplyNodeId, {-120, 60}, {});
         if (built) {
-            built = Connect(SwitchNodeId, "Result", MultiplyNodeId, "A");
+            built = graph_.Connect(SwitchNodeId, "Result", MultiplyNodeId, "A");
         }
 
         if (built) {
-            built = Connect(ScalarNodeId, "Result", MultiplyNodeId, "B");
+            built = graph_.Connect(ScalarNodeId, "Result", MultiplyNodeId, "B");
         }
 
-        return built ? Connect(MultiplyNodeId, "Result",
-                               OutputNode(material::MaterialFunctionOutputNodeTypeName), "A")
+        return built ? graph_.Connect(MultiplyNodeId, "Result",
+                                      graph_.FindNode(material::MaterialFunctionOutputNodeTypeName),
+                                      "A")
                      : Result<void>::Failure(built.Error());
     }
 
-    template <class Write>
-    Result<void> AddParameter(StringView type, StringView name, Guid id, Vec2 place,
-                              const Write& write) noexcept {
-        return AddNode(type, id, place, [&](nodegraph::NodePropertyWriter& out) noexcept {
-            Result<void> written = out.WriteText("parameterName", name);
-            if (written) {
-                written = out.WriteGuid("parameterId", id);
-            }
-
-            if (written) {
-                written = write(out);
-            }
-
-            return written;
-        });
-    }
-
-    // 속성이 있는 노드면 write가 그 값을 쓴다.
-    template <class Write>
-    Result<void> AddNode(StringView type, Guid id, Vec2 place, const Write& write) noexcept {
-        auto typeName = names_.TryIntern(type);
-        if (!typeName) {
-            return Result<void>::Failure(typeName.Error());
-        }
-
-        const material::MaterialNodeDefinition* definition =
-            catalog_.Catalog().Find(typeName.Value());
-        if (definition == nullptr) {
-            return Result<void>::Failure(ErrorCode::NotFound);
-        }
-
-        nodegraph::GraphNode node(graph_.graphs.GetAllocator());
-        node.id = id;
-        node.type = typeName.Value();
-        node.typeSchemaVersion = 1;
-        if (definition->propertiesSchema != nullptr) {
-            nodegraph::NodePropertyWriter writer(allocator_, definition->propertiesSchema());
-            if (auto written = write(writer); !written) {
-                return written;
-            }
-
-            auto bytes = writer.Finish();
-            if (!bytes) {
-                return Result<void>::Failure(bytes.Error());
-            }
-
-            if (auto copied = node.properties.bytes.TryAppend(bytes.Value().View()); !copied) {
-                return copied;
-            }
-        }
-
-        nodegraph::NodeLayout layout(layout_.graphs.GetAllocator());
-        layout.node = id;
-        layout.position = place;
-        if (auto added = graph_.graphs[0].nodes.TryPushBack(Move(node)); !added) {
-            return added;
-        }
-
-        return layout_.graphs[0].nodes.TryPushBack(Move(layout));
-    }
-
-    Result<void> WriteColor(nodegraph::NodePropertyWriter& out) noexcept {
-        const TypeSchema& schema = GeneratedType<LinearColor>::Schema();
-        nodegraph::NodePropertyWriter color(allocator_, schema);
-        const struct {
-            StringView field;
-            float value;
-        } channels[] = {{"r", InstanceCheckColor.r},
-                        {"g", InstanceCheckColor.g},
-                        {"b", InstanceCheckColor.b},
-                        {"a", InstanceCheckColor.a}};
-        for (const auto& channel : channels) {
-            if (auto written = color.WriteFloat(channel.field, channel.value); !written) {
-                return written;
-            }
-        }
-
-        auto bytes = color.Finish();
-        return bytes ? out.WriteRecord("defaultValue", schema, bytes.Value().View())
-                     : Result<void>::Failure(bytes.Error());
-    }
-
-    Result<void> WriteTexture(nodegraph::NodePropertyWriter& out, AssetId texture) noexcept {
-        const TypeSchema& schema = GeneratedType<material::MaterialAssetReference>::Schema();
-        nodegraph::NodePropertyWriter reference(allocator_, schema);
-        if (auto written = reference.WriteGuid("assetId", texture.value); !written) {
-            return written;
-        }
-
-        auto bytes = reference.Finish();
-        return bytes ? out.WriteRecord("texture", schema, bytes.Value().View())
-                     : Result<void>::Failure(bytes.Error());
-    }
-
-    Result<void> Connect(Guid from, StringView fromPin, Guid to, StringView toPin) noexcept {
-        auto fromName = names_.TryIntern(fromPin);
-        auto toName = names_.TryIntern(toPin);
-        if (!fromName || !toName) {
-            return Result<void>::Failure(!fromName ? fromName.Error() : toName.Error());
-        }
-
-        nodegraph::GraphEdge edge;
-        edge.fromNode = from;
-        edge.fromPin = fromName.Value();
-        edge.toNode = to;
-        edge.toPin = toName.Value();
-        return graph_.graphs[0].edges.TryPushBack(edge);
-    }
-
-    Guid OutputNode(StringView typeName) noexcept {
-        auto type = names_.TryIntern(typeName);
-        for (const nodegraph::GraphNode& node : graph_.graphs[0].nodes) {
-            if (type && node.type == type.Value()) {
-                return node.id;
-            }
-        }
-
-        return Guid{};
-    }
-
-    Allocator& allocator_;
-    const MaterialCookCatalog& catalog_;
-    NamePool& names_;
-    nodegraph::GraphDocument& graph_;
-    nodegraph::GraphDocumentLayout& layout_;
+    MaterialCheckGraph& graph_;
     bool isFunction_ = false;
 };
 
@@ -372,48 +233,9 @@ Result<void> FillCheckParent(Allocator& allocator, const MaterialCookCatalog& ca
         return Result<void>::Failure(pointer.Error());
     }
 
-    return CheckParentGraph(allocator, catalog, *objects.Names(), pointer.Value()->graph,
-                            pointer.Value()->layout, IsFunction)
-        .Build(texture);
-}
-
-ui::PropertyGrid* FindPropertyGrid(ui::Element& root) noexcept {
-    if (auto* grid = ui::ElementCast<ui::PropertyGrid>(&root); grid != nullptr) {
-        return grid;
-    }
-
-    for (usize index = 0; index < root.ChildCount(); ++index) {
-        ui::Element* child = root.ChildAt(index);
-        ui::PropertyGrid* found = child != nullptr ? FindPropertyGrid(*child) : nullptr;
-        if (found != nullptr) {
-            return found;
-        }
-    }
-
-    return nullptr;
-}
-
-// parent(맨 위면 0) 아래에서 이름이 name인 묶음의 키다. 없으면 0이다.
-uint64 FindGroupKey(const ui::PropertyGridSource& source, uint64 parent, StringView name) noexcept {
-    const uint32 count = parent == 0 ? source.RootCount() : source.ChildCount(parent);
-    for (uint32 index = 0; index < count; ++index) {
-        const uint64 key = parent == 0 ? source.RootKey(index) : source.ChildKey(parent, index);
-        ui::PropertyGridItem item;
-        if (!source.Describe(key, item)) {
-            continue;
-        }
-
-        auto shown = ResolveText(item.displayName.text, TextContextSnapshot::Source());
-        if (shown && shown.Value().value.View() == name) {
-            return key;
-        }
-
-        if (const uint64 found = FindGroupKey(source, key, name); found != 0) {
-            return found;
-        }
-    }
-
-    return 0;
+    MaterialCheckGraph graph(allocator, catalog, *objects.Names(), pointer.Value()->graph,
+                             pointer.Value()->layout);
+    return CheckParentGraph(graph, IsFunction).Build(texture);
 }
 
 } // namespace
@@ -474,7 +296,7 @@ bool MaterialInstanceWindow::SetCheckValue(ObjectHandle object, StringView path,
 }
 
 bool MaterialInstanceWindow::CheckWarnings(const PanelSelfCheckContext& context) noexcept {
-    ui::PropertyGrid* grid = FindPropertyGrid(*details_->Element());
+    ui::PropertyGrid* grid = FindCheckGrid(*details_->Element());
     auto path = ParseLogicalPath(allocator_, InstanceCheckCubePath);
     if (grid == nullptr || !path) {
         return false;
@@ -504,7 +326,7 @@ bool MaterialInstanceWindow::CheckWarnings(const PanelSelfCheckContext& context)
 
     ui::PropertyGridItem item;
     bool passed =
-        grid->Source().Describe(FindGroupKey(grid->Source(), 0, InstanceCheckTexture), item) &&
+        grid->Source().Describe(FindCheckRow(grid->Source(), 0, InstanceCheckTexture), item) &&
         item.nameWarning.text.IsValid() && item.nameWarningIsError;
     // 셰이더를 망가뜨리면 로그에 오류가 남으므로 띠는 글만 넣어 그린다.
     preview_->Viewport()->SetAlert(
@@ -535,14 +357,14 @@ bool MaterialInstanceWindow::HasCheckOverrides(bool isOverridden) const noexcept
 }
 
 bool MaterialInstanceWindow::CheckGroupMenu(const PanelSelfCheckContext& context) noexcept {
-    ui::PropertyGrid* grid = FindPropertyGrid(*details_->Element());
+    ui::PropertyGrid* grid = FindCheckGrid(*details_->Element());
     if (grid == nullptr) {
         return false;
     }
 
     const auto invoke = [&](StringView label, StringView capture) noexcept {
         // 줄이 다시 만들어졌을 수 있어 키를 새로 찾는다.
-        const uint64 key = FindGroupKey(grid->Source(), 0, InstanceCheckGroup);
+        const uint64 key = FindCheckRow(grid->Source(), 0, InstanceCheckGroup);
         if (key == 0 || !grid->OpenRowMenu(key) || !context.drawFrames.Execute() ||
             grid->RowMenu() == nullptr || !grid->RowMenu()->IsOpen()) {
             return false;
@@ -623,6 +445,7 @@ bool MaterialInstanceWindow::SelfCheck(const PanelSelfCheckContext& context) noe
                                   names.hierarchy, context),
                   "the hierarchy menu shows the parent") &&
            expect(CheckGroupMenu(context), "a group turns its parameters on and off") &&
+           expect(isFunction_ || CheckLayers(context), "the layers of the parent are drawn") &&
            (isFunction_ ? expect(CheckApply(context), "Apply accepts the changes")
                         : expect(CheckPlatformStats(context),
                                  "the Platform Stats tab counts the shaders")));
