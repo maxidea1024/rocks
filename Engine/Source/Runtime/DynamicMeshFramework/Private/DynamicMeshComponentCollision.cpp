@@ -104,9 +104,13 @@ void DynamicMeshComponent::HoldCollisionUpdates(bool hold) noexcept {
         return;
     }
 
+    // 이미 미루는 중이면 기다리는 작업은 UpdateCollision으로 부탁한 것이다. 거두지 않는다.
+    const bool held = HoldsCollision();
     holdCollisionUpdates_ = hold;
     if (hold) {
-        PostponeCook();
+        if (!held) {
+            PostponeCook();
+        }
     } else if (!HoldsCollision()) {
         UpdateCollision();
     }
@@ -124,6 +128,20 @@ void DynamicMeshComponent::NoteCollisionChange(CollisionDue due) noexcept {
         collisionDue_ = due;
     }
 
+    if (HoldsCollision()) {
+        return;
+    }
+
+    // 속성은 만드는 중인 형상과 견줄 수 없다. 작업이 끝나면 견준다. 바로 다시 부탁하면 매 프레임
+    // 색을 바꾸는 메시가 작업을 끝없이 보낸다.
+    if (collisionDue_ == CollisionDue::Attributes && IsCollisionCooking()) {
+        return;
+    }
+
+    ApplyCollisionDue();
+}
+
+void DynamicMeshComponent::OnCollisionCookFinished() noexcept {
     if (!HoldsCollision()) {
         ApplyCollisionDue();
     }
@@ -152,6 +170,13 @@ DynamicMeshComponent::CollisionChangeFor(CollisionDue due) const noexcept {
 
     if (due == CollisionDue::Settings) {
         return CollisionChange::Shape;
+    }
+
+    if (due == CollisionDue::Attributes && !IsCollisionCooking() &&
+        (IsCollisionPending() || IsBodyShapeStale())) {
+        // 시작하지 않은 작업은 시작할 때의 메시로 만든다. 만들지 못한 형상은 모양이 바뀔 때 다시
+        // 만든다. 색을 바꿀 때마다 실패를 되풀이하지 않는다.
+        return CollisionChange::None;
     }
 
     const RuntimeCollisionShape* const current = CurrentCollisionShape();
@@ -203,6 +228,12 @@ void DynamicMeshComponent::ReportCollisionLimit() const noexcept {
         return;
     }
 
+    // 충돌이 꺼져 있으면 body가 없다. 켜면 body를 만들 때 알린다.
+    const auto collision = ResolveOwnCollision();
+    if (!collision || !WantsBodyForCollision(collision.Value().collisionEnabled)) {
+        return;
+    }
+
     collisionLimitReported_ = true;
     LogContextScope context("World", GetWorld().Name());
     Log::Warning(LogDynamicMesh,
@@ -248,7 +279,6 @@ DynamicMeshComponent::BuildCollisionShape(RuntimeCollisionShape& shape) const no
         return added;
     }
 
-    ReportCollisionLimit();
     if (!WantsCollisionFaces()) {
         return Result<void>::Success();
     }
@@ -285,6 +315,11 @@ DynamicMeshComponent::BuildCollisionShape(RuntimeCollisionShape& shape) const no
     return shape.elements.TryPushBack(element);
 }
 
+Result<void> DynamicMeshComponent::BuildBodyGeometry(BodyGeometry& geometry) const noexcept {
+    ReportCollisionLimit();
+    return RuntimeCollisionMeshComponent::BuildBodyGeometry(geometry);
+}
+
 Result<void> DynamicMeshComponent::AppendCollisionVertices(Array<Vec3d>& vertices) const noexcept {
     return detail::AppendCollisionPoints(GetMesh(), vertices);
 }
@@ -319,7 +354,8 @@ void DynamicMeshComponent::OnDeferCollisionAssigned() noexcept {
     }
 
     (void)ConsumeEditEffectHold(EditEffect::Rebuild);
-    if (deferCollisionUpdates_) {
+    // HoldCollisionUpdates로 이미 미루는 중이면 기다리는 작업은 UpdateCollision으로 부탁한 것이다.
+    if (deferCollisionUpdates_ && !holdCollisionUpdates_) {
         PostponeCook();
     }
 }

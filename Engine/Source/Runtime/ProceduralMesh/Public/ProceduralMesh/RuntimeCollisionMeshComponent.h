@@ -97,6 +97,16 @@ protected:
         return bodyShapeStale_;
     }
 
+    // 작업 스레드가 형상을 만들고 있다. 그동안 메시를 바꿔도 그 형상에는 들어가지 않는다.
+    bool IsCollisionCooking() const noexcept {
+        return cookState_ == CookState::Running;
+    }
+
+    // 작업의 결과(실패도)를 처리한 뒤에 부른다. 새 형상은 CurrentCollisionShape다. 작업이 도는
+    // 동안의 변경을 새 형상과 견주어 정하는 파생 클래스가 재정의한다. 기본은 아무 일도 하지 않는다.
+    virtual void OnCollisionCookFinished() noexcept {
+    }
+
     // 기다리던 작업과 앞 형상을 버린다. 다음에 body를 만들 때 지금 값으로 만든다.
     void DropCollisionShape() noexcept;
     // body가 쓰는 형상이다. 메시를 바꾼 뒤 새 형상을 기다리는 동안에는 앞 형상이다. 없으면 지금

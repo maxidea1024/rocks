@@ -55,6 +55,7 @@ RuntimeCollisionMeshComponent::WithdrawCollisionUpdate() noexcept {
     if (cookState_ == CookState::Queued) {
         // 하위 시스템의 차례에는 남지만, 기다리지 않는 컴포넌트는 지나친다.
         cookState_ = CookState::Idle;
+        cookChange_ = CollisionChange::None;
         return CollisionChange::Shape;
     }
 
@@ -229,9 +230,7 @@ void RuntimeCollisionMeshComponent::FinishCook(uint32 ticket, ErrorCode error,
         return;
     }
 
-    const CollisionChange change = cookChange_;
     cookState_ = CookState::Idle;
-    cookChange_ = CollisionChange::None;
     if (error == ErrorCode::None) {
         cookFailed_ = false;
         SharedPtr<RuntimeCollisionShape> previous = Move(collisionShape_);
@@ -248,9 +247,16 @@ void RuntimeCollisionMeshComponent::FinishCook(uint32 ticket, ErrorCode error,
         }
     }
 
-    // 형상을 바꾸는 동안 난 이벤트가 등록을 풀 수 있다.
+    // 형상을 바꾸는 동안 이벤트를 받은 코드가 밀린 변경을 거두거나 등록을 풀 수 있다.
+    const CollisionChange change = cookChange_;
+    cookChange_ = CollisionChange::None;
     if (IsRegistered()) {
         UpdateCollisionShape(change);
+    }
+
+    // 위에서 난 이벤트도 등록을 풀 수 있다.
+    if (IsRegistered()) {
+        OnCollisionCookFinished();
     }
 }
 

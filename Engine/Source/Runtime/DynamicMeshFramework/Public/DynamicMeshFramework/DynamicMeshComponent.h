@@ -128,6 +128,7 @@ public:
 
     // 재정의한 슬롯과 메시가 쓰는 가장 큰 번호까지 센다.
     usize NumMaterials() const noexcept override;
+    Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept override;
 
     // 슬롯을 materials로 통째로 바꾼다(UE ConfigureMaterialSet). 뒤에 남은 슬롯은 없앤다. 오류:
     // SetMaterial과 같다. 앞에서부터 넣다가 실패하면 거기까지는 바뀐 채다.
@@ -352,6 +353,7 @@ public:
 protected:
     Result<void> BuildCollisionShape(RuntimeCollisionShape& shape) const noexcept override;
     Result<void> AppendCollisionVertices(Array<Vec3d>& vertices) const noexcept override;
+    void OnCollisionCookFinished() noexcept override;
 
     // 클래스 기본 충돌 profile이다(UE 생성자 — 처음에는 부딪치지 않는다).
     StringView DefaultCollisionProfileName() const noexcept override {

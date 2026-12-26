@@ -383,6 +383,21 @@ TEST(DynamicMeshCollision_LimitIsQuietWithoutTriangleCollision) {
     CHECK(bench.HitsAt(20.0, 20.0, BoxTop, true) && logs.Warnings() == before);
 }
 
+// 충돌이 꺼져 있으면 알릴 것이 없고, 켜는 때 알린다.
+TEST(DynamicMeshCollision_LimitIsReportedWhenCollisionTurnsOn) {
+    LogCounts logs;
+    CollisionBench bench;
+    REQUIRE(logs.ready && bench.ready);
+    REQUIRE(bench.Command("dynamic_mesh.max_collision_triangles 3"));
+    const uint32 before = logs.Warnings();
+    bench.Set([](DynamicMeshComponent& mesh) noexcept { mesh.SetComplexAsSimpleCollision(true); });
+    REQUIRE(bench.EditMesh(&BuildSlab));
+    REQUIRE(bench.EditMesh([](DynamicMesh& mesh) noexcept { return RaiseAll(mesh, 5.0); }));
+    CHECK(logs.Warnings() == before);
+    REQUIRE(bench.Block());
+    CHECK(bench.Misses(20.0, 20.0) && logs.Warnings() == before + 1);
+}
+
 TEST(DynamicMeshCollision_TriangleLimit) {
     LogCounts logs;
     CollisionBench bench;

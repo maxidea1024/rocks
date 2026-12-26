@@ -340,7 +340,10 @@ void RunDynamicMeshScene(const ProceduralMeshSceneInput& input,
               SameColor(cut, left, base, left) && SameColor(cut, right, base, right),
           "the rest of the edited mesh stays in place with its material");
 
-    check(DepthAt(cut, away) == 0 && DepthAt(run[DynamicSceneStep::TwoSided], away) == depth,
+    // 깊이만 보면 depth prepass만 뒷면을 그려도 통과한다.
+    const TerrainWorldSceneFrame& twoSided = run[DynamicSceneStep::TwoSided];
+    check(DepthAt(cut, away) == 0 && DepthAt(twoSided, away) == depth &&
+              !SameColor(twoSided, away, cut, away),
           "a two-sided editable mesh draws its back");
     check(run.WritePicture(input.host), "the editable mesh picture is written");
 }

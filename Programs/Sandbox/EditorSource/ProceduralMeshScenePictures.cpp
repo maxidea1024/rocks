@@ -29,6 +29,9 @@ render::ViewDesc ProceduralSceneView() noexcept {
     view.post.antiAliasing = render::AntiAliasingMethod::None;
     view.post.ambientOcclusionIntensity = 0.0f;
     view.post.screenSpaceReflectionIntensity = 0.0f;
+    // 같은 색인지를 픽셀 값으로 견준다. 자리나 이웃에 따라 색이 달라지면 안 된다.
+    view.post.bloomIntensity = 0.0f;
+    view.post.vignetteIntensity = 0.0f;
     view.post.exposureMethod = render::AutoExposureMethod::Manual;
     view.post.applyPhysicalCameraExposure = false;
     view.post.quantizationDither = false;

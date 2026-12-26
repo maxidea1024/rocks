@@ -4,6 +4,8 @@
 
 #include <Platform/Thread.h>
 #include <ProceduralMesh/Private/RuntimeCollisionCookSubsystem.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
 
 using namespace dynamic_mesh_collision_test;
 
@@ -46,6 +48,53 @@ struct AsyncBench {
                 return Result<void>::Success();
             })
             .IsOk();
+    }
+
+    // 법선만 바꾼다. 충돌하는 면은 그대로다.
+    bool TurnNormals(float x) noexcept {
+        return bench
+            .EditMesh([&](DynamicMesh& mesh) noexcept {
+                MeshAttributes& attributes = mesh.Attributes();
+                if (attributes.Normals() == nullptr &&
+                    (!attributes.EnableNormals() || !attributes.Normals()->CreatePerVertex())) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                for (const uint32 element : attributes.Normals()->Elements()) {
+                    CHECK(attributes.Normals()->SetValue(element, Vec3(x, 0.0f, 1.0f)) ==
+                          MeshEditStatus::Ok);
+                }
+
+                return Result<void>::Success();
+            })
+            .IsOk();
+    }
+
+    bool UseMaterial(uint32 triangle, uint32 material) noexcept {
+        return bench
+            .EditMesh([&](DynamicMesh& mesh) noexcept {
+                MeshAttributes& attributes = mesh.Attributes();
+                if (attributes.MaterialIds() == nullptr && !attributes.EnableMaterialIds()) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+
+                CHECK(attributes.MaterialIds()->Set(triangle, material) == MeshEditStatus::Ok);
+                return Result<void>::Success();
+            })
+            .IsOk();
+    }
+
+    void Hold(bool held) noexcept {
+        bench.Set([&](DynamicMeshComponent& mesh) noexcept { mesh.HoldCollisionUpdates(held); });
+    }
+
+    void Defer(bool enabled) noexcept {
+        bench.Set(
+            [&](DynamicMeshComponent& mesh) noexcept { mesh.SetDeferCollisionUpdates(enabled); });
+    }
+
+    void Update() noexcept {
+        bench.Set([](DynamicMeshComponent& mesh) noexcept { mesh.UpdateCollision(); });
     }
 
     // 보낸 작업이 끝나기를 기다린다. 결과는 다음 갱신이 넣는다.
@@ -158,6 +207,136 @@ TEST(DynamicMeshAsyncCollision_UpdateRetriesAFailedShape) {
     // 다 맞았으면 아무 일도 하지 않는다.
     bench.Set([](DynamicMeshComponent& mesh) noexcept { mesh.UpdateCollision(); });
     CHECK(!async.IsPending());
+}
+
+// 매 프레임 법선이나 색을 바꾸는 메시가 작업을 끝없이 보내지 않는다. 면의 머티리얼을 바꾼 것은
+// 끝난 형상과 다르므로 다시 만든다.
+TEST(DynamicMeshAsyncCollision_AttributeEditsDoNotCookAgain) {
+    AsyncBench async;
+    REQUIRE(async.ready && async.TurnNormals(0.1f) && !async.IsPending());
+    CollisionBench& bench = async.bench;
+    // 시작하지 않은 작업과 도는 작업을 만나는 편집이다.
+    REQUIRE(async.Remove(1) && async.TurnNormals(0.2f) && bench.Step(1));
+    REQUIRE(async.TurnNormals(0.3f) && async.IsPending());
+    async.Wait();
+    REQUIRE(bench.Step(1));
+    CHECK(!async.IsPending() && bench.TriangleAt(1) == -2 && bench.TriangleAt(0) == 0);
+
+    REQUIRE(async.Remove(2) && bench.Step(1) && async.UseMaterial(3, 1));
+    async.Wait();
+    REQUIRE(bench.Step(1));
+    CHECK(async.IsPending() && bench.TriangleAt(2) == -2);
+    async.Wait();
+    REQUIRE(bench.Step(1));
+    CHECK(!async.IsPending() && bench.TriangleAt(3) == 3);
+}
+
+TEST(DynamicMeshAsyncCollision_AttributeEditsDoNotRetryAFailedShape) {
+    AsyncBench async;
+    REQUIRE(async.ready && async.TurnNormals(0.1f));
+    CollisionBench& bench = async.bench;
+    detail::RuntimeCollisionCookTestHooks hooks;
+    hooks.failCook = ErrorCode::OutOfMemory;
+    detail::SetCookHooksForTesting(&hooks);
+    // 도는 동안 바꾼 것도 실패를 되풀이하지 않는다.
+    const bool sent = async.Remove(1) && bench.Step(1) && async.TurnNormals(0.2f);
+    detail::SetCookHooksForTesting(nullptr);
+    async.Wait();
+    REQUIRE(sent && bench.Step(1) && !async.IsPending());
+    REQUIRE(async.TurnNormals(0.3f));
+    CHECK(!async.IsPending() && bench.TriangleAt(1) == -1);
+
+    // 모양을 바꾸면 다시 만든다.
+    REQUIRE(async.Raise(20.0) && async.IsPending() && bench.Step(1));
+    async.Wait();
+    REQUIRE(bench.Step(1));
+    CHECK(!async.IsPending() && bench.TriangleAt(1) == -2 && bench.HitsAt(20.0, 20.0, 20.0));
+}
+
+// 이미 미루는 중에 다른 미루기를 켜도 UpdateCollision으로 부탁한 작업은 남는다.
+TEST(DynamicMeshAsyncCollision_SecondHoldKeepsRequestedWork) {
+    AsyncBench async;
+    REQUIRE(async.ready);
+    CollisionBench& bench = async.bench;
+    async.Defer(true);
+    REQUIRE(async.Remove(1) && !async.IsPending());
+    async.Update();
+    async.Hold(true);
+    CHECK(async.IsPending());
+    async.Hold(false);
+    REQUIRE(async.IsPending() && bench.Step(1));
+    async.Wait();
+    REQUIRE(bench.Step(1));
+    CHECK(!async.IsPending() && bench.TriangleAt(1) == -2);
+
+    async.Defer(false);
+    async.Hold(true);
+    REQUIRE(async.Remove(2) && !async.IsPending());
+    async.Update();
+    async.Defer(true);
+    REQUIRE(async.IsPending() && bench.Step(1));
+    async.Wait();
+    REQUIRE(bench.Step(1));
+    CHECK(!async.IsPending() && bench.TriangleAt(2) == -2);
+}
+
+// 끝난 형상이 낸 겹침 이벤트에서 미루기 시작하면, 도는 동안 바꾼 것도 함께 미룬다.
+TEST(DynamicMeshAsyncCollision_OverlapHandlersCanHold) {
+    AsyncBench async;
+    REQUIRE(async.ready);
+    CollisionBench& bench = async.bench;
+    // 겹침은 단순 형상으로 찾는다.
+    bench.Set([](DynamicMeshComponent& mesh) noexcept { mesh.SetComplexAsSimpleCollision(false); });
+    REQUIRE(bench.Step(1));
+    async.Wait();
+    REQUIRE(bench.Step(1) && !async.IsPending());
+
+    auto actor = bench.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto trigger = bench.world->AddComponent<BoxComponent>(actor.Value());
+    REQUIRE(trigger);
+    uint32 overlaps = 0;
+    REQUIRE(bench.world->With<BoxComponent>(
+        trigger.Value(), [&](BoxComponent& box) noexcept -> Result<void> {
+            if (auto sized = box.SetBoxExtent(Vec3d(500.0, 500.0, 500.0)); !sized) {
+                return sized;
+            }
+
+            if (auto set = box.SetCollisionResponseToAllChannels(CollisionResponse::Overlap);
+                !set) {
+                return set;
+            }
+
+            auto bound = box.componentOverlapBegan.TryAddLambda(
+                [&](WeakObjectRef<PrimitiveComponent>, WeakObjectRef<Actor>,
+                    WeakObjectRef<PrimitiveComponent> other, bool, const HitResult&) noexcept {
+                    if (other.Handle() == bench.component && overlaps++ == 0) {
+                        async.Hold(true);
+                    }
+                });
+            return bound ? Result<void>::Success() : Result<void>::Failure(bound.Error());
+        }));
+    REQUIRE(bench.Step(1) && overlaps == 0);
+
+    const auto useBox = [&](double top) noexcept {
+        DynamicMeshSimpleCollision shapes(bench.allocator);
+        CollisionBox box;
+        box.center = Vec3d(SlabCell, 50.0, top - 10.0);
+        box.size = Vec3d(400.0, 400.0, 20.0);
+        return shapes.boxes.TryPushBack(box) &&
+               bench.Edit([&](DynamicMeshComponent& mesh) noexcept {
+                   return mesh.SetSimpleCollision(shapes);
+               });
+    };
+    REQUIRE(useBox(70.0) && bench.Step(1) && useBox(90.0));
+    async.Wait();
+    REQUIRE(bench.Step(1));
+    CHECK(overlaps == 1 && !async.IsPending() && bench.HitsAt(20.0, 20.0, 70.0));
+    async.Hold(false);
+    REQUIRE(async.IsPending() && bench.Step(1));
+    async.Wait();
+    REQUIRE(bench.Step(1));
+    CHECK(!async.IsPending() && bench.HitsAt(20.0, 20.0, 90.0));
 }
 
 } // namespace dynamic_mesh_async_collision_tests_file

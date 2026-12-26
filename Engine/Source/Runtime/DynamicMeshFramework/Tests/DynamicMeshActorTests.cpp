@@ -35,7 +35,8 @@ TEST(DynamicMeshActor_StartsLikeUnreal) {
         mesh.SetComplexAsSimpleCollision(true);
         return mesh.ResetMeshToCube();
     }));
-    CHECK(bench.HitsAt(0.0, 0.0, CubeTop) && bench.HitsAt(0.0, 0.0, CubeTop, true));
+    // 윗면의 두 삼각형이 만나는 대각선을 피한다.
+    CHECK(bench.HitsAt(10.0, 20.0, CubeTop) && bench.HitsAt(10.0, 20.0, CubeTop, true));
     CHECK(bench.Misses(CubeTop + 5.0, 0.0));
     REQUIRE(bench.Edit([](DynamicMeshComponent& mesh) noexcept { return mesh.ResetMesh(); }));
     CHECK(bench.Misses(0.0, 0.0));
