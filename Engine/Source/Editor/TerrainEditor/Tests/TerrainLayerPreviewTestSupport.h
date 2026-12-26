@@ -3,10 +3,12 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include "../../../Runtime/AssetRuntime/Tests/ManagerTestSupport.h"
+
 #include <AssetRuntime/AssetPackagePreparer.h>
 #include <AssetRuntime/DerivedAsset.h>
 #include <AssetRuntime/DerivedAssetRecipes.h>
-#include <AssetRuntime/Tests/ManagerTestSupport.h>
+#include <Core/Containers/Array.h>
 #include <Core/Error.h>
 #include <Core/Text/String.h>
 #include <Terrain/TerrainAllocator.h>
@@ -90,6 +92,10 @@ public:
 
     Result<void> PrimaryInfo(AssetId, AssetPrimaryInfo&) const noexcept override {
         return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    Result<void> ListPrimaryAssets(TypeId, Array<AssetId>&) const noexcept override {
+        return Result<void>::Success();
     }
 
     DerivedAssetRecipes* DerivedRecipes() noexcept override {

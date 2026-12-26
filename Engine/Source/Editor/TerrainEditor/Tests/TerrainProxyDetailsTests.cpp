@@ -29,6 +29,7 @@
 
 #include "../Private/Panel/Proxy/TerrainInformationLabel.h"
 #include "../Private/Panel/Proxy/TerrainProxyDetails.h"
+#include "../../../Runtime/Terrain/Tests/TerrainRenderSendTestSupport.h"
 #include "TerrainPanelTestSupport.h"
 
 namespace rocks::test::terrain_editor::proxy_details_tests_file {
@@ -50,8 +51,9 @@ struct ProxyDetailsScene : PanelScene {
     }
 
     // 지형 하나와 Inspector를 만든다. gridSize가 0이 아니면 region으로 나눈다.
-    bool Open(AssetEnv& env, int32 gridSize) noexcept {
-        if (!Start(env) || !MakePanel() || !Divide(tools.guid, gridSize)) {
+    // settings는 World의 설정 문맥이다(렌더 장면을 붙이는 시험).
+    bool Open(AssetEnv& env, int32 gridSize, config::ConfigContext* settings = nullptr) noexcept {
+        if (!Start(env, true, settings) || !MakePanel() || !Divide(tools.guid, gridSize)) {
             return false;
         }
 
@@ -134,7 +136,8 @@ struct ProxyDetailsScene : PanelScene {
             StringView tag;
             if (Shown().Describe(key, item) &&
                 (item.internalName == name ||
-                 (item.persistId.Split("Information/", before, tag) && tag == name))) {
+                 (item.persistId.Split("Information/", before, tag) && tag == name) ||
+                 (item.persistId.Split("Polyte/", before, tag) && tag == name))) {
                 return key;
             }
 
@@ -183,7 +186,7 @@ struct ProxyDetailsScene : PanelScene {
         return read && read.Value();
     }
 
-    // "Information" 줄의 값 칸이다. 줄이 없으면 null이다.
+    // "Information"이나 "Polyte" 줄의 값 칸이다. 줄이 없으면 null이다.
     SharedPtr<ui::Element> InformationCell(StringView tag) noexcept {
         ui::PropertyGridItem item;
         const uint64 key = FindShown(tag);
@@ -373,6 +376,37 @@ TEST(TerrainProxyDetails_Information) {
     REQUIRE(scene.Inspect(two));
     CHECK(scene.FindShown("ComponentCount") == 0 && scene.FindShown("OverallResolution") == 0);
     CHECK(scene.FindShown("castShadow") != 0);
+}
+
+// "Polyte" 범주의 상태 줄은 묶음이 있을 때만 보이고, 고른 Actor들의 묶음을 센다.
+TEST(TerrainProxyDetails_PolyteStatus) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(terrain::RegisterTerrainConsoleSettings(context));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    terrain_render_send::SendFakeScene render;
+    terrain_render_send::SendFakeMaterials materials(render);
+    ProxyDetailsScene scene(env);
+    REQUIRE(scene.Open(env, 0, &context));
+    World& world = scene.GetWorld();
+    REQUIRE(world.SetRenderTerrainScene(&render));
+    REQUIRE(world.SetRenderMaterialScene(&materials));
+    render.Connect();
+    const ObjectHandle owner = scene.Owner(scene.tools.guid);
+    REQUIRE(world.Tick(terrain_render_send::SendStep));
+    REQUIRE(scene.Inspect({&owner, 1}));
+    CHECK(scene.FindShown("PolyteStatus") == 0 && scene.FindShown("enablePolyte") != 0);
+
+    REQUIRE(world.With<TerrainProxy>(
+        owner, [](TerrainProxy& proxy) noexcept { proxy.enablePolyte = true; }));
+    scene.tools.setup.Subsystem().PolyteGroupsChanged();
+    REQUIRE(world.Tick(terrain_render_send::SendStep));
+    REQUIRE(scene.Inspect({}) && scene.Inspect({&owner, 1}));
+    CHECK(scene.InformationShows("PolyteStatus", "Ready 0 of 1, 1 need a save"));
+    REQUIRE(scene.tools.setup.level.levels->Close());
 }
 
 // 새 region을 스트리밍으로 만들지는 스트리밍을 켠 레벨에서만 묻는다.

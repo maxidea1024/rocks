@@ -453,6 +453,11 @@ TEST(TerrainLevelTags_PolyteGroups) {
             CHECK(found == 1);
         }
 
+        // 모두 구멍인 묶음은 메시가 없다.
+        proxy->polyteGroups[0].isEmpty = true;
+        LevelNodeTagSink holes(env.allocator);
+        REQUIRE(collect(holes));
+        CHECK(holes.Tags().Size() == 1);
         REQUIRE(proxy->polyteGroups[1].level.TryAssign(AssetId{}, StringView()));
         LevelNodeTagSink unnamed(env.allocator);
         CHECK(collect(unnamed).Error() == ErrorCode::InvalidArgument);

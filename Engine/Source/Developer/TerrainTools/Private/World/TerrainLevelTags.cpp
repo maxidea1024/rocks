@@ -98,6 +98,10 @@ Result<void> LevelTagsOfProxy(ObjectRegistry& registry, const ObjectAccessContex
 
     String value(TerrainAllocator());
     for (const TerrainPolyteGroup& group : proxy.Value()->polyteGroups) {
+        if (group.isEmpty) {
+            continue;
+        }
+
         const auto recipe = TerrainPolyteRecipe::Of(proxy.Value()->terrainGuid, group);
         if (auto written = recipe.Encode(TerrainAllocator(), value); !written) {
             return written;

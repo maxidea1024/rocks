@@ -14,9 +14,11 @@
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <World/SceneComponent.generated.h>
 
+#include "../TerrainLog.h"
 #include "../World/TerrainObjectGone.h"
 #include "TerrainPolyteSystemState.h"
 
+#include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <World/World.h>
@@ -37,6 +39,20 @@ bool SamePolyteMembers(Span<const ObjectHandle> left, Span<const ObjectHandle> r
     }
 
     return true;
+}
+
+// 입력이 그대로여도 다음 Tick에 나아질 수 있는 실패인지다. 나머지(어긋난 값, 상한)는 다시 해도
+// 같으므로 입력이 바뀔 때까지 heightmap으로 둔다.
+bool IsPassingPolyteFailure(ErrorCode error) noexcept {
+    return error == ErrorCode::OutOfMemory || error == ErrorCode::NotReady ||
+           error == ErrorCode::Busy || error == ErrorCode::StaleHandle ||
+           error == ErrorCode::Destroyed;
+}
+
+// 이 시스템 모르게 파괴된(또는 파괴를 기다리는) 객체인지다. 파괴는 프레임 끝에 끝나므로 기다리는
+// 동안 끊지 않으면 다음에 훑을 때까지 죽은 메시를 가리킨다.
+bool IsPolyteObjectGone(World& world, ObjectHandle object) noexcept {
+    return world.IsPendingDestroy(object) || terrain::IsObjectGone(world, object);
 }
 
 bool SamePolytePlace(const Transform& left, const Transform& right) noexcept {
@@ -113,7 +129,7 @@ void TerrainPolyteSystem::State::RefreshHolder(World& world,
     }
 
     holder->visited = visit;
-    const bool isGone = !holder->actor.IsNull() && terrain::IsObjectGone(world, holder->actor);
+    const bool isGone = !holder->actor.IsNull() && IsPolyteObjectGone(world, holder->actor);
     bool keeps = !isGone && holder->isMovable == input.isMovable;
     if (keeps && !holder->actor.IsNull() && !SamePolytePlace(holder->placed, input.frame)) {
         auto root =
@@ -214,8 +230,9 @@ Result<void> TerrainPolyteSystem::State::RefreshEntry(World& world, const Terrai
         }
     }
 
+    const bool isMeshGone = ForgetGoneMesh(world, entry);
     const bool isSameMembers = SamePolyteMembers(entry.members.View(), members);
-    bool isSame = isSameMembers && entry.renderRevision == renderRevision &&
+    bool isSame = !isMeshGone && isSameMembers && entry.renderRevision == renderRevision &&
                   entry.materialRevision == input.materialRevision &&
                   entry.connectionSerial == connectionSerial && entry.saved == saved &&
                   entry.settings == input.settings &&
@@ -256,7 +273,6 @@ Result<void> TerrainPolyteSystem::State::RefreshEntry(World& world, const Terrai
     }
 #endif
 
-    entry.terrain = input.terrain;
     entry.actorLocation = input.actorLocation;
     entry.firstCell = firstCell;
     entry.renderRevision = renderRevision;
@@ -274,6 +290,27 @@ Result<void> TerrainPolyteSystem::State::RefreshEntry(World& world, const Terrai
 
 Result<void> TerrainPolyteSystem::State::ResolveEntry(World& world,
                                                       TerrainPolyteEntry& entry) noexcept {
+    const TerrainPolyteGroupState before = entry.state;
+    (void)ForgetGoneMesh(world, entry);
+    auto resolved = TryResolveEntry(world, entry);
+    if (!resolved && !IsPassingPolyteFailure(resolved.Error())) {
+        if (before != TerrainPolyteGroupState::Missing) {
+            Log::Warning(terrain::LogTerrain,
+                         "The Polyte mesh of the terrain components from ({X}, {Y}) could not be "
+                         "drawn, so they stay a heightmap: {Error}",
+                         entry.firstCell.x, entry.firstCell.y, ErrorCodeName(resolved.Error()));
+        }
+
+        entry.state = TerrainPolyteGroupState::Missing;
+        resolved = Result<void>::Success();
+    }
+
+    hasMissing = hasMissing || entry.state == TerrainPolyteGroupState::Missing;
+    return resolved;
+}
+
+Result<void> TerrainPolyteSystem::State::TryResolveEntry(World& world,
+                                                         TerrainPolyteEntry& entry) noexcept {
     TerrainPolyteDrawSettings drawing;
     AssetId asset;
     auto judged = Judge(world, entry, drawing, asset);
@@ -366,6 +403,10 @@ TerrainPolyteSystem::State::Judge(World& world, TerrainPolyteEntry& entry,
     }
 #endif
 
+    if (entry.saved->isEmpty) {
+        return is(TerrainPolyteGroupState::Empty);
+    }
+
     auto id = PolyteMeshAsset(entry.terrain, *entry.saved);
     if (!id) {
         return id.Error() == ErrorCode::OutOfMemory ? Judged::Failure(id.Error())
@@ -375,6 +416,7 @@ TerrainPolyteSystem::State::Judge(World& world, TerrainPolyteEntry& entry,
     asset = id.Value();
     const bool isShown = !entry.mesh.IsNull() && entry.meshAsset == asset;
     if (!isShown && !HasPolyteMeshAsset(world, asset)) {
+        ReportMissingMesh(world, entry.terrain);
         return is(TerrainPolyteGroupState::Missing);
     }
 
@@ -514,6 +556,35 @@ void TerrainPolyteSystem::State::DropMesh(World& world, TerrainPolyteEntry& entr
         entry.mesh = ObjectHandle{};
         entry.meshAsset = AssetId{};
     }
+}
+
+bool TerrainPolyteSystem::State::ForgetGoneMesh(World& world, TerrainPolyteEntry& entry) noexcept {
+    if (entry.mesh.IsNull() || !IsPolyteObjectGone(world, entry.mesh)) {
+        return false;
+    }
+
+    DropMesh(world, entry);
+    return true;
+}
+
+void TerrainPolyteSystem::State::ReportMissingMesh(const World& world,
+                                                   const Guid& terrain) noexcept {
+    // 에디터와 Tryout에서는 저장하면 생기고, 상세 패널이 보인다.
+    if (world.Kind() != WorldKind::Game) {
+        return;
+    }
+
+    for (const Guid& reported : reportedTerrains) {
+        if (reported == terrain) {
+            return;
+        }
+    }
+
+    Log::Info(terrain::LogTerrain,
+              "Terrain {Terrain} is drawn as a heightmap where its Polyte meshes were not cooked",
+              terrain);
+    // 적지 못하면 다음에 한 번 더 알린다.
+    (void)reportedTerrains.TryPushBack(terrain);
 }
 
 #if ROCKS_WITH_EDITOR_DATA

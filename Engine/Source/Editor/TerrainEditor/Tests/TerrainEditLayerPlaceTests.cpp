@@ -4,6 +4,8 @@
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include "../../../Developer/ToolElements/Tests/DialogTestBench.h"
+
 #include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
 #include <Core/Error.h>
@@ -16,7 +18,6 @@
 #include <Terrain/TerrainSettings.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
-#include <ToolElements/Tests/DialogTestBench.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/DragOverReply.h>
 #include <UiFramework/Scrolling/ScrollView.h>

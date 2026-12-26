@@ -689,6 +689,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TerrainPolyteGroup::isEmpty",
+      "id": "4f164416eaf347e1bab04b105ee54732",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TerrainPolyteGroup::level",
       "id": "3635288312534dc78a8720c26a545183",
       "aliases": [],

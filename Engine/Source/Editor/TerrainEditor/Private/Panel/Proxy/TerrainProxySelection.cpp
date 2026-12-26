@@ -181,6 +181,25 @@ void TerrainProxySelection::SetOverridden(StringView name, bool isOverridden,
 
 // --- 값
 
+TerrainPolyteGroupCounts TerrainProxySelection::PolyteCounts() const noexcept {
+    TerrainPolyteGroupCounts total;
+    World* const world = FindWorld();
+    const auto* terrains =
+        world != nullptr ? world->GetSubsystem<TerrainWorldSubsystem>() : nullptr;
+    if (terrains == nullptr) {
+        return total;
+    }
+
+    for (const ObjectHandle proxy : proxies_) {
+        const TerrainPolyteGroupCounts counts = terrains->Polyte().Counts(*world, proxy);
+        for (usize state = 0; state < TerrainPolyteGroupStateCount; ++state) {
+            total.groups[state] += counts.groups[state];
+        }
+    }
+
+    return total;
+}
+
 const TerrainProxyInformation* TerrainProxySelection::Information() noexcept {
     World* const world = FindWorld();
     const TerrainInfo* const info =

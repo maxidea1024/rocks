@@ -5,6 +5,7 @@
 #include "Grass/TerrainGrassProgress.h"
 #include "TerrainEditorAssetOpen.h"
 #include "TerrainEditorLog.h"
+#include "TerrainPolyteSaving.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -321,7 +322,6 @@ void TerrainEditorWorldService::Ended(void* context, World& world) noexcept {
 void TerrainEditorWorldService::Saving(void* context, World& world, AssetId level,
                                        bool copy) noexcept {
     // 저장할 레벨과 상관없이 남은 예약을 모두 처리한다(5.7절 TN2d5).
-    (void)level;
     auto& self = *static_cast<TerrainEditorWorldService*>(context);
     if (TerrainEditorMerge* merge = self.Find(world)) {
         merge->ProcessBeforeSave();
@@ -342,6 +342,11 @@ void TerrainEditorWorldService::Saving(void* context, World& world, AssetId leve
     // 방금 만든 map과 앞의 처리에서 남은 것이 충돌에 들어간 채 저장한다.
     if (TerrainEditorMerge* merge = self.Find(world)) {
         merge->ProcessCollisionBeforeSave();
+    }
+
+    // 자동 저장의 사본은 묶음을 고치지 않는다: 사본의 높이로 만들 메시는 저장된 레벨에 없다.
+    if (!copy) {
+        (void)SaveTerrainPolyteGroups(world, level);
     }
 }
 

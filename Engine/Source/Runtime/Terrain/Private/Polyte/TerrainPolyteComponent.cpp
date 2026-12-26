@@ -84,6 +84,8 @@ TerrainPolyteComponent::TerrainPolyteComponent(Allocator& allocator) noexcept
     SetSelectable(false);
     SetAffectDistanceFieldLighting(false);
     SetAffectDynamicIndirectLighting(false);
+    // 지형 component와 같게 한다. 메시에만 그리기 거리가 생기면 늘 heightmap으로 그린다(16.6절).
+    SetAllowCullDistanceVolume(false);
     // UE처럼 WPO를 끈다(16.5절).
     SetEvaluateWorldPositionOffset(false);
 }
@@ -133,9 +135,11 @@ Result<void> TerrainPolyteComponent::UpdateSection(RenderTerrainScene& scene,
                                    section.instance.source == input.combination.material &&
                                    section.combination.View() == input.combination.layers.View();
     const bool wasMissing = section.instance.IsMissing();
-    if (isSameCombination && !wasMissing && section.connectionSerial == serial &&
-        section.heightmap == input.heightmap && section.weightmaps == input.weightmaps &&
-        section.materialParameterRevision == input.parameterRevision) {
+    const bool isSameInput = isSameCombination && section.connectionSerial == serial &&
+                             section.heightmap == input.heightmap &&
+                             section.weightmaps == input.weightmaps &&
+                             section.materialParameterRevision == input.parameterRevision;
+    if (isSameInput && !wasMissing) {
         return Result<void>::Success();
     }
 
@@ -173,6 +177,12 @@ Result<void> TerrainPolyteComponent::UpdateSection(RenderTerrainScene& scene,
             !made) {
             ReleaseSection(next);
             return made;
+        }
+
+        if (missing != ErrorCode::None && isSameInput) {
+            // 아직 얻지 못했다. 섹션은 그대로다.
+            ReleaseSection(next);
+            return Result<void>::Success();
         }
 
         if (missing != ErrorCode::None && !(isSameCombination && wasMissing)) {

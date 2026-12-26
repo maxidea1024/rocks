@@ -22,7 +22,8 @@ class InspectorClassLayouts;
 
 // 지형 Actor(Terrain과 TerrainRegion)의 Inspector 배치다(Docs/Design/Terrain 9.8.5절 — UE
 // FLandscapeProxyUIDetails). region의 상속 속성에 안내를, 덮어쓰기 가능 속성에 체크 상자를 달고,
-// 고른 것이 모두 한 지형의 것이면 "Information" 줄을 보인다. 스트리밍이 꺼진 레벨에서는 "New
+// 고른 것이 모두 한 지형의 것이면 "Information" 줄을 보인다. "Polyte" 범주에는 메시 묶음의 상태를
+// 보인다(16.7절). 스트리밍이 꺼진 레벨에서는 "New
 // Regions Spatially Loaded"를 숨긴다. 편집 World 밖의 객체(prefab 원형 등)는 보통 속성 그대로다.
 //
 // 사용 예(모듈의 Startup과 Shutdown):
@@ -64,6 +65,8 @@ private:
                                      const Selection& selection) noexcept;
     static Result<void> AddInformation(editor::InspectorLayoutBuilder& layout,
                                        const Selection& selection) noexcept;
+    static Result<void> AddPolyteStatus(editor::InspectorLayoutBuilder& layout,
+                                        const Selection& selection) noexcept;
 
     Allocator& allocator_;
     TerrainEditorWorldService& service_;

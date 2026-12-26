@@ -336,7 +336,8 @@ public:
     // Docs/Design/Terrain 16장). 메시는 레벨을 저장할 때 만든다. 그 밖에서는 heightmap으로 그린다.
     ROCKS_PROPERTY(Edit, Category = "Polyte", DisplayName = "Enable Polyte",
                    Help = "Render the terrain as Polyte meshes where Polyte is supported. The "
-                          "meshes are built when the level is saved.")
+                          "meshes are built when the level is saved. World Position Offset of the "
+                          "terrain material does not move them.")
     bool enablePolyte = false;
 
     // Polyte 메시의 묶음이다(공유 속성 아님 — proxy마다). 저장 전 처리가 채우고, 게임은 이것으로

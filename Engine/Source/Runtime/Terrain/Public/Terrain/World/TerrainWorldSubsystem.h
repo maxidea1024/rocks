@@ -87,7 +87,7 @@ public:
     // 간다.
     bool NeedsEditorFrame() const noexcept override {
         return grass_.HasPendingWork() || HasGrassMapsPending() ||
-               polyte_.HasPendingWork(renderInputSerial_);
+               (world_ != nullptr && polyte_.HasPendingWork(*world_, renderInputSerial_));
     }
 
     void OnTick(World& world, const TickContext& context) noexcept override;

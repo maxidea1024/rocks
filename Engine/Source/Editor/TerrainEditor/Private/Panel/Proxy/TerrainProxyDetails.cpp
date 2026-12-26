@@ -4,6 +4,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "TerrainInformationLabel.h"
+#include "TerrainPolyteStatusText.h"
 #include "TerrainProxySelection.h"
 
 #include <Base/InitializerList.h>
@@ -27,6 +28,9 @@ namespace {
 
 constexpr StringView ProxyDetailsOwner("TerrainEditorProxy");
 constexpr StringView ProxyDetailsCategory("Information");
+// 속성의 범주다(TerrainProxy.h).
+constexpr StringView ProxyDetailsPolyteCategory("Polyte");
+constexpr StringView ProxyDetailsPolyteTag("PolyteStatus");
 constexpr StringView ProxyDetailsLoadedField("newRegionsSpatiallyLoaded");
 // 레벨의 undo 메뉴에 보이는 이름이다(UE).
 constexpr StringView ProxyDetailsChangeTitle("Change Property Override");
@@ -41,6 +45,9 @@ constexpr TextLiteral ProxyDetailsOverrideText =
         "Check this box to override the parent terrain's property.");
 constexpr TextLiteral ProxyDetailsCountText = Loc("TerrainEditor.ProxyDetails.Count", "{Count}");
 constexpr TextLiteral ProxyDetailsSizeText = Loc("TerrainEditor.ProxyDetails.Size", "{X} x {Y}");
+
+constexpr TextLiteral ProxyDetailsPolyteText =
+    Loc("TerrainEditor.ProxyDetails.PolyteStatus", "Status");
 
 Text ProxyDetailsShow(const Optional<int32>& count) noexcept {
     return count ? ProxyDetailsCountText.Format({{"Count", *count}})
@@ -94,6 +101,18 @@ constexpr ProxyDetailsRow ProxyDetailsRows[] = {
          return ProxyDetailsShow(shown.overallResolution);
      }}};
 
+// 보이는 동안 source의 글을 따르는 값 칸이다.
+Result<SharedPtr<ui::Element>> MakeProxyDetailsLabel(Allocator& allocator,
+                                                     const SharedPtr<ui::TextShaper>& shaper,
+                                                     float fontSize,
+                                                     Delegate<Text()>&& source) noexcept {
+    auto label = SharedPtr<TerrainInformationLabel>::TryMake(allocator, allocator);
+    auto made = label ? label.Value()->Initialize(shaper, fontSize, Move(source))
+                      : Result<void>::Failure(label.Error());
+    return made ? Result<SharedPtr<ui::Element>>::Success(label.Value())
+                : Result<SharedPtr<ui::Element>>::Failure(made.Error());
+}
+
 } // namespace
 
 // --- 등록
@@ -139,6 +158,10 @@ Result<void> TerrainProxyDetails::Customize(editor::InspectorLayoutBuilder& layo
                                                 : layout.HideField(ProxyDetailsLoadedField);
     if (added && selection->HasRegions()) {
         added = AddOverrides(layout, selection);
+    }
+
+    if (added) {
+        added = AddPolyteStatus(layout, selection);
     }
 
     return added ? AddInformation(layout, selection) : Move(added);
@@ -196,22 +219,39 @@ Result<void> TerrainProxyDetails::AddInformation(editor::InspectorLayoutBuilder&
         row.makeValue = editor::InspectorRowFactory::CreateLambda(
             [selection, shaper, fontSize,
              kind](Allocator& allocator) noexcept -> Result<SharedPtr<ui::Element>> {
-                auto label = SharedPtr<TerrainInformationLabel>::TryMake(allocator, allocator);
-                auto made = label
-                                ? label.Value()->Initialize(
-                                      shaper, fontSize,
-                                      Delegate<Text()>::CreateLambda([selection, kind]() noexcept {
-                                          const auto* value = selection->Information();
-                                          return value != nullptr ? kind->show(*value) : Text();
-                                      }))
-                                : Result<void>::Failure(label.Error());
-                return made ? Result<SharedPtr<ui::Element>>::Success(label.Value())
-                            : Result<SharedPtr<ui::Element>>::Failure(made.Error());
+                return MakeProxyDetailsLabel(
+                    allocator, shaper, fontSize,
+                    Delegate<Text()>::CreateLambda([selection, kind]() noexcept {
+                        const auto* value = selection->Information();
+                        return value != nullptr ? kind->show(*value) : Text();
+                    }));
             });
         added = layout.AddCustomRow(ProxyDetailsCategory, Move(row));
     }
 
     return added;
+}
+
+Result<void> TerrainProxyDetails::AddPolyteStatus(editor::InspectorLayoutBuilder& layout,
+                                                  const Selection& selection) noexcept {
+    const SharedPtr<ui::TextShaper> shaper = layout.RowUi().shaper;
+    const float fontSize = layout.RowUi().fontSize;
+    editor::InspectorCustomRow row;
+    row.tag = ProxyDetailsPolyteTag;
+    row.name = Text(ProxyDetailsPolyteText);
+    row.toolTip = TerrainPolyteStatusToolTip();
+    row.visible = Delegate<bool()>::CreateLambda([selection]() noexcept {
+        return !TerrainPolyteStatusText(selection->PolyteCounts()).IsEmpty();
+    });
+    row.makeValue = editor::InspectorRowFactory::CreateLambda(
+        [selection, shaper,
+         fontSize](Allocator& allocator) noexcept -> Result<SharedPtr<ui::Element>> {
+            return MakeProxyDetailsLabel(
+                allocator, shaper, fontSize, Delegate<Text()>::CreateLambda([selection]() noexcept {
+                    return TerrainPolyteStatusText(selection->PolyteCounts());
+                }));
+        });
+    return layout.AddCustomRow(ProxyDetailsPolyteCategory, Move(row));
 }
 
 } // namespace rocks

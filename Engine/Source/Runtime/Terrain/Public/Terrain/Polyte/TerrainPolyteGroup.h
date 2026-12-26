@@ -39,6 +39,10 @@ struct TerrainPolyteGroup {
     // 메시의 모양을 정하는 데이터의 해시다(TerrainPolyteContentHash).
     ROCKS_PROPERTY()
     ContentHash contentHash;
+
+    // 모든 component가 구멍뿐이라 그릴 것이 없는 묶음이다. 메시를 만들지도 찾지도 않는다.
+    ROCKS_PROPERTY()
+    bool isEmpty = false;
 };
 
 } // namespace rocks

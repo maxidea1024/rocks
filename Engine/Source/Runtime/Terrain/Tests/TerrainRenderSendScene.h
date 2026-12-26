@@ -181,6 +181,8 @@ public:
         Item& item = components[componentCount++];
         item.baseCount = 0;
         item.overlayCount = 0;
+        // 연결을 다시 하면 자리를 다시 쓴다. 앞 component의 메시가 남으면 안 된다.
+        item.polyteMesh = ObjectHandle{};
         item.handle = SlotHandle{++lastIndex, 1};
         item.owner = owner;
         Store(item, desc, materials);
@@ -239,7 +241,7 @@ public:
     Result<void> SetPolyteMesh(SlotHandle component, ObjectHandle mesh) noexcept override {
         Record(SendCall::SetPolyteMesh);
         if (failPolyteMesh) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
+            return Result<void>::Failure(polyteMeshError);
         }
 
         for (usize index = 0; index < componentCount; ++index) {
@@ -388,6 +390,7 @@ public:
     bool failUpdateComponent = false;
     bool failEditorDisplay = false;
     bool failPolyteMesh = false;
+    ErrorCode polyteMeshError = ErrorCode::OutOfMemory;
     int32 failRegionMip = -1;
     // None이 아니면 RequestGrassMap이 이 오류로 실패한다.
     ErrorCode failGrassMap = ErrorCode::None;

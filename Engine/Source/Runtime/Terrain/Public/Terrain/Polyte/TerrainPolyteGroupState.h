@@ -5,7 +5,8 @@
 namespace rocks {
 
 // Polyte 메시 묶음 하나의 상태다(Docs/Design/Terrain 16.7절). 여럿에 맞으면 위의 것이다.
-// Loading과 Ready만 메시를 갖는다. Ready여도 화면은 렌더러가 view마다 정한다(16.6절).
+// 메시로 그릴 수 있는 것은 Ready뿐이고, 그때도 화면은 렌더러가 view마다 정한다(16.6절). 나머지는
+// heightmap으로 그린다.
 enum class TerrainPolyteGroupState : uint8 {
     // component끼리 그림자 같은 그리기 설정이 다르다.
     Mixed,
@@ -18,6 +19,8 @@ enum class TerrainPolyteGroupState : uint8 {
     Checking,
     // 저장된 묶음이 없거나 지금 지형과 다르다. 레벨을 저장하면 맞는다.
     Stale,
+    // 모두 구멍이라 메시로 그릴 것이 없다.
+    Empty,
     // 메시 에셋이나 칠 layer 조합 머티리얼이 없다.
     Missing,
     // 메시를 만들거나 읽는 중이다.
@@ -25,6 +28,6 @@ enum class TerrainPolyteGroupState : uint8 {
     Ready,
 };
 
-inline constexpr usize TerrainPolyteGroupStateCount = 8;
+inline constexpr usize TerrainPolyteGroupStateCount = 9;
 
 } // namespace rocks

@@ -1,5 +1,5 @@
-// 지형 Polyte 메시의 수명 시험이다(Docs/Design/Terrain 16.7절): 묶음의 여덟 상태, 붓과 undo,
-// Tick마다의 해시 수, 머티리얼 값, region과 레벨, 이동, 게임, 할당 실패.
+// 지형 Polyte 메시의 수명 시험이다(Docs/Design/Terrain 16.7절): 묶음의 아홉 상태, 붓과 undo,
+// Tick마다의 해시 수, 머티리얼 값, region과 레벨, 이동, 게임, 사라진 객체, 지형마다의 실패.
 #include <Base/InitializerList.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Components/TerrainWeightmapAllocation.h>
@@ -92,7 +92,7 @@ TEST(Terrain_PolyteMeshesFollowTheSavedGroups) {
 }
 
 // 저장하지 않았으면 Stale, 메시가 색인에 없거나 읽은 메시에 Polyte 데이터가 없으면 Missing이다.
-// 없는 메시는 다음에 훑을 때 다시 찾는다.
+// 없는 메시는 저장이 끝나 에셋이 바뀌면 다시 찾는다.
 TEST(Terrain_PolyteGroupsWithoutAMesh) {
     PolyteRig rig;
     REQUIRE(rig.Start(PairBases));
@@ -104,10 +104,17 @@ TEST(Terrain_PolyteGroupsWithoutAMesh) {
     CHECK(rig.AllAre(State::Missing));
     CHECK(rig.Meshes().IsEmpty() && rig.AllLinked(false));
 
+    CHECK(!rig.Subsystem().NeedsEditorFrame());
+
     REQUIRE(rig.Index(rig.terrain));
-    rig.Subsystem().PolyteGroupsChanged();
+    REQUIRE(rig.Tick());
+    CHECK(rig.AllAre(State::Missing));
+    const AssetId saved[] = {PolyteLevelId};
+    REQUIRE(rig.manager.manager->RefreshAssets(saved) && rig.manager.Pump());
+    CHECK(rig.Subsystem().NeedsEditorFrame());
     REQUIRE(rig.Tick());
     CHECK(rig.AllAre(State::Loading) && rig.AllLinked(true));
+    CHECK(!rig.Subsystem().NeedsEditorFrame());
 
     PolyteShown shown;
     REQUIRE(ShownOnce(rig, shown));
@@ -115,8 +122,30 @@ TEST(Terrain_PolyteGroupsWithoutAMesh) {
     CHECK(rig.AllAre(State::Missing));
 }
 
+// 모두 구멍인 묶음은 메시를 찾지 않는다. 구멍이 메워지면 저장할 때까지 Stale이다.
+TEST(Terrain_PolyteGroupsOfHolesHaveNoMesh) {
+    PolyteRig rig(WorldKind::Game);
+    REQUIRE(rig.Start(TwoGroupBases));
+    REQUIRE(rig.Save());
+    REQUIRE(rig.OnProxy(
+        rig.terrain, [](TerrainProxy& proxy) noexcept { proxy.polyteGroups[0].isEmpty = true; }));
+    const uint32 infos = rig.rig.logs.Infos();
+    REQUIRE(rig.Tick(2));
+    CHECK(rig.CountOf(State::Empty) == 1 && rig.CountOf(State::Loading) == 1);
+    CHECK(rig.Meshes().Size() == 1);
+    CHECK(rig.Linked(rig.components[0]).IsNull() && !rig.Linked(rig.components[2]).IsNull());
+    CHECK(!rig.Subsystem().NeedsEditorFrame());
+    CHECK(rig.rig.logs.Infos() == infos && rig.rig.logs.Warnings() == 0);
+#if ROCKS_WITH_EDITOR_DATA
+    constexpr uint16 Filled = 9000;
+    REQUIRE(rig.Sculpt(rig.components[0], Filled));
+    REQUIRE(rig.Tick(2));
+    CHECK(rig.CountOf(State::Stale) == 1 && rig.CountOf(State::Empty) == 0);
+#endif
+}
+
 // 그리기 설정이 묶음 안에서 다르거나, 그리기 거리가 있거나, 숨은 묶음은 메시가 없다. 되돌리면
-// 해시를 다시 구하지 않고 바로 만든다.
+// 해시를 다시 구하지 않고 바로 만든다. 설정은 그 Tick 끝에 렌더 장면으로 가고 다음 Tick에 본다.
 TEST(Terrain_PolyteGroupsNeedOneDrawSetting) {
     PolyteRig rig;
     REQUIRE(rig.Start(PairBases));
@@ -125,13 +154,13 @@ TEST(Terrain_PolyteGroupsNeedOneDrawSetting) {
 
     REQUIRE(rig.rig.On(rig.components[1],
                        [](TerrainComponent& value) noexcept { value.SetCastShadow(false); }));
-    REQUIRE(rig.Tick());
+    REQUIRE(rig.Tick(2));
     CHECK(rig.AllAre(State::Mixed) && rig.Meshes().IsEmpty() && rig.AllLinked(false));
 
     // 모두 같으면 메시가 그 설정을 받는다.
     REQUIRE(rig.rig.On(rig.components[0],
                        [](TerrainComponent& value) noexcept { value.SetCastShadow(false); }));
-    REQUIRE(rig.Tick());
+    REQUIRE(rig.Tick(2));
     CHECK(rig.AllAre(State::Loading) && rig.AllLinked(true));
     PolyteShown shown;
     REQUIRE(ShownOnce(rig, shown));
@@ -141,18 +170,24 @@ TEST(Terrain_PolyteGroupsNeedOneDrawSetting) {
     REQUIRE(OnAll(rig, [](TerrainComponent& value) noexcept {
         return value.SetDesiredMaxDrawDistance(Distance);
     }));
-    REQUIRE(rig.Tick());
+    REQUIRE(rig.Tick(2));
     CHECK(rig.AllAre(State::DrawDistance) && rig.Meshes().IsEmpty() && rig.AllLinked(false));
 
     REQUIRE(OnAll(rig, [](TerrainComponent& value) noexcept {
         return value.SetDesiredMaxDrawDistance(0.0f);
     }));
     REQUIRE(OnAll(rig, [](TerrainComponent& value) noexcept { value.SetVisibility(false); }));
-    REQUIRE(rig.Tick());
+    REQUIRE(rig.Tick(2));
     CHECK(rig.AllAre(State::Hidden) && rig.Meshes().IsEmpty() && rig.AllLinked(false));
 
+    // 하나만 보이면 메시 하나로 나타낼 수 없다.
+    REQUIRE(rig.rig.On(rig.components[0],
+                       [](TerrainComponent& value) noexcept { value.SetVisibility(true); }));
+    REQUIRE(rig.Tick(2));
+    CHECK(rig.AllAre(State::Mixed) && rig.Meshes().IsEmpty() && rig.AllLinked(false));
+
     REQUIRE(OnAll(rig, [](TerrainComponent& value) noexcept { value.SetVisibility(true); }));
-    REQUIRE(rig.Tick());
+    REQUIRE(rig.Tick(2));
     CHECK(rig.AllAre(State::Loading) && rig.AllLinked(true));
     CHECK(rig.rig.logs.Warnings() == 0 && rig.rig.logs.Errors() == 0);
 }
@@ -256,7 +291,9 @@ TEST(Terrain_PolyteHashesWaitForTheMerge) {
     REQUIRE(rig.Tick(4));
     CHECK(rig.AllAre(State::Checking) && !subsystem.NeedsEditorFrame());
 
+    // 병합이 바꾼 것 없이 끝나도 다시 본다.
     REQUIRE(subsystem.TakeMergeRequests(rig.TerrainId(), batch));
+    CHECK(subsystem.NeedsEditorFrame());
     REQUIRE(
         subsystem.RequestMerge(rig.TerrainId(), rig.components[0], TerrainMergeKind::Collision));
     REQUIRE(rig.Tick(2));
@@ -470,7 +507,8 @@ TEST(Terrain_PolyteMeshesMoveWithTheTerrain) {
     CHECK(rig.Linked(rig.components[1]) == movable.component);
 }
 
-// 게임과 Tryout도 같은 묶음을 그린다. 매니페스트에 없는 메시는 알리지 않고 heightmap으로 그린다.
+// 게임과 Tryout도 같은 묶음을 그린다. 매니페스트에 없는 메시는 heightmap으로 그리고, 게임은
+// 지형마다 한 번 알린다.
 TEST(Terrain_PolyteMeshesInGameWorlds) {
     for (const WorldKind kind : {WorldKind::Game, WorldKind::Tryout}) {
         PolyteRig rig(kind);
@@ -479,7 +517,11 @@ TEST(Terrain_PolyteMeshesInGameWorlds) {
         Array<AssetId> meshes(TerrainAllocator());
         REQUIRE(rig.ListMeshes(rig.terrain, meshes) && meshes.Size() == 2);
         REQUIRE(rig.preparer.meshes.TryPushBack(meshes[0]));
+        const uint32 infos = rig.rig.logs.Infos();
         REQUIRE(rig.Tick(2));
+        rig.Subsystem().PolyteGroupsChanged();
+        REQUIRE(rig.Tick());
+        CHECK(rig.rig.logs.Infos() - infos == (kind == WorldKind::Game ? 1u : 0u));
         CHECK(rig.CountOf(State::Loading) == 1 && rig.CountOf(State::Missing) == 1);
         PolyteShown shown;
         REQUIRE(ShownOnce(rig, shown));
@@ -538,6 +580,90 @@ TEST(Terrain_PolyteRetriesAfterAFailure) {
         REQUIRE(rig.GetWorld().Shutdown());
         CHECK(rig.preparer.recipes.held == 0 && rig.rig.materials.LiveCount() == 0);
     }
+}
+
+// 다시 해도 같은 실패는 Warning 한 번 뒤 heightmap으로 두고 입력이 바뀔 때만 다시 한다. 프레임을
+// 이어 달라고 하지 않는다.
+TEST(Terrain_PolyteSettlesAfterALastingFailure) {
+    PolyteRig rig;
+    REQUIRE(rig.Start(PairBases));
+    REQUIRE(rig.Save());
+    rig.rig.scene.failPolyteMesh = true;
+    rig.rig.scene.polyteMeshError = ErrorCode::CapacityExceeded;
+    REQUIRE(rig.Tick(2));
+    CHECK(rig.AllAre(State::Missing) && rig.AllLinked(false));
+    CHECK(rig.rig.logs.Warnings() == 1 && !rig.Subsystem().NeedsEditorFrame());
+
+    rig.Subsystem().PolyteGroupsChanged();
+    REQUIRE(rig.Tick());
+    CHECK(rig.AllAre(State::Missing) && rig.rig.logs.Warnings() == 1);
+
+    rig.rig.scene.failPolyteMesh = false;
+    rig.Subsystem().PolyteGroupsChanged();
+    REQUIRE(rig.Tick());
+    CHECK(rig.AllAre(State::Loading) && rig.AllLinked(true) && rig.rig.logs.Warnings() == 1);
+}
+
+// 지형 하나가 계속 실패해도 다른 지형의 메시는 끄는 대로 사라진다.
+TEST(Terrain_PolyteFailureStaysInItsTerrain) {
+    PolyteRig rig;
+    REQUIRE(rig.Start(PairBases));
+    REQUIRE(rig.Save());
+    REQUIRE(rig.MakeReady());
+    PolyteShown shown;
+    REQUIRE(ShownOnce(rig, shown));
+
+    SendTerrain other = rig.place;
+    other.guidLow = 2;
+    Array<ObjectHandle> added(TerrainAllocator());
+    const ObjectHandle failing = rig.rig.Spawn(other, PairBases, added);
+    REQUIRE(rig.Fill(failing, added.View()));
+    REQUIRE(rig.Save(failing));
+    // component의 heightmap 머티리얼은 이미 있다.
+    REQUIRE(rig.Tick());
+    rig.rig.materials.failCreate = true;
+    REQUIRE(rig.Tick(2));
+    CHECK(rig.AllAre(State::Ready, 1, rig.terrain) && rig.AllLinked(true));
+    CHECK(rig.AllAre(State::Checking, 1, failing) && rig.Subsystem().NeedsEditorFrame());
+
+    REQUIRE(rig.OnProxy(rig.terrain, [](TerrainProxy& proxy) noexcept {
+        proxy.enablePolyte = false;
+        return proxy.ResendRenderValues();
+    }));
+    REQUIRE(rig.Tick());
+    REQUIRE(rig.GetWorld().Settle());
+    CHECK(rig.AllLinked(false) && !rig.GetWorld().HasActor(shown.actor));
+    CHECK(rig.AllAre(State::Checking, 1));
+
+    rig.rig.materials.failCreate = false;
+    REQUIRE(rig.Tick());
+    CHECK(rig.AllAre(State::Loading, 1, failing) && rig.rig.logs.Warnings() == 1);
+}
+
+// 메시나 지형 component가 이 시스템 모르게 사라져도 다음에 훑을 때 바로잡는다.
+TEST(Terrain_PolyteForgetsGoneObjects) {
+    PolyteRig rig;
+    REQUIRE(rig.Start(PairBases));
+    REQUIRE(rig.Save());
+    REQUIRE(rig.MakeReady());
+    World& world = rig.GetWorld();
+    PolyteShown first;
+    REQUIRE(ShownOnce(rig, first));
+    REQUIRE(world.DestroyComponent(first.component));
+    rig.Subsystem().PolyteGroupsChanged();
+    REQUIRE(rig.Tick());
+    PolyteShown second;
+    REQUIRE(ShownOnce(rig, second));
+    CHECK(second.component != first.component && rig.AllLinked(true));
+    CHECK(rig.rig.logs.Warnings() == 0);
+
+    // World API 밖에서 파괴된 component는 색인이 알리고 뺀다. 남은 묶음은 저장할 때까지 낡은
+    // 것이다.
+    REQUIRE(world.Objects().RequestDestroy(world.Access(), rig.components[1]));
+    rig.Subsystem().PolyteGroupsChanged();
+    REQUIRE(rig.Tick(3));
+    CHECK(rig.AllAre(State::Stale) && rig.Linked(rig.components[0]).IsNull());
+    CHECK(rig.rig.logs.Warnings() == 1 && !rig.Subsystem().NeedsEditorFrame());
 }
 
 } // namespace rocks::test::terrain_polyte_system_tests_file

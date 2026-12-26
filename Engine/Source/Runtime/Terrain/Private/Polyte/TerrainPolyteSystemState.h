@@ -34,6 +34,7 @@ struct TerrainPolyteSavedGroup {
     IntVec2 firstCell{};
     TerrainPolyteSettings settings;
     ContentHash contentHash;
+    bool isEmpty = false;
 
     friend bool operator==(const TerrainPolyteSavedGroup&,
                            const TerrainPolyteSavedGroup&) noexcept = default;
@@ -53,6 +54,13 @@ struct TerrainPolyteProxyInput {
     Optional<TerrainPolyteSettings> settings;
     bool hasInvalidSettings = false;
     Array<TerrainPolyteSavedGroup> saved{TerrainAllocator()};
+};
+
+// 지형 색인의 component 하나다.
+struct TerrainPolyteRow {
+    ObjectHandle proxy{};
+    ObjectHandle component{};
+    IntVec2 cell{};
 };
 
 // 지형 Actor의 메시들을 담는 Actor다.
@@ -102,14 +110,21 @@ struct TerrainPolyteEntry {
 };
 
 struct TerrainPolyteSystem::State {
+    // World API 밖에서 파괴된 지형과 component를 색인에서 뺀다. 이 기능을 쓰는 지형만 본다.
+    void PruneTerrains(World& world, TerrainWorldSubsystem& terrains) noexcept;
     // 지형 색인을 훑어 묶음마다 상태를 정한다.
     void Visit(World& world, TerrainWorldSubsystem& terrains) noexcept;
     Result<void> VisitTerrain(World& world, TerrainWorldSubsystem& terrains,
                               const TerrainInfo& info) noexcept;
+    // 이번에 훑다 처음 만난 실패를 적는다.
+    void NoteFailure(ErrorCode error) noexcept;
+    // rows는 지형의 component다((지형 Actor, 칸) 순).
     Result<void> VisitProxy(World& world, const TerrainInfo& info,
                             const TerrainPolyteProxyInput& input,
-                            Span<const ObjectHandle> components,
-                            Span<const IntVec2> cells) noexcept;
+                            Span<const TerrainPolyteRow> rows) noexcept;
+    // 훑다 실패한 지형(proxy가 null이면 모든 지형 Actor)에서 이번에 보지 못한 묶음을 끊고 둔다.
+    // 다시 볼 때까지 heightmap으로 그린다.
+    void KeepUnvisited(World& world, const Guid& terrain, ObjectHandle proxy) noexcept;
     Result<TerrainPolyteEntry*> FindOrAddEntry(ObjectHandle proxy, IntVec2 cell) noexcept;
     usize LowerBound(ObjectHandle proxy, IntVec2 cell) const noexcept;
     // 입력이 바뀌었으면 묶음을 고치고 상태를 다시 정한다.
@@ -117,8 +132,10 @@ struct TerrainPolyteSystem::State {
                               const TerrainPolyteProxyInput& input,
                               Span<const ObjectHandle> members, IntVec2 firstCell,
                               TerrainPolyteEntry& entry) noexcept;
-    // 상태를 정하고 메시를 만들거나, 바꾸거나, 지운다.
+    // 상태를 정하고 메시를 만들거나, 바꾸거나, 지운다. 다시 해도 같은 실패는 Missing으로 정하고
+    // 성공이다. 오류: 다시 해 볼 만한 실패(그 묶음은 끊겨 있다).
     Result<void> ResolveEntry(World& world, TerrainPolyteEntry& entry) noexcept;
+    Result<void> TryResolveEntry(World& world, TerrainPolyteEntry& entry) noexcept;
     // 메시가 필요 없는 상태를 정한다. 메시로 그릴 수 있으면 비어 있고 asset이 그 메시다.
     Result<Optional<TerrainPolyteGroupState>> Judge(World& world, TerrainPolyteEntry& entry,
                                                     TerrainPolyteDrawSettings& drawing,
@@ -135,6 +152,10 @@ struct TerrainPolyteSystem::State {
     // 이 묶음의 메시를 가리키는 component만 끊는다.
     void Unlink(World& world, TerrainPolyteEntry& entry) noexcept;
     void DropMesh(World& world, TerrainPolyteEntry& entry) noexcept;
+    // 메시 component가 이 시스템 밖에서 사라졌으면 잊는다. 잊었으면 참이다.
+    bool ForgetGoneMesh(World& world, TerrainPolyteEntry& entry) noexcept;
+    // 게임이 쿠킹되지 않은 메시를 heightmap으로 그리는 것을 지형마다 한 번 알린다(16.8절).
+    void ReportMissingMesh(const World& world, const Guid& terrain) noexcept;
     // 이번에 훑지 않은 묶음과 Actor를 지운다.
     void DropUnvisited(World& world) noexcept;
 #if ROCKS_WITH_EDITOR_DATA
@@ -150,6 +171,13 @@ struct TerrainPolyteSystem::State {
     // 마지막으로 훑은 입력 번호와 렌더 연결이다.
     uint64 inputSerial = 0;
     uint64 connectionSerial = 0;
+    // 마지막으로 훑을 때의 AssetManager::CompletedRefreshes다. 없는 메시는 이 값이 바뀌면 다시
+    // 찾는다.
+    uint64 assetSerial = 0;
+    bool hasMissing = false;
+    ErrorCode visitError = ErrorCode::None;
+    // 쿠킹되지 않은 메시를 알린 지형이다.
+    Array<Guid> reportedTerrains{TerrainAllocator()};
     // 번호가 그대로여도 다음 Tick에 훑는다.
     bool needsVisit = true;
     bool isRunning = false;

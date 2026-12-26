@@ -1139,6 +1139,11 @@ Result<void> TerrainWorldSubsystem::TakeMergeRequests(const Guid& terrainGuid,
     }
 
     out.full = info->fullMerge_;
+    if (!out.IsEmpty()) {
+        // 바꾼 것이 없는 병합도 끝난 것을 알려야 한다: 병합을 기다리던 Polyte 묶음이 다시 본다.
+        ++renderInputSerial_;
+    }
+
     info->fullMerge_ = TerrainMergeKind::None;
     info->mergeRequests_.Clear();
     return Result<void>::Success();

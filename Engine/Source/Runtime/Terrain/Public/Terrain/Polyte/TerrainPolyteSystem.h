@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/Polyte/TerrainPolyteGroupCounts.h>
+#include <Terrain/Polyte/TerrainPolyteSettings.h>
 
 namespace rocks {
 
@@ -44,6 +45,19 @@ public:
     // 메시를 다 읽었는지만 지금 본다.
     TerrainPolyteGroupCounts Counts(World& world, ObjectHandle proxy = {}) const noexcept;
 
+#if ROCKS_WITH_EDITOR_DATA
+    // 지형 Actor proxy의 지금 속성과 scale이 정하는 메시 설정이다. 이 시스템이 저장된 묶음과
+    // 견주는 값이고, 저장 전 처리가 묶음에 적는 값이다.
+    //
+    // 사용 예(묶음 적기):
+    //   auto settings = TerrainPolyteSystem::DecideSettings(world, terrains, proxy);
+    //
+    // 오류: proxy가 지형 색인에 없거나 지형의 자리를 모르면 NotFound, 지형이 아니면 World::With의
+    // 오류, 정할 수 없는 속성이나 scale이면 InvalidArgument.
+    static Result<TerrainPolyteSettings>
+    DecideSettings(World& world, TerrainWorldSubsystem& terrains, ObjectHandle proxy) noexcept;
+#endif
+
 private:
     friend class TerrainWorldSubsystem;
 
@@ -58,7 +72,7 @@ private:
     // 렌더 연결이 없는 프레임이다. 다음 Tick에 모두 다시 본다.
     void Idle() noexcept;
     // 다음 프레임에 할 일이 남았는지다(WorldSubsystem::NeedsEditorFrame).
-    bool HasPendingWork(uint64 inputSerial) const noexcept;
+    bool HasPendingWork(World& world, uint64 inputSerial) const noexcept;
 
     // proxy의 머티리얼 값 하나가 바뀌었다(TerrainProxy::SetMaterialParameter). 메시의 머티리얼에
     // 바로 넣는다. 넣지 못하면 다음 Tick에 새로 만든다.

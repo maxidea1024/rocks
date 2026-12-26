@@ -11,6 +11,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <Object/ObjectHandle.h>
+#include <Terrain/Polyte/TerrainPolyteGroupCounts.h>
 #include <Terrain/TerrainAllocator.h>
 #include <UiFramework/Controls/CheckState.h>
 
@@ -60,6 +61,9 @@ public:
     // 고른 Actor가 모두 주인이 있는 한 지형의 것일 때의 값이다. 아니면 null이다. 다음 호출까지
     // 유효하다.
     const TerrainProxyInformation* Information() noexcept;
+
+    // 고른 Actor들의 Polyte 메시 묶음 상태를 모은 것이다. 편집 World가 닫혔으면 모두 0이다.
+    TerrainPolyteGroupCounts PolyteCounts() const noexcept;
 
 private:
     // 값을 센 때의 지형이다. 달라졌으면 다시 센다.
