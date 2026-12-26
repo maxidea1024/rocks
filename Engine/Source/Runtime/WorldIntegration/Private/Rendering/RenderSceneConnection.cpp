@@ -510,6 +510,10 @@ void RenderSceneConnection::RetireLaneTexture(render::RenderHandle texture) noex
     }
 }
 
+bool RenderSceneConnection::UsesAssetManager(const AssetManager& manager) const noexcept {
+    return resources_.UsesAssetManager(manager);
+}
+
 bool RenderSceneConnection::FindMesh(const RenderMeshKey& mesh,
                                      MeshRenderInfo& out) const noexcept {
     return resources_.FindMesh(mesh, out);

@@ -17,6 +17,10 @@ RenderSceneCaches::RenderSceneCaches(Allocator& allocator, AssetManager& manager
       sparseVolumeTextures_(allocator, manager), textures_(textures) {
 }
 
+bool RenderSceneCaches::UsesAssetManager(const AssetManager& manager) const noexcept {
+    return meshes_.UsesAssetManager(manager);
+}
+
 Result<void> RenderSceneCaches::AcquireMesh(const RenderMeshKey& mesh,
                                             const AssetLease* held) noexcept {
     return meshes_.Acquire(mesh, held);

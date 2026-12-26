@@ -12,6 +12,7 @@
 namespace rocks {
 
 class AssetLease;
+class AssetManager;
 
 // 놓기를 기다리는 옛 판 수다(종류별 — 먼저 바뀐 것부터 센다).
 struct RenderResourceRetired {
@@ -61,6 +62,9 @@ class RenderSceneResources {
 public:
     virtual ~RenderSceneResources() = default;
 
+    // 이 자원이 에셋을 manager에서 읽는가다. 다른 AssetManager의 lease는 복제할 수 없으므로(그
+    // Registry의 객체다), 거짓이면 AcquireMesh에 held를 주지 않는다 — 자기 manager에 id로 요청한다.
+    virtual bool UsesAssetManager(const AssetManager& manager) const noexcept = 0;
     // 메시는 (에셋, LOD, 종류, 판) 키다(Renderer 38.5d절 RS12d2). held는 key.version의 lease다
     // (MeshRenderCache::Acquire).
     virtual Result<void> AcquireMesh(const RenderMeshKey& mesh,

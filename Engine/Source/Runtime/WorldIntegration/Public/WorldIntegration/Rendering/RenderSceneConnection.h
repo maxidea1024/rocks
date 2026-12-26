@@ -150,6 +150,9 @@ public:
     void RemoveWorld(RenderSceneSubsystem& world) noexcept;
 
     // --- 전역 id(월드 프리미티브가 쓴다 — 사용자 수) ---
+    // 렌더 자원이 에셋을 manager에서 읽는가다. World가 다른 manager를 쓰면(에디터의 Tryout은
+    // 자기 AssetManager로 로드하고 셸의 렌더 캐시로 그린다) UseMesh에 held를 주지 않는다.
+    bool UsesAssetManager(const AssetManager& manager) const noexcept;
     // 메시는 (에셋, LOD, 종류, 판) 키마다 렌더 메시 하나다(Renderer 38.5d절 RS12d2). held는
     // mesh.version의 lease다(MeshRenderCache::Acquire).
     Result<render::RenderMeshId> UseMesh(const RenderMeshKey& mesh,
