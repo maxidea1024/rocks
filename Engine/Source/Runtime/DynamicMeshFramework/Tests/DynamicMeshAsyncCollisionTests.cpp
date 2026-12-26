@@ -3,7 +3,7 @@
 #include "DynamicMeshCollisionTestSupport.h"
 
 #include <Platform/Thread.h>
-#include <RuntimeCollisionCookSubsystem.h>
+#include <ProceduralMesh/Private/RuntimeCollisionCookSubsystem.h>
 
 using namespace dynamic_mesh_collision_test;
 
